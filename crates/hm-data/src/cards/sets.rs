@@ -99,7 +99,6 @@ where
 /* ---------------- 官网卡牌库：当前标准合法卡 ---------------- */
 
 /// 与 `officialCards` 同一个公开端点；`set=standard` 由暴雪按轮换维护。
-const OFFICIAL_CARDS_API: &str = "https://hearthstone.blizzard.com/en-us/api/cards";
 const OFFICIAL_STANDARD_PAGE_SIZE: u32 = 500;
 const OFFICIAL_STANDARD_MAX_PAGES: i64 = 8;
 /// 单页体积上限。
@@ -107,9 +106,9 @@ pub const OFFICIAL_STANDARD_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// 官网 `?set=standard` 第 `page` 页的 URL（逐字符与 TS 一致）。
 #[must_use]
-pub fn official_standard_page_url(page: u32) -> String {
+pub fn official_standard_page_url(api_base: &str, page: u32) -> String {
     format!(
-        "{OFFICIAL_CARDS_API}?set=standard&collectible=1&locale=en_US\
+        "{api_base}?set=standard&collectible=1&locale=en_US\
 &pageSize={OFFICIAL_STANDARD_PAGE_SIZE}&page={page}"
     )
 }
@@ -318,7 +317,7 @@ mod tests {
     #[test]
     fn official_page_url_matches_ts() {
         assert_eq!(
-            official_standard_page_url(2),
+            official_standard_page_url(crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE, 2),
             "https://hearthstone.blizzard.com/en-us/api/cards?set=standard&collectible=1&locale=en_US&pageSize=500&page=2"
         );
     }

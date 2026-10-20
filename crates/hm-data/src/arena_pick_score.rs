@@ -78,7 +78,7 @@ pub fn pick_arena_cloud_map<'a, T>(
 #[derive(Debug, Default)]
 pub struct ArenaStatBundle<'a, T> {
     pub global: Option<&'a IndexMap<String, T>>,
-    pub by_class: Option<&'a IndexMap<String, IndexMap<String, T>>>,
+    pub by_class: Option<&'a IndexMap<String, std::sync::Arc<IndexMap<String, T>>>>,
 }
 
 /// [`pick_arena_stat_bundle`] 的结果。
@@ -1271,7 +1271,7 @@ mod tests {
     fn class_bundle_prefers_class_table() {
         let global = stats_of(&[("A", stat(50.0, 5000.0))]);
         let mage = stats_of(&[("A", stat(60.0, 5000.0))]);
-        let by_class = IndexMap::from([("mage".to_string(), mage)]);
+        let by_class = IndexMap::from([("mage".to_string(), std::sync::Arc::new(mage))]);
         let ug = ArenaStatBundle {
             global: Some(&global),
             by_class: Some(&by_class),

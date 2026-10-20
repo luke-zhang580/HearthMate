@@ -256,7 +256,7 @@ pub fn mulligan_summary<'a>(
 }
 
 /// 单局「留牌对比」（WASM 批 2；TS `src/shared/matchInsights.ts` 的 `mulliganDecisions` /
-/// `mulliganDrawn` / `mulliganAdviceAgreement`）：随 `get-match-page` 的行下发（`MatchPageRow.mulliganView`）。
+/// `mulliganDrawn` / `mulliganAdviceAgreement`）：随 `get-match-detail` 下发（`MatchDetailReply.mulliganView`）。
 ///
 /// - 逐张决策按起手顺序；同名多张时前面的先记为换掉，换掉的张数与 `replaced` 一致；
 /// - 换入 = 调度后手牌减去留下的起手（多重集差，保序）；

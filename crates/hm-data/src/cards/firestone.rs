@@ -429,25 +429,8 @@ where
 
 /* ───────── hs/handPools.ts 的具名池判定（CardsDb::special_pool_key 依赖） ───────── */
 
-/// 对手手牌特殊池白名单（`archive/electron-ts:src/main/hs/handPools.ts` 的 `SPECIAL_HAND_POOLS`，保序）。
-pub const SPECIAL_HAND_POOLS: [&str; 13] = [
-    "CONCOCTIONS",
-    "DARK_GIFTS",
-    "ANIMAL_COMPANION_TOKENS",
-    "LACKEY_TOKENS",
-    "DREAM_CARDS",
-    "SPARE_PARTS",
-    "SILVER_HAND_RECRUIT_TOKEN_IDS_ALL",
-    "ADVENTURER_TOKENS",
-    "TOTEMS",
-    "WILDSEEDS",
-    "DREADSEEDS",
-    "PLAGUES",
-    "CREWMATES",
-];
-
 /// 池内每一张都在组里才算（单源在 `hm_core::rules::hand_pools`，TD-03）。
-pub use hm_core::rules::hand_pools::pool_matches_group;
+pub use hm_core::rules::hand_pools::{pool_matches_group, SPECIAL_HAND_POOLS};
 
 /// 这组牌属于哪个具名池（TS 的 `specialPoolKeyOf`）；按白名单顺序取第一个全中的。
 #[must_use]
@@ -456,6 +439,7 @@ pub fn special_pool_key_of(ids: &[&str], groups: &IndexMap<String, Vec<String>>)
         return None;
     }
     for name in SPECIAL_HAND_POOLS {
+        let name = name.as_str();
         let Some(list) = groups.get(name) else {
             continue;
         };

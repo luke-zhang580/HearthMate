@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hm_data::clock::{Clock, LocalTz};
-use hm_data::matches::store::{MatchStore, MatchStoreOptions};
+use hm_data::matches::store::{MatchListQuery, MatchStore, MatchStoreOptions};
 use serde_json::{json, Value};
 
 fn opts() -> MatchStoreOptions {
@@ -169,6 +169,17 @@ fn bench_matches_volume() {
         store.page(0, PAGE, None, None, false)
     });
     eprintln!("  total={} archived={:?}", p.total, p.archived);
+    // 已验证的小索引应跨重开复用；纯活动首页不应为 archived_count 再解析整份 JSONL。
+    drop(store);
+    let (mut store, _) = time("reopen（活动集合未变）", || {
+        MatchStore::open(&file, opts())
+    });
+    let (reopened, _) = time(
+        "重开后 page(不含归档) 首次（查询索引命中）",
+        || store.page(0, PAGE, None, None, false),
+    );
+    assert_eq!(reopened.archived, p.archived);
+    assert_eq!(reopened.total, p.total);
     time("page(不含归档) ×10", || {
         for _ in 0..10 {
             let _ = store.page(0, PAGE, None, None, false);
@@ -411,7 +422,29 @@ fn trim_updates_archive_index_incrementally() {
     let archive = dir.path().join("matches.archive.jsonl");
     let mut store = MatchStore::open(&file, opts());
     assert_eq!(store.page(0, 50, None, None, false).archived, Some(30));
+    let first = store.page_view(MatchListQuery {
+        limit: PAGE,
+        ..MatchListQuery::default()
+    });
+    let first_bytes = serde_json::to_vec(&first).expect("首页 JSON").len();
+    assert_eq!(first.records.len(), PAGE as usize);
+    assert!(first_bytes <= 200 * 1024, "200行首页 {first_bytes} bytes");
     store.append_unique(&heavy_rec(1_000_000)).expect("落库");
+    let delta = store.page_view(MatchListQuery {
+        limit: PAGE,
+        since_revision: Some(first.revision),
+        oldest_key: first.records.first().map(|r| r.record_key.as_str()),
+        ..MatchListQuery::default()
+    });
+    let delta_bytes = serde_json::to_vec(&delta).expect("增量 JSON").len();
+    assert!(!delta.reset);
+    assert_eq!(delta.records.len(), 1, "新局不重拉已有200行");
+    assert!(
+        delta.removed_keys.iter().any(|key| key == "source:s:30"),
+        "滚动归档行离开活动集"
+    );
+    assert!(delta_bytes <= 50 * 1024, "单局增量 {delta_bytes} bytes");
+    eprintln!("H05: 200行首页={first_bytes} bytes, 单局增量={delta_bytes} bytes");
     // 第 1 行换成等长空白：真去重读的实现会少一条
     let text = std::fs::read(&archive).expect("读");
     let first_nl = text.iter().position(|b| *b == b'\n').expect("有行");
@@ -485,7 +518,7 @@ fn records_in_scope_dedupes_active_over_archive() {
 #[test]
 fn restoring_a_backup_without_archive_does_not_duplicate_records() {
     use hm_data::fs::backup::BACKUP_USER_DATA_FILES;
-    use hm_data::fs::restore::{apply_pending_restore, stage_restore};
+    use hm_data::fs::restore::{apply_pending_restore, prepare_restore, stage_restore};
     let dir = tempfile::tempdir().expect("临时目录");
     let ud = dir.path().join("ud");
     std::fs::create_dir_all(&ud).expect("mkdir");
@@ -510,13 +543,15 @@ fn restoring_a_backup_without_archive_does_not_duplicate_records() {
         }
         assert_eq!(s.archived_count(), 20, "20 条滚进了归档");
     }
-    stage_restore(
+    let prepared = prepare_restore(
         &BACKUP_USER_DATA_FILES,
         &backup,
         &ud,
         &hm_data::restore_checks::body_checkers(),
     )
-    .expect("暂存");
+    .expect("预览")
+    .expect("有内容");
+    stage_restore(prepared).expect("确认");
     apply_pending_restore(&ud).expect("换入");
     let mut s = MatchStore::open(&file, opts());
     assert_eq!(s.len(), 1990);

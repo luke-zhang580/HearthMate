@@ -9,7 +9,7 @@
 //! | --- | --- |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 后的 [`CardsSnapshot`]（`{v,locale,build,generatedAt,cards}`） |
 //! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardDataWire[]`（**没有**外层信封） |
-//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?: number, fetchedAt: number }` |
+//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?: {url,locale,build,etag,lastModified} }` |
 //!
 //! 三者都必须与 TS 逐字节兼容：老用户升级后直接读现有文件，零迁移。
 
@@ -389,32 +389,13 @@ pub fn encode_cards_snapshot(snapshot: &CardsSnapshot) -> Result<String, serde_j
 /// 解析内置快照；版本不符、结构非法一律返回 `None`（调用方回落在线下载）。
 #[must_use]
 pub fn decode_cards_snapshot(text: &str) -> Option<CardsSnapshot> {
-    let parsed: Value = serde_json::from_str(text).ok()?;
-    let o = parsed.as_object()?;
-    if o.get("v").and_then(Value::as_i64) != Some(CARDS_SNAPSHOT_VERSION) {
-        return None;
-    }
-    let locale = o
-        .get("locale")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?;
-    let build = o
-        .get("build")
-        .filter(|v| is_safe_positive_int(v))
-        .and_then(Value::as_i64)?;
-    let generated_at = o.get("generatedAt").and_then(Value::as_str)?;
-    let cards_value = o.get("cards")?;
-    if !is_valid_cards_array(cards_value) {
-        return None;
-    }
-    let cards: Vec<CardDataWire> = serde_json::from_value(cards_value.clone()).ok()?;
-    Some(CardsSnapshot {
-        v: CARDS_SNAPSHOT_VERSION,
-        locale: locale.to_string(),
-        build,
-        generated_at: generated_at.to_string(),
-        cards,
-    })
+    // 与用户缓存同口径直接解码；启动时不再构造并克隆整份卡表的 Value 树。
+    let snapshot: CardsSnapshot = serde_json::from_str(text).ok()?;
+    (snapshot.v == CARDS_SNAPSHOT_VERSION
+        && !snapshot.locale.is_empty()
+        && (1..=9_007_199_254_740_991).contains(&snapshot.build)
+        && super::valid_wire_cards(&snapshot.cards))
+    .then_some(snapshot)
 }
 
 /// 线上响应夹具（IR-C-09-r1）：测试里当作 HearthstoneJSON 的返回，测试本身不联网。
@@ -598,5 +579,28 @@ mod tests {
         let bumped = text.replace("\"v\":1", "\"v\":2");
         assert!(decode_cards_snapshot(&bumped).is_none());
         assert!(decode_cards_snapshot("not json").is_none());
+        for (from, to) in [
+            ("\"locale\":\"zhCN\"", "\"locale\":\"\""),
+            ("\"build\":251952", "\"build\":9007199254740992"),
+            ("\"generatedAt\":\"2026-09-19\"", "\"generatedAt\":null"),
+            ("\"id\":\"A\"", "\"id\":\"\""),
+            ("\"dbfId\":1", "\"dbfId\":0"),
+            ("\"cost\":1", "\"cost\":\"1\""),
+            ("\"cost\":1", "\"cost\":1,\"mechanics\":\"TAUNT\""),
+        ] {
+            assert!(
+                decode_cards_snapshot(&text.replace(from, to)).is_none(),
+                "{to}"
+            );
+        }
+        // 与既有用户缓存一致：可选字段 null 表示未提供，必填身份仍严格校验。
+        let optional_nulls = text.replace(
+            "\"cost\":1",
+            "\"cost\":1,\"mechanics\":null,\"collectible\":null,\"attack\":null,\"runeCost\":null",
+        );
+        assert_eq!(
+            decode_cards_snapshot(&optional_nulls).as_ref(),
+            Some(&snapshot)
+        );
     }
 }

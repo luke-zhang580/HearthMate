@@ -31,7 +31,7 @@
 //! | [`CardData`]（hm-core） | 内存索引与全部查询的返回类型；`cost` 等为 `i64`，`collectible` / `bgPool` 为 `bool` | 无 |
 //! | [`CardDataWire`] | 磁盘 / 网络形态（v6 缓存、随包快照、HSJSON 裁剪产物） | 有，逐字节对齐 TS |
 //!
-//! 转换只发生在**建索引那一刻**（[`CardDataWire::to_core`]），落盘走的一直是
+//! 转换只发生在**建索引那一刻**（消费 [`CardDataWire`] 的字段），落盘走的一直是
 //! [`CardDataWire`]，因此 `bgPool` 这类「HSJSON 没给就不写」的字段不会因为内存里
 //! 被摊平成 `false` 而多写进 JSON。两个结构体的 `From` 实现都是穷举字段的，
 //! 任何一侧加字段都会直接编译不过。
@@ -42,6 +42,7 @@ pub mod db;
 pub mod firestone;
 pub mod official;
 pub mod related;
+pub mod service;
 pub mod sets;
 pub mod snapshot;
 
@@ -133,34 +134,66 @@ impl CardDataWire {
     /// 这里做唯一一次 `f64 → i64`；可选布尔按 TS 的「缺省当 false」摊平。
     #[must_use]
     pub fn to_core(&self) -> CardData {
-        CardData {
-            id: self.id.clone(),
-            dbf_id: self.dbf_id,
-            name: self.name.clone(),
-            cost: self.cost as i64,
-            card_type: self.card_type.clone(),
-            rarity: self.rarity.clone(),
-            card_class: self.card_class.clone(),
-            classes: self.classes.clone(),
-            set: self.set.clone(),
-            collectible: self.collectible.unwrap_or(false),
-            mechanics: self.mechanics.clone(),
-            entourage: self.entourage.clone(),
-            spell_school: self.spell_school.clone(),
-            rune_cost: self.rune_cost.map(|rc| RuneCost {
+        self.clone().into()
+    }
+}
+
+impl From<CardDataWire> for CardData {
+    /// 索引接管已解码卡表的字段；无需再克隆整份卡名、类型与关联列表。
+    fn from(wire: CardDataWire) -> Self {
+        Self {
+            id: wire.id,
+            dbf_id: wire.dbf_id,
+            name: wire.name,
+            cost: wire.cost as i64,
+            card_type: wire.card_type,
+            rarity: wire.rarity,
+            card_class: wire.card_class,
+            classes: wire.classes,
+            set: wire.set,
+            collectible: wire.collectible.unwrap_or(false),
+            mechanics: wire.mechanics,
+            entourage: wire.entourage,
+            spell_school: wire.spell_school,
+            rune_cost: wire.rune_cost.map(|rc| RuneCost {
                 blood: rc.blood.unwrap_or(0.0) as i64,
                 frost: rc.frost.unwrap_or(0.0) as i64,
                 unholy: rc.unholy.unwrap_or(0.0) as i64,
             }),
-            tech_level: self.tech_level.map(|v| v as i64),
-            races: self.races.clone(),
-            attack: self.attack.map(|v| v as i64),
-            health: self.health.map(|v| v as i64),
-            bg_pool: self.bg_pool.unwrap_or(false),
-            counterpart_dbf_id: self.counterpart_dbf_id,
-            deck_duplicate_dbf_id: self.deck_duplicate_dbf_id,
+            tech_level: wire.tech_level.map(|v| v as i64),
+            races: wire.races,
+            attack: wire.attack.map(|v| v as i64),
+            health: wire.health.map(|v| v as i64),
+            bg_pool: wire.bg_pool.unwrap_or(false),
+            counterpart_dbf_id: wire.counterpart_dbf_id,
+            deck_duplicate_dbf_id: wire.deck_duplicate_dbf_id,
         }
     }
+}
+
+/// 缓存与随包快照共用的类型化校验。字段类型由 serde 把关；可选字段 null 与缺省同义。
+pub(crate) fn valid_wire_cards(cards: &[CardDataWire]) -> bool {
+    const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
+    let safe_positive = |n: i64| n > 0 && n <= MAX_SAFE_INT;
+    !cards.is_empty()
+        && cards.iter().all(|c| {
+            !c.id.is_empty()
+                && !c.name.is_empty()
+                && safe_positive(c.dbf_id)
+                && c.cost.is_finite()
+                && c.counterpart_dbf_id.is_none_or(safe_positive)
+                && c.deck_duplicate_dbf_id.is_none_or(safe_positive)
+                && [c.tech_level, c.attack, c.health]
+                    .into_iter()
+                    .flatten()
+                    .all(f64::is_finite)
+                && c.rune_cost.is_none_or(|r| {
+                    [r.blood, r.frost, r.unholy]
+                        .into_iter()
+                        .flatten()
+                        .all(f64::is_finite)
+                })
+        })
 }
 
 impl From<&CardDataWire> for CardData {
@@ -270,16 +303,15 @@ pub(crate) fn serialize_opt_f64_compact<S: serde::Serializer>(
 /// 原子写 JSON：转发 [`crate::fs::write_json_atomic`]（TS `cards.ts` 的 `writeJsonAtomic`，缺省
 /// fsync 档 = [`AtomicWriteOptions::durable`](crate::fs::AtomicWriteOptions::durable)，不缩进）。
 ///
-/// 签名保持 `Result<(), String>`：错误文本进 `persistError` / `relatedPersistError` 一类的状态字段。
+/// 保留文件错误的动作、路径与来源；状态投影时才转成文字。
 ///
 /// # Errors
 /// 序列化失败、建目录失败、写临时文件失败、`rename` 失败。
 pub(crate) fn write_json_atomic<T: serde::Serialize + ?Sized>(
     path: &std::path::Path,
     value: &T,
-) -> Result<(), String> {
+) -> Result<(), crate::fs::FsError> {
     crate::fs::write_json_atomic(path, &value, None, crate::fs::AtomicWriteOptions::durable())
-        .map_err(|e| e.to_string())
 }
 
 /// 原子写字节：转发 [`crate::fs::write_file_atomic`] 的**省 fsync 档**
@@ -290,9 +322,11 @@ pub(crate) fn write_json_atomic<T: serde::Serialize + ?Sized>(
 ///
 /// # Errors
 /// 建目录 / 写临时文件 / `rename` 失败。
-pub(crate) fn write_bytes_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_bytes_atomic(
+    path: &std::path::Path,
+    bytes: &[u8],
+) -> Result<(), crate::fs::FsError> {
     crate::fs::write_file_atomic(path, bytes, crate::fs::AtomicWriteOptions::fast())
-        .map_err(|e| e.to_string())
 }
 
 /* ───────────────────── src/shared/cardId.ts / archive/electron-ts:src/main/collate.ts ─────────────────────
@@ -330,9 +364,10 @@ mod tests {
         assert_eq!(card.id, "CS2_029");
         assert_eq!(card.dbf_id, 315);
         assert!(card.is_collectible());
-        assert_eq!(card.to_core().cost, 4);
-        assert!(card.to_core().collectible);
-        assert!(card.to_core().has_mechanic("SECRET"));
+        let core: CardData = card.clone().into();
+        assert_eq!(core.cost, 4);
+        assert!(core.collectible);
+        assert!(core.has_mechanic("SECRET"));
         let back = serde_json::to_value(&card).expect("serialize");
         let orig: serde_json::Value = serde_json::from_str(text).expect("parse json");
         assert_eq!(back, orig);
@@ -368,6 +403,6 @@ mod tests {
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, "x").expect("占位文件");
         let err = write_json_atomic(&blocker.join("f.json"), &value).expect_err("父路径是文件");
-        assert!(!err.is_empty());
+        assert!(matches!(err, crate::fs::FsError::Io { .. }));
     }
 }

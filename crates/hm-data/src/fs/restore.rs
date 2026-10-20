@@ -6,9 +6,10 @@
 //! 设置变更、下一局落库时整份回写。恢复时直接把备份拷进 userData，下一次回写就会用内存里的
 //! 旧态把刚恢复的文件盖掉。因此恢复拆成两段：
 //!
-//! 1. **暂存**（[`stage_restore`]，运行中的进程调用）：备份文件只拷进
-//!    `userData/.restore-staging/`，再原子写标记 `userData/.restore-pending.json`；
-//!    userData 本身一个字节都不动。随后应用重启——退出 flush 写的仍是旧目录，无害。
+//! 1. **预览与确认**：[`prepare_restore`] 复制并校验到 `.restore-preview/`，只返回待确认摘要；
+//!    [`stage_restore`] 在最终确认后把副本提升到两个固定暂存槽之一，原子提交
+//!    `.restore-pending.json`。替换旧计划时先准备空闲槽，提交前旧计划保持完整。
+//!    随后应用重启——退出 flush 写的仍是旧目录，无害。
 //! 2. **换入**（[`apply_pending_restore`]，下次启动、任何 store 打开之前调用）：
 //!    逐个把原文件挪进 `.restore-rollback/`、把暂存文件改名进 userData。
 //!
@@ -50,6 +51,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use hm_core::ipc::{RestoreEntryKind, RestorePreview, RestorePreviewEntry, RestoreSkippedLines};
 use serde::{Deserialize, Serialize};
 
 use super::atomic::{write_json_atomic, AtomicWriteOptions};
@@ -62,6 +64,10 @@ use super::FsError;
 
 /// 暂存目录（相对 userData）。
 pub const RESTORE_STAGING_DIR: &str = ".restore-staging";
+/// 替换已确认计划时使用另一个固定槽，marker 原子提交前旧槽保持完整。
+const RESTORE_STAGING_NEXT_DIR: &str = ".restore-staging-next";
+/// 尚未确认的副本；启动换入只认 pending 标记，绝不会消费本目录。
+pub const RESTORE_PREVIEW_DIR: &str = ".restore-preview";
 /// 换入期间放原文件的目录（相对 userData）。
 pub const RESTORE_ROLLBACK_DIR: &str = ".restore-rollback";
 /// 最近一次成功换入前的原文件（相对 userData）。
@@ -69,7 +75,7 @@ pub const RESTORE_PREVIOUS_DIR: &str = ".restore-previous";
 /// 待换入标记（相对 userData）。
 pub const RESTORE_MARKER_FILE: &str = ".restore-pending.json";
 /// 标记格式版本。
-pub const RESTORE_MARKER_VERSION: u32 = 1;
+pub const RESTORE_MARKER_VERSION: u32 = 2;
 /// 同一份暂存最多换入几次（失败即撤销、下次启动再试，到上限才丢弃，B4-08）。
 pub const RESTORE_MAX_ATTEMPTS: u32 = 3;
 /// 换入前的原文件发布成的备份包目录名后缀（IR-C-02）：`hearthmate-backup-<stamp>-pre-restore`。
@@ -152,6 +158,9 @@ pub struct RestoreMarker {
     pub v: u32,
     /// 阶段。
     pub phase: RestorePhase,
+    /// v2：指向第二个固定槽；v1 缺省 false，仍读原 `.restore-staging`。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub staging_next: bool,
     /// 暂存目录里、要换进 userData 的文件名。
     pub files: Vec<String>,
     /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL / 归档 / 待重投队列等）。
@@ -174,6 +183,10 @@ pub struct RestoreMarker {
 // 签名保持 `&u32` 是 serde 的 `skip_serializing_if` 硬约束（必须接引用）。
 fn is_zero(n: &u32) -> bool {
     *n == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// [`apply_pending_restore`] 的结论。
@@ -207,8 +220,12 @@ pub enum RestoreOutcome {
     },
 }
 
-fn staging_dir(user_data: &Path) -> PathBuf {
-    user_data.join(RESTORE_STAGING_DIR)
+fn staging_dir(user_data: &Path, next: bool) -> PathBuf {
+    user_data.join(if next {
+        RESTORE_STAGING_NEXT_DIR
+    } else {
+        RESTORE_STAGING_DIR
+    })
 }
 
 fn rollback_dir(user_data: &Path) -> PathBuf {
@@ -284,47 +301,70 @@ fn write_marker(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError>
     )
 }
 
-/// 第一段：把备份暂存进 `userData/.restore-staging/` 并写标记；**不动 userData 里的现有文件**。
-///
-/// 返回暂存了哪些文件（白名单文件在前，随后是整树的目录名，如 `skins`，IR-C-11）；
-/// 备份里一个白名单文件、一棵树都没有时返回空列表且不留标记。
-/// 已有的待换入恢复会被这一次替换（以最后一次用户操作为准）。
-///
-/// 写标记前先校验暂存副本（审阅 A01，[`verify_staged_backup`]）：清单摘要 / 正文不通过返回
-/// [`FsError::BackupInvalid`]，不留标记、不留暂存——损坏或不完整的备份不会在下次启动被换入。
-/// `checkers` 是日志 / 归档的逐行判定器（[`BodyCheckers`]，原样透传给校验；生产用
-/// `hm_data::restore_checks::body_checkers()`）。
-///
-/// # Errors
-/// 复制、校验或写标记失败；失败时暂存目录与标记都已清掉（userData 未动）。
-pub fn stage_restore(
+/// 一份已校验、尚未确认的副本。宿主只保留一份；丢弃值即取消预览，不动已排期的恢复。
+#[derive(Debug)]
+pub struct PreparedRestore {
+    user_data: PathBuf,
+    preview_dir: PathBuf,
+    marker: RestoreMarker,
+    preview: RestorePreview,
+}
+
+impl PreparedRestore {
+    #[must_use]
+    pub fn preview(&self) -> &RestorePreview {
+        &self.preview
+    }
+
+    /// 明确取消时回报清理失败；退出等隐式丢弃由 Drop 尽力清理。
+    pub fn cancel(self) -> Result<(), FsError> {
+        remove_dir_if_present(&self.preview_dir)
+    }
+}
+
+impl Drop for PreparedRestore {
+    fn drop(&mut self) {
+        if let Err(error) = remove_dir_if_present(&self.preview_dir) {
+            tracing::warn!("[restore] 未确认副本清理失败：{error}");
+        }
+    }
+}
+
+/// 选择后的第一步：复制并校验到独立 preview 目录，返回摘要；不写恢复标记、不撤销已有计划。
+/// 空备份返回 None。确认时只消费这份副本，来源目录此后发生变化不会改变恢复内容。
+pub fn prepare_restore(
     names: &[&str],
     backup_dir: &Path,
     user_data: &Path,
     checkers: &BodyCheckers,
-) -> Result<Vec<String>, FsError> {
-    let staging = staging_dir(user_data);
-    remove_file_if_present(&marker_path(user_data))?;
-    remove_dir_if_present(&staging)?;
-    let staged = (|| -> Result<Vec<String>, FsError> {
-        let files = backup_copy_user_data_files(names, backup_dir, &staging)?;
+) -> Result<Option<PreparedRestore>, FsError> {
+    let preview_dir = user_data.join(RESTORE_PREVIEW_DIR);
+    remove_dir_if_present(&preview_dir)?;
+    let prepared = (|| -> Result<Option<PreparedRestore>, FsError> {
+        let files = backup_copy_user_data_files(names, backup_dir, &preview_dir)?;
         let mut trees = Vec::new();
         let mut tree_files = Vec::new();
         for tree in BACKUP_USER_DATA_TREES {
-            let copied = backup_copy_user_data_tree(tree, backup_dir, &staging)?;
+            let copied = backup_copy_user_data_tree(tree, backup_dir, &preview_dir)?;
             // 审阅 A03：备份里有这棵树就整树换入，空目录也算（备份那一刻确实没有回放 / 皮肤，复制会建出
             // 空目录）；备份里根本没有这个目录（旧备份）才保留现存的
-            if !copied.is_empty() || staging.join(tree).is_dir() {
+            if !copied.is_empty() || preview_dir.join(tree).is_dir() {
                 trees.push(tree.to_string());
                 tree_files.extend(copied);
             }
         }
         // A01：校验暂存副本（换入的就是这里验过的字节），不通过不写标记；
         // 放在判空之前——清单列了文件、备份里却一个都没有，是「不完整」而不是「空」
-        let verdict =
-            verify_staged_backup(backup_dir, &staging, names, &files, &tree_files, checkers)?;
+        let verdict = verify_staged_backup(
+            backup_dir,
+            &preview_dir,
+            names,
+            &files,
+            &tree_files,
+            checkers,
+        )?;
         if files.is_empty() && trees.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         if verdict.legacy {
             tracing::warn!("[restore] 备份没有清单摘要（旧版备份 / 无 entries）：只做了正文校验");
@@ -335,33 +375,144 @@ pub fn stage_restore(
             );
         }
         let displaced = displaced_for(&files);
-        write_marker(
-            user_data,
-            &RestoreMarker {
+        let bytes_of = |name: &str| -> Result<u64, FsError> {
+            let path = backup_join(&preview_dir, name)?;
+            fs::metadata(&path)
+                .map(|m| m.len())
+                .map_err(|e| FsError::io("stat", &path, e))
+        };
+        let mut entries = Vec::new();
+        for name in &files {
+            entries.push(RestorePreviewEntry {
+                name: name.clone(),
+                kind: RestoreEntryKind::File,
+                bytes: bytes_of(name)?,
+                replaces_current: user_data.join(name).exists(),
+            });
+        }
+        for tree in &trees {
+            let prefix = format!("{tree}/");
+            let bytes = tree_files
+                .iter()
+                .filter(|f| f.starts_with(&prefix))
+                .try_fold(0u64, |sum, file| bytes_of(file).map(|bytes| sum + bytes))?;
+            entries.push(RestorePreviewEntry {
+                name: tree.clone(),
+                kind: RestoreEntryKind::Tree,
+                bytes,
+                replaces_current: user_data.join(tree).exists(),
+            });
+        }
+        let mut displaced_existing: Vec<String> = displaced
+            .iter()
+            .filter(|name| user_data.join(name).exists())
+            .cloned()
+            .collect();
+        if files.iter().any(|name| name == "matches.json") {
+            displaced_existing.extend(clear_restore_copies(user_data));
+        }
+        let preview = RestorePreview {
+            source_name: backup_dir
+                .file_name()
+                .unwrap_or(backup_dir.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+            entries,
+            displaced: displaced_existing,
+            retained_trees: BACKUP_USER_DATA_TREES
+                .iter()
+                .filter(|tree| {
+                    !trees.iter().any(|name| name == **tree) && user_data.join(tree).exists()
+                })
+                .map(|tree| (*tree).to_owned())
+                .collect(),
+            legacy: verdict.legacy,
+            skipped_lines: verdict
+                .skipped_lines
+                .into_iter()
+                .map(|(file, lines)| RestoreSkippedLines {
+                    file,
+                    lines: lines as u64,
+                })
+                .collect(),
+            replaces_scheduled_restore: marker_path(user_data).exists(),
+            created_at: verdict.created_at,
+            app_version: verdict.app_version,
+        };
+        Ok(Some(PreparedRestore {
+            user_data: user_data.to_owned(),
+            preview_dir: preview_dir.clone(),
+            preview,
+            marker: RestoreMarker {
                 v: RESTORE_MARKER_VERSION,
                 phase: RestorePhase::Staged,
-                files: files.clone(),
+                staging_next: false,
+                files,
                 displaced,
                 attempts: 0,
                 last_error: None,
-                trees: trees.clone(),
+                trees,
             },
-        )?;
-        Ok(files.into_iter().chain(trees).collect())
+        }))
     })();
-    match staged {
-        Ok(files) if !files.is_empty() => Ok(files),
+    match prepared {
+        Ok(Some(prepared)) => Ok(Some(prepared)),
         other => {
-            let _ = remove_file_if_present(&marker_path(user_data));
-            let _ = remove_dir_if_present(&staging);
+            let _ = remove_dir_if_present(&preview_dir);
             other
         }
     }
 }
 
+/// 最终确认：把已经校验的副本提升为既有恢复计划，再写标记；不重新读取备份来源。
+/// 此后原有启动换入、回滚与恢复前备份流程保持不变。
+pub fn stage_restore(prepared: PreparedRestore) -> Result<Vec<String>, FsError> {
+    stage_restore_with(prepared, write_marker)
+}
+
+fn stage_restore_with(
+    mut prepared: PreparedRestore,
+    commit: impl FnOnce(&Path, &RestoreMarker) -> Result<(), FsError>,
+) -> Result<Vec<String>, FsError> {
+    let user_data = &prepared.user_data;
+    let previous = match fs::read(marker_path(user_data)) {
+        Ok(bytes) => Some(
+            serde_json::from_slice::<RestoreMarker>(&bytes).map_err(|e| {
+                FsError::io(
+                    "read-marker",
+                    &marker_path(user_data),
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+                )
+            })?,
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(FsError::io("read", &marker_path(user_data), error)),
+    };
+    prepared.marker.staging_next = previous.as_ref().is_some_and(|old| !old.staging_next);
+    let staging = staging_dir(user_data, prepared.marker.staging_next);
+    remove_dir_if_present(&staging)?;
+    let staged = (|| {
+        rename(&prepared.preview_dir, &staging)?;
+        commit(user_data, &prepared.marker)?;
+        Ok(prepared
+            .marker
+            .files
+            .iter()
+            .chain(&prepared.marker.trees)
+            .cloned()
+            .collect())
+    })();
+    if staged.is_err() {
+        let _ = remove_dir_if_present(&staging);
+    } else if let Some(previous) = previous {
+        let _ = remove_dir_if_present(&staging_dir(user_data, previous.staging_next));
+    }
+    staged
+}
+
 /// 撤销（部分）换入：回到「暂存目录齐全、userData 是原样」。只看文件在哪，可重复执行。
 fn undo_swap(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError> {
-    let staging = staging_dir(user_data);
+    let staging = staging_dir(user_data, marker.staging_next);
     let rollback = rollback_dir(user_data);
     let mut first_err: Option<FsError> = None;
     let mut keep = |r: Result<(), FsError>| {
@@ -455,7 +606,7 @@ fn displaced_at_apply(user_data: &Path, marker: &RestoreMarker) -> Vec<String> {
 /// 换入；返回实际挪走的旧 WAL（标记里列的是「可能存在」的全部伴生 WAL——暂存之后、
 /// 重启之前内存里的旧 store 仍可能新建它们，所以标记不按暂存那一刻的现状裁剪）。
 fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsError> {
-    let staging = staging_dir(user_data);
+    let staging = staging_dir(user_data, marker.staging_next);
     let rollback = rollback_dir(user_data);
     for name in &marker.files {
         let staged = backup_join(&staging, name)?;
@@ -604,7 +755,8 @@ fn keep_pre_restore_files(user_data: &Path, rollback: &Path, now_ms: i64) -> Pat
 /// 丢弃待换入的恢复（标记 + 暂存）；userData 不动。
 fn discard(user_data: &Path) {
     let _ = remove_file_if_present(&marker_path(user_data));
-    let _ = remove_dir_if_present(&staging_dir(user_data));
+    let _ = remove_dir_if_present(&staging_dir(user_data, false));
+    let _ = remove_dir_if_present(&staging_dir(user_data, true));
 }
 
 /// 第二段：启动时、**任何 store 打开之前**把暂存的备份换进 userData。
@@ -625,7 +777,7 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
         Err(e) => return Err(FsError::io("read", &marker_file, e)),
     };
     let marker = match serde_json::from_slice::<RestoreMarker>(&bytes) {
-        Ok(m) if m.v == RESTORE_MARKER_VERSION => m,
+        Ok(m) if (1..=RESTORE_MARKER_VERSION).contains(&m.v) => m,
         Ok(m) => {
             discard(user_data);
             return Ok(RestoreOutcome::Discarded(format!(
@@ -683,7 +835,9 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
     };
     // 标记先删：此后再中断也只是原文件还在回滚目录里（下次换入前先落包），数据已经是恢复后的样子
     remove_file_if_present(&marker_file)?;
-    let _ = remove_dir_if_present(&staging_dir(user_data));
+    // marker 已删除，两个槽都不再属于有效计划（另一个可能是提交前崩溃留下的副本）。
+    let _ = remove_dir_if_present(&staging_dir(user_data, false));
+    let _ = remove_dir_if_present(&staging_dir(user_data, true));
     let previous_dir = keep_pre_restore_files(user_data, &rollback, now_ms);
     Ok(RestoreOutcome::Applied {
         files: marker.files.into_iter().chain(marker.trees).collect(),
@@ -700,6 +854,17 @@ mod tests {
     /// 生产同款的逐行判定器（`restore_checks` 组装，见 [`BodyCheckers`]）。
     fn checkers() -> BodyCheckers {
         crate::restore_checks::body_checkers()
+    }
+
+    /// 既有换入/回滚场景走完整生产准备与确认两步。
+    fn stage_restore(
+        names: &[&str],
+        backup: &Path,
+        user_data: &Path,
+        checkers: &BodyCheckers,
+    ) -> Result<Vec<String>, FsError> {
+        prepare_restore(names, backup, user_data, checkers)?
+            .map_or(Ok(Vec::new()), super::stage_restore)
     }
 
     fn write(dir: &Path, name: &str, text: &str) {
@@ -735,7 +900,23 @@ mod tests {
     #[test]
     fn staging_leaves_user_data_untouched() {
         let (_root, ud, bk) = fixture();
-        let staged = stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
+        let prepared = prepare_restore(&NAMES, &bk, &ud, &checkers())
+            .expect("校验")
+            .expect("有内容");
+        assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "预览不排期");
+        assert_eq!(
+            apply_pending_restore(&ud).expect("预览时重启"),
+            RestoreOutcome::Nothing
+        );
+        let preview = prepared.preview();
+        assert!(preview.legacy);
+        assert_eq!(preview.displaced, ["matches.json.wal"]);
+        assert!(preview.entries[0].replaces_current);
+        assert!(!preview.entries[1].replaces_current);
+        // 预览后源包被删除/修改，确认仍使用准备时核验过的副本。
+        write(&bk, "matches.json", "{changed source");
+        fs::remove_file(bk.join("decks.json")).expect("移走来源");
+        let staged = super::stage_restore(prepared).expect("确认");
         assert_eq!(staged, vec!["matches.json", "decks.json"]);
         assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
         assert_eq!(read(&ud, "matches.json.wal").as_deref(), Some("old-wal"));
@@ -745,6 +926,70 @@ mod tests {
             read(&ud.join(RESTORE_STAGING_DIR), "matches.json").as_deref(),
             Some(r#"["new-matches"]"#)
         );
+        let marker = fs::read(ud.join(RESTORE_MARKER_FILE)).expect("已排期标记");
+        write(&bk, "matches.json", "[]");
+        let prepared = prepare_restore(&NAMES, &bk, &ud, &checkers())
+            .expect("新预览")
+            .expect("有内容");
+        assert!(prepared.preview().replaces_scheduled_restore);
+        prepared.cancel().expect("取消新预览");
+        assert_eq!(
+            fs::read(ud.join(RESTORE_MARKER_FILE)).expect("旧标记仍在"),
+            marker
+        );
+        assert_eq!(
+            read(&ud.join(RESTORE_STAGING_DIR), "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        write(&bk, "matches.json", "{broken");
+        assert!(prepare_restore(&NAMES, &bk, &ud, &checkers()).is_err());
+        assert_eq!(
+            fs::read(ud.join(RESTORE_MARKER_FILE)).expect("预览失败也保留旧标记"),
+            marker
+        );
+        assert!(!ud.join(RESTORE_PREVIEW_DIR).exists());
+        // 替换已确认计划时，准备新槽或提交 marker 失败都保留旧 marker 与旧副本。
+        write(&bk, "matches.json", "[]");
+        fs::write(ud.join(RESTORE_STAGING_NEXT_DIR), "blocked").expect("占住新槽");
+        let prepared = prepare_restore(&NAMES, &bk, &ud, &checkers())
+            .expect("预览")
+            .expect("有内容");
+        assert!(super::stage_restore(prepared).is_err());
+        assert_eq!(
+            fs::read(ud.join(RESTORE_MARKER_FILE)).expect("旧计划"),
+            marker
+        );
+        fs::remove_file(ud.join(RESTORE_STAGING_NEXT_DIR)).expect("解除占用");
+        let prepared = prepare_restore(&NAMES, &bk, &ud, &checkers())
+            .expect("预览")
+            .expect("有内容");
+        assert!(stage_restore_with(prepared, |root, _| Err(FsError::io(
+            "write",
+            &marker_path(root),
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "marker write failed")
+        )))
+        .is_err());
+        assert_eq!(
+            fs::read(ud.join(RESTORE_MARKER_FILE)).expect("提交失败仍保留旧计划"),
+            marker
+        );
+        assert_eq!(
+            read(&ud.join(RESTORE_STAGING_DIR), "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        let prepared = prepare_restore(&NAMES, &bk, &ud, &checkers())
+            .expect("预览")
+            .expect("有内容");
+        super::stage_restore(prepared).expect("原子替换计划");
+        assert!(
+            !ud.join(RESTORE_STAGING_DIR).exists(),
+            "新 marker 提交后才清旧槽"
+        );
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("新槽换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("[]"));
     }
 
     /// 备份里一个白名单文件都没有：不留标记、不留暂存。
@@ -1067,6 +1312,10 @@ mod tests {
         stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         let text = fs::read_to_string(ud.join(RESTORE_MARKER_FILE)).expect("读标记");
         assert!(!text.contains("trees"), "没有整树时不写这个字段：{text}");
+        let mut legacy: serde_json::Value = serde_json::from_str(&text).expect("标记");
+        legacy["v"] = serde_json::json!(1);
+        legacy.as_object_mut().expect("对象").remove("stagingNext");
+        fs::write(ud.join(RESTORE_MARKER_FILE), legacy.to_string()).expect("旧 v1 标记");
         assert!(matches!(
             apply_pending_restore(&ud).expect("换入"),
             RestoreOutcome::Applied { .. }
@@ -1618,7 +1867,24 @@ mod tests {
     fn a01_published_backup_is_verified_and_applied() {
         let (root, ud, src) = a01_fixture();
         let bk = published(root.path(), &src);
-        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
+        let prepared = prepare_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers())
+            .expect("校验")
+            .expect("有内容");
+        let preview = prepared.preview();
+        assert!(!preview.legacy);
+        assert_eq!(
+            preview.skipped_lines,
+            [RestoreSkippedLines {
+                file: "decks.json.wal".into(),
+                lines: 1
+            }]
+        );
+        assert_eq!(
+            preview.created_at.as_deref(),
+            Some("2026-10-11T00:00:00.000Z")
+        );
+        assert!(preview.app_version.is_some());
+        let staged = super::stage_restore(prepared).expect("确认");
         assert!(staged.contains(&"decks.json.wal".to_string()), "{staged:?}");
         assert!(staged.contains(&"skins".to_string()), "{staged:?}");
         assert!(matches!(

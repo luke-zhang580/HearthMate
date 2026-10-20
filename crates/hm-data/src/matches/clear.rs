@@ -18,7 +18,6 @@
 //! | `clearMatchesBackupPaths` | [`clear_matches_backup_paths`] |
 //! | `backupMatchesBeforeClear` | [`backup_matches_before_clear`] |
 //! | `runClearMatches` | [`run_clear_matches`] |
-//! | `runClearMatchesAfterFlush` | [`run_clear_matches_after_flush`] |
 //! | `attachClearDiagnostics` | [`ClearMatchesResult::with_diagnostics`] |
 //! | `ClearMatchesResult` | [`ClearMatchesResult`] |
 
@@ -164,42 +163,6 @@ pub fn backup_matches_before_clear(
     Ok(copied)
 }
 
-/// 清除前冲刷的观察值（TS `PersistFlushView`）。
-#[derive(Debug, Clone, Default)]
-pub struct PersistFlushView {
-    /// 整体是否成功。
-    pub ok: bool,
-    /// 待备份战绩没能落盘的原因；有值即阻断清除。
-    pub spill_error: Option<String>,
-    /// 品质档案是否成功——**纯 quality 失败不阻断**（与战绩队列无关）。
-    pub quality_ok: bool,
-}
-
-/// 确认后、备份前：检查冲刷（TS `runClearMatchesAfterFlush`）。
-///
-/// spill 失败立即返回，不调用 `run_clear`。
-pub fn run_clear_matches_after_flush<F, R>(flush: F, run_clear: R) -> ClearMatchesResult
-where
-    F: FnOnce() -> Result<PersistFlushView, String>,
-    R: FnOnce() -> ClearMatchesResult,
-{
-    match flush() {
-        Ok(persist) => {
-            if let Some(detail) = persist.spill_error {
-                let mut out = ClearMatchesResult::failed(ClearMatchesError::Flush);
-                out.detail = Some(detail);
-                return out;
-            }
-        }
-        Err(detail) => {
-            let mut out = ClearMatchesResult::failed(ClearMatchesError::Flush);
-            out.detail = Some(detail);
-            return out;
-        }
-    }
-    run_clear()
-}
-
 /// 先备份、后清空的固定顺序（TS `runClearMatches`）。
 ///
 /// - 备份出错 → `backup` 失败且 `clear_all` 未被调用；
@@ -326,51 +289,6 @@ mod tests {
         assert_eq!(out.backup_path.as_deref(), Some(package.as_path()));
         let (json, _) = clear_matches_backup_paths(&file, 8);
         assert!(!json.exists());
-    }
-
-    #[test]
-    fn spill_failure_blocks_clear() {
-        let called = Cell::new(false);
-        let out = run_clear_matches_after_flush(
-            || {
-                Ok(PersistFlushView {
-                    ok: false,
-                    spill_error: Some("disk full".into()),
-                    quality_ok: true,
-                })
-            },
-            || {
-                called.set(true);
-                ClearMatchesResult::failed(ClearMatchesError::Backup)
-            },
-        );
-        assert_eq!(out.error, Some(ClearMatchesError::Flush));
-        assert_eq!(out.detail.as_deref(), Some("disk full"));
-        assert!(!called.get());
-    }
-
-    #[test]
-    fn quality_failure_alone_does_not_block() {
-        let out = run_clear_matches_after_flush(
-            || {
-                Ok(PersistFlushView {
-                    ok: false,
-                    spill_error: None,
-                    quality_ok: false,
-                })
-            },
-            || ClearMatchesResult {
-                ok: true,
-                cleared: 3,
-                error: None,
-                backup_path: None,
-                backups: None,
-                steps: None,
-                detail: None,
-                undo_backup: None,
-            },
-        );
-        assert!(out.ok, "品质档案与战绩队列无关，不应阻断清除");
     }
 
     #[test]

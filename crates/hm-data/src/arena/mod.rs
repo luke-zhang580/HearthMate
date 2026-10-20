@@ -8,6 +8,9 @@
 //! | [`deck_sync`] | 开局码 / 侧车 slots → 权威牌集；选牌的张数与传说团队预览规范化 |
 //! | [`runs`] | 轮次排序、对局归属（指纹优先 / 时间窗兜底）、W/L 按模式分账 |
 //! | [`season`] | 赛季窗口与摘要（补丁日或回退 30 天） |
+//! | [`view`] | 轮次展示服务：逐抓评分、备牌区、重抽、参考榜与类型化行 |
+//! | [`service`] | 具体服务：持有状态/IO/修订号/静默窗/缓存，锁序在领域内部闭合 |
+//! | [`memory_deck`] | 侧车牌表选择与去重，主牌规范化、低频帧统计 |
 //! | [`live`] | 直播选秀态（进行中轮次、已入组牌、三选一取用优先级） |
 //! | [`repair`] | 一次性历史修复的门禁、会话目录枚举、事件重放接线 |
 //! | [`packages`] | 本机「传说 → 组卡」表（`arena-packages.json`）与对手传说组提示判定（WP-4D，F1-06 c） |
@@ -23,11 +26,16 @@ pub mod deck_sync;
 pub mod draft_view;
 pub mod events;
 pub mod live;
+pub mod memory_deck;
 pub mod packages;
 pub mod repair;
 pub mod runs;
 pub mod season;
+pub mod service;
 pub mod store;
+pub mod view;
+
+pub use service::ArenaService;
 
 pub use deck_sync::{
     arena_deck_with_sideboards, collapse_arena_legendary_browse_prefix, deckstring_covers_deck,

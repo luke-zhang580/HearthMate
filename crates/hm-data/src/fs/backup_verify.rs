@@ -2,9 +2,9 @@
 //!
 //! # 校验的是哪份字节
 //!
-//! [`verify_staged_backup`] 由 [`super::restore::stage_restore`] 在**复制进暂存目录之后、写恢复标记之前**调用，
+//! [`verify_staged_backup`] 由 [`super::restore::prepare_restore`] 在**复制进预览目录之后、写恢复标记之前**调用，
 //! 核的是暂存目录里的副本——下次启动换入的正是这里验过的字节（备份原件在复制之后再被改动不影响结论）。
-//! 不通过时 `stage_restore` 清掉暂存目录、不写标记，返回 [`super::FsError::BackupInvalid`]；
+//! 不通过时 `prepare_restore` 清掉预览目录、不写标记，返回 [`super::FsError::BackupInvalid`]；
 //! 当前 userData、`.restore-previous/`、`backups/` 里的恢复前备份一概不动。
 //!
 //! # 两条路径
@@ -153,12 +153,17 @@ pub struct BackupVerdict {
     pub digests_checked: usize,
     /// 按读取器口径会被跳过的坏行：`(文件名, 行数)`，只列行数 > 0 的。
     pub skipped_lines: Vec<(String, usize)>,
+    /// 清单自带的备份时间与应用版本；旧备份缺省，不猜测。
+    pub created_at: Option<String>,
+    pub app_version: Option<String>,
 }
 
 /// 读懂了的清单：列出的文件名与按名索引的摘要条目。
 struct Manifest {
     listed: Vec<String>,
     entries: HashMap<String, BackupManifestEntry>,
+    created_at: Option<String>,
+    app_version: Option<String>,
 }
 
 /// 读取器期望的顶层类型。
@@ -255,6 +260,16 @@ fn read_manifest(backup_dir: &Path) -> Result<Option<Manifest>, FsError> {
     Ok(Some(Manifest {
         listed,
         entries: by_name,
+        created_at: obj
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        app_version: obj
+            .get("version")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
     }))
 }
 
@@ -395,15 +410,16 @@ pub fn verify_staged_backup(
     checkers: &BodyCheckers,
 ) -> Result<BackupVerdict, FsError> {
     // 清单本身读不懂一律拒绝；读懂了但没有摘要（无 / 空 entries）走无摘要兼容路径
-    let manifest = read_manifest(backup_dir)?.filter(|m| !m.entries.is_empty());
-    if let Some(manifest) = &manifest {
+    let manifest = read_manifest(backup_dir)?;
+    let with_digests = manifest.as_ref().filter(|m| !m.entries.is_empty());
+    if let Some(manifest) = with_digests {
         check_listing(manifest, names, staged_files, staged_tree_files)?;
     }
     let mut digests_checked = 0usize;
     let mut skipped_lines = Vec::new();
     for name in staged_files.iter().chain(staged_tree_files) {
         // 有摘要时 `check_listing` 已保证每个暂存文件都有条目；`None` 只出现在无摘要兼容路径
-        let entry = manifest.as_ref().and_then(|m| m.entries.get(name));
+        let entry = with_digests.and_then(|m| m.entries.get(name));
         let json_body = BACKUP_JSON_FILES.contains(&name.as_str());
         let line_body = BACKUP_LINE_FILES.contains(&name.as_str());
         if entry.is_none() && !json_body && !line_body {
@@ -456,8 +472,10 @@ pub fn verify_staged_backup(
         }
     }
     Ok(BackupVerdict {
-        legacy: manifest.is_none(),
+        legacy: with_digests.is_none(),
         digests_checked,
         skipped_lines,
+        created_at: manifest.as_ref().and_then(|m| m.created_at.clone()),
+        app_version: manifest.as_ref().and_then(|m| m.app_version.clone()),
     })
 }

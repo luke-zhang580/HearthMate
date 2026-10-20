@@ -214,8 +214,7 @@ pub fn is_battlegrounds_art_id(card_id: &str) -> bool {
 
 /// 回源候选（按优先级），走内置基址。
 ///
-/// 品质卡先试 Firestone 的品质渲染图，再退回 HearthstoneJSON 普图——与渲染层现有的
-/// `bindImgSrcFallback` 链同一口径，只是把「逐个试」搬到了主进程。
+/// 品质键只回源同品质的 Firestone 渲染图；普图由独立的普通键负责，避免污染品质缓存。
 /// 战棋卡在最后补 HearthstoneJSON 的 `bgs` 渲染档（真机缺陷 #15：阿塔尼斯的英雄技能 / 衍生随从
 /// `render` 档 404，大图整格落成「费用 卡名」）；`render` 档仍在前，已能出图的卡不受影响。
 #[must_use]
@@ -233,18 +232,15 @@ pub fn card_art_upstream_urls_with(
     if art.kind == CardArtKind::Tile {
         return vec![bases.art_tile_url(&art.card_id)];
     }
-    let plain = bases.art_render_url(art.locale, art.size, &art.card_id);
     let suffix = art.premium.suffix();
-    let mut urls = if suffix.is_empty() {
-        vec![plain]
-    } else {
+    if !suffix.is_empty() {
         let premium_file = format!("{}{suffix}.png", art.card_id);
-        vec![
+        return vec![
             bases.premium_render_url(art.locale, 512, &premium_file),
             bases.premium_render_url(art.locale, 256, &premium_file),
-            plain,
-        ]
-    };
+        ];
+    }
+    let mut urls = vec![bases.art_render_url(art.locale, art.size, &art.card_id)];
     if is_battlegrounds_art_id(&art.card_id) {
         urls.push(bases.art_bgs_render_url(art.locale, art.size, &art.card_id));
     }
@@ -385,15 +381,11 @@ mod tests {
     }
 
     #[test]
-    fn upstream_urls_try_premium_then_plain() {
+    fn upstream_urls_keep_premium_and_plain_keys_separate() {
         let urls = card_art_upstream_urls(&render("CS2_029", 1, "zhCN", 256));
-        assert_eq!(urls.len(), 3);
+        assert_eq!(urls.len(), 2);
         assert!(urls[0].starts_with("https://static.firestoneapp.com/cards/zhCN/512/"));
         assert!(urls[1].contains("/256/CS2_029_golden.png"));
-        assert_eq!(
-            urls[2],
-            "https://art.hearthstonejson.com/v1/render/latest/zhCN/256x/CS2_029.png"
-        );
         assert_eq!(
             card_art_upstream_urls(&render("CS2_029", 0, "zhCN", 256)).len(),
             1
@@ -451,11 +443,10 @@ mod tests {
             card_art_upstream_urls(&tile),
             vec!["https://art.hearthstonejson.com/v1/tiles/BG31_HERO_802.png".to_string()]
         );
-        // 品质键：Firestone 两档 → render → bgs
+        // 品质键只试 Firestone 品质图，不混入 render / bgs 普图。
         let golden = card_art_upstream_urls(&render("BG31_HERO_802pt4", 1, "zhCN", 256));
-        assert_eq!(golden.len(), 4, "{golden:?}");
-        assert!(golden[2].contains("/render/latest/zhCN/256x/BG31_HERO_802pt4.png"));
-        assert!(golden[3].contains("/bgs/latest/zhCN/256x/BG31_HERO_802pt4.png"));
+        assert_eq!(golden.len(), 2, "{golden:?}");
+        assert!(golden.iter().all(|url| url.ends_with("_golden.png")));
         // 镜像基址同样派生 bgs 档
         let bases = DataSourceBases {
             card_art: "https://art.mirror.cn/hsjson/v1".to_string(),
@@ -531,8 +522,11 @@ mod tests {
             vec![
                 "https://fs.mirror.cn/cards/zhCN/512/CS2_029_golden.png".to_string(),
                 "https://fs.mirror.cn/cards/zhCN/256/CS2_029_golden.png".to_string(),
-                "https://art.mirror.cn/hsjson/v1/render/latest/zhCN/256x/CS2_029.png".to_string(),
             ]
+        );
+        assert_eq!(
+            card_art_upstream_urls_with(&render("CS2_029", 0, "zhCN", 256), &bases),
+            vec!["https://art.mirror.cn/hsjson/v1/render/latest/zhCN/256x/CS2_029.png".to_string()]
         );
         for art in [tile, golden, render("EX1_001", 0, "enUS", 512)] {
             assert_eq!(

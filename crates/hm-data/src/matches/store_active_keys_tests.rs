@@ -103,6 +103,14 @@ fn old_scope(store: &mut MatchStore, include_archived: bool) -> Vec<Slot> {
         }
     }
     out.extend((0..store.records.len()).map(Slot::Active));
+    // H05 的全局顺序是 (ts, recordKey)；去重基准仍直接从记录重算，不读取键缓存。
+    out.sort_by_cached_key(|slot| match *slot {
+        Slot::Active(i) => (store.records[i].ts, match_record_key(&store.records[i])),
+        Slot::Archived(i) => {
+            let entry = &store.archive_cache.as_ref().expect("已加载归档").entries[i];
+            (entry.lite.ts, entry.key.clone())
+        }
+    });
     out
 }
 
@@ -581,6 +589,16 @@ fn active_key_memo_equals_full_recompute_under_random_operations() {
             slot_ids(&old_scope(&mut store, true)),
             "{label}：范围"
         );
+        let archived = old_scope(&mut store, true)
+            .into_iter()
+            .filter(|slot| matches!(slot, Slot::Archived(_)))
+            .collect::<Vec<_>>();
+        let expected = archive_index_from_iter(
+            archived.iter().map(|slot| store.slot_record(*slot)),
+            archive_size(&store.archive_file),
+            store.tz,
+        );
+        assert_eq!(store.archive_index(), expected, "{label}：归档聚合");
     }
     assert!(store.len() <= MATCH_ACTIVE_RECORDS_MAX);
     assert_eq!(store.active_keys_builds, 1, "整段操作序列只现建一次");
@@ -613,14 +631,14 @@ fn active_key_memo_invalidation_conditions() {
 
     // 漏了同步的写入点（模拟）：bump_revision 见不到 synced → 整份作废，下次现建
     store.records.push(clean(&legacy(T0 + 13 * MIN, "c")));
-    store.bump_revision();
+    store.bump_revision(None);
     assert!(store.active_keys.is_none(), "漏同步的写入：作废");
     let _ = store.scope(true);
     assert_eq!(store.active_keys_builds, 2);
     assert_memo_matches_recompute(&store, "漏同步后现建");
 
     // 只推代次、没有写入点同步：同样作废
-    store.bump_revision();
+    store.bump_revision(None);
     assert!(store.active_keys.is_none(), "代次推进而未同步：作废");
     let _ = store.page(0, 10, None, Some("ts:1"), false);
     assert_eq!(store.active_keys_builds, 3, "游标分页同样走记忆");
@@ -631,7 +649,7 @@ fn active_key_memo_invalidation_conditions() {
     let _ = store.scope(true);
     assert_eq!(store.active_keys_builds, 4);
     store.records.pop();
-    store.bump_revision();
+    store.bump_revision(None);
     let _ = store.scope(true);
     assert_eq!(store.active_keys_builds, 5);
     assert_memo_matches_recompute(&store, "条数核对后现建");
@@ -666,8 +684,8 @@ fn active_key_memo_invalidation_conditions() {
     assert!(store.active_keys.is_none(), "清除成功：作废");
     assert!(store.scope(true).is_empty());
     assert_eq!(
-        store.active_keys_builds, 5,
-        "归档也空了：范围不用去重，不建"
+        store.active_keys_builds, 6,
+        "全局排序也使用键缓存；空表只建一次"
     );
     assert!(store.active_key_set().is_empty());
     assert_eq!(store.active_keys_builds, 6);

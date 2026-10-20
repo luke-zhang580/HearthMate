@@ -365,6 +365,19 @@ impl HealthTrackingHttpClient {
 }
 
 impl HttpClient for HealthTrackingHttpClient {
+    fn fetch_response_limited_with_progress(
+        &self,
+        req: &HttpRequest,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<super::http_client::HttpResponse, HttpError> {
+        let planned = self.health.planned(req);
+        let out = self
+            .inner
+            .fetch_response_limited_with_progress(&planned, progress);
+        self.health.record(NetSample::of_result(&out));
+        out
+    }
+
     fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
         let planned = self.health.planned(req);
         let out = self.inner.fetch_bytes_limited(&planned);
@@ -649,5 +662,26 @@ mod tests {
         assert!(health.take_changed(), "reset 退出离线快照模式也要广播");
         health.reset();
         assert!(!health.take_changed(), "本来就正常时 reset 不算翻转");
+        let stub = Arc::new(crate::net::http_client::StubHttpClient::new());
+        stub.route_response(
+            &req.url,
+            crate::net::http_client::HttpResponse {
+                status: 304,
+                body: Vec::new(),
+                etag: Some("\"v1\"".into()),
+                last_modified: None,
+            },
+        );
+        let client = HealthTrackingHttpClient::new(stub, health.clone());
+        let reply = client
+            .fetch_response_limited_with_progress(&req, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(reply.status, 304);
+        assert_eq!(
+            reply.etag.as_deref(),
+            Some("\"v1\""),
+            "健康装饰器须透传响应头"
+        );
+        assert!(!health.status().slow);
     }
 }

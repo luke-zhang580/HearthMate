@@ -17,6 +17,7 @@ pub mod leaderboard;
 pub mod meta_decks;
 pub mod orchestrate;
 pub mod parse;
+pub mod runtime;
 pub mod service;
 pub mod slices;
 

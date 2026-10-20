@@ -396,7 +396,7 @@ pub struct ArchetypeDb {
     /// 当前生效文件的来源（WP-4A）。
     origin: ArchetypeOrigin,
     /// 本机历史：原型 id → 该原型对手出过的牌（WP-4A / F1-09；换库时保留）。
-    history: IndexMap<String, super::predict::ArchetypeHistory>,
+    history: std::sync::Arc<IndexMap<String, super::predict::ArchetypeHistory>>,
     /// 历史索引对应的战绩版本号（`None` = 还没建过）。
     history_revision: Option<i64>,
 }
@@ -674,10 +674,10 @@ impl ArchetypeDb {
     /// 换本机历史索引（见 [`super::predict::build_archetype_history`]）。
     pub fn set_history(
         &mut self,
-        history: IndexMap<String, super::predict::ArchetypeHistory>,
+        history: impl Into<std::sync::Arc<IndexMap<String, super::predict::ArchetypeHistory>>>,
         revision: i64,
     ) {
-        self.history = history;
+        self.history = history.into();
         self.history_revision = Some(revision);
     }
 

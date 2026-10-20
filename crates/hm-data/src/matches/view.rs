@@ -38,6 +38,66 @@ use hm_core::types::{
 use indexmap::IndexMap;
 
 use super::filter::MatchFilter;
+
+/// 列表只投影当前七列与交互标记，不克隆回放数组、备注正文或未知持久化字段。
+#[must_use]
+pub fn match_page_row(
+    record: &MatchRecord,
+    key: &str,
+    archived: bool,
+) -> hm_core::ipc::MatchPageRow {
+    hm_core::ipc::MatchPageRow {
+        record_key: key.to_owned(),
+        ts: record.ts,
+        result: record.result.clone(),
+        turns: record.turns,
+        duration_sec: record.duration_sec,
+        game_type: record.game_type.clone(),
+        my_class: record.my_class.clone(),
+        opp_class: record.opp_class.clone(),
+        opp_name: record.opp_name.clone(),
+        bg_place: record.bg_place,
+        bg_hero_name: record.bg_hero_name.clone(),
+        bg_hero_base_id: record
+            .bg_hero_card_id
+            .as_deref()
+            .filter(|id| !id.is_empty() && is_battlegrounds_type(record.game_type.as_deref()))
+            .map(|id| hm_core::bg::hero_picks::bg_hero_base_id(id).to_owned()),
+        archived: archived.then_some(true),
+        has_note: record
+            .note
+            .as_deref()
+            .is_some_and(|note| !note.trim().is_empty()),
+    }
+}
+
+/// 明细只在展开时取；原始调度数据派生成界面所需的留牌对比。
+#[must_use]
+pub fn match_detail(
+    record: MatchRecord,
+    key: String,
+    revision: u64,
+) -> hm_core::ipc::MatchDetailReply {
+    hm_core::ipc::MatchDetailReply {
+        record_key: key,
+        revision,
+        deck_name: record.deck_name,
+        format_type: record.format_type,
+        coin_play: record.coin_play,
+        note: record.note,
+        mulligan_view: record
+            .mulligan
+            .as_ref()
+            .and_then(super::insights::match_mulligan_view),
+        timeline: record.timeline,
+        my_played: record.my_played,
+        opp_played: record.opp_played,
+        has_replay_source: record
+            .source_key
+            .as_deref()
+            .is_some_and(|key| !key.is_empty()),
+    }
+}
 use super::record::{
     match_rank_score, match_rate_from_wl, place_tone, rank_label, wr_tone, MATCH_ACTIVE_RECORDS_MAX,
 };
@@ -272,6 +332,7 @@ fn match_rank_series(records: &[&MatchRecord]) -> MatchRankSeriesVM {
             .map(|p| MatchRankPointVM {
                 ts: p.ts,
                 score: p.score,
+                label: rank_label(p.rank),
             })
             .collect(),
         last: shown.last().and_then(|p| rank_label(p.rank)),
@@ -883,6 +944,9 @@ mod tests {
             ("", "")
         );
         assert_eq!((series.other_formats, series.omitted), (0, 0));
+        assert_eq!(series.points[0].label, tier_label(RankTier::Bronze, 9));
+        assert_eq!(series.points[1].label, tier_label(RankTier::Bronze, 6));
+        assert_eq!(series.points[2].label, series.last);
         assert_eq!(
             series.last,
             Some(RankLabelVM {
@@ -1322,5 +1386,74 @@ mod tests {
             .rank_series
             .as_ref()
             .is_some_and(|s| s.points.is_empty()));
+    }
+}
+
+/// 战绩行在「卡组战绩 / 重逢战绩」上只用到这几列。
+#[derive(Debug, Clone)]
+pub struct MatchLite {
+    /// 落库时的卡组码；`matchesShareDeckList` 按牌表比，不是按码逐字比
+    pub deck_code: Option<String>,
+    /// `deck_code` 的牌表指纹，**在这里算一次**。
+    ///
+    /// 直接在每帧里调 `matches_share_deck_list` 的话，活动集每一行都要 base64 解码 +
+    /// 序列化两遍（`deck_list_fingerprint` 对两侧各跑一次），2000 条实测 ~22 ms/帧（release），
+    /// 而这段跑在 `Ctx` 互斥锁内。TS 侧 `withDeckRecord` 按 `(卡组码, matchesRevision)`
+    /// 记忆化，整个扫描只在换卡组或新落库时跑一次——这里用同样的口径：指纹随版本号算一次，
+    /// 帧里只剩字符串比较。
+    pub deck_fingerprint: Option<String>,
+    pub opp_name: Option<String>,
+    pub result: String,
+    /// 对局类型（IR2-I-01）：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
+    /// 卡组战绩读时按它排除；战棋「前四记 WON」也不进重逢战绩。
+    pub game_type: Option<String>,
+}
+
+impl MatchLite {
+    /// 与当前卡组是否同牌表。语义逐条对齐 `matches_share_deck_list`：
+    /// 两边都非空 → 先逐字比码，再比指纹，且**本行指纹必须存在**（解不开的码不算命中）。
+    #[must_use]
+    pub fn shares_deck_list(&self, code: &str, code_fingerprint: Option<&str>) -> bool {
+        let Some(mine) = self.deck_code.as_deref().filter(|c| !c.is_empty()) else {
+            return false;
+        };
+        if code.is_empty() {
+            return false;
+        }
+        if mine == code {
+            return true;
+        }
+        self.deck_fingerprint.is_some() && self.deck_fingerprint.as_deref() == code_fingerprint
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArenaMatchRow {
+    pub ts: i64,
+    pub game_type: Option<String>,
+    pub result: String,
+    pub deck_code: Option<String>,
+}
+
+impl ArenaMatchRow {
+    pub fn from_records(records: &[hm_core::types::MatchRecord]) -> Vec<Self> {
+        records
+            .iter()
+            .filter(|r| {
+                matches!(
+                    hm_core::game_type::GameType::of(r.game_type.as_deref()),
+                    Some(
+                        hm_core::game_type::GameType::Arena
+                            | hm_core::game_type::GameType::UndergroundArena
+                    )
+                )
+            })
+            .map(|r| Self {
+                ts: r.ts,
+                game_type: r.game_type.clone(),
+                result: r.result.clone(),
+                deck_code: r.deck_code.clone(),
+            })
+            .collect()
     }
 }

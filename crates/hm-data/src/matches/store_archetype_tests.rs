@@ -84,6 +84,69 @@ fn write_old_snapshot(path: &Path, recs: &[Value]) {
 }
 
 #[test]
+fn missing_classes_backfill_preserves_backup_notes_and_rekeys_legacy_records() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let file = dir.path().join("matches.json");
+    let mut old = old_rec(1, "GT_RANKED", "", &["A"]);
+    old.as_object_mut().expect("记录").remove("sourceKey");
+    write_old_snapshot(&file, &[old]);
+    let mut store = MatchStore::open(&file, opts());
+    let before = store.records()[0].clone();
+    let old_key = store.active_key_set().into_iter().next().expect("键");
+    let rev = store.revision;
+    assert_eq!(
+        store
+            .backfill_classes(|_| (Some("WARRIOR".into()), Some("HUNTER".into())))
+            .expect("回填"),
+        1
+    );
+    assert_eq!(store.records()[0].my_class.as_deref(), Some("MAGE"));
+    assert_eq!(store.records()[0].opp_class.as_deref(), Some("HUNTER"));
+    assert_eq!(store.records()[0].note, before.note);
+    assert!(store.revision > rev);
+    assert!(!store.active_key_set().contains(&old_key));
+    let reset = store.page_view(MatchListQuery {
+        limit: 200,
+        since_revision: Some(rev),
+        oldest_key: Some(&old_key),
+        ..MatchListQuery::default()
+    });
+    assert!(reset.reset, "职业回填可能改变身份和筛选，旧游标同包重置");
+    assert_eq!(reset.records[0].opp_class.as_deref(), Some("HUNTER"));
+    let backup = append_suffix(&file, ".pre-class-backfill-1700000000000");
+    let saved: Vec<MatchRecord> =
+        serde_json::from_slice(&fs::read(backup).expect("备份")).expect("JSON");
+    assert_eq!(saved, vec![before]);
+    drop(store);
+    let mut reopened = MatchStore::open(&file, opts());
+    assert_eq!(reopened.records()[0].opp_class.as_deref(), Some("HUNTER"));
+    assert_eq!(
+        reopened
+            .backfill_classes(|_| panic!("完整记录无需查表"))
+            .expect("幂等"),
+        0
+    );
+}
+
+#[test]
+fn failed_class_backfill_does_not_publish_uncommitted_classes() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let file = dir.path().join("matches.json");
+    write_old_snapshot(&file, &[old_rec(1, "GT_RANKED", "", &["A"])]);
+    let mut store = MatchStore::open(&file, opts());
+    let before = store.records().to_vec();
+    let rev = store.revision;
+    store.compact_stop_after = Some("backfill-checkpoint");
+    assert!(store
+        .backfill_classes(|_| (None, Some("HUNTER".into())))
+        .is_err());
+    assert_eq!(store.records(), before);
+    assert_eq!(store.revision, rev);
+    drop(store);
+    assert_eq!(MatchStore::open(&file, opts()).records(), before);
+}
+
+#[test]
 fn old_matches_json_reads_and_backfills_only_missing() {
     let dir = tempfile::tempdir().expect("临时目录");
     let file = dir.path().join("matches.json");

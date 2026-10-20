@@ -275,10 +275,12 @@ impl CloudStatsService {
     ///   `configure_slice` 清空再逐个记」同口径；
     /// - `false`（按需补拉，如竞技场职业分表）：只按键覆盖副本碰过的端点。
     ///
-    /// 两个时间戳只累进（D-04），告警去重集合取并集；切片与开关以副本为准。
+    /// 两个时间戳只累进（D-04），告警去重集合取并集；只有整轮刷新更新切片与开关。
     pub fn absorb_round(&mut self, round: Self, full_round: bool) {
         if full_round {
             self.endpoint_status_by_name = round.endpoint_status_by_name;
+            self.slice = round.slice;
+            self.enabled = round.enabled;
         } else {
             for (name, status) in round.endpoint_status_by_name {
                 self.endpoint_status_by_name.insert(name, status);
@@ -292,8 +294,6 @@ impl CloudStatsService {
         if let Some(at) = round.stale_updated_at {
             self.note_stale(at);
         }
-        self.slice = round.slice;
-        self.enabled = round.enabled;
     }
 
     fn arena_time(&self) -> String {
@@ -1632,25 +1632,41 @@ mod tests {
         assert!(parse_envelope_head(r#"{"data":{},"fetchedAt":1}"#).is_none());
     }
 
-    /// 工作副本回来提交：时间戳只累进，切片与开关以副本为准（hm-app 的锁外刷新，AR-01）。
+    /// 工作副本回来提交：时间戳只累进，晚到分表不得回滚整轮刷新的切片与开关。
     #[test]
     fn absorb_round_keeps_timestamps_monotonic() {
         let dir = tmp_dir("absorb");
         let clock = Arc::new(FixedClock::new(1_000.0));
         let mut live = service(&dir, clock);
         live.updated_at = Some(500.0);
+        let mut partial = live.clone();
         let mut round = live.clone();
         round.updated_at = Some(400.0);
         round.stale_updated_at = Some(300.0);
         round.enabled = false;
+        round.configure_slice(&CloudSlice {
+            constructed_format: Some("wild".into()),
+            arena_time_slice: Some("past-3".into()),
+            ..slices::default_cloud_slice()
+        });
         live.absorb_round(round, true);
         assert_eq!(live.updated_at, Some(500.0), "旧副本不得让 updated_at 倒退");
         assert_eq!(live.stale_updated_at, Some(300.0));
         assert!(!live.enabled);
-        let mut round = live.clone();
-        round.updated_at = Some(900.0);
-        live.absorb_round(round, false);
+        assert_eq!(live.constructed_format(), "wild");
+        assert_eq!(live.arena_time(), "past-3");
+        partial.updated_at = Some(900.0);
+        partial.stale_updated_at = Some(200.0);
+        live.absorb_round(partial, false);
         assert_eq!(live.updated_at, Some(900.0));
+        assert_eq!(live.stale_updated_at, Some(300.0));
+        assert!(!live.enabled, "晚到分表不得重新打开云统计");
+        assert_eq!(
+            live.constructed_format(),
+            "wild",
+            "晚到分表不得回滚构筑环境"
+        );
+        assert_eq!(live.arena_time(), "past-3", "晚到分表不得回滚竞技场时间窗");
     }
 
     #[test]

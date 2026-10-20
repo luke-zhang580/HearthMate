@@ -345,6 +345,7 @@ pub struct ArenaPackageBook {
     groups: IndexMap<String, ArenaPackageGroup>,
     index: Arc<ArenaPackageIndex>,
     dirty: bool,
+    revision: u64,
     /// 读盘 I/O 失败：保留原文件，本次启动拒写。
     load_failed: bool,
     /// 坏档没能留下备份：本次启动拒写。
@@ -366,6 +367,7 @@ impl ArenaPackageBook {
             groups: IndexMap::new(),
             index: Arc::new(ArenaPackageIndex::default()),
             dirty: false,
+            revision: 0,
             load_failed: false,
             snapshot_unprotected: false,
             newer_version: false,
@@ -506,6 +508,7 @@ impl ArenaPackageBook {
             return true;
         }
         self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
         if self.persist_debounce_ms == 0 {
             self.write_now();
         }
@@ -536,17 +539,36 @@ impl ArenaPackageBook {
         if self.write_blocked() {
             return false;
         }
-        match write_json_atomic(
-            &self.file,
-            &BookFile {
-                version: ARENA_PACKAGE_BOOK_VERSION,
-                groups: &self.groups,
-            },
-            Some(1),
-            AtomicWriteOptions::durable(),
-        ) {
+        let job = self.flush_job();
+        self.finish_flush(job.revision, job.write())
+    }
+
+    fn flush_job(&self) -> ArenaPackageFlushJob {
+        ArenaPackageFlushJob {
+            file: self.file.clone(),
+            groups: self.groups.clone(),
+            revision: self.revision,
+        }
+    }
+
+    /// 锁内只取快照；调用方在竞技场落盘闸下、存储锁外写入。
+    pub fn begin_flush(&self) -> ArenaPackageFlushStep {
+        if !self.dirty {
+            ArenaPackageFlushStep::Clean
+        } else if self.write_blocked() {
+            ArenaPackageFlushStep::Blocked
+        } else {
+            ArenaPackageFlushStep::Write(self.flush_job())
+        }
+    }
+
+    /// 写盘期间新学到的组保留脏标记，下一次冲刷再写。
+    pub fn finish_flush(&mut self, revision: u64, result: Result<(), crate::fs::FsError>) -> bool {
+        match result {
             Ok(()) => {
-                self.dirty = false;
+                if revision == self.revision {
+                    self.dirty = false;
+                }
                 self.issue_list
                     .retain(|item| item.kind != StoreIssueKind::PersistFailed);
                 self.persist_warned = false;
@@ -568,6 +590,42 @@ impl ArenaPackageBook {
                 false
             }
         }
+    }
+}
+
+/// 竞技场组卡表的锁外写盘计划。
+#[derive(Debug)]
+pub enum ArenaPackageFlushStep {
+    Clean,
+    Blocked,
+    Write(ArenaPackageFlushJob),
+}
+
+#[derive(Debug)]
+pub struct ArenaPackageFlushJob {
+    file: PathBuf,
+    groups: IndexMap<String, ArenaPackageGroup>,
+    revision: u64,
+}
+
+impl ArenaPackageFlushJob {
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// # Errors
+    /// 返回原子写入错误，交回 `finish_flush` 记录。
+    pub fn write(&self) -> Result<(), crate::fs::FsError> {
+        write_json_atomic(
+            &self.file,
+            &BookFile {
+                version: ARENA_PACKAGE_BOOK_VERSION,
+                groups: &self.groups,
+            },
+            Some(1),
+            AtomicWriteOptions::durable(),
+        )
     }
 }
 
@@ -845,6 +903,27 @@ mod tests {
         assert!(deferred.is_dirty() && !deferred_file.exists());
         assert!(deferred.flush());
         assert!(!deferred.is_dirty() && deferred_file.exists());
+    }
+
+    #[test]
+    fn out_of_lock_flush_keeps_changes_learned_during_write() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join(ARENA_PACKAGE_BOOK_FILE);
+        let mut book = ArenaPackageBook::open(&file, Clock::Fixed(1), 250);
+        let (choices, mut packages) = frame_owned();
+        book.learn(&choices, &packages);
+        let ArenaPackageFlushStep::Write(job) = book.begin_flush() else {
+            panic!("待写作业")
+        };
+        packages[0].push("A_NEW".into());
+        book.learn(&choices, &packages);
+        assert!(book.finish_flush(job.revision(), job.write()));
+        assert!(book.is_dirty());
+        assert!(book.flush());
+        let reopened = ArenaPackageBook::open(&file, Clock::Fixed(1), 250);
+        assert!(reopened.groups()[&choices[0]]
+            .members
+            .contains(&"A_NEW".to_owned()));
     }
 
     /// 根级坏档：改名 `.corrupt-<ts>` 让位、记 issue、从空表开始，之后照常可写。

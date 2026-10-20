@@ -8,10 +8,46 @@
 //! 键是**字符串化的 dbfId**（TS `String(c.id)`），与 TS 逐字节兼容。
 
 use crate::net::http_client::{HttpClient, HttpError, HttpRequest};
+use hm_core::ipc::DeckConstructionCard;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
+
+/// 同一套官网全分页响应中的构筑事实；不混用 HSJSON build 号。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ConstructionData {
+    pub v: u8,
+    pub source: String,
+    pub revision: String,
+    pub covered: Vec<i64>,
+    pub cards: IndexMap<String, DeckConstructionCard>,
+}
+
+impl ConstructionData {
+    pub fn card(&self, dbf: i64) -> Option<DeckConstructionCard> {
+        self.covered.binary_search(&dbf).ok()?;
+        Some(
+            self.cards
+                .get(&dbf.to_string())
+                .cloned()
+                .unwrap_or_default(),
+        )
+    }
+
+    fn valid(&self) -> bool {
+        self.v == 1
+            && !self.covered.is_empty()
+            && self.covered.len() <= MAX_TOTAL_CARDS
+            && self.covered.iter().all(|&id| id > 0)
+            && self.covered.windows(2).all(|w| w[0] < w[1])
+            && self.cards.iter().all(|(id, c)| {
+                id.parse::<i64>()
+                    .is_ok_and(|id| self.covered.binary_search(&id).is_ok())
+                    && c.copy_of_card_ids.iter().all(|&id| id > 0)
+            })
+    }
+}
 
 /// 官网衍生关系快照。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -20,6 +56,8 @@ pub struct RelatedData {
     pub children: IndexMap<String, Vec<i64>>,
     /// dbfId → 母卡 dbfId。
     pub parents: IndexMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub construction: Option<ConstructionData>,
 }
 
 /// 空快照（TS 的 `emptyRelatedData`）。
@@ -77,6 +115,9 @@ pub fn is_valid_related_data(v: &Value) -> bool {
         }
     }
     parents.iter().all(|(id, p)| is_dbf_key(id) && is_dbf_id(p))
+        && o.get("construction").is_none_or(|v| {
+            serde_json::from_value::<ConstructionData>(v.clone()).is_ok_and(|c| c.valid())
+        })
 }
 
 /// 衍生关系快照的条目数口径（母卡条目 + 衍生卡条目）。劣化闸门用。
@@ -94,7 +135,6 @@ pub struct RelatedFetchError {
     pub attempts: i64,
 }
 
-const API: &str = "https://hearthstone.blizzard.com/en-us/api/cards";
 const PAGE_SIZE: usize = 500;
 /// 每页最多尝试次数（1 次首发 + 2 次重试）。
 pub const DEFAULT_PAGE_MAX_ATTEMPTS: u32 = 3;
@@ -107,8 +147,8 @@ const PAGE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 /// 单页抓取 URL（逐字符与 TS 一致）。
 #[must_use]
-pub fn related_page_url(page: i64) -> String {
-    format!("{API}?locale=en_US&collectible=0,1&pageSize={PAGE_SIZE}&page={page}")
+pub fn related_page_url(api_base: &str, page: i64) -> String {
+    format!("{api_base}?locale=en_US&collectible=0,1&pageSize={PAGE_SIZE}&page={page}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +162,7 @@ struct CardsPageRow {
     id: i64,
     child_ids: Option<Vec<i64>>,
     parent_id: Option<i64>,
+    construction: DeckConstructionCard,
 }
 
 /// 页面结构校验（确定性失败，不在重试范围内）。
@@ -170,12 +211,48 @@ fn parse_cards_page(raw: &Value, page: i64) -> Result<CardsPage, String> {
             id,
             child_ids,
             parent_id,
+            construction: parse_construction(card)
+                .map_err(|reason| format!("invalid cards payload at page {page}: {reason}"))?,
         });
     }
     Ok(CardsPage {
         page_count,
         cards: out,
     })
+}
+
+fn parse_construction(
+    card: &serde_json::Map<String, Value>,
+) -> Result<DeckConstructionCard, String> {
+    let mut facts = DeckConstructionCard::default();
+    if let Some(value) = card.get("copyOfCardId").filter(|v| !v.is_null()) {
+        facts.copy_of_card_ids = if let Some(id) = value.as_i64().filter(|_| is_dbf_id(value)) {
+            vec![id]
+        } else {
+            value
+                .as_array()
+                .filter(|v| v.iter().all(is_dbf_id))
+                .ok_or("copyOfCardId")?
+                .iter()
+                .filter_map(Value::as_i64)
+                .collect()
+        };
+        facts.copy_of_card_ids.sort_unstable();
+        facts.copy_of_card_ids.dedup();
+    }
+    if let Some(value) = card.get("bannedFromSideboard") {
+        facts.banned_from_sideboard = match value {
+            Value::Bool(v) => *v,
+            Value::Number(v) if v.as_i64() == Some(1) => true,
+            Value::Number(v) if v.as_i64() == Some(0) => false,
+            _ => return Err("bannedFromSideboard".into()),
+        };
+    }
+    facts.primary_beast = card.get("minionTypeId").and_then(Value::as_i64) == Some(20);
+    if let Some(value) = card.get("sideboard").filter(|v| !v.is_null()) {
+        facts.sideboard = Some(serde_json::from_value(value.clone()).map_err(|_| "sideboard")?);
+    }
+    Ok(facts)
 }
 
 /// 分页全量抓取官网衍生关系（TS 的 `fetchRelatedFromBlizzard`）。
@@ -187,9 +264,15 @@ fn parse_cards_page(raw: &Value, page: i64) -> Result<CardsPage, String> {
 /// 任一页传输或结构校验失败、总量越界，返回 [`RelatedFetchError`]。
 pub fn fetch_related_from_blizzard(
     http: &dyn HttpClient,
+    api_base: &str,
     mut on_progress: impl FnMut(i64, i64),
 ) -> Result<RelatedData, RelatedFetchError> {
     let mut data = empty_related_data();
+    let mut construction = ConstructionData {
+        v: 1,
+        source: api_base.to_owned(),
+        ..ConstructionData::default()
+    };
     let mut total_cards = 0usize;
     let mut total_edges = 0usize;
     let mut page_count: Option<i64> = None;
@@ -201,7 +284,7 @@ pub fn fetch_related_from_blizzard(
             }
         }
         let req = HttpRequest::new(
-            related_page_url(page),
+            related_page_url(api_base, page),
             PAGE_MAX_BYTES,
             Duration::from_millis(DEFAULT_PAGE_TIMEOUT_MS),
         )
@@ -247,6 +330,12 @@ pub fn fetch_related_from_blizzard(
             });
         }
         for c in &json.cards {
+            construction.covered.push(c.id);
+            if c.construction != DeckConstructionCard::default() {
+                construction
+                    .cards
+                    .insert(c.id.to_string(), c.construction.clone());
+            }
             if let Some(kids) = c.child_ids.as_ref().filter(|k| !k.is_empty()) {
                 total_edges += kids.len();
                 if total_edges > MAX_RELATED_EDGES {
@@ -267,6 +356,19 @@ pub fn fetch_related_from_blizzard(
         on_progress(page, json.page_count);
         page += 1;
     }
+    construction.covered.sort_unstable();
+    if construction.covered.windows(2).any(|w| w[0] == w[1]) {
+        return Err(RelatedFetchError {
+            message: "duplicate official card id across pages".into(),
+            page,
+            attempts: 1,
+        });
+    }
+    construction.cards.sort_keys();
+    let bytes = serde_json::to_vec(&(&construction.covered, &construction.cards))
+        .expect("构筑元数据可序列化");
+    construction.revision = hm_core::util::sha256_hex(&bytes);
+    data.construction = Some(construction);
     Ok(data)
 }
 
@@ -305,6 +407,7 @@ mod tests {
     #[test]
     fn entry_count_counts_both_sides() {
         let data = RelatedData {
+            construction: None,
             children: IndexMap::from([("1".to_string(), vec![2, 3])]),
             parents: IndexMap::from([("2".to_string(), 1), ("3".to_string(), 1)]),
         };
@@ -315,26 +418,49 @@ mod tests {
     fn fetch_walks_all_pages_and_builds_both_indexes() {
         let stub = StubHttpClient::new();
         stub.route_json(
-            related_page_url(1),
-            &json!({ "pageCount": 2, "cards": [{ "id": 1, "childIds": [10, 11] }] }),
+            related_page_url(crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE, 1),
+            &json!({ "pageCount": 2, "cards": [{ "id": 1, "childIds": [10, 11], "copyOfCardId": [2, 3], "bannedFromSideboard": 1,
+                "sideboard": {"maxSideboardCards": 3,"sideboardIgnoresClass": false,"sideboardCardsCountAsMax": false} }] }),
         );
         stub.route_json(
-            related_page_url(2),
+            related_page_url(crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE, 2),
             &json!({ "pageCount": 2, "cards": [{ "id": 10, "parentId": 1 }] }),
         );
         let mut pages = Vec::new();
-        let data =
-            fetch_related_from_blizzard(&stub, |p, total| pages.push((p, total))).expect("fetch");
+        let data = fetch_related_from_blizzard(
+            &stub,
+            crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+            |p, total| pages.push((p, total)),
+        )
+        .expect("fetch");
         assert_eq!(pages, vec![(1, 2), (2, 2)]);
         assert_eq!(data.children.get("1"), Some(&vec![10, 11]));
         assert_eq!(data.parents.get("10"), Some(&1));
+        let facts = data.construction.as_ref().expect("同页提取构筑事实");
+        assert_eq!(facts.covered, [1, 10]);
+        assert_eq!(facts.card(1).unwrap().copy_of_card_ids, [2, 3]);
+        assert!(facts.card(1).unwrap().banned_from_sideboard);
+        assert!(!facts.card(10).unwrap().banned_from_sideboard);
+        assert!(
+            facts.card(11).is_none(),
+            "childIds 不意味着该卡的构筑元数据已覆盖"
+        );
+        assert!(is_valid_related_data(&serde_json::to_value(&data).unwrap()));
     }
 
     #[test]
     fn fetch_reports_page_and_attempts_on_transport_failure() {
         let stub = StubHttpClient::new();
-        stub.route_status(related_page_url(1), 503);
-        let err = fetch_related_from_blizzard(&stub, |_, _| {}).expect_err("should fail");
+        stub.route_status(
+            related_page_url(crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE, 1),
+            503,
+        );
+        let err = fetch_related_from_blizzard(
+            &stub,
+            crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+            |_, _| {},
+        )
+        .expect_err("should fail");
         assert_eq!(err.page, 1);
         assert_eq!(err.attempts, i64::from(DEFAULT_PAGE_MAX_ATTEMPTS));
         assert!(err.message.contains("HTTP 503"), "{}", err.message);
@@ -343,9 +469,20 @@ mod tests {
     #[test]
     fn fetch_rejects_inconsistent_page_count() {
         let stub = StubHttpClient::new();
-        stub.route_json(related_page_url(1), &json!({ "pageCount": 2, "cards": [] }));
-        stub.route_json(related_page_url(2), &json!({ "pageCount": 3, "cards": [] }));
-        let err = fetch_related_from_blizzard(&stub, |_, _| {}).expect_err("should fail");
+        stub.route_json(
+            related_page_url(crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE, 1),
+            &json!({ "pageCount": 2, "cards": [] }),
+        );
+        stub.route_json(
+            related_page_url(crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE, 2),
+            &json!({ "pageCount": 3, "cards": [] }),
+        );
+        let err = fetch_related_from_blizzard(
+            &stub,
+            crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+            |_, _| {},
+        )
+        .expect_err("should fail");
         assert!(
             err.message.contains("inconsistent pageCount"),
             "{}",

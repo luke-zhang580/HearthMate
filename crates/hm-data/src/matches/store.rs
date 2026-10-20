@@ -56,6 +56,7 @@
 //! | `archiveIndex` / `archivedCount` / `archiveMonths` | 同名 snake_case |
 //! | `MATCH_STORE_UNPROTECTED` | [`MatchStoreError::Unprotected`] |
 
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,10 +72,9 @@ use serde_json::{json, Value};
 
 use super::archive::{
     add_summary_result, append_match_archive, archive_index_from_iter, archive_size,
-    decode_archive_index, match_archive_index_path, match_archive_path,
-    match_archive_pre_clear_path, match_pending_pre_clear_path, read_match_archive_line_at,
-    read_match_archive_lines, read_match_archive_lines_upto, ArchiveAppend, ArchiveLine,
-    MatchArchiveIndex,
+    match_archive_index_path, match_archive_path, match_archive_pre_clear_path,
+    match_pending_pre_clear_path, read_match_archive_line_at, read_match_archive_lines,
+    read_match_archive_lines_upto, ArchiveAppend, ArchiveLine, MatchArchiveIndex,
 };
 use super::filter::{matches_filter, MatchFilter};
 use super::record::{
@@ -100,10 +100,34 @@ const SUMMARY_CACHE_MAX: usize = 16;
 /// `summary_reply()` 回包缓存条数上限（M-09）：回包带逐局序列（段位折线 / MMR 曲线各 ≤2000 点），一份最多
 /// 约 200 KB，所以比摘要本体的 [`SUMMARY_CACHE_MAX`] 少；常见用法是战绩页在几组筛选之间来回切。
 const SUMMARY_REPLY_CACHE_MAX: usize = 8;
-/// `deckStats()` 记忆化缓存条数上限（TS `DECK_STATS_CACHE_MAX`）。
-const DECK_STATS_CACHE_MAX: usize = 64;
+/// 容纳卡组库 200 套的整批统计，避免一次查询立即淘汰同批结果。
+const DECK_STATS_CACHE_MAX: usize = 256;
 /// 卡组码指纹记忆化上限（TS `FINGERPRINT_CACHE_MAX`）。
 const FINGERPRINT_CACHE_MAX: usize = 4096;
+/// 仅存稳定键，不保留重型记录。断档或批量改写在同次查询中退回首页快照。
+const MATCH_CHANGES_MAX: usize = 256;
+const MATCH_CHANGE_KEYS_MAX: usize = 512;
+const MATCH_DELTA_KEYS_MAX: usize = 64;
+
+#[derive(Debug)]
+struct MatchChange {
+    revision: u64,
+    keys: Vec<String>,
+}
+
+/// 列表查询：首页、向前翻页和已加载窗口的版本增量共用筛选与投影。
+#[derive(Debug, Default)]
+pub struct MatchListQuery<'a> {
+    pub sort: hm_core::match_sort::MatchSort,
+    pub offset: i64,
+    pub limit: i64,
+    pub filter: Option<&'a MatchFilter>,
+    pub include_archived: bool,
+    pub before: Option<&'a str>,
+    pub base_revision: Option<u64>,
+    pub since_revision: Option<u64>,
+    pub oldest_key: Option<&'a str>,
+}
 
 /// 战绩存储的错误。
 #[derive(Debug, thiserror::Error)]
@@ -133,12 +157,12 @@ pub enum MatchStoreError {
 ///
 /// 不借用存储：调用方在 matches 锁内取到它就放锁，[`Self::into_records`] 在锁外读归档、
 /// 反序列化、去重。
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct MatchExportSnapshot {
     /// 取快照时的活动集（时间升序）。
     active: Vec<MatchRecord>,
-    /// 含归档时：归档路径与取快照那一刻的字节数（只读这么多，之后的滚动追加不进本次导出）。
-    archive: Option<(PathBuf, u64)>,
+    /// 句柄绑定取快照时的文件；清除原子换档后仍可读取原前缀。
+    archive: Option<Result<(fs::File, u64), std::io::Error>>,
 }
 
 impl MatchExportSnapshot {
@@ -147,10 +171,10 @@ impl MatchExportSnapshot {
     /// （回到锁内经 [`MatchStore::note_export_archive_read`] 记 issue）。
     #[must_use]
     pub fn into_records(self) -> (Vec<MatchRecord>, Option<std::io::Error>) {
-        let Some((file, limit)) = self.archive else {
+        let Some(archive) = self.archive else {
             return (self.active, None);
         };
-        match read_match_archive_lines_upto(&file, limit) {
+        match archive.and_then(|(file, limit)| read_match_archive_lines_upto(file, limit)) {
             Ok(lines) => (merge_archive_before_active(lines, self.active), None),
             Err(error) => (self.active, Some(error)),
         }
@@ -159,10 +183,9 @@ impl MatchExportSnapshot {
 
 /// 归档行（去重后、按时刻排序）+ 活动集（B4-01 / IR-C-07 的去重口径）。
 fn merge_archive_before_active(
-    mut lines: Vec<ArchiveLine>,
+    lines: Vec<ArchiveLine>,
     active: Vec<MatchRecord>,
 ) -> Vec<MatchRecord> {
-    lines.sort_by_key(|l| l.record.ts);
     let active_keys: std::collections::HashSet<String> =
         active.iter().map(match_record_key).collect();
     let keys: Vec<String> = lines.iter().map(|l| match_record_key(&l.record)).collect();
@@ -180,6 +203,7 @@ fn merge_archive_before_active(
         .map(|(_, line)| line.record)
         .collect();
     out.extend(active);
+    out.sort_by_cached_key(|record| (record.ts, match_record_key(record)));
     out
 }
 
@@ -313,6 +337,25 @@ struct ArchiveCache {
     kept: std::collections::HashMap<String, usize>,
 }
 
+/// 主聚合只计归档；附带的小查询缓存只对同一活动键集合、时区和归档大小有效。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedArchiveIndex {
+    #[serde(flatten)]
+    index: MatchArchiveIndex,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calendar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_query: Option<ArchiveQuery>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveQuery {
+    active_hash: String,
+    index: MatchArchiveIndex,
+}
+
 impl ArchiveCache {
     fn from_lines(size: u64, lines: Vec<ArchiveLine>) -> Self {
         let mut entries: Vec<ArchiveEntry> = lines
@@ -337,8 +380,24 @@ impl ArchiveCache {
     fn rebuild_kept(&mut self) {
         self.kept.clear();
         for (i, entry) in self.entries.iter().enumerate() {
-            self.kept.insert(entry.key.clone(), i);
+            let kept = self.kept.entry(entry.key.clone()).or_insert(i);
+            if entry.offset > self.entries[*kept].offset {
+                *kept = i;
+            }
         }
+    }
+
+    /// 只聚合归档自身的最后版本；活动集变化不能改变这份可持久化的索引。
+    fn index(&self, tz: LocalTz) -> MatchArchiveIndex {
+        archive_index_from_iter(
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(i, entry)| self.kept.get(&entry.key) == Some(i))
+                .map(|(_, entry)| &entry.lite),
+            self.size,
+            tz,
+        )
     }
 
     /// 追加写成功后的增量更新（B4-02）。
@@ -418,7 +477,7 @@ fn replace_keeping_ts_order(
     }
 }
 
-/// 同键重放合并时指纹（[`same_match_fingerprint`] 的身份载荷 + 逐次打出）里哪几项变了，只给字段名（日志不写
+/// 同键重放合并时哪几项变了，只给字段名（日志不写
 /// 对手名 / 卡组码）。牌表与逐次打出的牌和张数都相同、只差卡名时记 `*.name`——卡库语言前后不同（wp18 S-2 诊断）。
 fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static str> {
     fn played_ids(rows: &Option<Vec<hm_core::types::MatchPlayedCard>>) -> Option<Vec<(&str, i64)>> {
@@ -457,6 +516,15 @@ fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static st
         ("bgPlace", old.bg_place != new.bg_place),
         ("bgHeroCardId", old.bg_hero_card_id != new.bg_hero_card_id),
         ("bgHeroName", old.bg_hero_name != new.bg_hero_name),
+        ("bgRating", old.bg_rating != new.bg_rating),
+        ("bgLastCombat", old.bg_last_combat != new.bg_last_combat),
+        ("rank", old.rank != new.rank),
+        ("coinPlay", old.coin_play != new.coin_play),
+        ("oppArchetype", old.opp_archetype != new.opp_archetype),
+        ("mulligan", old.mulligan != new.mulligan),
+        ("bgOfferPicks", old.bg_offer_picks != new.bg_offer_picks),
+        ("note", old.note != new.note),
+        ("extra", old.extra != new.extra),
     ] {
         if differs {
             out.push(name);
@@ -537,6 +605,33 @@ struct DeckStatsAgg {
     by_name_count: i64,
 }
 
+impl DeckStatsAgg {
+    fn into_stats(self, list_key: String) -> DeckStats {
+        let Self {
+            bucket,
+            by_opp,
+            by_name_count,
+        } = self;
+        let by_opp_rows = Some(super::view::wl_bar_rows_by_total(&by_opp));
+        let rate = match_rate_from_wl(bucket.w, bucket.l);
+        DeckStats {
+            scope: "active".to_string(),
+            active_limit: MATCH_ACTIVE_RECORDS_MAX as i64,
+            list_key,
+            w: bucket.w,
+            l: bucket.l,
+            tied: bucket.tied,
+            total: bucket.total,
+            rate,
+            by_opp,
+            by_name_count,
+            by_opp_rows,
+            rate_tone: Some(super::record::wr_tone(rate as f64)),
+            low_sample: Some(bucket.total > 0 && bucket.total < super::view::WL_BAR_SAMPLE_MIN),
+        }
+    }
+}
+
 /// 字符串 → 从 1 起的编号（0 留给「没有」）。
 fn intern_deck_key(map: &mut std::collections::HashMap<String, u32>, key: String) -> u32 {
     let next = u32::try_from(map.len() + 1).unwrap_or(u32::MAX);
@@ -564,34 +659,38 @@ impl DeckStatsIndex {
         id
     }
 
-    /// 「同名 ∪ 同牌表」聚合：语义逐条对齐旧的逐行扫描（同牌表优先；只靠名字命中的计入 `by_name_count`）。
-    fn query(&self, list_key: &str, name: &str) -> DeckStatsAgg {
-        let list = if list_key.is_empty() {
-            None
-        } else {
-            self.list_ids.get(list_key).copied()
-        };
-        let name = if name.is_empty() {
-            None
-        } else {
-            self.name_ids.get(name).copied()
-        };
-        let mut out = DeckStatsAgg::default();
-        if list.is_none() && name.is_none() {
-            return out;
+    /// 一次扫描分发到整批查询；同牌表优先，同名命中只补一次，保留对手桶原始顺序。
+    fn query_many(&self, queries: &[(&str, &str)]) -> Vec<DeckStatsAgg> {
+        let mut lists: std::collections::HashMap<u32, Vec<usize>> = Default::default();
+        let mut names: std::collections::HashMap<u32, Vec<usize>> = Default::default();
+        let mut query_lists = Vec::with_capacity(queries.len());
+        let mut out: Vec<_> = queries.iter().map(|_| DeckStatsAgg::default()).collect();
+        for (i, (list, name)) in queries.iter().enumerate() {
+            let list = self.list_ids.get(*list).copied();
+            query_lists.push(list);
+            if let Some(list) = list {
+                lists.entry(list).or_default().push(i);
+            }
+            if let Some(name) = self.name_ids.get(*name) {
+                names.entry(*name).or_default().push(i);
+            }
         }
         for row in &self.rows {
-            let same_list = list.is_some_and(|id| row.list == id);
-            let same_name = name.is_some_and(|id| row.name == id);
-            if !same_list && !same_name {
-                continue;
-            }
-            if !same_list {
-                out.by_name_count += 1;
-            }
-            add_summary_result(&mut out.bucket, row.result);
             let opp = self.opps.get(row.opp as usize).map_or("_", String::as_str);
-            add_summary_result(out.by_opp.entry(opp.to_string()).or_default(), row.result);
+            let mut add = |i: usize, by_name: bool| {
+                let agg = &mut out[i];
+                agg.by_name_count += i64::from(by_name);
+                add_summary_result(&mut agg.bucket, row.result);
+                add_summary_result(agg.by_opp.entry(opp.to_string()).or_default(), row.result);
+            };
+            for &i in lists.get(&row.list).into_iter().flatten() {
+                add(i, false);
+            }
+            for &i in names.get(&row.name).into_iter().flatten() {
+                if query_lists[i] != Some(row.list) {
+                    add(i, true);
+                }
+            }
         }
         out
     }
@@ -632,6 +731,8 @@ fn summary_cache_key(filter: Option<&MatchFilter>, include_archived: bool) -> St
 #[derive(Debug)]
 struct ActiveKeys {
     keys: Vec<String>,
+    /// 按集合排序去重的归档查询签名；仅键编辑失效，分页 / 笔记 / 侧车更新可复用。
+    archive_hash: Option<String>,
     /// 对齐到的数据代次（[`MatchStore::revision`]）。
     rev: u64,
     /// 本代次内的写入已同步进 `keys`（写入点置位、`bump_revision` 消费）。
@@ -677,6 +778,8 @@ pub struct MatchStore {
     /// issues 每变一次 +1（hm-app 据此发布快照，B4-02）。
     issue_rev: u64,
     revision: u64,
+    changes: VecDeque<MatchChange>,
+    change_floor: u64,
     summary_cache: IndexMap<String, MatchSummary>,
     /// `summary_reply()` 的回包缓存（M-09，NEW-w2-deck-matches-02）：键 = 数据代次 + 范围 + 筛选（范围 / 筛选
     /// 与 `summary_cache` 同一个键，[`summary_cache_key`]），与摘要本体缓存一起在 [`MatchStore::bump_revision`]
@@ -694,7 +797,8 @@ pub struct MatchStore {
     /// 记忆真正现建过几次（回归测试：落库 / 滚动 / 改笔记之后不重建）
     active_keys_builds: u64,
     archive_cache: Option<ArchiveCache>,
-    archive_index_cache: Option<MatchArchiveIndex>,
+    /// 仅聚合归档的最后同键版本；不包含会随活动集变化的查询扣除。
+    archive_index_cache: Option<CachedArchiveIndex>,
     fingerprint_cache: IndexMap<String, Option<String>>,
     fingerprint: Arc<dyn DeckFingerprint>,
     clock: Clock,
@@ -718,6 +822,8 @@ pub struct MatchStore {
     #[cfg(test)]
     skip_clear_cleanup_for_test: bool,
     #[cfg(test)]
+    fail_clear_commit_for_test: bool,
+    #[cfg(test)]
     compact_stop_after: Option<&'static str>,
 }
 
@@ -735,6 +841,9 @@ const ARCHIVE_INDEX_DEDUP_FLAG: &str = "dedup";
 ///   来回切换时各自拒收对方的版本、每次都重建；标记是多出来的键，旧构建（只认 `dedup`）照常读新索引，
 ///   `total` 两种口径相同（「已归档 N 局」不变），只有界面不显示的 `months` 口径不同。
 const ARCHIVE_INDEX_MONTHS_FLAG: &str = "monthsNonBg";
+
+/// 旧索引扣除了生成时的活动集，不能跨活动集变化复用。新索引只计归档，查询时再扣重叠。
+const ARCHIVE_INDEX_ONLY_FLAG: &str = "archiveOnly";
 
 /// `clearAll` 的事务日志（TS `MatchClearJournal`）。
 ///
@@ -842,6 +951,8 @@ impl MatchStore {
             issue_list: Vec::new(),
             issue_rev: 0,
             revision: 0,
+            changes: VecDeque::new(),
+            change_floor: 0,
             summary_cache: IndexMap::new(),
             summary_reply_cache: IndexMap::new(),
             summary_reply_builds: 0,
@@ -867,6 +978,8 @@ impl MatchStore {
             next_compact_at: MAX_WAL_OPS,
             #[cfg(test)]
             skip_clear_cleanup_for_test: false,
+            #[cfg(test)]
+            fail_clear_commit_for_test: false,
             #[cfg(test)]
             compact_stop_after: None,
         };
@@ -1056,8 +1169,24 @@ impl MatchStore {
         self.snapshot_unprotected
     }
 
-    fn bump_revision(&mut self) {
+    fn bump_revision(&mut self, keys: Option<Vec<String>>) {
         self.revision += 1;
+        if let Some(keys) = keys.filter(|keys| keys.len() <= MATCH_DELTA_KEYS_MAX) {
+            self.changes.push_back(MatchChange {
+                revision: self.revision,
+                keys,
+            });
+            while self.changes.len() > MATCH_CHANGES_MAX
+                || self.changes.iter().map(|c| c.keys.len()).sum::<usize>() > MATCH_CHANGE_KEYS_MAX
+            {
+                if let Some(old) = self.changes.pop_front() {
+                    self.change_floor = old.revision;
+                }
+            }
+        } else {
+            self.changes.clear();
+            self.change_floor = self.revision;
+        }
         self.summary_cache.clear();
         self.summary_reply_cache.clear();
         self.deck_stats_cache.clear();
@@ -1075,6 +1204,19 @@ impl MatchStore {
                 ..memo
             });
         // 归档缓存按文件字节数自失效，这里不必清；清空战绩走 clear_all 显式重置
+    }
+
+    fn changed_keys_since(&self, revision: u64) -> Option<BTreeSet<String>> {
+        if revision < self.change_floor || revision > self.revision {
+            return None;
+        }
+        let keys: BTreeSet<_> = self
+            .changes
+            .iter()
+            .filter(|change| change.revision > revision)
+            .flat_map(|change| change.keys.iter().cloned())
+            .collect();
+        (keys.len() <= MATCH_DELTA_KEYS_MAX).then_some(keys)
     }
 
     /// 活动集键记忆（M-09，[`ActiveKeys`]）：代次与条数都对得上才算数，否则 `None`（调用方现算或现建）。
@@ -1104,6 +1246,7 @@ impl MatchStore {
         }
         self.active_keys = Some(ActiveKeys {
             keys: self.records.iter().map(match_record_key).collect(),
+            archive_hash: None,
             rev: self.revision,
             synced: false,
         });
@@ -1142,6 +1285,9 @@ impl MatchStore {
         let Some(memo) = self.active_keys.as_mut() else {
             return;
         };
+        if !matches!(edit, KeyEdit::Unchanged) {
+            memo.archive_hash = None;
+        }
         match edit {
             KeyEdit::Inserted(at) => memo.keys.insert(at, match_record_key(&self.records[at])),
             KeyEdit::Moved { from, to } => {
@@ -1171,7 +1317,8 @@ impl MatchStore {
     ///
     /// `get-match-page`（含归档）据此标出哪几行来自归档：旧实现由调用方在 matches 锁内对 `records()`
     /// 逐条算键，无 `sourceKey` 的旧记录每条一次 JSON + SHA-256，与范围里的去重各付一遍。
-    pub fn active_key_set(&mut self) -> std::collections::HashSet<String> {
+    #[cfg(test)]
+    pub(crate) fn active_key_set(&mut self) -> std::collections::HashSet<String> {
         self.ensure_active_keys();
         self.active_keys_view().iter().cloned().collect()
     }
@@ -1180,9 +1327,10 @@ impl MatchStore {
 
     /// 归档按月聚合索引（TS `archiveIndex()`）。
     ///
-    /// 归档是 append-only 的，`size` 即指纹，命中就不必重读整份 JSONL。
-    /// 索引缺失 / 版本不符 / size 对不上时顺序读一遍重建并写回（best-effort）。
-    /// 滚动归档由 [`MatchStore::trim_to_cap`] 增量更新（B4-02），正常运行里不再触发重建。
+    /// 盘上与内存索引只描述归档自身；本次返回时用轻量缓存扣除活动集中的同键记录。
+    /// 未变的活动集复用同文件保存的查询签名与结果；签名不符才初始化归档缓存。
+    /// 缓存就绪后只查询至多 2000 个活动键，活动集变化不重读归档。
+    /// 滚动归档由 [`MatchStore::trim_to_cap`] 增量更新索引与缓存（B4-02）。
     ///
     /// B4-01：归档**读失败**时不建索引、不写盘、不缓存（旧实现按「0 条」建索引并落盘，
     /// 恢复可读后因 size 未变一直命中「归档 0 局」），返回盘上最后一份索引（没有就空），
@@ -1190,74 +1338,129 @@ impl MatchStore {
     pub fn archive_index(&mut self) -> MatchArchiveIndex {
         let size = archive_size(&self.archive_file);
         if size == 0 {
-            let empty = MatchArchiveIndex::empty();
-            self.archive_index_cache = Some(empty.clone());
-            return empty;
+            self.archive_index_cache = None;
+            return MatchArchiveIndex::empty();
         }
-        if let Some(cached) = self.archive_index_cache.as_ref().filter(|i| i.size == size) {
-            return cached.clone();
+        let calendar = self.archive_calendar();
+        if self
+            .archive_index_cache
+            .as_ref()
+            .is_none_or(|i| i.index.size != size || i.calendar != calendar)
+        {
+            self.archive_index_cache = calendar
+                .as_deref()
+                .and_then(|calendar| self.read_disk_index(calendar))
+                .filter(|i| i.index.size == size);
         }
-        let archive_fresh = self.archive_cache.as_ref().is_some_and(|c| c.size == size);
-        let on_disk = if archive_fresh {
-            None
-        } else {
-            self.read_disk_index()
-        };
-        if let Some(on_disk) = on_disk.as_ref().filter(|i| i.size == size) {
-            self.archive_index_cache = Some(on_disk.clone());
-            return on_disk.clone();
+        let active_hash = self.archive_active_hash();
+        if let Some(query) = self
+            .archive_index_cache
+            .as_ref()
+            .and_then(|cached| cached.active_query.as_ref())
+            .filter(|query| query.active_hash == active_hash && query.index.size == size)
+        {
+            return query.index.clone();
         }
         if !self.ensure_archive_cache() {
-            // 读不到：不缓存、不落盘；给最后一份已知索引（数字可能略旧，但不会是假的 0）
-            return on_disk.unwrap_or_else(MatchArchiveIndex::empty);
+            // 暂不可读时不能判断重叠；沿用最后已知归档聚合并透出 read-error，不写回不完整结果。
+            return self
+                .archive_index_cache
+                .as_ref()
+                .map(|cached| cached.index.clone())
+                .unwrap_or_else(MatchArchiveIndex::empty);
         }
         let tz = self.tz;
-        // M-09：活动集的键取自记忆（旧实现每次重建索引都逐条现算）
-        self.ensure_active_keys();
-        // IR-C-07：与「含归档」的范围同口径去重——归档内同键只算最后一条、活动集里也有的不算
-        // （旧实现逐行计数：「已归档 N 局」大于勾上「含归档」后实际多出的局数）
-        let index = match self.archive_cache.as_ref() {
-            Some(cache) => {
-                let keys = self.active_keys_view();
-                let active: std::collections::HashSet<&str> =
-                    keys.iter().map(String::as_str).collect();
-                archive_index_from_iter(
-                    cache
-                        .entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, e)| {
-                            cache.kept.get(&e.key) == Some(i) && !active.contains(e.key.as_str())
-                        })
-                        .map(|(_, e)| &e.lite),
-                    size,
-                    tz,
-                )
+        if self.archive_index_cache.is_none() {
+            let index = self
+                .archive_cache
+                .as_ref()
+                .map_or_else(MatchArchiveIndex::empty, |cache| cache.index(tz));
+            self.archive_index_cache = Some(CachedArchiveIndex {
+                index,
+                calendar,
+                active_query: None,
+            });
+        }
+        let mut index = self
+            .archive_index_cache
+            .as_ref()
+            .map(|cached| cached.index.clone())
+            .unwrap_or_else(MatchArchiveIndex::empty);
+        if let Some(cache) = self.archive_cache.as_ref() {
+            let keys = self.active_keys_view();
+            let active: std::collections::HashSet<&str> = keys.iter().map(String::as_str).collect();
+            for key in active {
+                if let Some(kept) = cache.kept.get(key) {
+                    // 活动版本可能已改月份 / 胜负 / 模式，必须扣原归档值而非活动值。
+                    index.remove(&cache.entries[*kept].lite, tz);
+                }
             }
-            None => MatchArchiveIndex::empty(),
-        };
-        self.archive_index_cache = Some(index.clone());
-        self.persist_archive_index(&index);
+        }
+        if let Some(cached) = self.archive_index_cache.as_mut() {
+            cached.active_query = Some(ArchiveQuery {
+                active_hash,
+                index: index.clone(),
+            });
+        }
+        if let Some(cached) = self.archive_index_cache.clone() {
+            self.persist_archive_index(&cached);
+        }
         index
     }
 
+    fn archive_calendar(&self) -> Option<String> {
+        match self.tz {
+            LocalTz::Fixed(minutes) => {
+                Some(format!("fixed:{minutes};TZ:{:?}", std::env::var_os("TZ")))
+            }
+            LocalTz::System => crate::clock::system_calendar_fingerprint(self.clock.now_ms()),
+        }
+    }
+
+    fn archive_active_hash(&mut self) -> String {
+        self.ensure_active_keys();
+        let memo = self.active_keys.as_mut().expect("active keys initialized");
+        if let Some(hash) = &memo.archive_hash {
+            return hash.clone();
+        }
+        let sorted: BTreeSet<&str> = memo.keys.iter().map(String::as_str).collect();
+        // 字符串集合序列化不会失败；JSON 编码避免键内分隔符造成歧义。
+        let hash =
+            hm_core::util::sha256_hex(&serde_json::to_vec(&sorted).expect("active keys serialize"));
+        memo.archive_hash = Some(hash.clone());
+        hash
+    }
+
     /// 盘上的索引；缺任一口径标记的一律当缺失，重建一次：没有去重标记 = 旧口径逐行计数（IR-C-07），
-    /// 没有 `months` 标记 = 旧口径 `months` 含战棋（IR-H2-04③）。
-    fn read_disk_index(&self) -> Option<MatchArchiveIndex> {
+    /// 没有 `months` 标记 = 旧口径 `months` 含战棋（IR-H2-04③）；没有 `archiveOnly` = 已扣旧活动集。
+    fn read_disk_index(&self, calendar: &str) -> Option<CachedArchiveIndex> {
         let text =
             crate::fs::read_text_file_with_retry(&match_archive_index_path(&self.archive_file))
                 .ok()?
                 .text;
         let parsed = serde_json::from_str::<Value>(&text).ok()?;
         let flagged = |flag: &str| parsed.get(flag).and_then(Value::as_bool) == Some(true);
-        if !flagged(ARCHIVE_INDEX_DEDUP_FLAG) || !flagged(ARCHIVE_INDEX_MONTHS_FLAG) {
+        if !flagged(ARCHIVE_INDEX_DEDUP_FLAG)
+            || !flagged(ARCHIVE_INDEX_MONTHS_FLAG)
+            || !flagged(ARCHIVE_INDEX_ONLY_FLAG)
+            || parsed.get("calendar").and_then(Value::as_str) != Some(calendar)
+        {
             return None;
         }
-        decode_archive_index(&text)
+        Some(CachedArchiveIndex {
+            index: super::archive::decode_archive_index_value(&parsed)?,
+            calendar: Some(calendar.to_string()),
+            active_query: parsed.get("activeQuery").and_then(|query| {
+                Some(ArchiveQuery {
+                    active_hash: query.get("activeHash")?.as_str()?.to_string(),
+                    index: super::archive::decode_archive_index_value(query.get("index")?)?,
+                })
+            }),
+        })
     }
 
     /// 索引只是加速件，写不进去不影响本次查询（记一条 persist-failed）。
-    fn persist_archive_index(&mut self, index: &MatchArchiveIndex) {
+    fn persist_archive_index(&mut self, index: &CachedArchiveIndex) {
         let index_file = match_archive_index_path(&self.archive_file);
         let mut body = match serde_json::to_value(index) {
             Ok(body) => body,
@@ -1269,6 +1472,7 @@ impl MatchStore {
         if let Value::Object(map) = &mut body {
             map.insert(ARCHIVE_INDEX_DEDUP_FLAG.to_string(), Value::Bool(true));
             map.insert(ARCHIVE_INDEX_MONTHS_FLAG.to_string(), Value::Bool(true));
+            map.insert(ARCHIVE_INDEX_ONLY_FLAG.to_string(), Value::Bool(true));
         }
         if let Err(error) =
             write_json_atomic(&index_file, &body, None, AtomicWriteOptions::durable())
@@ -1283,7 +1487,7 @@ impl MatchStore {
         }
     }
 
-    /// 归档局数（TS `archivedCount()`；不读全文，只看索引）。
+    /// 活动集之外的归档局数（TS `archivedCount()`；复用索引与轻量缓存）。
     pub fn archived_count(&mut self) -> i64 {
         self.archive_index().total
     }
@@ -1364,9 +1568,7 @@ impl MatchStore {
                 .archive_cache
                 .as_ref()
                 .is_some_and(|c| !c.entries.is_empty());
-        if archived {
-            self.ensure_active_keys();
-        }
+        self.ensure_active_keys();
         let mut out = Vec::with_capacity(self.records.len());
         if let Some(cache) = self.archive_cache.as_ref().filter(|_| archived) {
             let keys = self.active_keys_view();
@@ -1379,7 +1581,34 @@ impl MatchStore {
             }
         }
         out.extend((0..self.records.len()).map(Slot::Active));
+        // 晚到的旧局可能早于归档末条；两段直接拼接会破坏游标与增量窗口。
+        out.sort_by(|a, b| {
+            self.slot_record(*a)
+                .ts
+                .cmp(&self.slot_record(*b).ts)
+                .then_with(|| self.slot_key(*a).cmp(self.slot_key(*b)))
+        });
         out
+    }
+
+    fn slot_key(&self, slot: Slot) -> &str {
+        match slot {
+            Slot::Active(index) => {
+                &self
+                    .active_keys
+                    .as_ref()
+                    .expect("scope 保有活动集键缓存")
+                    .keys[index]
+            }
+            Slot::Archived(index) => {
+                &self
+                    .archive_cache
+                    .as_ref()
+                    .expect("scope 保有归档缓存")
+                    .entries[index]
+                    .key
+            }
+        }
     }
 
     /// 下标 → 记录（归档那一侧是轻量投影）。
@@ -1455,7 +1684,7 @@ impl MatchStore {
         records
     }
 
-    /// 导出用的锁内快照（IR2-H-11）：只克隆活动集，并记下归档路径与此刻的字节数。
+    /// 导出用的锁内快照（IR2-H-11）：只克隆活动集，并捕获归档读句柄与此刻的字节数。
     ///
     /// 旧实现 CSV 导出（含归档）整段在 matches 锁内：整读归档（1 万条约 60 MB）→ 逐行反序列化 →
     /// 去重 → 生成 CSV，期间落库、局末查表、分页 / 汇总全部排队。快照是独立的值（不借用存储），
@@ -1463,10 +1692,18 @@ impl MatchStore {
     /// [`MatchStore::note_export_archive_read`] 回到锁内记 / 清 issue。
     #[must_use]
     pub fn export_snapshot(&self, include_archived: bool) -> MatchExportSnapshot {
+        let archive = if include_archived {
+            match fs::File::open(&self.archive_file) {
+                Ok(file) => Some(file.metadata().map(|meta| (file, meta.len()))),
+                Err(error) if crate::fs::is_not_found_error(&error) => None,
+                Err(error) => Some(Err(error)),
+            }
+        } else {
+            None
+        };
         MatchExportSnapshot {
             active: self.records.clone(),
-            archive: include_archived
-                .then(|| (self.archive_file.clone(), archive_size(&self.archive_file))),
+            archive,
         }
     }
 
@@ -1480,6 +1717,101 @@ impl MatchStore {
     }
 
     /* ─────────────────────────── 读：分页 / 汇总 ─────────────────────────── */
+
+    fn filtered_slots(
+        &mut self,
+        filter: Option<&MatchFilter>,
+        include_archived: bool,
+    ) -> Vec<Slot> {
+        let slots = self.scope(include_archived);
+        match filter.filter(|filter| !filter.is_empty()) {
+            Some(filter) => slots
+                .into_iter()
+                .filter(|slot| matches_filter(self.slot_record(*slot), Some(filter), self.tz))
+                .collect(),
+            None => slots,
+        }
+    }
+
+    /// 列表直接投影轻量记录（归档不回读整行）。增量断档或分页跨版本时同包回首页，
+    /// 不用「先探测、再全拉」的第二次 IPC，也不会遗漏旧局补录、改筛选字段或删除。
+    pub fn page_view(&mut self, query: MatchListQuery<'_>) -> hm_core::ipc::MatchPageReply {
+        let mut hits = self.filtered_slots(query.filter, query.include_archived);
+        if !query.sort.is_default() {
+            let sort_key = |slot| {
+                let m = self.slot_record(slot);
+                hm_core::match_sort::MatchSortKey {
+                    ts: m.ts,
+                    duration: m.duration_sec,
+                    turns: m.turns,
+                    key: self.slot_key(slot),
+                }
+            };
+            hits.sort_by(|a, b| query.sort.compare(sort_key(*a), sort_key(*b)));
+        }
+        let archived = (!query.include_archived).then(|| self.archived_count());
+        let total = hits.len();
+        let row = |slot: Slot| {
+            super::view::match_page_row(
+                self.slot_record(slot),
+                self.slot_key(slot),
+                matches!(slot, Slot::Archived(_)),
+            )
+        };
+        let before = query.before.filter(|key| !key.is_empty());
+        if before.is_none() {
+            if let Some(keys) = query
+                .since_revision
+                .and_then(|revision| self.changed_keys_since(revision))
+            {
+                let start = match query.oldest_key.filter(|key| !key.is_empty()) {
+                    Some(key) => hits.iter().position(|slot| self.slot_key(*slot) == key),
+                    None => Some(0),
+                };
+                if let Some(start) = start {
+                    let reply = hm_core::ipc::MatchPageReply {
+                        total: total as i64,
+                        records: hits[start..]
+                            .iter()
+                            .filter(|slot| keys.contains(self.slot_key(**slot)))
+                            .map(|slot| row(*slot))
+                            .collect(),
+                        revision: self.revision,
+                        reset: false,
+                        removed_keys: keys.into_iter().collect(),
+                        archived,
+                    };
+                    // 字段长度来自历史文件，单靠条数不足以限制增量载荷。
+                    if serde_json::to_vec(&reply).is_ok_and(|bytes| bytes.len() <= 50 * 1024) {
+                        return reply;
+                    }
+                }
+            }
+        }
+        let before_at = before
+            .filter(|_| {
+                query.since_revision.is_none() && query.base_revision == Some(self.revision)
+            })
+            .and_then(|key| hits.iter().position(|slot| self.slot_key(*slot) == key));
+        let reset = before_at.is_none();
+        let end = before_at.unwrap_or_else(|| {
+            let offset = if before.is_none() && query.since_revision.is_none() {
+                query.offset.max(0) as usize
+            } else {
+                0
+            };
+            total.saturating_sub(offset)
+        });
+        let start = end.saturating_sub(query.limit.clamp(1, MATCH_PAGE_MAX_LIMIT as i64) as usize);
+        hm_core::ipc::MatchPageReply {
+            total: total as i64,
+            records: hits[start..end].iter().map(|slot| row(*slot)).collect(),
+            revision: self.revision,
+            reset,
+            removed_keys: Vec::new(),
+            archived,
+        }
+    }
 
     /// 从最新记录向前分页（TS `page()`）。
     ///
@@ -1503,15 +1835,7 @@ impl MatchStore {
         // （IPC 层）用 [`MATCH_PAGE_DEFAULT_LIMIT`] 填，这里只做同样的夹紧。
         let safe_offset = offset.max(0) as usize;
         let safe_limit = limit.clamp(1, MATCH_PAGE_MAX_LIMIT as i64) as usize;
-        let tz = self.tz;
-        let slots = self.scope(include_archived);
-        let hits: Vec<Slot> = match filter {
-            Some(f) if !f.is_empty() => slots
-                .into_iter()
-                .filter(|s| matches_filter(self.slot_record(*s), Some(f), tz))
-                .collect(),
-            _ => slots,
-        };
+        let hits = self.filtered_slots(filter, include_archived);
         let total = hits.len();
         let mut end = total.saturating_sub(safe_offset);
         if let Some(before) = before.filter(|b| !b.is_empty()) {
@@ -1929,58 +2253,58 @@ impl MatchStore {
     /// 「同一次启动先构筑后战棋」时把上一局的卡组码 / 卡组名照写进了这类记录，盘上格式不动（R2），
     /// 读时排除——否则战棋前四（`WON`）会算进这副构筑卡组的胜负。
     pub fn deck_stats(&mut self, deck_code: &str, deck_name: Option<&str>) -> DeckStats {
-        let code = deck_code.trim().to_string();
-        let list_key = if code.is_empty() {
-            code.clone()
-        } else {
-            self.deck_list_fingerprint_memo(&code)
-                .unwrap_or_else(|| code.clone())
-        };
-        let name = deck_name.unwrap_or("").trim().to_string();
-        let cache_key = format!("{list_key}|{name}|active|{MATCH_ACTIVE_RECORDS_MAX}");
-        if let Some(cached) = self.deck_stats_cache.get(&cache_key) {
-            return cached.clone();
-        }
-        // IR2-H-02：整数化投影按修订号建一次，之后每套卡组只剩整数比较（旧实现每套卡组都全扫活动集、
-        // 逐行克隆卡组码与指纹串）
-        let agg = if list_key.is_empty() && name.is_empty() {
-            DeckStatsAgg::default()
-        } else {
+        self.deck_stats_batch(&[(deck_code, deck_name)])
+            .pop()
+            .expect("单项批量查询有结果")
+    }
+
+    /// 整批卡组只扫一次活动集投影；结果按输入顺序返回，同一修订复用已有统计。
+    pub fn deck_stats_batch(&mut self, queries: &[(&str, Option<&str>)]) -> Vec<DeckStats> {
+        let normalized: Vec<_> = queries
+            .iter()
+            .map(|(code, name)| {
+                let code = code.trim();
+                let list = if code.is_empty() {
+                    String::new()
+                } else {
+                    self.deck_list_fingerprint_memo(code)
+                        .unwrap_or_else(|| code.to_string())
+                };
+                let name = name.unwrap_or("").trim().to_string();
+                let key = format!("{list}|{name}|active|{MATCH_ACTIVE_RECORDS_MAX}");
+                (list, name, key)
+            })
+            .collect();
+        let mut results: Vec<_> = normalized
+            .iter()
+            .map(|(_, _, key)| self.deck_stats_cache.get(key).cloned())
+            .collect();
+        let missing: Vec<_> = results
+            .iter()
+            .enumerate()
+            .filter_map(|(i, value)| value.is_none().then_some(i))
+            .collect();
+        if !missing.is_empty() {
             self.ensure_deck_stats_index();
-            self.deck_stats_index
-                .as_ref()
-                .map(|index| index.query(&list_key, &name))
-                .unwrap_or_default()
-        };
-        let DeckStatsAgg {
-            bucket,
-            by_opp,
-            by_name_count,
-        } = agg;
-        // WASM 批 1：卡组页「本套对阵」分桶条的展示行（TS `renderBarSummary`：局数降序 + 胜率 / 色阶 / 低样本）
-        let by_opp_rows = Some(super::view::wl_bar_rows_by_total(&by_opp));
-        let rate = match_rate_from_wl(bucket.w, bucket.l);
-        let out = DeckStats {
-            scope: "active".to_string(),
-            active_limit: MATCH_ACTIVE_RECORDS_MAX as i64,
-            list_key,
-            w: bucket.w,
-            l: bucket.l,
-            tied: bucket.tied,
-            total: bucket.total,
-            rate,
-            by_opp,
-            by_name_count,
-            by_opp_rows,
-            // r10 补缺：卡组库行战绩胶囊的色阶与样本标记（TS `fillDeckRecord`），渲染层不再比 56 / 45 / 200
-            rate_tone: Some(super::record::wr_tone(rate as f64)),
-            low_sample: Some(bucket.total > 0 && bucket.total < super::view::WL_BAR_SAMPLE_MIN),
-        };
-        if self.deck_stats_cache.len() >= DECK_STATS_CACHE_MAX {
-            self.deck_stats_cache.shift_remove_index(0);
+            let pending: Vec<_> = missing
+                .iter()
+                .map(|&i| (normalized[i].0.as_str(), normalized[i].1.as_str()))
+                .collect();
+            let index = self.deck_stats_index.as_ref().expect("统计索引已建立");
+            for (i, agg) in missing.into_iter().zip(index.query_many(&pending)) {
+                let stats = agg.into_stats(normalized[i].0.clone());
+                if self.deck_stats_cache.len() >= DECK_STATS_CACHE_MAX {
+                    self.deck_stats_cache.shift_remove_index(0);
+                }
+                self.deck_stats_cache
+                    .insert(normalized[i].2.clone(), stats.clone());
+                results[i] = Some(stats);
+            }
         }
-        self.deck_stats_cache.insert(cache_key, out.clone());
-        out
+        results
+            .into_iter()
+            .map(|value| value.expect("每条查询都有统计结果"))
+            .collect()
     }
 
     /// 建 [`DeckStatsIndex`]（本修订内还没建过时）。
@@ -2054,7 +2378,7 @@ impl MatchStore {
         // IR2-I-09：按对局时刻就位（重试队列晚到的旧局不排在最新位置）
         let at = insert_by_ts(&mut self.records, clean);
         self.sync_active_keys(KeyEdit::Inserted(at));
-        self.bump_revision();
+        self.bump_revision(Some(vec![match_record_key(&self.records[at])]));
         let should_compact = self.wal_ops >= self.next_compact_at;
         // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
         self.trim_to_cap(false);
@@ -2135,6 +2459,11 @@ impl MatchStore {
         }
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
         // IR2-I-09：新局按对局时刻插入；顶替旧记录时刻变了（整日偏差容忍）就挪到新时刻的位置
+        let mut changed_keys: Vec<_> = legacy
+            .map(|index| match_record_key(&self.records[index]))
+            .into_iter()
+            .collect();
+        changed_keys.push(match_record_key(&clean));
         let edit = match legacy {
             Some(index) => KeyEdit::Moved {
                 from: index,
@@ -2143,7 +2472,7 @@ impl MatchStore {
             None => KeyEdit::Inserted(insert_by_ts(&mut self.records, clean)),
         };
         self.sync_active_keys(edit);
-        self.bump_revision();
+        self.bump_revision(Some(changed_keys));
         let should_compact = self.wal_ops >= self.next_compact_at;
         self.trim_to_cap(false);
         if should_compact {
@@ -2155,7 +2484,7 @@ impl MatchStore {
     /// 活动集超出上限时：最旧的记录先追加进归档文件，成功后写 WAL `trim` 并移出内存
     /// （TS `trimToCap`）。归档失败则本轮不裁剪、不覆盖，并向状态页透出。
     ///
-    /// IR-C-07：已经在归档里的记录不再追加第二份——「归档已写、Trim WAL 未写」的崩溃窗口、或
+    /// IR-C-07：完整内容已经在归档里的记录不再追加第二份——「归档已写、Trim WAL 未写」的崩溃窗口、或
     /// trim 记录写失败之后，下次启动同一批会再滚一次。`check_archive`（开档时）：归档缓存不在就
     /// 读一遍核对（只在开档要裁剪时发生：升级旧数据 / 上次丢了 trim）；运行期只用现成的缓存，
     /// 不为它整份重读（B4-02）。
@@ -2170,11 +2499,12 @@ impl MatchStore {
             Some(active) => active[..overflow].to_vec(),
             None => evicted.iter().map(match_record_key).collect(),
         };
-        let already = self.archived_keys_among(&keys, check_archive);
+        let already = self.archived_records_match(&evicted, &keys, check_archive);
         let (fresh, fresh_keys): (Vec<MatchRecord>, Vec<String>) = evicted
             .into_iter()
             .zip(keys.iter().cloned())
-            .filter(|(_, key)| !already.contains(key))
+            .zip(already)
+            .filter_map(|(row, archived)| (!archived).then_some(row))
             .unzip();
         let placed = if fresh.is_empty() {
             None
@@ -2195,7 +2525,7 @@ impl MatchStore {
         };
         self.clear_issue(StoreIssueKind::ArchiveFailed);
         // 归档已成功；trim 记录缺失只会让下次启动把同一批再滚一次（开档时核对归档，不再重复追加）
-        if let Err(error) = self.append_wal(&WalOp::Trim(keys)) {
+        if let Err(error) = self.append_wal(&WalOp::Trim(keys.clone())) {
             tracing::warn!("[matches] 归档后的 trim 记录写入失败（下次启动再裁剪这一批）：{error}");
         }
         self.records.drain(..overflow);
@@ -2203,31 +2533,42 @@ impl MatchStore {
         if let Some(placed) = placed {
             self.note_archive_appended(fresh, fresh_keys, &placed);
         }
-        self.bump_revision();
+        self.bump_revision(Some(keys));
         true
     }
 
-    /// `keys` 里已在归档中的那些（IR-C-07）。`load`：缓存不在 / 过期时读一遍归档；否则只用现成缓存，
-    /// 没有就当都不在（运行期不为它整份重读）。归档读失败同样当都不在（照旧追加，重复而非丢失）。
-    fn archived_keys_among(
+    /// 只跳过完整内容相同的已归档记录。补录后的同键记录必须追加，保留新的笔记 / 明细。
+    /// `load`：开档裁剪时允许建缓存；运行期只用现成缓存并按位置回读命中的少量行。
+    /// 回读失败仍追加，宁可保留可去重的副本，也不能丢掉待裁剪的完整记录。
+    fn archived_records_match(
         &mut self,
+        records: &[MatchRecord],
         keys: &[String],
         load: bool,
-    ) -> std::collections::HashSet<String> {
+    ) -> Vec<bool> {
         let fresh = self
             .archive_cache
             .as_ref()
             .is_some_and(|c| c.size == archive_size(&self.archive_file));
         if !fresh && !(load && self.ensure_archive_cache()) {
-            return std::collections::HashSet::new();
+            return vec![false; records.len()];
         }
+        let Ok(mut handle) = fs::File::open(&self.archive_file) else {
+            return vec![false; records.len()];
+        };
         match self.archive_cache.as_ref() {
-            Some(cache) => keys
+            Some(cache) => records
                 .iter()
-                .filter(|key| cache.kept.contains_key(*key))
-                .cloned()
+                .zip(keys)
+                .map(|(record, key)| {
+                    cache.kept.get(key).is_some_and(|index| {
+                        let entry = &cache.entries[*index];
+                        read_match_archive_line_at(&mut handle, entry.offset, entry.len)
+                            .is_some_and(|archived| archived == *record)
+                    })
+                })
                 .collect(),
-            None => std::collections::HashSet::new(),
+            None => vec![false; records.len()],
         }
     }
 
@@ -2241,38 +2582,45 @@ impl MatchStore {
         keys: Vec<String>,
         placed: &ArchiveAppend,
     ) {
-        if self
-            .archive_index_cache
-            .as_ref()
-            .is_none_or(|i| i.size != placed.start_size)
-        {
-            // 本会话还没算过索引：盘上那份若正对应追加前的文件，直接在它上面加
-            self.archive_index_cache = if placed.start_size == 0 {
-                Some(MatchArchiveIndex::empty())
-            } else {
-                self.read_disk_index()
-                    .filter(|i| i.size == placed.start_size)
-            };
+        let calendar = self.archive_calendar();
+        if placed.start_size == 0 {
+            self.archive_cache = Some(ArchiveCache::from_lines(0, Vec::new()));
         }
+        let Some(cache) = self
+            .archive_cache
+            .as_mut()
+            .filter(|cache| cache.size == placed.start_size)
+        else {
+            // 没有成员缓存就不能知道是否替换同键旧版本；下次查询一次建缓存，不能盲加盘上聚合。
+            self.archive_cache = None;
+            self.archive_index_cache = None;
+            return;
+        };
         let tz = self.tz;
-        let updated = self.archive_index_cache.as_mut().map(|index| {
-            for rec in &evicted {
-                index.add(rec, tz);
+        let mut cached = self
+            .archive_index_cache
+            .take()
+            .filter(|cached| cached.index.size == placed.start_size && cached.calendar == calendar)
+            .unwrap_or_else(|| CachedArchiveIndex {
+                index: cache.index(tz),
+                calendar,
+                active_query: None,
+            });
+        // 一次追加里同键也只保留最后版本；旧版本只扣一次，活动集扣除留给查询时处理。
+        let latest: IndexMap<&str, &MatchRecord> =
+            keys.iter().map(String::as_str).zip(&evicted).collect();
+        for (key, record) in latest {
+            if let Some(kept) = cache.kept.get(key) {
+                cached.index.remove(&cache.entries[*kept].lite, tz);
             }
-            index.size = placed.end_size;
-            index.clone()
-        });
-        if let Some(index) = updated {
-            self.persist_archive_index(&index);
+            cached.index.add(record, tz);
         }
-        match self.archive_cache.as_mut() {
-            Some(cache) if cache.size == placed.start_size => {
-                cache.extend(evicted.into_iter().zip(keys).collect(), placed);
-            }
-            // 缓存对不上（外部改过文件）：丢掉，下次按需重读
-            Some(_) => self.archive_cache = None,
-            None => {}
-        }
+        cached.index.size = placed.end_size;
+        cached.active_query = None;
+        cache.extend(evicted.into_iter().zip(keys).collect(), placed);
+        self.archive_index_cache = Some(cached);
+        // records 已完成裁剪且活动键已同步，保存的查询签名必须对应裁剪后的集合。
+        let _ = self.archive_index();
     }
 
     /// 按稳定键取一条整记录：先查活动集，`include_archived` 时再查归档（IR-E-09）。
@@ -2309,13 +2657,13 @@ impl MatchStore {
         let clean = super::record::clip_utf16(note, 100_000);
         let record_key = self.active_keys_view()[index].clone();
         self.append_wal(&WalOp::NoteByKey {
-            key: record_key,
+            key: record_key.clone(),
             note: clean.clone(),
         })?;
         self.records[index].note = Some(clean);
         // 笔记不进身份载荷：键不变
         self.sync_active_keys(KeyEdit::Unchanged);
-        self.bump_revision();
+        self.bump_revision(Some(vec![record_key]));
         if self.wal_ops >= self.next_compact_at {
             self.compact_after_write();
         }
@@ -2347,7 +2695,7 @@ impl MatchStore {
         }
         let record_key = self.active_keys_view()[index].clone();
         self.append_wal(&WalOp::Sidecar {
-            key: record_key,
+            key: record_key.clone(),
             bg_rating: if write_bg { next_bg } else { None },
             rank: if write_rank { next_rank.clone() } else { None },
         })?;
@@ -2359,11 +2707,92 @@ impl MatchStore {
         }
         // 侧车分数不进身份载荷：键不变
         self.sync_active_keys(KeyEdit::Unchanged);
-        self.bump_revision();
+        self.bump_revision(Some(vec![record_key]));
         if self.wal_ops >= self.next_compact_at {
             self.compact_after_write();
         }
         Ok(true)
+    }
+
+    /// 从已保存的英雄证据回填活动集缺失的职业；已有职业不改写。
+    /// 回填前保存包含 WAL 增量的完整快照，职业进入旧记录身份键，更新后重建键缓存。
+    ///
+    /// # Errors
+    /// 存储不可写、备份或快照压缩失败。
+    pub fn backfill_classes(
+        &mut self,
+        mut resolve: impl FnMut(&MatchRecord) -> (Option<String>, Option<String>),
+    ) -> Result<usize, MatchStoreError> {
+        if self.snapshot_load_failed {
+            return Ok(0);
+        }
+        self.ensure_writable()?;
+        let missing = |class: &Option<String>| class.as_ref().is_none_or(|c| c.trim().is_empty());
+        let updates: Vec<_> = self
+            .records
+            .iter()
+            .enumerate()
+            .filter_map(|(index, rec)| {
+                if !missing(&rec.my_class) && !missing(&rec.opp_class) {
+                    return None;
+                }
+                let (my_class, opp_class) = resolve(rec);
+                let my_class = my_class.filter(|c| missing(&rec.my_class) && !c.trim().is_empty());
+                let opp_class =
+                    opp_class.filter(|c| missing(&rec.opp_class) && !c.trim().is_empty());
+                (my_class.is_some() || opp_class.is_some()).then_some((index, my_class, opp_class))
+            })
+            .collect();
+        if updates.is_empty() {
+            return Ok(0);
+        }
+        self.compact()?;
+        let backup = append_suffix(
+            &self.file,
+            &format!(".pre-class-backfill-{}", self.clock.now_ms()),
+        );
+        copy_exclusive(&self.file, &backup).map_err(|e| FsError::io("backup", &backup, e))?;
+        fs::File::options()
+            .write(true)
+            .open(&backup)
+            .and_then(|file| file.sync_all())
+            .map_err(|e| FsError::io("sync-backup", &backup, e))?;
+        let filled = updates.len();
+        let mut records = self.records.clone();
+        for (index, my_class, opp_class) in updates {
+            let rec = &mut records[index];
+            if my_class.is_some() {
+                rec.my_class = my_class;
+            }
+            if opp_class.is_some() {
+                rec.opp_class = opp_class;
+            }
+        }
+        let payload = to_json_bytes(&records, Some(1))?;
+        self.append_wal(&WalOp::CheckpointV1 {
+            snapshot_hash: records_snapshot_hash(&records),
+        })?;
+        #[cfg(test)]
+        self.fail_compact_at("backfill-checkpoint")?;
+        write_file_atomic(&self.file, &payload, AtomicWriteOptions::durable())?;
+        // 快照替换是提交点；此前失败不发布内存改动，此后清 WAL 失败也不能把成功回填报成失败。
+        self.records = records;
+        self.active_keys = None;
+        self.bump_revision(None);
+        match write_file_atomic(&self.wal_file, b"", AtomicWriteOptions::durable()) {
+            Ok(()) => self.wal_ops = 0,
+            Err(error) => {
+                tracing::warn!("[matches] class backfill committed; WAL cleanup deferred: {error}");
+                self.note_issue(
+                    StoreIssueKind::PersistFailed,
+                    None,
+                    None,
+                    None,
+                    Some(error.to_string()),
+                );
+            }
+        }
+        Ok(filled)
     }
 
     /// 历史战绩离线回填对手原型（WP-4A / F1-03）。
@@ -2387,6 +2816,7 @@ impl MatchStore {
             return Ok(0);
         }
         self.ensure_writable()?;
+        let mut changed_keys = Vec::new();
         let mut filled = 0usize;
         for rec in &mut self.records {
             if filled >= max_fill {
@@ -2396,6 +2826,7 @@ impl MatchStore {
                 continue;
             }
             if let Some(hit) = classify(&*rec) {
+                changed_keys.push(match_record_key(rec));
                 rec.opp_archetype = Some(hit);
                 filled += 1;
             }
@@ -2405,7 +2836,7 @@ impl MatchStore {
         }
         // 对手原型不进身份载荷：键不变
         self.sync_active_keys(KeyEdit::Unchanged);
-        self.bump_revision();
+        self.bump_revision(Some(changed_keys));
         self.compact()?;
         Ok(filled)
     }
@@ -2459,7 +2890,7 @@ impl MatchStore {
     }
 
     /// 重放命中已有记录：新字段覆盖旧字段，但保留原 `sourceKey`、用户笔记与
-    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，CR-02b；TS `mergeReplayInto`）。指纹无变化则不写 WAL（重复 catchup 不膨胀日志）。
+    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，CR-02b；TS `mergeReplayInto`）。完整合并结果无变化才不写 WAL（重复 catchup 不膨胀日志）。
     fn merge_replay_into(
         &mut self,
         index: usize,
@@ -2482,7 +2913,7 @@ impl MatchStore {
             merged.opp_archetype = existing.opp_archetype.clone();
         }
         inherit_unknown_fields(&mut merged, &existing);
-        if same_match_fingerprint(&existing, &merged) {
+        if existing == merged {
             return Ok(());
         }
         // wp18 S-2：同键重放确有字段不同才会走到这里（相同的上面已返回、不写 WAL）；记下是哪几项（只记字段名）
@@ -2494,7 +2925,10 @@ impl MatchStore {
         self.records[index] = merged;
         // sourceKey 沿用原记录，键通常不变；照样按整条换过同步（新键只是拼一个字符串）
         self.sync_active_keys(KeyEdit::Replaced(index));
-        self.bump_revision();
+        self.bump_revision(Some(vec![
+            match_record_key(&existing),
+            match_record_key(&self.records[index]),
+        ]));
         Ok(())
     }
 
@@ -2861,8 +3295,8 @@ impl MatchStore {
     ///
     /// IR-G-03：全部还原成功时，先把 journal 原子改写成 `rolled-back`，再删恢复副本、最后删 journal。
     /// 旧实现只删 journal：删不掉（杀软 / 索引器占着刚写的文件）时 journal 仍是 mutating、副本仍在，
-    /// 下次启动再回滚一次，本会话新落的局被清空前副本整份覆盖。现在任一步成功都足以挡住二次回滚：
-    /// 终态 journal 只清理不回滚；副本已删则回滚无事可做。
+    /// 下次启动再回滚一次，本会话新落的局被清空前副本整份覆盖。journal 改写失败时保留副本并拒写，
+    /// 只有落盘后的 journal 已不再指向还原成功的旧副本，才允许本会话写新局。
     fn finish_clear_journal(
         &mut self,
         journal_file: &Path,
@@ -2871,7 +3305,6 @@ impl MatchStore {
         failures: &[String],
     ) {
         if failures.is_empty() {
-            self.recovery_blocked = None;
             if journal_file.exists() {
                 let done = ClearJournal {
                     phase: CLEAR_PHASE_ROLLED_BACK.to_string(),
@@ -2880,18 +3313,24 @@ impl MatchStore {
                 if let Err(error) =
                     write_json_atomic(journal_file, &done, Some(1), AtomicWriteOptions::durable())
                 {
-                    tracing::warn!(
-                        "[matches] 清空事务日志收成 rolled-back 失败（继续清理）：{error}"
-                    );
+                    let failures = [format!("journal: mark rolled-back: {error}")];
+                    self.recovery_blocked = Some(failures[0].clone());
+                    self.note_clear_recovery_issue(&failures);
+                    return;
                 }
             }
+            self.recovery_blocked = None;
             self.cleanup_committed_clear(journal_file, &original.copies());
             return;
         }
         if let Err(error) =
             write_json_atomic(journal_file, left, Some(1), AtomicWriteOptions::durable())
         {
-            tracing::warn!("[matches] 清空事务日志改写失败，保留原 journal：{error}");
+            let mut failures = failures.to_vec();
+            failures.push(format!("journal: retain unresolved restores: {error}"));
+            self.recovery_blocked = Some(failures.join("; "));
+            self.note_clear_recovery_issue(&failures);
+            return;
         }
         let blocking = left.snapshot_backup.is_some()
             || left.wal_backup.is_some()
@@ -2933,11 +3372,14 @@ impl MatchStore {
         if let Some(reason) = self.recovery_blocked.clone() {
             return Err(MatchStoreError::RecoveryPending(reason));
         }
-        // 还原完成：本会话从没写过（拒写期间），直接按盘上的新样子重开
+        // 还原完成后按盘上的新样子重开；运行中清空也能进入此路径，内容版本不能倒退。
         tracing::warn!("[matches] 清空中断的还原已在运行中完成，按还原后的数据重载");
         let prev_rev = self.issue_rev;
+        let content_rev = self.revision;
         *self = Self::open(&self.file.clone(), self.reopen_options());
         self.issue_rev += prev_rev + 1;
+        self.revision = content_rev;
+        self.bump_revision(None);
         if self.ambiguous_wal {
             Err(MatchStoreError::AmbiguousWal)
         } else {
@@ -3020,18 +3462,8 @@ impl MatchStore {
                 self.archive_index_cache = None;
                 // 索引残留会在下次 archive_index() 因 size 不符而重建
                 let _ = fs::remove_file(match_archive_index_path(&self.archive_file));
-                self.bump_revision();
-                // C3-03：先把 journal 推进到 committed，再清副本、删 journal。
-                // 旧实现 journal 恒为 mutating 且先删 journal：删不掉时下次启动把已提交的清空回滚。
-                journal.phase = CLEAR_PHASE_COMMITTED.to_string();
-                if let Err(error) = write_json_atomic(
-                    &journal_file,
-                    &journal,
-                    Some(1),
-                    AtomicWriteOptions::durable(),
-                ) {
-                    tracing::warn!("[matches] 清空事务日志推进到 committed 失败：{error}");
-                }
+                self.bump_revision(None);
+                // inner 已持久化 committed；副本 / journal 删不掉也不能再回滚成功的清空。
                 self.cleanup_committed_clear(&journal_file, &restore_copies);
                 Ok(n)
             }
@@ -3151,6 +3583,31 @@ impl MatchStore {
                 self.last_clear_steps.push("pending".to_string());
             }
         }
+        // committed 也属于事务写入：失败交给外层统一回滚，内存此时尚未清空。
+        // 写成之前保留 mutating 的 journal，回滚失败后下次启动仍会继续还原。
+        let committed = ClearJournal {
+            phase: CLEAR_PHASE_COMMITTED.to_string(),
+            ..journal.clone()
+        };
+        #[cfg(test)]
+        if self.fail_clear_commit_for_test {
+            return Err(FsError::io(
+                "write",
+                journal_file,
+                std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected clear commit failure",
+                ),
+            )
+            .into());
+        }
+        write_json_atomic(
+            journal_file,
+            &committed,
+            Some(1),
+            AtomicWriteOptions::durable(),
+        )?;
+        *journal = committed;
         Ok(())
     }
 }
@@ -3206,7 +3663,7 @@ fn rollback_clear(
 
 /// 把清空前的待重投队列**并回**当前文件（A3-03）：副本里的条目在前，当前文件里多出来的
 /// （本会话 spill 进去的）接在后面；同一条（整条 JSON 相同）只留一份。
-/// 当前文件不存在 / 读不懂时退回整份覆盖（与旧口径相同）。
+/// 仅当前文件不存在时直接还原；读失败或队列形状不明时保留两份文件，不能覆盖尚未确认的待重投记录。
 fn merge_pending_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<(), String> {
     let Some(backup) = backup else {
         return Ok(());
@@ -3217,14 +3674,32 @@ fn merge_pending_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<()
     let name = base_name(dest);
     let saved = crate::fs::read_text_file_with_retry(backup)
         .map_err(|e| format!("{name}: read backup: {e}"))?;
-    let Ok(Value::Object(mut merged)) = serde_json::from_str::<Value>(&saved.text) else {
-        // 副本本身读不懂：原样写回（与 TS restoreFileFromBackup 同口径）
-        return restore_file_from_backup(dest, Some(backup));
+    let parse = |text: &str, source: &str| {
+        let value = serde_json::from_str::<Value>(text)
+            .map_err(|e| format!("{name}: parse {source}: {e}"))?;
+        let Value::Object(map) = value else {
+            return Err(format!("{name}: {source} is not a pending queue object"));
+        };
+        let mut recognized = false;
+        for list in ["pending", "failed"] {
+            match map.get(list) {
+                Some(Value::Array(_)) => recognized = true,
+                Some(_) => return Err(format!("{name}: {source}.{list} is not an array")),
+                None => {}
+            }
+        }
+        if !recognized {
+            return Err(format!("{name}: {source} has no pending queues"));
+        }
+        Ok(map)
     };
-    let current = crate::fs::read_text_file_with_retry(dest)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t.text).ok());
-    if let Some(Value::Object(current)) = current {
+    let mut merged = parse(&saved.text, "backup")?;
+    let current = match crate::fs::read_text_file_with_retry(dest) {
+        Ok(text) => Some(parse(&text.text, "current")?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("{name}: read current: {error}")),
+    };
+    if let Some(current) = current {
         for list in ["pending", "failed"] {
             let Some(extra) = current.get(list).and_then(Value::as_array) else {
                 continue;
@@ -3495,7 +3970,7 @@ mod tests {
                 ..opts()
             },
         );
-        for i in 0..400_i64 {
+        for i in 0..2000_i64 {
             let mut r = rec_json(i + 1);
             r["deckCode"] = json!(format!("CODE{}", i % 200));
             r["deckName"] = json!(format!("卡组{}", i % 200));
@@ -3504,9 +3979,26 @@ mod tests {
             store.append(&r).expect("落库");
         }
         let builds = store.deck_stats_index_builds();
-        let all: Vec<DeckStats> = (0..200)
-            .map(|d| store.deck_stats(&format!("CODE{d}"), Some(&format!("卡组{d}"))))
+        let decks: Vec<_> = (0..200)
+            .map(|d| (format!("CODE{d}"), format!("卡组{d}")))
             .collect();
+        let queries: Vec<_> = decks
+            .iter()
+            .map(|(code, name)| (code.as_str(), Some(name.as_str())))
+            .collect();
+        let started = std::time::Instant::now();
+        let all = store.deck_stats_batch(&queries);
+        eprintln!(
+            "200 decks / 2000 matches batch cold: {:?}",
+            started.elapsed()
+        );
+        let started = std::time::Instant::now();
+        assert_eq!(store.deck_stats_batch(&queries), all);
+        eprintln!(
+            "200 decks / 2000 matches batch cached: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(all.len(), 200);
         assert_eq!(
             store.deck_stats_index_builds(),
             builds + 1,
@@ -3517,14 +4009,14 @@ mod tests {
             200,
             "每个卡组码只解一次指纹"
         );
-        assert_eq!(all.iter().map(|s| s.total).sum::<i64>(), 400);
-        // 第 0 套：i = 0（LOST）与 i = 200（WON），都对法师
+        assert_eq!(all.iter().map(|s| s.total).sum::<i64>(), 2000);
+        // 第 0 套：每隔 200 局命中一次，6 胜 4 负，都对法师
         assert_eq!(
             (all[0].w, all[0].l, all[0].total, all[0].by_name_count),
-            (1, 1, 2, 0)
+            (6, 4, 10, 0)
         );
-        assert_eq!(all[0].by_opp.get("MAGE").map(|b| b.total), Some(2));
-        // WASM 批 1：本套对阵的展示行随战绩下发（1 胜 1 负 → 50%、中档、2 局样本少）
+        assert_eq!(all[0].by_opp.get("MAGE").map(|b| b.total), Some(10));
+        // WASM 批 1：本套对阵的展示行随战绩下发（6 胜 4 负 → 60%、高档、10 局样本少）
         let rows = all[0].by_opp_rows.as_deref().unwrap_or_default();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(
@@ -3534,20 +4026,34 @@ mod tests {
                 rows[0].rate_tone,
                 rows[0].low_sample
             ),
-            ("MAGE", 50, hm_core::types::WrTone::Mid, true)
+            ("MAGE", 60, hm_core::types::WrTone::High, true)
         );
-        // r10 补缺：总胜率的色阶与样本标记随战绩下发（TS `fillDeckRecord`：50 → 中档、2 局 < 200 样本少）
+        // r10 补缺：总胜率的色阶与样本标记随战绩下发（TS `fillDeckRecord`：60 → 高档、10 局 < 200 样本少）
         assert_eq!(
             (all[0].rate, all[0].rate_tone, all[0].low_sample),
-            (50, Some(hm_core::types::WrTone::Mid), Some(true))
+            (60, Some(hm_core::types::WrTone::High), Some(true))
         );
         // 同名换了牌表：按名字并进来，计入 by_name_count
         let mut renamed = rec_json(10_000);
         renamed["deckCode"] = json!("CODE_OTHER");
         renamed["deckName"] = json!("卡组1");
         store.append(&renamed).expect("落库");
-        let d1 = store.deck_stats("CODE1", Some("卡组1"));
-        assert_eq!((d1.total, d1.by_name_count), (3, 1), "{d1:?}");
+        let mut batch = store.deck_stats_batch(&[
+            ("CODE1", Some("卡组1")),
+            ("CODE_OTHER", Some("卡组1")),
+            ("CODE1", Some("卡组1")),
+        ]);
+        let d1 = batch.remove(0);
+        assert_eq!((d1.total, d1.by_name_count), (11, 1), "{d1:?}");
+        assert_eq!((batch[0].total, batch[0].by_name_count), (11, 10));
+        assert_eq!(
+            serde_json::to_value(&d1).unwrap(),
+            serde_json::to_value(&batch[1]).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&d1).unwrap(),
+            serde_json::to_value(store.deck_stats("CODE1", Some("卡组1"))).unwrap()
+        );
         assert_eq!(
             store.deck_stats_index_builds(),
             builds + 2,
@@ -3874,6 +4380,61 @@ mod tests {
             vec![1000, 1500, 2000, 3000],
             "乱序快照 + WAL 重放后同样有序"
         );
+        // H05：已加载窗口里的晚到旧局必须增量出现；窗口之前的补录留给「更早」。
+        let mut store = store;
+        let first = store.page_view(MatchListQuery {
+            limit: 2,
+            ..MatchListQuery::default()
+        });
+        assert!(first.reset);
+        store.append(&rec_json(2500)).expect("窗口内晚到");
+        store.append(&rec_json(500)).expect("窗口外晚到");
+        let delta = store.page_view(MatchListQuery {
+            limit: 2,
+            since_revision: Some(first.revision),
+            oldest_key: Some("source:m-2000"),
+            ..MatchListQuery::default()
+        });
+        assert!(!delta.reset);
+        assert_eq!(
+            delta.records.iter().map(|r| r.ts).collect::<Vec<_>>(),
+            [2500]
+        );
+        assert_eq!(delta.total, 6);
+        let stale_older = store.page_view(MatchListQuery {
+            limit: 2,
+            before: Some("source:m-2000"),
+            base_revision: Some(first.revision),
+            ..MatchListQuery::default()
+        });
+        assert!(stale_older.reset, "跨版本翻页同包重置，不能拼出缺口");
+        let older = store.page_view(MatchListQuery {
+            limit: 10,
+            before: Some("source:m-2000"),
+            base_revision: Some(delta.revision),
+            ..MatchListQuery::default()
+        });
+        assert!(!older.reset);
+        assert_eq!(
+            older.records.iter().map(|r| r.ts).collect::<Vec<_>>(),
+            [500, 1000, 1500]
+        );
+        for i in 0..=MATCH_CHANGES_MAX {
+            store
+                .set_note("source:m-3000", &i.to_string())
+                .expect("备注变化");
+        }
+        assert!(
+            store
+                .page_view(MatchListQuery {
+                    limit: 2,
+                    since_revision: Some(delta.revision),
+                    oldest_key: Some("source:m-2000"),
+                    ..MatchListQuery::default()
+                })
+                .reset,
+            "有界日志断档同包重置"
+        );
     }
 
     #[test]
@@ -3919,6 +4480,87 @@ mod tests {
         assert_eq!(store.len(), 1);
     }
 
+    #[test]
+    fn sorted_pages_cover_active_and_archive_with_stable_ties_and_unknown_durations() {
+        use hm_core::match_sort::MatchSort;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let rows: Vec<Value> = [
+            (1, 999, 1),
+            (2, 5, 20),
+            (3, 0, 20),
+            (4, 5, 4),
+            (5, 99, 6),
+            (6, 1, 7),
+        ]
+        .into_iter()
+        .map(|(ts, duration, turns)| {
+            let mut row = rec_json(ts);
+            row["durationSec"] = json!(duration);
+            row["turns"] = json!(turns);
+            row
+        })
+        .collect();
+        fs::write(
+            dir.path().join("matches.archive.jsonl"),
+            rows[..3]
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .expect("归档");
+        let mut store = MatchStore::open(&file, opts());
+        for row in &rows[3..] {
+            store.append(row).expect("活动集");
+        }
+        for (sort, expected) in [
+            (MatchSort::Newest, [6, 5, 4, 3, 2, 1]),
+            (MatchSort::Oldest, [1, 2, 3, 4, 5, 6]),
+            (MatchSort::Longest, [1, 5, 4, 2, 6, 3]),
+            (MatchSort::Shortest, [6, 4, 2, 5, 1, 3]),
+            (MatchSort::MostTurns, [3, 2, 6, 5, 4, 1]),
+            (MatchSort::FewestTurns, [1, 4, 5, 6, 3, 2]),
+        ] {
+            let mut before: Option<String> = None;
+            let mut actual = Vec::new();
+            for _ in 0..3 {
+                let page = store.page_view(MatchListQuery {
+                    sort,
+                    limit: 2,
+                    include_archived: true,
+                    before: before.as_deref(),
+                    base_revision: Some(store.revision()),
+                    ..MatchListQuery::default()
+                });
+                assert_eq!(page.total, 6);
+                assert_eq!(page.reset, before.is_none());
+                before = page.records.first().map(|r| r.record_key.clone());
+                actual.extend(page.records.iter().rev().map(|r| r.ts));
+            }
+            assert_eq!(actual, expected, "{sort:?}");
+        }
+        let first = store.page_view(MatchListQuery {
+            sort: MatchSort::Longest,
+            limit: 2,
+            include_archived: true,
+            ..MatchListQuery::default()
+        });
+        let mut late = rec_json(7);
+        late["durationSec"] = json!(1200);
+        store.append(&late).expect("新长局");
+        let delta = store.page_view(MatchListQuery {
+            sort: MatchSort::Longest,
+            limit: 2,
+            include_archived: true,
+            since_revision: Some(first.revision),
+            oldest_key: Some(&first.records[0].record_key),
+            ..MatchListQuery::default()
+        });
+        assert!(!delta.reset);
+        assert_eq!(delta.records.iter().map(|r| r.ts).collect::<Vec<_>>(), [7]);
+    }
+
     fn wal_line_count(dir: &Path) -> usize {
         fs::read_to_string(dir.join("matches.json.wal"))
             .expect("读 WAL")
@@ -3953,7 +4595,7 @@ mod tests {
         assert_eq!(store.list()[0].duration_sec, 300);
     }
 
-    /// wp18 S-2：同键但重放确有字段不同（补上了开局码）→ 照旧覆盖写一行，重开后仍是一条且带新字段。
+    /// 同键重放补开局码或身份指纹以外的明细，同样落一行 WAL 并刷新该键；相同补录保持幂等。
     #[test]
     fn same_key_replay_with_new_field_writes_one_wal_line() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -3971,10 +4613,45 @@ mod tests {
             assert!(store.revision() > rev);
             assert_eq!(store.len(), 1);
             assert_eq!(store.list()[0].deck_code.as_deref(), Some(code));
+            let rev = store.revision();
+            replay["mulligan"] = json!({
+                "initial": [{ "cardId": "A", "name": "甲" }],
+                "replaced": [],
+                "final": [{ "cardId": "A", "name": "甲" }],
+                "coin": false
+            });
+            replay["myHero"] = json!("HERO_08");
+            assert!(
+                same_match_fingerprint(
+                    &store.records()[0],
+                    &sanitize_match_record(&replay).expect("补录")
+                ),
+                "这些明细不属于身份指纹，但必须持久化"
+            );
+            assert!(!store.append_unique(&replay).expect("补齐明细"));
+            assert_eq!(wal_line_count(dir.path()), 3);
+            let delta = store.page_view(MatchListQuery {
+                limit: 200,
+                since_revision: Some(rev),
+                oldest_key: Some("source:m-1"),
+                ..MatchListQuery::default()
+            });
+            assert!(!delta.reset);
+            assert!(delta.revision > rev);
+            assert_eq!(delta.removed_keys, ["source:m-1"]);
+            assert_eq!(delta.records[0].record_key, "source:m-1");
+            assert!(!store.append_unique(&replay).expect("重复补录"));
+            assert_eq!(store.revision(), delta.revision);
+            assert_eq!(wal_line_count(dir.path()), 3, "完整内容相同才跳过写入");
         }
         let store = MatchStore::open(&file, opts());
         assert_eq!(store.len(), 1);
         assert_eq!(store.list()[0].deck_code.as_deref(), Some(code));
+        assert!(store.records()[0].mulligan.is_some());
+        assert_eq!(
+            store.records()[0].extra.get("myHero"),
+            Some(&json!("HERO_08"))
+        );
     }
 
     /// wp18 S-2 诊断：只差卡名（卡库语言前后不同，牌与张数相同、排序随名字变）记 `*.name`；真不同的字段记字段名。
@@ -4028,6 +4705,37 @@ mod tests {
             let mut store = MatchStore::open(&file, opts());
             store.append_unique(&rec_json(1)).expect("写入");
             assert!(store.set_note("source:m-1", "笔记").expect("改笔记"));
+            let filter = MatchFilter {
+                note: Some("笔记".to_owned()),
+                ..MatchFilter::default()
+            };
+            let first = store.page_view(MatchListQuery {
+                limit: 200,
+                filter: Some(&filter),
+                ..MatchListQuery::default()
+            });
+            store.append_unique(&rec_json(2)).expect("另一局");
+            store.set_note("source:m-2", "笔记").expect("进入筛选");
+            let delta = store.page_view(MatchListQuery {
+                limit: 200,
+                filter: Some(&filter),
+                since_revision: Some(first.revision),
+                oldest_key: Some("source:m-1"),
+                ..MatchListQuery::default()
+            });
+            assert!(!delta.reset);
+            assert_eq!(delta.records[0].record_key, "source:m-2");
+            store.set_note("source:m-2", "别的内容").expect("离开筛选");
+            let removed = store.page_view(MatchListQuery {
+                limit: 200,
+                filter: Some(&filter),
+                since_revision: Some(delta.revision),
+                oldest_key: Some("source:m-1"),
+                ..MatchListQuery::default()
+            });
+            assert!(!removed.reset);
+            assert!(removed.records.is_empty());
+            assert_eq!(removed.removed_keys, ["source:m-2"]);
             // 重放同一局不得抹掉笔记
             assert!(!store.append_unique(&rec_json(1)).expect("重放"));
             assert_eq!(store.list()[0].note.as_deref(), Some("笔记"));
@@ -4265,7 +4973,14 @@ mod tests {
             &[sanitize_match_record(&rec_json(0)).expect("清洗")],
         )
         .expect("归档");
+        let revision = store.revision();
         let cleared = store.clear_all().expect("清空");
+        let reset = store.page_view(MatchListQuery {
+            limit: 200,
+            since_revision: Some(revision),
+            ..MatchListQuery::default()
+        });
+        assert!(reset.reset && reset.records.is_empty());
         assert_eq!(cleared, 1);
         assert_eq!(store.len(), 0);
         assert_eq!(store.archived_count(), 0, "归档也要清空");
@@ -4452,6 +5167,39 @@ mod tests {
             })
             .unwrap_or_else(|| panic!("须记 issue：{:?}", store.issues()));
         assert_eq!(issue.kind, StoreIssueKind::PersistFailed);
+
+        // 启动时恢复和运行中恢复都保持版本约定：新开档从 0 开始，运行中重载只能向前并要求 reset。
+        drop(store);
+        let wal = dir.path().join("matches.json.wal");
+        fs::remove_dir(&wal).expect("解除还原阻塞");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(store.revision(), 0, "新会话版本仍从 0 开始");
+        store.append(&rec_json(2)).expect("运行中新增");
+        store.append(&rec_json(3)).expect("再次新增");
+        let rev = store.revision();
+        fs::copy(&wal, &wal_backup).expect("保存清空前 WAL");
+        fs::remove_file(&wal).expect("模拟清空已改 WAL");
+        fs::create_dir(&wal).expect("阻止清空回滚");
+        write_mutating_journal(
+            &file,
+            &json!({ "v": 1, "phase": "mutating", "walBackup": wal_backup }),
+        );
+        store.recover_interrupted_clear();
+        assert!(store.recovery_blocked.is_some());
+        fs::remove_dir(&wal).expect("解除运行中还原阻塞");
+        store.append(&rec_json(4)).expect("写入前完成还原并重载");
+        assert!(store.revision() > rev, "重载不能把已发布的内容版本归零");
+        let page = store.page_view(MatchListQuery {
+            limit: 200,
+            since_revision: Some(rev),
+            oldest_key: Some("source:m-1"),
+            ..MatchListQuery::default()
+        });
+        assert!(page.reset, "重载边界后的旧游标必须同包重置");
+        assert_eq!(
+            page.records.iter().map(|r| r.ts).collect::<Vec<_>>(),
+            [1, 2, 3, 4]
+        );
     }
 
     /// C3-03：清空**已成功**之后删 journal 失败（杀软 / 索引器占着），恢复副本也没删掉——
@@ -4459,6 +5207,57 @@ mod tests {
     /// 现在成功提交后先把 journal 改写成 `committed`，启动时对它只做清理。
     #[test]
     fn committed_clear_is_not_rolled_back_when_cleanup_fails() {
+        {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let file = dir.path().join("matches.json");
+            let wal = dir.path().join("matches.json.wal");
+            let archive = match_archive_path(&file);
+            let pending = dir.path().join("pending-matches.json");
+            fs::write(&file, json!([rec_json(1)]).to_string()).expect("原快照");
+            fs::write(
+                &wal,
+                format!("{}\n", json!({"op":"append","rec":rec_json(2)})),
+            )
+            .expect("原 WAL");
+            append_match_archive(
+                &archive,
+                &[sanitize_match_record(&rec_json(0)).expect("记录")],
+            )
+            .expect("原归档");
+            let pending_before = json!({"v":1,"pending":[{"record":rec_json(7)}],"failed":[]});
+            fs::write(&pending, pending_before.to_string()).expect("原 pending");
+            let options = MatchStoreOptions {
+                pending_file: Some(pending.clone()),
+                ..opts()
+            };
+            let mut store = MatchStore::open(&file, options.clone());
+            let revision = store.revision();
+            let originals: Vec<_> = [&wal, &archive]
+                .into_iter()
+                .map(|path| fs::read(path).expect("原文件"))
+                .collect();
+            store.fail_clear_commit_for_test = true;
+            store.skip_clear_cleanup_for_test = true;
+            assert!(store.clear_all().is_err(), "committed 没落盘不能报成功");
+            assert_eq!(sorted_keys(&store), ["m-1", "m-2"]);
+            assert_eq!(store.revision(), revision, "失败不发布空数据版本");
+            for (path, before) in [&wal, &archive].into_iter().zip(originals) {
+                assert_eq!(fs::read(path).expect("还原文件"), before, "{path:?}");
+            }
+            let pending_after: Value =
+                serde_json::from_str(&fs::read_to_string(&pending).expect("还原 pending"))
+                    .expect("JSON");
+            assert_eq!(pending_after, pending_before);
+            let journal: Value = serde_json::from_str(
+                &fs::read_to_string(match_clear_journal_path(&file)).expect("回滚日志"),
+            )
+            .expect("JSON");
+            assert_eq!(journal["phase"], "rolled-back");
+            drop(store);
+            let mut reopened = MatchStore::open(&file, options);
+            assert_eq!(sorted_keys(&reopened), ["m-1", "m-2"], "重开无丢局或重复");
+            assert_eq!(reopened.archived_count(), 1);
+        }
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("matches.json");
         let mut store = MatchStore::open(&file, opts());
@@ -4587,6 +5386,48 @@ mod tests {
         .expect("写回");
         let store = MatchStore::open(&file, opts());
         assert_eq!(sorted_keys(&store), vec!["m-1", "m-2", "m-3"]);
+    }
+
+    #[test]
+    fn clear_journal_write_failure_keeps_recovery_blocked_and_copies() {
+        for pending_failed in [false, true] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let file = dir.path().join("matches.json");
+            let mut store = MatchStore::open(&file, opts());
+            let backup = dir.path().join("matches.json.clear-restore-1");
+            fs::write(&backup, "[]").expect("恢复副本");
+            let journal_file = match_clear_journal_path(&file);
+            // 目录使 journal 的原子替换失败；成功回滚与仅 pending 未恢复都不能放行。
+            fs::create_dir(&journal_file).expect("阻止 journal 替换");
+            let original = ClearJournal {
+                v: 1,
+                phase: CLEAR_PHASE_MUTATING.to_string(),
+                snapshot_backup: Some(backup.clone()),
+                ..ClearJournal::default()
+            };
+            let left = ClearJournal {
+                snapshot_backup: None,
+                pending_backup: pending_failed.then(|| dir.path().join("pending.clear-restore-1")),
+                ..original.clone()
+            };
+            let failures = if pending_failed {
+                vec!["pending: busy".to_string()]
+            } else {
+                Vec::new()
+            };
+            store.finish_clear_journal(&journal_file, &original, &left, &failures);
+            assert!(
+                store.recovery_blocked.is_some(),
+                "pending_failed={pending_failed}"
+            );
+            assert!(backup.exists(), "journal 未推进不得清理旧副本");
+            store.recovery_retry_at = Some(std::time::Instant::now());
+            assert!(matches!(
+                store.append(&rec_json(3)),
+                Err(MatchStoreError::RecoveryPending(_))
+            ));
+            assert_eq!(store.len(), 0, "拒写期间的新局由上层保留在 pending");
+        }
     }
 
     /// IR-G-03：TS 版中断留下的 journal 可能直接指向给用户看的 `*.pre-clear-*` 备份——回滚成功后不删它。
@@ -4718,6 +5559,64 @@ mod tests {
             .filter_map(|p| p["record"]["ts"].as_i64())
             .collect();
         assert!(ts.contains(&1) && ts.contains(&7), "合并而非覆盖：{merged}");
+
+        fs::write(&backup, r#"{"v":1,"pending":[],"failed":[]}"#).expect("备份");
+        for raw in [
+            "{ incomplete",
+            "[]",
+            r#"{"v":1,"unknown":[]}"#,
+            r#"{"v":1,"pending":[],"failed":{"record":"unread"}}"#,
+        ] {
+            fs::write(&pending, raw).expect("当前队列");
+            assert!(merge_pending_from_backup(&pending, Some(&backup)).is_err());
+            assert_eq!(fs::read_to_string(&pending).expect("原文件"), raw);
+            assert!(backup.exists());
+        }
+        fs::remove_file(&pending).expect("移除文件");
+        fs::create_dir(&pending).expect("模拟不可读文件");
+        let error = merge_pending_from_backup(&pending, Some(&backup)).expect_err("读失败");
+        assert!(error.contains("read current"), "{error}");
+        assert!(pending.is_dir());
+        fs::remove_dir(&pending).expect("解除读失败");
+
+        let saved = json!({"v":1,"pending":[{"record":rec_json(1)}]});
+        fs::write(&backup, saved.to_string()).expect("旧版只含 pending");
+        merge_pending_from_backup(&pending, Some(&backup)).expect("文件不存在可以还原");
+        let restored: Value =
+            serde_json::from_str(&fs::read_to_string(&pending).expect("读")).expect("JSON");
+        assert_eq!(restored, saved);
+        let current = json!({"v":1,"failed":[{"record":rec_json(7),"reason":"exhausted"}]});
+        fs::write(&pending, current.to_string()).expect("旧版只含 failed");
+        merge_pending_from_backup(&pending, Some(&backup)).expect("两个队列合并");
+        let merged: Value =
+            serde_json::from_str(&fs::read_to_string(&pending).expect("读")).expect("JSON");
+        assert_eq!(merged["pending"], saved["pending"]);
+        assert_eq!(merged["failed"], current["failed"]);
+        fs::write(&backup, r#"{"v":1,"pending":{}}"#).expect("形状不明的副本");
+        let before = fs::read(&pending).expect("当前内容");
+        assert!(merge_pending_from_backup(&pending, Some(&backup)).is_err());
+        assert_eq!(fs::read(&pending).expect("当前内容保留"), before);
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            let current = json!({"v":1,"pending":[{"record":rec_json(7)}],"failed":[]});
+            fs::write(&pending, current.to_string()).expect("新局唯一的 spill 副本");
+            fs::write(&backup, r#"{"v":1,"pending":[],"failed":[]}"#).expect("清空前副本");
+            // 允许写与替换，禁止读：旧实现吞读错后仍能成功用旧备份覆盖新局。
+            let locked = fs::OpenOptions::new()
+                .write(true)
+                .share_mode(0x2 | 0x4)
+                .open(&pending)
+                .expect("锁住读权限");
+            let error = merge_pending_from_backup(&pending, Some(&backup)).expect_err("拒绝覆盖");
+            assert!(error.contains("read current"), "{error}");
+            drop(locked);
+            let kept: Value =
+                serde_json::from_str(&fs::read_to_string(&pending).expect("读回")).expect("JSON");
+            assert_eq!(kept, current);
+        }
     }
 
     #[test]
@@ -4786,6 +5685,13 @@ mod tests {
         let (active, error) = store.export_snapshot(false).into_records();
         assert!(error.is_none());
         assert_eq!(active.len(), 3);
+        // 清除会原子替换归档路径；已开始的导出仍读取之前捕获的完整文件。
+        let expected = keys(&store.all_records(true));
+        let snapshot = store.export_snapshot(true);
+        store.clear_all().expect("导出期间清除");
+        let (records, error) = snapshot.into_records();
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(keys(&records), expected, "清除不能静默截掉正在导出的归档");
     }
 
     /// B4-01：归档读失败（杀软独占 / 权限抖动）不是「空归档」——旧实现按 0 条建索引并
@@ -4965,6 +5871,46 @@ mod tests {
         );
         assert_eq!(store.archived_count(), 1);
         assert_eq!(store.all_records(true).len(), MATCH_ACTIVE_RECORDS_MAX + 1);
+
+        // 同键补录后再次滚动：原归档只有旧内容，不能把新笔记 / 明细当重复丢掉。
+        // 补正后的时刻更早，仍按文件中的最后版本取值，不能按 ts 选旧版本。
+        let mut corrected = rows[0].clone();
+        corrected["ts"] = json!(0);
+        corrected["note"] = json!("补录后的复盘");
+        corrected["futureField"] = json!({"recovered": true});
+        corrected["oppPlayed"] = json!([{ "cardId": "CS2_029", "name": "Fireball", "count": 1 }]);
+        store.append_unique(&corrected).expect("补录归档旧局");
+        store.append_unique(&corrected).expect("相同补录再次重试");
+        let expected = sanitize_match_record(&corrected).expect("清洗补录");
+        assert_eq!(
+            store.find_record("source:m-1", true),
+            Some(expected.clone())
+        );
+        assert_eq!(store.archived_count(), 1, "更新同键记录不增加归档局数");
+        let archived = fs::read_to_string(match_archive_path(&file)).expect("读归档");
+        assert_eq!(
+            archived
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count(),
+            2,
+            "内容改变追加一次，同内容重试不重复"
+        );
+        let (exported, error) = store.export_snapshot(true).into_records();
+        assert!(error.is_none());
+        assert_eq!(
+            exported
+                .iter()
+                .find(|row| row.source_key.as_deref() == Some("m-1")),
+            Some(&expected)
+        );
+        drop(store);
+        let mut reopened = MatchStore::open(&file, opts());
+        reopened
+            .append_unique(&corrected)
+            .expect("尚未查询归档时重试旧局");
+        assert_eq!(reopened.find_record("source:m-1", true), Some(expected));
+        assert_eq!(reopened.archived_count(), 1);
     }
 
     /// IR-C-07：旧口径（逐行计数、无去重标记）的盘上索引不再沿用，重建一次；索引与「含归档」的范围
@@ -5006,13 +5952,69 @@ mod tests {
             &fs::read_to_string(match_archive_index_path(&archive)).expect("读索引"),
         )
         .expect("json");
-        assert_eq!(on_disk["total"], json!(1));
+        assert_eq!(on_disk["total"], json!(2), "盘上聚合独立于活动集");
         assert_eq!(on_disk["dedup"], json!(true));
+        assert_eq!(on_disk[ARCHIVE_INDEX_ONLY_FLAG], json!(true));
+
+        drop(store);
+        let mut store = MatchStore::open(&file, opts());
+        assert!(store.archive_cache.is_none());
+        assert_eq!(store.archived_count(), 1);
+        assert!(
+            store.archive_cache.is_none(),
+            "活动键和时区未变，重开首页不能为归档局数解析 JSONL"
+        );
+        let index_file = match_archive_index_path(&archive);
+        let cached_query = fs::read(&index_file).expect("读查询索引");
+        assert!(store
+            .set_note("source:m-5", "更改笔记不改变去重键")
+            .expect("笔记"));
+        assert_eq!(store.archived_count(), 1);
+        assert!(store.archive_cache.is_none());
+        assert_eq!(fs::read(&index_file).expect("读查询索引"), cached_query);
+
+        // 归档正文和字节数未变，唯一的归档局重新进入活动集；查询必须立即扣掉旧归档值。
+        // 活动版本月份与胜负都变了，不能拿它自己的桶去扣归档。
+        let mut replay = rec_json(1);
+        replay["ts"] = json!(1_700_000_000_000_i64);
+        replay["result"] = json!("LOST");
+        store.append(&replay).expect("旧局补录回活动集");
+        assert_eq!(store.archived_count(), 0);
+        assert!(
+            store.archive_cache.is_some(),
+            "活动集合改变后只初始化一次成员缓存"
+        );
+        assert!(store.archive_months().is_empty());
+        assert_eq!(
+            store.page(0, 50, None, None, false).total,
+            store.page(0, 50, None, None, true).total
+        );
+        drop(store);
+        let mut reopened = MatchStore::open(&file, opts());
+        assert_eq!(reopened.archived_count(), 0, "重开后也按当前活动集扣重叠");
+        assert!(reopened.archive_months().is_empty());
+        assert!(reopened.archive_cache.is_none(), "新活动签名也已持久化");
+        // 查询加速件也沿用既有索引版本 / 非负计数校验；坏缓存不能直接显示错误局数。
+        for (field, invalid) in [("v", 99), ("total", -1)] {
+            let mut cached: Value =
+                serde_json::from_slice(&fs::read(&index_file).unwrap()).unwrap();
+            cached["activeQuery"]["index"][field] = json!(invalid);
+            fs::write(&index_file, cached.to_string()).unwrap();
+            reopened = MatchStore::open(&file, opts());
+            assert_eq!(reopened.archived_count(), 0);
+            assert!(reopened.archive_cache.is_some(), "坏查询缓存需重建");
+        }
+        reopened.tz = LocalTz::Fixed(480);
+        assert_eq!(reopened.archived_count(), 0);
+        assert!(
+            reopened.archive_cache.is_some(),
+            "时区口径改变不能复用旧聚合"
+        );
     }
 
     /// IR-H2-04③（用户拍板 2026-09-24）：上一版写的盘上索引（有去重标记、`months` 含战棋）重建一次，
     /// 读入后 `months` 只算非战棋；「已归档 N 局」与 IR-C-07 去重口径不变（战棋照算、同键算一局、
-    /// 活动集里有的不算）。新写出的索引带两个标记，下次开档直接复用（往返一致）。
+    /// 活动集里有的不算）。盘上索引仅计归档，下次开档复用后按当前活动集扣除。
     #[test]
     fn legacy_archive_index_months_are_rebuilt_without_battlegrounds() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -5083,24 +6085,35 @@ mod tests {
             store.page(0, 50, None, None, true).total
         );
 
-        // 重建后的盘上索引：两个标记都在，解码与内存里的一致
+        // 重建后的盘上索引只描述归档：包含查询时被活动集遮住的 m-5。
         let text = fs::read_to_string(&index_file).expect("读索引");
         let on_disk: Value = serde_json::from_str(&text).expect("json");
         assert_eq!(on_disk["dedup"], json!(true));
         assert_eq!(on_disk[ARCHIVE_INDEX_MONTHS_FLAG], json!(true));
-        assert_eq!(on_disk["total"], json!(3));
-        assert_eq!(decode_archive_index(&text), Some(store.archive_index()));
+        assert_eq!(on_disk[ARCHIVE_INDEX_ONLY_FLAG], json!(true));
+        assert_eq!(on_disk["total"], json!(4));
+        assert_eq!(
+            super::super::archive::decode_archive_index(&text),
+            store
+                .archive_index_cache
+                .as_ref()
+                .map(|cached| cached.index.clone())
+        );
 
-        // 下次开档直接复用带两个标记的新索引（不重建）：把 months 换成哨兵，重开读到的就是哨兵
+        // 下次开档复用新口径聚合：增添哨兵月份，仍须读到；成员缓存初始化不重算已有聚合。
         let mut tagged = on_disk;
-        tagged["months"] = json!({ "1999-01": { "w": 9, "l": 9, "tied": 0, "total": 18 } });
+        tagged["months"]["1999-01"] = json!({ "w": 9, "l": 9, "tied": 0, "total": 18 });
+        tagged
+            .as_object_mut()
+            .expect("object")
+            .remove("activeQuery");
         fs::write(&index_file, tagged.to_string()).expect("写哨兵");
         drop(store);
         let mut reopened = MatchStore::open(&file, opts());
         assert_eq!(reopened.archived_count(), 3);
         assert!(
             reopened.archive_months().contains_key("1999-01"),
-            "带两个标记的新索引直接复用"
+            "新口径的归档聚合直接复用"
         );
     }
 
@@ -5219,6 +6232,27 @@ mod tests {
             ..MatchFilter::default()
         };
         assert_eq!(scores(&store.summary_reply(Some(&lost), true)), [20]);
+        // 段位筛选使用同一全范围口径，不能只过滤当前页或复用别的段位摘要。
+        for (tier, expected) in [("bronze", 10), ("silver", 20), ("gold", 30)] {
+            let filter = MatchFilter {
+                rank_tier: Some(tier.into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                scores(&store.summary_reply(Some(&filter), true)),
+                [expected]
+            );
+            let page = store.page(0, 1, Some(&filter), None, true);
+            assert_eq!(page.total, 1);
+            assert_eq!(page.records[0].ts, expected);
+            let matrix = store.archetype_matrix(Some(&filter), true, &|_| None);
+            assert_eq!(matrix.total, 1);
+        }
+        let archived_rank = MatchFilter {
+            rank_tier: Some("bronze".into()),
+            ..Default::default()
+        };
+        assert_eq!(store.page(0, 1, Some(&archived_rank), None, false).total, 0);
         let body = store.summary(None, true);
         assert!(
             body.rank_series.is_none() && body.share_card.is_none(),

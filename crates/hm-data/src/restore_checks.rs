@@ -1,5 +1,5 @@
 //! 恢复前校验（审阅 A01）的逐行判定器组装：[`body_checkers`] 把战绩 / 卡组库读取器自己的逐行解析器装进
-//! [`BodyCheckers`]，交给 [`crate::fs::restore::stage_restore`] 透传到 `fs::backup_verify`。
+//! [`BodyCheckers`]，交给 [`crate::fs::restore::prepare_restore`] 透传到 `fs::backup_verify`。
 //!
 //! # 为什么单列一个顶层模块
 //!

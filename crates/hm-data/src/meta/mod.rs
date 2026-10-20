@@ -332,7 +332,7 @@ struct LoadedMeta {
 }
 
 /// 本地 meta 表现库。
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct MetaStatsDb {
     cards: IndexMap<String, MetaCardStats>,
     /// 归一化 id → 数据来源；防止部分真实数据把残留样本伪装成真实。
@@ -377,16 +377,8 @@ impl MetaStatsDb {
         true
     }
 
-    /// 丢掉已合入的云端条目（下一次重建可见视图时即退回纯本地）。
+    /// 丢掉已合入的云端条目，并从已加载的本地数据恢复可见视图，不需要重新读盘。
     pub fn clear_external(&mut self) {
-        self.cloud_overlay.clear();
-    }
-
-    /// 换一整轮云端条目（TS `refreshCloudStats` 的 `reloadLocalMetaStats(); mergeExternal(..)`）：
-    /// 先退回纯本地视图（内存里的上次加载结果，不读盘），再合并这一轮。
-    ///
-    /// 与逐次 [`MetaStatsDb::merge_external`] 的区别：上一轮有、这一轮没有的卡不会残留。
-    pub fn replace_external(&mut self, map: &IndexMap<String, MetaCardStats>) {
         self.cloud_overlay.clear();
         if let Some(loaded) = self.last_loaded.clone() {
             self.restore_local(&loaded);
@@ -395,6 +387,43 @@ impl MetaStatsDb {
             self.provenance.clear();
             self.metric_sources.clear();
         }
+    }
+
+    /// 调度上下文改变时撤掉旧切片，保留通用胜率；本地指标从已加载内存恢复。
+    /// 留牌率无论是否标过切片，都不能冒充新先后手 / 对阵的建议。
+    pub(crate) fn invalidate_external_mulligan_slice(&mut self) -> bool {
+        let mut overlay = std::mem::take(&mut self.cloud_overlay);
+        let mut changed = false;
+        for stats in overlay.values_mut() {
+            for bundle in METRIC_BUNDLES {
+                if bundle == MetricBundle::MullKeep || stats.sliced(bundle) == Some(true) {
+                    changed |= stats.value(bundle).is_some() || stats.n(bundle).is_some();
+                    stats.set_value(bundle, None);
+                    stats.set_n(bundle, None);
+                    stats.set_reliable(bundle, None);
+                    stats.set_sliced(bundle, None);
+                }
+            }
+        }
+        if !changed {
+            self.cloud_overlay = overlay;
+            return false;
+        }
+        overlay.retain(|_, stats| !stats.is_empty());
+        self.clear_external();
+        if !overlay.is_empty() {
+            self.apply_external(&overlay);
+        }
+        self.cloud_overlay = overlay;
+        true
+    }
+
+    /// 换一整轮云端条目（TS `refreshCloudStats` 的 `reloadLocalMetaStats(); mergeExternal(..)`）：
+    /// 先退回纯本地视图（内存里的上次加载结果，不读盘），再合并这一轮。
+    ///
+    /// 与逐次 [`MetaStatsDb::merge_external`] 的区别：上一轮有、这一轮没有的卡不会残留。
+    pub fn replace_external(&mut self, map: &IndexMap<String, MetaCardStats>) {
+        self.clear_external();
         self.merge_external(map);
     }
 
@@ -836,7 +865,10 @@ mod tests {
     fn replace_external_drops_previous_round() {
         let mut db = MetaStatsDb::new();
         db.load_from_sources(
-            &[source("user", json!({ "cards": { "L": { "wr": 50 } } }))],
+            &[source(
+                "user",
+                json!({ "cards": { "L": { "wr": 50, "mullKeep": 25, "mullWr": 45 } } }),
+            )],
             "sig",
             Some(false),
         );
@@ -847,7 +879,35 @@ mod tests {
         };
         let mut first = IndexMap::new();
         first.insert("X".to_string(), stat(61.0));
+        first.insert(
+            "L".to_string(),
+            MetaCardStats {
+                wr: Some(65.0),
+                wr_n: Some(500.0),
+                mull_keep: Some(80.0),
+                mull_keep_n: Some(500.0),
+                mull_keep_sliced: Some(true),
+                mull_wr: Some(70.0),
+                mull_wr_n: Some(500.0),
+                mull_wr_sliced: Some(true),
+                ..MetaCardStats::default()
+            },
+        );
         db.replace_external(&first);
+        assert!(db.invalidate_external_mulligan_slice());
+        let local = db.get("L").expect("本地条目");
+        assert_eq!(local.wr, Some(65.0), "通用云胜率仍有效");
+        assert_eq!(local.mull_keep, Some(25.0), "撤掉旧云留牌率后恢复本地指标");
+        assert_eq!(local.mull_wr, Some(45.0), "旧切片胜率也恢复本地指标");
+        assert_eq!(
+            db.sources_of("L").and_then(|s| s.mull_keep),
+            Some(MetaStatSource::Local)
+        );
+        assert_eq!(db.get("X").and_then(|s| s.wr), Some(61.0));
+        assert!(
+            !db.invalidate_external_mulligan_slice(),
+            "不反复重建相同投影"
+        );
         let mut second = IndexMap::new();
         second.insert("Y".to_string(), stat(62.0));
         db.replace_external(&second);
@@ -855,6 +915,10 @@ mod tests {
         assert_eq!(db.get("Y").and_then(|s| s.wr), Some(62.0));
         assert_eq!(db.get("L").and_then(|s| s.wr), Some(50.0), "本地条目要在");
         assert!(db.has_external());
+        db.clear_external();
+        assert!(!db.has_external());
+        assert!(db.get("Y").is_none(), "清空后立即恢复本地视图");
+        assert_eq!(db.get("L").and_then(|s| s.wr), Some(50.0));
     }
 
     #[test]

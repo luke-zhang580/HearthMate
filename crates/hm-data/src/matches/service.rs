@@ -1,0 +1,1065 @@
+//! 战绩领域的运行期 owner：存储、重试、补录与清除同一写入边界。
+//! 热帧只读取已发布轻量快照，不等待 WAL、归档查询或备份 IO。
+use super::pending::*;
+use super::record::{match_record_key, sanitize_match_record};
+use super::store::{
+    DeckStats, MatchExportSnapshot, MatchListQuery, MatchStore, MatchStoreError, MatchStoreOptions,
+};
+use super::view::{ArenaMatchRow, MatchLite};
+use super::MatchFilter;
+use crate::archetypes::{
+    db::{ArchetypeDb, ArchetypeLabel},
+    predict::{build_archetype_history, ArchetypeHistory},
+};
+use crate::clock::{Clock, LocalTz};
+use hm_core::tracker::match_::SessionRow;
+use hm_core::types::{MatchRecord, StoreIssue};
+use indexmap::IndexMap;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[derive(Debug, Default)]
+struct PendingQueue {
+    pending: Vec<PendingMatchWrite>,
+    failed: Vec<FailedMatchWrite>,
+    spill_error: Option<String>,
+}
+#[derive(Debug, Default)]
+struct LostMatches {
+    count: AtomicI64,
+    last_at: AtomicI64,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MatchLanded {
+    pub appended: bool,
+    pub queued: bool,
+    pub failed: bool,
+    pub arena_changed: bool,
+}
+#[derive(Debug, Default)]
+pub struct MatchRetry {
+    pub appended: usize,
+    pub arena_changed: bool,
+}
+
+/// 各投影与 revision 一起发布；状态变化复用已有 Arc，不复制整记录。
+#[derive(Debug, Default)]
+pub struct MatchSnapshot {
+    pub revision: u64,
+    pub clear_epoch: u64,
+    pub arena_revision: u64,
+    pub issues_revision: u64,
+    pub issues: Arc<Vec<StoreIssue>>,
+    pub matches: Arc<Vec<MatchLite>>,
+    pub arena: Arc<Vec<ArenaMatchRow>>,
+    pub session: Arc<Vec<SessionRow>>,
+    pub history: Arc<IndexMap<String, ArchetypeHistory>>,
+    pub bg_offer_mine: Arc<hm_core::bg::offers::BgOfferPersonalStats>,
+    pub fingerprints_computed: u64,
+}
+
+#[derive(Debug)]
+pub struct MatchService {
+    transaction: Mutex<()>,
+    store: Mutex<MatchStore>,
+    spill: Mutex<PendingMatchSpill>,
+    queue: Mutex<PendingQueue>,
+    sidecar_enrich: Mutex<Vec<PendingSidecarEnrichment>>,
+    matches_clear_epoch: AtomicU64,
+    lost_matches: LostMatches,
+    published: Mutex<Arc<MatchSnapshot>>,
+    file: PathBuf,
+    user_data: PathBuf,
+}
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl MatchService {
+    pub fn open(file: &Path, pending: &Path, options: MatchStoreOptions) -> Self {
+        let clock = options.clock;
+        let store = MatchStore::open(file, options);
+        let service = Self {
+            transaction: Mutex::new(()),
+            store: Mutex::new(store),
+            spill: Mutex::new(PendingMatchSpill::new(pending, clock)),
+            queue: Mutex::default(),
+            sidecar_enrich: Mutex::default(),
+            matches_clear_epoch: AtomicU64::new(0),
+            lost_matches: LostMatches::default(),
+            published: Mutex::new(Arc::new(MatchSnapshot::default())),
+            file: file.to_owned(),
+            user_data: crate::fs::atomic::parent_dir(file).to_owned(),
+        };
+        service.publish(&lock(&service.store), true);
+        service
+    }
+    pub fn snapshot(&self) -> Arc<MatchSnapshot> {
+        Arc::clone(&lock(&self.published))
+    }
+    fn with_store<R>(&self, f: impl FnOnce(&mut MatchStore) -> R) -> R {
+        let mut store = lock(&self.store);
+        let result = f(&mut store);
+        self.publish(&store, false);
+        result
+    }
+    fn publish(&self, store: &MatchStore, force: bool) {
+        let previous = self.snapshot();
+        let epoch = self.matches_clear_epoch.load(Ordering::Acquire);
+        if !force
+            && previous.revision == store.revision()
+            && previous.issues_revision == store.issues_revision()
+            && previous.clear_epoch == epoch
+        {
+            return;
+        }
+        let changed = force || previous.revision != store.revision();
+        let mut computed = previous.fingerprints_computed;
+        let (matches, arena, session, history, bg_offer_mine) = if changed {
+            let mut known: HashMap<&str, Option<String>> = previous
+                .matches
+                .iter()
+                .filter_map(|m| {
+                    m.deck_code
+                        .as_deref()
+                        .map(|c| (c, m.deck_fingerprint.clone()))
+                })
+                .collect();
+            let matches = store
+                .records()
+                .iter()
+                .map(|r| {
+                    let fp = r
+                        .deck_code
+                        .as_deref()
+                        .filter(|c| !c.is_empty())
+                        .and_then(|code| {
+                            known
+                                .entry(code)
+                                .or_insert_with(|| {
+                                    computed += 1;
+                                    hm_core::deckstring::deck_list_fingerprint(Some(code))
+                                })
+                                .clone()
+                        });
+                    MatchLite {
+                        deck_code: r.deck_code.clone(),
+                        deck_fingerprint: fp,
+                        opp_name: r.opp_name.clone(),
+                        result: r.result.clone(),
+                        game_type: r.game_type.clone(),
+                    }
+                })
+                .collect();
+            let session = store
+                .records()
+                .iter()
+                .map(|r| SessionRow {
+                    ts: r.ts,
+                    result: r.result.clone(),
+                    bg_place: r.bg_place,
+                    bg_rating: r.bg_rating,
+                    duo: hm_core::game_type::is_battlegrounds_duo(r.game_type.as_deref()),
+                    battlegrounds: hm_core::game_type::is_battlegrounds_type(
+                        r.game_type.as_deref(),
+                    ),
+                })
+                .collect();
+            (
+                Arc::new(matches),
+                Arc::new(ArenaMatchRow::from_records(store.records())),
+                Arc::new(session),
+                Arc::new(build_archetype_history(store.records())),
+                Arc::new(hm_core::bg::offers::bg_offer_personal_stats(
+                    store.records(),
+                )),
+            )
+        } else {
+            (
+                Arc::clone(&previous.matches),
+                Arc::clone(&previous.arena),
+                Arc::clone(&previous.session),
+                Arc::clone(&previous.history),
+                Arc::clone(&previous.bg_offer_mine),
+            )
+        };
+        let arena_revision = previous
+            .arena_revision
+            .wrapping_add(u64::from(previous.arena != arena));
+        *lock(&self.published) = Arc::new(MatchSnapshot {
+            arena_revision,
+            revision: store.revision(),
+            clear_epoch: epoch,
+            issues_revision: store.issues_revision(),
+            issues: Arc::new(store.issues()),
+            matches,
+            arena,
+            session,
+            history,
+            bg_offer_mine,
+            fingerprints_computed: computed,
+        });
+    }
+    pub fn on_match(&self, record: &Value, catchup: bool) -> MatchLanded {
+        let _transaction = lock(&self.transaction);
+        let Some(clean) = sanitize_match_record(record) else {
+            tracing::warn!("[matches] 记录非法，直接判永久失败");
+            return MatchLanded {
+                failed: true,
+                ..MatchLanded::default()
+            };
+        };
+        let landed = self.deliver_match(&clean, catchup, 0, None);
+        if !landed.queued && !landed.failed {
+            self.remember_sidecar_enrichment(&clean, Clock::System.now_ms());
+        }
+        landed
+    }
+
+    fn remember_sidecar_enrichment(&self, record: &hm_core::types::MatchRecord, now: i64) {
+        let Some(kind) =
+            sidecar_enrich_kind_for(record.game_type.as_deref(), record.format_type.as_deref())
+        else {
+            return;
+        };
+        if !should_enqueue_sidecar_enrichment(
+            record.ts,
+            now,
+            kind,
+            record.bg_rating,
+            record.rank.as_ref(),
+        ) {
+            return;
+        }
+        let item = stamp_sidecar_enrichment(
+            PendingSidecarEnrichment {
+                key: match_record_key(record),
+                kind,
+                format_type: record.format_type.clone(),
+                enqueued_at: None,
+            },
+            now,
+        );
+        let mut queue = lock(&self.sidecar_enrich);
+        *queue = enqueue_pending_sidecar_enrichment(&queue, item, SIDECAR_ENRICH_PENDING_CAP);
+    }
+
+    pub fn apply_pending_sidecar_enrichment(
+        &self,
+        bg_rating: Option<i64>,
+        bg_duos_rating: Option<i64>,
+        rank_detail: Option<&hm_core::types::RankDetail>,
+        scene: Option<i64>,
+        now: i64,
+    ) -> bool {
+        let _transaction = lock(&self.transaction);
+        let queue: Vec<PendingSidecarEnrichment> = {
+            let mut q = lock(&self.sidecar_enrich);
+            if q.is_empty() {
+                return false;
+            }
+            std::mem::take(&mut *q)
+        };
+        let (live, expired) = partition_sidecar_enrichment(&queue, now, SIDECAR_ENRICH_MAX_AGE_MS);
+        if !expired.is_empty() {
+            // 真机缺陷 #14：带上最后一帧的有无与场景，区分「内存一直没读到」与「读到了却没补上」
+            tracing::warn!(
+                "[stats] 侧车补录：丢弃 {} 条过期项（最后一帧：场景={}，段位={}，战棋分={}）",
+                expired.len(),
+                scene.map_or_else(|| "无".to_string(), |s| s.to_string()),
+                sidecar_rank_presence(rank_detail),
+                if bg_rating.is_some_and(|r| r > 0) {
+                    "有"
+                } else {
+                    "无"
+                },
+            );
+        }
+        let rating = bg_rating.filter(|r| *r > 0);
+        let duos_rating = bg_duos_rating.filter(|r| *r > 0);
+        let mut keep = Vec::new();
+        let mut changed = false;
+        for item in live {
+            let patched = match item.kind {
+                SidecarEnrichKind::Bg | SidecarEnrichKind::Bgduo => {
+                    // B3-11：Duo 局补 Duo 分
+                    let pick = if item.kind == SidecarEnrichKind::Bgduo {
+                        duos_rating
+                    } else {
+                        rating
+                    };
+                    let Some(r) = pick else {
+                        keep.push(item);
+                        continue;
+                    };
+                    // MMR 上限 30000，转 f64 精确
+                    self.with_store(|m| m.patch_missing_sidecar(&item.key, Some(r as f64), None))
+                }
+                SidecarEnrichKind::Ladder => {
+                    let Some(medal) = rank_for_format(rank_detail, item.format_type.as_deref())
+                    else {
+                        keep.push(item);
+                        continue;
+                    };
+                    let value = serde_json::to_value(&medal).unwrap_or(Value::Null);
+                    self.with_store(|m| m.patch_missing_sidecar(&item.key, None, Some(&value)))
+                }
+            };
+            match patched {
+                Ok(hit) => changed |= hit,
+                Err(e) => {
+                    tracing::warn!("[stats] 侧车补录写盘失败，下一帧再试：{e}");
+                    keep.push(item);
+                }
+            }
+        }
+        if !keep.is_empty() {
+            let mut q = lock(&self.sidecar_enrich);
+            // 取走之后新登记的排在后面；合并时仍按 key 去重、按上限裁旧
+            let mut merged = keep;
+            for item in std::mem::take(&mut *q) {
+                merged =
+                    enqueue_pending_sidecar_enrichment(&merged, item, SIDECAR_ENRICH_PENDING_CAP);
+            }
+            *q = merged;
+        }
+        changed
+    }
+
+    pub fn replay_pending_matches(&self) -> MatchRetry {
+        let transaction = lock(&self.transaction);
+        let epoch = self.matches_clear_epoch.load(Ordering::SeqCst);
+        let read = lock(&self.spill).read();
+        let mut batch = read.pending;
+        let mut failed = read.failed;
+        let room = MAX_PENDING_MATCH_WRITES.saturating_sub(batch.len());
+        let revived = revive_parked_matches(&mut failed, room);
+        if !revived.is_empty() {
+            tracing::info!("[matches] 重新入队上次暂停重试的战绩 {} 条", revived.len());
+        }
+        batch.extend(revived);
+        // NEW-r8-data-integ-05：这一批属于读 spill 时的代次；投递途中战绩被清除，余下的不再落库
+        // （见 `deliver_match` 的 `batch_epoch`）
+        let batch = {
+            let mut queue = lock(&self.queue);
+            if self.matches_clear_epoch.load(Ordering::SeqCst) != epoch {
+                return MatchRetry::default();
+            }
+            // 批次在重投期间仍留在队列：任一次 spill（失败重入队、备份或新局入队）都必须包含尚未投递的局。
+            for item in batch {
+                let key = pending_match_key(&item.record);
+                if !queue
+                    .pending
+                    .iter()
+                    .any(|p| pending_match_key(&p.record) == key)
+                {
+                    queue.pending.push(item);
+                }
+            }
+            queue.failed.extend(failed);
+            queue.spill_error = read.error.clone();
+            queue.pending.clone()
+        };
+        drop(transaction);
+        self.retry_pending_batch(&batch, epoch)
+    }
+
+    pub fn retry_pending_matches(&self) -> MatchRetry {
+        let (batch, epoch): (Vec<PendingMatchWrite>, u64) = {
+            let _transaction = lock(&self.transaction);
+            let queue = lock(&self.queue);
+            (
+                queue.pending.clone(),
+                self.matches_clear_epoch.load(Ordering::SeqCst),
+            )
+        };
+        if batch.is_empty() {
+            return MatchRetry::default();
+        }
+        self.retry_pending_batch(&batch, epoch)
+    }
+
+    fn retry_pending_batch(&self, batch: &[PendingMatchWrite], epoch: u64) -> MatchRetry {
+        #[cfg(any(test, feature = "test-support"))]
+        retry_batch_probe::note();
+        let mut out = MatchRetry::default();
+        for item in batch {
+            let _transaction = lock(&self.transaction);
+            let landed = self.deliver_match(
+                &item.record,
+                item.context.catchup,
+                item.attempts,
+                Some(epoch),
+            );
+            if landed.appended {
+                out.appended += 1;
+            }
+            out.arena_changed |= landed.arena_changed;
+        }
+        let _transaction = lock(&self.transaction);
+        self.persist_queue();
+        out
+    }
+
+    fn deliver_match(
+        &self,
+        record: &hm_core::types::MatchRecord,
+        catchup: bool,
+        attempts: u32,
+        batch_epoch: Option<u64>,
+    ) -> MatchLanded {
+        let value = match serde_json::to_value(record) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("[matches] 记录序列化失败：{e}");
+                return MatchLanded {
+                    failed: true,
+                    ..MatchLanded::default()
+                };
+            }
+        };
+        // 1. 落库先于一切副作用（重投批次先在同一段锁内核对清除代次）
+        let landed = self.with_store(|m| {
+            let epoch = self.matches_clear_epoch.load(Ordering::SeqCst);
+            let stale = batch_epoch.is_some_and(|batch| batch != epoch);
+            (!stale).then(|| (epoch, m.append_unique(&value)))
+        });
+        let Some((delivery_epoch, landed)) = landed else {
+            tracing::info!("[matches] 重投批次取出后战绩已被清除：这一局随清除丢弃，不再落库");
+            return MatchLanded::default();
+        };
+        let appended = match landed {
+            Ok(is_new) => is_new,
+            Err(err) => {
+                let (outcome, reason) =
+                    classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS);
+                tracing::warn!(
+                    "[matches] 落库失败（{}）：{err}",
+                    match_write_failure_note(reason)
+                );
+                // IR-G-09：清空还原未完成的拒写不计次
+                let next_attempts = if counts_toward_attempts(&err) {
+                    attempts.saturating_add(1)
+                } else {
+                    attempts
+                };
+                if !self.enqueue_failure(
+                    record,
+                    catchup,
+                    next_attempts,
+                    outcome,
+                    reason,
+                    // 现场投递失败到入队之间也可能发生清除，不能只保护重投批次。
+                    Some(delivery_epoch),
+                ) {
+                    return MatchLanded::default();
+                }
+                self.persist_queue();
+                return MatchLanded {
+                    appended: false,
+                    queued: outcome == MatchDeliverOutcome::Retry,
+                    failed: outcome == MatchDeliverOutcome::Permanent,
+                    arena_changed: false,
+                };
+            }
+        };
+        if let Some(epoch) = batch_epoch {
+            let mut queue = lock(&self.queue);
+            if self.matches_clear_epoch.load(Ordering::SeqCst) == epoch {
+                let key = pending_match_key(record);
+                queue
+                    .pending
+                    .retain(|p| pending_match_key(&p.record) != key);
+                queue
+                    .failed
+                    .retain(|p| !p.reason.is_retryable() || pending_match_key(&p.record) != key);
+            }
+        }
+        self.revive_parked_matches();
+        MatchLanded {
+            appended,
+            queued: false,
+            failed: false,
+            arena_changed: matches!(
+                hm_core::game_type::GameType::of(record.game_type.as_deref()),
+                Some(
+                    hm_core::game_type::GameType::Arena
+                        | hm_core::game_type::GameType::UndergroundArena
+                )
+            ),
+        }
+    }
+
+    fn revive_parked_matches(&self) {
+        let revived = {
+            let mut queue = lock(&self.queue);
+            let room = MAX_PENDING_MATCH_WRITES.saturating_sub(queue.pending.len());
+            let revived = revive_parked_matches(&mut queue.failed, room);
+            let count = revived.len();
+            for item in revived {
+                let key = pending_match_key(&item.record);
+                if !queue
+                    .pending
+                    .iter()
+                    .any(|p| pending_match_key(&p.record) == key)
+                {
+                    queue.pending.push(item);
+                }
+            }
+            count
+        };
+        if revived > 0 {
+            tracing::info!("[matches] 写盘已恢复，重新入队暂停重试的战绩 {revived} 条");
+            self.persist_queue();
+        }
+    }
+
+    fn enqueue_failure(
+        &self,
+        record: &hm_core::types::MatchRecord,
+        catchup: bool,
+        next_attempts: u32,
+        outcome: MatchDeliverOutcome,
+        reason: Option<FailedMatchReason>,
+        batch_epoch: Option<u64>,
+    ) -> bool {
+        let mut queue = lock(&self.queue);
+        if batch_epoch.is_some_and(|epoch| self.matches_clear_epoch.load(Ordering::SeqCst) != epoch)
+        {
+            return false;
+        }
+        let now = Clock::System.now_ms();
+        let key = pending_match_key(record);
+        // 批次仍在队列期间可能被新局挤到 overflow；再次尝试时只保留这一份最新状态。
+        queue
+            .failed
+            .retain(|p| !p.reason.is_retryable() || pending_match_key(&p.record) != key);
+        if outcome == MatchDeliverOutcome::Permanent {
+            queue
+                .pending
+                .retain(|p| pending_match_key(&p.record) != key);
+            let reason = reason.unwrap_or(FailedMatchReason::Invalid);
+            queue.failed.push(FailedMatchWrite {
+                record: record.clone(),
+                reason,
+                at: now,
+            });
+            drop(queue);
+            // C8：`invalid` 是真放弃了（`hs.pendingMatchWrites.failed` 加一）；exhausted 只是暂停重试，
+            // 写盘恢复 / 下次启动还会重投，不算丢
+            if !reason.is_retryable() {
+                tracing::error!("[matches] 战绩判永久失败、放弃落库（ts={}）", record.ts);
+                self.note_lost_matches(1, now);
+            }
+            return true;
+        }
+        if let Some(existing) = queue
+            .pending
+            .iter_mut()
+            .find(|p| pending_match_key(&p.record) == key)
+        {
+            existing.attempts = existing.attempts.max(next_attempts);
+            return true;
+        }
+        queue.pending.push(PendingMatchWrite {
+            record: record.clone(),
+            context: PendingContext { catchup },
+            attempts: next_attempts,
+        });
+        // 队列超长：最旧的一条转入 failed（overflow）
+        while queue.pending.len() > MAX_PENDING_MATCH_WRITES {
+            let dropped = queue.pending.remove(0);
+            queue.failed.push(FailedMatchWrite {
+                record: dropped.record,
+                reason: FailedMatchReason::Overflow,
+                at: now,
+            });
+        }
+        true
+    }
+
+    fn persist_queue(&self) {
+        let mut spill = lock(&self.spill);
+        let (pending, failed) = {
+            let queue = lock(&self.queue);
+            (queue.pending.clone(), queue.failed.clone())
+        };
+        let error = spill.write(&pending, &failed);
+        lock(&self.queue).spill_error = error;
+    }
+
+    pub fn pending_match_writes_vm(&self) -> Option<hm_core::types::PendingMatchWritesVM> {
+        let queue = lock(&self.queue);
+        if queue.pending.is_empty() && queue.failed.is_empty() && queue.spill_error.is_none() {
+            return None;
+        }
+        let parked = queue
+            .failed
+            .iter()
+            .filter(|f| f.reason.is_retryable())
+            .count();
+        Some(hm_core::types::PendingMatchWritesVM {
+            retrying: i64::try_from(queue.pending.len() + parked).unwrap_or(i64::MAX),
+            failed: i64::try_from(queue.failed.len() - parked).unwrap_or(i64::MAX),
+            spill_error: queue.spill_error.clone(),
+        })
+    }
+
+    pub fn note_lost_matches(&self, n: u32, now: i64) {
+        if n == 0 {
+            return;
+        }
+        self.lost_matches.last_at.store(now, Ordering::Relaxed);
+        self.lost_matches
+            .count
+            .fetch_add(i64::from(n), Ordering::Relaxed);
+    }
+
+    pub fn lost_matches_vm(&self) -> Option<hm_core::types::LostMatchesVM> {
+        let count = self.lost_matches.count.load(Ordering::Relaxed);
+        (count > 0).then(|| hm_core::types::LostMatchesVM {
+            count,
+            last_at: self.lost_matches.last_at.load(Ordering::Relaxed),
+        })
+    }
+    pub fn page(&self, query: MatchListQuery<'_>) -> hm_core::ipc::MatchPageReply {
+        self.with_store(|m| m.page_view(query))
+    }
+    pub fn detail(&self, key: &str) -> Option<hm_core::ipc::MatchDetailReply> {
+        self.with_store(|m| {
+            let record = m.find_record(key, true)?;
+            Some(super::view::match_detail(
+                record,
+                key.to_owned(),
+                m.revision(),
+            ))
+        })
+    }
+    pub fn find_record(&self, key: &str) -> Option<MatchRecord> {
+        self.with_store(|m| m.find_record(key, true))
+    }
+    pub fn summary(&self, filter: &MatchFilter, archived: bool) -> hm_core::types::MatchSummary {
+        self.with_store(|m| m.summary_reply(Some(filter), archived))
+    }
+    pub fn archive_summary(&self) -> hm_core::ipc::ArchiveSummaryReply {
+        let index = self.with_store(MatchStore::archive_index);
+        let mut out = hm_core::ipc::archive_summary_from_index(index.total, index.months);
+        super::panels::attach_archive_views(&mut out);
+        out
+    }
+    pub fn deck_stats(&self, code: &str, name: Option<&str>) -> DeckStats {
+        self.with_store(|m| m.deck_stats(code, name))
+    }
+    pub fn deck_stats_batch(&self, queries: &[(&str, Option<&str>)]) -> Vec<DeckStats> {
+        self.with_store(|m| m.deck_stats_batch(queries))
+    }
+    pub fn set_note(&self, key: &str, note: &str) -> Result<bool, MatchStoreError> {
+        let _transaction = lock(&self.transaction);
+        self.with_store(|m| m.set_note(key, note))
+    }
+    pub fn missing_class_heroes(&self) -> Vec<String> {
+        self.with_store(|m| {
+            m.records()
+                .iter()
+                .flat_map(|r| {
+                    [
+                        (
+                            r.my_class.as_ref().is_none_or(|c| c.trim().is_empty()),
+                            "myHero",
+                        ),
+                        (
+                            r.opp_class.as_ref().is_none_or(|c| c.trim().is_empty()),
+                            "oppHero",
+                        ),
+                    ]
+                    .into_iter()
+                    .filter_map(move |(missing, key)| {
+                        missing
+                            .then(|| r.extra.get(key).and_then(Value::as_str))
+                            .flatten()
+                            .map(str::to_owned)
+                    })
+                })
+                .collect()
+        })
+    }
+    pub fn backfill_classes(
+        &self,
+        classes: &HashMap<String, String>,
+    ) -> Result<usize, MatchStoreError> {
+        let _transaction = lock(&self.transaction);
+        self.with_store(|m| {
+            m.backfill_classes(|r| {
+                let class = |key| {
+                    r.extra
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .and_then(|hero| classes.get(hero))
+                        .cloned()
+                };
+                (class("myHero"), class("oppHero"))
+            })
+        })
+    }
+    pub fn backfill_archetypes(&self, db: &ArchetypeDb) -> Result<usize, MatchStoreError> {
+        let _transaction = lock(&self.transaction);
+        self.with_store(|m| {
+            m.backfill_opp_archetypes(
+                |r| crate::archetypes::classify::backfill_opp_archetype(db, r),
+                usize::MAX,
+            )
+        })
+    }
+    pub fn archetype_matrix(
+        &self,
+        filter: &MatchFilter,
+        archived: bool,
+        labels: &HashMap<String, ArchetypeLabel>,
+    ) -> hm_core::ipc::ArchetypeMatrix {
+        self.with_store(|m| {
+            m.archetype_matrix(Some(filter), archived, &|id| labels.get(id).cloned())
+        })
+    }
+    pub fn export_snapshot(&self, archived: bool) -> MatchExportSnapshot {
+        self.with_store(|m| m.export_snapshot(archived))
+    }
+    pub fn note_export_archive_read(&self, error: Option<&std::io::Error>) {
+        self.with_store(|m| m.note_export_archive_read(error));
+    }
+    pub fn today(&self, now: i64, tz: LocalTz) -> super::record::TodayRecord {
+        super::record::today_record_from_session(&self.snapshot().session, now, tz)
+    }
+    pub fn flush(&self) -> Result<(), crate::fs::FsError> {
+        let _transaction = lock(&self.transaction);
+        self.persist_queue();
+        lock(&self.queue)
+            .spill_error
+            .clone()
+            .map_or(Ok(()), |error| {
+                Err(crate::fs::FsError::io(
+                    "spill",
+                    &self.user_data.join(PENDING_MATCHES_FILE),
+                    std::io::Error::other(error),
+                ))
+            })
+    }
+    /// 活动文件同一写入边界复制；归档读句柄与长度同锁捕获，大前缀在锁外复制。
+    pub fn copy_backup_group(&self, dest: &Path) -> Result<Vec<String>, crate::fs::FsError> {
+        use crate::fs::{backup, FsError};
+        use std::io::Read;
+        const ARCHIVE: &str = "matches.archive.jsonl";
+        let source = backup::backup_join(&self.user_data, ARCHIVE)?;
+        let (mut copied, archive) = {
+            let _transaction = lock(&self.transaction);
+            self.persist_queue();
+            if let Some(error) = lock(&self.queue).spill_error.clone() {
+                return Err(FsError::io(
+                    "spill",
+                    &self.user_data.join(PENDING_MATCHES_FILE),
+                    std::io::Error::other(error),
+                ));
+            }
+            let _store = lock(&self.store);
+            let copied = backup::backup_copy_user_data_files(
+                &["matches.json", "matches.json.wal", "pending-matches.json"],
+                &self.user_data,
+                dest,
+            )?;
+            let archive = match std::fs::File::open(&source) {
+                Ok(file) => {
+                    let len = file
+                        .metadata()
+                        .map_err(|e| FsError::io("metadata", &source, e))?
+                        .len();
+                    Some((file, len))
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(FsError::io("open", &source, error)),
+            };
+            (copied, archive)
+        };
+        if let Some((file, len)) = archive {
+            let target = backup::backup_join(dest, ARCHIVE)?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
+            }
+            let mut output =
+                std::fs::File::create(&target).map_err(|e| FsError::io("create", &target, e))?;
+            let copied_len = std::io::copy(&mut file.take(len), &mut output)
+                .map_err(|e| FsError::io("copy", &source, e))?;
+            if copied_len != len {
+                return Err(FsError::io(
+                    "copy",
+                    &source,
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "archive prefix truncated",
+                    ),
+                ));
+            }
+            copied.push(ARCHIVE.to_owned());
+        }
+        Ok(copied)
+    }
+    /// 用户撤销包与清空共享整个写事务；复制完成到 clear 之间不会插入新战绩。
+    pub fn clear(
+        &self,
+        now: i64,
+        iso: &str,
+        app_version: &str,
+    ) -> super::clear::ClearMatchesResult {
+        use super::clear::{ClearMatchesError, ClearMatchesResult};
+        use crate::fs::backup as bk;
+        let transaction = lock(&self.transaction);
+        self.persist_queue();
+        if let Some(error) = lock(&self.queue).spill_error.clone() {
+            let mut result = ClearMatchesResult::failed(ClearMatchesError::Flush);
+            result.detail = Some(error);
+            return result;
+        }
+        let backup = bk::publish_backup(
+            &bk::backups_dir(&self.user_data),
+            &self.user_data,
+            app_version,
+            iso,
+            now,
+            bk::PRE_CLEAR_BACKUP_SUFFIX,
+            &[],
+            |staging| {
+                let _store = lock(&self.store);
+                bk::backup_copy_user_data_files(
+                    &bk::PRE_CLEAR_BACKUP_FILES,
+                    &self.user_data,
+                    staging,
+                )
+            },
+        );
+        let undo = match backup {
+            Ok((dir, _)) => dir,
+            Err(error) => {
+                let mut result = ClearMatchesResult::failed(ClearMatchesError::Backup);
+                result.detail = Some(error.to_string());
+                return result;
+            }
+        };
+        let mut out = super::clear::run_clear_matches(
+            &self.file,
+            now,
+            Some(&undo),
+            || {
+                self.with_store(|m| {
+                    let result = m.clear_all_with(super::ClearOptions { packaged: true });
+                    if result.is_ok() {
+                        self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
+                        {
+                            let mut queue = lock(&self.queue);
+                            queue.pending.clear();
+                            queue.failed.clear();
+                        }
+                        lock(&self.sidecar_enrich).clear();
+                        self.persist_queue();
+                    }
+                    result
+                })
+                .map_err(|e| e.to_string())
+            },
+            || {},
+        );
+        if out.ok {
+            out.undo_backup = Some(undo);
+        }
+        let out = self.with_store(|m| {
+            out.with_diagnostics(
+                &m.last_clear_steps,
+                &m.last_clear_backups,
+                m.last_clear_error.as_deref(),
+            )
+        });
+        drop(transaction);
+        if out.ok {
+            bk::prune_pre_clear_backups(&self.user_data, bk::PRE_CLEAR_BACKUP_KEEP);
+        }
+        out
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_with_store<R>(&self, f: impl FnOnce(&mut MatchStore) -> R) -> R {
+        self.with_store(f)
+    }
+}
+
+fn match_write_failure_note(reason: Option<FailedMatchReason>) -> &'static str {
+    match reason {
+        None => "稍后重试",
+        Some(r) if r.is_retryable() => {
+            "重试次数已用尽，本次运行暂停重试；写盘恢复后或下次启动时再试"
+        }
+        Some(_) => "记录非法，永久失败、放弃落库",
+    }
+}
+fn sidecar_rank_presence(detail: Option<&hm_core::types::RankDetail>) -> &'static str {
+    match detail.map(|d| (d.standard.is_some(), d.wild.is_some())) {
+        Some((true, true)) => "有（标准 + 狂野）",
+        Some((true, false)) => "仅标准",
+        Some((false, true)) => "仅狂野",
+        _ => "无",
+    }
+}
+#[cfg(any(test, feature = "test-support"))]
+pub mod retry_batch_probe {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static PROBE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    }
+
+    /// 在本线程装一个探针（`None` 卸下）。
+    pub fn set(probe: Option<Box<dyn Fn()>>) {
+        PROBE.with(|p| *p.borrow_mut() = probe);
+    }
+
+    pub(super) fn note() {
+        PROBE.with(|p| {
+            if let Some(f) = p.borrow().as_ref() {
+                f();
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn open(dir: &Path) -> MatchService {
+        MatchService::open(
+            &dir.join("matches.json"),
+            &dir.join(PENDING_MATCHES_FILE),
+            MatchStoreOptions {
+                pending_file: Some(dir.join(PENDING_MATCHES_FILE)),
+                ..MatchStoreOptions::default()
+            },
+        )
+    }
+    #[test]
+    fn match_write_failure_log_wording_matches_the_status_page() {
+        use crate::matches::pending::{classify_match_write_failure, FailedMatchReason};
+        let io = crate::matches::store::MatchStoreError::Fs(crate::fs::FsError::Io {
+            op: "append",
+            path: std::path::PathBuf::from("matches.json.wal"),
+            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        });
+        let (_, exhausted) = classify_match_write_failure(&io, 39, 40);
+        assert_eq!(exhausted, Some(FailedMatchReason::Exhausted));
+        let note = super::match_write_failure_note(exhausted);
+        assert!(
+            note.contains("暂停重试") && !note.contains("永久"),
+            "{note}"
+        );
+        let (_, retry) = classify_match_write_failure(&io, 0, 40);
+        assert_eq!(super::match_write_failure_note(retry), "稍后重试");
+        let note = super::match_write_failure_note(Some(FailedMatchReason::Invalid));
+        assert!(note.contains("永久失败"), "{note}");
+        let note = super::match_write_failure_note(Some(FailedMatchReason::Overflow));
+        assert!(note.contains("暂停重试"), "{note}");
+    }
+    #[test]
+    fn lost_matches_count_abandoned_writes_and_dropped_drains() {
+        use crate::matches::pending::{FailedMatchReason, MatchDeliverOutcome};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(s.lost_matches_vm().is_none(), "一局没丢时缺省");
+        let rec = hm_core::types::MatchRecord {
+            ts: 1,
+            result: "WON".to_string(),
+            ..hm_core::types::MatchRecord::default()
+        };
+        s.enqueue_failure(
+            &rec,
+            false,
+            5,
+            MatchDeliverOutcome::Permanent,
+            Some(FailedMatchReason::Exhausted),
+            None,
+        );
+        assert!(s.lost_matches_vm().is_none(), "exhausted 还会重投，不算丢");
+        s.enqueue_failure(
+            &rec,
+            false,
+            1,
+            MatchDeliverOutcome::Permanent,
+            Some(FailedMatchReason::Invalid),
+            None,
+        );
+        let vm = s.lost_matches_vm().expect("放弃了一局");
+        assert_eq!(vm.count, 1);
+        assert!(vm.last_at > 0, "记下判定时刻");
+        assert_eq!(
+            s.pending_match_writes_vm().expect("有失败").failed,
+            1,
+            "与状态页的永久失败数同步涨"
+        );
+        s.note_lost_matches(0, 5);
+        assert_eq!(s.lost_matches_vm().expect("仍在").count, 1, "0 局不记");
+        s.note_lost_matches(2, 1_700_000_000_000);
+        let vm = s.lost_matches_vm().expect("仍在");
+        assert_eq!((vm.count, vm.last_at), (3, 1_700_000_000_000));
+    }
+    #[test]
+    fn persist_queue_last_writer_has_latest_snapshot() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let service = Arc::new(open(dir.path()));
+        let (tx, rx) = mpsc::channel();
+        let writer;
+        {
+            let _store = lock(&service.store);
+            let _spill = lock(&service.spill);
+            let (s, writer_tx) = (Arc::clone(&service), tx.clone());
+            writer = std::thread::spawn(move || {
+                s.flush().expect("spill");
+                writer_tx.send("flushed").expect("send");
+            });
+            // 与慢盘持锁路径相同：热读取只借发布槽，不借 store、spill 或 transaction。
+            let s = Arc::clone(&service);
+            let reader = std::thread::spawn(move || {
+                let snapshot = s.snapshot();
+                assert_eq!(snapshot.revision, 0);
+                tx.send("snapshot").expect("send");
+            });
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(3))
+                    .expect("热读不能等 IO"),
+                "snapshot"
+            );
+            reader.join().expect("reader");
+            lock(&service.queue).pending.push(PendingMatchWrite {
+                record: MatchRecord {
+                    ts: 7,
+                    result: "WON".into(),
+                    source_key: Some("test:7".into()),
+                    ..MatchRecord::default()
+                },
+                context: PendingContext { catchup: false },
+                attempts: 1,
+            });
+        }
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(3)).expect("writer"),
+            "flushed"
+        );
+        writer.join().expect("writer");
+        let spill: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join(PENDING_MATCHES_FILE)).expect("spill"),
+        )
+        .expect("json");
+        assert_eq!(spill["pending"][0]["record"]["sourceKey"], "test:7");
+        assert!(service
+            .pending_match_writes_vm()
+            .is_some_and(|v| v.spill_error.is_none()));
+    }
+}

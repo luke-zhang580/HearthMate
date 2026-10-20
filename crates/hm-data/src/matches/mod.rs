@@ -31,6 +31,7 @@ pub mod insights;
 pub mod panels;
 pub mod pending;
 pub mod record;
+pub mod service;
 pub mod snippet;
 pub mod store;
 pub mod view;

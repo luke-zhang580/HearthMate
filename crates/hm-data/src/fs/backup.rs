@@ -341,6 +341,14 @@ fn walk_tree(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(FsError::io("copy", &src, e)),
     }
+    // 回放按修改时间淘汰；Linux 的 copy 不保留它，备份/恢复不能重排旧片段。
+    #[cfg(unix)]
+    {
+        let modified = meta.modified().map_err(|e| FsError::io("mtime", &src, e))?;
+        fs::File::open(&dest)
+            .and_then(|file| file.set_times(fs::FileTimes::new().set_modified(modified)))
+            .map_err(|e| FsError::io("set-mtime", &dest, e))?;
+    }
     copied.push(rel.to_string());
     Ok(())
 }
@@ -348,7 +356,7 @@ fn walk_tree(
 /// 备份清单里的一条（TS `BackupManifestEntry`）。
 ///
 /// `sha256` 由调用方（hm-app）算——本包不引 sha2 依赖；
-/// 战绩存储自己的指纹口径见 `matches::store`（v2 检查点用「条数 + 字节数」，不再哈希）。
+/// 战绩存储自己的内容摘要口径见 `matches::store`（v1 规范化内容摘要）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupManifestEntry {
     /// 备份包内的相对名。
@@ -768,6 +776,14 @@ mod tests {
         fs::create_dir_all(user.join("replays")).expect("mkdir");
         fs::write(user.join("matches.json"), b"[]").expect("写");
         fs::write(user.join("replays").join("a.log.gz"), b"gz-a").expect("写片段");
+        let replay_file = user.join("replays/a.log.gz");
+        let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&replay_file)
+            .expect("打开片段")
+            .set_times(fs::FileTimes::new().set_modified(old_time))
+            .expect("设置旧时间");
         // 写到一半的原子写临时文件不进包
         fs::write(
             user.join("replays").join(".b.log.gz.123.00112233.tmp"),
@@ -787,6 +803,13 @@ mod tests {
         )
         .expect("发布");
         assert!(copied.iter().any(|n| n == "replays/a.log.gz"), "{copied:?}");
+        assert_eq!(
+            fs::metadata(out.join("replays/a.log.gz"))
+                .expect("片段元数据")
+                .modified()
+                .expect("修改时间"),
+            old_time
+        );
         assert_eq!(
             fs::read(out.join("replays").join("a.log.gz")).expect("读片段"),
             b"gz-a"

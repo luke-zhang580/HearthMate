@@ -38,7 +38,7 @@
 //! | `matchOppNameHits` / `matchNoteHits` | [`match_opp_name_hits`] / [`match_note_hits`] |
 //! | `matchRateFromWl` / `matchWlOf` | [`match_rate_from_wl`] / [`match_wl_of`] |
 //! | `arenaOfferWrTone`（渲染层 `wrTone`） | [`wr_tone`]（WASM 批 1：随 VM 下发） |
-//! | `matchStreakFrom` / `todayRecordFrom` | 连胜由 `hm-core` 的 `tracker::match_`（带「战棋不计连胜」过滤，IR-H2-04）与 [`streak_of_newest_first`] 计算；此处原有的 `match_streak_from` 不带战棋过滤、生产零调用，IR2-B-09 删除 / [`today_record_from`] |
+//! | `matchStreakFrom` / `todayRecordFrom` | 连胜由 `hm-core` 的 `tracker::match_`（带「战棋不计连胜」过滤，IR-H2-04）与 [`streak_of_newest_first`] 计算；此处原有的 `match_streak_from` 不带战棋过滤、生产零调用，IR2-B-09 删除 / [`today_record_from_session`] |
 //! | `rankMedalParts` / `matchRankScore` | [`rank_label`] / [`match_rank_score`]（WASM 批 2：段位折线随战绩摘要下发，IR2-C-01） |
 
 use hm_core::match_views::PlaceTone;
@@ -898,7 +898,7 @@ pub fn streak_of_newest_first(newest: &[&str]) -> Option<StreakVM> {
     (count > 0).then_some(StreakVM { result, count })
 }
 
-/// 今日战棋一个模式的名次累计（[`today_record_from`]；Twitch `!wr` 的战棋段）。
+/// 今日战棋一个模式的名次累计（[`today_record_from_session`]；Twitch `!wr` 的战棋段）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TodayBgRecord {
     /// 有名次的局数（与今日会话 `SessionRecapVM.bgGames` 同口径：没名次的局不计）
@@ -936,7 +936,7 @@ impl TodayBgRecord {
     }
 }
 
-/// 今日战绩（[`today_record_from`]）。
+/// 今日战绩（[`today_record_from_session`]）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TodayRecord {
     /// 非战棋胜场
@@ -957,19 +957,38 @@ pub struct TodayRecord {
 /// 不算胜）；战棋按名次单独累计（单人前四、Duo 前二），Twitch `!wr` 据此在只打战棋 / 混打时
 /// 回名次指标（用户拍板 2026-09-24）。
 #[must_use]
-pub fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> TodayRecord {
+#[cfg(test)]
+fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> TodayRecord {
+    let rows: Vec<_> = records
+        .iter()
+        .map(|r| hm_core::tracker::match_::SessionRow {
+            ts: r.ts,
+            result: r.result.clone(),
+            bg_place: r.bg_place,
+            bg_rating: r.bg_rating,
+            duo: hm_core::game_type::is_battlegrounds_duo(r.game_type.as_deref()),
+            battlegrounds: is_battlegrounds_type(r.game_type.as_deref()),
+        })
+        .collect();
+    today_record_from_session(&rows, now_ms, tz)
+}
+
+pub(crate) fn today_record_from_session(
+    records: &[hm_core::tracker::match_::SessionRow],
+    now_ms: i64,
+    tz: LocalTz,
+) -> TodayRecord {
     let start = local_day_start_ms(now_ms, tz);
     let mut out = TodayRecord::default();
     for m in records {
         if m.ts < start {
             continue;
         }
-        let game_type = m.game_type.as_deref();
-        if is_battlegrounds_type(game_type) {
+        if m.battlegrounds {
             let Some(place) = m.bg_place.filter(|p| *p > 0) else {
                 continue;
             };
-            if hm_core::game_type::is_battlegrounds_duo(game_type) {
+            if m.duo {
                 out.bg_duo.add(place, 2);
             } else {
                 out.bg.add(place, 4);

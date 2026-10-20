@@ -4,7 +4,8 @@
 //! 的真值判断表达，渲染层的 `matchPageFilterOf` 正是把缺省项补成空串再传过来的，
 //! 所以这条不是可有可无的细节。
 
-use hm_core::types::MatchRecord;
+use hm_core::rank::rank_label;
+use hm_core::types::{MatchRecord, RankTier};
 
 use super::record::{match_duration_bucket, match_month_key, match_note_hits, match_opp_name_hits};
 use crate::clock::LocalTz;
@@ -32,6 +33,8 @@ pub struct MatchFilter {
     pub coin_play: Option<String>,
     /// 时长桶（`short` / `mid` / `long`）。
     pub duration: Option<String>,
+    /// 可读段位档（bronze … legend；unknown = 缺失或旧记录不可靠）。
+    pub rank_tier: Option<String>,
 }
 
 /// JS 真值语义：`None` 与 `Some("")` 都算「没填」。
@@ -56,6 +59,7 @@ impl MatchFilter {
             && active(&self.note).is_none()
             && active(&self.coin_play).is_none()
             && active(&self.duration).is_none()
+            && active(&self.rank_tier).is_none()
     }
 
     /// 连胜 / 连败专用的「去掉结果筛选」副本（TS `computeSummary` 里的 `streakFilter`）。
@@ -77,8 +81,7 @@ impl MatchFilter {
         fn f(v: &Option<String>) -> &str {
             active(v).unwrap_or("")
         }
-        format!(
-            "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+        [
             f(&self.game_type),
             f(&self.my_class),
             f(&self.result),
@@ -89,7 +92,9 @@ impl MatchFilter {
             f(&self.note),
             f(&self.coin_play),
             f(&self.duration),
-        )
+            f(&self.rank_tier),
+        ]
+        .join("\0")
     }
 }
 
@@ -148,6 +153,24 @@ pub fn matches_filter(record: &MatchRecord, filter: Option<&MatchFilter>, tz: Lo
     }
     if let Some(want) = active(&filter.duration) {
         if match_duration_bucket(record.duration_sec) != want {
+            return false;
+        }
+    }
+    if let Some(want) = active(&filter.rank_tier) {
+        let label = record.rank.as_ref().and_then(rank_label);
+        let tier = match label {
+            Some(label) if label.legend.is_some() => "legend",
+            Some(label) => match label.tier {
+                Some(RankTier::Bronze) => "bronze",
+                Some(RankTier::Silver) => "silver",
+                Some(RankTier::Gold) => "gold",
+                Some(RankTier::Platinum) => "platinum",
+                Some(RankTier::Diamond) => "diamond",
+                None => "unknown",
+            },
+            None => "unknown",
+        };
+        if tier != want {
             return false;
         }
     }
@@ -235,5 +258,59 @@ mod tests {
         let streak = filter.without_result();
         assert_eq!(streak.result, None);
         assert_eq!(streak.game_type.as_deref(), Some("GT_RANKED"));
+    }
+
+    #[test]
+    fn rank_filter_keeps_unreliable_old_records_unknown() {
+        use hm_core::types::RankMedal;
+        let filter = |tier: &str| MatchFilter {
+            rank_tier: Some(tier.into()),
+            ..Default::default()
+        };
+        let mut r = rec();
+        for (rank, tier) in [
+            (None, "unknown"),
+            (
+                Some(RankMedal {
+                    stars: Some(10),
+                    ..Default::default()
+                }),
+                "unknown",
+            ),
+            (
+                Some(RankMedal {
+                    stars: Some(10),
+                    star_scale: Some(50),
+                    ..Default::default()
+                }),
+                "bronze",
+            ),
+            (
+                Some(RankMedal {
+                    stars: Some(46),
+                    star_scale: Some(50),
+                    ..Default::default()
+                }),
+                "diamond",
+            ),
+            (
+                Some(RankMedal {
+                    stars: Some(50),
+                    legend: Some(123),
+                    ..Default::default()
+                }),
+                "legend",
+            ),
+        ] {
+            r.rank = rank;
+            for candidate in ["unknown", "bronze", "diamond", "legend"] {
+                assert_eq!(
+                    matches_filter(&r, Some(&filter(candidate)), LocalTz::Fixed(0)),
+                    candidate == tier
+                );
+            }
+        }
+        assert!(!filter("unknown").is_empty());
+        assert_ne!(filter("bronze").cache_key(), filter("diamond").cache_key());
     }
 }

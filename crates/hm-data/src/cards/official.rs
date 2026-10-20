@@ -55,7 +55,7 @@ pub const OFFICIAL_IMAGES_CACHE_MAX: usize = 512;
 pub const OFFICIAL_IMAGES_MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024;
 /// 负缓存（检索成功但查无此卡）有效期。
 pub const OFFICIAL_IMAGES_NEGATIVE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
-/// 必须与 renderer HTML 的 `img-src` CSP 保持同步。
+/// 宿主下载官网图片的 URL 白名单；渲染层只接收 `card-art` 协议地址。
 const OFFICIAL_IMAGE_HOSTS: [&str; 2] =
     ["d15f34w2p8l1cc.cloudfront.net", "art.hearthstonejson.com"];
 /// 传输层重试次数。
@@ -75,13 +75,7 @@ pub struct BreakerStatus {
     pub open_until: i64,
 }
 
-/// 品质卡（金色 / 钻石 / 异画）且有正 dbfId 时才去拉官网卡图。
-#[must_use]
-pub fn official_premium_image_eligible(premium: Option<i64>, dbf_id: Option<i64>) -> bool {
-    matches!(premium, Some(1..=3)) && dbf_id.is_some_and(|d| d > 0)
-}
-
-/// 按品质挑选官网插画；缺字段时 `None`（调用方回退 HSJSON 普图）。
+/// 按品质挑选官网插画；缺字段时返回 `None`，不能将普图存入品质缓存键。
 #[must_use]
 pub fn resolve_official_premium_image(
     images: Option<&OfficialImages>,
@@ -98,9 +92,9 @@ pub fn resolve_official_premium_image(
 
 /// 检索 URL（逐字符与 TS 一致，`textFilter` 走 `encodeURIComponent`）。
 #[must_use]
-pub fn official_images_url(locale: &str, name: &str) -> String {
+pub fn official_images_url(api_base: &str, locale: &str, name: &str) -> String {
     format!(
-        "https://hearthstone.blizzard.com/en-us/api/cards?locale={locale}&collectible=0,1&textFilter={}&pageSize=100",
+        "{api_base}?locale={locale}&collectible=0,1&textFilter={}&pageSize=100",
         encode_uri_component(name)
     )
 }
@@ -170,6 +164,7 @@ pub struct OfficialFetched {
 /// 官网卡图缓存（模块级单例在 Rust 侧变成可注入实例）。
 #[derive(Debug)]
 pub struct OfficialImagesCache {
+    api_base: String,
     cache: IndexMap<String, CacheEntry>,
     breaker_failures: u32,
     breaker_open_until: i64,
@@ -186,11 +181,19 @@ impl OfficialImagesCache {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            api_base: crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE.to_owned(),
             cache: IndexMap::new(),
             breaker_failures: 0,
             breaker_open_until: 0,
             timeout: Duration::from_millis(15_000),
         }
+    }
+
+    /// 由已校验的数据源覆盖配置指定官网接口。
+    #[must_use]
+    pub fn with_api_base(mut self, api_base: &str) -> Self {
+        self.api_base = api_base.to_owned();
+        self
     }
 
     /// 覆盖单次请求超时（测试用；TS 的 `opts.timeoutMs`）。
@@ -277,7 +280,7 @@ impl OfficialImagesCache {
             return OfficialLookup::Ready(None);
         }
         let req = HttpRequest::new(
-            official_images_url(locale, name),
+            official_images_url(&self.api_base, locale, name),
             OFFICIAL_IMAGES_MAX_RESPONSE_BYTES,
             self.timeout,
         )
@@ -402,20 +405,12 @@ fn safe_url(candidate: Option<&Value>) -> Option<String> {
     if s.is_empty() || s.len() > 4096 {
         return None;
     }
-    let rest = s.strip_prefix("https://")?;
-    let host = rest
-        .split(['/', '?', '#'])
-        .next()?
-        .split('@')
-        .next_back()?
-        .split(':')
-        .next()?
-        .to_ascii_lowercase();
-    if OFFICIAL_IMAGE_HOSTS.contains(&host.as_str()) {
-        Some(s.to_string())
-    } else {
-        None
-    }
+    let url = url::Url::parse(s).ok()?;
+    (url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && OFFICIAL_IMAGE_HOSTS.contains(&url.host_str()?))
+    .then(|| url.to_string())
 }
 
 /// TS 的 `pick`：值本身是合法 URL 就用；是对象则扫前 20 个属性。
@@ -441,14 +436,6 @@ mod tests {
             { "id": 1, "image": PLAIN, "imageGold": GOLD, "customDiamondArt": "https://evil.example.com/x.png" },
             { "id": 2, "image": PLAIN }
         ] })
-    }
-
-    #[test]
-    fn premium_eligibility_matches_ts() {
-        assert!(official_premium_image_eligible(Some(1), Some(5)));
-        assert!(!official_premium_image_eligible(Some(0), Some(5)));
-        assert!(!official_premium_image_eligible(Some(2), None));
-        assert!(!official_premium_image_eligible(None, Some(5)));
     }
 
     #[test]
@@ -482,6 +469,12 @@ mod tests {
             .expect("hit");
         assert_eq!(out.image_gold.as_deref(), Some(GOLD));
         assert!(out.image_diamond.is_none(), "非白名单主机不得进来");
+        for url in [
+            "https://evil.invalid\\@art.hearthstonejson.com/x",
+            "https://user@art.hearthstonejson.com/x",
+        ] {
+            assert!(safe_url(Some(&json!(url))).is_none(), "{url}");
+        }
     }
 
     #[test]
@@ -496,9 +489,10 @@ mod tests {
     #[test]
     fn cache_hit_avoids_second_request() {
         let stub = StubHttpClient::new();
-        let url = official_images_url("zh_CN", "火球术");
+        let api = "https://mirror.example/cards";
+        let url = official_images_url(api, "zh_CN", "火球术");
         stub.route_json(&url, &payload());
-        let mut cache = OfficialImagesCache::new();
+        let mut cache = OfficialImagesCache::new().with_api_base(api);
         let first = cache.images(&stub, 1, "火球术", "zh-CN", 1_000);
         assert_eq!(first.and_then(|i| i.image_gold).as_deref(), Some(GOLD));
         let _ = cache.images(&stub, 1, "火球术", "zh-CN", 2_000);
@@ -508,24 +502,49 @@ mod tests {
     #[test]
     fn negative_cache_expires_after_ttl() {
         let stub = StubHttpClient::new();
-        stub.route_json(official_images_url("en_US", "Nope"), &payload());
+        stub.route_json(
+            official_images_url(
+                crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+                "en_US",
+                "Nope",
+            ),
+            &payload(),
+        );
         let mut cache = OfficialImagesCache::new();
         assert!(cache.images(&stub, 999, "Nope", "en", 0).is_none());
         assert_eq!(cache.len(), 1);
         // TTL 内仍走负缓存
         assert!(cache.images(&stub, 999, "Nope", "en", 10).is_none());
-        assert_eq!(stub.call_count(&official_images_url("en_US", "Nope")), 1);
+        assert_eq!(
+            stub.call_count(&official_images_url(
+                crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+                "en_US",
+                "Nope"
+            )),
+            1
+        );
         // TTL 到期后重查
         assert!(cache
             .images(&stub, 999, "Nope", "en", OFFICIAL_IMAGES_NEGATIVE_TTL_MS)
             .is_none());
-        assert_eq!(stub.call_count(&official_images_url("en_US", "Nope")), 2);
+        assert_eq!(
+            stub.call_count(&official_images_url(
+                crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+                "en_US",
+                "Nope"
+            )),
+            2
+        );
     }
 
     #[test]
     fn breaker_opens_after_threshold_and_stops_requests() {
         let stub = StubHttpClient::new();
-        let url = official_images_url("en_US", "X");
+        let url = official_images_url(
+            crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+            "en_US",
+            "X",
+        );
         stub.route_status(&url, 500);
         let mut cache = OfficialImagesCache::new();
         for _ in 0..OFFICIAL_IMAGES_BREAKER_THRESHOLD {
@@ -547,8 +566,22 @@ mod tests {
     #[test]
     fn success_resets_breaker() {
         let stub = StubHttpClient::new();
-        stub.route_status(official_images_url("en_US", "bad"), 500);
-        stub.route_json(official_images_url("en_US", "good"), &payload());
+        stub.route_status(
+            official_images_url(
+                crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+                "en_US",
+                "bad",
+            ),
+            500,
+        );
+        stub.route_json(
+            official_images_url(
+                crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+                "en_US",
+                "good",
+            ),
+            &payload(),
+        );
         let mut cache = OfficialImagesCache::new();
         assert!(cache.images(&stub, 1, "bad", "en", 0).is_none());
         assert_eq!(cache.breaker_status(0).failures, 1);
@@ -561,7 +594,11 @@ mod tests {
     #[test]
     fn commit_checks_for_a_concurrent_write() {
         let stub = StubHttpClient::new();
-        let url = official_images_url("en_US", "X");
+        let url = official_images_url(
+            crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE,
+            "en_US",
+            "X",
+        );
         stub.route_json(&url, &payload());
         let mut cache = OfficialImagesCache::new();
         let fetches: Vec<OfficialFetch> = (0..3)

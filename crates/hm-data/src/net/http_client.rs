@@ -250,6 +250,16 @@ pub trait HttpClient: Send + Sync + std::fmt::Debug {
         Ok(bytes)
     }
 
+    /// 条件取数保留响应状态与 validator；普通字节调用仍把 304 视为无正文错误。
+    fn fetch_response_limited_with_progress(
+        &self,
+        req: &HttpRequest,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<HttpResponse, HttpError> {
+        self.fetch_bytes_limited_with_progress(req, progress)
+            .map(HttpResponse::ok)
+    }
+
     /// 取 JSON（TS 的 `fetchJsonLimited`）。默认实现 = 取字节 + `serde_json` 解析。
     ///
     /// # Errors
@@ -259,6 +269,33 @@ pub trait HttpClient: Send + Sync + std::fmt::Debug {
     fn fetch_json_limited(&self, req: &HttpRequest) -> Result<serde_json::Value, HttpError> {
         let bytes = self.fetch_bytes_limited(req)?;
         serde_json::from_slice(&bytes).map_err(|e| HttpError::Network(e.to_string()))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+impl HttpResponse {
+    pub fn ok(body: Vec<u8>) -> Self {
+        Self {
+            status: 200,
+            body,
+            etag: None,
+            last_modified: None,
+        }
+    }
+
+    fn into_bytes(self) -> Result<Vec<u8>, HttpError> {
+        if (200..300).contains(&self.status) {
+            Ok(self.body)
+        } else {
+            Err(HttpError::Status(self.status))
+        }
     }
 }
 
@@ -300,7 +337,7 @@ pub fn gunzip_limited(buf: &[u8], max_output: u64) -> Result<Vec<u8>, String> {
 /// 对应 TS 测试里注入的 `fetchFn`。金标与单测**必须离线可跑**，所有网络路径都走它。
 #[derive(Debug, Default)]
 pub struct StubHttpClient {
-    routes: std::sync::Mutex<indexmap::IndexMap<String, Result<Vec<u8>, u16>>>,
+    routes: std::sync::Mutex<indexmap::IndexMap<String, Result<HttpResponse, u16>>>,
     /// 逐 URL 的调用次数，供「单飞 / 不重复打网」类断言。
     calls: std::sync::Mutex<indexmap::IndexMap<String, usize>>,
     /// 逐 URL 的最近一次请求（看方法、请求体、被改写后的超时，F1-08 / WP-4F）。
@@ -315,8 +352,12 @@ impl StubHttpClient {
 
     /// 登记一条成功路由。
     pub fn route_bytes(&self, url: impl Into<String>, body: impl Into<Vec<u8>>) {
+        self.route_response(url, HttpResponse::ok(body.into()));
+    }
+
+    pub fn route_response(&self, url: impl Into<String>, response: HttpResponse) {
         if let Ok(mut routes) = self.routes.lock() {
-            routes.insert(url.into(), Ok(body.into()));
+            routes.insert(url.into(), Ok(response));
         }
     }
 
@@ -351,6 +392,15 @@ impl StubHttpClient {
 
 impl HttpClient for StubHttpClient {
     fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        self.fetch_response_limited_with_progress(req, &mut |_, _| {})
+            .and_then(HttpResponse::into_bytes)
+    }
+
+    fn fetch_response_limited_with_progress(
+        &self,
+        req: &HttpRequest,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<HttpResponse, HttpError> {
         if let Ok(mut calls) = self.calls.lock() {
             *calls.entry(req.url.clone()).or_insert(0) += 1;
         }
@@ -363,14 +413,15 @@ impl HttpClient for StubHttpClient {
             .ok()
             .and_then(|routes| routes.get(&req.url).cloned());
         match hit {
-            Some(Ok(body)) => {
-                if body.len() as u64 > req.max_bytes {
+            Some(Ok(response)) => {
+                if response.body.len() as u64 > req.max_bytes {
                     return Err(HttpError::TooLarge {
-                        actual: body.len() as u64,
+                        actual: response.body.len() as u64,
                         limit: req.max_bytes,
                     });
                 }
-                Ok(body)
+                progress(response.body.len() as u64, Some(response.body.len() as u64));
+                Ok(response)
             }
             Some(Err(status)) => Err(HttpError::Status(status)),
             None => Err(HttpError::Status(404)),
@@ -410,7 +461,7 @@ mod reqwest_client {
     //! [`ReqwestHttpClient::with_client`] 注入：手动代理 / 直连，以及 Windows「跟随系统」时按 WinHTTP 解析
     //! PAC / WPAD 的逐地址代理回调（IR2-D-02，纯逻辑见 [`crate::net::system_proxy`]）。
 
-    use super::{HttpClient, HttpError, HttpMethod, HttpRequest, MAX_REDIRECTS};
+    use super::{HttpClient, HttpError, HttpMethod, HttpRequest, HttpResponse, MAX_REDIRECTS};
     use crate::net::policy::{self, FetchPolicy};
 
     /// `reqwest` 阻塞客户端。构造一次全进程复用（连接池）。
@@ -444,7 +495,7 @@ mod reqwest_client {
             req: &HttpRequest,
             policy: &FetchPolicy,
             progress: &mut dyn FnMut(u64, Option<u64>),
-        ) -> Result<Vec<u8>, HttpError> {
+        ) -> Result<HttpResponse, HttpError> {
             use std::io::Read as _;
             let mut current = req.url.clone();
             for _ in 0..=req.redirect.hops().min(MAX_REDIRECTS) {
@@ -477,6 +528,24 @@ mod reqwest_client {
                     // https + 同主机/白名单 + 相对地址解析，一律交给 policy。
                     current = policy::redirect_target(&current, &location, policy)?;
                     continue;
+                }
+                let etag = res
+                    .headers()
+                    .get(reqwest::header::ETAG)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let last_modified = res
+                    .headers()
+                    .get(reqwest::header::LAST_MODIFIED)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                if status == 304 && req.method == HttpMethod::Get {
+                    return Ok(HttpResponse {
+                        status,
+                        body: Vec::new(),
+                        etag,
+                        last_modified,
+                    });
                 }
                 if !(200..300).contains(&status) {
                     return Err(HttpError::Status(status));
@@ -511,7 +580,12 @@ mod reqwest_client {
                         limit: req.max_bytes,
                     });
                 }
-                return Ok(out);
+                return Ok(HttpResponse {
+                    status,
+                    body: out,
+                    etag,
+                    last_modified,
+                });
             }
             // 跳数耗尽：TS 按最后一次的重定向状态码报错，这里统一用 310（Too many redirects）。
             Err(HttpError::Status(310))
@@ -538,6 +612,15 @@ mod reqwest_client {
             req: &HttpRequest,
             progress: &mut dyn FnMut(u64, Option<u64>),
         ) -> Result<Vec<u8>, HttpError> {
+            self.fetch_response_limited_with_progress(req, progress)
+                .and_then(HttpResponse::into_bytes)
+        }
+
+        fn fetch_response_limited_with_progress(
+            &self,
+            req: &HttpRequest,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<HttpResponse, HttpError> {
             let policy = req.fetch_policy();
             let attempts = policy.attempts();
             let mut last = HttpError::Network("no attempt".into());
@@ -618,6 +701,24 @@ mod tests {
             Err(HttpError::TooLarge { .. })
         ));
         assert_eq!(stub.call_count("https://x/a"), 1);
+        stub.route_response(
+            "https://x/a",
+            HttpResponse {
+                status: 304,
+                body: Vec::new(),
+                etag: Some("\"revision\"".into()),
+                last_modified: None,
+            },
+        );
+        let reply = stub
+            .fetch_response_limited_with_progress(&req, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(reply.status, 304);
+        assert_eq!(reply.etag.as_deref(), Some("\"revision\""));
+        assert!(
+            matches!(stub.fetch_bytes_limited(&req), Err(HttpError::Status(304))),
+            "旧bytes调用不把304当空正文成功"
+        );
     }
 
     #[test]

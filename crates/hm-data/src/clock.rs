@@ -77,6 +77,77 @@ impl LocalTz {
     }
 }
 
+/// 跨启动复用本地日历聚合时绑定系统时区；读取失败不允许复用盘上日历缓存。
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Windows 时区标识通过 Win32 读取，输出指针只借用本地独占结构体"
+)]
+pub(crate) fn system_calendar_fingerprint(_now_ms: i64) -> Option<String> {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::Time::{
+        GetDynamicTimeZoneInformation, DYNAMIC_TIME_ZONE_INFORMATION, TIME_ZONE_ID_INVALID,
+    };
+    let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    // SAFETY: Win32 只在调用期间写入这份独占、正确大小且已初始化的输出结构体。
+    if unsafe { GetDynamicTimeZoneInformation(&raw mut zone) } == TIME_ZONE_ID_INVALID {
+        return None;
+    }
+    let date = |value: SYSTEMTIME| {
+        [
+            value.wYear,
+            value.wMonth,
+            value.wDayOfWeek,
+            value.wDay,
+            value.wHour,
+            value.wMinute,
+            value.wSecond,
+            value.wMilliseconds,
+        ]
+    };
+    let key_end = zone
+        .TimeZoneKeyName
+        .iter()
+        .position(|c| *c == 0)
+        .unwrap_or(zone.TimeZoneKeyName.len());
+    Some(format!(
+        "windows:{:?}:{:?}:{}:{}:{}:{:?}:{:?};TZ:{:?}",
+        &zone.TimeZoneKeyName[..key_end],
+        zone.DynamicDaylightTimeDisabled,
+        zone.Bias,
+        zone.StandardBias,
+        zone.DaylightBias,
+        date(zone.StandardDate),
+        date(zone.DaylightDate),
+        std::env::var_os("TZ")
+    ))
+}
+
+/// 非 Windows 平台暂用偏移锚点；不同 DST 切换日或历史规则更新仍可能需要重建缓存。
+#[cfg(not(windows))]
+pub(crate) fn system_calendar_fingerprint(now_ms: i64) -> Option<String> {
+    let year = civil_from_ms(now_ms, 0).year;
+    let offset_at = |month| {
+        let anchor = CivilTime {
+            year,
+            month,
+            day: 15,
+            hour: 12,
+            minute: 0,
+            second: 0,
+            millis: 0,
+        };
+        LocalTz::System.offset_minutes(ms_from_civil(&anchor, 0))
+    };
+    Some(format!(
+        "system:{year}:{}:{}:{};TZ:{:?}",
+        LocalTz::System.offset_minutes(now_ms),
+        offset_at(1),
+        offset_at(7),
+        std::env::var_os("TZ")
+    ))
+}
+
 impl LocalTz {
     /// 换成 `hm-core` 的偏移注入件（Tracker / 竞技场解析器 / tail 锚点共用同一来源）。
     ///
@@ -157,6 +228,13 @@ pub fn ms_from_civil(civil: &CivilTime, offset_minutes: i32) -> i64 {
         + i64::from(civil.second) * 1_000
         + i64::from(civil.millis)
         - i64::from(offset_minutes) * 60_000
+}
+
+/// 解析已发生的 ISO 日期；空值、非法值、纪元以前及未来时间不作为已知事实。
+#[must_use]
+pub fn parse_past_iso8601_ms(date: Option<&str>, now: i64) -> Option<i64> {
+    let ts = parse_iso8601_ms(date?.trim())?;
+    (ts > 0 && ts <= now).then_some(ts)
 }
 
 /// ISO-8601 / RFC3339 文本 → epoch 毫秒：`YYYY-MM-DD`，或

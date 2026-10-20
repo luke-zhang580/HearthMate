@@ -157,7 +157,7 @@ pub fn fetch_card_art_upstream_from(
                     return Ok(bytes);
                 }
             }
-            // 逐个候选往下试（品质图缺失时回退普图是正常路径，不该当故障）
+            // 当前身份的多个回源尺寸 / 渲染档依次尝试。
             Err(err) => last_error = Some(err.to_string()),
         }
     }
@@ -297,7 +297,7 @@ impl CardArtCache {
     fn store(&mut self, file: &Path, bytes: &[u8]) {
         if let Err(err) = crate::cards::write_bytes_atomic(file, bytes) {
             // 写盘失败不影响本次显示（字节已在内存里返回给渲染层）
-            self.last_error = Some(err);
+            self.last_error = Some(err.to_string());
             return;
         }
         self.writes += 1;
@@ -472,8 +472,7 @@ mod tests {
         let stub = StubHttpClient::new();
         let urls = card_art_upstream_urls(&art);
         stub.route_status(&urls[0], 404);
-        stub.route_status(&urls[1], 404);
-        stub.route_bytes(&urls[2], PNG.to_vec());
+        stub.route_bytes(&urls[1], PNG.to_vec());
         let hit = cache.get(&stub, &art).expect("hit");
         assert_eq!(hit.bytes, PNG);
         assert!(cache.last_error.is_none(), "最终成功要清掉错误");

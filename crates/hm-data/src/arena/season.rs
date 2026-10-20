@@ -191,12 +191,7 @@ pub fn arena_run_score_avg(picks: &[(Option<f64>, Option<f64>)]) -> Option<f64> 
 /// `YYYY-MM-DDTHH:MM:SS(.mmm)?Z`。
 #[must_use]
 pub fn arena_patch_date_ms(date: Option<&str>, now: i64) -> Option<i64> {
-    let text = date?.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let ts = crate::clock::parse_iso8601_ms(text)?;
-    (ts > 0 && ts <= now).then_some(ts)
+    crate::clock::parse_past_iso8601_ms(date, now)
 }
 
 /// 赛季起点（TS `arenaSeasonStartTs`）：补丁日可用且不在未来就用它，否则回退 30 天。

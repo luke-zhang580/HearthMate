@@ -30,7 +30,7 @@
 //! | --- | --- |
 //! | `new DeckLibrary(file)` | [`DeckLibrary::open`] |
 //! | `list` / `save` / `update` / `remove` | 同名 snake_case |
-//! | `issues()` | [`DeckLibrary::issues`] |
+//! | `issues()` | [`DeckLibrarySnapshot::issues`] |
 //! | `deckLibraryWalPath` | [`deck_library_wal_path`] |
 //! | `DECK_LIBRARY_LOAD_FAILED` | [`DeckLibraryError::LoadFailed`] |
 //! | `MAX_SAVED_DECKS` / `MAX_DECK_WAL_OPS` | 同名大写常量 |
@@ -39,6 +39,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use hm_core::types::{SavedDeck, StoreIssue, StoreIssueKind, StoreKind};
 use serde_json::{json, Map, Value};
@@ -211,6 +212,39 @@ impl DeckWalOp {
     }
 }
 
+/// 热帧认领卡组只需要 id 与码，不复制名称、备注或未知持久化字段。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeckLibraryRow {
+    pub id: String,
+    pub code: String,
+}
+
+/// 已完成写入的轻量发布面；修订号、问题与卡组投影一起换入。
+#[derive(Debug, Default)]
+pub struct DeckLibrarySnapshot {
+    pub revision: u64,
+    pub issues: Arc<Vec<StoreIssue>>,
+    pub decks: Arc<Vec<DeckLibraryRow>>,
+}
+
+/// 与卡组库写锁独立的读句柄；读者不会排在 WAL fsync 或压缩后面。
+#[derive(Debug, Clone, Default)]
+pub struct DeckLibraryReader {
+    published: Arc<Mutex<Arc<DeckLibrarySnapshot>>>,
+}
+
+impl DeckLibraryReader {
+    #[must_use]
+    pub fn snapshot(&self) -> Arc<DeckLibrarySnapshot> {
+        Arc::clone(
+            &self
+                .published
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+}
+
 /// 卡组库。
 #[derive(Debug)]
 pub struct DeckLibrary {
@@ -222,6 +256,8 @@ pub struct DeckLibrary {
     wal_ops: usize,
     clock: Clock,
     id_seq: u64,
+    revision: u64,
+    reader: DeckLibraryReader,
 }
 
 fn base_name(path: &Path) -> String {
@@ -231,7 +267,7 @@ fn base_name(path: &Path) -> String {
 }
 
 impl DeckLibrary {
-    /// 打开（或首次创建）卡组库。构造过程永不失败，问题记进 [`DeckLibrary::issues`]。
+    /// 打开（或首次创建）卡组库。构造过程永不失败，问题发布到 [`DeckLibrarySnapshot::issues`]。
     #[must_use]
     pub fn open(file: &Path, clock: Clock) -> Self {
         let mut lib = Self {
@@ -243,6 +279,8 @@ impl DeckLibrary {
             wal_ops: 0,
             clock,
             id_seq: 0,
+            revision: 0,
+            reader: DeckLibraryReader::default(),
         };
         let dir = parent_dir(file);
         for base in [base_name(file), base_name(&lib.wal_file)] {
@@ -293,7 +331,55 @@ impl DeckLibrary {
         // 快照之后的增量操作（D-22）；**读失败时也重放**——
         // 这些是比快照更新的真实卡组，且此后一律拒写。
         lib.replay_wal(now);
+        lib.publish();
         lib
+    }
+
+    /// 在装配期取一次；之后可在不借用卡组库的情况下读取最新发布面。
+    #[must_use]
+    pub fn reader(&self) -> DeckLibraryReader {
+        self.reader.clone()
+    }
+
+    fn publish(&self) {
+        let previous = self.reader.snapshot();
+        let same_decks = self.decks.len() == previous.decks.len()
+            && self
+                .decks
+                .iter()
+                .zip(previous.decks.iter())
+                .all(|(deck, row)| deck.id == row.id && deck.code == row.code);
+        let same_issues = self.issue_list == *previous.issues;
+        if previous.revision == self.revision && same_decks && same_issues {
+            return;
+        }
+        let decks = if same_decks {
+            Arc::clone(&previous.decks)
+        } else {
+            Arc::new(
+                self.decks
+                    .iter()
+                    .map(|deck| DeckLibraryRow {
+                        id: deck.id.clone(),
+                        code: deck.code.clone(),
+                    })
+                    .collect(),
+            )
+        };
+        let issues = if same_issues {
+            Arc::clone(&previous.issues)
+        } else {
+            Arc::new(self.issue_list.clone())
+        };
+        *self
+            .reader
+            .published
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(DeckLibrarySnapshot {
+            revision: self.revision,
+            issues,
+            decks,
+        });
     }
 
     fn note_issue(
@@ -314,12 +400,6 @@ impl DeckLibrary {
             total,
             detail,
         });
-    }
-
-    /// 本次启动以来的存档问题（TS `issues()`）。
-    #[must_use]
-    pub fn issues(&self) -> Vec<StoreIssue> {
-        self.issue_list.clone()
     }
 
     /// 是否已进入拒写模式。
@@ -452,6 +532,9 @@ impl DeckLibrary {
         self.assert_writable()?;
         self.append_wal(op)?;
         self.decks = next;
+        self.revision += 1;
+        // WAL 已耐久落盘；先发布新内容，随后的整库压缩不阻挡热读。
+        self.publish();
         if self.wal_ops >= MAX_DECK_WAL_OPS {
             self.compact();
         }
@@ -572,6 +655,7 @@ impl DeckLibrary {
                 Some(error.to_string()),
             ),
         }
+        self.publish();
     }
 }
 
@@ -621,7 +705,13 @@ mod tests {
         let file = dir.path().join("decks.json");
         let id = {
             let mut lib = DeckLibrary::open(&file, clock());
+            let reader = lib.reader();
+            assert!(reader.snapshot().decks.is_empty());
             let deck = lib.save(&patch("速攻猎", "AAEB")).expect("保存");
+            let saved = reader.snapshot();
+            assert_eq!(saved.revision, 1);
+            assert_eq!(saved.decks[0].id, deck.id);
+            assert_eq!(saved.decks[0].code, "AAEB");
             lib.update(
                 &deck.id,
                 &DeckPatch {
@@ -630,17 +720,30 @@ mod tests {
                 },
             )
             .expect("修改");
+            let updated = reader.snapshot();
+            assert_eq!(updated.revision, 2);
+            assert!(
+                Arc::ptr_eq(&saved.decks, &updated.decks),
+                "改备注复用轻投影"
+            );
             lib.save(&patch("要删的", "AAEC")).expect("保存");
+            assert_eq!(reader.snapshot().decks.len(), 2);
+            assert_eq!(saved.decks.len(), 1, "旧发布面保持不变");
             deck.id
         };
         // 没 compact：快照还不存在，全靠 WAL 重放
         assert!(!file.exists());
         let mut lib = DeckLibrary::open(&file, clock());
+        let reader = lib.reader();
         assert_eq!(lib.len(), 2);
+        assert_eq!(reader.snapshot().decks.len(), 2, "启动发布含 WAL 重放结果");
         assert_eq!(lib.list()[0].notes, "改过");
         let extra = lib.list()[1].id.clone();
         assert!(lib.remove(&extra).expect("删除"));
+        assert_eq!(reader.snapshot().decks.len(), 1);
+        let removed_revision = reader.snapshot().revision;
         assert!(!lib.remove("nope").expect("删不存在的"));
+        assert_eq!(reader.snapshot().revision, removed_revision);
         drop(lib);
         let lib = DeckLibrary::open(&file, clock());
         assert_eq!(lib.len(), 1);
@@ -652,7 +755,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("decks.json");
         let mut lib = DeckLibrary::open(&file, clock());
+        let reader = lib.reader();
         lib.save(&patch("a", "AAEB")).expect("保存");
+        let saved = reader.snapshot();
         let wal = fs::read_to_string(deck_library_wal_path(&file)).expect("读 WAL");
         assert!(wal.starts_with('\n'), "每条前置换行");
         lib.compact();
@@ -664,6 +769,41 @@ mod tests {
         assert!(fs::read_to_string(&file)
             .expect("读快照")
             .starts_with("[\n {"));
+        assert!(
+            Arc::ptr_eq(&saved, &reader.snapshot()),
+            "压缩不改变内容修订"
+        );
+
+        // WAL 写失败不能提前发布未提交的卡组。
+        let wal = deck_library_wal_path(&file);
+        fs::remove_file(&wal).expect("删 WAL");
+        fs::create_dir(&wal).expect("占位 WAL");
+        assert!(lib.save(&patch("未落盘", "AAEC")).is_err());
+        assert!(Arc::ptr_eq(&saved, &reader.snapshot()));
+        fs::remove_dir(&wal).expect("解除 WAL 占位");
+
+        // 压缩失败的问题也发布；已耐久落盘的卡组与轻投影不变。
+        fs::remove_file(&file).expect("删快照");
+        fs::create_dir(&file).expect("占位快照");
+        lib.compact();
+        let failed = reader.snapshot();
+        assert_eq!(failed.revision, saved.revision);
+        assert!(Arc::ptr_eq(&failed.decks, &saved.decks));
+        assert!(failed
+            .issues
+            .iter()
+            .any(|i| i.kind == StoreIssueKind::PersistFailed));
+
+        // 宿主持有写库锁时，独立读句柄仍可读取上次提交的发布面。
+        let writer = Mutex::new(lib);
+        let _writing = writer.lock().expect("写锁");
+        let (send, receive) = std::sync::mpsc::channel();
+        let reading = std::thread::spawn(move || send.send(reader.snapshot()).expect("读快照"));
+        let visible = receive
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("热读不能等待写库锁");
+        assert_eq!(visible.decks.len(), 1);
+        reading.join().expect("读取线程");
     }
 
     #[test]
@@ -723,9 +863,10 @@ mod tests {
         assert!(lib.list()[0].name.contains('\u{fffd}'));
         let backup = dir.path().join("decks.json.corrupt-1768478400000");
         assert_eq!(fs::read(&backup).expect("留底"), body, "原始字节原样留底");
-        let issue = lib
-            .issues()
-            .into_iter()
+        let snapshot = lib.reader().snapshot();
+        let issue = snapshot
+            .issues
+            .iter()
             .find(|i| i.kind == StoreIssueKind::Corrupt)
             .expect("记 issue");
         assert_eq!(

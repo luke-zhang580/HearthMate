@@ -128,6 +128,27 @@ impl MatchArchiveIndex {
         let key = match_month_key(rec.ts, tz);
         add_summary_result(self.months.entry(key).or_default(), &rec.result);
     }
+
+    /// 移除已计入的一条归档记录：同键版本替换和查询时扣除活动集重叠共用。
+    pub(crate) fn remove(&mut self, rec: &MatchRecord, tz: LocalTz) {
+        self.total -= 1;
+        if is_battlegrounds_type(rec.game_type.as_deref()) {
+            return;
+        }
+        let key = match_month_key(rec.ts, tz);
+        if let Some(bucket) = self.months.get_mut(&key) {
+            bucket.total -= 1;
+            match rec.result.as_str() {
+                "WON" => bucket.w -= 1,
+                "LOST" => bucket.l -= 1,
+                "TIED" => bucket.tied -= 1,
+                _ => {}
+            }
+            if bucket.total == 0 {
+                self.months.shift_remove(&key);
+            }
+        }
+    }
 }
 
 /// 把一条结果记进胜负桶（TS `addSummaryResult`）。
@@ -145,6 +166,10 @@ pub(crate) fn add_summary_result(bucket: &mut MatchSummaryBucket, result: &str) 
 #[must_use]
 pub fn decode_archive_index(text: &str) -> Option<MatchArchiveIndex> {
     let parsed: Value = serde_json::from_str(text).ok()?;
+    decode_archive_index_value(&parsed)
+}
+
+pub(crate) fn decode_archive_index_value(parsed: &Value) -> Option<MatchArchiveIndex> {
     let obj = parsed.as_object()?;
     if obj.get("v").and_then(Value::as_i64) != Some(MATCH_ARCHIVE_INDEX_VERSION) {
         return None;
@@ -340,22 +365,24 @@ pub fn read_match_archive_lines(file: &Path) -> Result<Vec<ArchiveLine>, std::io
 
 /// 带位置读归档的前 `limit` 字节（IR2-H-11：导出在锁外读归档，只读取快照那一刻的字节数，
 /// 之后的滚动追加不进本次导出；截断点恰是当时的文件尾，不会切在半行里）。
-/// 不存在 = 空，读失败 = 错误（同 [`read_match_archive_lines`]）。
+/// 句柄由快照捕获，不重新打开可能已被清除替换的路径。
 ///
 /// # Errors
 /// 文件存在但读不出来。
-pub fn read_match_archive_lines_upto(
-    file: &Path,
+pub(crate) fn read_match_archive_lines_upto(
+    file: fs::File,
     limit: u64,
 ) -> Result<Vec<ArchiveLine>, std::io::Error> {
-    match crate::fs::read_bytes_with_retry(file) {
-        Ok(mut bytes) => {
-            bytes.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-            Ok(parse_match_archive_lines(&bytes))
-        }
-        Err(error) if crate::fs::is_not_found_error(&error) => Ok(Vec::new()),
-        Err(error) => Err(error),
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = file.take(limit).read_to_end(&mut bytes)?;
+    if read as u64 != limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "archive prefix truncated",
+        ));
     }
+    Ok(parse_match_archive_lines(&bytes))
 }
 
 /// 按位置回读一行（B4-02：轻量缓存里只有投影，分页结果页的整条记录从文件取）。

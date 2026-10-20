@@ -2,7 +2,7 @@
 //!
 //! 大陆网络下 HearthstoneJSON 与 Firestone 的 CDN 常常连不上或很慢。云统计的端点早就能在
 //! `<userData>/cloud-endpoints.json` 里覆盖（[`crate::cloud::endpoints`]），卡库与卡图却是写死的。
-//! 这里把四个根地址收成 [`DataSourceBases`]，从**同一个覆盖文件**读四个新增键：
+//! 这里把五个根地址收成 [`DataSourceBases`]，从**同一个覆盖文件**读五个新增键：
 //!
 //! | 键 | 缺省 | 派生地址 |
 //! | --- | --- | --- |
@@ -10,16 +10,17 @@
 //! | `cardArtBase` | `https://art.hearthstonejson.com/v1` | `{base}/tiles/{id}.png`、`{base}/render/latest/{locale}/{size}x/{id}.png`、战棋卡另有 `{base}/bgs/latest/{locale}/{size}x/{id}.png` |
 //! | `premiumArtBase` | `https://static.firestoneapp.com/cards` | `{base}/{locale}/{size}/{id}{品质后缀}.png` |
 //! | `cnCardsApiBase` | `https://webapi.blizzard.cn/hs-cards-api-server/api` | `{base}/web/cards/constructed`（国服官网卡库兜底） |
+//! | `officialCardsApiBase` | `https://hearthstone.blizzard.com/en-us/api/cards` | 标准系列、关联卡与品质图检索（查询参数保持上游结构） |
 //!
 //! # 磁盘格式与兼容（R2）
 //!
 //! 覆盖文件仍是 `cloud-endpoints.json`，无版本、逐字段校验：
 //!
-//! - 文件缺失 / 不是 JSON 对象 → 四项全用缺省；
+//! - 文件缺失 / 不是 JSON 对象 → 五项全用缺省；
 //! - 某项不是合法基址（非 https、带账号口令 / 查询串 / 片段、含空白或 `..`、超长）→ 只这一项回落缺省，
 //!   键名记进 [`DataSourcesLoadResult::rejected`]；
-//! - 云统计的加载器（TS 与 Rust 两版）只认自己的键，文件里多出这四个键对它们没有影响，
-//!   老文件（只有云统计键）读进来四项全是缺省。
+//! - 云统计的加载器（TS 与 Rust 两版）只认自己的键，文件里多出这五个键对它们没有影响，
+//!   老文件（只有云统计键）读进来五项全是缺省。
 //!
 //! 镜像须保持与上游**相同的路径结构**：只换根地址，文件名与目录层级照旧。重定向仍只跟同主机
 //! （[`crate::net::policy::redirect_target`]），镜像要直接给最终主机。
@@ -35,11 +36,14 @@ pub const DEFAULT_CARD_ART_BASE: &str = "https://art.hearthstonejson.com/v1";
 pub const DEFAULT_PREMIUM_ART_BASE: &str = "https://static.firestoneapp.com/cards";
 /// 国服官网卡牌浏览器的数据接口根（见 [`crate::cards::cn_official`]）。
 pub const DEFAULT_CN_CARDS_API_BASE: &str = "https://webapi.blizzard.cn/hs-cards-api-server/api";
+/// 暴雪官网卡牌接口（标准系列、关联卡与品质图检索共用）。
+pub const DEFAULT_OFFICIAL_CARDS_API_BASE: &str =
+    "https://hearthstone.blizzard.com/en-us/api/cards";
 
 /// 基址长度上限（与云统计 `base` 同口径）。
 const MAX_BASE_LEN: usize = 2048;
 
-/// 四个可覆盖的数据源根地址。末尾不带 `/`。
+/// 五个可覆盖的数据源根地址。末尾不带 `/`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataSourceBases {
     /// HearthstoneJSON API 根（`cardsApiBase`）。
@@ -50,6 +54,8 @@ pub struct DataSourceBases {
     pub premium_art: String,
     /// 国服官网卡库接口根（`cnCardsApiBase`）。
     pub cn_cards_api: String,
+    /// 暴雪官网卡牌接口（`officialCardsApiBase`）。
+    pub official_cards_api: String,
 }
 
 impl Default for DataSourceBases {
@@ -59,26 +65,29 @@ impl Default for DataSourceBases {
             card_art: DEFAULT_CARD_ART_BASE.to_string(),
             premium_art: DEFAULT_PREMIUM_ART_BASE.to_string(),
             cn_cards_api: DEFAULT_CN_CARDS_API_BASE.to_string(),
+            official_cards_api: DEFAULT_OFFICIAL_CARDS_API_BASE.to_string(),
         }
     }
 }
 
-/// 覆盖文件里的四个键。
+/// 覆盖文件里的五个键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceField {
     CardsApi,
     CardArt,
     PremiumArt,
     CnCardsApi,
+    OfficialCardsApi,
 }
 
 impl SourceField {
     /// 全部字段（覆盖文件的读取顺序）。
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::CardsApi,
         Self::CardArt,
         Self::PremiumArt,
         Self::CnCardsApi,
+        Self::OfficialCardsApi,
     ];
 
     /// 覆盖文件里的 JSON 键名（camelCase）。
@@ -89,6 +98,7 @@ impl SourceField {
             Self::CardArt => "cardArtBase",
             Self::PremiumArt => "premiumArtBase",
             Self::CnCardsApi => "cnCardsApiBase",
+            Self::OfficialCardsApi => "officialCardsApiBase",
         }
     }
 }
@@ -102,6 +112,7 @@ impl DataSourceBases {
             SourceField::CardArt => &self.card_art,
             SourceField::PremiumArt => &self.premium_art,
             SourceField::CnCardsApi => &self.cn_cards_api,
+            SourceField::OfficialCardsApi => &self.official_cards_api,
         }
     }
 
@@ -111,6 +122,7 @@ impl DataSourceBases {
             SourceField::CardArt => self.card_art = value,
             SourceField::PremiumArt => self.premium_art = value,
             SourceField::CnCardsApi => self.cn_cards_api = value,
+            SourceField::OfficialCardsApi => self.official_cards_api = value,
         }
     }
 
@@ -340,7 +352,7 @@ mod tests {
         }
     }
 
-    /// R2：老文件只有云统计键 → 四项全缺省，且不算拒收。
+    /// R2：老文件只有云统计键 → 五项全缺省，且不算拒收。
     #[test]
     fn legacy_cloud_only_file_leaves_sources_untouched() {
         let raw = json!({
@@ -358,7 +370,8 @@ mod tests {
             "cardsApiBase": "https://hsjson.mirror.cn/v1/",
             "cardArtBase": "http://insecure.mirror.cn/v1",
             "premiumArtBase": 42,
-            "cnCardsApiBase": "https://cn.mirror.cn/api"
+            "cnCardsApiBase": "https://cn.mirror.cn/api",
+            "officialCardsApiBase": "https://official.mirror.cn/cards/"
         });
         let out = load_data_source_bases(Some(&raw));
         assert_eq!(out.bases.cards_api, "https://hsjson.mirror.cn/v1");
@@ -371,7 +384,14 @@ mod tests {
             "非字符串回落缺省"
         );
         assert_eq!(out.bases.cn_cards_api, "https://cn.mirror.cn/api");
-        assert_eq!(out.overridden, vec!["cardsApiBase", "cnCardsApiBase"]);
+        assert_eq!(
+            out.bases.official_cards_api,
+            "https://official.mirror.cn/cards"
+        );
+        assert_eq!(
+            out.overridden,
+            vec!["cardsApiBase", "cnCardsApiBase", "officialCardsApiBase"]
+        );
         assert_eq!(out.rejected, vec!["cardArtBase", "premiumArtBase"]);
         assert_eq!(
             out.bases.hsjson_cards_url("enUS"),
@@ -383,7 +403,7 @@ mod tests {
         );
     }
 
-    /// 同一份覆盖文件里多出这四个键，云统计的加载器照旧只认自己的键、不拒收。
+    /// 同一份覆盖文件里多出这五个键，云统计的加载器照旧只认自己的键、不拒收。
     #[test]
     fn cloud_endpoint_loader_ignores_the_new_keys() {
         let raw = json!({

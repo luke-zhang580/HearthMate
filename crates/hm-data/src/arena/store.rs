@@ -777,12 +777,6 @@ impl ArenaStore {
         self.packages.index()
     }
 
-    /// 「传说 → 组卡」表本体（只读）。
-    #[must_use]
-    pub fn package_book(&self) -> &ArenaPackageBook {
-        &self.packages
-    }
-
     /// 时间窗包含 `match_ts` 的轮次；早于首轮返回 `None`（TS `runForMatchTs`）。
     #[must_use]
     pub fn run_for_match_ts(&self, match_ts: i64) -> Option<&ArenaRun> {
@@ -1091,8 +1085,8 @@ impl ArenaStore {
     /// （真机 `BE_227 → TIME_435 → BE_227` 只记 `BE_227`）。
     ///
     /// 真机缺陷 #13：本轮还没有选牌（传说组那一步）时，子卡依次取当拍映射 → 本轮最近一次见到的传说组候选 →
-    /// 本机「传说 → 组卡」表；只看过同一组（一次或多次）也按面卡 + 子卡结算。轮次中段的连续传说照旧只认当拍映射，
-    /// 免得后面普通选牌里再出现同一张面卡时误展开。
+    /// 本机「传说 → 组卡」表；只看过同一组（一次或多次）也按面卡 + 子卡结算。轮次中段的连续传说都是实际选牌，
+    /// 逐张保留，也不再按面卡展开团队。
     pub fn commit_legendary_browse(&mut self) {
         if self.legendary_browse.is_empty() {
             return;
@@ -1106,7 +1100,7 @@ impl ArenaStore {
             .last()
             .filter(|_| first_step)
             .and_then(|face| self.legendary_step_members(&face.card_id));
-        if unique.len() >= 2 || step_members.is_some() {
+        if first_step && (unique.len() >= 2 || step_members.is_some()) {
             let Some(face) = buffered.last().cloned() else {
                 return;
             };
@@ -1118,15 +1112,13 @@ impl ArenaStore {
                         .and_then(|p| p.members_of(&face.card_id))
                 })
                 .unwrap_or_default();
-            if first_step {
-                // 每轮至多一次：传说组结算结果（下一轮真机据此判定子卡是否展开）
-                tracing::info!(
-                    "[arena] 传说组结算：面卡 {} · 子卡 {} 张 · 预览 {} 次",
-                    face.card_id,
-                    members.len(),
-                    buffered.len()
-                );
-            }
+            // 每轮至多一次：传说组结算结果（下一轮真机据此判定子卡是否展开）
+            tracing::info!(
+                "[arena] 传说组结算：面卡 {} · 子卡 {} 张 · 预览 {} 次",
+                face.card_id,
+                members.len(),
+                buffered.len()
+            );
             for id in members {
                 if id.is_empty() || id == face.card_id {
                     continue;
@@ -1185,27 +1177,6 @@ impl ArenaStore {
         self.runs[index].mode = Some(mode);
         self.persist();
         true
-    }
-
-    /// 落库的竞技场局回写轮次模式，按与 W/L 归轮**同一口径**定位轮次
-    /// （[`super::runs::arena_run_index_for_match`]：开局码指纹优先、时间窗兜底，规格 D3）。
-    ///
-    /// 缺陷 #2 附记 / §4.6：旧路径（[`Self::set_current_mode`] 带 `match_ts`）只按时间窗——普通 / 地下两轮
-    /// 交替打、或两路日志锚定差了日期时，这一局在 W/L 里按指纹归到新一轮，模式却写进了时间窗算出的别的轮次：
-    /// 新一轮的模式一直空着，旧轮被改成另一个模式（W/L 随之按错的模式分账）。
-    pub fn set_mode_for_match(
-        &mut self,
-        mode: ArenaMode,
-        m: &super::runs::ArenaMatchRef<'_>,
-        fingerprint_of: Option<super::runs::DeckFingerprintFn<'_>>,
-    ) -> bool {
-        let ordered = super::runs::sort_arena_runs_chronologically(&self.runs);
-        let Some(index) = super::runs::arena_run_index_for_match(&ordered, m, fingerprint_of)
-        else {
-            return false;
-        };
-        let id = ordered[index].id.clone();
-        self.set_run_mode(&id, mode) == SetRunModeResult::Ok
     }
 
     /// UI 显式选择轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次（TS `setRunMode`）。
@@ -1899,14 +1870,17 @@ impl ArenaStore {
         runs_ok && packages_ok
     }
 
-    /// 「传说 → 组卡」表落盘（小文件、防抖同本存储；[`ArenaStore::begin_flush`] 不管它）。
-    pub fn flush_packages(&mut self) -> bool {
-        self.packages.flush()
+    /// 「传说 → 组卡」表锁内取快照，与轮次共用宿主的竞技场落盘闸。
+    pub fn begin_flush_packages(&self) -> super::packages::ArenaPackageFlushStep {
+        self.packages.begin_flush()
     }
 
-    /// 冲刷并释放（TS `dispose`）。Rust 侧 [`Drop`] 也会做同样的事。
-    pub fn dispose(&mut self) {
-        self.flush();
+    pub fn finish_flush_packages(
+        &mut self,
+        revision: u64,
+        result: Result<(), crate::fs::FsError>,
+    ) -> bool {
+        self.packages.finish_flush(revision, result)
     }
 
     /// 是否有未落盘的改动（含「传说 → 组卡」表，WP-4D）。
@@ -1949,7 +1923,7 @@ impl ArenaStore {
 
     /// 锁内那一半（IR2-H-03）：结算缓冲（传说团队预览、牌集快照），轮次有脏数据就取一份快照作
     /// 落盘作业。写盘本身在调用方的 `arena` 锁外（[`ArenaFlushJob::write`]），结论交回
-    /// [`ArenaStore::finish_flush`]。「传说 → 组卡」表另走 [`ArenaStore::flush_packages`]。
+    /// [`ArenaStore::finish_flush`]。「传说 → 组卡」表另走 [`ArenaStore::begin_flush_packages`]。
     ///
     /// 快照是整份克隆（500 轮量级是一次内存拷贝，远小于缩进序列化 + 三次 fsync）。
     pub fn begin_flush(&mut self) -> ArenaFlushStep {
@@ -2091,9 +2065,11 @@ mod tests {
             },
         );
         store.begin_run(Some("draft:1"), Some(100), false);
-        for (i, id) in ["CAP_105", "CAP_105", "CAP_105", "LEG_X", "COM_A", "LEG_X"]
-            .into_iter()
-            .enumerate()
+        for (i, id) in [
+            "CAP_105", "CAP_105", "CAP_105", "LEG_X", "COM_A", "LEG_X", "LEG_Y", "COM_B",
+        ]
+        .into_iter()
+        .enumerate()
         {
             store.add_pick(id, "", Some(200 + i as i64 * 1000));
         }
@@ -2107,11 +2083,11 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            vec!["CAP_105", "CAP_105", "CAP_105", "LEG_X", "COM_A", "LEG_X"],
-            "三张同名 / 两张同名传说都照记"
+            vec!["CAP_105", "CAP_105", "CAP_105", "LEG_X", "COM_A", "LEG_X", "LEG_Y", "COM_B",],
+            "同名复份与轮次中段连续不同传说都照记，不当作开局团队预览"
         );
         assert!(!store.normalize_all_picks(), "规范化不再按张数裁剪");
-        assert_eq!(store.current().expect("轮次").picks.len(), 6);
+        assert_eq!(store.current().expect("轮次").picks.len(), 8);
     }
 
     /// 真机缺陷 #13：传说组那一步（本轮尚无选牌）的子卡退回本轮最近一次见到的候选、再退回本机表；
