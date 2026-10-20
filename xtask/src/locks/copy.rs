@@ -351,9 +351,9 @@ fn ir2_d_11_rematch_subject_is_me() {
     );
 }
 
-/// copyR7a「IR2-G-10：清除确认说明可撤销且撤销会重启；撤销走自己的确认文案，不再与目录恢复同一句」
+/// IR2-G-10：清除确认说明可撤销且撤销会重启。实际恢复预览与确认由宿主及浏览器行为用例覆盖。
 #[test]
-fn ir2_g_10_undo_clear_has_own_copy() {
+fn ir2_g_10_clear_explains_undo_restart() {
     let (zh, en) = zh_en();
     for (lang, dict, undo_restart) in [
         ("zh-CN", &zh, "撤销[^。]*重启"),
@@ -364,37 +364,7 @@ fn ir2_g_10_undo_clear_has_own_copy() {
             undo_restart,
             &format!("{lang} 清除确认没说撤销会重启"),
         );
-        for key in ["title", "message", "confirm"] {
-            let undo = text(dict, &format!("dialog.restore.undoClear.{key}"));
-            assert!(!undo.is_empty(), "{lang} 缺 dialog.restore.undoClear.{key}");
-            assert_ne!(
-                undo,
-                text(dict, &format!("dialog.restore.{key}")),
-                "{lang} 撤销与目录恢复的 {key} 同一句"
-            );
-        }
     }
-    must(
-        text(&zh, "dialog.restore.undoClear.message"),
-        "撤销.*重启",
-        "zh 撤销确认",
-    );
-    must(
-        text(&en, "dialog.restore.undoClear.message"),
-        "Undo.*restart",
-        "en 撤销确认",
-    );
-    // 宿主按 preClear 选键（行为锁在 hm-app ipc::data::tests::undo_clear_restore_dialog_has_its_own_copy）
-    let rs = read_raw("crates/hm-app/src/ipc/data.rs");
-    assert!(
-        rs.contains("\"dialog.restore.undoClear.message\""),
-        "data.rs 没用撤销专用文案键"
-    );
-    must(
-        &rs,
-        r"restore_dialog_keys\(pre_clear\)",
-        "restore_data 没按 preClear 选确认文案",
-    );
 }
 
 /* ───────────────────────── toolchainConfig ───────────────────────── */

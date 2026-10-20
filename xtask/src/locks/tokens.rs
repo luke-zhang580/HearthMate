@@ -159,16 +159,16 @@ fn glass_floor_is_literal_04() {
     }
 }
 
-/// tokens「tokens.css：行底随 --panel-alpha 联动（§0.1 #4，终结「拉到 0.4 只有缝隙透出」）」
+/// v2.2 主题指定实心卡条；未指定时旧主题仍随 --panel-alpha 联动。
 #[test]
 fn row_bg_follows_panel_alpha() {
     // prettier 会把长声明折行，断言前先把空白压平：这里查的是「联动公式在不在」，不是排版
     let css = js_re(r"\s+").replace_all(&read(TOKENS), " ").into_owned();
     for pat in [
-        r"--hm-row-bg: rgba\( ?var\(--hm-row-rgb\) / calc\(",
-        r"--hm-row-bg-hover: rgba\( ?var\(--hm-row-rgb\) / calc\(",
+        r"--hm-row-bg: var\(--hm-design-row-bg, rgba\( ?var\(--hm-row-rgb\) / calc\(",
+        r"--hm-row-bg-hover: var\(--hm-design-row-bg, rgba\( ?var\(--hm-row-rgb\) / calc\(",
         // 公式必须真的引用 --panel-alpha，否则「拉到 0.4 只有缝隙透出」会原样复发
-        r"--hm-row-bg: rgba\([^;]*var\(--panel-alpha",
+        r"--hm-row-bg: var\(--hm-design-row-bg, rgba\([^;]*var\(--panel-alpha",
     ] {
         assert!(js_re(pat).is_match(&css), "行底联动公式缺 /{pat}/");
     }
@@ -213,12 +213,11 @@ fn dead_literals_gone_from_main_and_overlay_css() {
     }
 }
 
-/// tokens「悬浮层两份 CSS：字号一律 em + 兜底公式，不再有裸 px 字号（§2.2）」
+/// 悬浮层字号走统一阶梯与缩放兜底公式，不再有裸 px 字号。
 #[test]
 fn overlay_css_has_no_bare_px_font_size() {
     let css = format!("{}\n{}", read(OVERLAY), read(COMP_OVERLAY));
     let px = js_re(r"font-size:\s*[0-9.]+px");
-    // 兜底公式里的 9px 在 calc() 内，是分母补偿，不算裸字号
     let bare: Vec<String> = css
         .split('\n')
         .enumerate()
@@ -232,12 +231,13 @@ fn overlay_css_has_no_bare_px_font_size() {
     );
 }
 
-/// tokens「overlay.css：兜底公式确实用上了（0.7 缩放下不得低于 9px）」
+/// 缩放后字号不得低于语言下限（英文 11px、中文 12px）。
 #[test]
-fn overlay_css_uses_9px_floor_formula() {
-    let hits = js_re(r"max\(var\(--fs[^)]*\),\s*calc\(9px\s*/\s*var\(--overlay-scale")
-        .find_iter(&read(OVERLAY))
-        .count();
+fn overlay_css_uses_language_font_floor_formula() {
+    let hits =
+        js_re(r"max\(var\(--fs[^)]*\),\s*calc\(var\(--hm-fs-11\)\s*/\s*var\(--hm-type-transform")
+            .find_iter(&read(OVERLAY))
+            .count();
     // 零匹配守卫：规范 §2.2 列了 13 个类要用这条公式，少于 8 处说明根本没落实
     assert!(hits >= 8, "兜底公式只出现 {hits} 处，§2.2 要求覆盖 13 个类");
 }
@@ -1131,13 +1131,11 @@ fn ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces() {
 
 /* ───────── D1-15（= C2-16）：选择器必须有来源；同一选择器不在组件层与页面层各写一份 ───────── */
 
-/// 死选择器交接表。TS 版为空；批 5 删掉 TS 悬浮层 / 共享层之后，下面三个类只剩 TS 「碰巧」产出（hm-ui 没有）：
-/// - `gained`（overlay.css `.sep .sep-count.gained`）、`stolen`（tokens.css `.row.stolen`）：TS 的来源只是类型字面量
-///   `'gained'` / `'stolen'`（`shared/overlay/panel.ts`），从不当类名挂到 DOM 上；
-/// - `pop-tip`（tokens.css `.pop-tip` 键值表段）：唯一产出点是生产零调用的 `shared/cardPopText.ts` `showKvPop`。
+/// 死选择器交接表。hm-ui 已恢复 `gained` / `stolen` 的真实 DOM 来源；
+/// `pop-tip` 仍没有产出点，原 TS `showKvPop` 也仅有定义。
 ///
 /// 修掉（删 CSS 或 hm-ui 补产出）后必须从表里删除（下面「已解决」断言会红）。
-const PENDING_DEAD: [&str; 3] = ["gained", "pop-tip", "stolen"];
+const PENDING_DEAD: [&str; 1] = ["pop-tip"];
 
 /// 同名选择器冲突交接表（TS 版同为空，IR-F-14 已清零）。
 const PENDING_DUP_OVERLAY: [&str; 0] = [];

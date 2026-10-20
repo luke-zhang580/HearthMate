@@ -185,9 +185,10 @@ fn counter_mode_sanitizer_has_a_single_definition() {
 }
 
 /// 已改为具名回包类型的命令（同 TS 版 `TYPED_COMMANDS`）：不许退回 `Result<Value, ()>`（改名 / 删除命令时同步这里）。
-const TYPED_COMMANDS: [&str; 72] = [
+const TYPED_COMMANDS: [&str; 75] = [
     "get_archetype_matrix",
     "get_deck_stats",
+    "get_deck_stats_batch",
     "refresh_archetypes",
     // IR2-C-06（fix7-matches）：新命令直接回契约类型 IpcResult
     "deck_lib_next",
@@ -211,6 +212,7 @@ const TYPED_COMMANDS: [&str; 72] = [
     "get_archive_summary",
     "get_card_details",
     "get_match_page",
+    "get_match_detail",
     "get_match_replay",
     "get_match_summary",
     "get_meta_decks",
@@ -243,6 +245,7 @@ const TYPED_COMMANDS: [&str; 72] = [
     "open_app_dir",
     "get_http_overlay_url",
     "rotate_http_overlay_token",
+    "skin_evaluate_draft",
     "skin_pick_image",
     "skin_remove_image",
     "skin_export",

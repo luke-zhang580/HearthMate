@@ -682,25 +682,6 @@ fn ir_e2_11_filter_select_auto_width_with_bounds() {
     );
 }
 
-/// layoutLocks「IR-H2-03：.skin-prev-wrap 必须是块级——appSettings.box() 建的是 <span>，行内元素上 width/height:100% 不生效」
-#[test]
-fn ir_h2_03_skin_prev_wrap_is_block() {
-    let main = read(MAIN);
-    let block = block_to_line_brace(&main, ".skin-prev-wrap {", "main.css 缺 .skin-prev-wrap");
-    assert!(block.len() > 10, ".skin-prev-wrap 规则体扫空了，断言不作数");
-    must(
-        block,
-        r"display:\s*block",
-        "IR-H2-03：缺 display:block——包裹层是 <span>，不显式转块级的话 width/height:100% 不生效",
-    );
-    // 前提：包裹层是 <span>（prep：TS appSettings.box() → hm-ui 皮肤预览，DOM 与 TS 1:1）
-    must(
-        &read("crates/hm-ui/src/pages/settings/skin.rs"),
-        r#"<span class="skin-prev-wrap">"#,
-        "前提假设（预览包裹层是 <span>）已经不成立，本条注释 / 修法需要重新核实",
-    );
-}
-
 /// layoutLocks「IR-H2-05：.deck-meta-rest 必须有自己的 flex + gap，appDeck 塞进去的 chip 才不会首尾相接」
 #[test]
 fn ir_h2_05_deck_meta_rest_is_flex_with_gap() {

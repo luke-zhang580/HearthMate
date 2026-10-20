@@ -100,8 +100,8 @@ const HM_UI_SOURCES: [&str; 10] = [
 ];
 
 /// A4 装配文件数锁：hm-ui 产物按排除表装配进 `dist/tauri` 后应恰好是这些文件（`/` 分隔、相对装配根，已排序），多一个
-/// 少一个都红（[`staged_list_problems`]）。主窗包两个文件名带 trunk filehash（`Trunk.toml` `filehash = true`，16 位
-/// 十六进制），按 [`staged_shape`] 归一成 `{hash}`；悬浮层包文件名固定。
+/// 少一个都红（[`staged_list_problems`]）。主窗包两个文件名带 trunk filehash（`Trunk.toml` `filehash = true`，
+/// 不补前导零的 u64 十六进制），按 [`staged_shape`] 归一成 `{hash}`；悬浮层包文件名固定。
 /// 来源：r15c 验收装配实测 14 个（审阅 D2 快照 app-accept-0130d221，去掉审阅工具另写的
 /// `SOURCE_COMMIT`；`--measure` 包 measure-accept-0130d221 / 9303ae80 的 dist 19 个、排除 fixtures / locales / samples
 /// 5 个后同为这 14 个）。两页 + 两包各 2 个，其余是 `main_window::HM_UI_REQUIRED` 的 5 个与悬浮层两份样式、boot.js。
@@ -124,9 +124,9 @@ const EXPECTED_STAGED: [&str; 14] = [
     "styles/tokens.css",
 ];
 
-/// 装配路径的形状：主窗包 `hm-ui-<16 位十六进制>.js` / `hm-ui-<…>_bg.wasm` 的 hash 换成 `{hash}`，其余原样。
+/// 装配路径的形状：主窗包 `hm-ui-<1–16 位十六进制>.js` / `hm-ui-<…>_bg.wasm` 的 hash 换成 `{hash}`，其余原样。
 fn staged_shape(rel: &str) -> String {
-    util::js_re(r"^hm-ui-[0-9a-f]{16}(\.js|_bg\.wasm)$")
+    util::js_re(r"^hm-ui-[0-9a-f]{1,16}(\.js|_bg\.wasm)$")
         .replace(rel, "hm-ui-{hash}$1")
         .into_owned()
 }
@@ -813,8 +813,14 @@ mod tests {
         assert_eq!(staged_shape("hm-ui-overlay.js"), "hm-ui-overlay.js");
         assert_eq!(
             staged_shape("hm-ui-341cfd74561944d.js"),
-            "hm-ui-341cfd74561944d.js",
-            "不是 16 位 hash 不归一"
+            "hm-ui-{hash}.js",
+            "trunk 以 {{hash:x}} 格式化 u64，不补前导零"
+        );
+        assert_eq!(staged_shape("hm-ui-0_bg.wasm"), "hm-ui-{hash}_bg.wasm");
+        assert_eq!(staged_shape("hm-ui-.js"), "hm-ui-.js");
+        assert_eq!(
+            staged_shape("hm-ui-1341cfd74561944d8a.js"),
+            "hm-ui-1341cfd74561944d8a.js"
         );
         assert_eq!(
             staged_shape("x/hm-ui-341cfd74561944d8.js"),

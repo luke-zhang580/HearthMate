@@ -283,7 +283,11 @@ fn p2_29_rows_and_hand_marker_chips_stay_separate() {
         "max-width:",
         "舞台不得被 max-width 夹宽（P2-30 的教训）",
     );
-    must_not(stage, "transform:", "舞台不得整体 transform（P2-23）");
+    must_not(
+        stage,
+        r"(?:^|[;{])\s*transform\s*:",
+        "舞台不得整体 transform（P2-23）",
+    );
 }
 
 /// hm-ui 穿透白名单（`overlay/geometry.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL` 字面）。
@@ -300,7 +304,10 @@ fn assert_stage_rule(css: &str, stage: &str) {
     let rule = rule_from(css, &format!("{stage} {{"));
     assert!(!rule.is_empty(), "缺少 {stage}");
     assert!(!rule.contains("max-width"), "{stage} 仍有 max-width");
-    assert!(!rule.contains("transform:"), "{stage} 仍靠 transform 居中");
+    assert!(
+        !js_re(r"(?:^|[;{])\s*transform\s*:").is_match(&rule),
+        "{stage} 仍靠 transform 居中"
+    );
     assert!(
         rule.contains("pointer-events: none;"),
         "舞台必须继续穿透游戏点击"

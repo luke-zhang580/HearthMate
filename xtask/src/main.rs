@@ -92,6 +92,16 @@ const TASKS: &[Task] = &[
         about: "抽取规则表卡牌夹具",
     },
     Task {
+        names: &["build-related-snapshot"],
+        run: tasks::build_related_snapshot::run,
+        about: "从官网分页响应生成随包衍生关系快照（--pages <dir>，离线）",
+    },
+    Task {
+        names: &["build-assemble-snapshot"],
+        run: tasks::build_assemble_snapshot::run,
+        about: "从同 build CardDefs 抽取拼装组件及双语半卡文案（--card-defs <file> --source <url>）",
+    },
+    Task {
         names: &["build-genpool", "genpool"],
         run: tasks::build_genpool::run,
         about: "生成 data/rules/genPool.json",

@@ -50,6 +50,9 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
 tracing = "0.1"
 flate2 = "1"
+sha2 = "0.10"
+url = "2"
+tempfile = "3"
 # 受限 fetch 的生产实现（hm-data 的 `reqwest-client` feature 才启用）。
 # rustls：不依赖系统 OpenSSL，Windows 交叉编译一条命令就能出 exe。
 # `socks`（CR-37）：设置页手动代理放行 socks4 / socks5，不开这个特性 reqwest 只在连接期报错。
@@ -65,9 +68,6 @@ tauri-plugin-clipboard-manager = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
-# 系统通知（U14：主窗藏在托盘时剪贴板识别到卡组码）。钉 2.4：2.5 起要求 tauri ^2.12，本仓锁 2.11.6；
-# 不开 windows7-compat（开了 `show()` 带 deprecated 标注、改走 win7-notifications）。
-tauri-plugin-notification = "~2.4"
 
 # 「生产代码 0 unwrap」从约定升级为门禁（EN-19）。测试豁免由 clippy.toml 的
 # `allow-unwrap-in-tests` 给出；`expect("理由")` 不受限——它强制写出不变量。

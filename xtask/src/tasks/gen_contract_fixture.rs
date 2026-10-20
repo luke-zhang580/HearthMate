@@ -565,6 +565,7 @@ const STATE_TEMPLATE: &str = r##"{
     }
   },
   "cardsDb": {
+    "revision": 1,
     "status": "ready",
     "locale": "zhCN",
     "count": 5123,
@@ -1027,6 +1028,8 @@ const STATE_TEMPLATE: &str = r##"{
         "creatorCardId": "EX1_050",
         "creatorName": "兽群呼唤",
         "turnsInHand": 2,
+        "drawerCardId": "TOY_376",
+        "drawerName": "Watercolor Artist",
         "forged": true,
         "stolen": false,
         "possibleCards": [
@@ -1145,7 +1148,8 @@ const STATE_TEMPLATE: &str = r##"{
         "prob": 0.62,
         "core": true,
         "unplayable": false,
-        "probPct": "62.0%"
+        "probPct": "62.0%",
+        "fabled": true
       }
     ],
     "history": {
@@ -1541,6 +1545,7 @@ const STATE_TEMPLATE: &str = r##"{
         "name": "灰烬使者",
         "cost": 5,
         "kind": "weapon",
+        "stacks": 2,
         "progress": 1,
         "total": 3,
         "durability": 5,
@@ -1585,6 +1590,7 @@ const STATE_TEMPLATE: &str = r##"{
         "name": "武器",
         "cost": 3,
         "kind": "weapon",
+        "stacks": 3,
         "progress": 2,
         "total": 4,
         "durability": 1,
@@ -1662,6 +1668,8 @@ const STATE_TEMPLATE: &str = r##"{
     ]
   },
   "bg": {
+    "deityAtk": 8,
+    "deityHealth": 12,
     "heroes": [
       {
         "heroCardId": "TB_BaconShop_HERO_01",

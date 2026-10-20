@@ -2,12 +2,12 @@
   "$comment": "cargo xtask mod-cycles 的模块环基线（WP-2C P0-1，方案 impl/r15/WP-2C-PLAN.md §4；口径以 xtask/src/tasks/mod_cycles.rs 模块头为准）。按 crate 记成环模块总数 cyclicModules、最大强连通分量 largestScc、各分量 members；allow 是白名单环，与某个分量恰好相同才豁免（不计数、不判红）。只降不升：实测更多、或出现 members 里没有的成环模块（防以环换环）即红；实测更少、或分量划分变了也红，按报错回写，让基线始终等于实测（编排者跑 cargo xtask mod-cycles --write，实现包不改）。measured.at 记实测出处；写成 \"pending\" 表示该 crate 还没实测：只打印实测、不判红，--check 也退出 0，由编排者跑一次 --write 回写真值。新 crate 先登记成 pending。",
   "crates": {
     "hm-app": {
-      "cyclicModules": 3,
-      "largestScc": 3,
-      "members": [["overlay", "tray", "windows"]],
+      "cyclicModules": 0,
+      "largestScc": 0,
+      "members": [],
       "allow": [["overlay", "windows"]],
       "measured": {
-        "at": "8ba2e7f1 实测（W4 合入后 3 / 3：只剩 {overlay, tray, windows} 经 tray 成环，按 W5 处理）"
+        "at": "6a0f8063 实测（cargo xtask mod-cycles --write）"
       }
     },
     "hm-domain": {
@@ -16,7 +16,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "8ba2e7f1 实测（W4 合入后 3 / 3：只剩 {overlay, tray, windows} 经 tray 成环，按 W5 处理）"
+        "at": "6a0f8063 实测（cargo xtask mod-cycles --write）"
       }
     },
     "hm-core": {
@@ -25,7 +25,7 @@
       "members": [["bg", "cards_db", "log", "opp_panel", "rules", "tracker"]],
       "allow": [],
       "measured": {
-        "at": "8ba2e7f1 实测（W4 合入后 3 / 3：只剩 {overlay, tray, windows} 经 tray 成环，按 W5 处理）"
+        "at": "6a0f8063 实测（cargo xtask mod-cycles --write）"
       }
     },
     "hm-data": {
@@ -38,7 +38,7 @@
       ],
       "allow": [],
       "measured": {
-        "at": "8ba2e7f1 实测（W4 合入后 3 / 3：只剩 {overlay, tray, windows} 经 tray 成环，按 W5 处理）"
+        "at": "6a0f8063 实测（cargo xtask mod-cycles --write）"
       }
     },
     "hm-contract": {
@@ -61,7 +61,7 @@
       ],
       "allow": [],
       "measured": {
-        "at": "8ba2e7f1 实测（W4 合入后 3 / 3：只剩 {overlay, tray, windows} 经 tray 成环，按 W5 处理）"
+        "at": "6a0f8063 实测（cargo xtask mod-cycles --write）"
       }
     },
     "hm-memory": {
@@ -70,7 +70,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "8ba2e7f1 实测（W4 合入后 3 / 3：只剩 {overlay, tray, windows} 经 tray 成环，按 W5 处理）"
+        "at": "6a0f8063 实测（cargo xtask mod-cycles --write）"
       }
     }
   }

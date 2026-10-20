@@ -30,8 +30,8 @@ use crate::util;
 /// 只剩这一处。
 const DEAD_PUB_FN_MAX: usize = 45;
 
-/// `Result<_, String>` 的棘轮上限（int/r7 实测 51）。只许减少。
-const STRING_ERROR_RESULT_MAX: usize = 51;
+/// `Result<_, String>` 的棘轮上限（2026-10-18 卡库与战绩持久化保留 FsError 后实测 49）。只许减少。
+const STRING_ERROR_RESULT_MAX: usize = 49;
 
 /// 扫描自检：定义方 crate 里扫到的 `pub fn` 不超过这个数就说明扫描坏了（路径 / 正则失灵时棘轮会空转变绿）。
 /// 同 JS 版用例的 `defs > 500`；r15d 时实仓约 1700。

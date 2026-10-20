@@ -74,7 +74,7 @@ fn d_8_locked_drag_handles_fade_and_grip_hides() {
     );
 }
 
-/// overlayPlacement「UI-06：面板高度上限按缩放前坐标写；奥秘候选（vh）只吃用户倍率，不再乘自动基准」（G33）
+/// UI-06：面板高度按缩放前坐标写；奥秘候选独立按视口、字号与用户倍率缩放一次。
 #[test]
 fn ui_06_panel_max_height_and_secret_font_scale() {
     let css = read_raw(OVERLAY);
@@ -86,8 +86,13 @@ fn ui_06_panel_max_height_and_secret_font_scale() {
     let secrets = rule_at_line(&css, ".secret-cands");
     must(
         secrets,
-        r"--fs: calc\(1\.3vh \* var\(--overlay-font-scale, 1\) \* var\(--overlay-user-scale, 1\)\);",
-        "奥秘候选字号只吃字号与用户倍率",
+        r"--hm-type-scale: calc\(var\(--hm-viewport-scale\) \* var\(--overlay-font-scale, 1\) \* var\(--overlay-user-scale, 1\)\);",
+        "独立奥秘候选保留视口、字号与用户倍率",
+    );
+    must(
+        secrets,
+        r"--fs: calc\(var\(--hm-fs-14\) \* var\(--hm-type-scale\)\);",
+        "字号使用统一阶梯",
     );
     must_not(
         secrets,
@@ -228,10 +233,14 @@ fn ir_f_14_arena_badge_single_rule_sized_by_vh() {
     );
     must(
         &badge,
-        r"font-size: calc\(1\.05vh \* var\(--arena-draft-font-scale, 1\)\);",
-        "胶囊字号随 vh",
+        r"font-size: max\(var\(--hm-fs-12\), calc\(var\(--hm-fs-12\) \* var\(--hm-type-scale\)\)\);",
+        "胶囊保留原型的 12px 下限，并随大视口与字号设置放大",
     );
-    must(&badge, r"padding: 0\.15vh 0\.7vh;", "胶囊内距要随 vh 走");
+    must(
+        &badge,
+        r"padding: max\(3px, 0\.278vh\) max\(12px, 1\.111vh\);",
+        "胶囊保留原型的 3px / 12px 内距下限，并随 vh 放大",
+    );
     // 置格顶中央（§6.12「推荐」ok 胶囊置格顶中央 -0.8vh）：定位属性一并落在这一条里
     must(&badge, "position: absolute;", "胶囊绝对定位");
     must(&badge, r"top: -0\.8vh;", "胶囊置格顶");
@@ -336,7 +345,7 @@ fn ir2_f_08_f_09_counter_proof_premises() {
     // 合成模型的前提：名牌区 shade 恒 .96（改了这里要同步改 D2 合成口径的 PLATE）
     must(
         &read(TOKENS),
-        r"rgba\(var\(--hm-shade-rgb\) / 0\.96\) 100%",
+        r"rgba\(var\(--hm-row-rgb\) / 0\.96\) 100%",
         "名牌区 shade 不再是 .96",
     );
     let overlay = read(OVERLAY);

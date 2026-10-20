@@ -56,7 +56,7 @@ const CARDS_SNAPSHOT_MAX_BYTES: u64 = 3 * 1024 * 1024;
 /// 内置卡库快照的语言（JS 的循环顺序）。
 const SNAPSHOT_LOCALES: [&str; 2] = ["zhCN", "enUS"];
 /// hm-app / hm-data 按文件名去读的随包资源（另点名：文件被误删时报错更可读）。
-const RUNTIME_RESOURCES: [&str; 15] = [
+const RUNTIME_RESOURCES: [&str; 16] = [
     "data/cards-snapshot-zhCN.json.gz",
     "data/cards-snapshot-enUS.json.gz",
     "data/archetypes.json",
@@ -70,6 +70,7 @@ const RUNTIME_RESOURCES: [&str; 15] = [
     "data/rules/specialCounters.json",
     "data/rules/oracles.json",
     "data/rules/poolRules.json",
+    "data/rules/assemble.json",
     "locales/zh-CN.json",
     "locales/en-US.json",
 ];
@@ -894,6 +895,9 @@ mod tests {
         files.push(join(TAURI_CONF_DIR, hooks));
         files.extend(tracked_under(&real, "data").unwrap());
         files.extend(tracked_under(&real, "locales").unwrap());
+        files.extend(RUNTIME_RESOURCES.iter().map(|s| (*s).to_owned()));
+        files.sort();
+        files.dedup();
         for rel in &files {
             put(dir, rel, &fs::read(join(&real, rel)).unwrap());
         }
