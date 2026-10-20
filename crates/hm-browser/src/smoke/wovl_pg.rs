@@ -31,7 +31,7 @@ const STEP_MS: u64 = 250;
 const GAME_FRAME: usize = 27;
 
 /// 本组探针：
-/// - `__pgNames(short, long)`：推帧把我方手牌第 0 / 1 张改名；`__pgName(text)`：卡组面板手牌行里卡名等于 `text` 的
+/// - `__pgNames(short, long)`：推帧把主牌库第 0 / 1 张改名；`__pgName(text)`：卡组面板主牌库行里卡名等于 `text` 的
 ///   `.name`（滚进视口）的中心点、中心命中、`scrollWidth` / `clientWidth`、`title` / `data-tip` / `data-tip-overflow`；
 ///   `__pgAt(sel)`：同上，按选择器取；
 /// - `__pgTip()`：`#hm-tip` 显示（`!hidden` 且 `.show`）、`hidden` 属性与文本；
@@ -54,9 +54,9 @@ const PG_JS: &str = r#"(() => {
       overflow: n.hasAttribute('data-tip-overflow') };
   };
   window.__pgNames = (short, long) => window.__hmPush((s) => ({ ...s,
-    deck: { ...s.deck, hand: (s.deck.hand || []).map((c, i) =>
+    deck: { ...s.deck, cards: (s.deck.cards || []).map((c, i) =>
       (i === 0 ? { ...c, name: short } : i === 1 ? { ...c, name: long } : c)) } }));
-  window.__pgName = (text) => measure([...document.querySelectorAll('#deck-panel [data-my-hand] .name')]
+  window.__pgName = (text) => measure([...document.querySelectorAll('#deck-panel [data-deck-main] .name')]
     .find((n) => (n.textContent || '').trim() === text) || null);
   window.__pgAt = (sel) => measure(document.querySelector(sel));
   window.__pgTip = () => {
@@ -198,7 +198,7 @@ enum Open {
 }
 
 impl Smoke {
-    /// A10-W-29（台账 §3.3 P-G27，TS cardRowTipDom:23；hm-ui `overlay/tip.rs`）：推帧把我方手牌两行改成短名「火球术」与
+    /// A10-W-29（台账 §3.3 P-G27，TS cardRowTipDom:23；hm-ui `overlay/tip.rs`）：推帧把主牌库两行改成短名「火球术」与
     /// 长名 → 真鼠标悬停短名 600 ms：`#hm-tip` 不出、该 `.name` 的 `title` 被摘掉，移开后 `title` 装回原名；长名（先断言
     /// `scrollWidth > clientWidth`，否则判场景不成立）悬停出 tip、文本含完整卡名，移开 tip 收起、`title` 装回；对照：
     /// 没挂 `data-tip-overflow` 的工具条按钮 `#deck-tool-adjust` 照常出 tip、文本即其 `data-tip`。
@@ -263,7 +263,7 @@ impl Smoke {
     /// 帧、等两帧：对应浮层收起；锁定热键：解锁、钉住大图后替身发 `overlay-hotkey {action:"toggle-lock"}`、不推帧：大图
     /// 当场收起（`html[data-locked]` 仍 false）；反例：再钉住、推一帧仍 `clickThroughLocked: false`：大图仍钉住显示；
     /// 接着派发 Escape keydown：钉住的大图收起（O37，独立面板窗可获焦时的路径）。
-    /// 自绘 tip（`collapse_floating_pops` 的 `tip::hide_tip`）：推帧把我方手牌第 1 张改成长名 [`LONG`]，解锁后真鼠标悬停
+    /// 自绘 tip（`collapse_floating_pops` 的 `tip::hide_tip`）：推帧把主牌库第 1 张改成长名 [`LONG`]，解锁后真鼠标悬停
     /// 它等 `#hm-tip` 出来 → 反例：推一帧仍未锁，tip 仍显示 → 推锁定帧：tip 收起；再解锁、悬停出 tip，替身发锁定热键
     /// （不推帧、`data-locked` 仍 false）：tip 当场收起。指针全程停在卡名上，tip 收起只能来自收起浮层。
     pub(in crate::smoke) async fn w30(&self) -> R<Outcome> {
@@ -395,7 +395,7 @@ fn judge_name(bad: &mut Vec<String>, step: &J, key: &str, name: &str) {
     let before = step.get("before");
     if !before.get("hit").truthy() {
         bad.push(format!(
-            "{key}：卡组面板手牌行里找不到卡名「{name}」的 .name，或中心点被遮（场景不成立）：{}",
+            "{key}：卡组面板主牌库行里找不到卡名「{name}」的 .name，或中心点被遮（场景不成立）：{}",
             before.to_compact()
         ));
         return;
@@ -638,7 +638,7 @@ fn tip_step_ok(bad: &mut Vec<String>, key: &str, step: &J) -> bool {
     let before = step.get("before");
     if !before.get("hit").truthy() || before.get("sw").num() <= before.get("cw").num() {
         bad.push(format!(
-            "{key}：卡组面板手牌行里找不到被截断且可命中的长名「{LONG}」（场景不成立）：{}",
+            "{key}：卡组面板主牌库行里找不到被截断且可命中的长名「{LONG}」（场景不成立）：{}",
             before.to_compact()
         ));
         return false;

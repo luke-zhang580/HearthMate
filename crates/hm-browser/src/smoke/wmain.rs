@@ -97,12 +97,13 @@ impl Smoke {
                     && reactivated.get("normalList").truthy()
                     && expert.get("marks").num() == 0.0
                     && back.get("marks").num() == 0.0
-                    && back.get("visibleFolds").items().is_empty();
+                    && back.get("visibleFolds").items().len() == 1
+                    && back.get("visibleFolds").items()[0].as_str() == Some("appearance");
                 Ok(outcome(
                     pass,
                     jobj! { "deeplink" => revealed, "reactivate" => reactivated, "expert" => expert, "backToNormal" => back },
                     "深链后只露出 System 组且 #set-hspath 可见；再点设置导航标记清零、System 组藏回、#settings-normal 仍在；\
-                     深链后宿主切专家标记清零，切回普通所有折叠组都藏着",
+                     深链后宿主切专家标记清零，切回普通仅外观组常驻",
                 ))
             },
         )
@@ -614,7 +615,8 @@ const STATS_PROBE: &str = "(() => { const rec = document.querySelector('.decklib
      const pill = rec && rec.querySelector('.pill'); \
      return { text: rec ? rec.innerText : null, title: rec ? rec.getAttribute('title') : null, \
        pill: pill ? pill.textContent : null, loading: !!(rec && rec.querySelector('.skel')), \
-       requests: window.__HM_CALLS__.filter((c) => c.cmd === 'get_deck_stats').length, \
+       requests: window.__HM_CALLS__.filter((c) => c.cmd === 'get_deck_stats_batch').length, \
+       batchSizes: window.__HM_CALLS__.filter((c) => c.cmd === 'get_deck_stats_batch').map(c => c.args.payload.length), \
        revision: window.__HM_MOCK__.getState().matchesRevision }; })()";
 
 impl Smoke {
@@ -627,6 +629,7 @@ impl Smoke {
                 goto_tab(tab, "matches").await?;
                 tab.wait_for("!!document.querySelector('tr.match-row')", 5_000)
                     .await?;
+                let lazy = tab.eval("window.__HM_CALLS__.filter(c => c.cmd === 'get_match_detail').length").await?;
                 js_click(tab, "tr.match-row").await?;
                 tab.wait_for("!!document.querySelector('textarea.match-note')", 3_000)
                     .await?;
@@ -653,17 +656,50 @@ impl Smoke {
                 tab.settle(200).await?;
                 let remount = tab.eval(NOTE_PROBE).await?;
 
+                // 同一条浏览路径验增量：一批在途时连续三个版本只追平一次；删除、更新和 reset 都走同一接口。
+                let setup = tab.eval(r#"(() => {
+                  const revision = window.__HM_MOCK__.getState().matchesRevision;
+                  const count = window.__HM_CALLS__.filter(c => c.cmd === 'get_match_page').length;
+                  const row = {recordKey:'source:smoke-race-0',ts:Date.now(),result:'WON',turns:9,durationSec:480,
+                    gameType:'GT_RANKED',myClass:'MAGE',oppClass:'WARRIOR',oppName:'H05 updated',hasNote:true};
+                  const reply = (rev, records, removedKeys, reset=false) => ({revision:rev,records,removedKeys,reset,total:records.length,archived:0});
+                  const queue = window.__HM_SCRIPT__.get_match_page = [];
+                  queue[count] = {hold:true,reply:reply(revision+1,[row],[row.recordKey])};
+                  queue[count+1] = {reply:reply(revision+3,[{...row,recordKey:'source:smoke-next',oppName:'H05 replacement'}],[row.recordKey])};
+                  queue[count+2] = {reply:reply(revision+4,[{...row,oppName:'H05 reset'}],[],true)};
+                  window.__HM_MOCK__.patchState({matchesRevision:revision+1});
+                  return {revision,count};
+                })()"#).await?;
+                let page_count = setup.get("count").num() as u32;
+                let revision = setup.get("revision").num() as i64;
+                wait_calls(tab, "get_match_page", page_count + 1).await?;
+                tab.eval(&format!("(() => {{ window.__HM_MOCK__.patchState({{matchesRevision:{}}}); window.__HM_MOCK__.patchState({{matchesRevision:{}}}); return true; }})()", revision + 2, revision + 3)).await?;
+                tab.settle(150).await?;
+                let in_flight = tab.eval("window.__HM_CALLS__.filter(c => c.cmd === 'get_match_page').length").await?;
+                release(tab, "get_match_page", page_count).await?;
+                wait_calls(tab, "get_match_page", page_count + 2).await?;
+                tab.wait_for("document.querySelector('tr.match-row')?.innerText.includes('H05 replacement')", 3_000).await?;
+                let delta = tab.eval("({rows:document.querySelectorAll('tr.match-row').length,calls:window.__HM_CALLS__.filter(c=>c.cmd==='get_match_page').map(c=>c.args.query)})").await?;
+                tab.eval(&format!("window.__HM_MOCK__.patchState({{matchesRevision:{}}})", revision + 4)).await?;
+                tab.wait_for("document.querySelector('tr.match-row')?.innerText.includes('H05 reset')", 3_000).await?;
+                let reset = tab.eval("({rows:document.querySelectorAll('tr.match-row').length,pages:window.__HM_CALLS__.filter(c=>c.cmd==='get_match_page').length})").await?;
+
                 let notes = settled.get("notes").to_compact();
-                let pass = start.get("value").as_str() == Some("")
+                let pass = lazy.num() == 0.0
+                    && start.get("value").as_str() == Some("")
                     && queued.get("saves").num() == 1.0
                     && notes == r#"["smoke-note-A","smoke-note-B"]"#
                     && settled.get("errHint").num() == 0.0
                     && remount.get("value").as_str() == Some("smoke-note-B")
                     && remount.get("errHint").num() == 0.0
-                    && remount.get("saves").num() == 2.0;
+                    && remount.get("saves").num() == 2.0
+                    && in_flight.num() == (page_count + 1) as f64
+                    && delta.get("rows").num() == 1.0
+                    && reset.get("rows").num() == 1.0
+                    && reset.get("pages").num() == (page_count + 3) as f64;
                 Ok(outcome(
                     pass,
-                    jobj! { "start" => start, "queued" => queued, "settled" => settled, "remount" => remount },
+                    jobj! { "lazyDetails" => lazy, "start" => start, "queued" => queued, "settled" => settled, "remount" => remount, "delta" => delta, "reset" => reset },
                     "空笔记依次失焦保存 A、B：A 在途时 B 只排队（同键串行，仍只 1 次 set_match_note）；A 回失败后 B 续发并成功：\
                      不亮失败提示；收起再展开后笔记框是 B、仍无失败提示、共 2 次保存",
                 ))
@@ -679,7 +715,7 @@ impl Smoke {
             OpenOpts::main(1000, 700, "zh-CN"),
             async |tab: &Tab| {
                 goto_tab(tab, "decklib").await?;
-                wait_calls(tab, "get_deck_stats", 1).await?;
+                wait_calls(tab, "get_deck_stats_batch", 1).await?;
                 let inflight = tab.eval(STATS_PROBE).await?;
                 // 修订 42 的统计压着时宿主推修订 43
                 tab.eval("(() => { const s = window.__HM_MOCK__.getState(); \
@@ -688,13 +724,14 @@ impl Smoke {
                 tab.settle(150).await?;
                 let pushed = tab.eval(STATS_PROBE).await?;
                 // 放行修订 42（空统计）；修订 43 的补取由脚本第 1 项回 7-3
-                release(tab, "get_deck_stats", 0).await?;
+                release(tab, "get_deck_stats_batch", 0).await?;
                 tab.settle(1_200).await?;
                 let end = tab.eval(STATS_PROBE).await?;
 
                 let pass = inflight.get("revision").num() == 42.0
                     && pushed.get("revision").num() == 43.0
                     && end.get("requests").num() == 2.0
+                    && end.get("batchSizes").to_compact() == "[2,2]"
                     && end.get("pill").as_str() == Some("7-3")
                     && !end.get("loading").truthy();
                 Ok(outcome(
@@ -949,7 +986,7 @@ const RR_HELPERS: &str = r#"
  const frame = () => new Promise(requestAnimationFrame);
  const flush = async () => { await frame(); await frame(); };
  const until = async (p) => { const start=performance.now(); while(!p()) {
-   if(performance.now()-start>5000) throw Error('RR wait timed out'); await frame(); } };
+   if(performance.now()-start>5000) throw Error('RR wait timed out after '+(results.at(-1)?.name||'setup')); await frame(); } };
  const calls = cmd => window.__HM_CALLS__.filter(x=>x.cmd===cmd);
  const queue = (cmd,steps) => {const n=calls(cmd).length; window.__HM_SCRIPT__[cmd]=[...Array(n).fill(null),...steps]; return n;};
  const held = (cmd,n) => until(()=>!!window.__HM_HELD__[`${cmd}#${n}`]);
@@ -960,12 +997,57 @@ const RR_HELPERS: &str = r#"
 "#;
 
 impl Smoke {
+    pub(super) async fn rr_restore(&self) -> R<Outcome> {
+        let mut runs = Vec::new();
+        for lang in ["zh-CN", "en-US"] {
+            let run = self.with_page("skin-save-preset", OpenOpts::main(820, 520, lang), async |tab: &Tab| {
+                goto_tab(tab, "settings").await?;
+                tab.wait_for("!!document.getElementById('btn-settings-restore')", 5_000).await?;
+                let setup = format!("(async () => {{ {} {} }})()", RR_HELPERS, r#"
+ const preview={sourceName:'hearthmate-backup-2026-10-18',createdAt:'2026-10-18T08:00:00Z',appVersion:'0.9.0',
+   entries:[{name:'settings.json',kind:'file',bytes:2048,replacesCurrent:true},{name:'skins',kind:'tree',bytes:0,replacesCurrent:true}],
+   displaced:['matches.wal.jsonl'],retainedTrees:['replays'],legacy:true,skippedLines:[{file:'matches.archive.jsonl',lines:2}],replacesScheduledRestore:true};
+ queue('restore_data',[{reply:{ok:true,preview}},{reply:{ok:true}},{reply:{ok:true,preview}},{hold:true,reply:{ok:true,restored:['settings.json','skins'],restarting:true}}]);
+ click('btn-settings-restore');await until(()=>document.getElementById('hm-modal')?.open);await flush();
+ const d=document.getElementById('hm-modal'),body=document.getElementById('hm-modal-details'),r=d.getBoundingClientRect();
+ const text=body.textContent;
+ check('complete preview and safe focus',text.includes(preview.sourceName)&&text.includes('settings.json')&&text.includes('skins/')&&text.includes('matches.wal.jsonl')&&text.includes('replays')&&text.includes('matches.archive.jsonl')&&text.includes('2')&&document.activeElement.id==='hm-modal-cancel'&&calls('restore_data').length===1,{text,focus:document.activeElement.id});
+ check('minimum window scrolls contents inside dialog',r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth&&body.scrollWidth<=body.clientWidth+1,{rect:[r.x,r.y,r.width,r.height],viewport:[innerWidth,innerHeight]});
+ window.__restoreResults=results;return true;
+"#);
+                tab.eval(&setup).await?;
+                press_escape(tab).await?;
+                wait_calls(tab, "restore_data", 2).await?;
+                let finish = format!("(async () => {{ {} {} }})()", RR_HELPERS, r#"
+ results.push(...window.__restoreResults);
+ const actions=()=>calls('restore_data').map(x=>x.args.opts.action);
+ await flush();check('Escape cancels without confirming',JSON.stringify(actions())==='["preview","cancel"]'&&!document.getElementById('hm-modal').open,actions());
+ click('btn-settings-restore');await until(()=>document.getElementById('hm-modal')?.open);await flush();
+ click('hm-modal-confirm');click('hm-modal-confirm');await held('restore_data',3);
+ click('btn-settings-restore');await flush();
+ check('confirm is single flight',JSON.stringify(actions())==='["preview","cancel","preview","confirm"]',actions());
+ await release('restore_data',3);
+ check('preview is cleared after close',document.getElementById('hm-modal-details').textContent===''&&!document.getElementById('hm-modal').open);
+ return results;
+"#);
+                let detail = tab.eval(&finish).await?;
+                Ok(outcome(detail.items().iter().all(|r| r.get("pass").truthy()), detail, "预览后才确认；Esc 取消；重复点击只提交一次；最小窗口可阅读全部内容"))
+            }).await?;
+            runs.push(jobj! {"lang" => lang, "pass" => run.pass, "detail" => run.detail});
+        }
+        Ok(outcome(
+            runs.iter().all(|r| r.get("pass").truthy()),
+            J::Arr(runs),
+            "中英文恢复预览及确认/取消全流程",
+        ))
+    }
+
     pub(super) async fn rr_builder(&self) -> R<Outcome> {
         self.with_page("skin-save-preset", OpenOpts::main(1200,900,"zh-CN"), async |tab: &Tab| {
             goto_tab(tab,"decklib").await?;
             tab.wait_for("!!document.getElementById('builder-load-code')",5000).await?;
             let script=format!("(async () => {{ {} {} }})()",RR_HELPERS,r#"
- const deck=(id,format=2,sideboards=[])=>({ok:true,error:null,format,heroes:[637],heroClass:'MAGE',cards:[{dbfId:id,count:1,cardId:`CARD_${id}`,name:`Card ${id}`,cost:1,rarity:'COMMON',cardClass:'NEUTRAL',standardLegal:true}],sideboards});
+ const deck=(id,format=2,sideboards=[])=>({ok:true,error:null,format,heroes:[637],heroClass:'MAGE',cards:[{dbfId:id,count:1,cardId:`CARD_${id}`,name:`Card ${id}`,cost:1,rarity:'COMMON',cardClass:'NEUTRAL',standardLegal:true,runeCost:{blood:0,frost:0,unholy:0},deckEligible:true}],sideboards});
  const load=text=>{input('builder-load-code',text);click('btn-builder-load');};
  const names=()=>document.getElementById('builder-list').textContent;
  const code=()=>document.getElementById('builder-code').value;
@@ -974,7 +1056,7 @@ impl Smoke {
  queue('decode_deck',[{reply:deck(1)}]);load('BASE');await until(()=>names().includes('Card 1'));
  check('load passes captured text',calls('decode_deck').at(-1).args.text==='BASE');
  const options=id=>Array.from(document.getElementById(id).options,x=>x.value);
- check('filter option order preserved',JSON.stringify(options('builder-type'))==='["","MINION","SPELL","WEAPON","LOCATION"]'&&JSON.stringify(options('builder-rarity'))==='["","COMMON","RARE","EPIC","LEGENDARY"]'&&JSON.stringify(options('builder-cost'))==='["","0","1","2","3","4","5","6","7+"]');
+ check('filter option order preserved',JSON.stringify(options('builder-type'))==='["","MINION","SPELL","WEAPON","LOCATION","HERO"]'&&JSON.stringify(options('builder-rarity'))==='["","COMMON","RARE","EPIC","LEGENDARY"]'&&JSON.stringify(options('builder-cost'))==='["","0","1","2","3","4","5","6","7+"]');
  input('builder-type','SPELL','change');input('builder-rarity','LEGENDARY','change');input('builder-cost','7+','change');
  await until(()=>calls('search_cards').at(-1)?.args.query.cost==='7+');
  const filter=calls('search_cards').at(-1).args.query;check('filters reach search',filter.type==='SPELL'&&filter.rarity==='LEGENDARY',filter);
@@ -999,8 +1081,12 @@ impl Smoke {
  n=queue('encode_deck',[{hold:true,reply:{ok:true,code:'SIDE_CODE'}}]);click('btn-builder-copy');await held('encode_deck',n);
  const p=calls('encode_deck').at(-1).args.payload;
  check('preserve format heroes cards sideboards',p.format===1&&JSON.stringify(p.heroes)==='[637]'&&JSON.stringify(p.cards)==='[[5,1]]'&&JSON.stringify(p.sideboards)===JSON.stringify(side),p);
- document.querySelector('#builder-list button').click();await release('encode_deck',n);
- check('edit cancels clipboard and blocks orphan save',window.__rrCopied.length===0&&code()===''&&document.getElementById('btn-builder-save').disabled);
+ document.querySelector('#builder-list button').click();await until(()=>document.getElementById('hm-modal').open);
+ click('hm-modal-cancel');await flush();
+ check('cancel preserves owner and unknown sideboard',names().includes('Card 5')&&document.querySelector('[data-sideboard-owner="5"]').textContent.includes('#9 ×2'));
+ document.querySelector('#builder-list button').click();await until(()=>document.getElementById('hm-modal').open);
+ click('hm-modal-confirm');await until(()=>!names().includes('Card 5'));await release('encode_deck',n);
+ check('confirmed owner removal clears its sideboard and cancels old clipboard',window.__rrCopied.length===0&&code()===''&&!names().includes('Card 5')&&!document.querySelector('[data-sideboard-owner="5"]'),{copied:[...window.__rrCopied],code:code(),owner:!!document.querySelector('[data-sideboard-owner="5"]')});
  queue('decode_deck',[{reply:deck(6,4)}]);load('ORIGINAL_UNSUPPORTED');await until(()=>names().includes('Card 6'));
  click('btn-builder-copy');await until(()=>window.__rrCopied.length===1);
  check('unsupported format read-only original copy',document.getElementById('builder-format').value==='4'&&document.getElementById('btn-builder-save').disabled&&document.getElementById('btn-builder-encode').disabled&&window.__rrCopied[0]==='ORIGINAL_UNSUPPORTED');
@@ -1010,10 +1096,79 @@ impl Smoke {
  n=queue('deck_lib_save',[{hold:true,reply:{ok:true}}]);click('btn-builder-save');await held('deck_lib_save',n);
  const saved=calls('deck_lib_save').at(-1).args.payload;
  click('btn-builder-clear');await flush();const msg=document.getElementById('builder-msg').textContent;await release('deck_lib_save',n);
- check('save commits captured code once and leaves newer UI alone',calls('deck_lib_save').length===1&&saved.code==='CAPTURED_SAVE'&&!!saved.name&&JSON.stringify(saved.tags)==='[]'&&saved.notes===''&&code()===''&&document.getElementById('builder-msg').textContent===msg,saved);return results;
+ check('save commits captured code once and leaves newer UI alone',calls('deck_lib_save').length===1&&saved.code==='CAPTURED_SAVE'&&!!saved.name&&JSON.stringify(saved.tags)==='[]'&&saved.notes===''&&code()===''&&document.getElementById('builder-msg').textContent===msg,saved);
+ const zill={...deck(102983,1).cards[0],cardId:'TOY_330',name:'Zilliax',rarity:'LEGENDARY'};
+ const moduleIds=[...Array.from({length:8},(_,i)=>`TOY_330t${92+i}`),...Array.from({length:8},(_,i)=>`TOY_330t${5+i}`)];
+ const related=moduleIds.map((cardId,i)=>({cardId,name:`Module ${i+1}`,cost:i<8?2:0,attack:i<8?3:0,health:i<8?4:0}));
+ queue('get_card_details',[{reply:{card:null,parents:[],related,dynamic:null}}]);
+ queue('search_cards',[{reply:{cards:[zill],truncated:false}}]);
+ input('builder-search','Zilliax');await until(()=>document.querySelector('#builder-results [data-card-id="TOY_330"]'));
+ document.querySelector('#builder-results [data-card-id="TOY_330"]').click();
+ await until(()=>document.querySelectorAll('.builder-module').length===16&&!document.getElementById('builder-module-104944').disabled);
+ check('adding owner opens exact module choices and incomplete draft',!document.querySelector('.builder-sideboard-state.complete')&&document.querySelectorAll('.builder-module-group')[0].querySelectorAll('button').length===8&&document.querySelectorAll('.cosmetics .builder-module').length===8);
+ click('builder-module-104944');await flush();click('builder-module-104945');await flush();
+ check('two functional modules bound the choice',document.getElementById('builder-module-104946').disabled&&!document.getElementById('builder-module-104944').disabled);
+ click('builder-module-110440');await flush();click('builder-module-110441');await flush();
+ check('cosmetic replaces previous and complete preview updates curve',document.querySelectorAll('.builder-module[aria-pressed="true"]').length===3&&document.getElementById('builder-module-110440').getAttribute('aria-pressed')==='false'&&!!document.querySelector('.builder-sideboard-state.complete')&&document.querySelector('#builder-list [data-card-id="TOY_330"]').dataset.cardCost==='4'&&document.querySelector('#builder-meta .deck-analysis-bar-col[title="4: 1"]')&&/4.*6.*8/.test(document.querySelector('.builder-sideboard-preview').textContent));
+ const config=[{card:104944,owner:102983,count:1},{card:104945,owner:102983,count:1},{card:110441,owner:102983,count:1}];
+ queue('hero_dbf_for_class',[{reply:{ok:true,dbfId:637}}]);queue('encode_deck',[{reply:{ok:true,code:'ZILLIAX_SAVED'}}]);
+ queue('deck_lib_save',[{reply:{ok:true}}]);click('btn-builder-save');await until(()=>calls('deck_lib_save').length===2);
+ check('save captures chosen modules exactly',JSON.stringify(calls('encode_deck').at(-1).args.payload.sideboards)===JSON.stringify(config)&&calls('deck_lib_save').at(-1).args.payload.code==='ZILLIAX_SAVED');
+ await flush();click('btn-builder-copy');await until(()=>window.__rrCopied.at(-1)==='ZILLIAX_SAVED');
+ check('copy saved modules code',window.__rrCopied.at(-1)==='ZILLIAX_SAVED');
+ const zillDeck={...deck(102983,1,config),cards:[zill]};queue('decode_deck',[{reply:zillDeck}]);
+ click('btn-builder-clear');await until(()=>!document.querySelector('#builder-list [data-card-id="TOY_330"]'));
+ check('clear saved modules draft',!names().includes('Zilliax'));
+ const reloadCalls=calls('decode_deck').length;load('ZILLIAX_SAVED');await until(()=>calls('decode_deck').length>reloadCalls);
+ check('reload code dispatched',calls('decode_deck').at(-1).args.text==='ZILLIAX_SAVED');
+ await until(()=>document.querySelector('#builder-list [data-card-id="TOY_330"]'));
+ check('reload owner applied',true,{groups:document.querySelectorAll('.builder-module').length,msg:document.getElementById('builder-msg').textContent});
+ try { await until(()=>document.querySelectorAll('.builder-module[aria-pressed="true"]').length===3); }
+ catch(e) { throw new Error(`${e.message}: ${JSON.stringify({sideboards:document.getElementById('builder-sideboards').textContent,pressed:document.querySelectorAll('.builder-module[aria-pressed="true"]').length,decode:calls('decode_deck').at(-1)})}`); }
+ check('copy and reload preserve complete configuration',!!document.querySelector('.builder-sideboard-state.complete')&&document.querySelector('#builder-list [data-card-id="TOY_330"]').dataset.cardCost==='4'&&window.__rrCopied.at(-1)==='ZILLIAX_SAVED');
+ const candidate=(id,extra={})=>({...deck(id,1).cards[0],type:'MINION',construction:{},...extra});
+ const owner=(id,name,cap,subset,ignores=false,exclusive=false)=>candidate(id,{name,rarity:'LEGENDARY',construction:{bannedFromSideboard:true,sideboard:{maxSideboardCards:cap,sideboardSubset:subset,sideboardIgnoresClass:ignores,sideboardCardsCountAsMax:exclusive}}});
+ const owners=[owner(90749,'ETC',3,null),owner(125998,'King',3,'non-hunter-beast',true),owner(126621,'Beatrix',1,'2-cost-minions',false,true)];
+ const a=candidate(9011),b=candidate(9012),beast=candidate(9021,{cardClass:'ROGUE',construction:{primaryBeast:true}}),neutralBeast=candidate(9022,{construction:{primaryBeast:true}}),hunter=candidate(9023,{cardClass:'HUNTER',construction:{primaryBeast:true}}),donor=candidate(9031,{cost:2,name:'Two-cost donor'}),reprint=candidate(9032,{construction:{copyOfCardIds:[9031]}});
+ click('btn-builder-clear');await flush();
+ queue('decode_deck',[{reply:{...deck(90749,1),cards:[...owners,{...donor,count:2}]}}]);load('THREE_OWNERS');await until(()=>document.querySelectorAll('[data-sideboard-edit]').length===3);
+ check('all official owner editors available',document.querySelectorAll('[data-sideboard-edit]').length===3);
+ const group=id=>document.querySelector(`[data-sideboard-owner="${id}"]`);
+ const select=async(id,cards)=>{queue('search_cards',[{reply:{cards,truncated:false}}]);document.querySelector(`[data-sideboard-edit="${id}"]`).click();await until(()=>document.querySelector(`#builder-results [data-card-id="${cards[0].cardId}"]`));check(`candidate search carries owner ${id}`,calls('search_cards').at(-1).args.query.sideboardOwner===id);};
+ const add=async card=>{document.querySelector(`#builder-results [data-card-id="${card.cardId}"]`).click();await flush();};
+ await select(90749,[reprint,a,b]);await add(reprint);
+ check('reprint shares main and sideboard copy limit',group(90749).querySelectorAll('[data-sideboard-card]').length===0);
+ await add(a);await add(a);await add(b);await add(b);
+ check('ETC permits three total and rejects overflow',!!group(90749).querySelector('.complete')&&group(90749).querySelectorAll('[data-sideboard-card]').length===2);
+ await select(125998,[hunter,beast,neutralBeast]);await add(hunter);
+ check('King excludes Hunter beast',group(125998).querySelectorAll('[data-sideboard-card]').length===0);
+ await add(beast);await add(beast);await add(neutralBeast);
+ check('King accepts other class and neutral primary beasts',!!group(125998).querySelector('.complete'));
+ await select(126621,[donor]);await add(donor);await until(()=>document.getElementById('hm-modal').open);click('hm-modal-cancel');await flush();
+ check('Beatrix cancel keeps main copies',document.querySelector('#builder-list [data-card-id="CARD_9031"]')&&group(126621).querySelectorAll('[data-sideboard-card]').length===0);
+ await add(donor);await until(()=>document.getElementById('hm-modal').open);click('hm-modal-confirm');await until(()=>!document.querySelector('#builder-list [data-card-id="CARD_9031"]'));
+ check('Beatrix confirmed move uses one sideboard entry',!!group(126621).querySelector('.complete')&&group(126621).querySelectorAll('[data-sideboard-card]').length===1);
+ queue('search_cards',[{reply:{cards:[donor],truncated:false}}]);document.querySelector('#builder-search-target button').click();await until(()=>!document.getElementById('builder-search-target'));await add(donor);
+ check('Beatrix choice cannot also be added to main',!document.querySelector('#builder-list [data-card-id="CARD_9031"]'));
+ const allSides=[{card:9011,owner:90749,count:2},{card:9012,owner:90749,count:1},{card:9021,owner:125998,count:2},{card:9022,owner:125998,count:1},{card:9031,owner:126621,count:1}];
+ queue('encode_deck',[{reply:{ok:true,code:'THREE_OWNERS_SAVED'}}]);queue('deck_lib_save',[{reply:{ok:true}}]);click('btn-builder-save');await until(()=>calls('deck_lib_save').at(-1)?.args.payload.code==='THREE_OWNERS_SAVED');
+ check('all sideboards encode exact counts',JSON.stringify(calls('encode_deck').at(-1).args.payload.sideboards)===JSON.stringify(allSides));
+ await flush();click('btn-builder-copy');await until(()=>window.__rrCopied.at(-1)==='THREE_OWNERS_SAVED');
+ const sideDetails=[a,b,beast,neutralBeast,donor];
+ queue('decode_deck',[{reply:{...deck(90749,1,allSides),cards:owners,sideboardCards:sideDetails}}]);click('btn-builder-clear');await flush();load('THREE_OWNERS_SAVED');await until(()=>document.querySelectorAll('.builder-sideboard-state.complete').length===3);
+ check('three owners save copy and reload complete',document.querySelectorAll('[data-sideboard-card]').length===5&&window.__rrCopied.at(-1)==='THREE_OWNERS_SAVED');
+ await flush();const priorRevision=window.__HM_MOCK__.getState().cardsDb.revision||0;
+ const refreshed={reply:{cards:[...owners,{...a,construction:{bannedFromSideboard:true}},b,beast,neutralBeast,donor],truncated:false}};
+ const refreshStart=queue('search_cards',[refreshed,refreshed]);
+ window.__HM_MOCK__.patchState({cardsDb:{...window.__HM_MOCK__.getState().cardsDb,revision:priorRevision+1}});
+ await until(()=>calls('search_cards').slice(refreshStart).some(c=>c.args.query.dbfIds?.length===8));
+ check('card database revision requests draft facts once',calls('search_cards').slice(refreshStart).filter(c=>c.args.query.dbfIds).length===1);
+ await until(()=>group(90749).textContent.includes('这张牌不能放入备牌区'));
+ check('card database revision refreshes facts without discarding draft',document.querySelectorAll('[data-sideboard-card]').length===5&&!group(90749).querySelector('.complete')&&document.querySelectorAll('#builder-list [data-card-id]').length===3);
+ return results;
 "#);
             let detail=tab.eval(&script).await?;
-            Ok(outcome(detail.items().iter().all(|r|r.get("pass").truthy()),detail,"快照贯通异步操作；旧回包无副作用；备牌原样保留；不支持格式只读"))
+            Ok(outcome(detail.items().iter().all(|r|r.get("pass").truthy()),detail,"快照贯通异步操作；未知备牌保留及删除确认；千变机甲选择/预览/保存/复制/重载；不支持格式只读"))
         }).await
     }
 
@@ -1038,10 +1193,41 @@ impl Smoke {
  n=queue('set_setting',[{hold:true,reply:{ok:false}}]);pick('charcoal-gold');await held('set_setting',n);
  previewAccent();await flush();previewAccent();await flush();
  await release('set_setting',n);
- check('multi-key failure preserves newer same-value unsubmitted preview',read()===expected&&document.querySelector('input[data-setting="skinAccent"]').value==='#9966cc'&&calls('set_setting').length===n+1&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected,actual:read()});return results;
+ check('multi-key failure preserves newer same-value unsubmitted preview',read()===expected&&document.querySelector('input[data-setting="skinAccent"]').value==='#9966cc'&&calls('set_setting').length===n+1&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected,actual:read()});
+ pick('linked');await until(()=>window.__HM_MOCK__.getState().settings.skinPreset==='linked');await flush();
+ const panel=document.querySelector('.skin-preview-panel'),preview=document.getElementById('skin-preview');
+ const alpha=()=>Number(panel.style.getPropertyValue('--panel-alpha'));
+ const font=()=>parseFloat(getComputedStyle(panel).fontSize);
+ check('linked preview uses the overlay palette and readable sample cards',panel.dataset.tileTone==='dark'&&document.documentElement.dataset.base==='light'&&panel.textContent.includes('寒冰箭')&&panel.textContent.includes('样本较少')&&preview.textContent.includes('牌桌示意'),{tone:panel.dataset.tileTone,text:panel.textContent});
+ const savedAlpha=alpha();n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
+ input('set-opacity','0.4');await flush();
+ check('opacity follows the slider before commit',alpha()===0.4,{alpha:alpha()});
+ input('set-opacity','0.4','change');await held('set_setting',n);await release('set_setting',n);
+ check('failed opacity save restores the current host value',alpha()===savedAlpha,{expected:savedAlpha,actual:alpha()});
+ const savedFont=font();n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
+ input('set-font-scale','1.3');await flush();
+ check('preview text follows the overlay font control',font()>savedFont*1.2,{before:savedFont,after:font()});
+ input('set-font-scale','1.3','change');await held('set_setting',n);await release('set_setting',n);
+ const writes=calls('set_setting').length,background=document.querySelector('.skin-preview-table');
+ const buttons=preview.querySelectorAll('.skin-preview-backgrounds button');buttons[1].click();await flush();
+ check('dim table is local and preserves the preview panel',background.classList.contains('dark')&&buttons[1].getAttribute('aria-pressed')==='true'&&document.querySelector('.skin-preview-panel')===panel&&calls('set_setting').length===writes);
+ buttons[0].click();await flush();
+ const settings=window.__HM_MOCK__.getState().settings;
+ window.__HM_MOCK__.patchState({settings:{...settings,skinAdvancedJson:JSON.stringify({overlay:{surfaceRgb:'35 45 55'}})}});await flush();
+ check('advanced overlay colour reaches the scoped preview',panel.style.getPropertyValue('--hm-surface-rgb').trim()==='35 45 55'&&!background.classList.contains('dark'),{surface:panel.style.getPropertyValue('--hm-surface-rgb')});
+ const privacy=()=>document.querySelector('input[data-setting="streamerMode"]');
+ const togglePrivacy=on=>{privacy().checked=on;privacy().dispatchEvent(new Event('change',{bubbles:true}));};
+ const privacyError=()=>[...document.querySelectorAll('#toast-host .toast.err')].filter(t=>t.textContent.includes(window.__HM_MOCK__.getState().i18n['settings.streamerMode.enableFailed'])).length;
+ n=queue('set_setting',[{hold:true,reply:{ok:false}},{hold:true}]);
+ togglePrivacy(true);await held('set_setting',n);togglePrivacy(false);await held('set_setting',n+1);await release('set_setting',n+1);
+ const beforePrivacyError=privacyError();await release('set_setting',n);
+ check('stale privacy enable failure preserves newer setting without an error toast',!privacy().checked&&window.__HM_MOCK__.getState().settings.streamerMode===false&&privacyError()===beforePrivacyError);
+ n=queue('set_setting',[{hold:true,reply:{ok:false}}]);togglePrivacy(true);await held('set_setting',n);const currentPrivacyErrors=privacyError();await release('set_setting',n);
+ check('current privacy enable failure restores the switch and reports failure',!privacy().checked&&privacyError()===currentPrivacyErrors+1);
+ return results;
 "#);
             let detail=tab.eval(&script).await?;
-            Ok(outcome(detail.items().iter().all(|r|r.get("pass").truthy()),detail,"旧失败不撤新预览；最新失败正确恢复宿主外观"))
+            Ok(outcome(detail.items().iter().all(|r|r.get("pass").truthy()),detail,"旧失败不撤新预览；悬浮层示意按真实配色、透明度和字号即时预览并回滚"))
         }).await
     }
 }

@@ -106,6 +106,12 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   };
   const durBucket = (s) => (s < 300 ? 'short' : s <= 900 ? 'mid' : 'long');
+  const rankTier = (rank) => {
+    if (rank?.legend > 0) return 'legend';
+    const stars = rank?.stars;
+    if (!Number.isInteger(stars) || stars < 1 || stars > 50 || (stars === 10 && rank.starScale !== 50)) return 'unknown';
+    return ['bronze', 'silver', 'gold', 'platinum', 'diamond'][Math.floor((stars - 1) / 10)];
+  };
   const recKey = (r) => (r.sourceKey ? `source:${r.sourceKey}` : `ts:${r.ts}`);
   function allRecords(includeArchived) {
     const act = SC.matches || [];
@@ -126,10 +132,11 @@
         if (noteQ && !(m.note || '').toLowerCase().includes(noteQ)) return false;
         if (q.coinPlay && m.coinPlay !== q.coinPlay) return false;
         if (q.duration && durBucket(m.durationSec || 0) !== q.duration) return false;
+        if (q.rankTier && rankTier(m.rank) !== q.rankTier) return false;
         if (oppQ && !(m.oppName || '').toLowerCase().includes(oppQ)) return false;
         return true;
       })
-      .sort((a, b) => b.ts - a.ts);
+      .sort((a, b) => b.ts - a.ts || recKey(b).localeCompare(recKey(a)));
   }
   const bucket = () => ({ w: 0, l: 0, tied: 0, total: 0 });
   function add(b, r) {
@@ -298,28 +305,52 @@
       seen.add(k);
     }
   }
+  function matchRow(r) {
+    const row = {
+      recordKey: recKey(r), ts: r.ts, result: r.result, turns: r.turns || 0,
+      durationSec: r.durationSec || 0, hasNote: !!r.note,
+    };
+    for (const key of ['gameType', 'myClass', 'oppClass', 'oppName', 'bgPlace', 'bgHeroName', 'bgHeroBaseId', 'archived']) {
+      if (r[key] !== undefined) row[key] = r[key];
+    }
+    return row;
+  }
   function matchPage(q = {}) {
     const recs = filterRecords(q).slice().reverse();
+    const sort = q.sort || 'newest';
+    if (sort !== 'newest') recs.sort((a,b) => {
+      let order = 0;
+      if (sort === 'oldest') order = b.ts-a.ts;
+      else if (sort === 'longest' || sort === 'shortest') {
+        const ad=a.durationSec||0, bd=b.durationSec||0;
+        order = Number(ad>0)-Number(bd>0) || (sort==='longest' ? ad-bd : bd-ad);
+      } else if (sort === 'mostTurns') order=(a.turns||0)-(b.turns||0);
+      else if (sort === 'fewestTurns') order=(b.turns||0)-(a.turns||0);
+      return order || a.ts-b.ts || recKey(a).localeCompare(recKey(b));
+    });
     assertUniqueKeys(recs);
+    const revision = state.matchesRevision || 0;
     const total = recs.length;
-    const limit = Math.min(1000, Math.max(1, q.limit || 500));
-    let end = Math.max(0, total - Math.max(0, q.offset || 0));
-    if (q.before) {
-      for (let i = recs.length - 1; i >= 0; i -= 1) {
-        if (
-          recKey(recs[i]) === q.before ||
-          (!recs[i].sourceKey && q.before === `ts:${recs[i].ts}`)
-        ) {
-          end = i;
-          break;
-        }
-      }
+    const archived = q.includeArchived ? undefined : (SC.archived || []).length;
+    if (q.sinceRevision === revision) {
+      return { records: [], total, archived, revision, reset: false, removedKeys: [] };
     }
-    const start = Math.max(0, end - limit);
-    const page = recs.slice(start, end).map((r) => ({ ...r, recordKey: recKey(r) }));
-    return q.includeArchived
-      ? { records: page, total }
-      : { records: page, total, archived: (SC.archived || []).length };
+    const limit = Math.min(1000, Math.max(1, q.limit || 200));
+    let end = Math.max(0, total - Math.max(0, q.offset || 0));
+    const before = q.before && q.baseRevision === revision ? recs.findIndex(r => recKey(r) === q.before) : -1;
+    if (before >= 0) end = before;
+    const reset = before < 0;
+    const page = recs.slice(Math.max(0, end - limit), end).map(matchRow);
+    return { records: page, total, archived, revision, reset, removedKeys: [] };
+  }
+  function matchDetail(key) {
+    const r = allRecords(true).find(r => recKey(r) === key);
+    if (!r) throw new Error('mock: match not found');
+    const detail = { recordKey: key, revision: state.matchesRevision || 0, hasReplaySource: !!r.sourceKey };
+    for (const field of ['deckName', 'formatType', 'coinPlay', 'note', 'mulliganView', 'timeline', 'myPlayed', 'oppPlayed']) {
+      if (r[field] !== undefined) detail[field] = clone(r[field]);
+    }
+    return detail;
   }
 
   /* 用户皮肤预设槽（wp17 W-U3「另存为预设」）：存时带 id 覆盖该槽、否则新建；列表 / 选中照它回。回包同契约
@@ -379,12 +410,23 @@
       pushState();
       return { ...ok };
     },
-    set_setting: ({ patch }) => {
+    set_setting: async ({ patch }) => {
       state = { ...state, settings: { ...state.settings, ...(patch || {}) } };
+      const settings = state.settings;
+      const skinKey = s => JSON.stringify(Object.entries(s).filter(([k]) => k.startsWith('skin') || k === 'overlayOpacity'));
+      const identity = skinKey(settings);
+      if (Object.keys(patch || {}).some(k => k.startsWith('skin') || k === 'overlayOpacity')) {
+        const evaluate = prefersLight => handlers.skin_evaluate_draft({ payload: { settings, overlayOpacity: settings.overlayOpacity, prefersLight, restoreSettings: null } });
+        const fixed = await evaluate(false);
+        const light = settings.skinBase === 'auto' ? await evaluate(true) : null;
+        if (skinKey(state.settings) === identity) state = { ...state, skin: { main: fixed.main, overlay: fixed.overlay,
+          ...(light ? { autoLight: { main: light.main, overlay: light.overlay } } : {}) } };
+      }
       pushState();
       return { ...ok };
     },
     get_match_page: ({ query }) => matchPage(query),
+    get_match_detail: ({ key }) => matchDetail(key),
     get_match_summary: ({ query }) => summary(query),
     get_archive_summary: () => {
       const months = {};
@@ -455,6 +497,17 @@
         byNameCount: 0,
       },
     }),
+    get_deck_stats_batch: ({ payload }) => ({
+      ok: true,
+      stats: payload.map(() => handlers.get_deck_stats().stats),
+    }),
+    skin_evaluate_draft: async ({ payload }) => {
+      const response = await fetch(`${origin}/__mock/skin-evaluate`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error(`skin draft host: ${response.status}`);
+      return response.json();
+    },
     skin_preset_list: () => ({ ok: true, schemaVersion: 1, presets: userPresets.map((x) => clone(x.preset)) }),
     skin_preset_save: ({ payload }) => saveUserPreset(payload || {}),
     skin_preset_select: ({ id }) => selectUserPreset(id),
@@ -477,17 +530,21 @@
   const hasOwn = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 
   /* 现有行为：SC.fail[cmd] 优先（'reject' → 拒绝，其它值 → 固定回包），否则走处理函数，没有处理函数按未知命令拒绝。 */
-  function baseReply(cmd, args) {
+  let skinCatalog;
+  async function baseReply(cmd, args) {
     const fail = hasOwn(SC.fail, cmd) ? SC.fail[cmd] : undefined;
-    if (fail === 'reject') return Promise.reject(new Error(`mock: ${cmd} rejected`));
-    if (fail !== undefined) return Promise.resolve(clone(fail));
+    if (fail === 'reject') throw new Error(`mock: ${cmd} rejected`);
     const h = handlers[cmd];
-    if (!h) return Promise.reject(new Error(`mock: unknown command ${cmd}`));
-    try {
-      return Promise.resolve(h(args || {}));
-    } catch (err) {
-      return Promise.reject(err);
+    if (fail === undefined && !h) throw new Error(`mock: unknown command ${cmd}`);
+    const reply = fail !== undefined ? clone(fail) : await h(args || {});
+    if (cmd === 'skin_preset_list' && reply.ok) {
+      skinCatalog ||= fetch(`${origin}/__mock/skin-catalog`).then(async response => {
+        if (!response.ok) throw new Error(`skin catalog host: ${response.status}`);
+        return response.json();
+      });
+      return { ...reply, ...await skinCatalog };
     }
+    return reply;
   }
 
   /* ───────── 按调用排队的脚本（审阅 A04–A06 竞态回归，见 hm-browser smoke/wmain.rs 的 AUDIT-A0x） ─────────

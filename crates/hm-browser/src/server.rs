@@ -104,7 +104,37 @@ async fn serve_conn(mut sock: TcpStream, conf: &Conf) -> std::io::Result<()> {
         let close = head
             .lines()
             .any(|l| l.to_ascii_lowercase().replace(' ', "") == "connection:close");
-        let (status, ctype, body) = respond(conf, &target).await;
+        let (status, ctype, body) = if method == "POST" && target == "/__mock/skin-evaluate" {
+            let length = head
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.trim().parse::<usize>().ok());
+            // 完整设置、两份高级 JSON 与恢复快照均装在既有 IPC 载荷界限内。
+            let Some(length) = length.filter(|n| *n <= 512 * 1024) else {
+                return Ok(());
+            };
+            while buf.len() < length {
+                let mut chunk = [0u8; 4096];
+                let n = sock.read(&mut chunk).await?;
+                if n == 0 {
+                    return Ok(());
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let input = serde_json::from_slice::<hm_contract::ipc::SkinDraftInput>(&buf[..length]);
+            buf.drain(..length);
+            match input {
+                Ok(input) => json_response(&hm_contract::skin::draft::evaluate(input)),
+                Err(_) => (
+                    400,
+                    Some("application/json"),
+                    b"{\"ok\":false,\"error\":\"invalid\"}".to_vec(),
+                ),
+            }
+        } else {
+            respond(conf, &target).await
+        };
         let reason = match status {
             200 => "OK",
             400 => "Bad Request",
@@ -134,6 +164,12 @@ async fn serve_conn(mut sock: TcpStream, conf: &Conf) -> std::io::Result<()> {
 }
 
 async fn respond(conf: &Conf, target: &str) -> (u16, Option<&'static str>, Vec<u8>) {
+    if target == "/__mock/skin-catalog" {
+        return json_response(&serde_json::json!({
+            "builtins": hm_contract::skin::draft::catalog(),
+            "defaultThumb": hm_contract::skin::draft::default_thumb(),
+        }));
+    }
     let Some(rel) = request_rel(target) else {
         return (400, Some("text/plain"), b"bad request".to_vec());
     };
@@ -153,6 +189,14 @@ async fn respond(conf: &Conf, target: &str) -> (u16, Option<&'static str>, Vec<u
             format!("not found: {rel}").into_bytes(),
         ),
     }
+}
+
+fn json_response(value: &impl serde::Serialize) -> (u16, Option<&'static str>, Vec<u8>) {
+    (
+        200,
+        Some("application/json"),
+        serde_json::to_vec(value).expect("finite skin DTO"),
+    )
 }
 
 /// 请求目标 → 去掉前导 `/` 的相对路径（同 `decodeURIComponent(new URL(u, base).pathname)`：先归并 `.` / `..` 段再解码）。
@@ -213,8 +257,8 @@ fn join_inside(root: &Path, rel: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn request_paths_normalize_like_url_then_decode() {
+    #[tokio::test]
+    async fn request_paths_normalize_like_url_then_decode() {
         assert_eq!(
             request_rel("/index.html?page=overlay").as_deref(),
             Some("index.html")
@@ -230,6 +274,37 @@ mod tests {
             Some("etc/passwd")
         );
         assert_eq!(request_rel("/bad%zz"), None);
+        // 同一静态服务的真实草稿端点复用宿主求值；不靠 JS 重写皮肤引擎。
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let server = start(root, 0, "Cargo.toml", false).await.expect("server");
+        let input = hm_contract::ipc::SkinDraftInput {
+            settings: hm_contract::skin::SkinSettings::default(),
+            overlay_opacity: 0.4,
+            prefers_light: false,
+            restore_settings: None,
+        };
+        let body = serde_json::to_vec(&input).expect("input");
+        let mut stream = TcpStream::connect(server.origin.trim_start_matches("http://"))
+            .await
+            .expect("connect");
+        let header = format!("POST /__mock/skin-evaluate HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        stream.write_all(header.as_bytes()).await.expect("header");
+        stream.write_all(&body).await.expect("body");
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.expect("response");
+        let split = response
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("HTTP head")
+            + 4;
+        let reply: hm_contract::ipc::SkinDraftReply =
+            serde_json::from_slice(&response[split..]).expect("draft DTO");
+        assert!(reply.valid);
+        assert_eq!(reply.overlay.panel_alpha, Some(0.4));
+        assert_eq!(
+            reply.main,
+            hm_contract::skin::skin_frame_vm(&input.settings, 0.4).main
+        );
     }
 
     #[test]

@@ -426,12 +426,9 @@ fn build_race_match(now: i64) -> J {
     }])
 }
 
-/// `get-deck-stats` 的成功回包（契约同替身的缺省处理函数，只换胜负 / 胜率与 listKey）。
+/// 两套卡组的批量统计回包，用于检查修订追平只发一次批量 IPC。
 fn deck_stats_reply(list_key: &str, w: i64, l: i64, rate: i64) -> J {
-    jobj! {
-        "ok" => true,
-        "error" => J::Null,
-        "stats" => jobj! {
+    let stats = jobj! {
             "scope" => "active",
             "activeLimit" => 2000,
             "listKey" => list_key,
@@ -442,8 +439,8 @@ fn deck_stats_reply(list_key: &str, w: i64, l: i64, rate: i64) -> J {
             "rate" => rate,
             "byOpp" => J::obj(),
             "byNameCount" => 0,
-        },
-    }
+    };
+    jobj! { "ok" => true, "stats" => J::Arr(vec![stats.clone(), stats]) }
 }
 
 /// 卡组库长短名混排。
@@ -1061,10 +1058,10 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         "decklib-stats-race" => {
             // 样例帧的 matchesRevision 是 42：第 0 次统计（修订 42）压住、放行时回空统计；之后（修订 43 的补取）回 7-3
             let mut sc = wrap("main", expert(&state));
-            sc.set("deckLib", J::Arr(vec![build_deck_lib(now).idx(0).clone()]));
+            sc.set("deckLib", J::Arr(build_deck_lib(now).items()[..2].to_vec()));
             sc.set(
                 "script",
-                jobj! { "get_deck_stats" => J::Arr(vec![
+                jobj! { "get_deck_stats_batch" => J::Arr(vec![
                     jobj! { "hold" => true, "reply" => deck_stats_reply("smoke-rev42", 0, 0, 0) },
                     jobj! { "reply" => deck_stats_reply("smoke-rev43", 7, 3, 70) },
                 ]) },
@@ -1212,13 +1209,20 @@ mod tests {
         );
 
         let stats = scenario("decklib-stats-race", &repo, "zh-CN", &J::obj()).unwrap();
-        assert_eq!(stats.get("deckLib").len(), 1);
+        assert_eq!(stats.get("deckLib").len(), 2);
         assert_eq!(stats.at(&["state", "matchesRevision"]).num(), 42.0);
-        let steps = stats.at(&["script", "get_deck_stats"]).items();
+        let steps = stats.at(&["script", "get_deck_stats_batch"]).items();
         assert_eq!(steps.len(), 2);
         assert!(steps[0].get("hold").truthy() && !steps[1].get("hold").truthy());
-        assert_eq!(steps[0].at(&["reply", "stats", "total"]).num(), 0.0);
-        assert_eq!(steps[1].at(&["reply", "stats", "total"]).num(), 10.0);
+        assert_eq!(steps[0].at(&["reply", "stats"]).len(), 2);
+        assert_eq!(
+            steps[0].at(&["reply", "stats"]).idx(0).get("total").num(),
+            0.0
+        );
+        assert_eq!(
+            steps[1].at(&["reply", "stats"]).idx(0).get("total").num(),
+            10.0
+        );
     }
 
     fn repo() -> std::path::PathBuf {

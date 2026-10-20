@@ -43,9 +43,9 @@ const BG_BIG_UNFORCED: &str =
 /// - `__hmLangProbe()`：`html[lang]`、`--hm-font` 计算值、卡组页脚「牌库 N」药丸文案（没有时退到 `#deck-panel` 全文）与写入记录；
 /// - `__hmSheet(name, css)`：按名挂 / 换 / 摘（`css` 为空）一张可构造样式表；`__hmForced()`：强制配色此刻是否生效；
 /// - `__hmBgSub(gold)` / `__hmBgSubs()`：推帧给战棋头部三枚胶囊（回合 / 酒馆 / 金币，金币文案 = `gold`）/ 量 `#bg-sub`；
-/// - `__hmHover(i)`：对卡组面板我方手牌第 i 行的 tip 锚点派发 `mouseover`（不动真鼠标：行挪到光标下不会引起真 mouseout /
+/// - `__hmHover(i)`：对卡组面板主牌库第 i 行的 tip 锚点派发 `mouseover`（不动真鼠标：行挪到光标下不会引起真 mouseout /
 ///   mouseover 把 tip 换走）；`__hmTipShown()` / `__hmTip()`：tip 显隐、锚点是否在文档、落位与按 `tip.rs` `place_tip`
-///   公式从锚点当前矩形算出的应在位置；`__hmPlay(ix)`：推帧打出手牌第 ix 张（`deck.hand` 去掉一项）。
+///   公式从锚点当前矩形算出的应在位置；`__hmPlay(ix)`：推帧隐藏当前可见主牌库第 ix 行，保留其余行的稳定键。
 const OVLPRE1_JS: &str = r"(() => {
   const root = () => document.documentElement;
   const log = [];
@@ -99,9 +99,9 @@ const OVLPRE1_JS: &str = r"(() => {
   };
   const SEL = '[data-tip], [data-tip-kv], [data-tip-legend], [data-tip-title]';
   window.__hmHover = (i) => {
-    const rows = [...document.querySelectorAll('#deck-panel [data-my-hand]')];
+    const rows = [...document.querySelectorAll('#deck-panel [data-deck-main]')];
     const row = rows[i];
-    const a = row ? (row.matches(SEL) ? row : row.querySelector(SEL)) : null;
+    const a = row ? (row.querySelector('.pct[data-tip]') || (row.matches(SEL) ? row : row.querySelector(SEL))) : null;
     if (!a) return { rows: rows.length, anchor: false };
     window.__hmTipA = a;
     a.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, composed: true, view: window }));
@@ -126,8 +126,11 @@ const OVLPRE1_JS: &str = r"(() => {
       aTop: Math.round(r.top), aH: Math.round(r.height), aW: Math.round(r.width),
       left: parseFloat(t.style.left), top: parseFloat(t.style.top), wantLeft: left, wantTop: top };
   };
-  window.__hmPlay = (ix) => window.__hmPush((s) => ({ ...s,
-    deck: { ...s.deck, hand: (s.deck.hand || []).filter((_, i) => i !== ix) } }));
+  window.__hmPlay = (ix) => window.__hmPush((s) => {
+    let visible = -1;
+    return { ...s, deck: { ...s.deck, cards: (s.deck.cards || []).map((c) =>
+      c.hidden ? c : (++visible === ix ? { ...c, hidden: true } : c)) } };
+  });
 })();";
 
 /// 页内挂 / 摘一张可构造样式表的表达式（`css` 为 `None` 摘掉）。
@@ -323,8 +326,8 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-20（ovl-pre-1 ④ NEW-r15a-ovl-perf-2-03，3acc8523）：第 0 帧，对卡组面板我方手牌第 3 行的 tip 锚点派发 `mouseover`，
-    /// 等 tip 出现（first：落位 = `place_tip` 公式）。推帧打出第 1 张 → 行节点留着（带键 `<For>`）、上移 ≥4px，两帧内 tip
+    /// A10-W-20（ovl-pre-1 ④ NEW-r15a-ovl-perf-2-03，3acc8523）：第 0 帧，对卡组面板主牌库第 3 行的 tip 锚点派发 `mouseover`，
+    /// 等 tip 出现（first：落位 = `place_tip` 公式）。推帧隐藏第 1 行 → 行节点留着（带键 `<For>`）、上移 ≥4px，两帧内 tip
     /// 仍显示且按新矩形落位（moved）；再推帧把这张也打掉 → 行脱离文档，tip 收起（gone）；悬停剩下的第 1 行、出 tip 后推帧
     /// 关卡组 / 对手面板 → tip 收起（folded）。
     pub(in crate::smoke) async fn w20(&self) -> R<Outcome> {
@@ -362,7 +365,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "悬停手牌第 3 行出 tip；打出第 1 张（行上移）后 tip 仍显示、按新矩形落位（上方居中）；该行被摘后 tip 收起；面板关掉后 tip 收起",
+            "悬停手牌第 3 行出 tip；隐藏第 1 行（行上移）后 tip 仍显示、按新矩形落位（上方居中）；该行被摘后 tip 收起；面板关掉后 tip 收起",
         ))
     }
 }
@@ -628,7 +631,7 @@ fn judge_tip(res: &J) -> Vec<String> {
     let hover = res.get("hover");
     if !hover.get("anchor").truthy() || hover.get("rows").num() < 3.0 {
         bad.push(format!(
-            "卡组面板我方手牌不足 3 行或第 3 行没有 tip 锚点（场景不成立）：{}",
+            "卡组面板主牌库不足 3 行或第 3 行没有 tip 锚点（场景不成立）：{}",
             hover.to_compact()
         ));
         return bad;
@@ -643,12 +646,12 @@ fn judge_tip(res: &J) -> Vec<String> {
     let moved = step("moved");
     if !moved.get("connected").truthy() {
         bad.push(format!(
-            "打出第 1 张后悬停行节点被换掉（不是带键 <For> 挪位，场景没走到跟随路径）：{}",
+            "隐藏第 1 行后悬停行节点被换掉（不是带键 <For> 挪位，场景没走到跟随路径）：{}",
             moved.to_compact()
         ));
     } else if (moved.get("aTop").num() - step("first").get("aTop").num()).abs() < 4.0 {
         bad.push(format!(
-            "打出第 1 张后悬停行没挪位（场景不成立）：{} → {}",
+            "隐藏第 1 行后悬停行没挪位（场景不成立）：{} → {}",
             step("first").get("aTop").num(),
             moved.get("aTop").num()
         ));
@@ -666,7 +669,7 @@ fn judge_tip(res: &J) -> Vec<String> {
     let gone = step("gone");
     if gone.get("connected").truthy() {
         bad.push(format!(
-            "打掉这张后行仍在文档里（场景不成立）：{}",
+            "隐藏这行后行仍在文档里（场景不成立）：{}",
             gone.to_compact()
         ));
     } else if gone.get("shown").truthy() {

@@ -122,7 +122,7 @@ const OPP_PROBE_JS: &str = r#"(() => {
   };
 })();"#;
 
-/// 折叠探针（`__hmFold()`）：对手墓地区头（`.grave-head`，折叠时整块换新）与卡组手牌区头（`.deck-hand-head`，FoldHead
+/// 折叠探针（`__hmFold()`）：对手墓地区头（`.grave-head`，折叠时整块换新）与卡组墓地区头（`.grave-head`，FoldHead
 /// 节点不换）各自的 `aria-expanded`、箭头、受管行数、面板高与正文 `scrollHeight`、焦点是否在当前这枚区头上。
 /// `__hmFocus(panel, sel)`：把焦点放到区头上（键盘操作的起点）。
 const FOLD_PROBE_JS: &str = r#"(() => {
@@ -142,7 +142,7 @@ const FOLD_PROBE_JS: &str = r#"(() => {
   };
   window.__hmFold = () => ({
     opp: side('opp-panel', '.grave-head', '.grave-block [data-card-id]'),
-    deck: side('deck-panel', '.deck-hand-head', '[data-my-hand]'),
+    deck: side('deck-panel', '.grave-head', '.grave-block [data-card-id]'),
     active: document.activeElement
       ? document.activeElement.getAttribute('data-focus-key') || document.activeElement.tagName
       : null,
@@ -391,7 +391,7 @@ impl Smoke {
 
     /// A10-W-23（O21「折叠头 / 墓地区头回车折叠，回车后焦点留在新区头」；O24 同款键盘路径）：第 27 帧，焦点放到对手墓地
     /// 区头按 Enter → `aria-expanded=false`、墓地行全卸、正文 `scrollHeight` 变矮、面板不变高、焦点在换新后的区头上
-    ///（`data-focus-key=fold:grave:opp`）→ 再 Enter 展开，行数、面板高与正文高复原（±2px）；卡组手牌区头（FoldHead）按
+    ///（`data-focus-key=fold:grave:opp`）→ 再 Enter 展开，行数、面板高与正文高复原（±2px）；卡组墓地区头（FoldHead）按
     /// Space 折起（箭头 `#i-chevron-right`、手牌行全卸、变矮、焦点不动）→ Enter 展开复原；一侧折叠不牵动另一侧。
     pub(super) async fn w23(&self) -> R<Outcome> {
         let init = vec![
@@ -404,7 +404,7 @@ impl Smoke {
                 game_frame(
                     tab,
                     "!!document.querySelector('#opp-panel .grave-head') && \
-                     !!document.querySelector('#deck-panel .deck-hand-head')",
+                     !!document.querySelector('#deck-panel .grave-head')",
                 )
                 .await?;
                 steps.set("before", tab.eval("window.__hmFold()").await?);
@@ -421,7 +421,7 @@ impl Smoke {
                 steps.set("oppOpen", tab.eval("window.__hmFold()").await?);
                 steps.set(
                     "deckFocus",
-                    tab.eval("window.__hmFocus('deck-panel', '.deck-hand-head')")
+                    tab.eval("window.__hmFocus('deck-panel', '.grave-head')")
                         .await?,
                 );
                 press(tab, " ", "Space", 32, " ").await?;
@@ -438,7 +438,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => steps, "bad" => strs(bad) },
-            "对手墓地区头 Enter：aria-expanded=false、墓地行 0、正文变矮、面板不变高、焦点在换新后的区头（fold:grave:opp）；再 Enter 行数与尺寸复原（±2px）；卡组手牌区头 Space 折起（#i-chevron-right、手牌行 0、变矮、焦点留在区头）→ Enter 复原；另一侧不受牵连",
+            "对手墓地区头 Enter：aria-expanded=false、墓地行 0、正文变矮、面板不变高、焦点在换新后的区头（fold:grave:opp）；再 Enter 行数与尺寸复原（±2px）；卡组墓地区头 Space 折起（#i-chevron-right、墓地行 0、变矮、焦点留在区头）→ Enter 复原；另一侧不受牵连",
         ))
     }
 
@@ -479,11 +479,11 @@ impl Smoke {
                 click_step(tab, "#deck-tool-blocks", probe).await?;
                 let tagged = tab
                     .eval(
-                        "window.__hmTag('#deck-tools-pop .trow.clickable', 4, 'hm-w24-grave-row')",
+                        "window.__hmTag('#deck-tools-pop .trow.clickable', 3, 'hm-w24-grave-row')",
                     )
                     .await?;
                 if !tagged.truthy() {
-                    return Err("卡组「区块」弹层没有第 5 个可点行（墓地）".to_owned());
+                    return Err("卡组「区块」弹层没有第 4 个可点行（墓地）".to_owned());
                 }
                 steps.set(
                     "blockFlip",
@@ -533,7 +533,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => steps, "bad" => strs(bad) },
-            "区块 → 只开 #deck-tools-pop（5 行、有盒）；对手调整 → 只开 #opp-tools-pop；再点收起；弹层内点墓地行：弹层不收、卡组墓地折起、该行箭头 #i-chevron-right；面板外按下收起；图例开 / 关；锁定那一刻弹层与图例都收；锁定按钮首点只出 lockHint 不写，再点写一次 clickThroughLocked:true 并出 lockedToast；无 panic / 未捕获异常",
+            "区块 → 只开 #deck-tools-pop（4 行、有盒）；对手调整 → 只开 #opp-tools-pop；再点收起；弹层内点墓地行：弹层不收、卡组墓地折起、该行箭头 #i-chevron-right；面板外按下收起；图例开 / 关；锁定那一刻弹层与图例都收；锁定按钮首点只出 lockHint 不写，再点写一次 clickThroughLocked:true 并出 lockedToast；无 panic / 未捕获异常",
         ))
     }
 }
@@ -806,10 +806,7 @@ fn judge_fold_side(bad: &mut Vec<String>, steps: &J, side: &str, folded: &str, o
 
 fn judge_fold(steps: &J) -> Vec<String> {
     let mut bad = Vec::new();
-    for (name, sel) in [
-        ("oppFocus", ".grave-head"),
-        ("deckFocus", ".deck-hand-head"),
-    ] {
+    for (name, sel) in [("oppFocus", ".grave-head"), ("deckFocus", ".grave-head")] {
         check(&mut bad, steps.get(name).truthy(), || {
             format!("{sel} 拿不到焦点")
         });
@@ -841,7 +838,7 @@ fn judge_fold(steps: &J) -> Vec<String> {
     ] {
         let chev = steps.at(&[name, "deck", "chev"]).as_str();
         check(&mut bad, chev == Some(want), || {
-            format!("{name}：卡组手牌区头箭头 {chev:?}，应为 {want}")
+            format!("{name}：卡组墓地区头箭头 {chev:?}，应为 {want}")
         });
     }
     crash_bad(&mut bad, steps);
@@ -871,10 +868,10 @@ fn judge_tools(steps: &J, (hint, toast): &(String, String)) -> Vec<String> {
         blocks.at(&["deckPopBox", "w"]).num() > 0.0 && blocks.at(&["deckPopBox", "h"]).num() > 0.0;
     check(
         &mut bad,
-        blocks.get("deckRows").num() == 5.0 && box_ok,
+        blocks.get("deckRows").num() == 4.0 && box_ok,
         || {
             format!(
-                "blocks：卡组「区块」弹层应 5 个可点行且有盒：{} 行，盒 {}",
+                "blocks：卡组「区块」弹层应 4 个可点行且有盒：{} 行，盒 {}",
                 blocks.get("deckRows").num(),
                 blocks.get("deckPopBox").to_compact()
             )
@@ -896,7 +893,7 @@ fn judge_tools(steps: &J, (hint, toast): &(String, String)) -> Vec<String> {
             )
         },
     );
-    let chev = flip.get("deckChevs").idx(4).as_str();
+    let chev = flip.get("deckChevs").idx(3).as_str();
     check(&mut bad, chev == Some("#i-chevron-right"), || {
         format!("blockFlip：弹层「墓地」行箭头 {chev:?}，应为 #i-chevron-right（翻转后重画）")
     });

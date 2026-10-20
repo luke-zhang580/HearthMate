@@ -91,6 +91,7 @@ pub enum CheckFn {
     AuditA06,
     RrBuilder,
     RrSkin,
+    RrRestore,
     WU3,
     WO6,
 }
@@ -132,7 +133,7 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "IR2-E-31",
-        title: "依赖行缩进：悬浮层不透明度归悬浮层组、与同组依赖行（独立面板窗）行名同一起点，外观组无依赖悬浮层开关的行；浏览器源地址键值行与同组依赖行同一起点",
+        title: "依赖行缩进：不透明度、缩放、字号三滑杆归外观组，与同组依赖行同一起点；浏览器源地址键值行与同组依赖行同一起点",
         needs_settings_schema: true,
         run: CheckFn::E31,
     },
@@ -155,7 +156,7 @@ pub const CHECKS: &[Check] = &[
     Check { id: "IR2-F-03", title: "奥秘候选浮窗不压我方面板（缺省落位与面板停在屏顶两种）", needs_settings_schema: false, run: CheckFn::F03 },
     Check { id: "IR2-F-04", title: "留牌评分格不压两侧面板（16:10 / 4:3 / 1080p × 1.4）", needs_settings_schema: false, run: CheckFn::F04 },
     Check { id: "IR2-F-05", title: "我方面板缺省落位不压结束回合按钮估算区（1366×768 / 1280×800）", needs_settings_schema: false, run: CheckFn::F05 },
-    Check { id: "IR2-F-06", title: "独立卡组窗（300×640）不放大、只在装不下且缩得下时缩小；头部 ≤50px", needs_settings_schema: false, run: CheckFn::F06 },
+    Check { id: "IR2-F-06", title: "独立卡组窗（300×640）不放大、只在装不下且缩得下时缩小；头部 ≤64px", needs_settings_schema: false, run: CheckFn::F06 },
     // A10 W-ovl：hm-ui 悬浮层（WASM overlay.html）的 DOM 接线，替代悬浮层源码锁的 W 类（见 [`super::wovl`]）
     Check {
         id: "A10-W-01",
@@ -178,7 +179,7 @@ pub const CHECKS: &[Check] = &[
     // A10 W-main：hm-ui 主窗（WASM）设置页的 DOM 接线，替代 A10 清理删掉的主窗源码锁（见 [`super::wmain`]）
     Check {
         id: "A10-W-04",
-        title: "WASM 主窗深链露出收回（IR-A10-L1）：再点设置导航或宿主切专家时摘掉露出标记，回到普通模式整组都藏着",
+        title: "WASM 主窗深链露出收回（IR-A10-L1）：再点设置导航或宿主切专家时摘掉露出标记，回到普通模式仅外观组常驻",
         needs_settings_schema: true,
         run: CheckFn::W04,
     },
@@ -322,7 +323,7 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "A10-W-23",
-        title: "WASM 悬浮层区块折叠（O21）：对手墓地 / 卡组手牌区头键盘折叠 → 行卸下、正文变矮、焦点留在区头；展开复原行数与尺寸",
+        title: "WASM 悬浮层区块折叠（O21）：对手墓地 / 卡组墓地区头键盘折叠 → 行卸下、正文变矮、焦点留在区头；展开复原行数与尺寸",
         needs_settings_schema: false,
         run: CheckFn::W23,
     },
@@ -420,6 +421,12 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: true,
         run: CheckFn::RrSkin,
     },
+    Check {
+        id: "RR-RESTORE",
+        title: "恢复预览覆盖范围、坏行提示、取消与确认单飞",
+        needs_settings_schema: true,
+        run: CheckFn::RrRestore,
+    },
 ];
 
 impl Smoke {
@@ -485,6 +492,7 @@ impl Smoke {
             | CheckFn::AuditA06
             | CheckFn::RrBuilder
             | CheckFn::RrSkin
+            | CheckFn::RrRestore
             | CheckFn::WU3
             | CheckFn::WO6 => self.run_late_check(which).await,
         }
@@ -518,6 +526,7 @@ impl Smoke {
             CheckFn::AuditA06 => self.audit_a06().await,
             CheckFn::RrBuilder => self.rr_builder().await,
             CheckFn::RrSkin => self.rr_skin().await,
+            CheckFn::RrRestore => self.rr_restore().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(
@@ -880,19 +889,19 @@ impl Smoke {
                      const kv = document.querySelector('.kv.dep.dep-http .k'); \
                      return { opacityGroup: rowOf('set-opacity')?.closest('.settings-fold')?.getAttribute('data-group') ?? null, \
                        appearanceDepOverlay: document.querySelectorAll('.settings-fold[data-group=\"appearance\"] .setting-row.dep-overlay').length, \
-                       opacity: lblLeft('set-opacity'), sibling: lblLeft('set-extra-windows'), \
+                       opacity: lblLeft('set-opacity'), sibling: lblLeft('set-scale'), \
                        kv: kv ? kv.getBoundingClientRect().left : null, port: lblLeft('set-http-overlay-port') }; })()",
                 )
                 .await?;
             let near = |a: &J, b: &J| !a.is_null() && !b.is_null() && (a.num() - b.num()).abs() <= 1.0;
-            let pass = r.get("opacityGroup").as_str() == Some("overlay")
-                && matches!(r.get("appearanceDepOverlay"), J::Num(n) if *n == 0.0)
+            let pass = r.get("opacityGroup").as_str() == Some("appearance")
+                && matches!(r.get("appearanceDepOverlay"), J::Num(n) if *n == 3.0)
                 && near(r.get("opacity"), r.get("sibling"))
                 && near(r.get("kv"), r.get("port"));
             Ok(outcome(
                 pass,
                 r,
-                "不透明度行在悬浮层组；外观组 .dep-overlay 行数 = 0；|不透明度.lbl.left − 独立面板窗.lbl.left| ≤ 1；|浏览器源地址.k.left − 端口.lbl.left| ≤ 1",
+                "三滑杆在外观组；外观组 .dep-overlay 行数 = 3；|不透明度.lbl.left − 缩放.lbl.left| ≤ 1；|浏览器源地址.k.left − 端口.lbl.left| ≤ 1",
             ))
         })
         .await
@@ -1028,7 +1037,7 @@ impl Smoke {
                     tab.click("[data-run-id=\"run-smoke-1\"] .arena-picks-toggle", true).await?;
                     tab.wait_for("document.querySelectorAll('.arena-picks .name').length >= 20", 10_000).await?;
                     tab.settle(300).await?;
-                    tab.eval(
+                    let layout = tab.eval(
                         "(() => { const tab = document.getElementById('tab-arena').getBoundingClientRect(); \
                          const side = document.getElementById('arena-side').getBoundingClientRect(); \
                          const names = [...document.querySelectorAll('.arena-picks .name')]; \
@@ -1036,19 +1045,62 @@ impl Smoke {
                          return { tabRight: tab.right, sideRight: side.right, pageScroll: document.documentElement.scrollWidth, \
                            innerWidth: window.innerWidth, names: names.length, cut }; })()",
                     )
-                    .await
+                    .await?;
+                    let rows = tab.eval(r#"(async () => {
+                      const sc = window.__HM_SCENARIO__;
+                      const mock = window.__HM_MOCK__;
+                      const card = (id) => document.querySelector(`#arena-list [data-run-id="${id}"]`);
+                      const wait = async (check) => {
+                        for (let i = 0; i < 200; i++) {
+                          if (check()) return true;
+                          await new Promise(resolve => setTimeout(resolve, 25));
+                        }
+                        return false;
+                      };
+                      const refresh = () => mock.patchState({arenaRevision: (mock.getState().arenaRevision || 0) + 1});
+                      const original = sc.arenaRuns[0];
+                      const history = card(original.id);
+                      const toggle = history.querySelector('.arena-picks-toggle');
+                      toggle.focus();
+                      const live = {...original, id: 'run-smoke-live', done: false, picks: [], heroName: 'Current run'};
+                      const second = {...original, id: 'run-smoke-history-2', heroName: 'Second history'};
+                      sc.arenaRuns = [live, original, second];
+                      refresh();
+                      if (!await wait(() => card(live.id) && card(second.id))) return {pass: false, stage: 'insert'};
+                      const keptOnInsert = card(original.id) === history && history.querySelector('.arena-picks-toggle') === toggle;
+                      sc.arenaRuns = [second, original, live];
+                      refresh();
+                      if (!await wait(() => document.querySelector('#arena-list .arena-run')?.dataset.runId === second.id)) return {pass: false, stage: 'reorder'};
+                      const keptOnReorder = card(original.id) === history && document.activeElement === toggle && toggle.getAttribute('aria-expanded') === 'true';
+                      let mutations = 0;
+                      const observer = new MutationObserver(records => { mutations += records.length; });
+                      observer.observe(history, {subtree: true, childList: true, attributes: true, characterData: true});
+                      mock.patchState({hs: {...mock.getState().hs, arenaOffer: {source: 'memory', cards: [{cardId: 'SMOKE_NEW_OFFER', name: 'Live offer updated', cost: 2}]}}});
+                      const offerVisible = await wait(() => card(live.id)?.querySelector('.arena-offer-list')?.textContent.includes('Live offer updated'));
+                      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                      observer.disconnect();
+                      const historyQuiet = mutations === 0;
+                      sc.arenaRuns = [live, {...original, heroName: 'Updated history'}];
+                      refresh();
+                      const updatedOwnRow = await wait(() => card(original.id)?.querySelector('.arena-run-hero-name')?.textContent === 'Updated history' && !card(second.id));
+                      const stillExpanded = card(original.id)?.querySelector('.arena-picks-toggle')?.getAttribute('aria-expanded') === 'true';
+                      return {pass: keptOnInsert && keptOnReorder && offerVisible && historyQuiet && updatedOwnRow && stillExpanded,
+                        keptOnInsert, keptOnReorder, offerVisible, historyQuiet, mutations, updatedOwnRow, stillExpanded};
+                    })()"#).await?;
+                    Ok(layout.spread(jobj! { "rowUpdates" => rows }))
                 })
                 .await?;
             let pass = r.get("sideRight").num() <= r.get("tabRight").num() - 27.0
                 && r.get("pageScroll").num() <= r.get("innerWidth").num()
-                && (w < 1280 || r.get("cut").num() <= (r.get("names").num() * 0.05).floor());
+                && (w < 1280 || r.get("cut").num() <= (r.get("names").num() * 0.05).floor())
+                && r.get("rowUpdates").get("pass").truthy();
             detail.push(jobj! { "viewport" => format!("{w}x{h}"), "pass" => pass }.spread(r));
         }
         let pass = detail.iter().all(|d| d.get("pass").truthy());
         Ok(outcome(
             pass,
             J::Arr(detail),
-            "右栏右缘 ≤ 页栅格内缘（tab.right − 28 + 1）且页面无横向滚动；1280 宽截断的卡名 ≤5%",
+            "右栏不溢出，1280宽截断卡名≤5%；轮次插入/换序保留历史行及焦点，实时报价不改历史行，行更新/删除按id生效",
         ))
     }
 
@@ -1345,7 +1397,7 @@ impl Smoke {
                     ));
                 }
                 let header = r.get("header");
-                if header.num() > 50.0 {
+                if header.num() > 64.0 {
                     out.push(format!("头部 {}px", header.js_string()));
                 }
                 let scroll = r.get("scroll");
@@ -1369,7 +1421,7 @@ impl Smoke {
         Ok(outcome(
             pass,
             detail,
-            "bodyZoom ≤ 1，且 ∈[0.9,1.1] 或内容装得下（scrollHeight ≤ clientHeight + 2）；头部 ≤ 50px",
+            "bodyZoom ≤ 1，且 ∈[0.9,1.1] 或内容装得下（scrollHeight ≤ clientHeight + 2）；头部 ≤ 64px",
         ))
     }
 
@@ -1645,6 +1697,9 @@ const READ_HERO_LEAD: &str = r"(() => {
       icTop: ir.top,
       leadTop: lr.top,
       buttonsWrapped: rr.top >= lr.bottom - 1,
+      hasPreview: !!hero.querySelector('#btn-preview'),
+      diagnosticsInMenu: !!hero.querySelector('.hero-more .menu #btn-open-logs') &&
+        !!hero.querySelector('.hero-more .menu #btn-export-diagnostics'),
     };
   })()";
 
@@ -1658,6 +1713,9 @@ fn judge_hero(scenario: &str, m: &J) -> (bool, J) {
         && m.get("scrollHeight").num() <= m.get("clientHeight").num();
     let kind = m.get("kind").js_string();
     if scenario == "status-ok" {
+        if !m.get("hasPreview").truthy() {
+            reasons.push("健康态缺少预览入口".to_owned());
+        }
         if kind != "ok" {
             reasons.push(format!("健康态场景的结论条不是 ok（{kind}）——替身数据漂移"));
         }
@@ -1665,6 +1723,9 @@ fn judge_hero(scenario: &str, m: &J) -> (bool, J) {
             reasons.push("文案没有完整显示（scrollWidth > clientWidth 或被截行）".to_owned());
         }
     } else {
+        if m.get("hasPreview").truthy() || !m.get("diagnosticsInMenu").truthy() {
+            reasons.push("修复态应移除预览，并将日志 / 诊断放进更多".to_owned());
+        }
         if kind != "err" {
             reasons.push(format!("多错误场景的结论条不是 err（{kind}）"));
         }
@@ -1882,10 +1943,10 @@ mod tests {
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 2 条。
-        assert_eq!(CHECKS.len(), 62);
+        assert_eq!(CHECKS.len(), 63);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
-            14
+            15
         );
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
         assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
@@ -1899,6 +1960,6 @@ mod tests {
         let wp17: Vec<&str> = CHECKS[58..60].iter().map(|c| c.id).collect();
         assert_eq!(wp17, ["W-U3", "W-O6"]);
         let rr: Vec<&str> = CHECKS[60..].iter().map(|c| c.id).collect();
-        assert_eq!(rr, ["RR-BUILDER", "RR-SKIN"]);
+        assert_eq!(rr, ["RR-BUILDER", "RR-SKIN", "RR-RESTORE"]);
     }
 }

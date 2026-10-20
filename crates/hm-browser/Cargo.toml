@@ -17,6 +17,7 @@ license = "MIT"
 [workspace]
 
 [dependencies]
+hm-contract = { path = "../hm-contract" }
 chromiumoxide = { version = "=0.9.1", default-features = false }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
