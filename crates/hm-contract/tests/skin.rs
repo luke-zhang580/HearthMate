@@ -22,7 +22,14 @@ use serde_json::{json, Value};
 
 /// 出厂皮肤设置（TS 用例的 `simple()`）。
 fn simple() -> SkinSettings {
-    SkinSettings::default()
+    // Legacy preset regression cases retain their original inputs; new defaults are tested below.
+    SkinSettings {
+        skin_preset: "slate".to_owned(),
+        skin_base: SkinBase::Dark,
+        skin_bg_color: "#151517".to_owned(),
+        skin_accent: "#3b8de0".to_owned(),
+        ..SkinSettings::default()
+    }
 }
 
 /// TS 用例的 `simple({ skinPreset, skinBase, skinBgColor })`。
@@ -31,14 +38,14 @@ fn simple_pbb(preset: &str, base: SkinBase, bg: &str) -> SkinSettings {
         skin_preset: preset.to_string(),
         skin_base: base,
         skin_bg_color: bg.to_string(),
-        ..SkinSettings::default()
+        ..simple()
     }
 }
 
 fn accent(color: &str) -> SkinSettings {
     SkinSettings {
         skin_accent: color.to_string(),
-        ..SkinSettings::default()
+        ..simple()
     }
 }
 
@@ -857,8 +864,8 @@ fn derive_simple_background_modes() {
 
 /// 九个内置预设都能产出完整 token 表，且 name 与 id 一致
 #[test]
-fn nine_presets_produce_full_token_tables() {
-    assert_eq!(PRESET_IDS.len(), 9);
+fn presets_produce_full_token_tables() {
+    assert_eq!(PRESET_IDS.len(), 12);
     for id in PRESET_IDS {
         let skin = preset_skin(id);
         assert_eq!(skin.name, id, "{id}");
@@ -1329,6 +1336,7 @@ fn non_text_contrast_of_controls_under_every_skin() {
         "input[type='range']::-webkit-slider-thumb {",
         "滑杆 thumb",
     );
+    let range_rule = block(&comp, ".range-wrap input[type='range'] {", "滑杆轨道");
 
     let mut cases: Vec<(String, SkinSettings)> = Vec::new();
     for preset in PRESET_IDS {
@@ -1443,9 +1451,14 @@ fn non_text_contrast_of_controls_under_every_skin() {
             3.0,
         );
         let on_track = col(decl(on_track_rule, "background", "开态轨道"), "开态轨道");
+        let on_edge = flat(&[
+            flat(&card),
+            on_track.clone(),
+            col(decl(on_track_rule, "border-color", "开态描边"), "开态描边"),
+        ]);
         need(
-            format!("开关开态轨道 {on_track} on 卡片"),
-            layered_contrast(&on_track, &card),
+            "开关开态轨道边界 on 卡片".to_string(),
+            layered_contrast(&on_edge, &card),
             3.0,
         );
         let on_knob = col(decl(on_knob_rule, "background", "开态 knob"), "开态 knob");
@@ -1469,6 +1482,17 @@ fn non_text_contrast_of_controls_under_every_skin() {
         );
         let mut unfilled = card.clone();
         unfilled.push(col("var(--hm-track)", "空轨道"));
+        // 两段轨道共用可辨边界；填色允许随用户强调色变化。
+        let edge = decl(range_rule, "outline", "轨道描边")
+            .rsplit_once(' ')
+            .expect("outline 的最后一项为颜色")
+            .1;
+        let edge = col(edge, "轨道描边");
+        need(
+            "滑杆两段轨道边界 on 卡片".to_string(),
+            layered_contrast(&edge, &card),
+            3.0,
+        );
         need(
             "滑杆 thumb 描边 on 未填轨道".to_string(),
             layered_contrast(&ring, &unfilled),
@@ -1993,6 +2017,15 @@ fn stage_tokens_do_not_depend_on_base() {
         let dark = stage_of(SkinBase::Dark, "#151517");
         assert!(dark.len() >= 20, "{preset}：舞台令牌只有 {} 个", dark.len());
         for bg in ["#f2f2f5", "#151517"] {
+            if matches!(preset, "alabaster" | "dusk" | "linked") {
+                // v2 themes intentionally follow the selected tone on the stage.
+                assert_eq!(
+                    stage_of(SkinBase::Light, bg)["--hm-stage-bg"],
+                    "rgba(250,249,245,.94)"
+                );
+                compared += 1;
+                continue;
+            }
             assert_eq!(
                 stage_of(SkinBase::Light, bg),
                 dark,
@@ -2184,4 +2217,77 @@ fn derived_empty_colors_survive_advanced_validation() {
         has_code(&v.errors, SkinIssueCode::BadColor),
         "非空的非法颜色照旧报错"
     );
+}
+
+/// v2: the factory theme presents a light workspace and dark game overlay from one setting.
+#[test]
+fn design_linked_theme_resolves_each_host_and_keeps_user_controls() {
+    let s = SkinSettings::default();
+    assert_eq!(
+        s,
+        SkinSettings::from_settings(&hm_contract::types::AppSettings::default())
+    );
+    let vm = skin_frame_vm(&s, 0.1);
+    assert_eq!(vm.main.base, SkinTone::Light);
+    assert_eq!(vm.overlay.base, SkinTone::Dark);
+    assert_eq!(var(&vm.main.css_vars, "--hm-base"), "#f4f3ef");
+    assert_eq!(var(&vm.main.css_vars, "--hm-surface-1"), "#ffffff");
+    assert_eq!(var(&vm.overlay.css_vars, "--hm-row-rgb"), "34 38 48");
+    assert_eq!(var(&vm.overlay.css_vars, "--hm-shade-rgb"), "34 38 48");
+    assert_eq!(vm.overlay.panel_alpha, Some(0.4));
+    let custom = SkinSettings {
+        skin_class_scheme: SkinClassScheme::Frame,
+        skin_semantic_scheme: SkinSemanticScheme::Deuteranopia,
+        skin_advanced_json: r#"{"shape":{"radiusPanel":16}}"#.to_owned(),
+        ..s
+    };
+    let custom = skin_frame_vm(&custom, 0.82);
+    for host in [&custom.main, &custom.overlay] {
+        assert_eq!(host.class_scheme, SkinClassScheme::Frame);
+        assert_eq!(host.semantic_scheme, SkinSemanticScheme::Deuteranopia);
+        assert_eq!(var(&host.css_vars, "--hm-radius-panel"), "16px");
+    }
+    assert_eq!(custom.overlay.panel_alpha, Some(0.82));
+}
+
+#[test]
+fn design_single_themes_keep_main_and_overlay_in_the_same_palette() {
+    for (id, base, bg, expected, row) in [
+        (
+            "alabaster",
+            SkinBase::Light,
+            "#f4f3ef",
+            SkinTone::Light,
+            "255 255 255",
+        ),
+        (
+            "dusk",
+            SkinBase::Dark,
+            "#181a20",
+            SkinTone::Dark,
+            "34 38 48",
+        ),
+    ] {
+        let vm = skin_frame_vm(
+            &SkinSettings {
+                skin_preset: id.to_owned(),
+                skin_base: base,
+                skin_bg_color: bg.to_owned(),
+                ..SkinSettings::default()
+            },
+            0.2,
+        );
+        assert_eq!(vm.main.base, expected);
+        assert_eq!(vm.overlay.tile_tone, expected);
+        assert_eq!(var(&vm.overlay.css_vars, "--hm-row-rgb"), row);
+        assert_eq!(var(&vm.overlay.css_vars, "--hm-shade-rgb"), row);
+        assert_eq!(
+            vm.overlay.panel_alpha,
+            Some(if expected == SkinTone::Light {
+                0.55
+            } else {
+                0.4
+            })
+        );
+    }
 }

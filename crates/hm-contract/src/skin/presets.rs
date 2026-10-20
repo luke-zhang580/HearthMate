@@ -187,7 +187,7 @@ pub fn default_skin() -> SkinJson {
             err: SkinColor::pair("#d05a4e", "#b5453a"),
             info: SkinColor::single(""),
             sample: SkinColor::pair("#9a8fb0", "#6f6390"),
-            unknown: SkinColor::pair("#8a93a8", "#646b78"),
+            unknown: SkinColor::pair("#8a93a8", "#616875"),
         },
         overlay: SkinOverlay {
             surface_rgb: "15 16 22".to_string(),
@@ -229,7 +229,10 @@ pub(crate) fn def() -> &'static SkinJson {
 /* ═══════════════════════ 内置预设 ═══════════════════════ */
 
 /// §7.3 内置预设 id（顺序即预设画廊顺序）。
-pub const PRESET_IDS: [&str; 9] = [
+pub const PRESET_IDS: [&str; 12] = [
+    "alabaster",
+    "dusk",
+    "linked",
     "slate",
     "ink",
     "charcoal-gold",
@@ -255,6 +258,7 @@ fn one(v: &str) -> SkinColor {
 pub fn preset_skin(id: &str) -> SkinJson {
     let mut k = default_skin();
     match id {
+        "alabaster" | "dusk" | "linked" => return design_skin(id, id != "dusk"),
         "slate" => k.name = s("slate"),
         "ink" => {
             k.name = s("ink");
@@ -344,6 +348,49 @@ pub fn preset_skin(id: &str) -> SkinJson {
         }
         _ => {}
     }
+    k
+}
+
+/// SCREENS v2 / prototype v2.2：C、E 共用结构，色板与卡图遮罩来自同一份定义。
+/// 旧预设仍可恢复；linked 的主窗用 C，悬浮层在 vm::hosts 中选 E。
+pub(super) fn design_skin(id: &str, light: bool) -> SkinJson {
+    let mut k = default_skin();
+    k.name = s(id);
+    k.base = if light {
+        SkinTone::Light
+    } else {
+        SkinTone::Dark
+    };
+    k.surface.base_color = SkinColor::pair("#181a20", "#f4f3ef");
+    k.surface.sidebar_color = SkinColor::pair("#14161b", "#eceae3");
+    k.surface.elevated_color = SkinColor::pair("#262a33", "#e5e2d9");
+    k.surface.surface_rgb = s(if light { "250 249 245" } else { "24 26 32" });
+    k.surface.line = SkinColor::pair("rgba(236,234,228,.075)", "rgba(26,25,23,.085)");
+    k.surface.line_strong = SkinColor::pair("rgba(236,234,228,.15)", "rgba(26,25,23,.16)");
+    k.text.primary = SkinColor::pair("#eceae4", "#1a1917");
+    k.text.secondary = SkinColor::pair("#a8a59d", "#57544e");
+    k.text.tertiary = SkinColor::pair("#9b9891", "#68645c");
+    k.text.on_tile = k.text.primary.clone();
+    k.accent.color = SkinColor::pair("#73a2cc", "#3568d4");
+    k.accent.hover = SkinColor::pair("#8ab2d6", "#2d5cbe");
+    k.accent.text = k.accent.color.clone();
+    k.accent.soft_pct = if light { 11.0 } else { 15.0 };
+    k.accent.line_pct = if light { 34.0 } else { 38.0 };
+    k.status.ok = SkinColor::pair("#56b886", "#237b52");
+    k.status.warn = SkinColor::pair("#d99b43", "#b87314");
+    k.status.err = SkinColor::pair("#df6c6c", "#c43b3b");
+    k.status.sample = SkinColor::pair("#a38ce0", "#7055b8");
+    k.status.unknown = SkinColor::pair("#8a93a8", "#616875");
+    k.overlay.surface_rgb = s(if light { "248 247 242" } else { "24 27 34" });
+    k.overlay.row_rgb = s(if light { "255 255 255" } else { "34 38 48" });
+    k.overlay.shade_rgb = k.overlay.row_rgb.clone();
+    k.overlay.stage_bg = s(if light {
+        "rgba(250,249,245,.94)"
+    } else {
+        "rgba(24,27,34,.93)"
+    });
+    k.overlay.pop_alpha = 0.98;
+    k.shape.radius_panel = 12.0;
     k
 }
 

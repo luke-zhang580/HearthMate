@@ -327,6 +327,44 @@ const V091: Option<&str> = Some("0.9.1");
 const ROWS: &[RowDef] = &[
     /* ── 外观 ── */
     RowDef {
+        id: "set-opacity",
+        key: Some("overlayOpacity"),
+        group: SettingGroup::Appearance,
+        label_key: Some("settings.overlayOpacity"),
+        deps: &[D_OVERLAY],
+        control: Ctl::Range {
+            step: 0.02,
+            unit: None,
+        },
+        mode: SettingRowMode::Both,
+        ..BASE
+    },
+    RowDef {
+        id: "set-scale",
+        key: Some("overlayScale"),
+        group: SettingGroup::Appearance,
+        label_key: Some("settings.overlayScale"),
+        deps: &[D_OVERLAY],
+        control: Ctl::Range {
+            step: 0.05,
+            unit: None,
+        },
+        mode: SettingRowMode::Both,
+        ..BASE
+    },
+    RowDef {
+        id: "set-font-scale",
+        key: Some("overlayFontScale"),
+        group: SettingGroup::Appearance,
+        label_key: Some("settings.fontScale"),
+        deps: &[D_OVERLAY],
+        control: Ctl::Range {
+            step: 0.05,
+            unit: None,
+        },
+        ..BASE
+    },
+    RowDef {
         id: "set-skin-base",
         key: Some("skinBase"),
         label_key: Some("skin.base"),
@@ -450,44 +488,6 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::Overlay,
         label_key: Some("settings.overlayEnabled"),
         mode: SettingRowMode::Both,
-        ..BASE
-    },
-    RowDef {
-        id: "set-opacity",
-        key: Some("overlayOpacity"),
-        group: SettingGroup::Overlay,
-        label_key: Some("settings.overlayOpacity"),
-        deps: &[D_OVERLAY],
-        control: Ctl::Range {
-            step: 0.02,
-            unit: None,
-        },
-        mode: SettingRowMode::Both,
-        ..BASE
-    },
-    RowDef {
-        id: "set-scale",
-        key: Some("overlayScale"),
-        group: SettingGroup::Overlay,
-        label_key: Some("settings.overlayScale"),
-        deps: &[D_OVERLAY],
-        control: Ctl::Range {
-            step: 0.05,
-            unit: None,
-        },
-        mode: SettingRowMode::Both,
-        ..BASE
-    },
-    RowDef {
-        id: "set-font-scale",
-        key: Some("overlayFontScale"),
-        group: SettingGroup::Overlay,
-        label_key: Some("settings.fontScale"),
-        deps: &[D_OVERLAY],
-        control: Ctl::Range {
-            step: 0.05,
-            unit: None,
-        },
         ..BASE
     },
     RowDef {
@@ -1136,6 +1136,16 @@ const ROWS: &[RowDef] = &[
     },
     /* ── 数据 ── */
     RowDef {
+        id: "set-save-replay-snippets",
+        key: Some("saveReplaySnippets"),
+        group: SettingGroup::Data,
+        label_key: Some("settings.saveReplaySnippets"),
+        hint_key: Some("settings.saveReplaySnippetsHint"),
+        hint_class: Some("hint"),
+        mode: SettingRowMode::Both,
+        ..BASE
+    },
+    RowDef {
         // 好友对战是否计入战绩：标签 / 说明由页面现场填字（没有固定文案键）
         id: "set-record-friendly",
         key: Some("recordFriendlyMatches"),
@@ -1188,7 +1198,7 @@ const ROWS: &[RowDef] = &[
 ];
 
 /// 普通模式平铺的行顺序（TS `NORMAL_ROWS`）；专家模式开关固定收尾。
-pub const NORMAL_ORDER: [&str; 18] = [
+pub const NORMAL_ORDER: [&str; 19] = [
     "set-lang",
     "set-autolaunch",
     "set-tray-resident",
@@ -1203,6 +1213,7 @@ pub const NORMAL_ORDER: [&str; 18] = [
     "set-cloud-stats",
     "set-memory-reader",
     "set-updates",
+    "set-save-replay-snippets",
     "set-data-backup-row",
     "set-backup-quota",
     "set-expert-active",

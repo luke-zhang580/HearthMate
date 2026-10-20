@@ -870,8 +870,12 @@ fn gem_unknown_stops(tokens: &str) -> Option<[String; 2]> {
 fn ir2_f_12_unknown_gem_mark_reaches_4_5() {
     let vars = vars_of(&SkinSettings::default(), false, SkinHost::Overlay);
     let fg = parse_color(var(&vars, "--hm-text")).expect("取不到 --hm-text");
-    let stops =
-        gem_unknown_stops(&read_raw(TOKENS)).expect("tokens.css 缺 --hm-gem-unknown 两色标渐变");
+    let stops = vars
+        .get("--hm-gem-unknown")
+        .map(|solid| [solid.clone(), solid.clone()])
+        .unwrap_or_else(|| {
+            gem_unknown_stops(&read_raw(TOKENS)).expect("tokens.css 缺 --hm-gem-unknown 两色标渐变")
+        });
     for stop in &stops {
         let bg = parse_color(stop).unwrap_or_else(|| panic!("色标解析不了：{stop}"));
         let ratio = contrast(fg, bg);
@@ -1092,7 +1096,7 @@ fn ir_h2_02_light_tile_row_states_reach_4_5() {
     let tokens = read(TOKENS);
     // 合成模型的前提：名牌区 shade 恒 .96（改了这里要同步改 underlays）
     assert!(
-        tokens.contains("rgba(var(--hm-shade-rgb) / 0.96) 100%"),
+        tokens.contains("rgba(var(--hm-row-rgb) / 0.96) 100%"),
         "名牌区 shade 不再是 .96"
     );
     // 未知宝石底：两端色标（皮肤不改它，浅色 B 段也不覆盖）

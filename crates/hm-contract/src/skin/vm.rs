@@ -96,21 +96,37 @@ fn host_vm(skin: &SkinJson, s: &SkinSettings, overlay_opacity: f64, host: SkinHo
     }
 }
 
-fn hosts(s: &SkinSettings, overlay_opacity: f64, prefers_light: bool) -> SkinHostsVM {
+/// 当前系统明暗下，主窗与悬浮层共用的一次皮肤求值。
+pub fn skin_hosts_vm(s: &SkinSettings, overlay_opacity: f64, prefers_light: bool) -> SkinHostsVM {
     let skin = resolve_skin(s, prefers_light);
+    // 双态联动只切宿主配色，沿用用户的职业色、色盲方案和透明度。
+    // 高级 JSON 仍在各自色板上校验，使自定义覆盖、恢复上一个保持同一条路径。
+    let overlay_skin = if s.skin_preset == "linked" {
+        let overlay_settings = SkinSettings {
+            skin_preset: "dusk".to_owned(),
+            skin_base: SkinBase::Dark,
+            skin_bg_color: "#181a20".to_owned(),
+            skin_accent: "#73a2cc".to_owned(),
+            ..s.clone()
+        };
+        resolve_skin(&overlay_settings, false)
+    } else {
+        skin.clone()
+    };
     SkinHostsVM {
         main: host_vm(&skin, s, overlay_opacity, SkinHost::Main),
-        overlay: host_vm(&skin, s, overlay_opacity, SkinHost::Overlay),
+        overlay: host_vm(&overlay_skin, s, overlay_opacity, SkinHost::Overlay),
     }
 }
 
 /// 皮肤设置（12 个 `skin*` 键）+ `overlayOpacity` → `AppState.skin`。
 #[must_use]
 pub fn skin_frame_vm(s: &SkinSettings, overlay_opacity: f64) -> SkinFrameVM {
-    let fixed = hosts(s, overlay_opacity, false);
+    let fixed = skin_hosts_vm(s, overlay_opacity, false);
     SkinFrameVM {
         main: fixed.main,
         overlay: fixed.overlay,
-        auto_light: (s.skin_base == SkinBase::Auto).then(|| hosts(s, overlay_opacity, true)),
+        auto_light: (s.skin_base == SkinBase::Auto)
+            .then(|| skin_hosts_vm(s, overlay_opacity, true)),
     }
 }

@@ -77,6 +77,9 @@ pub enum BgSubChipKind {
     /// 当前金币
     #[serde(rename = "gold")]
     Gold,
+    /// 本局神祇的实际攻击力 / 生命值
+    #[serde(rename = "deity")]
+    Deity,
 }
 
 /// 英雄名次 tile 的色档（类名 `bg-place <tone>`）：第 1 名 / 前四（Duo 前二）/ 其余。

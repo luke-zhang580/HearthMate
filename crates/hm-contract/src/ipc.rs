@@ -25,7 +25,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::match_views::ArchetypeCellVM;
-use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket, UiText, WlBarRowVM};
+use crate::types::{
+    CoinPlay, MatchMulliganViewVM, MatchPlayedCard, MatchSummaryBucket, MatchTimelinePlay, UiText,
+    WlBarRowVM,
+};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! ipc_contract {
@@ -141,45 +144,46 @@ ipc_contract! {
     }
 }
 
-/// 战绩页的一行：战绩记录 + `recordKey`（写备注 / 游标翻页用的稳定键）。
-///
-/// TS 形状是交叉类型 `MatchRecord & { recordKey?: string }`（渲染层按防御口径声明为可选，
-/// 宿主其实每行都给）；ts-rs 的 `flatten` 与 `optional_fields` 同用拿不准，于是整型覆写，
-/// 生成器按名字补 `MatchRecord` 的 import。序列化时记录字段在前、`recordKey` 在后，
-/// 与改造前「先序列化记录再追加键」同序。
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(
-    feature = "ts-export",
-    ts(
-        type = "MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM, bgHeroBaseId?: string }"
-    )
-)]
-pub struct MatchPageRow {
-    #[serde(flatten)]
-    pub record: MatchRecord,
-    #[serde(rename = "recordKey", skip_serializing_if = "Option::is_none")]
-    pub record_key: Option<String>,
-    /// 这一行来自归档（IR-E-09）：只在「含归档」范围、且记录不在活动集时为 `true`，否则缺省。
-    /// 归档是只追加的 JSONL，笔记写不进去——渲染层据此把笔记框改成只读并说明原因。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub archived: Option<bool>,
-    /// 单局「留牌对比」（WASM 批 2）：宿主从 `record.mulligan` 派生附上；起手为空（旧记录 / 战棋）时缺省。
-    #[serde(rename = "mulliganView", skip_serializing_if = "Option::is_none")]
-    pub mulligan_view: Option<MatchMulliganViewVM>,
-    /// 战棋局的基础英雄 id（r10 补缺：`record.bgHeroCardId` 去掉 `_SKIN_*` 后缀，口径同
-    /// `hm_core::bg::hero_picks::bg_hero_base_id` / TS `appMatches.ts` 的 `bgHeroBaseId`）：战绩表「我方」格据此悬停出
-    /// 英雄大图。非战棋局或没有英雄 id 时缺省。
-    #[serde(rename = "bgHeroBaseId", skip_serializing_if = "Option::is_none")]
-    pub bg_hero_base_id: Option<String>,
+ipc_contract! {
+    /// 战绩列表的轻量行。持久化记录、备注正文与回放数组只在展开时按键读取。
+    pub struct MatchPageRow {
+        pub record_key: String,
+        pub ts: i64,
+        pub result: String,
+        pub turns: i64,
+        pub duration_sec: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub game_type: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_class: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_class: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_place: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_hero_name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_hero_base_id: Option<String>,
+        /// 归档行只读；活动集不下发。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub archived: Option<bool>,
+        pub has_note: bool,
+    }
 }
 
 ipc_contract! {
-    /// `get-match-page` 的返回（R-28 游标分页）。字段顺序照抄原手拼 Map：`total`、`records`、`archived`。
+    /// `get-match-page`：首页、向前分页或有界增量。`reset` 时完全替换旧列表。
     pub struct MatchPageReply {
         /// 当前范围内命中筛选的总条数
         pub total: i64,
         pub records: Vec<MatchPageRow>,
+        /// 与本次查询同一存储快照的内容版本。
+        pub revision: u64,
+        pub reset: bool,
+        /// 增量先删除这些键，再按 `(ts, recordKey)` 插入 records；同键可同时出现在两处。
+        pub removed_keys: Vec<String>,
         /// 归档局数；**只在不含归档时出现**——「加载更早」据此判断后面还有没有东西可翻
         #[serde(skip_serializing_if = "Option::is_none")]
         pub archived: Option<i64>,
@@ -187,8 +191,67 @@ ipc_contract! {
 }
 
 ipc_contract! {
+    /// `get-match-detail`：按稳定键读取活动集或归档明细，未知持久化字段不向渲染层透传。
+    pub struct MatchDetailReply {
+        pub record_key: String,
+        pub revision: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub deck_name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub format_type: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub coin_play: Option<CoinPlay>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub note: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub mulligan_view: Option<MatchMulliganViewVM>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub timeline: Option<Vec<MatchTimelinePlay>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_played: Option<Vec<MatchPlayedCard>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_played: Option<Vec<MatchPlayedCard>>,
+        pub has_replay_source: bool,
+    }
+}
+
+ipc_contract! {
+    /// 官方构筑元数据中的备牌主人；未知子集不自动开放编辑。
+    #[derive(Eq)]
+    pub struct SideboardRule {
+        pub max_sideboard_cards: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub sideboard_subset: Option<String>,
+        pub sideboard_ignores_class: bool,
+        pub sideboard_cards_count_as_max: bool,
+    }
+}
+
+ipc_contract! {
+    /// 仅对官方分页实际覆盖的卡发送。缺省整个对象表示未核实，空对象表示已核实无特殊限制。
+    #[derive(Eq)]
+    pub struct DeckConstructionCard {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub copy_of_card_ids: Vec<i64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub banned_from_sideboard: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub primary_beast: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub sideboard: Option<SideboardRule>,
+    }
+}
+
+ipc_contract! {
     /// `search-cards` 的一张牌。
     pub struct SearchCardRow {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub construction: Option<DeckConstructionCard>,
+        /// 构筑符文需求；已知卡无符文时给零值，卡库信息缺失时缺省。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rune_cost: Option<crate::types::DeckRunes>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub deck_eligible: Option<bool>,
         /// 标准卡池事实；卡池过期或信息缺失时不作确定判断。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub standard_legal: Option<bool>,
@@ -363,27 +426,21 @@ mod tests {
         );
     }
 
-    /// 战绩行：记录字段平铺在前，`recordKey` 追加在后；反序列化能拆回来。
+    /// 列表契约不包含持久化记录的重型字段，稳定键必填。
     #[test]
-    fn match_page_row_flattens_the_record() {
+    fn match_page_row_contains_only_list_fields() {
         let row = MatchPageRow {
-            record: MatchRecord {
-                ts: 1,
-                result: "WON".into(),
-                turns: 7,
-                duration_sec: 300,
-                ..MatchRecord::default()
-            },
-            record_key: Some("k1".into()),
-            archived: None,
-            mulligan_view: None,
-            bg_hero_base_id: None,
+            ts: 1,
+            result: "WON".into(),
+            turns: 7,
+            duration_sec: 300,
+            record_key: "k1".into(),
+            ..MatchPageRow::default()
         };
         let json = serde_json::to_value(&row).expect("序列化");
         assert_eq!(json["ts"], json!(1));
         assert_eq!(json["recordKey"], json!("k1"));
-        let keys: Vec<&String> = json.as_object().expect("对象").keys().collect();
-        assert_eq!(keys.last().map(|k| k.as_str()), Some("recordKey"));
+        assert_eq!(json.as_object().expect("对象").len(), 6);
         let back: MatchPageRow = serde_json::from_value(json).expect("反序列化");
         assert_eq!(back, row);
     }
@@ -812,6 +869,34 @@ impl DeckStatsReply {
     }
 }
 
+/// 批量卡组战绩的一项查询；回包与输入保持同序，允许同一牌表用不同名称查历史回退。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct DeckStatsBatchQuery {
+    pub deck_code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck_name: Option<String>,
+}
+
+/// `get-deck-stats-batch` 成功回包；`stats[i]` 对应输入的第 i 项。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DeckStatsBatchReply {
+    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+    pub ok: bool,
+    pub stats: Vec<DeckStats>,
+}
+
+impl DeckStatsBatchReply {
+    #[must_use]
+    pub fn of(stats: Vec<DeckStats>) -> Self {
+        Self { ok: true, stats }
+    }
+}
+
 /* ───────────── 竞技场轮次行（`get-arena-runs` 的元素，IR2-C-05 / IR2-A-04） ───────────── */
 
 /// 竞技场选牌参考条目（`wr` 已是 0–100；原 `hm_data::cloud::parse::ArenaRefCard`）。
@@ -844,7 +929,7 @@ pub struct ArenaRefCard {
 }
 
 /// `get-arena-runs` 行上的一条备牌区（IR2-I-08）：[`crate::types::ArenaSideboardEntry`] 补上宿主查到的
-/// 卡名 / 费用 / 主人名，只列主人仍在这一轮牌表里的条目（`hm-app` 的 `arena_run_row`）。
+/// 卡名 / 费用 / 主人名，只列主人仍在这一轮牌表里的条目（`hm-data` 的 `ArenaViewBuilder`）。
 /// 「组卡时并入牌库」类已按份数并进同一行的 `picks`，渲染层对它只写一行出处说明、不再重复列卡。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -865,13 +950,10 @@ pub struct ArenaRunSideboardRow {
 }
 
 /// `get-arena-runs` 的一行：持久化的 [`crate::types::ArenaRun`] 各键，`picks` 换成逐抓评分，再挂上
-/// 宿主算的胜负、赛制、评分、统计口径与参考榜（`hm-app` 的 `Stores::build_arena_run_rows`）；
+/// 数据服务算的胜负、赛制、评分、统计口径与参考榜（`hm-data` 的 `ArenaViewBuilder`）；
 /// 进行中且内存读到三选一时另挂 `offer`（`get-arena-runs` 命令体）。
 ///
-/// 行此前由 `serde_json::to_value(run)` 逐键 `insert` 拼成、渲染层手写 `ArenaRunVM`——`statsContext`
-/// 宿主一直在下发、TS 没有（IR2-A-04 所说的已漂移）。现在形状以本类型为准：`hm-app` 的
-/// `arena_rows_conform_to_contract` 用例把真实构建出的行按本类型读回再写出，必须逐键相等（多一个未声明
-/// 的键、少一个必填键、类型不符都红）。
+/// 从领域输入直接构造本类型，宿主缓存、赛季过滤与 IPC 均使用类型化行；字段漂移由编译器检查。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(optional_fields))]
@@ -1258,6 +1340,15 @@ ipc_contract! {
     /// `decode-deck` 的一张牌：卡组码里的 dbfId / 份数 + 宿主从卡库补的明细。卡库没就绪时 `cardId` / `name`
     /// 为空串、`cost` 为 0（渲染层按 dbfId 降级显示）；稀有度 / 职业为空时缺省。
     pub struct DecodedDeckCard {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub construction: Option<DeckConstructionCard>,
+        #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+        pub card_type: Option<String>,
+        /// 与搜卡相同的构筑事实，导入初始英雄或衍生物也能明确提示。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rune_cost: Option<crate::types::DeckRunes>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub deck_eligible: Option<bool>,
         /// 标准卡池事实；卡池过期或信息缺失时不作确定判断。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub standard_legal: Option<bool>,
@@ -1301,6 +1392,9 @@ ipc_contract! {
         pub cards: Option<Vec<DecodedDeckCard>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sideboards: Option<Vec<DeckSideboardCard>>,
+        /// 备牌明细按 dbfId 去重；原始备牌的 owner/count 仍以上面的 sideboards 为准。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub sideboard_cards: Option<Vec<DecodedDeckCard>>,
         /// 首个英雄的职业（卡库查得到时）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hero_class: Option<String>,
@@ -1514,12 +1608,80 @@ impl DeleteBackupsReply {
     }
 }
 
+/// 恢复的三步操作；旧调用缺省只进入预览，不隐式确认覆盖。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum RestoreDataAction {
+    #[default]
+    Preview,
+    Confirm,
+    Cancel,
+}
+
 ipc_contract! {
-    /// `restore-data` 的回包（M8 / CR-44）：成功 `{ ok: true, restored, restarting: true }`（备份已暂存，宿主随即自动
+    /// `restore-data` 的 `opts`；`preClear` 只在预览时决定选择哪份备份。
+    pub struct RestoreDataOptions {
+        #[serde(default)]
+        pub action: RestoreDataAction,
+        #[serde(default)]
+        pub pre_clear: bool,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum RestoreEntryKind {
+    #[default]
+    File,
+    Tree,
+}
+
+ipc_contract! {
+    /// 要换入的文件或整棵目录；空目录也列出（会替换为空树）。
+    pub struct RestorePreviewEntry {
+        pub name: String,
+        pub kind: RestoreEntryKind,
+        pub bytes: u64,
+        pub replaces_current: bool,
+    }
+}
+
+ipc_contract! {
+    /// 沿用存储读取器容错规则，恢复时会跳过的坏行。
+    pub struct RestoreSkippedLines {
+        pub file: String,
+        pub lines: u64,
+    }
+}
+
+ipc_contract! {
+    /// 已复制并校验、尚未排期的恢复摘要；不把 WAL 行数误称为对局数。
+    pub struct RestorePreview {
+        pub source_name: String,
+        pub entries: Vec<RestorePreviewEntry>,
+        pub displaced: Vec<String>,
+        pub retained_trees: Vec<String>,
+        pub legacy: bool,
+        pub skipped_lines: Vec<RestoreSkippedLines>,
+        pub replaces_scheduled_restore: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub created_at: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub app_version: Option<String>,
+    }
+}
+
+ipc_contract! {
+    /// `restore-data` 的回包：预览 `{ok:true,preview}`，取消 `{ok:true}`；确认成功 `{ ok: true, restored, restarting: true }`（备份已暂存，宿主随即自动
     /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `invalid` / `forbidden`）。`invalid`（审阅 A01）=
     /// 备份没通过恢复前校验（损坏 / 不完整 / 与清单不配套 / 来自更新版本），什么都没改。
     pub struct RestoreDataReply {
         pub ok: bool,
+        /// 仅 preview 成功时返回；此时尚未写恢复标记、不会重启。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub preview: Option<Box<RestorePreview>>,
         /// 已暂存的文件名
         #[serde(skip_serializing_if = "Option::is_none")]
         pub restored: Option<Vec<String>>,
@@ -1543,10 +1705,30 @@ impl RestoreDataReply {
     pub fn staged(restored: Vec<String>) -> Self {
         Self {
             ok: true,
+            preview: None,
             restored: Some(restored),
             restarting: Some(true),
             error: None,
             reason: None,
+        }
+    }
+
+    /// 校验完毕，等待渲染层展示摘要后最终确认。
+    #[must_use]
+    pub fn prepared(preview: RestorePreview) -> Self {
+        Self {
+            ok: true,
+            preview: Some(Box::new(preview)),
+            ..Self::default()
+        }
+    }
+
+    /// 仅取消未排期的预览；已确认的恢复计划不受影响。
+    #[must_use]
+    pub fn cancelled() -> Self {
+        Self {
+            ok: true,
+            ..Self::default()
         }
     }
 
@@ -1763,12 +1945,17 @@ mod w0_typed_a_tests {
 
         // decode-deck：`{ ...ipcOk(), format, heroes, cards, sideboards, heroClass? }`
         let decoded = DecodeDeckReply {
+            sideboard_cards: None,
             ok: true,
             error: None,
             format: Some(2),
             heroes: Some(vec![637]),
             cards: Some(vec![
                 DecodedDeckCard {
+                    construction: None,
+                    card_type: None,
+                    rune_cost: None,
+                    deck_eligible: None,
                     standard_legal: None,
                     dbf_id: 315,
                     count: 2,
@@ -2150,6 +2337,52 @@ ipc_contract! {
     }
 }
 
+ipc_contract! {
+    /// `skin-evaluate-draft` 的纯输入；不读取已保存设置、不写入任何状态。
+    pub struct SkinDraftInput {
+        pub settings: crate::skin::SkinSettings,
+        pub overlay_opacity: f64,
+        pub prefers_light: bool,
+        pub restore_settings: Option<crate::skin::SkinSettings>,
+    }
+}
+
+ipc_contract! {
+    /// 草稿的求值结果。校验失败仍返回简单层 VM 与错误；调用方决定是否保存。
+    pub struct SkinDraftReply {
+        pub ok: bool,
+        pub main: crate::skin::SkinVM,
+        pub overlay: crate::skin::SkinVM,
+        /// 宿主已求出的透明度下限；滑杆只在此范围内即时调整 CSS。
+        pub overlay_min_alpha: f64,
+        pub valid: bool,
+        pub token_count: usize,
+        pub errors: Vec<crate::skin::SkinIssueVM>,
+        pub warnings: Vec<crate::skin::SkinIssueVM>,
+        pub live_warnings: Vec<crate::skin::SkinIssueVM>,
+        pub json: String,
+        pub simple_json: String,
+        pub name: String,
+        pub thumb: [String; 8],
+        pub restore_thumb: [String; 8],
+        pub bg_color: String,
+        pub bg_yielded: bool,
+        pub reset_bg_color: String,
+        /// 顺序为 dark / light / auto；None 表示切基底无需联动底色。
+        pub base_bg_colors: [Option<String>; 3],
+    }
+}
+
+ipc_contract! {
+    /// 内置预设的静态展示与应用补丁，只随 `skin-preset-list` 加载。
+    pub struct SkinBuiltinPreset {
+        pub id: String,
+        pub thumb: [String; 8],
+        #[cfg_attr(feature = "ts-export", ts(type = "Record<string, unknown>"))]
+        pub patch: serde_json::Map<String, serde_json::Value>,
+    }
+}
+
 impl SkinImportReply {
     /// `{ ok: true, error: null, json }`（宿主皮肤闸收下）
     #[must_use]
@@ -2195,6 +2428,8 @@ ipc_contract! {
         /// 恒 `true`
         #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
+        pub builtins: Vec<SkinBuiltinPreset>,
+        pub default_thumb: [String; 8],
     }
 }
 
@@ -2438,8 +2673,10 @@ mod w0_typed_b_tests {
                 schema_version: 1,
                 presets: vec![preset.clone()],
                 ok: true,
+                builtins: Vec::new(),
+                default_thumb: Default::default(),
             }),
-            r#"{"schemaVersion":1,"presets":[{"id":"p1","name":"夜","createdAt":1,"updatedAt":2}],"ok":true}"#,
+            r#"{"schemaVersion":1,"presets":[{"id":"p1","name":"夜","createdAt":1,"updatedAt":2}],"ok":true,"builtins":[],"defaultThumb":["","","","","","","",""]}"#,
         );
         round_trip(
             &IpcReply::Data(SkinPresetSelectionReply {

@@ -49,13 +49,14 @@ fn settings_with(patch: Value) -> Map<String, Value> {
     s
 }
 
-/// index.html 手写的两行 + 普通模式专属的两行 + Rust 新增的备份占用上限（用户 2026-10-11 裁定）：TS `SETTING_ROWS` 之外的 5 行。
-const NON_TS_ROWS: [&str; 5] = [
+/// 迁移之后新增的设置行，不参与旧版行结构对拍。
+const NON_TS_ROWS: [&str; 6] = [
     "set-detail-level",
     "set-expert-active",
     "set-ui-mode",
     "set-data-backup-row",
     "set-backup-quota",
+    "set-save-replay-snippets",
 ];
 
 /* ─────────────────────────────── 键覆盖（M-08 表驱动） ─────────────────────────────── */
@@ -100,16 +101,16 @@ fn every_schema_key_has_exactly_one_row_or_is_registered_hidden() {
     assert_eq!(with_key + hidden.len(), SETTING_SCHEMA.len());
     assert_eq!(
         SETTING_SCHEMA.len(),
-        105,
+        106,
         "SETTING_SCHEMA 键数变了：先给新键行或隐藏登记"
     );
 }
 
-/// 行数：TS `SETTING_ROWS` 74 行 + 手写 / 普通模式专属 4 行（扫描面不作数时红，同 TS「≥50 行」守卫）。
+/// 旧版 74 行与迁移后新增行均保留，避免设置入口在调整布局时丢失。
 #[test]
 fn row_table_ports_all_ts_rows_plus_host_rows() {
     let schema = schema();
-    assert_eq!(schema.rows.len(), 79);
+    assert_eq!(schema.rows.len(), 74 + NON_TS_ROWS.len());
     let ts_rows = schema
         .rows
         .iter()
@@ -363,8 +364,8 @@ fn color_rows_reset_to_factory_colors() {
     let schema = schema();
     let defaults = default_settings_map();
     for (id, key, ts_reset, dots) in [
-        ("set-skin-bg-color", "skinBgColor", "#151517", 0),
-        ("set-skin-accent", "skinAccent", "#3b8de0", 6),
+        ("set-skin-bg-color", "skinBgColor", "#f4f3ef", 0),
+        ("set-skin-accent", "skinAccent", "#3568d4", 6),
     ] {
         match &row(&schema, id).control {
             SettingControl::Color {
@@ -601,7 +602,11 @@ fn dep_rules_gate_the_rows_they_guard() {
     // 悬浮层组 / 模块组除总开关外全挂 dep-overlay（模块组 13 行、悬浮层组 17 行 + 档位行）
     for r in &schema.rows {
         let gated = matches!(r.group, SettingGroup::Overlay | SettingGroup::Modules)
-            && r.id != "set-overlay";
+            && r.id != "set-overlay"
+            || matches!(
+                r.id.as_str(),
+                "set-opacity" | "set-scale" | "set-font-scale"
+            );
         assert_eq!(
             r.deps.iter().any(|d| d.as_str() == "dep-overlay"),
             gated,
@@ -650,6 +655,7 @@ fn normal_mode_layout_ports_normal_rows() {
             "set-cloud-stats",
             "set-memory-reader",
             "set-updates",
+            "set-save-replay-snippets",
             "set-data-backup-row",
             "set-backup-quota",
             "set-expert-active",

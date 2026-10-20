@@ -1,10 +1,8 @@
 //! 渲染契约的**唯一来源**（D-1，推翻规格 §2.1 旧稿）：AppState 及其全部子 VM、AppSettings、
 //! 战绩 / 竞技场 / 卡组库记录、卡面详情。
 //!
-//! 最初是 `src/shared/types.ts` 的机械翻译；2026-09-23 起反过来——TS 类型由 hm-app 的
-//! `tests/ts_contract.rs` 用 ts-rs 从本文件生成到 `src/shared/contract/*.ts`（入库，前端
-//! import），手写的 `types.ts` 已删。改这里的类型要重新生成（`HM_TS_BLESS=1 cargo test -p hm-app
-//! --test ts_contract`），生成物与提交内容不一致时该测试失败。
+//! 宿主与 WASM 渲染层直接共享这些 Rust 类型。TypeScript 渲染层已归档，类型不再承担逐行
+//! 对位要求；`ts-export` 仅保留兼容性检查。更改线上形状时同步契约饱和夹具与消费者。
 //!
 //! 2026-09-24 起本文件在 `hm-contract`（原 `crates/hm-core/src/types.rs`，WASM 重写批 0）：
 //! 这里只放纯类型，`hm_core::types` 全量重导出、旧路径照旧可用。
@@ -192,6 +190,7 @@ pub enum DeckSource {
 
 contract! {
     /// 死亡骑士符文槽（`DeckVM.runes` / `DeckAnalysis.runes` 的内联对象）。
+    #[derive(Eq)]
     pub struct DeckRunes {
         pub blood: i64,
         pub frost: i64,
@@ -219,7 +218,7 @@ contract! {
         pub source: DeckSource,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub code: Option<String>,
-        /// 卡组英雄 dbfId：对局外按它反查职业，取构筑云统计（`Engine::constructed_cloud_keys`）。
+        /// 卡组英雄 dbfId：对局外按它反查职业，取构筑云统计上下文。
         /// **Rust 内部用，不上线**（C2-09：渲染层零读取，`#[serde(skip)]` 连带 ts-rs 一起跳过）。
         #[serde(skip)]
         pub hero_dbf: Option<i64>,
@@ -383,6 +382,11 @@ contract! {
         pub creator_card_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub creator_name: Option<String>,
+        /// 公开效果将此牌从牌库抽入手牌的来源；与 CREATOR 独立。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub drawer_card_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub drawer_name: Option<String>,
         /// 已在手中的**游戏回合**数（双方各走一次 = 1 回合；不是 TURN 半回合）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub turns_in_hand: Option<i64>,
@@ -570,6 +574,9 @@ contract! {
         pub pos: Option<i64>,
         // ── `& { seen: boolean }` ──
         pub seen: bool,
+        /// 已公开的原始牌库成员所确定的 Fabled 组合；仍未见的同组成员。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fabled: Option<bool>,
         // ── WP-4A / F1-09：逐张推测 ──
         /// 推测概率 0–1（原型核心牌先验 + 本机历史该原型对手的出现频率；**推测**，不是确定结论）。
         /// 已见的牌不给
@@ -930,6 +937,23 @@ contract! {
 }
 
 contract! {
+    /// CardDefs 中经标记的拼装组件文案；两半不是独立完整卡文。
+    pub struct AssembleComponentVM {
+        pub en: [String; 2],
+        pub zh: [String; 2],
+    }
+}
+
+contract! {
+    /// 已核实的组件范围。notice 明示尚未确认的配对限制，不能作为合法组合判断。
+    pub struct AssemblePoolVM {
+        pub game_build: String,
+        pub notice: String,
+        pub components: IndexMap<String, AssembleComponentVM>,
+    }
+}
+
+contract! {
     /// 对局动态关联（备牌区内容 / 受影响的牌 / 抽牌池 / 预言 / 生成池）。
     pub struct DynamicRelatedVM {
         pub kind: DynamicRelatedKind,
@@ -945,6 +969,8 @@ contract! {
         pub pool_source: Option<PoolSource>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub branches: Option<Vec<DynamicRelatedBranchVM>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub assemble: Option<AssemblePoolVM>,
     }
 }
 
@@ -986,7 +1012,7 @@ contract! {
 }
 
 contract! {
-    /// 机制计数器面板。字段与 TS `CountersVM` 逐条对应（57 组专用计数器 + 协同标志）。
+    /// 机制计数器面板：双方离散计数与协同标志。
     ///
     /// 全部数值字段都是**离散计数**，按口径用 `i64`；`*Synergy` 是 TS 里的 `boolean?`。
     pub struct CountersVM {
@@ -1363,12 +1389,30 @@ contract! {
         pub my_cthun_abilities_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_cthun_abilities_synergy: Option<bool>,
+        /// 本局召唤的亡语随从数（恩佐斯减费进度；缺省 0）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_deathrattle_summons: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_deathrattle_summons: Option<i64>,
+        /// 本局实际支付给随从的法力（亚煞极需 30；缺省 0）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_minion_mana: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_minion_mana: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_deathrattle_summons_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_deathrattle_summons_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_minion_mana_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_minion_mana_synergy: Option<bool>,
     }
 }
 
 /* ═════════════════════════ 场上持续物 ═════════════════════════ */
 
-/// `EffectVM.kind`：武器 / 任务进度 / 地标。
+/// `EffectVM.kind`：武器 / 任务进度 / 地标 / 永久玩家效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum EffectKind {
@@ -1379,6 +1423,8 @@ pub enum EffectKind {
     Quest,
     #[serde(rename = "location")]
     Location,
+    #[serde(rename = "permanent")]
+    Permanent,
 }
 
 contract! {
@@ -1388,6 +1434,9 @@ contract! {
         pub name: String,
         pub cost: i64,
         pub kind: EffectKind,
+        /// 同一永久效果的生效层数；仅可叠加且多于一层时写出。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub stacks: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub progress: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1723,6 +1772,11 @@ contract! {
         pub blood_gem_atk: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub blood_gem_health: Option<i64>,
+        /// 本地玩家神祇总身材（非加成）；日志尚未提供时缺省。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub deity_atk: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub deity_health: Option<i64>,
         /// 本局英雄有效生命曲线（按回合）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hp_curve: Option<Vec<BgHpCurvePointVM>>,
@@ -2714,6 +2768,9 @@ contract! {
 contract! {
     /// 卡牌库状态。
     pub struct CardsDbVM {
+        /// 当前已发布卡库快照的修订号，同数量 / 同 build 的内容更新也会变化。
+        #[serde(default)]
+        pub revision: u64,
         pub status: CardsDbStatus,
         pub locale: String,
         pub count: i64,
@@ -3130,10 +3187,14 @@ pub enum SpecialCounterId {
     Rafaam,
     /// 克苏恩技能已触发种数（黑暗帝国的统治，F1-01）
     CthunAbilities,
+    /// 恩佐斯：本局召唤的亡语随从数（F1-01）
+    DeathrattleSummons,
+    /// 亚煞极：本局施放随从实际消耗的法力（F1-01）
+    MinionMana,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 58] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 60] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -3194,6 +3255,8 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 58] = {
         C::Kindred,
         C::Rafaam,
         C::CthunAbilities,
+        C::DeathrattleSummons,
+        C::MinionMana,
     ]
 };
 
@@ -3211,7 +3274,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（105 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加隐藏键 mainWinBounds、2026-10-11 加 backupQuotaGb；r14 加、r15 U1 删悬浮层引擎试用隐藏键）。
+    /// 应用设置。新增字段须同步出厂值、设置校验与界面 schema；旧文件由设置迁移补默认值。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3300,6 +3363,8 @@ contract_custom_default! {
         pub check_updates: bool,
         /// 好友挑战（GT_VS_FRIEND）对局是否计入战绩；默认记录
         pub record_friendly_matches: bool,
+        /// 保存本机对局日志片段，用于逐回合复盘；关闭后保留已有片段。
+        pub save_replay_snippets: bool,
         /// HDT 式独立面板窗口（双屏）；开启时隐藏全屏悬浮层（主播模式遮罩除外）
         pub extra_windows: bool,
         /// 我方卡组独立窗口 bounds
@@ -3538,6 +3603,7 @@ impl Default for AppSettings {
             clipboard_notify: true,
             check_updates: false,
             record_friendly_matches: true,
+            save_replay_snippets: true,
             extra_windows: false,
             extra_win_deck_bounds: ExtraWinBounds {
                 x: -1.0,
@@ -3593,15 +3659,15 @@ impl Default for AppSettings {
             // 皮肤出厂值与 shared/skin.SKIN_SETTING_DEFAULTS（「恢复默认外观」吃那一份）同值：
             // 本段 ↔ 出厂设置夹具由 hm-app settings_compat 锁，TS 常量 ↔ 夹具由
             // src/test/sharedModules.test「IR-G3-02 ③」锁
-            skin_preset: "slate".to_string(),
-            skin_base: SkinBase::Dark,
+            skin_preset: "linked".to_string(),
+            skin_base: SkinBase::Light,
             skin_bg_mode: SkinBgMode::Color,
-            skin_bg_color: "#151517".to_string(),
+            skin_bg_color: "#f4f3ef".to_string(),
             skin_bg_image: String::new(),
             skin_bg_mask: 0.55,
             skin_bg_blur: 6.0,
             skin_bg_fit: SkinBgFit::Cover,
-            skin_accent: "#3b8de0".to_string(),
+            skin_accent: "#3568d4".to_string(),
             skin_class_scheme: SkinClassScheme::Wow,
             skin_semantic_scheme: SkinSemanticScheme::Default,
             skin_advanced_json: "{}".to_string(),
@@ -3909,6 +3975,9 @@ contract! {
         pub ts: i64,
         /// 折线分（TS `matchRankScore`）：非传说 = StarLevel 1–50，传说 = 20051 − 名次（恒高于任何非传说）
         pub score: i64,
+        /// 数据表与提示使用可读段位；不向用户暴露折线内部的排序分。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub label: Option<RankLabelVM>,
     }
 }
 
@@ -4273,7 +4342,7 @@ contract! {
 
 contract! {
     /// 单局「留牌对比」（WASM 批 2；TS `matchInsights.ts` 的 `mulliganDecisions` / `mulliganDrawn` /
-    /// `mulliganAdviceAgreement`）：`get-match-page` 的行（`MatchPageRow.mulliganView`）由宿主从
+    /// `mulliganAdviceAgreement`）：`get-match-detail` 的明细（`MatchDetailReply.mulliganView`）由宿主从
     /// `MatchRecord.mulligan` 派生附上；起手为空（旧记录 / 战棋）时整项缺省。
     pub struct MatchMulliganViewVM {
         /// 起手逐张，按发牌顺序

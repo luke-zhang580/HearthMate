@@ -892,9 +892,83 @@ pub fn skin_to_css_vars(
     status_vars(&cx, &mut out, &sem, &accent, &mut guard);
     stage_vars(&cx, &mut out, &sem);
     tail_vars(&cx, &mut out);
+    if matches!(skin.name.as_str(), "alabaster" | "dusk" | "linked") {
+        design_surfaces(&cx, &mut out);
+    }
     if guard.fixed > 0 {
         let n = guard.fixed as f64;
         guard.warn(SkinIssue::num(Code::ContrastFixed, "n", n));
     }
     out.0
+}
+
+/// 新版实心卡片与半透明面板分别取色；不让旧的薄叠加层冲淡宣纸白。
+fn design_surfaces(cx: &Ctx<'_>, out: &mut Out) {
+    let light = cx.text_base == SkinTone::Light;
+    let pick = |dark: &str, pale: &str| {
+        if light {
+            pale.to_owned()
+        } else {
+            dark.to_owned()
+        }
+    };
+    for (key, dark, pale) in [
+        ("--hm-surface-1", "#20242c", "#ffffff"),
+        ("--hm-surface-3", "#2b303b", "#f0eee8"),
+        (
+            "--hm-surface-hover",
+            "rgba(236,234,228,.06)",
+            "rgba(26,25,23,.045)",
+        ),
+        (
+            "--hm-surface-active",
+            "rgba(115,162,204,.16)",
+            "rgba(53,104,212,.10)",
+        ),
+        (
+            "--hm-panel-head",
+            "rgba(30,34,42,.92)",
+            "rgba(240,238,230,.95)",
+        ),
+        ("--hm-pop-bg", "rgba(28,32,40,.98)", "rgba(252,251,248,.98)"),
+        ("--hm-gold", "#d4a459", "#b67d1e"),
+        (
+            "--hm-gold-soft",
+            "rgba(212,164,89,.16)",
+            "rgba(182,125,30,.12)",
+        ),
+        (
+            "--hm-gold-line",
+            "rgba(212,164,89,.42)",
+            "rgba(182,125,30,.38)",
+        ),
+        ("--hm-gem-unknown", "#303640", "#e5e2d9"),
+        ("--hm-gem-common", "#4a5568", "#5a6578"),
+        ("--hm-gem-rare", "#2f66a8", "#2b62a8"),
+        ("--hm-gem-epic", "#6e479e", "#6b449c"),
+        (
+            "--hm-gem-legendary",
+            "linear-gradient(145deg, #d09438, #9e6316)",
+            "linear-gradient(145deg, #d09438, #9e6316)",
+        ),
+        ("--hm-design-row-bg", "rgb(34 38 48)", "rgb(255 255 255)"),
+        (
+            "--hm-shadow-1",
+            "0 4px 16px rgba(0,0,0,.28)",
+            "0 2px 10px rgba(26,25,23,.05), 0 1px 2px rgba(26,25,23,.04)",
+        ),
+        (
+            "--hm-shadow-pop",
+            "0 16px 40px rgba(0,0,0,.52), 0 2px 8px rgba(0,0,0,.32)",
+            "0 14px 34px rgba(26,25,23,.14), 0 2px 6px rgba(26,25,23,.08)",
+        ),
+    ] {
+        out.set(key, pick(dark, pale));
+    }
+    // 卡名已经使用明暗适配的正文色，无需旧版浅色主题的黑色底片。
+    out.set("--hm-tile-text-bg", "transparent");
+    out.set(
+        "--hm-text-shadow",
+        pick("0 1px 2px rgba(0,0,0,.35)", "0 0 4px rgba(255,255,255,.9)"),
+    );
 }

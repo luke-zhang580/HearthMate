@@ -1484,7 +1484,7 @@ pub enum RenderFailurePlan {
     /// WebView2 浏览器进程退出（IR2-D-01 ②）：环境已失效，reload / 原地补建都救不回来——整应用重启一次
     /// （主窗、悬浮层、面板一并重建）。同一进程里只给一次，其余 webview 的同一事件得 [`Self::AlreadyPending`]
     RestartApp,
-    /// 渲染进程未响应（审阅 A08）：不 reload、不重建，只把这扇窗的状态流置停写、待整份重发
+    /// 渲染进程初次未响应：先停写状态流、待整份重发；宿主另在恢复期内观察有效心跳，持续无响应才恢复窗口。
     /// （页面一时繁忙时继续往 Channel 里灌只会越积越多）；恢复靠渲染层的心跳确认，真正退出时另有事件
     StallStream,
     /// 不处理（附理由，进日志）
@@ -1501,7 +1501,7 @@ pub const SKIP_UNKNOWN_WINDOW: &str = "不是本应用登记的窗口";
 /// 只有「浏览器进程退出」（整个 WebView2 环境没了，每扇 webview 各报一次）与「渲染进程退出」
 /// （崩溃 / 被杀 / OOM）需要恢复：渲染进程退出时主窗 reload，悬浮层 / 面板销毁后补建；浏览器进程退出时
 /// 环境已失效，整应用重启一次（[`WindowRecovery::on_browser_process_exited`]，真机缺陷 #1）。「渲染进程未响应」可能只是
-/// 一时繁忙：本应用的窗口一律只停写状态流（[`RenderFailurePlan::StallStream`]，审阅 A08），不动页面。
+/// 一时繁忙：先停写状态流（[`RenderFailurePlan::StallStream`]）；宿主恢复期结束仍无有效心跳时，再按渲染失败恢复。
 /// 退出中一律不动。
 pub fn render_failure_plan(
     label: &str,
@@ -2472,7 +2472,7 @@ mod tests {
     }
 
     /// IR2-D-01：伪造 `ProcessFailed` 事件——主窗走 reload（防抖、60 s 内至多 5 次，超限停手且只告警
-    /// 一次，过了时间窗再恢复），悬浮层 / 面板走销毁重建，退出中与自愈子进程不动；未响应只停写状态流（审阅 A08）。
+    /// 一次，过了时间窗再恢复），悬浮层 / 面板走销毁重建，退出中与自愈子进程不动；初次未响应先停写状态流。
     #[test]
     fn render_process_failures_reload_main_rebuild_overlays_and_stop_on_storm() {
         use super::{
@@ -2560,7 +2560,7 @@ mod tests {
             P::Skip(SKIP_QUITTING),
             "退出中不补建"
         );
-        // 审阅 A08：未响应不 reload、不重建，本应用的窗口一律只停写状态流；不占主窗 reload 的配额
+        // 初次未响应先停写状态流，不占主窗 reload 配额；持续无心跳的后续恢复由宿主计时器发起。
         rec.fire_main_reload(); // 70 s 那次 reload 到点
         let hung = RenderProcessFailure {
             kind: k::RENDER_PROCESS_UNRESPONSIVE,

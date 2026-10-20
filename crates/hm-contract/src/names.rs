@@ -76,6 +76,8 @@ impl SpecialCounterId {
             C::Kindred => "kindred",
             C::Rafaam => "rafaam",
             C::CthunAbilities => "cthunAbilities",
+            C::DeathrattleSummons => "deathrattleSummons",
+            C::MinionMana => "minionMana",
         }
     }
 

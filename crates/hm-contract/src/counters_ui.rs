@@ -151,7 +151,9 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::LibramReduction
         | C::Herald
         | C::Rafaam
-        | C::CthunAbilities => S::Card,
+        | C::CthunAbilities
+        | C::DeathrattleSummons
+        | C::MinionMana => S::Card,
     }
 }
 
@@ -399,7 +401,7 @@ pub struct CounterTableVM {
     pub sections: Vec<CounterSectionVM>,
     /// 全组已改动的行数
     pub changed: usize,
-    /// `#counter-modes-changed`：`fmtPlural('settings.counterChanged', changed, {rest})`，`rest` = 57 − changed
+    /// `#counter-modes-changed`：`fmtPlural('settings.counterChanged', changed, {rest})`，`rest` 为未改动项数。
     pub note: UiText,
 }
 
@@ -547,8 +549,8 @@ mod tests {
         let totals: Vec<usize> = table.sections.iter().map(|s| s.total).collect();
         assert_eq!(
             totals,
-            // F1-01（37.0）：cthunAbilities 归最后一节（卡牌）（20 → 21）
-            vec![3, 16, 7, 11, 21],
+            // F1-01：克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节。
+            vec![3, 16, 7, 11, 23],
             "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
         );
         // 节内行序 = SPECIAL_COUNTER_IDS 的顺序（TS 逐个 append 进所属小节）
@@ -614,7 +616,7 @@ mod tests {
         assert_eq!(table.changed, 2);
         assert_eq!(
             table.note,
-            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("56"))])
+            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("58"))])
         );
     }
 

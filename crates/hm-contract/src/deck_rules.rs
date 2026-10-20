@@ -52,6 +52,10 @@
 use core::cmp::Ordering;
 
 use crate::ipc::{DecodedDeckCard, SearchCardRow};
+use crate::types::DeckRunes;
+
+mod sideboards;
+pub use sideboards::*;
 
 /// 标准卡组 30 张：`n / cap` 文案在总量 ≤30 时的分母，也是「未完成」判定的门槛。
 pub const DECK_STANDARD_SIZE: i64 = 30;
@@ -106,6 +110,11 @@ pub fn is_builder_class(klass: &str) -> bool {
 /// 规则函数只读 `dbf_id` / `count` / `card_class` / `classes`（份数上限另按调用方给的稀有度），其余字段供渲染与排序。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DraftCard {
+    pub construction: Option<crate::ipc::DeckConstructionCard>,
+    pub card_type: Option<String>,
+    /// 已知卡无符文为全零；缺省表示尚无卡库事实。
+    pub rune_cost: Option<DeckRunes>,
+    pub deck_eligible: Option<bool>,
     /// cardId；卡库缺这张时是 dbfId 的十进制串
     pub card_id: String,
     /// 卡名；卡库缺这张时是 `#dbfId`（与 Rust 卡组 VM 同口径，NEW-core-data-04）
@@ -134,6 +143,10 @@ impl DraftCard {
     pub fn from_search_row(row: &SearchCardRow) -> Option<Self> {
         let dbf_id = row.dbf_id.filter(|&d| d != 0)?;
         Some(Self {
+            construction: row.construction.clone(),
+            card_type: row.card_type.clone(),
+            rune_cost: row.rune_cost.clone(),
+            deck_eligible: row.deck_eligible,
             card_id: row.card_id.clone(),
             name: row.name.clone(),
             cost: row.cost,
@@ -153,6 +166,10 @@ impl DraftCard {
     pub fn from_decoded(card: &DecodedDeckCard) -> Self {
         let dbf_id = card.dbf_id;
         Self {
+            construction: card.construction.clone(),
+            card_type: card.card_type.clone(),
+            rune_cost: card.rune_cost.clone(),
+            deck_eligible: card.deck_eligible,
             card_id: if card.card_id.is_empty() {
                 dbf_id.to_string()
             } else {
@@ -176,7 +193,7 @@ impl DraftCard {
 
 /// 草稿问题（TS `BuilderDraftProblem`，即「合法性七问题」）。
 ///
-/// 前五个挡编码（[`DraftProblem::blocks_encoding`]），后两个只说明「能编码但不是合法卡组」。
+/// 前五个挡编码（[`DraftProblem::blocks_encoding`]），其余保留可编码草稿并说明游戏规则问题。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DraftProblem {
     /// 草稿为空
@@ -191,12 +208,18 @@ pub enum DraftProblem {
     BadCount,
     /// 有非中立牌不属于所选职业
     ClassConflict,
-    /// 非空但不足 [`DECK_STANDARD_SIZE`] 张
+    /// 非空但不满足当前主牌的 30/40 张要求
     Incomplete,
     /// 同一 dbfId 聚合后超过已知稀有度的副本上限。
     CopiesExceeded,
     /// 已知不属于所选格式的卡牌。
     FormatConflict,
+    /// 三种符文分别取全副牌最高需求后，总数超过三个符文槽。
+    RuneConflict,
+    /// 初始英雄、英雄技能或其他不可收藏衍生物不能直接放入构筑主牌。
+    NotCollectible,
+    /// 备牌区模块不完整或不符合对应主牌的组合规则；仍允许保存草稿。
+    SideboardIncomplete,
     /// 缺少完整规则或事实，不能宣称通过全部游戏规则。
     UncheckedRules,
 }
@@ -215,6 +238,9 @@ impl DraftProblem {
             Self::Incomplete => "incomplete",
             Self::CopiesExceeded => "copiesExceeded",
             Self::FormatConflict => "formatConflict",
+            Self::RuneConflict => "runeConflict",
+            Self::NotCollectible => "notCollectible",
+            Self::SideboardIncomplete => "sideboardIncomplete",
             Self::UncheckedRules => "uncheckedRules",
         }
     }
@@ -319,19 +345,39 @@ pub fn max_copies(rarity: Option<&str>) -> i64 {
     }
 }
 
-/// `n / cap` 文案的分母：≤30 按标准卡组，超过按 40 张卡组（TS `builderCapFor`）。
+/// 主牌目标张数。雷纳索尔本体及核心重印均要求 40 张，不按当前张数猜扩容。
+/// 来源：官方卡牌 79767 / 30.6 核心回归公告（24145858）；备牌中的雷纳索尔不改变主牌张数。
 #[must_use]
-pub fn cap_for(total: i64) -> i64 {
-    if total <= DECK_STANDARD_SIZE {
-        DECK_STANDARD_SIZE
-    } else {
+pub fn cap_for(cards: &[DraftCard]) -> i64 {
+    if cards.iter().any(|c| {
+        c.count > 0
+            && (matches!(c.card_id.as_str(), "REV_018" | "CORE_REV_018")
+                || matches!(c.dbf_id, 79767 | 111689))
+    }) {
         DECK_MAX_SIZE
+    } else {
+        DECK_STANDARD_SIZE
     }
+}
+
+/// 每张牌的符文是准入需求，不按副本数相加；同色取最大值，再检查三个槽是否够用。
+/// 来源：官方 Death Knight Deep Dive（23852696）。
+#[must_use]
+pub fn draft_runes(cards: &[DraftCard]) -> DeckRunes {
+    let mut runes = DeckRunes::default();
+    for c in cards.iter().filter(|c| c.count > 0) {
+        if let Some(r) = &c.rune_cost {
+            runes.blood = runes.blood.max(r.blood);
+            runes.frost = runes.frost.max(r.frost);
+            runes.unholy = runes.unholy.max(r.unholy);
+        }
+    }
+    runes
 }
 
 /// 再加一张 `dbf_id` 能否放进草稿（TS `builderCanAdd`）。
 ///
-/// 总量满 → `Full`；草稿里第一条同 dbfId 的行已达 `max_copies(rarity)` → `Copies`（见 [`max_copies`]）。
+/// 总量满 → `Full`；草稿里全部同 dbfId 行的合计已达 `max_copies(rarity)` → `Copies`。
 /// `rarity` 取候选牌（搜索结果行）的稀有度。
 #[must_use]
 pub fn can_add(cards: &[DraftCard], dbf_id: i64, rarity: Option<&str>) -> AddVerdict {
@@ -340,8 +386,9 @@ pub fn can_add(cards: &[DraftCard], dbf_id: i64, rarity: Option<&str>) -> AddVer
     }
     let at_cap = cards
         .iter()
-        .find(|c| c.dbf_id == dbf_id)
-        .is_some_and(|c| c.count >= max_copies(rarity));
+        .filter(|c| c.dbf_id == dbf_id)
+        .fold(0_i64, |total, c| total.saturating_add(c.count))
+        >= max_copies(rarity);
     if at_cap {
         AddVerdict::Copies
     } else {
@@ -413,7 +460,7 @@ fn card_class_conflicts(card: &DraftCard, want: &str) -> bool {
 /// 草稿的全部问题（TS `builderDraftProblems`）：编码成功 ≠ 合法卡组，两者分开判。
 ///
 /// 顺序固定：`NoClass`（职业去空白后为空）→ 编码预检的那一条（[`encode_problem`]）→ `ClassConflict` →
-/// `Incomplete`（非 30 张；扩容规则未确认）→ 副本问题 → 尚未检查的规则。
+/// `Incomplete`（不满足当前 30/40 张要求）→ 副本问题 → 符文/可收藏限制 → 尚未检查的规则。
 #[must_use]
 pub fn draft_problems(cards: &[DraftCard], klass: &str) -> Vec<DraftProblem> {
     let mut problems = Vec::new();
@@ -426,7 +473,7 @@ pub fn draft_problems(cards: &[DraftCard], klass: &str) -> Vec<DraftProblem> {
     if class_conflict(cards, klass) {
         problems.push(DraftProblem::ClassConflict);
     }
-    if draft_total(cards) > 0 && draft_total(cards) != DECK_STANDARD_SIZE {
+    if draft_total(cards) > 0 && draft_total(cards) != cap_for(cards) {
         problems.push(DraftProblem::Incomplete);
     }
     // 草稿至多几十张，直接合计同卡各行；不为 UI 的小表引入另一种有序树实例。
@@ -436,14 +483,30 @@ pub fn draft_problems(cards: &[DraftCard], klass: &str) -> Vec<DraftProblem> {
                 .contains(&r.to_ascii_uppercase().as_str())
                 && cards
                     .iter()
-                    .filter(|other| other.dbf_id == c.dbf_id)
+                    .filter(|other| same_deck_card(other, c))
                     .fold(0_i64, |total, other| total.saturating_add(other.count))
                     > max_copies(Some(r))
         })
     }) {
         problems.push(DraftProblem::CopiesExceeded);
     }
-    // 符文、特殊卡牌与扩容条件未实现；基础检查没有违规也不代表完整合法。
+    let runes = draft_runes(cards);
+    if klass.trim().eq_ignore_ascii_case("DEATHKNIGHT")
+        && runes
+            .blood
+            .saturating_add(runes.frost)
+            .saturating_add(runes.unholy)
+            > 3
+    {
+        problems.push(DraftProblem::RuneConflict);
+    }
+    if cards
+        .iter()
+        .any(|c| c.count > 0 && c.deck_eligible == Some(false))
+    {
+        problems.push(DraftProblem::NotCollectible);
+    }
+    // 特殊副本、禁用卡与主备牌限制尚未完整覆盖；基础检查通过不宣称全部游戏规则已通过。
     problems.push(DraftProblem::UncheckedRules);
     problems
 }
@@ -535,6 +598,15 @@ pub fn add_one(cards: &mut Vec<DraftCard>, card: &DraftCard) -> AddVerdict {
     let verdict = can_add(cards, card.dbf_id, rarity);
     if verdict != AddVerdict::Ok {
         return verdict;
+    }
+    if cards
+        .iter()
+        .filter(|c| same_deck_card(c, card))
+        .map(|c| c.count)
+        .sum::<i64>()
+        >= max_copies(rarity)
+    {
+        return AddVerdict::Copies;
     }
     let cap = max_copies(rarity);
     if let Some(exist) = cards.iter_mut().find(|c| c.dbf_id == card.dbf_id) {
@@ -655,9 +727,13 @@ mod tests {
         let full: Vec<DraftCard> = (1..=DECK_MAX_SIZE / 2).map(|i| card(i, 2)).collect();
         assert_eq!(draft_total(&full), DECK_MAX_SIZE);
         assert_eq!(can_add(&full, 999, None), AddVerdict::Full);
-        assert_eq!(cap_for(0), DECK_STANDARD_SIZE);
-        assert_eq!(cap_for(30), DECK_STANDARD_SIZE);
-        assert_eq!(cap_for(31), DECK_MAX_SIZE);
+        assert_eq!(cap_for(&[]), DECK_STANDARD_SIZE);
+        assert_eq!(cap_for(&full), DECK_STANDARD_SIZE);
+        assert_eq!(cap_for(&[card(79767, 1)]), DECK_MAX_SIZE);
+        assert_eq!(
+            can_add(&[card(1, 1), card(1, 1)], 1, None),
+            AddVerdict::Copies
+        );
     }
 
     /// 稀有度比较不分大小写（TS 先 `toUpperCase()`）；空串按非传说。
@@ -1077,6 +1153,9 @@ mod tests {
     #[test]
     fn add_and_remove_follow_the_builder_flow() {
         let row = |dbf: Option<i64>, rarity: Option<&str>| SearchCardRow {
+            construction: None,
+            rune_cost: None,
+            deck_eligible: None,
             standard_legal: None,
             card_id: "EX1_021".to_string(),
             name: "传说甲".to_string(),
@@ -1216,6 +1295,66 @@ mod tests {
             assert_eq!(p.contains(&DraftProblem::Incomplete), n != 30, "{n}");
             assert!(!is_legal_deck(&p), "未覆盖的规则不得判通过：{n}");
         }
+        for (id, dbf) in [("REV_018", 79767), ("CORE_REV_018", 111689)] {
+            let mut cards: Vec<_> = (1..40).map(|n| card(n, 1)).collect();
+            cards.push(DraftCard {
+                card_id: id.into(),
+                ..card(dbf, 1)
+            });
+            assert_eq!(cap_for(&cards), 40);
+            assert!(!draft_problems(&cards, "MAGE").contains(&DraftProblem::Incomplete));
+            cards.truncate(30);
+            assert_eq!(cap_for(&cards), 30, "移除雷纳索尔即回到30张");
+            assert!(!draft_problems(&cards, "MAGE").contains(&DraftProblem::Incomplete));
+            cards[0] = DraftCard {
+                card_id: id.into(),
+                ..card(dbf, 1)
+            };
+            assert!(draft_problems(&cards, "MAGE").contains(&DraftProblem::Incomplete));
+        }
+        let mut runes = vec![
+            DraftCard {
+                rune_cost: Some(DeckRunes {
+                    blood: 2,
+                    ..DeckRunes::default()
+                }),
+                ..card(1, 2)
+            },
+            DraftCard {
+                rune_cost: Some(DeckRunes {
+                    frost: 1,
+                    ..DeckRunes::default()
+                }),
+                ..card(2, 1)
+            },
+        ];
+        assert!(
+            !draft_problems(&runes, "DEATHKNIGHT").contains(&DraftProblem::RuneConflict),
+            "同色与副本不累加"
+        );
+        runes.push(DraftCard {
+            rune_cost: Some(DeckRunes {
+                unholy: 1,
+                ..DeckRunes::default()
+            }),
+            ..card(3, 1)
+        });
+        let problems = draft_problems(&runes, "DEATHKNIGHT");
+        assert!(problems.contains(&DraftProblem::RuneConflict));
+        assert!(can_encode(&problems), "符文冲突仍可保存草稿");
+        assert!(
+            !draft_problems(&runes, "HUNTER").contains(&DraftProblem::RuneConflict),
+            "其他职业不受死亡骑士符文槽限制"
+        );
+        runes.pop();
+        assert!(!draft_problems(&runes, "DEATHKNIGHT").contains(&DraftProblem::RuneConflict));
+        let mut hero = DraftCard {
+            deck_eligible: Some(false),
+            ..card(637, 1)
+        };
+        assert!(draft_problems(&[hero.clone()], "MAGE").contains(&DraftProblem::NotCollectible));
+        hero.deck_eligible = Some(true);
+        assert!(!draft_problems(&[hero], "MAGE").contains(&DraftProblem::NotCollectible));
         for (rarity, copies) in [("COMMON", 3), ("LEGENDARY", 2)] {
             let rows: Vec<_> = (0..copies)
                 .map(|_| DraftCard {
@@ -1249,5 +1388,151 @@ mod tests {
         assert!(!is_legal_deck(&draft_problems_for_format(
             &unknown, "MAGE", 4
         )));
+
+        assert_sideboard_configurations();
+    }
+
+    fn assert_sideboard_configurations() {
+        let module = |card| crate::ipc::DeckSideboardCard {
+            card,
+            owner: ZILLIAX_DBF,
+            count: 1,
+        };
+        let mut sideboards = vec![module(104944), module(104951), module(112530)];
+        assert!(zilliax_complete(&sideboards), "两个不同功能模块加一个外观");
+        sideboards.push(crate::ipc::DeckSideboardCard {
+            card: -1,
+            owner: 90749,
+            count: 99,
+        });
+        assert!(zilliax_complete(&sideboards), "其他主牌的备牌不参与判定");
+        sideboards[1] = module(104944);
+        assert!(!zilliax_complete(&sideboards), "重复功能模块不合法");
+        sideboards[1] = module(104951);
+        sideboards[2] = module(999999);
+        assert!(!zilliax_complete(&sideboards), "未知模块不能替代外观");
+        sideboards[2] = module(110440);
+        for count in [0, 2] {
+            sideboards[2].count = count;
+            assert!(!zilliax_complete(&sideboards), "模块必须恰好一份");
+        }
+        sideboards[2].count = 1;
+        assert!(!zilliax_complete(&sideboards[..2]), "缺少外观未完成");
+        sideboards.push(module(110441));
+        assert!(!zilliax_complete(&sideboards), "外观超量未完成");
+        assert!(!zilliax_complete(&[]));
+        assert_eq!(
+            zilliax_module(104944).map(|m| m.card_id),
+            Some("TOY_330t92")
+        );
+        assert!(zilliax_module(999999).is_none());
+        assert_eq!(
+            DraftProblem::SideboardIncomplete.as_str(),
+            "sideboardIncomplete"
+        );
+        assert!(can_encode(&[DraftProblem::SideboardIncomplete]));
+        assert!(!is_legal_deck(&[DraftProblem::SideboardIncomplete]));
+
+        use crate::ipc::{DeckConstructionCard, SideboardRule};
+        let owner = |dbf, subset: Option<&str>, max, ignores, exclusive| DraftCard {
+            dbf_id: dbf,
+            count: 1,
+            construction: Some(DeckConstructionCard {
+                sideboard: Some(SideboardRule {
+                    max_sideboard_cards: max,
+                    sideboard_subset: subset.map(str::to_owned),
+                    sideboard_ignores_class: ignores,
+                    sideboard_cards_count_as_max: exclusive,
+                }),
+                ..DeckConstructionCard::default()
+            }),
+            ..DraftCard::default()
+        };
+        let etc = owner(ETC_DBF, None, 3, false, false);
+        let beatrix = owner(BEATRIX_DBF, Some("2-cost-minions"), 1, false, true);
+        let king = owner(KING_DBF, Some("non-hunter-beast"), 3, true, false);
+        let mut candidate = DraftCard {
+            dbf_id: 700,
+            count: 1,
+            cost: 2,
+            card_type: Some("MINION".into()),
+            card_class: Some("NEUTRAL".into()),
+            rarity: Some("COMMON".into()),
+            deck_eligible: Some(true),
+            standard_legal: Some(true),
+            construction: Some(DeckConstructionCard {
+                primary_beast: true,
+                copy_of_card_ids: vec![701],
+                ..DeckConstructionCard::default()
+            }),
+            ..DraftCard::default()
+        };
+        for owner in [&etc, &beatrix, &king] {
+            assert_eq!(sideboard_candidate(owner, &candidate, "PALADIN", 2), Ok(()));
+        }
+        candidate.card_class = Some("HUNTER".into());
+        assert_eq!(
+            sideboard_candidate(&king, &candidate, "HUNTER", 2),
+            Err(SideboardIssue::Candidate)
+        );
+        candidate.card_class = Some("NEUTRAL".into());
+        candidate
+            .construction
+            .as_mut()
+            .unwrap()
+            .banned_from_sideboard = true;
+        assert_eq!(
+            sideboard_candidate(&etc, &candidate, "PALADIN", 2),
+            Err(SideboardIssue::Banned)
+        );
+        candidate
+            .construction
+            .as_mut()
+            .unwrap()
+            .banned_from_sideboard = false;
+        let reprint = DraftCard {
+            dbf_id: 701,
+            count: 2,
+            ..candidate.clone()
+        };
+        assert_eq!(
+            sideboard_copy_issue(
+                std::slice::from_ref(&reprint),
+                &[],
+                &[],
+                &candidate,
+                Some(ETC_DBF)
+            ),
+            Some(SideboardIssue::Copies)
+        );
+        assert_eq!(
+            sideboard_copy_issue(&[reprint], &[], &[], &candidate, Some(BEATRIX_DBF)),
+            Some(SideboardIssue::MoveMain)
+        );
+        let row = crate::ipc::DeckSideboardCard {
+            card: 700,
+            owner: BEATRIX_DBF,
+            count: 1,
+        };
+        assert_eq!(
+            sideboard_group_issue(
+                &[beatrix],
+                std::slice::from_ref(&row),
+                &[candidate.clone()],
+                BEATRIX_DBF,
+                "PALADIN",
+                2
+            ),
+            None
+        );
+        assert_eq!(
+            sideboard_copy_issue(&[], &[row], &[candidate.clone()], &candidate, None),
+            Some(SideboardIssue::Exclusive)
+        );
+        candidate.construction = None;
+        assert_eq!(
+            sideboard_candidate(&etc, &candidate, "PALADIN", 2),
+            Err(SideboardIssue::Unknown)
+        );
     }
 }

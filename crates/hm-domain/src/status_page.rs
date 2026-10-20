@@ -460,7 +460,7 @@ pub(crate) fn cn_fallback_err(raw: &str) -> UiText {
 /// 手填值没生效（被拒原因复述手填路径 +「已改用自动探测到的目录」），给「重新选择」——此前照常绿勾，
 /// 用户看不出设置里那条路径没被采用。
 fn hs_path_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
-    match hs.hs_path.as_deref() {
+    let mut line = match hs.hs_path.as_deref() {
         Some(path) if !path.is_empty() => {
             match hs.hs_path_rejected.as_deref().filter(|c| !c.is_empty()) {
                 Some(code) => Line::new(
@@ -480,7 +480,12 @@ fn hs_path_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
         // 空串：`??` 不回退，照写空串（JS 语义），档位按假值 err
         Some(path) => Line::new(StatusTone::Err, UiText::raw(path)).act(hs_path_act(hs)),
         None => Line::new(StatusTone::Err, hs_path_missing_text(hs, s)).act(hs_path_act(hs)),
+    };
+    // 首启旅程已经提供就地选目录动作，状态行只保留诊断，避免同一问题出现两个入口。
+    if !s.onboarding_done {
+        line.actions.clear();
     }
+    line
 }
 
 /// `hsPathRejectedCode`（`app.ts:211-214`）：只在确实没找到炉石时算数。
@@ -824,13 +829,27 @@ fn store_issue_text(issue: &StoreIssue) -> UiText {
 /// C8：本次运行有对局没能保存（`hs.lostMatches`）时同一行也露出（err），句末接「本次运行有 N 局没能保存」；
 /// 只有这一句（重试队列空着，丢在投递 panic 上）时动作是导出诊断包（详情在日志里），同追踪线程行。
 fn pending_matches_line(hs: &HsVM) -> Option<Line> {
+    let lost_at = hs
+        .lost_matches
+        .as_ref()
+        .filter(|l| l.count > 0 && l.last_at > 0)
+        .map(|l| {
+            UiText::with_vars(
+                "status.lostMatchesLastAt",
+                [("time", local_time(l.last_at))],
+            )
+        });
     let lost = hs
         .lost_matches
         .as_ref()
         .filter(|l| l.count > 0)
         .map(|l| UiText::plural("status.lostMatches", l.count, no_vars()));
     let Some(p) = hs.pending_match_writes.as_ref() else {
-        return lost.map(|text| Line::new(StatusTone::Err, text).act(diagnostics_act()));
+        return lost.map(|text| {
+            Line::new(StatusTone::Err, text)
+                .act(diagnostics_act())
+                .tip(lost_at)
+        });
     };
     let detail = UiText::with_vars(
         "status.pendingMatchesDetail",
@@ -858,7 +877,10 @@ fn pending_matches_line(hs: &HsVM) -> Option<Line> {
     Some(
         Line::new(tone, text)
             .act(act(StatusActionKind::OpenDataDir, "act.openDataDir"))
-            .tip(tip_of(p.spill_error.as_deref())),
+            .tip(match (tip_of(p.spill_error.as_deref()), lost_at) {
+                (Some(spill), Some(last)) => Some(UiText::join(vec![spill, last], "; ")),
+                (spill, last) => spill.or(last),
+            }),
     )
 }
 
@@ -926,7 +948,10 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     }
     let mut parts = Vec::new();
     if slow {
-        parts.push(k("status.net.slow"));
+        parts.push(match net.and_then(|n| n.slow_since) {
+            Some(since) => UiText::with_vars("status.net.slowSince", [("time", local_time(since))]),
+            None => k("status.net.slow"),
+        });
     }
     if let Some(err) = cn {
         parts.push(UiText::with_vars(
@@ -2112,6 +2137,7 @@ mod tests {
         assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Ok);
         assert_eq!(render(&page.hero.lead), "status.hero.ok");
         assert!(page.hero.fixes.is_empty());
+        assert!(fx.row("st-hspath").expect("恒在").actions.is_empty());
         assert_eq!(page.groups.len(), 4);
         assert!(page
             .groups
@@ -2269,6 +2295,17 @@ mod tests {
                 "act.goSettings",
                 Some("set-proxy-mode")
             )]
+        );
+        fx.hs.net_health.as_mut().expect("network").slow_since = Some(1_600_000_000_000);
+        assert_eq!(
+            fx.row("st-net").expect("slow").text,
+            UiText::join(
+                vec![UiText::with_vars(
+                    "status.net.slowSince",
+                    [("time", local_time(1_600_000_000_000))]
+                )],
+                " · "
+            )
         );
         fx.hs.net_health = Some(NetHealthVM::default());
         assert!(fx.row("st-net").is_none(), "slow 为假且无其它失败时收起");
@@ -2795,6 +2832,10 @@ mod tests {
         let mut fx = Fx::healthy();
         fx.hs.hs_path = None;
         fx.settings.onboarding_done = false;
+        assert!(fx.row("st-hspath").expect("恒在").actions.is_empty());
+        fx.hs.hs_path_rejected = Some("missing".into());
+        assert!(fx.row("st-hspath").expect("恒在").actions.is_empty());
+        fx.hs.hs_path_rejected = None;
         let vm = fx.vm();
         let onboarding = vm.onboarding.expect("引导");
         let page = vm.page.expect("整页");
@@ -2823,6 +2864,7 @@ mod tests {
         fx.hs.log_config_changed = Some(true);
         assert!(fx.row("st-logconfig").expect("恒在").actions.is_empty());
         fx.settings.onboarding_done = true;
+        assert_eq!(fx.row("st-hspath").expect("恒在").actions.len(), 1);
         assert_eq!(
             labels(&fx.row("st-logconfig").expect("恒在").actions),
             vec![(StatusActionKind::Recheck, "act.restarted", None)]

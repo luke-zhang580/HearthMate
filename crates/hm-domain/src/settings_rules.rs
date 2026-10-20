@@ -136,6 +136,7 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("clipboardNotify", SettingKind::Bool),
     ("checkUpdates", SettingKind::Bool),
     ("recordFriendlyMatches", SettingKind::Bool),
+    ("saveReplaySnippets", SettingKind::Bool),
     ("extraWindows", SettingKind::Bool),
     ("extraWinDeckBounds", SettingKind::Bounds),
     ("extraWinOppBounds", SettingKind::Bounds),

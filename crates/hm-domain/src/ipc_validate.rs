@@ -65,11 +65,25 @@ pub fn parse_include_archived(raw: Option<&Value>) -> bool {
     obj(raw).and_then(|o| o.get("includeArchived")) == Some(&Value::Bool(true))
 }
 
-/// `restore-data` 的 `opts`：`{ preClear: true }` = 直接恢复最新一份清除前备份（F2-13）；
-/// 其余（缺省 / 非对象 / 非严格 true）一律走目录选择器。
+/// `restore-data` 的 `opts`：旧调用缺省 preview；confirm/cancel 不接受 renderer 指定源目录。
 #[must_use]
-pub fn parse_restore_opts(raw: Option<&Value>) -> bool {
-    obj(raw).and_then(|o| o.get("preClear")) == Some(&Value::Bool(true))
+pub fn parse_restore_opts(raw: Option<&Value>) -> Option<hm_core::ipc::RestoreDataOptions> {
+    let opts = obj(raw);
+    let action = match opts.and_then(|o| o.get("action")) {
+        None => hm_core::ipc::RestoreDataAction::Preview,
+        Some(Value::String(value)) if value == "preview" => {
+            hm_core::ipc::RestoreDataAction::Preview
+        }
+        Some(Value::String(value)) if value == "confirm" => {
+            hm_core::ipc::RestoreDataAction::Confirm
+        }
+        Some(Value::String(value)) if value == "cancel" => hm_core::ipc::RestoreDataAction::Cancel,
+        _ => return None,
+    };
+    Some(hm_core::ipc::RestoreDataOptions {
+        action,
+        pre_clear: opts.and_then(|o| o.get("preClear")) == Some(&Value::Bool(true)),
+    })
 }
 
 /// `backup-data` 的 `includeReplays`（审阅 A03 跟进）：备份是否带回放片段整树。缺省带；仅严格 `false` 才不带——
@@ -120,7 +134,7 @@ fn is_month_key(s: &str) -> bool {
         && b[5..].iter().all(u8::is_ascii_digit)
 }
 
-/// TS `parseMatchFilter`：十个字段全部归一化，**从不拒收**（非对象 → 全空筛选 = 全量）。
+/// 战绩筛选字段全部归一化，**从不拒收**（非对象 → 全空筛选 = 全量）。
 #[must_use]
 pub fn parse_match_filter(raw: Option<&Value>) -> Value {
     let src = obj(raw);
@@ -144,6 +158,7 @@ pub fn parse_match_filter(raw: Option<&Value>) -> Value {
         "note": bounded_string(get("note"), MAX_IPC_FILTER_STR).trim(),
         "coinPlay": pick("coinPlay", &["coin", "play"]),
         "duration": pick("duration", &["short", "mid", "long"]),
+        "rankTier": pick("rankTier", &["bronze", "silver", "gold", "platinum", "diamond", "legend", "unknown"]),
     })
 }
 
@@ -173,6 +188,23 @@ pub fn parse_match_page_query(raw: Option<&Value>) -> Value {
         m.insert("offset".to_string(), json!(offset));
         m.insert("limit".to_string(), json!(limit));
         m.insert("before".to_string(), json!(before));
+        if let Some(src) = src {
+            if let Some(sort) = src.get("sort").and_then(Value::as_str) {
+                m.insert(
+                    "sort".to_owned(),
+                    json!(hm_core::match_sort::MatchSort::from_key(sort)),
+                );
+            }
+            for field in ["sinceRevision", "baseRevision"] {
+                if let Some(revision) = src.get(field).and_then(Value::as_u64) {
+                    m.insert(field.to_owned(), json!(revision));
+                }
+            }
+            let oldest = parse_match_key(src.get("oldestKey"));
+            if !oldest.is_empty() {
+                m.insert("oldestKey".to_owned(), json!(oldest));
+            }
+        }
     }
     out
 }
@@ -312,6 +344,27 @@ pub fn parse_deck_stats_query(raw: Option<&Value>) -> Value {
     })
 }
 
+/// 批量查询按输入保序；不丢弃坏行，避免回包与调用方的卡组错位。
+#[must_use]
+pub fn parse_deck_stats_batch_query(
+    raw: Option<&Value>,
+) -> Option<Vec<hm_core::ipc::DeckStatsBatchQuery>> {
+    raw?.as_array()?
+        .iter()
+        .map(|row| {
+            let row = row.as_object()?;
+            let code = bounded_string(row.get("deckCode"), MAX_IPC_DECK_TEXT);
+            let name = bounded_string(row.get("deckName"), MAX_IPC_NAME);
+            let code = code.trim();
+            let name = name.trim();
+            (!code.is_empty()).then(|| hm_core::ipc::DeckStatsBatchQuery {
+                deck_code: code.to_string(),
+                deck_name: (!name.is_empty()).then(|| name.to_string()),
+            })
+        })
+        .collect()
+}
+
 /// TS `parseCardSearch`：裸串按 `query`；六个字段全部归一化，从不拒收。
 #[must_use]
 pub fn parse_card_search(raw: Option<&Value>) -> Value {
@@ -328,14 +381,26 @@ pub fn parse_card_search(raw: Option<&Value>) -> Value {
     let ty = upper("type", 20);
     let cost = bounded_string(o.get("cost"), 8);
     let format = o.get("format").and_then(Value::as_i64).unwrap_or(0);
-    json!({
+    let mut parsed = json!({
         "query": bounded_string(o.get("query"), 80).trim(),
         "cardClass": if is_card_search_class(&card_class) { card_class } else { String::new() },
         "rarity": if CARD_SEARCH_RARITIES.contains(&rarity.as_str()) { rarity } else { String::new() },
         "type": if CARD_SEARCH_TYPES.contains(&ty.as_str()) { ty } else { String::new() },
         "cost": if is_card_cost(&cost) { cost } else { String::new() },
         "format": if format == 1 || format == 2 { format } else { 0 },
-    })
+    });
+    if let Some(owner) = positive_int(o.get("sideboardOwner")) {
+        parsed["sideboardOwner"] = owner.into();
+    }
+    // 已打开草稿随卡库版本批量重取事实，沿用搜索行契约；不是候选池查询。
+    if let Some(ids) = o.get("dbfIds").and_then(Value::as_array) {
+        let mut ids: Vec<i64> = ids.iter().filter_map(|v| positive_int(Some(v))).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.truncate(deck_rules::ENCODE_MAX_KINDS * 2);
+        parsed["dbfIds"] = json!(ids);
+    }
+    parsed
 }
 
 fn positive_int(v: Option<&Value>) -> Option<i64> {
@@ -751,13 +816,18 @@ mod tests {
     fn match_filter_normalizes_never_rejects() {
         let f = parse_match_filter(Some(&json!({
             "result": "WON", "month": "2026-09", "oppName": "  Bob  ",
-            "coinPlay": "coin", "duration": "bogus", "gameType": "x".repeat(200)
+            "coinPlay": "coin", "duration": "bogus", "gameType": "x".repeat(200), "rankTier": "diamond"
         })));
         assert_eq!(f["result"], json!("WON"));
         assert_eq!(f["month"], json!("2026-09"));
         assert_eq!(f["oppName"], json!("Bob"));
         assert_eq!(f["coinPlay"], json!("coin"));
         assert_eq!(f["duration"], json!(""));
+        assert_eq!(f["rankTier"], json!("diamond"));
+        assert_eq!(
+            parse_match_filter(Some(&json!({"rankTier": "bogus"})))["rankTier"],
+            json!("")
+        );
         assert_eq!(f["gameType"].as_str().expect("字符串").len(), 100);
         // 非对象 → 全空
         let empty = parse_match_filter(None);
@@ -870,6 +940,11 @@ mod tests {
         assert_eq!(bad["cost"], json!(""));
         assert_eq!(bad["format"], json!(0));
         assert_eq!(bad["rarity"], json!(""));
+        let ids = parse_card_search(Some(
+            &json!({"dbfIds":[2,1,2,0,"3",1.5],"sideboardOwner":90749}),
+        ));
+        assert_eq!(ids["dbfIds"], json!([1, 2]));
+        assert_eq!(ids["sideboardOwner"], 90749);
     }
 
     #[test]
@@ -882,6 +957,25 @@ mod tests {
         assert_eq!(q["deckCode"], json!("c"));
         assert_eq!(q["deckName"], json!("n"));
         assert_eq!(parse_deck_stats_query(None)["deckCode"], json!(""));
+        let batch = super::parse_deck_stats_batch_query(Some(&json!([
+            {"deckCode": " a ", "deckName": " n "}, {"deckCode": "b"}
+        ])))
+        .expect("批量查询");
+        assert_eq!(batch[0].deck_code, "a");
+        assert_eq!(batch[0].deck_name.as_deref(), Some("n"));
+        assert_eq!(batch[1].deck_code, "b");
+        assert_eq!(batch[1].deck_name, None);
+        assert_eq!(
+            super::parse_deck_stats_batch_query(Some(&json!([]))),
+            Some(vec![])
+        );
+        assert!(
+            super::parse_deck_stats_batch_query(Some(&json!([
+                {"deckCode": "a"}, {"deckCode": " "}
+            ])))
+            .is_none(),
+            "不能丢弃坏行导致索引错位"
+        );
     }
 
     #[test]

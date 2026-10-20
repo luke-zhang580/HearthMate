@@ -30,7 +30,9 @@ pub const fn resolve_skin_base(value: SkinBase, prefers_light: bool) -> SkinTone
 /// [`derive_simple`] 需要的设置切片：12 个 `skin*` 设置键（TS `SkinSettings`）。
 ///
 /// `Default` = 出厂值（TS `SKIN_SETTING_DEFAULTS`，与 `AppSettings::default()` 的皮肤段同值）。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct SkinSettings {
     pub skin_preset: String,
     pub skin_base: SkinBase,
@@ -49,15 +51,15 @@ pub struct SkinSettings {
 impl Default for SkinSettings {
     fn default() -> Self {
         SkinSettings {
-            skin_preset: "slate".to_string(),
-            skin_base: SkinBase::Dark,
+            skin_preset: "linked".to_string(),
+            skin_base: SkinBase::Light,
             skin_bg_mode: SkinBgMode::Color,
-            skin_bg_color: "#151517".to_string(),
+            skin_bg_color: "#f4f3ef".to_string(),
             skin_bg_image: String::new(),
             skin_bg_mask: 0.55,
             skin_bg_blur: 6.0,
             skin_bg_fit: SkinBgFit::Cover,
-            skin_accent: "#3b8de0".to_string(),
+            skin_accent: "#3568d4".to_string(),
             skin_class_scheme: SkinClassScheme::Wow,
             skin_semantic_scheme: SkinSemanticScheme::Default,
             skin_advanced_json: "{}".to_string(),
@@ -128,7 +130,12 @@ pub fn derive_simple(s: &SkinSettings, prefers_light: bool) -> SkinJson {
         }
     }
     skin.base = base;
-    fit_palette_to_base(&mut skin);
+    // 新主题的面板、舞台也随基底切换，避免浅色正文配深色舞台。
+    if matches!(s.base_preset(), "alabaster" | "dusk" | "linked") {
+        skin = super::presets::design_skin(s.base_preset(), base == SkinTone::Light);
+    } else {
+        fit_palette_to_base(&mut skin);
+    }
     skin.semantic.class_scheme = s.skin_class_scheme;
     skin.semantic.semantic_scheme = s.skin_semantic_scheme;
     if is_color(&s.skin_accent) {

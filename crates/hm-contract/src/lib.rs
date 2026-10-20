@@ -64,6 +64,9 @@ pub mod badges;
 /// 战绩页 / 卡组库卡片的展示投影（WASM 批 2 补缺，r10）：四宫格行、战棋统计卡、原型对阵格、名次色档。
 pub mod match_views;
 
+/// 战绩列表的全范围排序与稳定游标顺序，宿主和 WASM 使用同一规则。
+pub mod match_sort;
+
 /// 设置页宿主元数据（M-08，WASM 批 3）：行 / 控件 / 依赖规则 / 普通模式排布的契约类型，外加 `hm-ui` 设置页
 /// 直接调的依赖求值 / 档位判定等纯函数（无 IO，同 [`deck_rules`] 的例外）。宿主 `hm-app::settings::ui_schema`
 /// 填表、经 `get-settings-ui-schema` 下发；`hm-core` 经 `hm_core::settings_ui` 重导出。

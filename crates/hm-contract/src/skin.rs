@@ -81,7 +81,7 @@ pub use vars::{
     resolved_surface_tone, skin_to_css_vars, tile_surface_tone, FILL_MIN_CONTRAST,
     STAGE_STATUS_NAMES,
 };
-pub use vm::{resolve_skin, skin_frame_vm, SkinFrameVM, SkinHostsVM, SkinVM};
+pub use vm::{resolve_skin, skin_frame_vm, skin_hosts_vm, SkinFrameVM, SkinHostsVM, SkinVM};
 
 /// 高级层 JSON 的 schema 版本（高于它整份拒绝）。
 pub const SKIN_SCHEMA_VERSION: i64 = 1;
@@ -556,3 +556,6 @@ pub(crate) fn tone_of(value: &str) -> Option<SkinTone> {
     };
     Some(SkinTone::of_rgb(c))
 }
+
+/// 宿主只读草稿求值与预设展示数据。渲染端仅消费 IPC DTO。
+pub mod draft;
