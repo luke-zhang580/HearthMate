@@ -239,7 +239,8 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
 /// 采一份诊断快照（与 `get-state` 同口径）：数据面、引擎侧与状态流帧表锁外先采（S5：引擎只取引擎锁；
 /// 帧表锁不在 `Ctx` 锁内取），`HsVM` 在 `Ctx` 锁内组装。
 fn collect_state(ctx: &AppContext, iso: &str) -> Value {
-    let data = crate::app::DataPlane::collect(ctx);
+    let engine = ctx.engine().snapshot();
+    let data = crate::app::DataPlane::collect(ctx, &engine);
     // 限流闸与帧计数都住在上下文 / 存储里（C1-10），锁外先取好
     // 直接借上下文里的闸取快照，diagnostics 不向上引用 ipc（WP-2C B4）
     let renderer_log = ctx.renderer_log_gate(|g| g.stats());
@@ -248,14 +249,20 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
         .as_ref()
         .and_then(|s| serde_json::to_value(s).ok())
         .unwrap_or(Value::Null);
-    // 引擎侧：`hs` 四项 + 要从诊断包里脱敏掉的两个名字（我 / 对手），一次引擎持锁
-    let engine_hs = crate::app::EngineHsInput::collect(ctx.engine());
-    let (my_name, opp_name) = ctx
-        .engine()
-        .read(|e| (e.local_player_name(), e.tracker().opp_vm().name))
-        .unwrap_or_default();
+    // 诊断字段与用于脱敏的名字来自同一次完整发布。
+    let engine_hs = &engine.hs;
+    let (my_name, opp_name) = (
+        engine.local_player_name.clone(),
+        engine.snapshot.opp.name.clone(),
+    );
     // 审阅 A08：状态流的在途 / 停写 / 遗留（帧表锁单独取、马上放）
     let state_stream = ctx.frame_channels().diagnostics();
+    let (streamer_mode, settings) = ctx.read_settings(|c| {
+        (
+            c.settings.flag("streamerMode"),
+            crate::settings_state::HsSettings::of(&c.settings),
+        )
+    });
     let state = ctx.with(|c| {
         let mut known_names: Vec<String> = my_name.into_iter().collect();
         if let Some(opp) = opp_name {
@@ -264,8 +271,8 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
         DiagnosticsState {
             created_at: iso.to_string(),
             app_version: ctx.app_version().to_string(),
-            streamer_mode: c.settings.flag("streamerMode"),
-            hs: serde_json::to_value(crate::app::build_hs_vm_with(c, &engine_hs, &data))
+            streamer_mode,
+            hs: serde_json::to_value(crate::app::build_hs_vm_with(c, &settings, engine_hs, &data))
                 .unwrap_or(Value::Null),
             renderer_log,
             arena_deck_frame_stats,
@@ -302,8 +309,9 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_core::ipc::Diagnost
         Vec::new()
     };
     // E1-09：诊断包那份另对 proxyUrl / obsUrl 的账号密码打码（广播给渲染层的那份不动）
-    let redacted =
-        crate::settings::redact_settings_for_diagnostics(ctx.with(|c| c.settings.redacted()));
+    let redacted = crate::settings::redact_settings_for_diagnostics(
+        ctx.read_settings(|c| c.settings.redacted()),
+    );
     let env = collect_environment(app, &iso);
     let environment = diagnostics_environment_text(&env);
     let state = collect_state(&ctx, &iso);
@@ -397,12 +405,18 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
     let Some(ctx) = app.try_state::<AppContext>() else {
         return DiagnosticsEnvironment::default();
     };
+    let (locale, secret_backend) = ctx.read_settings(|c| {
+        (
+            c.i18n.lang().to_string(),
+            c.settings.secret_backend().to_string(),
+        )
+    });
     ctx.with(|c| DiagnosticsEnvironment {
         created_at: iso.to_string(),
         app_version: ctx.app_version().to_string(),
         platform: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
-        locale: c.i18n.lang().to_string(),
+        locale,
         user_data: ctx.paths().user_data.to_string_lossy().into_owned(),
         hs_path: Some(c.hs_install_dir.clone()).filter(|s| !s.is_empty()),
         logs_dir: c.watcher_logs_dir.clone(),
@@ -413,7 +427,7 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
             .map(|m| format!("{m:?}").to_lowercase()),
         // Tauri 版不再有侧车进程（规格 §2.4）
         memory_impl: "in-process (hm-memory lib)".to_string(),
-        secret_backend: c.settings.secret_backend().to_string(),
+        secret_backend,
         versions: environment_versions(ctx.update_repo()),
     })
 }

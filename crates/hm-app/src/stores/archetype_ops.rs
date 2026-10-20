@@ -7,9 +7,9 @@
 //! | 操作 | 取锁顺序 |
 //! | --- | --- |
 //! | 回填 | `archetypes` 读锁里克隆一份原型表（放锁）→ `matches`（逐条判定 + 一次压缩落盘） |
-//! | 历史索引 | `archetypes` 读锁看水位（放锁）→ `matches` 锁内建索引（纯内存，放锁）→ `archetypes` 写锁换上 |
-//! | 对阵矩阵 | `matches` 取修订号（放锁）→ `memo` 查（放锁）→ 未命中：`archetypes` 读锁取名字表（放锁）→ `matches` → `memo` 存 |
-//! | 刷新草稿 | `cloud_config` / `cloud` 短持取工作副本 → **锁外出网** → 读写文件都不持锁 |
+//! | 历史索引 | MatchService 发布快照 → `archetypes` 写锁按单调修订号换上共享历史表 |
+//! | 对阵矩阵 | 发布快照修订号 → `memo` 查（放锁）→ 未命中：`archetypes` 取名字表（放锁）→ MatchService 查询 → `memo` 存 |
+//! | 刷新草稿 | CloudService 取具体请求副本 → **锁外出网** → 读写文件都不持锁 |
 //! | 确认 / 撤销 | 锁外读写文件 → `archetypes` 写锁换库（只做 JSON 解析与编译，不做 IO） |
 
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ use hm_core::ipc::{
 use indexmap::IndexMap;
 use serde_json::Value;
 
-use hm_data::archetypes::classify::{backfill_opp_archetype, classify_opp_archetype};
+use hm_data::archetypes::classify::classify_opp_archetype;
 use hm_data::archetypes::db::{ArchetypeDb, ArchetypeLabel, ArchetypeOrigin};
 use hm_data::archetypes::draft::{
     build_refresh_draft, is_refresh_generated, library_digest, order_archetype_sources,
@@ -32,7 +32,6 @@ use hm_data::archetypes::draft::{
     LIBRARY_FILE, REFRESH_TOP_N,
 };
 use hm_data::archetypes::matrix::{ArchetypeLibraryInfo, ArchetypeMatrix};
-use hm_data::archetypes::predict::build_archetype_history;
 use hm_data::archetypes::refresh::{core_card_candidates, CoreCardCandidate};
 use hm_data::fs::{write_json_atomic, AtomicWriteOptions};
 use hm_data::matches::filter::MatchFilter;
@@ -86,6 +85,30 @@ fn effective_library(paths: &StorePaths) -> Option<Value> {
 /* ───────────────────────── Stores 上的入口 ───────────────────────── */
 
 impl Stores {
+    /// 新版卡库补得出的历史英雄职业：只认落库的英雄 ID，不用出牌或卡组猜职业。
+    pub fn backfill_match_classes(&self) -> usize {
+        let cards = self.cards_snapshot();
+        let classes = self
+            .matches()
+            .missing_class_heroes()
+            .into_iter()
+            .filter_map(|hero| cards.class_of(&hero).map(|class| (hero, class)))
+            .collect();
+        let result = self.matches().backfill_classes(&classes);
+        match result {
+            Ok(0) => 0,
+            Ok(count) => {
+                self.bump_arena_matches_revision();
+                tracing::info!("[matches] 历史英雄职业回填 {count} 条");
+                count
+            }
+            Err(error) => {
+                tracing::warn!("[matches] 历史英雄职业回填失败（保留原档，下次再试）：{error}");
+                0
+            }
+        }
+    }
+
     /// 重新装配原型库（刷新确认 / 撤销之后）：读盘在锁外，写锁里只做解析与编译；本机历史索引保留。
     pub fn reload_archetypes(&self) {
         let sources = archetype_sources(&self.paths);
@@ -94,7 +117,7 @@ impl Stores {
             let _ = load_sources_into(&mut db, &sources);
         }
         // 云分片的「原型库待更新」读的是库的补丁号：抬代际让分片记忆化失效
-        self.revisions.bump_cloud_generation();
+        self.revisions.bump_archetypes_revision();
     }
 
     /// 历史战绩离线回填对手原型（**只补缺**，见 `MatchStore::backfill_opp_archetypes`）；返回补了几条。
@@ -105,13 +128,11 @@ impl Stores {
         if db.is_empty() {
             return 0;
         }
-        let result = self.with_matches(|m| {
-            m.backfill_opp_archetypes(|r| backfill_opp_archetype(&db, r), usize::MAX)
-        });
+        let result = self.matches().backfill_archetypes(&db);
         match result {
             Ok(0) => 0,
             Ok(n) => {
-                self.bump_matches_revision();
+                self.bump_arena_matches_revision();
                 tracing::info!("[archetypes] 历史战绩回填对手原型 {n} 条");
                 n
             }
@@ -126,12 +147,16 @@ impl Stores {
     ///
     /// 水位是战绩版本号：持久化线程每批投完、今日战绩回喂时顺带调，版本号没动就立刻返回。
     pub fn refresh_archetype_history(&self) -> bool {
-        let revision = self.matches_revision();
-        if read_or_recover(&self.archetypes).history_revision() == Some(revision) {
+        let snapshot = self.match_snapshot();
+        let revision = snapshot.revision as i64;
+        let mut db = write_or_recover(&self.archetypes);
+        if db
+            .history_revision()
+            .is_some_and(|current| current >= revision)
+        {
             return false;
         }
-        let history = self.with_matches(|m| build_archetype_history(m.records()));
-        write_or_recover(&self.archetypes).set_history(history, revision);
+        db.set_history(Arc::clone(&snapshot.history), revision);
         true
     }
 
@@ -148,8 +173,8 @@ impl Stores {
         let short = archetype_lang(lang);
         let key = format!(
             "{}|{}|{}|{include_archived}|{short}",
-            self.with_matches(|m| m.revision()),
-            self.revisions.cloud_generation.load(Ordering::Relaxed),
+            self.matches_revision(),
+            self.revisions.archetypes_revision.load(Ordering::Relaxed),
             filter.cache_key(),
         );
         let cached = {
@@ -176,9 +201,9 @@ impl Stores {
             };
             (labels, library)
         };
-        let label_of = |id: &str| labels.get(id).cloned();
-        let mut out =
-            self.with_matches(|m| m.archetype_matrix(Some(filter), include_archived, &label_of));
+        let mut out = self
+            .matches()
+            .archetype_matrix(filter, include_archived, &labels);
         out.library = Some(library);
         let mut memo = lock_or_recover(&self.memo);
         memo.archetype_matrix = Some((key, out.clone()));
@@ -206,6 +231,7 @@ pub fn archetype_lang(lang: &str) -> &'static str {
 /// 启动后台回填：阻塞线程里跑，补到了就抬战绩版本号（渲染层按版本号重拉，历史索引随之重建）。
 pub fn spawn_archetype_backfill(stores: Arc<Stores>) {
     tauri::async_runtime::spawn_blocking(move || {
+        let _ = stores.backfill_match_classes();
         let _ = stores.backfill_opp_archetypes();
         let _ = stores.refresh_archetype_history();
     });
@@ -306,9 +332,7 @@ fn draft_view(draft: &ArchetypeRefreshDraft) -> ArchetypeRefreshReply {
 ///
 /// **不改原型库**；云统计关着时直接返回 `cloudDisabled`、不发请求（D-11）。
 pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefreshReply {
-    let round = stores.cloud_working_copy();
-    let mut service = round.service;
-    if !service.enabled {
+    if !stores.cloud_snapshot().enabled {
         return fail("cloudDisabled");
     }
     let cards = stores.cards_snapshot();
@@ -316,9 +340,15 @@ pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefres
         return fail("cardsNotReady");
     }
     let http = stores.http();
-    let Some(inputs) = service.archetype_refresh_inputs(http.as_ref(), REFRESH_TOP_N) else {
-        return fail("fetchFailed");
+    let query = match stores
+        .cloud()
+        .query_archetype_inputs(REFRESH_TOP_N, http.as_ref(), now_ms)
+    {
+        Err(_) => return fail("cloudDisabled"),
+        Ok(None) => return fail("fetchFailed"),
+        Ok(Some(query)) => query,
     };
+    let inputs = query.inputs;
     let exists = |id: &str| cards.get(id).is_some();
     let class_of = |id: &str| cards.get(id).and_then(|c| c.card_class.clone());
     let name_of = |id: &str| cards.get(id).map(|c| c.name.clone());
@@ -344,7 +374,7 @@ pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefres
         })
         .collect();
     let local = effective_library(&stores.paths).unwrap_or(Value::Null);
-    let upstream = stores.with_cloud_state(|s| s.upstream_constructed_patch.clone());
+    let upstream = query.upstream_patch;
     let label = hm_data::matches::format_local_iso(now_ms, hm_data::clock::LocalTz::System);
     let slice = DraftSlice {
         format: inputs.format.clone(),

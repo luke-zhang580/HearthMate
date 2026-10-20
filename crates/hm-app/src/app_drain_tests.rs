@@ -549,7 +549,7 @@ fn frame_stats_ride_on_the_mem_reader_vm() {
 fn deliver_drain_publishes_frame_stats_into_this_stores_data_plane() {
     let dir = tempfile::tempdir().expect("临时目录");
     let ctx = crate::context::test_context(dir.path());
-    assert!(super::DataPlane::collect(&ctx)
+    assert!(super::DataPlane::collect(&ctx, &ctx.engine().snapshot())
         .arena_deck_frame_stats
         .is_none());
     let draft = hm_memory::protocol::ArenaDraft {
@@ -574,15 +574,17 @@ fn deliver_drain_publishes_frame_stats_into_this_stores_data_plane() {
         ..EngineDrain::default()
     };
     assert!(deliver_drain(&ctx.stores(), &drain), "首帧计数即发布");
-    let data = super::DataPlane::collect(&ctx);
+    let data = super::DataPlane::collect(&ctx, &ctx.engine().snapshot());
     let stats = data.arena_deck_frame_stats.expect("数据面带上计数");
     assert_eq!(stats["noRun/nonEmpty/scene10"].frames, 1);
     // 别的上下文（别的存储）看不到这一份
     let other = tempfile::tempdir().expect("临时目录");
     let other = crate::context::test_context(other.path());
-    assert!(super::DataPlane::collect(&other)
-        .arena_deck_frame_stats
-        .is_none());
+    assert!(
+        super::DataPlane::collect(&other, &other.engine().snapshot())
+            .arena_deck_frame_stats
+            .is_none()
+    );
 }
 
 /// WP-4E / F1-10：drain 带的本局 Power.log 片段写进 `<userData>/replays/`（新文件，不碰战绩格式）；
@@ -639,7 +641,15 @@ fn snippets_land_in_the_replays_dir() {
         snippets: vec![snippet.clone()],
         ..EngineDrain::default()
     };
+    stores.set_replay_capture_enabled(false);
     assert!(deliver_drain(&stores, &drain));
+    assert_eq!(stores.with_matches(|m| m.len()), 1, "关闭保存仍记录战绩");
+    assert!(
+        matches!(read_snippet(&replays, &key), Err(SnippetError::NotFound)),
+        "排队后关闭也不写片段"
+    );
+    stores.set_replay_capture_enabled(true);
+    let _ = deliver_drain(&stores, &drain);
     assert_eq!(stores.with_matches(|m| m.len()), 1, "战绩照常落库");
     let back = read_snippet(&replays, &key).expect("片段已写盘");
     assert_eq!(back.meta.lines, 3);
@@ -654,6 +664,7 @@ fn snippets_land_in_the_replays_dir() {
         snippets: vec![snippet],
         ..EngineDrain::default()
     };
+    stores.set_replay_capture_enabled(false);
     let _ = deliver_drain(&stores, &again);
     let after = std::fs::metadata(&path)
         .and_then(|m| m.modified())

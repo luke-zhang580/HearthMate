@@ -44,6 +44,103 @@ fn fixture_dir() -> PathBuf {
     repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10")
 }
 
+/// 手动性能基准：空用户目录开存储和卡库，经生产追赶流、引擎、整帧及 WAL 完成闭环。
+/// 以真实片段重复组成 ≥50 MiB 输入；不清空操作系统文件缓存，不代表磁盘冷读或 50 MiB 独立对局。
+#[test]
+#[ignore = "基准：cargo test -p hm-app --release --test replay_e2e catchup_50mib_benchmark -- --ignored --nocapture"]
+fn catchup_50mib_benchmark() {
+    use hm_app::watcher::{replay_power_stream, ReplayClock, ReplayOut, ReplayRange};
+    use std::io::Write as _;
+    use std::time::Instant;
+
+    let tmp = tempfile::tempdir().expect("临时目录");
+    let input = std::fs::read(fixture_dir().join("input.log")).expect("真实日志");
+    let path = tmp.path().join("Power.log");
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(&path).expect("建输入"));
+    let repeats = (50 * 1024 * 1024_usize).div_ceil(input.len());
+    for _ in 0..repeats {
+        writer.write_all(&input).expect("写片段");
+        if !input.ends_with(b"\n") {
+            writer.write_all(b"\n").expect("补换行");
+        }
+    }
+    writer.flush().expect("完成输入");
+    drop(writer);
+    let size = std::fs::metadata(&path).expect("输入大小").len();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("追赶运行时");
+    let started = Instant::now();
+    let user = tmp.path().join("user");
+    std::fs::create_dir(&user).expect("空用户目录");
+    let stores = hm_app::stores::Stores::open(
+        hm_app::stores::StorePaths::new(&user, &repo_root().join("data")),
+        &hm_app::stores::SettingsSnapshot::default(),
+    );
+    let cards = stores.load_cards_offline("zhCN");
+    let mut engine = Engine::with_local_tz(
+        cards,
+        "zhCN",
+        &rules_dir(),
+        hm_data::clock::LocalTz::Fixed(0),
+    );
+    const ANCHOR: i64 = 1_789_419_600_000;
+    engine.reset_session(
+        "Hearthstone_2026_09_10_21_35_00",
+        ANCHOR,
+        hm_core::log::arena::SessionAnchor::default(),
+    );
+    let opened = started.elapsed();
+    let mut reader = std::fs::File::open(&path).expect("打开输入");
+    let mut decks = std::fs::read_to_string(fixture_dir().join("decks.log"))
+        .expect("卡组日志")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let tz = engine.local_offset().clone();
+    let mut read_bytes = 0;
+    runtime
+        .block_on(replay_power_stream(
+            &mut reader,
+            ReplayRange {
+                start: 0,
+                end: size,
+            },
+            &mut decks,
+            ReplayClock {
+                tz: &tz,
+                decks_anchor: ANCHOR,
+                power_anchor: ANCHOR,
+            },
+            &mut |out| match out {
+                ReplayOut::DayHint(hint) => engine.set_catchup_day_hint(hint),
+                ReplayOut::Batches(batches) => engine.feed_catchup_batches(&batches),
+                ReplayOut::RestDecks(rest) => engine.feed_decks(&rest),
+            },
+            &mut |bytes| read_bytes += bytes,
+        ))
+        .expect("追赶");
+    engine.finish_power_catchup();
+    let replayed = started.elapsed();
+    std::hint::black_box(engine.state_snapshot());
+    let drain = engine.drain();
+    assert!(!drain.matches.is_empty(), "真实片段产出战绩");
+    assert!(drain.matches.iter().all(|(_, catchup)| *catchup));
+    let _ = hm_app::drain::deliver_drain(&stores, &drain);
+    assert!(
+        !stores
+            .matches()
+            .export_snapshot(false)
+            .into_records()
+            .0
+            .is_empty(),
+        "写入 WAL"
+    );
+    assert_eq!(read_bytes, size);
+    println!("50MiB catchup: bytes={size}, repeats={repeats}, open={opened:?}, replay={:?}, persist+frame={:?}, total={:?}",
+        replayed-opened, started.elapsed()-replayed, started.elapsed());
+}
+
 /// 随包规则表（开发档 = 仓库根的 `data/rules`）。
 fn rules_dir() -> PathBuf {
     repo_root().join("data/rules")
@@ -327,7 +424,7 @@ fn replayed_game_lands_in_the_stores() {
 
     // ── 战绩 ──
     assert!(stores.matches_revision() >= 1, "matchesRevision 该被抬起来");
-    let rows = stores.with_matches(|m| m.list());
+    let rows = stores.matches().export_snapshot(false).into_records().0;
     let last = rows.last().expect("落了一局");
     assert_eq!(last.result, "WON");
     assert_eq!(last.game_type.as_deref(), Some("GT_UNDERGROUND_ARENA"));
@@ -338,16 +435,18 @@ fn replayed_game_lands_in_the_stores() {
 
     // ── 竞技场 ──
     assert!(stores.arena_revision() >= 1, "arenaRevision 该被抬起来");
-    assert!(
-        stores.with_arena(|a| !a.list().is_empty()),
-        "Arena.log 该建出轮次"
-    );
+    assert!(stores.arena_season(false).1 > 0, "Arena.log 该建出轮次");
 
     // ── 幂等：同一批再投一次不重复落库（sourceKey 去重）──
     let before = rows.len();
     let _ = hm_app::drain::deliver_drain(&stores, &drain);
     assert_eq!(
-        stores.with_matches(|m| m.list()).len(),
+        stores
+            .matches()
+            .export_snapshot(false)
+            .into_records()
+            .0
+            .len(),
         before,
         "同一局不得重复落库"
     );
@@ -359,7 +458,7 @@ fn replayed_game_lands_in_the_stores() {
         hm_app::stores::StorePaths::new(&user_data, &repo_root().join("data")),
         &hm_app::stores::SettingsSnapshot::default(),
     );
-    let reloaded = again.with_matches(|m| m.list());
+    let reloaded = again.matches().export_snapshot(false).into_records().0;
     assert_eq!(reloaded.len(), before, "重开后战绩条数不变");
     // WP-4B（F1-02）：调度记录经 WAL 重放读回（清洗漏掉这个键，重启后起手就没了）
     let replayed = reloaded
@@ -376,25 +475,12 @@ fn replayed_game_lands_in_the_stores() {
     );
     // 竞技场轮次是整份快照，退出即落盘
     assert!(
-        again.with_arena(|a| !a.list().is_empty()),
+        again.arena_season(false).1 > 0,
         "arena.json 该落盘并读得回来"
     );
 
     // ── 今日战绩切片回喂引擎后，session VM 拿得到这一局 ──
-    engine.set_session_rows(
-        stores
-            .with_matches(|m| m.list())
-            .into_iter()
-            .map(|m| hm_app::engine::SessionRow {
-                ts: m.ts,
-                result: m.result,
-                bg_place: m.bg_place,
-                bg_rating: m.bg_rating,
-                duo: hm_core::game_type::is_battlegrounds_duo(m.game_type.as_deref()),
-                battlegrounds: hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()),
-            })
-            .collect(),
-    );
+    engine.set_session_rows(Arc::clone(&stores.match_snapshot().session));
     let _ = engine.state_snapshot();
 }
 

@@ -259,7 +259,15 @@ pub(crate) fn checkpoint_data<R: tauri::Runtime>(
     ctx.flush_settings();
     // 退出中不补建任何窗口（AR-10）
     ctx.recovery().cancel_all();
-    // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
+    // 接收端关闭后执行完已接受输入，最后一份 drain 入队，才可等持久化 FIFO 排空。
+    {
+        let _serial = ctx.persist_fallback();
+        if let Some(drains) = ctx.engine().stop(drain_timeout) {
+            crate::drain::deliver_fallback(&ctx, drains);
+        } else {
+            tracing::warn!("[shutdown] 引擎输入排空超时或线程不可用");
+        }
+    }
     crate::drain::flush_drains(app, drain_timeout);
     ctx.stores().shutdown();
 }

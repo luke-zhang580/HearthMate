@@ -19,15 +19,15 @@ use hm_data::cloud::orchestrate::startup_delay_ms;
 
 use crate::context::AppContext;
 use crate::stores::{
-    current_arena_hero_class, lock_or_recover, read_text_lossy, refresh_cloud_stats_blocking,
+    current_arena_hero_class, read_text_lossy, refresh_cloud_stats_blocking,
     refresh_leaderboard_blocking, spawn_archetype_backfill, FirestoneRefreshOutcome,
-    SettingsSnapshot, Stores, CLOUD_REFRESH_INTERVAL_MS, LEADERBOARD_TICK_MS, STORE_FLUSH_TICK_MS,
+    SettingsSnapshot, Stores, LEADERBOARD_TICK_MS, STORE_FLUSH_TICK_MS,
 };
 
 /// 取当前设置快照（短暂进一次 `Ctx` 锁）。
 fn settings_snapshot(app: &AppHandle) -> SettingsSnapshot {
     app.try_state::<AppContext>()
-        .map(|ctx| ctx.with(|c| SettingsSnapshot::of(&c.settings)))
+        .map(|ctx| ctx.read_settings(|c| SettingsSnapshot::of(&c.settings)))
         .unwrap_or_default()
 }
 
@@ -39,18 +39,13 @@ fn stores_of(app: &AppHandle) -> Option<Arc<Stores>> {
 ///
 /// `Arc` 身份没变就什么也不做——`Tracker` 的 `refresh_names` 与 `BgOps` 的池缓存
 /// 都按这个身份判失效，白推一次等于白丢一次缓存。
-pub fn sync_engine_cards(app: &AppHandle, locale: &str) {
+pub fn sync_engine_cards(app: &AppHandle, _locale: &str) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let snapshot = ctx.stores().cards_snapshot();
-    let loc = locale.to_string();
-    // 只取引擎锁（S5：引擎不在 `Ctx` 里）
-    ctx.engine().with(|e| {
-        if !Arc::ptr_eq(&e.cards(), &snapshot) {
-            e.set_cards(snapshot, &loc);
-        }
-    });
+    let (revision, snapshot) = ctx.stores().cards_snapshot_with_revision();
+    let locale = snapshot.locale.clone();
+    ctx.engine().set_cards(revision, snapshot, locale);
 }
 
 /// 把最近一轮云刷新拿到的竞技场发现池挂进对局引擎（TS `refreshCloudStats` 里的
@@ -65,13 +60,20 @@ fn apply_arena_discover(engine: &mut crate::engine::Engine, ids: Option<&[String
     }
 }
 
-/// 卡库改过之后：重建只读快照（读磁盘，**在 `Ctx` 锁之外**）再推给对局引擎。
+/// 将卡库服务已发布的快照同步给竞技场与对局引擎。
 pub fn push_cards_snapshot(app: &AppHandle, locale: &str) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
     ctx.stores().refresh_cards_snapshot(locale);
     sync_engine_cards(app, locale);
+    let stores = ctx.stores();
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if stores.backfill_match_classes() > 0 {
+            crate::bus::broadcast(&handle);
+        }
+    });
 }
 
 /// 起全部常驻后台任务（`app::boot_runtime` 调用）。
@@ -160,7 +162,8 @@ struct LiveFlushHost<'a> {
 
 impl FlushHost for LiveFlushHost<'_> {
     fn cloud_stats_enabled(&self) -> bool {
-        self.ctx.with(|c| c.settings.flag("cloudStatsEnabled"))
+        self.ctx
+            .read_settings(|c| c.settings.flag("cloudStatsEnabled"))
     }
 
     fn spawn_constructed_cloud_refresh(&self) {
@@ -206,7 +209,7 @@ pub(crate) async fn store_flush_tick(
 ///
 /// 一轮是 7 个以上端点顺序出网（单端点超时 15 s）；旧实现在 flush 循环里 await 它，这期间
 /// 竞技场 contains 静默窗不提交、竞技场 / 品质脏数据不落盘、重试队列不重投。并发的另一轮
-/// 由 `cloud_refreshing` 去重（[`refresh_cloud_stats`] 开头直接返回）。
+/// 由 CloudService 的整轮单飞与补刷窗口去重。
 fn spawn_constructed_cloud_refresh(handle: &AppHandle) {
     let handle = handle.clone();
     tauri::async_runtime::spawn(async move {
@@ -220,7 +223,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
     let smoke = app.try_state::<AppContext>().is_some_and(|c| c.smoke());
     let settings = settings_snapshot(app);
     let locale = CardsDb::locale_of(&settings.lang).to_string();
-    let has_cache = stores.with_cards(|db| db.has_cache(&locale));
+    let has_cache = stores.cards_have_cache(&locale);
     if !hm_data::cards::db::cards_load_on_ready(smoke, has_cache) {
         // 有新鲜缓存：只从缓存里读一次，不打网
         let stores_bg = Arc::clone(&stores);
@@ -243,16 +246,20 @@ pub fn load_cards_on_ready(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
         let loc = locale.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || {
+        let replaced = tauri::async_runtime::spawn_blocking(move || {
             let http = stores_bg.http();
-            stores_bg.load_cards(http.as_ref(), &loc, false);
+            let cards_changed = stores_bg.load_cards(http.as_ref(), &loc, false);
             // L5：标准系列从官网卡牌库派生；失败保留内置常量
-            stores_bg.refresh_standard_sets(http.as_ref(), false);
+            let sets_changed = stores_bg.refresh_standard_sets(http.as_ref(), false);
+            cards_changed || sets_changed
         })
-        .await;
+        .await
+        .unwrap_or(false);
         stores.cards_loading.store(false, Ordering::Release);
         // 卡库整份换新 → 只读快照换新 → 推给 Tracker（卡名 / 池子随之刷新）
-        push_cards_snapshot(&handle, &locale);
+        if replaced {
+            push_cards_snapshot(&handle, &locale);
+        }
         // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
         stores.retry_pending_arena_decks();
         crate::bus::broadcast(&handle);
@@ -417,9 +424,7 @@ pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
             // 缺陷 #2：没有 Arena.log 的会话照样读 Decks.log。开局码按 Deck ID 只落到 `draft:<id>` 那一轮
             // （对不上的只挂起、不猜），能可靠对上的存量轮次也补上 deckCodes
             if let Some(decks) = read_text_lossy(&dir.join("Decks.log")) {
-                codes += stores.with_arena(|store| {
-                    hm_data::arena::repair::replay_decks_log_text(store, &decks)
-                });
+                codes += stores.arena().replay_decks(&decks);
             }
             continue;
         };
@@ -437,22 +442,16 @@ pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
         // 与 Arena.log 同口径有损读 + 重试（IR-B-03）：炉石正在写的最新会话尾部常截在多字节字符中间，
         // 严格 UTF-8 会整份丢掉、该会话轮次拿不到开局码
         let decks_text = read_text_lossy(&dir.join("Decks.log"));
-        codes += stores.with_arena(|store| {
-            hm_data::arena::repair::replay_arena_events(store, &events, true);
-            store.end_replay_session();
-            decks_text.as_deref().map_or(0, |text| {
-                hm_data::arena::repair::replay_decks_log_text(store, text)
-            })
-        });
+        codes += stores
+            .arena()
+            .replay_session(&events, decks_text.as_deref());
         files += 1;
     }
-    {
-        // 经落盘闸（IR2-H-03）：flush 循环可能有一份锁外作业在途，旧快照不能晚于这次落地
-        let _io = lock_or_recover(&stores.arena_io);
-        stores.with_arena(|a| {
-            a.normalize_all_picks();
-            a.flush();
-        });
+    stores.arena().normalize_picks();
+    // 完成标记必须晚于成功落盘；失败保留脏数据且不结案，下次启动可继续修复。
+    if !stores.flush_arena() {
+        tracing::warn!("[arena] 一次性修复未能落盘，保留待写数据，下次启动重试");
+        return false;
     }
     // C3-12：标记写不进去只会让下次启动再修一遍（幂等），但要留痕
     if let Err(e) = std::fs::write(
@@ -484,13 +483,7 @@ pub fn sync_cloud_stats(app: &AppHandle) {
         };
         let stores_bg = Arc::clone(&stores);
         let age = tauri::async_runtime::spawn_blocking(move || {
-            // 读盘在工作副本上做，不占服务锁
-            let c = stores_bg.cloud_working_copy().service;
-            c.prune_cache(
-                hm_data::cloud::service::CLOUD_CACHE_PRUNE_AGE_MS,
-                Clock::System.now_ms() as f64,
-            );
-            c.oldest_cache_age_ms()
+            stores_bg.cloud().prepare_cache(Clock::System.now_ms())
         })
         .await
         .ok()
@@ -502,19 +495,7 @@ pub fn sync_cloud_stats(app: &AppHandle) {
                 return;
             }
             refresh_cloud_stats(&handle).await;
-            // 同一把 `cloud_state` 读锁、同一持锁范围（[`Stores::with_cloud_state`]）
-            let wait = stores.with_cloud_state(|state| {
-                if state.retry.fail_count() > 0 {
-                    // 退避由 refresh 里推进；这里只取当前该等多久
-                    hm_data::cloud::parse::cloud_retry_backoff_ms(
-                        state.retry.fail_count() - 1,
-                        hm_data::cloud::parse::CLOUD_STATS_RETRY_MS,
-                        hm_data::cloud::parse::CLOUD_RETRY_MAX_MS,
-                    )
-                } else {
-                    CLOUD_REFRESH_INTERVAL_MS
-                }
-            });
+            let wait = stores.cloud().retry_delay_ms();
             tokio::time::sleep(std::time::Duration::from_millis(wait.max(1000) as u64)).await;
         }
     });
@@ -531,66 +512,30 @@ pub fn sync_cloud_stats(app: &AppHandle) {
 /// 会让另一份在整个 TTL 周期里永远补不上。
 pub fn ensure_arena_class_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
-    let settings = settings_snapshot(app);
-    if !settings.cloud_stats_enabled {
-        return;
-    }
     let Some(class_ctx) = current_arena_hero_class(&stores)
         .and_then(|k| hm_data::arena_pick_score::arena_class_context(Some(&k)))
     else {
         return;
     };
-    let slice = settings.cloud_slice();
-    let time = slice
-        .arena_time_slice
-        .clone()
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| "last-patch".to_string());
-    let key = format!("{class_ctx}@{time}");
-    let Some((need_normal, need_ug)) = stores.claim_arena_class_fetch(&class_ctx, &key) else {
+    let Some(fetch) = stores
+        .cloud()
+        .claim_arena_class_fetch(&class_ctx, Clock::System.now_ms())
+    else {
         return;
     };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
-        let ctx_key = class_ctx.clone();
-        let fetched = tauri::async_runtime::spawn_blocking(move || {
-            let http = stores_bg.http();
-            // 锁外在工作副本上出网，回来再提交（AR-01 / FN-D-02）
-            let mut round = stores_bg.cloud_working_copy();
-            let normal = need_normal
-                .then(|| {
-                    round
-                        .service
-                        .arena_card_stats(http.as_ref(), "arena", &ctx_key)
-                })
-                .flatten();
-            let ug = need_ug
-                .then(|| {
-                    round
-                        .service
-                        .arena_card_stats(http.as_ref(), "underground", &ctx_key)
-                })
-                .flatten();
-            Some((round, normal, ug))
-        })
-        .await
-        .ok()
-        .flatten();
-        let Some((round, normal, ug)) = fetched else {
-            return;
-        };
-        let fetched = (normal, ug);
-        let committed = stores.commit_cloud_round(round, false, || {
-            stores.finish_arena_class_fetch(
-                &class_ctx,
-                &key,
-                (need_normal, need_ug),
-                fetched,
+        let changed = tauri::async_runtime::spawn_blocking(move || {
+            stores_bg.cloud().refresh_arena_class(
+                fetch,
+                stores_bg.http().as_ref(),
                 Clock::System.now_ms(),
             )
-        });
-        if committed == Some(true) {
+        })
+        .await
+        .unwrap_or(false);
+        if changed {
             stores.bump_arena_revision();
             crate::bus::broadcast(&handle);
         }
@@ -600,28 +545,19 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
 /// 拉一轮云统计（TS `refreshCloudStats`）。
 pub async fn refresh_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
-    if stores.cloud_refreshing.swap(true, Ordering::AcqRel) {
-        return;
-    }
     let stores_bg = Arc::clone(&stores);
     let settings = settings_snapshot(app);
-    let done = tauri::async_runtime::spawn_blocking(move || {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
         refresh_cloud_stats_blocking(&stores_bg, &settings)
     })
-    .await
-    .unwrap_or(false);
-    stores.cloud_refreshing.store(false, Ordering::Release);
-    if done {
-        // 竞技场派生系列可能换过快照（`apply_arena_discover_pool`）
-        sync_engine_cards(app, CardsDb::locale_of(&settings_snapshot(app).lang));
-        // 先取出发现池再进引擎锁（持着存储锁不得取引擎）
-        let discover = stores.arena_discover_ids();
-        if let Some(ctx) = app.try_state::<AppContext>() {
-            ctx.engine()
-                .with(|e| apply_arena_discover(e, discover.as_deref()));
-        }
-        crate::bus::broadcast(app);
+    .await;
+    // 全局发现池不受云统计切片代际约束：统计结果过期时，已发布卡池仍需同步给引擎。
+    sync_engine_cards(app, CardsDb::locale_of(&settings_snapshot(app).lang));
+    let discover = stores.arena_discover_ids();
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        ctx.engine().set_discover(discover);
     }
+    crate::bus::broadcast(app);
 }
 
 /* ───────────────────────── 战棋榜 ───────────────────────── */
@@ -653,15 +589,7 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
             let now = Clock::System.now_ms();
             // B3-11：Duo 局查 Duo 榜；手上的榜模式不符时不等退避，立即重拉
             let duo = hm_core::game_type::is_battlegrounds_duo(game_type.as_deref());
-            let blocked = stores.with_cloud_state(|s| {
-                s.leaderboard_duo == duo
-                    && hm_data::cloud::orchestrate::bg_leaderboard_refresh_blocked(
-                        now,
-                        s.leaderboard_fetched_at,
-                        s.leaderboard_failed_at,
-                    )
-            });
-            if blocked {
+            if !stores.cloud().leaderboard_due(now, duo) {
                 continue;
             }
             let stores_bg = Arc::clone(&stores);

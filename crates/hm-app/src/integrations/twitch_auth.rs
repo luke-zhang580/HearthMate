@@ -1200,7 +1200,7 @@ impl AuthStore for AppAuthStore {
         self.app
             .try_state::<AppContext>()
             .map(|ctx| {
-                ctx.with(|c| TwitchIdentity {
+                ctx.read_settings(|c| TwitchIdentity {
                     oauth: c.settings.text("twitchOauth").to_owned(),
                     channel: c.settings.text("twitchChannel").to_owned(),
                     nick: c.settings.text("twitchNick").to_owned(),
@@ -1304,7 +1304,7 @@ fn read_capped(
 pub fn production_http(app: &AppHandle) -> Option<Arc<dyn TokenHttp>> {
     let snapshot = app
         .try_state::<AppContext>()
-        .map(|ctx| ctx.with(|c| crate::stores::SettingsSnapshot::of(&c.settings)))
+        .map(|ctx| ctx.read_settings(|c| crate::stores::SettingsSnapshot::of(&c.settings)))
         .unwrap_or_default();
     match crate::stores::build_raw_http_client(&snapshot) {
         Ok(client) => Some(Arc::new(ReqwestTokenHttp { client })),

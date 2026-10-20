@@ -88,9 +88,9 @@ webpki-roots = "1"
 base64 = "0.22"
 hex = "0.4"
 rand = "0.9"
-sha2 = "0.10"
+sha2.workspace = true
 subtle = "2"
-url = "2"
+url.workspace = true
 
 # 单实例插件只在桌面端有意义（也只在桌面端编译）
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -101,12 +101,8 @@ tauri-plugin-single-instance.workspace = true
 # 明文文件回落（目标平台只有 Windows；Linux 的 secret-service 需要 DBus，无头开发机上必然失败，
 # 还会拖进十余个只在 Linux 有意义的依赖）。
 [target.'cfg(windows)'.dependencies]
-# 系统通知（U14）只在 Windows 注册：插件注入的 init 脚本在非 Windows 上会调 `is_permission_granted`，而各窗口 capability
-# 按 IPC 最小权限不给任何插件权限（ipc::tests::capabilities_match_policy）——会变成未处理的 Promise 拒绝；
-# 只出 Windows 包，Linux 上也省掉 notify-rust 的 zbus / D-Bus 依赖树。
-tauri-plugin-notification.workspace = true
 # 系统通知直调 WinRT toast（U14 真机：插件 2.4 在异步任务里吞掉 `show()` 的错误，失败无从定位）。
-# 插件经 notify-rust 本来就依赖它（Cargo.lock 已有 0.8.1，不引新 crate），这里只是改成直接依赖。
+# 只依赖 Windows 通知库，不注册前端通知插件或注入其权限探测脚本。
 tauri-winrt-notification = "0.8"
 # Win32_Globalization：首启语言取 GetUserDefaultLocaleName（CR-43，app.rs::platform_locale）。
 # Win32_System_Threading：安装目录由运行中炉石进程的映像路径兜底（B1-04，hs_path::process_image_path）。
@@ -136,13 +132,14 @@ webview2-com = "0.38"
 windows-core = "0.61"
 
 [dev-dependencies]
+hm-data = { path = "../hm-data", features = ["test-support"] }
 hm-core = { path = "../hm-core", features = ["ts-export"] }
 # `test`：MockRuntime（`tauri::test::mock_builder`）。只为 AR-04 的定向投递回归——
 # 在不起真 webview 的前提下验证 `emit_to` 只到目标窗口（旧 `win.emit` 是全局广播）。
 tauri = { workspace = true, features = ["tray-icon", "protocol-asset", "test"] }
 ts-rs.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
-tempfile = "3"
+tempfile.workspace = true
 # IR2-J-04 / IR2-J-14：假 obs-websocket v5 服务端（tokio-websockets 的 server 半边 + Sink / Stream 扩展，
 # 与 obws 自带 mock 同一套）。两个包本就经 obws 在依赖树里，只给 hm-app 加依赖边、不加新包
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

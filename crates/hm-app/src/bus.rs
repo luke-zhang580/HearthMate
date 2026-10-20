@@ -35,7 +35,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter as _, Manager as _};
 
 use crate::context::AppContext;
-use crate::state::{ConstructedCloudKeys, Emit, EmitTarget};
+use crate::state::{Emit, EmitTarget};
 
 /* ─────────────────────────────── 钩子 ─────────────────────────────── */
 
@@ -52,7 +52,7 @@ pub fn register_serial_frame(build: SerialFrameFn) {
 /// flush 之后的上层副作用（app 注册，经 `app.manage` 按应用托管）。
 pub struct FlushHooks<R: tauri::Runtime> {
     /// [`flush_now`] 投完一帧之后：主窗标题栏跟皮肤、云侧刷新调度（入参取自本帧快照）、回合闪烁
-    pub after_flush: fn(&AppHandle<R>, &AppContext, ConstructedCloudKeys),
+    pub after_flush: fn(&AppHandle<R>, &AppContext),
     /// [`broadcast`] 去抖到点、[`flush_now`] 之后：悬浮层显隐刷新
     pub after_broadcast: fn(&AppHandle<R>),
 }
@@ -199,30 +199,26 @@ pub fn flush_now<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let cloud_keys = deliver_frame(app, &ctx);
+    deliver_frame(app, &ctx);
     if let Some(hooks) = app.try_state::<FlushHooks<R>>() {
-        (hooks.after_flush)(app, &ctx, cloud_keys.unwrap_or_default());
+        (hooks.after_flush)(app, &ctx);
     }
 }
 
-/// 建一帧并全局投递（[`flush_now`] 的前半段），交回本帧的构筑云统计入参。
+/// 建一帧并全局投递（[`flush_now`] 的前半段）。
 ///
 /// 序列化在锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关（D-4）。
 /// C1-09：对 `R: Runtime` 泛型——MockRuntime 下能从「引擎写入」一路测到「窗口收到热帧」。
 ///
 /// 建帧走 app 注册的建帧函数（[`register_serial_frame`]，B1：总线不引用 app）；没注册时记 error、不投递。
-pub fn deliver_frame<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    ctx: &AppContext,
-) -> Option<ConstructedCloudKeys> {
+pub fn deliver_frame<R: tauri::Runtime>(app: &AppHandle<R>, ctx: &AppContext) {
     let Some(serial_frame) = SERIAL_FRAME.get() else {
         tracing::error!("[broadcast] 建帧函数未注册（app::install_bus_hooks 没跑），这一帧不投递");
-        return None;
+        return;
     };
     let mut sf = serial_frame(ctx, false);
     let emits = sf.broadcaster.flush(&sf.frame, &sf.i18n);
     dispatch_via(app, Some(ctx), &emits);
-    sf.frame.cloud_keys.take()
 }
 
 /* ─────────────────────────────── 去抖 ─────────────────────────────── */
@@ -272,10 +268,17 @@ pub fn schedule_settings_flush<R: tauri::Runtime>(app: &AppHandle<R>) {
             crate::settings::SETTINGS_WRITE_DEBOUNCE_MS,
         ))
         .await;
-        if let Some(ctx) = handle.try_state::<AppContext>() {
-            ctx.runtime().release_settings_flush();
-            // 写盘在 `Ctx` 锁外（C1-06）
-            ctx.flush_settings();
+        if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(ctx) = handle.try_state::<AppContext>() {
+                // 开工时先放去抖槽：写盘期间的新几何变化仍能排下一拍，不能留成未调度的脏值。
+                // settings_io 继续串行全部落盘（含退出冲刷），等待它和 fsync 都不占运行线程。
+                ctx.runtime().release_settings_flush();
+                ctx.flush_settings();
+            }
+        })
+        .await
+        {
+            tracing::error!("[settings] 定时落盘任务异常退出：{error}");
         }
     });
 }
@@ -291,7 +294,6 @@ mod tests {
     use super::{broadcast, register_flush_hooks, FlushHooks};
     use crate::context::AppContext;
     use crate::policy::BROADCAST_DEBOUNCE_MS;
-    use crate::state::ConstructedCloudKeys;
 
     /// 钩子记下的每一步：哪个钩子、何时、那一刻去抖槽是否空着。
     #[derive(Debug, Default)]
@@ -316,11 +318,7 @@ mod tests {
             .push((what, Instant::now(), free));
     }
 
-    fn probe_after_flush(
-        app: &AppHandle<MockRuntime>,
-        ctx: &AppContext,
-        _keys: ConstructedCloudKeys,
-    ) {
+    fn probe_after_flush(app: &AppHandle<MockRuntime>, ctx: &AppContext) {
         note(app, "after_flush", slot_free(ctx));
     }
 

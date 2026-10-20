@@ -82,7 +82,7 @@ fn overlay_hint_shown_blocking(
 /// 并发的调用读到同一个旧值，丢一次计数。
 pub(crate) fn record_overlay_hint_shown(ctx: &AppContext) -> (IpcResult, bool) {
     let _serial = ctx.settings_serial();
-    let seen = ctx.with(|c| {
+    let seen = ctx.read_settings(|c| {
         c.settings
             .get("overlayHintsSeen")
             .and_then(Value::as_i64)
@@ -175,7 +175,7 @@ mod tests {
             for w in workers {
                 w.join().expect("线程");
             }
-            let seen = ctx.with(|c| {
+            let seen = ctx.read_settings(|c| {
                 c.settings
                     .get("overlayHintsSeen")
                     .and_then(serde_json::Value::as_i64)

@@ -1,28 +1,25 @@
 //! 主进程运行时状态（`archive/electron-ts:src/main/mainContext.ts` 的 `AppContext`）。
 //!
-//! TS 版把 40+ 个模块级 `let` 收进一个对象并按「谁拥有写权」分组；这里沿用同一分组，
-//! 但把它放进 `tauri::State<AppContext>`，内部用一把 [`Mutex`] 保护。
+//! [`AppContext`] 组合引擎、设置、数据服务与窗口壳层，各自拥有状态与写入边界。
 //!
 //! # 锁约定（必须遵守，否则会死锁）
 //!
 //! **持锁期间不得 `emit` / `set_bounds` / 任何会回调进 Tauri 的操作。**
-//! 所有命令都走 [`AppContext::with`]：在闭包里算出「要做什么」，出闭包后再做。
+//! [`AppContext::with`] 只访问 [`ShellState`]：在闭包里算出「要做什么」，出闭包后再做。
 //! 广播同理：[`crate::state::Broadcaster::flush`] 在锁内算出 `Vec<Emit>`，锁外发。
 //!
-//! # 对局引擎不在 `Ctx` 里（S5 / D-3）
+//! # 独立的状态所有者
 //!
-//! 引擎住在 [`crate::engine_host::EngineHost`]（[`AppContext::engine`]）：自己一把带秩锁，
-//! 写入口单一，每次写完发布一份事实快照。`Ctx` 于是只剩设置、字典与壳层字段（进程 / 窗口 /
-//! 托盘 / 穿透 / 首启诊断），锁内都是微秒级的读写；喂行、帧装配的对局快照都不再占着它。
-//! `TrackerLike` / `StubTracker` 已删除（它只剩「借出引擎」一个用途，被 `as_engine()` 旁路 20 处）；
-//! `Ctx::tracker` 作为迁移期适配保留，是同一个宿主的句柄。
+//! 引擎住在 [`crate::engine_host::EngineHost`]（[`AppContext::engine`]）：专用线程持有 Engine，
+//! 具体命令有界排队，每次写完发布事实、按节拍发布完整快照。设置与字典由
+//! [`crate::settings_state::SettingsState`] 独立拥有，持久化作业在设置锁外执行。
+//! [`ShellState`] 只保留进程、窗口、托盘、穿透与首启诊断；窗口状态忙碌不会挡住喂行或设置读写。
 //!
 //! 数据层：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / meta / 云统计一律住在
 //! [`crate::stores::Stores`] 里，挂在 [`AppContext`] 的**锁外**（`Ctx` 锁内不得做 IO）。
 //! 原先的 `DeckLibLike` / `MatchStoreLike` 两个占位 trait 已随之删除，
 //! 命令体改成先 [`AppContext::stores`] 再调用存储。
 
-use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -64,90 +61,13 @@ impl AppPaths {
 
 /* ─────────────────────────────── i18n ─────────────────────────────── */
 
-/// 字符串资源（TS `i18n.I18n`）：读 `locales/<lang>.json`，随 `i18n` 事件下发。
-#[derive(Debug, Default)]
-pub struct I18n {
-    lang: String,
-    dict: Map<String, Value>,
-    /// 字典的 JSON（载入时序列化一次，`i18n` 事件直接用，AR-06）
-    json: Option<std::sync::Arc<str>>,
-}
+pub use crate::settings_state::{I18n, SettingsSequencer};
 
-impl I18n {
-    /// 读某语言的字典（**做 IO**：在 `Ctx` 锁外调，读好再整份换进去，C1-06）。
-    ///
-    /// `lang` 必须已过 [`crate::settings::normalize_lang`]（它参与文件名拼接，白名单是防路径
-    /// 穿越的唯一屏障；这里再过一遍）。
-    #[must_use]
-    pub fn read(dir: &std::path::Path, lang: &str) -> Self {
-        let lang = crate::settings::normalize_lang(Some(&Value::from(lang)));
-        let dict = std::fs::read_to_string(dir.join(format!("{lang}.json")))
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_else(|| {
-                tracing::warn!("[i18n] 读不到 {lang}.json，按空字典运行");
-                Map::new()
-            });
-        let json = serde_json::to_string(&dict).ok().map(std::sync::Arc::from);
-        I18n {
-            lang: lang.to_string(),
-            dict,
-            json,
-        }
-    }
+/* ───────────────────────────── ShellState ───────────────────────────── */
 
-    /// 就地载入某语言的字典（启动期 / 测试用；`Ctx` 里的切语言走 [`I18n::read`] + 换入）。
-    pub fn load(&mut self, dir: &std::path::Path, lang: &str) {
-        *self = Self::read(dir, lang);
-    }
-
-    /// 取一条文案；缺失时回落到 `fallback`（TS `t(key, fallback)`）。
-    #[must_use]
-    pub fn t<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
-        self.dict
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or(fallback)
-    }
-
-    /// 整本字典（`get-state` 的完整快照里带这一份）。
-    #[must_use]
-    pub fn all(&self) -> Value {
-        Value::Object(self.dict.clone())
-    }
-
-    /// 整本字典的 JSON（随 `i18n` 事件下发；载入时已序列化好，每帧不再克隆 + 序列化）。
-    #[must_use]
-    pub fn json(&self) -> std::sync::Arc<str> {
-        self.json
-            .clone()
-            .unwrap_or_else(|| std::sync::Arc::from("{}"))
-    }
-
-    #[must_use]
-    pub fn lang(&self) -> &str {
-        &self.lang
-    }
-}
-
-/* ─────────────────────────────── Ctx ─────────────────────────────── */
-
-/// 锁内状态。字段分组与 TS `AppContext` 一致，注释标出写入方。
+/// 窗口与进程壳层状态。设置、引擎和存储均由独立所有者管理。
 #[derive(Debug)]
-pub struct Ctx {
-    // --- 核心 store（写：app::boot） ---
-    pub settings: SettingsStore,
-    pub i18n: I18n,
-    /// 对局引擎的宿主句柄——**引擎不在 `Ctx` 锁里**（S5），与 [`AppContext::engine`] 是同一个宿主。
-    ///
-    /// 迁移期适配（WP-2B）：保留字段名与 `scene()` / `in_game()` / `deck_code()` / `import_deck(..)` /
-    /// `state_snapshot()` / `as_engine().and_then(..)` 这些旧写法，其他包按旧形状写的新代码合并后照样编得过。
-    /// 但在 `ctx.with` 闭包里经它取引擎锁是 `Ctx` → 引擎的嵌套（引擎一次喂行可达十几毫秒，期间
-    /// `Ctx` 被占着）：新代码一律在锁外用 [`AppContext::engine`]。只读发布快照的
-    /// `scene()` / `in_game()` / `deck_code()` / `local_player_name()` 不取引擎锁。
-    pub tracker: Arc<crate::engine_host::EngineHost>,
-
+pub struct ShellState {
     // --- 炉石进程 / 日志（写：watcher.rs / hs_path.rs / log_config.rs） ---
     pub hs_process_running: bool,
     pub hs_process_detection_error: bool,
@@ -432,130 +352,6 @@ impl ClipboardWatch {
 
 /* ───────────────────────────── 设置到达序 ───────────────────────────── */
 
-/// 设置写入的到达序（A2-09）。
-///
-/// 命令异步化（AR-01）之后，`set-setting` 的命令体跑在阻塞线程池里：tokio 任务的起跑顺序、
-/// `spawn_blocking` 的到达顺序、`settings_serial`（std Mutex，Windows 上是 SRWLOCK）的放行顺序
-/// 都不等于 invoke 顺序。同一个键连写两次（勾选后又取消、连点色点）时旧值可能后落盘。
-///
-/// 做法：invoke 包装层（`lib.rs` 的 `invoke_handler`，**主线程上按到达顺序**执行）给设置类命令
-/// 领号（[`SettingsSequencer::issue`]）；命令体按「命令 + 窗口 + 参数」指纹认领自己的号
-/// （[`SettingsSequencer::claim`]），写入时丢掉同键上已被更晚到达的写覆盖过的值
-/// （[`AppContext::write_settings_ordered`]）。指纹相同的调用内容完全一样、可以互换，
-/// 所以同指纹取最早的号即可。
-///
-/// 这把锁是**叶子锁**：可以在 `Ctx` 锁内取，持有期间不取任何别的锁。
-#[derive(Debug, Default)]
-pub struct SettingsSequencer {
-    inner: Mutex<SequencerState>,
-}
-
-#[derive(Debug, Default)]
-struct SequencerState {
-    next: u64,
-    /// 已领号、命令体尚未认领的调用（指纹, 序号），按到达顺序
-    pending: VecDeque<(String, u64)>,
-    /// 每个设置键最近一次生效写入的到达序号
-    applied: HashMap<String, u64>,
-}
-
-impl SettingsSequencer {
-    /// 待认领表的上限：命令体没跑到认领那一步（极少见）的号不会无限堆积。
-    pub const PENDING_CAP: usize = 256;
-
-    fn state(&self) -> MutexGuard<'_, SequencerState> {
-        self.inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn bump(st: &mut SequencerState) -> u64 {
-        st.next += 1;
-        st.next
-    }
-
-    /// invoke 包装层领号（主线程，按到达顺序）。
-    pub fn issue(&self, fingerprint: String) -> u64 {
-        let mut st = self.state();
-        let seq = Self::bump(&mut st);
-        if st.pending.len() >= Self::PENDING_CAP {
-            st.pending.pop_front();
-        }
-        st.pending.push_back((fingerprint, seq));
-        seq
-    }
-
-    /// 命令体认领自己的号：同指纹里最早的那一个；没领过就现领一个（= 此刻到达）。
-    pub fn claim(&self, fingerprint: &str) -> u64 {
-        let mut st = self.state();
-        if let Some(pos) = st.pending.iter().position(|(f, _)| f == fingerprint) {
-            if let Some((_, seq)) = st.pending.remove(pos) {
-                return seq;
-            }
-        }
-        Self::bump(&mut st)
-    }
-
-    /// 非 IPC 的写（托盘 / 热键 / 窗口事件）：此刻到达。
-    pub fn fresh(&self) -> u64 {
-        Self::bump(&mut self.state())
-    }
-
-    /// 剔除补丁里已被更晚到达的写覆盖过的键。
-    pub fn drop_stale(&self, patch: &mut Map<String, Value>, seq: u64) {
-        let st = self.state();
-        patch.retain(|k, _| st.applied.get(k).is_none_or(|&last| last <= seq));
-    }
-
-    /// 记下这些键在 `seq` 生效，并交回记之前的水位（C1-06）。
-    ///
-    /// 写盘挪到 `Ctx` 锁外之后，「剔除 → 改内存 → 记账」仍须在同一次 `Ctx` 持锁内完成（A2-09：
-    /// 两条并发的写不能交错），而写盘结论要等锁外 IO 回来才知道——所以先记账，写盘失败再
-    /// [`SettingsSequencer::unmark_applied`] 撤销。
-    pub fn mark_applied_undoable<'a>(
-        &self,
-        keys: impl IntoIterator<Item = &'a String>,
-        seq: u64,
-    ) -> Vec<(String, Option<u64>)> {
-        let mut st = self.state();
-        let mut before = Vec::new();
-        for k in keys {
-            before.push((k.clone(), st.applied.get(k).copied()));
-            let slot = st.applied.entry(k.clone()).or_insert(seq);
-            *slot = (*slot).max(seq);
-        }
-        before
-    }
-
-    /// 撤销 [`SettingsSequencer::mark_applied_undoable`]（写盘失败、内存已回滚）：只撤水位仍是
-    /// `seq` 的键——期间更晚到达的写已经生效的不动。
-    pub fn unmark_applied(&self, before: Vec<(String, Option<u64>)>, seq: u64) {
-        let mut st = self.state();
-        for (k, prev) in before {
-            if st.applied.get(&k) != Some(&seq) {
-                continue;
-            }
-            match prev {
-                Some(v) => {
-                    st.applied.insert(k, v);
-                }
-                None => {
-                    st.applied.remove(&k);
-                }
-            }
-        }
-    }
-
-    /// 记下这些键在 `seq` 生效（只在真的写成之后调）。
-    pub fn mark_applied<'a>(&self, keys: impl IntoIterator<Item = &'a String>, seq: u64) {
-        let mut st = self.state();
-        for k in keys {
-            let slot = st.applied.entry(k.clone()).or_insert(seq);
-            *slot = (*slot).max(seq);
-        }
-    }
-}
-
 /// 可注入的墙钟（C1-09）。生产恒为系统时钟；测试经 [`AppContext::set_clock`] 钉到固定时刻。
 ///
 /// 全原子、锁外：编排层每拍都要问一次「现在」，不值得为它加锁。
@@ -586,26 +382,29 @@ impl ClockCell {
 }
 
 /// 进程内共享上下文。
+/// 恢复仅保留一个未确认副本；锁内只换状态，选择器、复制、清理与排期全部在锁外。
+#[derive(Debug, Default)]
+pub(crate) enum RestoreState {
+    #[default]
+    Idle,
+    Preparing,
+    Ready(Box<hm_data::fs::restore::PreparedRestore>),
+    Committing,
+}
+
 #[derive(Debug)]
 pub struct AppContext {
-    /// 大锁（IR2-A-08：带秩的叶子，[`crate::lock_order::LockRank::Ctx`]）。
-    inner: crate::lock_order::OrderedMutex<Ctx>,
-    /// 对局引擎（S5 / D-3：移出 `Ctx`；单写者 + 发布快照），见 [`crate::engine_host`]。
-    /// 锁序：广播锁 → 引擎 → `Ctx`（`Ctx` 是排在引擎之后的叶子秩，IR2-A-08 新秩表）：`Ctx` 锁内不得取
-    /// 引擎锁，引擎锁内也不得进 `Ctx`——两把锁只能依次取、不嵌套（生产帧装配 [`crate::app::serial_frame`]
-    /// 先在引擎锁内采对局态，出锁后才进 `Ctx`）。原先持 `Ctx` 反向取引擎锁的迁移期适配
-    /// `build_state_map` / `build_frame` / `build_hs_vm` 已从生产代码删除（NEW-integ-04 = IR2-A-08-r1，
-    /// 已消；`app.rs` 的源码守卫锁住），只剩测试里的同名入口，同样先取引擎。[`Ctx::tracker`] 字段在
-    /// 生产里已无读点。
+    /// 壳层状态锁（带秩的叶子，[`crate::lock_order::LockRank::Ctx`]）。
+    inner: crate::lock_order::OrderedMutex<ShellState>,
+    /// 对局引擎的有界命令入口与发布快照。生产调用不借出引擎，不等待窗口或设置锁。
     engine: Arc<crate::engine_host::EngineHost>,
     /// 墙钟（C1-09：编排层的「现在」从这里取，测试可钉住）。
     clock: ClockCell,
-    seq: AtomicI64,
     /// 广播水位 + **串行化锁**（AR-14）。
     ///
     /// 凡是要取 `seq` 的路径（广播 / `get-state` / `renderer-ready` / `--replay`）都排在这把锁上：
-    /// 持锁 → 采数据面（[`crate::app::DataPlane`]）→ 进 `Ctx` 锁构建并**在那一刻**取 `seq` →
-    /// 出 `Ctx` 锁序列化 → 投递 → 放锁。于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现
+    /// 持锁 → 采数据面、引擎发布快照、设置与壳层 → 生成 `seq` → 序列化 → 投递 → 放锁。
+    /// 于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现
     /// 「新 seq 带旧对局态 / 旧数据面」（C1-13：数据面原先在取本锁之前采）或旧帧的分片晚于新帧到达。
     /// 锁序：本锁 → `Ctx` / `Stores` 各锁；**`Ctx` 锁内、任何存储锁内都不得取本锁**
     /// （IR2-A-08 入秩：[`crate::lock_order::LockRank::Broadcaster`]，debug 构建断言）。
@@ -636,17 +435,11 @@ pub struct AppContext {
     app_version: String,
     /// 数据层存储（**锁外**：每个存储调用都可能读写磁盘，见 [`crate::stores`] 的锁模型）
     stores: std::sync::Arc<crate::stores::Stores>,
-    /// 设置类命令的命令级互斥（AR-01）：见 [`AppContext::settings_serial`]。
-    /// IR2-A-08 入秩（[`crate::lock_order::LockRank::SettingsSerial`]，锁序第一）。
-    settings_serial: crate::lock_order::OrderedMutex<()>,
-    /// 设置落盘的串行闸（C1-06）：见 [`AppContext::write_settings`]。
-    settings_io: Mutex<()>,
+    settings: crate::settings_state::SettingsState,
     /// 悬浮层穿透上报的命令级互斥（AR-01）：见 [`AppContext::overlay_serial`]。
     overlay_serial: Mutex<()>,
     /// 壳层状态（C1-01）。**叶子锁**：只做读 / 换，持锁期间不取任何别的锁、不做 IO。
     shell: Mutex<ShellPlane>,
-    /// 设置写入的到达序（A2-09），见 [`SettingsSequencer`]。
-    settings_order: SettingsSequencer,
     /// 穿透「比对 → 下发 → 记账」的小锁（A2-11），见 [`AppContext::apply_overlay_ignore_with`]。
     /// 锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
     overlay_ignore_apply: Mutex<()>,
@@ -658,6 +451,10 @@ pub struct AppContext {
     /// `get-match-replay` 的请求闸（审阅 A07）：同键合并、全局限并发、无人等待不开工，见
     /// [`crate::replay_gate::ReplayGate`]。闸内自带叶子锁，与别的锁无嵌套。
     replay_gate: crate::replay_gate::MatchReplayGate,
+    restore: Mutex<RestoreState>,
+    /// 无持久化线程时，串行化「actor 取走 → 同步投递 / 清除 / 退出」。
+    /// actor 与持久化线程都不取此锁；正常队列只在短暂入队期间持有。
+    persist_fallback: Mutex<()>,
 }
 
 impl AppContext {
@@ -672,15 +469,13 @@ impl AppContext {
         update_repo: String,
         stores: std::sync::Arc<crate::stores::Stores>,
     ) -> Self {
+        stores.set_replay_capture_enabled(settings.typed().save_replay_snippets);
         // 引擎由 `app::install_engine` 随后装上（装配前宿主是空的，读者看到「未装配」）
         let engine = crate::engine_host::EngineHost::shared();
         AppContext {
             inner: crate::lock_order::OrderedMutex::new(
                 crate::lock_order::LockRank::Ctx,
-                Ctx {
-                    settings,
-                    i18n,
-                    tracker: Arc::clone(&engine),
+                ShellState {
                     hs_process_running: false,
                     hs_process_detection_error: false,
                     hs_pid: None,
@@ -715,7 +510,6 @@ impl AppContext {
             ),
             engine,
             clock: ClockCell::default(),
-            seq: AtomicI64::new(0),
             broadcast: crate::lock_order::OrderedMutex::new(
                 crate::lock_order::LockRank::Broadcaster,
                 Broadcaster::new(),
@@ -735,21 +529,30 @@ impl AppContext {
             update_repo,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             stores,
-            settings_serial: crate::lock_order::OrderedMutex::new(
-                crate::lock_order::LockRank::SettingsSerial,
-                (),
-            ),
-            settings_io: Mutex::new(()),
+            settings: crate::settings_state::SettingsState::new(settings, i18n),
             overlay_serial: Mutex::new(()),
             shell: Mutex::new(ShellPlane::default()),
-            settings_order: SettingsSequencer::default(),
             overlay_ignore_apply: Mutex::new(()),
             renderer_log_gate: Mutex::new(crate::renderer_log_gate::RendererLogGate::default()),
             overlay_peek: AtomicBool::new(false),
             replay_gate: crate::replay_gate::MatchReplayGate::new(
                 crate::replay_gate::REPLAY_MAX_CONCURRENT,
             ),
+            restore: Mutex::new(RestoreState::Idle),
+            persist_fallback: Mutex::new(()),
         }
+    }
+
+    pub(crate) fn with_restore<R>(&self, f: impl FnOnce(&mut RestoreState) -> R) -> R {
+        f(&mut self
+            .restore
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+    pub(crate) fn persist_fallback(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.persist_fallback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// 锁定态 Alt 临时交互是否生效中（D-12，WP-3A）。
@@ -767,18 +570,18 @@ impl AppContext {
     ///
     /// 锁被毒化（某条命令 panic 过）时仍返回内部数据：设置与追踪状态在 panic 之后仍是
     /// 一致的（每条命令都是「算完再写」），丢掉整个上下文反而更糟。
-    pub fn with<R>(&self, f: impl FnOnce(&mut Ctx) -> R) -> R {
+    pub fn with<R>(&self, f: impl FnOnce(&mut ShellState) -> R) -> R {
         let mut guard = self.lock();
         f(&mut guard)
     }
 
     /// 带秩取锁（IR2-A-08）；毒化时继续用既有状态（[`crate::lock_order::OrderedMutex::lock`] 记一条 error）。
-    fn lock(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Ctx>> {
+    fn lock(&self) -> crate::lock_order::Ranked<MutexGuard<'_, ShellState>> {
         self.inner.lock()
     }
 
     /// 对局引擎的宿主（S5）。**在 [`AppContext::with`] 的闭包之外**用：写入走
-    /// [`crate::engine_host::EngineHost::with`]（只取引擎锁），读者走发布快照
+    /// 具体的有界消息入口，读者走发布快照
     /// （[`crate::engine_host::EngineHost::facts`] / [`crate::engine_host::EngineHost::last_frame`]，不取锁）。
     #[must_use]
     pub fn engine(&self) -> &crate::engine_host::EngineHost {
@@ -797,14 +600,15 @@ impl AppContext {
     }
 
     /// 取下一个状态序号（`AppState.seq`，从 1 开始单调递增）。
+    #[cfg(test)]
     pub fn next_seq(&self) -> i64 {
-        self.seq.fetch_add(1, Ordering::Relaxed) + 1
+        self.broadcaster().next_seq()
     }
 
     /// 当前序号（不自增）。
     #[must_use]
     pub fn seq(&self) -> i64 {
-        self.seq.load(Ordering::Relaxed)
+        self.broadcaster().seq()
     }
 
     /// 广播水位 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
@@ -923,7 +727,7 @@ impl AppContext {
     /// 另一条命令（没有这种路径）。**只在命令线程上取**——托盘 / 窗口事件跑在主线程上，
     /// 而设置副作用会同步等主线程（建窗 / 托盘菜单 / 热键），主线程等这把锁会死锁。
     pub fn settings_serial(&self) -> crate::lock_order::Ranked<MutexGuard<'_, ()>> {
-        self.settings_serial.lock()
+        self.settings.serial()
     }
 
     /// 悬浮层穿透上报（`overlay-set-ignore`）的串行闸（AR-01）：矩形与穿透请求要按上报顺序生效，
@@ -957,52 +761,45 @@ impl AppContext {
     /// 设置写入的到达序（A2-09）。
     #[must_use]
     pub fn settings_order(&self) -> &SettingsSequencer {
-        &self.settings_order
+        self.settings.order()
     }
 
-    /// 设置落盘的串行闸（C1-06）。
-    ///
-    /// 凡要把设置写盘的路径都先取它，再短持 `Ctx` 改内存、备作业（[`crate::settings::SettingsStore::stage_set`]），
-    /// **锁外**做文件 / 凭据 IO（[`crate::settings::SettingsWrite::run`]），回 `Ctx` 记账或回滚——落盘顺序
-    /// = 取闸顺序，`Ctx` 锁内不再做 IO（此前 11 处 `set` / 3 处 `flush` 持 `Ctx` 写盘，托盘两处在主线程上）。
-    ///
-    /// 锁序：`settings_serial` → 本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。主线程（托盘）也会取它：
-    /// 持它期间只做 `Ctx` 短持与文件 / 凭据 IO，不回调主线程，所以不会与主线程互等。
-    fn settings_io(&self) -> MutexGuard<'_, ()> {
-        self.settings_io
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// 测试用落盘闸；生产写入统一由 SettingsState 准备、提交及记账。
+    #[cfg(test)]
+    fn settings_io(&self) -> crate::lock_order::Ranked<MutexGuard<'_, ()>> {
+        self.settings.io()
     }
 
-    /// 写一份设置补丁（C1-06）：`Ctx` 锁内只合并内存、备作业，文件 / 凭据 IO 在锁外。
-    ///
-    /// 按「此刻到达」领号并记账（IR-D-17）：不在 invoke 包装层领号的写入（面板几何、
-    /// `pick-hs-install-dir` / `skin-pick-image` 这类带文件对话框的命令、`overlay-hint-shown` 计数）
-    /// 以前直接写、不记账——更早到达、命令体却排在后面的同键 `set-setting` 不会被
-    /// [`SettingsSequencer::drop_stale`] 剔除，会把这次写盖回去。号在落盘闸内领：同为「此刻到达」
-    /// 的写按落盘顺序递增，互相不剔除。
-    ///
-    /// # Errors
-    ///
-    /// 设置落盘失败（内存已逐键回滚，记账已撤销）。
+    pub fn read_settings<R>(
+        &self,
+        f: impl FnOnce(&crate::settings_state::SettingsContent) -> R,
+    ) -> R {
+        self.settings.read(f)
+    }
+    pub fn frame_settings(&self, want_dict: bool) -> crate::settings_state::FrameSettings {
+        self.settings.frame(want_dict)
+    }
+    pub fn settings_shard(&self) -> (u64, Arc<Value>) {
+        self.settings.redacted_shard()
+    }
+    pub fn replace_i18n(&self, i18n: I18n) {
+        self.settings.replace_i18n(i18n);
+    }
+    pub fn note_real_game(&self, in_game: bool) -> bool {
+        self.settings.note_real_game(in_game)
+    }
+    #[cfg(test)]
+    pub(crate) fn with_settings_mut<R>(
+        &self,
+        f: impl FnOnce(&mut crate::settings_state::SettingsContent) -> R,
+    ) -> R {
+        self.settings.with_mut(f)
+    }
     pub fn write_settings(
         &self,
         patch: &Map<String, Value>,
     ) -> Result<(), crate::settings::SettingsError> {
-        let order = &self.settings_order;
-        let _io = self.settings_io();
-        let seq = order.fresh();
-        let (job, before) = self.with(|c| {
-            let job = c.settings.stage_set(patch);
-            (job, order.mark_applied_undoable(patch.keys(), seq))
-        });
-        let done = job.run();
-        let now = crate::logging::now_ms();
-        if let Err(e) = self.with(|c| c.settings.finish_write(done, now)) {
-            order.unmark_applied(before, seq);
-            return Err(e);
-        }
-        Ok(())
+        self.settings.write_settings(patch)
     }
 
     /// 宿主自发的设置写段（U6，[`write_host_settings`]；WP-2C W4 / P4-3 自 `ipc::core` 搬来）：取
@@ -1018,118 +815,28 @@ impl AppContext {
         effects: impl FnOnce(&str) -> Vec<String>,
     ) -> Result<Vec<String>, crate::settings::SettingsError> {
         let _serial = self.settings_serial();
-        let prev_hotkey = self.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
+        let prev_hotkey =
+            self.read_settings(|c| c.settings.text("hotkeyToggleOverlay").to_string());
         self.write_settings(patch)?;
         Ok(effects(&prev_hotkey))
     }
 
-    /// 把待写的几何合并结果落盘（C1-06；无待写时空操作，失败只记账）：IO 在 `Ctx` 锁外。
     pub fn flush_settings(&self) {
-        let _io = self.settings_io();
-        let Some(job) = self.with(|c| c.settings.stage_flush()) else {
-            return;
-        };
-        let done = job.run();
-        let now = crate::logging::now_ms();
-        // 失败已在 finish_write 里记账（B4-17）
-        let _ = self.with(|c| c.settings.finish_write(done, now));
+        self.settings.flush_settings();
     }
-
-    /// 按到达序写设置补丁（A2-09）：剔除同键上已被更晚到达的写覆盖过的值，其余照写
-    /// （`deferred` = 纯几何补丁走合并写），写成之后记账。剔除、改内存、记账在同一次 `Ctx` 持锁内完成，
-    /// 两条并发的写不会「先比对、后改」地交错；写盘在锁外（C1-06），失败时撤销记账、内存逐键回滚。
-    ///
-    /// 返回 `Ok(false)`：整个补丁都已过期，什么也没写（调用方不跑副作用）。`patch` 会被就地剔除，
-    /// 调用方据此算副作用。
-    ///
-    /// # Errors
-    ///
-    /// 设置落盘失败（内存已回滚，不记账）。
     pub fn write_settings_ordered(
         &self,
         patch: &mut Map<String, Value>,
         seq: u64,
         deferred: bool,
     ) -> Result<bool, crate::settings::SettingsError> {
-        let order = &self.settings_order;
-        if deferred {
-            // 合并写只改内存、不写盘：不取落盘闸（拖动的高频写不该排在别人的写盘后面）
-            return Ok(self.with(|c| {
-                order.drop_stale(patch, seq);
-                if patch.is_empty() {
-                    return false;
-                }
-                c.settings.set_deferred(patch);
-                order.mark_applied(patch.keys(), seq);
-                true
-            }));
-        }
-        let _io = self.settings_io();
-        let staged = self.with(|c| {
-            order.drop_stale(patch, seq);
-            // r15 U3：「不常驻托盘 + 关窗最小化」自动纠正；补上的键随补丁一起记账、算副作用
-            crate::settings::couple_tray_patch(c.settings.raw(), patch);
-            if patch.is_empty() {
-                return None;
-            }
-            let job = c.settings.stage_set(patch);
-            Some((job, order.mark_applied_undoable(patch.keys(), seq)))
-        });
-        let Some((job, before)) = staged else {
-            return Ok(false);
-        };
-        let done = job.run();
-        let now = crate::logging::now_ms();
-        if let Err(e) = self.with(|c| c.settings.finish_write(done, now)) {
-            order.unmark_applied(before, seq);
-            return Err(e);
-        }
-        Ok(true)
+        self.settings.write_settings_ordered(patch, seq, deferred)
     }
-
-    /// 托盘 / 热键的布尔开关切换（A2-10）：读、取反、改内存在**同一次** `Ctx` 持锁内，并按「此刻到达」
-    /// 记账——之前到达、命令体还没跑的同键 `set-setting` 不会再把它盖回去。写盘在锁外（C1-06）。
-    ///
-    /// 返回新值；`Ok(None)` 表示此刻已有更晚到达的写生效（不切换）。主线程调用：**不取**
-    /// `settings_serial`（设置副作用会同步等主线程，主线程等那把锁会死锁）。
-    ///
-    /// # Errors
-    ///
-    /// 设置落盘失败（内存已回滚）。
     pub fn toggle_setting_flag(
         &self,
         key: &str,
     ) -> Result<Option<bool>, crate::settings::SettingsError> {
-        let seq = self.settings_order.fresh();
-        let order = &self.settings_order;
-        let _io = self.settings_io();
-        let staged = self.with(|c| {
-            // U2：锁定键按生效值翻转（与托盘勾选、悬浮层看到的同一个值），写入后临时解锁让位于落盘值
-            let current = if key == "clickThroughLocked" {
-                c.settings.click_through_locked()
-            } else {
-                c.settings.flag(key)
-            };
-            let next = !current;
-            let mut patch = Map::new();
-            patch.insert(key.to_string(), Value::from(next));
-            order.drop_stale(&mut patch, seq);
-            if patch.is_empty() {
-                return None;
-            }
-            let job = c.settings.stage_set(&patch);
-            Some((next, job, order.mark_applied_undoable(patch.keys(), seq)))
-        });
-        let Some((next, job, before)) = staged else {
-            return Ok(None);
-        };
-        let done = job.run();
-        let now = crate::logging::now_ms();
-        if let Err(e) = self.with(|c| c.settings.finish_write(done, now)) {
-            order.unmark_applied(before, seq);
-            return Err(e);
-        }
-        Ok(Some(next))
+        self.settings.toggle_setting_flag(key)
     }
 
     /// 穿透下发（A2-11）：「比对期望值与已生效值 → 下发 → 记账」整段持一把小锁。
@@ -1186,8 +893,12 @@ impl AppContext {
 
 /* ─────────── log.config 自检的锁内落账（从 log_config.rs 搬来，WP-2C B7：log_config 不再向上引用 context） ─────────── */
 
-/// 锁内那一半：把 [`run_hs_log_config`](crate::log_config::run_hs_log_config) 的结论写进 [`Ctx`]（纯内存，随 `state` 下发）。
-pub fn apply_hs_log_config(ctx: &mut Ctx, run: crate::log_config::HsLogConfigRun, now_ms: i64) {
+/// 锁内那一半：把 [`run_hs_log_config`](crate::log_config::run_hs_log_config) 的结论写进 [`ShellState`]（纯内存，随 `state` 下发）。
+pub fn apply_hs_log_config(
+    ctx: &mut ShellState,
+    run: crate::log_config::HsLogConfigRun,
+    now_ms: i64,
+) {
     use crate::log_config::{HsLogConfigRun, LOG_CONFIG_NO_LOCALAPPDATA};
     match run {
         HsLogConfigRun::Skipped => {}
@@ -1200,14 +911,14 @@ pub fn apply_hs_log_config(ctx: &mut Ctx, run: crate::log_config::HsLogConfigRun
     }
 }
 
-/// 把一次 [`ensure_log_config`](crate::log_config::ensure_log_config) 的结果落进 [`Ctx`]（F2-01）。
+/// 把一次 [`ensure_log_config`](crate::log_config::ensure_log_config) 的结果落进 [`ShellState`]（F2-01）。
 ///
 /// 「真的改写了」才记一笔 [`LogConfigWrite`](crate::log_config::LogConfigWrite)；文件本来就合规（含「我已重启」重跑时发现已合规）
 /// **不清**那一笔——此前 `changed=false` 直接把「需要重启」清掉，玩家没重启、点一下就绿，
 /// 第一局静默不记录。「需要重启」只由
 /// [`log_config_restart_pending`](crate::log_config::log_config_restart_pending) 按进程创建时间判定。
 pub fn apply_log_config_result(
-    ctx: &mut Ctx,
+    ctx: &mut ShellState,
     result: std::io::Result<(String, bool)>,
     now_ms: i64,
 ) {
@@ -1311,6 +1022,10 @@ pub(crate) fn test_context(dir: &std::path::Path) -> AppContext {
 mod tests {
     use super::{test_context as ctx, I18n};
 
+    fn patch(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        value.as_object().expect("设置补丁对象").clone()
+    }
+
     /// AR-15：去抖槽 / 合并写槽 / 退出闸门都是**每个上下文各一份**（原先是进程级 static，
     /// 一条测试占了槽另一条就永远排不上）。
     #[test]
@@ -1402,7 +1117,6 @@ mod tests {
     }
 
     /// 装配前（引擎宿主是空的）命令链路照常可跑：导入一律 `unavailable`、读者看到「未装配」。
-    /// 迁移期适配 `Ctx::tracker` 与 `AppContext::engine` 是同一个宿主。
     #[test]
     fn empty_engine_host_answers_without_panicking() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1415,11 +1129,9 @@ mod tests {
         assert!(!c.engine().in_game());
         c.engine().clear_manual_deck();
         c.engine().toggle_secret("EX1_001");
-        assert!(c.with(|x| std::ptr::eq(&*x.tracker, c.engine())));
     }
 
-    /// S5：引擎不在 `Ctx` 锁里——`Ctx` 被长时间占着时，引擎照样能写（watcher 喂行不再等托盘 /
-    /// 设置命令 / 帧装配的 `Ctx` 段），发布的事实也照样读得到。
+    /// 壳层被长时间占着时，引擎喂行与设置读写仍能完成，发布事实也照样读得到。
     #[test]
     fn engine_is_reachable_while_ctx_is_held() {
         use std::sync::{mpsc, Arc};
@@ -1444,6 +1156,9 @@ mod tests {
             crate::test_support::within(Duration::from_secs(2), move || {
                 let lines = crate::test_support::real_arena_log_head(400);
                 app.engine().with(|e| e.feed_power(&lines, false));
+                app.write_settings(&patch(serde_json::json!({"notifyTurnFlash": true})))
+                    .expect("设置写入不等待壳层");
+                assert!(app.read_settings(|c| c.settings.flag("notifyTurnFlash")));
                 app.engine().facts().in_game
             })
         };
@@ -1604,94 +1319,6 @@ mod tests {
         );
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/` 生产代码，设置写盘不许绕开锁外 / 到达序路径（C1-06 锁内 IO、IR-D-17-r1 不记账）。
-    ///
-    /// C1-06 的回归守卫（WP-2B 核对「Settings 锁外写」：2A 已把设置写盘全部挪出 `Ctx` 锁）。
-    ///
-    /// 生产代码不许再直接调 `settings.set(` / `settings.flush(`——它们在调用处同步做文件与凭据 IO，
-    /// 而调用处几乎总在 `ctx.with` 里。一律走 `AppContext::write_settings` / `flush_settings` /
-    /// `write_settings_ordered` / `toggle_setting_flag`（锁内备作业、锁外写、回锁记账）。
-    /// 合并写 `settings.set_deferred(` 只许 `write_settings_ordered` 自己调（IR-D-17-r1：直接调它
-    /// 不领号不记账，更早到达、命令体排在后面的同键写会把它盖回去）。
-    /// 只扫生产部分（`#[cfg(test)] mod tests` 之前）；`settings.rs` 自己与纯测试文件不扫。
-    #[test]
-    fn settings_writes_never_bypass_the_out_of_lock_path() {
-        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).expect("读源码目录").flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    walk(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = Vec::new();
-        walk(&root, &mut files);
-        let mut scanned = 0_usize;
-        let mut offenders = Vec::new();
-        for file in files {
-            let rel = file
-                .strip_prefix(&root)
-                .expect("相对路径")
-                .to_string_lossy()
-                .replace('\\', "/");
-            if rel == "settings.rs" || rel == "test_support.rs" || rel.ends_with("_tests.rs") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&file).expect("读源码");
-            let prod = text
-                .split("#[cfg(test)]\nmod tests")
-                .next()
-                .unwrap_or(&text);
-            scanned += 1;
-            // 合并写（`set_deferred`）只许经 `write_settings_ordered` 自己调：剔除过期键与到达序记账
-            // 在同一次持锁内完成（IR-D-17-r1：面板几何的即时写曾直接调它，不领号不记账）
-            let ordered_body = if rel == "context.rs" {
-                prod.find("pub fn write_settings_ordered(")
-                    .and_then(|start| {
-                        prod[start..]
-                            .find("\n    }\n")
-                            .map(|len| start..start + len)
-                    })
-            } else {
-                None
-            };
-            for needle in [
-                ".settings.set(",
-                ".settings.flush(",
-                ".settings.set_deferred(",
-            ] {
-                for (at, _) in prod.match_indices(needle) {
-                    let line_start = prod[..at].rfind('\n').map_or(0, |i| i + 1);
-                    if prod[line_start..at].trim_start().starts_with("//") {
-                        continue;
-                    }
-                    if needle == ".settings.set_deferred("
-                        && ordered_body.as_ref().is_some_and(|r| r.contains(&at))
-                    {
-                        continue;
-                    }
-                    let line = prod[..at].matches('\n').count() + 1;
-                    offenders.push(format!("{rel}:{line} 直接调了 {needle}"));
-                }
-            }
-        }
-        assert!(scanned > 30, "扫描器失灵：只扫了 {scanned} 个文件");
-        assert!(
-            offenders.is_empty(),
-            "设置写入绕开了锁外 / 到达序路径（C1-06：会在 Ctx 锁内做文件 / 凭据 IO；IR-D-17-r1：合并写不领号不记账）：{offenders:#?}"
-        );
-    }
-
-    /// 存储挂在锁外：命令拿得到、且与 `Ctx` 锁无关。
-    fn patch(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
-        v.as_object().expect("对象").clone()
-    }
-
-    /// A2-09：同一补丁（同窗口、同命令、同内容）可以互换，认领按到达顺序取最早的号；
-    /// 没领过号（直接调用 / 指纹对不上）就当作此刻到达，现领一个。
     #[test]
     fn settings_order_claims_identical_payloads_in_arrival_order() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1730,7 +1357,7 @@ mod tests {
             !p1.contains_key("overlayOpacity"),
             "过期的键要从补丁里剔除（副作用也不跑）"
         );
-        c.with(|x| {
+        c.read_settings(|x| {
             assert_eq!(
                 x.settings.get("overlayOpacity"),
                 Some(&serde_json::json!(0.5))
@@ -1740,7 +1367,7 @@ mod tests {
         // 整个补丁都过期：什么也不写，返回 false（调用方回 ok、不跑副作用）
         let mut p0 = patch(serde_json::json!({"overlayOpacity": 0.1}));
         assert!(!c.write_settings_ordered(&mut p0, s1, false).expect("写入"));
-        c.with(|x| {
+        c.read_settings(|x| {
             assert_eq!(
                 x.settings.get("overlayOpacity"),
                 Some(&serde_json::json!(0.5))
@@ -1754,7 +1381,7 @@ mod tests {
     fn toggle_setting_flag_flips_once_and_outranks_earlier_arrivals() {
         let dir = tempfile::tempdir().expect("临时目录");
         let c = ctx(dir.path());
-        let before = c.with(|x| x.settings.flag("overlayEnabled"));
+        let before = c.read_settings(|x| x.settings.flag("overlayEnabled"));
         let fp = "set_setting|main|early".to_string();
         c.settings_order().issue(fp.clone());
         assert_eq!(
@@ -1766,7 +1393,7 @@ mod tests {
         assert!(!c
             .write_settings_ordered(&mut p, early, false)
             .expect("写入"));
-        c.with(|x| assert_eq!(x.settings.flag("overlayEnabled"), !before));
+        c.read_settings(|x| assert_eq!(x.settings.flag("overlayEnabled"), !before));
         assert_eq!(
             c.toggle_setting_flag("overlayEnabled").expect("切换"),
             Some(before)
@@ -1794,7 +1421,7 @@ mod tests {
                 .expect("写入"),
             "更早到达的同键写不得盖回去"
         );
-        c.with(|x| assert_eq!(x.settings.text("skinPreset"), "custom:x"));
+        c.read_settings(|x| assert_eq!(x.settings.text("skinPreset"), "custom:x"));
         // 写盘失败时记账撤销：失败的那次写不挡之后才跑的更早到达的写
         let fp2 = "set_setting|main|later".to_string();
         c.settings_order().issue(fp2.clone());
@@ -1808,7 +1435,7 @@ mod tests {
         let seq2 = c.settings_order().claim(&fp2);
         let mut p = patch(serde_json::json!({"overlayOpacity": 0.7}));
         assert!(c.write_settings_ordered(&mut p, seq2, false).expect("写入"));
-        c.with(|x| {
+        c.read_settings(|x| {
             assert_eq!(
                 x.settings.get("overlayOpacity"),
                 Some(&serde_json::json!(0.7))
@@ -1816,7 +1443,7 @@ mod tests {
         });
     }
 
-    /// C1-06：设置写盘（凭据管理器 + 原子写）在 `Ctx` 锁外——落盘那一刻 `Ctx` 锁是空闲的。
+    /// C1-06：设置写盘（凭据管理器 + 原子写）不持壳层或设置内容锁。
     /// 四条写盘路径（普通补丁 / 按到达序 / 托盘切换 / 几何合并写冲刷）走同一条三段式。
     #[test]
     fn settings_io_runs_outside_the_ctx_lock() {
@@ -1830,7 +1457,7 @@ mod tests {
             let (app, hits, held) = (Arc::clone(&app), Arc::clone(&hits), Arc::clone(&held));
             crate::settings::io_probe::set(Some(Box::new(move || {
                 hits.fetch_add(1, Ordering::SeqCst);
-                if app.inner.is_held() {
+                if app.inner.is_held() || app.settings.content_held() {
                     held.fetch_add(1, Ordering::SeqCst);
                 }
             })));
@@ -1847,13 +1474,17 @@ mod tests {
             Some(true)
         );
         let geom = patch(serde_json::json!({"overlayOpacity": 0.4}));
-        app.with(|c| c.settings.set_deferred(&geom));
+        app.with_settings_mut(|c| c.settings.set_deferred(&geom));
         app.flush_settings();
         crate::settings::io_probe::set(None);
         assert_eq!(hits.load(Ordering::SeqCst), 4, "四次写盘都走了落盘作业");
-        assert_eq!(held.load(Ordering::SeqCst), 0, "写盘时不得持 Ctx 锁");
-        assert!(app.with(|c| c.settings.flag("notifyTurnFlash")));
-        assert!(app.with(|c| !c.settings.deferred_pending()));
+        assert_eq!(
+            held.load(Ordering::SeqCst),
+            0,
+            "写盘时不得持壳层或设置内容锁"
+        );
+        assert!(app.read_settings(|c| c.settings.flag("notifyTurnFlash")));
+        assert!(app.read_settings(|c| !c.settings.deferred_pending()));
     }
 
     /// C1-06：写盘挪到锁外之后，失败仍是「内存逐键回滚 + 撤销到达序记账」：之后才跑的、
@@ -1862,7 +1493,7 @@ mod tests {
     fn failed_out_of_lock_write_rolls_back_memory_and_arrival_order() {
         let dir = tempfile::tempdir().expect("临时目录");
         let c = ctx(dir.path());
-        let before = c.with(|x| x.settings.get("overlayOpacity").cloned());
+        let before = c.read_settings(|x| x.settings.get("overlayOpacity").cloned());
         let fp_early = "set_setting|main|early".to_string();
         c.settings_order().issue(fp_early.clone());
         // settings.json 被同名目录占住：原子写的 rename 必失败
@@ -1872,7 +1503,7 @@ mod tests {
         let late = c.settings_order().fresh();
         let mut p = patch(serde_json::json!({"overlayOpacity": 0.3}));
         assert!(c.write_settings_ordered(&mut p, late, false).is_err());
-        c.with(|x| assert_eq!(x.settings.get("overlayOpacity").cloned(), before));
+        c.read_settings(|x| assert_eq!(x.settings.get("overlayOpacity").cloned(), before));
         std::fs::remove_dir(&file).expect("移除占位");
         // 失败的那次写没有留下记账：先到达（序号更小）的同键写照样生效
         let early = c.settings_order().claim(&fp_early);
@@ -1880,12 +1511,67 @@ mod tests {
         assert!(c
             .write_settings_ordered(&mut p, early, false)
             .expect("写入"));
-        c.with(|x| {
+        c.read_settings(|x| {
             assert_eq!(
                 x.settings.get("overlayOpacity"),
                 Some(&serde_json::json!(0.7))
             );
         });
+    }
+
+    #[test]
+    fn deferred_geometry_survives_a_failed_newer_write() {
+        use std::sync::Arc;
+        for (fail, arrives_later) in [(false, false), (true, false), (false, true), (true, true)] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let c = Arc::new(ctx(dir.path()));
+            let early = c.settings_order().fresh();
+            let late = c.settings_order().fresh();
+            let geometry_seq = if arrives_later {
+                c.settings_order().fresh()
+            } else {
+                early
+            };
+            if fail {
+                let file = &c.paths().settings_file;
+                let _ = std::fs::remove_file(file);
+                std::fs::create_dir(file).expect("占位目录");
+            }
+            let during_io = Arc::clone(&c);
+            crate::settings::io_probe::set(Some(Box::new(move || {
+                let value = if arrives_later {
+                    serde_json::json!({"overlayPosDeck": {"x": 10, "y": 20}})
+                } else {
+                    serde_json::json!({"overlayPosDeck": {"x": 70, "y": 80}})
+                };
+                let mut geometry = patch(value);
+                assert!(during_io
+                    .write_settings_ordered(&mut geometry, geometry_seq, true)
+                    .expect("几何合并写"));
+            })));
+            let mut newer = patch(serde_json::json!({"overlayPosDeck": {"x": 10, "y": 20}}));
+            let result = c.write_settings_ordered(&mut newer, late, false);
+            crate::settings::io_probe::set(None);
+            assert_eq!(result.is_err(), fail);
+            c.read_settings(|state| {
+                let expected = if fail && !arrives_later {
+                    serde_json::json!({"x": 70, "y": 80})
+                } else {
+                    serde_json::json!({"x": 10, "y": 20})
+                };
+                assert_eq!(state.settings.get("overlayPosDeck"), Some(&expected));
+                assert_eq!(state.settings.deferred_pending(), fail || arrives_later);
+            });
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "settings_io")]
+    fn settings_io_cannot_be_taken_inside_ctx() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        c.with(|_| drop(c.settings_io()));
     }
 
     /// A2-11：「比对 → 下发 → 记账」在同一把小锁里：两条线程并发下发不同值时，不会有两次下发
@@ -1948,9 +1634,9 @@ mod tests {
     fn host_settings_effects_run_inside_the_serial_gate() {
         let dir = tempfile::tempdir().expect("临时目录");
         let c = ctx(dir.path());
-        let before = c.with(|x| x.settings.text("hotkeyToggleOverlay").to_string());
+        let before = c.read_settings(|x| x.settings.text("hotkeyToggleOverlay").to_string());
         assert_ne!(before, "Alt+J", "夹具出厂热键不能与补丁同值");
-        assert!(!c.settings_serial.is_held(), "写之前闸是空的");
+        assert!(!c.settings.serial_held(), "写之前闸是空的");
         let mut calls = 0;
         let failed = c
             .write_host_settings_gated(
@@ -1958,11 +1644,11 @@ mod tests {
                 |prev_hotkey| {
                     calls += 1;
                     assert!(
-                        c.settings_serial.is_held(),
+                        c.settings.serial_held(),
                         "副作用跑的时候串行闸还被这次写持着"
                     );
                     assert_eq!(prev_hotkey, before, "副作用拿到写前的旧热键");
-                    c.with(|x| {
+                    c.read_settings(|x| {
                         assert_eq!(
                             x.settings.text("hotkeyToggleOverlay"),
                             "Alt+J",
@@ -1975,7 +1661,7 @@ mod tests {
             .expect("写盘");
         assert_eq!(calls, 1, "副作用恰跑一次");
         assert_eq!(failed, ["probe"], "副作用的失败步骤原样返回");
-        assert!(!c.settings_serial.is_held(), "副作用跑完闸就放");
+        assert!(!c.settings.serial_held(), "副作用跑完闸就放");
 
         // 落盘失败（settings.json 被同名目录占住，原子写的 rename 必失败）：不跑副作用，闸照样放
         let file = c.paths().settings_file.clone();
@@ -1990,7 +1676,7 @@ mod tests {
         std::fs::remove_dir(&file).expect("移除占位");
         assert!(res.is_err(), "落盘失败要报错");
         assert_eq!(skipped, 0, "落盘失败不跑副作用");
-        assert!(!c.settings_serial.is_held(), "失败路径也放闸");
+        assert!(!c.settings.serial_held(), "失败路径也放闸");
     }
 
     #[test]

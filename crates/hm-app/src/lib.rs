@@ -15,7 +15,7 @@
 //! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
 //! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
 //! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
-//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 72 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
+//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 74 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
 //! | `stateShards.ts` | [`state`] | 分片与广播 |
 //! | `settings*.ts` + `shared/settingsMeta.ts` | [`settings`] | schema / 迁移 / 密钥 / 合并写 |
 //! | `logFile.ts` | [`logging`] + [`diagnostics`] | 滚动日志 + 诊断包 |
@@ -116,6 +116,7 @@ pub mod drain;
 pub mod engine;
 /// 引擎宿主（S5 / D-3）：`Engine` 移出 `Ctx`，单写者 + 发布快照（FrameHub）。
 pub mod engine_host;
+pub mod engine_persist;
 pub mod engine_timers;
 pub mod hotkeys;
 pub mod hs_path;
@@ -141,6 +142,7 @@ pub mod replay_gate;
 pub mod restart_guard;
 pub mod secrets;
 pub mod settings;
+pub mod settings_state;
 pub mod shutdown_stage;
 pub mod skin_presets;
 /// 宿主皮肤 VM（`AppState.skin` 低频分片，WASM 批 3，M-08）与 `set-setting` / `skin-import` 的皮肤校验闸；
@@ -242,14 +244,6 @@ pub fn run() {
             // 改为收尾完重启一次（IR2-J-13，见 app::on_second_instance）
             supervise::guard_main("单实例回调", || app::on_second_instance(app));
         }));
-    }
-
-    // 系统通知只由 Rust 侧发（clipboard::show_notice，U14），前端 capability 不下发通知权限；只在 Windows 注册
-    // （非 Windows 上插件 init 脚本会调 is_permission_granted 而被 ACL 拒绝，见 hm-app Cargo.toml 注释）。
-    // wp17 起 show_notice 直调 tauri-winrt-notification 拿发送结果，不再经插件的 show()（它吞错误）
-    #[cfg(windows)]
-    {
-        builder = builder.plugin(tauri_plugin_notification::init());
     }
 
     let built = builder
@@ -608,7 +602,7 @@ mod tests {
     /// Windows 实现确实设了 `SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
     #[test]
     fn critical_error_dialogs_are_suppressed_first_thing() {
-        let lib = include_str!("lib.rs");
+        let lib = include_str!("lib.rs").replace("\r\n", "\n");
         let run = lib
             .split("pub fn run() {")
             .nth(1)

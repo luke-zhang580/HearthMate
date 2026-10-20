@@ -2,8 +2,7 @@
 //!
 //! std `RwLock` 在有写者排队时挡住新读者（写优先，防写者饿死）。于是两把锁只要有一处
 //! 「先 A 后 B」、另一处「先 B 后 A」，哪怕两边都只是读锁，再各来一个排队的写者就能成环。
-//! 生产里的写者一直都在：每次 `flush_now` 的 `schedule_constructed_refresh`（cloud_state 写锁）、
-//! 竞技场期间每帧的 `ensure_arena_class_stats`、卡库下载 / 切语言（cards 写锁）。
+//! 这些既有交错与压力回归仍覆盖发布快照、存储 memo 和领域事务并发；云读者现在不借领域锁。
 //!
 //! 这里的死锁判定一律**限时**：修复回退时测试在超时后变红，不会把 CI 挂死
 //! （卡死的线程泄漏到测试进程退出为止，它们只阻塞、不占 CPU）。
@@ -45,16 +44,14 @@ fn stores_with_run() -> (tempfile::TempDir, Arc<Stores>) {
     (dir, stores)
 }
 
-/// A2 的真函数复现改成回归：`arena_runs_payload`（旧实现持 memo 构建、构建里读 cloud_state）
-/// 与 `cloud_shard`（旧实现持 cloud_state 读锁再取 memo）反序，加一个排队的 cloud_state 写者
-/// 即三线程成环。测试线程只用 `with_matches` 占住 matches 锁来**排定先后**：
-/// 让 `arena_runs_payload` 停在构建里（`build_arena_run_rows` 先取 matches 再读 cloud_state）。
+/// 沿用原 memo/cloud 并发回归：战绩写入闸和后端锁被持有时，热读仍须完成。
+/// 这覆盖慢 WAL/归档 IO 与帧读取解耦；云提交同时进行也不能引入反向等待。
 #[test]
 fn arena_view_cloud_shard_and_cloud_writer_do_not_deadlock() {
     let (dir, stores) = stores_with_run();
     let (tx, rx) = mpsc::channel::<&'static str>();
-    stores.with_matches(|_| {
-        // T_b：memo 未命中 → 构建 → 卡在 with_matches
+    let done = stores.with_matches(|_| {
+        // memo 未命中仍只读已发布轻量战绩，不等待这里的写入闸。
         let (s, tx_b) = (Arc::clone(&stores), tx.clone());
         std::thread::spawn(move || {
             let _ = s.arena_runs_payload(true);
@@ -68,19 +65,17 @@ fn arena_view_cloud_shard_and_cloud_writer_do_not_deadlock() {
             let _ = tx_a.send("cloud_shard");
         });
         settle();
-        // W：cloud_state 写者（生产里是每帧的 schedule_constructed_refresh）
+        // 云领域提交与两种帧读并行。
         let (s, tx_w) = (Arc::clone(&stores), tx.clone());
         std::thread::spawn(move || {
             s.with_cloud_state_mut_for_test(|st| st.degraded = !st.degraded);
             let _ = tx_w.send("cloud_state writer");
         });
-        settle();
+        wait_for(&rx, 3, DEADLOCK_TIMEOUT)
     });
-    // 放开 matches：旧实现里 T_b 接着读 cloud_state → 被排队的 W 挡住 → 成环
-    let done = wait_for(&rx, 3, DEADLOCK_TIMEOUT);
     if done.len() < 3 {
         std::mem::forget(dir); // 卡死的线程还握着存储，别在它们脚下删目录
-        panic!("memo ↔ cloud_state 锁环：限时内只完成了 {done:?}");
+        panic!("战绩写入锁未释放时热读必须完成，实际只完成了 {done:?}");
     }
 }
 
@@ -238,7 +233,7 @@ fn arena_rows_and_offer_readers_with_queued_writers_do_not_deadlock() {
     let (dir, stores) = stores_with_run();
     stores.with_cloud_state_mut_for_test(|st| {
         for class in 0..12 {
-            let table = (0..400)
+            let table: indexmap::IndexMap<_, _> = (0..400)
                 .map(|i| {
                     (
                         format!("CARD_{class}_{i}"),
@@ -247,7 +242,7 @@ fn arena_rows_and_offer_readers_with_queued_writers_do_not_deadlock() {
                 })
                 .collect();
             st.arena_by_class_normal
-                .insert(format!("CLASS_{class}"), table);
+                .insert(format!("CLASS_{class}"), Arc::new(table));
         }
     });
     let offer_input = ArenaOfferInput {
@@ -299,10 +294,9 @@ fn arena_rows_and_offer_readers_with_queued_writers_do_not_deadlock() {
     );
 }
 
-/// 每帧的 `schedule_constructed_refresh`：键没变（绝大多数帧）只该要读锁。旧实现每帧都取
-/// cloud_state 写锁——既是上面那几个环里常驻的写者，也会在任何读者持锁时把广播任务堵住。
+/// 未变的构筑键只读发布快照；领域事务正在提交时，热帧仍可立即完成。
 #[test]
-fn unchanged_constructed_key_only_needs_the_read_lock() {
+fn unchanged_constructed_key_reads_published_snapshot_without_waiting_for_commit() {
     let dir = tempfile::tempdir().expect("临时目录");
     let stores = test_stores(dir.path());
     let input = ConstructedInput {
@@ -312,49 +306,57 @@ fn unchanged_constructed_key_only_needs_the_read_lock() {
         ..ConstructedInput::default()
     };
     assert!(
-        stores.schedule_constructed_refresh(input.clone(), false, 1_000),
+        stores.schedule_constructed_refresh(input.clone(), 1_000),
         "首帧：键变了，排一次刷新"
     );
     let (tx, rx) = mpsc::channel();
-    stores.with_cloud_state(|_| {
+    stores.with_cloud_state_mut_for_test(|_| {
         let (s, input) = (Arc::clone(&stores), input.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(s.schedule_constructed_refresh(input, false, 2_000));
+            let _ = tx.send(s.schedule_constructed_refresh(input, 2_000));
         });
-        // 本线程持着读锁：键没变的那一帧必须只凭读锁就返回
+        // 本线程持领域事务锁，另一线程只借已发布快照。
         let got = rx.recv_timeout(Duration::from_secs(5));
-        assert_eq!(got, Ok(false), "键没变：不排刷新、也不等写锁");
+        assert_eq!(got, Ok(false), "键没变：不排刷新、也不等领域事务");
     });
 }
 
 /// 竞技场期间每帧的 `ensure_arena_class_stats`：职业分表已齐（或同键拉取在途）时只该要读锁。
 /// 旧实现每帧都取 cloud_state 写锁。
 #[test]
-fn satisfied_arena_class_claim_only_needs_the_read_lock() {
+fn satisfied_arena_class_claim_is_deduplicated_with_a_retained_snapshot() {
     let dir = tempfile::tempdir().expect("临时目录");
     let stores = test_stores(dir.path());
+    stores.apply_cloud_settings(&super::SettingsSnapshot {
+        cloud_stats_enabled: true,
+        ..super::SettingsSnapshot::default()
+    });
     stores.with_cloud_state_mut_for_test(|st| {
+        st.arena_class_time_slice = "last-patch".into();
         st.arena_by_class_normal
-            .insert("MAGE".into(), indexmap::IndexMap::new());
-        st.arena_by_class_ug
-            .insert("MAGE".into(), indexmap::IndexMap::new());
+            .insert("MAGE".into(), Arc::default());
+        st.arena_by_class_ug.insert("MAGE".into(), Arc::default());
     });
     let (tx, rx) = mpsc::channel();
     stores.with_cloud_state(|_| {
         let s = Arc::clone(&stores);
         std::thread::spawn(move || {
-            let _ = tx.send(s.claim_arena_class_fetch("MAGE", "MAGE@last-patch"));
+            let _ = tx.send(s.claim_arena_class_fetch("MAGE").map(|f| f.requested()));
         });
         let got = rx.recv_timeout(Duration::from_secs(5));
         assert_eq!(got, Ok(None), "两份表都在：不认领、也不等写锁");
     });
     // 缺表时照常认领一次；同键再问不重复认领
     assert_eq!(
-        stores.claim_arena_class_fetch("PRIEST", "PRIEST@last-patch"),
+        stores
+            .claim_arena_class_fetch("PRIEST")
+            .map(|f| f.requested()),
         Some((true, true))
     );
     assert_eq!(
-        stores.claim_arena_class_fetch("PRIEST", "PRIEST@last-patch"),
+        stores
+            .claim_arena_class_fetch("PRIEST")
+            .map(|f| f.requested()),
         None,
         "同键拉取在途"
     );
@@ -389,10 +391,11 @@ fn store_entry_points_follow_the_lock_order() {
             hero_class: "MAGE".into(),
             ..ConstructedInput::default()
         },
-        false,
         1_000,
     );
-    let _ = stores.claim_arena_class_fetch("MAGE", "MAGE@last-patch");
+    let _ = stores
+        .claim_arena_class_fetch("MAGE")
+        .map(|f| f.requested());
     let _ = stores.apply_cloud_settings(&super::SettingsSnapshot {
         cloud_stats_enabled: false,
         ..super::SettingsSnapshot::default()
@@ -426,54 +429,26 @@ fn arena_view_is_shared_across_frames_without_rebuild_or_copy() {
     assert_eq!(stores.arena_runs_builds(), 2);
     // 竞技场页的载荷照旧：倒序、按赛季窗口
     let payload = stores.arena_runs_payload(true);
-    assert_eq!(payload.as_array().map(Vec::len), Some(1));
+    assert_eq!(payload.len(), 1);
 }
 
-/// IR2-C-05 / IR2-A-04：`get-arena-runs` 的行以契约类型 [`hm_core::ipc::ArenaRunRow`] 为准——
-/// 真实构建出的行（`build_arena_run_rows`：`ArenaRun` 各键 + 逐抓评分 + 宿主派生键）按该类型读回再
-/// 写出必须逐键相等。构建处新增 / 改名一个键而契约没跟（渲染层手写形状时 `statsContext` 就这样漂移过），
-/// 或类型不符，这里红。
+/// 行里的逐抓评分、标题张数与曲线使用同一份牌表，进行中 0 胜不附加成绩色或高胜名次。
 #[test]
-fn arena_rows_conform_to_contract() {
+fn arena_rows_project_pick_count_and_curve_consistently() {
     let (_dir, stores) = stores_with_run();
     stores.with_arena(|a| {
         a.add_pick("CS2_029", "Fireball", Some(hm_data::clock::system_now_ms()));
         a.add_pick("CS2_213", "Kodo", Some(hm_data::clock::system_now_ms()));
     });
     stores.bump_arena_revision();
-    let payload = stores.arena_runs_payload(true);
-    let rows = payload.as_array().expect("轮次行是数组");
-    assert!(!rows.is_empty(), "夹具里应有一轮：{payload}");
-    for row in rows {
-        let typed: hm_core::ipc::ArenaRunRow = serde_json::from_value(row.clone())
-            .unwrap_or_else(|e| panic!("轮次行读不回 ArenaRunRow：{e}\n{row}"));
-        assert_eq!(
-            serde_json::to_value(&typed).expect("序列化"),
-            *row,
-            "轮次行与契约 ArenaRunRow 不逐键相等（有未声明的键或缺省口径不同）"
-        );
-    }
-    let first = rows[0].as_object().expect("对象");
-    assert_eq!(
-        first.get("picks").and_then(|p| p.as_array()).map(Vec::len),
-        Some(2),
-        "逐抓评分覆盖到 picks：{payload}"
-    );
-    // WASM 批 1：竞技场页此前现算的口径随行下发（曲线 8 档、合计即两抓；无 deck 取 picks 张数；
-    // 进行中 0 胜不上色、不进高胜列表）
-    let curve: Vec<i64> = first
-        .get("curve")
-        .and_then(|c| c.as_array())
-        .map(|c| c.iter().filter_map(serde_json::Value::as_i64).collect())
-        .unwrap_or_default();
-    assert_eq!(
-        (curve.len(), curve.iter().sum::<i64>()),
-        (8, 2),
-        "{payload}"
-    );
-    assert_eq!(first.get("displayCount"), Some(&serde_json::json!(2)));
-    assert!(first.get("tone").is_none(), "进行中 0 胜不上色：{payload}");
-    assert!(first.get("highWinRank").is_none());
+    let rows = stores.arena_runs_payload(true);
+    let first = rows.first().expect("夹具里应有一轮");
+    assert_eq!(first.picks.len(), 2);
+    let curve = first.curve.as_ref().expect("曲线");
+    assert_eq!((curve.len(), curve.iter().sum::<i64>()), (8, 2));
+    assert_eq!(first.display_count, Some(2));
+    assert!(first.tone.is_none());
+    assert!(first.high_win_rank.is_none());
 }
 
 /// A2-08：存储 flush 一拍（写盘防抖 / 竞技场静默窗 / 重试队列）**不 await 云刷新**——一轮云统计
@@ -504,7 +479,13 @@ fn store_flush_tick_spawns_the_cloud_round_and_never_awaits_it() {
         cloud: true,
         spawned: AtomicU64::new(0),
     };
-    stores.constructed_due.store(1, Ordering::SeqCst);
+    stores.schedule_constructed_refresh(
+        ConstructedInput {
+            format: format!("test-{since_retry}"),
+            ..Default::default()
+        },
+        1,
+    );
     tauri::async_runtime::block_on(super::store_flush_tick(&on, &stores, &mut since_retry));
     assert_eq!(
         on.spawned.load(Ordering::SeqCst),
@@ -524,68 +505,13 @@ fn store_flush_tick_spawns_the_cloud_round_and_never_awaits_it() {
         cloud: false,
         spawned: AtomicU64::new(0),
     };
-    stores.constructed_due.store(1, Ordering::SeqCst);
+    stores.schedule_constructed_refresh(
+        ConstructedInput {
+            format: format!("test-{since_retry}"),
+            ..Default::default()
+        },
+        1,
+    );
     tauri::async_runtime::block_on(super::store_flush_tick(&off, &stores, &mut since_retry));
     assert_eq!(off.spawned.load(Ordering::SeqCst), 0, "云统计关着不起");
-}
-
-/// 一条待重投的战绩（`on_match` 落库失败时入队的形态）。
-fn pending_write(ts: i64) -> hm_data::matches::pending::PendingMatchWrite {
-    hm_data::matches::pending::PendingMatchWrite {
-        record: hm_core::types::MatchRecord {
-            ts,
-            result: "WON".into(),
-            source_key: Some(format!("test:{ts}")),
-            ..hm_core::types::MatchRecord::default()
-        },
-        context: hm_data::matches::pending::PendingContext { catchup: false },
-        attempts: 1,
-    }
-}
-
-/// IR2-A-13：spill 写盘与队列快照串行——并发时最后落盘的一定是较新的快照。
-///
-/// 旧实现「持 queue 取快照 → 放锁 → 再持 spill 写」：flush 循环（T1）取完快照、卡在 spill 上时，
-/// 落库线程往队列里加了一局，T1 随后把不含那一局的旧快照写上去；进程若此后退出，那一局既不在
-/// `matches.json` 也不在 spill。测试线程占住 spill 锁排定先后：T1 调 `persist_queue`（新实现在
-/// 取快照之前就卡在 spill 上）→ 测试线程往队列里加一局 → 放开 spill，看 T1 写下的内容。
-#[test]
-fn persist_queue_last_writer_has_latest_snapshot() {
-    let dir = tempfile::tempdir().expect("临时目录");
-    let stores = test_stores(dir.path());
-    let (tx, rx) = mpsc::channel::<&'static str>();
-    {
-        let _spill = stores.spill.lock();
-        let (s, tx1) = (Arc::clone(&stores), tx.clone());
-        std::thread::spawn(move || {
-            s.persist_queue();
-            let _ = tx1.send("persist_queue");
-        });
-        // 给 T1 足够时间走到 spill 锁前（旧实现此时已经取完快照）
-        settle();
-        // 落库线程的入队（生产里是 deliver_match 写盘失败）；持 spill（秩 4）取 queue（秩 5）是正序
-        stores.queue.lock().pending.push(pending_write(7));
-    }
-    let done = wait_for(&rx, 1, DEADLOCK_TIMEOUT);
-    assert_eq!(done, vec!["persist_queue"], "T1 应在放开 spill 后写完");
-    let spill: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.path().join("pending-matches.json")).expect("读 spill"),
-    )
-    .expect("spill 是 JSON");
-    let keys: Vec<&str> = spill["pending"]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|r| r["record"]["sourceKey"].as_str())
-                .collect()
-        })
-        .unwrap_or_default();
-    assert_eq!(
-        keys,
-        vec!["test:7"],
-        "最后落盘的快照必须含后入队的那一局：{spill}"
-    );
-    assert!(stores
-        .pending_match_writes_vm()
-        .is_some_and(|vm| vm.spill_error.is_none()));
 }

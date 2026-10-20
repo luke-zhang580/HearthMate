@@ -242,6 +242,14 @@
     "cthunAbilities": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "deathrattleSummons": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "minionMana": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,
@@ -305,6 +313,7 @@
   "clipboardNotify": true,
   "checkUpdates": false,
   "recordFriendlyMatches": true,
+  "saveReplaySnippets": true,
   "extraWindows": false,
   "extraWinDeckBounds": {
     "x": -1,
@@ -363,15 +372,15 @@
     "x": -1,
     "y": -1
   },
-  "skinPreset": "slate",
-  "skinBase": "dark",
+  "skinPreset": "linked",
+  "skinBase": "light",
   "skinBgMode": "color",
-  "skinBgColor": "#151517",
+  "skinBgColor": "#f4f3ef",
   "skinBgImage": "",
   "skinBgMask": 0.55,
   "skinBgBlur": 6,
   "skinBgFit": "cover",
-  "skinAccent": "#3b8de0",
+  "skinAccent": "#3568d4",
   "skinClassScheme": "wow",
   "skinSemanticScheme": "default",
   "skinAdvancedJson": "{}",

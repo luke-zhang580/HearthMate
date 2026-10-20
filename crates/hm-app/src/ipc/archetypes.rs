@@ -68,7 +68,7 @@ pub async fn get_archetype_matrix(
         let ctx = app.state::<AppContext>();
         let filter = crate::ipc::data::filter_of(&validate::parse_match_filter(query.as_ref()));
         let include_archived = validate::parse_include_archived(query.as_ref());
-        let lang = ctx.with(|c| c.i18n.lang().to_string());
+        let lang = ctx.read_settings(|c| c.i18n.lang().to_string());
         IpcReply::Data(
             ctx.stores()
                 .archetype_matrix(&filter, include_archived, &lang),

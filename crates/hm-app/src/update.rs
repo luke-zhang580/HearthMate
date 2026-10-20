@@ -275,8 +275,8 @@ pub fn schedule_update_check(app: &AppHandle) {
     let Some(url) = github_releases_latest_url(&repo) else {
         return;
     };
+    let want = ctx.read_settings(|c| c.settings.flag("checkUpdates"));
     let should = ctx.with(|c| {
-        let want = c.settings.flag("checkUpdates");
         if !crate::policy::update_check_should_schedule(want, c.update_check_scheduled) {
             return false;
         }

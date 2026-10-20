@@ -9,7 +9,7 @@
 //!
 //! - 150 ms 采样（[`crate::policy::HS_WINDOW_POLL_MS`]），[`hm_memory::WindowTracker`] 只在
 //!   `present/frame/client/foreground/minimized/mode` 任一变化时返回 `Some`；
-//! - 变化时换算成 DIP 存进 [`crate::context::Ctx::hs_window_vm`]，并按内容指纹缓存
+//! - 变化时换算成 DIP 存进 [`crate::context::ShellState::hs_window_vm`]，并按内容指纹缓存
 //!   （M2：几何只在内容真变时重算）；指纹变了就 `broadcast()`（C1-12：状态页「请改无边框窗口」
 //!   与对手手牌标记层「未跟窗」不能停在旧值等下一次无关广播）；
 //! - 没变的那些拍只刷新新鲜度，`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整
@@ -151,7 +151,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
 /// 跟窗一拍的门控（D-19）：只看进程探测循环给的 `hs_pid`，**不看 `memoryReaderEnabled`**——
 /// 关掉内存读取只停内存读取线程，跟窗 / 失焦隐藏照常（F2-07）。跟窗要加任何门控都加在这里或
 /// [`window_tracker_step`]，由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 钉住。
-pub(crate) fn window_tracking_pid(c: &crate::context::Ctx) -> Option<u32> {
+pub(crate) fn window_tracking_pid(c: &crate::context::ShellState) -> Option<u32> {
     c.hs_pid
 }
 
@@ -167,7 +167,7 @@ pub(crate) enum TrackerStep {
 /// 跟窗一拍的判定与清帧（从 [`window_tracker_tick`] 抽出，不碰 `AppHandle`，可直接测）。
 /// D-19 / F2-07：与 `memoryReaderEnabled` 无关——关掉内存读取仍采样、不清帧（R15b1-X1：
 /// 行为由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 驱动本函数钉住）。
-pub(crate) fn window_tracker_step(c: &mut crate::context::Ctx) -> TrackerStep {
+pub(crate) fn window_tracker_step(c: &mut crate::context::ShellState) -> TrackerStep {
     match window_tracking_pid(c) {
         Some(pid) => TrackerStep::Poll(pid),
         None => TrackerStep::Cleared {
@@ -180,7 +180,7 @@ pub(crate) fn window_tracker_step(c: &mut crate::context::Ctx) -> TrackerStep {
 ///
 /// 几何按内容指纹缓存（M2），`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整。
 pub(crate) fn apply_window_frame(
-    c: &mut crate::context::Ctx,
+    c: &mut crate::context::ShellState,
     frame: hm_memory::protocol::HsWindow,
     scale: f64,
     now: i64,
@@ -209,7 +209,7 @@ pub(crate) fn apply_window_frame(
 ///
 /// 指纹一并复位成「从没采过」的哨兵（IR-D-25，同 `Ctx` 的初值）：只清 VM 不清指纹的话，
 /// pid 恢复后同一几何的帧被 [`apply_window_frame`] 判成「没变」，VM 一直是 None。
-pub(crate) fn clear_window_frame(c: &mut crate::context::Ctx) -> bool {
+pub(crate) fn clear_window_frame(c: &mut crate::context::ShellState) -> bool {
     let had = c.hs_window.is_some();
     c.hs_window = None;
     c.hs_window_vm = None;
@@ -381,7 +381,7 @@ pub(crate) fn mem_reader_vm(
 ///
 /// 偏移疑点期间（当帧 `diag` 或锁存，即 `vm.offsets_suspect == Some(true)`）牌集**不交**
 /// （IR-B-10-r1）：[`mem_reader_vm`] 只清了 VM 里的候选 / 商店 / 悬停卡，而 `arena_draft.decks`
-/// 会经 [`ArenaMemoryDeckApply::apply`] 整表替换进行中轮次的牌组并落盘、`underground_active`
+/// 会经 [`hm_data::arena::memory_deck::ArenaMemoryDeckApply::apply`] 整表替换进行中轮次的牌组并落盘、`underground_active`
 /// 会回写轮次模式——偏移失准时读到的「像 id」的垃圾串写进 `ArenaStore` 比显示错候选更重。
 /// 引擎那边 `set_mem_reader(.., None)` 不覆盖上一份尚未取走的可信牌集。
 pub(crate) fn mem_reader_inputs(
@@ -589,7 +589,7 @@ fn memory_reader_tick(
     let Some(ctx) = app.try_state::<AppContext>() else {
         return DISABLED_IDLE_MS;
     };
-    if !ctx.with(|c| c.settings.flag("memoryReaderEnabled")) {
+    if !ctx.read_settings(|c| c.settings.flag("memoryReaderEnabled")) {
         // 关掉时把上一帧整体丢弃（TS `setEnabled(false)` 里 `state = {attached:false}`）
         if st.was_enabled {
             st.was_enabled = false;
@@ -599,10 +599,7 @@ fn memory_reader_tick(
             *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
             *cadence = ReaderCadence::new();
             // 只取引擎锁（S5）
-            let changed = ctx
-                .engine()
-                .with(|e| e.set_mem_reader(None, None))
-                .is_some();
+            let changed = ctx.engine().set_memory(None, None);
             if changed {
                 crate::bus::broadcast(app);
             }
@@ -627,14 +624,7 @@ fn memory_reader_tick(
     }
 
     // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
-    let changed = ctx
-        .engine()
-        .with(|e| {
-            // 牌集由 `crate::drain::drain_engine` 在锁外取走投给 `ArenaStore`
-            e.set_mem_reader(Some(vm), arena_deck);
-            e.take_changed()
-        })
-        .unwrap_or(false);
+    let changed = ctx.engine().set_memory(Some(vm), arena_deck);
     if changed {
         crate::bus::broadcast(app);
     }
@@ -672,8 +662,9 @@ mod tests {
             "memoryReaderEnabled".to_string(),
             serde_json::Value::Bool(false),
         );
-        app.with(|c| c.settings.set(&off)).expect("关掉内存读取");
-        assert!(!app.with(|c| c.settings.flag("memoryReaderEnabled")));
+        app.with_settings_mut(|c| c.settings.set(&off))
+            .expect("关掉内存读取");
+        assert!(!app.read_settings(|c| c.settings.flag("memoryReaderEnabled")));
         // 上一帧还在（跟着窗）：关掉内存读取后的这一拍仍要采样，不能清帧
         app.with(|c| {
             c.hs_pid = Some(4242);

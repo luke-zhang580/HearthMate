@@ -1,60 +1,24 @@
-//! 引擎宿主（S5 / D-3：[`Engine`] 移出 `Ctx`；C1-09：编排层可测）。
-//!
-//! # 为什么
-//!
-//! 对局引擎原先住在 `Ctx` 那把大锁里：实时喂行（p95 4 ms、开局那一窗 14 ms）、追赶期 64 KiB
-//! 分块、帧装配的 12 个 VM 都在 `Ctx` 内做，16 ms 的穿透轮询、150 ms 的跟窗、托盘与设置命令
-//! 全排在它后面（C1 报告 §2.3）。读一个 `in_game` / `scene` 也要进这把锁，
-//! 于是 OBS 调和、HTTP 覆盖页、悬浮层显隐都在等喂行。
-//!
-//! # 现在
-//!
-//! - **单写者**：引擎住在本模块的一把带秩锁里（[`LockRank::Engine`]，锁序第一），与 `Ctx` 无关。
-//!   写入口只有 [`EngineHost::with`]（喂行 / 定时器 / 内存帧 / IPC / 落库链取走）；只读的整段查询走
-//!   同一把锁的 [`EngineHost::read`]。
-//! - **发布快照（FrameHub）**：每次 `with` 写完，在锁内算一份小的 [`EngineFacts`]（场景、对局中、
-//!   我方回合、结果、三选一、战棋判据、卡组码、BattleTag、竞技场键、游戏 build），整份换进发布槽；
-//!   每次帧装配再发布一份 [`GameFrame`]（叠查表之前的 `deck`）。读者（悬浮层显隐、OBS、HTTP 覆盖页、
-//!   战棋榜、热键、剪贴板、补丁日自检、回合提醒）只克隆一个 `Arc`：**不取 `Ctx` 锁，也不等引擎锁**。
-//! - **修订号**：每次 `with` 递增。帧装配在广播锁内先采引擎、再进 `Ctx` 取 seq，
-//!   所以 seq 更大的帧，引擎修订号不会更小——seq 的先后跟着引擎发布的先后走（AR-14 的口径不变）。
-//!
-//! # 锁序
-//!
-//! - 帧装配：广播锁 → 引擎 → `Ctx`，后两段**依次**取、不嵌套（[`crate::app::serial_frame`]）；
-//! - 引擎 → `quality` / `archetypes`：Tracker 经 `QualityBridge` / `ArchetypeBridge` 查品质与原型；
-//! - **持着任何存储锁都不得取引擎**（debug 构建由 [`crate::lock_order`] 断言）；引擎锁内不得进 `Ctx`；
-//! - 发布槽是叶子：只换 / 克隆 `Arc`，持着它不取任何锁。
-//!
-//! # 迁移期适配
-//!
-//! `Ctx::tracker` 仍是**同一个**宿主的句柄。旧写法 `c.tracker.scene()` / `.in_game()` /
-//! `.deck_code()` / `.import_deck(..)` / `.state_snapshot()` / `.as_engine().and_then(..)` /
-//! `.as_engine_mut().map(..)` 照样编得过（本类型上标「迁移期」的方法），其他包在旧形状上写的新代码
-//! 合并后不必改就能编。但经 `Ctx` 句柄取引擎锁就是 `Ctx` → 引擎的嵌套：新代码一律在 `Ctx` 锁外用
-//! [`crate::context::AppContext::engine`]。本仓库的生产代码已全部迁走，只剩测试夹具经 `Ctx` 取。
-//!
-//! # 与 D-3 目标形态的差距
-//!
-//! 计划里的「专用线程 + `EngineCmd` 消息」没有做：写入口已经收成 [`EngineHost::with`] 一处，
-//! 换成线程只动本模块；而在不能编译、不能真机回归的前提下改线程模型风险太高
-//! （改进计划 §4.3 S5 自评「中–高」）。锁换成了引擎自己的一把，读者走发布快照，
-//! 可观察的收益（`Ctx` 不再等喂行、读者不取锁、seq 随引擎发布序）已经拿到。
+//! 单写者引擎线程。输入有界排队，帧装配只克隆已发布的完整快照。
+//! 引擎修订号由本线程生成；全局状态 seq 仍在 Broadcaster 采齐各数据面后生成。
+//! 生产入口均为具体命令，窗口、网络、设置持久化不借用引擎。
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-
-use hm_core::types::{AppState, ArenaMode, DeckVM};
-
-use crate::engine::Engine;
-use crate::lock_order::{LockRank, OrderedMutex, OrderedRwLock};
+use crate::engine::{Engine, EngineDrain, SessionRow, TruncationResets};
+use crate::lock_order::{LockRank, OrderedRwLock};
+use hm_core::types::{
+    AppSettings, AppState, ArenaMode, CatchupVM, DeckVM, DynamicRelatedVM, IngestIssue, MemReaderVM,
+};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+mod frame;
+pub use frame::{EngineFrameInput, EngineHsInput};
 
 /* ─────────────────────────── 发布槽 ─────────────────────────── */
 
 /// 发布槽：写者整份换新，读者克隆一个 `Arc`（FrameHub 的积木）。
 ///
 /// 读写锁只护着一个指针：持锁时间是一次 `Arc` 克隆 / 替换。**叶子**，持着它不取任何别的锁；
-/// IR2-A-08 起带秩（[`LockRank::FrameHub`]，锁序最后）：引擎锁内发布、`Ctx` 锁内读都是正序，
+/// IR2-A-08 起带秩（[`LockRank::FrameHub`]，锁序最后）：actor 发布、`Ctx` 锁内读都是正序，
 /// 持着它再取任何锁在 debug 构建里当场报出。
 #[derive(Debug)]
 pub struct Published<T> {
@@ -91,11 +55,11 @@ impl<T: Default> Default for Published<T> {
 
 /// 引擎每次写完发布的一份小快照（S5）。读者要的都是这几项，不值得为它们取引擎锁。
 ///
-/// 全部是「引擎状态的纯函数」：只在引擎被写（[`EngineHost::with`]）之后才会变，
+/// 全部是「引擎状态的纯函数」：只在引擎被写（[`EngineHost::ingest`]）之后才会变，
 /// 所以发布之后、下一次写之前，它与引擎逐项一致。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EngineFacts {
-    /// 引擎已装配（`false` = 冷启动装配前 / `--replay` 借出期间）
+    /// 引擎已装配（`false` = 冷启动装配前）
     pub installed: bool,
     /// 发布时的引擎修订号（[`EngineHost::revision`]）
     pub revision: u64,
@@ -174,265 +138,877 @@ pub struct GameFrame {
 pub struct FrameHub {
     facts: Published<EngineFacts>,
     frame: Published<GameFrame>,
+    snapshot: Published<EngineFrameInput>,
 }
 
-/* ─────────────────────────── 宿主 ─────────────────────────── */
-
-/// 引擎宿主：单写者的引擎槽 + FrameHub + 修订号（见模块头）。
+/// 一次日志动作；同批截断、锚点与日志输入不可拆成可交错的消息。
 #[derive(Debug)]
-pub struct EngineHost {
-    slot: OrderedMutex<Option<Engine>>,
-    revision: AtomicU64,
-    hub: FrameHub,
+pub enum LogInput {
+    Detach(i64),
+    Reset {
+        key: String,
+        power_anchor: i64,
+        arena_anchor: hm_core::log::arena::SessionAnchor,
+    },
+    Progress(Option<CatchupVM>),
+    SpectateGuard(bool),
+    Poll {
+        resets: TruncationResets,
+        error: Option<String>,
+        issues: Vec<IngestIssue>,
+        anchor: i64,
+        arena: Vec<String>,
+        batches: Vec<hm_core::log::tail::LineBatch>,
+        now: i64,
+    },
+    IngestStatus {
+        error: Option<String>,
+        issues: Vec<IngestIssue>,
+        now: i64,
+    },
+    Loading(Vec<String>),
+    Arena {
+        lines: Vec<String>,
+        now: i64,
+    },
+    Power(Vec<String>),
+    Decks(Vec<String>),
+    CatchupBatches {
+        anchor: i64,
+        batches: Vec<hm_core::log::tail::LineBatch>,
+    },
+    DayHint(Option<hm_core::log::time::CatchupDayHint>),
+    SnippetSkips(std::collections::HashSet<String>),
+    RestartCatchup,
+    FinishCatchup {
+        rest: Vec<String>,
+        guard: bool,
+        error: Option<String>,
+        issues: Vec<IngestIssue>,
+    },
 }
 
+/// 常驻服务只提供时钟、通知与已有持久化队列；引擎线程不执行 IO。
+pub struct RuntimeHooks {
+    pub persister: Option<crate::engine_persist::DrainPersister>,
+    pub now: Box<dyn Fn() -> i64 + Send + Sync>,
+    pub changed: Box<dyn Fn() + Send + Sync>,
+    pub health: Box<dyn Fn(Result<(), String>) + Send + Sync>,
+}
+
+impl std::fmt::Debug for RuntimeHooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeHooks")
+            .field("persister", &self.persister)
+            .finish_non_exhaustive()
+    }
+}
+
+enum Command {
+    Install(Box<Engine>),
+    Log(LogInput),
+    NoteLinePanic,
+    Memory(Box<(Option<MemReaderVM>, Option<hm_memory::protocol::ArenaDraft>)>),
+    NextDeck(Vec<String>),
+    Import(String, bool),
+    Clear(bool),
+    Secret(String),
+    DynamicRelated(String),
+    SessionPins(hm_core::bg::panel::BgPins),
+    Tick(i64),
+    Drain(Option<crate::engine_persist::DrainPersister>),
+    PersistAfterDrain(
+        Option<crate::engine_persist::DrainPersister>,
+        crate::engine_persist::PersistJob,
+    ),
+    Runtime(RuntimeHooks),
+    Wake,
+    Stop,
+    #[cfg(test)]
+    Pause(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>),
+    #[cfg(test)]
+    TakeFixture,
+    #[cfg(test)]
+    RestoreFixture(Box<Engine>, bool),
+}
+
+enum Reply {
+    Unit,
+    Changed(bool),
+    Error(Option<String>),
+    NextDeck(Result<bool, String>),
+    Offset(hm_core::log::time::LocalOffset),
+    Poison(Option<crate::line_guard::LineSource>),
+    Related(Option<DynamicRelatedVM>),
+    Drains(Vec<EngineDrain>),
+    PersistFallback(Vec<EngineDrain>, crate::engine_persist::PersistJob),
+    #[cfg(test)]
+    Fixture(Option<Box<Engine>>),
+}
+type CommandResult = Result<Reply, Box<dyn std::any::Any + Send>>;
+struct Envelope {
+    command: Command,
+    reply: oneshot::Sender<CommandResult>,
+}
+
+/// 仅派生快照可覆盖旧值：它们不含日志事件或需要落库的内存帧。
+#[derive(Default)]
+struct PendingInputs {
+    settings: Option<(u64, AppSettings)>,
+    rows: Option<(i64, Arc<Vec<SessionRow>>)>,
+    cards: Option<(u64, Arc<hm_data::cards::CardsDb>, String)>,
+    discover: Option<Vec<String>>,
+}
+
+pub struct EngineHost {
+    tx: mpsc::Sender<Envelope>,
+    hub: Arc<FrameHub>,
+    pending: Arc<Mutex<PendingInputs>>,
+    #[cfg(test)]
+    fixture: crate::lock_order::OrderedMutex<()>,
+}
+impl std::fmt::Debug for EngineHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineHost")
+            .field("revision", &self.revision())
+            .finish_non_exhaustive()
+    }
+}
 impl Default for EngineHost {
     fn default() -> Self {
         Self::new()
     }
 }
-
-/// 迁移期适配里「引擎不在」的导入结论（旧 `StubTracker` 同口径）。
-fn unavailable() -> Option<String> {
-    Some("unavailable".to_string())
-}
-
 impl EngineHost {
-    /// 空宿主（引擎由 `app::install_engine` 随后装上）。
     #[must_use]
     pub fn new() -> Self {
+        let (tx, rx) = mpsc::channel(64);
+        let hub = Arc::new(FrameHub::default());
+        let pending = Arc::new(Mutex::new(PendingInputs::default()));
+        let actor_hub = Arc::clone(&hub);
+        let actor_pending = Arc::clone(&pending);
+        if let Err(error) = std::thread::Builder::new()
+            .name("hm-engine".into())
+            .spawn(move || {
+                tauri::async_runtime::block_on(Actor::new(actor_hub, actor_pending).run(rx));
+            })
+        {
+            tracing::error!("[engine] 引擎线程启动失败：{error}");
+        }
         Self {
-            slot: OrderedMutex::new(LockRank::Engine, None),
-            revision: AtomicU64::new(0),
-            hub: FrameHub::default(),
+            tx,
+            hub,
+            pending,
+            #[cfg(test)]
+            fixture: crate::lock_order::OrderedMutex::new(LockRank::Engine, ()),
         }
     }
-
-    /// 同 [`EngineHost::new`]，包成 `Arc`（`AppContext` 与 `Ctx::tracker` 共持同一个）。
     #[must_use]
     pub fn shared() -> Arc<Self> {
         Arc::new(Self::new())
     }
-
-    fn bump(&self) -> u64 {
-        self.revision.fetch_add(1, Ordering::AcqRel) + 1
+    async fn request(&self, command: Command) -> Option<Reply> {
+        let (reply, receive) = oneshot::channel();
+        self.tx.send(Envelope { command, reply }).await.ok()?;
+        match receive.await.ok()? {
+            Ok(reply) => Some(reply),
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
     }
-
-    /// 装上（或换掉）引擎，并发布一份事实。
+    /// 同步入口供专用线程、主线程或阻塞池调用。异步任务使用 request；不得在
+    /// current_thread runtime 的任务里同步等待。watcher 驱动所用的 Tauri runtime 为 multi_thread。
+    fn call(&self, command: Command) -> Option<Reply> {
+        let call = || {
+            let (reply, receive) = oneshot::channel();
+            self.tx.blocking_send(Envelope { command, reply }).ok()?;
+            match receive.blocking_recv().ok()? {
+                Ok(reply) => Some(reply),
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        };
+        // watcher 的独立线程用 block_on 驱动追赶；进入运行时的同步入口须显式声明阻塞段。
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(call)
+        } else {
+            call()
+        }
+    }
     pub fn install(&self, engine: Engine) {
-        let mut slot = self.slot.lock();
-        let revision = self.bump();
-        self.hub.facts.store(EngineFacts::of(&engine, revision));
-        *slot = Some(engine);
+        let _ = self.call(Command::Install(Box::new(engine)));
     }
-
-    /// 借出引擎（`--replay` 在锁外整份重放，重放完 [`EngineHost::install`] 放回）。
-    /// 借出期间事实发布为「未装配」。
-    pub fn take(&self) -> Option<Engine> {
-        let mut slot = self.slot.lock();
-        let engine = slot.take();
-        let revision = self.bump();
-        self.hub.facts.store(EngineFacts {
-            revision,
-            ..EngineFacts::default()
-        });
-        engine
+    pub fn start_runtime(&self, hooks: RuntimeHooks) {
+        let _ = self.call(Command::Runtime(hooks));
     }
-
-    /// 引擎已装配（读发布快照，不取锁）。
     #[must_use]
-    pub fn is_installed(&self) -> bool {
-        self.facts().installed
+    pub fn snapshot(&self) -> Arc<EngineFrameInput> {
+        self.hub.snapshot.load()
     }
-
-    /// 写引擎（唯一的写入口）。未装配时返回 `None`、不调 `f`。
-    ///
-    /// **闭包里只做纯内存运算**：持着引擎锁，不得进 `Ctx`、不得取存储锁（Tracker 经桥查品质 /
-    /// 原型除外，那两把排在引擎之后）、不得 emit / 动窗口。写完在锁内发布一份 [`EngineFacts`]。
-    pub fn with<R>(&self, f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
-        self.with_revision(f).map(|(out, _)| out)
-    }
-
-    /// 同 [`EngineHost::with`]，另交回这次写入之后的修订号（帧装配据此标注本帧的引擎版本）。
-    pub fn with_revision<R>(&self, f: impl FnOnce(&mut Engine) -> R) -> Option<(R, u64)> {
-        let mut slot = self.slot.lock();
-        let engine = slot.as_mut()?;
-        let out = f(&mut *engine);
-        let revision = self.bump();
-        self.hub.facts.store(EngineFacts::of(engine, revision));
-        Some((out, revision))
-    }
-
-    /// 只读地借引擎（同一把锁，不发布、不改修订号）。未装配时 `None`。
-    pub fn read<R>(&self, f: impl FnOnce(&Engine) -> R) -> Option<R> {
-        let slot = self.slot.lock();
-        slot.as_ref().map(f)
-    }
-
-    /// 当前修订号（每次写入 +1）。
-    #[must_use]
-    pub fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Acquire)
-    }
-
-    /// 最近一次发布的引擎事实（**不取锁**）。
     #[must_use]
     pub fn facts(&self) -> Arc<EngineFacts> {
         self.hub.facts.load()
     }
-
-    /// 发布一帧（[`crate::app::serial_frame`] 在广播锁内调）。
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.facts().revision
+    }
+    #[must_use]
+    pub fn is_installed(&self) -> bool {
+        self.facts().installed
+    }
     pub fn publish_frame(&self, frame: GameFrame) {
         self.hub.frame.store(frame);
     }
-
-    /// 最近一次发布的帧（**不取锁**；还没装配过任何一帧时 `seq == 0`）。
     #[must_use]
     pub fn last_frame(&self) -> Arc<GameFrame> {
         self.hub.frame.load()
     }
-
-    /// HTTP 覆盖页 / Twitch `!deck` 要的卡组（C1-05 + S5：读最近一帧，**不取引擎锁**）。
-    ///
-    /// 帧在每次状态变化后 80 ms 内就会重装一次（广播去抖），覆盖页 2 s 轮询一次，
-    /// 这点滞后看不出来。还没装配过任何一帧（启动最早那一刻）时现算一次。
     #[must_use]
     pub fn latest_deck_vm(&self) -> Option<DeckVM> {
-        let frame = self.last_frame();
-        if frame.seq > 0 {
-            return frame.deck.clone();
-        }
-        self.read(Engine::deck_vm).flatten()
+        self.snapshot().snapshot.deck.clone()
     }
-
-    /* ─────── 迁移期薄适配：旧 `TrackerLike` 的同名方法（WP-2B 之后清理） ─────── */
-
-    /// 迁移期：当前场景（读发布快照）。
+    #[must_use]
+    pub fn state_snapshot(&self) -> AppState {
+        self.snapshot().snapshot.clone()
+    }
     #[must_use]
     pub fn scene(&self) -> Option<String> {
         self.facts().scene.clone()
     }
-
-    /// 迁移期：是否在对局中（读发布快照）。
     #[must_use]
     pub fn in_game(&self) -> bool {
         self.facts().in_game
     }
-
-    /// 迁移期：当前卡组码（读发布快照）。
     #[must_use]
     pub fn deck_code(&self) -> Option<String> {
         self.facts().deck_code.clone()
     }
-
-    /// 迁移期：本地玩家 BattleTag（读发布快照）。
     #[must_use]
     pub fn local_player_name(&self) -> Option<String> {
         self.facts().local_player_name.clone()
     }
-
-    /// 迁移期：整份对局态快照（取引擎锁；未装配时是空快照）。
-    #[must_use]
-    pub fn state_snapshot(&self) -> AppState {
-        self.with(Engine::state_snapshot).unwrap_or_default()
+    pub fn ingest(&self, input: LogInput) -> bool {
+        matches!(self.call(Command::Log(input)), Some(Reply::Changed(true)))
     }
-
-    /// 手动导入卡组；返回错误串（`None` = 成功），与 TS `importDeck` 同形。未装配时 `unavailable`。
-    #[must_use]
+    pub fn reset_session(
+        &self,
+        key: String,
+        power_anchor: i64,
+        arena_anchor: hm_core::log::arena::SessionAnchor,
+    ) -> Option<hm_core::log::time::LocalOffset> {
+        match self.call(Command::Log(LogInput::Reset {
+            key,
+            power_anchor,
+            arena_anchor,
+        })) {
+            Some(Reply::Offset(offset)) => Some(offset),
+            _ => None,
+        }
+    }
+    pub fn note_line_panic(&self) -> Option<crate::line_guard::LineSource> {
+        match self.call(Command::NoteLinePanic) {
+            Some(Reply::Poison(source)) => source,
+            _ => None,
+        }
+    }
+    pub fn set_memory(
+        &self,
+        vm: Option<MemReaderVM>,
+        deck: Option<hm_memory::protocol::ArenaDraft>,
+    ) -> bool {
+        matches!(
+            self.call(Command::Memory(Box::new((vm, deck)))),
+            Some(Reply::Changed(true))
+        )
+    }
+    pub fn set_cards(&self, revision: u64, cards: Arc<hm_data::cards::CardsDb>, locale: String) {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pending
+            .cards
+            .as_ref()
+            .is_none_or(|(old, _, _)| revision >= *old)
+        {
+            pending.cards = Some((revision, cards, locale));
+        }
+        drop(pending);
+        self.wake();
+    }
+    pub fn set_discover(&self, ids: Option<Vec<String>>) {
+        if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
+            self.pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .discover = Some(ids);
+            self.wake();
+        }
+    }
+    pub fn next_deck(&self, codes: Vec<String>) -> Result<bool, String> {
+        match self.call(Command::NextDeck(codes)) {
+            Some(Reply::NextDeck(result)) => result,
+            _ => Err("unavailable".into()),
+        }
+    }
+    pub fn set_session_pins(&self, pins: hm_core::bg::panel::BgPins) {
+        let _ = self.call(Command::SessionPins(pins));
+    }
+    pub fn dynamic_related(&self, id: String) -> Option<DynamicRelatedVM> {
+        match self.call(Command::DynamicRelated(id)) {
+            Some(Reply::Related(related)) => related,
+            _ => None,
+        }
+    }
+    pub async fn dynamic_related_async(&self, id: String) -> Option<DynamicRelatedVM> {
+        match self.request(Command::DynamicRelated(id)).await {
+            Some(Reply::Related(related)) => related,
+            _ => None,
+        }
+    }
+    pub async fn import_deck_async(&self, text: String, opponent: bool) -> Option<String> {
+        match self.request(Command::Import(text, opponent)).await {
+            Some(Reply::Error(error)) => error,
+            _ => Some("unavailable".into()),
+        }
+    }
+    pub async fn clear_deck_async(&self, opponent: bool) {
+        let _ = self.request(Command::Clear(opponent)).await;
+    }
+    pub async fn toggle_secret_async(&self, id: String) {
+        let _ = self.request(Command::Secret(id)).await;
+    }
     pub fn import_deck(&self, text: &str) -> Option<String> {
-        self.with(|e| e.import_deck(text))
-            .unwrap_or_else(unavailable)
+        self.import(text, false)
     }
-
-    /// 手动导入对手卡组（同上）。
-    #[must_use]
     pub fn import_opponent_deck(&self, text: &str) -> Option<String> {
-        self.with(|e| e.import_opponent_deck(text))
-            .unwrap_or_else(unavailable)
+        self.import(text, true)
     }
-
-    /// 清掉手动卡组，回到自动识别。
+    fn import(&self, text: &str, opponent: bool) -> Option<String> {
+        match self.call(Command::Import(text.to_string(), opponent)) {
+            Some(Reply::Error(error)) => error,
+            _ => Some("unavailable".into()),
+        }
+    }
     pub fn clear_manual_deck(&self) {
-        let _ = self.with(Engine::clear_manual_deck);
+        let _ = self.call(Command::Clear(false));
     }
-
-    /// 清掉手动导入的对手卡组。
     pub fn clear_opponent_deck(&self) {
-        let _ = self.with(Engine::clear_opponent_deck);
+        let _ = self.call(Command::Clear(true));
     }
-
-    /// 悬浮层点掉 / 点亮一条奥秘。
-    pub fn toggle_secret(&self, card_id: &str) {
-        let _ = self.with(|e| e.toggle_secret(card_id));
+    pub fn toggle_secret(&self, id: &str) {
+        let _ = self.call(Command::Secret(id.to_string()));
     }
-
-    /// 迁移期：旧 `c.tracker.as_engine()`（`Option<&Engine>` 的组合子形状，取引擎锁）。
-    #[must_use]
-    pub fn as_engine(&self) -> EngineRead<'_> {
-        EngineRead(self)
+    pub fn tick(&self, now: i64) -> bool {
+        matches!(self.call(Command::Tick(now)), Some(Reply::Changed(true)))
     }
-
-    /// 迁移期：旧 `c.tracker.as_engine_mut()`（`Option<&mut Engine>` 的组合子形状，取引擎锁）。
-    #[must_use]
-    pub fn as_engine_mut(&self) -> EngineWrite<'_> {
-        EngineWrite(self)
+    pub fn drain_to(
+        &self,
+        persister: Option<crate::engine_persist::DrainPersister>,
+    ) -> Vec<EngineDrain> {
+        match self.call(Command::Drain(persister)) {
+            Some(Reply::Drains(drains)) => drains,
+            _ => Vec::new(),
+        }
+    }
+    /// 同一命令先排既有产出再排写作业。这里只等待入队确认，真实 IO 回包由作业负责。
+    /// 无队列或队列退出时把未入队的产出与作业一起交回宿主，按原序在阻塞线程执行。
+    pub(crate) fn persist_after_drain(
+        &self,
+        persister: Option<crate::engine_persist::DrainPersister>,
+        job: crate::engine_persist::PersistJob,
+    ) -> Option<(Vec<EngineDrain>, crate::engine_persist::PersistJob)> {
+        match self.call(Command::PersistAfterDrain(persister, job)) {
+            Some(Reply::PersistFallback(drains, job)) => Some((drains, job)),
+            _ => None,
+        }
+    }
+    /// CLI dump 等显式等待派生输入的读点；普通帧只读已发布快照。
+    pub fn publish_pending(&self) {
+        let _ = self.call(Command::Wake);
+    }
+    fn wake(&self) {
+        let (reply, _) = oneshot::channel();
+        // 满队列已有可唤醒的工作；actor 每次收件都会检查派生输入槽。
+        let _ = self.tx.try_send(Envelope {
+            command: Command::Wake,
+            reply,
+        });
+    }
+    pub fn apply_settings(&self, revision: u64, settings: AppSettings) {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pending
+            .settings
+            .as_ref()
+            .is_none_or(|(old, _)| revision >= *old)
+        {
+            pending.settings = Some((revision, settings));
+        }
+        drop(pending);
+        self.wake();
+    }
+    pub fn set_session_rows(&self, revision: i64, rows: Arc<Vec<SessionRow>>) {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pending
+            .rows
+            .as_ref()
+            .is_none_or(|(old, _)| revision >= *old)
+        {
+            pending.rows = Some((revision, rows));
+        }
+        drop(pending);
+        self.wake();
+    }
+    /// 关闭接收端并处理所有已接受输入。返回最后未能入持久化队列的产出。
+    pub fn stop(&self, timeout: Duration) -> Option<Vec<EngineDrain>> {
+        let stop = || {
+            tauri::async_runtime::block_on(async {
+                match tokio::time::timeout(timeout, self.request(Command::Stop))
+                    .await
+                    .ok()
+                    .flatten()?
+                {
+                    Reply::Drains(drains) => Some(drains),
+                    _ => None,
+                }
+            })
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(stop)
+        } else {
+            stop()
+        }
+    }
+    #[cfg(test)]
+    pub fn with<R>(&self, f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
+        self.fixture_access(true, f)
+    }
+    #[cfg(test)]
+    pub fn read<R>(&self, f: impl FnOnce(&Engine) -> R) -> Option<R> {
+        self.fixture_access(false, |engine| f(engine))
+    }
+    #[cfg(test)]
+    fn fixture_access<R>(&self, changed: bool, f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
+        let _fixture = self.fixture.lock();
+        let Some(Reply::Fixture(Some(mut engine))) = self.call(Command::TakeFixture) else {
+            return None;
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut engine)));
+        let _ = self.call(Command::RestoreFixture(engine, changed));
+        match result {
+            Ok(value) => Some(value),
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
     }
 }
 
-/// 迁移期：旧 `as_engine()` 返回的 `Option<&Engine>` 上常用的几个组合子。
-///
-/// 闭包返回值不能借用引擎（锁在组合子里就放掉了）：`and_then(Engine::mem_reader)` 这种返回引用的
-/// 写法编不过，改成 `and_then(|e| e.mem_reader().cloned())`。
-#[derive(Debug, Clone, Copy)]
-pub struct EngineRead<'a>(&'a EngineHost);
-
-impl EngineRead<'_> {
-    pub fn map<R>(self, f: impl FnOnce(&Engine) -> R) -> Option<R> {
-        self.0.read(f)
+struct Actor {
+    engine: Option<Engine>,
+    hub: Arc<FrameHub>,
+    pending: Arc<Mutex<PendingInputs>>,
+    hooks: Option<RuntimeHooks>,
+    revision: u64,
+    settings_revision: u64,
+    rows_revision: i64,
+    cards_revision: u64,
+    dirty: bool,
+    snapshot_day: Option<i64>,
+    pending_drains: Vec<EngineDrain>,
+}
+impl Actor {
+    fn new(hub: Arc<FrameHub>, pending: Arc<Mutex<PendingInputs>>) -> Self {
+        Self {
+            engine: None,
+            hub,
+            pending,
+            hooks: None,
+            revision: 0,
+            settings_revision: 0,
+            rows_revision: -1,
+            cards_revision: 0,
+            dirty: false,
+            snapshot_day: None,
+            pending_drains: Vec::new(),
+        }
     }
-
-    pub fn and_then<R>(self, f: impl FnOnce(&Engine) -> Option<R>) -> Option<R> {
-        self.0.read(f).flatten()
+    fn now(&self) -> i64 {
+        self.hooks
+            .as_ref()
+            .map_or_else(hm_data::clock::system_now_ms, |hooks| (hooks.now)())
     }
-
-    pub fn is_some_and(self, f: impl FnOnce(&Engine) -> bool) -> bool {
-        self.0.read(f).unwrap_or(false)
+    fn mark_changed(&mut self) {
+        self.revision += 1;
+        self.dirty = true;
+        if let Some(engine) = &self.engine {
+            self.hub.facts.store(EngineFacts::of(engine, self.revision));
+        }
     }
-
-    #[must_use]
-    pub fn is_some(self) -> bool {
-        self.0.is_installed()
+    fn publish(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        let now = self.now();
+        if let Some(engine) = &mut self.engine {
+            self.hub
+                .snapshot
+                .store(EngineFrameInput::of(engine, self.revision, now));
+        }
+        self.dirty = false;
+        if let Some(hooks) = &self.hooks {
+            (hooks.changed)();
+        }
+    }
+    fn apply_pending(&mut self) {
+        if self.engine.is_none() {
+            return;
+        }
+        let pending = std::mem::take(
+            &mut *self
+                .pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let engine = self.engine.as_mut().expect("checked");
+        let mut changed = false;
+        if let Some((revision, settings)) = pending
+            .settings
+            .filter(|(revision, _)| *revision >= self.settings_revision)
+        {
+            engine.apply_settings(settings);
+            self.settings_revision = revision;
+            changed = true;
+        }
+        if let Some((revision, rows)) = pending
+            .rows
+            .filter(|(revision, _)| *revision >= self.rows_revision)
+        {
+            engine.set_session_rows(rows);
+            self.rows_revision = revision;
+            changed = true;
+        }
+        if let Some((revision, cards, locale)) = pending
+            .cards
+            .filter(|(revision, _, _)| *revision >= self.cards_revision)
+        {
+            if !Arc::ptr_eq(&engine.cards(), &cards) {
+                engine.set_cards(cards, &locale);
+                changed = true;
+            }
+            self.cards_revision = revision;
+        }
+        if let Some(ids) = pending.discover {
+            engine.tracker_mut().set_arena_discover_ids(Some(&ids));
+            changed = true;
+        }
+        if changed {
+            self.mark_changed();
+        }
+    }
+    fn drain(
+        &mut self,
+        target: Option<&crate::engine_persist::DrainPersister>,
+    ) -> Vec<EngineDrain> {
+        let mut drains = std::mem::take(&mut self.pending_drains);
+        if let Some(engine) = &mut self.engine {
+            let first = engine.drain();
+            let mem = first.mem.clone();
+            drains.push(first);
+            while engine.arena_backlog() > 0 {
+                let arena_events = engine.take_arena_chunk();
+                if arena_events.is_empty() {
+                    break;
+                }
+                drains.push(EngineDrain {
+                    arena_events,
+                    mem: mem.clone(),
+                    ..EngineDrain::default()
+                });
+            }
+        }
+        if let Some(target) = target {
+            drains
+                .into_iter()
+                .filter_map(|drain| target.send(drain).err().map(|drain| *drain))
+                .collect()
+        } else {
+            drains
+        }
+    }
+    async fn run(mut self, mut rx: mpsc::Receiver<Envelope>) {
+        let mut publish_tick = tokio::time::interval(Duration::from_millis(80));
+        publish_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut timer_tick = tokio::time::interval(Duration::from_millis(250));
+        timer_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut stopping = Vec::new();
+        loop {
+            let envelope = tokio::select! {
+                input = rx.recv() => input,
+                _ = publish_tick.tick(), if stopping.is_empty() => {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { self.apply_pending(); self.publish(); }));
+                    self.note_health(result.map_err(|_| "发布引擎快照 panic".to_string())); continue;
+                }
+                _ = timer_tick.tick(), if self.hooks.is_some() && stopping.is_empty() => {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        self.apply_pending(); let now = self.now();
+                        let _ = self.execute(Command::Tick(now));
+                        let target = self.hooks.as_ref().and_then(|hooks| hooks.persister.clone());
+                        if let Some(target) = target {
+                            self.pending_drains = self.drain(Some(&target));
+                            if !self.pending_drains.is_empty() {
+                                // 队列已退出：产出留给下次显式 drain 的同步退路，不逐拍搬空队列。
+                                self.hooks.as_mut().expect("runtime installed").persister = None;
+                            }
+                        }
+                        self.publish();
+                    }));
+                    self.note_health(result.map_err(|_| "引擎定时器 panic".to_string())); continue;
+                }
+            };
+            let Some(Envelope { command, reply }) = envelope else {
+                break;
+            };
+            if matches!(command, Command::Stop) {
+                rx.close();
+                stopping.push(reply);
+                continue;
+            }
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.apply_pending();
+                self.execute(command)
+            }));
+            let _ = reply.send(result);
+        }
+        if !stopping.is_empty() {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.apply_pending();
+                self.publish();
+                let target = self
+                    .hooks
+                    .as_ref()
+                    .and_then(|hooks| hooks.persister.clone());
+                Reply::Drains(self.drain(target.as_ref()))
+            }));
+            // 多个退出入口可以同时到达，但未入队产出只交回第一个调用方一次。
+            let first = stopping.remove(0);
+            let failed = result.is_err();
+            let _ = first.send(result);
+            for reply in stopping {
+                let result = if failed {
+                    Err(Box::new("engine stop panic") as Box<dyn std::any::Any + Send>)
+                } else {
+                    Ok(Reply::Drains(Vec::new()))
+                };
+                let _ = reply.send(result);
+            }
+        }
+    }
+    fn note_health(&self, result: Result<(), String>) {
+        if let Some(hooks) = &self.hooks {
+            (hooks.health)(result);
+        }
+    }
+    fn execute(&mut self, command: Command) -> Reply {
+        match command {
+            Command::Install(engine) => {
+                self.snapshot_day = Some(engine.local_offset().local_day_start_ms(self.now()));
+                self.engine = Some(*engine);
+                self.mark_changed();
+                self.publish();
+                return Reply::Unit;
+            }
+            Command::Runtime(hooks) => {
+                self.hooks = Some(hooks);
+                return Reply::Unit;
+            }
+            Command::Drain(target) => return Reply::Drains(self.drain(target.as_ref())),
+            Command::PersistAfterDrain(target, job) => {
+                let drains = self.drain(target.as_ref());
+                let job = match target {
+                    Some(target) => match target.run_job(job) {
+                        Ok(()) => return Reply::Unit,
+                        Err(job) => job,
+                    },
+                    None => job,
+                };
+                return Reply::PersistFallback(drains, job);
+            }
+            Command::Wake => {
+                self.publish();
+                return Reply::Unit;
+            }
+            #[cfg(test)]
+            Command::Pause(entered, release) => {
+                let _ = entered.send(());
+                let _ = release.recv_timeout(Duration::from_secs(5));
+                return Reply::Unit;
+            }
+            #[cfg(test)]
+            Command::TakeFixture => return Reply::Fixture(self.engine.take().map(Box::new)),
+            #[cfg(test)]
+            Command::RestoreFixture(engine, changed) => {
+                self.engine = Some(*engine);
+                if changed {
+                    self.mark_changed();
+                    self.publish();
+                }
+                return Reply::Unit;
+            }
+            _ => {}
+        }
+        let Some(engine) = &mut self.engine else {
+            return Reply::Error(Some("unavailable".into()));
+        };
+        let mut force = false;
+        let reply = match command {
+            Command::Log(input) => apply_log(engine, input),
+            Command::NoteLinePanic => return Reply::Poison(engine.note_line_panic()),
+            Command::Memory(update) => {
+                let (vm, deck) = *update;
+                engine.set_mem_reader(vm, deck);
+                Reply::Changed(engine.take_changed())
+            }
+            Command::NextDeck(codes) => {
+                force = true;
+                Reply::NextDeck(
+                    match crate::policy::next_deck_code(&codes, engine.deck_code().as_deref()) {
+                        None => Ok(false),
+                        Some(code) => engine.import_deck(&code).map_or(Ok(true), Err),
+                    },
+                )
+            }
+            Command::Import(text, opponent) => {
+                force = true;
+                Reply::Error(if opponent {
+                    engine.import_opponent_deck(&text)
+                } else {
+                    engine.import_deck(&text)
+                })
+            }
+            Command::Clear(opponent) => {
+                force = true;
+                if opponent {
+                    engine.clear_opponent_deck();
+                } else {
+                    engine.clear_manual_deck();
+                }
+                Reply::Unit
+            }
+            Command::Secret(id) => {
+                force = true;
+                engine.toggle_secret(&id);
+                Reply::Unit
+            }
+            Command::DynamicRelated(id) => {
+                return Reply::Related(engine.tracker().dynamic_related(&id))
+            }
+            Command::SessionPins(pins) => {
+                force = true;
+                if engine.tracker().bg.bg_mode {
+                    engine.tracker_mut().bg.bg_session_pins = pins;
+                }
+                Reply::Unit
+            }
+            Command::Tick(now) => {
+                force = true;
+                let fired = engine.tick_timers(now);
+                let day = engine.local_offset().local_day_start_ms(now);
+                let new_day = self.snapshot_day.replace(day).is_some_and(|old| old != day);
+                Reply::Changed(engine.take_changed_at(now) || fired || new_day)
+            }
+            _ => return Reply::Unit,
+        };
+        if !matches!(reply, Reply::Changed(false)) {
+            self.mark_changed();
+        }
+        if force {
+            self.publish();
+        }
+        reply
     }
 }
 
-/// 迁移期：旧 `as_engine_mut()` 返回的 `Option<&mut Engine>` 上常用的几个组合子（经 [`EngineHost::with`]，
-/// 写完照常发布事实）。`if let Some(e) = c.tracker.as_engine_mut()` 这种写法编不过，改成
-/// `ctx.engine().with(|e| ..)`。
-#[derive(Debug, Clone, Copy)]
-pub struct EngineWrite<'a>(&'a EngineHost);
-
-impl EngineWrite<'_> {
-    pub fn map<R>(self, f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
-        self.0.with(f)
+fn apply_log(engine: &mut Engine, input: LogInput) -> Reply {
+    match input {
+        LogInput::Detach(now) => {
+            engine.set_catchup(None);
+            engine.arm_detach(now);
+        }
+        LogInput::Reset {
+            key,
+            power_anchor,
+            arena_anchor,
+        } => {
+            engine.disarm_detach();
+            engine.reset_session(&key, power_anchor, arena_anchor);
+            return Reply::Offset(engine.local_offset().clone());
+        }
+        LogInput::Progress(progress) => engine.set_catchup(progress),
+        LogInput::SpectateGuard(guard) => engine.set_spectate_guard(guard),
+        LogInput::Poll {
+            resets,
+            error,
+            issues,
+            anchor,
+            arena,
+            batches,
+            now,
+        } => {
+            if resets.any() {
+                engine.apply_truncation(resets);
+            }
+            engine.set_watcher_error(error);
+            engine.set_watcher_issues(issues);
+            engine.set_log_anchor(anchor);
+            if !arena.is_empty() {
+                engine.feed_arena(&arena, false, now);
+            }
+            engine.feed_batches(&batches, false);
+            return Reply::Changed(engine.take_changed_at(now));
+        }
+        LogInput::IngestStatus { error, issues, now } => {
+            engine.set_watcher_error(error);
+            engine.set_watcher_issues(issues);
+            return Reply::Changed(engine.take_ingest_changed_at(now));
+        }
+        LogInput::Loading(lines) => engine.feed_loading(&lines),
+        LogInput::Arena { lines, now } => engine.feed_arena(&lines, true, now),
+        LogInput::Power(lines) => engine.feed_power(&lines, true),
+        LogInput::Decks(lines) => engine.feed_decks(&lines),
+        LogInput::CatchupBatches { anchor, batches } => {
+            engine.set_log_anchor(anchor);
+            engine.feed_catchup_batches(&batches);
+        }
+        LogInput::DayHint(hint) => engine.set_catchup_day_hint(hint),
+        LogInput::SnippetSkips(stems) => engine.set_catchup_snippet_skips(stems),
+        LogInput::RestartCatchup => engine.restart_power_catchup(),
+        LogInput::FinishCatchup {
+            rest,
+            guard,
+            error,
+            issues,
+        } => {
+            if !rest.is_empty() {
+                engine.feed_decks(&rest);
+            }
+            if guard {
+                engine.set_spectate_guard(false);
+            }
+            engine.set_catchup(None);
+            engine.set_watcher_error(error);
+            engine.set_watcher_issues(issues);
+            engine.finish_power_catchup();
+        }
     }
-
-    pub fn and_then<R>(self, f: impl FnOnce(&mut Engine) -> Option<R>) -> Option<R> {
-        self.0.with(f).flatten()
-    }
-
-    pub fn is_some_and(self, f: impl FnOnce(&mut Engine) -> bool) -> bool {
-        self.0.with(f).unwrap_or(false)
-    }
-
-    #[must_use]
-    pub fn is_some(self) -> bool {
-        self.0.is_installed()
-    }
+    Reply::Unit
 }
-
 #[cfg(test)]
 mod tests {
-    use super::{EngineHost, GameFrame};
+    use super::EngineHost;
     use std::sync::mpsc;
     use std::sync::Arc;
     use std::time::Duration;
@@ -465,79 +1041,104 @@ mod tests {
         assert_eq!(host.revision(), before);
     }
 
-    /// `--replay` 借出期间发布「未装配」；放回之后照常。
+    /// Stop 关闭接收端，但在它前后已经获准入队的输入仍必须全部执行。
     #[test]
-    fn take_and_install_publish_installed_state() {
-        let host = EngineHost::new();
-        host.install(crate::test_support::test_engine());
-        let engine = host.take().expect("借出");
-        assert!(!host.is_installed());
-        assert!(host.with(|_| ()).is_none());
-        assert_eq!(host.import_deck("AAEC"), Some("unavailable".to_string()));
-        host.install(engine);
-        assert!(host.is_installed());
-    }
-
-    /// S5：读者只读发布快照——引擎锁被长时间占着（喂一大块追赶日志）时，事实 / 最近一帧 /
-    /// 迁移期的 `scene()` / `in_game()` 照样立即返回。
-    #[test]
-    fn snapshot_readers_never_wait_for_the_engine_lock() {
+    fn stop_drains_every_accepted_input() {
+        use super::{Command, Envelope, Reply};
         let host = EngineHost::shared();
         host.install(crate::test_support::test_engine());
-        host.publish_frame(GameFrame {
-            seq: 3,
-            engine_revision: host.revision(),
-            deck: None,
-        });
         let (entered, wait_entered) = mpsc::channel();
-        let (release, wait_release) = mpsc::channel::<()>();
-        let holder = {
+        let (release, wait_release) = mpsc::channel();
+        let actor = {
             let host = Arc::clone(&host);
             std::thread::spawn(move || {
-                host.with(|_| {
-                    entered.send(()).expect("通知");
-                    let _ = wait_release.recv_timeout(Duration::from_secs(5));
-                })
+                host.call(Command::Pause(entered, wait_release));
             })
         };
-        wait_entered.recv().expect("引擎锁已被占住");
+        wait_entered.recv().expect("actor 暂停");
+        let (stop_reply, stopped) = tokio::sync::oneshot::channel();
+        assert!(
+            host.tx
+                .try_send(Envelope {
+                    command: Command::Stop,
+                    reply: stop_reply,
+                })
+                .is_ok(),
+            "Stop 入队"
+        );
+        let (reply, applied) = tokio::sync::oneshot::channel();
+        assert!(
+            host.tx
+                .try_send(Envelope {
+                    command: Command::Memory(Box::new((
+                        Some(hm_core::types::MemReaderVM {
+                            attached: true,
+                            ..Default::default()
+                        }),
+                        None,
+                    ))),
+                    reply,
+                })
+                .is_ok(),
+            "关闭前已接受"
+        );
+        release.send(()).expect("继续");
+        actor.join().expect("actor");
+        assert!(applied.blocking_recv().expect("已应用").is_ok());
+        let result = stopped.blocking_recv().expect("排空完成");
+        let Ok(Reply::Drains(drains)) = result else {
+            panic!("停止未交回产出");
+        };
+        assert!(drains
+            .iter()
+            .any(|drain| drain.mem.as_ref().is_some_and(|mem| mem.attached)));
+        assert_eq!(
+            host.import_deck("AAEC"),
+            Some("unavailable".into()),
+            "关闭后拒绝新命令"
+        );
+    }
+
+    /// 引擎正在执行长批次时，设置可以落盘并与旧引擎快照组成新帧。
+    #[test]
+    fn snapshot_readers_and_new_settings_frames_never_wait_for_the_actor() {
+        let dir = tempfile::tempdir().expect("目录");
+        let ctx = Arc::new(crate::context::test_context(dir.path()));
+        ctx.engine().install(crate::test_support::test_engine());
+        let before = crate::app::serial_frame(&ctx, false).frame.seq;
+        let revision = ctx.engine().revision();
+        let (entered, wait_entered) = mpsc::channel();
+        let (release, wait_release) = mpsc::channel();
+        let holder = {
+            let ctx = Arc::clone(&ctx);
+            std::thread::spawn(move || {
+                ctx.engine()
+                    .call(super::Command::Pause(entered, wait_release));
+            })
+        };
+        wait_entered.recv().expect("actor 正在执行");
         let reader = {
-            let host = Arc::clone(&host);
+            let ctx = Arc::clone(&ctx);
             crate::test_support::within(Duration::from_secs(2), move || {
+                let patch = serde_json::json!({"overlayEnabled": false})
+                    .as_object()
+                    .expect("补丁")
+                    .clone();
+                ctx.write_settings(&patch).expect("设置写盘");
+                let state = crate::app::serial_frame(&ctx, false).frame.to_state_map();
                 (
-                    host.facts().installed,
-                    host.last_frame().seq,
-                    host.in_game(),
-                    host.scene(),
-                    host.latest_deck_vm(),
+                    ctx.engine().facts().installed,
+                    ctx.engine().last_frame().engine_revision,
+                    state,
                 )
             })
         };
         release.send(()).expect("放行");
-        holder.join().expect("持锁线程");
-        let ((installed, seq, in_game, scene, deck), _) =
-            reader.expect("读者被引擎锁挡住了（S5：读者只读发布快照）");
+        holder.join().expect("工作线程");
+        let ((installed, published_revision, state), _) = reader.expect("设置与广播被引擎挡住");
         assert!(installed);
-        assert_eq!(seq, 3);
-        assert!(!in_game);
-        assert_eq!(scene, None);
-        assert_eq!(deck, None, "有帧时读帧里的 deck，不现算");
-    }
-
-    /// 迁移期适配：旧 `as_engine()` / `as_engine_mut()` 的组合子形状照常可用（经宿主的锁）。
-    #[test]
-    fn legacy_combinators_forward_to_the_engine() {
-        let host = EngineHost::new();
-        assert!(!host.as_engine().is_some());
-        assert_eq!(
-            host.as_engine().and_then(crate::engine::Engine::deck_vm),
-            None
-        );
-        host.install(crate::test_support::test_engine());
-        assert!(host.as_engine().is_some());
-        assert!(!host.as_engine().is_some_and(crate::engine::Engine::in_game));
-        let rev = host.revision();
-        assert!(host.as_engine_mut().map(|e| e.take_changed()).is_some());
-        assert!(host.revision() > rev, "可写组合子走 with：发布事实");
+        assert_eq!(published_revision, revision);
+        assert!(state["seq"].as_i64().expect("seq") > before);
+        assert_eq!(state["settings"]["overlayEnabled"], false);
     }
 }

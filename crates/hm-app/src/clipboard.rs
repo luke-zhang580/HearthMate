@@ -5,8 +5,8 @@
 //! （8 s），否则 2 s。窗口重新显示时立即扫一次，避免漏掉卡组码。
 //! 主窗藏在托盘时（U14）另发一条系统通知把人叫回来，通知不点名卡组码（[`hidden_deck_notice`]）。
 //! r15 R14：通知有开关（`clipboardNotify`，默认开）；同一卡组码只发一次，主窗就绪补扫不重复发（[`deck_notice_once`]）。
-//! 点通知不唤起主窗：`tauri-plugin-notification` 2.4 桌面端经 notify-rust 发完即弃，没有点击 / 激活回调
-//! （动作类型只在移动端），通知正文因此仍指路托盘。
+//! Windows 通知点击经 WinRT 激活回调调度回主线程，复用托盘的主窗显示与剪贴板补扫入口；
+//! 此回调只在当前进程仍运行时有效。
 //!
 //! | TS | Rust |
 //! | --- | --- |
@@ -111,11 +111,16 @@ impl DeckFoundEffects for LiveDeckFound<'_> {
     }
 
     fn notice_in_lock(&self, code: &str, main_visible: bool) -> Option<(String, String)> {
+        let (notify_on, i18n) = self.ctx.read_settings(|c| {
+            (
+                c.settings.flag("clipboardNotify"),
+                std::sync::Arc::clone(&c.i18n),
+            )
+        });
         let (notice, repeat, notify_on, tray) = self.ctx.with(|c| {
-            let notify_on = c.settings.flag("clipboardNotify");
             let repeat = c.last_announced_deck == code;
             let notice = deck_notice_once(
-                &c.i18n,
+                &i18n,
                 &mut c.last_announced_deck,
                 code,
                 notify_on,
@@ -180,7 +185,7 @@ pub(crate) fn hidden_deck_notice(
         i18n.t("clipboard.notifyTitle", "检测到卡组码").to_string(),
         i18n.t(
             "clipboard.notifyBody",
-            "双击托盘图标打开 HearthMate，即可导入为当前卡组",
+            "点击通知打开 HearthMate，即可导入为当前卡组",
         )
         .to_string(),
     ))
@@ -207,6 +212,7 @@ pub(crate) fn show_notice(app: &AppHandle, title: &str, body: &str) {
         .clone()
         .unwrap_or_else(|| "HearthMate".to_string());
     let (title, body) = (title.to_string(), body.to_string());
+    let handle = app.clone();
     // WinRT 调用可能阻塞片刻（首次激活工厂）：放阻塞池，不占调用方（剪贴板轮询 / 持久化线程）
     tauri::async_runtime::spawn_blocking(move || {
         ensure_toast_aumid_registered(&aumid, &display_name);
@@ -214,6 +220,27 @@ pub(crate) fn show_notice(app: &AppHandle, title: &str, body: &str) {
             .title(&title)
             .text1(&body)
             .sound(None)
+            .on_activated(move |_| {
+                let app = handle.clone();
+                if let Err(e) = handle.run_on_main_thread(move || {
+                    crate::supervise::guard_main("系统通知点击", || {
+                        if app
+                            .try_state::<AppContext>()
+                            .is_some_and(|ctx| ctx.with(|c| c.is_quitting))
+                        {
+                            return;
+                        }
+                        if crate::window_handles::raise_main_window(&app) {
+                            tauri::async_runtime::spawn_blocking(move || {
+                                on_main_window_shown(&app);
+                            });
+                        }
+                    });
+                }) {
+                    tracing::warn!("[notify] 系统通知点击无法调度主窗显示：{e}");
+                }
+                Ok(())
+            })
             .show();
         match shown {
             Ok(()) => tracing::info!("[notify] 系统通知已交给 Windows（AUMID {aumid}）"),
@@ -263,8 +290,8 @@ pub fn on_main_renderer_ready(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    let on = ctx.read_settings(|c| c.settings.flag("clipboardWatch"));
     let watching = ctx.with(|c| {
-        let on = c.settings.flag("clipboardWatch");
         if on {
             rearm_for_renderer_ready(&mut c.last_clipboard_text);
         }
@@ -294,7 +321,7 @@ pub(crate) fn rescans_on_renderer_ready(label: &str) -> bool {
 pub fn on_main_window_shown(app: &AppHandle) {
     let watching = app
         .try_state::<AppContext>()
-        .is_some_and(|ctx| ctx.with(|c| c.settings.flag("clipboardWatch")));
+        .is_some_and(|ctx| ctx.read_settings(|c| c.settings.flag("clipboardWatch")));
     if watching {
         poll_clipboard(app);
     }
@@ -316,8 +343,9 @@ pub fn sync_clipboard_watch(app: &AppHandle) {
     let visible = crate::window_handles::main_window(app)
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
+    let watching = ctx.read_settings(|c| c.settings.flag("clipboardWatch"));
     let spawn = ctx.with(|c| {
-        if !c.settings.flag("clipboardWatch") {
+        if !watching {
             c.clipboard_watch.stop();
             return None;
         }
@@ -459,7 +487,7 @@ mod tests {
         );
         let (title, body) = super::hidden_deck_notice(&i18n, true, false).expect("藏在托盘");
         assert_eq!(title, "检测到卡组码");
-        assert!(body.contains("托盘"), "{body}");
+        assert!(body.contains("点击通知"), "{body}");
 
         let dir = tempfile::tempdir().expect("临时目录");
         std::fs::create_dir_all(dir.path().join("locales")).expect("建目录");

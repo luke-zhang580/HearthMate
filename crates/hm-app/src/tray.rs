@@ -276,7 +276,7 @@ pub fn sync_tray_menu(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let (show, overlay, lock, quit, overlay_on, locked) = ctx.with(|c| {
+    let (show, overlay, lock, quit, overlay_on, locked) = ctx.read_settings(|c| {
         (
             c.i18n.t("tray.show", "显示主窗口").to_string(),
             c.i18n.t("tray.overlay", "悬浮层").to_string(),
@@ -472,7 +472,7 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    if ctx.with(|c| c.settings.flag("trayResident")) {
+    if ctx.read_settings(|c| c.settings.flag("trayResident")) {
         let r = create_tray(app);
         if r.is_err() {
             // 没有托盘宿主：关窗照常退出，不做成「窗口没了、托盘也没有」的僵尸进程（M-02）

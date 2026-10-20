@@ -10,7 +10,8 @@
 //!
 //! | 通道 | 返回 |
 //! | --- | --- |
-//! | `get-match-page` | `MatchPageReply`（`{ total, records, archived? }`） |
+//! | `get-match-page` | `MatchPageReply`（薄行、版本游标、增量删除键与重置标记） |
+//! | `get-match-detail` | `MatchDetailReply`（按稳定键取单局展开明细） |
 //! | `get-match-summary` | `MatchSummary` 本体 |
 //! | `get-archive-summary` | `ArchiveSummaryReply`（`{ total, months, nonBgTotal, bgTotal, firstMonth?, lastMonth? }`） |
 //! | `get-arena-runs` | 轮次数组（倒序，元素 `ArenaRunRow`） |
@@ -36,7 +37,8 @@
 use hm_core::ipc::{
     ArchiveSummaryReply, ArenaModeSetResult, ArenaRunRow, BackupDataReply, BackupPackageInfo,
     BackupUsage, BackupUsageReply, ClearMatchesReply, DeleteBackupsReply, DiagnosticsExportReply,
-    IpcReply, IpcResult, IpcSavedPath, MatchPageReply, RestoreDataReply,
+    IpcReply, IpcResult, IpcSavedPath, MatchDetailReply, MatchPageReply, RestoreDataAction,
+    RestoreDataReply,
 };
 use hm_core::types::MatchSummary;
 use serde_json::{json, Value};
@@ -45,7 +47,7 @@ use tauri_plugin_dialog::DialogExt as _;
 
 use hm_data::matches::filter::MatchFilter;
 
-use crate::context::AppContext;
+use crate::context::{AppContext, RestoreState};
 use crate::ipc::validate;
 use crate::stores::backup_quota::{backup_quota_cap_bytes, enforce_backup_quota_logged};
 
@@ -69,6 +71,7 @@ pub(crate) fn filter_of(query: &Value) -> MatchFilter {
         note: pick("note"),
         coin_play: pick("coinPlay"),
         duration: pick("duration"),
+        rank_tier: pick("rankTier"),
     }
 }
 
@@ -77,7 +80,7 @@ pub(crate) fn filter_of(query: &Value) -> MatchFilter {
 /// 键是 `mask.opponent`——`streamer.opponent` 在 `locales/` 里根本不存在，取它只会一路
 /// 回落到硬编码的「对手」，英文界面的战绩列表于是显示中文。
 fn mask_label(ctx: &AppContext) -> Option<String> {
-    ctx.with(|c| {
+    ctx.read_settings(|c| {
         crate::integrations::streamer::streamer_should_mask_state(c.settings.flag("streamerMode"))
             .then(|| c.i18n.t("mask.opponent", "对手").to_string())
     })
@@ -127,75 +130,55 @@ pub(crate) fn match_page_payload(
     mask: Option<&str>,
 ) -> MatchPageReply {
     let filter = filter_of(q);
-    let offset = q["offset"].as_i64().unwrap_or(0);
-    let limit = q["limit"].as_i64().unwrap_or(500);
-    let before = q["before"].as_str().unwrap_or("").to_string();
-    let (page, active_keys) = stores.with_matches(|m| {
-        let page = m.page(
-            offset,
-            limit,
-            Some(&filter),
-            (!before.is_empty()).then_some(before.as_str()),
+    let mut page = stores
+        .matches()
+        .page(hm_data::matches::store::MatchListQuery {
+            sort: hm_core::match_sort::MatchSort::from_key(q["sort"].as_str().unwrap_or_default()),
+            offset: q["offset"].as_i64().unwrap_or(0),
+            limit: q["limit"].as_i64().unwrap_or(500),
+            filter: Some(&filter),
             include_archived,
-        );
-        // IR-E-09：含归档时标出哪几行来自归档（渲染层把它们的笔记改成只读并说明原因）。
-        // M-09：活动集的键取自存储的内存记忆（旧实现在锁内逐条现算，无 sourceKey 的旧记录每条一次 SHA-256）
-        let active: std::collections::HashSet<String> = if include_archived {
-            m.active_key_set()
-        } else {
-            std::collections::HashSet::new()
-        };
-        (page, active)
-    });
-    let keys: Vec<String> = page
-        .records
-        .iter()
-        .map(hm_data::matches::record::match_record_key)
-        .collect();
-    let mut visible = page.records.clone();
+            before: q["before"].as_str(),
+            base_revision: q["baseRevision"].as_u64(),
+            since_revision: q["sinceRevision"].as_u64(),
+            oldest_key: q["oldestKey"].as_str(),
+        });
     if let Some(label) = mask {
-        crate::integrations::streamer::visible_match_records(&mut visible, true, label);
-    }
-    // 形状由契约类型定义（D-1 / S7：`hm_core::ipc::MatchPageReply`，TS 从它生成）
-    let records = visible
-        .into_iter()
-        .zip(keys)
-        .map(|(mut record, key)| {
-            // IR-G1c-11：渲染层不读的持久化字段不随分页下发（战绩文件照旧保留，R2）——战棋上次战斗
-            // 盘面是每行最大的一块（回放导出按 key 从存储取），scenarioId / myName 同样零读者
-            record.scenario_id = None;
-            record.my_name = None;
-            record.bg_last_combat = None;
-            let archived = (include_archived && !active_keys.contains(&key)).then_some(true);
-            // WASM 批 2：单局「留牌对比」由宿主从调度记录派生（渲染层不再现算 `mulliganDecisions`）
-            let mulligan_view = record
-                .mulligan
-                .as_ref()
-                .and_then(hm_data::matches::insights::match_mulligan_view);
-            // r10 补缺：战棋局「我方」格的英雄大图键（去 `_SKIN_*`，TS `appMatches.ts` 的 `bgHeroBaseId`）
-            let bg_hero_base_id = record
-                .bg_hero_card_id
-                .as_deref()
-                .filter(|id| {
-                    !id.is_empty()
-                        && hm_core::game_type::is_battlegrounds_type(record.game_type.as_deref())
-                })
-                .map(|id| hm_core::bg::hero_picks::bg_hero_base_id(id).to_string());
-            hm_core::ipc::MatchPageRow {
-                record,
-                record_key: Some(key),
-                archived,
-                mulligan_view,
-                bg_hero_base_id,
+        for row in &mut page.records {
+            if row.opp_name.is_some() {
+                row.opp_name = Some(label.to_owned());
             }
-        })
-        .collect();
-    MatchPageReply {
-        total: page.total,
-        records,
-        // 不含归档时才下发归档局数：「加载更早」据此判断后面还有没有东西可翻
-        archived: page.archived,
+        }
     }
+    page
+}
+
+/// 展开一局时才读取明细；稳定键可定位活动集或归档，失败明确回 notfound。
+#[tauri::command]
+pub async fn get_match_detail(
+    app: AppHandle,
+    window: Window,
+    key: Option<Value>,
+) -> Result<IpcReply<MatchDetailReply>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
+        if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-match-detail") {
+            return IpcReply::Failed(denied);
+        }
+        let key = validate::parse_match_key(key.as_ref());
+        let ctx = app.state::<AppContext>();
+        match_detail_payload(&ctx.stores(), &key).map_or_else(
+            || IpcReply::Failed(IpcResult::failure("notfound")),
+            IpcReply::Data,
+        )
+    })
+    .await
+}
+
+pub(crate) fn match_detail_payload(
+    stores: &crate::stores::Stores,
+    key: &str,
+) -> Option<MatchDetailReply> {
+    stores.matches().detail(key)
 }
 
 /// 通道 `get-match-summary`（**裸 `MatchSummary`**，无信封）。
@@ -232,7 +215,7 @@ pub(crate) fn match_summary_payload(
 ) -> MatchSummary {
     let f = filter_of(&validate::parse_match_filter(query));
     let include_archived = validate::parse_include_archived(query);
-    stores.with_matches(|m| m.summary_reply(Some(&f), include_archived))
+    stores.matches().summary(&f, include_archived)
 }
 
 /// 通道 `get-archive-summary`（**裸 [`hm_core::ipc::ArchiveSummaryReply`]**，无信封）：战绩页「归档概览」
@@ -264,11 +247,7 @@ fn get_archive_summary_blocking(
 /// `months` 只算非战棋（IR-H2-04③），其余字段由这两项派生，形状由契约类型定义（IR2-C-05 一类收口）。
 /// 不接筛选、不看「含归档」开关：概览描述的是归档本身。
 pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> ArchiveSummaryReply {
-    let index = stores.with_matches(|m| m.archive_index());
-    let mut reply = hm_core::ipc::archive_summary_from_index(index.total, index.months);
-    // r10 补缺：总胜率 / 胜负平合计 / 按月横条由宿主算好（渲染层不再现算 `renderBarSummary`）
-    hm_data::matches::panels::attach_archive_views(&mut reply);
-    reply
+    stores.matches().archive_summary()
 }
 
 /// 通道 `set-match-note`（**裸 `bool`**）。
@@ -299,7 +278,9 @@ fn set_match_note_blocking(
     let note = p["note"].as_str().unwrap_or("").to_string();
     let ok = ctx
         .stores()
-        .with_matches(|m| m.set_note(&key, &note).unwrap_or(false));
+        .matches()
+        .set_note(&key, &note)
+        .unwrap_or(false);
     IpcReply::Data(ok)
 }
 
@@ -311,7 +292,7 @@ pub(crate) fn find_match_record(
     stores: &crate::stores::Stores,
     key: &str,
 ) -> Option<hm_core::types::MatchRecord> {
-    stores.with_matches(|m| m.find_record(key, true))
+    stores.matches().find_record(key)
 }
 
 /// 通道 `import-opp-from-match`：把某条战绩里的对手卡组载入追踪器。
@@ -349,7 +330,7 @@ fn import_opp_from_match_blocking(
 }
 
 /// `import-opp-from-match` 的前半（无引擎，便于用真存储测）：按战绩键取记录、由对手职业与打出过的牌拼一份
-/// 标准卡组码。失败时是回给渲染层的信封：键为空 / 记录不在 / 没有打出记录 `notfound`，职业反查不到英雄或
+/// 对应对局格式的卡组码。失败时是回给渲染层的信封：键为空 / 记录不在 / 没有打出记录 `notfound`，职业反查不到英雄或
 /// 编码失败 `badcode`，打出的牌一张都查不到 `nodeck`。
 pub(crate) fn opp_deck_code_from_match(
     stores: &crate::stores::Stores,
@@ -383,7 +364,12 @@ pub(crate) fn opp_deck_code_from_match(
         return Err(IpcResult::failure("nodeck"));
     }
     let deck = hm_core::deckstring::DeckDefinition {
-        format: 2,
+        format: match record.format_type.as_deref() {
+            Some("FT_WILD") => 1,
+            Some("FT_CLASSIC") => 3,
+            Some("FT_TWIST") => 4,
+            _ => 2,
+        },
         heroes: vec![hero],
         cards,
         sideboards: Vec::new(),
@@ -415,10 +401,10 @@ fn get_arena_runs_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-arena-runs") {
         return IpcReply::Failed(denied);
     }
-    let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
+    let cloud_enabled = ctx.read_settings(|c| c.settings.flag("cloudStatsEnabled"));
     let stores = ctx.stores();
-    let mut rows = arena_rows_of(stores.arena_runs_payload(cloud_enabled));
-    let current_id = stores.with_arena(|a| a.current().map(|r| r.id.clone()));
+    let mut rows = stores.arena_runs_payload(cloud_enabled);
+    let current_id = stores.arena().current().map(|r| r.id);
     let Some(current_id) = current_id else {
         return IpcReply::Data(rows);
     };
@@ -430,7 +416,10 @@ fn get_arena_runs_blocking(
     {
         let built = offer
             .get_or_insert_with(|| {
-                stores.build_arena_offer(&crate::app::arena_offer_input(&ctx), cloud_enabled)
+                stores.build_arena_offer(
+                    &crate::app::arena_offer_input(&ctx.engine().snapshot().hs),
+                    cloud_enabled,
+                )
             })
             .clone();
         if built.is_some() {
@@ -438,26 +427,6 @@ fn get_arena_runs_blocking(
         }
     }
     IpcReply::Data(rows)
-}
-
-/// 轮次行（`Stores::arena_runs_payload` 以 `Value` 拼装并记忆化，IR2-H-01）→ 契约 [`ArenaRunRow`]。
-///
-/// 行的形状以契约为准：`stores_lock_tests::arena_rows_conform_to_contract` 锁住真实构建出的行按
-/// [`ArenaRunRow`] 读回再写出逐键相等（构建处多一个契约没有的键、类型不符都红）。万一运行期仍有一行读不回
-/// （漏网的漂移），记错误日志、略过这一行，不让整页拿不到数据。
-pub(crate) fn arena_rows_of(payload: Value) -> Vec<ArenaRunRow> {
-    let Value::Array(rows) = payload else {
-        return Vec::new();
-    };
-    rows.into_iter()
-        .filter_map(|row| match serde_json::from_value::<ArenaRunRow>(row) {
-            Ok(typed) => Some(typed),
-            Err(e) => {
-                tracing::error!("[ipc] get-arena-runs：轮次行读不回契约 ArenaRunRow，略过：{e}");
-                None
-            }
-        })
-        .collect()
 }
 
 /// 通道 `set-arena-mode`（**裸三态串**）：手工纠正某轮的普通 / 地下模式。
@@ -491,10 +460,11 @@ fn set_arena_mode_blocking(
         _ => hm_core::types::ArenaMode::Normal,
     };
     let stores = ctx.stores();
-    let result = stores.with_arena(|a| a.set_run_mode(&run_id, mode));
+    let result = stores
+        .arena()
+        .set_run_mode(&run_id, mode, stores.match_snapshot().revision);
     // 只有真的改了才抬版本号并广播（`unchanged` 不抬）
     if result == hm_data::arena::store::SetRunModeResult::Ok {
-        stores.bump_arena_revision();
         crate::bus::broadcast(&app);
     }
     IpcReply::Data(arena_mode_reply(result))
@@ -626,10 +596,12 @@ pub(crate) fn matches_csv_text(
     include_archived: bool,
     mask: Option<&str>,
 ) -> String {
-    let snapshot = stores.with_matches(|m| m.export_snapshot(include_archived));
+    let snapshot = stores.matches().export_snapshot(include_archived);
     let (all, archive_error) = snapshot.into_records();
     if include_archived {
-        stores.with_matches(|m| m.note_export_archive_read(archive_error.as_ref()));
+        stores
+            .matches()
+            .note_export_archive_read(archive_error.as_ref());
     }
     let mut rows: Vec<hm_core::types::MatchRecord> = all
         .into_iter()
@@ -975,7 +947,7 @@ fn run_backup_with(
 
 /// 当前设置的备份占用上限（字节，0 = 不限）。
 pub(crate) fn backup_quota_cap(ctx: &AppContext) -> u64 {
-    backup_quota_cap_bytes(ctx.with(|c| c.settings.typed().backup_quota_gb))
+    backup_quota_cap_bytes(ctx.read_settings(|c| c.settings.typed().backup_quota_gb))
 }
 
 /// `backup-data` 成功后挂自动清理，把结论写进回包的 `overCap` / `pruned`；失败的回包原样返回（不清理）。
@@ -1096,15 +1068,8 @@ pub(crate) fn delete_backups_blocking(
     }
 }
 
-/// 通道 `restore-data`：从备份目录恢复（M8 / CR-44）。
-///
-/// 两段式（[`hm_data::fs::restore`]）：这里只把备份**暂存**进 `userData/.restore-staging/`
-/// 并写标记，随即自动重启；下次启动在任何 store 打开之前换入（[`crate::app::boot`]）。
-/// 直接覆盖 userData 不行：内存里的旧 store 在重启前的退出 flush、设置变更、下一局落库
-/// 都会把刚恢复的文件盖回旧态。
-///
-/// `opts.preClear = true`（清除战绩成功 toast 的「撤销」，F2-13）：不开目录选择器，
-/// 直接取 `backups/` 下最新一份清除前备份包；没有就回 `empty`。确认框照旧。
+/// 通道 `restore-data`：preview 选包并复制校验；confirm 消费已校验副本后排期重启；cancel 只丢弃预览。
+/// 旧调用没有 action 时只预览。preClear 只在选择时解析一次，确认不会重新查找最新备份。
 #[tauri::command]
 pub async fn restore_data(
     app: AppHandle,
@@ -1115,36 +1080,80 @@ pub async fn restore_data(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "restore-data") {
         return Ok(denied.into());
     }
-    let user_data = ctx.paths().user_data.clone();
-    let pre_clear = validate::parse_restore_opts(opts.as_ref());
-    let dir = if pre_clear {
-        match hm_data::fs::backup::latest_pre_clear_backup(&user_data) {
-            Some(dir) => dir,
-            None => return Ok(RestoreDataReply::failed("empty")),
-        }
-    } else {
-        let start = hm_data::fs::backup::backup_restore_start_dir(&user_data);
-        let Some(dir) = pick_folder_from(&app, Some(&start)).await else {
-            return Ok(RestoreDataReply::failed("cancel"));
-        };
-        dir
+    let Some(opts) = validate::parse_restore_opts(opts.as_ref()) else {
+        return Ok(RestoreDataReply::failed("invalid"));
     };
-    let [title_key, message_key, confirm_key] = restore_dialog_keys(pre_clear);
-    let (title, message, confirm, cancel) = ctx.with(|c| {
-        (
-            c.i18n.t(title_key.0, title_key.1).to_string(),
-            c.i18n.t(message_key.0, message_key.1).to_string(),
-            c.i18n.t(confirm_key.0, confirm_key.1).to_string(),
-            c.i18n.t("dialog.restore.cancel", "取消").to_string(),
-        )
-    });
-    if !confirm_dialog(&app, &title, &message, &confirm, &cancel).await {
-        return Ok(RestoreDataReply::failed("cancel"));
-    }
-    let out =
-        tauri::async_runtime::spawn_blocking(move || restore_backup_blocking(&dir, &user_data))
+    let pending = ctx.with_restore(|state| begin_restore(state, opts.action));
+    let pending = match pending {
+        Ok(pending) => pending,
+        Err(error) => return Ok(RestoreDataReply::failed(error)),
+    };
+    let out = match opts.action {
+        RestoreDataAction::Preview => {
+            // 渲染页重载后重新展示同一份副本，用户仍能确认或取消，不再卡在 busy。
+            if let Some(prepared) = pending {
+                let reply = RestoreDataReply::prepared(prepared.preview().clone());
+                ctx.with_restore(|state| *state = RestoreState::Ready(prepared));
+                return Ok(reply);
+            }
+            let user_data = ctx.paths().user_data.clone();
+            let dir = if opts.pre_clear {
+                hm_data::fs::backup::latest_pre_clear_backup(&user_data)
+            } else {
+                let start = hm_data::fs::backup::backup_restore_start_dir(&user_data);
+                pick_folder_from(&app, Some(&start)).await
+            };
+            let Some(dir) = dir else {
+                ctx.with_restore(|state| *state = RestoreState::Idle);
+                return Ok(RestoreDataReply::failed(if opts.pre_clear {
+                    "empty"
+                } else {
+                    "cancel"
+                }));
+            };
+            let prepared = tauri::async_runtime::spawn_blocking(move || {
+                prepare_restore_blocking(&dir, &user_data)
+            })
             .await
-            .unwrap_or_else(|_| RestoreDataReply::failed("write"));
+            .unwrap_or_else(|_| Err(Box::new(RestoreDataReply::failed("write"))));
+            match prepared {
+                Ok(prepared) => {
+                    let reply = RestoreDataReply::prepared(prepared.preview().clone());
+                    ctx.with_restore(|state| *state = RestoreState::Ready(Box::new(prepared)));
+                    reply
+                }
+                Err(reply) => {
+                    ctx.with_restore(|state| *state = RestoreState::Idle);
+                    *reply
+                }
+            }
+        }
+        RestoreDataAction::Confirm => {
+            let Some(prepared) = pending else {
+                return Ok(RestoreDataReply::failed("notprepared"));
+            };
+            let reply =
+                tauri::async_runtime::spawn_blocking(move || confirm_restore_blocking(*prepared))
+                    .await
+                    .unwrap_or_else(|_| RestoreDataReply::failed("write"));
+            if !reply.ok {
+                ctx.with_restore(|state| *state = RestoreState::Idle);
+            }
+            reply
+        }
+        RestoreDataAction::Cancel => {
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                pending.map_or(Ok(()), |prepared| prepared.cancel())
+            })
+            .await;
+            ctx.with_restore(|state| *state = RestoreState::Idle);
+            match result {
+                Ok(Ok(())) => RestoreDataReply::cancelled(),
+                Ok(Err(error)) => restore_write_failed(&error),
+                Err(_) => RestoreDataReply::failed("write"),
+            }
+        }
+    };
     if out.restarting == Some(true) {
         // 先让这次回复回到渲染层（toast「即将重启」），再请求重启；
         // 退出流程照常 flush（写的是旧目录，换入在下次启动 store 打开之前）
@@ -1152,72 +1161,78 @@ pub async fn restore_data(
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(RESTORE_RESTART_DELAY_MS)).await;
             tracing::warn!("[restore] 备份已暂存，重启以换入");
-            handle.request_restart();
+            crate::restart_guard::request_restart(&handle, "restore-data");
         });
     }
     Ok(out)
 }
 
-/// 恢复确认框的文案键与缺省文案：`[标题, 正文, 确认键]`。
-///
-/// 清除战绩后的「撤销」（`preClear`）单列一套（IR2-G-10）：此前与目录恢复同一句
-/// 「确定要用该备份覆盖当前数据吗」，点了「撤销」弹出一个外观完全不同的系统框，却看不出
-/// 这是「撤销刚才的清除」，也没说确认后整应用会重启。
-pub(crate) fn restore_dialog_keys(pre_clear: bool) -> [(&'static str, &'static str); 3] {
-    if pre_clear {
-        [
-            ("dialog.restore.undoClear.title", "撤销清除战绩"),
-            (
-                "dialog.restore.undoClear.message",
-                "要撤销刚才的「清除全部战绩」吗？将用清除前自动留下的备份换回全部战绩，HearthMate 会随即自动重启以完成恢复。",
-            ),
-            ("dialog.restore.undoClear.confirm", "撤销并重启"),
-        ]
-    } else {
-        [
-            ("dialog.restore.title", "恢复备份"),
-            (
-                "dialog.restore.message",
-                "确定要用该备份覆盖当前数据吗？HearthMate 会随即自动重启以完成恢复。",
-            ),
-            ("dialog.restore.confirm", "覆盖并恢复"),
-        ]
+/// 在短锁内领取操作；Ready 的副本移出后才可做磁盘 IO。
+fn begin_restore(
+    state: &mut RestoreState,
+    action: RestoreDataAction,
+) -> Result<Option<Box<hm_data::fs::restore::PreparedRestore>>, &'static str> {
+    match (action, &*state) {
+        (RestoreDataAction::Preview, RestoreState::Idle) => {
+            *state = RestoreState::Preparing;
+            Ok(None)
+        }
+        (_, RestoreState::Ready(_)) => {
+            let RestoreState::Ready(prepared) = std::mem::replace(state, RestoreState::Committing)
+            else {
+                unreachable!()
+            };
+            Ok(Some(prepared))
+        }
+        (RestoreDataAction::Cancel, RestoreState::Idle) => {
+            *state = RestoreState::Committing;
+            Ok(None)
+        }
+        (RestoreDataAction::Confirm, RestoreState::Idle) => Err("notprepared"),
+        _ => Err("busy"),
     }
 }
 
 /// 暂存成功到自动重启之间留给渲染层显示 toast 的时间。
 const RESTORE_RESTART_DELAY_MS: u64 = 1_500;
 
-/// `restore-data` 的落盘那一半（无 `AppHandle`，便于单测）：只暂存 + 写标记，不动 userData。
-///
-/// 成功时 `restarting: true`（调用方据此请求重启）；失败时暂存与标记都已清掉。`write` 失败带上短因（r13，b2-09）：
-/// IO 错误原文经 `status_page::user_err`（TS `userErrText` 口径）换成 `err.kind.*` / 原文，原文仍只进日志。
-fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -> RestoreDataReply {
-    match hm_data::fs::restore::stage_restore(
+/// 原生选择器之后的复制与校验；成功只保留未排期副本。
+fn prepare_restore_blocking(
+    dir: &std::path::Path,
+    user_data: &std::path::Path,
+) -> Result<hm_data::fs::restore::PreparedRestore, Box<RestoreDataReply>> {
+    match hm_data::fs::restore::prepare_restore(
         &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
         dir,
         user_data,
         &hm_data::restore_checks::body_checkers(),
     ) {
-        Ok(names) if names.is_empty() => RestoreDataReply::failed("empty"),
-        Ok(names) => {
-            tracing::warn!("[restore] 已暂存备份 {} 个文件，等重启换入", names.len());
-            RestoreDataReply::staged(names)
-        }
+        Ok(None) => Err(Box::new(RestoreDataReply::failed("empty"))),
+        Ok(Some(prepared)) => Ok(prepared),
         Err(hm_data::fs::FsError::BackupInvalid(defect)) => {
             tracing::warn!("[restore] 备份校验未通过，未做任何更改：{defect}");
-            restore_invalid(&defect)
+            Err(Box::new(restore_invalid(&defect)))
         }
         Err(e) => {
             tracing::warn!("[restore] 失败：{e}");
-            restore_write_failed(&e)
+            Err(Box::new(restore_write_failed(&e)))
         }
+    }
+}
+
+fn confirm_restore_blocking(prepared: hm_data::fs::restore::PreparedRestore) -> RestoreDataReply {
+    match hm_data::fs::restore::stage_restore(prepared) {
+        Ok(names) => {
+            tracing::warn!("[restore] 已确认备份 {} 项，等重启换入", names.len());
+            RestoreDataReply::staged(names)
+        }
+        Err(error) => restore_write_failed(&error),
     }
 }
 
 /// 备份没通过恢复前校验的回包（审阅 A01）：`{ ok: false, error: "invalid", reason }`——`reason` 是缺陷类别的键
 /// `restore.defect.*`，带得出问题文件名的给 `{file}`（原样文本）；摘要 / 解析错误等细节只进日志（上面那条 warn）。
-/// 校验发生在暂存之后、写标记之前，不通过时暂存已清掉，当前数据一概没动。
+/// 校验发生在预览副本中，不通过时只清预览，当前数据与此前已确认的恢复计划都不动。
 fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> RestoreDataReply {
     use hm_core::types::UiText;
     use hm_data::fs::backup_verify::BackupDefect;
@@ -1238,34 +1253,10 @@ fn restore_write_failed(e: &hm_data::fs::FsError) -> RestoreDataReply {
     RestoreDataReply::failed("write").with_reason(crate::status_page::user_err(&e.to_string()))
 }
 
-/// 主进程二次确认框；点第一个按钮（index 0）才算确认。
-async fn confirm_dialog(
-    app: &AppHandle,
-    title: &str,
-    message: &str,
-    confirm: &str,
-    cancel: &str,
-) -> bool {
-    use tauri_plugin_dialog::MessageDialogButtons;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    message_dialog(app, message)
-        .title(title)
-        .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            confirm.to_string(),
-            cancel.to_string(),
-        ))
-        .show(move |ok| {
-            let _ = tx.send(ok);
-        });
-    rx.await.unwrap_or(false)
-}
-
 /// 通道 `clear-matches`：清除全部战绩（先备份后清空，M-01 / Q1a）。
 ///
 /// 二次确认只在渲染层的 `<dialog class="hm-modal">` 里做（UI 规范 §4.3）；这里再弹一个
-/// 原生框，用户点一次按钮要连着确认两遍，两遍的措辞还几乎一样。`restore-data` 不同——
-/// 它本来就要先开目录选择器，确认框是同一条原生流程的下一步。
+/// 原生框，用户点一次按钮要连着确认两遍，两遍的措辞还几乎一样。恢复同样由应用内预览框确认。
 #[tauri::command]
 pub async fn clear_matches(
     app: AppHandle,
@@ -1275,26 +1266,15 @@ pub async fn clear_matches(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "clear-matches") {
         return Ok(IpcReply::Failed(denied));
     }
-    let stores = ctx.stores();
-    let handle = app.clone();
     let user_data = ctx.paths().user_data.clone();
     let cap = backup_quota_cap(&ctx);
-    let out = tauri::async_runtime::spawn_blocking(move || {
-        let out = stores.clear_matches();
+    let out = crate::drain::clear_matches(&app).await;
+    if out.undo_backup.is_some() {
         // 用户 2026-10-11 裁定（备份占用上限）：清除前备份发布后清理较旧的自动备份（每类留最新一份，刚发布的这份不动）
-        if out.undo_backup.is_some() {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
             enforce_backup_quota_logged(&user_data, cap, "clear");
-        }
-        out
-    })
-    .await
-    .unwrap_or_else(|_| {
-        hm_data::matches::clear::ClearMatchesResult::failed(
-            hm_data::matches::clear::ClearMatchesError::Write,
-        )
-    });
-    if out.ok {
-        crate::bus::broadcast(&handle);
+        })
+        .await;
     }
     Ok(IpcReply::Data(clear_matches_reply(out)))
 }
@@ -1348,8 +1328,8 @@ mod tests {
     use crate::ipc::validate;
     use crate::stores::{test_stores, Stores};
     use hm_core::ipc::{
-        ArchiveSummaryReply, ArenaModeSetResult, ArenaRunRow, BackupDataReply, ClearMatchesReply,
-        IpcReply, IpcSavedPath, MatchPageReply, RestoreDataReply,
+        ArchiveSummaryReply, ArenaModeSetResult, BackupDataReply, ClearMatchesReply, IpcReply,
+        IpcSavedPath, MatchPageReply, RestoreDataReply,
     };
     use serde_json::json;
 
@@ -1402,7 +1382,18 @@ mod tests {
 
     /// `restore-data` 落盘那一半的线上形状。
     fn restore_staged(dir: &std::path::Path, user_data: &std::path::Path) -> serde_json::Value {
-        wire(&super::restore_backup_blocking(dir, user_data))
+        wire(&restore_backup_blocking(dir, user_data))
+    }
+
+    /// 既有恢复/回滚用例先预览再确认，两步均走生产实现。
+    fn restore_backup_blocking(
+        dir: &std::path::Path,
+        user_data: &std::path::Path,
+    ) -> RestoreDataReply {
+        match super::prepare_restore_blocking(dir, user_data) {
+            Ok(prepared) => super::confirm_restore_blocking(prepared),
+            Err(reply) => *reply,
+        }
     }
 
     fn record(ts: i64, result: &str, opp: &str) -> serde_json::Value {
@@ -1554,6 +1545,7 @@ mod tests {
             "coinPlay": "coin",
             "duration": "short",
             "month": "2026-09",
+            "rankTier": "diamond",
         })));
         let f = filter_of(&q);
         assert_eq!(f.game_type.as_deref(), Some("GT_RANKED"));
@@ -1562,6 +1554,7 @@ mod tests {
         assert_eq!(f.coin_play.as_deref(), Some("coin"));
         assert_eq!(f.duration.as_deref(), Some("short"));
         assert_eq!(f.month.as_deref(), Some("2026-09"));
+        assert_eq!(f.rank_tier.as_deref(), Some("diamond"));
         assert!(filter_of(&validate::parse_match_filter(None)).is_empty());
     }
 
@@ -1714,11 +1707,21 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = seeded(dir.path());
         let key = s.with_matches(|m| hm_data::matches::record::match_record_key(&m.list()[0]));
+        let before = s.matches_revision();
         assert!(s.with_matches(|m| m.set_note(&key, "笔记").unwrap_or(false)));
+        assert!(s.matches_revision() > before, "备注与列表广播版本同源");
         assert!(!s.with_matches(|m| m.set_note("no-such-key", "x").unwrap_or(false)));
         let q = validate::parse_match_page_query(None);
         let page = match_page_payload(&s, &q, false, None);
-        assert_eq!(page["records"][0]["note"], json!("笔记"));
+        assert_eq!(page["records"][0]["hasNote"], json!(true));
+        assert!(page["records"][0].get("note").is_none());
+        assert_eq!(
+            super::match_detail_payload(&s, &key)
+                .expect("明细")
+                .note
+                .as_deref(),
+            Some("笔记")
+        );
     }
 
     /// CSV 导出走全量（不脱敏），且带 BOM。
@@ -1741,12 +1744,16 @@ mod tests {
     fn csv_text_with_archive_matches_the_locked_path() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = seeded(dir.path());
-        let archived = hm_data::matches::record::sanitize_match_record(&record(
+        let mut archived = hm_data::matches::record::sanitize_match_record(&record(
             1_600_000_000_000,
             "WON",
             "Old#9",
         ))
         .expect("清洗");
+        archived.rank = Some(hm_core::types::RankMedal {
+            legend: Some(123),
+            ..Default::default()
+        });
         hm_data::matches::archive::append_match_archive(
             &hm_data::matches::archive::match_archive_path(&dir.path().join("matches.json")),
             &[archived],
@@ -1775,6 +1782,18 @@ mod tests {
             filtered.lines().count(),
             3,
             "表头 + 两局胜（归档 1 + 活动集 1）"
+        );
+        let ranked = filter_of(&validate::parse_match_filter(Some(
+            &json!({ "rankTier": "legend" }),
+        )));
+        let filtered = super::matches_csv_text(&s, Some(&ranked), true, None);
+        assert_eq!(filtered.lines().count(), 2);
+        assert!(filtered.contains("Old#9"));
+        assert_eq!(
+            super::matches_csv_text(&s, Some(&ranked), false, None)
+                .lines()
+                .count(),
+            1
         );
     }
 
@@ -1886,17 +1905,17 @@ mod tests {
         let wl = |s: &std::sync::Arc<Stores>| {
             let view = s.arena_runs_view(false);
             assert_eq!(view.rows.len(), 1);
-            (view.rows[0]["wins"].clone(), view.rows[0]["losses"].clone())
+            (view.rows[0].wins, view.rows[0].losses)
         };
         // 首次构建把行放进增量缓存；天梯两局不归这一轮，胜负全来自固化快照
-        assert_eq!(wl(&s), (json!(3), json!(1)), "前提：固化快照 3-1");
+        assert_eq!(wl(&s), (3, 1), "前提：固化快照 3-1");
         let out = s.clear_matches();
         assert!(out.ok, "{out:?}");
         assert!(
             s.with_arena(|a| a.list().iter().all(|r| r.tally.is_none())),
             "清除战绩时轮次胜负快照一并清零"
         );
-        assert_eq!(wl(&s), (json!(0), json!(0)), "轮次行（缓存重建）随之 0-0");
+        assert_eq!(wl(&s), (0, 0), "轮次行（缓存重建）随之 0-0");
         let undo = out.undo_backup.clone().expect("带撤销用的备份包");
         assert!(
             undo.join("arena.json").is_file(),
@@ -1914,7 +1933,7 @@ mod tests {
             Some(tally),
             "撤销清除时轮次胜负快照一并恢复"
         );
-        assert_eq!(wl(&reopened), (json!(3), json!(1)));
+        assert_eq!(wl(&reopened), (3, 1));
     }
 
     #[test]
@@ -2197,28 +2216,87 @@ mod tests {
         assert_eq!(out, json!({ "ok": false, "error": "empty" }));
     }
 
-    /// IR2-G-10：清除战绩后的「撤销」走自己的一套确认文案（标题 / 正文 / 确认键），
-    /// 正文说明这是撤销清除、且会重启；目录恢复仍是原来那套。
+    /// IR2-G-10：旧调用也只进入预览，确认消费已选中的 pre-clear 副本，不重新取最新包。
     #[test]
-    fn undo_clear_restore_dialog_has_its_own_copy() {
-        let undo = super::restore_dialog_keys(true);
-        let plain = super::restore_dialog_keys(false);
-        for ((undo_key, _), (plain_key, _)) in undo.iter().zip(plain.iter()) {
-            assert_ne!(undo_key, plain_key, "撤销清除与目录恢复共用了 {undo_key}");
-        }
-        assert!(
-            undo.iter()
-                .all(|(key, _)| key.starts_with("dialog.restore.undoClear.")),
-            "{undo:?}"
+    fn undo_clear_restore_waits_for_confirmation_of_the_selected_package() {
+        use super::{begin_restore, RestoreDataAction, RestoreState};
+        let opts = validate::parse_restore_opts(Some(&json!({"preClear": true}))).expect("旧调用");
+        assert_eq!(opts.action, RestoreDataAction::Preview);
+        assert!(opts.pre_clear);
+        assert_eq!(
+            validate::parse_restore_opts(None).expect("缺省").action,
+            RestoreDataAction::Preview
+        );
+        assert!(validate::parse_restore_opts(Some(&json!({"action":"unknown"}))).is_none());
+        let mut state = RestoreState::Idle;
+        assert_eq!(
+            begin_restore(&mut state, RestoreDataAction::Confirm).expect_err("尚未选择"),
+            "notprepared"
+        );
+        assert!(begin_restore(&mut state, opts.action)
+            .expect("开始预览")
+            .is_none());
+        assert_eq!(
+            begin_restore(&mut state, opts.action).expect_err("预览单飞"),
+            "busy"
+        );
+        let root = tempfile::tempdir().expect("目录");
+        let ud = root.path();
+        let publish = |stamp: &str, ms: i64, selected: i64| {
+            use hm_data::fs::backup::*;
+            std::fs::write(
+                ud.join("arena.json"),
+                format!(r#"{{"runs":[],"selected":{selected}}}"#),
+            )
+            .expect("当前轮次");
+            publish_backup(
+                &backups_dir(ud),
+                ud,
+                "0.9.0",
+                stamp,
+                ms,
+                PRE_CLEAR_BACKUP_SUFFIX,
+                &[],
+                |staging| backup_copy_user_data_files(&["arena.json"], ud, staging),
+            )
+            .expect("发布清除前备份")
+            .0
+        };
+        let first = publish("2026-10-01T00:00:00.000Z", 1, 1);
+        let selected = hm_data::fs::backup::latest_pre_clear_backup(ud).expect("最新清除包");
+        let prepared = super::prepare_restore_blocking(&selected, ud).expect("校验");
+        assert!(!ud.join(hm_data::fs::restore::RESTORE_MARKER_FILE).exists());
+        state = RestoreState::Ready(Box::new(prepared));
+        let resumed = begin_restore(&mut state, RestoreDataAction::Preview)
+            .expect("重载后续接")
+            .expect("原副本");
+        assert_eq!(
+            resumed.preview().source_name,
+            first.file_name().expect("包名").to_string_lossy()
         );
         assert!(
-            undo[1].1.contains("撤销") && undo[1].1.contains("重启"),
-            "{}",
-            undo[1].1
+            !ud.join(hm_data::fs::restore::RESTORE_MARKER_FILE).exists(),
+            "续接仍不排期"
         );
-        assert_eq!(plain[0].0, "dialog.restore.title");
-        assert_eq!(plain[1].0, "dialog.restore.message");
-        assert_eq!(plain[2].0, "dialog.restore.confirm");
+        state = RestoreState::Ready(resumed);
+        let newer = publish("2026-10-02T00:00:00.000Z", 2, 2);
+        assert_eq!(
+            hm_data::fs::backup::latest_pre_clear_backup(ud),
+            Some(newer)
+        );
+        let prepared = begin_restore(&mut state, RestoreDataAction::Confirm)
+            .expect("确认")
+            .expect("有副本");
+        assert_eq!(
+            begin_restore(&mut state, RestoreDataAction::Confirm).expect_err("不能重复排期"),
+            "busy"
+        );
+        assert!(super::confirm_restore_blocking(*prepared).ok);
+        hm_data::fs::restore::apply_pending_restore(ud).expect("重启换入");
+        assert_eq!(
+            std::fs::read_to_string(ud.join("arena.json")).expect("读取"),
+            r#"{"runs":[],"selected":1}"#
+        );
     }
 
     /* ─────────── WASM 批 0 ①（w0-typed-a）：回包类型化后的线上形状对拍 ─────────── */
@@ -2236,7 +2314,17 @@ mod tests {
         assert_eq!(wire_text(&reply), text);
         let back: IpcReply<MatchPageReply> = serde_json::from_str(&text).expect("读回");
         assert_eq!(back, reply);
-        assert_eq!(keys(&wire(&reply)), ["total", "records", "archived"]);
+        assert_eq!(
+            keys(&wire(&reply)),
+            [
+                "total",
+                "records",
+                "revision",
+                "reset",
+                "removedKeys",
+                "archived"
+            ]
+        );
 
         let summary = s.with_matches(|m| m.summary(None, false));
         let legacy = wire_text(&wire(&summary));
@@ -2263,7 +2351,7 @@ mod tests {
 
     /// WASM 批 2（M-06「摘要为唯一口径」）：`get-match-summary` 回包附段位折线 / MMR 曲线 / 月度趋势 / 筛选选项
     /// （与分享图数字一样恒给），只有战棋局时附战棋四格；存储层的摘要本体（金标口径）照旧不带。
-    /// `get-match-page` 的行附单局留牌对比（只在有调度记录的那局）。
+    /// `get-match-detail` 附单局留牌对比（只在有调度记录的那局）。
     #[test]
     fn match_summary_reply_and_page_rows_carry_the_host_views() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2372,13 +2460,14 @@ mod tests {
 
         let page =
             super::match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
-        let has_view: Vec<bool> = page
+        let details: Vec<_> = page
             .records
             .iter()
-            .map(|r| r.mulligan_view.is_some())
+            .map(|r| super::match_detail_payload(&s, &r.record_key).expect("按需明细"))
             .collect();
+        let has_view: Vec<bool> = details.iter().map(|r| r.mulligan_view.is_some()).collect();
         assert_eq!(has_view, [false, true, false], "只有带调度记录的那局");
-        let view = page.records[1].mulligan_view.as_ref().expect("留牌对比");
+        let view = details[1].mulligan_view.as_ref().expect("留牌对比");
         let drawn: Vec<&str> = view.drawn.iter().map(|c| c.card_id.as_str()).collect();
         assert_eq!(drawn, ["C"]);
         assert_eq!((view.advice_agree, view.advice_n), (1, 1));
@@ -2400,7 +2489,7 @@ mod tests {
         assert!(page
             .records
             .iter()
-            .filter(|r| r.record.game_type.as_deref() != Some("GT_BATTLEGROUNDS"))
+            .filter(|r| r.game_type.as_deref() != Some("GT_BATTLEGROUNDS"))
             .all(|r| wire(r).get("bgHeroBaseId").is_none()));
     }
 
@@ -2422,33 +2511,6 @@ mod tests {
         }
     }
 
-    /// `get-arena-runs`：宿主拼的轮次行经 `arena_rows_of` 转成契约 `ArenaRunRow`，写出后与原行逐键相等
-    /// （契约没声明的键会被丢掉——这里与 `stores_lock_tests::arena_rows_conform_to_contract` 一起锁住不丢）。
-    #[test]
-    fn arena_rows_convert_to_the_contract_without_losing_keys() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let s = test_stores(dir.path());
-        let now = hm_data::clock::system_now_ms();
-        s.with_arena(|a| {
-            a.begin_run(Some("draft:1"), Some(now), false);
-            a.add_pick("CS2_029", "Fireball", Some(now));
-        });
-        s.bump_arena_revision();
-        let payload = s.arena_runs_payload(false);
-        let rows = payload.as_array().expect("数组");
-        assert!(!rows.is_empty(), "夹具里应有一轮：{payload}");
-        let typed = super::arena_rows_of(payload.clone());
-        assert_eq!(typed.len(), rows.len(), "一行都不能丢");
-        assert_eq!(wire(&typed), payload, "转契约后逐键相等");
-        let reply = IpcReply::Data(typed);
-        let back: IpcReply<Vec<ArenaRunRow>> = serde_json::from_value(wire(&reply)).expect("读回");
-        assert_eq!(back, reply);
-        assert!(
-            super::arena_rows_of(json!({ "not": "an array" })).is_empty(),
-            "不是数组时给空表"
-        );
-    }
-
     /// `import-opp-from-match` 的前半：失败信封与原 `reply::not_found()` 同字节（`{"ok":false,"error":"notfound"}`，
     /// 该字面量由 `reply::tests::shapes_match_ts_exactly` 锁住）。
     #[test]
@@ -2463,6 +2525,40 @@ mod tests {
                 r#"{"ok":false,"error":"notfound"}"#,
                 "{k:?}：没有对手打出记录也是 notfound"
             );
+        }
+    }
+
+    #[test]
+    fn opponent_deck_import_preserves_the_record_format() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        crate::stores::test_load_cards(
+            &stores,
+            &json!([
+                {"id": "HERO_06", "dbfId": 274, "name": "Malfurion", "cost": 0, "type": "HERO", "cardClass": "DRUID"},
+                {"id": "CS2_029", "dbfId": 315, "name": "Fireball", "cost": 4, "type": "SPELL", "cardClass": "MAGE"}
+            ]),
+        );
+        for (index, (format, expected)) in [
+            ("FT_STANDARD", 2),
+            ("FT_WILD", 1),
+            ("FT_CLASSIC", 3),
+            ("FT_TWIST", 4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut row = record(1_700_000_000_000 + index as i64, "WON", "opponent");
+            row["formatType"] = json!(format);
+            row["oppPlayed"] = json!([{"cardId": "CS2_029", "name": "Fireball", "count": 2}]);
+            assert!(stores.on_match(&row, false).appended);
+            let key = format!(
+                "source:{}",
+                row["sourceKey"].as_str().expect("测试记录来源键")
+            );
+            let code = super::opp_deck_code_from_match(&stores, &key).expect("对手卡组");
+            let decoded = hm_core::deckstring::decode_deckstring(&code).expect("解码");
+            assert_eq!(decoded.format, expected, "{format}");
         }
     }
 
@@ -2536,7 +2632,17 @@ mod tests {
         std::fs::create_dir_all(&ud).expect("mkdir");
         std::fs::create_dir_all(&bk).expect("mkdir");
         std::fs::write(bk.join("arena.json"), "{\"runs\":[]}").expect("写备份");
-        let staged = super::restore_backup_blocking(&bk, &ud);
+        let prepared = super::prepare_restore_blocking(&bk, &ud).expect("预览");
+        let preview = RestoreDataReply::prepared(prepared.preview().clone());
+        let value = wire(&preview);
+        assert_eq!(value["preview"]["sourceName"], json!("backup"));
+        assert_eq!(value["preview"]["entries"][0]["kind"], json!("file"));
+        assert!(value.get("restarting").is_none());
+        assert_eq!(
+            serde_json::from_value::<RestoreDataReply>(value).expect("预览读回"),
+            preview
+        );
+        let staged = super::confirm_restore_blocking(prepared);
         assert_eq!(
             wire_text(&staged),
             r#"{"ok":true,"restored":["arena.json"],"restarting":true}"#
@@ -2546,7 +2652,7 @@ mod tests {
         let empty = root.path().join("empty");
         std::fs::create_dir_all(&empty).expect("mkdir");
         assert_eq!(
-            wire_text(&super::restore_backup_blocking(&empty, &ud)),
+            wire_text(&restore_backup_blocking(&empty, &ud)),
             wire_text(&json!({ "ok": false, "error": "empty" }))
         );
         // 取消 / 越权：原 `reply::canceled()` / `forbidden()` 的字节
@@ -2650,7 +2756,7 @@ mod tests {
         std::fs::create_dir_all(&ud).expect("mkdir");
         std::fs::create_dir_all(&bk).expect("mkdir");
         std::fs::write(bk.join("matches.json"), "{not json").expect("写坏正文");
-        let out = super::restore_backup_blocking(&bk, &ud);
+        let out = restore_backup_blocking(&bk, &ud);
         assert_eq!(
             wire(&out),
             json!({
@@ -2677,7 +2783,7 @@ mod tests {
         std::fs::write(bk.join("matches.json"), "[]").expect("改好正文");
         std::fs::write(bk.join("manifest.json"), "not json").expect("写坏清单");
         assert_eq!(
-            wire(&super::restore_backup_blocking(&bk, &ud)),
+            wire(&restore_backup_blocking(&bk, &ud)),
             json!({ "ok": false, "error": "invalid", "reason": { "key": "restore.defect.manifest" } })
         );
     }

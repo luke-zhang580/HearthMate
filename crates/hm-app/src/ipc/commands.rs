@@ -10,7 +10,7 @@
 
 /// 全部应用命令名（snake_case），顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的
 /// `IPC_CHANNEL_POLICY`。
-pub const IPC_COMMANDS: [&str; 72] = [
+pub const IPC_COMMANDS: [&str; 75] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -21,6 +21,7 @@ pub const IPC_COMMANDS: [&str; 72] = [
     "clear_opp_deck",
     "refresh_cards",
     "get_match_page",
+    "get_match_detail",
     "get_match_summary",
     "get_archive_summary",
     "get_arena_runs",
@@ -53,6 +54,8 @@ pub const IPC_COMMANDS: [&str; 72] = [
     "search_cards",
     "hero_dbf_for_class",
     "get_deck_stats",
+    "get_deck_stats_batch",
+    "skin_evaluate_draft",
     "skin_pick_image",
     "skin_remove_image",
     "skin_export",

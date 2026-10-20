@@ -37,17 +37,11 @@ pub(crate) fn switch_to_next_deck<R: tauri::Runtime>(
     if codes.is_empty() {
         return NextDeckOutcome::Empty;
     }
-    let outcome = ctx
-        .engine()
-        .with(
-            |e| match crate::policy::next_deck_code(&codes, e.deck_code().as_deref()) {
-                None => NextDeckOutcome::NoOther,
-                Some(code) => e
-                    .import_deck(&code)
-                    .map_or(NextDeckOutcome::Switched, NextDeckOutcome::Failed),
-            },
-        )
-        .unwrap_or_else(|| NextDeckOutcome::Failed("unavailable".to_string()));
+    let outcome = match ctx.engine().next_deck(codes) {
+        Ok(true) => NextDeckOutcome::Switched,
+        Ok(false) => NextDeckOutcome::NoOther,
+        Err(error) => NextDeckOutcome::Failed(error),
+    };
     if outcome == NextDeckOutcome::Switched {
         crate::bus::broadcast(app);
     }

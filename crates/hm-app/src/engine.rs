@@ -23,10 +23,10 @@
 //! | [`crate::watcher::spawn_log_watcher`] | 专用 OS 线程 `hm-log-watcher`（400 / 1800 ms 节拍，C1-07） | 文件 IO 在锁外做完，只把**行**带进引擎锁里喂 [`Engine`] |
 //! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 只写 `Ctx::hs_window*`（不碰引擎） |
 //! | [`crate::memory::spawn_memory_reader`] | 独立 OS 线程（`hm_memory` 的读是同步阻塞调用） | 采样在锁外，只把 [`hm_memory::Frame`] 换算后的快照写进 [`Engine`] |
-//! | [`crate::engine_timers::spawn_engine_timers`] | tokio 任务（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
+//! | [`crate::engine_timers::spawn_engine_timers`] | 引擎线程（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
 //! | IPC 命令 | Tauri 命令线程 | `import_deck` / `toggle_secret` / … |
 //!
-//! 上面每一行都只取**引擎锁**（[`crate::engine_host::EngineHost::with`]），不进 `Ctx`（S5）；
+//! 上面每一行都通过具体消息交给 [`crate::engine_host::EngineHost`] 的专用线程，不进 `Ctx`；
 //! 悬浮层显隐、OBS、覆盖页、战棋榜读的是引擎发布的事实快照，连引擎锁都不取。
 //!
 //! **引擎锁内不做 IO**（与 `Ctx` 同一条约定）。本模块唯一的例外是 `Tracker` 的
@@ -72,7 +72,7 @@
 //! | [`Engine::arena_has_draft_choices`] | `crate::overlay::overlay_should_show` 的 `arena_drafting` |
 //! | [`Engine::mem_reader`] 的三选一候选 | `Stores::build_arena_offer`（`hs.arenaOffer` / `get-arena-runs` 的 `offer`） |
 //! | [`crate::watcher`] 换会话目录时 | `Stores::cancel_arena_contains()` |
-//! | [`Engine::set_session_rows`] ← 当日战绩行 | `Stores::with_matches(..)` 的今日切片（`sessionRecapFrom` 的输入） |
+//! | [`Engine::set_session_rows`] ← 当日战绩行 | `MatchService::snapshot()` 的今日切片（`sessionRecapFrom` 的输入） |
 //! | [`Engine::new`] 的卡库 ← | `Stores::cards_snapshot()`；刷新后 `Stores::push_cards_snapshot` → [`Engine::set_cards`] |
 //! | [`Engine::set_quality`] ← | `crate::stores::QualityBridge`（`Stores::with_quality`） |
 //! | 当前卡组 / 先后手 / 环境 / 职业 | `Stores::schedule_constructed_refresh`（500 ms 合并的构筑云刷新） |
@@ -421,7 +421,7 @@ pub struct Engine {
     /// 当前会话目录（`log_session_key`）下 `Power.log` 的 mtime，锁外读好。
     log_anchor_ms: Arc<Mutex<i64>>,
     /// 当日战绩行（`session` 的输入）。数据面每次战绩变动时写。
-    session_rows: Vec<SessionRow>,
+    session_rows: Arc<Vec<SessionRow>>,
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
     detach_due: Option<i64>,
@@ -479,22 +479,7 @@ pub struct EngineDrain {
     pub snippets: Vec<hm_data::matches::snippet::CapturedSnippet>,
 }
 
-// WP-2C W1 / P1-3（切法 B6）：`ConstructedCloudKeys` 是广播帧（`state::StateFrame::cloud_keys`）的字段类型，
-// 已搬进 `state.rs`，帧层不再反向依赖引擎（W3 收尾：旧路径垫片已删，这里只是本模块自用的 `use`）。
-use crate::state::ConstructedCloudKeys;
-
-/// [`Engine::set_session_rows`] 的入参（`SessionMatchRow` 的 owned 版）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionRow {
-    pub ts: i64,
-    pub result: String,
-    pub bg_place: Option<i64>,
-    pub bg_rating: Option<i64>,
-    /// 战棋 Duo 局（B3-11：今日摘要按单人 / Duo 分桶）
-    pub duo: bool,
-    /// 战棋局（单人或 Duo；IR-H2-04：今日胜负 / 连胜不数战棋）
-    pub battlegrounds: bool,
-}
+pub use hm_core::tracker::match_::SessionRow;
 
 impl std::fmt::Debug for Engine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -606,7 +591,7 @@ impl Engine {
             deck_blocks: Vec::new(),
             arena_draft_mode: None,
             log_anchor_ms: anchor,
-            session_rows: Vec::new(),
+            session_rows: Arc::default(),
             post_game_due: None,
             detach_due: None,
             bg_pool_shard: None,
@@ -660,6 +645,10 @@ impl Engine {
     /// 设置下发是事件：主播模式由关切开的那一刻在这里记（O-07g，TS `noteStreamerGameFlow` 的 `reset`），
     /// 时钟与 `Tracker::game_start_wall` 同一个（`hm_data::clock::system_now_ms`），两个起点可以直接比。
     pub fn apply_settings(&mut self, settings: AppSettings) {
+        if !settings.save_replay_snippets {
+            // 关闭同时丢弃在途与待认领片段；中途重新打开从下一局完整开头开始。
+            self.snippets = hm_data::matches::snippet::SnippetCapture::new();
+        }
         self.streamer_mask
             .observe(settings.streamer_mode, hm_data::clock::system_now_ms);
         self.tracker.settings = settings;
@@ -807,13 +796,17 @@ impl Engine {
                 let before = events.len();
                 p.handle_line_into(line, &mut events);
                 // 本局片段（WP-4E）：原文 + 这一行解析出的事件；纯内存（流式压缩），不做 IO
-                self.snippets.observe_line(line, &events[before..], session);
+                if self.tracker.settings.save_replay_snippets {
+                    self.snippets.observe_line(line, &events[before..], session);
+                }
             }
             // 批尾与投给 Tracker 的事件不归因到某一行
             self.line_guard.leave();
             let before = events.len();
             p.end_batch_into(&mut events);
-            self.snippets.observe_events(&events[before..], session);
+            if self.tracker.settings.save_replay_snippets {
+                self.snippets.observe_events(&events[before..], session);
+            }
             // 「本局不记战绩」诊断（wp17 I-1）与本地玩家更正等（真机缺陷 #7）：锁内只取走，锁外写日志
             (p.take_unrecorded_notes(), p.take_diag_notes())
         };
@@ -1118,19 +1111,6 @@ impl Engine {
         self.mem_arena_deck.take()
     }
 
-    /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
-    /// `currentConstructedCloudFormat` / `currentConstructedHeroClass` 各取所需的那一份）。
-    ///
-    /// 广播路径不再调它（C1-05）：每帧的入参由 [`ConstructedCloudKeys::from_snapshot`] 从本帧
-    /// 快照取，不在 `Ctx` 内重算 `game_vm` / `deck_vm` / `opp_vm`。
-    /// `hero_class` 在对局外要按卡组英雄 dbfId 反查职业，那一步的卡库查询留给调用方。
-    #[must_use]
-    pub fn constructed_cloud_keys(&self) -> ConstructedCloudKeys {
-        let game = self.tracker.game_vm();
-        let deck = self.tracker.deck_vm();
-        ConstructedCloudKeys::from_parts(&game, deck.as_ref(), self.tracker.opp_vm().klass)
-    }
-
     /// 本局是否已有结果（`game.result` 非空；OBS 停录判据）。
     ///
     /// C1-05：`game_vm` 的 `result` 原样取自会话里的 `game`，不必为这一个字段装整份快照
@@ -1174,7 +1154,7 @@ impl Engine {
         ))
     }
 
-    /// 一拍的全部产出，一次取齐（[`crate::drain::drain_engine`] 在 `Ctx` 锁内只做这一下）。
+    /// 一拍的全部产出，由 actor 一次取齐并投递到持久化队列。
     #[must_use]
     pub fn drain(&mut self) -> EngineDrain {
         let matches = self.take_matches();
@@ -1182,6 +1162,7 @@ impl Engine {
         // 片段只跟着要落库的战绩走（好友局关了记录就不留片段，WP-4E）
         let snippets = matches
             .iter()
+            .filter(|_| self.tracker.settings.save_replay_snippets)
             .filter(|(r, _)| {
                 hm_core::tracker::model::should_persist_match(
                     r.game_type.as_deref(),
@@ -1202,9 +1183,9 @@ impl Engine {
         }
     }
 
-    /// 当日战绩行（← `Stores::with_matches` 的今日切片）。
-    pub fn set_session_rows(&mut self, rows: Vec<SessionRow>) {
-        self.session_rows = rows;
+    /// 当日战绩行（← `MatchService::snapshot` 的今日切片）。
+    pub fn set_session_rows(&mut self, rows: impl Into<Arc<Vec<SessionRow>>>) {
+        self.session_rows = rows.into();
         self.signals.changed.store(true, Ordering::Release);
     }
 
@@ -1910,7 +1891,7 @@ mod tests {
         assert_eq!(e.state_snapshot().game.streamer_mask_until, None);
     }
 
-    /// C1-05：OBS / 覆盖页 / 战棋榜 / 构筑云统计改走窄接口，整局逐段与整份快照同口径
+    /// C1-05：OBS / 覆盖页 / 战棋榜改走窄接口，整局逐段与整份快照同口径
     /// （真实竞技场日志从开局一路喂到结算）。
     #[test]
     fn narrow_accessors_match_the_full_snapshot() {
@@ -1930,10 +1911,6 @@ mod tests {
                 (snap.bg.is_some(), snap.game.game_type.clone())
             );
             assert_eq!(e.deck_vm(), snap.deck);
-            assert_eq!(
-                super::ConstructedCloudKeys::from_snapshot(&snap),
-                e.constructed_cloud_keys()
-            );
         }
         assert!(saw_game && saw_result, "夹具要从开局走到结算");
     }
@@ -2333,6 +2310,34 @@ mod tests {
             1,
             "别的拍不带片段"
         );
+
+        for disable_at in [0, 1] {
+            let mut disabled = engine();
+            disabled.reset_session(
+                "Logs/Hearthstone_2026_09_10_21_35_00",
+                0,
+                hm_core::log::arena::SessionAnchor::default(),
+            );
+            let mut records = 0;
+            for (index, chunk) in lines.chunks(400).enumerate() {
+                if index == disable_at {
+                    disabled.apply_settings(hm_core::types::AppSettings {
+                        save_replay_snippets: false,
+                        ..hm_core::types::AppSettings::default()
+                    });
+                }
+                disabled.feed_power(chunk, false);
+                let drain = disabled.drain();
+                records += drain.matches.len();
+                assert!(drain.snippets.is_empty(), "关闭后不捕获或认领片段");
+            }
+            assert_eq!(records, 1, "关闭片段保存不影响战绩");
+            disabled.apply_settings(hm_core::types::AppSettings::default());
+            assert!(
+                disabled.drain().snippets.is_empty(),
+                "重新开启不补出关闭期间的残片"
+            );
+        }
 
         let tmp = tempfile::tempdir().expect("临时目录");
         let dir = hm_data::matches::snippet::snippet_dir(tmp.path());

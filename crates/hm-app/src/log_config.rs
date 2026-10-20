@@ -58,7 +58,7 @@ pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)
 }
 
 /// 一次 `log.config` 自检的 IO 结论（C1-06）：[`run_hs_log_config`] 在 `Ctx` 锁**外**跑出，
-/// 再由 [`apply_hs_log_config`](crate::context::apply_hs_log_config) 落进 [`Ctx`](crate::context::Ctx)（纯内存）。旧入口在 `Ctx` 锁内读改写炉石的配置文件。
+/// 再由 [`apply_hs_log_config`](crate::context::apply_hs_log_config) 落进 [`Ctx`](crate::context::ShellState)（纯内存）。旧入口在 `Ctx` 锁内读改写炉石的配置文件。
 #[derive(Debug)]
 pub enum HsLogConfigRun {
     /// `--smoke`：冒烟不该改用户的炉石配置

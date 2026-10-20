@@ -1026,7 +1026,9 @@ mod tests {
                 .expect("相对路径")
                 .to_string_lossy()
                 .replace('\\', "/");
-            let full = std::fs::read_to_string(&file).expect("读源码");
+            let full = std::fs::read_to_string(&file)
+                .expect("读源码")
+                .replace("\r\n", "\n");
             let text = if rel == "integrations/mod.rs" {
                 assert!(full.contains(OWN_TESTS), "找不到守卫所在的 tests 模块");
                 full.split(OWN_TESTS).next().unwrap_or_default().to_string()

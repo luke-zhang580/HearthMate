@@ -1,7 +1,8 @@
 //! 回放请求闸（审阅 A07）：`get-match-replay` 的同键合并 + 全局限并发 + 无人等待不开工。
 //!
-//! 回放单次就可能解压 + 重放上百 MiB：同一（战绩键, 界面语言）的并发请求合并成一次计算，全局同时在跑的
-//! 不超过 [`REPLAY_MAX_CONCURRENT`]，排到时已无人等待就不开工。
+//! 回放单次就可能解压 + 重放上百 MiB：同一（战绩键, 界面语言, 卡库修订号）的请求合并成一次计算。
+//! 全局同时执行不超过 [`REPLAY_MAX_CONCURRENT`]，执行及等待合计不超过 [`REPLAY_MAX_FLIGHTS`]；
+//! 排到时已无人等待就不开工。
 //!
 //! 闸挂在 `AppContext` 上，所以单独做成顶层**叶子模块**（自 `ipc/replay.rs` 挪出）：放在 `ipc` 里会给
 //! context 加一条 context → ipc 边，几乎所有模块都依赖 context，ipc 可达的模块随即全部成环
@@ -18,17 +19,24 @@ use tokio::sync::{watch, Semaphore};
 
 /// 同时在跑的回放业务体上限（全局）：单次回放解压 + 重放峰值可达数百 MiB，多了排队而不是一起上。
 pub(crate) const REPLAY_MAX_CONCURRENT: usize = 2;
+/// 不同键的在途总数：2 路执行、至多 6 路等待；同键订阅不额外占位。
+pub(crate) const REPLAY_MAX_FLIGHTS: usize = 8;
 
 /// `get-match-replay` 的合并键：影响回包的全部入参——战绩键（`validate::parse_match_key` 规整后原样）
-/// 与界面语言（文字战报的模板来源）。卡牌库快照只随卡库更新变，不计入。
-pub(crate) type ReplayKey = (String, String);
+/// 与界面语言（文字战报的模板来源）、实际用于重放的卡库快照修订号。
+pub(crate) type ReplayKey = (String, String, u64);
 
 /// `get-match-replay` 用的闸（挂在 `AppContext` 上，经 `AppContext::replay_gate` 取）。
 pub(crate) type MatchReplayGate = ReplayGate<ReplayKey, IpcReply<MatchReplayReply>>;
 
-/// 闸里一路计算的结果：`Err(())` = 业务体 panic / 计算任务异常退出（业务失败在 `T` 自己的形状里，
-/// 如 `IpcReply::Failed`）。
-type Outcome<T> = Result<Arc<T>, ()>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReplayGateError {
+    Busy,
+    Failed,
+}
+
+/// 准入繁忙与计算异常分开；业务错误仍在 `T` 自己的形状里。
+type Outcome<T> = Result<Arc<T>, ReplayGateError>;
 
 /// 一路在途计算的发布端（在途表与领跑任务各持一份）。
 type FlightTx<T> = Arc<watch::Sender<Option<Outcome<T>>>>;
@@ -92,7 +100,8 @@ where
 
     /// 按 `key` 算一次 `body`（阻塞体，在阻塞线程池里跑）：同键在途就等那一路的结果，否则另起一路。
     ///
-    /// 返回的 `Arc` 与同路其他调用方共享。`Err(())` 只在业务体 panic / 计算任务异常退出时出现，
+    /// 返回的 `Arc` 与同路其他调用方共享。不同键已满时立即返回 `Busy`，不创建等待任务。
+    /// `Failed` 在业务体 panic / 计算任务异常退出时出现，
     /// 同路的等待者都拿到它；在途表随即清掉这一路，下次同键请求重新开工。
     pub(crate) async fn run(
         &self,
@@ -104,6 +113,9 @@ where
             if let Some(tx) = flights.get(&key) {
                 (tx.subscribe(), None)
             } else {
+                if flights.len() >= REPLAY_MAX_FLIGHTS {
+                    return Err(ReplayGateError::Busy);
+                }
                 let (tx, rx) = watch::channel(None);
                 let tx = Arc::new(tx);
                 flights.insert(key.clone(), Arc::clone(&tx));
@@ -124,7 +136,7 @@ where
             Ok(done) => Option::clone(&done),
             Err(_) => None,
         };
-        outcome.unwrap_or(Err(()))
+        outcome.unwrap_or(Err(ReplayGateError::Failed))
     }
 
     /// 在途路数（测试用）。
@@ -144,7 +156,7 @@ where
 }
 
 /// 一路在途计算的领跑者（分离任务持有）。无论正常收工、panic 还是任务被丢弃，[`Drop`] 都会出表并
-/// 发布结果（缺省 `Err(())`），等待者不会永远挂着。
+/// 发布结果（缺省 `Failed`），等待者不会永远挂着。
 struct Flight<K: Eq + Hash, T> {
     inner: Arc<GateInner<K, T>>,
     key: K,
@@ -172,10 +184,10 @@ where
             out
         })
         .await;
-        self.outcome = Some(
-            out.map(Arc::new)
-                .map_err(|e| tracing::error!("[replay] 回放业务体异常退出：{e}")),
-        );
+        self.outcome = Some(out.map(Arc::new).map_err(|e| {
+            tracing::error!("[replay] 回放业务体异常退出：{e}");
+            ReplayGateError::Failed
+        }));
     }
 
     /// 排到许可时这一路已没有任何等待者：出表并放弃。判定与出表在同一次持表锁内——
@@ -195,8 +207,9 @@ impl<K: Eq + Hash, T> Drop for Flight<K, T> {
         let mut flights = self.inner.lock();
         remove_flight(&mut flights, &self.key, &self.tx);
         // 出表与发布在同一次持锁内：已订阅的必收到这次结果，之后来的另起一路
-        self.tx
-            .send_replace(Some(self.outcome.take().unwrap_or(Err(()))));
+        self.tx.send_replace(Some(
+            self.outcome.take().unwrap_or(Err(ReplayGateError::Failed)),
+        ));
     }
 }
 
@@ -215,13 +228,13 @@ fn remove_flight<K: Eq + Hash, T>(
 /// `test_support::GatedHttp` 的 in_flight / max_in_flight 写法。
 #[cfg(test)]
 mod tests {
-    use super::ReplayGate;
+    use super::{ReplayGate, ReplayGateError, ReplayKey};
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, Instant};
     use tokio::sync::mpsc;
 
-    type Gate = ReplayGate<(String, String), String>;
+    type Gate = ReplayGate<ReplayKey, String>;
 
     /// 业务体探针：记调用数 / 同时在跑数，开工时报到，闸门打开才收工。
     struct Probe {
@@ -290,16 +303,16 @@ mod tests {
         }
     }
 
-    fn key(record: &str) -> (String, String) {
-        (format!("source:{record}"), "zh-CN".to_string())
+    fn key(record: &str) -> ReplayKey {
+        (format!("source:{record}"), "zh-CN".to_string(), 1)
     }
 
     /// 起一个调用方任务（丢掉它的 JoinHandle = 丢弃调用方 future）。
     fn call(
         gate: &Gate,
-        key: (String, String),
+        key: ReplayKey,
         body: impl FnOnce() -> String + Send + 'static,
-    ) -> tauri::async_runtime::JoinHandle<Result<Arc<String>, ()>> {
+    ) -> tauri::async_runtime::JoinHandle<super::Outcome<String>> {
         let gate = gate.clone();
         // 不用裸 `tokio::spawn`：hm-app 源码守卫（integrations::tests）只许它出现在白名单 async 函数里
         tauri::async_runtime::spawn(async move { gate.run(key, body).await })
@@ -354,32 +367,49 @@ mod tests {
         assert_none_entered(&mut entered, 50).await;
     }
 
-    /// 不同键（含同一战绩的不同语言）并发 6 个：同时在跑的业务体至多 2 个，每个键各跑一次。
+    /// 8 路满载时新键直接 busy，同键仍合并；语言 / 卡库修订号不同各算一路，执行至多 2 路。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn distinct_keys_run_at_most_two_at_a_time() {
         let gate = Gate::new(super::REPLAY_MAX_CONCURRENT);
         let (probe, mut entered) = Probe::new();
         let keys = [
-            ("source:a", "zh-CN"),
-            ("source:a", "en-US"),
-            ("source:b", "zh-CN"),
-            ("source:c", "zh-CN"),
-            ("source:d", "zh-CN"),
-            ("source:e", "zh-CN"),
+            ("source:a", "zh-CN", 1),
+            ("source:a", "en-US", 1),
+            ("source:a", "zh-CN", 2),
+            ("source:b", "zh-CN", 1),
+            ("source:c", "zh-CN", 1),
+            ("source:d", "zh-CN", 1),
+            ("source:e", "zh-CN", 1),
+            ("source:f", "zh-CN", 1),
         ];
         let callers: Vec<_> = keys
             .iter()
-            .map(|(record, lang)| {
-                let name = format!("{record}/{lang}");
+            .map(|(record, lang, revision)| {
+                let name = format!("{record}/{lang}/{revision}");
                 let body = probe.body(&name, false);
                 (
                     name,
-                    call(&gate, ((*record).to_string(), (*lang).to_string()), body),
+                    call(
+                        &gate,
+                        ((*record).to_string(), (*lang).to_string(), *revision),
+                        body,
+                    ),
                 )
             })
             .collect();
         next_entered(&mut entered).await;
         next_entered(&mut entered).await;
+        until("8 路已经入表", || gate.in_flight() == 8).await;
+        assert_eq!(
+            gate.run(key("overflow"), probe.body("overflow", false))
+                .await,
+            Err(ReplayGateError::Busy)
+        );
+        let duplicate = call(&gate, key("a"), probe.body("must-not-run", false));
+        until("满载仍可订阅同一路", || {
+            gate.waiters(&key("a")) == 2
+        })
+        .await;
         assert_none_entered(&mut entered, 200).await;
         assert_eq!(probe.in_flight.load(SeqCst), 2);
         probe.open();
@@ -387,9 +417,24 @@ mod tests {
             let out = c.await.expect("调用方任务").expect("回放结果");
             assert_eq!(*out, format!("out:{name}"));
         }
-        assert_eq!(probe.calls.load(SeqCst), 6, "每个键各跑一次");
+        assert_eq!(
+            *duplicate.await.expect("同键调用方").expect("合并结果"),
+            "out:source:a/zh-CN/1"
+        );
+        assert_eq!(
+            probe.calls.load(SeqCst),
+            8,
+            "每个键各跑一次，拒绝和合并不另开工"
+        );
         assert_eq!(probe.max_in_flight.load(SeqCst), 2, "同时在跑至多 2 个");
         assert_eq!(gate.in_flight(), 0);
+        assert_eq!(
+            *gate
+                .run(key("overflow"), probe.body("overflow", false))
+                .await
+                .expect("释放后可重试"),
+            "out:overflow"
+        );
     }
 
     /// 业务体异常退出：同路的全部等待者都拿到错误，在途表清空，下次同键请求重新开工并成功。
@@ -409,7 +454,7 @@ mod tests {
         for c in callers {
             assert_eq!(
                 c.await.expect("调用方任务"),
-                Err(()),
+                Err(ReplayGateError::Failed),
                 "每个等待者都拿到错误"
             );
         }

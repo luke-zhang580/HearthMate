@@ -94,6 +94,9 @@ pub const ART_FETCH_WORKERS: usize = 3;
 /// 协议请求未命中时最多等回源多久（B4-06；IR-C-13 起与单次回源超时同为 5 s：上游不可达时
 /// 首屏 tile 在 5 s 内给出确定结果，旧值 10 s 期间 tile 一直空白）。
 pub const ART_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// 品质预加载的完成预算：CDN 两档（各 5 s）+ 官网检索（2 × 15 s）+ 品质图（5 s），
+/// 余量留给重试退避和排队。普通图已并行显示；到期仍未完成则保留普通图，阻塞等待不会无限延长。
+pub const ART_PREMIUM_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// 回源全失败（上游 404 / 不可达）后的负缓存（B4-06）：期间同一张图直接 404，不再排回源。
 pub const ART_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// 等回源**超时**后的短负缓存（IR-C-13）：上游「超时型」不可达（丢包而非拒连）时，回源在后台
@@ -153,6 +156,8 @@ impl ArtWaiter {
 /// 线程退出）。
 #[derive(Debug, Default)]
 pub struct ArtFetchPool {
+    /// 官网检索额度只由回源管线消费；卡面详情现在只读本地。
+    official_limiter: CardArtLimiter,
     inflight: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ArtWaiter>>>,
     /// 负缓存：键 → **到期时刻**（IR-C-13 起两种时长共用一张表）。
     failed: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
@@ -179,6 +184,13 @@ pub trait ArtSink: Send + Sync {
     fn store_fetched_art(&self, file: &std::path::Path, bytes: &[u8]);
     /// 回源全失败：记一笔原因（[`hm_data::art::cache::CardArtCache::note_fetch_error`]）。
     fn note_art_fetch_error(&self, err: String);
+    /// CDN 缺品质图时按卡库身份查询官网并下载对应品质，不能返回普通图。
+    fn official_premium_art(
+        &self,
+        http: &dyn hm_data::net::HttpClient,
+        art: &hm_data::art::url::NormalizedCardArt,
+        timeout: std::time::Duration,
+    ) -> Option<Vec<u8>>;
     /// 国服官网卡库兜底（WP-4F / F1-08）：设置开启、中文整卡图、卡库里查得到时才试；不适用或没拿到图返回
     /// `None`，失败由实现方如实记账（状态页「网络」行）。
     fn cn_fallback_art(
@@ -206,6 +218,11 @@ impl std::fmt::Debug for ArtJob {
 }
 
 impl ArtFetchPool {
+    pub fn allow_official_fetch(&self, now_ms: i64) -> bool {
+        let (mut limiter, _) = crate::supervise::lock_recover(&self.official_limiter.0);
+        limiter.allow(now_ms)
+    }
+
     /// 排一次回源。同键已在途返回 `false`（去重）；负缓存期内、原画代图未到期（真机缺陷 #15）也返回 `false`。
     pub fn request<S: ArtSink + 'static>(
         &self,
@@ -433,7 +450,9 @@ fn art_worker(rx: &std::sync::Mutex<std::sync::mpsc::Receiver<ArtJob>>) {
         let Ok(job) = job else {
             return; // 池已析构
         };
-        let ok = run_art_job(&job);
+        // 品质请求等任务完成；单个下载异常也必须填结果槽，不能丢下等待者或终止整条工作线程。
+        let ok =
+            crate::supervise::guard_main("card-art 回源", || run_art_job(&job)).unwrap_or(false);
         job.sink.art_fetch().complete(&job.key, Some(ok));
     }
 }
@@ -451,12 +470,21 @@ fn run_art_job(job: &ArtJob) -> bool {
     let http = sink.http();
     // 基址取自覆盖文件（WP-4F / F1-08：卡图镜像）
     let (timeout, bases) = sink.art_fetch_config();
-    match fetch_art_upstream(http.as_ref(), &job.art, &bases, timeout) {
+    match hm_data::art::cache::fetch_card_art_upstream_from(
+        http.as_ref(),
+        &job.art,
+        &bases,
+        timeout,
+    ) {
         Ok(bytes) => {
             sink.store_fetched_art(&file, &bytes);
             true
         }
         Err(err) => {
+            if let Some(bytes) = sink.official_premium_art(http.as_ref(), &job.art, timeout) {
+                sink.store_fetched_art(&file, &bytes);
+                return true;
+            }
             // WP-4F / F1-08：国服官网卡库兜底（设置开启、中文整卡图）
             if let Some(bytes) = sink.cn_fallback_art(http.as_ref(), &job.art) {
                 sink.store_fetched_art(&file, &bytes);
@@ -505,57 +533,10 @@ fn run_art_job(job: &ArtJob) -> bool {
     }
 }
 
-/// 按键回源（锁外）。普通键与小图照 hm-data 的回源链（[`hm_data::art::cache::fetch_card_art_upstream_from`]）；
-/// **品质键只收品质图**（IR2-A-15）：只试 Firestone 两档，不退到 HearthstoneJSON 普图。
-///
-/// 品质卡浮窗改走 `card-art://` 之后，品质键若也落普图：渲染层分不清拿到的是不是品质图（官网品质图
-/// 升级 `upgradePremiumArt` 据此判断），普图还会一直占着品质键——Firestone 补上品质图之后也换不回来。
-/// 现在没有品质图就 404（记负缓存、过期后重试），渲染层接着试普通键的 `card-art://`，再按官网品质图升级。
-fn fetch_art_upstream(
-    http: &dyn hm_data::net::HttpClient,
-    art: &hm_data::art::url::NormalizedCardArt,
-    bases: &hm_data::net::DataSourceBases,
-    timeout: std::time::Duration,
-) -> Result<Vec<u8>, Option<String>> {
-    if art.premium == hm_data::art::url::CardArtPremium::Plain {
-        return hm_data::art::cache::fetch_card_art_upstream_from(http, art, bases, timeout);
-    }
-    let mut last_error = None;
-    for url in premium_only_upstream_urls(art, bases) {
-        let req =
-            hm_data::net::HttpRequest::new(url, hm_data::art::cache::CARD_ART_MAX_BYTES, timeout);
-        match http.fetch_bytes_limited(&req) {
-            Ok(bytes) if hm_data::art::cache::looks_like_image(&bytes) => return Ok(bytes),
-            Ok(_) => {}
-            Err(err) => last_error = Some(err.to_string()),
-        }
-    }
-    Err(last_error)
-}
-
-/// 品质键的回源候选：hm-data 回源链去掉同一张卡的普图档（IR2-A-15）。普通键原样返回。
-#[must_use]
-pub fn premium_only_upstream_urls(
-    art: &hm_data::art::url::NormalizedCardArt,
-    bases: &hm_data::net::DataSourceBases,
-) -> Vec<String> {
-    let all = hm_data::art::url::card_art_upstream_urls_with(art, bases);
-    if art.premium == hm_data::art::url::CardArtPremium::Plain {
-        return all;
-    }
-    let plain = hm_data::art::url::NormalizedCardArt {
-        premium: hm_data::art::url::CardArtPremium::Plain,
-        ..art.clone()
-    };
-    let plain_urls = hm_data::art::url::card_art_upstream_urls_with(&plain, bases);
-    all.into_iter()
-        .filter(|u| !plain_urls.contains(u))
-        .collect()
-}
-
 /// 协议的业务体（无 Tauri，便于测试）。
 ///
-/// 磁盘命中即返回字节；未命中排（或并入）一次回源并**等结果**（最多 [`ART_WAIT_TIMEOUT`]），
+/// 磁盘命中即返回字节；普通图未命中最多等 [`ART_WAIT_TIMEOUT`]，品质预加载等 [`ART_PREMIUM_WAIT_TIMEOUT`]。
+/// UI 并行展示普通图，品质请求晚到时由 `onload` 升级；不因 5 秒预算提前丢掉升级机会。
 /// 落盘了就当次回图，否则 404（B4-06，TS `cardArtCache` 同口径——旧实现当次回 404、只在后台
 /// 排回源，而列表行 tile 是 CSS 背景图，没有 error 事件也没有回退链，要等容器重建才补上）。
 /// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，等满超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]
@@ -600,7 +581,12 @@ fn respond_with_wait<S: ArtSink + 'static>(
     // 真机缺陷 #15：原画代图只在内存里短时持有，也不让 WebView 长缓存（到期后要能换成上游补上的整卡图）
     let held = || pool.held_fallback(&held_key).map(|b| (b, "no-store"));
     let hit = disk().or_else(held).or_else(|| {
-        pool.request_and_wait(stores, art, wait)
+        let budget = if art.premium == hm_data::art::url::CardArtPremium::Plain {
+            wait
+        } else {
+            ART_PREMIUM_WAIT_TIMEOUT
+        };
+        pool.request_and_wait(stores, art, budget)
             .then(|| disk().or_else(held))
             .flatten()
     });
@@ -622,16 +608,7 @@ fn error_response(status: StatusCode) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
-/// 卡面详情的**外联**限流（M10）。
-///
-/// 卡面详情对所有窗口角色开放，且品质卡会触发官网插画外联。悬浮层 hover 一路划过去
-/// 就能打出几十次请求，被注入的渲染层更可以拿它当代理刷上游。
-/// 限的只是外联那一段：本地卡牌数据照常返回，超额时 UI 退化成无插画。
-///
-/// 启动装配（`app::boot`）把它挂进 `AppHandle` 的托管状态（每进程一份），`get-card-details` 取额度。
-/// WP-2C W3 / P3-2b 从 `ipc::cards` 搬来：装配层（L4）不再向上引用命令面（L5）。缺省窗口是
-/// [`hm_domain::ipc_validate::CARD_DETAILS_FETCH_WINDOW_MS`] / [`hm_domain::ipc_validate::CARD_DETAILS_FETCH_MAX`]
-/// （原先经 `ipc::validate` 里给 `RateLimiter` 补的 `Default` 取，W3 收尾改在这里装配）。
+/// 官网品质图检索额度，随 [`ArtFetchPool`] 持有；缓存命中与本地卡面详情不消耗额度。
 #[derive(Debug)]
 pub struct CardArtLimiter(pub std::sync::Mutex<crate::renderer_log_gate::RateLimiter>);
 
@@ -675,6 +652,48 @@ mod tests {
         }
         assert!(!rl.allow(0), "窗口内超额");
         assert!(rl.allow(CARD_DETAILS_FETCH_WINDOW_MS + 1), "整窗滑出后恢复");
+    }
+
+    /// 外审 A15：官网检索在途（HTTP 桩卡在闸门上）时，`official` 锁 100 ms 内取得到——以前整段持锁
+    /// 出网，并发的品质卡详情（哪怕命中缓存）都排在它后面。放行后结果照常写回，再查命中、不再出网。
+    #[test]
+    fn official_fetch_runs_outside_the_cache_lock() {
+        use crate::test_support::{within, GatedHttp};
+        use std::sync::Arc;
+        use std::time::Duration;
+        const GOLD: &str = "https://d15f34w2p8l1cc.cloudfront.net/hearthstone/g.png";
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let body = serde_json::json!({ "cards": [{ "id": 7, "imageGold": GOLD }] }).to_string();
+        let (http, entered) = GatedHttp::new(move |_| Ok(body.clone().into_bytes()));
+        stores.set_http_for_test(http.clone());
+        let miss = {
+            let stores = Arc::clone(&stores);
+            std::thread::spawn(move || {
+                stores.official_images(stores.http().as_ref(), 7, "Gilded", "en")
+            })
+        };
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("检索没发出去");
+        let probed = within(Duration::from_millis(100), {
+            let stores = Arc::clone(&stores);
+            move || stores.with_official(|c| c.len())
+        });
+        http.open();
+        let (len, _) = probed.expect("官网检索在途时 official 锁被挡住（>100 ms）");
+        assert_eq!(len, 0, "在途时还没写回");
+        let images = miss.join().expect("检索线程").expect("命中");
+        assert_eq!(images.image_gold.as_deref(), Some(GOLD));
+        assert_eq!(stores.with_official(|c| c.len()), 1, "放行后写回缓存");
+        assert!(stores
+            .official_images(stores.http().as_ref(), 7, "Gilded", "en")
+            .is_some());
+        assert_eq!(
+            http.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "命中缓存不再出网"
+        );
     }
 
     const PNG: [u8; 16] = [
@@ -730,6 +749,14 @@ mod tests {
         }
         fn note_art_fetch_error(&self, err: String) {
             self.errors.lock().expect("假 sink 的锁").push(err);
+        }
+        fn official_premium_art(
+            &self,
+            _http: &dyn hm_data::net::HttpClient,
+            _art: &hm_data::art::url::NormalizedCardArt,
+            _timeout: std::time::Duration,
+        ) -> Option<Vec<u8>> {
+            None
         }
         fn cn_fallback_art(
             &self,
@@ -1064,17 +1091,37 @@ mod tests {
         assert!(stores.net_health_vm().is_none());
     }
 
-    /// IR2-A-15：品质键只收品质图。Firestone 两档都没有时回 404、HearthstoneJSON 普图一次都不碰
+    /// IR2-A-15：品质键只收品质图。CDN 与官网均无品质图时回 404、HearthstoneJSON 普图一次都不碰
     /// （旧实现把普图落进品质键：渲染层分不清、Firestone 补图后也一直是普图）；普通键照常回普图；
-    /// Firestone 有品质图时当次回图。
+    /// CDN 与官网品质图均通过注入 HTTP 下载并缓存，详情到达顺序不再影响图片。
     #[test]
     fn premium_key_only_serves_premium_art() {
         use hm_data::net::http_client::StubHttpClient;
         let dir = tempfile::tempdir().expect("临时目录");
         let stores = crate::stores::test_stores(dir.path());
         let stub = std::sync::Arc::new(StubHttpClient::new()); // 未登记的一律 404
+        crate::stores::test_load_cards(
+            &stores,
+            &serde_json::json!([
+                {"id": "EX1_145", "dbfId": 145, "name": "PlainOnly", "cost": 0},
+                {"id": "OFFICIAL_GOLD", "dbfId": 905, "name": "OfficialGold", "cost": 0}
+            ]),
+        );
+        let official_query = |name| {
+            hm_data::cards::official::official_images_url(
+                &stores.data_sources().official_cards_api,
+                "zh_CN",
+                name,
+            )
+        };
         let plain = "https://art.hearthstonejson.com/v1/render/latest/zhCN/256x/EX1_145.png";
         stub.route_bytes(plain, PNG.to_vec());
+        stub.route_json(
+            official_query("PlainOnly"),
+            &serde_json::json!({
+                "cards": [{"id": 145, "image": plain}]
+            }),
+        );
         stores.set_http_for_test(stub.clone());
 
         assert_eq!(
@@ -1104,28 +1151,57 @@ mod tests {
             "有品质图就当次回图"
         );
         assert_eq!(res.body(), &PNG.to_vec());
-    }
 
-    /// IR2-A-15：品质键的回源候选 = hm-data 回源链去掉普图档；普通键原样。
-    #[test]
-    fn premium_only_upstream_urls_drop_the_plain_tier() {
-        let bases = hm_data::net::DataSourceBases::default();
-        let key = |k: &str| hm_data::art::url::parse_card_art_key(k).expect("合法键");
-        assert_eq!(
-            super::premium_only_upstream_urls(&key("render/enUS/512/CS2_029_golden.png"), &bases),
-            vec![
-                "https://static.firestoneapp.com/cards/enUS/512/CS2_029_golden.png".to_owned(),
-                "https://static.firestoneapp.com/cards/enUS/256/CS2_029_golden.png".to_owned(),
-            ]
+        let official_gold = "https://d15f34w2p8l1cc.cloudfront.net/hearthstone/official-gold.png";
+        let mut gold_bytes = PNG.to_vec();
+        gold_bytes.push(7);
+        stub.route_json(
+            official_query("OfficialGold"),
+            &serde_json::json!({
+                "cards": [{"id": 905, "image": plain, "imageGold": official_gold}]
+            }),
+        );
+        stub.route_bytes(official_gold, gold_bytes.clone());
+        let path = "/render/zhCN/256/OFFICIAL_GOLD_golden.png";
+        let (gated, entered) = crate::test_support::GatedHttp::new({
+            let stub = std::sync::Arc::clone(&stub);
+            move |req| hm_data::net::HttpClient::fetch_bytes_limited(stub.as_ref(), req)
+        });
+        stores.set_http_for_test(gated.clone());
+        let request = {
+            let stores = std::sync::Arc::clone(&stores);
+            std::thread::spawn(move || {
+                super::respond_with_wait(Some(&stores), path, std::time::Duration::from_millis(1))
+            })
+        };
+        entered
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("品质回源已开始");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let finished_early = request.is_finished();
+        gated.open();
+        let res = request.join().expect("品质回源线程");
+        assert!(
+            !finished_early,
+            "品质预加载不能沿用普通图短预算提前失败；晚到官网图须在同次请求显示"
         );
         assert_eq!(
-            super::premium_only_upstream_urls(&key("render/enUS/512/CS2_029.png"), &bases),
-            vec!["https://art.hearthstonejson.com/v1/render/latest/enUS/512x/CS2_029.png"]
+            res.status(),
+            tauri::http::StatusCode::OK,
+            "官网品质兜底当次回图"
         );
+        assert_eq!(res.body(), &gold_bytes);
+        let art = hm_data::art::url::parse_card_art_key(path).expect("品质键");
+        let file =
+            hm_data::art::cache::card_art_file_path(stores.card_art_root(), &art).expect("路径");
+        assert_eq!(std::fs::read(file).expect("官网图落盘"), gold_bytes);
+        assert_eq!(super::respond(Some(&stores), path).body(), &gold_bytes);
         assert_eq!(
-            super::premium_only_upstream_urls(&key("tile/CS2_029.png"), &bases),
-            vec!["https://art.hearthstonejson.com/v1/tiles/CS2_029.png"]
+            stub.call_count(official_gold),
+            1,
+            "再次展示直接命中宿主缓存"
         );
+        assert_eq!(stub.call_count(&official_query("OfficialGold")), 1);
     }
 
     /// 真机缺陷 #15：战棋衍生随从 `render` 档 404 时，普通键经 `bgs` 档当次回图（`render` 档仍先试）；
@@ -1151,7 +1227,7 @@ mod tests {
         let bases = hm_data::net::DataSourceBases::default();
         let key = |k: &str| hm_data::art::url::parse_card_art_key(k).expect("合法键");
         assert_eq!(
-            super::premium_only_upstream_urls(
+            hm_data::art::url::card_art_upstream_urls_with(
                 &key("render/zhCN/512/BG31_HERO_802pt4_golden.png"),
                 &bases
             ),

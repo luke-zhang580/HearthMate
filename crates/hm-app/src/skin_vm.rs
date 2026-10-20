@@ -1,6 +1,6 @@
 //! 宿主皮肤 VM 与皮肤写入闸（WASM 重写批 3，M-08：皮肤引擎下沉；台账 `ir2/raw/C.md` §5.1 批 3 行）。
 //!
-//! 皮肤引擎本体在 `hm_core::skin`（定义在 `hm-contract`，`hm-ui` 设置页编辑器调同一份）。这里只做宿主侧的
+//! 皮肤引擎本体在 `hm_core::skin`（定义在 `hm-contract`，编辑器通过只读草稿 IPC 使用）。这里只做宿主侧的
 //! 三件事：
 //!
 //! 1. **`AppState.skin` 分片**（[`skin_shard`]）：从设置分片（脱敏副本，皮肤键不受脱敏影响）抄出 12 个
@@ -36,6 +36,10 @@ use hm_core::types::AppSettings;
 use serde_json::{Map, Value};
 
 use crate::state::ShardValue;
+
+pub(crate) use hm_core::skin::draft::{
+    catalog as draft_catalog, default_thumb, evaluate as evaluate_draft,
+};
 
 /// 决定 `SkinFrameVM` 的设置键：12 个 `skin*` 键 + `overlayOpacity`（TS 注入器 `SKIN_FP_KEYS` 同表）。
 pub const SKIN_FP_KEYS: [&str; 13] = [
@@ -288,12 +292,16 @@ mod tests {
     fn default_settings_shard_carries_two_hosts() {
         let shard = shard_of(1, json!({}));
         let v = &*shard.value;
-        assert_eq!(v["main"]["cssVars"]["--hm-surface-rgb"], json!("21 21 23"));
+        assert_eq!(
+            v["main"]["cssVars"]["--hm-surface-rgb"],
+            json!("250 249 245")
+        );
         assert_eq!(
             v["overlay"]["cssVars"]["--hm-surface-rgb"],
-            json!("15 16 22")
+            json!("24 27 34")
         );
-        assert_eq!(v["main"]["base"], json!("dark"));
+        assert_eq!(v["main"]["base"], json!("light"));
+        assert_eq!(v["overlay"]["base"], json!("dark"));
         assert_eq!(v["main"]["classScheme"], json!("wow"));
         assert_eq!(v["main"]["semanticScheme"], json!("default"));
         assert!(
@@ -315,7 +323,11 @@ mod tests {
     #[test]
     fn title_bar_theme_follows_effective_base() {
         let theme = |patch: Value| title_bar_theme(&shard_of(41, patch).value);
-        assert_eq!(theme(json!({})), Some(tauri::Theme::Dark), "出厂深色");
+        assert_eq!(
+            theme(json!({})),
+            Some(tauri::Theme::Light),
+            "出厂联动主题主窗浅色"
+        );
         assert_eq!(
             theme(json!({ "skinBase": "dark" })),
             Some(tauri::Theme::Dark)
@@ -386,7 +398,7 @@ mod tests {
         assert_eq!(v["autoLight"]["main"]["base"], json!("light"));
         assert_eq!(
             v["autoLight"]["main"]["cssVars"]["--hm-base"],
-            json!("#f2f2f5")
+            json!("#f4f3ef")
         );
         assert!(v["autoLight"]["overlay"]["panelAlpha"].is_number());
     }

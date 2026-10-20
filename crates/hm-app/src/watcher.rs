@@ -32,6 +32,7 @@
 //! `HEARTHMATE_LOGS_DIR` 指定 `Logs` 根目录时直接用它（Linux 开发宿主 / `--replay` 没有
 //! 炉石安装目录可探测）。生产路径仍走 [`crate::hs_path::resolve_hs_logs_dir`]。
 
+use crate::engine_host::LogInput;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -590,7 +591,7 @@ impl LogWatcher {
         }
         self.progress_at = now;
         let p = self.progress.clone();
-        with_engine(app, |e| e.set_catchup(p));
+        ingest(app, LogInput::Progress(p));
         crate::bus::broadcast(app);
     }
 
@@ -615,11 +616,7 @@ impl LogWatcher {
         for s in &mut self.slots {
             s.pending = false;
         }
-        with_engine(app, |e| {
-            e.set_catchup(None);
-            // hm-core 的 `detach_session` 是「宽限到点」的那一下；这里只排计时
-            e.arm_detach(crate::logging::now_ms());
-        });
+        ingest(app, LogInput::Detach(crate::logging::now_ms()));
         ctx_set_logs_dir(app, None);
         crate::bus::broadcast(app);
     }
@@ -653,10 +650,9 @@ impl LogWatcher {
         if let Some(ctx) = app.try_state::<AppContext>() {
             ctx.stores().cancel_arena_contains();
         }
-        if let Some(tz) = with_engine(app, |e| {
-            e.disarm_detach();
-            e.reset_session(&key, power_anchor, arena_anchor);
-            e.local_offset().clone()
+        if let Some(tz) = app.try_state::<AppContext>().and_then(|ctx| {
+            ctx.engine()
+                .reset_session(key.clone(), power_anchor, arena_anchor)
         }) {
             // tail 归并 / 追赶交错与 Tracker、竞技场解析器同一份偏移（A1-06 / B1-14）
             self.tz = tz;
@@ -669,7 +665,7 @@ impl LogWatcher {
     fn cancel_catchup(&mut self, app: &AppHandle) {
         if self.spectate_guard {
             self.spectate_guard = false;
-            with_engine(app, |e| e.set_spectate_guard(false));
+            ingest(app, LogInput::SpectateGuard(false));
         }
         self.progress = None;
     }
@@ -750,31 +746,31 @@ impl LogWatcher {
         if batches.is_empty() && arena_lines.is_empty() && !truncated {
             // 无新行：仅在 `hs.logIngestError` 变化时才广播（IR-D-01：与上次交给驱动方的值比，
             // 不只比同一拍前后——解析计数 / GAMEPLAY 无事件告警按时间到点的翻转也要推帧）
-            let changed = with_engine(app, |e| {
-                e.set_watcher_error(watcher_error.clone());
-                e.set_watcher_issues(watcher_issues.clone());
-                e.take_ingest_changed_at(now)
-            })
-            .unwrap_or(false);
+            let changed = ingest(
+                app,
+                LogInput::IngestStatus {
+                    error: watcher_error,
+                    issues: watcher_issues,
+                    now,
+                },
+            );
             if changed {
                 crate::bus::broadcast(app);
             }
             return;
         }
-        let changed = with_engine(app, |e| {
-            if truncated {
-                e.apply_truncation(resets);
-            }
-            e.set_watcher_error(watcher_error);
-            e.set_watcher_issues(watcher_issues);
-            e.set_log_anchor(pa);
-            if !arena_lines.is_empty() {
-                e.feed_arena(&arena_lines, false, now);
-            }
-            e.feed_batches(&batches, false);
-            e.take_changed_at(now)
-        })
-        .unwrap_or(false);
+        let changed = ingest(
+            app,
+            LogInput::Poll {
+                resets,
+                error: watcher_error,
+                issues: watcher_issues,
+                anchor: pa,
+                arena: arena_lines,
+                batches,
+                now,
+            },
+        );
         // 落库链在锁外（战绩 / 竞技场事件 / 开局码都在这一步真正进存储）
         let drained = crate::drain::drain_engine(app);
         if changed || drained {
@@ -809,7 +805,7 @@ impl LogWatcher {
             match self.read_whole(LOADING) {
                 Ok(lines) => {
                     if !lines.is_empty() {
-                        with_engine(app, |e| e.feed_loading(&lines));
+                        ingest(app, LogInput::Loading(lines.clone()));
                     }
                     // 场景切换行留一份：Power 回放时按日志时间插进去，只喂观战兜底（IR-A-02-r1）
                     self.pending_scenes = lines
@@ -832,7 +828,7 @@ impl LogWatcher {
             match self.read_whole(ARENA) {
                 Ok(lines) => {
                     if !lines.is_empty() {
-                        with_engine(app, |e| e.feed_arena(&lines, true, now));
+                        ingest(app, LogInput::Arena { lines, now });
                         crate::drain::drain_engine(app);
                     }
                     self.slots[ARENA].pending = false;
@@ -979,7 +975,7 @@ impl LogWatcher {
         if let Some(ctx) = app.try_state::<AppContext>() {
             let dir = hm_data::matches::snippet::snippet_dir(&ctx.paths().user_data);
             let stems = hm_data::matches::snippet::existing_snippet_stems(&dir);
-            with_engine(app, |e| e.set_catchup_snippet_skips(stems));
+            ingest(app, LogInput::SnippetSkips(stems));
         }
         let mut decks: Vec<String> = std::mem::take(&mut self.pending_decks);
         // 场景行借出来（回调要可变借 self 报进度）；失败重试还要用，回放完原样放回
@@ -1002,16 +998,19 @@ impl LogWatcher {
             },
             &mut |out| match out {
                 ReplayOut::DayHint(hint) => {
-                    with_engine(app, |e| e.set_catchup_day_hint(hint));
+                    ingest(app, LogInput::DayHint(hint));
                 }
                 ReplayOut::Batches(batches) => {
-                    with_engine(app, |e| {
-                        e.set_log_anchor(power_anchor);
-                        e.feed_catchup_batches(&batches);
-                    });
+                    ingest(
+                        app,
+                        LogInput::CatchupBatches {
+                            anchor: power_anchor,
+                            batches,
+                        },
+                    );
                 }
                 ReplayOut::RestDecks(rest) => {
-                    with_engine(app, |e| e.feed_decks(&rest));
+                    ingest(app, LogInput::Decks(rest));
                 }
             },
             &mut |bytes| {
@@ -1025,7 +1024,7 @@ impl LogWatcher {
             // CR-07：Decks 整份放回、下次从头重试；A1-02：解析器与 Tracker 的追赶状态
             // （日期游标、在途对局）一起作废，重放才与首轮逐位同构
             self.pending_decks = decks;
-            with_engine(app, crate::engine::Engine::restart_power_catchup);
+            ingest(app, LogInput::RestartCatchup);
         }
         result
     }
@@ -1051,7 +1050,7 @@ impl LogWatcher {
                 // 更老的观战状态无法在有界窗口内确认：禁用本次 catchup 记战绩，直到窗口之内
                 // 从自己排队的界面进对局（IR-A-02-r3）
                 self.spectate_guard = true;
-                with_engine(app, |e| e.set_spectate_guard(true));
+                ingest(app, LogInput::SpectateGuard(true));
                 let (floor, _) = tail::catchup_spectate_window(line_start, MAX_REVERSE_SCAN_BYTES);
                 // 边界读不到只是退回「首批 Power」为界（照旧整次不补记），不值得让追赶失败重来
                 let boundary =
@@ -1072,7 +1071,7 @@ impl LogWatcher {
             }
             tail::CatchupSpectate::Replay(line) => {
                 // 真实观战进入行：作为追赶的**开头**重放一行
-                with_engine(app, |e| e.feed_power(std::slice::from_ref(&line), true));
+                ingest(app, LogInput::Power(vec![line.clone()]));
                 Some(line)
             }
         })
@@ -1095,18 +1094,15 @@ impl LogWatcher {
         self.progress = None;
         let error = self.ingest_error();
         let issues = self.ingest_issues();
-        with_engine(app, |e| {
-            if !rest.is_empty() {
-                e.feed_decks(&rest);
-            }
-            if guard {
-                e.set_spectate_guard(false);
-            }
-            e.set_catchup(None);
-            e.set_watcher_error(error);
-            e.set_watcher_issues(issues);
-            e.finish_power_catchup();
-        });
+        ingest(
+            app,
+            LogInput::FinishCatchup {
+                rest,
+                guard,
+                error,
+                issues,
+            },
+        );
         // 追赶期攒下的战绩 / 竞技场事件一次投完（`catchup = true`，去重靠 sourceKey）
         crate::drain::drain_engine(app);
         self.progress_at = 0;
@@ -1496,13 +1492,10 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
 
 /* ─────────────────────────── 驱动 ─────────────────────────── */
 
-/// 借出 [`crate::engine::Engine`] 做一件事。引擎未装配（占位期 / 测试）时返回 `None`。
-///
-/// **闭包里只做纯内存运算**：它在引擎锁内跑（S5：只取引擎锁、**不进 `Ctx`**——喂行最长十几毫秒，
-/// 穿透轮询 / 跟窗 / 托盘不再排在它后面）。
-fn with_engine<R>(app: &AppHandle, f: impl FnOnce(&mut crate::engine::Engine) -> R) -> Option<R> {
-    let ctx = app.try_state::<AppContext>()?;
-    ctx.engine().with(f)
+/// 在专用线程执行完整日志动作。panic 会回到 watcher 的既有监督边界，保留毒行计数与重建。
+fn ingest(app: &AppHandle, input: LogInput) -> bool {
+    app.try_state::<AppContext>()
+        .is_some_and(|ctx| ctx.engine().ingest(input))
 }
 
 fn ctx_set_logs_dir(app: &AppHandle, dir: Option<String>) {
@@ -1647,7 +1640,7 @@ fn run_log_watcher(handle: &AppHandle) {
         if let Tick::Panicked { backoff_ms } = tick {
             // C5：panic 落在某一行的处理里就给它记一次（引擎槽不随本循环重建）；同一行连续 3 次判为
             // 毒行，下面重建后的冷追赶重放到它时跳过、从它之后继续——不再无限次整段重放
-            if let Some(Some(src)) = with_engine(handle, crate::engine::Engine::note_line_panic) {
+            if let Some(src) = ctx.engine().note_line_panic() {
                 tracing::error!(
                     "[watcher] {} 的同一行连续 {} 次让解析器 panic，判为毒行：此后跳过这一行",
                     src.file(),

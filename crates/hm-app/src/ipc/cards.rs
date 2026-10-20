@@ -17,7 +17,9 @@
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 
-use hm_core::ipc::{DeckStatsReply, HeroDbfReply, IpcReply, SearchCardRow, SearchCardsReply};
+use hm_core::ipc::{
+    DeckStatsBatchReply, DeckStatsReply, HeroDbfReply, IpcReply, SearchCardRow, SearchCardsReply,
+};
 use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
@@ -51,19 +53,16 @@ pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<IpcReply<()
 fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     let ctx = app.state::<AppContext>();
     let stores = ctx.stores();
-    let (lang, demo_mode) = ctx.with(|c| {
-        (
-            c.settings.text("lang").to_string(),
-            c.settings.flag("metaDemoMode"),
-        )
-    });
+    let lang = ctx.read_settings(|c| c.settings.text("lang").to_string());
     let locale = hm_data::cards::CardsDb::locale_of(&lang).to_string();
 
     // 1. 强制重拉卡库（分段加载：下载期间读者不被挡，AR-02）
     let http = stores.http();
-    stores.load_cards(http.as_ref(), &locale, true);
+    let cards_changed = stores.load_cards(http.as_ref(), &locale, true);
     // 卡库整份换新 → 只读快照换新 → 推给 Tracker
-    crate::store_tasks::push_cards_snapshot(&app, &locale);
+    if cards_changed {
+        crate::store_tasks::push_cards_snapshot(&app, &locale);
+    }
 
     // 2. 衍生卡关系：不阻塞本条命令；卡库加载完才派出，不与它抢 `cards_load_gate`（真机验收 H-2）
     let related_stores = std::sync::Arc::clone(&stores);
@@ -75,18 +74,18 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
         let changed = related_stores.refresh_related(http.as_ref(), &related_file);
         if changed {
             crate::store_tasks::push_cards_snapshot(&related_app, &related_locale);
-            crate::bus::broadcast(&related_app);
         }
+        crate::bus::broadcast(&related_app);
     });
 
     // 3. 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
     stores.retry_pending_arena_decks();
 
     // 4. 本地 meta 重载 + 版本号
-    stores.reload_local_meta(demo_mode);
+    stores.reload_local_meta();
     crate::bus::broadcast(&app);
     // 本次下载失败：卡库只在成功装上新表时清 `error`（`mark_loaded`），强制下载失败时写上原文
-    let failed = stores.with_cards(|db| db.error.clone());
+    let failed = stores.cards_db_vm().error;
     refresh_failed_reply(failed.as_deref())
 }
 
@@ -102,7 +101,7 @@ fn refresh_failed_reply(error: Option<&str>) -> IpcReply<()> {
     }
 }
 
-/// 通道 `get-card-details`：卡面详情（本地数据 + 可选外联插画）。
+/// 通道 `get-card-details`：本地卡面详情；图片由 `card-art` 独立回源。
 ///
 /// 返回形状与 TS `cardDetailsPayload` 逐字段对齐（契约 `CardDetailVM`）：
 /// `{ card, parents, related, goldImage?, premiumImage?, dynamic }`；
@@ -117,89 +116,29 @@ pub async fn get_card_details(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-card-details") {
         return Ok(IpcReply::Failed(denied));
     }
-    // AR-01：读 Ctx / 卡库与官网插画外联都在阻塞线程池里
+    let id = validate::parse_card_id(card_id.as_ref());
+    let _premium = validate::parse_premium(premium.as_ref());
+    if id.is_empty() {
+        return Ok(IpcReply::Data(None));
+    }
+    let ctx = app.state::<AppContext>();
+    let dynamic = ctx.engine().dynamic_related_async(id.clone()).await;
+    // 卡库关系投影仍在阻塞池；等待引擎队列只占一个挂起的 async future。
     crate::ipc::blocking_reply(app, move |app| {
-        IpcReply::Data(get_card_details_blocking(
-            &app,
-            card_id.as_ref(),
-            premium.as_ref(),
-        ))
+        let stores = app.state::<AppContext>().stores();
+        let (card, parents, related) = stores.with_cards(|db| {
+            let groups = db.related_groups(&id);
+            (
+                db.get(&id).map(|c| c.to_lite()),
+                lite_list(&groups.parents),
+                lite_list(&groups.tokens),
+            )
+        });
+        IpcReply::Data(Some(details_payload(
+            card, parents, related, None, None, dynamic,
+        )))
     })
     .await
-}
-
-fn get_card_details_blocking(
-    app: &AppHandle,
-    card_id: Option<&Value>,
-    premium: Option<&Value>,
-) -> Option<CardDetailVM> {
-    let ctx = app.state::<AppContext>();
-    let id = validate::parse_card_id(card_id);
-    let premium = validate::parse_premium(premium);
-    if id.is_empty() {
-        return None;
-    }
-    let stores = ctx.stores();
-    let lang = ctx.with(|c| c.settings.text("lang").to_string());
-    // 对局相关的动态关联（备牌区 / 减费 / 牌库池 / 预言 / 生成池）——纯内存运算，只取引擎锁（S5）
-    let dynamic = ctx
-        .engine()
-        .read(|e| e.tracker().dynamic_related(&id))
-        .flatten();
-    let (card, dbf_id, name, parents, related) = stores.with_cards(|db| {
-        let groups = db.related_groups(&id);
-        (
-            db.get(&id).map(|c| c.to_lite()),
-            db.get(&id).map(|c| c.dbf_id),
-            db.get(&id).map(|c| c.name.clone()),
-            lite_list(&groups.parents),
-            lite_list(&groups.tokens),
-        )
-    });
-
-    // 品质卡才会外联；普通卡不占额度（与 TS 同）
-    let eligible = hm_data::cards::official::official_premium_image_eligible(premium, dbf_id);
-    let mut gold_image: Option<String> = None;
-    let mut premium_image: Option<String> = None;
-    if eligible && allow_art_fetch(app) {
-        let (Some(dbf_id), Some(name), Some(quality)) = (dbf_id, name, premium) else {
-            return Some(details_payload(card, parents, related, None, None, dynamic));
-        };
-        let images = official_images(&stores, dbf_id, &name, &lang);
-        gold_image = images.as_ref().and_then(|i| i.image_gold.clone());
-        premium_image =
-            hm_data::cards::official::resolve_official_premium_image(images.as_ref(), quality);
-    }
-    Some(details_payload(
-        card,
-        parents,
-        related,
-        gold_image,
-        premium_image,
-        dynamic,
-    ))
-}
-
-/// 品质卡的官网卡图（外审 A15）：`official` 锁内只查缓存 / 写回，**出网在锁外**。
-///
-/// 此前整段 `OfficialImagesCache::images` 持着 `official` 锁出网（单次至多 15 s、带重试），并发的
-/// 品质卡详情——哪怕命中缓存——都排在它后面。现在三段：锁内 `lookup`（命中 / 熔断直接给结果）→
-/// 放锁 `run` 出网 → 再取锁 `commit`（核对出网期间同键是否已被并发写入，有效命中以先到的为准）。
-fn official_images(
-    stores: &crate::stores::Stores,
-    dbf_id: i64,
-    name: &str,
-    lang: &str,
-) -> Option<hm_data::cards::official::OfficialImages> {
-    use hm_data::cards::official::OfficialLookup;
-    let now = crate::logging::now_ms();
-    match stores.with_official(|cache| cache.lookup(dbf_id, name, lang, now)) {
-        OfficialLookup::Ready(images) => images,
-        OfficialLookup::Fetch(fetch) => {
-            let fetched = fetch.run(stores.http().as_ref());
-            stores.with_official(|cache| cache.commit(fetched, crate::logging::now_ms()))
-        }
-    }
 }
 
 fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<CardLiteVM> {
@@ -229,19 +168,6 @@ fn details_payload(
     }
 }
 
-/// 取一次外联额度。限流器装在 `AppHandle` 的托管状态里（每进程一份）。
-fn allow_art_fetch(app: &AppHandle) -> bool {
-    use tauri::Manager as _;
-    let Some(limiter) = app.try_state::<crate::card_art::CardArtLimiter>() else {
-        // 没装限流器就不放行外联：宁可少一张插画，也不给一条无限制的出网通道
-        return false;
-    };
-    let now = crate::logging::now_ms();
-    // 毒化照用（IR2-J-09 源码守卫口径：不写 `lock().map(..)`）
-    let (mut guard, _) = crate::supervise::lock_recover(&limiter.0);
-    guard.allow(now)
-}
-
 /// 通道 `toggle-secret`：悬浮层点掉 / 点亮一条奥秘（无返回值，线上 `null`）。
 #[tauri::command]
 pub async fn toggle_secret(
@@ -249,34 +175,21 @@ pub async fn toggle_secret(
     window: Window,
     card_id: Option<Value>,
 ) -> Result<IpcReply<()>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
-        toggle_secret_blocking(app.clone(), window, app.state::<AppContext>(), card_id)
-    })
-    .await
-}
-
-fn toggle_secret_blocking(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-    card_id: Option<Value>,
-) -> IpcReply<()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "toggle-secret") {
-        return IpcReply::Failed(denied);
+        return Ok(IpcReply::Failed(denied));
     }
     let id = validate::parse_card_id(card_id.as_ref());
-    if id.is_empty() {
-        return IpcReply::Data(());
+    if !id.is_empty() {
+        let ctx = app.state::<AppContext>();
+        ctx.engine().toggle_secret_async(id).await;
+        crate::bus::broadcast(&app);
     }
-    // `hm_core::tracker::Tracker::toggle_secret`（经引擎宿主，只取引擎锁）
-    ctx.engine().toggle_secret(&id);
-    crate::bus::broadcast(&app);
-    IpcReply::Data(())
+    Ok(IpcReply::Data(()))
 }
 
 /// 通道 `search-cards`：组卡器搜索。
 ///
-/// 上限固定 80 条；`format === 2`（标准）在这一层再过一次系列闸门（与 TS 同）。
+/// 上限固定 80 条；`format === 2`（标准）由卡库在结果截断前筛选系列。
 #[tauri::command]
 pub async fn search_cards(
     app: AppHandle,
@@ -313,8 +226,9 @@ pub const SEARCH_CARDS_LIMIT: usize = 80;
 pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> SearchCardsReply {
     let text = q["query"].as_str().unwrap_or("");
     let card_class = q["cardClass"].as_str().unwrap_or("");
+    let ids = q["dbfIds"].as_array();
     // 两个字符以下且没选职业时不搜（否则整库扫描）
-    if text.chars().count() < 2 && card_class.is_empty() {
+    if ids.is_none() && text.chars().count() < 2 && card_class.is_empty() {
         return SearchCardsReply::default();
     }
     let filter = hm_data::cards::db::SearchFilter {
@@ -322,16 +236,36 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Searc
         rarity: non_empty(q["rarity"].as_str().unwrap_or("")),
         card_type: non_empty(q["type"].as_str().unwrap_or("")),
         cost: non_empty(q["cost"].as_str().unwrap_or("")),
+        standard_only: q["format"].as_i64() == Some(2),
+        sideboard_owner: q["sideboardOwner"].as_i64().filter(|id| *id > 0),
     };
-    let standard_only = q["format"].as_i64() == Some(2);
     let (rows, truncated) = stores.with_cards(|db| {
-        let mut hits = db.search_collectible(text, SEARCH_CARDS_LIMIT + 1, &filter);
-        let truncated = hits.len() > SEARCH_CARDS_LIMIT;
-        hits.truncate(SEARCH_CARDS_LIMIT);
+        let (hits, truncated) = if let Some(ids) = ids {
+            (
+                ids.iter()
+                    .filter_map(|id| db.get_by_dbf(id.as_i64()?))
+                    .collect(),
+                false,
+            )
+        } else {
+            let mut hits = db.search_collectible(text, SEARCH_CARDS_LIMIT + 1, &filter);
+            let truncated = hits.len() > SEARCH_CARDS_LIMIT;
+            hits.truncate(SEARCH_CARDS_LIMIT);
+            (hits, truncated)
+        };
         let rows = hits
             .into_iter()
-            .filter(|c| !standard_only || db.is_standard_set_opt(c.set.as_deref()))
             .map(|c| SearchCardRow {
+                construction: db.construction_of(c.dbf_id),
+                rune_cost: Some({
+                    let r = c.rune_cost.unwrap_or_default();
+                    hm_core::types::DeckRunes {
+                        blood: r.blood,
+                        frost: r.frost,
+                        unholy: r.unholy,
+                    }
+                }),
+                deck_eligible: Some(c.is_constructed_card()),
                 standard_legal: db.standard_legality(c.set.as_deref()),
                 card_id: c.id.clone(),
                 name: c.name.clone(),
@@ -396,8 +330,8 @@ pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> H
     if klass.is_empty() {
         return hero_dbf_failed("no-class");
     }
-    let unavailable = stores
-        .with_cards(|db| db.status != hm_data::cards::db::CardsDbStatus::Ready && db.count() == 0);
+    let cards = stores.cards_db_vm();
+    let unavailable = cards.status != hm_core::types::CardsDbStatus::Ready && cards.count == 0;
     if unavailable {
         return hero_dbf_failed("cards-unavailable");
     }
@@ -445,8 +379,37 @@ fn get_deck_stats_blocking(
     let name = q["deckName"].as_str().unwrap_or("").to_string();
     let stats = ctx
         .stores()
-        .with_matches(|m| m.deck_stats(&code, (!name.is_empty()).then_some(name.as_str())));
+        .matches()
+        .deck_stats(&code, (!name.is_empty()).then_some(name.as_str()));
     IpcReply::Data(DeckStatsReply::of(stats))
+}
+
+/// 可见卡组批量取战绩：一次 IPC / 一次 matches 锁，结果按输入顺序返回。
+#[tauri::command]
+pub async fn get_deck_stats_batch(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<IpcReply<DeckStatsBatchReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-deck-stats-batch") {
+        return Ok(IpcReply::Failed(denied));
+    }
+    let Some(queries) = validate::parse_deck_stats_batch_query(payload.as_ref()) else {
+        return Ok(IpcReply::failed("baddata"));
+    };
+    crate::ipc::blocking_reply(app, move |app| {
+        let pairs: Vec<_> = queries
+            .iter()
+            .map(|q| (q.deck_code.as_str(), q.deck_name.as_deref()))
+            .collect();
+        let stats = app
+            .state::<AppContext>()
+            .stores()
+            .matches()
+            .deck_stats_batch(&pairs);
+        IpcReply::Data(DeckStatsBatchReply::of(stats))
+    })
+    .await
 }
 
 /// `card-art:` 协议处理器（**异步**版，AR-03）：读盘放进 `spawn_blocking`，webview / UI 线程只负责转交。
@@ -488,45 +451,7 @@ mod tests {
         wire(&super::search_payload(s, q))
     }
 
-    /// 外审 A15：官网检索在途（HTTP 桩卡在闸门上）时，`official` 锁 100 ms 内取得到——以前整段持锁
-    /// 出网，并发的品质卡详情（哪怕命中缓存）都排在它后面。放行后结果照常写回，再查命中、不再出网。
-    #[test]
-    fn official_fetch_runs_outside_the_cache_lock() {
-        use crate::test_support::{within, GatedHttp};
-        use std::sync::Arc;
-        use std::time::Duration;
-        const GOLD: &str = "https://d15f34w2p8l1cc.cloudfront.net/hearthstone/g.png";
-        let dir = tempfile::tempdir().expect("临时目录");
-        let stores = test_stores(dir.path());
-        let body = json!({ "cards": [{ "id": 7, "imageGold": GOLD }] }).to_string();
-        let (http, entered) = GatedHttp::new(move |_| Ok(body.clone().into_bytes()));
-        stores.set_http_for_test(http.clone());
-        let miss = {
-            let stores = Arc::clone(&stores);
-            std::thread::spawn(move || super::official_images(&stores, 7, "Gilded", "en"))
-        };
-        entered
-            .recv_timeout(Duration::from_secs(10))
-            .expect("检索没发出去");
-        let probed = within(Duration::from_millis(100), {
-            let stores = Arc::clone(&stores);
-            move || stores.with_official(|c| c.len())
-        });
-        http.open();
-        let (len, _) = probed.expect("官网检索在途时 official 锁被挡住（>100 ms）");
-        assert_eq!(len, 0, "在途时还没写回");
-        let images = miss.join().expect("检索线程").expect("命中");
-        assert_eq!(images.image_gold.as_deref(), Some(GOLD));
-        assert_eq!(stores.with_official(|c| c.len()), 1, "放行后写回缓存");
-        assert!(super::official_images(&stores, 7, "Gilded", "en").is_some());
-        assert_eq!(
-            http.calls.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "命中缓存不再出网"
-        );
-    }
-
-    /// 一小撮卡：火球术（法师）、中立随从、基础法师英雄。
+    /// 一小撮卡：火球术（法师）、中立随从、基础法师英雄与可收藏英雄卡。
     fn fixture() -> serde_json::Value {
         json!([
             { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "type": "SPELL",
@@ -535,7 +460,9 @@ mod tests {
               "rarity": "COMMON", "cardClass": "NEUTRAL", "set": "LEGACY", "collectible": true,
               "attack": 3, "health": 5 },
             { "id": "HERO_08", "dbfId": 637, "name": "吉安娜·普罗德摩尔", "cost": 0,
-              "type": "HERO", "cardClass": "MAGE", "set": "CORE", "collectible": true }
+              "type": "HERO", "cardClass": "MAGE", "set": "HERO_SKINS", "collectible": true },
+            { "id": "ICC_833", "dbfId": 43419, "name": "冰霜女巫吉安娜", "cost": 9,
+              "type": "HERO", "rarity": "LEGENDARY", "cardClass": "MAGE", "set": "ICECROWN", "collectible": true }
         ])
     }
 
@@ -558,6 +485,18 @@ mod tests {
         assert_eq!(rows[0]["dbfId"], json!(315));
         assert_eq!(rows[0]["cardClass"], json!("MAGE"));
         assert!(rows[0].get("health").is_none(), "搜索结果不带攻血");
+        let facts = search_payload(
+            &s,
+            &validate::parse_card_search(Some(&json!({
+                "dbfIds":[637,315,315,999999],"cardClass":"ROGUE","query":"不会命中"
+            }))),
+        );
+        assert_eq!(facts["cards"].as_array().unwrap().len(), 2);
+        assert_eq!(facts["cards"][0]["dbfId"], 315);
+        assert_eq!(
+            facts["cards"][1]["deckEligible"], false,
+            "事实重取也返回不可构筑卡的真实状态"
+        );
     }
 
     /// WP-1D 遗留：截断与否由主进程直接告诉渲染层（`truncated`），渲染层不再按条数猜
@@ -566,14 +505,14 @@ mod tests {
     fn search_reports_truncation_explicitly() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = test_stores(dir.path());
-        let many: Vec<serde_json::Value> = (0..=super::SEARCH_CARDS_LIMIT)
+        let mut many: Vec<serde_json::Value> = (0..=super::SEARCH_CARDS_LIMIT)
             .map(|i| {
                 json!({ "id": format!("TST_{i:03}"), "dbfId": 90_000 + i, "name": format!("测试卡{i}"),
                         "cost": 1, "type": "MINION", "rarity": "COMMON", "cardClass": "NEUTRAL",
                         "set": "CORE", "collectible": true })
             })
             .collect();
-        test_load_cards(&s, &serde_json::Value::Array(many));
+        test_load_cards(&s, &serde_json::Value::Array(many.clone()));
         let hit = search_payload(&s, &validate::parse_card_search(Some(&json!("测试"))));
         assert_eq!(hit["truncated"], json!(true), "多于上限的结果要标截断");
         assert_eq!(
@@ -582,6 +521,29 @@ mod tests {
         );
         let exact = search_payload(&s, &validate::parse_card_search(Some(&json!("测试卡7"))));
         assert_eq!(exact["truncated"], json!(false), "没到上限不算截断");
+        // 低费狂野结果排在所有标准结果前，也不能占用标准搜索的 80 条配额。
+        many.extend((0..=super::SEARCH_CARDS_LIMIT).map(|i| {
+            json!({
+                "id": format!("OLD_{i:03}"), "dbfId": 91_000 + i, "name": format!("测试卡7旧{i}"),
+                "cost": 0, "type": "MINION", "rarity": "COMMON", "cardClass": "NEUTRAL",
+                "set": "GVG", "collectible": true
+            })
+        }));
+        test_load_cards(&s, &serde_json::Value::Array(many));
+        let standard = search_payload(
+            &s,
+            &validate::parse_card_search(Some(&json!({ "query": "测试", "format": 2 }))),
+        );
+        assert_eq!(
+            standard["cards"].as_array().map(Vec::len),
+            Some(super::SEARCH_CARDS_LIMIT)
+        );
+        assert_eq!(standard["truncated"], json!(true));
+        let standard_exact = search_payload(
+            &s,
+            &validate::parse_card_search(Some(&json!({ "query": "测试卡7", "format": 2 }))),
+        );
+        assert_eq!(standard_exact, exact, "截断标记只计算符合格式的结果");
     }
 
     #[test]
@@ -597,10 +559,13 @@ mod tests {
             .iter()
             .filter_map(|r| r["cardId"].as_str())
             .collect();
-        // 法师 + 中立都算法师可用；英雄牌不进搜索结果
+        // 法师 + 中立都算法师可用；可收藏英雄卡进入浏览，基础英雄不进入。
         assert!(ids.contains(&"CS2_029"));
         assert!(ids.contains(&"CS2_213"));
         assert!(!ids.contains(&"HERO_08"));
+        assert!(ids.contains(&"ICC_833"));
+        let by_name = search_payload(&s, &validate::parse_card_search(Some(&json!("冰霜女巫"))));
+        assert_eq!(by_name["cards"][0]["cardId"], json!("ICC_833"));
     }
 
     /// NEW-w2-deck-matches-01：双职业牌按卡库 `classes` 搜得到，回包也带上全部职业；组卡器规则
@@ -616,7 +581,7 @@ mod tests {
             &json!([
                 { "id": "TST_DUAL", "dbfId": 900, "name": "错配化石", "cost": 2, "type": "SPELL",
                   "rarity": "COMMON", "cardClass": "HUNTER", "classes": ["DEATHKNIGHT", "HUNTER"],
-                  "set": "CORE", "collectible": true },
+                  "set": "CORE", "collectible": true, "runeCost": { "blood": 2 } },
                 { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "type": "SPELL",
                   "rarity": "FREE", "cardClass": "MAGE", "set": "CORE", "collectible": true }
             ]),
@@ -632,6 +597,8 @@ mod tests {
             dual.classes,
             Some(vec!["DEATHKNIGHT".to_string(), "HUNTER".to_string()])
         );
+        assert_eq!(dual.deck_eligible, Some(true));
+        assert_eq!(dual.rune_cost.as_ref().map(|r| r.blood), Some(2));
         assert!(
             reply.cards.iter().all(|r| r.card_id != "CS2_029"),
             "法师牌不进死亡骑士的结果"
@@ -701,7 +668,7 @@ mod tests {
         let text = serde_json::to_string(&reply).expect("序列化");
         assert_eq!(
             text,
-            r#"{"cards":[{"cardId":"CS2_029","name":"火球术","cost":4,"dbfId":315,"rarity":"FREE","cardClass":"MAGE","type":"SPELL"}],"truncated":false}"#
+            r#"{"cards":[{"construction":{"copyOfCardIds":[68208,68326,69501]},"runeCost":{"blood":0,"frost":0,"unholy":0},"deckEligible":true,"cardId":"CS2_029","name":"火球术","cost":4,"dbfId":315,"rarity":"FREE","cardClass":"MAGE","type":"SPELL"}],"truncated":false}"#
         );
         let back: IpcReply<SearchCardsReply> = serde_json::from_str(&text).expect("读回");
         assert_eq!(back, reply);

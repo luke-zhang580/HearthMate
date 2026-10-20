@@ -137,6 +137,8 @@ fn modules() -> Vec<Module> {
                 AffectKind,
                 PoolSource,
                 DynamicRelatedBranchVM,
+                AssembleComponentVM,
+                AssemblePoolVM,
                 DynamicRelatedVM,
                 CardDetailVM,
                 TrackedMechanic,
@@ -398,7 +400,7 @@ fn modules() -> Vec<Module> {
                 MulliganAdvice,
                 MatchMulliganCard,
                 MatchMulligan,
-                // WASM 批 2：单局「留牌对比」（get-match-page 行的 mulliganView）
+                // WASM 批 2：单局「留牌对比」（get-match-detail 的 mulliganView）
                 MulliganDecisionVM,
                 MatchMulliganViewVM,
                 // WP-4C（F1-07）
@@ -468,6 +470,9 @@ fn modules() -> Vec<Module> {
                 IpcOpenResult,
                 MatchPageRow,
                 MatchPageReply,
+                MatchDetailReply,
+                DeckConstructionCard,
+                SideboardRule,
                 SearchCardRow,
                 SearchCardsReply,
                 HeroDbfReply,
@@ -517,6 +522,12 @@ fn modules() -> Vec<Module> {
                 DecodeDeckReply,
                 ArenaModeSetResult,
                 BackupDataReply,
+                RestoreDataAction,
+                RestoreDataOptions,
+                RestoreEntryKind,
+                RestorePreviewEntry,
+                RestoreSkippedLines,
+                RestorePreview,
                 RestoreDataReply,
                 ClearMatchesReply,
                 DiagnosticsExportReply,
@@ -530,6 +541,9 @@ fn modules() -> Vec<Module> {
                 RotateHttpOverlayTokenReply,
                 SkinPickImageReply,
                 SkinImportReply,
+                SkinDraftInput,
+                SkinDraftReply,
+                SkinBuiltinPreset,
                 UserSkinPreset,
                 SkinPresetListReply,
                 SkinPresetSelectionReply,
@@ -705,7 +719,7 @@ fn render_decl(decl: &str) -> String {
 
 /// 渲染结果里出现的标识符（去掉块注释与字符串字面量）。
 ///
-/// `ts(type = "…")` 整型覆写的类型没有 ts-rs 依赖信息（如 `MatchPageRow` 引用 `MatchRecord`），
+/// `ts(type = "…")` 整型覆写的类型没有 ts-rs 依赖信息，
 /// import 按名字补；普通类型的 ts-rs 依赖本来就都出现在文本里，两者取并集。
 fn referenced_names(decl: &str) -> BTreeSet<String> {
     let mut code = String::with_capacity(decl.len());
@@ -1089,14 +1103,14 @@ fn skin_matrix_contrast_cases() -> Vec<SkinMatrixCase> {
     out
 }
 
-/// 皮肤全矩阵的输入表：验收方 harness 的 258 组一组不少、对比度用例补 32 组，名字两两不同（TS 用例按名字报错，
+/// 皮肤全矩阵随预设列表扩展；原验收 harness 的组合保留，名字两两不同（按名字报错，
 /// 重名会让失败定位到错的那一组），补丁都是对象。值本身由 skinMatrixParity.test.ts 与 TS 引擎逐键比对。
 #[test]
 fn skin_matrix_cases_match_acceptance_harness() {
     let harness = skin_matrix_harness_cases();
     let contrast = skin_matrix_contrast_cases();
-    assert_eq!(harness.len(), 258, "r12 验收方全矩阵 harness 是 258 组");
-    assert_eq!(contrast.len(), 32, "对比度用例补的输入是 32 组");
+    assert_eq!(harness.len(), 26 * hm_core::skin::PRESET_IDS.len() + 24);
+    assert_eq!(contrast.len(), 2 * hm_core::skin::PRESET_IDS.len() + 14);
     let mut seen = BTreeSet::new();
     for (name, patch) in harness.iter().chain(&contrast) {
         assert!(seen.insert(name.as_str()), "皮肤矩阵用例重名：{name}");

@@ -1,205 +1,10 @@
-//! 引擎产出的单一持久化线程（AR-08）。
-//!
-//! # 为什么
-//!
-//! [`drain_engine`] 由 watcher 的 tail / 冷启动追赶、引擎定时器（250 ms）、`--replay`
-//! 三处并发调用。以前每个调用方在 `Ctx` 锁内取走一份 [`EngineDrain`]，**出锁后各自投递**：
-//! 线程 A 先取走第 1 批、线程 B 后取走第 2 批，B 却可能先落库——跨批次的落库顺序不保证
-//! （竞技场 `ContainsBegin` / `Contains` / `Pick` 的先后、战绩与补录的先后都依赖它）。
-//!
-//! # 怎么做
-//!
-//! - 调用方在引擎锁内「取走 + 入队」**一气呵成**（S5 起是引擎锁，此前是 `Ctx` 锁；入队是无界
-//!   mpsc 的 `send`，纯内存，不违反「锁内不做 IO」）：入队顺序 == 取走顺序；
-//! - 本模块起**一条**线程按 FIFO 投递（`deliver`），一批消息投完再调一次 `after(changed)`
-//!   （今日战绩切片回喂 + 广播）；
-//! - [`DrainPersister::flush`] 等队列排空（`--replay` 要在 dump 之前落库、退出前要落完）。
-//!
-//! 用专用 OS 线程而不是 tokio 任务：投递全是阻塞磁盘 IO，且 `--replay` 在事件循环起来之前就要用。
-//!
-//! # panic 隔离（A2-05）
-//!
-//! 每条消息的投递、每批之后的 `after` 各包一层 `catch_unwind`：一份 drain 在 hm-data 里 panic
-//! 只丢这一份（记 error、经 [`PersistEvent::Panicked`] 进 `hs.loopHealth`），线程接着处理队列里
-//! 的下一条。旧实现线程直接退出、`rx` 随之析构——已入队的 drain（追赶期常有成批的竞技场分块
-//! 与战绩）既不落库也不退回调用方，`flush` 立刻返回 `false`，之后的 `send` 才开始退回同步投递。
-//! 不重投 panic 的那一份：确定性的 panic 重投只会无限循环。
-//!
-//! C8：丢掉的那一份里带已完成对局（要落库的战绩）时，[`PersistEvent::Panicked`] 带上局数，生产里记进
-//! `hs.lostMatches`，主窗据此提示「刚才那局战绩没能保存」；只带竞技场分块 / 卡组块之类的不算。
-
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::mpsc;
-use std::time::Duration;
-
-use tauri::Manager as _;
+//! 引擎产出到领域存储的宿主接线。FIFO 队列在 [`crate::engine_persist`]；
+//! actor 内取走并入队，落盘与战绩派生回喂在引擎线程之外执行。
 
 use crate::context::AppContext;
 use crate::engine::EngineDrain;
-
-/// 持久化线程报出来的健康事件（生产里接 [`crate::supervise::Supervisor`] → `hs.loopHealth`）。
-#[derive(Debug)]
-pub enum PersistEvent<'a> {
-    /// 一批投完、`after` 也跑完了：线程健在
-    BatchDone,
-    /// 投递（`"投递"`）或 `after`（`"广播回调"`）panic 了：这一份已丢弃，线程继续
-    Panicked {
-        what: &'static str,
-        payload: &'a (dyn std::any::Any + Send),
-        /// 丢掉的那份 drain 里要落库的已完成对局数（C8）；杂务 / 广播回调 panic、或 drain 里没有对局时为 0
-        matches: u32,
-    },
-}
-
-/// 一份 drain 里要落库的已完成对局数（C8）：好友局在「记录好友对战」关着时本来就不落库，不算。
-///
-/// 投递 panic 时整份丢弃，这些对局就没存上；panic 若发生在战绩落库之后（竞技场那一步），会多数——
-/// 投递是一个整体回调，看不到它走到了哪一步，宁可多提示一次也不漏。
-#[must_use]
-pub fn persistable_matches(drain: &EngineDrain) -> u32 {
-    let n = drain
-        .matches
-        .iter()
-        .filter(|(rec, _)| {
-            hm_core::tracker::model::should_persist_match(
-                rec.game_type.as_deref(),
-                !drain.skip_friendly_matches,
-            )
-        })
-        .count();
-    u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-/// 交给持久化线程的一件杂务（IR2-H-09）：返回是否有数据变化（变了由 `after` 广播）。
-pub type PersistJob = Box<dyn FnOnce() -> bool + Send>;
-
-enum DrainMsg {
-    Deliver(Box<EngineDrain>),
-    Flush(mpsc::Sender<()>),
-    /// 与投递同一条 FIFO 的杂务（启动时的待写队列重投等），panic 同样只丢这一件
-    Job(PersistJob),
-}
-
-/// 单一持久化线程的句柄（`app.manage` 一份）。
-#[derive(Debug)]
-pub struct DrainPersister {
-    tx: mpsc::Sender<DrainMsg>,
-}
-
-impl std::fmt::Debug for DrainMsg {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            DrainMsg::Deliver(_) => f.write_str("Deliver"),
-            DrainMsg::Flush(_) => f.write_str("Flush"),
-            DrainMsg::Job(_) => f.write_str("Job"),
-        }
-    }
-}
-
-impl DrainPersister {
-    /// 起持久化线程。
-    ///
-    /// - `deliver`：投一份，返回是否有数据变化（生产里是 [`deliver_drain`]）；
-    /// - `after`：一批消息投完（队列暂时空了）调一次，参数是这批里有没有变化；
-    /// - `health`：每批的健康事件（见 [`PersistEvent`]）。
-    ///
-    /// `deliver` / `after` 的 panic 被接住（见模块头「panic 隔离」）。线程起不来时返回 `None`，
-    /// 调用方退回同步投递。
-    pub fn spawn(
-        mut deliver: impl FnMut(&EngineDrain) -> bool + Send + 'static,
-        mut after: impl FnMut(bool) + Send + 'static,
-        mut health: impl FnMut(PersistEvent<'_>) + Send + 'static,
-    ) -> Option<Self> {
-        let (tx, rx) = mpsc::channel::<DrainMsg>();
-        std::thread::Builder::new()
-            .name("engine-drain".to_string())
-            .spawn(move || {
-                let mut changed = false;
-                let mut acks: Vec<mpsc::Sender<()>> = Vec::new();
-                while let Ok(first) = rx.recv() {
-                    let mut next = Some(first);
-                    // 一次把已到的消息都投完，再做一次 after（广播本身有 80 ms 去抖）
-                    while let Some(msg) = next.take() {
-                        match msg {
-                            DrainMsg::Deliver(d) => {
-                                match catch_unwind(AssertUnwindSafe(|| deliver(&d))) {
-                                    Ok(c) => changed |= c,
-                                    Err(payload) => {
-                                        // 可能已落了一半（战绩落了、竞技场没落）：这批照样广播
-                                        changed = true;
-                                        health(PersistEvent::Panicked {
-                                            what: "投递",
-                                            payload: payload.as_ref(),
-                                            matches: persistable_matches(&d),
-                                        });
-                                    }
-                                }
-                            }
-                            DrainMsg::Flush(ack) => acks.push(ack),
-                            DrainMsg::Job(job) => match catch_unwind(AssertUnwindSafe(job)) {
-                                Ok(c) => changed |= c,
-                                Err(payload) => {
-                                    changed = true;
-                                    health(PersistEvent::Panicked {
-                                        what: "杂务",
-                                        payload: payload.as_ref(),
-                                        matches: 0,
-                                    });
-                                }
-                            },
-                        }
-                        next = rx.try_recv().ok();
-                    }
-                    let batch_changed = std::mem::take(&mut changed);
-                    match catch_unwind(AssertUnwindSafe(|| after(batch_changed))) {
-                        Ok(()) => health(PersistEvent::BatchDone),
-                        Err(payload) => health(PersistEvent::Panicked {
-                            what: "广播回调",
-                            payload: payload.as_ref(),
-                            matches: 0,
-                        }),
-                    }
-                    for ack in acks.drain(..) {
-                        let _ = ack.send(());
-                    }
-                }
-            })
-            .map_err(|e| tracing::error!("[drain] 起持久化线程失败，退回同步投递：{e}"))
-            .ok()?;
-        Some(Self { tx })
-    }
-
-    /// 入队一份。**调用方应在取走它的同一次持锁内调用**，入队顺序才等于取走顺序。
-    ///
-    /// 线程已退出时把原份退回（`Err`），调用方改为同步投递。
-    pub fn send(&self, drain: EngineDrain) -> Result<(), Box<EngineDrain>> {
-        self.tx
-            .send(DrainMsg::Deliver(Box::new(drain)))
-            .map_err(|e| match e.0 {
-                DrainMsg::Deliver(d) => d,
-                DrainMsg::Flush(_) | DrainMsg::Job(_) => Box::default(),
-            })
-    }
-
-    /// 把一件杂务排进持久化线程（与投递同一条 FIFO；IR2-H-09：启动时的待写队列重投不在
-    /// 事件循环主线程上逐条 fsync）。线程已退出时把原件退回（`Err`），调用方自己找地方跑。
-    pub fn run_job(&self, job: PersistJob) -> Result<(), PersistJob> {
-        self.tx.send(DrainMsg::Job(job)).map_err(|e| match e.0 {
-            DrainMsg::Job(job) => job,
-            // 送进去的就是 Job，退回来的也只会是它
-            DrainMsg::Deliver(_) | DrainMsg::Flush(_) => Box::new(|| false),
-        })
-    }
-
-    /// 等此刻之前入队的全部投完（含 `after`）；超时返回 `false`。
-    pub fn flush(&self, timeout: Duration) -> bool {
-        let (ack_tx, ack_rx) = mpsc::channel();
-        if self.tx.send(DrainMsg::Flush(ack_tx)).is_err() {
-            return false;
-        }
-        ack_rx.recv_timeout(timeout).is_ok()
-    }
-}
+pub use crate::engine_persist::{persistable_matches, DrainPersister, PersistEvent, PersistJob};
+use tauri::Manager as _;
 
 /* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
 
@@ -211,11 +16,9 @@ impl DrainPersister {
 /// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
 /// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
 ///
-/// **必须在 [`AppContext::with`] 的闭包之外调**。引擎锁内只做两件纯内存的事：把队列搬走、
-/// 送进 [`DrainPersister`] 的 mpsc——**取走与入队在同一次引擎持锁内**，于是
-/// watcher / 定时器 / replay 三处并发调用时，落库顺序 == 取走顺序（AR-08）。
-/// 真正的投递（[`deliver_drain`]，读写磁盘）在单一持久化线程上 FIFO 执行，
-/// 投完由它自己做「今日战绩切片回喂 + 广播」。S5 起这一步只取引擎锁、不进 `Ctx`。
+/// **必须在 [`AppContext::with`] 的闭包之外调**。actor 在同一个命令内取走产出并
+/// 送进 [`DrainPersister`]，因此 watcher / 定时器 / replay 的落库顺序等于取走顺序。
+/// 真正投递在单一持久化线程上 FIFO 执行；投完仅提交派生快照，不同步等待 actor。
 ///
 /// 顺序是有意的，与 TS 一致（每份 drain 内）：
 ///
@@ -241,80 +44,76 @@ pub fn drain_engine<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     drain_engine_into(&ctx, &persister)
 }
 
-/// [`drain_engine`] 的主体：每一份都在**同一次引擎持锁**内取走并入队（AR-08）。
+/// [`drain_engine`] 的主体：每一份都在同一个 actor 命令内取走并入队（AR-08）。
 fn drain_engine_into(ctx: &AppContext, persister: &DrainPersister) -> bool {
-    let engine = ctx.engine();
-    let mut fallback: Vec<crate::engine::EngineDrain> = Vec::new();
-    let mem = engine.with(|e| {
-        let drain = e.drain();
-        let mem = drain.mem.clone();
-        if let Err(d) = persister.send(drain) {
-            fallback.push(*d);
-        }
-        mem
-    });
-    let Some(mem) = mem else { return false };
-    // 2'. 追赶期积压的竞技场事件分块续投（CR-29）：每块在锁内取走并入队。
-    //     不再在队列里丢最旧——丢掉的恰好是快照头，剩下孤儿 `Contains` 会污染当前轮
-    loop {
-        let more = engine.with(|e| {
-            if e.arena_backlog() == 0 {
-                return false;
-            }
-            let arena_events = e.take_arena_chunk();
-            if arena_events.is_empty() {
-                return false;
-            }
-            let chunk = crate::engine::EngineDrain {
-                arena_events,
-                mem: mem.clone(),
-                ..crate::engine::EngineDrain::default()
-            };
-            if let Err(d) = persister.send(chunk) {
-                fallback.push(*d);
-            }
-            true
-        });
-        if more != Some(true) {
-            break;
-        }
-    }
-    if fallback.is_empty() {
-        return false;
-    }
-    // 持久化线程已退出（只可能是它 panic 了）：按原序同步投完，别丢数据
-    tracing::error!("[drain] 持久化线程不可用，同步投递 {} 份", fallback.len());
-    let stores = ctx.stores();
-    let mut changed = false;
-    for d in &fallback {
-        changed |= deliver_drain(&stores, d);
-    }
-    changed | sync_session_rows(ctx, &stores)
+    let _serial = ctx.persist_fallback();
+    deliver_fallback(ctx, ctx.engine().drain_to(Some(persister.clone())))
 }
 
-/// 同步投递（持久化线程不在时的退路；与 AR-08 之前的行为相同）。
+/// 测试 / 启动失败的同步退路：取走与目标队列投递仍在 actor 同一个命令内完成。
 fn drain_engine_inline(ctx: &AppContext) -> bool {
-    let engine = ctx.engine();
-    let Some(drain) = engine.with(crate::engine::Engine::drain) else {
+    let _serial = ctx.persist_fallback();
+    deliver_fallback(ctx, ctx.engine().drain_to(None))
+}
+
+/// 清除等写作业与 actor 既有产出共享 FIFO。调用方在阻塞线程执行；正常队列只等入队。
+pub(crate) fn persist_after_drain(
+    ctx: &AppContext,
+    persister: Option<DrainPersister>,
+    job: PersistJob,
+) -> bool {
+    let _serial = ctx.persist_fallback();
+    let Some((drains, job)) = ctx.engine().persist_after_drain(persister, job) else {
         return false;
     };
+    let changed = deliver_fallback(ctx, drains);
+    job() | changed
+}
+
+/// 在 actor 命令序列中截断清除边界，再由原持久化 FIFO 执行备份和清除。
+/// 回包前发布新的会话 / 历史派生输入；不依赖 FIFO 暂时空闲时才执行的 after。
+pub(crate) async fn clear_matches<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> hm_data::matches::clear::ClearMatchesResult {
+    use hm_data::matches::clear::{ClearMatchesError, ClearMatchesResult};
+    let failed = || ClearMatchesResult::failed(ClearMatchesError::Write);
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return failed();
+    };
     let stores = ctx.stores();
-    let mut changed = deliver_drain(&stores, &drain);
-    loop {
-        let chunk = engine
-            .with(|e| (e.arena_backlog() > 0).then(|| e.take_arena_chunk()))
-            .flatten();
-        let Some(arena_events) = chunk.filter(|c| !c.is_empty()) else {
-            break;
-        };
-        changed |= deliver_drain(
-            &stores,
-            &crate::engine::EngineDrain {
-                arena_events,
-                mem: drain.mem.clone(),
-                ..crate::engine::EngineDrain::default()
-            },
-        );
+    let (reply, receive) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    let job: PersistJob = Box::new(move || {
+        let out = stores.clear_matches();
+        let changed = out.ok;
+        if changed {
+            if let Some(ctx) = handle.try_state::<AppContext>() {
+                sync_session_rows(&ctx, &stores);
+            }
+            crate::bus::broadcast(&handle);
+        }
+        let _ = reply.send(out);
+        changed
+    });
+    let target = app.try_state::<DrainPersister>().map(|p| p.inner().clone());
+    let handle = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(ctx) = handle.try_state::<AppContext>() {
+            persist_after_drain(&ctx, target, job);
+        }
+    })
+    .await;
+    receive.await.unwrap_or_else(|_| failed())
+}
+
+pub(crate) fn deliver_fallback(ctx: &AppContext, drains: Vec<EngineDrain>) -> bool {
+    if drains.is_empty() {
+        return false;
+    }
+    let stores = ctx.stores();
+    let mut changed = false;
+    for drain in &drains {
+        changed |= deliver_drain(&stores, drain);
     }
     changed | sync_session_rows(ctx, &stores)
 }
@@ -430,6 +229,9 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
     if !drain.snippets.is_empty() {
         let dir = hm_data::matches::snippet::snippet_dir(&stores.paths().user_data);
         for snippet in &drain.snippets {
+            if !stores.replay_capture_enabled() {
+                break;
+            }
             if let Err(e) = hm_data::matches::snippet::save_snippet(&dir, snippet) {
                 tracing::warn!("[replay] 片段写盘失败（{}）：{e}", snippet.source_key);
             }
@@ -440,36 +242,22 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
 
 /// 今日战绩切片回喂引擎（TS `sessionRecapFrom(appCtx.matches.list(), now)` 的入参那一半）。
 ///
-/// 战绩版本号没动就什么也不做——`MatchStore::list` 会克隆整份列表，
-/// 每 250 ms 一次的定时器上不能这么干。
+/// 战绩版本号未变时直接返回；有变化只转交同一发布快照的 SessionRow Arc，不再复制整份记录。
 pub(crate) fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
-    let revision = stores.matches_revision();
+    let snapshot = stores.match_snapshot();
+    let revision = snapshot.revision as i64;
     // 版本号水位住在上下文里（AR-15，原进程级 static；初值 -1 = 启动后第一拍必喂）
     if ctx
         .runtime()
         .session_rows_revision
-        .swap(revision, std::sync::atomic::Ordering::Relaxed)
-        == revision
+        .fetch_max(revision, std::sync::atomic::Ordering::AcqRel)
+        >= revision
     {
         return false;
     }
-    // 锁内只投影六列（B4-02：旧实现先 `list()` 深拷贝整个活动集；B3-11：Duo 分桶；
-    // IR-H2-04：今日胜负 / 连胜不数战棋）
-    let rows: Vec<crate::engine::SessionRow> = stores.with_matches(|m| {
-        m.records()
-            .iter()
-            .map(|m| crate::engine::SessionRow {
-                ts: m.ts,
-                result: m.result.clone(),
-                bg_place: m.bg_place,
-                bg_rating: m.bg_rating,
-                duo: hm_core::game_type::is_battlegrounds_duo(m.game_type.as_deref()),
-                battlegrounds: hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()),
-            })
-            .collect()
-    });
-    // 只取引擎锁（S5）；持久化线程上调，不进 `Ctx`
-    ctx.engine().with(|e| e.set_session_rows(rows));
+    let rows = std::sync::Arc::clone(&snapshot.session);
+    // 合并到最新派生输入槽；持久化线程不等待引擎，也不进 `Ctx`
+    ctx.engine().set_session_rows(revision, rows);
     // WP-4A（F1-09）：逐张推测用的本机原型历史跟着战绩版本号重建（锁外；版本号没动时立刻返回）
     stores.refresh_archetype_history();
     true

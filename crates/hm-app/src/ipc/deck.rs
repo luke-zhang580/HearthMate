@@ -2,7 +2,7 @@
 //!
 //! 卡组码编解码走 `hm_core::deckstring`，卡组分析走 `hm_data::cards::analysis`；
 //! 卡组库 CRUD 走 [`crate::stores::Stores::with_deck_lib`]（`hm_data::decklib::DeckLibrary`）；存 / 改 / 删走
-//! [`crate::stores::Stores::with_deck_lib_mut`]（抬卡组库版本号，查表面据此重取 `DeckVM.libDeckId` 的数据源，r14），
+//! [`crate::stores::Stores::with_deck_lib_mut`]（卡组库提交后发布轻量读面，帧查询不等待 WAL / fsync），
 //! 成功后推一帧。
 //!
 //! | 通道 | 实现 |
@@ -90,48 +90,28 @@ pub async fn import_deck(
     window: Window,
     text: Option<Value>,
 ) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
-        import_deck_blocking(app.clone(), window, app.state::<AppContext>(), text)
-    })
-    .await
-}
-
-fn import_deck_blocking(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-    text: Option<Value>,
-) -> IpcResult {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "import-deck") {
-        return denied;
+        return Ok(denied);
     }
     let code = validate::parse_deck_text(text.as_ref());
-
-    let err = ctx.engine().import_deck(&code);
+    let ctx = app.state::<AppContext>();
+    let err = ctx.engine().import_deck_async(code, false).await;
     if err.is_none() {
         crate::bus::broadcast(&app);
     }
-    import_reply(err.as_deref())
+    Ok(import_reply(err.as_deref()))
 }
 
 /// 通道 `clear-deck`：清掉手动卡组，回到自动识别。
 #[tauri::command]
 pub async fn clear_deck(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
-        clear_deck_blocking(app.clone(), window, app.state::<AppContext>())
-    })
-    .await
-}
-
-fn clear_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> IpcReply<()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "clear-deck") {
-        return IpcReply::Failed(denied);
+        return Ok(IpcReply::Failed(denied));
     }
-
-    ctx.engine().clear_manual_deck();
+    let ctx = app.state::<AppContext>();
+    ctx.engine().clear_deck_async(false).await;
     crate::bus::broadcast(&app);
-    // TS handler 无返回值（undefined），线上是 null（`()` 序列化即 null）——JSON 上等价
-    IpcReply::Data(())
+    Ok(IpcReply::Data(()))
 }
 
 /// 通道 `import-opp-deck`：手动导入对手卡组。
@@ -141,51 +121,28 @@ pub async fn import_opp_deck(
     window: Window,
     text: Option<Value>,
 ) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
-        import_opp_deck_blocking(app.clone(), window, app.state::<AppContext>(), text)
-    })
-    .await
-}
-
-fn import_opp_deck_blocking(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-    text: Option<Value>,
-) -> IpcResult {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "import-opp-deck") {
-        return denied;
+        return Ok(denied);
     }
     let code = validate::parse_deck_text(text.as_ref());
-
-    let err = ctx.engine().import_opponent_deck(&code);
+    let ctx = app.state::<AppContext>();
+    let err = ctx.engine().import_deck_async(code, true).await;
     if err.is_none() {
         crate::bus::broadcast(&app);
     }
-    import_reply(err.as_deref())
+    Ok(import_reply(err.as_deref()))
 }
 
 /// 通道 `clear-opp-deck`。
 #[tauri::command]
 pub async fn clear_opp_deck(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
-        clear_opp_deck_blocking(app.clone(), window, app.state::<AppContext>())
-    })
-    .await
-}
-
-fn clear_opp_deck_blocking(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-) -> IpcReply<()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "clear-opp-deck") {
-        return IpcReply::Failed(denied);
+        return Ok(IpcReply::Failed(denied));
     }
-
-    ctx.engine().clear_opponent_deck();
+    let ctx = app.state::<AppContext>();
+    ctx.engine().clear_deck_async(true).await;
     crate::bus::broadcast(&app);
-    IpcReply::Data(())
+    Ok(IpcReply::Data(()))
 }
 
 /// 通道 `deck-lib-list`：卡组库列表（只读，悬浮层也可调，WP-G；**裸数组**，越权时是 `forbidden` 信封）。
@@ -468,16 +425,18 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
     }
     // 当前没有卡组时 TS 回 ipcNoDeck。只取引擎锁、只算要用的两件 VM（S5 / C1-05：
     // 旧实现在 `Ctx` 锁内装整份 12 个 VM 的快照）
-    let (raw_code, deck_name, my_class) = ctx
-        .engine()
-        .read(|e| {
-            (
-                e.deck_code(),
-                e.deck_vm().map(|d| d.name),
-                e.tracker().game_vm().my_class,
-            )
-        })
-        .unwrap_or_default();
+    let snapshot = ctx.engine().snapshot();
+    let raw_code = snapshot
+        .snapshot
+        .deck
+        .as_ref()
+        .and_then(|deck| deck.code.clone());
+    let deck_name = snapshot
+        .snapshot
+        .deck
+        .as_ref()
+        .map(|deck| deck.name.clone());
+    let my_class = snapshot.snapshot.game.my_class.clone();
     let Some(raw_code) = raw_code.filter(|c| !c.is_empty()) else {
         return IpcResult::failure("nodeck");
     };
@@ -644,35 +603,51 @@ pub(crate) fn decode_reply(
     };
     let attached = attached_owner_costs(&def, model, db);
     // 卡库没就绪时明细留空（空串 / 0），渲染层照常按 dbfId 建草稿行
+    let row = |dbf_id: i64, count: i64| {
+        let card = db.get_by_dbf(dbf_id);
+        DecodedDeckCard {
+            construction: db.construction_of(dbf_id),
+            card_type: card.and_then(|c| c.card_type.clone()),
+            rune_cost: card.map(|c| {
+                let r = c.rune_cost.unwrap_or_default();
+                hm_core::types::DeckRunes {
+                    blood: r.blood,
+                    frost: r.frost,
+                    unholy: r.unholy,
+                }
+            }),
+            deck_eligible: card.map(|c| c.is_constructed_card()),
+            standard_legal: card.and_then(|c| db.standard_legality(c.set.as_deref())),
+            dbf_id,
+            count,
+            card_id: card.map_or_else(String::new, |c| c.id.clone()),
+            name: card.map_or_else(String::new, |c| c.name.clone()),
+            // NEW-core-data-04：Zilliax 一类取模块费用之和（与卡组页 / 悬浮层的卡组 VM 同口径）
+            cost: attached
+                .get(&dbf_id)
+                .copied()
+                .unwrap_or_else(|| card.map_or(0, |c| c.cost)),
+            rarity: card
+                .and_then(|c| c.rarity.clone())
+                .filter(|r| !r.is_empty()),
+            card_class: card
+                .and_then(|c| c.card_class.clone())
+                .filter(|k| !k.is_empty()),
+            // NEW-w2-deck-matches-01：多职业牌的全部职业（组卡器判职业冲突用），空列表视同缺省
+            classes: card
+                .and_then(|c| c.classes.clone())
+                .filter(|v| !v.is_empty()),
+        }
+    };
     let cards: Vec<DecodedDeckCard> = def
         .cards
         .iter()
-        .map(|&(dbf_id, count)| {
-            let card = db.get_by_dbf(dbf_id);
-            DecodedDeckCard {
-                standard_legal: card.and_then(|c| db.standard_legality(c.set.as_deref())),
-                dbf_id,
-                count,
-                card_id: card.map_or_else(String::new, |c| c.id.clone()),
-                name: card.map_or_else(String::new, |c| c.name.clone()),
-                // NEW-core-data-04：Zilliax 一类取模块费用之和（与卡组页 / 悬浮层的卡组 VM 同口径）
-                cost: attached
-                    .get(&dbf_id)
-                    .copied()
-                    .unwrap_or_else(|| card.map_or(0, |c| c.cost)),
-                rarity: card
-                    .and_then(|c| c.rarity.clone())
-                    .filter(|r| !r.is_empty()),
-                card_class: card
-                    .and_then(|c| c.card_class.clone())
-                    .filter(|k| !k.is_empty()),
-                // NEW-w2-deck-matches-01：多职业牌的全部职业（组卡器判职业冲突用），空列表视同缺省
-                classes: card
-                    .and_then(|c| c.classes.clone())
-                    .filter(|v| !v.is_empty()),
-            }
-        })
+        .map(|&(id, count)| row(id, count))
         .collect();
+    let mut sideboard_ids: Vec<i64> = def.sideboards.iter().map(|s| s.card).collect();
+    sideboard_ids.sort_unstable();
+    sideboard_ids.dedup();
+    let sideboard_cards = sideboard_ids.into_iter().map(|id| row(id, 1)).collect();
     let hero_class = def
         .heroes
         .first()
@@ -694,6 +669,7 @@ pub(crate) fn decode_reply(
         heroes: Some(def.heroes),
         cards: Some(cards),
         sideboards: Some(sideboards),
+        sideboard_cards: Some(sideboard_cards),
         hero_class,
     }
 }
@@ -760,7 +736,7 @@ mod tests {
             { "id": "TST_001", "dbfId": 316, "name": "空白", "cost": 1, "type": "SPELL",
               "rarity": "", "cardClass": "", "set": "CORE", "collectible": true },
             { "id": "HERO_08", "dbfId": 637, "name": "吉安娜·普罗德摩尔", "cost": 0,
-              "type": "HERO", "cardClass": "MAGE", "set": "CORE", "collectible": true }
+              "type": "HERO", "cardClass": "MAGE", "set": "HERO_SKINS", "collectible": true }
         ])
     }
 
@@ -934,6 +910,7 @@ mod tests {
                 "heroes",
                 "cards",
                 "sideboards",
+                "sideboardCards",
                 "heroClass"
             ]
         );
@@ -953,11 +930,11 @@ mod tests {
         };
         assert_eq!(
             wire(row(315)),
-            r#"{"dbfId":315,"count":2,"cardId":"CS2_029","name":"火球术","cost":4,"rarity":"FREE","cardClass":"MAGE"}"#
+            r#"{"construction":{"copyOfCardIds":[68208,68326,69501]},"type":"SPELL","runeCost":{"blood":0,"frost":0,"unholy":0},"deckEligible":true,"dbfId":315,"count":2,"cardId":"CS2_029","name":"火球术","cost":4,"rarity":"FREE","cardClass":"MAGE"}"#
         );
         assert_eq!(
             wire(row(316)),
-            r#"{"dbfId":316,"count":1,"cardId":"TST_001","name":"空白","cost":1}"#,
+            r#"{"type":"SPELL","runeCost":{"blood":0,"frost":0,"unholy":0},"deckEligible":true,"dbfId":316,"count":1,"cardId":"TST_001","name":"空白","cost":1}"#,
             "稀有度 / 职业为空串时不写"
         );
         assert_eq!(
@@ -967,6 +944,20 @@ mod tests {
         );
         let back: hm_core::ipc::DecodeDeckReply = serde_json::from_value(v).expect("读回");
         assert_eq!(back, reply);
+        let hero_code =
+            hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
+                format: 1,
+                heroes: vec![637],
+                cards: vec![(637, 1)],
+                sideboards: Vec::new(),
+            })
+            .expect("结构可编码");
+        let hero_reply = super::decode_reply(&hero_code, &db, s.arena_deck_model());
+        assert_eq!(
+            hero_reply.cards.expect("卡牌")[0].deck_eligible,
+            Some(false),
+            "可收藏初始英雄仍不能作为主牌"
+        );
         assert_eq!(
             wire(&super::decode_reply(
                 "不是卡组码",
@@ -989,7 +980,7 @@ mod tests {
             &json!([
                 { "id": "TST_DUAL", "dbfId": 900, "name": "错配化石", "cost": 2, "type": "SPELL",
                   "rarity": "COMMON", "cardClass": "HUNTER", "classes": ["DEATHKNIGHT", "HUNTER"],
-                  "set": "CORE", "collectible": true },
+                  "set": "CORE", "collectible": true, "runeCost": { "blood": 2 } },
                 { "id": "TST_EMPTY", "dbfId": 901, "name": "空列表", "cost": 1, "type": "SPELL",
                   "rarity": "COMMON", "cardClass": "ROGUE", "classes": [],
                   "set": "CORE", "collectible": true },
@@ -1015,10 +1006,12 @@ mod tests {
         };
         assert_eq!(
             wire(row(900)),
-            r#"{"dbfId":900,"count":2,"cardId":"TST_DUAL","name":"错配化石","cost":2,"rarity":"COMMON","cardClass":"HUNTER","classes":["DEATHKNIGHT","HUNTER"]}"#
+            r#"{"type":"SPELL","runeCost":{"blood":2,"frost":0,"unholy":0},"deckEligible":true,"dbfId":900,"count":2,"cardId":"TST_DUAL","name":"错配化石","cost":2,"rarity":"COMMON","cardClass":"HUNTER","classes":["DEATHKNIGHT","HUNTER"]}"#
         );
         assert_eq!(row(901).classes, None, "空列表视同缺省");
         let draft = draft_from_decoded(&[row(900).clone()], |a, b| a.cmp(b));
+        assert_eq!(draft[0].rune_cost.as_ref().map(|r| r.blood), Some(2));
+        assert_eq!(draft[0].deck_eligible, Some(true));
         assert!(
             !draft_problems(&draft, "DEATHKNIGHT").contains(&DraftProblem::ClassConflict),
             "{:?}",

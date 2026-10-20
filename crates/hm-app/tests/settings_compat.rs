@@ -18,7 +18,7 @@
 //!
 //! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（105 键；D-5 删 showBgSim、WP-4C 追加置顶三键、WP-4F 加 `cnCardsFallback`、r15 U3 加 `trayResident`、r15 R14 加 `clipboardNotify`、r15 UI2 加隐藏键 `mainWinBounds`、2026-10-11 加 `backupQuotaGb`；r14 加、r15 U1 删隐藏键 `overlayEngine`）；
 //! 2. **出厂值**：每一项与 `defaultSettings('en-US')` 逐值相同——`uiMode:'normal'`、
-//!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 58 项全 auto 这些口径
+//!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 60 项全 auto 这些口径
 //!    一旦漂移，全新安装的用户拿到的就不是产品定下的那套；
 //! 3. **读老文件不丢键**：v1 形态的 settings.json（没有 `settingsVersion`）读完之后，
 //!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 105。
@@ -82,7 +82,7 @@ fn field_set_matches_ts_default_settings() {
     );
     assert_eq!(
         ts.len(),
-        105,
+        106,
         "出厂键数变了，夹具要同步（WP-4C 追加置顶三键、WP-4F 加 cnCardsFallback、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加 mainWinBounds、2026-10-11 加 backupQuotaGb；r14 加、r15 删 overlayEngine）"
     );
 }
@@ -125,8 +125,8 @@ fn factory_values_match_ts_default_settings() {
     assert_eq!(rs["showDiscover"], Value::from(false));
     assert_eq!(
         rs["counterModes"].as_object().expect("对象").len(),
-        58,
-        "机制计数器 58 项（B2-21 追加 herald / kindred / rafaam，F1-01 追加 cthunAbilities）"
+        60,
+        "机制计数器 60 项（含克苏恩技能、亡语召唤与随从耗蓝）"
     );
     assert!(
         rs["counterModes"]
@@ -278,11 +278,11 @@ fn reading_a_v1_settings_file_loses_nothing() {
     );
 
     // 3. 一键不丢：内存里仍是 105 键，落盘体同样
-    assert_eq!(store.raw().len(), 105);
+    assert_eq!(store.raw().len(), 106);
     let on_disk: Value =
         serde_json::from_str(&std::fs::read_to_string(&file).expect("读回")).expect("合法 JSON");
     let on_disk = on_disk.as_object().expect("对象");
-    assert_eq!(on_disk.len(), 105, "落盘体丢了键");
+    assert_eq!(on_disk.len(), 106, "落盘体丢了键");
     let ts = ts_defaults();
     let missing: Vec<&String> = ts.keys().filter(|k| !on_disk.contains_key(*k)).collect();
     assert!(missing.is_empty(), "落盘体缺这些键：{missing:?}");
@@ -367,7 +367,7 @@ fn retired_overlay_engine_from_a_trial_build_is_dropped_silently() {
             Some(&Value::from(CURRENT_SETTINGS_VERSION)),
             "{engine}：不为删键升版本"
         );
-        assert_eq!(store.raw().len(), 105, "{engine}：内存里仍是出厂键全集");
+        assert_eq!(store.raw().len(), 106, "{engine}：内存里仍是出厂键全集");
 
         let mut patch = Map::new();
         patch.insert("overlayEnabled".to_string(), Value::from(false));
@@ -379,7 +379,7 @@ fn retired_overlay_engine_from_a_trial_build_is_dropped_silently() {
             !on_disk.contains_key("overlayEngine"),
             "{engine}：保存后不写回退役键"
         );
-        assert_eq!(on_disk.len(), 105, "{engine}：落盘体 = 出厂键全集");
+        assert_eq!(on_disk.len(), 106, "{engine}：落盘体 = 出厂键全集");
         assert_eq!(on_disk["overlayEnabled"], Value::from(false));
     }
 }

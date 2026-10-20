@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skin-evaluate-draft"
+description = "Enables the skin_evaluate_draft command without any pre-configured scope."
+commands.allow = ["skin_evaluate_draft"]
+
+[[permission]]
+identifier = "deny-skin-evaluate-draft"
+description = "Denies the skin_evaluate_draft command without any pre-configured scope."
+commands.deny = ["skin_evaluate_draft"]

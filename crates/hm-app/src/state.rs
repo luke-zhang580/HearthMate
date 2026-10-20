@@ -221,7 +221,7 @@ impl ShardValue {
     }
 }
 
-/// [`crate::engine::Engine::constructed_cloud_keys`] 的产出；广播帧 [`StateFrame::cloud_keys`] 的字段类型。
+/// 从一份引擎快照提取构筑云统计上下文，组帧前据此安排刷新。
 ///
 /// 从 `engine.rs` 搬来（WP-2C W1 / P1-3，切法 B6）：帧层不再反向依赖引擎，engine.rs 暂留 `pub use`。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -240,8 +240,7 @@ pub struct ConstructedCloudKeys {
 }
 
 impl ConstructedCloudKeys {
-    /// 从本帧快照取（C1-05）：与 [`crate::engine::Engine::constructed_cloud_keys`] 同口径，只是复用
-    /// 快照里已经算好的 `game` / `deck` / `opp`，不再在 `Ctx` 内重算一遍。
+    /// 从本帧快照取（C1-05），复用已经算好的 `game` / `deck` / `opp`。
     #[must_use]
     pub fn from_snapshot(snapshot: &hm_core::types::AppState) -> Self {
         Self::from_parts(
@@ -292,9 +291,6 @@ pub struct StateFrame {
     pub lang: String,
     /// 分片，键取自 [`STATE_SHARD_KEYS`]
     pub shards: Vec<(&'static str, ShardValue)>,
-    /// 构筑云统计的入参，取自本帧快照（C1-05：下发后据此排云侧刷新，不再在 `Ctx` 内重算三件 VM）。
-    /// 只有 [`crate::app::compose_frame`] 装得出；其余构造路径为 `None`。
-    pub cloud_keys: Option<ConstructedCloudKeys>,
     /// 按受众裁剪过的热帧 JSON（不含 `seq`；见模块头「按窗口裁剪」）：只列与 [`Self::hot_json`] 不同的受众，
     /// 经每窗 Channel 投给该受众的窗口时代替全量。由 [`assemble_scoped`] 算出，其余构造路径为空。
     pub views: Vec<(FrameAudience, Arc<str>)>,
@@ -315,7 +311,6 @@ impl StateFrame {
             hot_json: Arc::from(hot_json),
             lang,
             shards,
-            cloud_keys: None,
             views: Vec::new(),
         }
     }
@@ -925,6 +920,7 @@ impl Emit {
 /// 水位是**全局一份**（D-4）：常规广播全局投递，所有窗口收到的是同一串增量。
 #[derive(Debug, Default)]
 pub struct Broadcaster {
+    seq: i64,
     last_hot_key: Option<u64>,
     /// 已全局发出的分片 revision（键 → rev）
     shard_revs: HashMap<&'static str, u64>,
@@ -935,6 +931,16 @@ pub struct Broadcaster {
 }
 
 impl Broadcaster {
+    /// 只在串行发布锁内、各输入采齐后领号；同序组帧并投递。
+    pub fn next_seq(&mut self) -> i64 {
+        self.seq += 1;
+        self.seq
+    }
+    #[must_use]
+    pub fn seq(&self) -> i64 {
+        self.seq
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -1420,6 +1426,8 @@ pub struct FrameChannels {
     last_sub: u64,
     /// 按窗口 label 记的跨订阅遗留（审阅 A08）
     orphaned: HashMap<String, Orphaned>,
+    /// 页面重载 / 写失败摘订阅后保留最后进展；窗口销毁才清，未响应恢复不会丢掉已到达的心跳。
+    retired_progress: HashMap<String, (u64, u64)>,
 }
 
 impl std::fmt::Debug for FrameChannels {
@@ -1494,6 +1502,7 @@ impl FrameChannels {
     ) -> (u64, Option<FrameChannel>) {
         self.last_sub += 1;
         let sub = self.last_sub;
+        self.retired_progress.remove(label);
         let at = self.subs.iter().position(|s| s.label == label);
         if let Some(i) = at {
             let left = self.subs[i].inflight_bytes;
@@ -1517,6 +1526,8 @@ impl FrameChannels {
     pub fn remove(&mut self, label: &str) -> Option<FrameChannel> {
         let at = self.subs.iter().position(|s| s.label == label)?;
         let gone = self.subs.remove(at);
+        self.retired_progress
+            .insert(label.to_owned(), (gone.sub, gone.acks));
         self.orphan(label, gone.inflight_bytes);
         Some(gone.channel)
     }
@@ -1524,6 +1535,7 @@ impl FrameChannels {
     /// 窗口销毁：摘掉订阅并清掉这扇窗的跨订阅遗留（tauri 的队列随 webview 一起清；同 label 补建的新窗从零起步）。
     pub fn forget_window(&mut self, label: &str) -> Option<FrameChannel> {
         self.orphaned.remove(label);
+        self.retired_progress.remove(label);
         let at = self.subs.iter().position(|s| s.label == label)?;
         Some(self.subs.remove(at).channel)
     }
@@ -1538,6 +1550,16 @@ impl FrameChannels {
     #[must_use]
     pub fn sub_of(&self, label: &str) -> Option<u64> {
         self.subs.iter().find(|s| s.label == label).map(|s| s.sub)
+    }
+
+    /// 当前窗口的订阅代次 / 有效确认次数（含心跳）；无效 ACK 不算进展。
+    #[cfg(any(windows, test))]
+    pub(crate) fn renderer_progress(&self, label: &str) -> Option<(u64, u64)> {
+        self.subs
+            .iter()
+            .find(|s| s.label == label)
+            .map(|s| (s.sub, s.acks))
+            .or_else(|| self.retired_progress.get(label).copied())
     }
 
     /// `label` 这扇窗是否停写中（诊断 / 测试）。
@@ -1737,7 +1759,11 @@ impl FrameChannels {
         for sub in gone {
             tracing::info!("[broadcast] 摘掉窗口 {} 的状态流 Channel", sub.label);
             if orphan {
+                self.retired_progress
+                    .insert(sub.label.clone(), (sub.sub, sub.acks));
                 self.orphan(&sub.label, sub.inflight_bytes);
+            } else {
+                self.retired_progress.remove(&sub.label);
             }
             into.push(sub.channel);
         }
@@ -3012,6 +3038,7 @@ mod stream_ack_tests {
         let second = join(&mut table, "main", new);
         assert!(second > first, "同一扇窗重新订阅换新代次");
         assert_eq!(table.sub_of("main"), Some(second));
+        assert_eq!(table.renderer_progress("main"), Some((second, 0)));
         assert_eq!(table.ack("main", first, 0), StreamAck::StaleSub);
         assert_eq!(table.ack("main", 0, 0), StreamAck::StaleSub);
         assert_eq!(
@@ -3021,12 +3048,24 @@ mod stream_ack_tests {
         );
         assert_eq!(flood(&mut table, 2), 2);
         assert_eq!(table.ack("main", second, 3), StreamAck::OutOfRange);
+        assert_eq!(
+            table.renderer_progress("main"),
+            Some((second, 0)),
+            "无效确认不延长未响应恢复期"
+        );
         assert_eq!(table.ack("main", second, 2), accepted(false));
         assert_eq!(table.subs[0].acks, 1, "被拒的确认不算心跳");
         assert_eq!(table.ack("overlay", second, 0), StreamAck::NotSubscribed);
         assert!(table.remove("main").is_some());
         assert_eq!(table.sub_of("main"), None);
         assert_eq!(table.ack("main", second, 2), StreamAck::NotSubscribed);
+        assert_eq!(
+            table.renderer_progress("main"),
+            Some((second, 1)),
+            "导航摘订阅不丢已确认的进展"
+        );
+        table.forget_window("main");
+        assert_eq!(table.renderer_progress("main"), None);
     }
 
     /// 停写后的确认（含心跳）把在途降到一半（16 条）以下 → 要定向整份重发，紧接的心跳不重复要；调用方锁外

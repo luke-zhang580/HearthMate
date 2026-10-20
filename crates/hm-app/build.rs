@@ -74,6 +74,23 @@ fn newest_mtime(
     newest
 }
 
+/// Windows NTFS 下覆盖既有文件不会更新父目录 `dist/tauri` 的 mtime，递归登记目录与文件以防漏重编。
+fn emit_rerun_for_tree(dir: &std::path::Path) {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            println!("cargo:rerun-if-changed={}", path.display());
+            if entry.metadata().is_ok_and(|m| m.is_dir()) {
+                stack.push(path);
+            }
+        }
+    }
+}
+
 /// 前端改过却没重新装配时告警（C3-21）。
 ///
 /// `cargo xtask build-ui` 只刷新 `crates/hm-ui/dist`，而 hm-app 内嵌的是 `dist/tauri`：只跑了 build-ui
@@ -216,6 +233,7 @@ fn main() {
     let manifest_dir = std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),
     );
+    emit_rerun_for_tree(&manifest_dir.join("../../dist/tauri"));
     warn_if_stage_is_stale(&manifest_dir.join("../../dist"));
     let windows = if embed_app_manifest_msvc(&manifest_dir) {
         tauri_build::WindowsAttributes::new_without_app_manifest()

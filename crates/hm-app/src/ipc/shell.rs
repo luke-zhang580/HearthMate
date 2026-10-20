@@ -32,8 +32,9 @@
 )]
 use hm_core::ipc::{
     AboutInfo, IpcOpenResult, IpcReply, IpcResult, IpcSavedPath, PickHsInstallDirReply,
-    RecheckLogConfigReply, RotateHttpOverlayTokenReply, SkinImportReply, SkinPickImageReply,
-    SkinPresetListReply, SkinPresetRenameReply, SkinPresetSelectionReply,
+    RecheckLogConfigReply, RotateHttpOverlayTokenReply, SkinDraftInput, SkinDraftReply,
+    SkinImportReply, SkinPickImageReply, SkinPresetListReply, SkinPresetRenameReply,
+    SkinPresetSelectionReply,
 };
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
@@ -124,7 +125,7 @@ fn open_logs_dir_blocking(app: AppHandle) -> IpcOpenResult {
     });
     if dir.is_empty() {
         // 没找到时给一句提示（TS 在主窗上弹 message box），然后回 { ok:false }（无 error 字段）
-        let msg = ctx.with(|c| {
+        let msg = ctx.read_settings(|c| {
             c.i18n
                 .t(
                     "hs.logsDirMissing",
@@ -251,8 +252,8 @@ pub async fn pick_hs_install_dir(
     }
     let start = {
         let ctx = app.state::<AppContext>();
+        let custom = ctx.read_settings(|c| c.settings.text("hsPath").trim().to_string());
         ctx.with(|c| {
-            let custom = c.settings.text("hsPath").trim().to_string();
             let dir = if custom.is_empty() {
                 c.hs_install_dir.clone()
             } else {
@@ -464,7 +465,7 @@ pub async fn skin_pick_image(
     // UI12：筛选项名跟界面语言走（JSON / CSV / PNG 是格式名，不译）；锁只在取词这一下
     let image_filter = app
         .state::<AppContext>()
-        .with(|c| skin_image_filter_name(&c.i18n));
+        .read_settings(|c| skin_image_filter_name(&c.i18n));
     let (tx, rx) = tokio::sync::oneshot::channel();
     crate::ipc::data::file_dialog(&app)
         .add_filter(image_filter, &["png", "jpg", "jpeg", "webp"])
@@ -721,7 +722,24 @@ fn preset_list_reply(index: crate::skin_presets::UserSkinIndex) -> SkinPresetLis
         schema_version: index.schema_version,
         presets: index.presets,
         ok: true,
+        builtins: crate::skin_vm::draft_catalog(),
+        default_thumb: crate::skin_vm::default_thumb(),
     }
+}
+
+/// 通道 `skin-evaluate-draft`：纯草稿求值，不读盘、不读取或修改现场设置。
+#[tauri::command]
+pub async fn skin_evaluate_draft(
+    window: Window,
+    payload: Option<Value>,
+) -> IpcReply<SkinDraftReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-evaluate-draft") {
+        return IpcReply::Failed(denied);
+    }
+    let Some(input) = payload.and_then(|v| serde_json::from_value::<SkinDraftInput>(v).ok()) else {
+        return IpcReply::failed("invalid");
+    };
+    IpcReply::Data(crate::skin_vm::evaluate_draft(input))
 }
 
 /// 选中的槽位 → `skin-preset-save` / `skin-preset-select` 的成功回包（同上：`preset`、`json`、`image`、`ok`）。
@@ -808,7 +826,7 @@ fn skin_preset_list_blocking(
     }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
-    let (preset, json, image) = ctx.with(|c| {
+    let (preset, json, image) = ctx.read_settings(|c| {
         (
             c.settings.text("skinPreset").to_string(),
             c.settings.text("skinAdvancedJson").to_string(),
@@ -988,9 +1006,9 @@ fn skin_preset_delete_blocking(
     let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
         return IpcResult::failure("invalid");
     };
-    let selected = ctx.with(|c| c.settings.text("skinPreset") == format!("custom:{id}"));
+    let selected = ctx.read_settings(|c| c.settings.text("skinPreset") == format!("custom:{id}"));
     let previous = selected.then(|| {
-        ctx.with(|c| {
+        ctx.read_settings(|c| {
             [
                 ("skinPreset", c.settings.text("skinPreset").to_string()),
                 (
@@ -1494,18 +1512,10 @@ mod tests {
             schema_version: 1,
             presets: vec![preset.clone()],
         };
-        same_wire(
-            &IpcReply::Data(super::preset_list_reply(index.clone())),
-            &old_preset_reply(&index),
-        );
-        let empty = crate::skin_presets::UserSkinIndex {
-            schema_version: 1,
-            presets: Vec::new(),
-        };
-        same_wire(
-            &IpcReply::Data(super::preset_list_reply(empty.clone())),
-            &old_preset_reply(&empty),
-        );
+        let mut expected = old_preset_reply(&index);
+        expected["builtins"] = serde_json::to_value(crate::skin_vm::draft_catalog()).unwrap();
+        expected["defaultThumb"] = serde_json::to_value(crate::skin_vm::default_thumb()).unwrap();
+        same_wire(&IpcReply::Data(super::preset_list_reply(index)), &expected);
         for image in ["", "file:///C:/Users/u/skins/a1b2c3/bg.png"] {
             let selection = crate::skin_presets::UserSkinSelection {
                 preset: preset.clone(),

@@ -304,7 +304,7 @@ pub fn register_overlay_hotkeys(app: &AppHandle) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    let wanted = ctx.with(|c| wanted_hotkeys(&c.settings));
+    let wanted = ctx.read_settings(|c| wanted_hotkeys(&c.settings));
     schedule_apply(&PluginBackend::new(app), hotkey_plan(wanted))
 }
 
@@ -423,7 +423,7 @@ fn set_hotkey_register_failures(app: &AppHandle, failed: Vec<HotkeyRegisterFailu
 /// 第一个失败的行）；`hotkey_register_error` 仍是第一个失败的加速键（兼容字段）。旧实现只记第一个，
 /// 设置页又只挂在「显示 / 隐藏悬浮层」那一行：把「锁定」设成被占用的组合，变红的却是好好的 Alt+H。
 pub(crate) fn note_hotkey_register_failures(
-    c: &mut crate::context::Ctx,
+    c: &mut crate::context::ShellState,
     failed: Vec<HotkeyRegisterFailure>,
 ) -> bool {
     let first = failed.first().map(|f| f.accel.clone());

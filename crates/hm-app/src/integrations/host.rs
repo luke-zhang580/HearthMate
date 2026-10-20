@@ -159,14 +159,11 @@ impl IntegrationHost for AppHost {
         let Some(ctx) = self.ctx() else {
             return WinrateSummary::default();
         };
-        let records = ctx.stores().with_matches(|m| m.list());
         // IR-H2-04：胜负只数非战棋，战棋按名次另计（`!wr` 只打战棋 / 混打时说名次）
-        hm_data::matches::record::today_record_from(
-            &records,
-            crate::logging::now_ms(),
-            hm_data::clock::LocalTz::System,
-        )
-        .into()
+        ctx.stores()
+            .matches()
+            .today(crate::logging::now_ms(), hm_data::clock::LocalTz::System)
+            .into()
     }
 
     fn in_game(&self) -> bool {
@@ -197,7 +194,7 @@ impl IntegrationHost for AppHost {
     fn text(&self, key: &str, fallback: &str) -> String {
         self.ctx().map_or_else(
             || fallback.to_owned(),
-            |ctx| ctx.with(|c| c.i18n.t(key, fallback).to_owned()),
+            |ctx| ctx.read_settings(|c| c.i18n.t(key, fallback).to_owned()),
         )
     }
 
@@ -259,7 +256,7 @@ pub fn sync_report(app: &AppHandle) -> Result<IntegrationsSyncReport, String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    let settings = ctx.with(|c| c.settings.typed());
+    let settings = ctx.read_settings(|c| c.settings.typed());
     let (token, reset) = {
         let mut session = state
             .overlay_token
@@ -320,7 +317,7 @@ pub async fn settle_obs(app: &AppHandle, timeout: std::time::Duration) {
 #[must_use]
 pub fn overlay_url(app: &AppHandle) -> Option<String> {
     let ctx = app.try_state::<AppContext>()?;
-    let enabled = ctx.with(|c| c.settings.flag("httpOverlayEnabled"));
+    let enabled = ctx.read_settings(|c| c.settings.flag("httpOverlayEnabled"));
     let state = app.try_state::<IntegrationsState>()?;
     let status = state.with(|i| i.http_overlay.status());
     super::http_overlay::http_overlay_url_if_ready(enabled, status.failed, status.url.as_deref())

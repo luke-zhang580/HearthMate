@@ -2,7 +2,7 @@
 //!
 //! 判定全部在 [`crate::policy`]（纯函数，可单测），本模块只做三件事：
 //!
-//! 1. **跟窗**：把 [`crate::context::Ctx::hs_window_vm`]（DIP）算出的目标矩形贴到窗口上；
+//! 1. **跟窗**：把 [`crate::context::ShellState::hs_window_vm`]（DIP）算出的目标矩形贴到窗口上；
 //! 2. **显隐**：按 [`crate::policy::overlay_should_show`] 决定全屏层与四个面板的显隐；
 //! 3. **穿透**：60 fps 轮询 `GetCursorPos`，对前端上报的可交互矩形做命中测试后
 //!    `set_ignore_cursor_events`。锁定态平时直接忽略、连命中测试都不做；**按住 Alt** 时
@@ -64,11 +64,10 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
         return OverlayShowFacts::default();
     };
     // `Arena.log` 的 `SetDraftMode` 住在 `ArenaStore`（锁外），先取好再进 `Ctx` 锁
-    let draft_mode = ctx
-        .stores()
-        .with_arena(|a| a.draft_mode().map(str::to_owned));
+    let draft_mode = ctx.stores().arena().draft_mode();
     // 对局那三项读引擎发布的事实（S5：不取引擎锁，也不在 `Ctx` 锁内等喂行）
     let facts = ctx.engine().facts();
+    let settings = ctx.read_settings(|c| c.settings.typed());
     ctx.with(|c| {
         let (scene_gameplay, arena_drafting) = policy::overlay_scene_flags(
             facts.scene.as_deref(),
@@ -79,8 +78,8 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
         // 战棋判定同读发布事实（与 `Engine::is_battlegrounds_game` 同口径，不在 Ctx 锁内取引擎）
         let battlegrounds = hm_core::game_type::is_battlegrounds_type(facts.game_type.as_deref());
         let show = policy::overlay_should_show(&policy::OverlayShowInput {
-            overlay_enabled: c.settings.flag("overlayEnabled"),
-            overlay_preview: c.settings.flag("overlayPreview"),
+            overlay_enabled: settings.overlay_enabled,
+            overlay_preview: settings.overlay_preview,
             hide_when_hs_exited: policy::hide_overlay_when_hs_exited(
                 policy::Platform::current(),
                 c.hs_process_running,
@@ -90,9 +89,9 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
             arena_drafting,
             hs_foreground: c.hs_window_vm.as_ref().and_then(|w| w.foreground),
             hs_minimized: c.hs_window_vm.as_ref().and_then(|w| w.minimized),
-            hide_when_unfocused: c.settings.flag("overlayHideWhenUnfocused"),
+            hide_when_unfocused: settings.overlay_hide_when_unfocused,
             own_overlay_foreground: c.own_overlay_foreground,
-            streamer_mode: c.settings.flag("streamerMode"),
+            streamer_mode: settings.streamer_mode,
         });
         OverlayShowFacts {
             show,
@@ -235,7 +234,6 @@ pub(crate) fn current_physical_geom(win: &tauri::WebviewWindow) -> Option<policy
 /// 全屏层该显示却不存在时经补建闸门处理（AR-10，[`request_overlay_rebuild`]）——
 /// 窗口崩过之后不靠用户重启应用，WebView2 反复崩溃时也不会每拍建一次窗。
 pub fn update_overlay_visibility(app: &AppHandle) {
-    retire_preview_unlock_on_real_game(app);
     let facts = overlay_show_facts(app);
     let show = facts.show;
     // 独立面板窗按对局模式分窗显隐（IR-F-02）：非本模式的那几扇收起，不留空白置顶窗
@@ -259,21 +257,6 @@ pub fn update_overlay_visibility(app: &AppHandle) {
     // show 之后窗口才 realize，此刻才能安全地下发穿透态（见 apply_overlay_ignore 的注释）
     if overlay_show {
         sync_overlay_ignore_after_show(app);
-    }
-}
-
-/// r15 R13：把引擎发布的「真实对局进行中」报给设置（[`crate::settings::SettingsStore::note_real_game`]）。
-/// 开局收回首启预览的临时解锁时，生效锁定态变了：重建托盘勾选、重发一次设置分片（悬浮层两种引擎读的是分片里的
-/// 生效值）；窗口穿透由穿透轮询每拍读生效值跟上。每次广播之后都会走到这里（[`crate::bus::broadcast`]），
-/// 电平没变是空操作。
-fn retire_preview_unlock_on_real_game(app: &AppHandle) {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
-    };
-    let in_game = ctx.engine().facts().in_game;
-    if ctx.with(|c| c.settings.note_real_game(in_game)) {
-        crate::tray::sync_tray_menu(app);
-        crate::bus::broadcast(app);
     }
 }
 
@@ -364,9 +347,8 @@ pub fn apply_overlay_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool)
         return;
     };
     let peek = ctx.overlay_peek();
+    let locked = ctx.read_settings(|c| c.settings.click_through_locked());
     ctx.with(|c| {
-        // U2：生效值（首启预览期间临时解锁）
-        let locked = c.settings.click_through_locked();
         c.overlay_ignoring =
             policy::overlay_ignore_from_request(locked, peek, ignore, c.overlay_ignoring);
     });
@@ -545,7 +527,7 @@ fn click_through_tick_with<R: tauri::Runtime>(
     if !geom.is_some_and(|g| g.visible) {
         return;
     }
-    let locked = ctx.with(|c| c.settings.click_through_locked());
+    let locked = ctx.read_settings(|c| c.settings.click_through_locked());
     // D-12：锁定态只在按住 Alt 时才需要光标；没按就连 GetCursorPos 都省掉
     let alt = locked && read_alt();
     let cursor = if locked && !alt { None } else { read_cursor() };
@@ -678,8 +660,11 @@ mod tests {
             serde_json::Value::Bool(locked),
         );
         patch.insert("onboardingDone".to_string(), serde_json::Value::Bool(true));
-        ctx.with(|c| c.settings.set_deferred(&patch));
-        assert_eq!(ctx.with(|c| c.settings.click_through_locked()), locked);
+        ctx.with_settings_mut(|c| c.settings.set_deferred(&patch));
+        assert_eq!(
+            ctx.read_settings(|c| c.settings.click_through_locked()),
+            locked
+        );
     }
 
     fn ignoring(ctx: &AppContext) -> (bool, Option<bool>) {

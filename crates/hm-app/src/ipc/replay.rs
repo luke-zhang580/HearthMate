@@ -10,8 +10,9 @@
 //! （卡组码解码与卡组库存储不另起一套）。命令体都在阻塞线程池里跑，不持 `Ctx` 锁做 IO。
 //!
 //! 回放单次就可能解压 + 重放上百 MiB（审阅 A07），`get-match-replay` 另过
-//! [`crate::replay_gate::ReplayGate`]：同一（战绩键, 界面语言）的并发请求合并成一次计算，全局同时在跑的
-//! 不超过 [`crate::replay_gate::REPLAY_MAX_CONCURRENT`]，排到时已无人等待就不开工。闸挂在 `AppContext`
+//! [`crate::replay_gate::ReplayGate`]：同一（战绩键, 界面语言, 卡库修订号）的请求合并成一次计算。
+//! 同时执行不超过 [`crate::replay_gate::REPLAY_MAX_CONCURRENT`]，在途至多 8 路，超出直接回 `busy`；
+//! 排到时已无人等待就不开工。闸挂在 `AppContext`
 //! 上，本体在顶层叶子模块 `replay_gate`（不放 `ipc` 里，免得 context → ipc 的边把模块绕成环）。
 
 // 命令返回 `Result<回包, ()>`：失败一律走 `IpcReply::Failed` 信封，`Err` 只在阻塞体 panic 时出现。
@@ -42,21 +43,29 @@ pub async fn get_match_replay(
         return Ok(SharedReply(Arc::new(IpcReply::Failed(denied))));
     }
     let key = validate::parse_match_key(key.as_ref());
-    // 界面语言与它的整本字典：取一份就出锁（`Ctx` 锁可能被追赶解析长占，所以也放进阻塞线程池取），
-    // 重放与写战报都在锁外。语言进合并键：同一战绩不同语言的战报不能互相顶替。
-    let (lang, dict) = crate::ipc::blocking(app.clone(), |app| {
-        app.state::<AppContext>()
-            .with(|c| (c.i18n.lang().to_owned(), c.i18n.all()))
+    // 排队前捕获字典与卡库；合并键使用这份快照的修订号，任务开工时不再改取新库。
+    let (lang, dict, cards_revision, cards) = crate::ipc::blocking(app.clone(), |app| {
+        let ctx = app.state::<AppContext>();
+        let (lang, dict) = ctx.read_settings(|c| (c.i18n.lang().to_owned(), c.i18n.all()));
+        let (revision, cards) = ctx.stores().cards_snapshot_with_revision();
+        (lang, dict, revision, cards)
     })
     .await?;
     let gate = app.state::<AppContext>().replay_gate().clone();
-    let merge_key = (key.clone(), lang);
-    gate.run(merge_key, move || {
-        let stores = app.state::<AppContext>().stores();
-        match_replay_payload(&stores, &dict, &key)
-    })
-    .await
-    .map(SharedReply)
+    let merge_key = (key.clone(), lang, cards_revision);
+    match gate
+        .run(merge_key, move || {
+            let stores = app.state::<AppContext>().stores();
+            match_replay_payload(&stores, cards, &dict, &key)
+        })
+        .await
+    {
+        Ok(reply) => Ok(SharedReply(reply)),
+        Err(crate::replay_gate::ReplayGateError::Busy) => {
+            Ok(SharedReply(Arc::new(IpcReply::failed("busy"))))
+        }
+        Err(crate::replay_gate::ReplayGateError::Failed) => Err(()),
+    }
 }
 
 /// `get-match-replay` 的业务体（与命令分开，便于用真存储做行为测试）。
@@ -64,6 +73,7 @@ pub async fn get_match_replay(
 /// `dict` 是当前界面语言的 `locales` 字典（文字战报的模板来源）。
 pub(crate) fn match_replay_payload(
     stores: &Stores,
+    cards: Arc<hm_data::cards::CardsDb>,
     dict: &Value,
     record_key: &str,
 ) -> IpcReply<MatchReplayReply> {
@@ -84,7 +94,7 @@ pub(crate) fn match_replay_payload(
             return IpcReply::failed("io");
         }
     };
-    let cards = crate::engine::SharedCards(stores.cards_snapshot());
+    let cards = crate::engine::SharedCards(cards);
     let mut vm = hm_core::replay::replay_power_lines(snippet.lines(), Box::new(cards));
     vm.truncated = snippet.meta.truncated.then_some(true);
     let template = |key: &str| dict.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -125,13 +135,14 @@ pub async fn get_meta_decks(
 ///
 /// 云统计关着直接回 `disabled`，**一个请求都不发**（D-11「关掉云统计即不请求」）。
 pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> IpcReply<MetaDecksReply> {
-    let mut round = stores.cloud_working_copy();
-    if !round.service.enabled {
-        return IpcReply::failed("disabled");
-    }
-    let http = stores.http();
-    let Some(load) = round.service.constructed_meta_decks(&*http, format) else {
-        return IpcReply::failed("unavailable");
+    let load = match stores.cloud().query_meta_decks(
+        format,
+        stores.http().as_ref(),
+        hm_data::clock::Clock::System.now_ms(),
+    ) {
+        Err(_) => return IpcReply::failed("disabled"),
+        Ok(None) => return IpcReply::failed("unavailable"),
+        Ok(Some(load)) => load,
     };
     let data = hm_core::types::MetaDecksVM {
         decks: load.decks,
@@ -162,7 +173,12 @@ mod tests {
 
     /// `get-match-replay` 的线上形状（回包类型化后照旧按 JSON 断言）。
     fn match_replay_payload(stores: &Stores, dict: &Value, record_key: &str) -> Value {
-        wire(&super::match_replay_payload(stores, dict, record_key))
+        wire(&super::match_replay_payload(
+            stores,
+            stores.cards_snapshot(),
+            dict,
+            record_key,
+        ))
     }
 
     /// `get-meta-decks` 的线上形状。
@@ -221,6 +237,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let stores = test_stores(dir.path());
         let key = stage_real_snippet(&stores);
+        let captured = stores.cards_snapshot();
         let out = match_replay_payload(&stores, &zh_dict(), &format!("source:{key}"));
         assert_eq!(out["ok"], Value::Bool(true), "{out}");
         let replay = &out["replay"];
@@ -243,6 +260,29 @@ mod tests {
         assert_eq!(out["error"], Value::Null);
         let back: IpcReply<MatchReplayReply> = serde_json::from_value(out.clone()).expect("读回");
         assert_eq!(wire(&back), out);
+        // 排队期间换库：重放仍使用入队时捕获的那一份，不能把新内容挂在旧修订号的合并键下。
+        let visible_card = turns
+            .iter()
+            .find_map(|turn| {
+                [
+                    "/me/board/0/cardId",
+                    "/opp/board/0/cardId",
+                    "/me/played/0/cardId",
+                    "/opp/played/0/cardId",
+                ]
+                .iter()
+                .find_map(|path| turn.pointer(path).and_then(Value::as_str))
+            })
+            .expect("真实片段里有已显示的卡牌");
+        crate::stores::test_load_cards(
+            &stores,
+            &serde_json::json!([
+                {"id": visible_card, "dbfId": 900001, "name": "updated-while-queued", "cost": 0}
+            ]),
+        );
+        let queued =
+            super::match_replay_payload(&stores, captured, &zh_dict(), &format!("source:{key}"));
+        assert_eq!(wire(&queued), out, "已捕获的卡库决定本次重放结果");
         assert!(matches!(back, IpcReply::Data(_)));
     }
 
@@ -275,8 +315,13 @@ mod tests {
         );
         // 失败信封与原 `reply::err` / `not_found` 同字节
         assert_eq!(
-            serde_json::to_string(&super::match_replay_payload(&stores, &dict, "legacy:abc"))
-                .expect("序列化"),
+            serde_json::to_string(&super::match_replay_payload(
+                &stores,
+                stores.cards_snapshot(),
+                &dict,
+                "legacy:abc"
+            ))
+            .expect("序列化"),
             r#"{"ok":false,"error":"notfound"}"#
         );
     }
@@ -317,12 +362,7 @@ mod tests {
             cloud_stats_enabled: true,
             ..SettingsSnapshot::default()
         });
-        let base = stores
-            .cloud_working_copy()
-            .service
-            .endpoints_base()
-            .trim_end_matches('/')
-            .to_string();
+        let base = hm_data::cloud::endpoints::default_cloud_endpoints().base;
         let url = format!(
             "{base}/constructed/stats/decks/standard/legend-diamond/last-patch/overview-from-hourly.gz.json"
         );

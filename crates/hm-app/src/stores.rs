@@ -1,171 +1,66 @@
-//! 存储装配（`archive/electron-ts:src/main/mainBoot/{bootStores,bootStats,bootArena}.ts` 的 Rust 对位）。
+//! 宿主持久化与数据服务的编排入口。
 //!
-//! # 1. TS → Rust 对应表
+//! `Stores` 独立于设置状态与窗口壳层；引擎由 `EngineHost` 专用线程拥有。
+//! 开档只装本地存储与索引，卡库下载、竞技场历史修复、云刷新由 `store_tasks` 在窗口就绪后调度。
+//! `ArenaService` / `CardsService` / `CloudService` / `MatchService` 持有领域状态与发布缓存；宿主调度任务与跨领域派生。
 //!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `bootStores.initAppStores` | [`Stores::open`] |
-//! | `bootStores.loadCardsOnReady` | [`load_cards_on_ready`](crate::store_tasks::load_cards_on_ready) |
-//! | `bootStores.runDeferredStoreBoot`（Arena.log 一次性修复） | [`run_deferred_store_boot`](crate::store_tasks::run_deferred_store_boot) |
-//! | `bootStats.initStatsServices` | [`Stores::open`] 的 meta / 原型 / 云统计三段 |
-//! | `bootArena.initArenaParser` 的事件体 | [`Stores::on_arena_event`] |
-//! | `bootArena.flushArenaQueueDeckCodes` | [`Stores::flush_arena_queue_codes`] |
-//! | `bootTracker` 的 `onMatch` 体 | [`Stores::on_match`] |
-//! | `mainCloud.syncCloudStats` / `refreshCloudStats` | [`sync_cloud_stats`](crate::store_tasks::sync_cloud_stats) / [`refresh_cloud_stats_blocking`] |
-//! | `mainCloud.refreshBgLeaderboard` | [`spawn_leaderboard_loop`](crate::store_tasks::spawn_leaderboard_loop) |
-//! | `mainIntegrations.applyProxySettings` | [`Stores::apply_proxy`] |
-//! | `main.ts:storeIssuesOf` | [`Stores::store_issues`] |
-//! | `main.ts:buildCloudState` | [`Stores::cloud_shard`] |
+//! 卡库分工作库和不可变发布快照：加载者在 `CardsService` 内串行，下载/写盘在卡库内容锁外，
+//! 换索引后一次发布 `(revision, Arc<CardsDb>)`。引擎与分析请求读取发布快照。
+//! 云刷新先取工作副本，放锁出网，再核对配置代际提交；关掉云统计会使旧在途结果失效。
 //!
-//! # 2. 打开顺序（顺序不能乱；源自 TS `bootStores.ts`，只在 `archive/electron-ts`，以下列表为准）
+//! 锁顺序由 [`crate::lock_order::LockRank`] 定义，debug 下取锁前检查。
+//! 主要嵌套边是：广播器依次采样数据；archetypes → memo。战绩内部写入闸与发布槽由服务拥有，热帧只借发布槽。
+//! 云状态与 meta 由服务一次提交，宿主只借不可变快照。存储问题与 memo 为叶子。品质写盘经 quality_io 串行，
+//! 短持 quality 准备/完成作业，IO 在内容锁外。竞技场服务内部锁只向其自身状态与只读快照收口，
+//! 不回调宿主锁。设置内容、ShellState、FrameHub 与状态流订阅表各自短持，帧装配依次采快照。
 //!
-//! 1. `CardsDb`（缓存目录 `<userData>/cards`，随包快照目录 `<appPath>/data`）
-//!    → 衍生卡关系（用户目录优先）→ Firestone 包；
-//! 2. `MatchStore`（`matches.json` + `pending-matches.json`）；
-//! 3. `DeckLibrary`（`decks.json`）；
-//! 4. `ArenaStore`（`arena.json`，稀有度查询接卡库）；
-//! 5. `QualityStore`（`quality.json`，TS 里在 `bootTracker` 里建，Rust 侧统一收到这里）；
-//! 6. `CardArtCache`（`<userData>/cards/art`）；
-//! 7. `MetaStatsDb`（用户目录 → 内置模板，`metaDemoMode` 决定内置样本上不上屏）；
-//! 8. `ArchetypeDb`（同上优先级）；
-//! 9. `CloudStatsService`（`<userData>/cloud-cache`，端点 = 内置 + Firestone 解包 + 用户覆盖文件）。
+//! 不得持任何存储锁等待引擎命令或请求同步广播：引擎可能经 QualityBridge/ArchetypeBridge
+//! 查询本地数据，反向等待会形成跨线程死锁。阻塞网络与文件作业放专用线程或 spawn_blocking。
+//! 小锁只做内存交换，不能跨网络；大数据计算在取得快照后放锁进行。
 //!
-//! 一次性修复（`arena-repaired-v3`）与卡库下载都**不在**这条同步链路上：
-//! 前者走 [`run_deferred_store_boot`](crate::store_tasks::run_deferred_store_boot)，后者走 [`load_cards_on_ready`](crate::store_tasks::load_cards_on_ready)，都在开窗之后。
-//!
-//! # 3. 锁模型
-//!
-//! [`Stores`] **不在** [`crate::context::Ctx`] 的互斥锁里——那把锁的约定是「锁内不做 IO」，
-//! 而这里每个存储调用都可能读写磁盘。命令体的写法是：
-//!
-//! ```text
-//! let stores = ctx.stores();                 // Arc 克隆，无锁
-//! let page = stores.with_matches(|m| m.page(..));  // 只锁这一个存储
-//! ```
-//!
-//! 每个存储各一把锁（共 25 把），外加 `AppContext` 上的六把（设置命令串行闸、广播锁、引擎槽排在最前，
-//! `Ctx` 与 FrameHub 发布槽排在最后，IR2-A-08；状态流 Channel 订阅表紧挨在 `Ctx` 之前，w0-channel），
-//! **锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
-//! 秩由 [`crate::lock_order::LockRank`] 给出，debug 构建里反序取锁（含同一把锁重入）直接 panic。
-//! 「持着它还会取」一栏是现存的**全部**嵌套边；要新增嵌套，先改这张表与 `LockRank`
-//! （`lock_order::tests::stores_doc_table_matches_rank_order` 核对两边一致）。
-//!
-//! <!-- lock-order:begin -->
-//! | 秩 | 字段 | 类型 | 持着它还会取（出处） |
-//! | --- | --- | --- | --- |
-//! | 1 | `settings_serial` | `Mutex<()>`（`AppContext` 上，AR-01） | `Ctx`、各存储、引擎；`StreamerFlush` 同步推帧 → `broadcast`（`set-setting` / `set-lang` 的副作用） |
-//! | 2 | `broadcast` | `Mutex<Broadcaster>`（`AppContext` 上，AR-14） | 帧装配：全部存储锁（`DataPlane::collect`）→ `engine` → `ctx` → `frame_hub`，**依次**取、不嵌套（`app::serial_frame`）；投递：`frame_channels`（w0-channel） |
-//! | 3 | `engine` | `Mutex<Option<Engine>>`（`AppContext` 上的引擎槽，不在 `Stores` 里；S5） | `quality`（`QualityBridge`）、`archetypes` 读锁（`ArchetypeBridge`）：Tracker 在引擎锁内经桥查品质 / 原型；`frame_hub`（写完发布事实） |
-//! | 4 | `cards_load_gate` | `Mutex<()>` | `cards` 写锁（hm-data 分段加载 `load_cards_phased` 一族，经带秩的 `RankedCards`，IR2-A-08）；`cards` 读锁 + `cards_ro` 写锁（`refresh_cards_snapshot` 派生并发布只读快照，A2-14） |
-//! | 5 | `matches` | `Mutex<MatchStore>` | `issue_board`（`with_matches` 发布存档问题快照，B4-02） |
-//! | 6 | `spill` | `Mutex<PendingMatchSpill>` | `queue`（`persist_queue`：持 spill 取队列快照、回写 `spill_error`，写序与快照序一致，IR2-A-13） |
-//! | 7 | `queue` | `Mutex<PendingQueue>` | — |
-//! | 8 | `sidecar_enrich` | `Mutex<Vec<PendingSidecarEnrichment>>` | — |
-//! | 9 | `arena_mem_deck` | `Mutex<ArenaMemoryDeckApply>` | `arena`（去重后投权威牌集）、`arena_frame_stats`（有变化时发布帧计数快照，C1-10） |
-//! | 10 | `arena_io` | `Mutex<()>` | `arena`（落盘串行闸：短持 `arena` 取快照 → 锁外写盘 → 短持 `arena` 记账，IR2-H-03） |
-//! | 11 | `arena` | `Mutex<ArenaStore>` | `cards` 读锁（`ArenaStore` 经 `CardsRarity` 查稀有度） |
-//! | 12 | `deck_lib` | `Mutex<DeckLibrary>` | — |
-//! | 13 | `quality_io` | `Mutex<()>` | `quality`（落盘串行闸：短持 `quality` 取作业 → 锁外写盘 → 短持 `quality` 记账，C1-06） |
-//! | 14 | `quality` | `Mutex<QualityStore>` | — |
-//! | 15 | `cards` | `Arc<RwLock<CardsDb>>` | `cloud_state` 读锁（`build_arena_run_rows` / `build_arena_offer`） |
-//! | 16 | `cards_ro` | `RwLock<Arc<CardsDb>>` | —（只取 / 换 `Arc`） |
-//! | 17 | `cloud_config` | `Mutex<CloudConfig>` | `cloud`、`cloud_state` 写锁、`meta` 写锁（`commit_cloud_round` / `apply_cloud_settings`） |
-//! | 18 | `meta` | `RwLock<MetaStatsDb>` | — |
-//! | 19 | `archetypes` | `RwLock<ArchetypeDb>` | `cloud_state` 读锁（`cloud_shard` 未命中时的构建） |
-//! | 20 | `cloud` | `Mutex<CloudStatsService>` | — |
-//! | 21 | `cloud_state` | `RwLock<CloudState>` | — |
-//! | 22 | `art` | `Mutex<CardArtCache>` | — |
-//! | 23 | `official` | `Mutex<OfficialImagesCache>` | —（只查缓存 / 写回；出网在锁外：`lookup` → 放锁 `run` → `commit`，A15） |
-//! | 24 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
-//! | 25 | `arena_frame_stats` | `Mutex<Option<ArenaDeckFrameStats>>` | **叶子**：只存 / 取侧车牌集帧计数快照（C1-10：状态帧不再在 `Ctx` 内取进程级锁） |
-//! | 26 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
-//! | 27 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
-//! | 28 | `frame_channels` | `Mutex<FrameChannels>`（`AppContext` 上的状态流每窗 Channel 订阅表，w0-channel） | **叶子**：只做 Channel 投递 / 换表项。投递时持着 `broadcast` 取它（`bus::dispatch_via`，正序）；订阅命令 / 关窗 / 页面重载摘除时不持任何锁；排在 `ctx` 之前——`Ctx` 锁内不得碰它 |
-//! | 29 | `ctx` | `Mutex<Ctx>`（`AppContext.inner`，IR2-A-08） | **叶子**：锁内不做 IO、不取存储 / 引擎 / 广播锁 / 订阅表（设置到达序的内部小锁不进秩系统） |
-//! | 30 | `frame_hub` | `RwLock<Arc<T>>`（FrameHub 的两个发布槽，IR2-A-08） | **叶子**：只换 / 克隆 `Arc` |
-//! <!-- lock-order:end -->
-//!
-//! 为什么连「两边都只是读锁」的反序也不行（A2-04 = C1-02）：std `RwLock` 写优先，有写者排队时
-//! 新读者也要等。于是「T1 持 A 读、等 B 读」+「T2 持 B 读、等 A 读」+ A、B 上各一个排队写者
-//! 即成环；生产里写者常驻（每帧 `flush_now` 的 [`Stores::schedule_constructed_refresh`]、
-//! 竞技场期间的 [`ensure_arena_class_stats`](crate::store_tasks::ensure_arena_class_stats)、卡库下载 / 切语言）。旧实现的两处反序——
-//! `arena_runs_view` 持 `memo` 构建（构建里读 `cloud_state`）对 `cloud_shard` 持 `cloud_state`
-//! 取 `memo`、`build_arena_run_rows` 先 `cloud_state` 后 `cards` 对 `build_arena_offer` 先 `cards`
-//! 后 `cloud_state`——都已按上表改正，每帧那两个写者也改成「先读锁比较、真要改才取写锁」。
-//!
-//! 与 `Stores` 之外的锁：引擎槽 → `quality` / `archetypes`（Tracker 在引擎锁内经
-//! [`QualityBridge`] / [`ArchetypeBridge`] 取；S5 之前这条边是 `Ctx` → 存储）；反过来
-//! **持着任何存储锁都不得取引擎、也不得取广播锁**（两者排在全部存储锁之前，debug 构建断言；
-//! IR2-A-08 之前广播锁不在秩系统里，「存储锁 → 同步推帧」这种环不会被报出来）。`Ctx` 是叶子：
-//! 持着它取任何存储锁 / 引擎 / 广播锁都会被断言；存储锁内进 `Ctx` 在秩上是正序，但仍按约定不做
-//! （存储锁内常有 IO，会把 `Ctx` 一起拖住）。所以 `quality` 锁内不做 IO：品质档案的写盘（durable）
-//! 在锁外，由 `quality_io` 串行（C1-06）。
-//!
-//! 云统计三把锁（AR-01 / FN-D-02）：`cloud_config`（开关 / 切片 / 代际）与 `cloud`（服务本体）
-//! **都不跨网络持有**——一轮刷新是「持 `cloud` 取工作副本 → 锁外出网 → 持 `cloud_config`
-//! 核对代际后提交进 `cloud` / `cloud_state` / `meta`」。改云设置只动 `cloud_config` 与 `cloud_state`，
-//! 不再等在服务锁上。
-//!
-//! 锁被毒化时一律 `into_inner()` 继续用（与 [`crate::context::AppContext::with`] 同口径）：
-//! 存储本身在 panic 之后仍是一致的，丢掉整个存储反而更糟。
-//!
-//! **阻塞网络**：`hm_data::net::HttpClient` 是阻塞接口，所有走网的调用
-//! （卡库下载 / 云统计 / 卡图回源 / 官网品质图）必须在 `spawn_blocking` 或专用线程里跑，
-//! 不能占着 tokio 的工作线程。
-//!
-//! # 4. 给引擎侧（`engine.rs` / `ipc/deck.rs` / `memory.rs`）的接口清单
-//!
-//! | 入口 | 用途 |
-//! | --- | --- |
-//! | [`Stores::cards`] | `Arc<RwLock<CardsDb>>`：Tracker 建索引 / 查名字，读走 `read()` |
-//! | [`Stores::on_match`] | Tracker 的 `onMatch` 投递（落库 → 重试队列 → revision → 竞技场归属） |
-//! | [`Stores::replay_pending_matches`] | 上次退出时 spill 的战绩重投（接线完成后调一次） |
-//! | [`Stores::on_arena_event`] | `Arena.log` 解析器的事件入口（含 contains 静默窗口） |
-//! | [`Stores::flush_arena_contains`] | 静默窗到期时提交牌集快照（由 [`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 驱动） |
-//! | [`Stores::apply_memory_arena_deck`] | 内存侧车的权威牌集 / 礼包子卡候选 |
-//! | [`Stores::bind_arena_queue_deck`] | 竞技场开局码 → 轮次绑定（`decks.onQueued`） |
-//! | [`Stores::with_quality`] | Tracker 的品质档案 |
-//! | [`Stores::with_arena`] / [`Stores::with_matches`] | 其余直接借用 |
-//! | [`Stores::bump_arena_revision`] | 改了竞技场数据后抬版本号（`arenaRevision` 进状态帧） |
-//!
-//! 竞技场事件与内存候选**只经这两个入口**进 `ArenaStore`，引擎不直接持有存储。
+//! 战绩链路由 `on_match` 追加 WAL，失败进入有界重试/持久化队列；侧车补录保留开局时的来源与
+//! 清除代次。`drain::deliver_drain` 统一投递实时与追赶产出，退出时先排空已接受的引擎命令。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
-use std::sync::{Arc, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, MutexGuard, RwLockReadGuard, RwLockWriteGuard};
 
 use indexmap::IndexMap;
-use serde_json::{json, Value};
+use serde_json::Value;
 
+use hm_core::ipc::ArenaRunRow;
 use hm_core::log::arena::ArenaEvent as CoreArenaEvent;
 use hm_core::types::StoreIssue;
 use hm_data::archetypes::db::ArchetypeDb;
-use hm_data::arena::repair::{apply_arena_event, ARENA_REPAIR_FLAG};
-use hm_data::arena::runs::arena_mode_from_game_type;
-use hm_data::arena::store::{ArenaStore, ArenaStoreOptions, RarityLookup};
+use hm_data::arena::repair::ARENA_REPAIR_FLAG;
+use hm_data::arena::service::{ArenaMatchRow, ArenaRunsRequest, ArenaService};
+pub use hm_data::arena::service::{ArenaOfferInput, ArenaRunsView, ARENA_DRAFT_FLUSH_COALESCE_MS};
+#[cfg(test)]
+use hm_data::arena::store::ArenaStore;
+use hm_data::arena::view::ArenaViewBuilder;
 use hm_data::art::cache::CardArtCache;
 use hm_data::cards::db::{CardsDb, CardsDbOptions};
 use hm_data::cards::official::OfficialImagesCache;
-use hm_data::clock::{Clock, LocalTz};
-use hm_data::cloud::orchestrate::{CloudRefreshOutcome, CloudRetryState, CloudRoundAction};
-use hm_data::cloud::parse::{
-    ArenaCardCloudStat, ArenaClassCloudStat, BgHeroCloudStat, CloudFetchSizes,
-    ConstructedArchetypeCloudStat, ConstructedSelection, CLOUD_CACHE_TTL_MS,
+use hm_data::cards::service::CardsService;
+#[cfg(test)]
+use hm_data::cards::service::{
+    CARDS_CATCHUP_INTERVAL_MS, CARDS_CATCHUP_PATIENCE_MS, CARDS_CATCHUP_SLOW_INTERVAL_MS,
 };
+use hm_data::clock::{Clock, LocalTz};
+use hm_data::cloud::parse::{ArenaCardCloudStat, ArenaClassCloudStat, ConstructedSelection};
+#[cfg(test)]
+use hm_data::cloud::runtime::{ArenaClassFetch, ARENA_CLASS_FETCH_COOLDOWN_MS};
+use hm_data::cloud::runtime::{CloudConfig, CloudService, CloudSnapshot};
+pub use hm_data::cloud::runtime::{CloudState, ConstructedInput};
 use hm_data::cloud::service::{CloudStatsOptions, CloudStatsService};
 use hm_data::cloud::slices::CloudSlice;
-use hm_data::decklib::DeckLibrary;
-use hm_data::matches::pending::{
-    classify_match_write_failure, counts_toward_attempts, enqueue_pending_sidecar_enrichment,
-    partition_sidecar_enrichment, pending_match_key, rank_for_format, revive_parked_matches,
-    should_enqueue_sidecar_enrichment, sidecar_enrich_kind_for, stamp_sidecar_enrichment,
-    FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome, PendingContext, PendingMatchSpill,
-    PendingMatchWrite, PendingSidecarEnrichment, SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS,
-    MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE, SIDECAR_ENRICH_MAX_AGE_MS,
-    SIDECAR_ENRICH_PENDING_CAP,
-};
-use hm_data::matches::record::{match_record_key, sanitize_match_record};
-use hm_data::matches::store::{MatchStore, MatchStoreOptions};
+use hm_data::decklib::{DeckLibrary, DeckLibraryReader};
+use hm_data::matches::pending::PENDING_MATCHES_FILE;
+pub use hm_data::matches::service::MatchLanded;
+use hm_data::matches::service::{MatchService, MatchSnapshot};
+#[cfg(test)]
+use hm_data::matches::store::MatchStore;
+use hm_data::matches::store::MatchStoreOptions;
 use hm_data::meta::{MetaStatsDb, MetaStatsSource};
 use hm_data::net::http_client::HttpClient;
 use hm_data::net::policy::resolve_proxy_config;
@@ -175,7 +70,7 @@ use hm_data::net::health::{HealthTrackingHttpClient, NetHealthTracker};
 use hm_data::net::sources::{DataSourceBases, DataSourcesLoadResult};
 use hm_data::quality::QualityStore;
 
-use crate::lock_order::{read_ranked, write_ranked, LockRank, OrderedMutex, OrderedRwLock, Ranked};
+use crate::lock_order::{LockRank, OrderedMutex, OrderedRwLock, Ranked};
 
 /// 竞技场某职业的逐卡云统计表（普通 / 地下各一份；clippy::type_complexity）。
 type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
@@ -196,14 +91,8 @@ pub(crate) mod backup_quota;
 
 /// 写盘防抖 / 竞技场静默窗的驱动节拍。
 pub const STORE_FLUSH_TICK_MS: u64 = 250;
-/// 云统计固定周期（TS `CLOUD_CACHE_TTL_MS`，12 h）。
-pub const CLOUD_REFRESH_INTERVAL_MS: i64 = CLOUD_CACHE_TTL_MS;
 /// 战棋榜刷新的轮询节拍；真正该不该刷由 `bg_leaderboard_refresh_blocked` 判。
 pub const LEADERBOARD_TICK_MS: u64 = 60_000;
-/// 竞技场职业分表拉取失败（404 / 网络）后的冷却（B4-05）：旧实现失败即清在途键，
-/// 进行中的轮次存在时**每个广播帧**都重打 CDN（每次 2 个 URL）。
-pub const ARENA_CLASS_FETCH_COOLDOWN_MS: i64 = 30 * 60 * 1000;
-
 /* ───────────────────────────── 路径 ───────────────────────────── */
 
 /// 存储文件路径（TS `fsSafe.userDataFile` 的那一组）。
@@ -317,51 +206,6 @@ impl SettingsSnapshot {
 
 /* ───────────────────────────── 云内存态 ───────────────────────────── */
 
-/// `mainCloud.ts` 里散在 `AppContext` 上的云内存态。
-#[derive(Debug, Default)]
-pub struct CloudState {
-    pub bg_heroes: Option<IndexMap<String, BgHeroCloudStat>>,
-    /// WP-4C（F1-07）：战棋饰品选取后平均名次 / 选取率（Firestone，云统计开关下）
-    pub bg_trinkets: Option<IndexMap<String, hm_data::cloud::bg_trinkets::BgTrinketCloudStat>>,
-    pub arena_cards: Option<IndexMap<String, ArenaCardCloudStat>>,
-    pub arena_ug_cards: Option<IndexMap<String, ArenaCardCloudStat>>,
-    pub arena_class_normal: Option<IndexMap<String, ArenaClassCloudStat>>,
-    pub arena_class_ug: Option<IndexMap<String, ArenaClassCloudStat>>,
-    /// 职业分表（TS `cloudArenaClassNormal`）：`职业键 → 卡表`，按当前英雄职业按需拉。
-    pub arena_by_class_normal: IndexMap<String, IndexMap<String, ArenaCardCloudStat>>,
-    pub arena_by_class_ug: IndexMap<String, IndexMap<String, ArenaCardCloudStat>>,
-    /// 在途的职业分表拉取键（`职业@时间切片`）；空 = 没有在跑的。
-    pub arena_class_fetch_key: String,
-    /// 职业分表拉取失败的时刻（B4-05）：键 `arena|职业@时间切片` / `underground|…`，
-    /// [`ARENA_CLASS_FETCH_COOLDOWN_MS`] 内不再出网。
-    pub arena_class_failed_at: IndexMap<String, i64>,
-    pub archetypes: Option<IndexMap<String, ConstructedArchetypeCloudStat>>,
-    pub constructed_loaded: bool,
-    pub constructed_format: String,
-    pub constructed_selection: Option<ConstructedSelection>,
-    /// TS `cloudConstructedDeckKey`：牌表 + 切片 + 环境 + 职业的合成键。
-    pub constructed_deck_key: String,
-    /// 真机缺陷 #9 诊断：已记过「构筑云统计本轮无数据」的刷新键（同一键只记一次）。
-    pub constructed_miss_logged: String,
-    /// 下一轮构筑刷新要用的入参（由引擎侧的当前卡组 / 对局推出来）。
-    pub constructed_input: ConstructedInput,
-    pub stats_updated_at: Option<f64>,
-    pub stats_fetched_at: Option<f64>,
-    pub stats_stale_at: Option<f64>,
-    pub degraded: bool,
-    pub upstream_constructed_patch: Option<String>,
-    pub arena_patch_start_ms: Option<i64>,
-    /// 最近一次拿到的竞技场发现池（非空才记；经 [`sync_engine_arena_discover`](crate::store_tasks::sync_engine_arena_discover) 挂进引擎）。
-    pub arena_discover_ids: Option<Vec<String>>,
-    pub leaderboard_rows: Vec<hm_data::cloud::leaderboard::BgLeaderboardRow>,
-    pub leaderboard_fetched_at: i64,
-    pub leaderboard_failed_at: i64,
-    /// 手上这份榜是不是 Duo 榜（B3-11：Duo 局查 `battlegroundsduo`，切模式立即重拉）
-    pub leaderboard_duo: bool,
-    /// 连续全失败次数的退避状态（TS `cloudStatsRetryFailCount`）。
-    pub retry: CloudRetryState,
-}
-
 /// [`Stores::meta_shard`] 的竞技场叠加入参（C2-04，TS `buildMetaStats(game)`）：
 /// 竞技场对局里把当前模式 + 职业的竞技场卡牌胜率叠进 `metaStats`（只覆盖 wr / wrN / wrReliable）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,65 +239,6 @@ impl CloudShardInput {
             constructed_time: settings.text("constructedTime").to_string(),
         }
     }
-}
-
-/// [`Stores::build_arena_offer`] 的入参：内存侧车那一帧的三选一候选 + 当前场景。
-#[derive(Debug, Clone, Default)]
-pub struct ArenaOfferInput {
-    /// `m_choices`（恰好 3 张才算数）。
-    pub choices: Option<Vec<String>>,
-    /// 与 `choices` 对齐的礼包子卡。
-    pub packages: Option<Vec<Vec<String>>>,
-    /// 礼包弹层里展开的子卡。
-    pub package_popup: Option<Vec<String>>,
-    /// `LoadingScreen` 的当前场景（`DRAFT` 才允许回放上一帧）。
-    pub scene: Option<String>,
-}
-
-/// 构筑云统计的入参（TS `refreshCloudStats` 开头从 tracker 取的那四项）。
-#[derive(Debug, Clone, Default)]
-pub struct ConstructedInput {
-    /// 当前卡组里 `initial > 0` 的 cardId（已排序）。
-    pub preferred_card_ids: Vec<String>,
-    /// 先后手 / 对阵切片。
-    pub mulligan: hm_data::cloud::parse::ConstructedMulliganSlice,
-    /// `standard` / `wild`。
-    pub format: String,
-    /// 我方英雄职业（`MAGE` 等）。
-    pub hero_class: String,
-}
-
-impl CloudState {
-    /// TS `stopCloudStats()` 的清空段。
-    fn reset(&mut self) {
-        let leaderboard = std::mem::take(&mut self.leaderboard_rows);
-        let fetched = self.leaderboard_fetched_at;
-        let duo = self.leaderboard_duo;
-        *self = Self::default();
-        // 榜单与云统计开关无关（战棋对局才拉），不随之清空
-        self.leaderboard_rows = leaderboard;
-        self.leaderboard_fetched_at = fetched;
-        self.leaderboard_duo = duo;
-    }
-}
-
-/// 云统计的设置面（`cloudStatsEnabled` + 切片）与提交代际。
-///
-/// 每次 [`Stores::apply_cloud_settings`] 抬一次 `generation`；锁外跑的一轮刷新在提交前核对它，
-/// 对不上就整轮作废——设置已经变了，旧切片的结果不能写进新状态。
-#[derive(Debug, Clone)]
-struct CloudConfig {
-    enabled: bool,
-    slice: CloudSlice,
-    generation: u64,
-}
-
-/// 锁外跑一轮用的工作副本（[`Stores::cloud_working_copy`]）。
-#[derive(Debug)]
-pub struct CloudRound {
-    /// 服务副本：开关与切片已按取副本那一刻的设置摆好。
-    pub service: CloudStatsService,
-    generation: u64,
 }
 
 /* ───────────────────────────── 记忆化 ───────────────────────────── */
@@ -496,27 +281,9 @@ impl Memo {
     }
 }
 
-/// 竞技场轮次视图（`get-arena-runs` 的行 + `hs.arenaSeason`，C1-04）。
-///
-/// 记忆化存 `Arc`：每帧 [`Stores::arena_season`] 只读赛季摘要与行数，命中时零深拷贝
-/// （旧实现命中也把整份轮次行 `Value` 深拷贝两遍，500 轮每帧 +73 ms）。
-#[derive(Debug)]
-pub struct ArenaRunsView {
-    /// 全部轮次行（时间正序，未按赛季过滤）。每行一个 `Arc`：重建时没变的轮直接复用上一次的行（IR2-H-01）
-    pub rows: Vec<Arc<Value>>,
-    /// 赛季摘要
-    pub season: hm_data::arena::season::ArenaSeasonRecap,
-    /// `hs.arenaSeason`（类型化，每帧直接克隆这份小对象，C1-01）
-    pub season_vm: hm_core::types::ArenaSeasonVM,
-    /// `hs.arenaRedraft`：进行中轮次处于重抽时的整副排序（WP-4D，F1-06 b）；与轮次行同一次构建
-    pub redraft: Option<hm_core::types::ArenaRedraftVM>,
-}
-
 /// 存档问题的发布快照（B4-02）。
 #[derive(Debug, Default)]
 struct IssueBoard {
-    /// `MatchStore::issues()` 的最近一份
-    matches: Vec<StoreIssue>,
     /// 本次启动「从备份恢复」的换入结论（B4-08）
     restore: Option<RestoreNotice>,
     /// 用户可编辑配置文件的有损读（IR-C-06）：文件名 → 那一条；重读时按文件替换 / 清掉。
@@ -649,24 +416,8 @@ struct StateMemo {
     meta: Memo,
     meta_sources: Memo,
     cloud: Memo,
-    /// 竞技场轮次视图（类型化 `Arc`，C1-04）
-    arena_runs: Option<(String, Arc<ArenaRunsView>)>,
-    /// 轮次视图真正重建的次数（回归测试据此断言「连续两帧不重建」）
-    arena_runs_builds: u64,
-    /// 逐轮评分的增量缓存（IR2-H-01）：随轮次视图一起换，下一次未命中时按轮复用
-    arena_rows: Option<Arc<ArenaRowCache>>,
-    /// 逐轮真正重算过的轮数累计（回归测试：选秀每抓一张只重算当前轮）
-    arena_rows_scored: u64,
-    /// 持着广播锁时发生的轮次视图重建（回归测试：锁外预热之后应恒为 0；生产构建不记）
-    arena_runs_builds_locked: u64,
-    /// 三选一评分的记忆化（IR2-H-04）：键（候选 + 当前轮 + 卡库 / 云表指纹）→ 评分
-    arena_offer: Option<(String, Option<hm_core::types::ArenaOfferVM>)>,
-    /// 三选一真正重新打分的次数（回归测试：连续两帧同输入不重算）
-    arena_offer_builds: u64,
     /// [`StoreLookups`] 的类型化缓存（`Memo` 只存 `Value`，这里存的是结构体）
     lookups: Option<(String, Arc<StoreLookups>)>,
-    /// 查表面重建时现算的牌表指纹累计（IR2-H-06 回归：追加一局只补算新行）
-    lookups_fingerprints: u64,
     /// 对阵矩阵的记忆化（IR2-H-05 ④，`archetype_ops`）：键 → 结果
     archetype_matrix: Option<(String, hm_data::archetypes::matrix::ArchetypeMatrix)>,
     /// 对阵矩阵真正重算的次数（回归测试）
@@ -675,133 +426,17 @@ struct StateMemo {
 
 /* ─────────────────── 锁外查表面（compose_frame 用） ─────────────────── */
 
-/// 战绩行在「卡组战绩 / 重逢战绩」上只用到这几列。
-#[derive(Debug, Clone)]
-pub struct MatchLite {
-    /// 落库时的卡组码；`matchesShareDeckList` 按牌表比，不是按码逐字比
-    pub deck_code: Option<String>,
-    /// `deck_code` 的牌表指纹，**在这里算一次**。
-    ///
-    /// 直接在每帧里调 `matches_share_deck_list` 的话，活动集每一行都要 base64 解码 +
-    /// 序列化两遍（`deck_list_fingerprint` 对两侧各跑一次），2000 条实测 ~22 ms/帧（release），
-    /// 而这段跑在 `Ctx` 互斥锁内。TS 侧 `withDeckRecord` 按 `(卡组码, matchesRevision)`
-    /// 记忆化，整个扫描只在换卡组或新落库时跑一次——这里用同样的口径：指纹随版本号算一次，
-    /// 帧里只剩字符串比较。
-    pub deck_fingerprint: Option<String>,
-    pub opp_name: Option<String>,
-    pub result: String,
-    /// 对局类型（IR2-I-01）：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
-    /// 卡组战绩读时按它排除；战棋「前四记 WON」也不进重逢战绩。
-    pub game_type: Option<String>,
-}
-
-impl MatchLite {
-    /// 与当前卡组是否同牌表。语义逐条对齐 `matches_share_deck_list`：
-    /// 两边都非空 → 先逐字比码，再比指纹，且**本行指纹必须存在**（解不开的码不算命中）。
-    #[must_use]
-    pub fn shares_deck_list(&self, code: &str, code_fingerprint: Option<&str>) -> bool {
-        let Some(mine) = self.deck_code.as_deref().filter(|c| !c.is_empty()) else {
-            return false;
-        };
-        if code.is_empty() {
-            return false;
-        }
-        if mine == code {
-            return true;
-        }
-        self.deck_fingerprint.is_some() && self.deck_fingerprint.as_deref() == code_fingerprint
-    }
-}
-
-/// 卡组库里一套的极简投影（[`StoreLookups::deck_lib`]，r14）：认「当前卡组是库里哪一套」只要 id、码与牌表指纹。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DeckLibLite {
-    /// `SavedDeck.id`
-    pub id: String,
-    /// `SavedDeck.code`
-    pub code: String,
-    /// `code` 的牌表指纹（`hm_core::deckstring::deck_list_fingerprint`，随卡组库版本号算一次；解不开为 `None`）
-    pub fingerprint: Option<String>,
-}
-
-/// `Ctx` 锁**外**取好的查表面：帧装配时 [`crate::app::compose_frame`] 只做纯查表。
-///
-/// 这几项的共同点是「要先有对局态才知道查什么」——卡组码、对手名、发现候选、战棋英雄
-/// 都出自 `Engine::state_snapshot`，而存储调用会读写磁盘，不能进 `Ctx` 锁。于是按版本号
-/// 在锁外整片取好（`Arc` 共享，每帧克隆是 O(1)），装配时只按键查（S5 起 `compose_frame`
-/// 本身也在引擎锁与 `Ctx` 锁之外，见 [`crate::app::serial_frame`]）。
-#[derive(Debug, Default)]
-pub struct StoreLookups {
-    /// 活动集战绩（`MatchStore::list` 的极简投影）
-    pub matches: Vec<MatchLite>,
-    /// 发现助手抽到胜率：键与 `MetaStatsDb` 内部的 `cards` 同键，查询侧复现它的归一化回退
-    pub discover_wr: IndexMap<String, (f64, Option<f64>)>,
-    /// 云端战棋英雄场均 / 前四 / 第一
-    pub bg_heroes: IndexMap<String, BgHeroCloudStat>,
-    /// 官方战棋榜（对手 MMR）
-    pub leaderboard: Vec<hm_core::bg::leaderboard::BgLeaderboardRow>,
-    /// WP-4C（F1-07）：云端战棋饰品统计（云统计关闭时为空）
-    pub bg_trinkets: IndexMap<String, hm_data::cloud::bg_trinkets::BgTrinketCloudStat>,
-    /// WP-4C（F1-07）：本机战绩派生的饰品 / 黑暗赠礼统计（单人 / Duo 分桶）
-    pub bg_offer_mine: hm_core::bg::offers::BgOfferPersonalStats,
-    /// r14：卡组库逐套的极简投影，顺序同 `deck-lib-list` 的回包（`DeckVM.libDeckId` 的数据源）
-    pub deck_lib: Vec<DeckLibLite>,
-}
-
-impl StoreLookups {
-    /// 当前卡组码在卡组库里是哪一套（TS `shared/overlay/panel.ts` `deckIndexOf` 884–893）：先认码文本相同的第一套
-    /// （常见路径），认不出再按牌表指纹认第一套（`sameDeckList`：同一张牌表的码可以有不止一种写法）；`code` 为空、
-    /// 或库里没有同牌表的一套时 `None`。`code_fingerprint` 是当前码的指纹（帧里只算一次）。
-    #[must_use]
-    pub fn deck_lib_id_of(&self, code: &str, code_fingerprint: Option<&str>) -> Option<&str> {
-        if code.is_empty() {
-            return None;
-        }
-        self.deck_lib
-            .iter()
-            .find(|d| d.code == code)
-            .or_else(|| {
-                let fp = code_fingerprint?;
-                self.deck_lib
-                    .iter()
-                    .find(|d| d.fingerprint.as_deref() == Some(fp))
-            })
-            .map(|d| d.id.as_str())
-    }
-
-    /// `MetaStatsDb::get` 的同款归一化回退：先按归一 id 查，再按原样查。
-    #[must_use]
-    pub fn discover_wr_of(&self, card_id: &str) -> Option<(f64, Option<f64>)> {
-        if card_id.is_empty() {
-            return None;
-        }
-        self.discover_wr
-            .get(hm_data::archetypes::normalize_card_id(card_id))
-            .or_else(|| self.discover_wr.get(card_id))
-            .copied()
-    }
-}
+pub use hm_data::state_view::{DeckLibLite, MatchLite, StoreLookups};
 
 /* ───────────────────────────── 版本号 ───────────────────────────── */
 
 #[derive(Debug, Default)]
 pub(crate) struct Revisions {
-    matches: AtomicI64,
-    /// 「竞技场局战绩」版本号（IR2-H-01）：竞技场轮次视图的 W-L 只看竞技场局，旧键用
-    /// `matchesRevision`，任何模式落库都整份重建。[`Stores::bump_matches_revision`] 保守地一起抬；
-    /// 确知只动了非竞技场局的路径走 [`Stores::bump_matches_revision_non_arena`]。
-    arena_matches: AtomicI64,
-    arena: AtomicI64,
-    meta: AtomicI64,
-    /// 云数据代际：每轮刷新落地、每次开关重配都 +1，供分片记忆化判「云数据变了」。
-    cloud_generation: AtomicI64,
-    /// 卡组库版本号（r14）：[`Stores::with_deck_lib_mut`] 每次改完 +1，查表面（[`Stores::state_lookups`]）据此
-    /// 重取 [`StoreLookups::deck_lib`]。
-    deck_lib: AtomicI64,
+    /// 本机原型库版本：库重新加载时推进，供云过期提示与对阵矩阵失效。
+    archetypes_revision: AtomicI64,
     /// 云统计循环的代际（CR-30）：**只在** [`sync_cloud_stats`](crate::store_tasks::sync_cloud_stats) 起新循环时 +1。
     ///
-    /// 以前循环拿 `cloud_generation` 判「自己是不是最新那条」，而每轮刷新成功都会抬
-    /// `cloud_generation` → 首轮成功后循环自行退出，12 h 周期刷新与部分失败退避全部失效。
+    /// 与数据发布版本分离：每轮统计提交不终止周期任务。
     cloud_loop_epoch: AtomicI64,
 }
 
@@ -811,47 +446,15 @@ impl Revisions {
         self.cloud_loop_epoch.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// `epoch` 这条循环是否仍是最新的（不受每轮刷新抬 `cloud_generation` 的影响）。
+    /// `epoch` 这条循环是否仍是最新的。
     pub(crate) fn cloud_loop_current(&self, epoch: i64) -> bool {
         self.cloud_loop_epoch.load(Ordering::Relaxed) == epoch
     }
 
-    /// 一轮云数据落地 / 重配后抬云数据代际（分片记忆化键）。
-    fn bump_cloud_generation(&self) {
-        self.cloud_generation.fetch_add(1, Ordering::Relaxed);
+    /// 本机原型库更新后使依赖它的派生缓存失效。
+    fn bump_archetypes_revision(&self) {
+        self.archetypes_revision.fetch_add(1, Ordering::Relaxed);
     }
-}
-
-/* ───────────────────────── 重试队列 ───────────────────────── */
-
-/// 落库失败的受控重试队列（TS `tracker` 里的 `pendingMatchWrites` / `failedMatchWrites`）。
-#[derive(Debug, Default)]
-struct PendingQueue {
-    pending: Vec<PendingMatchWrite>,
-    failed: Vec<FailedMatchWrite>,
-    spill_error: Option<String>,
-}
-
-/// [`Stores::on_match`] 的结果（调用方据此决定要不要广播）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct MatchLanded {
-    /// 是不是一条新记录（`append_unique` 的返回值）。
-    pub appended: bool,
-    /// 本条进了重试队列。
-    pub queued: bool,
-    /// 本条被判永久失败。
-    pub failed: bool,
-}
-
-/// 本次运行没能保存的对局（`HsVM.lostMatches`，C8）：只增不减，进程重启归零。
-///
-/// 两个来源都记在这里：持久化线程投递 panic 时那份 drain 里带的对局（[`Stores::note_lost_matches`]，
-/// 由 `app.rs` 的健康回调调用）、重试队列判永久失败（`invalid`）放弃的对局（`Stores::enqueue_failure`）。
-/// 不是锁、不进锁序表：两个原子量各自读写，帧里偶尔读到「计数已涨、时刻还是上一次」无妨。
-#[derive(Debug, Default)]
-struct LostMatches {
-    count: AtomicI64,
-    last_at: AtomicI64,
 }
 
 /* ───────────────────────── 品质档案桥 ───────────────────────── */
@@ -927,66 +530,23 @@ impl hm_core::tracker::ArchetypeDb for ArchetypeBridge {
     }
 }
 
-/* ───────────────────────── 卡库稀有度桥 ───────────────────────── */
-
-/// `ArenaStore` 的稀有度查询（TS `opts.rarityOf`）。
-#[derive(Debug)]
-struct CardsRarity(Arc<RwLock<CardsDb>>);
-
-impl RarityLookup for CardsRarity {
-    /// `ArenaStore` 持着 `arena` 锁调它：锁序表里 `arena` 排在 `cards` 之前。
-    fn rarity_of(&self, card_id: &str) -> Option<String> {
-        let db = read_ranked(&self.0, LockRank::Cards);
-        db.get(card_id).and_then(|c| c.rarity.clone())
-    }
-}
-
-/// 带秩的卡库写入口（IR2-A-08 ③）：hm-data 的分段加载（`load_cards_phased` 一族）经它取 `cards`
-/// 写锁，debug 构建照样记账。旧实现直接把裸 `RwLock<CardsDb>` 交给 hm-data，那几次写锁不入账，
-/// 「持着更靠后的锁去加载卡库」这种反序报不出来。
-struct RankedCards<'a>(&'a RwLock<CardsDb>);
-
-impl hm_data::cards::db::CardsDbAccess for RankedCards<'_> {
-    fn with_db<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
-        f(&mut write_ranked(self.0, LockRank::Cards))
-    }
-}
-
 /* ───────────────────────────── Stores ───────────────────────────── */
 
 /// 全部 hm-data 存储的持有者。进程内一份，放在 `AppContext` 的**锁外**。
 #[derive(Debug)]
 pub struct Stores {
     paths: StorePaths,
-    /// 工作卡库。与 hm-data 的分段加载、`ArenaStore` 的稀有度桥共用，所以是裸 `RwLock`；
-    /// 本模块内一律经 [`Stores::cards_read`] / [`Stores::cards_write`]（带秩记账）取。
-    cards: Arc<RwLock<CardsDb>>,
-    /// 不可变卡库快照（[`Stores::cards_snapshot`]）：整份换新，永不就地改。
-    cards_ro: OrderedRwLock<Arc<CardsDb>>,
-    matches: OrderedMutex<MatchStore>,
-    spill: OrderedMutex<PendingMatchSpill>,
-    queue: OrderedMutex<PendingQueue>,
-    /// 侧车补录队列（TS `mainIntegrations.pendingSidecarEnrichment`，进程内有效，CR-22）：
-    /// 落库时侧车还没读到 MMR / 段位的近期对局，等后续内存帧补写。
-    sidecar_enrich: OrderedMutex<Vec<PendingSidecarEnrichment>>,
-    /// 内存侧车牌集的去重状态与帧计数（C1-10，原 `memory` 里的进程级 static）：
-    /// 每份存储各一份，同进程的多份存储（并行单测）不再共用一份去重指纹。
-    arena_mem_deck: OrderedMutex<crate::arena_mem_deck::ArenaMemoryDeckApply>,
-    /// 竞技场档案的落盘串行闸（IR2-H-03）：写盘在 `arena` 锁外，两次落盘作业不得交错
-    /// （旧作业晚于新作业落地会把盘上内容写回旧版）
-    pub(crate) arena_io: OrderedMutex<()>,
-    arena: OrderedMutex<ArenaStore>,
+    cards: CardsService,
+    matches: MatchService,
+    /// 竞技场状态、IO、静默窗、侧车去重、修订号与评分缓存由具体领域服务持有。
+    arena: ArenaService,
     deck_lib: OrderedMutex<DeckLibrary>,
+    deck_lib_reader: DeckLibraryReader,
     /// 品质档案的落盘串行闸（C1-06）：写盘在 `quality` 锁外，两次落盘作业不得交错
     quality_io: OrderedMutex<()>,
     quality: OrderedMutex<QualityStore>,
-    meta: OrderedRwLock<MetaStatsDb>,
     archetypes: OrderedRwLock<ArchetypeDb>,
-    /// 云统计开关 / 切片 / 代际（AR-01 / FN-D-02 的独立小锁，从不跨 IO 持有）。
-    cloud_config: OrderedMutex<CloudConfig>,
-    /// 服务本体：只在「取工作副本」与「提交一轮」时短持，出网在副本上做。
-    cloud: OrderedMutex<CloudStatsService>,
-    cloud_state: OrderedRwLock<CloudState>,
+    cloud: CloudService,
     art: OrderedMutex<CardArtCache>,
     /// 卡图缓存根目录（不可变：协议处理器算路径不取锁，AR-03）。
     art_root: PathBuf,
@@ -996,51 +556,14 @@ pub struct Stores {
     http: OrderedRwLock<HttpSlot>,
     /// 上一次比对系统代理签名的时刻（B4-07；节流，免得每张卡图都读一遍注册表）。
     proxy_checked_at: AtomicI64,
-    /// 存档问题快照（B4-02）：`with_matches` 见到 issues 变了才发布，
-    /// 每帧的 [`Stores::store_issues`] 只读它，不再取 `matches` 锁（分页持锁时广播不被挡）。
+    /// 配置与恢复问题；战绩问题由 MatchService 的发布快照提供。
     issue_board: OrderedMutex<IssueBoard>,
-    /// 侧车牌集帧计数的已发布快照（C1-10，原 `memory::PUBLISHED_FRAME_STATS`）：叶子。
-    /// 帧装配在数据面里读它（[`crate::app::DataPlane::collect`]，`Ctx` 锁外）。
-    arena_frame_stats: OrderedMutex<Option<crate::arena_mem_deck::ArenaDeckFrameStats>>,
-    /// `issue_board.matches` 对应的 [`MatchStore::issues_revision`]。
-    matches_issue_rev: std::sync::atomic::AtomicU64,
-    /// 「清除全部战绩」的代次（NEW-core-data-01）：[`Stores::clear_matches`] 清零轮次胜负快照时，在同一段
-    /// `arena` 锁内加一；[`Stores::settle_arena_run_tallies`] 取活动集投影**之前**记下它，回 `arena` 锁写入时
-    /// 核对——变了就说明手里的投影可能是清除前的，整批作废。不是锁，不进锁序表。
-    ///
-    /// NEW-r8-data-integ-05：`clear_all` 成功时在同一段 `matches` 锁内也加一；重投批次
-    /// （[`Stores::retry_pending_matches`] / [`Stores::replay_pending_matches`]）取出时记下，每条落库前在
-    /// `matches` 锁内核对，变了就丢弃（清除之后不再「复活」清除前的待重投战绩）。
-    matches_clear_epoch: std::sync::atomic::AtomicU64,
     memo: OrderedMutex<StateMemo>,
     pub(crate) revisions: Revisions,
-    /// 本次运行没能保存的对局（C8，`hs.lostMatches`）。
-    lost_matches: LostMatches,
-    /// 竞技场 contains 静默窗到期时刻；0 = 没有在跑的窗口。
-    arena_contains_due: AtomicI64,
-    /// 卡库加载者之间的互斥（AR-02）：`load` / `refresh_*` 分段执行、写锁只在换索引时短持，
-    /// 两个加载者交错会互相覆盖，所以加载者之间串行——**读者不经过这把锁**。
-    /// 锁序在 `cards` 之前。
-    cards_load_gate: OrderedMutex<()>,
     /// 卡库下载 / 云刷新是否已经在跑（避免叠任务）。
     pub(crate) cards_loading: AtomicBool,
-    pub(crate) cloud_refreshing: AtomicBool,
-    /// 构筑卡组刷新的合并到期时刻（epoch ms）；0 = 没有排队的。
-    constructed_due: AtomicI64,
-    /// 卡库正文下载进度（C2-06）：已收字节 / 总字节；-1 = 没有在下载 / 总长未知。
-    cards_dl_received: AtomicI64,
-    cards_dl_total: AtomicI64,
-    /// 进度变了、还没广播过（[`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 每拍取走一次，下载期间 ≤4 帧/s）。
-    cards_dl_dirty: AtomicBool,
-    /// 竞技场 / 品质写盘失败后的退避（B4-11）。
+    /// 品质写盘失败后的退避；竞技场退避由 ArenaService 管理。
     flush_backoff: FlushBackoff,
-    /// 最近一局的游戏客户端 build（Power.log `BuildNumber`，B2-09）；0 = 未知。
-    game_build: AtomicI64,
-    /// 为追游戏 build 自动刷新卡库：上一次是为哪个 build、在什么时刻试的（节流）。
-    cards_catchup_build: AtomicI64,
-    cards_catchup_at: AtomicI64,
-    /// 为这个游戏 build 第一次追版本的时刻（等太久改慢节奏，IR-C-09-r1）。
-    cards_catchup_since: AtomicI64,
     /* ── WP-4F / F1-08：国服网络 ── */
     /// 数据源基址（`cloud-endpoints.json` 的镜像覆盖；启动时读一次，之后不变）。
     data_sources: DataSourceBases,
@@ -1052,59 +575,7 @@ pub struct Stores {
     cn_fallback: CnCardsFallback,
     /// 设置 `cnCardsFallback`（[`Stores::apply_proxy`] 同步）。
     cn_fallback_enabled: AtomicBool,
-    /// 卡库目标语言（IR-C-08）：按设置语言，[`Stores::open`] 与切语言（[`Stores::set_cards_locale`]）
-    /// 时写入；加载者**取得闸门之后**按它加载，而不是按排队之前定死的参数。见 [`encode_cards_locale`]。
-    cards_locale: AtomicU8,
-    /// 随包 `rules/deckModel.json`（IR2-I-08：竞技场开局码的备牌区类型，只取「组卡时并入牌库」的份数）。
-    /// 第一次解竞技场开局码时装一次，之后只读；不是锁，不进锁序表。
-    arena_deck_model: std::sync::OnceLock<hm_core::rules::deck_model::DeckModelTables>,
-}
-
-/// 卡库语言 → [`Stores::cards_locale`] 的编码（0 = 未设，按调用方参数）。
-/// [`CardsDb::locale_of`] 只产出这两种。
-fn encode_cards_locale(locale: &str) -> u8 {
-    match locale {
-        "zhCN" => 1,
-        "enUS" => 2,
-        _ => 0,
-    }
-}
-
-fn decode_cards_locale(code: u8) -> Option<&'static str> {
-    match code {
-        1 => Some("zhCN"),
-        2 => Some("enUS"),
-        _ => None,
-    }
-}
-
-/// 卡库落后于游戏时自动刷新的最短间隔（B2-09：补丁当天 HearthstoneJSON 常滞后数小时，
-/// 同一个游戏 build 每 30 min 最多探一次）。
-pub const CARDS_CATCHUP_INTERVAL_MS: i64 = 30 * 60 * 1000;
-
-/// 为同一个游戏 build 等数据源超过这么久（从第一次为它追版本算起）改用
-/// [`CARDS_CATCHUP_SLOW_INTERVAL_MS`]（IR-C-09-r1）。
-///
-/// 2026-09-24 线上核对 HearthstoneJSON：近 45 个 build（平均 11.5 天一个）的首次上传时刻 31 个在
-/// 16:26–18:55 UTC、43 个在 16:26–23:26 UTC（周二 24 个、周四 10 个，与暴雪惯常的上线窗口吻合），
-/// 另两个在 13:53 与 07:00 UTC——会发布的 build 一般当天就到；目录索引本身带
-/// `stale-while-revalidate=1800`，30 min 一探已是探测精度的下限。
-/// 等过 12 h 还没有，多半是数据源不单独发布的 build（客户端 build 未必与数据源同步：金标里
-/// 2026-09-10 的真实 zhCN 日志是 build 250339，同期数据源已发布 251332 / 251951），之后按慢节奏
-/// 探，直到数据源出了更新的 build；用户随时可以点「立即刷新」。
-pub const CARDS_CATCHUP_PATIENCE_MS: i64 = 12 * 60 * 60 * 1000;
-
-/// 等数据源超过 [`CARDS_CATCHUP_PATIENCE_MS`] 之后的追版本间隔。
-pub const CARDS_CATCHUP_SLOW_INTERVAL_MS: i64 = 3 * 60 * 60 * 1000;
-
-/// 追版本节流间隔：为同一个游戏 build 已等了多久（`since` = 第一次追、`last_at` = 最近一次）。
-#[must_use]
-pub fn cards_catchup_interval(since: i64, last_at: i64) -> i64 {
-    if last_at - since >= CARDS_CATCHUP_PATIENCE_MS {
-        CARDS_CATCHUP_SLOW_INTERVAL_MS
-    } else {
-        CARDS_CATCHUP_INTERVAL_MS
-    }
+    save_replay_snippets: AtomicBool,
 }
 
 /// 读锁（带秩记账，见模块头锁序表）；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
@@ -1213,14 +684,18 @@ fn tracked(client: Arc<dyn HttpClient>, health: &Arc<NetHealthTracker>) -> Arc<d
     Arc::new(HealthTrackingHttpClient::new(client, Arc::clone(health)))
 }
 
-/// 建一个带衍生关系与 Firestone 包的空卡库（工作库与只读快照共用这段初始化）。
-fn new_cards_db(paths: &StorePaths) -> CardsDb {
+/// 从本次启动读取的数据源配置与参考包建立工作库；发布快照直接从它复制。
+fn new_cards_db(
+    paths: &StorePaths,
+    sources: &DataSourceBases,
+    pack: &hm_data::cards::firestone::FirestonePack,
+) -> CardsDb {
     let mut cards = CardsDb::new(
         paths.cards_cache.clone(),
         CardsDbOptions {
             bundled_dir: Some(paths.bundled_data.clone()),
             // WP-4F / F1-08：卡表 / build 目录走覆盖文件里的镜像
-            sources: load_data_sources(paths).bases,
+            sources: sources.clone(),
             ..CardsDbOptions::default()
         },
     );
@@ -1230,7 +705,7 @@ fn new_cards_db(paths: &StorePaths) -> CardsDb {
     {
         cards.set_related(data);
     }
-    cards.load_firestone_pack(Some(&firestone_pack(paths)));
+    cards.load_firestone_pack(Some(pack));
     cards
 }
 
@@ -1290,31 +765,6 @@ impl FirestoneRefreshOutcome {
     }
 }
 
-/// 竞技场内存卡组的存储口子（WP-2C W1 / P1-4，切法 B5）：`arena_mem_deck` 经这个 trait 拿，不再引用 stores。
-/// 逐个转调同名方法，锁序不变（`arena_mem_deck` → `arena` / `arena_frame_stats`）。
-impl crate::arena_mem_deck::ArenaDeckStore for Stores {
-    fn with_arena<R, F: FnOnce(&mut ArenaStore) -> R>(&self, f: F) -> R {
-        Stores::with_arena(self, f)
-    }
-
-    fn bump_arena_revision(&self) -> i64 {
-        Stores::bump_arena_revision(self)
-    }
-
-    fn apply_memory_arena_deck(&self, card_ids: &[String], run_id: Option<&str>) -> bool {
-        Stores::apply_memory_arena_deck(self, card_ids, run_id)
-    }
-
-    fn with_arena_mem_deck<F: FnOnce(&mut crate::arena_mem_deck::ArenaMemoryDeckApply) -> bool>(
-        &self,
-        f: F,
-    ) -> bool {
-        Stores::with_arena_mem_deck(self, f)
-    }
-}
-
-/// 卡图回源池的宿主口子（WP-2C W1 / P1-4，切法 B5）：card_art 经 [`crate::card_art::ArtSink`] 拿，不再引用
-/// stores / context。取锁与搬迁前逐处相同：回源在锁外，只有落盘 / 记错 / 读回源参数各取一次 `art` 锁。
 impl crate::card_art::ArtSink for Stores {
     fn art_fetch(&self) -> &crate::card_art::ArtFetchPool {
         Stores::art_fetch(self)
@@ -1338,6 +788,38 @@ impl crate::card_art::ArtSink for Stores {
 
     fn note_art_fetch_error(&self, err: String) {
         self.with_art(|cache| cache.note_fetch_error(err));
+    }
+
+    fn official_premium_art(
+        &self,
+        http: &dyn HttpClient,
+        art: &hm_data::art::url::NormalizedCardArt,
+        timeout: std::time::Duration,
+    ) -> Option<Vec<u8>> {
+        use hm_data::art::url::{CardArtKind, CardArtPremium};
+        let premium = match (art.kind, art.premium) {
+            (CardArtKind::Render, CardArtPremium::Golden) => 1,
+            (CardArtKind::Render, CardArtPremium::Diamond) => 2,
+            (CardArtKind::Render, CardArtPremium::Signature) => 3,
+            _ => return None,
+        };
+        let db = self.cards_snapshot();
+        // 官网按本地卡名检索，再以 dbfId 精确匹配；不让请求自己提供 URL 或检索身份。
+        if db.locale != art.locale {
+            return None;
+        }
+        let card = db.get(&art.card_id).filter(|card| card.dbf_id > 0)?;
+        let images = self.official_images(http, card.dbf_id, &card.name, art.locale)?;
+        let url = hm_data::cards::official::resolve_official_premium_image(Some(&images), premium)?;
+        let request =
+            hm_data::net::HttpRequest::new(url, hm_data::art::cache::CARD_ART_MAX_BYTES, timeout);
+        match http.fetch_bytes_limited(&request) {
+            Ok(bytes) => hm_data::art::cache::looks_like_image(&bytes).then_some(bytes),
+            Err(err) => {
+                self.with_art(|cache| cache.note_fetch_error(err.to_string()));
+                None
+            }
+        }
     }
 
     /// 国服官网卡库兜底（WP-4F / F1-08，从 card_art.rs 搬来）：设置开启、中文整卡图、卡库里查得到 dbfId 与
@@ -1399,14 +881,17 @@ impl Stores {
         }
 
         // 1. 卡库（构造即读一次 card-sets 缓存；卡名本体在 load_cards_on_ready 里补）
-        let cards = Arc::new(RwLock::new(new_cards_db(&paths)));
-        // 只读快照先挂一份空的：真正的那一份由 `crate::app::install_engine` 在冷启动时
-        // 用 [`Stores::load_cards_offline`] 装上（缓存 → 随包快照，绝不出网）。
-        let cards_ro = OrderedRwLock::new(LockRank::CardsRo, Arc::new(new_cards_db(&paths)));
+        let reference_pack = firestone_pack(&paths);
+        let working_cards = new_cards_db(&paths, &data_sources.bases, &reference_pack);
+        let cards = CardsService::new(
+            working_cards,
+            (!settings.lang.is_empty()).then(|| CardsDb::locale_of(&settings.lang)),
+        );
 
         // 2. 战绩 + spill
-        let matches = MatchStore::open(
+        let matches = MatchService::open(
             &paths.matches,
+            &paths.pending_matches,
             MatchStoreOptions {
                 pending_file: Some(paths.pending_matches.clone()),
                 clock,
@@ -1415,25 +900,24 @@ impl Stores {
                 fingerprint: Some(Arc::new(hm_data::matches::CoreDeckFingerprint)),
             },
         );
-        let spill = PendingMatchSpill::new(&paths.pending_matches, clock);
         let mut issue_board = IssueBoard {
-            matches: matches.issues(),
             restore: None,
             config: IndexMap::new(),
         };
-        let matches_issue_rev = matches.issues_revision();
 
         // 3. 卡组库
         let deck_lib = DeckLibrary::open(&paths.decks, clock);
+        let deck_lib_reader = deck_lib.reader();
 
         // 4. 竞技场（稀有度查询接卡库）
-        let arena = ArenaStore::open(
+        let initial_matches = matches.snapshot();
+        let arena = ArenaService::open(
             &paths.arena,
-            ArenaStoreOptions {
-                persist_debounce_ms: hm_data::arena::store::DEFAULT_PERSIST_DEBOUNCE_MS,
-                clock,
-                rarity_of: Some(Arc::new(CardsRarity(Arc::clone(&cards)))),
-            },
+            paths.bundled_data.join("rules").join("deckModel.json"),
+            clock,
+            cards.snapshot().1,
+            initial_matches.revision,
+            &initial_matches.arena,
         );
 
         // 5. 品质档案
@@ -1465,9 +949,8 @@ impl Stores {
         issue_board.note_config_read("archetypes.json", archetypes_lossy);
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
-        let (applied, base) = hm_data::cloud::endpoints::cloud_endpoints_from_firestone_pack(Some(
-            &firestone_pack(&paths),
-        ));
+        let (applied, base) =
+            hm_data::cloud::endpoints::cloud_endpoints_from_firestone_pack(Some(&reference_pack));
         if !applied.is_empty() {
             tracing::warn!("[cloud] Firestone 解包端点生效 {} 条", applied.len());
         }
@@ -1507,69 +990,41 @@ impl Stores {
         Arc::new(Self {
             paths,
             cards,
-            cards_ro,
-            matches: OrderedMutex::new(LockRank::Matches, matches),
-            spill: OrderedMutex::new(LockRank::Spill, spill),
-            queue: OrderedMutex::new(LockRank::Queue, PendingQueue::default()),
-            sidecar_enrich: OrderedMutex::new(LockRank::SidecarEnrich, Vec::new()),
-            arena_mem_deck: OrderedMutex::new(
-                LockRank::ArenaMemDeck,
-                crate::arena_mem_deck::ArenaMemoryDeckApply::default(),
-            ),
-            arena_io: OrderedMutex::new(LockRank::ArenaIo, ()),
-            arena: OrderedMutex::new(LockRank::Arena, arena),
+            matches,
+            arena,
             deck_lib: OrderedMutex::new(LockRank::DeckLib, deck_lib),
+            deck_lib_reader,
             quality_io: OrderedMutex::new(LockRank::QualityIo, ()),
             quality: OrderedMutex::new(LockRank::Quality, quality),
-            meta: OrderedRwLock::new(LockRank::Meta, meta),
             archetypes: OrderedRwLock::new(LockRank::Archetypes, archetypes),
-            cloud_config: OrderedMutex::new(
-                LockRank::CloudConfig,
+            cloud: CloudService::new(
                 CloudConfig {
                     enabled: settings.cloud_stats_enabled,
                     slice: settings.cloud_slice(),
-                    generation: 0,
+                    demo_mode: settings.meta_demo_mode,
                 },
+                cloud,
+                meta,
             ),
-            cloud: OrderedMutex::new(LockRank::Cloud, cloud),
-            cloud_state: OrderedRwLock::new(LockRank::CloudState, CloudState::default()),
             art_root: art.dir().to_path_buf(),
             art: OrderedMutex::new(LockRank::Art, art),
             art_fetch: crate::card_art::ArtFetchPool::default(),
-            official: OrderedMutex::new(LockRank::Official, OfficialImagesCache::new()),
+            official: OrderedMutex::new(
+                LockRank::Official,
+                OfficialImagesCache::new().with_api_base(&data_sources.bases.official_cards_api),
+            ),
             http: OrderedRwLock::new(LockRank::Http, HttpSlot::new(http, settings)),
             proxy_checked_at: AtomicI64::new(0),
             issue_board: OrderedMutex::new(LockRank::IssueBoard, issue_board),
-            arena_frame_stats: OrderedMutex::new(LockRank::ArenaFrameStats, None),
-            matches_issue_rev: std::sync::atomic::AtomicU64::new(matches_issue_rev),
-            matches_clear_epoch: std::sync::atomic::AtomicU64::new(0),
             memo: OrderedMutex::new(LockRank::Memo, StateMemo::default()),
             revisions: Revisions::default(),
-            lost_matches: LostMatches::default(),
-            arena_contains_due: AtomicI64::new(0),
-            cards_load_gate: OrderedMutex::new(LockRank::CardsLoadGate, ()),
             cards_loading: AtomicBool::new(false),
-            cloud_refreshing: AtomicBool::new(false),
-            constructed_due: AtomicI64::new(0),
-            cards_dl_received: AtomicI64::new(-1),
-            cards_dl_total: AtomicI64::new(-1),
-            cards_dl_dirty: AtomicBool::new(false),
             flush_backoff: FlushBackoff::default(),
-            game_build: AtomicI64::new(0),
-            cards_catchup_build: AtomicI64::new(0),
-            cards_catchup_at: AtomicI64::new(0),
-            cards_catchup_since: AtomicI64::new(0),
-            // 设置里没有语言（测试夹具）时不设，按调用方参数
-            cards_locale: AtomicU8::new(if settings.lang.is_empty() {
-                0
-            } else {
-                encode_cards_locale(CardsDb::locale_of(&settings.lang))
-            }),
             data_sources: data_sources.bases,
             net_health,
             cn_fallback: CnCardsFallback::new(),
             cn_fallback_enabled: AtomicBool::new(settings.cn_cards_fallback),
-            arena_deck_model: std::sync::OnceLock::new(),
+            save_replay_snippets: AtomicBool::new(true),
         })
     }
 
@@ -1580,167 +1035,78 @@ impl Stores {
         &self.paths
     }
 
-    /// 卡库（引擎的 Tracker 共用这一份）。
-    #[must_use]
-    pub fn cards(&self) -> &Arc<RwLock<CardsDb>> {
-        &self.cards
-    }
-
-    /// 工作卡库的读锁（带秩记账：`cards` 在锁序表第 9 位）。
-    fn cards_read(&self) -> Ranked<RwLockReadGuard<'_, CardsDb>> {
-        read_ranked(&self.cards, LockRank::Cards)
-    }
-
-    /// 工作卡库的写锁（同上）。
-    fn cards_write(&self) -> Ranked<RwLockWriteGuard<'_, CardsDb>> {
-        write_ranked(&self.cards, LockRank::Cards)
-    }
-
-    /// 只读借卡库。
+    /// 查询在已发布快照上执行，不持卡库服务的内容锁。
     pub fn with_cards<R>(&self, f: impl FnOnce(&CardsDb) -> R) -> R {
-        f(&self.cards_read())
+        f(&self.cards_snapshot())
     }
 
-    /// 可写借卡库（只有下载 / 刷新才需要）。
-    ///
-    /// **改完卡库要调 [`Stores::refresh_cards_snapshot`]**，否则 `Tracker` 手上那份
-    /// 只读快照还是旧的。走 [`push_cards_snapshot`](crate::store_tasks::push_cards_snapshot) 可以一步把新快照推给引擎。
+    #[cfg(test)]
     pub fn with_cards_mut<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
-        f(&mut self.cards_write())
+        self.cards.with_db_for_test(None, f)
     }
 
-    /// （重新）加载卡库（本地缓存 → 随包快照 → 网络）。返回卡表有没有换（IR-C-09：`false` 时
-    /// 调用方不必换只读快照、不必重推引擎，见 [`hm_data::cards::db::load_cards_phased`]）。
-    ///
-    /// AR-02：分段执行（[`hm_data::cards::db::load_cards_phased`]），出网与读盘都不持写锁——
-    /// 下载期间广播、`get-state`、组卡器搜索照常读，且能读到 `downloading`。
     pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) -> bool {
-        let _gate = lock_or_recover(&self.cards_load_gate);
-        let locale = self.target_cards_locale(locale);
-        // 进度回调写原子量（C2-06）：`cards_db_vm` 在 downloading 期间透出，flush 循环定时广播
-        let replaced = hm_data::cards::db::load_cards_phased(
-            &RankedCards(self.cards.as_ref()),
-            http,
-            locale,
-            force_download,
-            |received, total| self.note_cards_progress(Some((received, total))),
-        );
-        self.note_cards_progress(None);
-        replaced
+        self.cards.load(http, locale, force_download)
     }
 
-    /// 设置语言变了（切语言）：记下卡库目标语言（IR-C-08）。**在发起重载之前调**——
-    /// 已在闸门外排队的旧请求（追版本刷新 / 刷新卡库）轮到时也按这个语言加载。
     pub fn set_cards_locale(&self, locale: &str) {
-        self.cards_locale
-            .store(encode_cards_locale(locale), Ordering::Release);
+        self.cards.set_locale(locale);
     }
 
-    /// 取得闸门之后的实际加载语言（IR-C-08）：设置语言优先，未设时按调用方参数。
-    ///
-    /// `cards_load_gate` 是 std `Mutex`，不保证先来先得，各加载者的语言又在排队**之前**就定了：
-    /// 补丁日追版本的后台刷新（按中文排队）与用户切到英文的重载同时等闸门时，后执行的可能是
-    /// 中文，工作库与只读快照一起停在错误语言，直到下次切语言或重启。
-    fn target_cards_locale<'a>(&self, requested: &'a str) -> &'a str {
-        match decode_cards_locale(self.cards_locale.load(Ordering::Acquire)) {
-            Some(target) if target != requested => {
-                tracing::debug!("[cards] 加载按设置语言 {target}（调用方排队时是 {requested}）");
-                target
-            }
-            _ => requested,
-        }
-    }
-
-    /// 记一笔卡库下载进度；`None` = 下载结束（撤掉进度，C2-06）。
-    fn note_cards_progress(&self, progress: Option<(u64, Option<u64>)>) {
-        let (received, total) = progress.map_or((-1, -1), |(r, t)| {
-            (
-                i64::try_from(r).unwrap_or(i64::MAX),
-                t.and_then(|t| i64::try_from(t).ok()).unwrap_or(-1),
-            )
-        });
-        let old = self.cards_dl_received.swap(received, Ordering::Relaxed);
-        self.cards_dl_total.store(total, Ordering::Relaxed);
-        if old != received {
-            self.cards_dl_dirty.store(true, Ordering::Release);
-        }
-    }
-
-    /// 卡库下载进度变过、该广播一帧了（取走标记，C2-06）。
     pub fn take_cards_progress_dirty(&self) -> bool {
-        self.cards_dl_dirty.swap(false, Ordering::AcqRel)
+        self.cards.take_progress_dirty()
     }
 
-    /// 只读本地缓存（不出网）；读盘与建索引在写锁外。
     pub fn load_cards_cache_only(&self, locale: &str) -> bool {
-        let _gate = lock_or_recover(&self.cards_load_gate);
-        let locale = self.target_cards_locale(locale);
-        hm_data::cards::db::load_cards_cache_only_phased(&RankedCards(self.cards.as_ref()), locale)
+        self.cards.load_cache_only(locale)
     }
 
-    /// 从官网派生标准系列（出网不持写锁，AR-02）。
+    pub fn cards_have_cache(&self, locale: &str) -> bool {
+        self.cards.has_cache(locale)
+    }
+
+    pub fn card_sets_degraded(&self) -> bool {
+        self.cards.arena_sets_degraded()
+    }
+
     pub fn refresh_standard_sets(&self, http: &dyn HttpClient, force: bool) -> bool {
-        let _gate = lock_or_recover(&self.cards_load_gate);
-        hm_data::cards::db::refresh_standard_sets_phased(
-            &RankedCards(self.cards.as_ref()),
-            http,
-            force,
-        )
+        self.cards.refresh_standard_sets(http, force)
     }
 
-    /// 重抓官网衍生卡关系（出网 / 落盘不持写锁，AR-02）。
+    fn apply_arena_discover_pool(&self, card_ids: &[String]) -> bool {
+        self.cards.apply_arena_discover_pool(card_ids)
+    }
+
     pub fn refresh_related(&self, http: &dyn HttpClient, save_to: &Path) -> bool {
-        let _gate = lock_or_recover(&self.cards_load_gate);
-        hm_data::cards::db::refresh_related_phased(&RankedCards(self.cards.as_ref()), http, save_to)
+        self.cards.refresh_related(http, save_to)
     }
 
-    /// 不可变卡库快照。
-    ///
-    /// # 为什么要单独一份
-    ///
-    /// [`Stores::cards`] 是 `Arc<RwLock<CardsDb>>`（下载 / 刷新要 `&mut`），而
-    /// `hm_core::CardsDb` 的 `get` 系列返回 `&CardData`——借用活不过读守卫，
-    /// 所以 `Tracker`（以及按 dbfId 反查卡牌的那几条命令）只能吃 `Arc<CardsDb>`。
-    /// 这一份**整份换新、永不就地改**：`Arc` 身份变了即所有派生缓存作废，
-    /// 正是 `BgOps` 判 `bg_minions_by_tier` 命中的那个判据。
     #[must_use]
     pub fn cards_snapshot(&self) -> Arc<CardsDb> {
-        Arc::clone(&read_or_recover(&self.cards_ro))
+        self.cards.snapshot().1
     }
 
-    /// 冷启动装卡库：**工作库**离线载入（用户缓存 → v5 缓存 → 随包快照，绝不出网），
-    /// 随后整份换一份只读快照。返回新快照。
-    ///
-    /// 后台下载归 [`load_cards_on_ready`](crate::store_tasks::load_cards_on_ready)；它拉完后走 [`push_cards_snapshot`](crate::store_tasks::push_cards_snapshot)。
+    /// 修订号与查询输入在同一槽位原子发布。
+    #[must_use]
+    pub fn cards_snapshot_with_revision(&self) -> (u64, Arc<CardsDb>) {
+        self.cards.snapshot()
+    }
+
     pub fn load_cards_offline(&self, locale: &str) -> Arc<CardsDb> {
         let _ = self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
         self.refresh_cards_snapshot(locale)
     }
 
-    /// 从工作库派生只读快照并挂上（工作库改过之后调）。
-    ///
-    /// B4-14（= C1-14）：卡表与索引按 `Arc` 与工作库共享（[`CardsDb::snapshot_copy`]），
-    /// 不再从磁盘缓存重建——旧口径常驻两份卡库（每份约 80 MB），且下载成功而缓存落盘失败时
-    /// Tracker 用旧库、界面用新库。
-    ///
-    /// A2-14：派生 + 发布在 `cards_load_gate` 内，与加载者（下载 / 切语言）串行；快照恒等于
-    /// 工作库当下的样子（含语言）。`locale` 只用来记一笔调用方期望与实际不符的情况——
-    /// 旧口径按调用方给的语言读盘，快速连切语言时先开始的可能最后发布，引擎卡名停在另一种语言。
+    /// 内容提交已由服务发布；宿主只把同一修订送给依赖卡库的领域服务。
     pub fn refresh_cards_snapshot(&self, locale: &str) -> Arc<CardsDb> {
-        let _gate = lock_or_recover(&self.cards_load_gate);
-        let db = self.with_cards(CardsDb::snapshot_copy);
+        let (revision, db) = self.cards.snapshot();
         if db.locale != locale {
             tracing::debug!(
                 "[cards] 只读快照跟随工作库语言 {}（调用方期望 {locale}）",
                 db.locale
             );
         }
-        self.publish_cards_snapshot(Arc::new(db))
-    }
-
-    /// 直接挂一份现成的只读快照（测试夹具与 [`Stores::refresh_cards_snapshot`] 共用）。
-    pub fn publish_cards_snapshot(&self, db: Arc<CardsDb>) -> Arc<CardsDb> {
-        *write_or_recover(&self.cards_ro) = Arc::clone(&db);
+        self.arena.publish_cards(revision, Arc::clone(&db));
         db
     }
 
@@ -1824,8 +1190,8 @@ impl Stores {
             ));
         }
 
-        self.with_cards_mut(|db| db.load_firestone_pack(Some(&extracted)));
-        let locale = self.with_cards(|db| db.locale.clone());
+        self.cards.apply_firestone_pack(&extracted);
+        let locale = self.cards_snapshot().locale.clone();
         self.refresh_cards_snapshot(&locale);
         FirestoneRefreshOutcome::Updated {
             version: extracted.version,
@@ -1834,133 +1200,93 @@ impl Stores {
         }
     }
 
-    /// 借战绩库。issues 变了就顺手发布快照（仍在 `matches` 锁内，发布彼此串行；
-    /// `issue_board` 秩更大，正序）。
+    /// 既有存储夹具装配；生产只使用 MatchService 的具体操作和发布快照。
+    #[cfg(test)]
     pub fn with_matches<R>(&self, f: impl FnOnce(&mut MatchStore) -> R) -> R {
-        let mut guard = lock_or_recover(&self.matches);
-        let out = f(&mut guard);
-        let rev = guard.issues_revision();
-        if self.matches_issue_rev.swap(rev, Ordering::AcqRel) != rev {
-            lock_or_recover(&self.issue_board).matches = guard.issues();
-        }
-        out
+        self.matches.test_with_store(f)
     }
 
+    pub fn matches(&self) -> &MatchService {
+        &self.matches
+    }
+    pub fn match_snapshot(&self) -> Arc<MatchSnapshot> {
+        self.matches.snapshot()
+    }
+
+    pub fn arena(&self) -> &ArenaService {
+        &self.arena
+    }
+
+    #[cfg(test)]
     pub fn with_arena<R>(&self, f: impl FnOnce(&mut ArenaStore) -> R) -> R {
-        f(&mut lock_or_recover(&self.arena))
+        self.arena.with_store_for_test(f)
     }
 
-    /// 只读访问卡组库（N3）：拿的是 `&DeckLibrary`，写库只能走 [`Self::with_deck_lib_mut`]——
-    /// 此前这里给的是 `&mut`，经它写库不会抬卡组库版本号，查表面就一直读旧的 `libDeckId`。
+    /// 需要完整卡组正文的 IPC 查询；帧查询只读独立的轻量发布面。
     pub fn with_deck_lib<R>(&self, f: impl FnOnce(&DeckLibrary) -> R) -> R {
         f(&lock_or_recover(&self.deck_lib))
     }
 
-    /// 改卡组库（存 / 改 / 删，r14）：改完（锁已放开）抬卡组库版本号，下一帧的查表面据此重取
-    /// [`StoreLookups::deck_lib`]（`DeckVM.libDeckId` 跟着库变）。只读访问照旧走 [`Self::with_deck_lib`]——每帧的
-    /// 存档问题也在那里读，抬版本号会让查表面每帧重建。先改后抬：读者看到新版本号时库一定已是新内容。
+    /// 写入由卡组库发布对应的轻量读快照；帧读取无需等待这把写锁及其 WAL / fsync。
     pub fn with_deck_lib_mut<R>(&self, f: impl FnOnce(&mut DeckLibrary) -> R) -> R {
-        let out = f(&mut lock_or_recover(&self.deck_lib));
-        self.revisions.deck_lib.fetch_add(1, Ordering::Relaxed);
-        out
+        f(&mut lock_or_recover(&self.deck_lib))
+    }
+
+    /// 落库线程在每份片段写入前读最新开关，已排队的旧 drain 也服从关闭操作。
+    pub fn set_replay_capture_enabled(&self, enabled: bool) {
+        self.save_replay_snippets.store(enabled, Ordering::Release);
+    }
+    #[must_use]
+    pub fn replay_capture_enabled(&self) -> bool {
+        self.save_replay_snippets.load(Ordering::Acquire)
     }
 
     pub fn with_quality<R>(&self, f: impl FnOnce(&mut QualityStore) -> R) -> R {
         f(&mut lock_or_recover(&self.quality))
     }
 
+    #[cfg(test)]
     pub fn with_meta<R>(&self, f: impl FnOnce(&MetaStatsDb) -> R) -> R {
-        f(&read_or_recover(&self.meta))
+        f(&self.cloud.snapshot().meta)
     }
 
     pub fn with_archetypes<R>(&self, f: impl FnOnce(&ArchetypeDb) -> R) -> R {
         f(&read_or_recover(&self.archetypes))
     }
 
+    pub(crate) fn cloud(&self) -> &CloudService {
+        &self.cloud
+    }
+
+    pub fn cloud_snapshot(&self) -> Arc<CloudSnapshot> {
+        self.cloud.snapshot()
+    }
+
+    #[cfg(test)]
     pub fn with_cloud_state<R>(&self, f: impl FnOnce(&CloudState) -> R) -> R {
-        f(&read_or_recover(&self.cloud_state))
+        f(&self.cloud.snapshot().state)
     }
 
-    /// 最近一次拿到的竞技场发现池（CR-56）。
-    #[must_use]
     pub fn arena_discover_ids(&self) -> Option<Vec<String>> {
-        read_or_recover(&self.cloud_state)
+        self.cloud
+            .snapshot()
+            .state
             .arena_discover_ids
-            .clone()
+            .as_deref()
+            .cloned()
     }
 
-    /// 单测用：直接摆一份云状态（生产路径一律经 [`refresh_cloud_stats_blocking`]）。
     #[cfg(test)]
     pub fn with_cloud_state_mut_for_test<R>(&self, f: impl FnOnce(&mut CloudState) -> R) -> R {
-        let out = f(&mut write_or_recover(&self.cloud_state));
-        // 生产路径改云数据都伴随云数据代际（一轮提交 / 重配）：测试摆的状态同样作废按代际记忆化的
-        // 派生物（竞技场逐轮评分缓存、三选一记忆化，IR2-H-01 / H-04）
-        self.revisions.bump_cloud_generation();
-        out
+        self.cloud.test_mutate_state(f)
     }
 
-    /// 取一份云服务工作副本（短持 `cloud_config` 与 `cloud`，都不跨 IO）。
-    #[must_use]
-    pub fn cloud_working_copy(&self) -> CloudRound {
-        let cfg = lock_or_recover(&self.cloud_config).clone();
-        let mut service = lock_or_recover(&self.cloud).clone();
-        service.enabled = cfg.enabled;
-        service.configure_slice(&cfg.slice);
-        CloudRound {
-            service,
-            generation: cfg.generation,
-        }
-    }
-
-    /// 在 `cloud_config` 锁内核对代际并提交一轮（`commit` 里只做内存写）。
-    ///
-    /// 代际对不上（期间改过云设置）返回 `None`，整轮作废。
-    pub(crate) fn commit_cloud_round<R>(
-        &self,
-        round: CloudRound,
-        full_round: bool,
-        commit: impl FnOnce() -> R,
-    ) -> Option<R> {
-        let cfg = lock_or_recover(&self.cloud_config);
-        if cfg.generation != round.generation {
-            tracing::debug!(
-                "[cloud] 设置在本轮期间变了（代际 {} → {}），结果作废",
-                round.generation,
-                cfg.generation
-            );
-            return None;
-        }
-        lock_or_recover(&self.cloud).absorb_round(round.service, full_round);
-        let out = commit();
-        drop(cfg);
-        Some(out)
-    }
-
-    /// 云统计设置变了（TS `syncCloudStats` 的同步段）：换开关 / 切片、清内存态、抬代际。
-    ///
-    /// **不碰服务锁**（AR-01 / FN-D-02）：以前这里 `with_cloud` 改开关，云刷新在跑时要在
-    /// 调用线程（主线程）上等满一整轮（单端点 15 s × 8）。
-    ///
-    /// 关掉云统计时恢复纯本地 meta（TS `reloadLocalMetaStats`，批 2 遗留）：已合并的云端条目清掉、
-    /// 重读 `meta-stats.json` 并抬 `metaStatsRevision`。返回新代际。
     pub fn apply_cloud_settings(&self, settings: &SettingsSnapshot) -> u64 {
-        let generation = {
-            let mut cfg = lock_or_recover(&self.cloud_config);
-            cfg.enabled = settings.cloud_stats_enabled;
-            cfg.slice = settings.cloud_slice();
-            cfg.generation += 1;
-            write_or_recover(&self.cloud_state).reset();
-            cfg.generation
-        };
-        // 代际必须在 reset **之后**抬：反过来的话，夹在两条语句之间的广播帧会读到新代际 +
-        // 旧 `cloud_state`，把清空前的 `bg_heroes` 缓存到新键下——之后再没有代际变化把它顶掉
-        // （关云统计那条路径直接 broadcast 返回）。这个次序下最坏只是某一帧提前拿到空表，下一帧自愈。
-        self.revisions.bump_cloud_generation();
-        if !settings.cloud_stats_enabled && read_or_recover(&self.meta).has_external() {
-            write_or_recover(&self.meta).clear_external();
-            self.reload_local_meta(settings.meta_demo_mode);
-        }
-        generation
+        self.cloud.configure(CloudConfig {
+            enabled: settings.cloud_stats_enabled,
+            slice: settings.cloud_slice(),
+            demo_mode: settings.meta_demo_mode,
+        })
     }
 
     /// 单测用：换取数客户端（生产路径经 [`Stores::apply_proxy`]）。
@@ -2001,9 +1327,31 @@ impl Stores {
     }
 
     /// 官网卡图缓存。**闭包里不得出网**（外审 A15）：只做 `lookup` / `commit`，检索本身在锁外
-    /// `OfficialFetch::run`（见 `ipc::cards::official_images`）。
+    /// `OfficialFetch::run`（见 [`Stores::official_images`]）。
     pub fn with_official<R>(&self, f: impl FnOnce(&mut OfficialImagesCache) -> R) -> R {
         f(&mut lock_or_recover(&self.official))
+    }
+
+    /// 品质回源所需的官网地址：短持缓存锁查 / 写，检索出网在锁外。
+    pub(crate) fn official_images(
+        &self,
+        http: &dyn HttpClient,
+        dbf_id: i64,
+        name: &str,
+        lang: &str,
+    ) -> Option<hm_data::cards::official::OfficialImages> {
+        use hm_data::cards::official::OfficialLookup;
+        let now = hm_data::clock::system_now_ms();
+        match self.with_official(|cache| cache.lookup(dbf_id, name, lang, now)) {
+            OfficialLookup::Ready(images) => images,
+            OfficialLookup::Fetch(fetch) => {
+                if !self.art_fetch.allow_official_fetch(now) {
+                    return None;
+                }
+                let fetched = fetch.run(http);
+                self.with_official(|cache| cache.commit(fetched, hm_data::clock::system_now_ms()))
+            }
+        }
     }
 
     /// 当前取数客户端（跟随 `proxyMode` / `proxyUrl` 变化）。
@@ -2062,8 +1410,9 @@ impl Stores {
     }
 
     /// 设置里的代理变了：重建取数客户端（TS `applyProxySettings`）。
-    pub fn apply_proxy(&self, settings: &SettingsSnapshot) {
-        let next = tracked(build_http_client(settings), &self.net_health);
+    pub fn apply_proxy(&self, settings: &SettingsSnapshot) -> Result<(), ProxyApplyError> {
+        let (client, applied) = build_http_client_checked(settings);
+        let next = tracked(client, &self.net_health);
         {
             let mut slot = write_or_recover(&self.http);
             let probe = Arc::clone(&slot.probe);
@@ -2082,6 +1431,7 @@ impl Stores {
             "[net] 代理口径：{}",
             hm_data::net::policy::proxy_config_summary(&config)
         );
+        applied
     }
 
     /* ─────────────────── 国服网络（WP-4F / F1-08） ─────────────────── */
@@ -2152,42 +1502,28 @@ impl Stores {
 
     #[must_use]
     pub fn matches_revision(&self) -> i64 {
-        self.revisions.matches.load(Ordering::Relaxed)
+        self.matches.snapshot().revision as i64
     }
 
     #[must_use]
     pub fn arena_revision(&self) -> i64 {
-        self.revisions.arena.load(Ordering::Relaxed)
+        self.arena.revision()
     }
 
     #[must_use]
     pub fn meta_revision(&self) -> i64 {
-        self.revisions.meta.load(Ordering::Relaxed)
+        self.cloud.snapshot().meta_revision
     }
 
-    /// 战绩变了（口径保守：竞技场局也可能变了，竞技场轮次视图随之作废）。
-    pub fn bump_matches_revision(&self) -> i64 {
-        self.revisions.arena_matches.fetch_add(1, Ordering::Relaxed);
-        self.revisions.matches.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
-    /// 战绩变了、但确知只动了**非竞技场局**（天梯 / 战棋落库、侧车补录 MMR / 段位）：
-    /// 竞技场轮次视图不作废（IR2-H-01）。
-    pub fn bump_matches_revision_non_arena(&self) -> i64 {
-        self.revisions.matches.fetch_add(1, Ordering::Relaxed) + 1
+    /// 竞技场相关战绩变化，使轮次投影失效；列表版本只由 MatchStore 的内容版本决定。
+    fn bump_arena_matches_revision(&self) {
+        self.arena.invalidate_matches();
     }
 
     /// 「竞技场局战绩」版本号（竞技场轮次视图的记忆化键，IR2-H-01）。
-    fn arena_matches_revision(&self) -> i64 {
-        self.revisions.arena_matches.load(Ordering::Relaxed)
-    }
-
+    /// ArenaService 与缓存一起持有这个修订号。
     pub fn bump_arena_revision(&self) -> i64 {
-        self.revisions.arena.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
-    pub fn bump_meta_revision(&self) -> i64 {
-        self.revisions.meta.fetch_add(1, Ordering::Relaxed) + 1
+        self.arena.invalidate()
     }
 
     /* ─────────────────── 存档问题 ─────────────────── */
@@ -2200,16 +1536,16 @@ impl Stores {
         let (mut out, restore, config) = {
             let board = lock_or_recover(&self.issue_board);
             (
-                board.matches.clone(),
+                self.matches.snapshot().issues.as_ref().clone(),
                 board.restore.as_ref().and_then(RestoreNotice::issue),
                 board.config.values().cloned().collect::<Vec<_>>(),
             )
         };
         out.extend(restore);
         out.extend(config);
-        out.extend(self.with_deck_lib(|d| d.issues()));
+        out.extend(self.deck_lib_reader.snapshot().issues.iter().cloned());
         out.extend(self.with_quality(|q| q.issues()));
-        out.extend(self.with_arena(|a| a.issues()));
+        out.extend(self.arena.issues());
         out
     }
 
@@ -2229,64 +1565,36 @@ impl Stores {
 
     /* ─────────────────── 落库链（引擎侧调用） ─────────────────── */
 
-    /// Tracker 的 `onMatch` 投递（TS `bootTracker.ts` 的副作用顺序）。
-    ///
-    /// 顺序是硬要求：**落库先于一切副作用**（T-25）——`append_unique` 失败进重试队列时
-    /// 不能已经把竞技场模式改了、版本号抬了、侧车补录排了队。
-    ///
-    /// 落库成功（新增或重放合并）后才登记侧车补录（CR-22）；重试队列里的重投不再登记（TS 同）。
+    /// 服务先提交战绩，宿主随后应用竞技场派生；不在服务锁中回调宿主。
     pub fn on_match(&self, record: &Value, catchup: bool) -> MatchLanded {
-        let Some(clean) = sanitize_match_record(record) else {
-            tracing::warn!("[matches] 记录非法，直接判永久失败");
-            return MatchLanded {
-                failed: true,
-                ..MatchLanded::default()
-            };
-        };
-        let landed = self.deliver_match(&clean, catchup, 0, None);
-        if !landed.queued && !landed.failed {
-            self.remember_sidecar_enrichment(&clean, Clock::System.now_ms());
+        let landed = self.matches.on_match(record, catchup);
+        if landed.arena_changed {
+            self.apply_match_arena_effects();
         }
         landed
     }
-
-    /// 结束不足补录窗口且缺分数的对局登记进补录队列（TS `rememberPendingSidecarEnrichment`）。
-    ///
-    /// IR2-I-02：只有战棋（补 MMR）与天梯标准 / 狂野局（补段位）登记；竞技场 / 休闲 / 乱斗 /
-    /// 好友 / 幻变…没有可补的分数，不排队（旧实现一律按段位排队，5 分钟内补写此刻的天梯徽章）。
-    fn remember_sidecar_enrichment(&self, record: &hm_core::types::MatchRecord, now: i64) {
-        let Some(kind) =
-            sidecar_enrich_kind_for(record.game_type.as_deref(), record.format_type.as_deref())
-        else {
-            return;
-        };
-        if !should_enqueue_sidecar_enrichment(
-            record.ts,
-            now,
-            kind,
-            record.bg_rating,
-            record.rank.as_ref(),
-        ) {
-            return;
-        }
-        let item = stamp_sidecar_enrichment(
-            PendingSidecarEnrichment {
-                key: match_record_key(record),
-                kind,
-                format_type: record.format_type.clone(),
-                enqueued_at: None,
-            },
-            now,
-        );
-        let mut queue = lock_or_recover(&self.sidecar_enrich);
-        *queue = enqueue_pending_sidecar_enrichment(&queue, item, SIDECAR_ENRICH_PENDING_CAP);
+    fn apply_match_arena_effects(&self) {
+        let current = self.matches.snapshot();
+        self.arena
+            .apply_match_modes(current.revision, &current.arena);
+        self.settle_arena_run_tallies();
+        self.bump_arena_matches_revision();
+        self.bump_arena_revision();
     }
-
-    /// 内存帧到达时一次性补写补录队列（TS `applyPendingSidecarEnrichment`，规格 P2-20）。
-    ///
-    /// 每条补一次即出队；超出补录窗口的直接丢弃（晚到的分数会被「已有值不覆盖」永久固化）；
-    /// 本帧仍没读到对应分数的留在队列里。写盘失败的也留下，下一帧再试。
-    /// 返回是否补写了任何记录（调用方据此广播）。
+    pub fn replay_pending_matches(&self) -> usize {
+        let out = self.matches.replay_pending_matches();
+        if out.arena_changed {
+            self.apply_match_arena_effects();
+        }
+        out.appended
+    }
+    pub fn retry_pending_matches(&self) -> usize {
+        let out = self.matches.retry_pending_matches();
+        if out.arena_changed {
+            self.apply_match_arena_effects();
+        }
+        out.appended
+    }
     pub fn apply_pending_sidecar_enrichment(
         &self,
         bg_rating: Option<i64>,
@@ -2295,798 +1603,100 @@ impl Stores {
         scene: Option<i64>,
         now: i64,
     ) -> bool {
-        let queue: Vec<PendingSidecarEnrichment> = {
-            let mut q = lock_or_recover(&self.sidecar_enrich);
-            if q.is_empty() {
-                return false;
-            }
-            std::mem::take(&mut *q)
-        };
-        let (live, expired) = partition_sidecar_enrichment(&queue, now, SIDECAR_ENRICH_MAX_AGE_MS);
-        if !expired.is_empty() {
-            // 真机缺陷 #14：带上最后一帧的有无与场景，区分「内存一直没读到」与「读到了却没补上」
-            tracing::warn!(
-                "[stats] 侧车补录：丢弃 {} 条过期项（最后一帧：场景={}，段位={}，战棋分={}）",
-                expired.len(),
-                scene.map_or_else(|| "无".to_string(), |s| s.to_string()),
-                sidecar_rank_presence(rank_detail),
-                if bg_rating.is_some_and(|r| r > 0) {
-                    "有"
-                } else {
-                    "无"
-                },
-            );
-        }
-        let rating = bg_rating.filter(|r| *r > 0);
-        let duos_rating = bg_duos_rating.filter(|r| *r > 0);
-        let mut keep = Vec::new();
-        let mut changed = false;
-        for item in live {
-            let patched = match item.kind {
-                SidecarEnrichKind::Bg | SidecarEnrichKind::Bgduo => {
-                    // B3-11：Duo 局补 Duo 分
-                    let pick = if item.kind == SidecarEnrichKind::Bgduo {
-                        duos_rating
-                    } else {
-                        rating
-                    };
-                    let Some(r) = pick else {
-                        keep.push(item);
-                        continue;
-                    };
-                    // MMR 上限 30000，转 f64 精确
-                    self.with_matches(|m| m.patch_missing_sidecar(&item.key, Some(r as f64), None))
-                }
-                SidecarEnrichKind::Ladder => {
-                    let Some(medal) = rank_for_format(rank_detail, item.format_type.as_deref())
-                    else {
-                        keep.push(item);
-                        continue;
-                    };
-                    let value = serde_json::to_value(&medal).unwrap_or(Value::Null);
-                    self.with_matches(|m| m.patch_missing_sidecar(&item.key, None, Some(&value)))
-                }
-            };
-            match patched {
-                Ok(hit) => changed |= hit,
-                Err(e) => {
-                    tracing::warn!("[stats] 侧车补录写盘失败，下一帧再试：{e}");
-                    keep.push(item);
-                }
-            }
-        }
-        if !keep.is_empty() {
-            let mut q = lock_or_recover(&self.sidecar_enrich);
-            // 取走之后新登记的排在后面；合并时仍按 key 去重、按上限裁旧
-            let mut merged = keep;
-            for item in std::mem::take(&mut *q) {
-                merged =
-                    enqueue_pending_sidecar_enrichment(&merged, item, SIDECAR_ENRICH_PENDING_CAP);
-            }
-            *q = merged;
-        }
-        if changed {
-            // 补录只写天梯段位 / 战棋 MMR：竞技场轮次视图不必重建（IR2-H-01）
-            self.bump_matches_revision_non_arena();
-        }
-        changed
+        self.matches.apply_pending_sidecar_enrichment(
+            bg_rating,
+            bg_duos_rating,
+            rank_detail,
+            scene,
+            now,
+        )
     }
-
-    /// 上次退出时 spill 的战绩重投（TS `replayPendingMatchSpill`，T-02）。
-    ///
-    /// 必须在 [`Stores::on_match`] 的接线完成之后调用一次。
-    ///
-    /// IR-C-01：`failed` 里因写盘故障停下的条目（exhausted / overflow）也在这里重新入队一次、
-    /// 尝试次数从 0 数——旧实现只重投 `pending`，腾出空间、重启之后这些局仍永久不进战绩。
-    pub fn replay_pending_matches(&self) -> usize {
-        let read = lock_or_recover(&self.spill).read();
-        let mut batch = read.pending;
-        let mut failed = read.failed;
-        let room = MAX_PENDING_MATCH_WRITES.saturating_sub(batch.len());
-        let revived = revive_parked_matches(&mut failed, room);
-        if !revived.is_empty() {
-            tracing::info!("[matches] 重新入队上次暂停重试的战绩 {} 条", revived.len());
-        }
-        batch.extend(revived);
-        // NEW-r8-data-integ-05：这一批属于读 spill 时的代次；投递途中战绩被清除，余下的不再落库
-        // （见 `deliver_match` 的 `batch_epoch`）
-        let epoch = self.matches_clear_epoch.load(Ordering::SeqCst);
-        {
-            let mut queue = lock_or_recover(&self.queue);
-            queue.failed = failed;
-            queue.spill_error = read.error.clone();
-        }
-        let mut delivered = 0;
-        for item in batch {
-            let landed = self.deliver_match(
-                &item.record,
-                item.context.catchup,
-                item.attempts,
-                Some(epoch),
-            );
-            if landed.appended {
-                delivered += 1;
-            }
-        }
-        self.persist_queue();
-        delivered
-    }
-
-    /// 重试队列里的记录再投一轮（写盘恢复后由 [`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 驱动）。
-    ///
-    /// NEW-r8-data-integ-05：取批次时（`queue` 锁内）记下清除代次 `matches_clear_epoch`。批次取出后
-    /// 既不在队列里、也还没落库，「清除全部战绩」只清得到队列（`on_cleared`）——旧实现清除若夹在批次中间，
-    /// 余下的清除前战绩会在清除之后落库（「复活」1 至数局）。现在每条落库前在 `matches` 锁内核对代次，
-    /// 变了就丢弃（与清除丢弃挂起队列同口径）。
-    pub fn retry_pending_matches(&self) -> usize {
-        let (batch, epoch): (Vec<PendingMatchWrite>, u64) = {
-            let mut queue = lock_or_recover(&self.queue);
-            (
-                std::mem::take(&mut queue.pending),
-                self.matches_clear_epoch.load(Ordering::SeqCst),
-            )
-        };
-        #[cfg(test)]
-        retry_batch_probe::note();
-        let mut ok = 0;
-        for item in batch {
-            let landed = self.deliver_match(
-                &item.record,
-                item.context.catchup,
-                item.attempts,
-                Some(epoch),
-            );
-            if landed.appended {
-                ok += 1;
-            }
-        }
-        if ok > 0 {
-            self.persist_queue();
-        }
-        ok
-    }
-
-    /// `batch_epoch`：重投批次取出时的清除代次（`on_match` 的现场投递传 `None`）。与当前代次不同说明批次
-    /// 取出之后战绩被清除过：不落库、不入队、无副作用，回 [`MatchLanded::default`]（NEW-r8-data-integ-05）。
-    /// 核对与 `append_unique` 在同一段 `matches` 锁内，清除在同一把锁里「`clear_all` 成功 + 加代次」，所以只有
-    /// 两种结局：落在清除之前（随后被清掉），或看得见新代次（丢弃）。
-    fn deliver_match(
-        &self,
-        record: &hm_core::types::MatchRecord,
-        catchup: bool,
-        attempts: u32,
-        batch_epoch: Option<u64>,
-    ) -> MatchLanded {
-        let value = match serde_json::to_value(record) {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::error!("[matches] 记录序列化失败：{e}");
-                return MatchLanded {
-                    failed: true,
-                    ..MatchLanded::default()
-                };
-            }
-        };
-        // 1. 落库先于一切副作用（重投批次先在同一段锁内核对清除代次）
-        let landed = self.with_matches(|m| {
-            let stale = batch_epoch
-                .is_some_and(|epoch| self.matches_clear_epoch.load(Ordering::SeqCst) != epoch);
-            (!stale).then(|| m.append_unique(&value))
-        });
-        let Some(landed) = landed else {
-            tracing::info!("[matches] 重投批次取出后战绩已被清除：这一局随清除丢弃，不再落库");
-            return MatchLanded::default();
-        };
-        let appended = match landed {
-            Ok(is_new) => is_new,
-            Err(err) => {
-                let (outcome, reason) =
-                    classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS);
-                tracing::warn!(
-                    "[matches] 落库失败（{}）：{err}",
-                    match_write_failure_note(reason)
-                );
-                // IR-G-09：清空还原未完成的拒写不计次
-                let next_attempts = if counts_toward_attempts(&err) {
-                    attempts.saturating_add(1)
-                } else {
-                    attempts
-                };
-                self.enqueue_failure(record, catchup, next_attempts, outcome, reason);
-                self.persist_queue();
-                return MatchLanded {
-                    appended: false,
-                    queued: outcome == MatchDeliverOutcome::Retry,
-                    failed: outcome == MatchDeliverOutcome::Permanent,
-                };
-            }
-        };
-        // 2. 竞技场模式回写（冷启动 catchup 同样回写）：按与 W/L 归轮同一口径定位轮次——开局码指纹优先、
-        //    时间窗兜底（缺陷 #2 附记 / §4.6，旧实现只按时间窗）；
-        //    随后把各轮胜负固化进轮次（IR2-I-05：活动集滚动归档后旧轮次不再变成 0-0）
-        let game_type = record.game_type.as_deref();
-        if let Some(mode) = arena_mode_from_game_type(game_type) {
-            let m = hm_data::arena::runs::ArenaMatchRef {
-                ts: record.ts,
-                game_type,
-                result: record.result.as_str(),
-                deck_code: record.deck_code.as_deref(),
-            };
-            let fingerprint_of =
-                |code: &str| hm_core::deckstring::deck_list_fingerprint(Some(code));
-            if self.with_arena(|a| a.set_mode_for_match(mode, &m, Some(&fingerprint_of))) {
-                self.bump_arena_revision();
-            }
-            if self.settle_arena_run_tallies() {
-                self.bump_arena_revision();
-            }
-        }
-        // 3. 版本号：竞技场 W/L 由活动集现算、与轮次里的固化快照取大（IR2-I-05），同模式的后续比赛
-        //    也要让页面重新取数。只有竞技场局才抬 arenaRevision / 竞技场局版本号（IR2-H-01）：旧实现任何模式落库都抬，
-        //    下一帧在广播锁内把 ≤500 轮整份重建一遍、竞技场页也跟着重拉，而非竞技场局根本不进轮次归属
-        if hm_data::arena::runs::is_arena_match_game_type(game_type) {
-            self.bump_matches_revision();
-            self.bump_arena_revision();
-        } else {
-            self.bump_matches_revision_non_arena();
-        }
-        // 4. 写路径已恢复：暂停重试的条目重新入队，下一拍重投（IR-C-01）
-        self.revive_parked_matches();
-        MatchLanded {
-            appended,
-            queued: false,
-            failed: false,
-        }
-    }
-
-    /// 落库成功后把 `failed` 里因写盘故障停下的条目（exhausted / overflow）取回重试队列（IR-C-01）。
-    ///
-    /// 不在这里直接投：调用方可能正在 [`Stores::retry_pending_matches`] 的批次里，
-    /// 由 flush 循环下一拍（约 30 s）的重投接手。
-    fn revive_parked_matches(&self) {
-        let revived = {
-            let mut queue = lock_or_recover(&self.queue);
-            let room = MAX_PENDING_MATCH_WRITES.saturating_sub(queue.pending.len());
-            let revived = revive_parked_matches(&mut queue.failed, room);
-            let count = revived.len();
-            for item in revived {
-                let key = pending_match_key(&item.record);
-                if !queue
-                    .pending
-                    .iter()
-                    .any(|p| pending_match_key(&p.record) == key)
-                {
-                    queue.pending.push(item);
-                }
-            }
-            count
-        };
-        if revived > 0 {
-            tracing::info!("[matches] 写盘已恢复，重新入队暂停重试的战绩 {revived} 条");
-            self.persist_queue();
-        }
-    }
-
-    /// `next_attempts`：记下的累计尝试次数（调用方已按 [`counts_toward_attempts`] 决定加不加一）。
-    fn enqueue_failure(
-        &self,
-        record: &hm_core::types::MatchRecord,
-        catchup: bool,
-        next_attempts: u32,
-        outcome: MatchDeliverOutcome,
-        reason: Option<FailedMatchReason>,
-    ) {
-        let mut queue = lock_or_recover(&self.queue);
-        let now = Clock::System.now_ms();
-        if outcome == MatchDeliverOutcome::Permanent {
-            let reason = reason.unwrap_or(FailedMatchReason::Invalid);
-            queue.failed.push(FailedMatchWrite {
-                record: record.clone(),
-                reason,
-                at: now,
-            });
-            drop(queue);
-            // C8：`invalid` 是真放弃了（`hs.pendingMatchWrites.failed` 加一）；exhausted 只是暂停重试，
-            // 写盘恢复 / 下次启动还会重投，不算丢
-            if !reason.is_retryable() {
-                tracing::error!("[matches] 战绩判永久失败、放弃落库（ts={}）", record.ts);
-                self.note_lost_matches(1, now);
-            }
-            return;
-        }
-        let key = pending_match_key(record);
-        if let Some(existing) = queue
-            .pending
-            .iter_mut()
-            .find(|p| pending_match_key(&p.record) == key)
-        {
-            existing.attempts = next_attempts;
-            return;
-        }
-        queue.pending.push(PendingMatchWrite {
-            record: record.clone(),
-            context: PendingContext { catchup },
-            attempts: next_attempts,
-        });
-        // 队列超长：最旧的一条转入 failed（overflow）
-        while queue.pending.len() > MAX_PENDING_MATCH_WRITES {
-            let dropped = queue.pending.remove(0);
-            queue.failed.push(FailedMatchWrite {
-                record: dropped.record,
-                reason: FailedMatchReason::Overflow,
-                at: now,
-            });
-        }
-    }
-
-    /// 把重试队列写进 spill（`pending-matches.json`）。
-    ///
-    /// IR2-A-13：**持 `spill`（秩 4）取 `queue`（秩 5）的快照再写**，写序与快照序一致——并发时
-    /// 最后落盘的一定是较新的快照。旧实现「持 `queue` 取快照 → 放锁 → 再持 `spill` 写」：落库线程
-    /// 新入队一局并先写完，flush 循环再把更早取的、不含那一局的快照写上去，进程随即退出的话那一局
-    /// 既不在 `matches.json` 也不在 spill。写盘期间只占 `spill`，不占 `queue`（入队不被写盘挡住；
-    /// 入队方随后自己的 `persist_queue` 会排在这次之后、拿到含新局的快照）。`spill_error` 也在
-    /// `spill` 锁内回写，不会被较早那次写盘的结果覆盖。
-    fn persist_queue(&self) {
-        let mut spill = lock_or_recover(&self.spill);
-        let (pending, failed) = {
-            let queue = lock_or_recover(&self.queue);
-            (queue.pending.clone(), queue.failed.clone())
-        };
-        let error = spill.write(&pending, &failed);
-        lock_or_recover(&self.queue).spill_error = error;
-    }
-
-    /// `HsVM.pendingMatchWrites`（TS `pendingMatchWritesVM`）；队列全空时缺省。
-    ///
-    /// IR-C-01：`failed` 里暂停重试的（exhausted / overflow，启动或写盘恢复后会重投）计入 `retrying`，
-    /// `failed` 只数真正永久失败的 `invalid`——状态页文案是「N 条永久失败」。
-    #[must_use]
     pub fn pending_match_writes_vm(&self) -> Option<hm_core::types::PendingMatchWritesVM> {
-        let queue = lock_or_recover(&self.queue);
-        if queue.pending.is_empty() && queue.failed.is_empty() && queue.spill_error.is_none() {
-            return None;
-        }
-        let parked = queue
-            .failed
-            .iter()
-            .filter(|f| f.reason.is_retryable())
-            .count();
-        Some(hm_core::types::PendingMatchWritesVM {
-            retrying: i64::try_from(queue.pending.len() + parked).unwrap_or(i64::MAX),
-            failed: i64::try_from(queue.failed.len() - parked).unwrap_or(i64::MAX),
-            spill_error: queue.spill_error.clone(),
-        })
+        self.matches.pending_match_writes_vm()
     }
-
-    /// 记下 `n` 局没能保存的对局（C8）：持久化线程投递 panic 时那份 drain 里的对局数（`app.rs` 健康回调），
-    /// 以及重试队列判永久失败放弃的一局（`Stores::enqueue_failure`）。`n == 0` 不记。
     pub fn note_lost_matches(&self, n: u32, now: i64) {
-        if n == 0 {
-            return;
-        }
-        self.lost_matches.last_at.store(now, Ordering::Relaxed);
-        self.lost_matches
-            .count
-            .fetch_add(i64::from(n), Ordering::Relaxed);
+        self.matches.note_lost_matches(n, now);
     }
-
-    /// `HsVM.lostMatches`（C8）：本次运行一局没丢时缺省。
-    #[must_use]
     pub fn lost_matches_vm(&self) -> Option<hm_core::types::LostMatchesVM> {
-        let count = self.lost_matches.count.load(Ordering::Relaxed);
-        (count > 0).then(|| hm_core::types::LostMatchesVM {
-            count,
-            last_at: self.lost_matches.last_at.load(Ordering::Relaxed),
-        })
+        self.matches.lost_matches_vm()
     }
-
     /* ─────────────────── 竞技场入口（引擎侧调用） ─────────────────── */
 
-    /// `Arena.log` 事件入口（TS `bootArena.initArenaParser` 的 `onEvent` 体）。
-    ///
-    /// 入参是 **`hm_core::log::arena::ArenaEvent`**（解析器的产物）；hm-data 直接消费同一类型（TD-02）。
-    ///
-    /// 返回 `true` = 数据变了、该广播。牌集快照（`contains*`）走静默窗：逐行不广播，
-    /// 由 [`Stores::flush_arena_contains`] 在 `ARENA_CONTAINS_SETTLE_MS` 后一次性提交。
+    /// 宿主只适配日志钟/卡库快照；静默窗与轮次状态由竞技场服务管理。
     pub fn on_arena_event(&self, event: &CoreArenaEvent, catchup: bool) -> bool {
-        let timer_active = self.arena_contains_due.load(Ordering::Relaxed) > 0;
-        let mut broadcast_now = true;
-        if hm_core::log::arena::arena_should_flush_contains_on_event(event, timer_active) {
-            self.arena_contains_due.store(0, Ordering::Relaxed);
-            self.with_arena(|a| a.finish_contains());
-        }
-        self.with_arena(|a| {
-            // 冷启动追赶也可能赶在卡库就绪之前：读不到稀有度的选牌照一次性修复同口径登记（IR-B-05）
-            a.set_catching_up(catchup);
-            apply_arena_event(a, event, catchup);
-            a.set_catching_up(false);
-        });
-        match event {
-            CoreArenaEvent::ContainsBegin { .. } | CoreArenaEvent::Contains { .. } => {
-                self.arena_contains_due.store(
-                    Clock::System.now_ms() + hm_core::log::arena::ARENA_CONTAINS_SETTLE_MS,
-                    Ordering::Relaxed,
-                );
-                broadcast_now = false;
-            }
-            CoreArenaEvent::Mode { mode, .. }
-                if hm_core::log::arena::arena_draft_mode_ends_run(mode) =>
-            {
-                self.arena_contains_due.store(0, Ordering::Relaxed);
-            }
-            _ => {}
-        }
-        if self.flush_arena_queue_codes() {
-            broadcast_now = true;
-        }
-        if broadcast_now {
-            self.bump_arena_revision();
-        }
-        broadcast_now
+        self.arena.on_event(
+            event,
+            catchup,
+            Clock::System.now_ms(),
+            &self.cards_snapshot(),
+        )
     }
-
-    /// 静默窗到期：提交牌集快照（[`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 每拍检查一次）。
-    ///
-    /// 返回 `true` = 真的提交了，调用方广播。
     pub fn flush_arena_contains(&self) -> bool {
-        let due = self.arena_contains_due.load(Ordering::Relaxed);
-        if due == 0 || Clock::System.now_ms() < due {
-            return false;
-        }
-        self.arena_contains_due.store(0, Ordering::Relaxed);
-        self.with_arena(|a| a.finish_contains());
-        self.bump_arena_revision();
-        true
+        self.arena.flush_contains(Clock::System.now_ms())
     }
-
-    /// 取消在跑的静默窗（watcher 会话切换时用）。
     pub fn cancel_arena_contains(&self) {
-        self.arena_contains_due.store(0, Ordering::Relaxed);
+        self.arena.cancel_contains();
     }
-
-    /// 竞技场开局码 → 轮次绑定（TS `bindArenaQueueDeck`，`decks.onQueued`）。
-    ///
-    /// 解码 → 完整即权威牌集整表替换，不完整挂起（C2-03）。解码时短持 `cards` 读锁、放掉之后
-    /// 才进 `arena` 锁：不新增嵌套边（锁序表里 `arena` → `cards` 只登记给 `CardsRarity`）。
     pub fn bind_arena_queue_deck(&self, deck_id: &str, code: &str) -> bool {
-        let decoded = self.decode_arena_code(code);
-        let changed = self.with_arena(|a| a.bind_decoded_arena_deck(deck_id, code, &decoded));
-        let flushed = self.flush_arena_queue_codes();
-        if changed || flushed {
-            self.backfill_arena_run_modes();
-            self.bump_arena_revision();
+        let changed = self
+            .arena
+            .bind_queue_deck(deck_id, code, &self.cards_snapshot());
+        if changed {
+            self.arena.backfill_modes(&self.arena_match_rows());
         }
-        changed || flushed
+        changed
     }
-
-    /// 开局码晚于对局落库才绑上时补写轮次模式（缺陷 #2 附记 / §4.6）：冷启动追赶里战绩与 Decks.log 的
-    /// 开局码在同一份 drain 里投递，战绩先落库（当时还没有指纹可认，模式按时间窗写），开局码随后才绑上。
-    ///
-    /// 只补**模式为空、带开局码**的轮次，且归到它名下的竞技场局只有一种模式时才写（与 W/L 同一归轮口径）。
-    fn backfill_arena_run_modes(&self) -> bool {
-        use hm_data::arena::runs as runs_mod;
-        let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
-        let pending = |r: &hm_core::types::ArenaRun| {
-            r.mode.is_none() && r.deck_codes.as_ref().is_some_and(|c| !c.is_empty())
-        };
-        if !runs.iter().any(pending) {
-            return false;
-        }
-        let records = self.arena_run_records(&runs);
-        let fills: Vec<(String, hm_core::types::ArenaMode)> = runs
-            .iter()
-            .zip(&records)
-            .filter(|(run, _)| pending(run))
-            .filter_map(|(run, rec)| {
-                let normal = rec.normal.0 + rec.normal.1 > 0;
-                let underground = rec.underground.0 + rec.underground.1 > 0;
-                let mode = match (normal, underground) {
-                    (true, false) => hm_core::types::ArenaMode::Normal,
-                    (false, true) => hm_core::types::ArenaMode::Underground,
-                    _ => return None,
-                };
-                Some((run.id.clone(), mode))
-            })
-            .collect();
-        if fills.is_empty() {
-            return false;
-        }
-        self.with_arena(|a| {
-            fills.into_iter().fold(false, |changed, (id, mode)| {
-                // 两次取锁之间界面可能刚选过模式：只补仍为空的
-                let still_empty = a.list().iter().any(|r| r.id == id && r.mode.is_none());
-                (still_empty
-                    && a.set_run_mode(&id, mode) == hm_data::arena::store::SetRunModeResult::Ok)
-                    || changed
-            })
-        })
-    }
-
-    /// 随包卡组模型表（`rules/deckModel.json`，IR2-I-08）；读不到按空表（备牌区照样解出，只是不知道份数）。
-    /// 与引擎的规则表同一份文件；组卡器 `decode-deck` 也按它判 Zilliax 一类的费用（NEW-core-data-04）。
     pub(crate) fn arena_deck_model(&self) -> &hm_core::rules::deck_model::DeckModelTables {
-        self.arena_deck_model.get_or_init(|| {
-            let file = self.paths.bundled_data.join("rules").join("deckModel.json");
-            let value = std::fs::read_to_string(&file)
-                .ok()
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .unwrap_or(Value::Null);
-            hm_core::rules::deck_model::from_value(&value)
-        })
+        self.arena.deck_model()
     }
-
-    /// 开局码按当前卡库解码（dbfId → cardId）；备牌区按随包卡组模型表标出「组卡时并入牌库」的份数
-    /// （IR2-I-08，此前备牌区整段丢弃）。
-    fn decode_arena_code(&self, code: &str) -> hm_data::arena::ArenaDeckDecode {
-        use hm_core::rules::deck_model::SideboardKind;
-        let model = self.arena_deck_model();
-        let merge_copies =
-            |owner: Option<&str>, owner_dbf: i64| match model.sideboard_kind(owner, owner_dbf) {
-                Some(SideboardKind::Merge { copies }) => Some(copies),
-                _ => None,
-            };
-        self.with_cards(|db| {
-            hm_data::arena::decode_arena_deckstring_full(
-                code,
-                &|dbf| db.get_by_dbf(dbf).map(|c| c.id.clone()),
-                &merge_copies,
-            )
-        })
-    }
-
-    /// 待绑定的开局码再试一轮：之前解不全的重新解码（卡库就绪后 dbfId → cardId 才查得到），
-    /// 已解出、等轮次出现的冲刷到轮次上（TS `flushArenaQueueDeckCodes`，C2-03）。
     pub fn flush_arena_queue_codes(&self) -> bool {
-        let pending = self.with_arena(|a| a.undecoded_queued_codes());
-        let ready: Vec<_> = pending
-            .into_iter()
-            .map(|(id, code)| {
-                let decoded = self.decode_arena_code(&code);
-                (id, code, decoded)
-            })
-            .filter(|(_, _, decoded)| decoded.complete)
-            .collect();
-        self.with_arena(|a| {
-            let mut any = false;
-            for (id, code, decoded) in &ready {
-                any |= a.bind_decoded_arena_deck(id, code, decoded);
-            }
-            a.flush_pending_queued_decks() || any
-        })
+        self.arena.flush_queue_codes(&self.cards_snapshot())
     }
-
-    /// 卡库就绪 / 刷新 / 切语言后的统一补偿入口（TS `retryPendingArenaDecksFor`，C2-03 / C2-10）：
-    /// 重新注入稀有度查询（补做重放期读不到稀有度的传说团队预览折叠，A-22）、重投挂起的开局码。
-    /// 有变化时抬 `arenaRevision` 并返回 `true`（调用方广播）。
     pub fn retry_pending_arena_decks(&self) -> bool {
-        let rarity: Arc<dyn RarityLookup> = Arc::new(CardsRarity(Arc::clone(&self.cards)));
-        let renormalized = self.with_arena(|a| a.set_rarity_of(Some(rarity)));
-        let queued = self.flush_arena_queue_codes();
-        let changed = renormalized || queued;
-        if changed {
-            self.bump_arena_revision();
-        }
-        changed
+        self.arena.cards_ready(self.cards_snapshot())
     }
-
-    /// 内存侧车给出的权威牌集（TS `applyMemoryArenaDeckFromReader`）。
-    ///
-    /// `card_ids` 是 m_slots 里读出的卡 id 列表；返回 `true` = 数据变了、该广播。
-    pub fn apply_memory_arena_deck(&self, card_ids: &[String], run_id: Option<&str>) -> bool {
-        if card_ids.is_empty() {
-            return false;
-        }
-        // TS `applyMemoryArenaDeck` 的 `{ clearRedrafting: false }`（CR-26）：侧车是完整牌集来源，
-        // 但**不是**「重抽结束」的信号——结束重抽只由 Arena.log 的 finish_contains 负责，
-        // 否则陈旧侧车帧会提前关掉重抽，地下竞技场重抽后退回旧牌组。
-        let opts = hm_data::arena::AuthoritativeDeckOpts {
-            run_id,
-            ts: None,
-            clear_redrafting: false,
-            // 侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 add_pick（A-01）
-            create_run: false,
-            // 整表替换：错一帧下一帧即纠正（X-01）
-            replace: true,
-        };
-        let changed = self.with_arena(|a| a.apply_authoritative_card_ids(card_ids, opts));
-        if changed {
-            self.bump_arena_revision();
-        }
-        changed
+    pub fn apply_memory_arena_deck(&self, ids: &[String], run_id: Option<&str>) -> bool {
+        self.arena.apply_memory_ids(ids, run_id)
     }
-
-    /// 在侧车牌集的去重状态上投一帧（[`crate::arena_mem_deck::apply_memory_arena_deck`]，C1-10）。
-    ///
-    /// `f` 返回「有没有变化」；有变化时顺手把帧计数快照发布进叶子锁 `arena_frame_stats`，
-    /// 状态帧只读那一份（不去等这把会跨 `arena` 写入的锁）。锁序：`arena_mem_deck` →
-    /// `arena` / `arena_frame_stats`。
-    pub fn with_arena_mem_deck(
+    pub fn arena_deck_frame_stats(
         &self,
-        f: impl FnOnce(&mut crate::arena_mem_deck::ArenaMemoryDeckApply) -> bool,
-    ) -> bool {
-        let mut state = lock_or_recover(&self.arena_mem_deck);
-        let changed = f(&mut state);
-        if changed {
-            *lock_or_recover(&self.arena_frame_stats) = state.published().cloned();
-        }
-        changed
+    ) -> Option<hm_data::arena::memory_deck::ArenaDeckFrameStats> {
+        self.arena.frame_stats()
     }
-
-    /// 最近一次发布的侧车牌集帧计数（`hs.memReader.arenaDeckFrameStats` 的数据源，C1-10）。
-    /// 还没有任何计数时为 `None`（TS `withArenaDeckFrameStats`：无数据不挂字段）。
-    #[must_use]
-    pub fn arena_deck_frame_stats(&self) -> Option<crate::arena_mem_deck::ArenaDeckFrameStats> {
-        lock_or_recover(&self.arena_frame_stats)
-            .as_ref()
-            .filter(|s| !s.is_empty())
-            .cloned()
-    }
-
-    /// 三选一礼包的面卡 → 子卡映射（内存侧车 `arenaChoices` / `arenaPackages`）。
-    ///
-    /// 由 [`crate::drain::deliver_drain`] 在每个 `Pick` 事件前按当拍内存帧设置
-    /// （[`arena_package_members`]；TS `bootArena` 的 pick 分支）。
     pub fn set_arena_package_members(
         &self,
         lookup: Option<Arc<dyn hm_data::arena::store::PackageMembers>>,
     ) {
-        self.with_arena(|a| a.set_package_members_of(lookup));
+        self.arena.set_package_members(lookup);
     }
 
-    /* ─────────────────── 构筑卡组刷新（500 ms 合并） ─────────────────── */
+    pub fn schedule_constructed_refresh(&self, input: ConstructedInput, now_ms: i64) -> bool {
+        self.cloud.schedule_constructed(input, now_ms)
+    }
 
-    /// TS `scheduleConstructedDeckRefresh` 的**存储侧**：写入新入参、判作废、排合并窗。
-    ///
-    /// 返回 `true` = 排了一次新的刷新（500 ms 后由 [`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 触发）。
-    ///
-    /// 作废判据是 [`hm_data::cloud::orchestrate::deck_refresh_invalidates_cloud`]：
-    /// **牌表 / 环境 / 职业**变了才丢旧云数据；切片段（先后手 / 对阵）变化只重拉，
-    /// 不作废——否则一换牌就把留牌率打成「无统计」。
-    ///
-    /// 每次 `flush_now` 都调：键没变（绝大多数帧）只取读锁比较就返回，真变了才取写锁
-    /// （A2-04 = C1-02：每帧一个 cloud_state 写者，是锁环里常驻的那一方）。
-    pub fn schedule_constructed_refresh(
+    pub fn constructed_refresh_due(&self, now_ms: i64) -> bool {
+        self.cloud.take_constructed_due(now_ms)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn claim_arena_class_fetch(&self, class_ctx: &str) -> Option<ArenaClassFetch> {
+        self.cloud
+            .claim_arena_class_fetch(class_ctx, Clock::System.now_ms())
+    }
+
+    #[cfg(test)]
+    fn claim_arena_class_fetch_at(&self, class_ctx: &str, now: i64) -> Option<ArenaClassFetch> {
+        self.cloud.claim_arena_class_fetch(class_ctx, now)
+    }
+
+    #[cfg(test)]
+    fn finish_arena_class_fetch(
         &self,
-        input: ConstructedInput,
-        demo_mode: bool,
-        now_ms: i64,
-    ) -> bool {
-        let key = hm_data::cloud::parse::build_constructed_refresh_key(
-            &input.preferred_card_ids,
-            &input.mulligan,
-            &input.format,
-            &input.hero_class,
-        );
-        if read_or_recover(&self.cloud_state).constructed_deck_key == key {
-            return false;
-        }
-        let invalidated = {
-            let mut state = write_or_recover(&self.cloud_state);
-            // 两次取锁之间别的帧可能已经写过同一个键
-            if state.constructed_deck_key == key {
-                return false;
-            }
-            let invalidated = hm_data::cloud::orchestrate::deck_refresh_invalidates_cloud(
-                &state.constructed_deck_key,
-                &key,
-            );
-            if invalidated {
-                state.constructed_loaded = false;
-                state.constructed_selection = None;
-                state.stats_updated_at = None;
-                state.stats_fetched_at = None;
-                state.stats_stale_at = None;
-            }
-            state.constructed_deck_key = key;
-            state.constructed_input = input;
-            invalidated
-        };
-        if invalidated {
-            // 云端合并过的 meta 要退回纯本地，否则上一套卡组的原型会一直挂着。
-            // `demo_mode` 必须照传设置里那一份：写死 false 会顺手把演示模式关掉。
-            // CR-34：重载默认保留云端条目（刷新卡库 / 切演示模式不丢），这里是真要作废。
-            write_or_recover(&self.meta).clear_external();
-            self.reload_local_meta(demo_mode);
-        }
-        self.constructed_due.store(
-            now_ms + hm_data::cloud::parse::CLOUD_DECK_REFRESH_MS,
-            Ordering::Relaxed,
-        );
-        true
-    }
-
-    /// 竞技场职业分表：当前职业缺表、且没有同键的拉取在途时认领这次拉取
-    /// （返回普通 / 地下各缺不缺），否则 `None`（[`ensure_arena_class_stats`](crate::store_tasks::ensure_arena_class_stats) 每帧都问）。
-    ///
-    /// 竞技场期间每帧都走：表已齐 / 拉取在途（绝大多数帧）只取读锁就返回，真要认领才取写锁
-    /// 并在写锁里复核（A2-04 = C1-02：每帧一个 cloud_state 写者是锁环里常驻的那一方）。
-    ///
-    /// B4-05：某一档刚失败过（[`ARENA_CLASS_FETCH_COOLDOWN_MS`] 内）就不认领那一档。
-    pub fn claim_arena_class_fetch(&self, class_ctx: &str, key: &str) -> Option<(bool, bool)> {
-        self.claim_arena_class_fetch_at(class_ctx, key, Clock::System.now_ms())
-    }
-
-    /// [`Stores::claim_arena_class_fetch`] 的可注入时刻版。
-    pub fn claim_arena_class_fetch_at(
-        &self,
-        class_ctx: &str,
-        key: &str,
-        now: i64,
-    ) -> Option<(bool, bool)> {
-        let cooling = |state: &CloudState, mode: &str| {
-            state
-                .arena_class_failed_at
-                .get(&format!("{mode}|{key}"))
-                .is_some_and(|at| now - *at < ARENA_CLASS_FETCH_COOLDOWN_MS)
-        };
-        let unclaimed = |state: &CloudState| {
-            let need_normal =
-                !state.arena_by_class_normal.contains_key(class_ctx) && !cooling(state, "arena");
-            let need_ug =
-                !state.arena_by_class_ug.contains_key(class_ctx) && !cooling(state, "underground");
-            ((need_normal || need_ug) && state.arena_class_fetch_key != key)
-                .then_some((need_normal, need_ug))
-        };
-        unclaimed(&read_or_recover(&self.cloud_state))?;
-        let mut state = write_or_recover(&self.cloud_state);
-        let need = unclaimed(&state)?;
-        state.arena_class_fetch_key = key.to_string();
-        Some(need)
-    }
-
-    /// 职业分表一轮拉取回来（锁内只做内存写）：成功的装表、失败的记冷却（B4-05），清在途键。
-    /// 返回是否装了新表。`requested` 是认领时两档各要不要拉。
-    pub fn finish_arena_class_fetch(
-        &self,
-        class_ctx: &str,
-        key: &str,
-        requested: (bool, bool),
+        fetch: ArenaClassFetch,
         fetched: (Option<ArenaClassTable>, Option<ArenaClassTable>),
         now: i64,
     ) -> bool {
-        let mut changed = false;
-        let mut state = write_or_recover(&self.cloud_state);
-        for (mode, wanted, table) in [
-            ("arena", requested.0, fetched.0),
-            ("underground", requested.1, fetched.1),
-        ] {
-            if !wanted {
-                continue;
-            }
-            let failed_key = format!("{mode}|{key}");
-            match table.filter(|m| !m.is_empty()) {
-                Some(m) => {
-                    let slot = if mode == "arena" {
-                        &mut state.arena_by_class_normal
-                    } else {
-                        &mut state.arena_by_class_ug
-                    };
-                    slot.insert(class_ctx.to_string(), m);
-                    state.arena_class_failed_at.shift_remove(&failed_key);
-                    changed = true;
-                }
-                None => {
-                    // 职业表失败保持 global，不打断选秀（TS 的 catch 分支）；冷却期内不再重打
-                    state.arena_class_failed_at.insert(failed_key, now);
-                }
-            }
-        }
-        if state.arena_class_fetch_key == key {
-            state.arena_class_fetch_key.clear();
-        }
-        changed
-    }
-
-    /// 合并窗到期了吗（[`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 每拍问一次）。到期即消费掉。
-    pub fn constructed_refresh_due(&self, now_ms: i64) -> bool {
-        let due = self.constructed_due.load(Ordering::Relaxed);
-        if due == 0 || now_ms < due {
-            return false;
-        }
-        self.constructed_due
-            .compare_exchange(due, 0, Ordering::AcqRel, Ordering::Relaxed)
-            .is_ok()
+        self.cloud.finish_arena_class_fetch(fetch, fetched, now)
     }
 
     /* ─────────────────── meta ─────────────────── */
@@ -3097,7 +1707,7 @@ impl Stores {
     ///
     /// CR-34：已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
     /// 要退回纯本地先调 `MetaStatsDb::clear_external`。
-    pub fn reload_local_meta(&self, demo_mode: bool) {
+    pub fn reload_local_meta(&self) {
         let (rows, lossy) = user_then_bundled(&self.paths, "meta-stats.json");
         lock_or_recover(&self.issue_board).note_config_read("meta-stats.json", lossy);
         let sources: Vec<MetaStatsSource> = rows
@@ -3105,17 +1715,12 @@ impl Stores {
             .map(|(label, json)| MetaStatsSource { label, json })
             .collect();
         let signature = sources_signature(&self.paths, "meta-stats.json");
-        write_or_recover(&self.meta).load_from_sources(&sources, &signature, Some(demo_mode));
-        self.bump_meta_revision();
+        self.cloud.replace_local_meta(&sources, &signature);
     }
 
     /// `metaDemoMode` 切换（`SideEffect::SyncMetaDemoMode`）；真变化才抬版本号。
     pub fn set_meta_demo_mode(&self, on: bool) -> bool {
-        let changed = write_or_recover(&self.meta).set_demo_mode(on);
-        if changed {
-            self.bump_meta_revision();
-        }
-        changed
+        self.cloud.set_meta_demo_mode(on)
     }
 
     /* ─────────────────── 状态分片 ─────────────────── */
@@ -3123,14 +1728,19 @@ impl Stores {
     /// 锁外取一份 [`StoreLookups`]（按五个版本号记忆化，未变则复用同一个 `Arc`）。
     #[must_use]
     pub fn state_lookups(&self) -> Arc<StoreLookups> {
-        let leaderboard_stamp = read_or_recover(&self.cloud_state).leaderboard_fetched_at;
-        // 卡组库版本号（r14）先于库内容读：改动是「先改后抬」，看到新号时内容一定已新；看到旧号配新内容只会多建一次
+        self.state_lookups_at(&self.cloud.snapshot(), &self.matches.snapshot())
+    }
+
+    pub(crate) fn state_lookups_at(
+        &self,
+        cloud: &CloudSnapshot,
+        match_snapshot: &MatchSnapshot,
+    ) -> Arc<StoreLookups> {
+        let leaderboard_stamp = cloud.leaderboard_revision;
+        let library = self.deck_lib_reader.snapshot();
         let key = format!(
             "{}|{}|{}|{leaderboard_stamp}|{}",
-            self.matches_revision(),
-            self.meta_revision(),
-            self.revisions.cloud_generation.load(Ordering::Relaxed),
-            self.revisions.deck_lib.load(Ordering::Relaxed),
+            match_snapshot.revision, cloud.meta_revision, cloud.revision, library.revision,
         );
         let prev = {
             let memo = lock_or_recover(&self.memo);
@@ -3141,82 +1751,13 @@ impl Stores {
             }
             memo.lookups.as_ref().map(|(_, value)| Arc::clone(value))
         };
-        // 锁内只投影四列（B4-02：旧实现先 `list()` 深拷贝整个活动集再投影；IR2-I-01 加对局类型）；
-        // 饰品 / 黑暗赠礼的本机统计（WP-4C，纯计数）同一次持锁算完。指纹要 base64 解码，放到锁外算
-        type Row = (Option<String>, Option<String>, String, Option<String>);
-        let (rows, bg_offer_mine): (Vec<Row>, _) = self.with_matches(|m| {
-            let rows = m
-                .records()
-                .iter()
-                .map(|r| {
-                    (
-                        r.deck_code.clone(),
-                        r.opp_name.clone(),
-                        r.result.clone(),
-                        r.game_type.clone(),
-                    )
-                })
-                .collect::<Vec<Row>>();
-            (
-                rows,
-                hm_core::bg::offers::bg_offer_personal_stats(m.records()),
-            )
-        });
-        // 牌表指纹沿用上一份查表面里同码的那个（IR2-H-06）：每局落库都抬战绩版本号，旧实现
-        // 把活动集 2000 个卡组码的指纹全部重解一遍（每个 base64 解码 + 两次排序 + 序列化）
-        let known: std::collections::HashMap<&str, &Option<String>> = prev
-            .as_deref()
-            .map(|p| {
-                p.matches
-                    .iter()
-                    .filter_map(|m| m.deck_code.as_deref().map(|c| (c, &m.deck_fingerprint)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut computed = 0u64;
-        let matches = rows
-            .into_iter()
-            .map(|(deck_code, opp_name, result, game_type)| {
-                let deck_fingerprint = match deck_code.as_deref() {
-                    None | Some("") => None,
-                    Some(code) => match known.get(code) {
-                        Some(fp) => (*fp).clone(),
-                        None => {
-                            computed += 1;
-                            hm_core::deckstring::deck_list_fingerprint(Some(code))
-                        }
-                    },
-                };
-                MatchLite {
-                    deck_fingerprint,
-                    deck_code,
-                    opp_name,
-                    result,
-                    game_type,
-                }
-            })
-            .collect::<Vec<_>>();
-        let discover_wr = self.with_meta(|meta| {
-            let sample = meta.is_sample();
-            meta.entries()
-                .filter_map(|(id, st)| {
-                    hm_data::meta::discover_wr_from_stats(Some(st), sample)
-                        .map(|(wr, n)| (id.clone(), (wr, n)))
-                })
-                .collect::<IndexMap<_, _>>()
-        });
-        let (bg_heroes, leaderboard, bg_trinkets) = {
-            let state = read_or_recover(&self.cloud_state);
-            (
-                state.bg_heroes.clone().unwrap_or_default(),
-                state.leaderboard_rows.clone(),
-                state.bg_trinkets.clone().unwrap_or_default(),
-            )
-        };
-        // r14 卡组库投影（`DeckVM.libDeckId`）：锁内只取 id 与码（顺序同 `deck-lib-list`），指纹沿用上一份查表面里
-        // 同码的那个、没有才在锁外现算（不计入战绩那一份的 `lookups_fingerprints`）
-        let lib_rows: Vec<(String, String)> =
-            self.with_deck_lib(|lib| lib.list().into_iter().map(|d| (d.id, d.code)).collect());
+        let matches = Arc::clone(&match_snapshot.matches);
+        let bg_offer_mine = Arc::clone(&match_snapshot.bg_offer_mine);
+        let discover_wr = Arc::clone(&cloud.discover_wr);
+        let bg_heroes = cloud.state.bg_heroes.clone().unwrap_or_default();
+        let leaderboard = Arc::clone(&cloud.state.leaderboard_rows);
+        let bg_trinkets = cloud.state.bg_trinkets.clone().unwrap_or_default();
+        // id / 码与 revision 来自同一独立发布槽；指纹沿用上一份查表面里同码的结果。
         let known_lib: std::collections::HashMap<&str, &Option<String>> = prev
             .as_deref()
             .map(|p| {
@@ -3226,9 +1767,11 @@ impl Stores {
                     .collect()
             })
             .unwrap_or_default();
-        let deck_lib = lib_rows
-            .into_iter()
-            .map(|(id, code)| {
+        let deck_lib = library
+            .decks
+            .iter()
+            .map(|row| {
+                let (id, code) = (row.id.clone(), row.code.clone());
                 let fingerprint = match known_lib.get(code.as_str()) {
                     Some(fp) => (*fp).clone(),
                     None if code.is_empty() => None,
@@ -3246,122 +1789,42 @@ impl Stores {
             discover_wr,
             bg_heroes,
             leaderboard,
+            leaderboard_duo: cloud.state.leaderboard_duo,
             bg_trinkets,
             bg_offer_mine,
             deck_lib,
         });
         let mut memo = lock_or_recover(&self.memo);
         memo.lookups = Some((key, Arc::clone(&out)));
-        memo.lookups_fingerprints += computed;
         out
     }
 
     /// 查表面重建时现算的牌表指纹累计（IR2-H-06 回归）。
     #[cfg(test)]
     pub(crate) fn lookups_fingerprints_computed(&self) -> u64 {
-        lock_or_recover(&self.memo).lookups_fingerprints
+        self.matches.snapshot().fingerprints_computed
     }
 
-    /// 记下最近一局的游戏客户端 build（B2-09）。
     pub fn note_game_build(&self, build: Option<i64>) {
-        if let Some(b) = build.filter(|b| *b > 0) {
-            self.game_build.store(b, Ordering::Relaxed);
-        }
+        self.cards.note_game_build(build);
     }
 
-    /// 卡库落后于游戏：返回 `Some(游戏 build)`（卡库 build 未知时不判）。
     #[must_use]
     pub fn cards_behind_game(&self) -> Option<i64> {
-        let game = self.game_build.load(Ordering::Relaxed);
-        if game <= 0 {
-            return None;
-        }
-        let cards = self.with_cards(|db| db.build)?;
-        (cards < game).then_some(game)
+        self.cards.behind_game()
     }
 
-    /// 该不该为追游戏 build 刷一次卡库（B2-09 / F2-15）：落后、且这个游戏 build 在节流间隔内没试过。
-    /// 返回 `true` 即占用这一次（调用方去刷）。
-    ///
-    /// 间隔见 [`cards_catchup_interval`]：前 [`CARDS_CATCHUP_PATIENCE_MS`] 每
-    /// [`CARDS_CATCHUP_INTERVAL_MS`] 一次，之后每 [`CARDS_CATCHUP_SLOW_INTERVAL_MS`] 一次
-    /// （IR-C-09-r1）；游戏换了 build 立即重试并从头计时。
     pub fn claim_cards_catchup(&self, now: i64) -> bool {
-        let Some(game) = self.cards_behind_game() else {
-            return false;
-        };
-        let last_build = self.cards_catchup_build.load(Ordering::Relaxed);
-        let last_at = self.cards_catchup_at.load(Ordering::Relaxed);
-        if last_build == game {
-            let since = self.cards_catchup_since.load(Ordering::Relaxed);
-            if now - last_at < cards_catchup_interval(since, last_at) {
-                return false;
-            }
-        } else {
-            self.cards_catchup_since.store(now, Ordering::Relaxed);
-        }
-        self.cards_catchup_build.store(game, Ordering::Relaxed);
-        self.cards_catchup_at.store(now, Ordering::Relaxed);
-        true
+        self.cards.claim_catchup(now)
     }
 
-    /// `AppState.cardsDb`（类型化 `CardsDbVM`，C1-01）。
-    ///
-    /// 不记忆化：取值就是卡库读锁下拷几个小字段，与算一把记忆化键同价。
     #[must_use]
     pub fn cards_db_vm(&self) -> hm_core::types::CardsDbVM {
-        use hm_core::types::{CardsDbSource as Src, CardsDbStatus as St};
-        use hm_data::cards::db::{CardsDbSource, CardsDbStatus};
-        // 卡库落后于游戏（B2-09）：自己要取卡库读锁，放在下面那次取锁之前（不重入）
-        let game_build = self.cards_behind_game();
-        // 下一次自动追版本（IR-E-13）：只在为这个游戏 build 试过之后给出（节流见 claim_cards_catchup）
-        let catchup_next_at = game_build.and_then(|game| {
-            (self.cards_catchup_build.load(Ordering::Relaxed) == game).then(|| {
-                let last_at = self.cards_catchup_at.load(Ordering::Relaxed);
-                let since = self.cards_catchup_since.load(Ordering::Relaxed);
-                last_at + cards_catchup_interval(since, last_at)
-            })
-        });
-        self.with_cards(|db| hm_core::types::CardsDbVM {
-            status: match db.status {
-                CardsDbStatus::Idle => St::Idle,
-                CardsDbStatus::Downloading => St::Downloading,
-                CardsDbStatus::Ready => St::Ready,
-                CardsDbStatus::Error => St::Error,
-            },
-            locale: db.locale.clone(),
-            count: i64::try_from(db.count()).unwrap_or(i64::MAX),
-            // 下载进度只在 downloading 期间透出（C2-06；契约：total 缺失时界面只显示已收字节）
-            downloaded_bytes: (db.status == CardsDbStatus::Downloading)
-                .then(|| self.cards_dl_received.load(Ordering::Relaxed))
-                .filter(|n| *n >= 0),
-            total_bytes: (db.status == CardsDbStatus::Downloading)
-                .then(|| self.cards_dl_total.load(Ordering::Relaxed))
-                .filter(|n| *n > 0),
-            error: db.error.clone(),
-            related_error: db.last_related_error.as_ref().map(|r| {
-                hm_core::types::CardsDbRelatedError {
-                    message: r.message.clone(),
-                    page: r.page,
-                    attempts: r.attempts,
-                }
-            }),
-            firestone: db.firestone_version.clone().map(|version| {
-                hm_core::types::CardsDbFirestone {
-                    version,
-                    related: i64::try_from(db.firestone_related_count).unwrap_or(i64::MAX),
-                }
-            }),
-            source: db.source.map(|s| match s {
-                CardsDbSource::Bundled => Src::Bundled,
-                CardsDbSource::Cache => Src::Cache,
-                CardsDbSource::Network => Src::Network,
-            }),
-            build: db.build,
-            game_build,
-            latest_build: db.latest_build,
-            catchup_next_at,
-        })
+        self.cards.view()
+    }
+
+    pub(crate) fn cards_frame_view(&self) -> (hm_core::types::CardsDbVM, Arc<CardsDb>) {
+        self.cards.frame_view()
     }
 
     /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里 `wr` 一列
@@ -3372,18 +1835,27 @@ impl Stores {
     /// **先比键再构建**（AR-06）：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
     #[must_use]
     pub fn meta_shard(&self, arena: Option<&ArenaMetaInput>) -> crate::state::ShardValue {
-        let key = self.meta_shard_key(arena);
+        let cloud = self.cloud.snapshot();
+        self.meta_shard_at(&cloud, arena)
+    }
+
+    pub(crate) fn meta_shard_at(
+        &self,
+        cloud: &CloudSnapshot,
+        arena: Option<&ArenaMetaInput>,
+    ) -> crate::state::ShardValue {
+        let key = self.meta_shard_key(cloud, arena);
         if let Some(hit) = lock_or_recover(&self.memo).meta.hit(&key) {
             return hit;
         }
         let base = {
-            let meta = read_or_recover(&self.meta);
+            let meta = &cloud.meta;
             (!meta.is_empty()).then(|| meta.to_map())
         };
         let merged = match arena {
             Some(a) => hm_data::arena_pick_score::merge_arena_meta_exclusive(
                 base.as_ref(),
-                self.arena_meta_table(a).as_ref(),
+                self.arena_meta_table(&cloud.state, a),
             ),
             None => base,
         };
@@ -3404,18 +1876,27 @@ impl Stores {
     /// 表外 / 样本不足的牌 `wr` 已清空，来源一并撤掉——同样不挂构筑注记（IR-C-14）。
     #[must_use]
     pub fn meta_sources_shard(&self, arena: Option<&ArenaMetaInput>) -> crate::state::ShardValue {
+        let cloud = self.cloud.snapshot();
+        self.meta_sources_shard_at(&cloud, arena)
+    }
+
+    pub(crate) fn meta_sources_shard_at(
+        &self,
+        cloud: &CloudSnapshot,
+        arena: Option<&ArenaMetaInput>,
+    ) -> crate::state::ShardValue {
         use hm_data::arena_pick_score::{arena_stats_as_meta, arena_wr_covered};
-        let key = self.meta_shard_key(arena);
+        let key = self.meta_shard_key(cloud, arena);
         if let Some(hit) = lock_or_recover(&self.memo).meta_sources.hit(&key) {
             return hit;
         }
         let mut map = {
-            let meta = read_or_recover(&self.meta);
+            let meta = &cloud.meta;
             (!meta.is_empty()).then(|| meta.to_source_map())
         };
         if let Some(a) = arena {
-            let table = self.arena_meta_table(a);
-            let table = table.as_ref().filter(|m| !m.is_empty());
+            let table = self.arena_meta_table(&cloud.state, a);
+            let table = table.filter(|m| !m.is_empty());
             if let Some(sources) = map.as_mut() {
                 for (id, src) in sources.iter_mut() {
                     src.wr = arena_wr_covered(table, id)
@@ -3439,90 +1920,82 @@ impl Stores {
 
     /// meta 两片的记忆化键（TS `memoKey(metaStatsRevision, mode, myClass, arenaRevision)`，
     /// 另加竞技场云表指纹：云刷新换表不一定抬 `arenaRevision`，C2-04）。
-    fn meta_shard_key(&self, arena: Option<&ArenaMetaInput>) -> String {
-        let meta_rev = self.meta_revision();
+    fn meta_shard_key(&self, cloud: &CloudSnapshot, arena: Option<&ArenaMetaInput>) -> String {
+        let meta_rev = cloud.meta_revision;
         let Some(a) = arena else {
             return format!("{meta_rev}");
         };
-        let cloud = {
-            let state = read_or_recover(&self.cloud_state);
-            format!(
-                "{}|{}|{}|{}|{:?}",
-                state.arena_cards.as_ref().map_or(0, IndexMap::len),
-                state.arena_ug_cards.as_ref().map_or(0, IndexMap::len),
-                state.arena_by_class_normal.len(),
-                state.arena_by_class_ug.len(),
-                state.stats_fetched_at,
-            )
-        };
         format!(
-            "{meta_rev}|{:?}|{}|{}|{}|{cloud}",
+            "{meta_rev}|{:?}|{}|{}|{}|{}",
             a.mode,
             a.hero_class.as_deref().unwrap_or(""),
             a.cloud_enabled,
             self.arena_revision(),
+            cloud.revision
         )
     }
 
     /// 竞技场对局要叠进 meta 的那张竞技场卡牌表（TS `pickArenaStatBundle(..).map`，C2-04）：职业分表
     /// 优先、缺表回退全职业表；模式已知，普通 / 地下不交叉回退。云统计关或还没拉到时 `None`。
-    fn arena_meta_table(
+    fn arena_meta_table<'a>(
         &self,
+        state: &'a CloudState,
         a: &ArenaMetaInput,
-    ) -> Option<IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat>> {
-        use hm_data::arena_pick_score as score_mod;
+    ) -> Option<&'a ArenaClassTable> {
         if !a.cloud_enabled {
             return None;
         }
-        let state = read_or_recover(&self.cloud_state);
-        // 借用职业分表（IR2-H-01 ④：旧实现两份整张深拷贝，只为选出其中一张）
-        let normal = arena_stat_bundle(&state, true, false);
-        let underground = arena_stat_bundle(&state, true, true);
-        let mode = match a.mode {
-            hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
-            hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
+        let (global, classes) = match a.mode {
+            hm_core::types::ArenaMode::Normal => (&state.arena_cards, &state.arena_by_class_normal),
+            hm_core::types::ArenaMode::Underground => {
+                (&state.arena_ug_cards, &state.arena_by_class_ug)
+            }
         };
-        // 模式已知：普通 / 地下表不交叉回退
-        let picked = score_mod::pick_arena_stat_bundle(
-            Some(mode),
-            a.hero_class.as_deref(),
-            &normal,
-            &underground,
-            false,
-        );
-        picked.map.cloned()
+        hm_data::arena_pick_score::arena_class_context(a.hero_class.as_deref())
+            .and_then(|class| classes.get(&class))
+            .filter(|m| !m.is_empty())
+            .map(Arc::as_ref)
+            .or(global.as_deref())
     }
 
     /// `AppState.metaStatsSample`。
     #[must_use]
     pub fn meta_sample(&self) -> bool {
-        let meta = read_or_recover(&self.meta);
+        let cloud = self.cloud.snapshot();
+        let meta = &cloud.meta;
         hm_data::meta::meta_stats_sample_flag(meta.is_empty(), meta.is_sample())
     }
 
     /// 调度建议快照（WP-4B，F1-02）：按此刻的 meta 给战绩的起手逐张写「建议留 / 换 / 中性」
     /// （`MatchRecord.mulligan.initial[*].advice`）。口径同悬浮层留牌徽章：数据不可信不给建议。
     ///
-    /// 落库前调（对局刚结束，meta 仍是这一局的卡组与切片）。锁：先 `cloud_state`、后 `meta`，
-    /// **各取一次、不嵌套**（锁序表不变）。没有调度记录时不取任何锁。
+    /// 落库前取同一份云与 meta 快照；没有调度记录时不取快照。
     pub fn attach_mulligan_advice(&self, record: &mut hm_core::types::MatchRecord) {
         use hm_core::tracker::mulligan::{
             attach_mulligan_advice, mulligan_advice_for, MulliganAdviceInput,
         };
-        let Some(mulligan) = record.mulligan.as_mut() else {
+        if record.mulligan.is_none() {
             return;
-        };
+        }
+        let cloud = self.cloud.snapshot();
+        let context_matches = self
+            .constructed_input_for_record(record)
+            .is_some_and(|input| cloud.constructed_context_matches(&input));
+        let mulligan = record.mulligan.as_mut().expect("已检查调度记录");
         // 没匹配到原型时云端构筑是跨原型聚合（`cloud.constructed.aggregate`）
         let cloud_aggregate = !matches!(
-            read_or_recover(&self.cloud_state).constructed_selection,
+            cloud.state.constructed_selection,
             Some(ConstructedSelection::Archetype { .. })
         );
-        let meta = read_or_recover(&self.meta);
+        let meta = &cloud.meta;
         let sample = hm_data::meta::meta_stats_sample_flag(meta.is_empty(), meta.is_sample());
         attach_mulligan_advice(mulligan, |card_id| {
             let st = meta.get(card_id)?;
             let from_cloud = meta.sources_of(card_id).and_then(|s| s.mull_keep)
                 == Some(hm_core::types::MetaStatSource::Cloud);
+            if from_cloud && !context_matches {
+                return None;
+            }
             mulligan_advice_for(&MulliganAdviceInput {
                 keep: st.mull_keep,
                 keep_n: st.mull_keep_n,
@@ -3535,28 +2008,105 @@ impl Stores {
         });
     }
 
+    // 延迟 drain 的记录可能已经不是当前对局；只能以记录自己的牌表和切片核对已加载统计。
+    fn constructed_input_for_record(
+        &self,
+        record: &hm_core::types::MatchRecord,
+    ) -> Option<ConstructedInput> {
+        use hm_core::deckstring::{decode_deckstring, extract_deckstring};
+        use hm_core::rules::deck_model::SideboardKind;
+        use hm_data::cloud::parse;
+        if !hm_core::game_type::is_archetype_eligible(record.game_type.as_deref()) {
+            return None;
+        }
+        let code = extract_deckstring(record.deck_code.as_deref()?)?;
+        let definition = decode_deckstring(&code).ok()?;
+        let cards = self.cards_snapshot();
+        let mut ids = definition
+            .cards
+            .iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(dbf, _)| cards.get_by_dbf(*dbf).map(|card| card.id.clone()))
+            .collect::<Option<Vec<_>>>()?;
+        // 与引擎 initial 一致：仅并入类备牌算进主牌身份，E.T.C. 等附件不算。
+        for row in &definition.sideboards {
+            let owner = cards.get_by_dbf(row.owner);
+            if row.count > 0
+                && matches!(
+                    self.arena_deck_model().sideboard_kind(owner.map(|c| c.id.as_str()), row.owner),
+                    Some(SideboardKind::Merge { copies }) if copies > 0
+                )
+            {
+                ids.push(cards.get_by_dbf(row.card)?.id.clone());
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        let hero_class = record
+            .my_class
+            .clone()
+            .filter(|c| !c.is_empty())
+            .or_else(|| {
+                cards
+                    .get_by_dbf(*definition.heroes.first()?)?
+                    .card_class
+                    .clone()
+            })?;
+        let coin = record
+            .coin_play
+            .map(|c| c == hm_core::types::CoinPlay::Coin);
+        let format = record
+            .format_type
+            .as_deref()
+            .unwrap_or(if definition.format == 1 {
+                "FT_WILD"
+            } else {
+                "FT_STANDARD"
+            });
+        Some(ConstructedInput {
+            preferred_card_ids: ids,
+            mulligan: parse::constructed_mulligan_slice_from(
+                coin.map(|coin| if coin { "coin" } else { "play" }),
+                record.opp_class.as_deref(),
+            ),
+            format: parse::constructed_cloud_format(
+                true,
+                record.game_type.as_deref(),
+                Some(format),
+            ),
+            hero_class,
+        })
+    }
+
     /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
     ///
     /// **先比键再构建**（AR-06）：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
     ///
-    /// 锁序（A2-04 = C1-02）：`memo` 是叶子，**不在持 `cloud_state` 时取**——旧实现持着
-    /// `cloud_state` 读锁取 `memo`，而 `arena_runs_view` 持着 `memo` 构建时要读 `cloud_state`，
-    /// 加一个排队的 cloud_state 写者即三方死锁、状态帧停发。现在：读锁里算键 → 放锁查 memo →
-    /// 未命中再按 `archetypes` → `cloud_state` 取锁构建（键与值出自同一次持锁）→ 放锁写回。
+    /// 发布快照无需借领域锁；本机原型库与分片 memo 按宿主锁序访问。
     #[must_use]
     pub fn cloud_shard(&self, input: &CloudShardInput) -> crate::state::ShardValue {
-        let key = self.cloud_shard_key(&read_or_recover(&self.cloud_state), input);
+        self.cloud_shard_at(&self.cloud.snapshot(), input)
+    }
+
+    pub(crate) fn cloud_shard_at(
+        &self,
+        cloud: &CloudSnapshot,
+        input: &CloudShardInput,
+    ) -> crate::state::ShardValue {
+        let archetypes = read_or_recover(&self.archetypes);
+        let key = format!(
+            "{}|{}|{}|{}|{}",
+            cloud.revision,
+            self.revisions.archetypes_revision.load(Ordering::Relaxed),
+            input.enabled,
+            input.constructed_rank,
+            input.constructed_time
+        );
         if let Some(hit) = lock_or_recover(&self.memo).cloud.hit(&key) {
             return hit;
         }
-        let (key, built) = {
-            let archetypes = read_or_recover(&self.archetypes);
-            let state = read_or_recover(&self.cloud_state);
-            (
-                self.cloud_shard_key(&state, input),
-                build_cloud_value(&state, input, &archetypes),
-            )
-        };
+        let built = build_cloud_value(&cloud.state, input, &archetypes);
+        drop(archetypes);
         lock_or_recover(&self.memo).cloud.store(&key, built)
     }
 
@@ -3569,26 +2119,6 @@ impl Stores {
         })
     }
 
-    /// [`Stores::cloud_shard`] 的记忆化键（`build_cloud_value` 读到的全部输入，含两项切片设置，C2-05）。
-    fn cloud_shard_key(&self, state: &CloudState, input: &CloudShardInput) -> String {
-        let archetypes_len = state.archetypes.as_ref().map_or(0, IndexMap::len);
-        format!(
-            "{}|{:?}|{:?}|{}|{}|{archetypes_len}|{:?}|{:?}|{}|{}|{:?}|{}|{}",
-            input.enabled,
-            input.constructed_rank,
-            input.constructed_time,
-            state.degraded,
-            self.revisions.cloud_generation.load(Ordering::Relaxed),
-            state.stats_fetched_at,
-            state.stats_updated_at,
-            state.constructed_loaded,
-            state.constructed_format,
-            state.upstream_constructed_patch,
-            state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
-            state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
-        )
-    }
-
     /* ─────────────────── 竞技场轮次视图 ─────────────────── */
 
     /// `get-arena-runs` 的完整载荷（TS `arenaRunsView` + IPC 层的赛季窗口与倒序）。
@@ -3599,18 +2129,8 @@ impl Stores {
     ///
     /// 载荷要交给渲染层，这里是唯一一处复制轮次行：先按引用筛赛季、排倒序，再只克隆可见的那些。
     #[must_use]
-    pub fn arena_runs_payload(&self, cloud_enabled: bool) -> Value {
-        let view = self.arena_runs_view(cloud_enabled);
-        let refs: Vec<&Value> = view.rows.iter().map(|r| &**r).collect();
-        let visible = hm_data::arena::season::arena_runs_in_season(
-            &refs,
-            view.season.start_ts,
-            &|r: &&Value| r["startTs"].as_i64().unwrap_or(0),
-        );
-        let newest_first = hm_data::arena::runs::arena_runs_newest_first(&visible);
-        let mut rows: Vec<Value> = newest_first.into_iter().cloned().collect();
-        attach_arena_high_win_ranks(&mut rows);
-        Value::Array(rows)
+    pub fn arena_runs_payload(&self, cloud_enabled: bool) -> Vec<ArenaRunRow> {
+        self.arena_runs_view(cloud_enabled).payload()
     }
 
     /// `hs.arenaSeason` / `hs.arenaRunsTotal`（与 [`Stores::arena_runs_payload`] 同一份记忆化）。
@@ -3629,14 +2149,10 @@ impl Stores {
     /// [`Stores::arena_season`] 共用同一份记忆化（命中即克隆这一小份）。
     #[must_use]
     pub fn arena_redraft(&self, cloud_enabled: bool) -> Option<hm_core::types::ArenaRedraftVM> {
-        let redrafting = self.with_arena(|a| {
-            a.current()
-                .is_some_and(|r| r.done != Some(true) && r.redrafting == Some(true))
-        });
-        if !redrafting {
-            return None;
-        }
-        self.arena_runs_view(cloud_enabled).redraft.clone()
+        self.arena
+            .is_redrafting()
+            .then(|| self.arena_runs_view(cloud_enabled).redraft.clone())
+            .flatten()
     }
 
     /// 本帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表（WP-4D，F1-06 c）。
@@ -3645,784 +2161,148 @@ impl Stores {
     /// 同时记为本轮最近一次见到的传说组候选（[`hm_data::arena::store::ArenaStore::note_recent_packages`]）。
     /// 返回表是否有变化；表只在对局里给对手提示用，调用方**不必**为它广播。
     pub fn learn_arena_packages(&self, mem: &hm_core::types::MemReaderVM) -> bool {
-        if mem.offsets_suspect == Some(true) {
-            return false;
-        }
-        let (Some(choices), Some(packages)) =
-            (mem.arena_choices.as_deref(), mem.arena_packages.as_deref())
-        else {
-            return false;
-        };
-        if choices.len() != 3 || packages.len() != 3 || packages.iter().all(Vec::is_empty) {
-            return false;
-        }
-        self.with_arena(|a| {
-            // 真机缺陷 #13：传说组那一步的结算晚于内存帧换候选，本轮最近一次见到的这组候选留作退路
-            a.note_recent_packages(choices, packages);
-            a.learn_packages(choices, packages)
-        })
+        self.arena.learn_packages(mem)
     }
 
     /// 本机「传说 → 组卡」表的查表索引（WP-4D；每帧一次，`Arc` 克隆）。
     #[must_use]
     pub fn arena_package_index(&self) -> Arc<hm_data::arena::packages::ArenaPackageIndex> {
-        self.with_arena(|a| a.package_index())
+        self.arena.package_index()
     }
 
-    /// 竞技场打分共用的卡库指纹（语言 / 张数 / 状态）。
-    fn arena_cards_token(&self) -> String {
-        self.with_cards(|db| format!("{}:{}:{:?}", db.locale, db.count(), db.status))
-    }
-
-    /// 竞技场打分共用的云表指纹 + 版本起点。
-    ///
-    /// 另带云数据代际（IR2-H-01）：逐轮评分缓存与三选一记忆化都据此整份作废——表的行数没变、
-    /// 内容换了（12 h 周期刷新）也要重算。代际**先于**读表取：并发重配时最坏是按旧代际存了新数据，
-    /// 下一次比键不中、重建一次。
-    fn arena_cloud_token(&self, cloud_enabled: bool) -> (String, Option<i64>) {
-        let generation = self.revisions.cloud_generation.load(Ordering::Relaxed);
-        let state = read_or_recover(&self.cloud_state);
+    fn arena_cloud_token(cloud: &CloudSnapshot, enabled: bool) -> (String, Option<i64>) {
         (
-            format!(
-                "{cloud_enabled}|{generation}|{}|{}|{}|{}|{}|{}",
-                state.arena_cards.as_ref().map_or(0, IndexMap::len),
-                state.arena_ug_cards.as_ref().map_or(0, IndexMap::len),
-                state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
-                state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
-                state.arena_by_class_normal.len(),
-                state.arena_by_class_ug.len(),
-            ),
-            state.arena_patch_start_ms,
+            format!("{enabled}|{}", cloud.arena_revision),
+            cloud.state.arena_patch_start_ms,
         )
     }
 
-    /// 轮次行 + 赛季摘要。按 `arenaRevision | 竞技场局版本号 | 卡库指纹 | 云表指纹 | 赛季起点`
-    /// 记忆化，存 `Arc`（C1-04）：键没变时返回同一份，不重建、不深拷贝。
-    ///
-    /// IR2-H-01：键里原先是 `matchesRevision`——任何模式落库都整份重建（≤500 轮逐抓重评分，
-    /// C1-04 自测 108–303 ms），而且就在广播锁内。现在：① 键换成竞技场局版本号，天梯 / 战棋落库不作废；
-    /// ② 未命中时逐轮按内容指纹复用上一次的行（[`Stores::build_arena_run_rows`]），选秀每抓一张只重算
-    /// 当前轮；③ 版本号跳变后由持久化线程 / 帧装配在**广播锁外**先建好（[`Stores::prewarm_frame_memos`]），
-    /// 锁内只取现成的 `Arc`。
-    ///
-    /// 锁序（A2-04 = C1-02）：`memo` 只做查 / 存，构建在锁外——旧实现持着 `memo` 跑
-    /// [`Stores::build_arena_run_rows`]（里头要 `arena` / `matches` / `cards` / `cloud_state`），
-    /// 与 [`Stores::cloud_shard`] 反序成环；每局结束那次 100–300 ms 的重建期间所有分片也都排在 `memo` 上。
+    /// 命中不投影战绩；未命中只在各依赖锁内采数据，领域评分与缓存归 ArenaService。
     pub(crate) fn arena_runs_view(&self, cloud_enabled: bool) -> Arc<ArenaRunsView> {
-        use hm_data::arena::season as season_mod;
-        let now = Clock::System.now_ms();
-        let cards_token = self.arena_cards_token();
-        let (cloud_token, patch_start) = self.arena_cloud_token(cloud_enabled);
-        let season_start =
-            season_mod::arena_season_start_ts(season_mod::arena_season_clock(now), patch_start);
-        let row_token = format!("{cards_token}|{cloud_token}");
-        let key = format!(
-            "{}|{}|{row_token}|{season_start}",
-            self.arena_revision(),
-            self.arena_matches_revision(),
-        );
-        let prev_rows = {
-            let memo = lock_or_recover(&self.memo);
-            if let Some((cached, view)) = memo.arena_runs.as_ref() {
-                if cached == &key {
-                    return Arc::clone(view);
-                }
-            }
-            memo.arena_rows.clone()
+        let (revision, cards) = self.cards_snapshot_with_revision();
+        self.arena_runs_view_at(
+            &self.cloud.snapshot(),
+            &self.matches.snapshot(),
+            revision,
+            &cards,
+            cloud_enabled,
+        )
+    }
+
+    pub(crate) fn arena_runs_view_at(
+        &self,
+        cloud: &CloudSnapshot,
+        matches: &MatchSnapshot,
+        cards_revision: u64,
+        cards: &CardsDb,
+        cloud_enabled: bool,
+    ) -> Arc<ArenaRunsView> {
+        let (cloud_token, patch_start) = Self::arena_cloud_token(cloud, cloud_enabled);
+        let work = match self.arena.begin_runs_view(
+            cards_revision,
+            matches.arena_revision,
+            &cloud_token,
+            patch_start,
+            Clock::System.now_ms(),
+        ) {
+            ArenaRunsRequest::Cached(view) => return view,
+            ArenaRunsRequest::Build(work) => work,
         };
-        // 未命中：锁外构建（逐轮复用上一次的评分，只重算变了的轮）
-        let built_rows = self.build_arena_run_rows(cloud_enabled, &row_token, prev_rows.as_deref());
-        let season_rows: Vec<season_mod::ArenaSeasonRow> = built_rows
-            .rows
-            .iter()
-            .map(|r| arena_season_row_of(r))
-            .collect();
-        let season = season_mod::arena_season_recap(&season_rows, season_start);
-        let ArenaRowsBuilt {
+        let rows = &matches.arena;
+        self.arena.finish_runs_view(
+            work,
             rows,
-            redraft,
-            cache,
-            scored,
-        } = built_rows;
-        let built = Arc::new(ArenaRunsView {
-            season_vm: arena_season_vm(&season),
-            season,
-            rows,
-            redraft,
-        });
-        let mut memo = lock_or_recover(&self.memo);
-        // 两条线程同时未命中时，同键先存上的那份为准（与 [`Memo::store`] 同口径）
-        if let Some((cached, view)) = memo.arena_runs.as_ref() {
-            if cached == &key {
-                return Arc::clone(view);
-            }
-        }
-        if under_broadcast_lock() {
-            memo.arena_runs_builds_locked += 1;
-        }
-        memo.arena_runs = Some((key, Arc::clone(&built)));
-        memo.arena_rows = Some(Arc::new(cache));
-        memo.arena_runs_builds += 1;
-        memo.arena_rows_scored += scored as u64;
-        built
+            &arena_view_builder(cards, &cloud.state, cloud_enabled),
+            under_broadcast_lock(),
+        )
     }
 
-    /// 轮次视图实际重建过几次（回归测试用：连续两帧不应重建）。
-    #[cfg(test)]
-    pub(crate) fn arena_runs_builds(&self) -> u64 {
-        lock_or_recover(&self.memo).arena_runs_builds
+    fn arena_match_rows(&self) -> Arc<Vec<ArenaMatchRow>> {
+        Arc::clone(&self.matches.snapshot().arena)
     }
 
-    /// 逐轮真正重算过的轮数累计（IR2-H-01 回归：选秀每抓一张只加 1）。
-    #[cfg(test)]
-    pub(crate) fn arena_rows_scored(&self) -> u64 {
-        lock_or_recover(&self.memo).arena_rows_scored
+    fn settle_arena_run_tallies(&self) -> bool {
+        let snapshot = self.arena.tally_snapshot();
+        let rows = self.arena_match_rows();
+        #[cfg(test)]
+        tally_settle_probe::note();
+        self.arena.settle_tallies(snapshot, &rows)
     }
 
-    /// 持着广播锁时发生的轮次视图重建次数（IR2-H-01 回归：预热之后应为 0）。
-    #[cfg(test)]
-    pub(crate) fn arena_runs_builds_locked(&self) -> u64 {
-        lock_or_recover(&self.memo).arena_runs_builds_locked
-    }
-
-    /// 版本号跳变之后把两份按版本号记忆化的重视图建好（IR2-H-01 / H-06）：竞技场轮次视图、查表面。
-    ///
-    /// 在**广播锁外**调——持久化线程落库之后、[`crate::app::serial_frame`] 取广播锁之前各调一次；
-    /// 命中时只是比一次键（微秒级）。锁内的 [`crate::app::DataPlane::collect`] 随后只取现成的 `Arc`。
     pub fn prewarm_frame_memos(&self, cloud_enabled: bool) {
         let _ = self.arena_runs_view(cloud_enabled);
         let _ = self.state_lookups();
     }
 
-    /// 各轮（`runs` 须已按开始时间排好）在**活动集**里现算的 W/L 记账，与 `runs` 等长。
-    ///
-    /// 锁内只投影竞技场局的四列（IR-C-15，B4-02 同类漏网）：旧实现 `list()` 深拷贝整个活动集
-    /// （含出牌 / 时间轴，2000 条约 12 MB），任何模式落库后的下一帧都在 matches 锁内复制一次。
-    /// 归轮是开局码指纹优先（D3 / CR-23），时间窗只兜底。
-    fn arena_run_records(
-        &self,
-        runs: &[hm_core::types::ArenaRun],
-    ) -> Vec<hm_data::arena::runs::ArenaRunRecord> {
-        self.arena_run_records_with(runs, None).0
-    }
-
-    /// [`Stores::arena_run_records`] 的本体：`prev_fingerprints` 是上一次构建算过的开局码指纹
-    /// （IR2-H-01：跨构建复用），返回值另带本次用到的码 → 指纹，供下一次构建复用。
-    fn arena_run_records_with(
-        &self,
-        runs: &[hm_core::types::ArenaRun],
-        prev_fingerprints: Option<&std::collections::HashMap<String, Option<String>>>,
-    ) -> (
-        Vec<hm_data::arena::runs::ArenaRunRecord>,
-        std::collections::HashMap<String, Option<String>>,
-    ) {
-        use hm_data::arena::runs as runs_mod;
-        /// 归轮要的四列（IR-C-15）。
-        struct ArenaMatchRow {
-            ts: i64,
-            game_type: Option<String>,
-            result: String,
-            deck_code: Option<String>,
-        }
-        let rows: Vec<ArenaMatchRow> = self.with_matches(|m| {
-            m.records()
-                .iter()
-                .filter(|r| runs_mod::is_arena_match_game_type(r.game_type.as_deref()))
-                .map(|r| ArenaMatchRow {
-                    ts: r.ts,
-                    game_type: r.game_type.clone(),
-                    result: r.result.clone(),
-                    deck_code: r.deck_code.clone(),
-                })
-                .collect()
-        });
-        let refs: Vec<runs_mod::ArenaMatchRef<'_>> = rows
-            .iter()
-            .map(|r| runs_mod::ArenaMatchRef {
-                ts: r.ts,
-                game_type: r.game_type.as_deref(),
-                result: r.result.as_str(),
-                deck_code: r.deck_code.as_deref(),
-            })
-            .collect();
-        // D3：开局码指纹优先归轮（CR-23），时间窗只兜底。同一串码在轮次表与战绩里反复出现：
-        // 本次构建内按码记忆化，并沿用上一次构建算过的（IR2-H-01）
-        let fp_memo: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> =
-            std::cell::RefCell::default();
-        let fingerprint_of = |code: &str| -> Option<String> {
-            if let Some(hit) = fp_memo.borrow().get(code) {
-                return hit.clone();
-            }
-            let fp = match prev_fingerprints.and_then(|p| p.get(code)) {
-                Some(hit) => hit.clone(),
-                None => hm_core::deckstring::deck_list_fingerprint(Some(code)),
-            };
-            fp_memo.borrow_mut().insert(code.to_string(), fp.clone());
-            fp
-        };
-        let records: Vec<hm_data::arena::runs::ArenaRunRecord> =
-            runs_mod::group_arena_matches_by_run(runs, &refs, Some(&fingerprint_of))
-                .iter()
-                .zip(runs)
-                .map(|(window, run)| runs_mod::arena_run_record_from_matches(run.mode, window))
-                .collect();
-        (records, fp_memo.into_inner())
-    }
-
-    /// 竞技场对局落库后把各轮的胜负固化进轮次（IR2-I-05）。返回是否改了任何一轮。
-    ///
-    /// 竞技场页的 W/L 原先只从活动集（最近 2000 局、各模式合计）现算，轮次本身不存胜负；轮次保留
-    /// 500 轮，较早轮次的对局滚进归档后就显示 0-0、赛制被重判为普通竞技场。每局竞技场落库时对局都
-    /// 还在活动集里，此刻现算的就是完整战绩：按 [`hm_data::arena::runs::arena_run_tally_update`]
-    /// 「只增不减」写入 `ArenaRun.tally`，取数时与现算取局数多的一份。
-    ///
-    /// 锁序：先 `arena`（取轮次快照）后 `matches`（投影），各自取完即放，再回 `arena` 逐轮写，
-    /// 不嵌套持锁。
-    ///
-    /// 与「清除全部战绩」的交错（NEW-core-data-01）：三段取锁之间没有串行，清除可以落在「取完投影」与
-    /// 「回 `arena` 写」之间——此时投影是清除前的全量战绩，轮次快照已被清零（`None`），按「只增不减」
-    /// 会把清除前的分账原样写回，战绩已空、竞技场页却仍是原 W-L（裁决 I-05 被悄悄抵消）。修法是代次校验：
-    /// 取投影**之前**记下 [`Stores::matches_clear_epoch`]，写入时在 `arena` 锁内核对，变了整批作废。
-    /// 清除在同一段 `arena` 锁里「加代次 + 清零」，所以只有两种结局：写在清零之前（随后被清掉），或写入时
-    /// 看得见新代次（作废）。若首次读到的已是新代次，清除的 `clear_all` 必然先于本次投影，投影就是清除后的。
-    /// 作废偶尔会连带丢掉一次合法的更新（投影恰好取在清除之后、代次却读在之前）：取数口径与现算取大，
-    /// 下一局竞技场落库会补写，不丢数据。
-    fn settle_arena_run_tallies(&self) -> bool {
-        use hm_data::arena::runs as runs_mod;
-        // 先记代次、再取轮次与投影，顺序不能反（见上）
-        let epoch = self.matches_clear_epoch.load(Ordering::SeqCst);
-        let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
-        if runs.is_empty() {
-            return false;
-        }
-        let records = self.arena_run_records(&runs);
-        let updates: Vec<(String, hm_core::types::ArenaRunTally)> = runs
-            .iter()
-            .zip(&records)
-            .filter_map(|(run, record)| {
-                runs_mod::arena_run_tally_update(run.tally.as_ref(), record)
-                    .map(|tally| (run.id.clone(), tally))
-            })
-            .collect();
-        if updates.is_empty() {
-            return false;
-        }
-        #[cfg(test)]
-        tally_settle_probe::note();
-        let pending = updates.len();
-        // 代次核对与写入在同一段 `arena` 锁内（清除的「加代次 + 清零」也在一段 `arena` 锁内）
-        let written = self.with_arena(|a| {
-            if self.matches_clear_epoch.load(Ordering::SeqCst) != epoch {
-                return None;
-            }
-            Some(updates.into_iter().fold(false, |changed, (id, tally)| {
-                a.set_run_tally(&id, tally) || changed
-            }))
-        });
-        written.unwrap_or_else(|| {
-            tracing::info!(
-                "[arena] 取投影之后战绩被清除：本次 {pending} 轮胜负固化作废（不写回清除前的分账）"
-            );
-            false
-        })
-    }
-
-    /// 轮次行 + 重抽整副排序（WP-4D：进行中轮次处于重抽时，与该行同一份统计表口径）。
-    ///
-    /// 增量（IR2-H-01）：每轮按「本轮内容 + 归属到它的竞技场局 W-L / 模式」取指纹；`token`（卡库 +
-    /// 云表指纹）与上一次构建相同时逐轮比对，只重算指纹变了的轮——选秀每抓一张只动当前轮，其余轮
-    /// 直接复用上一次的行（`Arc`，不深拷贝）。开局码指纹同样跨构建复用。
-    fn build_arena_run_rows(
-        &self,
-        cloud_enabled: bool,
-        token: &str,
-        prev: Option<&ArenaRowCache>,
-    ) -> ArenaRowsBuilt {
-        use hm_data::arena::runs as runs_mod;
-        let prev = prev.filter(|p| p.token == token);
-        let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
-        if runs.is_empty() {
-            return ArenaRowsBuilt::empty(token);
-        }
-        let (computed, fingerprints) =
-            self.arena_run_records_with(&runs, prev.map(|p| &p.fingerprints));
-        // 逐轮指纹：命中上一次的直接复用，没命中的记下来一次性重算
-        let mut slots: Vec<Option<ArenaRowEntry>> = Vec::with_capacity(runs.len());
-        let mut misses: Vec<(usize, u64, runs_mod::ArenaRunRecord)> = Vec::new();
-        for (i, (run, computed)) in runs.iter().zip(computed).enumerate() {
-            // IR2-I-05：活动集滚动归档后现算会变少甚至 0-0，与固化快照取局数多的一份
-            let record =
-                runs_mod::arena_run_record_with_tally(run.mode, computed, run.tally.as_ref());
-            let hash = arena_run_content_hash(run, &record);
-            match prev
-                .and_then(|p| p.rows.get(&run.id))
-                .filter(|e| e.hash == hash)
-            {
-                Some(hit) => slots.push(Some(hit.clone())),
-                None => {
-                    slots.push(None);
-                    misses.push((i, hash, record));
-                }
-            }
-        }
-        let scored = misses.len();
-        if !misses.is_empty() {
-            // 锁序（A2-04 = C1-02）：先 `cards` 后 `cloud_state`，与 `build_arena_offer` 同向。
-            // 旧实现反过来取，两边各遇一个排队写者（卡库提交 / 每帧的 cloud_state 写）即四方死锁
-            let cards = self.cards_read();
-            let state = read_or_recover(&self.cloud_state);
-            let normal = arena_stat_bundle(&state, cloud_enabled, false);
-            let underground = arena_stat_bundle(&state, cloud_enabled, true);
-            let ctx = ArenaRowCtx {
-                cards: &cards,
-                state: &state,
-                cloud_enabled,
-                normal: &normal,
-                underground: &underground,
-            };
-            for (i, hash, record) in misses {
-                let (row, redraft) = arena_run_row(&ctx, &runs[i], &record);
-                slots[i] = Some(ArenaRowEntry {
-                    hash,
-                    row: Arc::new(row),
-                    redraft,
-                });
-            }
-        }
-        let mut out = Vec::with_capacity(runs.len());
-        let mut redraft: Option<hm_core::types::ArenaRedraftVM> = None;
-        let mut entries: std::collections::HashMap<String, ArenaRowEntry> =
-            std::collections::HashMap::with_capacity(runs.len());
-        for (run, slot) in runs.iter().zip(slots) {
-            let Some(entry) = slot else { continue };
-            if entry.redraft.is_some() {
-                redraft.clone_from(&entry.redraft);
-            }
-            out.push(Arc::clone(&entry.row));
-            entries.insert(run.id.clone(), entry);
-        }
-        ArenaRowsBuilt {
-            rows: out,
-            redraft,
-            cache: ArenaRowCache {
-                token: token.to_string(),
-                rows: entries,
-                fingerprints,
-            },
-            scored,
-        }
-    }
-
-    /* ─────────────────── 竞技场三选一（直播） ─────────────────── */
-
-    /// `hs.arenaOffer` 与 `get-arena-runs` 行上的 `offer`（TS `buildArenaOffer`）。
-    ///
-    /// **纯计算，不出网**（M-12）：职业云表缺失时的拉取归
-    /// [`ensure_arena_class_stats`](crate::store_tasks::ensure_arena_class_stats)，`buildState` 的调用栈里不许有网络副作用。
-    ///
-    /// 候选来自内存侧车（`hs.memReader` 的 `arenaChoices` / `arenaPackages` /
-    /// `arenaPackagePopup`），由调用方从 [`crate::engine::Engine::mem_reader`] 取来。
     pub fn build_arena_offer(
         &self,
         input: &ArenaOfferInput,
         cloud_enabled: bool,
     ) -> Option<hm_core::types::ArenaOfferVM> {
-        use hm_data::arena_pick_score as score_mod;
-        let has_memory_draft = input.choices.as_ref().is_some_and(|c| !c.is_empty())
-            || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
-        let (live, draft_mode) =
-            self.with_arena(|a| (a.live_offer().cloned(), a.draft_mode().map(str::to_owned)));
-        // 既没有本帧候选、也没有可回放的上一帧：`resolve_arena_live_offer` 必回 `None`，
-        // 不值得为它打一轮分（这条路每帧都走）。
-        if !has_memory_draft && live.is_none() {
-            return None;
-        }
-        let run = self.with_arena(|a| a.current().cloned());
-        // 记忆化（IR2-H-04）：侧车 200 ms 一采、悬停 / 翻看都推帧，而同一组候选 + 同一轮 + 同一份
-        // 卡库 / 云表的评分每帧都一样——旧实现每帧深拷贝两份职业分表再对同一组候选重打分
-        let key = self.arena_offer_key(input, run.as_ref(), cloud_enabled);
-        let cached = {
-            let memo = lock_or_recover(&self.memo);
-            memo.arena_offer
-                .as_ref()
-                .filter(|(k, _)| *k == key)
-                .map(|(_, v)| v.clone())
-        };
-        let computed = match cached {
-            Some(hit) => hit,
-            None => {
-                let built = self.score_arena_offer(input, run.as_ref(), cloud_enabled);
-                let mut memo = lock_or_recover(&self.memo);
-                memo.arena_offer = Some((key, built.clone()));
-                memo.arena_offer_builds += 1;
-                built
-            }
-        };
-        let offer = score_mod::resolve_arena_live_offer(
-            computed.as_ref(),
-            live.as_ref(),
-            has_memory_draft,
-            input.scene.as_deref(),
-            draft_mode.as_deref(),
-        );
-        self.with_arena(|a| a.set_live_offer(offer.clone()));
-        offer
-    }
-
-    /// 三选一真正重新打分的次数（IR2-H-04 回归）。
-    #[cfg(test)]
-    pub(crate) fn arena_offer_builds(&self) -> u64 {
-        lock_or_recover(&self.memo).arena_offer_builds
-    }
-
-    /// 三选一评分的记忆化键：候选 / 礼包 / 弹层 + 当前轮内容的指纹 + 卡库 / 云表指纹（IR2-H-04）。
-    fn arena_offer_key(
-        &self,
-        input: &ArenaOfferInput,
-        run: Option<&hm_core::types::ArenaRun>,
-        cloud_enabled: bool,
-    ) -> String {
-        use std::hash::Hasher as _;
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        hash_serialized(
-            &mut h,
-            &(&input.choices, &input.packages, &input.package_popup),
-        );
-        hash_serialized(&mut h, &run);
-        let (cloud_token, _) = self.arena_cloud_token(cloud_enabled);
-        format!(
-            "{:016x}|{}|{cloud_token}",
-            h.finish(),
-            self.arena_cards_token()
+        let (revision, cards) = self.cards_snapshot_with_revision();
+        self.build_arena_offer_at(
+            &self.cloud.snapshot(),
+            revision,
+            &cards,
+            input,
+            cloud_enabled,
         )
     }
 
-    /// 三选一打分本体（纯计算、不出网；锁序 `cards` → `cloud_state`）。
-    fn score_arena_offer(
+    pub(crate) fn build_arena_offer_at(
         &self,
+        cloud: &CloudSnapshot,
+        cards_revision: u64,
+        cards: &CardsDb,
         input: &ArenaOfferInput,
-        run: Option<&hm_core::types::ArenaRun>,
         cloud_enabled: bool,
     ) -> Option<hm_core::types::ArenaOfferVM> {
-        use hm_data::arena_pick_score as score_mod;
-        let active = hm_data::arena::live::arena_active_draft_run(run);
-        // 锁序：`cards` → `cloud_state`（见模块头锁序表）
-        let cards = self.cards_read();
-        let hero_class = score_mod::arena_hero_card_class(
-            active.and_then(|r| r.hero_card_id.as_deref()),
-            |id: &str| cards.get(id).and_then(|c| c.card_class.clone()),
-        );
-        let state = read_or_recover(&self.cloud_state);
-        let empty: ArenaClassTable = IndexMap::new();
-        let normal_bundle = arena_stat_bundle(&state, cloud_enabled, false);
-        let ug_bundle = arena_stat_bundle(&state, cloud_enabled, true);
-        let stats_mode = run.and_then(|r| r.mode).map(|m| match m {
-            hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
-            hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
-        });
-        let picked = score_mod::pick_arena_stat_bundle(
-            stats_mode,
-            hero_class.as_deref(),
-            &normal_bundle,
-            &ug_bundle,
-            true,
-        );
-        let stats = picked.map.unwrap_or(&empty);
-        // 职业分表命中时再带一份 global 做回落（TS `globalStats`）
-        let global_stats = match picked.stats_context.as_deref() {
-            Some(ctx) if ctx != "global" => match picked.stats_mode {
-                Some(score_mod::ArenaStatsMode::Underground) => ug_bundle.global,
-                _ => normal_bundle.global,
-            },
-            _ => None,
-        };
-        let class_wr = arena_class_wr(
-            &state,
-            cloud_enabled,
-            picked.stats_mode,
-            hero_class.as_deref(),
-        );
-        // 三选一的卡组修正看的是牌库里真有的牌：「组卡时并入牌库」类备牌区按份数算进去（IR2-I-08）
-        let picked_ids = active.map_or_else(Vec::new, |r| {
-            let deck = arena_run_effective_deck(r);
-            hm_data::arena::live::arena_live_deck_card_ids(&r.picks, deck.as_deref())
-        });
-        let score = |ids: &[String]| {
-            score_mod::score_arena_offer(&score_mod::ScoreArenaOfferInput {
-                card_ids: ids,
-                picked_card_ids: &picked_ids,
-                stats,
-                global_stats,
-                class_winrate: class_wr,
-                lookup: &|id: &str| arena_lookup_card(&cards, id),
-                root_of: Some(&|id: &str| Some(cards.get_root_card_id(id))),
-                related_ids_of: Some(&|id: &str| cards.firestone_related_ids(id).to_vec()),
-            })
-        };
-        let offer_vm = |list: Vec<hm_core::types::ArenaOfferCard>| {
-            Some(hm_core::types::ArenaOfferVM {
-                cards: list,
-                source: hm_core::types::ArenaOfferSource::Memory,
-                stats_mode: picked.stats_mode.map(arena_stats_mode_vm),
-                // `global` / 职业键（`mage` …）→ 契约枚举；不认识的键不下发（与缺省同义）
-                stats_context: picked
-                    .stats_context
-                    .clone()
-                    .and_then(|ctx| serde_json::from_value(Value::from(ctx)).ok()),
-                class_wr,
-            })
-        };
+        let (cloud_token, _) = Self::arena_cloud_token(cloud, cloud_enabled);
+        self.arena.build_offer(
+            input,
+            cards_revision,
+            &cloud_token,
+            &arena_view_builder(cards, &cloud.state, cloud_enabled),
+        )
+    }
 
-        // 真机缺陷 #11：选英雄（三张都是英雄卡，含皮肤 `HERO_09aa`）——卡牌统计表里没有英雄，
-        // 按卡库 `cardClass`（皮肤按 `HERO_<两位数>` 回落）查职业总胜率；舞台按英雄三格画（`draft_view`）
-        if let Some(heroes) = input
-            .choices
-            .as_ref()
-            .filter(|c| c.len() == 3 && c.iter().all(|id| id.starts_with("HERO_")))
-        {
-            let mut list: Vec<hm_core::types::ArenaOfferCard> = heroes
-                .iter()
-                .map(|id| {
-                    let klass = score_mod::arena_hero_card_class(Some(id.as_str()), |id: &str| {
-                        cards.get(id).and_then(|c| c.card_class.clone())
-                    });
-                    let row =
-                        arena_class_row(&state, cloud_enabled, picked.stats_mode, klass.as_deref());
-                    hm_core::types::ArenaOfferCard {
-                        card_id: id.clone(),
-                        name: cards.get(id).map_or_else(|| id.clone(), |c| c.name.clone()),
-                        wr: row.map(|r| r.wr),
-                        n: row.map(|r| r.games as i64),
-                        ..hm_core::types::ArenaOfferCard::default()
-                    }
-                })
-                .collect();
-            let best = list
-                .iter()
-                .enumerate()
-                .filter_map(|(i, c)| c.wr.map(|wr| (i, wr)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(i, _)| i);
-            for (i, c) in list.iter_mut().enumerate() {
-                c.recommended = Some(best == Some(i));
-            }
-            // 记忆化之内（候选 / 云表变了才重算）：每组英雄候选至多一行
-            tracing::info!(
-                "[arena] 选英雄三选一：{}/3 张有职业胜率（云统计{}，职业表 普通 {} / 地下 {} 行）",
-                list.iter().filter(|c| c.wr.is_some()).count(),
-                if cloud_enabled { "开" } else { "关" },
-                state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
-                state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
-            );
-            return offer_vm(list);
-        }
-
-        let has_cards = cards.count() > 0;
-        match input.choices.as_ref().filter(|c| c.len() == 3) {
-            // 只有礼包弹层：整列都按「子卡」下发，不推荐任何一张
-            None => input
-                .package_popup
-                .as_ref()
-                .filter(|p| !p.is_empty() && has_cards)
-                .and_then(|popup| {
-                    let list = score(popup)
-                        .into_iter()
-                        .map(|mut c| {
-                            c.recommended = Some(false);
-                            c.is_package_card = Some(true);
-                            c
-                        })
-                        .collect();
-                    offer_vm(list)
-                }),
-            Some(choices) if has_cards => {
-                let parents = score(choices);
-                let mut list = score_mod::flatten_arena_offer_with_packages(
-                    parents,
-                    input.packages.as_deref(),
-                    &|child_id: &str| {
-                        score(std::slice::from_ref(&child_id.to_string()))
-                            .into_iter()
-                            .next()
-                            .unwrap_or_else(|| hm_core::types::ArenaOfferCard {
-                                card_id: child_id.to_string(),
-                                name: child_id.to_string(),
-                                cost: 0,
-                                ..hm_core::types::ArenaOfferCard::default()
-                            })
-                    },
-                );
-                // 弹层里多出来的子卡补在末尾（TS 的 popup 补齐段）
-                if let Some(popup) = input.package_popup.as_ref() {
-                    let mut seen: indexmap::IndexSet<String> =
-                        list.iter().map(|c| c.card_id.clone()).collect();
-                    for id in popup {
-                        if !seen.insert(id.clone()) {
-                            continue;
-                        }
-                        let mut row = score(std::slice::from_ref(id))
-                            .into_iter()
-                            .next()
-                            .unwrap_or_else(|| hm_core::types::ArenaOfferCard {
-                                card_id: id.clone(),
-                                name: id.clone(),
-                                cost: 0,
-                                ..hm_core::types::ArenaOfferCard::default()
-                            });
-                        row.recommended = Some(false);
-                        row.is_package_card = Some(true);
-                        list.push(row);
-                    }
-                }
-                // 传说组整组分（WP-4D，F1-06 a）：父卡挂整组均分 / 最低分，推荐按整组分
-                score_mod::apply_arena_package_scores(&mut list);
-                offer_vm(list)
-            }
-            Some(_) => None,
-        }
+    #[cfg(test)]
+    pub(crate) fn arena_runs_builds(&self) -> u64 {
+        self.arena.cache_counts().0
+    }
+    #[cfg(test)]
+    pub(crate) fn arena_rows_scored(&self) -> u64 {
+        self.arena.cache_counts().1
+    }
+    #[cfg(test)]
+    pub(crate) fn arena_runs_builds_locked(&self) -> u64 {
+        self.arena.cache_counts().2
+    }
+    #[cfg(test)]
+    pub(crate) fn arena_offer_builds(&self) -> u64 {
+        self.arena.cache_counts().3
     }
 
     /* ─────────────────── 清除战绩 ─────────────────── */
 
-    /// `clear-matches` 的事务体（TS `runClearMatchesAfterFlush` + `runClearMatches`）。
-    ///
-    /// 顺序：冲刷重试队列 → 标准备份包（唯一的用户可见备份，IR2-I-06）→ `clear_all`（含 journal 回滚）
-    /// → 丢弃内存挂起队列 → 抬 `matchesRevision` / `arenaRevision`。
+    /// 先冲刷跨领域存储；战绩包复制与清空由服务在同一事务内完成。
     #[must_use]
     pub fn clear_matches(&self) -> hm_data::matches::clear::ClearMatchesResult {
-        use hm_data::matches::clear as clear_mod;
-        let now = Clock::System.now_ms();
-        let file = self.paths.matches.clone();
-        let result = clear_mod::run_clear_matches_after_flush(
-            || {
-                self.persist_queue();
-                let spill_error = lock_or_recover(&self.queue).spill_error.clone();
-                let quality_ok = self.flush_quality().0;
-                // IR2-I-05：竞技场轮次档随清除前备份包一起留底（撤销时恢复轮次胜负），先落盘；
-                // 写不成不阻断清除，包里是盘上现有的那份（拒写是保护盘上原文件，不算失败，同 B4-10）
-                if !self.flush_arena() && !self.with_arena(|a| a.write_blocked()) {
-                    tracing::warn!("[matches] 清除前竞技场轮次档落盘失败，备份包里是盘上的旧版");
-                }
-                Ok(clear_mod::PersistFlushView {
-                    ok: spill_error.is_none(),
-                    spill_error,
-                    quality_ok,
-                })
-            },
-            || {
-                // F2-13：先写一份标准备份包（「从备份恢复」认得出、toast 能一键撤销）；
-                // 写不出即按「备份失败」放弃（Q1：先备份、失败即放弃）
-                let undo = match self.write_pre_clear_backup(now) {
-                    Ok(dir) => {
-                        // IR-C-17：清除前备份包只留最近几份
-                        let pruned = hm_data::fs::backup::prune_pre_clear_backups(
-                            &self.paths.user_data,
-                            hm_data::fs::backup::PRE_CLEAR_BACKUP_KEEP,
-                        );
-                        if !pruned.is_empty() {
-                            tracing::info!("[matches] 修剪旧的清除前备份 {} 份", pruned.len());
-                        }
-                        dir
-                    }
-                    Err(e) => {
-                        tracing::warn!("[matches] 清除前备份失败，放弃清除：{e}");
-                        let mut out = clear_mod::ClearMatchesResult::failed(
-                            clear_mod::ClearMatchesError::Backup,
-                        );
-                        out.detail = Some(e.to_string());
-                        return out;
-                    }
-                };
-                // IR2-I-06：备份包就是唯一的用户可见备份——不再在 userData 根目录另写旧式快照 / WAL
-                // 副本（永不修剪、且与「撤销」恢复的不是同一份），结果里的备份路径即此包
-                let mut out = clear_mod::run_clear_matches(
-                    &file,
-                    now,
-                    Some(undo.as_path()),
-                    || {
-                        // 标准备份包里已有归档与待重投队列：不再另存旧式副本（IR-C-17）
-                        self.with_matches(|m| {
-                            let cleared =
-                                m.clear_all_with(hm_data::matches::ClearOptions { packaged: true });
-                            if cleared.is_ok() {
-                                // NEW-r8-data-integ-05：清空与加代次在同一段 `matches` 锁内——在途的重投批次
-                                // 落库前在这把锁里核对代次，清除之后的不再落库（`deliver_match`）。下面
-                                // `on_cleared` 在 `arena` 锁内还会再加一次（NEW-core-data-01），多加只会让
-                                // 更多清除前取的批次作废，不影响那边的推理
-                                self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
-                            }
-                            cleared
-                        })
-                        .map_err(|e| e.to_string())
-                    },
-                    || {
-                        {
-                            let mut queue = lock_or_recover(&self.queue);
-                            queue.pending.clear();
-                            queue.failed.clear();
-                        }
-                        self.persist_queue();
-                        // IR2-I-05（用户裁决）：轮次胜负固化快照一并清零——取数回到现算（活动集已空即
-                        // 0-0）；撤销清除换回清除前备份包里的 arena.json，一并恢复。轮次行缓存的指纹含
-                        // 整个 ArenaRun（含 tally）与现算 W-L，下面抬 arenaRevision 后逐轮重建。
-                        // NEW-core-data-01：代次与清零在同一段 `arena` 锁内——落库线程若正拿着清除前的投影
-                        // 做固化（settle_arena_run_tallies），回 `arena` 锁写入时必然看到新代次而作废
-                        let tallies = self.with_arena(|a| {
-                            self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
-                            a.clear_run_tallies()
-                        });
-                        if tallies > 0 {
-                            tracing::info!(
-                                "[matches] 清除战绩：{tallies} 个竞技场轮次的胜负一并清零"
-                            );
-                        }
-                        self.bump_matches_revision();
-                        // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
-                        self.bump_arena_revision();
-                    },
-                );
-                if out.ok {
-                    out.undo_backup = Some(undo);
-                }
-                out
-            },
-        );
-        // 诊断只在成功或 write 失败时附（cancel / backup / flush 原样返回）
-        let attach = result.ok || result.error == Some(clear_mod::ClearMatchesError::Write);
-        if !attach {
-            return result;
+        let _ = self.flush_quality();
+        if !self.flush_arena() && !self.arena.write_blocked() {
+            tracing::warn!("[matches] 清除前竞技场落盘失败，备份保留盘上版本");
         }
-        let (steps, backups, detail) = self.with_matches(|m| {
-            (
-                m.last_clear_steps.clone(),
-                m.last_clear_backups.clone(),
-                m.last_clear_error.clone(),
-            )
-        });
-        result.with_diagnostics(&steps, &backups, detail.as_deref())
+        let now = Clock::System.now_ms();
+        let result =
+            self.matches
+                .clear(now, &crate::logging::iso_ms(now), env!("CARGO_PKG_VERSION"));
+        if result.ok {
+            self.arena.clear_tallies(self.matches.snapshot().revision);
+            // 服务放锁后可能已有新局；清零后用最新发布面重算，不抹掉这些新提交。
+            self.apply_match_arena_effects();
+        }
+        result
     }
-
-    /// 清除前的标准备份包（F2-13）：`backups/hearthmate-backup-<stamp>-pre-clear/`，只含战绩文件，
-    /// 在 `matches` 锁内复制（与并发落库互斥）。
-    fn write_pre_clear_backup(&self, now: i64) -> Result<PathBuf, hm_data::fs::FsError> {
-        use hm_data::fs::backup as bk;
-        let user_data = self.paths.user_data.clone();
-        let (dir, _copied) = bk::publish_backup(
-            &bk::backups_dir(&user_data),
-            &user_data,
-            env!("CARGO_PKG_VERSION"),
-            &crate::logging::iso_ms(now),
-            now,
-            bk::PRE_CLEAR_BACKUP_SUFFIX,
-            &[],
-            |staging| {
-                let _matches = lock_or_recover(&self.matches);
-                bk::backup_copy_user_data_files(&bk::PRE_CLEAR_BACKUP_FILES, &user_data, staging)
-            },
-        )?;
-        Ok(dir)
-    }
-
     /* ─────────────────── 收尾 ─────────────────── */
 
     /// 写盘防抖的一拍：脏了就落盘（TS 里是各 store 自己的 `persistDebounceMs` 定时器）。
@@ -4446,11 +2326,7 @@ impl Stores {
 
     /// `now` 判到期 / 合并窗，`done_at()` 是失败后退避的起点（写完那一刻）。
     fn flush_dirty_with(&self, now: i64, done_at: impl Fn() -> i64) {
-        if now >= self.flush_backoff.arena_next_at.load(Ordering::Relaxed) {
-            if let Some(ok) = self.flush_arena_coalesced(now) {
-                self.flush_backoff.note_arena(ok, done_at());
-            }
-        }
+        self.arena.flush_dirty(now, &done_at);
         if now >= self.flush_backoff.quality_next_at.load(Ordering::Relaxed) {
             let (dirty, gave_up) = self.with_quality(|q| (q.is_dirty(), q.persist_gave_up()));
             if dirty && !gave_up {
@@ -4460,57 +2336,8 @@ impl Stores {
         }
     }
 
-    /// 竞技场档案的一拍（IR2-H-03）：选秀进行中按 [`ARENA_DRAFT_FLUSH_COALESCE_MS`] 合并，其余时候
-    /// 脏了就写。返回 `None` = 这一拍不写（干净 / 还在合并窗内）。
-    fn flush_arena_coalesced(&self, now: i64) -> Option<bool> {
-        let (dirty, drafting) = self.with_arena(|a| {
-            (
-                a.is_dirty(),
-                a.draft_mode().is_some_and(|m| {
-                    m == "DRAFTING" || m == hm_core::log::arena::ARENA_REDRAFTING_MODE
-                }),
-            )
-        });
-        let since = &self.flush_backoff.arena_dirty_since;
-        if !dirty {
-            since.store(0, Ordering::Relaxed);
-            return None;
-        }
-        let first = match since.load(Ordering::Relaxed) {
-            0 => {
-                since.store(now, Ordering::Relaxed);
-                now
-            }
-            at => at,
-        };
-        if drafting && now - first < ARENA_DRAFT_FLUSH_COALESCE_MS {
-            return None;
-        }
-        let ok = self.flush_arena();
-        if ok {
-            since.store(0, Ordering::Relaxed);
-        }
-        Some(ok)
-    }
-
-    /// 竞技场档案落盘（IR2-H-03）：取落盘闸 → 短持 `arena` 结算缓冲、取轮次快照、冲刷「传说 → 组卡」
-    /// 小表 → **锁外**写 `arena.json`（durable）→ 短持 `arena` 记账。旧实现整段在 `arena` 锁内，
-    /// 写盘期间帧装配取 `arena` 锁的五处全排在后面。
-    fn flush_arena(&self) -> bool {
-        use hm_data::arena::store::ArenaFlushStep;
-        let _io = lock_or_recover(&self.arena_io);
-        let (step, packages_ok) = self.with_arena(|a| (a.begin_flush(), a.flush_packages()));
-        let runs_ok = match step {
-            ArenaFlushStep::Clean => true,
-            ArenaFlushStep::Blocked => false,
-            ArenaFlushStep::Write(job) => {
-                #[cfg(test)]
-                arena_io_probe::note();
-                let result = job.write();
-                self.with_arena(|a| a.finish_flush(job.rev(), result))
-            }
-        };
-        runs_ok && packages_ok
+    pub(crate) fn flush_arena(&self) -> bool {
+        self.arena.flush()
     }
 
     /// 备份前的冲刷（TS `backup-data` 开头那一段，B4-10）：重试队列 spill、竞技场、品质
@@ -4524,12 +2351,11 @@ impl Stores {
     /// # Errors
     /// spill 失败（原因原样带回）或竞技场 / 品质有脏数据却写不出。
     pub fn flush_for_backup(&self) -> Result<(), String> {
-        self.persist_queue();
-        if let Some(error) = lock_or_recover(&self.queue).spill_error.clone() {
-            return Err(format!("pending-matches: {error}"));
-        }
+        self.matches
+            .flush()
+            .map_err(|error| format!("pending-matches: {error}"))?;
         // 经落盘闸（IR2-H-03）：与 flush 循环的锁外作业串行，旧作业不会晚于这一次落地
-        if !self.flush_arena() && !self.with_arena(|a| a.write_blocked()) {
+        if !self.flush_arena() && !self.arena.write_blocked() {
             return Err("arena flush failed".to_string());
         }
         if !self.flush_quality().0 && !self.with_quality(|q| q.write_blocked()) {
@@ -4540,12 +2366,11 @@ impl Stores {
 
     /// 把备份白名单复制进 `dest`（B4-03）。
     ///
-    /// 战绩的快照 + WAL + 待重投队列在 `matches` 锁内复制、卡组库的快照 + WAL 在 `deck_lib`
-    /// 锁内复制——旧实现逐个 `fs::copy` 不持锁，与落库线程的 compact（快照重写 + WAL 清空）
-    /// 交错时备份 = 旧快照 + 空 WAL，缺最多 99 局却报成功。归档只追加：锁内记下字节数，
-    /// 锁外只复制这个前缀（与锁内那份 WAL 的 trim 记录一致）。
+    /// 战绩的快照、WAL、待重投由 MatchService 在同一写入边界复制，归档句柄和前缀长度
+    /// 在该边界捕获后锁外复制；
+    /// 卡组库快照与 WAL 在 `deck_lib` 锁内复制，避免压缩夹在两个文件之间丢记录。
     ///
-    /// `after_file` 在每个文件复制完之后调用（测试据此在两个文件之间插入落库）。
+    /// `after_file` 在完整战绩文件组复制后、其余每个文件复制后调用，仅供既有备份并发夹具。
     ///
     /// # Errors
     /// 任一复制失败。
@@ -4554,9 +2379,7 @@ impl Stores {
         dest: &Path,
         after_file: &mut dyn FnMut(&str),
     ) -> Result<Vec<String>, hm_data::fs::FsError> {
-        use hm_data::fs::backup::{
-            backup_copy_user_data_files, backup_join, BACKUP_USER_DATA_FILES,
-        };
+        use hm_data::fs::backup::{backup_copy_user_data_files, BACKUP_USER_DATA_FILES};
         const MATCHES_GROUP: [&str; 3] =
             ["matches.json", "matches.json.wal", "pending-matches.json"];
         const ARCHIVE: &str = "matches.archive.jsonl";
@@ -4571,22 +2394,11 @@ impl Stores {
             after(name);
             Ok(())
         };
-        let archive_len = {
-            let _matches = lock_or_recover(&self.matches);
-            for name in MATCHES_GROUP {
-                copy_one(name, &mut copied, after_file)?;
-            }
-            std::fs::metadata(user_data.join(ARCHIVE))
-                .ok()
-                .map(|m| m.len())
-        };
-        if let Some(len) = archive_len {
-            let src = backup_join(user_data, ARCHIVE)?;
-            let out = backup_join(dest, ARCHIVE)?;
-            copy_prefix(&src, &out, len)?;
-            copied.push(ARCHIVE.to_string());
-            after_file(ARCHIVE);
+        let match_files = self.matches.copy_backup_group(dest)?;
+        for name in &match_files {
+            after_file(name);
         }
+        copied.extend(match_files);
         {
             let _decks = lock_or_recover(&self.deck_lib);
             for name in DECKS_GROUP {
@@ -4611,16 +2423,9 @@ impl Stores {
 
     /// 退出前的检查点：全部落盘。
     pub fn shutdown(&self) {
-        {
-            // 先等在途的锁外作业（IR2-H-03），再在锁内整份冲刷；闸在取 `queue` 之前放掉（锁序）
-            let _io = lock_or_recover(&self.arena_io);
-            self.with_arena(|a| {
-                a.flush();
-                a.dispose();
-            });
-        }
+        let _ = self.arena.flush();
         let _ = self.flush_quality();
-        self.persist_queue();
+        let _ = self.matches.flush();
     }
 
     /// 品质档案落盘（C1-06）：取落盘闸 → 短持 `quality` 把档案序列化成作业 → **锁外**写盘
@@ -4696,143 +2501,20 @@ pub(crate) mod tally_settle_probe {
 /// 测试探针（NEW-r8-data-integ-05）：[`Stores::retry_pending_matches`] 取出批次之后、逐条投递之前回调（此刻
 /// 不持任何存储锁），测试在这里插入「清除全部战绩」，构造重投批次与清除的交错时序。
 #[cfg(test)]
-pub(crate) mod retry_batch_probe {
-    use std::cell::RefCell;
+pub(crate) use hm_data::matches::service::retry_batch_probe;
 
-    thread_local! {
-        static PROBE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
-    }
-
-    /// 在本线程装一个探针（`None` 卸下）。
-    pub(crate) fn set(probe: Option<Box<dyn Fn()>>) {
-        PROBE.with(|p| *p.borrow_mut() = probe);
-    }
-
-    pub(super) fn note() {
-        PROBE.with(|p| {
-            if let Some(f) = p.borrow().as_ref() {
-                f();
-            }
-        });
-    }
-}
-
-/// 测试探针（IR2-H-03）：`arena.json` 真正写盘的那一刻回调，测试据此计写盘次数、断言「此刻不持 `arena` 锁」。
-#[cfg(test)]
-pub(crate) mod arena_io_probe {
-    use std::cell::RefCell;
-
-    thread_local! {
-        static PROBE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
-    }
-
-    /// 在本线程装一个探针（`None` 卸下）。
-    pub(crate) fn set(probe: Option<Box<dyn Fn()>>) {
-        PROBE.with(|p| *p.borrow_mut() = probe);
-    }
-
-    pub(super) fn note() {
-        PROBE.with(|p| {
-            if let Some(f) = p.borrow().as_ref() {
-                f();
-            }
-        });
-    }
-}
-
-/// 落库失败那条日志的措辞（真机验收 H-3）：exhausted / overflow 只是本次运行**暂停重试**——写盘恢复后或下次启动时重新
-/// 入队（IR-C-01），状态页按「待重试」计——不再照枚举名写「Permanent」；只有记录非法才是永久失败、放弃落库。
-fn match_write_failure_note(reason: Option<FailedMatchReason>) -> &'static str {
-    match reason {
-        None => "稍后重试",
-        Some(r) if r.is_retryable() => {
-            "重试次数已用尽，本次运行暂停重试；写盘恢复后或下次启动时再试"
-        }
-        Some(_) => "记录非法，永久失败、放弃落库",
-    }
-}
-
-/// 赛季摘要 → `HsVM.arenaSeason` 契约类型。
-fn arena_season_vm(
-    recap: &hm_data::arena::season::ArenaSeasonRecap,
-) -> hm_core::types::ArenaSeasonVM {
-    let mode_vm =
-        |m: &hm_data::arena::season::ArenaSeasonModeRecap| hm_core::types::ArenaSeasonModeVM {
-            games: m.games,
-            wins: m.wins,
-            losses: m.losses,
-            avg_wins: m.avg_wins,
-            high_wins: m.high_wins,
-        };
-    hm_core::types::ArenaSeasonVM {
-        games: recap.games,
-        wins: recap.wins,
-        losses: recap.losses,
-        avg_wins: recap.avg_wins,
-        avg_score: recap.avg_score,
-        high_wins: recap.high_wins,
-        start_ts: recap.start_ts,
-        normal: recap.normal.as_ref().map(mode_vm),
-        underground: recap.underground.as_ref().map(mode_vm),
-    }
-}
-
-/* ─────────────────── 竞技场轮次行：逐轮增量（IR2-H-01） ─────────────────── */
-
-/// 一轮算好的行（逐轮缓存的一格）。
-#[derive(Debug, Clone)]
-struct ArenaRowEntry {
-    /// [`arena_run_content_hash`]：本轮内容 + 归属战绩的 W-L / 模式
-    hash: u64,
-    row: Arc<Value>,
-    /// 进行中且重抽时的整副排序（与该行同一份统计表口径）
-    redraft: Option<hm_core::types::ArenaRedraftVM>,
-}
-
-/// 逐轮评分的增量缓存：随轮次视图一起存进 `memo`，下一次未命中时按轮复用。
-#[derive(Debug, Default)]
-struct ArenaRowCache {
-    /// 卡库 + 云表指纹：变了整份作废（打分输入变了，每轮都要重算）
-    token: String,
-    /// 轮次 id → 那一轮的行
-    rows: std::collections::HashMap<String, ArenaRowEntry>,
-    /// 开局码 → 牌表指纹（只留本次构建用到的码，有界）
-    fingerprints: std::collections::HashMap<String, Option<String>>,
-}
-
-/// [`Stores::build_arena_run_rows`] 的产物。
-#[derive(Debug)]
-struct ArenaRowsBuilt {
-    /// 全部轮次行（时间正序）
-    rows: Vec<Arc<Value>>,
-    redraft: Option<hm_core::types::ArenaRedraftVM>,
-    /// 下一次构建要复用的缓存
-    cache: ArenaRowCache,
-    /// 本次真正重算的轮数
-    scored: usize,
-}
-
-impl ArenaRowsBuilt {
-    fn empty(token: &str) -> Self {
-        Self {
-            rows: Vec::new(),
-            redraft: None,
-            cache: ArenaRowCache {
-                token: token.to_string(),
-                ..ArenaRowCache::default()
-            },
-            scored: 0,
-        }
-    }
-}
-
-/// 逐轮评分的共用输入（只给未命中缓存的那些轮用；持着 `cards` / `cloud_state` 两把读锁）。
-struct ArenaRowCtx<'a> {
+fn arena_view_builder<'a>(
     cards: &'a CardsDb,
-    state: &'a CloudState,
-    cloud_enabled: bool,
-    normal: &'a hm_data::arena_pick_score::ArenaStatBundle<'a, ArenaCardCloudStat>,
-    underground: &'a hm_data::arena_pick_score::ArenaStatBundle<'a, ArenaCardCloudStat>,
+    cloud: &'a CloudState,
+    enabled: bool,
+) -> ArenaViewBuilder<'a> {
+    ArenaViewBuilder {
+        cards,
+        normal: arena_stat_bundle(cloud, enabled, false),
+        underground: arena_stat_bundle(cloud, enabled, true),
+        classes_normal: cloud.arena_class_normal.as_deref().filter(|_| enabled),
+        classes_underground: cloud.arena_class_ug.as_deref().filter(|_| enabled),
+    }
 }
 
 /// 一个模式下的全职业表 + 职业分表（**借用**，IR2-H-01 / H-04：旧实现每帧 / 每次重建都把职业分表
@@ -4843,381 +2525,14 @@ fn arena_stat_bundle(
     underground: bool,
 ) -> hm_data::arena_pick_score::ArenaStatBundle<'_, ArenaCardCloudStat> {
     let (global, by_class) = if underground {
-        (state.arena_ug_cards.as_ref(), &state.arena_by_class_ug)
+        (state.arena_ug_cards.as_deref(), &state.arena_by_class_ug)
     } else {
-        (state.arena_cards.as_ref(), &state.arena_by_class_normal)
+        (state.arena_cards.as_deref(), &state.arena_by_class_normal)
     };
     hm_data::arena_pick_score::ArenaStatBundle {
         global: global.filter(|_| cloud_enabled),
         by_class: cloud_enabled.then_some(by_class),
     }
-}
-
-/// hm-data 的打分模式 → 契约枚举。
-fn arena_stats_mode_vm(
-    mode: hm_data::arena_pick_score::ArenaStatsMode,
-) -> hm_core::types::ArenaStatsMode {
-    match mode {
-        hm_data::arena_pick_score::ArenaStatsMode::Underground => {
-            hm_core::types::ArenaStatsMode::Underground
-        }
-        hm_data::arena_pick_score::ArenaStatsMode::Normal => hm_core::types::ArenaStatsMode::Normal,
-    }
-}
-
-/// 职业总胜率（云统计开着、概览表里有该职业时）。
-fn arena_class_wr(
-    state: &CloudState,
-    cloud_enabled: bool,
-    stats_mode: Option<hm_data::arena_pick_score::ArenaStatsMode>,
-    hero_class: Option<&str>,
-) -> Option<f64> {
-    arena_class_row(state, cloud_enabled, stats_mode, hero_class).map(|row| row.wr)
-}
-
-/// 职业总表里该职业的一行（云统计开着时；有场次且胜率有限的口径在 `hm_data::cloud::parse::arena_class_row`）。
-fn arena_class_row<'a>(
-    state: &'a CloudState,
-    cloud_enabled: bool,
-    stats_mode: Option<hm_data::arena_pick_score::ArenaStatsMode>,
-    hero_class: Option<&str>,
-) -> Option<&'a ArenaClassCloudStat> {
-    if !cloud_enabled {
-        return None;
-    }
-    let overview = match stats_mode {
-        Some(hm_data::arena_pick_score::ArenaStatsMode::Underground) => {
-            state.arena_class_ug.as_ref()
-        }
-        _ => state.arena_class_normal.as_ref(),
-    };
-    hm_data::cloud::parse::arena_class_row(overview, hero_class)
-}
-
-/// 轮次行（`get-arena-runs` 的一行）→ 赛季摘要 / 高胜名次的输入行：只取 `startTs` / `wins` / `losses` /
-/// `done` / `score` / `format` 六个键（缺键按 0 / 否 / 普通）。
-fn arena_season_row_of(r: &Value) -> hm_data::arena::season::ArenaSeasonRow {
-    hm_data::arena::season::ArenaSeasonRow {
-        start_ts: r["startTs"].as_i64().unwrap_or(0),
-        wins: r["wins"].as_i64().unwrap_or(0),
-        losses: r["losses"].as_i64().unwrap_or(0),
-        done: r["done"].as_bool().unwrap_or(false),
-        score: r.get("score").and_then(Value::as_f64),
-        format: if r["format"] == "underground" {
-            hm_core::types::ArenaMode::Underground
-        } else {
-            hm_core::types::ArenaMode::Normal
-        },
-    }
-}
-
-/// 「高胜场次」名次（WASM 批 1，[`hm_data::arena::season::arena_high_win_ranks`]；TS `appArena.ts` 在
-/// 渲染层按 `arenaHighWinRuns` 筛、按胜场 / 套分排）：`rows` 是竞技场页的列表顺序（赛季内、新的在前），
-/// 名次写进入选行的 `highWinRank`，未入选的行不写。
-fn attach_arena_high_win_ranks(rows: &mut [Value]) {
-    let season_rows: Vec<hm_data::arena::season::ArenaSeasonRow> =
-        rows.iter().map(arena_season_row_of).collect();
-    let ranks = hm_data::arena::season::arena_high_win_ranks(&season_rows);
-    for (row, rank) in rows.iter_mut().zip(ranks) {
-        if let (Some(rank), Value::Object(m)) = (rank, row) {
-            m.insert("highWinRank".to_string(), Value::from(rank));
-        }
-    }
-}
-
-/// 一轮的展示 / 打分行 + （进行中且重抽时）整副重抽排序。
-///
-/// 每行：`ArenaRun` 的全部字段 + `heroName` / `picks`（**每抓评分**）/ `wins` / `losses` /
-/// `format` / `score` / `statsMode` / `statsContext` / `refCards`（**参考榜**，只给进行中的轮次）。
-fn arena_run_row(
-    ctx: &ArenaRowCtx<'_>,
-    run: &hm_core::types::ArenaRun,
-    record: &hm_data::arena::runs::ArenaRunRecord,
-) -> (Value, Option<hm_core::types::ArenaRedraftVM>) {
-    use hm_data::arena::runs as runs_mod;
-    use hm_data::arena_pick_score as score_mod;
-    let cards = ctx.cards;
-    let empty: ArenaClassTable = IndexMap::new();
-    // 赛制（D-15）：轮次模式 → 对局 gameType → 战绩推断；W-L 判色与赛季分列共用这一份
-    let format = hm_data::arena::season::arena_run_format(
-        run.mode.or(record.observed_mode),
-        record.wins,
-        record.losses,
-    );
-    let hero_class = score_mod::arena_hero_card_class(run.hero_card_id.as_deref(), |id: &str| {
-        cards.get(id).and_then(|c| c.card_class.clone())
-    });
-    let stats_mode = record.observed_mode.map(|m| match m {
-        hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
-        hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
-    });
-    let picked = score_mod::pick_arena_stat_bundle(
-        stats_mode,
-        hero_class.as_deref(),
-        ctx.normal,
-        ctx.underground,
-        true,
-    );
-    let stats = picked.map.unwrap_or(&empty);
-    let class_wr = arena_class_wr(
-        ctx.state,
-        ctx.cloud_enabled,
-        picked.stats_mode,
-        hero_class.as_deref(),
-    );
-    // 展示 / 打分行：有权威牌集时以它为准，否则退回 Client chooses 流水。IR2-I-08（用户裁决）：
-    // 「组卡时并入牌库」类备牌区（贝阿特丽克丝 ×10）按份数并进牌表——牌表展示、逐抓评分与套分同口径
-    let effective_deck = arena_run_effective_deck(run);
-    let rows = runs_mod::arena_run_pick_rows(&run.picks, effective_deck.as_deref());
-    let named: Vec<(String, Option<String>)> = rows
-        .iter()
-        .map(|p| {
-            (
-                p.card_id.clone(),
-                Some(runs_mod::arena_pick_display_name(
-                    &p.name,
-                    cards.get(&p.card_id).map(|c| c.name.as_str()),
-                    &p.card_id,
-                )),
-            )
-        })
-        .collect();
-    // 每抓评分：第 i 张只看见前 i-1 张，与当时三选一的卡组修正同口径
-    let picks = score_mod::score_arena_picks_sequential(
-        &named,
-        stats,
-        None,
-        class_wr,
-        &|id: &str| arena_lookup_card(cards, id),
-        Some(&|id: &str| Some(cards.get_root_card_id(id))),
-        Some(&|id: &str| cards.firestone_related_ids(id).to_vec()),
-    );
-    let score = hm_data::arena::season::arena_run_score_avg(
-        &picks
-            .iter()
-            .map(|c| (c.projected_deck_score, c.rank_score))
-            .collect::<Vec<_>>(),
-    );
-    let mut row = serde_json::to_value(run)
-        .ok()
-        .and_then(|v| match v {
-            Value::Object(m) => Some(m),
-            _ => None,
-        })
-        .unwrap_or_default();
-    // 固化快照只是取数口径的输入（IR2-I-05），行上给的是合并后的 wins / losses
-    row.remove("tally");
-    // 备牌区（IR2-I-08）：只列主人仍在这一轮牌表里的条目（重抽换掉主人后开局码留下的
-    // 备牌区不再展示），补卡名 / 费用 / 主人名给竞技场页直接画。「组卡时并入牌库」类已按份数
-    // 并进上面的 `picks`，这里带着 `mergeCopies` 只供竞技场页写一行出处说明（不再重复列卡）
-    row.remove("sideboards");
-    let sideboards: Vec<Value> = run
-        .sideboards
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .filter(|sb| rows.iter().any(|p| p.card_id == sb.owner_card_id))
-        .map(|sb| {
-            let card = cards.get(&sb.card_id);
-            let owner = cards.get(&sb.owner_card_id);
-            let mut entry = json!({
-                "ownerCardId": sb.owner_card_id,
-                "ownerName": owner.map_or_else(|| sb.owner_card_id.clone(), |c| c.name.clone()),
-                "cardId": sb.card_id,
-                "name": card.map_or_else(|| sb.card_id.clone(), |c| c.name.clone()),
-                "cost": card.map_or(0, |c| c.cost),
-                "count": sb.count,
-            });
-            if let Some(copies) = sb.merge_copies {
-                entry["mergeCopies"] = json!(copies);
-            }
-            entry
-        })
-        .collect();
-    if !sideboards.is_empty() {
-        row.insert("sideboards".to_string(), Value::Array(sideboards));
-    }
-    if let Some(name) = run
-        .hero_card_id
-        .as_deref()
-        .and_then(|id| cards.get(id))
-        .map(|c| c.name.clone())
-    {
-        row.insert("heroName".to_string(), Value::from(name));
-    }
-    row.insert(
-        "picks".to_string(),
-        serde_json::to_value(&picks).unwrap_or(Value::Null),
-    );
-    row.insert("wins".to_string(), json!(record.wins));
-    row.insert("losses".to_string(), json!(record.losses));
-    row.insert(
-        "format".to_string(),
-        serde_json::to_value(format).unwrap_or(Value::Null),
-    );
-    if let Some(s) = score {
-        row.insert("score".to_string(), json!(s));
-    }
-    // WASM 批 1（C.md §5.1 批 1 行）：竞技场页此前在渲染层现算的口径，按行上同一批字段算好随行下发——
-    // W-L 判色（TS `arenaRecordTone(arenaRunFormat(run), wins, done)`）、已选曲线（`picksToCurve(picks)`）、
-    // 标题张数（`arenaRunDisplayCount`）。张数 = 牌表行数 = `picks` 张数（NEW-core-data-03，r8-data ae31d496）：
-    // 有权威牌集时 `picks` 就是按它逐张展开、「组卡时并入牌库」类备牌区按份数并入后的牌表，曲线也按它画；
-    // 此前 TS 取行上 `deck` 合计（并入前的主牌区），贝阿特丽克丝轮次标题 30、牌表 40
-    if let Some(tone) =
-        hm_data::arena::season::arena_record_tone(format, record.wins, run.done.unwrap_or(false))
-    {
-        row.insert(
-            "tone".to_string(),
-            serde_json::to_value(tone).unwrap_or(Value::Null),
-        );
-    }
-    row.insert(
-        "curve".to_string(),
-        json!(hm_data::cards::analysis::mana_curve(
-            picks.iter().map(|p| p.cost as f64)
-        )),
-    );
-    row.insert("displayCount".to_string(), json!(picks.len()));
-    if picked.map.is_some() {
-        if let Some(mode) = picked.stats_mode {
-            let text = match mode {
-                score_mod::ArenaStatsMode::Underground => "underground",
-                score_mod::ArenaStatsMode::Normal => "normal",
-            };
-            row.insert("statsMode".to_string(), Value::from(text));
-        }
-        if let Some(stats_ctx) = picked.stats_context.clone() {
-            row.insert("statsContext".to_string(), Value::from(stats_ctx));
-        }
-    }
-    // 参考榜只给进行中的轮次（已结束的看它没有意义，还要多算一遍）
-    if !run.done.unwrap_or(false) && picked.map.is_some() {
-        if let Some(klass) = hero_class.as_deref() {
-            let ref_cards = hm_data::cloud::parse::top_arena_cards_for_class(
-                stats,
-                |id: &str| arena_lookup_info(cards, id),
-                Some(klass),
-                30,
-            );
-            // WASM 批 1：参考副标题职业（TS `arenaRefKlassLabel`：第一张非中立），全中立不写
-            let klasses: Vec<Option<String>> =
-                ref_cards.iter().map(|c| Some(c.klass.clone())).collect();
-            if let Some(klass) = score_mod::arena_ref_klass(&klasses) {
-                row.insert("refKlass".to_string(), Value::from(klass));
-            }
-            row.insert(
-                "refCards".to_string(),
-                serde_json::to_value(&ref_cards).unwrap_or(Value::Null),
-            );
-        }
-    }
-    let redraft = arena_run_redraft(ctx, run, &picked, class_wr);
-    (Value::Object(row), redraft)
-}
-
-/// 一轮用于展示 / 评分的牌表（IR2-I-08）：`ArenaRun.deck`（并入前的主牌区）+「组卡时并入牌库」类备牌区
-/// 按份数并入（[`hm_data::arena::arena_deck_with_sideboards`]）。没有权威牌集时 `None`（调用方退回选牌流水）。
-fn arena_run_effective_deck(
-    run: &hm_core::types::ArenaRun,
-) -> Option<Vec<hm_core::types::ArenaDeckEntry>> {
-    run.deck.as_deref().map(|deck| {
-        hm_data::arena::arena_deck_with_sideboards(
-            deck,
-            run.sideboards.as_deref().unwrap_or_default(),
-        )
-    })
-}
-
-/// 地下竞技场输后重抽（WP-4D，F1-06 b）：进行中、正在重抽、且有统计表时给整副排序。
-/// 牌组取权威牌集（侧车开着时即重抽工作牌组），没有才退回选牌流水。
-///
-/// 这里用**并入前的主牌区**（IR2-I-08）：贝阿特丽克丝组卡并入的复制不是重抽能换掉的牌，
-/// 列进「可考虑替换」只会误导；要换的是主人本身，它在主牌区里照常参与排序。
-fn arena_run_redraft(
-    ctx: &ArenaRowCtx<'_>,
-    run: &hm_core::types::ArenaRun,
-    picked: &hm_data::arena_pick_score::ArenaStatPick<'_, ArenaCardCloudStat>,
-    class_wr: Option<f64>,
-) -> Option<hm_core::types::ArenaRedraftVM> {
-    use hm_data::arena_pick_score as score_mod;
-    if run.done == Some(true) || run.redrafting != Some(true) {
-        return None;
-    }
-    let map = picked.map?;
-    let cards = ctx.cards;
-    // 职业分表命中时带一份 global 做回落（与三选一同口径）
-    let global_stats = match picked.stats_context.as_deref() {
-        Some(stats_ctx) if stats_ctx != "global" => match picked.stats_mode {
-            Some(score_mod::ArenaStatsMode::Underground) => ctx.underground.global,
-            _ => ctx.normal.global,
-        },
-        _ => None,
-    };
-    let deck_ids = hm_data::arena::live::arena_live_deck_card_ids(&run.picks, run.deck.as_deref());
-    let cards_ranked = score_mod::rank_arena_redraft(&score_mod::ArenaRedraftInput {
-        deck_card_ids: &deck_ids,
-        stats: map,
-        global_stats,
-        class_winrate: class_wr,
-        lookup: &|id: &str| arena_lookup_card(cards, id),
-        root_of: Some(&|id: &str| Some(cards.get_root_card_id(id))),
-        replace_n: score_mod::ARENA_REDRAFT_REPLACE_N,
-    });
-    if cards_ranked.is_empty() {
-        return None;
-    }
-    Some(hm_core::types::ArenaRedraftVM {
-        run_id: run.id.clone(),
-        cards: cards_ranked,
-        replace_n: score_mod::ARENA_REDRAFT_REPLACE_N as i64,
-        stats_mode: picked.stats_mode.map(arena_stats_mode_vm),
-        stats_context: picked
-            .stats_context
-            .clone()
-            .and_then(|stats_ctx| serde_json::from_value(Value::from(stats_ctx)).ok()),
-    })
-}
-
-/// 把 serde 序列化的字节直接喂进哈希器（不落中间串）。
-struct HashWriter<'a>(&'a mut std::collections::hash_map::DefaultHasher);
-
-impl std::io::Write for HashWriter<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        std::hash::Hasher::write(&mut *self.0, buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// 按 JSON 序列化内容喂哈希（写入端不会报错；类型都是可序列化的数据，失败也只是少喂几个字节）。
-fn hash_serialized<T: serde::Serialize + ?Sized>(
-    hasher: &mut std::collections::hash_map::DefaultHasher,
-    value: &T,
-) {
-    let _ = serde_json::to_writer(HashWriter(hasher), value);
-}
-
-/// 一轮的内容指纹：`ArenaRun` 全部字段 + 归属到它的竞技场局 W-L / 判定模式（IR2-H-01）。
-/// 行只由这些 + 卡库 / 云表决定，后两者由缓存的 `token` 管。
-fn arena_run_content_hash(
-    run: &hm_core::types::ArenaRun,
-    record: &hm_data::arena::runs::ArenaRunRecord,
-) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    hash_serialized(&mut h, run);
-    record.wins.hash(&mut h);
-    record.losses.hash(&mut h);
-    let mode: u8 = match record.observed_mode {
-        None => 0,
-        Some(hm_core::types::ArenaMode::Normal) => 1,
-        Some(hm_core::types::ArenaMode::Underground) => 2,
-    };
-    mode.hash(&mut h);
-    h.finish()
 }
 
 /// 当前线程是否持着广播锁（回归测试据此断言「O(轮次) 的构建不在广播锁内」，IR2-H-01）。
@@ -5232,50 +2547,14 @@ fn under_broadcast_lock() -> bool {
     false
 }
 
-/// 只复制 `src` 的前 `len` 字节（只追加的归档：锁内记下的那一刻的内容，B4-03）。
-fn copy_prefix(src: &Path, dest: &Path, len: u64) -> Result<(), hm_data::fs::FsError> {
-    use std::io::{Read, Write};
-    let io = |op: &'static str, path: &Path, e: std::io::Error| hm_data::fs::FsError::Io {
-        op,
-        path: path.to_path_buf(),
-        source: e,
-    };
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| io("mkdir", parent, e))?;
-    }
-    let mut input = std::fs::File::open(src).map_err(|e| io("open", src, e))?;
-    let mut output = std::fs::File::create(dest).map_err(|e| io("create", dest, e))?;
-    let mut buf = Vec::new();
-    Read::by_ref(&mut input)
-        .take(len)
-        .read_to_end(&mut buf)
-        .map_err(|e| io("read", src, e))?;
-    output.write_all(&buf).map_err(|e| io("write", dest, e))?;
-    Ok(())
-}
-
 /// 写盘退避（B4-11）：下次允许尝试的时刻。
 #[derive(Debug, Default)]
 struct FlushBackoff {
-    arena_next_at: AtomicI64,
-    arena_failures: std::sync::atomic::AtomicU32,
     quality_next_at: AtomicI64,
-    /// 竞技场档案这一段脏数据最早被看到的时刻（IR2-H-03 合并窗）；0 = 干净
-    arena_dirty_since: AtomicI64,
 }
-
-/// 选秀进行中（`SetDraftMode` 为 DRAFTING / REDRAFTING）`arena.json` 的合并窗（IR2-H-03）。
-///
-/// 旧实现每个 250 ms 拍整档 durable 重写一次（500 轮约 2 MB、三次 fsync），一局选秀 30 抓 +
-/// 侧车牌集回写 ≈ 30–40 次。选秀期改为最长 60 s 合并一次（一局选秀约 2–5 分钟 → 3–5 次），
-/// 离开选秀态（选完 / 进奖励 / 放弃）的下一拍立即落盘，退出前 [`Stores::shutdown`] 照常冲刷。
-/// 其间若进程崩溃，冷启动追赶会从 `Arena.log` 重放这一段选牌（选牌事件按日志时刻去重）。
-pub const ARENA_DRAFT_FLUSH_COALESCE_MS: i64 = 60_000;
 
 /// 写盘退避的基准间隔（TS `quality.ts` 的 250 ms）。
 const FLUSH_RETRY_BASE_MS: i64 = 250;
-/// 竞技场写盘退避上限（不放弃：轮次数据不可再生）。
-const ARENA_FLUSH_RETRY_MAX_MS: i64 = 60_000;
 
 /// 第 `failures` 次连败之后等多久（250 ms × 2^(n-1)，封顶 `max`）。
 fn flush_retry_delay_ms(failures: u32, max: i64) -> i64 {
@@ -5284,19 +2563,6 @@ fn flush_retry_delay_ms(failures: u32, max: i64) -> i64 {
 }
 
 impl FlushBackoff {
-    fn note_arena(&self, ok: bool, now: i64) {
-        if ok {
-            self.arena_failures.store(0, Ordering::Relaxed);
-            self.arena_next_at.store(0, Ordering::Relaxed);
-            return;
-        }
-        let n = self.arena_failures.fetch_add(1, Ordering::Relaxed) + 1;
-        self.arena_next_at.store(
-            now + flush_retry_delay_ms(n, ARENA_FLUSH_RETRY_MAX_MS),
-            Ordering::Relaxed,
-        );
-    }
-
     fn note_quality(&self, ok: bool, retries: u32, now: i64) {
         let next = if ok {
             0
@@ -5305,40 +2571,6 @@ impl FlushBackoff {
         };
         self.quality_next_at.store(next, Ordering::Relaxed);
     }
-}
-
-/* ───────────────────────── 卡面查询辅助 ───────────────────────── */
-
-/// 竞技场打分要的卡面（`arena_pick_score::ArenaOfferLookupCard`）。
-fn arena_lookup_card(
-    cards: &CardsDb,
-    id: &str,
-) -> Option<hm_data::arena_pick_score::ArenaOfferLookupCard> {
-    let c = cards.get(id)?;
-    Some(hm_data::arena_pick_score::ArenaOfferLookupCard {
-        name: Some(c.name.clone()),
-        cost: Some(c.cost as f64),
-        card_class: c.card_class.clone(),
-        classes: c.classes.clone().unwrap_or_default(),
-        card_type: c.card_type.clone(),
-        races: c.races.clone().unwrap_or_default(),
-        rarity: c.rarity.clone(),
-    })
-}
-
-/// 参考榜要的卡面（`cloud::parse::ArenaCardLookupInfo`）。
-fn arena_lookup_info(
-    cards: &CardsDb,
-    id: &str,
-) -> Option<hm_data::cloud::parse::ArenaCardLookupInfo> {
-    let c = cards.get(id)?;
-    Some(hm_data::cloud::parse::ArenaCardLookupInfo {
-        name: Some(c.name.clone()),
-        cost: Some(c.cost as f64),
-        card_class: c.card_class.clone(),
-        classes: c.classes.clone().unwrap_or_default(),
-        card_type: c.card_type.clone(),
-    })
 }
 
 /* ───────────────────────── cloud shard 构造 ───────────────────────── */
@@ -5370,7 +2602,7 @@ fn build_cloud_vm(
     let mut attached = false;
     if hm_data::cloud::parse::cloud_state_should_attach(
         enabled,
-        state.archetypes.as_ref().map_or(0, IndexMap::len),
+        state.archetypes.as_deref().map_or(0, IndexMap::len),
         state.constructed_loaded,
     ) {
         attached = true;
@@ -5410,8 +2642,8 @@ fn build_cloud_vm(
                     })
                     .collect()
             };
-        let ug = ladder(state.arena_class_ug.as_ref());
-        let normal = ladder(state.arena_class_normal.as_ref());
+        let ug = ladder(state.arena_class_ug.as_deref());
+        let normal = ladder(state.arena_class_normal.as_deref());
         if !ug.is_empty() || !normal.is_empty() {
             cloud.arena_classes = Some(CloudArenaClassesVM {
                 underground: (!ug.is_empty()).then_some(ug),
@@ -5591,8 +2823,44 @@ fn describe_system_proxy(sig: &str) -> String {
 /// 每次建都改写诊断摘要 [`crate::system_proxy::proxy_route_report`]。
 #[must_use]
 pub fn build_http_client(settings: &SettingsSnapshot) -> Arc<dyn HttpClient> {
-    let config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
-    build_http_client_from(&config)
+    build_http_client_checked(settings).0
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProxyApplyError {
+    #[error("manual proxy URL is invalid; using system proxy")]
+    InvalidManualUrl,
+    #[error("manual proxy URL was rejected: {0}; using system proxy")]
+    Rejected(String),
+}
+
+fn build_http_client_checked(
+    settings: &SettingsSnapshot,
+) -> (Arc<dyn HttpClient>, Result<(), ProxyApplyError>) {
+    let mut config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
+    let applied = if settings.proxy_mode == "manual" && config.proxy_rules.is_none() {
+        Err(ProxyApplyError::InvalidManualUrl)
+    } else {
+        Ok(())
+    };
+    #[cfg(feature = "reqwest-net")]
+    let applied = match &config.proxy_rules {
+        Some(rules) => reqwest::Proxy::all(hm_data::net::policy::reqwest_proxy_url(rules))
+            .map(|_| ())
+            .map_err(|error| ProxyApplyError::Rejected(error.to_string())),
+        None => applied,
+    };
+    if applied.is_err() {
+        config = resolve_proxy_config(Some("system"), None);
+    }
+    let client = build_http_client_from(&config);
+    if let Err(error) = &applied {
+        tracing::warn!("[net] {error}");
+        crate::system_proxy::set_proxy_route_report(format!(
+            "manual invalid, fell back to system: {error}"
+        ));
+    }
+    (client, applied)
 }
 
 /// 按设置里的代理口径建一个**原始** reqwest 阻塞客户端（不跟随重定向；手动 / 直连两路不改写诊断摘要，
@@ -5687,7 +2955,7 @@ use crate::store_tasks::{repair_arena_once, store_flush_tick, FlushHost};
 /// 当前轮次的英雄职业（TS `currentArenaHeroClass`）。
 #[must_use]
 pub fn current_arena_hero_class(stores: &Stores) -> Option<String> {
-    let hero = stores.with_arena(|a| a.current().and_then(|r| r.hero_card_id.clone()))?;
+    let hero = stores.arena.current().and_then(|r| r.hero_card_id)?;
     stores.with_cards(|db| {
         hm_data::arena_pick_score::arena_hero_card_class(Some(&hero), |id: &str| {
             db.get(id).and_then(|c| c.card_class.clone())
@@ -5695,231 +2963,31 @@ pub fn current_arena_hero_class(stores: &Stores) -> Option<String> {
     })
 }
 
-/// 一轮云统计的同步体（阻塞；测试可直接调）。返回是否该广播。
-///
-/// AR-01 / FN-D-02：先取服务工作副本（短持锁），**全部出网在副本上、锁外**做完，最后在
-/// `cloud_config` 锁内核对代际、一次提交进 `cloud` / `cloud_state` / `meta`。期间改云设置
-/// （[`Stores::apply_cloud_settings`]）不再等这一轮；代际变了这一轮整体作废、返回 `false`。
+/// 跨领域派生在 CloudService 完成提交后执行，不持云领域锁。
 pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot) -> bool {
-    if !settings.cloud_stats_enabled {
-        return false;
-    }
-    let http = stores.http();
-    let now = Clock::System.now_ms();
-    let mut round = stores.cloud_working_copy();
-    let c = &mut round.service;
-    // 补丁信息：竞技场时间窗与原型库过期判定都靠它
-    let arena_patch = c.load_arena_meta_patch(http.as_ref());
-    let constructed_patch = c.load_constructed_meta_patch(http.as_ref());
-    let patch_date_ms = hm_data::arena::season::arena_patch_date_ms(
-        arena_patch.as_ref().map(|p| p.date.as_str()),
-        now,
-    );
-    // 构筑明细的四项入参来自对局引擎（当前卡组 / 先后手与对阵 / 环境与职业），
-    // 由 `crate::app::schedule_constructed_deck_refresh` 在每帧下发时写进来。
-    let input = read_or_recover(&stores.cloud_state)
-        .constructed_input
-        .clone();
-    let mut resolved = hm_data::cloud::orchestrate::resolve_arena_cloud_slice(
-        &settings.cloud_slice(),
-        patch_date_ms,
-        now,
-    );
-    // 构筑环境（standard / wild）设置页没有，由对局 formatType 注入
-    if !input.format.is_empty() {
-        resolved.constructed_format = Some(input.format.clone());
-    }
-    c.configure_slice(&resolved);
-    let bg = c.bg_hero_stats(http.as_ref());
-    // WP-4C（F1-07）：饰品统计（`enabled` 为假时服务直接返回 None，不出网）
-    let bg_trinkets = c.bg_trinket_stats(http.as_ref());
-    let arena = c.arena_card_stats(http.as_ref(), "arena", "global");
-    let arena_ug = c.arena_card_stats(http.as_ref(), "underground", "global");
-    let archetypes = c.constructed_archetypes(http.as_ref());
-    let arena_class = c.arena_class_stats(http.as_ref(), "arena");
-    let arena_class_ug = c.arena_class_stats(http.as_ref(), "underground");
-    let arena_discover = c.arena_discover_pool(http.as_ref());
-    let constructed = c.get_constructed_card_stats(
-        http.as_ref(),
-        &input.preferred_card_ids,
-        (!input.mulligan.is_empty()).then_some(&input.mulligan),
-        Some(input.hero_class.as_str()).filter(|k| !k.is_empty()),
-    );
-    let has_constructed = constructed.stats.as_ref().is_some_and(|m| !m.is_empty());
-    let sizes = CloudFetchSizes {
-        bg: bg.as_ref().map_or(0, IndexMap::len),
-        arena: arena.as_ref().map_or(0, IndexMap::len),
-        arena_ug: arena_ug.as_ref().map_or(0, IndexMap::len),
-        archetypes: archetypes.as_ref().map_or(0, IndexMap::len),
-        constructed: has_constructed,
-    };
-    let (service_updated, service_stale, degraded) =
-        (c.updated_at, c.stale_updated_at, c.cloud_degraded());
-    let outcome = CloudRefreshOutcome::from_round(
-        sizes,
-        constructed.constructed_source_updated_at,
-        constructed.constructed_updated_at,
-        service_updated,
-        service_stale,
-    );
-    if let Some(ids) = arena_discover.as_ref().filter(|v| !v.is_empty()) {
-        // 引擎侧的发现池过滤（CR-56）：同样与切片无关，出了阻塞线程后挂进引擎
-        write_or_recover(&stores.cloud_state).arena_discover_ids = Some(ids.clone());
-        // 与切片无关的全局派生：不随代际作废，照旧在提交前做（锁外读盘重建快照）
-        if stores.with_cards_mut(|db| db.apply_arena_discover_pool(ids)) {
-            // 派生竞技场系列变了 → 池子缓存要作废：只读快照整份换新
-            // （挂进引擎那一步由 `refresh_cloud_stats` 出了阻塞线程后做）
+    let effects = stores
+        .cloud
+        .refresh(stores.http().as_ref(), Clock::System.now_ms());
+    if let Some(ids) = stores.cloud.snapshot().state.arena_discover_ids.as_deref() {
+        if stores.apply_arena_discover_pool(ids) {
             stores.refresh_cards_snapshot(CardsDb::locale_of(&settings.lang));
             stores.bump_arena_revision();
         }
     }
-    let committed = stores.commit_cloud_round(round, true, || {
-        let mut state = write_or_recover(&stores.cloud_state);
-        state.degraded = degraded;
-        if let Some(p) = constructed_patch.as_ref().and_then(|p| p.version.clone()) {
-            state.upstream_constructed_patch = Some(p);
-        }
-        if let Some(ms) = patch_date_ms {
-            if state.arena_patch_start_ms != Some(ms) {
-                state.arena_patch_start_ms = Some(ms);
-                stores.bump_arena_revision();
-            }
-        }
-        if outcome.action == CloudRoundAction::RetryAll {
-            state.retry.next_delay_ms();
-            tracing::warn!("[cloud] 本轮全失败，进入退避重试");
-            // B4-07：可能是系统代理刚变（开机自启早于代理软件）——下一轮出网前立即重新比对
-            stores.recheck_system_proxy();
-            // 全失败：只推进退避，不抬云代际（与改前同口径）
-            return false;
-        }
-        if bg.is_some() {
-            state.bg_heroes = bg;
-        }
-        if bg_trinkets.is_some() {
-            state.bg_trinkets = bg_trinkets;
-        }
-        let fresh_arena_tables = arena.is_some() || arena_ug.is_some();
-        if arena.is_some() {
-            state.arena_cards = arena;
-        }
-        if arena_ug.is_some() {
-            state.arena_ug_cards = arena_ug;
-        }
-        if arena_class.as_ref().is_some_and(|m| !m.is_empty()) {
-            state.arena_class_normal = arena_class;
-        }
-        if arena_class_ug.as_ref().is_some_and(|m| !m.is_empty()) {
-            state.arena_class_ug = arena_class_ug;
-        }
-        // TS `refreshCloudStats`：新一轮全职业表到手时职业分表一并作废，
-        // 随后由 `ensure_arena_class_stats` 按当前英雄职业重拉。整轮都没拿到新数据
-        // 就别清——清了只是把上一轮的好数据丢掉，下一轮照样拉不到。
-        if fresh_arena_tables {
-            state.arena_by_class_normal.clear();
-            state.arena_by_class_ug.clear();
-            state.arena_class_fetch_key.clear();
-            // 新一轮全局表到手：上游可能已补上职业表，冷却一并作废（至多 12 h 一次）
-            state.arena_class_failed_at.clear();
-        }
-        if archetypes.is_some() {
-            state.archetypes = archetypes;
-        }
-        state.constructed_format.clone_from(&input.format);
-        state.constructed_deck_key = hm_data::cloud::parse::build_constructed_refresh_key(
-            &input.preferred_card_ids,
-            &input.mulligan,
-            &input.format,
-            &input.hero_class,
-        );
-        // 真机缺陷 #9 诊断：本轮没拿到构筑明细（留牌舞台会出「未取得云端构筑数据」）——每个刷新键只记一次
-        if !has_constructed && state.constructed_miss_logged != state.constructed_deck_key {
-            let key = state.constructed_deck_key.clone();
-            state.constructed_miss_logged = key;
-            tracing::warn!(
-                "[cloud] 构筑云统计本轮无数据：环境 {}，职业 {}，卡组 {} 张，降级 {degraded}",
-                input.format,
-                input.hero_class,
-                input.preferred_card_ids.len()
-            );
-        }
-        let mut merge_meta = None;
-        if has_constructed {
-            state.constructed_loaded = true;
-            state.constructed_selection = constructed.selection.clone();
-            merge_meta = constructed.stats.as_ref();
-        }
-        state.stats_updated_at = outcome.updated_at;
-        state.stats_fetched_at = outcome.fetched_at;
-        // CR-33 遗留：陈旧缓存的落盘时间可能在未来（时钟回拨后保留原值，见 `clamp_fetched_at`），
-        // 界面拿它显示「缓存于 …」，夹到不晚于 now，免得出现「未来时刻」。
-        state.stats_stale_at = clamp_not_after(outcome.stale_at, now as f64);
-        match outcome.action {
-            CloudRoundAction::Done => state.retry.reset(),
-            CloudRoundAction::RetryPartial => {
-                state.retry.next_delay_ms();
-            }
-            CloudRoundAction::RetryAll => {}
-        }
-        drop(state);
-        // meta 在 cloud_state 之前（锁序），先放掉状态锁再合并。
-        // 整轮换（TS 的 `reloadLocalMetaStats(); mergeExternal(..)`）：上一轮的云端卡不残留
-        if let Some(map) = merge_meta {
-            write_or_recover(&stores.meta).replace_external(map);
-            stores.bump_meta_revision();
-        }
-        true
-    });
-    match committed {
-        // 代际变了：整轮作废
-        None => false,
-        Some(bump) => {
-            if bump {
-                stores.revisions.bump_cloud_generation();
-            }
-            true
-        }
+    if effects.arena_changed {
+        stores.bump_arena_revision();
     }
+    if effects.recheck_proxy {
+        stores.recheck_system_proxy();
+    }
+    effects.committed
 }
 
-/// 时间戳夹到不晚于 `now`（CR-33 遗留：界面上的「缓存于 …」不能是未来时刻）。
-#[must_use]
-pub fn clamp_not_after(at: Option<f64>, now: f64) -> Option<f64> {
-    at.map(|v| v.min(now))
-}
-
-/// 四个大区并行拉取（阻塞体）。
+/// 榜单生命周期独立于统计开关，HTTP 在服务锁外执行。
 pub(crate) fn refresh_leaderboard_blocking(stores: &Stores, now: i64, duo: bool) -> bool {
-    use hm_data::cloud::leaderboard as lb;
-    let http = stores.http();
-    let mut pages = Vec::new();
-    for region in lb::BG_LEADERBOARD_REGIONS {
-        if let Some(rows) = lb::fetch_bg_leaderboard_region_for(
-            http.as_ref(),
-            region,
-            lb::BG_LEADERBOARD_MAX_PAGES,
-            duo,
-        ) {
-            pages.push(rows);
-        }
-    }
-    let merged = lb::merge_bg_leaderboard_rows(&pages);
-    let mut state = write_or_recover(&stores.cloud_state);
-    if state.leaderboard_duo != duo {
-        // 换了模式：旧榜是另一张，失败也不能拿它去查对手 MMR
-        state.leaderboard_rows.clear();
-        state.leaderboard_fetched_at = 0;
-        state.leaderboard_duo = duo;
-    }
-    if merged.is_empty() {
-        state.leaderboard_failed_at = now;
-        tracing::warn!("[cloud] 战棋榜四区全失败");
-        return false;
-    }
-    state.leaderboard_rows = merged;
-    state.leaderboard_fetched_at = now;
-    state.leaderboard_failed_at = 0;
-    true
+    stores
+        .cloud
+        .refresh_leaderboard(stores.http().as_ref(), now, duo)
 }
 
 /// 内存侧车三选一的面卡 → 礼包子卡（TS `bootArena` 里传给 `setPackageMembersOf` 的闭包）。
@@ -5973,27 +3041,15 @@ pub fn test_stores(user_data: &Path) -> Arc<Stores> {
 pub fn test_load_cards(stores: &Stores, wire: &Value) {
     let rows: Vec<hm_data::cards::CardDataWire> =
         serde_json::from_value(wire.clone()).expect("卡库夹具");
-    stores.with_cards_mut(|db| db.load_from_array(rows.clone()));
-    // 只读快照同步换新（`cards_snapshot` 的消费方也要看得见这批卡）
-    let mut ro = new_cards_db(stores.paths());
-    ro.load_from_array(rows);
-    stores.publish_cards_snapshot(Arc::new(ro));
+    stores.with_cards_mut(|db| db.load_from_array(rows));
+    let locale = stores.cards_snapshot().locale.clone();
+    stores.refresh_cards_snapshot(&locale);
 }
 
 /// 锁序回归（A2-04 = C1-02）：死锁判定一律限时，修复回退时超时变红而不是把 CI 挂死。
 #[cfg(test)]
 #[path = "stores_lock_tests.rs"]
 mod lock_tests;
-
-/// 补录丢弃日志里的段位有无（真机缺陷 #14 的诊断）。
-fn sidecar_rank_presence(detail: Option<&hm_core::types::RankDetail>) -> &'static str {
-    match detail.map(|d| (d.standard.is_some(), d.wild.is_some())) {
-        Some((true, true)) => "有（标准 + 狂野）",
-        Some((true, false)) => "仅标准",
-        Some((false, true)) => "仅狂野",
-        _ => "无",
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -6003,6 +3059,25 @@ mod tests {
     };
     use crate::stores::SettingsSnapshot;
     use indexmap::IndexMap;
+
+    #[test]
+    fn invalid_manual_proxy_reports_failure_and_keeps_system_fallback() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        let mut settings = SettingsSnapshot {
+            proxy_mode: "manual".to_string(),
+            proxy_url: "http://".to_string(),
+            ..SettingsSnapshot::default()
+        };
+        assert!(matches!(
+            stores.apply_proxy(&settings),
+            Err(super::ProxyApplyError::InvalidManualUrl)
+        ));
+        assert!(super::read_or_recover(&stores.http).system_sig.is_some());
+        settings.proxy_url = "http://127.0.0.1:8080".to_string();
+        assert!(stores.apply_proxy(&settings).is_ok());
+        assert!(super::read_or_recover(&stores.http).system_sig.is_none());
+    }
     use serde_json::json;
     use std::sync::Arc;
 
@@ -6057,7 +3132,11 @@ mod tests {
         // 旧 Rust 版写在 userData 根下的缓存（1 组，2020 年）vs 新装包的内置快照（3 组，2026 年）
         write_related(&user.join("related-cards.json"), 1, 1_600_000_000);
         write_related(&bundled.join("related-cards.json"), 3, 1_780_000_000);
-        let db = super::new_cards_db(&StorePaths::new(&user, &bundled));
+        let db = super::new_cards_db(
+            &StorePaths::new(&user, &bundled),
+            &Default::default(),
+            &Default::default(),
+        );
         assert_eq!(db.related_entry_count(), 6, "更新的内置快照胜出");
     }
 
@@ -6075,7 +3154,7 @@ mod tests {
             1_700_000_000,
         );
         let paths = StorePaths::new(&user, &bundled);
-        let db = super::new_cards_db(&paths);
+        let db = super::new_cards_db(&paths, &Default::default(), &Default::default());
         assert_eq!(db.related_entry_count(), 4, "TS 版写下的较新缓存胜出");
         assert_eq!(
             super::user_related_file(&paths),
@@ -6103,7 +3182,7 @@ mod tests {
             db.firestone_version = Some("v1".to_string());
             db.latest_build = Some(1);
         });
-        s.note_cards_progress(Some((1024, Some(4096))));
+        s.cards.with_db_for_test(Some((1024, Some(4096))), |_| ());
         // 游戏 build 高于卡库 build（B2-09）：gameBuild 也要在；试过一次追版本后给下次重试时刻（IR-E-13）
         s.note_game_build(Some(2));
         assert!(s.claim_cards_catchup(1_800_000_000_000));
@@ -6230,6 +3309,109 @@ mod tests {
             0,
             "作废的一轮把退避写进了新状态"
         );
+        // 阻塞池排队时携带的旧设置快照不能覆盖真正开工时的配置代际。
+        let latest = SettingsSnapshot {
+            cloud_stats_enabled: true,
+            constructed_rank: "legend".into(),
+            ..SettingsSnapshot::default()
+        };
+        stores.apply_cloud_settings(&latest);
+        let keys = stores
+            .cloud()
+            .current_slice_cache_keys(hm_data::clock::Clock::System.now_ms());
+        std::fs::create_dir_all(&stores.paths.cloud_cache).expect("缓存目录");
+        std::fs::write(stores.paths.cloud_cache.join(format!("{}.json", keys[10])),
+            json!({ "fetchedAt": hm_data::clock::system_now_ms(), "data": { "stats": { "QUEUED_CARD": { "wr": 60.0, "wrN": 500, "wrReliable": true } } } }).to_string())
+            .expect("写当前切片缓存");
+        assert!(super::refresh_cloud_stats_blocking(&stores, &on));
+        assert!(
+            stores.with_cloud_state(|state| state.constructed_loaded),
+            "旧快照不能让当前代际抓回旧切片"
+        );
+        assert!(stores
+            .cloud()
+            .current_slice_cache_keys(hm_data::clock::Clock::System.now_ms())[10]
+            .contains("legend"));
+    }
+
+    /// 换卡组不取消其它云表，但旧局的构筑结果不能顶回新输入或补进 meta。
+    #[test]
+    fn cloud_round_keeps_global_tables_but_discards_replaced_deck_result() {
+        use crate::test_support::GatedHttp;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let on = SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..SettingsSnapshot::default()
+        };
+        s.apply_cloud_settings(&on);
+        let input = |id: &str| ConstructedInput {
+            preferred_card_ids: vec![id.into()],
+            format: "standard".into(),
+            hero_class: "MAGE".into(),
+            ..ConstructedInput::default()
+        };
+        s.schedule_constructed_refresh(input("OLD_CARD"), 1_000);
+        let keys = s
+            .cloud()
+            .current_slice_cache_keys(hm_data::clock::Clock::System.now_ms());
+        let fetched = hm_data::clock::system_now_ms() as f64 - 1_000.0;
+        std::fs::create_dir_all(&s.paths.cloud_cache).expect("建缓存目录");
+        for (name, data) in [
+            (
+                &keys[1],
+                json!({ "heroStats": [{ "heroCardId": "BG_HERO_A", "averagePosition": 3.42, "dataPoints": 1000 }] }),
+            ),
+            (
+                &keys[2],
+                json!({ "stats": [{ "cardId": "ARENA_CARD", "stats": { "drawn": 1000, "drawnThenWin": 600 } }] }),
+            ),
+            (
+                &keys[10],
+                json!({ "stats": { "OLD_CARD": { "wr": 61.0, "wrN": 500, "wrReliable": true } }, "sourceUpdatedAt": 999.0 }),
+            ),
+        ] {
+            std::fs::write(
+                s.paths.cloud_cache.join(format!("{name}.json")),
+                json!({ "fetchedAt": fetched, "data": data }).to_string(),
+            )
+            .expect("写缓存");
+        }
+        let old_class = s.claim_arena_class_fetch("MAGE").expect("旧职业补拉");
+        let (http, entered) = GatedHttp::failing();
+        s.set_http_for_test(http.clone());
+        let round = {
+            let (s, on) = (Arc::clone(&s), on.clone());
+            std::thread::spawn(move || super::refresh_cloud_stats_blocking(&s, &on))
+        };
+        entered
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("旧请求已出网");
+        s.schedule_constructed_refresh(input("NEW_CARD"), 2_000);
+        http.open();
+        assert!(round.join().expect("刷新线程"), "全局战棋数据仍可提交");
+        s.with_cloud_state(|state| {
+            assert!(state.bg_heroes.is_some());
+            assert!(!state.constructed_loaded);
+            assert_eq!(state.constructed_deck_key, input("NEW_CARD").key());
+        });
+        let new_class = s
+            .claim_arena_class_fetch("MAGE")
+            .expect("全局表发布后可重新补拉同键");
+        let table =
+            || IndexMap::from([("ARENA_CARD".into(), super::ArenaCardCloudStat::default())]);
+        assert!(!s.finish_arena_class_fetch(old_class, (Some(table()), Some(table())), 3_000));
+        assert!(s.with_cloud_state(
+            |st| st.arena_by_class_normal.is_empty() && st.arena_by_class_ug.is_empty()
+        ));
+        assert!(s.finish_arena_class_fetch(new_class, (Some(table()), Some(table())), 3_000));
+        assert!(!s.with_meta(hm_data::meta::MetaStatsDb::has_external));
+        assert!(s.constructed_refresh_due(2_500), "新输入的补刷仍在");
+        assert!(super::refresh_cloud_stats_blocking(&s, &on));
+        assert!(
+            s.with_cloud_state(|state| state.constructed_loaded),
+            "当前请求的回落结果仍可用"
+        );
     }
 
     /// 批 2 遗留（TS 三处 `reloadLocalMetaStats` 之一）：关掉云统计时已合并的云端 meta 要退回纯本地。
@@ -6246,7 +3428,7 @@ mod tests {
                 ..hm_data::meta::MetaCardStats::default()
             },
         );
-        super::write_or_recover(&stores.meta).merge_external(&map);
+        stores.cloud().test_merge_meta(&map);
         assert!(stores.with_meta(hm_data::meta::MetaStatsDb::has_external));
         let before = stores.meta_revision();
         stores.apply_cloud_settings(&SettingsSnapshot::default());
@@ -6258,6 +3440,14 @@ mod tests {
             stores.meta_revision() > before,
             "meta 版本号没抬，界面不会重算"
         );
+        // 开关保持开着、只切段位也必须清掉上一切片，失败时不能继续展示旧切片统计。
+        stores.cloud().test_merge_meta(&map);
+        stores.apply_cloud_settings(&SettingsSnapshot {
+            cloud_stats_enabled: true,
+            constructed_rank: "legend".into(),
+            ..SettingsSnapshot::default()
+        });
+        assert!(!stores.with_meta(hm_data::meta::MetaStatsDb::has_external));
     }
 
     /// CR-33 遗留：陈旧回落所用缓存的 `fetchedAt` 在未来（时钟回拨）时，
@@ -6276,9 +3466,8 @@ mod tests {
         };
         stores.apply_cloud_settings(&on);
         let name = stores
-            .cloud_working_copy()
-            .service
-            .current_slice_cache_keys()[1]
+            .cloud()
+            .current_slice_cache_keys(hm_data::clock::Clock::System.now_ms())[1]
             .clone();
         assert!(name.starts_with("bg-hero-stats-"), "{name}");
         let future = hm_data::clock::system_now_ms() as f64 + 24.0 * 3600.0 * 1000.0;
@@ -6345,6 +3534,11 @@ mod tests {
         assert!(
             engine.tracker().arena_discover_pool_size() >= 2,
             "发现池没挂进引擎"
+        );
+        stores.apply_cloud_settings(&SettingsSnapshot::default());
+        assert!(
+            stores.arena_discover_ids().is_some(),
+            "全局发现池不随统计切片清空"
         );
     }
 
@@ -6444,18 +3638,27 @@ mod tests {
 
     #[test]
     fn cloud_loop_survives_refresh_generation_bumps() {
-        // CR-30：每轮刷新都抬 cloud_generation，循环不能因此自行退出
-        let rev = super::Revisions::default();
-        rev.bump_cloud_generation(); // sync_cloud_stats 的重配
-        let epoch = rev.begin_cloud_loop();
-        assert!(rev.cloud_loop_current(epoch));
-        rev.bump_cloud_generation(); // 第一轮刷新成功
-        rev.bump_cloud_generation(); // 第二轮
-        assert!(rev.cloud_loop_current(epoch), "刷新落地不应让循环退出");
-        // 重新 sync（开关 / 切片变化）才让旧循环退出
-        let next = rev.begin_cloud_loop();
-        assert!(!rev.cloud_loop_current(epoch));
-        assert!(rev.cloud_loop_current(next));
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let settings = SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..Default::default()
+        };
+        stores.apply_cloud_settings(&settings);
+        let epoch = stores.revisions.begin_cloud_loop();
+        let before = stores.cloud_snapshot().revision;
+        let (http, _requests) = crate::test_support::GatedHttp::failing();
+        http.open();
+        stores.set_http_for_test(http);
+        assert!(super::refresh_cloud_stats_blocking(&stores, &settings));
+        assert!(stores.cloud_snapshot().revision > before);
+        assert!(
+            stores.revisions.cloud_loop_current(epoch),
+            "真实刷新发布不终止重试循环"
+        );
+        let next = stores.revisions.begin_cloud_loop();
+        assert!(!stores.revisions.cloud_loop_current(epoch));
+        assert!(stores.revisions.cloud_loop_current(next));
     }
 
     #[test]
@@ -6466,74 +3669,6 @@ mod tests {
         assert_eq!(s.matches_revision(), 0);
         assert_eq!(s.with_matches(|m| m.len()), 0);
         assert!(s.pending_match_writes_vm().is_none());
-    }
-
-    /// 真机验收 H-3：重试用尽（exhausted）的日志说「暂停重试、写盘恢复后或下次启动时再试」，与状态页「待重试」、
-    /// 重启时「重新入队上次暂停重试的战绩」同口径；只有记录非法才写永久失败。
-    #[test]
-    fn match_write_failure_log_wording_matches_the_status_page() {
-        use hm_data::matches::pending::{classify_match_write_failure, FailedMatchReason};
-        let io = hm_data::matches::store::MatchStoreError::Fs(hm_data::fs::FsError::Io {
-            op: "append",
-            path: std::path::PathBuf::from("matches.json.wal"),
-            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-        });
-        let (_, exhausted) = classify_match_write_failure(&io, 39, 40);
-        assert_eq!(exhausted, Some(FailedMatchReason::Exhausted));
-        let note = super::match_write_failure_note(exhausted);
-        assert!(
-            note.contains("暂停重试") && !note.contains("永久"),
-            "{note}"
-        );
-        let (_, retry) = classify_match_write_failure(&io, 0, 40);
-        assert_eq!(super::match_write_failure_note(retry), "稍后重试");
-        let note = super::match_write_failure_note(Some(FailedMatchReason::Invalid));
-        assert!(note.contains("永久失败"), "{note}");
-        let note = super::match_write_failure_note(Some(FailedMatchReason::Overflow));
-        assert!(note.contains("暂停重试"), "{note}");
-    }
-
-    /// C8：本次运行没能保存的对局——重试队列判 `invalid` 永久失败（`pendingMatchWrites.failed` 加一）记一局；
-    /// exhausted（暂停重试，写盘恢复 / 下次启动还会重投）不算；持久化线程投递 panic 报来的局数照加，0 局不记。
-    #[test]
-    fn lost_matches_count_abandoned_writes_and_dropped_drains() {
-        use hm_data::matches::pending::{FailedMatchReason, MatchDeliverOutcome};
-        let dir = tempfile::tempdir().expect("临时目录");
-        let s = open(dir.path());
-        assert!(s.lost_matches_vm().is_none(), "一局没丢时缺省");
-        let rec = hm_core::types::MatchRecord {
-            ts: 1,
-            result: "WON".to_string(),
-            ..hm_core::types::MatchRecord::default()
-        };
-        s.enqueue_failure(
-            &rec,
-            false,
-            5,
-            MatchDeliverOutcome::Permanent,
-            Some(FailedMatchReason::Exhausted),
-        );
-        assert!(s.lost_matches_vm().is_none(), "exhausted 还会重投，不算丢");
-        s.enqueue_failure(
-            &rec,
-            false,
-            1,
-            MatchDeliverOutcome::Permanent,
-            Some(FailedMatchReason::Invalid),
-        );
-        let vm = s.lost_matches_vm().expect("放弃了一局");
-        assert_eq!(vm.count, 1);
-        assert!(vm.last_at > 0, "记下判定时刻");
-        assert_eq!(
-            s.pending_match_writes_vm().expect("有失败").failed,
-            1,
-            "与状态页的永久失败数同步涨"
-        );
-        s.note_lost_matches(0, 5);
-        assert_eq!(s.lost_matches_vm().expect("仍在").count, 1, "0 局不记");
-        s.note_lost_matches(2, 1_700_000_000_000);
-        let vm = s.lost_matches_vm().expect("仍在");
-        assert_eq!((vm.count, vm.last_at), (3, 1_700_000_000_000));
     }
 
     #[test]
@@ -6726,6 +3861,7 @@ exports.RELATED_CARDS_DATA = {
         let s = open(dir.path());
         s.load_cards(&hm_data::net::http_client::OfflineHttpClient, "zhCN", false);
         let old = s.refresh_cards_snapshot("zhCN");
+        let revision = s.cards_snapshot_with_revision().0;
         let build = old.build.expect("随包快照有 build");
         s.note_game_build(Some(build + 1));
         assert!(
@@ -6743,7 +3879,9 @@ exports.RELATED_CARDS_DATA = {
             new.shares_index_with(&old),
             "线上 build 没变：索引与快照不换"
         );
-        assert_eq!(s.with_cards(|db| db.latest_build), Some(build));
+        assert!(Arc::ptr_eq(&old, &new), "状态更新不重建发布快照");
+        assert_eq!(s.cards_snapshot_with_revision().0, revision);
+        assert_eq!(s.with_cards_mut(|db| db.latest_build), Some(build));
     }
 
     /// IR-C-09 ②③：追版本时线上暂时连不上 / 新卡表被 B4-19 拒收——卡表原样（不重读约 10 MB 缓存、
@@ -6809,14 +3947,18 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(vm.latest_build, Some(build + 1));
         assert_eq!(vm.game_build, Some(build + 1));
 
-        // 线上回到与卡库相同（数据源没为这个客户端 build 发布）：旧的失败原因作废
+        // 同 build 也重新校验正文：服务器仍返回残缺卡表，不能清掉这次拒收原因。
         stub.route_bytes(
             hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
             format!("<a href=\"/v1/{build}/\">").into_bytes(),
         );
         assert!(!s.load_cards(&stub, "zhCN", false));
         let vm = s.cards_db_vm();
-        assert_eq!(vm.error, None);
+        assert!(vm
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("card table")));
+        assert!(s.with_cards(|db| db.shares_index_with(&old)));
         assert_eq!(vm.latest_build, Some(build), "等待数据源：线上不比卡库新");
     }
 
@@ -6845,7 +3987,7 @@ exports.RELATED_CARDS_DATA = {
         );
         s.load_cards(&stub, "zhCN", true);
         assert!(
-            s.with_cards(|db| db.persist_error.is_some()),
+            s.with_cards_mut(|db| db.persist_error.is_some()),
             "夹具：落盘失败"
         );
         let snap = s.refresh_cards_snapshot("zhCN");
@@ -6926,7 +4068,8 @@ exports.RELATED_CARDS_DATA = {
             proxy_mode: "manual".to_string(),
             proxy_url: "http://127.0.0.1:8080".to_string(),
             ..SettingsSnapshot::default()
-        });
+        })
+        .expect("手动代理有效");
         let manual = s.http();
         version.store(2, Ordering::SeqCst);
         s.recheck_system_proxy();
@@ -7013,11 +4156,13 @@ exports.RELATED_CARDS_DATA = {
         s.apply_proxy(&SettingsSnapshot {
             cn_cards_fallback: true,
             ..SettingsSnapshot::default()
-        });
+        })
+        .expect("系统代理有效");
         assert!(s.net_health_vm().is_none(), "换代理后重新判定");
         assert!(s.cn_fallback_enabled(), "国服兜底开关随网络组设置同步");
         assert!(s.take_net_health_dirty());
-        s.apply_proxy(&SettingsSnapshot::default());
+        s.apply_proxy(&SettingsSnapshot::default())
+            .expect("系统代理有效");
         assert!(!s.cn_fallback_enabled());
     }
 
@@ -7054,40 +4199,62 @@ exports.RELATED_CARDS_DATA = {
     fn arena_class_table_failures_cool_down_per_mode() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
-        let key = "MAGE@last-patch";
+        s.apply_cloud_settings(&SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..SettingsSnapshot::default()
+        });
         let t0 = 1_800_000_000_000_i64;
-        assert_eq!(
-            s.claim_arena_class_fetch_at("MAGE", key, t0),
-            Some((true, true))
-        );
-        assert!(!s.finish_arena_class_fetch("MAGE", key, (true, true), (None, None), t0));
-        assert_eq!(
-            s.claim_arena_class_fetch_at("MAGE", key, t0 + 80),
-            None,
+        let first = s.claim_arena_class_fetch_at("MAGE", t0).expect("认领");
+        assert_eq!(first.requested(), (true, true));
+        assert!(!s.finish_arena_class_fetch(first, (None, None), t0));
+        assert!(
+            s.claim_arena_class_fetch_at("MAGE", t0 + 80).is_none(),
             "下一帧不应再出网"
         );
         let after = t0 + super::ARENA_CLASS_FETCH_COOLDOWN_MS + 1;
-        assert_eq!(
-            s.claim_arena_class_fetch_at("MAGE", key, after),
-            Some((true, true))
-        );
-        // 普通 200、地下 404（上游常态）：普通装表，只有地下进冷却
-        let mut table = indexmap::IndexMap::new();
-        table.insert(
-            "CORE_CS2_029".to_string(),
-            hm_data::cloud::parse::ArenaCardCloudStat::default(),
-        );
-        assert!(s.finish_arena_class_fetch("MAGE", key, (true, true), (Some(table), None), after));
-        assert_eq!(s.claim_arena_class_fetch_at("MAGE", key, after + 80), None);
-        assert_eq!(
-            s.claim_arena_class_fetch_at(
-                "MAGE",
-                key,
-                after + super::ARENA_CLASS_FETCH_COOLDOWN_MS + 1
-            ),
-            Some((false, true)),
-            "冷却过后只补地下那一档"
-        );
+        let retry = s
+            .claim_arena_class_fetch_at("MAGE", after)
+            .expect("冷却后重试");
+        assert_eq!(retry.requested(), (true, true));
+        let table = || {
+            indexmap::IndexMap::from([(
+                "CORE_CS2_029".to_string(),
+                hm_data::cloud::parse::ArenaCardCloudStat::default(),
+            )])
+        };
+        assert!(s.finish_arena_class_fetch(retry, (Some(table()), None), after));
+        assert!(s.claim_arena_class_fetch_at("MAGE", after + 80).is_none());
+        let retry = s
+            .claim_arena_class_fetch_at("MAGE", after + super::ARENA_CLASS_FETCH_COOLDOWN_MS + 1)
+            .expect("补地下表");
+        assert_eq!(retry.requested(), (false, true), "冷却过后只补地下那一档");
+
+        assert!(s.finish_arena_class_fetch(retry, (None, Some(table())), after));
+
+        // 自动竞技场时间窗与全局表一致；补丁龄变化后旧职业表不再挡住重拉。
+        s.with_cloud_state_mut_for_test(|state| state.arena_patch_start_ms = Some(t0));
+        let fresh = s
+            .claim_arena_class_fetch_at("MAGE", t0 + 1_000)
+            .expect("新补丁时间窗");
+        assert_eq!(fresh.key(), "MAGE@past-3");
+        assert!(fresh.cache_keys().iter().any(|key| key.contains("past-3")));
+        assert!(s.finish_arena_class_fetch(fresh, (Some(table()), Some(table())), t0 + 1_000));
+        // 补丁缓存缺失且本轮取数失败，整轮与职业补拉仍共用已知补丁窗口。
+        let (http, requests) = crate::test_support::GatedHttp::failing();
+        http.open();
+        let _ = s.cloud().refresh(http.as_ref(), t0 + 2_000);
+        let urls: Vec<_> = requests
+            .try_iter()
+            .filter(|url| url.contains("/arena/stats/") && !url.contains("/discover/"))
+            .collect();
+        assert!(!urls.is_empty());
+        assert!(urls.iter().all(|url| url.contains("/past-3/")), "{urls:?}");
+        assert_eq!(s.cloud_snapshot().state.arena_patch_start_ms, Some(t0));
+        let older = s
+            .claim_arena_class_fetch_at("MAGE", t0 + 4 * 24 * 60 * 60 * 1_000)
+            .expect("补丁龄变化后重拉");
+        assert_eq!(older.key(), "MAGE@last-patch");
+        assert_eq!(older.requested(), (true, true));
     }
 
     /// A3-03：清空中断后的还原没做完时落的局进重试队列而不是写进待还原的 WAL
@@ -7172,6 +4339,54 @@ exports.RELATED_CARDS_DATA = {
         assert!(landed.queued && !landed.appended, "{landed:?}");
         for _ in 0..hm_data::matches::pending::MAX_MATCH_WRITE_ATTEMPTS {
             s.retry_pending_matches();
+        }
+    }
+
+    /// 重投期间有另一局失败并写 spill，尚未处理的批次必须仍在盘上（含启动重放）。
+    #[test]
+    fn retry_batch_remains_durable_when_another_match_is_queued() {
+        for replay in [false, true] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let ud = dir.path();
+            let s = open(ud);
+            let wal = block_match_wal(ud);
+            assert!(s.on_match(&record(1), false).queued);
+            assert!(s.on_match(&record(2), false).queued);
+            let s = if replay {
+                drop(s);
+                open(ud)
+            } else {
+                s
+            };
+            let inner = Arc::clone(&s);
+            super::retry_batch_probe::set(Some(Box::new(move || {
+                assert!(inner.on_match(&record(3), false).queued);
+                let spill = read_spill(&inner.paths.user_data);
+                let mut keys: Vec<_> = spill["pending"]
+                    .as_array()
+                    .expect("pending")
+                    .iter()
+                    .map(|p| p["record"]["sourceKey"].as_str().expect("key"))
+                    .collect();
+                keys.sort_unstable();
+                assert_eq!(keys, ["test:1", "test:2", "test:3"], "{spill}");
+            })));
+            assert_eq!(
+                if replay {
+                    s.replay_pending_matches()
+                } else {
+                    s.retry_pending_matches()
+                },
+                0,
+            );
+            super::retry_batch_probe::set(None);
+            assert_eq!(
+                read_spill(ud)["pending"].as_array().expect("pending").len(),
+                3
+            );
+            std::fs::remove_dir_all(&wal).expect("解除占位");
+            assert_eq!(s.retry_pending_matches(), 3);
+            assert!(s.pending_match_writes_vm().is_none());
         }
     }
 
@@ -7562,9 +4777,9 @@ exports.RELATED_CARDS_DATA = {
         let held = Arc::new(AtomicUsize::new(0));
         {
             let (hits, held) = (Arc::clone(&hits), Arc::clone(&held));
-            super::arena_io_probe::set(Some(Box::new(move || {
+            hm_data::arena::service::io_probe::set(Some(Box::new(move |state_unlocked| {
                 hits.fetch_add(1, Ordering::SeqCst);
-                if crate::lock_order::held_ranks().contains(&crate::lock_order::LockRank::Arena) {
+                if !state_unlocked {
                     held.fetch_add(1, Ordering::SeqCst);
                 }
             })));
@@ -7596,7 +4811,7 @@ exports.RELATED_CARDS_DATA = {
         s.flush_dirty_at(t0 + 250 * 32);
         s.flush_dirty_at(t0 + 250 * 32 + super::ARENA_DRAFT_FLUSH_COALESCE_MS);
         assert!(!s.with_arena(|a| a.is_dirty()), "合并窗到了就写");
-        super::arena_io_probe::set(None);
+        hm_data::arena::service::io_probe::set(None);
         assert_eq!(held.load(Ordering::SeqCst), 0, "写盘时不得持 arena 锁");
     }
 
@@ -7633,9 +4848,11 @@ exports.RELATED_CARDS_DATA = {
         let s = open(dir.path());
         let rec = record(1_700_000_001_000);
         assert!(s.on_match(&rec, true).appended);
+        let revision = s.matches_revision();
         let again = s.on_match(&rec, true);
         assert!(!again.appended, "同一 sourceKey 重放不得再追加");
         assert_eq!(s.with_matches(|m| m.len()), 1);
+        assert_eq!(s.matches_revision(), revision, "无内容变化不触发列表刷新");
     }
 
     #[test]
@@ -7661,10 +4878,13 @@ exports.RELATED_CARDS_DATA = {
             ..Default::default()
         };
         s.with_cloud_state_mut_for_test(|st| {
-            st.arena_ug_cards = Some(IndexMap::from([("CS2_029".to_string(), stat(61.5))]));
+            st.arena_ug_cards = Some(Arc::new(IndexMap::from([(
+                "CS2_029".to_string(),
+                stat(61.5),
+            )])));
             st.arena_by_class_ug = IndexMap::from([(
                 "mage".to_string(),
-                IndexMap::from([("CS2_029".to_string(), stat(63.0))]),
+                IndexMap::from([("CS2_029".to_string(), stat(63.0))]).into(),
             )]);
         });
         let plain = s.meta_shard(None);
@@ -7735,20 +4955,18 @@ exports.RELATED_CARDS_DATA = {
             // 竞技场表没有
             ("EX1_277".to_string(), constructed(48.0)),
         ]);
-        super::write_or_recover(&s.meta).merge_external(&cloud);
-        s.revisions
-            .meta
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        s.cloud().test_merge_meta(&cloud);
+
         let stat = |wr: f64, n: f64| hm_data::cloud::parse::ArenaCardCloudStat {
             deck_wr: Some(wr),
             deck_n: Some(n),
             ..Default::default()
         };
         s.with_cloud_state_mut_for_test(|st| {
-            st.arena_cards = Some(IndexMap::from([
+            st.arena_cards = Some(Arc::new(IndexMap::from([
                 ("CS2_029".to_string(), stat(58.0, 5000.0)),
                 ("CS2_033".to_string(), stat(70.0, 40.0)),
-            ]));
+            ])));
         });
         assert_eq!(
             s.meta_shard(None).value["EX1_277"]["wr"],
@@ -7822,13 +5040,13 @@ exports.RELATED_CARDS_DATA = {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         s.with_cloud_state_mut_for_test(|st| {
-            st.archetypes = Some(IndexMap::from([(
+            st.archetypes = Some(Arc::new(IndexMap::from([(
                 "pure-paladin".to_string(),
                 ConstructedArchetypeCloudStat {
                     wr: 55.0,
                     n: 1200.0,
                 },
-            )]));
+            )])));
             st.constructed_loaded = true;
             st.constructed_format = "standard".to_string();
             st.stats_updated_at = Some(1_700_000_000_000.0);
@@ -7846,8 +5064,14 @@ exports.RELATED_CARDS_DATA = {
                 wins: 55.0,
                 wr: 55.0,
             };
-            st.arena_class_normal = Some(IndexMap::from([("MAGE".to_string(), row("MAGE"))]));
-            st.arena_class_ug = Some(IndexMap::from([("ROGUE".to_string(), row("ROGUE"))]));
+            st.arena_class_normal = Some(Arc::new(IndexMap::from([(
+                "MAGE".to_string(),
+                row("MAGE"),
+            )])));
+            st.arena_class_ug = Some(Arc::new(IndexMap::from([(
+                "ROGUE".to_string(),
+                row("ROGUE"),
+            )])));
             st.degraded = true;
             // 随包原型库标注 36.x：上游主版本更高即过期（archetypesStale / archetypesPatch）
             st.upstream_constructed_patch = Some("99.0".to_string());
@@ -7907,11 +5131,9 @@ exports.RELATED_CARDS_DATA = {
             mull_wr_reliable: Some(true),
             ..hm_data::meta::MetaCardStats::default()
         };
-        super::write_or_recover(&s.meta)
-            .merge_external(&IndexMap::from([("CS2_029".to_string(), full)]));
-        s.revisions
-            .meta
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        s.cloud()
+            .test_merge_meta(&IndexMap::from([("CS2_029".to_string(), full)]));
+
         let sources = s.meta_sources_shard(None);
         assert_eq!(
             keys(&sources.value["CS2_029"]),
@@ -7942,10 +5164,9 @@ exports.RELATED_CARDS_DATA = {
         assert!(c.value.is_null() || c.value.is_object());
         // 输入键变了（云开关）→ 新 revision
         assert_ne!(s.cloud_shard_enabled(true).rev, c.rev);
-        // meta 版本号抬了 → 新 revision
-        s.revisions
-            .meta
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // 本地 meta 重载 → 新 revision
+        s.reload_local_meta();
+
         assert_ne!(s.meta_shard(None).rev, a.rev);
     }
 
@@ -8033,6 +5254,10 @@ exports.RELATED_CARDS_DATA = {
     fn constructed_refresh_debounces_and_invalidates_by_identity() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
+        s.apply_cloud_settings(&SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..Default::default()
+        });
         let input = |cards: &[&str], coin: Option<&str>, format: &str| ConstructedInput {
             preferred_card_ids: cards.iter().map(|c| (*c).to_string()).collect(),
             mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(coin, None),
@@ -8046,11 +5271,11 @@ exports.RELATED_CARDS_DATA = {
         });
 
         assert!(
-            s.schedule_constructed_refresh(input(&["A"], None, "standard"), false, 1_000),
+            s.schedule_constructed_refresh(input(&["A"], None, "standard"), 1_000),
             "首次必排"
         );
         assert!(
-            !s.schedule_constructed_refresh(input(&["A"], None, "standard"), false, 1_000),
+            !s.schedule_constructed_refresh(input(&["A"], None, "standard"), 1_000),
             "键没变不重排"
         );
         // 合并窗：500 ms 之前不到期
@@ -8058,28 +5283,56 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.constructed_refresh_due(1_500));
         assert!(!s.constructed_refresh_due(9_999), "到期只消费一次");
 
-        // 切片段变化：重拉但**不**作废旧云数据
-        s.with_cloud_state_mut_for_test(|st| st.constructed_loaded = true);
-        assert!(s.schedule_constructed_refresh(
-            input(&["A"], Some("coin"), "standard"),
-            false,
-            2_000
-        ));
+        // 切片变更保留通用胜率，但上一先后手的留牌指标必须在请求前撤下。
+        let loaded = input(&["A"], None, "standard");
+        s.with_cloud_state_mut_for_test(|st| {
+            st.constructed_loaded = true;
+            st.constructed_meta_input = Some(loaded.clone());
+        });
+        s.cloud().test_merge_meta(&IndexMap::from([(
+            "A".into(),
+            hm_data::meta::MetaCardStats {
+                wr: Some(55.0),
+                mull_keep: Some(70.0),
+                mull_keep_n: Some(800.0),
+                mull_keep_reliable: Some(true),
+                ..Default::default()
+            },
+        )]));
+        let before = s.cloud_snapshot();
+        assert!(before.constructed_context_matches(&loaded));
+        let next = input(&["A"], Some("coin"), "standard");
+        assert!(s.schedule_constructed_refresh(next.clone(), 2_000));
+        let after = s.cloud_snapshot();
+        assert!(after.meta_revision > before.meta_revision);
+        assert_eq!(
+            after.arena_revision, before.arena_revision,
+            "构筑切片不作废竞技场评分缓存"
+        );
+        assert_eq!(after.meta.get("A").and_then(|m| m.wr), Some(55.0));
+        assert_eq!(after.meta.get("A").and_then(|m| m.mull_keep), None);
+        assert!(!after.constructed_context_matches(&next));
+        assert_eq!(before.meta.get("A").and_then(|m| m.mull_keep), Some(70.0));
         assert!(
             s.with_cloud_state(|st| st.constructed_loaded),
             "先后手变化不该丢旧云数据"
         );
 
         // 牌表变化：作废
-        assert!(s.schedule_constructed_refresh(
-            input(&["B"], Some("coin"), "standard"),
-            false,
-            3_000
-        ));
+        assert!(s.schedule_constructed_refresh(input(&["B"], Some("coin"), "standard"), 3_000));
         assert!(
             s.with_cloud_state(|st| !st.constructed_loaded && st.stats_fetched_at.is_none()),
             "牌表变化要作废旧云数据"
         );
+        s.cloud().test_set_refreshing(true);
+        assert!(
+            !s.constructed_refresh_due(4_000),
+            "已有刷新时不能消费补刷请求"
+        );
+        let _ = s.cloud().refresh(s.http().as_ref(), 5_000);
+        s.cloud().test_set_refreshing(false);
+        assert!(!s.constructed_refresh_due(5_400));
+        assert!(s.constructed_refresh_due(5_500), "旧轮结束后补刷最新请求");
     }
 
     /// WP-4B（F1-02）：落库前按此刻的 meta 给起手逐张写调度建议（悬浮层留牌徽章同口径）。
@@ -8090,6 +5343,22 @@ exports.RELATED_CARDS_DATA = {
         use hm_core::types::{MatchMulligan, MatchMulliganCard, MatchRecord, MulliganAdvice};
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "CS2_029", "dbfId": 315, "name": "Fireball", "cost": 4, "rarity": "FREE" },
+                { "id": "EX1_066", "dbfId": 906, "name": "Ooze", "cost": 2, "rarity": "COMMON" }
+            ]),
+        );
+        let input = ConstructedInput {
+            preferred_card_ids: vec!["CS2_029".into(), "EX1_066".into()],
+            format: "standard".into(),
+            hero_class: "MAGE".into(),
+            mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(
+                Some("play"),
+                Some("ROGUE"),
+            ),
+        };
         let stat = |keep: f64| hm_data::meta::MetaCardStats {
             mull_keep: Some(keep),
             mull_keep_n: Some(800.0),
@@ -8099,7 +5368,7 @@ exports.RELATED_CARDS_DATA = {
         let mut cloud = IndexMap::new();
         cloud.insert("CS2_029".to_string(), stat(70.0));
         cloud.insert("EX1_066".to_string(), stat(30.0));
-        super::write_or_recover(&s.meta).merge_external(&cloud);
+        s.cloud().test_merge_meta(&cloud);
         let card = |id: &str| MatchMulliganCard {
             card_id: id.to_string(),
             name: id.to_string(),
@@ -8108,6 +5377,11 @@ exports.RELATED_CARDS_DATA = {
         let rec = || MatchRecord {
             ts: 1,
             result: "WON".to_string(),
+            game_type: Some("GT_RANKED".into()),
+            deck_code: Some(deck_code(vec![(315, 2), (906, 2)])),
+            my_class: Some("MAGE".into()),
+            opp_class: Some("ROGUE".into()),
+            coin_play: Some(hm_core::types::CoinPlay::Play),
             mulligan: Some(MatchMulligan {
                 initial: vec![card("CS2_029"), card("EX1_066"), card("NO_DATA_1")],
                 replaced: vec![card("EX1_066")],
@@ -8131,14 +5405,18 @@ exports.RELATED_CARDS_DATA = {
             "跨原型聚合不给建议"
         );
 
-        super::write_or_recover(&s.cloud_state).constructed_selection =
-            Some(hm_data::cloud::parse::ConstructedSelection::Archetype {
-                archetype_id: 7,
-                archetype_name: "test".to_string(),
-                matched_cards: 12,
-                coin_play: None,
-                opponent_class: None,
-            });
+        s.with_cloud_state_mut_for_test(|state| {
+            state.constructed_meta_input = Some(input.clone());
+            state.constructed_input = input.clone();
+            state.constructed_selection =
+                Some(hm_data::cloud::parse::ConstructedSelection::Archetype {
+                    archetype_id: 7,
+                    archetype_name: "test".to_string(),
+                    matched_cards: 12,
+                    coin_play: None,
+                    opponent_class: None,
+                })
+        });
         let mut matched = rec();
         s.attach_mulligan_advice(&mut matched);
         assert_eq!(
@@ -8150,6 +5428,42 @@ exports.RELATED_CARDS_DATA = {
             m.final_hand.iter().all(|c| c.advice.is_none()),
             "建议只写起手"
         );
+
+        for changed in [
+            "deck",
+            "opponent",
+            "coin",
+            "unknown-coin",
+            "class",
+            "format",
+            "missing-code",
+        ] {
+            let mut stale = rec();
+            match changed {
+                "deck" => stale.deck_code = Some(deck_code(vec![(315, 2)])),
+                "opponent" => stale.opp_class = Some("DRUID".into()),
+                "coin" => stale.coin_play = Some(hm_core::types::CoinPlay::Coin),
+                "unknown-coin" => stale.coin_play = None,
+                "class" => stale.my_class = Some("DRUID".into()),
+                "format" => stale.format_type = Some("FT_WILD".into()),
+                _ => stale.deck_code = None,
+            }
+            s.attach_mulligan_advice(&mut stale);
+            assert_eq!(
+                advice_of(&stale),
+                vec![None, None, None],
+                "迟到记录不能借当前云统计：{changed}"
+            );
+        }
+        // 下一请求不是已加载来源：只更新 scheduled input 也不能冒充本局已加载统计。
+        s.with_cloud_state_mut_for_test(|state| {
+            let mut old = input.clone();
+            old.mulligan.opponent_class = Some("DRUID".into());
+            state.constructed_meta_input = Some(old);
+        });
+        let mut pending = rec();
+        s.attach_mulligan_advice(&mut pending);
+        assert_eq!(advice_of(&pending), vec![None, None, None]);
 
         // 没有调度记录的战绩原样返回
         let mut plain = MatchRecord {
@@ -8166,7 +5480,7 @@ exports.RELATED_CARDS_DATA = {
     fn reload_local_meta_keeps_cloud_until_deck_invalidates() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
-        s.reload_local_meta(false);
+        s.reload_local_meta();
         let mut cloud = indexmap::IndexMap::new();
         cloud.insert(
             "CLOUD_ONLY_1".to_string(),
@@ -8177,10 +5491,10 @@ exports.RELATED_CARDS_DATA = {
                 ..hm_data::meta::MetaCardStats::default()
             },
         );
-        super::write_or_recover(&s.meta).merge_external(&cloud);
+        s.cloud().test_merge_meta(&cloud);
         let wr = |s: &Stores| s.with_meta(|m| m.get("CLOUD_ONLY_1").and_then(|st| st.wr));
         assert_eq!(wr(&s), Some(61.0));
-        s.reload_local_meta(false); // refresh-cards
+        s.reload_local_meta(); // refresh-cards
         assert_eq!(wr(&s), Some(61.0), "刷新卡库不丢云 meta");
         assert!(s.set_meta_demo_mode(true));
         assert_eq!(wr(&s), Some(61.0), "切演示模式不丢云 meta");
@@ -8190,8 +5504,8 @@ exports.RELATED_CARDS_DATA = {
             format: "standard".to_string(),
             hero_class: "MAGE".to_string(),
         };
-        assert!(s.schedule_constructed_refresh(input("A"), true, 1_000));
-        assert!(s.schedule_constructed_refresh(input("B"), true, 2_000));
+        assert!(s.schedule_constructed_refresh(input("A"), 1_000));
+        assert!(s.schedule_constructed_refresh(input("B"), 2_000));
         assert_eq!(wr(&s), None, "牌表变化作废云 meta");
     }
 
@@ -8230,8 +5544,14 @@ exports.RELATED_CARDS_DATA = {
             ..Default::default()
         };
         s.with_cloud_state_mut_for_test(|st| {
-            st.arena_cards = Some(IndexMap::from([("CS2_029".to_string(), stat(52.0))]));
-            st.arena_ug_cards = Some(IndexMap::from([("CS2_029".to_string(), stat(66.0))]));
+            st.arena_cards = Some(Arc::new(IndexMap::from([(
+                "CS2_029".to_string(),
+                stat(52.0),
+            )])));
+            st.arena_ug_cards = Some(Arc::new(IndexMap::from([(
+                "CS2_029".to_string(),
+                stat(66.0),
+            )])));
         });
         s.with_arena(|a| {
             a.begin_run(Some("draft:9"), Some(1), false);
@@ -8276,10 +5596,10 @@ exports.RELATED_CARDS_DATA = {
             wr,
         };
         s.with_cloud_state_mut_for_test(|st| {
-            st.arena_class_normal = Some(IndexMap::from([
+            st.arena_class_normal = Some(Arc::new(IndexMap::from([
                 ("warrior".to_string(), row("warrior", 49.5)),
                 ("priest".to_string(), row("priest", 53.1)),
-            ]));
+            ])));
         });
         s.with_arena(|a| {
             a.begin_run(Some("draft:9536685330"), Some(1), false);
@@ -8335,14 +5655,14 @@ exports.RELATED_CARDS_DATA = {
             ..Default::default()
         };
         s.with_cloud_state_mut_for_test(|st| {
-            st.arena_cards = Some(IndexMap::from([
+            st.arena_cards = Some(Arc::new(IndexMap::from([
                 ("LEG_A".to_string(), stat(62.0)),
                 ("A_1".to_string(), stat(44.0)),
                 ("LEG_B".to_string(), stat(58.0)),
                 ("B_1".to_string(), stat(57.0)),
                 ("LEG_C".to_string(), stat(55.0)),
                 ("C_1".to_string(), stat(50.0)),
-            ]));
+            ])));
         });
         s.with_arena(|a| {
             a.begin_run(Some("draft:4"), Some(1), false);
@@ -8392,14 +5712,14 @@ exports.RELATED_CARDS_DATA = {
             ..Default::default()
         };
         s.with_cloud_state_mut_for_test(|st| {
-            st.arena_ug_cards = Some(IndexMap::from([
+            st.arena_ug_cards = Some(Arc::new(IndexMap::from([
                 ("W1".to_string(), stat(41.0)),
                 ("W2".to_string(), stat(42.0)),
                 ("W3".to_string(), stat(43.0)),
                 ("W4".to_string(), stat(44.0)),
                 ("M1".to_string(), stat(50.0)),
                 ("S1".to_string(), stat(60.0)),
-            ]));
+            ])));
         });
         s.with_arena(|a| {
             a.begin_run(Some("draft:5"), Some(1), false);
@@ -8625,17 +5945,11 @@ exports.RELATED_CARDS_DATA = {
             Some(("JAIL_397".to_string(), Some(10))),
             "贝阿特丽克丝按 deckModel.json 并入 ×10"
         );
-        let rows = s.build_arena_run_rows(false, "", None).rows;
-        let picks: Vec<(String, String)> = rows[0]["picks"]
-            .as_array()
-            .expect("逐抓评分行")
+        let rows = s.arena_runs_view(false).rows.clone();
+        let picks: Vec<(String, String)> = rows[0]
+            .picks
             .iter()
-            .map(|p| {
-                (
-                    p["cardId"].as_str().unwrap_or_default().to_string(),
-                    p["name"].as_str().unwrap_or_default().to_string(),
-                )
-            })
+            .map(|p| (p.card_id.clone(), p.name.clone()))
             .collect();
         assert_eq!(
             picks.len(),
@@ -8657,25 +5971,28 @@ exports.RELATED_CARDS_DATA = {
             "E.T.C. 的乐队不进牌库：{picks:?}"
         );
         assert_eq!(
-            rows[0]["deck"].as_array().map(Vec::len),
+            rows[0].deck.as_ref().map(Vec::len),
             Some(3),
             "行上的 deck 仍是并入前的主牌区"
         );
         // WASM 批 1 + NEW-core-data-03：标题张数 = 牌表行数（含并入的 10 张），不是 deck 合计 4；
         // 曲线按同一份牌表分桶（乐队经理 3、贝阿特丽克丝 5、火球 4 ×2、小随从 2 ×10）；进行中 0 胜不上色
-        assert_eq!(rows[0]["displayCount"], json!(14), "{}", rows[0]);
-        assert_eq!(rows[0]["curve"], json!([0, 0, 10, 1, 2, 1, 0, 0]));
-        assert!(rows[0].get("tone").is_none());
-        let row_sideboards = rows[0]["sideboards"].as_array().expect("行上带备牌区");
+        assert_eq!(rows[0].display_count, Some(14), "{:?}", rows[0]);
+        assert_eq!(
+            rows[0].curve.as_deref(),
+            Some([0, 0, 10, 1, 2, 1, 0, 0].as_slice())
+        );
+        assert!(rows[0].tone.is_none());
+        let row_sideboards = rows[0].sideboards.as_ref().expect("行上带备牌区");
         assert_eq!(row_sideboards.len(), 3);
         let mini = row_sideboards
             .iter()
-            .find(|e| e["cardId"] == json!("SB_MINI"))
+            .find(|e| e.card_id == "SB_MINI")
             .expect("并入随从");
-        assert_eq!(mini["name"], json!("小随从"));
-        assert_eq!(mini["ownerName"], json!("贝阿特丽克丝"));
-        assert_eq!(mini["mergeCopies"], json!(10));
-        assert_eq!(mini["cost"], json!(2));
+        assert_eq!(mini.name, "小随从");
+        assert_eq!(mini.owner_name, "贝阿特丽克丝");
+        assert_eq!(mini.merge_copies, Some(10));
+        assert_eq!(mini.cost, 2);
     }
 
     /// C2-10：一次性修复（卡库未就绪的重放）里读不到稀有度的轮次，卡库就绪后补做传说团队
@@ -8850,7 +6167,15 @@ exports.RELATED_CARDS_DATA = {
         decks.truncate(decks.len() - 1);
         assert!(String::from_utf8(decks.clone()).is_err());
         std::fs::write(session.join("Decks.log"), &decks).expect("写 Decks.log");
+        // 落盘失败不能写「已修复」标记，否则重启后永远跳过这批历史。
+        let arena_file = &s.paths().arena;
+        let _ = std::fs::remove_file(arena_file);
+        std::fs::create_dir(arena_file).expect("占位目录");
+        assert!(!super::repair_arena_once(&s, &logs.to_string_lossy()));
+        assert!(!s.paths().arena_repair_flag.exists());
+        std::fs::remove_dir(arena_file).expect("移除占位");
         assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
+        assert!(s.paths().arena_repair_flag.exists());
         let run = s
             .with_arena(|a| a.list().first().cloned())
             .expect("修出一轮");
@@ -8992,10 +6317,10 @@ exports.RELATED_CARDS_DATA = {
         rec["gameType"] = json!("GT_ARENA");
         rec["deckCode"] = json!(legacy_variant(&code_a));
         assert!(s.on_match(&rec, false).appended);
-        let rows = s.build_arena_run_rows(false, "", None).rows;
+        let rows = s.arena_runs_view(false).rows.clone();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["wins"], json!(1), "第 1 轮该记这场胜：{rows:?}");
-        assert_eq!(rows[1]["wins"], json!(0), "第 2 轮不该记");
+        assert_eq!(rows[0].wins, 1, "第 1 轮该记这场胜：{rows:?}");
+        assert_eq!(rows[1].wins, 0, "第 2 轮不该记");
     }
 
     /// 缺陷 #2 附记 / §4.6：落库的竞技场局按与 W/L 同一口径（开局码指纹优先）回写轮次模式。
@@ -9158,23 +6483,17 @@ exports.RELATED_CARDS_DATA = {
             9,
             "竞技场 9 局已滚进归档"
         );
-        let rows = s.build_arena_run_rows(false, "", None).rows;
+        let rows = s.arena_runs_view(false).rows.clone();
         assert_eq!(rows.len(), 3);
-        let wl = |i: usize| (rows[i]["wins"].clone(), rows[i]["losses"].clone());
+        let wl = |i: usize| (rows[i].wins, rows[i].losses);
+        assert_eq!(wl(0), (2, 1), "第 1 轮仍是 2-1：{:?}", rows[0]);
+        assert_eq!(wl(1), (1, 2));
+        assert_eq!(wl(2), (3, 0));
         assert_eq!(
-            wl(0),
-            (json!(2), json!(1)),
-            "第 1 轮仍是 2-1：{:?}",
-            rows[0]
-        );
-        assert_eq!(wl(1), (json!(1), json!(2)));
-        assert_eq!(wl(2), (json!(3), json!(0)));
-        assert_eq!(
-            rows[0]["format"],
-            json!("underground"),
+            rows[0].format,
+            hm_core::types::ArenaMode::Underground,
             "赛制不被重判为普通竞技场"
         );
-        assert!(rows[0].get("tally").is_none(), "行上只给合并后的胜负");
     }
 
     /// IR2-E-19：轮次行的逐抓评分带卡库稀有度（`arena_lookup_card` → `ArenaOfferCard.rarity`），竞技场页
@@ -9197,15 +6516,59 @@ exports.RELATED_CARDS_DATA = {
             a.add_pick("CS2_029", "火球术", Some(120));
             a.add_pick("NOPE_404", "未知", Some(130));
         });
-        let rows = s.build_arena_run_rows(false, "", None).rows;
+        let first = s.arena_runs_view(false);
+        let rows = &first.rows;
         assert_eq!(rows.len(), 1);
-        let rarities: Vec<Option<&str>> = rows[0]["picks"]
-            .as_array()
-            .expect("picks")
-            .iter()
-            .map(|p| p["rarity"].as_str())
-            .collect();
+        let rarities: Vec<Option<&str>> =
+            rows[0].picks.iter().map(|p| p.rarity.as_deref()).collect();
         assert_eq!(rarities, vec![Some("EPIC"), Some("FREE"), None]);
+        let (revision, captured) = s.cards_snapshot_with_revision();
+        let before = s.cards_db_vm();
+        let arena_revision = s.arena_revision();
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "rarity": "FREE" },
+                { "id": "EX1_279", "dbfId": 1004, "name": "新版炎爆术", "cost": 9, "rarity": "RARE" }
+            ]),
+        );
+        let (next_revision, current) = s.cards_snapshot_with_revision();
+        let after = s.cards_db_vm();
+        assert_eq!(
+            (before.locale, before.count, before.status, before.build),
+            (after.locale, after.count, after.status, after.build)
+        );
+        assert!(
+            next_revision > revision,
+            "同数量 / 同 build 更新也抬快照修订号"
+        );
+        assert_eq!(after.revision, next_revision);
+        assert!(
+            s.arena_revision() > arena_revision,
+            "卡库更新也通知已打开的竞技场页，不依赖牌集或稀有度重归一"
+        );
+        assert_eq!(
+            captured.get("EX1_279").expect("旧卡").name,
+            "炎爆术",
+            "已捕获快照不变"
+        );
+        let refreshed = s.arena_runs_view(false);
+        assert!(!Arc::ptr_eq(&first.rows[0], &refreshed.rows[0]));
+        assert_eq!(refreshed.rows[0].picks[0].rarity.as_deref(), Some("RARE"));
+        let arena_revision = s.arena_revision();
+        s.arena.publish_cards(revision, captured);
+        let published = s.refresh_cards_snapshot(&current.locale);
+        assert!(Arc::ptr_eq(&published, &current));
+        assert_eq!(
+            s.cards_snapshot_with_revision().0,
+            next_revision,
+            "同一份 Arc 不虚增修订号"
+        );
+        assert_eq!(
+            s.arena_revision(),
+            arena_revision,
+            "旧卡库或重复发布不能触发竞技场重拉"
+        );
     }
 
     /// NEW-core-data-01：「清除全部战绩」落在竞技场落库固化步骤的中间——`settle_arena_run_tallies` 已取到
@@ -9242,6 +6605,7 @@ exports.RELATED_CARDS_DATA = {
             })
         };
         assert_eq!(wl(&s), Some((2, 1)), "前提：落库即固化 2-1");
+        let stale_modes = s.match_snapshot();
 
         // 第 4 局落库：settle 取完清除前的投影、算出 3-1、回 arena 锁写入之前，清除全部战绩
         let fired = Arc::new(AtomicUsize::new(0));
@@ -9259,16 +6623,16 @@ exports.RELATED_CARDS_DATA = {
         assert!(landed.appended);
         assert_eq!(
             fired.load(Ordering::SeqCst),
-            1,
-            "前提：清除确实夹在 settle 的投影与写入之间"
+            2,
+            "旧投影提交前清除，再按清除后的最新快照结算一次"
         );
         assert_eq!(s.with_matches(|m| m.len()), 0, "战绩已清空（含第 4 局）");
         assert_eq!(wl(&s), None, "清除前的 3-1 不得被写回轮次");
-        let rows = s.build_arena_run_rows(false, "", None).rows;
+        let rows = s.arena_runs_view(false).rows.clone();
         assert_eq!(rows.len(), 1);
         assert_eq!(
-            (rows[0]["wins"].clone(), rows[0]["losses"].clone()),
-            (json!(0), json!(0)),
+            (rows[0].wins, rows[0].losses),
+            (0, 0),
             "竞技场页该轮 0-0：{:?}",
             rows[0]
         );
@@ -9276,6 +6640,26 @@ exports.RELATED_CARDS_DATA = {
         // 代次只作废清除前取的那一批：清除之后新落库的竞技场局照常固化（不是「清过一次就不再写」）
         assert!(s.on_match(&arena_game(4, "WON"), false).appended);
         assert_eq!(wl(&s), Some((1, 0)), "清除后的新一局照常固化");
+        let mut underground = arena_game(5, "WON");
+        underground["gameType"] = json!("GT_UNDERGROUND_ARENA");
+        assert!(s.on_match(&underground, false).appended);
+        s.arena
+            .apply_match_modes(stale_modes.revision, &stale_modes.arena);
+        assert_eq!(
+            s.arena.current().expect("轮次").mode,
+            Some(hm_core::types::ArenaMode::Underground),
+            "清除前迟到的模式投影不能盖掉新局"
+        );
+        let current = s.match_snapshot();
+        let id = s.arena.current().expect("轮次").id;
+        s.arena
+            .set_run_mode(&id, hm_core::types::ArenaMode::Normal, current.revision);
+        s.arena.apply_match_modes(current.revision, &current.arena);
+        assert_eq!(
+            s.arena.current().expect("轮次").mode,
+            Some(hm_core::types::ArenaMode::Normal),
+            "同一份事实重复到达不撤销手动选择"
+        );
     }
 
     /// NEW-r8-data-integ-05：「清除全部战绩」夹在重投批次中间时，批次里余下的清除前战绩不得在清除之后落库。
@@ -9381,11 +6765,7 @@ exports.RELATED_CARDS_DATA = {
         );
         // 当前轮的行确实是新的：30 + 30 抓
         let view = s.arena_runs_view(true);
-        assert_eq!(
-            view.rows[19]["picks"].as_array().map(Vec::len),
-            Some(60),
-            "当前轮带上了新抓的牌"
-        );
+        assert_eq!(view.rows[19].picks.len(), 60, "当前轮带上了新抓的牌");
     }
 
     /// IR2-H-01 ②：非竞技场对局落库不作废竞技场轮次视图（键里的 `matchesRevision` 换成竞技场局版本号），
@@ -9418,7 +6798,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.on_match(&rec, false).appended);
         let view = s.arena_runs_view(true);
         assert_eq!(s.arena_runs_builds(), builds + 1, "竞技场局落库：重建一次");
-        assert_eq!(view.rows[5]["wins"], json!(1));
+        assert_eq!(view.rows[5].wins, 1);
         assert!(
             s.arena_rows_scored() - scored <= 2,
             "只重算归属那一轮（外加被回写模式的当前轮）：{}",
@@ -9432,6 +6812,12 @@ exports.RELATED_CARDS_DATA = {
     fn arena_offer_is_memoized_for_identical_inputs() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "CS2_032", "dbfId": 1004, "name": "旧名", "cost": 7 }
+            ]),
+        );
         s.with_arena(|a| {
             a.begin_run(
                 Some("draft:1"),
@@ -9462,6 +6848,23 @@ exports.RELATED_CARDS_DATA = {
             s.arena_offer_builds(),
             3,
             "当前轮多了一抓（卡组修正变了）重算一次"
+        );
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "CS2_032", "dbfId": 1004, "name": "新名", "cost": 6 }
+            ]),
+        );
+        let refreshed = s.build_arena_offer(&other, true).expect("三选一");
+        assert_eq!(s.arena_offer_builds(), 4, "同卡数更新也重算一次");
+        assert_eq!(
+            refreshed
+                .cards
+                .iter()
+                .find(|c| c.card_id == "CS2_032")
+                .expect("更新的卡")
+                .name,
+            "新名"
         );
     }
 
@@ -9494,7 +6897,7 @@ exports.RELATED_CARDS_DATA = {
     }
 
     /// r14 `DeckVM.libDeckId` 的数据源：查表面带卡组库逐套的 id / 码 / 牌表指纹（顺序同 `deck-lib-list`）；
-    /// 经 `with_deck_lib_mut` 存 / 删之后下一份查表面跟着变，只读的 `with_deck_lib`（每帧的存档问题）不让它重建。
+    /// 存 / 删之后下一份查表面跟着变；只读与问题查询不会让它重建。
     #[test]
     fn lookups_carry_the_deck_library_and_follow_its_revision() {
         use hm_data::decklib::DeckPatch;
@@ -9551,5 +6954,11 @@ exports.RELATED_CARDS_DATA = {
             after.deck_lib_id_of(DECK_A, fp.as_deref()),
             Some(share.id.as_str())
         );
+        // 写库可能正在 fsync；帧的存档问题与未命中的查表面只读发布槽，不再取写锁。
+        s.with_deck_lib(|_| {
+            super::lock_or_recover(&s.memo).lookups = None;
+            assert_eq!(s.state_lookups().deck_lib.len(), 1);
+            let _ = s.store_issues();
+        });
     }
 }

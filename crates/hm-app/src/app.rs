@@ -32,9 +32,9 @@
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager as _};
 
-use crate::context::{AppContext, AppPaths, Ctx, I18n};
+use crate::context::{AppContext, AppPaths, I18n, ShellState};
 use crate::settings::SettingsStore;
-use crate::stores::StoreLookups;
+use hm_data::state_view::{attach_store_lookups, StoreLookups};
 
 /// 安装版插件与便携版注册表共用同一个登录项名，切换分发形态不会留下两项。
 pub const AUTOSTART_ENTRY_NAME: &str = "HearthMate";
@@ -268,7 +268,6 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         update_repo,
         stores,
     ));
-    app.manage(crate::card_art::CardArtLimiter::default());
     app.manage(crate::integrations::host::IntegrationsState::new(
         app,
         &user_data_for_integrations,
@@ -390,8 +389,8 @@ impl ReadyEffects for TauriReady<'_> {
         // 7. 常驻服务：这里只起线程 / 排任务（都是非阻塞的 spawn）
         tracing::debug!("[boot] 常驻服务");
         // 日志轮询 / 内存读取 / 引擎定时器
-        crate::watcher::spawn_log_watcher(app);
         crate::engine_timers::spawn_engine_timers(app);
+        crate::watcher::spawn_log_watcher(app);
         crate::memory::spawn_memory_reader(app);
         crate::memory::spawn_window_tracker(app);
         crate::overlay::spawn_click_through_loop(app);
@@ -473,16 +472,16 @@ fn schedule_pending_replay(app: &AppHandle) {
         }
         replayed > 0
     });
-    let job = match app.try_state::<crate::drain::DrainPersister>() {
-        Some(persister) => match persister.run_job(job) {
-            Ok(()) => return,
-            Err(job) => job,
-        },
-        None => job,
-    };
+    let target = app
+        .try_state::<crate::drain::DrainPersister>()
+        .map(|p| p.inner().clone());
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if job() {
+        let Some(ctx) = handle.try_state::<AppContext>() else {
+            return;
+        };
+        if crate::drain::persist_after_drain(&ctx, target, job) {
+            crate::drain::sync_session_rows(&ctx, &ctx.stores());
             broadcast(&handle);
         }
     });
@@ -503,22 +502,31 @@ fn install_engine(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let lang = ctx.with(|c| c.settings.text("lang").to_string());
+    let lang = ctx.read_settings(|c| c.settings.text("lang").to_string());
     let locale = hm_data::cards::CardsDb::locale_of(&lang);
     let cards = ctx.stores().load_cards_offline(locale);
     let count = cards.count();
+    let engine = build_engine(&ctx, cards, locale);
+    ctx.engine().install(engine);
+    tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
+}
+
+fn build_engine(
+    ctx: &AppContext,
+    cards: std::sync::Arc<hm_data::cards::CardsDb>,
+    locale: &str,
+) -> crate::engine::Engine {
     // 规则表与卡库同源：随包 `data/` 下的 `rules/`（打包后走资源目录，开发档回落仓库根）
     let rules_dir = ctx.stores().paths().bundled_data.join("rules");
     let mut engine = crate::engine::Engine::new(cards, locale, &rules_dir);
-    engine.apply_settings(ctx.with(|c| c.settings.typed()));
+    engine.apply_settings(ctx.read_settings(|c| c.settings.typed()));
     // 品质档案换成落盘的那份（hm-core 的默认实现只在进程内）
     engine.set_quality(Box::new(crate::stores::QualityBridge::new(&ctx.stores())));
     // 本地原型库（`opp.archetype` / 对手可能还有的核心卡）
     engine.set_archetypes(Box::new(crate::stores::ArchetypeBridge::new(&ctx.stores())));
     // 云刷新可能先于引擎装配完成：已拿到的竞技场发现池补挂上（CR-56）
     crate::store_tasks::sync_engine_arena_discover(&ctx.stores(), &mut engine);
-    ctx.engine().install(engine);
-    tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
+    engine
 }
 
 /// `--replay <Power.log>`：整份重放一次并把 `AppState` dump 到 stdout。
@@ -533,29 +541,23 @@ fn maybe_replay(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    // 重放要读几十 MB 日志：**锁内不做 IO**（见 `context` 的锁约定）。
-    // 把引擎整个借出来，在锁外跑完再放回去——此刻还没有任何常驻线程在跑。
-    let ok = match ctx.engine().take() {
-        Some(mut engine) => {
-            let ok = match crate::watcher::replay_log_file(&mut engine, &path) {
-                Ok(()) => true,
-                Err(e) => {
-                    tracing::error!("[replay] {e}");
-                    false
-                }
-            };
-            ctx.engine().install(engine);
-            ok
-        }
-        None => {
-            tracing::error!("[replay] 引擎未装配，重放跳过");
+    // 离线回放独立持有引擎，完成后一次安装；不借出运行线程中的状态。
+    let lang = ctx.read_settings(|c| c.settings.text("lang").to_string());
+    let locale = hm_data::cards::CardsDb::locale_of(&lang);
+    let mut engine = build_engine(&ctx, ctx.stores().cards_snapshot(), locale);
+    let ok = match crate::watcher::replay_log_file(&mut engine, &path) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!("[replay] {error}");
             false
         }
     };
+    ctx.engine().install(engine);
     // 重放出的战绩 / 竞技场事件照常走落库链（`--replay` 要能在 matches.json 里留下痕迹）；
     // 投递在持久化线程里，dump 之前等它排空
     drain_engine(app);
     flush_drains(app, std::time::Duration::from_secs(30));
+    ctx.engine().publish_pending();
     let state = serial_frame(&ctx, false).frame.to_state_map();
     if ok {
         println!(
@@ -686,7 +688,7 @@ fn notify_lost_matches(
         let Some(ctx) = app.try_state::<AppContext>() else {
             return;
         };
-        let (title, body) = ctx.with(|c| {
+        let (title, body) = ctx.read_settings(|c| {
             (
                 c.i18n
                     .t("lostMatch.notifyTitle", "战绩没能保存")
@@ -839,13 +841,13 @@ pub fn start_hidden(start_minimized: bool, minimize_to_tray: bool, tray_present:
 
 /// 按当前设置与托盘状态求 [`start_hidden`]（只读 `Ctx`，不碰窗口）。
 fn start_hidden_now(ctx: &AppContext) -> bool {
-    ctx.with(|c| {
-        start_hidden(
+    let (minimized, to_tray) = ctx.read_settings(|c| {
+        (
             c.settings.flag("startMinimized"),
             c.settings.flag("minimizeToTray"),
-            c.tray_present,
         )
-    })
+    });
+    start_hidden(minimized, to_tray, ctx.with(|c| c.tray_present))
 }
 
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
@@ -919,7 +921,7 @@ fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), St
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    let want = ctx.with(|c| c.settings.flag("autoLaunch"));
+    let want = ctx.read_settings(|c| c.settings.flag("autoLaunch"));
     let portable = std::env::var("PORTABLE_EXECUTABLE_FILE").ok();
     // E1-07：Windows 上安装版与便携版都走 winreg，写带引号的 Run 值（插件的 enable() 写
     // `format!("{} {}", path, args)`：不带引号、末尾多一个空格，CWE-428；也不核对路径）。
@@ -1141,114 +1143,24 @@ fn apply_windows_auto_launch(
 
 /* ─────────────────────────────── 状态 ─────────────────────────────── */
 
-// 装配一帧（TS `buildState` + `splitStateShards`）只有一条生产路径 [`serial_frame`]，三段拆开：
-// 引擎锁内采对局态（[`EngineFrameInput::collect`]）→ `Ctx` 锁内只抄壳层字段
-// （[`ShellFrameInput::collect`]）→ 两把锁外叠查表、脱敏、序列化（[`compose_frame`]）。
-// 原先经 `c.tracker` 在 `Ctx` 内现取引擎的迁移期适配 `build_state_map` / `build_frame` / `build_hs_vm`
-// 已删（NEW-integ-04 = IR2-A-08-r1）：它们是 `pub`，持着 `Ctx` 锁调就是 `Ctx` → 引擎的反序嵌套
-// （debug 断言 panic、release 真实反序）。测试的同名入口住在本文件 `tests` 里，按同样的顺序先取引擎。
+// 生产帧只由 serial_frame 装配：采数据面、引擎发布快照、设置快照，再短取壳层；
+// compose_frame 在各内容锁外合成、脱敏与序列化。Broadcaster 在输入采齐后生成全局 seq。
 
 /// 用给定的引擎侧输入装一帧（`Ctx` 锁内调；引擎侧须在锁外先取好，见 [`EngineFrameInput::collect`]）。
 /// 测试直接构造任意对局快照喂进来，不必再写假的 `TrackerLike`。
 #[must_use]
 pub fn build_frame_with(
-    c: &mut Ctx,
+    c: &ShellState,
+    settings: crate::settings_state::FrameSettings,
     engine: EngineFrameInput,
     seq: i64,
     data: &DataPlane,
 ) -> crate::state::StateFrame {
-    let shell = ShellFrameInput::collect(c, &engine.hs, data);
+    let shell = ShellFrameInput::collect(c, settings, &engine.hs, data);
     compose_frame(engine, shell, seq, data)
 }
 
-/// 引擎侧 `hs` 的四项（S5：在引擎锁内一次取齐，[`build_hs_vm_with`] 在 `Ctx` 锁内只抄它）。
-#[derive(Debug, Clone, Default)]
-pub struct EngineHsInput {
-    pub scene: Option<String>,
-    /// `hs.logIngestError` 的引擎那一份（watcher 降级 + 本局解析异常 + GAMEPLAY 无事件 + 竞技场积压）
-    pub log_ingest_error: Option<String>,
-    /// 同一组问题的结构化形态（`hs.logIngestIssues`，IR-E-05）
-    pub log_ingest_issues: Vec<hm_core::types::IngestIssue>,
-    pub mem_reader: Option<hm_core::types::MemReaderVM>,
-    pub catchup: Option<hm_core::types::CatchupVM>,
-}
-
-impl EngineHsInput {
-    fn of(e: &crate::engine::Engine) -> Self {
-        let now = hm_data::clock::system_now_ms();
-        EngineHsInput {
-            scene: e.scene(),
-            log_ingest_error: e.log_ingest_error_at(now),
-            log_ingest_issues: e.log_ingest_issues_at(now),
-            mem_reader: e.mem_reader().cloned(),
-            catchup: e.catchup().cloned(),
-        }
-    }
-
-    /// 从宿主取（引擎锁，只读；未装配时全空）。
-    #[must_use]
-    pub fn collect(host: &crate::engine_host::EngineHost) -> Self {
-        host.read(Self::of).unwrap_or_default()
-    }
-}
-
-/// 帧的引擎侧输入（S5：在引擎锁内一次取齐，**不进 `Ctx`**）。
-///
-/// 字段全公开：测试可以直接构造任意对局快照喂给 [`build_frame_with`]。
-#[derive(Debug, Default)]
-pub struct EngineFrameInput {
-    /// 对局态快照（`Engine::state_snapshot`；`bgPool` 已取走、换成下面的分片）
-    pub snapshot: hm_core::types::AppState,
-    /// 本地玩家 BattleTag（主播模式脱敏时保住「我」自己那一格）
-    pub local_player_name: Option<String>,
-    /// `bgPool` 分片（引擎按池身份记忆化，C1-08）；`None` = 按 `snapshot.bg_pool` 的内容取指纹
-    pub bg_pool_shard: Option<crate::state::ShardValue>,
-    pub hs: EngineHsInput,
-    /// 引擎手上的不可变卡库快照（WP-4D：对手传说组提示在锁外查卡面；未装配时 `None`）
-    pub cards: Option<std::sync::Arc<hm_data::cards::CardsDb>>,
-    /// 采集这一刻之后的引擎修订号（[`crate::engine_host::GameFrame::engine_revision`]）
-    pub revision: u64,
-    /// 本帧的随从池（与 `bg_pool_shard` 同一份，`Arc` 共享不复制）：帧装配算战棋面板的随从池派生用（WASM 批 5 O-05）；
-    /// 非战棋局 / 直接构造的输入为 `None`（后者退回 `snapshot.bg_pool`）
-    pub bg_pool: Option<std::sync::Arc<hm_core::types::BgPoolVM>>,
-    /// 宿主内存里的本局置顶（战棋会话 `BgSession.bg_session_pins`；`bg-pin` 写，战棋面板读，WASM 批 5 O-05）
-    pub bg_session_pins: hm_core::bg::panel::BgPins,
-}
-
-impl EngineFrameInput {
-    /// 从宿主采一帧的引擎侧（一次引擎持锁：快照 + `bgPool` 分片 + `hs` 四项 + BattleTag + 本局置顶）。
-    /// 未装配时是空快照（与旧 `StubTracker` 同）。
-    #[must_use]
-    pub fn collect(host: &crate::engine_host::EngineHost) -> Self {
-        let taken = host.with_revision(|e| {
-            let mut snapshot = e.state_snapshot();
-            // 对局态里唯一的分片是 bgPool：取走随分片下发（其余分片键在快照里只是契约缺省值，
-            // 热帧直出时整键跳过）；同一份经 `Arc` 留给帧装配算战棋面板（WASM 批 5 O-05）
-            let bg_pool = snapshot.bg_pool.take().map(std::sync::Arc::new);
-            let bg_pool_shard = Some(e.bg_pool_shard(bg_pool.as_deref()));
-            EngineFrameInput {
-                local_player_name: e.local_player_name(),
-                hs: EngineHsInput::of(e),
-                cards: Some(e.cards()),
-                snapshot,
-                bg_pool_shard,
-                bg_pool,
-                bg_session_pins: e.tracker().bg.bg_session_pins.clone(),
-                revision: 0,
-            }
-        });
-        match taken {
-            Some((mut input, revision)) => {
-                input.revision = revision;
-                input
-            }
-            None => EngineFrameInput {
-                revision: host.revision(),
-                ..EngineFrameInput::default()
-            },
-        }
-    }
-}
+pub use crate::engine_host::{EngineFrameInput, EngineHsInput};
 
 /// 帧的壳层侧输入（S5：`Ctx` 锁内只抄这些，对局快照与序列化都在锁外）。
 #[derive(Debug)]
@@ -1268,50 +1180,30 @@ pub struct ShellFrameInput {
 }
 
 impl ShellFrameInput {
-    /// 在 `Ctx` 锁内调：只读设置 / 文案 / 壳层字段，都是微秒级。
+    /// 在壳层锁内调：只抄壳层字段；设置与引擎快照由调用方预先采齐。
     #[must_use]
-    pub fn collect(c: &mut Ctx, engine: &EngineHsInput, data: &DataPlane) -> Self {
-        let mask = crate::integrations::streamer::streamer_should_mask_state(
-            c.settings.flag("streamerMode"),
-        )
-        .then(|| {
-            (
-                c.i18n.t("mask.opponent", "对手").to_string(),
-                c.i18n.t("mask.opponentN", "对手 {n}").to_string(),
-            )
-        });
+    pub fn collect(
+        c: &ShellState,
+        settings: crate::settings_state::FrameSettings,
+        engine: &EngineHsInput,
+        data: &DataPlane,
+    ) -> Self {
         ShellFrameInput {
-            mask,
-            hs: build_hs_vm_with(c, engine, data),
-            lang: c.i18n.lang().to_string(),
-            // 下发的设置永远是脱敏副本（按修订号记忆化）
-            settings: c.settings.redacted_shard(),
-            status_flags: crate::status::StatusFlags::from_settings(&c.settings),
-            page_settings: crate::status_page::StatusPageSettings::from_settings(&c.settings),
-            overlay_flags: overlay_flags_of(&c.settings),
+            hs: build_hs_vm_with(c, &settings.hs, engine, data),
+            mask: settings.mask,
+            lang: settings.lang,
+            settings: settings.shard,
+            status_flags: settings.status_flags,
+            page_settings: settings.page_settings,
+            overlay_flags: settings.overlay_flags,
         }
     }
 }
 
 /// 悬浮层阶段机读的设置开关（`Ctx` 锁内抄，微秒级）。键名与 TS 渲染层读的 `state.settings.*` 一致；
 /// `showBgPanel` 照 TS `bgPanelShouldShow` 的 `!== false`（缺省按开）。
-fn overlay_flags_of(
-    settings: &crate::settings::SettingsStore,
-) -> hm_core::overlay_vm::OverlayFlags {
-    hm_core::overlay_vm::OverlayFlags {
-        overlay_enabled: settings.flag("overlayEnabled"),
-        overlay_preview: settings.flag("overlayPreview"),
-        extra_windows: settings.flag("extraWindows"),
-        expert: settings.text("uiMode") == "expert",
-        click_through_locked: settings.click_through_locked(),
-        show_opponent_panel: settings.flag("showOpponentPanel"),
-        show_secrets: settings.flag("showSecrets"),
-        show_opp_hand_markers: settings.flag("showOppHandMarkers"),
-        show_effects: settings.flag("showEffects"),
-        show_play_order: settings.flag("showPlayOrder"),
-        show_bg_panel: settings.get("showBgPanel").and_then(Value::as_bool) != Some(false),
-    }
-}
+#[cfg(test)]
+pub(crate) use crate::settings_state::overlay_flags_of;
 
 /// 两侧输入 + 数据面 → 一帧（两把锁外做：叠查表、主播脱敏、热帧序列化）。
 ///
@@ -1347,7 +1239,6 @@ pub fn compose_frame(
         ..
     } = engine;
     // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
-    let cloud_keys = crate::state::ConstructedCloudKeys::from_snapshot(&snapshot);
     // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
     attach_store_lookups(&mut snapshot, &data.lookups);
     // 对手传说组提示（WP-4D，F1-06 c）：本机表锁外取好，卡名取引擎手上的不可变卡库快照
@@ -1436,7 +1327,6 @@ pub fn compose_frame(
             ("skin", skin_shard),
         ],
     );
-    frame.cloud_keys = Some(cloud_keys);
     frame.views = views;
     frame
 }
@@ -1474,6 +1364,18 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
     use crate::state::{FrameAudience, ScopedField};
     let mut out = Vec::new();
+    if let Some(counters) = snapshot.counters.take() {
+        // 徽章已经是宿主投影；悬浮层只额外读取血量胶囊的法力上限。
+        let mana = serde_json::json!({
+            "myMaxResources": counters.my_max_resources,
+            "oppMaxResources": counters.opp_max_resources,
+        });
+        out.push(ScopedField {
+            key: "counters",
+            full: Some(scoped_json("counters", &counters)),
+            views: vec![(FrameAudience::Overlay, Some(scoped_json("counters", &mana)))],
+        });
+    }
     if let Some(mut status) = snapshot.status.take() {
         let page = status.page.take();
         let onboarding = status.onboarding.take();
@@ -1788,161 +1690,6 @@ fn attach_bg_panel(
     snapshot.bg_panel = panel;
 }
 
-/// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
-///
-/// 全部是纯查表，在 `Ctx` / 引擎两把锁之外执行（[`compose_frame`]）；要查什么由快照自己决定
-/// （卡组码 / 对手名 / 发现候选 / 战棋英雄），所以只能等快照出来之后再叠，不能在
-/// [`DataPlane::collect`] 里算完。
-fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLookups) {
-    // `deck.record`：同牌表战绩。按 `matchesShareDeckList` 比牌表，不是比卡组码字符串，
-    // 于是换了个名字 / 换了英雄皮肤的同一套牌仍然算同一套（TS `withDeckRecord`）。
-    if let Some(deck) = snapshot.deck.as_mut() {
-        if let Some(code) = deck.code.as_deref().filter(|c| !c.is_empty()) {
-            // 当前码的指纹每帧只算一次；每行那一份在 `Stores::state_lookups()` 里按版本号算过了
-            let code_fingerprint = hm_core::deckstring::deck_list_fingerprint(Some(code));
-            // r14 `deck.libDeckId`：当前卡组是卡组库里的哪一套（TS `deckIndexOf`，悬浮层切换卡组弹层标 `.on`）
-            let lib_deck_id = lk
-                .deck_lib_id_of(code, code_fingerprint.as_deref())
-                .map(str::to_owned);
-            // IR2-I-01：战棋 / 佣兵不用构筑卡组——旧版本「先构筑后战棋」时把卡组码照写进了这类记录
-            // （盘上不动，R2），读时排除，否则战棋前四（WON）会算进这副卡组的战绩。
-            // 主窗「当前卡组」与悬浮层卡组面板读的都是这一个 `deck.record`。
-            let results: Vec<&str> = lk
-                .matches
-                .iter()
-                .filter(|m| !hm_core::game_type::is_deckless_type(m.game_type.as_deref()))
-                .filter(|m| m.shares_deck_list(code, code_fingerprint.as_deref()))
-                .map(|m| m.result.as_str())
-                .collect();
-            let wl = hm_data::matches::record::match_wl_of(&results);
-            // 门限跟 TS 一样用 total 而不是 decided：整套牌只打出过平局时仍然显示 0-0，
-            // 「没有这一行」与「打过但没分出胜负」是两回事
-            deck.record = (wl.total > 0).then_some(hm_core::types::DeckRecord {
-                w: wl.w,
-                l: wl.l,
-                rate: wl.rate as f64,
-                // WASM 批 1：卡组页战绩胶囊的形状通道（TS `wrShapeClass(deck.record.rate)`）
-                rate_tone: Some(hm_data::matches::record::wr_tone(wl.rate as f64)),
-            });
-            deck.lib_deck_id = lib_deck_id;
-        }
-    }
-
-    // `opp.history`：与这个对手的重逢战绩（精确 BattleTag，0-0 不填）
-    if let Some(name) = snapshot.opp.name.clone().filter(|n| !n.is_empty()) {
-        let mut wins = 0_i64;
-        let mut losses = 0_i64;
-        for m in &lk.matches {
-            if m.opp_name.as_deref() != Some(name.as_str()) {
-                continue;
-            }
-            // 战棋没有「对手」（L-21），名次换算的 WON / LOST 也不是胜负：旧记录若带了大厅玩家名也不算
-            if hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()) {
-                continue;
-            }
-            match m.result.as_str() {
-                "WON" => wins += 1,
-                "LOST" => losses += 1,
-                _ => {}
-            }
-        }
-        snapshot.opp.history =
-            (wins > 0 || losses > 0).then_some(hm_core::types::OppHistoryVM { wins, losses });
-    }
-
-    // `discover.cards[].wr`：发现助手的抽到胜率。样本库与 `wrReliable === false` 在
-    // 预取时就已经被 `discover_wr_from_stats` 挡掉了，这里查到什么就是什么。
-    if let Some(discover) = snapshot.discover.as_mut() {
-        for card in &mut discover.cards {
-            if let Some((wr, n)) = lk.discover_wr_of(&card.card_id) {
-                card.wr = Some(wr);
-                card.wr_n = n.map(|v| v as i64);
-            }
-        }
-    }
-
-    // WP-4C（F1-07）：饰品 / 黑暗赠礼候选叠云端（Firestone，云统计开关下）与本机统计。
-    // 本机统计按当前模式分桶：Duo 名次 1–4，不能与单人混算。
-    let offer_bucket = lk.bg_offer_mine.bucket(snapshot.game.game_type.as_deref());
-    if let Some(offer) = snapshot.bg.as_mut().and_then(|bg| bg.offer.as_mut()) {
-        attach_bg_offer_stats(offer, &lk.bg_trinkets, offer_bucket);
-    }
-
-    // 战棋：云端英雄场均 / 前四 / 第一叠到已入场英雄与英雄选择候选上；官方榜 MMR 按名字查。
-    if let Some(bg) = snapshot.bg.as_mut() {
-        if !lk.bg_heroes.is_empty() {
-            // B3-10：云端统计的键是基础英雄 id，用皮肤的英雄去掉 `_SKIN_*` 再查
-            let cloud_stat = |id: &str| {
-                lk.bg_heroes.get(id).or_else(|| {
-                    lk.bg_heroes
-                        .get(hm_core::bg::hero_picks::bg_hero_base_id(id))
-                })
-            };
-            for hero in &mut bg.heroes {
-                if let Some(st) = cloud_stat(&hero.hero_card_id) {
-                    hero.avg_place = Some(st.avg_place);
-                    hero.cloud_n = Some(st.n.round() as i64);
-                    // 缺分布时不透出 0：渲染层按「有没有这个字段」隐藏，插值出「0%」更糟
-                    hero.top4_pct = st.top4.filter(|v| v.is_finite());
-                    hero.top1_pct = st.top1.filter(|v| v.is_finite());
-                }
-            }
-            // 决策发生在选之前，候选也要叠同一份（WP-D）
-            if let Some(picks) = bg.hero_picks.as_mut() {
-                for pick in picks {
-                    if let Some(st) = cloud_stat(&pick.hero_card_id) {
-                        pick.avg_place = Some(st.avg_place);
-                        pick.cloud_n = Some(st.n.round() as i64);
-                        pick.top4_pct = st.top4.filter(|v| v.is_finite());
-                        pick.top1_pct = st.top1.filter(|v| v.is_finite());
-                    }
-                }
-            }
-        }
-        if !lk.leaderboard.is_empty() {
-            let names: Vec<Option<String>> = bg
-                .heroes
-                .iter()
-                .filter(|h| h.is_mine != Some(true))
-                .map(|h| h.player_name.clone())
-                .collect();
-            let mmr = hm_core::bg::leaderboard::lookup_opp_mmr(&lk.leaderboard, &names);
-            if !mmr.is_empty() {
-                bg.opp_mmr = Some(mmr);
-            }
-        }
-    }
-}
-
-/// WP-4C（F1-07）：给饰品 / 黑暗赠礼候选叠统计（纯查表）。
-///
-/// - 云端只有饰品（Firestone 没有公开的黑暗赠礼统计）；查不到就不写，界面写「无云端数据」；
-/// - 本机统计出现过就写出现 / 选取次数（0 次选取也写，界面据此如实标「样本不足」）。
-fn attach_bg_offer_stats(
-    offer: &mut hm_core::types::BgOfferVM,
-    cloud: &indexmap::IndexMap<String, hm_data::cloud::bg_trinkets::BgTrinketCloudStat>,
-    mine: &indexmap::IndexMap<String, hm_core::bg::offers::BgOfferPersonalStat>,
-) {
-    let trinket = offer.kind == hm_core::types::BgOfferKind::Trinket;
-    for c in &mut offer.candidates {
-        let Some(id) = c.stat_id.clone() else {
-            continue;
-        };
-        if trinket {
-            if let Some(st) = cloud.get(&id) {
-                c.cloud_avg_place = Some(st.avg_place).filter(|v| v.is_finite());
-                c.cloud_pick_pct = st.pick_rate.map(|r| r * 100.0).filter(|v| v.is_finite());
-                c.cloud_n = Some(st.n.round() as i64);
-            }
-        }
-        if let Some(st) = mine.get(&id) {
-            c.my_offered = Some(st.offered);
-            c.my_picked = Some(st.picked);
-            c.my_avg_place = st.avg_place();
-        }
-    }
-}
-
 /// 对手传说组提示（WP-4D，F1-06 c）：竞技场对局里按本机「传说 → 组卡」表叠 `opp.arenaPackageHints`。
 ///
 /// 判定是 hm-data 的纯函数 [`hm_data::arena::packages::arena_package_hints`]；这里只取对手打出过的牌、
@@ -2049,57 +1796,69 @@ pub struct DataPlane {
 impl DataPlane {
     /// 在 `Ctx` 锁外采一帧（TS `buildState` 里对 store 的那一批读）。
     ///
-    /// 引擎那两项（竞技场键、三选一候选）读引擎发布的事实（S5：不取引擎锁、不进 `Ctx`）。
+    /// 竞技场键与三选一候选来自本帧已经捕获的引擎输入，不另读其它修订的事实。
     #[must_use]
-    pub fn collect(ctx: &AppContext) -> Self {
-        let facts = ctx.engine().facts();
-        let cloud_input = ctx.with(|c| crate::stores::CloudShardInput::of(&c.settings));
+    pub fn collect(ctx: &AppContext, engine: &EngineFrameInput) -> Self {
+        let cloud_input = ctx.read_settings(|c| crate::stores::CloudShardInput::of(&c.settings));
         let cloud_enabled = cloud_input.enabled;
         // 竞技场对局：metaStats 叠当前模式 + 职业的竞技场胜率（C2-04）
-        let arena_meta =
-            facts
-                .arena_meta_keys
-                .clone()
-                .map(|(mode, hero_class)| crate::stores::ArenaMetaInput {
-                    mode,
-                    hero_class,
-                    cloud_enabled,
-                });
-        let stores = ctx.stores();
-        let (arena_season, arena_runs_total) = stores.arena_season(cloud_enabled);
-        let (updated_at, fetched_at, stale_at) = stores.with_cloud_state(|s| {
-            (
-                s.stats_updated_at.map(|v| v as i64),
-                s.stats_fetched_at.map(|v| v as i64),
-                s.stats_stale_at.map(|v| v as i64),
-            )
+        let arena_meta = hm_data::arena::runs::arena_mode_from_game_type(
+            engine.snapshot.game.game_type.as_deref(),
+        )
+        .map(|mode| crate::stores::ArenaMetaInput {
+            mode,
+            hero_class: engine.snapshot.game.my_class.clone(),
+            cloud_enabled,
         });
+        let stores = ctx.stores();
+        let cloud = stores.cloud_snapshot();
+        let matches = stores.match_snapshot();
+        let (cards_db, cards) = stores.cards_frame_view();
+        let cards_revision = cards_db.revision;
+        let arena_view =
+            stores.arena_runs_view_at(&cloud, &matches, cards_revision, &cards, cloud_enabled);
+        let updated_at = cloud.state.stats_updated_at.map(|v| v as i64);
+        let fetched_at = cloud.state.stats_fetched_at.map(|v| v as i64);
+        let stale_at = cloud.state.stats_stale_at.map(|v| v as i64);
         Self {
-            cards_db: stores.cards_db_vm(),
-            cloud: stores.cloud_shard(&cloud_input),
-            meta: stores.meta_shard(arena_meta.as_ref()),
-            meta_sources: stores.meta_sources_shard(arena_meta.as_ref()),
-            meta_sample: stores.meta_sample(),
-            matches_revision: stores.matches_revision(),
+            cards_db,
+            cloud: stores.cloud_shard_at(&cloud, &cloud_input),
+            meta: stores.meta_shard_at(&cloud, arena_meta.as_ref()),
+            meta_sources: stores.meta_sources_shard_at(&cloud, arena_meta.as_ref()),
+            meta_sample: hm_data::meta::meta_stats_sample_flag(
+                cloud.meta.is_empty(),
+                cloud.meta.is_sample(),
+            ),
+            matches_revision: matches.revision as i64,
             arena_revision: stores.arena_revision(),
-            arena_season: Some(arena_season),
-            arena_runs_total,
+            arena_season: Some(arena_view.season_vm.clone()),
+            arena_runs_total: arena_view.rows.len() as i64,
             pending_match_writes: stores.pending_match_writes_vm(),
             lost_matches: stores.lost_matches_vm(),
-            arena_draft_mode: stores.with_arena(|a| a.draft_mode().map(str::to_owned)),
-            arena_offer: stores.build_arena_offer(&arena_offer_input(ctx), cloud_enabled),
+            arena_draft_mode: stores.arena().draft_mode(),
+            arena_offer: stores.build_arena_offer_at(
+                &cloud,
+                cards_revision,
+                &cards,
+                &arena_offer_input(&engine.hs),
+                cloud_enabled,
+            ),
             cloud_stats_updated_at: updated_at,
             cloud_stats_fetched_at: fetched_at,
             cloud_stats_stale_at: stale_at,
-            card_sets_degraded: stores.with_cards(|db| db.arena_sets_status().degraded),
+            card_sets_degraded: cards.arena_sets_status().degraded,
             update_source_configured: crate::update::update_source_configured(ctx.update_repo()),
             store_issues: stores.store_issues(),
             loop_health: Some(ctx.supervisor().vm()),
             shell: ctx.shell_plane(),
             restore_notice: stores.restore_notice_vm(),
-            lookups: stores.state_lookups(),
+            lookups: stores.state_lookups_at(&cloud, &matches),
             arena_deck_frame_stats: stores.arena_deck_frame_stats(),
-            arena_redraft: stores.arena_redraft(cloud_enabled),
+            arena_redraft: stores
+                .arena()
+                .is_redrafting()
+                .then(|| arena_view.redraft.clone())
+                .flatten(),
             arena_packages: stores.arena_package_index(),
             net_health: stores.net_health_vm(),
         }
@@ -2108,17 +1867,6 @@ impl DataPlane {
 
 // 独立卡组面板的存活记账（C2-02）已搬到 `crate::windows::note_extra_deck_window`（WP-2C W4 / P4-3：
 // windows 的 `Destroyed` 回调不再向上引用 app）。
-
-/// `SettingsIssue.kind`（`&'static str`）→ 契约枚举。
-fn settings_issue_kind(kind: &str) -> hm_core::types::StoreIssueKind {
-    use hm_core::types::StoreIssueKind as K;
-    match kind {
-        "read-error" => K::ReadError,
-        "archive-failed" => K::ArchiveFailed,
-        "persist-failed" => K::PersistFailed,
-        _ => K::Corrupt,
-    }
-}
 
 /// `AppState.hs`（状态页的数据源，类型化 `HsVM`，C1-01）：`Ctx` 的壳层字段、引擎那四项（锁外先取好）
 /// 与数据面合成。
@@ -2130,40 +1878,25 @@ fn settings_issue_kind(kind: &str) -> hm_core::types::StoreIssueKind {
 /// **结构体字面量逐字段写全、不用 `..Default::default()`**：`HsVM` 新增字段时这里编译不过，
 /// 逼着装配方想清楚它从哪来——TD-01 那次 9 个字段就是在手拼 `Map` 上静默丢掉的。
 #[must_use]
-pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm_core::types::HsVM {
+pub fn build_hs_vm_with(
+    c: &ShellState,
+    settings: &crate::settings_state::HsSettings,
+    engine: &EngineHsInput,
+    data: &DataPlane,
+) -> hm_core::types::HsVM {
     // 存档问题：四个存储 + settings（TS `storeIssuesOf` 同序）
     let mut issues = data.store_issues.clone();
-    issues.extend(
-        c.settings
-            .issues()
-            .into_iter()
-            .map(|i| hm_core::types::StoreIssue {
-                store: hm_core::types::StoreKind::Settings,
-                kind: settings_issue_kind(i.kind),
-                ts: i.ts,
-                backup: i.backup,
-                dropped: None,
-                total: None,
-                detail: i.detail,
-            }),
-    );
-    // 集成状态按 TS `whenEnabled` 口径：开关没开就不下发（main.ts:607-640）
-    let enabled = crate::integrations::IntegrationsEnabled {
-        obs: c.settings.flag("obsEnabled"),
-        twitch: c.settings.flag("twitchEnabled"),
-        http_overlay: c.settings.flag("httpOverlayEnabled"),
-    };
-    let integrations = data.shell.integrations.hs_fields(enabled);
-    // IR-D-06：OBS 密码 / Twitch OAuth 在设置加载时判定不可用的具体原因，同样套
-    // whenEnabled——集成没开，密钥缺不缺都不重要，不打扰用户。
-    let obs_secret_issue = enabled
-        .obs
-        .then(|| c.settings.secret_issue("obsPassword"))
-        .flatten();
-    let twitch_secret_issue = enabled
-        .twitch
-        .then(|| c.settings.secret_issue("twitchOauth"))
-        .flatten();
+    issues.extend(settings.issues.clone());
+    let integrations =
+        data.shell
+            .integrations
+            .hs_fields(crate::integrations::IntegrationsEnabled {
+                obs: settings.obs_enabled,
+                twitch: settings.twitch_enabled,
+                http_overlay: settings.http_overlay_enabled,
+            });
+    let obs_secret_issue = settings.obs_secret_issue;
+    let twitch_secret_issue = settings.twitch_secret_issue;
     // ── 引擎侧的四项（`engine`，引擎锁内先取好）──
     // （`arenaDraftMode` 不在这里：TS `buildState` 取的是 `arenaStore.draftMode()`，
     //   即数据面那一份——引擎解析出的 `SetDraftMode` 经 `Stores::on_arena_event` 进的
@@ -2260,16 +1993,18 @@ pub fn install_bus_hooks(app: &AppHandle) {
 }
 
 /// [`crate::bus::flush_now`] 投完一帧之后的上层副作用（总线的 `after_flush` 钩子；顺序与搬迁前相同）。
-fn after_flush_now(
-    app: &AppHandle,
-    ctx: &AppContext,
-    cloud_keys: crate::state::ConstructedCloudKeys,
-) {
+fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
+    // 真局开局收回首启预览的临时解锁；托盘属于壳层编排，避免悬浮层反向依赖托盘。
+    let in_game = ctx.engine().facts().in_game;
+    if ctx.note_real_game(in_game) {
+        crate::tray::sync_tray_menu(app);
+        broadcast(app);
+    }
     // 主窗原生标题栏跟皮肤的有效基底（UI5；明暗没变是空操作）
     crate::windows::sync_main_title_theme(app, ctx);
-    // 云侧的刷新调度挂在每次状态下发上（TS `flushState`：先 `buildState`、再按这一帧的 deck
-    // 排刷新；`buildState` 里不许有网络副作用）。入参取自本帧快照（C1-05）
-    schedule_cloud_refreshes(app, ctx, cloud_keys);
+    // 网络任务仍在投递后启动；构筑上下文已在组帧前同步，首帧不会借用上一局的留牌率。
+    crate::store_tasks::ensure_arena_class_stats(app);
+    crate::store_tasks::ensure_cards_current(app);
     maybe_flash_turn(app);
 }
 
@@ -2279,14 +2014,14 @@ fn after_flush_now(
 ///    （[`crate::stores::Stores::prewarm_frame_memos`]，IR2-H-01 / H-06）：版本号刚跳时的 O(轮次) /
 ///    O(活动集) 重建不再占着广播锁——早先 `get-state`、`renderer-ready` 补发与其它广播全排在它后面；
 /// 1. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
-/// 2. 锁内采数据面（`Ctx` 锁之外；第 0 步之后只剩记忆化命中。极少数「预热之后、取锁之前版本号又跳了」
+/// 2. 克隆 actor 发布的完整对局快照（[`EngineFrameInput::collect`]），不等待引擎计算；
+/// 3. 以同一引擎输入在锁内采数据面（`Ctx` 锁之外；第 0 步之后只剩记忆化命中。极少数「预热之后、取锁之前版本号又跳了」
 ///    的帧在锁内补建一次，换来的是 C1-13 的「新 seq 不带旧数据面」）；
-/// 3. 只取**引擎锁**采对局态（[`EngineFrameInput::collect`]：12 个 VM + `bgPool` 分片 + `hs` 四项）；
-/// 4. 进 `Ctx` 锁**只抄壳层字段并取 `seq`**（[`ShellFrameInput::collect`]，微秒级）；
+/// 4. 依次采设置与壳层字段（[`ShellFrameInput::collect`]），采齐后由广播器生成全局 `seq`；
 /// 5. 两把锁外叠查表、脱敏、序列化（[`compose_frame`]），并把这一帧发布进 FrameHub。
 ///
 /// S5 之前第 3～5 步整段在 `Ctx` 锁内（p95 约 4 ms），16 ms 的穿透轮询与跟窗都排在它后面。
-/// 引擎与 `Ctx` 是**依次**取的、不嵌套；两步都在广播锁内，所以 seq 的先后 = 采引擎的先后 =
+/// 引擎发布槽与 `Ctx` 是依次取的、不嵌套；两步都在广播锁内，所以 seq 的先后 = 采快照的先后 =
 /// 投递的先后：seq 更大的帧，引擎修订号不会更小（`wiring_tests` 并发压测断言）。
 ///
 /// 数据面必须在广播锁**之内**采（C1-13）：早先放在取锁之前，两次并发构建时先采数据的
@@ -2296,18 +2031,23 @@ fn after_flush_now(
 /// 返回时广播锁仍持着：调用方在锁内 `flush` / 投递，投递顺序因此也与 seq 同序。
 pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
     prewarm_frame_memos(ctx);
-    let broadcaster = ctx.broadcaster();
-    let data = DataPlane::collect(ctx);
+    let mut broadcaster = ctx.broadcaster();
     let engine = EngineFrameInput::collect(ctx.engine());
-    let (seq, shell, i18n, dict) = ctx.with(|c| {
-        let seq = ctx.next_seq();
-        (
-            seq,
-            ShellFrameInput::collect(c, &engine.hs, &data),
-            c.i18n.json(),
-            want_dict.then(|| c.i18n.all()),
-        )
-    });
+    if ctx.read_settings(|c| c.settings.flag("cloudStatsEnabled")) {
+        let input = constructed_cloud_input(
+            crate::state::ConstructedCloudKeys::from_snapshot(&engine.snapshot),
+            engine.cards.as_deref(),
+        );
+        // 仅更新请求与内存投影，不执行 HTTP/磁盘；与本帧同序，不能延到投递后。
+        ctx.stores()
+            .schedule_constructed_refresh(input, crate::logging::now_ms());
+    }
+    let data = DataPlane::collect(ctx, &engine);
+    let mut settings = ctx.frame_settings(want_dict);
+    let i18n = std::sync::Arc::clone(&settings.i18n);
+    let dict = settings.dict.take();
+    let shell = ctx.with(|c| ShellFrameInput::collect(c, settings, &engine.hs, &data));
+    let seq = broadcaster.next_seq();
     // 「最近一帧」（S5 的 FrameHub）：HTTP 覆盖页 / Twitch `!deck` 读这一份，不取任何锁
     ctx.engine().publish_frame(crate::engine_host::GameFrame {
         seq,
@@ -2327,7 +2067,7 @@ pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
 ///
 /// **不得在广播锁 / 存储锁 / `Ctx` 锁内调**（里头要进 `Ctx` 读开关、再取存储锁构建）。
 pub fn prewarm_frame_memos(ctx: &AppContext) {
-    let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
+    let cloud_enabled = ctx.read_settings(|c| c.settings.flag("cloudStatsEnabled"));
     ctx.stores().prewarm_frame_memos(cloud_enabled);
 }
 
@@ -2365,56 +2105,26 @@ pub fn push_renderer_ready(app: &AppHandle, ctx: &AppContext, label: &str) {
     dispatch_via(app, Some(ctx), &emits);
 }
 
-/// 内存侧车那一帧的三选一候选 + 当前场景（[`crate::stores::Stores::build_arena_offer`] 的入参）。
-///
-/// 读引擎发布的事实（S5：不取 `Ctx`、不等引擎锁）。
+/// 从已经捕获的引擎输入派生三选一候选与场景，和帧中的 memReader 保持同一修订。
 #[must_use]
-pub fn arena_offer_input(ctx: &AppContext) -> crate::stores::ArenaOfferInput {
-    let facts = ctx.engine().facts();
+pub fn arena_offer_input(engine: &EngineHsInput) -> crate::stores::ArenaOfferInput {
+    let mem = engine.mem_reader.as_ref();
     crate::stores::ArenaOfferInput {
-        choices: facts.arena_choices.clone(),
-        packages: facts.arena_packages.clone(),
-        package_popup: facts.arena_package_popup.clone(),
-        scene: facts.scene.clone(),
+        choices: mem.and_then(|m| m.arena_choices.clone()),
+        packages: mem.and_then(|m| m.arena_packages.clone()),
+        package_popup: mem.and_then(|m| m.arena_package_popup.clone()),
+        scene: engine.scene.clone(),
     }
-}
-
-/// 每帧下发时排一次云侧刷新（TS `flushState` 的那三行）。
-///
-/// 三件都自带去重 / 合并窗，所以可以无脑每帧调：
-///
-/// 1. 构筑卡组刷新——键没变直接返回，变了排 500 ms 合并窗；
-/// 2. 竞技场职业分表——缓存缺失才真的出网（内部按 `职业@切片` 去重在途请求）；
-/// 3. 战棋榜——模式判定收在 `spawn_leaderboard_loop` 里，这里不重复挡。
-fn schedule_cloud_refreshes(
-    app: &AppHandle,
-    ctx: &AppContext,
-    keys: crate::state::ConstructedCloudKeys,
-) {
-    let stores = ctx.stores();
-    let (cloud_enabled, demo_mode) = ctx.with(|c| {
-        (
-            c.settings.flag("cloudStatsEnabled"),
-            c.settings.flag("metaDemoMode"),
-        )
-    });
-    if cloud_enabled {
-        let input = constructed_cloud_input(keys, &stores);
-        stores.schedule_constructed_refresh(input, demo_mode, crate::logging::now_ms());
-    }
-    crate::store_tasks::ensure_arena_class_stats(app);
-    // 补丁日自检（B2-09）：游戏 build 高于卡库时后台刷新卡库（自带节流）
-    crate::store_tasks::ensure_cards_current(app);
 }
 
 /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
 /// `currentConstructedCloudFormat` / `currentConstructedHeroClass`）。
 ///
 /// 前三项全在对局引擎里（`keys` 取自本帧快照，C1-05）；`heroClass` 在对局外要回落到当前卡组的
-/// 英雄 dbfId，那一步要查卡库——所以卡组那一份由引擎自己的快照解，`Stores` 只兜底。
+/// 英雄 dbfId；查表也使用同一引擎发布的卡库快照。
 fn constructed_cloud_input(
     keys: crate::state::ConstructedCloudKeys,
-    stores: &crate::stores::Stores,
+    cards: Option<&hm_data::cards::CardsDb>,
 ) -> crate::stores::ConstructedInput {
     use hm_data::cloud::parse as cloud_parse;
     let hero_class = keys
@@ -2422,9 +2132,8 @@ fn constructed_cloud_input(
         .clone()
         .filter(|k| !k.is_empty())
         .or_else(|| {
-            keys.deck_hero_dbf.and_then(|dbf| {
-                stores.with_cards(|db| db.get_by_dbf(dbf).and_then(|c| c.card_class.clone()))
-            })
+            keys.deck_hero_dbf
+                .and_then(|dbf| cards?.get_by_dbf(dbf).and_then(|c| c.card_class.clone()))
         })
         .unwrap_or_default();
     crate::stores::ConstructedInput {
@@ -2452,12 +2161,9 @@ pub fn maybe_flash_turn(app: &AppHandle) {
     };
     // 引擎发布的事实（S5：不在 `Ctx` 锁内去等引擎）
     let my_turn = ctx.engine().facts().my_turn;
+    let notify = ctx.read_settings(|c| c.settings.flag("notifyTurnFlash"));
     let (should, hs_hwnd) = ctx.with(|c| {
-        let should = crate::policy::should_flash_turn(
-            c.settings.flag("notifyTurnFlash"),
-            my_turn,
-            c.last_my_turn,
-        );
+        let should = crate::policy::should_flash_turn(notify, my_turn, c.last_my_turn);
         c.last_my_turn = my_turn;
         (should, hs_window_handle(c))
     });
@@ -2484,7 +2190,7 @@ pub fn maybe_flash_turn(app: &AppHandle) {
 }
 
 /// 跟窗线程记下的炉石窗口句柄（炉石在跑、窗口在时才给，免得闪到一个已被系统回收的句柄）。
-fn hs_window_handle(c: &Ctx) -> Option<isize> {
+fn hs_window_handle(c: &ShellState) -> Option<isize> {
     if !c.hs_process_running {
         return None;
     }
@@ -2656,13 +2362,15 @@ impl ProcessIoEffects for TauriProcessIo<'_> {
     }
 
     fn refit_on_display_change(&self) {
-        crate::windows::refit_on_display_change(self.handle);
+        if crate::windows::refit_on_display_change(self.handle) {
+            crate::tray::sync_tray_icon_scale(self.handle);
+        }
     }
 }
 
 /// 进程探测一拍的结果写进 `Ctx`，返回是否该广播（TS `checkHsProcess` 的回调体）。
 pub(crate) fn note_hs_process_probe(
-    c: &mut Ctx,
+    c: &mut ShellState,
     pid: Option<u32>,
     running: bool,
     detection_error: bool,
@@ -2696,7 +2404,11 @@ pub(crate) fn probe_hs_launch(known: crate::log_config::HsLaunch) -> (Option<u32
 }
 
 /// 进程探测一拍对首启诊断的影响（F2-01）：刷新炉石快照、重算「需要重启」，返回它是否翻转。
-pub(crate) fn note_hs_launch(c: &mut Ctx, pid: Option<u32>, created_ms: Option<i64>) -> bool {
+pub(crate) fn note_hs_launch(
+    c: &mut ShellState,
+    pid: Option<u32>,
+    created_ms: Option<i64>,
+) -> bool {
     c.onboard.hs_launch = crate::log_config::HsLaunch {
         probed: true,
         pid,
@@ -2759,7 +2471,8 @@ pub(crate) fn refresh_hs_install_dir(app: &AppHandle) -> bool {
 /// [`refresh_hs_install_dir`] 的本体：只要上下文（单测直接驱动）。
 pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
     // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径（B1-04）
-    let (custom, pid) = ctx.with(|c| (c.settings.text("hsPath").to_string(), c.hs_pid));
+    let custom = ctx.read_settings(|c| c.settings.text("hsPath").to_string());
+    let pid = ctx.with(|c| c.hs_pid);
     let now = crate::logging::now_ms();
     // 缓存住在上下文里（AR-15，原函数内 static）。上一拍在持锁探测时 panic 过（监督器已重启循环）：
     // 恢复并整份重置缓存再算（IR2-J-09：旧实现 `lock() else return false`，此后整会话不再重算）
@@ -3064,11 +2777,27 @@ mod drain_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_fresh_install_lang, attach_arena_package_hints, attach_store_lookups,
-        build_hs_vm_with, os_locale, pick_os_locale, portable_autostart_command, DataPlane,
-        EngineHsInput,
+        apply_fresh_install_lang, attach_arena_package_hints, attach_store_lookups, os_locale,
+        pick_os_locale, portable_autostart_command, DataPlane, EngineHsInput,
     };
-    use crate::context::{Ctx, I18n};
+    use crate::context::{I18n, ShellState};
+    struct Ctx {
+        shell: ShellState,
+        settings: SettingsStore,
+        i18n: I18n,
+        tracker: std::sync::Arc<crate::engine_host::EngineHost>,
+    }
+    impl std::ops::Deref for Ctx {
+        type Target = ShellState;
+        fn deref(&self) -> &ShellState {
+            &self.shell
+        }
+    }
+    impl std::ops::DerefMut for Ctx {
+        fn deref_mut(&mut self) -> &mut ShellState {
+            &mut self.shell
+        }
+    }
     use crate::settings::{FileSecretStore, SettingsStore};
     use crate::state::Broadcaster;
     use crate::stores::StoreLookups;
@@ -3082,7 +2811,12 @@ mod tests {
     /// 生产的 `hs`（[`build_hs_vm_with`]；引擎那四项锁外先取）。
     fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
         let engine = EngineHsInput::collect(&c.tracker);
-        build_hs_vm_with(c, &engine, data)
+        super::build_hs_vm_with(
+            &c.shell,
+            &crate::settings_state::HsSettings::of(&c.settings),
+            &engine,
+            data,
+        )
     }
 
     /// 生产的 `hs` 序列化形态（与帧里的 `hs` 同一口径）。
@@ -3093,7 +2827,17 @@ mod tests {
     /// 一帧（[`super::serial_frame`] 三段的测试形态：引擎侧锁外先取 → [`super::build_frame_with`]）。
     fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::StateFrame {
         let engine = super::EngineFrameInput::collect(&c.tracker);
-        super::build_frame_with(c, engine, seq, data)
+        build_frame_with(c, engine, seq, data)
+    }
+
+    fn build_frame_with(
+        c: &mut Ctx,
+        engine: super::EngineFrameInput,
+        seq: i64,
+        data: &DataPlane,
+    ) -> crate::state::StateFrame {
+        let settings = crate::settings_state::FrameSettings::of(&mut c.settings, &c.i18n, false);
+        super::build_frame_with(&c.shell, settings, engine, seq, data)
     }
 
     /// 一帧合回完整 `AppState` 的 `Map`（TS `buildState` 形态）。
@@ -3623,35 +3367,37 @@ mod tests {
             ),
             i18n: I18n::default(),
             tracker: crate::engine_host::EngineHost::shared(),
-            hs_process_running: false,
-            hs_process_detection_error: false,
-            hs_pid: None,
-            log_config_changed: false,
-            log_config_error: None,
-            log_ingest_error: None,
-            obs_awaiting_fresh_game_state: false,
-            watcher_logs_dir: None,
-            hs_install_dir: String::new(),
-            hs_window: None,
-            hs_window_vm: None,
-            hs_window_key: String::new(),
-            is_quitting: false,
-            tray_present: false,
-            last_my_turn: false,
-            update_available: None,
-            update_check_error: None,
-            update_check_scheduled: false,
-            hotkey_register_error: None,
-            hotkey_register_failures: Vec::new(),
-            auto_launch_error: None,
-            last_clipboard_text: String::new(),
-            last_announced_deck: String::new(),
-            clipboard_watch: crate::context::ClipboardWatch::default(),
-            overlay_ignoring: true,
-            overlay_ignoring_applied: None,
-            overlay_rects: Vec::new(),
-            own_overlay_foreground: false,
-            onboard: crate::context::OnboardDiag::default(),
+            shell: ShellState {
+                hs_process_running: false,
+                hs_process_detection_error: false,
+                hs_pid: None,
+                log_config_changed: false,
+                log_config_error: None,
+                log_ingest_error: None,
+                obs_awaiting_fresh_game_state: false,
+                watcher_logs_dir: None,
+                hs_install_dir: String::new(),
+                hs_window: None,
+                hs_window_vm: None,
+                hs_window_key: String::new(),
+                is_quitting: false,
+                tray_present: false,
+                last_my_turn: false,
+                update_available: None,
+                update_check_error: None,
+                update_check_scheduled: false,
+                hotkey_register_error: None,
+                hotkey_register_failures: Vec::new(),
+                auto_launch_error: None,
+                last_clipboard_text: String::new(),
+                last_announced_deck: String::new(),
+                clipboard_watch: crate::context::ClipboardWatch::default(),
+                overlay_ignoring: true,
+                overlay_ignoring_applied: None,
+                overlay_rects: Vec::new(),
+                own_overlay_foreground: false,
+                onboard: crate::context::OnboardDiag::default(),
+            },
         }
     }
 
@@ -3998,7 +3744,8 @@ mod tests {
                 row(Some(DECK_A), Some("Bar#9"), "WON"),
                 row(Some(DECK_B), Some("Foo#1234"), "WON"),
                 row(None, None, "WON"),
-            ],
+            ]
+            .into(),
             ..StoreLookups::default()
         }
     }
@@ -4142,7 +3889,8 @@ mod tests {
                 ),
                 row(Some("GT_BATTLEGROUNDS_DUO"), Some(DECK_A), None, "WON"),
                 row(Some("GT_MERCENARIES_PVP"), Some(DECK_A), None, "WON"),
-            ],
+            ]
+            .into(),
             ..StoreLookups::default()
         };
         let mut snap = hm_core::types::AppState {
@@ -4199,7 +3947,7 @@ mod tests {
     #[test]
     fn discover_wr_falls_back_to_the_normalized_card_id() {
         let mut lk = lookups();
-        lk.discover_wr
+        std::sync::Arc::make_mut(&mut lk.discover_wr)
             .insert("EX1_001".to_string(), (57.5, Some(1200.0)));
         let mut snap = hm_core::types::AppState {
             discover: Some(hm_core::types::DiscoverVM {
@@ -4251,7 +3999,7 @@ mod tests {
     #[test]
     fn bg_cloud_stats_land_on_both_seated_heroes_and_pick_candidates() {
         let mut lk = lookups();
-        lk.bg_heroes.insert(
+        std::sync::Arc::make_mut(&mut lk.bg_heroes).insert(
             "HERO_OPP".to_string(),
             hm_data::cloud::parse::BgHeroCloudStat {
                 avg_place: 4.2,
@@ -4277,7 +4025,7 @@ mod tests {
     #[test]
     fn bg_cloud_stats_match_skinned_heroes_by_base_id() {
         let mut lk = lookups();
-        lk.bg_heroes.insert(
+        std::sync::Arc::make_mut(&mut lk.bg_heroes).insert(
             "HERO_OPP".to_string(),
             hm_data::cloud::parse::BgHeroCloudStat {
                 avg_place: 3.9,
@@ -4313,7 +4061,7 @@ mod tests {
             ..BgOfferCandidateVM::default()
         };
         let mut lk = lookups();
-        lk.bg_trinkets.insert(
+        std::sync::Arc::make_mut(&mut lk.bg_trinkets).insert(
             "T_A".to_string(),
             hm_data::cloud::bg_trinkets::BgTrinketCloudStat {
                 avg_place: 3.77,
@@ -4321,7 +4069,7 @@ mod tests {
                 n: 37860.0,
             },
         );
-        lk.bg_offer_mine.solo.insert(
+        std::sync::Arc::make_mut(&mut lk.bg_offer_mine).solo.insert(
             "T_B".to_string(),
             hm_core::bg::offers::BgOfferPersonalStat {
                 offered: 4,
@@ -4330,7 +4078,7 @@ mod tests {
                 place_sum: 7,
             },
         );
-        lk.bg_offer_mine.duo.insert(
+        std::sync::Arc::make_mut(&mut lk.bg_offer_mine).duo.insert(
             "T_A".to_string(),
             hm_core::bg::offers::BgOfferPersonalStat {
                 offered: 1,
@@ -4403,7 +4151,8 @@ mod tests {
                 rating: 1,
                 rank: Some(9),
             },
-        ];
+        ]
+        .into();
         let mut snap = bg_with_two_heroes();
         attach_store_lookups(&mut snap, &lk);
         let mmr = snap
@@ -4413,6 +4162,37 @@ mod tests {
             .expect("应查到对手 MMR");
         assert_eq!(mmr.len(), 1, "我自己那一格不查榜");
         assert_eq!(mmr[0].rating, 12_345);
+        snap.game.game_type = Some("GT_BATTLEGROUNDS_DUO".into());
+        attach_store_lookups(&mut snap, &lk);
+        assert!(
+            snap.bg.as_ref().expect("战棋").opp_mmr.is_none(),
+            "Duo 帧不能沿用单人榜"
+        );
+        lk.leaderboard_duo = true;
+        attach_store_lookups(&mut snap, &lk);
+        assert_eq!(
+            snap.bg
+                .as_ref()
+                .and_then(|b| b.opp_mmr.as_ref())
+                .expect("Duo 榜")[0]
+                .rating,
+            12_345
+        );
+        snap.game.game_type = Some("GT_BATTLEGROUNDS".into());
+        attach_store_lookups(&mut snap, &lk);
+        assert!(
+            snap.bg.as_ref().expect("战棋").opp_mmr.is_none(),
+            "切回单人也不能沿用 Duo 榜"
+        );
+        lk.leaderboard_duo = false;
+        attach_store_lookups(&mut snap, &lk);
+        assert!(snap.bg.as_ref().expect("战棋").opp_mmr.is_some());
+        lk.leaderboard = std::sync::Arc::default();
+        attach_store_lookups(&mut snap, &lk);
+        assert!(
+            snap.bg.as_ref().expect("战棋").opp_mmr.is_none(),
+            "空榜清掉旧评分"
+        );
     }
 
     /// EN-05：诊断快照走真 `build_hs_vm`——引擎里的 memReader（`hoverCardId`、
@@ -4490,21 +4270,22 @@ mod tests {
             name: "Rival".to_string(),
             rating: 12_345,
             rank: Some(3),
-        }];
+        }]
+        .into();
         let data = DataPlane {
             lookups: std::sync::Arc::new(lk),
             ..DataPlane::default()
         };
 
         // 关闭时原样下发
-        let plain = super::build_frame_with(&mut c, seated(), 1, &data).to_state_map();
+        let plain = build_frame_with(&mut c, seated(), 1, &data).to_state_map();
         assert_eq!(plain["opp"]["name"], serde_json::json!("Rival#7"));
         assert!(plain["bg"]["oppMmr"].is_array());
 
         let mut patch = serde_json::Map::new();
         patch.insert("streamerMode".to_string(), serde_json::json!(true));
         c.settings.set(&patch).expect("写盘");
-        let masked = super::build_frame_with(&mut c, seated(), 2, &data).to_state_map();
+        let masked = build_frame_with(&mut c, seated(), 2, &data).to_state_map();
         assert_eq!(masked["opp"]["name"], serde_json::json!("对手"));
         assert!(masked["bg"]["oppMmr"].is_null(), "官方榜 MMR 整体剥掉");
         let heroes = masked["bg"]["heroes"].as_array().expect("英雄");
@@ -4664,7 +4445,7 @@ mod tests {
             },
             ..super::EngineFrameInput::default()
         };
-        let hot = super::build_frame_with(&mut c, engine("GT_ARENA"), 1, &data).hot_map();
+        let hot = build_frame_with(&mut c, engine("GT_ARENA"), 1, &data).hot_map();
         assert_eq!(hot["game"]["isArena"], serde_json::json!(true));
         assert_eq!(hot["status"]["arenaContext"], serde_json::json!(true));
         let health = &hot["status"]["health"];
@@ -4679,7 +4460,7 @@ mod tests {
             serde_json::json!("status.health.err"),
             "{health}"
         );
-        let ranked = super::build_frame_with(&mut c, engine("GT_RANKED"), 2, &data).hot_map();
+        let ranked = build_frame_with(&mut c, engine("GT_RANKED"), 2, &data).hot_map();
         assert!(
             ranked["game"].get("isArena").is_none(),
             "{}",
@@ -4794,14 +4575,19 @@ mod tests {
                 secrets: Some(hm_core::types::SecretVM::default()),
                 grave: Some(hm_core::types::GraveVM::default()),
                 board: Some(hm_core::types::BoardVM::default()),
-                counters: Some(hm_core::types::CountersVM::default()),
+                counters: Some(hm_core::types::CountersVM {
+                    my_max_resources: 7,
+                    opp_max_resources: 8,
+                    my_deathrattle_summons: Some(3),
+                    ..hm_core::types::CountersVM::default()
+                }),
                 effects: Some(hm_core::types::EffectsVM::default()),
                 discover: Some(hm_core::types::DiscoverVM::default()),
                 ..hm_core::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
-        let frame = super::build_frame_with(&mut c, engine, 1, &data);
+        let frame = build_frame_with(&mut c, engine, 1, &data);
         let full = frame.hot_map();
         let view = |audience: FrameAudience| -> Obj {
             let json = frame
@@ -4814,6 +4600,12 @@ mod tests {
         };
         let lean = view(FrameAudience::MainProjection);
         let main = view(FrameAudience::Main);
+        let overlay = view(FrameAudience::Overlay);
+        assert_eq!(
+            overlay["counters"],
+            json!({"myMaxResources": 7, "oppMaxResources": 8})
+        );
+        assert_eq!(full["counters"]["myDeathrattleSummons"], 3);
         const HOT_7: [&str; 7] = [
             "secrets", "grave", "board", "counters", "effects", "discover", "bg",
         ];
@@ -4937,7 +4729,7 @@ mod tests {
         };
 
         // 局外、预览开着：全屏层与独立卡组窗都进等待态，普通模式等待场景不自动展开
-        let hot = super::build_frame_with(&mut c, engine(false, 0, true), 1, &data).hot_map();
+        let hot = build_frame_with(&mut c, engine(false, 0, true), 1, &data).hot_map();
         let ov = &hot["overlay"];
         assert_eq!(ov["scene"], json!("wait"), "{ov}");
         assert_eq!(ov["matchKey"], json!("1700000000000|0"), "{ov}");
@@ -4947,7 +4739,7 @@ mod tests {
         assert_eq!(ov["autoExpand"], json!([]), "{ov}");
 
         // 局内对方回合、没认出卡组：nodeck；持续物开着 → 我方 / 对方持续物 + 对方回合的奥秘助手
-        let hot = super::build_frame_with(&mut c, engine(true, 4, false), 2, &data).hot_map();
+        let hot = build_frame_with(&mut c, engine(true, 4, false), 2, &data).hot_map();
         let ov = &hot["overlay"];
         assert_eq!(ov["scene"], json!("opp"), "{ov}");
         assert_eq!(ov["phase"], json!("nodeck"), "{ov}");
@@ -4961,7 +4753,7 @@ mod tests {
         let mut detach = serde_json::Map::new();
         detach.insert("extraWindows".to_string(), json!(true));
         c.settings.set(&detach).expect("写盘");
-        let hot = super::build_frame_with(&mut c, engine(true, 4, true), 3, &data).hot_map();
+        let hot = build_frame_with(&mut c, engine(true, 4, true), 3, &data).hot_map();
         let ov = &hot["overlay"];
         assert_eq!(ov["panels"]["deck"], json!(false), "{ov}");
         assert_eq!(ov["panels"]["opp"], json!(false), "{ov}");
@@ -5019,7 +4811,7 @@ mod tests {
             ..DataPlane::default()
         };
 
-        let hot = super::build_frame_with(&mut c, engine(true), 1, &data).hot_map();
+        let hot = build_frame_with(&mut c, engine(true), 1, &data).hot_map();
         let ov = &hot["overlay"];
         assert_eq!(ov["panels"]["mulliganStage"], json!(true), "{ov}");
         let stage = &ov["mulligan"];
@@ -5053,7 +4845,7 @@ mod tests {
         assert_eq!(c3["keepText"]["raw"], json!("—"), "{c3}");
 
         // 已离开换牌（MAIN_*）：门关着，不带舞台
-        let hot = super::build_frame_with(&mut c, engine(false), 2, &data).hot_map();
+        let hot = build_frame_with(&mut c, engine(false), 2, &data).hot_map();
         let ov = &hot["overlay"];
         assert_eq!(ov["panels"]["mulliganStage"], json!(false), "{ov}");
         assert!(ov.get("mulligan").is_none(), "{ov}");
@@ -5133,7 +4925,7 @@ mod tests {
             },
             ..super::EngineFrameInput::default()
         };
-        let off = super::build_frame_with(&mut c, engine(), 1, &data).hot_map();
+        let off = build_frame_with(&mut c, engine(), 1, &data).hot_map();
         assert_eq!(
             off["counterBadges"],
             serde_json::json!([]),
@@ -5143,7 +4935,7 @@ mod tests {
         let mut patch = serde_json::Map::new();
         patch.insert("showCounters".to_string(), serde_json::json!(true));
         c.settings.set(&patch).expect("写盘");
-        let on = super::build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        let on = build_frame_with(&mut c, engine(), 2, &data).hot_map();
         let badges = on["counterBadges"].as_array().expect("徽章表");
         assert_eq!(badges.len(), 1, "{badges:?}");
         let hero_power = &badges[0];
@@ -5165,7 +4957,7 @@ mod tests {
             serde_json::json!({ "heroPower": { "mine": "never", "opp": "auto" } }),
         );
         c.settings.set(&never).expect("写盘");
-        let hidden = super::build_frame_with(&mut c, engine(), 3, &data).hot_map();
+        let hidden = build_frame_with(&mut c, engine(), 3, &data).hot_map();
         assert_eq!(hidden["counterBadges"], serde_json::json!([]));
     }
 
@@ -5211,7 +5003,7 @@ mod tests {
             ..super::EngineFrameInput::default()
         };
 
-        let frame = super::build_frame_with(&mut c, engine("DRAFT", false), 1, &data);
+        let frame = build_frame_with(&mut c, engine("DRAFT", false), 1, &data);
         let full = frame.hot_map();
         let draft = &full["arenaDraft"];
         // 三张候选都没有统计、云统计关着：舞台出指向开关的原因胶囊，列表照常三行、顶上一行说明
@@ -5252,7 +5044,7 @@ mod tests {
         assert_eq!(lite["arenaDraft"], full["arenaDraft"], "悬浮层收整份");
 
         // 进了竞技场对局：不再是选秀界面，整键缺省
-        let hot = super::build_frame_with(&mut c, engine("GAMEPLAY", true), 2, &data).hot_map();
+        let hot = build_frame_with(&mut c, engine("GAMEPLAY", true), 2, &data).hot_map();
         assert!(hot.get("arenaDraft").is_none(), "对局中不给 arenaDraft");
         // 契约字段名对拍：摘下再拼回的键就是 `AppState.arenaDraft` 的线上名
         let contract = serde_json::to_value(hm_core::types::AppState {
@@ -5305,7 +5097,7 @@ mod tests {
             },
             ..super::EngineFrameInput::default()
         };
-        let frame = super::build_frame_with(&mut c, engine(), 1, &data);
+        let frame = build_frame_with(&mut c, engine(), 1, &data);
         let full = frame.hot_map();
         assert_eq!(
             full["opp"]["archetype"]["cloudWr"],
@@ -5344,7 +5136,7 @@ mod tests {
         let mut patch = serde_json::Map::new();
         patch.insert("streamerMode".to_string(), json!(true));
         c.settings.set(&patch).expect("写盘");
-        let masked = super::build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        let masked = build_frame_with(&mut c, engine(), 2, &data).hot_map();
         let nick = &masked["oppPanel"]["chips"][1]["text"]["raw"];
         assert_eq!(nick, &masked["opp"]["name"], "昵称取脱敏之后的名字");
         assert_ne!(nick, &json!("Foo"));
@@ -5407,7 +5199,7 @@ mod tests {
             },
             ..super::EngineFrameInput::default()
         };
-        let hot = super::build_frame_with(&mut c, engine(), 1, &data).hot_map();
+        let hot = build_frame_with(&mut c, engine(), 1, &data).hot_map();
         let cards = &hot["deck"]["cards"];
         assert_eq!(
             cards[0]["drawOdds"],
@@ -5446,7 +5238,7 @@ mod tests {
         patch.insert("overlayDrawOdds".to_string(), json!(false));
         patch.insert("overlayShowDrawn".to_string(), json!(false));
         c.settings.set(&patch).expect("写盘");
-        let off = super::build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        let off = build_frame_with(&mut c, engine(), 2, &data).hot_map();
         let cards = &off["deck"]["cards"];
         assert!(cards[0].get("drawOdds").is_none() && cards[0].get("meta").is_none());
         assert!(off["deck"].get("oddsColumn").is_none());
@@ -5475,7 +5267,7 @@ mod tests {
             },
             ..super::EngineFrameInput::default()
         };
-        let frame = super::build_frame_with(&mut c, engine(), 1, &data);
+        let frame = build_frame_with(&mut c, engine(), 1, &data);
         let full = frame.hot_map();
         let panel = full.get("bgPanel").expect("全量帧带战棋面板");
         assert_eq!(
@@ -5510,7 +5302,7 @@ mod tests {
         patch.insert("bgPinsRemember".to_string(), serde_json::json!(true));
         patch.insert("bgPinnedRaces".to_string(), serde_json::json!(["MECH"]));
         c.settings.set(&patch).expect("写盘");
-        let remembered = super::build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        let remembered = build_frame_with(&mut c, engine(), 2, &data).hot_map();
         assert_eq!(
             remembered["bgPanel"]["pins"],
             serde_json::json!({ "minions": [], "races": ["MECH"], "remember": true })
@@ -5518,7 +5310,7 @@ mod tests {
 
         // 非战棋局：本帧没有这个键
         let constructed =
-            super::build_frame_with(&mut c, super::EngineFrameInput::default(), 3, &data).hot_map();
+            build_frame_with(&mut c, super::EngineFrameInput::default(), 3, &data).hot_map();
         assert!(constructed.get("bgPanel").is_none());
     }
 
@@ -5714,9 +5506,11 @@ mod tests {
         // （IR2-A-08：Ctx 是叶子秩），若在 `app.with` 闭包里再走它们会反序取锁。按生产 `serial_frame`
         // 的顺序：先在 Ctx 锁外取引擎，再持 Ctx 走 `build_hs_vm_with`。
         let frame_flag = |app: &crate::context::AppContext| {
-            let data = DataPlane::collect(app);
-            let engine = EngineHsInput::collect(app.engine());
-            let hs = app.with(|c| build_hs_vm_with(c, &engine, &data));
+            let snapshot = app.engine().snapshot();
+            let data = DataPlane::collect(app, &snapshot);
+            let engine = &snapshot.hs;
+            let settings = app.frame_settings(false);
+            let hs = app.with(|c| super::build_hs_vm_with(c, &settings.hs, engine, &data));
             serde_json::to_value(hs).expect("hs 序列化")["extraDeckWindowReady"].clone()
         };
         assert_eq!(
@@ -5748,19 +5542,20 @@ mod tests {
             patch.insert("cloudStatsEnabled".to_string(), serde_json::json!(true));
             patch.insert("constructedRank".to_string(), serde_json::json!(rank));
             patch.insert("constructedTime".to_string(), serde_json::json!(time));
-            app.with(|c| c.settings.set(&patch)).expect("写盘");
+            app.with_settings_mut(|c| c.settings.set(&patch))
+                .expect("写盘");
         };
         set("legend", "past-seven");
         app.stores().with_cloud_state_mut_for_test(|st| {
             st.constructed_loaded = true;
             st.constructed_format = "standard".to_string();
         });
-        let data = DataPlane::collect(&app);
+        let data = DataPlane::collect(&app, &app.engine().snapshot());
         let constructed = &data.cloud.value["constructed"];
         assert_eq!(constructed["rank"], serde_json::json!("legend"));
         assert_eq!(constructed["time"], serde_json::json!("past-seven"));
         set("legend-diamond", "past-three");
-        let again = DataPlane::collect(&app);
+        let again = DataPlane::collect(&app, &app.engine().snapshot());
         assert_ne!(again.cloud.rev, data.cloud.rev, "切片变了分片要重发");
         assert_eq!(
             again.cloud.value["constructed"]["rank"],
@@ -5769,6 +5564,58 @@ mod tests {
         assert_eq!(
             again.cloud.value["constructed"]["time"],
             serde_json::json!("past-three")
+        );
+        let old = crate::stores::ConstructedInput {
+            preferred_card_ids: vec!["OLD_DECK_CARD".into()],
+            format: "standard".into(),
+            hero_class: "MAGE".into(),
+            ..Default::default()
+        };
+        app.stores().with_cloud_state_mut_for_test(|st| {
+            st.constructed_input = old.clone();
+            st.constructed_meta_input = Some(old.clone());
+            st.constructed_deck_key = old.key();
+        });
+        app.stores()
+            .cloud()
+            .test_merge_meta(&indexmap::IndexMap::from([(
+                "OLD_DECK_CARD".into(),
+                hm_data::meta::MetaCardStats {
+                    mull_keep: Some(80.0),
+                    mull_keep_n: Some(800.0),
+                    mull_keep_reliable: Some(true),
+                    ..Default::default()
+                },
+            )]));
+        let first = super::serial_frame(&app, false);
+        let meta = first
+            .frame
+            .shards
+            .iter()
+            .find(|(key, _)| *key == "metaStats")
+            .expect("meta 分片");
+        assert!(
+            meta.1.value.get("OLD_DECK_CARD").is_none(),
+            "新上下文的首帧就撤下旧卡组统计"
+        );
+        drop(first);
+        // actor 后续状态与当前要装配的帧可以不同；候选和竞技场 meta 都只能读传入的同一帧。
+        let mut captured = super::EngineFrameInput::default();
+        captured.snapshot.game.game_type = Some("GT_ARENA".into());
+        captured.snapshot.game.my_class = Some("MAGE".into());
+        captured.hs.scene = Some("DRAFT".into());
+        captured.hs.mem_reader = Some(hm_core::types::MemReaderVM {
+            arena_choices: Some(vec!["HERO_01".into(), "HERO_02".into(), "HERO_03".into()]),
+            ..Default::default()
+        });
+        let arena_data = DataPlane::collect(&app, &captured);
+        assert_ne!(
+            arena_data.meta.rev, again.meta.rev,
+            "meta 采用捕获帧的竞技场模式 / 职业"
+        );
+        assert_eq!(
+            arena_data.arena_offer.expect("捕获帧里的选英雄").cards[0].card_id,
+            "HERO_01"
         );
     }
 
@@ -5912,7 +5759,17 @@ mod tests {
         };
         // 让构建线程走到「排广播锁」那一步（旧实现此时数据面已经采完）
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let bumped = ctx.stores().bump_matches_revision();
+        let writer = Arc::clone(&ctx);
+        std::thread::spawn(move || {
+            writer.stores().with_matches(|matches| {
+                matches
+                    .append(&serde_json::json!({"ts": 1, "result": "WON"}))
+                    .expect("真实落库推进版本");
+            })
+        })
+        .join()
+        .expect("落库线程");
+        let bumped = ctx.stores().matches_revision();
         assert!(bumped > before);
         drop(guard);
         let got = worker.join().expect("构建线程");
@@ -5960,15 +5817,15 @@ mod tests {
         let ctx = crate::context::test_context(dir.path());
         let stores = ctx.stores();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            stores.with_matches(|_| drop(ctx.broadcaster()));
+            stores.with_quality(|_| drop(ctx.broadcaster()));
         }));
         let msg = r
-            .expect_err("持 matches 再取广播锁必须报反序")
+            .expect_err("持 quality 再取广播锁必须报反序")
             .downcast::<String>()
             .map(|s| *s)
             .unwrap_or_default();
         assert!(
-            msg.contains("broadcast") && msg.contains("matches"),
+            msg.contains("broadcast") && msg.contains("quality"),
             "{msg}"
         );
         // 整条建帧路径同样拦得住（报在它碰到的第一把反序锁上）

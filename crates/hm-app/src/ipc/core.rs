@@ -334,7 +334,7 @@ pub(crate) fn write_ui_mode<'a>(
     seq: u64,
 ) -> UiModeWrite<'a> {
     let serial = ctx.settings_serial();
-    let (plan, prev_hotkey) = ctx.with(|c| {
+    let (plan, prev_hotkey) = ctx.read_settings(|c| {
         (
             crate::onboarding::ui_mode_plan(c.settings.raw(), req),
             c.settings.text("hotkeyToggleOverlay").to_string(),
@@ -456,7 +456,7 @@ pub(crate) fn write_restore_prev(
     seq: u64,
 ) -> RestorePrevWrite<'_> {
     let serial = ctx.settings_serial();
-    let (plan, prev_hotkey) = ctx.with(|c| {
+    let (plan, prev_hotkey) = ctx.read_settings(|c| {
         let slot = c
             .settings
             .get(PREV_SETTINGS_SNAPSHOT_KEY)
@@ -592,7 +592,7 @@ pub(crate) fn write_bg_pin<'a>(
     seq: u64,
 ) -> Option<BgPinWrite<'a>> {
     let serial = ctx.settings_serial();
-    let (current, prev_hotkey) = ctx.with(|c| {
+    let (current, prev_hotkey) = ctx.read_settings(|c| {
         (
             BgPanelSettings::from_settings_map(c.settings.raw()),
             c.settings.text("hotkeyToggleOverlay").to_string(),
@@ -605,12 +605,7 @@ pub(crate) fn write_bg_pin<'a>(
         pins: _planned,
     } = bg_pin_plan(req, &current, &session)?;
     if let Some(next) = next_session {
-        let _ = ctx.engine().with(|e| {
-            let bg = &mut e.tracker_mut().bg;
-            if bg.bg_mode {
-                bg.bg_session_pins = next;
-            }
-        });
+        ctx.engine().set_session_pins(next);
     }
     let mut patch = settings::sanitize_settings_patch(&Value::Object(patch));
     let saved = (!patch.is_empty()).then(|| ctx.write_settings_ordered(&mut patch, seq, false));
@@ -618,7 +613,7 @@ pub(crate) fn write_bg_pin<'a>(
     // 此时决策值（`_planned`）比实际生效值说得多；串行闸仍在手里（同键的设置写都排这把闸），此刻重读到的就是本次提交后的
     // 状态，与随后那一帧的 `bgPanel.pins` 一致。不在战棋局时本局置顶不落，重读也按空表（决策值会说「已置顶」）。
     let pins = bg_pins_vm(
-        &ctx.with(|c| BgPanelSettings::from_settings_map(c.settings.raw())),
+        &ctx.read_settings(|c| BgPanelSettings::from_settings_map(c.settings.raw())),
         &session_bg_pins(ctx),
     );
     Some(BgPinWrite {
@@ -632,13 +627,12 @@ pub(crate) fn write_bg_pin<'a>(
 
 /// 战棋会话里的本局置顶：引擎未装配 / 不在战棋局时按空表。
 fn session_bg_pins(ctx: &AppContext) -> BgPins {
-    ctx.engine()
-        .read(|e| {
-            let bg = &e.tracker().bg;
-            bg.bg_mode.then(|| bg.bg_session_pins.clone())
-        })
-        .flatten()
-        .unwrap_or_default()
+    let snapshot = ctx.engine().snapshot();
+    if snapshot.snapshot.bg.is_some() {
+        snapshot.bg_session_pins.clone()
+    } else {
+        BgPins::default()
+    }
 }
 
 /// 设置写入失败（入参非法 `invalid` / 没写成 `write`）：与 `{ ok: false, error }` 同形（`applyErrors` 缺省）。
@@ -704,7 +698,7 @@ pub(crate) fn write_setting_patch<'a>(
 ) -> PatchWrite<'a> {
     let geometry_only = settings::settings_patch_is_geometry_only(clean);
     let serial = (!geometry_only).then(|| ctx.settings_serial());
-    let prev_hotkey = ctx.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
+    let prev_hotkey = ctx.read_settings(|c| c.settings.text("hotkeyToggleOverlay").to_string());
     let saved = ctx.write_settings_ordered(clean, seq, geometry_only);
     PatchWrite {
         serial,
@@ -954,8 +948,10 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
 fn run_side_effects(app: &AppHandle, ctx: &AppContext, steps: &[SideEffect]) -> Vec<String> {
     // `Tracker::settings` 由宿主推（TS 里是每次 `getSettings()` 现读）。
     // 设置此刻已落盘，先同步再跑副作用，免得副作用里读到旧值。`Ctx` 与引擎依次取、不嵌套（S5）
-    let typed = ctx.with(|c| c.settings.typed());
-    ctx.engine().with(|e| e.apply_settings(typed));
+    let (revision, typed) = ctx.read_settings(|c| (c.settings.revision(), c.settings.typed()));
+    ctx.stores()
+        .set_replay_capture_enabled(typed.save_replay_snippets);
+    ctx.engine().apply_settings(revision, typed);
     let mut failed = Vec::new();
     // IR-D-12：三个集成共用**一次**同步（它本来就拉起全部三个），每一步只认自己那个集成的
     // 结果；预期态（远程被拒 / Twitch 配置不完整 / 端口被占）经 `hs` 字段呈现，不算失败
@@ -994,7 +990,7 @@ fn run_one(app: &AppHandle, ctx: &AppContext, step: &SideEffect) -> Result<(), S
             let dir = ctx.paths().locales.clone();
             // C1-06：字典在 `Ctx` 锁外读好再整份换入（旧实现持 `Ctx` 读文件）
             let loaded = crate::context::I18n::read(&dir, lang);
-            ctx.with(|c| c.i18n = loaded);
+            ctx.replace_i18n(loaded);
             // 托盘文案要重建（菜单是不可变模板）
             crate::tray::sync_tray_menu(app);
             // 独立面板窗的标题只在建窗时取一次：任务栏 / Alt+Tab 跟着换语言（IR2-J-15）
@@ -1057,16 +1053,17 @@ fn run_one(app: &AppHandle, ctx: &AppContext, step: &SideEffect) -> Result<(), S
         }
         // 代理 / 云统计 / 演示模式（数据面）
         SideEffect::ApplyProxy => {
-            let snapshot = ctx.with(|c| crate::stores::SettingsSnapshot::of(&c.settings));
-            ctx.stores().apply_proxy(&snapshot);
-            Ok(())
+            let snapshot = ctx.read_settings(|c| crate::stores::SettingsSnapshot::of(&c.settings));
+            ctx.stores()
+                .apply_proxy(&snapshot)
+                .map_err(|error| error.to_string())
         }
         SideEffect::SyncCloudStats => {
             crate::store_tasks::sync_cloud_stats(app);
             Ok(())
         }
         SideEffect::SyncMetaDemoMode => {
-            let on = ctx.with(|c| c.settings.flag("metaDemoMode"));
+            let on = ctx.read_settings(|c| c.settings.flag("metaDemoMode"));
             if ctx.stores().set_meta_demo_mode(on) {
                 crate::bus::broadcast(app);
             }
@@ -1558,7 +1555,7 @@ mod tests {
         let locales = dir.path().join("locales");
         std::fs::create_dir_all(&locales).expect("建字典目录");
         std::fs::write(locales.join("zh-CN.json"), r#"{"status.title":"状态"}"#).expect("写字典");
-        ctx.with(|c| c.i18n = crate::context::I18n::read(&locales, "zh-CN"));
+        ctx.replace_i18n(crate::context::I18n::read(&locales, "zh-CN"));
         // 两次取快照之间只有 seq 会变：抹成同一个值再比字节（覆写已有键不改键序）
         let same_seq = |mut snap: AppStateSnapshot| {
             snap.0.insert("seq".to_string(), json!(0));
@@ -1650,7 +1647,7 @@ mod set_ui_mode_tests {
         assert!(!w.snapshot_skipped);
         assert!(w.patch.contains_key("prevSettingsSnapshot"));
         drop(w);
-        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let read = |key: &str| ctx.read_settings(|c| c.settings.get(key).cloned());
         assert_eq!(read("uiMode"), Some(json!("expert")));
         assert_eq!(read("showEffects"), Some(json!(true)));
         assert_eq!(read("showSession"), Some(json!(true)));
@@ -1717,7 +1714,7 @@ mod set_ui_mode_tests {
     fn ui_mode_drops_only_the_keys_a_later_set_setting_wrote() {
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = crate::context::test_context(dir.path());
-        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let read = |key: &str| ctx.read_settings(|c| c.settings.get(key).cloned());
         let seq_mode = ctx.settings_order().fresh();
         let seq_setting = ctx.settings_order().fresh();
         let table = table_with_fatigue_mine_never();
@@ -1798,7 +1795,7 @@ mod set_ui_mode_tests {
             );
             drop(w);
             let fatigue = ctx
-                .with(|c| c.settings.get("counterModes").cloned())
+                .read_settings(|c| c.settings.get("counterModes").cloned())
                 .map(|m| m["fatigue"].clone());
             assert_eq!(
                 fatigue,
@@ -1850,7 +1847,7 @@ mod restore_prev_settings_tests {
     fn write_restore_prev_restores_one_kind_and_keeps_the_other() {
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = crate::context::test_context(dir.path());
-        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let read = |key: &str| ctx.read_settings(|c| c.settings.get(key).cloned());
         let slot = || -> Value {
             serde_json::from_str(
                 read("prevSettingsSnapshot")
@@ -1951,7 +1948,7 @@ mod restore_prev_settings_tests {
     fn write_restore_prev_screens_the_snapshot_skin_json() {
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = crate::context::test_context(dir.path());
-        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let read = |key: &str| ctx.read_settings(|c| c.settings.get(key).cloned());
         let current = r##"{"accent":{"color":"#30b0c7"}}"##;
         let snapshot = json!({
             "__v": 2,
@@ -2159,7 +2156,7 @@ mod bg_pin_tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = crate::context::test_context(dir.path());
         ctx.engine().install(crate::test_support::test_engine());
-        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let read = |key: &str| ctx.read_settings(|c| c.settings.get(key).cloned());
         let session = || {
             ctx.engine()
                 .read(|e| e.tracker().bg.bg_session_pins.clone())
@@ -2241,7 +2238,7 @@ mod bg_pin_tests {
         let ctx = crate::context::test_context(dir.path());
         ctx.engine().install(crate::test_support::test_engine());
         let _ = ctx.engine().with(|e| e.tracker_mut().bg.bg_mode = true);
-        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let read = |key: &str| ctx.read_settings(|c| c.settings.get(key).cloned());
         let write = |patch: serde_json::Value, seq: u64| {
             let mut patch = patch.as_object().cloned().expect("补丁是对象");
             ctx.write_settings_ordered(&mut patch, seq, false)

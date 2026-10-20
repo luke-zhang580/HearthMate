@@ -30,6 +30,9 @@ use tauri::{AppHandle, LogicalSize, Manager as _, PhysicalPosition, WebviewUrl, 
 use crate::context::AppContext;
 use crate::policy::{DisplaySig, ExtraPanel, MonitorArea, EXTRA_PANELS};
 
+#[cfg(any(windows, test))]
+mod unresponsive;
+
 /// 建窗 / 任务栏闪烁的失败原因（TD-12）。`Display` 只进日志（与改造前的错误串同文），
 /// 设置副作用在 `ipc::core` 里只记步骤名进 `applyErrors`。
 #[derive(Debug, thiserror::Error)]
@@ -48,7 +51,7 @@ pub use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 
 /// 取窗口句柄的小函数已搬到 [`crate::window_handles`]（WP-2C W3 / P3-2a，切法 B2），调用方已直引（W3 收尾）；
 /// 这里只是本模块自用的 `use`。
-use crate::window_handles::{main_window, overlay_window};
+use crate::window_handles::{main_window, overlay_window, raise_main_window};
 
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
 ///
@@ -759,7 +762,7 @@ pub fn sync_main_title_theme(app: &AppHandle, ctx: &AppContext) {
     let Some(win) = main_window(app) else {
         return;
     };
-    let (rev, settings) = ctx.with(|c| c.settings.redacted_shard());
+    let (rev, settings) = ctx.settings_shard();
     let wanted = crate::skin_vm::title_bar_theme(&crate::skin_vm::skin_shard(rev, &settings).value);
     let mut gate = crate::supervise::lock_recover(&MAIN_TITLE_THEME).0;
     if !gate.admit(rev, wanted) {
@@ -807,13 +810,7 @@ struct TauriMainWindowShow<'a> {
 
 impl MainWindowShowEffects for TauriMainWindowShow<'_> {
     fn raise(&self) -> bool {
-        let Some(w) = main_window(self.app) else {
-            return false;
-        };
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-        true
+        raise_main_window(self.app)
     }
 
     fn after_shown(&self) {
@@ -853,10 +850,11 @@ pub fn attach_main_window(app: &AppHandle) {
                     let Some(ctx) = handle.try_state::<AppContext>() else {
                         return;
                     };
+                    let minimize = ctx.read_settings(|c| c.settings.flag("minimizeToTray"));
                     let hide = ctx.with(|c| {
                         crate::policy::main_window_close_should_hide(
                             c.is_quitting,
-                            c.settings.flag("minimizeToTray"),
+                            minimize,
                             c.tray_present,
                         )
                     });
@@ -1105,7 +1103,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err(WindowError::NoContext);
     };
-    let (saved, anchor, title) = ctx.with(|c| {
+    let (saved, anchor, title) = ctx.read_settings(|c| {
         let v = c.settings.get(panel.bounds_setting_key());
         (
             SavedBounds::from_value(v),
@@ -1176,7 +1174,7 @@ pub(crate) fn note_extra_deck_window(ctx: &AppContext, label: &str, ready: bool)
 
 /// 四个独立面板窗当前语言的标题（设置键 → 字典，缺失回落内置中文）。
 pub(crate) fn extra_panel_titles(ctx: &AppContext) -> Vec<(ExtraPanel, String)> {
-    ctx.with(|c| {
+    ctx.read_settings(|c| {
         EXTRA_PANELS
             .iter()
             .map(|p| (*p, c.i18n.t(p.title_key(), p.title_fallback()).to_string()))
@@ -1299,6 +1297,7 @@ fn attach_process_failed_watch(win: &WebviewWindow) {
 
     let handle = win.app_handle().clone();
     let label = win.label().to_string();
+    let unresponsive = unresponsive::attach(win);
     let attached = win.with_webview(move |webview| {
         // SAFETY: controller 来自 Tauri 在主线程上交给本闭包的存活 webview；CoreWebView2 只取回
         // 一个带引用计数的接口指针，失败时返回 Err（不解引用空指针）。
@@ -1311,6 +1310,46 @@ fn attach_process_failed_watch(win: &WebviewWindow) {
                 return;
             }
         };
+        if label == MAIN_LABEL {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2NavigationCompletedEventArgs, COREWEBVIEW2_WEB_ERROR_STATUS,
+                COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+            };
+            let navigation_handle = handle.clone();
+            let navigation = webview2_com::NavigationCompletedEventHandler::create(Box::new(
+                move |_sender: Option<ICoreWebView2>,
+                      args: Option<ICoreWebView2NavigationCompletedEventArgs>|
+                      -> windows_core::Result<()> {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut succeeded = windows_core::BOOL::default();
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                    // SAFETY: args 在 WebView2 回调期间存活，两个出参都在本栈帧。
+                    unsafe {
+                        args.IsSuccess(&mut succeeded)?;
+                        args.WebErrorStatus(&mut status)?;
+                    }
+                    let cancelled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+                    if !succeeded.as_bool() && !cancelled {
+                        tracing::error!("[windows] 主窗页面载入失败：WebErrorStatus={}", status.0);
+                    }
+                    crate::supervise::guard_main("主窗页面载入", || {
+                        on_main_navigation_completed(
+                            &navigation_handle,
+                            succeeded.as_bool(),
+                            cancelled,
+                        );
+                    });
+                    Ok(())
+                },
+            ));
+            let mut navigation_token = 0_i64;
+            if let Err(e) =
+                // SAFETY: core 存活；WebView2 持有 handler，随窗口释放。
+                unsafe { core.add_NavigationCompleted(&navigation, &mut navigation_token) }
+            {
+                tracing::warn!("[windows] 挂主窗 NavigationCompleted 失败：{e}");
+            }
+        }
         let who = label.clone();
         let handler = ProcessFailedEventHandler::create(Box::new(
             move |_sender: Option<ICoreWebView2>,
@@ -1318,7 +1357,11 @@ fn attach_process_failed_watch(win: &WebviewWindow) {
                   -> windows_core::Result<()> {
                 let failure = args.as_ref().map(read_process_failure).unwrap_or_default();
                 crate::supervise::guard_main("WebView2 ProcessFailed", || {
-                    on_render_process_failed(&handle, &who, failure);
+                    if on_render_process_failed(&handle, &who, failure)
+                        == crate::policy::RenderFailurePlan::StallStream
+                    {
+                        unresponsive::reported(&handle, &who, &unresponsive);
+                    }
                 });
                 Ok(())
             },
@@ -1383,7 +1426,7 @@ fn read_process_failure(
 
 /// WebView2 渲染进程失败一次（IR2-D-01）：先落取证日志，再按窗口类别恢复
 /// （[`crate::policy::render_failure_plan`]）——主窗防抖后 reload，悬浮层 / 面板销毁后经 AR-10
-/// 补建闸门重建，崩溃风暴时停手并告警一次；未响应只把这扇窗的状态流置停写（审阅 A08）。
+/// 补建闸门重建，崩溃风暴时停手并告警一次；未响应先停写，原生窗口 Watch 给 30 s 恢复期。
 ///
 /// 在 WebView2 的回调里（主线程）被调：这里只记账、排任务，reload / 销毁都挪到回调之外做。
 pub fn on_render_process_failed<R: tauri::Runtime>(
@@ -1391,7 +1434,6 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
     label: &str,
     failure: crate::policy::RenderProcessFailure,
 ) -> crate::policy::RenderFailurePlan {
-    use crate::policy::RenderFailurePlan as P;
     tracing::error!(
         "[process] render-process-gone window={label} kind={} reason={} exit={}",
         failure.kind_name(),
@@ -1400,6 +1442,15 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
             .exit_code
             .map_or_else(|| "n/a".to_string(), |c| c.to_string()),
     );
+    apply_render_failure(app, label, failure)
+}
+
+fn apply_render_failure<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    failure: crate::policy::RenderProcessFailure,
+) -> crate::policy::RenderFailurePlan {
+    use crate::policy::RenderFailurePlan as P;
     let Some(ctx) = app.try_state::<AppContext>() else {
         return P::Skip(crate::policy::SKIP_UNKNOWN_WINDOW);
     };
@@ -1413,29 +1464,7 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
         crate::policy::render_failure_plan(label, &failure, quitting, &mut recovery, now)
     };
     match plan {
-        P::ReloadMain(ms) => {
-            tracing::warn!("[process] 主窗渲染进程失败，{ms} ms 后重新载入");
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
-                let Some(ctx) = handle.try_state::<AppContext>() else {
-                    return;
-                };
-                ctx.recovery().fire_main_reload();
-                if ctx.with(|c| c.is_quitting) {
-                    return;
-                }
-                if let Some(w) = main_window(&handle) {
-                    // `reload` 只把消息排进事件循环：真正执行失败（环境已失效等）只由 tauri-runtime-wry 记一条
-                    // `failed to reload`，到不了这里——浏览器进程退出因此不走 reload（RestartApp，真机缺陷 #1），
-                    // 这里只兜「排不进去」
-                    if let Err(e) = w.reload() {
-                        tracing::error!("[process] 主窗重新载入失败：{e}");
-                        announce_main_render_failure(&handle);
-                    }
-                }
-            });
-        }
+        P::ReloadMain(ms) => schedule_main_reload(app, ms),
         P::RestartApp => {
             tracing::error!(
                 "[process] WebView2 浏览器进程已退出：主窗、悬浮层与面板共用的 WebView2 环境失效，重新载入无效，重启 HearthMate"
@@ -1444,11 +1473,11 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
         }
         P::Rebuild(which) => {
             tracing::warn!("[process] {} 渲染进程失败：销毁后补建", which.label());
-            let handle = app.clone();
+            let window = app.get_webview_window(which.label());
             // 不在 WebView2 的回调里销毁它自己：挪到下一拍。不记「我方销毁」，随后的 Destroyed
             // 走 AR-10 补建闸门（400 ms 防抖、60 s 内至多 5 次）
             tauri::async_runtime::spawn(async move {
-                if let Some(w) = handle.get_webview_window(which.label()) {
+                if let Some(w) = window {
                     let _ = w.destroy();
                 }
             });
@@ -1466,20 +1495,70 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
             }
         }
         P::StallStream => {
-            // 审阅 A08：不 reload、不重建——页面可能只是一时繁忙；停写免得 Channel 越积越多，渲染层缓过来后
-            // 的心跳确认触发整份重发。帧表锁不与 Ctx / recovery 嵌套（上面都已放掉）
+            // 先给页面恢复时间；停写免得 Channel 越积越多，心跳确认触发整份重发。
+            // 原生回调同时启动一次未响应恢复期。帧表锁不与 Ctx / recovery 嵌套。
             if ctx.frame_channels().stall(label, "渲染进程未响应") {
                 tracing::warn!(
                     "[process] {label} 渲染进程未响应：状态流停写，等渲染层心跳确认后整份重发"
                 );
             } else {
-                tracing::info!("[process] {label} 渲染进程未响应：没有状态流订阅，不处理");
+                tracing::info!("[process] {label} 渲染进程未响应：没有状态流订阅，等待恢复期");
             }
         }
         P::AlreadyPending => {}
         P::Skip(reason) => tracing::info!("[process] {label} 不处理：{reason}"),
     }
     plan
+}
+
+/// 顶层导航失败与渲染崩溃共用恢复额度；用户取消 / 新导航取代旧导航不触发 reload。
+#[cfg(any(windows, test))]
+fn on_main_navigation_completed<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    succeeded: bool,
+    cancelled: bool,
+) -> Option<crate::policy::RenderFailurePlan> {
+    use crate::policy::RenderFailurePlan as P;
+    if succeeded || cancelled {
+        return None;
+    }
+    let ctx = app.try_state::<AppContext>()?;
+    let quitting = ctx.with(|c| c.is_quitting);
+    let plan = ctx
+        .recovery()
+        .on_main_render_failed(quitting, crate::logging::now_ms());
+    match plan {
+        P::ReloadMain(ms) => schedule_main_reload(app, ms),
+        P::Storm { announce: true } => {
+            tracing::error!("[windows] 主窗页面反复载入失败，已停止自动恢复");
+            announce_main_render_failure(app);
+        }
+        _ => {}
+    }
+    Some(plan)
+}
+
+fn schedule_main_reload<R: tauri::Runtime>(app: &AppHandle<R>, ms: u64) {
+    tracing::warn!("[windows] 主窗将在 {ms} ms 后重新载入");
+    let handle = app.clone();
+    let window = main_window(app);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        let Some(ctx) = handle.try_state::<AppContext>() else {
+            return;
+        };
+        ctx.recovery().fire_main_reload();
+        if ctx.with(|c| c.is_quitting) {
+            return;
+        }
+        if let Some(w) = window.filter(|w| w.is_visible().is_ok()) {
+            // reload 只负责投递；浏览器进程退出后的整个环境失效仍走整应用重启。
+            if let Err(e) = w.reload() {
+                tracing::error!("[windows] 主窗重新载入失败：{e}");
+                announce_main_render_failure(&handle);
+            }
+        }
+    });
 }
 
 /// 浏览器进程退出后自动重启的跨进程标记（IR2-D-01 ②）：值是那次重启的墙钟毫秒。重启出来的进程经环境继承读到它，
@@ -1579,7 +1658,8 @@ fn request_panel_rebuild(app: &AppHandle, panel: ExtraPanel) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let (quitting, wanted) = ctx.with(|c| (c.is_quitting, c.settings.flag("extraWindows")));
+    let quitting = ctx.with(|c| c.is_quitting);
+    let wanted = ctx.read_settings(|c| c.settings.flag("extraWindows"));
     let now = crate::logging::now_ms();
     let plan = ctx
         .recovery()
@@ -1594,8 +1674,8 @@ fn request_panel_rebuild(app: &AppHandle, panel: ExtraPanel) {
                     return;
                 };
                 let panels = ctx.recovery().fire_panels();
-                let (quitting, wanted) =
-                    ctx.with(|c| (c.is_quitting, c.settings.flag("extraWindows")));
+                let quitting = ctx.with(|c| c.is_quitting);
+                let wanted = ctx.read_settings(|c| c.settings.flag("extraWindows"));
                 if quitting || !wanted {
                     return;
                 }
@@ -1967,7 +2047,7 @@ pub fn place_main_window(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let (saved, anchor, sig) = ctx.with(|c| {
+    let (saved, anchor, sig) = ctx.read_settings(|c| {
         let v = c.settings.get(MAIN_BOUNDS_KEY);
         (
             SavedBounds::from_value(v),
@@ -2035,7 +2115,8 @@ fn apply_main_min_size<R: tauri::Runtime>(win: &WebviewWindow<R>, min: (f64, f64
 
 /// 主窗最小内尺寸跟着所在屏走（审阅 A09）：按 `current_monitor`（与窗口相交最多的屏）的工作区重算
 /// [`main_effective_min_inner`]，变了才 `set_min_size`——拖到竖屏副屏 / 小屏高 DPI 屏时往下让，回到大屏恢复
-/// 820×520。最小化（Windows 报 -32000 的位置）/ 最大化 / 全屏时不动：tao 设最小尺寸会清掉最大化标记、把窗
+/// 820×520。窗口大于目标屏工作区时一并缩入可用范围；能放下的窗口允许正常拖动、跨屏摆放。
+/// 最小化（Windows 报 -32000 的位置）/ 最大化 / 全屏时不动：tao 设最小尺寸会清掉最大化标记、把窗
 /// 还原；还原那一下的 Resized / Moved 会再来一拍。读不到显示器不动。
 ///
 /// 问的是主线程（窗口 getter）：**不得在 [`AppContext::with`] 闭包里调**。
@@ -2053,10 +2134,36 @@ pub fn sync_main_min_size(app: &AppHandle) {
         return;
     };
     let frame = window_frame(&win).unwrap_or(MAIN_WIN_FRAME_FALLBACK);
-    apply_main_min_size(
-        &win,
-        main_effective_min_inner(&monitor_area(&monitor).work, frame),
+    let area = monitor_area(&monitor);
+    let scale = monitor.scale_factor();
+    let min = main_effective_min_inner(&area.work, frame);
+    apply_main_min_size(&win, min);
+    let Some((bounds, anchor)) = current_bounds(&win) else {
+        return;
+    };
+    let outer = (bounds.w + frame.0, bounds.h + frame.1);
+    if outer.0 <= area.work.width && outer.1 <= area.work.height {
+        return;
+    }
+    let fit = fit_bounds_to_work_area(
+        f64::from(anchor.x) / scale,
+        f64::from(anchor.y) / scale,
+        outer.0,
+        outer.1,
+        &area.work,
+        min.0 + frame.0,
+        min.1 + frame.1,
     );
+    if let Err(e) = win.set_size(LogicalSize::new(fit.width - frame.0, fit.height - frame.1)) {
+        tracing::warn!("[windows] 主窗缩入目标屏失败：{e}");
+        return;
+    }
+    if let Err(e) = win.set_position(PhysicalPosition::new(
+        px_of(fit.x * scale),
+        px_of(fit.y * scale),
+    )) {
+        tracing::warn!("[windows] 主窗移入目标屏失败：{e}");
+    }
 }
 
 /// 主窗 Moved / Resized / ScaleFactorChanged（审阅 A09，[`MainWindowEventPlan::RefitMinSize`]）：真防抖（同面板
@@ -2117,7 +2224,7 @@ pub fn sync_extra_windows(app: &AppHandle) -> Result<(), WindowError> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err(WindowError::NoContext);
     };
-    if !ctx.with(|c| c.settings.flag("extraWindows")) {
+    if !ctx.read_settings(|c| c.settings.flag("extraWindows")) {
         destroy_extra_windows(app);
         crate::overlay::update_overlay_visibility(app);
         return Ok(());
@@ -2200,12 +2307,12 @@ fn display_signature(app: &AppHandle) -> Vec<DisplaySig> {
 
 /// 显示器增删 / 分辨率 / 缩放变了：悬浮层重贴跟窗目标、独立面板重新夹进工作区、主窗最小尺寸重算（审阅 A09）
 /// （TS `main.ts:1046 refitOverlayDisplay`，挂在 `screen` 的三个事件上；这里由进程探测那一拍轮询，CR-54）。
-pub fn refit_on_display_change(app: &AppHandle) {
+pub fn refit_on_display_change(app: &AppHandle) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
+        return false;
     };
     if ctx.with(|c| c.is_quitting) {
-        return;
+        return false;
     }
     let sig = display_signature(app);
     // 毒化照用（IR2-J-09）：基线只是上一次的显示器指纹，旧实现毒化后恒判「没变」、整会话不再重排
@@ -2218,9 +2325,8 @@ pub fn refit_on_display_change(app: &AppHandle) {
         refit_extra_windows_to_displays(app);
         // 审阅 A09：分辨率 / 缩放 / 任务栏变了，主窗最小尺寸按所在屏新工作区重算（窗口没挪也要算）
         sync_main_min_size(app);
-        // 主屏缩放变了托盘图标按新档位重出（UI11；档位没变是空操作）
-        crate::tray::sync_tray_icon_scale(app);
     }
+    changed
 }
 
 /// 显示器增删 / 分辨率变化后：把每个面板按当前坐标重新夹进工作区（M-05）。
@@ -2630,7 +2736,7 @@ mod tests {
                 .expect("合并写"),
             "更早到达的同键写不得盖回去"
         );
-        ctx.with(|c| assert_eq!(c.settings.get(key), Some(&now.to_value())));
+        ctx.read_settings(|c| assert_eq!(c.settings.get(key), Some(&now.to_value())));
     }
 
     /// IR2-J-02 / IR2-J-03：全屏悬浮层**点击不激活**（`focusable(false)`，Windows 上即
@@ -2684,6 +2790,14 @@ mod tests {
             exit_code: Some(1),
         };
         assert_eq!(
+            super::on_main_navigation_completed(app.handle(), true, false),
+            None
+        );
+        assert_eq!(
+            super::on_main_navigation_completed(app.handle(), false, true),
+            None
+        );
+        assert_eq!(
             super::on_render_process_failed(app.handle(), "overlay", crash),
             P::Rebuild(LostWindow::Overlay)
         );
@@ -2699,8 +2813,13 @@ mod tests {
             super::on_render_process_failed(app.handle(), "main", crash),
             P::AlreadyPending
         );
+        assert_eq!(
+            super::on_main_navigation_completed(app.handle(), false, false),
+            Some(P::AlreadyPending),
+            "载入失败与崩溃共用恢复闸门"
+        );
         use tauri::Manager as _;
-        // 审阅 A08：未响应不 reload、不重建，只把有订阅的那扇窗的状态流置停写、待整份重发
+        // 未响应先停写，保留 30 s 恢复期；有效心跳 / 新订阅可取消到期恢复。
         let hung = crate::policy::RenderProcessFailure {
             kind: k::RENDER_PROCESS_UNRESPONSIVE,
             reason: Some(1),
@@ -2731,6 +2850,71 @@ mod tests {
         assert_eq!(snap["windows"]["overlay"]["needResync"], true);
         assert_eq!(snap["windows"]["overlay"]["stalls"], 1);
         assert!(snap["windows"].get("panel-opp").is_none());
+        use super::unresponsive::{Wake, Watch};
+        use std::time::{Duration, Instant};
+        let started = Instant::now();
+        let later = |secs| started + Duration::from_secs(secs);
+        let ctx = app.state::<crate::context::AppContext>();
+        let mut watch = Watch::default();
+        let progress = ctx.frame_channels().renderer_progress("overlay");
+        assert!(watch.begin(progress, started));
+        assert!(
+            !watch.begin(progress, later(20)),
+            "同次未响应不另起任务或延长期限"
+        );
+        assert_eq!(
+            watch.wake(progress, later(29)),
+            Wake::Wait(Duration::from_secs(1))
+        );
+        assert_eq!(watch.wake(progress, later(30)), Wake::Recover);
+
+        assert!(watch.begin(progress, later(31)));
+        let sub = ctx.frame_channels().sub_of("overlay").unwrap();
+        assert!(matches!(
+            ctx.frame_channels().ack("overlay", sub, 0),
+            crate::state::StreamAck::Accepted { .. }
+        ));
+        let heartbeat = ctx.frame_channels().renderer_progress("overlay");
+        assert_eq!(
+            watch.wake(heartbeat, later(61)),
+            Wake::Stop,
+            "有效的零条数心跳也能取消恢复"
+        );
+        assert!(watch.begin(heartbeat, later(62)));
+        ctx.frame_channels().ack("overlay", sub, 0);
+        let next = ctx.frame_channels().renderer_progress("overlay");
+        assert!(
+            !watch.begin(next, later(70)),
+            "恢复后再挂起换 episode，复用已有等待任务"
+        );
+        assert_eq!(
+            watch.wake(next, later(92)),
+            Wake::Wait(Duration::from_secs(8))
+        );
+        let (channel, _) = crate::test_support::capture_channel();
+        let old = ctx.frame_channels().subscribe("overlay", channel);
+        drop(old);
+        let reloaded = ctx.frame_channels().renderer_progress("overlay");
+        assert_eq!(
+            watch.wake(reloaded, later(100)),
+            Wake::Stop,
+            "新订阅取消旧 episode"
+        );
+        assert!(watch.begin(reloaded, later(101)));
+        watch.destroy();
+        assert_eq!(
+            watch.wake(reloaded, later(131)),
+            Wake::Stop,
+            "旧窗口计时器不触碰同名新窗"
+        );
+        assert!(!watch.begin(reloaded, later(132)));
+        let mut fresh = Watch::default();
+        assert!(fresh.begin(None, started));
+        assert_eq!(
+            fresh.wake(None, later(30)),
+            Wake::Recover,
+            "首帧前永久挂起也能恢复"
+        );
         // 真机缺陷 #1：浏览器进程退出 → 整应用重启一次（不 reload、不原地补建），其余 webview 的同一事件不重复
         // （真的重启只在 Windows 上做，MockRuntime 下只验计划）
         let browser = crate::policy::RenderProcessFailure {
@@ -2803,7 +2987,7 @@ mod tests {
         .expect("写字典");
         let ctx = app.state::<crate::context::AppContext>();
         let before = super::extra_panel_titles(&ctx);
-        ctx.with(|c| c.i18n = crate::context::I18n::read(&locales, "en-US"));
+        ctx.replace_i18n(crate::context::I18n::read(&locales, "en-US"));
         let after = super::extra_panel_titles(&ctx);
         let title = |v: &[(ExtraPanel, String)], p: ExtraPanel| {
             v.iter()

@@ -29,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' tauri: http://tauri.localhost https://tauri.localhost; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data: tauri: http://tauri.localhost https://tauri.localhost http://card-art.localhost https://card-art.localhost asset: http://asset.localhost https://asset.localhost; style-src 'self' tauri: http://tauri.localhost https://tauri.localhost; script-src 'self' 'wasm-unsafe-eval' tauri: http://tauri.localhost https://tauri.localhost; base-uri 'self'; object-src 'none'; form-action 'none'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost tauri: http://tauri.localhost https://tauri.localhost",
+      "csp": "default-src 'self' tauri: http://tauri.localhost https://tauri.localhost; img-src 'self' card-art: data: tauri: http://tauri.localhost https://tauri.localhost http://card-art.localhost https://card-art.localhost asset: http://asset.localhost https://asset.localhost; style-src 'self' tauri: http://tauri.localhost https://tauri.localhost; script-src 'self' 'wasm-unsafe-eval' tauri: http://tauri.localhost https://tauri.localhost; base-uri 'self'; object-src 'none'; form-action 'none'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost tauri: http://tauri.localhost https://tauri.localhost",
       "assetProtocol": {
         "enable": true
       }

@@ -107,6 +107,105 @@ fn concurrent_drains_reach_the_persister_in_take_order() {
         "投递顺序与取走顺序不一致（AR-08）：{:?}",
         &got[..got.len().min(40)]
     );
+
+    // 清除也必须进入相同 FIFO：慢盘前已排队的局，以及引擎尚未 drain 的局，
+    // 都先进入撤销包再清除。无专用线程时同一接线走宿主串行退路。
+    for queued in [true, false] {
+        let (app, _dir) = mock_app_with_ctx(&[]);
+        let ctx = app.state::<AppContext>();
+        ctx.engine().install(test_engine());
+        ctx.engine().with(|engine| {
+            engine.reset_session(
+                "clear-fifo",
+                1_788_998_400_000,
+                hm_core::log::arena::SessionAnchor::default(),
+            );
+            for chunk in real_arena_log_head(usize::MAX).chunks(500) {
+                engine.feed_power(chunk, true);
+            }
+            engine.finish_power_catchup();
+        });
+        let (release, gate) = mpsc::channel();
+        if queued {
+            let stores = ctx.stores();
+            let persister = crate::drain::DrainPersister::spawn(
+                move |drain| crate::drain::deliver_drain(&stores, drain),
+                |_| {},
+                |_| {},
+            )
+            .expect("持久化线程");
+            let (entered, blocked) = mpsc::channel();
+            persister
+                .run_job(Box::new(move || {
+                    entered.send(()).expect("已阻塞");
+                    gate.recv_timeout(Duration::from_secs(10))
+                        .expect("放行慢盘");
+                    false
+                }))
+                .map_err(|_| "排期失败")
+                .expect("慢盘");
+            blocked
+                .recv_timeout(Duration::from_secs(5))
+                .expect("等待慢盘");
+            persister
+                .send(crate::engine::EngineDrain {
+                    matches: vec![(
+                        hm_core::types::MatchRecord {
+                            ts: 1,
+                            source_key: Some("before-clear".into()),
+                            result: "WON".into(),
+                            game_type: Some("GT_RANKED".into()),
+                            ..Default::default()
+                        },
+                        false,
+                    )],
+                    ..Default::default()
+                })
+                .expect("清除前排队");
+            app.manage(persister);
+        }
+        let (done, result) = mpsc::channel();
+        let handle = app.handle().clone();
+        let worker = std::thread::spawn(move || {
+            let out = tauri::async_runtime::block_on(crate::drain::clear_matches(&handle));
+            done.send(out).expect("清除回包");
+        });
+        if queued {
+            assert!(
+                matches!(
+                    result.recv_timeout(Duration::from_millis(200)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ),
+                "不能绕过正在等待落盘的旧局提前完成清除"
+            );
+            release.send(()).expect("放行");
+        }
+        let out = result
+            .recv_timeout(Duration::from_secs(10))
+            .expect("清除完成");
+        worker.join().expect("清除线程");
+        assert!(out.ok, "{out:?}");
+        assert_eq!(
+            out.cleared,
+            if queued { 2 } else { 1 },
+            "引擎现有产出也在清除范围内"
+        );
+        assert!(ctx.stores().match_snapshot().matches.is_empty());
+        let backup = hm_data::matches::MatchStore::open(
+            &out.undo_backup.expect("撤销包").join("matches.json"),
+            Default::default(),
+        );
+        assert_eq!(backup.len() as i64, out.cleared);
+        ctx.engine().publish_pending();
+        assert!(ctx.stores().match_snapshot().session.is_empty());
+        assert_eq!(
+            ctx.runtime().session_rows_revision.load(Ordering::Acquire),
+            ctx.stores().matches_revision()
+        );
+        crate::restart_guard::checkpoint_data(app.handle(), Duration::from_secs(5));
+        let stopped = tauri::async_runtime::block_on(crate::drain::clear_matches(app.handle()));
+        assert!(!stopped.ok, "引擎已停止后拒绝清除，不能另起无序写作业");
+    }
 }
 
 /// 记录型的退出执行面。
@@ -278,7 +377,7 @@ fn set_setting_read_modify_write_is_serialized_but_geometry_is_not() {
         "纯几何补丁排在了慢副作用后面（A2-09）：{log:?}"
     );
     assert_eq!(
-        ctx.with(|c| c.settings.get("overlayOpacity").cloned()),
+        ctx.read_settings(|c| c.settings.get("overlayOpacity").cloned()),
         Some(serde_json::json!(0.6))
     );
 }
@@ -432,7 +531,7 @@ fn deliver_frame_carries_engine_writes_to_every_window() {
     };
     let ctx = app.state::<AppContext>();
     ctx.engine().install(test_engine());
-    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
+    crate::bus::deliver_frame(app.handle(), &ctx);
     for label in labels {
         assert_eq!(crate::test_support::count(&counts, label), 1, "{label}");
     }
@@ -444,7 +543,7 @@ fn deliver_frame_carries_engine_writes_to_every_window() {
     ctx.engine()
         .with(|e| e.feed_power(&real_arena_log_head(400), false))
         .expect("已装配");
-    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
+    crate::bus::deliver_frame(app.handle(), &ctx);
     for label in labels {
         assert_eq!(crate::test_support::count(&counts, label), 2, "{label}");
     }
@@ -474,7 +573,7 @@ fn deliver_frame_writes_subscribed_windows_through_their_channel() {
     let (overlay, got) = capture_channel();
     ctx.frame_channels().subscribe("overlay", overlay);
     ctx.engine().install(test_engine());
-    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
+    crate::bus::deliver_frame(app.handle(), &ctx);
     let hot = |frames: &[(StreamKind, serde_json::Value)]| {
         frames
             .iter()
@@ -502,7 +601,7 @@ fn deliver_frame_writes_subscribed_windows_through_their_channel() {
     ctx.engine()
         .with(|e| e.feed_power(&real_arena_log_head(400), false))
         .expect("已装配");
-    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
+    crate::bus::deliver_frame(app.handle(), &ctx);
     let second = decode_frames(&got);
     assert!(second.len() > first.len(), "写入之后再收一帧");
     let frame = hot(second.as_slice());
@@ -535,7 +634,7 @@ fn channel_frames_are_trimmed_per_window_class() {
     ctx.frame_channels().subscribe("overlay", overlay);
     ctx.frame_channels().subscribe("panel-deck", panel);
     ctx.engine().install(test_engine());
-    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
+    crate::bus::deliver_frame(app.handle(), &ctx);
     let hot = |got: &CapturedFrames| {
         decode_frames(got)
             .into_iter()
@@ -730,7 +829,7 @@ fn snapshot_readers_never_take_the_ctx_lock() {
                 crate::integrations::host::host_in_game(&ctx),
                 crate::integrations::host::host_game_has_result(&ctx),
                 crate::integrations::host::host_deck_vm(&ctx).is_some(),
-                crate::app::arena_offer_input(&ctx).scene,
+                crate::app::arena_offer_input(&ctx.engine().snapshot().hs).scene,
                 ctx.engine().facts().bg_leaderboard_probe(),
                 ctx.engine().facts().my_turn,
             )
