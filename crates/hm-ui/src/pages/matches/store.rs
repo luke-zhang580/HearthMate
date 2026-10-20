@@ -8,12 +8,13 @@
 //! - [`Book`]：请求编排的记账（序号、在途键、退避间隔、计时器），不进界面，`RefCell` 里读写，借用绝不跨
 //!   `await`、也不在借用期间写信号。
 
+use crate::app::MainMatchSummary as MatchSummary;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use hm_contract::ipc::{ArchiveSummaryReply, MatchPageRow};
-use hm_contract::types::{MatchReplayVM, MatchSummary, MatchSummaryFacets};
+use hm_contract::ipc::{ArchiveSummaryReply, MatchDetailReply, MatchPageRow};
+use hm_contract::types::{MatchReplayVM, MatchSummaryFacets};
 use leptos::prelude::*;
 use serde::Serialize;
 
@@ -21,8 +22,16 @@ use super::{MatchQuery, MatchesCtx};
 
 /// 一行战绩（`get-match-page` 的元素；`Arc` 让列表重排 / 合并只拷指针）。
 pub(super) type Row = Arc<MatchPageRow>;
-/// 已加载的记录：**按时间升序**（与 TS `st.matchesCache` 同序，「加载更早」往前拼），展示时倒过来。
+/// 已加载的记录：按当前查询的稳定顺序保存，最高展示优先级在末尾；展示时倒过来。
 pub(super) type Rows = Arc<Vec<Row>>;
+pub(super) type DetailRow = Arc<MatchDetailReply>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Detail {
+    Loading { gen: u64 },
+    Ready(DetailRow),
+    Error,
+}
 
 /// 每次向宿主请求的条数（`MATCH_PAGE_SIZE`，D-10）。
 pub(super) const PAGE_SIZE: usize = 200;
@@ -30,8 +39,6 @@ pub(super) const PAGE_SIZE: usize = 200;
 pub(super) const DISPLAY_STEP: usize = 200;
 /// 渲染层缓存上限（`MATCH_CACHE_MAX` = 活动集上限 2000）：到了就不再向后翻页。
 pub(super) const CACHE_MAX: usize = 2000;
-/// 明细表列数（index.html `#matches-table thead th` 七列；明细行 `colspan` 用）。
-pub(super) const TABLE_COLS: &str = "7";
 /// 退避起点 / 上限（ms）。
 pub(super) const RETRY_BASE_MS: u64 = 1000;
 pub(super) const RETRY_MAX_MS: u64 = 30_000;
@@ -59,7 +66,7 @@ pub(super) enum Board {
         vm: Arc<MatchReplayVM>,
         index: usize,
     },
-    /// 错误码（`notfound` / `corrupt` / 其余一律「读取失败」）
+    /// 错误码（`notfound` / `corrupt` / `busy` / 其余一律「读取失败」）
     Error(String),
 }
 
@@ -91,13 +98,13 @@ impl BoardGuard {
 ///   在途旧请求大，旧回包（失败或成功）都落不进新槽位，也不会把已选回合重置回第 0 个（审阅 A06）；
 /// - `order` 是访问序（越靠后越新）：折叠行不立刻删 VM（重开仍停在原回合），交给软 / 硬上限按最久未用回收；
 ///   行刷新后不在当前记录里的键删掉（审阅 A07）；
-/// - `lang` 是缓存对应的界面语言：战报是宿主按当时语言生成的，换语言整体作废（在途回包随槽位一起作废）。
+/// - `source` 是缓存对应的界面语言和卡库修订号：任一变化就整体作废，在途回包随槽位一起作废。
 #[derive(Clone, Debug, Default)]
 pub(super) struct BoardCache {
     slots: HashMap<String, Board>,
     order: Vec<String>,
     next_gen: u64,
-    lang: Option<String>,
+    source: Option<(String, u64)>,
 }
 
 impl BoardCache {
@@ -198,12 +205,19 @@ impl BoardCache {
         self.slots.len() != before
     }
 
-    /// 对齐界面语言：与上次记下的不同就清空全部格（代次不归零）；返回删了格没有。第一次只记下。
-    pub(super) fn sync_lang(&mut self, lang: &str) -> bool {
-        if self.lang.as_deref() == Some(lang) {
+    /// 对齐界面语言与卡库修订号：变化就清空全部格（代次不归零）；返回删了格没有。第一次只记下。
+    pub(super) fn sync_source(&mut self, lang: &str, cards_revision: u64) -> bool {
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|(l, r)| l == lang && *r == cards_revision)
+        {
             return false;
         }
-        let switched = self.lang.replace(lang.to_owned()).is_some();
+        let switched = self
+            .source
+            .replace((lang.to_owned(), cards_revision))
+            .is_some();
         if !switched || self.slots.is_empty() {
             return false;
         }
@@ -215,7 +229,9 @@ impl BoardCache {
 
 /// 界面订阅的页内状态（对照 TS `st` 中进渲染的部分 + 各分节模块的小状态）。
 pub(super) struct PageStore {
-    /* 筛选（十个控件 + 统计范围；文本框的未提交草稿单独放） */
+    /// 列显隐是本窗口的视图偏好，不改变筛选、统计或导出。
+    pub(super) hidden_columns: ArcRwSignal<u8>,
+    /* 筛选与统计范围；文本框的未提交草稿单独放 */
     pub(super) query: ArcRwSignal<MatchQuery>,
     pub(super) include_archived: ArcRwSignal<bool>,
     /// 对手名输入框的当前文字（去抖 280 ms 后才提交进 `query`）
@@ -250,6 +266,9 @@ pub(super) struct PageStore {
     /// 正在自动播放的战绩键
     pub(super) playing: ArcRwSignal<Option<String>>,
     pub(super) board: ArcRwSignal<BoardCache>,
+    pub(super) details: ArcRwSignal<HashMap<String, Detail>>,
+    /// 未失焦的文字独立于明细请求，刷新或重挂载不会丢失草稿。
+    pub(super) note_drafts: ArcRwSignal<HashMap<String, String>>,
     /// 本会话保存过的笔记（乐观更新；TS 直接改缓存里的记录对象）
     pub(super) notes: ArcRwSignal<HashMap<String, String>>,
     /* 页头 / 归档 */
@@ -264,6 +283,7 @@ pub(super) struct PageStore {
 impl PageStore {
     fn new() -> Self {
         Self {
+            hidden_columns: ArcRwSignal::new(0),
             query: ArcRwSignal::new(MatchQuery::default()),
             include_archived: ArcRwSignal::new(false),
             opp_text: ArcRwSignal::new(String::new()),
@@ -284,6 +304,8 @@ impl PageStore {
             steps: ArcRwSignal::new(Vec::new()),
             playing: ArcRwSignal::new(None),
             board: ArcRwSignal::new(BoardCache::default()),
+            details: ArcRwSignal::new(HashMap::new()),
+            note_drafts: ArcRwSignal::new(HashMap::new()),
             notes: ArcRwSignal::new(HashMap::new()),
             io_msg: ArcRwSignal::new(None),
             archive: ArcRwSignal::new(None),
@@ -296,12 +318,9 @@ impl PageStore {
 #[derive(Debug)]
 pub(super) struct Book {
     pub(super) loaded: bool,
-    /// 上一次发出的分页请求键（`reason|主播|筛选键`），同键不重发
-    pub(super) key: String,
-    pub(super) last_result: String,
     pub(super) last_streamer: Option<bool>,
     pub(super) cache_streamer: Option<bool>,
-    /// 当前缓存对应的（主播模式|筛选键）：版本号刷新时同一范围才合并保留更早页（D1-17）
+    /// 当前缓存对应的（主播模式|筛选键）；换范围必须重新获取快照。
     pub(super) cache_scope: Option<String>,
     pub(super) fetch_seq: u64,
     pub(super) in_flight: Option<String>,
@@ -309,15 +328,19 @@ pub(super) struct Book {
     pub(super) retry_timer: Option<crate::timers::Timer>,
     /// 本页不可见期间攒下的刷新（IR2-H-05）
     pub(super) stale: bool,
-    /// 本页最近一次见到的 `matchesRevision`（不在本页期间涨了即补拉）
-    pub(super) seen_rev: Option<i64>,
+    /// 已知的最新持久化修订；在途合并只提高目标，不以迟到帧倒退游标。
+    pub(super) target_rev: u64,
+    pub(super) applied_rev: Option<u64>,
+    pub(super) detail_gen: u64,
+    pub(super) detail_dirty: HashSet<String>,
     pub(super) summary_seq: u64,
+    pub(super) summary_pending: bool,
     pub(super) summary_in_flight: Option<String>,
     pub(super) summary_failed_key: String,
     pub(super) summary_retry_delay_ms: u64,
     pub(super) summary_retry_timer: Option<crate::timers::Timer>,
     /// 归档概览已拉取（或在途）的战绩版本号
-    pub(super) archive_rev: Option<i64>,
+    pub(super) archive_rev: Option<u64>,
     pub(super) archive_seq: u64,
     /// 方向键优先驱动的回放行
     pub(super) replay_focus: String,
@@ -332,8 +355,6 @@ impl Default for Book {
     fn default() -> Self {
         Self {
             loaded: false,
-            key: String::new(),
-            last_result: String::new(),
             last_streamer: None,
             cache_streamer: None,
             cache_scope: None,
@@ -342,8 +363,12 @@ impl Default for Book {
             retry_delay_ms: RETRY_BASE_MS,
             retry_timer: None,
             stale: false,
-            seen_rev: None,
+            target_rev: 0,
+            applied_rev: None,
+            detail_gen: 0,
+            detail_dirty: HashSet::new(),
             summary_seq: 0,
+            summary_pending: false,
             summary_in_flight: None,
             summary_failed_key: String::new(),
             summary_retry_delay_ms: RETRY_BASE_MS,
@@ -393,7 +418,7 @@ pub(super) fn load_failed() -> bool {
 
 /* ───────────────────────── 筛选 ───────────────────────── */
 
-/// 十个筛选控件（`ui.ts` 的 `BASE_FILTER_IDS` + `MORE_FILTER_IDS`）。
+/// 筛选控件。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum QField {
     GameType,
@@ -404,17 +429,19 @@ pub(super) enum QField {
     Month,
     CoinPlay,
     Duration,
+    RankTier,
     OppName,
     Note,
 }
 
 impl QField {
-    /// 展开后第二行的六个（「更多筛选 · n」只数这一行）。
-    pub(super) const MORE: [QField; 6] = [
+    /// 展开后的筛选（「更多筛选 · n」只数这一组）。
+    pub(super) const MORE: [QField; 7] = [
         QField::FormatType,
         QField::Month,
         QField::CoinPlay,
         QField::Duration,
+        QField::RankTier,
         QField::OppName,
         QField::Note,
     ];
@@ -431,6 +458,7 @@ impl MatchQuery {
             QField::Month => &self.month,
             QField::CoinPlay => &self.coin_play,
             QField::Duration => &self.duration,
+            QField::RankTier => &self.rank_tier,
             QField::OppName => &self.opp_name,
             QField::Note => &self.note,
         }
@@ -446,15 +474,30 @@ impl MatchQuery {
             QField::Month => &mut self.month,
             QField::CoinPlay => &mut self.coin_play,
             QField::Duration => &mut self.duration,
+            QField::RankTier => &mut self.rank_tier,
             QField::OppName => &mut self.opp_name,
             QField::Note => &mut self.note,
         };
         *slot = value;
     }
 
-    /// 十个控件里有没有值（`anyFilterActive`：空态该显示哪一份）。
+    /// 筛选控件里有没有值（`anyFilterActive`：空态该显示哪一份）。
     pub(super) fn any_active(&self) -> bool {
-        *self != MatchQuery::default()
+        [
+            &self.game_type,
+            &self.my_class,
+            &self.result,
+            &self.opp_name,
+            &self.format_type,
+            &self.month,
+            &self.opp_class,
+            &self.note,
+            &self.coin_play,
+            &self.duration,
+            &self.rank_tier,
+        ]
+        .iter()
+        .any(|s| !s.is_empty())
     }
 
     /// 第二行已激活的筛选数（`moreFilterActiveCount`）。
@@ -466,10 +509,10 @@ impl MatchQuery {
     }
 }
 
-/// 筛选键（`matchFilterKey`）：十键 + 统计范围，`\0` 分隔。
+/// 筛选键与统计范围，`\0` 分隔。
 pub(super) fn filter_key(q: &MatchQuery, include_archived: bool) -> String {
     let scope = if include_archived { "all" } else { "active" };
-    [
+    let mut key = [
         q.game_type.as_str(),
         q.my_class.as_str(),
         q.result.as_str(),
@@ -480,9 +523,15 @@ pub(super) fn filter_key(q: &MatchQuery, include_archived: bool) -> String {
         q.note.as_str(),
         q.coin_play.as_str(),
         q.duration.as_str(),
+        q.rank_tier.as_str(),
         scope,
     ]
-    .join("\0")
+    .join("\0");
+    if !q.sort.is_default() {
+        key.push('\0');
+        key.push_str(q.sort.as_str());
+    }
+    key
 }
 
 /// 当前筛选与统计范围（不订阅）。
@@ -509,15 +558,9 @@ pub(super) fn options_keeping(base: &[String], keep: &str) -> Vec<String> {
 
 /* ───────────────────────── 记录键 / 分页 ───────────────────────── */
 
-/// 记录键（`matchUiRecordKey`）：宿主给的 `recordKey` 优先，旧形状退回 `source:` / `ts:`。
+/// 宿主提供稳定且非空的持久化记录键。
 pub(super) fn row_key(row: &MatchPageRow) -> String {
-    if let Some(key) = &row.record_key {
-        return key.clone();
-    }
-    match &row.record.source_key {
-        Some(source) => format!("source:{source}"),
-        None => format!("ts:{}", row.record.ts),
-    }
+    row.record_key.clone()
 }
 
 /// 还能不能向后翻页（`matchesCanLoadOlder`）：宿主还有更早记录，且本地缓存未达上限。
@@ -530,27 +573,39 @@ pub(super) fn total_from_page(page_total: i64, known_len: usize) -> i64 {
     page_total.max(known_len as i64)
 }
 
-/// 版本号刷新拿回最新一页时保住已翻出的更早记录（`mergeRefreshedMatchPage`，D1-17）。两边都按时间
-/// 升序；返回合并后的缓存，`None` = 应整页替换（总数变少 / 新页不满一页 / 两页没有交集）。
-pub(super) fn merge_refreshed<T: Clone>(
-    prev: &[T],
-    prev_total: i64,
-    fresh: &[T],
-    fresh_total: i64,
-    page_size: usize,
-    key_of: impl Fn(&T) -> String,
-) -> Option<Vec<T>> {
-    if prev.is_empty() || fresh.len() < page_size || fresh_total < prev_total {
-        return None;
+/// 同一修订窗口内先删除脏键，再合入当前筛选仍命中的行；reset 完整替换窗口。
+pub(super) fn merge_page(
+    old: &[Row],
+    fresh: Vec<Row>,
+    removed: &[String],
+    reset: bool,
+    sort: hm_contract::match_sort::MatchSort,
+) -> Vec<Row> {
+    let mut rows: HashMap<String, Row> = if reset {
+        HashMap::new()
+    } else {
+        old.iter()
+            .filter(|r| !removed.contains(&r.record_key))
+            .map(|r| (row_key(r), r.clone()))
+            .collect()
+    };
+    rows.extend(fresh.into_iter().map(|r| (row_key(&r), r)));
+    let mut rows: Vec<Row> = rows.into_values().collect();
+    rows.sort_by(|a, b| {
+        fn key(r: &Row) -> hm_contract::match_sort::MatchSortKey<'_> {
+            hm_contract::match_sort::MatchSortKey {
+                ts: r.ts,
+                duration: r.duration_sec,
+                turns: r.turns,
+                key: &r.record_key,
+            }
+        }
+        sort.compare(key(a), key(b))
+    });
+    if rows.len() > CACHE_MAX {
+        rows.drain(..rows.len() - CACHE_MAX);
     }
-    let first_fresh = key_of(fresh.first()?);
-    let at = prev.iter().position(|r| key_of(r) == first_fresh)?;
-    if at == 0 {
-        return None;
-    }
-    let mut out = prev[..at].to_vec();
-    out.extend_from_slice(fresh);
-    Some(out)
+    rows
 }
 
 /// 新列表里与旧列表同键且内容相同的行沿用旧的 `Arc`（明细表按「键 + 指针」做键控 diff：内容没变的行
@@ -702,6 +757,28 @@ pub(super) fn settle_note(slot: &mut NoteSlot, gen: u64, ok: bool) -> NoteSettle
     }
 }
 
+/// 服务端明细已反映本会话成功保存的值后，释放乐观覆盖，后续外部修订可正常显示。
+pub(super) fn acknowledge_note(key: &str, text: &str) {
+    let acknowledged = book(|b| {
+        let Some(slot) = b.note_slots.get_mut(key) else {
+            return false;
+        };
+        if slot.wire.is_none() && slot.queued.is_none() && slot.shown() == Some(text) {
+            slot.saved = None;
+            true
+        } else {
+            false
+        }
+    });
+    if acknowledged {
+        sto(|s| {
+            s.notes.update(|notes| {
+                notes.remove(key);
+            })
+        });
+    }
+}
+
 /// 失焦保存的入口：记账、把显示值写进 [`PageStore::notes`]、提示「保存中」；返回要立刻发出的请求（见
 /// [`begin_note`]）。
 pub(super) fn note_begin(key: &str, text: String) -> Option<(u64, String)> {
@@ -771,17 +848,6 @@ pub(super) fn set_note_hint(key: &str, hint: NoteHint) {
     });
 }
 
-/// 「加载更早」拿回的一页：去掉本地已有的键，拼到最前（`paging.ts`）。
-pub(super) fn prepend_older(cache: &[Row], page: Vec<Row>) -> Vec<Row> {
-    let seen: HashSet<String> = cache.iter().map(|r| row_key(r)).collect();
-    let mut out: Vec<Row> = page
-        .into_iter()
-        .filter(|r| !seen.contains(&row_key(r)))
-        .collect();
-    out.extend(cache.iter().cloned());
-    out
-}
-
 /// 下一次退避间隔（翻倍，封顶 30 s）。
 pub(super) fn next_delay(delay_ms: u64) -> u64 {
     (delay_ms * 2).min(RETRY_MAX_MS)
@@ -802,44 +868,60 @@ pub(super) fn is_duo_type(game_type: Option<&str>) -> bool {
 /// 已加载记录里有没有非战棋局（TS `renderChartsPending` 的
 /// `recs.some((m) => !isBattlegroundsType(m.gameType))`；缺 gameType 的旧记录按非战棋算，同 TS）。
 pub(super) fn has_constructed(rows: &[Row]) -> bool {
-    rows.iter()
-        .any(|r| !is_bg_type(r.record.game_type.as_deref()))
+    rows.iter().any(|r| !is_bg_type(r.game_type.as_deref()))
 }
 
 #[cfg(test)]
 mod tests {
-    use hm_contract::types::MatchRecord;
 
     use super::*;
 
     fn row(key: Option<&str>, source: Option<&str>, ts: i64) -> Row {
         Arc::new(MatchPageRow {
-            record: MatchRecord {
-                ts,
-                source_key: source.map(str::to_owned),
-                result: "WON".to_owned(),
-                ..MatchRecord::default()
-            },
-            record_key: key.map(str::to_owned),
+            ts,
+            result: "WON".to_owned(),
+            record_key: key.map(str::to_owned).unwrap_or_else(|| {
+                source
+                    .map(|v| format!("source:{v}"))
+                    .unwrap_or_else(|| format!("ts:{ts}"))
+            }),
             ..MatchPageRow::default()
         })
     }
 
     #[test]
-    fn filter_key_joins_ten_fields_and_scope() {
+    fn filter_key_includes_all_fields_and_scope() {
         let q = MatchQuery {
             game_type: "GT_RANKED".into(),
             note: "x".into(),
             ..MatchQuery::default()
         };
         let key = filter_key(&q, false);
-        assert_eq!(key.split('\0').count(), 11);
+        assert_eq!(key.split('\0').count(), 12);
         assert!(key.starts_with("GT_RANKED\0"));
         assert!(key.ends_with("\0active"));
         assert_ne!(key, filter_key(&q, true), "统计范围进键（D4）");
         assert_eq!(
             filter_key(&MatchQuery::default(), true),
-            format!("{}all", "\0".repeat(10))
+            format!("{}all", "\0".repeat(11))
+        );
+        let ranked = MatchQuery {
+            rank_tier: "diamond".into(),
+            ..q
+        };
+        assert_ne!(
+            key,
+            filter_key(&ranked, false),
+            "段位筛选不能复用其它段位的缓存"
+        );
+        let ordered = MatchQuery {
+            sort: hm_contract::match_sort::MatchSort::Oldest,
+            ..MatchQuery::default()
+        };
+        assert!(!ordered.any_active(), "排序不是筛选条件");
+        assert_ne!(
+            filter_key(&ordered, false),
+            filter_key(&MatchQuery::default(), false)
         );
     }
 
@@ -854,6 +936,9 @@ mod tests {
         q.set(QField::OppName, "Bob".into());
         assert_eq!(q.more_active_count(), 2);
         assert_eq!(q.get(QField::Month), "2026-08");
+        q.set(QField::RankTier, "diamond".into());
+        assert_eq!(q.more_active_count(), 3);
+        assert_eq!(q.get(QField::RankTier), "diamond");
     }
 
     #[test]
@@ -887,20 +972,31 @@ mod tests {
     }
 
     #[test]
-    fn merge_refreshed_keeps_older_prefix_like_ts() {
-        let key = |s: &&str| (*s).to_owned();
-        let prev = ["a", "b", "c", "d"];
-        // 新页 c d e（满页 3）：保住 a b
-        assert_eq!(
-            merge_refreshed(&prev, 4, &["c", "d", "e"], 5, 3, key),
-            Some(vec!["a", "b", "c", "d", "e"])
+    fn merge_page_updates_old_rows_and_reset_drops_prefix() {
+        let old = vec![row(Some("a"), None, 1), row(Some("b"), None, 2)];
+        let rows = merge_page(
+            &old,
+            vec![row(Some("a"), None, 3)],
+            &["a".into(), "b".into()],
+            false,
+            Default::default(),
         );
-        // 新页不满一页 / 总数变少 / 无交集 / 交集在开头：整页替换
-        assert_eq!(merge_refreshed(&prev, 4, &["d", "e"], 5, 3, key), None);
-        assert_eq!(merge_refreshed(&prev, 4, &["c", "d", "e"], 3, 3, key), None);
-        assert_eq!(merge_refreshed(&prev, 4, &["x", "y", "z"], 9, 3, key), None);
-        assert_eq!(merge_refreshed(&prev, 4, &["a", "b", "c"], 9, 3, key), None);
-        assert_eq!(merge_refreshed::<&str>(&[], 0, &["a"], 1, 1, key), None);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].record_key, "a");
+        assert_eq!(rows[0].ts, 3);
+        let rows = merge_page(
+            &old,
+            vec![row(Some("c"), None, 4)],
+            &[],
+            true,
+            Default::default(),
+        );
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.record_key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["c"]
+        );
     }
 
     #[test]
@@ -915,9 +1011,12 @@ mod tests {
             reuse_unchanged(&[Arc::clone(&b)], vec![Arc::clone(&b_changed)], None);
         assert!(Arc::ptr_eq(&swapped[0], &b_changed), "内容变了换新行");
         assert!(deferred.is_none());
-        let merged = prepend_older(
+        let merged = merge_page(
             &[Arc::clone(&b)],
             vec![Arc::clone(&a), row(Some("b"), None, 2)],
+            &[],
+            false,
+            Default::default(),
         );
         let keys: Vec<String> = merged.iter().map(|r| row_key(r)).collect();
         assert_eq!(keys, vec!["a", "b"]);
@@ -947,10 +1046,7 @@ mod tests {
     fn has_constructed_ignores_battlegrounds_rows() {
         let typed = |gt: Option<&str>| {
             Arc::new(MatchPageRow {
-                record: MatchRecord {
-                    game_type: gt.map(str::to_owned),
-                    ..MatchRecord::default()
-                },
+                game_type: gt.map(str::to_owned),
                 ..MatchPageRow::default()
             })
         };
@@ -1065,21 +1161,29 @@ mod tests {
     }
 
     #[test]
-    fn board_lang_switch_clears_and_keeps_gen_a07() {
+    fn board_source_switch_clears_and_keeps_gen_a07() {
         let none = BoardGuard::default();
         let mut cache = BoardCache::default();
-        assert!(!cache.sync_lang("zh-CN"), "第一次只记下");
+        assert!(!cache.sync_source("zh-CN", 1), "第一次只记下");
         let g1 = cache.open("a", &none);
-        assert!(!cache.sync_lang("zh-CN"));
+        assert!(!cache.sync_source("zh-CN", 1));
         assert!(cache.contains_key("a"));
-        assert!(cache.sync_lang("en-US"), "换语言清空");
+        assert!(cache.sync_source("en-US", 1), "换语言清空");
         assert_eq!(cache.len(), 0);
         let g2 = cache.open("a", &none);
         assert!(g2 > g1, "清空不让代次归零");
         assert!(!cache.land("a", g1, ready()), "换语言前在途的旧回包不落");
         assert!(cache.land("a", g2, ready()));
-        assert!(!cache.sync_lang("en-US"));
+        assert!(!cache.sync_source("en-US", 1));
         assert!(cache.contains_key("a"));
+        assert!(cache.sync_source("en-US", 2), "同语言卡库换新也清空");
+        let g3 = cache.open("a", &none);
+        assert!(g3 > g2);
+        assert!(
+            !cache.land("a", g2, ready()),
+            "旧卡库的在途回包不能污染新槽"
+        );
+        assert!(cache.land("a", g3, ready()));
     }
 
     #[test]

@@ -11,8 +11,9 @@
 //! 「结果」筛选，IR2-C-03）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳名次、
 //! 场均色档都由宿主算好）。前端只剩格式化（一位小数、`%`）与「色阶类名 → 形状类名」的映射，不比阈值。
 
+use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::match_views::PlaceTone;
-use hm_contract::types::{MatchBgOnlyMetricsVM, MatchSummary, StreakResult};
+use hm_contract::types::{MatchBgOnlyMetricsVM, StreakResult};
 use leptos::prelude::*;
 
 use super::store::{is_bg_type, load_failed, sto};
@@ -36,6 +37,31 @@ impl Cell {
             tip: tip.filter(|t| !t.is_empty()),
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum CellSource {
+    Matches(Memo<Metrics>, fn(&Metrics) -> &Cell),
+    Battlegrounds(Memo<BgMetrics>, fn(&BgMetrics) -> &Cell),
+}
+
+impl CellSource {
+    fn with<T>(self, read: impl FnOnce(&Cell) -> T) -> T {
+        match self {
+            Self::Matches(model, field) => model.with(|m| read(field(m))),
+            Self::Battlegrounds(model, field) => model.with(|m| read(field(m))),
+        }
+    }
+}
+
+/// 两套指标共享相同的响应式节点；模型和字段选择不参与视图类型。
+fn cell_view(tag: &'static str, id: &'static str, cell: CellSource) -> impl IntoView {
+    leptos::html::custom(tag)
+        .id(id)
+        .class(move || cell.with(|c| c.class.clone()))
+        .attr("data-tip", move || cell.with(|c| c.tip.clone()))
+        .title(move || cell.with(|c| c.tip.clone()))
+        .child(move || cell.with(|c| c.text.clone()))
 }
 
 /// 四格的模型（纯数据，原生可测）。
@@ -288,7 +314,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
 }
 
 /// `#matches-metrics`：摘要缺席 / 失败、首拉失败（整行收起）、只有战棋局（换成战棋四格）四种状态。
-pub(super) fn metrics_row(env: Env) -> impl IntoView {
+pub(super) fn metrics_row(env: Env) -> AnyView {
     let tr = env.tr;
     let model = Memo::new(move |_| {
         let shown = sto(|s| {
@@ -361,28 +387,14 @@ pub(super) fn metrics_row(env: Env) -> impl IntoView {
                 <span class="label" data-i18n="matches.metric.winrate">
                     {tr.t("matches.metric.winrate")}
                 </span>
-                <div
-                    id="winrate"
-                    class=move || model.with(|m| m.winrate.class.clone())
-                    data-tip=move || model.with(|m| m.winrate.tip.clone())
-                    title=move || model.with(|m| m.winrate.tip.clone())
-                >
-                    {move || model.with(|m| m.winrate.text.clone())}
-                </div>
+                {cell_view("div", "winrate", CellSource::Matches(model, |m| &m.winrate))}
                 <span class="sub" id="winrate-sub">{winrate_sub}</span>
             </div>
             <div class="metric">
                 <span class="label" data-i18n="matches.metric.games">
                     {tr.t("matches.metric.games")}
                 </span>
-                <span
-                    class=move || model.with(|m| m.games.class.clone())
-                    id="matches-games"
-                    data-tip=move || model.with(|m| m.games.tip.clone())
-                    title=move || model.with(|m| m.games.tip.clone())
-                >
-                    {move || model.with(|m| m.games.text.clone())}
-                </span>
+                {cell_view("span", "matches-games", CellSource::Matches(model, |m| &m.games))}
                 <span class="sub" id="matches-games-sub">
                     {move || model.with(|m| m.games_sub.clone())}
                 </span>
@@ -391,34 +403,21 @@ pub(super) fn metrics_row(env: Env) -> impl IntoView {
                 <span class="label" data-i18n="matches.metric.streak">
                     {tr.t("matches.metric.streak")}
                 </span>
-                <div
-                    id="matches-streak-n"
-                    class=move || model.with(|m| m.streak.class.clone())
-                    data-tip=move || model.with(|m| m.streak.tip.clone())
-                    title=move || model.with(|m| m.streak.tip.clone())
-                >
-                    {move || model.with(|m| m.streak.text.clone())}
-                </div>
+                {cell_view("div", "matches-streak-n", CellSource::Matches(model, |m| &m.streak))}
                 <span id="matches-streak" class=badge_class>{badge}</span>
             </div>
             <div class="metric">
                 <span class="label" data-i18n="matches.metric.bgAvg">
                     {tr.t("matches.metric.bgAvg")}
                 </span>
-                <span
-                    class=move || model.with(|m| m.bg_avg.class.clone())
-                    id="matches-bg-avg"
-                    data-tip=move || model.with(|m| m.bg_avg.tip.clone())
-                    title=move || model.with(|m| m.bg_avg.tip.clone())
-                >
-                    {move || model.with(|m| m.bg_avg.text.clone())}
-                </span>
+                {cell_view("span", "matches-bg-avg", CellSource::Matches(model, |m| &m.bg_avg))}
                 <span class="sub" id="matches-bg-avg-sub">
                     {move || model.with(|m| m.bg_avg_sub.clone())}
                 </span>
             </div>
         </div>
     }
+    .into_any()
 }
 
 /* ───────────────────────── 只有战棋局时的战棋四格 ───────────────────────── */
@@ -488,7 +487,7 @@ fn bg_metrics_model(tr: Tr, m: &MatchBgOnlyMetricsVM) -> BgMetrics {
 }
 
 /// `#matches-bg-metrics`：范围里只有战棋局时与构筑四格二选一（宿主只在这时给 `bgOnlyMetrics`）。
-pub(super) fn bg_metrics_row(env: Env) -> impl IntoView {
+pub(super) fn bg_metrics_row(env: Env) -> AnyView {
     let tr = env.tr;
     let model = Memo::new(move |_| {
         env.m.summary.with(|s| {
@@ -527,9 +526,7 @@ pub(super) fn bg_metrics_row(env: Env) -> impl IntoView {
                 <span class="label" id="matches-bgm-games-label" data-i18n=games_key>
                     {move || tr.get(games_key())}
                 </span>
-                <span class=move || model.with(|m| m.games.class.clone()) id="matches-bgm-games">
-                    {move || model.with(|m| m.games.text.clone())}
-                </span>
+                {cell_view("span", "matches-bgm-games", CellSource::Battlegrounds(model, |m| &m.games))}
                 <span class="sub" id="matches-bgm-games-sub">
                     {move || model.with(|m| m.games_sub.clone())}
                 </span>
@@ -538,33 +535,23 @@ pub(super) fn bg_metrics_row(env: Env) -> impl IntoView {
                 <span class="label" data-i18n="matches.metric.bgAvgPlace">
                     {tr.t("matches.metric.bgAvgPlace")}
                 </span>
-                <span
-                    class=move || model.with(|m| m.avg.class.clone())
-                    id="matches-bgm-avg"
-                    data-tip=move || model.with(|m| m.avg.tip.clone())
-                    title=move || model.with(|m| m.avg.tip.clone())
-                >
-                    {move || model.with(|m| m.avg.text.clone())}
-                </span>
+                {cell_view("span", "matches-bgm-avg", CellSource::Battlegrounds(model, |m| &m.avg))}
             </div>
             <div class="metric">
                 <span class="label" id="matches-bgm-rate-label" data-i18n=rate_key>
                     {move || tr.get(rate_key())}
                 </span>
-                <span class=move || model.with(|m| m.rate.class.clone()) id="matches-bgm-rate">
-                    {move || model.with(|m| m.rate.text.clone())}
-                </span>
+                {cell_view("span", "matches-bgm-rate", CellSource::Battlegrounds(model, |m| &m.rate))}
             </div>
             <div class="metric">
                 <span class="label" data-i18n="matches.metric.bgBest">
                     {tr.t("matches.metric.bgBest")}
                 </span>
-                <span class=move || model.with(|m| m.best.class.clone()) id="matches-bgm-best">
-                    {move || model.with(|m| m.best.text.clone())}
-                </span>
+                {cell_view("span", "matches-bgm-best", CellSource::Battlegrounds(model, |m| &m.best))}
             </div>
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]

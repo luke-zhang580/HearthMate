@@ -1,5 +1,4 @@
-//! M-06 战绩页（WASM 批 2 B 段；对照 `src/renderer/src/appMatches.ts` + `appMatches/*.ts`，DOM 与
-//! `src/renderer/index.html` 的 `#tab-matches` 1:1）。
+//! M-06 战绩页：筛选、分页明细、统计与回放。
 //!
 //! 两个包分工（`impl/r9/WASM-BRIEF-w2B.md` §2 / §3）：
 //!
@@ -21,6 +20,7 @@
 
 mod archive;
 mod board_replay;
+mod chart_table;
 mod detail;
 mod fetch;
 mod filters;
@@ -58,10 +58,10 @@ use crate::i18n::Tr;
 #[derive(Clone, Copy)]
 pub(crate) struct MatchesCtx {
     /// 最近一次成功的 get-match-summary 回包（含 rank_series 等宿主投影）；None = 尚未到且无缓存
-    pub(crate) summary: RwSignal<Option<std::sync::Arc<hm_contract::types::MatchSummary>>>,
+    pub(crate) summary: RwSignal<Option<std::sync::Arc<crate::app::MainMatchSummary>>>,
     /// 摘要请求失败（有旧缓存时页面仍显示旧数据并标失败态）
     pub(crate) summary_failed: RwSignal<bool>,
-    /// 当前筛选（与 TS matchFilterQuery() 同 10 键；get-match-summary / get-archetype-matrix 共用）
+    /// 当前筛选（get-match-summary / get-archetype-matrix 共用）
     pub(crate) query: RwSignal<MatchQuery>,
     /// 「含归档」勾选
     pub(crate) include_archived: RwSignal<bool>,
@@ -72,12 +72,14 @@ pub(crate) struct MatchesCtx {
     pub(crate) has_constructed: Memo<bool>,
 }
 
-/// 战绩筛选（TS `matchFilterQuery()` 的 10 键，线上 camelCase）：`get-match-page` / `get-match-summary` /
-/// `get-archetype-matrix` / `export-matches-csv` 共用。「含归档」不是第十一个筛选，单独放在
+/// 战绩筛选（线上 camelCase）：`get-match-page` / `get-match-summary` /
+/// `get-archetype-matrix` / `export-matches-csv` 共用。「含归档」是统计范围，单独放在
 /// [`MatchesCtx::include_archived`]。
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MatchQuery {
+    #[serde(skip_serializing_if = "hm_contract::match_sort::MatchSort::is_default")]
+    pub(crate) sort: hm_contract::match_sort::MatchSort,
     pub(crate) game_type: String,
     pub(crate) my_class: String,
     pub(crate) result: String,
@@ -88,6 +90,7 @@ pub(crate) struct MatchQuery {
     pub(crate) note: String,
     pub(crate) coin_play: String,
     pub(crate) duration: String,
+    pub(crate) rank_tier: String,
 }
 
 /* ───────────────────────── 页内共用句柄 ───────────────────────── */
@@ -143,4 +146,5 @@ pub(crate) fn MatchesPage() -> impl IntoView {
             {table::table_card(env)}
         </section>
     }
+    .into_any()
 }

@@ -127,7 +127,7 @@ fn mini_view(m: Mini) -> impl IntoView {
 }
 
 /// `#matches-archive` 整卡。
-pub(super) fn archive_card(env: Env) -> impl IntoView {
+pub(super) fn archive_card(env: Env) -> AnyView {
     let tr = env.tr;
     let model = Memo::new(move |_| {
         sto(|s| {
@@ -177,6 +177,7 @@ pub(super) fn archive_card(env: Env) -> impl IntoView {
             </p>
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]

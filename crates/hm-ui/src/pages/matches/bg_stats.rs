@@ -11,16 +11,18 @@
 //! 前端只剩格式化（场均 `toFixed(1)`、`n%`、缺省写「—」）。名次墙（[`place_wall`]）、小格（[`mini_metric`]）与
 //! [`pct_text`] / [`signed_delta`] 也给今日会话卡用（会话数据来自帧上的 `SessionRecapVM`）。
 
+use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::match_views::{MatchBgBucketStatsVM, MatchBgHeroRowVM};
-use hm_contract::types::{MatchRatingCurveVM, MatchSummary};
+use hm_contract::types::MatchRatingCurveVM;
 use leptos::prelude::*;
 
+use super::chart_table;
 use super::sparkline::sparkline;
 use super::trend::showing_latest;
 use super::MatchesCtx;
 use crate::app::use_app;
 use crate::i18n::Tr;
-use crate::pages::{js_round, to_fixed};
+use crate::pages::{js_num, js_round, to_fixed};
 
 /// 名次墙的轨道高度（px，`shared/overlay/geometry.ts` 的 `BG_PLACE_WALL_TRACK_PX`）。
 const PLACE_WALL_TRACK_PX: i64 = 40;
@@ -30,7 +32,7 @@ const PLACE_WALL_TRACK_PX: i64 = 40;
 /// `pctText(num, den)`：`den > 0` 且有值时 `round(num / den × 100)%`，否则「—」。
 pub(crate) fn pct_text(num: Option<i64>, den: i64) -> String {
     match num {
-        Some(num) if den > 0 => format!("{}%", js_round(num as f64 / den as f64 * 100.0)),
+        Some(num) if den > 0 => format!("{}%", js_num(js_round(num as f64 / den as f64 * 100.0))),
         _ => "—".to_owned(),
     }
 }
@@ -356,9 +358,46 @@ fn heroes_body(tr: Tr, heroes: Option<&[HeroRow]>) -> AnyView {
 
 /// 战棋统计卡（index.html `#matches-bg-stats` 1:1）。
 #[component]
-pub(crate) fn BgStatsCard() -> impl IntoView {
-    let tr = use_app().tr;
+pub(crate) fn BgStatsCard() -> AnyView {
+    let ctx = use_app();
+    let tr = ctx.tr;
     let mc = expect_context::<MatchesCtx>();
+    let table = RwSignal::new(false);
+    let tables = move || {
+        table.get().then(|| {
+            mc.summary.with(|s| {
+                let lang = ctx
+                    .state
+                    .with(|s| super::lang_or_default(s.as_ref().map_or("", |s| s.lang.as_str())));
+                s.as_ref()
+                    .and_then(|s| s.bg_rating_series.as_ref())
+                    .map(|series| {
+                        [
+                            (&series.solo, "matches.bgRatingSolo"),
+                            (&series.duo, "matches.bgRatingDuo"),
+                        ]
+                        .into_iter()
+                        .filter(|(c, _)| !c.points.is_empty())
+                        .map(|(c, key)| {
+                            let rows = c
+                                .points
+                                .iter()
+                                .map(|p| vec![chart_table::time(&lang, p.ts), p.rating.to_string()])
+                                .collect();
+                            chart_table::table(
+                                tr,
+                                tr.get(key),
+                                &["matches.time", "matches.rating"],
+                                rows,
+                                (c.omitted > 0)
+                                    .then(|| showing_latest(tr, c.points.len(), c.omitted)),
+                            )
+                        })
+                        .collect_view()
+                    })
+            })
+        })
+    };
     let model = Memo::new(move |_| {
         mc.summary
             .with(|s| s.as_ref().and_then(|s| bg_model(tr, s)))
@@ -371,6 +410,13 @@ pub(crate) fn BgStatsCard() -> impl IntoView {
     let solo_curve = move || model.with(|m| m.as_ref().and_then(|m| m.solo_curve.clone()));
     let duo_curve = move || model.with(|m| m.as_ref().and_then(|m| m.duo_curve.clone()));
     let rating_hidden = move || {
+        if table.get() {
+            return mc.summary.with(|s| {
+                s.as_ref()
+                    .and_then(|s| s.bg_rating_series.as_ref())
+                    .is_none_or(|r| r.solo.points.is_empty() && r.duo.points.is_empty())
+            });
+        }
         model.with(|m| {
             m.as_ref()
                 .is_none_or(|m| m.solo_curve.is_none() && m.duo_curve.is_none())
@@ -381,7 +427,13 @@ pub(crate) fn BgStatsCard() -> impl IntoView {
         move || model.with(|m| heroes_body(tr, m.as_ref().and_then(|m| m.heroes.as_deref())));
     view! {
         <div id="matches-bg-stats" class="card stats-card matches-bg-stats col-12" class:hidden=card_hidden>
-            <h2 data-i18n="matches.bgTitle">{tr.t("matches.bgTitle")}</h2>
+            <div class="trend-head">
+                <div class="stats-heading">
+                    <h2 data-i18n="matches.bgTitle">{tr.t("matches.bgTitle")}</h2>
+                    <p class="hint stats-scope">{tr.t("matches.bgScope")}</p>
+                </div>
+                {chart_table::toggle(tr, table, "matches-rating-toggle")}
+            </div>
             <div id="matches-bg-overview" class="bg-overview metric-row" class:hidden=overview_hidden>
                 {overview}
             </div>
@@ -394,17 +446,18 @@ pub(crate) fn BgStatsCard() -> impl IntoView {
                 <div
                     id="matches-bg-rating-solo"
                     class="rank-chart"
-                    class:hidden=move || solo_curve().is_none()
+                    class:hidden=move || table.get() || solo_curve().is_none()
                 >
                     {move || curve_view(solo_curve())}
                 </div>
                 <div
                     id="matches-bg-rating-duo"
                     class="rank-chart"
-                    class:hidden=move || duo_curve().is_none()
+                    class:hidden=move || table.get() || duo_curve().is_none()
                 >
                     {move || curve_view(duo_curve())}
                 </div>
+                {tables}
             </div>
             // IR-B-06-r1：只打 Duo、单人 0 局时整块隐藏，不留一张空表头 + 「暂无统计数据」
             <div id="matches-bg-heroes-wrap" class="table-wrap" class:hidden=heroes_hidden>
@@ -423,6 +476,7 @@ pub(crate) fn BgStatsCard() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]

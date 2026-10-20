@@ -7,8 +7,9 @@
 //! 摘要缺席且已加载记录里没有非战棋局时也收起（[`super::trend::charts_collapsed`]，w-d2b D-2）。
 //! 前端只剩取词（职业 / 先后手 / 时长标签）与「色阶类名 → 形状类名」的映射。
 
+use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::match_views::MatchBarRowsVM;
-use hm_contract::types::{MatchSummary, WlBarRowVM};
+use hm_contract::types::WlBarRowVM;
 use leptos::prelude::*;
 
 use super::trend::charts_collapsed;

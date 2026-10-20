@@ -5,8 +5,8 @@
 //! 按钮可用性照 `app.ts` 的 `syncActionButtons`：导出要有已加载记录；分享图只画摘要（全量口径，IR2-A-01），
 //! 摘要就绪前禁用。分享图本体是 M-10 的 [`build_share_image`]（批 1 交付，这里接上按钮）。
 
+use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::ipc::IpcSavedPath;
-use hm_contract::types::MatchSummary;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;

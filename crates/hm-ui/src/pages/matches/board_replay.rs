@@ -64,6 +64,7 @@ fn error_text(tr: Tr, error: &str) -> String {
     tr.get(match error {
         "notfound" => "matches.boardReplay.notFound",
         "corrupt" => "matches.boardReplay.corrupt",
+        "busy" => "matches.boardReplay.busy",
         _ => "matches.boardReplay.failed",
     })
 }
@@ -97,19 +98,19 @@ pub(super) fn trim_cache() {
     sto(|s| s.board.maybe_update(|b| b.trim(&guard)));
 }
 
-/// 进页时挂上（[`super::MatchesPage`]）：界面语言与缓存记下的不同就清空复盘缓存——战报文案是宿主按当时语言
-/// 生成的；不在本页期间换过语言，进页第一次运行即补上（审阅 A07）。没有帧 / 帧里没语言时不动。
+/// 进页时挂上（[`super::MatchesPage`]）：语言或已发布卡库变化就清空复盘缓存，旧回包随代次失效。
+/// 不在本页期间换过数据，进页第一次运行即补上。没有帧 / 帧里没语言时不动。
 pub(super) fn install(ctx: AppCtx) {
-    let lang = Memo::new(move |_| {
+    let source = Memo::new(move |_| {
         ctx.state.with(|s| {
             s.as_ref()
-                .map(|s| s.lang.clone())
-                .filter(|lang| !lang.is_empty())
+                .filter(|s| !s.lang.is_empty())
+                .map(|s| (s.lang.clone(), s.cards_db.revision))
         })
     });
     Effect::new(move |_| {
-        if let Some(lang) = lang.get() {
-            sto(|s| s.board.maybe_update(|b| b.sync_lang(&lang)));
+        if let Some((lang, revision)) = source.get() {
+            sto(|s| s.board.maybe_update(|b| b.sync_source(&lang, revision)));
         }
     });
 }
@@ -120,6 +121,24 @@ fn toggle(key: String) {
     let Some(gen) = sto(|s| s.board.try_update(|b| toggle_slot(b, &key, &guard))).flatten() else {
         return;
     };
+    load(key, gen);
+}
+
+/// 失败区原地重试：新代次替换错误槽，不必先收起复盘。
+fn retry(key: String) {
+    let guard = guard();
+    let Some(gen) = sto(|s| {
+        s.board.try_update(|b| {
+            matches!(b.get(&key), Some(Board::Error(_))).then(|| b.open(&key, &guard))
+        })
+    })
+    .flatten() else {
+        return;
+    };
+    load(key, gen);
+}
+
+fn load(key: String, gen: u64) {
     spawn_local(async move {
         let res = bridge::cmd_reply::<_, MatchReplayReply>(
             "get-match-replay",
@@ -310,10 +329,15 @@ fn ready_view(tr: Tr, key: &str, vm: &MatchReplayVM, index: usize) -> impl IntoV
         .truncated
         .unwrap_or(false)
         .then(|| view! { <p class="hint">{tr.get("matches.replayReport.truncated")}</p> });
+    let turns_capped = vm
+        .turns_capped
+        .unwrap_or(false)
+        .then(|| view! { <p class="hint">{tr.get("matches.boardReplay.turnsCapped")}</p> });
     let report = vm.report.join("\n");
     view! {
         {nav}
         {truncated}
+        {turns_capped}
         <h4>{tr.get("matches.boardReplay.report")}</h4>
         <pre class="match-replay-report">{report}</pre>
     }
@@ -325,10 +349,15 @@ fn section_view(tr: Tr, key: &str, state: Board) -> AnyView {
             <p class="hint" role="status">{tr.get("matches.boardReplay.loading")}</p>
         }
         .into_any(),
-        Board::Error(code) => view! {
-            <p class="hint err" role="alert">{error_text(tr, &code)}</p>
+        Board::Error(code) => {
+            let key = key.to_owned();
+            view! {
+                <p class="hint err" role="alert">{error_text(tr, &code)}</p>
+                <button type="button" class="btn secondary" data-board-replay-retry="1"
+                    on:click=move |_| retry(key.clone())>{tr.get("act.retry")}</button>
+            }
+            .into_any()
         }
-        .into_any(),
         Board::Ready { vm, index } => ready_view(tr, key, &vm, index).into_any(),
     };
     view! {
@@ -422,6 +451,7 @@ mod tests {
             ("matches.replayReport.turnOpp", "第 {round} 回合 · 对手"),
             ("matches.replayReport.bgRound", "第 {round} 轮"),
             ("matches.boardReplay.failed", "读取失败"),
+            ("matches.boardReplay.busy", "请稍后重试"),
         ]
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -440,6 +470,7 @@ mod tests {
         };
         assert_eq!(turn_label(tr, &bg), "第 5 轮");
         assert_eq!(error_text(tr, "io"), "读取失败");
+        assert_eq!(error_text(tr, "busy"), "请稍后重试");
     }
 
     /// `turns` 个空快照的就绪态（`index` 0）。

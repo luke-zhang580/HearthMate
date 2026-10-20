@@ -6,17 +6,19 @@
 //! 派生，WASM 批 2），前端不再现算 `mulliganDecisions`。笔记失焦保存（乐观更新 + 失败回滚 + 三态提示，
 //! §5.5 / §4.1；按键代次 + 同键串行，旧回包不撤销新结果，审阅 A04）；归档行只读并说明原因（IR-E-09）。
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
-use hm_contract::ipc::{IpcResult, IpcSavedPath, MatchPageRow};
-use hm_contract::types::{CoinPlay, MatchMulliganViewVM, MatchRecord, MulliganAdvice};
+use hm_contract::ipc::{IpcResult, IpcSavedPath, MatchDetailReply, MatchPageRow};
+use hm_contract::types::{CoinPlay, MatchMulliganViewVM, MulliganAdvice};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use wasm_bindgen::JsCast;
 
 use super::fetch::reply;
-use super::store::{self, sto, KeyArgs, NoteHint, Row, TABLE_COLS};
+use super::store::{self, book, sto, Detail, DetailRow, KeyArgs, NoteHint, Row};
 use super::{board_replay, replay, Env};
 use crate::app::is_arena_game_type;
 use crate::bridge;
@@ -48,18 +50,17 @@ struct ReplayExport<'a> {
 }
 
 /// 这一行当前的笔记：本会话保存过的（乐观）优先，否则记录里的。
-pub(super) fn note_text(key: &str, row: &MatchPageRow) -> String {
+pub(super) fn note_text(key: &str, row: &MatchDetailReply) -> String {
     sto(|s| s.notes.with(|n| n.get(key).cloned()))
-        .unwrap_or_else(|| row.record.note.clone().unwrap_or_default())
+        .unwrap_or_else(|| row.note.clone().unwrap_or_default())
 }
 
 /// 卡组名（`displayDeckName`）：有字用原名；竞技场空名用模式名；否则不占行。
-fn deck_label(tr: Tr, m: &MatchRecord) -> Option<String> {
+fn deck_label(tr: Tr, m: &MatchDetailReply, gt: Option<&str>) -> Option<String> {
     let name = m.deck_name.as_deref().unwrap_or_default().trim();
     if !name.is_empty() {
         return Some(name.to_owned());
     }
-    let gt = m.game_type.as_deref();
     is_arena_game_type(gt)
         .then(|| tr.enum_or_empty("gt", gt))
         .filter(|label| !label.is_empty())
@@ -71,7 +72,7 @@ fn detail_field(tr: Tr, label: &str, value: &str) -> String {
 }
 
 /// 赛制行（旧记录缺赛制或未知赛制不占行）与先后手行。
-fn meta_lines(tr: Tr, m: &MatchRecord) -> (Option<String>, Option<String>) {
+fn meta_lines(tr: Tr, m: &MatchDetailReply) -> (Option<String>, Option<String>) {
     let format = m
         .format_type
         .as_deref()
@@ -352,9 +353,24 @@ async fn send_note(key: String, gen: u64, text: String) {
         }
         let ok = matches!(res, Ok(true));
         let settled = store::note_settle(&key, gen, ok);
-        if ok {
-            // 编辑期间被跳过的重建在此兜底补上（TS 保存成功后 `renderMatches()`；失败不换，保留「保存失败」提示）
-            store::apply_deferred_row();
+        if ok && settled.latest {
+            sto(|s| {
+                s.note_drafts.update(|drafts| {
+                    if drafts.get(&key) == Some(&job.1) {
+                        drafts.remove(&key);
+                    }
+                })
+            });
+            if editing_note_key().as_deref() != Some(&key) {
+                store::apply_deferred_row();
+                if book(|b| b.detail_dirty.remove(&key)) {
+                    sto(|s| {
+                        s.details.update(|details| {
+                            details.remove(&key);
+                        })
+                    });
+                }
+            }
         }
         match settled.next {
             Some(next) => job = next,
@@ -380,9 +396,24 @@ async fn send_note(key: String, gen: u64, text: String) {
 }
 
 /// 笔记栏（`.match-detail-col.match-note-wrap`）。
-fn note_editor(tr: Tr, row: &MatchPageRow, key: String) -> impl IntoView {
+fn note_editor(
+    tr: Tr,
+    row: &MatchPageRow,
+    detail: &MatchDetailReply,
+    key: String,
+) -> impl IntoView {
     let archived = row.archived.unwrap_or(false);
-    let initial = note_text(&key, row);
+    let initial = sto(|s| s.note_drafts.with_untracked(|d| d.get(&key).cloned()))
+        .unwrap_or_else(|| note_text(&key, detail));
+    let draft_key = key.clone();
+    let on_input = move |ev| {
+        let value = event_target_value(&ev);
+        sto(|s| {
+            s.note_drafts.update(|drafts| {
+                drafts.insert(draft_key.clone(), value);
+            })
+        });
+    };
     let hint_key = key.clone();
     let on_blur = move |ev: web_sys::FocusEvent| {
         if archived {
@@ -422,6 +453,7 @@ fn note_editor(tr: Tr, row: &MatchPageRow, key: String) -> impl IntoView {
                 placeholder=placeholder
                 readonly=archived
                 prop:value=initial
+                on:input=on_input
                 on:blur=on_blur
             ></textarea>
             {hint_part}
@@ -429,19 +461,155 @@ fn note_editor(tr: Tr, row: &MatchPageRow, key: String) -> impl IntoView {
     }
 }
 
-/// 一行对局的展开明细（`tr.match-detail-row`，紧跟在对局行之后、同 `data-match-key`）。
+/// 新快照或脏键使明细、回放以及它们的在途回包一并失效；聚焦中的笔记延后到保存后更新。
+pub(super) fn invalidate(rows: &[Row], dirty: &[String], reset: bool, editing: Option<&str>) {
+    let live: HashSet<&str> = rows.iter().map(|r| r.record_key.as_str()).collect();
+    let mut deferred = None;
+    sto(|s| {
+        s.details.update(|details| {
+            details.retain(|key, detail| {
+                if !live.contains(key.as_str()) {
+                    return false;
+                }
+                if reset || dirty.contains(key) {
+                    if editing == Some(key.as_str()) && matches!(detail, Detail::Ready(_)) {
+                        deferred = Some(key.clone());
+                    } else {
+                        return false;
+                    }
+                }
+                true
+            })
+        });
+        s.board.update(|board| {
+            if reset {
+                board.retain_rows(&[]);
+            } else {
+                board.retain_rows(rows);
+                for key in dirty {
+                    board.remove(key);
+                }
+            }
+        });
+        s.steps.update(|steps| {
+            steps.retain(|(key, _)| live.contains(key.as_str()) && !reset && !dirty.contains(key))
+        });
+    });
+    book(|b| {
+        b.detail_dirty.retain(|key| live.contains(key.as_str()));
+        if let Some(key) = deferred {
+            b.detail_dirty.insert(key);
+        }
+    });
+    if sto(|s| {
+        s.playing.with_untracked(|p| {
+            p.as_ref()
+                .is_some_and(|k| reset || !live.contains(k.as_str()) || dirty.contains(k))
+        })
+    }) {
+        replay::stop_play();
+    }
+}
+
+fn load_detail(key: String) {
+    let needed = sto(|s| {
+        s.expanded.with_untracked(|e| e.contains(&key))
+            && s.rows
+                .with_untracked(|rows| rows.iter().any(|r| r.record_key == key))
+            && !s.details.with_untracked(|d| d.contains_key(&key))
+    });
+    if !needed {
+        return;
+    }
+    let gen = book(|b| {
+        b.detail_gen += 1;
+        b.detail_gen
+    });
+    sto(|s| {
+        s.details.update(|d| {
+            d.insert(key.clone(), Detail::Loading { gen });
+        })
+    });
+    spawn_local(async move {
+        let result = reply(
+            bridge::cmd_reply::<_, MatchDetailReply>("get-match-detail", &KeyArgs { key: &key })
+                .await,
+        );
+        let current = sto(|s| {
+            s.details.with_untracked(
+                |d| matches!(d.get(&key), Some(Detail::Loading { gen: g }) if *g == gen),
+            )
+        });
+        if !current {
+            return;
+        }
+        let value = match result {
+            Ok(detail) => {
+                store::acknowledge_note(&key, detail.note.as_deref().unwrap_or_default());
+                Detail::Ready(Arc::new(detail))
+            }
+            Err(error) => {
+                bridge::report_error("get-match-detail", &error);
+                Detail::Error
+            }
+        };
+        sto(|s| {
+            s.details.update(|d| {
+                d.insert(key, value);
+            })
+        });
+    });
+}
+
+/// 收起行没有重型明细；展开后按稳定键请求，并让每次打开拥有独立代次。
 pub(super) fn detail_row(env: Env, row: Row, key: String) -> impl IntoView {
     let tr = env.tr;
-    let m = &row.record;
-    let deck = deck_label(tr, m).map(|name| view! { <div class="match-deck-name">{name}</div> });
+    let read_key = key.clone();
+    let detail = Memo::new(move |_| sto(|s| s.details.with(|d| d.get(&read_key).cloned())));
+    let request_key = key.clone();
+    Effect::new(move |_| {
+        if detail.get().is_none() {
+            load_detail(request_key.clone());
+        }
+    });
+    let attr_key = row.record_key.clone();
+    let content = move || match detail.get() {
+        Some(Detail::Ready(data)) => {
+            untrack(|| detail_body(env, row.clone(), data, key.clone())).into_any()
+        }
+        Some(Detail::Error) => {
+            let retry_key = key.clone();
+            view! { <div role="alert" class="hint err">
+                {tr.get("matches.detail.failed")}
+                <button type="button" class="btn secondary" on:click=move |_| {
+                    sto(|s| s.details.update(|d| { d.remove(&retry_key); }));
+                }>{tr.get("act.retry")}</button>
+            </div> }
+            .into_any()
+        }
+        _ => view! { <p class="hint" role="status">{tr.get("matches.detail.loading")}</p> }
+            .into_any(),
+    };
+    view! {
+        <tr class="match-detail-row" data-match-key=attr_key>
+            <td colspan=move || super::table::visible_columns().to_string() class="match-detail" on:click=|ev: web_sys::MouseEvent| ev.stop_propagation()>{content}</td>
+        </tr>
+    }
+}
+
+fn detail_body(env: Env, row: Row, data: DetailRow, key: String) -> impl IntoView {
+    let tr = env.tr;
+    let m = data.as_ref();
+    let deck = deck_label(tr, m, row.game_type.as_deref())
+        .map(|name| view! { <div class="match-deck-name">{name}</div> });
     let (format_line, coin_line) = meta_lines(tr, m);
     let format_line = format_line.map(|text| view! { <div class="match-format-line">{text}</div> });
     let coin_line = coin_line.map(|text| view! { <div class="match-format-line">{text}</div> });
-    let mulligan = row
+    let mulligan = data
         .mulligan_view
         .as_ref()
         .and_then(|vm| mulligan_view(tr, vm));
-    let timeline = replay::timeline(tr, &row, &key);
+    let timeline = replay::timeline(tr, &data, &key);
     let import = m
         .opp_played
         .as_ref()
@@ -450,21 +618,14 @@ pub(super) fn detail_row(env: Env, row: Row, key: String) -> impl IntoView {
     let export = export_button(tr, key.clone());
     // 逐回合复盘（WP-4E / F1-10）：只有带来源键的战绩才可能存过本局 Power.log 片段
     let board_toggle = m
-        .source_key
-        .is_some()
+        .has_replay_source
         .then(|| board_replay::toggle_button(tr, key.clone()));
     let board = board_replay::section(tr, key.clone());
     let my_played = replay::played_list(tr, m.my_played.as_deref().unwrap_or_default());
     let opp_played = replay::played_list(tr, m.opp_played.as_deref().unwrap_or_default());
-    let note = note_editor(tr, &row, key.clone());
+    let note = note_editor(tr, &row, m, key.clone());
     view! {
-        <tr class="match-detail-row" data-match-key=key>
-            // 明细内点击不触发行折叠
-            <td
-                colspan=TABLE_COLS
-                class="match-detail"
-                on:click=|ev: web_sys::MouseEvent| ev.stop_propagation()
-            >
+        <div class="match-detail-content">
                 {deck}
                 {format_line}
                 {coin_line}
@@ -483,8 +644,7 @@ pub(super) fn detail_row(env: Env, row: Row, key: String) -> impl IntoView {
                     </div>
                     {note}
                 </div>
-            </td>
-        </tr>
+        </div>
     }
 }
 
@@ -517,37 +677,33 @@ mod tests {
     #[test]
     fn deck_label_follows_display_deck_name() {
         let tr = tr();
-        let named = MatchRecord {
+        let named = MatchDetailReply {
             deck_name: Some("  快攻  ".into()),
-            ..MatchRecord::default()
+            ..MatchDetailReply::default()
         };
-        assert_eq!(deck_label(tr, &named).as_deref(), Some("快攻"));
-        let arena = MatchRecord {
-            game_type: Some("GT_ARENA".into()),
-            ..MatchRecord::default()
-        };
-        assert_eq!(deck_label(tr, &arena).as_deref(), Some("竞技场"));
-        let ranked = MatchRecord {
-            game_type: Some("GT_RANKED".into()),
-            ..MatchRecord::default()
-        };
-        assert_eq!(deck_label(tr, &ranked), None, "无名字且非竞技场不占行");
+        assert_eq!(deck_label(tr, &named, None).as_deref(), Some("快攻"));
+        let unnamed = MatchDetailReply::default();
+        assert_eq!(
+            deck_label(tr, &unnamed, Some("GT_ARENA")).as_deref(),
+            Some("竞技场")
+        );
+        assert_eq!(deck_label(tr, &unnamed, Some("GT_RANKED")), None);
     }
 
     #[test]
     fn meta_lines_skip_unknown_format() {
         let tr = tr();
-        let m = MatchRecord {
+        let m = MatchDetailReply {
             format_type: Some("FT_WILD".into()),
             coin_play: Some(CoinPlay::Coin),
-            ..MatchRecord::default()
+            ..MatchDetailReply::default()
         };
         let (format, coin) = meta_lines(tr, &m);
         assert_eq!(format.as_deref(), Some("赛制：狂野"));
         assert_eq!(coin.as_deref(), Some("先后手：后手"));
-        let unknown = MatchRecord {
+        let unknown = MatchDetailReply {
             format_type: Some("FT_UNKNOWN".into()),
-            ..MatchRecord::default()
+            ..MatchDetailReply::default()
         };
         assert_eq!(meta_lines(tr, &unknown), (None, None));
     }
@@ -570,12 +726,9 @@ mod tests {
 
     #[test]
     fn note_text_prefers_session_override() {
-        let row = MatchPageRow {
-            record: MatchRecord {
-                note: Some("旧".into()),
-                ..MatchRecord::default()
-            },
-            ..MatchPageRow::default()
+        let row = MatchDetailReply {
+            note: Some("旧".into()),
+            ..MatchDetailReply::default()
         };
         assert_eq!(note_text("detail-test-key", &row), "旧");
         sto(|s| {
@@ -703,12 +856,9 @@ mod tests {
     fn note_remount_keeps_generation_in_store() {
         // 走 store 入口（与 save_note / send_note 同一路径）：笔记栏收起再展开不带任何状态，代次与在途都在 store
         let key = "detail-note-remount";
-        let row = MatchPageRow {
-            record: MatchRecord {
-                note: Some("记录".into()),
-                ..MatchRecord::default()
-            },
-            ..MatchPageRow::default()
+        let row = MatchDetailReply {
+            note: Some("记录".into()),
+            ..MatchDetailReply::default()
         };
         let (a, _) = store::note_begin(key, "A".into()).expect("立刻发出");
         assert_eq!(store::note_hint(key), NoteHint::Saving);

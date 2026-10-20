@@ -4,9 +4,9 @@
 //!
 //! - 五个 facet 下拉（模式 / 我方职业 / 对手职业 / 赛制 / 月份）的选项读宿主 `summary.filterOptions`
 //!   （「全集 ∪ 选中值」，宿主算好）；筛选刚变、新摘要未到时沿用上一份，当前值不在里面就补进去（R-05）；
-//! - 结果 / 先后手 / 时长三个是固定选项；
+//! - 结果 / 先后手 / 时长 / 段位是固定选项；
 //! - 对手名 / 笔记两个文本框去抖 280 ms、Enter 立即生效（R-21）；
-//! - 「含归档」是统计范围，不是第十一个筛选：不进 `query`、「清除筛选」不动它（D4）。
+//! - 「含归档」是统计范围：不进 `query`、「清除筛选」不动它（D4）。
 //!
 //! 任何一项变化都走 [`bump_filters`] → [`fetch::bump`]（清缓存、骨架、分页与摘要并行重拉）：同 TS `bumpMatchFilters`
 //! 读 DOM 当前值，没提交的文本筛选随这一次一起生效（NEW-hmui-b2-05）。
@@ -35,7 +35,7 @@ thread_local! {
 /// 下拉一项：（值, 文案）。
 type Opt = (String, String);
 
-/// 固定选项的下拉（`refreshMatchFilters` 里结果 / 先后手 / 时长三段）。
+/// 固定选项的下拉。
 fn static_opts(tr: Tr, field: QField) -> Vec<Opt> {
     let pairs: &[(&str, &str)] = match field {
         QField::Result => &[
@@ -48,6 +48,16 @@ fn static_opts(tr: Tr, field: QField) -> Vec<Opt> {
             ("", "matches.filter.all"),
             ("play", "matches.filter.play"),
             ("coin", "matches.filter.coin"),
+        ],
+        QField::RankTier => &[
+            ("", "matches.filter.all"),
+            ("bronze", "rank.bronze"),
+            ("silver", "rank.silver"),
+            ("gold", "rank.gold"),
+            ("platinum", "rank.platinum"),
+            ("diamond", "rank.diamond"),
+            ("legend", "matches.filter.legend"),
+            ("unknown", "matches.filter.unknownRank"),
         ],
         _ => &[
             ("", "matches.filter.all"),
@@ -106,7 +116,9 @@ fn filter_select(
     let options = move || {
         let selected = current();
         let opts = match field {
-            QField::Result | QField::CoinPlay | QField::Duration => static_opts(tr, field),
+            QField::Result | QField::CoinPlay | QField::Duration | QField::RankTier => {
+                static_opts(tr, field)
+            }
             _ => facet_opts(tr, field, &selected),
         };
         opts.into_iter()
@@ -242,7 +254,7 @@ fn text_filter(
     }
 }
 
-/// 清除筛选：十个控件置空并重拉；没有可清的就不动（页头 ghost 与空态里的那颗共用）。
+/// 清除筛选：控件置空并重拉；没有可清的就不动（页头 ghost 与空态里的那颗共用）。
 pub(super) fn clear_filters(ctx: AppCtx) {
     let dirty = sto(|s| {
         s.query.with_untracked(MatchQuery::any_active)
@@ -255,7 +267,11 @@ pub(super) fn clear_filters(ctx: AppCtx) {
     clear_text_timer(QField::OppName);
     clear_text_timer(QField::Note);
     sto(|s| {
-        s.query.set(MatchQuery::default());
+        let sort = s.query.with_untracked(|q| q.sort);
+        s.query.set(MatchQuery {
+            sort,
+            ..MatchQuery::default()
+        });
         s.opp_text.set(String::new());
         s.note_text.set(String::new());
     });
@@ -342,6 +358,7 @@ pub(super) fn filter_card(env: Env) -> impl IntoView {
                         QField::FormatType,
                     )}
                     {filter_select(env, "match-filter-month", "matches.filter.month", QField::Month)}
+                    {filter_select(env, "match-filter-rank", "matches.filter.rank", QField::RankTier)}
                     {filter_select(
                         env,
                         "match-filter-coinplay",
@@ -424,6 +441,13 @@ mod tests {
         assert_eq!(values, vec!["", "WON", "LOST", "TIED"]);
         assert_eq!(static_opts(tr, QField::Duration).len(), 4);
         assert_eq!(static_opts(tr, QField::CoinPlay)[0].1, "全部");
+        assert_eq!(
+            static_opts(tr, QField::RankTier)
+                .iter()
+                .map(|(v, _)| v.as_str())
+                .collect::<Vec<_>>(),
+            ["", "bronze", "silver", "gold", "platinum", "diamond", "legend", "unknown"]
+        );
     }
 
     #[test]

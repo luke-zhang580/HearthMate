@@ -1,20 +1,12 @@
-//! 数据拉取（对照 `appMatches.ts` 的 `maybeRefetchMatches` / `bumpMatchFilters` / `scheduleMatchesRetry` /
-//! `refetchMatchesIfStale`、`appMatches/filters.ts` 的 `refreshMatchSummary`、`paging.ts` 的「加载更早」、
-//! `archiveOverview.ts` 的 `refreshArchiveSummary`）。
-//!
-//! 口径照 TS：分页请求按（理由|主播模式|筛选键）去重、同（主播模式|筛选键）在途时非强制调用跳过（R-26）；
-//! 序号丢弃乱序旧响应；版本号刷新在同一范围内合并保住已翻出的更早页（D1-17）；失败退避 1 s 起翻倍、
-//! 封顶 30 s；本页不可见（别的页签 / 主窗藏进托盘）时版本号与终局刷新只标脏，切回再拉（IR2-H-05）。
-//! 摘要按筛选键去重与退避，失败时保留同键旧摘要（IR2-A-01）。
-//!
-//! 与 TS 的差异：TS 在应用启动时就拉首页（不论在哪个页签）；WASM 主窗只在本页挂载后才拉——本页不在时
-//! 没有组件订阅帧，`matchesRevision` 的变化由进页时与 [`Book::seen_rev`] 对比补上。
+//! 战绩列表按持久化 revision 单飞刷新；修订期间继续累积目标版本。
+//! 同一分页接口返回快照或窗口增量，旧页必须绑定已应用版本，失效时整体换成新快照。
+//! 明细与回放按脏键失效，摘要按筛选键合并在途请求，失败沿用现有退避。
 
+use crate::app::MainMatchSummary as MatchSummary;
 use std::sync::Arc;
 use std::time::Duration;
 
 use hm_contract::ipc::{ArchiveSummaryReply, IpcReply, MatchPageReply};
-use hm_contract::types::MatchSummary;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
@@ -27,7 +19,6 @@ use crate::app::{AppCtx, MainState, Tab};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
-use crate::tree_de;
 
 /* ───────────────────────── 请求形状（TS `IPC_ARG_NAMES`） ───────────────────────── */
 
@@ -46,14 +37,19 @@ struct FilterQuery<'a> {
     include_archived: bool,
 }
 
-/// 分页查询：偏移 / 条数 / 游标（R-28）+ 筛选 + 统计范围。
+/// 分页查询：初始快照、已加载窗口的增量或绑定版本的更早页。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PageQuery<'a> {
-    offset: usize,
     limit: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     before: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base_revision: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    since_revision: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    oldest_key: Option<&'a str>,
     #[serde(flatten)]
     filter: &'a MatchQuery,
     include_archived: bool,
@@ -76,8 +72,6 @@ pub(super) fn reply<T>(res: Result<IpcReply<T>, BridgeError>) -> Result<T, Bridg
 pub(super) struct FetchFrame {
     pub(super) ready: bool,
     pub(super) streamer: bool,
-    /// `game.result`（终局边沿触发刷新）
-    pub(super) result: String,
     pub(super) revision: i64,
 }
 
@@ -86,7 +80,6 @@ impl FetchFrame {
         state.map_or_else(Self::default, |s| Self {
             ready: true,
             streamer: s.settings.streamer_mode,
-            result: s.game.result.clone().unwrap_or_default(),
             revision: s.matches_revision,
         })
     }
@@ -118,6 +111,7 @@ struct FetchPlan {
     flight_key: String,
     /// 切入主播模式而缓存不是脱敏的：发请求前先清空（隐私边界）
     clear: bool,
+    since_revision: Option<u64>,
 }
 
 impl Book {
@@ -129,53 +123,48 @@ impl Book {
         visible: bool,
         filter_key: &str,
     ) -> Option<FetchPlan> {
-        let entered_terminal = !f.result.is_empty() && f.result != self.last_result;
-        self.last_result.clone_from(&f.result);
+        self.target_rev = self.target_rev.max(f.revision.max(0) as u64);
         let mode_changed = self.last_streamer != Some(f.streamer);
         self.last_streamer = Some(f.streamer);
-        // 初始一次、主播模式切换一次、每局首次进入终局一次
-        if !force && self.loaded && !mode_changed && !entered_terminal {
+        let flight_key = format!("{}|{filter_key}", u8::from(f.streamer));
+        let same_scope = self.loaded && self.cache_scope.as_deref() == Some(flight_key.as_str());
+        let pending = !same_scope || self.applied_rev.is_none_or(|r| r < self.target_rev);
+        if !force && !pending {
             return None;
         }
-        // 不可见时版本号与终局刷新只标脏；首拉与隐私边界照常（IR2-H-05）
         if self.loaded && !mode_changed && !visible {
             self.stale = true;
             return None;
         }
+        // 强制重试也不打断同范围在途请求；最新 revision 已记入 target_rev。
+        if self.in_flight.as_deref() == Some(flight_key.as_str()) {
+            return None;
+        }
         self.stale = false;
-        let reason = if force {
-            format!("force:{}", f.revision)
-        } else if !self.loaded {
-            "initial".to_owned()
-        } else if mode_changed {
-            "privacy".to_owned()
-        } else {
-            format!("result:{}", f.result)
-        };
-        let streamer_bit = u8::from(f.streamer);
-        let key = format!("{reason}|{streamer_bit}|{filter_key}");
-        if key == self.key {
-            return None;
-        }
-        let flight_key = format!("{streamer_bit}|{filter_key}");
-        if !force && self.in_flight.as_deref() == Some(flight_key.as_str()) {
-            return None;
-        }
-        self.key = key;
         self.fetch_seq += 1;
         self.in_flight = Some(flight_key.clone());
+        let clear = f.streamer && self.cache_streamer != Some(true);
+        if clear {
+            // 旧内容随隐私切换清空，不能再把旧 scope / revision 当作有效缓存。
+            // 请求未回就切回原模式时必须重新取快照，并让旧请求代次失效。
+            self.loaded = false;
+            self.cache_scope = None;
+            self.applied_rev = None;
+        }
         Some(FetchPlan {
             seq: self.fetch_seq,
             streamer: f.streamer,
             filter_key: filter_key.to_owned(),
             flight_key,
-            clear: f.streamer && self.cache_streamer != Some(true),
+            clear,
+            since_revision: same_scope.then_some(self.applied_rev).flatten(),
         })
     }
 
     /// 摘要请求占键：同键在途则跳过，否则返回本次序号（`beginMatchSummaryReq`）。
     fn begin_summary(&mut self, key: &str) -> Option<u64> {
         if self.summary_in_flight.as_deref() == Some(key) {
+            self.summary_pending = true;
             return None;
         }
         self.summary_seq += 1;
@@ -211,13 +200,10 @@ fn summary_failed_for(failed_key: &str, key: &str) -> bool {
 /// `visibilitychange` 三处调用）。
 pub(super) fn install(ctx: AppCtx) {
     let frame = Memo::new(move |_| ctx.state.with(|s| FetchFrame::of(s.as_deref())));
-    Effect::new(move |prev: Option<bool>| {
-        let f = frame.get();
-        if !f.ready {
-            return prev.unwrap_or(false);
+    Effect::new(move |_| {
+        if frame.get().ready {
+            maybe_refetch(ctx, false);
         }
-        on_frame(ctx, &f, prev != Some(true));
-        true
     });
     let visibility = window_event_listener_untyped("visibilitychange", move |_| {
         if !doc_hidden() && book(|b| b.stale) {
@@ -225,16 +211,6 @@ pub(super) fn install(ctx: AppCtx) {
         }
     });
     on_cleanup(move || visibility.remove());
-}
-
-/// 一帧到达：版本号变了强制重拉；进页时有攒下的刷新（不在本页期间版本号涨过 / 标过脏）也强制。
-fn on_frame(ctx: AppCtx, f: &FetchFrame, first: bool) {
-    let force = book(|b| {
-        let changed = b.seen_rev.is_some_and(|r| r != f.revision);
-        b.seen_rev = Some(f.revision);
-        changed || (first && b.stale)
-    });
-    maybe_refetch(ctx, force);
 }
 
 /// `maybeRefetchMatches(force)`。
@@ -251,96 +227,94 @@ pub(super) fn maybe_refetch(ctx: AppCtx, force: bool) {
     };
     if plan.clear {
         // 隐私边界优先：切入主播模式后，在脱敏回包到达前绝不保留旧的真实 BattleTag
-        sto(|s| s.rows.set(Arc::new(Vec::new())));
+        sto(|s| {
+            s.rows.set(Arc::new(Vec::new()));
+            s.details.update(|d| d.clear());
+            s.board.maybe_update(|b| b.retain_rows(&[]));
+        });
     }
     spawn_local(fetch_first_page(ctx, plan, q, archived));
 }
 
 async fn fetch_first_page(ctx: AppCtx, plan: FetchPlan, q: MatchQuery, archived: bool) {
+    let oldest = sto(|s| s.rows.with_untracked(|r| r.first().map(|row| row_key(row))));
     let args = QueryArgs {
         query: PageQuery {
-            offset: 0,
             limit: PAGE_SIZE,
             before: None,
+            base_revision: None,
+            since_revision: plan.since_revision,
+            oldest_key: plan.since_revision.and(oldest.as_deref()),
             filter: &q,
             include_archived: archived,
         },
     };
-    let res =
-        reply(bridge::cmd_reply_with("get-match-page", &args, tree_de::match_page_reply).await);
-    let current = book(|b| b.fetch_seq == plan.seq);
+    let res = reply(bridge::cmd_reply::<_, MatchPageReply>("get-match-page", &args).await);
+    let current = book(|b| b.fetch_seq == plan.seq)
+        && FetchFrame::now(ctx).streamer == plan.streamer
+        && store::current_filter_key() == plan.filter_key;
+    let mut accepted = false;
     match res {
-        Ok(page) => {
-            let same_scope = FetchFrame::now(ctx).streamer == plan.streamer
-                && store::current_filter_key() == plan.filter_key;
-            if current && same_scope {
-                apply_first_page(ctx, &plan, page);
-            }
+        Ok(page) if current => {
+            apply_page(ctx, &plan, page, false);
+            accepted = true;
         }
         Err(err) if current => first_page_failed(ctx, &plan, &err),
-        Err(_) => {}
+        _ => {}
     }
-    book(|b| {
-        if b.fetch_seq == plan.seq {
-            b.in_flight = None;
-        }
-    });
+    finish_page(ctx, plan.seq, accepted);
 }
 
-fn apply_first_page(ctx: AppCtx, plan: &FetchPlan, page: MatchPageReply) {
-    let same_scope =
-        book(|b| b.loaded && b.cache_scope.as_deref() == Some(plan.flight_key.as_str()));
-    let (old, old_total, limit) = sto(|s| {
-        (
-            s.rows.get_untracked(),
-            s.total.get_untracked(),
-            s.display_limit.get_untracked(),
-        )
+fn finish_page(ctx: AppCtx, seq: u64, accepted: bool) {
+    let follow = book(|b| {
+        if b.fetch_seq != seq {
+            return false;
+        }
+        b.in_flight = None;
+        accepted && b.applied_rev.is_some_and(|r| r < b.target_rev)
     });
+    if follow {
+        maybe_refetch(ctx, false);
+    }
+}
+
+fn apply_page(ctx: AppCtx, plan: &FetchPlan, page: MatchPageReply, older: bool) {
+    let (old, limit) = sto(|s| (s.rows.get_untracked(), s.display_limit.get_untracked()));
     let fresh: Vec<Row> = page.records.into_iter().map(Arc::new).collect();
-    // 同一范围内的版本号刷新：保住「加载更早」已翻出的记录与显示上限（D1-17）
-    let merged = if same_scope {
-        store::merge_refreshed(&old, old_total, &fresh, page.total, PAGE_SIZE, |r| {
-            row_key(r)
-        })
-    } else {
-        None
-    };
-    let was_merged = merged.is_some();
-    // 笔记编辑中的那一行跳过重建（TS `matchNoteEditing`），新内容失焦保存后再换上（NEW-hmui-b2-06）
     let editing = super::detail::editing_note_key();
-    let (rows, deferred) =
-        store::reuse_unchanged(&old, merged.unwrap_or(fresh), editing.as_deref());
+    let sort = sto(|s| s.query.with_untracked(|q| q.sort));
+    let merged = store::merge_page(&old, fresh, &page.removed_keys, page.reset, sort);
+    let (rows, deferred) = store::reuse_unchanged(&old, merged, editing.as_deref());
     let total = store::total_from_page(page.total, rows.len());
     book(|b| {
         b.cache_scope = Some(plan.flight_key.clone());
         b.loaded = true;
+        b.applied_rev = Some(page.revision);
+        b.target_rev = b.target_rev.max(page.revision);
         b.cache_streamer = Some(plan.streamer);
         if let Some(timer) = b.retry_timer.take() {
             timer.clear();
         }
         b.retry_delay_ms = RETRY_BASE_MS;
-        b.key.clear();
         b.deferred_row = deferred;
     });
-    // 逐回合复盘缓存只留当前记录里的键（数据清空 / 换了一代数据时连在途回包一起作废，审阅 A07）
-    sto(|s| s.board.maybe_update(|b| b.retain_rows(&rows)));
+    super::detail::invalidate(&rows, &page.removed_keys, page.reset, editing.as_deref());
     sto(|s| {
         s.rows.set(Arc::new(rows));
         s.total.set(total);
-        // 勾了「含归档」时宿主不再回报归档局数（范围内已含），保留上一次问到的
         if page.archived.is_some() {
             s.archived.set(page.archived);
         }
-        s.display_limit.set(if was_merged {
-            limit.max(PAGE_SIZE)
-        } else {
+        s.display_limit.set(if page.reset {
             PAGE_SIZE
+        } else if older {
+            limit + DISPLAY_STEP
+        } else {
+            limit.max(PAGE_SIZE)
         });
         s.load_error.set(false);
         s.loading.set(false);
-        // 统计卡片的自拉取数据（原型矩阵）跟着重拉（TS 在这里调 refreshArchetypeMatrix）
-        s.rev.update(|r| *r += 1);
+        s.rev.set(page.revision);
     });
     refresh_summary();
     refresh_archive(ctx);
@@ -352,7 +326,6 @@ fn first_page_failed(ctx: AppCtx, plan: &FetchPlan, err: &BridgeError) {
         bridge::report_error("get-match-page", err);
     }
     book(|b| {
-        b.key.clear();
         b.loaded = false;
         if plan.streamer {
             b.cache_streamer = Some(true);
@@ -413,12 +386,16 @@ pub(super) fn bump(ctx: AppCtx) {
         b.summary_seq += 1;
         b.summary_in_flight = None;
         b.fetch_seq += 1;
-        b.key.clear();
         b.loaded = false;
+        b.applied_rev = None;
+        b.in_flight = None;
+        b.summary_pending = false;
         summary_failed_for(&b.summary_failed_key, &key)
     });
     sto(|s| {
         s.rows.set(Arc::new(Vec::new()));
+        s.details.update(|d| d.clear());
+        s.board.maybe_update(|b| b.retain_rows(&[]));
         s.total.set(0);
         // 新筛选键还没有摘要：界面走「加载中」骨架，不拿旧筛选的数字顶（IR2-A-01）；切回刚失败过的键则写
         // 「统计暂不可用，正在重试」（失败态按键现算，TS `matchSummaryFailed`）
@@ -447,14 +424,25 @@ pub(super) fn refresh_summary() {
                 include_archived: archived,
             },
         };
-        let res = reply(bridge::cmd_reply::<_, MatchSummary>("get-match-summary", &args).await);
+        let res = reply(
+            bridge::cmd_reply_with("get-match-summary", &args, crate::tree_de::match_summary).await,
+        );
         let accept = book(|b| b.summary_seq == seq) && key == store::current_filter_key();
         match res {
             Ok(summary) if accept => apply_summary(summary),
             Err(err) if accept => summary_failed(&key, &err),
             _ => {}
         }
-        book(|b| b.settle_summary(seq));
+        let again = book(|b| {
+            if b.summary_seq != seq {
+                return false;
+            }
+            b.settle_summary(seq);
+            std::mem::take(&mut b.summary_pending)
+        });
+        if again {
+            refresh_summary();
+        }
     });
 }
 
@@ -537,60 +525,66 @@ pub(super) async fn load_older(ctx: AppCtx, tr: Tr) {
         return;
     }
     let streamer = FetchFrame::now(ctx).streamer;
-    let seq = book(|b| b.fetch_seq);
     let (q, archived) = store::current_query();
     let filter_key = store::filter_key(&q, archived);
+    let flight_key = format!("{}|{filter_key}", u8::from(streamer));
+    let Some((seq, base_revision)) = book(|b| {
+        if b.in_flight.is_some() {
+            return None;
+        }
+        let revision = b.applied_rev?;
+        b.fetch_seq += 1;
+        b.in_flight = Some(flight_key.clone());
+        Some((b.fetch_seq, revision))
+    }) else {
+        return;
+    };
+    let plan = FetchPlan {
+        seq,
+        streamer,
+        filter_key,
+        flight_key,
+        clear: false,
+        since_revision: None,
+    };
     let oldest = sto(|s| s.rows.with_untracked(|r| r.first().map(|row| row_key(row))));
     let args = QueryArgs {
         query: PageQuery {
-            offset: len,
             limit: PAGE_SIZE,
             before: oldest.as_deref(),
+            base_revision: Some(base_revision),
+            since_revision: None,
+            oldest_key: None,
             filter: &q,
             include_archived: archived,
         },
     };
-    let res =
-        reply(bridge::cmd_reply_with("get-match-page", &args, tree_de::match_page_reply).await);
+    let res = reply(bridge::cmd_reply::<_, MatchPageReply>("get-match-page", &args).await);
+    let current = book(|b| b.fetch_seq == seq)
+        && FetchFrame::now(ctx).streamer == streamer
+        && store::current_filter_key() == plan.filter_key;
     match res {
-        Ok(page) => {
-            let stale = book(|b| b.fetch_seq) != seq
-                || FetchFrame::now(ctx).streamer != streamer
-                || store::current_filter_key() != filter_key;
-            if stale {
-                return;
-            }
-            let older: Vec<Row> = page.records.into_iter().map(Arc::new).collect();
-            sto(|s| {
-                let merged = s.rows.with_untracked(|r| store::prepend_older(r, older));
-                let total = store::total_from_page(page.total, merged.len());
-                s.rows.set(Arc::new(merged));
-                s.total.set(total);
-                if page.archived.is_some() {
-                    s.archived.set(page.archived);
-                }
-                s.display_limit.update(|d| *d += DISPLAY_STEP);
-            });
-        }
-        Err(err) => {
-            // 宿主拒绝：toast + 行内双写，按钮保持可再点（R-07）
+        Ok(page) if current => apply_page(ctx, &plan, page, true),
+        Err(err) if current => {
             bridge::report_error("get-match-page", &err);
             let dict = tr.now();
             toast(ToastKind::Err, dict.text("toast.loadMoreFailed"));
             sto(|s| {
                 s.io_msg
-                    .set(Some((IoKind::Err, dict.text("matches.loadOlderFailed"))));
+                    .set(Some((IoKind::Err, dict.text("matches.loadOlderFailed"))))
             });
         }
+        _ => {}
     }
+    finish_page(ctx, seq, current);
 }
 
 /* ───────────────────────── 归档概览（archiveOverview.ts） ───────────────────────── */
 
 /// 同一战绩版本号只拉一次（筛选 / 范围变化引起的分页重拉不再问，IR2-D-05）；失败保留上一份，版本号
 /// 记账作废，下一次分页成功时再试。
-fn refresh_archive(ctx: AppCtx) {
-    let rev = FetchFrame::now(ctx).revision;
+fn refresh_archive(_ctx: AppCtx) {
+    let rev = book(|b| b.applied_rev).unwrap_or_default();
     let seq = book(|b| {
         if b.archive_rev == Some(rev) {
             return None;
@@ -622,94 +616,55 @@ fn refresh_archive(ctx: AppCtx) {
 mod tests {
     use super::*;
 
-    fn frame(streamer: bool, result: &str, revision: i64) -> FetchFrame {
+    fn frame(streamer: bool, revision: i64) -> FetchFrame {
         FetchFrame {
             ready: true,
             streamer,
-            result: result.to_owned(),
             revision,
         }
     }
 
     #[test]
-    fn initial_fetch_then_dedupes_until_settled() {
+    fn revisions_coalesce_while_in_flight_and_never_regress() {
         let mut b = Book::default();
-        let f = frame(false, "", 1);
-        let plan = b.plan_fetch(&f, false, true, "K").expect("首拉");
-        assert_eq!(plan.seq, 1);
-        assert_eq!(plan.flight_key, "0|K");
-        assert!(!plan.clear);
-        assert_eq!(b.key, "initial|0|K");
-        assert_eq!(b.plan_fetch(&f, false, true, "K"), None, "同键不重发");
-        // 首拉成功后普通帧不再拉
+        let plan = b.plan_fetch(&frame(false, 1), false, true, "K").unwrap();
+        assert_eq!(plan.since_revision, None);
+        assert_eq!(b.plan_fetch(&frame(false, 4), true, true, "K"), None);
+        assert_eq!(b.target_rev, 4);
         b.loaded = true;
-        b.key.clear();
+        b.cache_scope = Some("0|K".into());
+        b.applied_rev = Some(2);
         b.in_flight = None;
-        assert_eq!(b.plan_fetch(&f, false, true, "K"), None);
+        let next = b.plan_fetch(&frame(false, 1), false, true, "K").unwrap();
+        assert_eq!(next.since_revision, Some(2));
+        assert_eq!(b.target_rev, 4);
+        b.in_flight = None;
+        b.applied_rev = Some(4);
+        assert!(b.plan_fetch(&frame(false, 3), false, true, "K").is_none());
     }
 
     #[test]
-    fn force_and_terminal_edges_follow_ts() {
+    fn invisible_revision_waits_but_privacy_starts_a_snapshot() {
         let mut b = Book {
             loaded: true,
+            cache_scope: Some("0|K".into()),
+            applied_rev: Some(1),
             last_streamer: Some(false),
             ..Book::default()
         };
-        let plan = b
-            .plan_fetch(&frame(false, "", 7), true, true, "K")
-            .expect("强制");
-        assert_eq!(b.key, "force:7|0|K");
-        assert_eq!(
-            b.plan_fetch(&frame(false, "", 7), true, true, "K"),
-            None,
-            "同一版本号的强制重拉在途不重发"
-        );
-        assert_eq!(plan.seq, b.fetch_seq);
-        // 进入终局：一局一次
-        b.key.clear();
-        b.in_flight = None;
-        assert!(b
-            .plan_fetch(&frame(false, "WON", 7), false, true, "K")
-            .is_some());
-        b.key.clear();
-        b.in_flight = None;
-        assert_eq!(
-            b.plan_fetch(&frame(false, "WON", 7), false, true, "K"),
-            None
-        );
-    }
-
-    #[test]
-    fn invisible_refresh_only_marks_stale_but_privacy_always_fetches() {
-        let mut b = Book {
-            loaded: true,
-            last_streamer: Some(false),
-            ..Book::default()
-        };
-        assert_eq!(b.plan_fetch(&frame(false, "", 3), true, false, "K"), None);
-        assert!(b.stale, "不可见时只标脏（IR2-H-05）");
-        let plan = b
-            .plan_fetch(&frame(true, "", 3), false, false, "K")
-            .expect("主播模式切换照常拉");
-        assert!(plan.clear, "缓存不是脱敏的：先清空");
-        assert!(!b.stale);
-        assert_eq!(b.key, "privacy|1|K");
-    }
-
-    #[test]
-    fn non_force_skips_same_flight_key() {
-        let mut b = Book {
-            in_flight: Some("0|K".to_owned()),
-            ..Book::default()
-        };
-        assert_eq!(
-            b.plan_fetch(&frame(false, "", 1), false, true, "K"),
-            None,
-            "筛选变更后的普通渲染不再多发一次同筛选全量（R-26）"
-        );
-        assert!(b
-            .plan_fetch(&frame(false, "", 1), true, true, "K")
-            .is_some());
+        assert!(b.plan_fetch(&frame(false, 3), false, false, "K").is_none());
+        assert!(b.stale);
+        let plan = b.plan_fetch(&frame(true, 3), false, false, "K").unwrap();
+        assert!(plan.clear);
+        assert_eq!(plan.since_revision, None);
+        assert!(!b.loaded);
+        assert_eq!(b.applied_rev, None);
+        let returned = b
+            .plan_fetch(&frame(false, 3), false, true, "K")
+            .expect("主播快照未回就切回：旧缓存已清，仍须取普通模式快照");
+        assert!(returned.seq > plan.seq, "主播模式的在途回包失效");
+        assert_eq!(returned.since_revision, None);
+        assert_eq!(returned.flight_key, "0|K");
     }
 
     #[test]
@@ -758,15 +713,18 @@ mod tests {
         };
         let args = QueryArgs {
             query: PageQuery {
-                offset: 200,
                 limit: PAGE_SIZE,
                 before: Some("k"),
+                base_revision: Some(7),
+                since_revision: None,
+                oldest_key: None,
                 filter: &q,
                 include_archived: true,
             },
         };
         let v = serde_json::to_value(&args).expect("序列化");
-        assert_eq!(v["query"]["offset"], 200);
+        assert_eq!(v["query"]["baseRevision"], 7);
+        assert!(v["query"].get("sinceRevision").is_none());
         assert_eq!(v["query"]["before"], "k");
         assert_eq!(v["query"]["gameType"], "GT_RANKED");
         assert_eq!(v["query"]["coinPlay"], "");

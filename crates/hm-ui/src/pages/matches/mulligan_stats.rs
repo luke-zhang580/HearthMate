@@ -220,7 +220,7 @@ fn row_view(tr: Tr, row: CardRowModel, min_sample: i64) -> impl IntoView {
 
 /// 留牌统计卡（index.html `#matches-mulligan` 1:1）。
 #[component]
-pub(crate) fn MulliganStatsCard() -> impl IntoView {
+pub(crate) fn MulliganStatsCard() -> AnyView {
     let tr = use_app().tr;
     let mc = expect_context::<MatchesCtx>();
     let selected = RwSignal::new(SELECTED.with_borrow(Clone::clone));
@@ -330,6 +330,7 @@ pub(crate) fn MulliganStatsCard() -> impl IntoView {
             <p class="hint" data-i18n="matches.mulligan.note">{tr.t("matches.mulligan.note")}</p>
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]

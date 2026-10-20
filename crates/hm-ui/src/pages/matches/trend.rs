@@ -13,11 +13,11 @@
 //! 兄弟节点搬进去），柱图容器补 `position:relative` / `role=img` / `aria-label`；没有柱时刻度容器留在
 //! `.axis` 之后（空，同 TS 首屏）。
 
-use hm_contract::types::{
-    MatchMonthTrendVM, MatchRankSeriesVM, MatchSummary, RankLabelVM, RankTier,
-};
+use crate::app::MainMatchSummary as MatchSummary;
+use hm_contract::types::{MatchMonthTrendVM, MatchRankSeriesVM, RankLabelVM, RankTier};
 use leptos::prelude::*;
 
+use super::chart_table;
 use super::sparkline::sparkline;
 use super::MatchesCtx;
 use crate::app::use_app;
@@ -328,11 +328,102 @@ fn legend_item(class: &'static str, key: &'static str, tr: Tr) -> impl IntoView 
     }
 }
 
+fn trend_tables(tr: Tr, lang: &str, summary: &MatchSummary) -> AnyView {
+    let months = summary
+        .month_trend
+        .as_ref()
+        .filter(|m| !m.bars.is_empty())
+        .map(|m| {
+            let rows = m
+                .bars
+                .iter()
+                .map(|b| {
+                    vec![
+                        b.ym.clone(),
+                        b.w.to_string(),
+                        b.l.to_string(),
+                        b.tied.to_string(),
+                        b.total.to_string(),
+                        format!("{}%", b.rate),
+                    ]
+                })
+                .collect();
+            chart_table::table(
+                tr,
+                tr.get("matches.trend"),
+                &[
+                    "matches.filter.month",
+                    "matches.filter.won",
+                    "matches.filter.lost",
+                    "matches.filter.tied",
+                    "matches.chartCount",
+                    "matches.chartWinRate",
+                ],
+                rows,
+                None,
+            )
+        });
+    let ranks = summary
+        .rank_series
+        .as_ref()
+        .filter(|r| !r.points.is_empty())
+        .map(|r| {
+            let rows = r
+                .points
+                .iter()
+                .map(|p| {
+                    let label = rank_label_text(tr, p.label.as_ref());
+                    vec![
+                        chart_table::time(lang, p.ts),
+                        if label.is_empty() {
+                            "—".into()
+                        } else {
+                            label
+                        },
+                    ]
+                })
+                .collect();
+            let mut notes = Vec::new();
+            if r.omitted > 0 {
+                notes.push(showing_latest(tr, r.points.len(), r.omitted));
+            }
+            if r.other_formats > 0 {
+                notes.push(other_formats_note(tr, r));
+            }
+            chart_table::table(
+                tr,
+                format!(
+                    "{} · {}",
+                    tr.get("matches.rankTrend"),
+                    format_name(tr, &r.format)
+                ),
+                &["matches.time", "matches.filter.rank"],
+                rows,
+                (!notes.is_empty()).then(|| notes.join(" · ")),
+            )
+        });
+    view! { {months} {ranks} }.into_any()
+}
+
 /// 趋势卡（index.html `.card.stats-card.matches-trend.chart` 1:1，含 `#matches-rank-chart`）。
 #[component]
-pub(crate) fn MatchesTrendCard() -> impl IntoView {
-    let tr = use_app().tr;
+pub(crate) fn MatchesTrendCard() -> AnyView {
+    let ctx = use_app();
+    let tr = ctx.tr;
     let mc = expect_context::<MatchesCtx>();
+    let table = RwSignal::new(false);
+    let tables = move || {
+        table.get().then(|| {
+            mc.summary.with(|s| {
+                s.as_ref().map(|s| {
+                    let lang = ctx.state.with(|s| {
+                        super::lang_or_default(s.as_ref().map_or("", |s| s.lang.as_str()))
+                    });
+                    trend_tables(tr, &lang, s)
+                })
+            })
+        })
+    };
     let body = Memo::new(move |_| {
         let failed = mc.summary_failed.get();
         mc.summary.with(|s| trend_body(tr, s.as_deref(), failed))
@@ -372,7 +463,8 @@ pub(crate) fn MatchesTrendCard() -> impl IntoView {
         <div class="card stats-card matches-trend chart col-12" style:display=display>
             <div class="trend-head">
                 <h2 data-i18n="matches.trend">{tr.t("matches.trend")}</h2>
-                <div class="legend">
+                {chart_table::toggle(tr, table, "matches-trend-toggle")}
+                <div class="legend" class:hidden=move || table.get()>
                     {legend_item("sw win", "matches.filter.won", tr)}
                     {legend_item("sw tie", "matches.filter.tied", tr)}
                     {legend_item("sw loss", "matches.filter.lost", tr)}
@@ -381,6 +473,7 @@ pub(crate) fn MatchesTrendCard() -> impl IntoView {
             <div
                 id="matches-trend-chart"
                 class="trend-chart cols"
+                class:hidden=move || table.get()
                 role=chart_role
                 aria-label=chart_aria
                 aria-busy=chart_busy
@@ -388,13 +481,15 @@ pub(crate) fn MatchesTrendCard() -> impl IntoView {
             >
                 {chart}
             </div>
-            <div class="axis" id="matches-trend-axis" aria-hidden="true"></div>
+            <div class="axis" id="matches-trend-axis" aria-hidden="true" class:hidden=move || table.get()></div>
             {outer_ticks}
-            <div id="matches-rank-chart" class="rank-chart" class:hidden=move || rank.with(Option::is_none)>
+            <div id="matches-rank-chart" class="rank-chart" class:hidden=move || table.get() || rank.with(Option::is_none)>
                 {move || rank.get().map(rank_view)}
             </div>
+            {tables}
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]
@@ -550,6 +645,7 @@ mod tests {
                 .map(|i| MatchRankPointVM {
                     ts: i as i64,
                     score: 20 + i as i64,
+                    label: None,
                 })
                 .collect(),
             last: Some(RankLabelVM {

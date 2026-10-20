@@ -844,7 +844,7 @@ fn head_view(m: &TableModel) -> impl IntoView {
 
 /// 原型对阵卡（index.html `#matches-archetype-matrix` 1:1）。
 #[component]
-pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
+pub(crate) fn ArchetypeMatrixCard() -> AnyView {
     let ctx = use_app();
     let tr = ctx.tr;
     let mc = expect_context::<MatchesCtx>();
@@ -1009,6 +1009,7 @@ pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
             </p>
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]

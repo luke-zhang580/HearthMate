@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use hm_contract::types::MatchRecord;
+use hm_contract::ipc::MatchPageRow;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
@@ -23,6 +23,61 @@ use crate::pages::{fmt_time, icon, t_enum};
 /// 加载骨架的行数（`fillSkeletonRows` 缺省 5 行 × 表头七列）。
 const SKELETON_ROWS: usize = 5;
 const SKELETON_COLS: usize = 7;
+
+const COLUMN_KEYS: [&str; 7] = [
+    "matches.time",
+    "matches.mode",
+    "matches.my",
+    "matches.opp",
+    "matches.result",
+    "matches.turns",
+    "matches.duration",
+];
+
+fn column_display(index: usize) -> Option<&'static str> {
+    sto(|s| (s.hidden_columns.get() & (1 << index) != 0).then_some("none"))
+}
+
+pub(super) fn visible_columns() -> u32 {
+    sto(|s| 7 - s.hidden_columns.get().count_ones())
+}
+
+fn table_controls(env: Env) -> AnyView {
+    use hm_contract::match_sort::MatchSort;
+    let sort_options = MatchSort::ALL.into_iter().zip([
+        "matches.sort.newest", "matches.sort.oldest", "matches.sort.longest",
+        "matches.sort.shortest", "matches.sort.mostTurns", "matches.sort.fewestTurns",
+    ]).map(|(sort, key)| {
+        view! { <option value=sort.as_str() selected=move || sto(|s| s.query.with(|q| q.sort == sort))>{env.tr.t(key)}</option> }.into_any()
+    }).collect_view();
+    let columns = [1, 2, 3, 5, 6].into_iter().map(|index| {
+        view! {
+            <label class="checkline">
+                <input type="checkbox" data-match-column=index.to_string()
+                    prop:checked=move || column_display(index).is_none()
+                    on:change=move |_| sto(|s| s.hidden_columns.update(|hidden| *hidden ^= 1 << index))/>
+                {env.tr.t(COLUMN_KEYS[index])}
+            </label>
+        }.into_any()
+    }).collect_view();
+    view! {
+        <div class="filter-bar match-table-controls">
+            <label class="fb-field">
+                <span>{env.tr.t("matches.sortLabel")}</span>
+                <select id="matches-sort" prop:value=move || sto(|s| s.query.with(|q| q.sort.as_str()))
+                    on:change=move |ev| {
+                        let sort = MatchSort::from_key(&event_target::<web_sys::HtmlSelectElement>(&ev).value());
+                        sto(|s| s.query.update(|q| q.sort = sort));
+                        fetch::bump(env.ctx);
+                    }>{sort_options}</select>
+            </label>
+            <details class="match-columns">
+                <summary>{env.tr.t("matches.columns")}</summary>
+                <div class="filter-bar">{columns}</div>
+            </details>
+        </div>
+    }.into_any()
+}
 
 /* ───────────────────────── 纯函数：单元格文案 ───────────────────────── */
 
@@ -38,7 +93,7 @@ fn fmt_duration(sec: i64) -> String {
 }
 
 /// 对手列：战棋写「大厅」；构筑写职业 +（BattleTag `#` 前的名字）。
-fn opp_text(tr: Tr, m: &MatchRecord, is_bg: bool) -> String {
+fn opp_text(tr: Tr, m: &MatchPageRow, is_bg: bool) -> String {
     if is_bg {
         return tr.get("matches.bgLobby");
     }
@@ -50,7 +105,7 @@ fn opp_text(tr: Tr, m: &MatchRecord, is_bg: bool) -> String {
 }
 
 /// 结果列（§3.6 永远带字）：（类, 第 1 名加星, 文案）。战棋写名次，Duo 以前二为胜（IR-B-06）。
-fn result_cell(tr: Tr, m: &MatchRecord, is_bg: bool) -> (&'static str, bool, String) {
+fn result_cell(tr: Tr, m: &MatchPageRow, is_bg: bool) -> (&'static str, bool, String) {
     if let Some(place) = m.bg_place.filter(|_| is_bg) {
         let win_cut = if is_duo_type(m.game_type.as_deref()) {
             2
@@ -93,7 +148,7 @@ fn cap_text(
     let cap_total = summary_total.unwrap_or_else(|| (rows as i64).max(total));
     let (n, all) = (rows.min(limit).to_string(), cap_total.to_string());
     let text = tr.fmt_plural(
-        "matches.showingLatest",
+        "matches.showingRows",
         cap_total,
         &[("n", n.as_str()), ("total", all.as_str())],
     );
@@ -134,12 +189,17 @@ fn toggle_expand(key: &str) {
             b.replay_focus.clear();
         }
     });
+    sto(|s| {
+        s.details.update(|d| {
+            d.remove(key);
+        })
+    });
     board_replay::trim_cache();
 }
 
 /// 一行的七格（`buildMatchRow`）。在依赖语言的闭包里调用：切语言整行重画。
 fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoView {
-    let m = &row.record;
+    let m = row.as_ref();
     let is_bg = is_bg_type(m.game_type.as_deref());
     let time = fmt_time(lang, m.ts);
     let mode = t_enum(tr, "gt", m.game_type.as_deref());
@@ -166,9 +226,10 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
     // IR2-D-14：战棋局「我方」格悬停出英雄大图（格上 data-card-id）；其余挂「截断才出」的 tip（IR2-E-24）
     let mine_cell = if hero.is_empty() {
         let tip = mine.clone();
-        view! { <td data-tip=tip.clone() title=tip data-tip-overflow="">{mine}</td> }.into_any()
+        view! { <td style:display=move || column_display(2) data-tip=tip.clone() title=tip data-tip-overflow="">{mine}</td> }.into_any()
     } else {
-        view! { <td data-card-id=hero>{mine}</td> }.into_any()
+        view! { <td style:display=move || column_display(2) data-card-id=hero>{mine}</td> }
+            .into_any()
     };
     let (mode_tip, opp_tip) = (mode.clone(), opp.clone());
     view! {
@@ -186,16 +247,16 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
                 </span>
             </span>
         </td>
-        <td data-tip=mode_tip.clone() title=mode_tip data-tip-overflow="">
+        <td style:display=move || column_display(1) data-tip=mode_tip.clone() title=mode_tip data-tip-overflow="">
             {mode}
         </td>
         {mine_cell}
-        <td data-tip=opp_tip.clone() title=opp_tip>
+        <td style:display=move || column_display(3) data-tip=opp_tip.clone() title=opp_tip>
             {opp}
         </td>
         <td class=result_class>{star.then(|| icon("i-star-f", "ic sm"))}{result_text}</td>
-        <td>{turns}</td>
-        <td>{duration}</td>
+        <td style:display=move || column_display(5)>{turns}</td>
+        <td style:display=move || column_display(6)>{duration}</td>
     }
 }
 
@@ -206,7 +267,15 @@ fn row_view(env: Env, row: Row) -> impl IntoView {
     let k_open = key.clone();
     let open = Memo::new(move |_| sto(|s| s.expanded.with(|e| e.contains(&k_open))));
     let (k_note, r_note) = (key.clone(), row.clone());
-    let has_note = Memo::new(move |_| !detail::note_text(&k_note, &r_note).trim().is_empty());
+    let has_note = Memo::new(move |_| {
+        sto(|s| {
+            s.notes.with(|n| {
+                n.get(&k_note)
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(r_note.has_note)
+            })
+        })
+    });
     let r_cells = row.clone();
     let cells = move || {
         let lang = env.lang.get();
@@ -268,9 +337,9 @@ fn skeleton_rows() -> impl IntoView {
     (0..SKELETON_ROWS)
         .map(|_| {
             let cells = (0..SKELETON_COLS)
-                .map(|_| {
+                .map(|index| {
                     view! {
-                        <td>
+                        <td style:display=move || column_display(index)>
                             <span class="skel"></span>
                         </td>
                     }
@@ -355,17 +424,10 @@ fn empty_state(env: Env, has_rows: impl Fn() -> bool + Copy + Send + 'static) ->
 
 /// 七个表头（index.html `#matches-table thead`）。
 fn table_head(tr: Tr) -> impl IntoView {
-    [
-        "matches.time",
-        "matches.mode",
-        "matches.my",
-        "matches.opp",
-        "matches.result",
-        "matches.turns",
-        "matches.duration",
-    ]
+    COLUMN_KEYS
     .into_iter()
-    .map(|key| view! { <th data-i18n=key>{tr.t(key)}</th> })
+    .enumerate()
+    .map(|(index, key)| view! { <th scope="col" style:display=move || column_display(index) data-i18n=key>{tr.t(key)}</th> })
     .map(IntoAny::into_any)
     .collect_view()
 }
@@ -433,6 +495,7 @@ pub(super) fn table_card(env: Env) -> impl IntoView {
                     {move || cap.get().unwrap_or_default()}
                 </p>
             </div>
+            {table_controls(env)}
             <p
                 id="matches-click-hint"
                 class="hint"
@@ -473,7 +536,7 @@ pub(super) fn table_card(env: Env) -> impl IntoView {
                 on:click=on_more
             >
                 {icon("i-chevron-down", "ic")}
-                <span data-i18n="matches.loadOlder">{tr.t("matches.loadOlder")}</span>
+                <span>{move || env.m.query.with(|q| tr.get(if q.sort.is_default() { "matches.loadOlder" } else { "matches.loadMore" }))}</span>
             </button>
             {empty_state(env, has_rows)}
         </div>
@@ -494,7 +557,7 @@ mod tests {
             ("class.MAGE", "法师"),
             ("result.WON", "胜"),
             ("matches.bgPlace", "第 {n} 名"),
-            ("matches.showingLatest", "显示 {n} / {total}"),
+            ("matches.showingRows", "显示 {n} / {total}"),
             ("matches.cacheFull", "缓存上限 {n}"),
         ]
         .iter()
@@ -514,11 +577,11 @@ mod tests {
     #[test]
     fn opp_and_result_cells() {
         let tr = tr();
-        let m = MatchRecord {
+        let m = MatchPageRow {
             opp_class: Some("MAGE".into()),
             opp_name: Some("Bob#1234".into()),
             result: "WON".into(),
-            ..MatchRecord::default()
+            ..MatchPageRow::default()
         };
         assert_eq!(opp_text(tr, &m, false), "法师 (Bob)");
         assert_eq!(opp_text(tr, &m, true), "大厅");
@@ -526,20 +589,20 @@ mod tests {
             result_cell(tr, &m, false),
             ("res-win", false, "胜".to_owned())
         );
-        let duo = MatchRecord {
+        let duo = MatchPageRow {
             game_type: Some("GT_BATTLEGROUNDS_DUO".into()),
             bg_place: Some(3),
-            ..MatchRecord::default()
+            ..MatchPageRow::default()
         };
         assert_eq!(
             result_cell(tr, &duo, true),
             ("res-loss", false, "第 3 名".to_owned()),
             "Duo 以前二为胜（IR-B-06）"
         );
-        let solo = MatchRecord {
+        let solo = MatchPageRow {
             game_type: Some("GT_BATTLEGROUNDS".into()),
             bg_place: Some(1),
-            ..MatchRecord::default()
+            ..MatchPageRow::default()
         };
         assert!(result_cell(tr, &solo, true).1, "第 1 名加星");
     }

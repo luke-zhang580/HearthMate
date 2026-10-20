@@ -13,7 +13,7 @@ use hm_contract::types::{MatchPlayedCard, MatchSide, MatchTimelinePlay};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::store::{book, row_key, sto, Row};
+use super::store::{book, sto, Detail, DetailRow};
 use crate::i18n::Tr;
 use crate::pages::{attr_selector, icon};
 
@@ -106,8 +106,8 @@ fn plays_through(events: &[MatchTimelinePlay], step: i64, side: MatchSide) -> Ve
     out
 }
 
-fn events_of(row: &Row) -> &[MatchTimelinePlay] {
-    row.record.timeline.as_deref().unwrap_or_default()
+fn events_of(row: &DetailRow) -> &[MatchTimelinePlay] {
+    row.timeline.as_deref().unwrap_or_default()
 }
 
 /* ───────────────────────── 游标 / 播放的副作用 ───────────────────────── */
@@ -115,10 +115,9 @@ fn events_of(row: &Row) -> &[MatchTimelinePlay] {
 /// 某行时间轴的长度（方向键用；找不到行 / 旧记录为 `None`）。
 fn events_len(key: &str) -> Option<usize> {
     sto(|s| {
-        s.rows.with_untracked(|rows| {
-            rows.iter()
-                .find(|r| row_key(r) == key)
-                .and_then(|r| r.record.timeline.as_ref().map(Vec::len))
+        s.details.with_untracked(|details| match details.get(key) {
+            Some(Detail::Ready(row)) => row.timeline.as_ref().map(Vec::len),
+            _ => None,
         })
     })
 }
@@ -305,7 +304,7 @@ fn through_view(tr: Tr, events: &[MatchTimelinePlay], step: i64) -> impl IntoVie
 }
 
 /// 步进态的控件：上一步 / 下一步 / 位置 / 跳到回合 / 播放（`renderMatchTimeline` 的 stepping 分支）。
-fn step_controls(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl IntoView {
+fn step_controls(tr: Tr, row: &DetailRow, key: &str, step: Memo<Option<i64>>) -> impl IntoView {
     let events = events_of(row);
     let len = events.len();
     let len_text = len.to_string();
@@ -427,7 +426,7 @@ fn step_controls(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl 
 }
 
 /// 逐条打出的列表：回合标题可点 / 回车跳到该回合第一步；步进态下之后的步 `dim`、当前步 `current`。
-fn timeline_list(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl IntoView {
+fn timeline_list(tr: Tr, row: &DetailRow, key: &str, step: Memo<Option<i64>>) -> impl IntoView {
     let events = events_of(row);
     let len = events.len();
     let mut items: Vec<AnyView> = Vec::with_capacity(len + 8);
@@ -493,8 +492,8 @@ fn timeline_list(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl 
 }
 
 /// 明细行的时间轴（`renderMatchTimeline`）：旧记录没有采集时不占行；采集了但无打出写一行说明。
-pub(super) fn timeline(tr: Tr, row: &Row, key: &str) -> Option<AnyView> {
-    let len = row.record.timeline.as_ref()?.len();
+pub(super) fn timeline(tr: Tr, row: &DetailRow, key: &str) -> Option<AnyView> {
+    let len = row.timeline.as_ref()?.len();
     let title = tr.get("matches.timeline");
     if len == 0 {
         return Some(

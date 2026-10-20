@@ -141,7 +141,7 @@ fn bucket_view(tr: Tr, b: SessionBucket) -> impl IntoView {
 
 /// 今日会话回顾卡（index.html `#matches-session` 1:1）。
 #[component]
-pub(crate) fn MatchesSessionCard() -> impl IntoView {
+pub(crate) fn MatchesSessionCard() -> AnyView {
     let ctx = use_app();
     let tr = ctx.tr;
     let session = Memo::new(move |_| ctx.state.with(|s| session_of(s.as_deref())));
@@ -163,14 +163,18 @@ pub(crate) fn MatchesSessionCard() -> impl IntoView {
             class:hidden=move || model.with(Option::is_none)
         >
             <div class="trend-head">
-                <h2 data-i18n="matches.session.title">{tr.t("matches.session.title")}</h2>
-                <span id="matches-session-record" class="hint">
+                <div class="stats-heading">
+                    <h2 data-i18n="matches.session.title">{tr.t("matches.session.title")}</h2>
+                    <p class="hint stats-scope">{tr.t("matches.session.scope")}</p>
+                </div>
+                <span id="matches-session-record">
                     {record}
                 </span>
             </div>
             <div id="matches-session-body">{body}</div>
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]
