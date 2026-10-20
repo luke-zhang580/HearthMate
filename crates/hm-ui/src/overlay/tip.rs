@@ -370,6 +370,8 @@ fn on_over(ev: web_sys::Event) {
     }
     hide_tip();
     ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
+    stash_native_title(&target);
+    watch_anchor(&target);
     let armed = crate::timers::timeout(
         move || {
             TIMER.set(None);
@@ -640,18 +642,6 @@ pub(super) fn follow_anchor() {
             }
         }
     }
-}
-
-/* ───────────────────────── 计数徽章文字浮窗（转调 w4-zoom） ───────────────────────── */
-
-/// 计数徽章的文字浮窗（TS `showTextPop(title, body, anchor)`）：`#card-pop` 的文字模式，由 w4-zoom 实现。
-pub(crate) fn show_text_pop(title: &str, body: &str, anchor: &web_sys::HtmlElement) {
-    super::zoom::show_text_pop(title, body, anchor);
-}
-
-/// 收起文字浮窗（TS `hideTextPop`）。
-pub(crate) fn hide_text_pop() {
-    super::zoom::hide_text_pop();
 }
 
 #[cfg(test)]

@@ -1,9 +1,7 @@
 //! 工具条的三个弹层内容（TS `overlay.ts` 1025–1378：`renderAdjustPop` / `renderDeckPickPop` / `renderBlocksPop`、
 //! `stepsControl` / `toolRow` / `toolMoreLink` / `blockToggles`），渲染进 `tools.rs` 的 `.tools-pop`。
 //!
-//! 与 TS 同一套「打开时画一次」：内容按打开那一刻的设置 / 折叠态快照渲染（`untrack`），弹层开着时设置回推
-//! **不**重画（TS 点了不透明度某一格之后 `.on` 也不跟着动，要再开一次才更新）；只有「区块」翻转一格、「调整」
-//! 点了钉高之后重画（TS 在点击里再调一次 render*Pop）。收起只加 `hidden`、不清内容。
+//! 内容打开时创建，分段档高亮订阅设置回推；区块翻转、钉高后重画相应弹层。收起只加 `hidden`。
 //!
 //! DOM（`components-overlay.css` 的 `.tools-pop .trow / .steps / .more`）：
 //! - 行 `div.trow > span(标签) + 控件`；可点行再加 `.clickable`、`tabindex=0`、`role=button`（TS
@@ -146,8 +144,7 @@ enum BlockToggle {
 
 /// 标签键 + 翻法（墓地那格的标签要带张数，渲染时再填）。
 fn block_toggles(panel: PanelName) -> &'static [(&'static str, BlockToggle)] {
-    const DECK: [(&str, BlockToggle); 5] = [
-        ("overlay.hand", BlockToggle::Fold("myHand")),
+    const DECK: [(&str, BlockToggle); 4] = [
         ("deck.sideboard", BlockToggle::SpareFamily),
         ("overlay.effects", BlockToggle::Fold("fxMine")),
         ("overlay.playOrderMine", BlockToggle::Fold("poMine")),
@@ -274,16 +271,25 @@ fn more_link(label: String, tab: &'static str, anchor: Option<&'static str>) -> 
     .into_any()
 }
 
-/// `stepsControl`：分段档，每格可直接点选，最近的那格高亮。点选只写设置、不重画（同 TS）。
-fn steps_row(label: String, values: &'static [f64], current: f64, key: &'static str) -> AnyView {
-    let active = steps_active(values, current);
+/// 分段档用宿主确认后的值高亮，独立面板窗中支持 Tab / Enter / Space。
+fn steps_row(
+    label: String,
+    values: &'static [f64],
+    current: Memo<f64>,
+    key: &'static str,
+) -> AnyView {
+    let active = Memo::new(move |_| steps_active(values, current.get()));
     let cells = values
         .iter()
         .map(|&v| {
-            let on = (v - active).abs() < STEP_EPS;
+            let on = move || (v - active.get()).abs() < STEP_EPS;
             view! {
                 <span
-                    class=on.then_some("on")
+                    class:on=on
+                    role="button"
+                    tabindex="0"
+                    aria-pressed=move || on().to_string()
+                    on:keydown=kbd_click
                     on:click=move |ev: web_sys::MouseEvent| {
                         ev.stop_propagation();
                         set_setting_one(key, Value::from(v));
@@ -297,8 +303,8 @@ fn steps_row(label: String, values: &'static [f64], current: f64, key: &'static 
         .collect_view();
     view! {
         <div class="trow">
-            <span>{label}</span>
-            <span class="steps">{cells}</span>
+            <span>{label.clone()}</span>
+            <span class="steps" role="group" aria-label=label>{cells}</span>
         </div>
     }
     .into_any()
@@ -317,9 +323,19 @@ fn adjust_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
             (s.overlay_opacity, s.overlay_font_scale, size)
         })
     });
-    let Some((opacity, font_scale, size)) = snapshot else {
+    let Some((_, _, size)) = snapshot else {
         return ().into_any();
     };
+    let opacity = Memo::new(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().map_or(1.0, |s| s.overlay_opacity))
+    });
+    let font_scale = Memo::new(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().map_or(1.0, |s| s.overlay_font_scale))
+    });
     let pin = size_key(panel).zip(size).map(|(key, (cur_w, cur_h))| {
         let label = tr.text("tools.pinHeight");
         let on_pin = move |ev: web_sys::MouseEvent| {
@@ -661,16 +677,15 @@ mod tests {
         );
     }
 
-    /// overlayEntryDom deckBlocks：卡组面板五格（手牌 / 备牌整族 / 持续物 / 入场序 / 墓地），对手面板四格，战棋无格。
+    /// 卡组面板四格（备牌整族 / 持续物 / 入场序 / 墓地），对手面板四格，战棋无格。
     #[test]
-    fn block_toggles_follow_ts_order() {
+    fn block_toggles_follow_visible_sections() {
         assert_eq!(
             block_toggles(PanelName::Deck)
                 .iter()
                 .map(|r| r.0)
                 .collect::<Vec<_>>(),
             [
-                "overlay.hand",
                 "deck.sideboard",
                 "overlay.effects",
                 "overlay.playOrderMine",

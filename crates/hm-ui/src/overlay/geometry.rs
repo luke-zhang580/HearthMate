@@ -789,11 +789,6 @@ pub(crate) fn hand_markers_stage_rect(inner_w: f64, inner_h: f64) -> StageRect {
 
 /* ───────────────────────── 内容高度与正文缩放 ───────────────────────── */
 
-/// 字号像素：`round(base × scale)`（`base` TS 缺省 13；`scale` 的 `undefined` 由调用方先取 1）。
-pub(crate) fn overlay_font_px(scale: f64, base: f64) -> f64 {
-    js_round(base * scale)
-}
-
 /// 拉伸后的面板宽（TS 缺省 `min_w` 220 / `max_w` 420）。
 pub(crate) fn overlay_resize_width(start_w: f64, dw: f64, min_w: f64, max_w: f64) -> f64 {
     mx(min_w, mn(start_w + dw, max_w))
@@ -1729,7 +1724,6 @@ mod tests {
             overlay_panel_fixed_height(50.0, 100.0, 1000.0, 0.0, 160.0),
             160.0,
         );
-        near(overlay_font_px(1.2, 13.0), 16.0);
         near(overlay_resize_width(300.0, 500.0, 220.0, 420.0), 420.0);
         near(overlay_resize_width(300.0, -500.0, 220.0, 420.0), 220.0);
         near_xy(

@@ -149,9 +149,12 @@ pub(super) struct GuessRow {
 
 /// 推测行（TS `opp.guess` 循环）：有概率时右端让给概率列；旧宿主（只给核心牌）照旧写已见 / 未见。
 pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow {
+    let fabled = g.fabled == Some(true);
     let pct = g.prob_pct.clone().unwrap_or_default();
     let right = if g.seen {
         tr.get("overlay.guessSeen")
+    } else if fabled {
+        tr.get("overlay.guessFabled")
     } else if inferred {
         String::new()
     } else {
@@ -165,14 +168,17 @@ pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow 
         right,
         card_id: card_id_opt(&g.card_id),
         depleted: g.seen,
-        pct: inferred.then_some(pct),
+        pct: (inferred && !fabled).then_some(pct),
         pct_title,
         ..CardRowData::default()
     };
     let mut lines = Vec::new();
     let mut unplayable = false;
+    if fabled {
+        lines.push(tr.get("overlay.guessFabledTip"));
+    }
     if inferred {
-        if g.core != Some(true) {
+        if !fabled && g.core != Some(true) {
             lines.push(tr.get("overlay.guessLearned"));
         }
         if g.unplayable == Some(true) {
@@ -289,6 +295,11 @@ mod tests {
             ("overlay.guessUnseen", "未见"),
             ("overlay.guessProbTip", "推测 {pct}：对局占比"),
             ("overlay.guessLearned", "本机历史学到"),
+            ("overlay.guessFabled", "组合"),
+            (
+                "overlay.guessFabledTip",
+                "同组未见牌，来自已公开的起始牌库成员",
+            ),
             ("overlay.guessUnplayable", "下回合打不出"),
             ("overlay.drawNext", "下一抽"),
             ("overlay.drawWithin", "{n} 抽内"),
@@ -362,6 +373,20 @@ mod tests {
         assert_eq!(row.data.pct_title, None);
         assert!(row.data.depleted);
         assert_eq!(row.data.right, "已见");
+
+        let fabled = OppGuessCardVM {
+            fabled: Some(true),
+            ..g("F", false)
+        };
+        for inferred in [false, true] {
+            let row = guess_row(tr, &fabled, inferred);
+            assert_eq!(row.data.right, "组合");
+            assert_eq!(row.data.pct, None, "组合依据不冒充当前在牌库的概率");
+            assert_eq!(
+                row.tip.as_deref(),
+                Some("同组未见牌，来自已公开的起始牌库成员")
+            );
+        }
     }
 
     /// overlayOppGuessDom ②：旧口径（只有核心牌、没有概率）——不出概率列，照旧已见 / 未见，不挂行提示。

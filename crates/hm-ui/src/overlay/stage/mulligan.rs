@@ -64,7 +64,7 @@ fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<S
 /// `#mulligan-stage`：舞台 + 左上角拖柄 + `#mulligan-options` 评分格。DOM 同 `overlay.html` 2390–2405 行与 TS
 /// `renderMulliganOnCards`。
 #[component]
-pub(crate) fn MulliganStage() -> impl IntoView {
+pub(crate) fn MulliganStage() -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let vm = stage_vm(ctx);
@@ -132,6 +132,7 @@ pub(crate) fn MulliganStage() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
 
 /* ───────────────────────── 评分格 ───────────────────────── */
@@ -147,8 +148,10 @@ struct CellData {
     tip: Option<String>,
     /// `mulligan-card-badge mull-adv-*`（+ `mull-adv-sample`）
     badge_class: String,
+    show_badge: bool,
     /// 徽章前挂 ○（低样本的 sample 形状通道，§4.2）
     sample_shape: bool,
+    advice_shape: Option<&'static str>,
     badge_text: String,
     /// 头行：`Some` = 出头行（有一格有样本量就每格都出）；文本为空 = 本格没有样本量
     head: Option<String>,
@@ -222,7 +225,13 @@ fn cell_data(tr: Tr, lang: &str, c: &MulliganStageCardVM, with_head: bool) -> Ce
         card_id: c.card_id.clone(),
         tip: cell_tip(tr, lang, c),
         badge_class,
-        sample_shape: c.low_sample,
+        show_badge: c.advice.key.as_deref() != Some("overlay.mullAggregate"),
+        sample_shape: c.low_sample || tone == Some(MulliganAdvice::Mid),
+        advice_shape: match tone {
+            Some(MulliganAdvice::Keep) => Some("shape good"),
+            Some(MulliganAdvice::Swap) => Some("shape bad"),
+            _ => None,
+        },
         badge_text: ui_text::render(tr, &c.advice, lang),
         head: with_head.then(|| {
             c.sample
@@ -264,13 +273,19 @@ fn cell_view(c: &CellData) -> impl IntoView {
     let shape = c
         .sample_shape
         .then(|| view! { <span class="shape sample pre" aria-hidden="true"></span> });
+    let advice_shape = c
+        .advice_shape
+        .map(|class| view! { <span class=class aria-hidden="true"></span> });
     let head = c
         .head
         .clone()
         .map(|text| view! { <div class="mulligan-card-head">{text}</div> });
+    let badge = c.show_badge.then(|| {
+        view! { <div class=c.badge_class.clone()>{shape}{c.badge_text.clone()}{advice_shape}</div> }
+    });
     view! {
         <section class=c.class.clone() data-card-id=c.card_id.clone() data-tip=tip.clone() title=tip>
-            <div class=c.badge_class.clone()>{shape}{c.badge_text.clone()}</div>
+            {badge}
             <div class="mulligan-card-stats">
                 {head}
                 <div class="mulligan-stat">

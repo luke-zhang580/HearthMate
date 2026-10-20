@@ -1,6 +1,6 @@
 //! O-02 构筑对手面板主体与独立对手窗（WASM 批 4，w4-opp-a）：TS `overlayConstructed/opp.ts`（776 行）的平移。
 //!
-//! DOM 与 TS `overlay.html` 2274–2356 行的 `#opp-panel` 骨架、`renderOppPanel` / `buildOppBody` 写出的节点 1:1，
+//! `#opp-panel` 按宿主对手面板 VM 渲染，
 //! 样式表零改动。数据只读宿主 VM（`AppState.opp` 上 tracker 填好的语义字段 + `AppState.oppPanel`），前端不重算宿主
 //! 口径；留在这里的只有排版（chip 溢出删减、区块 `order`）与行内固定格式（`×n` / `≤n`、概率悬停的两个固定标签）。
 //!
@@ -39,7 +39,7 @@ use std::borrow::Cow;
 use hm_contract::deck_panel::PanelAlertVM;
 use hm_contract::ipc::CounterSide;
 use hm_contract::opp_panel::{OppPanelSectionsVM, OppPanelVM};
-use hm_contract::types::{PossibleCardVM, UiText};
+use hm_contract::types::{OppHandCardVM, PossibleCardVM, UiText};
 use leptos::prelude::*;
 
 use self::guess::GuessSection;
@@ -58,6 +58,14 @@ use super::tools::PanelToolPops;
 use crate::components::card_row::CardRowStyle;
 use crate::i18n::Tr;
 use crate::overlay::frame::OvlOpp as OppVM;
+
+/// 公开抽牌效果的来源，和生成者、手牌本体身份分开。
+pub(super) fn hand_drawer(card: &OppHandCardVM) -> Option<&str> {
+    card.drawer_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .or_else(|| card.drawer_card_id.as_deref().filter(|id| !id.is_empty()))
+}
 
 /// 对手面板各区块的 flex `order`（TS `ui.ts` 的 `OPP_ORDER`）：与 `overlay.css` 的类级 order 同一坐标系，同档内按
 /// DOM 先后。TS 用 `el.style.order = String(n)` 写在节点上，这里同样写内联 `order`（§5.4：与 TS 相同的内联 style）。
@@ -87,7 +95,7 @@ mod order {
 /// 根节点的 `style` 归 w4-frame（[`bind_panel`]），本组件不写；显隐类经 [`panel_root_class`]（全屏层看
 /// `overlay.panels.opp`、独立窗看 `?panel=`，再叠热键收起）。
 #[component]
-pub(crate) fn OppPanel(solo: bool) -> impl IntoView {
+pub(crate) fn OppPanel(solo: bool) -> AnyView {
     let ctx = use_overlay();
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Opp, root, true);
@@ -173,6 +181,7 @@ pub(crate) fn OppPanel(solo: bool) -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
 
 /// 正文（TS `buildOppBody` 的 append 顺序）：奥秘 → 手牌 → 持续物宿主 → 入场序 → 牌库已知 → 牌库推测 → 传说组 →

@@ -239,7 +239,7 @@ pub struct OvlOpp {
     pub odds_column: Option<bool>,
 }
 
-/// `deck` 的悬浮层精简结构（契约 `DeckVM` 21 个字段里的 15 个）。
+/// `deck` 的悬浮层精简结构（包含底栏的牌库与手牌汇总）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
@@ -248,6 +248,8 @@ pub struct OvlDeck {
     pub name: String,
     /// 底栏剩余张数：`deck/footer`
     pub total_remaining: i64,
+    /// 底栏手牌汇总；不再重复渲染我方手牌列表。
+    pub hand_size: i64,
     /// 主列表：`deck`、`deck/rows`、`deck/footer`
     pub cards: Vec<CardVM>,
     /// 衍生行：`deck`、`deck/rows`

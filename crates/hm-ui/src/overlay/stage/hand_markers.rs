@@ -36,6 +36,7 @@ use crate::overlay::geometry::{
     opp_hand_marker_drops, opp_hand_marker_font_px, OhmChipBox,
 };
 use crate::overlay::layout::{on_frame, settled_epoch, track_settled, use_viewport, Viewport};
+use crate::overlay::opp::hand_drawer;
 use crate::pages::js_num;
 use crate::ui_text;
 
@@ -114,7 +115,7 @@ fn handle_label_text(tr: Tr, tracked: bool) -> String {
 /// `#opp-hand-markers`：舞台 + 左上角拖柄 + `#opp-hand-markers-chips` 胶囊。DOM 同 `overlay.html` 2499–2514 行与 TS
 /// `renderOppHandMarkers` / `buildMarkerChip`。
 #[component]
-pub(crate) fn OppHandMarkers() -> impl IntoView {
+pub(crate) fn OppHandMarkers() -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let vm = markers_vm(ctx);
@@ -177,6 +178,7 @@ pub(crate) fn OppHandMarkers() -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
 
 /* ───────────────────────── 拥挤错排（IR2-F-02） ───────────────────────── */
@@ -669,6 +671,12 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
             tr.fmt("overlay.createdBy", &[("name", name)]),
         ));
     }
+    if let Some(drawer) = hand_drawer(c) {
+        rows.push((
+            tr.get("overlay.oppHandDrawn"),
+            tr.fmt("overlay.drawnBy", &[("name", drawer)]),
+        ));
+    }
     if let Some(held) = c.turns_in_hand.filter(|&n| n > 0) {
         rows.push((
             tr.get("overlay.oppHandHeld"),
@@ -890,6 +898,7 @@ mod tests {
             ("overlay.oppHandEntered", "入手回合"),
             ("overlay.turn", "回合 {n}"),
             ("overlay.createdBy", "由 {name} 生成"),
+            ("overlay.drawnBy", "由 {name} 抽到"),
             ("overlay.oppHandHeld", "在手"),
             ("legend.mark.buffed", "已强化"),
             ("legend.mark.prepared", "已预备"),
@@ -1094,6 +1103,7 @@ mod tests {
         c.creator_name = Some("砰砰博士".to_owned());
         c.creator_card_id = Some("CRE".to_owned());
         c.turns_in_hand = Some(3);
+        c.drawer_card_id = Some("DRAW".to_owned());
         c.buffs = Some(vec![
             CardBuffVM {
                 card_id: "B1".to_owned(),
@@ -1114,6 +1124,7 @@ mod tests {
             ("来源", "生成"),
             ("入手回合", "回合 4"),
             ("生成", "由 砰砰博士 生成"),
+            ("抽到", "由 DRAW 抽到"),
             ("在手", "回合 3"),
             ("已强化", "激怒 · 力量"),
             ("已预备", "下回合减费"),

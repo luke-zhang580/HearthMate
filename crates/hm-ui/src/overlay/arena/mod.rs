@@ -37,8 +37,8 @@ use crate::i18n::Tr;
 /// 全屏悬浮层的三选一评分舞台 `#arena-draft-stage`（含左上角拖柄 `#arena-draft-handle` 与内容区
 /// `#arena-draft-options`）。独立面板窗里也渲染（同一份骨架），恒带 `hidden`。
 #[component]
-pub(crate) fn ArenaStage() -> impl IntoView {
-    stage::stage_root()
+pub(crate) fn ArenaStage() -> AnyView {
+    stage::stage_root().into_any()
 }
 
 /// 竞技场列表面板 `#arena-draft-panel`：只在独立竞技场窗（`?panel=arena`）里出现；全屏层与其余独立窗里
@@ -47,8 +47,8 @@ pub(crate) fn ArenaStage() -> impl IntoView {
 pub(crate) fn ArenaDraftPanel(
     /// 本窗口是独立竞技场窗
     solo: bool,
-) -> impl IntoView {
-    list::list_root(solo)
+) -> AnyView {
+    list::list_root(solo).into_any()
 }
 
 /// 宿主文案渲染成串（规则见 [`crate::ui_text`]）。

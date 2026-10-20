@@ -179,20 +179,34 @@ fn runes_model(tr: Tr, runes: &DeckRunes) -> Option<RunesModel> {
     })
 }
 
-/// §6.2 行 2 的 chip（TS 顺序：职业、格式、本机战绩、先后手；空文案不出）。
+/// v2.2 副标题顺序：职业（标题没有时）、格式、先后手、本机战绩；保留优先级不变。
 fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChip> {
     let mut chips = Vec::with_capacity(4);
     if let Some(c) = game.and_then(|g| non_empty(g.my_class.as_deref())) {
-        chips.push(SubChip {
-            text: tr.enum_or_empty("class", Some(c)),
-            prio: 1,
-        });
+        let label = tr.enum_or_empty("class", Some(c));
+        if !deck.is_some_and(|d| !label.is_empty() && d.name.contains(&label)) {
+            chips.push(SubChip {
+                text: label,
+                prio: 1,
+            });
+        }
     }
     if let Some(f) = game.and_then(|g| non_empty(g.format_type.as_deref())) {
         chips.push(SubChip {
             text: tr.enum_or_empty("ft", Some(f)),
             prio: 2,
         });
+    }
+    match game.and_then(|g| g.coin_play) {
+        Some(CoinPlay::Play) => chips.push(SubChip {
+            text: tr.get("overlay.goesFirst"),
+            prio: 4,
+        }),
+        Some(CoinPlay::Coin) => chips.push(SubChip {
+            text: tr.get("overlay.goesSecond"),
+            prio: 4,
+        }),
+        None => {}
     }
     if let Some(r) = deck.and_then(|d| d.record.as_ref()) {
         let (w, l, rate) = (r.w.to_string(), r.l.to_string(), js_number(r.rate));
@@ -207,17 +221,6 @@ fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChi
             ),
             prio: 3,
         });
-    }
-    match game.and_then(|g| g.coin_play) {
-        Some(CoinPlay::Play) => chips.push(SubChip {
-            text: tr.get("overlay.goesFirst"),
-            prio: 4,
-        }),
-        Some(CoinPlay::Coin) => chips.push(SubChip {
-            text: tr.get("overlay.goesSecond"),
-            prio: 4,
-        }),
-        None => {}
     }
     chips.retain(|c| !c.text.is_empty());
     chips
@@ -620,7 +623,7 @@ mod tests {
 
     /// deck.ts 的 subChips：职业 / 格式走枚举翻译，战绩走 `decklib.record`，先后手两档；空文案不出。
     #[test]
-    fn sub_chips_follow_deck_ts_order() {
+    fn sub_chips_follow_v2_order_and_keep_retention_priorities() {
         let tr = tr_with(&[
             ("class.MAGE", "法师"),
             ("ft.FT_STANDARD", "标准"),
@@ -647,7 +650,7 @@ mod tests {
         let got: Vec<(&str, u8)> = chips.iter().map(|c| (c.text.as_str(), c.prio)).collect();
         assert_eq!(
             got,
-            [("法师", 1), ("标准", 2), ("5-3（63%）", 3), ("后手", 4)]
+            [("法师", 1), ("标准", 2), ("后手", 4), ("5-3（63%）", 3)]
         );
         // 缺译回原文（tEnumOr），没有对局信息时一枚都不出
         let raw = sub_chips(

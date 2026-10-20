@@ -34,10 +34,10 @@ use super::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, body_zoom_fit, body_zoom_needs_fix,
     body_zoom_refit, clamp_overlay_panel_pos, counter_host_needs_refit, hand_markers_stage_rect,
     measure_visible_span, mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale,
-    overlay_font_px, overlay_panel_auto_max_height, overlay_panel_fixed_height,
-    overlay_panel_top_avoiding, overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale,
-    resolve_overlay_panel_pos, secret_cands_placement, AnchorMode, MulliganRectsInput, PanelSide,
-    Rect, SecretCandsInput, Xy, ZoomKeyInput,
+    overlay_panel_auto_max_height, overlay_panel_fixed_height, overlay_panel_top_avoiding,
+    overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale, resolve_overlay_panel_pos,
+    secret_cands_placement, AnchorMode, MulliganRectsInput, PanelSide, Rect, SecretCandsInput, Xy,
+    ZoomKeyInput,
 };
 
 /* ───────────────────────── 常量（TS 缺省实参） ───────────────────────── */
@@ -51,7 +51,6 @@ pub(super) const VIEW_MARGIN: f64 = 60.0;
 /// 面板上缘让位留的间距（TS `overlayPanelTopAvoiding` 的 `gap`）。
 const AVOID_GAP: f64 = 6.0;
 /// 面板根字号基数（TS `overlayFontPx` 的 `base`）。
-const FONT_BASE: f64 = 13.0;
 /// 正文缩放二次校正的容差（TS `bodyZoomNeedsFix` 的 `slop`）。
 const ZOOM_SLOP: f64 = 2.0;
 /// 全屏层竞技场列表面板的缺省左缘下限 / 上缘（TS `Math.max(28, (innerWidth - 280) / 2)`, `28`）。
@@ -677,8 +676,11 @@ fn run_pass() {
         vh,
         scale: overlay_effective_scale(geo.user_scale, vh),
     };
-    // 字号注入（TS applyFrameChrome：四块面板根节点同一个行内 px，独立窗也写）
-    let font = px(overlay_font_px(geo.font_scale, FONT_BASE));
+    // 保留字号 token；用户倍率只乘一次，子节点经 --hm-type-scale 使用同一倍率。
+    let font = format!(
+        "max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * {}))",
+        css_num(super::phase::font_scale_var(geo.font_scale))
+    );
     for p in PANELS {
         put(p, Prop::FontSize, &font);
     }
@@ -802,8 +804,8 @@ fn apply_size(p: PanelName, saved: &OverlaySize, top: Option<f64>, env: &Env) {
     }
 }
 
-/// 留牌期评分格（TS `mulliganAvoidRects`）：舞台在显示（宿主 `panels.mulliganStage` + `overlay.mulligan`）时按
-/// 舞台落位与格数算；舞台正被拖着时按节点当前位置。
+/// 留牌期评分格：优先量实际内容，兼容纵向指标、最小字号及不同语言；首帧节点未就绪时按公式兜底。
+/// 将实测矩形换算到本轮舞台目标位置，避免拖动或视口变化时使用上一帧坐标。
 fn mulligan_avoid_rects(ctx: OverlayCtx, g: &Geo, env: &Env) -> Vec<Rect> {
     let count = ctx
         .frame
@@ -834,6 +836,28 @@ fn mulligan_avoid_rects(ctx: OverlayCtx, g: &Geo, env: &Env) -> Vec<Rect> {
             VIEW_MARGIN,
         )
     };
+    if let Ok(cells) = stage.query_selector_all(".mulligan-card-stats") {
+        let stage_rect = stage.get_bounding_client_rect();
+        let measured: Vec<Rect> = (0..cells.length())
+            .filter_map(|i| {
+                let cell = cells.item(i)?.dyn_into::<Element>().ok()?;
+                let rect = cell.get_bounding_client_rect();
+                if rect.width() <= 0.0 || rect.height() <= 0.0 {
+                    return None;
+                }
+                let top = cell.parent_element()?.get_bounding_client_rect().top();
+                Some(Rect {
+                    x: rect.left() - stage_rect.left() + pos.x,
+                    y: top - stage_rect.top() + pos.y,
+                    w: rect.width(),
+                    h: rect.bottom() - top,
+                })
+            })
+            .collect();
+        if measured.len() == count.min(4) {
+            return measured;
+        }
+    }
     mulligan_stats_rects(&MulliganRectsInput {
         inner_h: env.vh,
         stage_x: pos.x,

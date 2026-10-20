@@ -132,12 +132,15 @@ fn hand_keys_step(prev: Option<Vec<RowKey>>, hand: &[OwnHandCardVM]) -> (Vec<Row
     }
 }
 
+/// v2.2 精简：玩家可在游戏底部直观看到自己的手牌，默认不在 `#deck-body` 重复渲染「我的手牌」分区。
+const SHOW_MY_HAND_SECTION: bool = false;
+
 /// 手牌分区（DECK_ORDER.hand = -1）：折叠头 `.sep.deck-hand-head`（「手牌 N 张」+ 键值表说明）+ 逐行；没有手牌整段不出。
 #[component]
 pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
-    let present = Memo::new(move |_| count.get() > 0);
+    let present = Memo::new(move |_| SHOW_MY_HAND_SECTION && count.get() > 0);
     let collapsed = Memo::new(move |_| ctx.ui.collapsed(OverlayFoldKey::MyHand.as_str()));
     // 行键表（同 [`follow`]：面板不可见时冻结、不订阅卡组，与 `count` 同一份快照）
     let keys = Memo::new_owning(move |prev: Option<Vec<RowKey>>| {

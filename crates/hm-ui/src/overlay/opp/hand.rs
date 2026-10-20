@@ -13,7 +13,7 @@ use hm_contract::types::OppHandCardVM;
 use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
-use super::{index_keys, keyed_rows, order, possible_attrs, ui};
+use super::{hand_drawer, index_keys, keyed_rows, order, possible_attrs, ui};
 use crate::components::card_art_tile_css;
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
@@ -196,6 +196,9 @@ fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
         OppHandSource::Stolen => marks.push(("i-steal", tr.get("legend.mark.stolen"))),
         OppHandSource::Start | OppHandSource::Drawn => {}
     }
+    if let Some(drawer) = hand_drawer(c) {
+        marks.push(("i-deck", tr.fmt("overlay.drawnBy", &[("name", drawer)])));
+    }
     let flags = [
         (on(c.forged), "i-forge", "legend.mark.forged"),
         (on(c.prepared), PREPARED_ICON, "legend.mark.prepared"),
@@ -244,6 +247,12 @@ fn hand_tip_rows(
         kv.push((
             tr.get("legend.mark.created"),
             tr.fmt("overlay.createdBy", &[("name", creator)]),
+        ));
+    }
+    if let Some(drawer) = hand_drawer(c) {
+        kv.push((
+            tr.get("overlay.oppHandDrawn"),
+            tr.fmt("overlay.drawnBy", &[("name", drawer)]),
         ));
     }
     // 附魔：标记只说得出「有几个」，名字得在提示里给全
@@ -377,6 +386,7 @@ mod tests {
             ("overlay.turn", "回合 {n}"),
             ("overlay.handBuffs", "+{n}"),
             ("overlay.createdBy", "由 {name} 生成"),
+            ("overlay.drawnBy", "由 {name} 抽到"),
             ("legend.mark.created", "生成"),
             ("legend.mark.stolen", "偷来"),
             ("legend.mark.forged", "锻造"),
@@ -432,9 +442,16 @@ mod tests {
         assert_eq!(hand_row(tr, &start).right, "起手");
         let drawn = OppHandCardVM {
             turn_label: turn(3),
+            drawer_name: Some("奥术智慧".to_owned()),
             ..known("B", "奥术飞弹", 1)
         };
-        assert_eq!(hand_row(tr, &drawn).right, "回合 3");
+        let drawn_row = hand_row(tr, &drawn);
+        assert_eq!(drawn_row.right, "回合 3");
+        assert_eq!(drawn_row.marks, [("i-deck", "由 奥术智慧 抽到".to_owned())]);
+        assert!(drawn_row
+            .kv
+            .contains(&("抽到".to_owned(), "由 奥术智慧 抽到".to_owned())));
+        assert_eq!(drawn_row.card_id.as_deref(), Some("B"));
         let created = OppHandCardVM {
             source_kind: Some(OppHandSource::Created),
             turn_label: turn(4),

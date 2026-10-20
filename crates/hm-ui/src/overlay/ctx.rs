@@ -572,6 +572,7 @@ pub(crate) fn overlay_row_style() -> CardRowStyle {
     CardRowStyle {
         row_class: Cow::Borrowed("row"),
         extra_class: Cow::Borrowed(""),
+        keyboard_focus: false,
         premium_title_key: "overlay.premiumName",
         premium_name_var: "name",
         premium_quality_var: "quality",
@@ -1048,6 +1049,7 @@ mod tests {
         let s = overlay_row_style();
         assert_eq!(s.row_class, "row");
         assert_eq!(s.extra_class, "");
+        assert!(!s.keyboard_focus);
         assert_eq!(s.premium_title_key, "overlay.premiumName");
         assert_eq!(
             (s.premium_name_var, s.premium_quality_var),

@@ -64,7 +64,7 @@ struct BgView {
 /// `overlay.panels.bg`、独立战棋窗看 `overlay.solo.bg`、别的独立面板窗里恒不出；根节点 class（含显隐与热键收起）一律
 /// 交给 [`panel_root_class`]。
 #[component]
-pub(crate) fn BgPanel(solo: bool) -> impl IntoView {
+pub(crate) fn BgPanel(solo: bool) -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let root = NodeRef::<leptos::html::Div>::new();
@@ -124,6 +124,7 @@ pub(crate) fn BgPanel(solo: bool) -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
 
 /// `#bg-main` 的各块，顺序同 TS `renderBgMain`：环境区 → 生命曲线 → 选人候选 → 饰品 / 黑暗赠礼 → 等待卡 / 英雄列表 → 上次战斗。
@@ -194,15 +195,16 @@ const fn sub_chip_class(kind: BgSubChipKind) -> &'static str {
         BgSubChipKind::Turn => "sub-chip bg-sub-turn",
         BgSubChipKind::Tier => "sub-chip bg-sub-tier",
         BgSubChipKind::Gold => "sub-chip bg-sub-gold",
+        BgSubChipKind::Deity => "sub-chip bg-sub-deity",
     }
 }
 
 /// 放不下时的摘除（TS `renderSubChips`）：按保留优先级从小到大（同优先级保持页面顺序，JS 稳定排序）摘掉前 `dropped` 枚，
 /// 余下的按页面顺序返回（种类 + 优先级）。
 fn sub_visible(chips: &[SubChip], dropped: usize) -> Vec<(BgSubChipKind, i64)> {
-    let mut order: Vec<usize> = (0..chips.len()).collect();
-    order.sort_by_key(|&i| chips.get(i).map_or(0, |c| c.prio));
-    let gone: Vec<usize> = order.into_iter().take(dropped).collect();
+    let mut order: Vec<_> = chips.iter().enumerate().map(|(i, c)| (c.prio, i)).collect();
+    crate::pages::sort_pairs_by_key(&mut order);
+    let gone: Vec<usize> = order.into_iter().take(dropped).map(|(_, i)| i).collect();
     chips
         .iter()
         .enumerate()
@@ -307,9 +309,9 @@ fn SubChips(show: Memo<bool>) -> impl IntoView {
 /// 屏上胶囊再摘的顺序（`shown` 的下标 = `#bg-sub` 子元素顺序）：按保留优先级从小到大，同优先级保持页面顺序。
 /// 摘掉其中前 k 枚与 [`sub_visible`] 摘除数加 k 的结果一致（原生单测对拍）。
 fn drop_order(shown: &[(BgSubChipKind, i64)]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..shown.len()).collect();
-    order.sort_by_key(|&i| shown.get(i).map_or(0, |c| c.1));
-    order
+    let mut order: Vec<_> = shown.iter().enumerate().map(|(i, c)| (c.1, i)).collect();
+    crate::pages::sort_pairs_by_key(&mut order);
+    order.into_iter().map(|(_, i)| i).collect()
 }
 
 /// 屏上留下的胶囊：摘除数按胶囊文案记账（`(那一组胶囊, 摘除数)`），胶囊换了一组从 0 算（同 TS 每次重写后重量）。

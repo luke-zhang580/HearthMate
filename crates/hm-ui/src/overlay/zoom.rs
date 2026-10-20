@@ -160,6 +160,8 @@ struct ZoomState {
     mem_keys: Option<HashSet<String>>,
     /// 正在取详情的那张（同一张不重复发 IPC）
     mem_pending: Option<String>,
+    /// 内容来源失效后，旧的同卡请求也不能恢复缓存。
+    mem_generation: u64,
 }
 
 thread_local! {
@@ -192,18 +194,24 @@ fn lock_pop_synergy(locked: bool) {
     });
 }
 
-/// 弹层收起（TS `onHide`）：摘高亮、丢缓存；内存悬停的缓存一并清空，再排一次重涂重新取详情补涂。
+/// 详情换代或收起时摘高亮、丢缓存，旧同卡回包也不能恢复已作废的键集合。
 ///
 /// 排重涂（work-fe ovl-early 预审 P3）：TS 与 06267e39 靠「下一帧」补涂内存读卡悬停；ovl-early 后只换 seq 的同内容帧
 /// 不再重涂，钉住大图 → 悬停手牌 → Ctrl / Esc 收起后面板会一直没有悬停高亮，直到下次内容变化。
-fn on_pop_hide() {
+fn invalidate_details() {
     ZOOM.with_borrow_mut(|z| {
         z.pop = None;
-        z.mem_hover.clear();
         z.mem_keys = None;
+        z.mem_pending = None;
+        z.mem_generation += 1;
     });
     clear_synergy();
     super::request_repaint(false);
+}
+
+fn on_pop_hide() {
+    invalidate_details();
+    ZOOM.with_borrow_mut(|z| z.mem_hover.clear());
 }
 
 /// 帧里的内存读卡悬停卡：`None` = 还没有帧；`Some(None)` = 帧里没有悬停卡。
@@ -268,9 +276,13 @@ fn apply_mem_hover() {
     if in_flight {
         return;
     }
+    let generation = ZOOM.with_borrow(|z| z.mem_generation);
     leptos::task::spawn_local(async move {
         let det = card_zoom::fetch_details(id.clone(), 0).await;
         let current = ZOOM.with_borrow_mut(|z| {
+            if z.mem_generation != generation {
+                return false;
+            }
             if z.mem_pending.as_deref() == Some(id.as_str()) {
                 z.mem_pending = None;
             }
@@ -417,17 +429,6 @@ fn in_hover_containers(node: &Node) -> bool {
 
 /* ───────────────────────── 文字模式入口（TS cardPopText.ts） ───────────────────────── */
 
-/// 文字浮窗：`#card-pop` 只留 `.text-mode`，内容换成 `.pop-text > .t / .b`，按 TS `positionPop` 落位（偏左）。
-/// 与卡图互斥：打开时卡图收起，卡图接管时文字浮窗撤掉。调用方：计数徽章说明（经 `tip::show_text_pop` 转调）。
-pub(crate) fn show_text_pop(title: &str, body: &str, anchor: &HtmlElement) {
-    card_zoom::open_text_pop(
-        title,
-        TextBody::Plain(body.to_owned()),
-        anchor,
-        TextPlace::Card,
-    );
-}
-
 /// 卡牌大图会话已完整收起（含钉住的、含 `onHide` 清协同高亮）的凭据：只能经 [`hide_card_zoom_session`] 拿到，
 /// [`show_text_pop_custom`] 要它——文字模式本身只清卡图会话、不发 `onHide`，图例「先收卡图再进文字模式」
 /// （TS `showLegend` 的 `cardPopCtl.hide()` 在前，审计 a #110）由类型保证。
@@ -485,6 +486,11 @@ pub(crate) fn OverlayZoom() -> impl IntoView {
     let env = ZoomEnv {
         tr: ctx.tr,
         lang: ctx.frame.lang.into(),
+        cards_revision: Memo::new(move |_| {
+            ctx.state
+                .with(|s| s.as_ref().map_or(0, |s| s.cards_db.revision))
+        })
+        .into(),
         frame_tick: ctx.frame.seq.into(),
         frame_key: super::ctx::content_epoch,
         kind: ZoomHostKind::Overlay,
@@ -493,6 +499,7 @@ pub(crate) fn OverlayZoom() -> impl IntoView {
         gen_pool_search: gen_pool_search_enabled(ctx.solo),
         hover_root: in_hover_containers,
         on_details: note_pop_synergy,
+        on_details_invalidated: invalidate_details,
         on_pin_change: lock_pop_synergy,
         on_hide: on_pop_hide,
         meta_line: meta_line_for,

@@ -1,11 +1,12 @@
 //! 悬浮层投影 [`OverlayState`]：悬浮层包的整帧解码类型（体积规约 W-10；WASM-BRIEF-w4 §4.1）。
 //!
-//! 宿主每帧发整份 `hm_contract::types::AppState`（32 个顶层字段）；悬浮层（全屏层 + 4 扇独立面板窗）只读其中 24 个。
-//! `OverlayState` 只声明这 24 个：字段名、serde 口径与 `AppState` 同名字段相同（`camelCase`；`Option` 缺键即
+//! 宿主每帧发整份 `hm_contract::types::AppState`（32 个顶层字段）；悬浮层（全屏层 + 4 扇独立面板窗）只读其中 25 个。
+//! `OverlayState` 只声明这 25 个：字段名、serde 口径与 `AppState` 同名字段相同（`camelCase`；`Option` 缺键即
 //! `None`，非 `Option` 缺键即整帧解不出、退回合帧闸门），类型除两处瘦身结构外照抄 `AppState`：
 //!
 //! - `counters`：[`CountersLite`]，只取血量胶囊法力回退用的两项（`CountersVM` 其余 210 个字段不解码，w4-opp-b 读）；
 //! - `meta_stats`：按卡 id 的 [`MetaLite`] 表，只取卡牌大图 meta 行要的四项（w4-zoom 读；整表不进 Memo，现查）。
+//! - `cards_db`：只取修订号，让已打开的卡牌详情在卡库更新后重新取数。
 //!
 //! **二级投影**（w4-size，做法同主窗 r14-proj2）：只部分读取的六个子树 `settings` / `hs` / `game` / `opp` / `deck` / `bg`
 //! 换成 `slim.rs` 的精简结构（[`OvlSettings`] / [`OvlHs`] / [`OvlGame`] / [`OvlOpp`] / [`OvlDeck`] / [`OvlBg`]），只声明
@@ -14,7 +15,7 @@
 //! 合帧器只拷 / 只留 [`OVERLAY_FRAME_KEYS`] 里的顶层键（`state::Frame::KEYS`，r14-frame-keys），帧里其余的键收下即丢。
 //!
 //! 去掉的字段（悬浮层零引用，见 `tests::OVERLAY_DROPPED`）：`arenaRevision` / `matchesRevision`（主窗刷新计数）、
-//! `i18n`（字典另走 `Tr`）、`cardsDb`、`session`（由 `deckPanel.session` / `bgPanel.session` 取代）、
+//! `i18n`（字典另走 `Tr`）、`session`（由 `deckPanel.session` / `bgPanel.session` 取代）、
 //! `metaStatsSources`（由 `CardVM.meta.note` 取代）、`cloud`（由 `oppPanel` / `deckPanel.metaNotes` / `overlay.mulligan` /
 //! `arenaDraft` 取代）、`status`（主窗状态页）。
 //!
@@ -45,11 +46,12 @@ pub(crate) use slim::{
 pub(crate) use slim::{OvlArenaOffer, OvlArenaRedraft};
 
 /// 悬浮层窗口要解码的顶层键（线上名）：交给合帧器只拷这些键（`state::Frame::KEYS`）。顺序 = `AppState` 声明序。
-pub(crate) const OVERLAY_FRAME_KEYS: [&str; 24] = [
+pub(crate) const OVERLAY_FRAME_KEYS: [&str; 25] = [
     "seq",
     "lang",
     "settings",
     "hs",
+    "cardsDb",
     "deck",
     "opp",
     "game",
@@ -83,6 +85,7 @@ pub struct OverlayState {
     pub lang: String,
     pub settings: OvlSettings,
     pub hs: OvlHs,
+    pub cards_db: CardsRevision,
     pub deck: Option<OvlDeck>,
     pub opp: OvlOpp,
     pub game: OvlGame,
@@ -105,6 +108,14 @@ pub struct OverlayState {
     pub opp_panel: Option<OppPanelVM>,
     pub deck_panel: Option<DeckPanelVM>,
     pub bg_panel: Option<BgPanelVM>,
+}
+
+/// 卡牌详情只依赖卡库内容修订，不解码下载状态与其它卡库元数据。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(default)]
+pub struct CardsRevision {
+    pub revision: u64,
 }
 
 /// `CountersVM` 的瘦身：血量胶囊的法力回退（`GameVM.myManaMax` / `oppManaMax` 缺省时 TS 回退这两项）。
@@ -134,6 +145,10 @@ impl crate::state::Frame for OverlayState {
     fn lang(&self) -> &str {
         &self.lang
     }
+
+    fn decode(frame: &serde_json::Value) -> Result<Self, serde_json::Error> {
+        crate::tree_de::overlay_state(frame)
+    }
 }
 
 #[cfg(test)]
@@ -142,8 +157,8 @@ mod tests {
     use super::*;
     use hm_contract::types::{
         AppSettings, AppState, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM,
-        BgHeroVM, BgVM, BoardMinionVM, BoardVM, CountersVM, DeckVM, GameVM, HsVM, HsWindowVM,
-        MemReaderVM, MetaStatEntry, OppVM,
+        BgHeroVM, BgVM, BoardMinionVM, BoardVM, CardsDbVM, CountersVM, DeckVM, GameVM, HsVM,
+        HsWindowVM, MemReaderVM, MetaStatEntry, OppVM,
     };
     use serde::de::DeserializeOwned;
     use serde::Serialize;
@@ -152,11 +167,10 @@ mod tests {
     const SAMPLE: &str = include_str!("../../../hm-core/tests/fixtures/appstate.sample.json");
 
     /// 投影中去掉的 `AppState` 顶层键（线上名）。
-    const OVERLAY_DROPPED: [&str; 8] = [
+    const OVERLAY_DROPPED: [&str; 7] = [
         "arenaRevision",
         "matchesRevision",
         "i18n",
-        "cardsDb",
         "session",
         "metaStatsSources",
         "cloud",
@@ -355,6 +369,7 @@ mod tests {
         same_name!(d => OvlDeck {
             name,
             total_remaining,
+            hand_size,
             cards,
             created_cards,
             unknown_count,
@@ -389,6 +404,9 @@ mod tests {
             lang: a.lang.clone(),
             settings: settings_of(a.settings.clone()),
             hs: hs_of(a.hs.clone()),
+            cards_db: CardsRevision {
+                revision: a.cards_db.revision,
+            },
             deck: a.deck.clone().map(deck_of),
             opp: opp_of(a.opp.clone()),
             game: game_of(a.game.clone()),
@@ -485,7 +503,12 @@ mod tests {
     /// 的 `&Value` 后端同成败、同值、同报错原文。
     #[test]
     fn decodes_through_obj_de_like_the_value_backend() {
-        crate::value_de::parity::check_frame_type::<OverlayState>(3);
+        crate::value_de::parity::check_frame_with::<OverlayState>(3, crate::tree_de::overlay_state);
+        let frame = sample();
+        assert_eq!(
+            crate::state::decode_frame::<OverlayState>(&frame).expect("生产整帧解码"),
+            OverlayState::deserialize(&frame).expect("契约解码")
+        );
     }
 
     /// 悬浮层不读的子树坏了不挡帧（整帧契约会整帧拒收）；`counters` 里瘦身结构之外的字段坏了也不挡；悬浮层读的字段坏了
@@ -493,7 +516,7 @@ mod tests {
     #[test]
     fn dropped_subtrees_do_not_gate_the_overlay() {
         let mut v = sample();
-        v["cardsDb"] = Value::String("not-a-cards-db".to_owned());
+        v["cardsDb"]["status"] = Value::String("not-a-status".to_owned());
         v["session"] = Value::Bool(true);
         v["cloud"] = Value::from(3);
         v["status"] = Value::String("x".to_owned());
@@ -564,6 +587,10 @@ mod tests {
         // 样例快照没有这两项（契约里是带 `default` 的新字段），补上才核得到线上名
         v["opp"]["oddsColumn"] = Value::Bool(true);
         v["deck"]["libDeckId"] = Value::String("lib-1".to_owned());
+        v["cardsDb"]["revision"] = Value::from(7);
+        check_slim::<CardsDbVM, CardsRevision>(&v, "/cardsDb", |c| CardsRevision {
+            revision: c.revision,
+        });
         check_slim::<AppSettings, OvlSettings>(&v, "/settings", settings_of);
         check_slim::<HsVM, OvlHs>(&v, "/hs", hs_of);
         check_slim::<MemReaderVM, OvlMemReader>(&v, "/hs/memReader", mem_reader_of);

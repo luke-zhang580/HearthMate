@@ -23,6 +23,10 @@ fn fold_key(side: Side) -> &'static str {
 /// （形状通道，不只靠颜色），行挂 `data-quest-done="1"`。
 pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
     let right = match e.kind {
+        EffectKind::Permanent => {
+            let label = tr.get("overlay.permanentEffect");
+            e.stacks.map_or(label.clone(), |n| format!("{label} ×{n}"))
+        }
         EffectKind::Quest => {
             let x = e.progress.unwrap_or(0).to_string();
             let y = e.total.unwrap_or(0).to_string();
@@ -205,5 +209,10 @@ mod tests {
             effect_row(tr, "zh-CN", &effect("W2", EffectKind::Weapon)).right,
             ""
         );
+        let permanent = EffectVM {
+            stacks: Some(2),
+            ..effect("BE_852", EffectKind::Permanent)
+        };
+        assert_eq!(effect_row(tr, "zh-CN", &permanent).right, "永久 ×2");
     }
 }

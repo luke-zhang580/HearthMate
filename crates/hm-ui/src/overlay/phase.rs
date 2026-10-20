@@ -722,15 +722,13 @@ mod tests {
     }
 
     /// overlayR5Dom「IR-F-15：窗壳每帧注入 --overlay-font-scale」（G12）：注入值是「字号」的 JS 数字写法（1.15 / 0.9 /
-    /// 缺省 1，坏值按 1）；面板行内字号与它同源（13 × 1.15 → 15 px，`geometry::overlay_font_px`）。
+    /// 缺省 1，坏值按 1）；面板行内字号与它同源，由 CSS token 相乘，不把倍率先取整。
     #[test]
     fn font_scale_var_writes_js_numbers() {
         assert_eq!(js_num(font_scale_var(1.15)), "1.15");
         assert_eq!(js_num(font_scale_var(0.9)), "0.9");
         assert_eq!(js_num(font_scale_var(1.0)), "1");
         assert_eq!(js_num(font_scale_var(f64::NAN)), "1");
-        let px = super::super::geometry::overlay_font_px(1.15, 13.0);
-        assert!((px - 15.0).abs() < 1e-9, "{px}");
 
         // 窗壳实际写的值（`--overlay-font-scale` 的取值函数）：读的是字号倍率，不是悬浮层大小倍率
         let css = |font: f64| {

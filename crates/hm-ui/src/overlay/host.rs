@@ -89,7 +89,7 @@ pub(crate) fn set_setting_detached(patch: Map<String, Value>) {
 
 /// 卡组库全部卡组（TS `deckLibList`）：失败信封（越权等）按 `Rejected` 交回。
 pub(crate) async fn deck_lib_list() -> Result<Vec<SavedDeck>, BridgeError> {
-    match bridge::cmd_reply::<_, Vec<SavedDeck>>("deck-lib-list", &()).await? {
+    match bridge::cmd_reply_with("deck-lib-list", &(), crate::tree_de::saved_decks).await? {
         IpcReply::Data(decks) => Ok(decks),
         IpcReply::Failed(r) => Err(BridgeError::Rejected(r.error.unwrap_or_default())),
     }

@@ -19,7 +19,6 @@ use hm_contract::types::{SpecialCounterId, UiText};
 use leptos::prelude::*;
 
 use super::ctx::{memo_step, use_overlay};
-use super::tip::{hide_text_pop, show_text_pop};
 use crate::i18n::Tr;
 use crate::ui_text;
 
@@ -63,15 +62,53 @@ impl MorePlan {
     }
 }
 
+/// 收起态应露出的徽章数（v2.2 零值静默折叠）：若可见枚里至少有一枚非零（`zero != Some(true)`），
+/// 则把 `zero == Some(true)` 的枚（如「元素 0」「海盗 0」）折进 `+N`，面板底栏只留有意义的计数；
+/// 若全部可见枚都是零，则保留原 `visible` 集合，避免底栏空掉。
+fn collapsed_visible_count(items: &[CounterBadgeVM]) -> usize {
+    let has_nonzero = items.iter().any(|b| b.visible && b.zero != Some(true));
+    if has_nonzero {
+        items
+            .iter()
+            .filter(|b| b.visible && b.zero != Some(true))
+            .count()
+            .min(items.len())
+    } else {
+        items.iter().filter(|b| b.visible).count().min(items.len())
+    }
+}
+
+fn shown_badge_ids(
+    items: &[CounterBadgeVM],
+    expanded: bool,
+    locked: bool,
+) -> Vec<SpecialCounterId> {
+    if expanded || locked {
+        return items.iter().map(|b| b.id).collect();
+    }
+    let has_nonzero = items.iter().any(|b| b.visible && b.zero != Some(true));
+    if has_nonzero {
+        items
+            .iter()
+            .filter(|b| b.visible && b.zero != Some(true))
+            .map(|b| b.id)
+            .collect()
+    } else {
+        let n = items.iter().filter(|b| b.visible).count().min(items.len());
+        items.iter().take(n).map(|b| b.id).collect()
+    }
+}
+
 fn more_plan(items: &[CounterBadgeVM], expanded: bool, locked: bool) -> MorePlan {
     let total = items.len();
+    let collapsed_shown = collapsed_visible_count(items);
     let shown = if expanded || locked {
         total
     } else {
-        items.iter().filter(|b| b.visible).count().min(total)
+        collapsed_shown
     };
     let hidden = total - shown;
-    let collapsible = hidden == 0 && expanded && !locked && items.iter().any(|b| !b.visible);
+    let collapsible = hidden == 0 && expanded && !locked && collapsed_shown < total;
     MorePlan {
         total,
         shown,
@@ -126,10 +163,8 @@ pub(crate) fn CounterBadges(side: CounterSide) -> impl IntoView {
     });
     let locked = ctx.frame.locked;
     let plan = Memo::new(move |_| items.with(|v| more_plan(v, expanded.get(), locked.get())));
-    let shown_ids: Memo<Vec<SpecialCounterId>> = Memo::new(move |_| {
-        let n = plan.get().shown;
-        items.with(|v| v.iter().take(n).map(|b| b.id).collect())
-    });
+    let shown_ids: Memo<Vec<SpecialCounterId>> =
+        Memo::new(move |_| items.with(|v| shown_badge_ids(v, expanded.get(), locked.get())));
     let collapse_text = move || ctx.tr.get("overlay.countersCollapse");
     let label = move || more_label(plan.get(), &collapse_text());
 
@@ -227,24 +262,13 @@ fn Badge(id: SpecialCounterId, items: Memo<Vec<CounterBadgeVM>>) -> impl IntoVie
     let danger =
         Memo::new(move |_| item.with(|i| i.as_ref().is_some_and(|b| b.danger == Some(true))));
     let tip_attr = move || Some(tip.get()).filter(|t| !t.is_empty());
-    let node = NodeRef::<leptos::html::Span>::new();
 
     view! {
         <span
-            node_ref=node
             class=move || class.get()
             data-counter=id.as_str()
             data-tip=tip_attr
             title=tip_attr
-            data-pop-title=move || label.get()
-            data-pop-body=move || tip.get()
-            data-pop-bound="1"
-            on:mouseenter=move |_| {
-                if let Some(el) = node.get() {
-                    show_text_pop(&label.get_untracked(), &tip.get_untracked(), &el);
-                }
-            }
-            on:mouseleave=move |_| hide_text_pop()
         >
             <span class="counter-label">{move || label.get()}</span>
             <span class="counter-val">{move || value.get()}</span>
@@ -428,5 +452,25 @@ mod tests {
         let p = more_plan(&few, true, false);
         assert!(p.collapsible && !p.button_hidden());
         assert_eq!(more_label(p, "收起").as_deref(), Some("收起"));
+    }
+
+    /// v2.2 零值静默折叠：收起态下只要有一枚可见非零徽章，`zero == Some(true)` 的枚自动折入 `+N`；
+    /// 展开态或锁定态全显。
+    #[test]
+    fn collapsed_folds_zero_badges_when_nonzero_present() {
+        let mut four: Vec<_> = nine().into_iter().take(4).collect();
+        four[2].zero = Some(true);
+        four[3].zero = Some(true);
+        let p = more_plan(&four, false, false);
+        assert_eq!((p.total, p.shown, p.hidden), (4, 2, 2));
+        assert_eq!(more_label(p, "收起").as_deref(), Some("+2"));
+        assert_eq!(
+            shown_badge_ids(&four, false, false),
+            vec![SpecialCounterId::Fatigue, SpecialCounterId::Died]
+        );
+        let p_exp = more_plan(&four, true, false);
+        assert_eq!((p_exp.shown, p_exp.hidden), (4, 0));
+        assert!(p_exp.collapsible);
+        assert_eq!(shown_badge_ids(&four, true, false).len(), 4);
     }
 }

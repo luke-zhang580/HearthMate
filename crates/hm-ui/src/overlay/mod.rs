@@ -3,7 +3,7 @@
 //! `overlayEngine` 已删，宿主 `OVERLAY_PAGE` 恒为 hm-ui 的 `overlay.html`（`crates/hm-app/src/windows.rs`）。
 //!
 //! 壳（w4-shell，本文件 + `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`）只做接线：
-//! 整帧 → 悬浮层投影 [`frame::OverlayState`]（合帧器只拷它的 24 个键）→ 子树记忆 [`ctx::OverlayFrame`] → 经
+//! 整帧 → 悬浮层投影 [`frame::OverlayState`]（合帧器只拷它的 25 个键）→ 子树记忆 [`ctx::OverlayFrame`] → 经
 //! [`ctx::OverlayCtx`] 交给各面板；根属性（`html[data-locked]` / `body[data-phase]` …）、折叠表的跨局记账、热键收起、
 //! Alt 窥视、提示音、皮肤注入（`skin::install_with` + `skin::overlay_vm`）、回放驱动都在壳里。面板内部交给面板包：
 //!
@@ -70,7 +70,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, MutationObserver, MutationObserverInit, MutationRecord, Node};
 
 use self::ctx::{OverlayCtx, OverlayFrame, OverlayUi, PanelName};
-use self::frame::OverlayState;
+pub(crate) use self::frame::{OverlayState, OvlDeck, OvlGame, OvlOpp, OvlSettings};
 use crate::boot::{Params, Ready};
 use crate::i18n::Tr;
 use crate::skin;
@@ -305,6 +305,8 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     let opp_solo = solo == Some(PanelName::Opp);
     let bg_solo = solo == Some(PanelName::Bg);
     let arena_solo = solo == Some(PanelName::Arena);
+    // 面板与舞台各自返回 AnyView：根的 build/rebuild 不再展开所有面板的泛型子树。
+    // 边界只在常驻组件初始化时建立；内部 Memo、For 和按显隐更新的粒度保持不变。
     view! {
         <calib::CalibZones/>
         <streamer::StreamerMasks/>
@@ -320,6 +322,7 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         // 自绘 tooltip（§6.10）：锁定穿透时按住 Alt 由 w4-frame 按坐标唤出；pointer-events: none，不参与穿透判定
         <div id="hm-tip" class="tip" role="tooltip" hidden></div>
     }
+    .into_any()
 }
 
 #[cfg(test)]

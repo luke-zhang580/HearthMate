@@ -351,6 +351,17 @@ fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
     let tr = ctx.tr;
     let card = follow_slice(env, move |d| d.cards.get(src));
     let body = Memo::new_owning(move |prev| card.with(|c| body_step(prev, c.as_ref())));
+    // v2.2 备牌随牛头人 / 奇利亚斯原位悬浮或点击展开：若本行卡牌 id 拥有备牌组，直接挂在本行下方
+    let spare_gi = follow(live, move || {
+        ctx.frame.deck.with(|d| {
+            let d = d.as_ref()?;
+            let cid = d.cards.get(src)?.card_id.as_str();
+            if cid.is_empty() {
+                return None;
+            }
+            d.sideboards.iter().position(|g| g.owner_card_id == cid)
+        })
+    });
     let row = follow(live, move || {
         ctx.frame.lang.with(|lang| {
             body.with(|c| flags.with(|f| c.as_ref().map(|c| main_row(tr, lang, f, c))))
@@ -374,10 +385,92 @@ fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
             Some((el, now))
         },
     );
+    let pinned = RwSignal::new(false);
+    let expanded = RwSignal::new(false);
     move || {
         // 订阅字典：CardRow 体内的品质名 / 卡名 tooltip 随换语言原位换新（组件体不跟踪信号）
         let _dict = tr.tracked();
-        row.get().map(|m| main_row_view(m, pct_ref))
+        row.get().map(|mut m| match spare_gi.get() {
+            None => main_row_view(m, pct_ref).into_any(),
+            Some(gi) => {
+                let head = follow(live, move || {
+                    ctx.frame.deck.with(|d| {
+                        d.as_ref()
+                            .and_then(|d| d.sideboards.get(gi))
+                            .map(|g| spare_head(tr, g))
+                            .unwrap_or_default()
+                    })
+                });
+                let rows_n = follow(live, move || {
+                    ctx.frame.deck.with(|d| {
+                        d.as_ref()
+                            .and_then(|d| d.sideboards.get(gi))
+                            .map_or(0, |g| g.cards.len())
+                    })
+                });
+                // 备牌入口直接可见，在快速扫视 / 穿透锁定时也能识别。
+                m.data.source_chip = Some(format!("✦ {} {} ▾", tr.get("deck.sideboard"), rows_n.get()));
+                m.data.pct = None;
+                let owner_id = m.data.card_id.clone().unwrap_or_default();
+                let spare_attr = spare_fold_key(&owner_id);
+                let host_row = main_row_view(m, pct_ref);
+                let spare_rows = view! {
+                    <For
+                        each={move || 0..rows_n.get()}
+                        key={|ri: &usize| *ri}
+                        children={move |ri: usize| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any()}
+                    />
+                };
+                view! {
+                    <div
+                        class=move || if expanded.get() { "sideboard-host open" } else { "sideboard-host" }
+                        on:mouseenter=move |_| expanded.set(true)
+                        on:mouseleave=move |_| expanded.set(pinned.get_untracked())
+                        style:order="0"
+                    >
+                        <div
+                            class="sideboard-trigger"
+                            role="button"
+                            tabindex="0"
+                            aria-label=move || head.with(|h| format!("{} {}", h.0, h.1))
+                            aria-expanded=move || expanded.get().to_string()
+                            on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                                match ev.key().as_str() {
+                                    "Enter" | " " => {
+                                        ev.prevent_default();
+                                        ev.stop_propagation();
+                                        pinned.update(|v| *v = !*v);
+                                        expanded.set(pinned.get_untracked());
+                                    }
+                                    "Escape" => {
+                                        ev.prevent_default();
+                                        ev.stop_propagation();
+                                        pinned.set(false);
+                                        expanded.set(false);
+                                    },
+                                    _ => {}
+                                }
+                            }
+                            on:click=move |ev: leptos::ev::MouseEvent| {
+                                ev.stop_propagation();
+                                pinned.update(|v| *v = !*v);
+                                expanded.set(pinned.get_untracked());
+                            }
+                        >
+                            {host_row}
+                        </div>
+                        <div class="sideboard-drawer">
+                            <div class="sep sideboard-head" data-spare-key=spare_attr>
+                                <span class="sep-label">{move || head.with(|h| h.0.clone())}</span>
+                                <span class="sep-count">{move || head.with(|h| h.1.clone())}</span>
+                            </div>
+                            {spare_rows}
+                        </div>
+                    </div>
+                }
+                .into_any()
+            }
+        })
     }
 }
 
@@ -396,11 +489,22 @@ pub(super) fn Sideboards(env: DeckEnv, keys: Memo<Vec<String>>) -> impl IntoView
     }
 }
 
-/// 一组备牌：标题是折叠头（钥匙 `spare:<ownerCardId>`，该组还没有自己的键时落回基键 `spare`）。
+/// 一组备牌：若主人卡（如牛头人 / 奇利亚斯）已在主列表可见行内，备牌已随主行内联展开，底部不再重复出块；
+/// 仅当主人卡不在可见主列表时，作为回退在底部渲染折叠块（钥匙 `spare:<ownerCardId>`，落回基键 `spare`）。
 #[component]
 fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
+    let owner_check = owner.clone();
+    let attached = follow(live, move || {
+        ctx.frame.deck.with(|d| {
+            d.as_ref().is_some_and(|d| {
+                d.cards.iter().any(|c| {
+                    c.hidden != Some(true) && !c.card_id.is_empty() && c.card_id == owner_check
+                })
+            })
+        })
+    });
     let fold_key = spare_fold_key(&owner);
     let head = follow(live, move || {
         ctx.frame.deck.with(|d| {
@@ -423,23 +527,28 @@ fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
         Memo::new(move |_| ctx.ui.collapsed(&key))
     };
     let shown_n = Memo::new(move |_| if collapsed.get() { 0 } else { rows_n.get() });
-    let rows = view! {
-        <For
-            each={move || 0..shown_n.get()}
-            key={|ri: &usize| *ri}
-            children={move |ri: usize| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any()}
-        />
-    };
-    // `data-spare-key`：用例与工具面板「备牌」开关按它找组（TS `sep.dataset.spareKey = foldKey`）
-    let spare_attr = fold_key.clone();
-    view! {
-        <div class="sideboard-block" style:order="2">
-            <FoldHead key=fold_key class="sep sideboard-head" attr:data-spare-key=spare_attr>
-                <span class="sep-label">{move || head.with(|h| h.0.clone())}</span>
-                <span class="sep-count">{move || head.with(|h| h.1.clone())}</span>
-            </FoldHead>
-            {rows}
-        </div>
+    move || {
+        if attached.get() {
+            return None;
+        }
+        let fold_key = fold_key.clone();
+        let spare_attr = fold_key.clone();
+        let rows = view! {
+            <For
+                each={move || 0..shown_n.get()}
+                key={|ri: &usize| *ri}
+                children={move |ri: usize| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any()}
+            />
+        };
+        Some(view! {
+            <div class="sideboard-block" style:order="2">
+                <FoldHead key=fold_key class="sep sideboard-head" attr:data-spare-key=spare_attr>
+                    <span class="sep-label">{move || head.with(|h| h.0.clone())}</span>
+                    <span class="sep-count">{move || head.with(|h| h.1.clone())}</span>
+                </FoldHead>
+                {rows}
+            </div>
+        })
     }
 }
 
@@ -453,7 +562,8 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
     let row = Memo::new(move |_| card.with(|c| c.as_ref().map(spare_row)));
     move || {
         let _dict = tr.tracked();
-        row.get().map(|data| {
+        row.get().map(|mut data| {
+            data.source_chip = Some(tr.get("deck.sideboard"));
             overlay_card_row(
                 data,
                 overlay_row_style(),

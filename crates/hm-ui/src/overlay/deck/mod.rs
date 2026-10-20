@@ -204,7 +204,7 @@ fn deck_folds(folds: &HashMap<String, bool>) -> Vec<(String, bool)> {
 /// 卡组面板（`#deck-panel` 整块）。根节点交 w4-frame 的 `bind_panel` 管 `style`；显隐 / 淡入 / 拖拽态类走壳的
 /// `panel_root_class`。`solo` = 本窗口是卡组面板的独立窗。
 #[component]
-pub(crate) fn DeckPanel(solo: bool) -> impl IntoView {
+pub(crate) fn DeckPanel(solo: bool) -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let root = NodeRef::<leptos::html::Div>::new();
@@ -309,6 +309,7 @@ pub(crate) fn DeckPanel(solo: bool) -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
 
 /* ───────────────────────── 告警行（三面板同形） ───────────────────────── */

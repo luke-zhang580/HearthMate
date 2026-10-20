@@ -2,7 +2,7 @@
 //! `fillFooterThink` / `patchFooterThink` / `sessionFootPill`）。
 //!
 //! 三枚胶囊各自一个 Memo，谁变了只原位改谁：牌库（`overlay.deck` + 剩余张数，有主列表才有）、今日（宿主
-//! `DeckPanelVM.session`：面文案 + 键值表）、思考时间（宿主 `DeckPanelVM.think`，每帧可能变）。手牌数不再重复（IR2-F-19）。
+//! `DeckPanelVM.session`：面文案 + 键值表）、思考时间（宿主 `DeckPanelVM.think`，每帧可能变）。v2.2 将手牌汇总并入牌库底栏。
 
 use hm_contract::deck_panel::SessionPillVM;
 use leptos::prelude::*;
@@ -45,8 +45,15 @@ pub(super) fn today_pill(tr: Tr, lang: &str, s: &SessionPillVM) -> TodayPill {
 
 /// 牌库胶囊「牌库 N」（N = 宿主 `DeckVM.totalRemaining`）：只在主列表有牌时出（TS 无卡组分支底栏只剩「今日」与思考）。
 pub(super) fn deck_pill(tr: Tr, d: Option<&DeckVM>) -> Option<String> {
-    d.filter(|d| !d.cards.is_empty())
-        .map(|d| format!("{} {}", tr.get("overlay.deck"), d.total_remaining))
+    d.filter(|d| !d.cards.is_empty()).map(|d| {
+        format!(
+            "{} {} · {} {}",
+            tr.get("overlay.deck"),
+            d.total_remaining,
+            tr.get("overlay.hand"),
+            d.hand_size
+        )
+    })
 }
 
 /// `#deck-footer`。
@@ -162,7 +169,7 @@ mod tests {
     /// 适配）；剩余张数变了只改字、胶囊照在（形不变，不多排适配）。
     #[test]
     fn deck_pill_shows_only_with_main_list_cards() {
-        let tr = tr_with(&[("overlay.deck", "牌库")]);
+        let tr = tr_with(&[("overlay.deck", "牌库"), ("overlay.hand", "手牌")]);
         assert_eq!(deck_pill(tr, None), None);
         let empty = DeckVM {
             total_remaining: 3,
@@ -172,14 +179,22 @@ mod tests {
         let deck = DeckVM {
             cards: vec![CardVM::default()],
             total_remaining: 30,
+            hand_size: 3,
             ..DeckVM::default()
         };
-        assert_eq!(deck_pill(tr, Some(&deck)).as_deref(), Some("牌库 30"));
+        assert_eq!(
+            deck_pill(tr, Some(&deck)).as_deref(),
+            Some("牌库 30 · 手牌 3")
+        );
         let drawn = DeckVM {
             total_remaining: 29,
+            hand_size: 4,
             ..deck.clone()
         };
-        assert_eq!(deck_pill(tr, Some(&drawn)).as_deref(), Some("牌库 29"));
+        assert_eq!(
+            deck_pill(tr, Some(&drawn)).as_deref(),
+            Some("牌库 29 · 手牌 4")
+        );
     }
 
     /// overlayTodayBgSplitDom / overlaySessionRecapDom 的渲染半边：面文案、键值表的键去占位与句尾 ×。

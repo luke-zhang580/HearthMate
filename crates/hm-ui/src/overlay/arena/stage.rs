@@ -258,7 +258,7 @@ fn widget_view(w: Widget) -> impl IntoView {
         package,
     } = w;
     let title = tip.clone();
-    let badge = badge.map(|b| view! { <div class="arena-draft-card-badge">{b}</div> });
+    let badge = badge.map(|b| view! { <div class="arena-draft-card-badge">{b}<span class="shape good" aria-hidden="true"></span></div> });
     let head = head.map(|h| {
         let low = h.low.map(|t| {
             view! {
