@@ -1,6 +1,6 @@
 //! 确认对话框（FINAL-SPEC v1.1 §4.3；TS `ui/modal.ts` 的宿主节点）。说明框 `dialog#hm-info` 在 `feedback::info`。
 //!
-//! DOM 与 `index.html` 1:1：`dialog#hm-modal.hm-modal`（`h2#hm-modal-title` / `p#hm-modal-body` /
+//! 对话框结构：`dialog#hm-modal.hm-modal`（`h2#hm-modal-title` / `p#hm-modal-body` /
 //! 隐藏的 `input#hm-modal-input` / `.actions` 里「取消」`#hm-modal-cancel` +「确认」
 //! `#hm-modal-confirm`）。
 //!
@@ -249,6 +249,11 @@ fn finish(confirmed: bool) {
         if dialog.open() {
             dialog.close();
         }
+        let _reset = dialog.class_list().remove_1("has-details");
+    }
+    if let Some(details) = element::<web_sys::Element>("hm-modal-details") {
+        details.set_text_content(None);
+        let _hidden = details.class_list().add_1("hidden");
     }
     restore_focus();
     if confirmed {
@@ -333,11 +338,41 @@ async fn open(
 
 /// 弹确认框（WASM-BRIEF-w1 §2 约定签名）。`true` = 用户点了确认。
 pub async fn confirm(spec: ConfirmSpec) -> bool {
+    confirm_content(spec, None).await
+}
+
+/// 沿用确认框的取消、焦点和 Esc 行为，附加一次性的结构化审核内容。
+pub(crate) async fn confirm_content(
+    mut spec: ConfirmSpec,
+    content: Option<web_sys::Element>,
+) -> bool {
     let Some((store, dialog)) = host() else {
+        if let Some(content) = content {
+            spec.body.push('\n');
+            spec.body
+                .push_str(&content.text_content().unwrap_or_default());
+        }
         return window_confirm(&spec);
     };
     if busy(&dialog) {
         return false;
+    }
+    let details = element::<web_sys::Element>("hm-modal-details");
+    if content.is_some() && details.is_none() {
+        return false;
+    }
+    if let Some(details) = details {
+        details.set_text_content(None);
+        let expanded = content.is_some();
+        let _hidden = details.class_list().toggle_with_force("hidden", !expanded);
+        let _wide = dialog
+            .class_list()
+            .toggle_with_force("has-details", expanded);
+        if let Some(content) = content {
+            if details.append_child(&content).is_err() {
+                return false;
+            }
+        }
     }
     let (confirm_label, cancel_label) = confirm_text(store.tr, spec.confirm_label);
     let view = ModalView {
@@ -451,6 +486,7 @@ pub fn ModalHost(tr: Tr) -> impl IntoView {
             <p id="hm-modal-body" class:hidden=body_empty>
                 {body}
             </p>
+            <div id="hm-modal-details" class="hm-modal-details hidden"></div>
             <input
                 type="text"
                 id="hm-modal-input"

@@ -51,6 +51,8 @@ pub struct CardRowData {
     pub name: String,
     /// `.cnt` 文案（张数 / 评分 / 回合…）
     pub right: String,
+    /// 备牌入口等来源筹码，与张数分开，避免入口覆盖实际剩余张数。
+    pub source_chip: Option<String>,
     /// `.pct` 列：`None` 整列不造（34px 还给卡名），`Some("")` 造空槽保持列宽
     pub pct: Option<String>,
     /// `.pct` 附加 class（竞技场胜率着色等），空串不加
@@ -94,10 +96,12 @@ pub struct CardRowData {
 /// 两窗 / 各页的差异（TS `CardRowStyle` + 调用方事后 `classList.add` 的规范类）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardRowStyle {
-    /// 行根 class（TS `rowClass`）：主窗 `deck-row`，悬浮层 `row`
+    /// 行根变体：主窗 `deck-row` 只补全宽卡图等差异；悬浮层 `row` 使用共享基础。
     pub row_class: Cow<'static, str>,
-    /// 行根末尾追加的 class（空格分隔）：卡组页 / 竞技场 `hm-cardrow`（34px 规范类），两行形态再加 `two-line` 等
+    /// 行根末尾追加的 class：主窗 `hm-cardrow` 提供共享基础与主窗尺寸，双行再加 `two-line`。
     pub extra_class: Cow<'static, str>,
+    /// 主窗有卡牌详情的行可由键盘聚焦；悬浮层不增加 Tab 停靠点。
+    pub keyboard_focus: bool,
     /// 品质卡卡名 tooltip 的 i18n 键（TS `premiumNameTitle`：主窗 `deck.nameWithQuality`，悬浮层 `overlay.premiumName`）
     pub premium_title_key: &'static str,
     /// 上述键里卡名的占位名（两窗都是 `name`）
@@ -112,6 +116,7 @@ impl Default for CardRowStyle {
         Self {
             row_class: Cow::Borrowed("deck-row"),
             extra_class: Cow::Borrowed("hm-cardrow"),
+            keyboard_focus: true,
             premium_title_key: "deck.nameWithQuality",
             premium_name_var: "name",
             premium_quality_var: "q",
@@ -356,6 +361,7 @@ pub fn CardRow(
     let CardRowStyle {
         row_class: style_class,
         extra_class,
+        keyboard_focus,
         premium_title_key,
         premium_name_var,
         premium_quality_var,
@@ -365,6 +371,7 @@ pub fn CardRow(
 
     let root_class = row_class(&style_class, &extra_class, &d);
     let card_id = non_empty(d.card_id.as_deref()).map(str::to_owned);
+    let tabindex = (keyboard_focus && card_id.is_some()).then_some("0");
     let background = card_id.as_deref().map(card_art_tile_css);
     let premium_attr = (p > 0).then(|| p.to_string());
     let RowTip {
@@ -406,9 +413,23 @@ pub fn CardRow(
         None => non_empty(Some(d.name.as_str())).map(str::to_owned),
     };
     let linked_label = d.linked.then(|| i18n.text("legend.mark.linked"));
-    let marks = merged_marks(p, quality, linked_label, &d.marks);
+    // 品质由宝石内环与卡名说明表达，marks 只保留来源 / 关联标记。
+    let marks = merged_marks(0, None, linked_label, &d.marks);
     let marks_view = (!marks.is_empty()).then(|| marks_slot(marks));
-    let cnt = cnt_class(d.cnt_upper, d.best);
+    let source_view = d
+        .source_chip
+        .map(|text| view! { <span class="source-chip">{text}</span> });
+    let mut cnt = cnt_class(d.cnt_upper, d.best);
+    if d.right == "×1" {
+        cnt.push_str(" cnt-single");
+    } else if d
+        .right
+        .strip_prefix('×')
+        .and_then(|n| n.parse::<u32>().ok())
+        .is_some_and(|n| n > 1)
+    {
+        cnt.push_str(" cnt-multi");
+    }
     let pct_view = d.pct.map(|text| {
         let cls = pct_class(&d.pct_class, d.pct_unreliable);
         let tip = non_empty(d.pct_title.as_deref()).map(str::to_owned);
@@ -420,6 +441,7 @@ pub fn CardRow(
         <div
             class=root_class
             data-card-id=card_id
+            tabindex=tabindex
             data-premium=premium_attr
             data-tip-kv=kv_json
             data-tip-title=tip_title
@@ -432,6 +454,7 @@ pub fn CardRow(
                 <span>{d.name}</span>
             </div>
             {marks_view}
+            {source_view}
             <div class=cnt>{d.right}</div>
             {pct_view}
         </div>
@@ -661,6 +684,7 @@ mod tests {
         let s = CardRowStyle::default();
         assert_eq!(s.row_class, "deck-row");
         assert_eq!(s.extra_class, "hm-cardrow");
+        assert!(s.keyboard_focus);
         assert_eq!(s.premium_title_key, "deck.nameWithQuality");
         assert_eq!(s.premium_quality_var, "q");
     }

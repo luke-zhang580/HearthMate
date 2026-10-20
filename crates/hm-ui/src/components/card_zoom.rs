@@ -8,7 +8,7 @@
 //!
 //! 内容与 TS 逐节点一致：`.pop-side`（来源 / 衍生物收藏式网格、动态关联、生成池浏览器）在
 //! `.pop-main`（`.pop-art > img` + 固定胶囊 `.pop-pin-hint` + 说明句 `.pop-pin-note`）之前；
-//! 卡图回退链走 `super::card_art_pop_urls`（card-art 协议 → CDN），品质卡还停在普图时改挂官网品质图。
+//! 卡图回退链走 `super::card_art_pop_urls`，品质与普通图都由宿主协议回源。
 //!
 //! 悬停委托绑在 document 上、只认 `#content` 里的锚点（TS `bindHoverContainer($('#content'))`），
 //! 所以壳只需挂一次 `CardZoomHost`，各页的 `CardRow` 不用绑任何事件。
@@ -31,8 +31,8 @@ use std::time::Duration;
 
 use hm_contract::ipc::IpcReply;
 use hm_contract::types::{
-    AffectKind, CardDetailVM, CardLiteVM, DynamicRelatedBranchVM, DynamicRelatedKind,
-    DynamicRelatedVM, OracleKind, PoolSource,
+    AffectKind, AssemblePoolVM, CardDetailVM, CardLiteVM, DynamicRelatedBranchVM,
+    DynamicRelatedKind, DynamicRelatedVM, OracleKind, PoolSource,
 };
 use leptos::either::Either;
 use leptos::prelude::*;
@@ -327,35 +327,6 @@ fn parse_int_prefix(raw: Option<&str>) -> i64 {
     }
 }
 
-/// 官网品质图地址（TS `det.premiumImage || (premium === 1 ? det.goldImage : undefined)`）。
-fn official_premium_image(det: &CardDetailVM, premium: u8) -> Option<String> {
-    let non_empty = |s: &Option<String>| s.clone().filter(|v| !v.is_empty());
-    non_empty(&det.premium_image).or_else(|| {
-        if premium == 1 {
-            non_empty(&det.gold_image)
-        } else {
-            None
-        }
-    })
-}
-
-/// 是否改挂官网品质图（TS `upgradePremiumArt` 的早退条件取反）：品质卡、官网有图、卡图已加载、
-/// 当前停在普图那一档（普通键的缓存协议地址或 HSJSON 普图）。
-fn should_upgrade_art(
-    premium: u8,
-    official: Option<&str>,
-    loaded: bool,
-    current: Option<&str>,
-    plain: &[String],
-) -> bool {
-    premium > 0
-        && official.is_some_and(|o| !o.is_empty())
-        && loaded
-        && current.is_some_and(|u| {
-            u.contains("hearthstonejson.com") || plain.iter().map(String::as_str).any(|p| p == u)
-        })
-}
-
 /// 弹层根 class：隐藏态只有 `hidden`；显示态按需 `is-pinned` / `has-related`。
 fn pop_class(visible: bool, pinned: bool, related: bool) -> String {
     if !visible {
@@ -519,6 +490,7 @@ pub(crate) struct ZoomEnv {
     pub tr: Tr,
     /// 卡图语言段（`art_locale`）的来源：本窗口帧里的 `lang`
     pub lang: Signal<String>,
+    pub cards_revision: Signal<u64>,
     /// 帧到达（seq 变化）后找回锚点 / 重新定位
     pub frame_tick: Signal<i64>,
     /// 帧内容纪元（不订阅；只换 seq 的同内容帧不变）：跟帧核对的早退键（ovl-early，悬浮层传 `content_epoch`）
@@ -559,6 +531,7 @@ struct ZoomStore {
     pinned: RwSignal<bool>,
     /// 本窗口帧里的 `lang`（只在 show 时不订阅地读一次，定卡图语言段）
     lang: Signal<String>,
+    cards_revision: Signal<u64>,
     tr: Tr,
     kind: ZoomHostKind,
 }
@@ -597,6 +570,8 @@ struct Session {
     /// 委托路径把行元素先放这里，再经 `show_card_zoom` 取走
     pending_anchor: Option<Element>,
     show_seq: u64,
+    details_source: Option<(String, u64)>,
+    details_pin_after: bool,
     pointer_focus: bool,
     /// 上次落位写进弹层的 (left, top)（数值，[`place_pop`] 同值不写用）；会话清空（收起 / 文字浮窗接管）时作废
     placed: Option<(f64, f64)>,
@@ -672,6 +647,39 @@ fn current_locale(st: ZoomStore) -> &'static str {
     st.lang
         .try_with_untracked(|lang| art_locale(lang))
         .unwrap_or(DEFAULT_LOCALE)
+}
+
+fn detail_source(st: ZoomStore) -> Option<(String, u64)> {
+    st.lang
+        .try_get_untracked()
+        .zip(st.cards_revision.try_get_untracked())
+}
+
+/// 只跟随卡库内容与语言；热帧不重复取数，旧来源回包不能覆盖新详情。
+fn refresh_details(st: ZoomStore, source: (String, u64)) {
+    let Some(mut shown) = st.shown.try_get_untracked().flatten() else {
+        return;
+    };
+    if shown.pool_only || !pop_visible() {
+        return;
+    }
+    let request = with_session(|s| {
+        if s.details_source.as_ref() == Some(&source) {
+            return None;
+        }
+        s.details_source = Some(source);
+        s.show_seq += 1;
+        Some((s.show_seq, s.details_pin_after))
+    });
+    let Some((seq, pin_after)) = request else {
+        return;
+    };
+    shown.locale = current_locale(st);
+    let card_id = shown.card_id.clone();
+    let premium = shown.premium;
+    set_if_ne(st.shown, Some(shown));
+    st.detail.set(Detail::Pending);
+    leptos::task::spawn_local(load_details(st, card_id, premium, seq, pin_after));
 }
 
 /* ───────────────────────── DOM 小工具 ───────────────────────── */
@@ -1059,6 +1067,8 @@ fn zoom_show(req: ShowReq) {
     };
     let seq = with_session(|s| {
         s.show_seq += 1;
+        s.details_source = detail_source(st);
+        s.details_pin_after = pin_after;
         s.hover_card_id = Some(card_id.clone());
         if !retain_anchor {
             s.anchor = anchor;
@@ -1096,7 +1106,7 @@ pub(crate) async fn fetch_details(card_id: String, premium: u8) -> Option<CardDe
     // 一并按失败处理（大图只留卡图）；真正的形状不符由桥按命令名落宿主日志（NEW-hmui-b1-05）。
     // `cmd_reply` 而不是把 `IpcReply` 当 `cmd` 的回包类型（r15 s3-size）：后者经 `IpcReply` 手写的 `Deserialize`，卡面详情整棵
     // 类型多编一份 `serde_json` `&Value` 后端；两路成败 / 变体 / 报错文本相同（`bridge::ipc_reply_from_tree` 单测）
-    match crate::bridge::cmd_reply::<_, Option<CardDetailVM>>(DETAILS_CMD, &args).await {
+    match crate::bridge::cmd_reply_with(DETAILS_CMD, &args, crate::tree_de::card_detail).await {
         Ok(IpcReply::Data(det)) => det,
         Ok(IpcReply::Failed(_)) | Err(_) => None,
     }
@@ -1112,8 +1122,13 @@ fn anchor_lost() -> bool {
 
 async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin_after: bool) {
     let details = fetch_details(card_id.clone(), premium).await.map(Arc::new);
-    let current =
-        with_session(|s| s.show_seq == seq && s.hover_card_id.as_deref() == Some(card_id.as_str()));
+    let source = detail_source(st);
+    let current = with_session(|s| {
+        s.show_seq == seq
+            && s.hover_card_id.as_deref() == Some(card_id.as_str())
+            && source.is_some()
+            && s.details_source == source
+    });
     if current {
         let ovl = overlay();
         // 悬浮层：协同高亮记键集合、meta 行（TS onDetails / buildMetaLine）
@@ -1132,9 +1147,9 @@ async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin
         } else {
             request_animation_frame(position_now);
         }
-    }
-    if pin_after && with_session(|s| s.hover_card_id.as_deref() == Some(card_id.as_str())) {
-        set_pinned(true);
+        if pin_after && pop_visible() {
+            set_pinned(true);
+        }
     }
 }
 
@@ -1551,6 +1566,7 @@ struct PoolData {
     branches: Vec<DynamicRelatedBranchVM>,
     cards: Vec<CardLiteVM>,
     source: Option<PoolSource>,
+    assemble: Option<AssemblePoolVM>,
 }
 
 impl PoolData {
@@ -1773,6 +1789,32 @@ fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static str) -> Any
             <div class="pop-rel-more">{empty}</div>
         }
         .into_any()
+    } else if let Some(assemble) = &data.assemble {
+        let rows = slice
+            .into_iter()
+            .filter_map(|card| {
+                let text = assemble.components.get(&card.card_id)?;
+                let halves = if locale.starts_with("zh") {
+                    &text.zh
+                } else {
+                    &text.en
+                };
+                let top = halves[0].clone();
+                let bottom = halves[1].clone();
+                let name = format!("{} · {}", card.cost, card.name);
+                Some(
+                    view! {
+                        <details class="pop-assemble-component">
+                            <summary>{name}</summary>
+                            <p><strong>{tr.t("pop.assembleTop")}</strong>{" · "}{top}</p>
+                            <p><strong>{tr.t("pop.assembleBottom")}</strong>{" · "}{bottom}</p>
+                        </details>
+                    }
+                    .into_any(),
+                )
+            })
+            .collect::<Vec<_>>();
+        view! { <div class="pop-title">{heading}</div>{rows} }.into_any()
     } else {
         pop_rel_group(heading, slice, locale).into_any()
     }
@@ -1829,16 +1871,21 @@ fn pool_pager(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Option<AnyView> {
 
 /// 生成池浏览器（TS `appendGenPoolSection`）：[分支页签] [搜索] 筛选 chip、网格、翻页；`search=false` 时不造
 /// 搜索框（费用 / 属性 chip 与翻页照常）。
-fn gen_pool_browser(
-    dy: &DynamicRelatedVM,
-    tr: Tr,
-    locale: &'static str,
-    search: bool,
-) -> impl IntoView {
+fn gen_pool_browser(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str, search: bool) -> AnyView {
+    let notice = dy.assemble.as_ref().map(|info| {
+        let text = tr.fmt(&info.notice, &[]);
+        let build = tr.fmt("pop.assembleBuild", &[("build", &info.game_build)]);
+        view! { <div class="pop-meta">{text}</div><div class="pop-rel-more">{build}</div> }
+            .into_any()
+    });
+    if dy.assemble.is_some() && dy.branches.is_none() {
+        return notice.into_any();
+    }
     let data = Arc::new(PoolData {
         branches: dy.branches.clone().unwrap_or_default(),
         cards: dy.cards.clone(),
         source: dy.pool_source,
+        assemble: dy.assemble.clone(),
     });
     let ctl = PoolCtl {
         branch: RwSignal::new(0),
@@ -1848,6 +1895,10 @@ fn gen_pool_browser(
     let tabs = (data.branches.len() > 1).then(|| {
         let data = Arc::clone(&data);
         view! { <div class="pop-cost-chips">{move || branch_chips(&data, ctl, tr)}</div> }
+    });
+    let summary = (data.branches.len() == 1).then(|| {
+        let label = branch_label(tr, &data.branches[0].label);
+        view! { <div class="pop-meta">{label}</div> }
     });
     let chips = {
         let data = Arc::clone(&data);
@@ -1874,12 +1925,15 @@ fn gen_pool_browser(
         }
     });
     view! {
+        {notice}
         {tabs}
+        {summary}
         {search_box}
         <div class="pop-cost-chips">{chips}</div>
         <div>{list}</div>
         <div class="pop-gen-pager">{pager}</div>
     }
+    .into_any()
 }
 
 /// 侧栏（TS `buildPopSideBlocks` → `mountPopRelated`）：详情到达且有区块时插在 `.pop-main` 前。
@@ -1907,47 +1961,31 @@ fn pop_fallback_text(cost: &str, name: &str) -> String {
     }
 }
 
-/// 卡图区（TS `buildPopArt` + `upgradePremiumArt`）：`.pop-art[.pq-N] > img`，回退链逐档试，全失败换文字。
+/// 卡图区：普通图立即展示，品质图并行预加载、到达即替换；官网品质兜底在宿主回源内完成。
 /// `async_art`：悬浮层的 `img.decoding = 'async'`（TS `asyncArt`；加载完后的重定位由悬浮层宿主的捕获监听做）。
 fn pop_art(shown: &Shown, st: ZoomStore, async_art: bool) -> impl IntoView {
     let premium = shown.premium;
-    let plain = card_art_render_urls(shown.locale, &shown.card_id, 0, 512);
-    let chain = RwSignal::new(card_art_pop_urls(shown.locale, &shown.card_id, premium));
+    let chain = StoredValue::new(card_art_render_urls(shown.locale, &shown.card_id, 0, 512));
+    let premium_url = (premium > 0)
+        .then(|| {
+            card_art_pop_urls(shown.locale, &shown.card_id, premium)
+                .into_iter()
+                .next()
+        })
+        .flatten();
+    let quality_loaded = RwSignal::new(false);
     let idx = RwSignal::new(0_usize);
-    let loaded = RwSignal::new(false);
-    let fallback = RwSignal::new(pop_fallback_text(&shown.row_cost, &shown.row_name));
-    let exhausted = Memo::new(move |_| chain.with(|urls| idx.get() >= urls.len()));
+    let exhausted = Memo::new(move |_| chain.with_value(|urls| idx.get() >= urls.len()));
     let (row_name, row_cost) = (shown.row_name.clone(), shown.row_cost.clone());
-    // 详情到达时判一次：品质卡还停在普图那一档就改挂官网品质图（官网图没有 card-art 键，WebView 直连）
-    Effect::new(move |done: Option<bool>| {
-        if done == Some(true) {
-            return true;
-        }
-        let Some(det) = ready_detail(st) else {
-            return false;
-        };
-        let official = official_premium_image(&det, premium);
-        let current = chain.with_untracked(|urls| urls.get(idx.get_untracked()).cloned());
-        if should_upgrade_art(
-            premium,
-            official.as_deref(),
-            loaded.get_untracked(),
-            current.as_deref(),
-            &plain,
-        ) {
-            let (name, cost) = det.card.as_ref().map_or_else(
-                || (row_name.clone(), row_cost.clone()),
-                |c| (c.name.clone(), c.cost.to_string()),
-            );
-            fallback.set(pop_fallback_text(&cost, &name));
-            let mut next: Vec<String> = official.into_iter().collect();
-            next.extend(plain.iter().cloned());
-            chain.set(next);
-            idx.set(0);
-            loaded.set(false);
-        }
-        true
-    });
+    let fallback = move || {
+        ready_detail(st)
+            .and_then(|det| {
+                det.card
+                    .as_ref()
+                    .map(|c| pop_fallback_text(&c.cost.to_string(), &c.name))
+            })
+            .unwrap_or_else(|| pop_fallback_text(&row_cost, &row_name))
+    };
     let alt_name = shown.row_name.clone();
     let alt = move || {
         st.detail
@@ -1962,25 +2000,36 @@ fn pop_art(shown: &Shown, st: ZoomStore, async_art: bool) -> impl IntoView {
     } else {
         "pop-art".to_owned()
     };
+    let quality_image = premium_url.map(|url| {
+        let alt = alt.clone();
+        view! {
+            <img
+                class:hidden=move || !quality_loaded.get()
+                alt=alt
+                decoding=async_art.then_some("async")
+                src=url
+                on:load=move |_| quality_loaded.set(true)
+            />
+        }
+    });
     let face = move || {
         if exhausted.get() {
-            Either::Left(view! { <div class="pop-fallback">{move || fallback.get()}</div> })
+            Either::Left(
+                view! { <div class="pop-fallback" class:hidden=move || quality_loaded.get()>{fallback.clone()}</div> },
+            )
         } else {
             Either::Right(view! {
                 <img
+                    class:hidden=move || quality_loaded.get()
                     alt=alt.clone()
                     decoding=async_art.then_some("async")
-                    src=move || chain.with(|urls| urls.get(idx.get()).cloned())
-                    on:load=move |_| loaded.set(true)
-                    on:error=move |_| {
-                        loaded.set(false);
-                        idx.update(|i| *i += 1);
-                    }
+                    src=move || chain.with_value(|urls| urls.get(idx.get()).cloned())
+                    on:error=move |_| idx.update(|i| *i += 1)
                 />
             })
         }
     };
-    view! { <div class=art_class>{face}</div> }
+    view! { <div class=art_class>{face}{quality_image}</div> }
 }
 
 /// 固定态胶囊与说明句（TS `applyPinChrome`，§6.10）：胶囊 `i-pin` + 首段文案，说明句进 `.pop-meta`。
@@ -2031,6 +2080,7 @@ fn main_view(st: ZoomStore) -> impl IntoView {
 fn mount_store(
     tr: Tr,
     lang: Signal<String>,
+    cards_revision: Signal<u64>,
     kind: ZoomHostKind,
     ovl: Option<OverlayHost>,
 ) -> ZoomStore {
@@ -2040,6 +2090,7 @@ fn mount_store(
         detail: RwSignal::new(Detail::Pending),
         pinned: RwSignal::new(false),
         lang,
+        cards_revision,
         tr,
         kind,
     };
@@ -2060,6 +2111,18 @@ fn mount_store(
         });
     });
     install_listeners();
+    Effect::new(move |prev: Option<(String, u64)>| {
+        let source = (lang.get(), cards_revision.get());
+        if prev.as_ref() != Some(&source) {
+            if prev.is_some() {
+                if let Some(o) = overlay() {
+                    (o.ops.invalidate_details)(&o);
+                }
+            }
+            refresh_details(st, source.clone());
+        }
+        source
+    });
     st
 }
 
@@ -2072,7 +2135,15 @@ pub fn CardZoomHost() -> impl IntoView {
     let lang = Signal::derive(move || {
         state.with(|s| s.as_ref().map(|s| s.lang.clone()).unwrap_or_default())
     });
-    let st = mount_store(app.tr, lang, ZoomHostKind::Main, None);
+    let cards_revision =
+        Memo::new(move |_| state.with(|s| s.as_ref().map_or(0, |s| s.cards_db.revision)));
+    let st = mount_store(
+        app.tr,
+        lang,
+        cards_revision.into(),
+        ZoomHostKind::Main,
+        None,
+    );
     // 切页先收起（TS activateTab → hideCardPop：原 tab 隐藏后不会触发 mouseout，大图会残留）
     let tab = app.tab;
     Effect::new(move |prev: Option<()>| {
@@ -2417,88 +2488,6 @@ mod tests {
     }
 
     #[test]
-    fn premium_art_upgrade_only_from_plain_tier() {
-        let plain = vec![
-            "card-art://localhost/render/zhCN/512/EX1_145.png".to_owned(),
-            "https://art.hearthstonejson.com/v1/render/latest/zhCN/512x/EX1_145.png".to_owned(),
-        ];
-        let official = Some("https://example.invalid/gold.png");
-        assert!(should_upgrade_art(
-            1,
-            official,
-            true,
-            Some(plain[0].as_str()),
-            &plain
-        ));
-        assert!(should_upgrade_art(
-            1,
-            official,
-            true,
-            Some(plain[1].as_str()),
-            &plain
-        ));
-        // 已经是品质图那一档 / 没加载完 / 普通卡 / 官网没图：都不换
-        let premium_key = "card-art://localhost/render/zhCN/256/EX1_145_golden.png";
-        assert!(!should_upgrade_art(
-            1,
-            official,
-            true,
-            Some(premium_key),
-            &plain
-        ));
-        assert!(!should_upgrade_art(
-            1,
-            official,
-            false,
-            Some(plain[0].as_str()),
-            &plain
-        ));
-        assert!(!should_upgrade_art(
-            0,
-            official,
-            true,
-            Some(plain[0].as_str()),
-            &plain
-        ));
-        assert!(!should_upgrade_art(
-            1,
-            None,
-            true,
-            Some(plain[0].as_str()),
-            &plain
-        ));
-        assert!(!should_upgrade_art(
-            1,
-            Some(""),
-            true,
-            Some(plain[0].as_str()),
-            &plain
-        ));
-    }
-
-    #[test]
-    fn official_image_prefers_premium_then_gold_for_golden() {
-        let det = CardDetailVM {
-            gold_image: Some("gold".to_owned()),
-            ..CardDetailVM::default()
-        };
-        assert_eq!(official_premium_image(&det, 1).as_deref(), Some("gold"));
-        assert_eq!(official_premium_image(&det, 2), None);
-        let det = CardDetailVM {
-            gold_image: Some("gold".to_owned()),
-            premium_image: Some("diamond".to_owned()),
-            ..CardDetailVM::default()
-        };
-        assert_eq!(official_premium_image(&det, 2).as_deref(), Some("diamond"));
-        let det = CardDetailVM {
-            premium_image: Some(String::new()),
-            gold_image: Some("gold".to_owned()),
-            ..CardDetailVM::default()
-        };
-        assert_eq!(official_premium_image(&det, 1).as_deref(), Some("gold"));
-    }
-
-    #[test]
     fn pop_class_states() {
         assert_eq!(pop_class(false, true, true), "hidden");
         assert_eq!(pop_class(true, false, false), "");
@@ -2671,6 +2660,7 @@ mod tests {
             branches: Vec::new(),
             cards: vec![card("A", 1)],
             source: Some(PoolSource::Hand),
+            assemble: None,
         };
         assert_eq!(root.active(3).0.len(), 1);
         assert_eq!(root.active(3).1, Some(PoolSource::Hand));
@@ -2682,6 +2672,7 @@ mod tests {
             }],
             cards: vec![card("A", 1)],
             source: Some(PoolSource::Hand),
+            assemble: None,
         };
         assert_eq!(branched.active(0).0.len(), 2);
         assert_eq!(branched.active(0).1, Some(PoolSource::Died));

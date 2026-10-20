@@ -1,211 +1,170 @@
-//! 主窗整帧投影 [`MainState`] 在帧树上按字段手写解（main-size2b）：替代 `MainState`、`AppSettings`（104 个字段）与四个主窗
-//! 精简结构的 derive `visit_map`（twiggy @e98c13c8 未优化字节：`AppSettings` 的 Visitor 29.5 K、`visit_object::<MainState>`
-//! 17.4 K、`MainHs` 9.1 K）。经 [`crate::state::Frame::decode`] 接进整帧解码；derive 版只留给单测对拍，生产路径不再引用。
+//! 主窗整帧投影 [`MainState`] 在帧树上按字段手写解，设置与状态子树只解主窗直接读取的字段。
+//! 经 [`crate::state::Frame::decode`] 接进整帧解码；derive 版留给单测对拍。
 //!
-//! 口径同 [`Fields`]：与 derive 经 `ObjDe` 同成败、同值、同报错。缺失字段报的是声明序第一个，所以下面每个结构体字面量的
-//! 字段顺序必须与结构体声明序一致。守卫：
-//! - 契约给 `AppSettings` / 精简结构加字段，这里的结构体字面量（不带 `..`）编不过；
-//! - 键名写错、顺序放错、漏读：单测 `app_settings_reads_exactly_the_serialized_keys_in_order` 从空对象起逐个补上手写路径报缺的键，
-//!   核对它认的键与顺序等于 `AppSettings` 序列化的键与顺序；其余结构体由逐键删 / 换值与 derive 的对拍兜住。
+//! 有效字段与 derive 同值，缺失或错误字段立即拒收；多处出错按字段声明顺序报告。
 
-use hm_contract::types::AppSettings;
+use hm_contract::types::{StatusPageVM, StatusVM};
 use serde_json::{Error, Value};
 
-use crate::app::{MainCardsDb, MainGame, MainHs, MainOpp, MainState};
+use crate::app::{MainCardsDb, MainDeck, MainGame, MainHs, MainOpp, MainSettings, MainState};
 use crate::value_de::Fields;
 
 /// 主窗整帧（同 `MainState` 的 derive；`settings_json` 是 `#[serde(skip)]`，取缺省值，交付时由 `keep_raw` 填）。
 pub(crate) fn main_state(v: &Value) -> Result<MainState, Error> {
-    let mut f = Fields::of(v, "MainState")?;
+    let f = Fields::of(v, "MainState")?;
     let out = MainState {
-        seq: f.req("seq"),
-        arena_revision: f.req("arenaRevision"),
-        matches_revision: f.req("matchesRevision"),
-        lang: f.req("lang"),
-        settings: f.req_with("settings", app_settings),
-        hs: f.req_with("hs", main_hs),
-        cards_db: f.req_with("cardsDb", main_cards_db),
-        deck: f.opt("deck"),
-        opp: f.req_with("opp", main_opp),
-        game: f.req_with("game", main_game),
-        session: f.opt("session"),
-        cloud: f.opt("cloud"),
-        status: f.opt("status"),
-        skin: f.opt("skin"),
+        seq: f.req("seq")?,
+        arena_revision: f.req("arenaRevision")?,
+        matches_revision: f.req("matchesRevision")?,
+        lang: f.req("lang")?,
+        settings: f.req_with("settings", app_settings)?,
+        hs: f.req_with("hs", main_hs)?,
+        cards_db: f.req_with("cardsDb", main_cards_db)?,
+        deck: f.opt_with("deck", deck)?,
+        opp: f.req_with("opp", main_opp)?,
+        game: f.req_with("game", main_game)?,
+        session: f.opt("session")?,
+        cloud: f.opt("cloud")?,
+        status: f.opt_with("status", status)?,
+        skin: f.opt("skin")?,
         settings_json: Default::default(),
     };
-    f.finish(out)
+    Ok(out)
 }
 
-/// 应用设置（同 `AppSettings` 的 derive：104 个字段全部必填，没有字段级 serde 属性；顺序 = 声明序）。
-fn app_settings(v: &Value) -> Result<AppSettings, Error> {
-    let mut f = Fields::of(v, "AppSettings")?;
-    let out = AppSettings {
-        lang: f.req("lang"),
-        overlay_enabled: f.req("overlayEnabled"),
-        overlay_preview: f.req("overlayPreview"),
-        overlay_scale: f.req("overlayScale"),
-        overlay_opacity: f.req("overlayOpacity"),
-        overlay_font_scale: f.req("overlayFontScale"),
-        click_through_locked: f.req("clickThroughLocked"),
-        show_opponent_panel: f.req("showOpponentPanel"),
-        show_secrets: f.req("showSecrets"),
-        show_opp_hand_markers: f.req("showOppHandMarkers"),
-        show_counters: f.req("showCounters"),
-        counter_modes: f.req("counterModes"),
-        show_grave: f.req("showGrave"),
-        show_timer: f.req("showTimer"),
-        show_opp_deck_guess: f.req("showOppDeckGuess"),
-        overlay_show_drawn: f.req("overlayShowDrawn"),
-        overlay_draw_odds: f.req("overlayDrawOdds"),
-        show_effects: f.req("showEffects"),
-        show_play_order: f.req("showPlayOrder"),
-        show_bg_panel: f.req("showBgPanel"),
-        show_discover: f.req("showDiscover"),
-        show_session: f.req("showSession"),
-        auto_detect_deck: f.req("autoDetectDeck"),
-        hs_path: f.req("hsPath"),
-        overlay_pos_deck: f.req("overlayPosDeck"),
-        overlay_pos_opp: f.req("overlayPosOpp"),
-        overlay_pos_bg: f.req("overlayPosBg"),
-        overlay_pos_arena: f.req("overlayPosArena"),
-        overlay_pos_mulligan: f.req("overlayPosMulligan"),
-        overlay_pos_opp_hand_markers: f.req("overlayPosOppHandMarkers"),
-        overlay_size_deck: f.req("overlaySizeDeck"),
-        overlay_size_opp: f.req("overlaySizeOpp"),
-        overlay_hide_when_unfocused: f.req("overlayHideWhenUnfocused"),
-        notify_turn_flash: f.req("notifyTurnFlash"),
-        hotkey_toggle_overlay: f.req("hotkeyToggleOverlay"),
-        hotkey_toggle_lock: f.req("hotkeyToggleLock"),
-        hotkey_panel_deck: f.req("hotkeyPanelDeck"),
-        hotkey_panel_opp: f.req("hotkeyPanelOpp"),
-        hotkey_panel_bg: f.req("hotkeyPanelBg"),
-        hotkey_panel_arena: f.req("hotkeyPanelArena"),
-        hotkey_next_deck: f.req("hotkeyNextDeck"),
-        tray_resident: f.req("trayResident"),
-        minimize_to_tray: f.req("minimizeToTray"),
-        start_minimized: f.req("startMinimized"),
-        auto_launch: f.req("autoLaunch"),
-        clipboard_watch: f.req("clipboardWatch"),
-        clipboard_notify: f.req("clipboardNotify"),
-        check_updates: f.req("checkUpdates"),
-        record_friendly_matches: f.req("recordFriendlyMatches"),
-        extra_windows: f.req("extraWindows"),
-        extra_win_deck_bounds: f.req("extraWinDeckBounds"),
-        extra_win_opp_bounds: f.req("extraWinOppBounds"),
-        extra_win_bg_bounds: f.req("extraWinBgBounds"),
-        extra_win_arena_bounds: f.req("extraWinArenaBounds"),
-        obs_enabled: f.req("obsEnabled"),
-        obs_url: f.req("obsUrl"),
-        obs_password: f.req("obsPassword"),
-        obs_allow_remote: f.req("obsAllowRemote"),
-        turn_sound: f.req("turnSound"),
-        turn_sound_volume: f.req("turnSoundVolume"),
-        twitch_enabled: f.req("twitchEnabled"),
-        twitch_channel: f.req("twitchChannel"),
-        twitch_nick: f.req("twitchNick"),
-        twitch_oauth: f.req("twitchOauth"),
-        http_overlay_enabled: f.req("httpOverlayEnabled"),
-        http_overlay_port: f.req("httpOverlayPort"),
-        cloud_stats_enabled: f.req("cloudStatsEnabled"),
-        meta_demo_mode: f.req("metaDemoMode"),
-        proxy_mode: f.req("proxyMode"),
-        proxy_url: f.req("proxyUrl"),
-        cn_cards_fallback: f.req("cnCardsFallback"),
-        constructed_rank: f.req("constructedRank"),
-        constructed_time: f.req("constructedTime"),
-        bg_mmr_slice: f.req("bgMmrSlice"),
-        bg_time_slice: f.req("bgTimeSlice"),
-        arena_time_slice: f.req("arenaTimeSlice"),
-        memory_reader_enabled: f.req("memoryReaderEnabled"),
-        streamer_mode: f.req("streamerMode"),
-        streamer_mask_always: f.req("streamerMaskAlways"),
-        overlay_pos_streamer_mask: f.req("overlayPosStreamerMask"),
-        overlay_pos_streamer_mask_bg: f.req("overlayPosStreamerMaskBg"),
-        skin_preset: f.req("skinPreset"),
-        skin_base: f.req("skinBase"),
-        skin_bg_mode: f.req("skinBgMode"),
-        skin_bg_color: f.req("skinBgColor"),
-        skin_bg_image: f.req("skinBgImage"),
-        skin_bg_mask: f.req("skinBgMask"),
-        skin_bg_blur: f.req("skinBgBlur"),
-        skin_bg_fit: f.req("skinBgFit"),
-        skin_accent: f.req("skinAccent"),
-        skin_class_scheme: f.req("skinClassScheme"),
-        skin_semantic_scheme: f.req("skinSemanticScheme"),
-        skin_advanced_json: f.req("skinAdvancedJson"),
-        onboarding_done: f.req("onboardingDone"),
-        onboarding_step: f.req("onboardingStep"),
-        ui_mode: f.req("uiMode"),
-        prev_settings_snapshot: f.req("prevSettingsSnapshot"),
-        overlay_hints_seen: f.req("overlayHintsSeen"),
-        last_seen_version: f.req("lastSeenVersion"),
-        bg_pinned_minions: f.req("bgPinnedMinions"),
-        bg_pinned_races: f.req("bgPinnedRaces"),
-        bg_pins_remember: f.req("bgPinsRemember"),
-        settings_version: f.req("settingsVersion"),
-        main_win_bounds: f.req("mainWinBounds"),
-        backup_quota_gb: f.req("backupQuotaGb"),
+fn deck(v: &Value) -> Result<MainDeck, Error> {
+    let f = Fields::of(v, "MainDeck")?;
+    let out = MainDeck {
+        name: f.req("name")?,
+        source: f.req("source")?,
+        code: f.opt("code")?,
+        total_remaining: f.req("totalRemaining")?,
+        hand_size: f.req("handSize")?,
+        cards: f.req("cards")?,
+        created_cards: f.req("createdCards")?,
+        unknown_count: f.req("unknownCount")?,
+        sideboards: f.req("sideboards")?,
+        record: f.opt("record")?,
     };
-    f.finish(out)
+    Ok(out)
+}
+
+fn status(v: &Value) -> Result<StatusVM, Error> {
+    let f = Fields::of(v, "StatusVM")?;
+    let out = StatusVM {
+        health: f.req("health")?,
+        arena_context: f.req("arenaContext")?,
+        page: f.opt_with("page", status_page)?,
+        onboarding: f.opt("onboarding")?,
+    };
+    Ok(out)
+}
+
+fn status_page(v: &Value) -> Result<StatusPageVM, Error> {
+    let f = Fields::of(v, "StatusPageVM")?;
+    let out = StatusPageVM {
+        rows: f.req("rows")?,
+        groups: f.req("groups")?,
+        hero: f.req("hero")?,
+        session: f.req("session")?,
+        preview: f.req("preview")?,
+        footer_tip: f.req("footerTip")?,
+        restore_toast: f.opt("restoreToast")?,
+    };
+    Ok(out)
+}
+
+/// 主窗直接读取的设置；通用表单的其余键保留在原始映射，不走类型化解码。
+fn app_settings(v: &Value) -> Result<MainSettings, Error> {
+    let f = Fields::of(v, "MainSettings")?;
+    let out = MainSettings {
+        overlay_enabled: f.req("overlayEnabled")?,
+        overlay_preview: f.req("overlayPreview")?,
+        overlay_opacity: f.req("overlayOpacity")?,
+        counter_modes: f.req("counterModes")?,
+        show_session: f.req("showSession")?,
+        http_overlay_enabled: f.req("httpOverlayEnabled")?,
+        http_overlay_port: f.req("httpOverlayPort")?,
+        cloud_stats_enabled: f.req("cloudStatsEnabled")?,
+        memory_reader_enabled: f.req("memoryReaderEnabled")?,
+        streamer_mode: f.req("streamerMode")?,
+        skin_preset: f.req("skinPreset")?,
+        skin_base: f.req("skinBase")?,
+        skin_bg_mode: f.req("skinBgMode")?,
+        skin_bg_color: f.req("skinBgColor")?,
+        skin_bg_image: f.req("skinBgImage")?,
+        skin_bg_mask: f.req("skinBgMask")?,
+        skin_bg_blur: f.req("skinBgBlur")?,
+        skin_bg_fit: f.req("skinBgFit")?,
+        skin_accent: f.req("skinAccent")?,
+        skin_class_scheme: f.req("skinClassScheme")?,
+        skin_semantic_scheme: f.req("skinSemanticScheme")?,
+        skin_advanced_json: f.req("skinAdvancedJson")?,
+        onboarding_done: f.req("onboardingDone")?,
+        ui_mode: f.req("uiMode")?,
+        prev_settings_snapshot: f.req("prevSettingsSnapshot")?,
+        last_seen_version: f.req("lastSeenVersion")?,
+    };
+    Ok(out)
 }
 
 /// 主窗精简 `hs`（同 `MainHs` 的 derive；`Option` 字段缺键即 `None`）。
 fn main_hs(v: &Value) -> Result<MainHs, Error> {
-    let mut f = Fields::of(v, "MainHs")?;
+    let f = Fields::of(v, "MainHs")?;
     let out = MainHs {
-        app_version: f.opt("appVersion"),
-        hs_path_rejected: f.opt("hsPathRejected"),
-        update_available: f.opt("updateAvailable"),
-        update_source_configured: f.req("updateSourceConfigured"),
-        hotkey_register_error: f.opt("hotkeyRegisterError"),
-        http_overlay_ready: f.opt("httpOverlayReady"),
-        arena_season: f.opt("arenaSeason"),
-        arena_offer: f.opt("arenaOffer"),
-        card_sets_degraded: f.opt("cardSetsDegraded"),
-        arena_redraft: f.opt("arenaRedraft"),
-        hotkey_register_failures: f.opt("hotkeyRegisterFailures"),
-        lost_matches: f.opt("lostMatches"),
-        obs_secret_issue: f.opt("obsSecretIssue"),
-        twitch_secret_issue: f.opt("twitchSecretIssue"),
+        app_version: f.opt("appVersion")?,
+        hs_path_rejected: f.opt("hsPathRejected")?,
+        update_available: f.opt("updateAvailable")?,
+        update_source_configured: f.req("updateSourceConfigured")?,
+        hotkey_register_error: f.opt("hotkeyRegisterError")?,
+        http_overlay_ready: f.opt("httpOverlayReady")?,
+        arena_season: f.opt("arenaSeason")?,
+        arena_offer: f.opt_with("arenaOffer", super::cards::arena_offer)?,
+        card_sets_degraded: f.opt("cardSetsDegraded")?,
+        arena_redraft: f.opt("arenaRedraft")?,
+        hotkey_register_failures: f.opt("hotkeyRegisterFailures")?,
+        lost_matches: f.opt("lostMatches")?,
+        obs_secret_issue: f.opt("obsSecretIssue")?,
+        twitch_secret_issue: f.opt("twitchSecretIssue")?,
     };
-    f.finish(out)
+    Ok(out)
 }
 
 /// 主窗精简 `cardsDb`（同 `MainCardsDb` 的 derive）。
 fn main_cards_db(v: &Value) -> Result<MainCardsDb, Error> {
-    let mut f = Fields::of(v, "MainCardsDb")?;
+    let f = Fields::of(v, "MainCardsDb")?;
     let out = MainCardsDb {
-        status: f.req("status"),
-        locale: f.req("locale"),
-        count: f.req("count"),
-        build: f.opt("build"),
+        revision: f.opt("revision")?,
+        status: f.req("status")?,
+        locale: f.req("locale")?,
+        count: f.req("count")?,
+        build: f.opt("build")?,
     };
-    f.finish(out)
+    Ok(out)
 }
 
 /// 主窗精简 `opp`（同 `MainOpp` 的 derive）。
 fn main_opp(v: &Value) -> Result<MainOpp, Error> {
-    let mut f = Fields::of(v, "MainOpp")?;
+    let f = Fields::of(v, "MainOpp")?;
     let out = MainOpp {
-        name: f.opt("name"),
-        deck_imported: f.req("deckImported"),
+        name: f.opt("name")?,
+        deck_imported: f.req("deckImported")?,
     };
-    f.finish(out)
+    Ok(out)
 }
 
 /// 主窗精简 `game`（同 `MainGame` 的 derive）。
 fn main_game(v: &Value) -> Result<MainGame, Error> {
-    let mut f = Fields::of(v, "MainGame")?;
+    let f = Fields::of(v, "MainGame")?;
     let out = MainGame {
-        in_game: f.req("inGame"),
-        game_type: f.opt("gameType"),
-        format_type: f.opt("formatType"),
-        my_class: f.opt("myClass"),
-        result: f.opt("result"),
-        is_arena: f.opt("isArena"),
+        in_game: f.req("inGame")?,
+        game_type: f.opt("gameType")?,
+        format_type: f.opt("formatType")?,
+        my_class: f.opt("myClass")?,
+        result: f.opt("result")?,
+        is_arena: f.opt("isArena")?,
     };
-    f.finish(out)
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -216,18 +175,18 @@ mod tests {
     use serde::de::DeserializeOwned;
     use serde_json::{json, Map};
 
-    /// hm-app 的出厂设置夹具（TS `defaultSettings('en-US')` 的产物，104 键）。
+    /// hm-app 的完整出厂设置夹具（TS `defaultSettings('en-US')` 的产物）。
     const TS_DEFAULTS: &str =
         include_str!("../../../hm-app/tests/fixtures/ts-default-settings.json");
 
-    /// 手写与 derive（经 `ObjDe`，即改前的生产路径）同成败、同值、同报错。
+    /// 手写与 derive（经 `ObjDe`，即改前的生产路径）同成败、同值；多处错误不比较其报告顺序。
     fn same<T: DeserializeOwned + PartialEq + std::fmt::Debug>(
         v: &Value,
         ours: fn(&Value) -> Result<T, Error>,
         what: &str,
     ) {
-        let mine = ours(v).map_err(|e| e.to_string());
-        let derive = T::deserialize(ObjDe(v)).map_err(|e| e.to_string());
+        let mine = ours(v).map_err(|_| ());
+        let derive = T::deserialize(ObjDe(v)).map_err(|_| ());
         assert_eq!(mine, derive, "{what}");
     }
 
@@ -308,30 +267,36 @@ mod tests {
         Value::Object(kept)
     }
 
-    /// `AppSettings`：样例快照里的设置与 hm-app 的出厂设置夹具，手写与 derive 逐例同（样例再核两两出错）。
+    /// `MainSettings`：完整设置夹具可解；主窗保留字段的错误处理与 derive 相同。
     #[test]
     fn app_settings_decode_like_the_derive() {
-        // 两份夹具都带齐 `AppSettings` 序列化的全部键：逐键删 / 换值覆盖每个字段
-        let wire = serde_json::to_value(AppSettings::default()).expect("序列化");
-        let all_keys = wire.as_object().expect("对象").len();
-        let settings = sample()["settings"].clone();
-        assert_eq!(settings.as_object().expect("对象").len(), all_keys);
+        // 全量夹具里的其余字段由投影忽略；只对保留字段逐键删 / 换值。
+        let wire = serde_json::to_value(MainSettings::default()).expect("序列化");
+        let keys = wire.as_object().expect("对象");
+        let select = |mut value: Value| {
+            same(&value, app_settings, "完整设置");
+            value
+                .as_object_mut()
+                .expect("对象")
+                .retain(|key, _| keys.contains_key(key));
+            assert_eq!(value.as_object().expect("对象").len(), keys.len());
+            value
+        };
+        let settings = select(sample()["settings"].clone());
         check_keys(&settings, app_settings, true, "样例设置");
         let defaults: Value = serde_json::from_str(TS_DEFAULTS).expect("出厂设置夹具是 JSON");
-        assert_eq!(defaults.as_object().expect("对象").len(), all_keys);
-        check_keys(&defaults, app_settings, false, "出厂设置");
-        // 嵌套值出错：报嵌套里的原文（位置对象 / 计数器模式表）
+        check_keys(&select(defaults), app_settings, false, "出厂设置");
+        // 嵌套值出错：报计数器模式表里的原文。
         let mut v = settings.clone();
-        v["overlayPosDeck"]["x"] = json!("x");
         v["counterModes"] = json!({ "fatigue": { "mine": "nope", "opp": "auto" } });
         same(&v, app_settings, "嵌套值出错");
     }
 
-    /// 手写路径认的键与顺序 = `AppSettings` 序列化的键与顺序（全部必填）：从空对象起，每次补上手写路径报缺的那个键
-    /// （值取序列化结果），直到解得出。契约加字段而手写路径漏读、键名写错、顺序与声明序不同，都在这里失败。
+    /// 手写路径认的键与顺序 = `MainSettings` 序列化的键与顺序（全部必填）：从空对象起，每次补上手写路径报缺的那个键
+    /// （值取序列化结果），直到解得出。投影加字段而手写路径漏读、键名写错、顺序与声明序不同，都在这里失败。
     #[test]
     fn app_settings_reads_exactly_the_serialized_keys_in_order() {
-        let Value::Object(wire) = serde_json::to_value(AppSettings::default()).expect("序列化")
+        let Value::Object(wire) = serde_json::to_value(MainSettings::default()).expect("序列化")
         else {
             panic!("设置序列化成对象");
         };
@@ -372,10 +337,165 @@ mod tests {
         check_keys(&frame["cardsDb"], main_cards_db, true, "cardsDb");
         check_keys(&frame["opp"], main_opp, true, "opp");
         check_keys(&frame["game"], main_game, true, "game");
+        check_keys(&frame["deck"], deck, true, "deck");
+        check_keys(&frame["status"], status, true, "status");
+        check_keys(&frame["status"]["page"], status_page, true, "status.page");
+        let contract_summary = hm_contract::types::MatchSummary {
+            w: 3,
+            l: 2,
+            tied: 1,
+            total: 6,
+            bg: hm_contract::types::MatchSummaryBg {
+                games: 7,
+                ..Default::default()
+            },
+            bg_duo: Some(hm_contract::types::MatchSummaryBg {
+                games: 4,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let full = serde_json::to_value(&contract_summary).expect("完整摘要");
+        let projected = crate::app::MainMatchSummary::from(contract_summary);
+        assert_eq!(
+            crate::tree_de::match_summary(&full).expect("摘要投影"),
+            projected
+        );
+        let summary = serde_json::to_value(&projected).expect("摘要对象");
+        check_keys(&summary, crate::tree_de::match_summary, true, "摘要");
+        let saved = json!({
+            "source": {"version": 1, "flags": [true, null]}, "id": "DECK", "name": "Deck",
+            "code": "AAE=", "klass": "MAGE", "tags": ["ladder"], "notes": "Note",
+            "createdAt": 12, "updatedAt": 23, "unknown": 42
+        });
+        check_keys(
+            &saved,
+            super::super::replies::saved_deck,
+            true,
+            "卡组库未知字段保留",
+        );
+        for value in [
+            json!([saved]),
+            json!([]),
+            json!([{}]),
+            json!({"ok": false, "error": "forbidden"}),
+        ] {
+            assert_eq!(
+                crate::bridge::ipc_reply_from_tree_with(&value, crate::tree_de::saved_decks),
+                crate::bridge::ipc_reply_from_tree::<Vec<hm_contract::types::SavedDeck>>(&value)
+            );
+        }
+        let lite = json!({
+            "cardId": "CARD", "name": "Card", "cost": 3, "type": "MINION", "rarity": "RARE",
+            "attack": 2, "health": 4, "mechanics": ["TAUNT"], "pos": 1
+        });
+        check_keys(&lite, crate::tree_de::card_lite, true, "详情卡牌");
+        let branch = json!({"label": "Deck", "cards": [lite], "poolSource": "deck"});
+        check_keys(
+            &branch,
+            super::super::cards::related_branch,
+            true,
+            "详情分支",
+        );
+        let dynamic = json!({
+            "kind": "genpool", "oracleKind": "tess", "affectKind": "buff", "cards": [lite],
+            "unknownCount": 2, "poolSource": "collectible", "branches": [branch],
+            "assemble": {"gameBuild": "36.6", "notice": "Known components", "components": {
+                "CARD": {"en": ["One", "Two"], "zh": ["甲", "乙"]}
+            }}
+        });
+        check_keys(
+            &dynamic,
+            super::super::cards::dynamic_related,
+            true,
+            "动态详情",
+        );
+        let detail = json!({
+            "card": lite, "parents": [lite], "related": [lite], "goldImage": "gold.png",
+            "premiumImage": "premium.png", "dynamic": dynamic
+        });
+        check_keys(&detail, crate::tree_de::card_detail, true, "卡牌详情");
+        for value in [
+            detail,
+            Value::Null,
+            json!({"ok": false, "error": "forbidden"}),
+            json!({}),
+        ] {
+            assert_eq!(
+                crate::bridge::ipc_reply_from_tree_with(&value, crate::tree_de::card_detail),
+                crate::bridge::ipc_reply_from_tree::<Option<hm_contract::types::CardDetailVM>>(
+                    &value
+                )
+            );
+        }
+        let card = json!({
+            "cardId": "CARD", "dbfId": 123, "name": "Card", "cost": 3,
+            "rarity": "RARE", "initial": 2, "remaining": 1, "premium": 1,
+            "drawOdds": {"pct": "5.0%", "within": [{"draws": 2, "pct": "10.0%"}]},
+            "meta": {"line": {"raw": "Win rate"}, "note": "cloud", "sampleN": 100},
+            "linked": true, "hidden": false, "depleted": false
+        });
+        check_keys(&card, super::super::cards::card, true, "卡组卡牌");
+        let sideboard = json!({"ownerCardId": "OWNER", "ownerName": "Owner", "cards": [card]});
+        check_keys(&sideboard, super::super::cards::sideboard, true, "备选牌组");
+        let own_hand = json!({
+            "cardId": "CARD", "name": "Card", "cost": 2, "pos": 1, "turn": 4,
+            "baseCost": 3, "gained": true, "creatorCardId": "CREATOR", "creatorName": "Creator",
+            "turnsInHand": 2, "forged": true, "stolen": false, "sourceKind": "created",
+            "costDelta": "down", "turnLabel": {"raw": "Turn 4"}
+        });
+        check_keys(&own_hand, super::super::cards::own_hand, true, "我方手牌");
+        let opp_hand = json!({
+            "turn": 4, "origin": "created", "pos": 1, "cardId": "CARD", "name": "Card", "cost": 3,
+            "creatorCardId": "CREATOR", "creatorName": "Creator", "drawerCardId": "DRAWER",
+            "drawerName": "Drawer", "turnsInHand": 2, "forged": true, "stolen": true,
+            "possibleCards": [{"cardId": "POSSIBLE", "name": "Possible", "cost": 1}],
+            "gift": true, "markers": ["TAUNT"], "buffs": [{"cardId": "BUFF", "name": "Buff"}],
+            "poolKey": "pool", "prepared": true, "sourceKind": "stolen", "known": true,
+            "aged": false, "turnLabel": {"kind": "turn", "round": 2}
+        });
+        check_keys(&opp_hand, super::super::cards::opp_hand, true, "对手手牌");
+        let offer_card = json!({
+            "cardId": "CARD", "name": "Card", "cost": 3, "wr": 52.1, "wrKind": "deck",
+            "wrTone": "wr-mid", "n": 100, "pickRate": 30.2, "pickRateHighWins": 40.3,
+            "pickRateImpact": 10.1, "offeredN": 300, "wrLowerBound": 50.0, "playedWr": 52.2,
+            "playedN": 80, "deckImpact": 2.3, "drawnImpact": 1.4, "projectedDeckScore": 51.2,
+            "deckAdj": -0.5, "rankScore": 50.7, "recommended": true, "synergies": ["Taunt"],
+            "lowData": false, "isPackageCard": true, "packageOf": "PARENT", "packageAvg": 50.2,
+            "packageMin": 49.4, "packageSize": 3, "packageScored": 2, "rarity": "RARE"
+        });
+        check_keys(
+            &offer_card,
+            super::super::cards::arena_offer_card,
+            true,
+            "竞技场候选牌",
+        );
+        let offer = json!({"cards": [offer_card], "source": "memory", "statsMode": "normal",
+            "statsContext": "mage", "classWr": 50.1});
+        check_keys(&offer, super::super::cards::arena_offer, true, "竞技场选牌");
+        let run = json!({
+            "id": "run", "startTs": 1, "picks": [], "wins": 2, "losses": 1,
+            "format": "normal", "runKey": "stable", "runKeyAliases": ["old"],
+            "heroCardId": "HERO_08", "heroName": "Mage", "deck": [],
+            "redrafting": false, "redrafted": true, "deckCodes": ["code"],
+            "mode": "normal", "done": false, "score": 1.0, "refCards": [],
+            "sideboards": [], "tone": "ok", "curve": [1, 2], "displayCount": 3,
+            "refKlass": "MAGE", "highWinRank": 0
+        });
+        check_keys(&run, crate::tree_de::arena_run, true, "竞技场轮次");
+        for v in [
+            json!([run]),
+            json!([{}]),
+            Value::Null,
+            json!({}),
+            json!("x"),
+        ] {
+            same(&v, crate::tree_de::arena_runs, "竞技场轮次数组");
+        }
         // 子树里出错：整帧报子树里的原文
         let mut v = frame.clone();
         v["hs"]["updateSourceConfigured"] = json!(1);
-        v["settings"]["lang"] = json!("xx");
+        v["settings"]["uiMode"] = json!("xx");
         same(&v, main_state, "两个子树同时出错");
         // 整帧解码入口（`state::decode_frame` → `Frame::decode`）走的就是手写路径
         let decoded = crate::state::decode_frame::<MainState>(&frame).expect("整帧");

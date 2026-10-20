@@ -1,20 +1,21 @@
-//! hm-ui：HearthMate 渲染层 Rust→WASM 重写（Leptos CSR，trunk 出包，编译目标 wasm32-unknown-unknown）。
-//! IR2 台账 `ir2/raw/C.md` §4（选型：Leptos CSR + trunk + 手写 wasm-bindgen 桥、仍经 `window.__TAURI__`）
-//! 与 §5.1（批次）。批 1–2 期间出货的仍是 TS 主窗（批 3 末主窗整窗切换）；本 crate 被根工作区 `exclude`。
+//! HearthMate 的 Leptos CSR 渲染层，编译目标 wasm32-unknown-unknown。
+//! 主窗、悬浮层与独立面板窗均由 Rust/WASM 出货；本 crate 是独立工作区。
+//!
+//! 迁移已结束。新实现按 Rust / Leptos 的组件与状态边界维护，不再要求与归档 TS 逐行对应。
+//! 行为契约以 hm-contract 和现有回归场景为准；历史 TS 路径仅作为来源说明。
 //!
 //! 入口按「主窗 main + 悬浮层 overlay」组织（C.md §4.5），**两个 wasm 包**（w-size 报告 §3.5 / §10.5：悬浮层窗
 //! 最多 5 个 webview 各实例化一次，只该载自己的代码）。本库放全部模块，两个 bin 各调一个入口函数，悬浮层包的
 //! 调用图里没有主窗页面，链接期就被剥掉：
 //! - [`run_main_window`]（bin `hm-ui`，`index.html`）：主窗壳 [`app::MainApp`]——侧栏导航、页签路由（`pages`）、
 //!   横幅栈、反馈宿主（[`feedback`]）、卡牌大图宿主；
-//! - [`run_overlay_window`]（bin `hm-ui-overlay`，`overlay.html`）：悬浮层卡组面板 PoC（[`overlay`]，批 4 正式实现）；
+//! - [`run_overlay_window`]（bin `hm-ui-overlay`，`overlay.html`）：悬浮层与独立面板窗（[`overlay`]）；
 //!   `?page=status` 时是状态页结论条 PoC（`status`，帧耗时打点页；只在测量包里，feature `replay`，W10）。
 //!
 //! 选包在 `boot.js`（`index.html` 的 `?page=overlay|status` 或窗口 label ≠ `main` 时改载悬浮层包，规则同
 //! [`boot::Params`]），包内选页见 [`boot::Entry`]。构建与产物文件名见 `README.md`。
 //!
-//! 模块归属（WASM-BRIEF-w1 §2）：`app` / `state` / `bridge` / `i18n` / `skin` / `feedback` 归 w1-shell，
-//! `components`（公共卡牌行 + 卡牌大图）归 w1-cards，`pages`（卡组 / 竞技场 / 分享图）归 w1-pages；
+//! `app` 负责主窗壳，`state` / `bridge` 负责帧与 IPC，`components` 是公共组件，`pages` 是主窗页面；
 //! `overlay` 是悬浮层正式实现；`status` / `perf`（与 `overlay::replay`）是 PoC 与性能打点，只在测量包（feature
 //! `replay`，W10）与原生单测里编译，出货包不带。URL 参数见 [`boot::Params`]。
 //! [`fatal`] 是全局致命兜底（window error / unhandledrejection / panic → 顶部致命横幅 + `renderer-log`）。

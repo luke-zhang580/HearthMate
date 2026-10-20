@@ -8,7 +8,7 @@
 //!   （契约类型在 `hm_contract::ipc`）。命令名 = 通道名 kebab → snake（`get-state` → `get_state`，同 TS
 //!   `ipcCommandName`），两种写法都收。
 //! - **状态流** [`subscribe_frames`]：`state` / `state-shard` / `i18n` 三条流的原始载荷（[`FrameMsg`]），
-//!   合帧语义在 `state.rs`（`FrameMerger`，逐行复刻 TS `tauri/api.ts` 的 `createStateBridge`）。
+//!   合帧语义在 `state.rs`（`FrameMerger`，按版本号合并快照与低频分片）。
 //!   先走 w0-channel 的每窗 `tauri::ipc::Channel`（`subscribe-state-stream`，1 字节流标签 + JSON 原始字节，
 //!   契约 `hm_contract::ipc::{decode_stream_message, StateStreamSubscribed, STATE_STREAM_FORMAT}`），
 //!   没有 `core.Channel` 或订阅失败时回落三个事件；两条路产出同样的 [`FrameMsg`]，`state.rs` 与页面不区分。
@@ -33,7 +33,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use hm_contract::ipc::{
-    decode_stream_message, ArchetypeRefreshApplied, ArchetypeRefreshReply, ArchetypeRefreshReport,
+    decode_stream_message, ArchetypeRefreshApplied, ArchetypeRefreshReply,
     ArchetypeRefreshReverted, IpcReply, IpcResult, StateStreamSubscribed, StreamKind,
     STATE_STREAM_FORMAT,
 };
@@ -231,7 +231,16 @@ pub async fn call(name: &str, args: Value) -> Result<Value, BridgeError> {
 /// [`call`] 的回包树 → 契约类型（[`ObjDe`] 后端，同 [`decode_text`]）；形状不符时按命令名上报，口径同 [`cmd`]。
 /// 回包是 `IpcReply<T>` 时用 [`decode_ipc_reply`]。
 pub fn decode_reply<T: DeserializeOwned>(name: &str, reply: &Value) -> Result<T, BridgeError> {
-    T::deserialize(ObjDe(reply)).map_err(|e| decode_failed(name, e.to_string()))
+    decode_reply_with(name, reply, |v| T::deserialize(ObjDe(v)))
+}
+
+/// 大型回包复用 Fields 解码；错误上报与普通命令共用。
+pub(crate) fn decode_reply_with<T>(
+    name: &str,
+    reply: &Value,
+    data: fn(&Value) -> Result<T, serde_json::Error>,
+) -> Result<T, BridgeError> {
+    data(reply).map_err(|e| decode_failed(name, e.to_string()))
 }
 
 /// 类型化命令，回包是「数据或失败信封」：同 `cmd::<Req, IpcReply<T>>`，解码走 [`decode_ipc_reply`]（大回包少一份整树
@@ -246,15 +255,12 @@ where
     decode_ipc_reply(name, &reply)
 }
 
-/// [`cmd_reply`] 的手写解码版（main-size2）：数据形状交给 `data`（树上手写的解码，见 `tree_de`），其余同 [`cmd_reply`]。
-pub async fn cmd_reply_with<Req, T>(
+/// 大型数据使用树上解码，仍按同一顺序识别数据与失败信封。
+pub(crate) async fn cmd_reply_with<Req: Serialize + ?Sized, T>(
     name: &str,
     req: &Req,
     data: fn(&Value) -> Result<T, serde_json::Error>,
-) -> Result<IpcReply<T>, BridgeError>
-where
-    Req: Serialize + ?Sized,
-{
+) -> Result<IpcReply<T>, BridgeError> {
     let args = serde_json::to_value(req).map_err(|e| BridgeError::Encode(e.to_string()))?;
     let reply = call(name, args).await?;
     ipc_reply_from_tree_with(&reply, data).map_err(|detail| decode_failed(name, detail.to_owned()))
@@ -310,7 +316,7 @@ pub(crate) fn archetype_refresh_from_tree(
 ) -> Result<ArchetypeRefreshReply, &'static str> {
     use serde::Deserialize;
 
-    if let Ok(report) = ArchetypeRefreshReport::deserialize(ObjDe(reply)) {
+    if let Ok(report) = crate::tree_de::archetype_report(reply) {
         return Ok(ArchetypeRefreshReply::Report(report));
     }
     if let Ok(applied) = ArchetypeRefreshApplied::deserialize(ObjDe(reply)) {

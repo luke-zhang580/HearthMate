@@ -63,16 +63,16 @@ Chromium 里真跑兜底（`.github/workflows/cascade-smoke-rs.yml`，必过；�
 TSPORT-B-01～03（`smoke/tsport_b.rs`）直接跑产物里的 `boot.js` 逐条断言预写皮肤、致命横幅、日志 / 诊断按钮。
 所以语法错误与被场景走到的行为有覆盖；没被任何场景走到的分支、未用变量这类 lint 级问题无人检查，改这两个文件时自己留意。
 
-CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/`；DOM 结构与类名对齐 TS 渲染层
-（`index.html` 的 `#app` 与反馈宿主节点、`overlay.html` 的 `#deck-panel`、`shared/cardRow.ts` 的卡牌行槽位），
-验收靠 D2 截图对拍 TS 构建 vs WASM 构建。
+渲染迁移已经结束，维护时不再要求与归档 TS 逐行对应。组件、状态与异步操作按 Rust / Leptos 边界组织，行为由共享契约与回归场景验证；历史 TS 文件名仅用于追溯来源。
+
+`src/renderer/styles/*.css` 由 trunk 复制到 `dist/styles/`。两窗文本统一使用 `--hm-fs-11/12/13/14/16/20/24` 字号阶梯，英文最小 11px、中文最小 12px。悬浮层与舞台仍保留用户倍率；几何尺寸和行高独立于文本字号。
 
 ### 批 1 模块约定（WASM-BRIEF-w1 §2）
 
 - 页面用 `crate::app::use_app()` 取 `AppCtx { state, tr, tab }`：`state` 是合帧后的整帧
   `Option<Arc<crate::app::MainState>>`——`AppState` 的主窗投影（r12：只含主窗读的 14 个顶层字段，字段名与 `AppState`
   相同；r14 起 `hs` / `opp` / `game` / `cards_db` 四个子树是二级投影精简结构 `MainHs` / `MainOpp` / `MainGame` / `MainCardsDb`，类型不再与 `AppState` 相同，其余字段类型相同；清单与读点见 `src/app/frame.rs` 与 `src/app/frame/slim.rs`；页面要读投影里没有的字段时先在那里加），不含 `i18n`——取词一律走
-  `tr`；`tab.set(..)` 切页，切到当前模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出（同 TS `activateTab`）。
+  `tr`；`crate::app::activate(ctx, tab)` 切页并保留滚动位置，切到当前模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出（同 TS `activateTab`）。
 - 页面组件的根节点是与 `src/renderer/index.html` 相同的 `<section id="tab-<key>" class="tab">`；壳只挂当前页，并在它
   上屏后按 id 给 `.tab` 补 `.active`，页面自己写 `class:active` 也不冲突。
 - 取数据：只读 `AppCtx.state` 与 `bridge::cmd::<Req, Resp>("<通道名>", &req)` 的类型化回包，不在前端重算宿主已有的口径。

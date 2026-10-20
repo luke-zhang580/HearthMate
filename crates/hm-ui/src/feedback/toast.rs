@@ -1,4 +1,4 @@
-//! Toast（FINAL-SPEC v1.1 §4.3 四通道之一；TS `ui/toast.ts` 1:1）。
+//! Toast（FINAL-SPEC v1.1 §4.3 四通道之一；统一通知宿主）。
 //!
 //! DOM：`#toast-host > .toast.<kind>[role=status][aria-live]` → `svg.ic.lg.f` 状态图标 + `span.txt`
 //! + 可选 `button.action` + 常驻条的 `button.close`（`svg.ic.sm` 关闭图标）；样式在
@@ -119,6 +119,25 @@ struct ToastItem {
     duration_ms: u32,
     /// 受保护：常驻或带动作
     keep: bool,
+    count: u32,
+    paused: bool,
+}
+
+/// 带动作的通知可能对应不同的撤销对象，不按文案合并其回调。
+fn merge_duplicate(
+    items: &mut [ToastItem],
+    kind: ToastKind,
+    text: &str,
+    duration_ms: u32,
+) -> Option<(u64, bool)> {
+    let item = items.iter_mut().find(|item| {
+        item.kind == kind
+            && item.text == text
+            && item.duration_ms == duration_ms
+            && item.action_label.is_none()
+    })?;
+    item.count = item.count.saturating_add(1);
+    Some((item.id, item.paused))
 }
 
 #[derive(Clone, Copy)]
@@ -161,14 +180,26 @@ fn remove(id: u64) {
 }
 
 fn push(kind: ToastKind, text: String, action: Option<(String, Rc<dyn Fn()>)>, opts: ToastOpts) {
-    let id = NEXT_ID.get();
-    NEXT_ID.set(id + 1);
     let Some(store) = STORE.get() else {
         // 没有宿主：至少留在控制台，不让失败反馈凭空消失
         leptos::logging::warn!("[toast:{}] {text}", kind.as_str());
         return;
     };
     let duration_ms = effective_duration_ms(kind, opts);
+    if action.is_none() {
+        if let Some((id, paused)) = store
+            .items
+            .try_update(|items| merge_duplicate(items, kind, &text, duration_ms))
+            .flatten()
+        {
+            if duration_ms > 0 && !paused {
+                arm(id, duration_ms);
+            }
+            return;
+        }
+    }
+    let id = NEXT_ID.get();
+    NEXT_ID.set(id + 1);
     let keep = duration_ms == 0 || action.is_some();
     let action_label = action.map(|(label, cb)| {
         ACTIONS.with_borrow_mut(|a| a.insert(id, cb));
@@ -191,6 +222,8 @@ fn push(kind: ToastKind, text: String, action: Option<(String, Rc<dyn Fn()>)>, o
             action_label,
             duration_ms,
             keep,
+            count: 1,
+            paused: false,
         });
     });
     if duration_ms > 0 {
@@ -240,11 +273,23 @@ fn run_action(id: u64) {
 /// hover 暂停：指针移开再重新计满时长（常驻条没有计时器）。
 fn pause(id: u64) {
     clear_timer(id);
+    set_paused(id, true);
 }
 
 fn resume(id: u64, duration_ms: u32) {
+    set_paused(id, false);
     if duration_ms > 0 {
         arm(id, duration_ms);
+    }
+}
+
+fn set_paused(id: u64, paused: bool) {
+    if let Some(store) = STORE.get() {
+        store.items.update(|items| {
+            if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+                item.paused = paused;
+            }
+        });
     }
 }
 
@@ -256,7 +301,18 @@ fn toast_view(item: ToastItem, tr: Tr) -> impl IntoView {
         action_label,
         duration_ms,
         keep,
+        ..
     } = item;
+    let repeats = move || {
+        STORE.get().and_then(|store| {
+            store.items.with(|items| {
+                items
+                    .iter()
+                    .find(|item| item.id == id)
+                    .and_then(|item| (item.count > 1).then(|| format!(" ×{}", item.count)))
+            })
+        })
+    };
     let class = format!("toast {}", kind.as_str());
     let live = if kind == ToastKind::Err {
         "assertive"
@@ -297,7 +353,7 @@ fn toast_view(item: ToastItem, tr: Tr) -> impl IntoView {
             <svg class="ic lg f" aria-hidden="true">
                 <use href=kind.icon()></use>
             </svg>
-            <span class="txt">{text}</span>
+            <span class="txt">{text}{repeats}</span>
             {action}
             {close}
         </div>
@@ -332,6 +388,38 @@ pub fn ToastHost(tr: Tr) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicates_merge_but_actions_and_durations_stay_distinct() {
+        let mut items = vec![ToastItem {
+            id: 7,
+            kind: ToastKind::Ok,
+            text: "Saved".into(),
+            action_label: None,
+            duration_ms: 4000,
+            keep: false,
+            count: 1,
+            paused: true,
+        }];
+        assert_eq!(
+            merge_duplicate(&mut items, ToastKind::Ok, "Saved", 4000),
+            Some((7, true))
+        );
+        assert_eq!(items[0].count, 2);
+        assert_eq!(
+            merge_duplicate(&mut items, ToastKind::Warn, "Saved", 4000),
+            None
+        );
+        assert_eq!(
+            merge_duplicate(&mut items, ToastKind::Ok, "Saved", 6000),
+            None
+        );
+        items[0].action_label = Some("Undo".into());
+        assert_eq!(
+            merge_duplicate(&mut items, ToastKind::Ok, "Saved", 4000),
+            None
+        );
+    }
 
     #[test]
     fn durations_follow_spec() {

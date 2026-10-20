@@ -6,9 +6,9 @@
 //! 按未知字段跳过——它们的子 VM 反序列化代码不再被主窗包引用，LTO 一并剥掉。页面照旧
 //! `ctx.state.with(|s| s.as_ref().map(|s| s.settings.…))`，读的字段名不变。
 //!
-//! **二级投影**（r14-proj2，w3-size-r13 §3.1）：只部分读取的四个子树 `hs` / `cards_db` / `opp` / `game` 的类型是
-//! 主窗精简结构 [`MainHs`] / [`MainCardsDb`] / [`MainOpp`] / [`MainGame`]（`frame/slim.rs`）：只含主窗读的字段，
-//! 字段名、类型、serde 口径照抄契约子 VM；其余顶层字段的类型与 `AppState` 相同。逐字段读点见 `slim.rs`。
+//! **二级投影**：`settings` / `hs` / `cards_db` / `opp` / `game` / `cloud` 使用主窗精简结构（`frame/slim.rs`），
+//! 只含主窗直接读取的字段，字段名、类型、serde 口径照抄契约。设置表单按键读取的其余字段保留在 `settings_json`，
+//! 避免同一份设置同时做完整类型解码与 JSON 保留。其余顶层字段的类型与 `AppState` 相同。
 //!
 //! 保留的字段与读点（逐页核对 @ d19e0e53；「设置页」指批 3 迁移的 `#tab-settings`，对照 TS `appSettings.ts`）：
 //!
@@ -20,12 +20,12 @@
 //! | `lang` | 交付时切 `Tr`（`state::apply_delivery`）；壳（`<html lang>` / 标题、语言快捷切换）、状态页、侧栏恢复通知、卡组库、组卡器 `lang_key`、竞技场、战绩页、卡牌大图卡图语言；设置页 |
 //! | `settings` | 壳（`ui_mode` / `last_seen_version`）、皮肤注入、状态页（HTTP 悬浮层、预览开关）、首启（`onboarding_done` / 悬浮层开关 / `counter_modes`）、侧栏、卡组库 / 环境卡组 / 原型矩阵（`cloud_stats_enabled`）、竞技场（`memory_reader_enabled` / `cloud_stats_enabled`）、战绩页（`streamer_mode` / `show_session`）；设置页整页 |
 //! | `hs`（[`MainHs`]） | 壳（`app_version` / `update_available`）、关于、状态页（`http_overlay_ready`）、组卡器（`card_sets_degraded`）、竞技场（`arena_offer` / `arena_redraft` / `arena_season`）；设置页（`http_overlay_ready` / `update_source_configured` / `hotkey_register_error` / `hotkey_register_failures` / `hs_path_rejected` / `app_version`）；壳的战绩没存上提示（`lost_matches`，C8）；状态页侧栏首启旧版凭据提示（`obs_secret_issue` / `twitch_secret_issue`，M7） |
-//! | `cards_db`（[`MainCardsDb`]） | 卡组页 / 卡组库（分析缓存的卡库代次：`status` / `locale` / `count` / `build`）、组卡器 `lang_key`（`locale`） |
-//! | `deck` | 卡组页（整份 `DeckVM`）、卡组库（「保存当前卡组」看 `code`） |
+//! | `cards_db`（[`MainCardsDb`]） | 卡组页 / 卡组库（分析缓存的卡库代次：`revision` / `status` / `locale` / `count` / `build`）、复盘卡牌缓存（`revision`）、组卡器 `lang_key`（`locale`） |
+//! | `deck`（[`MainDeck`]） | 卡组页（牌表、备牌、剩余张数、来源与战绩）、卡组库（「保存当前卡组」看 `code`） |
 //! | `opp`（[`MainOpp`]） | 卡组页（`deck_imported`）；设置页主播模式乐观脱敏（读写 `name`） |
 //! | `game`（[`MainGame`]） | 卡组页（`game_type` / `is_arena` / `my_class` / `format_type` / `in_game` / `result`）、组卡器（`my_class`）、战绩页（`result`） |
 //! | `session` | 战绩页「今日会话」卡 |
-//! | `cloud` | 竞技场（`arena_classes` / `degraded`）；设置页 |
+//! | `cloud`（[`MainCloud`]） | 竞技场（`arena_classes` / `degraded`） |
 //! | `status` | 壳（`arena_context`）、侧栏（`health` / `onboarding` / 恢复通知）、状态页整页（`page`）、首启（`onboarding`）、「我已重启」回退行 |
 //! | `skin` | 批 3 皮肤单源：`crate::skin` 改读宿主 `SkinFrameVM`、设置页皮肤编辑器 |
 //!
@@ -41,14 +41,14 @@
 //!
 //! 维护：`AppState` 增删顶层字段时 `tests::every_app_state_field_is_classified` 失败——主窗要读就加进
 //! `MainState`（类型照抄 `AppState`，并在上表补读点），不读就加进 `DROPPED`。字段类型与 `AppState` 不一致时
-//! `tests::project` 编不过。四个精简结构：字段名或类型与契约子 VM 不一致时 `tests::project`（`same_name!` 逐字段
+//! `tests::project` 编不过。精简结构：字段名或类型与契约子 VM 不一致时 `tests::project`（`same_name!` 逐字段
 //! 同名搬）编不过；线上名、形状、「必填 / 缺省」与契约不一致时 `tests::slim_fields_match_the_contract` 失败。
 //! 主窗要读这几个子树里的新字段：照抄契约字段加进 `slim.rs`，`same_name!` 列表同步补上。
 
 use std::sync::Arc;
 
 use hm_contract::skin::SkinFrameVM;
-use hm_contract::types::{AppSettings, CloudVM, DeckVM, SessionRecapVM, StatusVM};
+use hm_contract::types::{SessionRecapVM, StatusVM};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -56,10 +56,14 @@ use crate::state::Frame;
 
 mod slim;
 
-pub use slim::{MainCardsDb, MainGame, MainHs, MainOpp};
+#[cfg(test)]
+pub use slim::MainSideboard;
+pub use slim::{
+    MainCard, MainCardsDb, MainCloud, MainDeck, MainGame, MainHs, MainMatchSummary, MainOpp,
+    MainSettings,
+};
 
-/// 主窗投影：`AppState` 里主窗读的 14 个顶层字段（读点见模块头）。字段文档见 `AppState` 同名字段；`hs` /
-/// `cards_db` / `opp` / `game` 是主窗精简结构（二级投影，见模块头）。
+/// 主窗投影：`AppState` 里主窗读的 14 个顶层字段（读点见模块头）。字段文档见 `AppState` 同名字段。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 // 单测要按线上名列出投影字段（`every_app_state_field_is_classified`）；产品代码不序列化整帧
 #[cfg_attr(test, derive(serde::Serialize))]
@@ -69,17 +73,17 @@ pub struct MainState {
     pub arena_revision: i64,
     pub matches_revision: i64,
     pub lang: String,
-    pub settings: AppSettings,
+    pub settings: MainSettings,
     pub hs: MainHs,
     pub cards_db: MainCardsDb,
-    pub deck: Option<DeckVM>,
+    pub deck: Option<MainDeck>,
     pub opp: MainOpp,
     pub game: MainGame,
     pub session: Option<SessionRecapVM>,
-    pub cloud: Option<CloudVM>,
+    pub cloud: Option<MainCloud>,
     pub status: Option<StatusVM>,
     pub skin: Option<SkinFrameVM>,
-    /// `settings` 的线上形状（camelCase 键 → 值，与 `serde_json::to_value(&self.settings)` 逐键相等；见模块头）。
+    /// 完整设置的线上形状（camelCase 键 → 值，与契约 `AppSettings` 的序列化逐键相等；见模块头）。
     /// 不是帧里的键：交付时由 [`Frame::keep_raw`] 填，单测里手搭的帧为空表。
     #[serde(skip)]
     pub settings_json: Arc<Map<String, Value>>,
@@ -94,7 +98,7 @@ impl Frame for MainState {
         &self.lang
     }
 
-    /// 在帧树上按字段手写解（main-size2b，`tree_de::main_frame`）：与本结构体的 derive 同成败、同值、同报错（单测对拍），
+    /// 在帧树上按字段手写解：与本结构体的 derive 同成败、同值（单测对拍），
     /// derive 版只留给单测。
     fn decode(frame: &Value) -> Result<Self, serde_json::Error> {
         crate::tree_de::main_state(frame)
@@ -119,8 +123,7 @@ const SETTINGS_INT_KEYS: [&str; 4] = [
 ];
 
 /// 帧里的 `settings` 对象 → `AppSettings` 序列化会给的形态：`f64` 键上写成整数字面量的数（经 JS 往返的帧——`get-state`
-/// 回包、事件回落——里 `1.0` 会变成 `1`）改成浮点数，与 `serde_json::to_value(&AppSettings)` 逐键相等（解码已保证
-/// 104 个键都在、类型都对）。
+/// 回包、事件回落——里 `1.0` 会变成 `1`）改成浮点数，与宿主契约的 `serde_json::to_value(&AppSettings)` 逐键相等。
 fn settings_wire_map(mut settings: Map<String, Value>) -> Map<String, Value> {
     for (key, value) in &mut settings {
         if !SETTINGS_INT_KEYS.contains(&key.as_str()) {
@@ -147,7 +150,9 @@ fn floats_in(value: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_contract::types::{AppState, CardsDbVM, GameVM, HsVM, OppVM};
+    use hm_contract::types::{
+        AppSettings, AppState, CardsDbVM, CloudVM, DeckVM, GameVM, HsVM, OppVM,
+    };
     use serde::de::DeserializeOwned;
     use serde::Serialize;
     use serde_json::{Map, Value};
@@ -220,24 +225,66 @@ mod tests {
     }
 
     fn cards_db_of(d: CardsDbVM) -> MainCardsDb {
-        same_name!(d => MainCardsDb { status, locale, count, build })
+        same_name!(d => MainCardsDb { revision, status, locale, count, build })
     }
 
-    /// 整帧契约 → 投影（逐字段搬）：字段类型与 `AppState` 不一致时这里编不过；四个子树经上面的同名搬。
+    fn settings_of(s: AppSettings) -> MainSettings {
+        same_name!(s => MainSettings {
+            overlay_enabled, overlay_preview, overlay_opacity, counter_modes, show_session,
+            http_overlay_enabled, http_overlay_port, cloud_stats_enabled, memory_reader_enabled,
+            streamer_mode, skin_preset, skin_base, skin_bg_mode, skin_bg_color, skin_bg_image,
+            skin_bg_mask, skin_bg_blur, skin_bg_fit, skin_accent, skin_class_scheme,
+            skin_semantic_scheme, skin_advanced_json, onboarding_done, ui_mode,
+            prev_settings_snapshot, last_seen_version,
+        })
+    }
+
+    fn cloud_of(c: CloudVM) -> MainCloud {
+        same_name!(c => MainCloud { degraded, arena_classes })
+    }
+
+    fn deck_of(d: DeckVM) -> MainDeck {
+        MainDeck {
+            name: d.name,
+            source: d.source,
+            code: d.code,
+            total_remaining: d.total_remaining,
+            hand_size: d.hand_size,
+            cards: d.cards.into_iter().map(card_of).collect(),
+            created_cards: d.created_cards,
+            unknown_count: d.unknown_count,
+            sideboards: d
+                .sideboards
+                .into_iter()
+                .map(|s| MainSideboard {
+                    owner_card_id: s.owner_card_id,
+                    owner_name: s.owner_name,
+                    cards: s.cards.into_iter().map(card_of).collect(),
+                })
+                .collect(),
+            record: d.record,
+        }
+    }
+
+    fn card_of(c: hm_contract::types::CardVM) -> MainCard {
+        same_name!(c => MainCard { card_id, name, cost, rarity, initial, remaining, premium })
+    }
+
+    /// 整帧契约 → 投影（逐字段搬）：字段类型与 `AppState` 不一致时这里编不过；精简子树经上面的同名搬。
     fn project(a: &AppState) -> MainState {
         MainState {
             seq: a.seq,
             arena_revision: a.arena_revision,
             matches_revision: a.matches_revision,
             lang: a.lang.clone(),
-            settings: a.settings.clone(),
+            settings: settings_of(a.settings.clone()),
             hs: hs_of(a.hs.clone()),
             cards_db: cards_db_of(a.cards_db.clone()),
-            deck: a.deck.clone(),
+            deck: a.deck.clone().map(deck_of),
             opp: opp_of(a.opp.clone()),
             game: game_of(a.game.clone()),
             session: a.session.clone(),
-            cloud: a.cloud.clone(),
+            cloud: a.cloud.clone().map(cloud_of),
             status: a.status.clone(),
             skin: a.skin.clone(),
             settings_json: Arc::default(),
@@ -328,7 +375,7 @@ mod tests {
         );
     }
 
-    /// 二级投影的运行期防漂移守卫：四个精简结构按样例快照（这几个子树里主窗读的字段都有值）解出来，与按契约子 VM
+    /// 二级投影的运行期防漂移守卫：精简结构按样例快照（这些子树里主窗读的字段都有值）解出来，与按契约子 VM
     /// 解出来再同名搬的结果相同；精简结构的每个字段在契约子 VM 的序列化里都有同名键、值（形状）相同；从样例里删掉
     /// 这个键，契约与精简结构「解得出 / 解不出」相同（必填 / 缺键取缺省的口径一致）。
     #[test]
@@ -337,6 +384,10 @@ mod tests {
         check_slim::<OppVM, MainOpp>("opp", opp_of);
         check_slim::<GameVM, MainGame>("game", game_of);
         check_slim::<CardsDbVM, MainCardsDb>("cardsDb", cards_db_of);
+        check_slim::<AppSettings, MainSettings>("settings", settings_of);
+        check_slim::<CloudVM, MainCloud>("cloud", cloud_of);
+        check_slim::<DeckVM, MainDeck>("deck", deck_of);
+        assert_eq!(MainSettings::default(), settings_of(AppSettings::default()));
     }
 
     fn check_slim<Full, Slim>(key: &str, copy_fields: fn(Full) -> Slim)
@@ -367,9 +418,10 @@ mod tests {
                 !value.is_null(),
                 "{key}.{field}：样例里要有值，否则核不到线上名（夹具缺了就补上）"
             );
-            assert_eq!(
-                full_wire.get(field),
-                Some(value),
+            assert!(
+                full_wire
+                    .get(field)
+                    .is_some_and(|full| projection_matches(full, value)),
                 "{key}.{field}：契约子 VM 里同名、同形状"
             );
             let mut cut = sub.clone();
@@ -380,6 +432,23 @@ mod tests {
                 Slim::deserialize(&cut).is_ok(),
                 "{key}.{field}：缺键时必填 / 取缺省与契约一致"
             );
+        }
+    }
+
+    fn projection_matches(full: &Value, slim: &Value) -> bool {
+        match (full, slim) {
+            (Value::Object(full), Value::Object(slim)) => slim.iter().all(|(key, value)| {
+                full.get(key)
+                    .is_some_and(|full| projection_matches(full, value))
+            }),
+            (Value::Array(full), Value::Array(slim)) => {
+                full.len() == slim.len()
+                    && full
+                        .iter()
+                        .zip(slim)
+                        .all(|(full, slim)| projection_matches(full, slim))
+            }
+            _ => full == slim,
         }
     }
 
@@ -423,7 +492,7 @@ mod tests {
             assert!(main.settings_json.is_empty(), "解码本身不填");
             main.keep_raw(frame);
             assert_eq!(*main.settings_json, expected, "js = {js}");
-            assert_eq!(main.settings, typed);
+            assert_eq!(main.settings, settings_of(typed.clone()));
         }
         let ints: Vec<&str> = expected
             .iter()

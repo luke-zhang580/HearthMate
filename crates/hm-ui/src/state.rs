@@ -66,8 +66,7 @@ pub trait Frame: DeserializeOwned + Send + Sync + 'static {
     fn keep_raw(&mut self, _frame: Value) {}
 
     /// 合好的整帧 → 本窗口类型（[`decode_frame`] 调它）。缺省经 derive（[`crate::value_de::ObjDe`] 后端）；主窗覆写成在帧树上
-    /// 按字段手写解（main-size2b，`tree_de::main_frame`），与 derive 同成败、同值、同报错，省掉 104 个字段的 `AppSettings`
-    /// 等几份 derive `visit_map`。
+    /// 按字段手写解，只解主窗投影保留的字段，与其 derive 同成败、同值。
     fn decode(frame: &Value) -> Result<Self, serde_json::Error> {
         Self::deserialize(crate::value_de::ObjDe(frame))
     }

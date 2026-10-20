@@ -20,7 +20,7 @@
          pattern_script 换成外链的 boot.js（同源）；页面里没有任何内联脚本，'wasm-unsafe-eval' 之外不需要再放宽。 -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'self'; object-src 'none'; form-action 'none'"
+      content="default-src 'self'; img-src 'self' card-art: data:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'self'; object-src 'none'; form-action 'none'"
     />
     <!-- 主窗首帧后由 wasm 按字典改成 app.title（同 TS applyI18n） -->
     <title>HearthMate</title>

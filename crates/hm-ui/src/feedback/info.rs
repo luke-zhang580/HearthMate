@@ -1,4 +1,4 @@
-//! 说明框（FINAL-SPEC v1.1 §4.3；TS `ui/infoDialog.ts` 1:1）：标题 + 结构化正文 + 一排动作按钮 + 常驻「关闭」。
+//! 说明框（FINAL-SPEC v1.1 §4.3；统一说明宿主）：标题 + 结构化正文 + 一排动作按钮 + 常驻「关闭」。
 //!
 //! 与确认框（[`super::confirm`]）分开：确认框只有「确认 / 取消」两个结果、正文是一段纯文本；说明框的正文是
 //! 结构化节点（段落、目录行、来源列表），动作按钮各做各的事。宿主节点 `dialog#hm-info` 由壳挂一次
@@ -47,6 +47,13 @@ pub struct InfoBody {
 }
 
 impl InfoBody {
+    pub(crate) fn from_root(root: Element) -> Option<Self> {
+        Some(Self {
+            doc: root.owner_document()?,
+            root,
+        })
+    }
+
     /// 建一个元素（不挂）：`class` 为空串不写，`text` 为 `None` 不写。
     pub fn el(&self, tag: &str, class: &str, text: Option<&str>) -> Option<Element> {
         let node = self.doc.create_element(tag).ok()?;

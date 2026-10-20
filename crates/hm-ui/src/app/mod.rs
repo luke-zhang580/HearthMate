@@ -28,10 +28,15 @@ pub(crate) use delegates::{is_tip_anchor, set_native_title, set_tip_host, TipHos
 // 备份占用弹窗（用户 10-11 裁定）：设置页「备份数据」回包超限 / 「管理备份…」经它打开
 pub(crate) use backups::{over_cap, show_backups};
 // 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮，r10-gaps-b）
-pub(crate) use shell::deep_link;
+pub(crate) use shell::{activate, deep_link};
 // 主窗整帧的解码类型（`AppState` 的主窗投影，体积规约 W-10）：页面里要写帧类型时用它；`hs` 子树是主窗精简结构
 // `MainHs`（二级投影，`frame/slim.rs`），设置页热键行按它取宿主报的注册失败
-pub use frame::{MainCardsDb, MainGame, MainHs, MainOpp, MainState};
+#[cfg(test)]
+pub use frame::MainSideboard;
+pub use frame::{
+    MainCard, MainCardsDb, MainDeck, MainGame, MainHs, MainMatchSummary, MainOpp, MainSettings,
+    MainState,
+};
 pub use shell::MainApp;
 
 /// 主窗上下文（WASM-BRIEF-w1 §2 约定字段）。

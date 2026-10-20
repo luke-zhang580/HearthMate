@@ -448,6 +448,7 @@ fn on_over(ev: web_sys::Event) {
     }
     hide_tip();
     ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
+    stash_native_title(&target);
     let token = with_arming(TipArming::arm);
     let armed = crate::timers::timeout(
         move || {

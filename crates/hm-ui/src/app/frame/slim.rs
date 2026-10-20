@@ -1,7 +1,7 @@
-//! 主窗二级投影（r14-proj2；w3-size-r13 报告 §3.1）：[`super::MainState`] 里只部分读取的四个子树
-//! `hs` / `opp` / `game` / `cardsDb` 换成这里的精简结构，只声明主窗读到的字段。
+//! 主窗二级投影：[`super::MainState`] 的 `settings` / `hs` / `opp` / `game` / `cardsDb` / `cloud`
+//! 只声明主窗直接读到的字段。
 //!
-//! 口径与契约 `hm_contract::types::{HsVM, OppVM, GameVM, CardsDbVM}` 逐字段相同：字段名（`camelCase`）、类型照抄；
+//! 口径与契约逐字段相同：字段名（`camelCase`）、类型照抄；
 //! `Option` 缺键取 `None`，非 `Option` 照旧必填（缺键 / 类型不对即整帧解不出、退回合帧闸门，与契约一样）。帧里其余的键
 //! 由 serde 按未知字段跳过（`&Value` 上是 O(1) 的 `visit_unit`，不解码、不分配）——那些字段的反序列化代码（如
 //! `opp.deck` / `played` / `hand` 的 `CardVM` 列表、`hs` 的十几个状态子 VM）不再链进主窗包。
@@ -14,11 +14,213 @@
 //! 类型与契约不一致即编不过）；`slim_fields_match_the_contract` 按样例快照核线上名、形状与「必填 / 缺省」。
 //! 主窗要读这几个子树的新字段：照抄契约字段加在这里（`super::tests` 的 `same_name!` 列表同步补上），文档写上读点。
 
+use hm_contract::skin::SkinSettings;
 use hm_contract::types::{
-    ArenaOfferVM, ArenaRedraftVM, ArenaSeasonVM, CardsDbStatus, HotkeyRegisterFailure,
-    LostMatchesVM, SecretIssueKind,
+    ArenaOfferVM, ArenaRedraftVM, ArenaSeasonVM, CardsDbStatus, CloudArenaClassesVM, CounterModes,
+    HotkeyRegisterFailure, LostMatchesVM, SecretIssueKind, SkinBase, SkinBgFit, SkinBgMode,
+    SkinClassScheme, SkinSemanticScheme, UiMode,
 };
 use serde::Deserialize;
+
+/// 战绩摘要的主窗投影：原始分桶已由宿主派生成图表 / 分享 VM，页面只保留这些展示字段。
+/// `bg` / `bgDuo` 的 games 仍供旧宿主缺少 shareCard 时回退，其余原始战棋汇总不再解码。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainMatchSummary {
+    pub w: i64,
+    pub l: i64,
+    pub tied: i64,
+    pub total: i64,
+    pub facets: hm_contract::types::MatchSummaryFacets,
+    pub first_ts: Option<i64>,
+    pub last_ts: Option<i64>,
+    pub streak: Option<hm_contract::types::StreakVM>,
+    pub bg: MainSummaryBg,
+    pub bg_duo: Option<MainSummaryBg>,
+    pub scope: Option<hm_contract::types::MatchSummaryScope>,
+    pub mulligan: Option<hm_contract::types::MulliganSummary>,
+    pub share_card: Option<hm_contract::types::MatchShareCardVM>,
+    pub rank_series: Option<hm_contract::types::MatchRankSeriesVM>,
+    pub bg_rating_series: Option<hm_contract::types::MatchBgRatingSeriesVM>,
+    pub month_trend: Option<hm_contract::types::MatchMonthTrendVM>,
+    pub filter_options: Option<hm_contract::types::MatchSummaryFacets>,
+    pub bg_only_metrics: Option<hm_contract::types::MatchBgOnlyMetricsVM>,
+    pub bar_rows: Option<hm_contract::match_views::MatchBarRowsVM>,
+    pub bg_stats: Option<hm_contract::match_views::MatchBgStatsVM>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainSummaryBg {
+    pub games: i64,
+}
+
+#[cfg(test)]
+impl From<hm_contract::types::MatchSummary> for MainMatchSummary {
+    fn from(s: hm_contract::types::MatchSummary) -> Self {
+        Self {
+            w: s.w,
+            l: s.l,
+            tied: s.tied,
+            total: s.total,
+            facets: s.facets,
+            first_ts: s.first_ts,
+            last_ts: s.last_ts,
+            streak: s.streak,
+            bg: MainSummaryBg { games: s.bg.games },
+            bg_duo: s.bg_duo.map(|bg| MainSummaryBg { games: bg.games }),
+            scope: s.scope,
+            mulligan: s.mulligan,
+            share_card: s.share_card,
+            rank_series: s.rank_series,
+            bg_rating_series: s.bg_rating_series,
+            month_trend: s.month_trend,
+            filter_options: s.filter_options,
+            bg_only_metrics: s.bg_only_metrics,
+            bar_rows: s.bar_rows,
+            bg_stats: s.bg_stats,
+        }
+    }
+}
+
+/// 实时卡组页与卡组库读取的卡组事实；手牌详情、牌库顺序与悬浮层联动不进入主窗。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainDeck {
+    pub name: String,
+    pub source: hm_contract::types::DeckSource,
+    pub code: Option<String>,
+    pub total_remaining: i64,
+    pub hand_size: i64,
+    pub cards: Vec<MainCard>,
+    pub created_cards: Vec<hm_contract::types::CreatedCardVM>,
+    pub unknown_count: i64,
+    pub sideboards: Vec<MainSideboard>,
+    pub record: Option<hm_contract::types::DeckRecord>,
+}
+
+/// 主窗牌表行；抽牌概率、联动和环境行内统计由悬浮层独立消费。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainCard {
+    pub card_id: String,
+    pub name: String,
+    pub cost: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rarity: Option<String>,
+    pub initial: i64,
+    pub remaining: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub premium: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainSideboard {
+    pub owner_card_id: String,
+    pub owner_name: String,
+    pub cards: Vec<MainCard>,
+}
+
+/// 主窗直接读取的设置；通用设置表单仍读取 `MainState::settings_json` 的完整线上映射。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainSettings {
+    pub overlay_enabled: bool,
+    pub overlay_preview: bool,
+    pub overlay_opacity: f64,
+    pub counter_modes: CounterModes,
+    pub show_session: bool,
+    pub http_overlay_enabled: bool,
+    pub http_overlay_port: i64,
+    pub cloud_stats_enabled: bool,
+    pub memory_reader_enabled: bool,
+    pub streamer_mode: bool,
+    pub skin_preset: String,
+    pub skin_base: SkinBase,
+    pub skin_bg_mode: SkinBgMode,
+    pub skin_bg_color: String,
+    pub skin_bg_image: String,
+    pub skin_bg_mask: f64,
+    pub skin_bg_blur: f64,
+    pub skin_bg_fit: SkinBgFit,
+    pub skin_accent: String,
+    pub skin_class_scheme: SkinClassScheme,
+    pub skin_semantic_scheme: SkinSemanticScheme,
+    pub skin_advanced_json: String,
+    pub onboarding_done: bool,
+    pub ui_mode: UiMode,
+    pub prev_settings_snapshot: String,
+    pub last_seen_version: String,
+}
+
+impl Default for MainSettings {
+    fn default() -> Self {
+        let skin = SkinSettings::default();
+        Self {
+            overlay_enabled: true,
+            overlay_preview: false,
+            overlay_opacity: 0.94,
+            counter_modes: hm_contract::types::default_counter_modes(),
+            show_session: true,
+            http_overlay_enabled: false,
+            http_overlay_port: 9666,
+            cloud_stats_enabled: true,
+            memory_reader_enabled: true,
+            streamer_mode: false,
+            skin_preset: skin.skin_preset,
+            skin_base: skin.skin_base,
+            skin_bg_mode: skin.skin_bg_mode,
+            skin_bg_color: skin.skin_bg_color,
+            skin_bg_image: skin.skin_bg_image,
+            skin_bg_mask: skin.skin_bg_mask,
+            skin_bg_blur: skin.skin_bg_blur,
+            skin_bg_fit: skin.skin_bg_fit,
+            skin_accent: skin.skin_accent,
+            skin_class_scheme: skin.skin_class_scheme,
+            skin_semantic_scheme: skin.skin_semantic_scheme,
+            skin_advanced_json: skin.skin_advanced_json,
+            onboarding_done: false,
+            ui_mode: UiMode::Normal,
+            prev_settings_snapshot: "{}".to_owned(),
+            last_seen_version: String::new(),
+        }
+    }
+}
+
+impl From<&MainSettings> for SkinSettings {
+    fn from(s: &MainSettings) -> Self {
+        Self {
+            skin_preset: s.skin_preset.clone(),
+            skin_base: s.skin_base,
+            skin_bg_mode: s.skin_bg_mode,
+            skin_bg_color: s.skin_bg_color.clone(),
+            skin_bg_image: s.skin_bg_image.clone(),
+            skin_bg_mask: s.skin_bg_mask,
+            skin_bg_blur: s.skin_bg_blur,
+            skin_bg_fit: s.skin_bg_fit,
+            skin_accent: s.skin_accent.clone(),
+            skin_class_scheme: s.skin_class_scheme,
+            skin_semantic_scheme: s.skin_semantic_scheme,
+            skin_advanced_json: s.skin_advanced_json.clone(),
+        }
+    }
+}
+
+/// 云端总览中只有竞技场职业榜和降级状态在主窗读取；构筑统计按需 IPC 查询。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainCloud {
+    pub degraded: Option<bool>,
+    pub arena_classes: Option<CloudArenaClassesVM>,
+}
 
 /// `hs` 的主窗精简结构（契约 `HsVM` 47 个字段里的 14 个）。状态页的运行状态行已改读宿主 `status.page`，
 /// 不再读 `hs` 的子 VM。
@@ -88,13 +290,15 @@ pub struct MainGame {
     pub is_arena: Option<bool>,
 }
 
-/// `cardsDb` 的主窗精简结构（契约 `CardsDbVM` 13 个字段里的 4 个）：卡组页 / 卡组库的分析缓存卡库代次
+/// `cardsDb` 的主窗精简结构：复盘缓存读取已发布快照的 revision；卡组页 / 卡组库的分析缓存卡库代次
 /// （`pages/deck.rs:61-75`、`pages/decklib.rs:71-81`），`locale` 另进组卡器搜索语言键（`pages/builder/model.rs:525`）。
 /// 卡库下载 / 出错的状态行由宿主 `status.page` 给，主窗不读其余字段。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MainCardsDb {
+    #[serde(default)]
+    pub revision: u64,
     pub status: CardsDbStatus,
     pub locale: String,
     pub count: i64,

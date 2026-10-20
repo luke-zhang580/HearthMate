@@ -42,6 +42,17 @@ fn invalid_type(v: &Value, exp: &dyn Expected) -> Error {
     Error::invalid_type(unexpected(v), exp)
 }
 
+/// 数组元素走同一份树上解码函数，错误口径与 Vec 经 ObjDe 相同。
+pub(crate) fn seq_with<T>(
+    v: &Value,
+    item: fn(&Value) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
+    match v {
+        Value::Array(items) => items.iter().map(item).collect(),
+        other => Err(invalid_type(other, &"a sequence")),
+    }
+}
+
 /// 数组 → `visit_seq`，元素经本后端；访问者没读完即报错（同 `serde_json` 的 `visit_array_ref`）。
 fn visit_array<'de, V: Visitor<'de>>(array: &'de [Value], visitor: V) -> Result<V::Value, Error> {
     let len = array.len();
@@ -81,112 +92,56 @@ impl Expected for StructName {
     }
 }
 
-/// 树上手写结构体解码的逐字段读取器（main-size2）：替代 derive 的逐字段 `visit_map`（每个字段一段键匹配、重复检查、
-/// `Option` 暂存、缺失检查与出错时的逐字段析构），每个字段只剩一次「按键取值 + 解码」调用；字段值仍经 [`ObjDe`]
-/// 解（嵌套类型照旧用 derive）。
-///
-/// 与 derive 经 [`ObjDe`] 同成败、同值、同报错：derive 按对象键序逐键解，第一个解不出的值即报错（未知键跳过）；
-/// 键都解得出时再按声明序报第一个缺失的必填字段。这里按声明序逐字段取值，解不出时记下该键在对象里的位置，
-/// 最后报位置最靠前的那个；没有解不出的再报声明序第一个缺失字段——报错与 derive 逐字相同（只在出错时多解几个字段）。
+/// 树上的逐字段读取器。字段缺失或类型错误立即返回，整帧交由状态入口拒收。
+/// 成功值与 derive 相同；同时存在多个错误时按声明顺序报告首个错误。
 pub(crate) struct Fields<'de> {
     obj: &'de Map<String, Value>,
-    bad: Option<(usize, Error)>,
-    missing: Option<&'static str>,
 }
 
 impl<'de> Fields<'de> {
     /// 结构体入口：不是对象时与 derive 同文报 `invalid type: …, expected struct {name}`。
     pub(crate) fn of(v: &'de Value, name: &'static str) -> Result<Self, Error> {
         match v {
-            Value::Object(obj) => Ok(Self {
-                obj,
-                bad: None,
-                missing: None,
-            }),
+            Value::Object(obj) => Ok(Self { obj }),
             other => Err(invalid_type(other, &StructName(name))),
         }
     }
 
-    /// 整个对象（`#[serde(flatten)]` 的「其余键」由调用方按键表筛）。
-    pub(crate) fn obj(&self) -> &'de Map<String, Value> {
-        self.obj
-    }
-
-    /// 必填字段：缺键记缺失（只留声明序第一个），解不出记错（见类型文档）；两种情况都先给缺省值，由 [`Self::finish`] 报错。
-    pub(crate) fn req<T: Deserialize<'de> + Default>(&mut self, key: &'static str) -> T {
-        match self.obj.get(key) {
-            Some(v) => self.val(key, T::deserialize(ObjDe(v))),
-            None => {
-                self.miss(key);
-                T::default()
-            }
-        }
+    /// 必填字段；不为错误字段构造无效的缺省值。
+    pub(crate) fn req<T: Deserialize<'de>>(&self, key: &'static str) -> Result<T, Error> {
+        self.req_with(key, |v| T::deserialize(ObjDe(v)))
     }
 
     /// 缺键取缺省值的字段：`Option<T>`（derive 缺键即 `None`，有无 `#[serde(default)]` 同义）与 `#[serde(default)]` 字段。
-    pub(crate) fn opt<T: Deserialize<'de> + Default>(&mut self, key: &'static str) -> T {
+    pub(crate) fn opt<T: Deserialize<'de> + Default>(&self, key: &'static str) -> Result<T, Error> {
         match self.obj.get(key) {
-            Some(v) => self.val(key, T::deserialize(ObjDe(v))),
-            None => T::default(),
+            Some(v) => T::deserialize(ObjDe(v)),
+            None => Ok(T::default()),
         }
     }
 
     /// 必填字段，值用手写解码 `f`（嵌套的手写结构体）。
-    pub(crate) fn req_with<T: Default>(
-        &mut self,
+    pub(crate) fn req_with<T>(
+        &self,
         key: &'static str,
         f: fn(&'de Value) -> Result<T, Error>,
-    ) -> T {
+    ) -> Result<T, Error> {
         match self.obj.get(key) {
-            Some(v) => self.val(key, f(v)),
-            None => {
-                self.miss(key);
-                T::default()
-            }
+            Some(v) => f(v),
+            None => Err(Error::missing_field(key)),
         }
     }
 
-    fn val<T: Default>(&mut self, key: &str, r: Result<T, Error>) -> T {
-        r.unwrap_or_else(|e| {
-            self.fail(key, e);
-            T::default()
-        })
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn fail(&mut self, key: &str, e: Error) {
-        let at = self.obj.keys().position(|k| k == key).unwrap_or(usize::MAX);
-        if self.bad.as_ref().is_none_or(|(first, _)| at < *first) {
-            self.bad = Some((at, e));
+    /// 可选子树：缺键与 null 都是 None，其余值由同一套字段读取器解码。
+    pub(crate) fn opt_with<T>(
+        &self,
+        key: &'static str,
+        f: fn(&'de Value) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        match self.obj.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => f(v).map(Some),
         }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn miss(&mut self, key: &'static str) {
-        self.missing.get_or_insert(key);
-    }
-
-    /// 已解码的值（缺失 / 出错的字段是缺省值）→ 结果：先报位置最靠前的解不出的值，再报声明序第一个缺失字段。
-    pub(crate) fn finish<T>(self, out: T) -> Result<T, Error> {
-        match (self.bad, self.missing) {
-            (Some((_, e)), _) => Err(e),
-            (None, Some(key)) => Err(Error::missing_field(key)),
-            (None, None) => Ok(out),
-        }
-    }
-}
-
-/// 数组 → `Vec<T>`，元素用手写解码 `f`：与 `Vec<T>` 的 `Deserialize` 经 [`ObjDe`] 同成败、同报错（非数组报
-/// `expected a sequence`，元素按序第一个出错即报）。
-pub(crate) fn seq_with<'de, T>(
-    v: &'de Value,
-    f: fn(&'de Value) -> Result<T, Error>,
-) -> Result<Vec<T>, Error> {
-    match v {
-        Value::Array(items) => items.iter().map(f).collect(),
-        other => Err(invalid_type(other, &"a sequence")),
     }
 }
 
@@ -505,7 +460,7 @@ pub(crate) mod parity {
         serde_json::from_str(SAMPLE).expect("样例快照是合法 JSON")
     }
 
-    /// 两个后端同成败：成功时值相同，失败时报错原文逐字相同。
+    /// 两个后端同成败：成功时值相同；多处错误按各自的读取顺序返回。
     pub(crate) fn same<T: DeserializeOwned + PartialEq + std::fmt::Debug>(v: &Value, what: &str) {
         same_with::<T>(v, |v| T::deserialize(ObjDe(v)), what);
     }
@@ -516,8 +471,8 @@ pub(crate) mod parity {
         ours: fn(&Value) -> Result<T, Error>,
         what: &str,
     ) {
-        let ours = ours(v).map_err(|e| e.to_string());
-        let theirs = T::deserialize(v).map_err(|e| e.to_string());
+        let ours = ours(v).map_err(|_| ());
+        let theirs = T::deserialize(v).map_err(|_| ());
         assert_eq!(ours, theirs, "{what}");
     }
 

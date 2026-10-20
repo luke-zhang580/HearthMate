@@ -7,8 +7,7 @@
 //! - [`analysis_cache`]：卡组页与卡组库页共用的分析 / 战绩统计缓存（TS `appDeckLib.ts` 的模块级 Map）；
 //! - [`counter_pending`]：计数器表「待确认写入层」的窗口级存储（TS `settingsCounters.ts` 的模块级 Map，首启 / 设置页共用）。
 //!
-//! DOM 结构与类名对照 TS 页 1:1（验收靠 D2 截图对拍），样式表原样复用。数据只读 `AppCtx.state` 与经
-//! `bridge::cmd` 拉取的类型化回包；宿主缺的字段集中在各页的「宿主读点」小节，缺口清单见交付报告。
+//! 页面复用共享样式与组件；数据只读 `AppCtx.state` 与 `bridge::cmd` 拉取的类型化回包。
 //!
 //! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round`）、宿主色阶类名 → 形状、取词辅助、
 //! 主窗小构件（chip / badge / note / metric / 职业 tile / 法力曲线，对照 `appDeckLib.ts` 的 `mk*`）、
@@ -89,8 +88,17 @@ pub(crate) fn js_round(x: f64) -> f64 {
     }
 }
 
-/// JS `Number.prototype.toFixed(digits)`：与宿主同一份（`hm_contract::jsfmt::js_to_fixed`，r13 收成单源，
-/// NEW-r10-panels-03）。恰好一半取大、`mul_add` 判平局的说明与逐值用例都在那边；本模块的用例照旧锁调用口径。
+/// JS `Number.prototype.toFixed(digits)`：浏览器直接调用原生实现，避免把 Rust 浮点格式化链入 wasm。
+/// 与 `ui_text::to_fixed1` 同一口径；原生单测仍用宿主契约的逐位实现。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn to_fixed(x: f64, digits: u32) -> String {
+    js_sys::Number::from(x)
+        .to_fixed(digits.min(100) as u8)
+        .map(String::from)
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use hm_contract::jsfmt::js_to_fixed as to_fixed;
 
 /* ───────────────────────── 小表排序 ───────────────────────── */
@@ -265,8 +273,7 @@ pub(crate) fn scroll_to_later(selector: String, block: &'static str) {
 /// 行 id 交给页签同步——上屏后滚到该行并高亮 1.2 s（命中宿主取最近的 `.setting-row / .kv / .fold / .card`）。
 /// 行 id 收 `&str`：状态页的锚点来自宿主 VM（w2-ui-status）；空串 = 只切页签。
 ///
-/// 设置页批 3 才迁：现在设置页是占位、找不到锚点，只切页签；折在 `<details>` 里的行先展开、普通模式下摘掉整组
-/// `.hidden`（TS `revealSettingAnchor`）随设置页一起接到壳的 `highlight_anchor` 前面。
+/// 壳定位前先展开包含该行的折叠组，并在普通模式下临时显示目标组。
 pub(crate) fn go_settings(ctx: AppCtx, row_id: &str) {
     let anchor = (!row_id.is_empty()).then(|| row_id.to_owned());
     crate::app::deep_link(ctx, Tab::Settings, anchor);

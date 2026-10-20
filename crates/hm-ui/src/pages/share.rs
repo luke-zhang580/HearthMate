@@ -13,7 +13,8 @@
 //! 经 Reflect 调方法），单测走记录型画布——与 TS 用例的假 context 同一思路，断言绘制序列而不出图。
 //! 分享入口是战绩页页头的分享按钮（`pages::matches` 的页头 IO，WASM 批 2 接上）。
 
-use hm_contract::types::{BgPlaceHeadlineVM, MatchShareCardVM, MatchSummary, WlBarRowVM, WrTone};
+use crate::app::MainMatchSummary as MatchSummary;
+use hm_contract::types::{BgPlaceHeadlineVM, MatchShareCardVM, WlBarRowVM, WrTone};
 use wasm_bindgen::{JsCast, JsValue};
 
 use super::{js_options, js_round, t_enum, to_fixed};

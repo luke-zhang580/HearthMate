@@ -20,5 +20,5 @@ mod toast;
 pub use info::{show_info, InfoAction, InfoBody, InfoHost};
 pub use modal::{confirm, focus_active_heading, prompt, ConfirmSpec, ModalHost, PromptSpec};
 // 焦点身份与不滚动的聚焦（确认框 / 卡组库 / 组卡器共用一份）
-pub(crate) use modal::{focus_key_of, focus_quietly};
+pub(crate) use modal::{confirm_content, focus_key_of, focus_quietly};
 pub use toast::{toast, toast_opts, toast_with_action, ToastHost, ToastKind, ToastOpts};

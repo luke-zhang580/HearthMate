@@ -1,9 +1,8 @@
 //! 主窗壳视图（M-00）：`#app`（侧栏 + 内容区：横幅栈 + 当前页）+ `#app` 之后的全局宿主节点
-//! （卡牌大图 / toast / tooltip / 说明框 / 确认框），DOM 结构与类名对照 `src/renderer/index.html`
-//! 与 `app.ts` 1:1（CSS 零改动，D2 截图对拍 TS 构建 vs WASM 构建）。
+//! （卡牌大图 / toast / tooltip / 说明框 / 确认框）。页面组件按当前路由挂载，页内状态在各模块保留。
 //!
 //! 行为对照 `app.ts`：
-//! - 导航：`activateTab`（切页收起悬停大图、`#content` 滚回顶、`.active` / `aria-current` 同步、点击后
+//! - 导航：`activateTab`（切页收起悬停大图、`#content` 恢复该页位置、`.active` / `aria-current` 同步、点击后
 //!   焦点落到新页 h1）、`syncNavVisibility`（普通 / 专家模式显隐；藏掉的正好是当前页时落回状态页；
 //!   竞技场 / 卡组库被点名即就地露出，本会话保留）；
 //! - 侧栏：版本号（`hs.appVersion`）、语言快捷切换（`set-lang`）、更新红点；
@@ -20,6 +19,7 @@
 //! 剪贴板横幅导入同时写卡组页 `#import-msg`（`pages::deck::show_import_msg`，页外底账，回到卡组页照样看得到）。
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -83,6 +83,8 @@ impl NavFlags {
 }
 
 thread_local! {
+    /// 页面组件卸载后仍保留各页滚动位置；深链在恢复位置后另行定位。
+    static SCROLL_POSITIONS: RefCell<HashMap<Tab, i32>> = RefCell::new(HashMap::new());
     /// 下一次页签同步后把焦点落到新页 h1（只有导航点击要，UI-10）
     static FOCUS_ON_SYNC: Cell<bool> = const { Cell::new(false) };
     /// 下一次页签同步后要高亮的深链锚点
@@ -99,8 +101,13 @@ fn document() -> Option<web_sys::Document> {
 
 /// 切页（导航点击 / 深链 / 页面 `tab.set` 共用的入口）：先收起悬停大图——原页隐藏后不会触发
 /// mouseout，大图会残留在新页上。
-fn activate(ctx: AppCtx, tab: Tab) {
+pub(crate) fn activate(ctx: AppCtx, tab: Tab) {
     hide_card_zoom();
+    if let Some(content) = document().and_then(|d| d.get_element_by_id("content")) {
+        SCROLL_POSITIONS.with_borrow_mut(|positions| {
+            positions.insert(ctx.tab.get_untracked().page(), content.scroll_top());
+        });
+    }
     // 上一次深链在设置页临时露出的组到此为止（TS `activateTab` → `clearRevealedSettingFolds`；同页深链不重建设置页，
     // 不收回会越积越多）；本次深链要露的在 `sync_active_section` 的 rAF 里重新露
     crate::pages::settings::clear_revealed();
@@ -172,7 +179,7 @@ fn highlight_anchor(anchor: &str) {
 }
 
 /// 页签上屏后的同步（rAF 里跑：Leptos 的渲染副作用都在微任务里，rAF 时新页 DOM 已就位、尚未绘制）：
-/// `.tab.active` 按 id 同步、`#content` 滚回顶、导航点击后焦点落到新页 h1、深链锚点高亮。
+/// `.tab.active` 按 id 同步、恢复各页滚动位置、导航点击后焦点落到新页 h1、深链锚点高亮。
 fn sync_active_section(tab: Tab) {
     let Some(doc) = document() else {
         return;
@@ -185,7 +192,9 @@ fn sync_active_section(tab: Tab) {
         }
     }
     if let Some(content) = doc.get_element_by_id("content") {
-        content.set_scroll_top(0);
+        let top = SCROLL_POSITIONS
+            .with_borrow(|positions| positions.get(&tab.page()).copied().unwrap_or(0));
+        content.set_scroll_top(top);
     }
     if FOCUS_ON_SYNC.replace(false) {
         feedback::focus_active_heading();
@@ -702,7 +711,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         match current.page() {
             Tab::Arena if just_switched => flags.arena_seen.set(true),
             Tab::DeckLib if just_switched => flags.decklib_named.set(true),
-            _ => tab.set(Tab::Status),
+            _ => activate(ctx, Tab::Status),
         }
         current
     });
@@ -728,7 +737,8 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         }
     });
 
-    // 只在页本体变了时重建（同页再点 / 组卡器 ↔ 卡组库不重建）
+    // 只在页本体变了时重建（同页再点 / 组卡器 ↔ 卡组库不重建）。
+    // 各页在组件体内擦除视图类型，路由不再展开整页的泛型构造与清理代码。
     let page = Memo::new(move |_| tab.get().page());
     let route = move || match page.get() {
         Tab::Status => view! { <crate::pages::status_page::StatusPage/> }.into_any(),

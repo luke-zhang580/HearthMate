@@ -20,18 +20,17 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::bridge::ipc_reply_from_tree;
 use crate::value_de::{parity, ObjDe};
 
 /* ───────────────────────── 1. IpcReply 回包改在树上解 ───────────────────────── */
 
 /// 树上解（本包改后的路径）与 `IpcReply` 手写 `Deserialize`（改前经 `cmd` / `decode_reply` 的路径）同成败、同变体、
 /// 报错文本逐字相同。
-fn same_reply<T>(tree: &Value)
+fn same_reply<T>(tree: &Value, data: fn(&Value) -> Result<T, serde_json::Error>)
 where
     T: DeserializeOwned + PartialEq + std::fmt::Debug,
 {
-    let ours = ipc_reply_from_tree::<T>(tree).map_err(str::to_owned);
+    let ours = crate::bridge::ipc_reply_from_tree_with(tree, data).map_err(str::to_owned);
     let theirs = IpcReply::<T>::deserialize(tree).map_err(|e| e.to_string());
     assert_eq!(ours, theirs, "{tree} as {}", std::any::type_name::<T>());
 }
@@ -40,6 +39,13 @@ where
 /// 形状逐键删掉 / 换成错类型的值。不喂数组：宿主序列化结构体恒为对象，`ObjDe`「结构体只收对象」是两条路已知且唯一的
 /// 口径差（`value_de` 模块文档；`()` / `Option` / 数组类型的数组输入由 `bridge` 单测 `ipc_reply_from_tree_matches_the_contract_impl` 覆盖）。
 fn check_reply<T>(real: Option<Value>)
+where
+    T: DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    check_reply_with(real, |v| T::deserialize(ObjDe(v)));
+}
+
+fn check_reply_with<T>(real: Option<Value>, data: fn(&Value) -> Result<T, serde_json::Error>)
 where
     T: DeserializeOwned + PartialEq + std::fmt::Debug,
 {
@@ -59,12 +65,12 @@ where
         "true",
     ] {
         let tree: Value = serde_json::from_str(input).expect("合法 JSON");
-        same_reply::<T>(&tree);
+        same_reply(&tree, data);
     }
     let Some(mut real) = real else {
         return;
     };
-    same_reply::<T>(&real);
+    same_reply(&real, data);
     let keys: Vec<String> = real
         .as_object()
         .map(|m| m.keys().cloned().collect())
@@ -73,13 +79,13 @@ where
         let Some(old) = real.as_object_mut().and_then(|m| m.remove(&key)) else {
             continue;
         };
-        same_reply::<T>(&real);
+        same_reply(&real, data);
         // 不换成数组：结构体字段换成 `[]` 时 `&Value` 后端会按位置读（全字段有缺省即成功），属已知口径差（见上）
         for wrong in [json!(null), json!(42), json!("x"), json!(-1.5), json!({})] {
             if let Some(m) = real.as_object_mut() {
                 m.insert(key.clone(), wrong);
             }
-            same_reply::<T>(&real);
+            same_reply(&real, data);
         }
         if let Some(m) = real.as_object_mut() {
             m.insert(key, old);
@@ -101,7 +107,11 @@ fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<RestorePrevSettingsReply>(real_of::<RestorePrevSettingsReply>());
     check_reply::<RotateHttpOverlayTokenReply>(real_of::<RotateHttpOverlayTokenReply>());
     check_reply::<SkinPickImageReply>(real_of::<SkinPickImageReply>());
-    check_reply::<SettingsUiSchema>(real_of::<SettingsUiSchema>());
+    check_reply_with(
+        real_of::<SettingsUiSchema>(),
+        crate::tree_de::settings_schema,
+    );
+    check_reply::<hm_contract::ipc::SkinDraftReply>(real_of::<hm_contract::ipc::SkinDraftReply>());
     check_reply::<SkinPresetListReply>(real_of::<SkinPresetListReply>());
     check_reply::<SkinPresetSelectionReply>(real_of::<SkinPresetSelectionReply>());
     check_reply::<SkinImportReply>(real_of::<SkinImportReply>());
@@ -113,6 +123,101 @@ fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<()>(None);
     check_reply::<DeckStatsReply>(None);
     check_reply::<Option<DeckAnalysis>>(None);
+
+    // 复用这条回包对拍，覆盖 schema 全部控件及嵌套子树；不让默认空 rows 掩盖旧解码回流。
+    let button = json!({"id":"browse","labelKey":"browse","icon":"i-open","variant":"ghost"});
+    let mut schema = json!({
+        "groups":[{"group":"appearance","labelKey":"appearance","icon":"i-palette"}],
+        "rows":[{
+            "id":"set-x","key":"x","group":"appearance","labelKey":"label","labelId":"l",
+            "hintKey":"hint","hintId":"h","hintClass":"hint","hintTipKey":"tip","col":true,
+            "deps":["dep-x"],"tag":"div","newIn":"1.0","badgeKey":"badge","keywordsKey":"words",
+            "control":{"kind":"switch"},"mode":"both","normalLabelKey":"normal",
+            "normalWhen":"expertActive","labelText":{"key":"label","fallback":"Label"},
+            "hintText":{"key":"hint","fallback":"Hint"},"enabledWhen":"updateSourceConfigured",
+            "hintHiddenWhen":"expertActive",
+            "before":[{"kind":"sectionTitle","labelKey":"section"},{"kind":"note","tone":"warn","labelKey":"note"}],
+            "after":[{"kind":"hint","labelKey":"hint"}]
+        }],
+        "depRules":[{"id":"dep-x","key":"x","equals":"yes"}],
+        "normalOrder":["set-x"],"replaysBytes":18446744073709551615_u64,"unknown":{"keptOut":true}
+    });
+    check_reply_with(Some(schema.clone()), crate::tree_de::settings_schema);
+    for control in [
+        json!({"kind":"switch","ignored":7}),
+        json!({"kind":"range","min":0.1,"max":1,"step":0.05,"unit":"px"}),
+        json!({"kind":"number","min":1,"max":65535,"step":1,"defaultValue":9666}),
+        json!({"kind":"select","options":[{"value":"a","labelKey":"a"}]}),
+        json!({"kind":"text","placeholder":"path","autocompleteOff":true,"browse":button}),
+        json!({"kind":"lang","options":[{"value":"zh-CN","label":"简体中文"}]}),
+        json!({"kind":"seg","options":[{"value":"b","labelKey":"b"}]}),
+        json!({"kind":"color","resetId":"reset","resetColor":"#fff","resetAriaKey":"reset","hexId":"hex","dots":[{"color":"#f00","ariaKey":"red"}]}),
+        json!({"kind":"image","pick":button,"thumbId":"thumb","remove":button}),
+        json!({"kind":"secret","eyeId":"eye","eyeAriaKey":"eye","autocompleteOff":false}),
+        json!({"kind":"hotkey","clearId":"clear","clearLabelKey":"clear","placeholderKey":"hotkey"}),
+        json!({"kind":"uiMode"}),
+        json!({"kind":"actions","buttons":[button]}),
+        json!({"kind":"detailLevel","keys":["x"],"levels":[{"value":"lite","labelKey":"lite","on":["x"]}]}),
+        json!({"kind":"expertActive","summaryKey":"summary","view":button,"entries":[{"key":"x","factory":false,"anchor":"set-x"}]}),
+    ] {
+        schema["rows"][0]["control"] = control;
+        assert!(crate::tree_de::settings_schema(&schema).is_ok(), "{schema}");
+        same_reply(&schema, crate::tree_de::settings_schema);
+        // 缺省/null、必填与嵌套值类型：包括所有仅在某一控件中出现的对象。
+        for path in [
+            "/rows/0",
+            "/rows/0/control",
+            "/rows/0/control/options/0",
+            "/rows/0/control/browse",
+            "/rows/0/control/dots/0",
+            "/rows/0/control/pick",
+            "/rows/0/control/remove",
+            "/rows/0/control/buttons/0",
+            "/rows/0/control/levels/0",
+            "/rows/0/control/view",
+            "/rows/0/control/entries/0",
+            "/rows/0/labelText",
+            "/rows/0/hintText",
+            "/rows/0/before/0",
+            "/rows/0/before/1",
+            "/rows/0/after/0",
+            "/groups/0",
+            "/depRules/0",
+        ] {
+            let Some(object) = schema.pointer(path).and_then(Value::as_object) else {
+                continue;
+            };
+            let keys: Vec<_> = object.keys().cloned().collect();
+            for key in keys {
+                let old = schema
+                    .pointer_mut(path)
+                    .and_then(Value::as_object_mut)
+                    .expect("对象")
+                    .remove(&key)
+                    .expect("键");
+                same_reply(&schema, crate::tree_de::settings_schema);
+                for wrong in [
+                    Value::Null,
+                    json!(42),
+                    json!("unknown"),
+                    json!({}),
+                    json!([]),
+                ] {
+                    schema
+                        .pointer_mut(path)
+                        .and_then(Value::as_object_mut)
+                        .expect("对象")
+                        .insert(key.clone(), wrong);
+                    same_reply(&schema, crate::tree_de::settings_schema);
+                }
+                schema
+                    .pointer_mut(path)
+                    .and_then(Value::as_object_mut)
+                    .expect("对象")
+                    .insert(key, old);
+            }
+        }
+    }
 }
 
 /// `<` 之后到配对的 `>` 之前（turbofish 的类型实参）。

@@ -19,7 +19,6 @@ use std::sync::Arc;
 
 use hm_contract::types::{CardDetailVM, CardLiteVM};
 use leptos::prelude::*;
-use serde::Deserialize;
 use serde_json::Value;
 use wasm_bindgen::JsCast;
 use web_sys::{DomRect, Element, Event, HtmlElement, KeyboardEvent, MouseEvent, Node};
@@ -27,9 +26,9 @@ use web_sys::{DomRect, Element, Event, HtmlElement, KeyboardEvent, MouseEvent, N
 use super::{
     attr_value_safe, clear_card_session, clear_hover_timer, current_locale, document,
     dynamic_section, element_of, has_side_blocks, head, is_editable, is_pinned, listen,
-    mount_store, on_pop_click, on_pop_leave, place_pop, pop_art, pop_class, pop_element,
-    pop_rel_group, pop_visible, position_now, ready_detail, related_section, set_if_ne, set_pinned,
-    store, toggle_pin_or_hide, viewport_size, with_session, zoom_hide, zoom_reconcile, zoom_show,
+    mount_store, on_pop_click, on_pop_leave, pop_art, pop_class, pop_element, pop_rel_group,
+    pop_visible, position_now, ready_detail, related_section, set_if_ne, set_pinned, store,
+    toggle_pin_or_hide, viewport_size, with_session, zoom_hide, zoom_reconcile, zoom_show,
     AnchorBox, Detail, ShowReq, Shown, ZoomEnv, ZoomStore, POOL_ONLY_CARD_ID, POP_REL_MAX,
 };
 use crate::components::js_number_text;
@@ -61,6 +60,8 @@ pub(crate) struct OverlayZoomCfg {
     pub hover_root: fn(&Node) -> bool,
     /// 详情到达（TS `onDetails` → `popSynergy.note`）：cardId、详情、锚点 `data-possible-ids`、当前是否钉住
     pub on_details: fn(&str, &CardDetailVM, &str, bool),
+    /// 详情来源变更或开始新请求：清理旧详情的协同缓存。
+    pub on_details_invalidated: fn(),
     /// 钉住态变化（TS `onPinChange` → `popSynergy.setLocked`）
     pub on_pin_change: fn(bool),
     /// 收起（TS `onHide`：清协同高亮与内存悬停缓存）
@@ -69,18 +70,15 @@ pub(crate) struct OverlayZoomCfg {
     pub meta_line: fn(&str) -> Option<String>,
 }
 
-/// 文字模式正文（TS `cardPopText.ts` 的模板）：纯文本进 `.b`；`Rows` 由调用方在宿主 owner 下渲染（工具条图例）。
-#[derive(Clone)]
+/// 文字模式正文（TS `cardPopText.ts` 的模板）：`Rows` 由调用方在宿主 owner 下渲染（工具条图例）。
+#[derive(Clone, Copy)]
 pub(crate) enum TextBody {
-    Plain(String),
     Rows(fn() -> AnyView),
 }
 
-/// 文字模式落位：`Card` 同卡牌大图（TS `positionPop`：裁高 + 偏左）；`Custom` 由调用方按锚点矩形自己写
-/// （工具条图例：锚点下方右对齐）。
+/// 文字模式落位：`Custom` 由调用方按锚点矩形自己写（工具条图例：锚点下方右对齐）。
 #[derive(Clone, Copy)]
 pub(crate) enum TextPlace {
-    Card,
     Custom(fn(&HtmlElement, &DomRect)),
 }
 
@@ -112,6 +110,7 @@ pub(super) struct OverlayOps {
     pub(super) begin_show: fn(&OverlayHost, Option<&Element>, bool),
     /// 详情到达（协同高亮 + meta 行）
     pub(super) after_details: fn(&OverlayHost, &str, &CardDetailVM),
+    pub(super) invalidate_details: fn(&OverlayHost),
     pub(super) on_pin_change: fn(&OverlayHost, bool),
     pub(super) on_hide: fn(&OverlayHost),
     /// 落位前裁高（TS `fitPopToViewport`）
@@ -127,6 +126,7 @@ static OPS: OverlayOps = OverlayOps {
     show_pool_only,
     begin_show,
     after_details,
+    invalidate_details,
     on_pin_change,
     on_hide,
     fit: fit_pop_to_viewport,
@@ -277,7 +277,7 @@ fn possible_cards(raw: &str) -> Option<Vec<CardLiteVM>> {
     Some(
         items
             .iter()
-            .filter_map(|v| CardLiteVM::deserialize(crate::value_de::ObjDe(v)).ok())
+            .filter_map(|v| crate::tree_de::card_lite(v).ok())
             .collect(),
     )
 }
@@ -406,7 +406,7 @@ fn show_pool_only(o: &OverlayHost, req: ShowReq) {
 
 fn begin_show(o: &OverlayHost, anchor: Option<&Element>, retain_anchor: bool) {
     clear_text(o);
-    set_if_ne(o.meta, None);
+    invalidate_details(o);
     // 点关联卡（retainAnchor）不用「可能的牌」：那是另一张牌的详情
     let possible = match anchor.filter(|_| !retain_anchor) {
         Some(a) => possible_src(
@@ -416,6 +416,11 @@ fn begin_show(o: &OverlayHost, anchor: Option<&Element>, retain_anchor: bool) {
         None => PossibleSrc::Off,
     };
     o.possible.set(possible);
+}
+
+fn invalidate_details(o: &OverlayHost) {
+    set_if_ne(o.meta, None);
+    (o.cfg.on_details_invalidated)();
 }
 
 fn after_details(o: &OverlayHost, card_id: &str, det: &CardDetailVM) {
@@ -665,10 +670,6 @@ fn place_text_pop(gen: u64, anchor: &Element) {
     };
     let rect = anchor.get_bounding_client_rect();
     match place {
-        TextPlace::Card => {
-            fit_pop_to_viewport(&pop);
-            place_pop(&pop, AnchorBox::of(&rect), true);
-        }
         TextPlace::Custom(place) => place(&pop, &rect),
     }
 }
@@ -886,9 +887,6 @@ fn text_view(host: OverlayHost) -> impl IntoView {
             .with(|t| t.as_ref().map(|t| (t.title.clone(), t.body.clone())))?;
         let head = (!title.is_empty()).then(|| view! { <div class="t">{title}</div> });
         let body = match body {
-            TextBody::Plain(text) => {
-                (!text.is_empty()).then(|| view! { <div class="b">{text}</div> }.into_any())
-            }
             // 在本宿主的 owner 下执行：rows 里 `use_context::<Tr>()` 取得到壳提供的取词句柄
             TextBody::Rows(rows) => Some(rows()),
         };
@@ -937,7 +935,7 @@ pub(crate) fn OverlayCardZoomHost(env: ZoomEnv, cfg: OverlayZoomCfg) -> impl Int
         possible: RwSignal::new(PossibleSrc::Off),
         meta: RwSignal::new(None),
     };
-    let st = mount_store(env.tr, env.lang, env.kind, Some(host));
+    let st = mount_store(env.tr, env.lang, env.cards_revision, env.kind, Some(host));
     install_overlay_listeners();
     // 帧到达、面板更新之后跟随 / 找回锚点（TS renderOverlayFrame 末尾的 reconcileCardPop；这里按帧 seq 节拍）。
     // 不经宿主帧的本地重建由壳另排（`overlay::observe_local_rebuilds` → `reconcile_card_zoom`），同一帧时让给这里

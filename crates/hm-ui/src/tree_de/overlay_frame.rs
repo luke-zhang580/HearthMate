@@ -1,0 +1,218 @@
+//! 悬浮层帧使用与主窗相同的字段读取器，避免大型 serde Visitor 重复生成键匹配与析构代码。
+//! 字段顺序、可选性与对应契约一致；既有整帧逐路径对拍同时覆盖这条生产解码路径。
+
+use hm_contract::arena_draft::{ArenaDraftListVM, ArenaDraftStageVM, ArenaDraftVM};
+use hm_contract::bg_panel::BgPanelVM;
+use hm_contract::overlay::OverlayVM;
+use serde_json::{Error, Value};
+
+use crate::overlay::{OverlayState, OvlDeck, OvlGame, OvlOpp, OvlSettings};
+use crate::value_de::Fields;
+
+pub(crate) fn overlay_state(v: &Value) -> Result<OverlayState, Error> {
+    let f = Fields::of(v, "OverlayState")?;
+    let out = OverlayState {
+        seq: f.req("seq")?,
+        lang: f.req("lang")?,
+        settings: f.req_with("settings", settings)?,
+        hs: f.req("hs")?,
+        cards_db: f.req("cardsDb")?,
+        deck: f.opt_with("deck", deck)?,
+        opp: f.req_with("opp", opp)?,
+        game: f.req_with("game", game)?,
+        secrets: f.opt("secrets")?,
+        grave: f.opt("grave")?,
+        board: f.opt("board")?,
+        counters: f.opt("counters")?,
+        effects: f.opt("effects")?,
+        discover: f.opt("discover")?,
+        bg: f.opt("bg")?,
+        bg_pool: f.opt("bgPool")?,
+        meta_stats: f.opt("metaStats")?,
+        meta_stats_sample: f.req("metaStatsSample")?,
+        overlay: f.opt_with("overlay", overlay_vm)?,
+        counter_badges: f.opt("counterBadges")?,
+        skin: f.opt("skin")?,
+        arena_draft: f.opt_with("arenaDraft", arena_draft)?,
+        opp_panel: f.opt("oppPanel")?,
+        deck_panel: f.opt("deckPanel")?,
+        bg_panel: f.opt_with("bgPanel", bg_panel)?,
+    };
+    Ok(out)
+}
+
+fn settings(v: &Value) -> Result<OvlSettings, Error> {
+    let f = Fields::of(v, "OvlSettings")?;
+    let out = OvlSettings {
+        click_through_locked: f.req("clickThroughLocked")?,
+        extra_windows: f.req("extraWindows")?,
+        hotkey_toggle_overlay: f.req("hotkeyToggleOverlay")?,
+        overlay_enabled: f.req("overlayEnabled")?,
+        overlay_font_scale: f.req("overlayFontScale")?,
+        overlay_hints_seen: f.req("overlayHintsSeen")?,
+        overlay_opacity: f.req("overlayOpacity")?,
+        overlay_pos_arena: f.req("overlayPosArena")?,
+        overlay_pos_bg: f.req("overlayPosBg")?,
+        overlay_pos_deck: f.req("overlayPosDeck")?,
+        overlay_pos_mulligan: f.req("overlayPosMulligan")?,
+        overlay_pos_opp: f.req("overlayPosOpp")?,
+        overlay_pos_opp_hand_markers: f.req("overlayPosOppHandMarkers")?,
+        overlay_pos_streamer_mask: f.req("overlayPosStreamerMask")?,
+        overlay_pos_streamer_mask_bg: f.req("overlayPosStreamerMaskBg")?,
+        overlay_preview: f.req("overlayPreview")?,
+        overlay_scale: f.req("overlayScale")?,
+        overlay_size_deck: f.req("overlaySizeDeck")?,
+        overlay_size_opp: f.req("overlaySizeOpp")?,
+        show_discover: f.req("showDiscover")?,
+        show_timer: f.req("showTimer")?,
+        streamer_mask_always: f.req("streamerMaskAlways")?,
+        streamer_mode: f.req("streamerMode")?,
+        turn_sound: f.req("turnSound")?,
+        turn_sound_volume: f.req("turnSoundVolume")?,
+        ui_mode: f.req("uiMode")?,
+    };
+    Ok(out)
+}
+
+fn opp(v: &Value) -> Result<OvlOpp, Error> {
+    let f = Fields::of(v, "OvlOpp")?;
+    let out = OvlOpp {
+        klass: f.opt("klass")?,
+        hand_size: f.req("handSize")?,
+        deck_count: f.req("deckCount")?,
+        played: f.req("played")?,
+        summoned: f.req("summoned")?,
+        hand: f.req_with("hand", super::cards::opp_hands)?,
+        deck: f.req_with("deck", super::cards::cards)?,
+        deck_imported: f.req("deckImported")?,
+        deck_model_reliable: f.req("deckModelReliable")?,
+        guess: f.opt("guess")?,
+        deck_known: f.req("deckKnown")?,
+        arena_package_hints: f.opt("arenaPackageHints")?,
+        odds_column: f.opt("oddsColumn")?,
+    };
+    Ok(out)
+}
+
+fn deck(v: &Value) -> Result<OvlDeck, Error> {
+    let f = Fields::of(v, "OvlDeck")?;
+    let out = OvlDeck {
+        name: f.req("name")?,
+        total_remaining: f.req("totalRemaining")?,
+        hand_size: f.req("handSize")?,
+        cards: f.req_with("cards", super::cards::cards)?,
+        created_cards: f.req("createdCards")?,
+        unknown_count: f.req("unknownCount")?,
+        sideboards: f.req_with("sideboards", super::cards::sideboards)?,
+        hand: f.opt_with("hand", super::cards::own_hands)?,
+        runes: f.opt("runes")?,
+        record: f.opt("record")?,
+        top_known: f.req("topKnown")?,
+        bottom_known: f.req("bottomKnown")?,
+        model_tainted: f.opt("modelTainted")?,
+        odds_column: f.opt("oddsColumn")?,
+        meta_notes: f.opt("metaNotes")?,
+        lib_deck_id: f.opt("libDeckId")?,
+    };
+    Ok(out)
+}
+
+fn bg_panel(v: &Value) -> Result<BgPanelVM, Error> {
+    let f = Fields::of(v, "BgPanelVM")?;
+    let out = BgPanelVM {
+        sub: f.req("sub")?,
+        gold_tip: f.opt("goldTip")?,
+        env: f.opt("env")?,
+        hp_curve: f.opt("hpCurve")?,
+        hero_picks: f.opt("heroPicks")?,
+        offer: f.opt("offer")?,
+        heroes: f.req("heroes")?,
+        last_combat: f.opt("lastCombat")?,
+        session: f.opt("session")?,
+        pins: f.req("pins")?,
+        pool: f.opt("pool")?,
+        alerts: f.opt("alerts")?,
+    };
+    Ok(out)
+}
+
+fn game(v: &Value) -> Result<OvlGame, Error> {
+    let f = Fields::of(v, "OvlGame")?;
+    let out = OvlGame {
+        in_game: f.req("inGame")?,
+        my_turn: f.req("myTurn")?,
+        game_type: f.opt("gameType")?,
+        format_type: f.opt("formatType")?,
+        my_class: f.opt("myClass")?,
+        result: f.opt("result")?,
+        turn_started_at: f.opt("turnStartedAt")?,
+        coin_play: f.opt("coinPlay")?,
+        my_hero_hp: f.opt("myHeroHp")?,
+        my_hero_armor: f.opt("myHeroArmor")?,
+        opp_hero_hp: f.opt("oppHeroHp")?,
+        opp_hero_armor: f.opt("oppHeroArmor")?,
+        my_mana: f.opt("myMana")?,
+        opp_mana: f.opt("oppMana")?,
+        my_mana_max: f.opt("myManaMax")?,
+        opp_mana_max: f.opt("oppManaMax")?,
+        my_hero_atk: f.opt("myHeroAtk")?,
+        opp_hero_atk: f.opt("oppHeroAtk")?,
+        my_spell_power: f.opt("mySpellPower")?,
+        opp_spell_power: f.opt("oppSpellPower")?,
+        match_started_at: f.opt("matchStartedAt")?,
+        is_arena: f.opt("isArena")?,
+        streamer_mask_until: f.opt("streamerMaskUntil")?,
+    };
+    Ok(out)
+}
+
+fn overlay_vm(v: &Value) -> Result<OverlayVM, Error> {
+    let f = Fields::of(v, "OverlayVM")?;
+    let out = OverlayVM {
+        scene: f.req("scene")?,
+        match_key: f.req("matchKey")?,
+        settling: f.req("settling")?,
+        phase: f.opt("phase")?,
+        panels: f.req("panels")?,
+        solo: f.req("solo")?,
+        auto_expand: f.req("autoExpand")?,
+        mulligan: f.opt("mulligan")?,
+        hand_markers: f.opt("handMarkers")?,
+    };
+    Ok(out)
+}
+
+fn arena_draft(v: &Value) -> Result<ArenaDraftVM, Error> {
+    let f = Fields::of(v, "ArenaDraftVM")?;
+    let out = ArenaDraftVM {
+        stage: f.req_with("stage", arena_stage)?,
+        list: f.req_with("list", arena_list)?,
+    };
+    Ok(out)
+}
+
+fn arena_stage(v: &Value) -> Result<ArenaDraftStageVM, Error> {
+    let f = Fields::of(v, "ArenaDraftStageVM")?;
+    let out = ArenaDraftStageVM {
+        kind: f.req("kind")?,
+        cards: f.req("cards")?,
+        with_head: f.req("withHead")?,
+        note: f.opt("note")?,
+        redraft: f.opt("redraft")?,
+        miss: f.opt("miss")?,
+    };
+    Ok(out)
+}
+
+fn arena_list(v: &Value) -> Result<ArenaDraftListVM, Error> {
+    let f = Fields::of(v, "ArenaDraftListVM")?;
+    let out = ArenaDraftListVM {
+        kind: f.req("kind")?,
+        sub: f.opt("sub")?,
+        waiting: f.opt("waiting")?,
+        stats_miss: f.opt("statsMiss")?,
+        rows: f.req("rows")?,
+        redraft: f.opt("redraft")?,
+    };
+    Ok(out)
+}
