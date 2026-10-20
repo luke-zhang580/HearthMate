@@ -92,12 +92,23 @@
   --hm-text-halo: 0 0 2px rgba(0, 0, 0, 0.9), 0 0 4px rgba(0, 0, 0, 0.55);
   --hm-gem-text-shadow: var(--hm-text-shadow);
   --hm-font:
-    -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', sans-serif;
+    'Inter', 'Segoe UI', system-ui, sans-serif;
   --hm-font-num: 'SF Pro Display', 'Segoe UI Variable Display', var(--hm-font); /* ≥24px 指标数字 */
-  /* 中文主窗正文 / 标签的最小字号（UI10 方案 2）：主窗三份样式里 <12px 的字号写成 max(原值, var(--hm-fs-min-zh))；
-     这里缺省 0px = 不兜底（英文界面、悬浮层原样），只在 A''段的中文主窗取 12px。必须带单位：max() 里裸 0 是数字不是长度 */
-  --hm-fs-min-zh: 0px;
+  /* UI10：两窗共用七级字号，中文标注至少 12px，英文至少 11px。
+     用户字号倍率在使用处相乘；面板缩放的屏幕最小值另由 overlay-scale 兜底。 */
+  --hm-fs-min-zh: 11px;
+  --hm-fs-11: max(11px, var(--hm-fs-min-zh));
+  --hm-fs-12: 12px;
+  --hm-fs-13: 13px;
+  --hm-fs-14: 14px;
+  --hm-fs-16: 16px;
+  --hm-fs-20: 20px;
+  --hm-fs-24: 24px;
+  /* 舞台以 1080px 客户区高为基准，字号 token 与布局共享自动缩放比例。 */
+  --hm-viewport-scale: calc(100vh / 1080px);
+  /* 每个字体只乘一次局部倍率；外部 transform 的补偿与字号倍率分开。 */
+  --hm-type-scale: var(--overlay-font-scale, 1);
+  --hm-type-transform: var(--overlay-scale, 1);
 
   /* ---- 2.1.3 强调与状态（-soft 14% 底 / -line 45% 边 / -text 提亮字） ---- */
   --hm-accent: #3b8de0; /* 5.3:1；可交互 / 当前 / 关联；primary 底；预算条 normal 段 */
@@ -241,10 +252,10 @@ body.solo-panel,
 #mulligan-stage,
 .mulligan-stage {
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4)); /* 下限字面 .4 */
-  --hm-row-bg: rgba(
+  --hm-row-bg: var(--hm-design-row-bg, rgba(
     var(--hm-row-rgb) / calc(0.55 + 0.45 * var(--panel-alpha, 0.86))
-  ); /* D 联动公式 */
-  --hm-row-bg-hover: rgba(var(--hm-row-rgb) / calc(0.7 + 0.3 * var(--panel-alpha, 0.86)));
+  )); /* 新主题使用原型行底，旧主题保留 D 联动公式 */
+  --hm-row-bg-hover: var(--hm-design-row-bg, rgba(var(--hm-row-rgb) / calc(0.7 + 0.3 * var(--panel-alpha, 0.86))));
   --hm-chip-bg: rgba(var(--hm-surface-rgb) / 0.8); /* 手牌 chip、计数徽章、hud 胶囊 */
   --hm-chip-bg-strong: rgba(var(--hm-surface-rgb) / 0.92); /* 压在全亮卡图上的胶囊（卡牌行 .cnt） */
   --hm-pop-bg: rgba(
@@ -265,24 +276,21 @@ html[data-host='overlay'] {
 }
 
 /* ---------------------------------------------------------------------
-   A''段 · 中文界面覆盖（UI10 方案 2，用户 10-09 裁定）
-   <html lang> 由宿主写成 zh-CN / en-US（TS app.ts / overlay.ts、hm-ui app/shell.rs / boot.rs），按属性前缀选；
-   不用 :lang()——单测的层叠夹具（happy-dom）不认 :lang()，会静默命不中。
+   A''段 · 中文界面覆盖（UI10 统一字号阶梯）
+   <html lang> 由主窗壳 / 悬浮层启动入口写成 zh-CN / en-US，按属性前缀选择。
    字体栈两窗都生效：微软雅黑 UI 提到 Segoe UI 系列之前，汉字、中文标点与西文数字混排同一字族；
    --hm-font-num（≥24px 指标数字）钉回 A 段的西文栈，不跟着换——A 段写的是 var(--hm-font)，
    不在这里钉住的话 Win10（没有 Segoe UI Variable）的大号数字会落到雅黑。英文界面不进本段。
    --------------------------------------------------------------------- */
 html[lang^='zh'] {
   --hm-font:
-    -apple-system, 'SF Pro Text', 'Microsoft YaHei UI', 'Segoe UI Variable Text', 'Segoe UI',
-    'PingFang SC', sans-serif;
+    'Inter', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
   --hm-font-num:
     'SF Pro Display', 'Segoe UI Variable Display', -apple-system, 'SF Pro Text',
     'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
 }
-/* 最小字号只抬主窗（没有 data-host="overlay"）：悬浮层按 --overlay-scale 缩放、另有 9px 兜底公式，暂不抬（方案 3 统一）。
-   主窗在这里取 12px 后，tokens.css 两窗共用组件里写了 max(…, var(--hm-fs-min-zh)) 的那几条在悬浮层仍取 0px，原值不变 */
-html[lang^='zh']:not([data-host='overlay']) {
+/* 主窗、悬浮层及独立面板窗都执行中文 12px 最小字号。 */
+html[lang^='zh'] {
   --hm-fs-min-zh: 12px;
 }
 
@@ -424,7 +432,7 @@ body {
   background: var(--hm-base);
   color: var(--hm-text);
   font-family: var(--hm-font);
-  font-size: 13px;
+  font-size: var(--hm-fs-13);
   line-height: 1.45; /* 段落 1.45，行内 1.2 */
   font-variant-numeric: tabular-nums; /* 全局等宽数字 */
   -webkit-font-smoothing: antialiased;
@@ -480,7 +488,7 @@ a:hover {
 /* ---- 字体阶 utility（§2.2 主窗 px 表；其余字阶从未被任何 DOM 使用，2026-09-23 D1-15 删除，
    组件直接写 font 简写） ---- */
 .t-meta {
-  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
+  font: 500 var(--hm-fs-11)/14px var(--hm-font);
   letter-spacing: 0.02em;
   text-transform: none;
 }
@@ -541,7 +549,7 @@ a:hover {
 }
 .shape::after,
 .shape.pre::before {
-  font-size: 8px;
+  font-size: var(--hm-fs-11);
   line-height: 1;
   font-weight: 700;
   font-family: var(--hm-font);
@@ -571,7 +579,7 @@ a:hover {
 .shape.pre.unknown::before {
   content: '?';
   color: var(--hm-unknown);
-  font-size: 9px;
+  font-size: var(--hm-fs-11);
 }
 .shape.sample::after,
 .shape.pre.sample::before {
@@ -815,8 +823,8 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   background: var(--hm-gem-common);
   color: #fff;
   font-weight: 700;
-  --fs: 0.96em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   text-shadow: var(--hm-gem-text-shadow);
   box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.35);
   border-radius: var(--hm-radius-sm) 0 0 var(--hm-radius-sm);
@@ -863,19 +871,19 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 .q-1 > .gem,
 .gem.q-1 {
   box-shadow:
-    inset 0 0 0 2px var(--hm-q-gold),
+    inset 0 0 0 1px var(--hm-q-gold),
     inset -1px 0 0 rgba(0, 0, 0, 0.35);
 }
 .q-2 > .gem,
 .gem.q-2 {
   box-shadow:
-    inset 0 0 0 2px var(--hm-q-diamond),
+    inset 0 0 0 1px var(--hm-q-diamond),
     inset -1px 0 0 rgba(0, 0, 0, 0.35);
 }
 .q-3 > .gem,
 .gem.q-3 {
   box-shadow:
-    inset 0 0 0 2px var(--hm-q-signature),
+    inset 0 0 0 1px var(--hm-q-signature),
     inset -1px 0 0 rgba(0, 0, 0, 0.35);
 }
 .q-1 .marks .ic.q,
@@ -940,10 +948,10 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   font-weight: 700;
   line-height: 1;
   color: var(--hm-text);
-  --fs: 0.846em;
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
   font-size: max(
     var(--fs),
-    calc(9px / var(--overlay-scale, 1)),
+    calc(var(--hm-fs-11) / var(--hm-type-transform)),
     var(--hm-fs-min-zh)
   ); /* 13px 下 11px（中文主窗兜底到 12px，UI10）；禁 px 字号 */
   background: color-mix(in srgb, var(--rune) 22%, transparent);
@@ -980,7 +988,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   padding: 0 14px;
   border-radius: var(--hm-radius-sm);
   border: 1px solid transparent;
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   cursor: pointer;
   background: var(--hm-surface-1);
   color: var(--hm-text);
@@ -1087,7 +1095,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   border-radius: var(--hm-radius-xs);
   background: var(--hm-base-elevated);
   border: 1px solid var(--hm-line);
-  font: 500 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 500 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-2);
   white-space: nowrap;
 }
@@ -1124,7 +1132,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
-  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 600 var(--hm-fs-11)/1 var(--hm-font);
   background: var(--st-soft, var(--hm-surface-1));
   color: var(--st-text, var(--hm-text-2));
   white-space: nowrap;
@@ -1142,7 +1150,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   border-radius: var(--hm-radius-pill);
   background: var(--hm-surface-1);
   border: 1px solid var(--hm-line);
-  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 600 var(--hm-fs-11)/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
 .pill.ok,
@@ -1161,7 +1169,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   align-items: flex-start;
   gap: 6px;
   margin-top: 8px;
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
 }
 .note > .ic {
@@ -1180,7 +1188,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   border-radius: 50%;
 }
 .hint {
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-3);
 }
 .form-msg {
@@ -1188,7 +1196,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--st-text, var(--hm-text-2));
 }
 .form-msg > .ic {
@@ -1199,7 +1207,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 .setting-error-msg {
   display: flex;
   gap: 6px;
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-err-text);
 }
 
@@ -1214,7 +1222,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   display: flex;
   align-items: center;
   gap: 10px;
-  font: 400 13px/1 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1 var(--hm-font);
   background: var(--st-soft, var(--hm-surface-1));
   border-bottom: 1px solid var(--st-line, var(--hm-line));
   color: var(--hm-text);
@@ -1249,7 +1257,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   background: var(--hm-pop-bg);
   border: 1px solid var(--hm-line-strong);
   box-shadow: var(--hm-shadow-pop);
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text);
   opacity: 0;
   transform: translateY(4px);
@@ -1277,7 +1285,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   gap: 2px 10px;
 }
 .tip .kv-tbl .key {
-  font: 400 max(11px, var(--hm-fs-min-zh))/16px var(--hm-font);
+  font: 400 var(--hm-fs-11)/16px var(--hm-font);
   color: var(--hm-text-3);
 }
 .tip .kv-tbl .val {
@@ -1296,7 +1304,8 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 }
 /* 悬浮层内的文字模式：#card-pop .pop-text（同规格，宽 220） */
 
-/* ---- 卡牌行 .row 30 / .hm-cardrow 34 / .pop-rel-row 26 ---- */
+/* 卡牌行共享基础：悬浮层 .row / .secret-row；主窗 .hm-cardrow。
+   主窗尺寸在 components-main.css，deck-row 的全宽卡图变体在 main.css。 */
 .row,
 .hm-cardrow,
 .secret-row {
@@ -1329,10 +1338,9 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 .secret-row {
   --row-h: 30px;
   --gem-w: 26px;
-} /* 悬浮层 30px；.hm-cardrow 34 见 F 段，.pop-rel-row 26 见下 */
+} /* 悬浮层 30px；主窗 .hm-cardrow 34px，双行 44px。 */
 .row .shade,
-.hm-cardrow .shade,
-.deck-row .shade {
+.hm-cardrow .shade {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -1340,21 +1348,20 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   /* 卡图贴右后的实际宽度：渐变站点全部以它为基准，面板宽在 220–420 之间任意拖动时
      淡出位置始终咬住 art 左缘（用百分比站点会脱靶，宽面板压掉画面、窄面板露出硬缝）。 */
   --art-w: calc(var(--row-h) * var(--body-zoom, 1) * 256 / 59);
-  /* 由右向左：art 右 42% 全亮（认牌就靠这一段），随后 24% 化开，到 art 左缘已压到 .86 以上，
-     不留硬缝；名牌区恒 .96（与旧口径 .98 同档，不改面板通透度）。 */
+  /* 由右向左：HearthstoneJSON 256×59 瓦片仅右侧 73.4%（188/256）有卡画，左侧 26.6% 为透明空区且在 73.4% 处有硬切边。
+     art 右 36% 透出画面供认牌，56% 处过渡到 .68，72% 处（卡画硬边之前）已压到 .96，彻底消除行中段竖缝与灰阶断层。 */
   background: linear-gradient(
     to left,
-    rgba(var(--hm-shade-rgb) / 0) 0,
-    rgba(var(--hm-shade-rgb) / 0.06) calc(var(--art-w) * 0.42),
-    rgba(var(--hm-shade-rgb) / 0.46) calc(var(--art-w) * 0.66),
-    rgba(var(--hm-shade-rgb) / 0.86) calc(var(--art-w) * 0.88),
-    rgba(var(--hm-shade-rgb) / 0.96) var(--art-w),
-    rgba(var(--hm-shade-rgb) / 0.96) 100%
+    rgba(var(--hm-row-rgb) / 0) 0,
+    rgba(var(--hm-row-rgb) / 0.14) calc(var(--art-w) * 0.36),
+    rgba(var(--hm-row-rgb) / 0.68) calc(var(--art-w) * 0.56),
+    rgba(var(--hm-row-rgb) / 0.96) calc(var(--art-w) * 0.72),
+    rgba(var(--hm-row-rgb) / 0.96) var(--art-w),
+    rgba(var(--hm-row-rgb) / 0.96) 100%
   );
 }
 .row > *:not(.shade),
-.hm-cardrow > *:not(.shade),
-.deck-row > *:not(.shade) {
+.hm-cardrow > *:not(.shade) {
   position: relative;
   z-index: 1;
 }
@@ -1364,10 +1371,10 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   min-width: 0;
   padding: 0 6px;
   /* 卡名压在卡图上，500 / .92em 在亮底原画上糊成一团：提到 600 / 1em（面板基准 13px，
-     与主窗 .deck-row 同号），配 --hm-text-shadow 才在任意一张原画上都读得出来。 */
+     主窗尺寸另按 components-main.css），配 --hm-text-shadow 才在任意一张原画上都读得出来。 */
   font-weight: 600;
-  --fs: 1em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-13) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-on-tile);
   text-shadow: var(--hm-text-shadow);
   white-space: nowrap;
@@ -1375,9 +1382,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   text-overflow: ellipsis;
 }
 /* 浅色皮肤下卡图 tile 上的白字必须加底片，否则浅底卡图上整列卡名直接看不见。
-   这张名单要与上面 `color: var(--hm-text-on-tile)` 的那组一一对应：此前只写了 `.row`
-   （悬浮层的行），于是主窗的 .deck-row / .hm-cardrow（卡组页、竞技场高胜率参考）、
-   .pop-rel-row（卡牌弹层关联卡）、.secret-row、.mull-row 全是白字无底片。
+   这张名单与上面的白字卡牌行对应：悬浮层 .row / .secret-row、主窗 .hm-cardrow。
    深色皮肤下 --hm-tile-text-bg 是 transparent，这条等于不生效，两边都安全。
    IR-H2-02-r2：「浅」要按卡图行真正压着的面来判——data-base 看主窗底色，悬浮层 / 独立面板窗的
    面板面（overlay.surfaceRgb）可以与它不同档（「象牙」+ 深色基底 / 跟随系统深色：主窗深、面板浅，
@@ -1385,11 +1390,9 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
    下面三组浅面配方两个属性都认。 */
 html[data-base='light'] .row .name > span,
 html[data-base='light'] .hm-cardrow .name > span,
-html[data-base='light'] .deck-row .name > span,
 html[data-base='light'] .secret-row .name > span,
 html[data-tile-tone='light'] .row .name > span,
 html[data-tile-tone='light'] .hm-cardrow .name > span,
-html[data-tile-tone='light'] .deck-row .name > span,
 html[data-tile-tone='light'] .secret-row .name > span {
   background: var(--hm-tile-text-bg);
   padding: 0 4px;
@@ -1404,15 +1407,13 @@ html[data-base='light'] .row.linked .name > span,
 html[data-base='light'] .row.known .name > span,
 html[data-base='light'] .row.unknown .name > span,
 html[data-base='light'] .row.depleted .name > span,
-html[data-base='light'] .deck-row.unknown .name > span,
-html[data-base='light'] .deck-row.depleted .name > span,
+html[data-base='light'] .hm-cardrow.unknown .name > span,
 html[data-base='light'] .hm-cardrow.depleted .name > span,
 html[data-tile-tone='light'] .row.linked .name > span,
 html[data-tile-tone='light'] .row.known .name > span,
 html[data-tile-tone='light'] .row.unknown .name > span,
 html[data-tile-tone='light'] .row.depleted .name > span,
-html[data-tile-tone='light'] .deck-row.unknown .name > span,
-html[data-tile-tone='light'] .deck-row.depleted .name > span,
+html[data-tile-tone='light'] .hm-cardrow.unknown .name > span,
 html[data-tile-tone='light'] .hm-cardrow.depleted .name > span {
   background: rgba(var(--hm-surface-rgb) / 0.94);
 }
@@ -1420,13 +1421,12 @@ html[data-tile-tone='light'] .hm-cardrow.depleted .name > span {
    浅色下宝石一律白字（B 段 --hm-gem-text-shadow 注释「gem 仍白字」），未知宝石不例外 */
 html[data-base='light'] .gem.r-unknown,
 html[data-base='light'] .row.unknown .gem,
-html[data-base='light'] .deck-row.unknown .gem,
+html[data-base='light'] .hm-cardrow.unknown .gem,
 html[data-tile-tone='light'] .gem.r-unknown,
 html[data-tile-tone='light'] .row.unknown .gem,
-html[data-tile-tone='light'] .deck-row.unknown .gem {
+html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
   color: #fff;
 }
-.deck-row .marks,
 .row .marks,
 .hm-cardrow .marks {
   /* marks 槽正落在贴右的全亮卡图上，单色 14px 图标原样放上去会被原画吃掉。
@@ -1434,7 +1434,6 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
      halo 随皮肤翻面（深色底描黑、浅色底描白），两边都拱得出轮廓。 */
   filter: drop-shadow(0 0 1.5px var(--hm-on-tile-halo));
 }
-.deck-row .marks,
 .row .marks,
 .hm-cardrow .marks {
   display: flex;
@@ -1443,14 +1442,13 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   max-width: 32px;
   color: var(--hm-mark);
 }
-.deck-row .marks .ic,
 .row .marks .ic,
 .hm-cardrow .marks .ic {
   width: 14px;
   height: 14px;
 }
 .row .marks .more {
-  font-size: 0.77em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-3);
 }
 .row .cnt,
@@ -1469,8 +1467,8 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   background: var(--hm-chip-bg-strong);
   border: 1px solid var(--hm-line);
   font-weight: 700;
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)), var(--hm-fs-min-zh));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)), var(--hm-fs-min-zh));
   color: var(--hm-text);
   font-variant-numeric: tabular-nums;
 }
@@ -1489,8 +1487,8 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   text-align: right;
   font-weight: 700;
   color: var(--hm-text);
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)), var(--hm-fs-min-zh));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)), var(--hm-fs-min-zh));
   font-variant-numeric: tabular-nums;
 }
 .row .pct:not(:empty),
@@ -1555,7 +1553,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 .match-timeline-play.current {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
-/* 通道 ④ 主窗卡组行（main.css `.deck-row.depleted` 同值；主窗不在 IR2-F-08 范围） */
+/* 通道 ④ 主窗卡组行；悬浮层的已用尽对比度配方在下一组。 */
 .hm-cardrow.depleted {
   opacity: 0.5;
 }
@@ -1573,7 +1571,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 }
 .row.depleted .shade,
 .row.excluded .shade {
-  background-color: rgba(var(--hm-shade-rgb) / 0.5);
+  background-color: rgba(var(--hm-row-rgb) / 0.5);
 }
 .row.depleted .gem,
 .row.excluded .gem {
@@ -1622,7 +1620,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   border: 1px solid var(--hm-line-strong);
   box-shadow: var(--hm-shadow-pop);
   font-family: var(--hm-font);
-  font-size: calc(13px * var(--overlay-font-scale, 1));
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
   color: var(--hm-text);
 }
 #card-pop.two-col {
@@ -1660,7 +1658,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 }
 .pop-title {
   font-weight: 600;
-  font-size: max(0.885em, var(--hm-fs-min-zh));
+  font-size: max(calc(var(--hm-fs-12) * var(--hm-type-scale)), var(--hm-fs-min-zh));
   margin: 6px 0 4px;
   display: flex;
   align-items: center;
@@ -1675,7 +1673,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   border-radius: var(--hm-radius-pill);
   background: var(--hm-accent-soft);
   color: var(--hm-accent-text);
-  font-size: max(0.77em, var(--hm-fs-min-zh));
+  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
   font-weight: 600;
   pointer-events: auto;
   margin-left: auto;
@@ -1719,7 +1717,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 .pop-rel-card .pop-fallback {
   min-height: 0;
   padding: 8px 4px;
-  font-size: max(0.75em, var(--hm-fs-min-zh));
+  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
 }
 .pop-cost-chips {
   display: flex;
@@ -1731,7 +1729,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   height: 20px;
   padding: 0 8px;
   border-radius: var(--hm-radius-pill);
-  font-size: max(0.81em, var(--hm-fs-min-zh));
+  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
   font-weight: 600;
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
@@ -1746,8 +1744,23 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   height: 28px;
   width: 100%;
 }
+.pop-assemble-component {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hm-line);
+  font-size: max(calc(var(--hm-fs-12) * var(--hm-type-scale)), var(--hm-fs-min-zh));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pop-assemble-component > summary {
+  cursor: pointer;
+  color: var(--hm-text);
+}
+.pop-assemble-component > p {
+  margin: 4px 0 0;
+  color: var(--hm-text-2);
+}
 .pop-meta {
-  font-size: max(0.81em, var(--hm-fs-min-zh));
+  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
   color: var(--hm-text-3);
   margin-top: 4px;
 }
@@ -1755,7 +1768,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--hm-line);
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
 }
 .pop-tip .kv-tbl {
@@ -1765,7 +1778,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 }
 .pop-tip .kv-tbl .key {
   color: var(--hm-text-3);
-  font-size: 0.9em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
 }
 .pop-tip .kv-tbl .val {
   text-align: right;
@@ -1787,11 +1800,11 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 }
 .pop-text .t {
   font-weight: 600;
-  font-size: 0.885em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   margin-bottom: 4px;
 }
 .pop-text .b {
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   line-height: 1.45;
 }
@@ -1800,7 +1813,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   align-items: center;
   gap: 6px;
   min-height: 20px;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 .pop-text .legend-row .ic {
   width: 14px;
@@ -1843,13 +1856,13 @@ body.has-bg-image::after {
   gap: 4px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   white-space: nowrap;
 }
 .sep.primary {
-  font-size: 0.885em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   letter-spacing: 0;
   color: var(--hm-text);
 }
@@ -1865,7 +1878,7 @@ body.has-bg-image::after {
 .sep .sep-count.pill {
   height: 14px;
   padding: 0 5px;
-  font-size: 0.9em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
 }
 .sep .sep-count.sample {
   background: var(--hm-sample-soft);
@@ -1879,7 +1892,7 @@ body.has-bg-image::after {
   color: var(--hm-text-3);
 }
 .sep .sample-tag {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-3);
   font-weight: 400;
 }
@@ -1890,7 +1903,7 @@ body.has-bg-image::after {
   flex: 0 0 auto;
   margin-left: auto;
   padding-right: 4px;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-3);
   white-space: nowrap;
 }

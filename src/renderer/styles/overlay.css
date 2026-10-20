@@ -71,7 +71,6 @@ button:focus-visible {
 /* 头部为两行结构（.panel-title-row 24 + .panel-sub-row 18 = 44），高度与内边距见 tokens.css。 */
 .panel-header {
   flex-shrink: 0;
-  border-bottom: 1px solid var(--hm-line);
   /* 指针捕获拖拽：避免浏览器手势接管 */
   touch-action: none;
 }
@@ -128,8 +127,8 @@ body.solo-panel .resize-grip {
 .panel-sub {
   /* 副标题在 .panel-sub-row 内：职业·模式·先后手·战绩（chip 化后逐段 .sub-chip） */
   flex: 1;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 500;
   color: var(--hm-text-2);
   white-space: nowrap;
@@ -232,7 +231,6 @@ body.solo-panel .resize-grip {
   flex-shrink: 0;
   flex-wrap: nowrap;
   overflow: hidden;
-  justify-content: space-between;
   font-weight: 500;
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
@@ -259,25 +257,103 @@ body.solo-panel .resize-grip {
    name / marks / cnt / pct 的字号兜底公式与配色）整套在 tokens.css G 段；
    本文件只保留「悬浮层要吃 --body-zoom 的尺寸」与工程实际用到的大写稀有度类名。 */
 .row {
-  --row-h: 30px;
-  --gem-w: calc(26px * var(--body-zoom, 1));
+  --row-h: 26px;
+  --gem-w: calc(20px * var(--body-zoom, 1));
   flex-shrink: 0;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--hm-line);
+  padding-right: calc(6px * var(--body-zoom, 1));
+}
+
+.row > .gem {
+  height: calc(20px * var(--body-zoom, 1));
+  margin-left: calc(3px * var(--body-zoom, 1));
+  border-radius: 5px;
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.row.q-1 > .gem,
+.row > .gem.q-1 {
+  box-shadow:
+    inset 0 0 0 1px var(--hm-q-gold),
+    0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+/* v2.2 精简：金卡统一由左侧费用微章的 1px 金色内描边表达，不再在牌名后重复渲染黄色 ★ 星标（SCREENS.md §3.3.1 #2） */
+#deck-panel .row .marks > .ic.q-1 {
+  display: none;
 }
 
 /* 稀有度渐变与传说星标单点定义在 tokens.css（.gem.r-* / --hm-gem-*）；cardRow.ts 拼小写类（C2-17） */
 
 .row .name {
-  padding: 0 calc(7px * var(--body-zoom, 1));
+  padding: 0 calc(6px * var(--body-zoom, 1));
+  font-weight: 550;
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
 }
 
 .row .cnt:empty {
   display: none;
 }
 
+/* v2.2 精简：单张（×1）退化为轻量无框数字，多张（×2 / ×27）保留高对比胶囊，一眼区分宇宙单卡与复数满编 */
+.row .cnt.cnt-single {
+  background: transparent;
+  border-color: transparent;
+  color: var(--hm-text-2);
+  font-weight: 600;
+  padding: 0 3px;
+  opacity: 0.78;
+}
+
+/* v2.2 牛头人 / 奇利亚斯内联备牌抽屉：鼠标悬浮或点击主行即在正下方原位展开，带左侧树形缩进线 */
+.sideboard-host {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.sideboard-trigger {
+  cursor: pointer;
+}
+
+.sideboard-trigger > .row {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hm-warn) 38%, transparent);
+}
+
+.sideboard-drawer {
+  display: none;
+  flex-direction: column;
+  gap: calc(2px * var(--body-zoom, 1));
+  margin: calc(2px * var(--body-zoom, 1)) 0 calc(2px * var(--body-zoom, 1)) calc(6px * var(--body-zoom, 1));
+  padding-left: calc(7px * var(--body-zoom, 1));
+  border-left: 1.5px solid var(--hm-gold-line, var(--hm-warn-line));
+}
+
+.sideboard-host.open .sideboard-drawer {
+  display: flex;
+}
+
+.sideboard-drawer .sideboard-head {
+  display: none;
+}
+
+.sideboard-drawer .row,
+[data-deck-gained='1'] {
+  --row-h: 26px;
+}
+
 /* 区块标题 .sep：20 高 / .81em 兜底公式 / letter-spacing / 默认 text-2 在 tokens.css。 */
 .sep {
   flex-shrink: 0;
   margin-top: calc(4px * var(--body-zoom, 1));
+  height: calc(22px * var(--body-zoom, 1));
+  padding: 0 calc(7px * var(--body-zoom, 1));
+  margin: 4px 0 2px;
+  border-radius: 5px;
+  background: var(--hm-base-elevated);
+  border-left: 2.5px solid var(--hm-accent);
 }
 
 .sep .sep-label {
@@ -291,7 +367,7 @@ body.solo-panel .resize-grip {
   margin-left: auto;
   padding: 0 6px;
   border-radius: 999px;
-  font-size: 0.92em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   font-weight: 600;
   letter-spacing: 0;
   color: var(--hm-text-2);
@@ -310,8 +386,8 @@ body.solo-panel .resize-grip {
    屏上只剩 8.5px、缩放 0.8 时 6.8px，跌破 §2.2「悬浮层任何字 ≥9px」（IR2-F-11）。面板里补上兜底公式，
    字色提到二级字（三级字小字像素实测不到 4.5:1）。主窗那份不动 */
 .panel .sep .sample-tag {
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
 }
 
@@ -319,8 +395,8 @@ body.solo-panel .resize-grip {
 .opp-package-note {
   flex-shrink: 0;
   padding: 2px 8px 0;
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   line-height: 1.35;
   color: var(--hm-text-2);
 }
@@ -412,8 +488,8 @@ body.solo-panel .resize-grip {
 .placeholder {
   padding: calc(14px * var(--body-zoom, 1)) 12px;
   color: var(--hm-text-2);
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   line-height: 1.45;
 }
 
@@ -491,8 +567,8 @@ body.solo-panel .resize-grip {
 .secret-trig {
   padding: 0 calc(4px * var(--body-zoom, 1));
   border-radius: var(--hm-radius-xs);
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
@@ -513,7 +589,7 @@ body.solo-panel .resize-grip {
 .row.secret-row.manual .name::after {
   content: ' ↺';
   color: var(--hm-warn);
-  font-size: 0.85em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 
 .row.secret-row {
@@ -606,8 +682,8 @@ body.solo-panel .resize-grip {
 }
 
 .grave-pool-badge {
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--hm-text-2);
@@ -620,8 +696,8 @@ body.solo-panel .resize-grip {
 }
 
 .bg-tier-ups {
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -734,8 +810,8 @@ body.solo-panel .resize-grip {
 
 #card-pop .pop-rel-more {
   color: var(--hm-text-3);
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   text-align: center;
   padding: 1px 0 2px;
 }
@@ -770,8 +846,8 @@ body.solo-panel .resize-grip {
   background: var(--hm-surface-3);
   color: var(--hm-text);
   border-radius: var(--hm-radius-sm);
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   line-height: 1.3;
   padding: 5px 8px;
   outline: none;
@@ -811,8 +887,8 @@ body.solo-panel .resize-grip {
   text-align: center;
   padding: 12px;
   color: var(--hm-text);
-  --fs: 1em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-13) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   background: rgba(var(--hm-surface-rgb) / 0.9);
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-md);
@@ -841,19 +917,23 @@ body.solo-panel .resize-grip {
 }
 
 .counter-badge .counter-label {
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .counter-badge .counter-val {
   font-weight: 700;
 }
 
+.counter-badge.zero {
+  opacity: 0.72;
+}
+
 /* 思考计时是底栏里一枚普通胶囊（fillFooterThink）：此前沿用旧「独占一行」的写法（width 100% + 居中 +
    三级字），在 26px 定高底栏里被挤到第二行裁掉，浅色下三级字只有 2.84:1（IR2-F-11 / IR2-F-20）。
    字色回到 .foot-pill 的二级字、底用 --hm-chip-bg，不再单独换行 */
 .panel-footer .think-line {
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-variant-numeric: tabular-nums;
 }
 
@@ -900,8 +980,8 @@ body.solo-panel .resize-grip {
 .bg-hero-row .name {
   flex: 1;
   min-width: 0;
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 500;
   /* 名牌区压在 .98 的 shade 上，底色就是面板底：跟面板文字走 --hm-text。
      原先取卡图上的恒白字，浅色皮肤下白字压浅 shade 只有 1.22:1（D2-06） */
@@ -917,8 +997,8 @@ body.solo-panel .resize-grip {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
   /* IR2-F-09：行尾整组（血量 / 酒馆等级 / 升本回合 / 场均）正落在英雄原画最亮的一段（遮罩右端 .06），
@@ -934,13 +1014,13 @@ body.solo-panel .resize-grip {
   letter-spacing: -1px;
   color: var(--hm-text);
   font-weight: 700;
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
 }
 
 .bg-hero-row .bg-cloud-avg {
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -979,8 +1059,8 @@ body.solo-panel .resize-grip {
 }
 
 .bg-board-names {
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   line-height: 1.45;
   padding: 0 2px 2px;
@@ -988,8 +1068,8 @@ body.solo-panel .resize-grip {
 }
 
 .bg-encounters {
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-3);
   margin-top: 4px;
   padding: 0 2px;
@@ -1025,8 +1105,8 @@ body.solo-panel .resize-grip {
 }
 
 .bg-combat-col .row .name {
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1074,16 +1154,16 @@ body.solo-panel .resize-grip {
 
 .bg-offer-cloud,
 .bg-offer-mine {
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   overflow-wrap: anywhere;
 }
 
 .bg-env-label {
   flex-shrink: 0;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   color: var(--hm-text-3);
   margin-right: 6px;
@@ -1100,8 +1180,8 @@ body.solo-panel .resize-grip {
 .bg-env-anomaly .name {
   flex: 1;
   min-width: 0;
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   color: var(--hm-text);
   white-space: nowrap;
@@ -1135,8 +1215,8 @@ body.solo-panel .resize-grip {
 
 /* 战棋 chip 一律 radius 4 + --hm-chip-bg 底（§2.3 圆角归档） */
 .bg-env-trinket {
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
@@ -1159,8 +1239,8 @@ body.solo-panel .resize-grip {
 }
 
 .bg-env-race-chip {
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   color: var(--hm-text-2);
   background: var(--hm-chip-bg);
@@ -1198,8 +1278,8 @@ body.solo-panel .resize-grip {
   flex-direction: column;
   justify-content: center;
   gap: 1px;
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   line-height: 1.15;
   color: var(--hm-text-2);
   white-space: nowrap;
@@ -1302,8 +1382,8 @@ body.solo-panel .resize-grip {
   border: 1px solid var(--hm-line);
   background: var(--hm-chip-bg);
   color: var(--hm-text-2);
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   line-height: 1.2;
   padding: 2px 6px;
@@ -1363,8 +1443,8 @@ body.solo-panel .resize-grip {
   border: 1px solid var(--hm-line);
   background: var(--hm-chip-bg);
   color: var(--hm-text-2);
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   line-height: 1.2;
   padding: 2px 6px;
@@ -1412,8 +1492,8 @@ body.solo-panel .resize-grip {
 }
 
 .bg-pool-block .row .name {
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1422,10 +1502,11 @@ body.solo-panel .resize-grip {
 
 /* 未知牌（无 cardId 的复制 / 隐藏洗入）：通道 ④ + 1px dashed 「?」宝石 */
 .row.unknown .gem {
-  background: var(--hm-gem-unknown);
+  background: transparent;
   color: var(--hm-text); /* 二级字压深灰渐变只有 4.1:1（IR2-F-12） */
-  outline: 1px dashed rgba(255, 255, 255, 0.35);
-  outline-offset: -2px;
+  border: 1px dashed var(--hm-line-strong);
+  outline: none;
+  box-shadow: none;
 }
 
 /* ===== 主播模式遮罩贴片 =====
@@ -1509,16 +1590,16 @@ body.solo-panel .resize-grip {
 
 #arena-draft-panel .arena-offer-package-mark {
   margin-left: 6px;
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
 }
 
 /* 传说组整组分（WP-4D，F1-06 a）：独立列表里跟在父卡行尾 */
 #arena-draft-panel .arena-offer-package-score {
   margin-left: 6px;
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   white-space: nowrap;
 }
@@ -1526,8 +1607,8 @@ body.solo-panel .resize-grip {
 /* 重抽参考（WP-4D，F1-06 b）：分节注记 + 「可考虑替换」行左缘 2px warn 线 */
 #arena-draft-panel .arena-redraft-sub {
   padding: 2px 8px 4px;
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
 }
 
@@ -1547,8 +1628,8 @@ body.solo-panel .resize-grip {
 
 #arena-draft-panel .empty-state {
   padding: 10px 12px 14px;
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   line-height: 1.45;
 }
@@ -1569,6 +1650,8 @@ body.solo-panel .resize-grip {
    舞台仍 pointer-events:none 穿透游戏，只有左上角手柄可抓着整体拖。
    [LOCK] 本规则体不得含 max-width / transform:，且必须含 pointer-events: none。 */
 .arena-draft-stage {
+  --hm-type-scale: var(--arena-draft-font-scale, 1);
+  --hm-type-transform: 1;
   position: absolute;
   left: 0;
   top: 0;
@@ -1579,7 +1662,7 @@ body.solo-panel .resize-grip {
   animation: none;
   font-family: var(--hm-font);
   color: var(--hm-text);
-  font-size: calc(13px * var(--arena-draft-font-scale, 1));
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
 }
 
 /* 拖动手柄：与手牌弧形条同款（i-drag 22×22 圆底），舞台内唯一可交互元素。
@@ -1598,8 +1681,8 @@ body.solo-panel .resize-grip {
   padding: 0;
   border-radius: 999px;
   color: var(--hm-text-2);
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   line-height: 1;
   cursor: grab;
   touch-action: none;
@@ -1623,6 +1706,7 @@ body.solo-panel .resize-grip {
 }
 
 .arena-draft-options {
+  --hm-type-scale: calc(var(--hm-viewport-scale) * var(--arena-draft-font-scale, 1));
   position: absolute;
   left: 13vh;
   top: 55vh;
@@ -1651,14 +1735,14 @@ body.solo-panel .resize-grip {
   border: 1px solid var(--hm-line-strong);
   background: var(--hm-base-elevated);
   color: var(--hm-text-2);
-  font-size: calc(0.8em * var(--arena-draft-font-scale, 1));
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   line-height: 1.3;
   pointer-events: none;
 }
 
-/* 留牌舞台的整排原因胶囊（真机缺陷 #9）：字号随留牌舞台的 vh 口径，不吃三选一的 --arena-draft-font-scale */
+/* 留牌舞台的整排原因胶囊（真机缺陷 #9）：字号使用留牌评分区的完整倍率，不继承三选一设置 */
 .mulligan-options > .arena-draft-miss {
-  font-size: calc(1.3vh * var(--mulligan-font-scale, 1));
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-14) * var(--hm-type-scale)));
 }
 
 /* 评分格铺满自己那一列（80vh ÷ 3），内容居中：原先组件层另写的 `width: 14vw` 在宽高比 > 16:9 时
@@ -1690,12 +1774,12 @@ body.solo-panel .resize-grip {
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-  padding: 0.15vh 0.7vh;
+  padding: max(3px, 0.278vh) max(12px, 1.111vh);
   border-radius: var(--hm-radius-pill);
-  font-size: calc(1.05vh * var(--arena-draft-font-scale, 1));
+  font-size: max(var(--hm-fs-12), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   font-weight: 700;
   color: var(--hm-ok-text);
-  background: var(--hm-stage-bg);
+  background: var(--hm-ok-soft);
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
   line-height: 1.3;
 }
@@ -1703,43 +1787,43 @@ body.solo-panel .resize-grip {
 /* 舞台统计格：固定深底 --hm-stage-bg（不随皮肤 / --panel-alpha / 浅色变），圆角归到 6 */
 .arena-draft-card-stats {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.55vh 0.7vh;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4vh;
   width: 100%;
   /* 格宽随格内字号倍率（字号 × 悬浮层大小，IR2-F-18）放大，列宽（80vh ÷ 3）封顶 */
   max-width: calc(22vh * var(--arena-draft-font-scale, 1));
-  padding: 0.7vh 0.85vh;
-  border-radius: var(--hm-radius-sm);
+  padding: max(8px, 0.74vh) max(10px, 0.926vh);
+  border-radius: 10px;
   background: var(--hm-stage-bg);
-  border: 1px solid var(--hm-line);
-  box-shadow: var(--hm-shadow-2);
+  border: 1px solid var(--hm-line-strong);
+  box-shadow: var(--hm-shadow-pop);
   box-sizing: border-box;
 }
 
 /* 单格：固定深底小盒（原组件层那份的底 / 边 / 圆角 / 内距并进来，IR-F-14 各留一份） */
 .arena-draft-stat {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   min-width: 0;
-  text-align: center;
-  gap: 0.15vh;
+  text-align: left;
+  gap: 0.7vh;
   border-radius: var(--hm-radius-sm);
-  background: var(--hm-stage-bg);
-  border: 1px solid var(--hm-line);
-  padding: 0.5vh 0.7vw;
+  background: transparent;
+  border: 0;
+  padding: 0.15vh 0;
 }
 
 .arena-draft-stat .label {
-  font-size: calc(1.05vh * var(--arena-draft-font-scale, 1));
-  color: rgba(220, 228, 240, 0.78);
+  font-size: max(var(--hm-fs-11), calc(var(--hm-fs-12) * var(--hm-type-scale)));
+  color: var(--hm-text-2);
   line-height: 1.2;
   white-space: nowrap;
 }
 
 .arena-draft-stat .value {
-  font-size: calc(1.55vh * var(--arena-draft-font-scale, 1));
+  font-size: max(var(--hm-fs-12), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--hm-text-on-tile);
@@ -1754,12 +1838,14 @@ body.solo-panel .resize-grip {
 }
 .arena-draft-stat .value.impact-mid,
 .arena-draft-stat .value.is-empty {
-  color: rgba(220, 228, 240, 0.55);
+  color: var(--hm-text-2);
 }
 
 /* 留牌助手：与竞技场同舞台几何，评分叠在换牌展示牌上方（选项区 top:16vh）。
    [LOCK] 本规则体不得含 max-width / transform:，且必须含 pointer-events: none。 */
 .mulligan-stage {
+  --hm-type-scale: var(--mulligan-font-scale, 1);
+  --hm-type-transform: 1;
   position: absolute;
   left: 0;
   top: 0;
@@ -1784,8 +1870,8 @@ body.solo-panel .resize-grip {
   padding: 0;
   border-radius: 999px;
   color: var(--hm-text-2);
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   line-height: 1;
   cursor: grab;
   touch-action: none;
@@ -1809,6 +1895,7 @@ body.solo-panel .resize-grip {
 }
 
 .mulligan-options {
+  --hm-type-scale: calc(var(--hm-viewport-scale) * var(--mulligan-font-scale, 1));
   position: absolute;
   left: 20vh;
   top: 16vh;
@@ -1836,15 +1923,22 @@ body.solo-panel .resize-grip {
   box-sizing: border-box;
 }
 
+/* 留牌格保留悬停预览与关联状态，不在整块透明占位区画高亮框或底色。 */
+#mulligan-options > .mulligan-card-widget {
+  box-shadow: none;
+  background-color: transparent;
+  outline: none;
+}
+
 .mulligan-card-widget.mull-offer-best .mulligan-card-stats {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
 .mulligan-card-badge {
   margin-bottom: 0.4vh;
-  padding: 0.15vh 0.7vh;
+  padding: max(3px, 0.278vh) max(12px, 1.111vh);
   border-radius: 999px;
-  font-size: calc(1.05vh * var(--mulligan-font-scale, 1));
+  font-size: max(var(--hm-fs-12), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   font-weight: 700;
   color: var(--hm-text-on-tile);
   background: var(--hm-stage-bg);
@@ -1854,16 +1948,20 @@ body.solo-panel .resize-grip {
 
 .mulligan-card-badge.mull-adv-keep {
   color: var(--hm-ok-text);
+  background: var(--hm-ok-soft);
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
 .mulligan-card-badge.mull-adv-swap {
   color: var(--hm-err-text);
+  background: var(--hm-err-soft);
   box-shadow: inset 0 0 0 1px var(--hm-err-line);
 }
 
 .mulligan-card-badge.mull-adv-mid {
-  color: var(--hm-text-2);
+  color: var(--hm-sample-text);
+  background: var(--hm-sample-soft);
+  box-shadow: inset 0 0 0 1px var(--hm-sample-line);
 }
 
 .mulligan-card-badge.mull-adv-none {
@@ -1876,16 +1974,16 @@ body.solo-panel .resize-grip {
    [LOCK] 本规则体必须含 pointer-events: auto（overlayPlacement.test.ts）。 */
 .mulligan-card-stats {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.55vh 0.7vh;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4vh;
   width: 100%;
   /* 格宽随格内字号倍率放大（IR2-F-18）；layoutPanels 按同一公式估评分格矩形让开两侧面板（IR2-F-04） */
   max-width: calc(22vh * var(--mulligan-font-scale, 1));
-  padding: 0.7vh 0.85vh;
-  border-radius: var(--hm-radius-sm);
+  padding: max(8px, 0.74vh) max(10px, 0.926vh);
+  border-radius: 10px;
   background: var(--hm-stage-bg);
-  border: 1px solid var(--hm-line);
-  box-shadow: var(--hm-shadow-2);
+  border: 1px solid var(--hm-line-strong);
+  box-shadow: var(--hm-shadow-pop);
   box-sizing: border-box;
   pointer-events: auto;
   cursor: default;
@@ -1893,23 +1991,26 @@ body.solo-panel .resize-grip {
 
 .mulligan-stat {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   min-width: 0;
-  text-align: center;
-  gap: 0.15vh;
+  text-align: left;
+  gap: 0.7vh;
+  padding: 0.15vh 0;
+  background: transparent;
+  border: 0;
 }
 
 .mulligan-stat .label {
-  font-size: calc(1.05vh * var(--mulligan-font-scale, 1));
-  color: rgba(220, 228, 240, 0.78);
+  font-size: max(var(--hm-fs-11), calc(var(--hm-fs-12) * var(--hm-type-scale)));
+  color: var(--hm-text-2);
   line-height: 1.2;
   white-space: nowrap;
 }
 
 .mulligan-stat .value {
-  font-size: calc(1.55vh * var(--mulligan-font-scale, 1));
+  font-size: max(var(--hm-fs-12), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--hm-text-on-tile);
@@ -1925,7 +2026,7 @@ body.solo-panel .resize-grip {
 }
 
 .mulligan-stat .value.is-empty {
-  color: rgba(220, 228, 240, 0.55);
+  color: var(--hm-text-2);
 }
 
 /* ---- 舞台低样本（§4.2 / §6.12，D1-13）：数值不变灰、不降透明 ----
@@ -1946,10 +2047,10 @@ body.solo-panel .resize-grip {
   overflow: hidden;
 }
 .arena-draft-card-head {
-  font-size: calc(1vh * var(--arena-draft-font-scale, 1));
+  font-size: max(var(--hm-fs-11), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 .mulligan-card-head {
-  font-size: calc(1vh * var(--mulligan-font-scale, 1));
+  font-size: max(var(--hm-fs-11), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 .arena-draft-card-head .low {
   display: inline-flex;
@@ -1960,7 +2061,7 @@ body.solo-panel .resize-grip {
 }
 .arena-draft-card-head .shape.pre::before,
 .mulligan-card-badge .shape.pre::before {
-  font-size: 1em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
   width: auto;
 }
 .mulligan-card-badge .shape.pre {
@@ -1968,13 +2069,14 @@ body.solo-panel .resize-grip {
 }
 .arena-draft-stat .value .shape::after,
 .mulligan-stat .value .shape::after {
-  font-size: 0.6em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   width: auto;
   margin-left: 0.2em;
 }
 /* 留牌徽章：有数据但不可信（样本不足 / 示例 / 聚合）= sample 态，与「无数据」的虚线 unknown 分开 */
 .mulligan-card-badge.mull-adv-sample {
   color: var(--hm-sample-text);
+  background: var(--hm-sample-soft);
   box-shadow: inset 0 0 0 1px var(--hm-sample-line);
   border-style: solid;
 }
@@ -1994,7 +2096,7 @@ body.solo-panel .resize-grip {
   background: var(--hm-stage-bg);
   box-shadow: inset 0 0 0 1px var(--hm-warn-line);
   color: var(--hm-warn-text);
-  font-size: calc(1vh * var(--arena-draft-font-scale, 1));
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   line-height: 1.3;
   text-align: center;
   pointer-events: none;
@@ -2008,7 +2110,7 @@ body.solo-panel .resize-grip {
   border-radius: var(--hm-radius-pill);
   background: var(--hm-stage-bg);
   color: var(--hm-text-2);
-  font-size: calc(0.9vh * var(--arena-draft-font-scale, 1));
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 
 /* 舞台格固定深底（--hm-stage-bg，§7.7「舞台统计条固定深底不变」）：舞台容器内把文字与语义色
@@ -2095,7 +2197,7 @@ body.solo-panel .resize-grip {
   background: var(--hm-pop-bg);
   color: var(--hm-err-text);
   /* 不在 .panel 内，没有 13px 根字号可继承；兜底横幅按主窗「次要」级 12/16 走 */
-  font: 500 0.92em/1.45 var(--hm-font);
+  font: 500 calc(var(--hm-fs-12) * var(--hm-type-scale))/1.45 var(--hm-font);
   white-space: pre-wrap;
   word-break: break-word;
   pointer-events: none;
@@ -2138,34 +2240,26 @@ body.solo-panel .resize-grip {
    pointer-events: none 是硬要求：overlayFrame.updateIgnoreAt 用 elementFromPoint 决定穿透，
    它一旦可命中，游戏中间那片区域的点击就会被悬浮层吞掉。 */
 .secret-cands {
+  --hm-type-scale: calc(var(--hm-viewport-scale) * var(--overlay-font-scale, 1) * var(--overlay-user-scale, 1));
+  --hm-type-transform: 1;
   position: absolute;
-  /* 字号基准也走 vh：块内一切盒子（padding / 行高 / 宝石 / 进度条）都用 em，整块才会跟着
+  /* 字号 token 乘客户区高度比例：块内一切盒子（padding / 行高 / 宝石 / 进度条）都用 em，整块才会跟着
      分辨率一起缩；若照搬面板的 13px 基准，4K 上就是一条正常大小的字挂在一个巨大的空盒里。
      这里额外乘用户倍率 --overlay-user-scale：这块不在 .panel 里、吃不到那条 transform: scale()，
      不乘的话「悬浮层大小」对它们完全无效——一个叫这个名字的设置项不该管不着屏上的部件。
-     不乘 --overlay-scale：那是面板的实际缩放，含随客户区高的自动基准（UI-06），而 vh 本身
+     不乘 --overlay-scale：那是面板的实际缩放，含随客户区高的自动基准（UI-06），而 --hm-viewport-scale
      已经随客户区缩放，再乘一次就是平方。宽度与内距全是 em，乘进字号等价于整块缩放。 */
-  --fs: calc(1.3vh * var(--overlay-font-scale, 1) * var(--overlay-user-scale, 1));
+  --fs: calc(var(--hm-fs-14) * var(--hm-type-scale));
   /* 同理，字号下限是真实下限，不再除以 --overlay-scale（那是给被 transform 缩过的面板
      做的分母补偿；这里没有 transform，除一次反而会在 0.7 档把下限抬到 12.9px）。
-     写成变量而不是 `max(var(--fs), 9px)`，是为了不在 font-size 行里留裸 px 字面。 */
-  --fs-min: 9px;
+     最小字号沿用两窗共同的中英文阶梯。 */
+  --fs-min: var(--hm-fs-11);
   font-size: max(var(--fs), var(--fs-min));
   font-family: var(--hm-font);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   color: var(--hm-text);
   pointer-events: none;
-}
-
-/* 块内后代（尤其 tokens.css 的 `.row .name` / `.gem`，奥秘候选行直接复用它们）都写着
-   面板那条兜底公式 `max(var(--fs), calc(9px / var(--overlay-scale, 1)))`。那个分母是给被
-   `transform: scale()` 缩过的 `.panel` 做的补偿；这块没有 transform，除一次反而会在
-   0.7 档把下限抬到 12.9px —— 比容器字号本身还大。就地把 `--overlay-scale` 置 1，
-   让那条公式在本块内退化成真实的 9px 下限；本块整体的缩放已经乘进上面的 `--fs` 了。
-   不能写在容器自己身上：那样上面那行的 `var(--overlay-scale)` 会先读到这个 1。 */
-.secret-cands * {
-  --overlay-scale: 1;
 }
 
 /* JS 清空内容后忘了加 hidden 时不要留一个空盒子在场上（.hidden 仍是主开关） */
@@ -2190,8 +2284,8 @@ body.solo-panel .resize-grip {
   max-height: 20vh;
   padding: 0.3em;
   border-radius: var(--hm-radius-md);
-  /* 浮窗没有面板的玻璃底垫着，行与游戏画面直接相邻会发飘：补一层最轻的面积色 + 发丝线 */
-  background: rgba(var(--hm-surface-rgb) / 0.42);
+  /* 与记牌面板共享玻璃底，用户调整不透明度时奥秘文字保持同一可读性。 */
+  background: var(--hm-glass);
   border: 1px solid var(--hm-line);
   overflow: hidden;
 }
@@ -2224,7 +2318,7 @@ body.solo-panel .resize-grip {
 }
 
 /* 行高与宝石宽在 tokens.css 里是 30/26 px 死值，且**声明在 .row 自身**（就近声明胜过继承），
-   所以必须在这里按 .secret-cands .row 重写成 em，行才会跟着上面的 vh 字号缩放。 */
+   所以在 .secret-cands .row 中按 em 表达几何，跟随容器的 token 字号与完整倍率。 */
 .secret-cands .row {
   --row-h: 2.3em;
   --gem-w: 2em;
@@ -2251,16 +2345,18 @@ body.solo-panel .resize-grip {
    落在这个坐标系里；整条 transform 会把弧心从 defaultX+w/2 推到 defaultX+scale·w/2，
    与游戏手牌扇形脱开（P2-23）。 */
 .ohm-stage {
+  --hm-type-scale: calc(var(--hm-viewport-scale) * var(--overlay-font-scale, 1));
+  --hm-type-transform: 1;
   position: absolute;
   left: 0;
   top: 0;
   pointer-events: none;
   z-index: var(--z-arena-stage);
   animation: none;
-  /* 字号走 vh：块内一切盒子用 em，整块才会跟着分辨率缩（与 .secret-cands 同口径）。
+  /* 字号 token 乘客户区高度比例：块内一切盒子用 em，整块才会跟着分辨率缩（与 .secret-cands 同口径）。
      「悬浮层大小」不乘在这里——它只放大胶囊自身（--ohm-scale），舞台恒 1:1。 */
-  --fs: calc(1.15vh * var(--overlay-font-scale, 1));
-  --fs-min: 9px;
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  --fs-min: var(--hm-fs-11);
   font-size: max(var(--fs), var(--fs-min));
   font-family: var(--hm-font);
   line-height: 1.15;
@@ -2290,8 +2386,8 @@ body.solo-panel .resize-grip {
   padding: 0;
   border-radius: 999px;
   color: var(--hm-text-2);
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   line-height: 1;
   cursor: grab;
   touch-action: none;
@@ -2328,8 +2424,8 @@ body.solo-panel .resize-grip {
 }
 
 .handle-label {
-  --fs: 0.9em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -2349,6 +2445,7 @@ body.solo-panel .resize-grip {
    translateX(-50%) 使胶囊中心恒等于 left 值，与 --ohm-scale 无关；
    scale 只作用到胶囊自身，舞台不参与缩放。 */
 .ohm-chips .ohm-chip {
+  --hm-type-transform: var(--ohm-scale, 1);
   position: absolute;
   left: 50%;
   top: 0;
@@ -2360,10 +2457,10 @@ body.solo-panel .resize-grip {
   border-radius: 999px;
   border: 1px solid var(--hm-line);
   background: rgba(var(--hm-surface-rgb) / 0.9);
-  /* 下限分母是胶囊自己的缩放 --ohm-scale（屏上字号 = 字号 × --ohm-scale ≥ 9px）。此前借用面板的
+  /* 下限分母是胶囊自己的缩放 --ohm-scale（屏上字号 = 字号 × --ohm-scale，遵守中英文最小字号）。此前借用面板的
      --overlay-scale（含客户区高的自动基准，800 高时 0.8）：窄屏上胶囊无故放大 25%，挤得更满（IR2-F-02） */
-  --fs: 0.95em;
-  font-size: max(var(--fs), calc(9px / var(--ohm-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -2578,8 +2675,10 @@ html[data-locked='true'] .calib-zones {
   background: var(--hm-base-elevated);
   color: var(--hm-warn-text);
   /* 不在 .panel 里、没有 transform：下限是真实下限（同 .secret-cands 的写法） */
-  --fs: calc(1.2vh * var(--overlay-font-scale, 1));
-  --fs-min: 9px;
+  --hm-type-scale: calc(var(--hm-viewport-scale) * var(--overlay-font-scale, 1));
+  --hm-type-transform: 1;
+  --fs: calc(var(--hm-fs-13) * var(--hm-type-scale));
+  --fs-min: var(--hm-fs-11);
   font-size: max(var(--fs), var(--fs-min));
   font-family: var(--hm-font);
   line-height: 1.3;
@@ -2698,3 +2797,55 @@ html[data-locked='true'] .calib-zones {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* SCREENS v2 / prototype v2.2: compact source drawers and visible keyboard controls. */
+.panel:focus-within .panel-tools { opacity: 1; }
+.panel-tools:focus-within { opacity: 1; }
+.row:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) { box-shadow: inset 0 0 0 1px var(--hm-accent-line); }
+.sideboard-trigger:focus-visible { outline: 2px solid var(--hm-accent); outline-offset: 2px; border-radius: 6px; }
+.row .source-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--hm-gold-soft, var(--hm-warn-soft));
+  color: var(--hm-gold, var(--hm-warn-text));
+  border: 1px solid var(--hm-gold-line, var(--hm-warn-line));
+  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), calc(var(--hm-fs-11) / var(--hm-type-transform)));
+  font-weight: 600;
+}
+.sideboard-host:hover > .sideboard-trigger > .row,
+.sideboard-host.open > .sideboard-trigger > .row {
+  box-shadow: inset 0 0 0 1px var(--hm-gold, var(--hm-warn));
+}
+.sideboard-drawer .row {
+  --row-h: 24px;
+  background-color: var(--hm-panel-head, var(--hm-row-bg));
+  box-shadow: inset 0 0 0 1px var(--hm-gold-line, var(--hm-warn-line));
+}
+.sideboard-drawer .source-chip { height: 15px; font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), calc(var(--hm-fs-11) / var(--hm-type-transform))); }
+.row > .gem.r-legendary::after { display: none; }
+.row.q-2 > .gem { box-shadow: inset 0 0 0 1px var(--hm-q-diamond); }
+.row.q-3 > .gem { box-shadow: inset 0 0 0 1px var(--hm-q-signature); }
+.row .cnt.cnt-multi {
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--hm-panel-head, var(--hm-chip-bg));
+  border-color: var(--hm-gold, var(--hm-line-strong));
+  color: var(--hm-gold, var(--hm-text));
+  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), calc(var(--hm-fs-11) / var(--hm-type-transform)));
+  font-weight: 700;
+}
+.sep:empty { display: none; }
+.sep.secret-head { border-left-color: var(--hm-sample); }
+[data-deck-gained='1'] { margin-left: 6px; border-left: 1px solid var(--hm-sample-line); }
+.panel-footer .think-line { background: transparent; border-color: transparent; }
+.panel-footer .foot-pill.deck { padding: 0; background: transparent; border-color: transparent; }
+.panel-footer .foot-pill.deck > .ic { display: none; }
+.arena-draft-card-head, .mulligan-card-head { padding-bottom: .4vh; border-bottom: 1px solid var(--hm-line); }
+.arena-draft-stat.arena-draft-package { margin-top: .3vh; padding-top: .4vh; border-top: 1px dashed var(--hm-line-strong); }
+.arena-draft-stat.arena-draft-package .label { color: var(--hm-gold, var(--hm-warn-text)); }
+.mulligan-card-badge.mull-adv-none { border: 1px dashed var(--hm-unknown-line); }

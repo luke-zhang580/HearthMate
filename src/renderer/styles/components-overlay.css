@@ -18,18 +18,15 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--hm-radius-panel);
-  /* 56px 职业渐变色带 + 半透明底。不再挂背景模糊滤镜（UI-07）：透明置顶窗里 WebView2 只采样得到
+  /* 细职业顶线 + 半透明底。不挂背景模糊滤镜（UI-07）：透明置顶窗里 WebView2 只采样得到
      自己窗口的透明底，模糊不到游戏画面，白占 GPU；低不透明度下的可读性改由文字光晕兜（overlay.css data-halo） */
-  background: linear-gradient(to bottom, var(--klass-soft), transparent 56px), var(--hm-glass);
-  border: 1px solid var(--hm-line);
-  box-shadow:
-    inset 0 2px 0 var(--klass-line),
-    var(--hm-inset-top),
-    var(--hm-shadow-2); /* 顶部 2px 职业线 + 内高光 + 投影 */
+  background: var(--hm-glass);
+  border: 1px solid var(--hm-line-strong);
+  box-shadow: var(--hm-shadow-pop);
   contain: paint;
   overflow: hidden;
   font-family: var(--hm-font);
-  font-size: calc(13px * var(--overlay-font-scale, 1));
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
   line-height: 1.2;
   color: var(--hm-text);
   transform: scale(var(--overlay-scale, 1));
@@ -81,24 +78,46 @@
   display: none !important;
 }
 
-/* ---- ① header 44（标题行 24 + 副标题行 18），拖拽把手 ---- */
+/* ---- ① 紧凑面板头（标题 / 生命状态 / 优先级筹码），拖拽把手 ---- */
 .panel-header {
-  height: calc(44px * var(--bz));
-  padding: 0 calc(8px * var(--bz));
+  height: auto;
+  padding: calc(8px * var(--bz)) calc(10px * var(--bz)) calc(6px * var(--bz));
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 2px;
+  gap: 4px;
   cursor: grab;
+  min-height: calc(54px * var(--bz));
+  background: var(--hm-panel-head, var(--hm-chip-bg));
+  border-bottom: 1px solid var(--hm-line);
 }
 .panel-header:active {
   cursor: grabbing;
 }
+.panel-header::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--hm-accent), rgba(212, 164, 89, 0.65), transparent);
+  pointer-events: none;
+}
+.panel-title-row .klass-dot {
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 2px var(--hm-accent-line);
+}
+#opp-panel .panel-title-row .klass-dot {
+  box-shadow: inset 0 0 0 2px var(--klass), 0 0 0 2px var(--hm-accent-line);
+}
 .panel-title-row {
-  height: calc(24px * var(--bz));
+  height: calc(22px * var(--bz));
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
 }
 /* 单行省略（nowrap / overflow / ellipsis / min-width:0）只在 overlay.css 的 `.panel-title` 写一份（IR-F-14） */
@@ -106,8 +125,9 @@
 #deck-title,
 #opp-title {
   flex: 1;
-  font-weight: 600;
-  font-size: 1em;
+  font-weight: 650;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
+  letter-spacing: 0.01em;
 }
 /* D2-04：标题不许被胶囊组挤到宽 0。卡组名可长可短，给个下限；对手标题是固定短词
    （「对手」/「Opponent」），整词不缩 */
@@ -168,7 +188,7 @@
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
   font-weight: 600;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   font-variant-numeric: tabular-nums;
 }
 .hud-pill .ic {
@@ -198,16 +218,23 @@
   align-items: center;
   gap: 2px; /* 前置图标（如历史交手的 i-sword）与文字之间 */
   height: 14px;
-  padding: 0 4px;
-  border-radius: var(--hm-radius-xs);
-  background: rgba(var(--hm-surface-rgb) / 0.5);
+  padding: 0 2px;
+  border-radius: 0;
+  background: transparent;
   font-weight: 500;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   white-space: nowrap;
 }
+.sub-chip + .sub-chip::before {
+  content: '·';
+  margin-right: 4px;
+  color: var(--hm-text-3);
+}
 .sub-chip.sample {
+  padding: 0 4px;
+  border-radius: var(--hm-radius-xs);
   background: var(--hm-sample-soft);
   color: var(--hm-sample-text);
 }
@@ -232,13 +259,13 @@
    它也是解锁态与锁定态在屏上最直接的区别之一（IR2-F-23）。 */
 .panel-tools {
   position: absolute;
-  top: calc(22px * var(--bz));
-  right: calc(6px * var(--bz));
+  top: calc(32px * var(--bz));
+  right: calc(8px * var(--bz));
   height: calc(22px * var(--bz));
   display: flex;
   align-items: center;
   gap: 2px;
-  opacity: 1;
+  opacity: 0.28;
   transition: opacity var(--hm-motion-fast) ease;
   z-index: 2;
 }
@@ -290,7 +317,7 @@ body.solo-panel .panel-tools {
   justify-content: space-between;
   gap: 8px;
   height: 26px;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 .tools-pop .steps {
   display: inline-flex;
@@ -304,7 +331,7 @@ body.solo-panel .panel-tools {
   height: 18px;
   line-height: 18px;
   border-radius: 3px;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   cursor: pointer;
 }
@@ -312,13 +339,18 @@ body.solo-panel .panel-tools {
   background: var(--hm-base-elevated);
   color: var(--hm-text);
 }
+
+.tools-pop .steps > span:focus-visible {
+  outline: 2px solid var(--hm-accent);
+  outline-offset: 2px;
+}
 .tools-pop .more {
   margin-top: 4px;
   border-top: 1px solid var(--hm-line);
   padding-top: 4px;
 }
 .tools-pop .tip-once {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   display: flex;
   gap: 4px;
@@ -329,22 +361,22 @@ body.solo-panel .panel-tools {
 #turn-line,
 .panel-turn {
   position: relative;
-  height: calc(24px * var(--bz));
-  padding: 0 calc(8px * var(--bz));
+  height: calc(23px * var(--bz));
+  padding: 0 calc(10px * var(--bz));
   display: flex;
   align-items: center;
   gap: 6px;
   font-weight: 500;
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
 }
 #turn-line.mine,
 .panel-turn.mine {
-  background: color-mix(in srgb, var(--hm-accent) 4%, transparent);
+  background: var(--hm-accent-soft);
 } /* 纯色（原则 5）；「当前」= accent */
 .turn-no {
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   color: var(--hm-text);
 }
@@ -353,11 +385,11 @@ body.solo-panel .panel-tools {
   align-items: center;
   gap: 4px;
   height: 16px;
-  padding: 0 6px;
+  padding: 0;
   border-radius: var(--hm-radius-pill);
-  background: rgba(var(--hm-surface-rgb) / 0.5);
+  background: transparent;
   color: var(--hm-text-2);
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   font-weight: 600;
 }
 .turn-who::before {
@@ -368,7 +400,7 @@ body.solo-panel .panel-tools {
   box-shadow: inset 0 0 0 1.5px currentColor;
 }
 .turn-who.mine {
-  background: var(--hm-accent-soft);
+  background: transparent;
   color: var(--hm-accent-text);
 } /* 我方回合 = 当前（accent），不用 ok */
 .turn-who.mine::before {
@@ -441,7 +473,7 @@ body.solo-panel .panel-tools {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--st-text, var(--hm-text-2));
   white-space: nowrap;
   overflow: hidden;
@@ -467,7 +499,7 @@ body.solo-panel .panel-tools {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 calc(8px * var(--bz)) calc(6px * var(--bz));
+  padding: calc(6px * var(--bz)) calc(7px * var(--bz));
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -476,9 +508,10 @@ body.solo-panel .panel-tools {
 .panel-counters {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
   padding: calc(6px * var(--bz)) calc(8px * var(--bz));
   border-top: 1px solid var(--hm-line);
+  background: var(--hm-panel-head, var(--hm-chip-bg));
 }
 .panel-counters:hover {
   opacity: 1;
@@ -487,22 +520,22 @@ body.solo-panel .panel-tools {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-chip-bg);
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--hm-surface-hover);
   border: 1px solid var(--hm-line);
 }
 .counter-label {
-  font-weight: 500;
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-weight: 400;
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
 }
 .counter-val {
   font-weight: 700;
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--tone-text);
   font-variant-numeric: tabular-nums;
 }
@@ -519,7 +552,7 @@ body.solo-panel .panel-tools {
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
-  font-size: 0.77em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   background: var(--hm-chip-bg);
   border: 1px dashed var(--hm-line-strong);
@@ -527,25 +560,27 @@ body.solo-panel .panel-tools {
 
 /* ---- ⑦ 底栏 26 ---- */
 .panel-footer {
-  height: calc(26px * var(--bz));
-  padding: 0 calc(8px * var(--bz));
+  height: calc(24px * var(--bz));
+  padding: 0 calc(10px * var(--bz));
   display: flex;
   align-items: center;
   gap: 4px;
   border-top: 1px solid var(--hm-line);
+  background: var(--hm-panel-head, var(--hm-chip-bg));
+  justify-content: space-between;
 }
 .foot-pill {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   height: 18px;
-  padding: 0 7px;
+  padding: 0 3px;
   border-radius: var(--hm-radius-pill);
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
+  background: transparent;
+  border: 1px solid transparent;
   font-weight: 600;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -586,7 +621,7 @@ body.solo-panel .panel-tools {
 
 /* ---- 手牌 chip（面板）与弧形 chip ---- */
 .coach {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   display: flex;
   flex-direction: column;
@@ -617,7 +652,7 @@ body[data-phase='nodeck'] #deck-counters {
   align-items: center;
   gap: 6px;
   font-weight: 600;
-  font-size: 0.92em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
 }
 .waiting-card .head .ic {
   width: 20px;
@@ -625,7 +660,7 @@ body[data-phase='nodeck'] #deck-counters {
   color: var(--hm-text-3);
 }
 .waiting-card .state {
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   display: flex;
   align-items: center;
@@ -637,7 +672,7 @@ body[data-phase='nodeck'] #deck-counters {
 .waiting-card .btn {
   align-self: flex-start;
   height: 26px;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 
 /* ---- 奥秘助手块 ---- */
@@ -655,7 +690,7 @@ body[data-phase='nodeck'] #deck-counters {
   border-radius: var(--hm-radius-xs);
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   white-space: nowrap;
   overflow: hidden;
@@ -717,7 +752,7 @@ body[data-phase='nodeck'] #deck-counters {
   flex: none;
   background: var(--hm-chip-bg);
   font-weight: 700;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   font-variant-numeric: tabular-nums;
 }
 .bg-place.top1 {
@@ -743,7 +778,7 @@ body[data-phase='nodeck'] #deck-counters {
   align-items: center;
   gap: 4px;
   flex: none;
-  font-size: 0.885em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   font-variant-numeric: tabular-nums;
 }
 .bg-meta .hp {
@@ -759,7 +794,7 @@ body[data-phase='nodeck'] #deck-counters {
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
   font-weight: 700;
-  font-size: 0.77em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text);
   display: inline-flex;
   align-items: center;
@@ -770,7 +805,7 @@ body[data-phase='nodeck'] #deck-counters {
   color: var(--hm-text-3);
 } /* 「↑7」最近升本回合；全部历史进 data-tip */
 .bg-cloud-avg {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
 }
 .bg-hero-row .next-ic {
@@ -791,10 +826,10 @@ body[data-phase='nodeck'] #deck-counters {
   display: flex;
   align-items: center;
   font-weight: 600;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 .bg-unsupported-why {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-unknown);
 }
 .bg-combat-cols .row {
@@ -805,7 +840,7 @@ body[data-phase='nodeck'] #deck-counters {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
 }
 
@@ -832,7 +867,7 @@ body[data-phase='nodeck'] #deck-counters {
   opacity: 1;
 }
 .arena-draft-note {
-  font-size: 0.9vh;
+  font-size: max(var(--hm-fs-11), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-3);
   text-align: center;
   margin-top: 0.6vh;
@@ -841,7 +876,7 @@ body[data-phase='nodeck'] #deck-counters {
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
-  font: 600 11px/18px var(--hm-font);
+  font: 600 var(--hm-fs-11)/18px var(--hm-font);
   background: var(--hm-info-soft);
   color: var(--hm-info-text);
 }
@@ -873,7 +908,7 @@ body[data-phase='nodeck'] #deck-counters {
   color: var(--hm-text);
   font-family: var(--hm-font);
   font-weight: 600;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   line-height: 1;
   display: flex;
   align-items: center;

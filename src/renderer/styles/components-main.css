@@ -16,6 +16,31 @@
 /* ---------------------------------------------------------------------
    F 段 · 主窗组件（§5 / §8）
    --------------------------------------------------------------------- */
+.match-table-controls {
+  margin-block: 12px;
+  align-items: start;
+}
+.match-columns {
+  padding: 6px 0;
+}
+.match-columns summary {
+  cursor: pointer;
+}
+.match-columns > .filter-bar {
+  padding-top: 8px;
+}
+.chart-data-table {
+  max-height: 360px;
+  overflow: auto;
+  margin-top: 12px;
+}
+.chart-data-table caption {
+  text-align: start;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.chart-data-table td { white-space: nowrap; }
+
 /* ---- 外壳 ---- */
 #app {
   display: flex;
@@ -35,14 +60,16 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
+  height: 36px;
   padding: 0 8px;
-  margin-bottom: 8px;
-  font: 600 13px/1 var(--hm-font);
+  margin-bottom: 10px;
+  font: 700 var(--hm-fs-13)/1 var(--hm-font);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 .logo-gem {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--hm-radius-sm);
   display: inline-flex;
   align-items: center;
@@ -50,6 +77,7 @@
   background: var(--hm-accent-soft);
   border: 1px solid var(--hm-accent-line);
   color: var(--hm-accent);
+  flex: none;
 }
 .logo-gem .ic {
   width: 14px;
@@ -58,14 +86,14 @@
 .nav-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 34px;
+  gap: 9px;
+  height: 36px;
   padding: 0 12px;
-  border-radius: var(--hm-radius-sm);
+  border-radius: var(--hm-radius-md);
   border: 0;
   background: transparent;
   color: var(--hm-text-2);
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   cursor: pointer;
   width: 100%;
   text-align: left;
@@ -82,8 +110,10 @@
 }
 .nav-btn[aria-current='page'],
 .nav-btn.active {
-  background: var(--hm-surface-active);
-  color: var(--hm-text);
+  background: var(--hm-accent-soft);
+  color: var(--hm-accent-text);
+  font-weight: 600;
+  box-shadow: none;
 }
 .nav-btn[aria-current='page'] .ic,
 .nav-btn.active .ic {
@@ -97,7 +127,7 @@
   gap: 6px;
   padding: 0 10px;
   border-radius: var(--hm-radius-pill);
-  font: 500 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 500 var(--hm-fs-11)/1 var(--hm-font);
   background: var(--st-soft, var(--hm-surface-1));
   color: var(--st-text, var(--hm-text-2));
   border: 1px solid var(--st-line, var(--hm-line));
@@ -105,7 +135,7 @@
 }
 .readiness {
   margin: 12px 8px;
-  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
+  font: 500 var(--hm-fs-11)/14px var(--hm-font);
   color: var(--hm-text-2);
 }
 .readiness-bar {
@@ -129,7 +159,7 @@
   padding: 0 8px;
 }
 #version {
-  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 400 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
   /* 版本号是「关于」的入口（F2-14）：按钮外观归零，只留文字 */
@@ -145,7 +175,7 @@
 /* 「关于」正文（ui/about.ts） */
 .hm-info .about-h {
   margin: 12px 0 4px;
-  font: 600 13px/18px var(--hm-font);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text);
 }
 .hm-info .about-dir {
@@ -154,7 +184,7 @@
   align-items: center;
   gap: 8px;
   margin: 0 0 6px;
-  font: 400 12px/18px var(--hm-font);
+  font: 400 var(--hm-fs-12)/18px var(--hm-font);
 }
 .hm-info .about-dir .k {
   color: var(--hm-text-2);
@@ -167,7 +197,7 @@
 .hm-info .about-sources {
   margin: 0 0 8px;
   padding-left: 18px;
-  font: 400 12px/18px var(--hm-font);
+  font: 400 var(--hm-fs-12)/18px var(--hm-font);
   color: var(--hm-text-2);
 }
 .version-wrap {
@@ -236,7 +266,7 @@
 }
 .page-head h1 {
   margin: 0;
-  font: 600 20px/26px var(--hm-font);
+  font: 600 var(--hm-fs-20)/26px var(--hm-font);
   letter-spacing: -0.02em;
 }
 .page-tools {
@@ -263,7 +293,7 @@
 }
 .section-title {
   margin: 24px 0 8px;
-  font: 600 13px/18px var(--hm-font);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text-2);
 }
 .is-sticky {
@@ -289,7 +319,7 @@ select {
   background: var(--hm-surface-3);
   border: 1px solid var(--hm-line);
   color: var(--hm-text);
-  font: 400 13px/1 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1 var(--hm-font);
   width: 240px;
   max-width: 100%;
   outline: none;
@@ -304,7 +334,7 @@ textarea {
   padding: 8px 10px;
   line-height: 1.45;
   resize: vertical;
-  font-size: 12px;
+  font-size: var(--hm-fs-12);
 }
 input::placeholder,
 textarea::placeholder {
@@ -393,7 +423,7 @@ select option {
   display: inline-flex;
   flex-direction: column;
   gap: 2px;
-  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
+  font: 500 var(--hm-fs-11)/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 .filter-bar select,
@@ -441,6 +471,9 @@ select option {
     var(--hm-accent) 0 var(--fill, 50%),
     var(--hm-track) var(--fill, 50%) 100%
   );
+  /* 两段轨道都保留清晰边界，深色自定义强调色也不依赖填色达到 3:1。 */
+  outline: 1px solid var(--hm-control-stroke);
+  outline-offset: 0;
 }
 .range-wrap input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -459,7 +492,7 @@ select option {
   transform: scale(1.125);
 } /* 16 → 18 */
 .range-wrap input[type='range']:focus-visible {
-  outline: none;
+  outline: 1px solid var(--hm-control-stroke);
 }
 .range-wrap input[type='range']:focus-visible::-webkit-slider-thumb {
   box-shadow:
@@ -472,7 +505,7 @@ select option {
 .range-wrap .val {
   width: 42px;
   text-align: right;
-  font: 400 12px/1 var(--hm-font);
+  font: 400 var(--hm-fs-12)/1 var(--hm-font);
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -492,7 +525,7 @@ select option {
   background: transparent;
   padding: 0 12px;
   border-radius: 4px;
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   color: var(--hm-text-2);
   cursor: pointer;
   transition:
@@ -515,7 +548,7 @@ select option {
   align-items: flex-end;
   gap: 4px;
   margin-top: 6px;
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
   text-align: right;
 }
@@ -526,11 +559,11 @@ select option {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-lg);
   padding: 16px 18px;
-  box-shadow: none;
+  box-shadow: var(--hm-shadow-1);
 }
 .card > h2 {
   margin: 0 0 12px;
-  font: 600 15px/20px var(--hm-font);
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -538,7 +571,7 @@ select option {
 }
 .card h3 {
   margin: 12px 0 6px;
-  font: 600 13px/18px var(--hm-font);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
   letter-spacing: 0.02em;
 }
 .card-tools {
@@ -574,7 +607,7 @@ select option {
 .kv .k {
   width: 120px;
   flex: none;
-  font: 400 13px/1 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 .kv .k .skel {
@@ -590,7 +623,7 @@ select option {
 .kv .v {
   flex: 1;
   min-width: 0;
-  font: 400 13px/1.2 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1.2 var(--hm-font);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -612,7 +645,11 @@ select option {
   display: none;
 }
 .st-group {
-  margin-top: 16px;
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-lg);
+  padding: 12px 16px;
+  box-shadow: var(--hm-shadow-1);
 }
 .st-group:not(:has(.kv:not(.hidden))) {
   display: none;
@@ -621,12 +658,14 @@ select option {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 24px 0 8px;
-  font: 600 13px/18px var(--hm-font);
+  margin: 0 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hm-line);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text-2);
 }
 .st-group > h2 .normal {
-  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 400 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-3);
 }
 /* 健康总览结论条（§5.2 ②）：28px 图标 + 结论文案 + 右侧主动作（最多 3 颗 +「更多」，D2-30 #7）。
@@ -641,6 +680,9 @@ select option {
   align-items: flex-start;
   gap: 12px;
   padding: 16px 18px;
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  box-shadow: var(--hm-shadow-1);
 }
 .status-hero > .ic {
   width: 28px;
@@ -670,7 +712,7 @@ select option {
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
-  font: 600 15px/20px var(--hm-font);
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
 }
 /* 与文案同一行时文案已撑满剩余空间，margin-left:auto 为 0；折到第二行时靠右（§5.2「右三按钮」），
    按钮行自身再折行（820 英文）时也靠右排 */
@@ -720,7 +762,7 @@ select option {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--hm-line-strong);
-  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 600 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 /* IR-E2-05-r1：白色图标 / 数字压在实底上按文字算（≥4.5:1）；--hm-ok / --hm-err 本身压白字
@@ -736,10 +778,10 @@ select option {
   color: var(--hm-text-on-accent);
 }
 #onboard-card .step .title {
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
 }
 #onboard-card .step .state {
-  font: 400 12px/1 var(--hm-font);
+  font: 400 var(--hm-fs-12)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 #onboard-card .step .act {
@@ -750,7 +792,7 @@ select option {
   padding: 0 18px;
   display: flex;
   align-items: center;
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 /* 外审 U4：卡片底部两行就地开关（内存读取 / 云统计；hm-ui 主窗，TS 回退主窗仍是 #onboard-memory-note）。
@@ -774,7 +816,7 @@ select option {
   gap: 2px;
 }
 #onboard-card .privacy-row .title {
-  font: 500 13px/18px var(--hm-font);
+  font: 500 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text);
 }
 
@@ -801,7 +843,7 @@ select option {
   background: var(--hm-base-elevated);
   border: 1px solid var(--hm-line-strong);
   box-shadow: var(--hm-shadow-2);
-  font: 400 13px/18px var(--hm-font);
+  font: 400 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text);
   animation: hm-toast-in var(--hm-motion-base) ease-out;
 }
@@ -821,7 +863,7 @@ select option {
   background: none;
   border: 0;
   color: var(--hm-accent-text);
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   cursor: pointer;
   padding: 0;
 }
@@ -850,11 +892,11 @@ dialog.hm-modal::backdrop {
 }
 dialog.hm-modal h2 {
   margin: 0 0 8px;
-  font: 600 15px/20px var(--hm-font);
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
 }
 dialog.hm-modal p {
   margin: 0 0 16px;
-  font: 400 13px/19px var(--hm-font);
+  font: 400 var(--hm-fs-13)/19px var(--hm-font);
   color: var(--hm-text-2);
 }
 /* 取名类对话框的输入框（promptModal，D1-18）：整宽，与按钮行隔开 */
@@ -867,6 +909,47 @@ dialog.hm-modal .actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+dialog.hm-modal.has-details {
+  width: 620px;
+}
+.hm-modal-details {
+  max-height: min(55vh, 460px);
+  overflow-y: auto;
+  margin-bottom: 16px;
+  padding-right: 4px;
+}
+.restore-preview .restore-source {
+  font-weight: 600;
+  color: var(--hm-text);
+  overflow-wrap: anywhere;
+}
+.restore-preview h3 {
+  margin: 14px 0 6px;
+  font: 600 var(--hm-fs-13)/19px var(--hm-font);
+}
+.restore-preview ul {
+  padding-left: 20px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.restore-entries {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--hm-fs-13);
+}
+.restore-entries th,
+.restore-entries td {
+  padding: 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--hm-line);
+}
+.restore-entries td:first-child {
+  overflow-wrap: anywhere;
+}
+.restore-entries th:not(:first-child),
+.restore-entries td:not(:first-child) {
+  white-space: nowrap;
 }
 /* 说明型对话框（恢复说明 / 关于，ui/infoDialog.ts）：正文是多段 / 多行，宽一档、可滚 */
 dialog.hm-modal.hm-info {
@@ -905,7 +988,7 @@ dialog.hm-modal.hm-backups {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  font: 400 13px/18px var(--hm-font);
+  font: 400 var(--hm-fs-13)/18px var(--hm-font);
 }
 .hm-backups .fb-check-row > input[type='checkbox'] {
   margin: 0;
@@ -921,7 +1004,7 @@ dialog.hm-modal.hm-backups {
 dialog.hm-modal.hm-backups .bq-sum,
 dialog.hm-modal.hm-backups .bq-err {
   margin: 0 0 12px;
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
 }
 dialog.hm-modal.hm-backups .bq-err {
   color: var(--hm-err-text);
@@ -932,7 +1015,7 @@ dialog.hm-modal.hm-backups .bq-err {
 }
 .hm-backups .bq-ask {
   margin-right: auto;
-  font: 600 13px/18px var(--hm-font);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
 }
 
 /* ---- 表格 .table ---- */
@@ -955,7 +1038,7 @@ dialog.hm-modal.hm-backups .bq-err {
 .table {
   width: 100%;
   border-collapse: collapse;
-  font: 400 13px/1.2 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1.2 var(--hm-font);
 }
 .table th {
   position: sticky;
@@ -968,7 +1051,7 @@ dialog.hm-modal.hm-backups .bq-err {
   z-index: 2;
   text-align: left;
   padding: 8px 10px;
-  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
+  font: 500 var(--hm-fs-11)/14px var(--hm-font);
   letter-spacing: 0.02em;
   color: var(--hm-text-2);
   border-top: 1px solid var(--hm-line-strong);
@@ -1036,11 +1119,11 @@ tr.match-row:focus-visible > td:last-child {
   border-radius: var(--hm-radius-lg);
 }
 .metric .label {
-  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
+  font: 400 var(--hm-fs-11)/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 .metric .value {
-  font: 700 32px/36px var(--hm-font-num);
+  font: 700 var(--hm-fs-24)/36px var(--hm-font-num);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   margin-top: 4px;
@@ -1049,12 +1132,12 @@ tr.match-row:focus-visible > td:last-child {
   gap: 6px;
 }
 .metric .sub {
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
   margin-top: 2px;
 }
 .metric.mini .value {
-  font: 600 20px/24px var(--hm-font);
+  font: 600 var(--hm-fs-20)/24px var(--hm-font);
   letter-spacing: 0;
 }
 .metric .value.empty {
@@ -1081,7 +1164,7 @@ tr.match-row:focus-visible > td:last-child {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font: 400 12px/1 var(--hm-font);
+  font: 400 var(--hm-fs-12)/1 var(--hm-font);
   color: var(--hm-text-2);
   white-space: nowrap;
   overflow: hidden;
@@ -1116,7 +1199,7 @@ tr.match-row:focus-visible > td:last-child {
   border-top: 1px solid var(--hm-grid);
 }
 .chart .tick {
-  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font); /* 规范最小标注字号 11（UI-12）；中文主窗 12（UI10） */
+  font: 400 var(--hm-fs-11)/1 var(--hm-font); /* 规范最小标注字号 11（UI-12）；中文主窗 12（UI10） */
   color: var(--hm-text-3);
 }
 .chart .cols {
@@ -1127,7 +1210,7 @@ tr.match-row:focus-visible > td:last-child {
 .chart .legend {
   display: flex;
   gap: 12px;
-  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 400 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 .chart .legend i {
@@ -1159,11 +1242,11 @@ tr.match-row:focus-visible > td:last-child {
 }
 .empty-state .title {
   margin-top: 8px;
-  font: 600 14px/20px var(--hm-font);
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
   color: var(--hm-text);
 }
 .empty-state .desc {
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
 }
 .empty-state .btn-row {
   justify-content: center;
@@ -1216,7 +1299,7 @@ tr.match-row:focus-visible > td:last-child {
   height: 28px;
   padding: 0 8px;
   border-radius: 4px;
-  font: 400 13px/1 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1 var(--hm-font);
   cursor: pointer;
 }
 .menu .item:hover {
@@ -1254,12 +1337,12 @@ tr.match-row:focus-visible > td:last-child {
   /* 标签 ≤12 字不折行；长提示收缩（D2-17：「联网拉取环境统 / 计」孤字换行、开关跟着右移） */
   flex: none;
   white-space: nowrap;
-  font: 400 13px/18px var(--hm-font);
+  font: 400 var(--hm-fs-13)/18px var(--hm-font);
 }
 .setting-row .hnt {
   flex: 1;
   min-width: 0;
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-3);
 }
 .setting-row .ctl {
@@ -1281,7 +1364,7 @@ tr.match-row:focus-visible > td:last-child {
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
 }
 #set-data-backup-row .fb-check-row > input[type='checkbox'] {
@@ -1377,17 +1460,18 @@ tr.match-row:focus-visible > td:last-child {
 }
 .skin-card .name {
   margin-top: 6px;
-  font: 600 13px/18px var(--hm-font);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
 }
 .skin-card .desc {
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
 }
 .skin-preview {
-  width: 240px;
-  height: 140px;
+  width: 100%;
+  min-width: 0;
   border-radius: var(--hm-radius-md);
   border: 1px solid var(--hm-line);
+  background: var(--hm-base-elevated);
   overflow: hidden;
 }
 .color-dots {
@@ -1403,7 +1487,7 @@ tr.match-row:focus-visible > td:last-child {
 }
 #set-skin-json {
   font:
-    400 12px/1.5 ui-monospace,
+    400 var(--hm-fs-12)/1.5 ui-monospace,
     'SF Mono',
     Menlo,
     Consolas,
@@ -1412,28 +1496,32 @@ tr.match-row:focus-visible > td:last-child {
   width: 100%;
 }
 
-/* ---- 主窗卡牌行 .hm-cardrow 34px（共用 .row 规则，见 G 段；此处只设变量） ---- */
-.hm-cardrow,
-.deck-row {
+/* 主窗卡牌行尺寸；基础布局和状态在 tokens.css，deck-row 的卡图差异在 main.css。 */
+.hm-cardrow {
   --row-h: 34px;
   --gem-w: 28px;
 }
-.hm-cardrow .gem,
-.deck-row .gem {
-  font-size: 13px;
+.hm-cardrow .gem {
+  font-size: var(--hm-fs-13);
 }
-.hm-cardrow .name,
-.deck-row .name {
-  font-size: 13px;
+.hm-cardrow > .gem {
+  height: 26px;
+  width: 24px;
+  margin-left: 4px;
+  border-radius: 5px;
 }
-.hm-cardrow .cnt,
-.deck-row .cnt {
+.hm-cardrow > .gem.r-legendary::after {
+  display: none;
+}
+.hm-cardrow .name {
+  font-size: var(--hm-fs-13);
+}
+.hm-cardrow .cnt {
   height: 20px;
 }
-.hm-cardrow .pct,
-.deck-row .pct {
+.hm-cardrow .pct {
   width: 40px;
-  font-size: max(11px, var(--hm-fs-min-zh));
+  font-size: var(--hm-fs-11);
 }
 .hm-cardrow.two-line {
   --row-h: 44px;
@@ -1478,13 +1566,13 @@ tr.match-row:focus-visible > td:last-child {
   padding-bottom: 14px;
 }
 .decklib-name {
-  font: 600 14px/18px var(--hm-font);
+  font: 600 var(--hm-fs-14)/18px var(--hm-font);
 }
 .deck-sep {
   height: 20px;
   display: flex;
   align-items: center;
-  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
+  font: 600 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-2);
   border-top: 1px solid var(--hm-line);
   margin-top: 6px;
@@ -1520,6 +1608,7 @@ tr.match-row:focus-visible > td:last-child {
      accent 角标，与未选卡长得一样（R5A-UI18-01，同一次仿真里一并露出） */
   .range-wrap input[type='range'] {
     forced-color-adjust: none;
+    outline-color: CanvasText;
     background: linear-gradient(
       to right,
       Highlight 0 var(--fill, 50%),
