@@ -526,6 +526,14 @@ fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
 fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     let mut t = started(vec![card("D", 14, "MINION")]);
     t.deck.add(14, 2);
+    feed(
+        &mut t,
+        &[
+            zone(22, "", 1, "CREATED", "DECK"),
+            zone(23, "", 1, "DECK", "HAND"),
+        ],
+    );
+    let drawn = t.cs.my_cards_drawn;
     let mut generated = snap(zone(21, "D", 1, "CREATED", "HAND"));
     if let PowerEvent::Zone {
         creator_card_id, ..
@@ -533,8 +541,72 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     {
         *creator_card_id = Some("GEN".into());
     }
-    feed(&mut t, &[game_start(Some(true)), generated]);
+    feed(
+        &mut t,
+        &[
+            game_start(Some(true)),
+            generated,
+            snap(zone(22, "", 1, "CREATED", "HAND")),
+            snap(zone(23, "", 2, "CREATED", "DECK")),
+        ],
+    );
     assert_eq!(t.deck.get(14).map(|e| e.remaining), Some(2));
+    assert_eq!(
+        t.cs.my_cards_drawn,
+        drawn + 1,
+        "旧生成库牌算入手，新生成进手不伪作抽牌"
+    );
+    assert_eq!(t.cs.created.get("?"), Some(&0));
+    assert!(t.cs.my_hand_gained.contains_key(&21));
+    feed(&mut t, &[played(21, "D", 1, "PLAY")]);
+    assert_eq!(t.cs.my_not_in_deck_played, 1);
+
+    // 再重连：已扣过的未知生成牌回库，只恢复一个未知桶；跨owner的旧挂账不能被回库抹掉。
+    feed(
+        &mut t,
+        &[
+            game_start(Some(true)),
+            snap(zone(22, "", 1, "CREATED", "DECK")),
+            snap(zone(23, "", 2, "CREATED", "DECK")),
+            snap(zone(22, "", 1, "CREATED", "DECK")),
+        ],
+    );
+    assert_eq!(t.cs.created.get("?"), Some(&1));
+    assert!(!t.cs.my_deck_debited.contains(&22));
+    assert!(t.cs.pending_deck_exit.get(&23).is_some_and(|p| p.mine));
+    let stolen_reveal = PowerEvent::Reveal {
+        entity_id: 23,
+        card_id: "D".into(),
+        controller: 2,
+        zone: "DECK".into(),
+        premium: 0,
+        identity_changed: None,
+        creator_card_id: None,
+        creator_dbf_id: None,
+    };
+    feed(&mut t, &[stolen_reveal.clone(), stolen_reveal]);
+    assert_eq!(
+        t.deck.get(14).map(|e| e.remaining),
+        Some(1),
+        "晚揭示只结算旧owner一次"
+    );
+    assert!(!t.cs.pending_deck_exit.contains_key(&23));
+    assert_eq!(t.cs.created.get("?"), Some(&1));
+
+    // 再次离库仍隐藏，普通 PLAY 定义先移区才 Reveal(PLAY)，也必须按旧生成来源计数。
+    let mut lines = reconnect_head(3, 1);
+    lines.extend(snapshot_entity(22, "", "HAND", 1, "MINION"));
+    lines.push(after_snapshot());
+    lines.extend([
+        pw("BLOCK_START BlockType=PLAY Entity=[entityName=UNKNOWN ENTITY id=22 zone=HAND zonePos=1 cardId= player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1"),
+        pw("SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY id=22 zone=HAND zonePos=1 cardId= player=1] CardID=D"),
+        pw("    tag=ZONE value=PLAY"),
+        pw("BLOCK_END"),
+    ]);
+    feed(&mut t, &parse(&lines));
+    assert_eq!(t.cs.created.get("?"), Some(&0));
+    assert_eq!(t.cs.my_not_in_deck_played, 2);
+    assert_eq!(t.deck.get(14).map(|e| e.remaining), Some(1));
 }
 
 /// IR2-I2-02：同一路径经真实解析器——重连快照里墓地实体、场上实体、手牌逐个 `FULL_ENTITY`；
@@ -546,8 +618,14 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
         card("B", 12, "MINION"),
         card("C", 13, "MINION"),
         card("D", 14, "MINION"),
+        card("E", 15, "MINION"),
+        card("F", 16, "MINION"),
     ]);
-    t.deck.add(14, 1);
+    t.deck.add(11, 2);
+    t.deck.add(13, 1);
+    t.deck.add(14, 2);
+    t.deck.add(15, 2);
+    t.deck.add(16, 1);
     feed(
         &mut t,
         &[
@@ -555,22 +633,81 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
             zone(61, "C", 2, "CREATED", "PLAY"),
             zone(50, "", 2, "HAND", "SECRET"),
             zone(80, "A", 1, "DECK", "HAND"),
+            zone(90, "A", 2, "DECK", "HAND"),
+            zone(91, "A", 2, "DECK", "HAND"),
+            zone(92, "A", 1, "CREATED", "DECK"),
+            zone(93, "A", 1, "CREATED", "DECK"),
+            zone(94, "", 1, "CREATED", "DECK"),
+            zone(95, "", 1, "CREATED", "DECK"),
+            // 原始库牌与生成库牌在断线期间离库：快照区域不携带 from:DECK。
+            zone(96, "A", 1, "DECK", "HAND"),
+            zone(96, "A", 1, "HAND", "DECK"),
+            zone(97, "D", 1, "DECK", "HAND"),
+            zone(97, "D", 1, "HAND", "DECK"),
+            zone(98, "E", 1, "DECK", "HAND"),
+            zone(98, "E", 1, "HAND", "DECK"),
+            zone(99, "C", 1, "DECK", "HAND"),
+            zone(100, "A", 1, "CREATED", "DECK"),
+            zone(101, "A", 1, "CREATED", "DECK"),
+            zone(102, "A", 1, "CREATED", "DECK"),
+            zone(103, "E", 2, "DECK", "HAND"),
+            zone(103, "E", 2, "HAND", "DECK"),
+            zone(104, "F", 1, "DECK", "HAND"),
+            zone(106, "C", 2, "DECK", "HAND"),
+            PowerEvent::Joust {
+                entity_id: 105,
+                card_id: "E".into(),
+                controller: 1,
+                zone: "DECK".into(),
+            },
+            PowerEvent::Reveal {
+                entity_id: 80,
+                card_id: "B".into(),
+                controller: 1,
+                zone: "HAND".into(),
+                premium: 0,
+                identity_changed: Some(true),
+                creator_dbf_id: None,
+                creator_card_id: None,
+            },
         ],
     );
     let drawn = t.cs.my_cards_drawn;
+    let mut changed_hand = t.cs.opp_hand[&90].clone();
+    changed_hand.card_id = Some("B".into());
+    let hidden_hand = t.cs.opp_hand[&91].clone();
     let mut lines = reconnect_head(9, 2);
     lines.extend(snapshot_entity(60, "B", "GRAVEYARD", 2, "MINION"));
     lines.extend(snapshot_entity(61, "C", "PLAY", 2, "MINION"));
-    lines.extend(snapshot_entity(80, "A", "HAND", 1, "MINION"));
+    lines.extend(snapshot_entity(80, "", "HAND", 1, "MINION"));
     lines.extend(snapshot_entity(81, "D", "HAND", 1, "MINION"));
+    lines.extend(snapshot_entity(90, "B", "HAND", 2, "MINION"));
+    lines.extend(snapshot_entity(91, "", "HAND", 2, "MINION"));
+    lines.extend(snapshot_entity(92, "B", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(93, "", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(94, "B", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(95, "", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(96, "A", "PLAY", 1, "MINION"));
+    lines.extend(snapshot_entity(97, "D", "GRAVEYARD", 1, "MINION"));
+    lines.extend(snapshot_entity(98, "B", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(99, "", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(100, "A", "HAND", 1, "MINION"));
+    lines.push(pw("    tag=CREATOR_DBID value=11"));
+    lines.extend(snapshot_entity(101, "A", "PLAY", 1, "MINION"));
+    lines.extend(snapshot_entity(102, "A", "GRAVEYARD", 1, "MINION"));
+    lines.extend(snapshot_entity(103, "E", "HAND", 1, "MINION"));
+    lines.extend(snapshot_entity(104, "F", "DECK", 2, "MINION"));
+    lines.extend(snapshot_entity(106, "C", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(105, "E", "HAND", 1, "MINION"));
+    lines.push(pw("    tag=CREATOR_DBID value=11"));
     lines.push(after_snapshot());
     let evs = parse(&lines);
     feed(&mut t, &evs);
     assert!(!t.cs.game.my_turn, "断线期间我方回合已结束");
     assert_eq!(
         t.cs.minions_in_play.keys().copied().collect::<Vec<_>>(),
-        vec![61],
-        "场上只剩快照里在场的 C"
+        vec![61, 96, 101],
+        "场上以快照为准，已有 C 与断线期间上场的两张 A"
     );
     assert!(t.cs.active_secrets.is_empty(), "已触发的奥秘不留幽灵");
     assert_eq!(died(&t, false, "B"), 1, "B 断线期间阵亡");
@@ -579,8 +716,98 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
         Some(0),
         "断线期间抽到的 D 补扣"
     );
-    assert_eq!(t.cs.my_cards_drawn, drawn + 1);
+    assert_eq!(
+        t.cs.my_cards_drawn,
+        drawn + 3,
+        "新抽 D、旧库生成 A、拼点已知 E 算抽牌，对手来源 E 不算"
+    );
+    assert_eq!(
+        t.cs.my_hand.get(&80).map(String::as_str),
+        Some("B"),
+        "空快照保留变形后的最新已知身份"
+    );
+    assert_eq!(
+        t.deck.get(13).map(|e| e.remaining),
+        Some(1),
+        "隐藏身份原牌回库只归还一次"
+    );
+    assert_eq!(
+        t.deck.get(15).map(|e| e.remaining),
+        Some(0),
+        "库中原牌变形与已知库牌离开各扣一张 E，对手来源 E 不扣我方"
+    );
+    assert_eq!(
+        t.deck.get(16).map(|e| e.remaining),
+        Some(0),
+        "转对手库的原 F 从我方库结算"
+    );
+    assert!(
+        t.cs.opp_deck_generated.contains(&104),
+        "原先已在我手的来源转对手库仍非对手初始牌"
+    );
+    assert!(t.cs.my_deck_generated.contains(&106));
+    assert_eq!(
+        t.cs.created.get("C"),
+        Some(&1),
+        "原先已在对手手中的来源进入我库仍记生成桶"
+    );
+    assert!(
+        t.cs.my_deck_model_tainted,
+        "已知原牌在库中变形沿既有降级口径"
+    );
+    assert!(t.cs.my_hand_gained.contains_key(&100) && t.cs.my_hand_gained.contains_key(&103));
+    assert!(t.cs.my_played.is_empty(), "快照不补造未观察的出牌");
+    assert_eq!(t.cs.my_minions_died, 0, "旧库牌重放到墓地不等于观察到阵亡");
     assert!(t.cs.my_hand.contains_key(&80) && t.cs.my_hand.contains_key(&81));
+    assert_eq!(
+        t.cs.opp_hand.get(&90),
+        Some(&changed_hand),
+        "快照的新身份覆盖旧身份，其余来源记录保留"
+    );
+    assert_eq!(
+        t.cs.opp_hand.get(&91),
+        Some(&hidden_hand),
+        "隐藏快照不抹去已有身份"
+    );
+    assert_eq!(
+        t.cs.created.get("A"),
+        Some(&1),
+        "只替换库中已变形实体，隐藏实体仍保留原身份"
+    );
+    assert_eq!(t.cs.created.get("B"), Some(&3));
+    assert_eq!(
+        t.cs.created.get("?"),
+        Some(&1),
+        "只将已揭示的未知生成牌转正，隐藏快照仍保留未知桶"
+    );
+    assert_eq!(t.cs.my_deck_origin.get(&92).map(String::as_str), Some("B"));
+    feed(
+        &mut t,
+        &[
+            snap(zone(92, "B", 1, "CREATED", "DECK")),
+            snap(zone(94, "B", 1, "CREATED", "DECK")),
+        ],
+    );
+    assert_eq!(t.cs.created.get("B"), Some(&3), "重复重放不重复入账");
+    feed(
+        &mut t,
+        &[
+            zone(92, "B", 1, "DECK", "HAND"),
+            zone(94, "B", 1, "DECK", "HAND"),
+        ],
+    );
+    assert_eq!(
+        t.cs.created.get("B"),
+        Some(&1),
+        "抽到仅扣对应两张新身份桶，库内变形那张仍在"
+    );
+    assert_eq!(t.cs.created.get("A"), Some(&1));
+    assert_eq!(t.cs.created.get("?"), Some(&1));
+    assert_eq!(
+        t.deck.get(11).map(|e| e.remaining),
+        Some(0),
+        "原 A 断线期间已离库，抽取生成牌不再扣初始卡组条目"
+    );
 }
 
 /* ─────────────── IR2-I2-04：离场后重连保留对手奥秘的自动排除 ─────────────── */

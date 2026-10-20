@@ -25,6 +25,8 @@
 //! 天然没有 32 位截断问题，范围检查仍按 TS 的 `MAX_VARINT` 口径显式做。
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::sync::OnceLock;
 
 /* ───────────────────────── 解析安全上限（照抄 TS） ───────────────────────── */
 
@@ -276,7 +278,18 @@ impl VarintWriter {
 
 /* ──────────────────────────────── 解码 ──────────────────────────────── */
 
-/// 解码卡组码。文本先 `trim`，再走 base64 形状 / 规范性校验，最后逐段读 varint。
+/// 分享渠道可能插入不可见的 Unicode 格式控制字符；只去掉 Cf，保留其余非法字符的报错。
+fn strip_format_characters(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        return Cow::Borrowed(text);
+    }
+    static FORMAT_CHARACTERS: OnceLock<regex::Regex> = OnceLock::new();
+    FORMAT_CHARACTERS
+        .get_or_init(|| regex::Regex::new(r"\p{Cf}").expect("Unicode format category"))
+        .replace_all(text, "")
+}
+
+/// 解码卡组码。去掉格式控制字符并 `trim`，再校验 base64 和逐段读 varint。
 ///
 /// # Errors
 /// 见 [`DeckstringError`]；每个变体对应 TS 的一条 `throw`。
@@ -285,6 +298,7 @@ pub fn decode_deckstring(code: &str) -> Result<DeckDefinition> {
     if code.encode_utf16().count() > MAX_DECKSTRING_CHARS {
         return Err(DeckstringError::TooLong);
     }
+    let code = strip_format_characters(code);
     let cleaned = code.trim();
     let cleaned_len = cleaned.encode_utf16().count();
     if cleaned_len == 0
@@ -621,7 +635,8 @@ pub fn extract_deckstring(text: &str) -> Option<String> {
         return None;
     }
     for line in text.split('\n') {
-        let t = line.strip_suffix('\r').unwrap_or(line).trim();
+        let line = strip_format_characters(line);
+        let t = line.trim();
         if t.is_empty() || t.starts_with('#') {
             continue;
         }

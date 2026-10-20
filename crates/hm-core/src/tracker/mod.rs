@@ -1595,10 +1595,32 @@ impl Tracker {
         let mut mine: Vec<EffectVM> = Vec::new();
         let mut opp: Vec<EffectVM> = Vec::new();
         for e in self.cs.effects.values() {
-            let card = self.cards.get(&e.card_id);
+            if e.controller <= 0 {
+                continue;
+            }
+            let permanent = (e.kind == crate::types::EffectKind::Permanent)
+                .then(|| self.rules.player_effect_of(&e.card_id))
+                .flatten();
+            let display_id = permanent.map_or(e.card_id.as_str(), |rule| rule.card_id.as_str());
+            let card = self.cards.get(display_id);
+            let list = if e.controller == self.cs.my_player_id {
+                &mut mine
+            } else {
+                &mut opp
+            };
+            if let Some(rule) = permanent {
+                if let Some(existing) = list.iter_mut().find(|row| {
+                    row.kind == crate::types::EffectKind::Permanent && row.card_id == display_id
+                }) {
+                    if !rule.unique {
+                        existing.stacks = Some(existing.stacks.unwrap_or(1) + 1);
+                    }
+                    continue;
+                }
+            }
             let mut vm = EffectVM {
-                card_id: e.card_id.clone(),
-                name: card.map_or_else(|| e.card_id.clone(), |c| c.name.clone()),
+                card_id: display_id.to_owned(),
+                name: card.map_or_else(|| display_id.to_owned(), |c| c.name.clone()),
                 cost: card.map_or(0, |c| c.cost),
                 kind: e.kind,
                 ..EffectVM::default()
@@ -1624,11 +1646,7 @@ impl Tracker {
             }
             // WASM 批 4 O-02：武器「攻/剩余耐久」、任务达成
             crate::opp_panel::decorate_effect(&mut vm);
-            if e.controller == self.cs.my_player_id {
-                mine.push(vm);
-            } else {
-                opp.push(vm);
-            }
+            list.push(vm);
         }
         let sort = |list: &mut Vec<EffectVM>| {
             list.sort_by(|a, b| {

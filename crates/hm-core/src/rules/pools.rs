@@ -138,7 +138,7 @@ impl DrawPoolFilter {
     /// 复刻 TS 的 `{ ...filter, any: undefined, ...sub }`：父过滤器去掉 `any` 后，
     /// 被子过滤器里**出现过**的字段覆盖（JSON 里不存在的键不会覆盖父值）。
     #[must_use]
-    fn merged_with(&self, sub: &Self) -> Self {
+    pub(crate) fn merged_with(&self, sub: &Self) -> Self {
         Self {
             card_type: sub.card_type.clone().or_else(|| self.card_type.clone()),
             mechanic: sub.mechanic.clone().or_else(|| self.mechanic.clone()),

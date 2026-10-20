@@ -176,7 +176,7 @@ pub enum PowerEvent {
     /// `#[serde(tag = "type")]` 的内部标签枚举要先把整条记录缓冲成 `serde::__private::Content`
     /// 才能读出判别键，而缓冲后的 map 键是 `Content::String`，无法再按 `i64` 解读
     /// （报 `invalid type: string "1", expected i64`）。键的整数语义由调用方
-    /// `key.parse::<i64>()` 恢复，见 [`PowerEvent::count_of`]。
+    /// `key.parse::<i64>()` 恢复。
     Counts {
         hand: IndexMap<String, i64>,
         deck: IndexMap<String, i64>,
@@ -303,7 +303,7 @@ pub enum PowerEvent {
 /// 「同一次效果」在日志里就是同一个块：一次「洗入 3 张」是一个块里的 3 次 CREATED→DECK，
 /// 游戏按「次」计（B2-07）；谁的效果把牌洗进了谁的牌库，看块的发起方（CR-50）。
 /// 回溯（Rewind）的整局重置发生在 GAME_RESET 块内（B2-06，⏳ 真实日志）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ZoneBlockCtx {
     /// 最内层块的序号：解析器进程内单调递增，跨局不归零（客户端内重连时 tracker 的去重表不清）。
     /// `None` = 这次移动不在任何块里（开局发牌、调度等顶层行）。
@@ -314,7 +314,12 @@ pub struct ZoneBlockCtx {
     pub creator_controller: i64,
     /// 这次移动发生在 GAME_RESET 块内（回溯的整局重置）。
     pub in_game_reset: bool,
+    /// 当前公开 POWER / TRIGGER 效果的卡牌；用于 DECK→HAND 的抽牌来源，区别于 CREATOR。
+    pub draw_source_card_id: Option<String>,
 }
+
+/// 解析器在随从 PLAY 块内由累计资源标签算出的实际耗蓝增量；不是客户端 GameTag。
+pub const MINION_MANA_SPENT_TAG: &str = "HM_MINION_MANA_SPENT";
 
 /// `PowerEvent::Discover` 的一个候选（TS 的内联对象 `{ entityId, cardId }`）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -327,7 +332,8 @@ pub struct DiscoverChoice {
 impl PowerEvent {
     /// 从 [`PowerEvent::Counts`] 的一侧取某玩家的计数（把字符串键读回整数）。
     #[must_use]
-    pub fn count_of(map: &IndexMap<String, i64>, player_id: i64) -> Option<i64> {
+    #[cfg(test)]
+    fn count_of(map: &IndexMap<String, i64>, player_id: i64) -> Option<i64> {
         map.get(&player_id.to_string()).copied()
     }
 

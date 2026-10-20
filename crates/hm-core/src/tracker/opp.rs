@@ -277,6 +277,13 @@ impl Tracker {
                         .as_deref()
                         .and_then(|id| self.cards.get_by_alias(id))
                         .map(|c| c.name.clone()),
+                    drawer_card_id: self.cs.entity_drawers.get(&rec.entity_id).cloned(),
+                    drawer_name: self
+                        .cs
+                        .entity_drawers
+                        .get(&rec.entity_id)
+                        .and_then(|id| self.cards.get_by_alias(id))
+                        .map(|c| c.name.clone()),
                     turns_in_hand: (turns > 0).then_some(turns),
                     forged: self
                         .cs
@@ -360,7 +367,7 @@ impl Tracker {
             // 云端环境胜率读云统计分片，由宿主帧装配叠上（`hm_core::opp_panel::cloud_wr_of`）
             cloud_wr: None,
         });
-        let guess = match (&arch_hit, self.cs.opp_deck_imported) {
+        let mut guess = match (&arch_hit, self.cs.opp_deck_imported) {
             // WP-4A / F1-09：宿主给了逐张推测就用它（带概率，界面标「推测」）
             (Some(h), false) if !h.guess.is_empty() => Some(self.opp_guess_cards(&h.guess)),
             (Some(h), false) if !h.core.is_empty() => Some(
@@ -380,6 +387,19 @@ impl Tracker {
             ),
             _ => None,
         };
+        if !self.cs.opp_deck_imported {
+            let fabled = self.opp_fabled_guesses();
+            if !fabled.is_empty() {
+                let guesses = guess.get_or_insert_with(Vec::new);
+                for card in fabled {
+                    if let Some(existing) = guesses.iter_mut().find(|g| g.card_id == card.card_id) {
+                        *existing = card;
+                    } else {
+                        guesses.push(card);
+                    }
+                }
+            }
+        }
         let imported_remaining: i64 = deck.iter().map(|c| c.remaining).sum();
         let deck_model_reliable = self.cs.opp_deck_imported
             && !self.cs.opp_deck_model_tainted
@@ -408,6 +428,65 @@ impl Tracker {
             // 导入卡组行的概率列开关要读设置，由帧装配叠（`crate::deck_panel`，r14）
             odds_column: None,
         }
+    }
+
+    /// 从现有来源账本推导，重连沿用同一份证据，不另存第二套推测状态。
+    /// 生成牌不会证明整组在原始牌库；已公开成员不再预测（HDT eb19fab1）。
+    fn opp_fabled_guesses(&self) -> Vec<OppGuessCardVM> {
+        use indexmap::IndexSet;
+        let mut original: IndexSet<&str> = self
+            .cs
+            .opp_deck_origin
+            .iter()
+            .filter(|(eid, _)| !self.cs.opp_deck_generated.contains(*eid))
+            .map(|(_, id)| id.as_str())
+            .collect();
+        original.extend(
+            self.cs
+                .opp_deck_known
+                .iter()
+                .filter(|(eid, _)| !self.cs.opp_deck_generated.contains(*eid))
+                .map(|(_, c)| c.card_id.as_str()),
+        );
+        original.extend(
+            self.cs
+                .opp_hand
+                .values()
+                .filter(|c| {
+                    c.origin != crate::types::OppHandOrigin::Created
+                        && c.creator_card_id.is_none()
+                        && !self.cs.opp_deck_generated.contains(&c.entity_id)
+                })
+                .filter_map(|c| c.card_id.as_deref()),
+        );
+        let mut seen = original.clone();
+        seen.extend(self.cs.opp_deck_origin.values().map(String::as_str));
+        seen.extend(self.cs.opp_deck_known.values().map(|c| c.card_id.as_str()));
+        seen.extend(self.cs.opp_played.keys().map(String::as_str));
+        seen.extend(self.cs.opp_summoned.keys().map(String::as_str));
+        seen.extend(self.cs.opp_grave.keys().map(String::as_str));
+        seen.extend(
+            self.cs
+                .opp_hand
+                .values()
+                .filter_map(|c| c.card_id.as_deref()),
+        );
+        let next_mana = self.opp_next_turn_mana();
+        crate::rules::fabled::FABLED_GROUPS
+            .iter()
+            .filter(|group| group.iter().any(|id| original.contains(id)))
+            .flat_map(|group| group.iter().copied())
+            .filter(|id| !seen.contains(id))
+            .filter_map(|id| self.cards.get_by_alias(id))
+            .map(|card| OppGuessCardVM {
+                card_id: card.id.clone(),
+                name: card.name.clone(),
+                cost: card.cost,
+                fabled: Some(true),
+                unplayable: next_mana.is_some_and(|m| card.cost > m).then_some(true),
+                ..OppGuessCardVM::default()
+            })
+            .collect()
     }
 
     /// 逐张推测 → 视图（WP-4A / F1-09）。卡库查不到的非核心牌丢掉（多半是生成 / 衍生牌的 id）；

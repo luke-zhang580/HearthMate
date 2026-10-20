@@ -591,6 +591,21 @@ fn b2_14_imbue_synergy_lights_from_table() {
     t.deck.add(115_000, 2);
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_imbue_synergy, Some(true));
+
+    // 发现来的灌注牌不属于初始卡组，进手即激活，打出离手后仍保留。
+    let mut gained = started(vec![], "HERO_01");
+    assert_eq!(gained.counters_vm().unwrap().my_imbue_synergy, Some(false));
+    feed(
+        &mut gained,
+        vec![zone(100, "EDR_852", 1, "CREATED", "HAND")],
+    );
+    assert!(gained.deck.is_empty());
+    assert_eq!(gained.counters_vm().unwrap().my_imbue_synergy, Some(true));
+    feed(&mut gained, vec![played(100, "EDR_852", 1, "PLAY")]);
+    assert!(gained.cs.my_hand.is_empty());
+    assert_eq!(gained.counters_vm().unwrap().my_imbue_synergy, Some(true));
+    gained.bg.bg_mode = true;
+    assert_eq!(gained.counters_vm().unwrap().my_imbue_synergy, Some(false));
 }
 
 /// 场上星舰零件（STARSHIP_PIECE）计数；已发射的星舰（STARSHIP）不是零件。
@@ -601,6 +616,8 @@ fn b2_14_starship_pieces_count_piece_mechanic() {
             minion("GDB_101", 301, &[], &["STARSHIP_PIECE"]),
             minion("GDB_102", 302, &[], &["STARSHIP_PIECE"]),
             minion("GDB_100t2", 303, &[], &["STARSHIP"]),
+            minion("BAR_074", 304, &[], &[]),
+            minion("BAR_075", 305, &[], &[]),
         ],
         "HERO_01",
     );
@@ -616,6 +633,29 @@ fn b2_14_starship_pieces_count_piece_mechanic() {
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_starship_pieces, 2);
     assert_eq!(vm.my_starship_synergy, Some(true), "卡组有零件即协同");
+
+    // 同一入场钩子给卡戈尔计召唤数：效果召唤、复活与手打均算，重复 / 快照不重计。
+    feed(
+        &mut t,
+        vec![
+            zone(20, "BAR_074", 1, "CREATED", "PLAY"),
+            zone(20, "BAR_074", 1, "CREATED", "PLAY"),
+            zone(20, "BAR_074", 1, "PLAY", "GRAVEYARD"),
+            zone(20, "BAR_074", 1, "GRAVEYARD", "PLAY"),
+            played(21, "BAR_075", 1, "PLAY"),
+            zone(30, "BAR_074", 2, "SETASIDE", "PLAY"),
+            with(
+                zone(31, "BAR_074", 2, "CREATED", "PLAY"),
+                "synthesizedSnapshot",
+                json!(true),
+            ),
+        ],
+    );
+    let vm = t.counters_vm().unwrap();
+    assert_eq!(vm.my_watch_post, 3);
+    assert_eq!(vm.opp_watch_post, 1);
+    assert_eq!(t.cs.my_played.get("BAR_075"), Some(&1));
+    assert!(!t.cs.my_played.contains_key("BAR_074"));
 }
 
 /// 解析器：灌注计数的数值写法 3527（HDT 按数值读）同 IMBUES_THIS_GAME。

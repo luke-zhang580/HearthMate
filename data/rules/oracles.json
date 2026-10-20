@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.oracles/1",
-  "gameBuild": "244584",
+  "gameBuild": "255026",
   "generatedAt": "2026-09-19",
-  "src": "HSJSON enUS cards.json",
-  "verified": "2026-09-09",
+  "src": "HSJSON 255026 enUS cards.json; 10 card texts and held-spell caps reviewed 2026-10-18",
+  "verified": "2026-10-18",
   "rules": {
     "GIL_598": "tess",
     "AV_405": "tess",

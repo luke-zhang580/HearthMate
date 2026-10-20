@@ -102,6 +102,7 @@ pub fn effect_kind_order(kind: EffectKind) -> i64 {
         EffectKind::Weapon => 0,
         EffectKind::Quest => 1,
         EffectKind::Location => 2,
+        EffectKind::Permanent => 3,
     }
 }
 

@@ -224,6 +224,18 @@ impl Tracker {
             mulligan: self.mulligan_record(),
             ..MatchRecord::default()
         };
+        // 保留日志中真实英雄身份；新皮肤暂缺职业时，后续卡库更新可据此只补缺职业。
+        if !self.bg.bg_mode {
+            for (key, player_id) in [
+                ("myHero", self.cs.my_player_id),
+                ("oppHero", self.resolve_opp_pid(None)),
+            ] {
+                if let Some(hero) = self.cs.heroes.get(&player_id).filter(|id| !id.is_empty()) {
+                    rec.extra
+                        .insert(key.into(), serde_json::Value::String(hero.clone()));
+                }
+            }
+        }
         // WP-4A（F1-03）：结算写入对手原型——只对构筑 PvP，判定与历史离线回填同一个纯函数
         if !self.bg.bg_mode && crate::game_type::is_archetype_eligible(rec.game_type.as_deref()) {
             if let Some(db) = self.archetypes.as_ref() {
@@ -330,8 +342,13 @@ mod archetype_record_tests {
 
     #[test]
     fn constructed_record_carries_opp_archetype() {
-        let (t, calls) = tracker("GT_RANKED", &["A", "B"]);
+        let (mut t, calls) = tracker("GT_RANKED", &["A", "B"]);
+        t.cs.my_player_id = 1;
+        t.cs.heroes.insert(1, "NEW_MAGE_SKIN".into());
+        t.cs.heroes.insert(2, "NEW_ROGUE_SKIN".into());
         let rec = t.build_match_record("WON", 9, Some(1), Some(60));
+        assert_eq!(rec.extra["myHero"], "NEW_MAGE_SKIN");
+        assert_eq!(rec.extra["oppHero"], "NEW_ROGUE_SKIN");
         let arch = rec.opp_archetype.expect("构筑局写入原型");
         assert_eq!(arch.id, "face");
         assert_eq!(arch.cloud_id, Some(815));
@@ -872,4 +889,17 @@ mod session_tests {
             "单人墙仍是 8 档"
         );
     }
+}
+
+/// 已发布的会话战绩行；不包含备注、回放与持久化扩展字段。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRow {
+    pub ts: i64,
+    pub result: String,
+    pub bg_place: Option<i64>,
+    pub bg_rating: Option<i64>,
+    /// 战棋 Duo 局（B3-11：今日摘要按单人 / Duo 分桶）
+    pub duo: bool,
+    /// 战棋局（单人或 Duo；IR-H2-04：今日胜负 / 连胜不数战棋）
+    pub battlegrounds: bool,
 }

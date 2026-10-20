@@ -670,6 +670,21 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_cthun_abilities_synergy, c.opp_cthun_abilities_synergy),
             |v| format!("{v}/4"),
         ),
+        C::DeathrattleSummons => card_counter(
+            x,
+            s.n_opt(c.my_deathrattle_summons, c.opp_deathrattle_summons),
+            s.on(
+                c.my_deathrattle_summons_synergy,
+                c.opp_deathrattle_summons_synergy,
+            ),
+            plain,
+        ),
+        C::MinionMana => card_counter(
+            x,
+            s.n_opt(c.my_minion_mana, c.opp_minion_mana),
+            s.on(c.my_minion_mana_synergy, c.opp_minion_mana_synergy),
+            |v| format!("{v}/30"),
+        ),
     }
 }
 
@@ -1212,7 +1227,13 @@ mod tests {
         let dict = [("race.BEAST", "野兽"), ("school.FIRE", "火焰")];
         // 没有协同、字段全缺省：auto 下三枚都不出
         let b = Fx::new().badges();
-        for id in [C::Herald, C::Kindred, C::Rafaam] {
+        for id in [
+            C::Herald,
+            C::Kindred,
+            C::Rafaam,
+            C::DeathrattleSummons,
+            C::MinionMana,
+        ] {
             assert!(find(&b, id, MINE).is_none(), "{id:?} 无协同不该自动出现");
         }
 
@@ -1224,21 +1245,31 @@ mod tests {
         fx.counters.my_kindred_synergy = Some(true);
         fx.counters.my_rafaam = Some(3);
         fx.counters.my_rafaam_synergy = Some(true);
+        fx.counters.my_deathrattle_summons = Some(4);
+        fx.counters.my_deathrattle_summons_synergy = Some(true);
+        fx.counters.my_minion_mana = Some(30);
+        fx.counters.my_minion_mana_synergy = Some(true);
         let b = fx.badges();
         assert_eq!(mine_text(&b, C::Herald), "2");
         let kindred = find(&b, C::Kindred, MINE).expect("延系");
         assert_eq!(render(&kindred.text, &dict), "野兽 火焰");
         assert_eq!(mine_text(&b, C::Rafaam), "3/9");
+        assert_eq!(mine_text(&b, C::DeathrattleSummons), "4");
+        assert_eq!(mine_text(&b, C::MinionMana), "30/30");
 
         // Always 模式下字段缺省：显示 0，不抛
         let b = Fx::new()
             .mode(C::Herald, CounterVis::Always, CounterVis::Auto)
             .mode(C::Kindred, CounterVis::Always, CounterVis::Auto)
             .mode(C::Rafaam, CounterVis::Always, CounterVis::Auto)
+            .mode(C::DeathrattleSummons, CounterVis::Always, CounterVis::Auto)
+            .mode(C::MinionMana, CounterVis::Always, CounterVis::Auto)
             .badges();
         assert_eq!(mine_text(&b, C::Herald), "0");
         assert_eq!(mine_text(&b, C::Kindred), "0");
         assert_eq!(mine_text(&b, C::Rafaam), "0/9");
+        assert_eq!(mine_text(&b, C::DeathrattleSummons), "0");
+        assert_eq!(mine_text(&b, C::MinionMana), "0/30");
     }
 
     /* ───────────── overlayR7Dom.test.ts「IR2-F-13」：默认最多 6 枚 ───────────── */
@@ -1663,7 +1694,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 58);
+        assert_eq!(s.counter_modes.len(), 60);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

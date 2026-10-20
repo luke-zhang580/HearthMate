@@ -31,10 +31,7 @@
 //! | `copies_from_opponent` | `deck_affect()` 的同名查询（`copiedFromOpponentCreators`，IR-A2-06-r1 / r2） |
 //! | `sideboard_kind` / `deck_taint_on_play` / `deck_consumed_at_start` | [`RuleSet::sideboard_kind`] / `deck_model()` 的同名查询 |
 //!
-//! 四个默认方法（`ids_touch_counter` / `count_played_against` / `count_died_against` /
-//! `libram_reduction_total`）**不覆盖**：它们在 trait 里就是按
-//! `counter_table_contains` / `libram_reduction_on_*` 折叠的，与
-//! `special_counters` 里的同名自由函数逐行等价，覆盖只会多一条要对齐的路径。
+//! 计数运算统一由 `RulesProvider` 的默认方法执行，规则层只提供表与每张牌的减费值。
 //!
 //! # `SecretTriggerCtx` 的形状对齐
 //!
@@ -175,6 +172,10 @@ fn libram_per(table: &[(&str, i64)], card_id: &str) -> Option<i64> {
 }
 
 impl RulesProvider for RuleSet {
+    fn assemble(&self) -> Option<&super::assemble::AssembleTables> {
+        Some(RuleSet::assemble(self))
+    }
+
     fn oracle_base_id(&self, card_id: &str) -> String {
         super::oracles::oracle_base_id(card_id).to_owned()
     }
@@ -255,6 +256,10 @@ impl RulesProvider for RuleSet {
 
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         RuleSet::deck_affect_of(self, card_id)
+    }
+
+    fn player_effect_of(&self, card_id: &str) -> Option<&super::deck_affect::PlayerEffectRule> {
+        self.deck_affect().player_effect_of(card_id)
     }
 
     fn copies_from_opponent(&self, creator_card_id: &str) -> bool {
@@ -392,6 +397,16 @@ mod tests {
             p.counter_table_contains(CounterTable::LibramCards, "BT_025"),
             "圣契表应含 BT_025"
         );
+        // 时光之穴重印沿用青玉机制；部分仅 referencedTags 提到 JADE_GOLEM，须由表识别。
+        for id in [
+            "WON_067", "WON_070", "WON_082", "WON_084", "WON_118", "WON_303",
+        ] {
+            assert!(
+                p.ids_touch_counter(&[id], CounterTable::JadeCounterCards),
+                "仅带 {id} 也应启用青玉协同计数器"
+            );
+        }
+        assert!(!p.ids_touch_counter(&["HERO_03by"], CounterTable::JadeCounterCards));
         assert_eq!(p.libram_reduction_on_play("CORE_BT_026"), Some(2));
         assert_eq!(p.libram_reduction_on_death("GDB_726"), Some(1));
         assert!(p.player_counter_tag("CORPSES").is_some());

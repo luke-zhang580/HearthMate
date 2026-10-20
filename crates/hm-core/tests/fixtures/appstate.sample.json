@@ -251,6 +251,14 @@
       "cthunAbilities": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "deathrattleSummons": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "minionMana": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -344,6 +352,7 @@
     "clipboardNotify": true,
     "checkUpdates": false,
     "recordFriendlyMatches": true,
+    "saveReplaySnippets": true,
     "extraWindows": false,
     "extraWinDeckBounds": {
       "x": -1,
@@ -402,15 +411,15 @@
       "x": -1,
       "y": -1
     },
-    "skinPreset": "slate",
-    "skinBase": "dark",
+    "skinPreset": "linked",
+    "skinBase": "light",
     "skinBgMode": "color",
-    "skinBgColor": "#151517",
+    "skinBgColor": "#f4f3ef",
     "skinBgImage": "",
     "skinBgMask": 0.55,
     "skinBgBlur": 6,
     "skinBgFit": "cover",
-    "skinAccent": "#3b8de0",
+    "skinAccent": "#3568d4",
     "skinClassScheme": "wow",
     "skinSemanticScheme": "default",
     "skinAdvancedJson": "{}",
@@ -711,6 +720,7 @@
     }
   },
   "cardsDb": {
+    "revision": 1,
     "status": "ready",
     "locale": "zhCN",
     "count": 5123,
@@ -1173,6 +1183,8 @@
         "creatorCardId": "EX1_050",
         "creatorName": "兽群呼唤",
         "turnsInHand": 2,
+        "drawerCardId": "TOY_376",
+        "drawerName": "Watercolor Artist",
         "forged": true,
         "stolen": false,
         "possibleCards": [
@@ -1291,7 +1303,8 @@
         "prob": 0.62,
         "core": true,
         "unplayable": false,
-        "probPct": "62.0%"
+        "probPct": "62.0%",
+        "fabled": true
       }
     ],
     "history": {
@@ -1931,7 +1944,15 @@
     "myCthunAbilities": 205,
     "oppCthunAbilities": 206,
     "myCthunAbilitiesSynergy": false,
-    "oppCthunAbilitiesSynergy": true
+    "oppCthunAbilitiesSynergy": true,
+    "myDeathrattleSummons": 209,
+    "oppDeathrattleSummons": 210,
+    "myMinionMana": 211,
+    "oppMinionMana": 212,
+    "myDeathrattleSummonsSynergy": false,
+    "oppDeathrattleSummonsSynergy": true,
+    "myMinionManaSynergy": false,
+    "oppMinionManaSynergy": true
   },
   "effects": {
     "mine": [
@@ -1940,6 +1961,7 @@
         "name": "灰烬使者",
         "cost": 5,
         "kind": "weapon",
+        "stacks": 2,
         "progress": 1,
         "total": 3,
         "durability": 5,
@@ -1984,6 +2006,7 @@
         "name": "武器",
         "cost": 3,
         "kind": "weapon",
+        "stacks": 3,
         "progress": 2,
         "total": 4,
         "durability": 1,
@@ -2061,6 +2084,8 @@
     ]
   },
   "bg": {
+    "deityAtk": 8,
+    "deityHealth": 12,
     "heroes": [
       {
         "heroCardId": "TB_BaconShop_HERO_01",

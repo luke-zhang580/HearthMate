@@ -1,9 +1,6 @@
 //! 战棋会话操作（`archive/electron-ts:src/main/trackerBg.ts` 的 `BgOps`，去模拟）。
 //!
-//! TS 侧 `BgOps` 只负责「读写 Tracker 的 bg/cs 会话块」，而战棋事件的分派散在
-//! `trackerCs.onZone/onEntityTag/onPlayerTag/onControlChange/onReveal/onAttack` 与
-//! `tracker.onGameMeta/onPlayerTeam/onTurn` 里。Rust 侧把这些分支**全部收进**
-//! [`BgOps::handle_game_event`]：战棋状态机因此只有一个入口，tracker 不必再抄一遍。
+//! 生产事件统一由 `Tracker` 分派，经 `bg::tracker_bridge` 调用本模块的领域操作。
 //!
 //! 调用方要保证的时序（与 `trackerCs` 一致）：
 //!
@@ -41,7 +38,7 @@ use crate::bg::tribes::normalize_bg_race;
 use crate::cards_db::{BgCard, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PowerEvent;
-use crate::game_type::{is_battlegrounds_duo, is_battlegrounds_type};
+use crate::game_type::is_battlegrounds_duo;
 use crate::types::{
     BgBoardCardVM, BgCardRefVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroVM, BgHpCurvePointVM, BgPoolVM,
     BgTierUpVM, BgVM, CardLiteVM,
@@ -181,8 +178,6 @@ impl BgOps {
     ///
     /// `Drop` 守卫保证换回：即便 `f` 恐慌，调用方的会话也不会被留在本结构里。
     ///
-    /// 不经本方法直接调 `BgOps::*` 时（如 `crates/hm-golden/tests/bg_vm.rs` 的独立
-    /// 重放），本结构仍是自己那份会话的主人，语义不变。
     pub fn with_session<'a, R>(
         &'a mut self,
         session: &'a mut BgSession,
@@ -207,7 +202,8 @@ impl BgOps {
 
     /// 可写访问会话。改动 `bg_pool_seen` 之后必须调用 [`Self::bump_pool_seen_rev`]，
     /// 否则随从池 VM 会命中旧缓存。
-    pub fn session_mut(&mut self) -> &mut BgSession {
+    #[cfg(test)]
+    pub(crate) fn session_mut(&mut self) -> &mut BgSession {
         &mut self.session
     }
 
@@ -228,66 +224,6 @@ impl BgOps {
         self.ench_idx = EnchIndex::default();
         self.pool_cache = None;
         self.bump_pool_seen_rev();
-    }
-
-    /* ═════════════════════ 事件入口 ═════════════════════ */
-
-    /// 战棋状态机的唯一事件入口。
-    ///
-    /// 覆盖 `trackerCs` / `tracker` 里所有会写 `bg.*` 的分支；构筑专属分支（牌库模型、
-    /// 奥秘、墓地、计数器…）不在这里。
-    pub fn handle_game_event(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
-        match ev {
-            PowerEvent::GameStart { reconnect, .. } => {
-                // 客户端内断线重连（L2）：同一局重打 CREATE_GAME，模型必须原样保留
-                if reconnect.unwrap_or(false) && ctx.in_game {
-                    return;
-                }
-                self.reset_after_game();
-            }
-            PowerEvent::GameMeta { game_type, .. } => {
-                if is_battlegrounds_type(game_type.as_deref()) {
-                    self.session.bg_mode = true;
-                }
-            }
-            PowerEvent::PlayerTeam { player_id, team_id } => {
-                self.on_player_team(*player_id, *team_id, ctx);
-            }
-            PowerEvent::Turn { turn, .. } => {
-                // tracker 在调用 bg 之前已把 game.turn 改成 ev.turn；这里就地对齐，
-                // 不让调用方的更新顺序变成隐式契约。
-                let ctx = BgContext {
-                    turn: *turn,
-                    ..*ctx
-                };
-                self.on_bg_turn(&ctx);
-            }
-            PowerEvent::Zone { .. } => self.on_zone(ev, ctx),
-            PowerEvent::ControlChange { .. } => self.on_control_change(ev, ctx),
-            PowerEvent::Reveal { .. } => self.on_reveal(ev, ctx),
-            PowerEvent::EntityTag { .. } => self.on_entity_tag(ev, ctx),
-            PowerEvent::PlayerTag {
-                player_id,
-                tag,
-                value,
-            } => self.on_player_tag(*player_id, tag, *value),
-            PowerEvent::Attack { .. } => self.on_bg_attack(ctx),
-            PowerEvent::Discover { .. } => self.note_bg_offer(ev, ctx),
-            PowerEvent::DiscoverEnd { choice_id } => self.note_bg_offer_end(*choice_id),
-            _ => {}
-        }
-    }
-
-    fn on_player_team(&mut self, player_id: i64, team_id: i64, ctx: &BgContext<'_>) {
-        // 战棋 Duo 队伍归属；与 localPlayer 解析无关，立即入表（不进 pending 缓冲）
-        let previous = self.session.bg_team_by_pid.insert(player_id, team_id);
-        // TEAM_ID 可能晚于首攻冻结盘；冻结盘仍按 playerId 保留，补齐关系后立即重建四盘输入
-        if previous != Some(team_id)
-            && self.session.bg_board_frozen
-            && is_battlegrounds_duo(ctx.game_type)
-        {
-            self.complete_frozen_duo_team_boards(ctx);
-        }
     }
 
     /// 回合事件（B3-03）：战棋的阶段按 GameEntity `TURN` 的奇偶判定——奇数是商店、偶数是战斗
@@ -375,83 +311,18 @@ impl BgOps {
             "BACON_BLOODGEMBUFFHEALTHVALUE" => {
                 self.session.bg_blood_gem_health.insert(player_id, value);
             }
+            // HDT BgCounters/DeitySizeCounter.cs @ 555499e；玩家实体给总身材。
+            "BACON_OLD_GOD_ATTACK" => {
+                self.session.bg_deity_atk.insert(player_id, value);
+            }
+            "BACON_OLD_GOD_HEALTH" => {
+                self.session.bg_deity_health.insert(player_id, value);
+            }
             _ => {}
         }
     }
 
-    /// 战棋会话字段是否仍需维护：战棋局，或 GameType 尚未到达（异常可能先于 GameType）。
-    fn bg_env_open(&self, ctx: &BgContext<'_>) -> bool {
-        self.session.bg_mode || ctx.game_type.is_none()
-    }
-
-    fn on_zone(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
-        let PowerEvent::Zone {
-            entity_id,
-            card_id,
-            controller,
-            from,
-            to,
-            premium,
-            card_type,
-            ..
-        } = ev
-        else {
-            return;
-        };
-        let explicit_type = explicit_card_type(card_type.as_deref());
-        if self.bg_env_open(ctx) {
-            if *premium > 0 {
-                self.session.bg_premium_entities.insert(*entity_id);
-            } else {
-                self.session.bg_premium_entities.shift_remove(entity_id);
-            }
-            if self.session.bg_mode && *controller == ctx.my_player_id && to == "HAND" {
-                if let Some(t) = explicit_type {
-                    self.session.bg_hand_types.insert(*entity_id, t.to_string());
-                }
-            } else if from == "HAND" {
-                self.session.bg_hand_types.shift_remove(entity_id);
-            }
-        }
-        if self.session.bg_mode {
-            self.track_bg_zone(ev, ctx);
-        }
-        // 环境信息：异常可能出现在 GameType 之前，故 GameType 未知时也扫；已知构筑则跳过（T-23）
-        if self.bg_env_open(ctx) {
-            self.track_bg_env_zone(
-                *entity_id,
-                card_id,
-                *controller,
-                to,
-                card_type.as_deref(),
-                ctx,
-            );
-        }
-    }
-
-    fn on_reveal(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
-        let PowerEvent::Reveal {
-            entity_id,
-            card_id,
-            premium,
-            ..
-        } = ev
-        else {
-            return;
-        };
-        self.note_bg_dark_gift(card_id, ctx);
-        if *premium > 0 {
-            self.session.bg_premium_entities.insert(*entity_id);
-        } else {
-            self.session.bg_premium_entities.shift_remove(entity_id);
-        }
-        self.apply_bg_reveal(ev, ctx);
-    }
-
-    /// 揭示事件的战棋分支（tracker 的 `onReveal` 经 `bg_api::BgOps::on_bg_reveal` 调到这里，
-    /// 与本模块的 [`Self::handle_game_event`] 共用一份实现）。
-    ///
-    /// 噩梦礼品与金色实体表由调用方先处理（tracker 在揭示事件的公共前段做）。
+    /// 揭示事件的战棋分支；噩梦礼品与金色实体表由 Tracker 的公共前段处理。
     pub fn apply_bg_reveal(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
         let PowerEvent::Reveal {
             entity_id,
@@ -546,137 +417,6 @@ impl BgOps {
             }
         }
         self.refresh_bg_triples_near(ctx);
-    }
-
-    fn on_control_change(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
-        let PowerEvent::ControlChange {
-            entity_id,
-            card_id,
-            from_controller,
-            to_controller,
-            zone,
-        } = ev
-        else {
-            return;
-        };
-        if !self.session.bg_mode || zone != "PLAY" {
-            return;
-        }
-        let to_me = *to_controller == ctx.my_player_id;
-        let from_me = *from_controller == ctx.my_player_id;
-        let is_duo = is_battlegrounds_duo(ctx.game_type);
-        let mine_before_move = self.session.bg_my_play_minions.get(entity_id).cloned();
-        if self.session.bg_board_collecting && is_duo {
-            let mut moved: Option<BgBoardCardVM> = None;
-            let pids: Vec<i64> = self.session.bg_duo_board_buf.keys().copied().collect();
-            for pid in pids {
-                if let Some(board) = self.session.bg_duo_board_buf.get_mut(&pid) {
-                    if let Some(card) = board.shift_remove(entity_id) {
-                        moved = Some(card);
-                    }
-                }
-            }
-            if moved.is_none() && from_me {
-                if let Some(mine) = mine_before_move.clone() {
-                    moved = Some(self.make_bg_board_card(
-                        *entity_id,
-                        &mine.card_id,
-                        &mine.name,
-                        mine.cost,
-                        ctx,
-                    ));
-                }
-            }
-            if let (Some(card), true) = (moved, *to_controller > 0) {
-                self.session
-                    .bg_duo_board_buf
-                    .entry(*to_controller)
-                    .or_default()
-                    .insert(*entity_id, card);
-                self.session.bg_duo_observed_pids.insert(*to_controller);
-            }
-        }
-        if to_me {
-            let card = ctx.cards.bg_card(card_id);
-            let is_minion = self.session.bg_minion_combat.contains_key(entity_id)
-                || card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("MINION");
-            if is_minion {
-                self.session.bg_my_play_minions.insert(
-                    *entity_id,
-                    BgPlayMinion {
-                        card_id: card_id.clone(),
-                        name: card_name(card.as_ref(), card_id),
-                        cost: card.as_ref().map_or(0, |c| c.cost),
-                    },
-                );
-            }
-            self.session.bg_board_buf.shift_remove(entity_id);
-            if self.session.bg_board_collecting && !self.session.bg_board_frozen {
-                self.attach_bg_board_live(ctx);
-            }
-        } else if from_me {
-            self.session.bg_my_play_minions.shift_remove(entity_id);
-            let live = !is_duo
-                && self.session.bg_board_collecting
-                && !self.session.bg_board_frozen
-                && *to_controller > 0;
-            if let (true, Some(mine)) = (live, mine_before_move) {
-                if self.session.bg_board_owner_pid == 0 {
-                    self.session.bg_board_owner_pid = *to_controller;
-                }
-                let card =
-                    self.make_bg_board_card(*entity_id, &mine.card_id, &mine.name, mine.cost, ctx);
-                self.session.bg_board_buf.insert(*entity_id, card);
-                self.attach_bg_board_live(ctx);
-            }
-        }
-        if self.session.bg_board_collecting && !self.session.bg_board_frozen {
-            self.snapshot_my_combat_board(ctx);
-        }
-        self.refresh_bg_triples_near(ctx);
-    }
-
-    fn on_entity_tag(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
-        let PowerEvent::EntityTag {
-            entity_id,
-            tag,
-            value,
-            ..
-        } = ev
-        else {
-            return;
-        };
-        // trackerCs.onEntityTag 里这几支都 `return`，走不到 applyBgTag。
-        // （BACON_SUBSET_* 不再由解析器转发：真实日志里它挂在随从上，本局种族只读内存，B3-07）
-        if tag == "ZONE_POSITION" {
-            if self.session.bg_mode {
-                if *value > 0 {
-                    self.session.bg_play_pos.insert(*entity_id, *value);
-                } else {
-                    self.session.bg_play_pos.shift_remove(entity_id);
-                }
-                if self.session.bg_board_collecting
-                    && self.session.bg_board_buf.contains_key(entity_id)
-                {
-                    self.attach_bg_board_live(ctx);
-                }
-            }
-            return;
-        }
-        if tag == "COPIED_FROM_ENTITY_ID" || tag == "LINKED_ENTITY" || tag == "EXHAUSTED" {
-            return;
-        }
-        if tag == "PREMIUM" {
-            if *value > 0 {
-                self.session.bg_premium_entities.insert(*entity_id);
-            } else {
-                self.session.bg_premium_entities.shift_remove(entity_id);
-            }
-            return;
-        }
-        if self.session.bg_mode {
-            self.apply_bg_tag(ev, ctx);
-        }
     }
 
     /* ═════════════════════ zone 分支 ═════════════════════ */
@@ -1042,7 +782,8 @@ impl BgOps {
     ///
     /// B3-02：占位英雄不算 Bob；B3-01：座位由 `BACON_DUMMY_PLAYER` / Bob 英雄的控制者确定。
     #[must_use]
-    pub fn is_bg_bob_controller(&self, pid: i64) -> bool {
+    #[cfg(test)]
+    fn is_bg_bob_controller(&self, pid: i64) -> bool {
         (pid > 0 && pid == self.session.bg_seat_pid)
             || self
                 .session
@@ -2573,6 +2314,8 @@ impl BgOps {
             .bg_blood_gem_health
             .get(&ctx.my_player_id)
             .copied();
+        out.deity_atk = self.session.bg_deity_atk.get(&ctx.my_player_id).copied();
+        out.deity_health = self.session.bg_deity_health.get(&ctx.my_player_id).copied();
         if !self.session.bg_hp_curve.is_empty() {
             out.hp_curve = Some(self.session.bg_hp_curve.clone());
         }
@@ -3042,14 +2785,21 @@ mod tests {
     struct Harness {
         ops: BgOps,
         cs: Cs,
+        tracker: crate::tracker::Tracker,
     }
 
     impl Harness {
         fn new(game_type: &str) -> Self {
             let mut ops = BgOps::new();
             ops.session_mut().bg_mode = true;
+            let mut tracker =
+                crate::tracker::Tracker::new(Box::new(fake_db())).with_bg(Box::new(BgOps::new()));
+            tracker.cs.my_player_id = 1;
+            tracker.cs.game.in_game = true;
+            tracker.cs.meta.game_type = Some(game_type.to_string());
             Self {
                 ops,
+                tracker,
                 cs: Cs {
                     game_type: game_type.to_string(),
                     ..Cs::default()
@@ -3057,8 +2807,29 @@ mod tests {
             }
         }
 
-        fn feed(&mut self, db: &dyn CardsDb, ev: &PowerEvent) {
-            self.ops.handle_game_event(ev, &self.cs.ctx(db));
+        fn feed(&mut self, db: &FakeDb, ev: &PowerEvent) {
+            // 事件经生产分派；保留直接操作领域状态的测试安排和只读检查。
+            self.tracker.cards = Box::new(db.clone());
+            self.tracker.bg = std::mem::take(&mut self.ops.session);
+            self.tracker.cs.game.turn = self.cs.turn;
+            self.tracker.cs.my_hand.clone_from(&self.cs.my_hand);
+            self.tracker
+                .cs
+                .player_names
+                .clone_from(&self.cs.player_names);
+            self.tracker.cs.ench_parent.clone_from(&self.cs.ench_parent);
+            self.tracker.cs.ench_cards.clone_from(&self.cs.ench_cards);
+            self.tracker
+                .feed_power_events(std::slice::from_ref(ev), false, true);
+            self.ops.session = std::mem::take(&mut self.tracker.bg);
+            self.ops.bump_pool_seen_rev();
+            self.cs.turn = self.tracker.cs.game.turn;
+            self.cs.my_hand.clone_from(&self.tracker.cs.my_hand);
+            self.cs
+                .player_names
+                .clone_from(&self.tracker.cs.player_names);
+            self.cs.ench_parent.clone_from(&self.tracker.cs.ench_parent);
+            self.cs.ench_cards.clone_from(&self.tracker.cs.ench_cards);
         }
     }
 
@@ -3255,7 +3026,7 @@ mod tests {
     fn dark_gift_falls_back_to_id_shape() {
         let db = fake_db();
         let mut h = Harness::new("GT_BATTLEGROUNDS");
-        let ctx_db: &dyn CardsDb = &db;
+        let ctx_db: &FakeDb = &db;
         h.ops.note_bg_dark_gift("BG36_110", &h.cs.ctx(ctx_db));
         assert!(!h.ops.session().bg_dark_gift_seen);
         h.ops
@@ -3267,7 +3038,7 @@ mod tests {
             ..fake_db()
         };
         let mut h2 = Harness::new("GT_BATTLEGROUNDS");
-        let listed_db: &dyn CardsDb = &listed;
+        let listed_db: &FakeDb = &listed;
         h2.ops.note_bg_dark_gift("WHATEVER", &h2.cs.ctx(listed_db));
         assert!(h2.ops.session().bg_dark_gift_seen);
     }
@@ -3282,7 +3053,7 @@ mod tests {
         h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "DAMAGE", 12));
         h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "ARMOR", 5));
         h.cs.turn = 3;
-        let ctx_db: &dyn CardsDb = &db;
+        let ctx_db: &FakeDb = &db;
         h.ops.note_bg_hp_curve(&h.cs.ctx(ctx_db));
         let vm = h.ops.bg_vm(&h.cs.ctx(ctx_db)).expect("VM");
         assert_eq!(vm.heroes[0].health, 28, "展示用剩余生命不含护甲");
@@ -3360,7 +3131,7 @@ mod tests {
     }
 
     /// 酒馆座位 SETASIDE 里的排行榜英雄：`PLAYER_ID` 先到，再带 HEALTH（真实日志的块内顺序）。
-    fn lobby_hero(h: &mut Harness, db: &dyn CardsDb, eid: i64, card: &str, pid: i64) {
+    fn lobby_hero(h: &mut Harness, db: &FakeDb, eid: i64, card: &str, pid: i64) {
         let mut id_tag = tag(eid, SEAT, card, "PLAYER_ID", pid);
         if let PowerEvent::EntityTag {
             card_type, zone, ..
@@ -3395,7 +3166,7 @@ mod tests {
     /// 一轮「商店 → 战斗 → 商店」的真实形态（B3-04）：开战时把我方场上随从复制到 SETASIDE，
     /// 原实体上场战斗、战后移出对局，副本在下个商店回合之前进 PLAY 成为真身。
     /// `board` 是开战时我方场上的 `(原实体, 副本实体, cardId)`。返回时已回到商店阶段。
-    fn run_one_combat(h: &mut Harness, db: &dyn CardsDb, turn: i64, board: &[(i64, i64, &str)]) {
+    fn run_one_combat(h: &mut Harness, db: &FakeDb, turn: i64, board: &[(i64, i64, &str)]) {
         h.feed(db, &turn_at(turn, SEAT));
         for (_, copy, card) in board {
             h.feed(db, &zone(*copy, card, 1, "CREATED", "SETASIDE"));
@@ -3940,7 +3711,7 @@ mod tests {
         );
     }
 
-    fn hand_zone(h: &mut Harness, db: &dyn CardsDb, eid: i64, card: &str, card_type: &str) {
+    fn hand_zone(h: &mut Harness, db: &FakeDb, eid: i64, card: &str, card_type: &str) {
         let mut ev = zone(eid, card, 1, "SETASIDE", "HAND");
         if let PowerEvent::Zone { card_type: ct, .. } = &mut ev {
             *ct = Some(card_type.to_string());
@@ -3949,7 +3720,7 @@ mod tests {
         h.feed(db, &ev);
     }
 
-    fn triples(h: &Harness, db: &dyn CardsDb) -> Vec<String> {
+    fn triples(h: &Harness, db: &FakeDb) -> Vec<String> {
         h.ops
             .bg_vm(&h.cs.ctx(db))
             .and_then(|vm| vm.triples_near)
@@ -4289,6 +4060,9 @@ mod tests {
             (SEAT, "RESOURCES", 10),
             (1, "BACON_BLOODGEMBUFFATKVALUE", 2),
             (1, "BACON_BLOODGEMBUFFHEALTHVALUE", 3),
+            (1, "BACON_OLD_GOD_ATTACK", 31),
+            (1, "BACON_OLD_GOD_HEALTH", 42),
+            (SEAT, "BACON_OLD_GOD_ATTACK", 99),
         ] {
             h.feed(
                 &db,
@@ -4303,6 +4077,8 @@ mod tests {
         assert_eq!(vm.gold, Some(7));
         assert_eq!(vm.blood_gem_atk, Some(2));
         assert_eq!(vm.blood_gem_health, Some(3));
+        assert_eq!(vm.deity_atk, Some(31));
+        assert_eq!(vm.deity_health, Some(42));
     }
 
     fn reveal(
@@ -4509,7 +4285,7 @@ mod tests {
         }
     }
 
-    fn offer_vm(h: &Harness, db: &dyn CardsDb) -> Option<crate::types::BgOfferVM> {
+    fn offer_vm(h: &Harness, db: &FakeDb) -> Option<crate::types::BgOfferVM> {
         h.ops.bg_vm(&h.cs.ctx(db)).and_then(|vm| vm.offer)
     }
 

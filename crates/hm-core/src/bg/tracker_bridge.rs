@@ -7,8 +7,7 @@
 //!
 //! `bg_api` 的定案是「[`BgSession`] 留在 `Tracker` 上，每次调用借给实现方」——理由是
 //! `trackerCs` 自己也直接写 `bg.bg_board_buf` / `bg.bg_my_play_minions` /
-//! `bg.bg_board_frozen`，与 `bgOps.*` 调用交织，实现方不能独占它。而战棋包的
-//! [`BgOps`] 为了能被 `bg_vm` 金标独立驱动，自己也持了一份。
+//! `bg.bg_board_frozen`，与 `bgOps.*` 调用交织，实现方不能独占它。[`BgOps`] 用内部空槽借入这份会话。
 //!
 //! 收口办法是 [`BgOps::with_session`]：本 `impl` 的每个方法都先把 `ctx.bg`（=
 //! `Tracker` 的那份）换进实现方、跑完再换回，两次 `swap` 之间没有拷贝，`Drop` 守卫
@@ -20,18 +19,9 @@
 //! `Tracker::resolve_opp_pid` 是只读路径——改调战棋包的同名自由函数
 //! [`is_bg_teammate_of`] / [`latest_opp_board_cards_of`]，直接吃 `ctx.bg`。
 //!
-//! ## 2. 事件分派：用细口，不用 `handle_game_event`
+//! ## 2. 事件分派
 //!
-//! 战棋包把所有会写 `bg.*` 的分支收进了 [`BgOps::handle_game_event`]（含
-//! `trackerCs` 的外层部分：`premium` 实体表、手牌类型、`ZONE_POSITION`、玩家标签、
-//! 开战冻结…）。tracker 则照 TS 原样把外层留在 `constructed.rs` / `mod.rs` 里，
-//! 只在 `trackerCs.ts:258/260/566/742` 等处调细口方法。
-//!
-//! 本 `impl` **只接细口**（`track_bg_zone` / `track_bg_env_zone` / `apply_bg_tag` /
-//! `note_bg_dark_gift` …），绝不调 `handle_game_event`：两者是同一段 TS 的两次翻译，
-//! 一起跑会把每条分支做两遍。细口本身是自足的（`note_bg_pool_holding` /
-//! `note_bg_hero_pick` / `note_enchant_gone` 在 `track_bg_zone` 内部调，
-//! `note_enchant_attached` 在 `apply_bg_tag` 内部调），不依赖 `handle_game_event` 的前置。
+//! 事件统一由 Tracker 分派。这里将细口操作借入同一份会话，金标重放也走 Tracker。
 //!
 //! ## 3. 模拟不移植
 //!

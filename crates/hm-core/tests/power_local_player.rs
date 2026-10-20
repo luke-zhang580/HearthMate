@@ -188,10 +188,9 @@ fn nested_secret_trigger_marks_the_pending_play() {
     );
 }
 
-/// IR2-I-04：英雄实体自己的 `CLASS` 标签随 `Hero` 事件转发（名字与数值两种写法都认；
-/// 战棋英雄的 `NEUTRAL` 不转发），追踪器在卡库查不到英雄卡时拿它定职业。
+/// 命名 / 数值标签都进入语义视图：英雄 CLASS 供职业兜底，任务进度进入 effects VM。
 #[test]
-fn hero_event_carries_the_hero_class_tag() {
+fn named_and_numeric_tags_reach_hero_and_quest_views() {
     let hero_lines: &[&str] = &[
         "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
         "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
@@ -239,6 +238,42 @@ fn hero_event_carries_the_hero_class_tag() {
             (3, "TB_BaconShop_HERO_01".to_string(), None),
         ]
     );
+
+    for (progress, total) in [("QUEST_PROGRESS", "QUEST_PROGRESS_TOTAL"), ("534", "535")] {
+        let quest_lines = [
+            "FULL_ENTITY - Creating ID=50 CardID=UNG_028".to_owned(),
+            "    tag=CONTROLLER value=1".to_owned(),
+            "    tag=CARDTYPE value=SPELL".to_owned(),
+            "    tag=ZONE value=SECRET".to_owned(),
+            format!("    tag={total} value=7"),
+            format!("TAG_CHANGE Entity=50 tag={progress} value=3"),
+        ]
+        .map(|line| format!("D 10:00:01.0000000 GameState.DebugPrintPower() - {line}"));
+        let quest_refs: Vec<&str> = quest_lines.iter().map(String::as_str).collect();
+        let events = run(&[hero_lines, &quest_refs]);
+        let cards = MapCardsDb::from_cards([hm_core::cards_db::CardData {
+            id: "UNG_028".into(),
+            name: "Open the Waygate".into(),
+            card_type: Some("SPELL".into()),
+            mechanics: Some(vec!["QUEST".into()]),
+            ..Default::default()
+        }]);
+        let mut tracker = Tracker::new(Box::new(cards));
+        tracker.feed_power_events(&events, false, false);
+        tracker.on_power(&PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: None,
+        });
+        let vm = tracker.effects_vm().expect("任务应出现在持续物面板");
+        assert_eq!(vm.mine.len(), 1);
+        assert_eq!(vm.mine[0].kind, hm_core::types::EffectKind::Quest);
+        assert_eq!(vm.mine[0].card_id, "UNG_028");
+        assert_eq!(
+            (vm.mine[0].progress, vm.mine[0].total),
+            (Some(3), Some(7)),
+            "{progress}/{total}"
+        );
+    }
 }
 
 /// wp17 I-1：天梯局 DebugPrintGame 只打印本地一人的 BattleTag（对手 `UNKNOWN HUMAN PLAYER`），

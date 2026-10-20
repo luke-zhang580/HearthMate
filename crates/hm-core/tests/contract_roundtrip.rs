@@ -73,12 +73,12 @@ fn appstate_sample_roundtrips_field_for_field() {
     assert!(diffs.is_empty(), "往返不一致：\n{}", diffs.join("\n"));
 }
 
-/// 饱和样本必须真的把 `CountersVM` 的 216 个字段都铺满——否则上面那条断言是空转。
+/// 饱和样本必须真的把 `CountersVM` 的 224 个字段都铺满——否则上面那条断言是空转。
 #[test]
 fn counters_sample_is_saturated() {
     let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
     let counters = original["counters"].as_object().expect("counters 段缺失");
-    assert_eq!(counters.len(), 216, "CountersVM 字段数变了，重新生成夹具");
+    assert_eq!(counters.len(), 224, "CountersVM 字段数变了，重新生成夹具");
 }
 
 /// 可选字段缺省时不得出现在输出里（TS 的 `JSON.stringify` 会省略 undefined）。
@@ -168,14 +168,14 @@ fn deck_position_union_roundtrips() {
     }
 }
 
-/// `CounterModes` 是 `Record<SpecialCounterId, …>`：58 项、键是 camelCase 字面量、保序。
+/// `CounterModes` 是 `Record<SpecialCounterId, …>`：60 项、键是 camelCase 字面量、保序。
 #[test]
 fn counter_modes_cover_all_ids_in_order() {
     let modes = default_counter_modes();
-    assert_eq!(modes.len(), 58);
+    assert_eq!(modes.len(), 60);
     let json = serde_json::to_value(&modes).expect("序列化");
     let obj = json.as_object().expect("对象");
-    assert_eq!(obj.len(), 58);
+    assert_eq!(obj.len(), 60);
     let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
     assert_eq!(keys[0], "fatigue");
     assert_eq!(keys[7], "corpsesSpent");
@@ -184,7 +184,14 @@ fn counter_modes_cover_all_ids_in_order() {
     // F1-01（37.0）的克苏恩技能计数同样追加在末尾
     assert_eq!(
         &keys[54..],
-        ["herald", "kindred", "rafaam", "cthunAbilities"]
+        [
+            "herald",
+            "kindred",
+            "rafaam",
+            "cthunAbilities",
+            "deathrattleSummons",
+            "minionMana"
+        ]
     );
     assert_eq!(
         obj["fatigue"],
@@ -494,8 +501,13 @@ fn literal_enums_roundtrip_every_value() {
         &["died", "discarded", "milled"],
     );
     check(
-        &[EffectKind::Weapon, EffectKind::Quest, EffectKind::Location],
-        &["weapon", "quest", "location"],
+        &[
+            EffectKind::Weapon,
+            EffectKind::Quest,
+            EffectKind::Location,
+            EffectKind::Permanent,
+        ],
+        &["weapon", "quest", "location", "permanent"],
     );
     check(
         &[

@@ -1,10 +1,10 @@
 {
   "schema": "hearthmate.rules.poolRules/1",
-  "gameBuild": "244584",
-  "generatedAt": "2026-09-19",
+  "gameBuild": "255026",
+  "generatedAt": "2026-10-18",
   "pool": {
     "src": "HSJSON enUS cards.json",
-    "verified": "2026-09-09",
+    "verified": "2026-10-18",
     "rules": {
       "BRM_017": "resurrect",
       "DAL_724": "resurrect",
@@ -23,8 +23,8 @@
     }
   },
   "drawPool": {
-    "src": "HSJSON enUS cards.json",
-    "verified": "2026-09-09",
+    "src": "HSJSON build 255026 enUS cards.json; PALADIN_AURA ids from hsdata CardDefs build 255026 (be4ef28ef9bd9e613045d495138061ba31a6d2f9)",
+    "verified": "2026-10-18",
     "rules": {
       "LOOT_211": {
         "type": "MINION"
@@ -111,8 +111,10 @@
         "race": "PIRATE"
       },
       "TRL_124": {
-        "type": "MINION",
-        "race": "PIRATE"
+        "any": [
+          { "type": "MINION", "race": "PIRATE" },
+          { "type": "WEAPON" }
+        ]
       },
       "DAL_752": {
         "type": "MINION"
@@ -194,7 +196,7 @@
         "type": "MINION"
       },
       "TOY_352": {
-        "type": "MINION"
+        "any": [{ "type": "MINION" }, { "type": "SPELL" }]
       },
       "TOY_510": {
         "type": "MINION"
@@ -254,7 +256,10 @@
         "type": "SPELL"
       },
       "WC_005": {
-        "type": "SPELL"
+        "any": [
+          { "type": "SPELL" },
+          { "type": "MINION", "race": "ELEMENTAL" }
+        ]
       },
       "WC_805": {
         "type": "SPELL"
@@ -545,8 +550,12 @@
             "mechanic": "DIVINE_SHIELD"
           },
           {
-            "type": "MINION",
-            "mechanic": "AURA"
+            "type": "SPELL",
+            "ids": [
+              "BE_146", "CATA_480", "EDR_259e1", "END_011", "GDB_140", "JAIL_327",
+              "LEG_TTN_908", "TIME_009t1", "TIME_009t2", "TIME_700", "TOY_808", "TTN_851",
+              "TTN_854", "TTN_908", "VAC_922", "WW_341"
+            ]
           }
         ]
       },
@@ -853,6 +862,10 @@
         "type": "SPELL",
         "spellSchool": "FROST"
       },
+      "TOY_376": {
+        "type": "SPELL",
+        "spellSchool": "FROST"
+      },
       "RLK_511": {
         "type": "SPELL",
         "spellSchool": "FROST"
@@ -924,7 +937,7 @@
         "type": "MINION"
       },
       "DMF_515": {
-        "type": "SPELL"
+        "any": [{ "type": "SPELL" }, { "type": "MINION" }]
       },
       "REV_938": {
         "type": "SPELL"
@@ -957,7 +970,7 @@
         "race": "BEAST"
       },
       "GDB_728": {
-        "ids": ["BT_011", "BT_024", "BT_025", "GDB_137", "GDB_138", "GDB_139", "YOP_011"]
+        "ids": ["BT_011", "BT_024", "BT_025", "GDB_137", "GDB_138", "GDB_139", "YOP_011", "YOP_011t"]
       }
     }
   }

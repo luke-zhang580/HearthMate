@@ -1321,12 +1321,40 @@
       },
       "EDR_001": { "ids": ["DREAM_01", "DREAM_02", "DREAM_03", "DREAM_04", "DREAM_05"] },
       "TLC_479": { "ids": ["TLC_446t2", "TLC_446t3", "TLC_446t4"] },
-      "BE_143": { "source": "deck", "type": "SPELL", "spellSchool": "HOLY" },
-      "BE_150": { "type": "SPELL" },
+      "BE_143": {
+        "branches": [{ "label": "shuffleCastWhenDrawn", "filter": { "source": "deck", "type": "SPELL", "spellSchool": "HOLY" } }]
+      },
+      "BE_150": {
+        "branches": [{ "label": "generateTopReduce2", "filter": { "type": "SPELL" } }]
+      },
+      "BE_153": {
+        "branches": [{ "label": "shuffleIntoDeck", "filter": { "ids": ["BE_153t"] } }]
+      },
+      "BE_250": {
+        "branches": [{ "label": "moveSpellsToTop", "filter": { "source": "deck", "type": "SPELL" } }]
+      },
       "BE_201": { "anyClass": true, "cost": 5, "type": "MINION", "excludeSelf": false },
       "BE_541": { "source": "hand", "anyClass": true, "mechanic": "DEATHRATTLE", "type": "MINION" },
       "BE_555": { "type": "SPELL" },
-      "BE_703": { "anyClass": true, "ids": ["BE_009", "BE_013", "BE_017", "BE_784"] },
+      "BE_703": {
+        "branches": [
+          {
+            "label": "drawOldGod",
+            "filter": { "source": "deck", "ids": ["BE_009", "BE_013", "BE_017", "BE_784"] }
+          },
+          {
+            "label": "oldGodFallback",
+            "filter": { "ids": ["BE_009", "BE_013", "BE_017", "BE_784"] }
+          }
+        ]
+      },
+      "BE_790": {
+        "branches": [
+          { "label": "summonAttack0", "filter": { "source": "deck", "type": "MINION", "attack": 0 } },
+          { "label": "summonAttack1", "filter": { "source": "deck", "type": "MINION", "attack": 1 } },
+          { "label": "summonAttack2", "filter": { "source": "deck", "type": "MINION", "attack": 2 } }
+        ]
+      },
       "BE_900": {
         "anyClass": true,
         "race": "MECHANICAL",

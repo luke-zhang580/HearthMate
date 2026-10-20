@@ -119,7 +119,7 @@ pub trait BgOps: Send + Sync {
     /// `reveal` 事件里的噩梦礼品探测（**无闸门**，构筑局也调）。
     fn note_bg_dark_gift(&mut self, ctx: &mut BgCtx<'_>, card_id: &str);
 
-    /* ── 战棋专属事件（B3-01 / B3-03：与 `bg::BgOps::handle_game_event` 共用一份实现） ── */
+    /* ── 战棋专属事件（B3-01 / B3-03：由 Tracker 统一分派） ── */
 
     /// `turn` 事件的战棋分支：按 GameEntity `TURN` 奇偶切商店 / 战斗阶段，并采样血线。
     /// 调用前 `cs.game.turn` 已更新为本事件的回合。

@@ -82,6 +82,8 @@ pub mod deck_rules {
     pub use hm_contract::deck_rules::*;
 }
 
+pub use hm_contract::match_sort;
+
 /// 设置页「计数器」组的纯规则（M-08 ①，WASM 批 3）：定义在 [`hm_contract::counters_ui`]（`hm-ui` 直接调），
 /// 这里重导出给宿主——`hm-app` 的 `set-ui-mode` 计数器补丁（`onboarding::ui_mode_plan`）与设置页表格同一份口径。
 pub mod counters_ui {

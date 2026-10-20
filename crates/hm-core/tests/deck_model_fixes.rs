@@ -329,15 +329,23 @@ fn ir_a_08_abyssal_curse_total_saturates() {
 
 /* ─────────────── B1-03（= CR-08）：断线后先离开对局场景再重连 ─────────────── */
 
-/// B1-03：running=false 时的 CREATE_GAME 要等 GameEntity 头部才定夺；日志恰好停在这一行时，
-/// 批尾 `end_batch_into` 就地按新局发出，`gameStart` 不推迟到下一批。
+/// B1-03：读取批尾不能代替 GameEntity 头部结束；普通新局在首个 Player 行立即启动。
 #[test]
-fn b1_03_trailing_create_game_settles_at_batch_end() {
+fn b1_03_trailing_create_game_waits_for_header_end() {
     let mut parser = PowerLogParser::new();
     let mut out = Vec::new();
     parser.handle_line_into(&pw("CREATE_GAME"), &mut out);
     assert!(out.is_empty(), "头部没读完之前不定夺");
     parser.end_batch_into(&mut out);
+    assert!(out.is_empty(), "批尾不能把尚未看到 STEP 的重连误判为新局");
+    parser.handle_line_into(&pw("    GameEntity EntityID=1"), &mut out);
+    parser.handle_line_into(&pw("        tag=CARDTYPE value=GAME"), &mut out);
+    parser.end_batch_into(&mut out);
+    assert!(out.is_empty(), "头部续行也可以跨批");
+    parser.handle_line_into(
+        &pw("    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]"),
+        &mut out,
+    );
     assert!(matches!(
         out.as_slice(),
         [PowerEvent::GameStart {
@@ -401,49 +409,60 @@ fn leave_gameplay(t: &mut Tracker, parser: &mut PowerLogParser) {
 /// `running=false` 下被当成新局，快照白存：出牌历史丢失、抽牌数归零。
 #[test]
 fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
-    let mut parser = PowerLogParser::new();
-    let mut t = tracker(vec![card("A", 11, "MINION")]);
-    t.on_scene(Some("GAMEPLAY".into()));
-    let evs = parse(&mut parser, &b1_03_opening());
-    feed(&mut t, &evs);
-    assert_eq!(t.cs.my_played.get("A"), Some(&1), "前置：断线前打出了 A");
-    assert_eq!(t.cs.my_cards_drawn, 1, "前置：断线前抽了 1 张");
+    for split_create_game in [false, true] {
+        let mut parser = PowerLogParser::new();
+        let mut t = tracker(vec![card("A", 11, "MINION")]);
+        t.on_scene(Some("GAMEPLAY".into()));
+        let evs = parse(&mut parser, &b1_03_opening());
+        feed(&mut t, &evs);
+        assert_eq!(t.cs.my_played.get("A"), Some(&1), "前置：断线前打出了 A");
+        assert_eq!(t.cs.my_cards_drawn, 1, "前置：断线前抽了 1 张");
 
-    leave_gameplay(&mut t, &mut parser);
-    assert!(!t.cs.game.in_game, "离场即清场");
+        leave_gameplay(&mut t, &mut parser);
+        assert!(!t.cs.game.in_game, "离场即清场");
 
-    t.on_scene(Some("GAMEPLAY".into()));
-    let evs = parse(&mut parser, &b1_03_reconnect_snapshot());
-    assert!(
-        evs.iter().any(|e| matches!(
-            e,
-            PowerEvent::GameStart {
-                reconnect: Some(true),
-                ..
-            }
-        )),
-        "解析器按 GameEntity 头部的 STEP 判重连，不看 running"
-    );
-    feed(&mut t, &evs);
-    assert!(t.cs.game.in_game);
-    assert_eq!(t.cs.my_played.get("A"), Some(&1), "出牌历史从快照恢复");
-    assert_eq!(t.cs.play_timeline.len(), 1, "出牌时间线从快照恢复");
-    assert_eq!(t.cs.my_cards_drawn, 1, "抽牌数从快照恢复");
-    let zones: Vec<bool> = evs
-        .iter()
-        .filter_map(|e| match e {
-            PowerEvent::Zone {
-                from,
-                synthesized_snapshot,
-                ..
-            } if from == "CREATED" => Some(*synthesized_snapshot == Some(true)),
-            _ => None,
-        })
-        .collect();
-    assert!(
-        !zones.is_empty() && zones.iter().all(|s| *s),
-        "重连快照的整局实体按「快照对齐」发出：{zones:?}"
-    );
+        t.on_scene(Some("GAMEPLAY".into()));
+        let snapshot = b1_03_reconnect_snapshot();
+        let evs = if split_create_game {
+            let first = parse(&mut parser, &snapshot[..1]);
+            assert!(first.is_empty(), "孤立的 CREATE_GAME 还不能判定对局身份");
+            feed(&mut t, &first);
+            assert!(!t.cs.game.in_game, "头部未完成，不能先按新局清掉恢复快照");
+            parse(&mut parser, &snapshot[1..])
+        } else {
+            parse(&mut parser, &snapshot)
+        };
+        assert!(
+            evs.iter().any(|e| matches!(
+                e,
+                PowerEvent::GameStart {
+                    reconnect: Some(true),
+                    ..
+                }
+            )),
+            "解析器按 GameEntity 头部的 STEP 判重连，不看 running"
+        );
+        feed(&mut t, &evs);
+        assert!(t.cs.game.in_game);
+        assert_eq!(t.cs.my_played.get("A"), Some(&1), "出牌历史从快照恢复");
+        assert_eq!(t.cs.play_timeline.len(), 1, "出牌时间线从快照恢复");
+        assert_eq!(t.cs.my_cards_drawn, 1, "抽牌数从快照恢复");
+        let zones: Vec<bool> = evs
+            .iter()
+            .filter_map(|e| match e {
+                PowerEvent::Zone {
+                    from,
+                    synthesized_snapshot,
+                    ..
+                } if from == "CREATED" => Some(*synthesized_snapshot == Some(true)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !zones.is_empty() && zones.iter().all(|s| *s),
+            "重连快照的整局实体按「快照对齐」发出：{zones:?}"
+        );
+    }
 }
 
 /// IR-A-03：离场后重连走「清场 + 快照白名单恢复」，白名单漏了我方手牌入手回合与被反制账——
@@ -993,6 +1012,17 @@ fn b2_02_beatrix_copies_join_the_deck_model() {
         t.cs.my_not_in_deck_played, 1,
         "Techysaurus 口径：打出一张不在初始卡组的牌"
     );
+    feed(
+        &mut t,
+        &[
+            zone(10, "JAIL_328", 1, "PLAY", "HAND"),
+            played(10, "JAIL_328", 1, "PLAY"),
+        ],
+    );
+    assert_eq!(
+        t.cs.my_not_in_deck_played, 2,
+        "并入备牌回手重打仍非初始卡组牌"
+    );
     let vm = t.deck_vm().expect("有卡组");
     assert_eq!(
         vm.cards
@@ -1319,6 +1349,14 @@ fn b2_13_generated_copy_drawn_from_deck_counts_as_not_in_deck() {
     assert!(!gained.foreign, "卡组码里有这张，不是异职业");
     feed(&mut t, &[played(40, "A", 1, "PLAY")]);
     assert_eq!(t.cs.my_not_in_deck_played, 1);
+    feed(
+        &mut t,
+        &[zone(40, "A", 1, "PLAY", "HAND"), played(40, "A", 1, "PLAY")],
+    );
+    assert_eq!(
+        t.cs.my_not_in_deck_played, 2,
+        "生成牌回手重打仍非初始卡组牌"
+    );
     assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(2), "卡组剩余不动");
 }
 
@@ -1329,9 +1367,59 @@ fn b2_13_original_deck_card_is_not_counted() {
     t.deck.add(11, 2);
     feed(
         &mut t,
+        &[
+            zone(40, "A", 1, "DECK", "HAND"),
+            PowerEvent::ControlChange {
+                entity_id: 40,
+                card_id: "A".into(),
+                from_controller: 1,
+                to_controller: 2,
+                zone: "HAND".into(),
+            },
+            PowerEvent::ControlChange {
+                entity_id: 40,
+                card_id: "A".into(),
+                from_controller: 2,
+                to_controller: 1,
+                zone: "HAND".into(),
+            },
+        ],
+    );
+    assert!(
+        !t.cs.my_hand_gained.contains_key(&40),
+        "原牌换控回来仍保留自己的牌库来源"
+    );
+    feed(
+        &mut t,
+        &[
+            zone(40, "A", 1, "HAND", "DECK"),
+            PowerEvent::ControlChange {
+                entity_id: 40,
+                card_id: "A".into(),
+                from_controller: 1,
+                to_controller: 2,
+                zone: "DECK".into(),
+            },
+            PowerEvent::ControlChange {
+                entity_id: 40,
+                card_id: "A".into(),
+                from_controller: 2,
+                to_controller: 1,
+                zone: "DECK".into(),
+            },
+        ],
+    );
+    assert_eq!(
+        t.deck.get(11).map(|e| e.remaining),
+        Some(2),
+        "库中换控往返归还原始条目"
+    );
+    assert!(!t.cs.my_deck_generated.contains(&40));
+    assert_eq!(t.cs.created.get("A").copied().unwrap_or(0), 0);
+    feed(
+        &mut t,
         &[zone(40, "A", 1, "DECK", "HAND"), played(40, "A", 1, "PLAY")],
     );
-    assert!(!t.cs.my_hand_gained.contains_key(&40));
     assert_eq!(t.cs.my_not_in_deck_played, 0);
     assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(1));
 }
@@ -1515,9 +1603,203 @@ fn b2_06_parser_emits_rewind_boundaries() {
                 from,
                 block_ctx,
                 ..
-            } if from == "GRAVEYARD" => *block_ctx,
+            } if from == "GRAVEYARD" => block_ctx.clone(),
             _ => None,
         })
         .expect("GAME_RESET 块里的回滚移动");
     assert!(back.in_game_reset);
+}
+
+/// B2-20：真实 POWER 块→未知手牌来源→重连→奥秘池；重新洗入后普通抽牌不能沿用旧限制。
+#[test]
+fn b2_20_drawer_survives_reconnect_and_constrains_secret() {
+    let mut parser = PowerLogParser::new();
+    let mut lines = midgame_head();
+    lines.extend([
+        pw("FULL_ENTITY - Creating ID=40 CardID=FIR_929"),
+        pw("    tag=CARDTYPE value=MINION"),
+        pw("    tag=CONTROLLER value=2"),
+        pw("    tag=ZONE value=PLAY"),
+        pw("FULL_ENTITY - Creating ID=50 CardID="),
+        pw("    tag=CARDTYPE value=SPELL"),
+        pw("    tag=CONTROLLER value=2"),
+        pw("    tag=ZONE value=DECK"),
+        pw("BLOCK_START BlockType=POWER Entity=[entityName=Living Flame id=40 zone=PLAY zonePos=1 cardId=FIR_929 player=2] EffectCardId= EffectIndex=0 Target=0 SubOption=-1"),
+        pw("    TAG_CHANGE Entity=[entityName=UNKNOWN ENTITY id=50 zone=DECK zonePos=0 cardId= player=2] tag=ZONE value=HAND"),
+        pw("BLOCK_END"),
+    ]);
+    let events = parse(&mut parser, &lines);
+    let secret = |id, dbf, school: &str| CardData {
+        mechanics: Some(vec!["SECRET".into()]),
+        spell_school: Some(school.into()),
+        card_class: Some("MAGE".into()),
+        ..card(id, dbf, "SPELL")
+    };
+    let mut t = tracker(vec![
+        card("FIR_929", 40, "MINION"),
+        secret("FIRE", 50, "FIRE"),
+        secret("FROST", 51, "FROST"),
+    ])
+    .with_rules(Box::new(hm_core::rules::RuleSet::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+    )));
+    feed(&mut t, &events);
+    t.cs.hero_classes.insert(2, "MAGE".into());
+    let hand = t.opp_vm().hand;
+    assert_eq!(hand.len(), 1);
+    assert_eq!(hand[0].drawer_card_id.as_deref(), Some("FIR_929"));
+    assert_eq!(hand[0].creator_card_id, None, "抽到不是生成");
+    let history = hm_core::tracker::reconnect::capture_reconnect_history(&t.cs);
+    t.cs.entity_drawers.clear();
+    hm_core::tracker::reconnect::restore_reconnect_history(&mut t.cs, &history);
+    feed(&mut t, &[zone(50, "", 2, "HAND", "SECRET")]);
+    let candidates = t.secrets_vm().unwrap().candidates;
+    assert!(
+        candidates
+            .iter()
+            .find(|c| c.card_id == "FIRE")
+            .unwrap()
+            .possible
+    );
+    assert!(
+        !candidates
+            .iter()
+            .find(|c| c.card_id == "FROST")
+            .unwrap()
+            .possible
+    );
+    feed(
+        &mut t,
+        &[
+            zone(50, "", 2, "SECRET", "DECK"),
+            zone(50, "", 2, "DECK", "HAND"),
+            zone(50, "", 2, "HAND", "SECRET"),
+        ],
+    );
+    assert!(t
+        .secrets_vm()
+        .unwrap()
+        .candidates
+        .iter()
+        .all(|c| c.possible));
+    // 生成器没有 RELATED tokens 时，用现有生成池识别火焰。
+    feed(&mut t, &[zone(50, "", 2, "SECRET", "GRAVEYARD")]);
+    let mut generated = zone(51, "", 2, "HAND", "SECRET");
+    if let PowerEvent::Zone {
+        creator_card_id, ..
+    } = &mut generated
+    {
+        *creator_card_id = Some("ETC_540".into()); // Pyrotechnician
+    }
+    feed(&mut t, &[generated]);
+    let candidates = t.secrets_vm().unwrap().candidates;
+    assert!(
+        candidates
+            .iter()
+            .find(|c| c.card_id == "FIRE")
+            .unwrap()
+            .possible
+    );
+    assert!(
+        !candidates
+            .iter()
+            .find(|c| c.card_id == "FROST")
+            .unwrap()
+            .possible
+    );
+}
+
+/// F1-01：随从实际付款与亡语召唤走不同证据；法术付款、重复/重连进场不冒充进度。
+#[test]
+fn f1_01_old_god_progress_uses_payment_and_summon_events() {
+    let mut parser = PowerLogParser::new();
+    let mut lines = midgame_head();
+    lines.extend([
+        pw("FULL_ENTITY - Creating ID=40 CardID=DR"),
+        pw("    tag=CARDTYPE value=MINION"),
+        pw("    tag=DEATHRATTLE value=1"),
+        pw("    tag=CONTROLLER value=1"),
+        pw("    tag=ZONE value=HAND"),
+        pw("FULL_ENTITY - Creating ID=41 CardID=SPELL"),
+        pw("    tag=CARDTYPE value=SPELL"),
+        pw("    tag=CONTROLLER value=1"),
+        pw("    tag=ZONE value=HAND"),
+        pw("TAG_CHANGE Entity=Me#123 tag=NUM_RESOURCES_SPENT_THIS_GAME value=0"),
+        pw("BLOCK_START BlockType=PLAY Entity=[entityName=DR id=40 zone=HAND zonePos=1 cardId=DR player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1"),
+        pw("TAG_CHANGE Entity=Me#123 tag=418 value=2"),
+        pw("TAG_CHANGE Entity=Me#123 tag=NUM_RESOURCES_SPENT_THIS_GAME value=2"),
+        pw("TAG_CHANGE Entity=[entityName=DR id=40 zone=HAND zonePos=1 cardId=DR player=1] tag=ZONE value=PLAY"),
+        pw("BLOCK_END"),
+        pw("BLOCK_START BlockType=PLAY Entity=[entityName=SPELL id=41 zone=HAND zonePos=1 cardId=SPELL player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1"),
+        pw("TAG_CHANGE Entity=Me#123 tag=NUM_RESOURCES_SPENT_THIS_GAME value=6"),
+        pw("BLOCK_END"),
+        pw("FULL_ENTITY - Creating ID=50 CardID="),
+        pw("    tag=CARDTYPE value=INVALID"),
+        pw("    tag=CONTROLLER value=2"),
+        pw("    tag=ZONE value=HAND"),
+        pw("BLOCK_START BlockType=PLAY Entity=[entityName=UNKNOWN ENTITY id=50 zone=HAND zonePos=1 cardId= player=2] EffectCardId= EffectIndex=0 Target=0 SubOption=-1"),
+        pw("TAG_CHANGE Entity=Opp#456 tag=NUM_RESOURCES_SPENT_THIS_GAME value=5"),
+        pw("SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY id=50 zone=HAND zonePos=1 cardId= player=2] CardID=DR"),
+        pw("    tag=CARDTYPE value=MINION"),
+        pw("    tag=CONTROLLER value=2"),
+        pw("    tag=ZONE value=PLAY"),
+        pw("BLOCK_END"),
+        pw("TAG_CHANGE Entity=Me#123 tag=4914 value=31"),
+        pw("TAG_CHANGE Entity=Me#123 tag=BACON_OLD_GOD_HEALTH value=42"),
+    ]);
+    let events = parse(&mut parser, &lines);
+    let deity: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            PowerEvent::PlayerTag { tag, value, .. } if tag.starts_with("BACON_OLD_GOD_") => {
+                Some((tag.as_str(), *value))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        deity,
+        [("BACON_OLD_GOD_ATTACK", 31), ("BACON_OLD_GOD_HEALTH", 42)]
+    );
+    let mut t = tracker(vec![
+        card("DR", 40, "MINION"),
+        card("SPELL", 41, "SPELL"),
+        card("BE_017", 17, "MINION"),
+        card("BE_784", 784, "MINION"),
+    ]);
+    feed(&mut t, &events);
+    feed(
+        &mut t,
+        &[
+            zone(60, "BE_017", 1, "DECK", "HAND"),
+            zone(61, "BE_784", 1, "DECK", "HAND"),
+        ],
+    );
+    let vm = t.counters_vm().unwrap();
+    assert_eq!(vm.my_minion_mana, Some(2), "累计花费6中只有2付给随从");
+    assert_eq!(
+        vm.opp_minion_mana,
+        Some(5),
+        "对手付款后才揭示身份，不能漏计"
+    );
+    assert_eq!(vm.my_deathrattle_summons, Some(1));
+    assert_eq!(vm.my_minion_mana_synergy, Some(true));
+    assert_eq!(vm.my_deathrattle_summons_synergy, Some(true));
+    let history = hm_core::tracker::reconnect::capture_reconnect_history(&t.cs);
+    t.cs.my_minion_mana = 0;
+    t.cs.my_deathrattle_summons = 0;
+    hm_core::tracker::reconnect::restore_reconnect_history(&mut t.cs, &history);
+    let mut replay = zone(40, "DR", 1, "CREATED", "PLAY");
+    if let PowerEvent::Zone {
+        synthesized_snapshot,
+        deathrattle,
+        ..
+    } = &mut replay
+    {
+        *synthesized_snapshot = Some(true);
+        *deathrattle = Some(true);
+    }
+    feed(&mut t, &[replay]);
+    assert_eq!(t.cs.my_minion_mana, 2);
+    assert_eq!(t.cs.my_deathrattle_summons, 1);
 }

@@ -573,6 +573,13 @@ fn sub_chips(bg: &BgVM, turn: i64) -> Vec<BgSubChipVM> {
             prio: 3,
         });
     }
+    if let (Some(atk), Some(health)) = (bg.deity_atk, bg.deity_health) {
+        chips.push(BgSubChipVM {
+            kind: BgSubChipKind::Deity,
+            text: UiText::with_vars("bg.deity", [("atk", n_text(atk)), ("hp", n_text(health))]),
+            prio: 4,
+        });
+    }
     chips
 }
 

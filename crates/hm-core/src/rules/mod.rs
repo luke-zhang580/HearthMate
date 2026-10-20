@@ -37,9 +37,11 @@
 //! `data/rules/*.json`，不引任何 IO crate），与 TS `ruleData.ts` 的 `readFileSync` 同位；
 //! 需要完全无 IO 的场景用 [`RuleSet::from_texts`]。
 
+pub mod assemble;
 pub mod data;
 pub mod deck_affect;
 pub mod deck_model;
+pub mod fabled;
 pub mod gen_pool;
 pub mod hand_pools;
 pub mod meta;
@@ -63,8 +65,8 @@ use special_counters::SpecialCounterTables;
 
 use crate::card_id::strip_set_prefix;
 
-/// 七份规则文件的载入顺序（`gameBuild` 取第一份带非空值的文件）。
-pub const RULE_FILES: [(&str, &str); 7] = [
+/// 规则文件的载入顺序（`gameBuild` 取第一份带非空值的文件）。
+pub const RULE_FILES: [(&str, &str); 8] = [
     ("secrets.json", secrets::SCHEMA),
     ("poolRules.json", pools::SCHEMA),
     ("genPool.json", gen_pool::SCHEMA),
@@ -72,11 +74,12 @@ pub const RULE_FILES: [(&str, &str); 7] = [
     ("oracles.json", oracles::SCHEMA),
     ("deckAffect.json", deck_affect::SCHEMA),
     ("deckModel.json", deck_model::SCHEMA),
+    ("assemble.json", assemble::SCHEMA),
 ];
 
 /// 全部外置规则表的装载结果。
 ///
-/// 一次 [`RuleSet::load`] 读齐七份 JSON；此后只读，可跨线程共享（`Send + Sync`）。
+/// 一次 [`RuleSet::load`] 读齐 [`RULE_FILES`]；此后只读，可跨线程共享（`Send + Sync`）。
 #[derive(Debug, Clone, Default)]
 pub struct RuleSet {
     secrets: SecretTables,
@@ -86,6 +89,7 @@ pub struct RuleSet {
     oracles: OracleTables,
     deck_affect: DeckAffectTables,
     deck_model: DeckModelTables,
+    assemble: assemble::AssembleTables,
     game_build: String,
     /// 各份文件头自己的 `gameBuild`（IR-A2-08：逐表登记取各自文件头）。
     file_builds: indexmap::IndexMap<String, String>,
@@ -126,6 +130,7 @@ impl RuleSet {
         let oracles = OracleTables::load(loader);
         let deck_affect = DeckAffectTables::load(loader);
         let deck_model = DeckModelTables::load(loader);
+        let assemble = assemble::AssembleTables::load(loader);
         let mut set = Self {
             secrets,
             pools,
@@ -134,6 +139,7 @@ impl RuleSet {
             oracles,
             deck_affect,
             deck_model,
+            assemble,
             game_build: loader.rule_game_build().to_owned(),
             file_builds: loader.file_game_builds().clone(),
             issues: loader.issues().to_vec(),
@@ -183,11 +189,6 @@ impl RuleSet {
         &self.secrets
     }
 
-    /// 可变借用（用于 [`SecretTables::register_secret_code_condition`]）。
-    pub fn secrets_mut(&mut self) -> &mut SecretTables {
-        &mut self.secrets
-    }
-
     /// 墓地池 + 抽牌池表。
     #[must_use]
     pub fn pools(&self) -> &PoolTables {
@@ -198,6 +199,10 @@ impl RuleSet {
     #[must_use]
     pub fn gen_pool(&self) -> &GenPoolTables {
         &self.gen_pool
+    }
+
+    pub fn assemble(&self) -> &assemble::AssembleTables {
+        &self.assemble
     }
 
     /// 计数器协同卡白名单与玩家标签表。
@@ -405,6 +410,10 @@ impl RuleSet {
             "deckModel.json",
             self.deck_model.rule_tables(build("deckModel.json")),
         );
+        push(
+            "assemble.json",
+            self.assemble.rule_tables(build("assemble.json")),
+        );
         rows
     }
 }
@@ -477,7 +486,7 @@ mod tests {
         // EDR_271），JAIL_200 改（451 → 459）
         assert_eq!(rules.gen_pool().generated().len(), 459);
         // 37.0 黑暗帝国的统治：manual 补 BE 22 条（生成器只扫可收集卡、且解析不了的子句）（123 → 145）
-        assert_eq!(rules.gen_pool().manual().len(), 145);
+        assert_eq!(rules.gen_pool().manual().len(), 148);
         assert_eq!(rules.oracles().rules().len(), 10);
         // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）
         assert_eq!(rules.deck_affect().rules().len(), 20);
@@ -511,7 +520,11 @@ mod tests {
             );
         }
         assert_eq!(rules.file_game_build("deckModel.json"), Some("255026"));
-        assert_eq!(rules.file_game_build("poolRules.json"), Some("244584"));
+        assert_eq!(rules.file_game_build("poolRules.json"), Some("255026"));
+        assert_eq!(
+            rules.file_game_build("specialCounters.json"),
+            Some("255026")
+        );
     }
 
     /* ─────── IR-A-07：装表前的非法项一律留痕（`repo_rules_load_clean` 才能红） ─────── */
@@ -874,13 +887,17 @@ mod tests {
             )
             .expect("序列化")
         };
-        // 德雷阿佳丝：抽不到古神就随机获得一张——四古神固定集
+        // 德雷阿佳丝：剩余牌库候选与抽不到时的四古神随机池分开呈现。
         let old_gods = pool("BE_703");
         assert_eq!(
-            old_gods["ids"],
+            old_gods["branches"][0]["filter"]["ids"],
             serde_json::json!(["BE_009", "BE_013", "BE_017", "BE_784"])
         );
-        assert_eq!(old_gods["anyClass"], true);
+        assert_eq!(old_gods["branches"][0]["filter"]["source"], "deck");
+        assert_eq!(
+            old_gods["branches"][1]["filter"]["ids"],
+            old_gods["branches"][0]["filter"]["ids"]
+        );
         // 亚煞极的子嗣：随机召唤法力值 ≥8 的随从
         let spawn = pool("BE_784t2");
         assert_eq!(spawn["minCost"], 8);
@@ -889,8 +906,9 @@ mod tests {
         assert_eq!(spawn["excludeSelf"], false);
         // 阿米图特：为牌库里每张神圣法术洗入复制——池取自己方牌库
         let amitut = pool("BE_143");
-        assert_eq!(amitut["source"], "deck");
-        assert_eq!(amitut["spellSchool"], "HOLY");
+        assert_eq!(amitut["branches"][0]["label"], "shuffleCastWhenDrawn");
+        assert_eq!(amitut["branches"][0]["filter"]["source"], "deck");
+        assert_eq!(amitut["branches"][0]["filter"]["spellSchool"], "HOLY");
         // 腐臭吞噬者各变体：召唤两个随机 N 费随从
         for (t, cost) in [("1", 3), ("17", 3), ("9", 6), ("10", 9)] {
             assert_eq!(pool(&format!("BE_781t{t}"))["cost"], cost, "BE_781t{t}");

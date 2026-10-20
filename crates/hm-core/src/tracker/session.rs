@@ -131,9 +131,9 @@ pub struct ReconnectBoardReplay {
     pub my_secret_cards: IndexMap<i64, String>,
     /// 断线前在场的持续物（武器 / 地标在 PLAY，任务在 SECRET）。
     pub effects: IndexMap<i64, EffectEntry>,
-    /// 断线时在我方手里的实体。重放里在手、却不在这里、没有创建者、也没扣过牌库账的，是断线期间
+    /// 断线时我方手牌的实体与已知身份（隐藏快照不抹去已有身份）。重放里在手、却不在这里、没有创建者、也没扣过牌库账的，是断线期间
     /// 从牌库抽到的——补扣卡组条目。`None` = 没有可信基线（战棋、卡组组没恢复、没有快照），不补扣。
-    pub hand_baseline: Option<IndexSet<i64>>,
+    pub hand_baseline: Option<IndexMap<i64, String>>,
 }
 
 impl ReconnectBoardReplay {
@@ -328,6 +328,8 @@ pub struct ConstructedSession {
     pub pending_deck_exit: IndexMap<i64, PendingDeckExit>,
     pub my_deck_origin: IndexMap<i64, String>,
     pub opp_deck_origin: IndexMap<i64, String>,
+    /// 尚在手牌 / 奥秘区的公开抽牌来源（B2-20），换牌、重新入库时失效。
+    pub entity_drawers: IndexMap<i64, String>,
     pub my_deck_debited: IndexSet<i64>,
     pub opp_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
@@ -415,9 +417,17 @@ pub struct ConstructedSession {
     pub opp_treants: i64,
     pub my_earthen_golems: i64,
     pub opp_earthen_golems: i64,
+    /// 卡戈尔使用岗哨召唤总数，复活 / 效果召唤也算。
+    pub my_watch_posts_summoned: i64,
+    pub opp_watch_posts_summoned: i64,
     /// 本局打出法术实际花费法力合计。
     pub my_spell_mana: i64,
     pub opp_spell_mana: i64,
+    /// F1-01：亡语随从召唤次数（恩佐斯）与实际随从耗蓝（亚煞极）。
+    pub my_deathrattle_summons: i64,
+    pub opp_deathrattle_summons: i64,
+    pub my_minion_mana: i64,
+    pub opp_minion_mana: i64,
     /// 本局打出的非起始卡组牌。
     pub my_not_in_deck_played: i64,
     pub opp_not_in_deck_played: i64,

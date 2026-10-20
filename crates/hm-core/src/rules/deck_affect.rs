@@ -214,10 +214,19 @@ fn copy_creators(
 #[derive(Debug, Clone, Default)]
 pub struct DeckAffectTables {
     rules: IndexMap<String, DeckAffectRule>,
+    player_effects: IndexMap<String, PlayerEffectRule>,
     /// 「复制对手牌」的生成者（去系列前缀的 id → 说明，IR-A2-06-r1 / r2）。
     copied_from_opponent_creators: IndexMap<String, String>,
     src: String,
     verified: String,
+}
+
+/// 已由公开附魔实体确认的永久玩家效果。来源卡仅用于显示，不以打出来源卡推断效果生效。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlayerEffectRule {
+    pub card_id: String,
+    pub unique: bool,
 }
 
 impl DeckAffectTables {
@@ -265,6 +274,11 @@ impl DeckAffectTables {
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             rules,
+            player_effects: loader.typed_record(
+                FILE,
+                "playerEffects",
+                raw.and_then(|v| v.get("playerEffects")),
+            ),
             copied_from_opponent_creators,
             src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
             verified: verified.unwrap_or_else(|| "2026-09-09".to_owned()),
@@ -283,6 +297,11 @@ impl DeckAffectTables {
         self.rules.get(strip_set_prefix(card_id))
     }
 
+    #[must_use]
+    pub fn player_effect_of(&self, enchantment_id: &str) -> Option<&PlayerEffectRule> {
+        self.player_effects.get(strip_set_prefix(enchantment_id))
+    }
+
     /// 「复制对手牌」的生成者表（去系列前缀的 id → 说明）。
     #[must_use]
     pub fn copied_from_opponent_creators(&self) -> &IndexMap<String, String> {
@@ -299,6 +318,15 @@ impl DeckAffectTables {
     /// 规则表登记（C-12）。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
         vec![
+            rule_table(
+                "PERMANENT_PLAYER_EFFECTS",
+                "HearthSim/Hearthstone-Deck-Tracker 555499e EffectSystem + HSJSON 255026",
+                "2026-10-18",
+                self.player_effects.keys().cloned(),
+                Some(RuleExpect::types(&["ENCHANTMENT"])),
+                None,
+                game_build,
+            ),
             rule_table(
                 "DECK_AFFECT_RULES",
                 &self.src,
@@ -547,7 +575,11 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["DECK_AFFECT_RULES", "COPIED_FROM_OPPONENT_CREATORS"]
+            vec![
+                "PERMANENT_PLAYER_EFFECTS",
+                "DECK_AFFECT_RULES",
+                "COPIED_FROM_OPPONENT_CREATORS"
+            ]
         );
     }
 }

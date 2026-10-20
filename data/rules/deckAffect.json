@@ -108,6 +108,12 @@
       "spellSchool": "SHADOW"
     }
   },
+  "playerEffects": {
+    "BE_209e2": { "cardId": "BE_209", "unique": true },
+    "BE_250e": { "cardId": "BE_250", "unique": true },
+    "BE_565e": { "cardId": "BE_565", "unique": true },
+    "BE_852e": { "cardId": "BE_852", "unique": false }
+  },
   "copiedFromOpponentCreators": {
     "AT_015": "Convert：把一个敌方随从的复制置入手牌",
     "AV_402": "The Lobotomizer：荣誉消灭时获取对手牌库顶那张牌的复制",

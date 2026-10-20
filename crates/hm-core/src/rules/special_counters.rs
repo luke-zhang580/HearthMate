@@ -13,23 +13,12 @@
 //! | `counterTable('X')` / 各 `X_COUNTER_CARDS` 常量 | [`SpecialCounterTables`] 的同名 snake_case 方法 |
 //! | `PLAYER_COUNTER_TAGS` | [`SpecialCounterTables::player_counter_tags`] |
 //! | `defaultCounterModes` / `sanitizeCounterModes` | [`crate::counters`] |
-//! | `cthunPiecesCount` | [`cthun_pieces_count`] |
-//! | `bgPoolBaseId` / `bgPoolCopiesForTier` / `bgPoolRemaining` | [`bg_pool_base_id`] / [`bg_pool_copies_for_tier`] / [`bg_pool_remaining`] |
-//! | `titanAbilitiesUsed` | [`titan_abilities_used`] |
-//! | `idsTouchCounter` | [`ids_touch_counter`] |
-//! | `countPlayedAgainst` 等计数函数 | 同名 snake_case 自由函数 |
 //!
-//! # 与 TS 的差异（已登记）
-//!
-//! TS 的计数函数入参是 `Iterable<string> | Map<string, number>`（运行期判类型）；
-//! Rust 侧统一成 `(cardId, count)` 的迭代器——「id 列表」在调用处 `.map(|id| (id, 1))`
-//! 即可，语义与 TS 的两个分支完全一致。
+//! 计数逻辑由 `tracker::counters` / `tracker::rules_api` 提供；本模块只保留规则表和常量。
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
-
-use crate::card_id::strip_set_prefix;
 
 use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
@@ -285,16 +274,20 @@ impl SpecialCounterTables {
             push(
                 "CTHUN_SHATTERED_COUNTER_CARDS",
                 FS,
-                RuleExpect::name("(?i)shattered"),
+                RuleExpect::name_or_text("(?i)shattered|piece.of.c'thun"),
             );
             push(
                 "JADE_COUNTER_CARDS",
                 FS,
-                RuleExpect::name_or_text("(?i)jade"),
+                // 阿雅大佬可选翡翠硬币，主卡文只写 upgraded counterfeit。
+                RuleExpect::name_or_text("(?i)jade").with_exceptions(&["JAIL_504"]),
             );
-            // 迦拉克隆流派整套出自「巨龙降临」（DRAGONS）：用系列锁表比卡文更可靠——
-            // 涌动的风暴 DRG_216 / 心灵掠夺者卡赫基 DRG_308 的卡文不含 Invoke 字样。
-            push("GALAKROND_COUNTER_CARDS", FS, RuleExpect::set("DRAGONS"));
+            // 本体（含升级）或祈求来源/协同；仅锁 DRAGONS 系列会漏掉写错 id 的无关随从。
+            push(
+                "GALAKROND_COUNTER_CARDS",
+                FS,
+                RuleExpect::name_or_text("(?i)galakrond|invok"),
+            );
             push("POGO_COUNTER_CARDS", FS, RuleExpect::name("(?i)pogo"));
             push(
                 "WATCH_POST_CARDS",
@@ -424,7 +417,8 @@ impl SpecialCounterTables {
             push(
                 "CHAOTIC_TENDRIL_COUNTER_CARDS",
                 FS,
-                RuleExpect::name_or_text("(?i)tendril"),
+                // 泰坦尤格的 Tentacle Swarm 技能生成触须，主卡文不列技能。
+                RuleExpect::name_or_text("(?i)tendril").with_exceptions(&["YOG_516"]),
             );
             push(
                 "CEASELESS_COUNTER_CARDS",
@@ -553,7 +547,7 @@ counter_tables! {
     school_counter_cards => "SCHOOL_COUNTER_CARDS",
     /// 古神克苏恩（OG / 时光之穴）协同。不含破碎的克苏恩（DMF_254，走碎片计数）。
     cthun_counter_cards => "CTHUN_COUNTER_CARDS",
-    /// 破碎的克苏恩本体（四件套走 `PLAYED_CTHUN_*` 标签）。
+    /// 破碎的克苏恩本体与四张入手碎片（完成进度走 `PLAYED_CTHUN_*` 标签）。
     cthun_shattered_counter_cards => "CTHUN_SHATTERED_COUNTER_CARDS",
     /// 青玉魔像召唤卡。
     jade_counter_cards => "JADE_COUNTER_CARDS",
@@ -561,19 +555,19 @@ counter_tables! {
     galakrond_counter_cards => "GALAKROND_COUNTER_CARDS",
     /// 弹跳机器人（构筑 BOT_283；不含战棋 BGS_028）。
     pogo_counter_cards => "POGO_COUNTER_CARDS",
-    /// 岗哨打出计数：三座岗哨本身。
+    /// 岗哨召唤计数：三座岗哨本身。
     watch_post_cards => "WATCH_POST_CARDS",
     /// 岗哨 Auto：岗哨 + 卡戈尔。
     watch_post_counter_cards => "WATCH_POST_COUNTER_CARDS",
     /// 圣契打出计数（Firestone `LIBRAM_IDS`，不含剧情 / 佣兵）。
     libram_cards => "LIBRAM_CARDS",
-    /// 圣契 Auto：圣契 + 莉亚德琳。
+    /// 圣契 Auto：圣契、检索 / 生成 / 减费来源与莉亚德琳。
     libram_counter_cards => "LIBRAM_COUNTER_CARDS",
     /// 遗物打出计数（Firestone `RELIC_IDS`）。
     relic_cards => "RELIC_CARDS",
-    /// 遗物 Auto：遗物 + 工匠希莫斯。
+    /// 遗物 Auto：遗物、工匠希莫斯与遗物宝库。
     relic_counter_cards => "RELIC_COUNTER_CARDS",
-    /// 深渊诅咒：希拉克丝邪教徒。
+    /// 深渊诅咒生成源：邪教徒、深渊波流、拖入深渊与扎库尔。
     abyssal_counter_cards => "ABYSSAL_COUNTER_CARDS",
     /// 深渊诅咒手牌衍生物。
     abyssal_curse_tokens => "ABYSSAL_CURSE_TOKENS",
@@ -593,7 +587,7 @@ counter_tables! {
     elemental_streak_counter_cards => "ELEMENTAL_STREAK_COUNTER_CARDS",
     /// 地标使用次数协同（Seaside Giant）。
     locations_used_counter_cards => "LOCATIONS_USED_COUNTER_CARDS",
-    /// 己方回合受伤协同。
+    /// 己方回合受伤点数的整局合计；不混入受伤次数或任务阶段进度。
     damage_on_turn_counter_cards => "DAMAGE_ON_TURN_COUNTER_CARDS",
     /// 龙召唤数协同（Fye）。
     dragons_summoned_counter_cards => "DRAGONS_SUMMONED_COUNTER_CARDS",
@@ -615,7 +609,7 @@ counter_tables! {
     volatile_skeleton_counter_cards => "VOLATILE_SKELETON_COUNTER_CARDS",
     /// 艾尔文野猪（自身即协同：10 只阵亡装备巨剑）。
     elwynn_boar_ids => "ELWYNN_BOAR_IDS",
-    /// 混乱触须（只列 YOG_514 + 四张生成源）。
+    /// 混乱触须本体（YOG_514），生成来源走独立协同表。
     chaotic_tendril_ids => "CHAOTIC_TENDRIL_IDS",
     /// 混乱触须协同。
     chaotic_tendril_counter_cards => "CHAOTIC_TENDRIL_COUNTER_CARDS",
@@ -627,7 +621,7 @@ counter_tables! {
     not_in_deck_counter_cards => "NOT_IN_DECK_COUNTER_CARDS",
     /// 本局过载总量协同（Haywire Hornswog）。
     overload_game_counter_cards => "OVERLOAD_GAME_COUNTER_CARDS",
-    /// 法术法力协同（纳迦巨人）。
+    /// 纳迦巨人协同；徽章含 20 减法术花费的费用，不能混入基础费 25 的西瓦尔拉。
     spell_mana_counter_cards => "SPELL_MANA_COUNTER_CARDS",
     /// 圣契减费 Auto：圣契本体 + 减费源。
     libram_reduction_counter_cards => "LIBRAM_REDUCTION_COUNTER_CARDS",
@@ -651,12 +645,6 @@ counter_tables! {
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */
 
-/// 克苏恩四件套已打出的件数。
-#[must_use]
-pub fn cthun_pieces_count(eye: i64, body: i64, maw: i64, heart: i64) -> i64 {
-    i64::from(eye > 0) + i64::from(body > 0) + i64::from(maw > 0) + i64::from(heart > 0)
-}
-
 /// 战棋共享池的份数表与根 id 归一：实现只在 [`crate::bg::pool`] 一处（IR-G3-10：此前这里与
 /// `bg::pool` 各抄一份常量表与 `bg_pool_base_id`——一份按正则、一份按字节，改版只改一边就分叉）。
 /// 这里原样再导出，`rules::special_counters::*` 的既有调用方（hm-golden 的规则 / 计数器金标）
@@ -665,185 +653,6 @@ pub use crate::bg::pool::{
     bg_pool_base_id, bg_pool_copies_for_tier, bg_pool_remaining, BG_POOL_COPIES_BY_TIER,
     BG_POOL_DEFAULT_COPIES, BG_POOL_MAX_TIER,
 };
-
-/// 泰坦三个技能里已使用的个数。
-#[must_use]
-pub fn titan_abilities_used(u1: i64, u2: i64, u3: i64) -> i64 {
-    i64::from(u1 > 0) + i64::from(u2 > 0) + i64::from(u3 > 0)
-}
-
-/// 这批 id 里是否有任一落在白名单（`CORE_` / `VAN_` 归一后比对）。
-pub fn ids_touch_counter<'a>(
-    card_ids: impl IntoIterator<Item = &'a str>,
-    table: &IndexSet<String>,
-) -> bool {
-    card_ids
-        .into_iter()
-        .any(|id| table.contains(strip_set_prefix(id)))
-}
-
-/// 已打牌次：`CORE_` / `VAN_` 归一化后累加（Pogo / 岗哨 / 圣契 / 遗物）。
-///
-/// TS 的「id 列表」分支在这里写成 `.map(|id| (id, 1))`。
-pub fn count_played_against<'a>(
-    played: impl IntoIterator<Item = (&'a str, i64)>,
-    table: &IndexSet<String>,
-) -> i64 {
-    played
-        .into_iter()
-        .filter(|(id, _)| table.contains(strip_set_prefix(id)))
-        .map(|(_, count)| count)
-        .sum()
-}
-
-/// 卡是否带该机制（大小写不敏感）。
-pub fn card_has_mechanic(mechanics: Option<&[String]>, mechanic: &str) -> bool {
-    mechanics
-        .unwrap_or_default()
-        .iter()
-        .any(|m| m.eq_ignore_ascii_case(mechanic))
-}
-
-/// 卡是否是元素。
-pub fn card_is_elemental(races: Option<&[String]>) -> bool {
-    races
-        .unwrap_or_default()
-        .iter()
-        .any(|r| r.eq_ignore_ascii_case("ELEMENTAL"))
-}
-
-/// 已打牌次：按卡库 mechanics（奥秘等），id 不做表驱动白名单。
-pub fn count_played_with_mechanic<'a>(
-    played: impl IntoIterator<Item = (&'a str, i64)>,
-    mechanic: &str,
-    lookup: impl Fn(&str) -> Option<Vec<String>>,
-) -> i64 {
-    played
-        .into_iter()
-        .filter(|(id, _)| card_has_mechanic(lookup(id).as_deref(), mechanic))
-        .map(|(_, count)| count)
-        .sum()
-}
-
-/// 已打出指定学派法术张数。
-pub fn count_played_spell_school<'a>(
-    played: impl IntoIterator<Item = (&'a str, i64)>,
-    school: &str,
-    lookup: impl Fn(&str) -> Option<(Option<String>, Option<String>)>,
-) -> i64 {
-    let want = school.to_uppercase();
-    played
-        .into_iter()
-        .filter(|(id, _)| {
-            lookup(id).is_some_and(|(card_type, spell_school)| {
-                card_type.unwrap_or_default().to_uppercase() == "SPELL"
-                    && spell_school.unwrap_or_default().to_uppercase() == want
-            })
-        })
-        .map(|(_, count)| count)
-        .sum()
-}
-
-/// 已打牌次：按卡库 type（SPELL / MINION …）。
-pub fn count_played_with_type<'a>(
-    played: impl IntoIterator<Item = (&'a str, i64)>,
-    card_type: &str,
-    lookup: impl Fn(&str) -> Option<String>,
-) -> i64 {
-    let want = card_type.to_uppercase();
-    played
-        .into_iter()
-        .filter(|(id, _)| lookup(id).unwrap_or_default().to_uppercase() == want)
-        .map(|(_, count)| count)
-        .sum()
-}
-
-/// 他职业牌打出次数（Firestone `cards-played-from-another-class` 同口径）：
-/// 卡牌职业集非空、非中立，且与本方职业无交集。本方职业未知时不下结论（0）。
-pub fn count_played_other_class<'a>(
-    played: impl IntoIterator<Item = (&'a str, i64)>,
-    klass: Option<&str>,
-    lookup: impl Fn(&str) -> Option<(Option<String>, Vec<String>)>,
-) -> i64 {
-    let Some(mine) = klass.filter(|k| !k.is_empty()).map(str::to_uppercase) else {
-        return 0;
-    };
-    played
-        .into_iter()
-        .filter(|(id, _)| {
-            let Some((card_class, classes)) = lookup(id) else {
-                return false;
-            };
-            let all: Vec<String> = std::iter::once(card_class.unwrap_or_default())
-                .chain(classes)
-                .map(|c| c.to_uppercase())
-                .filter(|c| !c.is_empty() && c != "NEUTRAL")
-                .collect();
-            !all.is_empty() && !all.contains(&mine)
-        })
-        .map(|(_, count)| count)
-        .sum()
-}
-
-/// 墓地一条记账（`kind` / `cardId` / `count`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GraveCountLite<'a> {
-    pub card_id: &'a str,
-    pub count: i64,
-    pub kind: &'a str,
-}
-
-/// 墓地阵亡数（`kind = "died"`）按 id 表累加（`CORE_` / `VAN_` 归一）。
-pub fn count_died_against<'a>(
-    grave: impl IntoIterator<Item = GraveCountLite<'a>>,
-    table: &IndexSet<String>,
-) -> i64 {
-    grave
-        .into_iter()
-        .filter(|g| g.kind == "died" && table.contains(strip_set_prefix(g.card_id)))
-        .map(|g| g.count)
-        .sum()
-}
-
-/// 手牌中命中种族的张数（身份未知的手牌跳过）。
-pub fn count_hand_with_race<'a>(
-    hand: impl IntoIterator<Item = Option<&'a str>>,
-    race: &str,
-    lookup: impl Fn(&str) -> Option<Vec<String>>,
-) -> i64 {
-    let want = race.to_uppercase();
-    hand.into_iter()
-        .flatten()
-        .filter(|id| lookup(id).is_some_and(|races| races.iter().any(|r| r.to_uppercase() == want)))
-        .count() as i64
-}
-
-/// 本局已打出随从的不重复种族（万灵节 / 动物园）；`ALL` 不计入。结果按码点序。
-pub fn unique_minion_races<'a>(
-    card_ids: impl IntoIterator<Item = &'a str>,
-    lookup: impl Fn(&str) -> Option<(Option<String>, Vec<String>)>,
-) -> Vec<String> {
-    let mut set: IndexSet<String> = IndexSet::new();
-    for id in card_ids {
-        let Some((card_type, races)) = lookup(id) else {
-            continue;
-        };
-        if let Some(t) = card_type.filter(|t| !t.is_empty()) {
-            if t.to_uppercase() != "MINION" {
-                continue;
-            }
-        }
-        for race in races {
-            let key = race.to_uppercase();
-            if !key.is_empty() && key != "ALL" {
-                set.insert(key);
-            }
-        }
-    }
-    let mut out: Vec<String> = set.into_iter().collect();
-    out.sort_unstable();
-    out
-}
 
 /// 圣契减费来源：打出即生效的战吼。
 ///
@@ -862,151 +671,14 @@ pub const LIBRAM_REDUCTION_ON_PLAY: [(&str, i64); 4] = [
 ///（C-02 之前只记随从，`GDB_726` 这条是死路径）。
 pub const LIBRAM_REDUCTION_ON_DEATH: [(&str, i64); 2] = [("GDB_721", 1), ("GDB_726", 1)];
 
-fn libram_per(table: &[(&str, i64)], card_id: &str) -> Option<i64> {
-    let base = strip_set_prefix(card_id);
-    table
-        .iter()
-        .find(|(id, _)| *id == base)
-        .map(|(_, per)| *per)
-}
-
-/// 圣契减费合计：打出表 × 次数 + 亡语表 × 阵亡次数。
-pub fn libram_reduction_total<'a>(
-    played: impl IntoIterator<Item = (&'a str, i64)>,
-    grave: impl IntoIterator<Item = GraveCountLite<'a>>,
-) -> i64 {
-    let mut total = 0;
-    for (id, count) in played {
-        if let Some(per) = libram_per(&LIBRAM_REDUCTION_ON_PLAY, id) {
-            total += per * count;
-        }
-    }
-    for g in grave {
-        if g.kind != "died" {
-            continue;
-        }
-        if let Some(per) = libram_per(&LIBRAM_REDUCTION_ON_DEATH, g.card_id) {
-            total += per * g.count;
-        }
-    }
-    total
-}
-
-/// 元素连续回合展示值：已完成的连续回合 + 本回合（已打元素则 +1）。
-#[must_use]
-pub fn elemental_streak_display(completed: i64, this_turn: i64) -> i64 {
-    completed.max(0) + i64::from(this_turn > 0)
-}
-
-/// 无界空宇本局事件数：双方已打出 + 已抽 + 阵亡随从（Firestone 同口径近似，缺弃 / 磨）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CeaselessInput {
-    pub my_played: i64,
-    pub opp_played: i64,
-    pub my_drawn: i64,
-    pub opp_drawn: i64,
-    pub my_died: i64,
-    pub opp_died: i64,
-}
-
-/// 事件数合计。
-#[must_use]
-pub fn ceaseless_events(o: CeaselessInput) -> i64 {
-    o.my_played + o.opp_played + o.my_drawn + o.opp_drawn + o.my_died + o.opp_died
-}
-
-/// 计数表求和。
-#[must_use]
-pub fn sum_counts(map: &IndexMap<String, i64>) -> i64 {
-    map.values().sum()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        bg_pool_base_id, bg_pool_copies_for_tier, bg_pool_remaining, ceaseless_events,
-        count_played_against, cthun_pieces_count, elemental_streak_display, ids_touch_counter,
-        libram_reduction_total, titan_abilities_used, unique_minion_races, CeaselessInput,
-        GraveCountLite, COUNTER_TABLE_NAMES,
-    };
+    use super::COUNTER_TABLE_NAMES;
     use indexmap::IndexSet;
-
-    fn table(ids: &[&str]) -> IndexSet<String> {
-        ids.iter().map(|s| (*s).to_owned()).collect()
-    }
 
     #[test]
     fn table_name_list_has_no_duplicates() {
         let set: IndexSet<&str> = COUNTER_TABLE_NAMES.into_iter().collect();
         assert_eq!(set.len(), COUNTER_TABLE_NAMES.len());
-    }
-
-    #[test]
-    fn bg_pool_tiers_follow_wiki_table() {
-        assert_eq!(bg_pool_copies_for_tier(None), Some(15));
-        assert_eq!(bg_pool_copies_for_tier(Some(0)), None);
-        assert_eq!(bg_pool_copies_for_tier(Some(3)), Some(13));
-        assert_eq!(bg_pool_copies_for_tier(Some(8)), None);
-        assert_eq!(bg_pool_remaining(0, None), None);
-        assert_eq!(bg_pool_remaining(5, Some(18)), Some(13));
-        assert_eq!(bg_pool_remaining(20, Some(18)), Some(0));
-        assert_eq!(bg_pool_base_id("BGS_001_G"), "BGS_001");
-        assert_eq!(bg_pool_base_id("TB_BaconUps_001"), "TB_BaconUps_001");
-        assert_eq!(bg_pool_base_id(""), "");
-    }
-
-    #[test]
-    fn counts_normalize_set_prefix() {
-        let t = table(&["BOT_283"]);
-        assert!(ids_touch_counter(["CORE_BOT_283"], &t));
-        assert!(!ids_touch_counter(["NOT_A_CARD"], &t));
-        assert_eq!(count_played_against([("CORE_BOT_283", 2), ("X", 5)], &t), 2);
-    }
-
-    #[test]
-    fn simple_arithmetic_helpers() {
-        assert_eq!(cthun_pieces_count(2, 3, 4, 5), 4);
-        assert_eq!(cthun_pieces_count(0, 0, 0, 0), 0);
-        assert_eq!(titan_abilities_used(1, 0, 1), 2);
-        assert_eq!(elemental_streak_display(-3, 1), 1);
-        assert_eq!(ceaseless_events(CeaselessInput::default()), 0);
-        assert_eq!(
-            ceaseless_events(CeaselessInput {
-                my_played: 60,
-                opp_played: 60,
-                ..CeaselessInput::default()
-            }),
-            120
-        );
-    }
-
-    #[test]
-    fn libram_reduction_counts_play_and_death() {
-        let grave = [
-            GraveCountLite {
-                card_id: "GDB_726",
-                count: 1,
-                kind: "died",
-            },
-            GraveCountLite {
-                card_id: "GDB_721",
-                count: 1,
-                kind: "discarded",
-            },
-        ];
-        assert_eq!(
-            libram_reduction_total([("BT_026", 1), ("CORE_BT_020", 2)], grave),
-            2 + 2 + 1
-        );
-    }
-
-    #[test]
-    fn unique_races_skip_all_and_non_minions() {
-        let races = unique_minion_races(["a", "b", "c"], |id| match id {
-            "a" => Some((Some("MINION".to_owned()), vec!["beast".to_owned()])),
-            "b" => Some((Some("SPELL".to_owned()), vec!["DRAGON".to_owned()])),
-            _ => Some((None, vec!["ALL".to_owned(), "MURLOC".to_owned()])),
-        });
-        assert_eq!(races, vec!["BEAST", "MURLOC"]);
     }
 }

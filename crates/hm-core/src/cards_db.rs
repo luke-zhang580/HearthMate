@@ -84,6 +84,19 @@ pub struct CardData {
 }
 
 impl CardData {
+    /// 可作为构筑主牌的卡面。HSJSON 的初始英雄/皮肤也可能 collectible=true，
+    /// HERO_SKINS 只能选作英雄；英雄卡（如 ICC_833）仍可进入主牌。
+    #[must_use]
+    pub fn is_constructed_card(&self) -> bool {
+        self.collectible
+            && self.set.as_deref() != Some("HERO_SKINS")
+            && self.card_type.as_deref().is_some_and(|kind| {
+                ["MINION", "SPELL", "WEAPON", "LOCATION", "HERO"]
+                    .iter()
+                    .any(|allowed| kind.eq_ignore_ascii_case(allowed))
+            })
+    }
+
     /// 是否带某机制（TS `card.mechanics?.includes(m)`）。
     #[must_use]
     pub fn has_mechanic(&self, mechanic: &str) -> bool {

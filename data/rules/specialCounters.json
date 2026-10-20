@@ -1,12 +1,15 @@
 {
   "schema": "hearthmate.rules.specialCounters/1",
-  "gameBuild": "244584",
-  "generatedAt": "2026-09-23",
-  "src": "HSJSON enUS cards.json + Firestone counters/impl",
-  "verified": "2026-09-23",
+  "gameBuild": "255026",
+  "generatedAt": "2026-10-18",
+  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 51-table unit/source coverage review",
+  "verified": "2026-10-18",
   "tables": {
     "ABYSSAL_COUNTER_CARDS": [
-      "TSC_955"
+      "TSC_924",
+      "TSC_955",
+      "TSC_956",
+      "TSC_959"
     ],
     "ABYSSAL_CURSE_TOKENS": [
       "TSC_955t"
@@ -15,8 +18,10 @@
       "GDB_142"
     ],
     "CHAOTIC_TENDRIL_COUNTER_CARDS": [
+      "TLC_452t33",
       "YOG_514",
       "YOG_515",
+      "YOG_516",
       "YOG_517",
       "YOG_523",
       "YOG_526"
@@ -40,6 +45,7 @@
       "BE_778"
     ],
     "CTHUN_COUNTER_CARDS": [
+      "OG_096",
       "OG_131",
       "OG_162",
       "OG_188",
@@ -52,25 +58,45 @@
       "OG_284",
       "OG_286",
       "OG_293",
+      "OG_301",
       "OG_302",
       "OG_303",
       "OG_321",
       "OG_334",
       "OG_339",
-      "WON_135"
+      "WON_010",
+      "WON_075",
+      "WON_111",
+      "WON_124",
+      "WON_125",
+      "WON_127",
+      "WON_131",
+      "WON_134",
+      "WON_135",
+      "WON_144",
+      "WON_304",
+      "WON_313",
+      "WON_322"
     ],
     "CTHUN_SHATTERED_COUNTER_CARDS": [
-      "DMF_254"
+      "DMF_254",
+      "DMF_254t3",
+      "DMF_254t4",
+      "DMF_254t5",
+      "DMF_254t7"
     ],
     "DAMAGE_ON_TURN_COUNTER_CARDS": [
-      "VAC_418",
+      "TTN_462",
       "VAC_945"
     ],
     "DISCOVER_COUNTER_CARDS": [
       "GDB_237"
     ],
     "DRAGONS_IN_HAND_COUNTER_CARDS": [
-      "TOY_714"
+      "DRG_058",
+      "TIME_EVENT_301",
+      "TOY_714",
+      "WW_822"
     ],
     "DRAGONS_SUMMONED_COUNTER_CARDS": [
       "WW_825"
@@ -102,6 +128,7 @@
       "DEEP_018",
       "DEEP_033",
       "WW_001",
+      "WW_001t23",
       "WW_002",
       "WW_009",
       "WW_322",
@@ -123,19 +150,23 @@
     ],
     "GALAKROND_COUNTER_CARDS": [
       "DRG_019",
+      "DRG_021",
       "DRG_027",
       "DRG_030",
       "DRG_050",
       "DRG_099",
-      "DRG_216",
+      "DRG_202",
+      "DRG_203",
       "DRG_217",
+      "DRG_218",
       "DRG_242",
       "DRG_246",
       "DRG_247",
+      "DRG_248",
       "DRG_249",
+      "DRG_250",
       "DRG_300",
       "DRG_303",
-      "DRG_308",
       "DRG_600",
       "DRG_600t2",
       "DRG_600t3",
@@ -177,6 +208,7 @@
     ],
     "HERO_ATTACK_COUNTER_CARDS": [
       "AV_204",
+      "JAIL_200",
       "RLK_825"
     ],
     "IMBUE_COUNTER_CARDS": [
@@ -211,7 +243,16 @@
       "CFM_715",
       "CFM_717",
       "CFM_902",
-      "WON_136"
+      "JAIL_504",
+      "JAIL_504t",
+      "WON_067",
+      "WON_070",
+      "WON_078",
+      "WON_082",
+      "WON_084",
+      "WON_118",
+      "WON_136",
+      "WON_303"
     ],
     "KINDRED_COUNTER_CARDS": [
       "DINO_138",
@@ -257,12 +298,18 @@
     ],
     "LIBRAM_COUNTER_CARDS": [
       "BT_011",
+      "BT_020",
       "BT_024",
       "BT_025",
+      "BT_026",
       "BT_334",
       "GDB_137",
       "GDB_138",
       "GDB_139",
+      "GDB_141",
+      "GDB_721",
+      "GDB_726",
+      "GDB_728",
       "YOP_011",
       "YOP_011t"
     ],
@@ -275,8 +322,10 @@
       "GDB_137",
       "GDB_138",
       "GDB_139",
+      "GDB_141",
       "GDB_721",
       "GDB_726",
+      "GDB_728",
       "YOP_011",
       "YOP_011t"
     ],
@@ -289,10 +338,12 @@
     ],
     "OTHER_CLASS_COUNTER_CARDS": [
       "AV_405",
+      "GIL_598",
       "VAC_700"
     ],
     "OVERLOAD_GAME_COUNTER_CARDS": [
-      "END_030"
+      "END_030",
+      "ICC_090"
     ],
     "PIRATES_SUMMONED_COUNTER_CARDS": [
       "TSC_934"
@@ -325,6 +376,7 @@
       "REV_834",
       "REV_937",
       "REV_937t",
+      "REV_942",
       "REV_943"
     ],
     "SCHOOL_COUNTER_CARDS": [
@@ -337,20 +389,22 @@
       "TTN_478",
       "TTN_480",
       "VAC_301",
-      "VAC_308",
-      "VAC_449"
+      "VAC_308"
     ],
     "SHUFFLED_COUNTER_CARDS": [
-      "TLC_513",
       "TLC_517",
       "TLC_520"
     ],
     "SPELLS_PLAYED_COUNTER_CARDS": [
       "DMF_004",
       "DMF_060",
+      "EDR_845",
       "KAR_711",
       "OG_134",
+      "ONY_005ta11",
+      "TRL_065",
       "TRL_408",
+      "VAC_464t11",
       "YOG_411",
       "YOG_518",
       "YOG_521",
@@ -416,6 +470,7 @@
       "EX1_158t",
       "EX1_573t",
       "EX1_tk9",
+      "EX1_tk9b",
       "FB_Champs_EX1_tk9",
       "FP1_019t",
       "GIL_663t",
@@ -432,8 +487,11 @@
       "ULD_137t"
     ],
     "VOLATILE_SKELETON_COUNTER_CARDS": [
+      "REV_505",
       "REV_514",
+      "REV_602",
       "REV_786",
+      "REV_840",
       "REV_845"
     ],
     "VOLATILE_SKELETON_IDS": [

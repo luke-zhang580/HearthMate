@@ -198,7 +198,13 @@ fn stage_card(
         card.low_sample = true;
         card.advice = UiText::key(untrusted_reason_key(i.sample, &meta));
     }
+    // 留牌建议由留牌率决定；胜率样本不足单独在同格标记，具体指标写入提示。
+    card.low_sample |= mulligan_wr_low_sample(&meta);
     card
+}
+
+fn mulligan_wr_low_sample(meta: &MetaStatEntry) -> bool {
+    meta.mull_wr.is_some() && (meta.mull_wr_reliable == Some(false) || meta.mull_wr_n == Some(0))
 }
 
 /// 不可信时徽章写的原因（TS `mulliganAdvice` 的 `advKey` 三元链；最后一支兜住云端跨原型聚合）。
@@ -284,7 +290,9 @@ fn keep_title(
         MetaNoteKind::CloudUnsliced => constructed.map(|src| cloud_source_text(src, false)),
     });
     let sample_n = meta.mull_keep_n.filter(|&n| n != 0);
-    if note.is_none() && sample_n.is_none() {
+    let wr_sample_n = meta.mull_wr.and(meta.mull_wr_n);
+    let wr_low_sample = mulligan_wr_low_sample(meta);
+    if note.is_none() && sample_n.is_none() && wr_sample_n.is_none() && !wr_low_sample {
         return line;
     }
     let mut parts = vec![line];
@@ -298,6 +306,21 @@ fn keep_title(
             "meta.sampleN",
             [("n", UiText::raw(n.to_string()))],
         ));
+    }
+    if wr_sample_n.is_some() || wr_low_sample {
+        parts.push(UiText::raw("\n"));
+        parts.push(UiText::key("overlay.mullWrLabel"));
+        if let Some(n) = wr_sample_n {
+            parts.push(UiText::raw(" · "));
+            parts.push(UiText::with_vars(
+                "meta.sampleN",
+                [("n", UiText::raw(n.to_string()))],
+            ));
+        }
+        if wr_low_sample {
+            parts.push(UiText::raw(" · "));
+            parts.push(UiText::key("overlay.mullLowSample"));
+        }
     }
     UiText::join(parts, "")
 }
@@ -939,6 +962,28 @@ mod tests {
                 None
             ),
             named(keep_line("55", "—"))
+        );
+
+        // 留牌率与留牌胜率的样本数独立；可靠的留牌建议仍需揭示胜率样本不足。
+        assert_eq!(
+            one(
+                json!({ "mullKeep": 55.0, "mullWr": 60.0, "mullWrN": 9, "mullWrReliable": false }),
+                Value::Null,
+                false,
+                None
+            ),
+            named(UiText::join(
+                vec![
+                    keep_line("55", "60"),
+                    UiText::raw("\n"),
+                    UiText::key("overlay.mullWrLabel"),
+                    UiText::raw(" · "),
+                    sample_n("9"),
+                    UiText::raw(" · "),
+                    UiText::key("overlay.mullLowSample"),
+                ],
+                ""
+            ))
         );
 
         // 云端来源：来源句与卡组面板胜率行同一份（`cloud_source_text`），按切片标记决定带不带切片

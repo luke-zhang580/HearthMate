@@ -191,7 +191,9 @@ fn count_played_other_class(
     klass: Option<&str>,
     cards: &dyn CardsDb,
 ) -> i64 {
-    let Some(klass) = klass else { return 0 };
+    let Some(klass) = klass.filter(|k| !k.is_empty()) else {
+        return 0;
+    };
     let mine = klass.to_uppercase();
     played
         .iter()
@@ -404,8 +406,8 @@ impl Tracker {
             ),
             my_pogo: r.count_played_against(&cs.my_played, T::PogoCounterCards),
             opp_pogo: r.count_played_against(&cs.opp_played, T::PogoCounterCards),
-            my_watch_post: r.count_played_against(&cs.my_played, T::WatchPostCards),
-            opp_watch_post: r.count_played_against(&cs.opp_played, T::WatchPostCards),
+            my_watch_post: cs.my_watch_posts_summoned,
+            opp_watch_post: cs.opp_watch_posts_summoned,
             my_libram: r.count_played_against(&cs.my_played, T::LibramCards),
             opp_libram: r.count_played_against(&cs.opp_played, T::LibramCards),
             my_relic: r.count_played_against(&cs.my_played, T::RelicCards),
@@ -503,6 +505,10 @@ impl Tracker {
             ),
             my_herald: non_zero(my_of(&cs.herald)),
             opp_herald: non_zero(opp_of(&cs.herald)),
+            my_deathrattle_summons: non_zero(cs.my_deathrattle_summons),
+            opp_deathrattle_summons: non_zero(cs.opp_deathrattle_summons),
+            my_minion_mana: non_zero(cs.my_minion_mana),
+            opp_minion_mana: non_zero(cs.opp_minion_mana),
             my_cthun_abilities: non_zero(cthun_abilities_count(my_of(&cs.cthun_abilities))),
             opp_cthun_abilities: non_zero(cthun_abilities_count(opp_of(&cs.cthun_abilities))),
             my_kindred_races: non_empty(&cs.my_kindred.races_last_turn),
@@ -624,7 +630,7 @@ impl Tracker {
         Some(total)
     }
 
-    /// 我方卡组卡对象列表（TS `myDeckCards`）。
+    /// 我方已知协同牌：初始牌表 / 备牌区，以及本局进手或已打出的牌。
     fn my_deck_cards(&self) -> Vec<SynergyCard> {
         let mut out: Vec<SynergyCard> = Vec::new();
         for e in self.deck.values() {
@@ -637,6 +643,24 @@ impl Tracker {
                 if let Some(c) = self.cards.get_by_dbf(*dbf) {
                     out.push(SynergyCard::from(c));
                 }
+            }
+        }
+        // 获得的牌不会加入初始牌表（DeckEntry 只维护 initial / remaining）；
+        // 仅看牌表会漏掉发现来的协同牌，且它离手打出后仍应保留本局协同。
+        // 战棋沿用原有协同输入，不把酒馆手牌当作构筑协同。
+        if self.bg.bg_mode {
+            return out;
+        }
+        for id in self.cs.my_hand.values().chain(self.cs.my_played.keys()) {
+            if id.is_empty() {
+                continue;
+            }
+            match self.cards.get_by_alias(id) {
+                Some(c) => out.push(SynergyCard::from(c)),
+                None => out.push(SynergyCard {
+                    id: id.clone(),
+                    ..SynergyCard::default()
+                }),
             }
         }
         out
@@ -765,6 +789,18 @@ impl Tracker {
         vm.my_kindred_synergy = only_true(touches(&my_ids, T::KindredCounterCards));
         vm.my_rafaam_synergy = only_true(touches(&my_ids, T::RafaamCounterCards));
         vm.my_cthun_abilities_synergy = only_true(touches(&my_ids, T::CthunAbilityCounterCards));
+        vm.my_deathrattle_summons_synergy = my_ids
+            .iter()
+            .chain(self.cs.my_hand.values())
+            .chain(self.cs.my_played.keys())
+            .any(|id| crate::card_id::strip_set_prefix(id) == "BE_017")
+            .then_some(true);
+        vm.my_minion_mana_synergy = my_ids
+            .iter()
+            .chain(self.cs.my_hand.values())
+            .chain(self.cs.my_played.keys())
+            .any(|id| crate::card_id::strip_set_prefix(id) == "BE_784")
+            .then_some(true);
 
         vm.opp_overload_synergy = mech(&opp_cards, "OVERLOAD");
         vm.opp_elementals_synergy = race(&opp_cards, "ELEMENTAL");
@@ -825,6 +861,16 @@ impl Tracker {
         vm.opp_kindred_synergy = only_true(touches(&opp_ids, T::KindredCounterCards));
         vm.opp_rafaam_synergy = only_true(touches(&opp_ids, T::RafaamCounterCards));
         vm.opp_cthun_abilities_synergy = only_true(touches(&opp_ids, T::CthunAbilityCounterCards));
+        vm.opp_deathrattle_summons_synergy = opp_ids
+            .iter()
+            .chain(self.cs.opp_hand.values().filter_map(|c| c.card_id.as_ref()))
+            .any(|id| crate::card_id::strip_set_prefix(id) == "BE_017")
+            .then_some(true);
+        vm.opp_minion_mana_synergy = opp_ids
+            .iter()
+            .chain(self.cs.opp_hand.values().filter_map(|c| c.card_id.as_ref()))
+            .any(|id| crate::card_id::strip_set_prefix(id) == "BE_784")
+            .then_some(true);
 
         (my_ceaseless, opp_ceaseless)
     }
@@ -863,12 +909,28 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ceaseless_events, cthun_pieces_count, elemental_streak_display, roll_turn_counters,
-        sum_counts,
+        ceaseless_events, count_played_other_class, cthun_pieces_count, elemental_streak_display,
+        roll_turn_counters, sum_counts,
     };
     use crate::tracker::session::ConstructedSession;
     use crate::tracker::Side;
     use indexmap::IndexMap;
+
+    #[test]
+    fn unknown_class_does_not_count_every_class_card_as_foreign() {
+        let mut cards = crate::test_support::MapCardsDb::default();
+        cards.cards.insert(
+            "MAGE_CARD".into(),
+            crate::cards_db::CardData {
+                id: "MAGE_CARD".into(),
+                card_class: Some("MAGE".into()),
+                ..Default::default()
+            },
+        );
+        let played = IndexMap::from([("MAGE_CARD".into(), 2)]);
+        assert_eq!(count_played_other_class(&played, Some(""), &cards), 0);
+        assert_eq!(count_played_other_class(&played, Some("ROGUE"), &cards), 2);
+    }
 
     #[test]
     fn pure_counter_helpers() {

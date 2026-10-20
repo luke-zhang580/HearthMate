@@ -33,8 +33,8 @@ use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::gen_pool::{gen_pool_needs_klass, GenPoolFilter, GenPoolSource};
 use crate::rules::pools::{card_matches_draw_pool, draw_pool_card_of, DrawPoolFilter};
 use crate::types::{
-    CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM,
-    GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
+    AssemblePoolVM, CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind,
+    DynamicRelatedVM, GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
 };
 
 use super::related::{
@@ -121,6 +121,9 @@ impl Tracker {
                     ..DynamicRelatedVM::default()
                 });
             }
+        }
+        if let Some(assembled) = self.assemble_related(card_id) {
+            return Some(assembled);
         }
         let base_id = strip_set_prefix(card_id);
         // 墓地机制池
@@ -337,6 +340,82 @@ impl Tracker {
     }
 
     /* ═══════════════ 生成 / 发现池（TS `genPoolRelated` 一族） ═══════════════ */
+
+    /// 组件名单来自独立 CardDefs 事实表；复用收藏池的格式与同名 Core 去重。
+    /// 次半是所有可选主半对应费用窗口的并集，不把未知配对排斥伪装成合法组合。
+    fn assemble_related(&self, card_id: &str) -> Option<DynamicRelatedVM> {
+        let table = self.rules.assemble()?;
+        let rule = table.rule(card_id)?;
+        let mut metadata = AssemblePoolVM {
+            game_build: table.game_build.clone(),
+            notice: "pop.assembleRange".into(),
+            ..AssemblePoolVM::default()
+        };
+        let klass = self.class_of_player(self.cs.my_player_id);
+        if rule.unknown || klass.is_none() {
+            metadata.notice = if rule.unknown {
+                "pop.assembleRajhUnknown"
+            } else {
+                "pop.assembleClassUnknown"
+            }
+            .into();
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Genpool,
+                assemble: Some(metadata),
+                ..DynamicRelatedVM::default()
+            });
+        }
+        let pool = |base: &GenPoolFilter| {
+            let mut filter = base.clone();
+            filter.ids = Some(table.components.keys().cloned().collect());
+            self.cards
+                .collectible_pool(&filter, self.constructed_format(), klass.as_deref())
+                .into_iter()
+                .filter(|c| table.components.contains_key(&c.id))
+                .collect::<Vec<_>>()
+        };
+        let primary: Vec<_> = pool(&rule.primary)
+            .into_iter()
+            .filter(|c| {
+                !rule.end_of_turn || table.components[&c.id].en[0].contains("At the end of")
+            })
+            .collect();
+        let secondary: Vec<_> = pool(&rule.secondary)
+            .into_iter()
+            .filter(|c| {
+                rule.independent_cost
+                    || primary.iter().any(|p| {
+                        if p.cost >= 9 {
+                            (8..=10).contains(&c.cost)
+                        } else {
+                            (p.cost..=p.cost + 2).contains(&c.cost)
+                        }
+                    })
+            })
+            .collect();
+        for c in primary.iter().chain(&secondary) {
+            metadata
+                .components
+                .insert(c.id.clone(), table.components[&c.id].clone());
+        }
+        let branches = [
+            ("assemblePrimary", primary),
+            ("assembleSecondary", secondary),
+        ]
+        .into_iter()
+        .map(|(label, cards)| DynamicRelatedBranchVM {
+            label: label.into(),
+            cards: cards.iter().map(CardData::to_lite).collect(),
+            pool_source: None,
+        })
+        .collect();
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            branches: Some(branches),
+            assemble: Some(metadata),
+            ..DynamicRelatedVM::default()
+        })
+    }
 
     /// TS `genPoolRelated`：把过滤器展开成卡表 + 费用分桶（有分支时逐支各一份）。
     fn gen_pool_related(&self, card_id: &str) -> Option<DynamicRelatedVM> {

@@ -69,10 +69,10 @@ pub struct ReconnectSnapshot {
     /// 这一位不能：快照重放的 `CURRENT_PLAYER` 只会把「当前玩家」再报一遍，清场后的 `my_turn = false`
     /// 会把它当成一次回合翻转，把刚恢复的对手元素连击 / 延系「上回合」滚掉。
     pub my_turn: bool,
-    /// 断线时我方在手的实体（`cs.my_hand` 的键，IR2-I2-02）。手牌本身由快照重放重建；这份基线
+    /// 断线时我方在手的实体与已知身份（IR2-I2-02）。手牌本身由快照重放重建；这份基线
     /// 只用来认出「断线期间从牌库抽到」的牌（重放成 `CREATED→HAND`，牌库侧的扣账等不到），
     /// 且只在卡组组命中时启用（否则牌库扣账本来就对不上）。
-    pub my_hand_entities: IndexSet<i64>,
+    pub my_hand_entities: IndexMap<i64, String>,
     /// 断线前的整份战棋会话（IR2-I-03；只在战棋局由 Tracker 补填）。离场时 `reset_bg` 会把它整份
     /// 换新：各对手的历史阵容 / 升本记录、血线、英雄候选、饰品与黑暗赠礼选择都在这里，全量实体快照
     /// 只重建得出「此刻」的血量 / 名次 / 酒馆等级与场面。恢复后与客户端内重连同一口径（L2：模型
@@ -112,8 +112,14 @@ pub struct ReconnectHistory {
     pub opp_treants: i64,
     pub my_earthen_golems: i64,
     pub opp_earthen_golems: i64,
+    pub my_watch_posts_summoned: i64,
+    pub opp_watch_posts_summoned: i64,
     pub my_spell_mana: i64,
     pub opp_spell_mana: i64,
+    pub my_deathrattle_summons: i64,
+    pub opp_deathrattle_summons: i64,
+    pub my_minion_mana: i64,
+    pub opp_minion_mana: i64,
     pub my_not_in_deck_played: i64,
     pub opp_not_in_deck_played: i64,
     pub opp_deck_imported: bool,
@@ -123,6 +129,7 @@ pub struct ReconnectHistory {
     pub my_spell_schools: IndexMap<String, i64>,
     pub opp_spell_schools: IndexMap<String, i64>,
     pub opp_deck_origin: IndexMap<i64, String>,
+    pub entity_drawers: IndexMap<i64, String>,
     pub opp_premium: IndexMap<String, i64>,
     pub my_hand_creator: IndexMap<i64, String>,
     // ── Set（TS `RECONNECT_HISTORY_SET_KEYS`）──
@@ -241,8 +248,14 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         opp_treants: cs.opp_treants,
         my_earthen_golems: cs.my_earthen_golems,
         opp_earthen_golems: cs.opp_earthen_golems,
+        my_watch_posts_summoned: cs.my_watch_posts_summoned,
+        opp_watch_posts_summoned: cs.opp_watch_posts_summoned,
         my_spell_mana: cs.my_spell_mana,
         opp_spell_mana: cs.opp_spell_mana,
+        my_deathrattle_summons: cs.my_deathrattle_summons,
+        opp_deathrattle_summons: cs.opp_deathrattle_summons,
+        my_minion_mana: cs.my_minion_mana,
+        opp_minion_mana: cs.opp_minion_mana,
         my_not_in_deck_played: cs.my_not_in_deck_played,
         opp_not_in_deck_played: cs.opp_not_in_deck_played,
         opp_deck_imported: cs.opp_deck_imported,
@@ -251,6 +264,7 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         my_spell_schools: cs.my_spell_schools.clone(),
         opp_spell_schools: cs.opp_spell_schools.clone(),
         opp_deck_origin: cs.opp_deck_origin.clone(),
+        entity_drawers: cs.entity_drawers.clone(),
         opp_premium: cs.opp_premium.clone(),
         my_hand_creator: cs.my_hand_creator.clone(),
         opp_deck_debited: cs.opp_deck_debited.clone(),
@@ -314,8 +328,14 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.opp_treants = h.opp_treants;
     cs.my_earthen_golems = h.my_earthen_golems;
     cs.opp_earthen_golems = h.opp_earthen_golems;
+    cs.my_watch_posts_summoned = h.my_watch_posts_summoned;
+    cs.opp_watch_posts_summoned = h.opp_watch_posts_summoned;
     cs.my_spell_mana = h.my_spell_mana;
     cs.opp_spell_mana = h.opp_spell_mana;
+    cs.my_deathrattle_summons = h.my_deathrattle_summons;
+    cs.opp_deathrattle_summons = h.opp_deathrattle_summons;
+    cs.my_minion_mana = h.my_minion_mana;
+    cs.opp_minion_mana = h.opp_minion_mana;
     cs.my_not_in_deck_played = h.my_not_in_deck_played;
     cs.opp_not_in_deck_played = h.opp_not_in_deck_played;
     cs.opp_deck_imported = h.opp_deck_imported;
@@ -324,6 +344,7 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.my_spell_schools = h.my_spell_schools.clone();
     cs.opp_spell_schools = h.opp_spell_schools.clone();
     cs.opp_deck_origin = h.opp_deck_origin.clone();
+    cs.entity_drawers = h.entity_drawers.clone();
     cs.opp_premium = h.opp_premium.clone();
     cs.my_hand_creator = h.my_hand_creator.clone();
     cs.opp_deck_debited = h.opp_deck_debited.clone();
@@ -422,7 +443,7 @@ pub fn capture_reconnect_snapshot(
         game_start_log_ts: None,
         game_start_wall: 0,
         my_turn: cs.game.my_turn,
-        my_hand_entities: cs.my_hand.keys().copied().collect(),
+        my_hand_entities: cs.my_hand.clone(),
         // 战棋会话不在 ConstructedSession 上，由 Tracker 补填
         bg: None,
     }
@@ -527,9 +548,11 @@ mod tests {
             opp_elemental_streak: _, my_dragons_summoned: _, opp_dragons_summoned: _,
             my_pirates_summoned: _, opp_pirates_summoned: _, my_treants: _, opp_treants: _,
             my_earthen_golems: _, opp_earthen_golems: _, my_spell_mana: _, opp_spell_mana: _,
+            my_watch_posts_summoned: _, opp_watch_posts_summoned: _,
+            my_deathrattle_summons: _, opp_deathrattle_summons: _, my_minion_mana: _, opp_minion_mana: _,
             my_not_in_deck_played: _, opp_not_in_deck_played: _, opp_deck_imported: _,
             mulligan_count: _, opening_coin_play: _, my_spell_schools: _, opp_spell_schools: _,
-            opp_deck_origin: _, opp_premium: _, my_hand_creator: _, opp_deck_debited: _,
+            opp_deck_origin: _, entity_drawers: _, opp_premium: _, my_hand_creator: _, opp_deck_debited: _,
             opp_deck_generated: _, stolen_hand: _, my_stolen_hand: _, secret_manual_excluded: _,
             my_grave: _, opp_grave: _, opp_entries: _, opp_summoned: _, opp_hand_buffs: _,
             my_deck_known: _, opp_deck_known: _,
@@ -553,7 +576,7 @@ mod tests {
             reconnect_my_hand_gained_replay: _, reconnect_board_replay: _, opp_dbf_by_card_id: _,
             // ── 不进快照：重连的全量实体快照会把实体 / 玩家标签与区位重放一遍，由它重建 ──
             // （`game.my_turn` 例外：快照顶层单独收，见 `ReconnectSnapshot::my_turn`，IR2-I2-01；
-            // `my_hand` 只收实体集合作抽牌基线，见 `ReconnectSnapshot::my_hand_entities`，IR2-I2-02）
+            // `my_hand` 收实体与身份作抽牌基线，见 `ReconnectSnapshot::my_hand_entities`，IR2-I2-02）
             my_player_id: _, entity_pos: _, my_hand: _, heroes: _, hero_classes: _, counts: _,
             game: _, meta: _,
             my_name: _, opp_name: _, player_names: _, my_secret_cards: _, minions_in_play: _,
@@ -613,6 +636,8 @@ mod tests {
         cs.play_timeline_truncated = true;
         cs.my_think_ms = 12_000;
         cs.opp_think_ms = 34_000;
+        cs.my_watch_posts_summoned = 3;
+        cs.opp_watch_posts_summoned = 2;
         let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
 
         let mut fresh = ConstructedSession::default();
@@ -627,6 +652,8 @@ mod tests {
         assert_eq!(fresh.my_unresolved_draws, cs.my_unresolved_draws);
         assert!(fresh.play_timeline_truncated);
         assert_eq!((fresh.my_think_ms, fresh.opp_think_ms), (12_000, 34_000));
+        assert_eq!(fresh.my_watch_posts_summoned, 3);
+        assert_eq!(fresh.opp_watch_posts_summoned, 2);
     }
 
     /// IR-A2-06-r1：牌库实体的创建者跟着卡组组走——卡组码一致才恢复；换了卡组不恢复

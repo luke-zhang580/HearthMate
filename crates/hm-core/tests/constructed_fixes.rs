@@ -306,6 +306,43 @@ fn secret_setup() -> Tracker {
     t
 }
 
+/// B2-20：原始牌库公开 Fabled 成员才推断同组，生成牌不触发；已见成员不重复猜测。
+#[test]
+fn b2_20_fabled_guesses_follow_original_deck_evidence() {
+    let cards = vec![
+        card("TIME_609", 1, "MINION"),
+        card("TIME_609t1", 2, "MINION"),
+        card("TIME_609t2", 3, "MINION"),
+    ];
+    let mut t = started(cards);
+    feed(&mut t, &[zone(50, "TIME_609", 2, "CREATED", "HAND")]);
+    assert!(t.opp_vm().guess.is_none(), "生成同名牌不证明完整组合");
+    feed(
+        &mut t,
+        &[
+            zone(50, "TIME_609", 2, "HAND", "DECK"),
+            zone(50, "TIME_609", 2, "DECK", "HAND"),
+        ],
+    );
+    assert!(
+        t.opp_vm().guess.is_none(),
+        "生成后洗入再抽到仍非原始牌库证据"
+    );
+    feed(
+        &mut t,
+        &[
+            zone(60, "TIME_609t1", 2, "DECK", "HAND"),
+            played(60, "TIME_609t1", 2, "PLAY"),
+        ],
+    );
+    let guesses = t.opp_vm().guess.unwrap();
+    assert_eq!(guesses.len(), 1, "公开过的主卡和姊妹不重复预测");
+    assert_eq!(guesses[0].card_id, "TIME_609t2");
+    assert_eq!(guesses[0].fabled, Some(true));
+    feed(&mut t, &[zone(61, "TIME_609t2", 2, "DECK", "HAND")]);
+    assert!(t.opp_vm().guess.is_none());
+}
+
 fn candidates(t: &Tracker) -> Vec<(String, bool)> {
     t.secrets_vm()
         .expect("有活跃奥秘")
@@ -631,4 +668,68 @@ fn ir2_i2_06_opening_coin_in_hand_is_marked_gained() {
     );
     assert!(t.cs.my_hand_gained.contains_key(&70), "幸运币带「获得」");
     assert!(!t.cs.my_hand_gained.contains_key(&71));
+}
+
+/// 已知的公开附魔实体驱动永久效果，不从战吼是否打出猜条件；沿用区域/揭示/重连事件验证生命周期。
+#[test]
+fn permanent_player_effects_follow_live_enchantments() {
+    use hm_core::types::EffectKind;
+    let rules = hm_core::rules::RuleSet::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+    );
+    let mut t = started(vec![
+        card("BE_852", 129842, "MINION"),
+        card("BE_852e", 133123, "ENCHANTMENT"),
+        card("BE_852e2", 135044, "ENCHANTMENT"),
+        card("BE_250", 129112, "SPELL"),
+        card("BE_250e", 129741, "ENCHANTMENT"),
+    ])
+    .with_rules(Box::new(rules));
+    feed(&mut t, &[played(10, "BE_852", 1, "PLAY")]);
+    assert!(t.effects_vm().is_none(), "打出本体不等于效果已成立");
+    feed(
+        &mut t,
+        &[
+            zone(20, "BE_852e", 1, "CREATED", "PLAY"),
+            zone(21, "BE_852e", 1, "CREATED", "PLAY"),
+            zone(22, "BE_852e2", 1, "CREATED", "PLAY"),
+            zone(30, "BE_250e", 2, "CREATED", "PLAY"),
+            zone(31, "BE_250e", 2, "CREATED", "PLAY"),
+        ],
+    );
+    let vm = t.effects_vm().unwrap();
+    assert_eq!(vm.mine.len(), 1, "随从上的复制亡语附魔不是玩家效果");
+    assert_eq!(vm.mine[0].kind, EffectKind::Permanent);
+    assert_eq!(vm.mine[0].card_id, "BE_852");
+    assert_eq!(vm.mine[0].stacks, Some(2));
+    assert_eq!(vm.opp.len(), 1, "不可叠加的效果只展示一项");
+    assert_eq!(vm.opp[0].stacks, None);
+    feed(&mut t, &[zone(20, "BE_852e", 1, "PLAY", "REMOVEDFROMGAME")]);
+    assert_eq!(t.effects_vm().unwrap().mine[0].stacks, None);
+    // 重连只还原真实重放的永久实体，已消失的对手附魔不留幽灵。
+    let mut replay = zone(21, "BE_852e", 1, "CREATED", "PLAY");
+    if let PowerEvent::Zone {
+        synthesized_snapshot,
+        ..
+    } = &mut replay
+    {
+        *synthesized_snapshot = Some(true);
+    }
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: Some(true),
+                reconnect: Some(true),
+                log_time: None,
+            },
+            replay,
+            zone(40, "BE_852", 1, "DECK", "HAND"),
+        ],
+    );
+    let vm = t.effects_vm().unwrap();
+    assert_eq!(vm.mine.len(), 1);
+    assert!(vm.opp.is_empty());
+    feed(&mut t, &[zone(21, "BE_852e", 1, "PLAY", "GRAVEYARD")]);
+    assert!(t.effects_vm().is_none());
 }

@@ -169,6 +169,9 @@ pub struct BgSession {
     pub bg_gold_overdrawn: IndexMap<i64, i64>,
     pub bg_blood_gem_atk: IndexMap<i64, i64>,
     pub bg_blood_gem_health: IndexMap<i64, i64>,
+    /// 神祇总身材（Player 的 BACON_OLD_GOD_ATTACK/HEALTH），不是印刷身材加成。
+    pub bg_deity_atk: IndexMap<i64, i64>,
+    pub bg_deity_health: IndexMap<i64, i64>,
     pub bg_hp_curve: Vec<BgHpCurvePointVM>,
     pub bg_shop: IndexMap<i64, BgPlayMinion>,
     pub bg_hero_power_by_pid: IndexMap<i64, BgHeroPower>,

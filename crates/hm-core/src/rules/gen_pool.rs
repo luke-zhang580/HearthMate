@@ -19,7 +19,7 @@
 //! | `cardMatchesGenPoolShape` | [`card_matches_gen_pool_shape`] |
 //! | `cardMatchesGenPool` | [`card_matches_gen_pool`] |
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
@@ -500,6 +500,25 @@ pub struct GenPoolTables {
     manual_verified: String,
 }
 
+/// 来源卡与过滤器显式引用的卡都属于规则表；递归覆盖 OR 子池和互斥分支。
+fn rule_card_ids(rules: &IndexMap<String, GenPoolFilter>) -> IndexSet<String> {
+    fn collect(filter: &GenPoolFilter, ids: &mut IndexSet<String>) {
+        ids.extend(filter.ids.iter().flatten().cloned());
+        for sub in filter.any.iter().flatten() {
+            collect(sub, ids);
+        }
+        for branch in filter.branches.iter().flatten() {
+            collect(&branch.filter, ids);
+        }
+    }
+
+    let mut ids = rules.keys().cloned().collect();
+    for filter in rules.values() {
+        collect(filter, &mut ids);
+    }
+    ids
+}
+
 impl GenPoolTables {
     pub(super) fn load(loader: &mut RuleLoader) -> Self {
         let file = loader.load_rule_file(FILE, SCHEMA);
@@ -581,7 +600,7 @@ impl GenPoolTables {
                 "GENERATED_GENPOOL",
                 &self.generated_src,
                 &self.generated_verified,
-                self.generated.keys().cloned(),
+                rule_card_ids(&self.generated),
                 None,
                 None,
                 game_build,
@@ -590,7 +609,7 @@ impl GenPoolTables {
                 "MANUAL_GENPOOL",
                 &self.manual_src,
                 &self.manual_verified,
-                self.manual.keys().cloned(),
+                rule_card_ids(&self.manual),
                 None,
                 None,
                 game_build,
@@ -603,7 +622,7 @@ impl GenPoolTables {
 mod tests {
     use super::{
         card_matches_gen_pool, card_matches_gen_pool_shape, gen_pool_needs_klass, GenPoolCard,
-        GenPoolFilter, GenPoolSource,
+        GenPoolFilter, GenPoolSource, GenPoolTables,
     };
 
     fn card(class: &str, classes: Option<Vec<&str>>) -> GenPoolCard {
@@ -688,5 +707,34 @@ mod tests {
         let mut other = card("MAGE", None);
         other.id = Some("EX1_002".to_owned());
         assert!(!card_matches_gen_pool_shape(&other, &f));
+
+        // 元信息必须登记所有显式引用，不能只登记来源卡；分支下仍可嵌套 any / branches。
+        let nested: GenPoolFilter = serde_json::from_value(serde_json::json!({
+            "ids": ["DIRECT"],
+            "any": [{
+                "ids": ["ANY"],
+                "branches": [{"label": "nested", "filter": {"ids": ["NESTED"]}}]
+            }],
+            "branches": [{"label": "shuffleIntoDeck", "filter": {
+                "ids": ["BE_153t", "DIRECT"],
+                "any": [{"ids": ["INNER_ANY"]}]
+            }}]
+        }))
+        .unwrap();
+        let rules: indexmap::IndexMap<_, _> = [("SOURCE".to_owned(), nested)].into_iter().collect();
+        let tables = GenPoolTables {
+            generated: rules.clone(),
+            manual: rules,
+            generated_verified: "2026-10-18".to_owned(),
+            manual_verified: "2026-10-18".to_owned(),
+            ..GenPoolTables::default()
+        };
+        for table in tables.rule_tables("244584") {
+            assert_eq!(
+                table.unwrap().ids,
+                ["SOURCE", "DIRECT", "ANY", "NESTED", "BE_153t", "INNER_ANY"],
+                "generated / manual 都递归收集并去重"
+            );
+        }
     }
 }

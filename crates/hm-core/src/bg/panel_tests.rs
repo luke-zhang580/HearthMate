@@ -19,6 +19,7 @@ const ZH: &[(&str, &str)] = &[
     ("bg.gold", "金币 {n}"),
     ("bg.goldNext", "下回合 {n}"),
     ("bg.bloodGem", "血宝石 +{atk}/+{hp}"),
+    ("bg.deity", "神祇 {atk}/{hp}"),
     ("bg.turnLabel", "第 {n} 回合"),
     ("bg.subTavern", "酒馆 {n}"),
     ("bg.tier", "{n} 本"),
@@ -818,6 +819,8 @@ fn env_has_mmr_and_shop_while_gold_lives_in_the_header() {
         gold_next: Some(10),
         blood_gem_atk: Some(2),
         blood_gem_health: Some(2),
+        deity_atk: Some(17),
+        deity_health: Some(19),
         shop: Some(vec![shop_card("BG_S1"), shop_card("BG_S2")]),
         opp_mmr: Some(vec![
             BgOppMmrVM {
@@ -863,6 +866,7 @@ fn env_has_mmr_and_shop_while_gold_lives_in_the_header() {
             (BgSubChipKind::Turn, "第 4 回合".to_string(), 1),
             (BgSubChipKind::Tier, "酒馆 3".to_string(), 2),
             (BgSubChipKind::Gold, "金币 7".to_string(), 3),
+            (BgSubChipKind::Deity, "神祇 17/19".to_string(), 4),
         ],
         "回合按游戏回合（TURN 7 = 第 4 回合）"
     );

@@ -16,6 +16,8 @@
 use indexmap::{IndexMap, IndexSet};
 
 use crate::cards_db::{card_class_name, CardData, CardPoolFormat};
+use crate::rules::gen_pool::{card_matches_gen_pool_shape, gen_pool_card_of, GenPoolSource};
+use crate::rules::pools::DrawPoolFilter;
 use crate::types::{CardLiteVM, SecretCardVM, SecretVM};
 
 use super::constructed::{TagEv, ZoneEv};
@@ -33,6 +35,19 @@ struct SecretSlot {
     pool: IndexSet<String>,
     /// 已排除（归一化 id）。
     elim: IndexSet<String>,
+}
+
+/// 学派是公开抽牌条件；费用等可在牌库内被修改，不能拿卡库基础值硬排除。
+fn drawn_school_matches(card: &CardData, filter: &DrawPoolFilter) -> bool {
+    if let Some(any) = filter.any.as_ref().filter(|a| !a.is_empty()) {
+        return any
+            .iter()
+            .any(|sub| drawn_school_matches(card, &filter.merged_with(sub)));
+    }
+    filter
+        .spell_school
+        .as_ref()
+        .is_none_or(|s| card.spell_school.as_ref() == Some(s))
 }
 
 impl Tracker {
@@ -168,6 +183,33 @@ impl Tracker {
                 .secret_source_eliminations(&pool_ids, allowed.as_deref())
             {
                 elim.insert(id);
+            }
+            // 没有固定 RELATED tokens 的随机生成器，也可由声明式生成池约束学派/形态。
+            // 对局内复制/复活池会受当时状态影响，不能用当前状态倒推。
+            if let Some(filter) = self
+                .rules
+                .gen_pool_of(creator)
+                .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)))
+            {
+                for c in &pool_cards {
+                    if !card_matches_gen_pool_shape(&gen_pool_card_of(c), filter) {
+                        elim.insert(self.rules.normalize_secret_id(&c.id));
+                    }
+                }
+            }
+        }
+        // 抽牌器约束与创建者池取交集，包含生成后洗入再抽到的奥秘。
+        // HDT: https://github.com/HearthSim/Hearthstone-Deck-Tracker/commit/98de5ceaab1f57ac181d0f1e8dbe6810909965bf
+        if let Some(filter) = self
+            .cs
+            .entity_drawers
+            .get(&entity_id)
+            .and_then(|id| self.rules.draw_pool_of(id))
+        {
+            for c in &pool_cards {
+                if !drawn_school_matches(c, filter) {
+                    elim.insert(self.rules.normalize_secret_id(&c.id));
+                }
             }
         }
         let mut pool = IndexSet::new();

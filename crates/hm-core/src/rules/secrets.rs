@@ -11,7 +11,6 @@
 //! | `SecretConditionClause` / `SecretConditionRule` | [`SecretConditionClause`] / [`SecretConditionRule`] |
 //! | `SECRET_TRIGGERS` | [`SecretTables::triggers`] |
 //! | `SECRET_MANUAL_ONLY_IDS` | [`SecretTables::manual_only_ids`] |
-//! | `registerSecretCodeCondition` | [`SecretTables::register_secret_code_condition`] |
 //! | `compileSecretCondition` | [`SecretTables::compile_secret_condition`] |
 //! | `normalizeSecretId` | [`SecretTables::normalize_secret_id`] |
 //! | `secretTriggerInfo` | [`SecretTables::secret_trigger_info`] |
@@ -208,24 +207,17 @@ impl SecretConditionClause {
 
 /// 一条条件型奥秘的声明式规则。
 ///
-/// 每条是 `{ all: [子句…] }`，子句只有 13 种算子。DSL 表达不了的条件写
-/// `{ "impl": "code" }`，由 [`SecretTables::register_secret_code_condition`] 在代码里
-/// 补一个兜底判定；没补的按「永不排除」处理。
+/// 每条是 `{ all: [子句…] }`，子句只有 13 种算子。
+/// 遗留的 `{ "impl": "code" }` 没有实现，继续按「永不排除」处理。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretConditionRule {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub all: Option<Vec<SecretConditionClause>>,
-    /// DSL 覆盖不了：转交同 id 的代码兜底。
+    /// 遗留实现标记；没有声明式条件时不自动排除。
     #[serde(rename = "impl", skip_serializing_if = "Option::is_none")]
     pub impl_kind: Option<String>,
 }
-
-/// 代码兜底条件（与 JSON 里的 `impl: "code"` 配对）。
-///
-/// 用裸函数指针而非 `Box<dyn Fn>`：[`SecretTables`] 要 `Debug` + `Clone`，
-/// 且兜底条件都是无捕获的纯判定。
-pub type SecretCodeCondition = fn(&SecretTriggerCtx) -> bool;
 
 /// 奥秘助手 UI 用：某候选会被哪类动作检验、是否仅手动、是否条件型。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,7 +247,6 @@ pub struct SecretTables {
     manual_only: IndexSet<String>,
     aliases: IndexMap<String, String>,
     by_trigger: IndexMap<SecretTrigger, Vec<String>>,
-    code_conditions: IndexMap<String, SecretCodeCondition>,
     src: String,
     verified: String,
 }
@@ -320,7 +311,6 @@ impl SecretTables {
             manual_only,
             aliases,
             by_trigger,
-            code_conditions: IndexMap::new(),
             src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
             verified: verified.unwrap_or_else(|| "2026-09-09".to_owned()),
         }
@@ -353,14 +343,6 @@ impl SecretTables {
         &self.aliases
     }
 
-    /// 登记一条代码兜底条件（与 JSON 里的 `impl: "code"` 配对）。
-    ///
-    /// 目前表内无 `impl: "code"` 条目——现有条件都能用 13 个算子表达；保留入口是为了
-    /// 新卡不必先扩 DSL。
-    pub fn register_secret_code_condition(&mut self, card_id: &str, f: SecretCodeCondition) {
-        self.code_conditions.insert(card_id.to_owned(), f);
-    }
-
     /// 核心系列 / 复刻卡归一化到基础 id（触发表按基础 id 索引）。
     #[must_use]
     pub fn normalize_secret_id(&self, card_id: &str) -> String {
@@ -373,28 +355,21 @@ impl SecretTables {
 
     /// 把一条 DSL 规则编译成判定函数（TS `compileSecretCondition`）。
     ///
-    /// `impl: "code"` 走注册表（未登记恒 false）；空规则视为表脏，按永不排除处理。
+    /// 遗留 `impl: "code"` 与空规则均不自动排除。判定时直接遍历子句，不创建临时列表。
     pub fn compile_secret_condition<'a>(
         &'a self,
-        card_id: &str,
+        _card_id: &str,
         rule: &'a SecretConditionRule,
     ) -> impl Fn(&SecretTriggerCtx) -> bool + 'a {
-        let code = (rule.impl_kind.as_deref() == Some("code"))
-            .then(|| self.code_conditions.get(card_id).copied());
-        move |ctx| match code {
-            Some(Some(f)) => f(ctx),
-            Some(None) => false,
-            None => {
-                let clauses: Vec<&SecretConditionClause> = rule
-                    .all
-                    .as_deref()
-                    .unwrap_or_default()
+        let clauses = rule.all.as_deref().unwrap_or_default();
+        let enabled =
+            rule.impl_kind.as_deref() != Some("code") && clauses.iter().any(|c| !c.op.is_empty());
+        move |ctx| {
+            enabled
+                && clauses
                     .iter()
                     .filter(|c| !c.op.is_empty())
-                    .collect();
-                // 空规则等于「无条件」，但那应该写成不登记这条；出现即视为表脏。
-                !clauses.is_empty() && clauses.iter().all(|c| eval_secret_clause(c, ctx))
-            }
+                    .all(|c| eval_secret_clause(c, ctx))
         }
     }
 

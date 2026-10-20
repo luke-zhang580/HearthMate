@@ -494,8 +494,20 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
+    fn assemble(&self) -> Option<&crate::rules::assemble::AssembleTables> {
+        None
+    }
+
     /// TS `deckAffect.deckAffectOf`。
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
+        let _ = card_id;
+        None
+    }
+
+    fn player_effect_of(
+        &self,
+        card_id: &str,
+    ) -> Option<&crate::rules::deck_affect::PlayerEffectRule> {
         let _ = card_id;
         None
     }

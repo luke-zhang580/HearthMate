@@ -233,6 +233,72 @@ fn draw_pool_needs_an_imported_deck() {
     assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
     assert_eq!(vm.affect_kind, None, "这张卡没有减费规则");
     assert_eq!(names(&vm), vec!["M_1", "M_2"], "按费用升序，法术不进池");
+
+    // 255026：附加抽牌分支也须出现；光环是 PALADIN_AURA 标记的法术，
+    // HSJSON 不把它列为 AURA mechanic，不能误收常驻光环随从。
+    let mut cards = deck_cards();
+    let mut pirate = card("PIRATE", 10001, "海盗", 2, "MINION");
+    pirate.races = Some(vec!["PIRATE".into()]);
+    let mut elemental = card("ELEMENTAL", 10002, "元素", 3, "MINION");
+    elemental.races = Some(vec!["ELEMENTAL".into()]);
+    cards.extend([
+        pirate,
+        elemental,
+        card("WEAPON", 10003, "武器", 2, "WEAPON"),
+        with_mechanic(
+            card("SHIELD", 10004, "圣盾随从", 1, "MINION"),
+            "DIVINE_SHIELD",
+        ),
+        with_mechanic(
+            card("MINION_AURA", 10005, "常驻光环随从", 4, "MINION"),
+            "AURA",
+        ),
+        card("TTN_908", 96917, "十字军光环", 4, "SPELL"),
+        card("YOP_011t", 95401, "审判圣契", 7, "WEAPON"),
+    ]);
+    let mut t = Tracker::new(Box::new(tiny_db(cards)))
+        .with_rules(Box::new(repo_rules()))
+        .with_deckstring(Box::new(HmDeckstring));
+    start(&mut t);
+    import_deck(
+        &mut t,
+        &[
+            (10001, 1),
+            (10002, 1),
+            (10003, 1),
+            (10004, 1),
+            (10005, 1),
+            (96917, 1),
+            (95401, 1),
+            (201, 1),
+        ],
+    );
+    for (query, included, excluded) in [
+        (
+            "TRL_124",
+            vec!["PIRATE", "WEAPON"],
+            vec!["ELEMENTAL", "S_1"],
+        ),
+        ("TOY_352", vec!["ELEMENTAL", "S_1"], vec!["WEAPON"]),
+        ("WC_005", vec!["ELEMENTAL", "S_1"], vec!["PIRATE", "WEAPON"]),
+        ("DMF_515", vec!["PIRATE", "S_1"], vec!["WEAPON"]),
+        (
+            "TOY_882",
+            vec!["SHIELD", "TTN_908"],
+            vec!["MINION_AURA", "S_1"],
+        ),
+        ("GDB_728", vec!["YOP_011t"], vec!["WEAPON", "S_1"]),
+    ] {
+        let vm = t.dynamic_related(query).expect("已导入牌库应给出候选");
+        assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
+        let ids = names(&vm);
+        for id in included {
+            assert!(ids.contains(&id), "{query} 遗漏 {id}");
+        }
+        for id in excluded {
+            assert!(!ids.contains(&id), "{query} 误收 {id}");
+        }
+    }
 }
 
 /// `DAL_752`：同时有 `drawPool { type: MINION }` 与
@@ -301,6 +367,182 @@ fn gen_pool_branches_carry_their_pool_source() {
         Some(PoolSource::Died),
         "顶层 cards 是第一支，来源随之"
     );
+
+    // 黑暗帝国：牌库候选与随机回退同时存在；未知牌库不能冒充空牌库。
+    let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
+    for (i, id) in ["BE_009", "BE_013", "BE_017", "BE_784"].iter().enumerate() {
+        cards.push(card(id, 10_000 + i as i64, id, 10, "MINION"));
+    }
+    for atk in 0..=3 {
+        let mut c = card(&format!("M{atk}"), 20_000 + atk, "Minion", 1, "MINION");
+        c.attack = Some(atk);
+        cards.push(c);
+    }
+    let mut holy = card("SPELL", 30_000, "Spell", 1, "SPELL");
+    holy.spell_school = Some("HOLY".into());
+    cards.push(holy);
+    cards.push(card("BE_153t", 129250, "Final Reckoning", 2, "SPELL"));
+    let mut t = Tracker::new(Box::new(tiny_db(cards)))
+        .with_rules(Box::new(repo_rules()))
+        .with_deckstring(Box::new(HmDeckstring));
+    start(&mut t);
+    let unknown = t.dynamic_related("BE_703").unwrap();
+    let branches = unknown.branches.unwrap();
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].label, "oldGodFallback");
+    assert_eq!(branches[0].cards.len(), 4);
+    import_deck(
+        &mut t,
+        &[
+            (10_000, 1),
+            (20_000, 1),
+            (20_001, 1),
+            (20_002, 1),
+            (20_003, 1),
+            (30_000, 1),
+        ],
+    );
+    let branches = t.dynamic_related("BE_703").unwrap().branches.unwrap();
+    assert_eq!(branches[0].pool_source, Some(PoolSource::Deck));
+    assert_eq!(
+        branches[0]
+            .cards
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["BE_009"]
+    );
+    assert_eq!(branches[1].cards.len(), 4);
+    let summon = t.dynamic_related("BE_790").unwrap();
+    assert_eq!(summon.kind, DynamicRelatedKind::Genpool);
+    for (attack, branch) in summon.branches.unwrap().iter().enumerate() {
+        assert_eq!(branch.pool_source, Some(PoolSource::Deck));
+        assert_eq!(branch.cards.len(), 1);
+        assert_eq!(branch.cards[0].card_id, format!("M{attack}"));
+    }
+    assert!(
+        t.dynamic_related("BE_150").is_none(),
+        "发现池需要当前英雄职业"
+    );
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+            card_class: None,
+        }],
+        false,
+        true,
+    );
+    for (id, label, source, expected) in [
+        (
+            "BE_143",
+            "shuffleCastWhenDrawn",
+            Some(PoolSource::Deck),
+            "SPELL",
+        ),
+        ("BE_150", "generateTopReduce2", None, "SPELL"),
+        ("BE_153", "shuffleIntoDeck", None, "BE_153t"),
+        ("BE_250", "moveSpellsToTop", Some(PoolSource::Deck), "SPELL"),
+    ] {
+        let branches = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("未来效果候选 {id}"))
+            .branches
+            .unwrap();
+        assert_eq!(branches[0].label, label);
+        assert_eq!(branches[0].pool_source, source);
+        assert!(branches[0].cards.iter().any(|c| c.card_id == expected));
+    }
+    assert!(t.cs.created.is_empty(), "预览候选不制造实际洗入牌");
+}
+
+/// 拼装组件范围遵循主卡条件、费用窗口与职业；未确认的专用池必须显式报告未知。
+#[test]
+fn assemble_components_respect_source_constraints_and_report_unknown_pools() {
+    let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
+    for (i, (id, cost, class, kind)) in [
+        ("BE_008", 3, "NEUTRAL", "MINION"),
+        ("BE_207", 1, "NEUTRAL", "MINION"),
+        ("BE_861", 4, "NEUTRAL", "MINION"),
+        ("CATA_458", 4, "MAGE", "MINION"),
+        ("BE_256", 5, "MAGE", "MINION"),
+        ("BE_204", 6, "NEUTRAL", "MINION"),
+        ("BE_994", 8, "NEUTRAL", "MINION"),
+        ("EX1_310", 5, "WARLOCK", "MINION"),
+        ("CATA_528", 1, "DEMONHUNTER", "SPELL"),
+        ("UNMARKED", 4, "MAGE", "MINION"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cards.push(with_class(
+            card(id, 50_000 + i as i64, id, cost, kind),
+            class,
+        ));
+    }
+    let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
+    start(&mut t);
+    let unknown = t.dynamic_related("BE_044").unwrap();
+    assert_eq!(unknown.assemble.unwrap().notice, "pop.assembleClassUnknown");
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+            card_class: Some("MAGE".into()),
+        }],
+        false,
+        true,
+    );
+    let vm = t.dynamic_related("BE_044").unwrap();
+    let metadata = vm.assemble.unwrap();
+    assert_eq!(metadata.game_build, "255026");
+    assert_eq!(metadata.notice, "pop.assembleRange");
+    assert!(!metadata.components["BE_861"].en[0].is_empty());
+    assert!(!metadata.components["BE_861"].zh[1].is_empty());
+    let branches = vm.branches.unwrap();
+    assert_eq!(branches[0].label, "assemblePrimary");
+    let primary: Vec<_> = branches[0]
+        .cards
+        .iter()
+        .map(|c| c.card_id.as_str())
+        .collect();
+    assert_eq!(primary, ["BE_861", "CATA_458"]);
+    let secondary: Vec<_> = branches[1]
+        .cards
+        .iter()
+        .map(|c| c.card_id.as_str())
+        .collect();
+    assert_eq!(secondary, ["BE_861", "CATA_458", "BE_256", "BE_204"]);
+    let mismatch = t.dynamic_related("BE_045").unwrap().branches.unwrap();
+    assert!(mismatch[0].cards.iter().all(|c| c.cost <= 3));
+    assert!(mismatch[1].cards.iter().any(|c| c.card_id == "BE_994"));
+    assert!(mismatch[1].cards.iter().all(|c| c.cost >= 5));
+    let mage_only = t.dynamic_related("BE_257").unwrap().branches.unwrap();
+    assert_eq!(
+        mage_only[0]
+            .cards
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect::<Vec<_>>(),
+        ["CATA_458", "BE_256"]
+    );
+    assert!(mage_only[1].cards.iter().any(|c| c.card_id == "BE_861"));
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_10".into(),
+            card_class: Some("DEMONHUNTER".into()),
+        }],
+        false,
+        true,
+    );
+    let sigil = t.dynamic_related("BE_262").unwrap().branches.unwrap();
+    assert!(sigil[0].cards.iter().all(|c| c.card_id != "CATA_528"));
+    assert!(sigil[1].cards.iter().any(|c| c.card_id == "CATA_528"));
+    let rajh = t.dynamic_related("BE_004").unwrap();
+    assert!(rajh.branches.is_none());
+    assert_eq!(rajh.assemble.unwrap().notice, "pop.assembleRajhUnknown");
+    assert!(t.cs.created.is_empty(), "组件预览不改变实际对局");
 }
 
 /// IR-A2-09（⏳ 真机核实）：「亡者归来」（`LOE_026`）卡文「召唤 7 个在本局死亡的鱼人」不带
