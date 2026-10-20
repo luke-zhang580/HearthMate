@@ -20,7 +20,7 @@
 
 use hm_contract::hotkey::{capture_keydown, hotkey_clash, HotkeyCapture, HotkeyKeydown};
 use hm_contract::settings_ui::{SettingControl, SettingRowSchema};
-use hm_contract::types::{AppSettings, HotkeyFailureReason};
+use hm_contract::types::HotkeyFailureReason;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Map, Value};
@@ -58,24 +58,17 @@ fn static_key(key: &str) -> &'static str {
 }
 
 /// 热键设置键 → 帧里的当前值（TS 读各行 `input.value`，那是声明式绑定按 `data-setting` 铺的值）。
-fn hotkey_value<'a>(s: &'a AppSettings, key: &str) -> Option<&'a str> {
-    let value = match key {
-        TOGGLE_OVERLAY => &s.hotkey_toggle_overlay,
-        "hotkeyToggleLock" => &s.hotkey_toggle_lock,
-        "hotkeyPanelDeck" => &s.hotkey_panel_deck,
-        "hotkeyPanelOpp" => &s.hotkey_panel_opp,
-        "hotkeyPanelBg" => &s.hotkey_panel_bg,
-        "hotkeyPanelArena" => &s.hotkey_panel_arena,
-        "hotkeyNextDeck" => &s.hotkey_next_deck,
-        _ => return None,
-    };
-    Some(value.as_str())
+fn hotkey_value<'a>(s: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    if !HOTKEY_KEYS.contains(&key) {
+        return None;
+    }
+    s.get(key)?.as_str()
 }
 
 /// 其余热键行的（设置键, 当前值），页面顺序（TS 遍历 `[data-hotkey-capture]` 跳过本行；普通模式下藏起的行也算）。
 fn other_values<'a>(
     rows: &'a [SettingRowSchema],
-    s: &'a AppSettings,
+    s: &'a Map<String, Value>,
     own: &str,
 ) -> Vec<(&'a str, &'a str)> {
     rows.iter()
@@ -260,7 +253,7 @@ impl Cap {
                 .schema
                 .with_untracked(|sc| match (st.as_deref(), sc.as_deref()) {
                     (Some(st), Some(sc)) => {
-                        let others = other_values(&sc.rows, &st.settings, self.key);
+                        let others = other_values(&sc.rows, &st.settings_json, self.key);
                         clash_of(accel, &others).is_some()
                     }
                     _ => false,
@@ -409,7 +402,7 @@ pub(crate) fn HotkeyRow(
             schema.with(|sc| {
                 let rows = sc.as_deref().map_or(&[][..], |sc| sc.rows.as_slice());
                 let clash = rejected.as_deref().and_then(|r| {
-                    clash_of(r, &other_values(rows, &st.settings, key)).map(|(k, v)| (r, k, v))
+                    clash_of(r, &other_values(rows, &st.settings_json, key)).map(|(k, v)| (r, k, v))
                 });
                 if rejected.is_some() && clash.is_none() {
                     // 不通知：这条记录只供下一轮重判，删掉不改变本轮结论
@@ -481,7 +474,7 @@ pub(crate) fn HotkeyRow(
 mod tests {
     use std::collections::HashMap;
 
-    use hm_contract::types::HotkeyRegisterFailure;
+    use hm_contract::types::{AppSettings, HotkeyRegisterFailure};
 
     use super::*;
     use crate::i18n::I18n;
@@ -529,7 +522,7 @@ mod tests {
         ]
     }
 
-    /// 七个键逐个对上 `AppSettings` 的线上字段名（`hotkey_value` 手写的 match 不许漂）；别的键不认。
+    /// 七个键逐个对上 `AppSettings` 的线上字段名；别的键不认。
     #[test]
     fn hotkey_keys_read_the_settings_fields_by_wire_name() {
         let s = AppSettings {
@@ -537,12 +530,13 @@ mod tests {
             ..AppSettings::default()
         };
         let wire = serde_json::to_value(&s).unwrap();
+        let s = wire.as_object().unwrap();
         for key in HOTKEY_KEYS {
-            assert_eq!(hotkey_value(&s, key), wire[key].as_str(), "{key}");
+            assert_eq!(hotkey_value(s, key), wire[key].as_str(), "{key}");
             assert_eq!(static_key(key), key);
         }
-        assert_eq!(hotkey_value(&s, "hotkeyPanelBg"), Some("Ctrl+B"));
-        assert_eq!(hotkey_value(&s, "clickThrough"), None);
+        assert_eq!(hotkey_value(s, "hotkeyPanelBg"), Some("Ctrl+B"));
+        assert_eq!(hotkey_value(s, "clickThrough"), None);
         assert_eq!(static_key("clickThrough"), "");
     }
 
@@ -556,7 +550,9 @@ mod tests {
             hotkey_next_deck: "Ctrl+Return".to_owned(),
             ..AppSettings::default()
         };
-        let others = other_values(&rows, &s, "hotkeyNextDeck");
+        let wire = serde_json::to_value(s).unwrap();
+        let s = wire.as_object().unwrap();
+        let others = other_values(&rows, s, "hotkeyNextDeck");
         assert_eq!(
             others,
             [
@@ -571,7 +567,7 @@ mod tests {
         assert_eq!(clash_of("alt+h", &others), Some((TOGGLE_OVERLAY, "Alt+H")));
         assert_eq!(clash_of("Ctrl+Alt+H", &others), None);
         // 空值的行不算占用
-        let others = other_values(&rows, &s, TOGGLE_OVERLAY);
+        let others = other_values(&rows, s, TOGGLE_OVERLAY);
         assert_eq!(clash_of("", &others), None);
     }
 

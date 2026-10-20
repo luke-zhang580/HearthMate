@@ -2,9 +2,9 @@
 //!
 //! 只做「宿主判定之后的排版」——每行说什么、什么色档、给什么动作全由宿主 `StatusPageVM` 定，这里不重判。
 
-use hm_contract::types::{StatusActionVM, StatusHealthKind, StatusTone, UiText};
+use hm_contract::types::{StatusActionKind, StatusActionVM, StatusHealthKind, StatusTone, UiText};
 
-use crate::pages::js_round;
+use crate::pages::{js_num, js_round};
 
 /// `.kv` 行类（TS `setStateClass(row, kind)`：六态类名单源；`hidden` / `kv` 不动）。
 pub(crate) fn kv_class(tone: StatusTone) -> &'static str {
@@ -69,19 +69,6 @@ pub(crate) fn hero_class(kind: Option<StatusHealthKind>) -> &'static str {
 /// 结论条主动作上限（TS `HERO_MAX_ACTIONS`）。
 const HERO_MAX_ACTIONS: usize = 3;
 
-/// 结论条常驻按钮数（预览 / 刷新卡牌数据 / 打开日志目录 / 导出诊断包，TS `HERO_STATIC_IDS`）。
-pub(crate) const HERO_STATICS: usize = 4;
-
-/// 平铺几颗（TS `layoutHeroActions`）：最多 3 颗，溢出**不止一颗**才进「更多」——只溢出一颗时直接平铺
-/// （NEW-ui-flow-03）。`total` = 修复动作数 + 常驻四颗。
-pub(crate) fn hero_inline_count(total: usize) -> usize {
-    if total <= HERO_MAX_ACTIONS + 1 {
-        total
-    } else {
-        HERO_MAX_ACTIONS
-    }
-}
-
 /// 修复动作按钮的类：首颗 `primary`（err 态主按钮是修复动作），进菜单的加 `item`。
 pub(crate) fn fix_class(first: bool, in_menu: bool) -> &'static str {
     match (first, in_menu) {
@@ -137,18 +124,23 @@ pub(crate) struct HeroItem {
     pub(crate) in_menu: bool,
 }
 
-/// 结论条按钮排版（TS `layoutHeroActions`）：修复动作在前（首颗 primary）、常驻四颗（预览 / 刷新卡牌数据 / 打开日志
-/// 目录 / 导出诊断包）在后；`inline` 取平铺的那几颗，否则取进「更多」的那几颗。
+/// 正常态保留四个常驻动作；有修复动作时优先修复，移除预览与重复刷新，日志 / 诊断留在「更多」。
+/// `inline` 取平铺的至多三个修复 / 刷新动作，否则取菜单中的动作。
 pub(crate) fn hero_items(fixes: &[StatusActionVM], inline: bool) -> Vec<HeroItem> {
-    let total = fixes.len() + HERO_STATICS;
-    let cut = hero_inline_count(total);
+    let has_fixes = !fixes.is_empty();
+    let refresh = !fixes
+        .iter()
+        .any(|a| a.kind == StatusActionKind::RefreshCards);
+    let cut = if has_fixes {
+        (fixes.len() + usize::from(refresh)).min(HERO_MAX_ACTIONS)
+    } else {
+        4
+    };
     let statics = [
-        HeroSlot::Preview {
-            has_fixes: !fixes.is_empty(),
-        },
-        HeroSlot::Static(HeroStatic::Refresh),
-        HeroSlot::Static(HeroStatic::Logs),
-        HeroSlot::Static(HeroStatic::Diag),
+        (!has_fixes).then_some(HeroSlot::Preview { has_fixes: false }),
+        refresh.then_some(HeroSlot::Static(HeroStatic::Refresh)),
+        Some(HeroSlot::Static(HeroStatic::Logs)),
+        Some(HeroSlot::Static(HeroStatic::Diag)),
     ];
     fixes
         .iter()
@@ -157,7 +149,7 @@ pub(crate) fn hero_items(fixes: &[StatusActionVM], inline: bool) -> Vec<HeroItem
             first: i == 0,
             action: action.clone(),
         })
-        .chain(statics)
+        .chain(statics.into_iter().flatten())
         .enumerate()
         .filter(|&(idx, _)| (idx < cut) == inline)
         .map(|(idx, slot)| HeroItem {
@@ -197,7 +189,7 @@ pub(crate) fn journey_lead(lead: &UiText, ready: i64) -> Option<UiText> {
 
 /// 侧栏就绪进度条宽度（TS `${Math.round((ready / 5) * 100)}%`）。
 pub(crate) fn readiness_width(ready: i64) -> String {
-    format!("{}%", js_round(ready as f64 / 5.0 * 100.0))
+    format!("{}%", js_num(js_round(ready as f64 / 5.0 * 100.0)))
 }
 
 /// 密钥占位（`src/shared/settingsMeta.ts` 的 `SECRET_PLACEHOLDER`）。
@@ -285,13 +277,21 @@ mod tests {
         );
     }
 
-    /// statusR5Dom「拍板 D2-30 #7 + NEW-ui-flow-03」：ok / warn 态四颗平铺；err 态两个修复动作 + 四颗 → 3 颗 + 「更多」
+    /// 正常态四颗平铺；修复态最多三个主动作，其余动作与诊断工具进入菜单。
     #[test]
-    fn hero_layout_spills_only_when_more_than_one_overflows() {
-        assert_eq!(hero_inline_count(HERO_STATICS), 4, "只溢出一颗：平铺");
-        assert_eq!(hero_inline_count(1 + HERO_STATICS), 3);
-        assert_eq!(hero_inline_count(2 + HERO_STATICS), 3);
-        assert_eq!(hero_inline_count(3), 3);
+    fn hero_layout_limits_repair_actions() {
+        assert_eq!(hero_items(&[], true).len(), 4);
+        let fixes = [fix("a"), fix("b"), fix("c"), fix("d")];
+        assert_eq!(hero_items(&fixes, true).len(), 3);
+        assert_eq!(
+            ids(&hero_items(&fixes, false)),
+            [
+                "d",
+                "btn-refresh-cards",
+                "btn-open-logs",
+                "btn-export-diagnostics"
+            ]
+        );
     }
 
     /// statusR5Dom：错误态的主按钮是修复动作、同一行只有一颗 primary；没有修复动作时预览仍是主按钮
@@ -331,11 +331,9 @@ mod tests {
             .collect()
     }
 
-    /// statusR5Dom「拍板 D2-30 #7 + NEW-ui-flow-03」：ok / warn 态常驻四颗平铺、菜单为空；err 态行上两个修复动作
-    /// （重试 / 复制配置）+ 常驻四颗 → 平铺「重试*」「复制配置」「预览」，「更多」里刷新 / 日志 / 诊断；
-    /// 「手动指定」一颗 + 常驻四颗 → 平铺三颗、其余两颗进菜单。
+    /// 修复动作按种类去重常驻刷新；预览不混入错误操作，日志 / 诊断始终可从菜单到达。
     #[test]
-    fn hero_items_lay_out_like_ts() {
+    fn hero_items_prioritize_repairs_without_duplicate_refresh() {
         let statics = [
             "btn-preview",
             "btn-refresh-cards",
@@ -347,29 +345,31 @@ mod tests {
         let err = [fix("act.retry"), fix("act.copyConfig")];
         assert_eq!(
             ids(&hero_items(&err, true)),
-            ["act.retry*", "act.copyConfig", "btn-preview"]
+            ["act.retry*", "act.copyConfig", "btn-refresh-cards"]
         );
         assert_eq!(
             hero_items(&err, true)[2].slot,
-            HeroSlot::Preview { has_fixes: true },
-            "有修复动作时预览退回次要样式"
+            HeroSlot::Static(HeroStatic::Refresh)
         );
         let menu = hero_items(&err, false);
-        assert_eq!(
-            ids(&menu),
-            [
-                "btn-refresh-cards",
-                "btn-open-logs",
-                "btn-export-diagnostics"
-            ]
-        );
+        assert_eq!(ids(&menu), ["btn-open-logs", "btn-export-diagnostics"]);
         assert!(menu.iter().all(|it| it.in_menu));
         let manual = [fix("act.manualPath")];
         assert_eq!(
             ids(&hero_items(&manual, true)),
-            ["act.manualPath*", "btn-preview", "btn-refresh-cards"]
+            ["act.manualPath*", "btn-refresh-cards"]
         );
         assert_eq!(hero_items(&manual, false).len(), 2);
+        let refresh = [StatusActionVM {
+            kind: StatusActionKind::RefreshCards,
+            label_key: "act.retry".to_owned(),
+            ..StatusActionVM::default()
+        }];
+        assert_eq!(ids(&hero_items(&refresh, true)), ["act.retry*"]);
+        assert_eq!(
+            ids(&hero_items(&refresh, false)),
+            ["btn-open-logs", "btn-export-diagnostics"]
+        );
     }
 
     /// TS `tipRaw`：原文已在可见文案里不补；否则「可见\n原文」

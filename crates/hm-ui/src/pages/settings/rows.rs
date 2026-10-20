@@ -1,7 +1,7 @@
 //! 设置页通用行（W-1：76 行一份 view；TS `settingsRows.buildSettingRow` / `appendControl` / `labelNativeControl` /
 //! `hintMoreButton` 与 `appSettings.ts` 的回显 / 依赖灰显 / 保存点 / 行内错误）。
 //!
-//! 一行的 DOM（与 TS 1:1）：行根 `label` 或 `div`，类 `setting-row row[ col][ dep dep-…]`，子节点依次是
+//! 一行的 DOM：行根 `label` 或 `div`，类 `setting-row row[ col][ dep dep-…]`，子节点依次是
 //! `.lbl`、`[.badge.sample]`、`[.badge.info.new-in]`、`[.hnt]`、`.ctl`（ⓘ 打头 + 控件）、`.save-dot`，行内错误追加在末尾。
 //!
 //! label 关联口径照 R9-X5（r10-accept-fix2）：
@@ -20,8 +20,6 @@ use hm_contract::settings_ui::{
     SettingNormalWhen, SettingNoteTone, SettingRowMode, SettingRowSchema, SettingRowTag,
     SettingSlotText, SettingsUiSchema,
 };
-use hm_contract::skin::{derive_simple, resolve_color, SkinSettings};
-use hm_contract::types::{AppSettings, SkinBgMode};
 use leptos::prelude::*;
 use serde_json::Value;
 
@@ -324,14 +322,6 @@ pub(super) fn hl(text: String, q: &str) -> AnyView {
 
 /// 「纯色」取色器回显**实际生效**的底色（TS `syncEffectiveBgColorUi`，IR-H-09）：出厂底色与基底明暗相反时让位给基底，
 /// 取色器与 hex 改显示生效底色。返回（生效底色, 是否让位）。
-fn bg_echo(s: &AppSettings, prefers_light: bool) -> (String, bool) {
-    let skin = derive_simple(&SkinSettings::from_settings(s), prefers_light);
-    let effective = resolve_color(&skin.surface.base_color, skin.base, &s.skin_bg_color);
-    let yielded =
-        s.skin_bg_mode == SkinBgMode::Color && !effective.eq_ignore_ascii_case(&s.skin_bg_color);
-    (effective, yielded)
-}
-
 /* ───────────────────────── 行状态 ───────────────────────── */
 
 /// 一行除了值以外的回显（一个 Memo：灰显 / 保存点 / 行内错误）。
@@ -452,11 +442,9 @@ pub(super) fn group_rows(
 
 /// 折叠组里一行的位置：只在专家组的行直接铺；两种模式都在的行普通模式下搬去平铺容器（这里留空）。
 fn fold_slot(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, idx: usize) -> AnyView {
-    if schema
-        .rows
-        .get(idx)
-        .is_some_and(|r| r.mode == SettingRowMode::ExpertOnly)
-    {
+    if schema.rows.get(idx).is_some_and(|r| {
+        r.mode == SettingRowMode::ExpertOnly || r.group == SettingGroup::Appearance
+    }) {
         return row_view(env, schema, idx, false);
     }
     let here = {
@@ -613,9 +601,7 @@ pub(super) fn row_view(
         <span class="ctl">{tip}{ctl}</span>
         {save_dot(tr, meta)}
         {row_errors(tr, meta)}
-    }
-    // 先擦成 AnyView：行根 label / div 两个分支共用一份子树（W-3：分支汇合处）
-    .into_any();
+    };
 
     let new_current = {
         let v = row.new_in.clone();
@@ -1269,11 +1255,7 @@ fn color_view(
     let echo = hex_id.is_some().then(|| {
         Memo::new(move |_| {
             crate::state::track_value(&env.frame);
-            env.app.state.with_untracked(|s| {
-                s.as_deref()
-                    .map(|s| bg_echo(&s.settings, crate::skin::prefers_light()))
-                    .unwrap_or_default()
-            })
+            super::skin::background_echo(env)
         })
     });
     let key = row.key.clone().unwrap_or_default();

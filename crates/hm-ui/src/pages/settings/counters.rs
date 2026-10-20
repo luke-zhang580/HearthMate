@@ -14,7 +14,7 @@
 //!
 //! TS 这一组没有「批量改 / 复位」按钮：成批改写只有两条路，都不在本组的 DOM 里——单格改动按整表提交（上面的
 //! `merged`），界面模式切换由模式开关行经 `counter_pending::ui_mode_request` 让宿主整表改写；回退靠 `clear`（提交
-//! 失败）与 `reconcile`（宿主回流）。DOM 照 TS 1:1，不另加控件。
+//! 失败）与 `reconcile`（宿主回流）。控件由设置 schema 定义。
 //!
 //! 体积（写法规约 W-0 / W-1 / W-2）：114 个下拉只有一个格函数 [`cell_view`]，change 委托在 `fieldset` 上按
 //! `data-counter-id` / `data-counter-side` 分派；行 / 小节各一个函数，列表行先 `.into_any()`。表头之外的结构按
@@ -477,10 +477,10 @@ mod tests {
             assert_eq!(table.sections[i].section, section);
             counts.push(ids.len());
         }
-        assert_eq!(counts, [3, 16, 7, 11, 21]);
+        assert_eq!(counts, [3, 16, 7, 11, 23]);
     }
 
-    /// 搜索掩码：五节的位互不相交、合起来正好 58 行。
+    /// 搜索掩码：五节的位互不相交、合起来覆盖全部计数器。
     #[test]
     fn section_bits_partition_the_rows() {
         let mut all = 0u64;

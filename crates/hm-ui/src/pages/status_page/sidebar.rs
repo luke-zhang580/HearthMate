@@ -20,7 +20,6 @@ use wasm_bindgen::JsValue;
 use super::model::{health_icon, health_str, readiness_width};
 use crate::app::{AppCtx, Tab};
 use crate::bridge;
-use crate::components::card_zoom::hide_card_zoom;
 use crate::feedback::{toast_opts, ToastKind, ToastOpts};
 use crate::i18n::Tr;
 use crate::pages::{go_settings, lang_or_default, onboarding};
@@ -244,8 +243,7 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
             data-tip=pill_tip
             title=pill_tip
             on:click=move |_| {
-                hide_card_zoom();
-                ctx.tab.set(Tab::Status);
+                crate::app::activate(ctx, Tab::Status);
             }
         >
             <svg class="ic" aria-hidden="true">

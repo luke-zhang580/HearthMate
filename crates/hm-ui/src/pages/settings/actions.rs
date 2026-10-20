@@ -8,7 +8,7 @@
 //! 反馈口径照 TS：写设置失败 `toast.settingFailed`（缺键退 `settings.saveFailed`）err toast；部分副作用没生效
 //! `toast.settingApplyFailed` warn toast；宿主拒绝（失败信封 / 桥失败）一律先 `bridge::report_error` 落宿主日志。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -22,8 +22,7 @@ use hm_contract::prev_settings::{
     PREV_SETTINGS_SNAPSHOT_KEY,
 };
 use hm_contract::settings_ui::{detail_level_patch, expert_active_anchors, SettingControl};
-use hm_contract::skin::{base_switch_patch, preset_bg_color, resolve_skin_base, SkinSettings};
-use hm_contract::types::{SkinBase, UiMode, UiText};
+use hm_contract::types::{UiMode, UiText};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Map, Value};
@@ -264,8 +263,15 @@ fn note_apply_errors(tr: Tr, errors: Option<&[String]>) {
 /// 写一组设置（TS `writeSetting` / `writeSettings` 合一）：每键记账与保存点；只有 `lang` 一键时走 `set-lang`。
 /// `quiet` = 失败不弹通用 toast（调用方自己说，如主播模式开启失败）。返回是否全部写成。
 pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bool) -> bool {
+    matches!(
+        write_outcome(env, patch, quiet).await,
+        WriteOutcome::Saved | WriteOutcome::Stale { saved: true }
+    )
+}
+
+async fn write_outcome(env: SettingsCtx, patch: Map<String, Value>, quiet: bool) -> WriteOutcome {
     if patch.is_empty() {
-        return true;
+        return WriteOutcome::Saved;
     }
     let Some(seqs) = env.book.try_update(|b| {
         patch
@@ -273,13 +279,9 @@ pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bo
             .map(|(k, v)| (k.clone(), b.begin(k, v.clone())))
             .collect::<Vec<_>>()
     }) else {
-        return false;
+        return WriteOutcome::Stale { saved: false };
     };
-    // 普通设置调用方沿用宿主是否写成的布尔语义；皮肤回滚 / 恢复反馈使用完整归属结果。
-    matches!(
-        perform_write(env, patch, seqs, quiet).await,
-        WriteOutcome::Saved | WriteOutcome::Stale { saved: true }
-    )
+    perform_write(env, patch, seqs, quiet).await
 }
 
 async fn perform_write(
@@ -464,7 +466,7 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         "btn-settings-backup" => {
             spawn_local(backup(tr, btn, env.backup_replays.get_untracked()));
         }
-        "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), Value::Null)),
+        "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), false)),
         "btn-settings-open-backups" => spawn_local(open_backups(tr)),
         "btn-settings-manage-backups" => spawn_local(crate::app::show_backups(tr, false)),
         "btn-expert-active-view" => reveal_expert_active(env),
@@ -636,6 +638,7 @@ pub(super) fn seg_step(key: &str, at: usize, len: usize) -> Option<usize> {
 thread_local! {
     /// 滑杆去抖提交（同一时刻只会拖一根）
     static RANGE_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
+    static RESTORE_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn cancel_range_commit() {
@@ -695,17 +698,25 @@ fn switch_changed(env: SettingsCtx, key: &str, on: bool) {
         return;
     }
     let app = env.app;
+    let source_seq = app.state.with_untracked(|s| s.as_ref().map(|s| s.seq));
     let before = app
         .state
         .with_untracked(|s| s.as_deref().and_then(|s| s.opp.name.clone()));
+    let masked = app.tr.now().text("mask.opponent");
     if before.is_some() {
-        set_opp_name(env, Some(app.tr.now().text("mask.opponent")));
+        set_opp_name(env, Some(masked.clone()));
     }
     spawn_local(async move {
-        if write(env, patch, true).await {
+        if write_outcome(env, patch, true).await != WriteOutcome::Failed {
             return;
         }
-        if before.is_some() {
+        // 失败只能撤回自己遮住的那一帧；新操作或宿主新对局的名字不能被旧回包覆盖。
+        let same_frame = app.state.with_untracked(|s| {
+            s.as_ref().is_some_and(|s| {
+                Some(s.seq) == source_seq && s.opp.name.as_deref() == Some(masked.as_str())
+            })
+        });
+        if before.is_some() && same_frame {
             set_opp_name(env, before);
         }
         feedback::toast(
@@ -794,14 +805,12 @@ fn seg_pick(env: SettingsCtx, item: &web_sys::Element) {
             }
         }
         // 外观组的两个分段（基底 / 背景模式）：写回同时即时换肤（TS `bindSkinSeg`）
-        Some((SettingControl::Seg { .. }, Some(key))) => write_skin(
-            env,
-            if key == "skinBase" {
-                base_patch(env, &value)
-            } else {
-                one(key, Value::String(value))
-            },
-        ),
+        Some((SettingControl::Seg { .. }, Some("skinBase"))) => {
+            super::skin::change_base(env, value)
+        }
+        Some((SettingControl::Seg { .. }, Some(key))) => {
+            write_skin(env, one(key, Value::String(value)))
+        }
         _ => {}
     }
 }
@@ -836,29 +845,6 @@ pub(super) fn preview_skin_values(env: SettingsCtx, patch: &Map<String, Value>) 
     });
 }
 
-fn skin_settings(env: SettingsCtx) -> Option<SkinSettings> {
-    env.app.state.with_untracked(|s| {
-        s.as_deref()
-            .map(|s| SkinSettings::from_settings(&s.settings))
-    })
-}
-
-/// 切基底时背景色与新基底明暗相反就一并换掉（`auto` 按点下时的系统偏好落档）。
-fn base_patch(env: SettingsCtx, value: &str) -> Map<String, Value> {
-    let next = match value {
-        "light" => SkinBase::Light,
-        "auto" => SkinBase::Auto,
-        _ => SkinBase::Dark,
-    };
-    let mut patch = one("skinBase", Value::String(value.to_owned()));
-    if let Some(color) = skin_settings(env)
-        .and_then(|s| base_switch_patch(&s, next, crate::skin::prefers_light_now()).skin_bg_color)
-    {
-        patch.insert("skinBgColor".to_owned(), Value::String(color));
-    }
-    patch
-}
-
 /// 色点 / 「恢复默认」对应的设置键：同一行取色器的 `data-setting`。
 fn color_key(el: &web_sys::Element) -> Option<String> {
     closest(el, ".setting-row")?
@@ -879,16 +865,11 @@ fn reset_color(env: SettingsCtx, btn: &web_sys::Element) {
     let Some(key) = color_key(btn) else {
         return;
     };
-    let color = if key == "skinBgColor" {
-        skin_settings(env).map(|s| {
-            preset_bg_color(
-                &s.skin_preset,
-                resolve_skin_base(s.skin_base, crate::skin::prefers_light_now()),
-            )
-        })
-    } else {
-        btn.get_attribute("data-color")
-    };
+    if key == "skinBgColor" {
+        super::skin::reset_background(env);
+        return;
+    }
+    let color = btn.get_attribute("data-color");
     if let Some(color) = color.filter(|c| !c.is_empty()) {
         write_skin(env, one(&key, Value::String(color)));
     }
@@ -1373,7 +1354,7 @@ async fn clear_matches(env: SettingsCtx, btn: web_sys::Element) {
 /// 清除战绩的「撤销」：恢复最新一份清除前备份包（宿主暂存后自动重启换入）。
 async fn undo_clear(env: SettingsCtx) {
     env.clear_msg.try_set(String::new());
-    restore_data(env.app.tr, None, json!({ "opts": { "preClear": true } })).await;
+    restore_data(env.app.tr, None, true).await;
 }
 
 /// restore-data 失败 toast 的正文（`error` 不是 `cancel` / `empty`）：有短因写 `status.restoreFailedWhy{err}`（通用短因换
@@ -1401,27 +1382,53 @@ fn restore_invalid_text(
     })
 }
 
-/// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
-async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
+/// 整条恢复流程单飞，预览、取消和最终确认都由同一次操作接续。
+async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, pre_clear: bool) {
+    if RESTORE_PENDING.replace(true) {
+        return;
+    }
     let was = btn.as_ref().map(|b| dom::loading(b, true, false));
-    let res = bridge::call(RESTORE_DATA, args)
-        .await
-        .and_then(|v| bridge::decode_reply::<RestoreDataReply>(RESTORE_DATA, &v));
+    let res = bridge::call(
+        RESTORE_DATA,
+        json!({ "opts": { "action": "preview", "preClear": pre_clear } }),
+    )
+    .await
+    .and_then(|v| bridge::decode_reply::<RestoreDataReply>(RESTORE_DATA, &v));
+    // 开框前恢复按钮，取消后全局 modal 才能把焦点还给原触发元素。
     if let (Some(b), Some(was)) = (&btn, was) {
         dom::loading(b, false, was);
     }
+    restore_flow(tr, res).await;
+    RESTORE_PENDING.set(false);
+}
+
+async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeError>) {
+    if let Ok(reply) = &res {
+        if let Some(preview) = reply.preview.as_ref().filter(|_| reply.ok) {
+            let confirmed = super::restore::confirm(tr, preview).await;
+            let action = if confirmed { "confirm" } else { "cancel" };
+            res = bridge::call(RESTORE_DATA, json!({ "opts": { "action": action } }))
+                .await
+                .and_then(|v| bridge::decode_reply::<RestoreDataReply>(RESTORE_DATA, &v));
+        }
+    }
     let dict = tr.now();
     match res {
-        Ok(reply) if reply.ok => {
+        Ok(reply) if reply.ok && reply.restarting == Some(true) => {
             let n = reply.restored.as_ref().map_or(0, Vec::len) as i64;
             feedback::toast(
                 ToastKind::Ok,
                 dict.format_plural("status.restoreDone", n, &[]),
             );
         }
+        Ok(reply) if reply.ok => {}
         Ok(reply) => match reply.error.as_deref() {
             Some("cancel") => {}
             Some("empty") => feedback::toast(ToastKind::Err, dict.text("status.restoreEmpty")),
+            Some("busy") => feedback::toast(ToastKind::Info, dict.text("restore.preview.busy")),
+            Some("notprepared") => {
+                feedback::toast(ToastKind::Err, dict.text("restore.preview.notPrepared"))
+            }
             // 审阅 A01：备份损坏 / 不完整 / 不配套 / 来自更新版本——宿主已把细节记进日志，这里说清「没改任何数据」+ 哪类问题
             Some("invalid") => {
                 let text = restore_invalid_text(&dict, reply.reason.as_ref(), |reason| {

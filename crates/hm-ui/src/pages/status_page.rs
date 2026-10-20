@@ -9,8 +9,8 @@
 //! - 结论条「≤3 颗平铺、溢出不止一颗才进『更多』」与常驻四颗（预览 / 刷新 / 日志 / 诊断）的排版；
 //! - 首启卡的会话记忆（`pages::onboarding`）、恢复通知 toast 的去重（`sidebar`）。
 //!
-//! DOM 与 index.html 逐元素对应：页头 → `#onboard-card` → `.status-hero` → 四个 `.st-group`（27 行 `.kv`，DOM 顺序
-//! 固定，不在 VM 里的行加 `.hidden`）→ `#status-session-strip` → `#status-tip`。27 行走同一个行组件（[`row_view`]）。
+//! DOM：页头 → `#onboard-card` → `.status-hero` → `#status-session-strip` → 四个 `.st-group`（27 行 `.kv`，DOM 顺序
+//! 固定，不在 VM 里的行加 `.hidden`）→ `#status-tip`。27 行走同一个行组件（[`row_view`]）。
 //! 首帧前保持 index.html 的初值（骨架 `.skel`、初始显隐）。
 //!
 //! 对外接口：[`StatusPage`]（壳的 `Tab::Status` 路由）、[`sidebar_status`]（侧栏健康胶囊 / 就绪进度 + 状态页全局钩子）、
@@ -617,12 +617,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     );
     let logs_busy = RwSignal::new(false);
     let lead_tip = move || lead.with(|t| (!t.is_empty()).then(|| t.clone()));
-    let more_hidden = move || {
-        fixes.with(|f| {
-            let total = f.len() + model::HERO_STATICS;
-            model::hero_inline_count(total) == total
-        })
-    };
+    let more_hidden = move || fixes.with(Vec::is_empty);
     // 菜单不再用时顺手收起（TS `if (!menuUsed) more.open = false`）
     Effect::new(move |_| {
         if more_hidden() {
@@ -782,10 +777,10 @@ pub fn StatusPage() -> impl IntoView {
             {onboarding::onboard_card(env, lang)}
             // ② 健康总览
             {hero(env, page, lang)}
-            // ③ 四组状态行
-            {groups}
-            // ④ 今日会话指标条
+            // ③ 今日会话紧跟健康结论；修复主动作始终排在它前面。
             {session_strip(tr, page, ready, lang)}
+            // ④ 四组诊断行；宽屏并列，窄屏保持文档顺序。
+            {groups}
             // ⑤ 提示
             <p class="note info col-12" id="status-tip" class:hidden=tip_hidden>
                 {icon("i-info-f", "ic")}
@@ -793,6 +788,7 @@ pub fn StatusPage() -> impl IntoView {
             </p>
         </section>
     }
+    .into_any()
 }
 
 #[cfg(test)]

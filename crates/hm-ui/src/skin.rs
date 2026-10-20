@@ -339,18 +339,30 @@ fn write_local(slot: usize, key: &str, value: &str) {
 
 /// 逐键写 `--hm-*`，并清掉上一批里这次不再出现的键（TS `applySkin`）。
 fn write_vars(root: &web_sys::HtmlElement, vars: &hm_contract::skin::SkinVars) {
+    LAST_KEYS.with_borrow_mut(|last| write_scoped_vars(root, vars, last));
+}
+
+/// 向一个预览区域写同一份令牌表；不改页面皮肤、缓存或底图探测状态。
+pub(crate) fn write_scoped_vars(
+    root: &web_sys::HtmlElement,
+    vars: &hm_contract::skin::SkinVars,
+    last: &mut Vec<String>,
+) {
     let style = root.style();
-    LAST_KEYS.with_borrow_mut(|last| {
-        for key in stale_keys(last, |k| vars.contains_key(k)) {
-            let _removed = style.remove_property(&key);
+    for key in stale_keys(last, |k| vars.contains_key(k)) {
+        let _removed = style.remove_property(&key);
+    }
+    for (key, value) in vars {
+        let value = if key == PANEL_IMAGE {
+            std::borrow::Cow::Owned(host_bg_image_css(value))
+        } else {
+            std::borrow::Cow::Borrowed(value.as_str())
+        };
+        if let Err(err) = style.set_property(key, &value) {
+            leptos::logging::warn!("[hm-ui] setProperty {key} 失败：{err:?}");
         }
-        for (key, value) in vars {
-            if let Err(err) = style.set_property(key, value) {
-                leptos::logging::warn!("[hm-ui] setProperty {key} 失败：{err:?}");
-            }
-        }
-        *last = vars.keys().cloned().collect();
-    });
+    }
+    *last = vars.keys().cloned().collect();
 }
 
 /// 写一套 VM（宿主的或设置页现算的预览）：宿主属性 → 令牌表 → 底图层与探测 → 缓存（TS `applySkinFromSettings`

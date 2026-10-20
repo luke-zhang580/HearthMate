@@ -42,7 +42,8 @@ const REVEALED_ATTR: &str = "data-hm-revealed";
 /// 打了露出标记的全部节点（TS `querySelectorAll('[data-hm-revealed]')`，全文档）。
 const REVEALED_SEL: &str = "[data-hm-revealed]";
 /// 普通形态下「另有 N 项在专家模式下」要数的组：藏着的折叠组，深链临时露出的那组已经可见、不算（TS `hiddenMatchCount`）。
-const HIDDEN_FOLDS_SEL: &str = "#tab-settings .settings-fold:not([data-hm-revealed])";
+const HIDDEN_FOLDS_SEL: &str =
+    "#tab-settings .settings-fold:not([data-group='appearance']):not([data-hm-revealed])";
 /// 普通形态下保持露出的组（TS `enterNormalLayout` 只藏 `:not([data-hm-revealed])` 的组）。
 const REVEALED_FOLDS_SEL: &str = "#tab-settings .settings-fold[data-hm-revealed]";
 
@@ -178,9 +179,10 @@ pub(super) fn apply_filter(env: SettingsCtx) {
     let dict = env.app.tr.now();
     let filtering = !q.is_empty() || new_only;
     let hosts = if normal {
-        doc.get_element_by_id("settings-normal")
-            .into_iter()
-            .collect::<Vec<_>>()
+        select_all(
+            doc.as_ref(),
+            "#settings-normal, #tab-settings .settings-fold[data-group='appearance']",
+        )
     } else {
         select_all(doc.as_ref(), "#tab-settings .settings-fold")
     };
@@ -271,7 +273,7 @@ pub(crate) fn clear_revealed() {
 fn unreveal(doc: &web_sys::Document, rehide: bool) {
     for el in select_all(doc.as_ref(), REVEALED_SEL) {
         let _removed = el.remove_attribute(REVEALED_ATTR);
-        if rehide {
+        if rehide && el.get_attribute("data-group").as_deref() != Some("appearance") {
             set_hidden(&el, true);
         }
     }
@@ -687,7 +689,9 @@ mod tests {
         assert_eq!(REVEALED_SEL, format!("[{REVEALED_ATTR}]"));
         assert_eq!(
             HIDDEN_FOLDS_SEL,
-            format!("#tab-settings .settings-fold:not({REVEALED_SEL})")
+            format!(
+                "#tab-settings .settings-fold:not([data-group='appearance']):not({REVEALED_SEL})"
+            )
         );
         assert_eq!(
             REVEALED_FOLDS_SEL,

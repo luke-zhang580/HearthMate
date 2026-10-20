@@ -3,33 +3,32 @@
 //!
 //! - 编辑框**失焦校验，通过才落盘**（§7.2 / §7.8「应用失败不落盘」）；「校验」只校验；「格式化」走 JS 的
 //!   `JSON.parse` / `JSON.stringify(…, null, 2)`（报错原文进 `skin.issue.jsonParse`，与 TS 同字）；「生成」= 简单层派生的
-//!   完整皮肤；「清空」= `{}`。校验一律 `hm_contract::skin::validate_skin_str`，fallback 是当前简单层（与宿主写入闸同一份引擎）。
+//!   完整皮肤；「清空」= `{}`。校验与 JSON 求值通过只读草稿 IPC，使用宿主写入闸的同一份引擎。
 //! - 导入（`skin-import`）回包的读法照 r10-accept-fix4 §1 末尾：形状不对 `baddata` 弹笼统提示；宿主闸不收（`issues`）时原文
 //!   照填、本地校验列原因、不落盘；本地放行而宿主不收（引擎漂移）以宿主原因为准。
 //! - 九个按钮由 [`button`] 一个函数出（W-1），点击挂在两个 `.btn-row` 上按 id 分派（W-2）。
 
 use hm_contract::ipc::{IpcReply, IpcSavedPath, SkinImportReply, SkinPresetSelectionReply};
 use hm_contract::prev_settings::PREV_SETTINGS_SNAPSHOT_KEY;
-use hm_contract::skin::{
-    derive_simple, resolve_skin, validate_skin_str, SkinIssue, SkinIssueCode, SkinIssueParam,
-    SkinSettings,
-};
+use hm_contract::skin::{SkinIssue, SkinIssueCode, SkinIssueParam, SkinSettings};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Map, Value};
 use wasm_bindgen::JsCast;
 
 use super::{
-    apply_live, closest, document, event_element, forget_live, install_live_notes, issue_text,
-    js_pretty, msg_text, note_host_issues, notes_of, payload_args, prompt_name, reload_presets,
-    reply_data, report_skin_refusal, select_user_preset, set_notes, show_msg, skin_json_text,
-    skin_settings_map, skin_snapshot, sto, with_busy, with_settings, LiveSig, MsgText, SettingsCtx,
-    Tone,
+    closest, current_sig, document, evaluate_current, evaluation, event_element, forget_live,
+    install_live_notes, issue_text, js_pretty, msg_text, note_host_issues, notes_of, payload_args,
+    prompt_name, reload_presets, reply_data, report_skin_refusal, select_user_preset, set_notes,
+    show_msg, skin_json_text, skin_settings_map, skin_snapshot, sto, with_busy, with_settings,
+    MsgText, SettingsCtx, Tone,
 };
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::Tr;
 use crate::pages::icon;
+
+thread_local! { static EDITOR_REQUEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 
 const EDITOR_ID: &str = "set-skin-json";
 const IMPORT: &str = "skin-import";
@@ -82,7 +81,7 @@ pub(super) fn advanced(env: SettingsCtx) -> impl IntoView {
                 rows="10"
                 spellcheck="false"
                 on:blur=move |_| {
-                    validate_advanced(env, true);
+                    spawn_local(async move { validate_advanced(env, true).await; });
                 }
             ></textarea>
             <div class="btn-row" on:click=on_click>
@@ -139,17 +138,21 @@ fn on_button(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     };
     match button.id().as_str() {
         "btn-skin-validate" => {
-            validate_advanced(env, false);
+            spawn_local(async move {
+                validate_advanced(env, false).await;
+            });
         }
         "btn-skin-format" => format_editor(env),
         "btn-skin-import" => spawn_local(import(env)),
         "btn-skin-export" => spawn_local(export(env)),
-        "btn-skin-generate" => generate(env),
+        "btn-skin-generate" => spawn_local(generate(env)),
         "btn-skin-clear" => {
             if let Some(ta) = editor() {
                 ta.set_value("{}");
             }
-            validate_advanced(env, true);
+            spawn_local(async move {
+                validate_advanced(env, true).await;
+            });
         }
         "btn-skin-reset-all" => spawn_local(reset_appearance(env)),
         "btn-skin-save-preset" => spawn_local(save_as_preset(env)),
@@ -200,32 +203,43 @@ fn install_editor_sync(env: SettingsCtx) {
 
 /// 校验高级层文本（TS `validateAdvanced`）；`save` 时只有通过才落盘并即时预览（§7.8「应用失败不落盘」）。
 /// fallback 是当前简单层（`auto` 基底按系统偏好落档）。返回是否通过。
-fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
+async fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
     let text = advanced_text(env);
-    let Some((res, sig)) = with_settings(env, |s, lang| {
-        let light = crate::skin::prefers_light_now();
-        let res = validate_skin_str(
-            &text,
-            &derive_simple(&SkinSettings::from_settings(s), light),
-        );
-        let mut ss = SkinSettings::from_settings(s);
-        ss.skin_advanced_json.clone_from(&text);
-        (res, LiveSig::new(ss, s, lang, light))
-    }) else {
+    let source = editor();
+    let Some(before) = current_sig(env) else {
         return false;
     };
-    if !res.ok {
+    let mut sig = before.clone();
+    sig.ss.skin_advanced_json.clone_from(&text);
+    let page = evaluation::page();
+    let generation = EDITOR_REQUEST.get() + 1;
+    EDITOR_REQUEST.set(generation);
+    let Some(res) = evaluation::evaluate(&sig).await else {
+        if evaluation::page_current(page) && EDITOR_REQUEST.get() == generation {
+            show_msg(Tone::Err, MsgText::Invalid);
+        }
+        return false;
+    };
+    if !evaluation::page_current(page)
+        || EDITOR_REQUEST.get() != generation
+        || current_sig(env).as_ref() != Some(&before)
+        || editor() != source
+        || advanced_text(env) != text
+    {
+        return false;
+    }
+    if !res.valid {
         let first = res
             .errors
             .first()
-            .map_or(MsgText::Invalid, |e| MsgText::Issue(e.to_vm()));
+            .map_or(MsgText::Invalid, |e| MsgText::Issue(e.clone()));
         show_msg(Tone::Err, first);
         set_notes(notes_of(&res.errors, &[]));
         return false;
     }
     if res.warnings.is_empty() {
         // 带计数的键走复数（IR-H2-10：英文「Valid · 1 tokens overridden」）
-        show_msg(Tone::Ok, MsgText::OkCount(res.tokens.len()));
+        show_msg(Tone::Ok, MsgText::OkCount(res.token_count));
     } else {
         show_msg(Tone::Warn, MsgText::WarnCount(res.warnings.len()));
     }
@@ -233,10 +247,7 @@ fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
     if save {
         let mut patch = Map::new();
         patch.insert("skinAdvancedJson".to_owned(), Value::from(text));
-        spawn_local(async move {
-            env.write(patch).await;
-        });
-        apply_live(sig, true);
+        super::super::actions::write_skin(env, patch);
     }
     true
 }
@@ -256,7 +267,9 @@ fn format_editor(env: SettingsCtx) {
     match js_pretty(text) {
         Ok(pretty) => {
             ta.set_value(&pretty);
-            validate_advanced(env, false);
+            spawn_local(async move {
+                validate_advanced(env, false).await;
+            });
         }
         Err(why) => {
             let issue = SkinIssue {
@@ -269,32 +282,38 @@ fn format_editor(env: SettingsCtx) {
 }
 
 /// 「从当前设置生成」（TS `btn-skin-generate`）：简单层派生的完整皮肤填进编辑框并落盘。
-fn generate(env: SettingsCtx) {
+async fn generate(env: SettingsCtx) {
     let Some(ta) = editor() else {
         return;
     };
-    let Some(skin) = with_settings(env, |s, _| {
-        derive_simple(
-            &SkinSettings::from_settings(s),
-            crate::skin::prefers_light_now(),
-        )
-    }) else {
+    let before = ta.value();
+    let Some((_, _, reply)) = evaluate_current(env).await else {
         return;
     };
-    ta.set_value(&skin_json_text(&skin));
-    validate_advanced(env, true);
+    if editor().as_ref() != Some(&ta) || ta.value() != before {
+        return;
+    }
+    ta.set_value(&skin_json_text(&reply.simple_json));
+    validate_advanced(env, true).await;
 }
 
 /* ───────────────────────── 导入 / 导出 ───────────────────────── */
 
 /// 「导入文件…」（TS `btn-skin-import` + R10-X1）。
 async fn import(env: SettingsCtx) {
+    let source = editor();
+    let before = advanced_text(env);
+    let generation = evaluation::begin_action();
     let res = with_busy("btn-skin-import", async {
         bridge::call(IMPORT, Value::Object(Map::new()))
             .await
             .and_then(|v| bridge::decode_ipc_reply::<SkinImportReply>(IMPORT, &v))
     })
     .await;
+    if !evaluation::action_current(generation) || editor() != source || advanced_text(env) != before
+    {
+        return;
+    }
     let d = env.app.tr.now();
     let reply = match res {
         Ok(IpcReply::Data(reply)) => reply,
@@ -321,12 +340,12 @@ async fn import(env: SettingsCtx) {
     // 而宿主不收（两侧引擎漂移）时以宿主为准——落盘了也会被宿主闸摘掉
     let host_issues = reply.issues.unwrap_or_default();
     if !host_issues.is_empty() {
-        if validate_advanced(env, false) {
+        if validate_advanced(env, false).await {
             note_host_issues(&host_issues);
         }
         return;
     }
-    if validate_advanced(env, true) {
+    if validate_advanced(env, true).await {
         toast(ToastKind::Ok, d.text_or("toast.imported", "Imported"));
     }
 }
@@ -345,23 +364,41 @@ fn export_args(body: ExportBody) -> Value {
     payload_args(payload)
 }
 
+/// 高级文本的 blur 校验可以仍在等待宿主；导出/另存直接求值这份文本，不读取上一次落盘 JSON。
+async fn effective_draft(
+    env: SettingsCtx,
+) -> Option<(
+    (u64, u64),
+    super::LiveSig,
+    std::sync::Arc<hm_contract::ipc::SkinDraftReply>,
+)> {
+    let source = editor();
+    let text = advanced_text(env);
+    let mut sig = current_sig(env)?;
+    sig.ss.skin_advanced_json.clone_from(&text);
+    let action = evaluation::begin_action();
+    let reply = evaluation::evaluate(&sig).await?;
+    let mut latest = current_sig(env)?;
+    latest.ss.skin_advanced_json.clone_from(&text);
+    (evaluation::action_current(action)
+        && latest == sig
+        && editor() == source
+        && advanced_text(env) == text)
+        .then_some((action, sig, reply))
+}
+
 /// 「导出 JSON」（TS `btn-skin-export`）：导出当前生效的完整皮肤（简单层 + 通过校验的高级层，TS `effectiveSkin`）。
 async fn export(env: SettingsCtx) {
-    let Some(body) = with_settings(env, |s, _| {
-        let skin = resolve_skin(
-            &SkinSettings::from_settings(s),
-            crate::skin::prefers_light_now(),
-        );
-        ExportBody {
-            name: if skin.name.is_empty() {
-                s.skin_preset.clone()
-            } else {
-                skin.name.clone()
-            },
-            json: skin_json_text(&skin),
-        }
-    }) else {
+    let Some((_, sig, reply)) = effective_draft(env).await else {
         return;
+    };
+    let body = ExportBody {
+        name: if reply.name.is_empty() {
+            sig.ss.skin_preset
+        } else {
+            reply.name.clone()
+        },
+        json: skin_json_text(&reply.json),
     };
     let res = with_busy("btn-skin-export", async {
         bridge::call(EXPORT, export_args(body))
@@ -434,16 +471,14 @@ fn save_body(id: Option<&str>, name: &str, json: &str, image: &str) -> Map<Strin
 async fn save_as_preset(env: SettingsCtx) {
     let tr = env.app.tr;
     let d = tr.now();
-    let Some((skin, image, selected_id)) = with_settings(env, |s, _| {
-        let skin = resolve_skin(
-            &SkinSettings::from_settings(s),
-            crate::skin::prefers_light_now(),
-        );
-        let selected_id = s.skin_preset.strip_prefix("custom:").map(str::to_owned);
-        (skin, s.skin_bg_image.clone(), selected_id)
-    }) else {
+    let Some((generation, sig, reply)) = effective_draft(env).await else {
         return;
     };
+    let selected_id = sig
+        .ss
+        .skin_preset
+        .strip_prefix("custom:")
+        .map(str::to_owned);
     let selected = selected_id.and_then(|id| {
         sto(|s| {
             s.presets
@@ -452,39 +487,39 @@ async fn save_as_preset(env: SettingsCtx) {
     });
     let suggested = selected
         .as_ref()
-        .map_or_else(|| skin.name.clone(), |p| p.name.clone());
+        .map_or_else(|| reply.name.clone(), |p| p.name.clone());
     let Some(name) = prompt_name(&d.text_or("skin.presetName", "Preset name"), &suggested).await
     else {
         return;
     };
-    if name.is_empty() {
+    let mut latest = current_sig(env);
+    if let Some(latest) = &mut latest {
+        latest.ss.skin_advanced_json = advanced_text(env);
+    }
+    if name.is_empty() || !evaluation::action_current(generation) || latest.as_ref() != Some(&sig) {
         return;
     }
-    let json = skin_json_text(&skin);
-    let check = validate_skin_str(&json, &skin);
-    if !check.ok {
-        let text = check.errors.first().map_or_else(
-            || d.text_or("settings.saveFailed", "Failed to save setting"),
-            |e| issue_text(&d, &e.to_vm()),
-        );
-        toast(ToastKind::Err, text);
-        return;
-    }
+    let json = skin_json_text(&reply.json);
     let body = save_body(
         selected.as_ref().map(|p| p.id.as_str()),
         &name,
         &json,
-        &image,
+        &sig.ss.skin_bg_image,
     );
     let res = bridge::call(SAVE_PRESET, payload_args(body))
         .await
         .and_then(|v| bridge::decode_ipc_reply::<SkinPresetSelectionReply>(SAVE_PRESET, &v));
+    if !evaluation::action_current(generation) {
+        return;
+    }
     let Some(reply) = reply_data(SAVE_PRESET, res) else {
         toast(ToastKind::Err, d.text("skin.err.presetSave"));
         return;
     };
     reload_presets(tr).await;
-    select_user_preset(env, reply.preset.id).await;
+    if evaluation::action_current(generation) {
+        select_user_preset(env, reply.preset.id).await;
+    }
 }
 
 #[cfg(test)]

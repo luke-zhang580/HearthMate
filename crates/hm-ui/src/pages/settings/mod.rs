@@ -23,6 +23,7 @@ mod actions;
 mod counters;
 mod dom;
 mod hotkey;
+mod restore;
 mod rows;
 mod skin;
 mod twitch;
@@ -318,9 +319,8 @@ fn load_schema(env: SettingsCtx, auto_retry: bool) {
         return;
     }
     spawn_local(async move {
-        match bridge::call(SCHEMA_CMD, Value::Null)
+        match bridge::cmd_reply_with(SCHEMA_CMD, &Value::Null, crate::tree_de::settings_schema)
             .await
-            .and_then(|v| bridge::decode_ipc_reply::<SettingsUiSchema>(SCHEMA_CMD, &v))
         {
             Ok(IpcReply::Data(schema)) => {
                 if schema.replays_bytes.is_some() {
@@ -434,6 +434,7 @@ pub fn SettingsPage() -> impl IntoView {
             {card_view(env)}
         </section>
     }
+    .into_any()
 }
 
 /// 页头：标题、搜索框（Esc 清空）、「本版本新增」chip（TS `bindSettingsHeader`）。
@@ -547,8 +548,8 @@ fn card_view(env: SettingsCtx) -> impl IntoView {
                 .map(|g| fold_view(env, &schema, g))
                 .collect_view();
             view! {
-                {normal_host(env, schema.clone())}
                 {folds}
+                {normal_host(env, schema.clone())}
             }
         })
     };
@@ -627,6 +628,9 @@ fn normal_host(env: SettingsCtx, schema: Arc<SettingsUiSchema>) -> impl IntoView
                 .filter_map(|id| schema.rows.iter().position(|r| &r.id == id))
                 .filter_map(|idx| {
                     let row = schema.rows.get(idx)?;
+                    if row.group == SettingGroup::Appearance {
+                        return None;
+                    }
                     if row.normal_when != Some(SettingNormalWhen::ExpertActive) {
                         return (rows::place(row, true, update_src, false) == rows::Place::Normal)
                             .then(|| rows::row_view(env, &schema, idx, true));
@@ -657,7 +661,7 @@ fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupS
     let key = group_key(g.group);
     let label = g.label_key.clone();
     let text_key = label.clone();
-    let hidden = move || env.normal.get();
+    let hidden = move || env.normal.get() && key != "appearance";
     let body = fold_body(env, schema, g.group, key);
     let on_toggle = move |ev: web_sys::Event| {
         remember_fold(key, event_target::<web_sys::HtmlDetailsElement>(&ev).open());

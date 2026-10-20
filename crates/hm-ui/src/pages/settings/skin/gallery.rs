@@ -1,5 +1,5 @@
 //! 预设画廊 `#skin-presets`（TS `renderPresetGallery` / `cardShell` / `paintThumb` / `presetPatch` / `applyPreset`，用户预设的
-//! 选 / 改名 / 删，首位「恢复上一个」）。
+//! 选 / 改名 / 删，C / E / 联动 /「恢复上一个」四格）。
 //!
 //! - 卡片只由 [`card`] 一个函数出（W-1），列表行先 `.into_any()`（W-0）；点击挂在画廊容器上，按 `data-role` /
 //!   `data-preset` / 用户槽按钮的类分派（W-2，DOM 与 TS 相同、不加额外属性）。
@@ -14,12 +14,9 @@ use std::sync::Arc;
 
 use hm_contract::ipc::{IpcResult, SkinPresetRenameReply, UserSkinPreset};
 use hm_contract::prev_settings::{
-    has_snapshot, read_snapshot, restore_patch, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_KEY,
+    has_snapshot, restore_patch, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_KEY,
 };
-use hm_contract::skin::{
-    class_color, default_skin, derive_simple, preset_skin, resolve_color, resolve_skin, SkinJson,
-    SkinSettings, PRESET_IDS,
-};
+use hm_contract::skin::SkinSettings;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Map, Value};
@@ -36,7 +33,7 @@ use crate::app::MainState;
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::{I18n, Tr};
-use crate::pages::{icon, wire};
+use crate::pages::icon;
 
 thread_local! {
     /// 上次滚进画廊可视区的预设（TS `lastRevealedPreset`，IR2-E-33）
@@ -73,11 +70,11 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
         restore_on,
         query: env.query,
     };
-    let cards = move || {
+    let cards = move |legacy: bool| {
         crate::state::track_value(&slot);
         let dict = tr.tracked();
         let users = sto(|s| s.presets.get());
-        build_cards(env, &dict, &users, marks)
+        build_cards(&dict, &users, marks, legacy)
     };
     // IR2-E-33：选中项滚进画廊可视区（选中项变了、或画廊重建后再看一次；DOM 落定后的下一帧量）
     Effect::new(move |_| {
@@ -87,8 +84,12 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
         request_animation_frame(reveal_selected);
     });
     view! {
-        <div class="skin-presets" id="skin-presets" on:click=move |ev| on_click(env, &ev)>
-            {cards}
+        <div id="skin-presets" on:click=move |ev| on_click(env, &ev)>
+            <div class="skin-presets skin-presets-featured">{move || cards(false)}</div>
+            <details class="skin-more-presets" open=move || selected.with(|id| !matches!(id.as_str(), "alabaster" | "dusk" | "linked"))>
+                <summary>{move || tr.tracked().text("skin.morePresets")}</summary>
+                <div class="skin-presets">{move || cards(true)}</div>
+            </details>
         </div>
     }
 }
@@ -136,45 +137,36 @@ fn settled_marks(
     (slot, selected, restore_on)
 }
 
-/// 画廊的全部卡片：首位「恢复上一个」→ 九个内置预设 → 用户预设（TS `renderPresetGallery` 重建段）。
-fn build_cards(env: SettingsCtx, d: &I18n, users: &[UserSkinPreset], marks: Marks) -> Vec<AnyView> {
-    let light = crate::skin::prefers_light_now();
-    let (restore_skin, custom, current) = with_settings(env, |s, _| {
-        // 槽位缩略图画快照那一套（TS `deriveSimple(skinInput({ ...s, ...snap }))`），没有快照画出厂
-        let snap = read_snapshot(&s.prev_settings_snapshot, SettingsSnapshotKind::Skin);
-        let restore = if snap.is_empty() {
-            default_skin()
-        } else {
-            let mut ss = SkinSettings::from_settings(s);
-            for (key, value) in &snap {
-                patch_skin(&mut ss, key, value);
-            }
-            derive_simple(&ss, light)
-        };
-        let custom = custom_id(&s.skin_preset).to_owned();
-        // 选中的用户槽画当前生效的皮肤（TS `effectiveSkin(s)`），其余用户槽画出厂
-        let current =
-            (!custom.is_empty()).then(|| resolve_skin(&SkinSettings::from_settings(s), light));
-        (restore, custom, current)
-    })
-    .unwrap_or_else(|| (default_skin(), String::new(), None));
-
-    let mut out = Vec::with_capacity(PRESET_IDS.len() + users.len() + 1);
-    out.push(
-        card(
-            Card {
-                role: Some("restore"),
-                key: None,
-                name: d.text_or("skin.restorePrev", "Restore previous"),
-                desc: String::new(),
-                tip: None,
-                vars: thumb_vars(&restore_skin),
-            },
-            marks,
-        )
-        .into_any(),
-    );
-    for id in PRESET_IDS {
+/// 画廊的全部卡片：C / E / 联动 /「恢复上一个」四格→ 九个内置预设 → 用户预设（TS `renderPresetGallery` 重建段）。
+fn build_cards(d: &I18n, users: &[UserSkinPreset], marks: Marks, legacy: bool) -> Vec<AnyView> {
+    let builtins = sto(|s| s.builtins.get());
+    let mut out = Vec::with_capacity(builtins.len() + users.len() + 1);
+    if !legacy {
+        out.push(
+            card(
+                Card {
+                    role: Some("restore"),
+                    key: None,
+                    name: d.text_or("skin.restorePrev", "Restore previous"),
+                    desc: String::new(),
+                    tip: None,
+                    vars: Signal::derive(|| {
+                        super::draft_result().map_or_else(
+                            || sto(|s| s.default_thumb.get()),
+                            |r| r.restore_thumb.clone(),
+                        )
+                    }),
+                },
+                marks,
+            )
+            .into_any(),
+        );
+    }
+    for preset in builtins.iter() {
+        let id = preset.id.as_str();
+        if matches!(id, "alabaster" | "dusk" | "linked") == legacy {
+            continue;
+        }
         let (name, desc) = preset_label(d, id);
         let tip = if desc.is_empty() {
             name.clone()
@@ -189,19 +181,22 @@ fn build_cards(env: SettingsCtx, d: &I18n, users: &[UserSkinPreset], marks: Mark
                     name,
                     desc,
                     tip: Some(tip),
-                    vars: thumb_vars(&preset_skin(id)),
+                    vars: {
+                        let thumb = preset.thumb.clone();
+                        Signal::derive(move || thumb.clone())
+                    },
                 },
                 marks,
             )
             .into_any(),
         );
     }
+    if !legacy {
+        out.rotate_left(1);
+        return out;
+    }
     for preset in users {
-        let skin = match &current {
-            Some(skin) if preset.id == custom => skin.clone(),
-            _ => default_skin(),
-        };
-        out.push(user_card(d, preset, &skin, marks).into_any());
+        out.push(user_card(d, preset, marks).into_any());
     }
     out
 }
@@ -226,22 +221,6 @@ fn preset_label(d: &I18n, id: &str) -> (String, String) {
     )
 }
 
-/// 缩略图的 8 个 CSS 变量（TS `paintThumb`，同序）：`--p-base` / `--hm-base` / `--hm-base-sidebar` /
-/// `--hm-base-elevated` / `--hm-accent` / `--p-line` / `--p-overlay` / `--p-klass`。
-fn thumb_vars(skin: &SkinJson) -> [String; 8] {
-    let base = skin.base;
-    let defaults = SkinSettings::default();
-    let bg = resolve_color(&skin.surface.base_color, base, &defaults.skin_bg_color);
-    let side = resolve_color(&skin.surface.sidebar_color, base, &bg);
-    let elevated = resolve_color(&skin.surface.elevated_color, base, &bg);
-    let line = resolve_color(&skin.surface.line, base, "rgba(255,255,255,.08)");
-    let accent = resolve_color(&skin.accent.color, base, &defaults.skin_accent);
-    let overlay = format!("rgb({} / .92)", skin.overlay.surface_rgb);
-    let klass = class_color("MAGE", skin.semantic.class_scheme, base).to_owned();
-    [bg.clone(), bg, side, elevated, accent, line, overlay, klass]
-}
-
-/// 一张卡的内容（TS `cardShell` + 各处补的 `data-*` / tip）。
 struct Card {
     /// `data-role`（只有「恢复上一个」是 `restore`：可用态随快照、末尾带 `i-undo`）
     role: Option<&'static str>,
@@ -251,7 +230,7 @@ struct Card {
     desc: String,
     /// `data-tip` + `title`（内置预设：说明，缺说明写名字）
     tip: Option<String>,
-    vars: [String; 8],
+    vars: Signal<[String; 8]>,
 }
 
 /// `button.skin-card`（用 `<button>` 拿键盘可达性；UA 按钮外观由 main.css 的 `.skin-card` 清掉）。
@@ -264,7 +243,6 @@ fn card(c: Card, marks: Marks) -> impl IntoView {
         tip,
         vars,
     } = c;
-    let [p_base, hm_base, sidebar, elevated, accent, line, overlay, klass] = vars;
     let restore = role.is_some();
     let mine = key.clone();
     let selected = move || {
@@ -285,18 +263,24 @@ fn card(c: Card, marks: Marks) -> impl IntoView {
         >
             <span
                 class="thumb"
-                style=("--p-base", p_base)
-                style=("--hm-base", hm_base)
-                style=("--hm-base-sidebar", sidebar)
-                style=("--hm-base-elevated", elevated)
-                style=("--hm-accent", accent)
-                style=("--p-line", line)
-                style=("--p-overlay", overlay)
-                style=("--p-klass", klass)
+                style=("--p-base", move || vars.with(|v| v[0].clone()))
+                style=("--hm-base", move || vars.with(|v| v[1].clone()))
+                style=("--hm-base-sidebar", move || vars.with(|v| v[2].clone()))
+                style=("--hm-base-elevated", move || vars.with(|v| v[3].clone()))
+                style=("--hm-accent", move || vars.with(|v| v[4].clone()))
+                style=("--p-line", move || vars.with(|v| v[5].clone()))
+                style=("--p-overlay", move || vars.with(|v| v[6].clone()))
+                style=("--p-klass", move || vars.with(|v| v[7].clone()))
             >
-                <span class="skin-thumb-sidebar"></span>
-                <span class="skin-thumb-card"></span>
-                <span class="skin-thumb-panel"></span>
+                <span class="skin-thumb-sidebar" aria-hidden="true">
+                    <i></i><i></i><i></i><i></i>
+                </span>
+                <span class="skin-thumb-card" aria-hidden="true">
+                    <b></b><i></i><i></i><i></i>
+                </span>
+                <span class="skin-thumb-panel" aria-hidden="true">
+                    <b></b><i></i><i></i><i></i><i></i>
+                </span>
                 <span class="skin-thumb-klass"></span>
                 <span class="skin-thumb-dot"></span>
             </span>
@@ -308,7 +292,7 @@ fn card(c: Card, marks: Marks) -> impl IntoView {
 }
 
 /// 用户预设：卡片 + 改名 / 删除（`span.skin-user-preset > button.skin-card + span.skin-user-actions`）。
-fn user_card(d: &I18n, preset: &UserSkinPreset, skin: &SkinJson, marks: Marks) -> impl IntoView {
+fn user_card(d: &I18n, preset: &UserSkinPreset, marks: Marks) -> impl IntoView {
     let inner = card(
         Card {
             role: None,
@@ -316,7 +300,17 @@ fn user_card(d: &I18n, preset: &UserSkinPreset, skin: &SkinJson, marks: Marks) -
             name: preset.name.clone(),
             desc: d.text_or("skin.userPreset", "User preset"),
             tip: None,
-            vars: thumb_vars(skin),
+            vars: {
+                let selected_key = format!("custom:{}", preset.id);
+                Signal::derive(move || {
+                    if marks.selected.with(|id| id == &selected_key) {
+                        if let Some(reply) = super::draft_result() {
+                            return reply.thumb.clone();
+                        }
+                    }
+                    sto(|s| s.default_thumb.get())
+                })
+            },
         },
         marks,
     );
@@ -378,56 +372,23 @@ fn on_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
 }
 
 /// 预设 → 简单层键（TS `presetPatch`：画廊点一下就要真的换色，连同基底 / 强调色 / 底图一起写；高级层不动）。
-fn preset_patch(id: &str) -> Map<String, Value> {
-    let skin = preset_skin(id);
-    let base = skin.base;
-    let img = &skin.surface.image;
-    let defaults = SkinSettings::default();
-    let mut m = Map::new();
-    let mut put = |key: &str, value: Value| {
-        m.insert(key.to_owned(), value);
-    };
-    put("skinPreset", Value::from(id));
-    put("skinBase", wire(&base));
-    put(
-        "skinAccent",
-        Value::from(resolve_color(
-            &skin.accent.color,
-            base,
-            &defaults.skin_accent,
-        )),
-    );
-    put(
-        "skinBgColor",
-        Value::from(resolve_color(
-            &skin.surface.base_color,
-            base,
-            &defaults.skin_bg_color,
-        )),
-    );
-    put("skinClassScheme", wire(&skin.semantic.class_scheme));
-    put("skinSemanticScheme", wire(&skin.semantic.semantic_scheme));
-    put(
-        "skinBgMode",
-        Value::from(if img.src.is_empty() { "color" } else { "image" }),
-    );
-    put("skinBgImage", Value::from(img.src.as_str()));
-    put("skinBgMask", Value::from(img.mask));
-    put("skinBgBlur", Value::from(img.blur));
-    put("skinBgFit", wire(&img.fit));
-    m
+fn preset_patch(id: &str) -> Option<Map<String, Value>> {
+    sto(|s| {
+        s.builtins
+            .with_untracked(|list| list.iter().find(|p| p.id == id).map(|p| p.patch.clone()))
+    })
 }
 
 /// 应用内置预设（TS `applyPreset`）：先把当前皮肤存进「上一个」槽（§7.4 回滚入口），写回与预览同时发出。写回失败扳回
 /// 宿主那一套，签名与原因行按落盘值复位（[`super::revert_failed_write`]，同 TS 失败后 `renderSettings` 的
 /// `applyLiveSkin(落盘值)`；NEW-r13-settings-03）。
 fn apply_preset(env: SettingsCtx, id: &str) {
-    if !PRESET_IDS.contains(&id) {
+    let Some(preset) = preset_patch(id) else {
         return;
-    }
+    };
     let tr = env.app.tr;
     let Some(patch) = with_settings(env, |s, _| {
-        let mut patch = preset_patch(id);
+        let mut patch = preset;
         patch.insert(
             PREV_SETTINGS_SNAPSHOT_KEY.to_owned(),
             Value::from(skin_snapshot(&tr.now(), s)),
@@ -506,7 +467,7 @@ async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
     toast(ToastKind::Ok, d.text_or("toast.cleared", "Cleared"));
 }
 
-/// 画廊首位「恢复上一个」（TS `restorePrev('skin')`）：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
+/// 画廊C / E / 联动 /「恢复上一个」四格（TS `restorePrev('skin')`）：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
 /// 落盘槽位拼、净化后写（只清皮肤这一类快照，IR2-G-25）；写回事务、保存点与失败提示同系统组「恢复上次设置」
 /// （`actions::restore_snapshot`：高级层被宿主皮肤闸摘掉时列原因、提示保存失败）。本页用同一份纯函数（`restore_patch`）
 /// 拼预览，写成才当场换肤并提示「已保存」；没有可恢复的键什么都不做。
@@ -517,7 +478,7 @@ async fn restore_prev(env: SettingsCtx) {
             SettingsSnapshotKind::Skin,
             is_skin_key,
         )?;
-        let mut ss = SkinSettings::from_settings(s);
+        let mut ss = SkinSettings::from(s);
         for (key, value) in &patch {
             patch_skin(&mut ss, key, value);
         }
@@ -527,10 +488,13 @@ async fn restore_prev(env: SettingsCtx) {
     let Some(next) = next else {
         return;
     };
+    let generation = super::evaluation::begin_action();
     if !super::super::actions::restore_snapshot(env, SettingsSnapshotKind::Skin).await {
         return;
     }
-    apply_live(next, true);
+    if super::evaluation::action_current(generation) {
+        apply_live(next, true);
+    }
     let d = env.app.tr.now();
     toast(ToastKind::Ok, d.text_or("toast.saved", "Saved"));
 }
@@ -548,7 +512,8 @@ fn reveal_selected() {
     if REVEALED.with_borrow(|last| *last == key) {
         return;
     }
-    if reveal_in_scroller(&host, &item) {
+    let scroller = item.closest(".skin-presets").ok().flatten().unwrap_or(host);
+    if reveal_in_scroller(&scroller, &item) {
         REVEALED.with_borrow_mut(|last| *last = key);
     }
 }
@@ -573,7 +538,6 @@ fn reveal_in_scroller(host: &web_sys::Element, item: &web_sys::Element) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use hm_contract::types::SkinBase;
     use serde_json::json;
 
     use super::*;
@@ -675,55 +639,11 @@ mod tests {
         );
     }
 
-    /// TS `presetPatch`：象牙是浅色基底、键序同 TS 对象字面量。
-    #[test]
-    fn preset_patch_writes_simple_layer_keys() {
-        let patch = preset_patch("ivory");
-        let keys: Vec<&str> = patch.keys().map(String::as_str).collect();
-        assert_eq!(
-            keys,
-            [
-                "skinPreset",
-                "skinBase",
-                "skinAccent",
-                "skinBgColor",
-                "skinClassScheme",
-                "skinSemanticScheme",
-                "skinBgMode",
-                "skinBgImage",
-                "skinBgMask",
-                "skinBgBlur",
-                "skinBgFit",
-            ]
-        );
-        assert_eq!(patch["skinPreset"], json!("ivory"));
-        assert_eq!(patch["skinBase"], json!("light"));
-        assert!(!patch.contains_key("skinAdvancedJson"), "预设不动高级层");
-        let mut ss = SkinSettings::default();
-        for (key, value) in &patch {
-            patch_skin(&mut ss, key, value);
-        }
-        assert_eq!(ss.skin_base, SkinBase::Light);
-    }
-
     #[test]
     fn custom_id_only_for_user_slots() {
         assert_eq!(custom_id("custom:abc"), "abc");
         assert_eq!(custom_id("slate"), "");
         assert!(is_skin_key("skinAccent"));
         assert!(!is_skin_key("uiMode"));
-    }
-
-    /// 缩略图 8 个变量：`--p-base` 与 `--hm-base` 同为底色，职业色条取法师。
-    #[test]
-    fn thumb_vars_follow_paint_thumb() {
-        let skin = default_skin();
-        let vars = thumb_vars(&skin);
-        assert_eq!(vars[0], vars[1]);
-        assert!(vars[6].starts_with("rgb(") && vars[6].ends_with(" / .92)"));
-        assert_eq!(
-            vars[7],
-            class_color("MAGE", skin.semantic.class_scheme, skin.base)
-        );
     }
 }
