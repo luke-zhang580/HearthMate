@@ -19,7 +19,9 @@ version 的读类符号，没有 `WriteProcessMemory` / `VirtualAllocEx` / `Crea
 本目录取代了原 `sidecar/HmReader.cs`（C#，2026-09-19 删除），并于同日由仓库根的
 `sidecar-rs/` 迁入 Cargo 工作区（`crates/hm-memory`，保留 bin 名 `HmReader`）。算法沿用
 [unityspy](https://github.com/hackf5/unityspy)（MIT）的 AssemblyImageFactory / MonoLibraryOffsets，
-竞技场部分对齐 Firestone 的 `ArenaInfoReader`。
+竞技场读取参考 Zero to Heroes 以 MIT 开源的 [unity-spy-.net4.5](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)
+中 `HearthstoneLib/ArenaInfoReader` 的游戏字段路径与偏移值，为独立 Rust 实现，不包含 Firestone 应用本体代码。
+来源与许可全文见根目录 `NOTICE`、`THIRD-PARTY-NOTICES.txt`。
 
 ## 架构
 

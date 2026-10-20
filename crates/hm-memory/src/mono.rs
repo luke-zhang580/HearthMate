@@ -9,7 +9,7 @@ use crate::mem::{Mem, PTR_SIZE};
 use crate::offsets::MonoOffsets;
 
 /// 只有这些类需要字段表；其余只扫名字定位，避免启动期对上万类型做字段探针把 Unity 拖死。
-pub const FIELDS_WANTED: [&str; 14] = [
+pub const FIELDS_WANTED: [&str; 15] = [
     "SceneMgr",
     "NetCache",
     "NetCacheMedalInfo",
@@ -26,6 +26,8 @@ pub const FIELDS_WANTED: [&str; 14] = [
     "ShopBoard",
     // v1 的 TryReadHover 还会找 InputManager / InputMgr（GameState 已在列）
     "InputManager",
+    // 新版 NetCache.Get() 从独立 Blizzard.T5.ServiceLocator 程序集取服务。
+    "ServiceManager",
 ];
 
 pub fn wants_fields(name: &str) -> bool {
@@ -489,6 +491,9 @@ pub fn read_static_ptr<M: Mem>(
     field: &str,
 ) -> Option<u64> {
     let f = ci.field(field)?;
+    if !f.is_static {
+        return None;
+    }
     let data = static_data(mem, ci, off)?;
     mem.read_ptr_nz(data.wrapping_add(f.offset as u64))
 }
@@ -1020,6 +1025,11 @@ mod tests {
                     offset: 0x20,
                     is_static: false,
                 },
+                FieldSpec {
+                    name: "m_instance",
+                    offset: 0x28,
+                    is_static: false,
+                },
             ],
         );
         let inst = h.object(vtable, 0x40);
@@ -1029,12 +1039,17 @@ mod tests {
         let classes = Classes::empty();
         let ci = classes.build(&h.mem, klass, &OFF).expect("build class");
         assert_eq!(ci.name, "SceneMgr");
-        assert_eq!(ci.fields.len(), 2);
+        assert_eq!(ci.fields.len(), 3);
         assert!(ci.field("s_instance").expect("static field").is_static);
         assert!(!ci.field("m_mode").expect("instance field").is_static);
         // build 的类没有 vtable（v1 同），静态读取要走扫表得到的 ClassInfo
         let scanned = read_class(&h.mem, klass, &OFF).expect("scan class");
         assert_eq!(read_singleton(&h.mem, &scanned, &OFF), Some(inst));
+        // 实例字段的 offset 恰好落在静态区的非零槽位，也不能冒充单例。
+        h.mem.put_u64(static_data + 0x28, inst);
+        assert_eq!(read_static_ptr(&h.mem, &scanned, &OFF, "m_instance"), None);
+        h.mem.put_u64(static_data, 0);
+        assert_eq!(read_singleton(&h.mem, &scanned, &OFF), None);
         assert_eq!(
             read_instance_i32(&h.mem, inst, &scanned, "m_mode"),
             Some(10)

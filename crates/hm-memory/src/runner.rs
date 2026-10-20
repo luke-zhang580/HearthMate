@@ -7,6 +7,7 @@
 //! 「`fn main()` 改成返回退出码的 `pub fn main() -> i32`」。
 
 use std::io::{BufRead, Write};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -46,6 +47,8 @@ pub struct Session {
     classes: Option<Classes>,
     class_cache_image: u64,
     class_rescan: Backoff,
+    service_manager: Option<Rc<mono::ClassInfo>>,
+    service_rescan: Backoff,
     draft_rescan: Backoff,
 }
 
@@ -72,6 +75,8 @@ impl Session {
             classes: None,
             class_cache_image: 0,
             class_rescan: Backoff::new(CLASS_CACHE_RESCAN_MS, 0),
+            service_manager: None,
+            service_rescan: Backoff::new(CLASS_CACHE_RESCAN_MS, 0),
             draft_rescan: Backoff::new(DRAFT_RESCAN_MS, DRAFT_RESCAN_MAX),
         }
     }
@@ -92,6 +97,21 @@ impl Session {
 
     /// 类表缓存：有竞技场类就地补 VTable 复用；否则按 30 s 退避全量重扫。
     fn ensure_classes(&mut self, now: u64) {
+        // 只定位 NetCache.Get() 实际使用的程序集；类/程序集晚加载时按既有 30s 节奏补查。
+        // 缓存元数据而非服务实例，登出/重登录替换 locator 后仍读取当前服务。
+        if self.service_manager.is_none() && self.service_rescan.allow(now) {
+            self.service_manager = mono::find_assembly_image(
+                &self.attached.mem,
+                self.domain,
+                &self.used,
+                "Blizzard.T5.ServiceLocator",
+            )
+            .filter(|scan| scan.found)
+            .and_then(|scan| {
+                mono::load_classes(&self.attached.mem, scan.image, &self.used)
+                    .get("Blizzard.T5.Services.ServiceManager")
+            });
+        }
         let reusable = match self.classes.as_ref() {
             Some(c) => {
                 self.class_cache_image == self.image
@@ -108,6 +128,7 @@ impl Session {
             ));
             self.class_cache_image = self.image;
         }
+        self.attach_service_manager();
         if let Some(c) = self.classes.as_ref() {
             self.refresh_arena_vtables(c);
         }
@@ -123,8 +144,19 @@ impl Session {
             &self.used,
         ));
         self.class_cache_image = self.image;
+        self.attach_service_manager();
         if let Some(c) = self.classes.as_ref() {
             self.refresh_arena_vtables(c);
+        }
+    }
+
+    fn attach_service_manager(&mut self) {
+        if let (Some(classes), Some(manager)) = (&mut self.classes, &self.service_manager) {
+            if !classes.by_name.contains_key(&manager.full_name) {
+                classes
+                    .by_name
+                    .insert(manager.full_name.clone(), manager.clone());
+            }
         }
     }
 
@@ -190,6 +222,10 @@ impl App {
 
     /// 一次完整采样（对应 v1 `Snapshot.Capture`）。
     pub fn capture(&mut self, mono_now: u64) -> Frame {
+        self.capture_with_finder(mono_now, proc::find_hearthstone)
+    }
+
+    fn capture_with_finder(&mut self, mono_now: u64, find: impl FnOnce() -> FindOutcome) -> Frame {
         self.hot = false;
         // A-08：附着后按 pid 缓存进程句柄与 mono 模块，不再每帧枚举进程 / 枚举全部模块
         let alive = self
@@ -198,7 +234,7 @@ impl App {
             .is_some_and(|s| proc::process_alive(&s.attached.mem));
         if !alive {
             self.detach();
-            match proc::find_hearthstone() {
+            match find() {
                 FindOutcome::Attached(a) => {
                     let s = Session::new(*a, &self.table);
                     // 附着时把选表结果留在 stderr：Node 端会保留 stderr 尾部，真机排查偏移问题要用
@@ -642,11 +678,11 @@ mod tests {
     }
 
     #[test]
-    fn detached_capture_on_host_matches_v1_line() {
-        // host 上永远找不到炉石：必须稳定输出 v1 的未附着帧，且不进疑点诊断
+    fn detached_capture_matches_v1_line() {
+        // 明确输入未运行，避免测试依赖开发机上是否正在运行炉石。
         let mut app = App::new(offsets::embedded_table());
         for i in 0..(crate::sched::CRITICAL_NULL_THRESHOLD as u64 + 2) {
-            let f = app.capture(i * 2000);
+            let f = app.capture_with_finder(i * 2000, || FindOutcome::NotRunning);
             assert_eq!(
                 f.to_line(),
                 "{\"ok\":true,\"attached\":false,\"pid\":null,\"module\":null}"
@@ -739,7 +775,7 @@ mod tests {
     }
 
     /// IR-D-02：`offsets_suspect()` 是锁存值——一次性诊断发过之后空读仍为真，读到关键数据或
-    /// 脱离进程（host 上 `capture` 恒 NotRunning）才清。
+    /// 脱离进程才清。
     #[test]
     fn offsets_suspect_is_latched_until_critical_data_or_detach() {
         let threshold = crate::sched::CRITICAL_NULL_THRESHOLD;
@@ -759,8 +795,8 @@ mod tests {
             let _ = app.diag.note(false);
         }
         assert!(app.offsets_suspect());
-        let frame = app.capture(0);
-        assert!(!frame.attached, "host 上找不到炉石");
+        let frame = app.capture_with_finder(0, || FindOutcome::NotRunning);
+        assert!(!frame.attached);
         assert!(!app.offsets_suspect(), "脱离进程即清");
     }
 

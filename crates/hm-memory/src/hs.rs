@@ -256,9 +256,12 @@ impl<'a, M: Mem> Reader<'a, M> {
         let Some(net_cache) = self.classes.get("NetCache") else {
             return miss("NetCache:absent".into());
         };
-        // 单例名与其它类同一套兼容（`<s_instance>k__BackingField`、名称含 instance 的静态字段）；旧实现只认 `s_instance`
-        let Some(nc_inst) = mono::read_singleton(self.mem, &net_cache, &self.off) else {
-            return miss("NetCache:noInst".into());
+        let nc_inst = match mono::read_singleton(self.mem, &net_cache, &self.off) {
+            Some(instance) => instance,
+            None => match self.net_cache_service(&net_cache) {
+                Ok(instance) => instance,
+                Err(reason) => return miss(reason.into()),
+            },
         };
         let Some(map_obj) = mono::read_instance_ptr_nz(self.mem, nc_inst, &net_cache, "m_netCache")
         else {
@@ -324,6 +327,83 @@ impl<'a, M: Mem> Reader<'a, M> {
             bg_duos_rating: acc.bg_duos_rating,
             miss,
         }
+    }
+
+    /// 当前 NetCache.Get() = ServiceManager.Get<NetCache>()。这里只取这个服务，不调用游戏代码。
+    /// 路径来自客户端 ServiceLocator 程序集：runtime 优先，缺 runtime 才读 dynamic；仅 Ready(4) 可用。
+    fn net_cache_service(&self, net_cache: &mono::ClassInfo) -> Result<u64, &'static str> {
+        let manager = self
+            .classes
+            .get("Blizzard.T5.Services.ServiceManager")
+            .ok_or("NetCache:noInst;ServiceManager:absent")?;
+        let locator = if let Some(runtime) =
+            mono::read_static_ptr(self.mem, &manager, &self.off, "s_runtimeServices")
+        {
+            runtime
+        } else {
+            let dynamic = mono::read_static_ptr(self.mem, &manager, &self.off, "s_dynamicServices")
+                .ok_or("ServiceManager:noLocator")?;
+            let class = self
+                .classes
+                .class_of(self.mem, dynamic, &self.off)
+                .ok_or("ServiceManager:dynamicClass")?;
+            mono::read_instance_ptr_nz(self.mem, dynamic, &class, "m_serviceLocator")
+                .ok_or("ServiceManager:dynamicLocator")?
+        };
+        let class = self
+            .classes
+            .class_of(self.mem, locator, &self.off)
+            .ok_or("ServiceLocator:noClass")?;
+        let services = mono::read_instance_ptr_nz(self.mem, locator, &class, "m_services")
+            .ok_or("ServiceLocator:noServices")?;
+        let class = self
+            .map_class(services)
+            .ok_or("ServiceLocator:dictionaryClass")?;
+        let entries = mono::read_instance_ptr_nz(self.mem, services, &class, "_entries")
+            .ok_or("ServiceLocator:noEntries")?;
+        let capacity = self
+            .net_array_len(entries)
+            .ok_or("ServiceLocator:badEntries")?;
+        let count = mono::read_instance_i32(self.mem, services, &class, "_count")
+            .filter(|n| (0..=capacity).contains(n))
+            .ok_or("ServiceLocator:badCount")?;
+        // Dictionary<Type,ServiceInfo>.Entry: hashCode i32, next i32, key ptr, value ptr。
+        for i in 0..count as u64 {
+            if self.probe_budget.get() <= 0 {
+                return Err("ServiceLocator:budget");
+            }
+            self.probe_budget.set(self.probe_budget.get() - 1);
+            let entry = entries + PTR_SIZE * 4 + i * 0x18;
+            if !self.mem.read_i32(entry).is_some_and(|hash| hash >= 0) {
+                continue;
+            }
+            let Some(info) = self.mem.read_ptr_nz(entry + 0x10) else {
+                continue;
+            };
+            let Some(class) = self.classes.class_of(self.mem, info, &self.off) else {
+                continue;
+            };
+            let Some(service) =
+                mono::read_instance_ptr_nz(self.mem, info, &class, "<Service>k__BackingField")
+            else {
+                continue;
+            };
+            let service_class = self
+                .mem
+                .read_ptr_nz(service)
+                .and_then(|vt| self.mem.read_ptr_nz(vt));
+            if service_class != Some(net_cache.address) {
+                continue;
+            }
+            return if mono::read_instance_i32(self.mem, info, &class, "<State>k__BackingField")
+                == Some(4)
+            {
+                Ok(service)
+            } else {
+                Err("NetCache:serviceNotReady")
+            };
+        }
+        Err("NetCache:serviceMissing")
     }
 
     /// `m_netCache` 的字段表：先按对象自身类型；泛型实例的字段表扫不到时取泛型定义（同 `mono::list_contents`）。
@@ -443,6 +523,12 @@ impl<'a, M: Mem> Reader<'a, M> {
             });
         let Some(medal_ci) = medal_ci else { return };
 
+        // 当前客户端按 FormatType 存 MedalData，不能把 Map 自身当成单一标准段位。
+        if let Some(data) = mono::read_instance_ptr_nz(self.mem, medal_obj, &medal_ci, "MedalData")
+        {
+            self.read_medal_data(data, std_medal, wild_medal);
+        }
+
         // 常见字段：Standard / Wild 为嵌套对象（自动属性的后备字段 `<Standard>k__BackingField` 一并认），或扁平 StarLevel* 等
         let nested = |names: [&str; 2]| {
             names
@@ -465,6 +551,36 @@ impl<'a, M: Mem> Reader<'a, M> {
             }
             if let Some(v) = self.first_i32(medal_obj, &medal_ci, &LEGEND_FIELDS) {
                 std_medal.legend = Some(v);
+            }
+        }
+    }
+
+    fn read_medal_data(&self, data: u64, standard: &mut RankMedal, wild: &mut RankMedal) {
+        let Some(class) = self.map_class(data) else {
+            return;
+        };
+        let Some(keys) = mono::read_instance_ptr_nz(self.mem, data, &class, "keySlots") else {
+            return;
+        };
+        let Some(values) = mono::read_instance_ptr_nz(self.mem, data, &class, "valueSlots") else {
+            return;
+        };
+        let Some(count) = self.net_array_len(keys) else {
+            return;
+        };
+        if self.net_array_len(values) != Some(count) {
+            return;
+        }
+        for i in 0..count as u64 {
+            // PegasusShared.FormatType: FT_WILD=1, FT_STANDARD=2；其它模式不混入这两栏。
+            let format = self.mem.read_i32(keys + PTR_SIZE * 4 + i * 4);
+            let target = match format {
+                Some(1) => &mut *wild,
+                Some(2) => &mut *standard,
+                _ => continue,
+            };
+            if let Some(value) = self.mem.read_ptr_nz(values + PTR_SIZE * 4 + i * PTR_SIZE) {
+                self.read_medal_format(value, target);
             }
         }
     }
@@ -1687,9 +1803,8 @@ mod tests {
         g.heap.mem.put_u64(nc_inst + 0x20, map);
     }
 
-    /// 真机缺陷 #14：炉石的 `Map<Type, object>` 是旧 Mono 字典布局（`valueSlots` 平行数组，没有 `_entries`），
-    /// 段位 / 战棋分又是自动属性（`<X>k__BackingField`）。旧实现两处都只认 `Dictionary` 的 `_entries` 与裸字段名，
-    /// 读出来恒为空。
+    /// 当前客户端的 ServiceManager → NetCache → Map，以及 MedalData 的标准/狂野键值配对。
+    /// 旧版 singleton + Standard/Wild 形状由 reads_rank_and_bg_rating_from_net_cache 保留覆盖。
     #[test]
     fn reads_rank_and_ratings_from_map_value_slots_with_backing_fields() {
         let mut g = Game::new();
@@ -1698,7 +1813,7 @@ mod tests {
             vec![
                 field("<LeagueId>k__BackingField", 0x10),
                 field("<StarLevel>k__BackingField", 0x14),
-                field("<LegendRank>k__BackingField", 0x18),
+                field("_LegendRank", 0x18),
             ],
         );
         let std_fmt = g.heap.object(fmt_vt, 0x40);
@@ -1708,16 +1823,23 @@ mod tests {
         g.heap.mem.put_i32(wild_fmt + 0x10, 5);
         g.heap.mem.put_i32(wild_fmt + 0x14, 51);
         g.heap.mem.put_i32(wild_fmt + 0x18, 120);
-        let (_, medal_vt) = g.plain_class(
-            "NetCacheMedalInfo",
-            vec![
-                field("<Standard>k__BackingField", 0x10),
-                field("<Wild>k__BackingField", 0x18),
-            ],
-        );
+        let (_, medal_vt) = g.plain_class("NetCacheMedalInfo", vec![field("MedalData", 0x10)]);
         let medal = g.heap.object(medal_vt, 0x40);
-        g.heap.mem.put_u64(medal + 0x10, std_fmt);
-        g.heap.mem.put_u64(medal + 0x18, wild_fmt);
+        let (_, formats_vt) = g.plain_class(
+            "Map`2",
+            vec![field("keySlots", 0x20), field("valueSlots", 0x28)],
+        );
+        let formats = g.heap.object(formats_vt, 0x40);
+        // 顺序刻意与标准/狂野输出相反；未知模式和删除后空槽不得覆盖结果。
+        let keys = g.heap.alloc(0x40);
+        g.heap.mem.put_i32(keys + 0x18, 4);
+        for (i, key) in [1, 2, 4, 0].iter().enumerate() {
+            g.heap.mem.put_i32(keys + 0x20 + i as u64 * 4, *key);
+        }
+        let values = object_array(&mut g, &[wild_fmt, std_fmt, wild_fmt, 0]);
+        g.heap.mem.put_u64(formats + 0x20, keys);
+        g.heap.mem.put_u64(formats + 0x28, values);
+        g.heap.mem.put_u64(medal + 0x10, formats);
         let (_, bacon_vt) = g.plain_class(
             "NetCacheBaconRatingInfo",
             vec![
@@ -1728,12 +1850,74 @@ mod tests {
         let bacon = g.heap.object(bacon_vt, 0x40);
         g.heap.mem.put_i32(bacon + 0x10, 6400);
         g.heap.mem.put_i32(bacon + 0x14, 5100);
-        // 空槽（0）夹在中间：跳过，不影响后面的值
-        net_cache_with_value_slots(&mut g, &[medal, 0, bacon]);
+        let (nc_class, nc_vt) = g.plain_class("NetCache", vec![field("m_netCache", 0x20)]);
+        g.klasses.push(nc_class);
+        let nc = g.heap.object(nc_vt, 0x40);
+        let slots = object_array(&mut g, &[medal, 0, bacon]);
+        let (_, map_vt) = g.plain_class("Map`2", vec![field("valueSlots", 0x28)]);
+        let map = g.heap.object(map_vt, 0x40);
+        g.heap.mem.put_u64(map + 0x28, slots);
+        g.heap.mem.put_u64(nc + 0x20, map);
+
+        let (_, info_vt) = g.plain_class(
+            "ServiceInfo",
+            vec![
+                field("<Service>k__BackingField", 0x10),
+                field("<State>k__BackingField", 0x18),
+            ],
+        );
+        let info = g.heap.object(info_vt, 0x40);
+        g.heap.mem.put_u64(info + 0x10, nc);
+        g.heap.mem.put_i32(info + 0x18, 4);
+        let entries = g.heap.alloc(0x20 + 2 * 0x18);
+        g.heap.mem.put_i32(entries + 0x18, 2);
+        g.heap.mem.put_i32(entries + 0x20, -1);
+        g.heap.mem.put_u64(entries + 0x30, info); // 已删除槽仍有旧指针，也必须跳过。
+        g.heap.mem.put_i32(entries + 0x38, 1);
+        g.heap.mem.put_u64(entries + 0x48, info);
+        let (_, dict_vt) = g.plain_class(
+            "Dictionary`2",
+            vec![field("_entries", 0x10), field("_count", 0x18)],
+        );
+        let dict = g.heap.object(dict_vt, 0x40);
+        g.heap.mem.put_u64(dict + 0x10, entries);
+        g.heap.mem.put_i32(dict + 0x18, 2);
+        let (_, locator_vt) = g.plain_class("ServiceLocator", vec![field("m_services", 0x10)]);
+        let locator = g.heap.object(locator_vt, 0x40);
+        g.heap.mem.put_u64(locator + 0x10, dict);
+        let (_, dynamic_vt) = g.plain_class(
+            "DynamicServiceLocator",
+            vec![field("m_serviceLocator", 0x10)],
+        );
+        let dynamic = g.heap.object(dynamic_vt, 0x40);
+        g.heap.mem.put_u64(dynamic + 0x10, locator);
+        let (manager, _, statics) = g.heap.class(
+            "ServiceManager",
+            &[
+                FieldSpec {
+                    name: "s_runtimeServices",
+                    offset: 0,
+                    is_static: true,
+                },
+                FieldSpec {
+                    name: "s_dynamicServices",
+                    offset: 8,
+                    is_static: true,
+                },
+            ],
+        );
+        let namespace = g.heap.cstr("Blizzard.T5.Services");
+        g.heap
+            .mem
+            .put_u64(manager + OFF.type_definition_namespace as u64, namespace);
+        g.heap.mem.put_u64(statics, locator);
+        g.heap.mem.put_u64(statics + 8, dynamic);
+        g.klasses.push(manager);
 
         let classes = g.classes();
-        let r = Reader::new(&g.heap.mem, &classes, OFF);
-        let full = r.read_net_cache_full();
+        let read =
+            |mem: &crate::mem::FakeMem| Reader::new(mem, &classes, OFF).read_net_cache_full();
+        let full = read(&g.heap.mem);
         let rank = full.rank.expect("valueSlots 布局也要读出段位");
         assert_eq!(rank.standard.league, Some(5));
         assert_eq!(rank.standard.stars, Some(32));
@@ -1742,6 +1926,34 @@ mod tests {
         assert_eq!(full.bg_rating, Some(6400));
         assert_eq!(full.bg_duos_rating, Some(5100));
         assert_eq!(full.miss, None, "两样都读到不报诊断");
+        g.heap.mem.put_i32(info + 0x18, 3);
+        assert_eq!(
+            read(&g.heap.mem).miss.as_deref(),
+            Some("NetCache:serviceNotReady")
+        );
+        g.heap.mem.put_i32(info + 0x18, 4);
+        g.heap.mem.put_i32(entries + 0x38, -1);
+        assert_eq!(
+            read(&g.heap.mem).miss.as_deref(),
+            Some("NetCache:serviceMissing")
+        );
+        g.heap.mem.put_i32(entries + 0x38, 1);
+        g.heap.mem.put_u64(statics, 0);
+        assert_eq!(
+            read(&g.heap.mem).bg_rating,
+            Some(6400),
+            "缺 runtime 时按游戏实际路径读 dynamic"
+        );
+        // runtime 存在却尚无服务时不能越过它，偷偷取 dynamic 的已就绪服务。
+        let empty_dict = g.heap.object(dict_vt, 0x40);
+        g.heap.mem.put_u64(empty_dict + 0x10, entries);
+        let empty_locator = g.heap.object(locator_vt, 0x40);
+        g.heap.mem.put_u64(empty_locator + 0x10, empty_dict);
+        g.heap.mem.put_u64(statics, empty_locator);
+        assert_eq!(
+            read(&g.heap.mem).miss.as_deref(),
+            Some("NetCache:serviceMissing")
+        );
     }
 
     /// 真机缺陷 #14 的诊断：`netMiss` 说出停在哪一步——类 / 单例缺失、字典布局认不出（列字段表）、
