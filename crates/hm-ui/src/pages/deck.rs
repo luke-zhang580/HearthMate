@@ -13,9 +13,7 @@ use std::cell::RefCell;
 use std::thread::LocalKey;
 
 use hm_contract::ipc::{DeckStats, IpcResult};
-use hm_contract::types::{
-    CardVM, CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, DeckVM, WlBarRowVM,
-};
+use hm_contract::types::{CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, WlBarRowVM};
 use leptos::either::Either;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -27,7 +25,7 @@ use super::{
     chip, icon, js_num, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs, tone_shape, wire,
     wire_str, NoArgs, NoteTone,
 };
-use crate::app::{use_app, MainState, Tab};
+use crate::app::{use_app, MainCard as CardVM, MainDeck as DeckVM, MainState, Tab};
 use crate::bridge;
 use crate::components::card_row::{CardRow, CardRowData};
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
@@ -73,6 +71,7 @@ impl DeckFrame {
                 &db.locale,
                 db.count,
                 db.build,
+                db.revision,
             ),
             matches_revision: s.matches_revision,
             opp_deck_imported: s.opp.deck_imported,
@@ -1157,13 +1156,15 @@ pub fn DeckPage() -> impl IntoView {
             </aside>
         </section>
     }
+    .into_any()
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
-    use hm_contract::types::{DeckRecord, SideboardGroupVM};
+    use crate::app::MainSideboard as SideboardGroupVM;
+    use hm_contract::types::DeckRecord;
 
     use super::*;
     use crate::i18n::I18n;
@@ -1233,14 +1234,19 @@ mod tests {
             ..DeckVM::default()
         });
         let f = DeckFrame::of(Some(&state));
-        assert_eq!(f.analysis_key().as_deref(), Some("ready:zhCN:36022:7|AAE"));
+        assert_eq!(
+            f.analysis_key().as_deref(),
+            Some("ready:zhCN:36022:7:0|AAE")
+        );
         assert_eq!(
             f.analysis_key(),
             Some(analysis_cache::analysis_key(
-                &analysis_cache::db_gen("ready", "zhCN", 36022, Some(7)),
+                &analysis_cache::db_gen("ready", "zhCN", 36022, Some(7), 0),
                 "AAE"
             ))
         );
+        state.cards_db.revision = 1;
+        assert_ne!(f.analysis_key(), DeckFrame::of(Some(&state)).analysis_key());
     }
 
     #[test]

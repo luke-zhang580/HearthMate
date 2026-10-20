@@ -20,7 +20,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use hm_contract::ipc::{DeckStats, DeckStatsReply, IpcReply};
+use hm_contract::ipc::{DeckStats, DeckStatsBatchQuery, DeckStatsBatchReply, IpcReply};
 use hm_contract::types::DeckAnalysis;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -42,7 +42,7 @@ pub(crate) fn stats_key(code: &str, name: &str) -> String {
 /// `deckStatsStoreRev`）。
 ///
 /// 在途按键记 [`Flight`]（审阅 A05）：统计在途时 matchesRevision 前进，补取的 `claim` 照旧被在途拒绝（每键至多一条
-/// 在途），旧修订的回包落账后由 [`fetch_stats`] 就地按当前修订再取一次——不靠页面 effect 重跑（卡组库的补取只订阅
+/// 在途），旧修订的回包落账后由 [`fetch_stats_batch`] 就地按当前修订再取一次——不靠页面 effect 重跑（卡组库的补取只订阅
 /// 列表与修订号、卡组页只订阅帧，统计回包本身不会让它们再调 [`ensure_stats`]）。
 #[derive(Debug)]
 pub(crate) struct StatsBook {
@@ -234,11 +234,17 @@ impl StatsBook {
 
 /* ───────────────────────── 分析（D1-16 / R-07 / R-10） ───────────────────────── */
 
-/// 卡库代次（D1-16）：状态 / 语言 / 张数 / build 任一换代，旧分析自然落空（TS `analysisKey` 的前缀）。
+/// 卡库代次（D1-16）：发布 revision / 状态 / 语言 / 张数 / build 任一换代，旧分析自然落空。
 /// `status` 是 `CardsDbStatus` 的线上字面量（`ready` / `downloading` …）。
-pub(crate) fn db_gen(status: &str, locale: &str, count: i64, build: Option<i64>) -> String {
+pub(crate) fn db_gen(
+    status: &str,
+    locale: &str,
+    count: i64,
+    build: Option<i64>,
+    revision: u64,
+) -> String {
     let build = build.map(|b| b.to_string()).unwrap_or_default();
-    format!("{status}:{locale}:{count}:{build}")
+    format!("{status}:{locale}:{count}:{build}:{revision}")
 }
 
 /// 分析缓存键 = 卡库代次 + 卡组码。
@@ -368,21 +374,20 @@ struct CodeArgs {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DeckStatsQuery {
-    deck_code: String,
-    deck_name: String,
+struct DeckStatsArgs<'a> {
+    payload: Vec<&'a DeckStatsBatchQuery>,
 }
 
-#[derive(Debug, Serialize)]
-struct DeckStatsArgs {
-    payload: DeckStatsQuery,
+struct StatsJob {
+    key: String,
+    query: DeckStatsBatchQuery,
+    flight: Flight,
 }
 
 /// 一批卡组的统计按需补取（TS `ensureDeckStats` 的取数半边；卡组库 `refreshDeckLibStats` 传整张列表，卡组页传当前
-/// 卡组）：matchesRevision 变了只作废失败记忆、旧值照显；缺失或过期、没失败过、不在途的逐套发一次
-/// `get-deck-stats`（带卡组名，U8）。卡组码为空的跳过。本次点名的键记作追平对象（A05）：在途被拒的那几套，
-/// 旧回包回来后由 [`fetch_stats`] 按当前修订补取。
+/// 卡组）：matchesRevision 变了只作废失败记忆、旧值照显；缺失或过期、没失败过、不在途的合为一次
+/// `get-deck-stats-batch`（带卡组名，U8 / UI-21）。卡组码为空的跳过。本次点名的键记作追平对象（A05）：在途被拒的那几套，
+/// 旧回包回来后由 [`fetch_stats_batch`] 按当前修订批量补取。
 pub(crate) fn ensure_stats<'a>(rev: i64, decks: impl IntoIterator<Item = (&'a str, &'a str)>) {
     let (cleared, jobs) = with_cache_mut(|c| {
         let cleared = c.stats.sync_rev(rev);
@@ -392,11 +397,18 @@ pub(crate) fn ensure_stats<'a>(rev: i64, decks: impl IntoIterator<Item = (&'a st
             .map(|(code, name)| (stats_key(code, name), code, name))
             .collect();
         c.stats.want(decks.iter().map(|(key, _, _)| key.clone()));
-        let jobs: Vec<(String, String, String, Flight)> = decks
+        let jobs: Vec<StatsJob> = decks
             .into_iter()
             .filter_map(|(key, code, name)| {
                 let flight = c.stats.claim(&key, rev)?;
-                Some((key, code.to_owned(), name.to_owned(), flight))
+                Some(StatsJob {
+                    key,
+                    query: DeckStatsBatchQuery {
+                        deck_code: code.to_owned(),
+                        deck_name: Some(name.to_owned()),
+                    },
+                    flight,
+                })
             })
             .collect();
         (cleared, jobs)
@@ -404,8 +416,8 @@ pub(crate) fn ensure_stats<'a>(rev: i64, decks: impl IntoIterator<Item = (&'a st
     if cleared {
         touch(Part::Stats);
     }
-    for (key, code, name, flight) in jobs {
-        spawn_local(fetch_stats(key, code, name, flight));
+    if !jobs.is_empty() {
+        spawn_local(fetch_stats_batch(jobs));
     }
 }
 
@@ -416,30 +428,55 @@ pub(crate) fn hold_stats() {
     on_cleanup(move || with_cache_mut(|c| c.stats.release(holder)));
 }
 
-/// `get-deck-stats` 一套；回包数字没变不触发重建（IR2-H-02）。失败信封与桥失败同按失败处理（当前修订记失败）。
-/// 回包属于旧修订且这套仍被点名时就地按当前修订再取（A05），直到追平或失败；同一时刻每键至多一条在途。
-async fn fetch_stats(key: String, code: String, name: String, first: Flight) {
-    let mut flight = Some(first);
-    while let Some(Flight { gen, .. }) = flight {
+/// 每批一次 IPC、一次视图通知；逐键仍由 generation 认领。旧修订中仍被页面点名的键合成下一批，直到追平或失败。
+async fn fetch_stats_batch(mut jobs: Vec<StatsJob>) {
+    while !jobs.is_empty() {
         let args = DeckStatsArgs {
-            payload: DeckStatsQuery {
-                deck_code: code.clone(),
-                deck_name: name.clone(),
-            },
+            payload: jobs.iter().map(|job| &job.query).collect(),
         };
-        let res: Result<IpcReply<DeckStatsReply>, _> =
-            bridge::cmd_reply("get_deck_stats", &args).await;
+        let res: Result<IpcReply<DeckStatsBatchReply>, _> =
+            bridge::cmd_reply("get_deck_stats_batch", &args).await;
         if let Err(err) = &res {
-            bridge::report_error("get-deck-stats", err);
+            bridge::report_error("get-deck-stats-batch", err);
         }
-        let settled = with_cache_mut(|c| match res {
-            Ok(IpcReply::Data(reply)) if reply.ok => c.stats.settle_ok(&key, gen, reply.stats),
-            _ => c.stats.settle_err(&key, gen),
+        let stats = match res {
+            Ok(IpcReply::Data(reply)) if reply.ok && reply.stats.len() == jobs.len() => {
+                Some(reply.stats)
+            }
+            Ok(IpcReply::Data(reply)) if reply.ok => {
+                bridge::report_error(
+                    "get-deck-stats-batch",
+                    &bridge::BridgeError::Decode(format!(
+                        "expected {} stats, got {}",
+                        jobs.len(),
+                        reply.stats.len()
+                    )),
+                );
+                None
+            }
+            _ => None,
+        };
+        let (changed, next) = with_cache_mut(|c| {
+            let mut stats = stats.map(Vec::into_iter);
+            let mut changed = false;
+            let mut next = Vec::new();
+            for mut job in jobs {
+                let settled = match stats.as_mut().and_then(Iterator::next) {
+                    Some(stats) => c.stats.settle_ok(&job.key, job.flight.gen, stats),
+                    None => c.stats.settle_err(&job.key, job.flight.gen),
+                };
+                changed |= settled.changed;
+                if let Some(flight) = settled.next {
+                    job.flight = flight;
+                    next.push(job);
+                }
+            }
+            (changed, next)
         });
-        if settled.changed {
+        if changed {
             touch(Part::Stats);
         }
-        flight = settled.next;
+        jobs = next;
     }
 }
 
@@ -750,11 +787,11 @@ mod tests {
     #[test]
     fn analysis_key_changes_with_card_db_generation_d1_16() {
         // D1-16：卡库未就绪时的分析不跨卡库代次命中
-        let cold = analysis_key(&db_gen("downloading", "zhCN", 0, None), "AAE");
-        let ready = analysis_key(&db_gen("ready", "zhCN", 36022, None), "AAE");
-        assert_eq!(cold, "downloading:zhCN:0:|AAE");
+        let cold = analysis_key(&db_gen("downloading", "zhCN", 0, None, 0), "AAE");
+        let ready = analysis_key(&db_gen("ready", "zhCN", 36022, None, 1), "AAE");
+        assert_eq!(cold, "downloading:zhCN:0::0|AAE");
         assert_ne!(cold, ready);
-        assert_eq!(db_gen("ready", "enUS", 1, Some(2)), "ready:enUS:1:2");
+        assert_eq!(db_gen("ready", "enUS", 1, Some(2), 3), "ready:enUS:1:2:3");
 
         let mut book = AnalysisBook::default();
         assert!(book.claim(&cold));
@@ -772,6 +809,10 @@ mod tests {
             "换代后旧结果不命中"
         );
         assert!(book.claim(&ready), "换代后重新分析");
+        book.remember(ready.clone(), None);
+        let refreshed = analysis_key(&db_gen("ready", "zhCN", 36022, None, 2), "AAE");
+        assert_ne!(ready, refreshed, "同 build、张数的内容更新也换代");
+        assert!(book.claim(&refreshed), "内容更新不能命中旧的失败分析");
     }
 
     #[test]
@@ -803,7 +844,7 @@ mod tests {
     /// 两页共用一份：一页登记的在途 / 记下的结果，另一页按同一个键读到（TS 两页读同一个模块级 Map）。
     #[test]
     fn one_ledger_serves_both_pages() {
-        let key = analysis_key(&db_gen("ready", "zhCN", 1, Some(7)), "AAE");
+        let key = analysis_key(&db_gen("ready", "zhCN", 1, Some(7), 1), "AAE");
         let skey = stats_key("AAE", "我的卡组");
         // 卡组页发起
         assert!(with_cache_mut(|c| c.analysis.claim(&key)));

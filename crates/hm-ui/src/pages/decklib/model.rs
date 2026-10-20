@@ -567,6 +567,8 @@ pub(super) struct LibMemory {
     /// 正在编辑的卡组 id
     pub(super) editing: Option<String>,
     pub(super) draft: Option<EditDraft>,
+    /// 输入、开合与提交的归属代次；迟到的保存不能关闭后续编辑。
+    edit_seq: u64,
     pub(super) msg: Option<FormMsg>,
     /// 「新增卡组」表单里的名称 / 卡组码（TS 是 DOM 里的值，切页不丢）
     pub(super) add_name: String,
@@ -608,6 +610,7 @@ impl LibMemory {
 
     /// 编辑按钮（TS `btnEdit` click）：同一套再点收起；收起时保留草稿，切到别的卡组编辑时丢掉旧草稿。
     pub(super) fn toggle_edit(&mut self, id: &str) {
+        self.edit_seq = self.edit_seq.wrapping_add(1);
         let collapsing = self.editing.as_deref() == Some(id);
         self.editing = if collapsing {
             None
@@ -619,10 +622,39 @@ impl LibMemory {
         }
     }
 
+    pub(super) fn cancel_edit(&mut self) {
+        self.edit_seq = self.edit_seq.wrapping_add(1);
+        self.editing = None;
+    }
+
+    pub(super) fn edit_input(&mut self, row: &DeckRow, field: DraftField, value: String) {
+        self.edit_seq = self.edit_seq.wrapping_add(1);
+        self.draft = Some(EditDraft::current(self.draft.as_ref(), row).with(field, value));
+    }
+
+    pub(super) fn begin_edit_save(&mut self, row: &DeckRow) -> (u64, EditDraft) {
+        self.edit_seq = self.edit_seq.wrapping_add(1);
+        let draft = EditDraft::current(self.draft.as_ref(), row);
+        self.draft = Some(draft.clone());
+        (self.edit_seq, draft)
+    }
+
+    pub(super) fn finish_edit_save(&mut self, seq: u64, submitted: &EditDraft) -> bool {
+        if self.edit_seq != seq
+            || self.editing.as_deref() != Some(submitted.id.as_str())
+            || self.draft.as_ref() != Some(submitted)
+        {
+            return false;
+        }
+        self.cancel_edit();
+        self.draft = None;
+        true
+    }
+
     /// 删除成功后清理该卡组的编辑态 / 草稿 / 展开态。
     pub(super) fn forget_deck(&mut self, id: &str) {
         if self.editing.as_deref() == Some(id) {
-            self.editing = None;
+            self.cancel_edit();
         }
         if self.draft.as_ref().is_some_and(|d| d.id == id) {
             self.draft = None;
@@ -951,6 +983,60 @@ mod tests {
         m.toggle_edit("d2");
         assert_eq!(m.editing.as_deref(), Some("d2"));
         assert!(m.draft.is_none(), "切到别的卡组编辑时丢掉旧草稿");
+
+        let first = DeckRow::of(&saved("d1", "first", None));
+        let second = DeckRow::of(&saved("d2", "second", None));
+        for action in [
+            "input",
+            "input-aba",
+            "reopen",
+            "other",
+            "new-save",
+            "unchanged",
+        ] {
+            let mut m = LibMemory::default();
+            m.toggle_edit(&first.id);
+            m.edit_input(&first, DraftField::Notes, "submitted".into());
+            let (seq, submitted) = m.begin_edit_save(&first);
+            match action {
+                "input" | "input-aba" => {
+                    m.edit_input(&first, DraftField::Notes, "new draft".into());
+                    if action == "input-aba" {
+                        m.edit_input(&first, DraftField::Notes, "submitted".into());
+                    }
+                }
+                "reopen" => {
+                    m.cancel_edit();
+                    m.toggle_edit(&first.id);
+                }
+                "other" => {
+                    m.toggle_edit(&second.id);
+                    m.edit_input(&second, DraftField::Notes, "other draft".into());
+                }
+                "new-save" => {
+                    m.begin_edit_save(&first);
+                }
+                _ => {}
+            }
+            let before = (m.editing.clone(), m.draft.clone());
+            assert_eq!(
+                m.finish_edit_save(seq, &submitted),
+                action == "unchanged",
+                "{action}"
+            );
+            if action == "unchanged" {
+                assert!(m.editing.is_none() && m.draft.is_none());
+            } else {
+                assert_eq!(
+                    (m.editing.clone(), m.draft.clone()),
+                    before,
+                    "{action}: 保存旧稿不动新编辑"
+                );
+                let row = if action == "other" { &second } else { &first };
+                let (latest, draft) = m.begin_edit_save(row);
+                assert!(m.finish_edit_save(latest, &draft), "当前草稿仍可正常保存");
+            }
+        }
     }
 
     #[test]

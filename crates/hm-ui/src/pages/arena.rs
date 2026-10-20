@@ -8,7 +8,7 @@
 //! 确定）」占位项先插入（IR2-G-24）、逐抓格只写评分数字（IR2-E-32）、已结束轮次默认折叠（IR2-E-40）、
 //! 候选 / 逐抓宝石按稀有度着色（E-19，读宿主 `rarity`）。
 //!
-//! 宿主口径不在前端重算：W-L 判色、已选曲线、展示张数、高胜门槛读宿主 VM（见 [`host`] 小节）。
+//! 宿主口径不在前端重算：W-L 判色、已选曲线、展示张数、高胜门槛直接读类型化的宿主 VM。
 //! 页内状态（轮次缓存、折叠 / 展开、显示全部）放 `thread_local`，与 TS 的模块级变量同寿命：切走再切回
 //! 本页照旧（TS 的切页即强制重拉 `maybeRefetchArena(true)` 也照做）。
 
@@ -17,10 +17,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hm_contract::ipc::{ArenaRefCard, ArenaRunRow, ArenaRunSideboardRow};
+use hm_contract::ipc::{ArenaRecordTone, ArenaRefCard, ArenaRunRow, ArenaRunSideboardRow};
 use hm_contract::types::{
     ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaSeasonVM,
-    ArenaStatsMode, ArenaWrKind, CloudArenaClassRow, CloudArenaClassesVM,
+    ArenaStatContext, ArenaStatsMode, ArenaWrKind, CloudArenaClassRow, CloudArenaClassesVM, WrTone,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -30,7 +30,7 @@ use super::{
     active_focus_key, attr_selector, badge, chip, curve_chart, fmt_plural_num, fmt_time,
     go_settings, icon, js_num, js_round, klass_tile, lang_or_default, metric, note, note_classed,
     refocus_later, scroll_to_later, t_enum, t_or, tip_kv_attrs, to_fixed, tone_shape, MetricModel,
-    NoArgs, NoteAction, NoteTone,
+    NoteAction, NoteTone,
 };
 use crate::app::{use_app, AppCtx, MainState, Tab};
 use crate::bridge;
@@ -49,63 +49,18 @@ const REF_LIST_LIMIT: usize = 30;
 /// 职业梯队每档最多 12 行。
 const LADDER_LIMIT: usize = 12;
 
-/* ───────────────────────── 宿主读点 ───────────────────────── */
+/// 宿主色阶只映射 CSS，不重新计算阈值，也不经过 JSON 转换。
+fn wr_tone(tone: Option<WrTone>) -> Option<&'static str> {
+    tone.map(|tone| match tone {
+        WrTone::High => "wr-high",
+        WrTone::Mid => "wr-mid",
+        WrTone::Low => "wr-low",
+    })
+}
 
-/// 宿主新字段的**唯一读点**（WASM 批 1 起前端不再现算这些口径）：
-///
-/// - w1-host（@ `3d880077` 已提交）：`ArenaRunRow.tone / curve / displayCount / refKlass / highWinRank`，
-///   以及选牌 / 参考榜 / 职业梯队行上的胜率色阶 `wrTone`（`WrTone`，线上字面量即 CSS 类名）；
-/// - r8-data（E-19，@ `78e1df14`）：三选一候选 / 逐抓的 `rarity`。
-///
-/// 一律经 `pages::wire` 按线上 JSON 读：宿主改字段的 Rust 类型不用改这里，字段名对不上时编译即报在这一处。
-mod host {
-    use hm_contract::types::ArenaOfferCard;
-    use serde::Serialize;
-
-    use super::super::{wire, wire_str};
-    use super::ArenaRunVM;
-
-    /// W-L 胶囊色档（宿主 `ArenaRecordTone`，线上 `ok` / `err`，即 `.pill` 的附加类）；不判色为 `None`。
-    pub(super) fn tone(run: &ArenaRunVM) -> Option<String> {
-        wire_str(&run.tone)
-    }
-
-    /// 已选法力曲线 0–7+ 八桶（原 TS `picksToCurve(run.picks)`）。
-    pub(super) fn curve(run: &ArenaRunVM) -> Vec<i64> {
-        wire(&run.curve)
-            .as_array()
-            .map(|a| a.iter().map(|v| v.as_i64().unwrap_or(0)).collect())
-            .unwrap_or_default()
-    }
-
-    /// 标题「选牌 N 张」/「已选 N 张」的张数（宿主口径 = 牌表行数，NEW-core-data-03）。宿主恒给；
-    /// 缺省时按同一口径取牌表行数（旧宿主兼容）。
-    pub(super) fn display_count(run: &ArenaRunVM) -> i64 {
-        wire(&run.display_count)
-            .as_i64()
-            .unwrap_or(run.picks.len() as i64)
-    }
-
-    /// 参考副标题的职业（大写职业键；全中立 / 无参考榜时缺省，写「中立」）。
-    pub(super) fn ref_klass(run: &ArenaRunVM) -> Option<String> {
-        wire_str(&run.ref_klass)
-    }
-
-    /// 在「高胜场次」列表里的名次（0 起，宿主已按胜场 / 套分排好；门槛同 `hs.arenaSeason.highWins`）；
-    /// 未入选时缺省。
-    pub(super) fn high_win_rank(run: &ArenaRunVM) -> Option<i64> {
-        wire(&run.high_win_rank).as_i64()
-    }
-
-    /// 胜率色阶类名（`wr-high` / `wr-mid` / `wr-low`），传行上的 `wr_tone` 字段；宿主没给时 `None`。
-    pub(super) fn wr_tone<T: Serialize>(tone: &T) -> Option<String> {
-        wire_str(tone)
-    }
-
-    /// 稀有度（E-19：宝石按稀有度着色）；卡库查不到时缺省。
-    pub(super) fn rarity(card: &ArenaOfferCard) -> Option<String> {
-        wire_str(&card.rarity)
-    }
+/// 旧记录没有展示张数时，沿用宿主相同的牌表行数口径。
+fn display_count(run: &ArenaRunVM) -> i64 {
+    run.display_count.unwrap_or(run.picks.len() as i64)
 }
 
 /* ───────────────────────── 帧切片与页内状态 ───────────────────────── */
@@ -226,7 +181,9 @@ async fn refetch() {
         m.fetch_seq += 1;
         m.fetch_seq
     });
-    let res: Result<Vec<ArenaRunVM>, _> = bridge::cmd("get_arena_runs", &NoArgs {}).await;
+    let res = bridge::call("get_arena_runs", serde_json::json!({}))
+        .await
+        .and_then(|v| bridge::decode_reply_with("get_arena_runs", &v, crate::tree_de::arena_runs));
     let applied = MEMORY.with_borrow_mut(|m| {
         if m.fetch_seq != seq {
             return None;
@@ -371,17 +328,23 @@ fn synergy_list(tr: Tr, synergies: &[String]) -> String {
         .join(", ")
 }
 
-/// 契约枚举的线上名（`ArenaStatContext` 是小写职业键 / `global`）。
-fn wire_name<T: Serialize>(value: &T) -> Option<String> {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-}
-
 /// 统计口径 chip（`arena.statsClass` / `arena.statsGlobal`）；职业表写职业名（缺译回原文，R-21）。
-fn stats_class_label<T: Serialize>(tr: Tr, context: Option<&T>) -> Option<String> {
-    let name = context.and_then(wire_name).filter(|n| n != "global")?;
-    let klass = t_enum(tr, "class", Some(name.to_ascii_uppercase().as_str()));
+fn stats_class_label(tr: Tr, context: Option<&ArenaStatContext>) -> Option<String> {
+    let name = match context? {
+        ArenaStatContext::Global => return None,
+        ArenaStatContext::Deathknight => "DEATHKNIGHT",
+        ArenaStatContext::Demonhunter => "DEMONHUNTER",
+        ArenaStatContext::Druid => "DRUID",
+        ArenaStatContext::Hunter => "HUNTER",
+        ArenaStatContext::Mage => "MAGE",
+        ArenaStatContext::Paladin => "PALADIN",
+        ArenaStatContext::Priest => "PRIEST",
+        ArenaStatContext::Rogue => "ROGUE",
+        ArenaStatContext::Shaman => "SHAMAN",
+        ArenaStatContext::Warlock => "WARLOCK",
+        ArenaStatContext::Warrior => "WARRIOR",
+    };
+    let klass = t_enum(tr, "class", Some(name));
     Some(tr.fmt("arena.statsClass", &[("klass", klass.as_str())]))
 }
 
@@ -566,7 +529,7 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
             value: pct_fixed1(tr, wr),
             tone: "",
             // 形状通道取宿主色阶（WrTone），不在前端比阈值
-            shape: host::wr_tone(&p.wr_tone).map_or("", |t| tone_shape(&t)),
+            shape: wr_tone(p.wr_tone).map_or("", tone_shape),
             sample: sample_tail(tr, p.n),
         });
     }
@@ -594,7 +557,7 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
         }),
         pct: None,
         card_id: p.card_id.clone(),
-        rarity: host::rarity(p),
+        rarity: p.rarity.clone(),
         classes,
         redraft: false,
         line1,
@@ -694,6 +657,12 @@ fn offer_context_label(tr: Tr, offer: Option<&ArenaOfferVM>) -> Option<String> {
     let offer = offer?;
     stats_class_label(tr, offer.stats_context.as_ref())
         .or_else(|| (!offer.cards.is_empty()).then(|| tr.t("arena.statsGlobal")()))
+}
+
+fn offer_context_tip(tr: Tr, offer: &ArenaOfferVM) -> String {
+    offer.class_wr.map_or_else(String::new, |wr| {
+        tr.fmt("arena.classBaseline", &[("wr", &pct_fixed1(tr, wr))])
+    })
 }
 
 /// 重抽参考的一行（TS `mkArenaRedraftPanel` 循环体）。
@@ -801,7 +770,7 @@ fn ref_row(tr: Tr, p: &ArenaRefCard) -> TwoLineRow {
         cost: js_num(p.cost),
         name: display_name(&p.name, &p.card_id),
         right: String::new(),
-        pct: Some((wr_text, pct_tone_class(host::wr_tone(&p.wr_tone)))),
+        pct: Some((wr_text, pct_tone_class(wr_tone(p.wr_tone)))),
         card_id: p.card_id.clone(),
         rarity: None,
         classes: Vec::new(),
@@ -939,8 +908,8 @@ fn ref_klass_label(tr: Tr, ref_klass: Option<&str>) -> String {
 }
 
 /// `.pct` 的附加类：宿主色阶 + 对应形状（`wr-mid shape neutral`）；宿主没给色阶时不上色。
-fn pct_tone_class(tone: Option<String>) -> String {
-    tone.map(|t| format!("{t} shape {}", tone_shape(&t)))
+fn pct_tone_class(tone: Option<&str>) -> String {
+    tone.map(|t| format!("{t} shape {}", tone_shape(t)))
         .unwrap_or_default()
 }
 
@@ -954,7 +923,7 @@ fn ref_sub(tr: Tr, frame: &ArenaFrame, run: &ArenaRunVM) -> String {
     } else {
         t_or(tr, "arena.mode.normal", "Arena".to_owned())
     };
-    let klass = ref_klass_label(tr, host::ref_klass(run).as_deref());
+    let klass = ref_klass_label(tr, run.ref_klass.as_deref());
     format!(
         "{} · {mode}",
         tr.fmt("arena.refSub", &[("klass", klass.as_str())])
@@ -1033,7 +1002,7 @@ fn record_text(tr: Tr, wins: i64, losses: i64) -> String {
 fn pick_row(tr: Tr, p: &ArenaOfferCard) -> CardRowData {
     let name = display_name(&p.name, &p.card_id);
     let (pct, pct_class) = match p.wr.filter(|v| v.is_finite()) {
-        Some(wr) => (pct_round(tr, wr), pct_tone_class(host::wr_tone(&p.wr_tone))),
+        Some(wr) => (pct_round(tr, wr), pct_tone_class(wr_tone(p.wr_tone))),
         None => (String::new(), String::new()),
     };
     let mut kv = Vec::new();
@@ -1061,7 +1030,7 @@ fn pick_row(tr: Tr, p: &ArenaOfferCard) -> CardRowData {
         pct: Some(pct),
         pct_class,
         card_id: (!p.card_id.is_empty()).then(|| p.card_id.clone()),
-        rarity: host::rarity(p),
+        rarity: p.rarity.clone(),
         tip_title: (!kv.is_empty()).then(|| name.clone()),
         tip_kv: kv,
         name,
@@ -1294,7 +1263,7 @@ fn ladder_rows(tr: Tr, rows: &[CloudArenaClassRow]) -> Vec<LadderRow> {
                 name,
                 wr_text,
                 wr: row.wr,
-                tone: host::wr_tone(&row.wr_tone).unwrap_or_default(),
+                tone: wr_tone(row.wr_tone).unwrap_or_default().to_owned(),
             }
         })
         .collect()
@@ -1309,7 +1278,7 @@ fn high_win_rows(
 ) -> Vec<(String, String)> {
     let mut high: Vec<(i64, &ArenaRunVM)> = runs
         .iter()
-        .filter_map(|r| host::high_win_rank(r).map(|rank| (rank, r)))
+        .filter_map(|r| r.high_win_rank.map(|rank| (rank, r)))
         .collect();
     crate::pages::sort_pairs_by_key(&mut high);
     high.into_iter()
@@ -1369,7 +1338,7 @@ fn line1_view(item: Line1) -> AnyView {
     }
 }
 
-fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
+fn two_line_row_view(row: TwoLineRow) -> AnyView {
     let mut class = String::from("deck-row");
     for c in &row.classes {
         class.push(' ');
@@ -1377,6 +1346,7 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
     }
     class.push_str(" hm-cardrow two-line");
     let card_id = (!row.card_id.is_empty()).then(|| row.card_id.clone());
+    let tabindex = card_id.as_ref().map(|_| "0");
     let background = card_id.as_deref().map(card_art_tile_css);
     let gem = gem_class(row.rarity.as_deref());
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
@@ -1405,6 +1375,7 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
         <div
             class=class
             data-card-id=card_id
+            tabindex=tabindex
             data-redraft-card=redraft
             data-tip-kv=kv_json
             data-tip-title=kv_head
@@ -1426,6 +1397,7 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
             </div>
         </div>
     }
+    .into_any()
 }
 
 /// 英雄卡图 `error` 时的下一档（TS `bindImgSrcFallback` 同序）：当前 `src` 在回退链里的后一个；耗尽（或当前 `src`
@@ -1480,13 +1452,14 @@ struct Env {
     st: ArenaStore,
 }
 
-fn run_head(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, done: bool) -> impl IntoView {
+fn run_head(env: Env, lang: &str, run: &ArenaRunVM, done: bool) -> impl IntoView {
     let tr = env.tr;
     let hero = hero_label(tr, run);
     let (hero_tip, hero_title) = (hero.clone(), hero.clone());
-    let pill_class = match host::tone(run) {
-        Some(tone) => format!("pill {tone}"),
-        None => "pill".to_owned(),
+    let pill_class = match run.tone {
+        Some(ArenaRecordTone::Good) => "pill ok",
+        Some(ArenaRecordTone::Bad) => "pill err",
+        None => "pill",
     };
     let score = run
         .score
@@ -1500,7 +1473,7 @@ fn run_head(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, done: bool) -> impl 
     });
     view! {
         <div class="arena-run-head">
-            <div class="arena-run-time">{fmt_time(&frame.lang, run.start_ts)}</div>
+            <div class="arena-run-time">{fmt_time(lang, run.start_ts)}</div>
             <div class="arena-run-hero" data-tip=hero_tip title=hero_title>
                 {hero_tile(run.hero_card_id.as_deref())}
                 <span class="arena-run-hero-name">{hero}</span>
@@ -1594,7 +1567,7 @@ struct ArenaModeArgs {
 /// 进行中轮次：已选张数 + 模式下拉 + 法力曲线（IR2-G-24：已选只写张数，不复述下拉里的统计口径）。
 fn draft_meta(env: Env, run: &ArenaRunVM) -> impl IntoView {
     let tr = env.tr;
-    let n = host::display_count(run).to_string();
+    let n = display_count(run).to_string();
     let picked = tr.fmt("arena.picked", &[("n", n.as_str())]);
     view! {
         <div class="arena-draft-meta">
@@ -1603,7 +1576,7 @@ fn draft_meta(env: Env, run: &ArenaRunVM) -> impl IntoView {
                 <span class="arena-mode-label">{tr.t("arena.mode.label")()}</span>
                 {mode_select(env, run)}
             </label>
-            {curve_chart(tr.t("arena.curveTitle")(), &host::curve(run), "arena-curve")}
+            {curve_chart(tr.t("arena.curveTitle")(), run.curve.as_deref().unwrap_or_default(), "arena-curve")}
         </div>
     }
 }
@@ -1682,7 +1655,9 @@ fn arm_ref_stall_timer(st: ArenaStore, wait_ms: f64) {
 fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView {
     let tr = env.tr;
     let offer = frame.offer.as_ref().or(run.offer.as_ref());
-    let context = offer_context_label(tr, offer).map(|label| chip(label, "sample"));
+    let context = offer_context_label(tr, offer).map(|label| {
+        view! { <span title=offer.map(|o| offer_context_tip(tr, o)).unwrap_or_default()>{chip(label, "sample")}</span> }
+    });
     let body = match offer.filter(|o| !o.cards.is_empty()) {
         None => match offer_empty(frame) {
             OfferEmpty::NeedMemory => {
@@ -1709,7 +1684,6 @@ fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView 
                 .cards
                 .iter()
                 .map(|p| two_line_row_view(offer_row(tr, p)))
-                .map(IntoAny::into_any)
                 .collect_view();
             let need_cloud = (!o.cards.iter().any(|c| c.wr.is_some())
                 && !frame.cloud_stats_enabled)
@@ -1745,7 +1719,6 @@ fn redraft_panel(env: Env, redraft: &ArenaRedraftVM) -> impl IntoView {
         .cards
         .iter()
         .map(|c| two_line_row_view(redraft_row(tr, c)))
-        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <div class="arena-offer arena-redraft">
@@ -1816,7 +1789,6 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
                 .iter()
                 .take(REF_LIST_LIMIT)
                 .map(|p| two_line_row_view(ref_row(tr, p)))
-                .map(IntoAny::into_any)
                 .collect_view();
             view! {
                 {auto_note}
@@ -1848,7 +1820,7 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
 /// 「选牌 N 张」：进行中是普通小标题；已结束是展开 / 收起开关（IR2-E-40，带 `data-focus-key`）。
 fn picks_title(env: Env, run: &ArenaRunVM, collapsible: bool, expanded: bool) -> AnyView {
     let tr = env.tr;
-    let n = host::display_count(run).to_string();
+    let n = display_count(run).to_string();
     let text = tr.fmt("arena.picks", &[("n", n.as_str())]);
     if !collapsible {
         return view! { <div class="arena-picks-title">{text}</div> }.into_any();
@@ -1930,13 +1902,14 @@ fn picks_body(env: Env, run: &ArenaRunVM) -> AnyView {
 
 fn run_card(
     env: Env,
-    frame: &ArenaFrame,
+    lang: &str,
     run: &ArenaRunVM,
-    expanded: &HashSet<String>,
+    expanded: bool,
+    live_frame: Option<&ArenaFrame>,
     ref_collapsed: bool,
-) -> impl IntoView {
+) -> AnyView {
     let done = run.done.unwrap_or(false);
-    let live = (!done).then(|| {
+    let live = live_frame.map(|frame| {
         // 地下竞技场重抽中：整副排序 + 「可考虑替换」，挂在所属轮次上
         let redraft = frame
             .redraft
@@ -1950,19 +1923,69 @@ fn run_card(
             {ref_panel(env, frame, run, ref_collapsed)}
         }
     });
-    let is_expanded = !done || expanded.contains(&run.id);
+    let is_expanded = !done || expanded;
     let title = picks_title(env, run, done, is_expanded);
     let body = is_expanded.then(|| picks_body(env, run));
     let in_progress = !done;
     let run_id = run.id.clone();
     view! {
         <div class="card arena-run" class:in-progress=in_progress data-run-id=run_id>
-            {run_head(env, frame, run, done)}
+            {run_head(env, lang, run, done)}
             {live}
             {title}
             {body}
         </div>
     }
+    .into_any()
+}
+
+/// 只恢复本行里被更新的控件；其它轮次更新时不重新聚焦当前控件。
+fn run_focus_key(id: &str) -> Option<String> {
+    let focused = web_sys::window()?.document()?.active_element()?;
+    let card = focused.closest(".arena-run").ok()??;
+    if card.get_attribute("data-run-id").as_deref() == Some(id) {
+        active_focus_key()
+    } else {
+        None
+    }
+}
+
+/// 轮次按 id 常驻。回包只替换真正变化的行；历史轮次不订阅当前三选一、重抽与参考榜计时。
+#[component]
+fn RunCard(env: Env, frame: Memo<ArenaFrame>, lang: Memo<String>, id: String) -> AnyView {
+    let row_id = id.clone();
+    let row = Memo::new_owning(move |previous: Option<Option<Arc<ArenaRunVM>>>| {
+        let previous = previous.flatten();
+        env.st.runs.with(|runs| {
+            let current = runs.iter().find(|run| run.id == row_id);
+            if previous.as_deref() == current {
+                (previous, false)
+            } else {
+                (current.cloned().map(Arc::new), true)
+            }
+        })
+    });
+    let expanded_id = id.clone();
+    let expanded = Memo::new(move |_| env.st.expanded.with(|ids| ids.contains(&expanded_id)));
+    (move || {
+        let row = row.get()?;
+        let focus = run_focus_key(&id);
+        let lang = lang.get();
+        let expanded = expanded.get();
+        let view = if row.done == Some(true) {
+            REF_RETRY.with_borrow_mut(|clock| clock.clear(&id));
+            run_card(env, &lang, &row, expanded, None, false)
+        } else {
+            env.st.ref_tick.track();
+            let collapsed = env.st.ref_collapsed.get();
+            frame.with(|frame| run_card(env, &lang, &row, expanded, Some(frame), collapsed))
+        };
+        if let Some(key) = focus {
+            refocus_later(key);
+        }
+        Some(view)
+    })
+    .into_any()
 }
 
 /* ───────────────────────── 视图：右栏 ───────────────────────── */
@@ -2053,11 +2076,10 @@ fn ladder_view(tr: Tr, ladders: &CloudArenaClassesVM) -> Option<AnyView> {
     Some(boxes.into_any())
 }
 
-fn high_wins_view(env: Env, frame: &ArenaFrame, runs: &[ArenaRunVM]) -> Option<AnyView> {
+fn high_wins_view(env: Env, lang: &str, runs: &[ArenaRunVM]) -> Option<AnyView> {
     let tr = env.tr;
     let st = env.st;
-    let lang = frame.lang.clone();
-    let rows = high_win_rows(tr, runs, &|ts| fmt_time(&lang, ts));
+    let rows = high_win_rows(tr, runs, &|ts| fmt_time(lang, ts));
     if rows.is_empty() {
         return None;
     }
@@ -2130,6 +2152,9 @@ pub fn ArenaPage() -> impl IntoView {
     mount(st);
     let env = Env { ctx, tr, st };
     let frame = Memo::new(move |_| ctx.state.with(|s| ArenaFrame::of(s.as_deref())));
+    let lang = Memo::new(move |_| frame.with(|frame| frame.lang.clone()));
+    let season_data = Memo::new(move |_| frame.with(|frame| frame.season.clone()));
+    let ladder_data = Memo::new(move |_| frame.with(|frame| frame.ladders.clone()));
     // 「拉取中」到点定时器捕获的是上次进页的信号：重进本页先撤掉，由首次渲染按本次的信号重定（IR2-E-39 r8）
     REF_STALL_TIMER.with_borrow_mut(|t| {
         if let Some(handle) = t.take() {
@@ -2169,38 +2194,33 @@ pub fn ArenaPage() -> impl IntoView {
 
     let has = move || st.runs.with(|r| !r.is_empty());
 
-    // 轮次列表：整块重建（同 TS 指纹重建），重建前后按 data-focus-key 找回键盘焦点（D1-07）
-    let list = move || {
-        let focus = active_focus_key();
-        let runs = st.runs.get();
+    // 列表只响应可见轮次 id 的增删 / 换序；各行自己订阅数据，实时评分不再重建历史轮次。
+    let run_ids = Memo::new(move |_| {
         let show_all = st.show_all.get();
-        let expanded = st.expanded.get();
-        let collapsed = st.ref_collapsed.get();
-        let error = st.load_error.get();
-        // 参考榜「拉取中」到点（IR2-E-39 r8）：超时集变了要重画出「重试」
-        st.ref_tick.track();
-        let f = frame.get();
-        // 有缓存时失败只在列表顶上挂一行 `.note.err`，不吞列表（§5.6）
-        let error_note = (error && !runs.is_empty())
-            .then(|| note(NoteTone::Err, tr.t("arena.loadFailed")(), retry_action(env)));
-        let limit = if show_all {
-            runs.len()
-        } else {
-            runs.len().min(ARENA_LIST_LIMIT)
-        };
-        let cards = runs
-            .iter()
-            .take(limit)
-            .map(|run| run_card(env, &f, run, &expanded, collapsed))
-            .map(IntoAny::into_any)
-            .collect_view();
-        if let Some(key) = focus {
-            refocus_later(key);
-        }
-        view! {
-            {error_note}
-            {cards}
-        }
+        st.runs.with(|runs| {
+            let limit = if show_all {
+                runs.len()
+            } else {
+                ARENA_LIST_LIMIT
+            };
+            runs.iter()
+                .take(limit)
+                .map(|run| run.id.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    // 有缓存时失败只在列表顶上挂一行错误，不吞列表。
+    let error_note = move || {
+        (st.load_error.get() && st.runs.with(|runs| !runs.is_empty()))
+            .then(|| note(NoteTone::Err, tr.t("arena.loadFailed")(), retry_action(env)))
+    };
+    let list = view! {
+        {error_note}
+        <For
+            each=move || run_ids.get()
+            key=|id: &String| id.clone()
+            children=move |id| view! { <RunCard env=env frame=frame lang=lang id=id/> }.into_any()
+        />
     };
 
     // 右栏三块只在拉取过之后出场（TS renderArena 由 isArenaLoaded 门控）
@@ -2208,8 +2228,8 @@ pub fn ArenaPage() -> impl IntoView {
         if !st.loaded.get() {
             return None;
         }
-        frame
-            .with(|f| f.season.clone())
+        season_data
+            .get()
             .filter(|s| s.games > 0)
             .map(|s| season_view(tr, &s))
     };
@@ -2217,14 +2237,14 @@ pub fn ArenaPage() -> impl IntoView {
         if !st.loaded.get() {
             return None;
         }
-        frame.with(|f| f.ladders.as_ref().and_then(|l| ladder_view(tr, l)))
+        ladder_data.with(|data| data.as_ref().and_then(|l| ladder_view(tr, l)))
     };
     let high = move || {
         if !st.loaded.get() {
             return None;
         }
         let runs = st.runs.get();
-        frame.with(|f| high_wins_view(env, f, &runs))
+        high_wins_view(env, &lang.get(), &runs)
     };
 
     let retry_busy = RwSignal::new(false);
@@ -2313,6 +2333,7 @@ pub fn ArenaPage() -> impl IntoView {
             </aside>
         </section>
     }
+    .into_any()
 }
 
 #[cfg(test)]
@@ -3035,7 +3056,7 @@ mod tests {
             stats_class_label(tr, Some(&ArenaStatContext::Deathknight)).as_deref(),
             Some("arena.statsClass")
         );
-        assert_eq!(stats_class_label::<ArenaStatContext>(tr, None), None);
+        assert_eq!(stats_class_label(tr, None), None);
     }
 
     /// R13-X4：英雄卡图回退链耗尽时藏起、不摘节点——节点在 tachys 之外被 `remove()` 之后，原位重建把下一轮的 `src`

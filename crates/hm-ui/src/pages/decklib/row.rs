@@ -1,6 +1,6 @@
 //! 卡组库一行（TS `rebuildDeckLibList` 的循环体）与行上动作：使用 / 复制 / 分析 / 编辑 / 删除。
 //!
-//! DOM（与 TS 1:1）：
+//! DOM：
 //! `.decklib-item[.is-expanded] > .decklib-klass-bar.klass-tile[data-klass] + .decklib-body >`
 //! `.decklib-head(.decklib-name / .decklib-klass / .decklib-record / .decklib-actions)`
 //! `+ [.deck-analysis] + [.decklib-edit-form]`；`.decklib-actions` = 「使用」主按钮 +
@@ -62,21 +62,21 @@ async fn copy_code(tr: Tr, code: String) {
 
 /// 「分析」展开 / 收起：未缓存时发一次 `analyze-deck`（回 `null` 也缓存；IPC 拒绝不缓存、可重试并报失败，R-07）。
 /// 分析账与卡组页共用：卡组页分析过的这套直接命中，在途的不重复发。
-fn toggle_analysis(env: Env, id: &str, code: &str) {
+fn toggle_analysis(id: &str) {
     if with_lib_mut(|m| m.expanded.remove(id)) {
         bump(Tick::Rows);
         return;
     }
-    let key = analysis_key(&env.card_gen.get_untracked(), code);
     with_lib_mut(|m| m.expanded.insert(id.to_owned()));
-    let start = analysis_cache::with_cache_mut(|c| c.analysis.claim(&key));
     bump(Tick::Rows);
+}
+
+fn ensure_analysis(tr: Tr, key: String, code: String) {
+    let start = analysis_cache::with_cache_mut(|c| c.analysis.claim(&key));
     analysis_cache::touch(Part::Analysis);
     if !start {
         return;
     }
-    let tr = env.tr;
-    let code = code.to_owned();
     spawn_local(async move {
         if analysis_cache::fetch_analysis(key, code, false).await {
             fail(tr.get("decklib.analyzeFailed"));
@@ -152,11 +152,7 @@ fn save_edit(tr: Tr, row: DeckRow, busy: RwSignal<bool>) {
         return;
     }
     let focus = dom::capture_focus();
-    let draft = with_lib_mut(|m| {
-        let d = EditDraft::current(m.draft.as_ref(), &row);
-        m.draft = Some(d.clone());
-        d
-    });
+    let (seq, draft) = with_lib_mut(|m| m.begin_edit_save(&row));
     let (name, tags, notes) = draft.patch(&row.name);
     busy.set(true);
     spawn_local(async move {
@@ -168,16 +164,17 @@ fn save_edit(tr: Tr, row: DeckRow, busy: RwSignal<bool>) {
         };
         let res: Result<IpcResult, _> = bridge::cmd("deck_lib_update", &args).await;
         if matches!(res, Ok(ref r) if r.ok) {
-            with_lib_mut(|m| {
-                m.editing = None;
-                m.draft = None;
-            });
-            bump(Tick::Rows);
+            let closed = with_lib_mut(|m| m.finish_edit_save(seq, &draft));
+            if closed {
+                bump(Tick::Rows);
+            }
             set_msg(true, tr.get("decklib.saved"));
             toast(ToastKind::Ok, tr.get("toast.saved"));
             reload(tr, true).await;
             // 表单收起：焦点回到该卡组的「更多」（data-focus-return）
-            dom::restore_focus_later(focus);
+            if closed {
+                dom::restore_focus_later(focus);
+            }
         } else {
             if let Err(err) = &res {
                 bridge::report_error("deck-lib-update", err);
@@ -329,8 +326,8 @@ fn actions_view(
         move || spawn_local(copy_code(tr, code.clone()))
     };
     let analyze = {
-        let (id, code) = (row.id.clone(), row.code.clone());
-        move || toggle_analysis(env, &id, &code)
+        let id = row.id.clone();
+        move || toggle_analysis(&id)
     };
     let edit = {
         let id = row.id.clone();
@@ -458,13 +455,14 @@ fn analysis_panel(tr: Tr, a: &DeckAnalysis) -> impl IntoView {
 }
 
 /// 展开区：在途先不画（TS 等回包才重绘）；没有可用分析写「分析失败」。
-fn analysis_view(env: Env, expanded: bool, code: &str) -> Option<AnyView> {
-    if !expanded {
+fn analysis_view(env: Env, key: Option<String>, requested: Option<String>) -> Option<AnyView> {
+    let key = key?;
+    // 新源尚未进入请求账本时属于待加载，不能把缓存未命中画成失败。
+    if requested.as_deref() != Some(key.as_str()) {
         return None;
     }
     analysis_cache::track(Part::Analysis);
     let tr = env.tr;
-    let key = analysis_key(&env.card_gen.get(), code);
     match analysis_cache::with_cache(|c| c.analysis.panel(&key)) {
         PanelState::Pending => None,
         PanelState::Missing => Some(
@@ -489,10 +487,7 @@ fn edit_form(env: Env, row: DeckRow) -> impl IntoView {
         let row = row.clone();
         move |ev: web_sys::Event| {
             let value = event_target_value(&ev);
-            with_lib_mut(|m| {
-                let next = EditDraft::current(m.draft.as_ref(), &row).with(kind, value);
-                m.draft = Some(next);
-            });
+            with_lib_mut(|m| m.edit_input(&row, kind, value));
         }
     };
     let on_name = field(DraftField::Name);
@@ -505,7 +500,7 @@ fn edit_form(env: Env, row: DeckRow) -> impl IntoView {
     // 取消：就地收起（草稿保留，重新展开还在）；焦点回到「更多」
     let on_cancel = move |_| {
         let focus = dom::capture_focus();
-        with_lib_mut(|m| m.editing = None);
+        with_lib_mut(|m| m.cancel_edit());
         bump(Tick::Rows);
         dom::restore_focus_later(focus);
     };
@@ -513,11 +508,11 @@ fn edit_form(env: Env, row: DeckRow) -> impl IntoView {
     view! {
         <div class="decklib-edit-form">
             <label>{tr.t("decklib.editName")}</label>
-            <input type="text" prop:value=init.name on:input=on_name />
+            <input type="text" data-focus-key=format!("decklib:edit-name:{}", init.id) prop:value=init.name on:input=on_name />
             <label>{tr.t("decklib.tags")}</label>
-            <input type="text" prop:value=init.tags on:input=on_tags />
+            <input type="text" data-focus-key=format!("decklib:edit-tags:{}", init.id) prop:value=init.tags on:input=on_tags />
             <label>{tr.t("decklib.notes")}</label>
-            <textarea rows="2" prop:value=init.notes on:input=on_notes></textarea>
+            <textarea rows="2" data-focus-key=format!("decklib:edit-notes:{}", init.id) prop:value=init.notes on:input=on_notes></textarea>
             <div class="btn-row">
                 <button
                     type="button"
@@ -579,10 +574,22 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
     let tip_title = tip.clone();
     let name = row.name.clone();
     let record_cell = move || record_view(env, record.get(), skey.clone());
-    let panel = {
-        let code = row.code.clone();
-        move || analysis_view(env, expanded.get(), &code)
-    };
+    let code = row.code.clone();
+    let source = Memo::new(move |_| {
+        expanded
+            .get()
+            .then(|| analysis_key(&env.card_gen.get(), &code))
+    });
+    let requested = RwSignal::new(None::<String>);
+    let code = row.code.clone();
+    Effect::new(move |_| {
+        let key = source.get();
+        if let Some(key) = &key {
+            ensure_analysis(tr, key.clone(), code.clone());
+        }
+        requested.set(key);
+    });
+    let panel = move || analysis_view(env, source.get(), requested.get());
     let actions = actions_view(env, &row, expanded, editing);
     let form = move || editing.get().then(|| edit_form(env, row.clone()));
     view! {

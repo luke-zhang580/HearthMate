@@ -8,7 +8,7 @@
 //!
 //! 导入走既有 `deck-lib-save`（卡组码解码、职业反查与卡组库上限都在宿主那一套里），成功后强制重载列表。
 //!
-//! DOM（与 TS 1:1）：`#meta-decks-body` 下 `p.hint`（关闭 / 未加载 / 加载中 `[role=status]` / 失败
+//! DOM：`#meta-decks-body` 下 `p.hint`（关闭 / 未加载 / 加载中 `[role=status]` / 失败
 //! `.hint.err[role=alert]` / 数据行 / 空）、`.matches-filters.meta-decks-toolbar`（格式 / 职业两个下拉 +
 //! 「加载」）、`.meta-deck-list > .meta-deck-row(.meta-deck-name / .meta-deck-stats.hint / 导入按钮)`。
 

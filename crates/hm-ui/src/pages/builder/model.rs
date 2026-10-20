@@ -12,11 +12,15 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use hm_contract::deck_rules::{
-    add_one, draft_from_decoded, draft_problems_for_format, draft_total, encode_gate,
-    is_builder_class, remove_one, search_query_ready, AddVerdict, DraftCard, DraftProblem,
-    BUILDER_CLASSES, BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE,
+    add_one, cap_for, draft_from_decoded, draft_problems_for_format, draft_total, encode_gate,
+    is_builder_class, remove_one, same_deck_card, search_query_ready, sideboard_can_add,
+    sideboard_copy_issue, sideboard_group_issue, sideboard_kind, zilliax_complete, zilliax_module,
+    AddVerdict, DraftCard, DraftProblem, SideboardIssue, BEATRIX_DBF, BUILDER_CLASSES,
+    BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE, ETC_DBF, KING_DBF, ZILLIAX_DBF,
+    ZILLIAX_MODULES,
 };
 use hm_contract::ipc::{DeckSideboardCard, DecodeDeckReply, SearchCardsReply};
+use hm_contract::types::{CardDetailVM, CardLiteVM};
 
 use crate::app::MainState;
 use crate::i18n::I18n;
@@ -87,11 +91,6 @@ impl Results {
             Self::Rows(rows) => !rows.is_empty(),
         }
     }
-
-    /// 有没有画出来的结果行（TS `results.querySelector('[data-card-id]')`）。
-    pub(super) fn has_rows(&self) -> bool {
-        matches!(self, Self::Rows(rows) if !rows.is_empty())
-    }
 }
 
 /* ───────────────────────── IPC 入参（形状同 TS `IPC_ARG_NAMES`） ───────────────────────── */
@@ -99,6 +98,7 @@ impl Results {
 /// `search-cards` 的查询对象（TS `searchCards({ query, cardClass, rarity, type, cost, format })`，键序相同）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SearchQuery {
+    pub(super) sideboard_owner: Option<i64>,
     pub(super) query: String,
     pub(super) card_class: String,
     pub(super) rarity: String,
@@ -109,10 +109,14 @@ pub(super) struct SearchQuery {
 
 impl SearchQuery {
     pub(super) fn args(self) -> serde_json::Value {
-        serde_json::json!({"query": {
+        let mut args = serde_json::json!({"query": {
             "query": self.query, "cardClass": self.card_class, "rarity": self.rarity,
             "type": self.card_type, "cost": self.cost, "format": self.format,
-        }})
+        }});
+        if let Some(owner) = self.sideboard_owner {
+            args["query"]["sideboardOwner"] = owner.into();
+        }
+        args
     }
 }
 
@@ -185,6 +189,16 @@ pub(super) struct EncodeRequest {
 
 /* ───────────────────────── 页内底账 ───────────────────────── */
 
+/// 千变机甲候选的卡面缓存；候选资格来自明确规则，related 只提供卡名与当前数值。
+#[derive(Debug, Default)]
+pub(super) struct ModuleCatalog {
+    pub(super) cards: Vec<CardLiteVM>,
+    pub(super) loading: bool,
+    pub(super) failed: bool,
+    source: String,
+    seq: u64,
+}
+
 /// 组卡器的全部页内状态（TS 的模块级变量 + 各控件的当前值）。页面切走再切回照旧——与 TS 的 DOM 常驻同寿命。
 #[derive(Debug)]
 pub(super) struct BuilderMemory {
@@ -195,6 +209,13 @@ pub(super) struct BuilderMemory {
     op_seq: u64,
     pub(super) heroes: Vec<i64>,
     pub(super) sideboards: Vec<DeckSideboardCard>,
+    pub(super) sideboard_details: Vec<DraftCard>,
+    pub(super) editing_sideboard: Option<i64>,
+    pub(super) modules: ModuleCatalog,
+    facts_source: String,
+    facts_seq: u64,
+    pub(super) facts_loading: bool,
+    pub(super) facts_failed: bool,
     loaded_hero: String,
     loaded_format: i64,
     pub(super) read_only: bool,
@@ -238,6 +259,13 @@ impl Default for BuilderMemory {
             op_seq: 0,
             heroes: Vec::new(),
             sideboards: Vec::new(),
+            sideboard_details: Vec::new(),
+            editing_sideboard: None,
+            modules: ModuleCatalog::default(),
+            facts_source: String::new(),
+            facts_seq: 0,
+            facts_loading: false,
+            facts_failed: false,
             loaded_hero: String::new(),
             loaded_format: BUILDER_FORMAT_STANDARD,
             read_only: false,
@@ -261,6 +289,84 @@ impl Default for BuilderMemory {
 }
 
 impl BuilderMemory {
+    pub(super) fn adopt_facts(&mut self, source: String) {
+        self.facts_seq = self.facts_seq.wrapping_add(1);
+        self.facts_source = source;
+        self.facts_loading = false;
+        self.facts_failed = false;
+    }
+
+    /// 卡库换版只刷新卡面/规则事实，保留用户份数、备牌分组与已生成的码。
+    pub(super) fn begin_facts(&mut self, source: String, retry: bool) -> Option<(u64, Vec<i64>)> {
+        if self.facts_source == source && (!retry || self.facts_loading) {
+            return None;
+        }
+        let first_source = self.facts_source.is_empty();
+        self.adopt_facts(source);
+        if first_source || self.draft.is_empty() {
+            return None;
+        }
+        let mut ids: Vec<i64> = self
+            .draft
+            .iter()
+            .map(|c| c.dbf_id)
+            .chain(self.sideboards.iter().map(|s| s.card))
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for card in self
+            .draft
+            .iter_mut()
+            .chain(self.sideboard_details.iter_mut())
+        {
+            card.construction = None;
+            card.rune_cost = None;
+            card.deck_eligible = None;
+            card.standard_legal = None;
+        }
+        self.facts_loading = true;
+        Some((self.facts_seq, ids))
+    }
+
+    pub(super) fn complete_facts(&mut self, seq: u64, reply: Option<SearchCardsReply>) -> bool {
+        if seq != self.facts_seq {
+            return false;
+        }
+        self.facts_loading = false;
+        let Some(reply) = reply else {
+            self.facts_failed = true;
+            return true;
+        };
+        let cards: Vec<_> = reply
+            .cards
+            .iter()
+            .filter_map(DraftCard::from_search_row)
+            .collect();
+        for current in &mut self.draft {
+            if let Some(card) = cards.iter().find(|c| c.dbf_id == current.dbf_id) {
+                let count = current.count;
+                *current = card.clone();
+                current.count = count;
+            }
+        }
+        for card in cards
+            .into_iter()
+            .filter(|c| self.sideboards.iter().any(|s| s.card == c.dbf_id))
+        {
+            if let Some(current) = self
+                .sideboard_details
+                .iter_mut()
+                .find(|c| c.dbf_id == card.dbf_id)
+            {
+                *current = card;
+            } else {
+                self.sideboard_details.push(card);
+            }
+        }
+        self.refresh_module_cost();
+        true
+    }
+
     pub(super) fn begin_operation(&mut self) -> Operation {
         self.op_seq = self.op_seq.wrapping_add(1);
         self.operation()
@@ -301,16 +407,19 @@ impl BuilderMemory {
     pub(super) fn editing_problem(&self) -> Option<&'static str> {
         if self.read_only {
             Some("builder.readOnlyFormat")
-        } else if !self.sideboards.is_empty()
-            && (self.hero != self.loaded_hero
-                || self.format != self.loaded_format
-                || self.sideboards.iter().any(|s| {
-                    !self
+        } else if self.sideboards.iter().any(|s| {
+            !self
+                .draft
+                .iter()
+                .any(|c| c.dbf_id == s.owner && c.count > 0)
+                || (s.owner != ZILLIAX_DBF
+                    && self
                         .draft
                         .iter()
-                        .any(|c| c.dbf_id == s.owner && c.count > 0)
-                }))
-        {
+                        .find(|c| c.dbf_id == s.owner)
+                        .is_none_or(|c| sideboard_kind(c).is_none())
+                    && (self.hero != self.loaded_hero || self.format != self.loaded_format))
+        }) {
             Some("builder.sideboardConflict")
         } else {
             None
@@ -352,7 +461,255 @@ impl BuilderMemory {
 
     /// 草稿问题（职业取 `#builder-hero`）。
     pub(super) fn problems(&self) -> Vec<DraftProblem> {
-        draft_problems_for_format(&self.draft, &self.hero, self.format)
+        let mut problems = draft_problems_for_format(&self.draft, &self.hero, self.format);
+        if self.has_zilliax() && !zilliax_complete(&self.sideboards) {
+            problems.push(DraftProblem::SideboardIncomplete);
+        }
+        if self.draft.iter().any(|c| {
+            matches!(c.dbf_id, ETC_DBF | KING_DBF | BEATRIX_DBF)
+                && self.sideboard_issue(c.dbf_id).is_some()
+        }) {
+            problems.push(DraftProblem::SideboardIncomplete);
+        }
+        problems
+    }
+
+    pub(super) fn sideboard_issue(&self, owner: i64) -> Option<SideboardIssue> {
+        sideboard_group_issue(
+            &self.draft,
+            &self.sideboards,
+            &self.sideboard_details,
+            owner,
+            &self.hero,
+            self.format,
+        )
+    }
+
+    pub(super) fn sideboard_add_issue(
+        &self,
+        owner: i64,
+        card: &DraftCard,
+    ) -> Option<SideboardIssue> {
+        sideboard_can_add(
+            &self.draft,
+            &self.sideboards,
+            &self.sideboard_details,
+            owner,
+            card,
+            &self.hero,
+            self.format,
+        )
+        .err()
+    }
+
+    pub(super) fn add_sideboard_card(
+        &mut self,
+        owner: i64,
+        card: &DraftCard,
+        move_main: bool,
+        i18n: &I18n,
+    ) -> bool {
+        if self.read_only {
+            return false;
+        }
+        if let Some(issue) = self.sideboard_add_issue(owner, card) {
+            if issue != SideboardIssue::MoveMain || !move_main {
+                self.set_msg(i18n.text(issue.i18n_key()), Tone::Warn, false);
+                return false;
+            }
+            self.draft.retain(|c| !same_deck_card(c, card));
+        }
+        if let Some(row) = self
+            .sideboards
+            .iter_mut()
+            .find(|r| r.owner == owner && r.card == card.dbf_id)
+        {
+            row.count += 1;
+        } else {
+            self.sideboards.push(DeckSideboardCard {
+                card: card.dbf_id,
+                owner,
+                count: 1,
+            });
+        }
+        if let Some(row) = self
+            .sideboard_details
+            .iter_mut()
+            .find(|r| r.dbf_id == card.dbf_id)
+        {
+            *row = card.clone();
+        } else {
+            self.sideboard_details.push(card.clone());
+        }
+        self.invalidate_code();
+        self.clear_msg();
+        true
+    }
+
+    pub(super) fn remove_sideboard_one(&mut self, owner: i64, card: i64) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let Some(row) = self
+            .sideboards
+            .iter_mut()
+            .find(|r| r.owner == owner && r.card == card)
+        else {
+            return false;
+        };
+        row.count -= 1;
+        self.sideboards.retain(|r| r.count > 0);
+        self.invalidate_code();
+        self.clear_msg();
+        true
+    }
+
+    pub(super) fn select_sideboard(&mut self, owner: Option<i64>) {
+        self.editing_sideboard = owner;
+        self.search_seq = self.search_seq.wrapping_add(1);
+        self.results = Results::Idle;
+        self.query.clear();
+        self.card_type.clear();
+        self.cost.clear();
+        self.rarity.clear();
+        self.clear_msg();
+    }
+
+    pub(super) fn has_zilliax(&self) -> bool {
+        self.draft
+            .iter()
+            .any(|c| c.dbf_id == ZILLIAX_DBF && c.count > 0)
+    }
+
+    pub(super) fn begin_modules(&mut self, source: String, retry: bool) -> Option<u64> {
+        if !self.has_zilliax()
+            || (!retry
+                && self.modules.source == source
+                && (self.modules.loading || self.modules.failed || !self.modules.cards.is_empty()))
+        {
+            return None;
+        }
+        self.modules.seq = self.modules.seq.wrapping_add(1);
+        self.modules.source = source;
+        self.modules.loading = true;
+        self.modules.failed = false;
+        self.modules.cards.clear();
+        Some(self.modules.seq)
+    }
+
+    pub(super) fn complete_modules(&mut self, seq: u64, detail: Option<CardDetailVM>) -> bool {
+        if seq != self.modules.seq {
+            return false;
+        }
+        self.modules.loading = false;
+        let related = detail.map_or_else(Vec::new, |d| d.related);
+        self.modules.cards = ZILLIAX_MODULES
+            .iter()
+            .filter_map(|module| {
+                related
+                    .iter()
+                    .find(|c| c.card_id == module.card_id)
+                    .cloned()
+            })
+            .collect();
+        self.modules.failed = self.modules.cards.len() != ZILLIAX_MODULES.len();
+        self.refresh_module_cost();
+        true
+    }
+
+    pub(super) fn module_card(&self, dbf: i64) -> Option<&CardLiteVM> {
+        let module = zilliax_module(dbf)?;
+        self.modules
+            .cards
+            .iter()
+            .find(|c| c.card_id == module.card_id)
+    }
+
+    /// 按实际已选模块汇总；未选齐时也可预览，不把未知卡面当零身材。
+    pub(super) fn module_stats(&self) -> Option<(i64, i64, i64)> {
+        self.sideboards
+            .iter()
+            .filter(|s| s.owner == ZILLIAX_DBF)
+            .try_fold((0_i64, 0_i64, 0_i64), |(cost, atk, hp), s| {
+                let c = self.module_card(s.card)?;
+                Some((
+                    cost + c.cost * s.count,
+                    atk + c.attack? * s.count,
+                    hp + c.health? * s.count,
+                ))
+            })
+    }
+
+    fn refresh_module_cost(&mut self) {
+        if let Some((cost, _, _)) = self.module_stats() {
+            for card in self.draft.iter_mut().filter(|c| c.dbf_id == ZILLIAX_DBF) {
+                card.cost = cost;
+            }
+        }
+    }
+
+    pub(super) fn toggle_module(&mut self, dbf: i64) -> bool {
+        if self.read_only || !self.has_zilliax() {
+            return false;
+        }
+        let Some(module) = zilliax_module(dbf) else {
+            return false;
+        };
+        let selected = self
+            .sideboards
+            .iter()
+            .any(|s| s.owner == ZILLIAX_DBF && s.card == dbf);
+        if selected {
+            self.sideboards
+                .retain(|s| s.owner != ZILLIAX_DBF || s.card != dbf);
+        } else {
+            if self.module_card(dbf).is_none() {
+                return false;
+            }
+            if !module.cosmetic
+                && self
+                    .sideboards
+                    .iter()
+                    .filter(|s| {
+                        s.owner == ZILLIAX_DBF
+                            && zilliax_module(s.card).is_some_and(|m| !m.cosmetic)
+                    })
+                    .count()
+                    >= 2
+            {
+                return false;
+            }
+            if module.cosmetic {
+                self.sideboards.retain(|s| {
+                    s.owner != ZILLIAX_DBF || !zilliax_module(s.card).is_some_and(|m| m.cosmetic)
+                });
+            }
+            self.sideboards.push(DeckSideboardCard {
+                card: dbf,
+                owner: ZILLIAX_DBF,
+                count: 1,
+            });
+        }
+        self.refresh_module_cost();
+        self.invalidate_code();
+        self.clear_msg();
+        true
+    }
+
+    pub(super) fn remove_sideboard(&mut self, owner: i64, card: Option<i64>) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let before = self.sideboards.len();
+        self.sideboards
+            .retain(|s| s.owner != owner || card.is_some_and(|id| id != s.card));
+        if self.sideboards.len() == before {
+            return false;
+        }
+        self.refresh_module_cost();
+        self.invalidate_code();
+        self.clear_msg();
+        true
     }
 
     /// TS `applyBuilderStatus`：只在职业冲突时写一条 warn。
@@ -371,6 +728,16 @@ impl BuilderMemory {
         if self.read_only {
             self.apply_status(i18n);
             return AddVerdict::Full;
+        }
+        if let Some(issue) = sideboard_copy_issue(
+            &self.draft,
+            &self.sideboards,
+            &self.sideboard_details,
+            card,
+            None,
+        ) {
+            self.set_msg(i18n.text(issue.i18n_key()), Tone::Err, false);
+            return AddVerdict::Copies;
         }
         let verdict = add_one(&mut self.draft, card);
         match verdict.i18n_key() {
@@ -396,6 +763,11 @@ impl BuilderMemory {
         }
         let removed = remove_one(&mut self.draft, dbf_id);
         if removed {
+            if self.editing_sideboard == Some(dbf_id)
+                && !self.draft.iter().any(|c| c.dbf_id == dbf_id)
+            {
+                self.select_sideboard(None);
+            }
             self.invalidate_code();
         }
         removed
@@ -403,9 +775,12 @@ impl BuilderMemory {
 
     /// 「清空草稿」。
     pub(super) fn clear_draft(&mut self, i18n: &I18n) {
+        self.adopt_facts(self.facts_source.clone());
         self.draft.clear();
         self.heroes.clear();
         self.sideboards.clear();
+        self.sideboard_details.clear();
+        self.editing_sideboard = None;
         self.loaded_hero.clear();
         self.read_only = false;
         if ![BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD].contains(&self.format) {
@@ -433,6 +808,7 @@ impl BuilderMemory {
         Some((
             self.search_seq,
             SearchQuery {
+                sideboard_owner: self.editing_sideboard,
                 query,
                 card_class: self.hero.clone(),
                 rarity: self.rarity.clone(),
@@ -482,9 +858,9 @@ impl BuilderMemory {
         !self.results.has_children()
     }
 
-    /// 切语言后要不要重查（TS `refreshBuilderSearchForLang`）：有结果行且不是按当前语言键画的。
+    /// 语言/卡库版本变化时，旧结果和在途查询都要重查。
     pub(super) fn refresh_needed(&self, lang_key: &str) -> bool {
-        self.results.has_rows() && self.results_lang_key != lang_key
+        self.results.has_children() && self.results_lang_key != lang_key
     }
 
     /* ── 载入卡组码（TS `loadBuilderCode`） ── */
@@ -529,9 +905,16 @@ impl BuilderMemory {
     ) -> Option<usize> {
         let decoded = reply.filter(|r| r.ok).and_then(|r| {
             let cards = r.cards?;
-            Some((cards, r.hero_class, r.format, r.sideboards, r.heroes))
+            Some((
+                cards,
+                r.hero_class,
+                r.format,
+                r.sideboards,
+                r.heroes,
+                r.sideboard_cards,
+            ))
         });
-        let Some((cards, hero_class, format, sideboards, heroes)) = decoded else {
+        let Some((cards, hero_class, format, sideboards, heroes, sideboard_cards)) = decoded else {
             self.set_msg(i18n.text("builder.loadFail"), Tone::Err, false);
             return None;
         };
@@ -545,6 +928,13 @@ impl BuilderMemory {
         self.invalidate_code();
         self.heroes = heroes.unwrap_or_default();
         self.sideboards = sideboards.unwrap_or_default();
+        self.sideboard_details = sideboard_cards
+            .unwrap_or_default()
+            .iter()
+            .map(DraftCard::from_decoded)
+            .collect();
+        self.editing_sideboard = None;
+        self.refresh_module_cost();
         self.loaded_hero = self.hero.clone();
         self.loaded_format = self.format;
         self.read_only = ![BUILDER_FORMAT_WILD, BUILDER_FORMAT_STANDARD].contains(&self.format)
@@ -558,7 +948,7 @@ impl BuilderMemory {
         Some(self.sideboards.len())
     }
 
-    /// 载入完成：备牌已保留但不提供编辑器；不支持的格式明确只读。
+    /// 载入完成：备牌已保留；支持的主人可编辑，不支持的格式明确只读。
     pub(super) fn loaded_msg(&mut self, sideboards: usize, i18n: &I18n) {
         if self.read_only {
             self.apply_status(i18n);
@@ -669,35 +1059,54 @@ impl BuilderMemory {
     }
 
     fn validation_msg(&mut self, result: &str, i18n: &I18n) {
+        self.set_msg(
+            format!("{} {}", i18n.text(result), self.validation_hint(i18n)),
+            Tone::Warn,
+            false,
+        );
+    }
+
+    /// 始终展示已知违规的具体原因；可编码草稿仍保留尚未验证的规则提示。
+    pub(super) fn validation_hint(&self, i18n: &I18n) -> String {
         let problems = self.problems();
         let key = if let Some(key) = self.editing_problem() {
             key
+        } else if problems.contains(&DraftProblem::NotCollectible) {
+            "builder.notCollectible"
         } else if problems.contains(&DraftProblem::ClassConflict) {
             "builder.classConflict"
         } else if problems.contains(&DraftProblem::FormatConflict) {
             "builder.formatConflict"
         } else if problems.contains(&DraftProblem::CopiesExceeded) {
             "builder.copiesCap"
+        } else if problems.contains(&DraftProblem::RuneConflict) {
+            "builder.runeConflict"
+        } else if problems.contains(&DraftProblem::SideboardIncomplete) {
+            if self.has_zilliax() && !zilliax_complete(&self.sideboards) {
+                "builder.sideboardIncomplete"
+            } else {
+                self.draft
+                    .iter()
+                    .filter(|c| matches!(c.dbf_id, ETC_DBF | KING_DBF | BEATRIX_DBF))
+                    .find_map(|c| self.sideboard_issue(c.dbf_id))
+                    .map_or("builder.sideboardNotFull", SideboardIssue::i18n_key)
+            }
         } else if problems.contains(&DraftProblem::Incomplete) {
             "builder.incompleteSize"
         } else {
             "builder.uncheckedRules"
         };
-        self.set_msg(
-            format!("{} {}", i18n.text(result), i18n.text(key)),
-            Tone::Warn,
-            false,
-        );
+        i18n.format(key, &[("cap", &cap_for(&self.draft).to_string())])
     }
 }
 
 /* ───────────────────────── 小件纯函数 ───────────────────────── */
 
-/// 搜索结果的语言键（TS `builderLangKey`：`界面语言|卡库语言`）；无帧时两段都空。
+/// 搜索与草稿事实共用 `界面语言|卡库语言|快照版本`。
 pub(super) fn lang_key(state: Option<&MainState>) -> String {
     match state {
-        Some(s) => format!("{}|{}", s.lang, s.cards_db.locale),
-        None => "|".to_owned(),
+        Some(s) => format!("{}|{}|{}", s.lang, s.cards_db.locale, s.cards_db.revision),
+        None => "||0".to_owned(),
     }
 }
 
@@ -783,6 +1192,10 @@ mod tests {
 
     fn decoded(dbf_id: i64, count: i64, card_id: &str, name: &str, cost: i64) -> DecodedDeckCard {
         DecodedDeckCard {
+            construction: None,
+            card_type: None,
+            rune_cost: None,
+            deck_eligible: None,
             standard_legal: None,
             dbf_id,
             count,
@@ -840,6 +1253,10 @@ mod tests {
 
     fn card(dbf_id: i64, cost: i64, rarity: Option<&str>, klass: Option<&str>) -> DraftCard {
         DraftCard {
+            construction: None,
+            card_type: None,
+            rune_cost: None,
+            deck_eligible: None,
             standard_legal: None,
             card_id: format!("C{dbf_id}"),
             name: format!("卡{dbf_id}"),
@@ -1146,6 +1563,11 @@ mod tests {
         assert!(mem.prime_needed(), "空结果区要首查");
         let (seq, _) = mem.begin_search("zh-CN|zhCN".to_owned()).expect("已选职业");
         assert!(!mem.prime_needed(), "骨架在 → 不首查");
+        assert!(!mem.refresh_needed("zh-CN|zhCN"));
+        assert!(
+            mem.refresh_needed("zh-CN|zhCN|2"),
+            "在途查询也随新卡库重新发起"
+        );
         let no_dbf = SearchCardRow {
             standard_legal: None,
             dbf_id: None,
@@ -1367,13 +1789,15 @@ mod tests {
 
         assert_eq!(draft_row_text("寒冰箭", 2), "寒冰箭 ×2");
 
-        assert_eq!(lang_key(None), "|");
+        assert_eq!(lang_key(None), "||0");
         let mut state = MainState {
             lang: "en-US".to_owned(),
             ..MainState::default()
         };
         state.cards_db.locale = "zhCN".to_owned();
-        assert_eq!(lang_key(Some(&state)), "en-US|zhCN");
+        assert_eq!(lang_key(Some(&state)), "en-US|zhCN|0");
+        state.cards_db.revision = 4;
+        assert_eq!(lang_key(Some(&state)), "en-US|zhCN|4");
 
         assert_eq!(default_hero(Some("MAGE")), "MAGE");
         assert_eq!(default_hero(Some("NEUTRAL")), "WARRIOR");
@@ -1429,6 +1853,140 @@ mod tests {
         assert_eq!(mem.sideboards, sideboards, "不能静默丢弃备牌");
         mem.clear_draft(&tr);
         assert!(mem.sideboards.is_empty() && mem.heroes.is_empty());
+
+        assert_module_request_lifecycle(&mut mem);
+        assert_sideboard_facts_refresh(&mut mem);
+    }
+
+    fn assert_module_request_lifecycle(mem: &mut BuilderMemory) {
+        let tr = i18n(&[]);
+        // 同一草稿链路：编辑模块使在途编码失效，完成 2+1 后费用/曲线和编码载荷一致。
+        mem.hero = "MAGE".into();
+        mem.add_card(
+            &card(ZILLIAX_DBF, 0, Some("LEGENDARY"), Some("NEUTRAL")),
+            &tr,
+        );
+        assert!(mem.problems().contains(&DraftProblem::SideboardIncomplete));
+        let related = ZILLIAX_MODULES
+            .iter()
+            .map(|m| CardLiteVM {
+                card_id: m.card_id.into(),
+                name: m.card_id.into(),
+                cost: if m.cosmetic { 0 } else { 2 },
+                attack: Some(if m.cosmetic { 0 } else { 3 }),
+                health: Some(if m.cosmetic { 0 } else { 4 }),
+                ..CardLiteVM::default()
+            })
+            .collect::<Vec<_>>();
+        let detail = CardDetailVM {
+            related,
+            ..CardDetailVM::default()
+        };
+        let seq = mem.begin_modules("en|1".into(), false).unwrap();
+        assert!(mem.complete_modules(seq, Some(detail.clone())));
+        let request = mem.begin_encode(&tr).unwrap();
+        assert!(mem.toggle_module(104944));
+        assert!(!mem.is_current(request.operation));
+        assert!(mem.toggle_module(104945));
+        assert!(!mem.toggle_module(104946), "两个功能位已占满");
+        assert!(mem.toggle_module(110440));
+        assert!(zilliax_complete(&mem.sideboards));
+        assert_eq!(mem.module_stats(), Some((4, 6, 8)));
+        assert_eq!(mem.draft[0].cost, 4);
+        assert_eq!(draft_curve(&mem.draft)[4], 1);
+        assert!(mem.toggle_module(110441), "外观单选替换");
+        assert_eq!(mem.sideboards.len(), 3);
+        let request = mem.begin_encode(&tr).unwrap();
+        assert_eq!(request.payload.sideboards, mem.sideboards);
+        let encoded_rows = mem.sideboards.clone();
+        let mut owner = decoded(ZILLIAX_DBF, 1, "TOY_330", "Zilliax", 4);
+        owner.rarity = Some("LEGENDARY".into());
+        mem.apply_decoded(
+            Some(DecodeDeckReply {
+                ok: true,
+                format: Some(1),
+                heroes: Some(vec![637]),
+                hero_class: Some("MAGE".into()),
+                cards: Some(vec![owner]),
+                sideboards: Some(encoded_rows.clone()),
+                ..DecodeDeckReply::default()
+            }),
+            &tr,
+            str::cmp,
+        );
+        assert_eq!(mem.sideboards, encoded_rows);
+        assert!(zilliax_complete(&mem.sideboards));
+        assert_eq!(mem.module_stats(), Some((4, 6, 8)));
+        let old = mem.begin_modules("en|2".into(), false).unwrap();
+        let current = mem.begin_modules("zh|3".into(), false).unwrap();
+        assert!(
+            !mem.complete_modules(old, Some(detail.clone())),
+            "旧卡库回包不覆盖新语言"
+        );
+        assert!(mem.complete_modules(current, Some(detail)));
+        assert!(mem.remove_sideboard(ZILLIAX_DBF, None));
+        assert!(mem.remove_card(ZILLIAX_DBF));
+        assert!(mem.sideboards.is_empty() && mem.draft.is_empty());
+    }
+
+    fn assert_sideboard_facts_refresh(mem: &mut BuilderMemory) {
+        let tr = i18n(&[]);
+        // 比阿特丽斯明确确认后移除主牌中的同名份数，不把“10份”写成十张备牌。
+        let mut owner = card(BEATRIX_DBF, 5, Some("LEGENDARY"), Some("NEUTRAL"));
+        owner.construction = Some(hm_contract::ipc::DeckConstructionCard {
+            sideboard: Some(hm_contract::ipc::SideboardRule {
+                max_sideboard_cards: 1,
+                sideboard_subset: Some("2-cost-minions".into()),
+                sideboard_cards_count_as_max: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let mut minion = card(42, 2, None, Some("NEUTRAL"));
+        minion.construction = Some(Default::default());
+        minion.card_type = Some("MINION".into());
+        minion.deck_eligible = Some(true);
+        minion.standard_legal = Some(true);
+        mem.add_card(&owner, &tr);
+        mem.add_card(&minion, &tr);
+        mem.add_card(&minion, &tr);
+        assert!(!mem.add_sideboard_card(BEATRIX_DBF, &minion, false, &tr));
+        assert_eq!(mem.total(), 3);
+        assert!(mem.add_sideboard_card(BEATRIX_DBF, &minion, true, &tr));
+        assert_eq!(mem.total(), 1);
+        assert_eq!(mem.sideboard_issue(BEATRIX_DBF), None);
+        assert_eq!(mem.sideboards[0].count, 1);
+        assert_eq!(mem.add_card(&minion, &tr), AddVerdict::Copies);
+
+        mem.adopt_facts("en|1".into());
+        let payload = mem.begin_encode(&tr).unwrap().payload;
+        mem.code = "SAVED".into();
+        let (old, _) = mem.begin_facts("en|2".into(), false).unwrap();
+        assert_eq!(
+            mem.sideboard_issue(BEATRIX_DBF),
+            Some(SideboardIssue::Unknown)
+        );
+        let (latest, ids) = mem.begin_facts("en|3".into(), false).unwrap();
+        assert_eq!(ids, vec![42, BEATRIX_DBF]);
+        assert!(!mem.complete_facts(old, Some(hits(Vec::new(), false))));
+        assert!(mem.complete_facts(latest, None));
+        assert!(mem.facts_failed);
+        let (retry, _) = mem.begin_facts("en|3".into(), true).unwrap();
+        let facts = [&owner, &minion].map(|c| SearchCardRow {
+            construction: c.construction.clone(),
+            card_type: c.card_type.clone(),
+            deck_eligible: c.deck_eligible,
+            standard_legal: c.standard_legal,
+            card_class: c.card_class.clone(),
+            rarity: c.rarity.clone(),
+            ..hit(c.dbf_id, &c.card_id, &c.name, c.cost)
+        });
+        assert!(mem.complete_facts(retry, Some(hits(facts.into(), false))));
+        assert!(!mem.facts_failed && !mem.facts_loading);
+        assert_eq!(mem.sideboard_issue(BEATRIX_DBF), None);
+        assert_eq!(mem.sideboards, payload.sideboards);
+        assert_eq!(mem.code, "SAVED", "更新事实不改草稿载荷/现成码");
+        assert!(mem.begin_facts("en|3".into(), false).is_none());
     }
 
     #[test]

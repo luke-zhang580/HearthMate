@@ -19,7 +19,7 @@
 //! 异步任务不持有页面信号：回包时经 `MOUNTED` 找到**当前挂载**的那一页的刷新信号（页面切走再切回，
 //! 旧任务的回包照样能刷新新页面；页面不在时只写底账）。
 //!
-//! 组卡器（M-05）不在本包：`#builder-section` 留占位（批 2 B 段迁移）。
+//! 组卡器（M-05）由 `pages::builder::BuilderSection` 在本页挂载。
 
 mod dom;
 mod meta;
@@ -78,6 +78,7 @@ impl LibFrame {
                 &db.locale,
                 db.count,
                 db.build,
+                db.revision,
             ),
             has_deck_code: s
                 .deck
@@ -264,7 +265,7 @@ async fn reload(tr: Tr, force: bool) {
         analysis_cache::touch(Part::Stats);
     }
     let res: Result<IpcReply<Vec<SavedDeck>>, _> =
-        bridge::cmd_reply("deck_lib_list", &NoArgs {}).await;
+        bridge::cmd_reply_with("deck_lib_list", &NoArgs {}, crate::tree_de::saved_decks).await;
     // 越权 / 存储不可用的失败信封与 IPC 拒绝同按「加载失败」；IPC 本身失败另落主进程日志（w-d2）
     let list = match res {
         Ok(IpcReply::Data(list)) => Some(list),
@@ -665,4 +666,5 @@ pub fn DeckLibPage() -> impl IntoView {
             {meta::meta_section(env)}
         </section>
     }
+    .into_any()
 }

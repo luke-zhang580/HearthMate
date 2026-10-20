@@ -11,7 +11,6 @@
 //!
 //! 对外接口（`impl/r9/WASM-BRIEF-w2B.md` §3）：
 //! - [`BuilderSection`]：渲染 `<section id="builder-section" class="col-12">` 整块（卡组库页在原位放置）；
-//! - [`open_in_builder`]：卡组库「编辑 / 在组卡器打开」入口——卡组码放进载入框、触发载入、滚到本区块；
 //! - 存入卡组库成功后调 `crate::pages::decklib::request_reload()`（w2-ui-decklib 提供）。
 //!
 //! 与 TS 的差异（交付报告里逐条列出）：草稿行 / 结果行沿用 TS 组卡器自己的行结构（`builderRowBody`），
@@ -19,14 +18,15 @@
 //! 编码回包记下的是**取牌时**的草稿版本（TS 记回包时的版本：编码在途时改了草稿，复制会拿到旧码）。
 
 mod model;
+mod sideboard;
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::time::Duration;
 
 use hm_contract::deck_rules::{
-    cap_for, draft_curve, is_legal_deck, standard_sets_stale_visible, AddVerdict, DraftCard,
-    BUILDER_CLASSES,
+    cap_for, draft_curve, draft_runes, is_legal_deck, standard_sets_stale_visible, AddVerdict,
+    DraftCard, BUILDER_CLASSES,
 };
 use hm_contract::ipc::{
     DecodeDeckReply, EncodeDeckReply, HeroDbfReply, IpcResult, SearchCardsReply,
@@ -41,10 +41,10 @@ use self::model::{
     default_hero, draft_row_text, gem_class, lang_key, parse_format, ring_dasharray, ring_full,
     BuilderMemory, EncodeRequest, Operation, Results,
 };
-use super::{attr_selector, curve_chart, icon, scroll_to_later, t_enum};
-use crate::app::{use_app, AppCtx, Tab};
+use super::{attr_selector, curve_chart, icon, t_enum};
+use crate::app::{use_app, AppCtx};
 use crate::bridge;
-use crate::feedback::{focus_key_of, focus_quietly, toast, ToastKind};
+use crate::feedback::{confirm, focus_key_of, focus_quietly, toast, ConfirmSpec, ToastKind};
 use crate::i18n::{I18n, Tr};
 
 /* ───────────────────────── 刷新信号与底账 ───────────────────────── */
@@ -108,7 +108,7 @@ thread_local! {
     /// 当前挂载的那一份：(挂载代次, 刷新信号)
     static MOUNTED: Cell<Option<(u64, Ticks)>> = const { Cell::new(None) };
     static MOUNT_GEN: Cell<u64> = const { Cell::new(0) };
-    /// 主窗上下文（根上建的，整个会话有效）：挂过一次就记下，供页外的 [`open_in_builder`] 与异步任务取词 / 读帧
+    /// 主窗上下文（根上建的，整个会话有效）：挂过一次就记下，供异步任务取词 / 读帧
     static PAGE_CTX: Cell<Option<AppCtx>> = const { Cell::new(None) };
     /// 搜卡框 200 ms 防抖
     static SEARCH_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
@@ -338,6 +338,7 @@ async fn load_code() {
     let i18n = i18n_now();
     let op = with_mem_mut(BuilderMemory::begin_operation);
     let epoch = MOUNT_GEN.get();
+    let source = current_lang_key();
     let Some(text) = with_mem_mut(|m| m.begin_load(&i18n)) else {
         bump(&[Tick::Msg]);
         return;
@@ -364,6 +365,7 @@ async fn load_code() {
         return;
     };
     let loaded = with_mem(BuilderMemory::operation);
+    with_mem_mut(|m| m.adopt_facts(source));
     bump(&[Tick::Draft, Tick::Code, Tick::Form]);
     run_search().await;
     if !operation_current(loaded, epoch) {
@@ -372,28 +374,6 @@ async fn load_code() {
     let i18n = i18n_now();
     with_mem_mut(|m| m.loaded_msg(sideboards, &i18n));
     bump(&[Tick::Msg]);
-}
-
-/// 卡组库「编辑 / 在组卡器打开」入口（WASM-BRIEF-w2B §3）：卡组码放进载入框并触发载入，滚到本区块。
-///
-/// 不在卡组库页时切到 `Tab::Builder`（壳把它路由到卡组库页）；已在卡组库页时不动页签（换页签会让壳把
-/// `#content` 滚回顶部）。壳在页签变化后的下一帧同步滚动，这里晚一帧再滚到 `#builder-section`。
-/// 组卡器从没挂过时照样载入（只改底账），挂上后直接显示结果。
-#[expect(
-    dead_code,
-    reason = "TS 卡组库没有「在组卡器打开」入口（编辑是行内表单），接口按 WASM-BRIEF-w2B §3 先留着，批 3 主窗切换时定去留"
-)]
-pub(crate) fn open_in_builder(code: String) {
-    with_mem_mut(|m| m.load_code = code);
-    bump(&[Tick::Form]);
-    if let Some(ctx) = PAGE_CTX.get().or_else(use_context::<AppCtx>) {
-        PAGE_CTX.set(Some(ctx));
-        if ctx.tab.get_untracked().page() != Tab::DeckLib {
-            ctx.tab.set(Tab::Builder);
-        }
-    }
-    request_animation_frame(|| scroll_to_later("#builder-section".to_owned(), "start"));
-    spawn_local(load_code());
 }
 
 /* ───────────────────────── 编码 / 保存 / 复制 ───────────────────────── */
@@ -602,6 +582,10 @@ async fn write_clipboard(text: &str) -> bool {
 
 /// 点搜索结果行：加一张（规则在 `deck_rules::add_one`）；加上时该行 120 ms accent 闪一下（§5.4）。
 fn pick_card(tr: Tr, card: &DraftCard, ev: &web_sys::MouseEvent) {
+    if let Some(owner) = with_mem(|m| m.editing_sideboard) {
+        sideboard::pick(owner, card.clone());
+        return;
+    }
     let i18n = tr.now();
     let verdict = with_mem_mut(|m| m.add_card(card, &i18n));
     if verdict == AddVerdict::Ok {
@@ -638,9 +622,53 @@ fn flash_row(ev: &web_sys::MouseEvent) {
 /// 草稿行「−」：整表重建后焦点留在同一张牌的「−」上；那张减没了落到剩下的第一行，全空了落到搜卡框（D1-07）。
 fn remove_card(dbf_id: i64) {
     let focus = capture_list_focus();
+    let owner = with_mem(|m| {
+        let copies: i64 = m
+            .draft
+            .iter()
+            .filter(|c| c.dbf_id == dbf_id)
+            .map(|c| c.count)
+            .sum();
+        (copies == 1 && m.sideboards.iter().any(|s| s.owner == dbf_id)).then(|| {
+            m.draft
+                .iter()
+                .find(|c| c.dbf_id == dbf_id)
+                .map_or_else(|| format!("#{dbf_id}"), |c| c.name.clone())
+        })
+    });
+    if let Some(name) = owner {
+        let op = with_mem(BuilderMemory::operation);
+        let epoch = MOUNT_GEN.get();
+        spawn_local(async move {
+            let i18n = i18n_now();
+            if confirm(ConfirmSpec {
+                title: i18n.text("builder.sideboardRemoveOwnerTitle"),
+                body: i18n.format("builder.sideboardRemoveOwnerBody", &[("owner", &name)]),
+                confirm_label: i18n.text("builder.sideboardRemoveOwner"),
+                danger: true,
+            })
+            .await
+                && operation_current(op, epoch)
+            {
+                with_mem_mut(|m| m.remove_sideboard(dbf_id, None));
+                finish_remove_card(dbf_id, focus);
+            }
+        });
+        return;
+    }
+    finish_remove_card(dbf_id, focus);
+}
+
+fn finish_remove_card(dbf_id: i64, focus: Option<Option<String>>) {
     if with_mem_mut(|m| m.remove_card(dbf_id)) {
         with_mem_mut(|m| m.apply_status(&i18n_now()));
-        bump(&[Tick::Draft, Tick::Code, Tick::Msg]);
+        bump(&[
+            Tick::Draft,
+            Tick::Code,
+            Tick::Msg,
+            Tick::Form,
+            Tick::Results,
+        ]);
     }
     if let Some(key) = focus {
         restore_list_focus_later(key);
@@ -853,6 +881,7 @@ fn toolbar(tr: Tr, ticks: Ticks) -> impl IntoView {
                         {i18n_option(tr, ticks, Field::Type, "SPELL", "analysis.spell")}
                         {i18n_option(tr, ticks, Field::Type, "WEAPON", "analysis.weapon")}
                         {i18n_option(tr, ticks, Field::Type, "LOCATION", "analysis.location")}
+                        {i18n_option(tr, ticks, Field::Type, "HERO", "analysis.hero")}
                     </select>
                 </label>
                 <label>
@@ -994,12 +1023,11 @@ fn results_area(tr: Tr, ticks: Ticks, node: NodeRef<leptos::html::Div>) -> impl 
 }
 
 /// 草稿栏：32px 环形进度（§5.4，`stroke-dasharray` 按 n / cap；齐了 `.is-full`）+ `#builder-meta` 计数与曲线。
-/// 分母随总量：≤30 标准卡组，超过按 40 张（`deck_rules::cap_for`）。
+/// 分母按主牌中的雷纳索尔确定为 30 或 40 张（`deck_rules::cap_for`）。
 fn draft_area(tr: Tr, ticks: Ticks) -> impl IntoView {
     let counts = Memo::new(move |_| {
         ticks.draft.track();
-        let n = with_mem(BuilderMemory::total);
-        (n, cap_for(n))
+        with_mem(|m| (m.total(), cap_for(&m.draft)))
     });
     let count_text = move || {
         let (n, cap) = counts.get();
@@ -1016,12 +1044,33 @@ fn draft_area(tr: Tr, ticks: Ticks) -> impl IntoView {
     };
     let meta = move || {
         ticks.draft.track();
-        let (n, curve) = with_mem(|m| (m.total(), draft_curve(&m.draft)));
+        ticks.form.track();
+        let dict = tr.tracked();
+        let (n, curve, runes, reason) = with_mem(|m| {
+            (
+                m.total(),
+                draft_curve(&m.draft),
+                (m.hero == "DEATHKNIGHT").then(|| draft_runes(&m.draft)),
+                m.validation_hint(&dict),
+            )
+        });
         let count = count_text();
         let chart = (n > 0).then(|| curve_chart(tr.get("analysis.curve"), &curve, ""));
+        let rune_text = runes.map(|runes| {
+            dict.format(
+                "builder.runes",
+                &[
+                    ("blood", &runes.blood.to_string()),
+                    ("frost", &runes.frost.to_string()),
+                    ("unholy", &runes.unholy.to_string()),
+                ],
+            )
+        });
         view! {
             <div class="hint">{count}</div>
             {chart}
+            {rune_text.map(|text| view! { <div class="hint">{text}</div> })}
+            {(n > 0).then(|| view! { <div class="hint" role="status">{reason}</div> })}
         }
     };
     view! {
@@ -1090,6 +1139,7 @@ fn draft_row(card: DraftCard, remove: &str) -> impl IntoView {
                 type="button"
                 class="btn ghost icon sm"
                 data-focus-key=focus_key
+                disabled=with_mem(|m| m.read_only)
                 aria-label=aria
                 data-tip=btn_tip
                 title=btn_title
@@ -1258,6 +1308,7 @@ pub(crate) fn BuilderSection() -> impl IntoView {
     let ticks = Ticks::new();
     let epoch = mount(ticks);
     ensure_hero(ctx);
+    sideboard::watch(ctx, ticks);
 
     // 「标准过滤表可能已过期」（X-07）：标准格式 + 卡牌库哨兵 degraded 才显示，随帧与格式切换更新
     let degraded = Memo::new(move |_| {
@@ -1292,6 +1343,7 @@ pub(crate) fn BuilderSection() -> impl IntoView {
                 </p>
                 <div class="decklib-form">
                     {toolbar(tr, ticks)}
+                    {sideboard::search_target(tr, ticks)}
                     <p
                         id="builder-standard-stale"
                         class="hint"
@@ -1303,6 +1355,7 @@ pub(crate) fn BuilderSection() -> impl IntoView {
                     {results_area(tr, ticks, results_ref)}
                     {draft_area(tr, ticks)}
                     {draft_list(tr, ticks)}
+                    {sideboard::section(tr, ctx, ticks)}
                     {actions(tr, ticks)}
                     {load_row(tr, ticks)}
                     {code_row(tr, ticks)}
