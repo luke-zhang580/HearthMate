@@ -6,7 +6,7 @@
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::DrainMsg;
+use super::{DrainMsg, FlushError, FlushReport};
 
 // 两个 64 件消费批次的突发余量；再多的产出由专用生产线程等待，不转移到第二条积压队列。
 pub(super) const CAPACITY: usize = 128;
@@ -211,10 +211,20 @@ impl Sender {
     }
 
     /// 只有 Flush 使用定时入队，它的固定载荷一定能放进预算，不走零容量交接。
-    pub(super) fn send_flush(&self, ack: mpsc::Sender<()>, timeout: Duration) -> bool {
+    pub(super) fn send_flush(
+        &self,
+        ack: mpsc::Sender<FlushReport>,
+        timeout: Duration,
+    ) -> Result<(), FlushError> {
         let msg = DrainMsg::Flush(ack);
         self.enqueue(msg, std::mem::size_of::<DrainMsg>(), Some(timeout), None)
-            .is_ok()
+            .map_err(|_| {
+                if self.stats().closed {
+                    FlushError::Disconnected
+                } else {
+                    FlushError::AdmissionTimedOut
+                }
+            })
     }
 
     fn enqueue(
@@ -440,7 +450,7 @@ mod tests {
         }
         tx.send(drain(7)).unwrap();
         let (ack, barrier) = mpsc::channel();
-        assert!(tx.send_flush(ack, Duration::ZERO));
+        tx.send_flush(ack, Duration::ZERO).unwrap();
         let pending = tx.stats();
         assert_eq!(pending.queued_messages, 3);
         assert_eq!(pending.coalesced_empty_drains, 511);
@@ -451,7 +461,7 @@ mod tests {
         let DrainMsg::Flush(ack) = rx.recv().unwrap() else {
             panic!("业务记录之后仍是屏障")
         };
-        ack.send(()).unwrap();
+        ack.send(super::FlushReport::default()).unwrap();
         barrier.recv().unwrap();
         assert_eq!(tx.stats().queued_estimated_bytes, 0);
     }
@@ -520,7 +530,10 @@ mod tests {
         tx.send(drain(2)).unwrap();
         assert_eq!(tx.stats().queued_estimated_bytes, bytes * 2);
         let persister = super::super::DrainPersister { tx };
-        assert!(!persister.flush(Duration::from_millis(20)));
+        assert_eq!(
+            persister.flush_report(Duration::from_millis(20)),
+            Err(super::FlushError::AdmissionTimedOut)
+        );
         assert_eq!(number(rx.recv().unwrap()), 1);
         assert_eq!(number(rx.recv().unwrap()), 2);
         assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
@@ -545,7 +558,11 @@ mod tests {
         let estimate = large.estimated_bytes().unwrap();
         let sender = tx.clone();
         let worker = std::thread::spawn(move || sender.send(large));
-        wait_until(|| tx.stats().queued_messages == 2);
+        // queued_messages 包含已领额度、尚未发进 channel 的消息，不能把计数当作
+        // 入队完成信号。先取得原始两件（暂不消费/归还额度），确认交接标记实际已入队，
+        // 才从另一生产者排后序 Flush；否则测试本身可能让 Flush 抢先发送。
+        let first = rx.rx.recv().unwrap();
+        let handoff = rx.rx.recv().unwrap();
         let pressure = tx.stats();
         assert_eq!(pressure.oversized_waiting, 1);
         assert_eq!(pressure.producer_held_estimated_bytes, estimate);
@@ -556,19 +573,19 @@ mod tests {
         assert_eq!(pressure.oversized_handoffs, 0);
         let (ack, barrier) = mpsc::channel();
         tx.send(DrainMsg::Flush(ack)).unwrap();
-        assert_eq!(number(rx.recv().unwrap()), 1);
+        assert_eq!(number(first.receive().unwrap()), 1);
         assert_eq!(
             tx.stats().oversized_handoffs,
             0,
             "前序消费不能提前取走大载荷"
         );
-        assert_eq!(number(rx.recv().unwrap()), 2);
+        assert_eq!(number(handoff.receive().unwrap()), 2);
         worker.join().unwrap().unwrap();
         assert!(matches!(barrier.try_recv(), Err(mpsc::TryRecvError::Empty)));
         let DrainMsg::Flush(ack) = rx.recv().unwrap() else {
             panic!("屏障在大载荷后")
         };
-        ack.send(()).unwrap();
+        ack.send(super::FlushReport::default()).unwrap();
         barrier.recv().unwrap();
         let done = tx.stats();
         assert_eq!(done.oversized_handoffs, 1);
@@ -672,7 +689,10 @@ mod tests {
         tx.send(drain(1)).unwrap();
         let persister = super::super::DrainPersister { tx };
         let start = Instant::now();
-        assert!(!persister.flush(Duration::from_millis(20)));
+        assert_eq!(
+            persister.flush_report(Duration::from_millis(20)),
+            Err(super::FlushError::AdmissionTimedOut)
+        );
         assert!(start.elapsed() < Duration::from_secs(2));
         let stats = persister.stats();
         assert_eq!(stats.queued_messages, 1);
@@ -682,6 +702,47 @@ mod tests {
         assert_eq!(number(rx.recv().unwrap()), 1);
         assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
         assert!(persister.stats().max_queue_wait_ms >= 20);
+    }
+
+    #[test]
+    fn admitted_flush_timeout_keeps_the_barrier_and_allows_the_next_wait() {
+        let (tx, rx) = channel(1);
+        let persister = super::super::DrainPersister { tx };
+        assert_eq!(
+            persister.flush_report(Duration::ZERO),
+            Err(super::FlushError::CompletionTimedOut)
+        );
+        assert_eq!(persister.stats().queued_messages, 1);
+        let DrainMsg::Flush(ack) = rx.recv().unwrap() else {
+            panic!("已入队屏障仍在原 FIFO");
+        };
+        assert!(ack.send(super::FlushReport::default()).is_err());
+        let waiting = persister.clone();
+        let worker = std::thread::spawn(move || waiting.flush_report(Duration::from_secs(5)));
+        let DrainMsg::Flush(ack) = rx.recv().unwrap() else {
+            panic!("新屏障");
+        };
+        ack.send(super::FlushReport::default()).unwrap();
+        assert_eq!(worker.join().unwrap(), Ok(super::FlushReport::default()));
+    }
+
+    #[test]
+    fn flush_reports_disconnection_before_admission_or_during_completion() {
+        let (tx, rx) = channel(1);
+        let persister = super::super::DrainPersister { tx };
+        drop(rx);
+        assert_eq!(
+            persister.flush_report(Duration::from_secs(5)),
+            Err(super::FlushError::Disconnected)
+        );
+        let (tx, rx) = channel(1);
+        let persister = super::super::DrainPersister { tx };
+        let worker = std::thread::spawn(move || persister.flush_report(Duration::from_secs(5)));
+        let DrainMsg::Flush(ack) = rx.recv().unwrap() else {
+            panic!("已接受屏障");
+        };
+        drop(ack);
+        assert_eq!(worker.join().unwrap(), Err(super::FlushError::Disconnected));
     }
 
     #[test]

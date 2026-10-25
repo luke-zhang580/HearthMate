@@ -51,9 +51,28 @@ pub fn persistable_matches(drain: &EngineDrain) -> u32 {
 /// 交给持久化线程的一件杂务（IR2-H-09）：返回是否有数据变化（变了由 `after` 广播）。
 pub type PersistJob = Box<dyn FnOnce() -> bool + Send>;
 
+/// 已到达的 FIFO 屏障收据；它不证明存储层的普通 IO 错误已恢复。
+/// 计数是本次 worker 启动以来、截至该屏障的累计数，不因重试 Flush 或超时丢失。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FlushReport {
+    pub deliver_panics: u64,
+    pub job_panics: u64,
+    pub after_panics: u64,
+    /// 最后一次 after 未成功，下一批仍须重试派生状态发布。
+    pub after_pending: bool,
+}
+
+/// 屏障未取得收据的原因；与收据里的投递 / 后处理失败分别报告。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlushError {
+    AdmissionTimedOut,
+    CompletionTimedOut,
+    Disconnected,
+}
+
 enum DrainMsg {
     Deliver(Box<EngineDrain>),
-    Flush(mpsc::Sender<()>),
+    Flush(mpsc::Sender<FlushReport>),
     /// 与投递同一条 FIFO 的杂务（启动时的待写队列重投等），panic 同样只丢这一件
     Job(PersistJob),
 }
@@ -211,6 +230,7 @@ impl DrainPersister {
             .name("engine-drain".to_string())
             .spawn(move || {
                 let mut changed = false;
+                let mut report = FlushReport::default();
                 while let Ok(first) = rx.recv() {
                     let started = now();
                     let mut processed = 0;
@@ -225,6 +245,8 @@ impl DrainPersister {
                                     Err(payload) => {
                                         // 可能已落了一半（战绩落了、竞技场没落）：这批照样广播
                                         changed = true;
+                                        report.deliver_panics =
+                                            report.deliver_panics.saturating_add(1);
                                         health(PersistEvent::Panicked {
                                             what: "投递",
                                             payload: payload.as_ref(),
@@ -243,6 +265,7 @@ impl DrainPersister {
                                 Ok(c) => changed |= c,
                                 Err(payload) => {
                                     changed = true;
+                                    report.job_panics = report.job_panics.saturating_add(1);
                                     health(PersistEvent::Panicked {
                                         what: "杂务",
                                         payload: payload.as_ref(),
@@ -261,15 +284,25 @@ impl DrainPersister {
                     }
                     let batch_changed = std::mem::take(&mut changed);
                     match catch_unwind(AssertUnwindSafe(|| after(batch_changed))) {
-                        Ok(()) => health(PersistEvent::BatchDone),
-                        Err(payload) => health(PersistEvent::Panicked {
-                            what: "广播回调",
-                            payload: payload.as_ref(),
-                            matches: 0,
-                        }),
+                        Ok(()) => {
+                            report.after_pending = false;
+                            health(PersistEvent::BatchDone);
+                        }
+                        Err(payload) => {
+                            // 同步会话可能已成功、广播却未执行。下一批即使没有新数据，
+                            // 也要重试发布；不重投已经落盘的 drain，不在空队列上自旋。
+                            changed = true;
+                            report.after_pending = true;
+                            report.after_panics = report.after_panics.saturating_add(1);
+                            health(PersistEvent::Panicked {
+                                what: "广播回调",
+                                payload: payload.as_ref(),
+                                matches: 0,
+                            });
+                        }
                     }
                     if let Some(ack) = ack {
-                        let _ = ack.send(());
+                        let _ = ack.send(report);
                     }
                 }
             })
@@ -309,28 +342,139 @@ impl DrainPersister {
         self.tx.stats()
     }
 
-    /// 等此刻之前入队的全部投完（含 `after`）；超时返回 `false`。
-    /// 同一份时间预算覆盖等待队列空位与等待确认，慢盘时退出不会卡在入队阶段。
+    /// 等此刻之前入队的全部执行完（含 `after` 尝试）；仅表示屏障已到达。
+    /// 需要判定投递或后处理是否失败的生产调用方应读取 [`Self::flush_report`]。
     pub fn flush(&self, timeout: Duration) -> bool {
+        self.flush_report(timeout).is_ok()
+    }
+
+    /// 等屏障到达并取得截至该屏障的失败收据。后序工作不会改变这份收据。
+    /// 同一份时间预算覆盖等待队列空位与等待确认，慢盘时退出不会卡在入队阶段。
+    pub fn flush_report(&self, timeout: Duration) -> Result<FlushReport, FlushError> {
         let started = Instant::now();
         let (ack_tx, ack_rx) = mpsc::channel();
-        if !self
-            .tx
-            .send_flush(ack_tx, timeout.saturating_sub(started.elapsed()))
-        {
-            return false;
-        }
+        self.tx
+            .send_flush(ack_tx, timeout.saturating_sub(started.elapsed()))?;
         ack_rx
             .recv_timeout(timeout.saturating_sub(started.elapsed()))
-            .is_ok()
+            .map_err(|error| match error {
+                mpsc::RecvTimeoutError::Timeout => FlushError::CompletionTimedOut,
+                mpsc::RecvTimeoutError::Disconnected => FlushError::Disconnected,
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DrainMsg, DrainPersister};
+    use super::{DrainMsg, DrainPersister, FlushReport};
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::{Duration, Instant};
+
+    /// 投递 / 杂务 panic 后仍到达屏障；after 的失败单独报告，未发布变化留到下一批。
+    /// 第二次屏障没有新数据，仍须重试发布，已经执行的 drain 和杂务不能重投。
+    #[test]
+    fn flush_reports_failures_and_retries_publication_without_redelivering() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (release, gate) = mpsc::channel();
+        let deliveries = Arc::new(AtomicUsize::new(0));
+        let jobs = Arc::new(AtomicUsize::new(0));
+        let afters = Arc::new(Mutex::new(Vec::new()));
+        let fixed_now = Instant::now();
+        let count = Arc::clone(&deliveries);
+        let published = Arc::clone(&afters);
+        let persister = DrainPersister::spawn_with_clock(
+            move |_| {
+                gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                count.fetch_add(1, Ordering::SeqCst);
+                panic!("注入：投递部分完成后失败");
+            },
+            move |changed| {
+                let first = {
+                    let mut calls = published.lock().unwrap();
+                    calls.push(changed);
+                    calls.len() == 1
+                };
+                assert!(!first, "注入：会话已同步但广播未完成");
+            },
+            |_| {},
+            move || fixed_now,
+        )
+        .unwrap();
+        persister.send(Default::default()).unwrap();
+        let count = Arc::clone(&jobs);
+        persister
+            .run_job(Box::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                panic!("注入：杂务失败");
+            }))
+            .unwrap_or_else(|_| panic!("排入杂务"));
+        let (ack, report) = mpsc::channel();
+        persister
+            .tx
+            .send_flush(ack, Duration::from_secs(5))
+            .unwrap();
+        release.send(()).unwrap();
+        let first = report.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            first,
+            FlushReport {
+                deliver_panics: 1,
+                job_panics: 1,
+                after_panics: 1,
+                after_pending: true,
+            }
+        );
+        let retried = persister.flush_report(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            retried,
+            FlushReport {
+                after_pending: false,
+                ..first
+            }
+        );
+        assert_eq!(*afters.lock().unwrap(), [true, true]);
+        assert_eq!(deliveries.load(Ordering::SeqCst), 1);
+        assert_eq!(jobs.load(Ordering::SeqCst), 1);
+        let clean = persister.flush_report(Duration::from_secs(5)).unwrap();
+        assert_eq!(clean, retried, "后续成功不能抹去本次运行的失败累计");
+        assert_eq!(*afters.lock().unwrap(), [true, true, false]);
+    }
+
+    /// 空批的 after 也有会话同步职责；失败后不能因为没有业务变化而漏掉重试。
+    #[test]
+    fn failed_empty_after_is_pending_until_a_later_success() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let fail = Arc::new(AtomicBool::new(true));
+        let fault = Arc::clone(&fail);
+        let afters = Arc::new(Mutex::new(Vec::new()));
+        let published = Arc::clone(&afters);
+        let persister = DrainPersister::spawn(
+            |_| panic!("没有投递"),
+            move |changed| {
+                published.lock().unwrap().push(changed);
+                assert!(!fault.load(Ordering::SeqCst), "注入：后处理失败");
+            },
+            |_| {},
+        )
+        .unwrap();
+        let first = persister.flush_report(Duration::from_secs(5)).unwrap();
+        let second = persister.flush_report(Duration::from_secs(5)).unwrap();
+        assert_eq!(first.after_panics, 1);
+        assert!(first.after_pending);
+        assert_eq!(second.after_panics, 2);
+        assert!(second.after_pending);
+        fail.store(false, Ordering::SeqCst);
+        let recovered = persister.flush_report(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            recovered,
+            FlushReport {
+                after_pending: false,
+                ..second
+            }
+        );
+        assert_eq!(*afters.lock().unwrap(), [false, true, true]);
+        assert_eq!(first.after_panics, 1, "已发出的收据不受后序失败影响");
+    }
 
     /// after 也承担会话同步。积压里的空项可以合并，但已开始的回调不能替代下一次同步。
     #[test]
@@ -608,7 +752,7 @@ mod tests {
             .run_job(Box::new(move || {
                 later_started.send(()).unwrap();
                 later_release.recv_timeout(Duration::from_secs(5)).unwrap();
-                false
+                panic!("注入：屏障之后的杂务失败");
             }))
             .unwrap_or_else(|_| panic!("排入后序任务"));
         release_first.send(()).unwrap();
@@ -617,8 +761,18 @@ mod tests {
         let flushed = barrier.try_recv();
         let changed = afters.try_recv();
         release_later.send(()).unwrap();
-        assert!(flushed.is_ok(), "屏障不应等待后序任务");
+        assert_eq!(
+            flushed.ok(),
+            Some(FlushReport::default()),
+            "屏障不等待后序任务，也不把后序失败算进此前收据"
+        );
         assert_eq!(changed.ok(), Some(true), "确认前必须完成前序 after");
-        assert!(persister.flush(Duration::from_secs(5)));
+        assert_eq!(
+            persister
+                .flush_report(Duration::from_secs(5))
+                .unwrap()
+                .job_panics,
+            1
+        );
     }
 }

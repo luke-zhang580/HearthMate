@@ -120,9 +120,26 @@ pub(crate) fn deliver_fallback(ctx: &AppContext, drains: Vec<EngineDrain>) -> bo
 
 /// 等持久化线程把此刻之前入队的 drain 全部投完（`--replay` dump 前、退出前）。
 pub fn flush_drains<R: tauri::Runtime>(app: &tauri::AppHandle<R>, timeout: std::time::Duration) {
+    use crate::engine_persist::{FlushError, FlushReport};
     if let Some(p) = app.try_state::<DrainPersister>() {
-        if !p.flush(timeout) {
-            tracing::warn!("[drain] 等持久化线程排空超时（{timeout:?}）");
+        match p.flush_report(timeout) {
+            Ok(report) if report != FlushReport::default() => tracing::warn!(
+                deliver_panics = report.deliver_panics,
+                job_panics = report.job_panics,
+                after_panics = report.after_panics,
+                after_pending = report.after_pending,
+                "[drain] 已到达持久化屏障，本次线程运行的前序工作曾失败；排空不等于全部保存成功"
+            ),
+            Ok(_) => {}
+            Err(FlushError::AdmissionTimedOut) => {
+                tracing::warn!("[drain] 持久化屏障入队超时（{timeout:?}），尚未入队");
+            }
+            Err(FlushError::CompletionTimedOut) => {
+                tracing::warn!("[drain] 等待已入队的持久化屏障超时（{timeout:?}），收尾仍可能继续");
+            }
+            Err(FlushError::Disconnected) => {
+                tracing::warn!("[drain] 持久化线程已断开，未取得屏障收据");
+            }
         }
     }
 }
