@@ -5,22 +5,22 @@
       "name": "workspace",
       "cargo": ["test", "--locked", "--workspace", "--all-features"],
       "measured": {
-        "tests": 3008,
-        "binaries": 62,
-        "at": "wp15/r15b-int 11358520 门禁实测（impl/test-runs/r15/final-11358520/test.log，cargo test --locked --workspace --all-features：62 个 test result 行 / 3008 passed / 10 ignored）"
+        "tests": 3225,
+        "binaries": 61,
+        "at": "b0df4e86 Windows MSVC 完整 pre-push 实测（target/project-review-20261025/candidate-b0df4e86-pre-push.log：61 个 test result 行 / 3225 passed / 11 ignored）"
       },
-      "minTests": 2857,
+      "minTests": 3063,
       "minBinaries": 58
     },
     {
       "name": "hm-ui",
       "cargo": ["test", "--locked", "--manifest-path", "crates/hm-ui/Cargo.toml"],
       "measured": {
-        "tests": 823,
+        "tests": 923,
         "binaries": 3,
-        "at": "wp15/r15b-int 11358520 hm-ui 原生单测实测（impl/test-runs/r15/final-11358520/ui/test-native.log：3 个 test result 行 / 823 passed）"
+        "at": "b0df4e86 Windows MSVC 完整 pre-push 实测（target/project-review-20261025/candidate-b0df4e86-pre-push.log：3 个 test result 行 / 923 passed / 0 ignored）"
       },
-      "minTests": 781,
+      "minTests": 876,
       "minBinaries": 3
     }
   ]
