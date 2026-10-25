@@ -70,7 +70,9 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, MutationObserver, MutationObserverInit, MutationRecord, Node};
 
 use self::ctx::{OverlayCtx, OverlayFrame, OverlayUi, PanelName};
-pub(crate) use self::frame::{OverlayState, OvlDeck, OvlGame, OvlOpp, OvlSettings};
+pub(crate) use self::frame::{
+    OverlayState, OvlBoard, OvlBoardMinion, OvlDeck, OvlGame, OvlOpp, OvlSettings,
+};
 use crate::boot::{Params, Ready};
 use crate::i18n::Tr;
 use crate::skin;

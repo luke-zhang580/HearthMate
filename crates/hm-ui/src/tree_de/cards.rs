@@ -1,9 +1,9 @@
 //! 大卡牌子树共用字段读取器；保持契约声明顺序与缺字段规则。
 
 use hm_contract::types::{
-    ArenaOfferCard, ArenaOfferVM, CardDetailVM, CardLiteVM, CardVM, DeckKnownCardVM, DeckPosition,
-    DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM, OppHandCardVM, OwnHandCardVM,
-    SideboardGroupVM,
+    ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, CardDetailVM, CardLiteVM, CardVM,
+    DeckKnownCardVM, DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM,
+    OppHandCardVM, OwnHandCardVM, SideboardGroupVM,
 };
 use serde_json::{Error, Value};
 
@@ -26,6 +26,19 @@ pub(crate) fn card_lite(v: &Value) -> Result<CardLiteVM, Error> {
 
 pub(super) fn card_lites(v: &Value) -> Result<Vec<CardLiteVM>, Error> {
     seq_with(v, card_lite)
+}
+
+pub(super) fn arena_packages(v: &Value) -> Result<Vec<ArenaPackageHintVM>, Error> {
+    seq_with(v, arena_package)
+}
+
+fn arena_package(v: &Value) -> Result<ArenaPackageHintVM, Error> {
+    let f = Fields::of(v, "ArenaPackageHintVM")?;
+    Ok(ArenaPackageHintVM {
+        face: f.req_with("face", card_lite)?,
+        played: f.req_with("played", card_lites)?,
+        rest: f.req_with("rest", card_lites)?,
+    })
 }
 
 pub(super) fn deck_known_cards(v: &Value) -> Result<Vec<DeckKnownCardVM>, Error> {
@@ -251,4 +264,22 @@ pub(super) fn sideboard(v: &Value) -> Result<SideboardGroupVM, Error> {
 
 pub(super) fn sideboards(v: &Value) -> Result<Vec<SideboardGroupVM>, Error> {
     seq_with(v, sideboard)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value_de::parity::check_tree_with;
+    use serde_json::json;
+
+    #[test]
+    fn arena_package_keeps_face_played_and_remaining_card_details() {
+        let card = json!({"cardId":"A", "name":"组卡", "cost":3, "type":"MINION",
+            "rarity":"LEGENDARY", "attack":4, "health":5, "mechanics":["TAUNT"], "pos":2});
+        check_tree_with(
+            json!([{"face":card,"played":[card],"rest":[card]},
+                {"face":{"cardId":"B","name":"空组","cost":0},"played":[],"rest":[]}]),
+            arena_packages,
+        );
+    }
 }

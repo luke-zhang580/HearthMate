@@ -22,10 +22,10 @@ pub(crate) fn overlay_state(v: &Value) -> Result<OverlayState, Error> {
         game: f.req_with("game", game)?,
         secrets: f.opt_with("secrets", super::combat::secrets)?,
         grave: f.opt_with("grave", super::combat::grave)?,
-        board: f.opt("board")?,
+        board: f.opt_with("board", super::combat::board)?,
         counters: f.opt("counters")?,
         effects: f.opt_with("effects", super::combat::effects)?,
-        discover: f.opt("discover")?,
+        discover: f.opt_with("discover", super::combat::discover)?,
         bg: f.opt("bg")?,
         bg_pool: f.opt("bgPool")?,
         meta_stats: f.opt("metaStats")?,
@@ -88,7 +88,7 @@ fn opp(v: &Value) -> Result<OvlOpp, Error> {
         deck_model_reliable: f.req("deckModelReliable")?,
         guess: f.opt("guess")?,
         deck_known: f.req_with("deckKnown", super::cards::deck_known_cards)?,
-        arena_package_hints: f.opt("arenaPackageHints")?,
+        arena_package_hints: f.opt_with("arenaPackageHints", super::cards::arena_packages)?,
         odds_column: f.opt("oddsColumn")?,
     };
     Ok(out)

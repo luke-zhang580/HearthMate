@@ -1,12 +1,63 @@
 //! 墓地和持续效果共用逐字段读取器，避免为两侧列表生成整套 serde Visitor。
 
 use hm_contract::types::{
-    EffectVM, EffectsVM, GraveCardVM, GravePoolBadgeVM, GravePoolCardVM, GravePoolsVM, GraveVM,
-    SecretCardVM, SecretVM,
+    DiscoverCardVM, DiscoverVM, EffectVM, EffectsVM, GraveCardVM, GravePoolBadgeVM,
+    GravePoolCardVM, GravePoolsVM, GraveVM, SecretCardVM, SecretVM,
 };
 use serde_json::{Error, Value};
 
+use crate::overlay::{OvlBoard, OvlBoardMinion};
 use crate::value_de::{seq_with, Fields};
+
+pub(super) fn discover(v: &Value) -> Result<DiscoverVM, Error> {
+    let f = Fields::of(v, "DiscoverVM")?;
+    Ok(DiscoverVM {
+        source_name: f.opt("sourceName")?,
+        cards: f.req_with("cards", discover_cards)?,
+    })
+}
+
+fn discover_cards(v: &Value) -> Result<Vec<DiscoverCardVM>, Error> {
+    seq_with(v, discover_card)
+}
+
+fn discover_card(v: &Value) -> Result<DiscoverCardVM, Error> {
+    let f = Fields::of(v, "DiscoverCardVM")?;
+    Ok(DiscoverCardVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        in_arena_pool: f.opt("inArenaPool")?,
+        wr: f.opt("wr")?,
+        wr_n: f.opt("wrN")?,
+    })
+}
+
+pub(super) fn board(v: &Value) -> Result<OvlBoard, Error> {
+    let f = Fields::of(v, "OvlBoard")?;
+    Ok(OvlBoard {
+        mine: f.req_with("mine", board_minions)?,
+        opp: f.req_with("opp", board_minions)?,
+    })
+}
+
+fn board_minions(v: &Value) -> Result<Vec<OvlBoardMinion>, Error> {
+    seq_with(v, board_minion)
+}
+
+fn board_minion(v: &Value) -> Result<OvlBoardMinion, Error> {
+    let f = Fields::of(v, "OvlBoardMinion")?;
+    Ok(OvlBoardMinion {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        play_index: f.req("playIndex")?,
+        titan_used: f.opt("titanUsed")?,
+        titan_max: f.opt("titanMax")?,
+        marks: f.opt("marks")?,
+        atk_hp: f.opt("atkHp")?,
+    })
+}
 
 pub(super) fn secrets(v: &Value) -> Result<SecretVM, Error> {
     let f = Fields::of(v, "SecretVM")?;
@@ -134,6 +185,26 @@ mod tests {
     use super::*;
     use crate::value_de::parity::check_tree_with as check;
     use serde_json::json;
+
+    #[test]
+    fn discover_tree_keeps_source_pool_and_winrate_sample() {
+        check(
+            json!({"sourceName":"发现来源", "cards":[
+                {"cardId":"A","name":"候选甲","cost":2,"inArenaPool":true,"wr":57.5,"wrN":400},
+                {"cardId":"B","name":"候选乙","cost":3,"inArenaPool":false,"wr":null,"wrN":null}
+            ]}),
+            discover,
+        );
+    }
+
+    #[test]
+    fn board_tree_keeps_play_order_keywords_and_titan_uses() {
+        let minion = json!({"cardId":"A", "name":"随从", "cost":4, "playIndex":i64::MAX,
+            "titanUsed":2, "titanMax":4, "atkHp":"4/5",
+            "marks":["taunt","shield","poison","reborn","windfury","stealth",
+                "frozen","dormant","lifesteal","silence","immune","cantAttack"]});
+        check(json!({"mine":[minion],"opp":[minion]}), board);
+    }
 
     #[test]
     fn secrets_tree_preserves_known_cards_and_candidate_states() {
