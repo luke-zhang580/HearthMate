@@ -662,6 +662,7 @@
 {"beingPlayed":true,"cardId":"CAP_103","cardType":"WEAPON","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":24,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":22,"2":23},"hand":{"1":5,"2":6},"type":"counts"}
 {"cardId":"CAP_103","cardType":"WEAPON","controller":1,"entityId":24,"tag":"ATK","type":"entityTag","value":3,"zone":"PLAY"}
+{"cardId":"CAP_103","cardType":"WEAPON","controller":1,"entityId":24,"tag":"HEALTH","type":"entityTag","value":2,"zone":"PLAY"}
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
 {"amount":6,"attackerController":1,"attackerEntityId":10,"attackerIsMinion":true,"cardId":"HERO_08b","controller":2,"entityId":68,"isHero":true,"type":"damage"}
 {"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"DAMAGE","type":"entityTag","value":17,"zone":"PLAY"}
@@ -777,6 +778,7 @@
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"PLAY"}
 {"beingPlayed":true,"cardId":"EDR_454","cardType":"LOCATION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":33,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":21,"2":22},"hand":{"1":3,"2":7},"type":"counts"}
+{"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"HEALTH","type":"entityTag","value":2,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"EDR_454t","cardType":"MINION","controller":1,"creatorCardId":"EDR_454","creatorDbfId":114215,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":131,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"cardId":"CATA_111","controller":1,"entityId":132,"tag":"PREMIUM","type":"entityTag","value":1}
 {"beingPlayed":false,"cardId":"CATA_111","cardType":"MINION","controller":1,"creatorCardId":"EDR_454","creatorDbfId":114215,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":132,"from":"CREATED","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
@@ -789,6 +791,7 @@
 {"cardId":"CAP_107t","cardType":"MINION","controller":1,"entityId":101,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"PLAY"}
 {"cardId":"CAP_107","cardType":"MINION","controller":1,"entityId":105,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"PLAY"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"LOCATION_ACTION_COOLDOWN","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"DAMAGE","type":"entityTag","value":1,"zone":"PLAY"}
 {"attackerController":1,"attackerIsHero":true,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
 {"amount":3,"attackerController":1,"attackerEntityId":66,"attackerIsMinion":false,"cardId":"HERO_08b","controller":2,"entityId":68,"isHero":true,"type":"damage"}
 {"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"DAMAGE","type":"entityTag","value":20,"zone":"PLAY"}

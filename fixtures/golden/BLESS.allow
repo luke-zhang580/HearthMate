@@ -1,21 +1,13 @@
-# R25-07：13 份构筑合成输入逐条审阅；输入、事件、战绩不变。
-# counters-9855 / powerLog-5be7 / powerLog-ea46：只有 DAMAGE，没有 HEALTH，不能显示 0 血。
-removed:board.opp[*].atkHp
-removed:board.opp[*].health
-# effects-567d：脚本计数不代表使用次数；effects-f32d：真实 HAND→PLAY 初始开放，非重连快照。
-removed:effects.mine[*].uses
-added:effects.mine[*].cooldown
-# oppHand-913e / e549：实体 50 的原始 CARDTYPE=MINION，唯一对手在场随从 SRC1。
-changed:board
-# oracles-09a8 / 3061 / 47b6：独立数出对手 3、己方 2/1 次 PLAY，未知卡也有显式 SPELL 标签。
-changed:counters.oppSpellsPlayed
-changed:counters.oppSpellsThisTurn
-changed:counters.mySpellsPlayed
-changed:counters.mySpellsThisTurn
-changed:counterBadges
-removed:counterBadges[*].danger
-added:counterBadges[*]
-# powerLog-33d3 / secretsUi-7ed2 / zonePipeline-bef6：未知本方牌 DECK→HAND，无法维护精确组成。
-added:deck.modelTainted
-removed:deck.oddsColumn
-added:deckPanel.alerts[*]
+# R25-07：真实竞技场耐久与额外回合奥秘的独立输入审阅；输入与战绩不变。
+# real-arena-underground：原始 HEALTH=2 的实体 24/33 入场后补发；实体 33 DAMAGE=1。
+# 仅在旧事件下标 664/779/791 插入三条标签，其余 962 条事件及顺序强相等。
+raw power/real-arena-underground-2026-09-10/events.jsonl
+changed:effects.mine[*].atkDurability.raw
+added:effects.mine[*].durability
+added:effects.mine[*].uses
+# secretsUi-6adc：两次 PLAY 后 TURN=2、MAIN_START_TRIGGERS 且玩家未变，旧回合已结束。
+# 仅 SCH_706 possible true→false，按可能性排序；其余候选身份及内容不变。
+changed:secrets.candidates
+added+removed:secrets.candidates[*].conditional
+changed:secrets.possibleCount
+changed:oppPanel.secrets.possible.vars.x.raw
