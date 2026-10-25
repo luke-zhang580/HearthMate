@@ -197,8 +197,20 @@ pub fn run() {
     let restart_wait = restart_guard::wait_for_previous_instance();
     let argv: Vec<String> = std::env::args().collect();
     let smoke = smoke::is_smoke(&argv);
+    let smoke_result = smoke::parse_smoke_result_file(&argv);
     // 冒烟隔离 userData（CR-55，TS main.ts 的 smoke 段）：必须在日志初始化与任何读 userData 之前
-    let smoke_user_data = smoke.then(isolate_smoke_user_data).flatten();
+    let smoke_user_data = if smoke {
+        match isolate_smoke_user_data() {
+            Ok(data) => Some(data),
+            Err(error) => {
+                let detail = format!("user-data-isolation: {error}");
+                eprintln!("[smoke] {detail}");
+                std::process::exit(smoke::finish(smoke_result.as_deref(), false, Some(&detail)));
+            }
+        }
+    } else {
+        None
+    };
     let logger = logging::init_logging_once(Some(paths::early_logs_dir()));
     if logger.is_none() {
         eprintln!("[boot] 文件日志不可用，只有 stderr");
@@ -230,7 +242,6 @@ pub fn run() {
     // 宿主自发设置写（Twitch 落令牌，`context::write_host_settings`）的副作用执行器在命令面：根在任何写设置之前
     // 挂上（WP-2C W4 / P4-3：integrations 不再向上引用 ipc；进程级，重复注册是空操作）
     context::register_host_settings_effects(ipc::core::host_settings_effects);
-    let smoke_result = smoke::parse_smoke_result_file(&argv);
     // EN-06：冒烟判定要知道哪些窗口的页面真的跑到了 `renderer-ready`
     let smoke_probe = smoke::SmokeProbe::default();
 
@@ -358,21 +369,17 @@ fn suppress_critical_error_dialogs() {
 fn suppress_critical_error_dialogs() {}
 
 /// `--smoke`：在 `HEARTHMATE_SMOKE_USER_DATA`（缺省系统临时目录）下新建独占的临时 userData，
-/// 设为进程级覆盖。返回 `(临时目录, 父目录)` 供退出时删除；建不出来时退回真实 userData 并告警。
-fn isolate_smoke_user_data() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+/// 设为进程级覆盖。返回 `(临时目录, 父目录)` 供退出时删除；失败交给调用方在日志初始化前退出。
+fn isolate_smoke_user_data() -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
     let env = std::env::var("HEARTHMATE_SMOKE_USER_DATA").ok();
     let parent = smoke::smoke_user_data_parent(env.as_deref(), &std::env::temp_dir());
-    match smoke::create_smoke_user_data_dir(&parent) {
-        Ok(dir) => {
-            paths::set_user_data_override(dir.clone());
-            eprintln!("[smoke] userData 隔离到 {}", dir.display());
-            Some((dir, parent))
-        }
-        Err(e) => {
-            eprintln!("[smoke] 建临时 userData 失败（{}）：{e}", parent.display());
-            None
-        }
+    let dir = smoke::create_smoke_user_data_dir(&parent)?;
+    if !paths::set_user_data_override(dir.clone()) {
+        smoke::remove_smoke_user_data_dir(&dir, &parent);
+        return Err(std::io::Error::other("userData 覆盖已初始化"));
     }
+    eprintln!("[smoke] userData 隔离到 {}", dir.display());
+    Ok((dir, parent))
 }
 
 /// 原生错误框的标题（此时 i18n 还没加载，固定双语）。
