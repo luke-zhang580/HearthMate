@@ -217,6 +217,8 @@ pub struct DiagnosticsState {
     /// 状态流快照（审阅 A08，[`crate::state::FrameChannels::diagnostics`]）：各窗订阅的在途 / 确认账、
     /// 停写 / 待整份重发 / 降级，外加各窗跨订阅遗留字节。键是窗口 label，值全是计数与布尔，无隐私
     pub state_stream: Value,
+    /// 持久化队列的容量、积压、高水位与等待时间；只有计数，不含战绩或玩家信息。
+    pub persistence_queue: Value,
     /// 需要按原文替换的玩家名（本机 BattleTag 等）
     pub known_names: Vec<String>,
 }
@@ -232,13 +234,18 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
         "rendererLog": state.renderer_log,
         "arenaDeckFrameStats": state.arena_deck_frame_stats,
         "stateStream": state.state_stream,
+        "persistenceQueue": state.persistence_queue,
     });
     redact_state_value(raw, &state.known_names)
 }
 
 /// 采一份诊断快照（与 `get-state` 同口径）：数据面、引擎侧与状态流帧表锁外先采（S5：引擎只取引擎锁；
 /// 帧表锁不在 `Ctx` 锁内取），`HsVM` 在 `Ctx` 锁内组装。
-fn collect_state(ctx: &AppContext, iso: &str) -> Value {
+fn collect_state(
+    ctx: &AppContext,
+    iso: &str,
+    persister: Option<&crate::engine_persist::DrainPersister>,
+) -> Value {
     let engine = ctx.engine().snapshot();
     let data = crate::app::DataPlane::collect(ctx, &engine);
     // 限流闸与帧计数都住在上下文 / 存储里（C1-10），锁外先取好
@@ -257,6 +264,9 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
     );
     // 审阅 A08：状态流的在途 / 停写 / 遗留（帧表锁单独取、马上放）
     let state_stream = ctx.frame_channels().diagnostics();
+    let persistence_queue = persister
+        .and_then(|p| serde_json::to_value(p.stats()).ok())
+        .unwrap_or(Value::Null);
     let (streamer_mode, settings) = ctx.read_settings(|c| {
         (
             c.settings.flag("streamerMode"),
@@ -277,6 +287,7 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
             renderer_log,
             arena_deck_frame_stats,
             state_stream,
+            persistence_queue,
             known_names,
         }
     });
@@ -314,7 +325,8 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_core::ipc::Diagnost
     );
     let env = collect_environment(app, &iso);
     let environment = diagnostics_environment_text(&env);
-    let state = collect_state(&ctx, &iso);
+    let persister = app.try_state::<crate::engine_persist::DrainPersister>();
+    let state = collect_state(&ctx, &iso, persister.as_deref());
     match publish_diagnostics_dir(dest, &final_name, |temp| {
         write_diagnostics_payload(temp, &logs, &redacted, &environment, &state)
     }) {
@@ -679,6 +691,7 @@ mod tests {
                 } },
                 "orphaned": { "panel-deck": { "bytes": 4096, "degraded": false } },
             }),
+            persistence_queue: serde_json::json!({ "capacityMessages": 128, "queuedMessages": 3 }),
             known_names: vec!["LocalHero".to_string()],
         };
         let files = write_diagnostics_payload(
@@ -707,6 +720,7 @@ mod tests {
         }
         let v: serde_json::Value = serde_json::from_str(&text).expect("合法 JSON");
         let mem = &v["hs"]["memReader"];
+        assert_eq!(v["persistenceQueue"]["queuedMessages"], 3);
         assert_eq!(mem["hoverCardId"], "CORE_CS2_029");
         assert_eq!(
             mem["arenaDeckFrameStats"]["run:nonEmpty:DRAFT"]["frames"],
@@ -740,7 +754,8 @@ mod tests {
     fn collected_state_carries_state_stream_snapshot() {
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = crate::context::test_context(dir.path());
-        let empty = super::collect_state(&ctx, "T");
+        let empty = super::collect_state(&ctx, "T", None);
+        assert!(empty["persistenceQueue"].is_null());
         assert_eq!(
             empty["stateStream"],
             serde_json::json!({ "windows": {}, "orphaned": {} })
@@ -748,12 +763,42 @@ mod tests {
         let (overlay, _got) = crate::test_support::capture_channel();
         assert!(ctx.frame_channels().subscribe("overlay", overlay).is_none());
         assert!(ctx.frame_channels().stall("overlay", "渲染进程未响应"));
-        let v = super::collect_state(&ctx, "T");
+        let v = super::collect_state(&ctx, "T", None);
         let w = &v["stateStream"]["windows"]["overlay"];
         assert_eq!(w["stalled"], true, "{v}");
         assert_eq!(w["needResync"], true);
         assert_eq!(w["stalls"], 1);
         assert_eq!(w["inflightBytes"], 0);
+    }
+
+    #[test]
+    fn collected_state_reports_persistence_pressure_without_waiting_for_io() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let (entered, started) = std::sync::mpsc::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let persister = crate::engine_persist::DrainPersister::spawn(|_| false, |_| {}, |_| {})
+            .expect("持久化线程");
+        persister
+            .run_job(Box::new(move || {
+                entered.send(()).unwrap();
+                gate.recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                false
+            }))
+            .unwrap_or_else(|_| panic!("慢 IO"));
+        started
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        persister.send(Default::default()).expect("排队");
+        let pending = super::collect_state(&ctx, "T", Some(&persister));
+        release.send(()).unwrap();
+        assert!(persister.flush(std::time::Duration::from_secs(5)));
+        let queue = &pending["persistenceQueue"];
+        assert_eq!(queue["capacityMessages"], 128);
+        assert_eq!(queue["queuedMessages"], 1);
+        assert!(queue["queuedEstimatedBytes"].as_u64().unwrap() > 0);
+        assert_eq!(queue["closed"], false);
     }
 
     #[test]

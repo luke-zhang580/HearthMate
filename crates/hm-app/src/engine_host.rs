@@ -713,31 +713,37 @@ impl Actor {
         &mut self,
         target: Option<&crate::engine_persist::DrainPersister>,
     ) -> Vec<EngineDrain> {
-        let mut drains = std::mem::take(&mut self.pending_drains);
+        // 逐份等待入队：队列满时停在当前块，不把整个竞技场积压先复制到临时 Vec。
+        // 消费者的 after 只更新派生输入槽，不同步等待本 actor，因此背压没有回边。
+        let mut drains = Vec::new();
+        let mut enqueue = |drain| match target {
+            Some(target) => {
+                if let Err(drain) = target.send(drain) {
+                    drains.push(*drain);
+                }
+            }
+            None => drains.push(drain),
+        };
+        for drain in std::mem::take(&mut self.pending_drains) {
+            enqueue(drain);
+        }
         if let Some(engine) = &mut self.engine {
             let first = engine.drain();
             let mem = first.mem.clone();
-            drains.push(first);
+            enqueue(first);
             while engine.arena_backlog() > 0 {
                 let arena_events = engine.take_arena_chunk();
                 if arena_events.is_empty() {
                     break;
                 }
-                drains.push(EngineDrain {
+                enqueue(EngineDrain {
                     arena_events,
                     mem: mem.clone(),
                     ..EngineDrain::default()
                 });
             }
         }
-        if let Some(target) = target {
-            drains
-                .into_iter()
-                .filter_map(|drain| target.send(drain).err().map(|drain| *drain))
-                .collect()
-        } else {
-            drains
-        }
+        drains
     }
     async fn run(mut self, mut rx: mpsc::Receiver<Envelope>) {
         let mut publish_tick = tokio::time::interval(Duration::from_millis(80));

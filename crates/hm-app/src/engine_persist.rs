@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 use crate::engine::EngineDrain;
 
+mod queue;
+pub use queue::PersistQueueStats;
+
 // 持续追赶不能让 after/健康心跳一直等队列清空。小消息按数量分批，慢 IO 按广播去抖
 // 的 80 ms 时间窗分批；只在单件任务完成后检查，不中断落盘，也不改变 FIFO。
 const MAX_BATCH_MESSAGES: usize = 64;
@@ -58,7 +61,66 @@ enum DrainMsg {
 /// 单一持久化线程的句柄（`app.manage` 一份）。
 #[derive(Debug, Clone)]
 pub struct DrainPersister {
-    tx: mpsc::Sender<DrainMsg>,
+    tx: queue::Sender,
+}
+
+impl DrainMsg {
+    // 结构体本体 + JSON 载荷字节 + gzip 原始字节。仅遍历、不创建第二份 JSON 树或字符串。
+    // 不包含 allocator/容量余量，Job 的捕获对象也不可内省：这是观测值，不是内存硬闸。
+    fn estimated_bytes(&self) -> usize {
+        let mut size = PayloadSize(std::mem::size_of::<Self>());
+        match self {
+            Self::Deliver(drain) => {
+                // 不用 ..，新增产出字段时必须同时确定估算口径。
+                let EngineDrain {
+                    matches,
+                    arena_events,
+                    deck_blocks,
+                    memory_deck,
+                    skip_friendly_matches,
+                    mem,
+                    snippets,
+                } = drain.as_ref();
+                size.0 += std::mem::size_of::<EngineDrain>();
+                size.add_json(&(
+                    matches,
+                    arena_events,
+                    deck_blocks,
+                    memory_deck,
+                    skip_friendly_matches,
+                    mem,
+                ));
+                for snippet in snippets {
+                    size.0 = size.0.saturating_add(snippet.gz.len());
+                    size.add_json(&(&snippet.source_key, &snippet.meta));
+                }
+            }
+            Self::Job(job) => size.0 += std::mem::size_of_val(job.as_ref()),
+            Self::Flush(_) => {}
+        }
+        size.0
+    }
+}
+
+struct PayloadSize(usize);
+
+impl PayloadSize {
+    fn add_json(&mut self, value: &impl serde::Serialize) {
+        if let Err(error) = serde_json::to_writer(self, value) {
+            tracing::warn!("[drain] 载荷字节估算未完成：{error}");
+        }
+    }
+}
+
+impl std::io::Write for PayloadSize {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for DrainMsg {
@@ -96,7 +158,7 @@ impl DrainPersister {
         mut health: impl FnMut(PersistEvent<'_>) + Send + 'static,
         now: impl Fn() -> Instant + Send + 'static,
     ) -> Option<Self> {
-        let (tx, rx) = mpsc::channel::<DrainMsg>();
+        let (tx, rx) = queue::channel(queue::CAPACITY);
         std::thread::Builder::new()
             .name("engine-drain".to_string())
             .spawn(move || {
@@ -169,6 +231,7 @@ impl DrainPersister {
     }
 
     /// 入队一份。actor 在取走产出的同一次命令内调用，入队顺序等于取走顺序。
+    /// 128 格满时暂停生产线程，直至消费者取走一件；调用方不得持宿主 / 存储锁。
     ///
     /// 线程已退出时把原份退回（`Err`），调用方改为同步投递。
     pub fn send(&self, drain: EngineDrain) -> Result<(), Box<EngineDrain>> {
@@ -190,13 +253,27 @@ impl DrainPersister {
         })
     }
 
+    /// 观测积压与背压；只读计数，不等待落盘或引擎线程。
+    #[must_use]
+    pub fn stats(&self) -> PersistQueueStats {
+        self.tx.stats()
+    }
+
     /// 等此刻之前入队的全部投完（含 `after`）；超时返回 `false`。
+    /// 同一份时间预算覆盖等待队列空位与等待确认，慢盘时退出不会卡在入队阶段。
     pub fn flush(&self, timeout: Duration) -> bool {
+        let started = Instant::now();
         let (ack_tx, ack_rx) = mpsc::channel();
-        if self.tx.send(DrainMsg::Flush(ack_tx)).is_err() {
+        if self
+            .tx
+            .send_with_timeout(DrainMsg::Flush(ack_tx), Some(timeout))
+            .is_err()
+        {
             return false;
         }
-        ack_rx.recv_timeout(timeout).is_ok()
+        ack_rx
+            .recv_timeout(timeout.saturating_sub(started.elapsed()))
+            .is_ok()
     }
 }
 

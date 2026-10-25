@@ -159,7 +159,6 @@ fn watchdog_loop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 /// 在另一条线程上跑 `f`，最多等 `timeout_ms`；按时跑完返回 `true`（`f` panic 也算没跑完）。
-#[cfg(windows)]
 fn run_bounded(timeout_ms: u64, f: impl FnOnce() + Send + 'static) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -255,21 +254,32 @@ pub(crate) fn checkpoint_data<R: tauri::Runtime>(
         return;
     };
     ctx.with(|c| c.is_quitting = true);
-    // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）；写盘在 `Ctx` 锁外（C1-06）
-    ctx.flush_settings();
     // 退出中不补建任何窗口（AR-10）
     ctx.recovery().cancel_all();
-    // 接收端关闭后执行完已接受输入，最后一份 drain 入队，才可等持久化 FIFO 排空。
-    {
-        let _serial = ctx.persist_fallback();
-        if let Some(drains) = ctx.engine().stop(drain_timeout) {
-            crate::drain::deliver_fallback(&ctx, drains);
-        } else {
-            tracing::warn!("[shutdown] 引擎输入排空超时或线程不可用");
+    // 背压期间另一条生产线程可能正持 persist_fallback 等队列空位。
+    // 将整个检查点（包括这把串行闸和慢盘）纳入等待预算；超时后工作线程仍按原序
+    // 尽力收尾，调用方不会绕过它另做存储检查点，也不会无限卡住事件循环。
+    let handle = app.clone();
+    let timeout_ms = u64::try_from(drain_timeout.as_millis()).unwrap_or(u64::MAX);
+    if !run_bounded(timeout_ms, move || {
+        let Some(ctx) = handle.try_state::<crate::context::AppContext>() else {
+            return;
+        };
+        ctx.flush_settings();
+        // 接收端关闭并处理已接受输入，最后一份 drain 入队，才可等持久化 FIFO 排空。
+        {
+            let _serial = ctx.persist_fallback();
+            if let Some(drains) = ctx.engine().stop(drain_timeout) {
+                crate::drain::deliver_fallback(&ctx, drains);
+            } else {
+                tracing::warn!("[shutdown] 引擎输入排空超时或线程不可用");
+            }
         }
+        crate::drain::flush_drains(&handle, drain_timeout);
+        ctx.stores().shutdown();
+    }) {
+        tracing::warn!("[shutdown] 数据检查点在 {timeout_ms} ms 内未完成，后台仍在尝试收尾");
     }
-    crate::drain::flush_drains(app, drain_timeout);
-    ctx.stores().shutdown();
 }
 
 /// 关滚动日志文件（结算折叠计数、刷盘）。关闭后 `admit` 恒拒，所以只能是退出清理的最后一步。
@@ -291,6 +301,45 @@ mod tests {
         RESTART_WATCHDOG_CHECKPOINT_GRACE_MS, RESTART_WATCHDOG_FIRST_CHECK_MS,
         RESTART_WATCHDOG_RECHECK_MS,
     };
+
+    #[test]
+    fn checkpoint_budget_includes_a_producer_waiting_with_the_fallback_guard() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        use tauri::Manager as _;
+
+        let (app, _dir) = crate::test_support::mock_app_with_ctx(&[]);
+        app.state::<crate::context::AppContext>()
+            .engine()
+            .install(crate::test_support::test_engine());
+        let (entered, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let handle = app.handle().clone();
+        let producer = std::thread::spawn(move || {
+            let ctx = handle.state::<crate::context::AppContext>();
+            let _serial = ctx.persist_fallback();
+            entered.send(()).unwrap();
+            let _ = gate.recv_timeout(Duration::from_secs(5));
+        });
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        let before = Instant::now();
+        super::checkpoint_data(app.handle(), Duration::from_millis(20));
+        let elapsed = before.elapsed();
+        let _ = release.send(());
+        producer.join().unwrap();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "串行闸等待绕过了退出预算：{elapsed:?}"
+        );
+        // 释放生产者之后，后台检查点仍可排空；再次等候不需要跳过原串行边界。
+        super::checkpoint_data(app.handle(), Duration::from_secs(2));
+        assert_eq!(
+            app.state::<crate::context::AppContext>()
+                .engine()
+                .import_deck("AAEC"),
+            Some("unavailable".into())
+        );
+    }
 
     /// wp18 S-1：事件循环没进清理 → 看门狗自己落盘再重启；检查点进行中 → 宽限内复查、超宽限照样重启；
     /// 检查点之后的任何一步卡住（数据已落盘）或清理完了进程还在 → 直接重启。

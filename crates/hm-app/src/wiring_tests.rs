@@ -128,9 +128,18 @@ fn concurrent_drains_reach_the_persister_in_take_order() {
         let (release, gate) = mpsc::channel();
         if queued {
             let stores = ctx.stores();
+            let after_stores = ctx.stores();
+            let after_handle = app.handle().clone();
             let persister = crate::drain::DrainPersister::spawn(
                 move |drain| crate::drain::deliver_drain(&stores, drain),
-                |_| {},
+                move |_| {
+                    // 与生产 after 相同的回喂入口；队列满时 actor 正在等空位，
+                    // 这里必须只写派生输入槽，不能反向等待 actor。
+                    crate::drain::sync_session_rows(
+                        &after_handle.state::<AppContext>(),
+                        &after_stores,
+                    );
+                },
                 |_| {},
             )
             .expect("持久化线程");
@@ -162,6 +171,10 @@ fn concurrent_drains_reach_the_persister_in_take_order() {
                     ..Default::default()
                 })
                 .expect("清除前排队");
+            // 慢盘期间排满，随后清除命令会在 actor 投递已有产出时受到背压。
+            for _ in 1..persister.stats().capacity_messages {
+                persister.send(Default::default()).expect("填满队列");
+            }
             app.manage(persister);
         }
         let (done, result) = mpsc::channel();
@@ -178,7 +191,24 @@ fn concurrent_drains_reach_the_persister_in_take_order() {
                 ),
                 "不能绕过正在等待落盘的旧局提前完成清除"
             );
+            let persister = app.state::<crate::drain::DrainPersister>();
+            let pressure = persister.stats();
+            assert_eq!(pressure.queued_messages, pressure.capacity_messages);
+            assert_eq!(pressure.waiting_producers, 1);
+            assert!(pressure.backpressure_count > 0);
+            let handle = app.handle().clone();
+            let observed = within(Duration::from_secs(2), move || {
+                let ctx = handle.state::<AppContext>();
+                ctx.write_settings(&patch(serde_json::json!({"overlayOpacity": 0.7})))
+                    .expect("背压期间设置仍能落盘");
+                let state = crate::app::serial_frame(&ctx, false).frame.to_state_map();
+                state
+            });
             release.send(()).expect("放行");
+            assert_eq!(
+                observed.expect("快照与设置不应等满载 actor").0["settings"]["overlayOpacity"],
+                0.7
+            );
         }
         let out = result
             .recv_timeout(Duration::from_secs(10))
@@ -196,6 +226,14 @@ fn concurrent_drains_reach_the_persister_in_take_order() {
             Default::default(),
         );
         assert_eq!(backup.len() as i64, out.cleared);
+        if queued {
+            let persister = app.state::<crate::drain::DrainPersister>();
+            assert!(persister.flush(Duration::from_secs(5)));
+            let drained = persister.stats();
+            assert_eq!(drained.queued_messages, 0);
+            assert_eq!(drained.queued_estimated_bytes, 0);
+            assert_eq!(drained.message_high_water, drained.capacity_messages);
+        }
         ctx.engine().publish_pending();
         assert!(ctx.stores().match_snapshot().session.is_empty());
         assert_eq!(

@@ -453,7 +453,8 @@ pub struct AppContext {
     replay_gate: crate::replay_gate::MatchReplayGate,
     restore: Mutex<RestoreState>,
     /// 无持久化线程时，串行化「actor 取走 → 同步投递 / 清除 / 退出」。
-    /// actor 与持久化线程都不取此锁；正常队列只在短暂入队期间持有。
+    /// actor 与持久化线程都不取此锁；生产者等待队列空位时也会持有。
+    /// 退出检查点在独立线程等待它，整体由退出预算约束。
     persist_fallback: Mutex<()>,
 }
 
