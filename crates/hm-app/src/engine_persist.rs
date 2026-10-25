@@ -3,9 +3,14 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::engine::EngineDrain;
+
+// 持续追赶不能让 after/健康心跳一直等队列清空。小消息按数量分批，慢 IO 按广播去抖
+// 的 80 ms 时间窗分批；只在单件任务完成后检查，不中断落盘，也不改变 FIFO。
+const MAX_BATCH_MESSAGES: usize = 64;
+const MAX_BATCH_TIME: Duration = Duration::from_millis(80);
 
 /// 持久化线程报出来的健康事件（生产里接 [`crate::supervise::Supervisor`] → `hs.loopHealth`）。
 #[derive(Debug)]
@@ -70,15 +75,26 @@ impl DrainPersister {
     /// 起持久化线程。
     ///
     /// - `deliver`：投一份，返回是否有数据变化（生产里是 `drain::deliver_drain`）；
-    /// - `after`：一批消息投完（队列暂时空了，或遇到 Flush 屏障）调一次，参数是这批里有没有变化；
+    /// - `after`：一批消息投完（队列暂时空了、遇到 Flush，或达到 64 件 / 80 ms）调一次，
+    ///   参数是这批里有没有变化；单件慢任务仍须等它完成；
     /// - `health`：每批的健康事件（见 [`PersistEvent`]）。
     ///
     /// `deliver` / `after` 的 panic 被接住。线程起不来时返回 `None`，
     /// 调用方退回同步投递。
     pub fn spawn(
+        deliver: impl FnMut(&EngineDrain) -> bool + Send + 'static,
+        after: impl FnMut(bool) + Send + 'static,
+        health: impl FnMut(PersistEvent<'_>) + Send + 'static,
+    ) -> Option<Self> {
+        Self::spawn_with_clock(deliver, after, health, Instant::now)
+    }
+
+    // 注入单调时钟，让批次耗时边界可在实际 worker 上验证，不依赖机器速度或 sleep。
+    fn spawn_with_clock(
         mut deliver: impl FnMut(&EngineDrain) -> bool + Send + 'static,
         mut after: impl FnMut(bool) + Send + 'static,
         mut health: impl FnMut(PersistEvent<'_>) + Send + 'static,
+        now: impl Fn() -> Instant + Send + 'static,
     ) -> Option<Self> {
         let (tx, rx) = mpsc::channel::<DrainMsg>();
         std::thread::Builder::new()
@@ -86,9 +102,11 @@ impl DrainPersister {
             .spawn(move || {
                 let mut changed = false;
                 while let Ok(first) = rx.recv() {
+                    let started = now();
+                    let mut processed = 0;
                     let mut ack = None;
                     let mut next = Some(first);
-                    // 一次把已到的消息都投完，再做一次 after（广播本身有 80 ms 去抖）
+                    // 不提前取下一件：达到批次边界时，余下消息（含 Flush）仍在原 FIFO。
                     while let Some(msg) = next.take() {
                         match msg {
                             DrainMsg::Deliver(d) => {
@@ -122,6 +140,12 @@ impl DrainPersister {
                                     });
                                 }
                             },
+                        }
+                        processed += 1;
+                        if processed >= MAX_BATCH_MESSAGES
+                            || now().duration_since(started) >= MAX_BATCH_TIME
+                        {
+                            break;
                         }
                         next = rx.try_recv().ok();
                     }
@@ -179,8 +203,190 @@ impl DrainPersister {
 #[cfg(test)]
 mod tests {
     use super::{DrainMsg, DrainPersister};
-    use std::sync::mpsc;
-    use std::time::Duration;
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// 连续有消息时也要发布已完成的变化；用后续阻塞任务证实 after 已先发生，
+    /// 不靠 sleep 或消费者恰好追上生产者。混排 drain/job 同时核对 FIFO 和变化累积。
+    #[test]
+    fn busy_queue_publishes_completed_changes_before_later_work() {
+        let (first_started, first_entered) = mpsc::channel();
+        let (release_first, first_release) = mpsc::channel();
+        let (later_started, later_entered) = mpsc::channel();
+        let (release_later, later_release) = mpsc::channel();
+        let (after_done, afters) = mpsc::channel();
+        let (healthy, health) = mpsc::channel();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let delivered = Arc::clone(&order);
+        let published = Arc::clone(&order);
+        let start = Instant::now();
+        let persister = DrainPersister::spawn_with_clock(
+            move |_| {
+                first_started.send(()).unwrap();
+                first_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                delivered.lock().unwrap().push(0);
+                false
+            },
+            move |changed| {
+                let _ = after_done.send((published.lock().unwrap().clone(), changed));
+            },
+            move |event| {
+                if matches!(event, super::PersistEvent::BatchDone) {
+                    let _ = healthy.send(());
+                }
+            },
+            move || start,
+        )
+        .expect("持久化线程");
+        persister.send(Default::default()).unwrap();
+        first_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        for n in 1..64 {
+            let order = Arc::clone(&order);
+            persister
+                .run_job(Box::new(move || {
+                    order.lock().unwrap().push(n);
+                    n == 63
+                }))
+                .unwrap_or_else(|_| panic!("排入积压任务"));
+        }
+        let later_order = Arc::clone(&order);
+        persister
+            .run_job(Box::new(move || {
+                later_started.send(()).unwrap();
+                later_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                later_order.lock().unwrap().push(64);
+                false
+            }))
+            .unwrap_or_else(|_| panic!("排入后续阻塞任务"));
+        release_first.send(()).unwrap();
+        later_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let published = afters.try_recv();
+        let heartbeat = health.try_recv();
+        release_later.send(()).unwrap();
+        assert!(persister.flush(Duration::from_secs(5)));
+        assert_eq!(
+            published.ok(),
+            Some(((0..64).collect(), true)),
+            "后续任务仍阻塞时，前 64 件已完成的变化必须发布"
+        );
+        assert!(heartbeat.is_ok(), "积压期间仍应报告批次完成");
+        assert_eq!(*order.lock().unwrap(), (0..=64).collect::<Vec<_>>());
+        assert!(afters.try_iter().all(|(_, changed)| !changed), "变化不串批");
+    }
+
+    /// 不足 64 件但 IO 已耗尽时间窗时也必须收尾；第二批从新的起点计时，
+    /// 前一批的 changed 不泄漏。时钟由任务推进，精确覆盖 79/80 ms 边界。
+    #[test]
+    fn slow_queue_publishes_at_time_boundary_and_resets_each_batch() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+        let ticks = Arc::new(AtomicU64::new(0));
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let (first_started, first_entered) = mpsc::channel();
+        let (release_first, first_release) = mpsc::channel();
+        let (later_started, later_entered) = mpsc::channel();
+        let (release_later, later_release) = mpsc::channel();
+        let (after_done, afters) = mpsc::channel();
+        let published = Arc::clone(&delivered);
+        let clock = Arc::clone(&ticks);
+        let start = Instant::now();
+        let persister = DrainPersister::spawn_with_clock(
+            |_| false,
+            move |changed| {
+                let _ = after_done.send((published.load(Ordering::SeqCst), changed));
+            },
+            |_| {},
+            move || start + Duration::from_millis(clock.load(Ordering::SeqCst)),
+        )
+        .expect("持久化线程");
+        persister
+            .run_job(Box::new(move || {
+                first_started.send(()).unwrap();
+                first_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                false
+            }))
+            .unwrap_or_else(|_| panic!("暂停消费以排好任务"));
+        first_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        for (n, elapsed) in [79, 80, 159, 160].into_iter().enumerate() {
+            let ticks = Arc::clone(&ticks);
+            let delivered = Arc::clone(&delivered);
+            persister
+                .run_job(Box::new(move || {
+                    delivered.fetch_add(1, Ordering::SeqCst);
+                    ticks.store(elapsed, Ordering::SeqCst);
+                    n == 0
+                }))
+                .unwrap_or_else(|_| panic!("排入慢任务"));
+        }
+        persister
+            .run_job(Box::new(move || {
+                later_started.send(()).unwrap();
+                later_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                false
+            }))
+            .unwrap_or_else(|_| panic!("排入后续阻塞任务"));
+        release_first.send(()).unwrap();
+        later_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let published = afters.try_iter().collect::<Vec<_>>();
+        release_later.send(()).unwrap();
+        assert!(persister.flush(Duration::from_secs(5)));
+        assert_eq!(published, vec![(2, true), (4, false)]);
+    }
+
+    /// Flush 恰好排在满批之后时，前一批 after 未完成也不能先确认；
+    /// after 完成后应确认屏障，仍不等待屏障后面的阻塞任务。
+    #[test]
+    fn flush_at_batch_boundary_waits_for_publication_but_not_later_work() {
+        let (first_started, first_entered) = mpsc::channel();
+        let (release_first, first_release) = mpsc::channel();
+        let (after_started, after_entered) = mpsc::channel();
+        let (release_after, after_release) = mpsc::channel();
+        let (later_started, later_entered) = mpsc::channel();
+        let (release_later, later_release) = mpsc::channel();
+        let start = Instant::now();
+        let persister = DrainPersister::spawn_with_clock(
+            move |_| {
+                first_started.send(()).unwrap();
+                first_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                true
+            },
+            move |changed| {
+                if changed {
+                    after_started.send(()).unwrap();
+                    after_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+            },
+            |_| {},
+            move || start,
+        )
+        .expect("持久化线程");
+        persister.send(Default::default()).unwrap();
+        first_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        for _ in 1..64 {
+            persister
+                .run_job(Box::new(|| false))
+                .unwrap_or_else(|_| panic!("排满一批"));
+        }
+        let (ack, barrier) = mpsc::channel();
+        persister.tx.send(DrainMsg::Flush(ack)).unwrap();
+        persister
+            .run_job(Box::new(move || {
+                later_started.send(()).unwrap();
+                later_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                false
+            }))
+            .unwrap_or_else(|_| panic!("排入后序任务"));
+        release_first.send(()).unwrap();
+        after_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let premature = barrier.try_recv();
+        release_after.send(()).unwrap();
+        later_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let flushed = barrier.try_recv();
+        release_later.send(()).unwrap();
+        assert!(persister.flush(Duration::from_secs(5)));
+        assert!(matches!(premature, Err(mpsc::TryRecvError::Empty)));
+        assert!(flushed.is_ok(), "满批后的屏障不应等待后序任务");
+    }
 
     /// 前序任务、屏障、后序阻塞任务都已入队时，屏障应在后序任务释放前确认，
     /// 并且前序变化已经经过 after。通道确定顺序，不依赖线程调度或 sleep。
