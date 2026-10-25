@@ -790,13 +790,15 @@ fn rule_ids_do_not_absorb_differently_named_prefix_variants() {
     );
 }
 
-/// 反证：护栏 (a) 对 IR-A2-01 修前的表形（生成池只登记剥前缀的 `EDR_001`，内容是呓语魔橱的
-/// 法师法术）必须报红；复刻标注造成的名字差（`[CORE 2024] Cheat Death`）不报。
+/// 独立核心卡已由共享 id 归一入口保护；护栏仍须拒绝尚未登记的异名别名碰撞。
+/// 复刻标注造成的名字差（`[CORE 2024] Cheat Death`）不报。
 #[test]
-fn prefix_collision_guard_rejects_the_pre_fix_edr_001_shape() {
+fn prefix_collision_guard_preserves_independent_cards_and_rejects_unknown_aliases() {
     let names: std::collections::HashMap<String, String> = [
         ("EDR_001", "Hopeful Dryad"),
         ("CORE_EDR_001", "Babbling Bookcase"),
+        ("TEST_001", "Original Card"),
+        ("CORE_TEST_001", "Independent Card"),
         ("LOOT_204", "Cheat Death"),
         ("CORE_LOOT_204", "[CORE 2024] Cheat Death"),
     ]
@@ -808,16 +810,24 @@ fn prefix_collision_guard_rejects_the_pre_fix_edr_001_shape() {
         exact_first,
         keys: keys.iter().map(|k| (*k).to_owned()).collect(),
     };
-    // 修前：只有 EDR_001 一条（精确查 CORE_EDR_001 落空 → 剥前缀命中树妖那条）
+    // 独立核心卡不再剥前缀，无论表是否先查精确 id，都不会命中树妖。
+    for exact_first in [true, false] {
+        assert!(prefix_collisions(&[table(&["EDR_001"], exact_first)], &names).is_empty());
+        assert!(
+            prefix_collisions(&[table(&["EDR_001", "CORE_EDR_001"], exact_first)], &names)
+                .is_empty()
+        );
+    }
+    // 未登记的异名变体仍会剥前缀；缺少精确条目必须报红。
     assert_eq!(
-        prefix_collisions(&[table(&["EDR_001"], true)], &names).len(),
+        prefix_collisions(&[table(&["TEST_001"], true)], &names).len(),
         1
     );
     // 修后：两条各按精确 id 登记
-    assert!(prefix_collisions(&[table(&["EDR_001", "CORE_EDR_001"], true)], &names).is_empty());
+    assert!(prefix_collisions(&[table(&["TEST_001", "CORE_TEST_001"], true)], &names).is_empty());
     // 只剥前缀的表里，两条同登也救不回来（CORE_ 那条永远查不到）
     assert_eq!(
-        prefix_collisions(&[table(&["EDR_001", "CORE_EDR_001"], false)], &names).len(),
+        prefix_collisions(&[table(&["TEST_001", "CORE_TEST_001"], false)], &names).len(),
         1
     );
     // 复刻标注不算改名

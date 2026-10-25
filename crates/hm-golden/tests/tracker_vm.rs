@@ -579,6 +579,8 @@ fn tracker_vm_matches_golden() {
     );
 
     let bless = bless_requested();
+    // 失败时可把实际值导出到忽略目录逐路径审阅；仍按原金标判失败，且不改金标。
+    let actuals_dir = std::env::var_os("HM_GOLDEN_ACTUALS_DIR").map(PathBuf::from);
     let mut total = 0usize;
     let mut passed = 0usize;
     let mut rewritten: Vec<String> = Vec::new();
@@ -661,7 +663,25 @@ fn tracker_vm_matches_golden() {
         }
         match mismatch {
             None => passed += 1,
-            Some(path) => failures.push((name, path)),
+            Some(path) => {
+                if let Some(root) = &actuals_dir {
+                    let dest = root.join(&name);
+                    std::fs::create_dir_all(&dest).expect("创建金标差异诊断目录");
+                    std::fs::write(
+                        dest.join("vm.json"),
+                        hm_golden::canonical_json_file(&actual),
+                    )
+                    .expect("导出实际 VM");
+                    if meta.records {
+                        std::fs::write(
+                            dest.join("records.json"),
+                            hm_golden::canonical_json_file(&records_value(&records)),
+                        )
+                        .expect("导出实际战绩");
+                    }
+                }
+                failures.push((name, path));
+            }
         }
     }
 
