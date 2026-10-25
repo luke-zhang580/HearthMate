@@ -307,20 +307,31 @@ fn walk_tree(
     copied: &mut Vec<String>,
 ) -> Result<(), FsError> {
     let src = user_data_rel(user_data, rel)?;
-    let Ok(meta) = fs::metadata(&src) else {
-        return Ok(()); // 缺目录跳过
+    let metadata = fs::metadata(&src);
+    #[cfg(test)]
+    let metadata = tree_tests::metadata_result(rel, metadata);
+    let meta = match metadata {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(FsError::io("metadata", &src, error)),
     };
     if meta.is_dir() {
         let dest = user_data_rel(dest_dir, rel)?;
         fs::create_dir_all(&dest).map_err(|e| FsError::io("mkdir", &dest, e))?;
         let entries = fs::read_dir(&src).map_err(|e| FsError::io("readdir", &src, e))?;
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().to_str().map(str::to_string))
-            .filter(|n| n != "." && n != "..")
+        #[cfg(test)]
+        let entries = entries.map(|entry| tree_tests::entry_result(rel, entry));
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| FsError::io("readdir", &src, e))?;
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
             // 原子写的临时文件（`.<名>.<pid>.<hex>.tmp`）：写到一半的片段 / 底图不进包（审阅 A03）
-            .filter(|n| !(n.starts_with('.') && n.ends_with(".tmp")))
-            .collect();
+            if name != "." && name != ".." && !(name.starts_with('.') && name.ends_with(".tmp")) {
+                names.push(name);
+            }
+        }
         names.sort();
         for name in names {
             walk_tree(&format!("{rel}/{name}"), user_data, dest_dir, copied)?;
@@ -334,11 +345,16 @@ fn walk_tree(
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
     }
+    #[cfg(test)]
+    tree_tests::before_copy(rel, &src, &dest);
     match fs::copy(&src, &dest) {
         Ok(_) => {}
         // 列目录之后、复制之前文件没了（回放片段的原子写临时文件改名走、保留上限淘汰旧片段，
-        // 都不持任何备份能等的锁）：与「缺文件跳过」同口径，不让整次备份失败（审阅 A03）
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        // 都不持任何备份能等的锁）。NotFound 也可能指复制目标，只有确认来源已不存在才跳过；
+        // 无法确认（包括元数据读取失败）时仍报告复制失败，不能发布漏项的成功包。
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !src.try_exists().unwrap_or(true) => {
+            return Ok(());
+        }
         Err(e) => return Err(FsError::io("copy", &src, e)),
     }
     // 回放按修改时间淘汰；Linux 的 copy 不保留它，备份/恢复不能重排旧片段。
@@ -587,6 +603,10 @@ pub fn list_corrupt_backups_from(names: &[String]) -> Vec<CorruptBackupGroup> {
     groups.sort_by(|a, b| a.target.cmp(&b.target));
     groups
 }
+
+#[cfg(test)]
+#[path = "backup_tree_tests.rs"]
+mod tree_tests;
 
 #[cfg(test)]
 mod tests {
