@@ -70,7 +70,7 @@ impl DrainPersister {
     /// 起持久化线程。
     ///
     /// - `deliver`：投一份，返回是否有数据变化（生产里是 `drain::deliver_drain`）；
-    /// - `after`：一批消息投完（队列暂时空了）调一次，参数是这批里有没有变化；
+    /// - `after`：一批消息投完（队列暂时空了，或遇到 Flush 屏障）调一次，参数是这批里有没有变化；
     /// - `health`：每批的健康事件（见 [`PersistEvent`]）。
     ///
     /// `deliver` / `after` 的 panic 被接住。线程起不来时返回 `None`，
@@ -85,8 +85,8 @@ impl DrainPersister {
             .name("engine-drain".to_string())
             .spawn(move || {
                 let mut changed = false;
-                let mut acks: Vec<mpsc::Sender<()>> = Vec::new();
                 while let Ok(first) = rx.recv() {
+                    let mut ack = None;
                     let mut next = Some(first);
                     // 一次把已到的消息都投完，再做一次 after（广播本身有 80 ms 去抖）
                     while let Some(msg) = next.take() {
@@ -105,7 +105,12 @@ impl DrainPersister {
                                     }
                                 }
                             }
-                            DrainMsg::Flush(ack) => acks.push(ack),
+                            DrainMsg::Flush(sender) => {
+                                // 屏障仅覆盖此前工作。先提交这一批的 after 并确认，
+                                // 后续消息留在队列里，不能延长本次 Flush 的等待。
+                                ack = Some(sender);
+                                break;
+                            }
                             DrainMsg::Job(job) => match catch_unwind(AssertUnwindSafe(job)) {
                                 Ok(c) => changed |= c,
                                 Err(payload) => {
@@ -129,7 +134,7 @@ impl DrainPersister {
                             matches: 0,
                         }),
                     }
-                    for ack in acks.drain(..) {
+                    if let Some(ack) = ack {
                         let _ = ack.send(());
                     }
                 }
@@ -168,5 +173,57 @@ impl DrainPersister {
             return false;
         }
         ack_rx.recv_timeout(timeout).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DrainMsg, DrainPersister};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// 前序任务、屏障、后序阻塞任务都已入队时，屏障应在后序任务释放前确认，
+    /// 并且前序变化已经经过 after。通道确定顺序，不依赖线程调度或 sleep。
+    #[test]
+    fn flush_finishes_its_after_before_later_blocked_work() {
+        let (first_started, first_entered) = mpsc::channel();
+        let (release_first, first_release) = mpsc::channel();
+        let (later_started, later_entered) = mpsc::channel();
+        let (release_later, later_release) = mpsc::channel();
+        let (after_done, afters) = mpsc::channel();
+        let persister = DrainPersister::spawn(
+            |_| false,
+            move |changed| {
+                let _ = after_done.send(changed);
+            },
+            |_| {},
+        )
+        .expect("持久化线程");
+        persister
+            .run_job(Box::new(move || {
+                first_started.send(()).unwrap();
+                first_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                true
+            }))
+            .unwrap_or_else(|_| panic!("排入前序任务"));
+        first_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (ack, barrier) = mpsc::channel();
+        persister.tx.send(DrainMsg::Flush(ack)).unwrap();
+        persister
+            .run_job(Box::new(move || {
+                later_started.send(()).unwrap();
+                later_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                false
+            }))
+            .unwrap_or_else(|_| panic!("排入后序任务"));
+        release_first.send(()).unwrap();
+        later_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        // 先保存断言结果并释放后序任务，失败时也不遗留阻塞线程。
+        let flushed = barrier.try_recv();
+        let changed = afters.try_recv();
+        release_later.send(()).unwrap();
+        assert!(flushed.is_ok(), "屏障不应等待后序任务");
+        assert_eq!(changed.ok(), Some(true), "确认前必须完成前序 after");
+        assert!(persister.flush(Duration::from_secs(5)));
     }
 }
