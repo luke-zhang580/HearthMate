@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hm_contract::ipc::{ArenaRecordTone, ArenaRefCard, ArenaRunRow, ArenaRunSideboardRow};
+use hm_contract::ipc::{ArenaRecordTone, ArenaRefCard, ArenaRunSideboardRow};
 use hm_contract::types::{
     ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaSeasonVM,
     ArenaStatContext, ArenaStatsMode, ArenaWrKind, CloudArenaClassRow, CloudArenaClassesVM, WrTone,
@@ -39,8 +39,8 @@ use crate::components::{card_art_tile_css, card_art_tile_urls};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
 
-/// 竞技场轮次行（`get-arena-runs` 的元素；TS 渲染层的 `ArenaRunVM` 就是契约 `ArenaRunRow` 的别名）。
-type ArenaRunVM = ArenaRunRow;
+/// `get-arena-runs` 的显示投影；宿主归并轮次用的中间字段不参与页面比较与重建。
+type ArenaRunVM = crate::app::MainArenaRun;
 
 /// 列表默认只渲染前 N 轮（与 `arenaPickScore.ARENA_LIST_LIMIT` 同口径）。
 const ARENA_LIST_LIMIT: usize = 50;

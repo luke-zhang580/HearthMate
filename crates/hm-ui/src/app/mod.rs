@@ -34,8 +34,8 @@ pub(crate) use shell::{activate, deep_link};
 #[cfg(test)]
 pub use frame::MainSideboard;
 pub use frame::{
-    MainCard, MainCardsDb, MainDeck, MainGame, MainHs, MainMatchSummary, MainOpp, MainSettings,
-    MainState, MainStatus,
+    MainArenaRun, MainCard, MainCardsDb, MainDeck, MainGame, MainHs, MainMatchSummary, MainOpp,
+    MainSettings, MainState, MainStatus,
 };
 pub use shell::MainApp;
 

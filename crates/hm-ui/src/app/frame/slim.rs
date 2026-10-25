@@ -22,6 +22,61 @@ use hm_contract::types::{
 };
 use serde::Deserialize;
 
+/// 竞技场列表只保留显示字段；轮次归并键、原始牌集和卡组码仍由宿主持有。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainArenaRun {
+    pub id: String,
+    pub start_ts: i64,
+    pub hero_card_id: Option<String>,
+    pub hero_name: Option<String>,
+    pub picks: Vec<hm_contract::types::ArenaOfferCard>,
+    pub redrafting: Option<bool>,
+    pub mode: Option<hm_contract::types::ArenaMode>,
+    pub done: Option<bool>,
+    pub wins: i64,
+    pub losses: i64,
+    pub score: Option<f64>,
+    pub stats_mode: Option<hm_contract::types::ArenaStatsMode>,
+    pub ref_cards: Option<Vec<hm_contract::ipc::ArenaRefCard>>,
+    pub sideboards: Option<Vec<hm_contract::ipc::ArenaRunSideboardRow>>,
+    pub offer: Option<hm_contract::types::ArenaOfferVM>,
+    pub tone: Option<hm_contract::ipc::ArenaRecordTone>,
+    pub curve: Option<Vec<i64>>,
+    pub display_count: Option<i64>,
+    pub ref_klass: Option<String>,
+    pub high_win_rank: Option<i64>,
+}
+
+#[cfg(test)]
+impl From<hm_contract::ipc::ArenaRunRow> for MainArenaRun {
+    fn from(r: hm_contract::ipc::ArenaRunRow) -> Self {
+        Self {
+            id: r.id,
+            start_ts: r.start_ts,
+            hero_card_id: r.hero_card_id,
+            hero_name: r.hero_name,
+            picks: r.picks,
+            redrafting: r.redrafting,
+            mode: r.mode,
+            done: r.done,
+            wins: r.wins,
+            losses: r.losses,
+            score: r.score,
+            stats_mode: r.stats_mode,
+            ref_cards: r.ref_cards,
+            sideboards: r.sideboards,
+            offer: r.offer,
+            tone: r.tone,
+            curve: r.curve,
+            display_count: r.display_count,
+            ref_klass: r.ref_klass,
+            high_win_rank: r.high_win_rank,
+        }
+    }
+}
+
 /// 侧栏只读取宿主判定的档位与胶囊文案；原始健康行和分组已由宿主派生为状态页 VM。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]

@@ -175,6 +175,7 @@ mod tests {
     use crate::value_de::parity::{check_frame_with, sample};
     use crate::value_de::ObjDe;
     use serde::de::DeserializeOwned;
+    use serde::Deserialize;
     use serde_json::{json, Map};
 
     /// hm-app 的完整出厂设置夹具（TS `defaultSettings('en-US')` 的产物）。
@@ -484,6 +485,30 @@ mod tests {
             "sideboards": [], "tone": "ok", "curve": [1, 2], "displayCount": 3,
             "refKlass": "MAGE", "highWinRank": 0
         });
+        let full = hm_contract::ipc::ArenaRunRow::deserialize(&run).expect("宿主轮次契约");
+        let projected = crate::app::MainArenaRun::from(full);
+        assert_eq!(
+            crate::tree_de::arena_run(&run).expect("轮次显示投影"),
+            projected
+        );
+        // 后台归并轮次、补充牌集不会改变显示投影，也就不会仅因此重建轮次行。
+        let mut host_only = run.clone();
+        for field in [
+            "runKey",
+            "runKeyAliases",
+            "deck",
+            "redrafted",
+            "deckCodes",
+            "format",
+            "statsContext",
+        ] {
+            host_only[field] = json!({"hostOnly": true});
+        }
+        assert!(hm_contract::ipc::ArenaRunRow::deserialize(&host_only).is_err());
+        assert_eq!(
+            crate::tree_de::arena_run(&host_only).expect("忽略未读字段"),
+            projected
+        );
         check_keys(&run, crate::tree_de::arena_run, true, "竞技场轮次");
         for v in [
             json!([run]),

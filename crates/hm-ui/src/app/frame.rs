@@ -57,8 +57,8 @@ use crate::state::Frame;
 mod slim;
 
 pub use slim::{
-    MainCard, MainCardsDb, MainCloud, MainDeck, MainGame, MainHs, MainMatchSummary, MainOpp,
-    MainSettings, MainStatus,
+    MainArenaRun, MainCard, MainCardsDb, MainCloud, MainDeck, MainGame, MainHs, MainMatchSummary,
+    MainOpp, MainSettings, MainStatus,
 };
 #[cfg(test)]
 pub use slim::{MainHealth, MainSideboard};

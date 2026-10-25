@@ -1,7 +1,8 @@
 //! 大型 IPC 对象直接读字段，避免为已有 Value 树再生成一套多字段 Visitor。
 
+use crate::app::MainArenaRun;
 use crate::app::MainMatchSummary as MatchSummary;
-use hm_contract::ipc::{ArchetypeRefreshReport, ArenaRunRow};
+use hm_contract::ipc::ArchetypeRefreshReport;
 use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
@@ -84,32 +85,25 @@ pub(crate) fn archetype_report(v: &Value) -> Result<ArchetypeRefreshReport, Erro
     Ok(out)
 }
 
-pub(crate) fn arena_runs(v: &Value) -> Result<Vec<ArenaRunRow>, Error> {
+pub(crate) fn arena_runs(v: &Value) -> Result<Vec<MainArenaRun>, Error> {
     seq_with(v, arena_run)
 }
 
-pub(crate) fn arena_run(v: &Value) -> Result<ArenaRunRow, Error> {
-    let f = Fields::of(v, "ArenaRunRow")?;
-    let out = ArenaRunRow {
+pub(crate) fn arena_run(v: &Value) -> Result<MainArenaRun, Error> {
+    let f = Fields::of(v, "MainArenaRun")?;
+    let out = MainArenaRun {
         id: f.req("id")?,
-        run_key: f.opt("runKey")?,
-        run_key_aliases: f.opt("runKeyAliases")?,
         start_ts: f.req("startTs")?,
         hero_card_id: f.opt("heroCardId")?,
         hero_name: f.opt("heroName")?,
         picks: f.req_with("picks", super::cards::arena_offer_cards)?,
-        deck: f.opt("deck")?,
         redrafting: f.opt("redrafting")?,
-        redrafted: f.opt("redrafted")?,
-        deck_codes: f.opt("deckCodes")?,
         mode: f.opt("mode")?,
         done: f.opt("done")?,
         wins: f.req("wins")?,
         losses: f.req("losses")?,
-        format: f.req("format")?,
         score: f.opt("score")?,
         stats_mode: f.opt("statsMode")?,
-        stats_context: f.opt("statsContext")?,
         ref_cards: f.opt("refCards")?,
         sideboards: f.opt("sideboards")?,
         offer: f.opt_with("offer", super::cards::arena_offer)?,
