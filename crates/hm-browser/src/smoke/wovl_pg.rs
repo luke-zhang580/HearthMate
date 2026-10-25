@@ -3,6 +3,7 @@
 //!
 //! - W-29（P-G27，hm-ui `overlay/tip.rs` 的 `hidden_unless_truncated` / `stash_native_title` / `hide_tip`）：卡名
 //!   `data-tip-overflow` 只在被省略号截断时出 tip；悬停期间摘掉原生 `title`，移开装回；普通 `data-tip` 照常出；
+//!   双方底部计数徽章只出一份 `#hm-tip`，不再叠加 `#card-pop` 文字浮窗；
 //! - W-30（P-G25，hm-ui `overlay/phase.rs` 的 `locked_just_now` → `tools::collapse_floating_pops`、`overlay/hotkey.rs`
 //!   的 toggle-lock → `CollapsePops`）：锁上那一帧收起图例 / 工具弹层 / 钉住的大图 / 自绘 tip `#hm-tip`；锁定热键当场
 //!   收起钉住的大图与自绘 tip；未翻转的帧不收（大图、tip 各一条反例）。
@@ -201,7 +202,8 @@ impl Smoke {
     /// A10-W-29（台账 §3.3 P-G27，TS cardRowTipDom:23；hm-ui `overlay/tip.rs`）：推帧把主牌库两行改成短名「火球术」与
     /// 长名 → 真鼠标悬停短名 600 ms：`#hm-tip` 不出、该 `.name` 的 `title` 被摘掉，移开后 `title` 装回原名；长名（先断言
     /// `scrollWidth > clientWidth`，否则判场景不成立）悬停出 tip、文本含完整卡名，移开 tip 收起、`title` 装回；对照：
-    /// 没挂 `data-tip-overflow` 的工具条按钮 `#deck-tool-adjust` 照常出 tip、文本即其 `data-tip`。
+    /// 没挂 `data-tip-overflow` 的工具条按钮 `#deck-tool-adjust` 照常出 tip、文本即其 `data-tip`；双方底部疲劳徽章
+    /// 只出 `#hm-tip`，不同时打开 `#card-pop`，且移开后收起提示并装回原生 `title`。
     pub(in crate::smoke) async fn w29(&self) -> R<Outcome> {
         let init = vec![PG_JS.to_owned()];
         let res = self
@@ -245,6 +247,31 @@ impl Smoke {
                     ctrl.set("left", leave_step(tab, &blank, probe).await?);
                 }
                 out.set("ctrl", ctrl);
+                // 底部计数说明只能出现一份：真实 mouseenter 不得再打开 #card-pop 文字模式。
+                tab.eval(
+                    r#"window.__hmPush(s => ({ ...s, counterBadges: ['mine', 'opp'].map(side => ({
+                  id: 'fatigue', side, tone: 'resource', label: { raw: '疲劳' }, text: { raw: '1' },
+                  tip: { raw: '疲劳 · 1 下次疲劳伤害（牌库抽空后逐次递增）' }, visible: true
+                })) }))"#,
+                )
+                .await?;
+                raf_settle(tab, STEP_MS).await?;
+                let mut badges = Vec::new();
+                for side in ["deck", "opp"] {
+                    leave_step(tab, &blank, "window.__pgTip()").await?;
+                    let probe =
+                        format!("window.__pgAt('#{side}-counters [data-counter=\"fatigue\"]')");
+                    let before = tab.eval(&probe).await?;
+                    let mut step = jobj! { "side" => side, "before" => &before };
+                    if before.get("hit").truthy() {
+                        step.set("hover", hover_step(tab, &before, &probe, true).await?);
+                        sleep(HOVER_MS).await;
+                        step.set("pops", tab.eval("window.__pgPops()").await?);
+                        step.set("left", leave_step(tab, &blank, &probe).await?);
+                    }
+                    badges.push(step);
+                }
+                out.set("badges", J::Arr(badges));
                 out.set("crash", strs(crash_logs(tab)));
                 Ok(out)
             })
@@ -253,7 +280,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "卡名 data-tip-overflow：短名（未截断）悬停 600 ms 不出 #hm-tip、悬停期间 .name 无 title、移开后 title 装回原名；长名（scrollWidth > clientWidth）悬停出 tip 且含完整卡名，移开 tip 收起、title 装回；对照：工具条按钮（普通 data-tip）照常出 tip；无 panic / 未捕获异常",
+            "卡名 data-tip-overflow：短名不出 tip，长名显示完整卡名；工具条普通提示照常显示；两侧疲劳徽章仅显示 #hm-tip、不打开 #card-pop，悬停期间摘掉原生 title，移开后恢复并收起提示；无 panic / 未捕获异常",
         ))
     }
 
@@ -386,6 +413,27 @@ fn judge_w29(res: &J) -> Vec<String> {
         judge_name(&mut bad, res.get(key), key, name);
     }
     judge_ctrl(&mut bad, res.get("ctrl"));
+    for step in res.get("badges").items() {
+        let want = step.at(&["before", "tip"]).as_str().unwrap_or_default();
+        let hover = step.get("hover");
+        let left = step.get("left");
+        check(
+            &mut bad,
+            step.at(&["before", "hit"]).truthy()
+                && !want.is_empty()
+                && hover.at(&["tip", "shown"]).truthy()
+                && hover.at(&["tip", "text"]).as_str() == Some(want)
+                && title_stashed(hover)
+                && !step.at(&["pops", "legend"]).truthy()
+                && !step.at(&["pops", "zoom"]).truthy()
+                && !left.at(&["tip", "shown"]).truthy()
+                && left.at(&["node", "title"]).as_str() == Some(want),
+            || format!("底部疲劳徽章提示重复或显隐异常：{}", step.to_compact()),
+        );
+    }
+    check(&mut bad, res.get("badges").items().len() == 2, || {
+        "底部提示回归场景未覆盖双方徽章".to_owned()
+    });
     crash_bad(&mut bad, res);
     bad
 }

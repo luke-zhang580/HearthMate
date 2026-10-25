@@ -29,6 +29,9 @@ mod ovlpre1;
 #[path = "wovl_pg.rs"]
 mod pg;
 
+#[path = "wovl_mulligan.rs"]
+mod mulligan;
+
 /// WASM 悬浮层页（相对 frontendDist）。r15 删 TS 悬浮层后它就是唯一的悬浮层页 [`super::OVERLAY_PAGE`]，这里留同名别名，
 /// A10 W-ovl 各场景的写法不变。
 pub const OVERLAY_PAGE_WASM: &str = super::OVERLAY_PAGE;
@@ -407,11 +410,11 @@ impl Smoke {
 
     /// A10-W-01（替 stage/mulligan.rs `widget_root_carries_card_id_around_the_stats`，回归史 G23）：留牌期 4 格，
     /// 每格评分块中心点命中的节点 `closest('[data-card-id]')` 是 `#mulligan-options` 直接子节点 `section.mulligan-card-widget`，
-    /// `data-card-id` 依次等于宿主下发的卡牌 id。
+    /// `data-card-id` 依次等于宿主下发的卡牌 id；另检查三 / 四张起手的混合统计状态在不同语言、窗口和字号下水平对齐。
     pub(super) async fn w01(&self) -> R<Outcome> {
         let res = self
             .with_wasm_overlay(J::obj(), async |tab: &Tab| {
-                tab.eval(
+                let mut res = tab.eval(
                     "(() => { const opts = document.getElementById('mulligan-options');
                       const want = window.__HM_SCENARIO__.state.overlay.mulligan.cards.map((c) => c.cardId);
                       const cells = [...document.querySelectorAll('#mulligan-options .mulligan-card-stats')].map((s) => {
@@ -423,12 +426,17 @@ impl Smoke {
                       });
                       return { want, cells }; })()",
                 )
-                .await
+                .await?;
+                res.set("alignment", mulligan::alignment(tab, &self.repo).await?);
+                Ok(res)
             })
             .await?;
         let want = res.get("want").items();
         let cells = res.get("cells").items();
         let mut bad = Vec::new();
+        for message in res.at(&["alignment", "bad"]).items() {
+            bad.push(message.as_str().unwrap_or("留牌格对齐检查失败").to_owned());
+        }
         if cells.len() != want.len() || cells.is_empty() {
             bad.push(format!(
                 "评分块 {} 个，宿主下发 {} 张",
@@ -447,8 +455,8 @@ impl Smoke {
         }
         Ok(outcome(
             bad.is_empty(),
-            jobj! { "cells" => res.get("cells").clone(), "bad" => J::Arr(bad.into_iter().map(J::from).collect()) },
-            "每个 .mulligan-card-stats 的 closest('[data-card-id]') 是 #mulligan-options 的直接子节点 section.mulligan-card-widget，data-card-id 依次等于宿主卡牌 id",
+            jobj! { "cells" => res.get("cells").clone(), "alignment" => res.get("alignment").clone(), "bad" => J::Arr(bad.into_iter().map(J::from).collect()) },
+            "评分块的卡牌锚点与宿主一致；三 / 四张起手、中英文与不同窗口和字号下，无统计 / 聚合 / 低样本 / 建议留混排时，统计框及两行数值水平对齐，聚合徽章保持不可见",
         ))
     }
 

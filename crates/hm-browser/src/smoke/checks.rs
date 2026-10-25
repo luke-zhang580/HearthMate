@@ -160,7 +160,7 @@ pub const CHECKS: &[Check] = &[
     // A10 W-ovl：hm-ui 悬浮层（WASM overlay.html）的 DOM 接线，替代悬浮层源码锁的 W 类（见 [`super::wovl`]）
     Check {
         id: "A10-W-01",
-        title: "WASM 悬浮层留牌格：评分块的 closest('[data-card-id]') 是格根 section，卡牌 id 与宿主一致（G23）",
+        title: "WASM 悬浮层留牌格：卡牌锚点与宿主一致（G23），混合统计状态下各格水平对齐",
         needs_settings_schema: false,
         run: CheckFn::W01,
     },
@@ -360,7 +360,7 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "A10-W-29",
-        title: "WASM 悬浮层卡名 tip 只在截断时出（P-G27）：短名不出 tip、悬停摘 title 移开装回，长名出 tip 含完整卡名，普通 data-tip 照常",
+        title: "WASM 悬浮层提示（P-G27）：卡名仅截断时显示，双方底部徽章只显示一份提示，悬停摘 title 移开装回",
         needs_settings_schema: false,
         run: CheckFn::W29,
     },
