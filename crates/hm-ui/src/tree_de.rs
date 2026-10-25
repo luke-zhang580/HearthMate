@@ -10,6 +10,7 @@ mod overlay_frame;
 mod replies;
 mod settings_schema;
 mod skin;
+mod status;
 
 pub(crate) use cards::{card_detail, card_lite};
 pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
@@ -21,3 +22,5 @@ pub(crate) use replies::arena_run;
 pub(crate) use replies::{archetype_report, arena_runs, saved_decks};
 pub(crate) use settings_schema::settings_schema;
 pub(crate) use skin::{ipc_applied, restore_settings, skin_draft, skin_import};
+
+pub(crate) use status::status_row;

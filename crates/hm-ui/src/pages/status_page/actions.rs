@@ -15,7 +15,7 @@ use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, Stat
 use js_sys::{Array, Promise, Reflect};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -26,7 +26,6 @@ use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
 use crate::pages::{go_settings, lang_or_default};
 use crate::ui_text;
-use crate::value_de::ObjDe;
 
 /// 状态页各处动作共用的句柄（全是 `Copy`）：上下文 + 三颗结论条常驻按钮的 loading 态（行上的同类动作
 /// 也让对应的常驻按钮转圈，同 TS `runRefreshCards` 按 id 取 `#btn-refresh-cards`）。
@@ -509,15 +508,14 @@ async fn recheck(ctx: AppCtx) {
 
 /// 快照（`get-state` 回包 JSON）里 `status.page.rows` 的某一行。
 ///
-/// 在树上解（[`ObjDe`]，同整帧解码），不 `serde_json::from_value(row.clone())`：那会给 `StatusPageRowVM` 连同
-/// `UiText` / `StatusActionVM` 整套再编一份 serde_json 所有权 `Value` 后端（twiggy @11afadb4 约 14 K raw，
-/// r15-size-main）。找到的行必是对象（`row["id"]` 取得到串），两种后端在对象上同解（单测对拍）。
+/// 与整帧共用 [`crate::tree_de::status_row`]，直接读取找到的行，不复制快照子树；
+/// 必填、可选字段与嵌套文案的解码语义由契约对拍覆盖。
 fn snapshot_row(snapshot: &Value, id: &str) -> Option<StatusPageRowVM> {
     snapshot["status"]["page"]["rows"]
         .as_array()?
         .iter()
         .find(|row| row["id"].as_str() == Some(id))
-        .and_then(|row| StatusPageRowVM::deserialize(ObjDe(row)).ok())
+        .and_then(|row| crate::tree_de::status_row(row).ok())
 }
 
 /// log.config 的缺省位置：回包没带路径时（非 Windows 宿主）给用户看的写法（TS `LOG_CONFIG_PATH_HINT`）。

@@ -3,7 +3,6 @@
 //!
 //! 有效字段与 derive 同值，缺失或错误字段立即拒收；多处出错按字段声明顺序报告。
 
-use hm_contract::types::StatusPageVM;
 use serde_json::{Error, Value};
 
 use crate::app::{
@@ -11,6 +10,8 @@ use crate::app::{
     MainState, MainStatus,
 };
 use crate::value_de::{seq_with, Fields};
+
+use super::status::{onboarding, status_page};
 
 /// 主窗整帧（同 `MainState` 的 derive；`settings_json` 是 `#[serde(skip)]`，取缺省值，交付时由 `keep_raw` 填）。
 pub(crate) fn main_state(v: &Value) -> Result<MainState, Error> {
@@ -84,21 +85,7 @@ fn status(v: &Value) -> Result<MainStatus, Error> {
         health: f.req("health")?,
         arena_context: f.req("arenaContext")?,
         page: f.opt_with("page", status_page)?,
-        onboarding: f.opt("onboarding")?,
-    };
-    Ok(out)
-}
-
-fn status_page(v: &Value) -> Result<StatusPageVM, Error> {
-    let f = Fields::of(v, "StatusPageVM")?;
-    let out = StatusPageVM {
-        rows: f.req("rows")?,
-        groups: f.req("groups")?,
-        hero: f.req("hero")?,
-        session: f.req("session")?,
-        preview: f.req("preview")?,
-        footer_tip: f.req("footerTip")?,
-        restore_toast: f.opt("restoreToast")?,
+        onboarding: f.opt_with("onboarding", onboarding)?,
     };
     Ok(out)
 }

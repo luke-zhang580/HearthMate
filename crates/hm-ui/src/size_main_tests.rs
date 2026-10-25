@@ -270,13 +270,13 @@ fn turbofish_takes_the_balanced_type_arguments() {
 
 /* ───────────────────────── 2. 状态页快照行改在树上解 ───────────────────────── */
 
-/// 状态页 `snapshot_row`：`StatusPageRowVM::deserialize(ObjDe(row)).ok()` 与改前的
+/// 状态页 `snapshot_row`：共用 `tree_de::status_row` 与改前的
 /// `serde_json::from_value(row.clone()).ok()` 逐例同解——样例快照的每一行原样、逐键删掉、逐键换成错类型的值。
 /// 调用方只取 `.ok()`，所以比 `Option`（成功时值相同、失败时同为 `None`）。
 #[test]
 fn snapshot_rows_decode_on_the_tree_like_from_value() {
     fn same(row: &Value) {
-        let ours = StatusPageRowVM::deserialize(ObjDe(row)).ok();
+        let ours = crate::tree_de::status_row(row).ok();
         let theirs = serde_json::from_value::<StatusPageRowVM>(row.clone()).ok();
         assert_eq!(ours, theirs, "{row}");
     }
@@ -289,7 +289,7 @@ fn snapshot_rows_decode_on_the_tree_like_from_value() {
     for mut row in rows {
         same(&row);
         assert!(
-            StatusPageRowVM::deserialize(ObjDe(&row)).is_ok(),
+            crate::tree_de::status_row(&row).is_ok(),
             "样例行解得出：{row}"
         );
         let keys: Vec<String> = row
