@@ -172,8 +172,11 @@ fn concurrent_drains_reach_the_persister_in_take_order() {
                 })
                 .expect("清除前排队");
             // 慢盘期间排满，随后清除命令会在 actor 投递已有产出时受到背压。
+            // 空 drain 会合并，所以用独立作业占满真实额度。
             for _ in 1..persister.stats().capacity_messages {
-                persister.send(Default::default()).expect("填满队列");
+                persister
+                    .run_job(Box::new(|| false))
+                    .unwrap_or_else(|_| panic!("填满队列"));
             }
             app.manage(persister);
         }

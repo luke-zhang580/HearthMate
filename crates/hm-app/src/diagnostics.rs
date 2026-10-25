@@ -801,6 +801,8 @@ mod tests {
         assert!(queue["queuedEstimatedBytes"].as_u64().unwrap() > 0);
         assert_eq!(queue["producerHeldEstimatedBytes"], 0);
         assert_eq!(queue["oversizedWaiting"], 0);
+        assert_eq!(queue["emptyDrainPending"], true);
+        assert_eq!(queue["coalescedEmptyDrains"], 0);
         assert_eq!(queue["closed"], false);
     }
 

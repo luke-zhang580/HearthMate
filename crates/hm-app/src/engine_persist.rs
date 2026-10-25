@@ -65,6 +65,29 @@ pub struct DrainPersister {
 }
 
 impl DrainMsg {
+    // 完全空的 drain 只用来触发 after。带内存快照的帧即使与上帧相同，也可能用于
+    // 侧车补录重试、过期清理或礼包学习，不参与合并。
+    fn is_empty_drain(&self) -> bool {
+        let Self::Deliver(drain) = self else {
+            return false;
+        };
+        let EngineDrain {
+            matches,
+            arena_events,
+            deck_blocks,
+            memory_deck,
+            skip_friendly_matches: _,
+            mem,
+            snippets,
+        } = drain.as_ref();
+        matches.is_empty()
+            && arena_events.is_empty()
+            && deck_blocks.is_empty()
+            && memory_deck.is_none()
+            && mem.is_none()
+            && snippets.is_empty()
+    }
+
     // 结构体本体 + JSON 载荷字节 + gzip 缓冲容量。仅遍历，不创建第二份 JSON 树或字符串。
     // 其余分配器余量、Job 捕获的堆对象不可内省：这是载荷预算，不是进程 RSS 硬闸。
     fn estimated_bytes(&self) -> Option<usize> {
@@ -257,6 +280,7 @@ impl DrainPersister {
 
     /// 入队一份。actor 在取走产出的同一次命令内调用，入队顺序等于取走顺序。
     /// 128 格或 32 MiB 估算载荷预算满时暂停生产线程；单条超预算载荷按 FIFO 直接交接。
+    /// 未开始消费的完全空 drain 合并为一份，仍保留 after；内存帧不合并。
     /// 调用方不得持宿主 / 存储锁。
     ///
     /// 线程已退出时把原份退回（`Err`），调用方改为同步投递。
@@ -307,6 +331,69 @@ mod tests {
     use super::{DrainMsg, DrainPersister};
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::{Duration, Instant};
+
+    /// after 也承担会话同步。积压里的空项可以合并，但已开始的回调不能替代下一次同步。
+    #[test]
+    fn coalesced_empty_drains_keep_initial_and_later_after_callbacks() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let revision = Arc::new(AtomicUsize::new(1));
+        let observed_revision = Arc::clone(&revision);
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let deliveries = Arc::clone(&delivered);
+        let (entered, first_entered) = mpsc::channel();
+        let (release, first_gate) = mpsc::channel();
+        let (observed, observations) = mpsc::channel();
+        let (release_after, after_gate) = mpsc::channel();
+        let mut first_after = true;
+        let start = Instant::now();
+        let persister = DrainPersister::spawn_with_clock(
+            move |_| {
+                deliveries.fetch_add(1, Ordering::SeqCst);
+                false
+            },
+            move |_| {
+                let _ = observed.send(observed_revision.load(Ordering::SeqCst));
+                if std::mem::take(&mut first_after) {
+                    after_gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+            },
+            |_| {},
+            move || start,
+        )
+        .expect("持久化线程");
+        persister
+            .run_job(Box::new(move || {
+                entered.send(()).unwrap();
+                first_gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                false
+            }))
+            .unwrap_or_else(|_| panic!("前序阻塞"));
+        first_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        for _ in 0..512 {
+            persister.send(Default::default()).unwrap();
+        }
+        let pending = persister.stats();
+        release.send(()).unwrap();
+        let initial = observations.recv_timeout(Duration::from_secs(5)).unwrap();
+        let initial_deliveries = delivered.load(Ordering::SeqCst);
+        // after 已经读取旧版本但尚未结束；新版本必须由下一次 after 看到。
+        revision.store(2, Ordering::SeqCst);
+        for _ in 0..512 {
+            persister.send(Default::default()).unwrap();
+        }
+        let next_pending = persister.stats();
+        release_after.send(()).unwrap();
+        assert!(persister.flush(Duration::from_secs(5)));
+        assert_eq!(initial, 1);
+        assert_eq!(initial_deliveries, 1);
+        assert_eq!(pending.queued_messages, 1);
+        assert_eq!(pending.coalesced_empty_drains, 511);
+        assert_eq!(next_pending.queued_messages, 1);
+        assert_eq!(next_pending.coalesced_empty_drains, 1_022);
+        assert_eq!(delivered.load(Ordering::SeqCst), 2);
+        assert_eq!(observations.try_iter().next(), Some(2));
+        assert!(!persister.stats().empty_drain_pending);
+    }
 
     /// 连续有消息时也要发布已完成的变化；用后续阻塞任务证实 after 已先发生，
     /// 不靠 sleep 或消费者恰好追上生产者。混排 drain/job 同时核对 FIFO 和变化累积。

@@ -33,6 +33,9 @@ pub struct PersistQueueStats {
     pub payload_estimate_failures: u64,
     pub max_payload_estimated_bytes: usize,
     pub max_handoff_wait_ms: u64,
+    /// 一个尚未开始消费的空 drain 足以触发 after；也包含仍在等入队额度的空项。
+    pub empty_drain_pending: bool,
+    pub coalesced_empty_drains: u64,
     /// 已开始消费消息的最长排队时间；尚未消费的消息未结算到此值。
     pub max_queue_wait_ms: u64,
     /// 已结束入队等待（成功、超时或断开）的最长等待时间。
@@ -60,7 +63,10 @@ pub(super) struct Receiver {
 struct Queued {
     payload: Payload,
     permit: Permit,
+    empty: Option<EmptyDrain>,
 }
+
+struct EmptyDrain(Arc<Shared>);
 
 enum Payload {
     Inline(DrainMsg),
@@ -178,18 +184,36 @@ impl Sender {
     }
 
     pub(super) fn send(&self, msg: DrainMsg) -> Result<(), mpsc::SendError<DrainMsg>> {
+        let empty = if msg.is_empty_drain() {
+            let mut stats = self
+                .shared
+                .stats
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if stats.closed {
+                return Err(mpsc::SendError(msg));
+            }
+            if stats.empty_drain_pending {
+                stats.coalesced_empty_drains = stats.coalesced_empty_drains.saturating_add(1);
+                return Ok(());
+            }
+            stats.empty_drain_pending = true;
+            Some(EmptyDrain(Arc::clone(&self.shared)))
+        } else {
+            None
+        };
         let estimate = msg.estimated_bytes();
         let held = ProducerHeld::new(Arc::clone(&self.shared), estimate);
         if held.oversized {
-            return self.handoff(msg);
+            return self.handoff(msg, empty);
         }
-        self.enqueue(msg, held.bytes, None)
+        self.enqueue(msg, held.bytes, None, empty)
     }
 
     /// 只有 Flush 使用定时入队，它的固定载荷一定能放进预算，不走零容量交接。
     pub(super) fn send_flush(&self, ack: mpsc::Sender<()>, timeout: Duration) -> bool {
         let msg = DrainMsg::Flush(ack);
-        self.enqueue(msg, std::mem::size_of::<DrainMsg>(), Some(timeout))
+        self.enqueue(msg, std::mem::size_of::<DrainMsg>(), Some(timeout), None)
             .is_ok()
     }
 
@@ -198,6 +222,7 @@ impl Sender {
         msg: DrainMsg,
         bytes: usize,
         timeout: Option<Duration>,
+        empty: Option<EmptyDrain>,
     ) -> Result<(), mpsc::SendError<DrainMsg>> {
         let Some(permit) = self.reserve(bytes, timeout) else {
             return Err(mpsc::SendError(msg));
@@ -206,6 +231,7 @@ impl Sender {
             .send(Queued {
                 payload: Payload::Inline(msg),
                 permit,
+                empty,
             })
             .map_err(|error| match error.0.payload {
                 Payload::Inline(msg) => mpsc::SendError(msg),
@@ -213,7 +239,11 @@ impl Sender {
             })
     }
 
-    fn handoff(&self, msg: DrainMsg) -> Result<(), mpsc::SendError<DrainMsg>> {
+    fn handoff(
+        &self,
+        msg: DrainMsg,
+        empty: Option<EmptyDrain>,
+    ) -> Result<(), mpsc::SendError<DrainMsg>> {
         let started = Instant::now();
         let Some(permit) = self.reserve(std::mem::size_of::<Payload>(), None) else {
             return Err(mpsc::SendError(msg));
@@ -224,6 +254,7 @@ impl Sender {
             .send(Queued {
                 payload: Payload::Handoff(receive),
                 permit,
+                empty,
             })
             .is_err()
         {
@@ -259,6 +290,8 @@ impl Queued {
         }
         // 在等交接之前归还标记额度，不持计数锁等生产者。
         drop(self.permit);
+        // 消费开始后到达的空项必须另排一次，不能借已经执行中的 after 漏掉新变化。
+        drop(self.empty);
         match self.payload {
             Payload::Inline(msg) => Ok(msg),
             Payload::Handoff(receive) => receive.recv(),
@@ -306,6 +339,16 @@ impl Drop for ProducerHeld {
             .producer_held_estimated_bytes
             .saturating_sub(self.bytes);
         stats.oversized_waiting -= usize::from(self.oversized);
+    }
+}
+
+impl Drop for EmptyDrain {
+    fn drop(&mut self) {
+        self.0
+            .stats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .empty_drain_pending = false;
     }
 }
 
@@ -387,6 +430,64 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5), "未到达待测状态");
             std::thread::yield_now();
         }
+    }
+
+    #[test]
+    fn empty_storm_keeps_one_slot_and_preserves_following_record_and_flush() {
+        let (tx, rx) = channel(3);
+        for _ in 0..512 {
+            tx.send(DrainMsg::Deliver(Box::default())).unwrap();
+        }
+        tx.send(drain(7)).unwrap();
+        let (ack, barrier) = mpsc::channel();
+        assert!(tx.send_flush(ack, Duration::ZERO));
+        let pending = tx.stats();
+        assert_eq!(pending.queued_messages, 3);
+        assert_eq!(pending.coalesced_empty_drains, 511);
+        assert!(pending.empty_drain_pending);
+        assert!(rx.recv().unwrap().is_empty_drain());
+        assert!(!tx.stats().empty_drain_pending);
+        assert_eq!(number(rx.recv().unwrap()), 7);
+        let DrainMsg::Flush(ack) = rx.recv().unwrap() else {
+            panic!("业务记录之后仍是屏障")
+        };
+        ack.send(()).unwrap();
+        barrier.recv().unwrap();
+        assert_eq!(tx.stats().queued_estimated_bytes, 0);
+    }
+
+    #[test]
+    fn repeated_memory_frames_are_not_coalesced_with_empty_maintenance() {
+        let (tx, rx) = channel(3);
+        tx.send(DrainMsg::Deliver(Box::default())).unwrap();
+        for _ in 0..2 {
+            tx.send(DrainMsg::Deliver(Box::new(crate::engine::EngineDrain {
+                mem: Some(hm_core::types::MemReaderVM {
+                    bg_rating: Some(7_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })))
+            .unwrap();
+        }
+        assert!(rx.recv().unwrap().is_empty_drain());
+        for _ in 0..2 {
+            let DrainMsg::Deliver(data) = rx.recv().unwrap() else {
+                panic!("重复内存帧仍然用于补录重试")
+            };
+            assert_eq!(data.mem.unwrap().bg_rating, Some(7_000));
+        }
+        assert_eq!(tx.stats().coalesced_empty_drains, 0);
+    }
+
+    #[test]
+    fn receiver_exit_releases_empty_marker_and_rejects_later_empty_send() {
+        let (tx, rx) = channel(1);
+        tx.send(DrainMsg::Deliver(Box::default())).unwrap();
+        drop(rx);
+        assert!(!tx.stats().empty_drain_pending);
+        let error = tx.send(DrainMsg::Deliver(Box::default())).unwrap_err();
+        assert!(error.0.is_empty_drain(), "断开必须退回，不能误报合并成功");
     }
 
     #[test]
@@ -510,7 +611,8 @@ mod tests {
             .tx
             .send(Queued {
                 payload: Payload::Handoff(receive),
-                permit
+                permit,
+                empty: None,
             })
             .is_ok());
         drop(producer);
