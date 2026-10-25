@@ -68,7 +68,9 @@ pub(crate) async fn set_setting(
 ) -> Option<Result<IpcReply<IpcApplied>, BridgeError>> {
     let patch = filter_overlay_patch(patch)?;
     let reply = bridge::call("set-setting", json!({ "patch": Value::Object(patch) })).await;
-    Some(reply.and_then(|r| bridge::decode_ipc_reply("set-setting", &r)))
+    Some(reply.and_then(|r| {
+        bridge::decode_ipc_reply_with("set-setting", &r, crate::tree_de::ipc_applied)
+    }))
 }
 
 /// 不等回包的设置写入（拖拽 / 拉伸提交、工具条档位）：失败只落日志；宿主拒收（`ok: false`）同样只记一条。

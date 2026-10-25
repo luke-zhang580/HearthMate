@@ -212,6 +212,7 @@ mod tests {
             failed_data,
             json!({"ok":false,"error":"cancel"}),
             json!({"ok":false,"error":"write","reason":{"key":"err.kind.other"}}),
+            json!({"ok":true,"error":null,"skinIssues":[{"code":"badColor","params":{"n":true}}]}),
             json!({"ok":true}),
             json!({"ok":"bad"}),
             json!(null),
@@ -229,7 +230,8 @@ mod tests {
     fn skin_write_import_and_restore_keep_rejection_details() {
         let applied = json!({"ok":false,"error":"write", "applyErrors":["overlay"],
             "skinIssues":issues(), "reason":{"key":"err.kind.readOnly"}});
-        check_tree_with(applied, ipc_applied);
+        check_tree_with(applied.clone(), ipc_applied);
+        check_envelope(applied, ipc_applied);
         let imported = json!({"ok":true,"error":null,"json":"{bad}","issues":issues()});
         check_tree_with(imported.clone(), skin_import);
         check_envelope(imported, skin_import);

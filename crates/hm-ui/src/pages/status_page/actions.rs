@@ -8,8 +8,8 @@
 //! 失败信封（`ok: false`）同样落日志（[`report_refused`]，NEW-hmui-b2-01）。
 
 use hm_contract::ipc::{
-    DiagnosticsExportReply, IpcApplied, IpcOpenResult, IpcReply, PickHsInstallDirReply,
-    RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest, UiModeSource,
+    DiagnosticsExportReply, IpcOpenResult, IpcReply, PickHsInstallDirReply, RecheckLogConfigReply,
+    SetUiModeReply, SetUiModeRequest, UiModeSource,
 };
 use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone, UiText};
 use js_sys::{Array, Promise, Reflect};
@@ -124,11 +124,13 @@ pub(crate) fn report_refused(name: &str, code: Option<&str>) {
 
 /// 写一组设置（TS `writeSetting`）：失败给 err toast；返回是否写成。
 pub(crate) async fn write_setting(tr: Tr, patch: Value) -> bool {
-    match call::<IpcApplied>(SET_SETTING, json!({ "patch": patch })).await {
+    let reply = bridge::call(SET_SETTING, json!({ "patch": patch }))
+        .await
+        .and_then(|v| bridge::decode_reply_with(SET_SETTING, &v, crate::tree_de::ipc_applied));
+    match reply {
         Ok(reply) if reply.ok => return true,
         Ok(reply) => report_refused(SET_SETTING, reply.error.as_deref()),
-        // 桥失败已在 `call` 里落过日志
-        Err(_) => {}
+        Err(err) => bridge::report_error(SET_SETTING, &err),
     }
     toast(ToastKind::Err, save_failed(tr));
     false
