@@ -796,8 +796,11 @@ mod tests {
         assert!(persister.flush(std::time::Duration::from_secs(5)));
         let queue = &pending["persistenceQueue"];
         assert_eq!(queue["capacityMessages"], 128);
+        assert_eq!(queue["capacityEstimatedBytes"], 32 * 1024 * 1024);
         assert_eq!(queue["queuedMessages"], 1);
         assert!(queue["queuedEstimatedBytes"].as_u64().unwrap() > 0);
+        assert_eq!(queue["producerHeldEstimatedBytes"], 0);
+        assert_eq!(queue["oversizedWaiting"], 0);
         assert_eq!(queue["closed"], false);
     }
 

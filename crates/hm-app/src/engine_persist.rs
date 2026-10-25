@@ -65,10 +65,10 @@ pub struct DrainPersister {
 }
 
 impl DrainMsg {
-    // 结构体本体 + JSON 载荷字节 + gzip 原始字节。仅遍历、不创建第二份 JSON 树或字符串。
-    // 不包含 allocator/容量余量，Job 的捕获对象也不可内省：这是观测值，不是内存硬闸。
-    fn estimated_bytes(&self) -> usize {
-        let mut size = PayloadSize(std::mem::size_of::<Self>());
+    // 结构体本体 + JSON 载荷字节 + gzip 缓冲容量。仅遍历，不创建第二份 JSON 树或字符串。
+    // 其余分配器余量、Job 捕获的堆对象不可内省：这是载荷预算，不是进程 RSS 硬闸。
+    fn estimated_bytes(&self) -> Option<usize> {
+        let mut size = PayloadSize(std::mem::size_of::<Self>(), false);
         match self {
             Self::Deliver(drain) => {
                 // 不用 ..，新增产出字段时必须同时确定估算口径。
@@ -91,22 +91,23 @@ impl DrainMsg {
                     mem,
                 ));
                 for snippet in snippets {
-                    size.0 = size.0.saturating_add(snippet.gz.len());
+                    size.0 = size.0.saturating_add(snippet.gz.capacity());
                     size.add_json(&(&snippet.source_key, &snippet.meta));
                 }
             }
             Self::Job(job) => size.0 += std::mem::size_of_val(job.as_ref()),
             Self::Flush(_) => {}
         }
-        size.0
+        (!size.1).then_some(size.0)
     }
 }
 
-struct PayloadSize(usize);
+struct PayloadSize(usize, bool);
 
 impl PayloadSize {
     fn add_json(&mut self, value: &impl serde::Serialize) {
-        if let Err(error) = serde_json::to_writer(self, value) {
+        if let Err(error) = serde_json::to_writer(&mut *self, value) {
+            self.1 = true;
             tracing::warn!("[drain] 载荷字节估算未完成：{error}");
         }
     }
@@ -153,12 +154,36 @@ impl DrainPersister {
 
     // 注入单调时钟，让批次耗时边界可在实际 worker 上验证，不依赖机器速度或 sleep。
     fn spawn_with_clock(
+        deliver: impl FnMut(&EngineDrain) -> bool + Send + 'static,
+        after: impl FnMut(bool) + Send + 'static,
+        health: impl FnMut(PersistEvent<'_>) + Send + 'static,
+        now: impl Fn() -> Instant + Send + 'static,
+    ) -> Option<Self> {
+        Self::spawn_on_queue(queue::channel(queue::CAPACITY), deliver, after, health, now)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spawn_with_test_budget(
+        byte_capacity: usize,
+        deliver: impl FnMut(&EngineDrain) -> bool + Send + 'static,
+        after: impl FnMut(bool) + Send + 'static,
+    ) -> Option<Self> {
+        Self::spawn_on_queue(
+            queue::channel_with_limits(queue::CAPACITY, byte_capacity),
+            deliver,
+            after,
+            |_| {},
+            Instant::now,
+        )
+    }
+
+    fn spawn_on_queue(
+        (tx, rx): (queue::Sender, queue::Receiver),
         mut deliver: impl FnMut(&EngineDrain) -> bool + Send + 'static,
         mut after: impl FnMut(bool) + Send + 'static,
         mut health: impl FnMut(PersistEvent<'_>) + Send + 'static,
         now: impl Fn() -> Instant + Send + 'static,
     ) -> Option<Self> {
-        let (tx, rx) = queue::channel(queue::CAPACITY);
         std::thread::Builder::new()
             .name("engine-drain".to_string())
             .spawn(move || {
@@ -231,7 +256,8 @@ impl DrainPersister {
     }
 
     /// 入队一份。actor 在取走产出的同一次命令内调用，入队顺序等于取走顺序。
-    /// 128 格满时暂停生产线程，直至消费者取走一件；调用方不得持宿主 / 存储锁。
+    /// 128 格或 32 MiB 估算载荷预算满时暂停生产线程；单条超预算载荷按 FIFO 直接交接。
+    /// 调用方不得持宿主 / 存储锁。
     ///
     /// 线程已退出时把原份退回（`Err`），调用方改为同步投递。
     pub fn send(&self, drain: EngineDrain) -> Result<(), Box<EngineDrain>> {
@@ -264,10 +290,9 @@ impl DrainPersister {
     pub fn flush(&self, timeout: Duration) -> bool {
         let started = Instant::now();
         let (ack_tx, ack_rx) = mpsc::channel();
-        if self
+        if !self
             .tx
-            .send_with_timeout(DrainMsg::Flush(ack_tx), Some(timeout))
-            .is_err()
+            .send_flush(ack_tx, timeout.saturating_sub(started.elapsed()))
         {
             return false;
         }

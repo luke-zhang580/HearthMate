@@ -1,5 +1,7 @@
 //! FIFO 入队额度：只在专用生产线程等待，消费者执行回调时不持本锁。
 //! 额度在消费开始时归还；消息数包含已获额度、尚未发进 channel 的消息，不含正在执行的一件。
+//! 超出字节预算的单条消息只排一个交接标记；生产者保留载荷，等消费者按 FIFO 到达标记后
+//! 经零容量通道交接。生产 actor 因此不能继续制造后续产出，载荷不被丢弃或复制。
 
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -8,18 +10,29 @@ use super::DrainMsg;
 
 // 两个 64 件消费批次的突发余量；再多的产出由专用生产线程等待，不转移到第二条积压队列。
 pub(super) const CAPACITY: usize = 128;
+pub(super) const BYTE_CAPACITY: usize = 32 * 1024 * 1024;
 
 /// 持久化队列的进程内指标。字节数是载荷估算，不能当作 RSS 或内存硬上限。
 #[derive(Debug, Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistQueueStats {
     pub capacity_messages: usize,
+    pub capacity_estimated_bytes: usize,
     pub queued_messages: usize,
     pub queued_estimated_bytes: usize,
     pub message_high_water: usize,
     pub estimated_byte_high_water: usize,
     pub backpressure_count: u64,
     pub waiting_producers: usize,
+    /// 尚未完成 send 的生产者持有量，另列以免超大交接在诊断中被隐藏；入队交接瞬间可与排队值重叠。
+    pub producer_held_messages: usize,
+    pub producer_held_estimated_bytes: usize,
+    pub producer_held_byte_high_water: usize,
+    pub oversized_waiting: usize,
+    pub oversized_handoffs: u64,
+    pub payload_estimate_failures: u64,
+    pub max_payload_estimated_bytes: usize,
+    pub max_handoff_wait_ms: u64,
     /// 已开始消费消息的最长排队时间；尚未消费的消息未结算到此值。
     pub max_queue_wait_ms: u64,
     /// 已结束入队等待（成功、超时或断开）的最长等待时间。
@@ -45,8 +58,19 @@ pub(super) struct Receiver {
 }
 
 struct Queued {
-    msg: DrainMsg,
+    payload: Payload,
     permit: Permit,
+}
+
+enum Payload {
+    Inline(DrainMsg),
+    Handoff(mpsc::Receiver<DrainMsg>),
+}
+
+struct ProducerHeld {
+    shared: Arc<Shared>,
+    bytes: usize,
+    oversized: bool,
 }
 
 struct Permit {
@@ -56,11 +80,20 @@ struct Permit {
 }
 
 pub(super) fn channel(capacity: usize) -> (Sender, Receiver) {
+    channel_with_limits(capacity, BYTE_CAPACITY)
+}
+
+pub(super) fn channel_with_limits(capacity: usize, byte_capacity: usize) -> (Sender, Receiver) {
     assert!(capacity > 0, "持久化队列至少一格");
+    assert!(
+        byte_capacity >= std::mem::size_of::<Payload>(),
+        "至少容纳交接标记或 Flush"
+    );
     let (tx, rx) = mpsc::channel();
     let shared = Arc::new(Shared {
         stats: Mutex::new(PersistQueueStats {
             capacity_messages: capacity,
+            capacity_estimated_bytes: byte_capacity,
             ..Default::default()
         }),
         available: Condvar::new(),
@@ -94,12 +127,18 @@ impl Sender {
             .stats
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let blocked = !stats.closed && stats.queued_messages == stats.capacity_messages;
+        let fits = |s: &PersistQueueStats| {
+            s.queued_messages < s.capacity_messages
+                && bytes
+                    <= s.capacity_estimated_bytes
+                        .saturating_sub(s.queued_estimated_bytes)
+        };
+        let blocked = !stats.closed && !fits(&stats);
         if blocked {
             stats.backpressure_count = stats.backpressure_count.saturating_add(1);
             stats.waiting_producers += 1;
         }
-        while !stats.closed && stats.queued_messages == stats.capacity_messages {
+        while !stats.closed && !fits(&stats) {
             if let Some(timeout) = timeout {
                 let remaining = timeout.saturating_sub(start.elapsed());
                 if remaining.is_zero() {
@@ -122,7 +161,7 @@ impl Sender {
             stats.waiting_producers -= 1;
             stats.max_admission_wait_ms = stats.max_admission_wait_ms.max(millis(start.elapsed()));
         }
-        if stats.closed || stats.queued_messages == stats.capacity_messages {
+        if stats.closed || !fits(&stats) {
             return None;
         }
         stats.queued_messages += 1;
@@ -139,25 +178,74 @@ impl Sender {
     }
 
     pub(super) fn send(&self, msg: DrainMsg) -> Result<(), mpsc::SendError<DrainMsg>> {
-        self.send_with_timeout(msg, None)
+        let estimate = msg.estimated_bytes();
+        let held = ProducerHeld::new(Arc::clone(&self.shared), estimate);
+        if held.oversized {
+            return self.handoff(msg);
+        }
+        self.enqueue(msg, held.bytes, None)
     }
 
-    pub(super) fn send_with_timeout(
+    /// 只有 Flush 使用定时入队，它的固定载荷一定能放进预算，不走零容量交接。
+    pub(super) fn send_flush(&self, ack: mpsc::Sender<()>, timeout: Duration) -> bool {
+        let msg = DrainMsg::Flush(ack);
+        self.enqueue(msg, std::mem::size_of::<DrainMsg>(), Some(timeout))
+            .is_ok()
+    }
+
+    fn enqueue(
         &self,
         msg: DrainMsg,
+        bytes: usize,
         timeout: Option<Duration>,
     ) -> Result<(), mpsc::SendError<DrainMsg>> {
-        let Some(permit) = self.reserve(msg.estimated_bytes(), timeout) else {
+        let Some(permit) = self.reserve(bytes, timeout) else {
             return Err(mpsc::SendError(msg));
         };
         self.tx
-            .send(Queued { msg, permit })
-            .map_err(|error| mpsc::SendError(error.0.msg))
+            .send(Queued {
+                payload: Payload::Inline(msg),
+                permit,
+            })
+            .map_err(|error| match error.0.payload {
+                Payload::Inline(msg) => mpsc::SendError(msg),
+                Payload::Handoff(_) => unreachable!("enqueue 只发送 Inline"),
+            })
+    }
+
+    fn handoff(&self, msg: DrainMsg) -> Result<(), mpsc::SendError<DrainMsg>> {
+        let started = Instant::now();
+        let Some(permit) = self.reserve(std::mem::size_of::<Payload>(), None) else {
+            return Err(mpsc::SendError(msg));
+        };
+        let (deliver, receive) = mpsc::sync_channel(0);
+        if self
+            .tx
+            .send(Queued {
+                payload: Payload::Handoff(receive),
+                permit,
+            })
+            .is_err()
+        {
+            return Err(mpsc::SendError(msg));
+        }
+        // 消费者取到 FIFO 中的标记后才 recv；失败原样退回，调用方走原有同步退路。
+        let result = deliver.send(msg);
+        let mut stats = self
+            .shared
+            .stats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        stats.max_handoff_wait_ms = stats.max_handoff_wait_ms.max(millis(started.elapsed()));
+        if result.is_ok() {
+            stats.oversized_handoffs = stats.oversized_handoffs.saturating_add(1);
+        }
+        result
     }
 }
 
 impl Queued {
-    fn receive(self) -> DrainMsg {
+    fn receive(self) -> Result<DrainMsg, mpsc::RecvError> {
         {
             let mut stats = self
                 .permit
@@ -169,7 +257,55 @@ impl Queued {
                 .max_queue_wait_ms
                 .max(millis(self.permit.admitted.elapsed()));
         }
-        self.msg
+        // 在等交接之前归还标记额度，不持计数锁等生产者。
+        drop(self.permit);
+        match self.payload {
+            Payload::Inline(msg) => Ok(msg),
+            Payload::Handoff(receive) => receive.recv(),
+        }
+    }
+}
+
+impl ProducerHeld {
+    fn new(shared: Arc<Shared>, estimate: Option<usize>) -> Self {
+        let mut stats = shared
+            .stats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bytes = estimate.unwrap_or(0);
+        let oversized = estimate.is_none() || bytes > stats.capacity_estimated_bytes;
+        stats.producer_held_messages += 1;
+        stats.producer_held_estimated_bytes =
+            stats.producer_held_estimated_bytes.saturating_add(bytes);
+        stats.producer_held_byte_high_water = stats
+            .producer_held_byte_high_water
+            .max(stats.producer_held_estimated_bytes);
+        stats.max_payload_estimated_bytes = stats.max_payload_estimated_bytes.max(bytes);
+        stats.oversized_waiting += usize::from(oversized);
+        stats.payload_estimate_failures = stats
+            .payload_estimate_failures
+            .saturating_add(u64::from(estimate.is_none()));
+        drop(stats);
+        Self {
+            shared,
+            bytes,
+            oversized,
+        }
+    }
+}
+
+impl Drop for ProducerHeld {
+    fn drop(&mut self) {
+        let mut stats = self
+            .shared
+            .stats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        stats.producer_held_messages -= 1;
+        stats.producer_held_estimated_bytes = stats
+            .producer_held_estimated_bytes
+            .saturating_sub(self.bytes);
+        stats.oversized_waiting -= usize::from(self.oversized);
     }
 }
 
@@ -188,11 +324,20 @@ impl Drop for Permit {
 
 impl Receiver {
     pub(super) fn recv(&self) -> Result<DrainMsg, mpsc::RecvError> {
-        self.rx.recv().map(Queued::receive)
+        loop {
+            if let Ok(msg) = self.rx.recv()?.receive() {
+                return Ok(msg);
+            }
+            // 交接前生产者异常退出只撤掉这一个标记，后续 FIFO 仍须继续。
+        }
     }
 
     pub(super) fn try_recv(&self) -> Result<DrainMsg, mpsc::TryRecvError> {
-        self.rx.try_recv().map(Queued::receive)
+        loop {
+            if let Ok(msg) = self.rx.try_recv()?.receive() {
+                return Ok(msg);
+            }
+        }
     }
 }
 
@@ -233,14 +378,147 @@ mod tests {
 
     // 等待可观测的实际阻塞状态；不假设生产线程在通知后就已经进了 wait。
     fn wait_for_producer(tx: &Sender) {
+        wait_until(|| tx.stats().waiting_producers > 0);
+    }
+
+    fn wait_until(ready: impl Fn() -> bool) {
         let start = Instant::now();
-        while tx.stats().waiting_producers == 0 {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "生产者未进入背压等待"
-            );
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_secs(5), "未到达待测状态");
             std::thread::yield_now();
         }
+    }
+
+    #[test]
+    fn byte_budget_blocks_before_message_count_is_full() {
+        let bytes = drain(1).estimated_bytes().unwrap();
+        let (tx, rx) = channel_with_limits(3, bytes * 2 - 1);
+        tx.send(drain(1)).unwrap();
+        let second = tx.clone();
+        let worker = std::thread::spawn(move || second.send(drain(2)));
+        wait_for_producer(&tx);
+        let pressure = tx.stats();
+        assert_eq!(pressure.queued_messages, 1);
+        assert_eq!(pressure.queued_estimated_bytes, bytes);
+        assert_eq!(pressure.producer_held_messages, 1);
+        assert_eq!(pressure.producer_held_estimated_bytes, bytes);
+        assert_eq!(number(rx.recv().unwrap()), 1);
+        worker.join().unwrap().unwrap();
+        assert_eq!(number(rx.recv().unwrap()), 2);
+        let empty = tx.stats();
+        assert_eq!(empty.queued_estimated_bytes, 0);
+        assert_eq!(empty.producer_held_estimated_bytes, 0);
+        assert!(empty.estimated_byte_high_water <= empty.capacity_estimated_bytes);
+    }
+
+    #[test]
+    fn exact_byte_budget_fits_and_flush_waits_for_byte_credit() {
+        let bytes = drain(1).estimated_bytes().unwrap();
+        let (tx, rx) = channel_with_limits(3, bytes * 2);
+        tx.send(drain(1)).unwrap();
+        tx.send(drain(2)).unwrap();
+        assert_eq!(tx.stats().queued_estimated_bytes, bytes * 2);
+        let persister = super::super::DrainPersister { tx };
+        assert!(!persister.flush(Duration::from_millis(20)));
+        assert_eq!(number(rx.recv().unwrap()), 1);
+        assert_eq!(number(rx.recv().unwrap()), 2);
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        assert_eq!(persister.stats().estimated_byte_high_water, bytes * 2);
+    }
+
+    fn large_drain() -> DrainMsg {
+        let mut msg = drain(2);
+        let DrainMsg::Deliver(data) = &mut msg else {
+            panic!("战绩")
+        };
+        data.matches[0].0.note = Some("测".repeat(1024));
+        msg
+    }
+
+    #[test]
+    fn oversized_payload_hands_off_in_fifo_without_entering_the_buffer() {
+        let small = drain(1).estimated_bytes().unwrap();
+        let (tx, rx) = channel_with_limits(4, small + 2 * std::mem::size_of::<Payload>());
+        tx.send(drain(1)).unwrap();
+        let large = large_drain();
+        let estimate = large.estimated_bytes().unwrap();
+        let sender = tx.clone();
+        let worker = std::thread::spawn(move || sender.send(large));
+        wait_until(|| tx.stats().queued_messages == 2);
+        let pressure = tx.stats();
+        assert_eq!(pressure.oversized_waiting, 1);
+        assert_eq!(pressure.producer_held_estimated_bytes, estimate);
+        assert_eq!(
+            pressure.queued_estimated_bytes,
+            small + std::mem::size_of::<Payload>()
+        );
+        assert_eq!(pressure.oversized_handoffs, 0);
+        let (ack, barrier) = mpsc::channel();
+        tx.send(DrainMsg::Flush(ack)).unwrap();
+        assert_eq!(number(rx.recv().unwrap()), 1);
+        assert_eq!(
+            tx.stats().oversized_handoffs,
+            0,
+            "前序消费不能提前取走大载荷"
+        );
+        assert_eq!(number(rx.recv().unwrap()), 2);
+        worker.join().unwrap().unwrap();
+        assert!(matches!(barrier.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        let DrainMsg::Flush(ack) = rx.recv().unwrap() else {
+            panic!("屏障在大载荷后")
+        };
+        ack.send(()).unwrap();
+        barrier.recv().unwrap();
+        let done = tx.stats();
+        assert_eq!(done.oversized_handoffs, 1);
+        assert_eq!(done.oversized_waiting, 0);
+        assert_eq!(done.producer_held_messages, 0);
+        assert_eq!(done.queued_estimated_bytes, 0);
+        assert!(done.estimated_byte_high_water <= done.capacity_estimated_bytes);
+    }
+
+    #[test]
+    fn oversized_waiter_gets_original_payload_back_when_receiver_exits() {
+        let (tx, rx) = channel_with_limits(2, drain(1).estimated_bytes().unwrap());
+        let sender = tx.clone();
+        let worker = std::thread::spawn(move || sender.send(large_drain()));
+        wait_until(|| tx.stats().queued_messages == 1);
+        drop(rx);
+        let msg = worker.join().unwrap().unwrap_err().0;
+        let DrainMsg::Deliver(data) = msg else {
+            panic!("原始战绩")
+        };
+        assert_eq!(data.matches[0].0.ts, 2);
+        assert_eq!(
+            data.matches[0].0.note.as_deref(),
+            Some("测".repeat(1024).as_str())
+        );
+        let ended = tx.stats();
+        assert!(ended.closed);
+        assert_eq!(ended.oversized_handoffs, 0);
+        assert_eq!(ended.oversized_waiting, 0);
+        assert_eq!(ended.queued_estimated_bytes, 0);
+        assert_eq!(ended.producer_held_estimated_bytes, 0);
+    }
+
+    #[test]
+    fn cancelled_handoff_marker_does_not_disconnect_the_fifo() {
+        let (tx, rx) = channel(3);
+        let (producer, receive) = mpsc::sync_channel(0);
+        let permit = tx.reserve(std::mem::size_of::<Payload>(), None).unwrap();
+        assert!(tx
+            .tx
+            .send(Queued {
+                payload: Payload::Handoff(receive),
+                permit
+            })
+            .is_ok());
+        drop(producer);
+        tx.send(drain(3)).unwrap();
+        assert_eq!(number(rx.recv().unwrap()), 3);
+        assert_eq!(tx.stats().queued_messages, 0);
+        assert_eq!(tx.stats().queued_estimated_bytes, 0);
+        assert!(!tx.stats().closed);
     }
 
     #[test]
@@ -305,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn payload_estimate_counts_large_nested_data_and_raw_snippet_bytes() {
+    fn payload_estimate_counts_nested_data_and_snippet_buffer_capacity() {
         let small = drain(1);
         let mut large = drain(1);
         let DrainMsg::Deliver(data) = &mut large else {
@@ -316,15 +594,15 @@ mod tests {
             arena_choices: Some(vec!["CARD".repeat(1024)]),
             ..Default::default()
         });
-        assert!(large.estimated_bytes() > small.estimated_bytes() + 7_000);
-        let before_snippet = large.estimated_bytes();
+        assert!(large.estimated_bytes().unwrap() > small.estimated_bytes().unwrap() + 7_000);
+        let before_snippet = large.estimated_bytes().unwrap();
         let DrainMsg::Deliver(data) = &mut large else {
             panic!("战绩")
         };
         data.snippets
             .push(hm_data::matches::snippet::CapturedSnippet {
                 source_key: "match-1".into(),
-                gz: vec![0; 32_768],
+                gz: Vec::with_capacity(65_536),
                 meta: hm_data::matches::snippet::SnippetMeta {
                     v: 1,
                     source_key: "match-1".into(),
@@ -334,13 +612,13 @@ mod tests {
                     truncated: false,
                 },
             });
-        let snippet_delta = large.estimated_bytes() - before_snippet;
+        let snippet_delta = large.estimated_bytes().unwrap() - before_snippet;
         assert!(
-            (32_768..33_024).contains(&snippet_delta),
-            "gzip 只按原始字节计数"
+            (65_536..65_792).contains(&snippet_delta),
+            "gzip 的已分配余量也占预算，不能只算 len"
         );
         let (tx, rx) = channel(1);
-        let estimate = large.estimated_bytes();
+        let estimate = large.estimated_bytes().unwrap();
         tx.send(large).unwrap();
         assert_eq!(tx.stats().queued_estimated_bytes, estimate);
         drop(rx.recv().unwrap());

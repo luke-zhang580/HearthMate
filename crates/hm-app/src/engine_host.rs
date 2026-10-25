@@ -1019,6 +1019,113 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    /// 大载荷只能在消费者轮到它时交接。actor 在交接前不能接收下一份内存产出，
+    /// 交接之后消费者还在执行时，后序 Flush 仍必须等它落完及 after 完成。
+    #[test]
+    fn oversized_drain_backpressures_actor_and_flush_keeps_the_barrier() {
+        let host = EngineHost::shared();
+        host.install(crate::test_support::test_engine());
+        let (first_entered, first_started) = mpsc::channel();
+        let (release_first, first_gate) = mpsc::channel();
+        let (large_entered, large_started) = mpsc::channel();
+        let (release_large, large_gate) = mpsc::channel();
+        let (delivered, deliveries) = mpsc::channel();
+        let (published, afters) = mpsc::channel();
+        let persister = crate::engine_persist::DrainPersister::spawn_with_test_budget(
+            2_048,
+            move |drain| {
+                if let Some(draft) = &drain.memory_deck {
+                    let len = draft.choices.as_ref().unwrap()[0].len();
+                    if len > 2_048 {
+                        large_entered.send(()).unwrap();
+                        large_gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                    }
+                    delivered.send(len).unwrap();
+                    return true;
+                }
+                false
+            },
+            move |changed| {
+                let _ = published.send(changed);
+            },
+        )
+        .expect("持久化线程");
+        persister
+            .run_job(Box::new(move || {
+                first_entered.send(()).unwrap();
+                first_gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                false
+            }))
+            .unwrap_or_else(|_| panic!("前序慢盘"));
+        first_started.recv_timeout(Duration::from_secs(5)).unwrap();
+        host.set_memory(
+            None,
+            Some(hm_memory::protocol::ArenaDraft {
+                choices: Some(vec!["a".repeat(4_096)]),
+                ..Default::default()
+            }),
+        );
+        let (drained, drained_result) = mpsc::channel();
+        let sender = persister.clone();
+        let actor = Arc::clone(&host);
+        let producer = std::thread::spawn(move || {
+            drained.send(actor.drain_to(Some(sender))).unwrap();
+        });
+        let start = std::time::Instant::now();
+        while persister.stats().oversized_waiting == 0 {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        // 直接排命令并保留回包，证明它已经到达，而不是第二个测试线程尚未获得调度。
+        let (reply, next_applied) = tokio::sync::oneshot::channel();
+        assert!(host
+            .tx
+            .try_send(super::Envelope {
+                command: super::Command::Memory(Box::new((
+                    None,
+                    Some(hm_memory::protocol::ArenaDraft {
+                        choices: Some(vec!["b".into()]),
+                        ..Default::default()
+                    })
+                ))),
+                reply,
+            })
+            .is_ok());
+        let mut next_applied = next_applied;
+        let pending = next_applied.try_recv();
+        let held = persister.stats();
+        let drained_early = drained_result.try_recv();
+        release_first.send(()).unwrap();
+        large_started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(next_applied.blocking_recv().unwrap().is_ok());
+        assert!(drained_result
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .is_empty());
+        producer.join().unwrap();
+        // 新产出排在大载荷之后；大载荷仍在执行，所以 Flush 不能提前确认。
+        assert!(host.drain_to(Some(persister.clone())).is_empty());
+        let not_flushed = !persister.flush(Duration::from_millis(20));
+        release_large.send(()).unwrap();
+        assert!(persister.flush(Duration::from_secs(5)));
+        assert!(matches!(
+            pending,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(drained_early, Err(mpsc::TryRecvError::Empty)));
+        assert!(not_flushed);
+        assert!(held.producer_held_estimated_bytes > held.capacity_estimated_bytes);
+        assert!(held.queued_estimated_bytes <= held.capacity_estimated_bytes);
+        assert_eq!(deliveries.try_iter().collect::<Vec<_>>(), vec![4_096, 1]);
+        assert!(afters.try_iter().any(|changed| changed));
+        let done = persister.stats();
+        assert_eq!(done.oversized_handoffs, 1);
+        assert_eq!(done.producer_held_estimated_bytes, 0);
+        assert_eq!(done.queued_estimated_bytes, 0);
+        assert!(done.estimated_byte_high_water <= done.capacity_estimated_bytes);
+        assert!(host.stop(Duration::from_secs(5)).is_some());
+    }
+
     /// 引擎事实随每次写入发布：喂进真实日志开头一段后，读者看到的「对局中」「场景」与引擎一致；
     /// 修订号单调递增。
     #[test]
