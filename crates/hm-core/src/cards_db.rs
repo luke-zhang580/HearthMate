@@ -25,7 +25,7 @@
 //!
 //! `collectible_pool` 的签名已重整成 TS 的
 //! `collectiblePool(filter: GenPoolFilter, format, klass?) -> CardData[]`（`GenPoolFilter`
-//! 在 [`crate::rules::gen_pool`]）。
+//! 在 [`pool_filter`]）。
 //!
 //! # 战棋三项
 //!
@@ -40,7 +40,9 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use crate::rules::gen_pool::GenPoolFilter;
+pub mod pool_filter;
+
+use self::pool_filter::GenPoolFilter;
 use crate::types::CardLiteVM;
 
 /// 死亡骑士符文消耗（TS `CardData.runeCost`）。

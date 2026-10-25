@@ -293,7 +293,7 @@ impl CounterTable {
     /// 规则 JSON（`data/rules/specialCounters.json` 的 `tables` 键）里的表名。
     ///
     /// 与 `crate::rules::special_counters::COUNTER_TABLE_NAMES` 同集同序；
-    /// 两边的一致性由 `crate::rules::provider` 的用例锁住。
+    /// 两边的一致性由 `crate::tracker::rules_impl` 的用例锁住。
     #[must_use]
     pub fn as_key(self) -> &'static str {
         use CounterTable as T;
@@ -411,7 +411,7 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 51] = {
     ]
 };
 
-/// 规则表查询面。由 [`crate::rules::RuleSet`] 实现（`rules::provider`）；本模块只声明形状并提供 [`NoRules`] 空实现。
+/// 规则表查询面。由 [`crate::rules::RuleSet`] 实现（`tracker::rules_impl`）；本模块只声明形状并提供 [`NoRules`] 空实现。
 pub trait RulesProvider: Send + Sync {
     /* ───────────── hs/oracles ───────────── */
 

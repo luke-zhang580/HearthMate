@@ -16,7 +16,7 @@
 //! | 依赖 | 本测试注入的 |
 //! | --- | --- |
 //! | 规则表 | [`RuleSet::load`] 读仓库 `data/rules`（`impl RulesProvider for RuleSet`） |
-//! | 战棋 | [`hm_core::bg::BgOps`]（`impl BgOps for BgOps`，见 `bg::tracker_bridge`） |
+//! | 战棋 | [`hm_core::bg::BgOps`]（`impl BgOps for BgOps`，见 `tracker::bg_impl`） |
 //! | 解析器 | [`PowerLogParser`]：`input.log` 的行现场解析成事件，不读 `events.jsonl` |
 //! | Decks.log | [`DecksLogParser`]（`impl DecksSource for DecksLogParser`） |
 //! | 卡组码 | [`HmDeckstring`]（`impl DeckstringCodec`，包着 `hm_core::deckstring`） |

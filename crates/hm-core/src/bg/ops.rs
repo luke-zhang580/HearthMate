@@ -1,6 +1,6 @@
 //! 战棋会话操作（`archive/electron-ts:src/main/trackerBg.ts` 的 `BgOps`，去模拟）。
 //!
-//! 生产事件统一由 `Tracker` 分派，经 `bg::tracker_bridge` 调用本模块的领域操作。
+//! 生产事件统一由 `Tracker` 分派，经 `tracker::bg_impl` 调用本模块的领域操作。
 //!
 //! 调用方要保证的时序（与 `trackerCs` 一致）：
 //!
@@ -145,7 +145,7 @@ struct Enchants {
 /// 战棋会话操作。
 ///
 /// 持有 [`BgSession`] 与两份缓存（随从池 VM、附魔反向索引）。方法名与 TS `BgOps` 的公开
-/// 面一一对应（蛇形化）；`bg::tracker_bridge` 在 `tracker/bg_api.rs` 上加
+/// 面一一对应（蛇形化）；`tracker::bg_impl` 在 `tracker/bg_api.rs` 上加
 /// `impl BgOps for …` 收口。
 #[derive(Debug, Default)]
 pub struct BgOps {
@@ -793,7 +793,7 @@ impl BgOps {
     /// cardId 是否像战棋英雄（TS `BgOps.looksLikeBgHero`，被 `trackerCs` 直接调用）。
     ///
     /// 判定本身无状态，实现在 [`crate::bg::session::looks_like_bg_hero`]；这里保留实例方法，
-    /// 好让 `impl BgOps for …`（`bg::tracker_bridge`）与 TS 的公开面逐条对上。
+    /// 好让 `impl BgOps for …`（`tracker::bg_impl`）与 TS 的公开面逐条对上。
     #[must_use]
     pub fn looks_like_bg_hero(&self, card_id: &str) -> bool {
         looks_like_bg_hero(card_id)
@@ -2274,7 +2274,7 @@ impl BgOps {
 
     /// pid 是否与我同队（TS `isBgTeammate`）。
     ///
-    /// 本体是自由函数 [`is_bg_teammate_of`]：`tracker_bridge` 在 `&self`
+    /// 本体是自由函数 [`is_bg_teammate_of`]：`tracker::bg_impl` 在 `&self`
     /// 路径（`Tracker::resolve_opp_pid`）上拿不到出借中的会话，必须按 `&BgSession` 调。
     #[must_use]
     pub fn is_bg_teammate(&self, pid: i64, ctx: &BgContext<'_>) -> bool {

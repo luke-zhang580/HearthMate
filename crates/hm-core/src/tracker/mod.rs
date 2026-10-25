@@ -23,8 +23,8 @@
 //! | `trackerSecrets.ts` | [`secrets`] | 手动排除 + `secretVM` |
 //! | `trackerPools.ts` | [`pools`] | `graveVM` 入口 + `dynamicRelated` |
 //! | `trackerRelated.ts` | [`related`] | `dynamicRelated` 的纯函数 |
-//! | `hs/secrets` / `hs/oracles` / `hs/poolRules` / `hs/specialCounters` … | [`rules_api`] | trait；实现是 `crate::rules::provider`（`impl RulesProvider for RuleSet`） |
-//! | `trackerBg.ts` | [`bg_api`] | trait；实现是 `crate::bg::tracker_bridge`（`impl BgOps for bg::BgOps`） |
+//! | `hs/secrets` / `hs/oracles` / `hs/poolRules` / `hs/specialCounters` … | [`rules_api`] | trait；实现是 `crate::tracker::rules_impl`（`impl RulesProvider for RuleSet`） |
+//! | `trackerBg.ts` | [`bg_api`] | trait；实现是 `crate::tracker::bg_impl`（`impl BgOps for bg::BgOps`） |
 //! | `hs/decksLog.ts` 被 tracker 用到的那一面 | [`decks_impl`] | `impl DecksSource for DecksLogParser` |
 //! | `deckstring.ts` 被 tracker 用到的那一面 | [`deckstring_impl`] | `impl DeckstringCodec for HmDeckstring` |
 //!
@@ -103,8 +103,8 @@
 //!
 //! | 原掩码 / 免检桶 | 解掩方式 |
 //! | --- | --- |
-//! | `bg` / `bgPool` 整键、战棋局的 `opp` 与 `counters.opp*` | `crate::bg::tracker_bridge` |
-//! | `secrets.candidates` | `crate::rules::provider` |
+//! | `bg` / `bgPool` 整键、战棋局的 `opp` 与 `counters.opp*` | `crate::tracker::bg_impl` |
+//! | `secrets.candidates` | `crate::tracker::rules_impl` |
 //! | `counters` 的 81 个 `*Synergy` 与 54 组规则表 / 玩家标签计数 | 同上（外加一处 `false` 不得写成缺省的修复） |
 //! | 分块归属未知（7 个 case） | 按 `meta.chunks[].lines` 切 `input.log`，逐批「行 → `PowerLogParser` → Tracker」 |
 //! | 输入未完整导出（1 个 case） | 导出器补 `meta.inputs`，重放器按它喂 Decks.log（Arena.log 不进 Tracker） |
@@ -130,6 +130,7 @@
 //! 缓存，先调哪条哪条的结果就被缓存），以及定时器（见上「已知语义差异」第 1 条）。
 
 pub mod bg_api;
+mod bg_impl;
 pub mod constructed;
 pub mod counters;
 pub mod deck;
@@ -144,6 +145,7 @@ pub mod pools;
 pub mod reconnect;
 pub mod related;
 pub mod rules_api;
+mod rules_impl;
 pub mod secrets;
 pub mod session;
 pub mod views;
@@ -154,6 +156,8 @@ use crate::card_id::{card_id_lookup_keys, is_the_coin};
 use crate::cards_db::CardsDb;
 use crate::collate::compare_card_name;
 use crate::events::PowerEvent;
+// 回合口径独立于 Tracker；保留既有公开路径。
+pub use crate::game_turn::{game_round, hand_age_rounds};
 use crate::log::time::LogDayCursor;
 use crate::types::{
     AppSettings, BgPoolVM, BgVM, BoardVM, CoinPlay, DeckSource, DiscoverCardVM, DiscoverVM,
@@ -1777,84 +1781,9 @@ fn round_half_away_from_zero(v: f64) -> i64 {
     v.round() as i64
 }
 
-/// 游戏回合序号：双方各走一次记作 1 个游戏回合，`game_round(t) = ceil(t / 2)`。
-///
-/// 日志里的 `TURN` 是**半回合**计数（先手 1、后手 2、先手 3 …），直接拿它做差得到的
-/// 是「经过了几个半回合」，对人没有意义——玩家说的「这张牌在手里攥了三回合」指的是
-/// 游戏回合。`turn <= 0` 视作尚未开局，记 0。
-#[must_use]
-pub const fn game_round(turn: i64) -> i64 {
-    if turn <= 0 {
-        0
-    } else {
-        (turn + 1) / 2
-    }
-}
-
-/// 一张手牌的滞留时长，单位**游戏回合**（`OppHandCardVM` / `OwnHandCardVM` 的 `turnsInHand`）。
-///
-/// 同一张牌只能有一个数，所以两条来源路径在这里收口，不再各说各话：
-/// - **入手 TURN 已知**（常态）：`game_round(当前 TURN) − game_round(入手 TURN)`，精确；
-/// - **入手 TURN 未知**（重连补档：实体是从快照里捡回来的，没有入手时刻）：退到
-///   `NUM_TURNS_IN_HAND` 标签。该标签按 TURN 递增，折算 `game_round(n)`。
-///
-/// 精确路径优先于标签，是因为标签的零点不在 0：真实日志
-/// （`fixtures/golden/power/real-arena-underground-2026-09-10`）里逐实体核对的结果是
-/// `n = (当前 TURN − 入手 TURN) + 2`（进手当回合即记 2），拿它当半回合数会高报一到两个
-/// 游戏回合。入手 TURN 已知时没有理由改用次优的那条。
-#[must_use]
-pub fn hand_age_rounds(game_turn: i64, enter_turn: Option<i64>, tagged: Option<i64>) -> i64 {
-    if game_turn > 0 {
-        if let Some(enter) = enter_turn.filter(|t| *t > 0) {
-            return (game_round(game_turn) - game_round(enter)).max(0);
-        }
-    }
-    tagged.map_or(0, game_round)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{game_round, hand_age_rounds, stable_session_key};
-
-    #[test]
-    fn game_round_is_ceil_half_turn() {
-        assert_eq!(game_round(-3), 0);
-        assert_eq!(game_round(0), 0);
-        assert_eq!(game_round(1), 1);
-        assert_eq!(game_round(2), 1);
-        assert_eq!(game_round(3), 2);
-        assert_eq!(game_round(4), 2);
-        assert_eq!(game_round(11), 6);
-        assert_eq!(game_round(12), 6);
-    }
-
-    #[test]
-    fn hand_age_prefers_the_enter_turn() {
-        // 真实夹具 real-arena-underground-2026-09-10 的终局：game.turn = 12
-        assert_eq!(hand_age_rounds(12, Some(1), None), 5);
-        assert_eq!(hand_age_rounds(12, Some(3), None), 4);
-        assert_eq!(hand_age_rounds(12, Some(5), None), 3);
-        assert_eq!(hand_age_rounds(12, Some(7), None), 2);
-        assert_eq!(hand_age_rounds(12, Some(9), None), 1);
-        assert_eq!(hand_age_rounds(12, Some(11), None), 0);
-        // 有标签也不改口径：入手 TURN 是精确的那条
-        assert_eq!(hand_age_rounds(12, Some(11), Some(13)), 0);
-    }
-
-    #[test]
-    fn hand_age_falls_back_to_the_tag() {
-        assert_eq!(hand_age_rounds(12, None, Some(4)), 2);
-        assert_eq!(hand_age_rounds(12, Some(0), Some(4)), 2);
-        assert_eq!(hand_age_rounds(0, None, Some(3)), 2);
-        // 两条路径都没有 → 0（VM 侧据此缺省该字段）
-        assert_eq!(hand_age_rounds(12, None, None), 0);
-        assert_eq!(hand_age_rounds(0, Some(0), None), 0);
-    }
-
-    #[test]
-    fn hand_age_never_goes_negative() {
-        assert_eq!(hand_age_rounds(3, Some(9), None), 0);
-    }
+    use super::stable_session_key;
 
     #[test]
     fn session_key_is_the_lowercased_basename() {

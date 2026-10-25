@@ -45,6 +45,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
+use crate::game_turn::game_round;
 use crate::game_type::{is_arena_type, is_battlegrounds_duo};
 use crate::jsfmt::js_to_fixed;
 use crate::types::{
@@ -649,11 +650,6 @@ fn cost_delta(cost: i64, base_cost: Option<i64>) -> Option<HandCostDelta> {
         Ordering::Greater => Some(HandCostDelta::Up),
         Ordering::Equal => None,
     }
-}
-
-/// TS `gameRound`：日志 TURN 是双方各计一步，界面的「回合 N」是双方各走一次，除 2 上取整。
-fn game_round(turn: i64) -> i64 {
-    (turn + 1).div_euclid(2)
 }
 
 /* ───────────────────────── 告警行 / 底栏 ───────────────────────── */

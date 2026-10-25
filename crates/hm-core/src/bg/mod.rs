@@ -21,7 +21,7 @@
 //! | `trackerModel.ts` 的 `BgHeroEntry` / `BgBoardSnap` / `BgMinionCombat` | [`session::BgHeroEntry`] / [`session::BgBoardSnap`] / [`session::BgMinionCombat`] |
 //! | `trackerModel.ts` 的 `bgTagEffectiveHealth` / `isBgAnomalyCard` / `isBgTrinketCard` | [`session::bg_tag_effective_health`] / [`session::is_bg_anomaly_card`] / [`session::is_bg_trinket_card`] |
 //! | `trackerBg.ts` 的 `BgOps` | [`ops::BgOps`] |
-//! | `trackerCs.ts` / `tracker.ts` 里所有写 `bg.*` 的分支 | `Tracker` / `bg::tracker_bridge` |
+//! | `trackerCs.ts` / `tracker.ts` 里所有写 `bg.*` 的分支 | `Tracker` / `tracker::bg_impl` |
 //! | `hs/specialCounters.ts` 的 `bgPool*` | [`pool`] |
 //! | `trackerBg.ts` 的 `trackBgHeroPick` / `bgHeroPicksVm` | [`ops::BgOps::note_bg_hero_pick`] / [`hero_picks::bg_hero_picks_vm`] |
 //! | `bgHpCurve.ts` 的 `snapshotBgHp` | [`hp_curve::snapshot_bg_hp`] |
@@ -62,7 +62,6 @@ pub mod ops;
 pub mod panel;
 pub mod pool;
 pub mod session;
-pub mod tracker_bridge;
 pub mod tribes;
 pub mod view;
 

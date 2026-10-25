@@ -47,7 +47,6 @@ pub mod hand_pools;
 pub mod meta;
 pub mod oracles;
 pub mod pools;
-pub mod provider;
 pub mod secrets;
 pub mod special_counters;
 

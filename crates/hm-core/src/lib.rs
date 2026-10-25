@@ -136,6 +136,9 @@ pub mod util;
 /// 对局类型字面量与判定谓词（`isBattlegroundsType` 等）。
 pub mod game_type;
 
+/// 日志 TURN 与游戏回合的共用纯换算。
+pub mod game_turn;
+
 /// 天梯段位徽章 → 可读段位（`rankMedalParts`；WP-2C W3 从 `hm-data` 的 `matches::record` 下沉，`hm-domain` 状态页与
 /// `hm-data` 战绩摘要共用）。
 pub mod rank;

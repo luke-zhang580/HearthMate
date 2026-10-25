@@ -43,8 +43,8 @@ use crate::bg::tribes::BG_TRIBE_RACES;
 use crate::bg::view::pick_opp_combat_source;
 use crate::card_id::strip_set_prefix;
 use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
+use crate::game_turn::game_round;
 use crate::jsfmt::js_to_fixed;
-use crate::tracker::game_round;
 use crate::types::{
     BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind,
     BgOfferVM, BgPoolVM, BgTierUpVM, BgVM, CardLiteVM, SessionBgBucket, SessionRecapVM, UiText,

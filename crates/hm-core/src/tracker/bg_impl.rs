@@ -59,14 +59,14 @@
 //!
 //! `BgCtx::settings` 本 `impl` 不读：它在 `trackerBg.ts` 里也只被模拟分支用。
 
+use super::bg_api::{BgCtx, BgOps as TrackerBgOps, BgReadCtx};
+use super::session::ConstructedSession;
 use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
-use crate::tracker::bg_api::{BgCtx, BgOps as TrackerBgOps, BgReadCtx};
-use crate::tracker::session::ConstructedSession;
 use crate::types::{BgBoardCardVM, BgPoolVM, BgVM};
 
-use super::ops::{is_bg_teammate_of, latest_opp_board_cards_of, BgContext, BgOps};
-use super::session::BgSession;
+use crate::bg::ops::{is_bg_teammate_of, latest_opp_board_cards_of, BgContext, BgOps};
+use crate::bg::session::BgSession;
 
 /// 构筑会话 + 卡库 → 战棋包的 [`BgContext`]。
 ///

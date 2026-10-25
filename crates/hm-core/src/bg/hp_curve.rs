@@ -2,7 +2,7 @@
 //!
 //! **每轮一点**（IR-B-09）：宿主在每个 `TURN` 事件都采一次样（商店阶段开始、战斗阶段开始各一次，
 //! 同一轮里对手变了还会多采），同一轮（`TURN` 半回合折成游戏回合，见
-//! [`crate::tracker::game_round`]）的后一次采样**覆盖**前一次，不另起一根柱。
+//! [`crate::game_turn::game_round`]）的后一次采样**覆盖**前一次，不另起一根柱。
 //! 上限按轮数给（[`BG_HP_CURVE_MAX`]），满了才从头部丢——TS 版上限 16 点又每个 `TURN` 都采，
 //! 整局只剩最后五六轮、每轮两三根柱。
 //!
@@ -31,7 +31,7 @@ pub fn snapshot_bg_hp(
         if last.turn == point.turn && last.mine == point.mine && last.opp == point.opp {
             return false;
         }
-        if crate::tracker::game_round(last.turn) == crate::tracker::game_round(point.turn) {
+        if crate::game_turn::game_round(last.turn) == crate::game_turn::game_round(point.turn) {
             *last = point;
             return true;
         }

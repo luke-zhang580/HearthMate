@@ -8,7 +8,7 @@
 //!
 //! | 模式 | 取快照 | `round` |
 //! | --- | --- | --- |
-//! | 构筑 | 每条 `Turn` 事件**交给 tracker 之前**（即刚结束的那个日志回合的末状态）+ 结算时补最后一回合 | [`crate::tracker::game_round`]（双方各走一次 = 1） |
+//! | 构筑 | 每条 `Turn` 事件**交给 tracker 之前**（即刚结束的那个日志回合的末状态）+ 结算时补最后一回合 | [`crate::game_turn::game_round`]（双方各走一次 = 1） |
 //! | 战棋 | 战斗回合（偶数 TURN）结束、下一条 `Turn` 到来之前 + 结算时补最后一轮 | 第几轮（`ceil(TURN / 2)`） |
 //!
 //! 片段按设计只含一局；第一次结算之后的行一律不再处理（防止拼接的日志把第二局的快照混进来）。
@@ -24,8 +24,9 @@ use std::fmt::Write as _;
 use crate::bg::BgOps;
 use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
+use crate::game_turn::game_round;
 use crate::log::power::PowerLogParser;
-use crate::tracker::{game_round, Tracker};
+use crate::tracker::Tracker;
 use crate::types::{
     MatchReplayVM, MatchSide, ReplayBgVM, ReplayCardVM, ReplaySideVM, ReplayTurnVM,
 };

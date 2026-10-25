@@ -100,7 +100,7 @@ impl std::fmt::Debug for dyn BgOps {
     }
 }
 
-/// 战棋追踪面。由 [`crate::bg::BgOps`] 实现（`bg::tracker_bridge`）；本模块只声明形状并提供 [`NoBg`] 空实现。
+/// 战棋追踪面。由 [`crate::bg::BgOps`] 实现（`tracker::bg_impl`）；本模块只声明形状并提供 [`NoBg`] 空实现。
 ///
 /// 全部 `&mut self`：TS 侧 `BgOps` 持有 `bgPoolCache` / `enchIdx` / `boardsVmMemo`
 /// 等记忆化缓存，VM getter 也会写缓存。

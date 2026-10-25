@@ -1,4 +1,4 @@
-//! `impl RulesProvider for RuleSet`：把 [`super::RuleSet`] 接到
+//! `impl RulesProvider for RuleSet`：把 [`crate::rules::RuleSet`] 接到
 //! [`crate::tracker::rules_api::RulesProvider`] 上（四条接线之一）。
 //!
 //! tracker 只声明了 trait 形状（15 项）并给出 `NoRules`
@@ -15,12 +15,12 @@
 //!
 //! | `RulesProvider` | `RuleSet` |
 //! | --- | --- |
-//! | `oracle_base_id` | [`oracles::oracle_base_id`](super::oracles::oracle_base_id)（自由函数，剥 `CORE_` / `VAN_`） |
+//! | `oracle_base_id` | [`oracles::oracle_base_id`](crate::rules::oracles::oracle_base_id)（自由函数，剥 `CORE_` / `VAN_`） |
 //! | `oracle_of` | [`RuleSet::oracle_of`] |
 //! | `held_oracle_cap` | [`RuleSet::held_oracle_cap`]（`Option<i64>` → `Option<usize>`，负数 / 溢出按「不封顶」） |
 //! | `secrets_eliminated_by` | [`RuleSet::secrets_eliminated_by`]（trait 侧 ctx 必给，故恒 `Some`） |
 //! | `normalize_secret_id` | [`RuleSet::normalize_secret_id`] |
-//! | `secret_ids_from_related_cards` | [`SecretTables::secret_ids_from_related_cards`](super::secrets::SecretTables::secret_ids_from_related_cards) |
+//! | `secret_ids_from_related_cards` | [`SecretTables::secret_ids_from_related_cards`](crate::rules::secrets::SecretTables::secret_ids_from_related_cards) |
 //! | `secret_source_eliminations` | [`RuleSet::secret_source_eliminations`] |
 //! | `secret_trigger_info` | [`RuleSet::secret_trigger_info`] |
 //! | `player_counter_tag` | `special_counters().player_counter_tags()[tag]` |
@@ -39,23 +39,23 @@
 //! 字段名逐一相同。`secret_ctx` 是逐字段搬运，`ctx_shapes_match` 用例用
 //! 「每个字段单独置位」的 13 次往返锁住它不漏字段。
 
-use crate::card_id::strip_set_prefix;
-use crate::cards_db::CardData;
-use crate::tracker::rules_api::{
+use super::rules_api::{
     CounterTable, PlayerCounterTagKind as ApiTagKind, PoolKind as ApiPoolKind, RulesProvider,
     SecretTrigger as ApiTrigger, SecretTriggerCtx as ApiCtx, SecretTriggerInfo as ApiTriggerInfo,
 };
+use crate::card_id::strip_set_prefix;
+use crate::cards_db::CardData;
 use crate::types::OracleKind;
 
-use super::deck_affect::DeckAffectRule;
-use super::deck_model::SideboardKind;
-use super::gen_pool::GenPoolFilter;
-use super::pools::{DrawPoolFilter, PoolKind};
-use super::secrets::{RelatedCardLite, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
-use super::special_counters::{
+use crate::rules::deck_affect::DeckAffectRule;
+use crate::rules::deck_model::SideboardKind;
+use crate::rules::gen_pool::GenPoolFilter;
+use crate::rules::pools::{DrawPoolFilter, PoolKind};
+use crate::rules::secrets::{RelatedCardLite, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
+use crate::rules::special_counters::{
     PlayerCounterTagKind, LIBRAM_REDUCTION_ON_DEATH, LIBRAM_REDUCTION_ON_PLAY,
 };
-use super::RuleSet;
+use crate::rules::RuleSet;
 
 /// trait 侧触发枚举 → 规则层触发枚举（同集同名）。
 fn trigger_in(t: ApiTrigger) -> SecretTrigger {
@@ -172,12 +172,12 @@ fn libram_per(table: &[(&str, i64)], card_id: &str) -> Option<i64> {
 }
 
 impl RulesProvider for RuleSet {
-    fn assemble(&self) -> Option<&super::assemble::AssembleTables> {
+    fn assemble(&self) -> Option<&crate::rules::assemble::AssembleTables> {
         Some(RuleSet::assemble(self))
     }
 
     fn oracle_base_id(&self, card_id: &str) -> String {
-        super::oracles::oracle_base_id(card_id).to_owned()
+        crate::rules::oracles::oracle_base_id(card_id).to_owned()
     }
 
     fn oracle_of(&self, card_id: &str) -> Option<OracleKind> {
@@ -258,7 +258,10 @@ impl RulesProvider for RuleSet {
         RuleSet::deck_affect_of(self, card_id)
     }
 
-    fn player_effect_of(&self, card_id: &str) -> Option<&super::deck_affect::PlayerEffectRule> {
+    fn player_effect_of(
+        &self,
+        card_id: &str,
+    ) -> Option<&crate::rules::deck_affect::PlayerEffectRule> {
         self.deck_affect().player_effect_of(card_id)
     }
 

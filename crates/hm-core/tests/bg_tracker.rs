@@ -1,5 +1,5 @@
 //! 战棋经 [`Tracker`] 的生产路径（`constructed.rs` / `mod.rs` 的回合与首攻分支 →
-//! `bg::tracker_bridge` 细口）回归。`bg::ops` 的领域测试同样经 Tracker 分派，
+//! `tracker::bg_impl` 细口）回归。`bg::ops` 的领域测试同样经 Tracker 分派，
 //! 本文件保留跨多事件的回合 / 首攻状态机整链路回归（CR-14）。
 
 use hm_core::cards_db::CardData;
