@@ -2278,6 +2278,22 @@ pub fn destroy_extra_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Windows 最终退出回调中的 WebView 收尾，必须在主线程、所有业务清理之后调用。
+/// `Window::destroy` 只排队，此时事件循环已停止，不能靠它释放剩余 WebView2 控制器。
+/// `Webview::close` 在主线程直接执行；逐窗隔离异常，不让一扇窗阻断其它窗的释放。
+#[cfg(windows)]
+pub(crate) fn close_webviews_on_exit<R: tauri::Runtime>(app: &AppHandle<R>) {
+    for (label, window) in app.webview_windows() {
+        crate::supervise::guard_main("退出时关闭 WebView", || {
+            let webview: &tauri::Webview<R> = window.as_ref();
+            if let Err(error) = webview.close() {
+                // 业务日志已经关闭；仍保留进程 stderr 中的退出诊断。
+                eprintln!("[shutdown] WebView {label} 关闭失败：{error}");
+            }
+        });
+    }
+}
+
 /// 当前显示器布局（物理几何 + 缩放，枚举顺序 = tao 建窗时挑屏的顺序；读不到给空表）。
 ///
 /// 问的是主线程（`available_monitors` 是跨线程 getter）：**不得在 [`AppContext::with`] 闭包里调**。
@@ -2936,6 +2952,33 @@ mod tests {
             super::on_render_process_failed(app.handle(), "overlay", crash),
             P::Skip(crate::policy::SKIP_QUITTING)
         );
+    }
+
+    /// 最终退出时直接移除 WebView，而不依赖已经停止的窗口事件循环处理 destroy 消息。
+    /// MockRuntime 验证 Tauri 管理表与重复调用；真实控制器释放由 Windows 原生 smoke 验证。
+    #[cfg(windows)]
+    #[test]
+    fn final_exit_closes_every_webview_and_can_be_repeated() {
+        use tauri::Manager;
+
+        let (app, _dir) = crate::test_support::mock_app_with_ctx(&[
+            "main",
+            "overlay",
+            "panel-opp",
+            "independent-exit-probe",
+        ]);
+        assert_eq!(app.webview_windows().len(), 4);
+
+        // 已关闭的 WebView 不阻断其它窗口；覆盖窗口名不在固定面板清单里的情况。
+        let window = app.get_webview_window("panel-opp").unwrap();
+        let view: &tauri::Webview<_> = window.as_ref();
+        view.close().unwrap();
+        assert_eq!(app.webview_windows().len(), 3);
+
+        super::close_webviews_on_exit(app.handle());
+        assert!(app.webview_windows().is_empty());
+        super::close_webviews_on_exit(app.handle());
+        assert!(app.webview_windows().is_empty());
     }
 
     /// IR2-D-01 ②：自动重启标记只认整数毫秒（前后空白容忍），坏值当没有。

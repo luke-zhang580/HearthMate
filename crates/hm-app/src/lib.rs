@@ -335,6 +335,10 @@ pub fn run() {
             // 同步派发 LoopDestroyed → `RunEvent::Exit`，返回后系统才结束进程（`ExitRequested` 不经过）。
             // 清理只跑一次（`claim_shutdown` 闸门），托盘退出、等 OBS 收尾途中被关机也不会跑两遍
             supervise::guard_main("RunEvent::Exit", || app::shutdown(app));
+            #[cfg(windows)]
+            supervise::guard_main("RunEvent::Exit WebView 收尾", || {
+                windows::close_webviews_on_exit(app);
+            });
             // 冒烟的临时 userData 在清理（含关日志文件）之后删；失败不覆盖冒烟结果
             if let Some((dir, parent)) = &smoke_user_data {
                 if !smoke::remove_smoke_user_data_dir(dir, parent) {
