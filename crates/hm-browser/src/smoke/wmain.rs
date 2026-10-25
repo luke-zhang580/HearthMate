@@ -35,6 +35,30 @@ async fn goto_tab(tab: &Tab, name: &str) -> R<()> {
     tab.settle(400).await
 }
 
+/// 预览经宿主异步求值；压住写回，观察预览生效后再明确释放失败，避免用同步读值或固定 sleep 代替时序。
+async fn refused_preview_round(tab: &Tab, selector: &str, expected: &str) -> R<J> {
+    let script = format!(
+        "(async () => {{ {RR_HELPERS} const selector={}; const expected={}; {} }})()",
+        J::from(selector).to_compact(),
+        J::from(expected).to_compact(),
+        r#"
+ const read=()=>document.documentElement.style.getPropertyValue('--hm-accent').trim();
+ const before=read();
+ const n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
+ const started=performance.now();
+ document.querySelector(selector).click();
+ await held('set_setting',n);
+ try { await until(()=>expected ? read()===expected : !!read() && read()!==before); }
+ catch (e) { throw Error(`preview ${selector}: expected ${expected}, got ${read()}`); }
+ const after=read(); const previewMs=performance.now()-started;
+ await release('set_setting',n);
+ await until(()=>read()===before);
+ return {before,after,previewMs,rolledBack:read()};
+"#,
+    );
+    tab.eval(&script).await
+}
+
 /// 设置页露出状态：带 `data-hm-revealed` 的节点数、露出的折叠组、System 组与 `#set-hspath` 是否可见、可见的折叠组。
 const REVEAL_PROBE: &str = "(() => { const vis = (el) => !!el && el.getClientRects().length > 0; \
      const folds = [...document.querySelectorAll('#tab-settings .settings-fold')]; \
@@ -120,15 +144,8 @@ impl Smoke {
                 let card = "#skin-presets .skin-card[data-preset=\"charcoal-gold\"]";
                 tab.wait_for(&format!("!!document.querySelector('{card}')"), 3_000)
                     .await?;
-                // 同一段脚本里点完立刻读：预览同步落在根节点上，失败回包排在之后的微任务里
-                let click_and_read = format!(
-                    "(() => {{ const read = () => document.documentElement.style.getPropertyValue('--hm-accent').trim(); \
-                     const before = read(); document.querySelector('{card}').click(); return {{ before, after: read() }}; }})()"
-                );
-                let first = tab.eval(&click_and_read).await?;
-                tab.settle(400).await?;
-                let again = tab.eval(&click_and_read).await?;
-                tab.settle(400).await?;
+                let first = refused_preview_round(tab, card, "#e0a13a").await?;
+                let again = refused_preview_round(tab, card, "#e0a13a").await?;
                 let tail = tab
                     .eval(
                         "(() => ({ accent: document.documentElement.style.getPropertyValue('--hm-accent').trim(), \
@@ -376,15 +393,9 @@ impl Smoke {
                     5_000,
                 )
                 .await?;
-                // actions.rs `write_skin`（强调色色点）：同 W-05，同一段脚本里点完立刻读（预览同步落在根节点上）
-                let click_and_read = format!(
-                    "(() => {{ const read = () => document.documentElement.style.getPropertyValue('--hm-accent').trim(); \
-                     const before = read(); document.querySelector({dot_js}).click(); return {{ before, after: read() }}; }})()"
-                );
-                let first = tab.eval(&click_and_read).await?;
-                tab.settle(400).await?;
-                let again = tab.eval(&click_and_read).await?;
-                tab.settle(400).await?;
+                // 强调色会经过宿主对比度护栏修正；这里验预览/回滚时序，不把输入色当最终 CSS 色。
+                let first = refused_preview_round(tab, dot, "").await?;
+                let again = refused_preview_round(tab, dot, "").await?;
                 let dot_end = tab.eval(ACCENT_PROBE).await?;
                 // advanced.rs `reset_appearance`：确认之后才预览出厂外观，写回回包压 800 ms——在途时看预览、落定后看退回；连做两轮
                 tab.eval(&delay("set_setting", 800)).await?;
@@ -1181,11 +1192,13 @@ impl Smoke {
  const pick=id=>document.querySelector(`#skin-presets .skin-card[data-preset="${id}"]`).click();
  const base=read();
  let n=queue('set_setting',[{hold:true,reply:{ok:false}},{hold:true,reply:{ok:false}}]);
- pick('charcoal-gold');await held('set_setting',n);pick('ivory');await held('set_setting',n+1);const b=read();
+ pick('charcoal-gold');await held('set_setting',n);await until(()=>read()==='#e0a13a');
+ pick('ivory');await held('set_setting',n+1);await until(()=>read()==='#2468c4');const b=read();
  await release('set_setting',n);check('A failure preserves B',read()===b,{base,b,actual:read()});
  await release('set_setting',n+1);check('current B failure restores host',read()===base,{base,actual:read()});
  n=queue('set_setting',[{hold:true,reply:{ok:false}},{hold:true}]);
- pick('charcoal-gold');await held('set_setting',n);pick('ivory');await held('set_setting',n+1);const b2=read();
+ pick('charcoal-gold');await held('set_setting',n);await until(()=>read()==='#e0a13a');
+ pick('ivory');await held('set_setting',n+1);await until(()=>read()==='#2468c4');const b2=read();
  await release('set_setting',n+1);await release('set_setting',n);
  check('B success then A failure preserves B',read()===b2 && window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected:b2,actual:read(),host:window.__HM_MOCK__.getState().settings.skinPreset});
  const previewAccent=()=>{const field=document.querySelector('input[data-setting="skinAccent"]');field.value='#9966cc';field.dispatchEvent(new Event('input',{bubbles:true}));};
