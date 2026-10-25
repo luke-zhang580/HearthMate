@@ -31,6 +31,9 @@ use crate::bridge;
 /// 分析缓存上限（TS `DECK_ANALYSIS_CACHE_MAX`，R-10 有界、按插入序淘汰）。
 pub(crate) const ANALYSIS_CACHE_MAX: usize = 128;
 
+/// 离页统计（含失败记忆）最多保留 128 个键；当前点名及在途键另行保留，不受此上限裁剪。
+const STATS_IDLE_MAX: usize = 128;
+
 /* ───────────────────────── 战绩统计（IR2-H-02 / U8） ───────────────────────── */
 
 /// 统计缓存的键：`卡组码\0卡组名`（统计口径是「同名 ∪ 同牌表」，名字不同即另一套统计，U8）。
@@ -50,6 +53,8 @@ pub(crate) struct StatsBook {
     entries: HashMap<String, (DeckStats, i64)>,
     /// 失败的键：同一修订内不再自动重发（「统计失败」+ 重试）
     failed: HashSet<String>,
+    /// 按退为离页缓存的顺序淘汰；只包含有统计或失败记忆、且不在 wanted / inflight 中的键。
+    idle: Vec<String>,
     /// 键 → 在途请求（每键至多一条）
     inflight: HashMap<String, Flight>,
     /// 最近发出的在途代次（单调递增；账在 `thread_local` 里，切页重建组件不清零）
@@ -68,6 +73,7 @@ impl Default for StatsBook {
         Self {
             entries: HashMap::new(),
             failed: HashSet::new(),
+            idle: Vec::new(),
             inflight: HashMap::new(),
             last_gen: 0,
             store_rev: -1,
@@ -117,15 +123,36 @@ impl StatsBook {
 
     /// 记下本次补取点名的键（整表替换：卡组库传整张列表，删掉的卡组随下一次重载落选，卡组页传当前卡组）。
     pub(crate) fn want(&mut self, keys: impl IntoIterator<Item = String>) {
-        self.wanted.clear();
-        self.wanted.extend(keys);
+        let previous = std::mem::replace(&mut self.wanted, keys.into_iter().collect());
+        self.idle.retain(|key| !self.wanted.contains(key));
+        for key in previous {
+            self.retire(&key);
+        }
+    }
+
+    /// 只回收离页且已落账的键。在途回包仍凭原代次认领；当前整页即使超过上限也保留，避免统计被淘汰后
+    /// 一直显示 Loading（补取 effect 不订阅回包）。每条当前页回包仅检查成员关系，不扫描整张缓存。
+    fn retire(&mut self, key: &str) {
+        if self.wanted.contains(key)
+            || self.inflight.contains_key(key)
+            || (!self.entries.contains_key(key) && !self.failed.contains(key))
+        {
+            return;
+        }
+        self.idle.retain(|k| k != key);
+        self.idle.push(key.to_owned());
+        if self.idle.len() > STATS_IDLE_MAX {
+            let oldest = self.idle.remove(0);
+            self.entries.remove(&oldest);
+            self.failed.remove(&oldest);
+        }
     }
 
     /// 页挂载：登记本页的挂载代次，点名表清空等本页第一次补取重填。
     pub(crate) fn hold(&mut self) -> u64 {
         self.last_holder += 1;
         self.holder = self.last_holder;
-        self.wanted.clear();
+        self.want([]);
         self.holder
     }
 
@@ -134,7 +161,7 @@ impl StatsBook {
     pub(crate) fn release(&mut self, holder: u64) {
         if self.holder == holder {
             self.holder = 0;
-            self.wanted.clear();
+            self.want([]);
         }
     }
 
@@ -150,6 +177,7 @@ impl StatsBook {
             gen: self.last_gen,
             rev,
         };
+        self.idle.retain(|k| k != key);
         self.inflight.insert(key.to_owned(), flight);
         Some(flight)
     }
@@ -182,10 +210,9 @@ impl StatsBook {
         self.failed.remove(key);
         let changed = self.entries.get(key).is_none_or(|(prev, _)| *prev != stats);
         self.entries.insert(key.to_owned(), (stats, flight.rev));
-        Settled {
-            changed,
-            next: self.chase(key, flight),
-        }
+        let next = self.chase(key, flight);
+        self.retire(key);
+        Settled { changed, next }
     }
 
     /// 失败回包（信封 `ok: false` 或 IPC 拒绝）：当前修订的失败记住，同一修订内不再自动重发；旧修订的失败不记到
@@ -196,19 +223,25 @@ impl StatsBook {
         };
         if flight.rev == self.store_rev {
             self.failed.insert(key.to_owned());
+            self.retire(key);
             return Settled {
                 changed: true,
                 next: None,
             };
         }
+        let next = self.chase(key, flight);
+        self.retire(key);
         Settled {
             changed: false,
-            next: self.chase(key, flight),
+            next,
         }
     }
 
     /// 「重试」：清掉该键的失败记忆（下一次补取重新发 IPC，TS `retryDeckStats`）。
     pub(crate) fn retry(&mut self, key: &str) -> bool {
+        if !self.entries.contains_key(key) {
+            self.idle.retain(|k| k != key);
+        }
         self.failed.remove(key)
     }
 
@@ -216,6 +249,7 @@ impl StatsBook {
     pub(crate) fn clear_failures(&mut self) -> bool {
         let had = !self.failed.is_empty();
         self.failed.clear();
+        self.idle.retain(|key| self.entries.contains_key(key));
         had
     }
 
@@ -527,6 +561,230 @@ mod tests {
             "byOpp": {}, "byNameCount": 0
         }))
         .expect("统计样例")
+    }
+
+    fn assert_retention(book: &StatsBook) {
+        let idle: HashSet<_> = book.idle.iter().collect();
+        assert_eq!(
+            idle.len(),
+            book.idle.len(),
+            "no duplicate retirement metadata"
+        );
+        assert!(idle.len() <= STATS_IDLE_MAX);
+        for key in &idle {
+            assert!(!book.wanted.contains(*key) && !book.inflight.contains_key(*key));
+            assert!(book.entries.contains_key(*key) || book.failed.contains(*key));
+        }
+        for key in book.entries.keys().chain(book.failed.iter()) {
+            assert!(
+                book.wanted.contains(key) || book.inflight.contains_key(key) || idle.contains(key),
+                "every cached key must have an owner or an idle slot"
+            );
+        }
+    }
+
+    #[test]
+    fn stats_large_visible_library_keeps_all_values_and_failures() {
+        let mut book = StatsBook::default();
+        let page = book.hold();
+        book.sync_rev(1);
+        let keys: Vec<_> = (0..512)
+            .map(|n| stats_key("CODE", &n.to_string()))
+            .collect();
+        book.want(keys.clone());
+        for (n, key) in keys.iter().enumerate() {
+            let flight = book.claim(key, 1).unwrap();
+            if n % 4 == 0 {
+                book.settle_err(key, flight.gen);
+            } else {
+                book.settle_ok(key, flight.gen, stats(3, 1, 75));
+            }
+            assert_retention(&book);
+        }
+        assert_eq!(book.entries.len(), 384);
+        assert_eq!(book.failed.len(), 128);
+        book.want(keys.clone());
+        for (n, key) in keys.iter().enumerate() {
+            assert_eq!(
+                book.claim(key, 1),
+                None,
+                "no repeated requests after settling"
+            );
+            if n % 4 == 0 {
+                assert_eq!(book.view(key), StatsView::Failed);
+            } else {
+                assert!(matches!(book.view(key), StatsView::Ready(s) if s.w == 3));
+            }
+        }
+        book.release(page);
+        assert_eq!(book.entries.len() + book.failed.len(), STATS_IDLE_MAX);
+        assert_retention(&book);
+    }
+
+    #[test]
+    fn stats_recent_page_cache_is_reused_and_revisiting_protects_it() {
+        let mut book = StatsBook::default();
+        book.sync_rev(1);
+        for n in 0..STATS_IDLE_MAX {
+            let key = n.to_string();
+            book.want([key.clone()]);
+            let flight = book.claim(&key, 1).unwrap();
+            book.settle_ok(&key, flight.gen, stats(3, 1, 75));
+        }
+        book.want([]);
+        assert_eq!(book.idle.first().unwrap(), "0");
+        let page = book.hold();
+        book.want(["0".into()]);
+        assert_eq!(
+            book.claim("0", 1),
+            None,
+            "page switch reuses current revision"
+        );
+        book.release(page);
+        assert_eq!(
+            book.idle.last().unwrap(),
+            "0",
+            "revisited value retires last"
+        );
+        book.want(["new".into()]);
+        let flight = book.claim("new", 1).unwrap();
+        book.settle_ok("new", flight.gen, stats(4, 1, 80));
+        book.want([]);
+        assert!(matches!(book.view("0"), StatsView::Ready(_)));
+        assert_eq!(
+            book.view("1"),
+            StatsView::Loading,
+            "oldest idle value evicted"
+        );
+        assert_retention(&book);
+    }
+
+    #[test]
+    fn stats_inflight_old_value_survives_idle_pressure_and_chases_on_return() {
+        let mut book = StatsBook::default();
+        let page = book.hold();
+        book.sync_rev(1);
+        book.want(["pending".into()]);
+        let first = book.claim("pending", 1).unwrap();
+        book.settle_ok("pending", first.gen, stats(3, 1, 75));
+        book.sync_rev(2);
+        let pending = book.claim("pending", 2).unwrap();
+        book.release(page);
+        for n in 0..512 {
+            let key = n.to_string();
+            let flight = book.claim(&key, 2).unwrap();
+            book.settle_ok(&key, flight.gen, stats(1, 0, 100));
+            assert_retention(&book);
+        }
+        assert!(matches!(book.view("pending"), StatsView::Ready(s) if s.w == 3));
+        assert_eq!(book.inflight.get("pending"), Some(&pending));
+        book.hold();
+        book.want(["pending".into()]);
+        book.sync_rev(3);
+        assert_eq!(
+            book.claim("pending", 3),
+            None,
+            "old flight still owns the key"
+        );
+        let next = book
+            .settle_ok("pending", pending.gen, stats(4, 1, 80))
+            .next
+            .unwrap();
+        assert_eq!(next.rev, 3);
+        assert_eq!(book.settle_err("pending", pending.gen), Settled::default());
+        assert_eq!(book.inflight.get("pending"), Some(&next));
+        book.settle_ok("pending", next.gen, stats(5, 1, 83));
+        assert!(matches!(book.view("pending"), StatsView::Ready(s) if s.w == 5));
+        assert_retention(&book);
+    }
+
+    #[test]
+    fn stats_late_batch_after_unmount_is_bounded_and_never_chased() {
+        let mut book = StatsBook::default();
+        let page = book.hold();
+        book.sync_rev(1);
+        let keys: Vec<_> = (0..512).map(|n| n.to_string()).collect();
+        book.want(keys.clone());
+        let flights: Vec<_> = keys.iter().map(|key| book.claim(key, 1).unwrap()).collect();
+        book.release(page);
+        book.sync_rev(2);
+        for (key, flight) in keys.iter().zip(flights) {
+            assert_eq!(book.settle_ok(key, flight.gen, stats(3, 1, 75)).next, None);
+            assert_retention(&book);
+        }
+        assert!(book.inflight.is_empty());
+        assert_eq!(book.entries.len(), STATS_IDLE_MAX);
+        assert_eq!(book.view("0"), StatsView::Loading);
+        assert!(matches!(book.view("511"), StatsView::Ready(_)));
+        assert!(
+            book.claim("511", 2).is_some(),
+            "returning page refreshes stale value"
+        );
+        assert_retention(&book);
+    }
+
+    #[test]
+    fn stats_retry_and_revision_remove_failure_only_retirement_metadata() {
+        let mut book = StatsBook::default();
+        book.sync_rev(1);
+        for key in ["failed", "old-value"] {
+            let flight = book.claim(key, 1).unwrap();
+            if key == "old-value" {
+                book.settle_ok(key, flight.gen, stats(3, 1, 75));
+            } else {
+                book.settle_err(key, flight.gen);
+            }
+        }
+        assert!(book.retry("failed"));
+        assert_eq!(book.idle, ["old-value"]);
+        let flight = book.claim("failed", 1).unwrap();
+        book.settle_err("failed", flight.gen);
+        assert!(book.sync_rev(2));
+        assert_eq!(book.idle, ["old-value"]);
+        assert!(matches!(book.view("old-value"), StatsView::Ready(_)));
+        assert_retention(&book);
+    }
+
+    #[test]
+    fn stats_retention_is_bounded_after_repeated_renames_and_deletion() {
+        let mut book = StatsBook::default();
+        let page = book.hold();
+        book.sync_rev(1);
+        for n in 0..1024 {
+            let key = stats_key("CODE", &format!("renamed-{n}"));
+            book.want([key.clone()]);
+            let flight = book.claim(&key, 1).unwrap();
+            book.settle_ok(&key, flight.gen, stats(3, 1, 75));
+            assert!(
+                book.entries.len() <= 129,
+                "only current plus 128 idle values"
+            );
+            assert_retention(&book);
+        }
+        book.release(page);
+        assert!(
+            book.entries.len() <= 128,
+            "unmount retires the current value"
+        );
+    }
+
+    #[test]
+    fn stats_idle_failure_memory_is_bounded_without_retrying_visible_failures() {
+        let mut book = StatsBook::default();
+        let page = book.hold();
+        book.sync_rev(1);
+        for n in 0..1024 {
+            let key = stats_key("CODE", &format!("failed-{n}"));
+            book.want([key.clone()]);
+            let flight = book.claim(&key, 1).unwrap();
+            book.settle_err(&key, flight.gen);
+            assert_eq!(book.view(&key), StatsView::Failed);
+            assert_eq!(book.claim(&key, 1), None, "visible failure must not spin");
+            assert!(book.failed.len() <= 129, "failed keys must also be bounded");
+            assert_retention(&book);
+        }
+        book.release(page);
+        assert!(book.failed.len() <= 128);
     }
 
     #[test]
