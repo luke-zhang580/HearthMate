@@ -1,6 +1,21 @@
-# 本轮：R25-07，对手手牌契约补 entityId（对应 ce3d1ce3 中已提交的稳定身份）。
-# 105 份 VM、140 张手牌；每个 id 均在该 case 原始 input.log 中存在。
-# 每张手牌去掉 entityId 后与旧行强相等；每份 VM 去掉这些 id 后与旧树强相等。
-# 本轮不写回战绩，也不接受金币、计数、效果、牌库或奥秘的其它差异。
-added:opp.hand[*].entityId
-# LF normalization only in this follow-up; JSON trees are unchanged.
+# R25-07：13 份构筑合成输入逐条审阅；输入、事件、战绩不变。
+# counters-9855 / powerLog-5be7 / powerLog-ea46：只有 DAMAGE，没有 HEALTH，不能显示 0 血。
+removed:board.opp[*].atkHp
+removed:board.opp[*].health
+# effects-567d：脚本计数不代表使用次数；effects-f32d：真实 HAND→PLAY 初始开放，非重连快照。
+removed:effects.mine[*].uses
+added:effects.mine[*].cooldown
+# oppHand-913e / e549：实体 50 的原始 CARDTYPE=MINION，唯一对手在场随从 SRC1。
+changed:board
+# oracles-09a8 / 3061 / 47b6：独立数出对手 3、己方 2/1 次 PLAY，未知卡也有显式 SPELL 标签。
+changed:counters.oppSpellsPlayed
+changed:counters.oppSpellsThisTurn
+changed:counters.mySpellsPlayed
+changed:counters.mySpellsThisTurn
+changed:counterBadges
+removed:counterBadges[*].danger
+added:counterBadges[*]
+# powerLog-33d3 / secretsUi-7ed2 / zonePipeline-bef6：未知本方牌 DECK→HAND，无法维护精确组成。
+added:deck.modelTainted
+removed:deck.oddsColumn
+added:deckPanel.alerts[*]
