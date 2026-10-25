@@ -2,10 +2,39 @@
 
 use hm_contract::types::{
     EffectVM, EffectsVM, GraveCardVM, GravePoolBadgeVM, GravePoolCardVM, GravePoolsVM, GraveVM,
+    SecretCardVM, SecretVM,
 };
 use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
+
+pub(super) fn secrets(v: &Value) -> Result<SecretVM, Error> {
+    let f = Fields::of(v, "SecretVM")?;
+    Ok(SecretVM {
+        count: f.req("count")?,
+        candidates: f.req_with("candidates", secret_cards)?,
+        known: f.opt_with("known", super::cards::card_lites)?,
+        possible_count: f.opt("possibleCount")?,
+    })
+}
+
+fn secret_cards(v: &Value) -> Result<Vec<SecretCardVM>, Error> {
+    seq_with(v, secret_card)
+}
+
+fn secret_card(v: &Value) -> Result<SecretCardVM, Error> {
+    let f = Fields::of(v, "SecretCardVM")?;
+    Ok(SecretCardVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        possible: f.req("possible")?,
+        triggers: f.opt("triggers")?,
+        manual_only: f.opt("manualOnly")?,
+        conditional: f.opt("conditional")?,
+        manual: f.opt("manual")?,
+    })
+}
 
 pub(super) fn grave(v: &Value) -> Result<GraveVM, Error> {
     let f = Fields::of(v, "GraveVM")?;
@@ -166,6 +195,18 @@ mod tests {
                 same(&value, &path);
             }
         }
+    }
+
+    #[test]
+    fn secrets_tree_preserves_known_cards_and_candidate_states() {
+        check(
+            json!({"count": 2, "possibleCount": 1,
+                "candidates": [{"cardId":"S", "name":"奥秘", "cost":3, "possible":false,
+                    "triggers":["spell"], "manualOnly":true, "conditional":true, "manual":false}],
+                "known": [{"cardId":"K", "name":"已知奥秘", "cost":2, "type":"SPELL",
+                    "rarity":"COMMON", "attack":0, "health":1, "mechanics":["SECRET"], "pos":1}]}),
+            secrets,
+        );
     }
 
     #[test]

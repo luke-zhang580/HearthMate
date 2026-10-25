@@ -1,8 +1,9 @@
 //! 大卡牌子树共用字段读取器；保持契约声明顺序与缺字段规则。
 
 use hm_contract::types::{
-    ArenaOfferCard, ArenaOfferVM, CardDetailVM, CardLiteVM, CardVM, DynamicRelatedBranchVM,
-    DynamicRelatedVM, OppHandCardVM, OwnHandCardVM, SideboardGroupVM,
+    ArenaOfferCard, ArenaOfferVM, CardDetailVM, CardLiteVM, CardVM, DeckKnownCardVM, DeckPosition,
+    DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM, OppHandCardVM, OwnHandCardVM,
+    SideboardGroupVM,
 };
 use serde_json::{Error, Value};
 
@@ -23,8 +24,45 @@ pub(crate) fn card_lite(v: &Value) -> Result<CardLiteVM, Error> {
     })
 }
 
-fn card_lites(v: &Value) -> Result<Vec<CardLiteVM>, Error> {
+pub(super) fn card_lites(v: &Value) -> Result<Vec<CardLiteVM>, Error> {
     seq_with(v, card_lite)
+}
+
+pub(super) fn deck_known_cards(v: &Value) -> Result<Vec<DeckKnownCardVM>, Error> {
+    seq_with(v, deck_known_card)
+}
+
+pub(super) fn deck_known_card(v: &Value) -> Result<DeckKnownCardVM, Error> {
+    let f = Fields::of(v, "DeckKnownCardVM")?;
+    Ok(DeckKnownCardVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        card_type: f.opt("type")?,
+        rarity: f.opt("rarity")?,
+        attack: f.opt("attack")?,
+        health: f.opt("health")?,
+        mechanics: f.opt("mechanics")?,
+        pos: f.opt("pos")?,
+        source: f.req("source")?,
+        position: f.opt_with("position", deck_position)?,
+        source_text: f.opt("sourceText")?,
+        position_text: f.opt("positionText")?,
+    })
+}
+
+// 线上只允许两个字面量或 i64；直接读已有树，不为 untagged 的逐分支尝试再建 Content。
+fn deck_position(v: &Value) -> Result<DeckPosition, Error> {
+    match v {
+        Value::String(s) if s == "top" => Ok(DeckPosition::Named(DeckPositionNamed::Top)),
+        Value::String(s) if s == "bottom" => Ok(DeckPosition::Named(DeckPositionNamed::Bottom)),
+        Value::Number(n) if n.as_i64().is_some() => {
+            Ok(DeckPosition::Index(n.as_i64().unwrap_or_default()))
+        }
+        _ => Err(serde::de::Error::custom(
+            "data did not match any variant of untagged enum DeckPosition",
+        )),
+    }
 }
 
 pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {

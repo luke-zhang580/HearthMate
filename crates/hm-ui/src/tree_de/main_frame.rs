@@ -182,6 +182,45 @@ mod tests {
     const TS_DEFAULTS: &str =
         include_str!("../../../hm-app/tests/fixtures/ts-default-settings.json");
 
+    #[test]
+    fn known_deck_card_preserves_source_position_and_text_contracts() {
+        use super::super::cards::deck_known_card;
+        for source in ["reveal", "joust", "copied", "shuffledByMe", "dredge"] {
+            for position in [
+                json!("top"),
+                json!("bottom"),
+                json!(0),
+                json!(-1),
+                json!(i64::MIN),
+                json!(i64::MAX),
+            ] {
+                let card = json!({"cardId":"K", "name":"已知牌", "cost":2, "type":"MINION",
+                    "rarity":"RARE", "attack":3, "health":4, "mechanics":["TAUNT"], "pos":1,
+                    "source":source, "position":position, "sourceText":{"key":"known"},
+                    "positionText":{"parts":[{"raw":"第"},{"num":2}]}});
+                check_keys(&card, deck_known_card, false, "已知牌");
+                let mut unknown = card.clone();
+                unknown["future"] = json!({"new":[true, null]});
+                same(&unknown, deck_known_card, "未知字段");
+                for invalid in [
+                    json!(1.0),
+                    json!(-0.0),
+                    json!(u64::MAX),
+                    json!("1"),
+                    json!("other"),
+                ] {
+                    let mut probe = card.clone();
+                    probe["position"] = invalid;
+                    same(
+                        &probe,
+                        deck_known_card,
+                        "位置不能把浮点数或未知文本当作整数",
+                    );
+                }
+            }
+        }
+    }
+
     /// 手写与 derive（经 `ObjDe`，即改前的生产路径）同成败、同值；多处错误不比较其报告顺序。
     fn same<T: DeserializeOwned + PartialEq + std::fmt::Debug>(
         v: &Value,
