@@ -149,8 +149,12 @@ async fn refetch(filter: MatchQuery, include_archived: bool) {
             include_archived,
         },
     };
-    let res: Result<IpcReply<ArchetypeMatrix>, BridgeError> =
-        bridge::cmd_reply("get_archetype_matrix", &args).await;
+    let res = bridge::cmd_reply_with(
+        "get_archetype_matrix",
+        &args,
+        crate::tree_de::archetype_matrix,
+    )
+    .await;
     let (fresh, error) = match res {
         Ok(IpcReply::Data(data)) => (Some(Arc::new(data)), None),
         // 越权等失败信封：当没拿到，照样落日志
@@ -1044,8 +1048,8 @@ mod tests {
 
     /// rendererArchetypeMatrix.test.ts 的 `MATRIX`（按线上 JSON 读回），加上宿主会给的格投影与阈值（r10；口径用例在
     /// hm-data `archetypes::matrix::cell_views_match_ts_fill_bucket_cell`）。
-    fn matrix() -> ArchetypeMatrix {
-        serde_json::from_value(serde_json::json!({
+    fn matrix_wire() -> serde_json::Value {
+        serde_json::json!({
             "decks": [
                 { "key": "fp-a", "name": "我的法", "klass": "MAGE", "games": 9 },
                 { "key": "*", "games": 2, "other": true }
@@ -1074,8 +1078,64 @@ mod tests {
             "total": 11, "identified": 8, "backfilled": 2, "scope": "active",
             "library": { "origin": "refreshed", "count": 30, "patch": "36.6" },
             "thinMin": 5
-        }))
-        .expect("矩阵样例")
+        })
+    }
+
+    fn matrix() -> ArchetypeMatrix {
+        let wire = matrix_wire();
+        let decoded = crate::tree_de::archetype_matrix(&wire).expect("生产读取器解矩阵样例");
+        assert_eq!(
+            decoded,
+            serde_json::from_value(wire).expect("契约解矩阵样例")
+        );
+        decoded
+    }
+
+    #[test]
+    fn matrix_reader_preserves_sources_alignment_counts_and_reply_priority() {
+        use crate::bridge::ipc_reply_from_tree_with;
+        use crate::tree_de::archetype_matrix;
+        use crate::value_de::parity::check_tree_with;
+        use serde::Deserialize;
+        use serde_json::json;
+
+        for scope in ["active", "all"] {
+            for origin in ["none", "bundled", "user", "refreshed"] {
+                let mut wire = matrix_wire();
+                wire["scope"] = json!(scope);
+                wire["library"]["origin"] = json!(origin);
+                wire["library"]["count"] = json!(i64::MAX);
+                wire["rows"][0]["ambiguous"] = json!(i64::MAX);
+                wire["rows"][0]["total"]["tied"] = json!(i64::MIN);
+                let decoded = archetype_matrix(&wire).unwrap();
+                assert_eq!(decoded.decks[0].key, "fp-a");
+                assert_eq!(decoded.decks[1].other, Some(true));
+                assert_eq!(decoded.rows[0].cells.len(), 2);
+                assert_eq!(
+                    decoded.rows[1].cells.len(),
+                    1,
+                    "保留缺格，交给既有模型补空态"
+                );
+                assert_eq!(decoded.rows[0].ambiguous, i64::MAX);
+                assert_eq!(decoded.rows[0].total.tied, i64::MIN);
+                check_tree_with(wire.clone(), archetype_matrix);
+
+                // 同时符合失败信封时仍先认完整数据；数据破损才回退到失败信封。
+                wire["ok"] = json!(false);
+                wire["error"] = json!("forbidden");
+                assert_eq!(
+                    ipc_reply_from_tree_with(&wire, archetype_matrix),
+                    Ok(IpcReply::Data(decoded))
+                );
+                wire["rows"][0]["total"]["w"] = json!(null);
+                let rejected = ipc_reply_from_tree_with(&wire, archetype_matrix);
+                assert!(matches!(rejected, Ok(IpcReply::Failed(_))));
+                assert_eq!(
+                    rejected.map_err(str::to_owned),
+                    IpcReply::<ArchetypeMatrix>::deserialize(&wire).map_err(|e| e.to_string())
+                );
+            }
+        }
     }
 
     #[test]

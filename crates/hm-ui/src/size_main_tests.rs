@@ -104,6 +104,10 @@ fn real_of<T: Default + Serialize>() -> Option<Value> {
 fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<ClearMatchesReply>(real_of::<ClearMatchesReply>());
     check_reply_with(
+        real_of::<hm_contract::ipc::ArchetypeMatrix>(),
+        crate::tree_de::archetype_matrix,
+    );
+    check_reply_with(
         real_of::<hm_contract::ipc::ArchiveSummaryReply>(),
         crate::tree_de::archive_summary,
     );

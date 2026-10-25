@@ -14,7 +14,7 @@ mod settings_schema;
 mod skin;
 mod status;
 
-pub(crate) use archetypes::archetype_report;
+pub(crate) use archetypes::{archetype_matrix, archetype_report};
 pub(crate) use cards::{card_detail, card_lite};
 pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
 pub(crate) use main_frame::main_state;
