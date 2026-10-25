@@ -2641,15 +2641,34 @@ impl ExitEffects for TauriExit<'_> {
     fn settle_obs_then_exit(&self, code: Option<i32>) {
         let handle = self.app.clone();
         tauri::async_runtime::spawn(async move {
-            crate::integrations::host::settle_obs(
-                &handle,
-                std::time::Duration::from_millis(crate::integrations::obs::OBS_SETTLE_QUIT_MS),
+            settle_then_exit(
+                code,
+                crate::integrations::host::settle_obs(
+                    &handle,
+                    std::time::Duration::from_millis(crate::integrations::obs::OBS_SETTLE_QUIT_MS),
+                ),
+                || crate::app::shutdown(&handle),
+                |code| handle.exit(code),
             )
             .await;
-            crate::app::shutdown(&handle);
-            handle.exit(code.unwrap_or(0));
         });
     }
+}
+
+/// 等集成收尾后依次执行应用清理与退出请求，保留原退出码。
+async fn settle_then_exit(
+    code: Option<i32>,
+    settle: impl std::future::Future<Output = ()> + Send,
+    cleanup: impl FnOnce(),
+    exit: impl FnOnce(i32),
+) {
+    if let Err(payload) = crate::supervise::CatchUnwind::new(settle).await {
+        note_shutdown_panic("OBS 异步收尾", payload.as_ref());
+    }
+    // 这条链运行在异步任务里，没有 RunEvent 的外层 guard；即使清理入口意外失败，
+    // 也必须补发此前被 prevent_exit 拦住的退出请求。
+    guard_shutdown_step("退出清理入口", cleanup);
+    exit(code.unwrap_or(0));
 }
 
 /// 退出清理（TS `shutdown`）。只跑一次；每一步都兜底，不让一个失败挡住后面的。
@@ -2677,7 +2696,7 @@ pub(crate) trait ShutdownEffects {
     fn note_stage(&self, _stage: crate::shutdown_stage::ShutdownStage) {}
 }
 
-/// [`shutdown`] 的可测主体。日志最后关（A2-13）：上面各步的告警与「清理完成」都要进文件。
+/// [`shutdown`] 的可测主体。各阶段独立兜底，日志最后关，失败步骤与耗时先写入文件。
 pub(crate) fn shutdown_steps(fx: &impl ShutdownEffects) {
     if !fx.claim_shutdown() {
         return;
@@ -2686,33 +2705,66 @@ pub(crate) fn shutdown_steps(fx: &impl ShutdownEffects) {
     let started = std::time::Instant::now();
     tracing::info!("[shutdown] 开始清理");
     // wp18 S-1：每步开始前记步骤（看门狗据此判断卡在哪），结束记用时；某步卡住时日志停在上一步的用时行
-    shutdown_step(fx, S::Checkpoint, || fx.checkpoint_state());
-    shutdown_step(fx, S::Integrations, || fx.stop_integrations());
-    shutdown_step(fx, S::Panels, || fx.destroy_extra_windows());
-    shutdown_step(fx, S::Hotkeys, || fx.unregister_hotkeys());
-    shutdown_step(fx, S::Tray, || fx.destroy_tray());
-    tracing::info!(
-        "[shutdown] 清理完成，用时 {} ms",
-        started.elapsed().as_millis()
-    );
+    // 数组逐项求值，不用会短路的 && / all：前项失败仍须尝试所有后项。
+    let steps = [
+        shutdown_step(fx, S::Checkpoint, || fx.checkpoint_state()),
+        shutdown_step(fx, S::Integrations, || fx.stop_integrations()),
+        shutdown_step(fx, S::Panels, || fx.destroy_extra_windows()),
+        shutdown_step(fx, S::Hotkeys, || fx.unregister_hotkeys()),
+        shutdown_step(fx, S::Tray, || fx.destroy_tray()),
+    ];
+    let panic_steps = steps.into_iter().filter(|ok| !ok).count();
+    if panic_steps == 0 {
+        tracing::info!(
+            elapsed_ms = started.elapsed().as_millis(),
+            "[shutdown] 清理阶段调用已返回，准备关闭日志"
+        );
+    } else {
+        tracing::warn!(
+            panic_steps,
+            elapsed_ms = started.elapsed().as_millis(),
+            "[shutdown] 清理阶段仍有异常，已尝试后续步骤，准备关闭日志"
+        );
+    }
     fx.note_stage(S::CloseLogger);
-    fx.close_logger();
+    guard_shutdown_step(S::CloseLogger.name(), || fx.close_logger());
     fx.note_stage(S::Done);
 }
 
-/// 退出清理的一步：先记步骤，跑完记一行用时。
+/// 退出清理的一步：先记步骤，独立接住 panic，跑完记用时与调用是否正常返回。
 fn shutdown_step(
     fx: &impl ShutdownEffects,
     stage: crate::shutdown_stage::ShutdownStage,
     step: impl FnOnce(),
-) {
+) -> bool {
     fx.note_stage(stage);
     let started = std::time::Instant::now();
-    step();
+    let returned = guard_shutdown_step(stage.name(), step);
     tracing::info!(
+        returned,
         "[shutdown] {} 用时 {} ms",
         stage.name(),
         started.elapsed().as_millis()
+    );
+    returned
+}
+
+fn guard_shutdown_step(what: &str, step: impl FnOnce()) -> bool {
+    // 与主线程回调守卫相同：跨阶段资源的锁由各所有者按毒化恢复；失败阶段的局部状态
+    // 随展开丢弃。这里只尝试剩余独立收尾，不重试可能已经执行了部分副作用的阶段。
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(step)) {
+        Ok(()) => true,
+        Err(payload) => {
+            note_shutdown_panic(what, payload.as_ref());
+            false
+        }
+    }
+}
+
+fn note_shutdown_panic(what: &str, payload: &(dyn std::any::Any + Send)) {
+    tracing::error!(
+        "[shutdown] {what} panic：{}；此步骤未完成，继续其余退出流程",
+        crate::logging::panic_payload_text(payload),
     );
 }
 
@@ -2773,6 +2825,10 @@ impl ShutdownEffects for TauriShutdown<'_> {
 #[cfg(test)]
 #[path = "app_drain_tests.rs"]
 mod drain_tests;
+
+#[cfg(test)]
+#[path = "app_shutdown_tests.rs"]
+mod shutdown_tests;
 
 #[cfg(test)]
 mod tests {

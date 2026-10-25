@@ -15,7 +15,7 @@ pub enum ShutdownStage {
     Hotkeys = 4,
     Tray = 5,
     CloseLogger = 6,
-    /// 清理全部完成（其后是 Tauri 自己的 `RunEvent::Exit` 收尾与拉起新进程）
+    /// 所有清理阶段均已尝试（是否失败看日志）；其后是 Tauri 的退出 / 重启收尾。
     Done = 7,
 }
 
@@ -31,7 +31,7 @@ impl ShutdownStage {
             Self::Hotkeys => "热键注销",
             Self::Tray => "托盘销毁",
             Self::CloseLogger => "关日志",
-            Self::Done => "清理完成",
+            Self::Done => "清理流程结束",
         }
     }
 
