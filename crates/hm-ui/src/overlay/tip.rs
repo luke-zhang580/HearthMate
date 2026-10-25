@@ -24,8 +24,7 @@
 //! 锁定穿透下 webview 收不到 mouseover，按住 Alt 时 w4-frame 在 mousemove 上调 [`show_tip_at_point`]
 //! 按坐标立即唤出（不等 350 ms）。
 //!
-//! 计数徽章的文字浮窗（TS `showTextPop` / `hideTextPop`）不走 `#hm-tip`，走 `#card-pop` 的文字模式——
-//! `#card-pop` 只由 w4-zoom 一家管（编排者裁定），这里的 [`show_text_pop`] / [`hide_text_pop`] 只是转调。
+//! 计数徽章也统一走 `#hm-tip`，悬停时暂存原生 `title`，避免重复提示；`#card-pop` 的文字模式仅供工具条图例使用。
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;

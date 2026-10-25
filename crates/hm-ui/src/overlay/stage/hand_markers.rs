@@ -364,6 +364,8 @@ fn size_key(r: &ChipRow) -> String {
         margin_top: _,
         drop: _,
         card_id: _,
+        entity_id: _,
+        opening_coin: _,
         possible_pool: _,
         possible_ids: _,
         possible_json: _,
@@ -576,6 +578,8 @@ struct ChipRow {
     drop: Option<String>,
     /// 弹层锚点：身份已知用本体，未知生成牌用创建者
     card_id: Option<String>,
+    entity_id: Option<String>,
+    opening_coin: bool,
     possible_pool: bool,
     possible_ids: Option<String>,
     possible_json: Option<String>,
@@ -651,7 +655,11 @@ fn pool_key_label(tr: Tr, key: &str) -> String {
 fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(String, String)> {
     let mut rows = vec![(
         tr.get("overlay.oppHandSource"),
-        tr.get(source_key(c.source_kind.unwrap_or_default())),
+        tr.get(if c.opening_coin == Some(true) {
+            "overlay.oppHandCoinSource"
+        } else {
+            source_key(c.source_kind.unwrap_or_default())
+        }),
     )];
     if let Some(round) = chip.round {
         let n = round.to_string();
@@ -760,6 +768,8 @@ fn chip_row(
         margin_top: slot.drop.and_then(|(d, step)| drop_margin(d, step)),
         drop: drop.map(|d| d.to_string()),
         card_id: card.and_then(pop_anchor_id),
+        entity_id: card.and_then(|c| c.entity_id).map(|id| id.to_string()),
+        opening_coin: card.is_some_and(|c| c.opening_coin == Some(true)),
         possible_pool: pool,
         possible_ids: pool_ids,
         possible_json: pool_json,
@@ -860,6 +870,8 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
             style=("--ohm-z", r.z.clone())
             style:margin-top=r.margin_top.clone()
             data-card-id=r.card_id.clone()
+            data-entity-id=r.entity_id.clone()
+            data-opening-coin=r.opening_coin.then_some("1")
             data-possible-pool=r.possible_pool.then_some("1")
             data-possible-ids=r.possible_ids.clone()
             data-possible-json=r.possible_json.clone()

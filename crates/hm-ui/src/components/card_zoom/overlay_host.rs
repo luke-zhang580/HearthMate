@@ -2,7 +2,7 @@
 //! （1700–1730）、`findCardRow`（1590）、`fitPopToViewport` / `positionPop`（1760–1840），`shared/cardPop.ts` 里
 //! 悬浮层配置走的分支（`guardPopLeave`、`possiblePool` / `showPoolOnly`、`clickToPin`、`mouseCtrlPin`、`asyncArt`、
 //! `hideWhenDetailAnchorLost`、`buildMetaLine`、`onDetails` / `onPinChange` / `onHide`、`genPoolSearch`），以及
-//! `shared/cardPopText.ts` 的文字模式（计数徽章说明 / 工具条图例共用这个弹层，外部代码不直接写 `#card-pop`）。
+//! `shared/cardPopText.ts` 的文字模式（工具条图例使用这个弹层，外部代码不直接写 `#card-pop`）。
 //!
 //! 与主窗共用父模块的会话、事件委托与视图；这里的函数只经 [`OverlayHost::ops`]（静态函数指针表 [`OPS`]）被父模块
 //! 调到，而 `OPS` 只在 [`OverlayCardZoomHost`] 里被引用——主窗包的调用图里没有本文件的代码。
@@ -94,10 +94,12 @@ struct TextPop {
 
 /// 「可能的牌」来源（TS `buildPopSideBlocks` 的 `usePossible`）：不用 / 用创建者 `related` / 用锚点
 /// `data-possible-json`。
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 enum PossibleSrc {
     #[default]
     Off,
+    /// 系统后手赠币只显示卡面，不展示生成候选或反向关联。
+    CardOnly,
     Related,
     Cards(Arc<Vec<CardLiteVM>>),
 }
@@ -108,6 +110,8 @@ pub(super) struct OverlayOps {
     pub(super) show_pool_only: fn(&OverlayHost, ShowReq),
     /// 每次 show 之前：撤文字浮窗、清 meta 行、定「可能的牌」来源
     pub(super) begin_show: fn(&OverlayHost, Option<&Element>, bool),
+    /// 行数据更新后同步候选列表，保留当前卡面与钉住状态。
+    pub(super) refresh_possible: fn(&OverlayHost),
     /// 详情到达（协同高亮 + meta 行）
     pub(super) after_details: fn(&OverlayHost, &str, &CardDetailVM),
     pub(super) invalidate_details: fn(&OverlayHost),
@@ -125,6 +129,7 @@ pub(super) struct OverlayOps {
 static OPS: OverlayOps = OverlayOps {
     show_pool_only,
     begin_show,
+    refresh_possible,
     after_details,
     invalidate_details,
     on_pin_change,
@@ -293,6 +298,17 @@ fn possible_src(possible_pool: Option<&str>, possible_json: Option<&str>) -> Pos
     }
 }
 
+fn possible_from_anchor(anchor: &Element) -> PossibleSrc {
+    if anchor.get_attribute("data-opening-coin").as_deref() == Some("1") {
+        PossibleSrc::CardOnly
+    } else {
+        possible_src(
+            anchor.get_attribute("data-possible-pool").as_deref(),
+            anchor.get_attribute("data-possible-json").as_deref(),
+        )
+    }
+}
+
 /// 侧栏有没有区块（决定 `.has-related`；TS `mountPopRelated` 只在有区块时加）。
 fn side_present(pool_only: bool, possible: &PossibleSrc, det: Option<&CardDetailVM>) -> bool {
     if pool_only {
@@ -303,6 +319,7 @@ fn side_present(pool_only: bool, possible: &PossibleSrc, det: Option<&CardDetail
     };
     let dynamic = det.dynamic.as_ref().is_some_and(super::dynamic_visible);
     match possible {
+        PossibleSrc::CardOnly => false,
         PossibleSrc::Off => has_side_blocks(det),
         PossibleSrc::Related => !det.related.is_empty() || dynamic,
         PossibleSrc::Cards(cards) => !cards.is_empty() || dynamic,
@@ -382,6 +399,9 @@ fn show_pool_only(o: &OverlayHost, req: ShowReq) {
     with_session(|s| {
         s.show_seq += 1;
         s.hover_card_id = Some(POOL_ONLY_CARD_ID.to_owned());
+        s.anchor_entity_id = anchor
+            .as_ref()
+            .and_then(|a| a.get_attribute("data-entity-id"));
         s.anchor = anchor;
         s.anchor_box = anchor_box;
         s.anchor_card_id = Some(POOL_ONLY_CARD_ID.to_owned());
@@ -408,14 +428,31 @@ fn begin_show(o: &OverlayHost, anchor: Option<&Element>, retain_anchor: bool) {
     clear_text(o);
     invalidate_details(o);
     // 点关联卡（retainAnchor）不用「可能的牌」：那是另一张牌的详情
-    let possible = match anchor.filter(|_| !retain_anchor) {
-        Some(a) => possible_src(
-            a.get_attribute("data-possible-pool").as_deref(),
-            a.get_attribute("data-possible-json").as_deref(),
-        ),
-        None => PossibleSrc::Off,
-    };
+    let possible = anchor
+        .filter(|_| !retain_anchor)
+        .map_or(PossibleSrc::Off, possible_from_anchor);
     o.possible.set(possible);
+}
+
+fn refresh_possible(o: &OverlayHost) {
+    // 点击关联卡后锚点仍是来源行；来源行的候选不属于当前查看的关联卡。
+    let anchor = with_session(|s| {
+        (s.hover_card_id == s.anchor_card_id)
+            .then(|| s.anchor.clone())
+            .flatten()
+    });
+    let Some(anchor) = anchor else { return };
+    let possible = possible_from_anchor(&anchor);
+    let pool_only = store().is_some_and(|st| {
+        st.shown
+            .with_untracked(|s| s.as_ref().is_some_and(|s| s.pool_only))
+    });
+    if pool_only && !matches!(&possible, PossibleSrc::Cards(_)) {
+        zoom_hide();
+    } else if o.possible.with_untracked(|old| *old != possible) {
+        o.possible.set(possible);
+        request_animation_frame(position_now);
+    }
 }
 
 fn invalidate_details(o: &OverlayHost) {
@@ -702,7 +739,10 @@ fn on_click(ev: &Event) {
         .filter(|id| !id.is_empty())
         .unwrap_or_else(|| POOL_ONLY_CARD_ID.to_owned());
     clear_hover_timer();
-    let same = with_session(|s| s.hover_card_id.as_deref() == Some(card_id.as_str()));
+    let same = with_session(|s| {
+        s.hover_card_id.as_deref() == Some(card_id.as_str())
+            && s.anchor_entity_id == row.get_attribute("data-entity-id")
+    });
     if click_closes(same, is_pinned(), pop_visible()) {
         zoom_hide();
         return;
@@ -838,6 +878,7 @@ fn side_view(st: ZoomStore, host: OverlayHost) -> impl IntoView {
         } else {
             let det = ready_detail(st)?;
             blocks.extend(match &possible {
+                PossibleSrc::CardOnly => return None,
                 PossibleSrc::Off => related_section(&det, st.tr, locale),
                 PossibleSrc::Related => possible_section(&det.related, st.tr, locale),
                 PossibleSrc::Cards(cards) => possible_section(cards, st.tr, locale),

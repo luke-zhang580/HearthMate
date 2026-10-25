@@ -571,6 +571,8 @@ struct Session {
     /// 锚点最近一次的矩形（锚点脱离 DOM 时按它定位；程序化入口只有它）
     anchor_box: Option<AnchorBox>,
     anchor_card_id: Option<String>,
+    /// 逐张手牌的身份，避免位置复用或同名牌把浮窗接到另一张上。
+    anchor_entity_id: Option<String>,
     /// 委托路径把行元素先放这里，再经 `show_card_zoom` 取走
     pending_anchor: Option<Element>,
     show_seq: u64,
@@ -664,7 +666,17 @@ fn refresh_details(st: ZoomStore, source: (String, u64)) {
     let Some(mut shown) = st.shown.try_get_untracked().flatten() else {
         return;
     };
-    if shown.pool_only || !pop_visible() {
+    if !pop_visible() {
+        return;
+    }
+    if shown.pool_only {
+        shown.locale = current_locale(st);
+        set_if_ne(st.shown, Some(shown.clone()));
+    }
+    if let Some(o) = overlay() {
+        (o.ops.refresh_possible)(&o);
+    }
+    if shown.pool_only {
         return;
     }
     let request = with_session(|s| {
@@ -684,6 +696,33 @@ fn refresh_details(st: ZoomStore, source: (String, u64)) {
     set_if_ne(st.shown, Some(shown));
     st.detail.set(Detail::Pending);
     leptos::task::spawn_local(load_details(st, card_id, premium, seq, pin_after));
+}
+
+/// 对局变化后刷新正在查看的目标池，保留现有卡面与钉住状态。
+pub(crate) fn refresh_gameplay_card_zoom() {
+    let Some(st) = store().filter(|_| pop_visible()) else {
+        return;
+    };
+    let Some(shown) = st.shown.get_untracked() else {
+        return;
+    };
+    if let Some(o) = overlay() {
+        (o.ops.refresh_possible)(&o);
+    }
+    if shown.pool_only {
+        return;
+    }
+    let (seq, pin_after) = with_session(|s| {
+        s.show_seq += 1;
+        (s.show_seq, s.details_pin_after)
+    });
+    leptos::task::spawn_local(load_details(
+        st,
+        shown.card_id,
+        shown.premium,
+        seq,
+        pin_after,
+    ));
 }
 
 /* ───────────────────────── DOM 小工具 ───────────────────────── */
@@ -773,7 +812,13 @@ fn find_anchor(card_id: &str) -> Option<Element> {
 }
 
 /// 找回锚点：主窗限当前 tab（[`find_anchor`]），悬浮层全文档（TS `findCardRow`）。
-fn find_anchor_any(card_id: &str) -> Option<Element> {
+fn find_anchor_any(card_id: &str, entity_id: Option<&str>) -> Option<Element> {
+    if let Some(id) = entity_id {
+        let list = document()?.query_selector_all("[data-entity-id]").ok()?;
+        return (0..list.length())
+            .filter_map(|i| list.item(i)?.dyn_into::<Element>().ok())
+            .find(|el| anchor_matches_card(el, Some(card_id), Some(id)));
+    }
     match overlay() {
         Some(o) => (o.ops.find_anchor)(card_id),
         None => find_anchor(card_id),
@@ -949,6 +994,7 @@ fn forget_anchor(s: &mut Session) {
     s.anchor = None;
     s.anchor_box = None;
     s.anchor_card_id = None;
+    s.anchor_entity_id = None;
     s.placed = None;
 }
 
@@ -1004,22 +1050,46 @@ fn should_keep_on_leave(to: Option<&Element>, ctrl: bool) -> bool {
     to.is_some_and(|el| matches_closest(el, ANCHOR_SEL) || matches_closest(el, pop_sel()))
 }
 
-/// TS `reconcile`：锚点还在就跟随；被重建了就按 cardId 找回（主窗限当前 tab、悬浮层全文档）；都找不到才收起
-/// （程序化入口只给矩形时没有可找回的行，保持原位）。
+/// 手牌行按位置复用后，必须核对当前身份，不能仅凭节点仍在就认作原来的牌。
+fn anchor_matches_card(anchor: &Element, card_id: Option<&str>, entity_id: Option<&str>) -> bool {
+    if !anchor.is_connected() {
+        return false;
+    }
+    if entity_id.is_some_and(|id| anchor.get_attribute("data-entity-id").as_deref() != Some(id)) {
+        return false;
+    }
+    let current = anchor.get_attribute("data-card-id");
+    match card_id {
+        Some(POOL_ONLY_CARD_ID) => {
+            current.as_deref().is_none_or(str::is_empty)
+                && anchor.get_attribute("data-possible-pool").as_deref() == Some("1")
+        }
+        Some(id) => current.as_deref() == Some(id),
+        None => false,
+    }
+}
+
+/// 锚点身份不变就跟随；被重建或复用后按 cardId 找回，都找不到才收起。
+/// 程序化入口只给矩形时没有可找回的行，保持原位。
 fn zoom_reconcile() {
     if !pop_visible() {
         return;
     }
-    let (anchor, key, rect_only) = with_session(|s| {
+    let (anchor, key, entity_id, rect_only) = with_session(|s| {
         (
             s.anchor.clone(),
             s.anchor_card_id.clone().or_else(|| s.hover_card_id.clone()),
+            s.anchor_entity_id.clone(),
             s.anchor.is_none() && s.anchor_box.is_some(),
         )
     });
     let live = anchor
-        .filter(|a| a.is_connected())
-        .or_else(|| key.as_deref().and_then(find_anchor_any));
+        // 手牌按位置复用行节点；节点仍在不代表它仍是原来那张牌。
+        .filter(|a| anchor_matches_card(a, key.as_deref(), entity_id.as_deref()))
+        .or_else(|| {
+            key.as_deref()
+                .and_then(|key| find_anchor_any(key, entity_id.as_deref()))
+        });
     match live {
         Some(row) => {
             with_session(|s| s.anchor = Some(row));
@@ -1075,6 +1145,9 @@ fn zoom_show(req: ShowReq) {
         s.details_pin_after = pin_after;
         s.hover_card_id = Some(card_id.clone());
         if !retain_anchor {
+            s.anchor_entity_id = anchor
+                .as_ref()
+                .and_then(|a| a.get_attribute("data-entity-id"));
             s.anchor = anchor;
             s.anchor_box = anchor_box;
             s.anchor_card_id = Some(card_id.clone());
@@ -1119,7 +1192,11 @@ pub(crate) async fn fetch_details(card_id: String, premium: u8) -> Option<CardDe
 /// 锚点丢了（TS `!document.contains(hoverAnchor)`）：行脱离了 DOM；程序化入口只给矩形时不算丢。
 fn anchor_lost() -> bool {
     with_session(|s| match &s.anchor {
-        Some(a) => !a.is_connected(),
+        Some(a) => !anchor_matches_card(
+            a,
+            s.anchor_card_id.as_deref(),
+            s.anchor_entity_id.as_deref(),
+        ),
         None => s.anchor_box.is_none(),
     })
 }
@@ -1198,7 +1275,12 @@ pub(crate) fn reconcile_card_zoom() {
 
 /* ───────────────────────── 事件委托（TS bindHoverContainer + window 键盘） ───────────────────────── */
 
-fn show_from_anchor(card_id: String, row: Element) {
+fn show_from_anchor(row: Element) {
+    if !row.is_connected() {
+        return;
+    }
+    // 延迟悬停期间行可能已被复用，身份必须在真正打开时读取。
+    let card_id = row.get_attribute("data-card-id").unwrap_or_default();
     let rect = row.get_bounding_client_rect();
     with_session(|s| s.pending_anchor = Some(row));
     show_card_zoom(&card_id, rect);
@@ -1214,9 +1296,8 @@ fn on_mouseover(ev: &Event) {
     if node_of(me.related_target()).is_some_and(|from| node_contains(&row, &from)) {
         return;
     }
-    let card_id = row.get_attribute("data-card-id").unwrap_or_default();
     clear_hover_timer();
-    match crate::timers::timeout(move || show_from_anchor(card_id, row), HOVER_DELAY) {
+    match crate::timers::timeout(move || show_from_anchor(row), HOVER_DELAY) {
         Ok(handle) => with_session(|s| s.hover_timer = Some(handle)),
         Err(err) => leptos::logging::warn!("[hm-ui] 卡牌大图定时器失败：{err:?}"),
     }
@@ -1252,9 +1333,8 @@ fn on_focusin(ev: &Event) {
     let Some(row) = anchor_in_container(target) else {
         return;
     };
-    let card_id = row.get_attribute("data-card-id").unwrap_or_default();
     clear_hover_timer();
-    show_from_anchor(card_id, row);
+    show_from_anchor(row);
 }
 
 fn on_focusout(ev: &Event) {

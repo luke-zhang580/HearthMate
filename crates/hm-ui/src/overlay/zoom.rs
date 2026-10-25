@@ -10,8 +10,8 @@
 //!   弹层显示时一概不涂；
 //! - **meta 行**（TS `buildPopMetaLine`）：按卡 id 多键回查投影里的瘦身 `metaStats`（[`card_id_lookup_keys`] 取
 //!   `hm_contract::card_id`，与宿主同一份，D-17），竞技场局（宿主 `game.isArena`）样本不足时写「胜率 —（竞技场样本不足）」；
-//! - **文字模式入口**（TS `cardPopText.ts`）：[`show_text_pop`]（计数徽章说明）、[`show_text_pop_custom`]（工具条
-//!   图例）、[`text_pop_open`]、[`hide_text_pop`]——`#card-pop` 只由卡牌大图宿主一家管 class 与子节点，外部代码不直接写。
+//! - **文字模式入口**（TS `cardPopText.ts`）：[`show_text_pop_custom`]（工具条图例）、[`text_pop_open`]、
+//!   [`hide_text_pop`]——`#card-pop` 只由卡牌大图宿主一家管 class 与子节点，外部代码不直接写。
 //!
 //! 宿主口径：meta 行只是查表 + 拼宿主文案（宿主没有 meta 行 VM，WASM-BRIEF-w4 §6）；协同键集合是渲染层的
 //! 「哪些行该亮」判断（TS 同样在渲染层算），不涉及宿主统计口径。
@@ -476,6 +476,25 @@ pub(crate) fn hide_text_pop() {
 pub(crate) fn OverlayZoom() -> impl IntoView {
     let ctx = use_overlay();
     ZOOM.with_borrow_mut(|z| z.ctx = Some(ctx));
+    Effect::new(move |prev: Option<()>| {
+        // 只订阅对局内容；秒表、鼠标位置和重复帧不重新查询卡牌详情。
+        ctx.frame.deck.with(|_| ());
+        ctx.frame.opp.with(|_| ());
+        ctx.frame.grave.with(|_| ());
+        ctx.frame.game.with(|_| ());
+        if prev.is_some() {
+            request_animation_frame(|| {
+                ZOOM.with_borrow_mut(|z| {
+                    z.mem_keys = None;
+                    z.mem_pending = None;
+                    z.mem_generation += 1;
+                });
+                card_zoom::reconcile_card_zoom();
+                card_zoom::refresh_gameplay_card_zoom();
+                apply_mem_hover();
+            });
+        }
+    });
     on_cleanup(|| {
         let _ = ZOOM.try_with(|cell| {
             if let Ok(mut z) = cell.try_borrow_mut() {

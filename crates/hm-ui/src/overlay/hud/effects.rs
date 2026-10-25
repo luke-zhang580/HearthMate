@@ -45,7 +45,7 @@ pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
                 let n = n.to_string();
                 tr.fmt("overlay.locationUses", &[("n", n.as_str())])
             });
-            let cooldown = e.cooldown.map(|n| {
+            let cooldown = e.cooldown.filter(|&n| n > 0).map(|n| {
                 let n = n.to_string();
                 tr.fmt("overlay.locationCooldown", &[("n", n.as_str())])
             });

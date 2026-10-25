@@ -32,8 +32,19 @@ pub(super) fn HandSection() -> impl IntoView {
             .with(|o| o.as_ref().map_or(0, |o| o.hand.len()))
     });
     let has = Memo::new(move |_| len.get() > 0);
-    // 行键：手牌没有稳定身份，按下标（对手抽一张 = 末尾加一行；打出一张 = 卸末行、其后各行按值原位改）
-    let keys = Memo::new(move |_| index_keys(len.get()));
+    // 按实体编号移动行；同名牌或未知牌离手时，不把旧行复用给下一张。
+    let keys = Memo::new(move |_| {
+        ctx.frame.opp.with(|o| {
+            let Some(o) = o else { return Vec::new() };
+            let mut keys = index_keys(o.hand.len());
+            for (key, card) in keys.iter_mut().zip(&o.hand) {
+                if let Some(id) = card.entity_id {
+                    *key = (id.to_string(), 0);
+                }
+            }
+            keys
+        })
+    });
     // 「已知 M / N」：逐张列表漏了牌才有（IR2-F-19）；「调度换 N 张」：真换过才有
     let count = Memo::new(move |_| {
         ctx.frame
@@ -129,9 +140,13 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
     let known = c.known == Some(true);
     let aged = c.aged == Some(true);
     let turn = c.turn_label.clone().unwrap_or_default();
-    let right = match turn.kind {
-        OppHandTurnKind::Start => tr.get("overlay.oppHandStart"),
-        OppHandTurnKind::Turn => turn_text(tr, turn.round),
+    let right = if c.opening_coin == Some(true) {
+        tr.get("overlay.oppHandCoin")
+    } else {
+        match turn.kind {
+            OppHandTurnKind::Start => tr.get("overlay.oppHandStart"),
+            OppHandTurnKind::Turn => turn_text(tr, turn.round),
+        }
     };
     let pool = c
         .pool_key
@@ -192,9 +207,11 @@ fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
     let source = c.source_kind.unwrap_or_default();
     let mut marks: Vec<(&'static str, String)> = Vec::new();
     match source {
-        OppHandSource::Created => marks.push(("i-sparkle", tr.get("legend.mark.created"))),
+        OppHandSource::Created if c.opening_coin != Some(true) => {
+            marks.push(("i-sparkle", tr.get("legend.mark.created")));
+        }
         OppHandSource::Stolen => marks.push(("i-steal", tr.get("legend.mark.stolen"))),
-        OppHandSource::Start | OppHandSource::Drawn => {}
+        OppHandSource::Start | OppHandSource::Drawn | OppHandSource::Created => {}
     }
     if let Some(drawer) = hand_drawer(c) {
         marks.push(("i-deck", tr.fmt("overlay.drawnBy", &[("name", drawer)])));
@@ -226,8 +243,13 @@ fn hand_tip_rows(
     pool: Option<&str>,
 ) -> Vec<(String, String)> {
     let source = c.source_kind.unwrap_or_default();
-    let mut kv = vec![(tr.get("overlay.oppHandSource"), tr.get(source_key(source)))];
-    if turn == OppHandTurnKind::Turn {
+    let source_key = if c.opening_coin == Some(true) {
+        "overlay.oppHandCoinSource"
+    } else {
+        source_key(source)
+    };
+    let mut kv = vec![(tr.get("overlay.oppHandSource"), tr.get(source_key))];
+    if turn == OppHandTurnKind::Turn && c.opening_coin != Some(true) {
         let round = c.turn_label.as_ref().and_then(|t| t.round);
         kv.push((tr.get("overlay.oppHandEntered"), turn_text(tr, round)));
     }
@@ -346,6 +368,8 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> impl IntoView {
             data-tip-kv=kv_json
             title=kv_title
             data-opp-hand="1"
+            data-entity-id=c.entity_id.map(|id| id.to_string())
+            data-opening-coin=(c.opening_coin == Some(true)).then_some("1")
             data-possible-pool=pool_flag
             data-possible-ids=possible_ids
             data-possible-json=possible_json

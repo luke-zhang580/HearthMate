@@ -4,14 +4,13 @@
 //! 本模块只按它建 DOM：`COUNTER_SPECS`（TS 822–1342）不平移，`counterSemantics` 由 `danger` 取代。
 //!
 //! DOM 与 TS 一致：`#deck-counters` / `#opp-counters`（`.panel-counters`）里依次是
-//! `span.counter-badge.tone-* [.bad] [.zero]`（`data-counter`、`title` / `data-tip`、文字浮窗用的 `data-pop-*`；
+//! `span.counter-badge.tone-* [.bad] [.zero]`（`data-counter`、`title` / `data-tip`；
 //! 子节点 `.counter-label`、`.counter-val`、危险时再接 `span.shape.bad`），最后是常驻的 `button.counter-more`。
 //!
 //! 更新粒度：徽章按 id 做键控列表，集合不变只有数值变时原位改 `.counter-val` / 提示（不重建、不打断悬停）。
 //! 展开态是组件自己的信号（不进宿主 VM），`overlay.matchKey` 变化时复位（TS `syncCountersExpandedForMatch`）。
 //!
-//! 跨包接缝：文字浮窗（TS `showTextPop` / `hideTextPop`，唯一 `#card-pop`）由 `overlay/tip.rs` 提供
-//! `show_text_pop(title, body, anchor)` / `hide_text_pop()`；本模块只调用。
+//! 说明统一由 `overlay/tip.rs` 的 `#hm-tip` 委托显示；不再同时打开 `#card-pop` 文字浮窗，避免同一说明重复。
 
 use hm_contract::badges::{CounterBadgeTone, CounterBadgeVM};
 use hm_contract::ipc::CounterSide;

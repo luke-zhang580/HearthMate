@@ -280,12 +280,16 @@ fn cell_view(c: &CellData) -> impl IntoView {
         .head
         .clone()
         .map(|text| view! { <div class="mulligan-card-head">{text}</div> });
-    let badge = c.show_badge.then(|| {
-        view! { <div class=c.badge_class.clone()>{shape}{c.badge_text.clone()}{advice_shape}</div> }
-    });
     view! {
         <section class=c.class.clone() data-card-id=c.card_id.clone() data-tip=tip.clone() title=tip>
-            {badge}
+            // 聚合数据不显示徽章文案，但保留同高占位，避免与无统计 / 低样本卡片的统计框错位。
+            <div
+                class=c.badge_class.clone()
+                class:mull-badge-placeholder=!c.show_badge
+                aria-hidden=(!c.show_badge).then_some("true")
+            >
+                {shape}{c.badge_text.clone()}{advice_shape}
+            </div>
             <div class="mulligan-card-stats">
                 {head}
                 <div class="mulligan-stat">
