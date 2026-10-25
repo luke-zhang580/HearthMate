@@ -32,7 +32,7 @@ pub(crate) use shell::{activate, deep_link};
 // 主窗整帧的解码类型（`AppState` 的主窗投影，体积规约 W-10）：页面里要写帧类型时用它；`hs` 子树是主窗精简结构
 // `MainHs`（二级投影，`frame/slim.rs`），设置页热键行按它取宿主报的注册失败
 pub use frame::{
-    MainArenaRun, MainCard, MainCardsDb, MainDeck, MainDeckAnalysis, MainDeckStats,
+    MainArenaRun, MainCard, MainCardsDb, MainCloud, MainDeck, MainDeckAnalysis, MainDeckStats,
     MainDeckStatsBatchReply, MainGame, MainHs, MainMatchSummary, MainOpp, MainSettings,
     MainSideboard, MainState, MainStatus,
 };
