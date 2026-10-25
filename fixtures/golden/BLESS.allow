@@ -3,3 +3,4 @@
 # 每张手牌去掉 entityId 后与旧行强相等；每份 VM 去掉这些 id 后与旧树强相等。
 # 本轮不写回战绩，也不接受金币、计数、效果、牌库或奥秘的其它差异。
 added:opp.hand[*].entityId
+# LF normalization only in this follow-up; JSON trees are unchanged.
