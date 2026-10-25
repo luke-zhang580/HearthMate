@@ -2,6 +2,7 @@
 //! 战绩页使用独立薄行契约，不再加载 MatchRecord 及其 flatten 解码树。
 
 mod cards;
+mod combat;
 mod main_frame;
 mod overlay_frame;
 mod replies;
