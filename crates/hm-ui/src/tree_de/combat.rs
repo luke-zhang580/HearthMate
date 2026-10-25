@@ -132,70 +132,8 @@ fn effect(v: &Value) -> Result<EffectVM, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value_de::ObjDe;
-    use serde::de::DeserializeOwned;
+    use crate::value_de::parity::check_tree_with as check;
     use serde_json::json;
-
-    // 对每一层对象删键、替换类型、追加未知键；参考路径始终使用契约的 derive。
-    fn check<T: DeserializeOwned + PartialEq + std::fmt::Debug>(
-        original: Value,
-        decode: fn(&Value) -> Result<T, Error>,
-    ) {
-        fn paths(v: &Value, at: String, out: &mut Vec<String>) {
-            out.push(at.clone());
-            match v {
-                Value::Object(map) => {
-                    for (key, child) in map {
-                        paths(child, format!("{at}/{key}"), out);
-                    }
-                }
-                Value::Array(items) => {
-                    for (i, child) in items.iter().enumerate() {
-                        paths(child, format!("{at}/{i}"), out);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let same = |value: &Value, path: &str| {
-            assert_eq!(
-                decode(value).map_err(|_| ()),
-                T::deserialize(ObjDe(value)).map_err(|_| ()),
-                "{path}"
-            );
-        };
-        assert!(decode(&original).is_ok(), "有效样例");
-        same(&original, "原样");
-        let mut all = Vec::new();
-        paths(&original, String::new(), &mut all);
-        for path in all {
-            for replacement in [
-                json!(null),
-                json!(true),
-                json!(0),
-                json!(1.5),
-                json!("?"),
-                json!([]),
-                json!({}),
-            ] {
-                let mut value = original.clone();
-                *value.pointer_mut(&path).expect("路径存在") = replacement;
-                same(&value, &path);
-            }
-            if let Some((parent, key)) = path.rsplit_once('/') {
-                let mut value = original.clone();
-                if let Some(Value::Object(map)) = value.pointer_mut(parent) {
-                    map.remove(key);
-                    same(&value, &path);
-                }
-            }
-            let mut value = original.clone();
-            if let Some(Value::Object(map)) = value.pointer_mut(&path) {
-                map.insert("futureField".into(), json!({"nested": [1, null]}));
-                same(&value, &path);
-            }
-        }
-    }
 
     #[test]
     fn secrets_tree_preserves_known_cards_and_candidate_states() {

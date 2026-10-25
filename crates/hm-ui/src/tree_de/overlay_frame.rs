@@ -32,7 +32,7 @@ pub(crate) fn overlay_state(v: &Value) -> Result<OverlayState, Error> {
         meta_stats_sample: f.req("metaStatsSample")?,
         overlay: f.opt_with("overlay", overlay_vm)?,
         counter_badges: f.opt("counterBadges")?,
-        skin: f.opt("skin")?,
+        skin: f.opt_with("skin", super::skin::skin_frame)?,
         arena_draft: f.opt_with("arenaDraft", arena_draft)?,
         opp_panel: f.opt("oppPanel")?,
         deck_panel: f.opt("deckPanel")?,

@@ -28,7 +28,7 @@ pub(crate) fn main_state(v: &Value) -> Result<MainState, Error> {
         session: f.opt("session")?,
         cloud: f.opt("cloud")?,
         status: f.opt_with("status", status)?,
-        skin: f.opt("skin")?,
+        skin: f.opt_with("skin", super::skin::skin_frame)?,
         settings_json: Default::default(),
     };
     Ok(out)

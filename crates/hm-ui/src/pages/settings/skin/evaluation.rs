@@ -98,7 +98,8 @@ pub(super) async fn evaluate(sig: &LiveSig) -> Option<Arc<SkinDraftReply>> {
             .as_ref()
             .map_or(Value::Null, |s| Value::Object(skin_settings_map(s))),
     );
-    let result = bridge::cmd_reply::<_, SkinDraftReply>(EVALUATE, &payload_args(payload)).await;
+    let result =
+        bridge::cmd_reply_with(EVALUATE, &payload_args(payload), crate::tree_de::skin_draft).await;
     reply_data(EVALUATE, result).map(Arc::new)
 }
 

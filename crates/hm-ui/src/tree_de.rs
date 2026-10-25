@@ -7,6 +7,7 @@ mod main_frame;
 mod overlay_frame;
 mod replies;
 mod settings_schema;
+mod skin;
 
 pub(crate) use cards::{card_detail, card_lite};
 pub(crate) use main_frame::main_state;
@@ -15,3 +16,4 @@ pub(crate) use overlay_frame::overlay_state;
 pub(crate) use replies::arena_run;
 pub(crate) use replies::{archetype_report, arena_runs, match_summary, saved_decks};
 pub(crate) use settings_schema::settings_schema;
+pub(crate) use skin::{ipc_applied, restore_settings, skin_draft, skin_import};

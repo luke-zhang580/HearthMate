@@ -104,17 +104,23 @@ fn real_of<T: Default + Serialize>() -> Option<Value> {
 fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<ClearMatchesReply>(real_of::<ClearMatchesReply>());
     check_reply::<BackupDataReply>(real_of::<BackupDataReply>());
-    check_reply::<RestorePrevSettingsReply>(real_of::<RestorePrevSettingsReply>());
+    check_reply_with(
+        real_of::<RestorePrevSettingsReply>(),
+        crate::tree_de::restore_settings,
+    );
     check_reply::<RotateHttpOverlayTokenReply>(real_of::<RotateHttpOverlayTokenReply>());
     check_reply::<SkinPickImageReply>(real_of::<SkinPickImageReply>());
     check_reply_with(
         real_of::<SettingsUiSchema>(),
         crate::tree_de::settings_schema,
     );
-    check_reply::<hm_contract::ipc::SkinDraftReply>(real_of::<hm_contract::ipc::SkinDraftReply>());
+    check_reply_with(
+        real_of::<hm_contract::ipc::SkinDraftReply>(),
+        crate::tree_de::skin_draft,
+    );
     check_reply::<SkinPresetListReply>(real_of::<SkinPresetListReply>());
     check_reply::<SkinPresetSelectionReply>(real_of::<SkinPresetSelectionReply>());
-    check_reply::<SkinImportReply>(real_of::<SkinImportReply>());
+    check_reply_with(real_of::<SkinImportReply>(), crate::tree_de::skin_import);
     check_reply::<SkinPresetRenameReply>(real_of::<SkinPresetRenameReply>());
     check_reply::<AboutInfo>(real_of::<AboutInfo>());
     check_reply::<SetUiModeReply>(real_of::<SetUiModeReply>());

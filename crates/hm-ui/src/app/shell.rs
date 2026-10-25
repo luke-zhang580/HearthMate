@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use hm_contract::ipc::{IpcApplied, IpcResult};
+use hm_contract::ipc::IpcResult;
 use hm_contract::types::UiMode;
 use leptos::prelude::*;
 use serde::Deserialize;
@@ -213,7 +213,11 @@ fn save_failed(dict: &I18n) -> String {
 /// 写一组设置（TS `writeSetting`）：失败给 err toast。
 fn write_setting(tr: Tr, patch: serde_json::Value) {
     leptos::task::spawn_local(async move {
-        let res = bridge::cmd::<_, IpcApplied>("set-setting", &json!({ "patch": patch })).await;
+        let res = bridge::call("set-setting", json!({ "patch": patch }))
+            .await
+            .and_then(|v| {
+                bridge::decode_reply_with("set-setting", &v, crate::tree_de::ipc_applied)
+            });
         if !matches!(res, Ok(ref r) if r.ok) {
             feedback::toast(ToastKind::Err, save_failed(&tr.now()));
         }
@@ -412,7 +416,11 @@ fn sidebar(
             "en-US"
         };
         leptos::task::spawn_local(async move {
-            let res = bridge::cmd::<_, IpcApplied>("set-lang", &json!({ "lang": next })).await;
+            let res = bridge::call("set-lang", json!({ "lang": next }))
+                .await
+                .and_then(|v| {
+                    bridge::decode_reply_with("set-lang", &v, crate::tree_de::ipc_applied)
+                });
             if !matches!(res, Ok(ref r) if r.ok) {
                 feedback::toast(ToastKind::Err, save_failed(&tr.now()));
             }

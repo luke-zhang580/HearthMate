@@ -298,7 +298,7 @@ async fn perform_write(
     };
     let reply = match bridge::call(name, args)
         .await
-        .and_then(|v| bridge::decode_reply::<IpcApplied>(name, &v))
+        .and_then(|v| bridge::decode_reply_with(name, &v, crate::tree_de::ipc_applied))
     {
         Ok(reply) => {
             if !reply.ok {
@@ -908,7 +908,7 @@ async fn save_secret(tr: Tr, input: web_sys::Element, key: String) {
     let args = json!({ "patch": one(&key, Value::String(value)) });
     let ok = match bridge::call(SET_SETTING, args)
         .await
-        .and_then(|v| bridge::decode_reply::<IpcApplied>(SET_SETTING, &v))
+        .and_then(|v| bridge::decode_reply_with(SET_SETTING, &v, crate::tree_de::ipc_applied))
     {
         Ok(reply) if reply.ok => true,
         Ok(reply) => {
@@ -1118,7 +1118,7 @@ async fn reset_overlay(tr: Tr) {
     let args = json!({ "patch": layout_reset_patch() });
     match bridge::call(SET_SETTING, args)
         .await
-        .and_then(|v| bridge::decode_reply::<IpcApplied>(SET_SETTING, &v))
+        .and_then(|v| bridge::decode_reply_with(SET_SETTING, &v, crate::tree_de::ipc_applied))
     {
         Ok(reply) if reply.ok => toast_saved(tr),
         Ok(reply) => {
@@ -1184,8 +1184,9 @@ pub(super) async fn restore_snapshot(env: SettingsCtx, kind: SettingsSnapshotKin
     };
     let reply = match bridge::call(RESTORE_PREV, restore_args(kind))
         .await
-        .and_then(|v| bridge::decode_ipc_reply::<RestorePrevSettingsReply>(RESTORE_PREV, &v))
-    {
+        .and_then(|v| {
+            bridge::decode_ipc_reply_with(RESTORE_PREV, &v, crate::tree_de::restore_settings)
+        }) {
         Ok(IpcReply::Data(reply)) => Some(reply),
         Ok(IpcReply::Failed(refused)) => {
             report_refused(RESTORE_PREV, refused.error.as_deref());

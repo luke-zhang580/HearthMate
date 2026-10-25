@@ -38,7 +38,7 @@ fn unexpected(v: &Value) -> Unexpected<'_> {
 }
 
 #[cold]
-fn invalid_type(v: &Value, exp: &dyn Expected) -> Error {
+pub(crate) fn invalid_type(v: &Value, exp: &dyn Expected) -> Error {
     Error::invalid_type(unexpected(v), exp)
 }
 
@@ -474,6 +474,71 @@ pub(crate) mod parity {
         let ours = ours(v).map_err(|_| ());
         let theirs = T::deserialize(v).map_err(|_| ());
         assert_eq!(ours, theirs, "{what}");
+    }
+
+    // 对每一层对象删键、替换类型、追加未知键；参考路径始终使用契约的 derive。
+    pub(crate) fn check_tree_with<T: DeserializeOwned + PartialEq + std::fmt::Debug>(
+        original: Value,
+        decode: fn(&Value) -> Result<T, Error>,
+    ) {
+        fn paths(v: &Value, at: String, out: &mut Vec<String>) {
+            out.push(at.clone());
+            match v {
+                Value::Object(map) => {
+                    for (key, child) in map {
+                        let key = key.replace('~', "~0").replace('/', "~1");
+                        paths(child, format!("{at}/{key}"), out);
+                    }
+                }
+                Value::Array(items) => {
+                    for (i, child) in items.iter().enumerate() {
+                        paths(child, format!("{at}/{i}"), out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let same = |value: &Value, path: &str| {
+            assert_eq!(
+                decode(value).map_err(|_| ()),
+                T::deserialize(ObjDe(value)).map_err(|_| ()),
+                "{path}"
+            );
+        };
+        assert!(decode(&original).is_ok(), "有效样例");
+        same(&original, "原样");
+        let mut all = Vec::new();
+        paths(&original, String::new(), &mut all);
+        for path in all {
+            for replacement in [
+                serde_json::json!(null),
+                serde_json::json!(true),
+                serde_json::json!(0),
+                serde_json::json!(1.5),
+                serde_json::json!("?"),
+                serde_json::json!([]),
+                serde_json::json!({}),
+            ] {
+                let mut value = original.clone();
+                *value.pointer_mut(&path).expect("路径存在") = replacement;
+                same(&value, &path);
+            }
+            if let Some((parent, key)) = path.rsplit_once('/') {
+                let mut value = original.clone();
+                if let Some(Value::Object(map)) = value.pointer_mut(parent) {
+                    map.remove(&key.replace("~1", "/").replace("~0", "~"));
+                    same(&value, &path);
+                }
+            }
+            let mut value = original.clone();
+            if let Some(Value::Object(map)) = value.pointer_mut(&path) {
+                map.insert(
+                    "futureField".into(),
+                    serde_json::json!({"nested": [1, null]}),
+                );
+                same(&value, &path);
+            }
+        }
     }
 
     /// 整帧类型 `T` 在样例快照上的全套对拍：原样；每一个值（逐路径）换成另一种类型的值（对象 / 数组换成字符串或数，

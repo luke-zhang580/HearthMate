@@ -263,7 +263,7 @@ pub(crate) async fn cmd_reply_with<Req: Serialize + ?Sized, T>(
 ) -> Result<IpcReply<T>, BridgeError> {
     let args = serde_json::to_value(req).map_err(|e| BridgeError::Encode(e.to_string()))?;
     let reply = call(name, args).await?;
-    ipc_reply_from_tree_with(&reply, data).map_err(|detail| decode_failed(name, detail.to_owned()))
+    decode_ipc_reply_with(name, &reply, data)
 }
 
 /// `IpcReply` 两个变体都不匹配时的报错（`hm_contract::ipc::IpcReply` 手写 `Deserialize` 的原文案，逐字相同）。
@@ -279,6 +279,15 @@ pub fn decode_ipc_reply<T: DeserializeOwned>(
     reply: &Value,
 ) -> Result<IpcReply<T>, BridgeError> {
     ipc_reply_from_tree(reply).map_err(|detail| decode_failed(name, detail.to_owned()))
+}
+
+/// 自定义数据读取器与普通回包共用失败信封及解码错误上报。
+pub(crate) fn decode_ipc_reply_with<T>(
+    name: &str,
+    reply: &Value,
+    data: fn(&Value) -> Result<T, serde_json::Error>,
+) -> Result<IpcReply<T>, BridgeError> {
+    ipc_reply_from_tree_with(reply, data).map_err(|detail| decode_failed(name, detail.to_owned()))
 }
 
 /// [`decode_ipc_reply`] 的纯函数部分（不上报，原生可测；`size_main_tests` 也对拍它）。

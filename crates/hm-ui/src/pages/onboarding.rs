@@ -18,11 +18,11 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use hm_contract::ipc::{IpcApplied, UiModeSource};
+use hm_contract::ipc::UiModeSource;
 use hm_contract::types::{OnboardStepVM, OnboardToggleVM, OnboardingVM, StatusActionVM, UiMode};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde_json::{json, Value};
+use serde_json::json;
 use wasm_bindgen::JsCast;
 
 use super::status_page::{action_button, report_refused, set_ui_mode, write_setting, Env};
@@ -219,7 +219,10 @@ fn mark_preview(t: &Track, ses: Session) {
     ses.marked.set(true);
     let patch = json!({ "patch": { "onboardingStep": t.preview_step_value } });
     spawn_local(async move {
-        let ok = match bridge::cmd::<Value, IpcApplied>("set-setting", &patch).await {
+        let ok = match bridge::call("set-setting", patch)
+            .await
+            .and_then(|v| bridge::decode_reply_with("set-setting", &v, crate::tree_de::ipc_applied))
+        {
             Ok(reply) if reply.ok => true,
             // 失败信封不打扰用户，但落日志（NEW-hmui-b2-01）
             Ok(reply) => {
