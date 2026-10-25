@@ -8,7 +8,7 @@
 //!   照填、本地校验列原因、不落盘；本地放行而宿主不收（引擎漂移）以宿主原因为准。
 //! - 九个按钮由 [`button`] 一个函数出（W-1），点击挂在两个 `.btn-row` 上按 id 分派（W-2）。
 
-use hm_contract::ipc::{IpcReply, IpcSavedPath, SkinPresetSelectionReply};
+use hm_contract::ipc::{IpcReply, IpcSavedPath};
 use hm_contract::prev_settings::PREV_SETTINGS_SNAPSHOT_KEY;
 use hm_contract::skin::{SkinIssue, SkinIssueCode, SkinIssueParam, SkinSettings};
 use leptos::prelude::*;
@@ -508,7 +508,9 @@ async fn save_as_preset(env: SettingsCtx) {
     );
     let res = bridge::call(SAVE_PRESET, payload_args(body))
         .await
-        .and_then(|v| bridge::decode_ipc_reply::<SkinPresetSelectionReply>(SAVE_PRESET, &v));
+        .and_then(|v| {
+            bridge::decode_ipc_reply_with(SAVE_PRESET, &v, crate::tree_de::skin_selection)
+        });
     if !evaluation::action_current(generation) {
         return;
     }

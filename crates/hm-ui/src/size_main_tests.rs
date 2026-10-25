@@ -145,11 +145,26 @@ fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
         real_of::<hm_contract::ipc::SkinDraftReply>(),
         crate::tree_de::skin_draft,
     );
-    check_reply::<SkinPresetListReply>(real_of::<SkinPresetListReply>());
-    check_reply::<SkinPresetSelectionReply>(real_of::<SkinPresetSelectionReply>());
+    check_reply_with(
+        real_of::<SkinPresetListReply>(),
+        crate::tree_de::skin_presets,
+    );
+    check_reply_with(
+        real_of::<SkinPresetSelectionReply>(),
+        crate::tree_de::skin_selection,
+    );
     check_reply_with(real_of::<SkinImportReply>(), crate::tree_de::skin_import);
-    check_reply::<SkinPresetRenameReply>(real_of::<SkinPresetRenameReply>());
-    check_reply::<AboutInfo>(real_of::<AboutInfo>());
+    check_reply_with(
+        real_of::<SkinPresetRenameReply>(),
+        crate::tree_de::skin_rename,
+    );
+    check_reply_with(real_of::<AboutInfo>(), crate::tree_de::about_info);
+    check_reply_with(
+        Some(
+            serde_json::to_value(hm_contract::ipc::MetaDecksReply::of(Default::default())).unwrap(),
+        ),
+        crate::tree_de::meta_decks,
+    );
     check_reply::<SetUiModeReply>(real_of::<SetUiModeReply>());
     check_reply::<RecheckLogConfigReply>(real_of::<RecheckLogConfigReply>());
     check_reply::<Option<String>>(Some(json!("http://127.0.0.1:17321/overlay?token=t")));

@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use hm_contract::ipc::{IpcReply, IpcResult, MetaDecksReply};
+use hm_contract::ipc::{IpcReply, IpcResult};
 use hm_contract::types::{MetaDeckVM, MetaDecksVM};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -49,7 +49,7 @@ async fn load_meta(ctx: AppCtx) {
             format: format.as_str(),
         },
     };
-    let res: Result<IpcReply<MetaDecksReply>, _> = bridge::cmd_reply("get_meta_decks", &args).await;
+    let res = bridge::cmd_reply_with("get_meta_decks", &args, crate::tree_de::meta_decks).await;
     if let Err(err) = &res {
         bridge::report_error("get-meta-decks", err);
     }

@@ -46,10 +46,7 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::sync::Arc;
 
-use hm_contract::ipc::{
-    IpcReply, SkinBuiltinPreset, SkinDraftReply, SkinPresetListReply, SkinPresetSelectionReply,
-    UserSkinPreset,
-};
+use hm_contract::ipc::{IpcReply, SkinBuiltinPreset, SkinDraftReply, UserSkinPreset};
 use hm_contract::prev_settings::{
     compose_snapshot, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
 };
@@ -745,7 +742,9 @@ fn ensure_presets(tr: Tr) {
 async fn reload_presets(tr: Tr) -> bool {
     let res = bridge::call(LIST_PRESETS, Value::Object(Map::new()))
         .await
-        .and_then(|v| bridge::decode_ipc_reply::<SkinPresetListReply>(LIST_PRESETS, &v));
+        .and_then(|v| {
+            bridge::decode_ipc_reply_with(LIST_PRESETS, &v, crate::tree_de::skin_presets)
+        });
     if matches!(res, Err(BridgeError::NoHost)) {
         return false;
     }
@@ -767,7 +766,9 @@ async fn select_user_preset(env: SettingsCtx, id: String) {
     let tr = env.app.tr;
     let res = bridge::call(SELECT_PRESET, id_args(&id))
         .await
-        .and_then(|v| bridge::decode_ipc_reply::<SkinPresetSelectionReply>(SELECT_PRESET, &v));
+        .and_then(|v| {
+            bridge::decode_ipc_reply_with(SELECT_PRESET, &v, crate::tree_de::skin_selection)
+        });
     if !evaluation::action_current(action) {
         return;
     }

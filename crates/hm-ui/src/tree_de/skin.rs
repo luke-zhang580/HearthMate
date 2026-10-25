@@ -1,12 +1,63 @@
 //! 皮肤帧、草稿与写入回包共用树上读取器；提示参数直接读取已有的数字/字符串，避免 untagged 中间树。
 
-use hm_contract::ipc::{IpcApplied, SkinDraftReply, SkinImportReply};
+use hm_contract::ipc::{
+    IpcApplied, SkinBuiltinPreset, SkinDraftReply, SkinImportReply, SkinPresetListReply,
+    SkinPresetRenameReply, SkinPresetSelectionReply, UserSkinPreset,
+};
 use hm_contract::prev_settings::RestorePrevSettingsReply;
 use hm_contract::skin::{SkinFrameVM, SkinHostsVM, SkinIssueParam, SkinIssueVM, SkinVM};
 use serde::de::Error as _;
 use serde_json::{Error, Value};
 
 use crate::value_de::{invalid_type, seq_with, Fields};
+
+pub(crate) fn skin_presets(v: &Value) -> Result<SkinPresetListReply, Error> {
+    let f = Fields::of(v, "SkinPresetListReply")?;
+    Ok(SkinPresetListReply {
+        schema_version: f.req("schemaVersion")?,
+        presets: f.req_with("presets", |v| seq_with(v, user_preset))?,
+        ok: f.req("ok")?,
+        builtins: f.req_with("builtins", |v| seq_with(v, builtin_preset))?,
+        default_thumb: f.req("defaultThumb")?,
+    })
+}
+
+pub(crate) fn skin_selection(v: &Value) -> Result<SkinPresetSelectionReply, Error> {
+    let f = Fields::of(v, "SkinPresetSelectionReply")?;
+    Ok(SkinPresetSelectionReply {
+        preset: f.req_with("preset", user_preset)?,
+        json: f.req("json")?,
+        image: f.req("image")?,
+        ok: f.req("ok")?,
+    })
+}
+
+pub(crate) fn skin_rename(v: &Value) -> Result<SkinPresetRenameReply, Error> {
+    let f = Fields::of(v, "SkinPresetRenameReply")?;
+    Ok(SkinPresetRenameReply {
+        ok: f.req("ok")?,
+        preset: f.req_with("preset", user_preset)?,
+    })
+}
+
+fn user_preset(v: &Value) -> Result<UserSkinPreset, Error> {
+    let f = Fields::of(v, "UserSkinPreset")?;
+    Ok(UserSkinPreset {
+        id: f.req("id")?,
+        name: f.req("name")?,
+        created_at: f.req("createdAt")?,
+        updated_at: f.req("updatedAt")?,
+    })
+}
+
+fn builtin_preset(v: &Value) -> Result<SkinBuiltinPreset, Error> {
+    let f = Fields::of(v, "SkinBuiltinPreset")?;
+    Ok(SkinBuiltinPreset {
+        id: f.req("id")?,
+        thumb: f.req("thumb")?,
+        patch: f.req("patch")?,
+    })
+}
 
 fn skin_vm(v: &Value) -> Result<SkinVM, Error> {
     let f = Fields::of(v, "SkinVM")?;
@@ -123,9 +174,51 @@ pub(crate) fn restore_settings(v: &Value) -> Result<RestorePrevSettingsReply, Er
 mod tests {
     use super::*;
     use crate::value_de::{parity::check_tree_with, ObjDe};
+    use hm_contract::ipc::IpcReply;
     use hm_contract::skin::SKIN_ISSUE_CODES;
     use serde::{de::DeserializeOwned, Deserialize};
     use serde_json::json;
+
+    #[test]
+    fn preset_readers_preserve_slot_identity_raw_patch_and_fixed_thumbnails() {
+        let preset =
+            json!({"id":"custom/~","name":"用户皮肤","createdAt":i64::MIN,"updatedAt":i64::MAX});
+        let thumb = json!(["#0", "#1", "#2", "#3", "#4", "#5", "#6", "#7"]);
+        let patch =
+            json!({"skinBgMode":"image","extra/~":{"n":u64::MAX,"v":[null,true,-0.0]},"empty":""});
+        let list = json!({"schemaVersion":3,"ok":true,"presets":[preset],
+            "builtins":[{"id":"builtin","thumb":thumb,"patch":patch}],"defaultThumb":thumb});
+        let decoded = skin_presets(&list).unwrap();
+        assert_eq!(decoded.presets[0].created_at, i64::MIN);
+        assert_eq!(decoded.presets[0].updated_at, i64::MAX);
+        assert_eq!(&decoded.builtins[0].patch, patch.as_object().unwrap());
+        assert_eq!(decoded.default_thumb[7], "#7");
+        assert_eq!(
+            crate::bridge::ipc_reply_from_tree_with(&list, skin_presets),
+            Ok(IpcReply::Data(decoded))
+        );
+        check_tree_with(list.clone(), skin_presets);
+        for path in ["/defaultThumb", "/builtins/0/thumb"] {
+            for count in [7, 9] {
+                let mut bad = list.clone();
+                *bad.pointer_mut(path).unwrap() = Value::Array(vec![json!("color"); count]);
+                assert!(skin_presets(&bad).is_err());
+                assert!(SkinPresetListReply::deserialize(ObjDe(&bad)).is_err());
+            }
+        }
+        let selection = json!({"ok":true,"preset":preset,"json":"{\n  \"raw\": \"皮肤\"\n}","image":"asset://skin/图片.png"});
+        let selected = skin_selection(&selection).unwrap();
+        assert_eq!(selected.json, "{\n  \"raw\": \"皮肤\"\n}");
+        assert_eq!(selected.image, "asset://skin/图片.png");
+        assert_eq!(
+            crate::bridge::ipc_reply_from_tree_with(&selection, skin_selection),
+            Ok(IpcReply::Data(selected))
+        );
+        check_tree_with(selection, skin_selection);
+        let rename = json!({"ok":true,"preset":preset});
+        assert_eq!(skin_rename(&rename).unwrap().preset.id, "custom/~");
+        check_tree_with(rename, skin_rename);
+    }
 
     fn vm(light: bool) -> Value {
         let mut v = serde_json::to_value(SkinVM::default()).expect("皮肤");

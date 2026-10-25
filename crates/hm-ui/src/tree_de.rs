@@ -9,6 +9,7 @@ mod deck_cache;
 mod main_frame;
 mod match_replies;
 mod match_summary;
+mod metadata;
 mod overlay_frame;
 mod replies;
 mod settings_schema;
@@ -21,11 +22,15 @@ pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
 pub(crate) use main_frame::main_state;
 pub(crate) use match_replies::{match_detail, match_page, match_replay};
 pub(crate) use match_summary::{archive_summary, match_summary};
+pub(crate) use metadata::{about_info, meta_decks};
 pub(crate) use overlay_frame::overlay_state;
 #[cfg(test)]
 pub(crate) use replies::arena_run;
 pub(crate) use replies::{arena_runs, saved_decks};
 pub(crate) use settings_schema::settings_schema;
-pub(crate) use skin::{ipc_applied, restore_settings, skin_draft, skin_import};
+pub(crate) use skin::{
+    ipc_applied, restore_settings, skin_draft, skin_import, skin_presets, skin_rename,
+    skin_selection,
+};
 
 pub(crate) use status::status_row;
