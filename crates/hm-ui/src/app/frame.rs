@@ -6,7 +6,7 @@
 //! 按未知字段跳过——它们的子 VM 反序列化代码不再被主窗包引用，LTO 一并剥掉。页面照旧
 //! `ctx.state.with(|s| s.as_ref().map(|s| s.settings.…))`，读的字段名不变。
 //!
-//! **二级投影**：`settings` / `hs` / `cards_db` / `opp` / `game` / `cloud` 使用主窗精简结构（`frame/slim.rs`），
+//! **二级投影**：`settings` / `hs` / `cards_db` / `opp` / `game` / `cloud` / `status.health` 使用主窗精简结构（`frame/slim.rs`），
 //! 只含主窗直接读取的字段，字段名、类型、serde 口径照抄契约。设置表单按键读取的其余字段保留在 `settings_json`，
 //! 避免同一份设置同时做完整类型解码与 JSON 保留。其余顶层字段的类型与 `AppState` 相同。
 //!
@@ -48,7 +48,7 @@
 use std::sync::Arc;
 
 use hm_contract::skin::SkinFrameVM;
-use hm_contract::types::{SessionRecapVM, StatusVM};
+use hm_contract::types::SessionRecapVM;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -56,12 +56,12 @@ use crate::state::Frame;
 
 mod slim;
 
-#[cfg(test)]
-pub use slim::MainSideboard;
 pub use slim::{
     MainCard, MainCardsDb, MainCloud, MainDeck, MainGame, MainHs, MainMatchSummary, MainOpp,
-    MainSettings,
+    MainSettings, MainStatus,
 };
+#[cfg(test)]
+pub use slim::{MainHealth, MainSideboard};
 
 /// 主窗投影：`AppState` 里主窗读的 14 个顶层字段（读点见模块头）。字段文档见 `AppState` 同名字段。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -81,7 +81,7 @@ pub struct MainState {
     pub game: MainGame,
     pub session: Option<SessionRecapVM>,
     pub cloud: Option<MainCloud>,
-    pub status: Option<StatusVM>,
+    pub status: Option<MainStatus>,
     pub skin: Option<SkinFrameVM>,
     /// 完整设置的线上形状（camelCase 键 → 值，与契约 `AppSettings` 的序列化逐键相等；见模块头）。
     /// 不是帧里的键：交付时由 [`Frame::keep_raw`] 填，单测里手搭的帧为空表。
@@ -151,7 +151,8 @@ fn floats_in(value: &mut Value) {
 mod tests {
     use super::*;
     use hm_contract::types::{
-        AppSettings, AppState, CardsDbVM, CloudVM, DeckVM, GameVM, HsVM, OppVM,
+        AppSettings, AppState, CardsDbVM, CloudVM, DeckVM, GameVM, HsVM, OppVM, StatusHealthVM,
+        StatusVM,
     };
     use serde::de::DeserializeOwned;
     use serde::Serialize;
@@ -270,6 +271,19 @@ mod tests {
         same_name!(c => MainCard { card_id, name, cost, rarity, initial, remaining, premium })
     }
 
+    fn health_of(h: StatusHealthVM) -> MainHealth {
+        same_name!(h => MainHealth { kind, pill })
+    }
+
+    fn status_of(s: StatusVM) -> MainStatus {
+        MainStatus {
+            health: health_of(s.health),
+            arena_context: s.arena_context,
+            page: s.page,
+            onboarding: s.onboarding,
+        }
+    }
+
     /// 整帧契约 → 投影（逐字段搬）：字段类型与 `AppState` 不一致时这里编不过；精简子树经上面的同名搬。
     fn project(a: &AppState) -> MainState {
         MainState {
@@ -285,7 +299,7 @@ mod tests {
             game: game_of(a.game.clone()),
             session: a.session.clone(),
             cloud: a.cloud.clone().map(cloud_of),
-            status: a.status.clone(),
+            status: a.status.clone().map(status_of),
             skin: a.skin.clone(),
             settings_json: Arc::default(),
         }
@@ -375,6 +389,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn status_keeps_display_facts_and_skips_unused_health_inputs() {
+        let original = sample();
+        let expected = crate::tree_de::main_state(&original).expect("有效帧");
+        let mut value = original.clone();
+        for field in [
+            "err",
+            "warn",
+            "unknown",
+            "rows",
+            "groups",
+            "firstErr",
+            "firstWarn",
+            "firstUnknown",
+        ] {
+            value["status"]["health"][field] = serde_json::json!({"unused": true});
+        }
+        assert!(AppState::deserialize(&value).is_err());
+        assert_eq!(
+            crate::tree_de::main_state(&value).expect("展示字段仍完整"),
+            expected
+        );
+        assert_eq!(
+            MainState::deserialize(&value).expect("投影 derive"),
+            expected
+        );
+
+        for path in [
+            "/status/health/kind",
+            "/status/health/pill/key",
+            "/status/page/rows",
+            "/status/onboarding/steps",
+        ] {
+            let mut value = original.clone();
+            *value.pointer_mut(path).expect("样例展示字段") = Value::Bool(false);
+            assert!(
+                crate::tree_de::main_state(&value).is_err(),
+                "必读字段 {path}"
+            );
+            assert!(
+                MainState::deserialize(&value).is_err(),
+                "投影 derive {path}"
+            );
+        }
+    }
+
     /// 二级投影的运行期防漂移守卫：精简结构按样例快照（这些子树里主窗读的字段都有值）解出来，与按契约子 VM
     /// 解出来再同名搬的结果相同；精简结构的每个字段在契约子 VM 的序列化里都有同名键、值（形状）相同；从样例里删掉
     /// 这个键，契约与精简结构「解得出 / 解不出」相同（必填 / 缺键取缺省的口径一致）。
@@ -387,6 +447,8 @@ mod tests {
         check_slim::<AppSettings, MainSettings>("settings", settings_of);
         check_slim::<CloudVM, MainCloud>("cloud", cloud_of);
         check_slim::<DeckVM, MainDeck>("deck", deck_of);
+        check_slim::<StatusVM, MainStatus>("status", status_of);
+        check_slim::<StatusHealthVM, MainHealth>("status/health", health_of);
         assert_eq!(MainSettings::default(), settings_of(AppSettings::default()));
     }
 
@@ -396,11 +458,12 @@ mod tests {
         Slim: DeserializeOwned + Serialize + PartialEq + std::fmt::Debug,
     {
         let v = sample();
-        let Value::Object(sub) = &v[key] else {
+        let v = v.pointer(&format!("/{key}")).expect("样例子树");
+        let Value::Object(sub) = v else {
             panic!("样例里 {key} 是对象");
         };
-        let full = Full::deserialize(&v[key]).expect("契约子 VM");
-        let slim = Slim::deserialize(&v[key]).expect("主窗精简结构");
+        let full = Full::deserialize(v).expect("契约子 VM");
+        let slim = Slim::deserialize(v).expect("主窗精简结构");
         let Value::Object(full_wire) = serde_json::to_value(&full).expect("序列化") else {
             panic!("{key}：契约子 VM 序列化成对象");
         };

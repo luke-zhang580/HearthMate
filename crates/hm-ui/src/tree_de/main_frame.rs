@@ -3,10 +3,12 @@
 //!
 //! 有效字段与 derive 同值，缺失或错误字段立即拒收；多处出错按字段声明顺序报告。
 
-use hm_contract::types::{StatusPageVM, StatusVM};
+use hm_contract::types::StatusPageVM;
 use serde_json::{Error, Value};
 
-use crate::app::{MainCardsDb, MainDeck, MainGame, MainHs, MainOpp, MainSettings, MainState};
+use crate::app::{
+    MainCardsDb, MainDeck, MainGame, MainHs, MainOpp, MainSettings, MainState, MainStatus,
+};
 use crate::value_de::Fields;
 
 /// 主窗整帧（同 `MainState` 的 derive；`settings_json` 是 `#[serde(skip)]`，取缺省值，交付时由 `keep_raw` 填）。
@@ -49,9 +51,9 @@ fn deck(v: &Value) -> Result<MainDeck, Error> {
     Ok(out)
 }
 
-fn status(v: &Value) -> Result<StatusVM, Error> {
-    let f = Fields::of(v, "StatusVM")?;
-    let out = StatusVM {
+fn status(v: &Value) -> Result<MainStatus, Error> {
+    let f = Fields::of(v, "MainStatus")?;
+    let out = MainStatus {
         health: f.req("health")?,
         arena_context: f.req("arenaContext")?,
         page: f.opt_with("page", status_page)?,

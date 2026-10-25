@@ -22,6 +22,26 @@ use hm_contract::types::{
 };
 use serde::Deserialize;
 
+/// 侧栏只读取宿主判定的档位与胶囊文案；原始健康行和分组已由宿主派生为状态页 VM。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainHealth {
+    pub kind: hm_contract::types::StatusHealthKind,
+    pub pill: hm_contract::types::StatusPillVM,
+}
+
+/// 主窗状态：保留完整页面、首启旅程与竞技场上下文，只精简未读取的健康中间结果。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainStatus {
+    pub health: MainHealth,
+    pub arena_context: bool,
+    pub page: Option<hm_contract::types::StatusPageVM>,
+    pub onboarding: Option<hm_contract::types::OnboardingVM>,
+}
+
 /// 战绩摘要的主窗投影：原始分桶已由宿主派生成图表 / 分享 VM，页面只保留这些展示字段。
 /// `bg` / `bgDuo` 的 games 仍供旧宿主缺少 shareCard 时回退，其余原始战棋汇总不再解码。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

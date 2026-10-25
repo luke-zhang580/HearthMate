@@ -35,7 +35,7 @@ pub(crate) use shell::{activate, deep_link};
 pub use frame::MainSideboard;
 pub use frame::{
     MainCard, MainCardsDb, MainDeck, MainGame, MainHs, MainMatchSummary, MainOpp, MainSettings,
-    MainState,
+    MainState, MainStatus,
 };
 pub use shell::MainApp;
 
@@ -286,20 +286,19 @@ mod tests {
     /// NEW-hmui-b1-07：竞技场上下文只读宿主 `status.arenaContext`，前端不再按 hs 字段重算。
     #[test]
     fn arena_context_reads_host_status() {
-        use hm_contract::types::StatusVM;
         assert!(
             !has_arena_context(&MainState::default()),
             "没有 status 按没有上下文"
         );
         // 主窗投影的 `hs` 里没有竞技场轮次等字段（二级投影），前端无从重算
         let mut s = MainState {
-            status: Some(StatusVM::default()),
+            status: Some(MainStatus::default()),
             ..MainState::default()
         };
         assert!(!has_arena_context(&s), "宿主说没有就没有");
-        s.status = Some(StatusVM {
+        s.status = Some(MainStatus {
             arena_context: true,
-            ..StatusVM::default()
+            ..MainStatus::default()
         });
         assert!(has_arena_context(&s));
         assert!(is_arena_game_type(Some("GT_UNDERGROUND_ARENA")));
