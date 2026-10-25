@@ -273,7 +273,8 @@ pub fn schedule_settings_flush<R: tauri::Runtime>(app: &AppHandle<R>) {
                 // 开工时先放去抖槽：写盘期间的新几何变化仍能排下一拍，不能留成未调度的脏值。
                 // settings_io 继续串行全部落盘（含退出冲刷），等待它和 fsync 都不占运行线程。
                 ctx.runtime().release_settings_flush();
-                ctx.flush_settings();
+                // 失败已记录且待写状态保留；由下一次定时、备份或退出冲刷重试。
+                let _ = ctx.flush_settings();
             }
         })
         .await

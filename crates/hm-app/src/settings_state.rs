@@ -365,16 +365,19 @@ impl SettingsState {
         self.finish_settings_write(done, before, seq)
     }
 
-    /// 把待写的几何合并结果落盘（C1-06；无待写时空操作，失败只记账）：IO 在 设置内容 锁外。
-    pub fn flush_settings(&self) {
+    /// 把待写的几何合并结果落盘（无待写时成功空操作）：IO 在设置内容锁外。
+    ///
+    /// # Errors
+    ///
+    /// 落盘失败原样返回，同时保留待写状态和错误记录，供下一次冲刷重试。
+    pub fn flush_settings(&self) -> Result<(), crate::settings::SettingsError> {
         let _io = self.io.lock();
         let Some(job) = self.mutate(|c| c.settings.stage_flush()) else {
-            return;
+            return Ok(());
         };
         let done = job.run();
         let now = crate::logging::now_ms();
-        // 失败已在 finish_write 里记账（B4-17）
-        let _ = self.mutate(|c| c.settings.finish_write(done, now));
+        self.mutate(|c| c.settings.finish_write(done, now))
     }
 
     /// 按到达序写设置补丁（A2-09）：剔除同键上已被更晚到达的写覆盖过的值，其余照写

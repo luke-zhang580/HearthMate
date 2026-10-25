@@ -279,7 +279,11 @@ pub(crate) fn checkpoint_data<R: tauri::Runtime>(
         let Some(ctx) = handle.try_state::<crate::context::AppContext>() else {
             return;
         };
-        ctx.flush_settings();
+        if let Err(error) = ctx.flush_settings() {
+            tracing::warn!(
+                "[shutdown] 设置检查点写入失败，继续其余收尾，不能视为全部落盘：{error}"
+            );
+        }
         // 接收端关闭并处理已接受输入，最后一份 drain 入队，才可等持久化 FIFO 排空。
         {
             let _serial = ctx.persist_fallback();

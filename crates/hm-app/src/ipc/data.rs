@@ -850,18 +850,25 @@ pub async fn backup_data(
     // AR-01：冲刷（设置 / 存储写盘）与复制都在阻塞线程池里
     let out = crate::ipc::blocking_reply(app, move |app| {
         let ctx = app.state::<AppContext>();
-        let stores = ctx.stores();
-        ctx.flush_settings();
-        stores.cancel_arena_contains();
-        let user_data = ctx.paths().user_data.clone();
-        let parent = hm_data::fs::backup::backups_dir(&user_data);
-        let reply = backup_stores_reply(&stores, &parent, ctx.app_version(), include_replays);
-        // 用户 2026-10-11 裁定（备份占用上限）：手动备份发布后清理较旧的自动备份，结论随回包给渲染层
-        apply_backup_quota(reply, &user_data, backup_quota_cap(&ctx))
+        backup_context_reply(&ctx, include_replays)
     })
     .await
     .unwrap_or_else(|()| BackupDataReply::failed("write"));
     Ok(IpcReply::Data(out))
+}
+
+fn backup_context_reply(ctx: &AppContext, include_replays: bool) -> BackupDataReply {
+    let stores = ctx.stores();
+    if let Err(error) = ctx.flush_settings() {
+        tracing::warn!("[backup] 设置冲刷失败，放弃备份：{error}");
+        return BackupDataReply::failed("write");
+    }
+    stores.cancel_arena_contains();
+    let user_data = ctx.paths().user_data.clone();
+    let parent = hm_data::fs::backup::backups_dir(&user_data);
+    let reply = backup_stores_reply(&stores, &parent, ctx.app_version(), include_replays);
+    // 手动备份发布后清理较旧的自动备份，结论随回包给渲染层。
+    apply_backup_quota(reply, &user_data, backup_quota_cap(ctx))
 }
 
 /// `backup-data` 设置冲刷之后的业务体（便于用真存储测）：先冲刷存储（失败即 `write`，B4-10），
@@ -1332,6 +1339,47 @@ mod tests {
         IpcSavedPath, MatchPageReply, RestoreDataReply,
     };
     use serde_json::json;
+
+    #[cfg(windows)]
+    #[test]
+    fn backup_rejects_readable_but_write_locked_settings_then_retries() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let file = &ctx.paths().settings_file;
+        let original = std::fs::read(file).expect("原设置");
+        let geometry = json!({"x": 31, "y": 47});
+        let patch = json!({"overlayPosDeck": geometry});
+        ctx.with_settings_mut(|c| {
+            c.settings.set_deferred(patch.as_object().expect("补丁"));
+        });
+        // FILE_SHARE_READ：备份仍能读取旧文件，但原子替换被文件锁拒绝。
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(file)
+            .expect("只允许共享读取");
+        let denied = super::backup_context_reply(&ctx, false);
+        assert!(!denied.ok, "设置未写出时不能发布成功备份：{denied:?}");
+        assert_eq!(denied.error.as_deref(), Some("write"));
+        assert!(denied.copied.is_empty());
+        assert!(denied.path.is_none());
+        assert_eq!(std::fs::read(file).expect("旧文件仍可读"), original);
+        assert!(!hm_data::fs::backup::backups_dir(dir.path()).exists());
+        assert!(ctx.read_settings(|c| c.settings.deferred_pending()));
+        drop(lock);
+
+        // 没有新的设置操作；再次备份先重试 Flush，再复制最新设置。
+        let saved = super::backup_context_reply(&ctx, false);
+        assert!(saved.ok, "解除文件锁后应可重试：{saved:?}");
+        let destination = std::path::PathBuf::from(saved.path.expect("备份路径"));
+        let settings: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(destination.join("settings.json")).expect("备份设置"),
+        )
+        .expect("JSON");
+        assert_eq!(settings["overlayPosDeck"], geometry);
+        assert!(!ctx.read_settings(|c| c.settings.deferred_pending()));
+    }
 
     /// M1：分享图落盘成功即成功形状；没复制进剪贴板只多一个 `error: "clipboard"` 附注，`ok` / `path` 不变。
     #[test]

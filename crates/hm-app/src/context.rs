@@ -822,8 +822,8 @@ impl AppContext {
         Ok(effects(&prev_hotkey))
     }
 
-    pub fn flush_settings(&self) {
-        self.settings.flush_settings();
+    pub fn flush_settings(&self) -> Result<(), crate::settings::SettingsError> {
+        self.settings.flush_settings()
     }
     pub fn write_settings_ordered(
         &self,
@@ -1476,7 +1476,7 @@ mod tests {
         );
         let geom = patch(serde_json::json!({"overlayOpacity": 0.4}));
         app.with_settings_mut(|c| c.settings.set_deferred(&geom));
-        app.flush_settings();
+        app.flush_settings().expect("冲刷设置");
         crate::settings::io_probe::set(None);
         assert_eq!(hits.load(Ordering::SeqCst), 4, "四次写盘都走了落盘作业");
         assert_eq!(

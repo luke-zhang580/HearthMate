@@ -957,7 +957,7 @@ impl SettingsStore {
         self.deferred_pending
     }
 
-    /// 退出 / 备份前把待写结果落盘；无待写时是空操作（TS `flush`）。失败只记账。
+    /// 退出 / 备份前把待写结果落盘；无待写时是空操作。失败记账并保留待写状态，供后续冲刷重试。
     ///
     /// B4-17：失败记下时刻（状态页不再显示 ts=0）、成功清掉错误（TS 异步合并写同口径）——
     /// 旧实现一次瞬时失败后「设置落盘失败」一直挂到下一次显式 `set`。
@@ -1003,7 +1003,7 @@ impl SettingsStore {
 
     /// 回锁记账（C1-06）：成功时记下密钥的磁盘形态、清掉这次写进去的脏标记与落盘错误；
     /// 失败时 `set` 作业逐键回滚内存（只回滚仍是本次写入值的键，作业在锁外期间别处改过的不动），
-    /// `flush` 作业只记账（B4-17）。返回这次写的结论。
+    /// `flush` 作业保留待写状态并记账，供下一次冲刷重试。返回这次写的结论。
     ///
     /// # Errors
     ///
@@ -1053,6 +1053,7 @@ impl SettingsStore {
                         self.touch();
                     }
                     None => {
+                        self.deferred_pending = true;
                         self.initial_save_error = Some(e.to_string());
                         self.initial_save_error_at = Some(now_ms);
                         tracing::warn!("[settings] flush 失败：{e}");
@@ -2101,6 +2102,28 @@ mod tests {
             "成功后清掉错误：{:?}",
             s.issues()
         );
+    }
+
+    #[test]
+    fn failed_deferred_flush_retries_without_another_edit() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut s = store_in(dir.path());
+        let file = dir.path().join("settings.json");
+        std::fs::remove_file(&file).expect("移除旧文件");
+        std::fs::create_dir(&file).expect("占位目录使原子替换失败");
+        let geometry = json!({"x": 31, "y": 47});
+        s.set_deferred(&patch(json!({"overlayPosDeck": geometry})));
+        s.flush_at(42);
+        assert!(s.deferred_pending(), "失败的几何仍须由下一次 Flush 重试");
+        assert!(s.issues().iter().any(|i| i.kind == "persist-failed"));
+
+        std::fs::remove_dir(&file).expect("解除写入故障");
+        // 没有另一条 set/set_deferred：备份或退出再次 Flush 就应写出此前的值。
+        s.flush_at(43);
+        assert!(!s.deferred_pending());
+        assert!(s.issues().iter().all(|i| i.kind != "persist-failed"));
+        let reopened = store_in(dir.path());
+        assert_eq!(reopened.get("overlayPosDeck"), Some(&geometry));
     }
 
     /// B4-18（D-14：R2 补充）：同版本的未知键原样保留——新版本加的设置键不升版本号，
