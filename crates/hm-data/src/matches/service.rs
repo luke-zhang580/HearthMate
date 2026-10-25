@@ -214,11 +214,7 @@ impl MatchService {
                 ..MatchLanded::default()
             };
         };
-        let landed = self.deliver_match(&clean, catchup, 0, None);
-        if !landed.queued && !landed.failed {
-            self.remember_sidecar_enrichment(&clean, Clock::System.now_ms());
-        }
-        landed
+        self.deliver_match(&clean, catchup, 0, None)
     }
 
     fn remember_sidecar_enrichment(&self, record: &hm_core::types::MatchRecord, now: i64) {
@@ -481,6 +477,9 @@ impl MatchService {
             }
         }
         self.revive_parked_matches();
+        // 现场落库、运行期重试与启动重投共用成功边界；已清除的旧批次在前面返回，
+        // 不会重新登记补录。沿用原有模式、缺值与结束时间限制。
+        self.remember_sidecar_enrichment(record, Clock::System.now_ms());
         MatchLanded {
             appended,
             queued: false,
@@ -930,6 +929,10 @@ pub mod retry_batch_probe {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "service_recovery_tests.rs"]
+mod recovery_tests;
 
 #[cfg(test)]
 mod tests {
