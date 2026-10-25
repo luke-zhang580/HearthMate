@@ -188,11 +188,7 @@ fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
 
 /// bg.poolRemainingDoubt.<v>：hm-contract 里 `enum BgPoolRemainingDoubt` 的 serde rename 值域。
 fn bg_pool_remaining_doubt_domain(root: &Path) -> crate::Result<Vec<String>> {
-    serde_enum_renames(
-        root,
-        "crates/hm-contract/src/types.rs",
-        "BgPoolRemainingDoubt",
-    )
+    serde_enum_renames(root, "crates/hm-contract/src/bg.rs", "BgPoolRemainingDoubt")
 }
 
 /// 整份文件都算测试代码的路径（相对仓库根，`/` 分隔）。

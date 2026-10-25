@@ -24,6 +24,9 @@ use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub use crate::counters::CounterSide;
+pub use crate::skin::draft::{SkinBuiltinPreset, SkinDraftInput, SkinDraftReply};
+
 use crate::match_views::ArchetypeCellVM;
 use crate::types::{
     CoinPlay, MatchMulliganViewVM, MatchPlayedCard, MatchSummaryBucket, MatchTimelinePlay, UiText,
@@ -2337,52 +2340,6 @@ ipc_contract! {
     }
 }
 
-ipc_contract! {
-    /// `skin-evaluate-draft` 的纯输入；不读取已保存设置、不写入任何状态。
-    pub struct SkinDraftInput {
-        pub settings: crate::skin::SkinSettings,
-        pub overlay_opacity: f64,
-        pub prefers_light: bool,
-        pub restore_settings: Option<crate::skin::SkinSettings>,
-    }
-}
-
-ipc_contract! {
-    /// 草稿的求值结果。校验失败仍返回简单层 VM 与错误；调用方决定是否保存。
-    pub struct SkinDraftReply {
-        pub ok: bool,
-        pub main: crate::skin::SkinVM,
-        pub overlay: crate::skin::SkinVM,
-        /// 宿主已求出的透明度下限；滑杆只在此范围内即时调整 CSS。
-        pub overlay_min_alpha: f64,
-        pub valid: bool,
-        pub token_count: usize,
-        pub errors: Vec<crate::skin::SkinIssueVM>,
-        pub warnings: Vec<crate::skin::SkinIssueVM>,
-        pub live_warnings: Vec<crate::skin::SkinIssueVM>,
-        pub json: String,
-        pub simple_json: String,
-        pub name: String,
-        pub thumb: [String; 8],
-        pub restore_thumb: [String; 8],
-        pub bg_color: String,
-        pub bg_yielded: bool,
-        pub reset_bg_color: String,
-        /// 顺序为 dark / light / auto；None 表示切基底无需联动底色。
-        pub base_bg_colors: [Option<String>; 3],
-    }
-}
-
-ipc_contract! {
-    /// 内置预设的静态展示与应用补丁，只随 `skin-preset-list` 加载。
-    pub struct SkinBuiltinPreset {
-        pub id: String,
-        pub thumb: [String; 8],
-        #[cfg_attr(feature = "ts-export", ts(type = "Record<string, unknown>"))]
-        pub patch: serde_json::Map<String, serde_json::Value>,
-    }
-}
-
 impl SkinImportReply {
     /// `{ ok: true, error: null, json }`（宿主皮肤闸收下）
     #[must_use]
@@ -3010,16 +2967,6 @@ pub enum UiModeSource {
     /// 设置页模式开关：每次都写 `uiMode` + 模块开关 + 计数器表，不碰 `onboardingStep`
     #[default]
     Settings,
-}
-
-/// 计数器的一侧（设置 `counterModes[id].mine / .opp`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub enum CounterSide {
-    #[default]
-    Mine,
-    Opp,
 }
 
 /// 渲染层计数器表「待确认写入层」里的一格（IR-E-22：TS `settingsCounters.pendingCounterModes`——

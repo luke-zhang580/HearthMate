@@ -15,7 +15,7 @@ use super::simple::{derive_simple, SkinSettings};
 use super::validate::validate_skin_str;
 use super::vars::{resolved_surface_tone, skin_to_css_vars, tile_surface_tone};
 use super::{SkinHost, SkinJson, SkinTone};
-use crate::types::{SkinBase, SkinClassScheme, SkinSemanticScheme};
+use crate::skin::{SkinBase, SkinClassScheme, SkinSemanticScheme};
 
 /// 一个宿主窗口要注入的全部皮肤内容（渲染层注入器 `renderer/src/skin.ts` 的 `applySkinFromSettings`
 /// 写进 `documentElement` 的那些）。

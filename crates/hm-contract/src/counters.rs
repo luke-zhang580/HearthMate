@@ -1,0 +1,193 @@
+//! 专用计数器的标识、双方可见性和默认设置；徽章与设置命令共用。
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+
+use crate::macros::contract;
+
+/// 计数器的一侧（设置 `counterModes[id].mine / .opp`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum CounterSide {
+    #[default]
+    Mine,
+    Opp,
+}
+
+/// 计数器三态可见性（`src/shared/counters.ts` 的 `CounterVis`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum CounterVis {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "always")]
+    Always,
+    #[serde(rename = "never")]
+    Never,
+}
+
+contract! {
+    /// 单个计数器的双方可见性（`src/shared/counters.ts` 的 `CounterSideModes`）。
+    pub struct CounterSideModes {
+        pub mine: CounterVis,
+        pub opp: CounterVis,
+    }
+}
+
+/// 专用计数器 id（`src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`，57 项）。
+///
+/// TS 侧由 `as const` 数组推导联合类型；Rust 侧写成枚举，[`SPECIAL_COUNTER_IDS`]
+/// 保持与 TS 同序，`counters.test` 的「键集 = 数组」在 Rust 侧由本模块的用例对应。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum SpecialCounterId {
+    Fatigue,
+    Died,
+    Drawn,
+    Played,
+    Atk,
+    Schools,
+    Corpses,
+    CorpsesSpent,
+    Excavate,
+    Dragons,
+    MaxResources,
+    Overload,
+    Spells,
+    Elementals,
+    HeroPower,
+    Menagerie,
+    ClassPlayed,
+    Cthun,
+    Jade,
+    Galakrond,
+    CthunShattered,
+    Pogo,
+    WatchPost,
+    Libram,
+    Relic,
+    AbyssalCurse,
+    Imbue,
+    Starship,
+    Secrets,
+    Holy,
+    StarshipPieces,
+    SpellsPlayed,
+    Combo,
+    OtherClass,
+    Shuffled,
+    Discovers,
+    HeroAttacks,
+    ElementalStreak,
+    LocationsUsed,
+    DamageOnTurn,
+    DragonsSummoned,
+    PiratesSummoned,
+    Treants,
+    TreantsDead,
+    EarthenGolem,
+    VolatileSkeleton,
+    ElwynnBoar,
+    ChaoticTendril,
+    Ceaseless,
+    DragonsInHand,
+    NotInDeck,
+    OverloadGame,
+    SpellMana,
+    LibramReduction,
+    /// 兆示层数（CATACLYSM，B2-21）
+    Herald,
+    /// 上一回合打出的种族 / 学派（Kindred 的激活条件，B2-21）
+    Kindred,
+    /// 时空大盗拉法姆：已打出的不同拉法姆（B2-21）
+    Rafaam,
+    /// 克苏恩技能已触发种数（黑暗帝国的统治，F1-01）
+    CthunAbilities,
+    /// 恩佐斯：本局召唤的亡语随从数（F1-01）
+    DeathrattleSummons,
+    /// 亚煞极：本局施放随从实际消耗的法力（F1-01）
+    MinionMana,
+}
+
+/// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 60] = {
+    use SpecialCounterId as C;
+    [
+        C::Fatigue,
+        C::Died,
+        C::Drawn,
+        C::Played,
+        C::Atk,
+        C::Schools,
+        C::Corpses,
+        C::CorpsesSpent,
+        C::Excavate,
+        C::Dragons,
+        C::MaxResources,
+        C::Overload,
+        C::Spells,
+        C::Elementals,
+        C::HeroPower,
+        C::Menagerie,
+        C::ClassPlayed,
+        C::Cthun,
+        C::Jade,
+        C::Galakrond,
+        C::CthunShattered,
+        C::Pogo,
+        C::WatchPost,
+        C::Libram,
+        C::Relic,
+        C::AbyssalCurse,
+        C::Imbue,
+        C::Starship,
+        C::Secrets,
+        C::Holy,
+        C::StarshipPieces,
+        C::SpellsPlayed,
+        C::Combo,
+        C::OtherClass,
+        C::Shuffled,
+        C::Discovers,
+        C::HeroAttacks,
+        C::ElementalStreak,
+        C::LocationsUsed,
+        C::DamageOnTurn,
+        C::DragonsSummoned,
+        C::PiratesSummoned,
+        C::Treants,
+        C::TreantsDead,
+        C::EarthenGolem,
+        C::VolatileSkeleton,
+        C::ElwynnBoar,
+        C::ChaoticTendril,
+        C::Ceaseless,
+        C::DragonsInHand,
+        C::NotInDeck,
+        C::OverloadGame,
+        C::SpellMana,
+        C::LibramReduction,
+        C::Herald,
+        C::Kindred,
+        C::Rafaam,
+        C::CthunAbilities,
+        C::DeathrattleSummons,
+        C::MinionMana,
+    ]
+};
+
+/// `Record<SpecialCounterId, CounterSideModes>`。键是闭合枚举，仍用 [`IndexMap`] 保序
+///（规格 §2.1：`Record` → `IndexMap`），顺序与 [`SPECIAL_COUNTER_IDS`] 一致。
+pub type CounterModes = IndexMap<SpecialCounterId, CounterSideModes>;
+
+/// TS `defaultCounterModes()`：全部 57 项双方都是 `auto`。
+#[must_use]
+pub fn default_counter_modes() -> CounterModes {
+    SPECIAL_COUNTER_IDS
+        .iter()
+        .map(|id| (*id, CounterSideModes::default()))
+        .collect()
+}

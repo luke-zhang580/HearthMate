@@ -15,7 +15,7 @@ use super::{
     SkinColor, SkinHost, SkinIssue, SkinIssueCode as Code, SkinJson, SkinTone, SkinVars,
     TileShadow,
 };
-use crate::types::SkinSemanticScheme;
+use crate::skin::SkinSemanticScheme;
 
 /// AA 正文门槛：primary 按钮 13px 字不是大字号，按 4.5:1 算。
 pub const FILL_MIN_CONTRAST: f64 = 4.5;
@@ -809,9 +809,9 @@ fn tail_vars(cx: &Ctx<'_>, out: &mut Out) {
     out.set(
         "--hm-panel-size",
         match image.fit {
-            crate::types::SkinBgFit::Tile => "auto",
-            crate::types::SkinBgFit::Cover => "cover",
-            crate::types::SkinBgFit::Contain => "contain",
+            crate::skin::SkinBgFit::Tile => "auto",
+            crate::skin::SkinBgFit::Cover => "cover",
+            crate::skin::SkinBgFit::Contain => "contain",
         },
     );
     out.set("--hm-panel-position", image.position.as_str());

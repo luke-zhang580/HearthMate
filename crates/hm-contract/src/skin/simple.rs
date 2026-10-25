@@ -7,9 +7,7 @@ use super::{
     is_color, parse_color, resolve_color, tone_of, SkinColor, SkinColorPair, SkinImage, SkinJson,
     SkinTone,
 };
-use crate::types::{
-    AppSettings, SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme, SkinSemanticScheme,
-};
+use crate::skin::{SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme, SkinSemanticScheme};
 
 /// `auto` → 按系统偏好落档；其余原样返回（幂等，可重复调用；TS `resolveSkinBase`）。
 #[must_use]
@@ -68,26 +66,6 @@ impl Default for SkinSettings {
 }
 
 impl SkinSettings {
-    /// 从整份设置里抄出 12 个 `skin*` 键（`hm-ui` 设置页预览用；宿主从设置分片 JSON 取，见
-    /// `hm_app::skin_vm`）。
-    #[must_use]
-    pub fn from_settings(s: &AppSettings) -> SkinSettings {
-        SkinSettings {
-            skin_preset: s.skin_preset.clone(),
-            skin_base: s.skin_base,
-            skin_bg_mode: s.skin_bg_mode,
-            skin_bg_color: s.skin_bg_color.clone(),
-            skin_bg_image: s.skin_bg_image.clone(),
-            skin_bg_mask: s.skin_bg_mask,
-            skin_bg_blur: s.skin_bg_blur,
-            skin_bg_fit: s.skin_bg_fit,
-            skin_accent: s.skin_accent.clone(),
-            skin_class_scheme: s.skin_class_scheme,
-            skin_semantic_scheme: s.skin_semantic_scheme,
-            skin_advanced_json: s.skin_advanced_json.clone(),
-        }
-    }
-
     /// 简单层用的预设 id：用户槽（`custom:<id>`）的简单层打底是「石板」。
     fn base_preset(&self) -> &str {
         if self.skin_preset.starts_with("custom:") {

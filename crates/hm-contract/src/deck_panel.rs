@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::{StatusTone, UiText};
+use crate::presentation::{StatusTone, UiText};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! deck_panel_contract {

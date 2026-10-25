@@ -9,8 +9,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ipc::CounterSide;
-use crate::types::{SpecialCounterId, UiText};
+use crate::counters::{CounterSide, SpecialCounterId};
+use crate::presentation::UiText;
 
 /// 徽章所属小节（色调点 / 分组）：与设置页「计数器」组的五个小节同一张表（TS `src/shared/counters.ts` 的
 /// `CounterTone` / `SPECIAL_COUNTER_TONE`）。悬浮层 `overlayHud.ts` 把「对局」叫 `game`，与这里的 `match` 同义。

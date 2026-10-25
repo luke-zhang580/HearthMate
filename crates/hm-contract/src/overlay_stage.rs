@@ -17,7 +17,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::{MulliganAdvice, UiText};
+use crate::mulligan::MulliganAdvice;
+use crate::presentation::UiText;
 
 /// 本模块结构体共用的 derive 组合（同 `overlay.rs` 的 `overlay_contract!`；那个宏是文件私有的）。
 macro_rules! stage_contract {

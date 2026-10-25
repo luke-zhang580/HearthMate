@@ -24,8 +24,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bg::{BgBoardSnapVM, BgOfferKind, BgPoolMinionVM, SessionBgBucket};
 use crate::deck_panel::PanelAlertVM;
-use crate::types::{BgBoardSnapVM, BgOfferKind, BgPoolMinionVM, SessionBgBucket, UiText};
+use crate::presentation::UiText;
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`：`Option` 字段导出为 TS 可选字段）。
 macro_rules! bg_panel_contract {

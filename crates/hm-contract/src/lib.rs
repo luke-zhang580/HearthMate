@@ -30,7 +30,21 @@
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
-/// 渲染契约（唯一来源；`src/shared/contract/*.ts` 由它生成，D-1）。
+mod macros;
+
+/// 共用展示原语。
+pub mod presentation;
+
+/// 战棋领域的基础契约。
+pub mod bg;
+
+/// 留牌建议、记录与统计契约。
+pub mod mulligan;
+
+/// 专用计数器标识与可见性契约。
+pub mod counters;
+
+/// 渲染契约的顶层聚合与旧类型路径的兼容入口。
 pub mod types;
 
 /// IPC 返回形状（契约的一部分，生成到 `src/shared/contract/ipc.ts`；D-1 / S7）。

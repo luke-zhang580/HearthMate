@@ -1,12 +1,59 @@
 //! 设置页草稿求值：与已保存皮肤共用纯引擎，不访问设置锁或文件。
 
-use crate::ipc::{SkinBuiltinPreset, SkinDraftInput, SkinDraftReply};
+use crate::macros::contract as ipc_contract;
+use serde::{Deserialize, Serialize};
+
+ipc_contract! {
+    /// `skin-evaluate-draft` 的纯输入；不读取已保存设置、不写入任何状态。
+    pub struct SkinDraftInput {
+        pub settings: crate::skin::SkinSettings,
+        pub overlay_opacity: f64,
+        pub prefers_light: bool,
+        pub restore_settings: Option<crate::skin::SkinSettings>,
+    }
+}
+
+ipc_contract! {
+    /// 草稿的求值结果。校验失败仍返回简单层 VM 与错误；调用方决定是否保存。
+    pub struct SkinDraftReply {
+        pub ok: bool,
+        pub main: crate::skin::SkinVM,
+        pub overlay: crate::skin::SkinVM,
+        /// 宿主已求出的透明度下限；滑杆只在此范围内即时调整 CSS。
+        pub overlay_min_alpha: f64,
+        pub valid: bool,
+        pub token_count: usize,
+        pub errors: Vec<crate::skin::SkinIssueVM>,
+        pub warnings: Vec<crate::skin::SkinIssueVM>,
+        pub live_warnings: Vec<crate::skin::SkinIssueVM>,
+        pub json: String,
+        pub simple_json: String,
+        pub name: String,
+        pub thumb: [String; 8],
+        pub restore_thumb: [String; 8],
+        pub bg_color: String,
+        pub bg_yielded: bool,
+        pub reset_bg_color: String,
+        /// 顺序为 dark / light / auto；None 表示切基底无需联动底色。
+        pub base_bg_colors: [Option<String>; 3],
+    }
+}
+
+ipc_contract! {
+    /// 内置预设的静态展示与应用补丁，只随 `skin-preset-list` 加载。
+    pub struct SkinBuiltinPreset {
+        pub id: String,
+        pub thumb: [String; 8],
+        #[cfg_attr(feature = "ts-export", ts(type = "Record<string, unknown>"))]
+        pub patch: serde_json::Map<String, serde_json::Value>,
+    }
+}
 use crate::skin::{
     base_switch_patch, clamp_panel_alpha, class_color, default_skin, derive_simple,
     preset_bg_color, preset_skin, resolve_color, resolve_skin_base, skin_hosts_vm,
     skin_to_css_vars, validate_skin_str, SkinHost, SkinIssue, SkinJson, SkinSettings, PRESET_IDS,
 };
-use crate::types::{SkinBase, SkinBgMode};
+use crate::skin::{SkinBase, SkinBgMode};
 use serde_json::{Map, Value};
 
 pub fn evaluate(input: SkinDraftInput) -> SkinDraftReply {

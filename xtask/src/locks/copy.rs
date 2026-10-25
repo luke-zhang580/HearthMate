@@ -5,7 +5,7 @@
 //!   `proxyPacHint`（代理提示、契约注释与 README）、`copyR7a`（重逢战绩、撤销清除）、`toolchainConfig`（README 功能声明）、
 //!   `licenseNotices`（NOTICE / README）、`installerHardening`（卸载删凭据）。
 //! - 改锚：TS 生成物 / TS 源码（`src/shared/counters.ts`、`src/shared/contract/settings.ts`、渲染层调用点）随批 5 删除，
-//!   计数器数改读契约真源 `crates/hm-contract/src/types.rs` 的 `SPECIAL_COUNTER_IDS` 长度，调用点改扫 hm-ui 源码。
+//!   计数器数改读契约真源 `crates/hm-contract/src/counters.rs` 的 `SPECIAL_COUNTER_IDS` 长度，调用点改扫 hm-ui 源码。
 //! - 要读宿主设置行表（`settings_ui_schema()`）的几条在 `crates/hm-app/tests/settings_copy_locks.rs`。
 
 use std::collections::BTreeSet;
@@ -374,7 +374,7 @@ fn ir2_g_10_clear_explains_undo_restart() {
 #[test]
 fn ir2_d_06_d_07_d_09_readme_claims_match_impl() {
     let readme = read_raw("README.md");
-    let types = read_raw("crates/hm-contract/src/types.rs");
+    let types = read_raw("crates/hm-contract/src/counters.rs");
     let n: usize = js_re(r"pub const SPECIAL_COUNTER_IDS: \[SpecialCounterId; ([0-9]+)\]")
         .captures(&types)
         .map(|c| c[1].parse().expect("计数器数"))

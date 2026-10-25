@@ -7,7 +7,7 @@
       "members": [],
       "allow": [["overlay", "windows"]],
       "measured": {
-        "at": "R25-10 核心查询与适配器职责调整后实测（2026-10-26）"
+        "at": "R25-10 契约基础类型归属调整后实测（2026-10-26）"
       }
     },
     "hm-domain": {
@@ -16,7 +16,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "R25-10 核心查询与适配器职责调整后实测（2026-10-26）"
+        "at": "R25-10 契约基础类型归属调整后实测（2026-10-26）"
       }
     },
     "hm-core": {
@@ -25,7 +25,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "R25-10 核心查询与适配器职责调整后实测（2026-10-26）"
+        "at": "R25-10 契约基础类型归属调整后实测（2026-10-26）"
       }
     },
     "hm-data": {
@@ -34,30 +34,16 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "R25-10 核心查询与适配器职责调整后实测（2026-10-26）"
+        "at": "R25-10 契约基础类型归属调整后实测（2026-10-26）"
       }
     },
     "hm-contract": {
-      "cyclicModules": 11,
-      "largestScc": 11,
-      "members": [
-        [
-          "arena_draft",
-          "badges",
-          "bg_panel",
-          "deck_panel",
-          "ipc",
-          "match_views",
-          "opp_panel",
-          "overlay",
-          "overlay_stage",
-          "skin",
-          "types"
-        ]
-      ],
+      "cyclicModules": 0,
+      "largestScc": 0,
+      "members": [],
       "allow": [],
       "measured": {
-        "at": "R25-10 核心查询与适配器职责调整后实测（2026-10-26）"
+        "at": "R25-10 契约基础类型归属调整后实测（2026-10-26）"
       }
     },
     "hm-memory": {
@@ -66,7 +52,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "R25-10 核心查询与适配器职责调整后实测（2026-10-26）"
+        "at": "R25-10 契约基础类型归属调整后实测（2026-10-26）"
       }
     }
   }

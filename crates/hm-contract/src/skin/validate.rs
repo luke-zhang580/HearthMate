@@ -13,7 +13,7 @@ use super::{
     SkinIssue, SkinIssueCode as Code, SkinJson, SkinTone, SkinVars, TileShadow,
     MAX_SKIN_JSON_BYTES, SKIN_SCHEMA_VERSION,
 };
-use crate::types::{SkinBgFit, SkinClassScheme, SkinSemanticScheme};
+use crate::skin::{SkinBgFit, SkinClassScheme, SkinSemanticScheme};
 
 /// 校验结论（TS `SkinValidation`）。
 #[derive(Debug, Clone, PartialEq)]

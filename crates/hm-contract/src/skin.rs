@@ -52,7 +52,71 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::types::{SkinBgFit, SkinClassScheme, SkinSemanticScheme};
+/// `AppSettings.skinBase`：基底明暗。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum SkinBase {
+    #[default]
+    #[serde(rename = "dark")]
+    Dark,
+    #[serde(rename = "light")]
+    Light,
+    /// 跟随系统深浅色，由渲染层在注入 token 前解析成 dark / light
+    #[serde(rename = "auto")]
+    Auto,
+}
+
+/// `AppSettings.skinBgMode`：背景是纯色还是图片。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum SkinBgMode {
+    #[default]
+    #[serde(rename = "color")]
+    Color,
+    #[serde(rename = "image")]
+    Image,
+}
+
+/// `AppSettings.skinBgFit`：底图铺法。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum SkinBgFit {
+    #[default]
+    #[serde(rename = "cover")]
+    Cover,
+    #[serde(rename = "contain")]
+    Contain,
+    #[serde(rename = "tile")]
+    Tile,
+}
+
+/// `AppSettings.skinClassScheme`：职业色表。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum SkinClassScheme {
+    /// WoW 职业色
+    #[default]
+    #[serde(rename = "wow")]
+    Wow,
+    /// 卡框色
+    #[serde(rename = "frame")]
+    Frame,
+}
+
+/// `AppSettings.skinSemanticScheme`：色盲方案。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum SkinSemanticScheme {
+    #[default]
+    #[serde(rename = "default")]
+    Default,
+    #[serde(rename = "deuteranopia")]
+    Deuteranopia,
+    #[serde(rename = "tritanopia")]
+    Tritanopia,
+    #[serde(rename = "high-contrast")]
+    HighContrast,
+}
 
 mod color;
 mod presets;

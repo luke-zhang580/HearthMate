@@ -7,7 +7,7 @@ use super::{
     SkinAccent, SkinColor, SkinImage, SkinJson, SkinMotion, SkinOverlay, SkinSemantic, SkinShape,
     SkinStatus, SkinSurface, SkinText, SkinTone, TileShadow, SKIN_SCHEMA_VERSION,
 };
-use crate::types::{SkinBgFit, SkinClassScheme, SkinSemanticScheme};
+use crate::skin::{SkinBgFit, SkinClassScheme, SkinSemanticScheme};
 
 /* ═══════════════════════ 语义层表 ═══════════════════════ */
 

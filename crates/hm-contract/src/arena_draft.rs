@@ -29,7 +29,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::UiText;
+use crate::presentation::UiText;
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`，那个宏是该文件私有的）。
 macro_rules! arena_draft_contract {

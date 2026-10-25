@@ -22,7 +22,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::deck_panel::PanelAlertVM;
-use crate::types::UiText;
+use crate::presentation::UiText;
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! opp_contract {
@@ -349,11 +349,11 @@ mod tests {
         assert_eq!(old, OppPanelVM::default());
         let vm = OppPanelVM {
             alerts: Some(vec![PanelAlertVM {
-                tone: crate::types::StatusTone::Unknown,
+                tone: crate::presentation::StatusTone::Unknown,
                 text: UiText::key("overlay.oppDeckGuessUnreliable"),
             }]),
             ingest_alerts: Some(vec![PanelAlertVM {
-                tone: crate::types::StatusTone::Err,
+                tone: crate::presentation::StatusTone::Err,
                 text: UiText::key("overlay.localUnresolved"),
             }]),
             guess_tip: Some(vec![OppKvRowVM {

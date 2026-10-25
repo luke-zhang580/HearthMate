@@ -1,5 +1,7 @@
-//! 渲染契约的**唯一来源**（D-1，推翻规格 §2.1 旧稿）：AppState 及其全部子 VM、AppSettings、
-//! 战绩 / 竞技场 / 卡组库记录、卡面详情。
+//! 渲染契约的顶层聚合与兼容入口：AppState、AppSettings、战绩 / 竞技场 / 卡组库记录、卡面详情。
+//!
+//! 共用展示原语及战棋、留牌、计数器、皮肤、战绩展示类型由各领域模块定义；本模块重导出旧路径。
+//! 领域模块直接依赖所属类型，不反向依赖应用状态聚合；每种契约仍只有一份定义。
 //!
 //! 宿主与 WASM 渲染层直接共享这些 Rust 类型。TypeScript 渲染层已归档，类型不再承担逐行
 //! 对位要求；`ts-export` 仅保留兼容性检查。更改线上形状时同步契约饱和夹具与消费者。
@@ -43,37 +45,29 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+// 兼容既有调用路径；内部模块直接引用领域类型，避免依赖顶层聚合。
+pub use crate::bg::{
+    BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroPickVM, BgHeroVM,
+    BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind, BgOfferVM, BgOppMmrVM, BgPoolMinionVM,
+    BgPoolRemainingDoubt, BgPoolTierVM, BgPoolVM, BgTierUpVM, MatchBgCombat, MatchBgCombatMinion,
+    MatchBgOfferPick, SessionBgBucket,
+};
+pub use crate::counters::{
+    default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,
+    SPECIAL_COUNTER_IDS,
+};
+pub use crate::match_views::{WlBarRowVM, WrTone};
+pub use crate::mulligan::{
+    MatchMulligan, MatchMulliganCard, MatchMulliganViewVM, MulliganAdvice, MulliganCardStat,
+    MulliganDecisionVM, MulliganGroupStat, MulliganSummary,
+};
+pub use crate::presentation::{StatusTone, UiText, UiTextFormat};
+pub use crate::skin::{SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme, SkinSemanticScheme};
+
+use crate::macros::{contract, contract_custom_default};
+use crate::skin::SkinSettings;
+
 use crate::match_views::{MatchBarRowsVM, MatchBgStatsVM, PlaceTone};
-
-/// 本文件所有类型共用的 derive 组合。
-///
-/// `ts-export` feature 打开时额外派生 `ts_rs::TS`，由 hm-app 的契约测试导出
-/// `types.rs.ts` 对照件（写在目标目录的 `CARGO_TARGET_TMPDIR/ts_contract/`，C3-14）；
-/// 平时不开，免得把 syn/quote 拉进依赖图。
-macro_rules! contract {
-    ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        // ts-rs 默认把 `Option<T>` 渲染成 `T | null`；契约里绝大多数 Option 都带
-        // `skip_serializing_if`，对应 TS 的 `f?: T`，所以统一按可选字段导出。
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
-        #[serde(rename_all = "camelCase")]
-        pub struct $name { $($body)* }
-    };
-}
-
-/// 同上，但**不**派生 `Default`——用于手写 `Default`（照抄 TS 出厂值）的类型。
-macro_rules! contract_custom_default {
-    ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
-        #[serde(rename_all = "camelCase")]
-        pub struct $name { $($body)* }
-    };
-}
 
 /* ═════════════════════════ 卡牌与卡组 ═════════════════════════ */
 
@@ -1487,267 +1481,6 @@ contract! {
 /* ═════════════════════════ 酒馆战棋 ═════════════════════════ */
 
 contract! {
-    /// 战绩/剪贴板里的战棋随从快照（TS 旧稿 `extends BgMinionTraits`，父字段平铺；D-1 删了那个只剩测试在用的基形状）。
-    pub struct MatchBgCombatMinion {
-        // ── 战斗特征（原 BgMinionTraits） ──
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cost: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub taunt: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub divine_shield: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub poisonous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub venomous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub reborn: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub tech_level: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cleave: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub mega_windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums: Option<Vec<i64>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums2: Option<Vec<i64>>,
-        // ── 自有字段 ──
-        pub card_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub name: Option<String>,
-        pub atk: i64,
-        pub health: i64,
-        /// 盘面导出 v2（B-10）：附加效果 cardId，pro 引擎 enchantments 来源
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_card_ids: Option<Vec<String>>,
-    }
-}
-
-contract! {
-    /// 上次战斗双方阵容（喂模拟器 / 写战绩）。
-    pub struct MatchBgCombat {
-        pub mine: Vec<MatchBgCombatMinion>,
-        pub opp: Vec<MatchBgCombatMinion>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub my_hero: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub opp_hero: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub my_tier: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub opp_tier: Option<i64>,
-        /// 盘面导出 v2（B-10）：有效生命（生命 + 护甲）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub my_health: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub opp_health: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub anomaly: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub available_races: Option<Vec<String>>,
-    }
-}
-
-contract! {
-    /// 酒馆战棋：阵容中的单张随从（TS 旧稿 `extends BgMinionTraits`，父字段平铺）。
-    ///
-    /// **线上只有身份与身材**（`cardId / name / cost / atk / health`，C2-09）：关键词与附魔
-    /// 只喂 `bg::view::bg_board_minion_to_json` → `MatchRecord.bgLastCombat`（战绩落库与盘面导出），
-    /// 渲染层零读取（悬浮层阵容行只画费用 / 名字 / 身材），每帧热帧里历次阵容 × 8 英雄的这些键
-    /// 白白传输。于是一律 `#[serde(skip)]`：Rust 侧照常采集、落库，ts-rs 生成物里没有它们。
-    pub struct BgBoardCardVM {
-        // ── 战斗特征：Rust 内部用，不上线 ──
-        #[serde(skip)]
-        pub taunt: Option<bool>,
-        #[serde(skip)]
-        pub divine_shield: Option<bool>,
-        #[serde(skip)]
-        pub poisonous: Option<bool>,
-        #[serde(skip)]
-        pub venomous: Option<bool>,
-        #[serde(skip)]
-        pub windfury: Option<bool>,
-        #[serde(skip)]
-        pub reborn: Option<bool>,
-        /// 酒馆等级（CardsDb techLevel）
-        #[serde(skip)]
-        pub tech_level: Option<i64>,
-        /// 顺劈（战斗 tag CLEAVE）
-        #[serde(skip)]
-        pub cleave: Option<bool>,
-        /// 超级风怒（战斗 tag MEGA_WINDFURY）
-        #[serde(skip)]
-        pub mega_windfury: Option<bool>,
-        #[serde(skip)]
-        pub enchant_script_nums2: Option<Vec<i64>>,
-        /// 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。上限 8。
-        #[serde(skip)]
-        pub enchant_card_ids: Option<Vec<String>>,
-        /// B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1。
-        /// 长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
-        #[serde(skip)]
-        pub enchant_script_nums: Option<Vec<i64>>,
-        // ── 线上字段 ──
-        pub card_id: String,
-        pub name: String,
-        /// 费用（必填；战绩快照里同名字段是可选）
-        pub cost: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub atk: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub health: Option<i64>,
-    }
-}
-
-contract! {
-    /// 酒馆战棋：单次交手阵容快照。
-    pub struct BgBoardSnapVM {
-        pub turn: i64,
-        pub cards: Vec<BgBoardCardVM>,
-    }
-}
-
-contract! {
-    /// Duo 队友盘面。
-    pub struct BgDuoBoardVM {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub hero_card_id: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub hero_name: Option<String>,
-        pub board: BgBoardSnapVM,
-    }
-}
-
-contract! {
-    /// 卡牌身份对（`BgVM.myTrinkets` / `triplesNear` / `anomaly` / `BgHeroVM.trinkets`
-    /// 共用的 `{ cardId, name }` 内联对象）。
-    pub struct BgCardRefVM {
-        pub card_id: String,
-        pub name: String,
-    }
-}
-
-contract! {
-    /// Duo 队友与对方队友的冻结盘面（`BgVM.duoBoards`）。
-    pub struct BgDuoBoardsVM {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub my_teammate: Option<BgDuoBoardVM>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub opp_teammate: Option<BgDuoBoardVM>,
-    }
-}
-
-contract! {
-    /// 英雄有效生命曲线的一点（`BgVM.hpCurve`）。
-    pub struct BgHpCurvePointVM {
-        pub turn: i64,
-        pub mine: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub opp: Option<i64>,
-    }
-}
-
-contract! {
-    /// 官方榜命中的对手 MMR（`BgVM.oppMmr`）。
-    pub struct BgOppMmrVM {
-        pub name: String,
-        pub rating: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub rank: Option<i64>,
-        /// B9：只按 `#` 前昵称匹配上，UI 必须标「疑似」
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub approx: Option<bool>,
-    }
-}
-
-contract! {
-    /// 酒馆升级时机（`BgHeroVM.tierUps`）。
-    pub struct BgTierUpVM {
-        pub tier: i64,
-        pub turn: i64,
-    }
-}
-
-contract! {
-    /// 英雄选择阶段的候选行：身份 + 云端场均。
-    pub struct BgHeroPickVM {
-        pub hero_card_id: String,
-        pub name: String,
-        /// Firestone 公开统计：场均名次（可选）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub avg_place: Option<f64>,
-        /// Firestone 公开统计：前四率百分比 0–100（可选）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub top4_pct: Option<f64>,
-        /// Firestone 公开统计：冠军率百分比 0–100（可选）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub top1_pct: Option<f64>,
-        /// Firestone 公开统计样本量
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cloud_n: Option<i64>,
-    }
-}
-
-contract! {
-    /// 酒馆战棋：单个英雄行。
-    pub struct BgHeroVM {
-        pub hero_card_id: String,
-        pub name: String,
-        /// 展示用剩余生命（HEALTH − DAMAGE，不含护甲）
-        pub health: i64,
-        pub armor: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub tech_level: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub place: Option<i64>,
-        /// 当前本地玩家；用于重摆时选择正确英雄/等级/生命
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub is_mine: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub is_next_opponent: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub is_last_combat_opponent: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub last_board: Option<Vec<BgBoardCardVM>>,
-        /// 战网名（日志 PlayerName）；未解析时缺省。**Rust 内部用，不上线**（C2-09）：
-        /// 只用来查官方榜对手 MMR（`app.rs`）与主播模式判定，渲染层零读取。
-        #[serde(skip)]
-        pub player_name: Option<String>,
-        /// 与该英雄的交手阵容历史（最近若干次）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub boards: Option<Vec<BgBoardSnapVM>>,
-        /// 该英雄已获得的饰品（若日志可见）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub trinkets: Option<Vec<BgCardRefVM>>,
-        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5）。**不上线**（C2-09）：原本只喂战斗
-        /// 模拟（R1 不移植），渲染层零读取；采集逻辑有单测，日后做「对手技能 / 任务奖励」展示时去掉
-        /// `skip` 并补 `{cardId, name}` 即可。
-        #[serde(skip)]
-        pub hero_power_card_id: Option<String>,
-        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5）。**不上线**（C2-09，同上）。
-        #[serde(skip)]
-        pub quest_rewards: Option<Vec<String>>,
-        /// 酒馆升级时机（等级升高时的回合）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub tier_ups: Option<Vec<BgTierUpVM>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub avg_place: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub top4_pct: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub top1_pct: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cloud_n: Option<i64>,
-        /// Duo：我方队友那一行（IR-B-07）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub is_teammate: Option<bool>,
-    }
-}
-
-contract! {
     /// 酒馆战棋面板；非战棋对局为 null。
     pub struct BgVM {
         pub heroes: Vec<BgHeroVM>,
@@ -1805,118 +1538,6 @@ contract! {
         /// Duo 局（名次是队伍名次、前二为胜，IR-B-07）；单人局缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub is_duo: Option<bool>,
-    }
-}
-
-contract! {
-    /// 随从池里的一张牌（`BgPoolVM.tiers[].minions[]`）。
-    pub struct BgPoolMinionVM {
-        pub card_id: String,
-        pub name: String,
-        pub races: Vec<String>,
-        /// B1：**我方当前占用**的份数（金卡算 3），不是「本局见过的份数」
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub seen: Option<i64>,
-        /// 份数表未知（表外等级）或口径不可信（见 remainingDoubt）时缺省
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub remaining: Option<i64>,
-    }
-}
-
-contract! {
-    /// 随从池的一个酒馆等级档（`BgPoolVM.tiers[]`）。
-    pub struct BgPoolTierVM {
-        pub tier: i64,
-        pub minions: Vec<BgPoolMinionVM>,
-    }
-}
-
-/// `BgPoolVM.remainingDoubt`：「余 n」口径不可信的原因。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgPoolRemainingDoubt {
-    /// 保留值（R2）：旧口径认为 Duos 份数表不同；D-16 核对后两者相同，当前不再产生
-    #[serde(rename = "duo")]
-    Duo,
-}
-
-contract! {
-    /// 战棋随从池浏览器；非战棋对局为 null。
-    pub struct BgPoolVM {
-        pub tiers: Vec<BgPoolTierVM>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub remaining_doubt: Option<BgPoolRemainingDoubt>,
-    }
-}
-
-/* ───────── WP-4C：战棋饰品 / 黑暗赠礼选择统计（F1-07 / PR-08） ─────────
- *
- * 选择时刻（饰品四选一、黑暗赠礼三选一）在候选旁显示平均名次与选取率。两路数据：
- * Firestone 公开统计（云统计开关下，D-11 自用口径）与本机战绩派生；战绩里的选择记录
- * 是新增的可选字段 `MatchRecord.bgOfferPicks`（旧记录缺省，R2）。
- */
-
-/// `BgOfferVM.kind` / `MatchBgOfferPick.kind`：选择类型（WP-4C）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgOfferKind {
-    /// 饰品四选一（第 6 回合小型 / 第 9 回合大型）
-    #[default]
-    #[serde(rename = "trinket")]
-    Trinket,
-    /// 黑暗赠礼三选一（第 14 赛季，第 3 回合起）
-    #[serde(rename = "darkGift")]
-    DarkGift,
-}
-
-contract! {
-    /// 选择时刻的一个候选（`BgOfferVM.candidates[]`，WP-4C）。
-    pub struct BgOfferCandidateVM {
-        pub card_id: String,
-        pub name: String,
-        /// 统计口径 id：饰品 = 饰品 cardId；黑暗赠礼 = 礼品法术 cardId（识别不出时缺省）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub stat_id: Option<String>,
-        /// 黑暗赠礼：礼品名（识别不出时缺省）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub gift_name: Option<String>,
-        /// Firestone 公开统计：选取后的平均名次（云统计开关下才有）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cloud_avg_place: Option<f64>,
-        /// Firestone 公开统计：选取率百分比 0–100
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cloud_pick_pct: Option<f64>,
-        /// Firestone 公开统计样本量
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cloud_n: Option<i64>,
-        /// 本机战绩（同模式）：它出现在候选里的次数
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub my_offered: Option<i64>,
-        /// 本机战绩（同模式）：选了它的次数
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub my_picked: Option<i64>,
-        /// 本机战绩（同模式）：选了它的那几局的平均名次（有名次的局才计）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub my_avg_place: Option<f64>,
-    }
-}
-
-contract! {
-    /// 饰品 / 黑暗赠礼选择时刻的候选表（`BgVM.offer`，WP-4C）。
-    pub struct BgOfferVM {
-        pub kind: BgOfferKind,
-        pub candidates: Vec<BgOfferCandidateVM>,
-    }
-}
-
-contract! {
-    /// 战绩里的一次饰品 / 黑暗赠礼选择（`MatchRecord.bgOfferPicks[]`，WP-4C）。
-    pub struct MatchBgOfferPick {
-        pub kind: BgOfferKind,
-        /// 本次给出的候选（统计口径 id，按候选顺序）
-        pub offered: Vec<String>,
-        /// 选中的那个（统计口径 id）
-        pub chosen: String,
     }
 }
 
@@ -3029,72 +2650,6 @@ pub enum ArenaTimeSlice {
     Past20,
 }
 
-/// `AppSettings.skinBase`：基底明暗。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum SkinBase {
-    #[default]
-    #[serde(rename = "dark")]
-    Dark,
-    #[serde(rename = "light")]
-    Light,
-    /// 跟随系统深浅色，由渲染层在注入 token 前解析成 dark / light
-    #[serde(rename = "auto")]
-    Auto,
-}
-
-/// `AppSettings.skinBgMode`：背景是纯色还是图片。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum SkinBgMode {
-    #[default]
-    #[serde(rename = "color")]
-    Color,
-    #[serde(rename = "image")]
-    Image,
-}
-
-/// `AppSettings.skinBgFit`：底图铺法。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum SkinBgFit {
-    #[default]
-    #[serde(rename = "cover")]
-    Cover,
-    #[serde(rename = "contain")]
-    Contain,
-    #[serde(rename = "tile")]
-    Tile,
-}
-
-/// `AppSettings.skinClassScheme`：职业色表。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum SkinClassScheme {
-    /// WoW 职业色
-    #[default]
-    #[serde(rename = "wow")]
-    Wow,
-    /// 卡框色
-    #[serde(rename = "frame")]
-    Frame,
-}
-
-/// `AppSettings.skinSemanticScheme`：色盲方案。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum SkinSemanticScheme {
-    #[default]
-    #[serde(rename = "default")]
-    Default,
-    #[serde(rename = "deuteranopia")]
-    Deuteranopia,
-    #[serde(rename = "tritanopia")]
-    Tritanopia,
-    #[serde(rename = "high-contrast")]
-    HighContrast,
-}
-
 /// `AppSettings.uiMode`：信息量档位（§5.2）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -3104,183 +2659,6 @@ pub enum UiMode {
     Normal,
     #[serde(rename = "expert")]
     Expert,
-}
-
-/// 计数器三态可见性（`src/shared/counters.ts` 的 `CounterVis`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum CounterVis {
-    #[default]
-    #[serde(rename = "auto")]
-    Auto,
-    #[serde(rename = "always")]
-    Always,
-    #[serde(rename = "never")]
-    Never,
-}
-
-contract! {
-    /// 单个计数器的双方可见性（`src/shared/counters.ts` 的 `CounterSideModes`）。
-    pub struct CounterSideModes {
-        pub mine: CounterVis,
-        pub opp: CounterVis,
-    }
-}
-
-/// 专用计数器 id（`src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`，57 项）。
-///
-/// TS 侧由 `as const` 数组推导联合类型；Rust 侧写成枚举，[`SPECIAL_COUNTER_IDS`]
-/// 保持与 TS 同序，`counters.test` 的「键集 = 数组」在 Rust 侧由本模块的用例对应。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub enum SpecialCounterId {
-    Fatigue,
-    Died,
-    Drawn,
-    Played,
-    Atk,
-    Schools,
-    Corpses,
-    CorpsesSpent,
-    Excavate,
-    Dragons,
-    MaxResources,
-    Overload,
-    Spells,
-    Elementals,
-    HeroPower,
-    Menagerie,
-    ClassPlayed,
-    Cthun,
-    Jade,
-    Galakrond,
-    CthunShattered,
-    Pogo,
-    WatchPost,
-    Libram,
-    Relic,
-    AbyssalCurse,
-    Imbue,
-    Starship,
-    Secrets,
-    Holy,
-    StarshipPieces,
-    SpellsPlayed,
-    Combo,
-    OtherClass,
-    Shuffled,
-    Discovers,
-    HeroAttacks,
-    ElementalStreak,
-    LocationsUsed,
-    DamageOnTurn,
-    DragonsSummoned,
-    PiratesSummoned,
-    Treants,
-    TreantsDead,
-    EarthenGolem,
-    VolatileSkeleton,
-    ElwynnBoar,
-    ChaoticTendril,
-    Ceaseless,
-    DragonsInHand,
-    NotInDeck,
-    OverloadGame,
-    SpellMana,
-    LibramReduction,
-    /// 兆示层数（CATACLYSM，B2-21）
-    Herald,
-    /// 上一回合打出的种族 / 学派（Kindred 的激活条件，B2-21）
-    Kindred,
-    /// 时空大盗拉法姆：已打出的不同拉法姆（B2-21）
-    Rafaam,
-    /// 克苏恩技能已触发种数（黑暗帝国的统治，F1-01）
-    CthunAbilities,
-    /// 恩佐斯：本局召唤的亡语随从数（F1-01）
-    DeathrattleSummons,
-    /// 亚煞极：本局施放随从实际消耗的法力（F1-01）
-    MinionMana,
-}
-
-/// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 60] = {
-    use SpecialCounterId as C;
-    [
-        C::Fatigue,
-        C::Died,
-        C::Drawn,
-        C::Played,
-        C::Atk,
-        C::Schools,
-        C::Corpses,
-        C::CorpsesSpent,
-        C::Excavate,
-        C::Dragons,
-        C::MaxResources,
-        C::Overload,
-        C::Spells,
-        C::Elementals,
-        C::HeroPower,
-        C::Menagerie,
-        C::ClassPlayed,
-        C::Cthun,
-        C::Jade,
-        C::Galakrond,
-        C::CthunShattered,
-        C::Pogo,
-        C::WatchPost,
-        C::Libram,
-        C::Relic,
-        C::AbyssalCurse,
-        C::Imbue,
-        C::Starship,
-        C::Secrets,
-        C::Holy,
-        C::StarshipPieces,
-        C::SpellsPlayed,
-        C::Combo,
-        C::OtherClass,
-        C::Shuffled,
-        C::Discovers,
-        C::HeroAttacks,
-        C::ElementalStreak,
-        C::LocationsUsed,
-        C::DamageOnTurn,
-        C::DragonsSummoned,
-        C::PiratesSummoned,
-        C::Treants,
-        C::TreantsDead,
-        C::EarthenGolem,
-        C::VolatileSkeleton,
-        C::ElwynnBoar,
-        C::ChaoticTendril,
-        C::Ceaseless,
-        C::DragonsInHand,
-        C::NotInDeck,
-        C::OverloadGame,
-        C::SpellMana,
-        C::LibramReduction,
-        C::Herald,
-        C::Kindred,
-        C::Rafaam,
-        C::CthunAbilities,
-        C::DeathrattleSummons,
-        C::MinionMana,
-    ]
-};
-
-/// `Record<SpecialCounterId, CounterSideModes>`。键是闭合枚举，仍用 [`IndexMap`] 保序
-///（规格 §2.1：`Record` → `IndexMap`），顺序与 [`SPECIAL_COUNTER_IDS`] 一致。
-pub type CounterModes = IndexMap<SpecialCounterId, CounterSideModes>;
-
-/// TS `defaultCounterModes()`：全部 57 项双方都是 `auto`。
-#[must_use]
-pub fn default_counter_modes() -> CounterModes {
-    SPECIAL_COUNTER_IDS
-        .iter()
-        .map(|id| (*id, CounterSideModes::default()))
-        .collect()
 }
 
 contract_custom_default! {
@@ -3894,25 +3272,6 @@ pub enum MatchSummaryScope {
 /* ───────────── WASM 批 1：分桶条与分享图的展示投影（宿主从摘要派生） ───────────── */
 
 contract! {
-    /// 胜负分桶条的一行（WASM 批 1；TS `appMatches/charts.ts` 的 `renderBarSummary` / `appendBarRow`）：
-    /// 胜率、色阶、低样本标记由宿主算好，行序即展示顺序。
-    pub struct WlBarRowVM {
-        /// 桶键（对手职业 / 我方职业 / 月份 `YYYY-MM`；`_` = 未知）
-        pub key: String,
-        pub w: i64,
-        pub l: i64,
-        pub tied: i64,
-        pub total: i64,
-        /// 胜率百分数 0–100（平局不进分母，无胜负记 0）
-        pub rate: i64,
-        /// `rate` 的色阶（条的颜色与形状通道）
-        pub rate_tone: WrTone,
-        /// 样本少（0 < total < 200）：悬停说明补「样本少」一行
-        pub low_sample: bool,
-    }
-}
-
-contract! {
     /// 战棋名次指标（TS `src/shared/matchInsights.ts` 的 `bgPlaceHeadline`）：单人桶有名次时取单人，
     /// 否则取 Duo 桶。
     pub struct BgPlaceHeadlineVM {
@@ -4197,174 +3556,7 @@ contract! {
     }
 }
 
-/* ───────────── WP-4B：调度记录与留牌统计（F1-02） ───────────── */
-
-/// `MatchMulliganCard.advice`：调度那一刻云端留牌数据给出的建议。
-///
-/// 口径与悬浮层留牌徽章同源（`src/shared/overlay/panel.ts` 的 `mullKeepTone` /
-/// `mullKeepAdviceTrusted`）：留牌率 ≥55 建议留、≤45 建议换、其余中性；数据不可信（演示样本 /
-/// 跨原型聚合 / 未标可靠 / 无样本数 / 非切片补回）时不给建议。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum MulliganAdvice {
-    #[serde(rename = "keep")]
-    Keep,
-    #[serde(rename = "swap")]
-    Swap,
-    #[serde(rename = "mid")]
-    Mid,
-}
-
-contract! {
-    /// 调度记录里的一张牌（WP-4B，F1-02）。
-    pub struct MatchMulliganCard {
-        pub card_id: String,
-        /// 写入战绩时解析好的卡名（同 `MatchPlayedCard.name`）
-        pub name: String,
-        /// 只在 `initial` 里填：调度时的云端建议；没有可信建议时缺省
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub advice: Option<MulliganAdvice>,
-    }
-}
-
-contract! {
-    /// 我方调度记录（WP-4B，F1-02）：`MatchRecord.mulligan`。
-    ///
-    /// 列表都不含幸运币（后手由 `coin` 表达）；同名多张各占一项。
-    pub struct MatchMulligan {
-        /// 调度前的起手，按发牌顺序
-        pub initial: Vec<MatchMulliganCard>,
-        /// 换掉的牌（`initial` 的子序列）
-        pub replaced: Vec<MatchMulliganCard>,
-        /// 调度后的手牌：留下的起手 + 换入的牌
-        #[serde(rename = "final")]
-        pub final_hand: Vec<MatchMulliganCard>,
-        /// 后手（拿到幸运币）
-        pub coin: bool,
-    }
-}
-
-contract! {
-    /// 留牌统计里的一张牌（WP-4B，F1-02）。
-    ///
-    /// 「次数」按起手里的每一张算（起手两张同名是两次决策）；「胜率」按局算：
-    /// 这一局至少留下一张即算「留下的局」，出现在起手却一张没留算「换掉的局」。平局不进分母。
-    pub struct MulliganCardStat {
-        pub card_id: String,
-        pub name: String,
-        /// 在起手里出现的张次
-        pub offered: i64,
-        /// 留下的张次
-        pub kept: i64,
-        /// 留下的局里赢的局数
-        pub kept_wins: i64,
-        /// 留下且分出胜负的局数
-        pub kept_decided: i64,
-        /// 换掉的局里赢的局数
-        pub replaced_wins: i64,
-        /// 换掉且分出胜负的局数
-        pub replaced_decided: i64,
-        /// 有「建议留 / 建议换」的决策张次（中性不计）
-        pub advice_n: i64,
-        /// 其中与建议一致的张次
-        pub advice_agree: i64,
-        /// `kept_decided` 达到样本下限（`MulliganSummary.minSample`）；否则界面灰显「样本不足」
-        pub reliable: bool,
-        /// 留牌率 `kept / offered`，0–100 整数（r10 补缺，TS `mulligan.ts` 的 `pctOrNull`；`get-match-summary`
-        /// 回包附上，下同）；分母为 0 时缺省（写「—」）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub keep_rate: Option<i64>,
-        /// 留下时胜率 `keptWins / keptDecided`；分母为 0 时缺省
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub kept_wr: Option<i64>,
-        /// 换掉时胜率 `replacedWins / replacedDecided`；分母为 0 时缺省
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub replaced_wr: Option<i64>,
-        /// 与建议一致率 `adviceAgree / adviceN`；没有建议（`adviceN = 0`）时缺省
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub advice_rate: Option<i64>,
-    }
-}
-
-contract! {
-    /// 留牌统计的一组：一套卡组 × 一个对阵职业（WP-4B，F1-02）。
-    pub struct MulliganGroupStat {
-        /// 卡组键：牌表指纹（与 `MatchSummary.byDeckList` 同键）；没有卡组码的对局归 `_`
-        pub deck_key: String,
-        /// 该卡组最近一局的卡组名
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub deck_name: Option<String>,
-        /// 该卡组最近一局的我方职业
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub my_class: Option<String>,
-        /// 对阵职业；缺省 = 全部对手（同卡组各职业的合计行）；职业未知记 `_`
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub opp_class: Option<String>,
-        /// 带调度记录的局数
-        pub games: i64,
-        pub wins: i64,
-        /// 分出胜负的局数
-        pub decided: i64,
-        /// 全组有建议的决策张次 / 与建议一致的张次
-        pub advice_n: i64,
-        pub advice_agree: i64,
-        /// `decided` 达到样本下限
-        pub reliable: bool,
-        /// 按起手张次降序
-        pub cards: Vec<MulliganCardStat>,
-        /// 胜率 `wins / decided`，0–100 整数（r10 补缺，TS `renderGroupLine`；`get-match-summary` 回包附上）；
-        /// 没有分出胜负的局时缺省（写「—」）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub win_rate: Option<i64>,
-        /// 全组与建议一致率 `adviceAgree / adviceN`；没有建议时缺省（写「没有可对比的云端建议」）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub advice_rate: Option<i64>,
-    }
-}
-
-contract! {
-    /// 留牌统计（WP-4B，F1-02）：`MatchSummary.mulligan`。
-    pub struct MulliganSummary {
-        /// 筛选范围内带调度记录的局数
-        pub games: i64,
-        /// 样本下限（局，分出胜负的）：低于它的行 `reliable = false`
-        pub min_sample: i64,
-        /// 按局数降序；同一卡组的「全部对手」行排在该卡组各职业行之前
-        pub groups: Vec<MulliganGroupStat>,
-    }
-}
-
-contract! {
-    /// 单局「留牌对比」里的一张起手（WASM 批 2；TS `src/shared/matchInsights.ts` 的 `mulliganDecisions`）。
-    pub struct MulliganDecisionVM {
-        pub card_id: String,
-        pub name: String,
-        /// 留下（同名多张时前面的先记为换掉，换掉的张数与 `replaced` 一致）
-        pub kept: bool,
-        /// 调度时的云端建议；没有可信建议时缺省
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub advice: Option<MulliganAdvice>,
-        /// 与建议一致：建议留且留下 / 建议换且换掉；中性或无建议时缺省
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub agree: Option<bool>,
-    }
-}
-
-contract! {
-    /// 单局「留牌对比」（WASM 批 2；TS `matchInsights.ts` 的 `mulliganDecisions` / `mulliganDrawn` /
-    /// `mulliganAdviceAgreement`）：`get-match-detail` 的明细（`MatchDetailReply.mulliganView`）由宿主从
-    /// `MatchRecord.mulligan` 派生附上；起手为空（旧记录 / 战棋）时整项缺省。
-    pub struct MatchMulliganViewVM {
-        /// 起手逐张，按发牌顺序
-        pub decisions: Vec<MulliganDecisionVM>,
-        /// 换入的牌：调度后手牌减去留下的起手（多重集差，保序）
-        pub drawn: Vec<MatchMulliganCard>,
-        /// 与建议一致的张次
-        pub advice_agree: i64,
-        /// 有「建议留 / 建议换」的张次（中性不计）；0 时不写这一句
-        pub advice_n: i64,
-    }
-}
+/* ───────────── 卡组库 ───────────── */
 
 contract! {
     /// 卡组库里的一套卡组。
@@ -4395,22 +3587,6 @@ pub enum ArenaWrKind {
     /// 抽到胜率
     #[serde(rename = "drawn")]
     Drawn,
-}
-
-/// 胜率色阶（WASM 批 1）：≥56 高 / ≥45 中 / 其余低，口径同 `src/shared/arena.ts` 的 `arenaOfferWrTone`
-/// （渲染层 `wrTone`）。线上字面量就是渲染层的 CSS 类名；形状通道一一对应（高 `good` / 中 `neutral` /
-/// 低 `bad`，即 `wrShapeClass`）。宿主由 `hm_data::matches::record::wr_tone` 算好随 VM 下发，
-/// 渲染层不再自己比阈值。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum WrTone {
-    #[serde(rename = "wr-high")]
-    High,
-    #[default]
-    #[serde(rename = "wr-mid")]
-    Mid,
-    #[serde(rename = "wr-low")]
-    Low,
 }
 
 contract! {
@@ -5336,174 +4512,6 @@ contract! {
 // 五步的完成判定此前全在 `app.ts`。批 2 起由宿主（`hm-app` 的 `status_page` / `onboarding` 模块）判定，
 // 文案一律给键 + 变量（[`UiText`]），渲染层只取词插值、不在前端拼句。
 
-/// 状态页一行的色档（`.kv` 行类；TS `app.ts` 的六态里状态行实际写出的五态，`sample` 不用于状态行）。
-///
-/// 缺省 `info`：同 TS `stateKind('')`（无状态的说明行）。只有 `err` / `warn` / `unknown` 计入健康汇总。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum StatusTone {
-    #[serde(rename = "ok")]
-    Ok,
-    #[default]
-    #[serde(rename = "info")]
-    Info,
-    #[serde(rename = "warn")]
-    Warn,
-    #[serde(rename = "err")]
-    Err,
-    #[serde(rename = "unknown")]
-    Unknown,
-}
-
-/// [`UiText::format`]：要按界面语言本地化的数值（渲染层用 `Intl` 格式化，宿主不预先拼串）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum UiTextFormat {
-    /// epoch ms → `new Date(num).toLocaleString(lang)`（TS `ui/statusRows.ts` 的 `localTime`）
-    #[default]
-    #[serde(rename = "localTime")]
-    LocalTime,
-    /// epoch ms → `new Date(num).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })`
-    ///（TS `ui/cardsStatus.ts` 的 `clockText`）
-    #[serde(rename = "clock")]
-    Clock,
-    /// 字节数 → `formatByteCount(num, lang)`（TS `src/shared/format.ts`）
-    #[serde(rename = "bytes")]
-    Bytes,
-}
-
-contract! {
-    /// 一段由宿主定稿的界面文案（WASM 批 2）：键 + 变量，渲染层只取词插值，不拼句。
-    ///
-    /// 渲染规则（按字段先到先得，与 TS `shared/i18n.ts` 的 `t` / `fmt` / `fmtPlural` 同口径）：
-    /// 1. `parts` 有值：各段依次渲染，以分隔连接——`sepKey` 有值用 `t(sepKey)`，否则 `sep`（缺省空串）；
-    /// 2. `key` 有值：字典里**没有**这个键且给了 `fallback` → 渲染 `fallback`；否则 `plural` 有值 →
-    ///    `fmtPlural(key, plural, vars)`（`{n}` = `plural`，英文 n = 1 取 `<key>.one`），`vars` 有值 →
-    ///    `fmt(key, vars)`，都没有 → `t(key)`（缺键显示键名本身）；每个变量值先按本规则渲染成串；
-    /// 3. `raw` 有值：原样（路径 / 版本号 / 加速键 / 比分 / 宿主已格式化的数字）；
-    /// 4. `format` + `num`：见 [`UiTextFormat`]；
-    /// 5. 全缺省：空串。
-    pub struct UiText {
-        /// 文案键
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub key: Option<String>,
-        /// 插值变量（`{name}` → 变量值渲染后的串）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub vars: Option<IndexMap<String, UiText>>,
-        /// 走复数时的计数（`fmtPlural(key, n, vars)`）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub plural: Option<i64>,
-        /// 字典里没有 `key` 时改用这段（TS `state.i18n[key] ?? fmtOr(…)` 一类回退）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub fallback: Option<Box<UiText>>,
-        /// 原样文本
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub raw: Option<String>,
-        /// 分段：各段渲染后以分隔连接
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub parts: Option<Vec<UiText>>,
-        /// 分段的分隔文案键（`list.sep` / `list.sepClause`）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sep_key: Option<String>,
-        /// 分段的字面分隔（` · ` / ` / ` / `; ` / 换行）；`sepKey` 优先
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sep: Option<String>,
-        /// 本地化数值的格式
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub format: Option<UiTextFormat>,
-        /// 本地化数值（epoch ms / 字节数）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub num: Option<f64>,
-    }
-}
-
-impl UiText {
-    /// `t(key)`。
-    #[must_use]
-    pub fn key(key: impl Into<String>) -> Self {
-        Self {
-            key: Some(key.into()),
-            ..Self::default()
-        }
-    }
-
-    /// 原样文本。
-    #[must_use]
-    pub fn raw(text: impl Into<String>) -> Self {
-        Self {
-            raw: Some(text.into()),
-            ..Self::default()
-        }
-    }
-
-    /// `fmt(key, vars)`（变量按给出的顺序）。
-    #[must_use]
-    pub fn with_vars(
-        key: impl Into<String>,
-        vars: impl IntoIterator<Item = (&'static str, UiText)>,
-    ) -> Self {
-        Self {
-            key: Some(key.into()),
-            vars: Some(vars.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
-            ..Self::default()
-        }
-    }
-
-    /// `fmtPlural(key, n, vars)`。
-    #[must_use]
-    pub fn plural(
-        key: impl Into<String>,
-        n: i64,
-        vars: impl IntoIterator<Item = (&'static str, UiText)>,
-    ) -> Self {
-        let vars: IndexMap<String, UiText> =
-            vars.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        Self {
-            key: Some(key.into()),
-            vars: (!vars.is_empty()).then_some(vars),
-            plural: Some(n),
-            ..Self::default()
-        }
-    }
-
-    /// 各段以字面分隔连接。
-    #[must_use]
-    pub fn join(parts: Vec<UiText>, sep: impl Into<String>) -> Self {
-        Self {
-            parts: Some(parts),
-            sep: Some(sep.into()),
-            ..Self::default()
-        }
-    }
-
-    /// 各段以 `t(sep_key)` 连接。
-    #[must_use]
-    pub fn join_key(parts: Vec<UiText>, sep_key: impl Into<String>) -> Self {
-        Self {
-            parts: Some(parts),
-            sep_key: Some(sep_key.into()),
-            ..Self::default()
-        }
-    }
-
-    /// 按界面语言本地化的数值。
-    #[must_use]
-    pub fn localized(format: UiTextFormat, num: f64) -> Self {
-        Self {
-            format: Some(format),
-            num: Some(num),
-            ..Self::default()
-        }
-    }
-
-    /// 字典里缺 `key` 时改用 `fallback`。
-    #[must_use]
-    pub fn or_missing(mut self, fallback: UiText) -> Self {
-        self.fallback = Some(Box::new(fallback));
-        self
-    }
-}
-
 /// 状态行 / 引导步骤 / 结论条修复动作的种类（TS `app.ts` 各 `KvAct` 的 `run`）。渲染层按它绑定点击行为。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -5601,17 +4609,6 @@ contract! {
         /// 预览开着（`aria-pressed`，图标 `i-eye-off`，次要样式）
         pub on: bool,
     }
-}
-
-/// 今日会话三格看哪个战棋桶（TS `ui/sessionStrip.ts` 的 `sessionBgBucket`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum SessionBgBucket {
-    #[default]
-    #[serde(rename = "solo")]
-    Solo,
-    #[serde(rename = "duo")]
-    Duo,
 }
 
 contract! {
@@ -5737,5 +4734,28 @@ contract! {
         pub preview_step_value: i64,
         /// 卡片底部的就地开关（外审 U4，恒两项、页面顺序：内存读取、云统计）。跳过引导不另弹窗，状态页照旧
         pub toggles: Vec<OnboardToggleVM>,
+    }
+}
+
+// 整份设置到领域切片的适配归聚合层，皮肤引擎只读取 SkinSettings。
+impl SkinSettings {
+    /// 从整份设置里抄出 12 个 `skin*` 键（`hm-ui` 设置页预览用；宿主从设置分片 JSON 取，见
+    /// `hm_app::skin_vm`）。
+    #[must_use]
+    pub fn from_settings(s: &AppSettings) -> SkinSettings {
+        SkinSettings {
+            skin_preset: s.skin_preset.clone(),
+            skin_base: s.skin_base,
+            skin_bg_mode: s.skin_bg_mode,
+            skin_bg_color: s.skin_bg_color.clone(),
+            skin_bg_image: s.skin_bg_image.clone(),
+            skin_bg_mask: s.skin_bg_mask,
+            skin_bg_blur: s.skin_bg_blur,
+            skin_bg_fit: s.skin_bg_fit,
+            skin_accent: s.skin_accent.clone(),
+            skin_class_scheme: s.skin_class_scheme,
+            skin_semantic_scheme: s.skin_semantic_scheme,
+            skin_advanced_json: s.skin_advanced_json.clone(),
+        }
     }
 }
