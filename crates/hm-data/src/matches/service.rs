@@ -782,6 +782,8 @@ impl MatchService {
             };
             (copied, archive)
         };
+        #[cfg(test)]
+        backup_tests::after_capture();
         if let Some((file, len)) = archive {
             let target = backup::backup_join(dest, ARCHIVE)?;
             if let Some(parent) = target.parent() {
@@ -929,6 +931,10 @@ pub mod retry_batch_probe {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "service_backup_tests.rs"]
+mod backup_tests;
 
 #[cfg(test)]
 #[path = "service_recovery_tests.rs"]

@@ -2055,12 +2055,10 @@ mod tests {
         );
     }
 
-    /// B4-03：备份的快照与 WAL 必须是同一时刻——两次复制之间落库线程凑满 100 条 WAL 触发
-    /// compact（快照重写 + WAL 清空）时，旧实现得到「旧快照 + 空 WAL」，缺最多 99 局却报成功。
-    /// 这里在复制完 `matches.json` 的那一刻让另一条线程落 50 局：修复后它要等备份放开
-    /// `matches` 锁才落得下去，备份照样是开始时的 150 局。
+    /// 完整战绩文件组复制后再写入 50 局触发 compact，备份仍精确对应捕获时的 150 局。
+    /// 这里的宿主回调已在整个文件组之后；归档锁外复制中的交错由 MatchService 回归覆盖。
     #[test]
-    fn backup_copies_snapshot_and_wal_atomically_with_respect_to_compaction() {
+    fn backup_group_excludes_writes_after_its_capture() {
         use hm_data::matches::store::{MatchStore, MatchStoreOptions};
         let dir = tempfile::tempdir().expect("临时目录");
         let s = test_stores(dir.path());
@@ -2071,38 +2069,33 @@ mod tests {
             );
         }
         let staging = tempfile::tempdir().expect("暂存");
-        let mut writer: Option<std::thread::JoinHandle<()>> = None;
-        let stores = std::sync::Arc::clone(&s);
+        let mut wrote = false;
         let copied = s
             .backup_copy_into(staging.path(), &mut |name| {
-                if name != "matches.json" || writer.is_some() {
+                if name != "matches.json" || wrote {
                     return;
                 }
-                let st = std::sync::Arc::clone(&stores);
-                let h = std::thread::spawn(move || {
-                    for i in 150..200 {
-                        st.on_match(&record(1_700_000_000_000 + i * 60_000, "WON", "A"), false);
-                    }
-                });
-                // 修复前落库线程会在这里跑完（第 100 个 WAL op 触发 compact）
-                let started = std::time::Instant::now();
-                while !h.is_finished() && started.elapsed() < std::time::Duration::from_millis(500)
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                wrote = true;
+                for i in 150..200 {
+                    assert!(
+                        s.on_match(&record(1_700_000_000_000 + i * 60_000, "WON", "A"), false)
+                            .appended
+                    );
                 }
-                writer = Some(h);
             })
             .expect("复制");
-        writer.expect("落库线程").join().expect("落库");
+        assert!(wrote, "已在文件组复制后落库");
         assert!(copied.contains(&"matches.json".to_string()), "{copied:?}");
         let restored = MatchStore::open(
             &staging.path().join("matches.json"),
             MatchStoreOptions::default(),
         );
-        assert!(
-            restored.len() >= 150,
-            "备份开始时已落盘 150 局，备份只恢复出 {} 局",
-            restored.len()
+        assert_eq!(
+            restored.list().iter().map(|r| r.ts).collect::<Vec<_>>(),
+            (0..150)
+                .map(|i| 1_700_000_000_000 + i * 60_000)
+                .collect::<Vec<_>>(),
+            "备份必须精确包含捕获时的 150 局"
         );
         assert_eq!(s.with_matches(|m| m.len()), 200, "备份之后那 50 局照常落库");
     }

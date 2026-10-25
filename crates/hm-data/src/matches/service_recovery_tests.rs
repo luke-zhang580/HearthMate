@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::json;
 
-fn open(dir: &Path) -> MatchService {
+pub(super) fn open(dir: &Path) -> MatchService {
     MatchService::open(
         &dir.join("matches.json"),
         &dir.join(PENDING_MATCHES_FILE),
@@ -21,7 +21,7 @@ fn record(key: &str, game_type: &str, format: Option<&str>, ts: i64) -> Value {
     })
 }
 
-fn with_blocked_wal(dir: &Path, action: impl FnOnce()) {
+pub(super) fn with_blocked_wal(dir: &Path, action: impl FnOnce()) {
     let wal = dir.join("matches.json.wal");
     let saved = dir.join("wal-test-saved");
     let existed = wal.exists();
