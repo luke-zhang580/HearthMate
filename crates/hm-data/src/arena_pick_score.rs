@@ -1087,8 +1087,9 @@ pub fn flatten_arena_offer_with_packages(
         return parents;
     };
     let mut out: Vec<ArenaOfferCard> = Vec::new();
-    let mut seen: IndexSet<String> = IndexSet::new();
     for (i, parent) in parents.into_iter().enumerate() {
+        // 去重只限当前礼包；通用卡同时属于多个礼包时，每组都要计入评分。
+        let mut seen: IndexSet<String> = IndexSet::new();
         seen.insert(parent.card_id.clone());
         let parent_id = parent.card_id.clone();
         out.push(parent);
