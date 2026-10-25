@@ -61,6 +61,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hm_core::match_stats::add_summary_result;
 use hm_core::types::{
     MatchOppArchetype, MatchRecord, MatchSummary, MatchSummaryBg, MatchSummaryBgHero,
     MatchSummaryBucket, MatchSummaryFacets, MatchSummaryScope, RankMedal, StoreIssue,
@@ -71,10 +72,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::archive::{
-    add_summary_result, append_match_archive, archive_index_from_iter, archive_size,
-    match_archive_index_path, match_archive_path, match_archive_pre_clear_path,
-    match_pending_pre_clear_path, read_match_archive_line_at, read_match_archive_lines,
-    read_match_archive_lines_upto, ArchiveAppend, ArchiveLine, MatchArchiveIndex,
+    append_match_archive, archive_index_from_iter, archive_size, match_archive_index_path,
+    match_archive_path, match_archive_pre_clear_path, match_pending_pre_clear_path,
+    read_match_archive_line_at, read_match_archive_lines, read_match_archive_lines_upto,
+    ArchiveAppend, ArchiveLine, MatchArchiveIndex,
 };
 use super::filter::{matches_filter, MatchFilter};
 use super::record::{

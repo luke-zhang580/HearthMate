@@ -7,7 +7,7 @@
       "members": [],
       "allow": [["overlay", "windows"]],
       "measured": {
-        "at": "R25-10 两组数据环移除后实测（2026-10-26）"
+        "at": "R25-10 数据层四模块环移除后实测（2026-10-26）"
       }
     },
     "hm-domain": {
@@ -16,7 +16,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "R25-10 两组数据环移除后实测（2026-10-26）"
+        "at": "R25-10 数据层四模块环移除后实测（2026-10-26）"
       }
     },
     "hm-core": {
@@ -25,16 +25,16 @@
       "members": [["bg", "cards_db", "log", "opp_panel", "rules", "tracker"]],
       "allow": [],
       "measured": {
-        "at": "R25-10 两组数据环移除后实测（2026-10-26）"
+        "at": "R25-10 数据层四模块环移除后实测（2026-10-26）"
       }
     },
     "hm-data": {
-      "cyclicModules": 4,
-      "largestScc": 4,
-      "members": [["archetypes", "cloud", "matches", "meta"]],
+      "cyclicModules": 0,
+      "largestScc": 0,
+      "members": [],
       "allow": [],
       "measured": {
-        "at": "R25-10 两组数据环移除后实测（2026-10-26）"
+        "at": "R25-10 数据层四模块环移除后实测（2026-10-26）"
       }
     },
     "hm-contract": {
@@ -57,7 +57,7 @@
       ],
       "allow": [],
       "measured": {
-        "at": "R25-10 两组数据环移除后实测（2026-10-26）"
+        "at": "R25-10 数据层四模块环移除后实测（2026-10-26）"
       }
     },
     "hm-memory": {
@@ -66,7 +66,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "R25-10 两组数据环移除后实测（2026-10-26）"
+        "at": "R25-10 数据层四模块环移除后实测（2026-10-26）"
       }
     }
   }

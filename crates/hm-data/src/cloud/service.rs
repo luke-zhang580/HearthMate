@@ -1013,7 +1013,7 @@ impl CloudStatsService {
             parse::is_valid_constructed_overview_payload,
             CloudEndpointKind::ConstructedOverview,
         )?;
-        let mut top = crate::archetypes::refresh::parse_overview_archetypes(&overview);
+        let mut top = parse::parse_overview_archetypes(&overview);
         top.truncate(top_n);
         if top.is_empty() {
             return None;
@@ -1327,7 +1327,7 @@ impl CloudStatsService {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArchetypeRefreshInputs {
     /// 云端 top（按场次降序，已截到 `top_n`）。
-    pub top: Vec<crate::archetypes::refresh::CloudArchetypeRow>,
+    pub top: Vec<parse::CloudArchetypeRow>,
     /// 拉到的明细：云端原型 id → `cardsData` 行。
     pub details: Vec<(i64, Vec<ConstructedCardDataRow>)>,
     /// 明细没拉到的云端原型 id。

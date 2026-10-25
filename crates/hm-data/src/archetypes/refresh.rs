@@ -3,76 +3,12 @@
 //! 原则：云端数据只产**草稿与对账报告**，绝不直接覆盖人工策展的 `data/archetypes.json`——
 //! 权重、`excludeCards`、中文名、注释都是人工判断，自动生成会把它们冲掉。
 
-use crate::cloud::parse::{winrate_scale_of, ConstructedCardDataRow};
+use crate::cloud::parse::ConstructedCardDataRow;
+// 云端格式由 cloud 解析；保留原型刷新模块的既有公开路径。
+pub use crate::cloud::parse::{parse_overview_archetypes, CloudArchetypeRow};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-/// 概览里的一个云端原型。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CloudArchetypeRow {
-    pub id: i64,
-    pub name: String,
-    pub total_games: f64,
-    /// 0–100；缺失时 `None`。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub winrate: Option<f64>,
-}
-
-/// 概览里带数值 id 且有对局量的原型，按 `totalGames` 降序。
-#[must_use]
-pub fn parse_overview_archetypes(json: &Value) -> Vec<CloudArchetypeRow> {
-    let Some(list) = json.get("archetypeStats").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut rows: Vec<(i64, String, f64, Option<f64>)> = Vec::new();
-    for a in list {
-        let Some(id) = a
-            .get("id")
-            .and_then(Value::as_f64)
-            .filter(|n| n.is_finite())
-        else {
-            continue;
-        };
-        let total_games = a
-            .get("totalGames")
-            .and_then(Value::as_f64)
-            .filter(|n| n.is_finite())
-            .unwrap_or(0.0);
-        if total_games <= 0.0 {
-            continue;
-        }
-        let id = id as i64;
-        let name = a
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| id.to_string(), str::to_owned);
-        let wr_raw = a
-            .get("winrate")
-            .and_then(Value::as_f64)
-            .filter(|n| n.is_finite());
-        rows.push((id, name, total_games, wr_raw));
-    }
-    // 单位按整份 payload 判定（D-14），不再逐行 `<= 1` 启发式
-    let scale = winrate_scale_of(&rows.iter().map(|r| r.3).collect::<Vec<_>>());
-    let mut out: Vec<CloudArchetypeRow> = rows
-        .into_iter()
-        .map(|(id, name, total_games, wr_raw)| CloudArchetypeRow {
-            id,
-            name,
-            total_games,
-            winrate: wr_raw.map(|w| scale.apply(w)),
-        })
-        .collect();
-    out.sort_by(|a, b| {
-        b.total_games
-            .partial_cmp(&a.total_games)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    out
-}
 
 /// 核心卡候选。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -458,43 +394,6 @@ mod tests {
             in_starting_deck: Some(in_starting_deck),
             ..ConstructedCardDataRow::default()
         }
-    }
-
-    #[test]
-    fn overview_sorts_by_games_and_scales_fraction() {
-        let rows = parse_overview_archetypes(&json!({ "archetypeStats": [
-            { "id": 1, "name": "a", "totalGames": 100, "winrate": 0.55 },
-            { "id": 2, "name": "b", "totalGames": 900, "winrate": 0.48 },
-            { "id": 3, "name": "skip", "totalGames": 0, "winrate": 0.5 },
-            { "name": "no-id", "totalGames": 10 }
-        ] }));
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].id, 2, "按 totalGames 降序");
-        assert_eq!(rows[0].winrate, Some(48.0));
-        assert_eq!(rows[1].winrate, Some(55.0));
-    }
-
-    #[test]
-    fn overview_keeps_percentages_unscaled() {
-        let rows = parse_overview_archetypes(&json!({ "archetypeStats": [
-            { "id": 1, "name": "a", "totalGames": 100, "winrate": 52.5 },
-            { "id": 2, "name": "b", "totalGames": 90, "winrate": 0.6 }
-        ] }));
-        assert_eq!(rows[0].winrate, Some(52.5));
-        assert_eq!(
-            rows[1].winrate,
-            Some(0.6),
-            "整份判定为百分比，不得逐行乘 100"
-        );
-    }
-
-    #[test]
-    fn overview_falls_back_to_id_as_name() {
-        let rows = parse_overview_archetypes(&json!({ "archetypeStats": [
-            { "id": 42, "totalGames": 10 }
-        ] }));
-        assert_eq!(rows[0].name, "42");
-        assert!(rows[0].winrate.is_none());
     }
 
     #[test]

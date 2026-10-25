@@ -2658,7 +2658,7 @@ fn build_cloud_vm(
                         games: r.games as i64,
                         wins: r.wins as i64,
                         // WASM 批 1：梯队胜率与细条的色阶随行下发（TS `wrTone(row.wr)`）
-                        wr_tone: Some(hm_data::matches::record::wr_tone(r.wr)),
+                        wr_tone: Some(hm_core::match_stats::wr_tone(r.wr)),
                         wr: r.wr,
                     })
                     .collect()

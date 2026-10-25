@@ -102,6 +102,9 @@ pub mod prev_settings {
     pub use hm_contract::prev_settings::*;
 }
 
+/// 战绩、对阵矩阵与云统计共用的纯统计计算。
+pub mod match_stats;
+
 /// 战绩页 / 卡组库卡片的展示投影类型（WASM 批 2 补缺，r10）：定义在 [`hm_contract::match_views`]，
 /// 这里全量重导出；算法在 `hm-data`（`matches::panels` / `matches::view` / `archetypes::matrix`）。
 pub mod match_views {

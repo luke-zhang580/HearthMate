@@ -32,6 +32,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use hm_core::match_stats::add_summary_result;
 use hm_core::types::{MatchRecord, MatchSummaryBucket};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -148,17 +149,6 @@ impl MatchArchiveIndex {
                 self.months.shift_remove(&key);
             }
         }
-    }
-}
-
-/// 把一条结果记进胜负桶（TS `addSummaryResult`）。
-pub(crate) fn add_summary_result(bucket: &mut MatchSummaryBucket, result: &str) {
-    bucket.total += 1;
-    match result {
-        "WON" => bucket.w += 1,
-        "LOST" => bucket.l += 1,
-        "TIED" => bucket.tied += 1,
-        _ => {}
     }
 }
 

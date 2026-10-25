@@ -108,7 +108,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
                 l: wl.l,
                 rate: wl.rate as f64,
                 // WASM 批 1：卡组页战绩胶囊的形状通道（TS `wrShapeClass(deck.record.rate)`）
-                rate_tone: Some(crate::matches::record::wr_tone(wl.rate as f64)),
+                rate_tone: Some(hm_core::match_stats::wr_tone(wl.rate as f64)),
             });
             deck.lib_deck_id = lib_deck_id;
         }

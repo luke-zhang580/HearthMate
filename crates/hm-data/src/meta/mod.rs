@@ -472,7 +472,7 @@ impl MetaStatsDb {
                 if id.is_empty() || id.len() > 128 {
                     continue;
                 }
-                let normalized = crate::archetypes::normalize_card_id(id).to_string();
+                let normalized = hm_core::card_id::strip_set_prefix(id).to_string();
                 if normalized.is_empty() {
                     continue;
                 }
@@ -587,7 +587,7 @@ impl MetaStatsDb {
             return None;
         }
         self.cards
-            .get(crate::archetypes::normalize_card_id(card_id))
+            .get(hm_core::card_id::strip_set_prefix(card_id))
             .or_else(|| self.cards.get(card_id))
     }
 
@@ -599,7 +599,7 @@ impl MetaStatsDb {
             return None;
         }
         self.metric_sources
-            .get(crate::archetypes::normalize_card_id(card_id))
+            .get(hm_core::card_id::strip_set_prefix(card_id))
             .or_else(|| self.metric_sources.get(card_id))
             .cloned()
     }
@@ -640,7 +640,7 @@ impl MetaStatsDb {
             if id.is_empty() || id.len() > 128 {
                 continue;
             }
-            let normalized = crate::archetypes::normalize_card_id(id).to_string();
+            let normalized = hm_core::card_id::strip_set_prefix(id).to_string();
             if normalized.is_empty() {
                 continue;
             }

@@ -13,13 +13,12 @@
 //! 行名在这里按当前原型库解析（战绩里只存 id）；库里已经没有的 id 原样显示。
 
 use hm_core::game_type::is_archetype_eligible;
+use hm_core::match_stats::{add_summary_result, match_rate_from_wl, wr_tone};
 use hm_core::match_views::ArchetypeCellVM;
 use hm_core::types::{MatchRecord, MatchSummaryBucket};
 use indexmap::IndexMap;
 
 use super::db::ArchetypeLabel;
-use crate::matches::archive::add_summary_result;
-use crate::matches::record::{match_rate_from_wl, wr_tone};
 
 /// 最多几列具名卡组（其余并入「其他」）。
 pub const MATRIX_MAX_DECKS: usize = 8;
