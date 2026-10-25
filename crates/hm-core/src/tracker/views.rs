@@ -56,7 +56,7 @@ pub fn side_grave_vm(map: &IndexMap<String, GraveEntry>, cards: &dyn CardsDb) ->
     let mut list: Vec<GraveCardVM> = map
         .values()
         .map(|e| {
-            let card = cards.get(&e.card_id);
+            let card = cards.get_by_alias(&e.card_id);
             GraveCardVM {
                 card_id: e.card_id.clone(),
                 name: card.map_or_else(|| e.card_id.clone(), |c| c.name.clone()),
@@ -93,7 +93,7 @@ pub fn mechanic_pool_cards(
         if seen.contains(&e.card_id) {
             continue;
         }
-        let Some(card) = cards.get(&e.card_id) else {
+        let Some(card) = cards.get_by_alias(&e.card_id) else {
             continue;
         };
         if card.card_type.as_deref() != Some("MINION") {
@@ -103,7 +103,10 @@ pub fn mechanic_pool_cards(
             continue;
         }
         seen.push(e.card_id.clone());
-        out.push(card.clone());
+        let mut card = card.clone();
+        // 元数据可以借用复刻版本，计数和墓地行仍须使用本局记录的实际 id。
+        card.id = e.card_id.clone();
+        out.push(card);
     }
     out.sort_by(|a, b| {
         a.cost
@@ -246,7 +249,7 @@ pub fn board_vm_from(
     let mut mine: Vec<BoardMinionVM> = Vec::new();
     let mut opp: Vec<BoardMinionVM> = Vec::new();
     for (entity_id, m) in minions_in_play {
-        let card = cards.get(&m.card_id);
+        let card = cards.get_by_alias(&m.card_id);
         let combat = combat_of(*entity_id);
         let hp = combat
             .and_then(|c| c.health)

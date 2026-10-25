@@ -318,6 +318,14 @@ pub trait ArchetypeDb: Send + Sync {
     }
 }
 
+#[derive(Debug, Default)]
+struct TurnHistory {
+    active: Option<i64>,
+    my_completed: Option<i64>,
+    opp_completed: Option<i64>,
+    player_changed_before_turn: bool,
+}
+
 /// 把三个日志解析器的事件聚合成 UI 需要的视图状态（TS `class Tracker`）。
 ///
 /// TS 里的 `implements BgHost, CsHost, …` 八个宿主接口在 Rust 侧不存在：
@@ -326,6 +334,10 @@ pub struct Tracker {
     /* ── 对局会话 ── */
     /// 构筑对局会话。`reset_after_game` 整份换成 `Default`。
     pub cs: ConstructedSession,
+    /// 按实际回合边界记录上一完整回合，兼容同一玩家连续行动。
+    turn_history: TurnHistory,
+    /// 日志确认过的打出卡牌类型，补足卡库尚未收录的新卡。
+    played_card_types: IndexMap<String, String>,
     /// 战棋会话。`reset_bg` 整份换成 `Default`。
     pub bg: BgSession,
 
@@ -439,6 +451,8 @@ impl Tracker {
     pub fn new(cards: Box<dyn CardsDb>) -> Self {
         Self {
             cs: ConstructedSession::default(),
+            turn_history: TurnHistory::default(),
+            played_card_types: IndexMap::new(),
             bg: BgSession::default(),
             cards,
             rules: Box::new(NoRules),
@@ -710,6 +724,8 @@ impl Tracker {
     /// 清空一局对局的全部状态（TS `resetAfterGame`）。
     fn reset_after_game(&mut self) {
         self.cs = ConstructedSession::default();
+        self.turn_history = TurnHistory::default();
+        self.played_card_types.clear();
         self.reset_bg();
         self.apply_active_deck();
     }
@@ -1078,18 +1094,17 @@ impl Tracker {
         self.cs.game.turn = turn;
         let now_my_turn = self.cs.my_player_id > 0 && current_player_id == self.cs.my_player_id;
         let flipped = was_my_turn != now_my_turn;
-        // 额外回合确认
-        if self.cs.extra_turn_candidate && now_my_turn && !turn_advanced {
-            self.begin_secret_action();
-            counters::roll_turn_counters(&mut self.cs, Side::Me);
-            self.cs.extra_turn_candidate = false;
-        }
-        // 真实回合翻转才是动作边界
-        if flipped {
+        let player_changed_before_turn = self.turn_history.player_changed_before_turn;
+        // TURN 先到、CURRENT_PLAYER 后到；同一玩家的第二次通知才确认额外回合。
+        let extra_turn = self.cs.extra_turn_candidate && !flipped && !turn_advanced;
+        if flipped || extra_turn {
             self.begin_secret_action();
         }
         // 思考计时
-        if !self.catchup && current_player_id > 0 && (flipped || self.cs.turn_start_wall == 0) {
+        if !self.catchup
+            && current_player_id > 0
+            && (flipped || extra_turn || self.cs.turn_start_wall == 0)
+        {
             if self.cs.turn_start_wall > 0 {
                 let dt = self.now_ms() - self.cs.turn_start_wall;
                 if was_my_turn {
@@ -1101,12 +1116,22 @@ impl Tracker {
             self.cs.turn_start_wall = self.now_ms();
         }
         self.cs.game.my_turn = now_my_turn;
-        if was_my_turn && !self.cs.game.my_turn {
+        if was_my_turn && (!self.cs.game.my_turn || extra_turn) {
             self.fire_secret_trigger(rules_api::SecretTrigger::EndMyTurn, None, None);
-            self.cs.extra_turn_candidate = false;
         }
         // 回合切换清零「本回合出牌数」（END_MY_TURN 采样之后）
-        if flipped {
+        if flipped || extra_turn {
+            self.cs.extra_turn_candidate = false;
+            // CURRENT_PLAYER 也可能先于 TURN：先结算旧回合，等回合号补到时只更新归属，
+            // 不把之后的 MAIN_START_TRIGGERS 再认成同一玩家的额外回合。
+            self.turn_history.player_changed_before_turn =
+                flipped && !turn_advanced && self.turn_history.active == Some(turn) && turn > 0;
+            if was_my_turn {
+                self.turn_history.my_completed = self.turn_history.active;
+            } else {
+                self.turn_history.opp_completed = self.turn_history.active;
+            }
+            self.turn_history.active = (turn > 0).then_some(turn);
             counters::roll_turn_counters(
                 &mut self.cs,
                 if was_my_turn { Side::Me } else { Side::Opp },
@@ -1122,14 +1147,22 @@ impl Tracker {
             self.cs.turn_drawn.clear();
             self.cs.turn_graved.clear();
         }
+        if self.turn_history.active.is_none() && turn > 0 {
+            self.turn_history.active = Some(turn);
+        }
         let prev_cp = self.cs.current_player_at_turn;
-        if turn_advanced && now_my_turn && prev_cp == self.cs.my_player_id {
+        if turn_advanced && player_changed_before_turn {
+            self.turn_history.active = (turn > 0).then_some(turn);
+            self.turn_history.player_changed_before_turn = false;
+        } else if !self.bg.bg_mode && turn_advanced && current_player_id == prev_cp {
             self.cs.extra_turn_candidate = true;
         }
-        if turn != prev_turn {
-            self.cs.current_player_at_turn = current_player_id;
-        } else if self.cs.current_player_at_turn == 0 && current_player_id > 0 {
-            // 开局 TURN 先于 CURRENT_PLAYER：补记
+        // CURRENT_PLAYER 晚于 TURN 时补齐本回合归属；先于 TURN 时保留刚结束回合的
+        // 行动方，直到新回合号到达，避免交接期间的读取把上一回合归给下一位玩家。
+        if turn != prev_turn
+            || self.cs.current_player_at_turn == 0
+            || !self.turn_history.player_changed_before_turn
+        {
             self.cs.current_player_at_turn = current_player_id;
         }
         // 战棋：阶段按 GameEntity TURN 奇偶切换（B3-03），开战 / 收战与血线采样都在战棋包里
@@ -1636,13 +1669,7 @@ impl Tracker {
             }
             if e.kind == crate::types::EffectKind::Location {
                 vm.cooldown = e.cooldown;
-                let uses = self
-                    .cs
-                    .script_data_num1
-                    .get(&e.entity_id)
-                    .copied()
-                    .unwrap_or(0);
-                vm.uses = (uses > 0).then_some(uses);
+                vm.uses = e.durability.map(|n| (n - e.damage.unwrap_or(0)).max(0));
             }
             // WASM 批 4 O-02：武器「攻/剩余耐久」、任务达成
             crate::opp_panel::decorate_effect(&mut vm);

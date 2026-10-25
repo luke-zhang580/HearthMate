@@ -324,7 +324,7 @@ impl Tracker {
             // '?'（隐藏洗入）并入 unknownCount 统一展示
             .filter(|(card_id, count)| **count > 0 && card_id.as_str() != "?")
             .map(|(card_id, count)| {
-                let card = self.cards.get(card_id);
+                let card = self.cards.get_by_alias(card_id);
                 CreatedCardVM {
                     card_id: card_id.clone(),
                     name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
@@ -430,7 +430,7 @@ impl Tracker {
                     .iter()
                     .filter(|(_, card_id)| !card_id.is_empty())
                     .map(|(eid, card_id)| {
-                        let card = self.cards.get(card_id);
+                        let card = self.cards.get_by_alias(card_id);
                         CardLiteVM {
                             card_id: card_id.clone(),
                             name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
@@ -476,7 +476,12 @@ impl Tracker {
             hand,
             runes,
             record: None,
-            model_tainted: self.cs.my_deck_model_tainted.then_some(true),
+            // 匿名离库或新卡尚未完成扣账时，remaining 只是上界，不能显示精确抽牌概率。
+            // 由当前挂账推导，身份补齐后自动恢复，不把暂时未知变成整局污染。
+            model_tainted: (self.cs.my_deck_model_tainted
+                || self.cs.pending_deck_exit.values().any(|p| p.mine)
+                || !self.cs.my_unresolved_draws.is_empty())
+            .then_some(true),
             // 联动键 / 概率列 / 来源注记由帧装配叠（`crate::deck_panel`，WASM 批 4 O-01）
             ..DeckVM::default()
         })
@@ -519,7 +524,7 @@ impl Tracker {
             if card_id.is_empty() {
                 continue;
             }
-            let card = self.cards.get(card_id);
+            let card = self.cards.get_by_alias(card_id);
             let base_cost = card.map(|c| c.cost);
             // 手牌 COST 标签优先；没有标签就用卡库费用（都没有按 0）
             let cost = self

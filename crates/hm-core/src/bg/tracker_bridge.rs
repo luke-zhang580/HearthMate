@@ -259,6 +259,15 @@ impl TrackerBgOps for BgOps {
         self.with_session(session, |ops| BgOps::refresh_bg_triples_near(ops, &inner));
     }
 
+    fn refresh_bg_pool_holding(&mut self, ctx: &mut BgCtx<'_>) {
+        let (session, inner) = split(ctx);
+        self.with_session(session, |ops| {
+            if !ops.session().bg_in_combat {
+                ops.rebuild_bg_pool_holding(&inner);
+            }
+        });
+    }
+
     fn note_bg_hp_curve(&mut self, ctx: &mut BgCtx<'_>) {
         let (session, inner) = split(ctx);
         self.with_session(session, |ops| BgOps::note_bg_hp_curve(ops, &inner));

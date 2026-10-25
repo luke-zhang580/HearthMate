@@ -26,9 +26,9 @@
 use indexmap::{IndexMap, IndexSet};
 
 use crate::events::DiscoverChoice;
-use crate::types::{DeckKnownSource, DeckPosition, GameVM, MatchTimelinePlay, OppHandOrigin};
+use crate::types::{DeckKnownSource, DeckPosition, GameVM, OppHandOrigin};
 
-use super::model::{DeckEntry, EffectEntry, GraveEntry};
+use super::model::{DeckEntry, EffectEntry, GraveEntry, PlayTimeline};
 
 /// 对手手牌一条（TS `OppHandRec`）。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -36,6 +36,8 @@ pub struct OppHandRec {
     pub entity_id: i64,
     pub turn: i64,
     pub origin: OppHandOrigin,
+    /// 开局后手由系统额外发放；按发牌事件记录，与幸运币皮肤 ID 无关。
+    pub opening_coin: bool,
     pub card_id: Option<String>,
     pub creator_card_id: Option<String>,
 }
@@ -291,7 +293,7 @@ pub struct ConstructedSession {
     pub created: IndexMap<String, i64>,
     pub my_played: IndexMap<String, i64>,
     pub opp_played: IndexMap<String, i64>,
-    pub play_timeline: Vec<MatchTimelinePlay>,
+    pub play_timeline: PlayTimeline,
     /// `play_timeline` 已丢过最早的记录（L9）。
     pub play_timeline_truncated: bool,
     pub opp_premium: IndexMap<String, i64>,

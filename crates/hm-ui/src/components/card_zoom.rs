@@ -220,7 +220,9 @@ fn gen_pool_heading_key(source: Option<PoolSource>) -> &'static str {
         Some(PoolSource::OppDeck) => "pop.genPoolOppDeck",
         Some(PoolSource::OppClass) => "pop.genPoolOppClass",
         Some(PoolSource::Played) => "pop.genPoolPlayed",
+        Some(PoolSource::Cast) => "pop.genPoolCast",
         Some(PoolSource::OppPlayed) => "pop.genPoolOppPlayed",
+        Some(PoolSource::OppCast) => "pop.genPoolOppCast",
         Some(PoolSource::Discarded) => "pop.genPoolDiscarded",
         Some(PoolSource::Collectible) | None => "pop.genPool",
     }
@@ -235,7 +237,9 @@ fn gen_pool_empty_key(source: Option<PoolSource>) -> &'static str {
         Some(PoolSource::OppDied) => "pop.genPoolOppDiedEmpty",
         Some(PoolSource::OppDeck) => "pop.genPoolNeedOppDeck",
         Some(PoolSource::Played) => "pop.genPoolPlayedEmpty",
+        Some(PoolSource::Cast) => "pop.genPoolCastEmpty",
         Some(PoolSource::OppPlayed) => "pop.genPoolOppPlayedEmpty",
+        Some(PoolSource::OppCast) => "pop.genPoolOppCastEmpty",
         Some(PoolSource::Discarded) => "pop.genPoolDiscardedEmpty",
         Some(PoolSource::Collectible | PoolSource::OppClass) | None => "pop.genPoolEmpty",
     }

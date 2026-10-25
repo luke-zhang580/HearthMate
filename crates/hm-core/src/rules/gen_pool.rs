@@ -23,6 +23,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
+use crate::cards_db::matches_minion_race;
 
 use super::data::RuleLoader;
 use super::meta::{rule_table, RuleMetaError, RuleTable};
@@ -39,6 +40,9 @@ pub enum GenPoolSource {
     OppDeck,
     OppClass,
     Played,
+    /// 本局我方成功施放过的法术（聚合候选池，不包含被反制的打出）。
+    Cast,
+    OppCast,
     OppPlayed,
     Discarded,
 }
@@ -367,13 +371,7 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
         }
     }
     if let Some(race) = &filter.race {
-        if !card
-            .races
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .any(|r| r == race)
-        {
+        if !matches_minion_race(card.races.as_deref().unwrap_or_default(), race) {
             return false;
         }
     }

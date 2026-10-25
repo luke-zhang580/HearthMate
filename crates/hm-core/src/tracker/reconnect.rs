@@ -185,7 +185,7 @@ pub struct ReconnectHistory {
 pub struct ReconnectOracle {
     pub my_played: IndexMap<String, i64>,
     pub opp_played: IndexMap<String, i64>,
-    pub play_timeline: Vec<crate::types::MatchTimelinePlay>,
+    pub play_timeline: super::model::PlayTimeline,
     pub held_spell_casts: IndexMap<i64, super::session::HeldSpellCasts>,
     pub fizzle_snapshot: Option<Vec<String>>,
     pub last_battlecry_card_id: Option<String>,

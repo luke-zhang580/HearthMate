@@ -170,7 +170,9 @@ pub fn hand_affect_cards<'a>(
         if !entity_matches_deck_affect(entity, rule) {
             continue;
         }
-        let Some(c) = cards.get(id) else { continue };
+        let Some(c) = cards.get_by_alias(id) else {
+            continue;
+        };
         if card_matches_deck_affect(&draw_pool_card_of(c), rule) {
             seen.push(id);
             out.push(c.clone());
@@ -348,7 +350,6 @@ pub fn collect_grave_gen_pool_cards(
     my_turn: bool,
 ) -> Vec<CardData> {
     let mut matched: Vec<(CardData, i64)> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
     for e in grave.values() {
         if e.kind != kind {
             continue;
@@ -368,14 +369,18 @@ pub fn collect_grave_gen_pool_cards(
                 continue;
             }
         }
-        let Some(c) = cards_db.get(&e.card_id) else {
+        let Some(c) = cards_db.get_by_alias(&e.card_id) else {
             continue;
         };
-        if seen.contains(&c.id) || !zone_matches_gen_pool(c, filter, klass) {
+        if !zone_matches_gen_pool(c, filter, klass) {
             continue;
         }
-        seen.push(c.id.clone());
-        matched.push((c.clone(), e.last_seq.unwrap_or(0)));
+        let seq = e.last_seq.unwrap_or(0);
+        if let Some((_, previous)) = matched.iter_mut().find(|(card, _)| card.id == c.id) {
+            *previous = (*previous).max(seq);
+        } else {
+            matched.push((c.clone(), seq));
+        }
     }
     if kind == GraveKind::Died && filter.last_died == Some(true) {
         if matched.is_empty() {
@@ -413,7 +418,7 @@ pub fn tess_oracle_cards(
         if *n <= 0 {
             continue;
         }
-        let card = cards_db.get(id);
+        let card = cards_db.get_by_alias(id);
         let Some((card, other)) =
             card.and_then(|c| card_is_other_class(c, my_klass).map(|o| (c, o)))
         else {
@@ -481,7 +486,7 @@ pub fn mixtape_oracle_cards(
         if *n <= 0 {
             continue;
         }
-        let Some(card) = cards_db.get(id) else {
+        let Some(card) = cards_db.get_by_alias(id) else {
             unknown += *n;
             continue;
         };

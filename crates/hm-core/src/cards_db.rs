@@ -105,12 +105,10 @@ impl CardData {
             .is_some_and(|m| m.iter().any(|x| x == mechanic))
     }
 
-    /// 是否属某种族（TS `card.races?.includes(r)`）。
+    /// 是否属某种族；ALL（全部种族）也满足具体种族条件。
     #[must_use]
     pub fn has_race(&self, race: &str) -> bool {
-        self.races
-            .as_ref()
-            .is_some_and(|r| r.iter().any(|x| x == race))
+        matches_minion_race(self.races.as_deref().unwrap_or_default(), race)
     }
 
     /// 转成渲染契约的最小卡牌形状（TS `cardDetailsLite` 同口径：缺攻血/关键词不占位）。
@@ -145,6 +143,13 @@ impl CardData {
             health: self.health,
         }
     }
+}
+
+/// 种族条件匹配：ALL 是全部种族，不能仅按字面名称排除融合怪。
+pub(crate) fn matches_minion_race(races: &[String], race: &str) -> bool {
+    races
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(race) || r.eq_ignore_ascii_case("ALL"))
 }
 
 impl From<&CardData> for BgCard {

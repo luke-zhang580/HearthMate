@@ -189,6 +189,8 @@ pub trait BgOps: Send + Sync {
     /* ── 派生状态 ── */
 
     fn refresh_bg_triples_near(&mut self, ctx: &mut BgCtx<'_>);
+    /// 招募阶段身份、品质或控制者变更后，重新核对我方池占用。
+    fn refresh_bg_pool_holding(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn note_bg_hp_curve(&mut self, ctx: &mut BgCtx<'_>);
     fn is_bg_teammate(&self, ctx: &BgReadCtx<'_>, pid: i64) -> bool;
 

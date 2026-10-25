@@ -1082,9 +1082,9 @@
       "SW_310": { "source": "died", "anyClass": true, "mechanic": "DEATHRATTLE", "type": "MINION" },
       "TTN_855t": { "source": "died", "classOnly": true, "type": "MINION" },
       "CATA_560": { "source": "played", "anyClass": true, "cost": 1 },
-      "ETC_532": { "source": "played", "anyClass": true, "type": "SPELL" },
+      "ETC_532": { "source": "cast", "anyClass": true, "type": "SPELL" },
       "MIS_102": { "source": "played", "anyClass": true, "mechanic": "DEATHRATTLE" },
-      "SW_044": { "source": "played", "anyClass": true, "type": "SPELL", "spellSchool": "FEL" },
+      "SW_044": { "source": "cast", "anyClass": true, "type": "SPELL", "spellSchool": "FEL" },
       "TIME_103": { "source": "played", "anyClass": true, "excludeSelf": false },
       "TOY_960": {
         "source": "played",
@@ -1092,10 +1092,10 @@
         "type": "MINION",
         "any": [{ "attack": 1 }, { "health": 1 }]
       },
-      "TRL_065": { "source": "played", "anyClass": true, "type": "SPELL" },
+      "TRL_065": { "source": "cast", "anyClass": true, "type": "SPELL" },
       "VAC_961": { "source": "played", "anyClass": true, "lastPlayed": true, "cost": 1 },
       "DED_515": {
-        "source": "played",
+        "source": "cast",
         "anyClass": true,
         "lastPlayed": true,
         "type": "SPELL",
@@ -1111,7 +1111,7 @@
       "BOT_434": { "source": "played", "anyClass": true, "lastPlayed": true, "type": "MINION" },
       "CS3_005": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true },
       "TTN_859": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true },
-      "RLK_608": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true, "type": "SPELL" },
+      "RLK_608": { "source": "oppCast", "anyClass": true, "lastPlayed": true, "type": "SPELL" },
       "DINO_407": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true, "type": "MINION" },
       "TTN_857": {
         "branches": [
@@ -1138,11 +1138,11 @@
         "type": "MINION"
       },
       "GDB_131": { "source": "played", "anyClass": true, "race": "DRAENEI" },
-      "TOY_378": { "source": "played", "anyClass": true, "type": "SPELL" },
-      "AV_200": { "source": "played", "anyClass": true, "type": "SPELL" },
-      "DAL_558": { "source": "played", "anyClass": true, "playedThisTurn": true, "type": "SPELL" },
+      "TOY_378": { "source": "cast", "anyClass": true, "type": "SPELL" },
+      "AV_200": { "source": "cast", "anyClass": true, "type": "SPELL" },
+      "DAL_558": { "source": "cast", "anyClass": true, "playedThisTurn": true, "type": "SPELL" },
       "TLC_430": {
-        "source": "played",
+        "source": "cast",
         "anyClass": true,
         "playedThisTurn": true,
         "type": "SPELL",

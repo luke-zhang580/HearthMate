@@ -7,7 +7,7 @@
 
 use indexmap::IndexMap;
 
-use crate::cards_db::{CardData, CardsDb};
+use crate::cards_db::{matches_minion_race, CardData, CardsDb};
 use crate::types::CountersVM;
 
 use super::model::schools_to_list;
@@ -171,13 +171,15 @@ fn count_played_with_type(
     played: &IndexMap<String, i64>,
     card_type: &str,
     cards: &dyn CardsDb,
+    observed_types: &IndexMap<String, String>,
 ) -> i64 {
     played
         .iter()
         .filter(|(id, _)| {
-            cards
-                .get_by_alias(id)
-                .and_then(|c| c.card_type.as_deref())
+            observed_types
+                .get(*id)
+                .map(String::as_str)
+                .or_else(|| cards.get_by_alias(id).and_then(|c| c.card_type.as_deref()))
                 .unwrap_or("")
                 .eq_ignore_ascii_case(card_type)
         })
@@ -219,13 +221,7 @@ fn count_played_other_class(
 fn count_hand_with_race(hand: &IndexMap<i64, String>, race: &str, cards: &dyn CardsDb) -> i64 {
     hand.values()
         .filter(|id| !id.is_empty())
-        .filter(|id| {
-            cards.get_by_alias(id).is_some_and(|c| {
-                c.races
-                    .as_ref()
-                    .is_some_and(|r| r.iter().any(|x| x.eq_ignore_ascii_case(race)))
-            })
-        })
+        .filter(|id| cards.get_by_alias(id).is_some_and(|c| c.has_race(race)))
         .count() as i64
 }
 
@@ -283,7 +279,7 @@ impl SynergyCard {
         self.mechanics.iter().any(|x| x.eq_ignore_ascii_case(m))
     }
     fn has_race(&self, r: &str) -> bool {
-        self.races.iter().any(|x| x.eq_ignore_ascii_case(r))
+        matches_minion_race(&self.races, r)
     }
     fn is_spell_of_school(&self, school: &str) -> bool {
         self.card_type
@@ -433,10 +429,10 @@ impl Tracker {
             my_starship_pieces: self.starship_pieces(&|c| c == me),
             opp_starship_pieces: self.starship_pieces(&|c| self.is_opp_controller(c, opp_pid)),
             my_spells_played: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
-                count_played_with_type(m, "SPELL", cards)
+                count_played_with_type(m, "SPELL", cards, &self.played_card_types)
             }),
             opp_spells_played: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
-                count_played_with_type(m, "SPELL", cards)
+                count_played_with_type(m, "SPELL", cards, &self.played_card_types)
             }),
             my_combo: count_played_with_mechanic(&cs.my_played, "COMBO", cards),
             opp_combo: count_played_with_mechanic(&cs.opp_played, "COMBO", cards),

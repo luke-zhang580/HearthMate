@@ -170,8 +170,10 @@ pub(super) fn own_hands(v: &Value) -> Result<Vec<OwnHandCardVM>, Error> {
 pub(super) fn opp_hand(v: &Value) -> Result<OppHandCardVM, Error> {
     let f = Fields::of(v, "OppHandCardVM")?;
     Ok(OppHandCardVM {
+        entity_id: f.opt("entityId")?,
         turn: f.req("turn")?,
         origin: f.req("origin")?,
+        opening_coin: f.opt("openingCoin")?,
         pos: f.opt("pos")?,
         card_id: f.opt("cardId")?,
         name: f.opt("name")?,

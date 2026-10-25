@@ -16,7 +16,7 @@ use crate::types::{
 use super::model::{deck_known_vms, replay_deck_history, DeckEntry};
 use super::{hand_age_rounds, Tracker};
 
-/// 法力水晶上限（可打出性提示用；不计过载 / 减费，界面同样写明「按基础费用」）。
+/// 未读到法力上限标签时的默认值（可打出性提示不计过载 / 减费）。
 const OPP_MANA_CAP: i64 = 10;
 
 impl Tracker {
@@ -129,7 +129,7 @@ impl Tracker {
             .opp_played
             .iter()
             .map(|(card_id, count)| {
-                let card = self.cards.get(card_id);
+                let card = self.cards.get_by_alias(card_id);
                 OppCardVM {
                     card_id: card_id.clone(),
                     name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
@@ -210,8 +210,17 @@ impl Tracker {
                     .card_id
                     .as_deref()
                     .and_then(|id| self.cards.get_by_alias(id));
-                let pool = self
-                    .possible_from_creator(rec.creator_card_id.as_deref(), rec.card_id.as_deref());
+                // 身份已确定的手牌没有其它候选；关联卡的其它衍生物不是这张牌的可能身份。
+                let pool = if rec.opening_coin
+                    || rec.card_id.as_deref().is_some_and(|id| !id.is_empty())
+                {
+                    None
+                } else {
+                    self.possible_from_creator(
+                        rec.creator_card_id.as_deref(),
+                        rec.card_id.as_deref(),
+                    )
+                };
                 let pool_ids: Vec<&str> = pool
                     .as_deref()
                     .unwrap_or(&[])
@@ -259,8 +268,10 @@ impl Tracker {
                     self.cs.turns_in_hand.get(&rec.entity_id).copied(),
                 );
                 OppHandCardVM {
+                    entity_id: Some(rec.entity_id),
                     turn: rec.turn,
                     origin: rec.origin,
+                    opening_coin: rec.opening_coin.then_some(true),
                     pos: self.cs.entity_pos.get(&rec.entity_id).copied(),
                     card_id: rec.card_id.clone(),
                     // 拼装随从组出「基础名 · 拼入名」（F1-01）
@@ -270,7 +281,12 @@ impl Tracker {
                             .and_then(|id| self.assembled_name(rec.entity_id, id, &c.name))
                             .unwrap_or_else(|| c.name.clone())
                     }),
-                    cost: known_card.map(|c| c.cost),
+                    cost: self
+                        .cs
+                        .entity_cost
+                        .get(&rec.entity_id)
+                        .copied()
+                        .or_else(|| known_card.map(|c| c.cost)),
                     creator_card_id: rec.creator_card_id.clone(),
                     creator_name: rec
                         .creator_card_id
@@ -345,8 +361,7 @@ impl Tracker {
             });
         }
 
-        let hero_card = self.cs.heroes.get(&self.resolve_opp_pid(None));
-        let klass = hero_card.and_then(|h| self.cards.class_of(h));
+        let klass = self.class_of_player(self.resolve_opp_pid(None));
         // TS：`getSettings().lang.toLowerCase().startsWith('zh') ? 'zh' : 'en'`
         let lang = match self.settings.lang {
             crate::types::Lang::ZhCn => "zh",
@@ -464,7 +479,7 @@ impl Tracker {
         seen.extend(self.cs.opp_deck_known.values().map(|c| c.card_id.as_str()));
         seen.extend(self.cs.opp_played.keys().map(String::as_str));
         seen.extend(self.cs.opp_summoned.keys().map(String::as_str));
-        seen.extend(self.cs.opp_grave.keys().map(String::as_str));
+        seen.extend(self.cs.opp_grave.values().map(|c| c.card_id.as_str()));
         seen.extend(
             self.cs
                 .opp_hand
@@ -516,16 +531,21 @@ impl Tracker {
             .collect()
     }
 
-    /// 对手下回合的法力水晶数（当前 RESOURCES + 1，封顶 10）；构筑局没读到 RESOURCES 时 `None`。
+    /// 对手下回合法力：当前 RESOURCES + 1，受实际 MAXRESOURCES 限制；缺少资源信息时未知。
     fn opp_next_turn_mana(&self) -> Option<i64> {
         if self.bg.bg_mode {
             return None;
         }
         let opp = self.resolve_opp_pid(None);
-        self.cs
-            .mana
+        let mana = *self.cs.mana.get(&opp)?;
+        let cap = self
+            .cs
+            .max_resources
             .get(&opp)
-            .map(|m| (m + 1).clamp(1, OPP_MANA_CAP))
+            .copied()
+            .unwrap_or_else(|| OPP_MANA_CAP.max(mana))
+            .max(0);
+        Some(mana.saturating_add(1).clamp(0, cap))
     }
 
     /// TS `possibleFromCreator`。

@@ -2711,12 +2711,13 @@ impl PowerLogParser {
         let is_hero = card_type == "HERO";
         let is_minion = card_type == "MINION";
         let is_weapon = card_type == "WEAPON";
+        let is_location = card_type == "LOCATION";
         let bg = self.is_bg();
         let zone = self.tag_str(id, "ZONE");
         let constructed_play_minion = !bg && is_minion && zone == "PLAY";
 
         // HEALTH/ARMOR/DAMAGE：战棋英雄始终发出；构筑只发当前在场英雄（HERO_ENTITY / PLAY）。
-        // 战棋随从也发出（战斗快照需要）；构筑武器 DAMAGE 用于耐久；构筑 PLAY 随从用于场面攻血。
+        // 战棋随从也发出（战斗快照需要）；武器 / 地标的 HEALTH 与 DAMAGE 用于耐久；构筑 PLAY 随从用于场面攻血。
         if tag == "HEALTH" || tag == "ARMOR" || tag == "DAMAGE" {
             if is_hero {
                 if !bg && !self.is_constructed_current_hero(id) {
@@ -2724,6 +2725,7 @@ impl PowerLogParser {
                 }
             } else if !(bg && is_minion && tag != "ARMOR")
                 && !(tag == "DAMAGE" && is_weapon)
+                && !((is_weapon || is_location) && zone == "PLAY" && tag != "ARMOR")
                 && !(constructed_play_minion && tag != "ARMOR")
             {
                 return;
@@ -2810,6 +2812,20 @@ impl PowerLogParser {
     /// 需用缓存值初始化场攻 / 血 / 关键词。`skip` 为本块已发出的标签。
     fn emit_cached_constructed_play_combat(&mut self, id: i64, skip: &[String]) {
         if self.is_bg() {
+            return;
+        }
+        // 持续物的初始属性常在 HAND 或定义块里先到；入场登记完成后再补给追踪器。
+        let effect_tags: &[&str] = match self.tag_of(id, "CARDTYPE") {
+            Some("WEAPON") => &["ATK", "HEALTH", "DURABILITY", "DAMAGE"],
+            Some("LOCATION") => &["HEALTH", "DAMAGE", "LOCATION_ACTION_COOLDOWN"],
+            _ => &[],
+        };
+        if !effect_tags.is_empty() {
+            for tag in effect_tags {
+                if let Some(value) = self.tag_of(id, tag).map(str::to_owned) {
+                    self.emit_entity_tag(id, tag, &value);
+                }
+            }
             return;
         }
         for tag in CONSTRUCTED_PLAY_COMBAT_TAGS {
@@ -3310,8 +3326,12 @@ impl PowerLogParser {
         if hero_pid != 0 && !card_id.is_empty() {
             self.emit_hero(hero_pid, id, &card_id);
         }
-        // 块内已发过的战斗标签不重复；块外缓存的（手牌期被过滤的）按入场补发
-        if entered_play {
+        // 块内已发过的随从标签不重复；持续物在入场或场上换身份后才完成登记，
+        // 其缓存属性需要在登记后补发，避免变形后的耐久 / 冷却被重建状态清空。
+        let revealed_effect = revealed
+            && self.tag_of(id, "ZONE") == Some("PLAY")
+            && matches!(self.tag_of(id, "CARDTYPE"), Some("WEAPON" | "LOCATION"));
+        if entered_play || revealed_effect {
             self.emit_cached_constructed_play_combat(id, &combat_tags);
         }
         if self.tag_str(id, "ZONE") == "HAND" {

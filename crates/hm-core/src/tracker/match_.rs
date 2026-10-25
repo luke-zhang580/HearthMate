@@ -218,7 +218,7 @@ impl Tracker {
             }),
             my_played: Some(self.played_list(&self.cs.my_played)),
             opp_played: Some(self.played_list(&self.cs.opp_played)),
-            timeline: (!self.bg.bg_mode).then(|| self.cs.play_timeline.clone()),
+            timeline: (!self.bg.bg_mode).then(|| self.cs.play_timeline.to_vec()),
             coin_play: self.cs.opening_coin_play,
             // WP-4B（F1-02）：调度记录；战棋 / 没见到起手时缺省
             mulligan: self.mulligan_record(),

@@ -325,6 +325,8 @@ impl Tracker {
             "COUNTER" => {
                 if ev.value > 0 {
                     self.cs.countered.insert(ev.entity_id);
+                } else {
+                    self.cs.countered.shift_remove(&ev.entity_id);
                 }
             }
             "PREPARE_REVEALED" => {

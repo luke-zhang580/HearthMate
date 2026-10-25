@@ -433,7 +433,8 @@ fn marker_chip(c: &OppHandCardVM, compact: bool) -> OppHandMarkerChipVM {
 /// 入手的游戏回合（r14；TS `oppHandMarkerTurn` 的 `{ kind: 'turn', round }`，键值表「入手回合」行用它，
 /// `oppHandMarkers.ts` `chipTipRows` 72–75）：与 [`marker_turn`] 同一判定，调度期缺省。
 fn marker_round(c: &OppHandCardVM) -> Option<i64> {
-    (c.origin != OppHandOrigin::Start && c.turn > 0).then(|| game_round(c.turn))
+    (c.origin != OppHandOrigin::Start && c.opening_coin != Some(true) && c.turn > 0)
+        .then(|| game_round(c.turn))
 }
 
 /// 来源角标（TS `sourceIcon`）：偷取优先于锻造、礼品与生成。
@@ -444,7 +445,7 @@ fn marker_badge(c: &OppHandCardVM) -> Option<OppHandMarkerBadge> {
         Some(OppHandMarkerBadge::Forged)
     } else if c.gift == Some(true) {
         Some(OppHandMarkerBadge::Gift)
-    } else if c.origin == OppHandOrigin::Created {
+    } else if c.origin == OppHandOrigin::Created && c.opening_coin != Some(true) {
         Some(OppHandMarkerBadge::Created)
     } else {
         None
@@ -454,6 +455,9 @@ fn marker_badge(c: &OppHandCardVM) -> Option<OppHandMarkerBadge> {
 /// 左端入手回合（TS `oppHandMarkerTurn`）：起手与回合标签还没落的牌（`turn <= 0`）归调度期，写「回合 0」是假精度；
 /// 其余写游戏回合（TURN 是半回合，过 [`game_round`]）。
 fn marker_turn(c: &OppHandCardVM) -> UiText {
+    if c.opening_coin == Some(true) {
+        return UiText::key("overlay.oppHandCoin");
+    }
     match marker_round(c) {
         None => UiText::key("overlay.oppHandMarkMull"),
         Some(round) => UiText::with_vars(

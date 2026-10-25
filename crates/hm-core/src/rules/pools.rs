@@ -27,6 +27,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
+use crate::cards_db::matches_minion_race;
 
 use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
@@ -223,13 +224,7 @@ pub fn card_matches_draw_pool(card: &DrawPoolCard, filter: &DrawPoolFilter) -> b
         }
     }
     if let Some(race) = &filter.race {
-        if !card
-            .races
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .any(|r| r == race)
-        {
+        if !matches_minion_race(card.races.as_deref().unwrap_or_default(), race) {
             return false;
         }
     }

@@ -6,7 +6,7 @@ use crate::cards_db::{CardData, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::types::{
     DeckKnownCardVM, DeckPosition, DeckPositionNamed, EffectKind, GameVM, GraveKind,
-    SpellSchoolCountVM, UnsupportedMode,
+    MatchTimelinePlay, SpellSchoolCountVM, UnsupportedMode,
 };
 
 use super::session::DeckKnownEntry;
@@ -30,6 +30,42 @@ pub struct GraveEntry {
     pub last_seq: Option<i64>,
 }
 
+/// 对局内的打出顺序与施放顺序：反制牌保留在打出记录中，但不能进入施放候选。
+#[derive(Debug, Clone, Default)]
+pub struct PlayTimeline {
+    played: Vec<MatchTimelinePlay>,
+    casts: Vec<MatchTimelinePlay>,
+}
+
+impl PlayTimeline {
+    pub fn record(&mut self, play: MatchTimelinePlay, cast: bool, limit: usize) -> bool {
+        let truncated = self.played.len() >= limit;
+        if truncated {
+            self.played.remove(0);
+        }
+        if cast {
+            if self.casts.len() >= limit {
+                self.casts.remove(0);
+            }
+            self.casts.push(play.clone());
+        }
+        self.played.push(play);
+        truncated
+    }
+
+    pub fn casts(&self) -> &[MatchTimelinePlay] {
+        &self.casts
+    }
+}
+
+impl std::ops::Deref for PlayTimeline {
+    type Target = [MatchTimelinePlay];
+
+    fn deref(&self) -> &Self::Target {
+        &self.played
+    }
+}
+
 /// 场上持续物一条（TS `EffectEntry`）。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EffectEntry {
@@ -39,7 +75,9 @@ pub struct EffectEntry {
     pub kind: EffectKind,
     pub progress: Option<i64>,
     pub total: Option<i64>,
+    /// 最大耐久：武器的 DURABILITY 或 HEALTH，以及地标的 HEALTH。
     pub durability: Option<i64>,
+    /// 武器与地标已消耗的耐久（DAMAGE）。
     pub damage: Option<i64>,
     pub atk: Option<i64>,
     pub cooldown: Option<i64>,

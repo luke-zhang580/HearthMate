@@ -366,8 +366,14 @@ contract! {
 contract! {
     /// 对手手牌一张。
     pub struct OppHandCardVM {
+        /// 对局内实体编号，区分同名 / 未知手牌；位置变化时仍保持不变。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entity_id: Option<i64>,
         pub turn: i64,
         pub origin: OppHandOrigin,
+        /// 根据开局发牌过程确认是系统给后手的幸运币，而非普通效果生成。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opening_coin: Option<bool>,
         /// 实际手牌左右位置（ZONE_POSITION，1 起）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pos: Option<i64>,
@@ -919,8 +925,12 @@ pub enum PoolSource {
     OppClass,
     #[serde(rename = "played")]
     Played,
+    #[serde(rename = "cast")]
+    Cast,
     #[serde(rename = "oppPlayed")]
     OppPlayed,
+    #[serde(rename = "oppCast")]
+    OppCast,
     #[serde(rename = "discarded")]
     Discarded,
 }

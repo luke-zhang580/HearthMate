@@ -297,6 +297,12 @@ impl BgOps {
             "RESOURCES" => {
                 self.session.bg_gold.insert(player_id, value);
             }
+            "RESOURCES_USED" => {
+                self.session.bg_gold_used.insert(player_id, value);
+            }
+            "TEMP_RESOURCES" => {
+                self.session.bg_gold_temp.insert(player_id, value);
+            }
             // B3-16：客户端 GameTag 里没有 BACON_NUM_GOLD_NEXT_TURN / BACON_GOLD_NEXT_TURN（HearthDb 实查），
             // 对应的是「下回合额外金币」与「下回合透支（预支）金币」两个标签；BLOOD_GEM_ATK/HEALTH 同样不存在
             "BACON_PLAYER_EXTRA_GOLD_NEXT_TURN" => {
@@ -361,6 +367,14 @@ impl BgOps {
                 .insert(*entity_id, card_id.clone());
         }
         if zone != "PLAY" {
+            if zone == "HAND" && *controller == ctx.my_player_id {
+                if let Some(card_type) = card_type {
+                    self.session
+                        .bg_hand_types
+                        .insert(*entity_id, card_type.to_string());
+                }
+                self.refresh_bg_triples_near(ctx);
+            }
             return;
         }
         // D5 采集（reveal 无 CARDTYPE，按卡库类型判定）：英雄技能揭示身份
@@ -389,10 +403,17 @@ impl BgOps {
         }
         let name = card_name(card.as_ref(), card_id);
         let cost = card.as_ref().map_or(0, |c| c.cost);
-        if let Some(mine) = self.session.bg_my_play_minions.get_mut(entity_id) {
-            mine.card_id = card_id.clone();
-            mine.name = name.clone();
-            mine.cost = cost;
+        for minions in [
+            &mut self.session.bg_my_play_minions,
+            &mut self.session.bg_shop,
+        ] {
+            if card_type.is_some_and(|t| t != "MINION") {
+                minions.shift_remove(entity_id);
+            } else if let Some(minion) = minions.get_mut(entity_id) {
+                minion.card_id = card_id.clone();
+                minion.name = name.clone();
+                minion.cost = cost;
+            }
         }
         if self.session.bg_board_buf.contains_key(entity_id) {
             let refreshed = self.make_bg_board_card(*entity_id, card_id, &name, cost, ctx);
@@ -1069,7 +1090,7 @@ impl BgOps {
         let held = self.session.bg_pool_held.get(entity_id).cloned();
         let to_held_zone = to == "PLAY" || to == "HAND";
         if let Some(held) = held {
-            if !to_held_zone {
+            if !mine || !to_held_zone {
                 self.session.bg_pool_held.shift_remove(entity_id);
                 self.session.bg_pool_counted.shift_remove(entity_id);
                 let left = self
@@ -2292,7 +2313,28 @@ impl BgOps {
             is_duo: is_battlegrounds_duo(ctx.game_type).then_some(true),
             ..BgVM::default()
         };
-        out.gold = self.session.bg_gold.get(&ctx.my_player_id).copied();
+        out.gold = self
+            .session
+            .bg_gold
+            .get(&ctx.my_player_id)
+            .map(|resources| {
+                resources
+                    .saturating_add(
+                        self.session
+                            .bg_gold_temp
+                            .get(&ctx.my_player_id)
+                            .copied()
+                            .unwrap_or(0),
+                    )
+                    .saturating_sub(
+                        self.session
+                            .bg_gold_used
+                            .get(&ctx.my_player_id)
+                            .copied()
+                            .unwrap_or(0),
+                    )
+                    .max(0)
+            });
         // B3-16：下回合金币的净调整 = 额外 − 透支（两个都没有就不显示）
         let extra = self.session.bg_gold_next.get(&ctx.my_player_id).copied();
         let overdrawn = self

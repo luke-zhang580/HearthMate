@@ -85,7 +85,7 @@ impl Tracker {
     /// 对局相关的动态关联（卡图弹层；TS `dynamicRelated`）。
     #[must_use]
     pub fn dynamic_related(&self, card_id: &str) -> Option<DynamicRelatedVM> {
-        let card = self.cards.get(card_id);
+        let card = self.cards.get_by_alias(card_id);
         if let Some(card) = card {
             // 备牌区主人（乐队经理 ETC / 千变机甲）→ 组进去的牌
             let mut owner_dbf = (card.dbf_id != 0 && self.sideboards.contains_key(&card.dbf_id))
@@ -189,7 +189,7 @@ impl Tracker {
             if *n <= 0 || card_id == "?" {
                 continue;
             }
-            let Some(c) = self.cards.get(card_id) else {
+            let Some(c) = self.cards.get_by_alias(card_id) else {
                 continue;
             };
             if card_matches_draw_pool(&draw_pool_card_of(c), filter)
@@ -250,7 +250,7 @@ impl Tracker {
                 return false;
             };
             self.cards
-                .get(card_id)
+                .get_by_alias(card_id)
                 .and_then(|c| card_is_other_class(c, my_klass))
                 .unwrap_or(false)
         };
@@ -526,7 +526,7 @@ impl Tracker {
                     if *n <= 0 || card_id == "?" {
                         continue;
                     }
-                    let Some(c) = self.cards.get(card_id) else {
+                    let Some(c) = self.cards.get_by_alias(card_id) else {
                         continue;
                     };
                     if zone_matches_gen_pool(c, filter, klass)
@@ -547,6 +547,28 @@ impl Tracker {
                     return Some(self.timeline_cards(MatchSide::Me, card_id, filter, klass));
                 }
                 Some(self.zone_pool_by_id(played_ids(&self.cs.my_played), filter, klass))
+            }
+            GenPoolSource::Cast | GenPoolSource::OppCast => {
+                let mine = source == GenPoolSource::Cast;
+                let side = if mine { MatchSide::Me } else { MatchSide::Opp };
+                if filter.needs_play_timeline() {
+                    return Some(self.timeline_cards(side, card_id, filter, klass));
+                }
+                let (played, countered) = if mine {
+                    (&self.cs.my_played, &self.cs.my_countered_played)
+                } else {
+                    (&self.cs.opp_played, &self.cs.opp_countered_played)
+                };
+                let ids = played.iter().filter_map(|(id, count)| {
+                    let countered = countered.get(id).copied().unwrap_or(0);
+                    (*count > countered
+                        && self
+                            .cards
+                            .get_by_alias(id)
+                            .is_some_and(|c| c.card_type.as_deref() == Some("SPELL")))
+                    .then_some(id.as_str())
+                });
+                Some(self.zone_pool_by_id(ids, filter, klass))
             }
             GenPoolSource::OppPlayed => {
                 if filter.needs_play_timeline() {
@@ -606,7 +628,7 @@ impl Tracker {
     ) -> Vec<CardData> {
         let mut seen: IndexMap<String, CardData> = IndexMap::new();
         for id in ids {
-            let Some(c) = self.cards.get(id) else {
+            let Some(c) = self.cards.get_by_alias(id) else {
                 continue;
             };
             if zone_matches_gen_pool(c, filter, klass) {
@@ -624,6 +646,29 @@ impl Tracker {
         klass: Option<&str>,
         kind: GraveKind,
     ) -> Vec<CardData> {
+        let filtered;
+        let mut effective_filter;
+        let (grave, filter) = if let Some(last_turn) = self
+            .turn_history
+            .my_completed
+            .filter(|_| kind == GraveKind::Died && filter.died_after_my_last_turn == Some(true))
+        {
+            filtered = grave
+                .iter()
+                .filter(|(_, entry)| {
+                    entry
+                        .died_turns
+                        .as_deref()
+                        .is_some_and(|turns| turns.iter().any(|turn| *turn > last_turn))
+                })
+                .map(|(key, entry)| (key.clone(), entry.clone()))
+                .collect();
+            effective_filter = filter.clone();
+            effective_filter.died_after_my_last_turn = None;
+            (&filtered, &effective_filter)
+        } else {
+            (grave, filter)
+        };
         collect_grave_gen_pool_cards(
             grave,
             filter,
@@ -656,11 +701,28 @@ impl Tracker {
         let self_base = skip_self.then(|| strip_set_prefix(card_id).to_string());
         let turn = self.cs.game.turn;
         let last_turn = (filter.played_last_turn == Some(true))
-            .then(|| last_played_turn_of(side == MatchSide::Me, turn, self.cs.game.my_turn))
+            .then(|| {
+                let observed = if side == MatchSide::Me {
+                    self.turn_history.my_completed
+                } else {
+                    self.turn_history.opp_completed
+                };
+                observed.or_else(|| {
+                    last_played_turn_of(side == MatchSide::Me, turn, self.cs.game.my_turn)
+                })
+            })
             .flatten();
         let mut ordered: Vec<CardData> = Vec::new();
         let mut seen: IndexMap<String, CardData> = IndexMap::new();
-        for play in &self.cs.play_timeline {
+        let timeline = if matches!(
+            filter.source,
+            Some(GenPoolSource::Cast | GenPoolSource::OppCast)
+        ) {
+            self.cs.play_timeline.casts()
+        } else {
+            &self.cs.play_timeline
+        };
+        for play in timeline {
             if play.side != side {
                 continue;
             }
@@ -670,7 +732,7 @@ impl Tracker {
             if filter.played_last_turn == Some(true) && last_turn != Some(play.turn) {
                 continue;
             }
-            let Some(c) = self.cards.get(&play.card_id) else {
+            let Some(c) = self.cards.get_by_alias(&play.card_id) else {
                 continue;
             };
             if !zone_matches_gen_pool(c, &rest, klass) {
@@ -695,7 +757,11 @@ impl Tracker {
     }
 
     fn lookup_lite(&self) -> impl Fn(&str) -> Option<CardLiteVM> + '_ {
-        move |id: &str| self.cards.get(id).map(crate::cards_db::CardData::to_lite)
+        move |id: &str| {
+            self.cards
+                .get_by_alias(id)
+                .map(crate::cards_db::CardData::to_lite)
+        }
     }
 
     /// TS `tessOracle`：重放本局我方打出的其他职业牌。职业未知则整块隐藏。
@@ -766,6 +832,8 @@ fn pool_source_of(source: GenPoolSource) -> PoolSource {
         GenPoolSource::OppDeck => PoolSource::OppDeck,
         GenPoolSource::OppClass => PoolSource::OppClass,
         GenPoolSource::Played => PoolSource::Played,
+        GenPoolSource::Cast => PoolSource::Cast,
+        GenPoolSource::OppCast => PoolSource::OppCast,
         GenPoolSource::OppPlayed => PoolSource::OppPlayed,
         GenPoolSource::Discarded => PoolSource::Discarded,
     }
