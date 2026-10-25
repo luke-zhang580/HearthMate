@@ -21,12 +21,22 @@
 name: CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full commit SHA expected on the selected ref
+        required: true
+        type: string
   push:
     branches: ['**']
+    tags: ['candidate/**']
   pull_request:
 
 permissions:
   contents: read
+
+env:
+  HM_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
 
 concurrency:
   # PR 运行的 github.ref 是 refs/pull/N/merge，与分支 push 的 refs/heads/X 不同，两者不会互相取消。
@@ -46,6 +56,12 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
+      - name: Candidate identity regression checks
+        shell: bash
+        run: bash scripts/check-candidate.Tests.sh
       # 工具链按 rust-toolchain.toml 装并加 wasm32 目标；trunk 钉 0.21.14（Trunk.toml 的 trunk-version >=0.21.14
       # 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存，命中即跳过源码编译。
       # wasm-bindgen-cli 0.2.128（按 crates/hm-ui/Cargo.lock）与 binaryen version_123（Trunk.toml，debug 档不用）

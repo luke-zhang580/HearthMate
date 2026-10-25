@@ -1,8 +1,8 @@
 # cargo-deny 配置（r15 用户裁定 U6：CI 用 cargo deny 替代 `npm audit`）。
 #
 # 四项检查全开：`cargo deny check advisories licenses bans sources`（外部审阅 R10 补上 bans / sources）。跑在
-# .github/workflows/windows-verify.yml 的 deps-audit 作业：每周 / 发版 tag / 手动之外，push 与 PR 到 feat/rust-rewrite
-# 也跑（R10）。根工作区、crates/hm-ui、crates/hm-browser（后两个是独立工作区）三份 Cargo.lock 各跑一遍，后两份用
+# .github/workflows/windows-verify.yml 的 deps-audit 作业：每周 / 发版 tag / 手动之外，push 与 PR 到 feat/rust-rewrite、
+# master，以及 candidate/<SHA> tag 也跑（R10、R25-02）。根工作区、crates/hm-ui、crates/hm-browser 三份 Cargo.lock 各跑一遍，后两份用
 # `--config deny.toml` 指回本文件。本地：`cargo install cargo-deny --locked` 后同样三条命令。
 # cargo-deny 是 CI 里装的工具，不是 crate 依赖，不进任何 Cargo.lock。
 

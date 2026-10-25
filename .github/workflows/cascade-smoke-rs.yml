@@ -13,7 +13,7 @@
 #   · cascade-smoke-rs —— 下面说的真 Chrome 冒烟。冒烟前用 hm-app 的 ignored 导出用例现生成设置页 schema
 #     （HM_SMOKE_SETTINGS_SCHEMA），设置页四条不因缺夹具记 SKIP（M8）。
 # 本工作流按路径触发：发版提交改 crates/hm-app/tauri.conf.json 的版本号，落在触发路径里，tag 指向的提交自然跑过；
-# 不改这些路径的提交上没有这两项检查（ci-gate 会报「这个提交上没有这项检查」，同 rust.yml 对纯文档提交）。
+# 不改这些路径的提交可推 candidate/<完整 SHA> 标签补验同一提交，或通过手动入口指定候选 SHA。
 #
 # 转必过（2026-10-10 用户裁定，不等原定的「CI 上连续 3 次与 JS 版逐条对拍」；审阅登记 NEW-GW-01：删锁后的替代覆盖
 # 原先只在编排者本地门禁硬性，CI 上冒烟红了不拦）：作业与步骤都不设 continue-on-error，任何一步红作业就红，
@@ -49,9 +49,16 @@
 name: Cascade smoke (Rust)
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full commit SHA expected on the selected ref
+        required: true
+        type: string
   push:
     branches: ['**']
+    # 标签 push 不受 paths 限制；candidate/<SHA> 只验证候选，不触发 v* 发布。
+    tags: ['candidate/**']
     paths:
       - 'src/renderer/**'
       - 'locales/**'
@@ -108,6 +115,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  HM_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
 
@@ -123,6 +131,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
@@ -150,6 +161,9 @@ jobs:
     # 必过（2026-10-10 用户裁定，见头注释）：作业与步骤都不设 continue-on-error
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
       - name: Read pinned toolchain
         id: toolchain
         shell: bash

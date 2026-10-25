@@ -305,7 +305,7 @@ fn package_job_size_gate_compares_with_previous_release_head() {
         .expect("package 作业没有 checkout");
     must(
         checkout,
-        r"\n\s+fetch-depth:\s*0\n",
+        r"(?m)^\s+fetch-depth:\s*0$",
         "package 作业要 fetch-depth: 0（--base 要历史）",
     );
     let resolve = steps
@@ -446,6 +446,51 @@ fn release_ci_gate_lists_every_gate_workflow_job() {
             );
         }
     }
+}
+
+/// 文档提交也必须有补验入口，每个必需作业的检出都绑定 GitHub 记检查结果的提交。
+#[test]
+fn candidate_validation_reaches_all_required_gates_and_checks_checkout_identity() {
+    for rel in CI_GATE_WORKFLOWS {
+        let workflow = read_raw(rel);
+        let on = workflow.split("\npermissions:").next().unwrap();
+        must(on, r"(?m)^  workflow_dispatch:", "保留手动候选验证入口");
+        must(on, r"(?m)^      candidate_sha:", "手动入口要求显式候选 SHA");
+        must(
+            on,
+            r"(?m)^    tags: \['candidate/\*\*'\]$",
+            "标签入口不受路径过滤影响",
+        );
+        for (id, job) in job_blocks(&workflow) {
+            let steps = step_blocks(&job);
+            let checkout = steps
+                .iter()
+                .position(|s| s.contains("uses: actions/checkout@"))
+                .unwrap_or_else(|| panic!("{rel} {id} 缺检出"));
+            let guard = steps
+                .iter()
+                .position(|s| s.contains("run: bash scripts/check-candidate.sh"))
+                .unwrap_or_else(|| panic!("{rel} {id} 缺候选身份检查"));
+            assert_eq!(guard, checkout + 1, "{rel} {id} 必须在检出后立即核验 SHA");
+        }
+    }
+    let audit = read_raw(".github/workflows/windows-verify.yml");
+    must(
+        &audit,
+        r"tags: \['v\*', 'candidate/\*\*'\]",
+        "候选也执行依赖审计",
+    );
+    must(
+        &audit,
+        r"branches: \['feat/rust-rewrite', 'master'\]",
+        "合入默认分支后继续审计",
+    );
+    let release = read_raw(RELEASE_YML);
+    must_not(
+        release.split("\npermissions:").next().unwrap(),
+        r"tags:.*candidate",
+        "候选标签不能发布",
+    );
 }
 
 /// ciWorkflows「NEW-GW-01：Rust 版真层叠冒烟必过——钉 Chrome for Testing（sha256 校验），红了照样出摘要与 artifact」。

@@ -17,11 +17,19 @@
 name: Rust
 
 on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full commit SHA expected on the selected ref
+        required: true
+        type: string
   # EN-03：原来的 paths 白名单漏掉金标、data/rules、卡库快照、locales、src/**（Rust 测试读 TS 源码做
   # 跨语言自锁）与前端构建链，跨语言锁在 CI 形同虚设、纯前端改动也不重出安装包。改成反向排除：
   # 只有纯文档 / 归档 / 另两份工作流的改动不触发，其余一律跑。
   push:
     branches: ['**']
+    # 标签 push 不受 paths-ignore 限制，可补验纯文档候选，也无需工作流先进入默认分支。
+    tags: ['candidate/**']
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
@@ -47,6 +55,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  HM_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
   CARGO_TERM_COLOR: always
   # CI 上编译信息没人看栈，关掉省时间与缓存体积
   CARGO_INCREMENTAL: '0'
@@ -67,6 +76,9 @@ jobs:
         with:
           # 要 PR base 的对象与完整历史（push 审全部历史），浅克隆拿不到
           fetch-depth: 0
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
       # 工具链按 rust-toolchain.toml 装（不要 wasm32 / 额外组件）；rust-cache 只缓存 xtask 及其依赖。
       - name: Read pinned toolchain
         id: toolchain
@@ -119,6 +131,9 @@ jobs:
             /opt/hostedtoolcache/CodeQL /usr/share/swift
           df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
       # hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/tauri，
       # `tauri::generate_context!` 在**编译期**就要求该目录存在——所以 Rust 作业
       # 也得先把前端产物生出来（见下面的构建链）。
@@ -282,6 +297,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
@@ -343,6 +361,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
       # 预检本身不能依赖 Rust / MSVC 已可编译；缺工具与错误工具链路径用独立探针回归。
       - name: Windows doctor regression checks
         shell: pwsh
@@ -414,6 +435,9 @@ jobs:
           # R13-X7：hm-ui 体积门禁带 --base（上一放行头），要放行分支的历史（merge-base）与基线提交里的预算文件
           #（git show），浅克隆拿不到。仓库打包约 32 MB，全量检出多几秒
           fetch-depth: 0
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
       # R13-X7：hm-ui 体积门禁的 --base = 上一放行头，即放行分支 feat/rust-rewrite 上、本次改动之前的那个头：
       # - 推放行分支本身：推送前的分支头（github.event.before；强推后不在引用上时按 SHA 补取一次）；
       # - 其余（PR、推 int/* / wp* 等分支，以及首推 / 取不到 before）：本提交与 origin/feat/rust-rewrite 的 merge-base
@@ -560,6 +584,21 @@ jobs:
           Write-Host ("PDB：{0}，{1:N1} MiB（{2} 字节）" -f $pdb, ($len / 1MB), $len)
       # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）。
       # 放在装包 smoke 之前：smoke 红了也留得下安装包供下载复现。
+      - name: Record installer identities
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installers = @(Get-ChildItem target/release/bundle/msi/*.msi, target/release/bundle/nsis/*.exe)
+          if ($installers.Count -eq 0) { throw '没有可记录的安装包' }
+          $receipt = [ordered]@{
+            commit = (git rev-parse HEAD)
+            runId = $env:GITHUB_RUN_ID
+            runAttempt = $env:GITHUB_RUN_ATTEMPT
+            installers = @($installers | ForEach-Object {
+              [ordered]@{ name = $_.Name; bytes = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+            })
+          }
+          $receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath target/release/bundle/installers-manifest.json -Encoding utf8
       - name: Upload installers
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -567,6 +606,7 @@ jobs:
           path: |
             target/release/bundle/msi/*.msi
             target/release/bundle/nsis/*.exe
+            target/release/bundle/installers-manifest.json
           if-no-files-found: error
           retention-days: 14
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
@@ -592,8 +632,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           if (-not $setup) { throw 'target/release/bundle/nsis 下找不到 *-setup.exe' }
+          $receipt = Get-Content -LiteralPath target/release/bundle/installers-manifest.json -Raw | ConvertFrom-Json
+          $identity = @($receipt.installers | Where-Object name -eq $setup.Name)
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($receipt.commit -ne $env:GITHUB_SHA -or $identity.Count -ne 1 -or $identity[0].sha256 -ne $hash) {
+            throw '待安装文件与候选安装包收据不一致'
+          }
+          "Installed smoke input: $($setup.Name), SHA-256: $hash, commit: $($receipt.commit)" >> $env:GITHUB_STEP_SUMMARY
           Write-Host "安装 $($setup.Name)（/CURRENTUSER /S）"
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/CURRENTUSER', '/S' -PassThru -Wait
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/CURRENTUSER', '/S' -WindowStyle Hidden -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "安装器退出码 $($p.ExitCode)" }
           $conf = Get-Content -Raw crates/hm-app/tauri.conf.json | ConvertFrom-Json
           $product = $conf.productName

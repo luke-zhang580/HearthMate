@@ -603,7 +603,7 @@ fn deny_toml_follows_the_license_policy() {
         );
     }
     assert!(workflow.contains("tool: cargo-deny"));
-    assert!(workflow.contains("branches: ['feat/rust-rewrite']"));
+    assert!(workflow.contains("branches: ['feat/rust-rewrite', 'master']"));
 }
 
 // ── A10 守卫（r15 第二轮 G）：源码文本锁必须登记白名单 ─────────────────────────────────────────────

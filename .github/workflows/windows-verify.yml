@@ -18,9 +18,9 @@
 #   · push tags v* —— 发版前必须绿
 # 单次约 15–25 分钟真实时长（×2 计费），每周一次约合 120–200 分钟/月，在 2000 分钟额度内。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
-# 例外（外部审阅 R10，r15 k2-ci-b）：push / PR 到 feat/rust-rewrite 也触发，但只跑 ubuntu 上的 deps-audit
+# 例外（外部审阅 R10，R25-02 扩面）：push / PR 到 feat/rust-rewrite 或 master，以及 candidate/<SHA> 标签也触发，但只跑 ubuntu 上的 deps-audit
 #（cargo deny，1x 计费、约 1–2 分钟）；Windows 的 test 作业用作业级 if 只认上面三种事件，分支 push / PR 时跳过、
-# 不花 2 倍计费。定时任务只跑默认分支（master），feat/rust-rewrite 的依赖审计全靠这里的 push / PR。
+# 不花 2 倍计费。定时任务只跑默认分支（master），分支和候选验证由 push / PR 补齐。
 #
 # 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：r15-ci-steps 并存期的 JS 工具链安装、JS 依赖审计（U6 已由 deps-audit
 # 作业接替）、TS 单测与每个「(xtask)」步骤正上方的 JS 步骤一并删除，xtask 步骤留下、步骤名去掉「(xtask)」；test 作业
@@ -36,11 +36,11 @@ on:
     # 每周一 04:17 UTC。错开整点，避开 GitHub 的排队高峰。
     - cron: '17 4 * * 1'
   push:
-    tags: ['v*']
-    # R10：只为 deps-audit（见头注释）。tag 不受 branches 影响，照旧触发全部作业
-    branches: ['feat/rust-rewrite']
+    tags: ['v*', 'candidate/**']
+    # R10：分支与 candidate 标签只跑 deps-audit；v* tag 保留全部作业。
+    branches: ['feat/rust-rewrite', 'master']
   pull_request:
-    branches: ['feat/rust-rewrite']
+    branches: ['feat/rust-rewrite', 'master']
 
 permissions:
   contents: read
@@ -125,6 +125,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        if: startsWith(github.ref, 'refs/tags/candidate/')
+        shell: bash
+        run: bash scripts/check-candidate.sh
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
