@@ -64,7 +64,8 @@ use hm_core::prev_settings::{
 };
 use hm_core::settings_ui::*;
 use hm_core::skin::{
-    SkinFrameVM, SkinHostsVM, SkinIssueCode, SkinIssueParam, SkinIssueVM, SkinTone, SkinVM,
+    SkinFrameVM, SkinHostsVM, SkinIssueCode, SkinIssueParam, SkinIssueVM, SkinSettings, SkinTone,
+    SkinVM,
 };
 use hm_core::types::*;
 use ts_rs::TS;
@@ -371,6 +372,7 @@ fn modules() -> Vec<Module> {
                 SkinSemanticScheme,
                 // w3-host-skin（WASM 批 3，M-08）：宿主出的皮肤 VM（AppState.skin 低频分片）
                 SkinTone,
+                SkinSettings,
                 SkinVM,
                 SkinHostsVM,
                 SkinFrameVM,

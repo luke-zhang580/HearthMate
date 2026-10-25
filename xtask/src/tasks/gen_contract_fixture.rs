@@ -1020,6 +1020,8 @@ const STATE_TEMPLATE: &str = r##"{
     "hand": [
       {
         "turn": 3,
+        "entityId": 42,
+        "openingCoin": false,
         "origin": "drawn",
         "pos": 2,
         "cardId": "CS2_029",

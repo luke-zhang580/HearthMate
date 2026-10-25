@@ -1015,8 +1015,8 @@ const ROW_STATES: [(&str, &str, &str); 7] = [
     ("overlay", ".row.known", ".row"),
     ("overlay", ".row.unknown", ".row"),
     ("overlay", ".row.depleted", ".row"),
-    ("main", ".deck-row.unknown", ".deck-row"),
-    ("main", ".deck-row.depleted", ".deck-row"),
+    ("main", ".deck-row.unknown", ".hm-cardrow"),
+    ("main", ".deck-row.depleted", ".hm-cardrow"),
     ("main", ".hm-cardrow.depleted", ".hm-cardrow"),
 ];
 
@@ -1046,16 +1046,23 @@ fn light_tile_failures(
     for (preset, vars) in light_vars(skin_host) {
         let unders = underlays(&vars);
         for (_, cls, base) in ROW_STATES.iter().filter(|(h, _, _)| *h == host) {
+            // 主窗实际根节点同时挂 deck-row 与 hm-cardrow；变体规则之后回落到共享状态规则。
+            let shared_cls = cls.replace(".deck-row", ".hm-cardrow");
             let color_tiers = [
                 format!("{LIGHT} {cls} .name > span"),
                 format!("{cls} .name > span"),
                 format!("{LIGHT} {cls} .name"),
                 format!("{cls} .name"),
+                format!("{LIGHT} {shared_cls} .name > span"),
+                format!("{shared_cls} .name > span"),
+                format!("{LIGHT} {shared_cls} .name"),
+                format!("{shared_cls} .name"),
             ];
             let color = cascade_text(rules, &color_tiers, "color")
                 .unwrap_or_else(|| panic!("{host}：取不到 {cls} 的卡名字色，扫描不作数"));
             let backing_tiers = [
                 format!("{LIGHT} {cls} .name > span"),
+                format!("{LIGHT} {shared_cls} .name > span"),
                 format!("{LIGHT} {base} .name > span"),
             ];
             let backing = cascade_text(rules, &backing_tiers, "background")
