@@ -91,7 +91,7 @@ fn decklib_item_grows_with_content_when_expanded() {
 /// layoutLocks「浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏」
 #[test]
 fn light_skin_tile_rows_all_have_name_backing() {
-    // 卡牌行基组两窗共用（主窗 .hm-cardrow / .deck-row 也吃它），留在 tokens.css
+    // 卡牌行基组两窗共用；主窗 deck-row 同时挂 hm-cardrow，共享它的底片规则。
     let tokens = read(TOKENS);
     // 卡牌行基组：全表唯一同时写这两条的块
     let base = rule_with(
@@ -109,12 +109,14 @@ fn light_skin_tile_rows_all_have_name_backing() {
     );
     let light =
         rule_with(&tokens, &["background: var(--hm-tile-text-bg)"]).expect("找不到浅色底片规则");
-    // .deck-row 只定义了自定义属性，但实测计算色同样是白字（主窗卡组页 / 竞技场参考列表），所以它也必须在名单里
-    let missing: Vec<&str> = base
+    // 按实际基础类校验；主窗底色与独立面板的面色都可能为浅色，两种入口均需覆盖。
+    let missing: Vec<String> = base
         .iter()
-        .map(String::as_str)
-        .chain([".deck-row"])
-        .filter(|k| !light.contains(&format!("html[data-base='light'] {k} .name > span")))
+        .flat_map(|k| {
+            ["data-base", "data-tile-tone"]
+                .map(|attr| format!("html[{attr}='light'] {k} .name > span"))
+        })
+        .filter(|selector| !light.contains(selector))
         .collect();
     assert!(
         missing.is_empty(),

@@ -125,7 +125,7 @@ fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<Option<DeckAnalysis>>(None);
 
     // 复用这条回包对拍，覆盖 schema 全部控件及嵌套子树；不让默认空 rows 掩盖旧解码回流。
-    let button = json!({"id":"browse","labelKey":"browse","icon":"i-open","variant":"ghost"});
+    let button = json!({"id":"browse","labelKey":"browse","icon":"i-folder","variant":"ghost"});
     let mut schema = json!({
         "groups":[{"group":"appearance","labelKey":"appearance","icon":"i-palette"}],
         "rows":[{
