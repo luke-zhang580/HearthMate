@@ -8,7 +8,7 @@ use hm_contract::types::{
     BgPlaceHeadlineVM, MatchBgOnlyMetricsVM, MatchBgRatingSeriesVM, MatchMonthBarVM,
     MatchMonthTrendVM, MatchRankPointVM, MatchRankSeriesVM, MatchRatingCurveVM, MatchRatingPointVM,
     MatchRatingStatsVM, MatchShareBgHeroVM, MatchShareCardVM, MatchSummaryFacets, MulliganCardStat,
-    MulliganGroupStat, MulliganSummary, TrendTickVM, WlBarRowVM,
+    MulliganGroupStat, MulliganSummary, SessionRecapVM, StreakVM, TrendTickVM, WlBarRowVM,
 };
 use serde_json::{Error, Value};
 
@@ -25,7 +25,7 @@ pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
         facets: f.req_with("facets", facets)?,
         first_ts: f.opt("firstTs")?,
         last_ts: f.opt("lastTs")?,
-        streak: f.opt("streak")?,
+        streak: f.opt_with("streak", streak)?,
         bg: f.req("bg")?,
         bg_duo: f.opt("bgDuo")?,
         scope: f.opt("scope")?,
@@ -40,6 +40,37 @@ pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
         bg_stats: f.opt_with("bgStats", bg_stats)?,
     };
     Ok(out)
+}
+
+/// 今日会话与战绩摘要共用连胜读取器；单人 / Duo 的样本、名次墙和分差保持独立。
+pub(super) fn session_recap(v: &Value) -> Result<SessionRecapVM, Error> {
+    let f = Fields::of(v, "SessionRecapVM")?;
+    Ok(SessionRecapVM {
+        wins: f.req("wins")?,
+        losses: f.req("losses")?,
+        tied: f.req("tied")?,
+        streak: f.opt_with("streak", streak)?,
+        bg_games: f.req("bgGames")?,
+        bg_avg_place: f.opt("bgAvgPlace")?,
+        bg_places: f.opt("bgPlaces")?,
+        bg_top1: f.opt("bgTop1")?,
+        bg_top4: f.opt("bgTop4")?,
+        bg_rating_delta: f.opt("bgRatingDelta")?,
+        bg_duo_games: f.opt("bgDuoGames")?,
+        bg_duo_avg_place: f.opt("bgDuoAvgPlace")?,
+        bg_duo_top1: f.opt("bgDuoTop1")?,
+        bg_duo_top2: f.opt("bgDuoTop2")?,
+        bg_duo_rating_delta: f.opt("bgDuoRatingDelta")?,
+        bg_duo_places: f.opt("bgDuoPlaces")?,
+    })
+}
+
+fn streak(v: &Value) -> Result<StreakVM, Error> {
+    let f = Fields::of(v, "StreakVM")?;
+    Ok(StreakVM {
+        result: f.req("result")?,
+        count: f.req("count")?,
+    })
 }
 
 pub(super) fn wl_rows(v: &Value) -> Result<Vec<WlBarRowVM>, Error> {
@@ -383,6 +414,36 @@ mod tests {
             "barRows":{"byClass":[row("MAGE")],"vsClass":[row("WARRIOR")],
                 "byCoin":[row("play"),row("coin")],"byDuration":[row("short"),row("long")]},
             "bgStats":{"solo":bucket,"duo":bucket}})
+    }
+
+    #[test]
+    fn session_reader_keeps_streak_and_independent_solo_duo_buckets() {
+        for result in ["WON", "LOST"] {
+            let wire = json!({"wins":3,"losses":2,"tied":1,
+                "streak":{"result":result,"count":i64::MAX},
+                "bgGames":7,"bgAvgPlace":-0.0,"bgPlaces":[1,2,3,0,0,0,0,1],
+                "bgTop1":1,"bgTop4":6,"bgRatingDelta":i64::MIN,
+                "bgDuoGames":5,"bgDuoAvgPlace":2.125,"bgDuoTop1":2,"bgDuoTop2":3,
+                "bgDuoRatingDelta":i64::MAX,"bgDuoPlaces":[2,1,0,2]});
+            let decoded = session_recap(&wire).unwrap();
+            assert_eq!(
+                decoded.bg_avg_place.unwrap().to_bits(),
+                (-0.0_f64).to_bits()
+            );
+            assert_eq!(decoded.bg_duo_avg_place, Some(2.125));
+            assert_eq!(decoded.bg_rating_delta, Some(i64::MIN));
+            assert_eq!(decoded.bg_duo_rating_delta, Some(i64::MAX));
+            assert_eq!(decoded.streak.as_ref().unwrap().count, i64::MAX);
+            let mut frame = crate::value_de::parity::sample();
+            frame["session"] = wire.clone();
+            assert_eq!(
+                super::super::main_frame::main_state(&frame)
+                    .unwrap()
+                    .session,
+                Some(decoded)
+            );
+            check_tree_with(wire, session_recap);
+        }
     }
 
     #[test]

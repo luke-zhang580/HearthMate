@@ -27,7 +27,7 @@ pub(crate) fn main_state(v: &Value) -> Result<MainState, Error> {
         deck: f.opt_with("deck", deck)?,
         opp: f.req_with("opp", main_opp)?,
         game: f.req_with("game", main_game)?,
-        session: f.opt("session")?,
+        session: f.opt_with("session", super::match_summary::session_recap)?,
         cloud: f.opt("cloud")?,
         status: f.opt_with("status", status)?,
         skin: f.opt_with("skin", super::skin::skin_frame)?,

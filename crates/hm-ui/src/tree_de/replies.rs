@@ -1,7 +1,7 @@
 //! 大型 IPC 对象直接读字段，避免为已有 Value 树再生成一套多字段 Visitor。
 
 use crate::app::MainArenaRun;
-use hm_contract::ipc::{ArchetypeRefreshReport, ArenaRefCard, ArenaRunSideboardRow};
+use hm_contract::ipc::{ArenaRefCard, ArenaRunSideboardRow};
 use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
@@ -35,26 +35,6 @@ pub(super) fn saved_deck(v: &Value) -> Result<hm_contract::types::SavedDeck, Err
         }
     }
     Ok(deck)
-}
-
-pub(crate) fn archetype_report(v: &Value) -> Result<ArchetypeRefreshReport, Error> {
-    let f = Fields::of(v, "ArchetypeRefreshReport")?;
-    let out = ArchetypeRefreshReport {
-        ok: f.req("ok")?,
-        draft_id: f.req("draftId")?,
-        generated_at: f.req("generatedAt")?,
-        source: f.req("source")?,
-        slice: f.req("slice")?,
-        base_patch: f.opt("basePatch")?,
-        upstream_patch: f.opt("upstreamPatch")?,
-        local_count: f.req("localCount")?,
-        cloud_count: f.req("cloudCount")?,
-        report: f.req("report")?,
-        additions: f.req("additions")?,
-        skipped: f.req("skipped")?,
-        detail_failures: f.req("detailFailures")?,
-    };
-    Ok(out)
 }
 
 pub(crate) fn arena_runs(v: &Value) -> Result<Vec<MainArenaRun>, Error> {

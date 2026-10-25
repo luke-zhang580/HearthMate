@@ -1,6 +1,7 @@
 //! 为体积较大的整帧结构在 Value 树上按字段解码；字段值沿用 ObjDe。
 //! 战绩页使用独立薄行契约，不再加载 MatchRecord 及其 flatten 解码树。
 
+mod archetypes;
 mod cards;
 mod combat;
 mod deck_cache;
@@ -12,6 +13,7 @@ mod settings_schema;
 mod skin;
 mod status;
 
+pub(crate) use archetypes::archetype_report;
 pub(crate) use cards::{card_detail, card_lite};
 pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
 pub(crate) use main_frame::main_state;
@@ -19,7 +21,7 @@ pub(crate) use match_summary::{archive_summary, match_summary};
 pub(crate) use overlay_frame::overlay_state;
 #[cfg(test)]
 pub(crate) use replies::arena_run;
-pub(crate) use replies::{archetype_report, arena_runs, saved_decks};
+pub(crate) use replies::{arena_runs, saved_decks};
 pub(crate) use settings_schema::settings_schema;
 pub(crate) use skin::{ipc_applied, restore_settings, skin_draft, skin_import};
 
