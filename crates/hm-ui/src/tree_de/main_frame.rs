@@ -7,9 +7,10 @@ use hm_contract::types::StatusPageVM;
 use serde_json::{Error, Value};
 
 use crate::app::{
-    MainCardsDb, MainDeck, MainGame, MainHs, MainOpp, MainSettings, MainState, MainStatus,
+    MainCard, MainCardsDb, MainDeck, MainGame, MainHs, MainOpp, MainSettings, MainSideboard,
+    MainState, MainStatus,
 };
-use crate::value_de::Fields;
+use crate::value_de::{seq_with, Fields};
 
 /// 主窗整帧（同 `MainState` 的 derive；`settings_json` 是 `#[serde(skip)]`，取缺省值，交付时由 `keep_raw` 填）。
 pub(crate) fn main_state(v: &Value) -> Result<MainState, Error> {
@@ -42,13 +43,39 @@ fn deck(v: &Value) -> Result<MainDeck, Error> {
         code: f.opt("code")?,
         total_remaining: f.req("totalRemaining")?,
         hand_size: f.req("handSize")?,
-        cards: f.req("cards")?,
+        cards: f.req_with("cards", main_cards)?,
         created_cards: f.req("createdCards")?,
         unknown_count: f.req("unknownCount")?,
-        sideboards: f.req("sideboards")?,
+        sideboards: f.req_with("sideboards", |v| seq_with(v, main_sideboard))?,
         record: f.opt("record")?,
     };
     Ok(out)
+}
+
+fn main_cards(v: &Value) -> Result<Vec<MainCard>, Error> {
+    seq_with(v, main_card)
+}
+
+fn main_card(v: &Value) -> Result<MainCard, Error> {
+    let f = Fields::of(v, "MainCard")?;
+    Ok(MainCard {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        rarity: f.opt("rarity")?,
+        initial: f.req("initial")?,
+        remaining: f.req("remaining")?,
+        premium: f.opt("premium")?,
+    })
+}
+
+fn main_sideboard(v: &Value) -> Result<MainSideboard, Error> {
+    let f = Fields::of(v, "MainSideboard")?;
+    Ok(MainSideboard {
+        owner_card_id: f.req("ownerCardId")?,
+        owner_name: f.req("ownerName")?,
+        cards: f.req_with("cards", main_cards)?,
+    })
 }
 
 fn status(v: &Value) -> Result<MainStatus, Error> {
@@ -181,6 +208,24 @@ mod tests {
     /// hm-app 的完整出厂设置夹具（TS `defaultSettings('en-US')` 的产物）。
     const TS_DEFAULTS: &str =
         include_str!("../../../hm-app/tests/fixtures/ts-default-settings.json");
+
+    #[test]
+    fn main_deck_reader_preserves_counts_premium_and_sideboard_owners() {
+        let card = json!({"cardId":"A","name":"主牌","cost":3,"rarity":"EPIC",
+            "initial":2,"remaining":1,"premium":2});
+        let side = json!({"cardId":"B","name":"备牌","cost":0,"initial":1,
+            "remaining":0,"premium":i64::MAX});
+        let wire = json!({"name":"Deck","source":"manual","code":"AAE=",
+            "totalRemaining":1,"handSize":3,"cards":[card],"createdCards":[],
+            "unknownCount":0,"sideboards":[
+                {"ownerCardId":"OWNER_A","ownerName":"Owner A","cards":[side]},
+                {"ownerCardId":"OWNER_B","ownerName":"Owner B","cards":[]}]});
+        let decoded = deck(&wire).expect("主牌与备牌");
+        assert_eq!(decoded.cards[0].remaining, 1);
+        assert_eq!(decoded.sideboards[0].cards[0].premium, Some(i64::MAX));
+        assert_eq!(decoded.sideboards[1].owner_card_id, "OWNER_B");
+        crate::value_de::parity::check_tree_with(wire, deck);
+    }
 
     #[test]
     fn known_deck_card_preserves_source_position_and_text_contracts() {
