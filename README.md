@@ -209,28 +209,48 @@ HearthMate 与暴雪娱乐没有任何关联；卡牌数据、卡图、Firestone
 > `npm start` / `npm run dist` / electron-builder 打包链一并归档到分支 **`archive/electron-ts`**
 > （建于 `dab45be`，代码完整可查），主线上已删除。宿主与业务逻辑在 `crates/`，出包走 `cargo tauri build`。
 > 界面由 `crates/hm-ui`（Rust → WASM）出货：主窗 r13 起，悬浮层与独立面板 r15 起；TS 主窗、TS 悬浮层与全部 npm 物件
-> （`package.json`、node 脚本、TS 用例）已在 r15 删除，开发与出包只需 Rust 工具链。下面的命令是现状口径。
+> （`package.json`、node 脚本、TS 用例）已在 r15 删除，开发与出包使用 Rust、WASM 工具和原生平台构建依赖。下面的命令是现状口径。
 
 ### 快速开始
 
-开发/打包要求：Rust 工具链
-（[rustup](https://rustup.rs)，版本钉在 `rust-toolchain.toml`；Windows 上用 `x86_64-pc-windows-msvc` 目标）。r13 起主窗是 WASM
-（`crates/hm-ui`，见 [docs/rust/main-window-switch.md](docs/rust/main-window-switch.md)）：另需 `rustup target add wasm32-unknown-unknown`
-与 `cargo install trunk --version 0.21.14 --locked`（`crates/hm-ui/README.md`「工具链」）。正式安装包在 Windows
-上由 `cargo tauri build` 产出 msi / nsis；内存读取随 `hm-app` 一起编进主程序（`hm-memory` 作 lib），
+Windows 开发/打包需要 [Microsoft C++ Build Tools 与 WebView2](https://v2.tauri.app/start/prerequisites/#windows)。先打开已有的 **Developer PowerShell for VS**，使用 x64 工具环境；若没有这个入口，在 Visual Studio Installer 中安装或修复“使用 C++ 的桌面开发”，包含 MSVC x64/x86 工具与 Windows SDK。仅安装 Rust 或 VS Code 不会提供 `link.exe` 与 SDK 的 `rc.exe`。
+
+安装 [rustup](https://rustup.rs) 后，在仓库根目录运行以下命令。工具链版本读取 `rust-toolchain.toml`，本仓库固定使用 MSVC host；本地 `stable` 覆盖设置可能优先于仓库版本文件，因此同时设置本目录的精确版本覆盖。主窗与悬浮层还需 wasm32 target 和 trunk，打包需 tauri-cli（版本与 CI 一致）：
+
+```powershell
+$channel = (Select-String -Path rust-toolchain.toml -Pattern '^channel = "([^"]+)"').Matches.Groups[1].Value
+$toolchain = "$channel-x86_64-pc-windows-msvc"
+rustup toolchain install $toolchain --component rustfmt,clippy --target wasm32-unknown-unknown
+rustup override set $toolchain
+cargo install trunk --version 0.21.14 --locked
+cargo install tauri-cli --version 2.11.5 --locked
+./scripts/doctor.ps1
+```
+
+`doctor.ps1` 支持 PowerShell 5.1 / 7，先于 Cargo 编译执行。它禁止 rustup 自动安装，核对实际工具链、组件和 target、trunk、tauri-cli、GNU gzip，并执行最小 MSVC 链接与 SDK 资源编译探针；失败项给出处理命令，退出码为 1。它只写诊断与探针产物，默认在忽略目录 `target/doctor/`，可用 `-ReportPath` 改位置。报告记录 HEAD、脏工作区、源码与三份锁文件的 SHA-256、工具输出及退出码、已有前端产物时间与摘要；已有产物的来源保持“未验证”，不能据此宣称当前候选已通过构建。
+
+若 Windows PowerShell 的本机默认策略禁止运行脚本，可用 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ./scripts/doctor.ps1` 对这一次子进程设置策略，不修改系统或用户级策略；组织策略仍优先。
+
+体积门禁使用 GNU `gzip -9 -n`。Windows 可在 Git Bash 中运行；若希望从上述 PowerShell 执行全部验证，将 Git for Windows 的 `usr\bin` 追加到当前终端 PATH（例如 `$env:Path += ';C:\Program Files\Git\usr\bin'`，按实际安装位置调整），再运行预检。环境可用后按顺序构建：
+
+正式安装包在 Windows 上由 `cargo tauri build` 产出 msi / nsis；内存读取随 `hm-app` 一起编进主程序（`hm-memory` 作 lib），
 不再有单独的侧车 exe 要随包分发。外部工具用的 `HmReader.exe` 可在 Linux/macOS 开发机上交叉编译
 `x86_64-pc-windows-gnu`（需 mingw-w64，`rustup target add x86_64-pc-windows-gnu`），见下方 `cargo xtask build-sidecar`。
 
 ```powershell
-cargo xtask build-ui       # hm-ui（主窗包 + 悬浮层包，trunk + wasm32）→ crates/hm-ui/dist（release 档；--dev 为 debug 档）
+cargo build --locked -p xtask  # 先按锁文件编译本仓库工具
+cargo xtask build-ui --locked  # hm-ui 两包 → crates/hm-ui/dist（release 档；--dev 为 debug 档）
 cargo xtask stage-tauri    # 把 hm-ui 产物装配进 dist/tauri（tauri.conf.json 的 frontendDist）
 cargo xtask verify-production-build   # 生产构建自检（别名 verify-bundle）
+cargo xtask ui-size        # 使用既有预算核对 release 两包体积
 cargo tauri dev            # Tauri 壳开发模式（beforeDevCommand：build-ui --dev → stage-tauri → verify-bundle）
-cargo tauri build          # Tauri 壳打包（beforeBuildCommand 同上但为 release 档；Windows 上出 msi / nsis）
+cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked  # Windows 上出 msi / nsis
 ```
 
 `hm-app` 在**编译期**内嵌 `dist/tauri`：干净检出上先 `cargo xtask build-ui && cargo xtask stage-tauri` 再编 Rust；hm-ui 源码比装配产物新时，
 `cargo build` 会给出 `cargo:warning` 提示内嵌的是旧前端。
+
+验证候选时，先保存预检报告，再依次运行根工作区 `cargo test --locked --workspace --all-features`、`cargo test --locked --manifest-path crates/hm-ui/Cargo.toml`、`cargo test --locked --manifest-path crates/hm-browser/Cargo.toml` 和 `cargo xtask pre-push`，保留各命令退出码与日志。预检本身的无依赖回归入口是 `./scripts/doctor.Tests.ps1`，Windows CI 在安装 Rust 前运行它；模拟环境通过只证明诊断逻辑，不能代替本机编译与真实运行验收。
 
 Rust 工作区的其余脚本：
 

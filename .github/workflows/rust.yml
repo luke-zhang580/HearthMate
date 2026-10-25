@@ -343,6 +343,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 预检本身不能依赖 Rust / MSVC 已可编译；缺工具与错误工具链路径用独立探针回归。
+      - name: Windows doctor regression checks
+        shell: pwsh
+        run: ./scripts/doctor.Tests.ps1
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
