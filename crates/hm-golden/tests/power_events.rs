@@ -184,6 +184,7 @@ fn power_events_match_golden() {
     let mut failures: Vec<String> = Vec::new();
     let mut passed = 0usize;
     let bless = bless_requested();
+    let actuals_dir = std::env::var_os("HM_GOLDEN_ACTUALS_DIR").map(PathBuf::from);
     let mut rewritten: Vec<String> = Vec::new();
     for case in &cases {
         let got = replay(case).events;
@@ -199,7 +200,15 @@ fn power_events_match_golden() {
         let want = expected_events(case);
         match first_mismatch(&got, &want) {
             None => passed += 1,
-            Some(detail) => failures.push(format!("[{}] {detail}", case_name(case))),
+            Some(detail) => {
+                if let Some(root) = &actuals_dir {
+                    let dest = root.join(case_name(case));
+                    std::fs::create_dir_all(&dest).expect("创建金标差异诊断目录");
+                    std::fs::write(dest.join("events.jsonl"), events_text(&got))
+                        .expect("导出实际事件流");
+                }
+                failures.push(format!("[{}] {detail}", case_name(case)));
+            }
         }
     }
     if bless {

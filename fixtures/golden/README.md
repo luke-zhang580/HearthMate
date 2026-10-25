@@ -11,7 +11,7 @@ case，跑 hm-core / hm-data，与这里的 JSON 逐字节比对。
 
 ## 先审阅失败实际值
 
-设置 `HM_GOLDEN_ACTUALS_DIR` 为绝对输出路径后，`tracker_vm_matches_golden` 会把不符 case 的实际 VM 和战绩写到该目录。
+设置 `HM_GOLDEN_ACTUALS_DIR` 为绝对输出路径后，`tracker_vm_matches_golden` 会把不符 case 的实际 VM 和战绩写到该目录；`power_events_match_golden` 同样导出不符的 `events.jsonl`。
 测试仍按原金标判失败，不修改 `fixtures/golden`。适合先做逐路径审查，再决定修代码或按下文流程更新预期。
 
 ```powershell
