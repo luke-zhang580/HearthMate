@@ -231,7 +231,7 @@ cargo install tauri-cli --version 2.11.5 --locked
 
 若 Windows PowerShell 的本机默认策略禁止运行脚本，可用 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ./scripts/doctor.ps1` 对这一次子进程设置策略，不修改系统或用户级策略；组织策略仍优先。
 
-体积门禁使用 GNU `gzip -9 -n`。Windows 可在 Git Bash 中运行；若希望从上述 PowerShell 执行全部验证，将 Git for Windows 的 `usr\bin` 追加到当前终端 PATH（例如 `$env:Path += ';C:\Program Files\Git\usr\bin'`，按实际安装位置调整），再运行预检。环境可用后按顺序构建：
+体积门禁使用 GNU `gzip -9 -n`。Windows 可在 Git Bash 中运行；若希望从上述 PowerShell 执行全部验证，将 Git for Windows 的 `usr\bin` 追加到当前终端 PATH（例如 `$env:Path += ';C:\Program Files\Git\usr\bin'`，按实际安装位置调整），再运行预检。若终端预置了 `NO_COLOR=1`，trunk 0.21.14 会因布尔值解析拒绝启动；将当前进程改为 `$env:NO_COLOR = 'true'` 后再构建。环境可用后按顺序构建：
 
 正式安装包在 Windows 上由 `cargo tauri build` 产出 msi / nsis；内存读取随 `hm-app` 一起编进主程序（`hm-memory` 作 lib），
 不再有单独的侧车 exe 要随包分发。外部工具用的 `HmReader.exe` 可在 Linux/macOS 开发机上交叉编译

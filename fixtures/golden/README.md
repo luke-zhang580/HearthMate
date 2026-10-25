@@ -9,6 +9,17 @@ case，跑 hm-core / hm-data，与这里的 JSON 逐字节比对。
 下文「Power case 是怎么收集来的」「已消除的非确定性」「本次导出」描述的是初版 TS 导出，
 保留作来源说明。
 
+## 先审阅失败实际值
+
+设置 `HM_GOLDEN_ACTUALS_DIR` 为绝对输出路径后，`tracker_vm_matches_golden` 会把不符 case 的实际 VM 和战绩写到该目录。
+测试仍按原金标判失败，不修改 `fixtures/golden`。适合先做逐路径审查，再决定修代码或按下文流程更新预期。
+
+```powershell
+$env:HM_GOLDEN_ACTUALS_DIR = Join-Path (Get-Location) 'target/golden-actuals'
+cargo test --locked -p hm-golden --test tracker_vm tracker_vm_matches_golden
+Remove-Item Env:HM_GOLDEN_ACTUALS_DIR
+```
+
 ## 重写（bless）流程
 
 ```text
