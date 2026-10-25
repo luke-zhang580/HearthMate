@@ -1121,7 +1121,7 @@ pub fn resolve_arena_live_offer<T: Clone>(
     scene: Option<&str>,
     draft_mode: Option<&str>,
 ) -> Option<T> {
-    if !crate::arena::events::arena_offer_ui_drafting(draft_mode) {
+    if !hm_core::log::arena::arena_offer_ui_drafting(draft_mode) {
         return None;
     }
     if let Some(computed) = computed {
@@ -1145,7 +1145,7 @@ pub fn arena_draft_active(
     offer_cards_len: usize,
     draft_mode: Option<&str>,
 ) -> bool {
-    if !crate::arena::events::arena_offer_ui_drafting(draft_mode) {
+    if !hm_core::log::arena::arena_offer_ui_drafting(draft_mode) {
         return false;
     }
     scene == Some("DRAFT") || offer_cards_len > 0

@@ -314,21 +314,6 @@ pub(crate) fn write_json_atomic<T: serde::Serialize + ?Sized>(
     crate::fs::write_json_atomic(path, &value, None, crate::fs::AtomicWriteOptions::durable())
 }
 
-/// 原子写字节：转发 [`crate::fs::write_file_atomic`] 的**省 fsync 档**
-/// （[`AtomicWriteOptions::fast`](crate::fs::AtomicWriteOptions::fast)）。
-///
-/// 唯一调用方是卡图缓存：TS `cardArtCache.ts` 用的是不带 fsync 的 `fs.promises.writeFile`，
-/// 缓存可再生、写得频繁，只要 rename 的原子性（不留半张图），不要三次 fsync。
-///
-/// # Errors
-/// 建目录 / 写临时文件 / `rename` 失败。
-pub(crate) fn write_bytes_atomic(
-    path: &std::path::Path,
-    bytes: &[u8],
-) -> Result<(), crate::fs::FsError> {
-    crate::fs::write_file_atomic(path, bytes, crate::fs::AtomicWriteOptions::fast())
-}
-
 /* ───────────────────── src/shared/cardId.ts / archive/electron-ts:src/main/collate.ts ─────────────────────
 
    两组函数都已由 hm-core 落地（`hm_core::card_id` / `hm_core::collate`），本包在文件
@@ -376,7 +361,7 @@ mod tests {
     /// 「另记」：卡库的原子写转发 `crate::fs`——字节与共享实现逐字相同（紧凑 JSON），
     /// 覆盖旧文件、不留临时文件；父路径是文件时如实报错。
     #[test]
-    fn cards_atomic_writes_forward_to_shared_fs() {
+    fn cards_json_atomic_write_forwards_to_shared_fs() {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("sub").join("cards-zhCN-v6.json");
         let value = serde_json::json!({ "a": [1, 2.5, "中"], "b": null });
@@ -386,20 +371,12 @@ mod tests {
             std::fs::read(&file).expect("读回"),
             crate::fs::to_json_bytes(&value, None).expect("共享序列化")
         );
-        let art = dir.path().join("art").join("x.png");
-        write_bytes_atomic(&art, b"\x89PNG").expect("写字节");
-        assert_eq!(std::fs::read(&art).expect("读回"), b"\x89PNG");
-        for d in [
-            file.parent().expect("父目录"),
-            art.parent().expect("父目录"),
-        ] {
-            let leftovers: Vec<_> = std::fs::read_dir(d)
-                .expect("列目录")
-                .filter_map(Result::ok)
-                .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-                .collect();
-            assert!(leftovers.is_empty(), "不留临时文件：{leftovers:?}");
-        }
+        let leftovers: Vec<_> = std::fs::read_dir(file.parent().expect("父目录"))
+            .expect("列目录")
+            .map(|entry| entry.expect("目录项"))
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "不留临时文件：{leftovers:?}");
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, "x").expect("占位文件");
         let err = write_json_atomic(&blocker.join("f.json"), &value).expect_err("父路径是文件");

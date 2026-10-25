@@ -295,7 +295,10 @@ impl CardArtCache {
     }
 
     fn store(&mut self, file: &Path, bytes: &[u8]) {
-        if let Err(err) = crate::cards::write_bytes_atomic(file, bytes) {
+        // 缓存可再生，只需原子替换；直接依赖 fs，保持原来的省 fsync 档。
+        if let Err(err) =
+            crate::fs::write_file_atomic(file, bytes, crate::fs::AtomicWriteOptions::fast())
+        {
             // 写盘失败不影响本次显示（字节已在内存里返回给渲染层）
             self.last_error = Some(err.to_string());
             return;
@@ -453,6 +456,17 @@ mod tests {
         let hit = cache.get(&stub, &art).expect("hit");
         assert_eq!(hit.bytes, PNG);
         assert!(hit.file.exists(), "落盘");
+        assert_eq!(std::fs::read(&hit.file).expect("读回缓存"), PNG);
+        assert!(
+            std::fs::read_dir(cache.dir())
+                .expect("缓存目录")
+                .all(|entry| !entry
+                    .expect("目录项")
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")),
+            "原子写不留临时文件"
+        );
         assert!(cache.last_error.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
