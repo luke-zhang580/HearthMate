@@ -1676,7 +1676,7 @@ impl Tracker {
                 vm.uses = e.durability.map(|n| (n - e.damage.unwrap_or(0)).max(0));
             }
             // WASM 批 4 O-02：武器「攻/剩余耐久」、任务达成
-            crate::opp_panel::decorate_effect(&mut vm);
+            crate::game_view::decorate_effect(&mut vm);
             list.push(vm);
         }
         let sort = |list: &mut Vec<EffectVM>| {

@@ -187,7 +187,7 @@ pub fn grave_vm_from(
         ..GraveVM::default()
     };
     // WASM 批 4 O-02：张数合计、区头池徽章、阵亡行池标记
-    crate::opp_panel::decorate_grave(&mut vm);
+    crate::game_view::decorate_grave(&mut vm);
     Some(vm)
 }
 
@@ -281,7 +281,7 @@ pub fn board_vm_from(
             ..BoardMinionVM::default()
         };
         // WASM 批 4 O-02：关键词短标与身材文字
-        crate::opp_panel::decorate_board_minion(&mut vm);
+        crate::game_view::decorate_board_minion(&mut vm);
         if m.controller == my_player_id {
             mine.push(vm);
         } else {

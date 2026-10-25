@@ -330,7 +330,7 @@ impl Tracker {
                 .then(a.turn.cmp(&b.turn))
         });
         // WASM 批 4 O-02：来源 / 已知 / 久持 / 入手回合的宿主口径
-        crate::opp_panel::decorate_opp_hand(&mut hand);
+        crate::game_view::decorate_opp_hand(&mut hand);
 
         let mut deck: Vec<CardVM> = Vec::new();
         if self.cs.opp_deck_imported {

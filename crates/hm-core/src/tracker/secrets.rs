@@ -296,10 +296,10 @@ impl Tracker {
             })
             .collect();
         // WASM 批 4 O-02：仍可能的在前、已排除沉底（稳定，TS 渲染层再排一遍不换序），并给出「可能 x/y」的 x
-        crate::opp_panel::sort_secret_candidates(&mut candidates);
+        crate::game_view::sort_secret_candidates(&mut candidates);
         Some(SecretVM {
             count: self.cs.active_secrets.len() as i64,
-            possible_count: Some(crate::opp_panel::secret_possible_count(&candidates)),
+            possible_count: Some(crate::game_view::secret_possible_count(&candidates)),
             candidates,
             known: (!known.is_empty()).then_some(known),
         })

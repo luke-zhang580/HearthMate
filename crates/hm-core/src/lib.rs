@@ -139,6 +139,9 @@ pub mod game_type;
 /// 日志 TURN 与游戏回合的共用纯换算。
 pub mod game_turn;
 
+/// 对局快照字段的共用纯计算，不依赖宿主设置或面板。
+pub mod game_view;
+
 /// 天梯段位徽章 → 可读段位（`rankMedalParts`；WP-2C W3 从 `hm-data` 的 `matches::record` 下沉，`hm-domain` 状态页与
 /// `hm-data` 战绩摘要共用）。
 pub mod rank;
@@ -154,8 +157,8 @@ pub mod overlay_vm;
 /// （契约形状在 `hm_contract::overlay_stage`，这里重导出）。
 pub mod overlay_stage;
 
-/// 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径（WASM 批 4 O-02）：对局态 VM 的语义字段（tracker 组装时调）、
-/// 原型云端胜率与 `AppState.oppPanel`（宿主帧装配调）；契约形状在 `hm_contract::opp_panel`，这里重导出。
+/// 构筑对手面板的宿主投影：原型云端胜率、标题、区块显隐与预览（宿主帧装配调）。
+/// 契约形状在 `hm_contract::opp_panel`；对局快照字段计算定义在 [`game_view`]。
 pub mod opp_panel;
 
 /// 悬浮层构筑·卡组面板（WASM 批 4 O-01）：抽牌概率 / 「显示已抽」过滤 / 两向联动键 / meta 胜率多键回查与来源注记 /
