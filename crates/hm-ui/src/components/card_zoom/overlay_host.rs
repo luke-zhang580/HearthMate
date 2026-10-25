@@ -925,7 +925,7 @@ fn text_view(host: OverlayHost) -> impl IntoView {
     move || {
         let (title, body) = host
             .text
-            .with(|t| t.as_ref().map(|t| (t.title.clone(), t.body.clone())))?;
+            .with(|t| t.as_ref().map(|t| (t.title.clone(), t.body)))?;
         let head = (!title.is_empty()).then(|| view! { <div class="t">{title}</div> });
         let body = match body {
             // 在本宿主的 owner 下执行：rows 里 `use_context::<Tr>()` 取得到壳提供的取词句柄
