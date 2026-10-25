@@ -21,7 +21,7 @@ fn deck_stats(v: &Value) -> Result<MainDeckStats, Error> {
         total: f.req("total")?,
         rate: f.req("rate")?,
         by_name_count: f.req("byNameCount")?,
-        by_opp_rows: f.opt("byOppRows")?,
+        by_opp_rows: f.opt_with("byOppRows", super::match_summary::wl_rows)?,
         rate_tone: f.opt("rateTone")?,
         low_sample: f.opt("lowSample")?,
     })

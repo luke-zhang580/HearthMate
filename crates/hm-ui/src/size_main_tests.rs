@@ -103,6 +103,14 @@ fn real_of<T: Default + Serialize>() -> Option<Value> {
 #[test]
 fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<ClearMatchesReply>(real_of::<ClearMatchesReply>());
+    check_reply_with(
+        real_of::<hm_contract::ipc::ArchiveSummaryReply>(),
+        crate::tree_de::archive_summary,
+    );
+    check_reply_with(
+        real_of::<crate::app::MainMatchSummary>(),
+        crate::tree_de::match_summary,
+    );
     check_reply::<BackupDataReply>(real_of::<BackupDataReply>());
     check_reply_with(
         real_of::<RestorePrevSettingsReply>(),

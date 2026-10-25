@@ -6,7 +6,7 @@ use crate::app::MainMatchSummary as MatchSummary;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hm_contract::ipc::{ArchiveSummaryReply, IpcReply, MatchPageReply};
+use hm_contract::ipc::{IpcReply, MatchPageReply};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
@@ -597,8 +597,10 @@ fn refresh_archive(_ctx: AppCtx) {
         return;
     };
     spawn_local(async move {
-        let res =
-            reply(bridge::cmd_reply::<_, ArchiveSummaryReply>("get-archive-summary", &()).await);
+        let res = reply(
+            bridge::cmd_reply_with("get-archive-summary", &(), crate::tree_de::archive_summary)
+                .await,
+        );
         if book(|b| b.archive_seq) != seq {
             return;
         }

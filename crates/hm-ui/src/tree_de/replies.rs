@@ -1,7 +1,6 @@
 //! 大型 IPC 对象直接读字段，避免为已有 Value 树再生成一套多字段 Visitor。
 
 use crate::app::MainArenaRun;
-use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::ipc::ArchetypeRefreshReport;
 use serde_json::{Error, Value};
 
@@ -36,33 +35,6 @@ pub(super) fn saved_deck(v: &Value) -> Result<hm_contract::types::SavedDeck, Err
         }
     }
     Ok(deck)
-}
-
-pub(crate) fn match_summary(v: &Value) -> Result<MatchSummary, Error> {
-    let f = Fields::of(v, "MatchSummary")?;
-    let out = MatchSummary {
-        w: f.req("w")?,
-        l: f.req("l")?,
-        tied: f.req("tied")?,
-        total: f.req("total")?,
-        facets: f.req("facets")?,
-        first_ts: f.opt("firstTs")?,
-        last_ts: f.opt("lastTs")?,
-        streak: f.opt("streak")?,
-        bg: f.req("bg")?,
-        bg_duo: f.opt("bgDuo")?,
-        scope: f.opt("scope")?,
-        mulligan: f.opt("mulligan")?,
-        share_card: f.opt("shareCard")?,
-        rank_series: f.opt("rankSeries")?,
-        bg_rating_series: f.opt("bgRatingSeries")?,
-        month_trend: f.opt("monthTrend")?,
-        filter_options: f.opt("filterOptions")?,
-        bg_only_metrics: f.opt("bgOnlyMetrics")?,
-        bar_rows: f.opt("barRows")?,
-        bg_stats: f.opt("bgStats")?,
-    };
-    Ok(out)
 }
 
 pub(crate) fn archetype_report(v: &Value) -> Result<ArchetypeRefreshReport, Error> {
