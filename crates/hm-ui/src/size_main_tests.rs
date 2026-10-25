@@ -9,13 +9,13 @@
 //! 3. 两处 `String` 排序与竞技场高胜场排序改手写稳定插入排序，省掉各自一份 driftsort。
 
 use hm_contract::ipc::{
-    AboutInfo, BackupDataReply, ClearMatchesReply, DeckStatsReply, IpcReply, RecheckLogConfigReply,
+    AboutInfo, BackupDataReply, ClearMatchesReply, IpcReply, RecheckLogConfigReply,
     RotateHttpOverlayTokenReply, SetUiModeReply, SkinImportReply, SkinPickImageReply,
     SkinPresetListReply, SkinPresetRenameReply, SkinPresetSelectionReply,
 };
 use hm_contract::prev_settings::RestorePrevSettingsReply;
 use hm_contract::settings_ui::SettingsUiSchema;
-use hm_contract::types::{DeckAnalysis, StatusPageRowVM};
+use hm_contract::types::StatusPageRowVM;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -127,8 +127,14 @@ fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<RecheckLogConfigReply>(real_of::<RecheckLogConfigReply>());
     check_reply::<Option<String>>(Some(json!("http://127.0.0.1:17321/overlay?token=t")));
     check_reply::<()>(None);
-    check_reply::<DeckStatsReply>(None);
-    check_reply::<Option<DeckAnalysis>>(None);
+    check_reply_with(
+        real_of::<crate::app::MainDeckStatsBatchReply>(),
+        crate::tree_de::deck_stats_batch,
+    );
+    check_reply_with(
+        real_of::<crate::app::MainDeckAnalysis>(),
+        crate::tree_de::deck_analysis,
+    );
 
     // 复用这条回包对拍，覆盖 schema 全部控件及嵌套子树；不让默认空 rows 掩盖旧解码回流。
     let button = json!({"id":"browse","labelKey":"browse","icon":"i-folder","variant":"ghost"});

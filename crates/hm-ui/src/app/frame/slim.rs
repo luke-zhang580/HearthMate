@@ -22,6 +22,74 @@ use hm_contract::types::{
 };
 use serde::Deserialize;
 
+/// 卡组页与卡组库共用的统计缓存。分桶只读宿主展示行，原始桶、指纹和 scope 不进入缓存。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainDeckStats {
+    pub active_limit: i64,
+    pub w: i64,
+    pub l: i64,
+    pub total: i64,
+    pub rate: i64,
+    pub by_name_count: i64,
+    pub by_opp_rows: Option<Vec<hm_contract::types::WlBarRowVM>>,
+    pub rate_tone: Option<hm_contract::types::WrTone>,
+    pub low_sample: Option<bool>,
+}
+
+#[derive(Debug, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainDeckStatsBatchReply {
+    pub ok: bool,
+    pub stats: Vec<MainDeckStats>,
+}
+
+/// 分析缓存保留合计曲线、分布、尘、符文与未知牌提示；未展示的备牌区单列统计由宿主持有。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainDeckAnalysis {
+    pub curve: Vec<i64>,
+    pub types: hm_contract::types::DeckAnalysisTypes,
+    pub rarity: hm_contract::types::DeckAnalysisRarity,
+    pub dust: i64,
+    pub runes: hm_contract::types::DeckRunes,
+    pub unknown_cards: Option<i64>,
+}
+
+#[cfg(test)]
+impl From<hm_contract::ipc::DeckStats> for MainDeckStats {
+    fn from(s: hm_contract::ipc::DeckStats) -> Self {
+        Self {
+            active_limit: s.active_limit,
+            w: s.w,
+            l: s.l,
+            total: s.total,
+            rate: s.rate,
+            by_name_count: s.by_name_count,
+            by_opp_rows: s.by_opp_rows,
+            rate_tone: s.rate_tone,
+            low_sample: s.low_sample,
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<hm_contract::types::DeckAnalysis> for MainDeckAnalysis {
+    fn from(a: hm_contract::types::DeckAnalysis) -> Self {
+        Self {
+            curve: a.curve,
+            types: a.types,
+            rarity: a.rarity,
+            dust: a.dust,
+            runes: a.runes,
+            unknown_cards: a.unknown_cards,
+        }
+    }
+}
+
 /// 竞技场列表只保留显示字段；轮次归并键、原始牌集和卡组码仍由宿主持有。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]

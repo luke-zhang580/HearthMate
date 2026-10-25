@@ -3,6 +3,7 @@
 
 mod cards;
 mod combat;
+mod deck_cache;
 mod main_frame;
 mod overlay_frame;
 mod replies;
@@ -10,6 +11,7 @@ mod settings_schema;
 mod skin;
 
 pub(crate) use cards::{card_detail, card_lite};
+pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
 pub(crate) use main_frame::main_state;
 pub(crate) use overlay_frame::overlay_state;
 #[cfg(test)]

@@ -11,11 +11,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use hm_contract::ipc::DeckStats;
 use hm_contract::types::{
     DeckAnalysisRarity, DeckAnalysisTypes, DeckRunes, MetaDeckVM, MetaDecksVM, SavedDeck,
 };
 
+use crate::app::MainDeckStats as DeckStats;
 use crate::i18n::Tr;
 use crate::pages::{t_enum, to_fixed, tone_shape, wire_str};
 
@@ -747,15 +747,11 @@ mod tests {
 
     fn stats(w: i64, l: i64, rate: i64) -> DeckStats {
         DeckStats {
-            scope: "active".to_owned(),
             active_limit: 2000,
-            list_key: "k".to_owned(),
             w,
             l,
-            tied: 0,
             total: w + l,
             rate,
-            by_opp: Default::default(),
             by_name_count: 0,
             by_opp_rows: None,
             rate_tone: None,

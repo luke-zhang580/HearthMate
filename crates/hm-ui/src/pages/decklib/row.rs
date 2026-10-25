@@ -10,7 +10,7 @@
 //! 分析面板 / 编辑表单各自订阅，只重画变了的那一块，编辑中的输入框不会被战绩回包打断。
 
 use hm_contract::ipc::IpcResult;
-use hm_contract::types::{DeckAnalysis, DeckRunes, UiText};
+use hm_contract::types::{DeckRunes, UiText};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -23,6 +23,7 @@ use super::{
     bump, fail, reload, retry_stats, set_msg, with_lib, with_lib_mut, Env, IdArgs, TextArgs, Tick,
     UpdateArgs, UpdatePatch, UpdatePayload,
 };
+use crate::app::MainDeckAnalysis as DeckAnalysis;
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::Tr;

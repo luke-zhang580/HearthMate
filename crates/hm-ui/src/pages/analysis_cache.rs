@@ -20,12 +20,12 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use hm_contract::ipc::{DeckStats, DeckStatsBatchQuery, DeckStatsBatchReply, IpcReply};
-use hm_contract::types::DeckAnalysis;
+use hm_contract::ipc::{DeckStatsBatchQuery, IpcReply};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 
+use crate::app::{MainDeckAnalysis as DeckAnalysis, MainDeckStats as DeckStats};
 use crate::bridge;
 
 /// 分析缓存上限（TS `DECK_ANALYSIS_CACHE_MAX`，R-10 有界、按插入序淘汰）。
@@ -434,8 +434,12 @@ async fn fetch_stats_batch(mut jobs: Vec<StatsJob>) {
         let args = DeckStatsArgs {
             payload: jobs.iter().map(|job| &job.query).collect(),
         };
-        let res: Result<IpcReply<DeckStatsBatchReply>, _> =
-            bridge::cmd_reply("get_deck_stats_batch", &args).await;
+        let res = bridge::cmd_reply_with(
+            "get_deck_stats_batch",
+            &args,
+            crate::tree_de::deck_stats_batch,
+        )
+        .await;
         if let Err(err) = &res {
             bridge::report_error("get-deck-stats-batch", err);
         }
@@ -484,8 +488,12 @@ async fn fetch_stats_batch(mut jobs: Vec<StatsJob>) {
 /// 被拒（桥失败 / 失败信封）时 `remember_rejection` 定口径——卡组页记成 `null`（TS `renderDeckContentInner` 的
 /// `rememberDeckAnalysis(code, null)`），卡组库只撤在途位、下次可重试（R-07）。返回是否被拒（调用方据此给反馈）。
 pub(crate) async fn fetch_analysis(key: String, code: String, remember_rejection: bool) -> bool {
-    let res: Result<IpcReply<Option<DeckAnalysis>>, _> =
-        bridge::cmd_reply("analyze_deck", &CodeArgs { code }).await;
+    let res = bridge::cmd_reply_with(
+        "analyze_deck",
+        &CodeArgs { code },
+        crate::tree_de::deck_analysis,
+    )
+    .await;
     if let Err(err) = &res {
         bridge::report_error("analyze-deck", err);
     }

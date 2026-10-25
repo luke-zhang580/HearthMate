@@ -12,8 +12,8 @@
 use std::cell::RefCell;
 use std::thread::LocalKey;
 
-use hm_contract::ipc::{DeckStats, IpcResult};
-use hm_contract::types::{CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, WlBarRowVM};
+use hm_contract::ipc::IpcResult;
+use hm_contract::types::{CreatedCardVM, DeckRunes, DeckSource, WlBarRowVM};
 use leptos::either::Either;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -25,7 +25,10 @@ use super::{
     chip, icon, js_num, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs, tone_shape, wire,
     wire_str, NoArgs, NoteTone,
 };
-use crate::app::{use_app, MainCard as CardVM, MainDeck as DeckVM, MainState, Tab};
+use crate::app::{
+    use_app, MainCard as CardVM, MainDeck as DeckVM, MainDeckAnalysis as DeckAnalysis,
+    MainDeckStats as DeckStats, MainState, Tab,
+};
 use crate::bridge;
 use crate::components::card_row::{CardRow, CardRowData};
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
@@ -1525,7 +1528,6 @@ mod tests {
             other => panic!("应画横条：{other:?}"),
         }
         let mut empty = stats(0);
-        empty.by_opp.clear();
         empty.by_opp_rows = Some(Vec::new());
         assert_eq!(
             matchup_model(tr, Some(&deck), Some(&empty), false),
