@@ -7,6 +7,7 @@ mod cards;
 mod combat;
 mod deck_cache;
 mod main_frame;
+mod match_replies;
 mod match_summary;
 mod overlay_frame;
 mod replies;
@@ -18,6 +19,7 @@ pub(crate) use archetypes::{archetype_matrix, archetype_report};
 pub(crate) use cards::{card_detail, card_lite};
 pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
 pub(crate) use main_frame::main_state;
+pub(crate) use match_replies::{match_detail, match_page, match_replay};
 pub(crate) use match_summary::{archive_summary, match_summary};
 pub(crate) use overlay_frame::overlay_state;
 #[cfg(test)]

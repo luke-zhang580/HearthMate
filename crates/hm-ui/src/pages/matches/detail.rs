@@ -532,8 +532,12 @@ fn load_detail(key: String) {
     });
     spawn_local(async move {
         let result = reply(
-            bridge::cmd_reply::<_, MatchDetailReply>("get-match-detail", &KeyArgs { key: &key })
-                .await,
+            bridge::cmd_reply_with(
+                "get-match-detail",
+                &KeyArgs { key: &key },
+                crate::tree_de::match_detail,
+            )
+            .await,
         );
         let current = sto(|s| {
             s.details.with_untracked(

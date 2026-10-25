@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use hm_contract::ipc::{IpcReply, MatchReplayReply};
+use hm_contract::ipc::IpcReply;
 use hm_contract::types::{MatchReplayVM, MatchSide, ReplayCardVM, ReplaySideVM, ReplayTurnVM};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -140,9 +140,10 @@ fn retry(key: String) {
 
 fn load(key: String, gen: u64) {
     spawn_local(async move {
-        let res = bridge::cmd_reply::<_, MatchReplayReply>(
+        let res = bridge::cmd_reply_with(
             "get-match-replay",
             &KeyArgs { key: key.as_str() },
+            crate::tree_de::match_replay,
         )
         .await;
         let next = match res {

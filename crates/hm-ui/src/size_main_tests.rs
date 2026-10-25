@@ -104,6 +104,21 @@ fn real_of<T: Default + Serialize>() -> Option<Value> {
 fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<ClearMatchesReply>(real_of::<ClearMatchesReply>());
     check_reply_with(
+        real_of::<hm_contract::ipc::MatchPageReply>(),
+        crate::tree_de::match_page,
+    );
+    check_reply_with(
+        real_of::<hm_contract::ipc::MatchDetailReply>(),
+        crate::tree_de::match_detail,
+    );
+    check_reply_with(
+        Some(
+            serde_json::to_value(hm_contract::ipc::MatchReplayReply::of(Default::default()))
+                .unwrap(),
+        ),
+        crate::tree_de::match_replay,
+    );
+    check_reply_with(
         real_of::<hm_contract::ipc::ArchetypeMatrix>(),
         crate::tree_de::archetype_matrix,
     );

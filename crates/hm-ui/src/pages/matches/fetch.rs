@@ -249,7 +249,8 @@ async fn fetch_first_page(ctx: AppCtx, plan: FetchPlan, q: MatchQuery, archived:
             include_archived: archived,
         },
     };
-    let res = reply(bridge::cmd_reply::<_, MatchPageReply>("get-match-page", &args).await);
+    let res =
+        reply(bridge::cmd_reply_with("get-match-page", &args, crate::tree_de::match_page).await);
     let current = book(|b| b.fetch_seq == plan.seq)
         && FetchFrame::now(ctx).streamer == plan.streamer
         && store::current_filter_key() == plan.filter_key;
@@ -559,7 +560,8 @@ pub(super) async fn load_older(ctx: AppCtx, tr: Tr) {
             include_archived: archived,
         },
     };
-    let res = reply(bridge::cmd_reply::<_, MatchPageReply>("get-match-page", &args).await);
+    let res =
+        reply(bridge::cmd_reply_with("get-match-page", &args, crate::tree_de::match_page).await);
     let current = book(|b| b.fetch_seq == seq)
         && FetchFrame::now(ctx).streamer == streamer
         && store::current_filter_key() == plan.filter_key;
