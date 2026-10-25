@@ -13,12 +13,21 @@
 /// 会被剥掉的集合前缀（经典复刻 `CORE_` / 怀旧 `VAN_`），大小写不敏感；顺序即多键互查里补前缀的顺序。
 const SET_PREFIXES: [&str; 2] = ["CORE_", "VAN_"];
 
+// 呓语魔橱（117307）是独立核心卡，满怀希望的树妖（113328）不是它的原版。
+// 共享归一入口必须保留这个区别，否则牌库数量、云端胜率和候选池都会串牌。
+fn is_independent_set_card(card_id: &str) -> bool {
+    card_id.eq_ignore_ascii_case("CORE_EDR_001")
+}
+
 /// 剥去 `CORE_` / `VAN_` 集合前缀（大小写不敏感，只剥一次；TS `stripSetPrefix`，`cardId.ts` 7–10 的
-/// `replace(/^(CORE_|VAN_)/i, '')`）。
+/// `replace(/^(CORE_|VAN_)/i, '')`）。已确认不是复刻的独立核心卡保留原 id。
 ///
 /// TS 返回新串；这里返回入参的切片（零拷贝），调用方需要 `String` 时自行 `to_owned`。
 #[must_use]
 pub fn strip_set_prefix(card_id: &str) -> &str {
+    if is_independent_set_card(card_id) {
+        return card_id;
+    }
     let bytes = card_id.as_bytes();
     for prefix in SET_PREFIXES {
         let n = prefix.len();
@@ -34,7 +43,7 @@ pub fn strip_set_prefix(card_id: &str) -> &str {
 }
 
 /// `CORE_` / `VAN_` 复刻与基础 id 的互查键：`[原 id, 剥前缀 id, CORE_+剥前缀, VAN_+剥前缀]`，去重保序
-/// （TS `cardIdLookupKeys`，`cardId.ts` 23–37）。空 id 没有键。
+/// （TS `cardIdLookupKeys`，`cardId.ts` 23–37）。空 id 没有键，独立核心卡不参与别名互查。
 ///
 /// 查表两端都用它建键 / 取键即可对上（解包键、云端表键与对局 id 的前缀写法不一致）。
 #[must_use]
@@ -44,12 +53,15 @@ pub fn card_id_lookup_keys(card_id: &str) -> Vec<String> {
     }
     let stripped = strip_set_prefix(card_id);
     let mut keys = vec![card_id.to_owned()];
+    if is_independent_set_card(card_id) {
+        return keys;
+    }
     if stripped != card_id {
         keys.push(stripped.to_owned());
     }
     for prefix in SET_PREFIXES {
         let alt = format!("{prefix}{stripped}");
-        if !keys.contains(&alt) {
+        if !is_independent_set_card(&alt) && !keys.contains(&alt) {
             keys.push(alt);
         }
     }
