@@ -2421,11 +2421,32 @@ impl Stores {
         Ok(copied)
     }
 
-    /// 退出前的检查点：全部落盘。
-    pub fn shutdown(&self) {
-        let _ = self.arena.flush();
-        let _ = self.flush_quality();
-        let _ = self.matches.flush();
+    /// 退出前逐项尝试检查点，不因一项失败跳过其余存储。
+    /// 返回本次写入是否均成功；待写战绩成功保存到重投文件不等于已进入战绩主库。
+    /// 拒写保护仍保留原文件，同时报告这次有新数据未写入。
+    pub fn shutdown(&self) -> bool {
+        let arena = self.arena.flush();
+        if !arena {
+            tracing::warn!(
+                write_blocked = self.arena.write_blocked(),
+                "[shutdown] 竞技场检查点未完成"
+            );
+        }
+        let quality = self.flush_quality().0;
+        if !quality {
+            tracing::warn!(
+                write_blocked = self.with_quality(|q| q.write_blocked()),
+                "[shutdown] 品质档案检查点未完成"
+            );
+        }
+        let pending_matches = match self.matches.flush() {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!("[shutdown] 待写战绩检查点未完成：{error}");
+                false
+            }
+        };
+        arena && quality && pending_matches
     }
 
     /// 品质档案落盘（C1-06）：取落盘闸 → 短持 `quality` 把档案序列化成作业 → **锁外**写盘
@@ -4331,6 +4352,81 @@ exports.RELATED_CARDS_DATA = {
         let _ = std::fs::remove_file(&wal);
         std::fs::create_dir_all(wal.join("blocker")).expect("占位目录");
         wal
+    }
+
+    /// 退出检查点每一项都可能单独失败。其它项仍写到盘上，解除故障后再试，
+    /// 重开并重投只得到一条战绩；不能把“函数返回了”当作三项都成功。
+    #[test]
+    fn shutdown_reports_each_write_failure_and_continues_other_checkpoints() {
+        for fault in [
+            None,
+            Some("arena.json"),
+            Some("quality.json"),
+            Some("pending-matches.json"),
+        ] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let ud = dir.path();
+            let s = open(ud);
+            let run = s.with_arena(|a| a.begin_run(Some("draft:shutdown"), Some(100), false));
+            assert!(!run.is_empty());
+            assert!(s.with_quality(|q| q.set("deck", 7, 2)));
+            let wal = block_match_wal(ud);
+            assert!(s.on_match(&record(9), false).queued);
+            // 此前已保存的 spill 不作本次检查点的证据，必须重新写出。
+            std::fs::remove_file(ud.join("pending-matches.json")).expect("移除旧 spill");
+            if let Some(name) = fault {
+                std::fs::create_dir(ud.join(name)).expect("注入写入失败");
+            }
+            assert_eq!(s.shutdown(), fault.is_none(), "故障项：{fault:?}");
+            if fault != Some("arena.json") {
+                let saved: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(ud.join("arena.json")).expect("竞技场仍落盘"),
+                )
+                .expect("竞技场 JSON");
+                assert_eq!(saved["runs"][0]["id"], run);
+            }
+            if fault != Some("quality.json") {
+                let saved: serde_json::Value = serde_json::from_slice(
+                    &std::fs::read(ud.join("quality.json")).expect("品质仍落盘"),
+                )
+                .expect("品质 JSON");
+                assert_eq!(saved["global"]["7"], 2);
+            }
+            if fault != Some("pending-matches.json") {
+                assert_eq!(
+                    read_spill(ud)["pending"][0]["record"]["sourceKey"],
+                    "test:9"
+                );
+            }
+            if let Some(name) = fault {
+                std::fs::remove_dir(ud.join(name)).expect("解除写入故障");
+            }
+            assert!(s.shutdown(), "恢复后的检查点：{fault:?}");
+            drop(s);
+            std::fs::remove_dir_all(wal).expect("解除临时 WAL 故障");
+            let reopened = open(ud);
+            assert_eq!(reopened.replay_pending_matches(), 1);
+            assert_eq!(reopened.replay_pending_matches(), 0);
+            assert_eq!(reopened.with_matches(|m| m.len()), 1);
+            assert_eq!(reopened.with_arena(|a| a.list()[0].id.clone()), run);
+            assert_eq!(reopened.with_quality(|q| q.get("deck").unwrap()["7"]), 2);
+        }
+    }
+
+    #[test]
+    fn shutdown_preserves_protected_quality_file_and_reports_unwritten_changes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let future = r#"{"version":99,"global":{"1":2}}"#;
+        std::fs::write(ud.join("quality.json"), future).expect("未来版本文件");
+        let s = open(ud);
+        assert!(s.with_quality(|q| q.set("deck", 7, 2)));
+        assert!(!s.shutdown(), "保护性拒写不能算新数据已保存");
+        assert_eq!(
+            std::fs::read_to_string(ud.join("quality.json")).unwrap(),
+            future
+        );
+        assert_eq!(read_spill(ud)["pending"], json!([]), "其它检查点仍执行");
     }
 
     /// 可重试故障一直持续，直到这一局的累计重试次数耗尽（生产节拍约 30 s 一次，这里连投）。

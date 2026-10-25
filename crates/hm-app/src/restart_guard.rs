@@ -138,7 +138,7 @@ fn watchdog_loop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
                         std::time::Duration::from_millis(RESTART_EMERGENCY_FLUSH_MS - 500),
                     );
                 });
-                if !flushed {
+                if flushed.is_err() {
                     tracing::warn!(
                         "[shutdown] 看门狗落盘 {RESTART_EMERGENCY_FLUSH_MS} ms 内未完成，照常重启"
                     );
@@ -158,19 +158,33 @@ fn watchdog_loop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     terminate_self();
 }
 
-/// 在另一条线程上跑 `f`，最多等 `timeout_ms`；按时跑完返回 `true`（`f` panic 也算没跑完）。
-fn run_bounded(timeout_ms: u64, f: impl FnOnce() + Send + 'static) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoundedFailure {
+    StartFailed,
+    TimedOut,
+    WorkerStopped,
+}
+
+/// 在另一条线程上跑 `f`，最多等 `timeout_ms`；区分还在运行与未启动 / 异常退出。
+/// Ok 仅表示闭包按时返回，内部各项写盘结果由调用方报告。
+fn run_bounded(timeout_ms: u64, f: impl FnOnce() + Send + 'static) -> Result<(), BoundedFailure> {
+    let started = std::time::Instant::now();
     let (tx, rx) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("restart-flush".to_string())
         .spawn(move || {
             f();
             let _ = tx.send(());
-        });
-    spawned.is_ok()
-        && rx
-            .recv_timeout(std::time::Duration::from_millis(timeout_ms))
-            .is_ok()
+        })
+        .map_err(|error| {
+            tracing::warn!("[shutdown] 无法启动检查点线程：{error}");
+            BoundedFailure::StartFailed
+        })?;
+    rx.recv_timeout(std::time::Duration::from_millis(timeout_ms).saturating_sub(started.elapsed()))
+        .map_err(|error| match error {
+            std::sync::mpsc::RecvTimeoutError::Timeout => BoundedFailure::TimedOut,
+            std::sync::mpsc::RecvTimeoutError::Disconnected => BoundedFailure::WorkerStopped,
+        })
 }
 
 /// 拉起同一可执行文件（同参数；环境照常继承，含 `HEARTHMATE_WEBVIEW_RESTART_AT` 的冷却标记），带上本进程 pid。
@@ -261,7 +275,7 @@ pub(crate) fn checkpoint_data<R: tauri::Runtime>(
     // 尽力收尾，调用方不会绕过它另做存储检查点，也不会无限卡住事件循环。
     let handle = app.clone();
     let timeout_ms = u64::try_from(drain_timeout.as_millis()).unwrap_or(u64::MAX);
-    if !run_bounded(timeout_ms, move || {
+    let outcome = run_bounded(timeout_ms, move || {
         let Some(ctx) = handle.try_state::<crate::context::AppContext>() else {
             return;
         };
@@ -276,9 +290,21 @@ pub(crate) fn checkpoint_data<R: tauri::Runtime>(
             }
         }
         crate::drain::flush_drains(&handle, drain_timeout);
-        ctx.stores().shutdown();
-    }) {
-        tracing::warn!("[shutdown] 数据检查点在 {timeout_ms} ms 内未完成，后台仍在尝试收尾");
+        if !ctx.stores().shutdown() {
+            tracing::warn!("[shutdown] 存储检查点已返回，但至少一项写入未完成；不能视为全部落盘");
+        }
+    });
+    match outcome {
+        Ok(()) => {}
+        Err(BoundedFailure::TimedOut) => {
+            tracing::warn!("[shutdown] 数据检查点在 {timeout_ms} ms 内未完成，后台仍在尝试收尾");
+        }
+        Err(BoundedFailure::StartFailed) => {
+            tracing::warn!("[shutdown] 数据检查点未启动，不能视为全部落盘");
+        }
+        Err(BoundedFailure::WorkerStopped) => {
+            tracing::warn!("[shutdown] 数据检查点线程异常结束，不能视为全部落盘");
+        }
     }
 }
 
@@ -301,6 +327,27 @@ mod tests {
         RESTART_WATCHDOG_CHECKPOINT_GRACE_MS, RESTART_WATCHDOG_FIRST_CHECK_MS,
         RESTART_WATCHDOG_RECHECK_MS,
     };
+
+    #[test]
+    fn bounded_checkpoint_distinguishes_running_failed_and_completed_workers() {
+        use super::{run_bounded, BoundedFailure};
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let (release, gate) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        let waiting = run_bounded(0, move || {
+            gate.recv_timeout(Duration::from_secs(5)).unwrap();
+            finished.send(()).unwrap();
+        });
+        assert_eq!(waiting, Err(BoundedFailure::TimedOut));
+        release.send(()).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            run_bounded(5_000, || panic!("注入：检查点线程异常结束")),
+            Err(BoundedFailure::WorkerStopped)
+        );
+        assert_eq!(run_bounded(5_000, || {}), Ok(()));
+    }
 
     #[test]
     fn checkpoint_budget_includes_a_producer_waiting_with_the_fallback_guard() {
