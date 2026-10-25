@@ -209,6 +209,92 @@ fn finished(case: &str) -> Arc<Finished> {
     }))
 }
 
+/// R25-07：期望来自只读 GameState 行的独立标签统计，未从 VM 金标取值。
+/// RESOURCES / RESOURCES_USED 末值依次为 10/10、4/4、7/7、10/9、10/9。
+/// 旧卡死亡按显式 MINION 的 PLAY→GRAVEYARD 统计，并跟随 CHANGE_ENTITY 身份；
+/// 例如 139963 第 149326 行将实体 12498 从 BGS_047 变为 TB_BaconUps_134，不能算回旧卡。
+#[test]
+fn real_logs_preserve_resource_type_and_all_tribe_facts() {
+    for (case, gold, missing_mine, missing_opp, dragons, hand_dragons) in [
+        (
+            "real-bg-139963",
+            0,
+            vec![
+                ("BG_TID_713", 3),
+                ("BG_TID_713_G", 2),
+                ("BG21_009", 1),
+                ("BG21_009_G", 3),
+                ("BG21_010", 2),
+                ("BG21_010_G", 5),
+                ("BG21_019", 2),
+            ],
+            vec![
+                ("BG_TID_713", 2),
+                ("BG21_009", 5),
+                ("BG21_010_G", 2),
+                ("BG21_016", 1),
+                ("BG21_031", 1),
+                ("BG23_001", 1),
+                ("BGS_047", 4),
+                ("BGS_060", 1),
+                ("TB_BaconUps_134", 1),
+            ],
+            5,
+            0,
+        ),
+        ("real-bg-139963-combat", 0, vec![], vec![], 0, 0),
+        (
+            "real-bg-139963-shop",
+            0,
+            vec![("BG_TID_713", 2)],
+            vec![("BG_TID_713", 1)],
+            0,
+            0,
+        ),
+        (
+            "real-bg-36393",
+            1,
+            vec![("BGS_025", 6), ("TB_BaconUps_019", 3)],
+            vec![("BGS_023", 2)],
+            1,
+            1,
+        ),
+        (
+            "real-bg-duo-206605",
+            1,
+            vec![("BG23_001", 1)],
+            vec![("BG23_001", 2), ("BG23_001_G", 1)],
+            0,
+            0,
+        ),
+    ] {
+        let mut replay = Replay::open(case);
+        replay.feed_through(usize::MAX);
+        assert_eq!(replay.bg().gold, Some(gold), "{case}: 剩余金币");
+        let counters = replay.tracker.counters_vm().expect("样例有计数器");
+        assert_eq!(counters.my_dragons_played, dragons, "{case}: ALL 也属于龙");
+        assert_eq!(
+            counters.my_dragons_in_hand, hand_dragons,
+            "{case}: 手牌 ALL"
+        );
+        let grave = replay.tracker.grave_vm().expect("样例有墓地");
+        for (rows, expected) in [(&grave.mine, missing_mine), (&grave.opp, missing_opp)] {
+            for (id, count) in expected {
+                let row = rows
+                    .iter()
+                    .find(|row| row.card_id == id)
+                    .expect("日志明确的旧随从仍须入墓地");
+                assert_eq!(row.count, count, "{case}: {id} 死亡次数");
+            }
+        }
+        if case == "real-bg-duo-206605" {
+            // 第 17897 / 46700 行：两张酒馆法术，日志 CARDTYPE=SPELL，卡库为 BATTLEGROUND_SPELL。
+            assert_eq!(counters.my_spells_played, 12);
+            assert_eq!(replay.tracker.cs.my_spell_schools.get("TAVERN"), Some(&2));
+        }
+    }
+}
+
 /// 三份整局日志都只投出一条战绩，模式、本地玩家名与日志一致。
 #[test]
 fn real_logs_record_exactly_one_match() {

@@ -1,13 +1,28 @@
-# R25-07：真实竞技场耐久与额外回合奥秘的独立输入审阅；输入与战绩不变。
-# real-arena-underground：原始 HEALTH=2 的实体 24/33 入场后补发；实体 33 DAMAGE=1。
-# 仅在旧事件下标 664/779/791 插入三条标签，其余 962 条事件及顺序强相等。
-raw power/real-arena-underground-2026-09-10/events.jsonl
-changed:effects.mine[*].atkDurability.raw
-added:effects.mine[*].durability
-added:effects.mine[*].uses
-# secretsUi-6adc：两次 PLAY 后 TURN=2、MAIN_START_TRIGGERS 且玩家未变，旧回合已结束。
-# 仅 SCH_706 possible true→false，按可能性排序；其余候选身份及内容不变。
-changed:secrets.candidates
-added+removed:secrets.candidates[*].conditional
-changed:secrets.possibleCount
-changed:oppPanel.secrets.possible.vars.x.raw
+# R25-07：五份真实战棋输入独立逐实体统计，新增 real_bg 语义回归。
+# 139963 / combat / shop、36393、Duo 的 RESOURCES-USED+TEMP 为 0/0/0/1/1。
+changed:bg.gold
+changed:bgPanel.goldTip.parts[*].vars.n.raw
+changed:bgPanel.sub[*].text.vars.n.raw
+# 当前卡库缺失的旧随从仍有显式 MINION；死亡计数包含 CHANGE_ENTITY 后的身份。
+# 新增死亡：139963 己/敌 18/18，shop 2/1，36393 9/2，Duo 1/3；combat 0/0。
+changed:counters.ceaseless
+changed:counters.myMinionsDied
+changed:counters.myMinionsDiedThisTurn
+changed:counters.oppMinionsDied
+changed:counters.oppMinionsDiedThisTurn
+# ALL 卡：GIL_681 / BG_GIL_681_G / BGDUO_115；龙打出 139963=5、36393=1，后者手中=1。
+changed:counters.myDragonsPlayed
+changed:counters.myDragonsInHand
+# Duo 第 17897/46700 行的 BG28_810/BG28_168：显式 SPELL，TAVERN 学派。
+changed:counters.mySpellsPlayed
+added:counters.mySpellSchools[*]
+# 上述事实的墓地、鱼人池与徽章投影；逐 cardId 核验，已有记录只补 ALL 的鱼人标记。
+added+removed+changed:grave.mine
+added+removed+changed:grave.opp
+changed:grave.mineTotal
+changed:grave.oppTotal
+added+removed+changed:grave.pools.murloc
+added+removed+changed:grave.oppPools.murloc
+added:grave.pools.badges[*]
+added+removed+changed:counterBadges
+# 输入、原始事件和 records.json 全部不变；其它 VM 树强相等。
