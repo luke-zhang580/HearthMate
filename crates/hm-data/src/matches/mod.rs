@@ -25,6 +25,7 @@
 
 pub mod archive;
 pub mod clear;
+mod clear_boundary;
 pub mod csv;
 pub mod filter;
 pub mod insights;
@@ -41,6 +42,7 @@ pub use archive::{
     match_archive_path, read_match_archive, read_match_archive_checked, ArchiveAppend,
     MatchArchiveIndex, MATCH_ARCHIVE_INDEX_VERSION,
 };
+pub use clear_boundary::CatchupClearBoundary;
 pub use csv::{csv_escape, format_local_iso, matches_to_csv, CSV_HEADERS};
 pub use filter::{matches_filter, MatchFilter};
 pub use record::{

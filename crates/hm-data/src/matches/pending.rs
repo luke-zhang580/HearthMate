@@ -12,10 +12,13 @@
 //! `reason` 三种：`invalid`（记录本身非法）/ `exhausted`（跨启动累计重试超限）/
 //! `overflow`（队列超长，最旧的一条被挤出）。
 //!
-//! 可选的 `catchupClearedThrough` 是成功清除的结束时间上界（毫秒）。正常写队列时保留，
-//! 由既有清除事务与 pending 一起提交 / 回滚；备份恢复也随同一文件换代。
-//! 缺字段的旧文件沿用全部追赶；字段存在但非法时拒写，不能把未知清除范围当成未清除。
-//! 旧构建不保留该新字段，降级运行后不保证继续阻止已清除日志的重新导入。
+//! 可选 `catchupClearedMatches` 保存实际清除的活动 / 归档 / 待重试记录的紧凑身份，
+//! 由既有清除事务与 pending 一起提交 / 回滚，备份恢复也随同一文件换代。
+//! 新清除不按墙钟排除未知对局，避免时钟回拨误丢新局；身份兼容重算日期与来源碰撞。
+//! `catchupClearedThrough` 为旧构建兼容保留；没有身份集合时仍按旧时间边界读取。
+//! 升级时无法反推出旧清除的身份，所以把原时间限制迁入集合，之后不再扩大它。
+//! 两字段都缺的旧文件沿用全部追赶；存在但非法时拒写，保留原件。
+//! 旧构建会丢弃身份集合，降级运行后只能保留该旧构建原有的清除保证。
 //!
 //! # 只有 `invalid` 是真的永久失败（IR-C-01）
 //!
@@ -44,6 +47,7 @@ use serde_json::Value;
 
 use super::record::match_record_key;
 use super::store::MatchStoreError;
+use super::CatchupClearBoundary;
 use crate::clock::Clock;
 use crate::fs::{read_json_object_safe, write_json_atomic, AtomicWriteOptions};
 
@@ -237,8 +241,9 @@ pub struct PendingMatchSpill {
     clock: Clock,
     /// 读盘未确认磁盘内容安全：本实例此后拒写。
     load_failed: bool,
-    /// 成功清除之前结束的日志不再经冷启动追赶导入；与队列同属备份 / 恢复代次。
+    /// 兼容旧构建的时间边界；有身份集合时只使用集合内保留的旧版限制。
     catchup_cleared_through: Option<i64>,
+    catchup_cleared_matches: Option<CatchupClearBoundary>,
 }
 
 fn is_record_like(v: &Value) -> bool {
@@ -303,6 +308,11 @@ struct PendingMatchFile<'a> {
         skip_serializing_if = "Option::is_none"
     )]
     catchup_cleared_through: Option<i64>,
+    #[serde(
+        rename = "catchupClearedMatches",
+        skip_serializing_if = "Option::is_none"
+    )]
+    catchup_cleared_matches: Option<&'a CatchupClearBoundary>,
 }
 
 impl PendingMatchSpill {
@@ -314,6 +324,7 @@ impl PendingMatchSpill {
             clock,
             load_failed: false,
             catchup_cleared_through: None,
+            catchup_cleared_matches: None,
         }
     }
 
@@ -338,8 +349,25 @@ impl PendingMatchSpill {
     }
 
     /// 仅在包含 pending 文件的清除事务提交成功后更新内存镜像。
-    pub(crate) fn set_catchup_cleared_through(&mut self, through: i64) {
+    pub(crate) fn set_clear_boundary(&mut self, through: i64, boundary: CatchupClearBoundary) {
         self.catchup_cleared_through = Some(through);
+        self.catchup_cleared_matches = Some(boundary);
+    }
+
+    pub(crate) fn next_clear_boundary(&self) -> CatchupClearBoundary {
+        self.catchup_cleared_matches
+            .clone()
+            .unwrap_or_else(|| CatchupClearBoundary::new(self.catchup_cleared_through))
+    }
+
+    pub(crate) fn was_cleared(&self, record: &MatchRecord) -> bool {
+        self.catchup_cleared_matches.as_ref().map_or_else(
+            || {
+                self.catchup_cleared_through
+                    .is_some_and(|through| record.ts <= through)
+            },
+            |boundary| boundary.contains(record),
+        )
     }
 
     /// 读队列（TS `read`）。任何「没能确认磁盘内容已被安全保留」的情形都置位拒写。
@@ -369,7 +397,7 @@ impl PendingMatchSpill {
                 }
             }
         }
-        let map = raw.value;
+        let mut map = raw.value;
         self.catchup_cleared_through = map
             .get("catchupClearedThrough")
             .and_then(Value::as_i64)
@@ -377,6 +405,15 @@ impl PendingMatchSpill {
         if map.contains_key("catchupClearedThrough") && self.catchup_cleared_through.is_none() {
             self.load_failed = true;
             error = Some("invalid catchup clear boundary (refusing to overwrite)".into());
+        }
+        let raw_boundary = map.remove("catchupClearedMatches");
+        let has_boundary = raw_boundary.is_some();
+        self.catchup_cleared_matches = raw_boundary
+            .and_then(|value| serde_json::from_value::<CatchupClearBoundary>(value).ok())
+            .filter(CatchupClearBoundary::valid);
+        if has_boundary && self.catchup_cleared_matches.is_none() {
+            self.load_failed = true;
+            error = Some("invalid catchup clear identities (refusing to overwrite)".into());
         }
         let pending_arr = map.get("pending").and_then(Value::as_array);
         let failed_arr = map.get("failed").and_then(Value::as_array);
@@ -412,6 +449,7 @@ impl PendingMatchSpill {
             pending,
             failed: cap_failed(failed),
             catchup_cleared_through: self.catchup_cleared_through,
+            catchup_cleared_matches: self.catchup_cleared_matches.as_ref(),
         };
         write_json_atomic(&self.file, &body, None, AtomicWriteOptions::durable())
             .err()

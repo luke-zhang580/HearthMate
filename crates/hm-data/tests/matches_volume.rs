@@ -624,3 +624,67 @@ fn restoring_a_backup_without_archive_does_not_duplicate_records() {
     assert_eq!(s.archived_count(), 0, "旧归档随恢复挪进回滚目录");
     assert_eq!(s.summary(None, true).total, 1990);
 }
+
+/// 清除后仍能有界按来源族 / legacy 时间桶查询；保留摘要的磁盘成本单独列出。
+#[test]
+#[ignore = "release 体量测量：2,000 活动 + 10,000 归档，含备份与实际写盘"]
+fn bench_clear_identity_boundary() {
+    use hm_data::matches::pending::PENDING_MATCHES_FILE;
+    use hm_data::matches::service::{MatchLanded, MatchService};
+
+    for (label, make) in [
+        ("source", heavy_rec as fn(i64) -> Value),
+        ("legacy", legacy_heavy_rec as fn(i64) -> Value),
+    ] {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let total = 12_000;
+        let file = build_userdata_with(dir.path(), 2_000, 10_000, make);
+        let pending = dir.path().join(PENDING_MATCHES_FILE);
+        let open = || MatchService::open(&file, &pending, opts());
+        let service = open();
+        process_memory::report(&format!("clear-{label}-before"), None);
+        let (cleared, _) = time(&format!("clear-{label}-transaction"), || {
+            service.clear(1_790_000_000_000, "2026-10-27T00:00:00.000Z", "bench")
+        });
+        assert!(cleared.ok, "{cleared:?}");
+        let bytes = std::fs::read(&pending).expect("清除摘要");
+        let metadata: Value = serde_json::from_slice(&bytes).expect("JSON");
+        let identities: usize = metadata["catchupClearedMatches"]["matches"]
+            .as_object()
+            .expect("身份族")
+            .values()
+            .map(|v| v.as_array().expect("身份列表").len())
+            .sum();
+        assert_eq!(identities, total);
+        assert!(bytes.len() < total * 750, "不保留明细体量");
+        time(&format!("clear-{label}-checkpoint"), || {
+            service.flush().expect("检查点")
+        });
+        assert_eq!(std::fs::read(&pending).expect("检查点后身份"), bytes);
+        drop(service);
+        let (reopened, _) = time(&format!("clear-{label}-reopen"), open);
+        time(&format!("clear-{label}-replay-{total}"), || {
+            for i in 0..total as i64 {
+                let mut row = make(i);
+                if label == "legacy" {
+                    row["sourceKey"] = json!(format!("upgraded:{i}"));
+                } else {
+                    row["ts"] = json!(1_900_000_000_000_i64 + i);
+                }
+                assert_eq!(reopened.on_match(&row, true), MatchLanded::default());
+            }
+        });
+        assert!(reopened.snapshot().matches.is_empty());
+        let mut unseen = heavy_rec(total as i64);
+        unseen["ts"] = json!(1_700_000_000_000_i64);
+        assert!(reopened.on_match(&unseen, true).appended);
+        eprintln!(
+            "CLEAR_IDENTITY_SAMPLE {}",
+            json!({
+                "kind": label, "records": total, "pendingBytes": bytes.len(),
+                "pendingSha256": hm_core::util::sha256_hex(&bytes),
+                "bytesPerIdentity": bytes.len() as f64 / total as f64,
+            })
+        );
+    }
+}

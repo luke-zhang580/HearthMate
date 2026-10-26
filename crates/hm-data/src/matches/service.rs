@@ -230,11 +230,7 @@ impl MatchService {
         };
         if catchup {
             let spill = lock(&self.spill);
-            if !spill.write_blocked()
-                && spill
-                    .catchup_cleared_through()
-                    .is_some_and(|through| clean.ts <= through)
-            {
+            if !spill.write_blocked() && spill.was_cleared(&clean) {
                 return MatchLanded::default();
             }
         }
@@ -831,6 +827,31 @@ impl MatchService {
             result.detail = Some(error);
             return result;
         }
+        let mut boundary = lock(&self.spill).next_clear_boundary();
+        if let Err(error) = lock(&self.store).remember_cleared_matches(&mut boundary) {
+            let mut result = ClearMatchesResult::failed(ClearMatchesError::Write);
+            result.detail = Some(error.to_string());
+            return result;
+        }
+        {
+            let queue = lock(&self.queue);
+            for record in queue.pending.iter().map(|item| &item.record).chain(
+                queue
+                    .failed
+                    .iter()
+                    .filter(|item| item.reason.is_retryable())
+                    .map(|item| &item.record),
+            ) {
+                // spill 可能来自旧版本；只有合法且实际可重投的对局才进入清除集合。
+                if let Some(record) = serde_json::to_value(record)
+                    .ok()
+                    .as_ref()
+                    .and_then(sanitize_match_record)
+                {
+                    boundary.remember(&record);
+                }
+            }
+        }
         let backup = bk::publish_backup(
             &bk::backups_dir(&self.user_data),
             &self.user_data,
@@ -865,9 +886,10 @@ impl MatchService {
                     let result = m.clear_all_with(super::ClearOptions {
                         packaged: true,
                         catchup_cleared_through: Some(through),
+                        catchup_cleared_matches: Some(&boundary),
                     });
                     if result.is_ok() {
-                        lock(&self.spill).set_catchup_cleared_through(through);
+                        lock(&self.spill).set_clear_boundary(through, boundary);
                         self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
                         {
                             let mut queue = lock(&self.queue);

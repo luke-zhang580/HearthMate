@@ -260,13 +260,15 @@ pub struct MatchStoreOptions {
 
 /// [`MatchStore::clear_all_with`] 的选项。
 #[derive(Debug, Clone, Copy, Default)]
-pub struct ClearOptions {
+pub struct ClearOptions<'a> {
     /// 调用方已先写好含归档与待重投队列的标准备份包（F2-13 的 pre-clear 包）：不再另存
     /// `matches.archive.pre-clear-<ts>.jsonl` / `pending-matches.pre-clear-<ts>.json`。
     /// IR-C-17：否则一次清除永久留两份整库归档（1 万条约 60 MB 一份）。
     pub packaged: bool,
-    /// 宿主清除的日志时间边界；随 pending 文件在现有清除事务中写入、失败时一起回滚。
+    /// 兼容旧构建的时间边界；与身份集合一起提交 / 回滚，新构建优先使用身份。
     pub catchup_cleared_through: Option<i64>,
+    /// 已删除对局的身份，与时间兼容字段同事务提交。
+    pub catchup_cleared_matches: Option<&'a super::CatchupClearBoundary>,
 }
 
 /// WAL 行（TS `MatchWalOp`）。
@@ -3437,6 +3439,20 @@ impl MatchStore {
         );
     }
 
+    /// 清除事务前逐条投影身份，不把归档明细再次收集成全量记录。
+    pub(super) fn remember_cleared_matches(
+        &self,
+        boundary: &mut super::CatchupClearBoundary,
+    ) -> Result<(), std::io::Error> {
+        for record in &self.records {
+            boundary.remember(record);
+        }
+        read_match_archive_lines_map(&self.archive_file, |line| {
+            boundary.remember(&line.record);
+        })?;
+        Ok(())
+    }
+
     /// 清空全部对局记录（含 WAL 与归档），返回删除条数（TS `clearAll`）。
     ///
     /// 顺序按「保护先于破坏」（规格 §3.1 / M-01）：
@@ -3454,7 +3470,7 @@ impl MatchStore {
     ///
     /// # Errors
     /// 同 [`MatchStore::clear_all`]。
-    pub fn clear_all_with(&mut self, opts: ClearOptions) -> Result<i64, MatchStoreError> {
+    pub fn clear_all_with(&mut self, opts: ClearOptions<'_>) -> Result<i64, MatchStoreError> {
         self.ensure_writable()?;
         if self.snapshot_unprotected {
             return Err(MatchStoreError::Unprotected);
@@ -3523,7 +3539,7 @@ impl MatchStore {
         &mut self,
         prev: &[MatchRecord],
         ts: i64,
-        opts: ClearOptions,
+        opts: ClearOptions<'_>,
         journal_file: &Path,
         journal: &mut ClearJournal,
         restore_copies: &mut Vec<PathBuf>,
@@ -3607,6 +3623,9 @@ impl MatchStore {
                 let mut empty = json!({ "v": 1, "pending": [], "failed": [] });
                 if let Some(through) = opts.catchup_cleared_through {
                     empty["catchupClearedThrough"] = json!(through);
+                }
+                if let Some(boundary) = opts.catchup_cleared_matches {
+                    empty["catchupClearedMatches"] = json!(boundary);
                 }
                 write_json_atomic(&pending, &empty, Some(1), AtomicWriteOptions::durable())?;
                 self.last_clear_steps.push("pending".to_string());
@@ -5253,7 +5272,9 @@ mod tests {
                 &[sanitize_match_record(&rec_json(0)).expect("记录")],
             )
             .expect("原归档");
-            let pending_before = json!({"v":1,"pending":[{"record":rec_json(7)}],"failed":[],"catchupClearedThrough":10});
+            let mut old_boundary = super::super::CatchupClearBoundary::new(None);
+            old_boundary.remember(&sanitize_match_record(&rec_json(8)).expect("已清除旧记录"));
+            let pending_before = json!({"v":1,"pending":[{"record":rec_json(7)}],"failed":[],"catchupClearedThrough":10,"catchupClearedMatches":old_boundary});
             fs::write(&pending, pending_before.to_string()).expect("原 pending");
             let options = MatchStoreOptions {
                 pending_file: Some(pending.clone()),
@@ -5267,10 +5288,15 @@ mod tests {
                 .collect();
             store.fail_clear_commit_for_test = true;
             store.skip_clear_cleanup_for_test = true;
+            let mut new_boundary = old_boundary;
+            store
+                .remember_cleared_matches(&mut new_boundary)
+                .expect("捕获新清除身份");
             assert!(
                 store
                     .clear_all_with(ClearOptions {
                         catchup_cleared_through: Some(20),
+                        catchup_cleared_matches: Some(&new_boundary),
                         ..ClearOptions::default()
                     })
                     .is_err(),
