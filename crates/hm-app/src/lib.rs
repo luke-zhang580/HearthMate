@@ -198,6 +198,14 @@ pub fn run() {
     let argv: Vec<String> = std::env::args().collect();
     let smoke = smoke::is_smoke(&argv);
     let smoke_result = smoke::parse_smoke_result_file(&argv);
+    let smoke_hold = match smoke::parse_smoke_hold(&argv) {
+        Ok(hold) => hold,
+        Err(error) => {
+            let detail = format!("smoke-hold: {error}");
+            eprintln!("[smoke] {detail}");
+            std::process::exit(smoke::finish(smoke_result.as_deref(), false, Some(&detail)));
+        }
+    };
     // 冒烟隔离 userData（CR-55，TS main.ts 的 smoke 段）：必须在日志初始化与任何读 userData 之前
     let smoke_user_data = if smoke {
         match isolate_smoke_user_data() {
@@ -287,11 +295,20 @@ pub fn run() {
         })
         // 页面开始（重新）加载（F5 / 渲染进程崩溃后的 reload；WebView2 的 ContentLoading 先于新页面任何
         // 脚本）：摘掉这扇窗旧页面的状态流 Channel，新页面自己重新订阅（w0-channel）
-        .on_page_load(|webview, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Started {
-                supervise::guard_main("页面加载", || {
-                    bus::forget_frame_channel(tauri::Manager::app_handle(webview), webview.label());
-                });
+        .on_page_load({
+            let probe = smoke_probe.clone();
+            move |webview, payload| {
+                if payload.event() == tauri::webview::PageLoadEvent::Started {
+                    supervise::guard_main("页面加载", || {
+                        if smoke {
+                            probe.note_navigation_start(webview.label());
+                        }
+                        bus::forget_frame_channel(
+                            tauri::Manager::app_handle(webview),
+                            webview.label(),
+                        );
+                    });
+                }
             }
         })
         // 事件循环主线程上的入口一律经 guard_main 兜住 panic（IR2-J-10：tao 会把回调 panic 攒到
@@ -308,6 +325,7 @@ pub fn run() {
                     tauri_app.handle().clone(),
                     smoke_result.clone(),
                     smoke_probe.clone(),
+                    smoke_hold,
                 );
             }
             Ok(())
@@ -465,6 +483,7 @@ fn spawn_smoke_exit(
     app: tauri::AppHandle,
     result_file: Option<std::path::PathBuf>,
     probe: smoke::SmokeProbe,
+    hold: std::time::Duration,
 ) {
     let handle = app.clone();
     if let Err(e) = app.run_on_main_thread(move || {
@@ -481,7 +500,7 @@ fn spawn_smoke_exit(
     tauri::async_runtime::spawn(async move {
         let started = std::time::Instant::now();
         let timeout = std::time::Duration::from_millis(smoke::SMOKE_RENDERER_TIMEOUT_MS);
-        let verdict = loop {
+        let mut verdict = loop {
             let ready = probe.ready_labels();
             let verdict = smoke::smoke_verdict(
                 |l| tauri::Manager::get_webview_window(&app, l).is_some(),
@@ -503,6 +522,25 @@ fn spawn_smoke_exit(
                 }
             }
         };
+        if verdict.is_ok() && !hold.is_zero() {
+            tracing::info!("SMOKE_READY hold_ms={}", hold.as_millis());
+            let deadline = tokio::time::Instant::now() + hold;
+            loop {
+                if let Some(ctx) = tauri::Manager::try_state::<context::AppContext>(&app) {
+                    println!("SMOKE_STATE_STREAM {}", ctx.frame_channels().diagnostics());
+                }
+                let now = tokio::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                tokio::time::sleep_until((now + std::time::Duration::from_secs(1)).min(deadline))
+                    .await;
+            }
+            verdict = smoke::smoke_verdict(
+                |label| tauri::Manager::get_webview_window(&app, label).is_some(),
+                &probe.ready_labels(),
+            );
+        }
         let ok = verdict.is_ok();
         let ready = probe.ready_labels();
         let mark = |label: &str| {

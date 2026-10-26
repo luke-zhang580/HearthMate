@@ -2,6 +2,8 @@
 //!
 //! 打包件的自检：起主窗与悬浮层、等两者的渲染层都发出 `renderer-ready`（上限
 //! [`SMOKE_RENDERER_TIMEOUT_MS`]），写一行结果文件、退出。
+//! 可选 `--smoke-hold-ms=<0..300000>` 在两窗就绪后保留原生诊断时间，结束时重新检查当前页面就绪状态。
+//! 停留期间每秒向 stdout 写 `SMOKE_STATE_STREAM <JSON>`，只含订阅、在途和遗留计数，便于核对真实流量边界。
 //! 不进常驻服务（托盘 / 热键 / 剪贴板 / 更新检查一律不起，也不碰用户的 `log.config`）。
 //!
 //! # 判定（EN-06）
@@ -77,6 +79,13 @@ impl SmokeProbe {
     pub fn ready_labels(&self) -> BTreeSet<String> {
         self.ready.lock().map(|s| s.clone()).unwrap_or_default()
     }
+
+    /// 页面开始重新加载后，旧页面的 ready 不能代替新页面的就绪信号。
+    pub(crate) fn note_navigation_start(&self, label: &str) {
+        if let Ok(mut ready) = self.ready.lock() {
+            ready.remove(label);
+        }
+    }
 }
 
 /// 冒烟判定（纯函数）：`window_exists(label)` 查窗口对象，`ready` 是发过就绪的 label。
@@ -123,6 +132,44 @@ pub fn smoke_timeout_detail(timeout_ms: u64, reason: &str) -> String {
 #[must_use]
 pub fn is_smoke(argv: &[String]) -> bool {
     argv.iter().any(|a| a == "--smoke")
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum SmokeHoldError {
+    #[error("--smoke-hold-ms requires --smoke")]
+    RequiresSmoke,
+    #[error("--smoke-hold-ms must be specified once")]
+    Duplicate,
+    #[error("--smoke-hold-ms must be an integer from 0 to 300000")]
+    InvalidValue,
+}
+
+/// 有上限的原生诊断停留时间。默认不延时；无效参数在用户数据、日志与窗口初始化之前拒绝。
+pub(crate) fn parse_smoke_hold(argv: &[String]) -> Result<std::time::Duration, SmokeHoldError> {
+    let mut values = argv.iter().filter_map(|arg| {
+        if arg == "--smoke-hold-ms" {
+            Some("")
+        } else {
+            arg.strip_prefix("--smoke-hold-ms=")
+        }
+    });
+    let Some(raw) = values.next() else {
+        return Ok(std::time::Duration::ZERO);
+    };
+    if !is_smoke(argv) {
+        return Err(SmokeHoldError::RequiresSmoke);
+    }
+    if values.next().is_some() {
+        return Err(SmokeHoldError::Duplicate);
+    }
+    let millis = raw
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| raw.parse::<u64>().ok())
+        .flatten()
+        .filter(|ms| *ms <= 300_000)
+        .ok_or(SmokeHoldError::InvalidValue)?;
+    Ok(std::time::Duration::from_millis(millis))
 }
 
 /// 仅 `--smoke` 且**绝对路径**才接受结果文件；相对路径一律拒绝（TS `parseSmokeResultFile`）。
@@ -317,6 +364,74 @@ mod tests {
 
     fn argv(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn native_hold_requires_smoke_and_a_single_bounded_integer() {
+        use super::{parse_smoke_hold, SmokeHoldError as E};
+        use std::time::Duration;
+
+        assert_eq!(parse_smoke_hold(&argv(&[])), Ok(Duration::ZERO));
+        assert_eq!(parse_smoke_hold(&argv(&["--smoke"])), Ok(Duration::ZERO));
+        for millis in [0, 1, 120_000, 300_000] {
+            assert_eq!(
+                parse_smoke_hold(&argv(&["--smoke", &format!("--smoke-hold-ms={millis}")])),
+                Ok(Duration::from_millis(millis))
+            );
+        }
+        assert_eq!(
+            parse_smoke_hold(&argv(&["--smoke-hold-ms=0"])),
+            Err(E::RequiresSmoke)
+        );
+        assert_eq!(
+            parse_smoke_hold(&argv(&[
+                "--smoke",
+                "--smoke-hold-ms=1",
+                "--smoke-hold-ms=2"
+            ])),
+            Err(E::Duplicate)
+        );
+        for value in [
+            "",
+            "-1",
+            "+1",
+            "1.5",
+            " 1",
+            "300001",
+            "18446744073709551616",
+        ] {
+            assert_eq!(
+                parse_smoke_hold(&argv(&["--smoke", &format!("--smoke-hold-ms={value}")])),
+                Err(E::InvalidValue),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            parse_smoke_hold(&argv(&["--smoke", "--smoke-hold-ms"])),
+            Err(E::InvalidValue)
+        );
+    }
+
+    #[test]
+    fn reloading_one_page_requires_its_new_ready_signal() {
+        use super::{smoke_verdict, SmokeProbe};
+        let probe = SmokeProbe::default();
+        let callback = probe.clone();
+        probe.note_invoke("renderer_ready", "main");
+        probe.note_invoke("renderer_ready", "overlay");
+        assert_eq!(smoke_verdict(|_| true, &probe.ready_labels()), Ok(()));
+
+        callback.note_navigation_start("overlay");
+        assert_eq!(
+            smoke_verdict(|_| true, &probe.ready_labels()),
+            Err("renderer-not-ready=overlay".to_string())
+        );
+        callback.note_navigation_start("overlay");
+        callback.note_navigation_start("unknown-window");
+        callback.note_invoke("get_state", "overlay");
+        assert!(smoke_verdict(|_| true, &probe.ready_labels()).is_err());
+        callback.note_invoke("renderer_ready", "overlay");
+        assert_eq!(smoke_verdict(|_| true, &probe.ready_labels()), Ok(()));
     }
 
     #[test]

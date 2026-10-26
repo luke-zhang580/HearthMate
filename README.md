@@ -309,6 +309,7 @@ WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.
 没有单独的 smoke 脚本；冒烟入口是安装后的可执行文件本身：`hearthmate.exe --smoke [--smoke-result=<绝对路径>]`（`crates/hm-app/src/smoke.rs`）。
 它在一次性临时 userData 里起主窗与悬浮层，**不**起常驻服务（托盘 / 热键 / 剪贴板 / 更新检查一律跳过，也不碰 `log.config`），
 等两个窗口的渲染层都发出 `renderer-ready`（上限 30 s）后写结果文件（`SMOKE_OK` 或 `SMOKE_FAIL <原因>`）并退出——白屏、入口脚本抛错、资源没打进包都会失败。
+原生恢复验收可追加 `--smoke-hold-ms=60000`：两窗就绪后停留指定毫秒，期间每秒向 stdout 输出 `SMOKE_STATE_STREAM <JSON>`（订阅代次、在途消息/字节、停写和遗留计数），结束时重新检查当前页面就绪状态。参数只接受配合 `--smoke` 的单个 `0..300000` 整数，默认 `0`；非法值在初始化用户数据与窗口之前失败。重载会作废旧页面的就绪标记；遗留字节是旧订阅未 ACK 的保守上界，重载保留，WebView 销毁才清除。
 CI 的 Windows 作业在出包后静默安装 NSIS 包、跑 `--smoke`、再用 `--replay` 跑一份真实竞技场金标，最后静默卸载并核对安装目录删净。
 `--smoke` 读不到自定义 userData、也不起第二阶段，验证启动类问题要用隔离 userData 的普通启动。
 

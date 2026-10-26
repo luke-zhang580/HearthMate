@@ -5,6 +5,55 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[test]
+fn invalid_native_hold_exits_before_user_data_or_webview_initialization() {
+    let tmp = tempfile::tempdir().expect("临时目录");
+    let root = tmp.path();
+    let platform = root.join("platform-data");
+    let smoke_parent = root.join("smoke-data");
+    let result = root.join("smoke-result.txt");
+    let stderr = root.join("stderr.txt");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hearthmate"));
+    command
+        .args(["--smoke", "--smoke-hold-ms=300001"])
+        .arg(format!("--smoke-result={}", result.display()))
+        .env("HEARTHMATE_SMOKE_USER_DATA", &smoke_parent)
+        .env("APPDATA", &platform)
+        .env("XDG_CONFIG_HOME", &platform)
+        .env("LOCALAPPDATA", root.join("local-data"))
+        .env("WEBVIEW2_USER_DATA_FOLDER", root.join("webview-data"))
+        .env_remove(hm_app::restart_guard::RESTART_WAIT_PID_ENV)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&stderr).expect("诊断输出"));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().expect("运行实际入口");
+    let start = Instant::now();
+    let status = loop {
+        if smoke_parent.exists() || platform.exists() || start.elapsed() > Duration::from_secs(15) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("无效停留参数后仍初始化数据，或未及时退出");
+        }
+        if let Some(status) = child.try_wait().expect("查询进程") {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let diagnostic = std::fs::read_to_string(stderr).unwrap();
+    assert_eq!(status.code(), Some(1), "{diagnostic}");
+    assert!(std::fs::read_to_string(result)
+        .unwrap()
+        .starts_with("SMOKE_FAIL smoke-hold:"));
+    assert!(!platform.exists());
+    assert!(!smoke_parent.exists());
+    assert!(!root.join("webview-data").exists());
+}
+
+#[test]
 fn failed_smoke_isolation_exits_without_touching_platform_user_data() {
     let tmp = tempfile::tempdir().expect("临时目录");
     let root = tmp.path();
