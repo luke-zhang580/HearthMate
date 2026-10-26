@@ -74,7 +74,7 @@ use serde_json::{json, Value};
 use super::archive::{
     append_match_archive, archive_index_from_iter, archive_size, match_archive_index_path,
     match_archive_path, match_archive_pre_clear_path, match_pending_pre_clear_path,
-    read_match_archive_line_at, read_match_archive_lines, read_match_archive_lines_upto,
+    read_match_archive_line_at, read_match_archive_lines_map, read_match_archive_lines_upto,
     ArchiveAppend, ArchiveLine, MatchArchiveIndex,
 };
 use super::filter::{matches_filter, MatchFilter};
@@ -328,6 +328,18 @@ struct ArchiveEntry {
     len: u32,
 }
 
+impl ArchiveEntry {
+    fn from_line(line: ArchiveLine) -> Self {
+        Self {
+            // 旧记录的身份包含出牌明细，必须在轻量投影丢弃它之前计算。
+            key: match_record_key(&line.record),
+            lite: lite_record(line.record),
+            offset: line.offset,
+            len: line.len,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct ArchiveCache {
     /// 建缓存时归档的字节数（指纹）。
@@ -358,16 +370,7 @@ struct ArchiveQuery {
 }
 
 impl ArchiveCache {
-    fn from_lines(size: u64, lines: Vec<ArchiveLine>) -> Self {
-        let mut entries: Vec<ArchiveEntry> = lines
-            .into_iter()
-            .map(|line| ArchiveEntry {
-                key: match_record_key(&line.record),
-                lite: lite_record(line.record),
-                offset: line.offset,
-                len: line.len,
-            })
-            .collect();
+    fn from_entries(size: u64, mut entries: Vec<ArchiveEntry>) -> Self {
         entries.sort_by_key(|e| e.lite.ts);
         let mut cache = Self {
             size,
@@ -1507,13 +1510,13 @@ impl MatchStore {
             return true;
         }
         if size == 0 {
-            self.archive_cache = Some(ArchiveCache::from_lines(0, Vec::new()));
+            self.archive_cache = Some(ArchiveCache::from_entries(0, Vec::new()));
             return true;
         }
-        match read_match_archive_lines(&self.archive_file) {
-            Ok(lines) => {
+        match read_match_archive_lines_map(&self.archive_file, ArchiveEntry::from_line) {
+            Ok(entries) => {
                 self.clear_archive_read_issue();
-                self.archive_cache = Some(ArchiveCache::from_lines(size, lines));
+                self.archive_cache = Some(ArchiveCache::from_entries(size, entries));
                 true
             }
             Err(error) => {
@@ -2585,7 +2588,7 @@ impl MatchStore {
     ) {
         let calendar = self.archive_calendar();
         if placed.start_size == 0 {
-            self.archive_cache = Some(ArchiveCache::from_lines(0, Vec::new()));
+            self.archive_cache = Some(ArchiveCache::from_entries(0, Vec::new()));
         }
         let Some(cache) = self
             .archive_cache
@@ -5761,10 +5764,39 @@ mod tests {
         let torn = serde_json::to_string(&torn).expect("序列化");
         let cut = torn.find("对手").expect("有中文") + 4;
         bytes.extend_from_slice(&torn.as_bytes()[..cut]);
+        bytes.extend_from_slice(b"\r\n\n");
+        // R25-08：坏行后的旧记录仍按原始字节位置回读；投影前先算完整身份键，
+        // 同键最后一行胜出，分页 / 明细不能丢掉已从轻量缓存移除的大字段与未知字段。
+        let mut legacy = rec_json(3);
+        legacy.as_object_mut().unwrap().remove("sourceKey");
+        legacy["myPlayed"] = json!([{ "cardId": "CS2_029", "name": "火球术", "count": 2 }]);
+        legacy["timeline"] =
+            json!([{ "turn": 2, "side": "me", "cardId": "CS2_029", "name": "火球术" }]);
+        legacy["futureField"] = json!({ "text": "原文\r\n保留", "values": [1, null, true] });
+        legacy["note"] = json!("较早版本");
+        bytes.extend_from_slice(legacy.to_string().as_bytes());
+        bytes.extend_from_slice(b"\r\n");
+        legacy["note"] = json!("最后版本");
+        bytes.extend_from_slice(legacy.to_string().as_bytes()); // 最后一行没有换行
         fs::write(&archive, &bytes).expect("写");
         let mut store = MatchStore::open(&file, opts());
-        assert_eq!(store.archived_count(), 2);
-        assert_eq!(store.all_records(true).len(), 2);
+        assert_eq!(store.archived_count(), 3);
+        let page = store.page(0, 50, None, None, true);
+        assert_eq!(page.total, 3);
+        assert_eq!(
+            page.records.iter().map(|r| r.ts).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        let full = &page.records[2];
+        assert_eq!(full.note.as_deref(), Some("最后版本"));
+        assert_eq!(full.my_played.as_ref().unwrap()[0].count, 2);
+        assert_eq!(full.timeline.as_ref().unwrap()[0].name, "火球术");
+        assert_eq!(full.extra["futureField"], legacy["futureField"]);
+        assert_eq!(
+            store.find_record(&match_record_key(full), true).as_ref(),
+            Some(full)
+        );
+        assert_eq!(store.all_records(true), page.records);
     }
 
     /// IR-C-04：新构建写入的字段（本构建不认识）在快照压缩 / WAL 重放 / 重放合并中原样保留。

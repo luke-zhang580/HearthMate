@@ -313,21 +313,22 @@ pub struct ArchiveLine {
 /// 归档正文 → 带位置的行（坏行 / 半行 / 清洗不过的一律跳过）。
 #[must_use]
 pub fn parse_match_archive_lines(bytes: &[u8]) -> Vec<ArchiveLine> {
-    let mut out = Vec::new();
+    archive_lines(bytes).collect()
+}
+
+/// 逐条产出完整记录，调用方可在下一条解析前立即投影，避免同时保留整份归档的大字段。
+fn archive_lines(bytes: &[u8]) -> impl Iterator<Item = ArchiveLine> + '_ {
     let mut offset = 0u64;
-    for raw in bytes.split(|b| *b == b'\n') {
+    bytes.split(|b| *b == b'\n').filter_map(move |raw| {
         let start = offset;
         offset += raw.len() as u64 + 1;
         let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-        if let Some(record) = parse_match_archive_line(raw) {
-            out.push(ArchiveLine {
-                record,
-                offset: start,
-                len: u32::try_from(raw.len()).unwrap_or(u32::MAX),
-            });
-        }
-    }
-    out
+        Some(ArchiveLine {
+            record: parse_match_archive_line(raw)?,
+            offset: start,
+            len: u32::try_from(raw.len()).unwrap_or(u32::MAX),
+        })
+    })
 }
 
 /// 一行 → 记录：逐行有损解码（CR-31 同口径），空白 / 半行 / 非法 JSON / 清洗不过返回 `None`。
@@ -341,13 +342,13 @@ pub fn parse_match_archive_line(raw: &[u8]) -> Option<MatchRecord> {
     sanitize_match_record(&value)
 }
 
-/// 带位置读整份归档；不存在 = 空，读失败 = 错误（同 [`read_match_archive_checked`]）。
-///
-/// # Errors
-/// 文件存在但读不出来。
-pub fn read_match_archive_lines(file: &Path) -> Result<Vec<ArchiveLine>, std::io::Error> {
+/// 沿用整份字节读取的重试 / 缺失口径，解析后逐条转换；不先收集完整记录再生成轻量缓存。
+pub(crate) fn read_match_archive_lines_map<T>(
+    file: &Path,
+    project: impl FnMut(ArchiveLine) -> T,
+) -> Result<Vec<T>, std::io::Error> {
     match crate::fs::read_bytes_with_retry(file) {
-        Ok(bytes) => Ok(parse_match_archive_lines(&bytes)),
+        Ok(bytes) => Ok(archive_lines(&bytes).map(project).collect()),
         Err(error) if crate::fs::is_not_found_error(&error) => Ok(Vec::new()),
         Err(error) => Err(error),
     }
