@@ -6,16 +6,17 @@
 //!
 //! 闸挂在 `AppContext` 上，所以单独做成顶层**叶子模块**（自 `ipc/replay.rs` 挪出）：放在 `ipc` 里会给
 //! context 加一条 context → ipc 边，几乎所有模块都依赖 context，ipc 可达的模块随即全部成环
-//! （`cargo xtask mod-cycles`）。本模块只用 std / tokio / hm-core 的类型（领跑与阻塞体经
+//! （`cargo xtask mod-cycles`）。本模块只用 std / tokio / serde / hm-core 的类型（领跑与阻塞体经
 //! `tauri::async_runtime` 起任务），不引用本 crate 的任何模块；命令体与回包序列化（`SharedReply`）
 //! 仍在 `ipc/replay.rs`。
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hm_core::ipc::{IpcReply, MatchReplayReply};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 /// 同时在跑的回放业务体上限（全局）：单次回放解压 + 重放峰值可达数百 MiB，多了排队而不是一起上。
 pub(crate) const REPLAY_MAX_CONCURRENT: usize = 2;
@@ -41,6 +42,70 @@ type Outcome<T> = Result<Arc<T>, ReplayGateError>;
 /// 一路在途计算的发布端（在途表与领跑任务各持一份）。
 type FlightTx<T> = Arc<watch::Sender<Option<Outcome<T>>>>;
 
+/// 只含计数的诊断快照，不携带合并键、语言或回放内容。
+/// 当前值分别采样，不是事务快照；高水位与累计值保留到上下文销毁。
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReplayGateStats {
+    max_concurrent: usize,
+    max_flights: usize,
+    in_flight: usize,
+    waiters: usize,
+    active: usize,
+    peak_active: usize,
+    peak_in_flight: usize,
+    admitted: u64,
+    coalesced: u64,
+    busy: u64,
+    started: u64,
+    finished: u64,
+    panicked: u64,
+    abandoned: u64,
+}
+
+#[derive(Default)]
+struct Counters {
+    active: AtomicUsize,
+    peak_active: AtomicUsize,
+    peak_in_flight: AtomicUsize,
+    admitted: AtomicU64,
+    coalesced: AtomicU64,
+    busy: AtomicU64,
+    started: AtomicU64,
+    finished: AtomicU64,
+    panicked: AtomicU64,
+    abandoned: AtomicU64,
+}
+
+/// 计数与许可一起活到阻塞体结束；panic 也先撤执行计数、再释放许可。
+struct ActiveJob<'a> {
+    counters: &'a Counters,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl<'a> ActiveJob<'a> {
+    fn begin(counters: &'a Counters, permit: OwnedSemaphorePermit) -> Self {
+        counters.started.fetch_add(1, Relaxed);
+        let active = counters.active.fetch_add(1, Relaxed) + 1;
+        counters.peak_active.fetch_max(active, Relaxed);
+        Self {
+            counters,
+            _permit: permit,
+        }
+    }
+}
+
+impl Drop for ActiveJob<'_> {
+    fn drop(&mut self) {
+        self.counters.active.fetch_sub(1, Relaxed);
+        // finished 包括业务错误回包与 panic，不冒充业务成功数。
+        self.counters.finished.fetch_add(1, Relaxed);
+        if std::thread::panicking() {
+            self.counters.panicked.fetch_add(1, Relaxed);
+        }
+    }
+}
+
 /// 回放请求闸：同键合并 + 全局限并发 + 无人等待不开工（审阅 A07）。
 ///
 /// - **合并**：在途表按键记一路计算（`watch` 通道）；同键后到的请求订阅同一路、等同一个结果
@@ -56,6 +121,8 @@ pub(crate) struct ReplayGate<K, T> {
 
 struct GateInner<K, T> {
     permits: Arc<Semaphore>,
+    max_concurrent: usize,
+    counters: Counters,
     /// 在途表。**叶子锁**：持锁只做查 / 插 / 删、订阅与发布，不取别的锁、不做 IO、不跨 `await`。
     flights: Mutex<HashMap<K, FlightTx<T>>>,
 }
@@ -90,9 +157,12 @@ where
 {
     /// 新闸：同时在跑的业务体至多 `max_concurrent` 个（至少 1）。
     pub(crate) fn new(max_concurrent: usize) -> Self {
+        let max_concurrent = max_concurrent.max(1);
         Self {
             inner: Arc::new(GateInner {
-                permits: Arc::new(Semaphore::new(max_concurrent.max(1))),
+                permits: Arc::new(Semaphore::new(max_concurrent)),
+                max_concurrent,
+                counters: Counters::default(),
                 flights: Mutex::new(HashMap::new()),
             }),
         }
@@ -111,14 +181,21 @@ where
         let (mut rx, lead) = {
             let mut flights = self.inner.lock();
             if let Some(tx) = flights.get(&key) {
+                self.inner.counters.coalesced.fetch_add(1, Relaxed);
                 (tx.subscribe(), None)
             } else {
                 if flights.len() >= REPLAY_MAX_FLIGHTS {
+                    self.inner.counters.busy.fetch_add(1, Relaxed);
                     return Err(ReplayGateError::Busy);
                 }
                 let (tx, rx) = watch::channel(None);
                 let tx = Arc::new(tx);
                 flights.insert(key.clone(), Arc::clone(&tx));
+                self.inner.counters.admitted.fetch_add(1, Relaxed);
+                self.inner
+                    .counters
+                    .peak_in_flight
+                    .fetch_max(flights.len(), Relaxed);
                 (rx, Some(tx))
             }
         };
@@ -137,6 +214,34 @@ where
             Err(_) => None,
         };
         outcome.unwrap_or(Err(ReplayGateError::Failed))
+    }
+
+    /// 与业务 IO 无关的计数采样；不持闸锁序列化，不导出任何请求身份。
+    pub(crate) fn stats(&self) -> ReplayGateStats {
+        let (in_flight, waiters) = {
+            let flights = self.inner.lock();
+            (
+                flights.len(),
+                flights.values().map(|tx| tx.receiver_count()).sum(),
+            )
+        };
+        let c = &self.inner.counters;
+        ReplayGateStats {
+            max_concurrent: self.inner.max_concurrent,
+            max_flights: REPLAY_MAX_FLIGHTS,
+            in_flight,
+            waiters,
+            active: c.active.load(Relaxed),
+            peak_active: c.peak_active.load(Relaxed),
+            peak_in_flight: c.peak_in_flight.load(Relaxed),
+            admitted: c.admitted.load(Relaxed),
+            coalesced: c.coalesced.load(Relaxed),
+            busy: c.busy.load(Relaxed),
+            started: c.started.load(Relaxed),
+            finished: c.finished.load(Relaxed),
+            panicked: c.panicked.load(Relaxed),
+            abandoned: c.abandoned.load(Relaxed),
+        }
     }
 
     /// 在途路数（测试用）。
@@ -177,11 +282,11 @@ where
         if self.abandon_if_unwatched() {
             return;
         }
+        let inner = Arc::clone(&self.inner);
         let out = tauri::async_runtime::spawn_blocking(move || {
             // 许可随闭包持有到业务体结束：调用方 future 被丢弃也不提前放许可
-            let out = body();
-            drop(permit);
-            out
+            let _active = ActiveJob::begin(&inner.counters, permit);
+            body()
         })
         .await;
         self.outcome = Some(out.map(Arc::new).map_err(|e| {
@@ -197,6 +302,7 @@ where
         if !self.tx.is_closed() {
             return false;
         }
+        self.inner.counters.abandoned.fetch_add(1, Relaxed);
         remove_flight(&mut flights, &self.key, &self.tx);
         true
     }
@@ -355,6 +461,9 @@ mod tests {
         })
         .await;
         assert_eq!(gate.in_flight(), 1);
+        let stats = gate.stats();
+        assert_eq!((stats.in_flight, stats.waiters, stats.active), (1, 8, 1));
+        assert_eq!((stats.admitted, stats.coalesced, stats.started), (1, 7, 1));
         probe.open();
         let mut outs = Vec::new();
         for c in callers {
@@ -364,6 +473,10 @@ mod tests {
         assert!(outs.iter().all(|o| Arc::ptr_eq(o, &outs[0])), "同一个 Arc");
         assert_eq!(probe.calls.load(SeqCst), 1, "业务体只跑一次");
         assert_eq!(gate.in_flight(), 0, "收工即出表");
+        let stats = gate.stats();
+        assert_eq!((stats.in_flight, stats.waiters, stats.active), (0, 0, 0));
+        assert_eq!((stats.peak_in_flight, stats.peak_active), (1, 1));
+        assert_eq!((stats.finished, stats.panicked, stats.abandoned), (1, 0, 0));
         assert_none_entered(&mut entered, 50).await;
     }
 
@@ -412,6 +525,12 @@ mod tests {
         .await;
         assert_none_entered(&mut entered, 200).await;
         assert_eq!(probe.in_flight.load(SeqCst), 2);
+        let stats = gate.stats();
+        assert_eq!((stats.max_concurrent, stats.max_flights), (2, 8));
+        assert_eq!((stats.in_flight, stats.waiters, stats.active), (8, 9, 2));
+        assert_eq!((stats.peak_in_flight, stats.peak_active), (8, 2));
+        assert_eq!((stats.admitted, stats.coalesced, stats.busy), (8, 1, 1));
+        assert_eq!((stats.started, stats.finished), (2, 0));
         probe.open();
         for (name, c) in callers {
             let out = c.await.expect("调用方任务").expect("回放结果");
@@ -428,6 +547,10 @@ mod tests {
         );
         assert_eq!(probe.max_in_flight.load(SeqCst), 2, "同时在跑至多 2 个");
         assert_eq!(gate.in_flight(), 0);
+        let stats = gate.stats();
+        assert_eq!((stats.in_flight, stats.waiters, stats.active), (0, 0, 0));
+        assert_eq!((stats.started, stats.finished, stats.panicked), (8, 8, 0));
+        assert_eq!(stats.peak_active, 2);
         assert_eq!(
             *gate
                 .run(key("overflow"), probe.body("overflow", false))
@@ -459,6 +582,13 @@ mod tests {
             );
         }
         assert_eq!(gate.in_flight(), 0, "失败的一路也出表");
+        let stats = gate.stats();
+        assert_eq!((stats.in_flight, stats.waiters, stats.active), (0, 0, 0));
+        assert_eq!((stats.started, stats.finished, stats.panicked), (1, 1, 1));
+        assert_eq!(
+            (stats.admitted, stats.coalesced, stats.abandoned),
+            (1, 3, 0)
+        );
         let again = gate
             .run(key("a"), probe.body("a", false))
             .await
@@ -466,6 +596,9 @@ mod tests {
         assert_eq!(*again, "out:a");
         assert_eq!(probe.calls.load(SeqCst), 2, "重试重新开工");
         assert_eq!(gate.in_flight(), 0);
+        let stats = gate.stats();
+        assert_eq!((stats.started, stats.finished, stats.panicked), (2, 2, 1));
+        assert_eq!((stats.active, stats.peak_active), (0, 1));
     }
 
     /// 许可随阻塞体持有到业务体结束：开工后丢弃调用方 future 不放许可——此时来的别的键照样排队，
@@ -489,12 +622,19 @@ mod tests {
         until("c 已挂上", || gate.waiters(&key("c")) == 1).await;
         assert_none_entered(&mut entered, 200).await;
         assert_eq!(probe.in_flight.load(SeqCst), 2);
+        let stats = gate.stats();
+        assert_eq!((stats.in_flight, stats.waiters, stats.active), (3, 1, 2));
+        assert_eq!((stats.started, stats.finished), (2, 0));
         probe.open();
         let out = c.await.expect("调用方任务").expect("回放结果");
         assert_eq!(*out, "out:c");
         assert_eq!(probe.calls.load(SeqCst), 3, "被丢弃的两路也跑完了");
         assert_eq!(probe.max_in_flight.load(SeqCst), 2, "并发没有突破上限");
         until("在途表清空", || gate.in_flight() == 0).await;
+        let stats = gate.stats();
+        assert_eq!((stats.in_flight, stats.waiters, stats.active), (0, 0, 0));
+        assert_eq!((stats.started, stats.finished, stats.abandoned), (3, 3, 0));
+        assert_eq!(stats.peak_active, 2);
     }
 
     /// 排队期间调用方全被丢弃：排到许可时不开工、出表；之后同键再来另起一路照常开工。
@@ -515,6 +655,9 @@ mod tests {
         assert_eq!(*b.await.expect("调用方任务").expect("结果"), "out:b");
         until("在途表清空", || gate.in_flight() == 0).await;
         assert_eq!(probe.calls.load(SeqCst), 2, "无人等待的一路没开工");
+        let stats = gate.stats();
+        assert_eq!((stats.in_flight, stats.waiters, stats.active), (0, 0, 0));
+        assert_eq!((stats.started, stats.finished, stats.abandoned), (2, 2, 1));
         assert_none_entered(&mut entered, 50).await;
         let again = gate
             .run(key("c"), probe.body("c", false))
@@ -522,5 +665,7 @@ mod tests {
             .expect("同键再来照常开工");
         assert_eq!(*again, "out:c");
         assert_eq!(probe.calls.load(SeqCst), 3);
+        let stats = gate.stats();
+        assert_eq!((stats.started, stats.finished, stats.abandoned), (3, 3, 1));
     }
 }

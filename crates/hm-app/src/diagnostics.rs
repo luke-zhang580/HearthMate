@@ -219,6 +219,8 @@ pub struct DiagnosticsState {
     pub state_stream: Value,
     /// 持久化队列的容量、积压、高水位与等待时间；只有计数，不含战绩或玩家信息。
     pub persistence_queue: Value,
+    /// 回放准入、合并、实际执行与等待者的计数；不含战绩键或回放内容。
+    pub replay_queue: Value,
     /// 需要按原文替换的玩家名（本机 BattleTag 等）
     pub known_names: Vec<String>,
 }
@@ -235,6 +237,7 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
         "arenaDeckFrameStats": state.arena_deck_frame_stats,
         "stateStream": state.state_stream,
         "persistenceQueue": state.persistence_queue,
+        "replayQueue": state.replay_queue,
     });
     redact_state_value(raw, &state.known_names)
 }
@@ -267,6 +270,7 @@ fn collect_state(
     let persistence_queue = persister
         .and_then(|p| serde_json::to_value(p.stats()).ok())
         .unwrap_or(Value::Null);
+    let replay_queue = serde_json::to_value(ctx.replay_gate().stats()).unwrap_or(Value::Null);
     let (streamer_mode, settings) = ctx.read_settings(|c| {
         (
             c.settings.flag("streamerMode"),
@@ -288,6 +292,7 @@ fn collect_state(
             arena_deck_frame_stats,
             state_stream,
             persistence_queue,
+            replay_queue,
             known_names,
         }
     });
@@ -692,6 +697,7 @@ mod tests {
                 "orphaned": { "panel-deck": { "bytes": 4096, "degraded": false } },
             }),
             persistence_queue: serde_json::json!({ "capacityMessages": 128, "queuedMessages": 3 }),
+            replay_queue: serde_json::json!({ "inFlight": 8, "active": 2, "busy": 56 }),
             known_names: vec!["LocalHero".to_string()],
         };
         let files = write_diagnostics_payload(
@@ -721,6 +727,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&text).expect("合法 JSON");
         let mem = &v["hs"]["memReader"];
         assert_eq!(v["persistenceQueue"]["queuedMessages"], 3);
+        assert_eq!(v["replayQueue"], state.replay_queue);
         assert_eq!(mem["hoverCardId"], "CORE_CS2_029");
         assert_eq!(
             mem["arenaDeckFrameStats"]["run:nonEmpty:DRAFT"]["frames"],
@@ -769,6 +776,59 @@ mod tests {
         assert_eq!(w["needResync"], true);
         assert_eq!(w["stalls"], 1);
         assert_eq!(w["inflightBytes"], 0);
+    }
+
+    #[test]
+    fn collected_state_reports_replay_pressure_without_waiting_or_exposing_keys() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let replay_gate = ctx.replay_gate().clone();
+        let (entered, started) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let caller = tauri::async_runtime::spawn(async move {
+            replay_gate
+                .run(
+                    ("source:PrivateReplayKey".into(), "zh-CN".into(), 42),
+                    move || {
+                        entered.send(()).expect("开工报到");
+                        wait.recv_timeout(std::time::Duration::from_secs(5))
+                            .expect("释放回放任务");
+                        hm_core::ipc::IpcReply::failed("notfound")
+                    },
+                )
+                .await
+        });
+        started
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("回放已开工");
+        let pending = super::collect_state(&ctx, "T", None);
+        release.send(()).expect("诊断没有等待业务体结束");
+        tauri::async_runtime::block_on(caller)
+            .expect("调用方")
+            .expect("业务错误也正常回包");
+        let queue = &pending["replayQueue"];
+        assert_eq!(queue["maxConcurrent"], 2);
+        assert_eq!(queue["maxFlights"], 8);
+        assert_eq!(queue["inFlight"], 1);
+        assert_eq!(queue["waiters"], 1);
+        assert_eq!(queue["active"], 1);
+        assert_eq!(queue["started"], 1);
+        assert_eq!(queue["finished"], 0);
+        assert!(queue
+            .as_object()
+            .unwrap()
+            .values()
+            .all(serde_json::Value::is_u64));
+        assert!(!pending.to_string().contains("PrivateReplayKey"));
+        let idle = super::collect_state(&ctx, "T", None);
+        let queue = &idle["replayQueue"];
+        assert_eq!(queue["inFlight"], 0);
+        assert_eq!(queue["waiters"], 0);
+        assert_eq!(queue["active"], 0);
+        assert_eq!(queue["finished"], 1);
+        assert_eq!(queue["panicked"], 0);
+        assert_eq!(queue["peakActive"], 1);
+        assert_eq!(queue["peakInFlight"], 1);
     }
 
     #[test]

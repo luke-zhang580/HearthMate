@@ -528,6 +528,9 @@ fn spawn_smoke_exit(
             loop {
                 if let Some(ctx) = tauri::Manager::try_state::<context::AppContext>(&app) {
                     println!("SMOKE_STATE_STREAM {}", ctx.frame_channels().diagnostics());
+                    if let Ok(replay) = serde_json::to_string(&ctx.replay_gate().stats()) {
+                        println!("SMOKE_REPLAY_QUEUE {replay}");
+                    }
                 }
                 let now = tokio::time::Instant::now();
                 if now >= deadline {
