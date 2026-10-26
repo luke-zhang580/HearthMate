@@ -275,3 +275,160 @@ fn sharing_locked_wal_retries_then_accepts_late_sidecar_after_restart() {
         Some(7_800)
     );
 }
+
+/// 原生复现：清除成功、正常退出后，watcher 冷启动再次投递原日志。
+/// 清除边界必须随备份代次持久化；新局和明确的实时写入仍可保存。
+#[test]
+fn clear_survives_catchup_after_restart_and_undo_restores_previous_generation() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let now = Clock::System.now_ms();
+    let old = record("cleared-log", "GT_ARENA", None, now - 1_000);
+    let service = open(dir.path());
+    assert!(service.on_match(&old, true).appended);
+    let cleared = service.clear(now, "2026-10-27T00:00:00.000Z", "test");
+    assert!(cleared.ok, "{cleared:?}");
+    service.flush().expect("正常退出检查点");
+    drop(service);
+
+    let reopened = open(dir.path());
+    // 首条 watcher 输入可以早于异步启动重投，不能依赖启动任务先执行。
+    assert!(
+        !reopened.on_match(&old, true).appended,
+        "旧日志不能复活已清除战绩"
+    );
+    assert_eq!(reopened.replay_pending_matches().appended, 0);
+    assert!(reopened.snapshot().matches.is_empty());
+    assert!(
+        reopened
+            .on_match(&record("new-log", "GT_ARENA", None, now + 1), true)
+            .appended
+    );
+    assert!(
+        reopened
+            .on_match(&record("live-clock-skew", "GT_ARENA", None, now - 1), false)
+            .appended
+    );
+    reopened.flush().expect("后续检查点保留边界");
+    drop(reopened);
+    let again = open(dir.path());
+    assert!(!again.on_match(&old, true).appended);
+    assert_eq!(again.snapshot().matches.len(), 2);
+
+    let undo = open(&cleared.undo_backup.expect("撤销包"));
+    assert_eq!(undo.snapshot().matches.len(), 1);
+    assert!(
+        undo.on_match(&record("other-old-log", "GT_ARENA", None, now - 1), true)
+            .appended,
+        "清除前备份不能带入新一代的清除边界"
+    );
+}
+
+#[test]
+fn flush_before_startup_replay_preserves_loaded_pending_matches() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let service = open(dir.path());
+    let row = record("startup-pending", "GT_ARENA", None, 1);
+    with_blocked_wal(dir.path(), || assert!(service.on_match(&row, true).queued));
+    drop(service);
+    let reopened = open(dir.path());
+    reopened.flush().expect("启动重投前的检查点");
+    drop(reopened);
+    let again = open(dir.path());
+    assert_eq!(again.replay_pending_matches().appended, 1);
+    assert_eq!(again.replay_pending_matches().appended, 0);
+    assert!(again.find_record("source:startup-pending").is_some());
+}
+
+#[test]
+fn unreadable_clear_boundary_preserves_file_and_queues_catchup_without_counting_attempts() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let pending = dir.path().join(PENDING_MATCHES_FILE);
+    let original = r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":"unknown"}"#;
+    std::fs::write(&pending, original).expect("损坏边界");
+    let service = open(dir.path());
+    assert!(
+        service
+            .on_match(&record("old-log", "GT_ARENA", None, 1), true)
+            .queued
+    );
+    assert_eq!(service.retry_pending_matches().appended, 0);
+    assert!(service.snapshot().matches.is_empty());
+    assert_eq!(lock(&service.queue).pending[0].attempts, 0);
+    assert!(service.flush().is_err());
+    assert_eq!(std::fs::read_to_string(pending).expect("原件"), original);
+}
+
+#[test]
+fn failed_clear_does_not_advance_boundary_and_repeated_clear_does_not_move_it_backwards() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let service = open(dir.path());
+    assert!(service.clear(100, "2026-10-27T00:00:01.000Z", "test").ok);
+    with_blocked_wal(dir.path(), || {
+        assert!(!service.clear(200, "2026-10-27T00:00:02.000Z", "test").ok);
+    });
+    assert!(
+        service
+            .on_match(&record("after-first-clear", "GT_ARENA", None, 150), true)
+            .appended
+    );
+    assert!(service.clear(50, "2026-10-27T00:00:03.000Z", "test").ok);
+    service.flush().expect("检查点");
+    drop(service);
+    let reopened = open(dir.path());
+    assert!(
+        !reopened
+            .on_match(&record("before-boundary", "GT_ARENA", None, 100), true)
+            .appended
+    );
+    assert!(
+        reopened
+            .on_match(&record("after-boundary", "GT_ARENA", None, 101), true)
+            .appended
+    );
+}
+
+#[test]
+fn unresolved_clear_rollback_does_not_accept_the_uncommitted_catchup_boundary() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let pending = dir.path().join(PENDING_MATCHES_FILE);
+    let restore = dir.path().join("pending-matches.json.clear-restore-1");
+    std::fs::write(
+        &pending,
+        r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":1000}"#,
+    )
+    .expect("清除中的新边界");
+    std::fs::create_dir(&restore).expect("回滚副本暂不可读");
+    std::fs::write(
+        dir.path().join("matches.clear-journal.json"),
+        json!({
+            "v":1, "phase":"mutating", "pendingBackup":restore
+        })
+        .to_string(),
+    )
+    .expect("未提交事务");
+    let service = open(dir.path());
+    let row = record("rollback-catchup", "GT_ARENA", None, 200);
+    let landed = service.on_match(&row, true);
+    assert!(
+        landed.queued && !landed.appended,
+        "不能按未提交边界静默丢弃：{landed:?}"
+    );
+    assert!(service.flush().is_err(), "不能覆盖待还原文件");
+    drop(service);
+    std::fs::remove_dir(&restore).expect("解除回滚故障");
+    std::fs::write(
+        &restore,
+        r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":100}"#,
+    )
+    .expect("旧代次副本恢复可读");
+    let reopened = open(dir.path());
+    assert!(
+        reopened.on_match(&row, true).appended,
+        "重启恢复旧边界后应允许该局"
+    );
+    assert!(
+        !reopened
+            .on_match(&record("older", "GT_ARENA", None, 100), true)
+            .appended
+    );
+}

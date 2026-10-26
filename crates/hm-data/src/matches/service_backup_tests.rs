@@ -211,6 +211,37 @@ fn restore_into(backup: &Path, dest: &Path) -> PathBuf {
 }
 
 #[test]
+fn restore_switches_catchup_clear_boundary_with_the_selected_match_generation() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let service = seeded(dir.path(), 2, false);
+    let cleared = service.clear(1_700_000_000_003, "2026-10-27T01:00:00.000Z", "test");
+    assert!(cleared.ok);
+    assert!(service.on_match(&row(4), true).appended);
+    let parent = tempfile::tempdir().expect("备份目录");
+    let after_clear =
+        publish(&service, parent.path(), "2026-10-27T01:00:01.000Z").expect("新代次备份");
+    drop(service);
+
+    restore_into(&cleared.undo_backup.expect("清除前备份"), dir.path());
+    let undo = open(dir.path());
+    assert_eq!(undo.snapshot().matches.len(), 2);
+    assert!(
+        undo.on_match(&row(3), true).appended,
+        "撤销应恢复旧代次的导入范围"
+    );
+    drop(undo);
+
+    restore_into(&after_clear, dir.path());
+    let restored = open(dir.path());
+    assert!(
+        !restored.on_match(&row(2), true).appended,
+        "新代次的清除边界也要恢复"
+    );
+    assert_eq!(restored.snapshot().matches.len(), 1);
+    assert!(restored.find_record("source:backup:4").is_some());
+}
+
+#[test]
 fn restoring_with_pending_replays_only_the_selected_generation_and_keeps_the_other() {
     let source = tempfile::tempdir().expect("备份源");
     let service = seeded(source.path(), 2, false);

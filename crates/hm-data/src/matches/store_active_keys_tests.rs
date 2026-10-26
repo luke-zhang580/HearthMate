@@ -679,7 +679,10 @@ fn active_key_memo_invalidation_conditions() {
     // 清除成功：随活动集一起清空，下次现建（空表）。时钟是定值，上面失败那次已留下同名的
     // `.pre-clear-<ts>` 归档备份，这里按「已先写好备份包」走（不再另存那份）
     store
-        .clear_all_with(ClearOptions { packaged: true })
+        .clear_all_with(ClearOptions {
+            packaged: true,
+            ..ClearOptions::default()
+        })
         .expect("清除");
     assert!(store.active_keys.is_none(), "清除成功：作废");
     assert!(store.scope(true).is_empty());

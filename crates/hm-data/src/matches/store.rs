@@ -265,6 +265,8 @@ pub struct ClearOptions {
     /// `matches.archive.pre-clear-<ts>.jsonl` / `pending-matches.pre-clear-<ts>.json`。
     /// IR-C-17：否则一次清除永久留两份整库归档（1 万条约 60 MB 一份）。
     pub packaged: bool,
+    /// 宿主清除的日志时间边界；随 pending 文件在现有清除事务中写入、失败时一起回滚。
+    pub catchup_cleared_through: Option<i64>,
 }
 
 /// WAL 行（TS `MatchWalOp`）。
@@ -3357,7 +3359,8 @@ impl MatchStore {
         }
         let blocking = left.snapshot_backup.is_some()
             || left.wal_backup.is_some()
-            || left.archive_backup.is_some();
+            || left.archive_backup.is_some()
+            || left.pending_backup.is_some();
         self.recovery_blocked = blocking.then(|| failures.join("; "));
         self.note_clear_recovery_issue(failures);
     }
@@ -3408,6 +3411,10 @@ impl MatchStore {
         } else {
             Ok(())
         }
+    }
+
+    pub(super) fn clear_recovery_pending(&self) -> bool {
+        self.recovery_blocked.is_some()
     }
 
     fn reopen_options(&self) -> MatchStoreOptions {
@@ -3597,12 +3604,11 @@ impl MatchStore {
         }
         if let Some(pending) = self.pending_file.clone() {
             if pending.exists() {
-                write_json_atomic(
-                    &pending,
-                    &json!({ "v": 1, "pending": [], "failed": [] }),
-                    Some(1),
-                    AtomicWriteOptions::durable(),
-                )?;
+                let mut empty = json!({ "v": 1, "pending": [], "failed": [] });
+                if let Some(through) = opts.catchup_cleared_through {
+                    empty["catchupClearedThrough"] = json!(through);
+                }
+                write_json_atomic(&pending, &empty, Some(1), AtomicWriteOptions::durable())?;
                 self.last_clear_steps.push("pending".to_string());
             }
         }
@@ -5247,7 +5253,7 @@ mod tests {
                 &[sanitize_match_record(&rec_json(0)).expect("记录")],
             )
             .expect("原归档");
-            let pending_before = json!({"v":1,"pending":[{"record":rec_json(7)}],"failed":[]});
+            let pending_before = json!({"v":1,"pending":[{"record":rec_json(7)}],"failed":[],"catchupClearedThrough":10});
             fs::write(&pending, pending_before.to_string()).expect("原 pending");
             let options = MatchStoreOptions {
                 pending_file: Some(pending.clone()),
@@ -5261,7 +5267,15 @@ mod tests {
                 .collect();
             store.fail_clear_commit_for_test = true;
             store.skip_clear_cleanup_for_test = true;
-            assert!(store.clear_all().is_err(), "committed 没落盘不能报成功");
+            assert!(
+                store
+                    .clear_all_with(ClearOptions {
+                        catchup_cleared_through: Some(20),
+                        ..ClearOptions::default()
+                    })
+                    .is_err(),
+                "committed 没落盘不能报成功"
+            );
             assert_eq!(sorted_keys(&store), ["m-1", "m-2"]);
             assert_eq!(store.revision(), revision, "失败不发布空数据版本");
             for (path, before) in [&wal, &archive].into_iter().zip(originals) {

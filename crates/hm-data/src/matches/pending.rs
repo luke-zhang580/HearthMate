@@ -12,6 +12,11 @@
 //! `reason` 三种：`invalid`（记录本身非法）/ `exhausted`（跨启动累计重试超限）/
 //! `overflow`（队列超长，最旧的一条被挤出）。
 //!
+//! 可选的 `catchupClearedThrough` 是成功清除的结束时间上界（毫秒）。正常写队列时保留，
+//! 由既有清除事务与 pending 一起提交 / 回滚；备份恢复也随同一文件换代。
+//! 缺字段的旧文件沿用全部追赶；字段存在但非法时拒写，不能把未知清除范围当成未清除。
+//! 旧构建不保留该新字段，降级运行后不保证继续阻止已清除日志的重新导入。
+//!
 //! # 只有 `invalid` 是真的永久失败（IR-C-01）
 //!
 //! `exhausted` / `overflow` 的记录本身是好的，只是写盘故障（磁盘满 / 杀软独占 WAL）持续太久或
@@ -232,6 +237,8 @@ pub struct PendingMatchSpill {
     clock: Clock,
     /// 读盘未确认磁盘内容安全：本实例此后拒写。
     load_failed: bool,
+    /// 成功清除之前结束的日志不再经冷启动追赶导入；与队列同属备份 / 恢复代次。
+    catchup_cleared_through: Option<i64>,
 }
 
 fn is_record_like(v: &Value) -> bool {
@@ -291,6 +298,11 @@ struct PendingMatchFile<'a> {
     v: i64,
     pending: &'a [PendingMatchWrite],
     failed: Vec<&'a FailedMatchWrite>,
+    #[serde(
+        rename = "catchupClearedThrough",
+        skip_serializing_if = "Option::is_none"
+    )]
+    catchup_cleared_through: Option<i64>,
 }
 
 impl PendingMatchSpill {
@@ -301,6 +313,7 @@ impl PendingMatchSpill {
             file: file.to_path_buf(),
             clock,
             load_failed: false,
+            catchup_cleared_through: None,
         }
     }
 
@@ -314,6 +327,19 @@ impl PendingMatchSpill {
     #[must_use]
     pub fn write_blocked(&self) -> bool {
         self.load_failed
+    }
+
+    pub(crate) fn block_writes(&mut self) {
+        self.load_failed = true;
+    }
+
+    pub(crate) fn catchup_cleared_through(&self) -> Option<i64> {
+        self.catchup_cleared_through
+    }
+
+    /// 仅在包含 pending 文件的清除事务提交成功后更新内存镜像。
+    pub(crate) fn set_catchup_cleared_through(&mut self, through: i64) {
+        self.catchup_cleared_through = Some(through);
     }
 
     /// 读队列（TS `read`）。任何「没能确认磁盘内容已被安全保留」的情形都置位拒写。
@@ -344,6 +370,14 @@ impl PendingMatchSpill {
             }
         }
         let map = raw.value;
+        self.catchup_cleared_through = map
+            .get("catchupClearedThrough")
+            .and_then(Value::as_i64)
+            .filter(|n| *n >= 0);
+        if map.contains_key("catchupClearedThrough") && self.catchup_cleared_through.is_none() {
+            self.load_failed = true;
+            error = Some("invalid catchup clear boundary (refusing to overwrite)".into());
+        }
         let pending_arr = map.get("pending").and_then(Value::as_array);
         let failed_arr = map.get("failed").and_then(Value::as_array);
         // 根是合法对象但两个队列都不在：内容无法识别且没被备份过，同样不得覆盖。
@@ -377,6 +411,7 @@ impl PendingMatchSpill {
             v: 1,
             pending,
             failed: cap_failed(failed),
+            catchup_cleared_through: self.catchup_cleared_through,
         };
         write_json_atomic(&self.file, &body, None, AtomicWriteOptions::durable())
             .err()

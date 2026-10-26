@@ -81,14 +81,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl MatchService {
-    pub fn open(file: &Path, pending: &Path, options: MatchStoreOptions) -> Self {
+    pub fn open(file: &Path, pending: &Path, mut options: MatchStoreOptions) -> Self {
         let clock = options.clock;
+        options.pending_file = Some(pending.to_owned());
         let store = MatchStore::open(file, options);
+        // 先让存储收尾中断的清除，再加载同一代 pending 与清除边界。
+        // watcher 可早于异步重投到达；此时 flush / 新局失败不能覆盖尚未加载的旧队列。
+        let mut spill = PendingMatchSpill::new(pending, clock);
+        let mut read = spill.read();
+        if store.clear_recovery_pending() {
+            // 未提交清除留下的新边界不能当成用户已清除；也不能覆盖尚待还原的旧队列。
+            spill.block_writes();
+            read.error = Some("clear recovery incomplete; restore file access and restart".into());
+        }
         let service = Self {
             transaction: Mutex::new(()),
             store: Mutex::new(store),
-            spill: Mutex::new(PendingMatchSpill::new(pending, clock)),
-            queue: Mutex::default(),
+            spill: Mutex::new(spill),
+            queue: Mutex::new(PendingQueue {
+                pending: read.pending,
+                failed: read.failed,
+                spill_error: read.error,
+            }),
             sidecar_enrich: Mutex::default(),
             matches_clear_epoch: AtomicU64::new(0),
             lost_matches: LostMatches::default(),
@@ -214,6 +228,16 @@ impl MatchService {
                 ..MatchLanded::default()
             };
         };
+        if catchup {
+            let spill = lock(&self.spill);
+            if !spill.write_blocked()
+                && spill
+                    .catchup_cleared_through()
+                    .is_some_and(|through| clean.ts <= through)
+            {
+                return MatchLanded::default();
+            }
+        }
         self.deliver_match(&clean, catchup, 0, None)
     }
 
@@ -330,37 +354,10 @@ impl MatchService {
     pub fn replay_pending_matches(&self) -> MatchRetry {
         let transaction = lock(&self.transaction);
         let epoch = self.matches_clear_epoch.load(Ordering::SeqCst);
-        let read = lock(&self.spill).read();
-        let mut batch = read.pending;
-        let mut failed = read.failed;
-        let room = MAX_PENDING_MATCH_WRITES.saturating_sub(batch.len());
-        let revived = revive_parked_matches(&mut failed, room);
-        if !revived.is_empty() {
-            tracing::info!("[matches] 重新入队上次暂停重试的战绩 {} 条", revived.len());
-        }
-        batch.extend(revived);
-        // NEW-r8-data-integ-05：这一批属于读 spill 时的代次；投递途中战绩被清除，余下的不再落库
-        // （见 `deliver_match` 的 `batch_epoch`）
-        let batch = {
-            let mut queue = lock(&self.queue);
-            if self.matches_clear_epoch.load(Ordering::SeqCst) != epoch {
-                return MatchRetry::default();
-            }
-            // 批次在重投期间仍留在队列：任一次 spill（失败重入队、备份或新局入队）都必须包含尚未投递的局。
-            for item in batch {
-                let key = pending_match_key(&item.record);
-                if !queue
-                    .pending
-                    .iter()
-                    .any(|p| pending_match_key(&p.record) == key)
-                {
-                    queue.pending.push(item);
-                }
-            }
-            queue.failed.extend(failed);
-            queue.spill_error = read.error.clone();
-            queue.pending.clone()
-        };
+        self.revive_parked_matches();
+        // open 已加载队列；整个重投批次仍留在队列中，备份 / 新失败不能漏掉尚未投递的局。
+        // 清除发生在逐条投递之间时，原有 epoch 检查仍丢弃旧批次。
+        let batch = lock(&self.queue).pending.clone();
         drop(transaction);
         self.retry_pending_batch(&batch, epoch)
     }
@@ -420,10 +417,20 @@ impl MatchService {
             }
         };
         // 1. 落库先于一切副作用（重投批次先在同一段锁内核对清除代次）
+        let catchup_blocked = catchup && lock(&self.spill).write_blocked();
         let landed = self.with_store(|m| {
             let epoch = self.matches_clear_epoch.load(Ordering::SeqCst);
             let stale = batch_epoch.is_some_and(|batch| batch != epoch);
-            (!stale).then(|| (epoch, m.append_unique(&value)))
+            (!stale).then(|| {
+                let result = if catchup_blocked {
+                    Err(MatchStoreError::RecoveryPending(
+                        PENDING_SPILL_LOAD_FAILED.into(),
+                    ))
+                } else {
+                    m.append_unique(&value)
+                };
+                (epoch, result)
+            })
         });
         let Some((delivery_epoch, landed)) = landed else {
             tracing::info!("[matches] 重投批次取出后战绩已被清除：这一局随清除丢弃，不再落库");
@@ -817,6 +824,7 @@ impl MatchService {
         use super::clear::{ClearMatchesError, ClearMatchesResult};
         use crate::fs::backup as bk;
         let transaction = lock(&self.transaction);
+        let through = now.max(lock(&self.spill).catchup_cleared_through().unwrap_or(0));
         self.persist_queue();
         if let Some(error) = lock(&self.queue).spill_error.clone() {
             let mut result = ClearMatchesResult::failed(ClearMatchesError::Flush);
@@ -854,8 +862,12 @@ impl MatchService {
             Some(&undo),
             || {
                 self.with_store(|m| {
-                    let result = m.clear_all_with(super::ClearOptions { packaged: true });
+                    let result = m.clear_all_with(super::ClearOptions {
+                        packaged: true,
+                        catchup_cleared_through: Some(through),
+                    });
                     if result.is_ok() {
+                        lock(&self.spill).set_catchup_cleared_through(through);
                         self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
                         {
                             let mut queue = lock(&self.queue);
