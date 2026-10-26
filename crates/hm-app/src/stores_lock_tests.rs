@@ -516,6 +516,181 @@ fn store_flush_tick_spawns_the_cloud_round_and_never_awaits_it() {
     assert_eq!(off.spawned.load(Ordering::SeqCst), 0, "云统计关着不起");
 }
 
+/// R25-06：旧卡组刷新在真实 HTTP 闸门上等待时，连续换牌表、环境和留牌切片。
+/// 驱动生产 flush 节拍完成补刷，走真实端点解析/缓存/发布链，不直接注入云状态。
+#[test]
+fn store_flush_tick_catches_up_latest_cloud_identity_after_blocked_round() {
+    use crate::test_support::GatedHttp;
+    use hm_data::cloud::parse::ConstructedSelection;
+    use hm_data::net::http_client::HttpError;
+    use serde_json::json;
+
+    struct OpenOnDrop(Arc<GatedHttp>);
+    impl Drop for OpenOnDrop {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+    struct Host {
+        stores: Arc<Stores>,
+        settings: super::SettingsSnapshot,
+        spawned: AtomicU64,
+        done: mpsc::Sender<bool>,
+    }
+    impl super::FlushHost for Host {
+        fn cloud_stats_enabled(&self) -> bool {
+            true
+        }
+        fn spawn_constructed_cloud_refresh(&self) {
+            self.spawned.fetch_add(1, Ordering::SeqCst);
+            let (stores, settings, done) = (
+                Arc::clone(&self.stores),
+                self.settings.clone(),
+                self.done.clone(),
+            );
+            std::thread::spawn(move || {
+                let committed = super::refresh_cloud_stats_blocking(&stores, &settings);
+                let _ = done.send(committed);
+            });
+        }
+        fn broadcast(&self) {}
+    }
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let settings = super::SettingsSnapshot {
+        cloud_stats_enabled: true,
+        ..Default::default()
+    };
+    stores.apply_cloud_settings(&settings);
+    let input = |prefix: &str, format: &str, coin: Option<&str>| ConstructedInput {
+        preferred_card_ids: (1..=6).map(|i| format!("R25_{prefix}_{i}")).collect(),
+        format: format.into(),
+        hero_class: "MAGE".into(),
+        mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(coin, Some("WARRIOR")),
+    };
+    let old = input("OLD", "standard", Some("play"));
+    let middle = input("MIDDLE", "standard", Some("coin"));
+    let latest = input("LATEST", "wild", Some("coin"));
+    let (http, entered) = GatedHttp::new(|req| {
+        let payload = if req.url.contains("bgs/hero-stats/") {
+            json!({ "heroStats": [{ "heroCardId": "BG_R25", "averagePosition": 3.5, "dataPoints": 1000 }] })
+        } else if req.url.contains("constructed/stats/archetypes/") {
+            let (id, prefix) = if req.url.contains("/wild/") {
+                (9, "LATEST")
+            } else {
+                (7, "OLD")
+            };
+            if req.url.contains("/archetype/") {
+                let rows = |kept| {
+                    (1..=6).map(|i| json!({
+                    "cardId": format!("R25_{prefix}_{i}"), "drawn": 300, "drawnThenWin": 165,
+                    "drawnBeforeMulligan": 120, "keptInMulligan": kept,
+                    "inHandAfterMulligan": 90, "inHandAfterMulliganThenWin": 54,
+                })).collect::<Vec<_>>()
+                };
+                json!({ "cardsData": rows(24), "matchupInfo": [{ "opponentClass": "WARRIOR",
+                    "cardsData": rows(48), "coinPlayInfo": [{ "coinPlay": "coin", "cardsData": rows(96) }] }] })
+            } else {
+                json!({ "archetypeStats": [{ "id": id, "name": prefix, "playerClass": "MAGE", "winrate": 0.55, "totalGames": 1200 }] })
+            }
+        } else {
+            return Err(HttpError::Network("unused R25 fixture endpoint".into()));
+        };
+        Ok(serde_json::to_vec(&payload).expect("HTTP 夹具"))
+    });
+    let _release = OpenOnDrop(Arc::clone(&http));
+    stores.set_http_for_test(http.clone());
+    let (done, finished) = mpsc::channel();
+    let host = Host {
+        stores: Arc::clone(&stores),
+        settings,
+        spawned: AtomicU64::new(0),
+        done,
+    };
+    let mut since_retry = 0;
+    stores.schedule_constructed_refresh(old.clone(), 1);
+    tauri::async_runtime::block_on(super::store_flush_tick(&host, &stores, &mut since_retry));
+    let first_url = entered.recv_timeout(DEADLOCK_TIMEOUT).expect("旧轮已出网");
+    assert_eq!(host.spawned.load(Ordering::SeqCst), 1);
+    stores.schedule_constructed_refresh(middle.clone(), 2);
+    stores.schedule_constructed_refresh(latest.clone(), 3);
+    for _ in 0..3 {
+        tauri::async_runtime::block_on(super::store_flush_tick(&host, &stores, &mut since_retry));
+    }
+    assert_eq!(
+        host.spawned.load(Ordering::SeqCst),
+        1,
+        "在途不能重复开工或消费补刷"
+    );
+    assert_eq!(http.calls.load(Ordering::SeqCst), 1, "HTTP 仍被闸住");
+    assert_eq!(since_retry, 4, "flush 继续推进，没有等待网络");
+    http.open();
+    assert!(finished.recv_timeout(DEADLOCK_TIMEOUT).expect("旧轮完成"));
+    let after_old = stores.cloud_snapshot();
+    assert_eq!(after_old.state.constructed_deck_key, latest.key());
+    assert!(after_old
+        .state
+        .bg_heroes
+        .as_ref()
+        .is_some_and(|v| v.contains_key("BG_R25")));
+    assert!(
+        !after_old.state.constructed_loaded,
+        "旧构筑结果不能标记新卡组已加载"
+    );
+    assert!(!after_old.meta.has_external(), "旧构筑回包不能补进 meta");
+    assert!(!after_old.constructed_context_matches(&old));
+    assert!(!after_old.constructed_context_matches(&latest));
+
+    tauri::async_runtime::block_on(super::store_flush_tick(&host, &stores, &mut since_retry));
+    assert!(finished
+        .recv_timeout(DEADLOCK_TIMEOUT)
+        .expect("最新补刷完成"));
+    for _ in 0..3 {
+        tauri::async_runtime::block_on(super::store_flush_tick(&host, &stores, &mut since_retry));
+    }
+    assert_eq!(
+        host.spawned.load(Ordering::SeqCst),
+        2,
+        "连续更换只补刷最后一份输入一次"
+    );
+    let current = stores.cloud_snapshot();
+    assert!(current.state.constructed_loaded);
+    assert!(current.constructed_context_matches(&latest));
+    assert!(!current.constructed_context_matches(&old));
+    assert!(!current.constructed_context_matches(&middle));
+    assert!(
+        matches!(current.state.constructed_selection.as_ref(), Some(ConstructedSelection::Archetype {
+        archetype_id: 9, matched_cards: 6, coin_play: Some(coin), opponent_class: Some(class), ..
+    }) if coin == "coin" && class == "warrior")
+    );
+    let card = current.meta.get("R25_LATEST_1").expect("最新牌表的云数据");
+    assert_eq!(card.wr, Some(55.0));
+    assert_eq!(
+        card.mull_keep,
+        Some(80.0),
+        "使用后手对战士切片，非通用 20% 或对阵 40%"
+    );
+    assert!(current.meta.get("R25_OLD_1").is_none());
+    assert!(current.meta.get("R25_MIDDLE_1").is_none());
+    assert!(
+        !after_old.meta.has_external(),
+        "发布新结果不改变已保留的旧快照"
+    );
+    let urls: Vec<_> = std::iter::once(first_url)
+        .chain(entered.try_iter())
+        .collect();
+    for path in [
+        "/standard/legend-diamond/last-patch/archetype/7",
+        "/wild/legend-diamond/last-patch/archetype/9",
+    ] {
+        assert!(
+            urls.iter().any(|url| url.contains(path)),
+            "未实际请求 {path}: {urls:?}"
+        );
+    }
+    assert_eq!(http.max_in_flight.load(Ordering::SeqCst), 1);
+}
+
 /// 下载尚未返回时，常驻 flush 节拍也要发布进度；结束后撤掉进度，静置时不重复推帧。
 /// 这是普通运行与跳过常驻服务的 smoke 的边界，不能只验证主动 get_state 读到了新值。
 #[test]
