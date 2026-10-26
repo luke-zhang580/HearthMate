@@ -178,6 +178,44 @@ fn time<R>(label: &str, f: impl FnOnce() -> R) -> (R, Duration) {
     (out, took)
 }
 
+/// CSV 生产路径分段：锁内快照、锁外记录与去重、CSV 编码；与查询缓存基准使用同一份输入。
+fn csv_snapshot_bench(make: fn(i64) -> Value) {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let archived = archived_env();
+    let file = build_userdata_with(dir.path(), 2000, archived, make);
+    process_memory::report("csv-fixture-ready", None);
+    let (store, _) = time("csv open", || MatchStore::open(&file, opts()));
+    let (snapshot, _) = time("csv snapshot", || store.export_snapshot(true));
+    let ((records, error), _) = time("csv records", || snapshot.into_records());
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(records.len(), 2000 + archived);
+    let (csv, _) = time("csv encode", || {
+        hm_data::matches::matches_to_csv(&records, LocalTz::Fixed(480))
+    });
+    assert_eq!(csv.lines().count(), records.len() + 1);
+    eprintln!(
+        "BENCH_OUTPUT {}",
+        json!({
+            "records": records.len(), "csvBytes": csv.len(),
+            "csvSha256": hm_core::util::sha256_hex(csv.as_bytes()),
+        })
+    );
+    drop((records, csv));
+    process_memory::report("csv-store-retained", None);
+}
+
+#[test]
+#[ignore = "体量基准：CSV 导出，固定 2000 活动 + B4_ARCHIVED 归档"]
+fn bench_csv_export_snapshot() {
+    csv_snapshot_bench(heavy_rec);
+}
+
+#[test]
+#[ignore = "体量基准：无 sourceKey 旧记录的 CSV 导出"]
+fn bench_csv_export_legacy_snapshot() {
+    csv_snapshot_bench(legacy_heavy_rec);
+}
+
 #[test]
 #[ignore = "体量基准：cargo test --release -- --ignored --nocapture"]
 fn bench_matches_volume() {

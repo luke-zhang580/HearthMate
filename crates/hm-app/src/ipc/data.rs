@@ -1845,6 +1845,51 @@ mod tests {
         );
     }
 
+    /// CSV 不导出出牌，但两局只在出牌上不同仍是不同旧记录；先去重 / 排序 / 筛选，最后脱敏。
+    #[test]
+    fn csv_legacy_identity_survives_projection_and_masking() {
+        use hm_data::matches::{archive::append_match_archive, record::sanitize_match_record};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let mut raw = record(1_600_000_000_000, "WON", "Legacy#9");
+        raw.as_object_mut().unwrap().remove("sourceKey");
+        raw["myPlayed"] = json!([{ "cardId": "A", "name": "甲", "count": 1 }]);
+        raw["note"] = json!("旧备注");
+        let first = sanitize_match_record(&raw).expect("旧记录 A");
+        raw["myPlayed"][0]["cardId"] = json!("B");
+        raw["note"] = json!("保留,\"乙\"");
+        let second = sanitize_match_record(&raw).expect("旧记录 B");
+        let mut latest = first.clone();
+        latest.note = Some("保留 =SUM(A1)".to_string());
+        let archive =
+            hm_data::matches::archive::match_archive_path(&dir.path().join("matches.json"));
+        append_match_archive(&archive, &[first, second, latest]).expect("归档");
+        let filter = hm_data::matches::filter::MatchFilter {
+            opp_name: Some("Legacy#9".to_string()),
+            note: Some("保留".to_string()),
+            ..Default::default()
+        };
+        let mut full = s.with_matches(|m| m.all_records(true));
+        full.retain(|r| {
+            hm_data::matches::filter::matches_filter(r, Some(&filter), Default::default())
+        });
+        assert_eq!(full.len(), 2, "出牌不同的两局都要保留，同键只取最后版本");
+        crate::integrations::streamer::mask_match_opponent_names(&mut full, "对手");
+        let expected = hm_data::matches::csv::matches_to_csv(&full, Default::default());
+        let actual = super::matches_csv_text(&s, Some(&filter), true, Some("对手"));
+        assert_eq!(actual, expected, "排序、转义和脱敏保持逐字节一致");
+        assert_eq!(actual.lines().count(), 3);
+        assert!(!actual.contains("Legacy#9") && !actual.contains("旧备注"));
+        assert!(actual.contains("保留 =SUM(A1)") && actual.contains("保留,\"\"乙\"\""));
+        assert_eq!(
+            super::matches_csv_text(&s, Some(&filter), false, Some("对手"))
+                .lines()
+                .count(),
+            1,
+            "不含归档时只有表头"
+        );
+    }
+
     /// 清除战绩：先备份、后清空，journal 不残留，版本号抬起。
     #[test]
     fn clear_matches_backs_up_then_clears() {
