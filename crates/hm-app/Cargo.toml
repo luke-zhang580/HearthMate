@@ -144,3 +144,7 @@ tempfile.workspace = true
 # 与 obws 自带 mock 同一套）。两个包本就经 obws 在依赖树里，只给 hm-app 加依赖边、不加新包
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-websockets = { version = "0.13", default-features = false, features = ["server"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# allocation_probe 只读默认进程堆摘要；动态查 HeapSummary，旧系统明确记为不可用。
+windows-sys = { workspace = true, features = ["Win32_System_Memory", "Win32_System_LibraryLoader"] }
