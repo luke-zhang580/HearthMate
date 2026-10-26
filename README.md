@@ -37,7 +37,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
   - 反向索引：点一张衍生物（如米莎）能看到所有会产生它的卡（动物伙伴、兽群呼唤…）
   - HearthstoneJSON entourage 与 token 命名规则（`母卡id + t` 前缀）兜底
   - 对局动态池：OutFinder 式发现/生成池（含多职业卡、Carrier Whelp 等声明式规则与费用分布）以及 Tess、Mixtape、Sivara/Tidepool Pupil、Fizzle、Macaw 的已观测 Oracle；Fizzle 的快照牌保留原手牌顺序与重复，且每局只冻结首次快照
-  - 数据更新：应用内点「刷新卡牌数据」自动同步官网最新关系（写入用户目录，不改内置快照；原 `fetch-related` 更新内置快照的脚本随 TS 主进程归档，尚未在 Rust 侧重做）
+  - 数据更新：应用内点「刷新卡牌数据」自动同步官网最新关系（写入用户目录，不改内置快照）。维护随包快照可用 `cargo xtask build-related-snapshot --pages <分页响应目录> [--out <文件>]`，它读取已保存的官网分页 JSON 并离线生成关系数据；独立的在线抓取 CLI 尚未补回。
   - **卡图磁盘缓存**：按 cardId + 品质 + 语言 + 尺寸落盘到 `%APPDATA%\HearthMate\cards\art\`，渲染层经 `card-art://` 协议读取（命中即本地读，未命中才回源），离线时不再整屏空白
 - **卡组自动检测**：排队进入对局时自动从游戏日志识别当前套牌（构筑 / 竞技场 / 地下竞技场都支持），也可手动粘贴卡组码；在收藏界面编辑卡组点「完成」后立即同步为当前卡组；对局结束返回菜单时自动清空上一局的残留状态（剩余/手牌计数、对手数据、奥秘、墓地、计数器），卡组恢复满编显示
 - **卡牌品质展示**：金色 ★ / 钻石 ◆ / 异画 ✦ 自动识别——对局中从日志的 PREMIUM 标签学习你实际使用的品质，记入品质档案（`quality.json`，按卡组持久化），之后静态卡组列表也带品质框与标记；悬停弹层显示品质标签，金色卡自动换用官网金色卡图；对手打出的金卡/异画同样标注。说明：卡组码本身不含品质信息，所以每张卡的品质在它首次于对局中露面后被记住
@@ -270,9 +270,10 @@ cargo xtask verify-restore "%APPDATA%\HearthMate"   # 核对用户数据目录�
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run dump-golden`（`src/main/tools/dumpGolden.ts`）              | 金标是 Rust 回归快照：`HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写 + `cargo xtask golden-diff` 核对（ROADMAP R7，见 `fixtures/golden/README.md`） |
 | `npm run replay`（`src/main/tools/replay.ts`）                       | `crates/hm-app/tests/replay_e2e.rs` 与 `hm-golden` 的回放                                                                                                                          |
-| `npm run build:cards-snapshot`                                       | `hm-data::cards::snapshot`（读写口径同一份）                                                                                                                                       |
+| `npm run build:cards-snapshot` | `cargo xtask build-cards-snapshot --input <cards.json> --locale <locale> --build <n> [--out <文件>]`；locale 为 zhCN 或 enUS，读取本地 HSJSON，复用 `hm-data::cards::snapshot` 校验与编码 |
 | `npm run rule-diff` / `build-rule-fixture`                           | `hm-core::rules::RuleSet::all_rule_card_ids`                                                                                                                                       |
-| `npm run fetch-related` / `refresh-archetypes` / `extract-firestone` | 待在 Rust 侧重做（数据模块在 `crates/hm-data`）                                                                                                                                    |
+| `npm run fetch-related` | `cargo xtask build-related-snapshot --pages <目录> [--out <文件>]` 可离线生成随包关系快照；目录包含 `page-1.json` 至 `page-N.json`，N 取首页 `pageCount`。独立在线抓取 CLI 待补 |
+| `npm run refresh-archetypes` / `extract-firestone` | 独立维护 CLI 待补；运行期数据加载及 Firestone 本地安装包提取在 `crates/hm-data` |
 | `npm run perf-baseline`                                              | 待在 Rust 侧重做（战绩存储在 `crates/hm-data`）                                                                                                                                    |
 
 新扩展 / 大补丁上线时要更新哪些数据、怎么录真实日志和验证，见 [docs/rust/03-补丁日与规则维护.md](docs/rust/03-补丁日与规则维护.md)。
