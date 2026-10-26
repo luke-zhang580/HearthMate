@@ -1773,6 +1773,7 @@ mod tests {
 
     use super::super::backup::BACKUP_MANIFEST_FORMAT;
     use super::super::backup_verify::{verify_staged_backup, BackupDefect};
+    use serde_json::json;
 
     /// 递归列出目录下全部文件（相对路径 + 字节），用来断言「一个字节都不动」。
     fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
@@ -1854,6 +1855,7 @@ mod tests {
         assert_eq!(snapshot(ud), before, "userData 一个字节都不动");
         assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "不留标记");
         assert!(!ud.join(RESTORE_STAGING_DIR).exists(), "不留暂存");
+        assert!(!ud.join(RESTORE_PREVIEW_DIR).exists(), "不留失败预览");
         assert_eq!(
             apply_pending_restore(ud).expect("换入"),
             RestoreOutcome::Nothing
@@ -1918,6 +1920,153 @@ mod tests {
             matches!(&defect, BackupDefect::Body { file, .. } if file == "matches.json"),
             "{defect:?}"
         );
+    }
+
+    #[test]
+    fn a01_pending_clear_time_metadata_is_rejected_before_restore() {
+        for boundary in [json!(null), json!("100"), json!(-1), json!(1.5)] {
+            for with_manifest in [false, true] {
+                let (root, ud, src) = a01_fixture();
+                write(
+                    &src,
+                    "pending-matches.json",
+                    &json!({
+                        "v":1, "pending":[], "failed":[], "catchupClearedThrough":boundary
+                    })
+                    .to_string(),
+                );
+                let backup = if with_manifest {
+                    published(root.path(), &src)
+                } else {
+                    src.clone()
+                };
+                let source_before = snapshot(&backup);
+                let defect = assert_rejected(&backup, &ud);
+                assert!(
+                    matches!(defect, BackupDefect::Body { file, .. } if file == "pending-matches.json")
+                );
+                assert_eq!(snapshot(&backup), source_before, "不得修改备份原件");
+            }
+        }
+    }
+
+    #[test]
+    fn a01_pending_clear_identity_metadata_is_rejected_before_restore() {
+        for boundary in [
+            json!(null),
+            json!([]),
+            json!({"v":2,"legacyThrough":null,"matches":{}}),
+            json!({"v":1,"legacyThrough":-1,"matches":{}}),
+            json!({"v":1,"legacyThrough":null,"matches":{"legacy:0":[]}}),
+            json!({"v":1,"legacyThrough":null,"matches":{},"futureRule":true}),
+        ] {
+            for with_manifest in [false, true] {
+                let (root, ud, src) = a01_fixture();
+                write(
+                    &src,
+                    "pending-matches.json",
+                    &json!({
+                        "v":1, "pending":[], "failed":[], "catchupClearedMatches":boundary
+                    })
+                    .to_string(),
+                );
+                let backup = if with_manifest {
+                    published(root.path(), &src)
+                } else {
+                    src.clone()
+                };
+                let source_before = snapshot(&backup);
+                let defect = assert_rejected(&backup, &ud);
+                assert!(
+                    matches!(defect, BackupDefect::Body { file, .. } if file == "pending-matches.json")
+                );
+                assert_eq!(snapshot(&backup), source_before, "不得修改备份原件");
+            }
+        }
+    }
+
+    #[test]
+    fn a01_pending_metadata_failure_keeps_an_already_staged_restore() {
+        let (root, ud, src) = a01_fixture();
+        let good = published(root.path(), &src);
+        let prepared = prepare_restore(&BACKUP_USER_DATA_FILES, &good, &ud, &checkers())
+            .expect("合法预览")
+            .expect("有内容");
+        super::stage_restore(prepared).expect("已确认的恢复");
+        let before = snapshot(&ud);
+        write(
+            &src,
+            "pending-matches.json",
+            r#"{"pending":[],"catchupClearedMatches":{"v":999}}"#,
+        );
+        let error = prepare_restore(&BACKUP_USER_DATA_FILES, &src, &ud, &checkers())
+            .expect_err("新预览必须拒绝");
+        assert!(
+            matches!(error, FsError::BackupInvalid(BackupDefect::Body { file, .. }) if file == "pending-matches.json")
+        );
+        assert_eq!(
+            snapshot(&ud),
+            before,
+            "失败预览不能撤销已确认计划或覆盖当前数据"
+        );
+        assert!(!ud.join(RESTORE_PREVIEW_DIR).exists());
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("原计划仍可换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some(r#"[{"ts":1}]"#));
+        assert!(
+            !ud.join("pending-matches.json").exists(),
+            "坏预览不得混入原计划"
+        );
+    }
+
+    #[test]
+    fn a01_pending_legacy_and_current_metadata_roundtrip() {
+        let mut boundary = crate::matches::CatchupClearBoundary::new(Some(100));
+        boundary.remember(
+            &crate::matches::sanitize_match_record(&json!({
+                "sourceKey":"restore-clear", "ts":-1, "result":"WON"
+            }))
+            .expect("合法旧时间记录"),
+        );
+        for body in [
+            json!({"pending":[]}),
+            json!({"failed":[],"pending":null}),
+            json!({"v":1,"pending":[],"failed":[],"catchupClearedThrough":100}),
+            json!({"v":1,"pending":[],"failed":[],"catchupClearedMatches":boundary,"futureRoot":{"preserve":true}}),
+        ] {
+            for with_manifest in [false, true] {
+                let (root, ud, src) = a01_fixture();
+                let original = body.to_string();
+                write(&src, "pending-matches.json", &original);
+                let backup = if with_manifest {
+                    published(root.path(), &src)
+                } else {
+                    src.clone()
+                };
+                let prepared = prepare_restore(&BACKUP_USER_DATA_FILES, &backup, &ud, &checkers())
+                    .expect("兼容预览")
+                    .expect("有内容");
+                assert_eq!(prepared.preview().legacy, !with_manifest);
+                super::stage_restore(prepared).expect("确认");
+                assert!(matches!(
+                    apply_pending_restore(&ud).expect("换入"),
+                    RestoreOutcome::Applied { .. }
+                ));
+                assert_eq!(
+                    read(&ud, "pending-matches.json").as_deref(),
+                    Some(original.as_str()),
+                    "已校验字节原样换入"
+                );
+                let mut spill = crate::matches::pending::PendingMatchSpill::new(
+                    &ud.join("pending-matches.json"),
+                    crate::clock::Clock::System,
+                );
+                assert!(spill.read().error.is_none());
+                assert!(!spill.write_blocked(), "恢复成功后的读取器不能立即拒写");
+            }
+        }
     }
 
     /// 字节数相同、sha256 不符（白名单文件与整树文件都核）→ 拒绝。

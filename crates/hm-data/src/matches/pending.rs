@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 
 use hm_core::types::MatchRecord;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::record::match_record_key;
 use super::store::MatchStoreError;
@@ -315,6 +315,61 @@ struct PendingMatchFile<'a> {
     catchup_cleared_matches: Option<&'a CatchupClearBoundary>,
 }
 
+#[derive(Debug, Default)]
+struct PendingClearMetadata {
+    through: Option<i64>,
+    identities: Option<CatchupClearBoundary>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum PendingMetadataError {
+    #[error("invalid catchup clear boundary (refusing to overwrite)")]
+    Time,
+    #[error("invalid catchup clear identities (refusing to overwrite)")]
+    Identities,
+}
+
+/// 读取与恢复预览共用；消费身份 JSON，避免再次克隆整个清除历史。
+fn read_clear_metadata(
+    map: &mut Map<String, Value>,
+) -> Result<PendingClearMetadata, PendingMetadataError> {
+    let through = match map.get("catchupClearedThrough") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_i64()
+                .filter(|n| *n >= 0)
+                .ok_or(PendingMetadataError::Time)?,
+        ),
+    };
+    let identities = match map.remove("catchupClearedMatches") {
+        None => None,
+        Some(value) => Some(
+            serde_json::from_value::<CatchupClearBoundary>(value)
+                .ok()
+                .filter(CatchupClearBoundary::valid)
+                .ok_or(PendingMetadataError::Identities)?,
+        ),
+    };
+    Ok(PendingClearMetadata {
+        through,
+        identities,
+    })
+}
+
+fn has_spill_queue(map: &Map<String, Value>) -> bool {
+    ["pending", "failed"]
+        .iter()
+        .any(|key| map.get(*key).is_some_and(Value::is_array))
+}
+
+/// 只判定读取器会拒写的队列头 / 清除元数据；队列条目仍沿用逐条容错口径。
+pub(crate) fn spill_metadata_is_readable(mut value: Value) -> bool {
+    value
+        .as_object_mut()
+        .is_some_and(|map| has_spill_queue(map) && read_clear_metadata(map).is_ok())
+}
+
 impl PendingMatchSpill {
     /// 绑定一个 spill 文件。
     #[must_use]
@@ -398,27 +453,20 @@ impl PendingMatchSpill {
             }
         }
         let mut map = raw.value;
-        self.catchup_cleared_through = map
-            .get("catchupClearedThrough")
-            .and_then(Value::as_i64)
-            .filter(|n| *n >= 0);
-        if map.contains_key("catchupClearedThrough") && self.catchup_cleared_through.is_none() {
-            self.load_failed = true;
-            error = Some("invalid catchup clear boundary (refusing to overwrite)".into());
-        }
-        let raw_boundary = map.remove("catchupClearedMatches");
-        let has_boundary = raw_boundary.is_some();
-        self.catchup_cleared_matches = raw_boundary
-            .and_then(|value| serde_json::from_value::<CatchupClearBoundary>(value).ok())
-            .filter(CatchupClearBoundary::valid);
-        if has_boundary && self.catchup_cleared_matches.is_none() {
-            self.load_failed = true;
-            error = Some("invalid catchup clear identities (refusing to overwrite)".into());
-        }
+        let metadata = match read_clear_metadata(&mut map) {
+            Ok(metadata) => metadata,
+            Err(invalid) => {
+                self.load_failed = true;
+                error = Some(invalid.to_string());
+                PendingClearMetadata::default()
+            }
+        };
+        self.catchup_cleared_through = metadata.through;
+        self.catchup_cleared_matches = metadata.identities;
         let pending_arr = map.get("pending").and_then(Value::as_array);
         let failed_arr = map.get("failed").and_then(Value::as_array);
         // 根是合法对象但两个队列都不在：内容无法识别且没被备份过，同样不得覆盖。
-        if existed && error.is_none() && pending_arr.is_none() && failed_arr.is_none() {
+        if existed && error.is_none() && !has_spill_queue(&map) {
             self.load_failed = true;
             error = Some("unrecognized spill file (refusing to overwrite)".into());
         }

@@ -29,6 +29,8 @@
 //!   顶层类型必须是各自读取器期望的（见 [`expected_root`]：战绩 / 卡组库是数组，竞技场是数组或带 `runs` 数组的
 //!   对象，其余是对象）→ 否则拒绝。有几份文件的读取器对顶层不符是「当损坏、退回默认」，这里一律拒绝：
 //!   恢复出一份会被读取器当场丢掉的正文，不算恢复成功。
+//! - `pending-matches.json`：额外用启动读取器同一解析逻辑检查队列头与清除元数据；非法时间边界、
+//!   不支持的身份版本 / 损坏身份均拒绝。条目本身保留既有逐条容错口径，不在此另造一套清洗规则。
 //! - `store-versions.json`：任一 [`VERSIONED_STORES`] 记的版本高于本构建支持的版本 → 拒绝（来自更新版本）。
 //! - WAL（`matches.json.wal` / `decks.json.wal`）与归档 `matches.archive.jsonl`：沿用读取器的逐行容错口径——
 //!   `replay_wal` / `parse_match_archive_lines` 跳过**任何**坏行（不只是尾部半行），校验同样只数不拒，跳过的
@@ -83,7 +85,7 @@ pub const BACKUP_LINE_FILES: [&str; 3] = [
     "matches.archive.jsonl",
 ];
 
-/// 日志 / 归档的逐行判定器（正文校验与读取器同口径，见模块头）。
+/// JSON 元数据及日志 / 归档的正文判定器（与读取器同口径，见模块头）。
 ///
 /// 读取器在战绩 / 卡组库存储里，那两个模块本身依赖 `fs`；`fs` 若反过来直接引用它们就成了模块环
 /// （`cargo xtask mod-cycles`），所以由调用方注入。生产组装是 `hm_data::restore_checks::body_checkers()`。
@@ -96,6 +98,8 @@ pub struct BodyCheckers {
     /// `matches.archive.jsonl` 的一行原始字节（已去 `\r`、非空白）能否解析出一条战绩
     /// （归档读取器 `parse_match_archive_lines` 的逐行解析）。
     pub archive_line: fn(&[u8]) -> bool,
+    /// pending 队列头与清除元数据能否由当前读取器识别；消费 JSON，避免克隆全部身份历史。
+    pub pending_metadata: fn(Value) -> bool,
 }
 
 /// 备份包为什么不能用于恢复。
@@ -397,7 +401,7 @@ fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usi
 /// - `backup_dir`：备份包原目录（只从这里读 `manifest.json`，它不进暂存）；
 /// - `names`：调用方要恢复的白名单文件名（清单里白名单外的文件——如 pre-restore 包带的归档索引——不核）；
 /// - `staged_files`：实际暂存了的白名单文件；`staged_tree_files`：实际暂存了的整树文件（POSIX 相对路径）；
-/// - `checkers`：日志 / 归档的逐行判定器（见 [`BodyCheckers`]）。
+/// - `checkers`：pending 元数据及日志 / 归档的判定器（见 [`BodyCheckers`]）。
 ///
 /// # Errors
 /// 不通过返回 [`FsError::BackupInvalid`]；读清单 / 暂存副本的 I/O 失败返回 [`FsError::Io`]。
@@ -456,6 +460,12 @@ pub fn verify_staged_backup(
             }
             if name == STORE_VERSIONS_FILE {
                 check_store_versions(name, &value)?;
+            }
+            if name == "pending-matches.json" && !(checkers.pending_metadata)(value) {
+                return Err(body_defect(
+                    name,
+                    "待重试队列头或清除元数据无法由当前版本读取",
+                ));
             }
         }
         if line_body {
