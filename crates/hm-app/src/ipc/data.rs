@@ -739,18 +739,12 @@ pub async fn save_share_image(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "save-share-image") {
         return Ok(denied.into());
     }
-    let Some(b64) = validate::parse_share_image_data_url(data_url.as_ref()) else {
+    let Some(data_url) = validate::parse_share_image_data_url(data_url.as_ref()) else {
         return Ok(IpcSavedPath::failure("baddata"));
     };
-    let Some(png) = decode_base64(&b64) else {
+    let Some(png) = decode_share_png(&data_url) else {
         return Ok(IpcSavedPath::failure("baddata"));
     };
-    let Some((w, h)) = png_size(&png) else {
-        return Ok(IpcSavedPath::failure("baddata"));
-    };
-    if !validate::share_image_size_ok(w, h) {
-        return Ok(IpcSavedPath::failure("baddata"));
-    }
     let name = validate::share_png_default_name(&crate::logging::iso_ms(crate::logging::now_ms()));
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
         return Ok(IpcSavedPath::failure("cancel"));
@@ -797,6 +791,14 @@ fn copy_share_image(app: &AppHandle, png: &[u8]) -> bool {
             false
         }
     }
+}
+
+/// 已通过 URL 守卫的分享图：解码并检查 PNG 尺寸，成功后才打开保存窗口。
+fn decode_share_png(data_url: &str) -> Option<Vec<u8>> {
+    // URL 校验器保留完整 data URL；解码器只接收逗号之后的 Base64 正文。
+    let png = decode_base64(data_url.strip_prefix(validate::SHARE_PNG_PREFIX)?)?;
+    let (w, h) = png_size(&png)?;
+    validate::share_image_size_ok(w, h).then_some(png)
 }
 
 /// 标准 base64 解码（分享图 dataURL 的正文；非法字符一律判失败）。
@@ -1329,8 +1331,8 @@ pub async fn export_diagnostics(
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_base64, filter_of, find_match_record, png_size, run_backup, run_backup_replays,
-        share_saved_reply,
+        decode_base64, decode_share_png, filter_of, find_match_record, png_size, run_backup,
+        run_backup_replays, share_saved_reply,
     };
     use crate::ipc::validate;
     use crate::stores::{test_stores, Stores};
@@ -2045,6 +2047,44 @@ mod tests {
     fn base64_roundtrip_and_reject() {
         assert_eq!(decode_base64("aGVsbG8=").as_deref(), Some(&b"hello"[..]));
         assert!(decode_base64("!!!!").is_none());
+    }
+
+    #[test]
+    fn share_png_data_url_reaches_save_with_exact_image_bytes() {
+        use base64::Engine as _;
+        let expected = include_bytes!("../../icons/32x32.png");
+        let data_url = json!(format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(expected)
+        ));
+        let validated = validate::parse_share_image_data_url(Some(&data_url)).expect("PNG URL");
+        let decoded = decode_share_png(&validated).expect("合法分享图必须能进入保存窗口");
+        assert_eq!(decoded, expected);
+        let image = tauri::image::Image::from_bytes(&decoded).expect("剪贴板可解码");
+        assert_eq!((image.width(), image.height()), (32, 32));
+    }
+
+    #[test]
+    fn share_png_rejects_invalid_payload_and_oversized_dimensions_before_save() {
+        use base64::Engine as _;
+        for invalid in [
+            "",
+            "data:image/jpeg;base64,AAAA",
+            "data:image/png;base64,!!!!",
+            "data:image/png;base64,aGVsbG8=",
+        ] {
+            assert!(decode_share_png(invalid).is_none(), "{invalid}");
+        }
+        let mut png = include_bytes!("../../icons/32x32.png").to_vec();
+        for (width, height) in [(0u32, 32u32), (9000, 32), (8000, 8000)] {
+            png[16..20].copy_from_slice(&width.to_be_bytes());
+            png[20..24].copy_from_slice(&height.to_be_bytes());
+            let data_url = format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&png)
+            );
+            assert!(decode_share_png(&data_url).is_none(), "{width}×{height}");
+        }
     }
 
     /// 备份：白名单文件进包 + manifest 带逐文件摘要，且是原子发布（暂存目录不留）。
