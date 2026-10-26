@@ -515,3 +515,80 @@ fn store_flush_tick_spawns_the_cloud_round_and_never_awaits_it() {
     tauri::async_runtime::block_on(super::store_flush_tick(&off, &stores, &mut since_retry));
     assert_eq!(off.spawned.load(Ordering::SeqCst), 0, "云统计关着不起");
 }
+
+/// 下载尚未返回时，常驻 flush 节拍也要发布进度；结束后撤掉进度，静置时不重复推帧。
+/// 这是普通运行与跳过常驻服务的 smoke 的边界，不能只验证主动 get_state 读到了新值。
+#[test]
+fn store_flush_tick_publishes_card_progress_while_network_is_blocked() {
+    use crate::test_support::{within, GatedHttp};
+    use hm_core::types::{CardsDbStatus, CardsDbVM};
+    use std::sync::Mutex;
+
+    struct Host {
+        stores: Arc<Stores>,
+        frames: Mutex<Vec<CardsDbVM>>,
+    }
+    impl super::FlushHost for Host {
+        fn cloud_stats_enabled(&self) -> bool {
+            false
+        }
+        fn spawn_constructed_cloud_refresh(&self) {
+            panic!("本场景未启用云统计");
+        }
+        fn broadcast(&self) {
+            self.frames
+                .lock()
+                .expect("发布记录")
+                .push(self.stores.cards_db_vm());
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let host = Arc::new(Host {
+        stores: Arc::clone(&stores),
+        frames: Mutex::new(Vec::new()),
+    });
+    let (http, entered) = GatedHttp::failing();
+    let (finished, done) = mpsc::channel();
+    {
+        let stores = Arc::clone(&stores);
+        let http = Arc::clone(&http);
+        std::thread::spawn(move || {
+            stores.load_cards(http.as_ref(), "enUS", true);
+            let _ = finished.send(());
+        });
+    }
+    let entered = entered.recv_timeout(DEADLOCK_TIMEOUT);
+    if entered.is_err() {
+        http.open();
+    }
+    entered.expect("下载请求应到达关闭的闸门");
+
+    let tick_twice = |host: Arc<Host>| {
+        within(DEADLOCK_TIMEOUT, move || {
+            let mut since_retry = 0;
+            tauri::async_runtime::block_on(async {
+                for _ in 0..2 {
+                    super::store_flush_tick(host.as_ref(), &host.stores, &mut since_retry).await;
+                }
+            });
+            host.frames.lock().expect("发布记录").clone()
+        })
+    };
+    let pending = tick_twice(Arc::clone(&host));
+    // 即使上面的节拍回归成死锁，也先释放 HTTP，再报告失败，不让测试进程留下在途下载。
+    http.open();
+    done.recv_timeout(DEADLOCK_TIMEOUT).expect("下载应结束");
+    let (pending, _) = pending.expect("下载阻塞时 flush 节拍也应完成");
+    assert_eq!(pending.len(), 1, "进度变化只发布一次，下一拍不重复推帧");
+    assert_eq!(pending[0].status, CardsDbStatus::Downloading);
+    assert_eq!(pending[0].downloaded_bytes, Some(0));
+    assert_eq!(pending[0].total_bytes, None);
+
+    let (completed, _) = tick_twice(host).expect("下载结束后的 flush 节拍应完成");
+    assert_eq!(completed.len(), 2, "结束只追加一次发布，静置不再推帧");
+    assert_ne!(completed[1].status, CardsDbStatus::Downloading);
+    assert_eq!(completed[1].downloaded_bytes, None);
+    assert_eq!(completed[1].total_bytes, None);
+}
