@@ -1395,9 +1395,17 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, pre_clear: bool) {
     )
     .await
     .and_then(|v| bridge::decode_reply_with(RESTORE_DATA, &v, crate::tree_de::restore_data));
-    // 开框前恢复按钮，取消后全局 modal 才能把焦点还给原触发元素。
+    // disabled 会把焦点移到 body，重新启用不会自动归还；开框前补回触发点，
+    // 文件夹选择取消 / 失败也走此处。等待期间已转移到别的控件时不抢焦点。
     if let (Some(b), Some(was)) = (&btn, was) {
         dom::loading(b, false, was);
+        if b.is_connected()
+            && dom::document()
+                .and_then(|d| d.active_element())
+                .is_some_and(|active| active.tag_name() == "BODY")
+        {
+            feedback::focus_quietly(b);
+        }
     }
     restore_flow(tr, res).await;
     RESTORE_PENDING.set(false);

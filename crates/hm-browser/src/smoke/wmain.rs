@@ -1018,8 +1018,8 @@ impl Smoke {
  const preview={sourceName:'hearthmate-backup-2026-10-18',createdAt:'2026-10-18T08:00:00Z',appVersion:'0.9.0',
    entries:[{name:'settings.json',kind:'file',bytes:2048,replacesCurrent:true},{name:'skins',kind:'tree',bytes:0,replacesCurrent:true}],
    displaced:['matches.wal.jsonl'],retainedTrees:['replays'],legacy:true,skippedLines:[{file:'matches.archive.jsonl',lines:2}],replacesScheduledRestore:true};
- queue('restore_data',[{reply:{ok:true,preview}},{reply:{ok:true}},{reply:{ok:true,preview}},{hold:true,reply:{ok:true,restored:['settings.json','skins'],restarting:true}}]);
- click('btn-settings-restore');await until(()=>document.getElementById('hm-modal')?.open);await flush();
+ queue('restore_data',[{hold:true,reply:{ok:true,preview}},{reply:{ok:true}},{reply:{ok:true,preview}},{hold:true,reply:{ok:true,restored:['settings.json','skins'],restarting:true}}]);
+ document.getElementById('btn-settings-restore').focus();click('btn-settings-restore');await held('restore_data',0);await release('restore_data',0);await until(()=>document.getElementById('hm-modal')?.open);await flush();
  const d=document.getElementById('hm-modal'),body=document.getElementById('hm-modal-details'),r=d.getBoundingClientRect();
  const text=body.textContent;
  check('complete preview and safe focus',text.includes(preview.sourceName)&&text.includes('settings.json')&&text.includes('skins/')&&text.includes('matches.wal.jsonl')&&text.includes('replays')&&text.includes('matches.archive.jsonl')&&text.includes('2')&&document.activeElement.id==='hm-modal-cancel'&&calls('restore_data').length===1,{text,focus:document.activeElement.id});
@@ -1033,12 +1033,22 @@ impl Smoke {
  results.push(...window.__restoreResults);
  const actions=()=>calls('restore_data').map(x=>x.args.opts.action);
  await flush();check('Escape cancels without confirming',JSON.stringify(actions())==='["preview","cancel"]'&&!document.getElementById('hm-modal').open,actions());
+ check('Escape returns focus to restore button',document.activeElement.id==='btn-settings-restore',{focus:document.activeElement.id,tag:document.activeElement.tagName});
  click('btn-settings-restore');await until(()=>document.getElementById('hm-modal')?.open);await flush();
  click('hm-modal-confirm');click('hm-modal-confirm');await held('restore_data',3);
  click('btn-settings-restore');await flush();
  check('confirm is single flight',JSON.stringify(actions())==='["preview","cancel","preview","confirm"]',actions());
  await release('restore_data',3);
  check('preview is cleared after close',document.getElementById('hm-modal-details').textContent===''&&!document.getElementById('hm-modal').open);
+ for(const [label,error,movedFocus] of [['picker cancel','cancel',false],['invalid backup','invalid',false],['focus moved while pending','cancel',true]]) {
+   const button=document.getElementById('btn-settings-restore');button.focus();
+   const n=queue('restore_data',[{hold:true,reply:{ok:false,error}}]);click('btn-settings-restore');await held('restore_data',n);
+   check(label+' disables the trigger while pending',button.disabled&&document.activeElement===document.body,{disabled:button.disabled,focus:document.activeElement.id});
+   if(movedFocus)document.getElementById('settings-search').focus();
+   await release('restore_data',n);await until(()=>!button.disabled);
+   const expected=movedFocus?'settings-search':'btn-settings-restore';
+   check(label+' preserves the intended focus',document.activeElement.id===expected&&!document.getElementById('hm-modal').open,{focus:document.activeElement.id,expected});
+ }
  return results;
 "#);
                 let detail = tab.eval(&finish).await?;
