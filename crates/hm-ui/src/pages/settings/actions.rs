@@ -1394,7 +1394,7 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, pre_clear: bool) {
         json!({ "opts": { "action": "preview", "preClear": pre_clear } }),
     )
     .await
-    .and_then(|v| bridge::decode_reply::<RestoreDataReply>(RESTORE_DATA, &v));
+    .and_then(|v| bridge::decode_reply_with(RESTORE_DATA, &v, crate::tree_de::restore_data));
     // 开框前恢复按钮，取消后全局 modal 才能把焦点还给原触发元素。
     if let (Some(b), Some(was)) = (&btn, was) {
         dom::loading(b, false, was);
@@ -1410,7 +1410,9 @@ async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeEr
             let action = if confirmed { "confirm" } else { "cancel" };
             res = bridge::call(RESTORE_DATA, json!({ "opts": { "action": action } }))
                 .await
-                .and_then(|v| bridge::decode_reply::<RestoreDataReply>(RESTORE_DATA, &v));
+                .and_then(|v| {
+                    bridge::decode_reply_with(RESTORE_DATA, &v, crate::tree_de::restore_data)
+                });
         }
     }
     let dict = tr.now();

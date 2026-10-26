@@ -12,6 +12,7 @@ mod match_summary;
 mod metadata;
 mod overlay_frame;
 mod replies;
+mod restore;
 mod settings_schema;
 mod skin;
 mod status;
@@ -27,6 +28,7 @@ pub(crate) use overlay_frame::overlay_state;
 #[cfg(test)]
 pub(crate) use replies::arena_run;
 pub(crate) use replies::{arena_runs, saved_decks};
+pub(crate) use restore::restore_data;
 pub(crate) use settings_schema::settings_schema;
 pub(crate) use skin::{
     ipc_applied, restore_settings, skin_draft, skin_import, skin_presets, skin_rename,
