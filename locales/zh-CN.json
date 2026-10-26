@@ -1196,7 +1196,7 @@
   "settings.counterSearchPh": "按名称过滤",
   "settings.searchPh": "过滤设置项",
   "settings.saving": "正在保存…",
-  "matches.exportScope": "CSV 与分享图按战绩页当前筛选导出；CSV 与回放含对手原名，不做主播模式脱敏。",
+  "matches.exportScope": "CSV 与分享图按当前筛选和统计范围导出。主播模式下，CSV 与回放默认隐藏对手原名；勾选“保留真实名称”可导出原名。",
   "settings.clearMatches.steps": "已执行步骤：{steps}。备份：{paths}",
   "onboard.title": "五步开始",
   "onboard.step.hsPath": "炉石安装目录",

@@ -1196,7 +1196,7 @@
   "settings.counterSearchPh": "Filter by name",
   "settings.searchPh": "Filter settings",
   "settings.saving": "Saving…",
-  "matches.exportScope": "CSV and share images follow the current match filters. CSV and replay exports keep original opponent names and are not streamer-masked.",
+  "matches.exportScope": "CSV and share images use the current filters and match scope. In streamer mode, CSV and replay exports mask opponent names unless “Keep real names” is selected.",
   "settings.clearMatches.steps": "Steps done: {steps}. Backups: {paths}",
   "onboard.title": "Five steps to start",
   "onboard.step.hsPath": "Hearthstone folder",
