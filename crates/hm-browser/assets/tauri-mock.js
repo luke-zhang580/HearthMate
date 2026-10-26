@@ -430,9 +430,23 @@
     get_match_summary: ({ query }) => summary(query),
     get_archive_summary: () => {
       const months = {};
-      for (const r of SC.archived || []) add((months[monthKey(r.ts)] ||= bucket()), r);
-      return { total: (SC.archived || []).length, months };
+      for (const r of SC.archived || []) {
+        if (!(r.gameType || '').startsWith('GT_BATTLEGROUNDS')) add((months[monthKey(r.ts)] ||= bucket()), r);
+      }
+      const keys = Object.keys(months).sort();
+      const nonBgWl = bucket();
+      for (const b of Object.values(months)) for (const k of ['w', 'l', 'tied', 'total']) nonBgWl[k] += b[k];
+      const total = (SC.archived || []).length;
+      const decided = nonBgWl.w + nonBgWl.l;
+      return { total, months: Object.fromEntries(keys.map(k => [k, months[k]])), nonBgTotal: nonBgWl.total,
+        bgTotal: total - nonBgWl.total, firstMonth: keys[0], lastMonth: keys.at(-1),
+        rate: decided ? Math.round(nonBgWl.w / decided * 100) : undefined, nonBgWl,
+        monthRows: keys.slice().reverse().map(k => barRow(k, months[k])) };
     },
+    get_archetype_matrix: ({ query }) => clone(SC.archetypeMatrix || {
+      decks: [], rows: [], total: 0, identified: 0, backfilled: 0,
+      scope: query?.includeArchived ? 'all' : 'active', thinMin: 5,
+    }),
     get_arena_runs: () => clone(SC.arenaRuns || []),
     deck_lib_list: () => clone(SC.deckLib || []),
     analyze_deck: ({ code }) => clone((SC.analyses || {})[code] ?? null),

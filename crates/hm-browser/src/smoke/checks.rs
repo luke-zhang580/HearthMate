@@ -92,6 +92,8 @@ pub enum CheckFn {
     RrBuilder,
     RrSkin,
     RrRestore,
+    AsyncCardDetails,
+    AsyncMatchPages,
     WU3,
     WO6,
 }
@@ -427,6 +429,18 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: true,
         run: CheckFn::RrRestore,
     },
+    Check {
+        id: "R25-CARD-DETAILS",
+        title: "卡牌详情逆序、卡库语言换代与关闭重开（主窗及悬浮层）",
+        needs_settings_schema: false,
+        run: CheckFn::AsyncCardDetails,
+    },
+    Check {
+        id: "R25-MATCH-PAGES",
+        title: "战绩分页在途期间新增、清除与切排序（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::AsyncMatchPages,
+    },
 ];
 
 impl Smoke {
@@ -493,6 +507,8 @@ impl Smoke {
             | CheckFn::RrBuilder
             | CheckFn::RrSkin
             | CheckFn::RrRestore
+            | CheckFn::AsyncCardDetails
+            | CheckFn::AsyncMatchPages
             | CheckFn::WU3
             | CheckFn::WO6 => self.run_late_check(which).await,
         }
@@ -527,6 +543,8 @@ impl Smoke {
             CheckFn::RrBuilder => self.rr_builder().await,
             CheckFn::RrSkin => self.rr_skin().await,
             CheckFn::RrRestore => self.rr_restore().await,
+            CheckFn::AsyncCardDetails => self.async_card_details().await,
+            CheckFn::AsyncMatchPages => self.async_match_pages().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(
@@ -1942,8 +1960,8 @@ mod tests {
         // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
-        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 2 条。
-        assert_eq!(CHECKS.len(), 63);
+        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 2 条。
+        assert_eq!(CHECKS.len(), 65);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             15
@@ -1959,7 +1977,9 @@ mod tests {
         assert_eq!(audit, ["AUDIT-A04", "AUDIT-A05", "AUDIT-A06"]);
         let wp17: Vec<&str> = CHECKS[58..60].iter().map(|c| c.id).collect();
         assert_eq!(wp17, ["W-U3", "W-O6"]);
-        let rr: Vec<&str> = CHECKS[60..].iter().map(|c| c.id).collect();
+        let rr: Vec<&str> = CHECKS[60..63].iter().map(|c| c.id).collect();
         assert_eq!(rr, ["RR-BUILDER", "RR-SKIN", "RR-RESTORE"]);
+        assert_eq!(CHECKS[63].id, "R25-CARD-DETAILS");
+        assert_eq!(CHECKS[64].id, "R25-MATCH-PAGES");
     }
 }

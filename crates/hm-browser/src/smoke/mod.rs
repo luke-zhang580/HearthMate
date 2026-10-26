@@ -11,6 +11,7 @@
 //! 输出：`<out>/summary.json`（与 JS 版同构，键序相同）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
 //! 产物缺页 → 2。`summarize` 子命令把 summary.json 写成作业摘要 + 注解（同 summarize.mjs）。
 
+pub mod async_ui;
 pub mod checks;
 pub mod scenarios;
 pub mod summary;

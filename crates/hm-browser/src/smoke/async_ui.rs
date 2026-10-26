@@ -1,0 +1,63 @@
+//! R25-06：真实 WASM 的异步结果生命周期；宿主替身只控制回包时序。
+
+use super::checks::Outcome;
+use super::{OpenOpts, Smoke};
+use crate::browser::{Tab, R};
+use crate::jobj;
+use crate::json::J;
+
+impl Smoke {
+    pub(super) async fn async_match_pages(&self) -> R<Outcome> {
+        let mut runs = Vec::new();
+        for lang in ["zh-CN", "en-US"] {
+            let detail = self
+                .with_page(
+                    "matches-table",
+                    OpenOpts::main(1280, 900, lang),
+                    async |tab: &Tab| {
+                        tab.eval(include_str!("../../assets/async-match-pages.js"))
+                            .await
+                    },
+                )
+                .await?;
+            let pass = !detail.items().is_empty()
+                && detail.items().iter().all(|row| row.get("pass").truthy());
+            runs.push(jobj! { "lang" => lang, "pass" => pass, "detail" => detail });
+        }
+        Ok(Outcome {
+            pass: runs.iter().all(|run| run.get("pass").truthy()),
+            detail: J::Arr(runs),
+            expect: J::from("中英文：分页在途期间新增/清除追上最新修订，旧排序回包不覆盖新范围"),
+        })
+    }
+
+    pub(super) async fn async_card_details(&self) -> R<Outcome> {
+        let mut runs = Vec::new();
+        for overlay in [false, true] {
+            let mut opts = OpenOpts::main(1280, 900, "zh-CN");
+            opts.page_overlay = overlay;
+            opts.settings = jobj! { "clickThroughLocked" => false };
+            let scenario = if overlay {
+                "ovl-constructed"
+            } else {
+                "skin-save-preset"
+            };
+            let detail = self
+                .with_page(scenario, opts, async |tab: &Tab| {
+                    tab.eval(include_str!("../../assets/async-card-details.js"))
+                        .await
+                })
+                .await?;
+            let pass = !detail.items().is_empty()
+                && detail.items().iter().all(|row| row.get("pass").truthy());
+            runs.push(jobj! { "window" => if overlay { "overlay" } else { "main" }, "pass" => pass, "detail" => detail });
+        }
+        Ok(Outcome {
+            pass: runs.iter().all(|run| run.get("pass").truthy()),
+            detail: J::Arr(runs),
+            expect: J::from(
+                "主窗与悬浮层：逆序详情、卡库/语言换代、钉住、关闭/重开、热帧不重复请求",
+            ),
+        })
+    }
+}
