@@ -57,7 +57,7 @@ pub(crate) const LOCKFILES: [&str; 6] = [
 
 /// 合法的运行期 JS：`(路径, 理由)`。都在浏览器里执行、不经 Node / 包管理器，判据 1 不计。
 /// 白名单只能精确到文件；某份被删或改名时 run 报「白名单过期」并计入判据（从这里摘掉，别让白名单悄悄放宽）。
-pub(crate) const JS_ALLOWLIST: [(&str, &str); 2] = [
+pub(crate) const JS_ALLOWLIST: [(&str, &str); 6] = [
     (
         "crates/hm-ui/boot.js",
         "hm-ui 引导脚本：Trunk.toml 的 pattern_script 把内联模块脚本换成外链的它（CSP script-src 'self' 不放行内联脚本，\
@@ -68,6 +68,22 @@ pub(crate) const JS_ALLOWLIST: [(&str, &str); 2] = [
         "crates/hm-browser/assets/tauri-mock.js",
         "cascade-smoke 的 Tauri 宿主替身：hm-browser 以 include_str! 编进二进制，在页面脚本之前注入真实 Chromium，\
          只替 IPC 面（层叠 / 布局走真实渲染）",
+    ),
+    (
+        "crates/hm-browser/assets/async-card-details.js",
+        "hm-browser 以 include_str! 编入详情回归场景，在 Chromium 中运行真实 WASM，控制宿主回包次序检查旧详情失效",
+    ),
+    (
+        "crates/hm-browser/assets/async-match-pages.js",
+        "hm-browser 以 include_str! 编入分页回归场景，在 Chromium 中运行真实 WASM，检查新增、清除及排序后的异步追平",
+    ),
+    (
+        "crates/hm-browser/assets/async-replay-retry.js",
+        "hm-browser 以 include_str! 编入回放回归场景，在 Chromium 中运行真实 WASM，检查繁忙重试、单飞及旧回包失效",
+    ),
+    (
+        "crates/hm-browser/assets/tooltip-updates.js",
+        "hm-browser 以 include_str! 编入提示回归场景，在 Chromium 中运行真实 WASM，检查语言切换与锚点标题更新",
     ),
 ];
 
@@ -399,7 +415,7 @@ mod tests {
         .map(|s| (*s).to_string())
         .collect();
         let counts = FileCounts::of(&files);
-        assert_eq!(counts.total(), 8, "白名单两份不计");
+        assert_eq!(counts.total(), 8, "精确白名单不计");
         assert_eq!(
             counts.line(),
             "[de-npm-check] 判据 1 · git ls-files：*.ts 3（src/test 2、src/shared 1）、*.mjs 1、*.js 1、*.cjs 1、\
@@ -408,7 +424,7 @@ mod tests {
         assert!(counts.stale_allowlist.is_empty());
         assert_eq!(
             counts.allowlist_line(),
-            "[de-npm-check] 运行期 JS 白名单 2 份，均在库、不计"
+            "[de-npm-check] 运行期 JS 白名单 6 份，均在库、不计"
         );
     }
 
@@ -422,12 +438,11 @@ mod tests {
         }
         // 同名但换了目录、或旁边新加的 .js 都不在白名单里
         let files: Vec<String> = [
-            "crates/hm-ui/boot.js",
-            "crates/hm-browser/assets/tauri-mock.js",
             "crates/hm-ui/dist/boot.js",
             "crates/hm-browser/assets/extra.js",
         ]
         .iter()
+        .chain(JS_ALLOWLIST.iter().map(|(p, _)| p))
         .map(|s| (*s).to_string())
         .collect();
         let counts = FileCounts::of(&files);
@@ -441,7 +456,10 @@ mod tests {
         assert_eq!(counts.total(), 2);
 
         // 删了 tauri-mock.js：白名单过期 1 条，计入合计
-        let files = vec!["crates/hm-ui/boot.js".to_string(), "Cargo.toml".to_string()];
+        let files = files
+            .into_iter()
+            .filter(|path| is_allowlisted(path) && path != "crates/hm-browser/assets/tauri-mock.js")
+            .collect::<Vec<_>>();
         let counts = FileCounts::of(&files);
         assert_eq!(
             counts.stale_allowlist,
@@ -453,7 +471,7 @@ mod tests {
             "[de-npm-check] 白名单过期 1：crates/hm-browser/assets/tauri-mock.js 已不在 git ls-files，\
              从 de_npm_check.rs 的 JS_ALLOWLIST 摘掉（已计入合计）"
         );
-        // 空仓库：两条白名单都过期
+        // 空仓库：所有白名单都过期
         assert_eq!(FileCounts::of(&[]).total(), JS_ALLOWLIST.len());
     }
 

@@ -7,6 +7,7 @@
 //!    窄宽规则裁掉时出；滚动 / 失焦 / Esc 立即收起。回退开关 `hm.tip.legacy = "true"` 时不接管。
 //!    **350 ms 计时**同 TS 存 `setTimeout` 原样的 id、收起时原样 `clearTimeout`，回调再过一道代次闸
 //!    （[`TipArming`]）：收起 / 换锚点之后，先前挂上的计时不会再把 tip 显示出来（fix13-tip；计时句柄见 [`crate::timers`]）。
+//!    悬停期间观察提示属性，语言 / 数据变化时更新自绘提示和暂存标题，移开不会恢复旧文案。
 //!    卡牌行（w1-cards 的 `CardRow`）的 `data-tip` / `data-tip-kv` 就靠它显示。锚点按 `Element` 处理
 //!    （同 TS `closest()` 的返回），**不限 HTML 元素**：CardRow 品质 / 关联 / 来源图标是 `<svg>`，
 //!    早先 `dyn_into::<HtmlElement>()` 把它们整类拒掉、tip 全不显示（R9-X3）。
@@ -24,17 +25,10 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::bridge;
+use crate::tip_observer::{title_to_restore, TipObserver, TIP_ATTRS};
 
 const SHOW_DELAY_MS: u32 = 350;
 const EDGE: f64 = 8.0;
-/// 带任一属性的元素就是 tip 锚点（TS `tipTarget` 的选择器 `[data-tip], [data-tip-kv], [data-tip-legend],
-/// [data-tip-title]`）；[`nearest_tip_anchor`] 按这张表判定。
-pub const TIP_ATTRS: [&str; 4] = [
-    "data-tip",
-    "data-tip-kv",
-    "data-tip-legend",
-    "data-tip-title",
-];
 /// 受管的下拉菜单（新增同类菜单把选择器加在这里）
 const DISCLOSURE_MENU_SELECTOR: &str = "details.hero-more, details.decklib-more";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -144,6 +138,7 @@ impl TipArming {
 thread_local! {
     static ANCHOR: RefCell<Option<web_sys::Element>> = const { RefCell::new(None) };
     static STASHED_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
+    static ANCHOR_OBSERVER: RefCell<TipObserver> = const { RefCell::new(TipObserver::new()) };
     /// 在途 350 ms 计时（存 `setTimeout` 原样的 id，不经 leptos 的 i32 句柄，见 [`crate::timers`]）
     static TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     static ARMING: Cell<TipArming> = const { Cell::new(TipArming::new()) };
@@ -206,9 +201,14 @@ pub fn hide_tip() {
         timer.clear();
     }
     let anchor = ANCHOR.with_borrow_mut(Option::take);
+    if let Some(stash) = ANCHOR_OBSERVER.with_borrow(|o| o.finish(anchor.as_ref())) {
+        STASHED_TITLE.with_borrow_mut(|s| *s = stash);
+    }
     let stashed = STASHED_TITLE.with_borrow_mut(Option::take);
-    if let (Some(anchor), Some(title)) = (anchor, stashed) {
-        let _restored = anchor.set_attribute("title", &title);
+    if let Some(anchor) = anchor {
+        if let Some(title) = title_to_restore(stashed, anchor.has_attribute("title")) {
+            let _restored = anchor.set_attribute("title", &title);
+        }
     }
     if let Some(el) = tip_el() {
         let _removed = el.class_list().remove_1("show");
@@ -399,6 +399,31 @@ fn show_for(target: &web_sys::Element) {
     stash_native_title(target);
 }
 
+/// 模型更新标题后只改当前锚点；已显示的提示当场换文案，延迟中的提示仍按原计时显示。
+fn on_anchor_mutations(records: &JsValue) {
+    let Some(anchor) = ANCHOR.with_borrow(Clone::clone) else {
+        return;
+    };
+    if let Some(stash) = ANCHOR_OBSERVER.with_borrow(|o| o.title_change(records, &anchor)) {
+        STASHED_TITLE.with_borrow_mut(|s| *s = stash);
+    }
+    if !anchor.is_connected() || behind_modal(&anchor) {
+        hide_tip();
+        return;
+    }
+    let Some(tip) = tip_el() else {
+        return;
+    };
+    if tip.hidden() {
+        return;
+    }
+    if render_tip(&tip, &anchor) {
+        place(&tip, &anchor);
+    } else {
+        hide_tip();
+    }
+}
+
 /// 事件目标 → tip 锚点。只要求是 `Element`（TS `node instanceof Element`），锚点本身也按 `Element` 返回。
 fn tip_target(node: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
     let el = node?.dyn_into::<web_sys::Element>().ok()?;
@@ -449,6 +474,7 @@ fn on_over(ev: web_sys::Event) {
     hide_tip();
     ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
     stash_native_title(&target);
+    ANCHOR_OBSERVER.with_borrow_mut(|o| o.watch(&target, on_anchor_mutations));
     let token = with_arming(TipArming::arm);
     let armed = crate::timers::timeout(
         move || {

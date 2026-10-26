@@ -99,10 +99,11 @@ fn document() -> Option<web_sys::Document> {
     web_sys::window().and_then(|w| w.document())
 }
 
-/// 切页（导航点击 / 深链 / 页面 `tab.set` 共用的入口）：先收起悬停大图——原页隐藏后不会触发
-/// mouseout，大图会残留在新页上。
+/// 切页（导航点击 / 深链共用的入口）：先收起悬停大图和提示——原页卸载未必触发 mouseout，
+/// 不能让浮层与提示观察器继续持有旧页面。
 pub(crate) fn activate(ctx: AppCtx, tab: Tab) {
     hide_card_zoom();
+    delegates::hide_tip();
     if let Some(content) = document().and_then(|d| d.get_element_by_id("content")) {
         SCROLL_POSITIONS.with_borrow_mut(|positions| {
             positions.insert(ctx.tab.get_untracked().page(), content.scroll_top());

@@ -38,6 +38,7 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 | `src/main.rs` / `src/bin/hm-ui-overlay.rs` | w-size-apply | 两个 bin：各一行，调上面的入口函数                                                                                                   |
 | `src/boot.rs`                              | w1-shell     | URL 参数（`Page::{Main, Overlay, Status}`、包内收口 `Entry`）、`<html>` 属性、按页插样式表、注入 `icons.svg`、就绪闸门               |
 | `src/app/`                                 | w1-shell     | M-00 主窗壳：`AppCtx` / `Tab` / `use_app()`、侧栏导航、横幅栈、页签路由、`#hm-tip` tooltip 与下拉菜单委托                            |
+| `src/tip_observer.rs`                      | 两窗共用     | 当前提示锚点的属性观察与原生标题暂存；语言 / 数据变化和同任务移开时保留当前文案，各窗口负责渲染与定位                               |
 | `src/state.rs`                             | w1-shell     | 三流合帧器 `FrameMerger`（复刻 TS `createStateBridge`）→ `AppCtx.state`                                                              |
 | `src/bridge.rs`                            | w1-shell     | 类型化命令 `cmd<Req, Resp>`、`subscribe_frames`、单播事件、Promise → Future、同源 fetch、localStorage                                |
 | `src/i18n.rs`                              | w1-shell     | 字典信号 `Tr`：`t` / `get` / `fmt` / `fmt_plural` / `enum_or_empty` / `now`（zh / en 两档手写复数）                                  |
@@ -54,14 +55,14 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 无宿主时主窗的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），由 `index.html`
 拷到 `dist/samples/`，不另存副本。
 
-手写 JS 的检查面（r15 去 npm 后）：仓库里剩下的两份手写 JS——本包的 `boot.js` 与冒烟替身
-`crates/hm-browser/assets/tauri-mock.js`——随 eslint / npm 退场后**没有任何静态 lint**，只靠 hm-browser 冒烟在
-Chromium 里真跑兜底（`.github/workflows/cascade-smoke-rs.yml`，必过；两个文件的路径都在触发面里）：
-`tauri-mock.js` 经 `include_str!` 作为 init script 注入主窗与 WASM 悬浮层场景（`crates/hm-browser/src/smoke/mod.rs:30` `MOCK_JS`、
+手写 JS 的检查面（r15 去 npm 后）：本包的 `boot.js`，以及 `crates/hm-browser/assets/` 下的宿主替身和回归探针，
+由 hm-browser 在 Chromium 中执行（`.github/workflows/cascade-smoke-rs.yml`；这些路径均在触发面里）。目前没有 ESLint 门禁。
+`tauri-mock.js` 经 `include_str!` 作为 init script 注入主窗与 WASM 悬浮层场景（`smoke/mod.rs` 的 `MOCK_JS`、
 `smoke/wovl.rs`），语法错误时宿主替身 `window.__TAURI__` 不存在，依赖它回包的场景都会红；`boot.js` 是两页唯一的引导脚本
 （`index.html` 经 trunk `pattern_script`、`overlay.html` 直接引用），语法错误时 wasm 挂不上、全部页面场景红，另有
 TSPORT-B-01～03（`smoke/tsport_b.rs`）直接跑产物里的 `boot.js` 逐条断言预写皮肤、致命横幅、日志 / 诊断按钮。
-所以语法错误与被场景走到的行为有覆盖；没被任何场景走到的分支、未用变量这类 lint 级问题无人检查，改这两个文件时自己留意。
+`async-*.js` 和 `tooltip-updates.js` 由各自 Rust 场景载入，针对真实 WASM 验证异步结果、提示更新等行为；提示场景使用合成 DOM 指针事件和程序化聚焦，不作为物理输入可达性的证据。
+冒烟覆盖实际执行到的语法和行为；未执行的分支、未用变量等仍需审阅，语法检查也不能代替完整场景运行。
 
 渲染迁移已经结束，维护时不再要求与归档 TS 逐行对应。组件、状态与异步操作按 Rust / Leptos 边界组织，行为由共享契约与回归场景验证；历史 TS 文件名仅用于追溯来源。
 

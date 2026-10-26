@@ -37,6 +37,7 @@ mod state;
 mod status;
 mod stream_ack;
 mod timers;
+mod tip_observer;
 mod tree_de;
 mod ui_text;
 mod value_de;

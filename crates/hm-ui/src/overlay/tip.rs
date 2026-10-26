@@ -6,14 +6,9 @@
 //! `title`（移开装回）；`data-tip-overflow` 只在内容真被截断时出、`data-tip-when-iconic` 只在按钮文案被裁掉
 //! 时出；滚动 / 失焦 / Esc 立即收起。回退开关 `hm.tip.legacy = "true"` 时不接管。
 //!
-//! 与主窗 `app/delegates.rs` 的同名逻辑口径相同（那份是主窗包的、在 A 组领地，模块私有，这里够不着），
-//! 差异两条：
-//! - 悬浮层没有模态框，不做 `dialog:modal` 的 inert 判定；
-//! - 移开时装回的原生 `title` 只在锚点**此刻没有** `title` 时才写：Rust 版的行是原位 patch 的（TS 每帧整建、
-//!   旧锚点早已脱离文档），hover 期间行数据变了、`CardRow` 已经写上新 `title` 时不能拿 hover 前的旧值盖回去；
-//! - 同一原因，出 tip 后用一只 MutationObserver 盯住**当前锚点**的 `title` / `data-tip*`（审计 C-46）：面板悬停中原位
-//!   改写提示时，新 `title` 收进暂存、已显示的 tip 按新属性重绘（[`on_anchor_mutations`]），面板不必逐处知会；
-//! - 锚点整个被带键 `<For>` 挪位 / 摘掉时没有属性记录：重涂轮里 [`follow_anchor`] 按锚点矩形跟到新位置或收起。
+//! 与主窗共用 [`crate::tip_observer`]：悬停期间改写提示时，新 title 收进暂存，自绘提示按新属性重绘；
+//! 移开前先收完尚未投递的标题改写，再恢复当前值。悬浮层不做主窗的 `dialog:modal` 判定；
+//! 锚点整个被带键 `<For>` 挪位 / 摘掉时没有属性记录，另由重涂轮 [`follow_anchor`] 跟随或收起。
 //!
 //! 共用部件（`CardRow`）认锚点、改原生 `title` 走的是 `crate::app::is_tip_anchor` / `set_native_title`：[`install_tips`]
 //! 经 `crate::app::set_tip_host` 把本模块的锚点与 [`set_native_title`] 登记过去（fix14-prereq，合并报告 merge-r13-into-r14
@@ -33,6 +28,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::bridge;
+use crate::tip_observer::{title_to_restore, TipObserver};
 
 /// 悬停出 tip 的延迟（TS `SHOW_DELAY_MS`）。
 const SHOW_DELAY_MS: u64 = 350;
@@ -89,12 +85,6 @@ fn place_tip(anchor: (f64, f64, f64, f64), tip: (f64, f64), viewport: (f64, f64)
 fn int_px(v: f64) -> String {
     // 取整后的有限值；越界 / NaN 时 `as` 饱和成 0 或边界值，与 CSSOM 拒收非法值的结果一样无害
     format!("{}px", v as i64)
-}
-
-/// 收起时装回哪个原生 `title`（[`hide_tip`]）：有暂存且锚点此刻没有 `title` 才装回。原位 patch 的锚点在 hover 期间
-/// 可能已被写上新 `title`——那份才是当前的，不拿旧值盖回去（见模块头）。
-fn title_to_restore(stashed: Option<String>, anchor_has_title: bool) -> Option<String> {
-    stashed.filter(|_| !anchor_has_title)
 }
 
 /// `data-tip-overflow` 的判定（[`hidden_unless_truncated`]）：挂了该属性且内容没溢出（`scrollWidth <= clientWidth`）时
@@ -479,76 +469,21 @@ pub(crate) fn show_tip_at_point(x: f64, y: f64) -> bool {
 
 /* ───────────────────────── 锚点属性原位改写（审计 C-46，r15 收口） ───────────────────────── */
 
-/// 盯住的锚点属性：原生 `title` + [`render_tip`] 读的四种模板属性（[`TIP_SELECTOR`]）。
-const WATCHED_ATTRS: [&str; 5] = [
-    "title",
-    "data-tip",
-    "data-tip-kv",
-    "data-tip-title",
-    "data-tip-legend",
-];
-
 thread_local! {
-    /// 当前锚点的属性观察器：懒建一只、整页复用；[`show_for`] 换锚点时重挂，[`hide_tip`] 断开
-    static ANCHOR_OBSERVER: RefCell<Option<web_sys::MutationObserver>> = const { RefCell::new(None) };
+    static ANCHOR_OBSERVER: RefCell<TipObserver> = const { RefCell::new(TipObserver::new()) };
 }
 
-/// 锚点被改写后暂存的原生 `title` 怎么变（纯函数）。`retitled` = 这批记录里有 `title`；`current` = 节点上此刻的
-/// `title`；`still_tip` = 节点还挂着任一种提示属性。返回 `None` = 暂存不动，`Some(v)` = 暂存换成 `v`。
-/// - 有 `title` 记录：hover 期间 `title` 恒被摘着，面板写回 = 新增属性、必有记录，节点上的值就是面板的新值；
-/// - 没有 `title` 记录、提示属性也全没了：面板把这条提示清空了。悬浮层各处 `title` 与提示属性同出一份值，
-///   它的 `title` 也已清掉——摘一个本就不在的属性不产生记录，只能这样推断（否则移开时会装回陈旧的 `title`）；
-/// - 其余：`title` 没变。
-fn restash(retitled: bool, current: Option<String>, still_tip: bool) -> Option<Option<String>> {
-    if retitled {
-        Some(current)
-    } else if still_tip {
-        None
-    } else {
-        Some(None)
-    }
-}
-
-/// 懒建观察器（没有 MutationObserver 的宿主返回 `None`：悬停中改写的提示退化为等下次悬停才换）。
-fn anchor_observer() -> Option<web_sys::MutationObserver> {
-    if let Some(observer) = ANCHOR_OBSERVER.with_borrow(Clone::clone) {
-        return Some(observer);
-    }
-    let cb = Closure::<dyn FnMut(JsValue)>::new(move |records: JsValue| {
-        on_anchor_mutations(&records);
-    });
-    let observer = web_sys::MutationObserver::new(cb.as_ref().unchecked_ref()).ok()?;
-    // 观察器与回调与页面同寿
-    cb.forget();
-    ANCHOR_OBSERVER.with_borrow_mut(|o| *o = Some(observer.clone()));
-    Some(observer)
-}
-
-/// 盯住当前锚点的提示属性（[`show_for`] 摘完原生 `title` 之后调；在那之前的改写 `show_for` 已按当下属性读过）。
+/// 观察器和标题暂存规则与主窗共用，重绘 / 跟随仍由本窗口处理。
 fn watch_anchor(target: &web_sys::Element) {
-    let Some(observer) = anchor_observer() else {
-        return;
-    };
-    observer.disconnect();
-    let init = web_sys::MutationObserverInit::new();
-    init.set_attributes(true);
-    let filter = js_sys::Array::new();
-    for name in WATCHED_ATTRS {
-        filter.push(&JsValue::from_str(name));
-    }
-    init.set_attribute_filter(&JsValue::from(filter));
-    if let Err(err) = observer.observe_with_options(target, &init) {
-        leptos::logging::warn!("[hm-ui] overlay tip 锚点观察失败：{err:?}");
-    }
+    ANCHOR_OBSERVER.with_borrow_mut(|o| o.watch(target, on_anchor_mutations));
 }
 
-/// 不再盯锚点（[`hide_tip`] 开头调：之后装回 `title` 不进记录；`disconnect` 同时清掉未投递的记录）。
+/// 先收下尚未投递的标题改写，再断开观察；同一任务内清空提示并移开也不会装回旧值。
 fn unwatch_anchor() {
-    ANCHOR_OBSERVER.with_borrow(|o| {
-        if let Some(observer) = o {
-            observer.disconnect();
-        }
-    });
+    let anchor = ANCHOR.with_borrow(Clone::clone);
+    if let Some(stash) = ANCHOR_OBSERVER.with_borrow(|o| o.finish(anchor.as_ref())) {
+        STASHED_TITLE.with_borrow_mut(|s| *s = stash);
+    }
 }
 
 /// 当前锚点的提示属性被面板原位改写了（TS 整建换节点，悬停中的旧锚点随之脱离文档；hm-ui 原位 patch）：新 `title`
@@ -559,25 +494,7 @@ fn on_anchor_mutations(records: &JsValue) {
     let Some(anchor) = ANCHOR.with_borrow(Clone::clone) else {
         return;
     };
-    let retitled = records.dyn_ref::<js_sys::Array>().is_none_or(|list| {
-        list.iter().any(|rec| {
-            rec.unchecked_into::<web_sys::MutationRecord>()
-                .attribute_name()
-                .as_deref()
-                == Some("title")
-        })
-    });
-    let still_tip = anchor.matches(TIP_SELECTOR).unwrap_or(true);
-    if let Some(stash) = restash(retitled, anchor.get_attribute("title"), still_tip) {
-        if stash.is_some() {
-            let _removed = anchor.remove_attribute("title");
-            // 自己摘 title 的那条记录当场丢掉，不回灌成「面板把 title 清了」
-            ANCHOR_OBSERVER.with_borrow(|o| {
-                if let Some(observer) = o {
-                    let _own = observer.take_records();
-                }
-            });
-        }
+    if let Some(stash) = ANCHOR_OBSERVER.with_borrow(|o| o.title_change(records, &anchor)) {
         STASHED_TITLE.with_borrow_mut(|s| *s = stash);
     }
     let Some(tip) = tip_el() else {
@@ -784,41 +701,5 @@ mod tests {
             "hover 期间已被写上新 title：不拿旧值盖回"
         );
         assert_eq!(title_to_restore(None, false), None);
-    }
-
-    /// C-46：锚点被改写后暂存的 `title` 怎么变——有 `title` 记录取节点上的新值（含被清成没有）；没有 `title` 记录但提示
-    /// 属性全没了，按「面板把提示连同 title 一起清了」清暂存；其余不动。
-    #[test]
-    fn restash_follows_title_records_and_cleared_tips() {
-        let s = |v: &str| Some(v.to_owned());
-        assert_eq!(restash(true, s("取消置顶"), true), Some(s("取消置顶")));
-        assert_eq!(restash(true, None, true), Some(None));
-        assert_eq!(restash(true, s("新"), false), Some(s("新")));
-        assert_eq!(
-            restash(false, None, true),
-            None,
-            "只改了 data-tip*：title 没变"
-        );
-        assert_eq!(restash(false, None, false), Some(None), "提示整条清空");
-    }
-
-    /// C-46：锚点观察器盯原生 `title` 与 [`render_tip`] 读的每一种模板属性（[`TIP_SELECTOR`] 的四个），一个不漏、
-    /// 不多盯别的。观察器挂接 / 回调顺序是 DOM 行为（交 D2 探针），暂存怎么变由上一条 `restash` 用例锁定。
-    #[test]
-    fn watched_attrs_cover_title_and_every_tip_template() {
-        assert!(WATCHED_ATTRS.contains(&"title"));
-        let templates: Vec<&str> = TIP_SELECTOR
-            .split(", ")
-            .map(|sel| sel.trim_start_matches('[').trim_end_matches(']'))
-            .collect();
-        assert_eq!(templates.len(), 4, "{templates:?}");
-        for attr in &templates {
-            assert!(WATCHED_ATTRS.contains(attr), "{attr}");
-        }
-        assert_eq!(
-            WATCHED_ATTRS.len(),
-            templates.len() + 1,
-            "{WATCHED_ATTRS:?}"
-        );
     }
 }

@@ -95,6 +95,7 @@ pub enum CheckFn {
     AsyncCardDetails,
     AsyncMatchPages,
     AsyncReplayRetry,
+    TooltipUpdates,
     WU3,
     WO6,
 }
@@ -448,6 +449,12 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::AsyncReplayRetry,
     },
+    Check {
+        id: "R25-TOOLTIP-UPDATES",
+        title: "悬停与聚焦期间切语言、更新和清空提示（主窗及悬浮层）",
+        needs_settings_schema: false,
+        run: CheckFn::TooltipUpdates,
+    },
 ];
 
 impl Smoke {
@@ -517,6 +524,7 @@ impl Smoke {
             | CheckFn::AsyncCardDetails
             | CheckFn::AsyncMatchPages
             | CheckFn::AsyncReplayRetry
+            | CheckFn::TooltipUpdates
             | CheckFn::WU3
             | CheckFn::WO6 => self.run_late_check(which).await,
         }
@@ -554,6 +562,7 @@ impl Smoke {
             CheckFn::AsyncCardDetails => self.async_card_details().await,
             CheckFn::AsyncMatchPages => self.async_match_pages().await,
             CheckFn::AsyncReplayRetry => self.async_replay_retry().await,
+            CheckFn::TooltipUpdates => self.tooltip_updates().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(
@@ -1969,8 +1978,8 @@ mod tests {
         // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
-        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试 3 条。
-        assert_eq!(CHECKS.len(), 66);
+        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条。
+        assert_eq!(CHECKS.len(), 67);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             15
@@ -1991,5 +2000,6 @@ mod tests {
         assert_eq!(CHECKS[63].id, "R25-CARD-DETAILS");
         assert_eq!(CHECKS[64].id, "R25-MATCH-PAGES");
         assert_eq!(CHECKS[65].id, "R25-REPLAY-RETRY");
+        assert_eq!(CHECKS[66].id, "R25-TOOLTIP-UPDATES");
     }
 }

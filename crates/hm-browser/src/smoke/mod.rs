@@ -15,6 +15,7 @@ pub mod async_ui;
 pub mod checks;
 pub mod scenarios;
 pub mod summary;
+pub mod tooltips;
 pub mod tsport_b;
 pub mod wmain;
 pub mod wovl;
