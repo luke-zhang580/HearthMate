@@ -90,6 +90,30 @@ fn num_cell(v: Option<i64>) -> String {
     v.map_or_else(String::new, |n| n.to_string())
 }
 
+/// CSV 的列与 [`super::filter::matches_filter`] 用到的字段；身份键须由调用方在投影前计算。
+/// 仅作导出中间值，不回写存储，也不能据此重新计算旧记录的身份。
+pub(super) fn project_csv_record(record: MatchRecord) -> MatchRecord {
+    MatchRecord {
+        ts: record.ts,
+        game_type: record.game_type,
+        format_type: record.format_type,
+        my_class: record.my_class,
+        opp_class: record.opp_class,
+        opp_name: record.opp_name,
+        result: record.result,
+        turns: record.turns,
+        duration_sec: record.duration_sec,
+        deck_name: record.deck_name,
+        deck_code: record.deck_code,
+        coin_play: record.coin_play,
+        bg_place: record.bg_place,
+        bg_rating: record.bg_rating,
+        rank: record.rank,
+        note: record.note,
+        ..MatchRecord::default()
+    }
+}
+
 /// 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开（TS `matchesToCsv`）。
 #[must_use]
 pub fn matches_to_csv(records: &[MatchRecord], tz: LocalTz) -> String {

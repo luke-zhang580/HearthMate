@@ -186,7 +186,7 @@ fn csv_snapshot_bench(make: fn(i64) -> Value) {
     process_memory::report("csv-fixture-ready", None);
     let (store, _) = time("csv open", || MatchStore::open(&file, opts()));
     let (snapshot, _) = time("csv snapshot", || store.export_snapshot(true));
-    let ((records, error), _) = time("csv records", || snapshot.into_records());
+    let ((records, error), _) = time("csv records", || snapshot.into_csv_records());
     assert!(error.is_none(), "{error:?}");
     assert_eq!(records.len(), 2000 + archived);
     let (csv, _) = time("csv encode", || {

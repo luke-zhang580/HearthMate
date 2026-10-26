@@ -597,7 +597,7 @@ pub(crate) fn matches_csv_text(
     mask: Option<&str>,
 ) -> String {
     let snapshot = stores.matches().export_snapshot(include_archived);
-    let (all, archive_error) = snapshot.into_records();
+    let (all, archive_error) = snapshot.into_csv_records();
     if include_archived {
         stores
             .matches()

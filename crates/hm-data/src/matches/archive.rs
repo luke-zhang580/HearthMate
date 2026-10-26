@@ -357,13 +357,15 @@ pub(crate) fn read_match_archive_lines_map<T>(
 /// 带位置读归档的前 `limit` 字节（IR2-H-11：导出在锁外读归档，只读取快照那一刻的字节数，
 /// 之后的滚动追加不进本次导出；截断点恰是当时的文件尾，不会切在半行里）。
 /// 句柄由快照捕获，不重新打开可能已被清除替换的路径。
+/// 完整前缀读取成功后逐行投影，避免 CSV 也同时保留全部完整记录；短读不返回部分结果。
 ///
 /// # Errors
 /// 文件存在但读不出来。
-pub(crate) fn read_match_archive_lines_upto(
+pub(crate) fn read_match_archive_lines_upto<T>(
     file: fs::File,
     limit: u64,
-) -> Result<Vec<ArchiveLine>, std::io::Error> {
+    project: impl FnMut(ArchiveLine) -> T,
+) -> Result<Vec<T>, std::io::Error> {
     use std::io::Read;
     let mut bytes = Vec::new();
     let read = file.take(limit).read_to_end(&mut bytes)?;
@@ -373,7 +375,7 @@ pub(crate) fn read_match_archive_lines_upto(
             "archive prefix truncated",
         ));
     }
-    Ok(parse_match_archive_lines(&bytes))
+    Ok(archive_lines(&bytes).map(project).collect())
 }
 
 /// 按位置回读一行（B4-02：轻量缓存里只有投影，分页结果页的整条记录从文件取）。

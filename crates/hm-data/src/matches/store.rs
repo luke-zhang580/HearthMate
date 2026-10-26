@@ -168,44 +168,62 @@ pub struct MatchExportSnapshot {
 
 impl MatchExportSnapshot {
     /// 锁外拼出全量记录（去重口径同 [`MatchStore::page`]：归档同键留最后一条、活动集里有的以
-    /// 活动集为准；归档按时刻排在活动集之前）。归档读失败时只给活动集，并把错误交回调用方
+    /// 活动集为准；合并后按时刻与原始身份键稳定排序）。归档读失败时只给活动集，并把错误交回调用方
     /// （回到锁内经 [`MatchStore::note_export_archive_read`] 记 issue）。
     #[must_use]
     pub fn into_records(self) -> (Vec<MatchRecord>, Option<std::io::Error>) {
+        self.into_projected_records(std::convert::identity)
+    }
+
+    /// CSV 专用：只保留列、筛选与对手名脱敏需要的字段；仍按完整记录的身份去重 / 排序。
+    /// 明细与未知字段仅从此次导出的中间值移除，不改写磁盘；调用方不得将结果当完整记录使用。
+    #[must_use]
+    pub fn into_csv_records(self) -> (Vec<MatchRecord>, Option<std::io::Error>) {
+        self.into_projected_records(super::csv::project_csv_record)
+    }
+
+    fn into_projected_records(
+        self,
+        project: fn(MatchRecord) -> MatchRecord,
+    ) -> (Vec<MatchRecord>, Option<std::io::Error>) {
         let Some(archive) = self.archive else {
-            return (self.active, None);
+            return (self.active.into_iter().map(project).collect(), None);
         };
-        match archive.and_then(|(file, limit)| read_match_archive_lines_upto(file, limit)) {
-            Ok(lines) => (merge_archive_before_active(lines, self.active), None),
-            Err(error) => (self.active, Some(error)),
+        match archive.and_then(|(file, limit)| {
+            read_match_archive_lines_upto(file, limit, |line| {
+                (match_record_key(&line.record), project(line.record))
+            })
+        }) {
+            Ok(lines) => (
+                merge_archive_before_active(lines, self.active, project),
+                None,
+            ),
+            Err(error) => (self.active.into_iter().map(project).collect(), Some(error)),
         }
     }
 }
 
 /// 归档行（去重后、按时刻排序）+ 活动集（B4-01 / IR-C-07 的去重口径）。
 fn merge_archive_before_active(
-    lines: Vec<ArchiveLine>,
+    lines: Vec<(String, MatchRecord)>,
     active: Vec<MatchRecord>,
+    project: fn(MatchRecord) -> MatchRecord,
 ) -> Vec<MatchRecord> {
-    let active_keys: std::collections::HashSet<String> =
-        active.iter().map(match_record_key).collect();
-    let keys: Vec<String> = lines.iter().map(|l| match_record_key(&l.record)).collect();
-    let mut last: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for (i, key) in keys.iter().enumerate() {
-        last.insert(key.as_str(), i);
-    }
-    let mut out: Vec<MatchRecord> = lines
+    let active: Vec<_> = active
         .into_iter()
-        .enumerate()
-        .filter(|(i, _)| {
-            let key = keys[*i].as_str();
-            last.get(key) == Some(i) && !active_keys.contains(key)
-        })
-        .map(|(_, line)| line.record)
+        .map(|record| (match_record_key(&record), project(record)))
         .collect();
-    out.extend(active);
-    out.sort_by_cached_key(|record| (record.ts, match_record_key(record)));
-    out
+    let active_keys: std::collections::HashSet<&str> =
+        active.iter().map(|(key, _)| key.as_str()).collect();
+    let mut archived = IndexMap::new();
+    for (key, record) in lines {
+        if !active_keys.contains(key.as_str()) {
+            archived.insert(key, record); // 文件中的最后一版胜出
+        }
+    }
+    let mut out: Vec<_> = archived.into_iter().chain(active).collect();
+    out.sort_by(|(key_a, a), (key_b, b)| a.ts.cmp(&b.ts).then_with(|| key_a.cmp(key_b)));
+    out.into_iter().map(|(_, record)| record).collect()
 }
 
 /// 一页战绩（TS `page()` 的返回值，`get-matches-page` IPC）。
@@ -1692,7 +1710,8 @@ impl MatchStore {
     ///
     /// 旧实现 CSV 导出（含归档）整段在 matches 锁内：整读归档（1 万条约 60 MB）→ 逐行反序列化 →
     /// 去重 → 生成 CSV，期间落库、局末查表、分页 / 汇总全部排队。快照是独立的值（不借用存储），
-    /// 取完即可放锁，[`MatchExportSnapshot::into_records`] 在锁外完成其余部分；读归档的结果再经
+    /// 取完即可放锁，[`MatchExportSnapshot::into_records`] / [`MatchExportSnapshot::into_csv_records`]
+    /// 在锁外完成其余部分；读归档的结果再经
     /// [`MatchStore::note_export_archive_read`] 回到锁内记 / 清 issue。
     #[must_use]
     pub fn export_snapshot(&self, include_archived: bool) -> MatchExportSnapshot {
@@ -5675,6 +5694,7 @@ mod tests {
             "归档 3 条（其中 1 条被活动集顶替）+ 活动集 2 条"
         );
         let snapshot = store.export_snapshot(true);
+        let csv_snapshot = store.export_snapshot(true);
         // 「导出进行中」：存储不被占着，照常落库、归档文件也在变
         store.append(&rec_json(20)).expect("导出期间照常落库");
         append_match_archive(
@@ -5685,6 +5705,13 @@ mod tests {
         let (records, error) = snapshot.into_records();
         assert!(error.is_none());
         assert_eq!(keys(&records), expected, "只含取快照那一刻的内容");
+        let (csv_records, error) = csv_snapshot.into_csv_records();
+        assert!(error.is_none());
+        assert_eq!(
+            super::super::csv::matches_to_csv(&csv_records, LocalTz::Fixed(480)),
+            super::super::csv::matches_to_csv(&records, LocalTz::Fixed(480)),
+            "CSV 投影也绑定取快照时的活动集和归档前缀"
+        );
         // 不含归档：就是活动集快照
         let (active, error) = store.export_snapshot(false).into_records();
         assert!(error.is_none());
@@ -5692,10 +5719,43 @@ mod tests {
         // 清除会原子替换归档路径；已开始的导出仍读取之前捕获的完整文件。
         let expected = keys(&store.all_records(true));
         let snapshot = store.export_snapshot(true);
+        let csv_snapshot = store.export_snapshot(true);
         store.clear_all().expect("导出期间清除");
         let (records, error) = snapshot.into_records();
         assert!(error.is_none(), "{error:?}");
         assert_eq!(keys(&records), expected, "清除不能静默截掉正在导出的归档");
+        let (csv_records, error) = csv_snapshot.into_csv_records();
+        assert!(error.is_none());
+        assert_eq!(
+            super::super::csv::matches_to_csv(&csv_records, LocalTz::Fixed(480)),
+            super::super::csv::matches_to_csv(&records, LocalTz::Fixed(480))
+        );
+    }
+
+    #[test]
+    fn export_rejects_truncated_archive_in_full_and_csv_modes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        fs::write(&file, "[]").expect("快照");
+        write_archive_lines(&file, 3);
+        let mut store = MatchStore::open(&file, opts());
+        store.append(&rec_json(10)).expect("活动记录");
+        let full = store.export_snapshot(true);
+        let csv = store.export_snapshot(true);
+        let archive = match_archive_path(&file);
+        let bytes = fs::read(&archive).expect("归档");
+        let first_line = bytes.iter().position(|b| *b == b'\n').unwrap() + 1;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(archive)
+            .unwrap()
+            .set_len(first_line as u64)
+            .expect("真实截断，仅剩第一条");
+        for (rows, error) in [full.into_records(), csv.into_csv_records()] {
+            assert_eq!(error.unwrap().kind(), std::io::ErrorKind::UnexpectedEof);
+            assert_eq!(rows.len(), 1, "不能把可读的部分归档当完整导出");
+            assert_eq!(rows[0].ts, 10, "出错时只返回活动快照");
+        }
     }
 
     /// B4-01：归档读失败（杀软独占 / 权限抖动）不是「空归档」——旧实现按 0 条建索引并
