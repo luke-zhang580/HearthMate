@@ -45,3 +45,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_
 tempfile.workspace = true
 # 测试替身 `hm_core::test_support`（C3-14）
 hm-core = { path = "../hm-core", features = ["test-support"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# 体量基准读取当前进程工作集 / 私有提交量，不把 Windows 上缺少 /proc 当作零占用。
+windows-sys = { workspace = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

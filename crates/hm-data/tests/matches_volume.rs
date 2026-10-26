@@ -7,6 +7,11 @@
 //!   nice -n 10 cargo test --release -p hm-data --test matches_volume -- --ignored --nocapture --test-threads=1
 //! ```
 //!
+//! 当前测量：每个计时段结束后输出 `BENCH_SAMPLE` JSON，Windows 使用进程工作集 / 私有提交量，
+//! Linux 保留 `/proc/self/status` VmRSS / VmHWM；失败输出 memoryError，不填 0。峰值包含造夹具，
+//! 阶段快照不是该阶段瞬时峰值。`BENCH_INPUT` 保存数量、字节数和摘要；输入刚写完、文件缓存已热，
+//! 首次索引指索引尚不存在，不是磁盘冷启动。新实测统一记录在 ROADMAP，不覆盖下方历史机器结果。
+//!
 //! # M-09 正式基准（`--release`，r13 int13g @ c87c334d，aarch64 Linux，3 项全过，总耗时 22.57 s）
 //!
 //! 2000 活动 + 1 万归档（`bench_matches_volume`）：
@@ -44,6 +49,9 @@ use std::time::{Duration, Instant};
 use hm_data::clock::{Clock, LocalTz};
 use hm_data::matches::store::{MatchListQuery, MatchStore, MatchStoreOptions};
 use serde_json::{json, Value};
+
+#[path = "support/process_memory.rs"]
+mod process_memory;
 
 fn opts() -> MatchStoreOptions {
     MatchStoreOptions {
@@ -117,25 +125,37 @@ fn build_userdata_with(
         arch.push_str(&serde_json::to_string(&v).expect("json"));
         arch.push('\n');
     }
+    let archive_bytes = arch.len();
+    let archive_sha256 = hm_core::util::sha256_hex(arch.as_bytes());
     std::fs::write(root.join("matches.archive.jsonl"), arch).expect("写归档");
     let recs: Vec<_> = (archived as i64..(archived + active) as i64)
         .map(|i| hm_data::matches::sanitize_match_record(&make(i)).expect("合法"))
         .collect();
     let bytes = hm_data::fs::to_json_bytes(&recs, Some(1)).expect("json");
+    eprintln!(
+        "BENCH_INPUT {}",
+        json!({
+            "active": active, "archived": archived,
+            "activeBytes": bytes.len(), "archiveBytes": archive_bytes,
+            "activeSha256": hm_core::util::sha256_hex(&bytes),
+            "archiveSha256": archive_sha256,
+        })
+    );
     std::fs::write(&file, bytes).expect("写快照");
     file
 }
 
-fn vm_rss_kb() -> u64 {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with("VmRSS:"))
-                .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
-        })
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0)
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn current_process_reports_nonzero_resident_memory() {
+    let sample = process_memory::read().expect("当前进程内存计数可读");
+    assert!(
+        sample.resident_bytes > 0,
+        "当前测试进程的驻留内存不能静默变成 0"
+    );
+    assert!(sample.peak_resident_bytes >= sample.resident_bytes);
+    #[cfg(windows)]
+    assert!(sample.private_commit_bytes.is_some_and(|bytes| bytes > 0));
 }
 
 fn archived_env() -> usize {
@@ -154,6 +174,7 @@ fn time<R>(label: &str, f: impl FnOnce() -> R) -> (R, Duration) {
     let out = f();
     let took = t.elapsed();
     eprintln!("{label}: {took:?}");
+    process_memory::report(label, Some(took.as_secs_f64() * 1000.0));
     (out, took)
 }
 
@@ -163,7 +184,7 @@ fn bench_matches_volume() {
     let dir = tempfile::tempdir().expect("临时目录");
     let archived = archived_env();
     let file = build_big_userdata(dir.path(), 2000, archived);
-    let rss0 = vm_rss_kb();
+    let memory_before = process_memory::report("fixture-ready", None);
     let (mut store, _) = time("open", || MatchStore::open(&file, opts()));
     let (p, _) = time("page(不含归档) 首次", || {
         store.page(0, PAGE, None, None, false)
@@ -235,10 +256,15 @@ fn bench_matches_volume() {
         all.len()
     });
     eprintln!("  rows={all}");
-    eprintln!(
-        "RSS 增量 {:.0} MB（常驻：活动集 + 归档缓存）",
-        (vm_rss_kb().saturating_sub(rss0)) as f64 / 1024.0
-    );
+    if let (Some(before), Some(after)) = (
+        memory_before,
+        process_memory::report("store-retained", None),
+    ) {
+        eprintln!(
+            "驻留内存变化 {:.2} MiB（基准进程整体，含分配器保留；非应用主进程）",
+            (after.resident_bytes as i128 - before.resident_bytes as i128) as f64 / 1_048_576.0
+        );
+    }
 }
 
 /// M-09：`summary_reply` 的计时——本体已缓存时的首次派生、回包命中、带筛选首次，以及**每局落库后的首次**
@@ -309,6 +335,7 @@ fn bench_summary_reply_legacy_records() {
     let dir = tempfile::tempdir().expect("临时目录");
     let archived = archived_env();
     let file = build_userdata_with(dir.path(), 2000, archived, legacy_heavy_rec);
+    process_memory::report("legacy-fixture-ready", None);
     let (mut store, _) = time("open（旧记录）", || MatchStore::open(&file, opts()));
     time("page(含归档) 首次（旧记录）", || {
         store.page(0, PAGE, None, None, true)
@@ -380,6 +407,7 @@ fn bench_page_after_each_new_match() {
     let dir = tempfile::tempdir().expect("临时目录");
     let archived = archived_env();
     let file = build_big_userdata(dir.path(), 2000, archived);
+    process_memory::report("incremental-fixture-ready", None);
     let mut store = MatchStore::open(&file, opts());
     // 预热：索引落盘、缓存就绪（稳态）
     let _ = store.page(0, PAGE, None, None, false);
@@ -407,7 +435,7 @@ fn bench_page_after_each_new_match() {
             store.page(0, PAGE, None, None, true)
         });
     }
-    eprintln!("VmRSS {:.0} MB", vm_rss_kb() as f64 / 1024.0);
+    process_memory::report("incremental-store-retained", None);
 }
 
 /// B4-02：满 2000 条后每局一次的滚动归档必须**增量**更新索引——旧实现 size 一变就在下一次
