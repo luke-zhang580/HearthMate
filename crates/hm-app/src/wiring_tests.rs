@@ -363,6 +363,74 @@ fn main_window_destroyed_tears_down_overlay_and_panels() {
     assert_eq!(fx.take(), vec!["shutdown"]);
 }
 
+#[test]
+fn main_rebuild_destroy_preserves_other_windows_and_clears_only_its_stream() {
+    let (app, _dir) = mock_app_with_ctx(&["main", "overlay", "panel-deck"]);
+    let ctx = app.state::<AppContext>();
+    for label in ["main", "overlay"] {
+        let (channel, _) = crate::test_support::capture_channel();
+        ctx.frame_channels().subscribe(label, channel);
+    }
+    assert!(ctx.runtime().claim_main_rebuild());
+    assert!(!ctx.runtime().claim_main_rebuild());
+    ctx.runtime().begin_main_rebuild();
+    let _ = crate::windows::destroy_probe::take();
+    crate::windows::on_main_window_closed(app.handle());
+    assert!(crate::windows::destroy_probe::take().is_empty());
+    assert!(!ctx.with(|c| c.is_quitting));
+    assert!(!ctx.frame_channels().contains("main"));
+    assert!(ctx.frame_channels().contains("overlay"));
+    let fx = RecordedExit::default();
+    assert_eq!(
+        crate::app::handle_exit_request(&ctx, None, false, &fx),
+        crate::policy::ExitRequestPlan::StayAliveForWindowRecovery
+    );
+    assert_eq!(fx.take(), vec!["prevent"]);
+    ctx.runtime().finish_main_rebuild();
+    assert_eq!(
+        crate::app::handle_exit_request(&ctx, None, false, &fx),
+        crate::policy::ExitRequestPlan::Shutdown
+    );
+    assert_eq!(fx.take(), vec!["shutdown"]);
+    assert!(ctx.runtime().claim_main_rebuild());
+}
+
+#[test]
+fn main_rebuild_pending_does_not_reinterpret_a_user_close() {
+    let (app, _dir) = mock_app_with_ctx(&["main", "overlay", "panel-deck"]);
+    let ctx = app.state::<AppContext>();
+    assert!(ctx.runtime().claim_main_rebuild());
+    assert!(!ctx.runtime().main_rebuilding());
+    let _ = crate::windows::destroy_probe::take();
+    crate::windows::on_main_window_closed(app.handle());
+    assert!(ctx.with(|c| c.is_quitting));
+    let closed = crate::windows::destroy_probe::take();
+    assert!(closed.iter().any(|label| label == "overlay"));
+    assert!(closed.iter().any(|label| label == "panel-deck"));
+}
+
+#[test]
+fn main_rebuild_never_swallows_explicit_exit_restart_or_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = crate::context::test_context(dir.path());
+    assert!(ctx.runtime().claim_main_rebuild());
+    ctx.runtime().begin_main_rebuild();
+    let fx = RecordedExit::default();
+    for code in [0, 3, tauri::RESTART_EXIT_CODE] {
+        assert_eq!(
+            crate::app::handle_exit_request(&ctx, Some(code), false, &fx),
+            crate::policy::ExitRequestPlan::Shutdown
+        );
+        assert_eq!(fx.take(), vec!["shutdown"]);
+    }
+    ctx.with(|c| c.is_quitting = true);
+    assert_eq!(
+        crate::app::handle_exit_request(&ctx, None, false, &fx),
+        crate::policy::ExitRequestPlan::Shutdown
+    );
+    assert_eq!(fx.take(), vec!["shutdown"]);
+}
+
 /// AR-01：set-setting 的「读旧值 → 写 → 按旧值跑副作用」整段串行——第二条非几何补丁要等第一条的
 /// 副作用跑完才拿到串行闸；纯几何补丁（面板拖动）不排这把锁（A2-09）。
 #[test]

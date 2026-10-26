@@ -169,6 +169,8 @@ pub struct RuntimeFlags {
     pub display_watch: Mutex<crate::policy::DisplayWatch>,
     /// 退出途中又被双击启动（IR2-J-13）：第二实例已把参数转交给本进程并退出，本进程收尾完要重启一次
     restart_after_exit: AtomicBool,
+    /// 主窗恢复：0 空闲，1 等待恢复，2 我方正在销毁 / 补建；只有 2 可拦窗口全关退出。
+    main_rebuild: AtomicU8,
     /// 四个独立面板窗的可见性记账（IR2-H-12；0 未知 / 1 隐藏 / 2 显示）：广播后的显隐刷新先读它，
     /// 缺失才问窗口（`is_visible` 是跨线程往返主线程的 getter）。全屏悬浮层的在几何缓存里
     panel_visible: [AtomicU8; 4],
@@ -186,12 +188,34 @@ impl Default for RuntimeFlags {
             obs_quit_settled: AtomicBool::new(false),
             display_watch: Mutex::new(crate::policy::DisplayWatch::default()),
             restart_after_exit: AtomicBool::new(false),
+            main_rebuild: AtomicU8::new(0),
             panel_visible: std::array::from_fn(|_| AtomicU8::new(0)),
         }
     }
 }
 
 impl RuntimeFlags {
+    #[cfg(any(windows, test))]
+    pub(crate) fn claim_main_rebuild(&self) -> bool {
+        self.main_rebuild
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn begin_main_rebuild(&self) {
+        self.main_rebuild.store(2, Ordering::Release);
+    }
+
+    pub(crate) fn main_rebuilding(&self) -> bool {
+        self.main_rebuild.load(Ordering::Acquire) == 2
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn finish_main_rebuild(&self) {
+        self.main_rebuild.store(0, Ordering::Release);
+    }
+
     /// 占一个广播去抖槽；已有一拍在排队返回 `false`。
     pub fn claim_broadcast(&self) -> bool {
         !self.broadcast_pending.swap(true, Ordering::AcqRel)

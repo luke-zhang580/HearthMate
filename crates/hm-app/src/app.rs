@@ -2562,15 +2562,23 @@ pub fn handle_exit_request(
 ) -> crate::policy::ExitRequestPlan {
     use crate::policy::ExitRequestPlan;
     let (has_tray, is_quitting) = ctx.with(|c| (c.tray_present, c.is_quitting));
-    let plan = crate::policy::exit_request_plan(crate::policy::ExitRequestInput {
-        all_windows_closed: code.is_none(),
-        has_tray,
-        is_quitting,
-        obs_running,
-        obs_settled: ctx.runtime().obs_quit_settled(),
-        can_prevent: code != Some(tauri::RESTART_EXIT_CODE),
-    });
+    let plan = if code.is_none() && !is_quitting && ctx.runtime().main_rebuilding() {
+        ExitRequestPlan::StayAliveForWindowRecovery
+    } else {
+        crate::policy::exit_request_plan(crate::policy::ExitRequestInput {
+            all_windows_closed: code.is_none(),
+            has_tray,
+            is_quitting,
+            obs_running,
+            obs_settled: ctx.runtime().obs_quit_settled(),
+            can_prevent: code != Some(tauri::RESTART_EXIT_CODE),
+        })
+    };
     match plan {
+        ExitRequestPlan::StayAliveForWindowRecovery => {
+            tracing::info!("[shutdown] 主窗恢复中，等待补建后继续运行");
+            fx.prevent_exit();
+        }
         ExitRequestPlan::StayAliveForTray => {
             tracing::info!("[shutdown] 窗口已全关，托盘驻留");
             fx.prevent_exit();

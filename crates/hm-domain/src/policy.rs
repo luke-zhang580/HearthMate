@@ -666,6 +666,8 @@ pub fn display_matching(rect: &DipRect, monitors: &[MonitorArea]) -> Option<usiz
 /// `RunEvent::ExitRequested` 怎么处理（TS `before-quit` + `window-all-closed` 两段合一，CR-52 / CR-53）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitRequestPlan {
+    /// 我方正在重建主窗，暂时没有窗口：仅拦下隐式窗口全关退出。
+    StayAliveForWindowRecovery,
     /// 窗口全关但托盘还在：拦下退出，进程驻留托盘（TS `window-all-closed` 里 `return`）。
     StayAliveForTray,
     /// 拦下退出，先等 OBS 停掉本端开的录像（≤ `OBS_SETTLE_QUIT_MS`），再清理并退出。

@@ -33,12 +33,17 @@ use crate::policy::{DisplaySig, ExtraPanel, MonitorArea, EXTRA_PANELS};
 #[cfg(any(windows, test))]
 mod unresponsive;
 
+#[cfg(windows)]
+mod main_rebuild;
+
 /// 建窗 / 任务栏闪烁的失败原因（TD-12）。`Display` 只进日志（与改造前的错误串同文），
 /// 设置副作用在 `ipc::core` 里只记步骤名进 `applyErrors`。
 #[derive(Debug, thiserror::Error)]
 pub enum WindowError {
     #[error("主窗不存在")]
     MainMissing,
+    #[error("主窗配置不存在")]
+    MainConfigMissing,
     #[error("上下文未装配")]
     NoContext,
     #[error("{0}")]
@@ -934,6 +939,10 @@ pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
     // 主窗的状态流 Channel 随窗口作废（w0-channel）；悬浮层 / 面板的各在自己的 Destroyed 里摘
     crate::bus::forget_window_frame_channel(app, MAIN_LABEL);
     if let Some(ctx) = app.try_state::<AppContext>() {
+        if ctx.runtime().main_rebuilding() && !ctx.with(|c| c.is_quitting) {
+            tracing::info!("[windows] 主窗为恢复而销毁，保留悬浮层、面板与常驻服务");
+            return;
+        }
         // r15 U3：主窗真的销毁（关窗没拦成隐藏）就是要退出——主窗建不回来。托盘常驻但关窗不最小化
         // 时托盘还在，不置这一位 `exit_request_plan` 会走 StayAliveForTray，留下只剩托盘的僵尸进程
         ctx.with(|c| c.is_quitting = true);
