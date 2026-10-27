@@ -51,6 +51,27 @@ use super::lang_or_default;
 use crate::app::{use_app, AppCtx, Tab};
 use crate::i18n::Tr;
 
+/// 导出期间 disabled 会使按钮失焦；等响应式属性更新后，只归还落到 body 的焦点。
+/// 页面 / 明细卸载时信号可能已销毁，迟到回包不再写信号或抢走当前页焦点。
+fn finish_export(busy: RwSignal<bool>, trigger: Option<web_sys::Element>) {
+    if busy.try_set(false).is_some() {
+        return;
+    }
+    let Some(trigger) = trigger else {
+        return;
+    };
+    request_animation_frame(move || {
+        if trigger.is_connected()
+            && trigger
+                .owner_document()
+                .and_then(|d| d.active_element())
+                .is_some_and(|active| active.tag_name() == "BODY")
+        {
+            crate::feedback::focus_quietly(&trigger);
+        }
+    });
+}
+
 /* ───────────────────────── 包间接口（WASM-BRIEF-w2B §3） ───────────────────────── */
 
 /// 战绩页上下文：本页在 [`MatchesPage`] 里 `provide_context`，统计卡片（w2-ui-matches-b）用

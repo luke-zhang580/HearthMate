@@ -10,10 +10,11 @@ use hm_contract::ipc::IpcSavedPath;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
+use wasm_bindgen::JsCast;
 
 use super::fetch;
 use super::store::{load_failed, sto, IoKind};
-use super::{Env, MatchQuery};
+use super::{finish_export, Env, MatchQuery};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::pages::icon;
@@ -164,14 +165,17 @@ fn export_button(env: Env) -> impl IntoView {
     let tr = env.tr;
     let busy = RwSignal::new(false);
     let disabled = move || busy.get() || sto(|s| s.rows.with(|r| r.is_empty()));
-    let on_click = move |_| {
+    let on_click = move |ev: web_sys::MouseEvent| {
         if busy.get_untracked() {
             return;
         }
+        let trigger = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
         busy.set(true);
         spawn_local(async move {
             export_csv(env).await;
-            busy.set(false);
+            finish_export(busy, trigger);
         });
     };
     view! {
@@ -198,7 +202,7 @@ fn share_button(env: Env) -> impl IntoView {
     let disabled = move || {
         busy.get() || env.m.summary.with(Option::is_none) || sto(|s| s.rows.with(|r| r.is_empty()))
     };
-    let on_click = move |_| {
+    let on_click = move |ev: web_sys::MouseEvent| {
         if busy.get_untracked() {
             return;
         }
@@ -207,10 +211,13 @@ fn share_button(env: Env) -> impl IntoView {
             return;
         };
         let lang = env.lang.get_untracked();
+        let trigger = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
         busy.set(true);
         spawn_local(async move {
             share_image(env, &summary, &lang).await;
-            busy.set(false);
+            finish_export(busy, trigger);
         });
     };
     view! {

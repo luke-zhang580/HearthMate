@@ -19,7 +19,7 @@ use wasm_bindgen::JsCast;
 
 use super::fetch::reply;
 use super::store::{self, book, sto, Detail, DetailRow, KeyArgs, NoteHint, Row};
-use super::{board_replay, replay, Env};
+use super::{board_replay, finish_export, replay, Env};
 use crate::app::is_arena_game_type;
 use crate::bridge;
 use crate::feedback::{toast, ToastKind};
@@ -236,10 +236,13 @@ fn import_button(tr: Tr, key: String) -> impl IntoView {
 /// 「导出回放」：成功 / 取消 / 失败都给反馈（R-07），按钮只进 loading 态（§4.3）。
 fn export_button(tr: Tr, key: String) -> impl IntoView {
     let busy = RwSignal::new(false);
-    let on_click = move |_| {
+    let on_click = move |ev: web_sys::MouseEvent| {
         if busy.get_untracked() {
             return;
         }
+        let trigger = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
         busy.set(true);
         let key = key.clone();
         let preserve = sto(|s| s.preserve_names.get_untracked());
@@ -263,7 +266,7 @@ fn export_button(tr: Tr, key: String) -> impl IntoView {
                     toast(ToastKind::Err, dict.text("matches.exportReplayFail"));
                 }
             }
-            busy.set(false);
+            finish_export(busy, trigger);
         });
     };
     view! {

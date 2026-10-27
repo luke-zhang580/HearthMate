@@ -7,6 +7,29 @@ use crate::jobj;
 use crate::json::J;
 
 impl Smoke {
+    pub(super) async fn export_focus(&self) -> R<Outcome> {
+        let mut runs = Vec::new();
+        for lang in ["zh-CN", "en-US"] {
+            let detail = self
+                .with_page(
+                    "matches-replay-race",
+                    OpenOpts::main(1000, 700, lang),
+                    async |tab: &Tab| tab.eval(include_str!("../../assets/export-focus.js")).await,
+                )
+                .await?;
+            let pass = !detail.items().is_empty()
+                && detail.items().iter().all(|row| row.get("pass").truthy());
+            runs.push(jobj! { "lang" => lang, "pass" => pass, "detail" => detail });
+        }
+        Ok(Outcome {
+            pass: runs.iter().all(|run| run.get("pass").truthy()),
+            detail: J::Arr(runs),
+            expect: J::from(
+                "中英文：导出单飞；成功、取消、失败后不滚动地还焦点；主动移焦及卸载后不抢焦点",
+            ),
+        })
+    }
+
     pub(super) async fn async_replay_retry(&self) -> R<Outcome> {
         let mut runs = Vec::new();
         for lang in ["zh-CN", "en-US"] {
