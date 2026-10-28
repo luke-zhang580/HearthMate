@@ -172,6 +172,65 @@ fn ensure_aa_alpha(value: &str, layers: &[Rgb]) -> String {
     )
 }
 
+/// 卡名底片优先融入原承载面；不够时换黑/白实底，保留用户字色的 RGB。
+/// 半透明字在最佳底上仍不足时只提高 alpha，不把自定义字色替换成正文色。
+fn tile_text_pair(value: &str, preferred: Rgb) -> (String, String) {
+    let c = parse_color(value).unwrap_or(ON_ACCENT);
+    let preferred = snap(preferred);
+    let black = Rgb::opaque(0.0, 0.0, 0.0);
+    let white = ON_ACCENT;
+    let bg = if contrast(c, preferred) >= FILL_MIN_CONTRAST {
+        preferred
+    } else if contrast(c.with_alpha(1.0), black) >= contrast(c.with_alpha(1.0), white) {
+        black
+    } else {
+        white
+    };
+    (ensure_aa_alpha(value, &[bg]), rgb_to_hex(bg))
+}
+
+/// 覆盖窗的普通、已知、未知、耗尽卡名各有自己的色阶，必须各配一张实底。
+fn overlay_tile_texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
+    if cx.host == SkinHost::Main {
+        return;
+    }
+    let row = triple_rgb(&cx.skin.overlay.row_rgb, (35.0, 36.0, 43.0));
+    for (source, text, backing, preferred) in [
+        (
+            "--hm-text-on-tile",
+            "--hm-text-on-tile",
+            "--hm-tile-text-bg",
+            row,
+        ),
+        (
+            "--hm-accent-text",
+            "--hm-tile-linked-text",
+            "--hm-tile-linked-bg",
+            cx.contrast_bg,
+        ),
+        (
+            "--hm-text-2",
+            "--hm-tile-unknown-text",
+            "--hm-tile-unknown-bg",
+            cx.contrast_bg,
+        ),
+        (
+            "--hm-text-3",
+            "--hm-tile-depleted-text",
+            "--hm-tile-depleted-bg",
+            cx.contrast_bg,
+        ),
+    ] {
+        let original = out.get(source);
+        let (fg, bg) = tile_text_pair(original, preferred);
+        if fg != original {
+            guard.fixed += 1;
+        }
+        out.set(text, fg);
+        out.set(backing, bg);
+    }
+}
+
 /// 对比度兜底的计数与提示出口（舞台那套只计数、不出提示）。
 struct Guard<'w> {
     warnings: Option<&'w mut Vec<SkinIssue>>,
@@ -895,6 +954,7 @@ pub fn skin_to_css_vars(
     if matches!(skin.name.as_str(), "alabaster" | "dusk" | "linked") {
         design_surfaces(&cx, &mut out);
     }
+    overlay_tile_texts(&cx, &mut out, &mut guard);
     if guard.fixed > 0 {
         let n = guard.fixed as f64;
         guard.warn(SkinIssue::num(Code::ContrastFixed, "n", n));

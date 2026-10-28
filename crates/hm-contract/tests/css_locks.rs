@@ -1129,7 +1129,8 @@ fn ir_h2_02_counter_proof_black_backing_unreadable() {
         .into_iter()
         .find(|(preset, _)| *preset == "ivory")
         .expect("预设表里没有 ivory");
-    let black = resolve_css_color(var(&vars, "--hm-tile-text-bg"), &vars);
+    // 旧配方的反证固定保留旧 55% 黑底；当前覆盖窗已经按每类字色派生底片。
+    let black = resolve_css_color("rgba(0,0,0,.55)", &vars);
     assert!(
         black.a > 0.5 && black.r.abs() < f64::EPSILON,
         "浅色底片不再是黑底片，反证前提变了"

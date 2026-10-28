@@ -896,7 +896,12 @@ fn ivory_preset_is_light_with_gem_outline_and_tile_backing() {
     let vars = overlay_vars(&skin);
     assert_eq!(var(&vars, "--hm-text-shadow"), "none");
     assert!(var(&vars, "--hm-gem-text-shadow").contains("#3a3a3c"));
-    assert_eq!(var(&vars, "--hm-tile-text-bg"), "rgba(0,0,0,.55)");
+    assert!(
+        contrast(
+            parse_color(var(&vars, "--hm-text-on-tile")).expect("卡名字色"),
+            parse_color(var(&vars, "--hm-tile-text-bg")).expect("卡名底片")
+        ) >= 4.5
+    );
     assert_eq!(var(&vars, "--hm-surface-rgb"), "244 244 248");
     assert_eq!(
         resolve_color(&default_skin().text.primary, SkinTone::Light, ""),

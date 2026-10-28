@@ -293,6 +293,34 @@ body.solo-panel .resize-grip {
   --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
 }
 
+/* 卡名配方由覆盖窗皮肤契约按各自字色选底，不依赖主窗明暗或行底色。
+   html:root 提升到与 tokens.css 的浅色名单相同优先级；两档均使用配对实底。 */
+html:root .row .name > span {
+  background: var(--hm-tile-text-bg);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+html:root .row.linked .name,
+html:root .row.known .name {
+  color: var(--hm-tile-linked-text, var(--hm-accent-text));
+}
+html:root .row.linked .name > span,
+html:root .row.known .name > span {
+  background: var(--hm-tile-linked-bg, rgb(var(--hm-surface-rgb)));
+}
+html:root .row.unknown .name {
+  color: var(--hm-tile-unknown-text, var(--hm-text-2));
+}
+html:root .row.unknown .name > span {
+  background: var(--hm-tile-unknown-bg, rgb(var(--hm-surface-rgb)));
+}
+html:root .row.depleted .name {
+  color: var(--hm-tile-depleted-text, var(--hm-text-3));
+}
+html:root .row.depleted .name > span {
+  background: var(--hm-tile-depleted-bg, rgb(var(--hm-surface-rgb)));
+}
+
 .row .cnt:empty {
   display: none;
 }
