@@ -98,6 +98,7 @@ pub enum CheckFn {
     TooltipUpdates,
     ExportFocus,
     SkinPreviewContrast,
+    OverlayCountContrast,
     WU3,
     WO6,
 }
@@ -469,6 +470,12 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: true,
         run: CheckFn::SkinPreviewContrast,
     },
+    Check {
+        id: "R25-OVERLAY-COUNT-CONTRAST",
+        title: "覆盖窗单张与多张数量在卡图、跨明暗底色和透明度下可读（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayCountContrast,
+    },
 ];
 
 impl Smoke {
@@ -542,7 +549,8 @@ impl Smoke {
             | CheckFn::ExportFocus
             | CheckFn::WU3
             | CheckFn::WO6
-            | CheckFn::SkinPreviewContrast => self.run_late_check(which).await,
+            | CheckFn::SkinPreviewContrast
+            | CheckFn::OverlayCountContrast => self.run_late_check(which).await,
         }
     }
 
@@ -581,6 +589,7 @@ impl Smoke {
             CheckFn::TooltipUpdates => self.tooltip_updates().await,
             CheckFn::ExportFocus => self.export_focus().await,
             CheckFn::SkinPreviewContrast => self.skin_preview_contrast().await,
+            CheckFn::OverlayCountContrast => self.overlay_count_contrast().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(
@@ -1997,7 +2006,7 @@ mod tests {
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
-        assert_eq!(CHECKS.len(), 69);
+        assert_eq!(CHECKS.len(), 70);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             16
@@ -2021,5 +2030,6 @@ mod tests {
         assert_eq!(CHECKS[66].id, "R25-TOOLTIP-UPDATES");
         assert_eq!(CHECKS[67].id, "R25-EXPORT-FOCUS");
         assert_eq!(CHECKS[68].id, "R25-SKIN-CONTRAST");
+        assert_eq!(CHECKS[69].id, "R25-OVERLAY-COUNT-CONTRAST");
     }
 }

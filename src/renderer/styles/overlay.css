@@ -297,14 +297,17 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* v2.2 精简：单张（×1）退化为轻量无框数字，多张（×2 / ×27）保留高对比胶囊，一眼区分宇宙单卡与复数满编 */
+/* 数量位于卡图上：底片与正文色配对，不再受卡图、行底色或面板透明度影响。
+   单张用紧凑无描边底片，多张保留较宽的描边胶囊。 */
+.row .cnt.cnt-single,
+.row .cnt.cnt-multi {
+  background: rgb(var(--hm-surface-rgb));
+  color: var(--hm-text);
+}
 .row .cnt.cnt-single {
-  background: transparent;
   border-color: transparent;
-  color: var(--hm-text-2);
   font-weight: 600;
   padding: 0 3px;
-  opacity: 0.78;
 }
 
 /* v2.2 牛头人 / 奇利亚斯内联备牌抽屉：鼠标悬浮或点击主行即在正下方原位展开，带左侧树形缩进线 */
@@ -2848,9 +2851,7 @@ html[data-locked='true'] .calib-zones {
   height: 17px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--hm-panel-head, var(--hm-chip-bg));
   border-color: var(--hm-gold, var(--hm-line-strong));
-  color: var(--hm-gold, var(--hm-text));
   font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 700;
 }

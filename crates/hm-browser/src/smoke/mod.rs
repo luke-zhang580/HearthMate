@@ -13,6 +13,7 @@
 
 pub mod async_ui;
 pub mod checks;
+mod overlay_count;
 pub mod scenarios;
 mod skin_preview;
 pub mod summary;
