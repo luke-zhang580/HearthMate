@@ -189,6 +189,58 @@ fn tile_text_pair(value: &str, preferred: Rgb) -> (String, String) {
     (ensure_aa_alpha(value, &[bg]), rgb_to_hex(bg))
 }
 
+/// 排除态的滤镜在 sRGB 中先转灰度，再把整行以 .8 合成到背底。
+/// 不能用滤镜前的对比度选底：例如红字在黑底上通过，转灰度后却只剩暗灰。
+fn excluded_contrast(fg: Rgb, bg: Rgb) -> f64 {
+    let gray = |c: Rgb| {
+        let value = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+        Rgb::opaque(value, value, value)
+    };
+    let paint = gray(over(fg, bg));
+    let face = gray(bg);
+    [Rgb::opaque(0.0, 0.0, 0.0), ON_ACCENT]
+        .into_iter()
+        .map(|under| {
+            contrast(
+                over(paint.with_alpha(0.8), under),
+                over(face.with_alpha(0.8), under),
+            )
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn excluded_text_pair(value: &str, preferred: Rgb) -> (String, String) {
+    const MIN: f64 = 3.0;
+    let c = parse_color(value).unwrap_or(ON_ACCENT);
+    let preferred = snap(preferred);
+    let black = Rgb::opaque(0.0, 0.0, 0.0);
+    let bg = if excluded_contrast(c, preferred) >= MIN {
+        preferred
+    } else if excluded_contrast(c.with_alpha(1.0), black)
+        >= excluded_contrast(c.with_alpha(1.0), ON_ACCENT)
+    {
+        black
+    } else {
+        ON_ACCENT
+    };
+    let mut alpha = c.a;
+    while alpha < 1.0 && excluded_contrast(c.with_alpha(alpha), bg) < MIN {
+        alpha = (js_round((alpha + 0.02) * 100.0) / 100.0).min(1.0);
+    }
+    let text = if alpha == c.a {
+        value.to_owned()
+    } else {
+        format!(
+            "rgba({},{},{},{})",
+            js_num_str(c.r),
+            js_num_str(c.g),
+            js_num_str(c.b),
+            js_num_str(alpha)
+        )
+    };
+    (text, rgb_to_hex(bg))
+}
+
 /// 覆盖窗的普通、已知、未知、耗尽卡名各有自己的色阶，必须各配一张实底。
 fn overlay_tile_texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
     if cx.host == SkinHost::Main {
@@ -229,6 +281,13 @@ fn overlay_tile_texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
         out.set(text, fg);
         out.set(backing, bg);
     }
+    let original = out.get("--hm-text-3");
+    let (fg, bg) = excluded_text_pair(original, cx.contrast_bg);
+    if fg != original {
+        guard.fixed += 1;
+    }
+    out.set("--hm-tile-excluded-text", fg);
+    out.set("--hm-tile-excluded-bg", bg);
 }
 
 /// 对比度兜底的计数与提示出口（舞台那套只计数、不出提示）。

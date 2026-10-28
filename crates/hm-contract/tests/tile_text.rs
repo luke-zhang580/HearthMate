@@ -1,8 +1,8 @@
 //! 覆盖窗卡名配对：独立行色、面板色和自定义文字不能产生不可读组合。
 
 use hm_contract::skin::{
-    contrast, parse_color, preset_skin, resolve_color, skin_to_css_vars, SkinColor, SkinHost,
-    SkinTone, PRESET_IDS,
+    contrast, over, parse_color, preset_skin, resolve_color, skin_to_css_vars, Rgb, SkinColor,
+    SkinHost, SkinTone, PRESET_IDS,
 };
 
 #[test]
@@ -55,6 +55,44 @@ fn overlay_names_keep_custom_rgb_and_pair_readable_opaque_backings() {
         }
     }
     assert_eq!(checked, PRESET_IDS.len() * 2 * 4 * 4 * 3 * 4);
+}
+
+#[test]
+fn excluded_names_remain_readable_after_grayscale_and_row_opacity() {
+    let gray = |c: Rgb| {
+        let value = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+        Rgb::opaque(value, value, value)
+    };
+    for red in [0, 64, 128, 192, 255] {
+        for green in [0, 64, 128, 192, 255] {
+            for blue in [0, 64, 128, 192, 255] {
+                for alpha in [0.1, 0.5, 1.0] {
+                    for surface in ["0 0 0", "255 255 255", "118.6 118.6 118.6"] {
+                        let mut skin = preset_skin("ivory");
+                        skin.overlay.surface_rgb = surface.to_owned();
+                        skin.text.tertiary =
+                            SkinColor::single(&format!("rgba({red},{green},{blue},{alpha})"));
+                        let vars = skin_to_css_vars(&skin, SkinHost::Overlay, None);
+                        let source = parse_color(&vars["--hm-text-3"]).expect("三级字");
+                        let fg = parse_color(&vars["--hm-tile-excluded-text"]).expect("排除字");
+                        let bg = parse_color(&vars["--hm-tile-excluded-bg"]).expect("排除底片");
+                        assert_eq!((source.r, source.g, source.b), (fg.r, fg.g, fg.b));
+                        assert!(fg.a >= source.a);
+                        assert_eq!(bg.a, 1.0);
+                        for under in [Rgb::opaque(0.0, 0.0, 0.0), Rgb::opaque(255.0, 255.0, 255.0)]
+                        {
+                            let text = over(gray(over(fg, bg)).with_alpha(0.8), under);
+                            let backing = over(gray(bg).with_alpha(0.8), under);
+                            assert!(
+                                contrast(text, backing) >= 3.0,
+                                "{red}/{green}/{blue}/{alpha}/{surface}: {fg:?} / {bg:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

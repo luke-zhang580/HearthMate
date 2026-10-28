@@ -100,6 +100,7 @@ pub enum CheckFn {
     SkinPreviewContrast,
     OverlayCountContrast,
     OverlayNameContrast,
+    OverlayStateContrast,
     WU3,
     WO6,
 }
@@ -483,6 +484,12 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::OverlayNameContrast,
     },
+    Check {
+        id: "R25-OVERLAY-STATE-CONTRAST",
+        title: "覆盖窗排除、不可打出、已见与关联卡名的底片和状态语义（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayStateContrast,
+    },
 ];
 
 impl Smoke {
@@ -558,7 +565,8 @@ impl Smoke {
             | CheckFn::WO6
             | CheckFn::SkinPreviewContrast
             | CheckFn::OverlayCountContrast
-            | CheckFn::OverlayNameContrast => self.run_late_check(which).await,
+            | CheckFn::OverlayNameContrast
+            | CheckFn::OverlayStateContrast => self.run_late_check(which).await,
         }
     }
 
@@ -599,6 +607,7 @@ impl Smoke {
             CheckFn::SkinPreviewContrast => self.skin_preview_contrast().await,
             CheckFn::OverlayCountContrast => self.overlay_count_contrast().await,
             CheckFn::OverlayNameContrast => self.overlay_name_contrast().await,
+            CheckFn::OverlayStateContrast => self.overlay_state_contrast().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(
@@ -2015,7 +2024,7 @@ mod tests {
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
-        assert_eq!(CHECKS.len(), 71);
+        assert_eq!(CHECKS.len(), 72);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             16
@@ -2041,5 +2050,6 @@ mod tests {
         assert_eq!(CHECKS[68].id, "R25-SKIN-CONTRAST");
         assert_eq!(CHECKS[69].id, "R25-OVERLAY-COUNT-CONTRAST");
         assert_eq!(CHECKS[70].id, "R25-OVERLAY-NAME-CONTRAST");
+        assert_eq!(CHECKS[71].id, "R25-OVERLAY-STATE-CONTRAST");
     }
 }

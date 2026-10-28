@@ -108,7 +108,7 @@
   1. **通道 ① 左缘 2px 竖线**：`--hm-accent` 表示关联牌 `.linked` 或已知手牌 `.ohm-chip.known`；`--hm-ok` 表示已确认明牌奥秘 `.secret-known`（唯一例外，恒带 `i-ok-f`）。
   2. **通道 ② 宝石微缩内环**：金 `.q-1` / 钻 `.q-2` / 异画 `.q-3`（收敛为 `1px` 细腻内环，不再叠加冗余右侧黄星）。
   3. **通道 ③ 宝石数字色与角标**：减费 `▼ --hm-cost-down` / 加费 `▲ --hm-cost-up`。
-  4. **通道 ④ 整行淡化 + 删除线**：已抽空 `.depleted` / 已排除奥秘 `.excluded` / 已见推算牌 `.guessSeen` / 当前法力不足 `.guess-unplayable`。
+  4. **通道 ④ 状态降权**：已抽空及已见推算牌使用 `.depleted`，整行 .8 + 删除线；已排除奥秘 `.excluded` 同时保留灰度。当前法力不足 `.guess-unplayable` 只降低卡名与概率的色阶，不淡化整行或增加删除线。三级卡名与底片配对切换：排除/已见在合成后按 ≥3:1，不可打出卡名按 ≥4.5:1；不沿用普通卡名的底片。
   5. **通道 ⑤ 1px 内嵌外框**：最优推荐 `.arena-offer-best`（`--hm-ok-line`）/ 下回合对手 `.next-opp`（`--hm-accent-line`）/ 当前回放步 `.current`。
 
 #### 3.3.1 天梯悬浮窗六大视觉精修规范（基于实机截图诊断 v2.1）
@@ -151,7 +151,7 @@
   - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `可能 M/K ○`，含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
   - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，每张手牌渲染 `.row.known` 或 `.row.unknown` `? 身份未知`，带 `#i-sparkle / #i-steal / #i-forge / #i-bolt / #i-gift / #i-hourglass` 标记与 `.pool-tag` 来源池）
   - `order: 0` `PlayedSection`（`opp/lists.rs`，`.sep.primary` `已使用的牌 ×N`）
-  - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算） · 推测 ○`：展示原型匹配概率 `94.2%`，对手当前法力不足以打出时自动挂 `.guess-unplayable` 半透明降权，已打出标 `已见`）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组可能还有：` + `未见`）
+  - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算） · 推测 ○`：展示原型匹配概率 `94.2%`，对手当前法力不足以打出时自动挂 `.guess-unplayable` 降低字色色阶，已打出标 `已见`）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组可能还有：` + `未见`）
   - `order: 2` `SummonedSection`（`衍生 / 召唤`，含 `.row.gift` 礼物牌）
   - `order: 5/6/8` 对手场上持续物 / 入场序 / 墓地。
 - **底部计数器条 `#deck-counters` / `#opp-counters` (`overlay/badges.rs`)**：

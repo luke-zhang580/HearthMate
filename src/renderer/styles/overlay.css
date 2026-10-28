@@ -314,11 +314,20 @@ html:root .row.unknown .name {
 html:root .row.unknown .name > span {
   background: var(--hm-tile-unknown-bg, rgb(var(--hm-surface-rgb)));
 }
-html:root .row.depleted .name {
+/* 淡化状态改用三级字时也必须一起换底片；排除态继续由整行灰度与删除线表达。 */
+html:root .row.depleted .name,
+html:root .row.guess-unplayable .name {
   color: var(--hm-tile-depleted-text, var(--hm-text-3));
 }
-html:root .row.depleted .name > span {
+html:root .row.depleted .name > span,
+html:root .row.guess-unplayable .name > span {
   background: var(--hm-tile-depleted-bg, rgb(var(--hm-surface-rgb)));
+}
+html:root .row.excluded .name {
+  color: var(--hm-tile-excluded-text, var(--hm-text-3));
+}
+html:root .row.excluded .name > span {
+  background: var(--hm-tile-excluded-bg, rgb(var(--hm-surface-rgb)));
 }
 
 .row .cnt:empty {
@@ -2733,7 +2742,6 @@ html[data-locked='true'] .calib-zones {
 
 /* 对手牌库推测（WP-4A / F1-09）：按基础费用下回合打不出的只压暗卡名与概率——
    是提示，不是「这张牌不可能出现」，所以不按 .depleted 整行压掉 */
-.row.guess-unplayable .name,
 .row.guess-unplayable .pct {
   color: var(--hm-text-3);
 }
