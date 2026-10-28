@@ -1111,8 +1111,9 @@ impl Smoke {
  click('hm-modal-confirm');await until(()=>!names().includes('Card 5'));await release('encode_deck',n);
  check('confirmed owner removal clears its sideboard and cancels old clipboard',window.__rrCopied.length===0&&code()===''&&!names().includes('Card 5')&&!document.querySelector('[data-sideboard-owner="5"]'),{copied:[...window.__rrCopied],code:code(),owner:!!document.querySelector('[data-sideboard-owner="5"]')});
  queue('decode_deck',[{reply:deck(6,4)}]);load('ORIGINAL_UNSUPPORTED');await until(()=>names().includes('Card 6'));
- await until(()=>document.getElementById('builder-msg').textContent.includes('只读'));
- check('unsupported load retains explicit read-only feedback',document.getElementById('builder-msg').textContent.includes('只读'));
+ const readOnlyMessage='此格式或英雄配置暂不支持编辑；可复制原始代码，清空后可新建。';
+ await until(()=>document.getElementById('builder-msg').textContent===readOnlyMessage);
+ check('unsupported load retains explicit read-only feedback',document.getElementById('builder-msg').textContent===readOnlyMessage);
  click('btn-builder-copy');await until(()=>window.__rrCopied.length===1);
  check('unsupported format read-only original copy',document.getElementById('builder-format').value==='4'&&document.getElementById('btn-builder-save').disabled&&document.getElementById('btn-builder-encode').disabled&&window.__rrCopied[0]==='ORIGINAL_UNSUPPORTED');
  check('no stale persistence',calls('deck_lib_save').length===0);
