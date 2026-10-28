@@ -48,6 +48,9 @@ use tauri_plugin_dialog::DialogExt as _;
 use hm_data::matches::filter::MatchFilter;
 
 use crate::context::{AppContext, RestoreState};
+
+#[cfg(windows)]
+mod share_clipboard;
 use crate::ipc::validate;
 use crate::stores::backup_quota::{backup_quota_cap_bytes, enforce_backup_quota_logged};
 
@@ -727,8 +730,8 @@ fn png_size(bytes: &[u8]) -> Option<(f64, f64)> {
 
 /// 通道 `save-share-image`：把渲染层画好的分享图落盘，写成之后再复制进剪贴板。
 ///
-/// 复制对位 TS `clipboard.writeImage`（M1）：剪贴板插件的 `write_image` 收 `tauri::image::Image`，
-/// PNG 经 tauri `image-png` 特性解码。复制失败不算失败（图已经在盘上），只记 warn，回包仍是成功形状，
+/// 复制对位 TS `clipboard.writeImage`（M1）：PNG 经 tauri `image-png` 特性解码，Windows
+/// 使用显式剪贴板窗口所有者。复制失败不算失败（图已经在盘上），只记 warn，回包仍是成功形状，
 /// 另带 `error: "clipboard"`（见 `share_saved_reply`）供渲染层区分；落盘与错误码口径不变。
 #[tauri::command]
 pub async fn save_share_image(
@@ -780,10 +783,9 @@ fn share_saved_reply(path: &std::path::Path, copied: bool) -> IpcSavedPath {
 
 /// 把分享图写进系统剪贴板（TS `clipboard.writeImage`）：写成回 `true`；解码或写入失败只记 warn。
 fn copy_share_image(app: &AppHandle, png: &[u8]) -> bool {
-    use tauri_plugin_clipboard_manager::ClipboardExt as _;
     let copied = tauri::image::Image::from_bytes(png)
         .map_err(|e| e.to_string())
-        .and_then(|img| app.clipboard().write_image(&img).map_err(|e| e.to_string()));
+        .and_then(|img| write_share_clipboard(app, png, &img).map_err(|e| e.to_string()));
     match copied {
         Ok(()) => true,
         Err(e) => {
@@ -791,6 +793,25 @@ fn copy_share_image(app: &AppHandle, png: &[u8]) -> bool {
             false
         }
     }
+}
+
+#[cfg(windows)]
+fn write_share_clipboard(
+    _app: &AppHandle,
+    png: &[u8],
+    img: &tauri::image::Image<'_>,
+) -> Result<(), share_clipboard::Error> {
+    share_clipboard::write(png, img.rgba(), img.width(), img.height())
+}
+
+#[cfg(not(windows))]
+fn write_share_clipboard(
+    app: &AppHandle,
+    _png: &[u8],
+    img: &tauri::image::Image<'_>,
+) -> tauri_plugin_clipboard_manager::Result<()> {
+    use tauri_plugin_clipboard_manager::ClipboardExt as _;
+    app.clipboard().write_image(img)
 }
 
 /// 已通过 URL 守卫的分享图：解码并检查 PNG 尺寸，成功后才打开保存窗口。
