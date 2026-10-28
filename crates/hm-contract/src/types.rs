@@ -2403,6 +2403,7 @@ contract! {
         #[serde(default)]
         pub revision: u64,
         pub status: CardsDbStatus,
+        /// 已发布卡牌内容的语言；尚无卡牌时表示本次加载请求的语言。
         pub locale: String,
         pub count: i64,
         /// 卡库正文下载进度；仅 `downloading` 阶段提供。

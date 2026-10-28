@@ -224,7 +224,12 @@ impl CardsService {
                 CardsDbStatus::Ready => St::Ready,
                 CardsDbStatus::Error => St::Error,
             },
-            locale: db.locale.clone(),
+            // 有卡牌时与同帧修订号/快照绑定；空库仍显示本次请求语言。
+            locale: if cards.count() == 0 {
+                db.locale.clone()
+            } else {
+                cards.locale.clone()
+            },
             count: i64::try_from(db.count()).unwrap_or(i64::MAX),
             downloaded_bytes: (db.status == CardsDbStatus::Downloading)
                 .then(|| self.received.load(Ordering::Relaxed))
@@ -279,5 +284,136 @@ fn encode_locale(locale: &str) -> u8 {
         "zhCN" => 1,
         "enUS" => 2,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cards::db::CardsDbOptions;
+    use crate::cards::snapshot;
+    use crate::net::http_client::{HttpError, HttpRequest, OfflineHttpClient, StubHttpClient};
+    use serde_json::json;
+
+    fn seeded(dir: &Path, locale: &str, name: &str) -> CardsService {
+        std::fs::write(
+            dir.join(format!("cards-{locale}-v6.json")),
+            json!([{ "id": "CS2_029", "dbfId": 315, "name": name, "cost": 4 }]).to_string(),
+        )
+        .expect("seed cache");
+        let service = CardsService::new(CardsDb::new(dir, CardsDbOptions::default()), None);
+        assert!(service.load_cache_only(locale));
+        service
+    }
+
+    #[derive(Debug)]
+    struct InspectingHttp<'a> {
+        service: &'a CardsService,
+        inner: StubHttpClient,
+        frames: Mutex<Vec<(hm_core::types::CardsDbVM, Arc<CardsDb>)>>,
+    }
+
+    impl HttpClient for InspectingHttp<'_> {
+        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+            lock(&self.frames).push(self.service.frame_view());
+            self.inner.fetch_bytes_limited(req)
+        }
+    }
+
+    #[test]
+    fn loading_another_locale_keeps_frame_identity_on_published_cards() {
+        for (initial, initial_name, target, target_name) in [
+            ("zhCN", "火球术", "enUS", "Fireball"),
+            ("enUS", "Fireball", "zhCN", "火球术"),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let service = seeded(dir.path(), initial, initial_name);
+            let (before, old_cards) = service.frame_view();
+            service.set_locale(target);
+
+            // 未找到目标缓存时仍保留旧索引；不能仅因开始读新语言而改写身份。
+            assert!(!service.load_cache_only(target));
+            let (pending, cards) = service.frame_view();
+            assert_eq!(pending.status, hm_core::types::CardsDbStatus::Ready);
+            assert_eq!(pending.locale, initial);
+            assert_eq!(pending.revision, before.revision);
+            assert!(Arc::ptr_eq(&cards, &old_cards));
+
+            let client = InspectingHttp {
+                service: &service,
+                inner: StubHttpClient::new(),
+                frames: Mutex::new(Vec::new()),
+            };
+            client.inner.route_bytes(
+                snapshot::HSJSON_LATEST_INDEX_URL,
+                b"<a href=\"/v1/999999/\">".to_vec(),
+            );
+            client.inner.route_json(
+                snapshot::hsjson_cards_url(target),
+                &json!([{ "id": "CS2_029", "dbfId": 315, "name": target_name, "cost": 4 }]),
+            );
+            assert!(service.load(&client, target, true));
+            let frames = lock(&client.frames);
+            assert!(frames.len() >= 2, "目录与正文请求都检查加载中身份");
+            for (view, cards) in frames.iter() {
+                assert_eq!(view.status, hm_core::types::CardsDbStatus::Downloading);
+                assert_eq!(view.locale, initial);
+                assert_eq!(view.locale, cards.locale);
+                assert_eq!(view.revision, before.revision);
+                assert_eq!(cards.get("CS2_029").expect("old card").name, initial_name);
+            }
+            let (ready, cards) = service.frame_view();
+            assert_eq!(ready.status, hm_core::types::CardsDbStatus::Ready);
+            assert_eq!(ready.locale, target);
+            assert_eq!(ready.locale, cards.locale);
+            assert!(ready.revision > before.revision);
+            assert_eq!(cards.get("CS2_029").expect("new card").name, target_name);
+            assert_eq!(old_cards.locale, initial);
+            assert_eq!(
+                old_cards.get("CS2_029").expect("retained card").name,
+                initial_name
+            );
+        }
+    }
+
+    #[test]
+    fn failed_language_load_cannot_relabel_a_later_content_snapshot() {
+        for (initial, initial_name, target) in
+            [("zhCN", "火球术", "enUS"), ("enUS", "Fireball", "zhCN")]
+        {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let service = seeded(dir.path(), initial, initial_name);
+            let (before, old_cards) = service.frame_view();
+            service.set_locale(target);
+            service.load(&OfflineHttpClient, target, true);
+            assert_eq!(service.view().status, hm_core::types::CardsDbStatus::Error);
+            assert_eq!(service.snapshot().0, before.revision);
+            // 随后的衍生数据更新会发布新快照，但它仍然使用原语言卡牌。
+            service.apply_firestone_pack(&FirestonePack {
+                version: "identity-regression".into(),
+                ..FirestonePack::default()
+            });
+            let (view, cards) = service.frame_view();
+            assert!(view.revision > before.revision);
+            assert!(cards.shares_index_with(&old_cards));
+            assert_eq!(cards.locale, initial);
+            assert_eq!(view.locale, initial);
+            assert_eq!(
+                cards.get("CS2_029").expect("retained card").name,
+                initial_name
+            );
+        }
+    }
+
+    #[test]
+    fn empty_failed_load_reports_the_requested_locale() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let service = CardsService::new(CardsDb::new(dir.path(), CardsDbOptions::default()), None);
+        service.load(&OfflineHttpClient, "enUS", true);
+        let (view, cards) = service.frame_view();
+        assert_eq!(view.count, 0);
+        assert_eq!(cards.count(), 0);
+        assert_eq!(view.status, hm_core::types::CardsDbStatus::Error);
+        assert_eq!(view.locale, "enUS");
     }
 }

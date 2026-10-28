@@ -510,7 +510,8 @@ impl CardsDb {
         Self {
             index: std::sync::Arc::clone(&self.index),
             status: self.status,
-            locale: self.locale.clone(),
+            // 加载目标可以先变；内容语言只随索引安装改变。
+            locale: self.loaded_locale.as_ref().unwrap_or(&self.locale).clone(),
             error: self.error.clone(),
             persist_error: self.persist_error.clone(),
             related_persist_error: self.related_persist_error.clone(),
