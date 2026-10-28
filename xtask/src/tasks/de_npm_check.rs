@@ -57,7 +57,7 @@ pub(crate) const LOCKFILES: [&str; 6] = [
 
 /// 合法的运行期 JS：`(路径, 理由)`。都在浏览器里执行、不经 Node / 包管理器，判据 1 不计。
 /// 白名单只能精确到文件；某份被删或改名时 run 报「白名单过期」并计入判据（从这里摘掉，别让白名单悄悄放宽）。
-pub(crate) const JS_ALLOWLIST: [(&str, &str); 7] = [
+pub(crate) const JS_ALLOWLIST: [(&str, &str); 8] = [
     (
         "crates/hm-ui/boot.js",
         "hm-ui 引导脚本：Trunk.toml 的 pattern_script 把内联模块脚本换成外链的它（CSP script-src 'self' 不放行内联脚本，\
@@ -88,6 +88,10 @@ pub(crate) const JS_ALLOWLIST: [(&str, &str); 7] = [
     (
         "crates/hm-browser/assets/export-focus.js",
         "hm-browser 以 include_str! 编入导出焦点回归场景，在 Chromium 中运行真实 WASM，检查保存、取消及迟到回包后的焦点归还",
+    ),
+    (
+        "crates/hm-browser/assets/overlay-count-contrast.js",
+        "hm-browser 以 include_str! 编入数量对比度回归场景，在 Chromium 中运行真实 WASM，核算卡图、遮罩、底片与文字的合成对比度",
     ),
 ];
 
@@ -428,7 +432,7 @@ mod tests {
         assert!(counts.stale_allowlist.is_empty());
         assert_eq!(
             counts.allowlist_line(),
-            "[de-npm-check] 运行期 JS 白名单 7 份，均在库、不计"
+            "[de-npm-check] 运行期 JS 白名单 8 份，均在库、不计"
         );
     }
 
