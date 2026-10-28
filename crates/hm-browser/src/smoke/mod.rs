@@ -14,6 +14,7 @@
 pub mod async_ui;
 pub mod checks;
 pub mod scenarios;
+mod skin_preview;
 pub mod summary;
 pub mod tooltips;
 pub mod tsport_b;

@@ -2630,11 +2630,12 @@ tr.match-detail-row td {
 .skin-preview-body { padding: 8px; }
 .skin-preview-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 28px; margin-bottom: 4px; padding: 2px 6px 2px 3px; border-radius: 4px; background: rgb(var(--hm-row-rgb) / .9); }
 .skin-preview-cost { display: grid; place-items: center; min-height: 22px; border-radius: 4px; color: var(--hm-text-on-accent); background: var(--hm-gem-common); font-variant-numeric: tabular-nums; }
-.skin-preview-name { min-width: 0; overflow-wrap: anywhere; }
+.skin-preview-name, .skin-preview-count { padding: 0 4px; border-radius: 3px; background: rgb(var(--hm-surface-rgb)); }
+/* 卡牌行可独立调色；文字按面板底色求值，底片必须在预览作用域内取同一底色。 */
+.skin-preview-name { min-width: 0; justify-self: start; overflow-wrap: anywhere; }
 .skin-preview-count { color: var(--hm-text-2); font-variant-numeric: tabular-nums; }
 .skin-preview-row.drawn { color: var(--hm-text-2); background: rgb(var(--hm-row-rgb) / .45); }
 .skin-preview-row.drawn .skin-preview-name { text-decoration: line-through; }
-.skin-preview-row.drawn .skin-preview-cost { background: var(--hm-gem-unknown); }
 .skin-preview-states { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: max(var(--hm-fs-11), calc(var(--hm-fs-11) * var(--preview-font-scale, 1))); }
 .skin-preview-ready { color: var(--hm-ok); }
 .skin-preview-warning { color: var(--hm-warn); }
