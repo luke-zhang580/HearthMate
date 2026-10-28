@@ -756,7 +756,7 @@ impl BuilderMemory {
         verdict
     }
 
-    /// 草稿行「−」：减一张（减到 0 删行）并作废卡组码；草稿里没有这张时什么都不动。
+    /// 草稿行「−」：减一张（减到 0 删行）并作废卡组码及旧反馈；草稿里没有这张时什么都不动。
     pub(super) fn remove_card(&mut self, dbf_id: i64) -> bool {
         if self.read_only {
             return false;
@@ -769,6 +769,7 @@ impl BuilderMemory {
                 self.select_sideboard(None);
             }
             self.invalidate_code();
+            self.clear_msg();
         }
         removed
     }
@@ -1647,6 +1648,73 @@ mod tests {
         assert!(mem.draft.is_empty());
         assert_eq!(mem.msg.text, "builder.cleared");
         assert_eq!(mem.msg.tone, Tone::Ok);
+    }
+
+    #[test]
+    fn remove_card_clears_results_for_the_previous_draft() {
+        let tr = i18n(&[]);
+        for result in ["loaded", "encoded", "saved", "copied"] {
+            for copies in [1, 2] {
+                let mut mem = BuilderMemory::default();
+                mem.apply_decoded(Some(reply_ok(cards())), &tr, |a, b| a.cmp(b));
+                mem.draft
+                    .iter_mut()
+                    .find(|c| c.dbf_id == 2)
+                    .expect("雪崩")
+                    .count = copies;
+                mem.encoded("AAEC".to_owned(), mem.draft_rev, false, &tr);
+                match result {
+                    "loaded" => mem.loaded_msg(0, &tr),
+                    "saved" => mem.saved(true, &tr),
+                    "copied" => mem.copied(true, &tr),
+                    _ => {}
+                }
+                let msg = mem.msg.clone();
+                let rev = mem.draft_rev;
+                assert!(!msg.text.is_empty());
+                assert!(!mem.remove_card(999), "不存在的卡牌不改变反馈");
+                mem.read_only = true;
+                assert!(!mem.remove_card(2), "只读草稿不改变反馈");
+                assert_eq!(mem.msg, msg);
+                assert_eq!(mem.draft_rev, rev);
+                assert_eq!(mem.reusable_code().as_deref(), Some("AAEC"));
+                mem.read_only = false;
+
+                assert!(mem.remove_card(2));
+                mem.apply_status(&tr);
+                assert_eq!(mem.total(), copies, "另有一张寒冰箭未改动");
+                assert!(mem.code.is_empty());
+                assert_eq!(mem.reusable_code(), None);
+                assert_eq!(mem.msg, Msg::default(), "{result}, copies={copies}");
+                assert!(!mem.msg_from_search);
+                mem.encoded("LATE".to_owned(), rev, false, &tr);
+                assert!(mem.code.is_empty());
+                assert_eq!(mem.msg, Msg::default(), "旧编码回包不能恢复反馈");
+            }
+        }
+    }
+
+    #[test]
+    fn remove_card_refreshes_class_conflict_feedback() {
+        let tr = i18n(&[]);
+        let mut mem = BuilderMemory {
+            hero: "MAGE".to_owned(),
+            ..BuilderMemory::default()
+        };
+        let rogue = card(11, 2, Some("RARE"), Some("ROGUE"));
+        mem.add_card(&rogue, &tr);
+        mem.add_card(&rogue, &tr);
+        assert_eq!(mem.msg.text, "builder.classConflict");
+        assert!(mem.remove_card(11));
+        mem.apply_status(&tr);
+        assert_eq!(
+            mem.msg.text, "builder.classConflict",
+            "仍有冲突卡时保留当前警告"
+        );
+        assert_eq!(mem.msg.tone, Tone::Warn);
+        assert!(mem.remove_card(11));
+        mem.apply_status(&tr);
+        assert_eq!(mem.msg, Msg::default(), "最后一张冲突卡移除后撤销警告");
     }
 
     /// 编码拦截提示（`deck_rules::encode_gate`；TS `appBuilder.ts:559-573`）
