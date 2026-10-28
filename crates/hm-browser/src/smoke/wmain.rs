@@ -1099,6 +1099,8 @@ impl Smoke {
  n=queue('decode_deck',[{hold:true,reply:deck(4)}]);load('C');await held('decode_deck',n);
  click('btn-builder-clear');await release('decode_deck',n);check('clear invalidates load',!names().includes('Card 4'));
  const side=[{card:9,owner:5,count:2}];queue('decode_deck',[{reply:deck(5,1,side)}]);load('SIDES');await until(()=>names().includes('Card 5'));
+ await until(()=>document.getElementById('builder-msg').textContent.startsWith('已载入'));
+ check('unknown sideboard load reports preserved copies',document.getElementById('builder-msg').textContent==='已载入 1 张主牌，保留 2 张备牌。');
  n=queue('encode_deck',[{hold:true,reply:{ok:true,code:'SIDE_CODE'}}]);click('btn-builder-copy');await held('encode_deck',n);
  const p=calls('encode_deck').at(-1).args.payload;
  check('preserve format heroes cards sideboards',p.format===1&&JSON.stringify(p.heroes)==='[637]'&&JSON.stringify(p.cards)==='[[5,1]]'&&JSON.stringify(p.sideboards)===JSON.stringify(side),p);
@@ -1109,6 +1111,8 @@ impl Smoke {
  click('hm-modal-confirm');await until(()=>!names().includes('Card 5'));await release('encode_deck',n);
  check('confirmed owner removal clears its sideboard and cancels old clipboard',window.__rrCopied.length===0&&code()===''&&!names().includes('Card 5')&&!document.querySelector('[data-sideboard-owner="5"]'),{copied:[...window.__rrCopied],code:code(),owner:!!document.querySelector('[data-sideboard-owner="5"]')});
  queue('decode_deck',[{reply:deck(6,4)}]);load('ORIGINAL_UNSUPPORTED');await until(()=>names().includes('Card 6'));
+ await until(()=>document.getElementById('builder-msg').textContent.includes('只读'));
+ check('unsupported load retains explicit read-only feedback',document.getElementById('builder-msg').textContent.includes('只读'));
  click('btn-builder-copy');await until(()=>window.__rrCopied.length===1);
  check('unsupported format read-only original copy',document.getElementById('builder-format').value==='4'&&document.getElementById('btn-builder-save').disabled&&document.getElementById('btn-builder-encode').disabled&&window.__rrCopied[0]==='ORIGINAL_UNSUPPORTED');
  check('no stale persistence',calls('deck_lib_save').length===0);
@@ -1178,6 +1182,8 @@ impl Smoke {
  const sideDetails=[a,b,beast,neutralBeast,donor];
  queue('decode_deck',[{reply:{...deck(90749,1,allSides),cards:owners,sideboardCards:sideDetails}}]);click('btn-builder-clear');await flush();load('THREE_OWNERS_SAVED');await until(()=>document.querySelectorAll('.builder-sideboard-state.complete').length===3);
  check('three owners save copy and reload complete',document.querySelectorAll('[data-sideboard-card]').length===5&&window.__rrCopied.at(-1)==='THREE_OWNERS_SAVED');
+ await until(()=>document.getElementById('builder-msg').textContent.startsWith('已载入'));
+ check('editable sideboards report seven cards across five entries',document.getElementById('builder-msg').textContent==='已载入 3 张主牌，保留 7 张备牌。');
  await flush();const priorRevision=window.__HM_MOCK__.getState().cardsDb.revision||0;
  const refreshed={reply:{cards:[...owners,{...a,construction:{bannedFromSideboard:true}},b,beast,neutralBeast,donor],truncated:false}};
  const refreshStart=queue('search_cards',[refreshed,refreshed]);

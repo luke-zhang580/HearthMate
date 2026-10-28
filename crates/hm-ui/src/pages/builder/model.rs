@@ -884,7 +884,7 @@ impl BuilderMemory {
         reply: Option<DecodeDeckReply>,
         i18n: &I18n,
         name_cmp: impl FnMut(&str, &str) -> Ordering,
-    ) -> Option<usize> {
+    ) -> Option<i64> {
         if !self.is_current(op) {
             return None;
         }
@@ -897,13 +897,13 @@ impl BuilderMemory {
 
     /// `decode-deck` 回包（`None` = IPC 失败）→ 新草稿：失败写 err 提示、既有草稿不动，返回 `None`；成功时
     /// 职业只在是组卡器职业时才改、格式原样保留，草稿按 `deck_rules::draft_from_decoded`
-    /// 建行排序，作废卡组码、清空输入框，返回备选卡条数（结果提示在随后的搜索跑完再写，见 [`Self::loaded_msg`]）。
+    /// 建行排序，作废卡组码、清空输入框，返回备牌总张数（结果提示在随后的搜索跑完再写，见 [`Self::loaded_msg`]）。
     pub(super) fn apply_decoded(
         &mut self,
         reply: Option<DecodeDeckReply>,
         i18n: &I18n,
         name_cmp: impl FnMut(&str, &str) -> Ordering,
-    ) -> Option<usize> {
+    ) -> Option<i64> {
         let decoded = reply.filter(|r| r.ok).and_then(|r| {
             let cards = r.cards?;
             Some((
@@ -946,11 +946,11 @@ impl BuilderMemory {
             self.code_rev = Some(self.draft_rev);
         }
         self.load_code.clear();
-        Some(self.sideboards.len())
+        Some(self.sideboards.iter().map(|row| row.count).sum())
     }
 
     /// 载入完成：备牌已保留；支持的主人可编辑，不支持的格式明确只读。
-    pub(super) fn loaded_msg(&mut self, sideboards: usize, i18n: &I18n) {
+    pub(super) fn loaded_msg(&mut self, sideboards: i64, i18n: &I18n) {
         if self.read_only {
             self.apply_status(i18n);
             return;
@@ -1343,27 +1343,106 @@ mod tests {
         assert_eq!(mem.draft[0].card_id, "12345");
     }
 
-    /// rendererBuilder.test.ts:189「载入卡组码：带备选卡时按 warn 告知未载入，不静默丢弃」
     #[test]
-    fn load_with_sideboard_warns() {
-        let tr = i18n(&[(
-            "builder.loadedWithSideboard",
-            "已载入 {n} 张；{side} 张备牌已保留但不可编辑",
-        )]);
+    fn load_with_sideboard_counts_copies_not_entries() {
+        let tr = i18n(&[]);
         let mut mem = BuilderMemory::default();
         let reply = DecodeDeckReply {
-            sideboards: Some(vec![DeckSideboardCard {
-                card: 9,
-                owner: 1,
-                count: 1,
-            }]),
+            sideboards: Some(vec![
+                DeckSideboardCard {
+                    card: 9,
+                    owner: 1,
+                    count: 2,
+                },
+                DeckSideboardCard {
+                    card: 10,
+                    owner: 1,
+                    count: 1,
+                },
+            ]),
             ..reply_ok(cards())
         };
         let side = mem.apply_decoded(Some(reply), &tr, |a, b| a.cmp(b));
-        assert_eq!(side, Some(1));
-        mem.loaded_msg(1, &tr);
-        assert_eq!(mem.msg.text, "已载入 3 张；1 张备牌已保留但不可编辑");
-        assert_eq!(mem.msg.tone, Tone::Warn);
+        assert_eq!(side, Some(3));
+        assert_eq!(mem.sideboards.len(), 2);
+        assert_eq!(mem.total(), 3);
+    }
+
+    #[test]
+    fn load_with_sideboard_reports_preservation_without_claiming_editability() {
+        for (lang, dictionary) in [
+            ("zh-CN", include_str!("../../../../../locales/zh-CN.json")),
+            ("en-US", include_str!("../../../../../locales/en-US.json")),
+        ] {
+            let tr = I18n::new(lang.into(), serde_json::from_str(dictionary).unwrap());
+            for known in [false, true] {
+                for main_count in [1, 3] {
+                    let mut owner =
+                        decoded(if known { ETC_DBF } else { 1 }, 1, "OWNER", "Owner", 4);
+                    if known {
+                        owner.construction = Some(hm_contract::ipc::DeckConstructionCard {
+                            sideboard: Some(hm_contract::ipc::SideboardRule {
+                                max_sideboard_cards: 3,
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
+                    }
+                    let sides = vec![DeckSideboardCard {
+                        card: 9,
+                        owner: owner.dbf_id,
+                        count: 1,
+                    }];
+                    let mut main = vec![owner];
+                    if main_count == 3 {
+                        main.push(decoded(2, 2, "OTHER", "Other", 1));
+                    }
+                    let reply = DecodeDeckReply {
+                        sideboards: Some(sides.clone()),
+                        ..reply_ok(main)
+                    };
+                    let mut mem = BuilderMemory::default();
+                    let side = mem
+                        .apply_decoded(Some(reply.clone()), &tr, str::cmp)
+                        .unwrap();
+                    mem.loaded_msg(side, &tr);
+                    let expected = if lang == "zh-CN" {
+                        format!("已载入 {main_count} 张主牌，保留 1 张备牌。")
+                    } else if main_count == 1 {
+                        "Loaded 1 main-deck card; preserved sideboard cards: 1.".into()
+                    } else {
+                        "Loaded 3 main-deck cards; preserved sideboard cards: 1.".into()
+                    };
+                    assert_eq!(mem.msg.text, expected, "{lang}, known owner: {known}");
+                    assert_eq!(mem.sideboards, sides);
+                    assert_eq!(
+                        sideboard_kind(
+                            mem.draft
+                                .iter()
+                                .find(|c| c.dbf_id == sides[0].owner)
+                                .unwrap()
+                        )
+                        .is_some(),
+                        known
+                    );
+
+                    let side = mem
+                        .apply_decoded(
+                            Some(DecodeDeckReply {
+                                format: Some(4),
+                                ..reply
+                            }),
+                            &tr,
+                            str::cmp,
+                        )
+                        .unwrap();
+                    mem.loaded_msg(side, &tr);
+                    assert!(mem.read_only);
+                    assert_eq!(mem.msg.text, tr.text("builder.readOnlyFormat"));
+                    assert_eq!(mem.sideboards, sides);
+                }
+            }
+        }
     }
 
     /// rendererBuilder.test.ts:209「载入卡组码：空输入与解码失败都给错误提示，且不动既有草稿」
