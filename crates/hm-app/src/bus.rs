@@ -254,11 +254,13 @@ pub fn broadcast<R: tauri::Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// 排一次 400 ms 的几何合并写（TS `SettingsStore.setDeferred` 里的定时器）。
+/// 发布已合并的几何设置，并排一次 400 ms 落盘（TS `SettingsStore.setDeferred` 里的定时器）。
+/// 状态发布独立于落盘槽：在途写盘合并了后续保存，也不能吞掉窗口需要的最新设置片。
 pub fn schedule_settings_flush<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    broadcast(app);
     if !ctx.runtime().claim_settings_flush() {
         return;
     }
@@ -411,5 +413,72 @@ mod tests {
             ],
             "放槽之后的广播排下一拍，同样合并成一次"
         );
+    }
+
+    /// 原生面板补记 px/py 后，宿主设置已变、三扇窗仍收不到设置片；几何落盘调度也必须安排广播。
+    /// 落盘槽已占用时再次保存仍要发布，不能让 400 ms 合并写吞掉后来的 80 ms 状态更新。
+    #[test]
+    fn geometry_flush_publishes_latest_settings_while_disk_flush_is_pending() {
+        use crate::test_support::{capture_channel, decode_frames};
+        use hm_core::ipc::StreamKind;
+        use serde_json::json;
+
+        let labels = ["main", "panel-opp", "panel-deck"];
+        let (app, _dir) = crate::test_support::mock_app_with_ctx(&labels);
+        let ctx = app.state::<AppContext>();
+        ctx.engine().install(crate::test_support::test_engine());
+        let captures: Vec<_> = labels
+            .iter()
+            .map(|label| {
+                let (channel, frames) = capture_channel();
+                ctx.frame_channels().subscribe(label, channel);
+                frames
+            })
+            .collect();
+        super::flush_now(app.handle());
+        // 控制落盘槽保持占用，避免靠墙钟抢在 400 ms 定时器前写第二次；广播必须独立工作。
+        assert!(ctx.runtime().claim_settings_flush());
+        for (key, bounds) in [
+            (
+                "extraWinOppBounds",
+                json!({"x":50,"y":30,"w":420,"h":1320,"px":75,"py":45}),
+            ),
+            (
+                "extraWinOppBounds",
+                json!({"x":60,"y":40,"w":420,"h":1320,"px":90,"py":60}),
+            ),
+            (
+                "mainWinBounds",
+                json!({"x":100,"y":50,"w":1000,"h":700,"px":150,"py":75}),
+            ),
+        ] {
+            let mut patch = serde_json::Map::from_iter([(key.to_string(), bounds.clone())]);
+            assert!(ctx
+                .write_settings_ordered(&mut patch, ctx.settings_order().fresh(), true)
+                .expect("合并几何"));
+            super::schedule_settings_flush(app.handle());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let received = captures.iter().all(|frames| {
+                    decode_frames(frames).iter().rev().any(|(kind, value)| {
+                        *kind == StreamKind::Shard && value["settings"][key] == bounds
+                    })
+                });
+                if received {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "落盘仍待调度时，三扇窗也应收到最新 {key}: {bounds}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                !ctx.runtime().claim_settings_flush(),
+                "广播不释放或重新占用落盘槽"
+            );
+        }
+        ctx.runtime().release_settings_flush();
+        ctx.flush_settings().expect("最终落盘");
     }
 }
