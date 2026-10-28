@@ -57,7 +57,7 @@ pub(crate) const LOCKFILES: [&str; 6] = [
 
 /// 合法的运行期 JS：`(路径, 理由)`。都在浏览器里执行、不经 Node / 包管理器，判据 1 不计。
 /// 白名单只能精确到文件；某份被删或改名时 run 报「白名单过期」并计入判据（从这里摘掉，别让白名单悄悄放宽）。
-pub(crate) const JS_ALLOWLIST: [(&str, &str); 6] = [
+pub(crate) const JS_ALLOWLIST: [(&str, &str); 7] = [
     (
         "crates/hm-ui/boot.js",
         "hm-ui 引导脚本：Trunk.toml 的 pattern_script 把内联模块脚本换成外链的它（CSP script-src 'self' 不放行内联脚本，\
@@ -84,6 +84,10 @@ pub(crate) const JS_ALLOWLIST: [(&str, &str); 6] = [
     (
         "crates/hm-browser/assets/tooltip-updates.js",
         "hm-browser 以 include_str! 编入提示回归场景，在 Chromium 中运行真实 WASM，检查语言切换与锚点标题更新",
+    ),
+    (
+        "crates/hm-browser/assets/export-focus.js",
+        "hm-browser 以 include_str! 编入导出焦点回归场景，在 Chromium 中运行真实 WASM，检查保存、取消及迟到回包后的焦点归还",
     ),
 ];
 
@@ -424,7 +428,7 @@ mod tests {
         assert!(counts.stale_allowlist.is_empty());
         assert_eq!(
             counts.allowlist_line(),
-            "[de-npm-check] 运行期 JS 白名单 6 份，均在库、不计"
+            "[de-npm-check] 运行期 JS 白名单 7 份，均在库、不计"
         );
     }
 
@@ -567,7 +571,7 @@ mod tests {
         assert!(!is_hint_surface("README.md"));
     }
 
-    /// 仓库实物：扫得到受控文件与全部工作流（计数本身随去 npm 进度变化，这里不锁）。
+    /// 仓库实物：去 npm 已完成，受控文件不能重新引入未登记的 JS / 包管理器文件。
     #[test]
     fn scans_the_repo() {
         let root = util::repo_root().unwrap();
@@ -576,5 +580,6 @@ mod tests {
         assert!(files.iter().filter(|f| is_workflow(f)).count() >= 5);
         // 白名单与实仓同步：运行期 JS 都还在库（删了就该从 JS_ALLOWLIST 摘掉）
         assert_eq!(stale_allowlist(&files), Vec::<&str>::new());
+        assert_eq!(FileCounts::of(&files).total(), 0);
     }
 }
