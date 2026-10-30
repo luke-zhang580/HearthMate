@@ -1,6 +1,6 @@
 //! 「关于」对话框（F2-14；TS `ui/about.ts` 的 `openAbout`）。
 //!
-//! 入口：状态页修复动作 `openAbout`（原型库过期 / 侧车偏移可疑）、侧栏版本号、更新横幅「查看」。经说明框
+//! 入口：状态页修复动作 `openAbout`（侧车偏移可疑）、侧栏版本号、更新横幅「查看」。经说明框
 //! `feedback::show_info`（壳挂的 `dialog#hm-info`）打开；正文结构与 TS 逐元素相同：`p.about-version` →
 //! `h3.about-h` 目录 → 三行 `div.about-dir`（`span.k` + `code.v` + `button.btn.ghost.xs`）→ 发行来源 →
 //! `ul.about-sources > li[data-source-key]` → 反馈方式；动作「检查更新」（更新源合法时）/「反馈」由说明框插在

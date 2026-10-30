@@ -76,6 +76,27 @@ pub const ARENA_SETS_37_0: [&str; 7] = [
     "EVENT",
 ];
 
+/// 发现池和磁盘缓存都可能仍是上一赛季；只有与官方轮换完全一致时才可替代内置名单。
+fn arena_season_mismatch(sets: &[String]) -> Option<String> {
+    let missing: Vec<&str> = ARENA_SETS_37_0
+        .iter()
+        .copied()
+        .filter(|s| !sets.iter().any(|candidate| candidate == s))
+        .collect();
+    let unexpected: Vec<&str> = sets
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !ARENA_SETS_37_0.contains(s))
+        .collect();
+    (!missing.is_empty() || !unexpected.is_empty()).then(|| {
+        format!(
+            "arena sets differ from official 37.0 season: missing [{}], unexpected [{}]",
+            missing.join(", "),
+            unexpected.join(", ")
+        )
+    })
+}
+
 /// 【赛季轮换必改】哨兵基线：全部已知可收藏系列码（49 个；2026-08-15 实测导出的 48 个，
 /// 2026-10-14 按 HSJSON build 255026 补 `BE`，该 build 无其它未知可收藏系列）。
 pub const KNOWN_COLLECTIBLE_SETS_2026_10: [&str; 49] = [
@@ -1207,14 +1228,19 @@ impl CardsDb {
             return;
         };
         self.standard_sets_build = cache.standard_build;
-        self.arena_sets_build = cache.arena_build;
         if let Some(standard) = cache.standard {
             self.derived_standard = Some(standard.into_iter().collect());
             self.standard_sets_state.source = CardSetsSource::Cache;
         }
         if let Some(arena) = cache.arena {
-            self.derived_arena = Some(arena.into_iter().collect());
-            self.arena_sets_state.source = CardSetsSource::Cache;
+            if let Some(reason) = arena_season_mismatch(&arena) {
+                self.arena_sets_state.last_error = Some(reason);
+                self.arena_sets_state.failures += 1;
+            } else {
+                self.derived_arena = Some(arena.into_iter().collect());
+                self.arena_sets_build = cache.arena_build;
+                self.arena_sets_state.source = CardSetsSource::Cache;
+            }
         }
     }
 
@@ -1229,7 +1255,10 @@ impl CardsDb {
         };
         let (standard_build, arena_build) = match pool {
             sets::CardSetsPool::Standard => (self.build, self.arena_sets_build),
-            sets::CardSetsPool::Arena => (self.standard_sets_build, self.build),
+            sets::CardSetsPool::Arena => (
+                self.standard_sets_build,
+                self.derived_arena.as_ref().and(self.build),
+            ),
         };
         let cache = sets::CardSetsCache::new(
             standard_build,
@@ -1264,6 +1293,16 @@ impl CardsDb {
                 (false, None)
             }
             sets::CardSetsDeriveResult::Ok { sets, matched } => {
+                if let Some(reason) = arena_season_mismatch(&sets) {
+                    self.arena_sets_state.failures += 1;
+                    self.arena_sets_state.last_error = Some(reason);
+                    self.arena_sets_state.matched = Some(matched as i64);
+                    // 落盘时移除被拒收的旧缓存；保留标准卡池和已验证的竞技场卡池。
+                    return (
+                        false,
+                        Some(self.stage_card_sets_cache(sets::CardSetsPool::Arena)),
+                    );
+                }
                 let next: IndexSet<String> = sets.into_iter().collect();
                 let changed = self.derived_arena.as_ref() != Some(&next);
                 self.derived_arena = Some(next);
@@ -4271,7 +4310,7 @@ mod tests {
         let mut cards = Vec::new();
         for i in 0..ARENA_SETS_MIN_MATCHED {
             let mut c = card(&format!("A_{i}"), i as i64 + 1, 1.0);
-            c.set = Some(format!("SET_{}", i % 4));
+            c.set = Some(ARENA_SETS_37_0[i % ARENA_SETS_37_0.len()].to_owned());
             cards.push(c);
         }
         db.load_from_array(cards);
@@ -4280,13 +4319,13 @@ mod tests {
             .map(|i| format!("A_{i}"))
             .collect();
         assert!(db.apply_arena_discover_pool(&ids));
-        assert_eq!(db.arena_sets().len(), 4);
+        assert_eq!(db.arena_sets().len(), ARENA_SETS_37_0.len());
         assert_eq!(db.card_sets_status().arena.source, CardSetsSource::Derived);
         // 再来一次同样的池子：不算改变
         assert!(!db.apply_arena_discover_pool(&ids));
         // 新实例从缓存恢复
         let db2 = db_in(&dir);
-        assert_eq!(db2.arena_sets().len(), 4);
+        assert_eq!(db2.arena_sets().len(), ARENA_SETS_37_0.len());
         assert_eq!(db2.card_sets_status().arena.source, CardSetsSource::Cache);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4304,7 +4343,7 @@ mod tests {
         let mut cards = Vec::new();
         for i in 0..ARENA_SETS_MIN_MATCHED {
             let mut c = card(&format!("A_{i}"), i as i64 + 1, 1.0);
-            c.set = Some(format!("SET_{}", i % 4));
+            c.set = Some(ARENA_SETS_37_0[i % ARENA_SETS_37_0.len()].to_owned());
             cards.push(c);
         }
         db.load_from_array(cards);
@@ -4347,6 +4386,75 @@ mod tests {
         assert_eq!(status.source, CardSetsSource::Builtin);
         assert!(status.last_error.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_arena_cache_and_discovery_pool_cannot_override_official_rotation() {
+        let dir = tmp_dir("old-arena-season");
+        let old_sets = [
+            "BATTLE_OF_THE_BANDS",
+            "CORE",
+            "ESCAPEFROM_VIOLET_HOLD",
+            "EVENT",
+            "REVENDRETH",
+            "TIME_TRAVEL",
+            "WHIZBANGS_WORKSHOP",
+        ];
+        std::fs::write(
+            dir.join("card-sets-v1.json"),
+            json!({"v": 1, "standardBuild": 777, "standard": ["CORE", "BE", "EVENT"],
+                "arenaBuild": 777, "arena": old_sets})
+            .to_string(),
+        )
+        .expect("write old season");
+        let mut db = db_in(&dir);
+        let expected: IndexSet<String> = ARENA_SETS_37_0.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(db.arena_sets(), expected, "旧缓存必须回落官方赛季名单");
+        assert_eq!(db.card_sets_status().arena.source, CardSetsSource::Builtin);
+        assert_eq!(db.standard_sets_build, Some(777), "保留标准卡池版本");
+        let cards = (0..ARENA_SETS_MIN_MATCHED)
+            .map(|i| {
+                let mut c = card(&format!("OLD_{i}"), i as i64 + 1, 1.0);
+                c.set = Some(old_sets[i % old_sets.len()].to_owned());
+                c
+            })
+            .collect();
+        db.load_from_array(cards);
+        db.build = Some(777);
+        let ids = (0..ARENA_SETS_MIN_MATCHED)
+            .map(|i| format!("OLD_{i}"))
+            .collect::<Vec<_>>();
+        assert!(!db.apply_arena_discover_pool(&ids), "足量旧发现池仍须拒收");
+        assert_eq!(db.arena_sets(), expected);
+        assert!(db
+            .card_sets_status()
+            .arena
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("official 37.0")));
+        let text = std::fs::read_to_string(dir.join("card-sets-v1.json")).expect("read cache");
+        let cache = sets::decode_card_sets_cache(&text).expect("standard retained");
+        assert!(cache.arena.is_none(), "清除不可信竞技场缓存");
+        assert_eq!(cache.arena_build, None);
+        assert_eq!(cache.standard_build, Some(777));
+        assert_eq!(db_in(&dir).arena_sets(), expected, "重开也不恢复旧赛季");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn arena_season_requires_all_and_only_official_sets() {
+        let mut sets: Vec<String> = ARENA_SETS_37_0.iter().map(|s| (*s).to_owned()).collect();
+        sets.reverse();
+        assert!(arena_season_mismatch(&sets).is_none(), "顺序无关");
+        sets.retain(|s| s != "BE");
+        assert!(arena_season_mismatch(&sets)
+            .expect("missing expansion")
+            .contains("missing [BE]"));
+        sets.push("BE".into());
+        sets.push("WHIZBANGS_WORKSHOP".into());
+        assert!(arena_season_mismatch(&sets)
+            .expect("extra old set")
+            .contains("unexpected [WHIZBANGS_WORKSHOP]"));
     }
 
     #[test]

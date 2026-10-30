@@ -16,7 +16,7 @@
 //! 格内胜率、色阶、样本少读宿主 `ArchetypeMatrixRow.cellViews` / `totalView` 与阈值 `ArchetypeMatrix.thinMin`
 //! （r10 补缺，hm-data `archetypes::matrix`），前端不再算 `round(w / (w + l) × 100)`、不比 56 / 45 / 5。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use hm_contract::ipc::{
@@ -47,6 +47,7 @@ struct MatrixMemory {
 }
 
 thread_local! {
+    static REVEAL_LIBRARY: Cell<bool> = const { Cell::new(false) };
     static MEMORY: RefCell<MatrixMemory> = const {
         RefCell::new(MatrixMemory { seq: 0, synced: None })
     };
@@ -56,6 +57,10 @@ thread_local! {
     static DATA: ArcRwSignal<Option<Arc<ArchetypeMatrix>>> = ArcRwSignal::new(None);
     static LOADING: ArcRwSignal<bool> = ArcRwSignal::new(false);
     static FAILED: ArcRwSignal<bool> = ArcRwSignal::new(false);
+}
+
+pub(super) fn reveal_library() {
+    REVEAL_LIBRARY.with(|flag| flag.set(true));
 }
 
 /// 决定矩阵要不要重拉的三项：`MatchesCtx.rev`（首页每成功一次 +1）、十项筛选、「含归档」。
@@ -849,6 +854,7 @@ fn head_view(m: &TableModel) -> impl IntoView {
 /// 原型对阵卡（index.html `#matches-archetype-matrix` 1:1）。
 #[component]
 pub(crate) fn ArchetypeMatrixCard() -> AnyView {
+    let reveal_library = REVEAL_LIBRARY.with(|flag| flag.replace(false));
     let ctx = use_app();
     let tr = ctx.tr;
     let mc = expect_context::<MatchesCtx>();
@@ -937,7 +943,7 @@ pub(crate) fn ArchetypeMatrixCard() -> AnyView {
         <div
             id="matches-archetype-matrix"
             class="card stats-card archetype-matrix col-12"
-            class:hidden=bg_only
+            class:hidden=move || bg_only() && !reveal_library
         >
             <div class="card-tools">
                 <h2 data-i18n="matrix.title">{tr.t("matrix.title")}</h2>

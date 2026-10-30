@@ -167,6 +167,7 @@ mod tests {
                 OpenBackups,
                 OpenDataDir,
                 OpenAbout,
+                OpenArchetypes,
                 RetryMemoryReader,
                 TogglePreview,
             ]
@@ -196,7 +197,7 @@ mod tests {
         page["restoreToast"] = json!({"id":i64::MAX,"tone":"warn","text":text(),"sticky":true});
         page["preview"] = json!({"labelKey":"btn.overlayPreview.on","on":true});
         let decoded = status_page(&page).unwrap();
-        assert_eq!(decoded.rows[0].actions.len(), 14);
+        assert_eq!(decoded.rows[0].actions.len(), 15);
         assert_eq!(decoded.hero.fixes, decoded.rows[0].actions);
         assert_eq!(decoded.session.metrics[0].value.as_deref(), Some("3.7"));
         assert_eq!(decoded.restore_toast.unwrap().id, i64::MAX);

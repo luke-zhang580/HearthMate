@@ -160,6 +160,8 @@ pub struct LocalArchetypeLite {
     pub core_cards: Vec<String>,
     /// 云端原型 id（人工从草稿的 `cloud.archetypeId` 合并入正式文件后可稳定对账）。
     pub cloud_id: Option<i64>,
+    /// 同核变体的云端 id，刷新对账时也视为已收录。
+    pub cloud_ids: Vec<i64>,
 }
 
 /// 提取本地原型的对账字段。
@@ -201,6 +203,11 @@ pub fn local_archetypes_lite(json: &Value) -> Vec<LocalArchetypeLite> {
                 .and_then(Value::as_f64)
                 .filter(|n| n.is_finite())
                 .map(|n| n as i64),
+            cloud_ids: a
+                .get("cloudIds")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+                .unwrap_or_default(),
         });
     }
     out
@@ -261,6 +268,17 @@ pub fn diff_archetypes(
     let mut matched_cloud_ids: indexmap::IndexSet<i64> = indexmap::IndexSet::new();
     let mut likely_stale = Vec::new();
     for l in local {
+        let known_ids: Vec<i64> = l
+            .cloud_id
+            .iter()
+            .chain(l.cloud_ids.iter())
+            .copied()
+            .filter(|id| cloud_by_id.contains_key(id))
+            .collect();
+        if !known_ids.is_empty() {
+            matched_cloud_ids.extend(known_ids);
+            continue;
+        }
         let hit = l
             .cloud_id
             .and_then(|id| cloud_by_id.get(&id).copied())
@@ -565,6 +583,29 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].core_cards, vec!["X".to_string(), "Y".to_string()]);
         assert_eq!(out[0].cloud_id, Some(7));
+    }
+
+    #[test]
+    fn merged_cloud_variants_are_not_proposed_again_on_refresh() {
+        let local = local_archetypes_lite(&json!({"archetypes": [{
+            "id": "cthun-dh", "cloudId": 42609, "cloudIds": [42711],
+            "coreCards": ["BE_013", "BE_014"]
+        }]}));
+        let cloud = [42609, 42711].map(|id| CloudArchetypeRow {
+            id,
+            name: format!("variant-{id}"),
+            total_games: 1000.0,
+            winrate: None,
+        });
+        let report = diff_archetypes(&local, &cloud, |_| true, None);
+        assert!(report.missing_locally.is_empty());
+        assert!(report.likely_stale.is_empty());
+        let report = diff_archetypes(&local, &cloud[1..], |_| true, None);
+        assert!(
+            report.missing_locally.is_empty(),
+            "主变体不在 top 时仍识别别名"
+        );
+        assert!(report.likely_stale.is_empty());
     }
 
     #[test]

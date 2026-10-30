@@ -1,7 +1,8 @@
 //! 标准 / 竞技场卡池的运行期派生（`archive/electron-ts:src/main/cardSets.ts`）。
 //!
 //! 派生 + 回落：标准取官网卡牌库 `?set=standard` 的 dbfId 回查本地卡表 set 码；
-//! 竞技场复用已抓的 Firestone 发现池卡 id 反推。派生失败一律回落 `cards.rs` 的常量。
+//! 竞技场复用已抓的 Firestone 发现池卡 id 反推，仅接受与官方赛季名单完全一致的结果；
+//! 旧缓存同样校验，派生失败或赛季不符时使用 `db.rs` 的官方赛季常量。
 //!
 //! # 磁盘格式
 //!

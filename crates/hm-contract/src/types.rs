@@ -4543,6 +4543,8 @@ pub enum StatusActionKind {
     OpenDataDir,
     /// 打开「关于」（`runOpenAbout`）
     OpenAbout,
+    /// 打开战绩页的原型库刷新入口。
+    OpenArchetypes,
     /// 侧车「重试」：关掉再打开 `memoryReaderEnabled`（`retryMemoryReader`）
     RetryMemoryReader,
     /// 首启第 4 步：切换预览（`runTogglePreview`，总开关关着时一次写 `overlayEnabled` + `overlayPreview`）

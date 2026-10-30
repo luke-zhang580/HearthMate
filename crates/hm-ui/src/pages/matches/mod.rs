@@ -51,6 +51,12 @@ use super::lang_or_default;
 use crate::app::{use_app, AppCtx, Tab};
 use crate::i18n::Tr;
 
+/// 状态页的更新入口即使在战棋筛选下也须可达；本次挂载临时露出原型库管理卡。
+pub(crate) fn open_archetypes(ctx: AppCtx) {
+    archetype_matrix::reveal_library();
+    crate::app::deep_link(ctx, Tab::Matches, Some("btn-archetypes-refresh".to_owned()));
+}
+
 /// 导出期间 disabled 会使按钮失焦；等响应式属性更新后，只归还落到 body 的焦点。
 /// 页面 / 明细卸载时信号可能已销毁，迟到回包不再写信号或抢走当前页焦点。
 fn finish_export(busy: RwSignal<bool>, trigger: Option<web_sys::Element>) {

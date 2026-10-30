@@ -1119,7 +1119,7 @@ fn archetypes_line(input: &StatusInput<'_>) -> Option<Line> {
                 [("p", UiText::raw(input.archetypes_patch.unwrap_or("—")))],
             ),
         )
-        .act(act(StatusActionKind::OpenAbout, "act.about"))
+        .act(act(StatusActionKind::OpenArchetypes, "act.archetypes"))
     })
 }
 
@@ -2247,7 +2247,7 @@ mod tests {
         assert_eq!(row.tone, StatusTone::Warn);
         assert_eq!(
             labels(&row.actions),
-            vec![(StatusActionKind::OpenAbout, "act.about", None)]
+            vec![(StatusActionKind::OpenArchetypes, "act.archetypes", None)]
         );
         fx.archetypes_patch = None;
         assert_eq!(fx.text("st-archetypes"), "status.archetypes.stale|p=—");

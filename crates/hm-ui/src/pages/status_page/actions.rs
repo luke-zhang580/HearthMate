@@ -1,5 +1,5 @@
 //! 状态页 / 首启引导的动作（TS `app.ts` 1220–1330 / 2340–2410 的修复动作与结论条按钮）：宿主给的
-//! [`StatusActionVM::kind`] 14 种逐一接到现有命令或页内行为（[`run_action`]），外加结论条常驻按钮与
+//! [`StatusActionVM::kind`] 逐一接到现有命令或页内行为（[`run_action`]），外加结论条常驻按钮与
 //! 首启第 5 步的 `set-ui-mode`。
 //!
 //! 反馈口径照 TS：设置写入失败 `settings.saveFailed` err toast；打开目录 / 导出诊断包失败 err toast；
@@ -169,6 +169,7 @@ enum Dispatch {
     RefreshCards,
     ExportDiagnostics,
     OpenAbout,
+    OpenArchetypes,
     /// 写的补丁看当前帧（[`preview_patch`]）
     TogglePreview,
 }
@@ -201,6 +202,7 @@ fn dispatch(action: &StatusActionVM) -> Dispatch {
             failed: ("status.openDataDirFailed", "Could not open the data folder"),
         }),
         StatusActionKind::OpenAbout => Dispatch::OpenAbout,
+        StatusActionKind::OpenArchetypes => Dispatch::OpenArchetypes,
         // 侧车「重试」：关掉再打开，触发宿主重新附加（TS `retryMemoryReader`）
         StatusActionKind::RetryMemoryReader => Dispatch::Write(vec![
             json!({ "memoryReaderEnabled": false }),
@@ -225,6 +227,7 @@ pub(crate) fn run_action(env: Env, action: &StatusActionVM) {
         Dispatch::RefreshCards => refresh_cards(env),
         Dispatch::ExportDiagnostics => export_diagnostics(env),
         Dispatch::OpenAbout => open_about(ctx),
+        Dispatch::OpenArchetypes => crate::pages::matches::open_archetypes(ctx),
         Dispatch::TogglePreview => toggle_preview(env),
     }
 }
@@ -636,6 +639,7 @@ mod tests {
             Dispatch::GoSettings(_)
             | Dispatch::Explain(_)
             | Dispatch::OpenAbout
+            | Dispatch::OpenArchetypes
             | Dispatch::TogglePreview => None,
         }
     }
@@ -674,12 +678,12 @@ mod tests {
         );
     }
 
-    /// 14 种 `StatusActionKind` 逐一落到 TS `KvAct.run` 调的那条命令（宿主报告 §1.3 对照表；命令名是通道名，
+    /// `StatusActionKind` 逐一落到对应命令或页内行为（命令名是通道名，
     /// 期望值按 TS 桥 `api.*` → 通道名逐字写死）。
     #[test]
     fn every_action_kind_maps_to_its_command() {
         use hm_contract::types::StatusActionKind as K;
-        let cases: [(K, Option<(&str, Value)>); 14] = [
+        let cases: [(K, Option<(&str, Value)>); 15] = [
             (K::DeepLink, None),
             (K::RepickHsPath, Some(("pick-hs-install-dir", Value::Null))),
             (K::Recheck, Some(("recheck-log-config", Value::Null))),
@@ -710,6 +714,7 @@ mod tests {
                 Some(("open-app-dir", json!({ "kind": "data" }))),
             ),
             (K::OpenAbout, None),
+            (K::OpenArchetypes, None),
             (
                 K::RetryMemoryReader,
                 Some((

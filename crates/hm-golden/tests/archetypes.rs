@@ -391,12 +391,22 @@ const CLOUD_OVERVIEW_SNAPSHOT: [(i64, &str); 32] = [
 fn every_builtin_archetype_has_a_resolvable_cloud_key() {
     let raw = raw_file();
     let list = raw["archetypes"].as_array().expect("archetypes");
-    let snapshot: IndexMap<i64, &str> = CLOUD_OVERVIEW_SNAPSHOT.into_iter().collect();
+    let current: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/cloud/archetypes-37.0-overview.json"
+    ))
+    .expect("current cloud evidence");
+    let mut snapshot: IndexMap<i64, &str> = CLOUD_OVERVIEW_SNAPSHOT.into_iter().collect();
     assert_eq!(
         snapshot.len(),
         CLOUD_OVERVIEW_SNAPSHOT.len(),
         "快照 id 不重复"
     );
+    for row in current["archetypes"].as_array().expect("archetypes") {
+        snapshot.insert(
+            row["cloudId"].as_i64().expect("cloud id"),
+            row["cloudName"].as_str().expect("cloud name"),
+        );
+    }
     let decks_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/cloud/constructed-decks-sample.json");
     hm_golden::require_file(&decks_path);
@@ -444,4 +454,108 @@ fn every_builtin_archetype_has_a_resolvable_cloud_key() {
         }
     }
     assert!(with_cloud >= 20, "带云端键的原型只有 {with_cloud} 条");
+}
+
+#[test]
+fn current_cloud_leaders_are_covered_and_new_signatures_have_source_evidence() {
+    let evidence: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/cloud/archetypes-37.0-overview.json"
+    ))
+    .expect("cloud evidence");
+    let raw = raw_file();
+    assert_eq!(raw["patch"], evidence["patch"]);
+    let list = raw["archetypes"].as_array().expect("library");
+    let rows = evidence["archetypes"].as_array().expect("cloud leaders");
+    assert_eq!(rows.len(), 24);
+    let cloud: Vec<hm_data::archetypes::refresh::CloudArchetypeRow> = rows
+        .iter()
+        .map(|row| hm_data::archetypes::refresh::CloudArchetypeRow {
+            id: row["cloudId"].as_i64().expect("cloudId"),
+            name: row["cloudName"].as_str().expect("cloudName").to_owned(),
+            total_games: row["totalGames"].as_f64().expect("totalGames"),
+            winrate: None,
+        })
+        .collect();
+    let diff = hm_data::archetypes::refresh::diff_archetypes(
+        &hm_data::archetypes::refresh::local_archetypes_lite(&raw),
+        &cloud,
+        |_| true,
+        None,
+    );
+    assert!(
+        diff.missing_locally.is_empty(),
+        "刷新时不应重复提出已合并的变体"
+    );
+    for row in rows {
+        let target = list
+            .iter()
+            .find(|a| a["id"] == row["expectedArchetype"])
+            .expect("每个热门原型有本地识别体系");
+        assert_eq!(target["klass"], row["klass"]);
+        let cloud_id = &row["cloudId"];
+        assert!(
+            target["cloudId"] == *cloud_id
+                || target["cloudIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(cloud_id))
+        );
+    }
+    for a in list
+        .iter()
+        .filter(|a| a["id"].as_str().is_some_and(|id| id.ends_with("-2610")))
+    {
+        for core in a["coreCards"].as_array().expect("coreCards") {
+            let id = core
+                .as_str()
+                .or_else(|| core["id"].as_str())
+                .expect("card id");
+            assert!(
+                rows.iter()
+                    .filter(|r| r["expectedArchetype"] == a["id"])
+                    .any(|r| r["coreCards"]
+                        .as_array()
+                        .expect("source core")
+                        .iter()
+                        .any(|c| c.as_str() == Some(id))),
+                "{} 核心卡 {id} 缺云端来源",
+                a["id"]
+            );
+        }
+    }
+}
+
+#[test]
+fn new_cthun_and_handbuff_signatures_override_shared_legacy_shells() {
+    let evidence: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/cloud/archetypes-37.0-overview.json"
+    ))
+    .expect("cloud evidence");
+    let db = loaded_db();
+    for row in evidence["archetypes"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|r| {
+            r["expectedArchetype"]
+                .as_str()
+                .is_some_and(|id| id.ends_with("-2610"))
+        })
+    {
+        let played: Vec<String> = row["coreCards"]
+            .as_array()
+            .expect("coreCards")
+            .iter()
+            .map(|c| c.as_str().expect("card id").to_owned())
+            .collect();
+        let hit = db
+            .match_archetype(row["klass"].as_str(), &played, "en")
+            .unwrap_or_else(|| panic!("{} 无法识别", row["cloudName"]));
+        assert_eq!(
+            hit.id,
+            row["expectedArchetype"].as_str().expect("target"),
+            "{}",
+            row["cloudName"]
+        );
+        assert!(!hit.ambiguous, "{} 不应与旧共享框架并列", row["cloudName"]);
+    }
 }
