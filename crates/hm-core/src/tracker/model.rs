@@ -432,6 +432,7 @@ pub fn lookup_dbf_in(
 pub fn deck_known_vms(
     known: &IndexMap<i64, DeckKnownEntry>,
     cards: &dyn CardsDb,
+    deck_count: i64,
 ) -> Vec<DeckKnownCardVM> {
     let mut out: Vec<DeckKnownCardVM> = Vec::new();
     for entry in known.values() {
@@ -445,15 +446,26 @@ pub fn deck_known_vms(
             cost: card.map_or(0, |c| c.cost),
             rarity: card.and_then(|c| c.rarity.clone()),
             source: entry.source,
-            position: entry.position,
+            position: match entry.position {
+                Some(DeckPosition::Index(1)) => Some(DeckPosition::Named(DeckPositionNamed::Top)),
+                Some(DeckPosition::Index(n)) if deck_count > 0 && n == deck_count => {
+                    Some(DeckPosition::Named(DeckPositionNamed::Bottom))
+                }
+                other => other,
+            },
             ..DeckKnownCardVM::default()
         });
     }
     out.sort_by(|a, b| {
-        deck_known_order(a.position)
-            .cmp(&deck_known_order(b.position))
-            .then(a.cost.cmp(&b.cost))
-            .then_with(|| compare_card_name(&a.name, &b.name))
+        let order = deck_known_order(a.position).cmp(&deck_known_order(b.position));
+        // 同一端的多张牌沿日志顺序展示，不能按费用 / 名称重新排序。
+        if matches!(a.position, Some(DeckPosition::Named(_))) && a.position == b.position {
+            order
+        } else {
+            order
+                .then(a.cost.cmp(&b.cost))
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        }
     });
     out
 }

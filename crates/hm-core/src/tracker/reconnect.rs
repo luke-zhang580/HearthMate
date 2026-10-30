@@ -148,6 +148,7 @@ pub struct ReconnectHistory {
     pub my_hand_gained: IndexMap<i64, super::session::HandGained>,
     pub my_deck_known: IndexMap<i64, super::session::DeckKnownEntry>,
     pub opp_deck_known: IndexMap<i64, super::session::DeckKnownEntry>,
+    pub deck_positions: IndexMap<i64, (i64, i64)>,
     // ── IR-A-03：批 1 之后新增、此前漏收的历史字段 ──
     /// 我方手牌入手回合：快照重放的 CREATED→HAND 命中已有记录时保留（CR-45）。
     pub my_hand_enter_turn: IndexMap<i64, super::session::HandEnterTurn>,
@@ -281,6 +282,7 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         my_hand_gained: cs.my_hand_gained.clone(),
         my_deck_known: cs.my_deck_known.clone(),
         opp_deck_known: cs.opp_deck_known.clone(),
+        deck_positions: cs.deck_positions.clone(),
         my_hand_enter_turn: cs.my_hand_enter_turn.clone(),
         my_countered_played: cs.my_countered_played.clone(),
         opp_countered_played: cs.opp_countered_played.clone(),
@@ -364,6 +366,7 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     // 牌库已知牌整表还原
     cs.my_deck_known = h.my_deck_known.clone();
     cs.opp_deck_known = h.opp_deck_known.clone();
+    cs.deck_positions = h.deck_positions.clone();
     // IR-A-03：入手回合整表还原——只按实体查，快照重放命中在手的那几张时保留（`keep_enter_turn`），
     // 断线期间离手的条目不会再被读到
     cs.my_hand_enter_turn = h.my_hand_enter_turn.clone();
@@ -555,7 +558,7 @@ mod tests {
             opp_deck_origin: _, entity_drawers: _, opp_premium: _, my_hand_creator: _, opp_deck_debited: _,
             opp_deck_generated: _, stolen_hand: _, my_stolen_hand: _, secret_manual_excluded: _,
             my_grave: _, opp_grave: _, opp_entries: _, opp_summoned: _, opp_hand_buffs: _,
-            my_deck_known: _, opp_deck_known: _,
+            my_deck_known: _, opp_deck_known: _, deck_positions: _,
             // IR-A-03 补收
             my_hand_enter_turn: _, my_countered_played: _, opp_countered_played: _,
             my_kindred: _, opp_kindred: _, opp_prepared: _, faceless_enigma: _,

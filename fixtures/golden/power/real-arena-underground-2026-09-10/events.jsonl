@@ -240,6 +240,8 @@
 {"cardId":"","controller":2,"entityId":63,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":true,"entityId":63,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
 {"deck":{"1":26,"2":27},"hand":{"1":5,"2":3},"type":"counts"}
+{"playerId":1,"type":"deckShuffled"}
+{"playerId":2,"type":"deckShuffled"}
 {"active":false,"type":"mulligan"}
 {"playerId":2,"tag":"RESOURCES","type":"playerTag","value":1}
 {"currentPlayerId":2,"turn":1,"type":"turn"}

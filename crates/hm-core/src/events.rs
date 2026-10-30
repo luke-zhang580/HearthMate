@@ -169,6 +169,17 @@ pub enum PowerEvent {
         zone: String,
     },
 
+    /// 日志明确洗牌：只作废顺序，保留已经公开的牌库成员身份。
+    DeckShuffled { player_id: i64 },
+
+    /// 卡牌效果公开的置顶 / 置底；不把普通 SHOW_ENTITY 推断成牌库顶。
+    DeckEdge {
+        entity_id: i64,
+        controller: i64,
+        card_id: String,
+        edge: crate::types::DeckPositionNamed,
+    },
+
     /// 手牌 / 牌库计数。
     ///
     /// TS 是 `Record<number, number>`（玩家 id → 张数），JSON 里键必然是字符串
@@ -351,6 +362,8 @@ impl PowerEvent {
             PowerEvent::CreatorUpdate { .. } => "creatorUpdate",
             PowerEvent::Reveal { .. } => "reveal",
             PowerEvent::Joust { .. } => "joust",
+            PowerEvent::DeckShuffled { .. } => "deckShuffled",
+            PowerEvent::DeckEdge { .. } => "deckEdge",
             PowerEvent::Counts { .. } => "counts",
             PowerEvent::Hero { .. } => "hero",
             PowerEvent::Attack { .. } => "attack",
@@ -368,11 +381,11 @@ impl PowerEvent {
     }
 }
 
-/// 全部 23 个 `type` 字面量，按声明序（TS 联合的 22 个 + Rust 新增的 `rewind`）。
+/// 全部事件 `type` 字面量，按声明序。
 ///
 /// 解析器新增事件时这里必须同步——`powerLog.ts` 改了而这里没改，
 /// 下面的用例会红。
-pub const POWER_EVENT_KINDS: [&str; 23] = [
+pub const POWER_EVENT_KINDS: [&str; 25] = [
     "gameStart",
     "gameMeta",
     "localPlayer",
@@ -383,6 +396,8 @@ pub const POWER_EVENT_KINDS: [&str; 23] = [
     "creatorUpdate",
     "reveal",
     "joust",
+    "deckShuffled",
+    "deckEdge",
     "counts",
     "hero",
     "attack",
@@ -563,6 +578,13 @@ mod tests {
                 card_id: String::new(),
                 controller: 1,
                 zone: String::new(),
+            },
+            PowerEvent::DeckShuffled { player_id: 1 },
+            PowerEvent::DeckEdge {
+                entity_id: 1,
+                controller: 1,
+                card_id: String::new(),
+                edge: crate::types::DeckPositionNamed::Bottom,
             },
             PowerEvent::Counts {
                 hand: IndexMap::new(),

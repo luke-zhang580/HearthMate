@@ -22,8 +22,8 @@ use crate::card_id::{is_the_coin, strip_set_prefix};
 use crate::cards_db::CardPoolFormat;
 use crate::events::{PowerEvent, ZoneBlockCtx};
 use crate::types::{
-    DeckKnownSource, DeckPosition, DeckPositionNamed, EffectKind, GraveKind, MatchSide,
-    MatchTimelinePlay, OppHandOrigin,
+    DeckKnownSource, DeckPosition, EffectKind, GraveKind, MatchSide, MatchTimelinePlay,
+    OppHandOrigin,
 };
 
 use super::model::{
@@ -245,6 +245,36 @@ impl Tracker {
             }
             PowerEvent::Reveal { .. } => self.on_reveal(ev),
             PowerEvent::Joust { .. } => self.on_joust(ev),
+            PowerEvent::DeckShuffled { player_id } => self.clear_deck_order(*player_id),
+            PowerEvent::DeckEdge {
+                entity_id,
+                controller,
+                card_id,
+                edge,
+            } => {
+                // 效果改写了该牌的顺序，旧的绝对序号不能在下次揭示时覆盖新的边缘信息。
+                self.cs.deck_positions.shift_remove(entity_id);
+                self.note_deck_known(
+                    *entity_id,
+                    *controller,
+                    card_id,
+                    DeckKnownSource::Reveal,
+                    Some(DeckPosition::Named(*edge)),
+                );
+                let known = if *controller == self.cs.my_player_id {
+                    &mut self.cs.my_deck_known
+                } else {
+                    &mut self.cs.opp_deck_known
+                };
+                if let Some(index) = known.get_index_of(entity_id) {
+                    let target = if *edge == crate::types::DeckPositionNamed::Top {
+                        0
+                    } else {
+                        known.len() - 1
+                    };
+                    known.move_index(index, target);
+                }
+            }
             PowerEvent::Rewind { .. } => {
                 // 回溯边界（B2-06）：本回合内的二次打出 / 二次抽到去重、回滚撤销记账
                 self.cs.rewind_turn = Some(self.cs.game.turn);
@@ -1999,6 +2029,13 @@ impl Tracker {
         if entity_id == 0 || card_id.is_empty() || self.bg.bg_mode {
             return;
         }
+        let position = position.or_else(|| {
+            self.cs
+                .deck_positions
+                .get(&entity_id)
+                .filter(|(pid, pos)| *pid == controller && *pos > 0)
+                .map(|(_, pos)| DeckPosition::Index(*pos))
+        });
         let mine = controller == self.cs.my_player_id;
         let known = if mine {
             &mut self.cs.my_deck_known
@@ -2024,6 +2061,7 @@ impl Tracker {
 
     /// TS `dropDeckKnown`。
     fn drop_deck_known(&mut self, entity_id: i64) {
+        self.cs.deck_positions.shift_remove(&entity_id);
         self.cs.my_deck_known.shift_remove(&entity_id);
         self.cs.opp_deck_known.shift_remove(&entity_id);
     }
@@ -2040,11 +2078,13 @@ impl Tracker {
             return;
         }
         let mine = controller == self.cs.my_player_id;
-        let count = if mine {
-            self.cs.counts.my_deck
+        if position > 0 {
+            self.cs
+                .deck_positions
+                .insert(entity_id, (controller, position));
         } else {
-            self.cs.counts.opp_deck
-        };
+            self.cs.deck_positions.shift_remove(&entity_id);
+        }
         let known = if mine {
             &mut self.cs.my_deck_known
         } else {
@@ -2070,19 +2110,26 @@ impl Tracker {
         let Some(prev) = known.get_mut(&entity_id) else {
             return;
         };
-        // 牌库顶 / 底才是情报
-        let next = if position == 1 {
-            DeckPosition::Named(DeckPositionNamed::Top)
-        } else if count > 0 && position == count {
-            DeckPosition::Named(DeckPositionNamed::Bottom)
-        } else {
-            DeckPosition::Index(position)
-        };
-        prev.position = Some(next);
+        // 保留原始序号，输出 VM 时结合最新张数判顶 / 底，避免 counts 晚一拍导致误判。
+        prev.position = Some(DeckPosition::Index(position));
         // 位置只说明当前顺序，不能据此认定来源是探底；保留已有的明确来源。
     }
 
     /* ═══════════ ZONE_PIPELINE 各步 ═══════════ */
+
+    fn clear_deck_order(&mut self, controller: i64) {
+        self.cs
+            .deck_positions
+            .retain(|_, (pid, _)| *pid != controller);
+        let known = if controller == self.cs.my_player_id {
+            &mut self.cs.my_deck_known
+        } else {
+            &mut self.cs.opp_deck_known
+        };
+        for entry in known.values_mut() {
+            entry.position = None;
+        }
+    }
 
     /// pipeline 1：牌库侧结算（TS `applyDeckZone`）。
     pub fn apply_deck_zone(&mut self, ev: &ZoneEv, from_mine: bool, az_copy: bool) {

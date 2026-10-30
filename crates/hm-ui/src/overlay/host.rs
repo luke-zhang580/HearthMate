@@ -76,17 +76,28 @@ pub(crate) async fn set_setting(
 /// 不等回包的设置写入（拖拽 / 拉伸提交、工具条档位）：失败只落日志；宿主拒收（`ok: false`）同样只记一条。
 pub(crate) fn set_setting_detached(patch: Map<String, Value>) {
     leptos::task::spawn_local(async move {
-        match set_setting(patch).await {
-            Some(Err(err)) => bridge::report_error("set-setting", &err),
-            Some(Ok(IpcReply::Failed(r))) => {
-                leptos::logging::warn!("[hm-ui] set-setting 被拒：{:?}", r.error);
-            }
-            Some(Ok(IpcReply::Data(r))) if !r.ok => {
-                leptos::logging::warn!("[hm-ui] set-setting 未生效：{:?}", r.error);
-            }
-            _ => {}
-        }
+        set_setting_accepted(patch).await;
     });
+}
+
+/// 几何提交用真实写入结果收尾；等待回包期间保留本地落点。
+pub(crate) async fn set_setting_accepted(patch: Map<String, Value>) -> bool {
+    match set_setting(patch).await {
+        Some(Err(err)) => {
+            bridge::report_error("set-setting", &err);
+            false
+        }
+        Some(Ok(IpcReply::Failed(r))) => {
+            leptos::logging::warn!("[hm-ui] set-setting 被拒：{:?}", r.error);
+            false
+        }
+        Some(Ok(IpcReply::Data(r))) if !r.ok => {
+            leptos::logging::warn!("[hm-ui] set-setting 未生效：{:?}", r.error);
+            false
+        }
+        Some(Ok(IpcReply::Data(_))) => true,
+        None => false,
+    }
 }
 
 /// 卡组库全部卡组（TS `deckLibList`）：失败信封（越权等）按 `Rejected` 交回。

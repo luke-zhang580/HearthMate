@@ -352,6 +352,78 @@ const LATE_FONT_JS: &str = "(() => { const sh = new CSSStyleSheet(); \
      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sh]; return true; })()";
 
 impl Smoke {
+    pub(super) async fn overlay_panel_drag(&self) -> R<Outcome> {
+        let row = self
+            .with_wasm_overlay(J::obj(), async |tab: &Tab| {
+                resize(tab, 2560, 1440).await?;
+                tab.eval(
+                    r"window.__hmPush(s => ({...s, settings: {...s.settings,
+                clickThroughLocked: false, overlayScale: 1.1,
+                overlayPosDeck: {x:2350,y:10,anchor:{h:'right',x:0,y:0.00694}},
+                overlaySizeDeck: {w:249,h:924}},
+                overlay: {...s.overlay, panels:{...s.overlay.panels,mulliganStage:false}}}))",
+                )
+                .await?;
+                raf_settle(tab, 200).await?;
+                tab.eval(r"(() => {
+                  const invoke = window.__TAURI__.core.invoke;
+                  window.__TAURI__.core.invoke = async (cmd, args, ...rest) => {
+                    if (cmd === 'set_setting' && args?.patch?.overlayPosDeck)
+                      await new Promise(resolve => { window.__releaseDragSetting = resolve; });
+                    return invoke(cmd, args, ...rest);
+                  };
+                  window.__dragFrames = setInterval(() => {
+                    const mock = window.__HM_MOCK__, s = mock.getState();
+                    mock.emit('state', {...s, seq:(s.seq||0)+1});
+                  }, 80);
+                })()")
+                .await?;
+                let read = r"(() => {const e=document.getElementById('deck-panel');
+                const h=e.querySelector('.panel-header').getBoundingClientRect();
+                return {left:e.offsetLeft,top:e.offsetTop,x:h.left+30,y:h.top+12};})()";
+                let start = tab.eval(read).await?;
+                let (x, y) = (start.get("x").num(), start.get("y").num());
+                mouse(tab, "mouseMoved", x, y, 0).await?;
+                mouse(tab, "mousePressed", x, y, 1).await?;
+                for step in 1..=6 {
+                    mouse(
+                        tab,
+                        "mouseMoved",
+                        x - 50.0 * f64::from(step),
+                        y + 15.0 * f64::from(step),
+                        1,
+                    )
+                    .await?;
+                    sleep(30).await;
+                }
+                let held = tab.eval(read).await?;
+                mouse(tab, "mouseReleased", x - 300.0, y + 90.0, 0).await?;
+                sleep(2100).await;
+                raf_settle(tab, 100).await?;
+                let waiting = tab.eval(read).await?;
+                tab.eval("window.__releaseDragSetting()").await?;
+                raf_settle(tab, 200).await?;
+                let after = tab.eval(read).await?;
+                tab.eval("clearInterval(window.__dragFrames)").await?;
+                let calls = tab
+                    .eval("window.__HM_CALLS__.filter(c=>c.cmd==='set_setting')")
+                    .await?;
+                Ok(jobj! {"start"=>start,"held"=>held,"waiting"=>waiting,"after"=>after,"calls"=>calls})
+            })
+            .await?;
+        let pass = near(
+            row.at(&["held", "left"]).num(),
+            row.at(&["waiting", "left"]).num(),
+        ) && near(
+            row.at(&["held", "top"]).num(),
+            row.at(&["waiting", "top"]).num(),
+        ) && (row.at(&["held", "left"]).num() - row.at(&["after", "left"]).num()).abs()
+            <= 2.0
+            && (row.at(&["held", "top"]).num() - row.at(&["after", "top"]).num()).abs() <= 2.0
+            && (row.at(&["start", "left"]).num() - row.at(&["after", "left"]).num()).abs() > 200.0;
+        Ok(outcome(pass, row, "松手超过回显超时后，仍保留实际拖动落点"))
+    }
+
     /// 开 WASM 悬浮层页（1920×1080 深色、中文），等我方面板挂上并稳定后跑 `f`，关页。
     async fn with_wasm_overlay<T>(&self, fail: J, f: impl AsyncFnOnce(&Tab) -> R<T>) -> R<T> {
         self.with_wasm_overlay_opts(fail, Vec::new(), false, f)

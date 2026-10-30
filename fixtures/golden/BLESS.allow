@@ -26,3 +26,7 @@ added+removed+changed:grave.oppPools.murloc
 added:grave.pools.badges[*]
 added+removed+changed:counterBadges
 # 输入、原始事件和 records.json 全部不变；其它 VM 树强相等。
+
+# 37.0 牌库顺序修复：原输入的两条 SHUFFLE_DECK（PlayerID=1 / 2）新增 deckShuffled。
+# 移除这两条后，与旧快照的 965 条事件逐条一致；输入、VM 与战绩不变。
+raw power/real-arena-underground-2026-09-10/events.jsonl

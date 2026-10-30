@@ -11,7 +11,7 @@
 //!   用提交值，不闪回）。像素键的舞台（留牌 / 手牌标记 / 三选一等）与落位引擎一样走
 //!   [`pending_pixel_untracked`]（不订阅，rAF 内用）。
 //! - **待回显**（TS `pendingPos` / `pendingSize`，按节点身份记）：`set-setting` 是异步的，松手后的头几帧设置里还是
-//!   旧值；记下提交值直到设置回显出同值，或超过 [`PENDING_ECHO_TIMEOUT_MS`]（主进程拒写 / 夹取）才让位。
+//!   旧值；写入请求在途时一直保留提交值，回包后才启动 [`PENDING_ECHO_TIMEOUT_MS`] 等待回显；拒写立即让位。
 //!   TS 是惰性的（下一帧渲染时才判超时），这里另挂一次定时器在超时后通知订阅方重算（没有新帧也会让位）。
 //!
 //! 锁定穿透态（D-8 / D-12）不开始拖拽与拉伸。独立面板窗不绑任何拖拽（窗口由 OS / `-webkit-app-region` 拖动）。
@@ -221,12 +221,16 @@ struct ResizeOp {
 /// 已提交、尚未回显的位置（比例键也存这里，`anchor` 为 None）。
 struct PendingPos {
     el: Element,
+    key: &'static str,
+    request: u64,
     value: OverlayPixelPos,
     at: f64,
 }
 
 struct PendingSize {
     el: Element,
+    key: &'static str,
+    request: u64,
     w: f64,
     h: f64,
     at: f64,
@@ -239,6 +243,7 @@ struct StageSlot {
 
 #[derive(Default)]
 struct DragState {
+    request: u64,
     drag: Option<DragOp>,
     resize: Option<ResizeOp>,
     pending_pos: Vec<PendingPos>,
@@ -323,22 +328,26 @@ fn take_pending(el: &Element, saved: (f64, f64), now: f64) -> Option<OverlayPixe
     })
 }
 
-fn remember_pos(el: &Element, value: OverlayPixelPos, now: f64) {
+fn remember_pos(el: &Element, key: &'static str, value: OverlayPixelPos, now: f64) {
     DRAG.with_borrow_mut(|d| {
         d.pending_pos.retain(|p| p.el != *el);
         d.pending_pos.push(PendingPos {
             el: el.clone(),
+            key,
+            request: 0,
             value,
             at: now,
         });
     });
 }
 
-fn remember_size(el: &Element, w: f64, h: f64, now: f64) {
+fn remember_size(el: &Element, key: &'static str, w: f64, h: f64, now: f64) {
     DRAG.with_borrow_mut(|d| {
         d.pending_size.retain(|p| p.el != *el);
         d.pending_size.push(PendingSize {
             el: el.clone(),
+            key,
+            request: 0,
             w,
             h,
             at: now,
@@ -372,7 +381,8 @@ fn on_expiry() {
         d.expiry_armed = false;
         d.pending_pos.retain(|p| !pending_expired(p.at, now));
         d.pending_size.retain(|p| !pending_expired(p.at, now));
-        !d.pending_pos.is_empty() || !d.pending_size.is_empty()
+        d.pending_pos.iter().any(|p| p.at.is_finite())
+            || d.pending_size.iter().any(|p| p.at.is_finite())
     });
     touch_epoch();
     if remaining {
@@ -485,9 +495,48 @@ fn patch_insert(patch: &mut Map<String, Value>, key: &str, value: &impl Serializ
 }
 
 fn send_patch(patch: Map<String, Value>) {
-    if !patch.is_empty() {
-        super::host::set_setting_detached(patch);
+    if patch.is_empty() {
+        return;
     }
+    // IPC 排队、设置锁与建帧都可能超过 1.5 秒。未收到写入结果前不能把旧设置当成拒写。
+    let request = DRAG.with_borrow_mut(|d| {
+        d.request += 1;
+        for p in &mut d.pending_pos {
+            if patch.contains_key(p.key) {
+                p.request = d.request;
+                p.at = f64::INFINITY;
+            }
+        }
+        for p in &mut d.pending_size {
+            if patch.contains_key(p.key) {
+                p.request = d.request;
+                p.at = f64::INFINITY;
+            }
+        }
+        d.request
+    });
+    leptos::task::spawn_local(async move {
+        let accepted = super::host::set_setting_accepted(patch).await;
+        let now = js_sys::Date::now();
+        DRAG.with_borrow_mut(|d| {
+            d.pending_pos.retain_mut(|p| {
+                if p.request != request {
+                    return true;
+                }
+                p.at = now;
+                accepted
+            });
+            d.pending_size.retain_mut(|p| {
+                if p.request != request {
+                    return true;
+                }
+                p.at = now;
+                accepted
+            });
+        });
+        arm_expiry();
+        touch_epoch();
+    });
 }
 
 /// 旧位置迁移（落位引擎在客户区可信时每轮调一次）。
@@ -877,6 +926,7 @@ fn commit_drag() {
         };
         remember_pos(
             node,
+            key,
             OverlayPixelPos {
                 x: ratio.x,
                 y: ratio.y,
@@ -901,7 +951,7 @@ fn commit_drag() {
         };
         let pos = anchored(px, width, vw, vh, mode);
         mark_migrated(key);
-        remember_pos(node, pos.clone(), now);
+        remember_pos(node, key, pos.clone(), now);
         patch_insert(&mut patch, key, &pos);
     }
     send_patch(patch);
@@ -936,8 +986,8 @@ fn commit_resize() {
     let pos = anchored(px, w * layout::panel_scale(), vw, vh, AnchorMode::Edge);
     let node: &Element = op.el.as_ref();
     mark_migrated(pos_key);
-    remember_size(node, w, h, now);
-    remember_pos(node, pos.clone(), now);
+    remember_size(node, size_key, w, h, now);
+    remember_pos(node, pos_key, pos.clone(), now);
     let mut patch = Map::new();
     patch_insert(&mut patch, size_key, &OverlaySize { w, h });
     patch_insert(&mut patch, pos_key, &pos);
@@ -998,6 +1048,13 @@ mod tests {
             at + PENDING_ECHO_TIMEOUT_MS + 1.0
         ));
         assert!(pending_alive((1.0, 1.0), None, at, at));
+        // 请求尚未落定（IPC / 设置锁繁忙），不能按松手时间过早回到旧位置。
+        assert!(pending_alive(
+            (400.0, 300.0),
+            Some((100.0, 100.0)),
+            f64::INFINITY,
+            at + 60_000.0
+        ));
     }
 
     /// overlayFrameDom 首条：拖到 (400, 300)、屏上宽 280 → 像素照写 + 贴左锚点 0.20833 / 0.27778。

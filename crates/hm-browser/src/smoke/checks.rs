@@ -101,11 +101,18 @@ pub enum CheckFn {
     OverlayCountContrast,
     OverlayNameContrast,
     OverlayStateContrast,
+    OverlayPanelDrag,
     WU3,
     WO6,
 }
 
 pub const CHECKS: &[Check] = &[
+    Check {
+        id: "OVERLAY-PANEL-DRAG",
+        title: "记牌器拖动松手后保留位置（高分辨率、非默认缩放和已保存锚点）",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayPanelDrag,
+    },
     Check { id: "IR-H-01", title: "模态框居中（点侧栏版本号弹「关于」，dialog 不贴左上角）", needs_settings_schema: false, run: CheckFn::H01 },
     Check { id: "IR-H-02", title: "结论条不溢出（状态页长错误原因，图标 + 文案同一行、不越出卡片）", needs_settings_schema: false, run: CheckFn::H02 },
     Check {
@@ -566,6 +573,7 @@ impl Smoke {
             | CheckFn::SkinPreviewContrast
             | CheckFn::OverlayCountContrast
             | CheckFn::OverlayNameContrast
+            | CheckFn::OverlayPanelDrag
             | CheckFn::OverlayStateContrast => self.run_late_check(which).await,
         }
     }
@@ -608,6 +616,7 @@ impl Smoke {
             CheckFn::OverlayCountContrast => self.overlay_count_contrast().await,
             CheckFn::OverlayNameContrast => self.overlay_name_contrast().await,
             CheckFn::OverlayStateContrast => self.overlay_state_contrast().await,
+            CheckFn::OverlayPanelDrag => self.overlay_panel_drag().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(

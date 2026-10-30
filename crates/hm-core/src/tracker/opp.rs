@@ -434,7 +434,11 @@ impl Tracker {
             deck_imported: self.cs.opp_deck_imported,
             deck_model_reliable,
             // 对手牌库里身份已知的牌（L3）
-            deck_known: deck_known_vms(&self.cs.opp_deck_known, &*self.cards),
+            deck_known: deck_known_vms(
+                &self.cs.opp_deck_known,
+                &*self.cards,
+                self.cs.counts.opp_deck,
+            ),
             archetype,
             guess: guess.filter(|g| !g.is_empty()),
             history: None,

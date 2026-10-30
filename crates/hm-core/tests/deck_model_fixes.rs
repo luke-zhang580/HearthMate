@@ -98,6 +98,180 @@ fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
     t.feed_power_events(evs, false, true);
 }
 
+fn known_edge(t: &Tracker, mine: bool, edge: hm_core::types::DeckPositionNamed) -> Vec<String> {
+    let (known, count) = if mine {
+        (&t.cs.my_deck_known, t.cs.counts.my_deck)
+    } else {
+        (&t.cs.opp_deck_known, t.cs.counts.opp_deck)
+    };
+    hm_core::tracker::model::known_at_deck_edge(
+        &hm_core::tracker::model::deck_known_vms(known, &db_of([]), count),
+        edge,
+    )
+    .into_iter()
+    .map(|c| c.card_id)
+    .collect()
+}
+
+#[test]
+fn deck_order_position_before_identity_and_counts_is_not_lost() {
+    use hm_core::types::DeckPositionNamed::{Bottom, Top};
+    let mut t = started(vec![card("X", 31, "MINION"), card("Y", 32, "MINION")]);
+    let mut parser = PowerLogParser::new();
+    let mut lines = midgame_head();
+    for (id, pos) in [(41, 1), (42, 2)] {
+        lines.extend([
+            pw(&format!("FULL_ENTITY - Creating ID={id} CardID=")),
+            pw("    tag=CONTROLLER value=1"),
+            pw("    tag=ZONE value=DECK"),
+            pw(&format!("    tag=ZONE_POSITION value={pos}")),
+        ]);
+    }
+    feed(&mut t, &parse(&mut parser, &lines));
+    assert!(t.cs.my_deck_known.is_empty(), "未知身份不能凭位置展示");
+    let mut reveal = Vec::new();
+    for (id, cid) in [(41, "X"), (42, "Y")] {
+        reveal.push(pw(&format!(
+            "SHOW_ENTITY - Updating Entity={id} CardID={cid}"
+        )));
+        reveal.push(pw("    tag=CARDTYPE value=MINION"));
+    }
+    reveal.push(pw("TAG_CHANGE Entity=GameEntity tag=TURN value=3"));
+    feed(&mut t, &parse(&mut parser, &reveal));
+    assert_eq!(known_edge(&t, true, Top), ["X"]);
+    assert_eq!(
+        known_edge(&t, true, Bottom),
+        ["Y"],
+        "counts={:?}; positions={:?}",
+        t.cs.counts,
+        t.cs.deck_positions
+    );
+    feed(
+        &mut t,
+        &parse(
+            &mut parser,
+            &[
+                pw("TAG_CHANGE Entity=41 tag=ZONE value=HAND"),
+                pw("TAG_CHANGE Entity=42 tag=ZONE_POSITION value=1"),
+            ],
+        ),
+    );
+    assert_eq!(known_edge(&t, true, Top), ["Y"], "抽走顶牌后下一张成为顶牌");
+    assert!(!t.cs.my_deck_known.contains_key(&41));
+    feed(
+        &mut t,
+        &parse(
+            &mut parser,
+            &[pw("TAG_CHANGE Entity=42 tag=ZONE_POSITION value=0")],
+        ),
+    );
+    assert!(
+        known_edge(&t, true, Top).is_empty(),
+        "位置归零不能保留顶牌标记"
+    );
+}
+
+/// 2026-10-30 术士对牧师：保留真实日志的先创建后揭示、LINKED_ENTITY 与选择行顺序；省去个人信息。
+#[test]
+fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
+    use hm_core::types::DeckPositionNamed::{Bottom, Top};
+    let mut t = started(vec![]);
+    let mut parser = PowerLogParser::new();
+    let mut lines = midgame_head();
+    lines.extend([
+        pw("BLOCK_START BlockType=TRIGGER Entity=[entityName=小鬼马仔 id=11 zone=GRAVEYARD zonePos=0 cardId=JAIL_399 player=1] EffectCardId= EffectIndex=0 Target=0"),
+    ]);
+    for id in [110, 111] {
+        lines.extend([
+            pw(&format!("FULL_ENTITY - Creating ID={id} CardID=")),
+            pw("    tag=ZONE value=DECK"),
+            pw("    tag=CONTROLLER value=1"),
+            pw(&format!(
+                "SHOW_ENTITY - Updating Entity={id} CardID=JAIL_399t1"
+            )),
+            pw("    tag=CONTROLLER value=1"),
+            pw("    tag=CARDTYPE value=MINION"),
+            pw("    tag=ZONE value=DECK"),
+            pw("    tag=CREATOR value=11"),
+            pw(&format!("HIDE_ENTITY - Entity={id} tag=ZONE value=DECK")),
+        ]);
+    }
+    lines.push(pw("BLOCK_END"));
+    feed(&mut t, &parse(&mut parser, &lines));
+    assert_eq!(known_edge(&t, true, Bottom), ["JAIL_399t1", "JAIL_399t1"]);
+
+    // 陷害选择的是 SETASIDE 副本，真正的库牌没有 ZONE_POSITION=1。
+    let choice = vec![
+        pw("FULL_ENTITY - Creating ID=135 CardID=JAIL_399t1"),
+        pw("    tag=CONTROLLER value=2"), pw("    tag=ZONE value=SETASIDE"),
+        pw("TAG_CHANGE Entity=135 tag=LINKED_ENTITY value=110"),
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - id=3 Player=Opp#456 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1".into(),
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Source=[entityName=陷害 id=72 zone=GRAVEYARD zonePos=0 cardId=CAP_403 player=2]".into(),
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Entities[0]=[entityName=小鬼奶奶 id=135 zone=SETASIDE zonePos=0 cardId=JAIL_399t1 player=2]".into(),
+    ];
+    feed(&mut t, &parse(&mut parser, &choice));
+    let chosen = vec![
+        "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - id=3 Player=Opp#456 EntitiesCount=1".into(),
+        "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - Entities[0]=[entityName=小鬼奶奶 id=135 zone=SETASIDE zonePos=0 cardId=JAIL_399t1 player=2]".into(),
+    ];
+    // head 和选中实体跨轮询批次也要识别，不能把未选中的发现选项都记成顶牌。
+    feed(&mut t, &parse(&mut parser, &chosen[..1]));
+    assert!(known_edge(&t, true, Top).is_empty());
+    feed(&mut t, &parse(&mut parser, &chosen[1..]));
+    assert_eq!(known_edge(&t, true, Top), ["JAIL_399t1"]);
+    assert_eq!(known_edge(&t, true, Bottom), ["JAIL_399t1"]);
+    assert!(!t.cs.my_deck_known.contains_key(&135));
+
+    feed(
+        &mut t,
+        &parse(&mut parser, &[pw("SHUFFLE_DECK PlayerID=1")]),
+    );
+    assert!(known_edge(&t, true, Top).is_empty());
+    assert!(known_edge(&t, true, Bottom).is_empty());
+    assert_eq!(
+        t.cs.my_deck_known.len(),
+        2,
+        "洗牌只作废顺序，公开身份仍保留"
+    );
+}
+
+#[test]
+fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
+    use hm_core::types::{
+        DeckPosition,
+        DeckPositionNamed::{Bottom, Top},
+    };
+    let mut t = started(vec![]);
+    for pid in [1, 2] {
+        feed(
+            &mut t,
+            &[PowerEvent::DeckEdge {
+                entity_id: pid + 40,
+                controller: pid,
+                card_id: format!("X{pid}"),
+                edge: Bottom,
+            }],
+        );
+    }
+    t.cs.deck_positions.insert(43, (1, 1));
+    feed(&mut t, &[PowerEvent::DeckShuffled { player_id: 1 }]);
+    assert!(known_edge(&t, true, Bottom).is_empty());
+    assert_eq!(known_edge(&t, false, Bottom), ["X2"]);
+    assert!(t.cs.deck_positions.is_empty());
+    t.note_deck_known(
+        43,
+        1,
+        "REVEALED",
+        hm_core::types::DeckKnownSource::Reveal,
+        None,
+    );
+    assert!(known_edge(&t, true, Top).is_empty());
+    assert_ne!(
+        t.cs.my_deck_known[&43].position,
+        Some(DeckPosition::Named(Top))
+    );
+}
+
 fn entity_tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
         entity_id,

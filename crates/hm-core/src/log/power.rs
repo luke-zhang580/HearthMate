@@ -303,6 +303,10 @@ re!(
     RE_CHOSEN_HEAD,
     r"^GameState\.DebugPrintEntitiesChosen\(\)\s+-\s+id=([0-9]+)"
 );
+re!(
+    RE_CHOSEN_ENTITY,
+    r"^GameState\.DebugPrintEntitiesChosen\(\)\s+-\s+Entities\[[0-9]+\]=(.+)$"
+);
 re!(RE_REF_CARDID, r"(?-u:\b)cardId=(\S*?)(?:\s|\])");
 re!(RE_GAME_ENTITY, r"^GameEntity EntityID=([0-9]+)");
 re!(RE_STEP_TAG, r"^tag=STEP value=(\S+)");
@@ -614,6 +618,8 @@ pub struct PowerLogParser {
     /// 上一次发出的 `gameMeta` 快照键（只在 meta 变化时发）。
     last_meta_key: String,
     pending_discover: Option<PendingDiscover>,
+    /// 陷害的选择结果在 head 后下一行到达；选项副本用 LINKED_ENTITY 指向实际库牌。
+    chosen_deck_top: bool,
     parse_error_count: u32,
     last_parse_error: String,
     /// 「无法识别行」的累计数（不随局清零，诊断用）。
@@ -834,6 +840,7 @@ impl PowerLogParser {
 
     fn handle_entity_choices(&mut self, rest: &str) {
         if let Some(head) = RE_CHOICES_HEAD.captures(rest) {
+            self.chosen_deck_top = false;
             // 新 head 到达时不得 flush 重发旧快照（跨轮询批次会短暂显示上一轮选项）。
             // 有进行中的选择则先发清除，再开始积累新候选；单批次 head+候选路径不受影响。
             if let Some(prev) = self.pending_discover.take() {
@@ -905,6 +912,9 @@ impl PowerLogParser {
     fn handle_entities_chosen(&mut self, rest: &str) {
         if let Some(head) = RE_CHOSEN_HEAD.captures(rest) {
             let choice_id = js_parse_int(&head[1]).unwrap_or(0);
+            self.chosen_deck_top = self.pending_discover.as_ref().is_some_and(|d| {
+                d.id == choice_id && d.source_card_id.as_deref() == Some("CAP_403")
+            });
             if self
                 .pending_discover
                 .as_ref()
@@ -915,7 +925,54 @@ impl PowerLogParser {
             self.emit(PowerEvent::DiscoverEnd {
                 choice_id: Some(choice_id),
             });
+        } else if self.chosen_deck_top {
+            if let Some(ent) = RE_CHOSEN_ENTITY.captures(rest) {
+                self.chosen_deck_top = false;
+                if let Some(copy) = self.resolve_ref(&ent[1]) {
+                    let original = self.tag_int(copy, "LINKED_ENTITY");
+                    if original > 0 && self.tag_of(original, "ZONE") == Some("DECK") {
+                        let card_id = self.card_id_of(copy);
+                        self.emit(PowerEvent::DeckEdge {
+                            entity_id: original,
+                            controller: self.controller_of(original),
+                            card_id,
+                            edge: crate::types::DeckPositionNamed::Top,
+                        });
+                    }
+                }
+            }
         }
+    }
+
+    fn emit_deck_effect_edge(&mut self, id: i64) {
+        // 小鬼马仔的两个小鬼奶奶逐个创建、后揭示，均没有 ZONE_POSITION。
+        // 只在该亡语块内确认置底；普通揭示与后续洗牌后的再次 SHOW 不提供顺序。
+        if self.tag_of(id, "ZONE") == Some("DECK")
+            && self.card_id_of(id) == "JAIL_399t1"
+            && self
+                .play_stack
+                .iter()
+                .rev()
+                .any(|b| b.block_type == "TRIGGER" && self.card_id_of(b.entity_id) == "JAIL_399")
+        {
+            self.emit(PowerEvent::DeckEdge {
+                entity_id: id,
+                controller: self.controller_of(id),
+                card_id: self.card_id_of(id),
+                edge: crate::types::DeckPositionNamed::Bottom,
+            });
+        }
+    }
+
+    fn handle_deck_shuffle(&mut self, t: &str) -> bool {
+        let Some(raw) = t.strip_prefix("SHUFFLE_DECK PlayerID=") else {
+            return false;
+        };
+        self.close_pending();
+        if let Some(player_id) = js_parse_int(raw).filter(|pid| *pid > 0) {
+            self.emit(PowerEvent::DeckShuffled { player_id });
+        }
+        true
     }
 
     fn emit_discover_snapshot(&mut self) {
@@ -1492,6 +1549,9 @@ impl PowerLogParser {
             // 不 return：本行继续按 GameEntity 定义解析
         }
 
+        if self.handle_deck_shuffle(t) {
+            return;
+        }
         // 按前缀分流，避免每行依次 exec 8+ 条正则（TAG_CHANGE 是热路径）。
         // 注意：前缀命中但内层正则失配时，TS 会**落到**下面的 META_DATA 段，这里照搬。
         if t.starts_with("tag=") {
@@ -3279,6 +3339,7 @@ impl PowerLogParser {
             self.emit_zone_change(id, "CREATED", &zone, None, false, synthesized_snapshot);
             counts_published = true;
             entered_play = zone == "PLAY";
+            self.emit_deck_effect_edge(id);
         }
         if let Some(z) = zone {
             // 同块换控已并入 zone 事件的 fromController，不另发 ControlChange。
@@ -3319,6 +3380,7 @@ impl PowerLogParser {
                 creator_card_id: self.creator_card_id_of(id),
             };
             self.emit(ev);
+            self.emit_deck_effect_edge(id);
         }
         // 英雄实体揭示
         let hero_pid = self.hero_wanted.get(&id).copied().unwrap_or(0);
@@ -3539,6 +3601,7 @@ impl PowerLogParser {
         self.pending_joust_infos = 0;
         self.pending_discover = None;
         self.bg_next_opp_by_pid.clear();
+        self.chosen_deck_top = false;
         self.bg_seat_alias_owner.clear();
         self.bg_seat_named_turn = 0;
         self.terminal_since.clear();

@@ -452,7 +452,8 @@ impl Tracker {
 
         let hand = self.own_hand_vms();
 
-        let deck_known = deck_known_vms(&self.cs.my_deck_known, &*self.cards);
+        let deck_known =
+            deck_known_vms(&self.cs.my_deck_known, &*self.cards, self.cs.counts.my_deck);
 
         Some(DeckVM {
             name: self.active_name.clone(),

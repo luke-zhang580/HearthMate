@@ -810,6 +810,8 @@ impl Tracker {
             | PowerEvent::Counts { .. }
             | PowerEvent::Reveal { .. }
             | PowerEvent::Joust { .. }
+            | PowerEvent::DeckShuffled { .. }
+            | PowerEvent::DeckEdge { .. }
             | PowerEvent::Hero { .. }
             | PowerEvent::Attack { .. }
             | PowerEvent::Damage { .. }

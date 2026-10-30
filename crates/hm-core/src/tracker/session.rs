@@ -299,6 +299,8 @@ pub struct ConstructedSession {
     pub opp_premium: IndexMap<String, i64>,
     pub opp_summoned: IndexMap<String, OppSummonedRec>,
     pub entity_pos: IndexMap<i64, i64>,
+    /// 牌库序号可先于身份到达，单独保存，避免混用手牌 / 场上站位。
+    pub deck_positions: IndexMap<i64, (i64, i64)>,
     pub opp_entries: IndexMap<i64, DeckEntry>,
     /// cardId → 对手导入卡组 dbf（`None` 值 = 负缓存）；`opp_entries` 变更时须清空（T-08）。
     pub opp_dbf_by_card_id: IndexMap<String, Option<i64>>,
