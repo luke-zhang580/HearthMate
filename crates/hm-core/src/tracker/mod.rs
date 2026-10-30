@@ -1545,10 +1545,12 @@ impl Tracker {
             );
             if let Some(m) = mine {
                 vm.my_hero_hp = Some(m.hp);
+                vm.my_hero_max_hp = Some(m.max_hp);
                 vm.my_hero_armor = Some(m.armor);
             }
             if let Some(o) = opp {
                 vm.opp_hero_hp = Some(o.hp);
+                vm.opp_hero_max_hp = Some(o.max_hp);
                 vm.opp_hero_armor = Some(o.armor);
             }
             if let Some(m) = my_mana {
@@ -1570,8 +1572,10 @@ impl Tracker {
                 .filter(|a| *a > 0);
         } else {
             vm.my_hero_hp = None;
+            vm.my_hero_max_hp = None;
             vm.my_hero_armor = None;
             vm.opp_hero_hp = None;
+            vm.opp_hero_max_hp = None;
             vm.opp_hero_armor = None;
             vm.my_mana = None;
             vm.opp_mana = None;

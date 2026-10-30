@@ -1031,6 +1031,7 @@
   "overlay.turnBudgetTip": "回合计时自日志读到 TURN 起算，与客户端可能相差数秒；75 秒拉绳",
   "overlay.matchClock": "对局 {t}",
   "overlay.hudHp": "生命",
+  "overlay.hudMaxHp": "生命上限",
   "overlay.hudArmor": "护甲",
   "overlay.hudMana": "法力",
   "overlay.handCount": "手牌",

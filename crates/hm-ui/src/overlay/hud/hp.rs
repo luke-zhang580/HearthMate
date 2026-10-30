@@ -1,4 +1,4 @@
-//! 面板头行 1 右端的英雄胶囊组 `#deck-hp` / `#opp-hp`（TS `overlayHud.ts` `patchHeroHp` 349–510，§6.2）：生命（+护甲）/
+//! 面板头行 1 右端的英雄胶囊组 `#deck-hp` / `#opp-hp`（TS `overlayHud.ts` `patchHeroHp` 349–510，§6.2）：当前生命/上限（+护甲）/
 //! 攻 / 法伤 / 法力，对手一侧再加牌库 / 手牌 / 奥秘数。
 //!
 //! 没有宿主 VM（台账 §6「血量胶囊法力回退」：宿主不改）：读 `GameVM` 的英雄字段，本回合水晶数缺省时回退投影里
@@ -21,6 +21,7 @@ const HP_LOW_THRESHOLD: i64 = 15;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 struct HpInput {
     hp: Option<i64>,
+    max_hp: Option<i64>,
     armor: Option<i64>,
     atk: Option<i64>,
     spell_power: Option<i64>,
@@ -64,13 +65,19 @@ fn build_pills(tr: Tr, i: &HpInput) -> Vec<Pill> {
     if let Some(hp) = i.hp {
         let armor = i.armor.unwrap_or(0);
         let mut tip = vec![(tr.get("overlay.hudHp"), hp.to_string())];
+        let text = if let Some(max_hp) = i.max_hp.filter(|n| *n > 0) {
+            tip.push((tr.get("overlay.hudMaxHp"), max_hp.to_string()));
+            format!("{hp}/{max_hp}")
+        } else {
+            hp.to_string()
+        };
         if armor > 0 {
             tip.push((tr.get("overlay.hudArmor"), armor.to_string()));
         }
         out.push(Pill {
             cls: "hp",
             icon: "i-heart-f",
-            text: hp.to_string(),
+            text,
             armor: (armor > 0).then(|| format!("+{armor}")),
             low: hp < HP_LOW_THRESHOLD,
             tip,
@@ -206,6 +213,7 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
             g.as_ref().filter(|g| g.in_game).map(|g| match side {
                 Side::Mine => HpInput {
                     hp: g.my_hero_hp,
+                    max_hp: g.my_hero_max_hp,
                     armor: g.my_hero_armor,
                     atk: g.my_hero_atk,
                     spell_power: g.my_spell_power,
@@ -215,6 +223,7 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
                 },
                 Side::Opp => HpInput {
                     hp: g.opp_hero_hp,
+                    max_hp: g.opp_hero_max_hp,
                     armor: g.opp_hero_armor,
                     atk: g.opp_hero_atk,
                     spell_power: g.opp_spell_power,
@@ -395,5 +404,36 @@ mod tests {
             Some(format!("{hp} 10\n{armor} 2\n{mana} 1/1").as_str())
         );
         assert!(a.kv.as_deref().is_some_and(|kv| kv.starts_with("[[")));
+    }
+
+    #[test]
+    fn life_pill_shows_actual_maximum_and_keeps_armor_separate() {
+        let tr = zh();
+        let i = HpInput {
+            hp: Some(25),
+            max_hp: Some(32),
+            armor: Some(5),
+            ..HpInput::default()
+        };
+        let p = build_pills(tr, &i);
+        assert_eq!(p[0].text, "25/32");
+        assert_eq!(p[0].armor.as_deref(), Some("+5"));
+        assert!(p[0]
+            .tip
+            .contains(&(tr.get("overlay.hudMaxHp"), "32".into())));
+        for max_hp in [None, Some(0)] {
+            let p = build_pills(tr, &HpInput { max_hp, ..i });
+            assert_eq!(p[0].text, "25", "未知上限不能硬写 30");
+        }
+        let p = build_pills(
+            tr,
+            &HpInput {
+                hp: Some(0),
+                max_hp: Some(33),
+                ..i
+            },
+        );
+        assert_eq!(p[0].text, "0/33");
+        assert!(p[0].low);
     }
 }

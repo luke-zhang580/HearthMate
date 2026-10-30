@@ -1031,6 +1031,7 @@
   "overlay.turnBudgetTip": "Turn clock starts when TURN is read from the log and may lag the client by a few seconds; rope at 75s",
   "overlay.matchClock": "Match {t}",
   "overlay.hudHp": "HP",
+  "overlay.hudMaxHp": "Maximum Health",
   "overlay.hudArmor": "Armor",
   "overlay.hudMana": "Mana",
   "overlay.handCount": "Hand",

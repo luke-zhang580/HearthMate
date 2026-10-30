@@ -16,10 +16,11 @@ use crate::types::{
 use super::model::{grave_kind_order, GraveEntry};
 use super::session::{ConstructedSession, MinionInPlay};
 
-/// TS `constructedHeroVitals` 的返回（`{ hp, armor }`）。
+/// 构筑英雄当前生命、生命上限和护甲。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeroVitalsVM {
     pub hp: i64,
+    pub max_hp: i64,
     pub armor: i64,
 }
 
@@ -30,6 +31,7 @@ pub fn constructed_hero_vitals(v: Option<&super::session::HeroVitals>) -> Option
     let health = v.health?;
     Some(HeroVitalsVM {
         hp: (health - v.damage).max(0),
+        max_hp: health.max(0),
         armor: v.armor.max(0),
     })
 }
@@ -412,7 +414,7 @@ mod tests {
             armor: 2,
         }))
         .expect("有 health 就有结果");
-        assert_eq!((v.hp, v.armor), (23, 2));
+        assert_eq!((v.hp, v.max_hp, v.armor), (23, 30, 2));
         // 伤害超过生命不得出负
         let v = constructed_hero_vitals(Some(&HeroVitals {
             health: Some(5),

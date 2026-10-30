@@ -352,6 +352,51 @@ const LATE_FONT_JS: &str = "(() => { const sh = new CSSStyleSheet(); \
      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sh]; return true; })()";
 
 impl Smoke {
+    pub(super) async fn overlay_max_health(&self) -> R<Outcome> {
+        let row = self.with_wasm_overlay(J::obj(), async |tab: &Tab| {
+            let probe = r"(() => {
+                const read = id => { const p = document.querySelector('#'+id+' .hud-pill.hp');
+                    return {text:p?.querySelector('span')?.textContent,
+                        armor:p?.querySelector('.armor')?.textContent || null, title:p?.title,
+                        low:p?.getAttribute('data-hp-low') || null}; };
+                return {mine:read('deck-hp'),opp:read('opp-hp')};
+            })()";
+            tab.eval(r"window.__hmPush(s => ({...s, game:{...s.game,inGame:true,
+                myHeroHp:33,myHeroMaxHp:40,myHeroArmor:5,oppHeroHp:30,oppHeroMaxHp:30,
+                oppHeroArmor:0}}))").await?;
+            raf_settle(tab, 100).await?;
+            let initial = tab.eval(probe).await?;
+            tab.eval(r"window.__hmPush(s => ({...s, game:{...s.game,
+                myHeroHp:25,myHeroMaxHp:32,oppHeroHp:45,oppHeroMaxHp:45}}))").await?;
+            raf_settle(tab, 100).await?;
+            let stolen = tab.eval(probe).await?;
+            tab.eval(r"window.__hmPush(s => ({...s, game:{...s.game,
+                myHeroHp:33,myHeroMaxHp:33}}))").await?;
+            raf_settle(tab, 100).await?;
+            let restored = tab.eval(probe).await?;
+            tab.eval(r"window.__hmPush(s => ({...s, game:{...s.game,
+                myHeroMaxHp:null,oppHeroMaxHp:null}}))").await?;
+            raf_settle(tab, 100).await?;
+            let unknown = tab.eval(probe).await?;
+            Ok(jobj! {"initial"=>initial,"stolen"=>stolen,"restored"=>restored,"unknown"=>unknown})
+        }).await?;
+        let pass = row.at(&["initial", "mine", "text"]).as_str() == Some("33/40")
+            && row.at(&["stolen", "mine", "text"]).as_str() == Some("25/32")
+            && row.at(&["stolen", "opp", "text"]).as_str() == Some("45/45")
+            && row.at(&["stolen", "mine", "armor"]).as_str() == Some("+5")
+            && row
+                .at(&["stolen", "mine", "title"])
+                .as_str()
+                .is_some_and(|s| s.contains("生命上限 32"))
+            && row.at(&["restored", "mine", "text"]).as_str() == Some("33/33")
+            && row.at(&["unknown", "mine", "text"]).as_str() == Some("33");
+        Ok(outcome(
+            pass,
+            row,
+            "显示当前生命/真实上限，后续变化同步，护甲不混入上限",
+        ))
+    }
+
     pub(super) async fn overlay_panel_drag(&self) -> R<Outcome> {
         let row = self
             .with_wasm_overlay(J::obj(), async |tab: &Tab| {

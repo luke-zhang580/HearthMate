@@ -184,10 +184,12 @@ pub struct OvlGame {
     pub turn_started_at: Option<i64>,
     /// 先后手：`deck/header`
     pub coin_play: Option<CoinPlay>,
-    /// 血量胶囊：`hud/hp`（以下 12 项同）
+    /// 血量胶囊：`hud/hp`（以下 14 项同）
     pub my_hero_hp: Option<i64>,
+    pub my_hero_max_hp: Option<i64>,
     pub my_hero_armor: Option<i64>,
     pub opp_hero_hp: Option<i64>,
+    pub opp_hero_max_hp: Option<i64>,
     pub opp_hero_armor: Option<i64>,
     pub my_mana: Option<i64>,
     pub opp_mana: Option<i64>,

@@ -102,11 +102,18 @@ pub enum CheckFn {
     OverlayNameContrast,
     OverlayStateContrast,
     OverlayPanelDrag,
+    OverlayMaxHealth,
     WU3,
     WO6,
 }
 
 pub const CHECKS: &[Check] = &[
+    Check {
+        id: "OVERLAY-MAX-HEALTH",
+        title: "双方生命上限变化即时显示，护甲独立，未知上限不猜默认值",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayMaxHealth,
+    },
     Check {
         id: "OVERLAY-PANEL-DRAG",
         title: "记牌器拖动松手后保留位置（高分辨率、非默认缩放和已保存锚点）",
@@ -574,6 +581,7 @@ impl Smoke {
             | CheckFn::OverlayCountContrast
             | CheckFn::OverlayNameContrast
             | CheckFn::OverlayPanelDrag
+            | CheckFn::OverlayMaxHealth
             | CheckFn::OverlayStateContrast => self.run_late_check(which).await,
         }
     }
@@ -617,6 +625,7 @@ impl Smoke {
             CheckFn::OverlayNameContrast => self.overlay_name_contrast().await,
             CheckFn::OverlayStateContrast => self.overlay_state_contrast().await,
             CheckFn::OverlayPanelDrag => self.overlay_panel_drag().await,
+            CheckFn::OverlayMaxHealth => self.overlay_max_health().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(

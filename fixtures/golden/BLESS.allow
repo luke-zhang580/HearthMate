@@ -30,3 +30,7 @@ added+removed+changed:counterBadges
 # 37.0 牌库顺序修复：原输入的两条 SHUFFLE_DECK（PlayerID=1 / 2）新增 deckShuffled。
 # 移除这两条后，与旧快照的 965 条事件逐条一致；输入、VM 与战绩不变。
 raw power/real-arena-underground-2026-09-10/events.jsonl
+
+# 英雄生命上限显示：仅从已有 HEALTH 标签新增双方上限字段，其余 VM 与战绩逐字段不变。
+added:game.myHeroMaxHp
+added:game.oppHeroMaxHp

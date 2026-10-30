@@ -1604,10 +1604,15 @@ contract! {
         /// 构筑英雄剩余生命（HEALTH−DAMAGE）；战棋或缺标签缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub my_hero_hp: Option<i64>,
+        /// 构筑英雄当前生命上限（HEALTH），包含增减上限效果；未知时缺省，不猜 30。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_hero_max_hp: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub my_hero_armor: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_hero_hp: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_hero_max_hp: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_hero_armor: Option<i64>,
         /// 构筑剩余法力（RESOURCES − RESOURCES_USED）；战棋走金币，不填
