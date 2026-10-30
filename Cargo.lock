@@ -1796,7 +1796,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hm-app"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1848,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "hm-contract"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "indexmap 2.14.2",
  "serde",
@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "hm-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "hm-contract",
  "hm-core",
@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "hm-data"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -1894,7 +1894,7 @@ dependencies = [
 
 [[package]]
 name = "hm-domain"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "hm-contract",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "hm-golden"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "flate2",
  "hm-core",
@@ -1921,7 +1921,7 @@ dependencies = [
 
 [[package]]
 name = "hm-memory"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6500,7 +6500,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "flate2",
  "hm-data",
