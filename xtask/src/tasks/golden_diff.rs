@@ -838,12 +838,14 @@ fn manifest_intro_commit(cwd: &Path, head: &str) -> crate::Result<Option<String>
 }
 
 /// 脚本自己源码里最早引入 `marker` 的提交（`-S` pickaxe）；没有返回 None（调用方按旧口径判）。
+/// 必须遍历完整历史：脚本删除后再合并时，两侧都没有该路径，默认历史简化可能跳过引入标记的分支。
 fn marker_since_commit(cwd: &Path, head: &str, marker: &str) -> crate::Result<Option<String>> {
     let out = git(
         cwd,
         &[
             "log",
             "--format=%H",
+            "--full-history",
             "-S",
             marker,
             "--topo-order",
@@ -1402,6 +1404,78 @@ mod tests {
                 None => format!("{} {}", e.kind, e.path),
             })
             .collect()
+    }
+
+    #[test]
+    fn audit_preserves_rule_markers_when_deleted_script_is_merged() -> crate::Result<()> {
+        let scratch_root = std::env::temp_dir().canonicalize()?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let repo = scratch_root.join(format!(
+            "hm-golden-history-{}-{nonce:x}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&repo)?;
+        let repo = repo.canonicalize()?;
+        git(&repo, &["init", "--initial-branch=master"])?;
+        git(&repo, &["config", "user.name", "Golden audit test"])?;
+        git(
+            &repo,
+            &["config", "user.email", "golden-audit@example.invalid"],
+        )?;
+        git(&repo, &["config", "commit.gpgsign", "false"])?;
+        git(&repo, &["commit", "--allow-empty", "-m", "Initial master"])?;
+        git(&repo, &["switch", "-c", "rewrite"])?;
+
+        std::fs::create_dir_all(repo.join("scripts"))?;
+        std::fs::create_dir_all(repo.join("fixtures/golden/power/case-a"))?;
+        std::fs::write(
+            repo.join(MARKER_SCRIPT),
+            format!("// {RAW_STRICT_MARKER}\n// {DIFF_STRICT_MARKER}\n"),
+        )?;
+        std::fs::write(repo.join(ALLOW), "raw power/case-a/**\n")?;
+        std::fs::write(repo.join(VM), r#"{"items":[]}"#)?;
+        git(&repo, &["add", "--", MARKER_SCRIPT, ALLOW, VM])?;
+        git(&repo, &["commit", "-m", "Introduce strict audit rules"])?;
+        let intro = git(&repo, &["rev-parse", "HEAD"])?;
+        let intro = util::js_trim(&intro).to_string();
+
+        std::fs::write(repo.join(ALLOW), "added:items[*]\n")?;
+        std::fs::write(repo.join(VM), r#"{"items":[1]}"#)?;
+        git(&repo, &["add", "--", ALLOW, VM])?;
+        git(&repo, &["commit", "-m", "Allow one array element"])?;
+        std::fs::remove_file(repo.join(MARKER_SCRIPT))?;
+        git(&repo, &["add", "--", MARKER_SCRIPT])?;
+        git(&repo, &["commit", "-m", "Remove obsolete audit script"])?;
+
+        git(&repo, &["switch", "master"])?;
+        git(&repo, &["commit", "--allow-empty", "-m", "Master work"])?;
+        git(&repo, &["merge", "--no-ff", "--no-edit", "rewrite"])?;
+        assert!(!repo.join(MARKER_SCRIPT).exists());
+        assert_eq!(manifest_intro_commit(&repo, "HEAD")?, Some(intro.clone()));
+        for marker in [RAW_STRICT_MARKER, DIFF_STRICT_MARKER] {
+            assert_eq!(
+                marker_since_commit(&repo, "HEAD", marker)?,
+                Some(intro.clone()),
+                "Merging a branch that deleted the script must retain its rule history"
+            );
+        }
+        let accepted = audit_history(&repo, &[])?;
+        assert!(accepted.commits >= 2);
+        assert_eq!(accepted.bad, 0, "The permitted array addition must pass");
+
+        // A raw glob must still reject modifications to comparable JSON.
+        std::fs::write(repo.join(ALLOW), "raw power/case-a/**\n")?;
+        std::fs::write(repo.join(VM), r#"{"items":[2]}"#)?;
+        git(&repo, &["add", "--", ALLOW, VM])?;
+        git(&repo, &["commit", "-m", "Unauthorized JSON modification"])?;
+        assert_eq!(audit_history(&repo, &[])?.bad, 1);
+        assert!(!repo.join(AUDIT_WAIVE_FILE).exists());
+
+        assert!(repo.starts_with(&scratch_root));
+        std::fs::remove_dir_all(&repo)?;
+        Ok(())
     }
 
     /// 平移 `src/test/goldenDiffCheck.test.ts`「BLESS.allow 语法」。
