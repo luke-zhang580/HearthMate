@@ -1,0 +1,1131 @@
+//! 契约类型的 `serde_json` 往返测试。
+//!
+//! 两层保护：
+//!
+//! 1. **饱和样本往返**：`tests/fixtures/appstate.sample.json` 由 TS 侧
+//!    `node scripts/gen-rust-contract-fixture.mjs` 生成（`settings` 段 = 真实的
+//!    `defaultSettings('en-US')` + 像素位置的可选 `anchor`（D-7，出厂值没有它，饱和样本补一个以覆盖
+//!    该路径，IR-G-11），`counters` 段由生成物 `src/shared/contract/constructed.ts` 的 `CountersVM`
+//!    逐字段铺满，其余 VM 手写成「每个可选字段都有值」）。
+//!    反序列化成 [`AppState`] 再序列化回来，必须与原 JSON **逐字段相等**——
+//!    字段名拼错会被 serde 当未知字段丢掉，往返比对随即变红。
+//! 2. **逐结构体默认值往返**：每个契约结构体都过一遍 `to_string → from_str`，
+//!    锁住「可选字段缺省时不写出」与「必填字段恒写出」的口径。
+
+use hm_core::arena_draft::*;
+use hm_core::match_views::*;
+use hm_core::types::*;
+use serde_json::Value;
+
+const SAMPLE: &str = include_str!("fixtures/appstate.sample.json");
+
+/// TS 侧 `defaultSettings('en-US')` 的冻结产物——与 hm-app `tests/settings_compat.rs` 同一份夹具
+///（生成方式与维护口径见那边的模块头）。
+const TS_DEFAULT_SETTINGS: &str =
+    include_str!("../../hm-app/tests/fixtures/ts-default-settings.json");
+
+/// canonical 比较：`1` 与 `1.0` 视为相等（规格 §2.3 的浮点口径）。
+fn json_eq(a: &Value, b: &Value, path: &str, diffs: &mut Vec<String>) {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let (x, y) = (
+                x.as_f64().unwrap_or(f64::NAN),
+                y.as_f64().unwrap_or(f64::NAN),
+            );
+            if (x - y).abs() >= 1e-9 {
+                diffs.push(format!("{path}: {x} != {y}"));
+            }
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            if x.len() != y.len() {
+                diffs.push(format!("{path}: 数组长度 {} != {}", x.len(), y.len()));
+                return;
+            }
+            for (i, (x, y)) in x.iter().zip(y).enumerate() {
+                json_eq(x, y, &format!("{path}[{i}]"), diffs);
+            }
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            for (k, v) in x {
+                match y.get(k) {
+                    Some(w) => json_eq(v, w, &format!("{path}.{k}"), diffs),
+                    None => diffs.push(format!("{path}.{k}: Rust 侧丢了这个字段")),
+                }
+            }
+            for k in y.keys() {
+                if !x.contains_key(k) {
+                    diffs.push(format!("{path}.{k}: Rust 侧多出这个字段"));
+                }
+            }
+        }
+        _ if a == b => {}
+        _ => diffs.push(format!("{path}: {a} != {b}")),
+    }
+}
+
+#[test]
+fn appstate_sample_roundtrips_field_for_field() {
+    let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
+    let state: AppState = serde_json::from_str(SAMPLE).expect("AppState 反序列化失败");
+    let back = serde_json::to_value(&state).expect("AppState 序列化失败");
+    let mut diffs = Vec::new();
+    json_eq(&original, &back, "$", &mut diffs);
+    assert!(diffs.is_empty(), "往返不一致：\n{}", diffs.join("\n"));
+}
+
+/// 饱和样本必须真的把 `CountersVM` 的 224 个字段都铺满——否则上面那条断言是空转。
+#[test]
+fn counters_sample_is_saturated() {
+    let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
+    let counters = original["counters"].as_object().expect("counters 段缺失");
+    assert_eq!(counters.len(), 224, "CountersVM 字段数变了，重新生成夹具");
+}
+
+/// 可选字段缺省时不得出现在输出里（TS 的 `JSON.stringify` 会省略 undefined）。
+#[test]
+fn optional_fields_are_omitted_when_absent() {
+    let card = CardVM {
+        card_id: "CS2_029".into(),
+        name: "火球术".into(),
+        cost: 4,
+        initial: 2,
+        remaining: 1,
+        ..CardVM::default()
+    };
+    assert_eq!(
+        serde_json::to_string(&card).expect("序列化"),
+        r#"{"cardId":"CS2_029","name":"火球术","cost":4,"initial":2,"remaining":1}"#
+    );
+}
+
+/// `AppState` 里写成 `X | null` 的字段必须**显式输出 null**：
+/// preload 的分片合并靠 `'settings' in src` 判断键在不在，跳过会让它失效。
+#[test]
+fn appstate_nullable_fields_serialize_as_null() {
+    let s = serde_json::to_value(AppState::default()).expect("序列化");
+    for key in [
+        "deck",
+        "secrets",
+        "grave",
+        "board",
+        "counters",
+        "effects",
+        "discover",
+        "session",
+        "bg",
+        "bgPool",
+        "metaStats",
+        "metaStatsSources",
+        "cloud",
+    ] {
+        assert_eq!(s.get(key), Some(&Value::Null), "{key} 必须显式为 null");
+    }
+}
+
+/// WASM 批 5（w5-host-bg，O-05）：战棋面板与 `bg-pin` 的结构体默认值往返（类型在 `hm_contract::bg_panel`，不在
+/// `types` 的全量导入里，单列一条）；可选字段缺省不写出。
+#[test]
+fn bg_panel_types_roundtrip_their_default() {
+    use hm_core::bg::panel::{BgPanelVM, BgPinReply, BgPinRequest, BgShopChipVM};
+    fn roundtrip<T>(v: &T) -> String
+    where
+        T: serde::Serialize + for<'de> serde::Deserialize<'de> + PartialEq + std::fmt::Debug,
+    {
+        let s = serde_json::to_string(v).expect("序列化");
+        let back: T = serde_json::from_str(&s).expect("反序列化");
+        assert_eq!(&back, v, "{s}");
+        s
+    }
+    assert_eq!(
+        roundtrip(&BgPanelVM::default()),
+        r#"{"sub":[],"heroes":[],"pins":{"minions":[],"races":[],"remember":false}}"#
+    );
+    assert_eq!(roundtrip(&BgPinRequest::default()), r#"{"op":"toggle"}"#);
+    assert_eq!(
+        roundtrip(&BgPinReply::default()),
+        r#"{"ok":false,"pins":{"minions":[],"races":[],"remember":false}}"#
+    );
+    assert_eq!(
+        roundtrip(&BgShopChipVM::default()),
+        r#"{"cardId":"","name":"","want":false}"#
+    );
+}
+
+/// 混合联合 `'top' | 'bottom' | number` 的 untagged 表达：三种形态都要往返。
+#[test]
+fn deck_position_union_roundtrips() {
+    for (json, expect) in [
+        (r#""top""#, DeckPosition::Named(DeckPositionNamed::Top)),
+        (
+            r#""bottom""#,
+            DeckPosition::Named(DeckPositionNamed::Bottom),
+        ),
+        ("7", DeckPosition::Index(7)),
+    ] {
+        let v: DeckPosition = serde_json::from_str(json).expect("反序列化");
+        assert_eq!(v, expect);
+        assert_eq!(serde_json::to_string(&v).expect("序列化"), json);
+    }
+}
+
+/// `CounterModes` 是 `Record<SpecialCounterId, …>`：60 项、键是 camelCase 字面量、保序。
+#[test]
+fn counter_modes_cover_all_ids_in_order() {
+    let modes = default_counter_modes();
+    assert_eq!(modes.len(), 60);
+    let json = serde_json::to_value(&modes).expect("序列化");
+    let obj = json.as_object().expect("对象");
+    assert_eq!(obj.len(), 60);
+    let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+    assert_eq!(keys[0], "fatigue");
+    assert_eq!(keys[7], "corpsesSpent");
+    assert_eq!(keys[53], "libramReduction");
+    // B2-21 的新机制计数器追加在末尾：老设置文件缺这三键时由净化器按 auto 补齐；
+    // F1-01（37.0）的克苏恩技能计数同样追加在末尾
+    assert_eq!(
+        &keys[54..],
+        [
+            "herald",
+            "kindred",
+            "rafaam",
+            "cthunAbilities",
+            "deathrattleSummons",
+            "minionMana"
+        ]
+    );
+    assert_eq!(
+        obj["fatigue"],
+        serde_json::json!({ "mine": "auto", "opp": "auto" })
+    );
+}
+
+/// 默认设置必须与 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings` 逐字段一致
+///（`lang` 依系统 locale 变化，单独排除）。
+///
+/// 对照的是 TS 默认设置的冻结产物，不是饱和样本的 settings 段：样本为覆盖 D-7 的可选 `anchor`
+/// 给像素位置补了值（IR-G-11），而出厂值没有 anchor（Rust `anchor: None`、TS `{ x: -1, y: -1 }`，
+/// 首次在可信客户区渲染时才由渲染层迁移回写）。样本与出厂值的关系由下一个用例单独锁。
+#[test]
+fn default_settings_match_ts() {
+    let mut ts: Value = serde_json::from_str(TS_DEFAULT_SETTINGS).expect("TS 默认设置夹具");
+    let mut rs = serde_json::to_value(AppSettings::default()).expect("序列化");
+    // TS 夹具用 'en-US' 生成（defaultSettings 按 OS locale 选），Rust 的 Default 取 zh-CN
+    ts["lang"] = Value::Null;
+    rs["lang"] = Value::Null;
+    let mut diffs = Vec::new();
+    json_eq(&ts, &rs, "settings", &mut diffs);
+    assert!(
+        diffs.is_empty(),
+        "默认设置与 TS 不一致：\n{}",
+        diffs.join("\n")
+    );
+}
+
+/// 饱和样本的 settings 段 = 出厂值 + 像素位置的 `anchor`（`gen-rust-contract-fixture.mjs` 的
+/// `withAnchors`），除此之外一个值都不许漂：否则样本往返测的就不是用户真拿到的那套设置。
+#[test]
+fn sample_settings_are_defaults_plus_saturated_anchors() {
+    let original: Value = serde_json::from_str(SAMPLE).expect("夹具");
+    let mut sample = original["settings"].clone();
+    let mut anchored = Vec::new();
+    for (key, value) in sample.as_object_mut().expect("settings 段是对象") {
+        if let Some(pos) = value.as_object_mut() {
+            if pos.remove("anchor").is_some() {
+                anchored.push(key.clone());
+            }
+        }
+    }
+    assert!(
+        !anchored.is_empty(),
+        "饱和样本的像素位置一个 anchor 都没有：D-7 的可选字段没被往返覆盖"
+    );
+    let mut ts: Value = serde_json::from_str(TS_DEFAULT_SETTINGS).expect("TS 默认设置夹具");
+    ts["lang"] = Value::Null;
+    sample["lang"] = Value::Null;
+    let mut diffs = Vec::new();
+    json_eq(&ts, &sample, "settings", &mut diffs);
+    assert!(
+        diffs.is_empty(),
+        "饱和样本的 settings 段（剔除 {anchored:?} 的 anchor 后）与出厂值不一致：\n{}",
+        diffs.join("\n")
+    );
+}
+
+/// 逐结构体往返：默认值序列化后必须能原样读回。
+macro_rules! roundtrip_default {
+    ($($t:ty),+ $(,)?) => {
+        #[test]
+        fn every_contract_type_roundtrips_its_default() {
+            $({
+                let v = <$t>::default();
+                let s = serde_json::to_string(&v)
+                    .unwrap_or_else(|e| panic!("{} 序列化失败：{e}", stringify!($t)));
+                let back: $t = serde_json::from_str(&s)
+                    .unwrap_or_else(|e| panic!("{} 反序列化失败：{e}（{s}）", stringify!($t)));
+                assert_eq!(v, back, "{} 往返不一致", stringify!($t));
+            })+
+        }
+    };
+}
+
+roundtrip_default!(
+    AppState,
+    AppSettings,
+    ArenaDeckFrameStat,
+    ArenaDeckEntry,
+    ArenaOfferCard,
+    ArenaOfferVM,
+    // WP-4D（F1-06）
+    ArenaPackageHintVM,
+    ArenaPick,
+    // WP-4D（F1-06）
+    ArenaRedraftCardVM,
+    ArenaRedraftVM,
+    ArenaRun,
+    // IR2-I-05
+    ArenaRunTally,
+    ArenaSeasonVM,
+    // IR2-I-08
+    ArenaSideboardEntry,
+    BgBoardCardVM,
+    BgBoardSnapVM,
+    BgCardRefVM,
+    BgDuoBoardVM,
+    BgDuoBoardsVM,
+    BgHeroPickVM,
+    BgHeroVM,
+    BgHpCurvePointVM,
+    BgOppMmrVM,
+    BgPoolMinionVM,
+    BgPoolTierVM,
+    BgPoolVM,
+    BgTierUpVM,
+    BgVM,
+    BoardMinionVM,
+    BoardVM,
+    CardBuffVM,
+    CardDetailVM,
+    CardLiteVM,
+    CardVM,
+    CardsDbFirestone,
+    CardsDbRelatedError,
+    CardsDbVM,
+    CatchupVM,
+    CloudArchetypeStat,
+    CloudArenaClassRow,
+    CloudArenaClassesVM,
+    CloudConstructedVM,
+    CloudVM,
+    CounterSideModes,
+    CountersVM,
+    CreatedCardVM,
+    DeckAnalysis,
+    DeckAnalysisRarity,
+    DeckAnalysisSideboard,
+    DeckAnalysisTypes,
+    DeckKnownCardVM,
+    DeckRecord,
+    DeckRunes,
+    DeckVM,
+    DipRect,
+    DiscoverCardVM,
+    DiscoverVM,
+    DynamicRelatedBranchVM,
+    DynamicRelatedVM,
+    EffectVM,
+    EffectsVM,
+    ExtraWinBounds,
+    GameVM,
+    GraveCardVM,
+    GravePoolBadgeVM,
+    GravePoolCardVM,
+    GravePoolsVM,
+    GraveVM,
+    // IR-E-08
+    HotkeyRegisterFailure,
+    HsVM,
+    HsWindowVM,
+    // IR-E-05
+    IngestIssue,
+    MatchBgCombat,
+    MatchBgCombatMinion,
+    MatchPlayedCard,
+    MatchRecord,
+    // WASM 批 1：分享图数字 / 分桶条行
+    BgPlaceHeadlineVM,
+    MatchShareBgHeroVM,
+    MatchShareCardVM,
+    WlBarRowVM,
+    // WASM 批 2：战绩页逐局序列 / 图表数值 / 单局留牌对比 / 可读段位
+    MatchBgOnlyMetricsVM,
+    MatchBgRatingSeriesVM,
+    MatchMonthBarVM,
+    MatchMonthTrendVM,
+    MatchMulliganViewVM,
+    MatchRankPointVM,
+    MatchRankSeriesVM,
+    MatchRatingCurveVM,
+    MatchRatingPointVM,
+    MatchRatingStatsVM,
+    MulliganDecisionVM,
+    RankLabelVM,
+    TrendTickVM,
+    // r10 补缺（hm_core::match_views）：四宫格行 / 战棋统计卡 / 原型对阵格
+    MatchBarRowsVM,
+    MatchBgHeroRowVM,
+    MatchBgBucketStatsVM,
+    MatchBgStatsVM,
+    ArchetypeCellVM,
+    MatchSummary,
+    MatchSummaryBg,
+    MatchSummaryBgHero,
+    MatchSummaryBucket,
+    MatchSummaryFacets,
+    MatchTimelinePlay,
+    MemReaderVM,
+    MetaStatEntry,
+    MetaStatSourceEntry,
+    NetHealthVM,
+    OppArchetypeVM,
+    OppCardVM,
+    OppGuessCardVM,
+    OppHandCardVM,
+    OppHistoryVM,
+    OppSummonedVM,
+    OppVM,
+    OverlayPixelPos,
+    OverlayPos,
+    OverlayRatioPos,
+    OverlaySize,
+    OwnHandCardVM,
+    PendingMatchWritesVM,
+    PossibleCardVM,
+    RankDetail,
+    RankMedal,
+    SavedDeck,
+    SecretCardVM,
+    SecretVM,
+    SessionRecapVM,
+    SideboardGroupVM,
+    SpellSchoolCountVM,
+    // WASM 批 1：主窗壳的宿主 VM
+    StatusGroupHealthVM,
+    StatusHealthRowVM,
+    StatusHealthVM,
+    StatusPillVM,
+    StatusVM,
+    // WASM 批 2（w2-host-status）：状态页整页与首启引导
+    UiText,
+    // WASM 批 4（w4-host-opppanel，O-02）：对手手牌入手回合与对手面板
+    hm_core::opp_panel::OppHandTurnLabelVM,
+    hm_core::opp_panel::OppSubChipVM,
+    hm_core::opp_panel::OppPanelSectionsVM,
+    hm_core::opp_panel::OppSecretsVM,
+    hm_core::opp_panel::OppPanelVM,
+    // r14-host-gaps：对手面板推测分节的键值提示一行（OppPanelVM.guessTip）
+    hm_core::opp_panel::OppKvRowVM,
+    StatusActionVM,
+    StatusPageRowVM,
+    StatusPageGroupVM,
+    StatusHeroVM,
+    StatusPreviewVM,
+    StatusSessionMetricVM,
+    StatusSessionVM,
+    StatusToastVM,
+    StatusPageVM,
+    OnboardStepVM,
+    OnboardToggleVM,
+    OnboardingVM,
+    StoreIssue,
+    StreakVM,
+    // WASM 批 5（w5-host-arena，O-06）：竞技场选秀悬浮层
+    ArenaDraftStatVM,
+    ArenaDraftWidgetVM,
+    ArenaDraftStageVM,
+    ArenaDraftRowVM,
+    ArenaDraftRedraftRowVM,
+    ArenaDraftRedraftVM,
+    ArenaDraftListVM,
+    ArenaDraftVM,
+    // WASM 批 4（w4-host-deckpanel，O-01）：卡组面板的逐行口径与面板级 VM
+    hm_core::deck_panel::DrawWithinVM,
+    hm_core::deck_panel::DrawOddsVM,
+    hm_core::deck_panel::CardMetaVM,
+    hm_core::deck_panel::MetaNotesVM,
+    hm_core::deck_panel::PanelAlertVM,
+    hm_core::deck_panel::SessionPillRowVM,
+    hm_core::deck_panel::SessionPillVM,
+    hm_core::deck_panel::DeckPanelVM,
+);
+
+/// 字面量枚举逐值往返（联合里的每个字面量都要能原样写回）。
+#[test]
+fn literal_enums_roundtrip_every_value() {
+    fn check<T>(values: &[T], expect: &[&str])
+    where
+        T: serde::Serialize + for<'de> serde::Deserialize<'de> + PartialEq + std::fmt::Debug,
+    {
+        assert_eq!(values.len(), expect.len());
+        for (v, want) in values.iter().zip(expect) {
+            let s = serde_json::to_string(v).expect("序列化");
+            assert_eq!(s, format!("\"{want}\""));
+            let back: T = serde_json::from_str(&s).expect("反序列化");
+            assert_eq!(&back, v);
+        }
+    }
+
+    check(
+        &[DeckSource::Auto, DeckSource::Manual, DeckSource::None],
+        &["auto", "manual", "none"],
+    );
+    check(
+        &[
+            OppHandOrigin::Start,
+            OppHandOrigin::Drawn,
+            OppHandOrigin::Created,
+        ],
+        &["start", "drawn", "created"],
+    );
+    check(
+        &[
+            DeckKnownSource::Reveal,
+            DeckKnownSource::Joust,
+            DeckKnownSource::Copied,
+            DeckKnownSource::ShuffledByMe,
+            DeckKnownSource::Dredge,
+        ],
+        &["reveal", "joust", "copied", "shuffledByMe", "dredge"],
+    );
+    check(
+        &[GraveKind::Died, GraveKind::Discarded, GraveKind::Milled],
+        &["died", "discarded", "milled"],
+    );
+    check(
+        &[
+            EffectKind::Weapon,
+            EffectKind::Quest,
+            EffectKind::Location,
+            EffectKind::Permanent,
+        ],
+        &["weapon", "quest", "location", "permanent"],
+    );
+    check(
+        &[
+            DynamicRelatedKind::Sideboard,
+            DynamicRelatedKind::Affected,
+            DynamicRelatedKind::Drawpool,
+            DynamicRelatedKind::Oracle,
+            DynamicRelatedKind::Genpool,
+        ],
+        &["sideboard", "affected", "drawpool", "oracle", "genpool"],
+    );
+    check(
+        &[
+            OracleKind::Tess,
+            OracleKind::Mixtape,
+            OracleKind::Held3,
+            OracleKind::Fizzle,
+            OracleKind::Macaw,
+        ],
+        &["tess", "mixtape", "held3", "fizzle", "macaw"],
+    );
+    check(
+        &[AffectKind::CostReduce, AffectKind::Buff],
+        &["costReduce", "buff"],
+    );
+    check(
+        &[
+            PoolSource::Collectible,
+            PoolSource::Deck,
+            PoolSource::Hand,
+            PoolSource::Died,
+            PoolSource::OppDied,
+            PoolSource::OppDeck,
+            PoolSource::OppClass,
+            PoolSource::Played,
+            PoolSource::OppPlayed,
+            PoolSource::Discarded,
+        ],
+        &[
+            "collectible",
+            "deck",
+            "hand",
+            "died",
+            "oppDied",
+            "oppDeck",
+            "oppClass",
+            "played",
+            "oppPlayed",
+            "discarded",
+        ],
+    );
+    check(&[BgPoolRemainingDoubt::Duo], &["duo"]);
+    check(&[CoinPlay::Coin, CoinPlay::Play], &["coin", "play"]);
+    check(
+        &[UnsupportedMode::Mercenaries, UnsupportedMode::Duos],
+        &["mercenaries", "duos"],
+    );
+    check(&[StreakResult::Won, StreakResult::Lost], &["WON", "LOST"]);
+    check(
+        &[
+            StoreKind::Matches,
+            StoreKind::Decks,
+            StoreKind::Quality,
+            StoreKind::Arena,
+            StoreKind::Settings,
+            StoreKind::Restore,
+            StoreKind::Config,
+        ],
+        &[
+            "matches", "decks", "quality", "arena", "settings", "restore", "config",
+        ],
+    );
+    check(
+        &[
+            StoreIssueKind::Corrupt,
+            StoreIssueKind::ReadError,
+            StoreIssueKind::ArchiveFailed,
+            StoreIssueKind::PersistFailed,
+        ],
+        &["corrupt", "read-error", "archive-failed", "persist-failed"],
+    );
+    check(
+        &[
+            HsWindowMode::Windowed,
+            HsWindowMode::Borderless,
+            HsWindowMode::Fullscreen,
+            HsWindowMode::Unknown,
+        ],
+        &["windowed", "borderless", "fullscreen", "unknown"],
+    );
+    check(
+        &[
+            CardsDbStatus::Idle,
+            CardsDbStatus::Downloading,
+            CardsDbStatus::Ready,
+            CardsDbStatus::Error,
+        ],
+        &["idle", "downloading", "ready", "error"],
+    );
+    check(
+        &[
+            CardsDbSource::Bundled,
+            CardsDbSource::Cache,
+            CardsDbSource::Network,
+        ],
+        &["bundled", "cache", "network"],
+    );
+    check(&[Lang::ZhCn, Lang::EnUs], &["zh-CN", "en-US"]);
+    check(
+        &[ProxyMode::System, ProxyMode::Direct, ProxyMode::Manual],
+        &["system", "direct", "manual"],
+    );
+    check(
+        &[
+            ConstructedRankSlice::LegendDiamond,
+            ConstructedRankSlice::Legend,
+        ],
+        &["legend-diamond", "legend"],
+    );
+    check(
+        &[
+            ConstructedTimeSlice::LastPatch,
+            ConstructedTimeSlice::PastSeven,
+            ConstructedTimeSlice::PastThree,
+        ],
+        &["last-patch", "past-seven", "past-three"],
+    );
+    check(&[BgMmrSlice::Mmr100], &["mmr-100"]);
+    // IR2-J-12：热键注册失败的原因（缺省 = 系统拒绝，只有「与本应用另一项重复」写出）
+    check(&[HotkeyFailureReason::Duplicate], &["duplicate"]);
+    check(
+        &[
+            BgTimeSlice::LastPatch,
+            BgTimeSlice::PastSeven,
+            BgTimeSlice::PastThree,
+        ],
+        &["last-patch", "past-seven", "past-three"],
+    );
+    check(
+        &[
+            ArenaTimeSlice::LastPatch,
+            ArenaTimeSlice::CurrentSeason,
+            ArenaTimeSlice::Past3,
+            ArenaTimeSlice::Past7,
+            ArenaTimeSlice::Past20,
+        ],
+        &[
+            "last-patch",
+            "current-season",
+            "past-3",
+            "past-7",
+            "past-20",
+        ],
+    );
+    check(
+        &[SkinBase::Dark, SkinBase::Light, SkinBase::Auto],
+        &["dark", "light", "auto"],
+    );
+    check(&[SkinBgMode::Color, SkinBgMode::Image], &["color", "image"]);
+    check(
+        &[SkinBgFit::Cover, SkinBgFit::Contain, SkinBgFit::Tile],
+        &["cover", "contain", "tile"],
+    );
+    check(
+        &[SkinClassScheme::Wow, SkinClassScheme::Frame],
+        &["wow", "frame"],
+    );
+    check(
+        &[
+            SkinSemanticScheme::Default,
+            SkinSemanticScheme::Deuteranopia,
+            SkinSemanticScheme::Tritanopia,
+            SkinSemanticScheme::HighContrast,
+        ],
+        &["default", "deuteranopia", "tritanopia", "high-contrast"],
+    );
+    check(&[UiMode::Normal, UiMode::Expert], &["normal", "expert"]);
+    check(
+        &[CounterVis::Auto, CounterVis::Always, CounterVis::Never],
+        &["auto", "always", "never"],
+    );
+    check(&[MatchSide::Me, MatchSide::Opp], &["me", "opp"]);
+    check(
+        &[MatchSummaryScope::Active, MatchSummaryScope::All],
+        &["active", "all"],
+    );
+    check(&[ArenaWrKind::Deck, ArenaWrKind::Drawn], &["deck", "drawn"]);
+    // WASM 批 1：胜率色阶（字面量即渲染层 CSS 类名）
+    check(
+        &[WrTone::High, WrTone::Mid, WrTone::Low],
+        &["wr-high", "wr-mid", "wr-low"],
+    );
+    // WASM 批 2：天梯五段（字面量即 locales 的 `rank.<tier>`）
+    check(
+        &[
+            RankTier::Bronze,
+            RankTier::Silver,
+            RankTier::Gold,
+            RankTier::Platinum,
+            RankTier::Diamond,
+        ],
+        &["bronze", "silver", "gold", "platinum", "diamond"],
+    );
+    // WASM 批 2（w2-host-status）：状态行色档 / 本地化数值格式 / 修复动作种类 / 会话桶
+    check(
+        &[
+            StatusTone::Ok,
+            StatusTone::Info,
+            StatusTone::Warn,
+            StatusTone::Err,
+            StatusTone::Unknown,
+        ],
+        &["ok", "info", "warn", "err", "unknown"],
+    );
+    check(
+        &[
+            UiTextFormat::LocalTime,
+            UiTextFormat::Clock,
+            UiTextFormat::Bytes,
+        ],
+        &["localTime", "clock", "bytes"],
+    );
+    check(
+        &[
+            StatusActionKind::DeepLink,
+            StatusActionKind::RepickHsPath,
+            StatusActionKind::Recheck,
+            StatusActionKind::CopyLogConfig,
+            StatusActionKind::EnableOverlay,
+            StatusActionKind::UnlockOverlay,
+            StatusActionKind::RefreshCards,
+            StatusActionKind::Explain,
+            StatusActionKind::ExportDiagnostics,
+            StatusActionKind::OpenBackups,
+            StatusActionKind::OpenDataDir,
+            StatusActionKind::OpenAbout,
+            StatusActionKind::OpenArchetypes,
+            StatusActionKind::RetryMemoryReader,
+            StatusActionKind::TogglePreview,
+        ],
+        &[
+            "deepLink",
+            "repickHsPath",
+            "recheck",
+            "copyLogConfig",
+            "enableOverlay",
+            "unlockOverlay",
+            "refreshCards",
+            "explain",
+            "exportDiagnostics",
+            "openBackups",
+            "openDataDir",
+            "openAbout",
+            "openArchetypes",
+            "retryMemoryReader",
+            "togglePreview",
+        ],
+    );
+    check(
+        &[SessionBgBucket::Solo, SessionBgBucket::Duo],
+        &["solo", "duo"],
+    );
+    // WASM 批 4（w4-host-badges，O-03）：计数徽章小节（`match` 即悬浮层旧名 `game`）
+    {
+        use hm_core::counters::badges::CounterBadgeTone;
+        check(
+            &[
+                CounterBadgeTone::Turn,
+                CounterBadgeTone::Match,
+                CounterBadgeTone::Resource,
+                CounterBadgeTone::Tribe,
+                CounterBadgeTone::Card,
+            ],
+            &["turn", "match", "resource", "tribe", "card"],
+        );
+    }
+    // WASM 批 5（w5-host-arena，O-06）：竞技场选秀舞台 / 列表的分支与舞台格类名（字面量即 CSS 类名）
+    check(
+        &[
+            ArenaDraftStageKind::Offer,
+            ArenaDraftStageKind::Redraft,
+            ArenaDraftStageKind::Miss,
+        ],
+        &["offer", "redraft", "miss"],
+    );
+    check(
+        &[
+            ArenaDraftListKind::Offer,
+            ArenaDraftListKind::Redraft,
+            ArenaDraftListKind::Waiting,
+        ],
+        &["offer", "redraft", "waiting"],
+    );
+    check(
+        &[
+            ArenaStatTone::ImpactPos,
+            ArenaStatTone::ImpactNeg,
+            ArenaStatTone::ImpactMid,
+            ArenaStatTone::Empty,
+        ],
+        &["impact-pos", "impact-neg", "impact-mid", "is-empty"],
+    );
+    // WASM 批 4（w4-host-opppanel，O-02）：对手手牌来源 / 入手回合、墓地机制池、场面关键词、副标题 chip
+    {
+        use hm_core::opp_panel::{
+            BoardKeywordMark, GravePoolKey, OppHandSource, OppHandTurnKind, OppSubChipKind,
+        };
+        check(
+            &[
+                OppHandSource::Start,
+                OppHandSource::Drawn,
+                OppHandSource::Created,
+                OppHandSource::Stolen,
+            ],
+            &["start", "drawn", "created", "stolen"],
+        );
+        check(
+            &[OppHandTurnKind::Start, OppHandTurnKind::Turn],
+            &["start", "turn"],
+        );
+        check(
+            &[
+                GravePoolKey::Resurrect,
+                GravePoolKey::Deathrattle,
+                GravePoolKey::Murloc,
+            ],
+            &["resurrect", "deathrattle", "murloc"],
+        );
+        check(
+            &[
+                BoardKeywordMark::Taunt,
+                BoardKeywordMark::Shield,
+                BoardKeywordMark::Poison,
+                BoardKeywordMark::Reborn,
+                BoardKeywordMark::Windfury,
+                BoardKeywordMark::Stealth,
+                BoardKeywordMark::Frozen,
+                BoardKeywordMark::Dormant,
+                BoardKeywordMark::Lifesteal,
+                BoardKeywordMark::Silence,
+                BoardKeywordMark::Immune,
+                BoardKeywordMark::CantAttack,
+            ],
+            &[
+                "taunt",
+                "shield",
+                "poison",
+                "reborn",
+                "windfury",
+                "stealth",
+                "frozen",
+                "dormant",
+                "lifesteal",
+                "silence",
+                "immune",
+                "cantAttack",
+            ],
+        );
+        check(
+            &[
+                OppSubChipKind::Klass,
+                OppSubChipKind::Name,
+                OppSubChipKind::Archetype,
+                OppSubChipKind::History,
+            ],
+            &["klass", "name", "archetype", "history"],
+        );
+    }
+    // WASM 批 4（w4-host-deckpanel，O-01）：胜率来源注记 / 我方手牌来源档 / 费用变化档
+    {
+        use hm_core::deck_panel::{HandCostDelta, MetaNoteKind, OwnHandSourceKind};
+        check(
+            &[
+                MetaNoteKind::Sample,
+                MetaNoteKind::Cloud,
+                MetaNoteKind::CloudUnsliced,
+            ],
+            &["sample", "cloud", "cloudUnsliced"],
+        );
+        check(
+            &[
+                OwnHandSourceKind::Drawn,
+                OwnHandSourceKind::Gained,
+                OwnHandSourceKind::Created,
+                OwnHandSourceKind::Stolen,
+            ],
+            &["drawn", "gained", "created", "stolen"],
+        );
+        check(&[HandCostDelta::Down, HandCostDelta::Up], &["down", "up"]);
+    }
+    // WASM 批 5（w5-host-bg，O-05）：战棋面板的置顶类 / 命令动作 / 头部胶囊 / 名次色档 / 上次战斗的列
+    {
+        use hm_core::bg::panel::{BgCombatSide, BgPinKind, BgPinOp, BgPlaceTone, BgSubChipKind};
+        check(&[BgPinKind::Minion, BgPinKind::Race], &["minion", "race"]);
+        check(
+            &[BgPinOp::Toggle, BgPinOp::Remember],
+            &["toggle", "remember"],
+        );
+        check(
+            &[
+                BgSubChipKind::Turn,
+                BgSubChipKind::Tier,
+                BgSubChipKind::Gold,
+            ],
+            &["turn", "tier", "gold"],
+        );
+        check(
+            &[BgPlaceTone::Top1, BgPlaceTone::Top4, BgPlaceTone::Bottom],
+            &["top1", "top4", "bottom"],
+        );
+        check(
+            &[
+                BgCombatSide::Mine,
+                BgCombatSide::MyTeammate,
+                BgCombatSide::Opp,
+                BgCombatSide::OppTeammate,
+            ],
+            &["mine", "myTeammate", "opp", "oppTeammate"],
+        );
+    }
+    // r10 补缺：战棋场均名次色档（字面量即渲染层形状类名）
+    check(
+        &[PlaceTone::Good, PlaceTone::Neutral, PlaceTone::Bad],
+        &["good", "neutral", "bad"],
+    );
+    // WASM 批 1：状态页分组 / 行档位 / 汇总档位
+    check(
+        &[
+            StatusGroup::Game,
+            StatusGroup::Data,
+            StatusGroup::Integrations,
+            StatusGroup::System,
+        ],
+        &["game", "data", "integrations", "system"],
+    );
+    check(
+        &[
+            StatusRowKind::Err,
+            StatusRowKind::Warn,
+            StatusRowKind::Unknown,
+        ],
+        &["err", "warn", "unknown"],
+    );
+    check(
+        &[
+            StatusHealthKind::Ok,
+            StatusHealthKind::Warn,
+            StatusHealthKind::Err,
+        ],
+        &["ok", "warn", "err"],
+    );
+    check(&[ArenaOfferSource::Memory], &["memory"]);
+    check(
+        &[ArenaStatsMode::Normal, ArenaStatsMode::Underground],
+        &["normal", "underground"],
+    );
+    check(
+        &[ArenaMode::Normal, ArenaMode::Underground],
+        &["normal", "underground"],
+    );
+    check(
+        &[
+            MetaStatSource::Sample,
+            MetaStatSource::Local,
+            MetaStatSource::Cloud,
+        ],
+        &["sample", "local", "cloud"],
+    );
+    check(&[CloudSource::Firestone], &["Firestone"]);
+    check(
+        &[CatchupPhase::Scan, CatchupPhase::Replay],
+        &["scan", "replay"],
+    );
+    check(
+        &[
+            OverlayPixelPosKey::OverlayPosDeck,
+            OverlayPixelPosKey::OverlayPosOpp,
+            OverlayPixelPosKey::OverlayPosBg,
+            OverlayPixelPosKey::OverlayPosArena,
+            OverlayPixelPosKey::OverlayPosMulligan,
+        ],
+        &[
+            "overlayPosDeck",
+            "overlayPosOpp",
+            "overlayPosBg",
+            "overlayPosArena",
+            "overlayPosMulligan",
+        ],
+    );
+    check(
+        &[
+            OverlayRatioPosKey::OverlayPosStreamerMask,
+            OverlayRatioPosKey::OverlayPosStreamerMaskBg,
+        ],
+        &["overlayPosStreamerMask", "overlayPosStreamerMaskBg"],
+    );
+    check(
+        &TRACKED_MECHANICS,
+        &[
+            "TAUNT",
+            "DEATHRATTLE",
+            "DIVINE_SHIELD",
+            "POISONOUS",
+            "LIFESTEAL",
+            "RUSH",
+            "CHARGE",
+            "STEALTH",
+            "SECRET",
+            "REBORN",
+            "WINDFURY",
+            "DISCOVER",
+            "OVERLOAD",
+            "COMBO",
+            "OUTCAST",
+            "FORGE",
+            "TRADEABLE",
+            "TITAN",
+        ],
+    );
+    check(
+        &[
+            ArenaStatContext::Global,
+            ArenaStatContext::Deathknight,
+            ArenaStatContext::Demonhunter,
+            ArenaStatContext::Druid,
+            ArenaStatContext::Hunter,
+            ArenaStatContext::Mage,
+            ArenaStatContext::Paladin,
+            ArenaStatContext::Priest,
+            ArenaStatContext::Rogue,
+            ArenaStatContext::Shaman,
+            ArenaStatContext::Warlock,
+            ArenaStatContext::Warrior,
+        ],
+        &[
+            "global",
+            "deathknight",
+            "demonhunter",
+            "druid",
+            "hunter",
+            "mage",
+            "paladin",
+            "priest",
+            "rogue",
+            "shaman",
+            "warlock",
+            "warrior",
+        ],
+    );
+}
+
+/// serde 派生的 `Deserialize` 把结构体的全部线上字段名（按 `rename_all` 改名后、含别名）交给
+/// `Deserializer::deserialize_struct`；这个反序列化器只记下它们就报错收工——不靠夹具、不手抄就拿到完整的键集。
+struct FieldNamesOf<'a>(&'a mut Option<&'static [&'static str]>);
+
+impl<'de> serde::Deserializer<'de> for FieldNamesOf<'_> {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("只认结构体"))
+    }
+
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, Self::Error> {
+        *self.0 = Some(fields);
+        Err(serde::de::Error::custom("字段名已记下"))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
+}
+
+/// 派生 `Deserialize` 的结构体的线上字段名（无 `flatten` 时 serde 走 `deserialize_struct`）。
+fn serde_field_names<T: serde::de::DeserializeOwned>() -> &'static [&'static str] {
+    let mut fields = None;
+    let probe = T::deserialize(FieldNamesOf(&mut fields));
+    assert!(probe.is_err(), "探针反序列化器不产出值");
+    fields.expect(
+        "派生的 Deserialize 经 deserialize_struct 报出字段表（有 flatten 时走 map，这里不适用）",
+    )
+}
+
+/// LOG-r12 NEW-r12-mainstate-01：饱和样本的**顶层**也必须饱和——`AppState` 的每个线上键都在、且值不是 `null`。
+/// 主窗投影的归类守卫（hm-ui `app::frame` 的 `every_app_state_field_is_classified`）从「样本反序列化再序列化」取顶层键：
+/// 带 `skip_serializing_if` 的新字段在样本里缺席时序列化后键就消失，守卫照样绿；可空字段写成 `null` 时上面的往返用例
+/// 也覆盖不到它的子树。键集取自 serde 自己的字段表（[`serde_field_names`]），`AppState` 加字段而样本没跟上即红。
+#[test]
+fn appstate_sample_is_saturated_at_the_top_level() {
+    let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
+    let sample = original.as_object().expect("夹具顶层是对象");
+    let fields = serde_field_names::<AppState>();
+    assert!(
+        fields.len() >= 32,
+        "AppState 字段表读少了：{}",
+        fields.len()
+    );
+    let missing: Vec<&str> = fields
+        .iter()
+        .copied()
+        .filter(|k| sample.get(*k).is_none_or(Value::is_null))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "饱和样本缺这些顶层键或值为 null（`cargo xtask gen-contract-fixture` 重新生成，生成器里补上）：{missing:?}"
+    );
+    let extra: Vec<&String> = sample
+        .keys()
+        .filter(|k| !fields.contains(&k.as_str()))
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "样本里有 AppState 没有的顶层键：{extra:?}"
+    );
+}

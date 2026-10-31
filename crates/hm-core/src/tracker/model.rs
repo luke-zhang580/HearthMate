@@ -1,0 +1,629 @@
+//! `archive/electron-ts:src/main/trackerModel.ts` 的机械翻译：会话之外的纯数据结构与纯函数。
+
+use indexmap::{IndexMap, IndexSet};
+
+use crate::cards_db::{CardData, CardsDb};
+use crate::collate::{compare_card_name, compare_key};
+use crate::types::{
+    DeckKnownCardVM, DeckPosition, DeckPositionNamed, EffectKind, GameVM, GraveKind,
+    MatchTimelinePlay, SpellSchoolCountVM, UnsupportedMode,
+};
+
+use super::session::DeckKnownEntry;
+
+/// 我方 / 对手卡组里的一条（TS `DeckEntry`）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DeckEntry {
+    pub dbf_id: i64,
+    pub initial: i64,
+    pub remaining: i64,
+    pub premium: Option<i64>,
+}
+
+/// 墓地一条（TS `GraveEntry`）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GraveEntry {
+    pub card_id: String,
+    pub count: i64,
+    pub kind: GraveKind,
+    pub died_turns: Option<Vec<i64>>,
+    pub last_seq: Option<i64>,
+}
+
+/// 对局内的打出顺序与施放顺序：反制牌保留在打出记录中，但不能进入施放候选。
+#[derive(Debug, Clone, Default)]
+pub struct PlayTimeline {
+    played: Vec<MatchTimelinePlay>,
+    casts: Vec<MatchTimelinePlay>,
+}
+
+impl PlayTimeline {
+    pub fn record(&mut self, play: MatchTimelinePlay, cast: bool, limit: usize) -> bool {
+        let truncated = self.played.len() >= limit;
+        if truncated {
+            self.played.remove(0);
+        }
+        if cast {
+            if self.casts.len() >= limit {
+                self.casts.remove(0);
+            }
+            self.casts.push(play.clone());
+        }
+        self.played.push(play);
+        truncated
+    }
+
+    pub fn casts(&self) -> &[MatchTimelinePlay] {
+        &self.casts
+    }
+}
+
+impl std::ops::Deref for PlayTimeline {
+    type Target = [MatchTimelinePlay];
+
+    fn deref(&self) -> &Self::Target {
+        &self.played
+    }
+}
+
+/// 场上持续物一条（TS `EffectEntry`）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EffectEntry {
+    pub entity_id: i64,
+    pub card_id: String,
+    pub controller: i64,
+    pub kind: EffectKind,
+    pub progress: Option<i64>,
+    pub total: Option<i64>,
+    /// 最大耐久：武器的 DURABILITY 或 HEALTH，以及地标的 HEALTH。
+    pub durability: Option<i64>,
+    /// 武器与地标已消耗的耐久（DAMAGE）。
+    pub damage: Option<i64>,
+    pub atk: Option<i64>,
+    pub cooldown: Option<i64>,
+}
+
+// ───────────────────────── 战棋模型（已收口） ─────────────────────────
+//
+// 迁移时两个包并行，`trackerModel.ts` 的四个战棋结构在
+// `tracker::model` 与 [`crate::bg::session`] 里各翻译了一遍：字段同名，但
+// tracker 包把 `taunt` / `healthKnown` / `isNextOpponent` 这些 TS 侧的
+// `boolean | undefined` 写成了 `Option<bool>`，战棋包写成 `bool`（TS 的
+// `!!x` 读法，`undefined` 与 `false` 在全部读点同义）。两份定义会让
+// `BgSession` 变成两个互不兼容的类型，战棋实现因此接不上追踪器。
+//
+// 已统一到战棋包那份（它是 2.6k 行状态机的自用类型，且已由
+// `bg_vm` 金标 107/107 锁住），本模块只保留**再导出**。`BgHeroTrinket` 在
+// 战棋包叫 `BgTrinketRef`，这里保留旧名以免动 `tracker` 侧调用点。
+pub use crate::bg::session::{
+    BgBoardSnap, BgHeroEntry, BgMinionCombat, BgTrinketRef as BgHeroTrinket,
+};
+
+/// TS `BG_BOARDS_MAX`。
+pub const BG_BOARDS_MAX: usize = 6;
+
+/// TS `MAX_PENDING`：localPlayer 未解析时的事件环形缓冲上限。
+pub const MAX_PENDING: usize = 4000;
+
+/// 不占随从格的 CARDTYPE（TS `NON_BOARD_OCCUPANCY_TYPES`）。
+pub const NON_BOARD_OCCUPANCY_TYPES: [&str; 8] = [
+    "WEAPON",
+    "HERO",
+    "HERO_POWER",
+    "SPELL",
+    "ENCHANTMENT",
+    "GAME",
+    "PLAYER",
+    "LOCATION",
+];
+
+/// 该 CARDTYPE 是否不占随从格。
+#[must_use]
+pub fn is_non_board_occupancy_type(card_type: &str) -> bool {
+    NON_BOARD_OCCUPANCY_TYPES.contains(&card_type)
+}
+
+/// 墓地条目排序权重（TS `GRAVE_KIND_ORDER`）。
+#[must_use]
+pub fn grave_kind_order(kind: GraveKind) -> i64 {
+    match kind {
+        GraveKind::Died => 0,
+        GraveKind::Discarded => 1,
+        GraveKind::Milled => 2,
+    }
+}
+
+/// 持续物排序权重（TS `EFFECT_KIND_ORDER`）。
+#[must_use]
+pub fn effect_kind_order(kind: EffectKind) -> i64 {
+    match kind {
+        EffectKind::Weapon => 0,
+        EffectKind::Quest => 1,
+        EffectKind::Location => 2,
+        EffectKind::Permanent => 3,
+    }
+}
+
+pub use crate::game_type::is_battlegrounds_type;
+use crate::game_type::{is_mercenaries_type, GameType};
+
+/// 不记战绩的对局类型（TS `isUnrecordedGameType`）。
+#[must_use]
+pub fn is_unrecorded_game_type(game_type: Option<&str>) -> bool {
+    let Some(gt) = game_type else { return false };
+    if gt.is_empty() {
+        return false;
+    }
+    gt == GameType::VsAi.as_str()
+        || gt == GameType::Tutorial.as_str()
+        || gt.ends_with("_AI")
+        || gt.contains("_VS_AI")
+        || gt.contains("_AI_VS_")
+        || crate::game_type::is_constructed_duos(Some(gt))
+}
+
+/// 日志不可完整跟踪的模式（TS `unsupportedGameMode`）。
+#[must_use]
+pub fn unsupported_game_mode(game_type: Option<&str>) -> Option<UnsupportedMode> {
+    // F1-01：构筑双人模式（37.0 预埋）只兜底——告警行提示，对手区可能混入队友
+    if crate::game_type::is_constructed_duos(game_type) {
+        return Some(UnsupportedMode::Duos);
+    }
+    is_mercenaries_type(game_type).then_some(UnsupportedMode::Mercenaries)
+}
+
+/// 战棋英雄有效生命（TS `bgTagEffectiveHealth`）。
+#[must_use]
+pub fn bg_tag_effective_health(
+    health: i64,
+    damage: i64,
+    armor: i64,
+    health_known: bool,
+) -> Option<i64> {
+    if !health_known || health <= 0 {
+        return None;
+    }
+    let effective = health - damage + armor;
+    (effective > 0).then_some(effective)
+}
+
+/// 战绩是否落库（TS `shouldPersistMatch`）。
+#[must_use]
+pub fn should_persist_match(game_type: Option<&str>, record_friendly_matches: bool) -> bool {
+    !GameType::VsFriend.is(game_type) || record_friendly_matches
+}
+
+/// 空 `GameVM`（TS `emptyGame`）。
+#[must_use]
+pub fn empty_game(in_game: bool) -> GameVM {
+    GameVM {
+        in_game,
+        turn: 0,
+        my_turn: false,
+        my_think_sec: 0.0,
+        opp_think_sec: 0.0,
+        ..GameVM::default()
+    }
+}
+
+/// 学派计数表 → 列表（TS `schoolsToList`；按键的码点序）。
+#[must_use]
+pub fn schools_to_list(m: &IndexMap<String, i64>) -> Vec<SpellSchoolCountVM> {
+    let mut out: Vec<SpellSchoolCountVM> = m
+        .iter()
+        .map(|(school, count)| SpellSchoolCountVM {
+            school: school.clone(),
+            count: *count,
+        })
+        .collect();
+    out.sort_by(|a, b| compare_key(&a.school, &b.school));
+    out
+}
+
+/// 备牌区剩余（TS `sideboardRemaining`）。
+#[must_use]
+pub fn sideboard_remaining(initial: i64, played: i64) -> i64 {
+    (initial - played.max(0)).max(0)
+}
+
+const QUEST_MECHANICS: [&str; 3] = ["QUEST", "QUESTLINE", "SIDEQUEST"];
+
+fn has_quest_mechanic(card: &CardData) -> bool {
+    card.mechanics
+        .as_ref()
+        .is_some_and(|m| m.iter().any(|x| QUEST_MECHANICS.contains(&x.as_str())))
+}
+
+/// 真·奥秘：SPELL + SECRET 且不带任务机制。查不到不当奥秘（TS `isHsSecretCard`）。
+#[must_use]
+pub fn is_hs_secret_card(card: Option<&CardData>) -> bool {
+    let Some(card) = card else { return false };
+    if has_quest_mechanic(card) {
+        return false;
+    }
+    card.card_type.as_deref() == Some("SPELL") && card.has_mechanic("SECRET")
+}
+
+/// SECRET 区里的任务 / 任务线（TS `isHsSecretZoneQuest`）。
+#[must_use]
+pub fn is_hs_secret_zone_quest(card: Option<&CardData>) -> bool {
+    let Some(card) = card else { return false };
+    if has_quest_mechanic(card) {
+        return true;
+    }
+    card.card_type.as_deref() == Some("SPELL")
+        && card.rarity.as_deref() == Some("LEGENDARY")
+        && !card.has_mechanic("SECRET")
+}
+
+/// 对局中（重新）导入卡组后按本局历史近似重算 remaining（TS `replayDeckHistory`）。
+///
+/// 返回走的是哪条路径，便于测试与排查。
+pub fn replay_deck_history(
+    debited: &IndexSet<i64>,
+    generated: &IndexSet<i64>,
+    origins: &IndexMap<i64, String>,
+    played: &IndexMap<String, i64>,
+    grave: &IndexMap<String, GraveEntry>,
+    hand_from_deck: &[String],
+    mut dec: impl FnMut(&str, i64),
+) -> ReplayPath {
+    if !debited.is_empty() {
+        for eid in debited {
+            if generated.contains(eid) {
+                continue;
+            }
+            if let Some(card_id) = origins.get(eid) {
+                if !card_id.is_empty() {
+                    dec(card_id, 1);
+                }
+            }
+        }
+        return ReplayPath::Entity;
+    }
+    for (card_id, n) in played {
+        dec(card_id, *n);
+    }
+    for g in grave.values() {
+        if matches!(g.kind, GraveKind::Milled | GraveKind::Discarded) {
+            dec(&g.card_id, g.count);
+        }
+    }
+    for card_id in hand_from_deck {
+        dec(card_id, 1);
+    }
+    ReplayPath::Fallback
+}
+
+/// [`replay_deck_history`] 走的路径（TS 的 `'entity' | 'fallback'`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayPath {
+    /// 观察到实体级 DECK 事件，按离库实体逐张扣。
+    Entity,
+    /// 兼容旧 / 不完整追赶日志的近似路径。
+    Fallback,
+}
+
+/// 我方卡组条目 + `cardId → dbf` 记忆化表的单写端（TS `DeckIndex`，T-08）。
+///
+/// 不变量：条目成员变化（`add` / `clear`）必然清缓存；卡库变化（`invalidate_lookup`）只清缓存。
+#[derive(Debug, Default)]
+pub struct DeckIndex {
+    map: IndexMap<i64, DeckEntry>,
+    /// cardId → 当前卡组 dbf（`Some(None)` = 负缓存）。
+    by_card_id: IndexMap<String, Option<i64>>,
+}
+
+impl DeckIndex {
+    /// 只读视图（形状仍是有序表，供既有宿主接口遍历）。
+    #[must_use]
+    pub fn entries(&self) -> &IndexMap<i64, DeckEntry> {
+        &self.map
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    #[must_use]
+    pub fn get(&self, dbf: i64) -> Option<&DeckEntry> {
+        self.map.get(&dbf)
+    }
+
+    pub fn get_mut(&mut self, dbf: i64) -> Option<&mut DeckEntry> {
+        self.map.get_mut(&dbf)
+    }
+
+    #[must_use]
+    pub fn has(&self, dbf: i64) -> bool {
+        self.map.contains_key(&dbf)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &DeckEntry> {
+        self.map.values()
+    }
+
+    /// 追加 `count` 张（同 dbf 合并）。
+    pub fn add(&mut self, dbf: i64, count: i64) {
+        match self.map.get_mut(&dbf) {
+            Some(cur) => {
+                cur.initial += count;
+                cur.remaining += count;
+            }
+            None => {
+                self.map.insert(
+                    dbf,
+                    DeckEntry {
+                        dbf_id: dbf,
+                        initial: count,
+                        remaining: count,
+                        premium: None,
+                    },
+                );
+            }
+        }
+        self.by_card_id.clear();
+    }
+
+    pub fn clear(&mut self) {
+        self.map.clear();
+        self.by_card_id.clear();
+    }
+
+    /// 卡库异步加载 / 换语言：别名可见性变了，负缓存必须作废。
+    pub fn invalidate_lookup(&mut self) {
+        self.by_card_id.clear();
+    }
+
+    /// 记忆化的 `cardId → dbf`（TS `dbfOf`）。
+    ///
+    /// TS 把 `lookup` 作为闭包参数传进来；Rust 侧直接吃 [`CardsDb`]，
+    /// 免得同时可变借 `DeckIndex`、不可变借闭包里的 `DeckIndex::entries`。
+    pub fn dbf_of(&mut self, cards: &dyn CardsDb, card_id: &str) -> Option<i64> {
+        if card_id.is_empty() {
+            return None;
+        }
+        if let Some(cached) = self.by_card_id.get(card_id) {
+            return *cached;
+        }
+        let found = lookup_dbf_in(cards, card_id, &self.map);
+        self.by_card_id.insert(card_id.to_string(), found);
+        found
+    }
+
+    /// `cardId` 对应的卡组条目（TS `entryOf`）。
+    pub fn entry_of_mut(&mut self, cards: &dyn CardsDb, card_id: &str) -> Option<&mut DeckEntry> {
+        let dbf = self.dbf_of(cards, card_id)?;
+        self.map.get_mut(&dbf)
+    }
+}
+
+/// 卡组条目查找：优先 dbfId，变体按名字兜底（TS `CsOps.lookupDbfIn`）。
+#[must_use]
+pub fn lookup_dbf_in(
+    cards: &dyn CardsDb,
+    card_id: &str,
+    entries: &IndexMap<i64, DeckEntry>,
+) -> Option<i64> {
+    let card = cards.get_by_alias(card_id)?;
+    if card.dbf_id != 0 && entries.contains_key(&card.dbf_id) {
+        return Some(card.dbf_id);
+    }
+    // 变体卡（如核心系列 / 签名版）兜底：按名字匹配
+    let name = card.name.clone();
+    for dbf in entries.keys() {
+        if let Some(c) = cards.get_by_dbf(*dbf) {
+            if c.name == name {
+                return Some(*dbf);
+            }
+        }
+    }
+    None
+}
+
+/// 把牌库已知牌表转成 VM（TS `deckKnownVMs`，L3/L4）。
+#[must_use]
+pub fn deck_known_vms(
+    known: &IndexMap<i64, DeckKnownEntry>,
+    cards: &dyn CardsDb,
+    deck_count: i64,
+) -> Vec<DeckKnownCardVM> {
+    let mut out: Vec<DeckKnownCardVM> = Vec::new();
+    for entry in known.values() {
+        if entry.card_id.is_empty() {
+            continue;
+        }
+        let card = cards.get_by_alias(&entry.card_id);
+        out.push(DeckKnownCardVM {
+            card_id: entry.card_id.clone(),
+            name: card.map_or_else(|| entry.card_id.clone(), |c| c.name.clone()),
+            cost: card.map_or(0, |c| c.cost),
+            rarity: card.and_then(|c| c.rarity.clone()),
+            source: entry.source,
+            position: match entry.position {
+                Some(DeckPosition::Index(1)) => Some(DeckPosition::Named(DeckPositionNamed::Top)),
+                Some(DeckPosition::Index(n)) if deck_count > 0 && n == deck_count => {
+                    Some(DeckPosition::Named(DeckPositionNamed::Bottom))
+                }
+                other => other,
+            },
+            ..DeckKnownCardVM::default()
+        });
+    }
+    out.sort_by(|a, b| {
+        let order = deck_known_order(a.position).cmp(&deck_known_order(b.position));
+        // 同一端的多张牌沿日志顺序展示，不能按费用 / 名称重新排序。
+        if matches!(a.position, Some(DeckPosition::Named(_))) && a.position == b.position {
+            order
+        } else {
+            order
+                .then(a.cost.cmp(&b.cost))
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        }
+    });
+    out
+}
+
+/// TS `Number.MAX_SAFE_INTEGER`。排序权重用它当「位置未知」的哨兵。
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// 排序权重：牌库顶最前、牌库底最后，中间按原始序号（TS `deckKnownOrder`）。
+fn deck_known_order(position: Option<DeckPosition>) -> i64 {
+    match position {
+        Some(DeckPosition::Named(DeckPositionNamed::Top)) => -1,
+        Some(DeckPosition::Named(DeckPositionNamed::Bottom)) => MAX_SAFE_INTEGER,
+        Some(DeckPosition::Index(n)) => n,
+        None => MAX_SAFE_INTEGER - 1,
+    }
+}
+
+/// 牌库顶 / 底的已知牌（TS `knownAtDeckEdge`，L4）。
+#[must_use]
+pub fn known_at_deck_edge(
+    cards: &[DeckKnownCardVM],
+    edge: DeckPositionNamed,
+) -> Vec<DeckKnownCardVM> {
+    cards
+        .iter()
+        .filter(|c| c.position == Some(DeckPosition::Named(edge)))
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        bg_tag_effective_health, effect_kind_order, grave_kind_order, is_unrecorded_game_type,
+        replay_deck_history, schools_to_list, should_persist_match, sideboard_remaining,
+        unsupported_game_mode, GraveEntry, ReplayPath,
+    };
+    use crate::types::{EffectKind, GraveKind, UnsupportedMode};
+    use indexmap::{IndexMap, IndexSet};
+
+    #[test]
+    fn game_type_predicates_match_ts() {
+        assert!(is_unrecorded_game_type(Some("GT_VS_AI")));
+        assert!(is_unrecorded_game_type(Some("GT_TUTORIAL")));
+        assert!(is_unrecorded_game_type(Some("GT_ARENA_AI")));
+        assert!(is_unrecorded_game_type(Some("GT_X_VS_AI_Y")));
+        assert!(is_unrecorded_game_type(Some("GT_AI_VS_X")));
+        assert!(!is_unrecorded_game_type(Some("GT_RANKED")));
+        assert!(!is_unrecorded_game_type(None));
+
+        assert_eq!(
+            unsupported_game_mode(Some("GT_MERCENARIES_PVP")),
+            Some(UnsupportedMode::Mercenaries)
+        );
+        assert_eq!(unsupported_game_mode(Some("GT_RANKED")), None);
+        // F1-01：构筑双人模式不记战绩、告警；战棋双人照旧
+        assert!(is_unrecorded_game_type(Some("GT_HEARTHSTONE_DUOS_TEAMS")));
+        assert!(is_unrecorded_game_type(Some("GT_HEARTHSTONE_DUOS_RANDOMS")));
+        assert!(!is_unrecorded_game_type(Some("GT_BATTLEGROUNDS_DUO")));
+        assert_eq!(
+            unsupported_game_mode(Some("GT_HEARTHSTONE_DUOS_RANDOMS")),
+            Some(UnsupportedMode::Duos)
+        );
+        assert_eq!(unsupported_game_mode(Some("GT_BATTLEGROUNDS_DUO")), None);
+    }
+
+    #[test]
+    fn bg_effective_health_hides_unknown_and_dead() {
+        assert_eq!(bg_tag_effective_health(30, 5, 2, true), Some(27));
+        assert_eq!(bg_tag_effective_health(30, 40, 0, true), None);
+        assert_eq!(bg_tag_effective_health(30, 0, 0, false), None);
+        assert_eq!(bg_tag_effective_health(0, 0, 5, true), None);
+    }
+
+    #[test]
+    fn misc_pure_helpers() {
+        assert_eq!(sideboard_remaining(3, 5), 0);
+        assert_eq!(sideboard_remaining(3, -1), 3);
+        assert_eq!(sideboard_remaining(3, 1), 2);
+        assert!(!should_persist_match(Some("GT_VS_FRIEND"), false));
+        assert!(should_persist_match(Some("GT_VS_FRIEND"), true));
+        assert!(should_persist_match(Some("GT_RANKED"), false));
+        assert_eq!(grave_kind_order(GraveKind::Milled), 2);
+        assert_eq!(effect_kind_order(EffectKind::Location), 2);
+    }
+
+    #[test]
+    fn schools_sort_by_code_point() {
+        let mut m = IndexMap::new();
+        m.insert("FIRE".to_string(), 2);
+        m.insert("ARCANE".to_string(), 1);
+        let list = schools_to_list(&m);
+        assert_eq!(list[0].school, "ARCANE");
+        assert_eq!(list[1].school, "FIRE");
+    }
+
+    #[test]
+    fn replay_prefers_entity_path_when_debited() {
+        let mut debited = IndexSet::new();
+        debited.insert(1);
+        debited.insert(2);
+        let mut generated = IndexSet::new();
+        generated.insert(2);
+        let mut origins = IndexMap::new();
+        origins.insert(1, "A".to_string());
+        origins.insert(2, "B".to_string());
+        let mut hits: Vec<(String, i64)> = Vec::new();
+        let path = replay_deck_history(
+            &debited,
+            &generated,
+            &origins,
+            &IndexMap::new(),
+            &IndexMap::new(),
+            &[],
+            |id, n| hits.push((id.to_string(), n)),
+        );
+        assert_eq!(path, ReplayPath::Entity);
+        assert_eq!(hits, vec![("A".to_string(), 1)]);
+    }
+
+    #[test]
+    fn replay_fallback_counts_played_milled_discarded_and_hand() {
+        let mut played = IndexMap::new();
+        played.insert("P".to_string(), 2);
+        let mut grave = IndexMap::new();
+        grave.insert(
+            "M\0milled".to_string(),
+            GraveEntry {
+                card_id: "M".into(),
+                count: 1,
+                kind: GraveKind::Milled,
+                ..GraveEntry::default()
+            },
+        );
+        grave.insert(
+            "D\0died".to_string(),
+            GraveEntry {
+                card_id: "D".into(),
+                count: 1,
+                kind: GraveKind::Died,
+                ..GraveEntry::default()
+            },
+        );
+        let mut hits: Vec<(String, i64)> = Vec::new();
+        let path = replay_deck_history(
+            &IndexSet::new(),
+            &IndexSet::new(),
+            &IndexMap::new(),
+            &played,
+            &grave,
+            &["H".to_string()],
+            |id, n| hits.push((id.to_string(), n)),
+        );
+        assert_eq!(path, ReplayPath::Fallback);
+        assert_eq!(
+            hits,
+            vec![("P".into(), 2), ("M".into(), 1), ("H".into(), 1)],
+            "died 不单独扣（已由 played 覆盖）"
+        );
+    }
+}

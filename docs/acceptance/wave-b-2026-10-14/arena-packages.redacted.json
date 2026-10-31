@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "groups": {
+    "TTN_481": {
+      "members": [
+        "TTN_430",
+        "SCH_514",
+        "WON_342"
+      ],
+      "firstTs": 1791982928376,
+      "updatedTs": 1791982928376
+    },
+    "TIME_435": {
+      "members": [
+        "TIME_037",
+        "TIME_447",
+        "TIME_429"
+      ],
+      "firstTs": 1791982928376,
+      "updatedTs": 1791982928376
+    },
+    "BE_227": {
+      "members": [
+        "BE_220",
+        "BE_221",
+        "BE_222"
+      ],
+      "firstTs": 1791982928376,
+      "updatedTs": 1791982928376
+    }
+  }
+}

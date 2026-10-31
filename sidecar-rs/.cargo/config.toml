@@ -1,5 +1,0 @@
-# Linux 上交叉编译 Windows 目标：用 mingw-w64 的 gcc 做链接器（本机 /usr/bin/x86_64-w64-mingw32-gcc）。
-# Windows 本机构建 msvc 目标时本文件不生效。
-[target.x86_64-pc-windows-gnu]
-linker = "x86_64-w64-mingw32-gcc"
-ar = "x86_64-w64-mingw32-ar"

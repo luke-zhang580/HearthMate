@@ -1,0 +1,79 @@
+//! 引擎线程完成后发布的完整只读快照。
+
+/// 引擎侧 `hs`：actor 随完整帧一起发布，宿主只复制已发布的值。
+#[derive(Debug, Clone, Default)]
+pub struct EngineHsInput {
+    pub scene: Option<String>,
+    /// `hs.logIngestError` 的引擎那一份（watcher 降级 + 本局解析异常 + GAMEPLAY 无事件 + 竞技场积压）
+    pub log_ingest_error: Option<String>,
+    /// 同一组问题的结构化形态（`hs.logIngestIssues`，IR-E-05）
+    pub log_ingest_issues: Vec<hm_core::types::IngestIssue>,
+    pub mem_reader: Option<hm_core::types::MemReaderVM>,
+    pub catchup: Option<hm_core::types::CatchupVM>,
+}
+
+impl EngineHsInput {
+    pub(super) fn of(e: &crate::engine::Engine, now: i64) -> Self {
+        EngineHsInput {
+            scene: e.scene(),
+            log_ingest_error: e.log_ingest_error_at(now),
+            log_ingest_issues: e.log_ingest_issues_at(now),
+            mem_reader: e.mem_reader().cloned(),
+            catchup: e.catchup().cloned(),
+        }
+    }
+
+    /// 读取最近一次发布值；未装配时全空。
+    #[must_use]
+    pub fn collect(host: &crate::engine_host::EngineHost) -> Self {
+        host.snapshot().hs.clone()
+    }
+}
+
+/// 帧的引擎侧输入：由 actor 一次采齐，不借用壳层状态。
+///
+/// 字段全公开：测试可以直接构造任意对局快照喂给 [`crate::app::build_frame_with`]。
+#[derive(Debug, Clone, Default)]
+pub struct EngineFrameInput {
+    /// 对局态快照（`Engine::state_snapshot`；`bgPool` 已取走、换成下面的分片）
+    pub snapshot: hm_core::types::AppState,
+    /// 本地玩家 BattleTag（主播模式脱敏时保住「我」自己那一格）
+    pub local_player_name: Option<String>,
+    /// `bgPool` 分片（引擎按池身份记忆化，C1-08）；`None` = 按 `snapshot.bg_pool` 的内容取指纹
+    pub bg_pool_shard: Option<crate::state::ShardValue>,
+    pub hs: EngineHsInput,
+    /// 引擎手上的不可变卡库快照（WP-4D：对手传说组提示在锁外查卡面；未装配时 `None`）
+    pub cards: Option<std::sync::Arc<hm_data::cards::CardsDb>>,
+    /// 采集这一刻之后的引擎修订号（[`crate::engine_host::GameFrame::engine_revision`]）
+    pub revision: u64,
+    /// 本帧的随从池（与 `bg_pool_shard` 同一份，`Arc` 共享不复制）：帧装配算战棋面板的随从池派生用（WASM 批 5 O-05）；
+    /// 非战棋局 / 直接构造的输入为 `None`（后者退回 `snapshot.bg_pool`）
+    pub bg_pool: Option<std::sync::Arc<hm_core::types::BgPoolVM>>,
+    /// 宿主内存里的本局置顶（战棋会话 `BgSession.bg_session_pins`；`bg-pin` 写，战棋面板读，WASM 批 5 O-05）
+    pub bg_session_pins: hm_core::bg::panel::BgPins,
+}
+
+impl EngineFrameInput {
+    /// 克隆最近一次完整发布（快照 + `bgPool` 分片 + `hs` + BattleTag + 本局置顶）。
+    /// 未装配时是空快照（与旧 `StubTracker` 同）。
+    #[must_use]
+    pub fn collect(host: &crate::engine_host::EngineHost) -> Self {
+        (*host.snapshot()).clone()
+    }
+
+    pub(super) fn of(e: &mut crate::engine::Engine, revision: u64, now: i64) -> Self {
+        let mut snapshot = e.state_snapshot();
+        let bg_pool = snapshot.bg_pool.take().map(std::sync::Arc::new);
+        let bg_pool_shard = Some(e.bg_pool_shard(bg_pool.as_deref()));
+        Self {
+            local_player_name: e.local_player_name(),
+            hs: EngineHsInput::of(e, now),
+            cards: Some(e.cards()),
+            snapshot,
+            bg_pool_shard,
+            bg_pool,
+            bg_session_pins: e.tracker().bg.bg_session_pins.clone(),
+            revision,
+        }
+    }
+}

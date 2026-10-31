@@ -1,0 +1,1806 @@
+//! # `hm-core::tracker` —— 构筑对局状态机、会话、VM 组装与编排
+//!
+//! `archive/electron-ts:src/main/gameSession.ts` + `archive/electron-ts:src/main/tracker*.ts`（约 6.4k 行，不含 `trackerBg`）的
+//! 逐函数翻译。TS 侧把状态全留在 `Tracker` 上、行为切成八个 `*Ops` 子类，每个子类持一个
+//! `host` 反向引用；Rust 没有这种双向别名，改为**状态与行为都挂 [`Tracker`]**，
+//! 行为按同一套文件边界拆成多个 `impl Tracker` 块。子类的私有 getter（`get cs()` 等）
+//! 因此消失，调用点一律 `self.cs` / `self.cards`。
+//!
+//! ## TS → Rust 对应表
+//!
+//! | TS 文件 | Rust 模块 | 说明 |
+//! | --- | --- | --- |
+//! | `gameSession.ts` | [`session`] | `ConstructedSession` / `BgSession` / `BoardEntityState`；工厂 → `Default` |
+//! | `trackerModel.ts` | [`model`] | `DeckIndex` / `DeckEntry` / `GraveEntry` / `EffectEntry` + 纯函数 |
+//! | `tracker.ts` | 本文件 | 编排、场景、重连快照、事件分派、`gameVM` / `discoverVM` / `effectsVM` / `boardVM` |
+//! | `trackerCs.ts` | [`constructed`] | ZONE_PIPELINE 七步、`onReveal`、换控、挂账、Fizzle、Azalina、奥秘触发 |
+//! | `trackerDeck.ts` | [`deck`] | 卡组绑定 / 备牌区 / 品质 / `deckVM` |
+//! | `trackerOpp.ts` | [`opp`] | 对手卡组导入 / `oppVM` |
+//! | `trackerMatch.ts` | [`match_`] | 日志时间锚 + `MatchRecord` 组装（`match` 是关键字，故带尾下划线） |
+//! | `trackerReconnect.ts` | [`reconnect`] | 一份快照 + 三张白名单 |
+//! | `trackerViews.ts` | [`views`] | `graveVM` / `boardVM` / 机制池徽章的纯拼装 |
+//! | `trackerCounters.ts` | [`counters`] | `countersVM` + 协同判定与记忆化 |
+//! | `trackerSecrets.ts` | [`secrets`] | 手动排除 + `secretVM` |
+//! | `trackerPools.ts` | [`pools`] | `graveVM` 入口 + `dynamicRelated` |
+//! | `trackerRelated.ts` | [`related`] | `dynamicRelated` 的纯函数 |
+//! | `hs/secrets` / `hs/oracles` / `hs/poolRules` / `hs/specialCounters` … | [`rules_api`] | trait；实现是 `crate::tracker::rules_impl`（`impl RulesProvider for RuleSet`） |
+//! | `trackerBg.ts` | [`bg_api`] | trait；实现是 `crate::tracker::bg_impl`（`impl BgOps for bg::BgOps`） |
+//! | `hs/decksLog.ts` 被 tracker 用到的那一面 | [`decks_impl`] | `impl DecksSource for DecksLogParser` |
+//! | `deckstring.ts` 被 tracker 用到的那一面 | [`deckstring_impl`] | `impl DeckstringCodec for HmDeckstring` |
+//!
+//! ## [`rules_api::RulesProvider`] 方法表（18 项；逐 TS 调用点的完整对照见该模块文档）
+//!
+//! | 方法 | TS 导出 |
+//! | --- | --- |
+//! | `oracle_base_id` / `oracle_of` / `held_oracle_cap` | `hs/oracles.ts` 的同名三件 |
+//! | `secrets_eliminated_by` | `hs/secrets.ts:315 secretsEliminatedBy` |
+//! | `normalize_secret_id` | `hs/secrets.ts:293 normalizeSecretId` |
+//! | `secret_ids_from_related_cards` | `hs/secrets.ts:329 secretIdsFromRelatedCards` |
+//! | `secret_source_eliminations` | `hs/secrets.ts:352 secretSourceEliminations` |
+//! | `secret_trigger_info` | `hs/secrets.ts:278 secretTriggerInfo` |
+//! | `player_counter_tag` | `hs/specialCounters.ts:328 PLAYER_COUNTER_TAGS` |
+//! | `counter_table_contains` | 43 张 `counterTable(...)`（枚举见 `rules_api::CounterTable`） |
+//! | `libram_reduction_on_play` / `_on_death` | `LIBRAM_REDUCTION_ON_PLAY` / `_ON_DEATH` |
+//! | `pool_kind_of` | `hs/poolRules.ts:58 poolKindOf` |
+//! | 默认实现 `ids_touch_counter` / `count_played_against` / `count_died_against` / `libram_reduction_total` | `hs/specialCounters.ts` 的同名四件 |
+//!
+//! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of`（都带默认实现） | `drawPoolOf` / `genPoolOf` / `deckAffectOf` |
+//!
+//! 判定用的纯函数（`cardMatchesDrawPool` / `cardMatchesGenPool(Shape)` /
+//! `genPoolNeedsKlass` / `cardMatchesDeckAffect`）不查表，因此**不进 trait**：
+//! [`related`] 与 [`pools`] 直接调 `crate::rules::{pools, gen_pool, deck_affect}`
+//! 的同名自由函数。
+//!
+//! ## [`bg_api::BgOps`] 方法表（20 项；逐 TS 调用点见该模块文档）
+//!
+//! | 分组 | 方法 |
+//! | --- | --- |
+//! | 事件入口 | `track_bg_zone` / `track_bg_env_zone` / `apply_bg_tag` / `note_bg_dark_gift` |
+//! | 阵容快照 | `begin_bg_board_snap` / `commit_bg_board_snap` / `attach_bg_board_live` / `snapshot_my_combat_board` / `complete_frozen_duo_team_boards` / `latest_opp_board_cards` |
+//! | 卡面 / 英雄 | `make_bg_board_card` / `looks_like_bg_hero` / `ensure_bg_hero` |
+//! | 派生状态 | `refresh_bg_triples_near` / `note_bg_hp_curve` / `is_bg_teammate` |
+//! | 视图 | `bg_vm` / `bg_pool_vm` |
+//! | 生命周期 | `reset`（TS 靠 `cache.session === this.bg` 的对象同一性作废缓存，Rust 改显式通知） |
+//!
+//! 战棋会话 [`session::BgSession`] **留在 [`Tracker`] 上**：`trackerCs.ts` 自己也直接写
+//! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardFrozen`，与 `bgOps.*` 调用交织，
+//! 实现方不能独占它。每次调用经 [`bg_api::BgCtx`]（可写）/ [`bg_api::BgReadCtx`]（只读）借出。
+//! `tracker::session::BgSession` 与 [`model`] 里的四个战棋结构统一成了
+//! [`crate::bg::session`] 的那份（此前两包各翻译了一遍、类型互不兼容），本包只留再导出；
+//! 实现方经 `BgOps::with_session` 借入，自己不再持有会话。
+//!
+//! ## 已知语义差异（本波）
+//!
+//! 1. **定时器不在 hm-core**。TS 的 `postGameTimer`（结算后 10 s 清场）、`detachTimer`
+//!    （解绑宽限）、`matchRetryTimer`（战绩重试退避）、`bgSimDebounce` 都是 `setTimeout`。
+//!    hm-core 无运行时：状态与口径照搬，但「到点触发」改为 hm-app 调
+//!    [`Tracker::fire_post_game_clear`] / [`Tracker::detach_session`]。金标是同步重放，
+//!    这些定时器在录制期本就没触发过，VM 不受影响。
+//! 2. **战绩重试队列与 spill 不在 hm-core**（`pendingMatches.ts` 是 IO 层）。
+//!    [`Tracker`] 只负责组装 `MatchRecord` 并投给 `on_match`；限次 / 限长 / 落盘归 hm-app。
+//! 3. **`refreshLogAnchor` 的 `fs.statSync` 改为注入**（[`Tracker::log_anchor`]），
+//!    默认返回 0（= TS 里 stat 失败的分支）。
+//! 4. **`dayStartMs` 的本地时区改为注入**（[`Tracker::local_offset`]），默认 UTC。
+//!    金标导出钉了 `TZ=UTC`，与默认一致；hm-app 须注入真实本地时区。
+//! 5. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
+//!    （`local_heuristic_conflict` / `pending_overflowed` 本就进 VM）。
+//! 6. **`clearAfterGame` 的 `this.power.reset()` 走回调**：解析器的实体表
+//!    归宿主（hm-app 的 watcher 线程）所有，[`Tracker`] 只在一局收尾时通知它清空。
+//!    用 [`Tracker::with_power_reset`] 注入，默认空操作。**宿主必须接**：不接的话跨局的
+//!    实体 id 复用会把上一局的卡面带进新局。顺序与 TS 一致：`resetAfterGame()` →
+//!    `power.reset()` → 按 reason 丢重连快照。
+//! 7. **`session_vm` 的输入由调用方给**：TS 的 `sessionRecapFrom(matches.list(), now)`
+//!    读的是战绩存档（`hm-data::matches`），不是对局状态；Rust 侧
+//!    [`Tracker::session_vm`] 收一组 [`match_::SessionMatchRow`]，时钟与时区仍走注入点。
+//! 8. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
+//!
+//! ## 金标：全集 421/421（无掩码）
+//!
+//! 早期的规则表与战棋是空实现（`NoRules` / `NoBg`），依赖它们的 VM 字段当时从
+//! `crates/hm-golden/tests/tracker_vm.rs` 的严格比对中剔除，结果是「掩码外 413/413、
+//! 掩码内 25/421」。接缝接上之后**六处掩码与两个免检桶全部撤除**，
+//! 十一个 VM 键逐字段严格比对，**421/421（100%）**：
+//!
+//! | 原掩码 / 免检桶 | 解掩方式 |
+//! | --- | --- |
+//! | `bg` / `bgPool` 整键、战棋局的 `opp` 与 `counters.opp*` | `crate::tracker::bg_impl` |
+//! | `secrets.candidates` | `crate::tracker::rules_impl` |
+//! | `counters` 的 81 个 `*Synergy` 与 54 组规则表 / 玩家标签计数 | 同上（外加一处 `false` 不得写成缺省的修复） |
+//! | 分块归属未知（7 个 case） | 按 `meta.chunks[].lines` 切 `input.log`，逐批「行 → `PowerLogParser` → Tracker」 |
+//! | 输入未完整导出（1 个 case） | 导出器补 `meta.inputs`，重放器按它喂 Decks.log（Arena.log 不进 Tracker） |
+//!
+//! 只剩 `BgVM` 的 `sim*` 一条**契约差异**（战斗模拟不移植，规格 §0.1），两侧一起剔除。
+//!
+//! ## 给宿主（hm-app）的接线清单
+//!
+//! [`Tracker::new`] 之后逐项 `with_*`，缺哪项就退化成哪项的空实现：
+//!
+//! | 注入点 | 应接 | 不接的后果 |
+//! | --- | --- | --- |
+//! | [`Tracker::with_rules`] | `crate::rules::RuleSet::load(data/rules)` | 奥秘不排除、协同不点亮、oracle 不识别 |
+//! | [`Tracker::with_bg`] | [`crate::bg::BgOps::new`] | 战棋面板恒空、战棋局解析不出对手 |
+//! | [`Tracker::with_decks`] | [`crate::log::decks::DecksLogParser`]（行经 [`Tracker::feed_decks`]） | 自动绑定卡组失效 |
+//! | [`Tracker::with_deckstring`] | [`deckstring_impl::HmDeckstring`] | **卡组一张都绑不上**（`applyActiveDeck` 解不开码） |
+//! | [`Tracker::with_power_reset`] | 宿主那份 `PowerLogParser::reset` | 跨局实体 id 复用把上一局卡面带进新局 |
+//! | [`Tracker::with_now`] / `local_offset` / `log_anchor` | 真墙钟 / 本地时区 / `Power.log` mtime | 时间锚与思考计时失真 |
+//! | [`Tracker::with_archetypes`] / `quality` | hm-data 的原型库 / 品质档案 | 原型名与金卡标记缺失 |
+//!
+//! 另有两处不经 [`Tracker`]：卡库要用 `hm_data` 的 `secrets_of_class_ruled` 预热奥秘池
+//! （trait 上的 `secrets_of_class` 拿不到规则表，同名多版本会挑错版本；两条路共用同一份
+//! 缓存，先调哪条哪条的结果就被缓存），以及定时器（见上「已知语义差异」第 1 条）。
+
+pub mod bg_api;
+mod bg_impl;
+pub mod constructed;
+pub mod counters;
+pub mod deck;
+pub mod decks_impl;
+pub mod deckstring_impl;
+pub mod match_;
+pub mod model;
+/// 调度记录的取数状态机与调度建议（WP-4B，F1-02）。
+pub mod mulligan;
+pub mod opp;
+pub mod pools;
+pub mod reconnect;
+pub mod related;
+pub mod rules_api;
+mod rules_impl;
+pub mod secrets;
+pub mod session;
+pub mod views;
+
+use indexmap::{IndexMap, IndexSet};
+
+use crate::card_id::{card_id_lookup_keys, is_the_coin};
+use crate::cards_db::CardsDb;
+use crate::collate::compare_card_name;
+use crate::events::PowerEvent;
+// 回合口径独立于 Tracker；保留既有公开路径。
+pub use crate::game_turn::{game_round, hand_age_rounds};
+use crate::log::time::LogDayCursor;
+use crate::types::{
+    AppSettings, BgPoolVM, BgVM, BoardVM, CoinPlay, DeckSource, DiscoverCardVM, DiscoverVM,
+    EffectVM, EffectsVM, GameVM, MatchRecord,
+};
+
+use bg_api::{BgCtx, BgOps, BgReadCtx, NoBg};
+use deck::{DeckstringCodec, NoDeckstring};
+
+use model::{
+    effect_kind_order, empty_game, is_battlegrounds_type, is_unrecorded_game_type,
+    unsupported_game_mode, DeckIndex, MAX_PENDING,
+};
+use reconnect::{reconnect_snapshot_usable, ReconnectSnapshot, RECONNECT_SNAPSHOT_TTL_MS};
+use rules_api::{NoRules, RulesProvider};
+use session::{BgSession, ConstructedSession};
+
+/// L-23 弱启发：每积累多少个缓冲事件试一次。
+const LOCAL_GUESS_EVERY: usize = 64;
+/// L-23 弱启发：至少几张带身份的手牌才敢下结论。
+const LOCAL_GUESS_MIN_HAND: i64 = 2;
+
+/// 排队 / 编辑得到的卡组候选（TS `DecksLogParser` 的 `bindableQueued` / `lastEdited`）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DeckCandidate {
+    pub code: String,
+    pub name: String,
+    pub seq: i64,
+    pub deck_id: Option<String>,
+}
+
+/// Decks.log 侧的卡组来源（TS `DecksLogParser` 被 tracker 用到的那一面）。
+///
+/// 解析器本体在 [`crate::log::decks`]；这里只声明 tracker 需要的五项。
+/// hm-core 自带的实现见 [`decks_impl`]（`impl DecksSource for DecksLogParser`）。
+pub trait DecksSource: Send + Sync {
+    /// TS `decks.bindableQueued`：可绑定的排队卡组。
+    fn bindable_queued(&self) -> Option<DeckCandidate>;
+    /// TS `decks.lastEdited`：收藏界面最近保存的卡组。
+    fn last_edited(&self) -> Option<DeckCandidate>;
+    /// TS `decks.allowStaleBind()`：一次性放行陈旧的 `lastQueued`（崩溃重连合成局）。
+    fn allow_stale_bind(&mut self);
+    /// TS `decks.reset()`。
+    fn reset(&mut self);
+
+    /// 喂一行 Decks.log（TS `Tracker.feedDecks` 的循环体）。
+    ///
+    /// 返回「这一行产出的块会不会触发 `syncDeck`」：TS 把 `onQueued` / `onEdited`
+    /// 都接到 `syncDeck`，`onLibrary`（登录时的收藏列表）**不接**。
+    /// 默认实现恒 `false`，[`NoDecks`] 与只做查询的宿主不必实现。
+    fn handle_line(&mut self, raw: &str) -> bool {
+        let _ = raw;
+        false
+    }
+}
+
+/// 无 Decks.log：没有任何自动候选。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoDecks;
+
+impl DecksSource for NoDecks {
+    fn bindable_queued(&self) -> Option<DeckCandidate> {
+        None
+    }
+    fn last_edited(&self) -> Option<DeckCandidate> {
+        None
+    }
+    fn allow_stale_bind(&mut self) {}
+    fn reset(&mut self) {}
+}
+
+/// 品质档案（TS `QualityStore` 被 tracker 用到的那一面）。
+pub trait QualityStore: Send + Sync {
+    /// 某卡组键下已学习到的 `dbfId → premium`。
+    fn get(&self, key: &str) -> Option<IndexMap<i64, i64>>;
+    /// 学习一条。
+    fn set(&mut self, key: &str, dbf_id: i64, premium: i64);
+}
+
+/// 进程内品质档案（无落盘）。TS 的 `QualityStore` 默认也是「文件不存在即空」。
+#[derive(Debug, Default, Clone)]
+pub struct MemoryQualityStore {
+    by_key: IndexMap<String, IndexMap<i64, i64>>,
+}
+
+impl QualityStore for MemoryQualityStore {
+    fn get(&self, key: &str) -> Option<IndexMap<i64, i64>> {
+        self.by_key.get(key).cloned()
+    }
+    fn set(&mut self, key: &str, dbf_id: i64, premium: i64) {
+        if key.is_empty() {
+            return;
+        }
+        self.by_key
+            .entry(key.to_string())
+            .or_default()
+            .insert(dbf_id, premium);
+    }
+}
+
+/// 本地原型库命中（TS `ArchetypeDb.match` 的返回）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ArchetypeHit {
+    pub name: String,
+    pub matched_count: i64,
+    pub confidence: Option<f64>,
+    pub ambiguous: bool,
+    pub core: Vec<ArchetypeCoreCard>,
+    /// 原型库条目 id（WP-4A）。
+    pub id: String,
+    /// 云端原型 id（WP-4A）。
+    pub cloud_id: Option<i64>,
+    /// 云端胜率表（`cloud.archetypes`）的键：Firestone 原型名 slug（IR-G3-01）；云端没有对应时 `None`。
+    pub cloud_key: Option<String>,
+    /// 逐张推测（WP-4A / F1-09）：原型核心牌 ∪ 本机历史里该原型对手出过的牌。
+    /// 空 = 宿主没给推测，`oppVM.guess` 退回只列 `core` 的已见 / 未见。
+    pub guess: Vec<ArchetypeGuessCard>,
+    /// 推测用到的本机历史局数（0 = 只按核心牌先验）。
+    pub history_games: i64,
+}
+
+/// 推测出的一张牌（WP-4A / F1-09）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ArchetypeGuessCard {
+    pub card_id: String,
+    /// 推测概率 0–1。
+    pub prob: f64,
+    /// 原型核心牌。
+    pub core: bool,
+    /// 本局已见。
+    pub seen: bool,
+}
+
+/// 原型核心卡（TS `{ cardId, seen }`）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ArchetypeCoreCard {
+    pub card_id: String,
+    pub seen: bool,
+}
+
+/// 本地原型库（TS `ArchetypeDb`）。
+pub trait ArchetypeDb: Send + Sync {
+    /// TS `archetypes.match(klass, playedIds, lang)`。
+    fn match_archetype(
+        &self,
+        klass: Option<&str>,
+        played: &[String],
+        lang: &str,
+    ) -> Option<ArchetypeHit>;
+
+    /// 结算时写进战绩的对手原型（WP-4A / F1-03）。
+    ///
+    /// 口径与历史离线回填是同一个纯函数（`hm_data::archetypes::classify`）：证据不足或并列不写。
+    /// 缺省 `None`（不接原型库的宿主与金标重放都不写这个字段）。
+    fn classify_for_record(
+        &self,
+        klass: Option<&str>,
+        played: &[String],
+    ) -> Option<crate::types::MatchOppArchetype> {
+        let _ = (klass, played);
+        None
+    }
+}
+
+#[derive(Debug, Default)]
+struct TurnHistory {
+    active: Option<i64>,
+    my_completed: Option<i64>,
+    opp_completed: Option<i64>,
+    player_changed_before_turn: bool,
+}
+
+/// 把三个日志解析器的事件聚合成 UI 需要的视图状态（TS `class Tracker`）。
+///
+/// TS 里的 `implements BgHost, CsHost, …` 八个宿主接口在 Rust 侧不存在：
+/// 子模块不再是对象，只是 `impl Tracker` 的分块。
+pub struct Tracker {
+    /* ── 对局会话 ── */
+    /// 构筑对局会话。`reset_after_game` 整份换成 `Default`。
+    pub cs: ConstructedSession,
+    /// 按实际回合边界记录上一完整回合，兼容同一玩家连续行动。
+    turn_history: TurnHistory,
+    /// 日志确认过的打出卡牌类型，补足卡库尚未收录的新卡。
+    played_card_types: IndexMap<String, String>,
+    /// 战棋会话。`reset_bg` 整份换成 `Default`。
+    pub bg: BgSession,
+
+    /* ── 注入的依赖 ── */
+    pub cards: Box<dyn CardsDb>,
+    pub rules: Box<dyn RulesProvider>,
+    pub bg_ops: Box<dyn BgOps>,
+    pub decks: Box<dyn DecksSource>,
+    /// 卡组码编解码（[`crate::deckstring`]）。
+    pub deckstring: Box<dyn DeckstringCodec>,
+    pub quality: Box<dyn QualityStore>,
+    pub archetypes: Option<Box<dyn ArchetypeDb>>,
+    /// TS `getSettings()`。TS 每次读最新值；Rust 侧由宿主在变更时写这个字段。
+    pub settings: AppSettings,
+    /// 墙钟注入点（P0-B 金标导出）。生产恒为「现在」，金标注入 `meta.json.nowMs`。
+    pub now: Box<dyn Fn() -> i64 + Send + Sync>,
+    /// 本地 UTC 偏移（`hs/logTime.dayStartMs` 的本地时区、追赶起始日的目录名换算同源）。
+    /// 默认 UTC；hm-app 注入系统时区。
+    pub local_offset: crate::log::time::LocalOffset,
+    /// `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`。默认 0（= stat 失败分支）。
+    pub log_anchor: Box<dyn Fn(&str) -> i64 + Send + Sync>,
+    /// TS `onChange`。
+    pub on_change: Box<dyn FnMut() + Send>,
+    /// TS `onMatch(record, { catchup })`。
+    pub on_match: Box<dyn FnMut(MatchRecord, bool) + Send>,
+    /// TS `clearAfterGame` 里的 `this.power.reset()`（解析器实体表清空）。
+    ///
+    /// 解析器不归 [`Tracker`] 所有（见本模块头「已知语义差异」第 7 条），
+    /// 清空动作因此走回调；默认空操作。宿主接法见 [`Tracker::with_power_reset`]。
+    pub on_power_reset: Box<dyn FnMut() + Send>,
+
+    /* ── 编排状态（TS 里同名字段） ── */
+    pub scene: Option<String>,
+    /// 我方卡组条目 + `cardId→dbf` 缓存的单写端（T-08）。
+    pub deck: DeckIndex,
+    /// 备牌区：owner dbfId → (card dbfId → count)。
+    pub sideboards: IndexMap<i64, IndexMap<i64, i64>>,
+    reconnect_snapshot: Option<ReconnectSnapshot>,
+    /// 重连快照有效期；测试可调小。
+    pub reconnect_snapshot_ttl_ms: i64,
+    pub log_session_key: String,
+    /// catchup 行的日期锚（Power.log mtime）。
+    pub log_session_anchor_ts: i64,
+    /// 追赶期跨日推进的日期游标（L7）。**墙钟帧**（B1-07）。
+    pub log_day_cursor: LogDayCursor,
+    /// watcher 预扫回放区间得出的「文件尾锚定」首行日期（B1-08）；`None` = 没有预扫。
+    /// 只在游标初始化时读，且只把首行往后挪（与竞技场 P2-13 同口径）。
+    pub catchup_day_hint: Option<crate::log::time::CatchupDayHint>,
+    game_start_log_ts: Option<i64>,
+    /// 本局由合成 gameStart（崩溃重连）开始（L-28）。
+    synthesized_bind: bool,
+
+    pub active_code: Option<String>,
+    pub active_name: String,
+    pub active_source: DeckSource,
+    /// `active_code` 解码一次得到的英雄 dbf（T-07）。
+    pub active_hero_dbf: Option<i64>,
+    pub manual_code: Option<String>,
+    pub manual_baseline_seq: i64,
+    /// 品质档案的键：优先卡组槽位 id，其次卡组码。
+    pub active_quality_key: String,
+
+    pub catchup: bool,
+    /// 分块追赶在途（首批追赶行 → `finish_power_catchup`）。
+    pub catchup_active: bool,
+    pub game_start_wall: i64,
+    match_recorded: bool,
+    /// 「本局不记战绩」诊断中 Tracker 这一侧的原因（wp17 I-1）：解析器已判 `localResolved` 但仍不
+    /// 落库（模式不记战绩 / 追赶缺 sourceKey）。解析器那一侧的原因由
+    /// [`crate::log::power::PowerLogParser::take_unrecorded_notes`] 给，两边互斥，每局至多一条。
+    /// 宿主经 [`Tracker::take_unrecorded_notes`] 取走写日志；有界（见 `UNRECORDED_NOTES_MAX`）。
+    unrecorded_notes: Vec<String>,
+    /// 已被对局消费掉的排队/编辑卡组 seq（乱斗守卫用）。**有意不随 `reset_session` 清零**。
+    pub used_queue_seq: i64,
+    /// 本轮追赶开始时的 `used_queue_seq`（[`Tracker::restart_power_catchup`] 回滚用）。
+    catchup_used_queue_seq_base: i64,
+    /// 对局结束后自动清空残留的延迟（由宿主计时）。
+    pub post_game_clear_ms: i64,
+    /// 日志根目录瞬时不可读时的解绑宽限（L-22；由宿主计时）。
+    pub detach_grace_ms: i64,
+    /// Firestone 竞技场 discover/latest 池；非竞技场对局不用。
+    arena_discover_ids: Option<IndexSet<String>>,
+    /// 备牌区「并入牌库」的主牌条目 dbf（B2-02，Commander Beatrix 的 10 张复制）：条目完全由备牌区
+    /// 复制组成时才登记。抽到按游戏口径记「不在初始卡组」（Techysaurus）。
+    pub sideboard_joined: IndexSet<i64>,
+}
+
+impl std::fmt::Debug for Tracker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tracker")
+            .field("scene", &self.scene)
+            .field("catchup", &self.catchup)
+            .field("catchup_active", &self.catchup_active)
+            .field("active_source", &self.active_source)
+            .field("active_code", &self.active_code)
+            .field("log_session_key", &self.log_session_key)
+            .field("deck_entries", &self.deck.len())
+            .field("in_game", &self.cs.game.in_game)
+            .field("turn", &self.cs.game.turn)
+            .field("my_player_id", &self.cs.my_player_id)
+            .field("bg_mode", &self.bg.bg_mode)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Tracker {
+    /// 最小构造：空规则表、空战棋、无 Decks.log、无原型库、UTC 时区、墙钟恒 0。
+    ///
+    /// 对应 TS 的 `new Tracker(cardsDb, getSettings)`；其余依赖用 `with_*` 换掉。
+    #[must_use]
+    pub fn new(cards: Box<dyn CardsDb>) -> Self {
+        Self {
+            cs: ConstructedSession::default(),
+            turn_history: TurnHistory::default(),
+            played_card_types: IndexMap::new(),
+            bg: BgSession::default(),
+            cards,
+            rules: Box::new(NoRules),
+            bg_ops: Box::new(NoBg),
+            decks: Box::new(NoDecks),
+            deckstring: Box::new(NoDeckstring),
+            quality: Box::new(MemoryQualityStore::default()),
+            archetypes: None,
+            settings: AppSettings::default(),
+            now: Box::new(|| 0),
+            local_offset: crate::log::time::LocalOffset::utc(),
+            log_anchor: Box::new(|_| 0),
+            on_change: Box::new(|| {}),
+            on_match: Box::new(|_, _| {}),
+            on_power_reset: Box::new(|| {}),
+            scene: None,
+            deck: DeckIndex::default(),
+            sideboards: IndexMap::new(),
+            reconnect_snapshot: None,
+            reconnect_snapshot_ttl_ms: RECONNECT_SNAPSHOT_TTL_MS,
+            log_session_key: String::new(),
+            log_session_anchor_ts: 0,
+            log_day_cursor: LogDayCursor::new(),
+            catchup_day_hint: None,
+            game_start_log_ts: None,
+            synthesized_bind: false,
+            active_code: None,
+            active_name: String::new(),
+            active_source: DeckSource::None,
+            active_hero_dbf: None,
+            manual_code: None,
+            manual_baseline_seq: 0,
+            active_quality_key: String::new(),
+            catchup: false,
+            catchup_active: false,
+            game_start_wall: 0,
+            match_recorded: false,
+            unrecorded_notes: Vec::new(),
+            used_queue_seq: 0,
+            catchup_used_queue_seq_base: 0,
+            post_game_clear_ms: 10_000,
+            detach_grace_ms: 3_000,
+            arena_discover_ids: None,
+            sideboard_joined: IndexSet::new(),
+        }
+    }
+
+    /// 注入规则表（[`crate::rules`]）。
+    #[must_use]
+    pub fn with_rules(mut self, rules: Box<dyn RulesProvider>) -> Self {
+        self.rules = rules;
+        self
+    }
+
+    /// 注入战棋实现（[`crate::bg`]）。
+    #[must_use]
+    pub fn with_bg(mut self, bg_ops: Box<dyn BgOps>) -> Self {
+        self.bg_ops = bg_ops;
+        self
+    }
+
+    /// 注入 `PowerLogParser::reset` 的钩子（TS `clearAfterGame` 的 `this.power.reset()`）。
+    ///
+    /// 解析器的实体表 / 标签缓存归宿主（hm-app 的 watcher 线程）所有，[`Tracker`]
+    /// 只在「一局收尾」时通知它清空。**必须接**：不接的话跨局的实体 id 复用会把上一局的
+    /// 卡面带进新局。
+    #[must_use]
+    pub fn with_power_reset(mut self, reset: Box<dyn FnMut() + Send>) -> Self {
+        self.on_power_reset = reset;
+        self
+    }
+
+    /// 注入墙钟（金标：`meta.json.nowMs`）。
+    #[must_use]
+    pub fn with_now(mut self, now: Box<dyn Fn() -> i64 + Send + Sync>) -> Self {
+        self.now = now;
+        self
+    }
+
+    /// 注入 Decks.log 卡组来源（[`crate::log::decks`]）。
+    #[must_use]
+    pub fn with_decks(mut self, decks: Box<dyn DecksSource>) -> Self {
+        self.decks = decks;
+        self
+    }
+
+    /// 注入卡组码编解码（[`crate::deckstring`]）。
+    #[must_use]
+    pub fn with_deckstring(mut self, deckstring: Box<dyn DeckstringCodec>) -> Self {
+        self.deckstring = deckstring;
+        self
+    }
+
+    /// 注入本地原型库（hm-data）。
+    #[must_use]
+    pub fn with_archetypes(mut self, archetypes: Box<dyn ArchetypeDb>) -> Self {
+        self.archetypes = Some(archetypes);
+        self
+    }
+
+    /// 当前墙钟（TS `this.now()`）。
+    pub(crate) fn now_ms(&self) -> i64 {
+        (self.now)()
+    }
+
+    /// TS `onChange()`。
+    pub(crate) fn fire_change(&mut self) {
+        (self.on_change)();
+    }
+
+    /* ═══════════════════ 喂事件 ═══════════════════ */
+
+    /// TS `feedPower(lines, catchup, catchupFinal)` 的**事件版**。
+    ///
+    /// 本方法直接吃 `PowerEvent` 序列，与 TS 里
+    /// `this.power.onEvent = (ev) => this.onPower(ev)` 的入口等价；「行 → 事件」那一层在
+    /// `hm-app` 的 `Engine::feed_power`（解析器与 tracker 分开持有）。
+    pub fn feed_power_events(&mut self, events: &[PowerEvent], catchup: bool, catchup_final: bool) {
+        if catchup {
+            self.refresh_log_anchor();
+            if !self.catchup_active {
+                // 本轮追赶的起点：失败重放时排队卡组序号回到这里（A1-02）
+                self.catchup_used_queue_seq_base = self.used_queue_seq;
+            }
+            self.catchup_active = true;
+        }
+        self.catchup = catchup;
+        for ev in events {
+            self.on_power(ev);
+        }
+        self.catchup = false;
+        // 追赶解析结束时：已离开对局场景，或重放出的对局已结束 → 清残留
+        if catchup && catchup_final {
+            self.finish_power_catchup();
+            return;
+        }
+        // 分块追赶的中间批不广播
+        if catchup {
+            return;
+        }
+        self.fire_change();
+    }
+
+    /// 冷启动追赶回放中途失败、下一拍要从回放起点**整段重放**之前调（A1-02，CR-07 的另一半）。
+    ///
+    /// 宿主已把解析器清掉；这里把 Tracker 自己的追赶状态一起作废，让重放与首轮逐位同构：
+    /// 日期游标（单调水位停在失败点，不清的话重放出的同一局 ts 被钳到失败点 → 与首轮
+    /// 不同 → 落库走碰撞键复制战绩）、预扫起始日（重试会重新预扫）、在途对局（重放会从
+    /// `CREATE_GAME` 重新开局）、以及本轮追赶里消费掉的排队卡组序号（否则重放时同一局
+    /// 绑不上同一副卡组）。场景（LoadingScreen 追赶先于 Power 喂完）保持不动。
+    pub fn restart_power_catchup(&mut self) {
+        self.log_day_cursor.reset(0);
+        self.catchup_day_hint = None;
+        self.catchup_active = false;
+        self.used_queue_seq = self.catchup_used_queue_seq_base;
+        self.clear_after_game(ClearReason::Session);
+    }
+
+    /// LogWatcher 分块回放完整结束后才允许清理（TS `finishPowerCatchup`）。
+    pub fn finish_power_catchup(&mut self) {
+        self.catchup_active = false;
+        if self.scene.as_deref().is_some_and(|s| s != "GAMEPLAY")
+            || (!self.cs.game.in_game && self.cs.game.result.is_some())
+        {
+            self.clear_after_game(ClearReason::GameEnded);
+        }
+        self.fire_change();
+    }
+
+    /// 场景切换（TS `loading.onChange`）。
+    pub fn on_scene(&mut self, scene: Option<String>) {
+        let prev = self.scene.take();
+        self.scene = scene;
+        // 对局结束离开战斗场景：清空上一局的残留状态。
+        // 但对局尚未结束就离场 = 断线 / 重连界面（L11）：先存重连快照再清场。
+        if prev.as_deref() == Some("GAMEPLAY") && self.scene.as_deref() != Some("GAMEPLAY") {
+            if self.cs.game.in_game {
+                self.capture_reconnect_state();
+                self.clear_after_game(ClearReason::Session);
+            } else {
+                self.clear_after_game(ClearReason::GameEnded);
+            }
+        }
+        self.fire_change();
+    }
+
+    /// 喂若干行 Decks.log（TS `feedDecks` + 构造函数里 `decks.onQueued/onEdited = syncDeck`）。
+    ///
+    /// TS 的 `feedDecks` 只是循环 `decks.handleLine(l)`，`syncDeck` 由解析器的回调触发；
+    /// Rust 侧 [`DecksSource::handle_line`] 把「要不要触发」作为返回值交回来。
+    pub fn feed_decks<'a>(&mut self, lines: impl IntoIterator<Item = &'a str>) {
+        for line in lines {
+            if self.decks.handle_line(line) {
+                self.on_decks_event();
+            }
+        }
+    }
+
+    /// 排队 / 在收藏界面保存卡组（TS 构造函数里的 `syncDeck`）。
+    pub fn on_decks_event(&mut self) {
+        if self.cs.game.in_game {
+            return;
+        }
+        self.apply_active_deck();
+        self.fire_change();
+    }
+
+    /* ═══════════════════ 会话生命周期 ═══════════════════ */
+
+    /// 把当前对局状态存成重连快照（TS `captureReconnectState`）。
+    fn capture_reconnect_state(&mut self) {
+        if !self.cs.game.in_game {
+            return;
+        }
+        let deck_remaining: IndexMap<i64, i64> = self
+            .deck
+            .entries()
+            .iter()
+            .map(|(dbf, e)| (*dbf, e.remaining))
+            .collect();
+        let mut snapshot = reconnect::capture_reconnect_snapshot(
+            &self.cs,
+            &self.log_session_key,
+            self.now_ms(),
+            self.active_code.as_deref(),
+            &deck_remaining,
+        );
+        // 离场后重连（B1-03）沿用同一局的来源键与开局时刻
+        snapshot.match_source_key = self.cs.match_source_key.clone();
+        snapshot.game_start_log_ts = self.game_start_log_ts;
+        snapshot.game_start_wall = self.game_start_wall;
+        // 战棋局连整份战棋会话一起存（IR2-I-03）：离场清场的 reset_bg 会把它整份换新
+        snapshot.bg = self.bg.bg_mode.then(|| self.bg.clone());
+        self.reconnect_snapshot = Some(snapshot);
+    }
+
+    /// TS `resetSession(logSessionKey)`。
+    pub fn reset_session(&mut self, log_session_key: &str) {
+        if self.cs.game.in_game {
+            self.capture_reconnect_state();
+        }
+        self.log_session_key = log_session_key.to_string();
+        // 会话切换会作废在途追赶：标志不得留在 true
+        self.catchup_active = false;
+        self.log_day_cursor.reset(0);
+        self.catchup_day_hint = None;
+        // 日期锚延迟到首批 catchup 行到达时再 stat（T-22 / L-29）
+        self.log_session_anchor_ts = 0;
+        self.decks.reset();
+        self.scene = None;
+        self.clear_after_game(ClearReason::Session);
+        self.fire_change();
+    }
+
+    /// catchup 行的日期锚（TS `refreshLogAnchor`）。
+    fn refresh_log_anchor(&mut self) {
+        if self.log_session_key.is_empty() {
+            self.log_session_anchor_ts = 0;
+            return;
+        }
+        self.log_session_anchor_ts = (self.log_anchor)(&self.log_session_key);
+    }
+
+    /// 日志会话解除（TS `detachSession`；宽限计时归宿主）。
+    pub fn detach_session(&mut self) {
+        self.reset_session("");
+    }
+
+    /// 清空一局对局的全部状态（TS `resetAfterGame`）。
+    fn reset_after_game(&mut self) {
+        self.cs = ConstructedSession::default();
+        self.turn_history = TurnHistory::default();
+        self.played_card_types.clear();
+        self.reset_bg();
+        self.apply_active_deck();
+    }
+
+    /// 对局结束后的完整回收（TS `clearAfterGame`）。
+    ///
+    /// 解析器不归本结构所有，`this.power.reset()` 因此走
+    /// [`Tracker::on_power_reset`] 回调（见本模块头第 7 条）。
+    /// 顺序与 TS 一致：先 `resetAfterGame()`，再 `power.reset()`，最后按 reason 丢快照。
+    fn clear_after_game(&mut self, reason: ClearReason) {
+        self.synthesized_bind = false;
+        self.reset_after_game();
+        (self.on_power_reset)();
+        if reason == ClearReason::GameEnded {
+            self.reconnect_snapshot = None;
+        }
+    }
+
+    /// TS `resetBg`。
+    fn reset_bg(&mut self) {
+        self.bg = BgSession::default();
+        self.bg_ops.reset();
+    }
+
+    /// 结算停留期到点（TS `postGameTimer` 的回调体）。由宿主计时后调用。
+    pub fn fire_post_game_clear(&mut self) {
+        if !self.cs.game.in_game && self.cs.game.result.is_some() {
+            self.clear_after_game(ClearReason::GameEnded);
+            self.fire_change();
+        }
+    }
+
+    /// 卡牌数据库加载完成后刷新名称显示（TS `refreshNames`）。
+    ///
+    /// 这也是 tracker 的「卡库变更」入口（B2-09）：宿主换了一份卡库（`Engine::set_cards`，
+    /// 补丁日后台刷新 / 手动刷新 / 切语言）后调用，负缓存作废，补丁日记成「未知」的抽牌按新卡库重算。
+    pub fn refresh_names(&mut self) {
+        self.deck.invalidate_lookup();
+        self.cs.opp_dbf_by_card_id.clear();
+        self.reconcile_unresolved_draws();
+        self.fire_change();
+    }
+
+    /* ═══════════════════ 事件分派 ═══════════════════ */
+
+    /// 解析器事件入口（TS `onPower`）。
+    pub fn on_power(&mut self, ev: &PowerEvent) {
+        match ev {
+            PowerEvent::GameStart { .. } => self.on_game_start(ev),
+            PowerEvent::GameMeta { .. } => self.on_game_meta(ev),
+            PowerEvent::PlayerName { player_id, name } => {
+                if !name.is_empty() {
+                    self.cs.player_names.insert(*player_id, name.clone());
+                }
+            }
+            PowerEvent::PlayerTeam { player_id, team_id } => {
+                self.on_player_team(*player_id, *team_id);
+            }
+            PowerEvent::LocalPlayer { player_id, name } => {
+                self.on_local_player(*player_id, name.clone());
+            }
+            PowerEvent::Turn { .. } => self.on_turn(ev),
+            PowerEvent::Mulligan { active } => {
+                self.cs.game.during_mulligan = Some(*active);
+                if !*active {
+                    // 过了调度：开局把自己拆掉的牌（Dragon Soul, Shattered）不再在牌库（B2-16）
+                    self.consume_start_split_cards();
+                }
+            }
+            PowerEvent::GameOver { .. } => self.on_game_over(ev),
+            PowerEvent::Fatigue { .. }
+            | PowerEvent::PlayerTag { .. }
+            | PowerEvent::Discover { .. }
+            | PowerEvent::DiscoverEnd { .. }
+            | PowerEvent::Zone { .. }
+            | PowerEvent::ControlChange { .. }
+            | PowerEvent::CreatorUpdate { .. }
+            | PowerEvent::Counts { .. }
+            | PowerEvent::Reveal { .. }
+            | PowerEvent::Joust { .. }
+            | PowerEvent::DeckShuffled { .. }
+            | PowerEvent::DeckEdge { .. }
+            | PowerEvent::Hero { .. }
+            | PowerEvent::Attack { .. }
+            | PowerEvent::Damage { .. }
+            | PowerEvent::EntityTag { .. }
+            | PowerEvent::Rewind { .. } => {
+                if self.cs.my_player_id == 0 {
+                    // 环形缓冲：满则丢最旧；localPlayer 到达后按原顺序重放（含 turn）。
+                    self.enqueue_pending(ev.clone());
+                    return;
+                }
+                self.handle_game_event(ev);
+            }
+        }
+    }
+
+    /// TS `enqueuePending`。
+    fn enqueue_pending(&mut self, ev: PowerEvent) {
+        self.cs.pending.push(ev);
+        let buffered = self.cs.pending.len() - self.cs.pending_head;
+        // localPlayer 迟迟不解析时，每积累一批就试一次 tracker 侧弱启发（L-23）
+        if buffered.is_multiple_of(LOCAL_GUESS_EVERY) && self.try_guess_local_player() {
+            return;
+        }
+        if buffered <= MAX_PENDING {
+            return;
+        }
+        self.cs.pending_head += 1;
+        // 已丢事件：本局视图可能不完整，置位供 GameVM 警示（P3-25）
+        self.cs.pending_overflowed = true;
+        self.cs.pending_drop_warned = true;
+        if self.cs.pending_head >= MAX_PENDING {
+            self.cs.pending.drain(..self.cs.pending_head);
+            self.cs.pending_head = 0;
+        }
+    }
+
+    /// TS `tryGuessLocalPlayer`（L-23）。
+    fn try_guess_local_player(&mut self) -> bool {
+        if self.cs.my_player_id != 0 {
+            return false;
+        }
+        let mut tally: IndexMap<i64, i64> = IndexMap::new();
+        for ev in &self.cs.pending[self.cs.pending_head..] {
+            let controller = match ev {
+                PowerEvent::Zone {
+                    to,
+                    card_id,
+                    controller,
+                    ..
+                } if to == "HAND" && !card_id.is_empty() => *controller,
+                PowerEvent::Reveal {
+                    zone,
+                    card_id,
+                    controller,
+                    ..
+                } if zone == "HAND" && !card_id.is_empty() => *controller,
+                _ => 0,
+            };
+            if controller > 0 {
+                *tally.entry(controller).or_insert(0) += 1;
+            }
+        }
+        if tally.len() != 1 {
+            return false;
+        }
+        let Some((pid, count)) = tally.first().map(|(p, c)| (*p, *c)) else {
+            return false;
+        };
+        if count < LOCAL_GUESS_MIN_HAND {
+            return false;
+        }
+        self.cs.local_heuristic = true;
+        let name = self.cs.player_names.get(&pid).cloned();
+        self.on_local_player(pid, name);
+        true
+    }
+
+    /// TS `onGameStart`。
+    fn on_game_start(&mut self, ev: &PowerEvent) {
+        let PowerEvent::GameStart {
+            synthesized,
+            reconnect,
+            log_time,
+        } = ev
+        else {
+            return;
+        };
+        // 客户端内断线重连（L2）：同一局重打 CREATE_GAME + 全量实体快照。
+        if *reconnect == Some(true) && self.cs.game.in_game {
+            self.cs.game.during_mulligan = Some(false);
+            // 重打的全量快照不是起手（WP-4B）：调度记录到此为止
+            self.cs.mulligan_capture.freeze();
+            self.synthesized_bind = false;
+            self.match_recorded = false;
+            // 随后的全量快照会把整手牌重放成 CREATED→HAND：与崩溃重连同一套 replay 表逐张
+            // 命中时恢复入手回合 / 来源 / 获得 / held-oracle，快照里没有的（断线期间离手）不留（CR-45）
+            self.cs.reconnect_opp_hand_replay = std::mem::take(&mut self.cs.opp_hand);
+            self.cs.reconnect_my_hand_gained_replay = std::mem::take(&mut self.cs.my_hand_gained);
+            self.cs.reconnect_held_replay = self
+                .cs
+                .held_spell_casts
+                .keys()
+                .copied()
+                .filter(|eid| self.cs.my_hand.contains_key(eid))
+                .collect();
+            // 场上随从 / 对手奥秘（连排除集）/ 持续物 / 我方奥秘与手牌同样以快照为准重建：断线期间
+            // 离场的实体只会以 CREATED→GRAVEYARD 之类重放，收不到 from:'PLAY' / 'SECRET'（IR2-I2-02）
+            self.begin_reconnect_board_replay();
+            return;
+        }
+        let synthesized = *synthesized == Some(true);
+        // 断线后先离开了对局场景（on_scene 已存快照并清场）再重连：解析器照样按 STEP 标出
+        // reconnect，但 tracker 已不在局内——与崩溃重连的合成局同样消费快照（B1-03 = CR-08）
+        let reconnect_after_leave = *reconnect == Some(true);
+        self.synthesized_bind = synthesized;
+        if synthesized {
+            self.decks.allow_stale_bind();
+        }
+        // 快照只在印记有效期内被合成局 / 离场后的重连消费（T-03）
+        let usable = (synthesized || reconnect_after_leave)
+            && reconnect_snapshot_usable(
+                self.reconnect_snapshot.as_ref().map(|s| &s.stamp),
+                self.now_ms(),
+                self.reconnect_snapshot_ttl_ms,
+            );
+        let snapshot = if usable {
+            self.reconnect_snapshot.clone()
+        } else {
+            None
+        };
+        self.reset_after_game();
+        self.cs.game = empty_game(true);
+        let stable_session_key = stable_session_key(&self.log_session_key);
+        self.cs.match_source_key = match (stable_session_key.as_deref(), log_time.as_deref()) {
+            (Some(key), Some(lt)) if !key.is_empty() => Some(match_::match_source_key(key, lt)),
+            _ => None,
+        };
+        // 追赶游标的单调水位只在同一局内生效（IR-A-01）：次日同时段再打的一局不得被钳到上一局结束时刻
+        self.log_day_cursor.begin_game();
+        self.game_start_log_ts = self.log_timestamp(log_time.as_deref());
+        // 离场后的重连是同一局：战绩来源键 / 开局时刻沿用断线前的（时长按整局算，
+        // 追赶重放同一段日志时也得到同一个来源键）
+        if let (true, Some(snap)) = (reconnect_after_leave, snapshot.as_ref()) {
+            if snap.match_source_key.is_some() {
+                self.cs.match_source_key = snap.match_source_key.clone();
+            }
+            if snap.game_start_log_ts.is_some() {
+                self.game_start_log_ts = snap.game_start_log_ts;
+            }
+        }
+        let resumed_wall = snapshot
+            .as_ref()
+            .filter(|_| reconnect_after_leave)
+            .and_then(|s| (s.game_start_wall > 0).then_some(s.game_start_wall));
+        // 一份快照三张白名单
+        if let Some(snapshot) = snapshot {
+            // 战棋会话整份还原（IR2-I-03）：之后与客户端内重连同一口径，快照重放在它上面走一遍
+            if let Some(bg) = &snapshot.bg {
+                self.bg = bg.clone();
+            }
+            let active_code = self.active_code.clone();
+            let deck_restore = reconnect::restore_reconnect_snapshot(
+                &mut self.cs,
+                &snapshot,
+                active_code.as_deref(),
+            );
+            if let Some((entries, my_deck_count)) = deck_restore {
+                for (dbf, remaining) in &entries {
+                    if let Some(entry) = self.deck.get_mut(*dbf) {
+                        entry.remaining = (*remaining).clamp(0, entry.initial);
+                    }
+                }
+                self.cs.counts.my_deck = my_deck_count.max(0);
+            }
+        }
+        // 真实 CREATE_GAME 与已消费 / 已过期的快照都在这里作废
+        self.reconnect_snapshot = None;
+        self.cs.my_name = None;
+        self.match_recorded = false;
+        self.game_start_wall = self.now_ms();
+        if let Some(wall) = resumed_wall {
+            self.game_start_wall = wall;
+        }
+    }
+
+    /// TS `onGameMeta`。
+    fn on_game_meta(&mut self, ev: &PowerEvent) {
+        let PowerEvent::GameMeta {
+            build_number,
+            game_type,
+            format_type,
+            scenario_id,
+        } = ev
+        else {
+            return;
+        };
+        self.cs.meta = session::GameMeta {
+            build_number: *build_number,
+            game_type: game_type.clone(),
+            format_type: format_type.clone(),
+            scenario_id: *scenario_id,
+        };
+        self.cs.game.game_type = game_type.clone();
+        self.cs.game.format_type = format_type.clone();
+        if let Some(unsupported) = unsupported_game_mode(game_type.as_deref()) {
+            self.cs.game.unsupported_mode = Some(unsupported);
+        }
+        if is_battlegrounds_type(game_type.as_deref()) {
+            self.bg.bg_mode = true;
+        }
+        // 乱斗常为随机/预设卡组：本局没有新的排队事件时不得沿用上一局的 lastQueued。
+        if crate::game_type::GameType::TavernBrawl.is(game_type.as_deref())
+            && !self.synthesized_bind
+        {
+            self.drop_stale_brawl_deck();
+        }
+    }
+
+    /// TS `onPlayerTeam`。
+    fn on_player_team(&mut self, player_id: i64, team_id: i64) {
+        let previous = self.bg.bg_team_by_pid.insert(player_id, team_id);
+        // TEAM_ID 可能晚于首攻冻结盘；补齐关系后立即重建四盘输入。
+        if previous != Some(team_id)
+            && self.bg.bg_board_frozen
+            && crate::game_type::is_battlegrounds_duo(self.cs.meta.game_type.as_deref())
+        {
+            self.with_bg_ctx(|ops, ctx| ops.complete_frozen_duo_team_boards(ctx));
+        }
+    }
+
+    /// TS `onLocalPlayer`。
+    fn on_local_player(&mut self, player_id: i64, name: Option<String>) {
+        if self.cs.my_player_id != 0 && self.cs.local_heuristic {
+            // 解析器随后给出的权威结论（L-23）
+            if player_id != self.cs.my_player_id {
+                self.cs.local_heuristic_conflict = true;
+            }
+            if name.is_some() {
+                self.cs.my_name = name;
+            }
+            return;
+        }
+        if self.cs.my_player_id != 0 && player_id != self.cs.my_player_id {
+            // 解析器已发出弱启发结论后又按唯一真名更正（真机缺陷 #7；2026 行序下解析器先压着
+            // 弱启发、名字到了才发，这里只剩畸形行序）：此前事件已按旧本地归属、无法重建，
+            // 改用新本地继续跟踪，同时置冲突位让 GameVM 提示本局视图可能不准
+            self.cs.local_heuristic_conflict = true;
+        }
+        self.cs.my_player_id = player_id;
+        if name.is_some() {
+            self.cs.my_name = name;
+        }
+        let buffered = std::mem::take(&mut self.cs.pending);
+        let head = self.cs.pending_head;
+        self.cs.pending_head = 0;
+        // turn 也可能早于 localPlayer；必须重新走完整分派。
+        for ev in &buffered[head..] {
+            self.on_power(ev);
+        }
+    }
+
+    /// TS `onTurn`。
+    fn on_turn(&mut self, ev: &PowerEvent) {
+        let PowerEvent::Turn {
+            turn,
+            current_player_id,
+        } = ev
+        else {
+            return;
+        };
+        let (turn, current_player_id) = (*turn, *current_player_id);
+        if self.cs.my_player_id == 0 {
+            // 回合推进是弱启发的自然检查点（L-23）
+            if !self.try_guess_local_player() {
+                self.enqueue_pending(ev.clone());
+                return;
+            }
+        }
+        if current_player_id == 0 {
+            self.on_turn_without_current_player(turn);
+            return;
+        }
+        let was_my_turn = self.cs.game.my_turn;
+        let prev_turn = self.cs.game.turn;
+        let turn_advanced = prev_turn > 0 && turn != prev_turn;
+        self.cs.game.turn = turn;
+        let now_my_turn = self.cs.my_player_id > 0 && current_player_id == self.cs.my_player_id;
+        let flipped = was_my_turn != now_my_turn;
+        let player_changed_before_turn = self.turn_history.player_changed_before_turn;
+        // TURN 先到、CURRENT_PLAYER 后到；同一玩家的第二次通知才确认额外回合。
+        let extra_turn = self.cs.extra_turn_candidate && !flipped && !turn_advanced;
+        if flipped || extra_turn {
+            self.begin_secret_action();
+        }
+        // 思考计时
+        if !self.catchup
+            && current_player_id > 0
+            && (flipped || extra_turn || self.cs.turn_start_wall == 0)
+        {
+            if self.cs.turn_start_wall > 0 {
+                let dt = self.now_ms() - self.cs.turn_start_wall;
+                if was_my_turn {
+                    self.cs.my_think_ms += dt;
+                } else {
+                    self.cs.opp_think_ms += dt;
+                }
+            }
+            self.cs.turn_start_wall = self.now_ms();
+        }
+        self.cs.game.my_turn = now_my_turn;
+        if was_my_turn && (!self.cs.game.my_turn || extra_turn) {
+            self.fire_secret_trigger(rules_api::SecretTrigger::EndMyTurn, None, None);
+        }
+        // 回合切换清零「本回合出牌数」（END_MY_TURN 采样之后）
+        if flipped || extra_turn {
+            self.cs.extra_turn_candidate = false;
+            // CURRENT_PLAYER 也可能先于 TURN：先结算旧回合，等回合号补到时只更新归属，
+            // 不把之后的 MAIN_START_TRIGGERS 再认成同一玩家的额外回合。
+            self.turn_history.player_changed_before_turn =
+                flipped && !turn_advanced && self.turn_history.active == Some(turn) && turn > 0;
+            if was_my_turn {
+                self.turn_history.my_completed = self.turn_history.active;
+            } else {
+                self.turn_history.opp_completed = self.turn_history.active;
+            }
+            self.turn_history.active = (turn > 0).then_some(turn);
+            counters::roll_turn_counters(
+                &mut self.cs,
+                if was_my_turn { Side::Me } else { Side::Opp },
+            );
+            self.cs.my_cards_played_this_turn = 0;
+            self.cs.opp_cards_played_this_turn = 0;
+            self.cs.my_cards_drawn_this_turn = 0;
+            self.cs.opp_cards_drawn_this_turn = 0;
+            self.cs.my_minions_died_this_turn = 0;
+            self.cs.opp_minions_died_this_turn = 0;
+            // 回溯只回滚到本回合那张牌打出之前（B2-06）：回合翻转即清
+            self.cs.turn_played.clear();
+            self.cs.turn_drawn.clear();
+            self.cs.turn_graved.clear();
+        }
+        if self.turn_history.active.is_none() && turn > 0 {
+            self.turn_history.active = Some(turn);
+        }
+        let prev_cp = self.cs.current_player_at_turn;
+        if turn_advanced && player_changed_before_turn {
+            self.turn_history.active = (turn > 0).then_some(turn);
+            self.turn_history.player_changed_before_turn = false;
+        } else if !self.bg.bg_mode && turn_advanced && current_player_id == prev_cp {
+            self.cs.extra_turn_candidate = true;
+        }
+        // CURRENT_PLAYER 晚于 TURN 时补齐本回合归属；先于 TURN 时保留刚结束回合的
+        // 行动方，直到新回合号到达，避免交接期间的读取把上一回合归给下一位玩家。
+        if turn != prev_turn
+            || self.cs.current_player_at_turn == 0
+            || !self.turn_history.player_changed_before_turn
+        {
+            self.cs.current_player_at_turn = current_player_id;
+        }
+        // 战棋：阶段按 GameEntity TURN 奇偶切换（B3-03），开战 / 收战与血线采样都在战棋包里
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_turn(ctx));
+        }
+    }
+
+    /// 「当前玩家 = 0」的回合事件（IR2-I2-01）。
+    ///
+    /// 重连快照重放时解析器已 reset（`current_player_id = 0`），先按 GameEntity 块发出 `TURN`，
+    /// `CURRENT_PLAYER` 要等其后的 Player 块才到。这一条不是回合翻转：不判翻转、不触发「我方回合
+    /// 结束」奥秘排除、不滚回合计数器、不结算思考计时，只记回合号。与「非我方回合收到 0」时
+    /// [`Tracker::on_turn`] 的旧行为逐项等价——旧实现只在 `my_turn` 为真时把它误判成一次翻转。
+    fn on_turn_without_current_player(&mut self, turn: i64) {
+        if turn != self.cs.game.turn {
+            self.cs.current_player_at_turn = 0;
+        }
+        self.cs.game.turn = turn;
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_turn(ctx));
+        }
+    }
+
+    /// TS `onGameOver`。
+    fn on_game_over(&mut self, ev: &PowerEvent) {
+        let PowerEvent::GameOver {
+            result,
+            turns,
+            my_name,
+            opp_name,
+            local_resolved,
+            log_time,
+            ..
+        } = ev
+        else {
+            return;
+        };
+        if !self.catchup && self.cs.turn_start_wall > 0 {
+            let dt = self.now_ms() - self.cs.turn_start_wall;
+            if self.cs.game.my_turn {
+                self.cs.my_think_ms += dt;
+            } else {
+                self.cs.opp_think_ms += dt;
+            }
+            self.cs.turn_start_wall = 0;
+        }
+        self.cs.game.in_game = false;
+        self.cs.game.result = Some(result.clone());
+        // 战棋血线的终局一点（IR2-I2-05）：血线只在 TURN 事件采样，最后一场战斗之后没有下一个
+        // TURN，这一场的伤害只能在结算时补采（同一轮就地覆盖末点）——否则出局时曲线停在上一轮
+        // 开战前的血量，与同一份 VM 的英雄表（0 血）自相矛盾
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.note_bg_hp_curve(ctx));
+        }
+        self.cs.my_cards_played_this_turn = 0;
+        self.cs.opp_cards_played_this_turn = 0;
+        if my_name.is_some() {
+            self.cs.my_name = my_name.clone();
+        }
+        // 战棋 gameOver.oppName 只是大厅里 PlayerID 最大的玩家（L-21）
+        if !self.bg.bg_mode && opp_name.is_some() {
+            self.cs.opp_name = opp_name.clone();
+        }
+        // 排队卡组消费打点（乱斗守卫用）
+        if let Some(consumed) = self.auto_candidate() {
+            self.used_queue_seq = self.used_queue_seq.max(consumed.seq);
+        }
+        // 战绩纯度门禁
+        let unrecorded_type = is_unrecorded_game_type(self.cs.meta.game_type.as_deref());
+        let recordable = *local_resolved && !unrecorded_type;
+        let source_ok = !self.catchup || self.cs.match_source_key.is_some();
+        if *local_resolved && !self.match_recorded && (unrecorded_type || !source_ok) {
+            self.note_unrecorded(unrecorded_type, source_ok, log_time.as_deref());
+        }
+        if source_ok && !self.match_recorded && recordable {
+            let mut end_ts = self.log_timestamp(log_time.as_deref());
+            if let (Some(end), Some(start)) = (end_ts, self.game_start_log_ts) {
+                if end < start {
+                    end_ts = Some(end + 24 * 60 * 60 * 1000);
+                }
+            }
+            let duration_sec = match (end_ts, self.game_start_log_ts) {
+                (Some(end), Some(start)) if end >= start && end - start <= 12 * 60 * 60 * 1000 => {
+                    Some(round_half_away_from_zero((end - start) as f64 / 1000.0))
+                }
+                _ => None,
+            };
+            let mut record = self.build_match_record(result, *turns, end_ts, duration_sec);
+            // 上一场战斗的盘面要在落库这一刻取：`bgVM()` 是 `&mut self`（BgOps 带缓存），
+            // 而 `build_match_record` 是 `&self`，所以这一段留在调用点（TS 在同一函数里）
+            if self.bg.bg_mode {
+                record.bg_last_combat = self
+                    .bg_vm()
+                    .as_ref()
+                    .and_then(crate::bg::view::snapshot_bg_board_export);
+                // WP-4C（F1-07）：本局认出的饰品 / 黑暗赠礼选择（本机统计的来源；没有就不写键）
+                if !self.bg.bg_offer_picks.is_empty() {
+                    record.bg_offer_picks = Some(self.bg.bg_offer_picks.clone());
+                }
+            }
+            let catchup = self.catchup;
+            (self.on_match)(record, catchup);
+            self.match_recorded = true;
+        }
+    }
+
+    /// 记一条 Tracker 侧的「本局不记战绩」原因（见 `unrecorded_notes`；不含玩家名）。
+    fn note_unrecorded(&mut self, unrecorded_type: bool, source_ok: bool, log_time: Option<&str>) {
+        const UNRECORDED_NOTES_MAX: usize = 8;
+        let mut why: Vec<&str> = Vec::new();
+        if unrecorded_type {
+            why.push("模式不记战绩");
+        }
+        if !source_ok {
+            why.push("追赶缺 sourceKey（会话目录名或开局时刻缺失）");
+        }
+        if self.unrecorded_notes.len() >= UNRECORDED_NOTES_MAX {
+            self.unrecorded_notes.remove(0);
+        }
+        self.unrecorded_notes.push(format!(
+            "{}；模式={}，追赶={}，终局时刻={}",
+            why.join("、"),
+            self.cs.meta.game_type.as_deref().unwrap_or("?"),
+            self.catchup,
+            log_time.filter(|s| !s.is_empty()).unwrap_or("?"),
+        ));
+    }
+
+    /// 取走 Tracker 侧的「本局不记战绩」诊断（宿主写日志；hm-core 不依赖日志框架）。
+    pub fn take_unrecorded_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unrecorded_notes)
+    }
+
+    /// 事件 → 构筑会话（TS `handleGameEvent` → `CsOps.handleGameEvent`）。
+    fn handle_game_event(&mut self, ev: &PowerEvent) {
+        // 调度记录的取数（WP-4B，F1-02）：与构筑会话吃同一条（已按原序重放的）事件流
+        if !self.bg.bg_mode {
+            let me = self.cs.my_player_id;
+            self.cs.mulligan_capture.on_event(ev, me);
+        }
+        self.cs_handle_game_event(ev);
+    }
+
+    /* ═══════════════════ 共用判定 ═══════════════════ */
+
+    /// 统一的对手 playerId 解析（TS `resolveOppPid`）。
+    #[must_use]
+    pub fn resolve_opp_pid(&self, candidates: Option<&[i64]>) -> i64 {
+        let me = self.cs.my_player_id;
+        let not_me = |pid: i64| pid > 0 && pid != me;
+        if self.bg.bg_mode {
+            if self.bg.bg_next_opp_pid > 0
+                && candidates.is_none_or(|c| c.contains(&self.bg.bg_next_opp_pid))
+            {
+                return self.bg.bg_next_opp_pid;
+            }
+            let owned: Vec<i64>;
+            let pool: &[i64] = match candidates {
+                Some(c) => c,
+                None => {
+                    owned = self.bg.heroes_bg.values().map(|h| h.player_id).collect();
+                    &owned
+                }
+            };
+            let ctx = self.bg_read_ctx();
+            for pid in pool {
+                if not_me(*pid) && !self.bg_ops.is_bg_teammate(&ctx, *pid) {
+                    return *pid;
+                }
+            }
+            return 0;
+        }
+        if let Some(candidates) = candidates {
+            for pid in candidates {
+                if not_me(*pid) {
+                    return *pid;
+                }
+            }
+            return 0;
+        }
+        // 构筑无候选：日志见过的玩家中唯一「非我」playerId
+        let mut seen: IndexSet<i64> = IndexSet::new();
+        for keys in [
+            &self.cs.heroes as &dyn KeySource,
+            &self.cs.fatigue,
+            &self.cs.corpses,
+            &self.cs.corpses_spent,
+            &self.cs.excavate_tier,
+            &self.cs.max_resources,
+        ] {
+            for pid in keys.player_ids() {
+                if not_me(pid) {
+                    seen.insert(pid);
+                }
+            }
+        }
+        if seen.len() == 1 {
+            seen[0]
+        } else {
+            0
+        }
+    }
+
+    /// TS `classOfPlayer`。
+    ///
+    /// 卡库查不到英雄卡（补丁日 / 商城新皮肤，HearthstoneJSON 与随包快照都还没收录）时退回英雄
+    /// 实体自己的 `CLASS` 标签（IR2-I-04）：否则这一局的职业永久记成空，分职业统计进「未知」、
+    /// 职业筛选漏局、对手原型不判。卡库查得到时仍以卡库为准（与既有口径一致）。
+    #[must_use]
+    pub fn class_of_player(&self, pid: i64) -> Option<String> {
+        let hero = self.cs.heroes.get(&pid)?;
+        self.cards
+            .class_of(hero)
+            .or_else(|| self.cs.hero_classes.get(&pid).cloned())
+    }
+
+    /// 先后手只在调度窗口判定（TS `noteOpeningCoinPlay`）。
+    pub(crate) fn note_opening_coin_play(&mut self) {
+        if self.bg.bg_mode || !self.cs.game.in_game || self.cs.game.turn > 1 {
+            return;
+        }
+        if self.cs.my_hand.is_empty() {
+            return;
+        }
+        let mut has_coin = false;
+        let mut known = 0;
+        for card_id in self.cs.my_hand.values() {
+            if card_id.is_empty() {
+                continue;
+            }
+            known += 1;
+            if is_the_coin(card_id) {
+                has_coin = true;
+            }
+        }
+        if has_coin {
+            self.cs.opening_coin_play = Some(CoinPlay::Coin);
+            return;
+        }
+        if self.cs.opening_coin_play.is_some() {
+            return;
+        }
+        if known == 3 {
+            self.cs.opening_coin_play = Some(CoinPlay::Play);
+        }
+    }
+
+    /// 本地玩家名（TS `get localPlayerName`）。
+    #[must_use]
+    pub fn local_player_name(&self) -> Option<&str> {
+        self.cs.my_name.as_deref()
+    }
+
+    /// TS `setArenaDiscoverIds`。
+    pub fn set_arena_discover_ids(&mut self, ids: Option<&[String]>) {
+        let Some(ids) = ids else {
+            self.arena_discover_ids = None;
+            return;
+        };
+        let mut next: IndexSet<String> = IndexSet::new();
+        for id in ids {
+            if id.is_empty() {
+                continue;
+            }
+            for key in card_id_lookup_keys(id) {
+                next.insert(key);
+            }
+        }
+        self.arena_discover_ids = if next.is_empty() { None } else { Some(next) };
+    }
+
+    /// 当前生效的竞技场发现池键数（含去前缀后的别名键；0 = 未挂池、过滤关闭）。
+    #[must_use]
+    pub fn arena_discover_pool_size(&self) -> usize {
+        self.arena_discover_ids.as_ref().map_or(0, IndexSet::len)
+    }
+
+    /// TS `arenaDiscoverHas`。
+    fn arena_discover_has(&self, card_id: &str) -> bool {
+        let Some(ids) = &self.arena_discover_ids else {
+            return false;
+        };
+        card_id_lookup_keys(card_id).iter().any(|k| ids.contains(k))
+    }
+
+    /* ═══════════════════ 战棋接缝 ═══════════════════ */
+
+    /// 借一次 [`BgCtx`] 给战棋实现。
+    ///
+    /// `bg_ops` 与 `bg` / `cs` / `cards` 是 [`Tracker`] 的不同字段，但闭包同时要
+    /// `&mut self.bg_ops` 与 `&mut self.bg`，借用检查器在方法调用里看不出不相交，
+    /// 故先把 `bg_ops` 临时取出（`Box` 换成 `NoBg` 占位）再放回。
+    pub(crate) fn with_bg_ctx<R>(
+        &mut self,
+        f: impl FnOnce(&mut dyn BgOps, &mut BgCtx<'_>) -> R,
+    ) -> R {
+        let mut ops = std::mem::replace(&mut self.bg_ops, Box::new(NoBg) as Box<dyn BgOps>);
+        let mut ctx = BgCtx {
+            bg: &mut self.bg,
+            cs: &self.cs,
+            cards: &*self.cards,
+            settings: &self.settings,
+            catchup: self.catchup,
+        };
+        let out = f(&mut *ops, &mut ctx);
+        self.bg_ops = ops;
+        out
+    }
+
+    /// 只读上下文（trait 里签名为 `&self` 的那几个方法用）。
+    #[must_use]
+    pub(crate) fn bg_read_ctx(&self) -> BgReadCtx<'_> {
+        BgReadCtx {
+            bg: &self.bg,
+            cs: &self.cs,
+            cards: &*self.cards,
+            settings: &self.settings,
+        }
+    }
+
+    /* ═══════════════════ 视图 ═══════════════════ */
+
+    /// 纯读视图（TS `gameVM`，T-19）。
+    #[must_use]
+    pub fn game_vm(&self) -> GameVM {
+        let opp_pid = if self.bg.bg_mode {
+            0
+        } else {
+            self.resolve_opp_pid(None)
+        };
+        let local_unresolved = self.cs.game.in_game
+            && ((self.cs.my_player_id == 0 && self.cs.pending.len() - self.cs.pending_head > 0)
+                || self.cs.local_heuristic_conflict);
+        let mut vm = self.cs.game.clone();
+        vm.my_class = self.class_of_player(self.cs.my_player_id);
+        vm.turn_started_at = (self.cs.game.in_game && self.cs.turn_start_wall > 0)
+            .then_some(self.cs.turn_start_wall);
+        vm.my_think_sec = (self.cs.my_think_ms as f64 / 1000.0).floor();
+        vm.opp_think_sec = (self.cs.opp_think_ms as f64 / 1000.0).floor();
+        vm.coin_play = self.cs.opening_coin_play;
+        vm.pending_overflow = self.cs.pending_overflowed.then_some(true);
+        vm.local_unresolved = local_unresolved.then_some(true);
+        vm.play_timeline_truncated = self.cs.play_timeline_truncated.then_some(true);
+        // unsupported_mode 已在 cs.game 里，clone 时带过来
+        if self.cs.game.in_game {
+            let log_start = self.game_start_log_ts;
+            let wall_start = (self.game_start_wall > 0).then_some(self.game_start_wall);
+            // 日志时刻可用且不在未来：冷启动追赶用 CREATE_GAME 行时间
+            let start = match log_start {
+                Some(ls) if ls <= self.now_ms() + 5000 => Some(ls),
+                _ => wall_start,
+            };
+            vm.match_started_at = start;
+        } else {
+            vm.match_started_at = None;
+        }
+        if !self.bg.bg_mode {
+            let mine =
+                views::constructed_hero_vitals(self.cs.hero_vitals.get(&self.cs.my_player_id));
+            let opp = views::constructed_hero_vitals(self.cs.hero_vitals.get(&opp_pid));
+            let my_pid = self.cs.my_player_id;
+            let my_mana = views::remaining_mana(
+                self.cs.mana.get(&my_pid).copied(),
+                self.cs.temp_mana.get(&my_pid).copied(),
+                self.cs.mana_used.get(&my_pid).copied(),
+                self.cs.overload_locked.get(&my_pid).copied(),
+            );
+            let opp_mana = views::remaining_mana(
+                self.cs.mana.get(&opp_pid).copied(),
+                self.cs.temp_mana.get(&opp_pid).copied(),
+                self.cs.mana_used.get(&opp_pid).copied(),
+                self.cs.overload_locked.get(&opp_pid).copied(),
+            );
+            if let Some(m) = mine {
+                vm.my_hero_hp = Some(m.hp);
+                vm.my_hero_max_hp = Some(m.max_hp);
+                vm.my_hero_armor = Some(m.armor);
+            }
+            if let Some(o) = opp {
+                vm.opp_hero_hp = Some(o.hp);
+                vm.opp_hero_max_hp = Some(o.max_hp);
+                vm.opp_hero_armor = Some(o.armor);
+            }
+            if let Some(m) = my_mana {
+                vm.my_mana = Some(m);
+                vm.my_mana_max = self.cs.mana.get(&my_pid).copied();
+            }
+            if let Some(m) = opp_mana {
+                vm.opp_mana = Some(m);
+                vm.opp_mana_max = self.cs.mana.get(&opp_pid).copied();
+            }
+            vm.my_hero_atk = self.cs.hero_atk.get(&my_pid).copied().filter(|a| *a > 0);
+            vm.opp_hero_atk = self.cs.hero_atk.get(&opp_pid).copied().filter(|a| *a > 0);
+            vm.my_spell_power = self.cs.spell_power.get(&my_pid).copied().filter(|a| *a > 0);
+            vm.opp_spell_power = self
+                .cs
+                .spell_power
+                .get(&opp_pid)
+                .copied()
+                .filter(|a| *a > 0);
+        } else {
+            vm.my_hero_hp = None;
+            vm.my_hero_max_hp = None;
+            vm.my_hero_armor = None;
+            vm.opp_hero_hp = None;
+            vm.opp_hero_max_hp = None;
+            vm.opp_hero_armor = None;
+            vm.my_mana = None;
+            vm.opp_mana = None;
+            vm.my_mana_max = None;
+            vm.opp_mana_max = None;
+            vm.my_hero_atk = None;
+            vm.opp_hero_atk = None;
+            vm.my_spell_power = None;
+            vm.opp_spell_power = None;
+        }
+        vm
+    }
+
+    /// TS `discoverVM`。
+    #[must_use]
+    pub fn discover_vm(&self) -> Option<DiscoverVM> {
+        let d = self.cs.discover.as_ref()?;
+        if d.cards.is_empty() {
+            return None;
+        }
+        let mine = d.player_id.is_none() || d.player_id == Some(self.cs.my_player_id);
+        if !mine {
+            return None;
+        }
+        let source = d
+            .source_card_id
+            .as_deref()
+            .and_then(|id| self.cards.get_by_alias(id));
+        let arena_gate = self.arena_discover_ids.is_some()
+            && crate::game_type::is_arena_type(self.cs.game.game_type.as_deref());
+        Some(DiscoverVM {
+            source_name: d
+                .source_card_id
+                .as_ref()
+                .map(|id| source.map_or_else(|| id.clone(), |c| c.name.clone())),
+            cards: d
+                .cards
+                .iter()
+                .map(|c| {
+                    let card = self.cards.get_by_alias(&c.card_id);
+                    let in_arena_pool = arena_gate && self.arena_discover_has(&c.card_id);
+                    DiscoverCardVM {
+                        card_id: c.card_id.clone(),
+                        name: card.map_or_else(|| c.card_id.clone(), |x| x.name.clone()),
+                        cost: card.map_or(0, |x| x.cost),
+                        in_arena_pool: in_arena_pool.then_some(true),
+                        ..DiscoverCardVM::default()
+                    }
+                })
+                .collect(),
+        })
+    }
+
+    /// TS `effectsVM`。
+    #[must_use]
+    pub fn effects_vm(&self) -> Option<EffectsVM> {
+        if self.cs.effects.is_empty() {
+            return None;
+        }
+        let mut mine: Vec<EffectVM> = Vec::new();
+        let mut opp: Vec<EffectVM> = Vec::new();
+        for e in self.cs.effects.values() {
+            if e.controller <= 0 {
+                continue;
+            }
+            let permanent = (e.kind == crate::types::EffectKind::Permanent)
+                .then(|| self.rules.player_effect_of(&e.card_id))
+                .flatten();
+            let display_id = permanent.map_or(e.card_id.as_str(), |rule| rule.card_id.as_str());
+            let card = self.cards.get(display_id);
+            let list = if e.controller == self.cs.my_player_id {
+                &mut mine
+            } else {
+                &mut opp
+            };
+            if let Some(rule) = permanent {
+                if let Some(existing) = list.iter_mut().find(|row| {
+                    row.kind == crate::types::EffectKind::Permanent && row.card_id == display_id
+                }) {
+                    if !rule.unique {
+                        existing.stacks = Some(existing.stacks.unwrap_or(1) + 1);
+                    }
+                    continue;
+                }
+            }
+            let mut vm = EffectVM {
+                card_id: display_id.to_owned(),
+                name: card.map_or_else(|| display_id.to_owned(), |c| c.name.clone()),
+                cost: card.map_or(0, |c| c.cost),
+                kind: e.kind,
+                ..EffectVM::default()
+            };
+            if e.kind == crate::types::EffectKind::Quest {
+                vm.progress = Some(e.progress.unwrap_or(0));
+                vm.total = Some(e.total.unwrap_or(0));
+            }
+            if e.kind == crate::types::EffectKind::Weapon {
+                vm.durability = e.durability;
+                vm.damage = e.damage;
+                vm.atk = self.cs.weapon_atk.get(&e.entity_id).copied().or(e.atk);
+            }
+            if e.kind == crate::types::EffectKind::Location {
+                vm.cooldown = e.cooldown;
+                vm.uses = e.durability.map(|n| (n - e.damage.unwrap_or(0)).max(0));
+            }
+            // WASM 批 4 O-02：武器「攻/剩余耐久」、任务达成
+            crate::game_view::decorate_effect(&mut vm);
+            list.push(vm);
+        }
+        let sort = |list: &mut Vec<EffectVM>| {
+            list.sort_by(|a, b| {
+                effect_kind_order(a.kind)
+                    .cmp(&effect_kind_order(b.kind))
+                    .then(a.cost.cmp(&b.cost))
+                    .then_with(|| compare_card_name(&a.name, &b.name))
+            });
+        };
+        sort(&mut mine);
+        sort(&mut opp);
+        if mine.is_empty() && opp.is_empty() {
+            return None;
+        }
+        Some(EffectsVM { mine, opp })
+    }
+
+    /// TS `boardVM`。
+    #[must_use]
+    pub fn board_vm(&self) -> Option<BoardVM> {
+        views::board_vm_from(
+            self.bg.bg_mode,
+            &self.cs.minions_in_play,
+            self.cs.my_player_id,
+            &*self.cards,
+            |eid| views::board_combat_snap(&self.cs, eid),
+        )
+    }
+
+    /// TS `bgVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`，见 [`bg_api::NoBg`]）。
+    pub fn bg_vm(&mut self) -> Option<BgVM> {
+        self.with_bg_ctx(|ops, ctx| ops.bg_vm(ctx))
+    }
+
+    /// 内存侧车读到的本局可用种族（B3-07）。
+    ///
+    /// 真实日志里 `BACON_SUBSET_*` 挂在随从上、GameEntity 上没有，本局种族只有内存给得出
+    /// （HDT 同口径）。写进战棋会话，随从池按它过滤（缓存键含种族，自动失效）；非白名单名字丢弃，
+    /// 空列表不覆盖。
+    pub fn note_bg_memory_races(&mut self, races: &[String]) {
+        if !self.bg.bg_mode {
+            return;
+        }
+        let set = crate::bg::tribes::bg_tribe_set(races);
+        if !set.is_empty() && set != self.bg.bg_available_races {
+            self.bg.bg_available_races = set;
+        }
+    }
+
+    /// TS `bgPoolVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`）。
+    pub fn bg_pool_vm(&mut self) -> Option<BgPoolVM> {
+        self.with_bg_ctx(|ops, ctx| ops.bg_pool_vm(ctx))
+    }
+
+    /// 上一次 [`Tracker::bg_pool_vm`] 那份池 VM 的身份（C1-08，见 `BgOps::bg_pool_identity`）。
+    #[must_use]
+    pub fn bg_pool_identity(&self) -> Option<u64> {
+        self.bg_ops.bg_pool_identity()
+    }
+}
+
+/// `clearAfterGame` 的两个原因（TS `'session' | 'gameEnded'`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClearReason {
+    /// 只换会话，重连快照保留待消费。
+    Session,
+    /// 对局已确认结束，一并作废重连快照（T-03）。
+    GameEnded,
+}
+
+/// `rollTurnCounters` 的一侧（TS `'me' | 'opp'`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Me,
+    Opp,
+}
+
+/// `resolveOppPid` 无候选分支里「吸收见过的 playerId」的统一入口。
+trait KeySource {
+    fn player_ids(&self) -> Vec<i64>;
+}
+
+impl<V> KeySource for IndexMap<i64, V> {
+    fn player_ids(&self) -> Vec<i64> {
+        self.keys().copied().collect()
+    }
+}
+
+/// `path.basename(path.normalize(key)).toLowerCase()`（TS `onGameStart`）。
+fn stable_session_key(log_session_key: &str) -> Option<String> {
+    if log_session_key.is_empty() {
+        return None;
+    }
+    let trimmed = log_session_key.trim_end_matches(['/', '\\']);
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    Some(base.to_lowercase())
+}
+
+/// JS `Math.round`：`.5` 远离零取整（Rust 的 `f64::round` 同语义）。
+fn round_half_away_from_zero(v: f64) -> i64 {
+    v.round() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stable_session_key;
+
+    #[test]
+    fn session_key_is_the_lowercased_basename() {
+        assert_eq!(stable_session_key(""), None);
+        assert_eq!(
+            stable_session_key(r"C:\Logs\Hearthstone_2026_09_22\"),
+            Some("hearthstone_2026_09_22".into())
+        );
+        assert_eq!(
+            stable_session_key("/var/logs/SESSION-01"),
+            Some("session-01".into())
+        );
+    }
+}

@@ -1,0 +1,1704 @@
+//! 悬浮层计数徽章（WASM 批 4，O-03；台账 `ir2/raw/C.md` §1.1）：两侧徽章「显不显、写什么字、属于哪一节、
+//! 默认收起态露不露、要不要上危险色」的宿主口径，产出 [`CounterBadgeVM`] 列表挂到 `AppState.counterBadges`
+//! （`hm-app` 的 `compose_frame`）。
+//!
+//! # TS 出处（行号以 6fd4357b 为准）
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `overlayHud.ts:861-1328` `COUNTER_SPECS`（57 条：数值文案 + Auto 口径） | `counter_spec` 逐条（每臂注 TS 行号） |
+//! | `overlayHud.ts:815-859` `num` / `flag` / `cardCounter` / `synergyCounter` | `Pick` / `card_counter` / `synergy_counter` |
+//! | `overlayHud.ts:1408-1433` `visibleCounters`（侧可得 → 有值 → 三态，id 序即 DOM 序） | `side_badges` |
+//! | `overlayHud.ts:1436` / `1450-1455` `COUNTER_MAX_SHOWN` / `counterShownCount`（默认 6 枚，锁定全显） | `COUNTER_MAX_SHOWN` → [`CounterBadgeVM::visible`] |
+//! | `overlayHud.ts:1343-1354` `counterSemantics`（疲劳将致命 → `.bad` ▼） | [`CounterBadgeVM::danger`] |
+//! | `overlayHud.ts:1373-1381` `applyCounterTone`（值为 `'0'` → `.zero`） | [`CounterBadgeVM::zero`] |
+//! | `overlayHud.ts:1356-1358` + `overlay/counters.ts:165-168` `counterTipText` / `counterBadgeTitle` | [`CounterBadgeVM::tip`] |
+//! | `overlayHud.ts:1383-1401` `counterBadge`（标签 `counter.<id>`、`tone-*` 类） | [`CounterBadgeVM::label`] / [`CounterBadgeVM::tone`] |
+//! | `overlay/counters.ts` 的 Auto / 文案纯函数（`fatigueAutoVisible` …… `overloadLabel`） | 本模块同名私有函数 |
+//! | `overlay/panel.ts:10-12` `playedThisTurnVisible`、`:98-107` `i18nEnumValue`（悬浮层 `tEnum`） | `played_this_turn_visible` / `enum_text` |
+//! | `counters.ts` `shouldShowCounter` / `counterSideAvailable` / `SPECIAL_COUNTER_TONE` | [`super::should_show_counter`] / [`super::counter_side_available`] / [`super::counter_tone`] |
+//!
+//! # 仍留在渲染层的
+//!
+//! - 「+N」展开 / 收起（`countersExpanded`，窗口里的会话记忆，换局复位）：宿主只给 `visible`（默认收起态露不露），
+//!   用户展开后渲染层全显；溢出数 = 该侧 `visible == false` 的枚数；锁定穿透时宿主已全给 `true`；
+//! - 哪个窗口画哪一侧（独立窗 `soloPanel`）、DOM 增量补丁（`countersPatchPlan`）、高度重测（`counterHostNeedsRefit`）。
+//!
+//! # 与规范的出入（照 TS 行为）
+//!
+//! `counters.ts` 的注释说徽章优先级是 turn > game > resource > tribe > card（规范 §6.6），但 TS 实现从未按小节
+//! 排序——`visibleCounters` 按 `COUNTER_SPECS` 的顺序出，「最多 6 枚」截的也是这个顺序。这里照 TS 行为。
+
+use crate::game_type::is_battlegrounds_type;
+use crate::ipc::CounterSide;
+use crate::types::{
+    AppState, CounterModes, CounterVis, CountersVM, SpecialCounterId, SpellSchoolCountVM, UiText,
+    SPECIAL_COUNTER_IDS,
+};
+
+use super::{
+    counter_side_available, counter_tone, default_counter_modes, sanitize_counter_modes,
+    should_show_counter,
+};
+
+pub use hm_contract::badges::{CounterBadgeTone, CounterBadgeVM};
+
+/// 每侧默认最多露出的枚数（`overlayHud.ts:1436` `COUNTER_MAX_SHOWN`，规范 §6.6）；其余进「+N」。
+const COUNTER_MAX_SHOWN: usize = 6;
+
+/// 本侧牌库张数不可知时的占位（TS `deck?.totalRemaining ?? 99`）：够大，不触发「≤ 6 / ≤ 3」两条阈值。
+const DECK_LEFT_UNKNOWN: i64 = 99;
+
+/// 克苏恩本体身材（Firestone CthunParser：DEFAULT + tag），`overlay/counters.ts` 的 `CTHUN_BASE_ATK/HP`。
+const CTHUN_BASE: i64 = 6;
+
+/// 无界空宇基础费用（`overlay/counters.ts` 的 `CEASELESS_BASE_COST`）。
+const CEASELESS_BASE_COST: i64 = 100;
+
+/// 纳迦巨人基础费用（`overlay/counters.ts` 的 `NAGA_GIANT_BASE_COST`）。
+const NAGA_GIANT_BASE_COST: i64 = 20;
+
+/// 徽章区读的三项设置（TS 读 `state.settings.showCounters` / `.counterModes` / `.clickThroughLocked`）。
+///
+/// [`Default`] 是「计数器模块关、全 auto、未锁定」；`counter_modes` 里缺的 id 按 `auto` 读
+/// （TS `counterModes?.[id]?.[side]` 缺省即 auto）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BadgeSettings {
+    /// 悬浮层模块「机制计数器」（关着时两侧都不出徽章）
+    pub show_counters: bool,
+    /// 锁定穿透：徽章点不到「+N」，全部露出
+    pub click_through_locked: bool,
+    /// 各计数器双方 Auto / Always / Never
+    pub counter_modes: CounterModes,
+}
+
+impl BadgeSettings {
+    /// 从设置的 JSON 形态取（宿主传下发给渲染层的那份脱敏设置分片——三项都不是密钥，与渲染层读到的是同一份）。
+    /// 缺键 / 类型不符按 `false`；`counterModes` 不是对象时按全 `auto`，未知值不覆盖（[`sanitize_counter_modes`]）。
+    #[must_use]
+    pub fn from_settings_json(settings: &serde_json::Value) -> Self {
+        let flag = |key: &str| {
+            settings
+                .get(key)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        BadgeSettings {
+            show_counters: flag("showCounters"),
+            click_through_locked: flag("clickThroughLocked"),
+            counter_modes: sanitize_counter_modes(settings.get("counterModes"))
+                .unwrap_or_else(default_counter_modes),
+        }
+    }
+
+    /// 该计数器该侧的三态（缺省 `auto`）。
+    fn vis(&self, id: SpecialCounterId, side: CounterSide) -> CounterVis {
+        self.counter_modes
+            .get(&id)
+            .map_or(CounterVis::Auto, |modes| match side {
+                CounterSide::Mine => modes.mine,
+                CounterSide::Opp => modes.opp,
+            })
+    }
+}
+
+/// 一帧的输入：本帧快照里徽章要读的字段（TS `visibleCounters` 的 `liveState()` 读点）。
+#[derive(Debug, Clone, Copy)]
+pub struct BadgeInput<'a> {
+    /// `state.counters`（无对局数据时 `None`：两侧都不出徽章）
+    pub counters: Option<&'a CountersVM>,
+    pub settings: &'a BadgeSettings,
+    /// `game.inGame`
+    pub in_game: bool,
+    /// `game.gameType`（战棋局关掉卡牌 / 协同类计数器的 Auto）
+    pub game_type: Option<&'a str>,
+    /// `game.myClass`（我方死亡骑士 → 尸体两项 Auto；萨满 → 过载 Auto）
+    pub my_class: Option<&'a str>,
+    /// `opp.klass`
+    pub opp_class: Option<&'a str>,
+    /// `deck.totalRemaining`（没有卡组时 `None`，按 99）：我方疲劳的 Auto 与危险色按它
+    pub my_deck_left: Option<i64>,
+    /// `opp.deckCount`：对手疲劳的 Auto 与危险色按它（各自的牌库，WP-4b #12）
+    pub opp_deck_left: i64,
+}
+
+impl<'a> BadgeInput<'a> {
+    /// 从本帧快照取（宿主帧装配：`counters` / `game` / `opp` / `deck` 都已叠好）。
+    #[must_use]
+    pub fn from_state(state: &'a AppState, settings: &'a BadgeSettings) -> Self {
+        BadgeInput {
+            counters: state.counters.as_ref(),
+            settings,
+            in_game: state.game.in_game,
+            game_type: state.game.game_type.as_deref(),
+            my_class: state.game.my_class.as_deref(),
+            opp_class: state.opp.klass.as_deref(),
+            my_deck_left: state.deck.as_ref().map(|d| d.total_remaining),
+            opp_deck_left: state.opp.deck_count,
+        }
+    }
+}
+
+/// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`SPECIAL_COUNTER_IDS`] 的顺序（= TS `COUNTER_SPECS`）。
+///
+/// 每侧逐个计数器（TS `visibleCounters`）：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧无数据（深渊诅咒缺
+/// 标签）跳过、连 Always 也不显示 → 三态判定（never 压过一切、always 连 0 也显示、auto 交给本条口径）。
+/// 计数器模块关着、或本帧没有 `counters` 时为空表。
+#[must_use]
+pub fn counter_badges(input: &BadgeInput<'_>) -> Vec<CounterBadgeVM> {
+    let Some(counters) = input.counters.filter(|_| input.settings.show_counters) else {
+        return Vec::new();
+    };
+    let bg = is_battlegrounds_type(input.game_type);
+    let mut out = Vec::new();
+    for side in [CounterSide::Mine, CounterSide::Opp] {
+        side_badges(counters, input, side, bg, &mut out);
+    }
+    out
+}
+
+/// 一侧的徽章（TS `visibleCounters(side)` + `counterShownCount` 的「前 6 枚」）。
+fn side_badges(
+    c: &CountersVM,
+    input: &BadgeInput<'_>,
+    side: CounterSide,
+    bg: bool,
+    out: &mut Vec<CounterBadgeVM>,
+) {
+    let pick = Pick {
+        opp: side == CounterSide::Opp,
+    };
+    let klass = pick.pick(input.my_class, input.opp_class);
+    let ctx = Ctx {
+        in_game: input.in_game,
+        bg,
+        klass,
+        is_dk: klass == Some("DEATHKNIGHT"),
+        deck_left: pick.pick(
+            input.my_deck_left.unwrap_or(DECK_LEFT_UNKNOWN),
+            input.opp_deck_left,
+        ),
+    };
+    let mut shown = 0usize;
+    for id in SPECIAL_COUNTER_IDS {
+        // 对手侧不可得 / 单例：与设置页同表（counterSideAvailable，C-22）
+        if !counter_side_available(id, side) {
+            continue;
+        }
+        // 该侧无数据（value() 返回 null）：连 Always 也隐藏
+        let Some(spec) = counter_spec(id, c, pick, &ctx) else {
+            continue;
+        };
+        if !should_show_counter(input.settings.vis(id, side), spec.auto) {
+            continue;
+        }
+        let visible = input.settings.click_through_locked || shown < COUNTER_MAX_SHOWN;
+        shown += 1;
+        out.push(badge(id, side, spec, visible));
+    }
+}
+
+/// 一条规格在本侧算出的结果（TS `CounterSpec.value` / `.auto` + `counterSemantics`）。
+#[derive(Debug)]
+struct Spec {
+    text: UiText,
+    auto: bool,
+    danger: bool,
+}
+
+/// 本侧上下文（TS `CounterCtx`）。
+#[derive(Debug)]
+struct Ctx<'a> {
+    in_game: bool,
+    bg: bool,
+    klass: Option<&'a str>,
+    is_dk: bool,
+    /// 本侧牌库剩余（我方 `deck.totalRemaining ?? 99`、对手 `opp.deckCount`）
+    deck_left: i64,
+}
+
+/// 按侧取字段（TS `num` / `flag`：`side === 'mine' ? mine : opp`，缺省按 0 / false）。
+#[derive(Debug, Clone, Copy)]
+struct Pick {
+    opp: bool,
+}
+
+impl Pick {
+    fn pick<T>(self, mine: T, opp: T) -> T {
+        if self.opp {
+            opp
+        } else {
+            mine
+        }
+    }
+
+    /// TS `num`（数值字段）。
+    fn n(self, mine: i64, opp: i64) -> i64 {
+        self.pick(mine, opp)
+    }
+
+    /// TS `num` 读 B2-21 新机制字段（缺省即 0）。
+    fn n_opt(self, mine: Option<i64>, opp: Option<i64>) -> i64 {
+        self.pick(mine, opp).unwrap_or(0)
+    }
+
+    /// TS `flag`（`*Synergy`，缺省即 false）。
+    fn on(self, mine: Option<bool>, opp: Option<bool>) -> bool {
+        self.pick(mine, opp).unwrap_or(false)
+    }
+}
+
+/// 57 条规格（`overlayHud.ts:861-1328`，每臂注 TS 起始行）：`None` = 该侧无数据（连 Always 也隐藏）。
+fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
+    use SpecialCounterId as C;
+    match id {
+        // :862
+        C::Fatigue => Some(fatigue(c, s, x)),
+        // :871
+        C::Died => turn_total(
+            s.n(c.my_minions_died, c.opp_minions_died),
+            s.n(c.my_minions_died_this_turn, c.opp_minions_died_this_turn),
+        ),
+        // :883
+        C::Drawn => turn_total(
+            s.n(c.my_cards_drawn, c.opp_cards_drawn),
+            s.n(c.my_cards_drawn_this_turn, c.opp_cards_drawn_this_turn),
+        ),
+        // :895 结算画面不残留本回合出牌
+        C::Played => {
+            let n = s.n(c.my_cards_played_this_turn, c.opp_cards_played_this_turn);
+            shown(int(n), played_this_turn_visible(x.in_game, n))
+        }
+        // :903
+        C::Atk => {
+            let n = s.n(c.my_board_atk, c.opp_board_atk);
+            shown(int(n), x.in_game && !x.bg && n > 0)
+        }
+        // :909
+        C::Schools => {
+            let list = s.pick(&c.my_spell_schools, &c.opp_spell_schools);
+            shown(
+                schools_text(list),
+                !list.is_empty() || s.on(c.my_schools_synergy, c.opp_schools_synergy),
+            )
+        }
+        // :922
+        C::Corpses => corpses(s.n(c.my_corpses, c.opp_corpses), c, s, x),
+        // :932
+        C::CorpsesSpent => corpses(s.n(c.my_corpses_spent, c.opp_corpses_spent), c, s, x),
+        // :942
+        C::Excavate => {
+            let n = s.n(c.my_excavate, c.opp_excavate);
+            shown(
+                int(n),
+                n > 0 || s.on(c.my_excavate_synergy, c.opp_excavate_synergy),
+            )
+        }
+        // :950
+        C::Dragons => {
+            let n = s.n(c.my_dragons_played, c.opp_dragons_played);
+            shown(
+                int(n),
+                n > 0 || s.on(c.my_dragons_synergy, c.opp_dragons_synergy),
+            )
+        }
+        // :958
+        C::MaxResources => {
+            let n = s.n(c.my_max_resources, c.opp_max_resources);
+            shown(int(n), x.in_game && !x.bg && n > 0)
+        }
+        // :964 欠费 / 锁定（锁定为 0 不写）
+        C::Overload => {
+            let owed = s.n(c.my_overload_owed, c.opp_overload_owed);
+            let locked = s.n(c.my_overload_locked, c.opp_overload_locked);
+            shown(
+                UiText::raw(overload_label(owed, locked)),
+                owed > 0
+                    || locked > 0
+                    || s.on(c.my_overload_synergy, c.opp_overload_synergy)
+                    || x.klass == Some("SHAMAN"),
+            )
+        }
+        // :978 本回合 / 上回合
+        C::Spells => {
+            let now = s.n(c.my_spells_this_turn, c.opp_spells_this_turn);
+            let last = s.n(c.my_spells_last_turn, c.opp_spells_last_turn);
+            shown(UiText::raw(format!("{now}/{last}")), now > 0 || last > 0)
+        }
+        // :987
+        C::Elementals => {
+            let now = s.n(c.my_elementals_this_turn, c.opp_elementals_this_turn);
+            let last = s.n(c.my_elementals_last_turn, c.opp_elementals_last_turn);
+            shown(
+                UiText::raw(format!("{now}/{last}")),
+                now > 0 || last > 0 || s.on(c.my_elementals_synergy, c.opp_elementals_synergy),
+            )
+        }
+        // :997
+        C::HeroPower => {
+            let n = s.n(c.my_hero_power, c.opp_hero_power);
+            shown(int(n), hero_power_auto_visible(n))
+        }
+        // :1003 已打出随从的不重复种族
+        C::Menagerie => {
+            let tribes = s.pick(&c.my_tribes, &c.opp_tribes);
+            shown(
+                enum_list("race", tribes),
+                menagerie_auto_visible(tribes.len()),
+            )
+        }
+        // :1010
+        C::ClassPlayed => {
+            let n = s.n(c.my_class_played, c.opp_class_played);
+            shown(int(n), class_played_auto_visible(n, x.bg))
+        }
+        // :1016 本体 6/6 + 加成
+        C::Cthun => {
+            let atk_buff = s.n(c.my_cthun_atk, c.opp_cthun_atk);
+            let hp_buff = s.n(c.my_cthun_hp, c.opp_cthun_hp);
+            let (atk, hp) = cthun_body_stats(atk_buff, hp_buff);
+            shown(
+                UiText::raw(format!("{atk}/{hp}")),
+                card_specific_counter_auto(
+                    x.bg,
+                    atk_buff.max(hp_buff),
+                    s.on(c.my_cthun_synergy, c.opp_cthun_synergy),
+                ),
+            )
+        }
+        // :1034 下一只青玉 n/n
+        C::Jade => {
+            let tag = s.n(c.my_jade, c.opp_jade);
+            let next = next_jade_size(tag);
+            shown(
+                UiText::raw(format!("{next}/{next}")),
+                card_specific_counter_auto(x.bg, tag, s.on(c.my_jade_synergy, c.opp_jade_synergy)),
+            )
+        }
+        // :1048
+        C::Galakrond => card_counter(
+            x,
+            s.n(c.my_galakrond, c.opp_galakrond),
+            s.on(c.my_galakrond_synergy, c.opp_galakrond_synergy),
+            plain,
+        ),
+        // :1056
+        C::CthunShattered => card_counter(
+            x,
+            s.n(c.my_cthun_pieces, c.opp_cthun_pieces),
+            s.on(c.my_cthun_shattered_synergy, c.opp_cthun_shattered_synergy),
+            |v| format!("{v}/4"),
+        ),
+        // :1065
+        C::Pogo => card_counter(
+            x,
+            s.n(c.my_pogo, c.opp_pogo),
+            s.on(c.my_pogo_synergy, c.opp_pogo_synergy),
+            plain,
+        ),
+        // :1066
+        C::WatchPost => card_counter(
+            x,
+            s.n(c.my_watch_post, c.opp_watch_post),
+            s.on(c.my_watch_post_synergy, c.opp_watch_post_synergy),
+            plain,
+        ),
+        // :1074
+        C::Libram => card_counter(
+            x,
+            s.n(c.my_libram, c.opp_libram),
+            s.on(c.my_libram_synergy, c.opp_libram_synergy),
+            plain,
+        ),
+        // :1075
+        C::Relic => card_counter(
+            x,
+            s.n(c.my_relic, c.opp_relic),
+            s.on(c.my_relic_synergy, c.opp_relic_synergy),
+            plain,
+        ),
+        // :1076
+        C::AbyssalCurse => abyssal_curse(c, s, x),
+        // :1092
+        C::Imbue => card_counter(
+            x,
+            s.n(c.my_imbue, c.opp_imbue),
+            s.on(c.my_imbue_synergy, c.opp_imbue_synergy),
+            plain,
+        ),
+        // :1093
+        C::Starship => card_counter(
+            x,
+            s.n(c.my_starship, c.opp_starship),
+            s.on(c.my_starship_synergy, c.opp_starship_synergy),
+            plain,
+        ),
+        // :1101
+        C::Secrets => card_counter(
+            x,
+            s.n(c.my_secrets, c.opp_secrets),
+            s.on(c.my_secrets_synergy, c.opp_secrets_synergy),
+            plain,
+        ),
+        // :1109
+        C::Holy => card_counter(
+            x,
+            s.n(c.my_holy, c.opp_holy),
+            s.on(c.my_holy_synergy, c.opp_holy_synergy),
+            plain,
+        ),
+        // :1111 星舰零件沿用星舰协同旗
+        C::StarshipPieces => card_counter(
+            x,
+            s.n(c.my_starship_pieces, c.opp_starship_pieces),
+            s.on(c.my_starship_synergy, c.opp_starship_synergy),
+            plain,
+        ),
+        // :1120
+        C::SpellsPlayed => synergy_counter(
+            x,
+            s.n(c.my_spells_played, c.opp_spells_played),
+            s.on(c.my_spells_played_synergy, c.opp_spells_played_synergy),
+            plain,
+        ),
+        // :1128
+        C::Combo => synergy_counter(
+            x,
+            s.n(c.my_combo, c.opp_combo),
+            s.on(c.my_combo_synergy, c.opp_combo_synergy),
+            plain,
+        ),
+        // :1129
+        C::OtherClass => synergy_counter(
+            x,
+            s.n(c.my_other_class, c.opp_other_class),
+            s.on(c.my_other_class_synergy, c.opp_other_class_synergy),
+            plain,
+        ),
+        // :1137
+        C::Shuffled => synergy_counter(
+            x,
+            s.n(c.my_shuffled, c.opp_shuffled),
+            s.on(c.my_shuffled_synergy, c.opp_shuffled_synergy),
+            plain,
+        ),
+        // :1145 只有我方一份（对手侧不可得，上游已跳过）
+        C::Discovers => synergy_counter(
+            x,
+            c.my_discovers,
+            c.my_discovers_synergy.unwrap_or(false),
+            plain,
+        ),
+        // :1151
+        C::HeroAttacks => synergy_counter(
+            x,
+            s.n(c.my_hero_attacks, c.opp_hero_attacks),
+            s.on(c.my_hero_attacks_synergy, c.opp_hero_attacks_synergy),
+            plain,
+        ),
+        // :1159 协同卡，或对手已连 ≥ 2 回合
+        C::ElementalStreak => {
+            let streak = s.n(c.my_elemental_streak, c.opp_elemental_streak);
+            shown(
+                int(streak),
+                elemental_streak_auto(
+                    s.opp,
+                    streak,
+                    s.on(
+                        c.my_elemental_streak_synergy,
+                        c.opp_elemental_streak_synergy,
+                    ),
+                    x.bg,
+                ),
+            )
+        }
+        // :1172
+        C::LocationsUsed => synergy_counter(
+            x,
+            s.n(c.my_locations_used, c.opp_locations_used),
+            s.on(c.my_locations_used_synergy, c.opp_locations_used_synergy),
+            plain,
+        ),
+        // :1180
+        C::DamageOnTurn => synergy_counter(
+            x,
+            s.n(c.my_damage_on_turn, c.opp_damage_on_turn),
+            s.on(c.my_damage_on_turn_synergy, c.opp_damage_on_turn_synergy),
+            plain,
+        ),
+        // :1188
+        C::DragonsSummoned => synergy_counter(
+            x,
+            s.n(c.my_dragons_summoned, c.opp_dragons_summoned),
+            s.on(
+                c.my_dragons_summoned_synergy,
+                c.opp_dragons_summoned_synergy,
+            ),
+            plain,
+        ),
+        // :1196
+        C::PiratesSummoned => synergy_counter(
+            x,
+            s.n(c.my_pirates_summoned, c.opp_pirates_summoned),
+            s.on(
+                c.my_pirates_summoned_synergy,
+                c.opp_pirates_summoned_synergy,
+            ),
+            plain,
+        ),
+        // :1204
+        C::Treants => synergy_counter(
+            x,
+            s.n(c.my_treants, c.opp_treants),
+            s.on(c.my_treants_synergy, c.opp_treants_synergy),
+            plain,
+        ),
+        // :1212
+        C::TreantsDead => synergy_counter(
+            x,
+            s.n(c.my_treants_dead, c.opp_treants_dead),
+            s.on(c.my_treants_dead_synergy, c.opp_treants_dead_synergy),
+            plain,
+        ),
+        // :1220
+        C::EarthenGolem => synergy_counter(
+            x,
+            s.n(c.my_earthen_golems, c.opp_earthen_golems),
+            s.on(c.my_earthen_golems_synergy, c.opp_earthen_golems_synergy),
+            plain,
+        ),
+        // :1229
+        C::VolatileSkeleton => card_counter(
+            x,
+            s.n(c.my_volatile_skeletons, c.opp_volatile_skeletons),
+            s.on(
+                c.my_volatile_skeletons_synergy,
+                c.opp_volatile_skeletons_synergy,
+            ),
+            plain,
+        ),
+        // :1237
+        C::ElwynnBoar => card_counter(
+            x,
+            s.n(c.my_elwynn_boars, c.opp_elwynn_boars),
+            s.on(c.my_elwynn_boars_synergy, c.opp_elwynn_boars_synergy),
+            |v| format!("{v}/10"),
+        ),
+        // :1246
+        C::ChaoticTendril => card_counter(
+            x,
+            s.n(c.my_chaotic_tendrils, c.opp_chaotic_tendrils),
+            s.on(
+                c.my_chaotic_tendrils_synergy,
+                c.opp_chaotic_tendrils_synergy,
+            ),
+            plain,
+        ),
+        // :1254 当前费用 (事件数)；单例，只有我方一份
+        C::Ceaseless => shown(
+            UiText::raw(ceaseless_label(c.ceaseless)),
+            synergy_only_auto(x.bg, c.ceaseless_synergy.unwrap_or(false)),
+        ),
+        // :1261 只有我方一份
+        C::DragonsInHand => shown(
+            int(c.my_dragons_in_hand),
+            synergy_only_auto(x.bg, c.my_dragons_in_hand_synergy.unwrap_or(false)),
+        ),
+        // :1267
+        C::NotInDeck => synergy_counter(
+            x,
+            s.n(c.my_not_in_deck, c.opp_not_in_deck),
+            s.on(c.my_not_in_deck_synergy, c.opp_not_in_deck_synergy),
+            plain,
+        ),
+        // :1275
+        C::OverloadGame => synergy_counter(
+            x,
+            s.n(c.my_overload_game, c.opp_overload_game),
+            s.on(c.my_overload_game_synergy, c.opp_overload_game_synergy),
+            plain,
+        ),
+        // :1283 花费 → 纳迦巨人当前费用
+        C::SpellMana => synergy_counter(
+            x,
+            s.n(c.my_spell_mana, c.opp_spell_mana),
+            s.on(c.my_spell_mana_synergy, c.opp_spell_mana_synergy),
+            |v| format!("{v} → {}", naga_giant_cost(v)),
+        ),
+        // :1293
+        C::LibramReduction => synergy_counter(
+            x,
+            s.n(c.my_libram_reduction, c.opp_libram_reduction),
+            s.on(
+                c.my_libram_reduction_synergy,
+                c.opp_libram_reduction_synergy,
+            ),
+            |v| format!("-{v}"),
+        ),
+        // :1303 B2-21：字段缺省即 0
+        C::Herald => card_counter(
+            x,
+            s.n_opt(c.my_herald, c.opp_herald),
+            s.on(c.my_herald_synergy, c.opp_herald_synergy),
+            plain,
+        ),
+        // :1304 上一回合打出的种族 + 施放的学派
+        C::Kindred => shown(
+            kindred_text(
+                s.pick(
+                    c.my_kindred_races.as_deref(),
+                    c.opp_kindred_races.as_deref(),
+                ),
+                s.pick(
+                    c.my_kindred_schools.as_deref(),
+                    c.opp_kindred_schools.as_deref(),
+                ),
+            ),
+            synergy_only_auto(x.bg, s.on(c.my_kindred_synergy, c.opp_kindred_synergy)),
+        ),
+        // :1319
+        C::Rafaam => card_counter(
+            x,
+            s.n_opt(c.my_rafaam, c.opp_rafaam),
+            s.on(c.my_rafaam_synergy, c.opp_rafaam_synergy),
+            |v| format!("{v}/9"),
+        ),
+        // F1-01：克苏恩技能已触发种数（4 种全触发后克苏恩，帝国之眼效果三倍）；字段缺省即 0
+        C::CthunAbilities => card_counter(
+            x,
+            s.n_opt(c.my_cthun_abilities, c.opp_cthun_abilities),
+            s.on(c.my_cthun_abilities_synergy, c.opp_cthun_abilities_synergy),
+            |v| format!("{v}/4"),
+        ),
+        C::DeathrattleSummons => card_counter(
+            x,
+            s.n_opt(c.my_deathrattle_summons, c.opp_deathrattle_summons),
+            s.on(
+                c.my_deathrattle_summons_synergy,
+                c.opp_deathrattle_summons_synergy,
+            ),
+            plain,
+        ),
+        C::MinionMana => card_counter(
+            x,
+            s.n_opt(c.my_minion_mana, c.opp_minion_mana),
+            s.on(c.my_minion_mana_synergy, c.opp_minion_mana_synergy),
+            |v| format!("{v}/30"),
+        ),
+    }
+}
+
+/// 有值的规格（无危险色）。
+fn shown(text: UiText, auto: bool) -> Option<Spec> {
+    Some(Spec {
+        text,
+        auto,
+        danger: false,
+    })
+}
+
+/// 疲劳（`overlayHud.ts:862-870` + `counterSemantics` 的疲劳分支）。
+fn fatigue(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Spec {
+    let side = s.n(c.my_fatigue, c.opp_fatigue);
+    let damage = fatigue_next_damage(side);
+    Spec {
+        text: int(damage),
+        // 任一方疲劳 > 0 或牌库 ≤ 6（fatigueAutoVisible），再按本侧收窄
+        auto: fatigue_auto_visible(c.my_fatigue, c.opp_fatigue, x.deck_left)
+            && (side > 0 || x.deck_left <= 6),
+        // 下次伤害 > 1 或**本侧**牌库 ≤ 3：坏消息（WP-4b #12：此前两侧都读我方牌库）
+        danger: damage > 1 || x.deck_left <= 3,
+    }
+}
+
+/// 「本局累计 (本回合)」两项（死亡 / 抽牌）：任一非零即自动显示。
+fn turn_total(total: i64, this_turn: i64) -> Option<Spec> {
+    shown(
+        UiText::raw(counter_turn_suffix(total, this_turn)),
+        total > 0 || this_turn > 0,
+    )
+}
+
+/// 尸体 / 已花费尸体：两项同一条 Auto（死亡骑士，或任一项非零，或有协同）。
+fn corpses(n: i64, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
+    shown(
+        int(n),
+        x.is_dk
+            || s.n(c.my_corpses, c.opp_corpses) > 0
+            || s.n(c.my_corpses_spent, c.opp_corpses_spent) > 0
+            || s.on(c.my_corpses_synergy, c.opp_corpses_synergy),
+    )
+}
+
+/// 深渊诅咒（`overlayHud.ts:1076-1091`）：缺 `TAG_SCRIPT_DATA_NUM_1` 整侧隐藏（含 Always）；协同门控只能让
+/// 「已有标签但当前为 0」的一侧亮出来，不会凭空造一个 0（WP-4b #16）。
+fn abyssal_curse(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
+    let damage = s.pick(c.my_abyssal_curse, c.opp_abyssal_curse)?;
+    shown(
+        int(damage),
+        abyssal_auto_visible(Some(damage), x.bg)
+            || synergy_only_auto(x.bg, s.on(c.my_abyssal_synergy, c.opp_abyssal_synergy)),
+    )
+}
+
+/// 「有数值或有协同」的卡牌专属计数（TS `cardCounter`，Auto = `cardSpecificCounterAuto`）。
+fn card_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) -> Option<Spec> {
+    shown(
+        UiText::raw(value(n)),
+        card_specific_counter_auto(x.bg, n, synergy),
+    )
+}
+
+/// 只有协同卡才自动显示（TS `synergyCounter`，Auto = `synergyOnlyAuto`，Firestone `cards` 门控）。
+fn synergy_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) -> Option<Spec> {
+    shown(UiText::raw(value(n)), synergy_only_auto(x.bg, synergy))
+}
+
+/// TS 工厂的默认 `format = String`。
+fn plain(n: i64) -> String {
+    n.to_string()
+}
+
+/// 整数原样（JS `String(n)`）。
+fn int(n: i64) -> UiText {
+    UiText::raw(n.to_string())
+}
+
+/// 悬浮层的枚举翻译 `ui.tEnum(prefix, raw)`（`overlay.ts:228` → `i18nEnumValue`）：缺 raw 写 `misc.unknown`，
+/// 字典里没有 `<prefix>.<raw>` 时原样写 raw。
+fn enum_text(prefix: &str, raw: &str) -> UiText {
+    if raw.is_empty() {
+        return UiText::key("misc.unknown");
+    }
+    UiText::key(format!("{prefix}.{raw}")).or_missing(UiText::raw(raw))
+}
+
+/// 枚举列表以空格连接（`values.map(tEnum).join(' ')`；空表是空串）。
+fn enum_list(prefix: &str, values: &[String]) -> UiText {
+    if values.is_empty() {
+        return UiText::raw("");
+    }
+    UiText::join(values.iter().map(|v| enum_text(prefix, v)).collect(), " ")
+}
+
+/// 法术学派（`overlayHud.ts:912-916`）：`学派×次数` 以空格连接；一个都没有写 `0`。
+fn schools_text(list: &[SpellSchoolCountVM]) -> UiText {
+    if list.is_empty() {
+        return UiText::raw("0");
+    }
+    UiText::join(
+        list.iter()
+            .map(|k| {
+                UiText::join(
+                    vec![
+                        enum_text("school", &k.school),
+                        UiText::raw(format!("×{}", k.count)),
+                    ],
+                    "",
+                )
+            })
+            .collect(),
+        " ",
+    )
+}
+
+/// 延系（`overlayHud.ts:1307-1316`）：上一回合的种族在前、学派在后，以空格连接；一个都没有写 `0`。
+fn kindred_text(races: Option<&[String]>, schools: Option<&[String]>) -> UiText {
+    let parts: Vec<UiText> = races
+        .unwrap_or_default()
+        .iter()
+        .map(|r| enum_text("race", r))
+        .chain(
+            schools
+                .unwrap_or_default()
+                .iter()
+                .map(|k| enum_text("school", k)),
+        )
+        .collect();
+    if parts.is_empty() {
+        return UiText::raw("0");
+    }
+    UiText::join(parts, " ")
+}
+
+/// 一枚徽章（TS `counterBadge` + `applyCounterTone` + `counterTipText`）。
+fn badge(id: SpecialCounterId, side: CounterSide, spec: Spec, visible: bool) -> CounterBadgeVM {
+    let label = UiText::key(format!("counter.{}", id.as_str()));
+    // 悬停详情 = `counterBadgeTitle(label, value, tOr('counterTip.<id>', ''))`：`标签 · 数值\n解释`。57 个 id 两份
+    // 字典都有解释文案；万一缺键，解释段渲染成空串（TS 那时连换行一起省掉，这里会剩一个结尾换行）
+    let tip = UiText::join(
+        vec![
+            UiText::join(vec![label.clone(), spec.text.clone()], " · "),
+            UiText::key(format!("counterTip.{}", id.as_str())).or_missing(UiText::raw("")),
+        ],
+        "\n",
+    );
+    let zero = spec.text == UiText::raw("0");
+    CounterBadgeVM {
+        id,
+        side,
+        tone: counter_tone(id),
+        label,
+        text: spec.text,
+        tip: Some(tip),
+        visible,
+        danger: spec.danger.then_some(true),
+        zero: zero.then_some(true),
+    }
+}
+
+/* ───────────── `src/shared/overlay/counters.ts` / `panel.ts` 的 Auto 与文案纯函数（同名平移） ───────────── */
+
+/// `fatigueAutoVisible`：任一方已疲劳或牌库 ≤ 6。
+fn fatigue_auto_visible(my_fatigue: i64, opp_fatigue: i64, deck_left: i64) -> bool {
+    my_fatigue > 0 || opp_fatigue > 0 || deck_left <= 6
+}
+
+/// `fatigueNextDamage`：下一次疲劳伤害。
+fn fatigue_next_damage(fatigue: i64) -> i64 {
+    fatigue.saturating_add(1)
+}
+
+/// `heroPowerAutoVisible`：用过才自动显示。
+fn hero_power_auto_visible(count: i64) -> bool {
+    count > 0
+}
+
+/// `menagerieAutoVisible`：至少两种已打出随从种族。
+fn menagerie_auto_visible(tribe_count: usize) -> bool {
+    tribe_count >= 2
+}
+
+/// `classPlayedAutoVisible`：非战棋且打出过。
+fn class_played_auto_visible(count: i64, bg: bool) -> bool {
+    !bg && count > 0
+}
+
+/// `cardSpecificCounterAuto`：非战棋，有协同或已有数值。
+fn card_specific_counter_auto(bg: bool, value: i64, synergy: bool) -> bool {
+    !bg && (value > 0 || synergy)
+}
+
+/// `abyssalAutoVisible`：只按该侧手牌伤害自动显示；缺数隐藏。
+fn abyssal_auto_visible(damage: Option<i64>, bg: bool) -> bool {
+    !bg && damage.is_some_and(|d| d > 0)
+}
+
+/// `cthunBodyStats`：本体 6/6 + 加成（负加成按 0）。
+fn cthun_body_stats(atk_buff: i64, hp_buff: i64) -> (i64, i64) {
+    (
+        CTHUN_BASE.saturating_add(atk_buff.max(0)),
+        CTHUN_BASE.saturating_add(hp_buff.max(0)),
+    )
+}
+
+/// `nextJadeSize`：`JADE_GOLEM` 标签是已召唤次数，下一只 = tag + 1。
+fn next_jade_size(jade_tag: i64) -> i64 {
+    jade_tag.max(0).saturating_add(1)
+}
+
+/// `counterTurnSuffix`：本局累计 + 本回合（有本回合才加括号）。
+fn counter_turn_suffix(total: i64, this_turn: i64) -> String {
+    if this_turn > 0 {
+        format!("{total} ({this_turn})")
+    } else {
+        total.to_string()
+    }
+}
+
+/// `synergyOnlyAuto`：只有协同卡才自动显示。
+fn synergy_only_auto(bg: bool, synergy: bool) -> bool {
+    !bg && synergy
+}
+
+/// `elementalStreakAuto`：协同卡，或对手侧已连续 ≥ 2 回合（Firestone opponent 口径）。
+fn elemental_streak_auto(opp_side: bool, streak: i64, synergy: bool, bg: bool) -> bool {
+    !bg && (synergy || (opp_side && streak >= 2))
+}
+
+/// `ceaselessLabel`：当前费用 (事件数)。
+fn ceaseless_label(events: i64) -> String {
+    let n = events.max(0);
+    format!("{} ({n})", CEASELESS_BASE_COST.saturating_sub(n).max(0))
+}
+
+/// `nagaGiantCost`：max(0, 20 − 法术花费法力)。
+fn naga_giant_cost(spell_mana: i64) -> i64 {
+    NAGA_GIANT_BASE_COST
+        .saturating_sub(spell_mana.max(0))
+        .max(0)
+}
+
+/// `overloadLabel`：欠费 / 锁定（锁定为 0 不写）。
+fn overload_label(owed: i64, locked: i64) -> String {
+    if locked != 0 {
+        format!("{owed}/{locked}")
+    } else {
+        owed.to_string()
+    }
+}
+
+/// `playedThisTurnVisible`（`overlay/panel.ts:10-12`）：结算 / 非对局不显示「本回合出牌」。
+fn played_this_turn_visible(in_game: bool, played: i64) -> bool {
+    in_game && played > 0
+}
+
+/// TS 用例平移：期望值逐条取自 `src/test/overlayCounters.test.ts`（纯函数）、`overlayHudDom.test.ts`（徽章行为）、
+/// `overlayR7Dom.test.ts`「IR2-F-13」（最多 6 枚）、`sharedModules.test.ts`「IR-G3-02」（三态 / 侧可得 / 登记齐全），
+/// 用例名写明出处。文案用本模块的 `render` 按 `UiText` 规则渲染（字典给几条中文示意）。
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{CounterSideModes, DeckVM, GameVM, OppVM};
+
+    use crate::types::SpecialCounterId as C;
+
+    /// 测试用渲染：`parts` → 各段以 `sep` 连接；`key` → 查 `dict`，缺键走 `fallback`、再缺写键名；否则 `raw`。
+    fn render(text: &UiText, dict: &[(&str, &str)]) -> String {
+        if let Some(parts) = &text.parts {
+            let sep = text.sep.clone().unwrap_or_default();
+            return parts
+                .iter()
+                .map(|p| render(p, dict))
+                .collect::<Vec<_>>()
+                .join(&sep);
+        }
+        if let Some(key) = &text.key {
+            return match dict.iter().find(|(k, _)| *k == key.as_str()) {
+                Some((_, v)) => String::from(*v),
+                None => text
+                    .fallback
+                    .as_deref()
+                    .map_or_else(|| key.clone(), |f| render(f, dict)),
+            };
+        }
+        text.raw.clone().unwrap_or_default()
+    }
+
+    /// 一帧的输入夹具（`overlayHudDom.test.ts` 的 `makeState`）：天梯对局中、法师对战士、两侧牌库 30、
+    /// 计数器模块开、模式表空（全 auto）、未锁定。
+    struct Fx {
+        counters: CountersVM,
+        settings: BadgeSettings,
+        in_game: bool,
+        game_type: &'static str,
+        my_class: &'static str,
+        opp_class: &'static str,
+        my_deck_left: Option<i64>,
+        opp_deck_left: i64,
+    }
+
+    impl Fx {
+        fn new() -> Self {
+            Fx {
+                counters: CountersVM::default(),
+                settings: BadgeSettings {
+                    show_counters: true,
+                    ..BadgeSettings::default()
+                },
+                in_game: true,
+                game_type: "GT_RANKED",
+                my_class: "MAGE",
+                opp_class: "WARRIOR",
+                my_deck_left: Some(30),
+                opp_deck_left: 30,
+            }
+        }
+
+        fn mode(mut self, id: SpecialCounterId, mine: CounterVis, opp: CounterVis) -> Self {
+            self.settings
+                .counter_modes
+                .insert(id, CounterSideModes { mine, opp });
+            self
+        }
+
+        /// 全部 57 项两侧都设 Always（数值格式用例：不受 Auto 影响）。
+        fn all_always(mut self) -> Self {
+            for id in SPECIAL_COUNTER_IDS {
+                self = self.mode(id, CounterVis::Always, CounterVis::Always);
+            }
+            self
+        }
+
+        fn badges(&self) -> Vec<CounterBadgeVM> {
+            counter_badges(&BadgeInput {
+                counters: Some(&self.counters),
+                settings: &self.settings,
+                in_game: self.in_game,
+                game_type: Some(self.game_type),
+                my_class: Some(self.my_class),
+                opp_class: Some(self.opp_class),
+                my_deck_left: self.my_deck_left,
+                opp_deck_left: self.opp_deck_left,
+            })
+        }
+    }
+
+    fn find(
+        badges: &[CounterBadgeVM],
+        id: SpecialCounterId,
+        side: CounterSide,
+    ) -> Option<&CounterBadgeVM> {
+        badges.iter().find(|b| b.id == id && b.side == side)
+    }
+
+    fn ids(badges: &[CounterBadgeVM], side: CounterSide) -> Vec<SpecialCounterId> {
+        badges
+            .iter()
+            .filter(|b| b.side == side)
+            .map(|b| b.id)
+            .collect()
+    }
+
+    /// 我方某枚徽章的数值文案（原样文本）。
+    fn mine_text(badges: &[CounterBadgeVM], id: SpecialCounterId) -> String {
+        let b = find(badges, id, CounterSide::Mine).unwrap_or_else(|| panic!("缺我方 {id:?}"));
+        render(&b.text, &[])
+    }
+
+    const MINE: CounterSide = CounterSide::Mine;
+    const OPP: CounterSide = CounterSide::Opp;
+
+    /* ───────────── overlayCounters.test.ts：纯函数 ───────────── */
+
+    /// overlayCounters「playedThisTurnVisible：只在对局中且出过牌时显示」。
+    #[test]
+    fn played_this_turn_visible_only_in_game_with_plays() {
+        assert!(played_this_turn_visible(true, 2));
+        assert!(!played_this_turn_visible(true, 0));
+        assert!(
+            !played_this_turn_visible(false, 3),
+            "结算画面不得残留本回合出牌"
+        );
+        assert!(!played_this_turn_visible(false, 0));
+    }
+
+    /// overlayCounters「heroPower / menagerie auto 显隐」。
+    #[test]
+    fn hero_power_menagerie_and_card_counter_autos() {
+        assert!(!hero_power_auto_visible(0));
+        assert!(hero_power_auto_visible(1));
+        assert!(!menagerie_auto_visible(1));
+        assert!(menagerie_auto_visible(2));
+        assert!(!class_played_auto_visible(0, false));
+        assert!(class_played_auto_visible(2, false));
+        assert!(!class_played_auto_visible(2, true));
+        assert!(!card_specific_counter_auto(true, 4, true));
+        assert!(!card_specific_counter_auto(false, 0, false));
+        assert!(card_specific_counter_auto(false, 0, true));
+        assert!(card_specific_counter_auto(false, 2, false));
+        assert!(!abyssal_auto_visible(Some(0), false));
+        assert!(abyssal_auto_visible(Some(3), false));
+        assert!(!abyssal_auto_visible(Some(3), true));
+        assert!(!abyssal_auto_visible(None, false));
+        assert_eq!(cthun_body_stats(0, 0), (6, 6));
+        assert_eq!(cthun_body_stats(4, 2), (10, 8));
+        assert_eq!(next_jade_size(0), 1);
+        assert_eq!(next_jade_size(4), 5);
+        assert!(fatigue_auto_visible(0, 0, 6));
+        assert!(!fatigue_auto_visible(0, 0, 7));
+        assert!(fatigue_auto_visible(0, 1, 30));
+        assert_eq!(fatigue_next_damage(0), 1);
+        assert_eq!(fatigue_next_damage(4), 5);
+    }
+
+    /// overlayCounters「本回合计数后缀 / 场面攻血 / 法力与武器行」的计数器部分（场面攻血 / 法力 / 武器行
+    /// 不是计数徽章，归 O-01 / O-02）。
+    #[test]
+    fn counter_turn_suffix_only_brackets_this_turn() {
+        assert_eq!(counter_turn_suffix(8, 0), "8");
+        assert_eq!(counter_turn_suffix(8, 2), "8 (2)");
+    }
+
+    /// overlayCounters「2026-09 扩充计数器 Auto 口径与徽章文案」。
+    #[test]
+    fn extended_counter_autos_and_labels() {
+        assert!(synergy_only_auto(false, true));
+        assert!(!synergy_only_auto(false, false));
+        assert!(!synergy_only_auto(true, true), "战棋不显示");
+        assert!(
+            !elemental_streak_auto(false, 5, false, false),
+            "我方无协同不凭数值显示"
+        );
+        assert!(
+            elemental_streak_auto(true, 2, false, false),
+            "对手连 2 回合即显示"
+        );
+        assert!(!elemental_streak_auto(true, 1, false, false));
+        assert!(!elemental_streak_auto(true, 3, true, true));
+        assert_eq!(ceaseless_label(0), "100 (0)");
+        assert_eq!(ceaseless_label(37), "63 (37)");
+        assert_eq!(ceaseless_label(140), "0 (140)");
+        assert_eq!(naga_giant_cost(0), 20);
+        assert_eq!(naga_giant_cost(7), 13);
+        assert_eq!(naga_giant_cost(25), 0);
+        assert_eq!(overload_label(2, 0), "2");
+        assert_eq!(overload_label(2, 3), "2/3");
+    }
+
+    /* ───────────── overlayHudDom.test.ts：徽章行为 ───────────── */
+
+    /// overlayHudDom「计数徽章：疲劳危险色按各自牌库判断」（WP-4b #12）：我方牌库只剩 2 张、对手 30 张，
+    /// 只有我方那枚是危险色；反过来亦然。两侧都设 always 才比得出同一帧里两枚上色不同。
+    #[test]
+    fn fatigue_danger_follows_each_sides_own_deck() {
+        let mut fx = Fx::new().mode(C::Fatigue, CounterVis::Always, CounterVis::Always);
+        fx.my_deck_left = Some(2);
+        let b = fx.badges();
+        let mine = find(&b, C::Fatigue, MINE).expect("缺我方疲劳徽章");
+        let opp = find(&b, C::Fatigue, OPP).expect("缺对手疲劳徽章");
+        assert_eq!(render(&mine.text, &[]), "1");
+        assert_eq!(mine.danger, Some(true), "我方牌库只剩 2 张，该是危险色");
+        assert_eq!(
+            opp.danger, None,
+            "对手还有 30 张牌，那枚徽章不该跟着我方牌库变红"
+        );
+
+        fx.my_deck_left = Some(30);
+        fx.opp_deck_left = 1;
+        let b = fx.badges();
+        assert_eq!(find(&b, C::Fatigue, MINE).expect("我方").danger, None);
+        assert_eq!(find(&b, C::Fatigue, OPP).expect("对手").danger, Some(true));
+
+        // 下次伤害 > 1（已疲劳）也是危险色；没有卡组时按 99 张算（不触发 ≤ 3）
+        fx.opp_deck_left = 30;
+        fx.my_deck_left = None;
+        fx.counters.my_fatigue = 2;
+        let b = fx.badges();
+        let mine = find(&b, C::Fatigue, MINE).expect("我方");
+        assert_eq!(render(&mine.text, &[]), "3");
+        assert_eq!(mine.danger, Some(true));
+    }
+
+    /// 疲劳的 Auto：任一方疲劳或牌库 ≤ 6，再按本侧收窄——对手已疲劳不该带出我方满牌库的 0。
+    #[test]
+    fn fatigue_auto_narrows_to_the_own_side() {
+        let mut fx = Fx::new();
+        fx.counters.opp_fatigue = 1;
+        let b = fx.badges();
+        assert!(find(&b, C::Fatigue, OPP).is_some());
+        assert!(find(&b, C::Fatigue, MINE).is_none());
+        fx.counters.opp_fatigue = 0;
+        fx.my_deck_left = Some(6);
+        let b = fx.badges();
+        assert!(find(&b, C::Fatigue, MINE).is_some(), "牌库 ≤ 6 即提示");
+        assert!(find(&b, C::Fatigue, OPP).is_none());
+    }
+
+    /// overlayHudDom「深渊诅咒接上协同门控」（WP-4b #16）：有标签但当前为 0，靠协同亮出来；缺标签整侧隐藏，
+    /// 协同不得凭空造一个 0。
+    #[test]
+    fn abyssal_curse_synergy_gate_needs_the_tag() {
+        let mut fx = Fx::new();
+        fx.counters.my_abyssal_curse = Some(0);
+        fx.counters.my_abyssal_synergy = Some(true);
+        let b = fx.badges();
+        let mine = find(&b, C::AbyssalCurse, MINE).expect("卡组里有深渊诅咒相关卡时该自动显示");
+        assert_eq!(render(&mine.text, &[]), "0");
+        assert_eq!(mine.zero, Some(true));
+        assert!(
+            find(&b, C::AbyssalCurse, OPP).is_none(),
+            "对手没有标签也没有协同，不显示"
+        );
+
+        fx.counters.my_abyssal_curse = None;
+        assert!(
+            find(&fx.badges(), C::AbyssalCurse, MINE).is_none(),
+            "缺 TAG_SCRIPT_DATA_NUM_1 时整侧隐藏，协同不得凭空造一个 0"
+        );
+        // 连 Always 也不出（value 为 null）
+        let fx = fx.mode(C::AbyssalCurse, CounterVis::Always, CounterVis::Always);
+        assert!(find(&fx.badges(), C::AbyssalCurse, MINE).is_none());
+        // 手牌伤害 > 0 无需协同
+        let mut fx = Fx::new();
+        fx.counters.opp_abyssal_curse = Some(3);
+        assert_eq!(
+            render(
+                &find(&fx.badges(), C::AbyssalCurse, OPP).expect("对手").text,
+                &[]
+            ),
+            "3"
+        );
+    }
+
+    /// overlayHudDom「B2-21 新机制（兆示 / 延系 / 拉法姆）按协同出现，字段缺省按 0 / 空读」。
+    #[test]
+    fn b2_21_herald_kindred_rafaam() {
+        let dict = [("race.BEAST", "野兽"), ("school.FIRE", "火焰")];
+        // 没有协同、字段全缺省：auto 下三枚都不出
+        let b = Fx::new().badges();
+        for id in [
+            C::Herald,
+            C::Kindred,
+            C::Rafaam,
+            C::DeathrattleSummons,
+            C::MinionMana,
+        ] {
+            assert!(find(&b, id, MINE).is_none(), "{id:?} 无协同不该自动出现");
+        }
+
+        let mut fx = Fx::new();
+        fx.counters.my_herald = Some(2);
+        fx.counters.my_herald_synergy = Some(true);
+        fx.counters.my_kindred_races = Some(vec!["BEAST".to_string()]);
+        fx.counters.my_kindred_schools = Some(vec!["FIRE".to_string()]);
+        fx.counters.my_kindred_synergy = Some(true);
+        fx.counters.my_rafaam = Some(3);
+        fx.counters.my_rafaam_synergy = Some(true);
+        fx.counters.my_deathrattle_summons = Some(4);
+        fx.counters.my_deathrattle_summons_synergy = Some(true);
+        fx.counters.my_minion_mana = Some(30);
+        fx.counters.my_minion_mana_synergy = Some(true);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Herald), "2");
+        let kindred = find(&b, C::Kindred, MINE).expect("延系");
+        assert_eq!(render(&kindred.text, &dict), "野兽 火焰");
+        assert_eq!(mine_text(&b, C::Rafaam), "3/9");
+        assert_eq!(mine_text(&b, C::DeathrattleSummons), "4");
+        assert_eq!(mine_text(&b, C::MinionMana), "30/30");
+
+        // Always 模式下字段缺省：显示 0，不抛
+        let b = Fx::new()
+            .mode(C::Herald, CounterVis::Always, CounterVis::Auto)
+            .mode(C::Kindred, CounterVis::Always, CounterVis::Auto)
+            .mode(C::Rafaam, CounterVis::Always, CounterVis::Auto)
+            .mode(C::DeathrattleSummons, CounterVis::Always, CounterVis::Auto)
+            .mode(C::MinionMana, CounterVis::Always, CounterVis::Auto)
+            .badges();
+        assert_eq!(mine_text(&b, C::Herald), "0");
+        assert_eq!(mine_text(&b, C::Kindred), "0");
+        assert_eq!(mine_text(&b, C::Rafaam), "0/9");
+        assert_eq!(mine_text(&b, C::DeathrattleSummons), "0");
+        assert_eq!(mine_text(&b, C::MinionMana), "0/30");
+    }
+
+    /* ───────────── overlayR7Dom.test.ts「IR2-F-13」：默认最多 6 枚 ───────────── */
+
+    /// 9 枚 always 的我方计数器：默认收起态只露前 6 枚（按计数器表顺序），其余计入「+N」；锁定穿透时全露。
+    #[test]
+    fn at_most_six_visible_unless_click_through_locked() {
+        let nine = [
+            C::Fatigue,
+            C::Died,
+            C::Drawn,
+            C::Played,
+            C::Atk,
+            C::Corpses,
+            C::CorpsesSpent,
+            C::Excavate,
+            C::Dragons,
+        ];
+        let mut fx = Fx::new();
+        for id in nine {
+            fx = fx.mode(id, CounterVis::Always, CounterVis::Never);
+        }
+        let b = fx.badges();
+        assert_eq!(ids(&b, MINE), nine, "id 序即计数器表顺序");
+        assert!(ids(&b, OPP).is_empty());
+        let visible: Vec<bool> = b.iter().map(|x| x.visible).collect();
+        assert_eq!(
+            visible,
+            [true, true, true, true, true, true, false, false, false],
+            "前置：9 枚计数器默认只出 6 枚，「+3」"
+        );
+
+        fx.settings.click_through_locked = true;
+        assert!(fx.badges().iter().all(|x| x.visible), "锁定态本就全显");
+    }
+
+    /// 两侧各自数 6 枚：我方挤满不占对手的名额。
+    #[test]
+    fn each_side_counts_its_own_six() {
+        let b = Fx::new().all_always().badges();
+        let visible_of =
+            |side: CounterSide| b.iter().filter(|x| x.side == side && x.visible).count();
+        assert_eq!(visible_of(MINE), 6);
+        assert_eq!(visible_of(OPP), 6);
+        let first_opp = b.iter().position(|x| x.side == OPP).expect("对手侧");
+        assert!(
+            b[..first_opp].iter().all(|x| x.side == MINE),
+            "我方在前、对手在后"
+        );
+        assert!(b[first_opp..].iter().all(|x| x.side == OPP));
+    }
+
+    /* ───────────── sharedModules.test.ts「IR-G3-02」 ───────────── */
+
+    /// IR-G3-02 ②：每个计数器恰好登记一条规格——全 Always、深渊诅咒有标签时，我方 57 枚按 id 表顺序一枚不缺，
+    /// 对手侧 54 枚（去掉单例与对手不可得的三项）。
+    #[test]
+    fn every_counter_id_has_exactly_one_badge_under_always() {
+        let mut fx = Fx::new().all_always();
+        fx.counters.my_abyssal_curse = Some(1);
+        fx.counters.opp_abyssal_curse = Some(1);
+        let b = fx.badges();
+        assert_eq!(ids(&b, MINE), SPECIAL_COUNTER_IDS);
+        let want_opp: Vec<SpecialCounterId> = SPECIAL_COUNTER_IDS
+            .into_iter()
+            .filter(|id| !matches!(id, C::Discovers | C::Ceaseless | C::DragonsInHand))
+            .collect();
+        assert_eq!(ids(&b, OPP), want_opp);
+        for x in &b {
+            assert_eq!(x.tone, counter_tone(x.id), "{:?}", x.id);
+            assert_eq!(
+                x.label,
+                UiText::key(format!("counter.{}", x.id.as_str())),
+                "{:?}",
+                x.id
+            );
+        }
+    }
+
+    /// IR-G3-02 三态：never 压过 auto=true；always 连 0 也显示（零值降级）；模式表缺这一格按 auto。
+    #[test]
+    fn never_beats_auto_and_always_shows_zero() {
+        let mut fx = Fx::new();
+        fx.counters.my_hero_power = 2;
+        fx.counters.opp_hero_power = 1;
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::HeroPower), "2");
+        assert!(find(&b, C::HeroPower, OPP).is_some());
+
+        let fx = fx.mode(C::HeroPower, CounterVis::Never, CounterVis::Auto);
+        let b = fx.badges();
+        assert!(find(&b, C::HeroPower, MINE).is_none(), "never 压过 auto");
+        assert!(find(&b, C::HeroPower, OPP).is_some(), "另一侧不受影响");
+
+        let b = Fx::new()
+            .mode(C::MaxResources, CounterVis::Always, CounterVis::Auto)
+            .badges();
+        let max = find(&b, C::MaxResources, MINE).expect("always 显示 0");
+        assert_eq!(render(&max.text, &[]), "0");
+        assert_eq!(max.zero, Some(true));
+        assert!(find(&b, C::MaxResources, OPP).is_none());
+    }
+
+    /// 模式表缺这一格（TS `counterModes?.[id]?.[side]` 为 undefined）按 auto：与写明 auto 同结果。
+    #[test]
+    fn missing_mode_reads_as_auto() {
+        let mut fx = Fx::new();
+        fx.counters.my_hero_power = 1;
+        assert!(fx.settings.counter_modes.is_empty());
+        let implicit = fx.badges();
+        let fx = fx.mode(C::HeroPower, CounterVis::Auto, CounterVis::Auto);
+        assert_eq!(fx.badges(), implicit);
+        assert!(find(&implicit, C::HeroPower, MINE).is_some());
+    }
+
+    /// 计数器模块关着、或本帧没有 counters：两侧都不出（TS `visibleCounters` 开头两个早退）。
+    #[test]
+    fn module_off_or_no_counters_yields_nothing() {
+        let mut fx = Fx::new().all_always();
+        assert!(!fx.badges().is_empty());
+        fx.settings.show_counters = false;
+        assert!(fx.badges().is_empty());
+        let settings = BadgeSettings {
+            show_counters: true,
+            ..BadgeSettings::default()
+        };
+        let state = AppState::default();
+        assert!(counter_badges(&BadgeInput::from_state(&state, &settings)).is_empty());
+    }
+
+    /* ───────────── 各条 Auto 口径的门控 ───────────── */
+
+    /// 战棋局：卡牌 / 协同 / 场攻 / 法力上限 / 本职业牌的 Auto 关掉；死亡、抽牌这类不看战棋。
+    #[test]
+    fn battlegrounds_gates_card_synergy_and_board_counters() {
+        let mut fx = Fx::new();
+        fx.counters.my_galakrond = 3;
+        fx.counters.my_galakrond_synergy = Some(true);
+        fx.counters.my_combo_synergy = Some(true);
+        fx.counters.my_board_atk = 5;
+        fx.counters.my_max_resources = 4;
+        fx.counters.my_class_played = 2;
+        fx.counters.my_minions_died = 2;
+        let gated = [
+            C::Galakrond,
+            C::Combo,
+            C::Atk,
+            C::MaxResources,
+            C::ClassPlayed,
+        ];
+        let b = fx.badges();
+        for id in gated {
+            assert!(find(&b, id, MINE).is_some(), "构筑局 {id:?} 该出现");
+        }
+        fx.game_type = "GT_BATTLEGROUNDS_FRIENDLY";
+        let b = fx.badges();
+        for id in gated {
+            assert!(find(&b, id, MINE).is_none(), "战棋局 {id:?} 不该自动出现");
+        }
+        assert_eq!(mine_text(&b, C::Died), "2", "死亡数不看战棋");
+    }
+
+    /// 本回合出牌 / 场攻 / 法力上限只在对局中自动显示（结算画面不残留）。
+    #[test]
+    fn in_game_gates_played_atk_and_max_resources() {
+        let mut fx = Fx::new();
+        fx.counters.my_cards_played_this_turn = 3;
+        fx.counters.my_board_atk = 5;
+        fx.counters.my_max_resources = 4;
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Played), "3");
+        assert_eq!(mine_text(&b, C::Atk), "5");
+        assert_eq!(mine_text(&b, C::MaxResources), "4");
+        fx.in_game = false;
+        let b = fx.badges();
+        for id in [C::Played, C::Atk, C::MaxResources] {
+            assert!(find(&b, id, MINE).is_none(), "{id:?} 局外不残留");
+        }
+    }
+
+    /// 尸体两项：死亡骑士按职业自动显示（连 0 也出）；过载：萨满按职业自动显示；职业取本侧。
+    #[test]
+    fn class_gates_corpses_and_overload_per_side() {
+        let mut fx = Fx::new();
+        fx.my_class = "DEATHKNIGHT";
+        fx.opp_class = "SHAMAN";
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Corpses), "0");
+        assert_eq!(mine_text(&b, C::CorpsesSpent), "0");
+        assert!(find(&b, C::Corpses, OPP).is_none());
+        let overload = find(&b, C::Overload, OPP).expect("对手萨满");
+        assert_eq!(render(&overload.text, &[]), "0");
+        assert!(find(&b, C::Overload, MINE).is_none());
+        // 非死亡骑士：花过尸体也带出「尸体」本项
+        let mut fx = Fx::new();
+        fx.counters.opp_corpses_spent = 2;
+        let b = fx.badges();
+        assert!(find(&b, C::Corpses, OPP).is_some());
+        assert!(find(&b, C::CorpsesSpent, OPP).is_some());
+    }
+
+    /// 元素连击：对手连 2 回合即显示，我方无协同不凭数值显示（elementalStreakAuto 的接线）。
+    #[test]
+    fn elemental_streak_shows_for_opponent_streak_only() {
+        let mut fx = Fx::new();
+        fx.counters.my_elemental_streak = 5;
+        fx.counters.opp_elemental_streak = 2;
+        let b = fx.badges();
+        assert!(find(&b, C::ElementalStreak, MINE).is_none());
+        assert_eq!(
+            render(&find(&b, C::ElementalStreak, OPP).expect("对手").text, &[]),
+            "2"
+        );
+    }
+
+    /// 万灵节：至少两种种族才自动显示；法术学派：施放过或有协同即显示（不看战棋）。
+    #[test]
+    fn menagerie_and_schools_autos() {
+        let mut fx = Fx::new();
+        fx.counters.my_tribes = vec!["MURLOC".to_string()];
+        fx.counters.opp_schools_synergy = Some(true);
+        let b = fx.badges();
+        assert!(find(&b, C::Menagerie, MINE).is_none());
+        assert_eq!(
+            render(&find(&b, C::Schools, OPP).expect("对手学派").text, &[]),
+            "0"
+        );
+        fx.counters.my_tribes.push("BEAST".to_string());
+        assert!(find(&fx.badges(), C::Menagerie, MINE).is_some());
+    }
+
+    /* ───────────── 数值文案 ───────────── */
+
+    /// 各条的数值格式（COUNTER_SPECS 的 value）：本回合括号、本 / 上回合、欠 / 锁、克苏恩身材、青玉下一只、
+    /// 集齐进度、纳迦巨人费用、圣契减费、无界空宇费用。
+    #[test]
+    fn value_formats_per_spec() {
+        let mut fx = Fx::new().all_always();
+        let c = &mut fx.counters;
+        c.my_minions_died = 8;
+        c.my_minions_died_this_turn = 2;
+        c.my_cards_drawn = 5;
+        c.my_spells_this_turn = 1;
+        c.my_spells_last_turn = 2;
+        c.my_elementals_last_turn = 3;
+        c.my_overload_owed = 2;
+        c.my_overload_locked = 3;
+        c.opp_overload_owed = 2;
+        c.my_cthun_atk = 4;
+        c.my_cthun_hp = 2;
+        c.my_jade = 4;
+        c.my_cthun_pieces = 3;
+        c.my_elwynn_boars = 7;
+        c.my_spell_mana = 7;
+        c.my_libram_reduction = 2;
+        c.ceaseless = 37;
+        c.my_fatigue = 2;
+        let b = fx.badges();
+        for (id, want) in [
+            (C::Died, "8 (2)"),
+            (C::Drawn, "5"),
+            (C::Spells, "1/2"),
+            (C::Elementals, "0/3"),
+            (C::Overload, "2/3"),
+            (C::Cthun, "10/8"),
+            (C::Jade, "5/5"),
+            (C::CthunShattered, "3/4"),
+            (C::ElwynnBoar, "7/10"),
+            (C::Rafaam, "0/9"),
+            (C::SpellMana, "7 → 13"),
+            (C::LibramReduction, "-2"),
+            (C::Ceaseless, "63 (37)"),
+            (C::Fatigue, "3"),
+            (C::Discovers, "0"),
+            (C::DragonsInHand, "0"),
+        ] {
+            assert_eq!(mine_text(&b, id), want, "{id:?}");
+        }
+        let opp_overload = find(&b, C::Overload, OPP).expect("对手过载");
+        assert_eq!(render(&opp_overload.text, &[]), "2", "锁定为 0 不写");
+        // 零值降级只认文案恰为「0」：「0/9」「0/3」不算
+        assert_eq!(find(&b, C::Rafaam, MINE).expect("拉法姆").zero, None);
+        assert_eq!(find(&b, C::Discovers, MINE).expect("发现").zero, Some(true));
+    }
+
+    /// 法术学派 / 万灵节 / 延系的枚举翻译（悬浮层 `tEnum`）：字典缺键原样写 raw，空 raw 写 `misc.unknown`；
+    /// 学派写「名×次数」以空格连接；万灵节空表是空串（Always 时也不造 0）。
+    #[test]
+    fn enum_texts_translate_with_raw_fallback() {
+        let dict = [
+            ("school.FIRE", "火焰"),
+            ("race.MURLOC", "鱼人"),
+            ("race.BEAST", "野兽"),
+            ("misc.unknown", "未知"),
+        ];
+        let mut fx = Fx::new().all_always();
+        fx.counters.my_spell_schools = vec![
+            SpellSchoolCountVM {
+                school: "FIRE".to_string(),
+                count: 2,
+            },
+            SpellSchoolCountVM {
+                school: "FROST".to_string(),
+                count: 1,
+            },
+            SpellSchoolCountVM {
+                school: String::new(),
+                count: 1,
+            },
+        ];
+        fx.counters.my_tribes = vec!["MURLOC".to_string(), "BEAST".to_string()];
+        fx.counters.opp_kindred_schools = Some(vec!["FIRE".to_string()]);
+        let b = fx.badges();
+        let schools = find(&b, C::Schools, MINE).expect("学派");
+        assert_eq!(render(&schools.text, &dict), "火焰×2 FROST×1 未知×1");
+        let menagerie = find(&b, C::Menagerie, MINE).expect("万灵节");
+        assert_eq!(render(&menagerie.text, &dict), "鱼人 野兽");
+        let empty = find(&b, C::Menagerie, OPP).expect("对手万灵节（always）");
+        assert_eq!(render(&empty.text, &dict), "");
+        assert_eq!(empty.zero, None);
+        let kindred = find(&b, C::Kindred, OPP).expect("对手延系");
+        assert_eq!(render(&kindred.text, &dict), "火焰");
+    }
+
+    /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
+    /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
+    #[test]
+    fn label_tip_and_tone_of_a_badge() {
+        let dict = [
+            ("counter.fatigue", "疲劳"),
+            ("counterTip.fatigue", "下一次疲劳伤害"),
+        ];
+        let b = Fx::new()
+            .mode(C::Fatigue, CounterVis::Always, CounterVis::Never)
+            .badges();
+        let fatigue = find(&b, C::Fatigue, MINE).expect("疲劳");
+        assert_eq!(fatigue.tone, CounterBadgeTone::Resource);
+        assert_eq!(render(&fatigue.label, &dict), "疲劳");
+        let tip = fatigue.tip.as_ref().expect("悬停详情恒给");
+        assert_eq!(render(tip, &dict), "疲劳 · 1\n下一次疲劳伤害");
+        assert_eq!(render(tip, &[("counter.fatigue", "疲劳")]), "疲劳 · 1\n");
+    }
+
+    /// 线上形状：camelCase、`tip` 恒写、`danger` / `zero` 只写 true、枚举小写。
+    #[test]
+    fn badge_wire_shape() {
+        let mut fx = Fx::new().mode(C::Fatigue, CounterVis::Always, CounterVis::Never);
+        fx.my_deck_left = Some(2);
+        let b = fx.badges();
+        let v = serde_json::to_value(find(&b, C::Fatigue, MINE).expect("疲劳")).expect("序列化");
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "id": "fatigue",
+                "side": "mine",
+                "tone": "resource",
+                "label": { "key": "counter.fatigue" },
+                "text": { "raw": "1" },
+                "tip": {
+                    "parts": [
+                        { "parts": [{ "key": "counter.fatigue" }, { "raw": "1" }], "sep": " · " },
+                        { "key": "counterTip.fatigue", "fallback": { "raw": "" } }
+                    ],
+                    "sep": "\n"
+                },
+                "visible": true,
+                "danger": true
+            })
+        );
+        let back: CounterBadgeVM = serde_json::from_value(v).expect("读回");
+        assert_eq!(&back, find(&b, C::Fatigue, MINE).expect("疲劳"));
+    }
+
+    /* ───────────── 输入装配 ───────────── */
+
+    /// 从本帧快照取：我方牌库读 `deck.totalRemaining`（没有卡组按 99），对手读 `opp.deckCount`，职业各取本侧。
+    #[test]
+    fn from_state_reads_the_frame_fields() {
+        let settings = BadgeSettings::default();
+        let mut state = AppState {
+            game: GameVM {
+                in_game: true,
+                game_type: Some("GT_RANKED".to_string()),
+                my_class: Some("PALADIN".to_string()),
+                ..GameVM::default()
+            },
+            opp: OppVM {
+                klass: Some("ROGUE".to_string()),
+                deck_count: 12,
+                ..OppVM::default()
+            },
+            ..AppState::default()
+        };
+        let input = BadgeInput::from_state(&state, &settings);
+        assert!(input.counters.is_none());
+        assert!(input.in_game);
+        assert_eq!(input.game_type, Some("GT_RANKED"));
+        assert_eq!(input.my_class, Some("PALADIN"));
+        assert_eq!(input.opp_class, Some("ROGUE"));
+        assert_eq!(input.my_deck_left, None);
+        assert_eq!(input.opp_deck_left, 12);
+        state.deck = Some(DeckVM {
+            total_remaining: 4,
+            ..DeckVM::default()
+        });
+        state.counters = Some(CountersVM::default());
+        let input = BadgeInput::from_state(&state, &settings);
+        assert_eq!(input.my_deck_left, Some(4));
+        assert!(input.counters.is_some());
+    }
+
+    /// 设置 JSON → 三项：缺键 / 类型不符按 false；`counterModes` 逐项覆盖、未知值不覆盖、非对象按全 auto。
+    #[test]
+    fn badge_settings_from_settings_json() {
+        let s = BadgeSettings::from_settings_json(&serde_json::json!({
+            "showCounters": true,
+            "clickThroughLocked": "yes",
+            "counterModes": { "fatigue": { "mine": "never", "opp": "bogus" } }
+        }));
+        assert!(s.show_counters);
+        assert!(!s.click_through_locked, "类型不符按 false");
+        assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
+        assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
+        assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
+        assert_eq!(s.counter_modes.len(), 60);
+
+        let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
+        assert!(!empty.show_counters);
+        assert!(!empty.click_through_locked);
+        assert_eq!(empty.counter_modes, default_counter_modes());
+    }
+}

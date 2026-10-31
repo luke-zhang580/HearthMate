@@ -1,0 +1,11 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"beingPlayed":false,"cardId":"CS2_029","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"HAND","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":1,"2":0},"type":"counts"}
+{"beingPlayed":false,"cardId":"CS2_029","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
+{"deck":{"1":0,"2":1},"hand":{"1":0,"2":0},"type":"counts"}
+{"cardId":"CS2_030","controller":2,"entityId":50,"premium":0,"type":"reveal","zone":"DECK"}
+{"cardId":"CS2_031","controller":1,"entityId":40,"premium":0,"type":"reveal","zone":"PLAY"}

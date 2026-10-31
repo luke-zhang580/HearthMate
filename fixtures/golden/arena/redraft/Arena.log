@@ -1,0 +1,8 @@
+D 12:34:56.0000000 DraftManager.OnBegin()
+D 12:34:56.0000000 DraftManager.OnHeroChosen(): hero=whatever Hero Card = HERO_05
+D 12:34:56.0000000 Client chooses: 奥术飞弹 (EX1_277)
+D 12:34:56.0000000 DraftManager.OnChoicesAndContents()
+D 12:34:56.0000000 Draft deck contains card EX1_277
+D 12:34:56.0000000 SetDraftMode - REDRAFTING
+D 12:34:56.0000000 DraftManager.OnRedraftBegin()
+D 12:34:56.0000000 Client chooses: 火球术 (CS2_029)

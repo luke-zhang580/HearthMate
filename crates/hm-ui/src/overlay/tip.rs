@@ -1,0 +1,705 @@
+//! 悬浮层自绘 tooltip `#hm-tip`（TS `ui/tip.ts`，悬浮层 `overlay.ts` 的 `installTips` / `hideTip` 与
+//! `overlayFrame.ts` 的 `showTipAtPoint` 引用的就是它；FINAL-SPEC v1.1 §6.10 / §8）。
+//!
+//! 一处文档级委托接管 `[data-tip] / [data-tip-kv] / [data-tip-legend] / [data-tip-title]` 三种模板
+//! （文本 / 键值表 / 图例列表）：350 ms 延迟、贴锚点上方居中、越界翻到下方并夹进视口；hover 期间摘掉原生
+//! `title`（移开装回）；`data-tip-overflow` 只在内容真被截断时出、`data-tip-when-iconic` 只在按钮文案被裁掉
+//! 时出；滚动 / 失焦 / Esc 立即收起。回退开关 `hm.tip.legacy = "true"` 时不接管。
+//!
+//! 与主窗共用 [`crate::tip_observer`]：悬停期间改写提示时，新 title 收进暂存，自绘提示按新属性重绘；
+//! 移开前先收完尚未投递的标题改写，再恢复当前值。悬浮层不做主窗的 `dialog:modal` 判定；
+//! 锚点整个被带键 `<For>` 挪位 / 摘掉时没有属性记录，另由重涂轮 [`follow_anchor`] 跟随或收起。
+//!
+//! 共用部件（`CardRow`）认锚点、改原生 `title` 走的是 `crate::app::is_tip_anchor` / `set_native_title`：[`install_tips`]
+//! 经 `crate::app::set_tip_host` 把本模块的锚点与 [`set_native_title`] 登记过去（fix14-prereq，合并报告 merge-r13-into-r14
+//! 风险点 5）。此前悬浮层里的 `CardRow` 读的是主窗委托的锚点（悬浮层里恒为空）：悬停中行提示变空时 R13-X3 的「DOM 现值相同
+//! 不写」短路照样生效（现值已被摘成 `None`），暂存的旧 `title` 移开时被 [`hide_tip`] 装回；悬停中改成新值时则直接写上属性，
+//! 系统气泡与自绘 tip 同时出现。
+//!
+//! 锁定穿透下 webview 收不到 mouseover，按住 Alt 时 w4-frame 在 mousemove 上调 [`show_tip_at_point`]
+//! 按坐标立即唤出（不等 350 ms）。
+//!
+//! 计数徽章也统一走 `#hm-tip`，悬停时暂存原生 `title`，避免重复提示；`#card-pop` 的文字模式仅供工具条图例使用。
+
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
+
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+
+use crate::bridge;
+use crate::tip_observer::{title_to_restore, TipObserver};
+
+/// 悬停出 tip 的延迟（TS `SHOW_DELAY_MS`）。
+const SHOW_DELAY_MS: u64 = 350;
+/// 视口边距（TS `EDGE`）。
+const EDGE: f64 = 8.0;
+/// 锚点选择器（TS `tipTarget` 的 `closest(…)`）。
+const TIP_SELECTOR: &str = "[data-tip], [data-tip-kv], [data-tip-legend], [data-tip-title]";
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+
+/* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
+
+/// 安全解析 `data-tip-kv` / `data-tip-legend`（TS `pairs`）：坏 JSON 当没写；只收长度 ≥ 2 的数组项，取前两项转字符串。
+fn tip_pairs(raw: Option<&str>) -> Vec<(String, String)> {
+    let Some(raw) = raw.filter(|r| !r.is_empty()) else {
+        return Vec::new();
+    };
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let text = |v: &serde_json::Value| match v {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    items
+        .iter()
+        .filter_map(|item| match item {
+            serde_json::Value::Array(pair) if pair.len() >= 2 => {
+                Some((text(&pair[0]), text(&pair[1])))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// tip 落位（TS `place`）：锚点上方居中，左右夹进视口；上方放不下翻到下方，再夹进视口。
+/// `anchor` = (left, top, width, height)，`tip` = (width, height)，`viewport` = (width, height)。
+/// 结果已取整（TS `Math.round`；夹过之后恒 ≥ [`EDGE`]，正数上 `f64::round` 与它同值）。
+fn place_tip(anchor: (f64, f64, f64, f64), tip: (f64, f64), viewport: (f64, f64)) -> (f64, f64) {
+    let (a_left, a_top, a_w, a_h) = anchor;
+    let (t_w, t_h) = tip;
+    let (v_w, v_h) = viewport;
+    let left = (a_left + a_w / 2.0 - t_w / 2.0)
+        .min(v_w - t_w - EDGE)
+        .max(EDGE);
+    let mut top = a_top - t_h - 8.0;
+    if top < EDGE {
+        top = a_top + a_h + 8.0;
+    }
+    let top = top.min(v_h - t_h - EDGE).max(EDGE);
+    (left.round(), top.round())
+}
+
+/// 已取整的像素值 → `"<n>px"`（整数格式化，不链接 Rust 浮点 `Display`，体积规约 W-7）。
+fn int_px(v: f64) -> String {
+    // 取整后的有限值；越界 / NaN 时 `as` 饱和成 0 或边界值，与 CSSOM 拒收非法值的结果一样无害
+    format!("{}px", v as i64)
+}
+
+/// `data-tip-overflow` 的判定（[`hidden_unless_truncated`]）：挂了该属性且内容没溢出（`scrollWidth <= clientWidth`）时
+/// 不出自绘 tip；没挂属性的锚点不受影响。
+fn truncation_hides(overflow_attr: bool, scroll_width: i32, client_width: i32) -> bool {
+    overflow_attr && scroll_width <= client_width
+}
+
+/// 共用部件改原生 `title` 的一笔怎么落（[`set_native_title`]）。
+#[derive(Debug, PartialEq, Eq)]
+enum TitleWrite<'a> {
+    /// 元素正是当前锚点：新值只进暂存（`None` = 提示变空、清空暂存），属性保持摘掉——不叠系统气泡
+    Stash(Option<&'a str>),
+    /// 其余元素：照常写（`Some`）/ 删（`None`）属性
+    Attr(Option<&'a str>),
+}
+
+fn title_write(on_anchor: bool, title: Option<&str>) -> TitleWrite<'_> {
+    if on_anchor {
+        TitleWrite::Stash(title)
+    } else {
+        TitleWrite::Attr(title)
+    }
+}
+
+/* ───────────────────────── 会话状态 ───────────────────────── */
+
+thread_local! {
+    /// 当前锚点（悬停 / 聚焦中、计时中或已显示）
+    static ANCHOR: RefCell<Option<web_sys::Element>> = const { RefCell::new(None) };
+    /// hover 期间摘下的原生 `title`
+    static STASHED_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// 350 ms 出 tip 的计时
+    static TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
+    /// 委托已装（[`install_tips`] 幂等）
+    static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    /// 上次落位时锚点的矩形 `[x, y, w, h]`（`None` = tip 没显示）：重涂轮据此判断锚点挪没挪（[`follow_anchor`]）
+    static PLACED_AT: Cell<Option<[f64; 4]>> = const { Cell::new(None) };
+}
+
+fn document() -> Option<web_sys::Document> {
+    web_sys::window().and_then(|w| w.document())
+}
+
+fn tip_el() -> Option<web_sys::HtmlElement> {
+    document()?
+        .get_element_by_id("hm-tip")?
+        .dyn_into::<web_sys::HtmlElement>()
+        .ok()
+}
+
+/// 回退开关（TS `legacy`）：`hm.tip.legacy = "true"` 时完全不接管，退回原生 `title`。
+fn legacy() -> bool {
+    bridge::storage_get("hm.tip.legacy").as_deref() == Some("true")
+}
+
+fn is_same(a: &web_sys::Element, b: &web_sys::Element) -> bool {
+    let b: &web_sys::Node = b.as_ref();
+    a.is_same_node(Some(b))
+}
+
+fn is_anchor(el: &web_sys::Element) -> bool {
+    ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| is_same(a, el)))
+}
+
+/// 收起 tip（TS `hideTip`）：断开锚点观察、清计时、装回原生 `title`、`#hm-tip` 去 `.show` 并 `hidden`。
+/// 锁定翻转 / 点锁定角标 / Alt 窥视退出 / 收起浮层时由别的模块调用。
+pub(crate) fn hide_tip() {
+    unwatch_anchor();
+    PLACED_AT.set(None);
+    if let Some(handle) = TIMER.take() {
+        handle.clear();
+    }
+    let anchor = ANCHOR.with_borrow_mut(Option::take);
+    let stashed = STASHED_TITLE.with_borrow_mut(Option::take);
+    if let Some(anchor) = anchor {
+        if let Some(title) = title_to_restore(stashed, anchor.has_attribute("title")) {
+            let _restored = anchor.set_attribute("title", &title);
+        }
+    }
+    if let Some(el) = tip_el() {
+        let _removed = el.class_list().remove_1("show");
+        el.set_hidden(true);
+    }
+}
+
+fn new_el(doc: &web_sys::Document, tag: &str, class: &str) -> Option<web_sys::Element> {
+    let el = doc.create_element(tag).ok()?;
+    if !class.is_empty() {
+        el.set_class_name(class);
+    }
+    Some(el)
+}
+
+/// tip 里的小图标（TS `svgIcon(name, 'ic sm')`）。
+fn small_icon(doc: &web_sys::Document, name: &str) -> Option<web_sys::Element> {
+    let svg = doc.create_element_ns(Some(SVG_NS), "svg").ok()?;
+    svg.set_attribute("class", "ic sm").ok()?;
+    svg.set_attribute("aria-hidden", "true").ok()?;
+    let use_el = doc.create_element_ns(Some(SVG_NS), "use").ok()?;
+    use_el.set_attribute("href", &format!("#{name}")).ok()?;
+    svg.append_child(&use_el).ok()?;
+    Some(svg)
+}
+
+fn append_text(
+    doc: &web_sys::Document,
+    parent: &web_sys::Element,
+    tag: &str,
+    class: &str,
+    text: &str,
+) {
+    if let Some(node) = new_el(doc, tag, class) {
+        node.set_text_content(Some(text));
+        let _appended = parent.append_child(&node);
+    }
+}
+
+/// 按三模板渲染内容（TS `render`）；返回是否真的有东西可显示。
+fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::Element) -> bool {
+    let Some(doc) = document() else {
+        return false;
+    };
+    el.set_text_content(None);
+    let title = target
+        .get_attribute("data-tip-title")
+        .filter(|t| !t.is_empty());
+    if let Some(title) = &title {
+        append_text(&doc, el, "div", "tip-title", title);
+    }
+    let kv = tip_pairs(target.get_attribute("data-tip-kv").as_deref());
+    if !kv.is_empty() {
+        if let Some(tbl) = new_el(&doc, "div", "kv-tbl") {
+            for (k, v) in &kv {
+                append_text(&doc, &tbl, "span", "key", k);
+                append_text(&doc, &tbl, "span", "val", v);
+            }
+            let _appended = el.append_child(&tbl);
+        }
+        return true;
+    }
+    let legend = tip_pairs(target.get_attribute("data-tip-legend").as_deref());
+    if !legend.is_empty() {
+        for (icon, text) in &legend {
+            if let Some(row) = new_el(&doc, "div", "legend-row") {
+                if let Some(svg) = small_icon(&doc, icon) {
+                    let _appended = row.append_child(&svg);
+                }
+                append_text(&doc, &row, "span", "", text);
+                let _appended = el.append_child(&row);
+            }
+        }
+        return true;
+    }
+    if let Some(text) = target.get_attribute("data-tip").filter(|t| !t.is_empty()) {
+        append_text(&doc, el, "div", "", &text);
+        return true;
+    }
+    title.is_some()
+}
+
+fn viewport() -> (f64, f64) {
+    let Some(win) = web_sys::window() else {
+        return (0.0, 0.0);
+    };
+    let read = |v: Result<JsValue, JsValue>| v.ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+    (read(win.inner_width()), read(win.inner_height()))
+}
+
+/// 锚点此刻的视口矩形 `[x, y, w, h]`。
+fn rect_of(target: &web_sys::Element) -> [f64; 4] {
+    let r = target.get_bounding_client_rect();
+    [r.x(), r.y(), r.width(), r.height()]
+}
+
+/// 贴着锚点定位（TS `place`：先临时显形量自身尺寸；left / top 走 CSSOM，CSP 安全）。记下锚点矩形（[`follow_anchor`]）。
+fn place(el: &web_sys::HtmlElement, target: &web_sys::Element) {
+    let at = rect_of(target);
+    PLACED_AT.set(Some(at));
+    let style = el.style();
+    let _l = style.set_property("left", "0px");
+    let _t = style.set_property("top", "0px");
+    let _shown = el.class_list().add_1("show");
+    let b = el.get_bounding_client_rect();
+    let (left, top) = place_tip(
+        (at[0], at[1], at[2], at[3]),
+        (b.width(), b.height()),
+        viewport(),
+    );
+    let _l = style.set_property("left", &int_px(left));
+    let _t = style.set_property("top", &int_px(top));
+}
+
+/// `data-tip-overflow`：内容没被截断时不出 tip（TS `hiddenUnlessTruncated`，D2-28）。
+fn hidden_unless_truncated(target: &web_sys::Element) -> bool {
+    truncation_hides(
+        target.has_attribute("data-tip-overflow"),
+        target.scroll_width(),
+        target.client_width(),
+    )
+}
+
+/// `data-tip-when-iconic`：按钮文案（直接子 span）可见时不出 tip（TS `hiddenWhileLabelShown`，IR2-E-11）。
+fn hidden_while_label_shown(target: &web_sys::Element) -> bool {
+    if !target.has_attribute("data-tip-when-iconic") {
+        return false;
+    }
+    target
+        .query_selector(":scope > span")
+        .ok()
+        .flatten()
+        .is_some_and(|label| label.get_bounding_client_rect().width() > 1.0)
+}
+
+/// hover 期间摘掉原生 title（TS `stashNativeTitle`；[`hide_tip`] 装回去）。
+fn stash_native_title(target: &web_sys::Element) {
+    if let Some(native) = target.get_attribute("title") {
+        STASHED_TITLE.with_borrow_mut(|s| *s = Some(native));
+        let _removed = target.remove_attribute("title");
+    }
+}
+
+/// 共用部件改原生 `title` 的入口：主窗 `app::delegates::set_native_title` 的悬浮层版，[`install_tips`] 经
+/// `crate::app::set_tip_host` 登记（见模块头）。元素正是当前锚点（计时中或 tip 已显示）时新值只进暂存、属性保持摘掉——
+/// 不叠系统气泡；提示变空即清空暂存，移开时 [`hide_tip`] 不再装回 hover 前的旧值。其余照常写 / 删属性。
+fn set_native_title(el: &web_sys::Element, title: Option<&str>) {
+    let _written = match title_write(is_anchor(el), title) {
+        TitleWrite::Stash(t) => {
+            STASHED_TITLE.with_borrow_mut(|s| *s = t.map(str::to_owned));
+            el.remove_attribute("title")
+        }
+        TitleWrite::Attr(Some(t)) => el.set_attribute("title", t),
+        TitleWrite::Attr(None) => el.remove_attribute("title"),
+    };
+}
+
+/// TS `showFor`。
+fn show_for(target: &web_sys::Element) {
+    let Some(el) = tip_el() else {
+        return;
+    };
+    if hidden_unless_truncated(target) || hidden_while_label_shown(target) {
+        // 不出自绘 tip，也不让原生 title 在 ~1 s 后顶上来当替补
+        stash_native_title(target);
+        watch_anchor(target);
+        return;
+    }
+    el.set_hidden(false);
+    if !render_tip(&el, target) {
+        el.set_hidden(true);
+        return;
+    }
+    place(&el, target);
+    stash_native_title(target);
+    watch_anchor(target);
+}
+
+/// 事件目标 → tip 锚点（TS `tipTarget`：`node instanceof Element` 才找，`closest` 含自身）。
+/// 锚点按 `Element` 处理，SVG 图标与 HTML 元素一样是合法锚点（主窗 R9-X3 的教训）。
+fn tip_target(node: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
+    let el = node?.dyn_into::<web_sys::Element>().ok()?;
+    el.closest(TIP_SELECTOR).ok().flatten()
+}
+
+/// TS `onOver`（mouseover / focusin，捕获阶段）。
+fn on_over(ev: web_sys::Event) {
+    let Some(target) = tip_target(ev.target()) else {
+        return;
+    };
+    if is_anchor(&target) {
+        return;
+    }
+    hide_tip();
+    ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
+    stash_native_title(&target);
+    watch_anchor(&target);
+    let armed = crate::timers::timeout(
+        move || {
+            TIMER.set(None);
+            show_for(&target);
+        },
+        Duration::from_millis(SHOW_DELAY_MS),
+    );
+    match armed {
+        Ok(handle) => TIMER.set(Some(handle)),
+        Err(err) => leptos::logging::warn!("[hm-ui] overlay tip 计时失败：{err:?}"),
+    }
+}
+
+/// TS `onOut`（mouseout / focusout，捕获阶段）：`relatedTarget` 仍在锚点里不算离开。
+fn on_out(ev: web_sys::Event) {
+    // MouseEvent / FocusEvent 都有 relatedTarget：经 Reflect 取，两种事件一份处理
+    let ev_js: &JsValue = ev.as_ref();
+    let related = js_sys::Reflect::get(ev_js, &JsValue::from_str("relatedTarget"))
+        .ok()
+        .and_then(|r| r.dyn_into::<web_sys::Node>().ok());
+    if let Some(related) = related {
+        let inside = ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| a.contains(Some(&related))));
+        if inside {
+            return;
+        }
+    }
+    hide_tip();
+}
+
+/// Esc 收起（TS `installTips` 里的 keydown）。
+fn on_keydown(ev: web_sys::Event) {
+    let is_escape = ev
+        .dyn_ref::<web_sys::KeyboardEvent>()
+        .is_some_and(|k| k.key() == "Escape");
+    if is_escape {
+        hide_tip();
+    }
+}
+
+fn add_listener(
+    target: &web_sys::EventTarget,
+    event: &str,
+    capture: bool,
+    handler: fn(web_sys::Event),
+) {
+    let cb = Closure::<dyn FnMut(JsValue)>::new(move |ev: JsValue| {
+        handler(ev.unchecked_into::<web_sys::Event>());
+    });
+    let res = target.add_event_listener_with_callback_and_bool(
+        event,
+        cb.as_ref().unchecked_ref(),
+        capture,
+    );
+    match res {
+        // 委托伴随窗口整个生命周期，回调交给 JS GC
+        Ok(()) => cb.forget(),
+        Err(err) => leptos::logging::warn!("[hm-ui] overlay 绑定 {event} 失败：{err:?}"),
+    }
+}
+
+/// 装全局 tooltip 委托（TS `installTips`）。幂等：重复调用只绑一次；回退开关开着时不接管。
+/// 焦点也触发（键盘用户拿得到同一份说明），滚动 / 失焦 / Esc 立即收起。
+pub(crate) fn install_tips() {
+    if INSTALLED.get() || legacy() {
+        return;
+    }
+    let (Some(win), Some(doc)) = (web_sys::window(), document()) else {
+        return;
+    };
+    INSTALLED.set(true);
+    // 共用部件（CardRow）认锚点 / 改原生 title 走本窗口这份（回退开关开着时不登记：原生 title 照常直写）
+    crate::app::set_tip_host(crate::app::TipHost {
+        is_anchor,
+        set_title: set_native_title,
+    });
+    let doc_target: &web_sys::EventTarget = doc.as_ref();
+    let win_target: &web_sys::EventTarget = win.as_ref();
+    add_listener(doc_target, "mouseover", true, on_over);
+    add_listener(doc_target, "mouseout", true, on_out);
+    add_listener(doc_target, "focusin", true, on_over);
+    add_listener(doc_target, "focusout", true, on_out);
+    add_listener(doc_target, "scroll", true, |_| hide_tip());
+    add_listener(win_target, "blur", false, |_| hide_tip());
+    add_listener(doc_target, "keydown", false, on_keydown);
+}
+
+/// 按坐标命中并**立即**显示（TS `showTipAtPoint`，无 350 ms 延迟）：锁定穿透时 webview 收不到 mouseover，
+/// w4-frame 在 mousemove 上判「按住了 Alt」再调这里。返回命中并显示；未命中顺手收起当前 tip。
+pub(crate) fn show_tip_at_point(x: f64, y: f64) -> bool {
+    if legacy() {
+        return false;
+    }
+    let hit = document().and_then(|d| d.element_from_point(x as f32, y as f32));
+    let Some(target) = tip_target(hit.map(Into::into)) else {
+        hide_tip();
+        return false;
+    };
+    if is_anchor(&target) {
+        return true;
+    }
+    hide_tip();
+    ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
+    show_for(&target);
+    true
+}
+
+/* ───────────────────────── 锚点属性原位改写（审计 C-46，r15 收口） ───────────────────────── */
+
+thread_local! {
+    static ANCHOR_OBSERVER: RefCell<TipObserver> = const { RefCell::new(TipObserver::new()) };
+}
+
+/// 观察器和标题暂存规则与主窗共用，重绘 / 跟随仍由本窗口处理。
+fn watch_anchor(target: &web_sys::Element) {
+    ANCHOR_OBSERVER.with_borrow_mut(|o| o.watch(target, on_anchor_mutations));
+}
+
+/// 先收下尚未投递的标题改写，再断开观察；同一任务内清空提示并移开也不会装回旧值。
+fn unwatch_anchor() {
+    let anchor = ANCHOR.with_borrow(Clone::clone);
+    if let Some(stash) = ANCHOR_OBSERVER.with_borrow(|o| o.finish(anchor.as_ref())) {
+        STASHED_TITLE.with_borrow_mut(|s| *s = stash);
+    }
+}
+
+/// 当前锚点的提示属性被面板原位改写了（TS 整建换节点，悬停中的旧锚点随之脱离文档；hm-ui 原位 patch）：新 `title`
+/// 收进暂存并从节点上摘掉（不叠系统气泡，移开时 [`hide_tip`] 装回的是新值），已显示的 tip 按新属性重绘、没东西可显示
+/// 就收起；计时中的到点由 [`show_for`] 读新属性。一处委托收住所有面板（随从池名字 / 图钉、今日战棋行、商店 / 部落
+/// chip、金币胶囊、血线、英雄行……），面板不必逐处知会。
+fn on_anchor_mutations(records: &JsValue) {
+    let Some(anchor) = ANCHOR.with_borrow(Clone::clone) else {
+        return;
+    };
+    if let Some(stash) = ANCHOR_OBSERVER.with_borrow(|o| o.title_change(records, &anchor)) {
+        STASHED_TITLE.with_borrow_mut(|s| *s = stash);
+    }
+    let Some(tip) = tip_el() else {
+        return;
+    };
+    if tip.hidden() {
+        return;
+    }
+    if render_tip(&tip, &anchor) {
+        place(&tip, &anchor);
+    } else {
+        hide_tip();
+    }
+}
+
+/* ───────────────────────── 锚点挪位 / 脱离（NEW-r15a-ovl-perf-2-03） ───────────────────────── */
+
+/// 重涂轮里 tip 怎么跟锚点。
+#[derive(Debug, PartialEq)]
+enum Follow {
+    Stay,
+    /// 锚点挪了位：按新矩形重新落位（内容不变——锚点是同一个节点，属性改写另由观察器管）
+    Place,
+    /// 锚点已摘出文档（行没了）或不再渲染（面板被热键收起，矩形全 0）：收起（脱离时含计时中的）
+    Hide,
+}
+
+/// 纯函数：`connected` = 锚点还在文档里；`placed` = 上次落位时锚点的矩形（`None` = 没显示：计时中 / 截断判定没出）；
+/// `now` 取锚点此刻的矩形，只在显示中才调（不白强制布局）。
+fn follow(connected: bool, placed: Option<[f64; 4]>, now: impl FnOnce() -> [f64; 4]) -> Follow {
+    if !connected {
+        return Follow::Hide;
+    }
+    let Some(at) = placed else {
+        return Follow::Stay;
+    };
+    let now = now();
+    if now[2] <= 0.0 && now[3] <= 0.0 {
+        Follow::Hide
+    } else if now != at {
+        Follow::Place
+    } else {
+        Follow::Stay
+    }
+}
+
+/// 重涂轮（宿主帧 / 本地增删行之后的 rAF，`mod.rs` 的 `run_repaint`）核对 tip 锚点。属性观察器（C-46）只看锚点属性：
+/// 带键 `<For>` 把悬停行整个挪位（打出前面一张，行跟着身份上移）时没有属性记录，tip 停在旧位置，要等鼠标再动；行被
+/// 摘掉时 tip 也一直挂着。这里搭重涂轮的便车（不另挂观察器、不轮询）：挪了位就按新矩形重落位，脱离文档就收起。
+/// 选「跟随」不选「挪位即收起」：探测代价相同（tip 显示中每轮多读一次锚点矩形，没显示不读），跟随不打断正在看的提示。
+pub(super) fn follow_anchor() {
+    let Some(anchor) = ANCHOR.with_borrow(Clone::clone) else {
+        return;
+    };
+    match follow(anchor.is_connected(), PLACED_AT.get(), || rect_of(&anchor)) {
+        Follow::Stay => {}
+        Follow::Hide => hide_tip(),
+        Follow::Place => {
+            if let Some(el) = tip_el() {
+                place(&el, &anchor);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NEW-r15a-ovl-perf-2-03：悬停行被带键 `<For>` 挪位时 tip 跟到新位置，没挪不重排；行被摘掉时收起（计时中的
+    /// 一并收）；没显示 / 已脱离都不读锚点矩形。
+    #[test]
+    fn tip_follows_a_moved_anchor_and_hides_a_detached_one() {
+        let row = [10.0, 200.0, 180.0, 24.0];
+        let moved_up = [10.0, 176.0, 180.0, 24.0];
+        let reads = Cell::new(0_u32);
+        let at = |r: [f64; 4]| {
+            reads.set(reads.get() + 1);
+            r
+        };
+        assert_eq!(follow(true, Some(row), || at(row)), Follow::Stay, "没挪");
+        assert_eq!(
+            follow(true, Some(row), || at(moved_up)),
+            Follow::Place,
+            "打出前面一张：行上移一格"
+        );
+        assert_eq!(
+            follow(true, Some(row), || at([10.0, 200.0, 200.0, 24.0])),
+            Follow::Place,
+            "变宽也重排"
+        );
+        assert_eq!(
+            follow(true, Some(row), || at([0.0; 4])),
+            Follow::Hide,
+            "面板被热键收起（display:none）：不贴到左上角"
+        );
+        assert_eq!(reads.get(), 4);
+        assert_eq!(follow(true, None, || at(moved_up)), Follow::Stay, "没显示");
+        assert_eq!(follow(false, Some(row), || at(row)), Follow::Hide, "行没了");
+        assert_eq!(
+            follow(false, None, || at(row)),
+            Follow::Hide,
+            "计时中行没了：连计时一起收"
+        );
+        assert_eq!(reads.get(), 4, "没显示 / 已脱离不读布局");
+    }
+
+    #[test]
+    fn tip_pairs_accepts_pairs_and_ignores_garbage() {
+        assert_eq!(
+            tip_pairs(Some(
+                r#"[["样本量","1,204 局"],["来源","云端"],["x"],[3,4]]"#
+            )),
+            vec![
+                ("样本量".to_owned(), "1,204 局".to_owned()),
+                ("来源".to_owned(), "云端".to_owned()),
+                ("3".to_owned(), "4".to_owned()),
+            ]
+        );
+        assert!(tip_pairs(Some("not json")).is_empty());
+        assert!(tip_pairs(Some(r#"{"a":1}"#)).is_empty());
+        assert!(tip_pairs(Some("")).is_empty());
+        assert!(tip_pairs(None).is_empty());
+    }
+
+    #[test]
+    fn tip_sits_above_anchor_centered() {
+        // 锚点 (100,200) 40×20，tip 60×30，视口 1000×800
+        assert_eq!(
+            place_tip((100.0, 200.0, 40.0, 20.0), (60.0, 30.0), (1000.0, 800.0)),
+            (90.0, 162.0)
+        );
+    }
+
+    #[test]
+    fn tip_flips_below_when_no_room_above() {
+        assert_eq!(
+            place_tip((100.0, 10.0, 40.0, 20.0), (60.0, 30.0), (1000.0, 800.0)),
+            (90.0, 38.0)
+        );
+    }
+
+    #[test]
+    fn tip_is_clamped_into_viewport() {
+        let (left, _) = place_tip((990.0, 400.0, 10.0, 10.0), (60.0, 30.0), (1000.0, 800.0));
+        assert_eq!(left, 932.0);
+        let (left, _) = place_tip((0.0, 400.0, 4.0, 10.0), (60.0, 30.0), (1000.0, 800.0));
+        assert_eq!(left, 8.0);
+        let (_, top) = place_tip((100.0, 5.0, 40.0, 790.0), (60.0, 30.0), (1000.0, 800.0));
+        assert_eq!(top, 762.0);
+    }
+
+    #[test]
+    fn int_px_writes_whole_pixels() {
+        assert_eq!(int_px(90.0), "90px");
+        assert_eq!(int_px(8.0), "8px");
+    }
+
+    /// fix14-prereq（merge-r13-into-r14 风险点 5，R13-X3 在悬浮层的同类）：共用部件改原生 `title` 时，元素正是当前锚点
+    /// 就只进暂存（提示变空即清空暂存，移开时 [`hide_tip`] 不再装回 hover 前的旧值）；其余元素照常写 / 删属性。
+    #[test]
+    fn native_title_writes_on_the_anchor_only_restash() {
+        assert_eq!(title_write(true, Some("新")), TitleWrite::Stash(Some("新")));
+        assert_eq!(
+            title_write(true, None),
+            TitleWrite::Stash(None),
+            "变空即清空暂存"
+        );
+        assert_eq!(title_write(false, Some("新")), TitleWrite::Attr(Some("新")));
+        assert_eq!(title_write(false, None), TitleWrite::Attr(None));
+    }
+
+    /// 锚点选择器与 TS `tipTarget` 逐字相同（四个属性，顺序无关）。
+    #[test]
+    fn tip_selector_lists_the_four_anchor_attributes() {
+        for attr in [
+            "data-tip",
+            "data-tip-kv",
+            "data-tip-legend",
+            "data-tip-title",
+        ] {
+            assert!(TIP_SELECTOR.contains(&format!("[{attr}]")), "{attr}");
+        }
+        assert_eq!(TIP_SELECTOR.matches('[').count(), 4);
+    }
+
+    /// cardRowTipDom「卡名 tip：没截断不出，截断了才出完整卡名」（r15-test-ledger G27）的两处判定：
+    /// `data-tip-overflow` 只在内容真被截断时放行；移开时暂存的原生 `title` 只在锚点此刻没有 `title` 时装回。
+    /// 量宽与悬停是 DOM 行为，长名 / 短名两行的实测交 D2 探针（ts-test-ledger.md §3.3）。
+    #[test]
+    fn name_tip_only_when_truncated_and_title_is_restored() {
+        assert!(truncation_hides(true, 80, 80), "没截断：不出");
+        assert!(truncation_hides(true, 40, 80));
+        assert!(!truncation_hides(true, 81, 80), "截断了：出完整卡名");
+        assert!(
+            !truncation_hides(false, 40, 80),
+            "没挂 data-tip-overflow 的锚点不受影响"
+        );
+        let s = |v: &str| Some(v.to_owned());
+        assert_eq!(title_to_restore(s("旧名"), false), s("旧名"));
+        assert_eq!(
+            title_to_restore(s("旧名"), true),
+            None,
+            "hover 期间已被写上新 title：不拿旧值盖回"
+        );
+        assert_eq!(title_to_restore(None, false), None);
+    }
+}

@@ -1,7 +1,7 @@
 {
   "version": 3,
-  "patch": "36.6",
-  "_comment": "2026-09（圣甲虫年，逃离紫罗兰监狱 36.4.2–36.6 环境，标注补丁 36.6）标准环境原型库。数据来源：Firestone 公开统计 legend-diamond / last-patch 切片 top 32（npm run refresh-archetypes 于 2026-09-19 抓取），coreCards 全部经 HearthstoneJSON latest 校验存在，同职业各原型的核心卡互不相交。维护方法：1) 随天梯环境增删 archetypes 条目，cloudId 填 Firestone 原型 id 便于下次对账；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（用 HearthstoneJSON 核对），宁缺毋滥，勿编造，经典系列（EX1/CS1/CS2/NEW1）不入核心；4) minMatches 为命中阈值；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
+  "patch": "37.0",
+  "_comment": "2026-10-30（圣甲虫年，黑暗帝国的统治，标注补丁 37.0）标准环境原型库。数据来源：Firestone 公开统计 standard / legend-diamond / last-patch，源更新时间 2026-10-30T08:59:58Z；热门前 24 个原型的脱敏公开证据保存在 fixtures/cloud/archetypes-37.0-overview.json。保留 28 个历史原型，新增 12 个当前体系，同核变体通过 cloudIds 合并；核心卡经 HearthstoneJSON build 255790 校验存在，且与云端原型核心相符，同职业归一化核心互不相交。权重 2 只用于注释指出的体系信号，不新增单卡判定。旧原型注释中的 36.6 样本量是历史维护依据，不代表当前胜率。维护时应核对核心卡、负信号、中文名和 cloudId/cloudName，禁止只提高 patch 消除过期提示。Firestone 数据未获授权、仅供个人使用。",
   "_comment_v3": "v3 格式（向后兼容 v2）：coreCards 条目可为纯字符串（权重默认 1）或 { id, weight }。权重语义：1=普通签名卡；2=明确招牌卡（原型名片级）；3=独占决定性信号（如任务卡）——只有 weight≥3 的卡允许单卡判定，minMatches:1 但全为默认权重的原型不再单卡命中（防误标）。可选 excludeCards：对手打出其中任意一张即强降权本原型（用于任务卡 / 海盗龙包这类构筑互斥信号；只降权不否决，防随机生成卡误杀）。权重与负信号标注宁少勿滥：只标 _comment 里点得出名字的招牌卡，拿不准的保持默认。",
   "archetypes": [
     {
@@ -12,6 +12,7 @@
         "en": "Attack Druid"
       },
       "cloudId": 42204,
+      "cloudName": "attack-druid",
       "_comment": "36.6 环境头号强权（云端 legend-diamond 31.8 万局、胜率 58%）：费伍德树人+污染厨房/小蜘蛛铺场配加速光环与波涛形塑跳费；权重：费伍德树人（CATA_131）与污染厨房（JAIL_200）为体系招牌 ×2。azshara-druid（cloudId 41306，5 千局）核心与本原型几乎重合，不单列。",
       "coreCards": [
         {
@@ -28,7 +29,10 @@
         "TIME_702",
         "END_011"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_852"
+      ]
     },
     {
       "id": "hunter-companion-2609",
@@ -38,6 +42,7 @@
         "en": "Companion Hunter"
       },
       "cloudId": 42095,
+      "cloudName": "companion-hunter",
       "_comment": "驯服宠物+灵语猎手+迁徙的雷象的野兽伙伴体系（云端 3.9 千局，猎人唯一进入 top 32 的原型）；权重：驯服宠物（MEND_300）为体系招牌 ×2；负信号：打出《食物链》任务（TLC_830）者按任务猎归类",
       "coreCards": [
         {
@@ -62,6 +67,7 @@
         "zh": "任务猎",
         "en": "Quest Hunter"
       },
+      "cloudName": "",
       "_comment": "失落之城任务《食物链》为唯一信号，见到即判定；权重 3 = 独占决定性信号，允许单卡判定。36.6 环境未进云端 top 32，保留作任务卡兜底",
       "coreCards": [
         {
@@ -79,6 +85,7 @@
         "en": "Quest Mage"
       },
       "cloudId": 741,
+      "cloudName": "quest-mage",
       "_comment": "失落之城任务《禁忌序列》为唯一信号（云端 9.5 千局）；权重 3 = 独占决定性信号，允许单卡判定",
       "coreCards": [
         {
@@ -96,6 +103,7 @@
         "en": "Leyline Mage"
       },
       "cloudId": 42096,
+      "cloudName": "leyline-mage",
       "_comment": "大地的裂变魔网包：魔力行者+魔网枢纽+湍流之针+秘魔刃豹（云端 4.8 万局）；权重：魔力行者（MEND_501）为包核心 ×2；激寒急流/初始之火与烧脸法共用，不入核心；负信号：打出《禁忌序列》任务（TLC_460）者按任务法归类",
       "coreCards": [
         {
@@ -121,6 +129,7 @@
         "en": "Burn Mage"
       },
       "cloudId": 733,
+      "cloudName": "burn-mage",
       "_comment": "奥术涌流+奥术弹幕+时光扭曲先知的直伤流（云端 1.7 万局）；权重：奥术涌流（CATA_489）为体系招牌 ×2；激寒急流/冬泉雏龙与地脉法、任务法共用，不入核心；负信号同地脉法",
       "coreCards": [
         {
@@ -145,6 +154,7 @@
         "en": "Quest Priest"
       },
       "cloudId": 815,
+      "cloudName": "quest-priest",
       "_comment": "失落之城任务《达致平衡》为唯一信号（云端 22 万局，牧师第一选择）；权重 3 = 独占决定性信号，允许单卡判定",
       "coreCards": [
         {
@@ -162,6 +172,7 @@
         "en": "Thief Priest"
       },
       "cloudId": 898,
+      "cloudName": "thief-priest",
       "_comment": "夺魂者阿扎丽娜+无拘之魂/心灵扫荡者的偷牌包，配月翼信使与月亮井（云端 9.4 万局）；权重：夺魂者阿扎丽娜（JAIL_430）为原型名片 ×2；纠缠宿命归控制牧；负信号：打出《达致平衡》任务（TLC_817）者按任务牧归类",
       "coreCards": [
         {
@@ -176,7 +187,8 @@
       ],
       "minMatches": 2,
       "excludeCards": [
-        "TLC_817"
+        "TLC_817",
+        "BE_013"
       ]
     },
     {
@@ -187,6 +199,7 @@
         "en": "Control Priest"
       },
       "cloudId": 665,
+      "cloudName": "control-priest",
       "_comment": "麦迪文的胜利+净化祭司+纠缠宿命+噬灵疫病的解场续航流（云端 8.1 万局）；权重：麦迪文的胜利（CATA_308）为原型名片 ×2；预言师三个牧师原型共用，不入核心；负信号：打出《达致平衡》任务（TLC_817）者按任务牧归类",
       "coreCards": [
         {
@@ -200,7 +213,9 @@
       ],
       "minMatches": 2,
       "excludeCards": [
-        "TLC_817"
+        "TLC_817",
+        "BE_013",
+        "DINO_410"
       ]
     },
     {
@@ -211,6 +226,7 @@
         "en": "Two-Bit Rogue"
       },
       "cloudId": 42165,
+      "cloudName": "two-bit-rogue",
       "_comment": "云端称 Two-Bit Rogue（5.4 千局）：大量 2 费卡喂玉莲帮捣蛋鬼与青玉守卫；权重：两张 payoff（JAIL_470、JAIL_474）×2；异教地图/暮光祭礼/玉莲帮荷官与其它贼原型共用，不入核心",
       "coreCards": [
         {
@@ -233,7 +249,12 @@
         "en": "Harold Rogue"
       },
       "cloudId": 41851,
-      "_comment": "暮光祭礼+癫狂的追随者+暮光主母/古神的眼线的古神包（云端 harold-rogue 4.0 万局），含带军情七处补给官/杀手与间谍女郎的潜行变体 sneaky-harold-rogue（cloudId 42505，11.3 万局）；权重：暮光祭礼（CATA_785）为体系招牌 ×2",
+      "cloudName": "harold-rogue",
+      "cloudIds": [
+        41851,
+        42505
+      ],
+      "_comment": "暮光祭礼+癫狂的追随者+暮光主母/古神的眼线的古神包（云端 harold-rogue 4.2 万局），含带军情七处补给官/杀手与间谍女郎的潜行变体 sneaky-harold-rogue（cloudId 42505，11.8 万局）；权重：暮光祭礼（CATA_785）为体系招牌 ×2",
       "coreCards": [
         {
           "id": "CATA_785",
@@ -246,7 +267,10 @@
         "CAP_000",
         "CORE_BT_701"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "CAP_004"
+      ]
     },
     {
       "id": "rogue-blackpaw-2609",
@@ -256,6 +280,7 @@
         "en": "Ayaya Rogue"
       },
       "cloudId": 42200,
+      "cloudName": "ayaya-rogue",
       "_comment": "黑掌的链镖+致命贿赂+迦罗娜的奋战，配异教地图与玉莲帮荷官（云端 3.2 万局）；权重：黑掌的链镖（JAIL_503）为原型名片 ×2",
       "coreCards": [
         {
@@ -267,7 +292,10 @@
         "TLC_515",
         "JAIL_720"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "CAP_004"
+      ]
     },
     {
       "id": "shaman-zee-2608",
@@ -277,6 +305,7 @@
         "en": "Zee Shaman"
       },
       "cloudId": 42162,
+      "cloudName": "zee-shaman",
       "_comment": "Mug'Zee 随从阵：女巫的学徒+火羽精灵+神圣布蛋者+被破解的安保机器人（云端 2.8 万局、胜率 57%）；权重：Mug'Zee（JAIL_800）为原型名片 ×2；天空之墙哨兵与哈罗德萨共用，不入核心",
       "coreCards": [
         {
@@ -289,7 +318,10 @@
         "JAIL_457",
         "CORE_WC_042"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_013"
+      ]
     },
     {
       "id": "shaman-mug-2608",
@@ -299,6 +331,7 @@
         "en": "Mug Shaman"
       },
       "cloudId": 42161,
+      "cloudName": "mug-shaman",
       "_comment": "法术爆发流：熔炼黄金+寒霜冰爆+风暴怒火+雷霆动地+炽焰祈咒（云端 1.6 万局）；权重：熔炼黄金（JAIL_801）为体系招牌 ×2；静电震击与哈罗德萨共用，不入核心",
       "coreCards": [
         {
@@ -320,6 +353,7 @@
         "en": "Harold Shaman"
       },
       "cloudId": 41853,
+      "cloudName": "harold-shaman",
       "_comment": "穆拉丁的奋战+始源监督者+能量仪式+天空之墙哨兵的中速构筑（云端 2.0 万局）；权重：穆拉丁的奋战（CATA_568）为原型区分点 ×2",
       "coreCards": [
         {
@@ -330,7 +364,10 @@
         "CATA_561",
         "CATA_565"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_013"
+      ]
     },
     {
       "id": "paladin-pure-2609",
@@ -340,6 +377,7 @@
         "en": "Pure Paladin"
       },
       "cloudId": 637,
+      "cloudName": "pure-paladin",
       "_comment": "警戒哨卫+正义保护者+飞龙机动+时间流具象/时序光环的纯职业构筑（云端 1.9 万局、胜率 56%），取代 36.2 的光环骑/快攻骑两条；权重：警戒哨卫（JAIL_035）为原型名片 ×2",
       "coreCards": [
         {
@@ -363,6 +401,7 @@
         "en": "Dragon Warrior"
       },
       "cloudId": 984,
+      "cloudName": "dragon-warrior",
       "_comment": "乘风浮龙+黑暗的龙骑士+先觉蜿变幼龙+载蛋雏龙/龙巢守护者的龙包（云端 20 万局、胜率 60%）；权重：乘风浮龙（TLC_600）为原型名片 ×2；影焰晕染/烈火炙烤全体战士共用，不入核心；负信号：打出钩手拖曳/火炮长者按龙海盗战归类",
       "coreCards": [
         {
@@ -388,6 +427,7 @@
         "en": "Dragon Pirate Warrior"
       },
       "cloudId": 42506,
+      "cloudName": "dragon-pirate-warrior",
       "_comment": "龙包之上加钩手拖曳+火炮长的海盗包（云端 6.9 万局、胜率 60%）；只用两张海盗 payoff 识别，龙牌归龙战；权重：两张 payoff ×2；负信号：打出眺望陆地/炸药工程师（纯海盗配套）者按海盗战归类",
       "coreCards": [
         {
@@ -413,6 +453,7 @@
         "en": "Pirate Warrior"
       },
       "cloudId": 750,
+      "cloudName": "pirate-warrior",
       "_comment": "眺望陆地+手持火炮+炸药工程师+喷发火山的纯海盗快攻（云端 5.1 万局、胜率 59%）；钩手拖曳/火炮长与龙海盗战共用，不入核心；权重：眺望陆地（CAP_102）×2；负信号：打出乘风浮龙/黑暗的龙骑士者按龙海盗战归类",
       "coreCards": [
         {
@@ -437,6 +478,7 @@
         "en": "Quest Warrior"
       },
       "cloudId": 756,
+      "cloudName": "quest-warrior",
       "_comment": "云端 quest-warrior（6.7 千局）：为了荣耀！+远祖之斧+永时困苦+放出鳄鱼+屠灭；任务卡本体未进携带榜前八，暂以配套卡识别，权重全部默认",
       "coreCards": [
         "TIME_715",
@@ -455,6 +497,7 @@
         "en": "Harold Warrior"
       },
       "cloudId": 41856,
+      "cloudName": "harold-warrior",
       "_comment": "灾变战斧+灼烧掠夺者+奥卓克希昂/灭世者死亡之翼的大后期构筑（云端 5.7 千局）；权重：灾变战斧（CATA_580）为原型名片 ×2",
       "coreCards": [
         {
@@ -476,7 +519,14 @@
         "en": "Rafaam Warlock"
       },
       "cloudId": 41148,
-      "_comment": "秘密监控+笼中颅骨+孤守晶塔+诅咒之链/暗誓信徒的术士主干，覆盖云端 xl-rafaamlock（11.3 万局）、harold-warlock（cloudId 41865，9.0 万局）、demon-warlock（666）、drake-warlock（42547）四条同核变体，取代 36.2 的先驱术；权重：秘密监控（JAIL_514）与笼中颅骨（JAIL_513）双招牌 ×2",
+      "cloudName": "xl-rafaamlock",
+      "cloudIds": [
+        41148,
+        41865,
+        666,
+        42547
+      ],
+      "_comment": "秘密监控+笼中颅骨+孤守晶塔+诅咒之链/暗誓信徒的术士主干，覆盖云端 xl-rafaamlock（12.8 万局）、harold-warlock（cloudId 41865，10.6 万局）、demon-warlock（666）、drake-warlock（42547）四条同核变体，取代 36.2 的先驱术；权重：秘密监控（JAIL_514）与笼中颅骨（JAIL_513）双招牌 ×2",
       "coreCards": [
         {
           "id": "JAIL_514",
@@ -493,7 +543,11 @@
         "JAIL_399",
         "JAIL_510"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_013",
+        "BE_086"
+      ]
     },
     {
       "id": "warlock-divergence-2609",
@@ -503,6 +557,7 @@
         "en": "Divergence Warlock"
       },
       "cloudId": 41151,
+      "cloudName": "divergence-warlock",
       "_comment": "裂解术+暗影轮射+超光子弹幕的法术控制流，配腐心树妖与咒怨之墓（云端 2.3 万局）；权重：裂解术（TIME_030）为原型名片 ×2；地狱烈焰/吸取灵魂为经典卡，不入核心",
       "coreCards": [
         {
@@ -514,7 +569,11 @@
         "EDR_485",
         "TLC_451"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_013",
+        "BE_086"
+      ]
     },
     {
       "id": "dk-corpse-2608",
@@ -524,6 +583,7 @@
         "en": "Unholy Death Knight"
       },
       "cloudId": 3658,
+      "cloudName": "unholy-dk",
       "_comment": "墓地之力+塔兰吉的奋战+累叠食尸鬼+鱼人木乃伊的尸体铺场体系（云端 unholy-dk 2.0 万局、胜率 58%）；权重：墓地之力（RLK_707）为体系招牌 ×2；残骸大炮/重生的翼手龙三个 DK 原型共用，不入核心",
       "coreCards": [
         {
@@ -546,6 +606,7 @@
         "en": "Egg Death Knight"
       },
       "cloudId": 40968,
+      "cloudName": "buu-egg-dk",
       "_comment": "锯骨巨魔+病变虫群+愤怒残魂+饮血术+安魂仪典（云端 buu-egg-dk 2.0 万局）；权重：锯骨巨魔（JAIL_444）为原型名片 ×2；克赫洛斯之卵已不在携带榜前八，移出核心",
       "coreCards": [
         {
@@ -557,7 +618,10 @@
         "JAIL_441",
         "DINO_417"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_571"
+      ]
     },
     {
       "id": "dk-harold-2609",
@@ -567,6 +631,7 @@
         "en": "Harold Death Knight"
       },
       "cloudId": 41854,
+      "cloudName": "bbu-harold-dk",
       "_comment": "着魔的技师+试验演示+悼念成真+感染吐息的复活/亡语流（云端 bbu-harold-dk 3.1 万局）；权重：着魔的技师（CATA_780）为原型名片 ×2",
       "coreCards": [
         {
@@ -578,7 +643,10 @@
         "EDR_814",
         "RLK_708"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_287"
+      ]
     },
     {
       "id": "dh-void-2608",
@@ -588,6 +656,7 @@
         "en": "Void Demon Hunter"
       },
       "cloudId": 42166,
+      "cloudName": "void-soul-dh",
       "_comment": "虚空灵魂+虚空冲击+星尘之镰+邪恶的虚鳞纳迦体系（云端 4.0 万局、胜率 56%）；权重：虚空灵魂（JAIL_732）为体系招牌 ×2；伊利达雷研习/虫害侵扰与献祭瞎共用，不入核心",
       "coreCards": [
         {
@@ -600,7 +669,10 @@
         "CATA_528",
         "EDR_840"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_013"
+      ]
     },
     {
       "id": "dh-raza-2609",
@@ -610,6 +682,7 @@
         "en": "Raza Demon Hunter"
       },
       "cloudId": 42470,
+      "cloudName": "raza-dh",
       "_comment": "灵魂献祭+永存蟑螂+艾瑞达欺诈者+布洛克斯加的奋战/王室图书管理员（云端 raza-dh 2.9 万局）；权重：灵魂献祭（JAIL_EVENT_101）为原型名片 ×2",
       "coreCards": [
         {
@@ -621,6 +694,348 @@
         "CATA_526",
         "CORE_SW_066",
         "JAIL_206"
+      ],
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_013"
+      ]
+    },
+    {
+      "id": "priest-egg-2610",
+      "klass": "PRIEST",
+      "name": {
+        "zh": "蛋牧",
+        "en": "Egg Priest"
+      },
+      "cloudId": 40955,
+      "cloudName": "egg-priest",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 162698 局。幽魂不散与凯洛斯的蛋为区分信号；灵质处决、麦迪文的胜利等控制共用牌不占用核心。",
+      "coreCards": [
+        {
+          "id": "CAP_801",
+          "weight": 2
+        },
+        {
+          "id": "DINO_410",
+          "weight": 2
+        },
+        "DINO_411",
+        "JAIL_913",
+        "JAIL_940",
+        "TLC_816"
+      ],
+      "minMatches": 2
+    },
+    {
+      "id": "warlock-zoo-2610",
+      "klass": "WARLOCK",
+      "name": {
+        "zh": "动物园术",
+        "en": "Zoo Warlock"
+      },
+      "cloudId": 41695,
+      "cloudName": "zoolock",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 152828 局。污亵、漂浮教程、喉魔异教徒的铺场体系；召唤仪式与克苏恩仪式为慢速术共用牌，不作区分信号。",
+      "coreCards": [
+        {
+          "id": "BE_086",
+          "weight": 2
+        },
+        {
+          "id": "BE_094",
+          "weight": 2
+        },
+        {
+          "id": "BE_729",
+          "weight": 2
+        },
+        "TIME_025",
+        "TIME_026",
+        "TIME_029"
+      ],
+      "minMatches": 2,
+      "excludeCards": [
+        "BE_013"
+      ]
+    },
+    {
+      "id": "dh-cthun-2610",
+      "klass": "DEMONHUNTER",
+      "name": {
+        "zh": "克苏恩瞎",
+        "en": "C'Thun Demon Hunter"
+      },
+      "cloudId": 42609,
+      "cloudName": "cthun-dh",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 170895 局。合并普通与虚空克苏恩变体；克苏恩及其子嗣、触须刺鞭为体系信号，海洋咒符等虚空瞎共用牌不作核心。",
+      "coreCards": [
+        {
+          "id": "BE_013",
+          "weight": 2
+        },
+        {
+          "id": "BE_014",
+          "weight": 2
+        },
+        "BE_204",
+        {
+          "id": "BE_771",
+          "weight": 2
+        },
+        "BE_566"
+      ],
+      "minMatches": 2,
+      "cloudIds": [
+        42711
+      ]
+    },
+    {
+      "id": "dk-handbuff-2610",
+      "klass": "DEATHKNIGHT",
+      "name": {
+        "zh": "污手DK（含恩佐斯）",
+        "en": "Handbuff Death Knight"
+      },
+      "cloudId": 1820,
+      "cloudName": "bfu-handbuff-dk",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 205421 局。合并同核的恩佐斯变体；不稳定的原型机与血肉塑造为区分信号，锯骨巨魔与蛋包留给旧蛋DK。",
+      "coreCards": [
+        {
+          "id": "BE_207",
+          "weight": 2
+        },
+        {
+          "id": "BE_571",
+          "weight": 2
+        },
+        "CATA_161",
+        "CATA_464",
+        "CATA_469"
+      ],
+      "minMatches": 2,
+      "cloudIds": [
+        42713
+      ]
+    },
+    {
+      "id": "dk-blood-2610",
+      "klass": "DEATHKNIGHT",
+      "name": {
+        "zh": "鲜血DK（含哈罗德）",
+        "en": "Blood Death Knight"
+      },
+      "cloudId": 3011,
+      "cloudName": "blood-dk",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 100415 局。合并同核的三血哈罗德变体；鲜血邪魔与戈霍恩为当前血系信号，技师与试验演示留给旧技师DK。",
+      "coreCards": [
+        {
+          "id": "BE_283",
+          "weight": 2
+        },
+        {
+          "id": "BE_287",
+          "weight": 2
+        },
+        "BE_285",
+        "BE_298",
+        "CORE_RLK_066"
+      ],
+      "minMatches": 2,
+      "cloudIds": [
+        41863
+      ]
+    },
+    {
+      "id": "shaman-cthun-2610",
+      "klass": "SHAMAN",
+      "name": {
+        "zh": "克苏恩萨",
+        "en": "C'Thun Shaman"
+      },
+      "cloudId": 42630,
+      "cloudName": "zee-cthun-shaman",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 83690 局。克苏恩、子嗣与附眼战槌为区分信号；穆格·兹伊、火羽精灵等旧泽萨共用核心保留原归属。",
+      "coreCards": [
+        {
+          "id": "BE_013",
+          "weight": 2
+        },
+        {
+          "id": "BE_014",
+          "weight": 2
+        },
+        "BE_204",
+        {
+          "id": "BE_349",
+          "weight": 2
+        },
+        "BE_870",
+        "BE_207"
+      ],
+      "minMatches": 2
+    },
+    {
+      "id": "warlock-cthun-2610",
+      "klass": "WARLOCK",
+      "name": {
+        "zh": "克苏恩术（含哈罗德）",
+        "en": "C'Thun Warlock"
+      },
+      "cloudId": 4809,
+      "cloudName": "cthun-warlock",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 54636 局。合并普通与哈罗德克苏恩变体；克苏恩与充盈仪式作区分信号，颅骨与毁灭等控制术共用牌不占用核心。",
+      "coreCards": [
+        {
+          "id": "BE_013",
+          "weight": 2
+        },
+        {
+          "id": "BE_014",
+          "weight": 2
+        },
+        "BE_204",
+        {
+          "id": "BE_005",
+          "weight": 2
+        },
+        "CAP_405"
+      ],
+      "minMatches": 2,
+      "cloudIds": [
+        42712
+      ]
+    },
+    {
+      "id": "rogue-mill-2610",
+      "klass": "ROGUE",
+      "name": {
+        "zh": "爆牌贼",
+        "en": "Mill Rogue"
+      },
+      "cloudId": 2689,
+      "cloudName": "mill-rogue",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 23282 局。伪装的特工、奖品商贩与拟态为体系信号；玉莲帮荷官与异教地图留给链镖贼。",
+      "coreCards": [
+        {
+          "id": "CAP_004",
+          "weight": 2
+        },
+        {
+          "id": "CORE_DMF_067",
+          "weight": 2
+        },
+        "EDR_522",
+        "EDR_523",
+        "BE_861"
+      ],
+      "minMatches": 2
+    },
+    {
+      "id": "druid-deathrattle-2610",
+      "klass": "DRUID",
+      "name": {
+        "zh": "恩佐斯亡语德",
+        "en": "N'Zoth Deathrattle Druid"
+      },
+      "cloudId": 1904,
+      "cloudName": "deathrattle-druid",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 28989 局。合并亡语德与阿穆纳伊恩佐斯德同核变体；不使用攻击德的跳费、光环和树人核心作识别依据。",
+      "coreCards": [
+        {
+          "id": "BE_017",
+          "weight": 2
+        },
+        {
+          "id": "BE_852",
+          "weight": 2
+        },
+        "BE_861",
+        "CORE_RLK_657",
+        "DINO_421",
+        "BE_802"
+      ],
+      "minMatches": 2,
+      "cloudIds": [
+        42634
+      ]
+    },
+    {
+      "id": "paladin-holy-2610",
+      "klass": "PALADIN",
+      "name": {
+        "zh": "神圣骑",
+        "en": "Holy Paladin"
+      },
+      "cloudId": 2448,
+      "cloudName": "holy-paladin",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 14345 局。阿米图特与誓缚光环为区分信号；时间流具象、时序光环留给纯正骑。",
+      "coreCards": [
+        {
+          "id": "BE_143",
+          "weight": 2
+        },
+        {
+          "id": "BE_146",
+          "weight": 2
+        },
+        "BE_153",
+        "BE_154",
+        "BE_183"
+      ],
+      "minMatches": 2
+    },
+    {
+      "id": "priest-cthun-2610",
+      "klass": "PRIEST",
+      "name": {
+        "zh": "克苏恩牧",
+        "en": "C'Thun Priest"
+      },
+      "cloudId": 4798,
+      "cloudName": "cthun-priest",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 12635 局。克苏恩、子嗣与黑暗执事为体系信号；预言师、纠缠宿命等牧师通用牌不作核心。",
+      "coreCards": [
+        {
+          "id": "BE_013",
+          "weight": 2
+        },
+        {
+          "id": "BE_014",
+          "weight": 2
+        },
+        {
+          "id": "BE_012",
+          "weight": 2
+        },
+        "BE_204",
+        "BE_220",
+        "BE_223"
+      ],
+      "minMatches": 2
+    },
+    {
+      "id": "mage-summoner-2610",
+      "klass": "MAGE",
+      "name": {
+        "zh": "召唤法",
+        "en": "Summoner Mage"
+      },
+      "cloudId": 42628,
+      "cloudName": "summoner-mage",
+      "_comment": "37.0 环境，2026-10-30 Firestone standard / legend-diamond / last-patch，合计 11599 局。星圣的召唤与融冰而出为区分信号；全部核心来自当前云端原型和 build 255790 卡库。",
+      "coreCards": [
+        {
+          "id": "BE_252",
+          "weight": 2
+        },
+        {
+          "id": "BE_257",
+          "weight": 2
+        },
+        "BE_201",
+        "BE_251",
+        "BE_258",
+        "BE_270"
       ],
       "minMatches": 2
     }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recheck-log-config"
+description = "Enables the recheck_log_config command without any pre-configured scope."
+commands.allow = ["recheck_log_config"]
+
+[[permission]]
+identifier = "deny-recheck-log-config"
+description = "Denies the recheck_log_config command without any pre-configured scope."
+commands.deny = ["recheck_log_config"]

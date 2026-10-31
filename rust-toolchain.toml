@@ -1,0 +1,6 @@
+# 全员钉同一个具体 stable 版本（CI 与本机一致，EN-10）：写 `channel = "stable"` 时
+# clippy 新 lint 随上游发布进来，配合 `-D warnings` 会无代码变更变红。
+# 升级时改这一行即可：rust.yml 从本文件读版本号，Swatinem/rust-cache 的缓存键自带 rustc 版本。
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]

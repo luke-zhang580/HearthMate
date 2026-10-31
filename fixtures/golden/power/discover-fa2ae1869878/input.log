@@ -1,0 +1,16 @@
+D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() - id=7 Player=Me TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() -   Source=[entityName=Tracking id=50 zone=PLAY zonePos=0 cardId=DS1_184 player=1]
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() -   Entities[0]=[entityName=Fireball id=51 zone=SETASIDE zonePos=0 cardId=CS2_029 player=1]
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() - id=8 Player=Me TaskList=2 ChoiceType=GENERAL CountMin=1 CountMax=1
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() -   Source=[entityName=Tracking id=50 zone=PLAY zonePos=0 cardId=DS1_184 player=1]
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() -   Entities[0]=[entityName=Fireball id=51 zone=SETASIDE zonePos=0 cardId=CS2_029 player=1]
+D 10:00:00.0000000 GameState.DebugPrintEntitiesChosen() - id=7 Player=Me EntitiesCount=1
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() -   Entities[1]=[entityName=Frostbolt id=52 zone=SETASIDE zonePos=0 cardId=CS2_024 player=1]
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() -   Entities[2]=[entityName=Arcane Intellect id=53 zone=SETASIDE zonePos=0 cardId=CS2_023 player=1]
+D 10:00:00.0000000 GameState.DebugPrintEntitiesChosen() - id=8 Player=Me EntitiesCount=1

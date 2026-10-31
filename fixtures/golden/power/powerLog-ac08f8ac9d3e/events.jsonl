@@ -1,0 +1,9 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"buildNumber":244584,"type":"gameMeta"}
+{"buildNumber":244584,"gameType":"GT_RANKED","type":"gameMeta"}
+{"buildNumber":244584,"formatType":"FT_STANDARD","gameType":"GT_RANKED","type":"gameMeta"}
+{"buildNumber":244584,"formatType":"FT_STANDARD","gameType":"GT_RANKED","scenarioId":2,"type":"gameMeta"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"name":"Rival#456","playerId":2,"type":"playerName"}
+{"localResolved":true,"logTime":"10:00:00.0000000","myName":"Me#123","oppName":"Rival#456","result":"WON","turns":0,"type":"gameOver"}

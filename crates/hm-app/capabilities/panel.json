@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel",
+  "description": "独立面板窗口（双屏，label 前缀 panel-；对应 archive/electron-ts:src/main/ipcSchema.ts 的 IpcRole='extra'）。与悬浮层同一最小面（core 只放行 event.listen / unlisten，EN-08）。",
+  "windows": ["panel-*"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-state",
+    "allow-renderer-ready",
+    "allow-set-setting",
+    "allow-import-deck",
+    "allow-deck-lib-list",
+    "allow-deck-lib-next",
+    "allow-get-card-details",
+    "allow-toggle-secret",
+    "allow-focus-main",
+    "allow-overlay-hint-shown",
+    "allow-overlay-notify",
+    "allow-renderer-log",
+    "allow-subscribe-state-stream",
+    "allow-state-stream-ack",
+    "allow-bg-pin"
+  ]
+}

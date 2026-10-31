@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analyze-deck"
+description = "Enables the analyze_deck command without any pre-configured scope."
+commands.allow = ["analyze_deck"]
+
+[[permission]]
+identifier = "deny-analyze-deck"
+description = "Denies the analyze_deck command without any pre-configured scope."
+commands.deny = ["analyze_deck"]

@@ -1,0 +1,8 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"beingPlayed":false,"cardId":"HERO_08","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":10,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"heroCardId":"HERO_08","playerId":1,"type":"hero"}
+{"gameType":"GT_ARENA","type":"gameMeta"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"cards":[{"cardId":"VAN_CS2_029","entityId":51}],"choiceId":3,"playerId":1,"sourceCardId":"DS1_184","sourceEntityId":50,"type":"discover"}

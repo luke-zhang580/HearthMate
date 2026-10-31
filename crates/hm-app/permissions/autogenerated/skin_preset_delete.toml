@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skin-preset-delete"
+description = "Enables the skin_preset_delete command without any pre-configured scope."
+commands.allow = ["skin_preset_delete"]
+
+[[permission]]
+identifier = "deny-skin-preset-delete"
+description = "Denies the skin_preset_delete command without any pre-configured scope."
+commands.deny = ["skin_preset_delete"]

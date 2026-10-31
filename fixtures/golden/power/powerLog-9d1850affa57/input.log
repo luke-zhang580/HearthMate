@@ -1,0 +1,15 @@
+D 21:05:00.1234567 GameState.DebugPrintPower() - CREATE_GAME
+D 21:05:00.1234567 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 21:05:00.1234567 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 21:05:00.1234567 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 21:05:00.1234567 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 21:05:00.1234567 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+D 21:05:00.1234567 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintGame() - BuildNumber=244584
+D 10:00:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 10:00:00.0000000 GameState.DebugPrintGame() - FormatType=FT_STANDARD
+D 10:00:00.0000000 GameState.DebugPrintGame() - ScenarioID=2
+D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Me#123
+D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER
+D 21:17:42.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON 
+D 21:17:42.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE

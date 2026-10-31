@@ -16,6 +16,31 @@
 /* ---------------------------------------------------------------------
    F 段 · 主窗组件（§5 / §8）
    --------------------------------------------------------------------- */
+.match-table-controls {
+  margin-block: 12px;
+  align-items: start;
+}
+.match-columns {
+  padding: 6px 0;
+}
+.match-columns summary {
+  cursor: pointer;
+}
+.match-columns > .filter-bar {
+  padding-top: 8px;
+}
+.chart-data-table {
+  max-height: 360px;
+  overflow: auto;
+  margin-top: 12px;
+}
+.chart-data-table caption {
+  text-align: start;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.chart-data-table td { white-space: nowrap; }
+
 /* ---- 外壳 ---- */
 #app {
   display: flex;
@@ -35,14 +60,16 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
+  height: 36px;
   padding: 0 8px;
-  margin-bottom: 8px;
-  font: 600 13px/1 var(--hm-font);
+  margin-bottom: 10px;
+  font: 700 var(--hm-fs-13)/1 var(--hm-font);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 .logo-gem {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--hm-radius-sm);
   display: inline-flex;
   align-items: center;
@@ -50,6 +77,7 @@
   background: var(--hm-accent-soft);
   border: 1px solid var(--hm-accent-line);
   color: var(--hm-accent);
+  flex: none;
 }
 .logo-gem .ic {
   width: 14px;
@@ -58,14 +86,14 @@
 .nav-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 34px;
+  gap: 9px;
+  height: 36px;
   padding: 0 12px;
-  border-radius: var(--hm-radius-sm);
+  border-radius: var(--hm-radius-md);
   border: 0;
   background: transparent;
   color: var(--hm-text-2);
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   cursor: pointer;
   width: 100%;
   text-align: left;
@@ -82,8 +110,10 @@
 }
 .nav-btn[aria-current='page'],
 .nav-btn.active {
-  background: var(--hm-surface-active);
-  color: var(--hm-text);
+  background: var(--hm-accent-soft);
+  color: var(--hm-accent-text);
+  font-weight: 600;
+  box-shadow: none;
 }
 .nav-btn[aria-current='page'] .ic,
 .nav-btn.active .ic {
@@ -97,7 +127,7 @@
   gap: 6px;
   padding: 0 10px;
   border-radius: var(--hm-radius-pill);
-  font: 500 11px/1 var(--hm-font);
+  font: 500 var(--hm-fs-11)/1 var(--hm-font);
   background: var(--st-soft, var(--hm-surface-1));
   color: var(--st-text, var(--hm-text-2));
   border: 1px solid var(--st-line, var(--hm-line));
@@ -105,13 +135,13 @@
 }
 .readiness {
   margin: 12px 8px;
-  font: 500 11px/14px var(--hm-font);
+  font: 500 var(--hm-fs-11)/14px var(--hm-font);
   color: var(--hm-text-2);
 }
 .readiness-bar {
   height: 4px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hm-track);
   margin-top: 4px;
   overflow: hidden;
 }
@@ -129,9 +159,65 @@
   padding: 0 8px;
 }
 #version {
-  font: 400 11px/1 var(--hm-font);
+  font: 400 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
+  /* 版本号是「关于」的入口（F2-14）：按钮外观归零，只留文字 */
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+#version:hover {
+  color: var(--hm-text-2);
+  text-decoration: underline;
+}
+/* 「关于」正文（ui/about.ts） */
+.hm-info .about-h {
+  margin: 12px 0 4px;
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
+  color: var(--hm-text);
+}
+.hm-info .about-dir {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font: 400 var(--hm-fs-12)/18px var(--hm-font);
+}
+.hm-info .about-dir .k {
+  color: var(--hm-text-2);
+}
+.hm-info .about-dir .v {
+  overflow-wrap: anywhere;
+  user-select: text;
+  color: var(--hm-text);
+}
+.hm-info .about-sources {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font: 400 var(--hm-fs-12)/18px var(--hm-font);
+  color: var(--hm-text-2);
+}
+.version-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.update-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--hm-info-text);
+  box-shadow: 0 0 0 3px var(--hm-info-soft);
+  cursor: pointer;
+}
+.update-dot:focus-visible {
+  outline: 2px solid var(--hm-accent);
+  outline-offset: 3px;
 }
 #content {
   flex: 1;
@@ -139,12 +225,16 @@
   overflow: auto;
 }
 .tab {
+  --hm-page-head-h: 56px;
+  --hm-tab-gap: 16px;
   max-width: 1240px;
   margin: 0 auto;
   padding: 24px 28px;
-  display: grid;
+  /* 默认收起，`.tab.active`（main.css）才显示成 12 栏 grid；原先这里写 grid、main.css 再写
+     none 覆盖——同一选择器两处各写一份（D1-15） */
+  display: none;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--hm-tab-gap);
 }
 .col-7 {
   grid-column: span 7;
@@ -165,7 +255,7 @@
   position: sticky;
   top: 0;
   z-index: 5;
-  height: 56px;
+  height: var(--hm-page-head-h);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -176,22 +266,39 @@
 }
 .page-head h1 {
   margin: 0;
-  font: 600 20px/26px var(--hm-font);
+  font: 600 var(--hm-fs-20)/26px var(--hm-font);
   letter-spacing: -0.02em;
 }
 .page-tools {
   display: flex;
   gap: 8px;
   align-items: center;
+  min-width: 0;
+}
+/* 勾选项文字不折行（D2-22：820 宽英文「Keep real names」折成三行、勾选框顶出页头） */
+.page-tools .fb-check-row {
+  white-space: nowrap;
+}
+/* IR-E2-04：结果路径（导出 CSV / 分享图）是不可断行的长词，56px 定高、不折行的页头放不下
+   一整条 —— toast 已经报过结果，这里收成单行省略，完整路径进 tooltip。 */
+#matches-io-msg {
+  min-width: 0;
+  overflow: hidden;
+}
+#matches-io-msg span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .section-title {
   margin: 24px 0 8px;
-  font: 600 13px/18px var(--hm-font);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text-2);
 }
 .is-sticky {
   position: sticky;
-  top: 72px;
+  top: calc(var(--hm-page-head-h) + var(--hm-tab-gap));
   align-self: start;
 }
 
@@ -203,15 +310,16 @@ input[type='number'],
 input[type='url'],
 input:not([type]),
 textarea,
-select,
-.input {
+select {
+  /* IR-E2-07：`.input` 已删——全仓没有 class="input" / classList(...'input') 的来源，
+     `'input'` 只是事件名 / 标签名字面量，死类门禁的宽松来源收集把它误判成活的 */
   height: 32px;
   padding: 0 10px;
   border-radius: var(--hm-radius-sm);
   background: var(--hm-surface-3);
   border: 1px solid var(--hm-line);
   color: var(--hm-text);
-  font: 400 13px/1 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1 var(--hm-font);
   width: 240px;
   max-width: 100%;
   outline: none;
@@ -220,12 +328,13 @@ select,
     box-shadow var(--hm-motion-fast) ease;
 }
 textarea {
+  width: 100%;
   height: auto;
   min-height: 72px;
   padding: 8px 10px;
   line-height: 1.45;
   resize: vertical;
-  font-size: 12px;
+  font-size: var(--hm-fs-12);
 }
 input::placeholder,
 textarea::placeholder {
@@ -273,15 +382,16 @@ select {
   background-position: right 8px center;
   background-size: 12px;
 }
+/* IR-E2-05-r1：下拉箭头是非文本 UI 元素（WCAG 1.4.11 ≥3:1）。data URI 里取不到 var()，按底色明暗
+   各给一档：深色 #999 叠输入框 6.3:1 起；浅色 #999 只有 2.1–2.3:1，换成与三级字叠输入框同档的
+   #636366（默认浅色 4.45:1 起，自定义浅底色如 #e8e0d0 最低 3.8:1）。data-base 已按真实底色
+   明暗定（IR-E2-06） */
+html[data-base='light'] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23636366' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E");
+}
 select option {
   background: var(--hm-base-elevated);
   color: var(--hm-text);
-}
-select.seg-like.always {
-  color: var(--hm-accent-text);
-}
-select.seg-like.never {
-  color: var(--hm-text-3);
 }
 .input-wrap {
   position: relative;
@@ -313,7 +423,7 @@ select.seg-like.never {
   display: inline-flex;
   flex-direction: column;
   gap: 2px;
-  font: 500 11px/14px var(--hm-font);
+  font: 500 var(--hm-fs-11)/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 .filter-bar select,
@@ -337,38 +447,7 @@ select.seg-like.never {
   margin: 0;
   cursor: pointer;
 }
-.switch .track {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--hm-radius-pill);
-  background: rgba(120, 120, 128, 0.36);
-  transition: background var(--hm-motion-fast) ease;
-}
-.switch .track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: var(--hm-shadow-1);
-  transition: transform var(--hm-motion-fast) ease;
-}
-.switch input:checked + .track {
-  background: var(--hm-accent);
-}
-.switch input:checked + .track::after {
-  transform: translateX(16px);
-}
-.switch input:disabled + .track {
-  opacity: 0.45;
-}
-.switch input:focus-visible + .track {
-  outline: 2px solid var(--hm-accent);
-  outline-offset: 2px;
-}
+/* 轨道 .switch-knob 的样式在 main.css（IR-E-22：两套等价实现合为一套） */
 
 /* ---- 滑杆 .range-wrap ---- */
 .range-wrap {
@@ -384,11 +463,17 @@ select.seg-like.never {
   padding: 0;
   border: 0;
   border-radius: 2px;
+  /* IR-E2-01：--fill 由 appSettings.bindRangeInput / setRangeIfIdle 按 (value-min)/(max-min)
+     写入，缺省 50% 只在挂载首帧（状态还没落地）短暂生效；未填段改用 --hm-track（UI-09
+     已有的空轨道令牌），浅色主题下不再是几乎看不见的白 alpha */
   background: linear-gradient(
     to right,
     var(--hm-accent) 0 var(--fill, 50%),
-    rgba(255, 255, 255, 0.14) var(--fill, 50%) 100%
+    var(--hm-track) var(--fill, 50%) 100%
   );
+  /* 两段轨道都保留清晰边界，深色自定义强调色也不依赖填色达到 3:1。 */
+  outline: 1px solid var(--hm-control-stroke);
+  outline-offset: 0;
 }
 .range-wrap input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -396,7 +481,10 @@ select.seg-like.never {
   height: 16px;
   border-radius: 50%;
   background: #fff;
-  border: 1px solid var(--hm-line-strong);
+  /* IR-E2-05-r1：thumb 是滑杆的取值指示（WCAG 1.4.11 ≥3:1）。浅色下白 thumb 对未填轨道 1.44、
+     对卡片 1.21，原 --hm-line-strong 描边也只有 1.44；改控件描边（半透明描边叠在 thumb 自己的白底上，
+     对卡片 4.55 / 对未填轨道 3.81:1；深色下白 thumb 本身已 ≥12:1） */
+  border: 1px solid var(--hm-control-stroke);
   box-shadow: var(--hm-shadow-1);
   transition: transform var(--hm-motion-fast) ease;
 }
@@ -404,7 +492,7 @@ select.seg-like.never {
   transform: scale(1.125);
 } /* 16 → 18 */
 .range-wrap input[type='range']:focus-visible {
-  outline: none;
+  outline: 1px solid var(--hm-control-stroke);
 }
 .range-wrap input[type='range']:focus-visible::-webkit-slider-thumb {
   box-shadow:
@@ -417,7 +505,7 @@ select.seg-like.never {
 .range-wrap .val {
   width: 42px;
   text-align: right;
-  font: 400 12px/1 var(--hm-font);
+  font: 400 var(--hm-fs-12)/1 var(--hm-font);
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -437,7 +525,7 @@ select.seg-like.never {
   background: transparent;
   padding: 0 12px;
   border-radius: 4px;
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   color: var(--hm-text-2);
   cursor: pointer;
   transition:
@@ -450,13 +538,19 @@ select.seg-like.never {
   color: var(--hm-text);
   box-shadow: var(--hm-shadow-1);
 }
+/* IR-H2-12：原来是 grid-auto-flow:column 双列，两段说明各自撑满整段自然宽度、从卡片左缘
+   起铺（第一步骤按钮组在最右，两句说明够不到它们正下方）。改右对齐竖排——`.seg`（上方按钮组）
+   本来就贴右缘，这里同样贴右缘、按钮的顺序（普通 / 专家）上下堆两行，读起来仍是「这句对应
+   哪个按钮」，不会再看着像「一整段随便甩在卡片正中」。 */
 .seg-help {
-  display: grid;
-  grid-auto-flow: column;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
   margin-top: 6px;
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
+  text-align: right;
 }
 
 /* ---- 卡片 .card ---- */
@@ -465,12 +559,11 @@ select.seg-like.never {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-lg);
   padding: 16px 18px;
-  box-shadow: none;
+  box-shadow: var(--hm-shadow-1);
 }
-.card > h2,
-.card-title {
+.card > h2 {
   margin: 0 0 12px;
-  font: 600 15px/20px var(--hm-font);
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -478,12 +571,8 @@ select.seg-like.never {
 }
 .card h3 {
   margin: 12px 0 6px;
-  font: 600 13px/18px var(--hm-font);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
   letter-spacing: 0.02em;
-}
-.card .hairline {
-  border-top: 1px solid var(--hm-line);
-  margin: 12px 0;
 }
 .card-tools {
   display: flex;
@@ -494,6 +583,8 @@ select.seg-like.never {
 .card-grid {
   display: grid;
   gap: 16px;
+  /* 行按内容高堆在顶部：栏被同行另一栏拉高时，剩余高度不再平分给各行（空 #arena-list 曾因此被撑高） */
+  align-content: start;
 }
 
 /* ---- 键值行 .kv（状态页 36px）---- */
@@ -516,19 +607,23 @@ select.seg-like.never {
 .kv .k {
   width: 120px;
   flex: none;
-  font: 400 13px/1 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 .kv .k .skel {
   width: 48px;
 } /* applyI18n 前占位，不写默认中文 */
+/* 值槽占位条：宽度原先写在 56 处内联 style 上，CSP 去掉 'unsafe-inline' 后收进这里（D1-19） */
+.kv .v .skel {
+  width: 60px;
+}
 .kv .k:not(:empty) > .skel:not(:only-child) {
   display: none;
 }
 .kv .v {
   flex: 1;
   min-width: 0;
-  font: 400 13px/1.2 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1.2 var(--hm-font);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -550,7 +645,11 @@ select.seg-like.never {
   display: none;
 }
 .st-group {
-  margin-top: 16px;
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-lg);
+  padding: 12px 16px;
+  box-shadow: var(--hm-shadow-1);
 }
 .st-group:not(:has(.kv:not(.hidden))) {
   display: none;
@@ -559,34 +658,92 @@ select.seg-like.never {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 24px 0 8px;
-  font: 600 13px/18px var(--hm-font);
+  margin: 0 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hm-line);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text-2);
 }
 .st-group > h2 .normal {
-  font: 400 11px/1 var(--hm-font);
+  font: 400 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-3);
 }
+/* 健康总览结论条（§5.2 ②）：28px 图标 + 结论文案 + 右侧主动作（最多 3 颗 +「更多」，D2-30 #7）。
+   [FIX] IR2-E-01：一行放不下时，按钮行整体折到第二行（靠右），而不是压缩文案。
+   此前 .lead 是 `flex: 1 1 0`（IR-H-02 r1），换行判断时文案的假想宽度恒为 0，按钮行永远排在第一行，
+   文案只分到「卡片内宽 − 图标 − 按钮行」：820×600 中文只剩 15px（一个「一」字），1000×700 英文
+   98px，多错误态的原因与错误计数在 1920 下也看不全。现在换行判断按文案的真实宽度做（见 .lead）。
+   各项顶端对齐，再用固定偏移对齐到 32px 按钮的中线；文案折成两行时图标对齐首行，不居中到两行中间。 */
 .status-hero {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 16px 18px;
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  box-shadow: var(--hm-shadow-1);
 }
 .status-hero > .ic {
   width: 28px;
   height: 28px;
   flex: none;
+  /* (32 − 28) / 2：与 32px 按钮同一中线 */
+  margin-top: 2px;
   color: var(--st, var(--hm-ok));
 }
 .status-hero .lead {
-  /* flex:1 的 basis 是 0%；中文 min-content 又是单字宽，结论会被挤成竖排。
-     不收缩 + nowrap，按钮去 .btn-row 里折行，文案保持横向。 */
-  flex: 1 0 auto;
-  min-width: min-content;
-  white-space: nowrap;
-  font: 600 15px/20px var(--hm-font);
+  /* 换行判断看假想宽度 = flex-basis（auto 即文案本身宽）夹在 min / max 之间：
+     - 文案 + 按钮行放得下 → 同一行，文案 flex-grow 撑满剩余空间；
+     - 放不下 → 按钮行折到第二行，文案独占第一行（图标之后的整行宽）。
+     max-width = 行宽 − 图标 28 − 间距 12：长文案的假想宽度被夹在这里，永远排得进图标所在的
+     第一行（IR-H-02 r1 担心的「图标留第一行、文案被单独挤到第二行」不会发生）；所以文案的
+     实际宽度下限就是 min(文案本身宽, 行宽 − 40px)，不会被按钮挤成竖排。
+     超长（错误原因含路径 / 技术串）时最多两行、第二行末尾省略；长串可任意断开，不撑出卡片。
+     悬停看全文（app.ts renderStatusHero 的 setTip）。
+     padding-top 6 = (32 − 20) / 2：首行文字与 32px 按钮同一中线。只加在上边——line-clamp 按
+     「内边距盒」裁切，下内边距会露出第三行的上半截。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 40px);
+  padding-top: 6px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
+}
+/* 与文案同一行时文案已撑满剩余空间，margin-left:auto 为 0；折到第二行时靠右（§5.2「右三按钮」），
+   按钮行自身再折行（820 英文）时也靠右排 */
+.status-hero > .btn-row {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+/* 结论条「更多」菜单（D2-30 #7）：主动作之外的按钮由 app.ts 挪进 .menu，保留 .btn 外壳、去掉按钮底色 */
+.hero-more {
+  position: relative;
+}
+.hero-more > summary {
+  list-style: none;
+}
+.hero-more > summary::-webkit-details-marker {
+  display: none;
+}
+.hero-more > .menu {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 4px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hero-more > .menu .btn {
+  width: 100%;
+  justify-content: flex-start;
+  border-color: transparent;
+  background: transparent;
 }
 
 /* ---- 就绪旅程 #onboard-card ---- */
@@ -605,24 +762,26 @@ select.seg-like.never {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--hm-line-strong);
-  font: 600 11px/1 var(--hm-font);
+  font: 600 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
+/* IR-E2-05-r1：白色图标 / 数字压在实底上按文字算（≥4.5:1）；--hm-ok / --hm-err 本身压白字
+   深色只有 2.57 / 4.00:1，改走同色相加深一档的 -fill（tokens.css A 段 / skin.ts 按皮肤派生） */
 #onboard-card .step.done .num {
-  background: var(--hm-ok);
-  border-color: var(--hm-ok);
-  color: #fff;
+  background: var(--hm-ok-fill);
+  border-color: var(--hm-ok-fill);
+  color: var(--hm-text-on-accent);
 }
 #onboard-card .step.err .num {
-  background: var(--hm-err);
-  border-color: var(--hm-err);
-  color: #fff;
+  background: var(--hm-err-fill);
+  border-color: var(--hm-err-fill);
+  color: var(--hm-text-on-accent);
 }
 #onboard-card .step .title {
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
 }
 #onboard-card .step .state {
-  font: 400 12px/1 var(--hm-font);
+  font: 400 var(--hm-fs-12)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 #onboard-card .step .act {
@@ -633,8 +792,32 @@ select.seg-like.never {
   padding: 0 18px;
   display: flex;
   align-items: center;
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   color: var(--hm-text-2);
+}
+/* 外审 U4：卡片底部两行就地开关（内存读取 / 云统计；hm-ui 主窗，TS 回退主窗仍是 #onboard-memory-note）。
+   说明沿用全局 .hint；开关沿用 .switch / .switch-knob */
+#onboard-card .onboard-privacy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+#onboard-card .privacy-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+#onboard-card .privacy-row .txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#onboard-card .privacy-row .title {
+  font: 500 var(--hm-fs-13)/18px var(--hm-font);
+  color: var(--hm-text);
 }
 
 /* ---- toast ---- */
@@ -660,7 +843,7 @@ select.seg-like.never {
   background: var(--hm-base-elevated);
   border: 1px solid var(--hm-line-strong);
   box-shadow: var(--hm-shadow-2);
-  font: 400 13px/18px var(--hm-font);
+  font: 400 var(--hm-fs-13)/18px var(--hm-font);
   color: var(--hm-text);
   animation: hm-toast-in var(--hm-motion-base) ease-out;
 }
@@ -672,12 +855,15 @@ select.seg-like.never {
 .toast .txt {
   flex: 1;
   min-width: 0;
+  /* [FIX] IR-H-03：备份路径这类无空格长串默认不会在 word 内换行，会横向溢出
+     压在 .action（撤销键）下面并越出 toast 右缘；anywhere 允许在任意字符处折行。 */
+  overflow-wrap: anywhere;
 }
 .toast .action {
   background: none;
   border: 0;
   color: var(--hm-accent-text);
-  font: 500 13px/1 var(--hm-font);
+  font: 500 var(--hm-fs-13)/1 var(--hm-font);
   cursor: pointer;
   padding: 0;
 }
@@ -686,10 +872,14 @@ select.seg-like.never {
 }
 
 /* ---- modal / dialog ---- */
-dialog.hm-modal,
-.dialog {
+/* [FIX] IR-H-01：main.css 的 `* {margin:0}` 覆盖了 UA 的 `dialog:modal{margin:auto}`，
+   所有主窗对话框（关于 / 清除确认 / 恢复说明 / 预设命名 / 删卡组）都贴在视口左上角、
+   盖住侧栏。`dialog.hm-modal` 比 `*` 更具体，这里显式声明 margin:auto 找回原生居中，
+   不用去动全局清零规则。 */
+dialog.hm-modal {
   width: 420px;
   max-width: calc(100vw - 32px);
+  margin: auto;
   padding: 20px 20px 16px;
   border-radius: var(--hm-radius-lg);
   background: var(--hm-base-elevated);
@@ -700,39 +890,168 @@ dialog.hm-modal,
 dialog.hm-modal::backdrop {
   background: rgba(0, 0, 0, 0.5);
 }
-.dialog .title,
 dialog.hm-modal h2 {
   margin: 0 0 8px;
-  font: 600 15px/20px var(--hm-font);
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
 }
-.dialog .body,
 dialog.hm-modal p {
   margin: 0 0 16px;
-  font: 400 13px/19px var(--hm-font);
+  font: 400 var(--hm-fs-13)/19px var(--hm-font);
   color: var(--hm-text-2);
 }
-.dialog .actions,
+/* 取名类对话框的输入框（promptModal，D1-18）：整宽，与按钮行隔开 */
+dialog.hm-modal .hm-modal-input {
+  display: block;
+  width: 100%;
+  margin: 0 0 16px;
+}
 dialog.hm-modal .actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
+dialog.hm-modal.has-details {
+  width: 620px;
+}
+.hm-modal-details {
+  max-height: min(55vh, 460px);
+  overflow-y: auto;
+  margin-bottom: 16px;
+  padding-right: 4px;
+}
+.restore-preview .restore-source {
+  font-weight: 600;
+  color: var(--hm-text);
+  overflow-wrap: anywhere;
+}
+.restore-preview h3 {
+  margin: 14px 0 6px;
+  font: 600 var(--hm-fs-13)/19px var(--hm-font);
+}
+.restore-preview ul {
+  padding-left: 20px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.restore-entries {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--hm-fs-13);
+}
+.restore-entries th,
+.restore-entries td {
+  padding: 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--hm-line);
+}
+.restore-entries td:first-child {
+  overflow-wrap: anywhere;
+}
+.restore-entries th:not(:first-child),
+.restore-entries td:not(:first-child) {
+  white-space: nowrap;
+}
+/* 说明型对话框（恢复说明 / 关于，ui/infoDialog.ts）：正文是多段 / 多行，宽一档、可滚 */
+dialog.hm-modal.hm-info {
+  width: 560px;
+}
+dialog.hm-modal.hm-info .hm-info-body {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  margin: 0 0 16px;
+}
+dialog.hm-modal.hm-info .hm-info-body p {
+  margin: 0 0 8px;
+}
+dialog.hm-modal.hm-info .actions {
+  flex-wrap: wrap;
+}
+/* 备份占用弹窗（用户 10-11 裁定，hm-ui app/backups.rs）：列表可滚，每行复选框 + 类型 + 时间 + 大小；
+   二次确认是按钮行就地换成的一行 */
+dialog.hm-modal.hm-backups {
+  width: 520px;
+}
+.hm-backups .bq-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  max-height: min(50vh, 360px);
+  overflow-y: auto;
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-sm);
+}
+.hm-backups .bq-list > li + li {
+  border-top: 1px solid var(--hm-line);
+}
+.hm-backups .fb-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font: 400 var(--hm-fs-13)/18px var(--hm-font);
+}
+.hm-backups .fb-check-row > input[type='checkbox'] {
+  margin: 0;
+}
+.hm-backups .bq-time {
+  flex: 1;
+  color: var(--hm-text-2);
+}
+.hm-backups .bq-size {
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-text-2);
+}
+dialog.hm-modal.hm-backups .bq-sum,
+dialog.hm-modal.hm-backups .bq-err {
+  margin: 0 0 12px;
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
+}
+dialog.hm-modal.hm-backups .bq-err {
+  color: var(--hm-err-text);
+}
+.hm-backups .bq-confirm {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.hm-backups .bq-ask {
+  margin-right: auto;
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
+}
 
 /* ---- 表格 .table ---- */
-.table-wrap {
+/* R5-X1 / IR-E2-03：表头 `position:sticky` 相对**最近的滚动容器**计算。按 CSS Overflow 3，只有
+   overflow 取 visible / clip 的盒子不是滚动容器——auto / scroll / hidden 都是（hidden 只是不画
+   滚动条），而且一个轴写了非 visible 值、另一个轴的 visible 会被换算成 auto。85bab62 给包裹写
+   `overflow-x:auto; overflow-y:hidden`，包裹仍是滚动容器、自身又从不纵向滚动，sticky 于是
+   相对它计算：th 的 `top:56px` 变成恒定下推 56px，盖住第 1–2 行，而且从不吸顶。
+   现在 .table-wrap / .table-scroll 在宽内容区（页头粘顶的那一档）不写 overflow，表头的滚动容器
+   就是 #content，吸在 56px 页头正下方；横向溢出交给外层（#content 本就 overflow:auto）。
+   ≤640 那一档页头本身不粘顶，包裹恢复成横向滚动容器、表头 top 回 0（见 main.css 同档容器查询）。
+   只有注定很宽的表（原型对阵矩阵，列数随原型数增长）另挂 .table-scroll-x 走卡内横向滚动——
+   它的表头因此不吸顶，top 必须为 0，否则同样会被下推。 */
+.table-scroll-x {
   overflow-x: auto;
+}
+.table-scroll-x .table th {
+  top: 0;
 }
 .table {
   width: 100%;
   border-collapse: collapse;
-  font: 400 13px/1.2 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1.2 var(--hm-font);
 }
 .table th {
   position: sticky;
-  top: 0;
+  /* 滚动容器是 #content（包裹不再是滚动容器，见上），它自己的页头是 56px sticky
+     （--hm-page-head-h）；top:0 会让表头吸到页头底下、被整半行压住，改按页头高让位（IR-E2-03）。
+     这个让位量只在「滚动容器 = #content 且页头粘顶」时成立，layoutLocks 的 R5-X1 用例按层叠核这条。 */
+  top: var(--hm-page-head-h, 56px);
+  /* 吸顶后行从它底下滚过：行里的定位元素（明细行的 sticky 回合头、卡牌行 z-index:1 的子项）
+     按树序画在它上面，给表头一个层级压住它们；仍低于页头（z-index 5） */
+  z-index: 2;
   text-align: left;
   padding: 8px 10px;
-  font: 500 11px/14px var(--hm-font);
+  font: 500 var(--hm-fs-11)/14px var(--hm-font);
   letter-spacing: 0.02em;
   color: var(--hm-text-2);
   border-top: 1px solid var(--hm-line-strong);
@@ -747,23 +1066,38 @@ dialog.hm-modal .actions {
 .table tbody tr:hover {
   background: var(--hm-surface-hover);
 }
-.table tr[role='button'] {
-  cursor: pointer;
+/* 键盘聚焦 / scrollIntoView 把行滚进视口时，给粘顶页头 + 粘顶表头（约 32px）让出位置，
+   否则焦点行正好停在两层 sticky 底下（R5-X1 附带的 X-2，WCAG 2.4.11）。≤640 两层都不粘顶，归 0（main.css）。 */
+.table tbody tr {
+  scroll-margin-top: calc(var(--hm-page-head-h, 56px) + 40px);
 }
-.table tr[role='button']:focus-visible {
+/* 战绩行键盘焦点（D1-21）：窄内容区（≤640）行在横向滚动的 .table-wrap 里，全局 outline 会被左右裁掉；
+   改在格子里画 inset 线——上下两条每格都画，左右只画首尾格，拼成一个完整的框 */
+tr.match-row:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--hm-accent);
+}
+tr.match-row:focus-visible > td {
+  box-shadow:
+    inset 0 2px 0 var(--hm-accent),
+    inset 0 -2px 0 var(--hm-accent);
+}
+tr.match-row:focus-visible > td:first-child {
+  box-shadow:
+    inset 2px 0 0 var(--hm-accent),
+    inset 0 2px 0 var(--hm-accent),
+    inset 0 -2px 0 var(--hm-accent);
+}
+tr.match-row:focus-visible > td:last-child {
+  box-shadow:
+    inset -2px 0 0 var(--hm-accent),
+    inset 0 2px 0 var(--hm-accent),
+    inset 0 -2px 0 var(--hm-accent);
 }
 .table td.num,
 .table th.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
-}
-.table .detail-row td {
-  background: var(--hm-surface-1);
-  border-radius: var(--hm-radius-md);
-  padding: 16px;
 }
 .table.is-loading tbody {
   opacity: 0.5;
@@ -776,8 +1110,7 @@ dialog.hm-modal .actions {
   gap: 12px;
   flex-wrap: wrap;
 }
-.metric,
-.kpi {
+.metric {
   min-width: 160px;
   flex: 1;
   padding: 14px 16px;
@@ -785,14 +1118,12 @@ dialog.hm-modal .actions {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-lg);
 }
-.metric .label,
-.kpi .label {
-  font: 400 11px/14px var(--hm-font);
+.metric .label {
+  font: 400 var(--hm-fs-11)/14px var(--hm-font);
   color: var(--hm-text-3);
 }
-.metric .value,
-.kpi .value {
-  font: 700 32px/36px var(--hm-font-num);
+.metric .value {
+  font: 700 var(--hm-fs-24)/36px var(--hm-font-num);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   margin-top: 4px;
@@ -800,15 +1131,13 @@ dialog.hm-modal .actions {
   align-items: baseline;
   gap: 6px;
 }
-.metric .sub,
-.kpi .sub {
-  font: 400 12px/16px var(--hm-font);
+.metric .sub {
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
   margin-top: 2px;
 }
-.metric.mini .value,
-.kpi.mini .value {
-  font: 600 20px/24px var(--hm-font);
+.metric.mini .value {
+  font: 600 var(--hm-fs-20)/24px var(--hm-font);
   letter-spacing: 0;
 }
 .metric .value.empty {
@@ -818,7 +1147,14 @@ dialog.hm-modal .actions {
 /* ---- 条形统计 .bar-stats / 图表 .bar ---- */
 .bar-stats .bar-row {
   display: grid;
-  grid-template-columns: 72px 1fr 64px;
+  /* 列线由容器 .bar-stats（main.css）统一给：标签 minmax(56px,104px) / 轨道 minmax(32px,1fr) /
+     数值 max-content，每行 subgrid 共用，各行轨道起止对齐（D2-11 / IR-E2-02）。IR-E2-02-r1 之前
+     每行各自一张 minmax(56px,76px) 的栅格，数值超过 76px 就向左压进进度条。
+     前一条是不认 subgrid 的旧 WebView 的退路：同一套列宽逐行各算，数值不压条、只是各行轨道
+     右端可能差几像素；认 subgrid 的（WebView2 / WebKitGTK 2.38+）取后一条 */
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(56px, 104px) minmax(32px, 1fr) max-content;
+  grid-template-columns: subgrid;
   align-items: center;
   gap: 8px;
   height: 24px;
@@ -827,35 +1163,31 @@ dialog.hm-modal .actions {
   display: flex;
   align-items: center;
   gap: 6px;
-  font: 400 12px/1 var(--hm-font);
+  min-width: 0;
+  font: 400 var(--hm-fs-12)/1 var(--hm-font);
   color: var(--hm-text-2);
   white-space: nowrap;
   overflow: hidden;
 }
-.bar-stats .track,
+.bar-stats .bar-label > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* IR-E2-07：`.bar-stats .track` 删——条形轨道的真实类名是 `.bar-track`（charts.ts），
+   `.bar-stats .text` 删——真实类名是 `.bar-text`（main.css 已有 `.bar-row .bar-text` 补齐），
+   两条都无 DOM 来源，只是死类门禁把通用词 'track' / 'text' 当来源放行了。 */
 .bar-track {
   height: 6px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hm-track);
   overflow: hidden;
 }
-.bar-stats .fill,
 .bar-fill {
   height: 100%;
   border-radius: 4px;
   background: var(--hm-wr-mid);
   transform-origin: left;
-}
-.bar-stats .fill.high {
-  background: var(--hm-wr-high);
-}
-.bar-stats .fill.low {
-  background: var(--hm-wr-low);
-}
-.bar-stats .text {
-  font: 400 11px/1 var(--hm-font);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 .chart {
   position: relative;
@@ -864,10 +1196,10 @@ dialog.hm-modal .actions {
   border-top: 1px solid var(--hm-line-strong);
 }
 .chart .grid-line {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--hm-grid);
 }
 .chart .tick {
-  font: 400 10px/1 var(--hm-font);
+  font: 400 var(--hm-fs-11)/1 var(--hm-font); /* 规范最小标注字号 11（UI-12）；中文主窗 12（UI10） */
   color: var(--hm-text-3);
 }
 .chart .cols {
@@ -875,46 +1207,10 @@ dialog.hm-modal .actions {
   align-items: flex-end;
   gap: 6px;
 }
-.bar {
-  width: 18px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--hm-accent) 70%, transparent);
-} /* 数量：accent .7，最高柱 1.0 */
-.bar.max {
-  background: var(--hm-accent);
-}
-.bar.win {
-  background: var(--hm-ok);
-}
-.bar.tie {
-  background: var(--hm-tie);
-}
-.bar.loss {
-  background: var(--hm-err);
-} /* 构成 */
-.bar-stack {
-  display: flex;
-  flex-direction: column-reverse;
-  width: 18px;
-  border-radius: 2px;
-  overflow: hidden;
-}
-.bar-stack > i {
-  display: block;
-}
-.bar-stack > i.win {
-  background: var(--hm-ok);
-}
-.bar-stack > i.tie {
-  background: var(--hm-tie);
-}
-.bar-stack > i.loss {
-  background: var(--hm-err);
-}
 .chart .legend {
   display: flex;
   gap: 12px;
-  font: 400 11px/1 var(--hm-font);
+  font: 400 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 .chart .legend i {
@@ -925,24 +1221,10 @@ dialog.hm-modal .actions {
   margin-right: 4px;
   vertical-align: 0;
 }
-.curve-chart {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  height: 56px;
-  border-bottom: 1px solid var(--hm-line-strong);
-}
-.curve-chart .bar {
-  width: auto;
-  flex: 1;
-}
 .bg-place-wall .col i {
-  flex-shrink: 0;
-  display: block;
-  width: 100%;
   border-radius: 2px;
   background: var(--hm-ok);
-} /* [LOCK] flex-shrink: 0 */
+} /* 几何（display / width / flex-shrink [LOCK]）只在 main.css 写一份 */
 .bg-place-wall .col.bottom i {
   background: var(--hm-err);
 }
@@ -960,11 +1242,11 @@ dialog.hm-modal .actions {
 }
 .empty-state .title {
   margin-top: 8px;
-  font: 600 14px/20px var(--hm-font);
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
   color: var(--hm-text);
 }
 .empty-state .desc {
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
 }
 .empty-state .btn-row {
   justify-content: center;
@@ -975,7 +1257,7 @@ dialog.hm-modal .actions {
 }
 .skel {
   display: inline-block;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-skel);
   border-radius: 4px;
   height: 12px;
   width: 60px;
@@ -990,14 +1272,14 @@ dialog.hm-modal .actions {
   content: '';
   width: 28px;
   height: 34px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-skel);
   border-radius: 6px 0 0 6px;
 }
 .skel-row::after {
   content: '';
   flex: 1;
   height: 12px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-skel);
   border-radius: 4px;
 }
 
@@ -1017,7 +1299,7 @@ dialog.hm-modal .actions {
   height: 28px;
   padding: 0 8px;
   border-radius: 4px;
-  font: 400 13px/1 var(--hm-font);
+  font: 400 var(--hm-fs-13)/1 var(--hm-font);
   cursor: pointer;
 }
 .menu .item:hover {
@@ -1052,10 +1334,15 @@ dialog.hm-modal .actions {
   border-bottom: 1px solid var(--hm-line);
 }
 .setting-row .lbl {
-  font: 400 13px/18px var(--hm-font);
+  /* 标签 ≤12 字不折行；长提示收缩（D2-17：「联网拉取环境统 / 计」孤字换行、开关跟着右移） */
+  flex: none;
+  white-space: nowrap;
+  font: 400 var(--hm-fs-13)/18px var(--hm-font);
 }
 .setting-row .hnt {
-  font: 400 12px/16px var(--hm-font);
+  flex: 1;
+  min-width: 0;
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-3);
 }
 .setting-row .ctl {
@@ -1064,14 +1351,53 @@ dialog.hm-modal .actions {
   align-items: center;
   gap: 8px;
 }
+/* IR2-G-05：「数据与备份」一行三枚按钮（英文最长约 410px）——窄窗（820 × 普通模式平铺）放不下时折行，
+   不横向溢出设置卡 */
+#set-data-backup-row .ctl {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* 审阅 A03 跟进：「备份包含回放片段（约 X MB）」复选框排在三枚按钮前；勾选框与文字不拆行，
+   窄窗时随 .ctl 整项折行 */
+#set-data-backup-row .fb-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
+  color: var(--hm-text-2);
+}
+#set-data-backup-row .fb-check-row > input[type='checkbox'] {
+  margin: 0;
+}
+/* IR-H2-13：全局 input[type=text/search/…] 有 10px margin-bottom（main.css，[LOCK] P2-25，
+   别去改那条），`.ctl` 按 align-items:center 对齐时，这份下外边距会把输入框的视觉中心
+   往上顶，「清除」「浏览…」这些同行按钮就比输入框低了 5px（44px 行高的一半差不多正好是
+   这个量级）。清掉这个作用域里的下外边距即可，不影响别处的输入框竖向节奏。 */
+.setting-row .ctl input {
+  margin-bottom: 0;
+}
 .setting-row .save-dot {
   width: 16px;
   height: 16px;
   color: var(--st, transparent);
 }
-.setting-row.dep {
+/* 依赖行缩进 16px，表示「挂在上面那个总开关下」（IR2-E-31）：
+   · 键值行 / 按钮行（浏览器源地址、复制 / 换新地址）不是 .setting-row，原先拿不到缩进，文字起点比同组
+     依赖行少 12px——补上同一缩进；
+   · 「悬浮层不透明度 / 缩放 / 字号」原在外观组、缩进挂在「强调色」下，看起来像强调色的子项。IR2-G-23 起
+     两种模式都归悬浮层组、紧跟「启用游戏内悬浮层」，依赖的正是同组总开关，与组内其它依赖行同一缩进；
+     原先专给外观组这三行去缩进的例外规则随之删除（外观组里已没有依赖悬浮层开关的行）。 */
+.setting-row.dep,
+.kv.dep,
+.btn-row.dep {
   padding-left: 16px;
 }
+/* 依赖未开启的行（IR2-E-04）：此前整行 opacity .45，行里的「启用前须知」说明（OBS 在哪开 WebSocket、
+   Twitch 令牌怎么取）跟着降到 1.87（浅）/ 2.0（深），行名 2.74——用户在打开总开关前读不清怎么配。
+   现在只有控件本身弱化（input / select / .btn / 开关 / 滑杆各自的 :disabled 规则，syncDepDisabled 置
+   disabled；WCAG 1.4.3 的「非活动组件」例外只覆盖控件）；行名、数值、键值行降到三级字（≥4.5，
+   高于压暗行 3:1 的下限，仍比正常行淡一档），说明段（.hnt 本就是三级字）不再额外压暗。 */
 .settings-fold:has(#set-obs-enabled:not(:checked)) .dep-obs,
 .settings-fold:has(#set-twitch:not(:checked)) .dep-twitch,
 .settings-fold:has(#set-http-overlay:not(:checked)) .dep-http,
@@ -1080,8 +1406,20 @@ dialog.hm-modal .actions {
 .settings-fold:has(#set-streamer-mode:not(:checked)) .dep-streamer,
 #tab-settings:has(#set-overlay:not(:checked)) .dep-overlay,   /* 跨三个折叠组 → 页级作用域（§5.7） */
 .dep.off {
-  opacity: 0.45;
   pointer-events: none;
+}
+.dep.off .lbl,
+.dep.off .val,
+.dep.off > .k,
+.dep.off > .v {
+  color: var(--hm-text-3);
+}
+/* 行里的「更多说明 ⓘ」（IR2-G-20）不属于被停用的控件：挪进 ⓘ 的正是「启用前须知」（Twitch 令牌到哪取、
+   OBS wss 反代说明），总开关关着时最需要读——整行 pointer-events:none 会连它一起封死、悬停拿不到 tip
+   （NEW-ui-css-01）。pointer-events 可继承、子元素可以改回 auto；覆盖 :has() 兜底与 .off 两条路径，
+   syncDepDisabled 也不再给它置 disabled（否则 .btn:disabled 又把它压回 none / .45）。 */
+.dep .hnt-more {
+  pointer-events: auto;
 }
 .deeplink-hit {
   animation: hm-deeplink 1200ms ease-out;
@@ -1122,17 +1460,18 @@ dialog.hm-modal .actions {
 }
 .skin-card .name {
   margin-top: 6px;
-  font: 600 13px/18px var(--hm-font);
+  font: 600 var(--hm-fs-13)/18px var(--hm-font);
 }
 .skin-card .desc {
-  font: 400 12px/16px var(--hm-font);
+  font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-2);
 }
 .skin-preview {
-  width: 240px;
-  height: 140px;
+  width: 100%;
+  min-width: 0;
   border-radius: var(--hm-radius-md);
   border: 1px solid var(--hm-line);
+  background: var(--hm-base-elevated);
   overflow: hidden;
 }
 .color-dots {
@@ -1146,14 +1485,9 @@ dialog.hm-modal .actions {
   border: 1px solid rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
-.color-dot.reset {
-  width: 8px;
-  height: 8px;
-  align-self: center;
-}
 #set-skin-json {
   font:
-    400 12px/1.5 ui-monospace,
+    400 var(--hm-fs-12)/1.5 ui-monospace,
     'SF Mono',
     Menlo,
     Consolas,
@@ -1162,28 +1496,32 @@ dialog.hm-modal .actions {
   width: 100%;
 }
 
-/* ---- 主窗卡牌行 .hm-cardrow 34px（共用 .row 规则，见 G 段；此处只设变量） ---- */
-.hm-cardrow,
-.deck-row {
+/* 主窗卡牌行尺寸；基础布局和状态在 tokens.css，deck-row 的卡图差异在 main.css。 */
+.hm-cardrow {
   --row-h: 34px;
   --gem-w: 28px;
 }
-.hm-cardrow .gem,
-.deck-row .gem {
-  font-size: 13px;
+.hm-cardrow .gem {
+  font-size: var(--hm-fs-13);
 }
-.hm-cardrow .name,
-.deck-row .name {
-  font-size: 13px;
+.hm-cardrow > .gem {
+  height: 26px;
+  width: 24px;
+  margin-left: 4px;
+  border-radius: 5px;
 }
-.hm-cardrow .cnt,
-.deck-row .cnt {
+.hm-cardrow > .gem.r-legendary::after {
+  display: none;
+}
+.hm-cardrow .name {
+  font-size: var(--hm-fs-13);
+}
+.hm-cardrow .cnt {
   height: 20px;
 }
-.hm-cardrow .pct,
-.deck-row .pct {
+.hm-cardrow .pct {
   width: 40px;
-  font-size: 11px;
+  font-size: var(--hm-fs-11);
 }
 .hm-cardrow.two-line {
   --row-h: 44px;
@@ -1197,11 +1535,14 @@ dialog.hm-modal .actions {
   animation: hm-flash-accent var(--hm-motion-fast) ease;
 }
 .toolbar {
-  height: 40px;
+  /* 可换行：筛选控件多时折成两行（原 main.css 另写一份 height:auto / padding 覆盖，D1-15 并回） */
+  height: auto;
+  min-height: 40px;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 8px;
+  padding: 4px 8px;
   background: var(--hm-surface-1);
   border-radius: var(--hm-radius-md);
 }
@@ -1225,14 +1566,61 @@ dialog.hm-modal .actions {
   padding-bottom: 14px;
 }
 .decklib-name {
-  font: 600 14px/18px var(--hm-font);
+  font: 600 var(--hm-fs-14)/18px var(--hm-font);
 }
 .deck-sep {
   height: 20px;
   display: flex;
   align-items: center;
-  font: 600 11px/1 var(--hm-font);
+  font: 600 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-2);
   border-top: 1px solid var(--hm-line);
   margin-top: 6px;
+}
+
+/* ---------------------------------------------------------------------
+   Windows 高对比度 / 强制配色（forced-colors，UI-18-r1）：tokens.css 同名段已兜住两窗
+   共用的卡牌行 / 焦点环；这里补主窗专有的三处——都是靠低 alpha 背景色 / box-shadow
+   表达状态，forced-colors 下背景统一变 Canvas、box-shadow 被丢弃，视觉信号会整片消失：
+     · 侧栏导航当前项：`.nav-btn[aria-current] / .active` 只靠 --hm-surface-active 的
+       9% 白 alpha 区分，与其余按钮的透明底在 Canvas 上会长得一模一样；
+     · 分段控件选中项：`.seg` 选中项靠 --hm-base-elevated 背景 + box-shadow 区分；
+     · 状态页结论条：`.status-hero` 依赖的是 `.card` 的普通描边，不是「重要横幅」该有的
+       醒目边框，容易被当成普通卡片略过。
+   --------------------------------------------------------------------- */
+@media (forced-colors: active) {
+  .nav-btn[aria-current='page'],
+  .nav-btn.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .seg > [aria-checked='true'],
+  .seg > .on {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .status-hero {
+    border-left: 3px solid Highlight;
+  }
+  /* UI-18-r2：开关 .switch-knob 的系统色自绘在 main.css 同名段——它的常态规则在 main.css，
+     main.css 后加载，放在这里会被同特异性的常态规则压回去。下面两处常态规则都在本文件：
+     滑杆的渐变轨道在 forced-colors 下被整条丢掉，只剩 thumb；皮肤画廊选中卡只靠 box-shadow +
+     accent 角标，与未选卡长得一样（R5A-UI18-01，同一次仿真里一并露出） */
+  .range-wrap input[type='range'] {
+    forced-color-adjust: none;
+    outline-color: CanvasText;
+    background: linear-gradient(
+      to right,
+      Highlight 0 var(--fill, 50%),
+      GrayText var(--fill, 50%) 100%
+    );
+  }
+  .range-wrap input[type='range']::-webkit-slider-thumb {
+    background: Canvas;
+    border: 2px solid Highlight;
+  }
+  .skin-card.selected .thumb {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }

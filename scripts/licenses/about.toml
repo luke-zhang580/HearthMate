@@ -1,0 +1,181 @@
+# cargo-about 配置（E1-12）：生成随安装包分发的 THIRD-PARTY-NOTICES.txt。
+# 用法：npm run notices:third-party（需 `cargo install cargo-about --locked --features cli`）。
+#
+# 口径：安装包里真正链接进 hearthmate.exe 的 crate——hm-app 在 Windows msvc 目标下的
+# 运行期依赖；构建期依赖（build.rs）与开发依赖不进二进制，不列（proc-macro 虽不链进二进制，
+# cargo-about 按 normal 依赖照列，多列无害）。gen-third-party-notices.mjs 的 runtimeClosure
+# 用同一口径从 `cargo metadata` 重推这份清单，生成时两者必须逐个相等（IR-G3-05）。
+# 本仓库自己的 crate（publish = false）由根目录 LICENSE 覆盖，不重复列出。
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# cargo-about 内置的已知疑难 crate 处理（许可证文件不在 crate 包里、或多许可证拆分）
+workarounds = ["chrono", "ring", "rustls", "unicode-ident"]
+# 本仓库自己的 crate（publish = false）不列（由根目录 LICENSE 覆盖）
+private = { ignore = true }
+
+# 允许出现在安装包里的许可证。新增依赖带来清单外的许可证时生成会失败，
+# 需要人工确认其二进制分发条件后再加进来（E1-12：运行期没有 GPL / LGPL）。
+accepted = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OpenSSL",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+]
+
+# ---------------------------------------------------------------------------------------------
+# IR-G3-04：crate 包里缺许可证文件、或几种许可证拼在一个文件里时，cargo-about 找不到对应正文就
+# 回退成 SPDX 模板（MIT 的 `<year> <copyright holders>`、BSD 的 `<year> <owner>`、ISC 模板写死的
+# 「Internet Systems Consortium」版权行），不满足「附上上述版权声明」。下面逐个指到真实原文。
+#
+# 语法（cargo-about 0.9 `licenses/config.rs`）：`license` 是整包的许可证表达式；`files` 是 crate
+# 包内文件（路径相对 crate 根），`git` 是发布该版本时的仓库提交里的文件（按 crate 包里的
+# `.cargo_vcs_info.json` 定位提交，从 raw.githubusercontent.com 取，所以重新生成需要联网）；
+# `start` / `end` 截取文件中的一段（含两端子串）；`checksum` 是截出来那段文本的 SHA-256。
+# 校验和对不上（crate 升版换了文件）或取不到 git 原文时，cargo-about 只打一条 warn 就回退到
+# 模板——gen-third-party-notices.mjs 写盘前的占位检查会拦下，届时按新版本的原文重算校验和：
+#   python3 -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" <文件>
+# （带 start / end 的，对截出来的那段算）。
+# ---------------------------------------------------------------------------------------------
+
+# aws-lc-rs 1.18.1：LICENSE 是「Apache-2.0 全文 + ISC 全文（Amazon 版权行）」拼接，askalono 只认出
+# Apache-2.0，按表达式最小化选中的 ISC 就落回了模板。
+[aws-lc-rs.clarify]
+license = "ISC AND (Apache-2.0 OR ISC)"
+
+[[aws-lc-rs.clarify.files]]
+path = "LICENSE"
+license = "ISC"
+start = "Copyright Amazon.com, Inc. or its affiliates."
+end = "OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE."
+checksum = "3cc9b9267235c6c73f950b3189f33b3f6d3a6daf6fa07763843edd7a9a8b6b2e"
+
+[[aws-lc-rs.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+start = "                                 Apache License"
+end = "   END OF TERMS AND CONDITIONS"
+checksum = "59899c6091b540582ed617e8eeaac4919dc985ccfc35459ee9752b699be5205b"
+
+# aws-lc-sys 0.45.0：LICENSE 开头是按来源分段的版权行（AWS、BoringSSL/Google、OpenSSL/SSLeay、
+# mlkem/mldsa-native、fiat-crypto、s2n-bignum、jitterentropy 等），文末依次附 Apache-2.0 / ISC /
+# MIT / BSD-3-Clause / MIT-0 全文。版权行只在开头出现一次，所以「开头 + Apache-2.0 全文」整段挂在
+# Apache-2.0 名下（声明里 aws-lc-sys 的所有版权人都在这一段），ISC / MIT / BSD-3-Clause 各取文末
+# 对应的那一段正文，免得同一份 16 KB 的文件在四个许可证组里各印一遍。
+[aws-lc-sys.clarify]
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+start = "AWS Libcrypto (AWS-LC)"
+end = "limitations under the License."
+checksum = "a43aa660712ebf1f091d4c1dd20290dca098b3161e01c681b0ca05c6d8d1bacb"
+
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "ISC"
+start = """
+ISC License
+-----------"""
+end = "PERFORMANCE OF THIS SOFTWARE."
+checksum = "44dec10b6577f5726bd40eebd9aec6ce18e09c58df7d233dc493f32a98f73f3a"
+
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+start = """
+MIT License
+-----------"""
+end = "OTHER DEALINGS IN THE SOFTWARE."
+checksum = "f950f2ead1474b17ec594a32d1483cb39e8fe84f4a3b791727b558f318dae339"
+
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "BSD-3-Clause"
+start = """
+BSD 3-Clause License
+--------------------"""
+end = "OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."
+checksum = "636ab24d0ebae802ea87599d6ea0aa9466fff495c5be10be483860abba2f98c7"
+
+# dpi 0.1.2：LICENSE 是 Apache-2.0；MIT 部分在 LICENSE-LIBM-MIT（rust-lang/libm 的 MIT 正文 +
+# Jorge Aparicio / musl 等版权行），前后夹着说明文字，askalono 置信度不够没认出来。
+[dpi.clarify]
+license = "Apache-2.0 AND MIT"
+
+[[dpi.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
+
+[[dpi.clarify.files]]
+path = "LICENSE-LIBM-MIT"
+license = "MIT"
+checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
+
+# webview2-com / webview2-com-sys 0.38.2、webview2-com-macros 0.8.1：crate 包里没有许可证文件，
+# 取仓库根的 LICENSE（MIT，Copyright (c) 2021 Bill Avery；三个 crate 各自发布提交里的这份文件相同）。
+# webview2-com-sys 附带的 WebView2LoaderStatic.lib 是微软的组件，另见声明文件「非 crate 形式引入的组件」。
+[webview2-com.clarify]
+license = "MIT"
+
+[[webview2-com.clarify.git]]
+path = "LICENSE"
+checksum = "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+
+[webview2-com-sys.clarify]
+license = "MIT"
+
+[[webview2-com-sys.clarify.git]]
+path = "LICENSE"
+checksum = "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+
+[webview2-com-macros.clarify]
+license = "MIT"
+
+[[webview2-com-macros.clarify.git]]
+path = "LICENSE"
+checksum = "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+
+# alloc-stdlib 0.2.4：crate 包里没有许可证文件，取仓库根的 LICENSE（BSD-3-Clause，
+# Copyright (c) 2016 Dropbox, Inc.）。
+[alloc-stdlib.clarify]
+license = "BSD-3-Clause"
+
+[[alloc-stdlib.clarify.git]]
+path = "LICENSE"
+checksum = "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+
+# sha1_smol 1.0.1：LICENSE 前半是 BSD-3-Clause（版权人见 AUTHORS），后半是 src/simd.rs 的 MIT
+# （Graydon Hoare / Mozilla Foundation）；整份文件被认成别的，BSD-3-Clause 落回了模板。
+# 表达式按文件实情补上 MIT。
+[sha1_smol.clarify]
+license = "BSD-3-Clause AND MIT"
+
+[[sha1_smol.clarify.files]]
+path = "LICENSE"
+license = "BSD-3-Clause"
+start = "BSD 3-Clause License"
+end = "OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."
+checksum = "3d7f7841688ba4c69892be4df5dd7a2c114d3ac8b2113953a6e3a35d7f86c657"
+
+[[sha1_smol.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+start = "src/simd.rs is licensed under the MIT license:"
+end = "DEALINGS IN THE SOFTWARE."
+checksum = "db9792b680e1e478199ba3112a9910ccbcd9c25988f79bb1623b7129d562d655"

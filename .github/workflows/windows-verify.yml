@@ -2,17 +2,32 @@
 #
 # 背景：完整的 Windows 双矩阵 + 打包 + smoke 曾存在于 `git show ca826d8:.github/workflows/ci.yml`，
 # 于 1486d9b 因 GitHub Actions 免费额度被整体砍掉，退成 ci.yml 里的单 ubuntu 作业。代价是
-# docs/REVIEW.md §8 的一整批事项失去自动化证据：asar 内 `require(esm)`、worker 加载、
-# 侧车构建与握手、`npm run dist` 打包、NSIS 静默装卸、便携版启动。
-# 一个 Electron 桌面应用最核心的「能不能装上并启动」，此前没有任何自动化证明。
+# 当时审阅台账（docs/REVIEW.md，2026-10-11 已删除）§8 的一整批事项失去自动化证据。
+#
+# 2026-09-22：Electron 主进程归档到 archive/electron-ts 之后，本工作流原来的 package 作业
+#（electron-builder 打包、NSIS 静默装卸、便携版与 asar 内 require(esm) 的 smoke）整体删除——
+# 出包与装卸现在是 Tauri 的事，由 .github/workflows/rust.yml 的 package 作业（tauri build + installer smoke (windows)，
+# r15 外审 C1 从 windows 测试作业拆出）出 msi + nsis。
+# 这里只剩下 rust.yml 覆盖不到的那一段：Windows 上跑一遍前端构建链（debug 档），外加侧车
+#（crates/hm-memory）按发布口径的 msvc 产物与清单；以及依赖审计（deps-audit 作业，cargo deny，r15 U6）。
 #
 # 成本约束（仓库保持私有）：私有仓库的 Actions 分钟按套餐扣，且 **windows runner 按 2 倍计费**。
 # 因此本工作流**不在每次 push 上跑**，只在下面三种情况触发：
-#   · workflow_dispatch —— 需要证据时手动跑（改了打包面 / 侧车 / 主进程加载路径后）
+#   · workflow_dispatch —— 需要证据时手动跑（改了侧车 / 前端加载路径后）
 #   · schedule —— 每周一次，保证 §8 的证据不会长期过期
 #   · push tags v* —— 发版前必须绿
 # 单次约 15–25 分钟真实时长（×2 计费），每周一次约合 120–200 分钟/月，在 2000 分钟额度内。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
+# 例外（外部审阅 R10，R25-02 扩面）：push / PR 到 feat/rust-rewrite 或 master，以及 candidate/<SHA> 标签也触发，但只跑 ubuntu 上的 deps-audit
+#（cargo deny，1x 计费、约 1–2 分钟）；Windows 的 test 作业用作业级 if 只认上面三种事件，分支 push / PR 时跳过、
+# 不花 2 倍计费。定时任务只跑默认分支（master），分支和候选验证由 push / PR 补齐。
+#
+# 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：r15-ci-steps 并存期的 JS 工具链安装、JS 依赖审计（U6 已由 deps-audit
+# 作业接替）、TS 单测与每个「(xtask)」步骤正上方的 JS 步骤一并删除，xtask 步骤留下、步骤名去掉「(xtask)」；test 作业
+# 的名字去掉 TS 单测。这里是 xtask 唯一在 Windows 上真跑前端构建链的地方（路径分隔符、Git Bash 之外的 pwsh 环境）。
+# 并存期原文见 `git show d207e510:.github/workflows/windows-verify.yml`。
+#
+# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Windows verify
 
 on:
@@ -21,7 +36,11 @@ on:
     # 每周一 04:17 UTC。错开整点，避开 GitHub 的排队高峰。
     - cron: '17 4 * * 1'
   push:
-    tags: ['v*']
+    tags: ['v*', 'candidate/**']
+    # R10：分支与 candidate 标签只跑 deps-audit；v* tag 保留全部作业。
+    branches: ['feat/rust-rewrite', 'master']
+  pull_request:
+    branches: ['feat/rust-rewrite', 'master']
 
 permissions:
   contents: read
@@ -32,176 +51,103 @@ concurrency:
 
 jobs:
   test:
-    name: Windows 单测与构建
+    name: Windows 前端构建、侧车单测与产物
+    # R10 起分支 push / PR 也触发本工作流（只为 deps-audit）；本作业仍只在手动 / 每周 / v* tag 上跑（windows 2 倍计费）
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    # r13 w3-switch：装配 frontendDist 要 hm-ui 产物，多了源码装 trunk（rust-cache 命中后跳过）与 hm-ui debug 构建——30 → 60
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 工具链与 rust.yml 同一种装法（A3 未覆盖提示）：EN-10 起版本只在 rust-toolchain.toml 写一处，原先这里
+      # 只 `rustup target add`，工具链本身靠 rustup 对 toolchain 文件的自动安装，行为随 runner 镜像的 rustup
+      # 版本而定（1.28.0 关掉过自动安装）。现在读出版本显式装上；host 即 msvc，targets 写明，不回落 gnu。
+      # r13 w3-switch：主窗是 WASM，stage-tauri / verify-bundle 要 hm-ui 产物，所以工具链放在构建链前面并加
+      # wasm32 目标（原先只在侧车两步前装）。
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
-          # 与 .nvmrc / package.json engines 同源（26.8.1）。历史版本跑 22.12.0 与 24.x 双矩阵；
-          # 本工作流的目的是「真机证据」而非矩阵覆盖，收成单版本以省一半计费。
-          node-version-file: .nvmrc
-          cache: npm
-      # 与 ci.yml 的 `npm ci --ignore-scripts` 不同：这里**要**下载 electron 二进制，
-      # 否则 dist / smoke 无从谈起——这正是 ubuntu 作业覆盖不到的那一段。
-      - run: npm ci
-      # 生产依赖只有 2 个（Firestone 引擎与参考数据），保持阻塞门禁。
-      - run: npm audit --omit=dev
-      - run: npm test
-      - run: npm run build
-      # Rust 侧车（sidecar-rs/）：msvc 目标与产物清单只有 Windows 能按发布口径验（REVIEW §8）。
-      # windows runner 自带 rustup，target add 幂等。
-      - name: Add Rust Windows target
-        run: rustup target add x86_64-pc-windows-msvc
-      - name: Sidecar unit tests
-        run: cargo test --manifest-path sidecar-rs/Cargo.toml
-      - run: npm run build:sidecar
-
-  package:
-    name: 打包、装卸与侧车握手
-    needs: test
-    runs-on: windows-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: x86_64-pc-windows-msvc, wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      # Electron 43 去掉了 postinstall；electron-builder 需要 node_modules/electron/dist
-      - run: node node_modules/electron/install.js
-      # npm run dist 里的 build:sidecar 走 cargo，打包作业同样需要 Rust 目标
-      - name: Add Rust Windows target
-        run: rustup target add x86_64-pc-windows-msvc
-      - run: npm run dist
-      - name: Smoke packaged app and verify sidecar
-        shell: pwsh
+          # 只缓存 hm-ui（独立工作区）与 trunk：侧车两步照旧冷编（体量小）
+          workspaces: 'crates/hm-ui -> target'
+          # trunk 的工具缓存（%LOCALAPPDATA%\trunkrs\trunk\cache）：wasm-bindgen-cli 0.2.128 / binaryen version_123
+          cache-directories: ~/AppData/Local/trunkrs/trunk/cache
+          cache-on-failure: true
+      # trunk 钉 0.21.14（Trunk.toml 的 trunk-version >=0.21.14 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存
+      - name: Install trunk
+        shell: bash
         run: |
-          function Invoke-HearthMateSmoke([string]$Exe, [string]$Label) {
-            $safeLabel = $Label -replace '[^A-Za-z0-9_-]', '_'
-            $stdoutFile = Join-Path $env:RUNNER_TEMP "$safeLabel.stdout.log"
-            $stderrFile = Join-Path $env:RUNNER_TEMP "$safeLabel.stderr.log"
-            $resultFile = Join-Path $env:RUNNER_TEMP "$safeLabel.$([guid]::NewGuid().ToString('N')).result"
-            $process = Start-Process `
-              -FilePath $Exe `
-              -ArgumentList '--smoke', "--smoke-result=$resultFile" `
-              -PassThru `
-              -RedirectStandardOutput $stdoutFile `
-              -RedirectStandardError $stderrFile
-            $null = $process.Handle
-            if (-not $process.WaitForExit(45000)) {
-              Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-              throw "$Label smoke timed out after 45 seconds"
-            }
-            $process.WaitForExit()
-            $process.Refresh()
-            $deadline = [DateTime]::UtcNow.AddSeconds(45)
-            while (-not (Test-Path $resultFile) -and [DateTime]::UtcNow -lt $deadline) {
-              Start-Sleep -Milliseconds 200
-            }
-            $stdout = if (Test-Path $stdoutFile) { Get-Content $stdoutFile -Raw } else { '' }
-            $stderr = if (Test-Path $stderrFile) { Get-Content $stderrFile -Raw } else { '' }
-            $result = if (Test-Path $resultFile) { (Get-Content $resultFile -Raw).Trim() } else { '' }
-            Write-Output $stdout
-            if ($stderr) { Write-Output $stderr }
-            if ($process.ExitCode -ne 0 -or $result -ne 'SMOKE_OK') {
-              throw "$Label smoke failed with exit code $($process.ExitCode)"
-            }
-          }
-
-          Invoke-HearthMateSmoke '.\release\win-unpacked\HearthMate.exe' 'win-unpacked'
-          $sidecarDir = '.\release\win-unpacked\resources\sidecar'
-          $manifest = Get-Content (Join-Path $sidecarDir 'current.json') -Raw | ConvertFrom-Json
-          if ($manifest.file -notmatch '^HmReader\.[a-f0-9]{16}\.exe$') {
-            throw 'invalid packaged sidecar manifest'
-          }
-          if ($manifest.binaryHash -notmatch '^[a-f0-9]{64}$') {
-            throw 'packaged sidecar manifest has no full SHA-256'
-          }
-          $nameHashPrefix = ($manifest.file -replace '^HmReader\.([a-f0-9]{16})\.exe$', '$1')
-          if ($nameHashPrefix.ToLowerInvariant() -ne $manifest.binaryHash.Substring(0, 16).ToLowerInvariant()) {
-            throw 'packaged sidecar filename/hash prefix mismatch'
-          }
-          $sidecarExe = Join-Path $sidecarDir $manifest.file
-          if (-not (Test-Path $sidecarExe)) {
-            throw 'packaged sidecar artifact is missing'
-          }
-          $actualHash = (Get-FileHash -LiteralPath $sidecarExe -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualHash -ne $manifest.binaryHash.ToLowerInvariant()) {
-            throw 'packaged sidecar SHA-256 mismatch'
-          }
-          $sidecarStart = New-Object System.Diagnostics.ProcessStartInfo
-          $sidecarStart.FileName = (Resolve-Path $sidecarExe).Path
-          $sidecarStart.UseShellExecute = $false
-          $sidecarStart.RedirectStandardOutput = $true
-          $sidecarStart.RedirectStandardInput = $true
-          $sidecarStart.CreateNoWindow = $true
-          $sidecarProcess = New-Object System.Diagnostics.Process
-          $sidecarProcess.StartInfo = $sidecarStart
-          if (-not $sidecarProcess.Start()) { throw 'sidecar failed to start' }
-          $lineTask = $sidecarProcess.StandardOutput.ReadLineAsync()
-          if (-not $lineTask.Wait(10000)) {
-            $sidecarProcess.Kill()
-            throw 'sidecar handshake timed out'
-          }
-          $sidecarLine = $lineTask.Result
-          try { $sidecarJson = $sidecarLine | ConvertFrom-Json } catch {
-            $sidecarProcess.Kill()
-            throw "sidecar emitted invalid JSON: $sidecarLine"
-          }
-          if ($sidecarJson.ok -ne $true) {
-            $sidecarProcess.Kill()
-            throw "sidecar handshake failed: $sidecarLine"
-          }
-          $sidecarProcess.StandardInput.WriteLine('exit')
-          if (-not $sidecarProcess.WaitForExit(10000)) {
-            $sidecarProcess.Kill()
-            throw 'sidecar exit timed out'
-          }
-          $sidecarProcess.Refresh()
-          if ($sidecarProcess.ExitCode -ne 0) {
-            throw "sidecar exit failed with code $($sidecarProcess.ExitCode)"
-          }
-
-          $portable = Get-ChildItem '.\release' -Filter '*.exe' |
-            Where-Object { $_.Name -notmatch 'Setup' } |
-            Select-Object -First 1
-          if (-not $portable) { throw 'portable artifact not found' }
-          Invoke-HearthMateSmoke $portable.FullName 'portable'
-
-          $installer = Get-ChildItem '.\release' -Filter '*Setup*.exe' | Select-Object -First 1
-          if (-not $installer) { throw 'NSIS installer not found' }
-          $installDir = Join-Path $env:RUNNER_TEMP 'HearthMate-Nsis-Smoke'
-          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -PassThru
-          $null = $install.Handle
-          if (-not $install.WaitForExit(120000)) {
-            Stop-Process -Id $install.Id -Force -ErrorAction SilentlyContinue
-            throw 'NSIS silent install timed out'
-          }
-          $install.Refresh()
-          if ($install.ExitCode -ne 0) { throw "NSIS install failed with exit code $($install.ExitCode)" }
-          $installedExe = Join-Path $installDir 'HearthMate.exe'
-          if (-not (Test-Path $installedExe)) { throw 'installed HearthMate.exe missing' }
-          Invoke-HearthMateSmoke $installedExe 'nsis-installed'
-          $uninstaller = Join-Path $installDir 'Uninstall HearthMate.exe'
-          if (-not (Test-Path $uninstaller)) { throw 'NSIS uninstaller missing' }
-          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
-          $null = $uninstall.Handle
-          if (-not $uninstall.WaitForExit(60000)) {
-            Stop-Process -Id $uninstall.Id -Force -ErrorAction SilentlyContinue
-            throw 'NSIS uninstall timed out'
-          }
-          $uninstall.Refresh()
-          if ($uninstall.ExitCode -ne 0) {
-            throw "NSIS uninstall failed with exit code $($uninstall.ExitCode)"
-          }
-      - uses: actions/upload-artifact@v4
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      # 本工作流只核前端构建与装配自检，hm-ui 用 trunk 的 debug 档（--dev）；release 档在 rust.yml 的 package 出包作业。
+      # 构建链与 tauri.conf.json 的 beforeDevCommand 逐字相同（build-ui --dev → stage-tauri → verify-bundle，与 rust.yml
+      # 各作业同形）。先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。本作业的 rust-cache 只缓存 hm-ui，xtask
+      # 每次冷编（只有 regex / serde_json 两个依赖，约 1–2 分钟）；每周一次，不为它加缓存。
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: Build hm-ui + stage + verify frontendDist (trunk debug)
+        run: cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle
+      # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里单独跑它的单测，并按 msvc 目标
+      # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。
+      - name: Sidecar unit tests
+        run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
+      # 产物名按二进制哈希取，旧件被本步清掉，只上传本次的产物与 current.json。
+      - name: Build sidecar
+        run: cargo xtask build-sidecar --out-dir build/sidecar-dist
+      # EN-14：HmReader.<hash>.exe + current.json 作真机证据上传（安装包不带它，current.json 在仓库内无消费者）
+      - name: Upload sidecar
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: hearthmate-windows
+          name: hearthmate-sidecar-windows
+          path: build/sidecar-dist/
           if-no-files-found: error
           retention-days: 14
-          path: |
-            release/*.exe
-            release/win-unpacked/**
+          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          overwrite: true
+  # r15 用户裁定 U6：原 test 作业里 JS 依赖审计的替代（那一步已随 JS 工具链删除），依赖审计由
+  # cargo-deny 做：RustSec 公告（advisories）+ 许可证（licenses，口径同 scripts/licenses/about.toml 的 accepted），
+  # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）。
+  # 外部审阅 R10：再加 bans（通配版本红、重复版本告警）与 sources（只认 crates.io，git / 未知 registry 红）；
+  # 根工作区、hm-ui、hm-browser（后两个是独立工作区）三份 Cargo.lock 各跑一遍；除每周 / 发版 tag / 手动外，push 与
+  # PR 到 feat/rust-rewrite 也跑。只跑 cargo metadata、不编译，用 ubuntu（1x 计费）。
+  deps-audit:
+    name: cargo deny（advisories + licenses + bans + sources）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        if: startsWith(github.ref, 'refs/tags/candidate/')
+        shell: bash
+        run: bash scripts/check-candidate.sh
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      # 预编译二进制（同 rust.yml 装 cargo-llvm-cov 的方式），不走 cargo install 源码编译
+      - uses: taiki-e/install-action@dfae9bf3d6f6c6f20ef4ebb3486c01a51341ff12 # v2.87.18
+        id: install-deny
+        with:
+          tool: cargo-deny
+      - name: cargo deny (workspace)
+        run: cargo deny --locked check advisories licenses bans sources
+      # 三份各自一步、互不依赖：前一份红了后面照跑（cargo-deny 装上了就跑），一次看全三份的结论
+      - name: cargo deny (hm-ui)
+        if: ${{ !cancelled() && steps.install-deny.outcome == 'success' }}
+        run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml check --config deny.toml advisories licenses bans sources
+      # hm-browser 不随安装包发（CI / 本机的冒烟与测量工具），但它的依赖在 CI runner 上执行，公告与来源照审
+      - name: cargo deny (hm-browser)
+        if: ${{ !cancelled() && steps.install-deny.outcome == 'success' }}
+        run: cargo deny --locked --manifest-path crates/hm-browser/Cargo.toml check --config deny.toml advisories licenses bans sources

@@ -1,0 +1,6 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"gameType":"GT_RANKED","type":"gameMeta"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"localResolved":true,"logTime":"10:00:01.2000000","myName":"Me#123","result":"WON","turns":0,"type":"gameOver"}
+{"logTime":"10:00:04.0000000","type":"gameStart"}

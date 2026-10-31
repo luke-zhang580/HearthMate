@@ -12,34 +12,26 @@
 /* ---- 面板骨架 ---- */
 .panel {
   --bz: var(--body-zoom, 1);
-  position: relative;
   width: 280px;
   min-width: 220px;
   max-width: 420px;
   display: flex;
   flex-direction: column;
   border-radius: var(--hm-radius-panel);
-  background:
-    linear-gradient(to bottom, var(--klass-soft), transparent 56px), var(--hm-glass); /* 56px 职业渐变色带 + 玻璃 */
-  backdrop-filter: blur(var(--hm-glass-blur)) saturate(var(--hm-glass-saturate));
-  -webkit-backdrop-filter: blur(var(--hm-glass-blur)) saturate(var(--hm-glass-saturate));
-  border: 1px solid var(--hm-line);
-  box-shadow:
-    inset 0 2px 0 var(--klass-line),
-    var(--hm-inset-top),
-    var(--hm-shadow-2); /* 顶部 2px 职业线 + 内高光 + 投影 */
+  /* 细职业顶线 + 半透明底。不挂背景模糊滤镜（UI-07）：透明置顶窗里 WebView2 只采样得到
+     自己窗口的透明底，模糊不到游戏画面，白占 GPU；低不透明度下的可读性改由文字光晕兜（overlay.css data-halo） */
+  background: var(--hm-glass);
+  border: 1px solid var(--hm-line-strong);
+  box-shadow: var(--hm-shadow-pop);
   contain: paint;
   overflow: hidden;
   font-family: var(--hm-font);
-  font-size: calc(13px * var(--overlay-font-scale, 1));
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
   line-height: 1.2;
   color: var(--hm-text);
   transform: scale(var(--overlay-scale, 1));
   transform-origin: top left;
   font-variant-numeric: tabular-nums;
-}
-.panel.fullh {
-  height: calc(82vh / var(--overlay-scale, 1));
 }
 .panel > * {
   position: relative;
@@ -86,39 +78,64 @@
   display: none !important;
 }
 
-/* ---- ① header 44（标题行 24 + 副标题行 18），拖拽把手 ---- */
+/* ---- ① 紧凑面板头（标题 / 生命状态 / 优先级筹码），拖拽把手 ---- */
 .panel-header {
-  height: calc(44px * var(--bz));
-  padding: 0 calc(8px * var(--bz));
+  height: auto;
+  padding: calc(8px * var(--bz)) calc(10px * var(--bz)) calc(6px * var(--bz));
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 2px;
+  gap: 4px;
   cursor: grab;
+  min-height: calc(54px * var(--bz));
+  background: var(--hm-panel-head, var(--hm-chip-bg));
+  border-bottom: 1px solid var(--hm-line);
 }
 .panel-header:active {
   cursor: grabbing;
 }
+.panel-header::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--hm-accent), rgba(212, 164, 89, 0.65), transparent);
+  pointer-events: none;
+}
+.panel-title-row .klass-dot {
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 2px var(--hm-accent-line);
+}
+#opp-panel .panel-title-row .klass-dot {
+  box-shadow: inset 0 0 0 2px var(--klass), 0 0 0 2px var(--hm-accent-line);
+}
 .panel-title-row {
-  height: calc(24px * var(--bz));
+  height: calc(22px * var(--bz));
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
 }
-/* [LOCK] `.panel-title { min-width: 0 }` */
-.panel-title {
-  min-width: 0;
-}
+/* 单行省略（nowrap / overflow / ellipsis / min-width:0）只在 overlay.css 的 `.panel-title` 写一份（IR-F-14） */
 .panel-title,
 #deck-title,
 #opp-title {
   flex: 1;
-  font-weight: 600;
-  font-size: 1em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 650;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
+  letter-spacing: 0.01em;
+}
+/* D2-04：标题不许被胶囊组挤到宽 0。卡组名可长可短，给个下限；对手标题是固定短词
+   （「对手」/「Opponent」），整词不缩 */
+#deck-title {
+  min-width: 4em;
+}
+#opp-title {
+  flex: none;
 }
 .panel-sub-row {
   height: calc(18px * var(--bz));
@@ -129,12 +146,35 @@
   overflow: hidden;
   padding-right: calc(92px * var(--bz));
 } /* 为工具条常驻预留 4×20 + 3×2 + 6；#deck-sub 从右截断 */
+/* 卡组面板的工具条是 5 枚（2026-09-19 加了「切换卡组」）：5×20 + 4×2 + 6 = 114（IR2-F-24）。
+   按 4 枚预留时副标题 chip 能伸进「切换卡组」图标下方 14px */
+#deck-panel .panel-sub-row {
+  padding-right: calc(114px * var(--bz));
+}
+/* D2-04：胶囊组可收缩（原 `flex: none` 压过 overlay.css 的 `.panel-hp { flex: 0 1 auto }`，
+   对手有护甲 + 手牌 + 牌库 + 奥秘时 298px 塞进 262px 的行，标题宽 0、末枚越出面板）。
+   放不下的胶囊整枚折到第二行，被单行高度裁掉——不出半枚。DOM 次序即删减次序：
+   生命 → 攻 / 法伤 / 法力 → 牌库 → 手牌 → 奥秘，队尾先让出去。
+   NEW-overlay-02：牌库与手牌的次序在这一版对调了——奥秘数与奥秘框重复，队尾先让没问题；但原顺序
+   「手牌 → 牌库」在头部同时挤（护甲 + 手牌 + 牌库 + 奥秘等组合）时会连手牌一起把牌库也顶下去，
+   而 IR2-F-19 去掉底栏兜底之后，牌库数没有任何别的可见出口（手牌数至少还能数对手手牌标记的张数）。
+   现在让手牌排在牌库后面、队尾，放不下时先丢手牌。完整数值仍在胶囊组的键值表 tooltip 里
+   （对手底栏已不再重复手牌 / 牌库数，IR2-F-19）。
+   R9-X1：折到第二行的胶囊被裁掉、不上屏，但 getBoundingClientRect 仍报第二行的盒子，正好落在副标题行
+   右端的工具条上。不认 overflow 裁切的对比度扫描会把工具条图标当成它的「底」，报出 2.73 / 2.85 这类
+   假阳性，图标真实的对比度见下面 `.hud-pill` 的底色。 */
 .hud-pills,
 #deck-hp,
 #opp-hp {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-content: flex-start;
   gap: 4px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 18px;
+  overflow: hidden;
 }
 .hud-pill {
   display: inline-flex;
@@ -143,10 +183,12 @@
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-pill);
+  /* 胶囊里单色图标的非文本对比度靠这层底兜（面板面 × .8，不随面板不透明度 / 光晕变，最坏 ≥8.4:1；
+     R9-X1，overlayR7Units 锁）：别改成透明或吃 --panel-alpha */
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
   font-weight: 600;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   font-variant-numeric: tabular-nums;
 }
 .hud-pill .ic {
@@ -174,22 +216,31 @@
 .sub-chip {
   display: inline-flex;
   align-items: center;
+  gap: 2px; /* 前置图标（如历史交手的 i-sword）与文字之间 */
   height: 14px;
-  padding: 0 4px;
-  border-radius: var(--hm-radius-xs);
-  background: rgba(var(--hm-surface-rgb) / 0.5);
+  padding: 0 2px;
+  border-radius: 0;
+  background: transparent;
   font-weight: 500;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   white-space: nowrap;
 }
+.sub-chip + .sub-chip::before {
+  content: '·';
+  margin-right: 4px;
+  color: var(--hm-text-3);
+}
 .sub-chip.sample {
+  padding: 0 4px;
+  border-radius: var(--hm-radius-xs);
   background: var(--hm-sample-soft);
   color: var(--hm-sample-text);
 }
 #deck-sub,
-#opp-sub {
+#opp-sub,
+#bg-sub {
   display: flex;
   gap: 4px;
   min-width: 0;
@@ -202,16 +253,19 @@
   gap: 2px;
 }
 
-/* ---- ② 工具条 22，绝对定位锚在 header 行 2（副标题行）右端，不压行 1 的 #deck-hp；4 枚 20px ghost，默认 .35 ---- */
+/* ---- ② 工具条 22，绝对定位锚在 header 行 2（副标题行）右端，不压行 1 的 #deck-hp；4–5 枚 20px ghost ----
+   静止态不再压到 .35（IR2-F-10）：工具条只在解锁态出现（锁定态 display:none），解锁态正是用户要找工具
+   的时候，.35 叠 --hm-text-2 只有 1.5:1，静止态就是它的全部发现性。常显 --hm-text-2（非文本 ≥3:1），
+   它也是解锁态与锁定态在屏上最直接的区别之一（IR2-F-23）。 */
 .panel-tools {
   position: absolute;
-  top: calc(22px * var(--bz));
-  right: calc(6px * var(--bz));
+  top: calc(32px * var(--bz));
+  right: calc(8px * var(--bz));
   height: calc(22px * var(--bz));
   display: flex;
   align-items: center;
   gap: 2px;
-  opacity: 0.35;
+  opacity: 0.28;
   transition: opacity var(--hm-motion-fast) ease;
   z-index: 2;
 }
@@ -236,8 +290,7 @@
   background: var(--hm-surface-hover);
   color: var(--hm-text);
 }
-html[data-locked='true'] .panel-tools,
-.panel.locked .panel-tools {
+html[data-locked='true'] .panel-tools {
   display: none;
 }
 body.solo-panel .panel-tools {
@@ -264,7 +317,7 @@ body.solo-panel .panel-tools {
   justify-content: space-between;
   gap: 8px;
   height: 26px;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 .tools-pop .steps {
   display: inline-flex;
@@ -278,7 +331,7 @@ body.solo-panel .panel-tools {
   height: 18px;
   line-height: 18px;
   border-radius: 3px;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   cursor: pointer;
 }
@@ -286,13 +339,18 @@ body.solo-panel .panel-tools {
   background: var(--hm-base-elevated);
   color: var(--hm-text);
 }
+
+.tools-pop .steps > span:focus-visible {
+  outline: 2px solid var(--hm-accent);
+  outline-offset: 2px;
+}
 .tools-pop .more {
   margin-top: 4px;
   border-top: 1px solid var(--hm-line);
   padding-top: 4px;
 }
 .tools-pop .tip-once {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   display: flex;
   gap: 4px;
@@ -303,22 +361,22 @@ body.solo-panel .panel-tools {
 #turn-line,
 .panel-turn {
   position: relative;
-  height: calc(24px * var(--bz));
-  padding: 0 calc(8px * var(--bz));
+  height: calc(23px * var(--bz));
+  padding: 0 calc(10px * var(--bz));
   display: flex;
   align-items: center;
   gap: 6px;
   font-weight: 500;
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
 }
 #turn-line.mine,
 .panel-turn.mine {
-  background: color-mix(in srgb, var(--hm-accent) 4%, transparent);
+  background: var(--hm-accent-soft);
 } /* 纯色（原则 5）；「当前」= accent */
 .turn-no {
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
   color: var(--hm-text);
 }
@@ -327,11 +385,11 @@ body.solo-panel .panel-tools {
   align-items: center;
   gap: 4px;
   height: 16px;
-  padding: 0 6px;
+  padding: 0;
   border-radius: var(--hm-radius-pill);
-  background: rgba(var(--hm-surface-rgb) / 0.5);
+  background: transparent;
   color: var(--hm-text-2);
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   font-weight: 600;
 }
 .turn-who::before {
@@ -342,7 +400,7 @@ body.solo-panel .panel-tools {
   box-shadow: inset 0 0 0 1.5px currentColor;
 }
 .turn-who.mine {
-  background: var(--hm-accent-soft);
+  background: transparent;
   color: var(--hm-accent-text);
 } /* 我方回合 = 当前（accent），不用 ok */
 .turn-who.mine::before {
@@ -358,10 +416,11 @@ body.solo-panel .panel-tools {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+/* 12px 细线图标压在回合行上，--hm-text-2 实测只有 2.6–2.7:1（IR2-F-10）：图标用正文色 */
 .turn-elapsed .ic {
   width: 12px;
   height: 12px;
-  color: var(--hm-text-2);
+  color: var(--hm-text);
 }
 .turn-elapsed.warn {
   color: var(--hm-warn-text);
@@ -376,7 +435,7 @@ body.solo-panel .panel-tools {
   right: 0;
   bottom: 0;
   height: 2px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-track);
   overflow: hidden;
 }
 .turn-progress > i {
@@ -404,7 +463,7 @@ body.solo-panel .panel-tools {
   color: var(--hm-ok);
 }
 .turn-result.loss {
-  color: var(--hm-err);
+  color: var(--hm-err-text); /* 文字走 -text（UI-08） */
 }
 
 /* ---- ④ 告警行 22 ---- */
@@ -414,7 +473,7 @@ body.solo-panel .panel-tools {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--st-text, var(--hm-text-2));
   white-space: nowrap;
   overflow: hidden;
@@ -424,7 +483,9 @@ body.solo-panel .panel-tools {
   height: 14px;
   color: var(--st);
 }
+/* 正文整句写进来（IR-F-12），放不下时按实际宽度在行尾省略：min-width:0 让 flex 子项可收缩 */
 .alert-line .txt {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -438,69 +499,43 @@ body.solo-panel .panel-tools {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 calc(8px * var(--bz)) calc(6px * var(--bz));
+  padding: calc(6px * var(--bz)) calc(7px * var(--bz));
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-.rows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.block {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 6px;
-  border-top: 1px solid var(--hm-line);
-  padding-top: 2px;
-} /* C 级 */
-.block.stage {
-  border-top: 0;
-  margin-top: 0;
-  padding: 2px;
-  border-radius: var(--hm-radius-md);
-  background: color-mix(in srgb, var(--hm-accent) 2%, transparent);
-} /* B 级 */
-.block.stage .sep {
-  color: var(--hm-accent-text);
-}
-.block.collapsed > :not(.sep) {
-  display: none;
 }
 /* ---- ⑥ 计数器 ---- */
 .panel-counters {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
   padding: calc(6px * var(--bz)) calc(8px * var(--bz));
   border-top: 1px solid var(--hm-line);
+  background: var(--hm-panel-head, var(--hm-chip-bg));
 }
 .panel-counters:hover {
   opacity: 1;
 }
 .counter-badge {
-  --tone-text: var(--hm-text);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-chip-bg);
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--hm-surface-hover);
   border: 1px solid var(--hm-line);
 }
 .counter-label {
-  font-weight: 500;
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-weight: 400;
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
 }
 .counter-val {
   font-weight: 700;
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--tone-text);
   font-variant-numeric: tabular-nums;
 }
@@ -517,7 +552,7 @@ body.solo-panel .panel-tools {
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
-  font-size: 0.77em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   background: var(--hm-chip-bg);
   border: 1px dashed var(--hm-line-strong);
@@ -525,33 +560,32 @@ body.solo-panel .panel-tools {
 
 /* ---- ⑦ 底栏 26 ---- */
 .panel-footer {
-  height: calc(26px * var(--bz));
-  padding: 0 calc(8px * var(--bz));
+  height: calc(24px * var(--bz));
+  padding: 0 calc(10px * var(--bz));
   display: flex;
   align-items: center;
   gap: 4px;
   border-top: 1px solid var(--hm-line);
+  background: var(--hm-panel-head, var(--hm-chip-bg));
+  justify-content: space-between;
 }
 .foot-pill {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   height: 18px;
-  padding: 0 7px;
+  padding: 0 3px;
   border-radius: var(--hm-radius-pill);
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
+  background: transparent;
+  border: 1px solid transparent;
   font-weight: 600;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
 }
 .foot-pill b {
   color: var(--hm-text);
-}
-.foot-pill.deck {
-  color: var(--hm-accent-text);
 }
 .foot-pill .ic {
   width: 12px;
@@ -561,7 +595,8 @@ body.solo-panel .panel-tools {
   margin-left: auto;
 }
 
-/* ---- ⑧ resize grip ---- */
+/* ---- ⑧ resize grip ----
+   静止态 --hm-text-2、不再叠 .35 透明度（IR2-F-10：原先 1.5–1.7:1）；锁定态整块收起（overlay.css） */
 .resize-grip {
   position: absolute;
   right: 0;
@@ -571,8 +606,8 @@ body.solo-panel .panel-tools {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--hm-text-3);
-  opacity: 0.35;
+  color: var(--hm-text-2);
+  opacity: 1;
   cursor: nwse-resize;
   transition: opacity var(--hm-motion-fast) ease;
   z-index: 2;
@@ -583,27 +618,27 @@ body.solo-panel .panel-tools {
 .resize-grip:hover {
   color: var(--hm-accent);
 }
-body.solo-panel .resize-grip {
-  display: none;
-}
 
 /* ---- 手牌 chip（面板）与弧形 chip ---- */
 .coach {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 
-/* ---- 等待态 / 结算态 ---- */
-body[data-phase='waiting'] .panel-body > :not(.waiting-card),
+/* ---- 等待态 / 结算态 ----
+   阶段标记在 body 上，但等待卡只属于卡组面板：规则只藏 #deck-body / #deck-counters（IR-F-04）。
+   旧写法 `.panel-body > :not(.waiting-card)` 作用于所有面板——预览开着、构筑局卡组未识别时
+   对手面板只剩标题与底栏，战棋局里今日战棋一行也被一起抹掉。 */
+body[data-phase='waiting'] #deck-body > :not(.waiting-card),
 body[data-phase='waiting'] #turn-line,
-body[data-phase='waiting'] .panel-counters {
+body[data-phase='waiting'] #deck-counters {
   display: none;
 }
-body[data-phase='nodeck'] .panel-body > :not(.waiting-card),
-body[data-phase='nodeck'] .panel-counters {
+body[data-phase='nodeck'] #deck-body > :not(.waiting-card),
+body[data-phase='nodeck'] #deck-counters {
   display: none;
 } /* 局内无卡组：#turn-line 仍显示 */
 .waiting-card {
@@ -617,7 +652,7 @@ body[data-phase='nodeck'] .panel-counters {
   align-items: center;
   gap: 6px;
   font-weight: 600;
-  font-size: 0.92em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
 }
 .waiting-card .head .ic {
   width: 20px;
@@ -625,7 +660,7 @@ body[data-phase='nodeck'] .panel-counters {
   color: var(--hm-text-3);
 }
 .waiting-card .state {
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   display: flex;
   align-items: center;
@@ -637,7 +672,7 @@ body[data-phase='nodeck'] .panel-counters {
 .waiting-card .btn {
   align-self: flex-start;
   height: 26px;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 
 /* ---- 奥秘助手块 ---- */
@@ -646,12 +681,6 @@ body[data-phase='nodeck'] .panel-counters {
 }
 
 /* ---- 战棋 .bg-* ---- */
-.bg-env {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-  padding: 2px 0;
-}
 .bg-chip {
   display: inline-flex;
   align-items: center;
@@ -661,7 +690,7 @@ body[data-phase='nodeck'] .panel-counters {
   border-radius: var(--hm-radius-xs);
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
   white-space: nowrap;
   overflow: hidden;
@@ -689,9 +718,6 @@ body[data-phase='nodeck'] .panel-counters {
   border-color: var(--hm-accent-line);
   color: var(--hm-accent-text);
 }
-.bg-hp-curve {
-  height: 28px;
-}
 .bg-hp-curve .me {
   stroke: var(--hm-ok);
   stroke-width: 3;
@@ -700,15 +726,10 @@ body[data-phase='nodeck'] .panel-counters {
 .bg-hp-curve .opp {
   stroke: var(--hm-err);
   stroke-width: 3;
+  stroke-dasharray: 4 3; /* 对手虚线：与图例色标同形（D2-30 #4） */
   fill: none;
 }
 .bg-hero-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: calc(30px * var(--bz));
-  padding: 0 4px;
-  border-radius: var(--hm-radius-md);
   background: var(--hm-row-bg);
 }
 .bg-hero-row.me {
@@ -731,7 +752,7 @@ body[data-phase='nodeck'] .panel-counters {
   flex: none;
   background: var(--hm-chip-bg);
   font-weight: 700;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   font-variant-numeric: tabular-nums;
 }
 .bg-place.top1 {
@@ -746,16 +767,6 @@ body[data-phase='nodeck'] .panel-counters {
   background: var(--hm-err-soft);
   color: var(--hm-err-text);
 }
-.bg-hero-row .name {
-  flex: 1;
-  min-width: 0;
-  font-weight: 500;
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .bg-hero-row .me-dot {
   width: 6px;
   height: 6px;
@@ -767,7 +778,7 @@ body[data-phase='nodeck'] .panel-counters {
   align-items: center;
   gap: 4px;
   flex: none;
-  font-size: 0.885em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   font-variant-numeric: tabular-nums;
 }
 .bg-meta .hp {
@@ -783,7 +794,7 @@ body[data-phase='nodeck'] .panel-counters {
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
   font-weight: 700;
-  font-size: 0.77em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text);
   display: inline-flex;
   align-items: center;
@@ -794,7 +805,7 @@ body[data-phase='nodeck'] .panel-counters {
   color: var(--hm-text-3);
 } /* 「↑7」最近升本回合；全部历史进 data-tip */
 .bg-cloud-avg {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
 }
 .bg-hero-row .next-ic {
@@ -807,160 +818,36 @@ body[data-phase='nodeck'] .panel-counters {
   flex-direction: column;
   gap: 4px;
   padding: 4px 0;
-  border-top: 1px solid var(--hm-line);
 }
+/* 标题行只剩「折叠箭头 + 上次战斗」两个子元素（右侧胜率 / 模拟入口随 TD-06 / D-5 删除）：
+   不再 space-between，否则标签被推到行最右，与下一行「› 随从池」对不齐（IR2-F-15） */
 .bg-combat-block .head {
   height: 20px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   font-weight: 600;
-  font-size: 0.81em;
-}
-.bg-combat-block .head .src {
-  font-weight: 400;
-  color: var(--hm-text-3);
-}
-.bg-ratio {
-  display: flex;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  gap: 1px;
-  background: var(--hm-line);
-}
-.bg-ratio > i {
-  display: block;
-  height: 100%;
-}
-.bg-ratio .win {
-  background: var(--hm-ok);
-}
-.bg-ratio .tie {
-  background: var(--hm-tie);
-}
-.bg-ratio .loss {
-  background: var(--hm-err);
-}
-.bg-ratio.unsupported {
-  background: repeating-linear-gradient(90deg, var(--hm-unknown) 0 4px, transparent 4px 8px);
-}
-.bg-ratio.computing {
-  background: rgba(255, 255, 255, 0.1);
-}
-.bg-bignums {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.bg-bignum {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.bg-bignum b {
-  font-weight: 700;
-  font-size: 1.55em;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-.bg-bignum.win b {
-  color: var(--hm-ok-text);
-}
-.bg-bignum.tie b {
-  color: var(--hm-text-2);
-}
-.bg-bignum.loss b {
-  color: var(--hm-err-text);
-}
-.bg-bignum small {
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 500;
-  color: var(--hm-text-2);
-}
-.bg-lethal {
-  font-size: 0.81em;
-  color: var(--hm-text-2);
-  margin-left: auto;
-  align-self: flex-end;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 .bg-unsupported-why {
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-unknown);
-}
-.bg-sim-detail {
-  font-size: 0.81em;
-  color: var(--hm-text-2);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.bg-sim-detail.ok {
-  color: var(--hm-ok-text);
-}
-.bg-sim-detail.err {
-  color: var(--hm-err-text);
-}
-.bg-combat-tools {
-  display: flex;
-  gap: 4px;
-}
-.bg-combat-tools .btn {
-  height: 22px;
-  padding: 0 8px;
-  font-size: 0.81em;
-}
-.bg-combat-cols {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px 6px;
 }
 .bg-combat-cols .row {
   --row-h: 26px;
-}
-.bg-board-io {
-  display: none;
-} /* 仅 solo 渲染（focusable:false 合规） */
-body.solo-panel .bg-board-io {
-  display: block;
 }
 .bg-pool-block .tier-head {
   height: 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.81em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-2);
-}
-.bg-pool-block .row {
-  --row-h: 26px;
-  --gem-w: 22px;
-}
-.bg-pool-block .row .gem {
-  background: var(--hm-gem-common);
-}
-.bg-pool-block .row .rem {
-  font-size: 0.81em;
-  color: var(--hm-text-2);
-  margin-right: 6px;
-  font-variant-numeric: tabular-nums;
 }
 
-/* ---- 竞技场舞台 ---- */
-/* [LOCK] .arena-draft-stage 无 max-width、无 transform、含 pointer-events: none；.arena-draft-handle pointer-events: auto */
-.arena-draft-stage {
-  position: fixed;
-  left: 0;
-  top: 0;
-  width: 100vw;
-  height: 100vh;
-  pointer-events: none;
-  z-index: var(--z-arena-stage);
-  font-family: var(--hm-font);
-  color: var(--hm-text);
-  font-size: calc(13px * var(--arena-draft-font-scale, 1));
-}
+/* ---- 竞技场舞台 ----
+   舞台主规则、评分格、统计格与「推荐」胶囊只在 overlay.css 写一份（IR-F-14：原先两处各一份、
+   8 个属性互相覆盖，推荐胶囊一处钉 18px 高、另一处按 vh 放字，4K 下字高溢出底色）；
+   这里只留全屏层与独立窗共用的拖柄。 */
 .arena-draft-handle {
   pointer-events: auto;
   position: absolute;
@@ -979,101 +866,8 @@ body.solo-panel .bg-board-io {
 .arena-draft-handle:hover {
   opacity: 1;
 }
-.arena-draft-cards {
-  display: flex;
-  gap: 2vw;
-  justify-content: center;
-  align-items: flex-start;
-}
-.arena-draft-card-widget {
-  position: relative;
-  width: 14vw;
-  min-width: 160px;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5vh;
-}
-.arena-draft-card-widget .head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-.arena-draft-card-widget .head .nm {
-  font-weight: 600;
-  font-size: 1.1vh;
-  text-shadow: var(--hm-text-shadow);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.arena-draft-card-widget .head .n {
-  font-size: 1vh;
-  color: rgba(220, 228, 240, 0.78);
-  flex: none;
-}
-.arena-draft-stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.4vh;
-}
-.arena-draft-stat {
-  border-radius: var(--hm-radius-sm);
-  background: var(--hm-stage-bg);
-  border: 1px solid var(--hm-line);
-  padding: 0.5vh 0.7vw;
-  display: flex;
-  flex-direction: column;
-  gap: 0.2vh;
-}
-.arena-draft-stat .l {
-  font-weight: 500;
-  font-size: 1.05vh;
-  color: rgba(220, 228, 240, 0.78);
-}
-.arena-draft-stat .v {
-  font-weight: 700;
-  font-size: 1.55vh;
-  font-variant-numeric: tabular-nums;
-  color: #fff;
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
-}
-.arena-draft-stat .v.pos {
-  color: var(--hm-ok-text);
-}
-.arena-draft-stat .v.neg {
-  color: var(--hm-err-text);
-}
-.arena-draft-card-widget.best .arena-draft-stats {
-  box-shadow: 0 0 0 1px var(--hm-ok-line);
-  border-radius: var(--hm-radius-sm);
-}
-.arena-draft-card-badge {
-  position: absolute;
-  top: -0.8vh;
-  left: 50%;
-  transform: translateX(-50%);
-  height: 18px;
-  padding: 0 8px;
-  border-radius: var(--hm-radius-pill);
-  background: var(--hm-ok);
-  color: #fff;
-  font-weight: 600;
-  font-size: 1.05vh;
-  display: inline-flex;
-  align-items: center;
-  z-index: 2;
-}
-.arena-offer-low-data .head::after {
-  content: '○ 样本少';
-  font-size: 1vh;
-  color: var(--hm-sample-text);
-  flex: none;
-}
 .arena-draft-note {
-  font-size: 0.9vh;
+  font-size: max(var(--hm-fs-11), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   color: var(--hm-text-3);
   text-align: center;
   margin-top: 0.6vh;
@@ -1082,7 +876,7 @@ body.solo-panel .bg-board-io {
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
-  font: 600 11px/18px var(--hm-font);
+  font: 600 var(--hm-fs-11)/18px var(--hm-font);
   background: var(--hm-info-soft);
   color: var(--hm-info-text);
 }
@@ -1098,7 +892,7 @@ body.solo-panel .bg-board-io {
 .arena-picked > i {
   flex: 1;
   border-radius: 1px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hm-track);
 }
 .arena-picked > i.on {
   background: var(--hm-accent);
@@ -1114,7 +908,7 @@ body.solo-panel .bg-board-io {
   color: var(--hm-text);
   font-family: var(--hm-font);
   font-weight: 600;
-  font-size: 0.846em;
+  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   line-height: 1;
   display: flex;
   align-items: center;
@@ -1123,27 +917,27 @@ body.solo-panel .bg-board-io {
 
 /* ---- 独立窗口 ---- */
 body.solo-panel {
-  background: var(--hm-base);
   margin: 0;
 }
-/* [LOCK] `body.solo-panel .panel {` 三条 + `.panel-header { -webkit-app-region: drag }` */
+/* 圆角 / 边框 / 投影清零与可拖标题栏只在 overlay.css 写一份（renderShellFixes P1-2 锁在那边；D1-15 去重） */
 body.solo-panel .panel {
-  border-radius: 0;
-  border: none;
-  box-shadow: none;
-}
-body.solo-panel .panel-header {
-  -webkit-app-region: drag;
-}
-body.solo-panel .panel {
-  width: 100%;
-  height: 100%;
   max-width: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   transform: none;
   --panel-alpha: 1;
 }
 body.solo-panel #streamer-mask {
   display: none;
+}
+
+/* ---- 今日会话行（卡组面板：W-L；战棋面板：四项，D2-24）----
+   `.sep` 是 nowrap 的 flex 行：文字包在 .txt 里才能省略号截断，完整内容在 tip */
+.session-recap {
+  min-width: 0;
+  overflow: hidden;
+}
+.session-recap > .txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

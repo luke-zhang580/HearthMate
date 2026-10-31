@@ -1,0 +1,5 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"playerId":1,"tag":"CORPSES","type":"playerTag","value":5}
+{"playerId":1,"tag":"CURRENT_EXCAVATE_TIER","type":"playerTag","value":2}
+{"playerId":1,"tag":"NUM_TIMES_HERO_POWER_USED_THIS_GAME","type":"playerTag","value":3}
+{"playerId":2,"tag":"MAXRESOURCES","type":"playerTag","value":10}

@@ -1,0 +1,2 @@
+crates/hm-app/src/status_page.rs::settings_anchors_are_rows_of_the_settings_schema  3  # K2 lint（宿主侧写死两文件，hm-ui 侧扫全目录）：hm-domain 的 status_page.rs、onboarding.rs 两份源码（include_str! 2 处）里的 "set-…" 字面量，与 hm-ui src 整棵目录（递归 read_to_string 1 处）里 go_settings / go_settings_action / Tab::Settings 深链、夹具 anchor 的实参，都是设置 schema 的行 id（schema 只在 hm-app 取得到；hm-domain 不许读文件）
+crates/hm-memory/src/proc.rs::pid_lookup_never_opens_the_process  1  # K：关掉内存读取时 pid 查找不打开游戏进程（D-19 合规），Windows 专属驱动不了

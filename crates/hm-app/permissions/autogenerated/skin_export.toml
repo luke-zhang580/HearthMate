@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skin-export"
+description = "Enables the skin_export command without any pre-configured scope."
+commands.allow = ["skin_export"]
+
+[[permission]]
+identifier = "deny-skin-export"
+description = "Denies the skin_export command without any pre-configured scope."
+commands.deny = ["skin_export"]

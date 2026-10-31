@@ -1,0 +1,5 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":88,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"HAND","type":"zone"}
+{"deck":{"1":0,"2":0},"hand":{"1":0,"2":1},"type":"counts"}

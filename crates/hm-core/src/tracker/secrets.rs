@@ -1,0 +1,423 @@
+//! `archive/electron-ts:src/main/trackerSecrets.ts` 的机械翻译：候选池的手动排除状态与 `SecretVM`。
+//!
+//! 触发 / 排除的事件处理在 [`super::constructed`]；WP-1C 起本模块另管奥秘助手用到的
+//! 实体标签（`CLASS` / `SECRET_LOCKED` / `COUNTER` / `PREPARE_REVEALED`）与无面谜团记录。
+//!
+//! # 候选池（B2-03 / B2-05）
+//!
+//! * **按每个奥秘自己的职业取池**：解析器在奥秘入 SECRET 区时转发实体的 `CLASS`
+//!   （HDT `Secret.cs` 同口径）；拿不到时退回对手英雄职业（旧口径）。多个奥秘职业不同时
+//!   候选取各池的并集，一张候选「可能」= 至少一个职业池里有它、且那个奥秘没排除它。
+//! * **格式**：竞技场 / 地下竞技场的卡组奥秘用本赛季竞技场池，有来源的生成奥秘放宽到狂野
+//!   （生成池是否也受竞技场池限制未证）；经典只取 `VANILLA`；乱斗与幻变按狂野。
+//! * **无面谜团（TIME_860）**：我方打出时，对手那个奥秘就是我看到的两张里「没选的那张」；
+//!   对手打出时，分给我的那张不会是对手自己的（HDT `SecretsManager` 同口径）。
+
+use indexmap::{IndexMap, IndexSet};
+
+use crate::cards_db::{card_class_name, CardData, CardPoolFormat};
+use crate::rules::gen_pool::{card_matches_gen_pool_shape, gen_pool_card_of, GenPoolSource};
+use crate::rules::pools::DrawPoolFilter;
+use crate::types::{CardLiteVM, SecretCardVM, SecretVM};
+
+use super::constructed::{TagEv, ZoneEv};
+use super::session::FacelessEnigmaRec;
+use super::Tracker;
+
+/// 无面谜团（「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」）。
+pub const FACELESS_ENIGMA: &str = "TIME_860";
+/// 无面谜团的 dbfId（CREATOR_DBID 只给数值时用）。
+const FACELESS_ENIGMA_DBF: i64 = 119_740;
+
+/// 一个未知奥秘在候选推断里的全部约束。
+struct SecretSlot {
+    /// 该奥秘可能来自的池（归一化 id）。
+    pool: IndexSet<String>,
+    /// 已排除（归一化 id）。
+    elim: IndexSet<String>,
+}
+
+/// 学派是公开抽牌条件；费用等可在牌库内被修改，不能拿卡库基础值硬排除。
+fn drawn_school_matches(card: &CardData, filter: &DrawPoolFilter) -> bool {
+    if let Some(any) = filter.any.as_ref().filter(|a| !a.is_empty()) {
+        return any
+            .iter()
+            .any(|sub| drawn_school_matches(card, &filter.merged_with(sub)));
+    }
+    filter
+        .spell_school
+        .as_ref()
+        .is_none_or(|s| card.spell_school.as_ref() == Some(s))
+}
+
+impl Tracker {
+    /// 手动排除/恢复某个奥秘候选（TS `toggleSecret`）。
+    pub fn toggle_secret(&mut self, card_id: &str) {
+        let nid = self.rules.normalize_secret_id(card_id);
+        if self.cs.secret_manual_excluded.contains(&nid) {
+            self.cs.secret_manual_excluded.shift_remove(&nid);
+        } else {
+            self.cs.secret_manual_excluded.insert(nid);
+        }
+        self.fire_change();
+    }
+
+    /// 奥秘候选池的格式档（B2-05）。
+    ///
+    /// `created`：该奥秘有来源（CREATOR）。竞技场里生成的奥秘不一定出自本赛季竞技场池，放宽到狂野。
+    #[must_use]
+    pub fn secret_pool_format(&self, created: bool) -> CardPoolFormat {
+        self.card_pool_format(created)
+    }
+
+    /// 本局的卡池格式档（B2-05；奥秘池与生成 / 发现池共用一张分支表，IR2-I2-03）。
+    ///
+    /// | 局面 | `generated = false`（卡组里带来的） | `generated = true`（本局生成 / 发现的） |
+    /// | --- | --- | --- |
+    /// | 竞技场 / 地下竞技场 | 本赛季竞技场池 | 狂野（生成池是否也受竞技场池限制未证，⏳，宁多列不漏列） |
+    /// | 乱斗 | 狂野 | 狂野 |
+    /// | `FT_STANDARD` | 标准 | 标准 |
+    /// | `FT_CLASSIC` | 只取 `VANILLA` | 只取 `VANILLA` |
+    /// | 其余（狂野；幻变 `FT_TWIST` 已退役） | 狂野 | 狂野 |
+    #[must_use]
+    pub(crate) fn card_pool_format(&self, generated: bool) -> CardPoolFormat {
+        let gt = self.cs.meta.game_type.as_deref();
+        if crate::game_type::is_arena_type(gt) {
+            return if generated {
+                CardPoolFormat::Wild
+            } else {
+                CardPoolFormat::Arena
+            };
+        }
+        if crate::game_type::GameType::TavernBrawl.is(gt) {
+            return CardPoolFormat::Wild;
+        }
+        match self.cs.game.format_type.as_deref() {
+            Some("FT_STANDARD") => CardPoolFormat::Standard,
+            Some("FT_CLASSIC") => CardPoolFormat::Classic,
+            // 狂野；幻变（FT_TWIST）已退役，按狂野处理
+            _ => CardPoolFormat::Wild,
+        }
+    }
+
+    /// 无面谜团对某个对手奥秘的约束：`(只能是这些, 不会是这些)`（均为原始 id）。
+    fn faceless_pin(&self, entity_id: i64) -> Option<(Vec<String>, Vec<String>)> {
+        let rec = self
+            .cs
+            .faceless_enigma
+            .values()
+            .find(|r| r.opp_secrets.contains(&entity_id))?;
+        if !rec.offer.is_empty() {
+            let mut allowed = rec.offer.clone();
+            if let Some(mine) = &rec.mine {
+                let mine_nid = self.rules.normalize_secret_id(mine);
+                if let Some(at) = allowed
+                    .iter()
+                    .position(|id| self.rules.normalize_secret_id(id) == mine_nid)
+                {
+                    allowed.remove(at);
+                }
+            }
+            return Some((allowed, Vec::new()));
+        }
+        rec.mine.clone().map(|m| (Vec::new(), vec![m]))
+    }
+
+    /// 一个未知奥秘的候选池与排除集（B2-03 / B2-05 / 无面谜团）。
+    fn secret_slot(
+        &self,
+        entity_id: i64,
+        elim: &IndexSet<String>,
+        hero_class: Option<&str>,
+        known_ids: &[String],
+        cards_out: &mut IndexMap<String, CardData>,
+    ) -> SecretSlot {
+        let creator = self.cs.secret_creators.get(&entity_id);
+        let klass = self
+            .cs
+            .secret_classes
+            .get(&entity_id)
+            .map(String::as_str)
+            .or(hero_class);
+        let format = self.secret_pool_format(creator.is_some());
+        let mut pool_cards = klass
+            .map(|k| self.cards.secrets_of_class(k, format))
+            .unwrap_or_default();
+        let mut elim = elim.clone();
+        elim.extend(known_ids.iter().cloned());
+        if let Some((allowed, excluded)) = self.faceless_pin(entity_id) {
+            for id in &excluded {
+                elim.insert(self.rules.normalize_secret_id(id));
+            }
+            if !allowed.is_empty() {
+                // 我看到的那张可能不在该职业 / 格式池里（「随机奥秘」的池未证）：补进候选
+                for id in &allowed {
+                    let nid = self.rules.normalize_secret_id(id);
+                    let present = pool_cards
+                        .iter()
+                        .any(|c| self.rules.normalize_secret_id(&c.id) == nid);
+                    if !present {
+                        if let Some(c) = self.cards.get_by_alias(id) {
+                            pool_cards.push(c.clone());
+                        }
+                    }
+                }
+                let allow: IndexSet<String> = allowed
+                    .iter()
+                    .map(|id| self.rules.normalize_secret_id(id))
+                    .collect();
+                for c in &pool_cards {
+                    let nid = self.rules.normalize_secret_id(&c.id);
+                    if !allow.contains(&nid) {
+                        elim.insert(nid);
+                    }
+                }
+            }
+        }
+        let pool_ids: Vec<String> = pool_cards.iter().map(|c| c.id.clone()).collect();
+        if let Some(creator) = creator {
+            let related = self.cards.related_groups_of(creator);
+            let allowed = self.rules.secret_ids_from_related_cards(&related.tokens);
+            for id in self
+                .rules
+                .secret_source_eliminations(&pool_ids, allowed.as_deref())
+            {
+                elim.insert(id);
+            }
+            // 没有固定 RELATED tokens 的随机生成器，也可由声明式生成池约束学派/形态。
+            // 对局内复制/复活池会受当时状态影响，不能用当前状态倒推。
+            if let Some(filter) = self
+                .rules
+                .gen_pool_of(creator)
+                .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)))
+            {
+                for c in &pool_cards {
+                    if !card_matches_gen_pool_shape(&gen_pool_card_of(c), filter) {
+                        elim.insert(self.rules.normalize_secret_id(&c.id));
+                    }
+                }
+            }
+        }
+        // 抽牌器约束与创建者池取交集，包含生成后洗入再抽到的奥秘。
+        // HDT: https://github.com/HearthSim/Hearthstone-Deck-Tracker/commit/98de5ceaab1f57ac181d0f1e8dbe6810909965bf
+        if let Some(filter) = self
+            .cs
+            .entity_drawers
+            .get(&entity_id)
+            .and_then(|id| self.rules.draw_pool_of(id))
+        {
+            for c in &pool_cards {
+                if !drawn_school_matches(c, filter) {
+                    elim.insert(self.rules.normalize_secret_id(&c.id));
+                }
+            }
+        }
+        let mut pool = IndexSet::new();
+        for c in pool_cards {
+            pool.insert(self.rules.normalize_secret_id(&c.id));
+            cards_out.entry(c.id.clone()).or_insert(c);
+        }
+        SecretSlot { pool, elim }
+    }
+
+    /// TS `secretVM`（VM 键名是 `secrets`，故方法名取复数）。
+    #[must_use]
+    pub fn secrets_vm(&self) -> Option<SecretVM> {
+        if self.cs.active_secrets.is_empty() {
+            return None;
+        }
+        let hero_class = self.class_of_player(self.resolve_opp_pid(None));
+        // 身份已知的在场奥秘：同名奥秘不可同时在场，其余未知奥秘都排除它们（CR-48）
+        let known_ids: Vec<String> = self
+            .cs
+            .opp_known_secrets
+            .iter()
+            .filter(|(eid, _)| self.cs.active_secrets.contains_key(*eid))
+            .map(|(_, card_id)| self.rules.normalize_secret_id(card_id))
+            .collect();
+        // 身份已知的奥秘（被偷走的我方奥秘 / 以明牌入区的对手奥秘）不参与候选推断。
+        // 候选 = 各奥秘池的并集，按首次出现的池序（同职业同格式时与旧口径逐张一致）。
+        let mut cards: IndexMap<String, CardData> = IndexMap::new();
+        let slots: Vec<SecretSlot> = self
+            .cs
+            .active_secrets
+            .iter()
+            .filter(|(eid, _)| !self.cs.opp_known_secrets.contains_key(*eid))
+            .map(|(eid, elim)| {
+                self.secret_slot(*eid, elim, hero_class.as_deref(), &known_ids, &mut cards)
+            })
+            .collect();
+        // 全部活跃奥秘身份已知时无候选可猜
+        let mut candidates: Vec<SecretCardVM> = if slots.is_empty() {
+            Vec::new()
+        } else {
+            cards
+                .values()
+                .map(|c| {
+                    let nid = self.rules.normalize_secret_id(&c.id);
+                    let possible_somewhere = slots
+                        .iter()
+                        .any(|s| s.pool.contains(&nid) && !s.elim.contains(&nid));
+                    let manual = self.cs.secret_manual_excluded.contains(&nid);
+                    let info = self.rules.secret_trigger_info(&nid);
+                    SecretCardVM {
+                        card_id: c.id.clone(),
+                        name: c.name.clone(),
+                        cost: c.cost,
+                        possible: !manual && possible_somewhere,
+                        triggers: (!info.triggers.is_empty()).then(|| {
+                            info.triggers
+                                .iter()
+                                .map(|t| t.as_str().to_string())
+                                .collect()
+                        }),
+                        manual_only: info.manual_only.then_some(true),
+                        conditional: info.conditional.then_some(true),
+                        manual: manual.then_some(true),
+                    }
+                })
+                .collect()
+        };
+        let known: Vec<CardLiteVM> = self
+            .cs
+            .opp_known_secrets
+            .values()
+            .map(|card_id| {
+                let card = self
+                    .cards
+                    .get(card_id)
+                    .or_else(|| self.cards.get_by_alias(card_id));
+                CardLiteVM {
+                    card_id: card_id.clone(),
+                    name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
+                    cost: card.map_or(0, |c| c.cost),
+                    ..CardLiteVM::default()
+                }
+            })
+            .collect();
+        // WASM 批 4 O-02：仍可能的在前、已排除沉底（稳定，TS 渲染层再排一遍不换序），并给出「可能 x/y」的 x
+        crate::game_view::sort_secret_candidates(&mut candidates);
+        Some(SecretVM {
+            count: self.cs.active_secrets.len() as i64,
+            possible_count: Some(crate::game_view::secret_possible_count(&candidates)),
+            candidates,
+            known: (!known.is_empty()).then_some(known),
+        })
+    }
+
+    /* ═══════════ WP-1C 转发的实体标签 ═══════════ */
+
+    /// `CLASS` / `SECRET_LOCKED` / `COUNTER` / `PREPARE(_REVEALED)`；认领了返回 `true`。
+    pub(crate) fn on_secret_entity_tag(&mut self, ev: &TagEv) -> bool {
+        match ev.tag.as_str() {
+            "CLASS" => {
+                if let Some(name) = card_class_name(ev.value) {
+                    self.cs.secret_classes.insert(ev.entity_id, name.to_owned());
+                }
+            }
+            "SECRET_LOCKED" => {
+                if ev.value > 0 {
+                    self.cs.secret_locked.insert(ev.entity_id);
+                } else {
+                    self.cs.secret_locked.shift_remove(&ev.entity_id);
+                }
+            }
+            "COUNTER" => {
+                if ev.value > 0 {
+                    self.cs.countered.insert(ev.entity_id);
+                } else {
+                    self.cs.countered.shift_remove(&ev.entity_id);
+                }
+            }
+            "PREPARE_REVEALED" => {
+                // 对手把手牌拖进牌库做「预备」时短暂置 1（真实日志 1→0）；标记要留到它离手
+                if ev.value > 0
+                    && ev.controller != self.cs.my_player_id
+                    && self.cs.opp_hand.contains_key(&ev.entity_id)
+                {
+                    self.cs.opp_prepared.insert(ev.entity_id);
+                }
+            }
+            "PREPARE" => {}
+            _ => return false,
+        }
+        true
+    }
+
+    /// 这次打出是否被反制（`COUNTER`）；是则记进 `*_countered_played`（B2-15）。
+    ///
+    /// `COUNTER` 在反制奥秘的 TRIGGER 块里置位，早于延迟到 PLAY 块尾（或该法术进墓地时）
+    /// 才发出的打出 Zone 事件，所以这里查得到。
+    pub(crate) fn note_countered_play(
+        &mut self,
+        entity_id: i64,
+        card_id: &str,
+        mine: bool,
+    ) -> bool {
+        if !self.cs.countered.contains(&entity_id) {
+            return false;
+        }
+        let map = if mine {
+            &mut self.cs.my_countered_played
+        } else {
+            &mut self.cs.opp_countered_played
+        };
+        *map.entry(card_id.to_owned()).or_insert(0) += 1;
+        true
+    }
+
+    /// 奥秘锁定期间不落排除（B2-04，HDT `Secret.Exclude` 遇 `SECRET_LOCKED` 跳过）。
+    #[must_use]
+    pub(crate) fn secret_is_locked(&self, entity_id: i64) -> bool {
+        self.cs.secret_locked.contains(&entity_id)
+    }
+
+    /// 发现事件：我方无面谜团给出的两张（B2-03）。
+    pub(crate) fn note_faceless_offer(
+        &mut self,
+        player_id: Option<i64>,
+        source_card_id: Option<&str>,
+        card_ids: Vec<String>,
+    ) {
+        if player_id != Some(self.cs.my_player_id)
+            || source_card_id.map(crate::card_id::strip_set_prefix) != Some(FACELESS_ENIGMA)
+            || card_ids.is_empty()
+        {
+            return;
+        }
+        let turn = self.cs.game.turn;
+        let rec = self.cs.faceless_enigma.entry(turn).or_default();
+        rec.offer = card_ids;
+    }
+
+    fn is_faceless_creator(&self, ev: &ZoneEv) -> bool {
+        ev.creator_card_id
+            .as_deref()
+            .map(crate::card_id::strip_set_prefix)
+            == Some(FACELESS_ENIGMA)
+            || ev.creator_dbf_id == Some(FACELESS_ENIGMA_DBF)
+    }
+
+    /// 区移动收尾（pipeline 之后）：奥秘职业 / 锁定的清理、无面谜团记录、预备标记清理。
+    pub(crate) fn note_secret_zone(&mut self, ev: &ZoneEv) {
+        if ev.from == "SECRET" && ev.to != "SECRET" {
+            self.cs.secret_classes.shift_remove(&ev.entity_id);
+            self.cs.secret_locked.shift_remove(&ev.entity_id);
+        }
+        if ev.from == "HAND" && ev.to != "HAND" {
+            self.cs.opp_prepared.shift_remove(&ev.entity_id);
+        }
+        if ev.to == "SECRET" && ev.from != "SECRET" && self.is_faceless_creator(ev) {
+            let turn = self.cs.game.turn;
+            let mine = ev.controller == self.cs.my_player_id;
+            let rec: &mut FacelessEnigmaRec = self.cs.faceless_enigma.entry(turn).or_default();
+            if mine {
+                if !ev.card_id.is_empty() {
+                    rec.mine = Some(ev.card_id.clone());
+                }
+            } else if !rec.opp_secrets.contains(&ev.entity_id) {
+                rec.opp_secrets.push(ev.entity_id);
+            }
+        }
+    }
+}

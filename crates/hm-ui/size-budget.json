@@ -1,0 +1,196 @@
+{
+  "about": "hm-ui 两个 wasm 包（主窗 / 悬浮层）的体积预算（R12-X1），唯一来源：编排者 ui-gate、CI（rust.yml 的 package 作业，r15 从 windows 测试作业拆出）与 cargo xtask ui-size 共读这一份。规则见 cargo xtask ui-size（xtask/src/tasks/ui_size.rs 头注释）：gz 超 max 即红，余量（max − gz）< warnRatio × 该包 margin 预警；实测比 max 低超过 step 时，--update 把 max 下调到 floor((实测 + margin) / roundTo) × roundTo；max 只许经 history 追加条目改动，上调须手写 reason 与 approvedBy（谁批准的），--base 比较时既有条目一字不许改。",
+  "method": {
+    "id": "gnu-gzip-9n",
+    "description": "GNU gzip -9 -n -c <文件> 的输出字节数（= gzip -9 -n -c <文件> | wc -c）。不用 Node 的 zlib：GNU gzip 的 deflate 是自己的实现，分块时机与 zlib 不同，字节数对不上。产物须经 cargo xtask build-ui 的 release 档构建（--remap-path-prefix 把仓库根 / CARGO_HOME / RUSTUP_HOME 映射成固定前缀），wasm 里残留构建机绝对路径即不作数。"
+  },
+  "warnRatio": 0.5,
+  "roundTo": 1000,
+  "packages": {
+    "main": {
+      "label": "主窗包",
+      "wasm": "^hm-ui-[0-9a-f]+_bg\\.wasm$",
+      "companions": [
+        {
+          "file": "^hm-ui-[0-9a-f]+\\.js$",
+          "why": "主窗包胶水 JS，boot.js 按 data-js 加载"
+        }
+      ],
+      "max": 1023000,
+      "step": 25000,
+      "margin": 10000,
+      "last": {
+        "gz": 1013164,
+        "raw": 2435097,
+        "date": "2026-10-11",
+        "commit": "7b0bf1a8"
+      }
+    },
+    "overlay": {
+      "label": "悬浮层包",
+      "wasm": "^hm-ui-overlay_bg\\.wasm$",
+      "companions": [
+        {
+          "file": "^overlay\\.html$",
+          "why": "悬浮层页，加载悬浮层包；r14 起随包装到 dist/tauri 根，r15 起是悬浮层 / 独立面板唯一的页（TS 悬浮层与试用开关 overlayEngine 已删）"
+        },
+        {
+          "file": "^hm-ui-overlay\\.js$",
+          "why": "悬浮层包胶水 JS，boot.js 按 data-js 加载；r14 起与悬浮层包一起随包"
+        }
+      ],
+      "max": 709000,
+      "step": 10000,
+      "margin": 5000,
+      "last": {
+        "gz": 704061,
+        "raw": 1882875,
+        "date": "2026-10-10",
+        "commit": "18153789"
+      }
+    }
+  },
+  "history": [
+    {
+      "date": "2026-10-07",
+      "package": "main",
+      "from": null,
+      "to": 1020000,
+      "reason": "r11 拆主窗 / 悬浮层双 wasm 后首次按包设限：主窗包实测 1 013 284 B（INT-r11 全量 @ d19e0e53），留约 6.7 KB",
+      "approvedBy": "编排者（INT-r11）"
+    },
+    {
+      "date": "2026-10-07",
+      "package": "overlay",
+      "from": null,
+      "to": 150000,
+      "reason": "r11 拆包后悬浮层包首次设限：实测 141 959 B（INT-r11 全量 @ d19e0e53）",
+      "approvedBy": "编排者（INT-r11）"
+    },
+    {
+      "date": "2026-10-07",
+      "package": "main",
+      "from": 1020000,
+      "to": 1060000,
+      "reason": "r12 批 3（设置页三包 + 主窗投影）的批末目标：设置页合入后主窗包涨约 245 KB（预算约 140 KB），投影省约 94 KB 后仍约 1 160 KB，定 1 060 000 并派 w3-size-settings 瘦身",
+      "approvedBy": "编排者（IMPL-BRIEF-r12）"
+    },
+    {
+      "date": "2026-10-07",
+      "package": "main",
+      "from": 1060000,
+      "to": 1130000,
+      "reason": "批 3 末实测 1 122 921 B（r12 终轮 @ 9ffea898）：1 060 000 在不砍设置页功能、不开 erase_components（用户 10-07 决定不开）的前提下不可达（原规划 1 150 000）；定 1 130 000，此后只降不升",
+      "approvedBy": "用户 10-07；r12 验收 §2-6 认可（docs/REVIEW.md §1.15「阈值决定」）"
+    },
+    {
+      "date": "2026-10-08",
+      "package": "overlay",
+      "from": 150000,
+      "to": 580000,
+      "reason": "r14 WASM 批 4 / 批 5 悬浮层正式实现（壳 + 构筑卡组 / 对手 / HUD / 计数徽章 / 留牌 / 手牌标记 / 卡牌大图悬浮层版 + 战棋 + 竞技场）合入悬浮层包：架构规约 WASM-BRIEF-w4 §7 估算批 4 后约 477 KB、批 4+5 后约 572 KB（±15%），各包自估合计净增约 +300～400 KB。悬浮层本波不切发布（出货仍 TS），上限先按估算放到 580 000，集成实测后按棘轮下调；r15 计划做悬浮层二级投影压回 ≤ 520 000",
+      "approvedBy": "编排者 work-8f（10-08，已告用户，用户可改）"
+    },
+    {
+      "date": "2026-10-08",
+      "package": "main",
+      "from": 1130000,
+      "to": 1050000,
+      "reason": "r14 主窗二级投影（r14-proj2）+ w4-size 整帧 / 回包解码换只认对象的 &Value 后端 ObjDe（312f9b6d，主窗 −46 438）后实测 1 040 295 B（w4-size @ 79d100c7，build:ui release + remap）；按棘轮 floor((1 040 295 + 10 000) / 1000) × 1000 下调",
+      "approvedBy": "编排者 work-8f（10-08，只降）"
+    },
+    {
+      "date": "2026-10-08",
+      "package": "overlay",
+      "from": 580000,
+      "to": 760000,
+      "reason": "U2（用户 10-08 裁定：压完按实测上调，history 写理由 + 体积分解）。悬浮层批 4 / 批 5 全部合入后实测 849 154（int/r14 @ 723e63a1）；w4-size 零行为差压缩三项：二级投影 e2f2ba03 −49 657、ObjDe 解码后端 312f9b6d −44 115、投影再收一层 79d100c7 −5 283，头 79d100c7 实测 750 020（raw 1 971 967）。体积分解（twiggy，raw）：leptos / tachys 视图泛型 284 514、serde 合计 272 714、面板 bg 160 052 / deck 151 809 / opp + hud + stage + arena + badges + zoom 约 238 K、壳 89 316、卡牌大图 92 202、数据段 127 692、std 97 935。580 000 在不开 erase_components（用户 10-07 定不开）、不砍功能前提下不可达：余下可做的 PoC / 回放驱动移出正式包 −29 K、浮点格式化走 JS −7 K 推 r15（全上约 629 K）；详见 impl/r14/reports/w4-size.md §0 / §1 / §5",
+      "approvedBy": "用户 10-08 U2（压完按实测上调）；编排者 work-8f 执行"
+    },
+    {
+      "date": "2026-10-09",
+      "package": "main",
+      "from": 1050000,
+      "to": 1026000,
+      "reason": "棘轮下调：实测 1016296 B + 余量 10000 B，按 1000 B 向下取整",
+      "commit": "ff50649e"
+    },
+    {
+      "date": "2026-10-10",
+      "package": "overlay",
+      "from": 760000,
+      "to": 716000,
+      "reason": "棘轮下调：实测 711881 B + 余量 5000 B，按 1000 B 向下取整",
+      "commit": "11358520"
+    },
+    {
+      "date": "2026-10-10",
+      "package": "main",
+      "from": 1026000,
+      "to": 1010000,
+      "reason": "棘轮下调：实测 1000742 B + 余量 10000 B，按 1000 B 向下取整",
+      "commit": "9de0055b"
+    },
+    {
+      "date": "2026-10-10",
+      "package": "overlay",
+      "from": 716000,
+      "to": 709000,
+      "reason": "棘轮下调：实测 704061 B + 余量 5000 B，按 1000 B 向下取整",
+      "commit": "18153789"
+    },
+    {
+      "date": "2026-10-11",
+      "package": "main",
+      "from": 1010000,
+      "to": 1023000,
+      "reason": "上调（一次性，下不为例）：审阅 2026-10-11 修复（A04 笔记按键代次与串行保存、A05 统计追平、A06/A07 回放代次与 LRU、A08 状态流 ACK / 心跳 / 坏帧重同步、A09 窄窗布局、A03 备份回放开关）使主窗包实测 1013164 B 超原上限 1010000 B；按棘轮口径取实测 + 余量 10000 B 向下取整到 1000 B。此后超限须先削减，不再上调",
+      "approvedBy": "用户（2026-10-11 会话裁定「提升主窗上限，下不为例」）",
+      "commit": "7b0bf1a8"
+    }
+  ],
+  "ruleChanges": [
+    {
+      "date": "2026-10-08",
+      "path": "packages.overlay.companions",
+      "reason": "r14-ovl-trial：悬浮层页与悬浮层胶水 JS 起随包装进 dist/tauri 根，只更新两条 why 说明（匹配正则未改）",
+      "approvedBy": "编排者 work-8f（10-08）"
+    },
+    {
+      "date": "2026-10-09",
+      "path": "warnRatio",
+      "reason": "预警改按余量：余量 < warnRatio × 该包 margin 才预警（0.5 = 主窗不足 5 000 B、悬浮层不足 2 500 B）。旧口径 gz ≥ 90% × max 与棘轮矛盾——上限定在实测 + margin，下调后天然 99% 上下，CI 每次都报「已到上限 98.8% / 99.2%」等于没报",
+      "approvedBy": "用户（luke-zhang580，2026-10-09 会话内裁定）"
+    },
+    {
+      "date": "2026-10-09",
+      "path": "about",
+      "reason": "说明文字跟上 warnRatio 的新口径（余量 < warnRatio × margin 预警）",
+      "approvedBy": "用户（luke-zhang580，2026-10-09 会话内裁定）"
+    },
+    {
+      "date": "2026-10-10",
+      "path": "about",
+      "reason": "说明文字订正：CI 体积门禁随出包段拆到 rust.yml 的 package 作业（r15 外审 C1），不再在 windows 测试作业；规则与数值未改",
+      "approvedBy": "编排者 work-9e（10-10，r15 w4-docs 派单订正审阅登记的过时说法）"
+    },
+    {
+      "date": "2026-10-10",
+      "path": "packages.overlay.companions",
+      "reason": "说明文字订正：r15 删 TS 悬浮层与试用开关 overlayEngine 后，overlay.html 是悬浮层 / 独立面板唯一的页（prep 08913d5f 随删 TS 改写，摘入 r15c 时补登记）；规则与数值未改",
+      "approvedBy": "编排者 work-9e（10-10，r15c 切换门禁 ui-size --base 报未登记改动）"
+    },
+    {
+      "date": "2026-10-11",
+      "path": "about",
+      "reason": "说明文字订正：scripts/check-ui-size.mjs 已随 de-npm 删除，改指 cargo xtask ui-size（规则见 xtask/src/tasks/ui_size.rs 头注释）；规则与数值未改",
+      "approvedBy": "编排者（10-11，r15d d-size 派单，审阅 work-55 登记 NEW-r15c-b2hb-02）"
+    },
+    {
+      "date": "2026-10-11",
+      "path": "method.description",
+      "reason": "说明文字订正：npm run build:ui 已随 de-npm 删除（仓库已无 package.json），改指 cargo xtask build-ui；量法与数值未改",
+      "approvedBy": "编排者（10-11，r15d d-size 派单，与 NEW-r15c-b2hb-02 同类的过时说法顺带订正）"
+    }
+  ]
+}

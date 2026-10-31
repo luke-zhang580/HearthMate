@@ -1,0 +1,28 @@
+D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=10 CardID=HERO_08
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=50 CardID=OG_280
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=60 CardID=CFM_712_t01
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=JADE_GOLEM value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=60 tag=JADE_GOLEM value=9
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=10 tag=INVOKE_COUNTER value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=PLAYED_CTHUN_EYE value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=50 tag=CTHUN_ATTACK_BUFF value=4
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=50 tag=CTHUN_HEALTH_BUFF value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=50 tag=TAG_SCRIPT_DATA_NUM_1 value=3

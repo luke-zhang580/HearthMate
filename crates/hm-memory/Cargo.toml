@@ -1,0 +1,44 @@
+[package]
+name = "hm-memory"
+description = "HearthMate 只读内存侧车：Mono 内存读取 + 炉石窗口跟踪（lib + bin HmReader，协议 v2）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# 迁自仓库根的 `sidecar-rs/`（保留 git 历史）。lib 供 hm-app 进程内线程直接调用，
+# bin 仍叫 HmReader.exe、输出协议逐字节不变（docs/侧车协议v2.md）。
+[lib]
+name = "hm_memory"
+path = "src/lib.rs"
+
+[[bin]]
+name = "HmReader"
+path = "src/bin/HmReader.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+# Win32 只在 Windows 目标上编译；Linux host 走 src/proc.rs / src/window.rs 的占位实现，
+# 保证 cargo test 与 cargo build 在开发机上可跑（纯函数逻辑全部 host 可测）。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# 发布档在工作区根 Cargo.toml 的 [profile.release]（成员 manifest 的 profile 会被 cargo 忽略）。

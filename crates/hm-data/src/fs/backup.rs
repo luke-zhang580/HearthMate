@@ -1,0 +1,893 @@
+//! 备份包与恢复入口（TS：`archive/electron-ts:src/main/fsSafe.ts` 的 `BACKUP_*` / `backup*` /
+//! `listCorruptBackups` / `restoreUserDataFiles` / `userDataFile`）。
+//!
+//! # 备份包长什么样
+//!
+//! ```text
+//! <用户选的父目录>/hearthmate-backup-2026-09-19T12-00-00-000Z/
+//!   matches.json           ← BACKUP_USER_DATA_FILES 逐个复制（缺文件跳过，不造空档）
+//!   matches.json.wal
+//!   matches.archive.jsonl
+//!   …
+//!   skins/…                ← BACKUP_USER_DATA_TREES 整树复制（皮肤底图与命名预设）
+//!   replays/…              ← 同上（逐回合回放片段 `<键>.log.gz`，审阅 A03）
+//!   manifest.json          ← { format, version, createdAt, files, entries?, note }
+//! ```
+//!
+//! 写入过程先落在 `.hearthmate-backup-<pid>-<nowMs>.tmp` 暂存目录，成功后整体改名——
+//! 与单文件原子写同一思路（中途失败不会留下半个备份包）。
+//!
+//! # TS → Rust 对应表
+//!
+//! | TS | Rust |
+//! | --- | --- |
+//! | `BACKUP_USER_DATA_FILES` | [`BACKUP_USER_DATA_FILES`] |
+//! | `BACKUP_USER_DATA_TREES` | [`BACKUP_USER_DATA_TREES`] |
+//! | `backupDirStamp(iso)` | [`backup_dir_stamp`] |
+//! | `backupDestDir(parent, stamp)` | [`backup_dest_dir`] |
+//! | `backupStagingDir(parent, pid, nowMs)` | [`backup_staging_dir`] |
+//! | `isBackupDirName(name)` | [`is_backup_dir_name`] |
+//! | `backupCopyUserDataFiles` | [`backup_copy_user_data_files`] |
+//! | `backupCopyUserDataTree` | [`backup_copy_user_data_tree`] |
+//! | `restoreUserDataFiles` | [`crate::fs::restore::stage_restore`]（暂存 + 重启前换入；IR2-B-02 删了只在测试里用的同名副本） |
+//! | `listCorruptBackups` | [`list_corrupt_backups_from`]（按文件名分组；读目录的磁盘版生产零调用，IR2-B-09 删除） |
+//! | `backupDigestOf` / `backupFileDigest` | [`BackupManifestEntry`]（sha256 由调用方提供，见下） |
+//! | `backupManifestJson` | [`backup_manifest_json`] |
+//! | `userDataFile` / `backupJoin` | [`user_data_file`] / [`backup_join`] |
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::FsError;
+
+/// 用户目录里可进备份包的文件名；缺文件跳过，不造空档（TS `BACKUP_USER_DATA_FILES`）。
+///
+/// 顺序即 TS 里的顺序，manifest 的 `files` 逐字节可比。
+pub const BACKUP_USER_DATA_FILES: [&str; 15] = [
+    "matches.json",
+    "matches.json.wal",
+    // 只追加的战绩归档与退出时 spill 的待重投队列：不备份等于备份包缺一段历史
+    "matches.archive.jsonl",
+    "pending-matches.json",
+    "decks.json",
+    // 卡组库的增量 WAL（D-22）：不备份等于丢掉最近几次保存 / 删除
+    "decks.json.wal",
+    "settings.json",
+    "arena.json",
+    // 本机「传说 → 组卡」表（WP-4D，F1-06 c）：选秀时一局局攒下来的，重下载不回来
+    "arena-packages.json",
+    "quality.json",
+    "meta-stats.json",
+    "archetypes.json",
+    "http-overlay.token",
+    "cloud-endpoints.json",
+    // D-2：存储格式版本随正文一起备份——恢复时正文与版本号必须配套（见 restore::displaced_for）
+    "store-versions.json",
+];
+
+/// 需要整树复制的用户资源；相对 userData 的单层目录名。
+///
+/// - `skins`：皮肤底图与命名预设（IR-C-11）；
+/// - `replays`：逐回合回放片段（`matches::snippet::SNIPPET_DIR`，审阅 A03）——战绩按 `sourceKey`
+///   索引它们，不进包则换机 / 重装恢复后战绩回来、回放全是 `notfound`。目录受保留上限约束
+///   （`SNIPPET_KEEP_MAX` 个 / `SNIPPET_TOTAL_MAX_BYTES`），单包最多多出这么大。
+///
+/// [`publish_backup`] 的 `trees` 参数决定带哪几棵：「备份」按钮缺省 [`backup_trees`]`(true)`（全部），
+/// 恢复前原文件落包带全部，清除前备份（[`PRE_CLEAR_BACKUP_FILES`]）传空——清除战绩不动这两棵树。
+/// 恢复时备份里有哪棵（空目录也算）才换哪棵，备份里没有这个目录的现存树原样保留
+/// （`restore::stage_restore`）。
+pub const BACKUP_USER_DATA_TREES: [&str; 2] = ["skins", BACKUP_REPLAYS_TREE];
+
+/// 回放片段整树（`matches::snippet::SNIPPET_DIR`，审阅 A03）。
+pub const BACKUP_REPLAYS_TREE: &str = "replays";
+
+/// 不含回放片段的整树（[`backup_trees`]`(false)`）。
+const BACKUP_USER_DATA_TREES_WITHOUT_REPLAYS: [&str; 1] = ["skins"];
+
+/// 「备份」要带的整树（审阅 A03）：缺省含回放片段；`include_replays = false` 去掉 `replays`
+///（设置页「备份包含回放片段」取消勾选，`backup-data` 的 `includeReplays: false`）。
+#[must_use]
+pub fn backup_trees(include_replays: bool) -> &'static [&'static str] {
+    if include_replays {
+        &BACKUP_USER_DATA_TREES
+    } else {
+        &BACKUP_USER_DATA_TREES_WITHOUT_REPLAYS
+    }
+}
+
+/// 回放片段目录（`userData/replays`，[`BACKUP_REPLAYS_TREE`]）当前占用的字节数（审阅 A03 跟进：设置页「备份包含回放
+/// 片段」复选框旁的体积）。只 stat、不读内容；口径同「备份」复制整树（[`walk_tree`]）：递归计普通文件，跳过原子写的
+/// 临时文件（`.<名>.<pid>.<hex>.tmp`）与非 UTF-8 文件名；目录不存在 / 读不了的项记 0。
+#[must_use]
+pub fn replays_dir_bytes(user_data: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![user_data.join(BACKUP_REPLAYS_TREE)];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if name.starts_with('.') && name.ends_with(".tmp") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// 备份清单格式版本（TS `BACKUP_MANIFEST_FORMAT`）。
+pub const BACKUP_MANIFEST_FORMAT: u32 = 2;
+/// 新版备份统一落在 `userData/backups`；旧版曾直接落在 `userData` 根目录。
+pub const BACKUPS_DIR_NAME: &str = "backups";
+
+#[must_use]
+pub fn backups_dir(user_data: &Path) -> PathBuf {
+    user_data.join(BACKUPS_DIR_NAME)
+}
+
+/// 清单末尾的固定提示（TS `BACKUP_MANIFEST_NOTE`；Rust 版凭据改存系统凭据管理器，
+/// 见 `hm-app::secrets`，原文 "machine-bound safeStorage" 已不符，审阅附带项改写）。
+pub const BACKUP_MANIFEST_NOTE: &str =
+    "Integration secrets are kept in the OS credential store (Windows Credential Manager) and are not included; they may need to be re-entered.";
+
+/// 备份目录名前缀（TS `BACKUP_DIR_PREFIX`）。
+pub(crate) const BACKUP_DIR_PREFIX: &str = "hearthmate-backup-";
+
+/// ISO 时间戳改成目录名安全片段（TS `backupDirStamp`）：`:` 与 `.` 换成 `-`。
+#[must_use]
+pub fn backup_dir_stamp(iso: &str) -> String {
+    iso.chars()
+        .map(|c| if c == ':' || c == '.' { '-' } else { c })
+        .collect()
+}
+
+/// 备份包目录（TS `backupDestDir`）。
+#[must_use]
+pub fn backup_dest_dir(parent: &Path, stamp: &str) -> PathBuf {
+    parent.join(format!("{BACKUP_DIR_PREFIX}{stamp}"))
+}
+
+/// 备份写入过程的暂存目录（TS `backupStagingDir`）。
+#[must_use]
+pub fn backup_staging_dir(parent: &Path, pid: u32, now_ms: i64) -> PathBuf {
+    parent.join(format!(".hearthmate-backup-{pid}-{now_ms}.tmp"))
+}
+
+/// 目录名是否是本应用产出的备份包（TS `isBackupDirName`）。
+#[must_use]
+pub fn is_backup_dir_name(name: &str) -> bool {
+    name.starts_with(BACKUP_DIR_PREFIX)
+}
+
+/// 同时发现新版 `userData/backups/*` 与旧版 `userData/hearthmate-backup-*`。
+/// 新目录优先、各目录内按名字倒序（时间戳名即新→旧）。
+#[must_use]
+pub fn discover_backup_dirs(user_data: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for root in [backups_dir(user_data), user_data.to_path_buf()] {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_str()?.to_string();
+                (is_backup_dir_name(&name) && entry.file_type().ok()?.is_dir()).then_some(name)
+            })
+            .collect();
+        names.sort_by(|a, b| b.cmp(a));
+        found.extend(names.into_iter().map(|name| root.join(name)));
+    }
+    found
+}
+
+/// 恢复目录选择器起点：发现旧根目录备份时展示 userData（也能看到 backups 子目录）。
+#[must_use]
+pub fn backup_restore_start_dir(user_data: &Path) -> PathBuf {
+    let current = backups_dir(user_data);
+    let found = discover_backup_dirs(user_data);
+    if found.is_empty() || found.iter().any(|path| path.parent() == Some(user_data)) {
+        return user_data.to_path_buf();
+    }
+    current
+}
+
+/// 用户目录下的**单层**文件/目录名；拒绝 `../` 与子路径（TS `userDataFile`）。
+///
+/// # Errors
+/// `file_name` 不是单层文件名时返回 [`FsError::EscapesUserData`]。
+pub fn user_data_file(user_data: &Path, file_name: &str) -> Result<PathBuf, FsError> {
+    let single = !file_name.is_empty()
+        && Path::new(file_name).file_name().and_then(|n| n.to_str()) == Some(file_name);
+    if !single {
+        return Err(FsError::EscapesUserData {
+            rel: file_name.to_string(),
+        });
+    }
+    Ok(user_data.join(file_name))
+}
+
+/// 用户目录下的相对路径（备份皮肤树用）；拒绝 `.` / `..` 与绝对路径（TS `userDataRel`）。
+///
+/// # Errors
+/// 段里含 `.` / `..`、为空、或结果逃出 `user_data` 时返回 [`FsError::EscapesUserData`]。
+pub fn user_data_rel(user_data: &Path, rel: &str) -> Result<PathBuf, FsError> {
+    let parts: Vec<&str> = rel
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    let bad = parts.is_empty() || parts.iter().any(|p| *p == "." || *p == "..");
+    if bad {
+        return Err(FsError::EscapesUserData {
+            rel: rel.to_string(),
+        });
+    }
+    let mut dest = user_data.to_path_buf();
+    for part in parts {
+        dest.push(part);
+    }
+    Ok(dest)
+}
+
+/// 备份包内的路径拼接（TS `backupJoin`）：含分隔符走相对路径校验，否则走单层文件名校验。
+///
+/// # Errors
+/// 同 [`user_data_file`] / [`user_data_rel`]。
+pub fn backup_join(root: &Path, name: &str) -> Result<PathBuf, FsError> {
+    if name.contains('/') || name.contains('\\') {
+        user_data_rel(root, name)
+    } else {
+        user_data_file(root, name)
+    }
+}
+
+/// 逐个复制白名单文件（TS `backupCopyUserDataFiles`）；返回实际复制的文件名。
+///
+/// 缺文件跳过（不造空档），任一复制失败即整体返回错误（调用方据此放弃并清暂存目录）。
+///
+/// # Errors
+/// 名称越界或复制失败。
+pub fn backup_copy_user_data_files(
+    names: &[&str],
+    user_data: &Path,
+    dest_dir: &Path,
+) -> Result<Vec<String>, FsError> {
+    let mut copied = Vec::new();
+    for name in names {
+        let src = backup_join(user_data, name)?;
+        if !src.exists() {
+            continue;
+        }
+        let dest = backup_join(dest_dir, name)?;
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
+        }
+        fs::copy(&src, &dest).map_err(|e| FsError::io("copy", &src, e))?;
+        copied.push((*name).to_string());
+    }
+    Ok(copied)
+}
+
+/// 复制 userData 下的一棵目录树（TS `backupCopyUserDataTree`）；返回 POSIX 相对路径。缺目录跳过。
+///
+/// # Errors
+/// 路径越界或复制失败。
+pub fn backup_copy_user_data_tree(
+    rel_dir: &str,
+    user_data: &Path,
+    dest_dir: &Path,
+) -> Result<Vec<String>, FsError> {
+    let mut copied = Vec::new();
+    walk_tree(
+        &rel_dir.replace('\\', "/"),
+        user_data,
+        dest_dir,
+        &mut copied,
+    )?;
+    Ok(copied)
+}
+
+fn walk_tree(
+    rel: &str,
+    user_data: &Path,
+    dest_dir: &Path,
+    copied: &mut Vec<String>,
+) -> Result<(), FsError> {
+    let src = user_data_rel(user_data, rel)?;
+    let metadata = fs::metadata(&src);
+    #[cfg(test)]
+    let metadata = tree_tests::metadata_result(rel, metadata);
+    let meta = match metadata {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(FsError::io("metadata", &src, error)),
+    };
+    if meta.is_dir() {
+        let dest = user_data_rel(dest_dir, rel)?;
+        fs::create_dir_all(&dest).map_err(|e| FsError::io("mkdir", &dest, e))?;
+        let entries = fs::read_dir(&src).map_err(|e| FsError::io("readdir", &src, e))?;
+        #[cfg(test)]
+        let entries = entries.map(|entry| tree_tests::entry_result(rel, entry));
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| FsError::io("readdir", &src, e))?;
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            // 原子写的临时文件（`.<名>.<pid>.<hex>.tmp`）：写到一半的片段 / 底图不进包（审阅 A03）
+            if name != "." && name != ".." && !(name.starts_with('.') && name.ends_with(".tmp")) {
+                names.push(name);
+            }
+        }
+        names.sort();
+        for name in names {
+            walk_tree(&format!("{rel}/{name}"), user_data, dest_dir, copied)?;
+        }
+        return Ok(());
+    }
+    if !meta.is_file() {
+        return Ok(());
+    }
+    let dest = user_data_rel(dest_dir, rel)?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
+    }
+    #[cfg(test)]
+    tree_tests::before_copy(rel, &src, &dest);
+    match fs::copy(&src, &dest) {
+        Ok(_) => {}
+        // 列目录之后、复制之前文件没了（回放片段的原子写临时文件改名走、保留上限淘汰旧片段，
+        // 都不持任何备份能等的锁）。NotFound 也可能指复制目标，只有确认来源已不存在才跳过；
+        // 无法确认（包括元数据读取失败）时仍报告复制失败，不能发布漏项的成功包。
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !src.try_exists().unwrap_or(true) => {
+            return Ok(());
+        }
+        Err(e) => return Err(FsError::io("copy", &src, e)),
+    }
+    // 回放按修改时间淘汰；Linux 的 copy 不保留它，备份/恢复不能重排旧片段。
+    #[cfg(unix)]
+    {
+        let modified = meta.modified().map_err(|e| FsError::io("mtime", &src, e))?;
+        fs::File::open(&dest)
+            .and_then(|file| file.set_times(fs::FileTimes::new().set_modified(modified)))
+            .map_err(|e| FsError::io("set-mtime", &dest, e))?;
+    }
+    copied.push(rel.to_string());
+    Ok(())
+}
+
+/// 备份清单里的一条（TS `BackupManifestEntry`）。
+///
+/// `sha256` 由调用方（hm-app）算——本包不引 sha2 依赖；
+/// 战绩存储自己的内容摘要口径见 `matches::store`（v1 规范化内容摘要）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupManifestEntry {
+    /// 备份包内的相对名。
+    pub name: String,
+    /// 字节数。
+    pub bytes: u64,
+    /// 内容 sha256（小写十六进制）。
+    pub sha256: String,
+}
+
+/// 备份清单（TS `backupManifestJson` 的入参 + 固定字段）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupManifest<'a> {
+    format: u32,
+    version: &'a str,
+    created_at: &'a str,
+    files: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entries: Option<&'a [BackupManifestEntry]>,
+    note: &'static str,
+}
+
+/// 备份清单 JSON 文本（TS `backupManifestJson`）：2 空格缩进 + 末尾换行。
+///
+/// # Errors
+/// 序列化失败。
+pub fn backup_manifest_json(
+    version: &str,
+    created_at: &str,
+    files: &[String],
+    entries: Option<&[BackupManifestEntry]>,
+) -> Result<String, FsError> {
+    let manifest = BackupManifest {
+        format: BACKUP_MANIFEST_FORMAT,
+        version,
+        created_at,
+        files,
+        entries,
+        note: BACKUP_MANIFEST_NOTE,
+    };
+    let bytes = super::atomic::to_json_bytes(&manifest, Some(2))?;
+    let mut text = String::from_utf8(bytes).map_err(|_| FsError::InvalidPath {
+        path: PathBuf::from("manifest.json"),
+    })?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// 清除战绩前自动写的标准备份包，目录名后缀（F2-13）：`hearthmate-backup-<stamp>-pre-clear`。
+///
+/// 仍以 [`is_backup_dir_name`] 的前缀开头，「从备份恢复」能认出它；只含战绩那几个文件与竞技场轮次档，
+/// 恢复它只撤销清除，不动设置 / 卡组库。
+pub const PRE_CLEAR_BACKUP_SUFFIX: &str = "-pre-clear";
+
+/// 清除前备份里的文件（战绩快照 + WAL + 归档 + 待重投队列 + 竞技场轮次档）。
+///
+/// `arena.json`（IR2-I-05，用户裁决）：清除全部战绩时竞技场轮次的胜负固化快照（`ArenaRun.tally`）一并清零，
+/// 撤销清除要一并恢复——撤销换回的就是这份清除前的轮次档（同一时刻的战绩与轮次，口径一致）。
+/// 代价：清除与撤销之间新记下的轮次改动随之回到清除前（冷启动追赶会从 Arena.log 补回当前会话的选牌）。
+pub const PRE_CLEAR_BACKUP_FILES: [&str; 5] = [
+    "matches.json",
+    "matches.json.wal",
+    "matches.archive.jsonl",
+    "pending-matches.json",
+    "arena.json",
+];
+
+/// 清除前备份包最多留几份（IR-C-17：每次清除一份整库归档，永不修剪时漫游配置越滚越大）。
+pub const PRE_CLEAR_BACKUP_KEEP: usize = 3;
+
+/// 只留 `backups/` 下最新 `keep` 份清除前备份包（名字以 [`PRE_CLEAR_BACKUP_SUFFIX`] 结尾），
+/// 返回删掉的目录（IR-C-17）。旧版落在 userData 根目录的、用户手动做的备份不动。
+pub fn prune_pre_clear_backups(user_data: &Path, keep: usize) -> Vec<PathBuf> {
+    let root = backups_dir(user_data);
+    // discover_backup_dirs 已按名字倒序：时间戳名即新 → 旧
+    let mut dirs: Vec<PathBuf> = discover_backup_dirs(user_data)
+        .into_iter()
+        .filter(|dir| dir.parent() == Some(root.as_path()))
+        .filter(|dir| {
+            dir.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(PRE_CLEAR_BACKUP_SUFFIX))
+        })
+        .collect();
+    let stale = dirs.split_off(keep.min(dirs.len()));
+    stale
+        .into_iter()
+        .filter(|dir| match fs::remove_dir_all(dir) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("[backup] 修剪旧的清除前备份失败（{}）：{e}", dir.display());
+                false
+            }
+        })
+        .collect()
+}
+
+/// 最新一份清除前备份（`backups/` 下名字以 [`PRE_CLEAR_BACKUP_SUFFIX`] 结尾的备份包）。
+#[must_use]
+pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {
+    discover_backup_dirs(user_data)
+        .into_iter()
+        .filter(|dir| dir.join("manifest.json").is_file())
+        .find(|dir| {
+            dir.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(PRE_CLEAR_BACKUP_SUFFIX))
+        })
+}
+
+/// 发布一个备份包（TS `backup-data` 的后半段；「备份」按钮与清除前备份共用，F2-13）。
+///
+/// 暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp` → `copy_files` 复制白名单文件 →
+/// `trees` 里的整树复制（空切片 = 不带整树；只认 [`BACKUP_USER_DATA_TREES`] 里的名字——恢复也只认这些，
+/// 审阅 A03）→ 逐文件 sha256 写 manifest → 整体改名为 `hearthmate-backup-<stamp><dir_suffix>`。
+/// 任一步失败清掉暂存目录、返回错误。
+///
+/// 返回 `(备份包目录, 复制了哪些文件)`。
+///
+/// # Errors
+/// 建暂存目录 / 复制 / 读回算摘要 / 写 manifest / 改名任一失败。
+// IR-G2-04：改 `#[expect]`（C3-10 的口径）——8 个参数确实超过默认阈值 7，
+// 拆结构体会让调用点（备份 / 清除战绩前置备份两处）各自多包一层，暂不做。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "8 参数：路径三段 + 版本/时间戳/后缀 + 整树清单 + 复制回调"
+)]
+pub fn publish_backup(
+    parent: &Path,
+    user_data: &Path,
+    version: &str,
+    created_at_iso: &str,
+    now_ms: i64,
+    dir_suffix: &str,
+    trees: &[&str],
+    copy_files: impl FnOnce(&Path) -> Result<Vec<String>, FsError>,
+) -> Result<(PathBuf, Vec<String>), FsError> {
+    fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
+    let staging = backup_staging_dir(parent, std::process::id(), now_ms);
+    let final_dir = backup_dest_dir(
+        parent,
+        &format!("{}{dir_suffix}", backup_dir_stamp(created_at_iso)),
+    );
+    fs::create_dir(&staging).map_err(|e| FsError::io("mkdir", &staging, e))?;
+    let result = (|| -> Result<Vec<String>, FsError> {
+        let mut copied = copy_files(&staging)?;
+        for &tree in trees {
+            if BACKUP_USER_DATA_TREES.contains(&tree) {
+                copied.extend(backup_copy_user_data_tree(tree, user_data, &staging)?);
+            }
+        }
+        // A01：读不回刚复制的文件就让整次发布失败——静默漏项会写出一份「缺摘要」的清单，
+        // 恢复前校验就核不到这个文件
+        let entries = copied
+            .iter()
+            .map(|name| {
+                let path = staging.join(name);
+                let bytes = fs::read(&path).map_err(|e| FsError::io("read", &path, e))?;
+                Ok(BackupManifestEntry {
+                    name: name.clone(),
+                    bytes: bytes.len() as u64,
+                    sha256: hm_core::util::sha256_hex(&bytes),
+                })
+            })
+            .collect::<Result<Vec<BackupManifestEntry>, FsError>>()?;
+        let manifest = backup_manifest_json(version, created_at_iso, &copied, Some(&entries))?;
+        super::atomic::write_file_atomic(
+            &staging.join("manifest.json"),
+            manifest.as_bytes(),
+            super::atomic::AtomicWriteOptions::fast(),
+        )?;
+        fs::rename(&staging, &final_dir).map_err(|e| FsError::io("rename", &staging, e))?;
+        Ok(copied)
+    })();
+    match result {
+        Ok(copied) => Ok((final_dir, copied)),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&staging);
+            Err(e)
+        }
+    }
+}
+
+/// 一个目标文件的全部 `.corrupt-<ts>` 残留（TS `listCorruptBackups` 的元素）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorruptBackupGroup {
+    /// 目标文件名（如 `matches.json`）。
+    pub target: String,
+    /// 备份文件名，**新→旧**。
+    pub backups: Vec<String>,
+}
+
+/// 恢复入口的候选（TS `listCorruptBackups`）：把 `.corrupt-<ts>` 残留按目标文件归类。
+///
+/// 目标按名字升序，每组内部按时间戳降序（新的在前）。
+#[must_use]
+pub fn list_corrupt_backups_from(names: &[String]) -> Vec<CorruptBackupGroup> {
+    use indexmap::IndexMap;
+    let mut by_target: IndexMap<String, Vec<(u128, String)>> = IndexMap::new();
+    for name in names {
+        let Some(idx) = name.rfind(".corrupt-") else {
+            continue;
+        };
+        let (target, rest) = name.split_at(idx);
+        let stamp = &rest[".corrupt-".len()..];
+        if target.is_empty() || stamp.is_empty() || !stamp.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(ts) = stamp.parse::<u128>() else {
+            continue;
+        };
+        by_target
+            .entry(target.to_string())
+            .or_default()
+            .push((ts, name.clone()));
+    }
+    let mut groups: Vec<CorruptBackupGroup> = by_target
+        .into_iter()
+        .map(|(target, mut list)| {
+            list.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+            CorruptBackupGroup {
+                target,
+                backups: list.into_iter().map(|(_, n)| n).collect(),
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| a.target.cmp(&b.target));
+    groups
+}
+
+#[cfg(test)]
+#[path = "backup_tree_tests.rs"]
+mod tree_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamp_replaces_colon_and_dot() {
+        assert_eq!(
+            backup_dir_stamp("2026-09-19T12:00:00.000Z"),
+            "2026-09-19T12-00-00-000Z"
+        );
+    }
+
+    #[test]
+    fn single_segment_names_only() {
+        let root = Path::new("/u");
+        assert!(user_data_file(root, "matches.json").is_ok());
+        assert!(user_data_file(root, "../x").is_err());
+        assert!(user_data_file(root, "a/b").is_err());
+        assert!(user_data_file(root, "").is_err());
+    }
+
+    #[test]
+    fn rel_paths_reject_dotdot() {
+        let root = Path::new("/u");
+        assert_eq!(
+            user_data_rel(root, "skins/a.png").expect("合法"),
+            Path::new("/u/skins/a.png")
+        );
+        assert!(user_data_rel(root, "skins/../../etc").is_err());
+        assert!(user_data_rel(root, "").is_err());
+    }
+
+    #[test]
+    fn corrupt_backups_group_newest_first() {
+        let names = vec![
+            "matches.json.corrupt-2".to_string(),
+            "matches.json.corrupt-10".to_string(),
+            "arena.json.corrupt-5".to_string(),
+            "matches.json".to_string(),
+            "x.corrupt-abc".to_string(),
+        ];
+        let groups = list_corrupt_backups_from(&names);
+        assert_eq!(
+            groups,
+            vec![
+                CorruptBackupGroup {
+                    target: "arena.json".to_string(),
+                    backups: vec!["arena.json.corrupt-5".to_string()],
+                },
+                CorruptBackupGroup {
+                    target: "matches.json".to_string(),
+                    backups: vec![
+                        "matches.json.corrupt-10".to_string(),
+                        "matches.json.corrupt-2".to_string(),
+                    ],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn manifest_matches_ts_shape() {
+        let files = vec!["matches.json".to_string()];
+        let text =
+            backup_manifest_json("0.9.0", "2026-09-19T12:00:00.000Z", &files, None).expect("清单");
+        assert!(text.ends_with("}\n"));
+        assert!(text.contains("\"format\": 2"));
+        assert!(text.contains("\"createdAt\": \"2026-09-19T12:00:00.000Z\""));
+        assert!(!text.contains("\"entries\""), "entries 缺省时不出现");
+        assert!(
+            text.contains("Windows Credential Manager") && !text.contains("safeStorage"),
+            "提示与 Rust 版凭据存储一致：{text}"
+        );
+    }
+
+    #[test]
+    fn copy_skips_missing_files() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("u");
+        let dest = dir.path().join("d");
+        fs::create_dir_all(&user).expect("建目录");
+        fs::write(user.join("matches.json"), b"[]").expect("写");
+        let copied =
+            backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &user, &dest).expect("复制");
+        assert_eq!(copied, vec!["matches.json".to_string()]);
+        assert!(dest.join("matches.json").exists());
+        assert!(!dest.join("settings.json").exists());
+    }
+
+    /// F2-13：清除前备份以标准前缀命名，「从备份恢复」认得出；最新一份按名字倒序取。
+    #[test]
+    fn pre_clear_backup_is_discoverable_and_latest_wins() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        fs::create_dir_all(&user).expect("mkdir");
+        fs::write(user.join("matches.json"), b"[]").expect("写");
+        let parent = backups_dir(&user);
+        assert!(latest_pre_clear_backup(&user).is_none());
+        for (iso, ms) in [
+            ("2026-09-20T00:00:00.000Z", 1_i64),
+            ("2026-09-21T00:00:00.000Z", 2_i64),
+        ] {
+            let (out, copied) = publish_backup(
+                &parent,
+                &user,
+                "9.9.9",
+                iso,
+                ms,
+                PRE_CLEAR_BACKUP_SUFFIX,
+                &[],
+                |staging| backup_copy_user_data_files(&PRE_CLEAR_BACKUP_FILES, &user, staging),
+            )
+            .expect("发布");
+            assert_eq!(copied, vec!["matches.json".to_string()]);
+            assert!(is_backup_dir_name(
+                out.file_name().and_then(|n| n.to_str()).expect("名")
+            ));
+            assert!(out.join("manifest.json").is_file());
+        }
+        // 普通备份包不算
+        fs::create_dir_all(parent.join("hearthmate-backup-2026-09-22T00-00-00-000Z"))
+            .expect("mkdir");
+        assert_eq!(
+            latest_pre_clear_backup(&user),
+            Some(parent.join("hearthmate-backup-2026-09-21T00-00-00-000Z-pre-clear"))
+        );
+    }
+
+    /// 审阅 A01：清单条目读不回（复制回调报了暂存目录里不存在的文件）时整次发布失败，
+    /// 暂存目录照旧清掉、不留半个备份包——以前 `filter_map` 静默漏项，写出缺摘要的清单。
+    #[test]
+    fn publish_fails_when_an_entry_cannot_be_read_back() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        fs::create_dir_all(&user).expect("mkdir");
+        let parent = dir.path().join("out");
+        let err = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            &[],
+            |_staging| Ok(vec!["matches.json".to_string()]),
+        )
+        .expect_err("读不回的条目必须让发布失败");
+        assert!(
+            matches!(err, FsError::Io { op: "read", .. }),
+            "应是读回失败：{err:?}"
+        );
+        let left: Vec<_> = fs::read_dir(&parent)
+            .expect("父目录在")
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert!(left.is_empty(), "暂存目录已清、没有备份包：{left:?}");
+    }
+
+    /// 审阅 A03：整树常量里的回放目录名与片段模块一致（改名时两边一起改）。
+    #[test]
+    fn replays_tree_matches_snippet_dir() {
+        assert!(BACKUP_USER_DATA_TREES.contains(&crate::matches::snippet::SNIPPET_DIR));
+    }
+
+    /// 审阅 A03 跟进：回放目录体积只数普通文件（含子目录），跳过原子写临时文件；目录不存在记 0。
+    #[test]
+    fn replays_dir_bytes_counts_files_and_skips_temp() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        assert_eq!(replays_dir_bytes(&user), 0, "没有回放目录");
+        let replays = user.join("replays");
+        fs::create_dir_all(replays.join("sub")).expect("mkdir");
+        fs::write(replays.join("a.log.gz"), b"gz-a").expect("写片段");
+        fs::write(replays.join("sub").join("b.log.gz"), b"gzb").expect("写子目录片段");
+        fs::write(replays.join(".c.log.gz.123.00112233.tmp"), b"half-written").expect("写临时");
+        assert_eq!(replays_dir_bytes(&user), 7);
+    }
+
+    /// 审阅 A03：「备份」（`include_trees`）把回放片段整树带进包，manifest 里有逐文件摘要；
+    /// 清除前备份（不带整树）不带。
+    #[test]
+    fn publish_backup_with_trees_includes_replays() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        fs::create_dir_all(user.join("replays")).expect("mkdir");
+        fs::write(user.join("matches.json"), b"[]").expect("写");
+        fs::write(user.join("replays").join("a.log.gz"), b"gz-a").expect("写片段");
+        let replay_file = user.join("replays/a.log.gz");
+        let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&replay_file)
+            .expect("打开片段")
+            .set_times(fs::FileTimes::new().set_modified(old_time))
+            .expect("设置旧时间");
+        // 写到一半的原子写临时文件不进包
+        fs::write(
+            user.join("replays").join(".b.log.gz.123.00112233.tmp"),
+            b"half",
+        )
+        .expect("写临时文件");
+        let parent = backups_dir(&user);
+        let (out, copied) = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            backup_trees(true),
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &user, staging),
+        )
+        .expect("发布");
+        assert!(copied.iter().any(|n| n == "replays/a.log.gz"), "{copied:?}");
+        assert_eq!(
+            fs::metadata(out.join("replays/a.log.gz"))
+                .expect("片段元数据")
+                .modified()
+                .expect("修改时间"),
+            old_time
+        );
+        assert_eq!(
+            fs::read(out.join("replays").join("a.log.gz")).expect("读片段"),
+            b"gz-a"
+        );
+        let manifest = fs::read_to_string(out.join("manifest.json")).expect("manifest");
+        assert!(manifest.contains("\"replays/a.log.gz\""), "{manifest}");
+        assert!(
+            !copied.iter().any(|n| n.ends_with(".tmp")),
+            "临时文件不进包：{copied:?}"
+        );
+        // 「备份不含回放」（设置页开关接线用）：只带皮肤树
+        let (no_replays, copied) = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-10-11T00:00:00.500Z",
+            3,
+            "",
+            backup_trees(false),
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &user, staging),
+        )
+        .expect("发布不含回放的备份");
+        assert_eq!(copied, vec!["matches.json".to_string()]);
+        assert!(!no_replays.join("replays").exists());
+        let (pre_clear, copied) = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-10-11T00:00:01.000Z",
+            2,
+            PRE_CLEAR_BACKUP_SUFFIX,
+            &[],
+            |staging| backup_copy_user_data_files(&PRE_CLEAR_BACKUP_FILES, &user, staging),
+        )
+        .expect("发布清除前备份");
+        assert_eq!(copied, vec!["matches.json".to_string()]);
+        assert!(!pre_clear.join("replays").exists());
+    }
+
+    #[test]
+    fn discovers_new_and_legacy_backup_dirs() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        let current = backups_dir(&user);
+        fs::create_dir_all(current.join("hearthmate-backup-2026-09-20")).expect("新版");
+        fs::create_dir_all(user.join("hearthmate-backup-2026-09-19")).expect("旧版");
+        fs::create_dir_all(user.join("not-a-backup")).expect("干扰");
+        assert_eq!(
+            discover_backup_dirs(&user),
+            vec![
+                current.join("hearthmate-backup-2026-09-20"),
+                user.join("hearthmate-backup-2026-09-19"),
+            ]
+        );
+        assert_eq!(backup_restore_start_dir(&user), user);
+        fs::remove_dir_all(user.join("hearthmate-backup-2026-09-19")).expect("移除旧版");
+        assert_eq!(backup_restore_start_dir(&user), current);
+        fs::remove_dir_all(&current).expect("移除新版");
+        assert_eq!(backup_restore_start_dir(&user), user);
+    }
+}

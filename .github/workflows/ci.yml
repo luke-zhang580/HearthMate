@@ -1,85 +1,117 @@
 # 最小 CI（2026-09-09 Q3 裁决 b：GitHub Actions 免费额度内只跑 lint + test + build）。
-# 成本控制：ubuntu 作业（1x 计费，windows 才是 2x）、同一分支的旧运行自动取消、15 分钟硬上限。
-# check 作业用 --ignore-scripts，不下载 electron 二进制、不打包、不跑侧车、不 smoke —— 这些需要 Windows 真机（REVIEW §8）；
-# 例外是下面的 electron-node 作业：显式跑 install.js 拉二进制，再用 Electron 内置 Node 跑单测，不起 Chromium。
+# 成本控制：ubuntu 作业（1x 计费，windows 才是 2x）、同一分支的旧运行自动取消、超时硬上限。
+# 本工作流只管前端构建链（hm-ui 主窗 / 悬浮层页 → 装配 frontendDist → 自检）与文案键审计；crates/** 的
+# fmt / clippy / test 与 Tauri 出包在 .github/workflows/rust.yml。
 # 历史上的完整 Windows 双矩阵 + 打包 + smoke 版本见 `git show ca826d8:.github/workflows/ci.yml`。
 #
-# 2026-09-19（docs/12 §5 Q1 / Q2）两处放宽：
-#   · 触发范围从「只 master push / PR」扩到全部分支——feature 分支推送此前零 CI，
-#     作者连续三次提交前未跑 format:check 一次都没被拦住；
-#   · 新增 electron-node 作业——1862 个用例此前只在工具链 Node 26.8.1 上验过，
-#     而生产运行时是 Electron 43 内置的 Node 24.18.1。
+# 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：仓库已没有 JS 依赖清单 / TS / .mjs，JS 侧的 lint、格式检查、
+# 类型检查、单测与覆盖率上传、JS 构建链随之删除，只留 r15-ci-steps 并存期加的 xtask 步骤（步骤名去掉「(xtask)」）。
+# · U5（10-08 裁定）：格式门禁只留 cargo fmt（rust.yml linux 作业的根工作区与 hm-ui 两条），CSS / HTML / MD /
+#   YAML / JSON 不再有格式门禁；
+# · 用例数下限由 rust.yml linux 作业的 `cargo xtask min-tests` 接替；
+# · 并存期的 JS + xtask 双跑原文见 `git show d207e510:.github/workflows/ci.yml`。
+#
+# 2026-09-19（docs/12 §5 Q1）：触发范围从「只 master push / PR」扩到全部分支——feature
+# 分支推送此前零 CI，作者连续三次提交前未跑格式检查一次都没被拦住。
+#
+# 2026-09-22：Electron 主进程归档到 archive/electron-ts，Electron 内置运行时复跑单测的作业随之删除——
+# 运行时已换成 Tauri 的 WebView + Rust 宿主。
+#
+# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full commit SHA expected on the selected ref
+        required: true
+        type: string
   push:
     branches: ['**']
+    tags: ['candidate/**']
   pull_request:
 
 permissions:
   contents: read
 
+env:
+  HM_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+
 concurrency:
   # PR 运行的 github.ref 是 refs/pull/N/merge，与分支 push 的 refs/heads/X 不同，两者不会互相取消。
   # 用 head_ref 兜底把同一分支的 push 与 PR 运行归进同一组，开 PR 后每次推送只跑一次。
-  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # IR-G2-03：光有 head_ref 兜底还不够——PR 的 head_ref 是裸分支名（无前缀），
+  # push 的 github.ref 却带 `refs/heads/` 前缀，两个表达式算出来的组名仍然对不上，
+  # 开着 PR 的分支每推一次两套各跑一遍（windows 作业按 2x 计费重复计费）。
+  # 用 github.ref_name（push 时同样是裸分支名）而不是 github.ref 才能真正归并。
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    # hm-ui 的 debug 构建：冷缓存（源码装 trunk 约 8–12 分钟 + hm-ui 依赖）要 25 分钟上下，
+    # 命中 rust-cache 后只要几分钟；超时只是止损上限
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate identity
+        shell: bash
+        run: bash scripts/check-candidate.sh
+      - name: Candidate identity regression checks
+        shell: bash
+        run: bash scripts/check-candidate.Tests.sh
+      # 工具链按 rust-toolchain.toml 装并加 wasm32 目标；trunk 钉 0.21.14（Trunk.toml 的 trunk-version >=0.21.14
+      # 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存，命中即跳过源码编译。
+      # wasm-bindgen-cli 0.2.128（按 crates/hm-ui/Cargo.lock）与 binaryen version_123（Trunk.toml，debug 档不用）
+      # 由 trunk 首次构建时从 GitHub Releases 下载到 ~/.cache/trunk，经 rust-cache 的 cache-directories 一并缓存。
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
-          # 与 .nvmrc / package.json engines 同源（26.8.1）
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Install (no electron binary)
-        run: npm ci --ignore-scripts
-      - run: npm run lint
-      - run: npm run lint:baseline
-      - run: npm run format:check
-      # R-01 门禁：对项目自己的 .d.ts 用 skipLibCheck=false 查重复声明（也在 npm run build 里，这里提前快速失败）
-      - run: npm run typecheck:dts
-      # --coverage 只产出 lcov，不设阈值、不参与判绿：渲染层现状是零执行测试（docs/12 §5 Q3），
-      # 设阈值只会逼出为达标而写的测试。artifact 供人看趋势。
-      # 口径提示：测试树不产 sourcemap，lcov 里的 SF: 指向 .test-dist 下的编译产物而非 src/。
-      # 本机实测带 --coverage 的一次完整跑约 48 s（不带约 46 s）。
-      - run: npm test -- --coverage
-      - name: Upload coverage (lcov, no threshold)
-        if: always()
-        uses: actions/upload-artifact@v4
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          name: coverage-lcov
-          path: coverage/lcov.info
-          if-no-files-found: warn
-          retention-days: 14
-      - run: npm run build
-
-  electron-node:
-    name: Tests on Electron's bundled Node
-    # check 红时不必再下载 ~100 MB 的 electron 二进制跑第二遍，省额度
-    needs: check
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      # Electron 43 起 npm 包不再带 postinstall（供应链安全：RFC #22），`npm ci` 只装 JS 包。
-      # 直接调 node_modules/electron/dist/electron 会 127；必须显式跑旧 postinstall 同款脚本。
-      - run: npm ci
-      - run: node node_modules/electron/install.js
-      - run: npm run build:test
-      # ELECTRON_RUN_AS_NODE=1 让 electron 二进制以普通 Node 进程启动：不初始化 Chromium，
-      # 因此既不需要 X 显示（无须 xvfb），也碰不到 chrome-sandbox 的 SUID 位问题——那个
-      # "SUID sandbox helper binary ... is not configured correctly" 只在启动浏览器/zygote 进程时才出现。
-      # 本机（Linux、DISPLAY 未设置、dist/chrome-sandbox 为 0755 非 root）实测：
-      # 整套 1862 个用例在 Electron 43.4.0 的内置 Node 24.18.1 上全绿，未加任何 --no-sandbox。
-      # run-tests.mjs 用 process.execPath 拉子进程，ELECTRON_RUN_AS_NODE 会被继承，子进程同样是 Node 模式。
-      - name: Run unit tests with Electron's Node (no xvfb, no sandbox needed)
-        run: ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron scripts/run-tests.mjs
+          # hm-ui 是独立工作区（根 Cargo.toml 的 exclude），目标目录在 crates/hm-ui/target。
+          # 根工作区一行给 xtask——本作业在根 target/ 里只编 xtask 及其依赖，缓存命中后「Build xtask」只剩链接
+          workspaces: |
+            . -> target
+            crates/hm-ui -> target
+          cache-directories: ~/.cache/trunk
+          cache-on-failure: true
+      - name: Install trunk
+        shell: bash
+        run: |
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      # 先 --locked 编好 xtask（同 scripts/pre-push.sh 的做法）：`cargo xtask` 别名是 `run --package xtask --`，自己
+      # 不带 --locked；先过这一步，Cargo.lock 没跟上就在这里红，后面的 cargo xtask 只跑已编好的二进制。
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      # EN-09：文案键审计（缺键 / 孤儿键 / 占位符不一致）；本地 pre-push 的 i18n-audit 步骤同一条命令
+      - name: i18n-audit
+        run: cargo xtask i18n-audit --check
+      # 主窗是 WASM（tauri.conf.json 主窗 url = index.html）。本作业只核「产物能出、装配与自检能过」，用 trunk 的
+      # debug 档（--dev：不跑 fat LTO / wasm-opt）；构建链与 tauri.conf.json 的 beforeDevCommand 逐字相同：
+      # build-ui --dev → stage-tauri → verify-bundle（verify-production-build 的别名）。三条各打 [任务名] 前缀，
+      # 日志里分得清是哪一段红的。trunk 在 CI 下自动带 --locked（CI=true）：crates/hm-ui/Cargo.lock 没跟上即红。
+      # release 档与体积在 rust.yml 的 package 出包作业与编排者的 ui-gate。
+      - name: Build hm-ui + stage + verify frontendDist (trunk debug)
+        run: cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle
+      # EN-14：lint / test / build 都不该让工作区变脏（含未跟踪文件；dist 等产物已在 .gitignore）
+      - name: Working tree must stay clean
+        shell: bash
+        run: |
+          dirty="$(git status --porcelain)"
+          if [ -n "$dirty" ]; then
+            echo "::error::CI 步骤让工作区变脏（含未跟踪文件）："
+            echo "$dirty"
+            exit 1
+          fi

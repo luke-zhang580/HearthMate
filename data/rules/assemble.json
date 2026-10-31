@@ -1,0 +1,3312 @@
+{
+  "schema": "hearthmate.rules.assemble/1",
+  "gameBuild": "255026",
+  "verified": "2026-10-18",
+  "src": "https://github.com/HearthSim/hsdata/blob/be4ef28ef9bd9e613045d495138061ba31a6d2f9/CardDefs.xml",
+  "sourceSha256": "d55d66eee4cd97a5114ef7c7db0e486601f92154f9415fa901e5a714d9445e62",
+  "rulesSource": "https://www.reddit.com/r/hearthstone/comments/1whw4cv/reign_of_the_black_empire_how_does_this_work/",
+  "components": {
+    "AV_337": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon two 2/4 Cubs with Taunt."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "召唤两只2/4并具有嘲讽的山熊宝宝。"
+      ]
+    },
+    "BAR_310": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Restore 8 Health to all friendly characters."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "为所有友方角色恢复8点生命值。"
+      ]
+    },
+    "BAR_313": {
+      "en": [
+        "Taunt. Battlecry: If you've restored Health this turn,",
+        "gain +3/+3."
+      ],
+      "zh": [
+        "嘲讽。战吼：如果你在本回合中恢复过生命值，",
+        "获得+3/+3。"
+      ]
+    },
+    "BAR_551": {
+      "en": [
+        "Battlecry:",
+        "Draw a 1, 2, and 3-Cost spell."
+      ],
+      "zh": [
+        "战吼：",
+        "抽取法力值消耗为（1），（2）和（3）点的法术牌各一张。"
+      ]
+    },
+    "BAR_878": {
+      "en": [
+        "After you cast a Holy spell,",
+        "summon a 2/2 Medic with Lifesteal."
+      ],
+      "zh": [
+        "在你施放一个神圣法术后，",
+        "召唤一个2/2并具有吸血的医师。"
+      ]
+    },
+    "BE_008": {
+      "en": [
+        "After you play a neutral card,",
+        "your next spell costs (1) less this turn."
+      ],
+      "zh": [
+        "在你使用一张中立牌后，",
+        "在本回合中，你的下一张法术牌法力值消耗减少（1）点。"
+      ]
+    },
+    "BE_150": {
+      "en": [
+        "Battlecry:",
+        "Discover a spell to put on top of your deck. It costs (2) less."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张法术牌并置于你的牌库顶，其法力值消耗减少（2）点。"
+      ]
+    },
+    "BE_151": {
+      "en": [
+        "Battlecry and Deathrattle:",
+        "Give adjacent minions +2/+2."
+      ],
+      "zh": [
+        "战吼，亡语：",
+        "使相邻的随从获得+2/+2。"
+      ]
+    },
+    "BE_152": {
+      "en": [
+        "At the end of your turn,",
+        "get a 2-Cost Blessing that gives +2/+3."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "获取一张法力值消耗为（2）的祝福。祝福可以使随从获得+2/+3。"
+      ]
+    },
+    "BE_204": {
+      "en": [
+        "Taunt Battlecry:",
+        "Choose a C'Thun ability to trigger."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "选择并触发一项克苏恩的技能。"
+      ]
+    },
+    "BE_207": {
+      "en": [
+        "Reborn Deathrattle:",
+        "Give all minions in your hand +1/+1."
+      ],
+      "zh": [
+        "复生。亡语：",
+        "使你手牌中的所有随从牌获得+1/+1。"
+      ]
+    },
+    "BE_255": {
+      "en": [
+        "After you play a minion,",
+        "gain +1 Health."
+      ],
+      "zh": [
+        "在你使用一张随从牌后，",
+        "获得+1生命值。"
+      ]
+    },
+    "BE_256": {
+      "en": [
+        "Battlecry and Deathrattle:",
+        "Cast a random 3-Cost spell."
+      ],
+      "zh": [
+        "战吼，亡语：",
+        "随机施放一个法力值消耗为（3）的法术。"
+      ]
+    },
+    "BE_264": {
+      "en": [
+        "Outcast and Deathrattle:",
+        "Get a random Outcast card."
+      ],
+      "zh": [
+        "流放，亡语：",
+        "随机获取一张流放牌。"
+      ]
+    },
+    "BE_270": {
+      "en": [
+        "Battlecry: Draw two cards. For each that isn't a minion,",
+        "summon a 3/6 Water Elemental."
+      ],
+      "zh": [
+        "战吼：抽两张牌，其中每有一张非随从牌，",
+        "召唤一个3/6的水元素。"
+      ]
+    },
+    "BE_337": {
+      "en": [
+        "Battlecry:",
+        "Your next spell of each school casts twice."
+      ],
+      "zh": [
+        "战吼：",
+        "你每个派系的下一张法术牌会施放两次。"
+      ]
+    },
+    "BE_349": {
+      "en": [
+        "After your hero attacks,",
+        "summon two 2/2 Elementals with Rush."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "召唤两个2/2并具有突袭的元素。"
+      ]
+    },
+    "BE_550": {
+      "en": [
+        "Battlecry: Summon two copies of this. Deathrattle:",
+        "Deal 3 damage to a random enemy."
+      ],
+      "zh": [
+        "战吼：召唤本随从的两个复制。亡语：",
+        "随机对一个敌人造成3点伤害。"
+      ]
+    },
+    "BE_552": {
+      "en": [
+        "After your hero attacks,",
+        "get an 'Overdrive'."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "获取一张超负荷运转。"
+      ]
+    },
+    "BE_572": {
+      "en": [
+        "Taunt Battlecry and Deathrattle:",
+        "Gain 3 Armor."
+      ],
+      "zh": [
+        "嘲讽。战吼，亡语：",
+        "获得3点护甲值。"
+      ]
+    },
+    "BE_701": {
+      "en": [
+        "After you play a minion,",
+        "draw a card."
+      ],
+      "zh": [
+        "在你使用一张随从牌后，",
+        "抽一张牌。"
+      ]
+    },
+    "BE_723": {
+      "en": [
+        "After you play a Combo card,",
+        "deal 3 damage to a random enemy."
+      ],
+      "zh": [
+        "在你使用一张连击牌后，",
+        "随机对一个敌人造成3点伤害。"
+      ]
+    },
+    "BE_734": {
+      "en": [
+        "Battlecry:",
+        "Summon a copy of this at the end of this turn."
+      ],
+      "zh": [
+        "战吼：",
+        "在本回合结束时，召唤一个本随从的复制。"
+      ]
+    },
+    "BE_749": {
+      "en": [
+        "Deathrattle: Summon two random 1-Cost minions.",
+        "Give your minions +3 Attack."
+      ],
+      "zh": [
+        "亡语：随机召唤两个法力值消耗为（1）的随从。",
+        "使你的随从获得+3攻击力。"
+      ]
+    },
+    "BE_855": {
+      "en": [
+        "Battlecry:",
+        "Give your hero this minion's Attack this turn."
+      ],
+      "zh": [
+        "战吼：",
+        "在本回合中，使你的英雄获得本随从的攻击力。"
+      ]
+    },
+    "BE_859": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Draw cards equal to this minion's Attack."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "抽取等同于本随从攻击力的数量的牌。"
+      ]
+    },
+    "BE_861": {
+      "en": [
+        "Taunt, Reborn Deathrattle:",
+        "Restore 3 Health to your hero."
+      ],
+      "zh": [
+        "嘲讽。复生。亡语：",
+        "为你的英雄恢复3点生命值。"
+      ]
+    },
+    "BE_873": {
+      "en": [
+        "At the start of your next turn,",
+        "summon three 3/1 Shredclaws with Rush."
+      ],
+      "zh": [
+        "在你的下个回合开始时，",
+        "召唤三只3/1并具有突袭的裂爪兽。"
+      ]
+    },
+    "BE_900": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon 4 Mana worth of random Mechs."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "随机召唤消耗总计4点法力值的机械。"
+      ]
+    },
+    "BE_994": {
+      "en": [
+        "Battlecry: Deal 6 damage to a minion. If it survives,",
+        "gain +6 Health and Taunt."
+      ],
+      "zh": [
+        "战吼：对一个随从造成6点伤害。如果该随从依然存活，",
+        "本随从获得+6生命值和嘲讽。"
+      ]
+    },
+    "BE_996": {
+      "en": [
+        "After an enemy minion dies on your turn,",
+        "gain +2/+2 and a random Bonus Effect."
+      ],
+      "zh": [
+        "在你的回合中，在一个敌方随从死亡后，",
+        "获得+2/+2和一项随机额外效果。"
+      ]
+    },
+    "BE_997": {
+      "en": [
+        "After a card enters your hand except from this,",
+        "give both players a random spell."
+      ],
+      "zh": [
+        "在一张卡牌进入你的手牌后（通过本随从进入的除外），",
+        "使双方玩家各获得一张随机法术牌。"
+      ]
+    },
+    "BE_998": {
+      "en": [
+        "Elusive After this takes damage,",
+        "destroy a random enemy minion."
+      ],
+      "zh": [
+        "扰魔。在本随从受到伤害后，",
+        "随机消灭一个敌方随从。"
+      ]
+    },
+    "BE_999": {
+      "en": [
+        "At the start of EVERY player's turn,",
+        "attack a random enemy."
+      ],
+      "zh": [
+        "在每个玩家的回合开始时，",
+        "随机攻击一个敌人。"
+      ]
+    },
+    "BOT_256": {
+      "en": [
+        "Battlecry:",
+        "Summon a random minion with Cost equal to your hand size."
+      ],
+      "zh": [
+        "战吼：",
+        "随机召唤一个法力值消耗等同于你手牌数量的随从。"
+      ]
+    },
+    "BT_014": {
+      "en": [
+        "Deathrattle:",
+        "Draw a spell."
+      ],
+      "zh": [
+        "亡语：",
+        "抽一张法术牌。"
+      ]
+    },
+    "BT_321": {
+      "en": [
+        "Battlecry:",
+        "Discover a Demon."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张恶魔牌。"
+      ]
+    },
+    "BT_351": {
+      "en": [
+        "After your hero attacks,",
+        "gain +1 Attack."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "获得+1攻击力。"
+      ]
+    },
+    "BT_416": {
+      "en": [
+        "Battlecry:",
+        "The next Demon you play costs (2) less."
+      ],
+      "zh": [
+        "战吼：",
+        "你的下一张恶魔牌的法力值消耗减少（2）点。"
+      ]
+    },
+    "BT_480": {
+      "en": [
+        "Outcast:",
+        "Draw a card."
+      ],
+      "zh": [
+        "流放：",
+        "抽一张牌。"
+      ]
+    },
+    "BT_493": {
+      "en": [
+        "At the end of your turn,",
+        "deal 6 damage randomly split among all enemies."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "造成6点伤害，随机分配到所有敌人身上。"
+      ]
+    },
+    "BT_510": {
+      "en": [
+        "Taunt After this is attacked,",
+        "deal 1 damage to all enemies."
+      ],
+      "zh": [
+        "嘲讽。在本随从被攻击后，",
+        "对所有敌人造成1点伤害。"
+      ]
+    },
+    "CAP_003": {
+      "en": [
+        "Stealth After this attacks,",
+        "draw a card."
+      ],
+      "zh": [
+        "潜行。在本随从攻击后，",
+        "抽一张牌。"
+      ]
+    },
+    "CAP_005": {
+      "en": [
+        "Stealth. Whenever a friendly Stealthed minion attacks,",
+        "reduce the Cost of a random card in your hand by (3)."
+      ],
+      "zh": [
+        "潜行。每当一个潜行的友方随从攻击，",
+        "随机使你手牌中一张牌的法力值消耗减少（3）点。"
+      ]
+    },
+    "CATA_130": {
+      "en": [
+        "Whenever you spend your last Mana Crystal,",
+        "gain +1/+1."
+      ],
+      "zh": [
+        "每当你消耗掉最后一个法力水晶，",
+        "获得+1/+1。"
+      ]
+    },
+    "CATA_133": {
+      "en": [
+        "Elusive At the end of your turn,",
+        "give your other minions +1/+1."
+      ],
+      "zh": [
+        "扰魔。在你的回合结束时，",
+        "使你的其他随从获得+1/+1。"
+      ]
+    },
+    "CATA_300": {
+      "en": [
+        "Colossal +3. After you restore Health to a character,",
+        "attack a random enemy minion."
+      ],
+      "zh": [
+        "巨型+3。在你为一个角色恢复生命值后，",
+        "随机攻击一个敌方随从。"
+      ]
+    },
+    "CATA_304": {
+      "en": [
+        "Lifesteal Battlecry:",
+        "Deal 4 damage to this minion."
+      ],
+      "zh": [
+        "吸血。战吼：",
+        "对本随从造成4点伤害。"
+      ]
+    },
+    "CATA_305": {
+      "en": [
+        "At the end of your turn, if this is at full Health,",
+        "gain +3 Health."
+      ],
+      "zh": [
+        "在你的回合结束时，如果本随从具有所有生命值，",
+        "获得+3生命值。"
+      ]
+    },
+    "CATA_458": {
+      "en": [
+        "Battlecry:",
+        "Give all spells in your hand and deck Spell Damage +1."
+      ],
+      "zh": [
+        "战吼：",
+        "使你手牌和牌库中所有法术牌获得法术伤害+1。"
+      ]
+    },
+    "CATA_464": {
+      "en": [
+        "Deathrattle:",
+        "Get a 2-Cost spell that deals this minion's Attack damage."
+      ],
+      "zh": [
+        "亡语：",
+        "获取一张法力值消耗为（2）的法术，该法术可以造成等同于本随从攻击力的伤害。"
+      ]
+    },
+    "CATA_469": {
+      "en": [
+        "Rush Whenever this attacks,",
+        "refresh Mana Crystals equal to this minion's Attack."
+      ],
+      "zh": [
+        "突袭。每当本随从攻击时，",
+        "复原等同于本随从攻击力的法力水晶。"
+      ]
+    },
+    "CATA_474": {
+      "en": [
+        "At the end of your turn,",
+        "get a random Holy spell. Reduce its Cost by (3)."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "随机获取一张神圣法术牌，其法力值消耗减少（3）点。"
+      ]
+    },
+    "CATA_475": {
+      "en": [
+        "At the end of your turn,",
+        "deal 2 damage to all enemies."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "对所有敌人造成2点伤害。"
+      ]
+    },
+    "CATA_476": {
+      "en": [
+        "At the end of your turn,",
+        "summon a 6/6 Elemental Dragon with Divine Shield."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "召唤一条6/6并具有圣盾的元素巨龙。"
+      ]
+    },
+    "CATA_478": {
+      "en": [
+        "At the end of your turn,",
+        "summon a Dragon with stats equal to this minion's."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "召唤一条属性值等同于本随从的龙。"
+      ]
+    },
+    "CATA_483": {
+      "en": [
+        "Spell Damage +1 Battlecry: If you dealt damage with a spell this turn,",
+        "summon a copy of this."
+      ],
+      "zh": [
+        "法术伤害+1。战吼：如果你在本回合中用法术造成过伤害，",
+        "召唤一个本随从的复制。"
+      ]
+    },
+    "CATA_484": {
+      "en": [
+        "Battlecry:",
+        "Discover a 1-Cost spell from any class."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张任意职业的法力值消耗为（1）的法术牌。"
+      ]
+    },
+    "CATA_487": {
+      "en": [
+        "The first time you deal damage with a spell each turn,",
+        "gain +2 Attack."
+      ],
+      "zh": [
+        "每回合中，你第一次用法术造成伤害时，",
+        "获得+2攻击力。"
+      ]
+    },
+    "CATA_488": {
+      "en": [
+        "Colossal +2 At the end of your turn,",
+        "deal 3 damage to all other minions."
+      ],
+      "zh": [
+        "巨型+2。在你的回合结束时，",
+        "对所有其他随从造成3点伤害。"
+      ]
+    },
+    "CATA_528": {
+      "en": [
+        "At the start of your next turn,",
+        "summon a 3/3 Naga with Taunt."
+      ],
+      "zh": [
+        "在你的下个回合开始时，",
+        "召唤一个3/3并具有嘲讽的纳迦。"
+      ]
+    },
+    "CATA_556": {
+      "en": [
+        "Battlecry:",
+        "Get a random Dragon that costs (3) or less."
+      ],
+      "zh": [
+        "战吼：",
+        "随机获取一张法力值消耗小于或等于（3）点的龙牌。"
+      ]
+    },
+    "CATA_723": {
+      "en": [
+        "Deathrattle:",
+        "Summon two random 4-Cost minions."
+      ],
+      "zh": [
+        "亡语：",
+        "随机召唤两个法力值消耗为（4）的随从。"
+      ]
+    },
+    "CATA_999": {
+      "en": [
+        "At the end of your turn,",
+        "deal 4 damage to the enemy hero."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "对敌方英雄造成4点伤害。"
+      ]
+    },
+    "CATA_EVENT_000": {
+      "en": [
+        "Battlecry:",
+        "Get a random Colossal minion from the past."
+      ],
+      "zh": [
+        "战吼：",
+        "随机获取一张来自过去的巨型随从牌。"
+      ]
+    },
+    "CFM_753": {
+      "en": [
+        "Battlecry:",
+        "Give all minions in your hand +1/+1."
+      ],
+      "zh": [
+        "战吼：",
+        "使你手牌中的所有随从牌获得+1/+1。"
+      ]
+    },
+    "CFM_781": {
+      "en": [
+        "Stealth Whenever this attacks,",
+        "add a card from another class to your hand."
+      ],
+      "zh": [
+        "潜行。每当本随从攻击时，",
+        "将一张另一职业的牌置入你的手牌。"
+      ]
+    },
+    "CFM_790": {
+      "en": [
+        "Taunt Battlecry:",
+        "Your opponent summons a random minion from their hand."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "使你的对手随机从手牌中召唤一个随从。"
+      ]
+    },
+    "CORE_AV_337": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon two 2/4 Cubs with Taunt."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "召唤两只2/4并具有嘲讽的山熊宝宝。"
+      ]
+    },
+    "CORE_BAR_310": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Restore 8 Health to all friendly characters."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "为所有友方角色恢复8点生命值。"
+      ]
+    },
+    "CORE_BAR_313": {
+      "en": [
+        "Taunt. Battlecry: If you've restored Health this turn,",
+        "gain +3/+3."
+      ],
+      "zh": [
+        "嘲讽。战吼：如果你在本回合中恢复过生命值，",
+        "获得+3/+3。"
+      ]
+    },
+    "CORE_BAR_551": {
+      "en": [
+        "Battlecry:",
+        "Draw a 1, 2, and 3-Cost spell."
+      ],
+      "zh": [
+        "战吼：",
+        "抽取法力值消耗为（1），（2）和（3）点的法术牌各一张。"
+      ]
+    },
+    "CORE_BAR_878": {
+      "en": [
+        "After you cast a Holy spell,",
+        "summon a 2/2 Medic with Lifesteal."
+      ],
+      "zh": [
+        "在你施放一个神圣法术后，",
+        "召唤一个2/2并具有吸血的医师。"
+      ]
+    },
+    "CORE_BOT_256": {
+      "en": [
+        "Battlecry:",
+        "Summon a random minion with Cost equal to your hand size."
+      ],
+      "zh": [
+        "战吼：",
+        "随机召唤一个法力值消耗等同于你手牌数量的随从。"
+      ]
+    },
+    "CORE_BT_321": {
+      "en": [
+        "Battlecry:",
+        "Discover a Demon."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张恶魔牌。"
+      ]
+    },
+    "CORE_BT_351": {
+      "en": [
+        "After your hero attacks,",
+        "gain +1 Attack."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "获得+1攻击力。"
+      ]
+    },
+    "CORE_BT_416": {
+      "en": [
+        "Battlecry:",
+        "The next Demon you play costs (2) less."
+      ],
+      "zh": [
+        "战吼：",
+        "你的下一张恶魔牌的法力值消耗减少（2）点。"
+      ]
+    },
+    "CORE_BT_480": {
+      "en": [
+        "Outcast:",
+        "Draw a card."
+      ],
+      "zh": [
+        "流放：",
+        "抽一张牌。"
+      ]
+    },
+    "CORE_BT_493": {
+      "en": [
+        "At the end of your turn,",
+        "deal 6 damage randomly split among all enemies."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "造成6点伤害，随机分配到所有敌人身上。"
+      ]
+    },
+    "CORE_BT_510": {
+      "en": [
+        "Taunt After this is attacked,",
+        "deal 1 damage to all enemies."
+      ],
+      "zh": [
+        "嘲讽。在本随从被攻击后，",
+        "对所有敌人造成1点伤害。"
+      ]
+    },
+    "CORE_CATA_001": {
+      "en": [
+        "Your hero is Immune. Battlecry:",
+        "Your next Demon this turn costs (0)."
+      ],
+      "zh": [
+        "你的英雄免疫。战吼：",
+        "在本回合中，你的下一张恶魔牌的法力值消耗为（0）。"
+      ]
+    },
+    "CORE_CATA_004": {
+      "en": [
+        "After this or an adjacent minion attacks,",
+        "get a Lightning Bolt."
+      ],
+      "zh": [
+        "在本随从或相邻的随从攻击后，",
+        "获取一张闪电箭。"
+      ]
+    },
+    "CORE_CFM_753": {
+      "en": [
+        "Battlecry:",
+        "Give all minions in your hand +1/+1."
+      ],
+      "zh": [
+        "战吼：",
+        "使你手牌中的所有随从牌获得+1/+1。"
+      ]
+    },
+    "CORE_CFM_781": {
+      "en": [
+        "Stealth Whenever this attacks,",
+        "add a card from another class to your hand."
+      ],
+      "zh": [
+        "潜行。每当本随从攻击时，",
+        "将一张另一职业的牌置入你的手牌。"
+      ]
+    },
+    "CORE_CFM_790": {
+      "en": [
+        "Taunt Battlecry:",
+        "Your opponent summons a random minion from their hand."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "使你的对手随机从手牌中召唤一个随从。"
+      ]
+    },
+    "CORE_DMF_067": {
+      "en": [
+        "Battlecry and Deathrattle:",
+        "Each player draws a card."
+      ],
+      "zh": [
+        "战吼，亡语：",
+        "每个玩家抽一张牌。"
+      ]
+    },
+    "CORE_DRG_024": {
+      "en": [
+        "Battlecry:",
+        "Add a random Pirate to your hand."
+      ],
+      "zh": [
+        "战吼：",
+        "随机将一张海盗牌置入你的手牌。"
+      ]
+    },
+    "CORE_DRG_256": {
+      "en": [
+        "After you use your Hero Power,",
+        "deal 5 damage to a random enemy."
+      ],
+      "zh": [
+        "在你使用你的英雄技能后，",
+        "随机对一个敌人造成5点伤害。"
+      ]
+    },
+    "CORE_EDR_001": {
+      "en": [
+        "Battlecry:",
+        "Add 2 random Mage spells to your hand."
+      ],
+      "zh": [
+        "战吼：",
+        "随机将2张法师法术牌置入你的手牌。"
+      ]
+    },
+    "CORE_EDR_003": {
+      "en": [
+        "You gain twice as many Corpses as normal. Battlecry:",
+        "Draw a card that spends Corpses."
+      ],
+      "zh": [
+        "你获得的残骸量为正常的两倍。战吼：",
+        "抽一张消耗残骸的牌。"
+      ]
+    },
+    "CORE_EX1_007": {
+      "en": [
+        "Whenever this minion takes damage,",
+        "draw a card."
+      ],
+      "zh": [
+        "每当本随从受到伤害，",
+        "抽一张牌。"
+      ]
+    },
+    "CORE_EX1_110": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon a 5/5 Baine Bloodhoof."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "召唤一个5/5的贝恩·血蹄。"
+      ]
+    },
+    "CORE_EX1_131": {
+      "en": [
+        "Combo:",
+        "Summon a 2/1 Defias Bandit."
+      ],
+      "zh": [
+        "连击：",
+        "召唤一个2/1的迪菲亚强盗。"
+      ]
+    },
+    "CORE_EX1_310": {
+      "en": [
+        "Charge. Battlecry:",
+        "Discard two random cards."
+      ],
+      "zh": [
+        "冲锋。战吼：",
+        "随机弃两张牌。"
+      ]
+    },
+    "CORE_EX1_319": {
+      "en": [
+        "Battlecry:",
+        "Deal 3 damage to your hero."
+      ],
+      "zh": [
+        "战吼：",
+        "对你的英雄造成3点伤害。"
+      ]
+    },
+    "CORE_EX1_323": {
+      "en": [
+        "Battlecry:",
+        "Equip a 3/8 Blood Fury."
+      ],
+      "zh": [
+        "战吼：",
+        "装备一把3/8的血怒。"
+      ]
+    },
+    "CORE_EX1_383": {
+      "en": [
+        "Divine Shield, Taunt Deathrattle:",
+        "Equip a 5/3 Ashbringer."
+      ],
+      "zh": [
+        "圣盾。嘲讽。亡语：",
+        "装备一把5/3的灰烬使者。"
+      ]
+    },
+    "CORE_EX1_559": {
+      "en": [
+        "Whenever you cast a spell,",
+        "add a 'Fireball' spell to your hand."
+      ],
+      "zh": [
+        "每当你施放一个法术，",
+        "将一张“火球术”法术牌置入你的手牌。"
+      ]
+    },
+    "CORE_GVG_059": {
+      "en": [
+        "Battlecry:",
+        "Give a random friendly minion Divine Shield and Taunt."
+      ],
+      "zh": [
+        "战吼：",
+        "随机使一个友方随从获得圣盾和嘲讽。"
+      ]
+    },
+    "CORE_GVG_114": {
+      "en": [
+        "Deathrattle:",
+        "Summon a random Legendary minion."
+      ],
+      "zh": [
+        "亡语：",
+        "随机召唤一个传说随从。"
+      ]
+    },
+    "CORE_ICC_210": {
+      "en": [
+        "At the end of your turn,",
+        "give another random friendly minion +1/+1."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "随机使另一个友方随从获得+1/+1。"
+      ]
+    },
+    "CORE_ICC_214": {
+      "en": [
+        "Taunt, Lifesteal Deathrattle:",
+        "Destroy a random enemy minion."
+      ],
+      "zh": [
+        "嘲讽。吸血。亡语：",
+        "随机消灭一个敌方随从。"
+      ]
+    },
+    "CORE_ICC_407": {
+      "en": [
+        "Battlecry:",
+        "Remove the top card of your opponent's deck."
+      ],
+      "zh": [
+        "战吼：",
+        "移除你对手的牌库顶的一张牌。"
+      ]
+    },
+    "CORE_KAR_061": {
+      "en": [
+        "Taunt Battlecry:",
+        "Draw a Beast, Dragon, and Murloc."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "抽取野兽牌，龙牌和鱼人牌各一张。"
+      ]
+    },
+    "CORE_KAR_069": {
+      "en": [
+        "Battlecry:",
+        "Add a random card from another class to your hand."
+      ],
+      "zh": [
+        "战吼：",
+        "随机将一张另一职业的卡牌置入你的手牌。"
+      ]
+    },
+    "CORE_LOE_039": {
+      "en": [
+        "Battlecry: If you control another Mech,",
+        "Discover a Mech."
+      ],
+      "zh": [
+        "战吼：如果你控制着其他机械，",
+        "发现一张机械牌。"
+      ]
+    },
+    "CORE_LOOT_013": {
+      "en": [
+        "Taunt Battlecry:",
+        "Deal 2 damage to your hero."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "对你的英雄造成2点伤害。"
+      ]
+    },
+    "CORE_LOOT_368": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon three 1/3 Demons with Taunt."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "召唤三个1/3并具有嘲讽的恶魔。"
+      ]
+    },
+    "CORE_LOOT_413": {
+      "en": [
+        "Deathrattle:",
+        "Gain 3 Armor."
+      ],
+      "zh": [
+        "亡语：",
+        "获得3点护甲值。"
+      ]
+    },
+    "CORE_NEW1_020": {
+      "en": [
+        "After you cast a spell,",
+        "deal 1 damage to ALL minions."
+      ],
+      "zh": [
+        "在你施放一个法术后，",
+        "对所有随从造成1点伤害。"
+      ]
+    },
+    "CORE_NEW1_021": {
+      "en": [
+        "At the start of your turn,",
+        "destroy ALL minions."
+      ],
+      "zh": [
+        "在你的回合开始时，",
+        "消灭所有随从。"
+      ]
+    },
+    "CORE_NX2_028": {
+      "en": [
+        "After your hero attacks,",
+        "gain 4 Armor and draw a card."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "获得4点护甲值并抽一张牌。"
+      ]
+    },
+    "CORE_OG_031": {
+      "en": [
+        "Deathrattle:",
+        "Summon a 4/2 Elemental."
+      ],
+      "zh": [
+        "亡语：",
+        "召唤一个4/2的元素。"
+      ]
+    },
+    "CORE_OG_330": {
+      "en": [
+        "Deathrattle:",
+        "Get a random card (from your opponent's class)."
+      ],
+      "zh": [
+        "亡语：",
+        "随机获取一张（你对手职业的）卡牌。"
+      ]
+    },
+    "CORE_ONY_022": {
+      "en": [
+        "Battlecry:",
+        "Discover a Holy spell."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张神圣法术牌。"
+      ]
+    },
+    "CORE_REV_308": {
+      "en": [
+        "Battlecry:",
+        "Summon a random 2-Cost minion."
+      ],
+      "zh": [
+        "战吼：",
+        "随机召唤一个法力值消耗为（2）的随从。"
+      ]
+    },
+    "CORE_RLK_066": {
+      "en": [
+        "Battlecry: Spend a Corpse to",
+        "Discover a Blood Rune card."
+      ],
+      "zh": [
+        "战吼：消耗一份残骸，",
+        "发现一张鲜血符文牌。"
+      ]
+    },
+    "CORE_RLK_083": {
+      "en": [
+        "After you cast a spell,",
+        "deal 1 damage to two random enemies."
+      ],
+      "zh": [
+        "在你施放一个法术后，",
+        "随机对两个敌人造成1点伤害。"
+      ]
+    },
+    "CORE_RLK_121": {
+      "en": [
+        "After a friendly Undead dies,",
+        "draw a card."
+      ],
+      "zh": [
+        "在一个友方亡灵死亡后，",
+        "抽一张牌。"
+      ]
+    },
+    "CORE_RLK_657": {
+      "en": [
+        "Rush Battlecry and Deathrattle:",
+        "Gain 6 Armor."
+      ],
+      "zh": [
+        "突袭。战吼，亡语：",
+        "获得6点护甲值。"
+      ]
+    },
+    "CORE_RLK_814": {
+      "en": [
+        "Battlecry: If you're holding a Shadow spell,",
+        "gain +1/+1."
+      ],
+      "zh": [
+        "战吼：如果你的手牌中有暗影法术牌，",
+        "获得+1/+1。"
+      ]
+    },
+    "CORE_SCH_713": {
+      "en": [
+        "Battlecry:",
+        "Your opponent's spells cost (1) more next turn."
+      ],
+      "zh": [
+        "战吼：",
+        "下个回合你的对手法术的法力值消耗增加（1）点。"
+      ]
+    },
+    "CORE_SW_047": {
+      "en": [
+        "Divine Shield After a friendly minion loses Divine Shield,",
+        "give a minion in your hand +5/+5."
+      ],
+      "zh": [
+        "圣盾。在一个友方随从失去圣盾后，",
+        "使你手牌中的一张随从牌获得+5/+5。"
+      ]
+    },
+    "CORE_SW_072": {
+      "en": [
+        "Tradeable Battlecry:",
+        "Destroy your opponent's weapon."
+      ],
+      "zh": [
+        "可交易。战吼：",
+        "摧毁对手的武器。"
+      ]
+    },
+    "CORE_TRL_900": {
+      "en": [
+        "Rush. Battlecry:",
+        "Fill your hand with 1/1 Lynxes that have Rush."
+      ],
+      "zh": [
+        "突袭。战吼：",
+        "用1/1并具有突袭的山猫填满你的手牌。"
+      ]
+    },
+    "CORE_TTN_843": {
+      "en": [
+        "Whenever you draw a card,",
+        "summon a 1/1 Demon with Rush."
+      ],
+      "zh": [
+        "每当你抽一张牌，",
+        "召唤一个1/1并具有突袭的恶魔。"
+      ]
+    },
+    "CORE_TTN_866": {
+      "en": [
+        "Lifesteal At the end of your turn,",
+        "force all enemy minions to attack this."
+      ],
+      "zh": [
+        "吸血。在你的回合结束时，",
+        "迫使所有敌方随从攻击本随从。"
+      ]
+    },
+    "CORE_ULD_133": {
+      "en": [
+        "If you have any unspent Mana at the end of your turn,",
+        "draw a card."
+      ],
+      "zh": [
+        "在你的回合结束时，如果你有未使用的法力水晶，",
+        "抽一张牌。"
+      ]
+    },
+    "CORE_UNG_848": {
+      "en": [
+        "Taunt Battlecry:",
+        "Deal 2 damage to all other minions."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "对所有其他随从造成2点伤害。"
+      ]
+    },
+    "CORE_UNG_912": {
+      "en": [
+        "Battlecry:",
+        "Add a random Beast to your hand."
+      ],
+      "zh": [
+        "战吼：",
+        "随机将一张野兽牌置入你的手牌。"
+      ]
+    },
+    "CORE_WC_701": {
+      "en": [
+        "Rush Deathrattle:",
+        "Deal 1 damage to all enemy minions."
+      ],
+      "zh": [
+        "突袭。亡语：",
+        "对所有敌方随从造成1点伤害。"
+      ]
+    },
+    "CORE_WON_096": {
+      "en": [
+        "Battlecry:",
+        "Discover a 1-Cost card."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张法力值消耗为（1）的卡牌。"
+      ]
+    },
+    "CORE_WW_329": {
+      "en": [
+        "Taunt. Battlecry:",
+        "Give Taunt minions in your hand +2/+2."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "使你手牌中的嘲讽随从牌获得+2/+2。"
+      ]
+    },
+    "CORE_YOD_026": {
+      "en": [
+        "Deathrattle:",
+        "Give this minion's Attack to a random friendly minion."
+      ],
+      "zh": [
+        "亡语：",
+        "随机使一个友方随从获得本随从的攻击力。"
+      ]
+    },
+    "CORE_YOP_034": {
+      "en": [
+        "At the end of your turn,",
+        "deal 10 damage to a random enemy minion."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "随机对一个敌方随从造成10点伤害。"
+      ]
+    },
+    "CS3_024": {
+      "en": [
+        "Taunt, Divine Shield Deathrattle:",
+        "Draw your highest Cost minion."
+      ],
+      "zh": [
+        "嘲讽。圣盾。亡语：",
+        "抽取你的法力值消耗最高的随从牌。"
+      ]
+    },
+    "CS3_025": {
+      "en": [
+        "Rush. Whenever this attacks,",
+        "give +1/+1 to all minions in your hand."
+      ],
+      "zh": [
+        "突袭。每当本随从攻击时，",
+        "使你手牌中的所有随从牌获得+1/+1。"
+      ]
+    },
+    "DINO_130": {
+      "en": [
+        "Deathrattle:",
+        "Summon a 3/3 Beast. Give your minions +1/+1."
+      ],
+      "zh": [
+        "亡语：",
+        "召唤一只3/3的野兽。使你的随从获得+1/+1。"
+      ]
+    },
+    "DINO_132": {
+      "en": [
+        "Taunt. At the end of your turn,",
+        "deal 5 damage to a random enemy minion."
+      ],
+      "zh": [
+        "嘲讽。在你的回合结束时，",
+        "随机对一个敌方随从造成5点伤害。"
+      ]
+    },
+    "DINO_138": {
+      "en": [
+        "Kindred:",
+        "Deal 6 damage to your opponent's left and right-most minions."
+      ],
+      "zh": [
+        "延系：",
+        "对你的对手最左边和最右边的随从造成6点伤害。"
+      ]
+    },
+    "DINO_404": {
+      "en": [
+        "Kindred:",
+        "Give your other minions Rush."
+      ],
+      "zh": [
+        "延系：",
+        "使你的其他随从获得突袭。"
+      ]
+    },
+    "DINO_416": {
+      "en": [
+        "Rush After a friendly minion dies,",
+        "spend 3 Corpses to gain Reborn."
+      ],
+      "zh": [
+        "突袭。在一个友方随从死亡后，",
+        "消耗3份残骸以获得复生。"
+      ]
+    },
+    "DINO_421": {
+      "en": [
+        "Taunt, Elusive Deathrattle:",
+        "Give all minions in your hand and deck +3/+3."
+      ],
+      "zh": [
+        "嘲讽。扰魔。亡语：",
+        "使你的手牌和牌库中的所有随从牌获得+3/+3。"
+      ]
+    },
+    "DINO_431": {
+      "en": [
+        "Taunt. Deathrattle:",
+        "Summon a random Taunt minion that costs (5) or more."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "随机召唤一个法力值消耗大于或等于（5）点的嘲讽随从。"
+      ]
+    },
+    "DINO_434": {
+      "en": [
+        "Battlecry: Get a random 1-Cost minion. Deathrattle:",
+        "Get a random 1-Cost spell."
+      ],
+      "zh": [
+        "战吼：随机获取一张法力值消耗为（1）的随从牌。亡语：",
+        "随机获取一张法力值消耗为（1）的法术牌。"
+      ]
+    },
+    "DMF_067": {
+      "en": [
+        "Battlecry and Deathrattle:",
+        "Each player draws a card."
+      ],
+      "zh": [
+        "战吼，亡语：",
+        "每个玩家抽一张牌。"
+      ]
+    },
+    "DRG_024": {
+      "en": [
+        "Battlecry:",
+        "Add a random Pirate to your hand."
+      ],
+      "zh": [
+        "战吼：",
+        "随机将一张海盗牌置入你的手牌。"
+      ]
+    },
+    "DRG_254": {
+      "en": [
+        "Poisonous Battlecry:",
+        "Discover a Dragon."
+      ],
+      "zh": [
+        "剧毒。战吼：",
+        "发现一张龙牌。"
+      ]
+    },
+    "DRG_256": {
+      "en": [
+        "After you use your Hero Power,",
+        "deal 5 damage to a random enemy."
+      ],
+      "zh": [
+        "在你使用你的英雄技能后，",
+        "随机对一个敌人造成5点伤害。"
+      ]
+    },
+    "EDR_014": {
+      "en": [
+        "Battlecry: If this costs (3) or less,",
+        "attack two random enemy minions."
+      ],
+      "zh": [
+        "战吼：如果本牌的法力值消耗小于或等于（3）点，",
+        "随机攻击两个敌方随从。"
+      ]
+    },
+    "EDR_031": {
+      "en": [
+        "At the end of your turn,",
+        "play the top 3 cards from your deck."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "使用你牌库顶的3张牌。"
+      ]
+    },
+    "EDR_102": {
+      "en": [
+        "Battlecry:",
+        "Discover a Legendary minion with a Dark Gift."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张具有黑暗之赐的传说随从牌。"
+      ]
+    },
+    "EDR_230": {
+      "en": [
+        "Battlecry:",
+        "Give +4/+4 to the top 3 minions in your deck."
+      ],
+      "zh": [
+        "战吼：",
+        "使你牌库中最上方的3张随从牌获得+4/+4。"
+      ]
+    },
+    "EDR_253": {
+      "en": [
+        "After your hero attacks,",
+        "draw a card."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "抽一张牌。"
+      ]
+    },
+    "EDR_457": {
+      "en": [
+        "Battlecry: If you're holding a Dragon,",
+        "equip a 2/2 Sword."
+      ],
+      "zh": [
+        "战吼：如果你的手牌中有龙牌，",
+        "装备一把2/2的剑。"
+      ]
+    },
+    "EDR_462": {
+      "en": [
+        "Elusive At the end of your turn,",
+        "get a random Dragon."
+      ],
+      "zh": [
+        "扰魔。在你的回合结束时，",
+        "随机获取一张龙牌。"
+      ]
+    },
+    "EDR_464": {
+      "en": [
+        "Battlecry:",
+        "The next 3 spells you play cast twice."
+      ],
+      "zh": [
+        "战吼：",
+        "你使用的下三张法术牌会施放两次。"
+      ]
+    },
+    "EDR_470": {
+      "en": [
+        "Taunt After you use your Hero Power,",
+        "gain +2 Health."
+      ],
+      "zh": [
+        "嘲讽。在你使用你的英雄技能后，",
+        "获得+2生命值。"
+      ]
+    },
+    "EDR_471": {
+      "en": [
+        "Taunt, Elusive After this takes damage,",
+        "gain 1 Armor and give this minion +1 Attack."
+      ],
+      "zh": [
+        "嘲讽。扰魔。在本随从受到伤害后，",
+        "获得1点护甲值并使本随从获得+1攻击力。"
+      ]
+    },
+    "EDR_485": {
+      "en": [
+        "Deathrattle:",
+        "Draw a minion that costs (7) or more."
+      ],
+      "zh": [
+        "亡语：",
+        "抽一张法力值消耗大于或等于（7）点的随从牌。"
+      ]
+    },
+    "EDR_492": {
+      "en": [
+        "Battlecry:",
+        "Summon three 1/1 Ducklings with Rush."
+      ],
+      "zh": [
+        "战吼：",
+        "召唤三只1/1并具有突袭的小鸭子。"
+      ]
+    },
+    "EDR_530": {
+      "en": [
+        "At the end of your turn,",
+        "get a random Nature spell."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "随机获取一张自然法术牌。"
+      ]
+    },
+    "EDR_540": {
+      "en": [
+        "Whenever you play another minion you've already played,",
+        "draw a card."
+      ],
+      "zh": [
+        "每当你使用其他的你已经使用过的随从牌，",
+        "抽一张牌。"
+      ]
+    },
+    "EDR_780": {
+      "en": [
+        "Battlecry:",
+        "Summon a copy of this. One secretly dies when it takes damage."
+      ],
+      "zh": [
+        "战吼：",
+        "召唤一个本随从的复制。本体和复制中会秘密区分出一个，在受到伤害时死亡。"
+      ]
+    },
+    "EDR_816": {
+      "en": [
+        "At the end of your turn,",
+        "give your other minions +1 Attack."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "使你的其他随从获得+1攻击力。"
+      ]
+    },
+    "EDR_841": {
+      "en": [
+        "Battlecry and Deathrattle:",
+        "Summon a random Dormant Dreadseed."
+      ],
+      "zh": [
+        "战吼，亡语：",
+        "随机召唤一个休眠的魔种。"
+      ]
+    },
+    "EDR_847": {
+      "en": [
+        "Battlecry and Deathrattle:",
+        "Your next Hero Power costs (0)."
+      ],
+      "zh": [
+        "战吼，亡语：",
+        "你的下一个英雄技能的法力值消耗为（0）点。"
+      ]
+    },
+    "EDR_853": {
+      "en": [
+        "After you cast a spell,",
+        "summon a random Animal Companion."
+      ],
+      "zh": [
+        "在你施放一个法术后，",
+        "随机召唤一个动物伙伴。"
+      ]
+    },
+    "EDR_861": {
+      "en": [
+        "Deathrattle:",
+        "Both players gain an empty Mana Crystal."
+      ],
+      "zh": [
+        "亡语：",
+        "双方玩家各获得一个空的法力水晶。"
+      ]
+    },
+    "EDR_890": {
+      "en": [
+        "Deathrattle:",
+        "Reduce the Cost of the right-most card in your hand by (2)."
+      ],
+      "zh": [
+        "亡语：",
+        "使你最右边的手牌法力值消耗减少（2）点。"
+      ]
+    },
+    "EDR_942": {
+      "en": [
+        "At the end of your turn,",
+        "give your hero Divine Shield."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "使你的英雄获得圣盾。"
+      ]
+    },
+    "EDR_971": {
+      "en": [
+        "At the end of your turn,",
+        "restore 3 Health to both heroes."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "为双方英雄各恢复3点生命值。"
+      ]
+    },
+    "END_004": {
+      "en": [
+        "Costs (1) less for each minion that died this turn. Battlecry:",
+        "Draw 2 cards."
+      ],
+      "zh": [
+        "在本回合中每有一个随从死亡，本牌的法力值消耗便减少（1）点。战吼：",
+        "抽两张牌。"
+      ]
+    },
+    "END_008": {
+      "en": [
+        "After you use your Hero Power,",
+        "refresh 2 Mana Crystals."
+      ],
+      "zh": [
+        "在你使用你的英雄技能后，",
+        "复原2个法力水晶。"
+      ]
+    },
+    "END_013": {
+      "en": [
+        "Battlecry:",
+        "Discover a 1-Cost minion with a Dark Gift."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张具有黑暗之赐的法力值消耗为（1）的随从牌。"
+      ]
+    },
+    "END_015": {
+      "en": [
+        "Kindred and Deathrattle:",
+        "Get a random Deathrattle minion. It costs (2) less."
+      ],
+      "zh": [
+        "延系，亡语：",
+        "随机获取一张亡语随从牌，其法力值消耗减少（2）点。"
+      ]
+    },
+    "END_019": {
+      "en": [
+        "Taunt. Battlecry: If your hero took damage this turn,",
+        "gain +3/+3."
+      ],
+      "zh": [
+        "嘲讽。战吼：如果你的英雄在本回合受到过伤害，",
+        "获得+3/+3。"
+      ]
+    },
+    "END_021": {
+      "en": [
+        "Battlecry:",
+        "Give all minions and weapons in your hand +2 Attack."
+      ],
+      "zh": [
+        "战吼：",
+        "使你手牌中所有随从牌和武器牌获得+2攻击力。"
+      ]
+    },
+    "END_026": {
+      "en": [
+        "After you cast a spell on a minion,",
+        "draw a card."
+      ],
+      "zh": [
+        "在你对随从施放法术后，",
+        "抽一张牌。"
+      ]
+    },
+    "EX1_007": {
+      "en": [
+        "Whenever this minion takes damage,",
+        "draw a card."
+      ],
+      "zh": [
+        "每当本随从受到伤害，",
+        "抽一张牌。"
+      ]
+    },
+    "EX1_110": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon a 5/5 Baine Bloodhoof."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "召唤一个5/5的贝恩·血蹄。"
+      ]
+    },
+    "EX1_131": {
+      "en": [
+        "Combo:",
+        "Summon a 2/1 Defias Bandit."
+      ],
+      "zh": [
+        "连击：",
+        "召唤一个2/1的迪菲亚强盗。"
+      ]
+    },
+    "EX1_310": {
+      "en": [
+        "Charge. Battlecry:",
+        "Discard two random cards."
+      ],
+      "zh": [
+        "冲锋。战吼：",
+        "随机弃两张牌。"
+      ]
+    },
+    "EX1_319": {
+      "en": [
+        "Battlecry:",
+        "Deal 3 damage to your hero."
+      ],
+      "zh": [
+        "战吼：",
+        "对你的英雄造成3点伤害。"
+      ]
+    },
+    "EX1_323": {
+      "en": [
+        "Battlecry:",
+        "Equip a 3/8 Blood Fury."
+      ],
+      "zh": [
+        "战吼：",
+        "装备一把3/8的血怒。"
+      ]
+    },
+    "EX1_383": {
+      "en": [
+        "Divine Shield, Taunt Deathrattle:",
+        "Equip a 5/3 Ashbringer."
+      ],
+      "zh": [
+        "圣盾。嘲讽。亡语：",
+        "装备一把5/3的灰烬使者。"
+      ]
+    },
+    "EX1_559": {
+      "en": [
+        "Whenever you cast a spell,",
+        "add a 'Fireball' spell to your hand."
+      ],
+      "zh": [
+        "每当你施放一个法术，",
+        "将一张“火球术”法术牌置入你的手牌。"
+      ]
+    },
+    "FIR_778": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Deal 9 damage to all enemy minions."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "对所有敌方随从造成9点伤害。"
+      ]
+    },
+    "FIR_901": {
+      "en": [
+        "Battlecry: If you're holding a minion with a Dark Gift,",
+        "summon two 4/4 Dragons with Taunt."
+      ],
+      "zh": [
+        "战吼：如果你的手牌中有具有黑暗之赐的随从牌，",
+        "召唤两条4/4并具有嘲讽的龙。"
+      ]
+    },
+    "FIR_902": {
+      "en": [
+        "At the start of your next turn,",
+        "deal 6 damage randomly split among all enemies."
+      ],
+      "zh": [
+        "在你的下回合开始时，",
+        "造成6点伤害，随机分配到所有敌人身上。"
+      ]
+    },
+    "FIR_904": {
+      "en": [
+        "After you cast a Fel spell,",
+        "destroy this and deal 2 damage to all enemies."
+      ],
+      "zh": [
+        "在你施放一个邪能法术后，",
+        "消灭本随从并对所有敌人造成2点伤害。"
+      ]
+    },
+    "FIR_913": {
+      "en": [
+        "After you cast a Fire spell,",
+        "get a random Elemental and reduce its Cost by (3)."
+      ],
+      "zh": [
+        "在你施放一个火焰法术后，",
+        "随机获取一张元素牌，其法力值消耗减少（3）点。"
+      ]
+    },
+    "FIR_924": {
+      "en": [
+        "Battlecry:",
+        "Discover a Demon with a Dark Gift. Get a copy of it."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张具有黑暗之赐的恶魔牌，并获取一张它的复制。"
+      ]
+    },
+    "FIR_927": {
+      "en": [
+        "Battlecry: Discover a 5-Cost card.",
+        "Gain 1 Mana Crystal next turn only."
+      ],
+      "zh": [
+        "战吼：发现一张法力值消耗为（5）的牌。",
+        "仅在下回合，获得1个法力水晶。"
+      ]
+    },
+    "FIR_952": {
+      "en": [
+        "Battlecry: Discover a Fel spell.",
+        "Reduce the Cost of Fel spells in your hand by (1)."
+      ],
+      "zh": [
+        "战吼：发现一张邪能法术牌。",
+        "使你手牌中邪能法术牌的法力值消耗减少（1）点。"
+      ]
+    },
+    "FIR_953": {
+      "en": [
+        "Rush. After this attacks a minion and survives,",
+        "deal this minion's Attack damage split among all enemies."
+      ],
+      "zh": [
+        "突袭。在本随从攻击随从并存活下来后，",
+        "造成等同于本随从攻击力的伤害，随机分配到所有敌人身上。"
+      ]
+    },
+    "FIR_955": {
+      "en": [
+        "Whenever your hero takes damage on your turn,",
+        "deal 3 damage to a random enemy minion."
+      ],
+      "zh": [
+        "每当你的英雄在你的回合受到伤害，",
+        "随机对一个敌方随从造成3点伤害。"
+      ]
+    },
+    "FIR_956": {
+      "en": [
+        "Battlecry: If you're holding a minion with a Dark Gift,",
+        "give your hero +3 Attack this turn and 6 Armor."
+      ],
+      "zh": [
+        "战吼：如果你的手牌中有具有黑暗之赐的随从牌，",
+        "使你的英雄获得6点护甲值以及本回合中的+3攻击力。"
+      ]
+    },
+    "FIR_960": {
+      "en": [
+        "Battlecry:",
+        "Copy the lowest Cost Beast in your hand."
+      ],
+      "zh": [
+        "战吼：",
+        "复制你手牌中法力值消耗最低的野兽牌。"
+      ]
+    },
+    "FIR_961": {
+      "en": [
+        "Battlecry: If you're holding a spell that costs (5) or more,",
+        "gain Divine Shield and Lifesteal."
+      ],
+      "zh": [
+        "战吼：如果你的手牌中有法力值消耗大于或等于（5）点的法术牌，",
+        "获得圣盾和吸血。"
+      ]
+    },
+    "GVG_059": {
+      "en": [
+        "Battlecry:",
+        "Give a random friendly minion Divine Shield and Taunt."
+      ],
+      "zh": [
+        "战吼：",
+        "随机使一个友方随从获得圣盾和嘲讽。"
+      ]
+    },
+    "GVG_114": {
+      "en": [
+        "Deathrattle:",
+        "Summon a random Legendary minion."
+      ],
+      "zh": [
+        "亡语：",
+        "随机召唤一个传说随从。"
+      ]
+    },
+    "ICC_210": {
+      "en": [
+        "At the end of your turn,",
+        "give another random friendly minion +1/+1."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "随机使另一个友方随从获得+1/+1。"
+      ]
+    },
+    "ICC_214": {
+      "en": [
+        "Taunt, Lifesteal Deathrattle:",
+        "Destroy a random enemy minion."
+      ],
+      "zh": [
+        "嘲讽。吸血。亡语：",
+        "随机消灭一个敌方随从。"
+      ]
+    },
+    "ICC_407": {
+      "en": [
+        "Battlecry:",
+        "Remove the top card of your opponent's deck."
+      ],
+      "zh": [
+        "战吼：",
+        "移除你对手的牌库顶的一张牌。"
+      ]
+    },
+    "JAIL_007": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Deal 2 damage to all enemies."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "对所有敌人造成2点伤害。"
+      ]
+    },
+    "JAIL_123": {
+      "en": [
+        "Battlecry:",
+        "Discover a spell that costs (5) or more. It casts twice when played."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张法力值消耗大于或等于（5）点的法术牌，该牌被使用时会施放两次。"
+      ]
+    },
+    "JAIL_328": {
+      "en": [
+        "Deathrattle: If your deck has no Neutral cards,",
+        "get a random Paladin card. It costs (2) less."
+      ],
+      "zh": [
+        "亡语：如果你的牌库中没有中立卡牌，",
+        "随机获取一张圣骑士牌，其法力值消耗减少（2）点。"
+      ]
+    },
+    "JAIL_376": {
+      "en": [
+        "Deathrattle:",
+        "Give your damaged minions +1/+2."
+      ],
+      "zh": [
+        "亡语：",
+        "使你的受伤的随从获得+1/+2。"
+      ]
+    },
+    "JAIL_379": {
+      "en": [
+        "Battlecry: Reveal a spell in your deck. If it costs (5) or more,",
+        "deal 5 damage split among enemy minions."
+      ],
+      "zh": [
+        "战吼：揭示你牌库中的一张法术牌。如果其法力值消耗大于或等于（5）点，",
+        "造成5点伤害，随机分配到所有敌方随从身上。"
+      ]
+    },
+    "JAIL_380": {
+      "en": [
+        "Deathrattle:",
+        "Draw a spell that didn't start in your deck."
+      ],
+      "zh": [
+        "亡语：",
+        "抽一张你的套牌之外的法术牌。"
+      ]
+    },
+    "JAIL_435": {
+      "en": [
+        "Prepare Battlecry:",
+        "Force all enemy minions to attack this."
+      ],
+      "zh": [
+        "预备。战吼：",
+        "迫使所有敌方随从攻击本随从。"
+      ]
+    },
+    "JAIL_440": {
+      "en": [
+        "After this minion takes damage,",
+        "summon two 1/1 Frail Ghouls."
+      ],
+      "zh": [
+        "在本随从受到伤害后，",
+        "召唤两个1/1的脆弱的食尸鬼。"
+      ]
+    },
+    "JAIL_446": {
+      "en": [
+        "Battlecry:",
+        "Get a second Hero Power that costs Corpses."
+      ],
+      "zh": [
+        "战吼：",
+        "获得一项消耗残骸的第二英雄技能。"
+      ]
+    },
+    "JAIL_450": {
+      "en": [
+        "After your hero attacks,",
+        "summon a 1/1 Frail Ghoul."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "召唤一个1/1的脆弱的食尸鬼。"
+      ]
+    },
+    "JAIL_457": {
+      "en": [
+        "Prepare Battlecry:",
+        "Give your other minions +1/+1."
+      ],
+      "zh": [
+        "预备。战吼：",
+        "使你的其他随从获得+1/+1。"
+      ]
+    },
+    "JAIL_462": {
+      "en": [
+        "Battlecry: Draw 2 cards. If they're both minions,",
+        "gain Charge."
+      ],
+      "zh": [
+        "战吼：抽两张牌。如果两张都是随从牌，",
+        "获得冲锋。"
+      ]
+    },
+    "JAIL_513": {
+      "en": [
+        "Taunt Battlecry:",
+        "Gain +1 Health for each card in your hand."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "你每有一张手牌，便获得+1生命值。"
+      ]
+    },
+    "JAIL_718": {
+      "en": [
+        "Prepare Whenever you cast a spell,",
+        "draw a card."
+      ],
+      "zh": [
+        "预备。每当你施放一个法术，",
+        "抽一张牌。"
+      ]
+    },
+    "JAIL_720": {
+      "en": [
+        "Deathrattle:",
+        "Get a Coin."
+      ],
+      "zh": [
+        "亡语：",
+        "获取一张幸运币。"
+      ]
+    },
+    "JAIL_730": {
+      "en": [
+        "After your hero attacks,",
+        "get a Void Soul."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "获取一张虚空灵魂。"
+      ]
+    },
+    "JAIL_733": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Get a Void Soul."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "获取一张虚空灵魂。"
+      ]
+    },
+    "JAIL_872": {
+      "en": [
+        "After your hero attacks,",
+        "draw a card."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "抽一张牌。"
+      ]
+    },
+    "JAIL_878": {
+      "en": [
+        "Deathrattle:",
+        "Summon a random 1-Cost Deathrattle minion."
+      ],
+      "zh": [
+        "亡语：",
+        "随机召唤一个法力值消耗为（1）的亡语随从。"
+      ]
+    },
+    "JAIL_883": {
+      "en": [
+        "At the end of each turn,",
+        "gain Reborn."
+      ],
+      "zh": [
+        "在每个回合结束时，",
+        "获得复生。"
+      ]
+    },
+    "JAIL_912": {
+      "en": [
+        "Prepare, Taunt Deathrattle: Restore 6 Health to your hero.",
+        "Summon a random 6-Cost minion."
+      ],
+      "zh": [
+        "预备。嘲讽。亡语：为你的英雄恢复6点生命值。",
+        "随机召唤一个法力值消耗为（6）的随从。"
+      ]
+    },
+    "KAR_061": {
+      "en": [
+        "Taunt Battlecry:",
+        "Draw a Beast, Dragon, and Murloc."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "抽取野兽牌，龙牌和鱼人牌各一张。"
+      ]
+    },
+    "KAR_069": {
+      "en": [
+        "Battlecry:",
+        "Add a random card from another class to your hand."
+      ],
+      "zh": [
+        "战吼：",
+        "随机将一张另一职业的卡牌置入你的手牌。"
+      ]
+    },
+    "LOE_023": {
+      "en": [
+        "Battlecry:",
+        "Discover a 1-Cost card."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张法力值消耗为（1）的卡牌。"
+      ]
+    },
+    "LOE_039": {
+      "en": [
+        "Battlecry: If you control another Mech,",
+        "Discover a Mech."
+      ],
+      "zh": [
+        "战吼：如果你控制着其他机械，",
+        "发现一张机械牌。"
+      ]
+    },
+    "LOOT_013": {
+      "en": [
+        "Taunt Battlecry:",
+        "Deal 2 damage to your hero."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "对你的英雄造成2点伤害。"
+      ]
+    },
+    "LOOT_368": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon three 1/3 Demons with Taunt."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "召唤三个1/3并具有嘲讽的恶魔。"
+      ]
+    },
+    "LOOT_413": {
+      "en": [
+        "Deathrattle:",
+        "Gain 3 Armor."
+      ],
+      "zh": [
+        "亡语：",
+        "获得3点护甲值。"
+      ]
+    },
+    "MEND_045": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Get a random Dragon. It costs (2) less."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "随机获取一张龙牌，其法力值消耗减少（2）点。"
+      ]
+    },
+    "MEND_301": {
+      "en": [
+        "Battlecry:",
+        "Choose an Animal Companion to summon."
+      ],
+      "zh": [
+        "战吼：",
+        "选择并召唤一个动物伙伴。"
+      ]
+    },
+    "MEND_800": {
+      "en": [
+        "Rush Deathrattle:",
+        "Give your Silver Hand Recruits +1 Attack this game."
+      ],
+      "zh": [
+        "突袭。亡语：",
+        "在本局对战中，使你的白银之手新兵获得+1攻击力。"
+      ]
+    },
+    "MEND_801": {
+      "en": [
+        "Divine Shield After this loses Divine Shield,",
+        "give your Silver Hand Recruits +1 Health this game."
+      ],
+      "zh": [
+        "圣盾。在本随从失去圣盾后，",
+        "在本局对战中，使你的白银之手新兵获得+1生命值。"
+      ]
+    },
+    "MEND_803": {
+      "en": [
+        "Battlecry:",
+        "Give your Silver Hand Recruits +1/+1 this game."
+      ],
+      "zh": [
+        "战吼：",
+        "在本局对战中，使你的白银之手新兵获得+1/+1。"
+      ]
+    },
+    "NEW1_020": {
+      "en": [
+        "After you cast a spell,",
+        "deal 1 damage to ALL minions."
+      ],
+      "zh": [
+        "在你施放一个法术后，",
+        "对所有随从造成1点伤害。"
+      ]
+    },
+    "NEW1_021": {
+      "en": [
+        "At the start of your turn,",
+        "destroy ALL minions."
+      ],
+      "zh": [
+        "在你的回合开始时，",
+        "消灭所有随从。"
+      ]
+    },
+    "NX2_028": {
+      "en": [
+        "After your hero attacks,",
+        "gain 4 Armor and draw a card."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "获得4点护甲值并抽一张牌。"
+      ]
+    },
+    "OG_031": {
+      "en": [
+        "Deathrattle:",
+        "Summon a 4/2 Elemental."
+      ],
+      "zh": [
+        "亡语：",
+        "召唤一个4/2的元素。"
+      ]
+    },
+    "OG_330": {
+      "en": [
+        "Deathrattle:",
+        "Get a random card (from your opponent's class)."
+      ],
+      "zh": [
+        "亡语：",
+        "随机获取一张（你对手职业的）卡牌。"
+      ]
+    },
+    "ONY_022": {
+      "en": [
+        "Battlecry:",
+        "Discover a Holy spell."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张神圣法术牌。"
+      ]
+    },
+    "REV_308": {
+      "en": [
+        "Battlecry:",
+        "Summon a random 2-Cost minion."
+      ],
+      "zh": [
+        "战吼：",
+        "随机召唤一个法力值消耗为（2）的随从。"
+      ]
+    },
+    "RLK_061": {
+      "en": [
+        "At the end of your turn,",
+        "raise a Corpse as a 1/3 Risen Footman with Taunt."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "将一份残骸复活为1/3并具有嘲讽的复活的步兵。"
+      ]
+    },
+    "RLK_066": {
+      "en": [
+        "Battlecry: Spend a Corpse to",
+        "Discover a Blood Rune card."
+      ],
+      "zh": [
+        "战吼：消耗一份残骸，",
+        "发现一张鲜血符文牌。"
+      ]
+    },
+    "RLK_083": {
+      "en": [
+        "After you cast a spell,",
+        "deal 1 damage to two random enemies."
+      ],
+      "zh": [
+        "在你施放一个法术后，",
+        "随机对两个敌人造成1点伤害。"
+      ]
+    },
+    "RLK_121": {
+      "en": [
+        "After a friendly Undead dies,",
+        "draw a card."
+      ],
+      "zh": [
+        "在一个友方亡灵死亡后，",
+        "抽一张牌。"
+      ]
+    },
+    "RLK_223": {
+      "en": [
+        "Reborn Battlecry and Deathrattle:",
+        "Deal 2 damage to a random enemy."
+      ],
+      "zh": [
+        "复生。战吼，亡语：",
+        "随机对一个敌人造成2点伤害。"
+      ]
+    },
+    "RLK_511": {
+      "en": [
+        "Deathrattle:",
+        "Draw a Frost spell."
+      ],
+      "zh": [
+        "亡语：",
+        "抽一张冰霜法术牌。"
+      ]
+    },
+    "RLK_657": {
+      "en": [
+        "Rush Battlecry and Deathrattle:",
+        "Gain 6 Armor."
+      ],
+      "zh": [
+        "突袭。战吼，亡语：",
+        "获得6点护甲值。"
+      ]
+    },
+    "RLK_708": {
+      "en": [
+        "Battlecry and Deathrattle:",
+        "Draw a card."
+      ],
+      "zh": [
+        "战吼，亡语：",
+        "抽一张牌。"
+      ]
+    },
+    "RLK_720": {
+      "en": [
+        "Taunt, Lifesteal At the end of your turn,",
+        "attack the lowest Health enemy."
+      ],
+      "zh": [
+        "嘲讽。吸血。在你的回合结束时，",
+        "攻击生命值最低的敌人。"
+      ]
+    },
+    "RLK_814": {
+      "en": [
+        "Battlecry: If you're holding a Shadow spell,",
+        "gain +1/+1."
+      ],
+      "zh": [
+        "战吼：如果你的手牌中有暗影法术牌，",
+        "获得+1/+1。"
+      ]
+    },
+    "SCH_713": {
+      "en": [
+        "Battlecry:",
+        "Your opponent's spells cost (1) more next turn."
+      ],
+      "zh": [
+        "战吼：",
+        "下个回合你的对手法术的法力值消耗增加（1）点。"
+      ]
+    },
+    "SW_047": {
+      "en": [
+        "Divine Shield After a friendly minion loses Divine Shield,",
+        "give a minion in your hand +5/+5."
+      ],
+      "zh": [
+        "圣盾。在一个友方随从失去圣盾后，",
+        "使你手牌中的一张随从牌获得+5/+5。"
+      ]
+    },
+    "SW_072": {
+      "en": [
+        "Tradeable Battlecry:",
+        "Destroy your opponent's weapon."
+      ],
+      "zh": [
+        "可交易。战吼：",
+        "摧毁对手的武器。"
+      ]
+    },
+    "TIME_013": {
+      "en": [
+        "Elusive After you cast a spell,",
+        "Discover a Nature spell from the past."
+      ],
+      "zh": [
+        "扰魔。在你施放一个法术后，",
+        "发现一张来自过去的自然法术牌。"
+      ]
+    },
+    "TIME_019": {
+      "en": [
+        "Battlecry: If you control an Aura,",
+        "deal 3 damage to all enemies."
+      ],
+      "zh": [
+        "战吼：如果你控制着光环，",
+        "对所有敌人造成3点伤害。"
+      ]
+    },
+    "TIME_021": {
+      "en": [
+        "Outcast:",
+        "Your hero is Immune until your next turn."
+      ],
+      "zh": [
+        "流放：",
+        "直到你的下个回合，你的英雄免疫。"
+      ]
+    },
+    "TIME_035": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Get a random Rewind card."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "随机获取一张回溯牌。"
+      ]
+    },
+    "TIME_037": {
+      "en": [
+        "Battlecry: Draw a minion.",
+        "Give minions in your hand +2 Health."
+      ],
+      "zh": [
+        "战吼：抽一张随从牌。",
+        "使你手牌中的随从牌获得+2生命值。"
+      ]
+    },
+    "TIME_040": {
+      "en": [
+        "Deathrattle:",
+        "Get a random 5-Cost minion from the past."
+      ],
+      "zh": [
+        "亡语：",
+        "随机获取一张来自过去的法力值消耗为（5）的随从牌。"
+      ]
+    },
+    "TIME_049": {
+      "en": [
+        "At the start of your turn,",
+        "transform into a random 5-Cost minion."
+      ],
+      "zh": [
+        "在你的回合开始时，",
+        "随机变形成为一个法力值消耗为（5）的随从。"
+      ]
+    },
+    "TIME_051": {
+      "en": [
+        "Rush Battlecry:",
+        "Double this minion's Attack."
+      ],
+      "zh": [
+        "突袭。战吼：",
+        "本随从的攻击力翻倍。"
+      ]
+    },
+    "TIME_052": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon a random minion from the past."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "随机召唤一个来自过去的随从。"
+      ]
+    },
+    "TIME_059": {
+      "en": [
+        "Elusive Battlecry:",
+        "Summon two 2/1 Living Paradoxes with Elusive."
+      ],
+      "zh": [
+        "扰魔。战吼：",
+        "召唤两个2/1并具有扰魔的悖论活体。"
+      ]
+    },
+    "TIME_062": {
+      "en": [
+        "Battlecry: If you're holding a Dragon,",
+        "gain Taunt and Divine Shield."
+      ],
+      "zh": [
+        "战吼：如果你的手牌中有龙牌，",
+        "获得嘲讽和圣盾。"
+      ]
+    },
+    "TIME_100": {
+      "en": [
+        "Divine Shield At the end of your turn,",
+        "give all minions in your hand +1/+1."
+      ],
+      "zh": [
+        "圣盾。在你的回合结束时，",
+        "使你手牌中的所有随从牌获得+1/+1。"
+      ]
+    },
+    "TIME_213": {
+      "en": [
+        "Battlecry: If you've cast a Nature spell while holding this,",
+        "gain +1/+1 and draw a card."
+      ],
+      "zh": [
+        "战吼：如果你在本牌在你手中时施放过自然法术，",
+        "获得+1/+1并抽一张牌。"
+      ]
+    },
+    "TIME_428": {
+      "en": [
+        "At the end of your turn,",
+        "give your other minions +1 Health."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "使你的其他随从获得+1生命值。"
+      ]
+    },
+    "TIME_444": {
+      "en": [
+        "Deathrattle:",
+        "Get a random Demon from the past."
+      ],
+      "zh": [
+        "亡语：",
+        "随机获取一张来自过去的恶魔牌。"
+      ]
+    },
+    "TIME_601": {
+      "en": [
+        "Battlecry:",
+        "Draw until you have 3 cards."
+      ],
+      "zh": [
+        "战吼：",
+        "抽牌，直到你拥有三张手牌。"
+      ]
+    },
+    "TIME_603": {
+      "en": [
+        "Deathrattle:",
+        "Destroy a random enemy minion."
+      ],
+      "zh": [
+        "亡语：",
+        "随机消灭一个敌方随从。"
+      ]
+    },
+    "TIME_605": {
+      "en": [
+        "Rush, Elusive Battlecry:",
+        "Summon a copy of this."
+      ],
+      "zh": [
+        "突袭。扰魔。战吼：",
+        "召唤一个本随从的复制。"
+      ]
+    },
+    "TIME_613": {
+      "en": [
+        "Deathrattle:",
+        "Get a random Legendary minion. Reduce its Cost by (1)."
+      ],
+      "zh": [
+        "亡语：",
+        "随机获取一张传说随从牌，其法力值消耗减少（1）点。"
+      ]
+    },
+    "TIME_720": {
+      "en": [
+        "Taunt Battlecry:",
+        "Double this minion's Health."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "本随从的生命值翻倍。"
+      ]
+    },
+    "TIME_871": {
+      "en": [
+        "Taunt Battlecry:",
+        "Gain +2/+2 for each damaged minion."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "每有一个受伤的随从，便获得+2/+2。"
+      ]
+    },
+    "TIME_872": {
+      "en": [
+        "Rush. Battlecry:",
+        "Fill your opponent's board with random 1-Cost minions."
+      ],
+      "zh": [
+        "突袭。战吼：",
+        "用随机的法力值消耗为（1）的随从填满你对手的面板。"
+      ]
+    },
+    "TLC_220": {
+      "en": [
+        "After you summon an Elemental,",
+        "deal 3 damage to a random enemy."
+      ],
+      "zh": [
+        "在你召唤一个元素后，",
+        "随机对一个敌人造成3点伤害。"
+      ]
+    },
+    "TLC_225": {
+      "en": [
+        "Deathrattle:",
+        "Summon a 2/1 Sizzling Cinder."
+      ],
+      "zh": [
+        "亡语：",
+        "召唤一个2/1的炽烈烬火。"
+      ]
+    },
+    "TLC_226": {
+      "en": [
+        "Deathrattle: Draw a spell. Kindred:",
+        "Summon a copy of this."
+      ],
+      "zh": [
+        "亡语：抽一张法术牌。延系：",
+        "召唤一个本随从的复制。"
+      ]
+    },
+    "TLC_232": {
+      "en": [
+        "At the start of your next turn,",
+        "summon three 2/1 Hatchlings."
+      ],
+      "zh": [
+        "在你的下个回合开始时，",
+        "召唤三只2/1的啸天龙宝宝。"
+      ]
+    },
+    "TLC_233": {
+      "en": [
+        "Battlecry:",
+        "Give your other minions with 2 or less Attack +1/+1 and Taunt."
+      ],
+      "zh": [
+        "战吼：",
+        "使你的其他攻击力小于或等于2的随从获得+1/+1和嘲讽。"
+      ]
+    },
+    "TLC_237": {
+      "en": [
+        "Deathrattle:",
+        "Summon four 2/1 Hatchlings."
+      ],
+      "zh": [
+        "亡语：",
+        "召唤四只2/1的啸天龙宝宝。"
+      ]
+    },
+    "TLC_249": {
+      "en": [
+        "Deathrattle:",
+        "Deal 2 damage randomly split among all enemies."
+      ],
+      "zh": [
+        "亡语：",
+        "造成2点伤害，随机分配到所有敌人身上。"
+      ]
+    },
+    "TLC_254": {
+      "en": [
+        "At the end of your turn,",
+        "give +1/+1 to each friendly minion of a different type."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "使每个不同类型的各一个友方随从获得+1/+1。"
+      ]
+    },
+    "TLC_256": {
+      "en": [
+        "After you cast a spell,",
+        "gain Divine Shield."
+      ],
+      "zh": [
+        "在你施放一个法术后，",
+        "获得圣盾。"
+      ]
+    },
+    "TLC_257": {
+      "en": [
+        "Battlecry:",
+        "Your minions cost (5) this game."
+      ],
+      "zh": [
+        "战吼：",
+        "在本局对战中，你的随从牌的法力值消耗为（5）点。"
+      ]
+    },
+    "TLC_427": {
+      "en": [
+        "Battlecry:",
+        "Get a 1-Cost Rock that deals 3 damage."
+      ],
+      "zh": [
+        "战吼：",
+        "获取一张法力值消耗为（1）的石头。石头可以造成3点伤害。"
+      ]
+    },
+    "TLC_429": {
+      "en": [
+        "Kindred:",
+        "Summon two 1/1 Murlocs with Rush."
+      ],
+      "zh": [
+        "延系：",
+        "召唤两个1/1并具有突袭的鱼人。"
+      ]
+    },
+    "TLC_443": {
+      "en": [
+        "Reborn Deathrattle:",
+        "Summon a 2/2 Undead Beast with Taunt."
+      ],
+      "zh": [
+        "复生。亡语：",
+        "召唤一只2/2并具有嘲讽的亡灵野兽。"
+      ]
+    },
+    "TLC_450": {
+      "en": [
+        "Battlecry:",
+        "Your next Temporary card costs (2) less."
+      ],
+      "zh": [
+        "战吼：",
+        "你的下一张临时牌的法力值消耗减少（2）点。"
+      ]
+    },
+    "TLC_461": {
+      "en": [
+        "Battlecry:",
+        "Discover a card with Cost equal to your remaining Mana Crystals."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张法力值消耗等同于你剩余法力水晶数量的卡牌。"
+      ]
+    },
+    "TLC_469": {
+      "en": [
+        "Deathrattle:",
+        "Get two random Temporary 2-Cost minions."
+      ],
+      "zh": [
+        "亡语：",
+        "随机获取两张临时的法力值消耗为（2）的随从牌。"
+      ]
+    },
+    "TLC_478": {
+      "en": [
+        "After your hero attacks,",
+        "deal 1 damage to all minions."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "对所有随从造成1点伤害。"
+      ]
+    },
+    "TLC_479": {
+      "en": [
+        "Taunt Deathrattle:",
+        "Summon a random Fel Beast."
+      ],
+      "zh": [
+        "嘲讽。亡语：",
+        "随机召唤一只邪能野兽。"
+      ]
+    },
+    "TLC_480": {
+      "en": [
+        "At the end of your turn,",
+        "set the Attack and Health of all enemy minions to 1."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "将所有敌方随从的攻击力和生命值变为1。"
+      ]
+    },
+    "TLC_522": {
+      "en": [
+        "Stealth. Battlecry, Combo, and Deathrattle:",
+        "Cast 'Fan of Knives'."
+      ],
+      "zh": [
+        "潜行。战吼，连击，亡语：",
+        "施放刀扇。"
+      ]
+    },
+    "TLC_606": {
+      "en": [
+        "Battlecry: Deal 2 damage to an enemy minion. If it dies,",
+        "gain 5 Armor."
+      ],
+      "zh": [
+        "战吼：对一个敌方随从造成2点伤害。如果该随从死亡，",
+        "获得5点护甲值。"
+      ]
+    },
+    "TLC_623": {
+      "en": [
+        "At the end of your turn,",
+        "give another friendly damaged minion +2/+2."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "使一个受伤的其他友方随从获得+2/+2。"
+      ]
+    },
+    "TLC_630": {
+      "en": [
+        "Rush. Whenever this takes damage,",
+        "get a 1-Cost Gorishi Stinger."
+      ],
+      "zh": [
+        "突袭。每当本随从受到伤害，",
+        "获取一张法力值消耗为（1）的格里什毒刺虫。"
+      ]
+    },
+    "TLC_814": {
+      "en": [
+        "Deathrattle:",
+        "Get a random Holy and Shadow spell."
+      ],
+      "zh": [
+        "亡语：",
+        "随机获取神圣和暗影法术牌各一张。"
+      ]
+    },
+    "TLC_822": {
+      "en": [
+        "At the end of your turn,",
+        "reduce the Cost of a random Beast in your hand by (1)."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "随机使你手牌中一张野兽牌的法力值消耗减少（1）点。"
+      ]
+    },
+    "TLC_833": {
+      "en": [
+        "After your hero attacks,",
+        "summon a 2/1 Grub with Rush."
+      ],
+      "zh": [
+        "在你的英雄攻击后，",
+        "召唤一只2/1并具有突袭的异种虫幼体。"
+      ]
+    },
+    "TLC_840": {
+      "en": [
+        "Stealth After this attacks,",
+        "deal 2 damage to the enemy hero."
+      ],
+      "zh": [
+        "潜行。在本随从攻击后，",
+        "对敌方英雄造成2点伤害。"
+      ]
+    },
+    "TLC_903": {
+      "en": [
+        "Rush Kindred:",
+        "Give your hero +5 Attack this turn."
+      ],
+      "zh": [
+        "突袭。延系：",
+        "在本回合中，使你的英雄获得+5攻击力。"
+      ]
+    },
+    "TLC_EVENT_402": {
+      "en": [
+        "Deathrattle:",
+        "Destroy all minions."
+      ],
+      "zh": [
+        "亡语：",
+        "消灭所有随从。"
+      ]
+    },
+    "TRL_900": {
+      "en": [
+        "Rush. Battlecry:",
+        "Fill your hand with 1/1 Lynxes that have Rush."
+      ],
+      "zh": [
+        "突袭。战吼：",
+        "用1/1并具有突袭的山猫填满你的手牌。"
+      ]
+    },
+    "TTN_843": {
+      "en": [
+        "Whenever you draw a card,",
+        "summon a 1/1 Demon with Rush."
+      ],
+      "zh": [
+        "每当你抽一张牌，",
+        "召唤一个1/1并具有突袭的恶魔。"
+      ]
+    },
+    "TTN_866": {
+      "en": [
+        "Lifesteal At the end of your turn,",
+        "force all enemy minions to attack this."
+      ],
+      "zh": [
+        "吸血。在你的回合结束时，",
+        "迫使所有敌方随从攻击本随从。"
+      ]
+    },
+    "TTN_907": {
+      "en": [
+        "At the end of your turn, if this didn't attack,",
+        "draw 2 cards."
+      ],
+      "zh": [
+        "在你的回合结束时，如果本随从未攻击，",
+        "抽两张牌。"
+      ]
+    },
+    "ULD_133": {
+      "en": [
+        "If you have any unspent Mana at the end of your turn,",
+        "draw a card."
+      ],
+      "zh": [
+        "在你的回合结束时，如果你有未使用的法力水晶，",
+        "抽一张牌。"
+      ]
+    },
+    "UNG_848": {
+      "en": [
+        "Taunt Battlecry:",
+        "Deal 2 damage to all other minions."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "对所有其他随从造成2点伤害。"
+      ]
+    },
+    "UNG_912": {
+      "en": [
+        "Battlecry:",
+        "Add a random Beast to your hand."
+      ],
+      "zh": [
+        "战吼：",
+        "随机将一张野兽牌置入你的手牌。"
+      ]
+    },
+    "WC_701": {
+      "en": [
+        "Rush Deathrattle:",
+        "Deal 1 damage to all enemy minions."
+      ],
+      "zh": [
+        "突袭。亡语：",
+        "对所有敌方随从造成1点伤害。"
+      ]
+    },
+    "WON_096": {
+      "en": [
+        "Battlecry:",
+        "Discover a 1-Cost card."
+      ],
+      "zh": [
+        "战吼：",
+        "发现一张法力值消耗为（1）的卡牌。"
+      ]
+    },
+    "WW_329": {
+      "en": [
+        "Taunt. Battlecry:",
+        "Give Taunt minions in your hand +2/+2."
+      ],
+      "zh": [
+        "嘲讽。战吼：",
+        "使你手牌中的嘲讽随从牌获得+2/+2。"
+      ]
+    },
+    "YOD_026": {
+      "en": [
+        "Deathrattle:",
+        "Give this minion's Attack to a random friendly minion."
+      ],
+      "zh": [
+        "亡语：",
+        "随机使一个友方随从获得本随从的攻击力。"
+      ]
+    },
+    "YOP_034": {
+      "en": [
+        "At the end of your turn,",
+        "deal 10 damage to a random enemy minion."
+      ],
+      "zh": [
+        "在你的回合结束时，",
+        "随机对一个敌方随从造成10点伤害。"
+      ]
+    }
+  },
+  "rules": {
+    "BE_004": {
+      "unknown": true
+    },
+    "BE_044": {
+      "primary": {
+        "type": "MINION",
+        "cost": 4
+      },
+      "secondary": {}
+    },
+    "BE_045": {
+      "primary": {
+        "type": "MINION",
+        "maxCost": 3
+      },
+      "secondary": {
+        "minCost": 5
+      },
+      "independentCost": true
+    },
+    "BE_087": {
+      "primary": {
+        "type": "MINION"
+      },
+      "secondary": {}
+    },
+    "BE_114": {
+      "primary": {
+        "type": "MINION"
+      },
+      "secondary": {}
+    },
+    "BE_229": {
+      "primary": {
+        "type": "MINION"
+      },
+      "secondary": {},
+      "endOfTurn": true
+    },
+    "BE_257": {
+      "primary": {
+        "type": "MINION",
+        "poolClasses": [
+          "MAGE"
+        ]
+      },
+      "secondary": {}
+    },
+    "BE_262": {
+      "primary": {
+        "type": "MINION",
+        "cost": 1
+      },
+      "secondary": {}
+    },
+    "BE_553": {
+      "primary": {
+        "type": "MINION",
+        "race": "MECHANICAL"
+      },
+      "secondary": {}
+    },
+    "BE_571": {
+      "primary": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      },
+      "secondary": {}
+    },
+    "BE_702": {
+      "primary": {
+        "type": "MINION",
+        "excludePlayerClass": true
+      },
+      "secondary": {}
+    },
+    "BE_740": {
+      "primary": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      },
+      "secondary": {}
+    },
+    "BE_851": {
+      "primary": {
+        "type": "MINION",
+        "race": "BEAST"
+      },
+      "secondary": {}
+    }
+  }
+}

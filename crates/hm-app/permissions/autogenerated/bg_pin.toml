@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bg-pin"
+description = "Enables the bg_pin command without any pre-configured scope."
+commands.allow = ["bg_pin"]
+
+[[permission]]
+identifier = "deny-bg-pin"
+description = "Denies the bg_pin command without any pre-configured scope."
+commands.deny = ["bg_pin"]

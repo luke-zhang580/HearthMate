@@ -1,0 +1,2766 @@
+//! O-07b 卡牌大图（悬停弹层）：`src/renderer/src/shared/cardPop.ts` 的主窗配置移植（WASM 批 1，w1-cards）。
+//!
+//! 对照 TS `createCardPop` + `app.ts` 的 `createMainCardPop` / `positionMainPop`：弹层根是
+//! `#main-card-pop`，靠右落位、右侧放不下翻到左侧、上下夹进视口（`cardPopPosition`，prefer right）；
+//! 悬停 250 ms 出图、键盘聚焦立即出图；Ctrl 切换钉住 / 关闭、按住 Ctrl 移开即钉住、点固定胶囊关闭；
+//! 点关联卡把大图换成那张牌并钉住（锚点不变）；滚动时未钉住收起、已钉住跟随锚点；切页收起；
+//! 帧到达后找回锚点重新定位（TS 各页 render 末尾的 `reconcileMainCardPop`）。
+//!
+//! 内容与 TS 逐节点一致：`.pop-side`（来源 / 衍生物收藏式网格、动态关联、生成池浏览器）在
+//! `.pop-main`（`.pop-art > img` + 固定胶囊 `.pop-pin-hint` + 说明句 `.pop-pin-note`）之前；
+//! 卡图回退链走 `super::card_art_pop_urls`，品质与普通图都由宿主协议回源。
+//!
+//! 悬停委托绑在 document 上、只认 `#content` 里的锚点（TS `bindHoverContainer($('#content'))`），
+//! 所以壳只需挂一次 `CardZoomHost`，各页的 `CardRow` 不用绑任何事件。
+//! 程序化入口是 `show_card_zoom` / `hide_card_zoom`。
+//!
+//! **两个宿主**（WASM 批 4，w4-zoom）：主窗 [`CardZoomHost`]（`#main-card-pop`，签名与 DOM 不变）与悬浮层
+//! [`OverlayCardZoomHost`]（`#card-pop`，子模块 `overlay_host`；TS `createOverlayCardPop` 的选项：偏左落位 +
+//! 裁高分页 `fitPop*`、`guardPopLeave`、「可能的牌」池与纯池子锚点、点击行即钉住、穿透窗口 mousemove 模拟 Ctrl、
+//! 卡图异步加载后重定位、详情到达时锚点已丢则收起、meta 行、协同高亮回调、文字模式）。两窗共用这里的会话 /
+//! 事件 / 视图；悬浮层的差异只经会话里的 [`overlay_host::OverlayHost`]（函数指针表 + 悬浮层自己的信号）进来，
+//! 而它只由 `OverlayCardZoomHost` 装进会话——悬浮层专属代码不在主窗包的调用图里（链接期剥掉），主窗包只多出几处
+//! `Option` 判断与间接调用。
+
+mod overlay_host;
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hm_contract::ipc::IpcReply;
+use hm_contract::types::{
+    AffectKind, AssemblePoolVM, CardDetailVM, CardLiteVM, DynamicRelatedBranchVM,
+    DynamicRelatedKind, DynamicRelatedVM, OracleKind, PoolSource,
+};
+use leptos::either::Either;
+use leptos::prelude::*;
+use serde::Serialize;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+use web_sys::{
+    DomRect, Element, Event, EventTarget, FocusEvent, HtmlElement, KeyboardEvent, MouseEvent, Node,
+};
+
+use super::{art_locale, card_art_pop_urls, card_art_render_urls, premium_tier};
+use crate::i18n::Tr;
+use overlay_host::OverlayHost;
+pub(crate) use overlay_host::{
+    close_text_pop, open_text_pop, text_pop_is_open, OverlayCardZoomHost, OverlayZoomCfg, TextBody,
+    TextPlace,
+};
+
+/// 弹层根的选择器（`index.html` 的 `<div id="main-card-pop" class="hidden">`，TS `mainCardPop`）；
+/// 元素本身经 `ZoomStore::pop_ref` 取，不按 id 查（壳若另留一个同 id 的静态节点也不会量错元素）。
+/// 悬浮层是 `#card-pop`（[`overlay_host::POP_SEL`]），按会话里的宿主种类取（[`pop_sel`]）。
+const POP_SEL: &str = "#main-card-pop";
+/// 能唤出大图的锚点（TS `CARD_POP_ANCHOR_SEL`）。
+const ANCHOR_SEL: &str = "[data-card-id],[data-possible-pool]";
+/// 纯池子锚点（只有「可能的牌」、没有卡面身份）在会话里的占位身份（TS `POOL_ONLY_CARD_ID`）：
+/// `hover_card_id` 参与可见性 / 找回判定，空串会让弹层「显示着却判定为不可见」。
+const POOL_ONLY_CARD_ID: &str = "__pool_only__";
+/// 悬停委托的容器（TS `bindHoverContainer($('#content'))`）；缺失时退到 body。
+const CONTENT_ID: &str = "content";
+/// 重建后找回锚点的范围（TS `findAnchor`：限当前 tab）。
+const ACTIVE_TAB_SEL: &str = ".tab.active";
+/// 悬停出图延迟（TS `setTimeout(…, 250)`）。
+const HOVER_DELAY: Duration = Duration::from_millis(250);
+/// 相关卡上限 / 生成池每页（TS `POP_REL_MAX` / `GEN_PAGE`）。
+const POP_REL_MAX: usize = 16;
+const GEN_PAGE: usize = 16;
+/// 收藏式网格最多 4 列（TS `POP_REL_GALLERY_MAX_COLS`）。
+const GALLERY_MAX_COLS: usize = 4;
+/// 落位间距 / 视口边距（TS `cardPopPosition` 缺省 gap 10、margin 8）。
+const POP_GAP: f64 = 10.0;
+const POP_MARGIN: f64 = 8.0;
+/// 量不到尺寸（隐藏态 offsetWidth = 0）时的兜底（TS `positionMainPop`：`offsetWidth || 270`）。
+const POP_W_FALLBACK: f64 = 270.0;
+const POP_H_FALLBACK: f64 = 360.0;
+/// 状态帧还没到时的卡图语言（TS `overlayArtLocale(undefined)`）。
+const DEFAULT_LOCALE: &str = "zhCN";
+/// 宿主命令（通道 `get-card-details`）。
+const DETAILS_CMD: &str = "get_card_details";
+
+/* ───────────────────────── 纯函数（与 TS 同口径，原生单测） ───────────────────────── */
+
+/// 落位输入（TS `cardPopPosition` 的 opts）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PopPlacement {
+    /// 悬浮层优先左侧，主窗优先右侧
+    prefer_left: bool,
+    anchor_left: f64,
+    anchor_right: f64,
+    anchor_top: f64,
+    pop_w: f64,
+    pop_h: f64,
+    inner_w: f64,
+    inner_h: f64,
+    gap: f64,
+    margin: f64,
+}
+
+/// 文档级事件名与处理函数（统一在 `document` 上接管悬停 / 聚焦 / 按键 / 滚动）。
+type DocHandler = (&'static str, fn(&Event));
+
+/// 卡牌弹窗坐标（TS `cardPopPosition`）：先放优先侧，放不下翻到另一侧，再夹进视口边距。
+fn card_pop_position(p: &PopPlacement) -> (f64, f64) {
+    let mut x = if p.prefer_left {
+        p.anchor_left - p.pop_w - p.gap
+    } else {
+        p.anchor_right + p.gap
+    };
+    if p.prefer_left {
+        if x < p.margin {
+            x = p.anchor_right + p.gap;
+        }
+        if x + p.pop_w > p.inner_w - p.margin {
+            x = p.margin.max(p.inner_w - p.pop_w - p.margin);
+        }
+    } else {
+        if x + p.pop_w > p.inner_w - p.margin {
+            x = p.anchor_left - p.pop_w - p.gap;
+        }
+        if x < p.margin {
+            x = p.margin.max(p.inner_w - p.pop_w - p.margin);
+        }
+    }
+    let mut y = p.anchor_top;
+    if y + p.pop_h > p.inner_h - p.margin {
+        y = p.margin.max(p.inner_h - p.pop_h - p.margin);
+    }
+    if y < p.margin {
+        y = p.margin;
+    }
+    (x, y)
+}
+
+/// 收藏式网格列数（TS `popRelGalleryCols`）。
+fn pop_rel_gallery_cols(count: usize) -> usize {
+    if count == 0 {
+        1
+    } else {
+        count.min(GALLERY_MAX_COLS)
+    }
+}
+
+/// 生成池页数（TS `genPoolPageCount`）：至少 1 页。
+fn gen_pool_page_count(shown: usize, page_size: usize) -> usize {
+    shown.div_ceil(page_size.max(1)).max(1)
+}
+
+/// 页码夹到有效范围（TS `genPoolPageClamp`）。
+fn gen_pool_page_clamp(page: usize, shown: usize, page_size: usize) -> usize {
+    page.min(gen_pool_page_count(shown, page_size) - 1)
+}
+
+/// 一页的下标范围（TS `genPoolPageSlice`）。
+fn gen_pool_page_range(page: usize, len: usize, page_size: usize) -> Range<usize> {
+    let start = page.saturating_mul(page_size).min(len);
+    start..start.saturating_add(page_size).min(len)
+}
+
+/// 名称 / cardId 包含查询词（TS `genPoolQueryMatch`，不区分大小写）。
+fn gen_pool_query_match(name: &str, card_id: &str, query: &str) -> bool {
+    let q = query.to_lowercase();
+    name.to_lowercase().contains(&q) || card_id.to_lowercase().contains(&q)
+}
+
+/// 费用 chip 的键（TS `genPoolCostKey`）：负数夹到 0。
+fn gen_pool_cost_key(cost: i64) -> String {
+    cost.max(0).to_string()
+}
+
+/// 身材筛选（TS `genPoolStatMatch`）：`6+` 档；其余按字面相等（缺值等于空串）。
+fn gen_pool_stat_match(value: Option<i64>, selected: &str) -> bool {
+    if selected == "6+" {
+        return value.unwrap_or(-1) >= 6;
+    }
+    value.map(|v| v.to_string()).unwrap_or_default() == selected
+}
+
+/// 没有牌也要出区块的动态关联（TS `dynamicEmptyOk`）。
+fn dynamic_empty_ok(kind: DynamicRelatedKind, unknown: Option<i64>) -> bool {
+    matches!(
+        kind,
+        DynamicRelatedKind::Drawpool | DynamicRelatedKind::Oracle | DynamicRelatedKind::Genpool
+    ) || unknown.is_some_and(|n| n > 0)
+}
+
+/// 动态关联区块是否出现（TS `dynamicSection` 的早退条件）。
+fn dynamic_visible(dy: &DynamicRelatedVM) -> bool {
+    !dy.cards.is_empty() || dynamic_empty_ok(dy.kind, dy.unknown_count)
+}
+
+/// 来源 / 衍生物各显示几张（TS `relatedSection`：合计不超过 16，来源优先）。
+fn related_split(parents: usize, tokens: usize) -> (usize, usize) {
+    let shown_parents = parents.min(POP_REL_MAX);
+    (shown_parents, tokens.min(POP_REL_MAX - shown_parents))
+}
+
+/// 收起了几张（TS `relatedHiddenCount`）。
+fn related_hidden_count(total: usize, shown_parents: usize, shown_tokens: usize) -> usize {
+    total.saturating_sub(shown_parents + shown_tokens)
+}
+
+/// 侧栏是否有区块（决定 `.has-related`）。
+fn has_side_blocks(det: &CardDetailVM) -> bool {
+    !det.parents.is_empty()
+        || !det.related.is_empty()
+        || det.dynamic.as_ref().is_some_and(dynamic_visible)
+}
+
+/// 生成池标题键（TS `genPoolHeadingKey`）。
+fn gen_pool_heading_key(source: Option<PoolSource>) -> &'static str {
+    match source {
+        Some(PoolSource::Deck) => "pop.genPoolDeck",
+        Some(PoolSource::Hand) => "pop.genPoolHand",
+        Some(PoolSource::Died) => "pop.genPoolDied",
+        Some(PoolSource::OppDied) => "pop.genPoolOppDied",
+        Some(PoolSource::OppDeck) => "pop.genPoolOppDeck",
+        Some(PoolSource::OppClass) => "pop.genPoolOppClass",
+        Some(PoolSource::Played) => "pop.genPoolPlayed",
+        Some(PoolSource::Cast) => "pop.genPoolCast",
+        Some(PoolSource::OppPlayed) => "pop.genPoolOppPlayed",
+        Some(PoolSource::OppCast) => "pop.genPoolOppCast",
+        Some(PoolSource::Discarded) => "pop.genPoolDiscarded",
+        Some(PoolSource::Collectible) | None => "pop.genPool",
+    }
+}
+
+/// 生成池空态键（TS `genPoolEmptyKey`，IR-A2-07：对局内来源说「本局还没有」）。
+fn gen_pool_empty_key(source: Option<PoolSource>) -> &'static str {
+    match source {
+        Some(PoolSource::Deck) => "pop.genPoolDeckEmpty",
+        Some(PoolSource::Hand) => "pop.genPoolHandEmpty",
+        Some(PoolSource::Died) => "pop.genPoolDiedEmpty",
+        Some(PoolSource::OppDied) => "pop.genPoolOppDiedEmpty",
+        Some(PoolSource::OppDeck) => "pop.genPoolNeedOppDeck",
+        Some(PoolSource::Played) => "pop.genPoolPlayedEmpty",
+        Some(PoolSource::Cast) => "pop.genPoolCastEmpty",
+        Some(PoolSource::OppPlayed) => "pop.genPoolOppPlayedEmpty",
+        Some(PoolSource::OppCast) => "pop.genPoolOppCastEmpty",
+        Some(PoolSource::Discarded) => "pop.genPoolDiscardedEmpty",
+        Some(PoolSource::Collectible | PoolSource::OppClass) | None => "pop.genPoolEmpty",
+    }
+}
+
+/// 预言类区块的三个键（TS `oraclePopKeys`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OracleKeys {
+    title: &'static str,
+    empty: &'static str,
+    unknown: &'static str,
+}
+
+fn oracle_pop_keys(kind: Option<OracleKind>) -> OracleKeys {
+    match kind {
+        Some(OracleKind::Mixtape) => OracleKeys {
+            title: "pop.oracleMixtape",
+            empty: "pop.oracleMixtapeEmpty",
+            unknown: "pop.oracleMixtapeUnknown",
+        },
+        Some(OracleKind::Held3) => OracleKeys {
+            title: "pop.oracleHeld",
+            empty: "pop.oracleHeldEmpty",
+            unknown: "pop.oracleIdUnknown",
+        },
+        Some(OracleKind::Fizzle) => OracleKeys {
+            title: "pop.oracleFizzle",
+            empty: "pop.oracleFizzleEmpty",
+            unknown: "pop.oracleIdUnknown",
+        },
+        Some(OracleKind::Macaw) => OracleKeys {
+            title: "pop.oracleMacaw",
+            empty: "pop.oracleMacawEmpty",
+            unknown: "pop.oracleIdUnknown",
+        },
+        Some(OracleKind::Tess) | None => OracleKeys {
+            title: "pop.oracle",
+            empty: "pop.oracleEmpty",
+            unknown: "pop.oracleUnknown",
+        },
+    }
+}
+
+/// 动态关联区块标题键（TS `dynamicSection` 的 title 三目链；生成池的标题由浏览器自己拼）。
+fn dynamic_title_key(
+    kind: DynamicRelatedKind,
+    affect: Option<AffectKind>,
+    oracle: Option<OracleKind>,
+) -> &'static str {
+    if kind == DynamicRelatedKind::Sideboard {
+        return "pop.sideboard";
+    }
+    match (affect, kind) {
+        (Some(AffectKind::CostReduce), _) => "pop.costReduce",
+        (Some(AffectKind::Buff), _) => "pop.deckBuff",
+        (None, DynamicRelatedKind::Drawpool) => "pop.drawPool",
+        (None, DynamicRelatedKind::Genpool) => "pop.genPool",
+        (None, DynamicRelatedKind::Oracle) => oracle_pop_keys(oracle).title,
+        (None, _) => "pop.affected",
+    }
+}
+
+/// 固定胶囊文案拆两段（TS `applyPinChrome`：`pop.pinnedHint` 按 ` · ` 拆，首段进胶囊，其余进说明句）。
+fn split_pinned_hint(full: &str) -> (String, Option<String>) {
+    let mut parts = full.split(" · ");
+    let badge = parts.next().unwrap_or_default().to_owned();
+    let rest: Vec<&str> = parts.collect();
+    (badge, (!rest.is_empty()).then(|| rest.join(" · ")))
+}
+
+/// `parseInt(raw ?? '0', 10) || 0`（锚点 `data-premium` 回读）。
+fn parse_int_prefix(raw: Option<&str>) -> i64 {
+    let s = raw.unwrap_or("0").trim_start();
+    let (negative, digits) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    let value = digits
+        .get(..end)
+        .and_then(|d| d.parse::<i64>().ok())
+        .unwrap_or(0);
+    if negative {
+        -value
+    } else {
+        value
+    }
+}
+
+/// 弹层根 class：隐藏态只有 `hidden`；显示态按需 `is-pinned` / `has-related`。
+fn pop_class(visible: bool, pinned: bool, related: bool) -> String {
+    if !visible {
+        return "hidden".to_owned();
+    }
+    let mut parts: Vec<&str> = Vec::with_capacity(2);
+    if pinned {
+        parts.push("is-pinned");
+    }
+    if related {
+        parts.push("has-related");
+    }
+    parts.join(" ")
+}
+
+/// `i18nKeyOrRaw`：缺译（取回键名本身）时显示原文。
+fn key_or_raw(translated: String, key: &str, raw: &str) -> String {
+    if translated == key {
+        raw.to_owned()
+    } else {
+        translated
+    }
+}
+
+/// 属性选择器里可以安全内插的 cardId（TS 用 `CSS.escape`；这里只放行字母数字 `_` `-`）。
+fn attr_value_safe(card_id: &str) -> bool {
+    !card_id.is_empty()
+        && card_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// 生成池筛选条件（TS `appendGenPoolSection` 闭包里的 `selected*` 与 `query`）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PoolFilter {
+    query: String,
+    cost: Option<String>,
+    kind: Option<String>,
+    atk: Option<String>,
+    hp: Option<String>,
+    mech: Option<String>,
+}
+
+/// 按条件筛（TS `paint()` 里那串 filter，顺序无关）。
+fn pool_filter<'a>(cards: &'a [CardLiteVM], f: &PoolFilter) -> Vec<&'a CardLiteVM> {
+    cards
+        .iter()
+        .filter(|c| {
+            (f.query.is_empty() || gen_pool_query_match(&c.name, &c.card_id, &f.query))
+                && f.cost
+                    .as_deref()
+                    .is_none_or(|k| gen_pool_cost_key(c.cost) == k)
+                && f.kind
+                    .as_deref()
+                    .is_none_or(|k| c.card_type.as_deref().unwrap_or_default() == k)
+                && f.atk
+                    .as_deref()
+                    .is_none_or(|k| gen_pool_stat_match(c.attack, k))
+                && f.hp
+                    .as_deref()
+                    .is_none_or(|k| gen_pool_stat_match(c.health, k))
+                && f.mech.as_deref().is_none_or(|k| {
+                    c.mechanics
+                        .as_ref()
+                        .is_some_and(|m| m.iter().map(String::as_str).any(|x| x == k))
+                })
+        })
+        .collect()
+}
+
+/// 费用 chip：去重后按数值升序，附张数（TS `costs` + `${cost}×${n}`）。
+fn pool_cost_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
+    let mut costs: Vec<i64> = cards.iter().map(|c| c.cost.max(0)).collect();
+    costs.sort_unstable();
+    costs.dedup();
+    costs
+        .into_iter()
+        .map(|k| {
+            let n = cards.iter().filter(|c| c.cost.max(0) == k).count();
+            (k.to_string(), n)
+        })
+        .collect()
+}
+
+/// 类型 chip：去重、字典序（TS `[...new Set(types)].sort()`）。
+///
+/// 二分有序插入，不经 `BTreeSet` 收集（r15 s3-size）：结果逐项相同（`String` 的 `Ord` 就是 `str::cmp` 的字节字典序，
+/// 已有的不再插入即去重），但不为它单态化 `String` 的稳定排序与 B 树批量建树（twiggy @30915638 约 5.6 K raw）。
+/// 类型只有几种，逐张二分的开销可忽略，还省了每张牌一次 `clone`。
+fn pool_types(cards: &[CardLiteVM]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in cards.iter().filter_map(|c| c.card_type.as_deref()) {
+        if t.is_empty() {
+            continue;
+        }
+        if let Err(at) = out.binary_search_by(|x| x.as_str().cmp(t)) {
+            out.insert(at, t.to_owned());
+        }
+    }
+    out
+}
+
+/// 身材 chip（攻 / 血）：去重值多于 1 个才出；`< 6` 的逐个升序，另有 `6+` 一档（TS atks / hps 段）。
+fn pool_stat_chips(values: impl Iterator<Item = Option<i64>>) -> Option<(Vec<i64>, bool)> {
+    let mut distinct: Vec<i64> = Vec::new();
+    for v in values.flatten() {
+        if !distinct.contains(&v) {
+            distinct.push(v);
+        }
+    }
+    if distinct.len() <= 1 {
+        return None;
+    }
+    let mut compact: Vec<i64> = distinct.iter().copied().filter(|n| *n < 6).collect();
+    compact.sort_unstable();
+    Some((compact, distinct.iter().any(|n| *n >= 6)))
+}
+
+/// 机制 chip：按出现次数降序（同数保持首次出现顺序），最多 8 个（TS `mechCount` 段）。
+fn pool_mech_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for mech in cards.iter().filter_map(|c| c.mechanics.as_ref()).flatten() {
+        match counts.iter_mut().find(|(k, _)| k == mech) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((mech.clone(), 1)),
+        }
+    }
+    // 次数降序、同数保持首次出现顺序 = `sort_by_key(|a| Reverse(a.1))`。手写插入排序：只在前一项次数严格更少时前移，
+    // 同数永不互换（稳定），排出的次序与稳定排序逐项相同；机制只有十几种，不值得为它单态化一份
+    // `(String, usize)` 的稳定排序（r15 s3-size，twiggy @30915638 约 4.2 K raw）。
+    for i in 1..counts.len() {
+        let mut j = i;
+        while j > 0 && counts[j - 1].1 < counts[j].1 {
+            counts.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    counts.truncate(8);
+    counts
+}
+
+/// 前 `n` 张。
+fn head(cards: &[CardLiteVM], n: usize) -> &[CardLiteVM] {
+    cards.get(..n).unwrap_or(cards)
+}
+
+/* ───────────────────────── 宿主环境 ───────────────────────── */
+
+/// 卡牌大图宿主的种类：主窗 `#main-card-pop` / 悬浮层 `#card-pop`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ZoomHostKind {
+    Main,
+    Overlay,
+}
+
+/// 宿主环境（WASM-BRIEF-w4 §4.5）：两窗各自的取词、卡图语言与帧节拍。悬浮层由 `overlay::zoom::OverlayZoom`
+/// 从 `OverlayCtx` 构造后交给 [`OverlayCardZoomHost`]；主窗 [`CardZoomHost`] 签名不变、内部直接读 `AppCtx`
+/// （帧跟随照旧订阅整帧信号，不经这里）。
+#[derive(Clone, Copy)]
+pub(crate) struct ZoomEnv {
+    pub tr: Tr,
+    /// 卡图语言段（`art_locale`）的来源：本窗口帧里的 `lang`
+    pub lang: Signal<String>,
+    pub cards_revision: Signal<u64>,
+    /// 帧到达（seq 变化）后找回锚点 / 重新定位
+    pub frame_tick: Signal<i64>,
+    /// 帧内容纪元（不订阅；只换 seq 的同内容帧不变）：跟帧核对的早退键（ovl-early，悬浮层传 `content_epoch`）
+    pub frame_key: fn() -> u32,
+    pub kind: ZoomHostKind,
+}
+
+/* ───────────────────────── 状态 ───────────────────────── */
+
+/// 正在显示的那张牌。每次 show 都整体写入（`RwSignal::set` 不比较、必通知），`.pop-main` 随之重建，
+/// 与 TS 每次 show 都 `innerHTML = ''` 重建卡图区一致。
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+    card_id: String,
+    premium: u8,
+    /// 锚点行上读到的卡名 / 费用（卡图全失败时的文字兜底，详情到达前的 alt）
+    row_name: String,
+    row_cost: String,
+    locale: &'static str,
+    /// 纯池子锚点（悬浮层 TS `showPoolOnly`）：没有 `.pop-main`，只铺「可能的牌」；主窗恒为 false
+    pool_only: bool,
+}
+
+/// 详情请求的三态（TS：详情到达前只有卡图；失败保持「仅卡图」）。
+#[derive(Clone, Debug)]
+enum Detail {
+    Pending,
+    Failed,
+    Ready(Arc<CardDetailVM>),
+}
+
+/// 弹层的响应式状态（`Copy`，事件回调与异步任务里都能用）。
+#[derive(Clone, Copy)]
+struct ZoomStore {
+    pop_ref: NodeRef<leptos::html::Div>,
+    shown: RwSignal<Option<Shown>>,
+    detail: RwSignal<Detail>,
+    pinned: RwSignal<bool>,
+    /// 本窗口帧里的 `lang`（只在 show 时不订阅地读一次，定卡图语言段）
+    lang: Signal<String>,
+    cards_revision: Signal<u64>,
+    tr: Tr,
+    kind: ZoomHostKind,
+}
+
+/// 锚点矩形（只留落位要用的三条边）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AnchorBox {
+    left: f64,
+    right: f64,
+    top: f64,
+}
+
+impl AnchorBox {
+    fn of(rect: &DomRect) -> Self {
+        Self {
+            left: rect.left(),
+            right: rect.right(),
+            top: rect.top(),
+        }
+    }
+}
+
+/// 会话状态（TS `createCardPop` 闭包里的 hoverTimer / hoverCardId / hoverAnchor / anchorCardId /
+/// showSeq / pointerFocus）。DOM 引用不能进信号（非 `Send`），放线程局部。
+#[derive(Default)]
+struct Session {
+    store: Option<ZoomStore>,
+    listening: bool,
+    hover_timer: Option<crate::timers::Timer>,
+    hover_card_id: Option<String>,
+    /// 定位锚点（悬停的行）；程序化入口只给矩形时为 `None`
+    anchor: Option<Element>,
+    /// 锚点最近一次的矩形（锚点脱离 DOM 时按它定位；程序化入口只有它）
+    anchor_box: Option<AnchorBox>,
+    anchor_card_id: Option<String>,
+    /// 逐张手牌的身份，避免位置复用或同名牌把浮窗接到另一张上。
+    anchor_entity_id: Option<String>,
+    /// 委托路径把行元素先放这里，再经 `show_card_zoom` 取走
+    pending_anchor: Option<Element>,
+    show_seq: u64,
+    details_source: Option<(String, u64)>,
+    details_pin_after: bool,
+    pointer_focus: bool,
+    /// 上次落位写进弹层的 (left, top)（数值，[`place_pop`] 同值不写用）；会话清空（收起 / 文字浮窗接管）时作废
+    placed: Option<(f64, f64)>,
+    /// 悬浮层差异（只有 [`OverlayCardZoomHost`] 装；主窗为 `None`）
+    ovl: Option<OverlayHost>,
+}
+
+thread_local! {
+    static SESSION: RefCell<Session> = RefCell::new(Session::default());
+}
+
+fn with_session<R>(f: impl FnOnce(&mut Session) -> R) -> R {
+    SESSION.with(|cell| f(&mut cell.borrow_mut()))
+}
+
+fn store() -> Option<ZoomStore> {
+    with_session(|s| s.store)
+}
+
+/// 会话里的悬浮层差异（先拷出来再调里面的函数指针：回调会再进会话，不能在借用里调）。
+fn overlay() -> Option<OverlayHost> {
+    with_session(|s| s.ovl)
+}
+
+/// 弹层根选择器：主窗 `#main-card-pop`，悬浮层 `#card-pop`（TS `cfg.popSelector`）。
+fn pop_sel() -> &'static str {
+    match store().map(|st| st.kind) {
+        Some(ZoomHostKind::Overlay) => overlay_host::POP_SEL,
+        Some(ZoomHostKind::Main) | None => POP_SEL,
+    }
+}
+
+/// 值没变就不写（`RwSignal::set` 不比较、写了就通知）；信号已销毁时什么也不做。
+fn set_if_ne<T: PartialEq + Send + Sync + 'static>(sig: RwSignal<T>, value: T) {
+    if sig.try_with_untracked(|cur| *cur != value).unwrap_or(false) {
+        sig.set(value);
+    }
+}
+
+fn is_pinned() -> bool {
+    store().is_some_and(|st| st.pinned.try_get_untracked().unwrap_or(false))
+}
+
+/// TS `popVisible`：有悬停中的牌且弹层没隐藏。
+fn pop_visible() -> bool {
+    with_session(|s| s.hover_card_id.is_some())
+        && store().is_some_and(|st| {
+            st.shown
+                .try_with_untracked(Option::is_some)
+                .unwrap_or(false)
+        })
+}
+
+/// TS `setPinned`：值变了才写；悬浮层另把变化告诉协同高亮（`onPinChange`，收起走 `onHide` 不再发 false）。
+fn set_pinned(next: bool) {
+    let Some(st) = store() else {
+        return;
+    };
+    if !st
+        .pinned
+        .try_with_untracked(|cur| *cur != next)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    st.pinned.set(next);
+    if let Some(o) = overlay() {
+        (o.ops.on_pin_change)(&o, next);
+    }
+}
+
+fn current_locale(st: ZoomStore) -> &'static str {
+    st.lang
+        .try_with_untracked(|lang| art_locale(lang))
+        .unwrap_or(DEFAULT_LOCALE)
+}
+
+fn detail_source(st: ZoomStore) -> Option<(String, u64)> {
+    st.lang
+        .try_get_untracked()
+        .zip(st.cards_revision.try_get_untracked())
+}
+
+/// 只跟随卡库内容与语言；热帧不重复取数，旧来源回包不能覆盖新详情。
+fn refresh_details(st: ZoomStore, source: (String, u64)) {
+    let Some(mut shown) = st.shown.try_get_untracked().flatten() else {
+        return;
+    };
+    if !pop_visible() {
+        return;
+    }
+    if shown.pool_only {
+        shown.locale = current_locale(st);
+        set_if_ne(st.shown, Some(shown.clone()));
+    }
+    if let Some(o) = overlay() {
+        (o.ops.refresh_possible)(&o);
+    }
+    if shown.pool_only {
+        return;
+    }
+    let request = with_session(|s| {
+        if s.details_source.as_ref() == Some(&source) {
+            return None;
+        }
+        s.details_source = Some(source);
+        s.show_seq += 1;
+        Some((s.show_seq, s.details_pin_after))
+    });
+    let Some((seq, pin_after)) = request else {
+        return;
+    };
+    shown.locale = current_locale(st);
+    let card_id = shown.card_id.clone();
+    let premium = shown.premium;
+    set_if_ne(st.shown, Some(shown));
+    st.detail.set(Detail::Pending);
+    leptos::task::spawn_local(load_details(st, card_id, premium, seq, pin_after));
+}
+
+/// 对局变化后刷新正在查看的目标池，保留现有卡面与钉住状态。
+pub(crate) fn refresh_gameplay_card_zoom() {
+    let Some(st) = store().filter(|_| pop_visible()) else {
+        return;
+    };
+    let Some(shown) = st.shown.get_untracked() else {
+        return;
+    };
+    if let Some(o) = overlay() {
+        (o.ops.refresh_possible)(&o);
+    }
+    if shown.pool_only {
+        return;
+    }
+    let (seq, pin_after) = with_session(|s| {
+        s.show_seq += 1;
+        (s.show_seq, s.details_pin_after)
+    });
+    leptos::task::spawn_local(load_details(
+        st,
+        shown.card_id,
+        shown.premium,
+        seq,
+        pin_after,
+    ));
+}
+
+/* ───────────────────────── DOM 小工具 ───────────────────────── */
+
+fn document() -> Option<web_sys::Document> {
+    web_sys::window()?.document()
+}
+
+fn pop_element() -> Option<HtmlElement> {
+    store()?
+        .pop_ref
+        .try_get_untracked()
+        .flatten()
+        .map(HtmlElement::from)
+}
+
+fn content_root() -> Option<Element> {
+    let doc = document()?;
+    doc.get_element_by_id(CONTENT_ID)
+        .or_else(|| doc.body().map(Element::from))
+}
+
+fn element_of(target: Option<EventTarget>) -> Option<Element> {
+    target?.dyn_into::<Element>().ok()
+}
+
+fn node_of(target: Option<EventTarget>) -> Option<Node> {
+    target?.dyn_into::<Node>().ok()
+}
+
+fn node_contains(parent: &Element, child: &Node) -> bool {
+    parent.contains(Some(child))
+}
+
+fn matches_closest(el: &Element, selector: &str) -> bool {
+    el.closest(selector).ok().flatten().is_some()
+}
+
+/// 节点在不在悬停容器里：主窗是 `#content`（缺失时 body），悬浮层是 `OVERLAY_HOVER_CONTAINERS` 那几块。
+fn hover_root_contains(node: &Node) -> bool {
+    match overlay() {
+        Some(o) => (o.ops.in_hover_root)(&o, node),
+        None => content_root().is_some_and(|root| root.contains(Some(node))),
+    }
+}
+
+/// 事件目标是否落在悬停容器里（TS 的监听器挂在容器上，天然只收容器内的事件）。
+fn in_container(target: Option<EventTarget>) -> bool {
+    node_of(target).is_some_and(|node| hover_root_contains(&node))
+}
+
+/// 容器里、弹层外的锚点（TS `closest(CARD_POP_ANCHOR_SEL)` + `container.contains(row)`）。
+fn anchor_in_container(target: Option<EventTarget>) -> Option<Element> {
+    let row = element_of(target)?.closest(ANCHOR_SEL).ok().flatten()?;
+    let row_node: &Node = row.as_ref();
+    if !hover_root_contains(row_node) {
+        return None;
+    }
+    if pop_element().is_some_and(|pop| pop.contains(Some(row_node))) {
+        return None;
+    }
+    Some(row)
+}
+
+/// 可编辑目标上按 Ctrl 不切换钉住（TS `isEditableTarget`）。
+fn is_editable(target: Option<EventTarget>) -> bool {
+    let Some(el) = element_of(target) else {
+        return false;
+    };
+    matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+        || el
+            .dyn_ref::<HtmlElement>()
+            .is_some_and(HtmlElement::is_content_editable)
+}
+
+/// 重建后按 cardId 找回锚点（TS `findAnchor`：限当前 tab）。
+fn find_anchor(card_id: &str) -> Option<Element> {
+    if !attr_value_safe(card_id) {
+        return None;
+    }
+    let doc = document()?;
+    let selector = format!("[data-card-id=\"{card_id}\"]");
+    match doc.query_selector(ACTIVE_TAB_SEL).ok().flatten() {
+        Some(tab) => tab.query_selector(&selector).ok().flatten(),
+        None => doc.query_selector(&selector).ok().flatten(),
+    }
+}
+
+/// 找回锚点：主窗限当前 tab（[`find_anchor`]），悬浮层全文档（TS `findCardRow`）。
+fn find_anchor_any(card_id: &str, entity_id: Option<&str>) -> Option<Element> {
+    if let Some(id) = entity_id {
+        let list = document()?.query_selector_all("[data-entity-id]").ok()?;
+        return (0..list.length())
+            .filter_map(|i| list.item(i)?.dyn_into::<Element>().ok())
+            .find(|el| anchor_matches_card(el, Some(card_id), Some(id)));
+    }
+    match overlay() {
+        Some(o) => (o.ops.find_anchor)(card_id),
+        None => find_anchor(card_id),
+    }
+}
+
+/// 程序化入口只给了矩形：按矩形中心找行（找到且 cardId 相符才认，用于读卡名 / 品质与后续跟随）。
+fn anchor_at_point(rect: &DomRect, card_id: &str) -> Option<Element> {
+    let x = rect.left() + rect.width() / 2.0;
+    let y = rect.top() + rect.height() / 2.0;
+    let hit = document()?.element_from_point(x as f32, y as f32)?;
+    let row = hit.closest(ANCHOR_SEL).ok().flatten()?;
+    let inside_pop = pop_element().is_some_and(|pop| {
+        let row_node: &Node = row.as_ref();
+        pop.contains(Some(row_node))
+    });
+    (!inside_pop && row.get_attribute("data-card-id").unwrap_or_default() == card_id).then_some(row)
+}
+
+fn take_pending_anchor(card_id: &str) -> Option<Element> {
+    let el = with_session(|s| s.pending_anchor.take())?;
+    (el.get_attribute("data-card-id").unwrap_or_default() == card_id).then_some(el)
+}
+
+/// 锚点行上的卡面信息（TS `anchorCardMeta`）：行内 `.name` / `.gem` 优先，其次 dataset，最后 cardId。
+struct AnchorMeta {
+    name: String,
+    cost: String,
+    premium: u8,
+}
+
+impl AnchorMeta {
+    /// 没有锚点行（或 retainAnchor：点关联卡）时的口径：名 = cardId、费 = `?`、普通品质。
+    fn bare(card_id: &str) -> Self {
+        Self {
+            name: card_id.to_owned(),
+            cost: "?".to_owned(),
+            premium: 0,
+        }
+    }
+}
+
+fn anchor_meta(anchor: Option<&Element>, card_id: &str) -> AnchorMeta {
+    let Some(el) = anchor else {
+        return AnchorMeta::bare(card_id);
+    };
+    let text_of = |selector: &str| {
+        el.query_selector(selector)
+            .ok()
+            .flatten()
+            .and_then(|n| n.text_content())
+            .filter(|t| !t.is_empty())
+    };
+    let attr_of = |name: &str| el.get_attribute(name).filter(|v| !v.is_empty());
+    AnchorMeta {
+        name: text_of(".name")
+            .or_else(|| attr_of("data-card-name"))
+            .unwrap_or_else(|| card_id.to_owned()),
+        cost: text_of(".gem")
+            .or_else(|| attr_of("data-card-cost"))
+            .unwrap_or_else(|| "?".to_owned()),
+        premium: premium_tier(parse_int_prefix(
+            el.get_attribute("data-premium").as_deref(),
+        )),
+    }
+}
+
+fn viewport_size() -> (f64, f64) {
+    let Some(win) = web_sys::window() else {
+        return (0.0, 0.0);
+    };
+    let read = |v: Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>| {
+        v.ok().and_then(|v| v.as_f64()).unwrap_or(0.0)
+    };
+    (read(win.inner_width()), read(win.inner_height()))
+}
+
+fn positive_or(value: f64, fallback: f64) -> f64 {
+    if value > 0.0 {
+        value
+    } else {
+        fallback
+    }
+}
+
+/* ───────────────────────── 会话动作（TS createCardPop 的 show / hide / reconcile） ───────────────────────── */
+
+fn clear_hover_timer() {
+    if let Some(handle) = with_session(|s| s.hover_timer.take()) {
+        handle.clear();
+    }
+}
+
+/// 锚点当前矩形：锚点还在 DOM 里就现量（并记下），否则用最近一次的矩形。
+fn current_anchor_box() -> Option<AnchorBox> {
+    let (anchor, fallback) = with_session(|s| (s.anchor.clone(), s.anchor_box));
+    match anchor.filter(|a| a.is_connected()) {
+        Some(el) => {
+            let rect = AnchorBox::of(&el.get_bounding_client_rect());
+            with_session(|s| s.anchor_box = Some(rect));
+            Some(rect)
+        }
+        None => fallback,
+    }
+}
+
+/// TS `positionMainPop` / 悬浮层 `positionPop`：悬浮层先裁高（`fitPopToViewport`），再量弹层尺寸（量不到用
+/// 270×360）落位——主窗靠右、悬浮层偏左，CSSOM 写 left / top。
+fn position_now() {
+    if !pop_visible() {
+        return;
+    }
+    let (Some(pop), Some(anchor)) = (pop_element(), current_anchor_box()) else {
+        return;
+    };
+    let ovl = overlay();
+    if let Some(o) = ovl {
+        (o.ops.fit)(&pop);
+    }
+    place_pop(&pop, anchor, ovl.is_some());
+}
+
+/// 按锚点矩形把弹层落位（TS `cardPopPosition` + 写 `style.left / top`）。
+fn place_pop(pop: &HtmlElement, anchor: AnchorBox, prefer_left: bool) {
+    let (inner_w, inner_h) = viewport_size();
+    let (x, y) = card_pop_position(&PopPlacement {
+        prefer_left,
+        anchor_left: anchor.left,
+        anchor_right: anchor.right,
+        anchor_top: anchor.top,
+        pop_w: positive_or(f64::from(pop.offset_width()), POP_W_FALLBACK),
+        pop_h: positive_or(f64::from(pop.offset_height()), POP_H_FALLBACK),
+        inner_w,
+        inner_h,
+        gap: POP_GAP,
+        margin: POP_MARGIN,
+    });
+    // 位置没变就不写（悬浮层每帧 reconcile 都会走到这里；写同值也算一条 style 变更，`#card-pop` 的 style 变更又让命中
+    // 矩形重采）。按上次写入的数值比、不回读 CSSOM（审计 a #127）：锚点在 transform: scale 的面板里，坐标多是小数，
+    // 回读按 6 位有效数字序列化，与写入串比较恒不等
+    let writes = with_session(|s| place_step(&mut s.placed, (x, y)));
+    let style = pop.style();
+    for (prop, value) in writes.into_iter().flatten() {
+        // JS `${n}px` 同口径（W-7：不链 Rust 浮点格式化）
+        let mut value = super::js_number_text(value);
+        value.push_str("px");
+        if let Err(err) = style.set_property(prop, &value) {
+            leptos::logging::warn!("[hm-ui] 卡牌大图定位 {prop} 失败：{err:?}");
+        }
+    }
+}
+
+/// 落位两条（left, top）各要不要写（审计 a #127）：与上次写入的数值逐轴比，变了才写；没有上次（新会话 / 收起后 /
+/// 文字浮窗接管后）两条都写。
+fn place_changes(prev: Option<(f64, f64)>, next: (f64, f64)) -> [bool; 2] {
+    match prev {
+        Some((px, py)) => [px != next.0, py != next.1],
+        None => [true, true],
+    }
+}
+
+/// 本次落位要写哪几条（`left` / `top` 与数值，审计 a #127）：按 [`place_changes`] 与上次写入的数值逐轴比，并把本次记成
+/// 「上次」（会话里的 `placed`）。
+fn place_step(placed: &mut Option<(f64, f64)>, at: (f64, f64)) -> [Option<(&'static str, f64)>; 2] {
+    let [left, top] = place_changes(placed.replace(at), at);
+    [left.then_some(("left", at.0)), top.then_some(("top", at.1))]
+}
+
+/// 会话里与锚点有关的几项清空（[`clear_card_session`]）：之后可能有别人写 left / top（图例的自定义落位），落位记忆
+/// `placed` 一并作废，下次落位两条都写。
+fn forget_anchor(s: &mut Session) {
+    s.hover_card_id = None;
+    s.anchor = None;
+    s.anchor_box = None;
+    s.anchor_card_id = None;
+    s.anchor_entity_id = None;
+    s.placed = None;
+}
+
+/// 会话与卡牌态清空（TS `hide` 去掉 `onHide` 的那部分）：清定时器与会话、摘固定态、收起卡图内容。
+/// 悬浮层打开文字浮窗时也走它（卡图与文字模式互斥，文字浮窗收起时才走完整的 [`zoom_hide`]）。
+fn clear_card_session() -> Option<ZoomStore> {
+    clear_hover_timer();
+    with_session(forget_anchor);
+    let st = store()?;
+    set_if_ne(st.pinned, false);
+    set_if_ne(st.shown, None);
+    if st
+        .detail
+        .try_with_untracked(|d| !matches!(d, Detail::Pending))
+        .unwrap_or(false)
+    {
+        st.detail.set(Detail::Pending);
+    }
+    Some(st)
+}
+
+/// TS `hide`：清定时器与会话、摘固定态、收起；悬浮层另清文字模式 / 「可能的牌」/ meta 行并发 `onHide`（协同高亮）。
+fn zoom_hide() {
+    if clear_card_session().is_none() {
+        return;
+    }
+    if let Some(o) = overlay() {
+        (o.ops.on_hide)(&o);
+    }
+}
+
+/// TS `togglePinOrHide`：显示中未钉住则钉住，已钉住则关闭。
+fn toggle_pin_or_hide() {
+    if !pop_visible() {
+        return;
+    }
+    if is_pinned() {
+        zoom_hide();
+    } else {
+        set_pinned(true);
+    }
+}
+
+/// TS `shouldKeepOnLeave`：钉住 / 按住 Ctrl（顺手钉住）/ 移到另一个锚点 / 移进弹层时保持。
+fn should_keep_on_leave(to: Option<&Element>, ctrl: bool) -> bool {
+    if is_pinned() {
+        return true;
+    }
+    if ctrl && pop_visible() {
+        set_pinned(true);
+        return true;
+    }
+    to.is_some_and(|el| matches_closest(el, ANCHOR_SEL) || matches_closest(el, pop_sel()))
+}
+
+/// 手牌行按位置复用后，必须核对当前身份，不能仅凭节点仍在就认作原来的牌。
+fn anchor_matches_card(anchor: &Element, card_id: Option<&str>, entity_id: Option<&str>) -> bool {
+    if !anchor.is_connected() {
+        return false;
+    }
+    if entity_id.is_some_and(|id| anchor.get_attribute("data-entity-id").as_deref() != Some(id)) {
+        return false;
+    }
+    let current = anchor.get_attribute("data-card-id");
+    match card_id {
+        Some(POOL_ONLY_CARD_ID) => {
+            current.as_deref().is_none_or(str::is_empty)
+                && anchor.get_attribute("data-possible-pool").as_deref() == Some("1")
+        }
+        Some(id) => current.as_deref() == Some(id),
+        None => false,
+    }
+}
+
+/// 锚点身份不变就跟随；被重建或复用后按 cardId 找回，都找不到才收起。
+/// 程序化入口只给矩形时没有可找回的行，保持原位。
+fn zoom_reconcile() {
+    if !pop_visible() {
+        return;
+    }
+    let (anchor, key, entity_id, rect_only) = with_session(|s| {
+        (
+            s.anchor.clone(),
+            s.anchor_card_id.clone().or_else(|| s.hover_card_id.clone()),
+            s.anchor_entity_id.clone(),
+            s.anchor.is_none() && s.anchor_box.is_some(),
+        )
+    });
+    let live = anchor
+        // 手牌按位置复用行节点；节点仍在不代表它仍是原来那张牌。
+        .filter(|a| anchor_matches_card(a, key.as_deref(), entity_id.as_deref()))
+        .or_else(|| {
+            key.as_deref()
+                .and_then(|key| find_anchor_any(key, entity_id.as_deref()))
+        });
+    match live {
+        Some(row) => {
+            with_session(|s| s.anchor = Some(row));
+            position_now();
+        }
+        None if rect_only => position_now(),
+        None => zoom_hide(),
+    }
+}
+
+struct ShowReq {
+    card_id: String,
+    anchor: Option<Element>,
+    anchor_box: Option<AnchorBox>,
+    /// 点关联卡：换牌不换锚点（TS `retainAnchor`）
+    retain_anchor: bool,
+    /// 详情落定后钉住（TS 点关联卡 / 悬浮层点击行的 `.then(() => setPinned(true))`）
+    pin_after: bool,
+}
+
+/// TS `show`：先出卡图（同步），再取详情补侧栏；迟到的旧请求按 `seq` 丢弃（R-04）。
+fn zoom_show(req: ShowReq) {
+    let Some(st) = store() else {
+        return;
+    };
+    let ovl = overlay();
+    // 没有卡面身份的锚点：悬浮层铺「可能的牌」（TS showPoolOnly）；主窗没有这个池，收起
+    if req.card_id.is_empty() || req.card_id == POOL_ONLY_CARD_ID {
+        match ovl {
+            Some(o) => (o.ops.show_pool_only)(&o, req),
+            None => zoom_hide(),
+        }
+        return;
+    }
+    let ShowReq {
+        card_id,
+        anchor,
+        anchor_box,
+        retain_anchor,
+        pin_after,
+    } = req;
+    if let Some(o) = ovl {
+        (o.ops.begin_show)(&o, anchor.as_ref(), retain_anchor);
+    }
+    let meta = if retain_anchor {
+        AnchorMeta::bare(&card_id)
+    } else {
+        anchor_meta(anchor.as_ref(), &card_id)
+    };
+    let seq = with_session(|s| {
+        s.show_seq += 1;
+        s.details_source = detail_source(st);
+        s.details_pin_after = pin_after;
+        s.hover_card_id = Some(card_id.clone());
+        if !retain_anchor {
+            s.anchor_entity_id = anchor
+                .as_ref()
+                .and_then(|a| a.get_attribute("data-entity-id"));
+            s.anchor = anchor;
+            s.anchor_box = anchor_box;
+            s.anchor_card_id = Some(card_id.clone());
+        }
+        s.show_seq
+    });
+    st.detail.set(Detail::Pending);
+    st.shown.set(Some(Shown {
+        card_id: card_id.clone(),
+        premium: meta.premium,
+        row_name: meta.name,
+        row_cost: meta.cost,
+        locale: current_locale(st),
+        pool_only: false,
+    }));
+    // 渲染在微任务里落 DOM，rAF 回调早于绘制：量到的是新内容、首帧就在正确位置
+    request_animation_frame(position_now);
+    leptos::task::spawn_local(load_details(st, card_id, meta.premium, seq, pin_after));
+}
+
+/// `get-card-details` 的入参（`IPC_ARG_NAMES['get-card-details'] = ['cardId', 'premium']`）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CardDetailsArgs {
+    card_id: String,
+    premium: u8,
+}
+
+/// `get-card-details`（悬浮层的内存读卡悬停也经它取详情，`overlay::zoom`）。
+pub(crate) async fn fetch_details(card_id: String, premium: u8) -> Option<CardDetailVM> {
+    let args = CardDetailsArgs { card_id, premium };
+    // 回包是 CardDetailVM 或 null（空 id）；越权 / 非法入参回失败信封（按信封收，不算形状不符）。三者与桥拒绝
+    // 一并按失败处理（大图只留卡图）；真正的形状不符由桥按命令名落宿主日志（NEW-hmui-b1-05）。
+    // `cmd_reply` 而不是把 `IpcReply` 当 `cmd` 的回包类型（r15 s3-size）：后者经 `IpcReply` 手写的 `Deserialize`，卡面详情整棵
+    // 类型多编一份 `serde_json` `&Value` 后端；两路成败 / 变体 / 报错文本相同（`bridge::ipc_reply_from_tree` 单测）
+    match crate::bridge::cmd_reply_with(DETAILS_CMD, &args, crate::tree_de::card_detail).await {
+        Ok(IpcReply::Data(det)) => det,
+        Ok(IpcReply::Failed(_)) | Err(_) => None,
+    }
+}
+
+/// 锚点丢了（TS `!document.contains(hoverAnchor)`）：行脱离了 DOM；程序化入口只给矩形时不算丢。
+fn anchor_lost() -> bool {
+    with_session(|s| match &s.anchor {
+        Some(a) => !anchor_matches_card(
+            a,
+            s.anchor_card_id.as_deref(),
+            s.anchor_entity_id.as_deref(),
+        ),
+        None => s.anchor_box.is_none(),
+    })
+}
+
+async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin_after: bool) {
+    let details = fetch_details(card_id.clone(), premium).await.map(Arc::new);
+    let source = detail_source(st);
+    let current = with_session(|s| {
+        s.show_seq == seq
+            && s.hover_card_id.as_deref() == Some(card_id.as_str())
+            && source.is_some()
+            && s.details_source == source
+    });
+    if current {
+        let ovl = overlay();
+        // 悬浮层：协同高亮记键集合、meta 行（TS onDetails / buildMetaLine）
+        if let (Some(o), Some(det)) = (ovl, details.as_deref()) {
+            (o.ops.after_details)(&o, &card_id, det);
+        }
+        let ready = details.is_some();
+        st.detail.set(match details {
+            Some(det) => Detail::Ready(det),
+            None => Detail::Failed,
+        });
+        // 主窗 hideWhenDetailAnchorLost=false：锚点丢了也按旧矩形定位，不收起；
+        // 悬浮层为 true：等详情期间列表重建、锚点已脱离 DOM 时收起，免得大图按旧矩形跳位
+        if ready && ovl.is_some() && anchor_lost() {
+            zoom_hide();
+        } else {
+            request_animation_frame(position_now);
+        }
+        if pin_after && pop_visible() {
+            set_pinned(true);
+        }
+    }
+}
+
+/* ───────────────────────── 公开入口 ───────────────────────── */
+
+/// 在 `anchor` 旁显示 `card_id` 的大图（主窗靠右、悬浮层偏左，放不下翻边）。
+///
+/// 悬停委托也走这里；程序化调用时按矩形中心找对应的行（找到就读它的卡名 / 费用 / 品质并在帧到达后
+/// 跟随它），找不到就按矩形定位、帧到达时保持原位。宿主未挂载时什么也不做。
+pub fn show_card_zoom(card_id: &str, anchor: DomRect) {
+    let row = take_pending_anchor(card_id).or_else(|| anchor_at_point(&anchor, card_id));
+    zoom_show(ShowReq {
+        card_id: card_id.to_owned(),
+        anchor: row,
+        anchor_box: Some(AnchorBox::of(&anchor)),
+        retain_anchor: false,
+        pin_after: false,
+    });
+}
+
+/// 收起大图（含钉住态；悬浮层连文字模式一起收）。
+pub fn hide_card_zoom() {
+    zoom_hide();
+}
+
+/// 有没有正在显示 / 悬停中的牌（TS `cardPopCtl.activeCardId()` 的真假）：悬浮层的内存读卡悬停在它为真时不涂，
+/// 壳在 Alt 窥视退出 / 面板分离翻转时据此决定要不要收起。
+pub(crate) fn card_zoom_active() -> bool {
+    with_session(|s| s.hover_card_id.is_some())
+}
+
+/// 是否已钉住（TS `cardPopCtl.isPinned()`）：协同高亮重涂时决定要不要 `.synergy-locked`。
+pub(crate) fn card_zoom_pinned() -> bool {
+    is_pinned()
+}
+
+/// 找回锚点并重新落位（TS `reconcile`）：悬浮层壳在本地重建（不经宿主帧的面板 DOM 增删）后经
+/// `overlay::zoom::reconcile_card_pop` 调；宿主帧路径各宿主按帧节拍自己调。
+pub(crate) fn reconcile_card_zoom() {
+    zoom_reconcile();
+}
+
+/* ───────────────────────── 事件委托（TS bindHoverContainer + window 键盘） ───────────────────────── */
+
+fn show_from_anchor(row: Element) {
+    if !row.is_connected() {
+        return;
+    }
+    // 延迟悬停期间行可能已被复用，身份必须在真正打开时读取。
+    let card_id = row.get_attribute("data-card-id").unwrap_or_default();
+    let rect = row.get_bounding_client_rect();
+    with_session(|s| s.pending_anchor = Some(row));
+    show_card_zoom(&card_id, rect);
+}
+
+fn on_mouseover(ev: &Event) {
+    let Some(me) = ev.dyn_ref::<MouseEvent>() else {
+        return;
+    };
+    let Some(row) = anchor_in_container(ev.target()) else {
+        return;
+    };
+    if node_of(me.related_target()).is_some_and(|from| node_contains(&row, &from)) {
+        return;
+    }
+    clear_hover_timer();
+    match crate::timers::timeout(move || show_from_anchor(row), HOVER_DELAY) {
+        Ok(handle) => with_session(|s| s.hover_timer = Some(handle)),
+        Err(err) => leptos::logging::warn!("[hm-ui] 卡牌大图定时器失败：{err:?}"),
+    }
+}
+
+fn on_mouseout(ev: &Event) {
+    let Some(me) = ev.dyn_ref::<MouseEvent>() else {
+        return;
+    };
+    let Some(row) = anchor_in_container(ev.target()) else {
+        return;
+    };
+    let to = me.related_target();
+    if node_of(to.clone()).is_some_and(|n| node_contains(&row, &n)) {
+        return;
+    }
+    clear_hover_timer();
+    if should_keep_on_leave(element_of(to).as_ref(), me.ctrl_key()) {
+        return;
+    }
+    zoom_hide();
+}
+
+/// 键盘聚焦（UI-17）立即出图；紧跟在鼠标按下之后的那次 focusin 不接管。
+fn on_focusin(ev: &Event) {
+    let target = ev.target();
+    if !in_container(target.clone()) {
+        return;
+    }
+    if with_session(|s| std::mem::take(&mut s.pointer_focus)) {
+        return;
+    }
+    let Some(row) = anchor_in_container(target) else {
+        return;
+    };
+    clear_hover_timer();
+    show_from_anchor(row);
+}
+
+fn on_focusout(ev: &Event) {
+    let Some(fe) = ev.dyn_ref::<FocusEvent>() else {
+        return;
+    };
+    let Some(row) = anchor_in_container(ev.target()) else {
+        return;
+    };
+    let to = fe.related_target();
+    if node_of(to.clone()).is_some_and(|n| node_contains(&row, &n)) {
+        return;
+    }
+    if element_of(to).is_some_and(|el| matches_closest(&el, pop_sel())) {
+        return;
+    }
+    if is_pinned() {
+        return;
+    }
+    zoom_hide();
+}
+
+fn on_pointerdown(ev: &Event) {
+    if in_container(ev.target()) {
+        with_session(|s| s.pointer_focus = true);
+    }
+}
+
+/// 按键把「鼠标按下」标记作废，免得键盘聚焦被一次无关的点击吞掉。
+fn on_document_keydown(_ev: &Event) {
+    with_session(|s| s.pointer_focus = false);
+}
+
+/// 容器及其内层滚动（捕获阶段）：未钉住收起，已钉住跟随锚点（R-17）。
+fn on_scroll(ev: &Event) {
+    if !in_container(ev.target()) {
+        return;
+    }
+    if is_pinned() {
+        zoom_reconcile();
+    } else {
+        zoom_hide();
+    }
+}
+
+/// 主窗可聚焦：Ctrl 直接切换钉住 / 关闭（输入框里不接管）。
+fn on_window_keydown(ev: &Event) {
+    let Some(ke) = ev.dyn_ref::<KeyboardEvent>() else {
+        return;
+    };
+    if ke.key() != "Control" || ke.repeat() || is_editable(ev.target()) {
+        return;
+    }
+    toggle_pin_or_hide();
+}
+
+fn listen(target: &EventTarget, name: &str, capture: bool, handler: fn(&Event)) {
+    let callback = Closure::<dyn FnMut(Event)>::new(move |ev: Event| handler(&ev));
+    if let Err(err) = target.add_event_listener_with_callback_and_bool(
+        name,
+        callback.as_ref().unchecked_ref(),
+        capture,
+    ) {
+        leptos::logging::warn!("[hm-ui] 卡牌大图监听 {name} 失败：{err:?}");
+    }
+    // 页面生命周期内只挂一次（`listening` 闸门），回调常驻
+    callback.forget();
+}
+
+fn install_listeners() {
+    if with_session(|s| std::mem::replace(&mut s.listening, true)) {
+        return;
+    }
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    let Some(doc) = win.document() else {
+        return;
+    };
+    let document_handlers: [DocHandler; 7] = [
+        ("mouseover", on_mouseover),
+        ("mouseout", on_mouseout),
+        ("focusin", on_focusin),
+        ("focusout", on_focusout),
+        ("pointerdown", on_pointerdown),
+        ("keydown", on_document_keydown),
+        ("scroll", on_scroll),
+    ];
+    for (name, handler) in document_handlers {
+        listen(&doc, name, true, handler);
+    }
+    listen(&win, "keydown", false, on_window_keydown);
+}
+
+fn on_pop_leave(ev: &MouseEvent) {
+    // 悬浮层 guardPopLeave：落点仍在弹层里 / 指针几何上没离开弹层（穿透区的假 mouseleave，O-10）时保持
+    if let (Some(o), Some(pop)) = (overlay(), pop_element()) {
+        if (o.ops.guard_leave)(&pop, ev) {
+            return;
+        }
+    }
+    let to = element_of(ev.related_target());
+    if should_keep_on_leave(to.as_ref(), ev.ctrl_key()) {
+        return;
+    }
+    zoom_hide();
+}
+
+/// 点网格里的关联卡：大图换成那张牌、锚点不变，详情落定后钉住（TS pop 的 click 监听）。
+fn on_pop_click(ev: &MouseEvent) {
+    let Some(cell) =
+        element_of(ev.target()).and_then(|el| el.closest(".pop-rel-card").ok().flatten())
+    else {
+        return;
+    };
+    ev.prevent_default();
+    ev.stop_propagation();
+    let next = cell.get_attribute("data-card-id").unwrap_or_default();
+    let (current, has_anchor) = with_session(|s| {
+        let live = s.anchor.as_ref().is_some_and(|a| a.is_connected());
+        (s.hover_card_id.clone(), live || s.anchor_box.is_some())
+    });
+    if next.is_empty() || current.as_deref() == Some(next.as_str()) || !has_anchor {
+        return;
+    }
+    zoom_show(ShowReq {
+        card_id: next,
+        anchor: None,
+        anchor_box: None,
+        retain_anchor: true,
+        pin_after: true,
+    });
+}
+
+/* ───────────────────────── 视图 ───────────────────────── */
+
+/// 详情（已到达时；读信号，响应式）。
+fn ready_detail(st: ZoomStore) -> Option<Arc<CardDetailVM>> {
+    st.detail.with(|d| match d {
+        Detail::Ready(det) => Some(Arc::clone(det)),
+        Detail::Pending | Detail::Failed => None,
+    })
+}
+
+/// 相关卡完整卡面（TS `popRelCard`）：可再点进这张牌；卡图全失败换成「费用 卡名」。
+fn pop_rel_card(card: CardLiteVM, locale: &'static str) -> impl IntoView {
+    let CardLiteVM {
+        card_id,
+        name,
+        cost,
+        ..
+    } = card;
+    let urls = card_art_render_urls(locale, &card_id, 0, 512);
+    let count = urls.len();
+    let idx = RwSignal::new(0_usize);
+    let failed = Memo::new(move |_| idx.get() >= count);
+    let fallback = format!("{cost} {name}");
+    let alt = name.clone();
+    let label = name.clone();
+    let face = move || {
+        if failed.get() {
+            Either::Left(view! { <div class="pop-fallback">{fallback.clone()}</div> })
+        } else {
+            let urls = urls.clone();
+            Either::Right(view! {
+                <img
+                    alt=alt.clone()
+                    decoding="async"
+                    src=move || urls.get(idx.get()).cloned()
+                    on:error=move |_| idx.update(|i| *i += 1)
+                />
+            })
+        }
+    };
+    view! {
+        <button
+            type="button"
+            class="pop-rel-card"
+            data-card-id=card_id
+            data-card-name=name
+            data-card-cost=cost.to_string()
+            aria-label=label
+        >
+            {face}
+        </button>
+    }
+}
+
+/// 一组相关卡（TS `popRelGroup`）：`.pop-title` + `.pop-rel-grid.gallery`（列数经 `--pop-rel-cols`）。
+fn pop_rel_group(
+    title: String,
+    cards: Vec<CardLiteVM>,
+    locale: &'static str,
+) -> Option<impl IntoView> {
+    if cards.is_empty() {
+        return None;
+    }
+    let cols = pop_rel_gallery_cols(cards.len()).to_string();
+    let cols_var = cols.clone();
+    let cells = cards
+        .into_iter()
+        .map(|c| pop_rel_card(c, locale))
+        .map(IntoAny::into_any)
+        .collect_view();
+    Some(view! {
+        <div class="pop-title">{title}</div>
+        <div class="pop-rel-grid gallery" data-cols=cols style=("--pop-rel-cols", cols_var)>
+            {cells}
+        </div>
+    })
+}
+
+/// 来源 / 衍生物区块（TS `relatedSection`）。
+fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<AnyView> {
+    let total = det.parents.len() + det.related.len();
+    if total == 0 {
+        return None;
+    }
+    let (shown_parents, shown_tokens) = related_split(det.parents.len(), det.related.len());
+    let related_label = tr.t("pop.related")();
+    let token_title = if det.related.len() > 1 {
+        format!("{related_label} ×{}", det.related.len())
+    } else {
+        related_label
+    };
+    let hidden = related_hidden_count(total, shown_parents, shown_tokens);
+    let more = (hidden > 0).then(|| {
+        let n = hidden.to_string();
+        view! { <div class="pop-rel-more">{tr.fmt("pop.more", &[("n", n.as_str())])}</div> }
+    });
+    let parents = pop_rel_group(
+        tr.t("pop.sources")(),
+        head(&det.parents, shown_parents).to_vec(),
+        locale,
+    );
+    let tokens = pop_rel_group(
+        token_title,
+        head(&det.related, shown_tokens).to_vec(),
+        locale,
+    );
+    Some(
+        view! { <div class="pop-related-wrap pop-related">{parents}{tokens}{more}</div> }
+            .into_any(),
+    )
+}
+
+/// 对局动态关联区块（TS `dynamicSection`）：备牌区 / 受影响的牌 / 抽牌池 / 预言 / 生成池。
+/// `search`：生成池浏览器带不带搜索框（TS `genPoolSearch`：主窗恒带；全屏悬浮层 focusable:false 拿不到键盘，
+/// 只在独立面板窗带，P2-24）。
+fn dynamic_section(
+    det: &CardDetailVM,
+    tr: Tr,
+    locale: &'static str,
+    search: bool,
+) -> Option<AnyView> {
+    let dy = det.dynamic.as_ref()?;
+    if !dynamic_visible(dy) {
+        return None;
+    }
+    let genpool = dy.kind == DynamicRelatedKind::Genpool;
+    let is_oracle = dy.kind == DynamicRelatedKind::Oracle;
+    let keys = oracle_pop_keys(dy.oracle_kind);
+    let unknown = dy.unknown_count.filter(|n| *n > 0);
+    let body = if genpool {
+        gen_pool_browser(dy, tr, locale, search).into_any()
+    } else if !dy.cards.is_empty() {
+        let title = tr.fmt(
+            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind),
+            &[],
+        );
+        pop_rel_group(title, head(&dy.cards, POP_REL_MAX).to_vec(), locale).into_any()
+    } else if matches!(
+        dy.kind,
+        DynamicRelatedKind::Drawpool | DynamicRelatedKind::Oracle
+    ) {
+        let title = tr.fmt(
+            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind),
+            &[],
+        );
+        // 已观测但全部无法识别时只显示 unknown 行，避免与绝对空态并列
+        let empty = unknown.is_none().then(|| {
+            let key = if is_oracle {
+                keys.empty
+            } else {
+                "pop.drawPoolEmpty"
+            };
+            view! { <div class="pop-rel-more">{tr.fmt(key, &[])}</div> }
+        });
+        view! { <div class="pop-title">{title}</div>{empty} }.into_any()
+    } else {
+        ().into_any()
+    };
+    let unknown_line = unknown.map(|n| {
+        let key = if is_oracle {
+            keys.unknown
+        } else {
+            "pop.affectedUnknown"
+        };
+        let n = n.to_string();
+        view! { <div class="pop-rel-more">{tr.fmt(key, &[("n", n.as_str())])}</div> }
+    });
+    // 生成池打 .pop-genpool：悬浮层裁高时据此认出「已分页、禁止再裁行」的网格
+    let class = if genpool {
+        "pop-related-wrap pop-dynamic pop-genpool"
+    } else {
+        "pop-related-wrap pop-dynamic"
+    };
+    Some(view! { <div class=class>{body}{unknown_line}</div> }.into_any())
+}
+
+/// 生成池数据（分支优先；TS `activeCards` / `activeSource`）。
+struct PoolData {
+    branches: Vec<DynamicRelatedBranchVM>,
+    cards: Vec<CardLiteVM>,
+    source: Option<PoolSource>,
+    assemble: Option<AssemblePoolVM>,
+}
+
+impl PoolData {
+    fn active(&self, branch: usize) -> (&[CardLiteVM], Option<PoolSource>) {
+        if self.branches.is_empty() {
+            return (self.cards.as_slice(), self.source);
+        }
+        match self.branches.get(branch) {
+            Some(b) => (b.cards.as_slice(), b.pool_source),
+            None => (&[], None),
+        }
+    }
+}
+
+/// 生成池浏览器的三个信号。
+#[derive(Clone, Copy)]
+struct PoolCtl {
+    branch: RwSignal<usize>,
+    filter: RwSignal<PoolFilter>,
+    page: RwSignal<usize>,
+}
+
+/// 分支 / 类型标签（TS `genPoolBranchLabel`）：`pop.pool_<label>`，缺译显示原文。
+fn branch_label(tr: Tr, label: &str) -> String {
+    let key = format!("pop.pool_{label}");
+    key_or_raw(tr.fmt(&key, &[]), &key, label)
+}
+
+/// 一枚筛选 chip（TS `appendChip`）：再点一次取消。
+///
+/// 回调装箱后交给非泛型的 [`pool_chip_view`]（r15 s3-size）：六个调用点的按钮视图（含 `on:click` 闭包类型）只单态化
+/// 一份；调用方本来就 `.into_any()`，这里直接给 `AnyView`（`AnyView::into_any` 原样返回），DOM 与事件逐项不变。
+fn pool_chip(
+    label: String,
+    key: String,
+    selected: Option<String>,
+    on_pick: impl Fn(Option<String>) + 'static,
+) -> AnyView {
+    pool_chip_view(label, key, selected, Box::new(on_pick))
+}
+
+/// [`pool_chip`] 的非泛型本体。
+fn pool_chip_view(
+    label: String,
+    key: String,
+    selected: Option<String>,
+    on_pick: Box<dyn Fn(Option<String>)>,
+) -> AnyView {
+    let active = selected.as_deref() == Some(key.as_str());
+    let class = if active {
+        "pop-cost-chip active"
+    } else {
+        "pop-cost-chip"
+    };
+    view! {
+        <button
+            type="button"
+            class=class
+            on:click=move |ev| {
+                ev.prevent_default();
+                ev.stop_propagation();
+                on_pick((!active).then(|| key.clone()));
+            }
+        >
+            {label}
+        </button>
+    }
+    .into_any()
+}
+
+/// 分支页签（TS：点当前页签回到第 0 个分支；换分支清掉费用 / 类型 / 身材 / 机制筛选与页码，保留搜索词）。
+fn branch_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
+    let current = ctl.branch.get().to_string();
+    data.branches
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let label = format!("{} ×{}", branch_label(tr, &b.label), b.cards.len());
+            pool_chip(label, i.to_string(), Some(current.clone()), move |next| {
+                ctl.branch
+                    .set(next.and_then(|n| n.parse().ok()).unwrap_or(0));
+                ctl.filter.update(|f| {
+                    *f = PoolFilter {
+                        query: std::mem::take(&mut f.query),
+                        ..PoolFilter::default()
+                    };
+                });
+                ctl.page.set(0);
+            })
+            .into_any()
+        })
+        .collect()
+}
+
+/// 身材 chip 一组（攻或血）。
+fn stat_chips(
+    out: &mut Vec<AnyView>,
+    values: Option<(Vec<i64>, bool)>,
+    labels: (&'static str, &'static str),
+    selected: Option<String>,
+    ctl: PoolCtl,
+    tr: Tr,
+    set: fn(&mut PoolFilter, Option<String>),
+) {
+    let Some((compact, six_plus)) = values else {
+        return;
+    };
+    let pick = move |next: Option<String>| {
+        ctl.filter.update(|f| set(f, next));
+        ctl.page.set(0);
+    };
+    for n in compact {
+        let n_text = n.to_string();
+        let label = tr.fmt(labels.0, &[("n", n_text.as_str())]);
+        out.push(pool_chip(label, n_text, selected.clone(), pick).into_any());
+    }
+    if six_plus {
+        let label = tr.fmt(labels.1, &[]);
+        out.push(pool_chip(label, "6+".to_owned(), selected, pick).into_any());
+    }
+}
+
+/// 筛选 chip（TS `paint()` 的 chips 段）：费用（含「全部」）→ 类型 → 攻 → 血 → 机制。
+fn filter_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
+    let f = ctl.filter.get();
+    let (cards, _) = data.active(ctl.branch.get());
+    let mut out: Vec<AnyView> = Vec::new();
+    let costs = pool_cost_chips(cards);
+    if costs.len() > 1 {
+        let all_selected = Some(f.cost.clone().unwrap_or_default());
+        out.push(
+            pool_chip(
+                tr.t("pop.genPoolAll")(),
+                String::new(),
+                all_selected,
+                move |_| {
+                    ctl.filter.update(|f| f.cost = None);
+                    ctl.page.set(0);
+                },
+            )
+            .into_any(),
+        );
+        for (key, n) in costs {
+            let label = format!("{key}×{n}");
+            out.push(
+                pool_chip(label, key, f.cost.clone(), move |next| {
+                    ctl.filter.update(|f| f.cost = next);
+                    ctl.page.set(0);
+                })
+                .into_any(),
+            );
+        }
+    }
+    let kinds = pool_types(cards);
+    if kinds.len() > 1 {
+        for kind in kinds {
+            let label = branch_label(tr, &kind.to_lowercase());
+            out.push(
+                pool_chip(label, kind, f.kind.clone(), move |next| {
+                    ctl.filter.update(|f| f.kind = next);
+                    ctl.page.set(0);
+                })
+                .into_any(),
+            );
+        }
+    }
+    stat_chips(
+        &mut out,
+        pool_stat_chips(cards.iter().map(|c| c.attack)),
+        ("pop.atkN", "pop.atk6plus"),
+        f.atk.clone(),
+        ctl,
+        tr,
+        |f, v| f.atk = v,
+    );
+    stat_chips(
+        &mut out,
+        pool_stat_chips(cards.iter().map(|c| c.health)),
+        ("pop.hpN", "pop.hp6plus"),
+        f.hp.clone(),
+        ctl,
+        tr,
+        |f, v| f.hp = v,
+    );
+    for (mech, n) in pool_mech_chips(cards) {
+        let label = format!("{mech}×{n}");
+        out.push(
+            pool_chip(label, mech, f.mech.clone(), move |next| {
+                ctl.filter.update(|f| f.mech = next);
+                ctl.page.set(0);
+            })
+            .into_any(),
+        );
+    }
+    out
+}
+
+/// 当前页的网格（TS `paint()` 的 listHost 段）：标题 `来源 ×筛后张数`，空页给按来源分的空态。
+fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static str) -> AnyView {
+    let f = ctl.filter.get();
+    let (cards, source) = data.active(ctl.branch.get());
+    let shown = pool_filter(cards, &f);
+    let page = gen_pool_page_clamp(ctl.page.get(), shown.len(), GEN_PAGE);
+    let heading = format!(
+        "{} ×{}",
+        tr.fmt(gen_pool_heading_key(source), &[]),
+        shown.len()
+    );
+    let slice: Vec<CardLiteVM> = shown
+        .get(gen_pool_page_range(page, shown.len(), GEN_PAGE))
+        .unwrap_or_default()
+        .iter()
+        .copied()
+        .cloned()
+        .collect();
+    if slice.is_empty() {
+        let empty = tr.fmt(gen_pool_empty_key(source), &[]);
+        view! {
+            <div class="pop-title">{heading}</div>
+            <div class="pop-rel-more">{empty}</div>
+        }
+        .into_any()
+    } else if let Some(assemble) = &data.assemble {
+        let rows = slice
+            .into_iter()
+            .filter_map(|card| {
+                let text = assemble.components.get(&card.card_id)?;
+                let halves = if locale.starts_with("zh") {
+                    &text.zh
+                } else {
+                    &text.en
+                };
+                let top = halves[0].clone();
+                let bottom = halves[1].clone();
+                let name = format!("{} · {}", card.cost, card.name);
+                Some(
+                    view! {
+                        <details class="pop-assemble-component">
+                            <summary>{name}</summary>
+                            <p><strong>{tr.t("pop.assembleTop")}</strong>{" · "}{top}</p>
+                            <p><strong>{tr.t("pop.assembleBottom")}</strong>{" · "}{bottom}</p>
+                        </details>
+                    }
+                    .into_any(),
+                )
+            })
+            .collect::<Vec<_>>();
+        view! { <div class="pop-title">{heading}</div>{rows} }.into_any()
+    } else {
+        pop_rel_group(heading, slice, locale).into_any()
+    }
+}
+
+/// 翻页（TS `paint()` 的 pager 段）：筛后超过一页才出。
+fn pool_pager(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Option<AnyView> {
+    let f = ctl.filter.get();
+    let (cards, _) = data.active(ctl.branch.get());
+    let total = pool_filter(cards, &f).len();
+    if total <= GEN_PAGE {
+        return None;
+    }
+    let pages = gen_pool_page_count(total, GEN_PAGE);
+    let page = gen_pool_page_clamp(ctl.page.get(), total, GEN_PAGE);
+    let (page_text, pages_text) = ((page + 1).to_string(), pages.to_string());
+    let info = tr.fmt(
+        "pop.genPoolPage",
+        &[("page", page_text.as_str()), ("pages", pages_text.as_str())],
+    );
+    let at_first = page == 0;
+    let at_last = page + 1 >= pages;
+    Some(
+        view! {
+            <button
+                type="button"
+                class="pop-cost-chip"
+                disabled=at_first
+                on:click=move |ev| {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    ctl.page.set(page.saturating_sub(1));
+                }
+            >
+                {tr.t("pop.genPoolPrev")}
+            </button>
+            <span class="pop-rel-more">{info}</span>
+            <button
+                type="button"
+                class="pop-cost-chip"
+                disabled=at_last
+                on:click=move |ev| {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    ctl.page.set(page + 1);
+                }
+            >
+                {tr.t("pop.genPoolNext")}
+            </button>
+        }
+        .into_any(),
+    )
+}
+
+/// 生成池浏览器（TS `appendGenPoolSection`）：[分支页签] [搜索] 筛选 chip、网格、翻页；`search=false` 时不造
+/// 搜索框（费用 / 属性 chip 与翻页照常）。
+fn gen_pool_browser(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str, search: bool) -> AnyView {
+    let notice = dy.assemble.as_ref().map(|info| {
+        let text = tr.fmt(&info.notice, &[]);
+        let build = tr.fmt("pop.assembleBuild", &[("build", &info.game_build)]);
+        view! { <div class="pop-meta">{text}</div><div class="pop-rel-more">{build}</div> }
+            .into_any()
+    });
+    if dy.assemble.is_some() && dy.branches.is_none() {
+        return notice.into_any();
+    }
+    let data = Arc::new(PoolData {
+        branches: dy.branches.clone().unwrap_or_default(),
+        cards: dy.cards.clone(),
+        source: dy.pool_source,
+        assemble: dy.assemble.clone(),
+    });
+    let ctl = PoolCtl {
+        branch: RwSignal::new(0),
+        filter: RwSignal::new(PoolFilter::default()),
+        page: RwSignal::new(0),
+    };
+    let tabs = (data.branches.len() > 1).then(|| {
+        let data = Arc::clone(&data);
+        view! { <div class="pop-cost-chips">{move || branch_chips(&data, ctl, tr)}</div> }
+    });
+    let summary = (data.branches.len() == 1).then(|| {
+        let label = branch_label(tr, &data.branches[0].label);
+        view! { <div class="pop-meta">{label}</div> }
+    });
+    let chips = {
+        let data = Arc::clone(&data);
+        move || filter_chips(&data, ctl, tr)
+    };
+    let list = {
+        let data = Arc::clone(&data);
+        move || pool_list(&data, ctl, tr, locale)
+    };
+    let pager = move || pool_pager(&data, ctl, tr);
+    let search_box = search.then(|| {
+        view! {
+            <input
+                type="search"
+                class="pop-gen-search"
+                placeholder=tr.t("pop.genPoolSearch")
+                on:input=move |ev| {
+                    let query = event_target_value(&ev).trim().to_owned();
+                    ctl.filter.update(|f| f.query = query);
+                    ctl.page.set(0);
+                }
+                on:click=move |ev| ev.stop_propagation()
+            />
+        }
+    });
+    view! {
+        {notice}
+        {tabs}
+        {summary}
+        {search_box}
+        <div class="pop-cost-chips">{chips}</div>
+        <div>{list}</div>
+        <div class="pop-gen-pager">{pager}</div>
+    }
+    .into_any()
+}
+
+/// 侧栏（TS `buildPopSideBlocks` → `mountPopRelated`）：详情到达且有区块时插在 `.pop-main` 前。
+fn side_view(st: ZoomStore) -> impl IntoView {
+    move || {
+        let det = ready_detail(st)?;
+        let locale = st
+            .shown
+            .with(|s| s.as_ref().map(|s| s.locale))
+            .unwrap_or(DEFAULT_LOCALE);
+        let mut blocks: Vec<AnyView> = Vec::with_capacity(2);
+        blocks.extend(related_section(&det, st.tr, locale));
+        blocks.extend(dynamic_section(&det, st.tr, locale, true));
+        (!blocks.is_empty()).then(|| view! { <div class="pop-side">{blocks}</div> })
+    }
+}
+
+/// 卡图全失败时的文字兜底「费用 卡名」；费用未知（锚点行没有费用：`?` / 空，如战棋排行榜行）只写卡名
+/// （真机缺陷 #15：旧口径写成「? 阿塔尼斯」）。
+fn pop_fallback_text(cost: &str, name: &str) -> String {
+    if cost.is_empty() || cost == "?" {
+        name.to_owned()
+    } else {
+        format!("{cost} {name}")
+    }
+}
+
+/// 卡图区：普通图立即展示，品质图并行预加载、到达即替换；官网品质兜底在宿主回源内完成。
+/// `async_art`：悬浮层的 `img.decoding = 'async'`（TS `asyncArt`；加载完后的重定位由悬浮层宿主的捕获监听做）。
+fn pop_art(shown: &Shown, st: ZoomStore, async_art: bool) -> impl IntoView {
+    let premium = shown.premium;
+    let chain = StoredValue::new(card_art_render_urls(shown.locale, &shown.card_id, 0, 512));
+    let premium_url = (premium > 0)
+        .then(|| {
+            card_art_pop_urls(shown.locale, &shown.card_id, premium)
+                .into_iter()
+                .next()
+        })
+        .flatten();
+    let quality_loaded = RwSignal::new(false);
+    let idx = RwSignal::new(0_usize);
+    let exhausted = Memo::new(move |_| chain.with_value(|urls| idx.get() >= urls.len()));
+    let (row_name, row_cost) = (shown.row_name.clone(), shown.row_cost.clone());
+    let fallback = move || {
+        ready_detail(st)
+            .and_then(|det| {
+                det.card
+                    .as_ref()
+                    .map(|c| pop_fallback_text(&c.cost.to_string(), &c.name))
+            })
+            .unwrap_or_else(|| pop_fallback_text(&row_cost, &row_name))
+    };
+    let alt_name = shown.row_name.clone();
+    let alt = move || {
+        st.detail
+            .with(|d| match d {
+                Detail::Ready(det) => det.card.as_ref().map(|c| c.name.clone()),
+                Detail::Pending | Detail::Failed => None,
+            })
+            .unwrap_or_else(|| alt_name.clone())
+    };
+    let art_class = if premium > 0 {
+        format!("pop-art pq-{premium}")
+    } else {
+        "pop-art".to_owned()
+    };
+    let quality_image = premium_url.map(|url| {
+        let alt = alt.clone();
+        view! {
+            <img
+                class:hidden=move || !quality_loaded.get()
+                alt=alt
+                decoding=async_art.then_some("async")
+                src=url
+                on:load=move |_| quality_loaded.set(true)
+            />
+        }
+    });
+    let face = move || {
+        if exhausted.get() {
+            Either::Left(
+                view! { <div class="pop-fallback" class:hidden=move || quality_loaded.get()>{fallback.clone()}</div> },
+            )
+        } else {
+            Either::Right(view! {
+                <img
+                    class:hidden=move || quality_loaded.get()
+                    alt=alt.clone()
+                    decoding=async_art.then_some("async")
+                    src=move || chain.with_value(|urls| urls.get(idx.get()).cloned())
+                    on:error=move |_| idx.update(|i| *i += 1)
+                />
+            })
+        }
+    };
+    view! { <div class=art_class>{face}{quality_image}</div> }
+}
+
+/// 固定态胶囊与说明句（TS `applyPinChrome`，§6.10）：胶囊 `i-pin` + 首段文案，说明句进 `.pop-meta`。
+fn pin_chrome(st: ZoomStore) -> impl IntoView {
+    move || {
+        st.pinned.get().then(|| {
+            let full = st.tr.t("pop.pinnedHint")();
+            let (badge, rest) = split_pinned_hint(&full);
+            view! {
+                <button
+                    type="button"
+                    class="pop-pin-hint"
+                    data-tip=full.clone()
+                    title=full
+                    on:click=move |ev| {
+                        ev.prevent_default();
+                        ev.stop_propagation();
+                        hide_card_zoom();
+                    }
+                >
+                    <svg class="ic" aria-hidden="true">
+                        <use href="#i-pin"></use>
+                    </svg>
+                    <span>{badge}</span>
+                </button>
+                {rest.map(|note| view! { <div class="pop-meta pop-pin-note">{note}</div> })}
+            }
+        })
+    }
+}
+
+/// `.pop-main`：每次 show 整块重建（TS `pop.innerHTML = ''` 后重建卡图区）。
+fn main_view(st: ZoomStore) -> impl IntoView {
+    move || {
+        st.shown.get().map(|shown| {
+            view! {
+                <div class="pop-main">
+                    {pop_art(&shown, st, false)}
+                    {pin_chrome(st)}
+                </div>
+            }
+        })
+    }
+}
+
+/// 建弹层状态并登记进会话（两个宿主共用）：`ovl` 是悬浮层差异，主窗传 `None`。组件卸载时清会话，
+/// 文档级监听器常驻（闸门保留），之后的事件因 store 为空而空转。
+fn mount_store(
+    tr: Tr,
+    lang: Signal<String>,
+    cards_revision: Signal<u64>,
+    kind: ZoomHostKind,
+    ovl: Option<OverlayHost>,
+) -> ZoomStore {
+    let st = ZoomStore {
+        pop_ref: NodeRef::new(),
+        shown: RwSignal::new(None),
+        detail: RwSignal::new(Detail::Pending),
+        pinned: RwSignal::new(false),
+        lang,
+        cards_revision,
+        tr,
+        kind,
+    };
+    with_session(|s| {
+        s.store = Some(st);
+        s.ovl = ovl;
+    });
+    on_cleanup(|| {
+        let _ = SESSION.try_with(|cell| {
+            if let Ok(mut s) = cell.try_borrow_mut() {
+                // 监听器常驻（闸门保留），其余会话清空；之后的事件因 store 为空而空转
+                let listening = s.listening;
+                *s = Session {
+                    listening,
+                    ..Session::default()
+                };
+            }
+        });
+    });
+    install_listeners();
+    Effect::new(move |prev: Option<(String, u64)>| {
+        let source = (lang.get(), cards_revision.get());
+        if prev.as_ref() != Some(&source) {
+            if prev.is_some() {
+                if let Some(o) = overlay() {
+                    (o.ops.invalidate_details)(&o);
+                }
+            }
+            refresh_details(st, source.clone());
+        }
+        source
+    });
+    st
+}
+
+/// 卡牌大图宿主：由主窗壳挂一次（`index.html` 里 `#main-card-pop` 的位置，`#content` 之外）。
+#[component]
+pub fn CardZoomHost() -> impl IntoView {
+    let app = crate::app::use_app();
+    let state = app.state;
+    // 卡图语言段只在 show 时不订阅地读一次；首帧前为空串，`art_locale` 落到 zhCN（同此前的 DEFAULT_LOCALE）
+    let lang = Signal::derive(move || {
+        state.with(|s| s.as_ref().map(|s| s.lang.clone()).unwrap_or_default())
+    });
+    let cards_revision =
+        Memo::new(move |_| state.with(|s| s.as_ref().map_or(0, |s| s.cards_db.revision)));
+    let st = mount_store(
+        app.tr,
+        lang,
+        cards_revision.into(),
+        ZoomHostKind::Main,
+        None,
+    );
+    // 切页先收起（TS activateTab → hideCardPop：原 tab 隐藏后不会触发 mouseout，大图会残留）
+    let tab = app.tab;
+    Effect::new(move |prev: Option<()>| {
+        tab.track();
+        if prev.is_some() {
+            hide_card_zoom();
+        }
+    });
+    // 帧到达、各页重渲染之后跟随 / 找回锚点（TS 各页 render 末尾的 reconcileMainCardPop）
+    Effect::new(move |prev: Option<()>| {
+        state.track();
+        if prev.is_some() {
+            request_animation_frame(zoom_reconcile);
+        }
+    });
+    let pop_cls = move || {
+        let visible = st.shown.with(Option::is_some);
+        let pinned = st.pinned.get();
+        let related = st.detail.with(|d| match d {
+            Detail::Ready(det) => has_side_blocks(det),
+            Detail::Pending | Detail::Failed => false,
+        });
+        pop_class(visible, pinned, related)
+    };
+    view! {
+        <div
+            id="main-card-pop"
+            node_ref=st.pop_ref
+            class=pop_cls
+            on:mouseleave=move |ev| on_pop_leave(&ev)
+            on:click=move |ev| on_pop_click(&ev)
+        >
+            {side_view(st)}
+            {main_view(st)}
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(
+        prefer_left: bool,
+        anchor: (f64, f64, f64),
+        pop: (f64, f64),
+        inner: (f64, f64),
+    ) -> (f64, f64) {
+        card_pop_position(&PopPlacement {
+            prefer_left,
+            anchor_left: anchor.0,
+            anchor_right: anchor.1,
+            anchor_top: anchor.2,
+            pop_w: pop.0,
+            pop_h: pop.1,
+            inner_w: inner.0,
+            inner_h: inner.1,
+            gap: POP_GAP,
+            margin: POP_MARGIN,
+        })
+    }
+
+    fn card(id: &str, cost: i64) -> CardLiteVM {
+        CardLiteVM {
+            card_id: id.to_owned(),
+            name: id.to_owned(),
+            cost,
+            ..CardLiteVM::default()
+        }
+    }
+
+    // overlayCounters.test.ts 的 cardPopPosition 两例
+    #[test]
+    fn card_pop_position_matches_ts_cases() {
+        assert_eq!(
+            place(true, (400.0, 480.0, 40.0), (270.0, 200.0), (800.0, 600.0)),
+            (120.0, 40.0)
+        );
+        assert_eq!(
+            place(false, (400.0, 480.0, 40.0), (270.0, 200.0), (800.0, 600.0)),
+            (490.0, 40.0)
+        );
+    }
+
+    #[test]
+    fn card_pop_position_flips_and_clamps() {
+        // 右侧放不下 → 翻到锚点左侧；底部放不下 → 上移贴边距
+        assert_eq!(
+            place(false, (620.0, 700.0, 500.0), (270.0, 200.0), (800.0, 600.0)),
+            (340.0, 392.0)
+        );
+        // 左侧优先但放不下 → 翻到右侧
+        assert_eq!(
+            place(true, (100.0, 180.0, 40.0), (270.0, 200.0), (800.0, 600.0)),
+            (190.0, 40.0)
+        );
+        // 两侧都放不下（窄视口）→ 夹到 max(边距, 视口宽 − 弹层宽 − 边距)
+        assert_eq!(
+            place(false, (10.0, 290.0, 40.0), (270.0, 200.0), (300.0, 600.0)),
+            (22.0, 40.0)
+        );
+        // 锚点在视口上沿之外 → y 夹到边距
+        assert_eq!(
+            place(false, (400.0, 480.0, -50.0), (270.0, 200.0), (800.0, 600.0)),
+            (490.0, 8.0)
+        );
+        // 弹层比视口还高 → y 取边距
+        assert_eq!(
+            place(false, (400.0, 480.0, 40.0), (270.0, 900.0), (800.0, 600.0)),
+            (490.0, 8.0)
+        );
+    }
+
+    /// 审计 a #127：落位「同值不写」按上次写入的数值逐轴比（不回读 CSSOM）——小数坐标（transform: scale 面板里的锚点）
+    /// 同值时两条都不写；只变一轴只写那一轴；会话清空后（没有上次）两条都写。
+    #[test]
+    fn place_changes_compare_numbers_not_cssom_text() {
+        let at = (123.456, 40.25);
+        assert_eq!(place_changes(Some(at), at), [false, false]);
+        assert_eq!(place_changes(Some(at), (at.0, 41.5)), [false, true]);
+        assert_eq!(place_changes(Some(at), (120.0, at.1)), [true, false]);
+        assert_eq!(place_changes(None, at), [true, true]);
+    }
+
+    /// 审计 a #127：落位记忆（A10 由源码锁改为行为）——首次两条都写、同值不写、只变一轴只写那一轴；会话清空
+    /// （[`forget_anchor`]）后记忆作废、两条都写。
+    #[test]
+    fn place_step_writes_changed_axes_and_session_clear_forgets() {
+        let mut placed = None;
+        let at = (123.456, 40.25);
+        assert_eq!(
+            place_step(&mut placed, at),
+            [Some(("left", at.0)), Some(("top", at.1))],
+            "首次两条都写"
+        );
+        assert_eq!(place_step(&mut placed, at), [None, None], "同值不写");
+        assert_eq!(
+            place_step(&mut placed, (at.0, 41.5)),
+            [None, Some(("top", 41.5))],
+            "只变一轴只写那一轴"
+        );
+        let mut s = Session {
+            placed,
+            ..Session::default()
+        };
+        forget_anchor(&mut s);
+        assert_eq!(s.placed, None, "会话清空作废落位记忆");
+        assert_eq!(
+            place_step(&mut s.placed, (at.0, 41.5)),
+            [Some(("left", at.0)), Some(("top", 41.5))],
+            "清空后两条都写"
+        );
+    }
+
+    #[test]
+    fn gallery_and_paging_match_ts() {
+        assert_eq!(pop_rel_gallery_cols(0), 1);
+        assert_eq!(pop_rel_gallery_cols(1), 1);
+        assert_eq!(pop_rel_gallery_cols(3), 3);
+        assert_eq!(pop_rel_gallery_cols(4), 4);
+        assert_eq!(pop_rel_gallery_cols(9), 4);
+        assert_eq!(gen_pool_page_count(0, GEN_PAGE), 1);
+        assert_eq!(gen_pool_page_count(17, GEN_PAGE), 2);
+        assert_eq!(gen_pool_page_count(16, GEN_PAGE), 1);
+        // genPoolPageSlice(['a','b','c'], 1, 2) → ['c']
+        assert_eq!(gen_pool_page_range(1, 3, 2), 2..3);
+        assert_eq!(gen_pool_page_range(5, 3, 2), 3..3);
+        assert_eq!(gen_pool_page_clamp(9, 16, GEN_PAGE), 0);
+        assert_eq!(gen_pool_page_clamp(2, 17, GEN_PAGE), 1);
+        assert_eq!(gen_pool_page_clamp(0, 0, GEN_PAGE), 0);
+    }
+
+    #[test]
+    fn pool_matchers_match_ts() {
+        assert!(gen_pool_query_match("Fireball", "CS2_029", "fire"));
+        assert!(gen_pool_query_match("Fireball", "CS2_029", "cs2"));
+        assert!(!gen_pool_query_match("Fireball", "CS2_029", "zzz"));
+        assert_eq!(gen_pool_cost_key(-1), "0");
+        assert_eq!(gen_pool_cost_key(7), "7");
+        assert!(gen_pool_stat_match(Some(7), "6+"));
+        assert!(!gen_pool_stat_match(Some(5), "6+"));
+        assert!(!gen_pool_stat_match(None, "6+"));
+        assert!(gen_pool_stat_match(Some(3), "3"));
+        assert!(gen_pool_stat_match(None, ""));
+    }
+
+    #[test]
+    fn dynamic_and_related_counts_match_ts() {
+        assert!(dynamic_empty_ok(DynamicRelatedKind::Drawpool, Some(0)));
+        assert!(!dynamic_empty_ok(DynamicRelatedKind::Affected, Some(0)));
+        assert!(dynamic_empty_ok(DynamicRelatedKind::Affected, Some(2)));
+        assert!(dynamic_empty_ok(DynamicRelatedKind::Genpool, None));
+        assert!(!dynamic_empty_ok(DynamicRelatedKind::Sideboard, None));
+        assert_eq!(related_hidden_count(20, 16, 0), 4);
+        assert_eq!(related_split(20, 3), (16, 0));
+        assert_eq!(related_split(2, 30), (2, 14));
+        assert_eq!(related_split(0, 5), (0, 5));
+    }
+
+    #[test]
+    fn has_side_blocks_follows_sections() {
+        assert!(!has_side_blocks(&CardDetailVM::default()));
+        let with_dynamic = |kind| CardDetailVM {
+            dynamic: Some(DynamicRelatedVM {
+                kind,
+                ..DynamicRelatedVM::default()
+            }),
+            ..CardDetailVM::default()
+        };
+        assert!(
+            !has_side_blocks(&with_dynamic(DynamicRelatedKind::Affected)),
+            "无牌无未知的受影响区块不出"
+        );
+        assert!(
+            has_side_blocks(&with_dynamic(DynamicRelatedKind::Drawpool)),
+            "抽牌池空态也出"
+        );
+        let det = CardDetailVM {
+            related: vec![card("TOKEN", 1)],
+            ..CardDetailVM::default()
+        };
+        assert!(has_side_blocks(&det));
+    }
+
+    // overlayCounters.test.ts 的 genPoolHeadingKey / genPoolEmptyKey / oraclePopKeys
+    #[test]
+    fn i18n_keys_match_ts() {
+        assert_eq!(
+            gen_pool_heading_key(Some(PoolSource::Deck)),
+            "pop.genPoolDeck"
+        );
+        assert_eq!(
+            gen_pool_heading_key(Some(PoolSource::Discarded)),
+            "pop.genPoolDiscarded"
+        );
+        assert_eq!(gen_pool_heading_key(None), "pop.genPool");
+        assert_eq!(
+            gen_pool_empty_key(Some(PoolSource::OppDeck)),
+            "pop.genPoolNeedOppDeck"
+        );
+        assert_eq!(
+            gen_pool_empty_key(Some(PoolSource::Died)),
+            "pop.genPoolDiedEmpty"
+        );
+        assert_eq!(
+            gen_pool_empty_key(Some(PoolSource::OppDied)),
+            "pop.genPoolOppDiedEmpty"
+        );
+        assert_eq!(
+            gen_pool_empty_key(Some(PoolSource::Deck)),
+            "pop.genPoolDeckEmpty"
+        );
+        assert_eq!(
+            gen_pool_empty_key(Some(PoolSource::Hand)),
+            "pop.genPoolHandEmpty"
+        );
+        assert_eq!(
+            gen_pool_empty_key(Some(PoolSource::OppClass)),
+            "pop.genPoolEmpty"
+        );
+        assert_eq!(
+            gen_pool_empty_key(Some(PoolSource::Collectible)),
+            "pop.genPoolEmpty"
+        );
+        assert_eq!(gen_pool_empty_key(None), "pop.genPoolEmpty");
+        assert_eq!(
+            oracle_pop_keys(Some(OracleKind::Mixtape)),
+            OracleKeys {
+                title: "pop.oracleMixtape",
+                empty: "pop.oracleMixtapeEmpty",
+                unknown: "pop.oracleMixtapeUnknown",
+            }
+        );
+        assert_eq!(
+            oracle_pop_keys(Some(OracleKind::Held3)).title,
+            "pop.oracleHeld"
+        );
+        assert_eq!(
+            oracle_pop_keys(Some(OracleKind::Tess)),
+            OracleKeys {
+                title: "pop.oracle",
+                empty: "pop.oracleEmpty",
+                unknown: "pop.oracleUnknown",
+            }
+        );
+        assert_eq!(oracle_pop_keys(None).empty, "pop.oracleEmpty");
+    }
+
+    #[test]
+    fn dynamic_title_key_follows_ts_chain() {
+        use DynamicRelatedKind as K;
+        assert_eq!(
+            dynamic_title_key(K::Sideboard, Some(AffectKind::Buff), None),
+            "pop.sideboard"
+        );
+        assert_eq!(
+            dynamic_title_key(K::Affected, Some(AffectKind::CostReduce), None),
+            "pop.costReduce"
+        );
+        assert_eq!(
+            dynamic_title_key(K::Affected, Some(AffectKind::Buff), None),
+            "pop.deckBuff"
+        );
+        assert_eq!(dynamic_title_key(K::Drawpool, None, None), "pop.drawPool");
+        assert_eq!(
+            dynamic_title_key(K::Oracle, None, Some(OracleKind::Macaw)),
+            "pop.oracleMacaw"
+        );
+        assert_eq!(dynamic_title_key(K::Affected, None, None), "pop.affected");
+    }
+
+    #[test]
+    fn pinned_hint_splits_on_middle_dot() {
+        assert_eq!(
+            split_pinned_hint("已固定 · Ctrl 或点击取消"),
+            ("已固定".to_owned(), Some("Ctrl 或点击取消".to_owned()))
+        );
+        assert_eq!(split_pinned_hint("Pinned"), ("Pinned".to_owned(), None));
+        assert_eq!(
+            split_pinned_hint("a · b · c"),
+            ("a".to_owned(), Some("b · c".to_owned()))
+        );
+    }
+
+    #[test]
+    fn parse_int_prefix_like_js_parse_int() {
+        assert_eq!(parse_int_prefix(None), 0);
+        assert_eq!(parse_int_prefix(Some("2")), 2);
+        assert_eq!(parse_int_prefix(Some(" 3x")), 3);
+        assert_eq!(parse_int_prefix(Some("abc")), 0);
+        assert_eq!(parse_int_prefix(Some("-1")), -1);
+        assert_eq!(parse_int_prefix(Some("")), 0);
+    }
+
+    /// 真机缺陷 #15：卡图全失败的文字兜底——费用未知（`?` / 空）只写卡名，已知费用照旧「费用 卡名」。
+    #[test]
+    fn pop_fallback_text_omits_unknown_cost() {
+        assert_eq!(pop_fallback_text("?", "阿塔尼斯"), "阿塔尼斯");
+        assert_eq!(pop_fallback_text("", "阿塔尼斯"), "阿塔尼斯");
+        assert_eq!(pop_fallback_text("3", "火球术"), "3 火球术");
+        assert_eq!(pop_fallback_text("0", "幸运币"), "0 幸运币");
+    }
+
+    #[test]
+    fn pop_class_states() {
+        assert_eq!(pop_class(false, true, true), "hidden");
+        assert_eq!(pop_class(true, false, false), "");
+        assert_eq!(pop_class(true, true, false), "is-pinned");
+        assert_eq!(pop_class(true, true, true), "is-pinned has-related");
+    }
+
+    // overlayCounters.test.ts：i18nKeyOrRaw
+    #[test]
+    fn key_or_raw_falls_back_to_raw() {
+        assert_eq!(
+            key_or_raw("pop.pool_foo".to_owned(), "pop.pool_foo", "foo"),
+            "foo"
+        );
+        assert_eq!(
+            key_or_raw("法术".to_owned(), "pop.pool_SPELL", "SPELL"),
+            "法术"
+        );
+    }
+
+    #[test]
+    fn attr_value_safe_rejects_selector_breakers() {
+        assert!(attr_value_safe("CS2_029"));
+        assert!(attr_value_safe("BG-001"));
+        assert!(!attr_value_safe(""));
+        assert!(!attr_value_safe("a\"]"));
+        assert!(!attr_value_safe("a b"));
+    }
+
+    /// r15 s3-size：`pool_types`（二分有序插入）与 `pool_mech_chips`（手写稳定插入排序）同改前的
+    /// `BTreeSet` 收集 / `sort_by_key(Reverse)` 逐项相同（含空串、重复、非 ASCII、同数并列、超过 8 种截断）。
+    #[test]
+    fn pool_types_and_mech_chips_match_btreeset_and_stable_sort() {
+        fn old_types(cards: &[CardLiteVM]) -> Vec<String> {
+            cards
+                .iter()
+                .filter_map(|c| c.card_type.clone().filter(|t| !t.is_empty()))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        }
+        fn old_mech(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
+            let mut counts: Vec<(String, usize)> = Vec::new();
+            for mech in cards.iter().filter_map(|c| c.mechanics.as_ref()).flatten() {
+                match counts.iter_mut().find(|(k, _)| k == mech) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((mech.clone(), 1)),
+                }
+            }
+            counts.sort_by_key(|a| std::cmp::Reverse(a.1));
+            counts.truncate(8);
+            counts
+        }
+        let types = [
+            "SPELL", "MINION", "", "WEAPON", "MINION", "HERO", "LOCATION", "Spell", "随从",
+            "SPELL", "A", "",
+        ];
+        let mechs: [&[&str]; 9] = [
+            &["TAUNT", "DAMAGE"],
+            &["BATTLECRY"],
+            &["DEATHRATTLE", "TAUNT", "RUSH"],
+            &[],
+            &["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"],
+            &["RUSH", "BATTLECRY", "RUSH"],
+            &["J", "I"],
+            &["DAMAGE"],
+            &["战吼"],
+        ];
+        for n in 0..=types.len() {
+            let cards: Vec<CardLiteVM> = (0..n)
+                .map(|i| {
+                    let mut c = card(&format!("C{i}"), 0);
+                    c.card_type = (i % 5 != 4).then(|| types[i].to_owned());
+                    c.mechanics = (i % 4 != 3).then(|| {
+                        mechs[i % mechs.len()]
+                            .iter()
+                            .map(|m| (*m).to_owned())
+                            .collect()
+                    });
+                    c
+                })
+                .collect();
+            assert_eq!(pool_types(&cards), old_types(&cards), "前 {n} 张");
+            assert_eq!(pool_mech_chips(&cards), old_mech(&cards), "前 {n} 张");
+        }
+    }
+
+    #[test]
+    fn pool_filter_and_chips() {
+        let mut fireball = card("CS2_029", 4);
+        fireball.name = "Fireball".to_owned();
+        fireball.card_type = Some("SPELL".to_owned());
+        fireball.mechanics = Some(vec!["DAMAGE".to_owned()]);
+        let mut yeti = card("CS2_182", 4);
+        yeti.card_type = Some("MINION".to_owned());
+        yeti.attack = Some(4);
+        yeti.health = Some(5);
+        let mut giant = card("EX1_620", 20);
+        giant.card_type = Some("MINION".to_owned());
+        giant.attack = Some(8);
+        giant.health = Some(8);
+        giant.mechanics = Some(vec!["TAUNT".to_owned(), "DAMAGE".to_owned()]);
+        let mut wisp = card("CS2_231", -1);
+        wisp.card_type = Some("MINION".to_owned());
+        wisp.attack = Some(1);
+        wisp.health = Some(1);
+        wisp.mechanics = Some(vec!["TAUNT".to_owned()]);
+        let cards = vec![fireball, yeti, giant, wisp];
+
+        assert_eq!(
+            pool_cost_chips(&cards),
+            vec![
+                ("0".to_owned(), 1),
+                ("4".to_owned(), 2),
+                ("20".to_owned(), 1)
+            ]
+        );
+        assert_eq!(
+            pool_types(&cards),
+            vec!["MINION".to_owned(), "SPELL".to_owned()]
+        );
+        assert_eq!(
+            pool_stat_chips(cards.iter().map(|c| c.attack)),
+            Some((vec![1, 4], true))
+        );
+        assert_eq!(pool_stat_chips([Some(3), Some(3), None].into_iter()), None);
+        // 同数（2 次）保持首次出现顺序：DAMAGE 先于 TAUNT
+        assert_eq!(
+            pool_mech_chips(&cards),
+            vec![("DAMAGE".to_owned(), 2), ("TAUNT".to_owned(), 2)]
+        );
+
+        let ids = |f: &PoolFilter| -> Vec<String> {
+            pool_filter(&cards, f)
+                .into_iter()
+                .map(|c| c.card_id.clone())
+                .collect()
+        };
+        assert_eq!(ids(&PoolFilter::default()).len(), 4);
+        let by_cost = PoolFilter {
+            cost: Some("4".to_owned()),
+            ..PoolFilter::default()
+        };
+        assert_eq!(
+            ids(&by_cost),
+            vec!["CS2_029".to_owned(), "CS2_182".to_owned()]
+        );
+        let by_cost_zero = PoolFilter {
+            cost: Some("0".to_owned()),
+            ..PoolFilter::default()
+        };
+        assert_eq!(ids(&by_cost_zero), vec!["CS2_231".to_owned()]);
+        let big = PoolFilter {
+            atk: Some("6+".to_owned()),
+            mech: Some("TAUNT".to_owned()),
+            ..PoolFilter::default()
+        };
+        assert_eq!(ids(&big), vec!["EX1_620".to_owned()]);
+        let spell_query = PoolFilter {
+            query: "fire".to_owned(),
+            kind: Some("SPELL".to_owned()),
+            ..PoolFilter::default()
+        };
+        assert_eq!(ids(&spell_query), vec!["CS2_029".to_owned()]);
+    }
+
+    #[test]
+    fn pool_data_prefers_branches() {
+        let root = PoolData {
+            branches: Vec::new(),
+            cards: vec![card("A", 1)],
+            source: Some(PoolSource::Hand),
+            assemble: None,
+        };
+        assert_eq!(root.active(3).0.len(), 1);
+        assert_eq!(root.active(3).1, Some(PoolSource::Hand));
+        let branched = PoolData {
+            branches: vec![DynamicRelatedBranchVM {
+                label: "mine".to_owned(),
+                cards: vec![card("B", 2), card("C", 3)],
+                pool_source: Some(PoolSource::Died),
+            }],
+            cards: vec![card("A", 1)],
+            source: Some(PoolSource::Hand),
+            assemble: None,
+        };
+        assert_eq!(branched.active(0).0.len(), 2);
+        assert_eq!(branched.active(0).1, Some(PoolSource::Died));
+        assert!(branched.active(1).0.is_empty());
+        assert_eq!(branched.active(1).1, None);
+    }
+}

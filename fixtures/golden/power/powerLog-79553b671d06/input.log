@@ -1,0 +1,5 @@
+D 08:01:02.0304050 GameState.DebugPrintPower() - CREATE_GAME
+GameState.DebugPrintPower() - CREATE_GAME
+X 08:01:04.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 08:01:05.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 08:01:05.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]

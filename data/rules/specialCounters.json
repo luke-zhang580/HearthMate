@@ -1,12 +1,15 @@
 {
   "schema": "hearthmate.rules.specialCounters/1",
-  "gameBuild": "244584",
-  "generatedAt": "2026-09-19",
-  "src": "HSJSON enUS cards.json + Firestone counters/impl",
-  "verified": "2026-09-09",
+  "gameBuild": "255026",
+  "generatedAt": "2026-10-18",
+  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 51-table unit/source coverage review",
+  "verified": "2026-10-18",
   "tables": {
     "ABYSSAL_COUNTER_CARDS": [
-      "TSC_955"
+      "TSC_924",
+      "TSC_955",
+      "TSC_956",
+      "TSC_959"
     ],
     "ABYSSAL_CURSE_TOKENS": [
       "TSC_955t"
@@ -15,8 +18,10 @@
       "GDB_142"
     ],
     "CHAOTIC_TENDRIL_COUNTER_CARDS": [
+      "TLC_452t33",
       "YOG_514",
       "YOG_515",
+      "YOG_516",
       "YOG_517",
       "YOG_523",
       "YOG_526"
@@ -30,7 +35,17 @@
     "CORPSE_COUNTER_CARDS": [
       "END_005"
     ],
+    "CTHUN_ABILITY_COUNTER_CARDS": [
+      "BE_012",
+      "BE_013",
+      "BE_014",
+      "BE_204",
+      "BE_726",
+      "BE_771",
+      "BE_778"
+    ],
     "CTHUN_COUNTER_CARDS": [
+      "OG_096",
       "OG_131",
       "OG_162",
       "OG_188",
@@ -43,25 +58,45 @@
       "OG_284",
       "OG_286",
       "OG_293",
+      "OG_301",
       "OG_302",
       "OG_303",
       "OG_321",
       "OG_334",
       "OG_339",
-      "WON_135"
+      "WON_010",
+      "WON_075",
+      "WON_111",
+      "WON_124",
+      "WON_125",
+      "WON_127",
+      "WON_131",
+      "WON_134",
+      "WON_135",
+      "WON_144",
+      "WON_304",
+      "WON_313",
+      "WON_322"
     ],
     "CTHUN_SHATTERED_COUNTER_CARDS": [
-      "DMF_254"
+      "DMF_254",
+      "DMF_254t3",
+      "DMF_254t4",
+      "DMF_254t5",
+      "DMF_254t7"
     ],
     "DAMAGE_ON_TURN_COUNTER_CARDS": [
-      "VAC_418",
+      "TTN_462",
       "VAC_945"
     ],
     "DISCOVER_COUNTER_CARDS": [
       "GDB_237"
     ],
     "DRAGONS_IN_HAND_COUNTER_CARDS": [
-      "TOY_714"
+      "DRG_058",
+      "TIME_EVENT_301",
+      "TOY_714",
+      "WW_822"
     ],
     "DRAGONS_SUMMONED_COUNTER_CARDS": [
       "WW_825"
@@ -93,6 +128,7 @@
       "DEEP_018",
       "DEEP_033",
       "WW_001",
+      "WW_001t23",
       "WW_002",
       "WW_009",
       "WW_322",
@@ -114,19 +150,23 @@
     ],
     "GALAKROND_COUNTER_CARDS": [
       "DRG_019",
+      "DRG_021",
       "DRG_027",
       "DRG_030",
       "DRG_050",
       "DRG_099",
-      "DRG_216",
+      "DRG_202",
+      "DRG_203",
       "DRG_217",
+      "DRG_218",
       "DRG_242",
       "DRG_246",
       "DRG_247",
+      "DRG_248",
       "DRG_249",
+      "DRG_250",
       "DRG_300",
       "DRG_303",
-      "DRG_308",
       "DRG_600",
       "DRG_600t2",
       "DRG_600t3",
@@ -143,9 +183,54 @@
       "DRG_660t2",
       "DRG_660t3"
     ],
+    "HERALD_COUNTER_CARDS": [
+      "CATA_150",
+      "CATA_151",
+      "CATA_153",
+      "CATA_154",
+      "CATA_155",
+      "CATA_156",
+      "CATA_158",
+      "CATA_160",
+      "CATA_190h",
+      "CATA_492",
+      "CATA_497",
+      "CATA_525",
+      "CATA_530",
+      "CATA_561",
+      "CATA_565",
+      "CATA_580",
+      "CATA_722",
+      "CATA_725",
+      "CATA_726",
+      "CATA_780",
+      "CATA_785"
+    ],
     "HERO_ATTACK_COUNTER_CARDS": [
       "AV_204",
+      "JAIL_200",
       "RLK_825"
+    ],
+    "IMBUE_COUNTER_CARDS": [
+      "EDR_226",
+      "EDR_227",
+      "EDR_231",
+      "EDR_264",
+      "EDR_449",
+      "EDR_451",
+      "EDR_518",
+      "EDR_519",
+      "EDR_800",
+      "EDR_845",
+      "EDR_852",
+      "EDR_860",
+      "EDR_871",
+      "EDR_888",
+      "EDR_970",
+      "END_000",
+      "END_001",
+      "END_003",
+      "FIR_921"
     ],
     "JADE_COUNTER_CARDS": [
       "CFM_312",
@@ -158,7 +243,48 @@
       "CFM_715",
       "CFM_717",
       "CFM_902",
-      "WON_136"
+      "JAIL_504",
+      "JAIL_504t",
+      "WON_067",
+      "WON_070",
+      "WON_078",
+      "WON_082",
+      "WON_084",
+      "WON_118",
+      "WON_136",
+      "WON_303"
+    ],
+    "KINDRED_COUNTER_CARDS": [
+      "DINO_138",
+      "DINO_404",
+      "DINO_413",
+      "DINO_435",
+      "EDR_004",
+      "EDR_004_2026",
+      "END_015",
+      "TLC_102",
+      "TLC_107",
+      "TLC_223",
+      "TLC_226",
+      "TLC_236",
+      "TLC_243",
+      "TLC_251",
+      "TLC_366",
+      "TLC_428",
+      "TLC_429",
+      "TLC_432",
+      "TLC_440",
+      "TLC_447",
+      "TLC_454",
+      "TLC_463",
+      "TLC_482",
+      "TLC_519",
+      "TLC_600",
+      "TLC_815",
+      "TLC_816",
+      "TLC_825",
+      "TLC_829",
+      "TLC_903"
     ],
     "LIBRAM_CARDS": [
       "BT_011",
@@ -172,12 +298,18 @@
     ],
     "LIBRAM_COUNTER_CARDS": [
       "BT_011",
+      "BT_020",
       "BT_024",
       "BT_025",
+      "BT_026",
       "BT_334",
       "GDB_137",
       "GDB_138",
       "GDB_139",
+      "GDB_141",
+      "GDB_721",
+      "GDB_726",
+      "GDB_728",
       "YOP_011",
       "YOP_011t"
     ],
@@ -190,8 +322,10 @@
       "GDB_137",
       "GDB_138",
       "GDB_139",
+      "GDB_141",
       "GDB_721",
       "GDB_726",
+      "GDB_728",
       "YOP_011",
       "YOP_011t"
     ],
@@ -204,16 +338,32 @@
     ],
     "OTHER_CLASS_COUNTER_CARDS": [
       "AV_405",
+      "GIL_598",
       "VAC_700"
     ],
     "OVERLOAD_GAME_COUNTER_CARDS": [
-      "END_030"
+      "END_030",
+      "ICC_090"
     ],
     "PIRATES_SUMMONED_COUNTER_CARDS": [
       "TSC_934"
     ],
     "POGO_COUNTER_CARDS": [
       "BOT_283"
+    ],
+    "RAFAAM_COUNTER_CARDS": [
+      "TIME_005"
+    ],
+    "RAFAAM_TOKEN_IDS": [
+      "TIME_005t1",
+      "TIME_005t2",
+      "TIME_005t3",
+      "TIME_005t4",
+      "TIME_005t5",
+      "TIME_005t6",
+      "TIME_005t7",
+      "TIME_005t8",
+      "TIME_005t9"
     ],
     "RELIC_CARDS": [
       "REV_508",
@@ -226,6 +376,7 @@
       "REV_834",
       "REV_937",
       "REV_937t",
+      "REV_942",
       "REV_943"
     ],
     "SCHOOL_COUNTER_CARDS": [
@@ -238,20 +389,22 @@
       "TTN_478",
       "TTN_480",
       "VAC_301",
-      "VAC_308",
-      "VAC_449"
+      "VAC_308"
     ],
     "SHUFFLED_COUNTER_CARDS": [
-      "TLC_513",
       "TLC_517",
       "TLC_520"
     ],
     "SPELLS_PLAYED_COUNTER_CARDS": [
       "DMF_004",
       "DMF_060",
+      "EDR_845",
       "KAR_711",
       "OG_134",
+      "ONY_005ta11",
+      "TRL_065",
       "TRL_408",
+      "VAC_464t11",
       "YOG_411",
       "YOG_518",
       "YOG_521",
@@ -259,6 +412,46 @@
     ],
     "SPELL_MANA_COUNTER_CARDS": [
       "TSC_829"
+    ],
+    "STARSHIP_COUNTER_CARDS": [
+      "GDB_100",
+      "GDB_101",
+      "GDB_102",
+      "GDB_103",
+      "GDB_104",
+      "GDB_105",
+      "GDB_106",
+      "GDB_107",
+      "GDB_108",
+      "GDB_109",
+      "GDB_110",
+      "GDB_111",
+      "GDB_112",
+      "GDB_120",
+      "GDB_124",
+      "GDB_130",
+      "GDB_340",
+      "GDB_465",
+      "GDB_466",
+      "GDB_474",
+      "GDB_476",
+      "GDB_845",
+      "GDB_856",
+      "GDB_876",
+      "SC_400",
+      "SC_401",
+      "SC_403",
+      "SC_404",
+      "SC_405",
+      "SC_406",
+      "SC_407",
+      "SC_408",
+      "SC_409",
+      "SC_410",
+      "SC_411",
+      "SC_412",
+      "SC_413",
+      "SC_414"
     ],
     "TREANT_COUNTER_CARDS": [
       "TTN_954"
@@ -277,6 +470,7 @@
       "EX1_158t",
       "EX1_573t",
       "EX1_tk9",
+      "EX1_tk9b",
       "FB_Champs_EX1_tk9",
       "FP1_019t",
       "GIL_663t",
@@ -293,8 +487,11 @@
       "ULD_137t"
     ],
     "VOLATILE_SKELETON_COUNTER_CARDS": [
+      "REV_505",
       "REV_514",
+      "REV_602",
       "REV_786",
+      "REV_840",
       "REV_845"
     ],
     "VOLATILE_SKELETON_IDS": [
@@ -330,6 +527,11 @@
     "PLAYED_CTHUN_MAW": "cthunMaw",
     "PLAYED_CTHUN_HEART": "cthunHeart",
     "IMBUES_THIS_GAME": "imbue",
-    "STARSHIP_LAUNCH_COST_DISCOUNT": "starship"
+    "STARSHIP_LAUNCH_COST_DISCOUNT": "starship",
+    "HERALD_COLOSSAL_AMOUNT": "herald",
+    "CTHUN_ABILITY1_USED": "cthunAbilities",
+    "CTHUN_ABILITY2_USED": "cthunAbilities",
+    "CTHUN_ABILITY3_USED": "cthunAbilities",
+    "CTHUN_ABILITY4_USED": "cthunAbilities"
   }
 }

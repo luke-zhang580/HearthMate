@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-deck-lib-save"
+description = "Enables the deck_lib_save command without any pre-configured scope."
+commands.allow = ["deck_lib_save"]
+
+[[permission]]
+identifier = "deny-deck-lib-save"
+description = "Denies the deck_lib_save command without any pre-configured scope."
+commands.deny = ["deck_lib_save"]

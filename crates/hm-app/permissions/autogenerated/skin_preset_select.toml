@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skin-preset-select"
+description = "Enables the skin_preset_select command without any pre-configured scope."
+commands.allow = ["skin_preset_select"]
+
+[[permission]]
+identifier = "deny-skin-preset-select"
+description = "Denies the skin_preset_select command without any pre-configured scope."
+commands.deny = ["skin_preset_select"]

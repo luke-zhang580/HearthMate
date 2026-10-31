@@ -1,0 +1,41 @@
+{
+  "schema": "hearthmate.rules.deckModel/1",
+  "gameBuild": "255026",
+  "generatedAt": "2026-09-23",
+  "src": "HSJSON enUS cards.json (2026-09-16) + hearthstone.wiki.gg",
+  "verified": "2026-10-14",
+  "sideboards": {
+    "JAIL_397": {
+      "kind": "merge",
+      "copies": 10,
+      "dbfId": 126621,
+      "note": "Commander Beatrix：组卡时选一张 2 费随从，10 张复制在组卡时就进牌库（牌库共 40 张），按游戏口径不算初始卡组"
+    },
+    "TOY_330": {
+      "kind": "attached",
+      "dbfId": 102983,
+      "note": "Zilliax Deluxe 3000：两块模块 + 一个外观都是这张卡的一部分，不单独打出；费用 = 模块费用之和"
+    },
+    "ETC_080": {
+      "kind": "separate",
+      "dbfId": 90749,
+      "note": "E.T.C., Band Manager：乐队三张不进牌库，由战吼发现其一"
+    },
+    "JAIL_831": {
+      "kind": "separate",
+      "dbfId": 125998,
+      "note": "King of the Underbelly：三张违禁野兽不进牌库，由战吼发现其一"
+    }
+  },
+  "taintOnPlay": {
+    "EDR_873": "Envoy of the Glade：把牌库里的中立牌全部变成随机德鲁伊牌",
+    "JAIL_719": "Irida Sinseeker：把牌库送进虚空，只留 1 张",
+    "DRG_062": "Wyrmrest Purifier（狂野）：把牌库里的中立牌全部变成随机本职业牌",
+    "GIL_694": "Prince Liam（狂野）：把牌库里的 1 费牌全部变成传说随从",
+    "SW_078": "Lady Prestor（狂野）：把牌库里的随从全部变成随机龙（保留原身材与费用）",
+    "DMF_108": "Deck of Lunacy（狂野）：把牌库里的法术变成费用高 3 点的法术（保留原费用）"
+  },
+  "consumedAtStart": {
+    "CATA_EVENT_110": "Dragon Soul, Shattered：开局拆成 6 张精华，本体不再留在牌库"
+  }
+}

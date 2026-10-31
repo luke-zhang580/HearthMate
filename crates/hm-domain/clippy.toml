@@ -1,0 +1,70 @@
+# hm-domain 专用 clippy 配置（WP-2C P0-2）。
+#
+# clippy 只认离 crate 最近的那一份 clippy.toml、不与上层合并，所以根目录 clippy.toml 的三项必须原样带上
+# （xtask 用例 `repo_locks::hm_domain_clippy_toml_carries_the_root_config` 逐项对拍，根目录改了这里跟着改）。
+#
+# ── 以下三项抄自根目录 clippy.toml，理由见那边的注释 ──
+cognitive-complexity-threshold = 40
+msrv = "1.89"
+allow-unwrap-in-tests = true
+
+# ── 纯度守卫：hm-domain 不碰文件系统 / 网络 / 线程（方案 §2.3 第 3 条）──
+# 不用 tests/purity.rs 扫源码文本（A10：crates/ 下不许新增源码文本锁），改由 clippy 在类型解析层拦：
+# 换个 `use` 别名、写全路径都绕不过去。`disallowed_methods` / `disallowed_types` 属 style 组，默认 warn，
+# CI 的 `-D warnings` 让它变红。tokio / tauri / reqwest 不在这里——它们根本进不了依赖表（xtask 依赖白名单）。
+# 测试同样受管：夹具确需读文件时就地写 `#[expect(clippy::disallowed_methods, reason = "…")]`。
+# clippy 不支持 `std::fs::*` 这类通配，只能逐个列出；`std::net` 只禁真正出网的套接字与域名解析，
+# `IpAddr` / `SocketAddr` 等纯数据类型照常可用（校验地址字符串是纯逻辑）。
+disallowed-methods = [
+    # std::fs 的自由函数
+    { path = "std::fs::canonicalize", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::copy", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::create_dir", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::create_dir_all", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::exists", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::hard_link", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::metadata", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::read", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::read_dir", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::read_link", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::read_to_string", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::remove_dir", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::remove_dir_all", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::remove_file", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::rename", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::set_permissions", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::symlink_metadata", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::write", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    # `Path` 上绕过 std::fs 直接查盘的方法
+    { path = "std::path::Path::canonicalize", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::exists", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::is_dir", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::is_file", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::is_symlink", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::metadata", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::read_dir", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::read_link", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::symlink_metadata", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::path::Path::try_exists", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    # std::net：域名解析
+    { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "hm-domain 不出网，网络留在 hm-app / hm-data" },
+    # std::thread：起线程 / 阻塞
+    { path = "std::thread::scope", reason = "hm-domain 不起线程，线程留在 hm-app" },
+    { path = "std::thread::sleep", reason = "hm-domain 不阻塞线程，计时留在 hm-app" },
+    { path = "std::thread::spawn", reason = "hm-domain 不起线程，线程留在 hm-app" },
+]
+disallowed-types = [
+    # std::fs 的类型（拿到它们就意味着做了 IO）
+    { path = "std::fs::DirBuilder", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::DirEntry", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::File", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::Metadata", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::OpenOptions", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    { path = "std::fs::ReadDir", reason = "hm-domain 不碰文件系统，IO 留在 hm-app" },
+    # std::net 的套接字
+    { path = "std::net::TcpListener", reason = "hm-domain 不出网，网络留在 hm-app / hm-data" },
+    { path = "std::net::TcpStream", reason = "hm-domain 不出网，网络留在 hm-app / hm-data" },
+    { path = "std::net::UdpSocket", reason = "hm-domain 不出网，网络留在 hm-app / hm-data" },
+    # std::thread 的线程构造器（`Builder::spawn` 绕过 `std::thread::spawn`）
+    { path = "std::thread::Builder", reason = "hm-domain 不起线程，线程留在 hm-app" },
+]

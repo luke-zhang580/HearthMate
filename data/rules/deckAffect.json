@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.deckAffect/1",
-  "gameBuild": "244584",
+  "gameBuild": "255026",
   "generatedAt": "2026-09-19",
   "src": "HSJSON enUS cards.json",
-  "verified": "2026-09-09",
+  "verified": "2026-10-14",
   "rules": {
     "EX1_145": {
       "affect": "costReduce",
@@ -19,21 +19,48 @@
       "affect": "costReduce",
       "source": "hand"
     },
-    "AV_109": {
+    "AV_119": {
       "affect": "costReduce",
       "source": "hand",
       "type": "MINION"
+    },
+    "REV_246": {
+      "affect": "costReduce",
+      "source": "hand",
+      "gained": true,
+      "copiedFromOpponent": true,
+      "includeDeck": true
+    },
+    "JAIL_434": {
+      "affect": "costReduce",
+      "source": "hand",
+      "gained": true,
+      "copiedFromOpponent": true
+    },
+    "LOOT_537": {
+      "affect": "costReduce",
+      "source": "hand",
+      "gained": true
+    },
+    "TLC_364": {
+      "affect": "costReduce",
+      "source": "hand",
+      "gained": true
+    },
+    "KAR_070": {
+      "affect": "costReduce",
+      "source": "hand",
+      "otherClass": true
+    },
+    "VAC_463": {
+      "affect": "costReduce",
+      "source": "hand",
+      "otherClass": true
     },
     "SW_315": {
       "affect": "buff",
       "source": "hand",
       "type": "MINION"
-    },
-    "ONY_017": {
-      "affect": "costReduce",
-      "source": "deck",
-      "type": "MINION",
-      "race": "DRAGON"
     },
     "ULD_726": {
       "affect": "costReduce",
@@ -54,6 +81,89 @@
       "affect": "buff",
       "source": "deck",
       "type": "MINION"
+    },
+    "BE_008": {
+      "affect": "costReduce",
+      "source": "hand",
+      "type": "SPELL"
+    },
+    "BE_094": {
+      "affect": "buff",
+      "source": "hand",
+      "type": "MINION"
+    },
+    "BE_566": {
+      "affect": "costReduce",
+      "source": "hand"
+    },
+    "BE_728": {
+      "affect": "costReduce",
+      "source": "deck",
+      "type": "MINION"
+    },
+    "BE_993": {
+      "affect": "costReduce",
+      "source": "hand",
+      "type": "SPELL",
+      "spellSchool": "SHADOW"
     }
+  },
+  "playerEffects": {
+    "BE_209e2": { "cardId": "BE_209", "unique": true },
+    "BE_250e": { "cardId": "BE_250", "unique": true },
+    "BE_565e": { "cardId": "BE_565", "unique": true },
+    "BE_852e": { "cardId": "BE_852", "unique": false }
+  },
+  "copiedFromOpponentCreators": {
+    "AT_015": "Convert：把一个敌方随从的复制置入手牌",
+    "AV_402": "The Lobotomizer：荣誉消灭时获取对手牌库顶那张牌的复制",
+    "BAR_312": "Soothsayer's Caravan：回合开始时复制对手牌库里的一张法术到手牌",
+    "BOT_435": "Cloning Device：发现对手牌库里一张随从的复制",
+    "CFM_605": "Drakonid Operative：发现对手牌库里一张牌的复制",
+    "CS2_003": "Mind Vision：复制对手手牌里的一张随机牌到手牌",
+    "CS3_005": "Vanessa VanCleef：连击，获取对手上一张打出的牌的复制",
+    "DAL_729": "Madame Lazul：发现对手手牌里一张牌的复制",
+    "DED_514": "Copycat：对手打出的下一张牌的复制置入手牌",
+    "DED_514e": "Copycat 的延时附魔：那张复制的 CREATOR 可能是它",
+    "DRG_306": "Envoy of Lazul：猜中对手手牌里的那张即获取其复制",
+    "EDR_521": "Tricky Satyr：获取对手手牌里费用最低的牌的复制",
+    "EDR_522": "Mimicry：对手抽 2 张牌，你获取它们的复制",
+    "EDR_527": "Ashamane：用对手牌库里的牌的复制填满手牌",
+    "EDR_528": "Nightmare Fuel：发现对手牌库里一张随从的复制",
+    "ETC_074": "Mixtape：发现对手本局打出过的一张牌的复制",
+    "ETC_316": "Fight Over Me：两个敌方随从互殴，死掉的那个的复制置入手牌",
+    "ETC_541": "Tony, King of Piracy：把牌库换成对手牌库的复制（牌库侧）",
+    "EX1_193": "Psychic Conjurer：复制对手牌库里的一张牌到手牌",
+    "EX1_339": "Thoughtsteal：复制对手牌库里的 2 张牌到手牌",
+    "GIL_198": "Azalina Soulthief：把手牌换成对手手牌的复制",
+    "GVG_028": "Trade Prince Gallywix：对手施放法术时获取其复制",
+    "ICC_082": "Frozen Clone：对手打出随从后获取它的 2 张复制",
+    "ICC_207": "Devour Mind：复制对手牌库里的 3 张牌到手牌",
+    "ICC_215": "Archbishop Benedictus：把对手牌库的复制洗入你的牌库（牌库侧）",
+    "JAIL_430": "Azalina Soulsever：牌库另含 20 张复制自对手的牌（牌库侧）",
+    "JAM_023": "Plagiarizarrr：获取对手牌库顶那张牌的复制",
+    "LOOT_353": "Psionic Probe：复制对手牌库里的一张法术到手牌",
+    "MAW_022": "Incriminating Psychic：亡语，复制对手手牌里的 2 张随机牌",
+    "MIS_919": "Puppet Theatre：获取一个敌方随从的 1/1 复制",
+    "OG_335": "Shifting Shade：亡语，复制对手牌库里的一张牌到手牌",
+    "ONY_005ta10": "Spyglass（Kazakusan 宝藏）：复制对手手牌里的一张随机牌到手牌",
+    "REV_022": "Murloc Holmes：解出线索，获取对手牌的复制",
+    "REV_253": "Identity Theft：发现对手手牌与牌库里的牌的复制",
+    "RLK_845": "Mind Eater：亡语，复制对手牌库里的一张牌到手牌",
+    "SCH_159": "Mindrender Illucia：本回合把手牌换成对手手牌的复制",
+    "SCH_706": "Plagiarize：对手回合结束时获取其本回合打出的牌的复制",
+    "SCH_717": "Keymaster Alabaster：对手抽牌时获取那张牌的复制",
+    "TIME_036": "Royal Informant：可获取对手最右侧手牌的复制",
+    "TIME_039": "Deja Vu：发现对手手牌里一张牌的复制",
+    "TOY_700t5": "Copycat Deck（Splendiferous Whizbang 的套牌）：牌库是对手牌库的复制（牌库侧）",
+    "TRL_527": "Drakkari Trickster：双方各获取一张其对手牌库里的牌的复制",
+    "TTN_859": "Fate Splitter：亡语，获取对手上一张打出的牌的复制",
+    "UNG_024": "Mana Bind：对手施放法术时获取其复制",
+    "UNG_032": "Crystalline Oracle：亡语，复制对手牌库里的一张牌到手牌",
+    "UNG_035": "Curious Glimmerroot：猜中对手起始牌库里的那张即获取其复制",
+    "VAC_464t10": "Spyglass（Treasure Hunter Eudora 宝藏）：复制对手手牌里的一张随机牌到手牌",
+    "WON_342": "Convert（WON 复刻）：把一个敌方随从的复制置入手牌",
+    "WW_053": "Tram Heist：获取对手上回合打出的每张牌的复制",
+    "WW_422": "Azerite Vein：对手打出当回合入手的牌时获取其复制"
   }
 }

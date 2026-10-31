@@ -1,0 +1,917 @@
+//! 规则表与 DSL（TS: `archive/electron-ts:src/main/hs/{ruleData,secrets,poolRules,specialCounters,outFinder,
+//! handPools,oracles,deckAffect,ruleMeta,ruleTables}.ts` + `data/rules/*.json`）。
+//!
+//! 奥秘触发 / 复活与抽牌池 / 计数器 / 生成池 / oracle / 手牌联动这些表每个新系列都要改，
+//! 因此住在 `data/rules/*.json`，每份自带 `schema` / `gameBuild` / `generatedAt`，
+//! 启动时读一次装进 [`RuleSet`]。
+//!
+//! **失败策略**：读不到 / 解析失败 / schema 不符一律降级为空表并留痕
+//!（[`RuleSet::rule_data_issues`]），绝不用半份表继续跑——奥秘助手宁可什么都不排除，
+//! 也不能按残表误排除。
+//!
+//! # 模块与 TS 的对应
+//!
+//! | Rust | TS |
+//! | --- | --- |
+//! | [`data`] | `hs/ruleData.ts` |
+//! | [`secrets`] | `hs/secrets.ts` |
+//! | [`pools`] | `hs/poolRules.ts` |
+//! | [`gen_pool`] | `hs/outFinder.ts` |
+//! | [`special_counters`] | `hs/specialCounters.ts` |
+//! | [`hand_pools`] | `hs/handPools.ts` |
+//! | [`oracles`] | `hs/oracles.ts` |
+//! | [`deck_affect`] | `hs/deckAffect.ts` |
+//! | [`deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
+//! | [`meta`] | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
+//!
+//! # 查询函数的落点
+//!
+//! TS 侧大多是模块级自由函数（表是模块级常量）。Rust 侧表在 [`RuleSet`] 里，因此
+//! **需要查表**的函数是 [`RuleSet`] 的方法，**纯判定**的函数（`cardMatchesDrawPool` /
+//! `cardMatchesGenPool` / `cthunPiecesCount` …）仍是自由函数。函数名一律是 TS 名的
+//! snake_case，`RulesProvider` 由 [`provider`] 逐条接上。
+//!
+//! # IO 例外
+//!
+//! 规格 §1 写「hm-core 不做 IO」。[`RuleSet::load`] 是唯一例外（只用 `std::fs` 读
+//! `data/rules/*.json`，不引任何 IO crate），与 TS `ruleData.ts` 的 `readFileSync` 同位；
+//! 需要完全无 IO 的场景用 [`RuleSet::from_texts`]。
+
+pub mod assemble;
+pub mod data;
+pub mod deck_affect;
+pub mod deck_model;
+pub mod fabled;
+pub mod gen_pool;
+pub mod hand_pools;
+pub mod meta;
+pub mod oracles;
+pub mod pools;
+pub mod secrets;
+pub mod special_counters;
+
+use std::path::{Path, PathBuf};
+
+use data::{RuleDataIssue, RuleLoader};
+use deck_affect::{DeckAffectRule, DeckAffectTables};
+use deck_model::{DeckModelTables, SideboardKind};
+use gen_pool::{GenPoolFilter, GenPoolTables};
+use meta::RuleTable;
+use oracles::{OracleKind, OracleTables};
+use pools::{DrawPoolFilter, PoolKind, PoolTables};
+use secrets::{SecretTables, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
+use special_counters::SpecialCounterTables;
+
+use crate::card_id::strip_set_prefix;
+
+/// 规则文件的载入顺序（`gameBuild` 取第一份带非空值的文件）。
+pub const RULE_FILES: [(&str, &str); 8] = [
+    ("secrets.json", secrets::SCHEMA),
+    ("poolRules.json", pools::SCHEMA),
+    ("genPool.json", gen_pool::SCHEMA),
+    ("specialCounters.json", special_counters::SCHEMA),
+    ("oracles.json", oracles::SCHEMA),
+    ("deckAffect.json", deck_affect::SCHEMA),
+    ("deckModel.json", deck_model::SCHEMA),
+    ("assemble.json", assemble::SCHEMA),
+];
+
+/// 全部外置规则表的装载结果。
+///
+/// 一次 [`RuleSet::load`] 读齐 [`RULE_FILES`]；此后只读，可跨线程共享（`Send + Sync`）。
+#[derive(Debug, Clone, Default)]
+pub struct RuleSet {
+    secrets: SecretTables,
+    pools: PoolTables,
+    gen_pool: GenPoolTables,
+    special_counters: SpecialCounterTables,
+    oracles: OracleTables,
+    deck_affect: DeckAffectTables,
+    deck_model: DeckModelTables,
+    assemble: assemble::AssembleTables,
+    game_build: String,
+    /// 各份文件头自己的 `gameBuild`（IR-A2-08：逐表登记取各自文件头）。
+    file_builds: indexmap::IndexMap<String, String>,
+    issues: Vec<RuleDataIssue>,
+}
+
+impl RuleSet {
+    /// 从一个 `data/rules` 目录装表。
+    ///
+    /// 目录不存在 / 文件缺失时逐表降级为空表并留痕（见 [`RuleSet::rule_data_issues`]）。
+    #[must_use]
+    pub fn load(dir: &Path) -> Self {
+        Self::load_from_dirs(&[dir.to_path_buf()])
+    }
+
+    /// 多候选目录版本（对应 TS 的 `candidateDirs()`：先编译产物同级，再 `cwd`）。
+    #[must_use]
+    pub fn load_from_dirs(dirs: &[PathBuf]) -> Self {
+        let mut loader = RuleLoader::new(dirs.to_vec());
+        Self::from_loader(&mut loader)
+    }
+
+    /// 不碰磁盘的版本：直接给出每份文件的文本（测试与嵌入式场景用）。
+    ///
+    /// `texts` 的键是文件名（见 [`RULE_FILES`]），缺哪份哪份按空表降级。
+    #[must_use]
+    pub fn from_texts(texts: &indexmap::IndexMap<String, String>) -> Self {
+        let mut loader = RuleLoader::from_texts(texts.clone());
+        Self::from_loader(&mut loader)
+    }
+
+    fn from_loader(loader: &mut RuleLoader) -> Self {
+        // 顺序即 RULE_FILES：gameBuild 取第一份带非空值的文件。
+        let secrets = SecretTables::load(loader);
+        let pools = PoolTables::load(loader);
+        let gen_pool = GenPoolTables::load(loader);
+        let special_counters = SpecialCounterTables::load(loader);
+        let oracles = OracleTables::load(loader);
+        let deck_affect = DeckAffectTables::load(loader);
+        let deck_model = DeckModelTables::load(loader);
+        let assemble = assemble::AssembleTables::load(loader);
+        let mut set = Self {
+            secrets,
+            pools,
+            gen_pool,
+            special_counters,
+            oracles,
+            deck_affect,
+            deck_model,
+            assemble,
+            game_build: loader.rule_game_build().to_owned(),
+            file_builds: loader.file_game_builds().clone(),
+            issues: loader.issues().to_vec(),
+        };
+        // 登记失败（`verified` 非法）的表在装表时就留痕（IR-A-07）：此前只有测试调
+        // `rule_tables_checked` 才看得到，宿主的 `rule_data_issues` 告警永远收不到
+        let bad: Vec<RuleDataIssue> = set
+            .rule_table_rows()
+            .into_iter()
+            .filter_map(|(file, row)| {
+                row.err().map(|e| RuleDataIssue {
+                    file: file.to_owned(),
+                    reason: e.reason(),
+                })
+            })
+            .collect();
+        set.issues.extend(bad);
+        set
+    }
+
+    /// 载入过程中出现的问题（文件缺失 / JSON 坏 / schema 不符 / 条目结构非法）；正常为空。
+    #[must_use]
+    pub fn rule_data_issues(&self) -> &[RuleDataIssue] {
+        &self.issues
+    }
+
+    /// 第一份带非空 `gameBuild` 的文件的值（TS `ruleGameBuild` 同语义）；未载入时空串。
+    ///
+    /// 逐表登记**不**用它（IR-A2-08）：[`RuleSet::rule_tables`] 的 `gameBuild` 取各表所在文件头
+    /// （[`RuleSet::file_game_build`]），各份表核对到哪个 build 各写各的。
+    #[must_use]
+    pub fn rule_game_build(&self) -> &str {
+        &self.game_build
+    }
+
+    /// 某份规则文件头的 `gameBuild`（读不到 / 空值返回 `None`）。
+    #[must_use]
+    pub fn file_game_build(&self, file: &str) -> Option<&str> {
+        self.file_builds.get(file).map(String::as_str)
+    }
+
+    /* ─────────────────────────── 子表访问 ─────────────────────────── */
+
+    /// 奥秘触发表与条件 DSL。
+    #[must_use]
+    pub fn secrets(&self) -> &SecretTables {
+        &self.secrets
+    }
+
+    /// 墓地池 + 抽牌池表。
+    #[must_use]
+    pub fn pools(&self) -> &PoolTables {
+        &self.pools
+    }
+
+    /// 生成 / 发现池表。
+    #[must_use]
+    pub fn gen_pool(&self) -> &GenPoolTables {
+        &self.gen_pool
+    }
+
+    pub fn assemble(&self) -> &assemble::AssembleTables {
+        &self.assemble
+    }
+
+    /// 计数器协同卡白名单与玩家标签表。
+    #[must_use]
+    pub fn special_counters(&self) -> &SpecialCounterTables {
+        &self.special_counters
+    }
+
+    /// Oracle 表。
+    #[must_use]
+    pub fn oracles(&self) -> &OracleTables {
+        &self.oracles
+    }
+
+    /// 牌库 / 手牌联动表。
+    #[must_use]
+    pub fn deck_affect(&self) -> &DeckAffectTables {
+        &self.deck_affect
+    }
+
+    /// 卡组模型表（备牌区类型 / 牌库整体变形 / 开局拆分）。
+    #[must_use]
+    pub fn deck_model(&self) -> &DeckModelTables {
+        &self.deck_model
+    }
+
+    /// 备牌区主人的类型（`deckModel.json` 的 `sideboards`；未登记 = `None`）。
+    #[must_use]
+    pub fn sideboard_kind(
+        &self,
+        owner_card_id: Option<&str>,
+        owner_dbf: i64,
+    ) -> Option<SideboardKind> {
+        self.deck_model.sideboard_kind(owner_card_id, owner_dbf)
+    }
+
+    /* ────────────────── TS 同名查询函数（snake_case） ────────────────── */
+
+    /// TS `secrets.normalizeSecretId`。
+    #[must_use]
+    pub fn normalize_secret_id(&self, card_id: &str) -> String {
+        self.secrets.normalize_secret_id(card_id)
+    }
+
+    /// TS `secrets.secretTriggerInfo`。
+    #[must_use]
+    pub fn secret_trigger_info(&self, card_id: &str) -> SecretTriggerInfo {
+        self.secrets.secret_trigger_info(card_id)
+    }
+
+    /// TS `secrets.secretsEliminatedBy`。
+    #[must_use]
+    pub fn secrets_eliminated_by(
+        &self,
+        trigger: SecretTrigger,
+        ctx: Option<&SecretTriggerCtx>,
+    ) -> Vec<String> {
+        self.secrets.secrets_eliminated_by(trigger, ctx)
+    }
+
+    /// TS `secrets.secretSourceEliminations`。
+    #[must_use]
+    pub fn secret_source_eliminations(
+        &self,
+        pool_ids: &[String],
+        allowed: Option<&[String]>,
+    ) -> Vec<String> {
+        self.secrets.secret_source_eliminations(pool_ids, allowed)
+    }
+
+    /// TS `poolRules.hasDeclaredPoolRule`：该 id 是否已有声明式池规则
+    ///（生成池 / 抽牌池）——有则名称兜底让位（表级不变量 C-01）。
+    #[must_use]
+    pub fn has_declared_pool_rule(&self, card_id: &str) -> bool {
+        let base = strip_set_prefix(card_id);
+        self.gen_pool.rules().contains_key(base) || self.pools.draw_pool_rules().contains_key(base)
+    }
+
+    /// TS `poolRules.poolKindOf`：查询卡 → 墓地池种类；先查白名单，再按名称兜底。
+    ///
+    /// 名称兜底的前提：无声明式规则且 `card_type` 是随从 / 法术（或未知）。
+    #[must_use]
+    pub fn pool_kind_of(
+        &self,
+        card_id: &str,
+        name: Option<&str>,
+        card_type: Option<&str>,
+    ) -> Option<PoolKind> {
+        let base = strip_set_prefix(card_id);
+        if let Some(kind) = self.pools.pool_rules().get(base) {
+            return Some(*kind);
+        }
+        if self.has_declared_pool_rule(base) {
+            return None;
+        }
+        pools::pool_kind_by_name(name, card_type)
+    }
+
+    /// TS `poolRules.drawPoolOf`。
+    #[must_use]
+    pub fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
+        self.pools.draw_pool_of(card_id)
+    }
+
+    /// TS `outFinder.genPoolOf`。
+    #[must_use]
+    pub fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
+        self.gen_pool.gen_pool_of(card_id)
+    }
+
+    /// TS `oracles.oracleOf`。
+    #[must_use]
+    pub fn oracle_of(&self, card_id: &str) -> Option<OracleKind> {
+        self.oracles.oracle_of(card_id)
+    }
+
+    /// TS `oracles.heldOracleCap`（未登记上限时 `None` = 不封顶）。
+    #[must_use]
+    pub fn held_oracle_cap(&self, card_id: &str) -> Option<i64> {
+        self.oracles.held_oracle_cap(card_id)
+    }
+
+    /// TS `deckAffect.deckAffectOf`。
+    #[must_use]
+    pub fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
+        self.deck_affect.deck_affect_of(card_id)
+    }
+
+    /* ─────────────────────────── 规则表登记 ─────────────────────────── */
+
+    /// TS `ruleTables.ALL_RULE_TABLES`：全部登记在案的规则表，顺序与 TS 一致
+    ///（poolRules → genPool → oracles → deckAffect → secrets → specialCounters），
+    /// Rust 新增的 deckModel 排在最后。
+    ///
+    /// `verified` 格式非法的表会被跳过（原因已在 [`RuleSet::rule_data_issues`] 里）。
+    #[must_use]
+    pub fn rule_tables(&self) -> Vec<RuleTable> {
+        self.rule_tables_checked().0
+    }
+
+    /// 同上，另返回登记失败的表（TS 侧这类错误会在模块加载时抛出；Rust 侧装表时已记进
+    /// [`RuleSet::rule_data_issues`]）。
+    #[must_use]
+    pub fn rule_tables_checked(&self) -> (Vec<RuleTable>, Vec<meta::RuleMetaError>) {
+        let mut ok = Vec::new();
+        let mut bad = Vec::new();
+        for (_, row) in self.rule_table_rows() {
+            match row {
+                Ok(t) => ok.push(t),
+                Err(e) => bad.push(e),
+            }
+        }
+        (ok, bad)
+    }
+
+    /// 某份文件登记的表该写的 `gameBuild`：文件头的值，没写时退到全局值。
+    fn table_game_build(&self, file: &str) -> &str {
+        self.file_game_build(file).unwrap_or(&self.game_build)
+    }
+
+    /// 登记成功的表，带所在文件名（规则表校验按文件核对 `gameBuild` 用）。
+    #[must_use]
+    pub fn rule_tables_by_file(&self) -> Vec<(&'static str, RuleTable)> {
+        self.rule_table_rows()
+            .into_iter()
+            .filter_map(|(file, row)| row.ok().map(|t| (file, t)))
+            .collect()
+    }
+
+    /// 逐份文件登记的表，带文件名（装表留痕要知道是哪份文件）。
+    ///
+    /// 每张表的 `gameBuild` 取**它自己文件头**的值（IR-A2-08）；文件头没写时才退到全局值。
+    fn rule_table_rows(&self) -> Vec<(&'static str, Result<RuleTable, meta::RuleMetaError>)> {
+        let build = |file: &'static str| self.table_game_build(file);
+        let mut rows = Vec::new();
+        let mut push = |file: &'static str, list: Vec<Result<RuleTable, meta::RuleMetaError>>| {
+            rows.extend(list.into_iter().map(|row| (file, row)));
+        };
+        push(
+            "poolRules.json",
+            self.pools.rule_tables(build("poolRules.json")),
+        );
+        push(
+            "genPool.json",
+            self.gen_pool.rule_tables(build("genPool.json")),
+        );
+        push(
+            "oracles.json",
+            self.oracles.rule_tables(build("oracles.json")),
+        );
+        push(
+            "deckAffect.json",
+            self.deck_affect.rule_tables(build("deckAffect.json")),
+        );
+        push(
+            "secrets.json",
+            self.secrets.rule_tables(build("secrets.json")),
+        );
+        push(
+            "specialCounters.json",
+            self.special_counters
+                .rule_tables(build("specialCounters.json")),
+        );
+        push(
+            "deckModel.json",
+            self.deck_model.rule_tables(build("deckModel.json")),
+        );
+        push(
+            "assemble.json",
+            self.assemble.rule_tables(build("assemble.json")),
+        );
+        rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RuleSet, RULE_FILES};
+    use std::path::PathBuf;
+
+    fn repo_rules_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("data")
+            .join("rules")
+    }
+
+    #[test]
+    fn missing_dir_degrades_to_empty_tables_with_issues() {
+        let rules = RuleSet::load(&PathBuf::from("/nonexistent-hm-rules"));
+        assert_eq!(rules.rule_data_issues().len(), RULE_FILES.len());
+        assert_eq!(rules.rule_game_build(), "");
+        assert!(rules.secrets().triggers().is_empty());
+        assert!(rules.pools().pool_rules().is_empty());
+        assert!(rules.gen_pool().rules().is_empty());
+        // 空表下一律不排除、不下结论。
+        assert!(rules
+            .secrets_eliminated_by(super::SecretTrigger::MinionPlayed, None)
+            .is_empty());
+        assert!(rules.pool_kind_of("BRM_017", None, None).is_none());
+    }
+
+    #[test]
+    fn schema_mismatch_is_recorded_and_table_stays_empty() {
+        let dir = std::env::temp_dir().join(format!("hm-rules-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        std::fs::write(
+            dir.join("secrets.json"),
+            r#"{"schema":"wrong/1","triggers":{"X":["MINION_PLAYED"]}}"#,
+        )
+        .expect("写临时文件");
+        let rules = RuleSet::load(&dir);
+        assert!(rules.secrets().triggers().is_empty());
+        let issue = rules
+            .rule_data_issues()
+            .iter()
+            .find(|i| i.file == "secrets.json")
+            .expect("应留痕");
+        assert!(issue.reason.starts_with("schema wrong/1 ≠ "), "{issue}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn repo_rules_load_clean() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        assert!(
+            rules.rule_data_issues().is_empty(),
+            "仓库内规则表不应有任何载入问题：{:?}",
+            rules.rule_data_issues()
+        );
+        // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它（IR-A2-08）
+        // 2026-10-14：secrets / deckModel / deckAffect 三表按 37.0（build 255026）核对后改文件头
+        assert_eq!(rules.rule_game_build(), "255026");
+        assert_eq!(rules.secrets().triggers().len(), 70);
+        assert_eq!(rules.secrets().conditions().len(), 45);
+        assert_eq!(rules.secrets().manual_only_ids().len(), 5);
+        // IR-A2-01：generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
+        // CORE_EDR_001（条数不变）；manual 补 EDR_001（梦境牌）与 TLC_479（邪能野兽）两条（121 → 123）
+        // 37.0：`cargo xtask build-genpool --cards`（HSJSON 255026）生成段 +8（BE_055 / 220 / 256 / 264 / 749 / 780 / 854、
+        // EDR_271），JAIL_200 改（451 → 459）
+        assert_eq!(rules.gen_pool().generated().len(), 459);
+        // 37.0 黑暗帝国的统治：manual 补 BE 22 条（生成器只扫可收集卡、且解析不了的子句）（123 → 145）
+        assert_eq!(rules.gen_pool().manual().len(), 148);
+        assert_eq!(rules.oracles().rules().len(), 10);
+        // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）
+        assert_eq!(rules.deck_affect().rules().len(), 20);
+        // IR-A2-06-r1 / r2：「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
+        assert_eq!(
+            rules.deck_affect().copied_from_opponent_creators().len(),
+            50
+        );
+        assert_eq!(rules.special_counters().tables().len(), 51);
+        assert_eq!(rules.special_counters().player_counter_tags().len(), 23);
+        assert_eq!(rules.deck_model().sideboards().len(), 4);
+        assert_eq!(rules.deck_model().taint_on_play().len(), 6);
+        assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
+
+        let (tables, bad) = rules.rule_tables_checked();
+        assert!(bad.is_empty(), "登记失败：{bad:?}");
+        // IR-A2-08：每张表的 gameBuild 取自己文件头，不被第一份文件的值统一覆盖——
+        // deckModel.json 按 37.0（build 255026）核过，登记出来就得是 255026
+        for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
+            assert_eq!(t.game_build.as_deref(), Some("255026"), "{}", t.name);
+        }
+        // 逐文件：登记值 = 该文件头（文件头的值直接读 JSON，不经装表逻辑）
+        for (file, t) in rules.rule_tables_by_file() {
+            let text = std::fs::read_to_string(repo_rules_dir().join(file)).expect("读规则文件");
+            let doc: serde_json::Value = serde_json::from_str(&text).expect("规则文件是 JSON");
+            assert_eq!(
+                t.game_build.as_deref(),
+                doc["gameBuild"].as_str(),
+                "{file} 的 {} 未取自己文件头的 gameBuild",
+                t.name
+            );
+        }
+        assert_eq!(rules.file_game_build("deckModel.json"), Some("255026"));
+        assert_eq!(rules.file_game_build("poolRules.json"), Some("255026"));
+        assert_eq!(
+            rules.file_game_build("specialCounters.json"),
+            Some("255026")
+        );
+    }
+
+    /* ─────── IR-A-07：装表前的非法项一律留痕（`repo_rules_load_clean` 才能红） ─────── */
+
+    /// 只给一份规则文件装表，返回该文件名下的留痕（其余六份按 ENOENT 降级，不看）。
+    fn load_one(file: &str, doc: &serde_json::Value) -> (RuleSet, Vec<String>) {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(file.to_owned(), doc.to_string());
+        let rules = RuleSet::from_texts(&texts);
+        let issues = rules
+            .rule_data_issues()
+            .iter()
+            .filter(|i| i.file == file)
+            .map(ToString::to_string)
+            .collect();
+        (rules, issues)
+    }
+
+    fn has(issues: &[String], needle: &str) -> bool {
+        issues.iter().any(|i| i.contains(needle))
+    }
+
+    #[test]
+    fn ir_a_07_unknown_secret_trigger_and_op_are_recorded() {
+        use super::secrets::{SecretTrigger, SecretTriggerCtx};
+        let (rules, issues) = load_one(
+            "secrets.json",
+            &serde_json::json!({
+                "schema": super::secrets::SCHEMA,
+                "triggers": {
+                    "X": ["MINION_PLAYED", "MINION_PLAYD"],
+                    "Y": ["SPELL_PLAYED"],
+                },
+                "conditions": {
+                    "X": { "all": [{ "op": "boardfree" }] },
+                    // 值写成字符串：结构非法
+                    "Y": { "all": [{ "op": "handLt", "value": "3" }] },
+                },
+            }),
+        );
+        assert!(has(&issues, "MINION_PLAYD"), "未知触发名要留痕：{issues:?}");
+        assert!(has(&issues, "boardfree"), "未知算子要留痕：{issues:?}");
+        assert!(has(&issues, "条件 Y"), "结构非法的条件要留痕：{issues:?}");
+        // 认识的部分照常装表
+        assert_eq!(
+            rules.secrets().triggers().get("X"),
+            Some(&vec![SecretTrigger::MinionPlayed])
+        );
+        // 结构非法的条件不能整条丢掉——丢了等于「无条件」，会把 Y 按每次施法都排除（fail-open）；
+        // 按永不自动排除登记
+        let ctx = SecretTriggerCtx {
+            owner_hand_size: Some(0),
+            ..SecretTriggerCtx::default()
+        };
+        assert!(
+            !rules
+                .secrets_eliminated_by(SecretTrigger::SpellPlayed, Some(&ctx))
+                .contains(&"Y".to_owned()),
+            "条件读不懂的奥秘不得被自动排除"
+        );
+    }
+
+    #[test]
+    fn ir_a_07_bad_pool_kind_and_draw_pool_key_are_recorded() {
+        let (rules, issues) = load_one(
+            "poolRules.json",
+            &serde_json::json!({
+                "schema": super::pools::SCHEMA,
+                "pool": { "rules": { "A": "resurect", "B": "murloc" } },
+                "drawPool": { "rules": {
+                    "C": { "type": "MINION", "minCosts": 3 },
+                    "D": { "type": "SPELL" },
+                } },
+            }),
+        );
+        assert!(has(&issues, "resurect"), "未知墓地池种类要留痕：{issues:?}");
+        assert!(has(&issues, "minCosts"), "抽牌池键名拼错要留痕：{issues:?}");
+        assert!(rules.pools().pool_rules().contains_key("B"));
+        assert!(!rules.pools().pool_rules().contains_key("A"));
+        // 拼错的键不是丢约束（过滤器静默放宽成「牌库里所有随从」），而是整条不用
+        assert!(!rules.pools().draw_pool_rules().contains_key("C"));
+        assert!(rules.pools().draw_pool_rules().contains_key("D"));
+    }
+
+    #[test]
+    fn ir_a_07_bad_oracle_kind_and_held_cap_are_recorded() {
+        let (rules, issues) = load_one(
+            "oracles.json",
+            &serde_json::json!({
+                "schema": super::oracles::SCHEMA,
+                "rules": { "A": "tes", "B": "held3" },
+                "heldCap": { "B": 0, "C": "3", "D": 3 },
+            }),
+        );
+        assert!(
+            has(&issues, "oracle A"),
+            "未知 oracle 种类要留痕：{issues:?}"
+        );
+        assert!(has(&issues, "heldCap B"), "非正上限要留痕：{issues:?}");
+        assert!(has(&issues, "heldCap C"), "非数值上限要留痕：{issues:?}");
+        assert!(rules.oracles().rules().contains_key("B"));
+        assert!(!rules.oracles().rules().contains_key("A"));
+        assert_eq!(rules.held_oracle_cap("D"), Some(3));
+        assert_eq!(rules.held_oracle_cap("B"), None);
+    }
+
+    #[test]
+    fn ir_a_07_bad_player_counter_tag_kind_is_recorded() {
+        let (rules, issues) = load_one(
+            "specialCounters.json",
+            &serde_json::json!({
+                "schema": super::special_counters::SCHEMA,
+                "tables": { "DRAGON_COUNTER_CARDS": ["X"], "DRAGON_COUNTER_CARD": ["Y"] },
+                "playerCounterTags": { "CORPSES": "corpse", "JADE_GOLEM": "jade" },
+            }),
+        );
+        assert!(has(&issues, "corpse"), "未知计数器种类要留痕：{issues:?}");
+        assert!(
+            has(&issues, "DRAGON_COUNTER_CARD"),
+            "表名拼错要留痕：{issues:?}"
+        );
+        assert_eq!(rules.special_counters().player_counter_tags().len(), 1);
+    }
+
+    #[test]
+    fn ir_a_07_gen_pool_filter_rejects_unknown_keys() {
+        let (rules, issues) = load_one(
+            "genPool.json",
+            &serde_json::json!({
+                "schema": super::gen_pool::SCHEMA,
+                "generated": { "rules": {
+                    "A": { "type": "SPELL", "spellschool": "FIRE" },
+                    "OK": { "type": "SPELL", "spellSchool": "FIRE" },
+                } },
+                "manual": { "rules": {
+                    "B": { "branches": [{ "label": "x", "filter": { "minCosts": 1 } }] },
+                } },
+            }),
+        );
+        assert!(has(&issues, "spellschool"), "{issues:?}");
+        assert!(
+            has(&issues, "minCosts"),
+            "分支里的过滤器同样拒未知键：{issues:?}"
+        );
+        assert!(rules.gen_pool_of("A").is_none(), "不得按放宽的过滤器出池");
+        assert!(rules.gen_pool_of("B").is_none());
+        assert!(rules.gen_pool_of("OK").is_some());
+    }
+
+    #[test]
+    fn ir_a_07_deck_affect_rule_rejects_unknown_keys() {
+        let (rules, issues) = load_one(
+            "deckAffect.json",
+            &serde_json::json!({
+                "schema": super::deck_affect::SCHEMA,
+                "rules": {
+                    "A": { "affect": "costReduce", "source": "hand", "spellschool": "FIRE" },
+                    "B": { "affect": "buff", "source": "deck", "type": "MINION" },
+                    "C": { "affect": "costReduce", "source": "hand",
+                           "any": [{ "race": "BEAST", "minCosts": 2 }] },
+                },
+            }),
+        );
+        assert!(has(&issues, "spellschool"), "{issues:?}");
+        assert!(has(&issues, "minCosts"), "any 子池同样拒未知键：{issues:?}");
+        assert!(rules.deck_affect_of("A").is_none());
+        assert!(rules.deck_affect_of("C").is_none());
+        assert!(rules.deck_affect_of("B").is_some());
+    }
+
+    /// `verified` 非法的表：文档一直说「原因已记入 `rule_data_issues`」，此前装表从不调
+    /// `rule_tables_checked`，只有测试里看得到。
+    #[test]
+    fn ir_a_07_bad_verified_date_is_recorded_at_load() {
+        let (_rules, issues) = load_one(
+            "oracles.json",
+            &serde_json::json!({
+                "schema": super::oracles::SCHEMA,
+                "verified": "2026-9-9",
+                "rules": { "A": "tess" },
+            }),
+        );
+        assert!(has(&issues, "ORACLE_RULES"), "{issues:?}");
+    }
+
+    /* ─────── IR2-I2-07：段级形态错与非对象 / 非字符串条目同样留痕 ─────── */
+
+    /// 仓库里的 `secrets.json` 只把 `conditions` 改成数组：旧实现不留痕，45 张条件奥秘变成
+    /// 「无条件可排除」（fail-open）。修后留痕并整份触发表按空表降级（一律不自动排除）。
+    #[test]
+    fn ir2_i2_07_repo_secrets_with_array_conditions_fail_close() {
+        use super::secrets::{SecretTrigger, SecretTriggerCtx};
+        let text = std::fs::read_to_string(repo_rules_dir().join("secrets.json"))
+            .expect("读仓库 secrets.json");
+        let mut doc: serde_json::Value = serde_json::from_str(&text).expect("secrets.json 是 JSON");
+        doc["conditions"] = serde_json::json!([]);
+        let (rules, issues) = load_one("secrets.json", &doc);
+        assert!(!issues.is_empty(), "段形态错必须留痕");
+        assert!(has(&issues, "整份 triggers 按空表降级"), "{issues:?}");
+        assert!(
+            rules
+                .secrets_eliminated_by(
+                    SecretTrigger::MinionPlayed,
+                    Some(&SecretTriggerCtx::default())
+                )
+                .is_empty(),
+            "条件闸读不全时一律不自动排除"
+        );
+    }
+
+    /// `manualOnly` 写成对象、或混进非字符串项：同样 fail-close。
+    #[test]
+    fn ir2_i2_07_malformed_manual_only_fails_close() {
+        use super::secrets::{SecretTrigger, SecretTriggerCtx};
+        for manual in [
+            serde_json::json!({ "X": "说明" }),
+            serde_json::json!(["Y", 3]),
+        ] {
+            let (rules, issues) = load_one(
+                "secrets.json",
+                &serde_json::json!({
+                    "schema": super::secrets::SCHEMA,
+                    "triggers": { "X": ["MINION_PLAYED"], "Y": ["MINION_PLAYED"] },
+                    "manualOnly": manual,
+                }),
+            );
+            assert!(has(&issues, "manualOnly"), "{manual}: {issues:?}");
+            assert!(
+                has(&issues, "整份 triggers 按空表降级"),
+                "{manual}: {issues:?}"
+            );
+            assert!(rules.secrets().triggers().is_empty(), "{manual}");
+            assert!(rules
+                .secrets_eliminated_by(
+                    SecretTrigger::MinionPlayed,
+                    Some(&SecretTriggerCtx::default())
+                )
+                .is_empty());
+        }
+    }
+
+    /// 其余六份表：整段不是对象 / 数组、条目值类型不对，旧实现一律静默丢弃，现逐条留痕。
+    #[test]
+    fn ir2_i2_07_section_shape_and_entry_type_errors_are_recorded() {
+        let cases: [(&str, serde_json::Value, &[&str]); 7] = [
+            (
+                "deckModel.json",
+                serde_json::json!({ "schema": super::deck_model::SCHEMA, "taintOnPlay": { "A": 1 } }),
+                &["taintOnPlay 的条目 A"],
+            ),
+            (
+                "deckAffect.json",
+                serde_json::json!({ "schema": super::deck_affect::SCHEMA, "rules": { "A": "costReduce" } }),
+                &["rules 的条目 A"],
+            ),
+            (
+                "poolRules.json",
+                serde_json::json!({ "schema": super::pools::SCHEMA, "pool": { "rules": ["murloc"] } }),
+                &["段 pool.rules"],
+            ),
+            (
+                "genPool.json",
+                serde_json::json!({
+                    "schema": super::gen_pool::SCHEMA,
+                    "generated": { "rules": { "A": "SPELL" } },
+                    "manual": "x",
+                }),
+                &["generated.rules 的条目 A", "段 manual"],
+            ),
+            (
+                "oracles.json",
+                serde_json::json!({ "schema": super::oracles::SCHEMA, "rules": ["tess"] }),
+                &["段 rules"],
+            ),
+            (
+                "specialCounters.json",
+                serde_json::json!({
+                    "schema": super::special_counters::SCHEMA,
+                    "tables": { "DRAGON_COUNTER_CARDS": ["X", 3] },
+                    "playerCounterTags": [],
+                }),
+                &[
+                    "tables.DRAGON_COUNTER_CARDS 含非字符串项",
+                    "段 playerCounterTags",
+                ],
+            ),
+            (
+                "secrets.json",
+                serde_json::json!({
+                    "schema": super::secrets::SCHEMA,
+                    "triggers": { "X": "MINION_PLAYED", "Z": ["MINION_PLAYED", 7] },
+                    "aliases": { "Y": 1 },
+                }),
+                &[
+                    "triggers 的条目 X",
+                    "triggers 的条目 Z 含非字符串项",
+                    "aliases 的条目 Y",
+                ],
+            ),
+        ];
+        for (file, doc, needles) in cases {
+            let (_rules, issues) = load_one(file, &doc);
+            for needle in needles {
+                assert!(
+                    has(&issues, needle),
+                    "{file} 缺留痕「{needle}」：{issues:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn declared_rules_win_over_name_fallback() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        // DMF_002「恩佐斯，深海之神」有生成池规则，不得被恩佐斯正则判成亡语池。
+        assert!(rules.has_declared_pool_rule("DMF_002"));
+        assert_eq!(
+            rules.pool_kind_of("DMF_002", Some("恩佐斯，深海之神"), Some("MINION")),
+            None
+        );
+    }
+
+    /// 37.0「黑暗帝国的统治」（BE，按 HSJSON build 255026 卡文核对）新增条目的接线：
+    /// deckAffect 5 条（手牌 / 牌库减费、加身材），genPool 手写段 22 条（古神池、牌库复制池、
+    /// 生成器不扫的衍生卡与解析不了的子句）。
+    #[test]
+    fn black_empire_rule_entries_load_from_repo_tables() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        assert!(
+            rules.rule_data_issues().is_empty(),
+            "{:?}",
+            rules.rule_data_issues()
+        );
+        let affect = |id: &str| {
+            serde_json::to_value(
+                rules
+                    .deck_affect_of(id)
+                    .unwrap_or_else(|| panic!("deckAffect 缺 {id}")),
+            )
+            .expect("序列化")
+        };
+        // 虫蛀缠蟒：选一张手牌洗回牌库，费用 -1（不限类型）
+        let wriggler = affect("BE_566");
+        assert_eq!(wriggler["affect"], "costReduce");
+        assert_eq!(wriggler["source"], "hand");
+        assert!(wriggler.get("type").is_none(), "{wriggler}");
+        // 腐蚀者扎卡兹：手牌与牌库里的随从 -1（表只能挂一侧，取牌库）
+        let zakajz = affect("BE_728");
+        assert_eq!(zakajz["source"], "deck");
+        assert_eq!(zakajz["type"], "MINION");
+        assert_eq!(affect("BE_993")["spellSchool"], "SHADOW");
+        assert_eq!(affect("BE_094")["affect"], "buff");
+        assert_eq!(affect("BE_008")["type"], "SPELL");
+
+        let pool = |id: &str| {
+            serde_json::to_value(
+                rules
+                    .gen_pool_of(id)
+                    .unwrap_or_else(|| panic!("genPool 缺 {id}")),
+            )
+            .expect("序列化")
+        };
+        // 德雷阿佳丝：剩余牌库候选与抽不到时的四古神随机池分开呈现。
+        let old_gods = pool("BE_703");
+        assert_eq!(
+            old_gods["branches"][0]["filter"]["ids"],
+            serde_json::json!(["BE_009", "BE_013", "BE_017", "BE_784"])
+        );
+        assert_eq!(old_gods["branches"][0]["filter"]["source"], "deck");
+        assert_eq!(
+            old_gods["branches"][1]["filter"]["ids"],
+            old_gods["branches"][0]["filter"]["ids"]
+        );
+        // 亚煞极的子嗣：随机召唤法力值 ≥8 的随从
+        let spawn = pool("BE_784t2");
+        assert_eq!(spawn["minCost"], 8);
+        assert_eq!(spawn["type"], "MINION");
+        assert_eq!(spawn["anyClass"], true);
+        assert_eq!(spawn["excludeSelf"], false);
+        // 阿米图特：为牌库里每张神圣法术洗入复制——池取自己方牌库
+        let amitut = pool("BE_143");
+        assert_eq!(amitut["branches"][0]["label"], "shuffleCastWhenDrawn");
+        assert_eq!(amitut["branches"][0]["filter"]["source"], "deck");
+        assert_eq!(amitut["branches"][0]["filter"]["spellSchool"], "HOLY");
+        // 腐臭吞噬者各变体：召唤两个随机 N 费随从
+        for (t, cost) in [("1", 3), ("17", 3), ("9", 6), ("10", 9)] {
+            assert_eq!(pool(&format!("BE_781t{t}"))["cost"], cost, "BE_781t{t}");
+        }
+        assert_eq!(pool("BE_541")["source"], "hand");
+    }
+}

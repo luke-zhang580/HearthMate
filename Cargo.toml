@@ -1,0 +1,137 @@
+# HearthMate Rust 重构工作区（docs/rust/00-架构与阶段.md §1）。
+#
+# 成员：
+#   hm-contract 渲染契约（VM / 设置 / 记录 / IPC 回包的纯类型；serde + indexmap，可编到 wasm32）
+#   hm-core   纯逻辑，无 IO（日志解析 / 对局状态机 / 规则 / VM 组装）
+#   hm-data   数据层（卡库 / 云统计 / 存储 / 原子写 / 受限 fetch）
+#   hm-memory 只读内存侧车（由 sidecar-rs 迁入；lib + bin HmReader）
+#   hm-domain 宿主业务规则（WP-2C：从 hm-app 下沉的纯逻辑，无 IO；依赖白名单见其 Cargo.toml，不得被 hm-ui 依赖）
+#   hm-app    Tauri v2 壳
+#   hm-golden 金标对拍（dev-only，不发布）
+# 非成员：crates/hm-ui（出货的 WASM 渲染层，主窗与悬浮层 / 独立面板两窗；独立工作区，见下方 exclude）
+#
+# 依赖方向：hm-app → hm-data → hm-core → hm-contract；hm-app → hm-memory；hm-app → hm-domain → hm-core；
+# hm-core 不依赖任何 IO crate，hm-contract 只依赖 serde / serde_json / indexmap（ts-rs 由 feature 门控）。
+[workspace]
+resolver = "2"
+# 通配已涵盖 crates/hm-contract（2026-09-24，WASM 重写批 0）；新成员 manifest 须写 `[lints] workspace = true`
+members = ["crates/*", "xtask"]
+# hm-ui（WASM 渲染层，r7-wasm0b 起步、现为两窗出货渲染层）是自带 [workspace] 的独立工作区，不进本工作区：
+# 它的 Leptos 依赖树不写进本 Cargo.lock，`cargo test --workspace` / CI 在没有 wasm32 target、
+# 离线的机器上照旧能过（理由详见 crates/hm-ui/Cargo.toml 头注释）。
+exclude = ["crates/hm-ui", "crates/hm-browser"]
+
+[workspace.package]
+version = "0.10.0"
+edition = "2021"
+# C3-09：锁定依赖的最低要求（obws 0.15 → 1.89）；clippy.toml 的 msrv 同步
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# 版本在这里统一；成员 crate 一律写 `dep.workspace = true`，
+# 避免同一依赖在工作区内出现两个语义版本（编译两遍、类型不互通）。
+[workspace.dependencies]
+# 工作区内的纯类型 crate（渲染契约）：hm-core 经它重导出；以后 hm-app / hm-ui 直接依赖
+hm-contract = { path = "crates/hm-contract" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+indexmap = { version = "2", features = ["serde"] }
+# 卡名定序（hm-core::collate）：TS 侧 `Intl.Collator(['zh-Hans-CN','zh'])` 的等价物。
+# 卡名排序进 VM（战棋随从池 / 英雄行 / 商店 / 三连提示），不是展示层可选项，
+# 用码点序会与金标逐条对不上；ICU4X 的 zh 默认（拼音）整理与 Node ICU 逐字一致
+# （24796 个快照卡名全量对拍通过）。
+icu_collator = { version = "2", features = ["compiled_data"] }
+icu_locale_core = "2"
+regex = "1"
+# 日志行快速路径与标记扫描（B1-05）；本来就在依赖树里（regex 的依赖）
+memchr = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
+tracing = "0.1"
+flate2 = "1"
+sha2 = "0.10"
+url = "2"
+tempfile = "3"
+# 受限 fetch 的生产实现（hm-data 的 `reqwest-client` feature 才启用）。
+# rustls：不依赖系统 OpenSSL，Windows 交叉编译一条命令就能出 exe。
+# `socks`（CR-37）：设置页手动代理放行 socks4 / socks5，不开这个特性 reqwest 只在连接期报错。
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking", "gzip", "http2", "system-proxy", "socks"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ts-rs = { version = "11", features = ["indexmap-impl", "no-serde-warnings"] }
+windows-sys = "0.60"
+tauri = { version = "2", features = [] }
+tauri-build = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+
+# 「生产代码 0 unwrap」从约定升级为门禁（EN-19）。测试豁免由 clippy.toml 的
+# `allow-unwrap-in-tests` 给出；`expect("理由")` 不受限——它强制写出不变量。
+# 成员 crate 用 `[lints] workspace = true` 继承。
+[workspace.lints.clippy]
+unwrap_used = "deny"
+# 复杂度门禁（C3-10）：阈值见 clippy.toml 的 cognitive-complexity-threshold。这条 lint 默认不开
+# （nursery 组），此前那行阈值配置实际不生效。开启时（2026-09-23）超标的只有
+# `hm-core::log::power::PowerLogParser::handle_power`（43/40），以 `#[expect]` 记为基线；
+# 新增超标函数会红，基线函数拆分到阈值以下后 `#[expect]` 未触发同样会红，届时删掉它。
+# IR-G2-04：这条基线只登记「降」不登记「升」——`#[expect(cognitive_complexity)]` 站点数
+# 目前是 2（`power.rs` 的 `handle_power` 43/40 与另一处 42/40），新增第 3 处必须同时把这条
+# 注释和 `hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently`
+# 的上限一起改，不能只在源码里悄悄多加一个 `#[expect]`。IR-G2-04-r1：该用例只数 power.rs，
+# 全工作区的站点数由 `cargo xtask lint-attrs`（`COGNITIVE_COMPLEXITY_SITE_CAP`）数（上限同为 2），两处上限一起改。
+cognitive_complexity = "warn"
+# IR-G2-04：C3-10 之后当天就有 4 处 `#[allow]` 回流（1 处属 pedantic 从未开启的死注解，已删；
+# 其余 3 处已改 `#[expect(…, reason)]`）。IR-G2-04-r1 起由下面两条 lint 拦回流（门禁 `-D warnings`，
+# Linux 与 windows-gnu 交叉两道 clippy 都跑）：
+# - `allow_attributes`：外层 `#[allow(…)]` 一律改 `#[expect(…, reason = …)]`——`expect` 在告警
+#   消失时自己报 `unfulfilled_lint_expectations`，不会像 `allow` 那样悄悄变成死注解；
+# - `allow_attributes_without_reason`：`#[expect]` 与内层 `#![allow]` 都必须写 `reason`。
+# 平台占位的写法：`pub` 项经 `pub mod` 对外可达，`dead_code` / `unused_imports` 本就不报，不加
+# 任何属性；只在 Windows 实现与测试里用的私有 helper 用 `#[cfg(any(windows, test))]` 只在那里编译。
+# 不要写 `#[cfg_attr(not(windows), expect(dead_code, …))]`：`--all-targets` 的测试构建里 helper
+# 被用例用到、期望落空，Linux clippy 会红。源码守卫 `cargo xtask lint-attrs` 另扫全部
+# `crates/**/*.rs`（含 clippy 看不到的其它平台 cfg 分支）；这两条 lint 仍在本表、成员全部继承由
+# xtask 用例 `repo_locks::workspace_allow_lints_are_on_and_inherited` 锁住（r15 从 rustLintAttrs.test.ts 迁来）。
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# 每个 unsafe 块紧挨一条 `// SAFETY:` 写明前置条件（IR-G3-08）：C3-11 只给 hm-memory 开了这条，
+# hm-app 的 Win32 调用（locale / 进程路径 / 光标 / Alt 键态 / 任务栏闪烁 / 前台窗 / 启动失败弹窗）
+# 没有机械护栏。hm-core / hm-data / hm-golden 本就 `deny(unsafe_code)`，不受影响。
+undocumented_unsafe_blocks = "warn"
+
+# 依赖在测试 / 开发档也做优化（C3-06）：金标回放等重测试从约 212 s 降到约 19 s（实测），
+# 工作区 crate 仍是 opt-level 0，断言、溢出检查与增量编译不受影响。
+[profile.dev.package."*"]
+opt-level = 2
+
+# 发布档：面向 Windows 分发，体积优先（规格 P0-A）。
+#
+# 注意：工作区成员 manifest 里的 [profile.*] 会被 cargo 忽略，只有本表生效。
+# 原 sidecar-rs 的 `panic = "abort"` **刻意没有搬过来**：Tauri 命令里的 panic 若直接 abort
+# 会整个应用崩掉，而 Electron 版是抓住异常继续跑的；侧车 exe 因此略大几十 KB，可接受。
+# 「续命」的范围：命令线程与常驻循环本来就隔离；事件循环主线程上的回调（托盘 / 热键 / 窗口事件 /
+# RunEvent）由 `hm_app::supervise::guard_main` 接住（IR2-J-10）——tao 会把主线程回调的 panic
+# 攒到事件循环退出时 resume_unwind，不接住就是整个进程退出。
+#
+# C13（用户裁定 2026-10-10）：发布版保留 PDB，崩溃堆栈要能看到函数名和行号。
+# - `strip = "none"`：rustc 的 MSVC 链接器参数在 strip = debuginfo / symbols（原来的 `strip = true`）时是
+#   `/DEBUG:NONE`，不出 PDB；none 时传 `/DEBUG` + `/PDBALTPATH:%_PDB%`，exe 的调试目录里只记 PDB 的文件名
+#  （hearthmate.pdb，不带构建机路径），dbghelp 按惯例在 exe 同目录找它。cargo 在 MSVC 上给可执行文件的
+#   文件名不加哈希，PDB 会被提到 target/release/hearthmate.pdb。
+# - `debug = "line-tables-only"`：只要行表与函数名（std::backtrace 在 Windows 上经 dbghelp 解析出
+#   「函数 + 文件:行」够用），不要类型与局部变量，PDB 小得多；不影响代码生成。
+# - 装法：PDB 不走 bundle.resources（tauri-build 在 hm-app 的 build.rs 阶段就校验资源，那时还没链接），
+#   NSIS 由 crates/hm-app/windows/installer-hooks.nsh、MSI 由 crates/hm-app/windows/hearthmate-pdb.wxs
+#   装到与 hearthmate.exe 并列。Linux / macOS 上 strip = none 只让产物带调试段，不进 Windows 安装包。
+# - hm-ui 是独立 workspace（crates/hm-ui/Cargo.toml 自带 [workspace] 与 [profile.release]），不受本表影响。
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "none"
+debug = "line-tables-only"
+panic = "unwind"

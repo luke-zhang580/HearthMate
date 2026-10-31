@@ -1,0 +1,12 @@
+D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Bob#1
+D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=Bob#12
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() - id=7 Player=Bob#12 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1
+D 10:00:00.0000000 GameState.DebugPrintEntityChoices() - Entities[0]=[entityName=甲卡 id=40 zone=SETASIDE zonePos=0 cardId=A1 player=2]
+D 10:00:00.0000000 GameState.DebugPrintEntitiesChosen() - id=7 Player=Bob#12 EntitiesCount=1

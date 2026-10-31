@@ -1,0 +1,129 @@
+# hm-ui：出货的渲染层（Rust→WASM，Leptos CSR + trunk）——主窗（`index.html`）与悬浮层 / 独立面板窗（`overlay.html`）
+# 两窗都由它出货（r13 主窗切 WASM，r15c 悬浮层 / 独立面板切 WASM 并删除 TS 两窗）。缘起是 IR2 台账 ir2/raw/C.md
+# §4 / §5.1 批 0 ⑤ 的 PoC 骨架（r7-wasm0b）。构建经仓库根 `cargo xtask build-ui`（`trunk build`，产物落
+# `crates/hm-ui/dist`），再由 `cargo xtask stage-tauri` 装配进 `dist/tauri`；发布与 CI 的前端构建链都走这两步。
+#
+# 本 crate 仍**不是**根工作区成员（根 Cargo.toml 的 `exclude`），而是自带 `[workspace]` 的独立工作区：
+#   · 根工作区 CI 跑 `cargo clippy/test --locked --workspace`：若 hm-ui 进了 members，Leptos 整棵依赖
+#     会写进根 Cargo.lock，没有 wasm32 target / 离线的机器也会因解析不到依赖而整个工作区编不过；
+#   · 放在 default-members 之外也不够：`--workspace` 无视 default-members，且依赖解析是整工作区的；
+#   · 用 cfg / target 门控留在 members 里，同样改根 Cargo.lock。
+# 所以选择 exclude + 独立工作区：根工作区的 Cargo.lock 与门禁不背 Leptos 依赖树；hm-ui 自带 Cargo.lock
+# （CI 下 build-ui 自动加 `--locked`，锁文件没跟上即红）；它的 fmt / wasm32 clippy / 原生单测在 CI（rust.yml）与本地
+# pre-push 里按 `--manifest-path crates/hm-ui/Cargo.toml` 单独跑。
+#
+# 版本钉死（台账 §4.3「钉死 leptos = "=0.x.y"」）：本机 cargo 缓存里没有任何 leptos 版本，按 crates.io
+# 索引选 0.8 系最新稳定版 0.8.20（2026-06-25 发布；0.9 仍是 beta）。首次构建需联网拉取 Leptos 一系
+# （leptos_macro / tachys / reactive_graph / server_fn …）。wasm-bindgen / js-sys / web-sys 钉在本机
+# 缓存里已有、根工作区 Cargo.lock 同款的 0.2.128 / 0.3.105：trunk 按 Cargo.lock 里的 wasm-bindgen
+# 版本取同版 wasm-bindgen-cli，两边必须逐版一致。
+#
+# 批 1（w1-shell）起依赖 `hm-contract = { path = "../hm-contract" }`（只依赖 serde / serde_json /
+# indexmap，wasm32 可编），PoC 的 src/contract.rs 镜像类型已删。加这条 path 依赖会让 cargo 重写
+# 本 crate 的 Cargo.lock（新增 hm-contract 一项），由编排者首次构建时生成并提交，实现代理不手改。
+[package]
+name = "hm-ui"
+description = "HearthMate 渲染层 WASM 重写（Leptos CSR）：主窗包（壳 + 反馈 + 各页）与悬浮层包（悬浮层 / 状态页 PoC 与帧耗时打点）"
+version = "0.0.0"
+edition = "2021"
+# leptos 0.8.20 要求 1.88；与根工作区的 MSRV 声明（1.89）对齐。实际编译用仓库根 rust-toolchain.toml 钉的版本。
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# 独立工作区的根（见文件头）。lint 口径抄根工作区 [workspace.lints.clippy]（两边改动要同步）；
+# 成员以 `[lints] workspace = true` 继承——根仓库 xtask 用例 `repo_locks::workspace_allow_lints_are_on_and_inherited`
+# 要求 crates/*/Cargo.toml 都这么写，并锁本表与根工作区的 [workspace.lints.clippy] 逐条相同。
+[workspace]
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+cognitive_complexity = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[lints]
+workspace = true
+
+# 两个 wasm 包（C.md §4.5「主窗 main + 悬浮层 overlay」；w-size 报告 §3.5 / §10.5）：全部模块在库里，两个 bin
+# 各调一个入口函数（`run_main_window` / `run_overlay_window`），悬浮层包的调用图里没有主窗页面，链接期剥掉。
+# trunk 一次构建出两个包：`index.html` 里 `data-bin="hm-ui"` 是主链接、`data-bin="hm-ui-overlay"` 是第二条链接
+# （构建与产物文件名见 README.md）。库里的模块全是私有 `mod`：未用告警照旧按整库判（只有两个入口函数是 pub）。
+[lib]
+path = "src/lib.rs"
+# 文档注释里没有代码块；关掉 doctest，原生 `cargo test` 不必再跑一遍 rustdoc
+doctest = false
+
+[[bin]]
+name = "hm-ui"
+path = "src/main.rs"
+
+[[bin]]
+name = "hm-ui-overlay"
+path = "src/bin/hm-ui-overlay.rs"
+
+[dependencies]
+leptos = { version = "=0.8.20", features = ["csr"] }
+wasm-bindgen = "=0.2.128"
+js-sys = "=0.3.105"
+web-sys = { version = "=0.3.105", features = [
+  "CssStyleDeclaration",
+  "Document",
+  # DomRect：卡牌大图的锚点矩形（WASM-BRIEF-w1 §2 约定 `show_card_zoom(card_id, anchor: web_sys::DomRect)`）
+  # 与 tooltip 落位（`getBoundingClientRect`）；不改 Cargo.lock（特性不进锁文件）
+  "DomRect",
+  "Element",
+  "HtmlDialogElement",
+  "HtmlElement",
+  "HtmlHeadElement",
+  "HtmlLinkElement",
+  "Location",
+  "MessageChannel",
+  "MessagePort",
+  "Node",
+  # NodeList：`querySelectorAll` 的返回类型（悬浮层卡牌大图 w4-zoom：协同高亮逐个 `[data-card-id]` 涂三档 class、
+  # 裁高时逐个网格删行、`findCardRow` 的遍历回退，TS 同为 querySelectorAll）；不改 Cargo.lock
+  "NodeList",
+  "Performance",
+  "Response",
+  "Window",
+  # 悬浮层命中矩形上报（w4-frame `overlay/hit.rs`，TS tauri/api.ts createIgnoreReporter）：观察 <html> 子树的
+  # class / style / hidden / data-locked 与增删节点，变了才重采矩形（不每帧强制布局）；NodeList 见上（w4-zoom 已加）
+  "MutationObserver",
+  "MutationObserverInit",
+  "MutationRecord",
+  # 命中节点尺寸观察（r15-ovl-perf-s2）：面板内部的行增删不再排整轮采样，面板尺寸真变了才重量
+  "ResizeObserver",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+console_error_panic_hook = "=0.1.7"
+# 渲染契约（WASM 重写批 0 ①）：AppState / AppSettings / IPC 回包与宿主共用同一份 Rust 类型。
+# 不开 `ts-export`（那是宿主生成 TS 时才要的）。hm-contract 是根工作区成员、用 `*.workspace = true`
+# 继承写法：cargo 按它自己所在的工作区（仓库根 Cargo.toml）解析继承，本 crate 仍是独立工作区。
+hm-contract = { path = "../hm-contract" }
+
+# 测量包（W10 / A13）：回放驱动（`overlay/replay.rs`，`?frames=N`）、状态页 PoC（`status.rs`，`?page=status`）与帧耗时
+# 打点（`perf.rs`，`#hm-perf`）只在开了 `replay` 时编进包；出货包（缺省不开）不带，悬浮层包的生产路径不调它们。原生单测
+# （`cfg(test)`）照旧编它们、跑它们的用例。测量包 = `cargo xtask build-ui --measure`
+# （trunk `--features replay`），见 README.md「测量包」。
+[features]
+default = []
+replay = []
+
+# 独立工作区，下面两档只作用于本 crate（根工作区的 [profile.*] 不受影响）。
+#
+# panic = "abort"（两档都写）：wasm32-unknown-unknown 本来就是 abort；显式写出后 wasm-bindgen 0.2.12x
+# 的 `MaybeUnwindSafe` 约束对闭包是空约束——否则 `Closure::new` 捕获 `Rc<RefCell<…>>` 在
+# panic=unwind 的构建里编不过。panic 文本由 console_error_panic_hook 打到控制台。
+[profile.dev]
+panic = "abort"
+
+# 体积优先（台账 §4.3：opt-level="z" 只用于 release）。不写 strip：wasm-bindgen 需要读 wasm 里的
+# 自定义段，产物里的名字段由 wasm-bindgen / wasm-opt 自己剥。
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

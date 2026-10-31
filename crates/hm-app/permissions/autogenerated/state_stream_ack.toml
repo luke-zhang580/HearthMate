@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-state-stream-ack"
+description = "Enables the state_stream_ack command without any pre-configured scope."
+commands.allow = ["state_stream_ack"]
+
+[[permission]]
+identifier = "deny-state-stream-ack"
+description = "Denies the state_stream_ack command without any pre-configured scope."
+commands.deny = ["state_stream_ack"]

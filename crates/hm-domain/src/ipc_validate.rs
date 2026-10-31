@@ -1,0 +1,1144 @@
+//! 入参校验器（`archive/electron-ts:src/main/ipcSchema.ts` 的 `parse*` 一族，逐条移植）。
+//!
+//! **渲染进程不可信**：类型、长度、白名单在这里收口，命令体再碰 store / 文件系统。
+//! 每个函数都保留 TS 侧的「宽松归一化 vs 直接拒收」取舍——两者语义不同，
+//! 归一化的键少一个字段是空串，拒收的是整条命令回 `invalid`。
+//!
+//! 上限常量名与 TS 同名（`MAX_IPC_*`），值逐字相同。
+//!
+//! 从 hm-app `src/ipc/validate.rs` 整文件搬来（WP-2C W3 / P3-3，外审 A1 / A2），hm-app 原文件留垫片
+//! `pub use hm_domain::ipc_validate::*;`，`crate::ipc::validate::…` 调用路径不变。留在 hm-app 的只有
+//! 碰宿主的部分：调 `hm_data::cloud::meta_decks::normalize_meta_format` 的 `parse_meta_decks_query`
+//! （hm-domain 不依赖 hm-data），以及滑动窗口限流器 `RateLimiter` 的旧路径 `pub use` 与它的 `Default`
+//! （类型定义在 hm-app 的 `renderer_log_gate`，孤儿规则要求 impl 与类型同 crate；缺省窗口用本模块的
+//! [`CARD_DETAILS_FETCH_WINDOW_MS`] / [`CARD_DETAILS_FETCH_MAX`]）。
+
+use hm_core::deck_rules;
+use serde_json::{json, Map, Value};
+
+use crate::policy::InteractiveRect;
+use crate::text::decode_file_url;
+
+pub const MAX_IPC_FILTER_STR: usize = 100;
+pub const MAX_IPC_ID: usize = 128;
+pub const MAX_IPC_NAME: usize = 500;
+pub const MAX_IPC_NOTE: usize = 100_000;
+pub const MAX_IPC_CARD_ID: usize = 128;
+/// 对局键 `matchRecordKey`：`${ts}:${gameType}:${myClass}:${oppClass}:${result}`，实测最长 101。
+pub const MAX_IPC_MATCH_KEY: usize = 128;
+pub const MAX_IPC_DECK_TEXT: usize = 256 * 1024;
+pub const MAX_IPC_TAGS: usize = 100;
+pub const MAX_IPC_TAG_LEN: usize = 100;
+pub const MAX_IPC_PAGE_LIMIT: i64 = 1000;
+pub const MAX_SHARE_IMAGE_CHARS: usize = 12 * 1024 * 1024;
+pub const SHARE_PNG_PREFIX: &str = "data:image/png;base64,";
+
+/// `get-card-details` 的外联限流窗口（M10）。
+pub const CARD_DETAILS_FETCH_WINDOW_MS: i64 = 10_000;
+pub const CARD_DETAILS_FETCH_MAX: usize = 20;
+
+/// 分享图上限。
+const MAX_SHARE_IMAGE_SIDE: f64 = 8192.0;
+const MAX_SHARE_IMAGE_PIXELS: f64 = 32_000_000.0;
+
+/// TS `boundedString`：非字符串 → 空串；超长按**字符**截断（JS 的 `slice` 按 UTF-16
+/// 码元，这里按 Unicode 标量——差别只出现在星际平面字符上，而这些上限都是防滥用的
+/// 粗边界，不参与任何等值比较）。
+#[must_use]
+pub fn bounded_string(raw: Option<&Value>, max: usize) -> String {
+    let Some(s) = raw.and_then(Value::as_str) else {
+        return String::new();
+    };
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    s.chars().take(max).collect()
+}
+
+fn obj(raw: Option<&Value>) -> Option<&Map<String, Value>> {
+    raw?.as_object()
+}
+
+/// 「含归档」开关（D4）：仅严格 `true` 才放开，`Boolean('false')===true` 不能算数。
+#[must_use]
+pub fn parse_include_archived(raw: Option<&Value>) -> bool {
+    obj(raw).and_then(|o| o.get("includeArchived")) == Some(&Value::Bool(true))
+}
+
+/// `restore-data` 的 `opts`：旧调用缺省 preview；confirm/cancel 不接受 renderer 指定源目录。
+#[must_use]
+pub fn parse_restore_opts(raw: Option<&Value>) -> Option<hm_core::ipc::RestoreDataOptions> {
+    let opts = obj(raw);
+    let action = match opts.and_then(|o| o.get("action")) {
+        None => hm_core::ipc::RestoreDataAction::Preview,
+        Some(Value::String(value)) if value == "preview" => {
+            hm_core::ipc::RestoreDataAction::Preview
+        }
+        Some(Value::String(value)) if value == "confirm" => {
+            hm_core::ipc::RestoreDataAction::Confirm
+        }
+        Some(Value::String(value)) if value == "cancel" => hm_core::ipc::RestoreDataAction::Cancel,
+        _ => return None,
+    };
+    Some(hm_core::ipc::RestoreDataOptions {
+        action,
+        pre_clear: opts.and_then(|o| o.get("preClear")) == Some(&Value::Bool(true)),
+    })
+}
+
+/// `backup-data` 的 `includeReplays`（审阅 A03 跟进）：备份是否带回放片段整树。缺省带；仅严格 `false` 才不带——
+/// 缺参（旧调用方）/ 非布尔一律照缺省，不让一个形状不对的入参悄悄少备份一棵树。
+#[must_use]
+pub fn parse_backup_include_replays(raw: Option<&Value>) -> bool {
+    raw != Some(&Value::Bool(false))
+}
+
+/// 悬浮层忽略鼠标：仅严格 `true` 才开启（TS `parseOverlayIgnore`）。
+#[must_use]
+pub fn parse_overlay_ignore(raw: Option<&Value>) -> bool {
+    raw == Some(&Value::Bool(true))
+}
+
+/// `overlay-set-ignore` 的**新**入参：可交互矩形列表（契约变更，见 hm-app `crate::ipc` 头注释）。
+///
+/// 非数组 / 缺字段 / 非有限数一律丢弃该条；整体上限 64 条（面板最多四个 + 工具条，
+/// 留足余量的同时挡住「上报一万个矩形把 60 fps 命中测试拖垮」）。
+pub const MAX_OVERLAY_RECTS: usize = 64;
+
+#[must_use]
+pub fn parse_overlay_rects(raw: Option<&Value>) -> Vec<InteractiveRect> {
+    let Some(list) = raw.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|r| {
+            let f = |k: &str| r.get(k)?.as_f64().filter(|v| v.is_finite());
+            Some(InteractiveRect {
+                x: f("x")?,
+                y: f("y")?,
+                w: f("w").filter(|v| *v > 0.0)?,
+                h: f("h").filter(|v| *v > 0.0)?,
+            })
+        })
+        .take(MAX_OVERLAY_RECTS)
+        .collect()
+}
+
+/* ───────────────────────────── 战绩筛选 ───────────────────────────── */
+
+fn is_month_key(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 7
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && b[5..].iter().all(u8::is_ascii_digit)
+}
+
+/// 战绩筛选字段全部归一化，**从不拒收**（非对象 → 全空筛选 = 全量）。
+#[must_use]
+pub fn parse_match_filter(raw: Option<&Value>) -> Value {
+    let src = obj(raw);
+    let get = |k: &str| src.and_then(|o| o.get(k));
+    let pick = |k: &str, allowed: &[&str]| -> String {
+        get(k)
+            .and_then(Value::as_str)
+            .filter(|s| allowed.contains(s))
+            .unwrap_or("")
+            .to_string()
+    };
+    let month = bounded_string(get("month"), 7);
+    json!({
+        "gameType": bounded_string(get("gameType"), MAX_IPC_FILTER_STR),
+        "myClass": bounded_string(get("myClass"), MAX_IPC_FILTER_STR),
+        "result": pick("result", &["WON", "LOST", "TIED"]),
+        "oppName": bounded_string(get("oppName"), MAX_IPC_FILTER_STR).trim(),
+        "formatType": bounded_string(get("formatType"), MAX_IPC_FILTER_STR),
+        "month": if is_month_key(&month) { month } else { String::new() },
+        "oppClass": bounded_string(get("oppClass"), MAX_IPC_FILTER_STR),
+        "note": bounded_string(get("note"), MAX_IPC_FILTER_STR).trim(),
+        "coinPlay": pick("coinPlay", &["coin", "play"]),
+        "duration": pick("duration", &["short", "mid", "long"]),
+        "rankTier": pick("rankTier", &["bronze", "silver", "gold", "platinum", "diamond", "legend", "unknown"]),
+    })
+}
+
+/// TS `clampPageInt`：非有限数回落 `fallback`，否则 floor 后夹进范围。
+fn clamp_page_int(raw: Option<&Value>, fallback: i64, min: i64, max: i64) -> i64 {
+    let Some(n) = raw.and_then(Value::as_f64).filter(|n| n.is_finite()) else {
+        return fallback;
+    };
+    let floored = n.floor().clamp(min as f64, max as f64) as i64;
+    floored.clamp(min, max)
+}
+
+/// TS `parseMatchPageQuery`：筛选 + 分页游标。
+#[must_use]
+pub fn parse_match_page_query(raw: Option<&Value>) -> Value {
+    let mut out = parse_match_filter(raw);
+    let src = obj(raw);
+    let (offset, limit, before) = match src {
+        None => (0, 500, String::new()),
+        Some(o) => (
+            clamp_page_int(o.get("offset"), 0, 0, i64::MAX),
+            clamp_page_int(o.get("limit"), 500, 1, MAX_IPC_PAGE_LIMIT),
+            parse_match_key(o.get("before")),
+        ),
+    };
+    if let Some(m) = out.as_object_mut() {
+        m.insert("offset".to_string(), json!(offset));
+        m.insert("limit".to_string(), json!(limit));
+        m.insert("before".to_string(), json!(before));
+        if let Some(src) = src {
+            if let Some(sort) = src.get("sort").and_then(Value::as_str) {
+                m.insert(
+                    "sort".to_owned(),
+                    json!(hm_core::match_sort::MatchSort::from_key(sort)),
+                );
+            }
+            for field in ["sinceRevision", "baseRevision"] {
+                if let Some(revision) = src.get(field).and_then(Value::as_u64) {
+                    m.insert(field.to_owned(), json!(revision));
+                }
+            }
+            let oldest = parse_match_key(src.get("oldestKey"));
+            if !oldest.is_empty() {
+                m.insert("oldestKey".to_owned(), json!(oldest));
+            }
+        }
+    }
+    out
+}
+
+/// CSV 导出入参（TS `parseCsvExportOpts`）：主播模式默认脱敏，只有显式 true 才保留真名。
+#[must_use]
+pub fn parse_csv_export_opts(raw: Option<&Value>) -> Value {
+    let Some(o) = obj(raw) else {
+        return json!({ "includeArchived": false, "preserveRealNames": false });
+    };
+    let mut out = Map::new();
+    if let Some(f) = o.get("filter") {
+        out.insert("filter".to_string(), parse_match_filter(Some(f)));
+    }
+    out.insert(
+        "includeArchived".to_string(),
+        json!(o.get("includeArchived") == Some(&Value::Bool(true))),
+    );
+    out.insert(
+        "preserveRealNames".to_string(),
+        json!(o.get("preserveRealNames") == Some(&Value::Bool(true))),
+    );
+    Value::Object(out)
+}
+
+/// 对局键（TS `parseMatchKey`）：`set-match-note` / `import-opp-from-match` / `export-match-replay` 共用。
+#[must_use]
+pub fn parse_match_key(raw: Option<&Value>) -> String {
+    bounded_string(raw, MAX_IPC_MATCH_KEY).trim().to_string()
+}
+
+/// 回放导出入参：兼容旧标量 key；新 UI 传 `{ key, preserveRealNames }`。
+#[must_use]
+pub fn parse_replay_export_opts(raw: Option<&Value>) -> Value {
+    let Some(o) = obj(raw) else {
+        return json!({
+            "key": parse_match_key(raw),
+            "preserveRealNames": false
+        });
+    };
+    json!({
+        "key": parse_match_key(o.get("key")),
+        "preserveRealNames": o.get("preserveRealNames") == Some(&Value::Bool(true))
+    })
+}
+
+/// TS `parseMatchNotePayload`：缺 key 直接拒收。
+#[must_use]
+pub fn parse_match_note_payload(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let key = parse_match_key(o.get("key"));
+    if key.is_empty() {
+        return None;
+    }
+    Some(json!({ "key": key, "note": bounded_string(o.get("note"), MAX_IPC_NOTE) }))
+}
+
+/// TS `parseArenaModePayload`：`runId` 与 `mode` 缺一不可。
+#[must_use]
+pub fn parse_arena_mode_payload(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let run_id = bounded_string(o.get("runId"), MAX_IPC_ID);
+    let mode = o
+        .get("mode")
+        .and_then(Value::as_str)
+        .filter(|m| *m == "normal" || *m == "underground")?;
+    if run_id.is_empty() {
+        return None;
+    }
+    Some(json!({ "runId": run_id, "mode": mode }))
+}
+
+/* ───────────────────────────── 卡牌 / 卡组 ───────────────────────────── */
+
+/// 搜卡职业白名单（TS `CARD_SEARCH_CLASSES`）= 组卡器职业表 + `NEUTRAL`。职业表只有
+/// [`deck_rules::BUILDER_CLASSES`] 一份（M-05，渲染层组卡器与这里共用；此前这里手抄了一份 12 项表）。
+fn is_card_search_class(klass: &str) -> bool {
+    klass == deck_rules::NEUTRAL_CLASS || deck_rules::is_builder_class(klass)
+}
+
+const CARD_SEARCH_RARITIES: [&str; 4] = ["COMMON", "RARE", "EPIC", "LEGENDARY"];
+const CARD_SEARCH_TYPES: [&str; 4] = ["MINION", "SPELL", "WEAPON", "LOCATION"];
+
+/// TS `CARD_SEARCH_COST`：`0`–`6` 或 `7+`。
+fn is_card_cost(s: &str) -> bool {
+    matches!(s, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7+")
+}
+
+/// TS `parseCardId`。
+#[must_use]
+pub fn parse_card_id(raw: Option<&Value>) -> String {
+    bounded_string(raw, MAX_IPC_CARD_ID).trim().to_string()
+}
+
+/// 品质：1 金 / 2 钻 / 3 异画；其余视为普通（TS `parsePremium`）。
+#[must_use]
+pub fn parse_premium(raw: Option<&Value>) -> Option<i64> {
+    raw.and_then(Value::as_i64).filter(|n| (1..=3).contains(n))
+}
+
+/// TS `parseDeckText`。
+#[must_use]
+pub fn parse_deck_text(raw: Option<&Value>) -> String {
+    bounded_string(raw, MAX_IPC_DECK_TEXT)
+}
+
+/// TS `parseHeroClass`：接受裸串或 `{cardClass}` / `{klass}`；`NEUTRAL` 与未登记值回空串。
+#[must_use]
+pub fn parse_hero_class(raw: Option<&Value>) -> String {
+    let src = match raw {
+        Some(v) if v.is_object() => v.get("cardClass").or_else(|| v.get("klass")),
+        other => other,
+    };
+    let klass = bounded_string(src, MAX_IPC_FILTER_STR).to_ascii_uppercase();
+    // 空串与 NEUTRAL 都不是组卡器职业（deck_rules::is_builder_class 只认那 11 个英雄职业）
+    if !deck_rules::is_builder_class(&klass) {
+        return String::new();
+    }
+    klass
+}
+
+/// TS `parseDeckStatsQuery`：裸串按 `deckCode`。
+#[must_use]
+pub fn parse_deck_stats_query(raw: Option<&Value>) -> Value {
+    if let Some(s) = raw.filter(|v| v.is_string()) {
+        return json!({
+            "deckCode": bounded_string(Some(s), MAX_IPC_DECK_TEXT).trim(),
+            "deckName": "",
+        });
+    }
+    let Some(o) = obj(raw) else {
+        return json!({ "deckCode": "", "deckName": "" });
+    };
+    json!({
+        "deckCode": bounded_string(o.get("deckCode"), MAX_IPC_DECK_TEXT).trim(),
+        "deckName": bounded_string(o.get("deckName"), MAX_IPC_NAME).trim(),
+    })
+}
+
+/// 批量查询按输入保序；不丢弃坏行，避免回包与调用方的卡组错位。
+#[must_use]
+pub fn parse_deck_stats_batch_query(
+    raw: Option<&Value>,
+) -> Option<Vec<hm_core::ipc::DeckStatsBatchQuery>> {
+    raw?.as_array()?
+        .iter()
+        .map(|row| {
+            let row = row.as_object()?;
+            let code = bounded_string(row.get("deckCode"), MAX_IPC_DECK_TEXT);
+            let name = bounded_string(row.get("deckName"), MAX_IPC_NAME);
+            let code = code.trim();
+            let name = name.trim();
+            (!code.is_empty()).then(|| hm_core::ipc::DeckStatsBatchQuery {
+                deck_code: code.to_string(),
+                deck_name: (!name.is_empty()).then(|| name.to_string()),
+            })
+        })
+        .collect()
+}
+
+/// TS `parseCardSearch`：裸串按 `query`；六个字段全部归一化，从不拒收。
+#[must_use]
+pub fn parse_card_search(raw: Option<&Value>) -> Value {
+    let empty = || json!({ "query": "", "cardClass": "", "rarity": "", "type": "", "cost": "", "format": 0 });
+    if let Some(s) = raw.filter(|v| v.is_string()) {
+        let mut out = empty();
+        out["query"] = json!(bounded_string(Some(s), 80).trim());
+        return out;
+    }
+    let Some(o) = obj(raw) else { return empty() };
+    let upper = |k: &str, max: usize| bounded_string(o.get(k), max).to_ascii_uppercase();
+    let card_class = upper("cardClass", MAX_IPC_FILTER_STR);
+    let rarity = upper("rarity", 20);
+    let ty = upper("type", 20);
+    let cost = bounded_string(o.get("cost"), 8);
+    let format = o.get("format").and_then(Value::as_i64).unwrap_or(0);
+    let mut parsed = json!({
+        "query": bounded_string(o.get("query"), 80).trim(),
+        "cardClass": if is_card_search_class(&card_class) { card_class } else { String::new() },
+        "rarity": if CARD_SEARCH_RARITIES.contains(&rarity.as_str()) { rarity } else { String::new() },
+        "type": if CARD_SEARCH_TYPES.contains(&ty.as_str()) { ty } else { String::new() },
+        "cost": if is_card_cost(&cost) { cost } else { String::new() },
+        "format": if format == 1 || format == 2 { format } else { 0 },
+    });
+    if let Some(owner) = positive_int(o.get("sideboardOwner")) {
+        parsed["sideboardOwner"] = owner.into();
+    }
+    // 已打开草稿随卡库版本批量重取事实，沿用搜索行契约；不是候选池查询。
+    if let Some(ids) = o.get("dbfIds").and_then(Value::as_array) {
+        let mut ids: Vec<i64> = ids.iter().filter_map(|v| positive_int(Some(v))).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.truncate(deck_rules::ENCODE_MAX_KINDS * 2);
+        parsed["dbfIds"] = json!(ids);
+    }
+    parsed
+}
+
+fn positive_int(v: Option<&Value>) -> Option<i64> {
+    let n = v?.as_f64()?;
+    if !n.is_finite() || n.fract() != 0.0 || n <= 0.0 {
+        return None;
+    }
+    Some(n as i64)
+}
+
+/// TS `parseEncodeDeck`：任何一处不合法就整条拒收（卡组码不容半份）。
+///
+/// 卡种 / 单种张数上限取 [`deck_rules::ENCODE_MAX_KINDS`] / [`deck_rules::ENCODE_MAX_COPIES`]：组卡器编码前的
+/// 本地预检（`deck_rules::encode_problem`）用的是同一对常量（M-05 单源）。备牌区条目上限与卡种上限同值
+/// （TS 两处都写 120），共用同一常量。
+#[must_use]
+pub fn parse_encode_deck(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let format = o.get("format").and_then(Value::as_f64)?;
+    if !format.is_finite() || format <= 0.0 {
+        return None;
+    }
+    let heroes_raw = o.get("heroes")?.as_array()?;
+    if heroes_raw.is_empty() || heroes_raw.len() > 4 {
+        return None;
+    }
+    let mut heroes = Vec::with_capacity(heroes_raw.len());
+    for h in heroes_raw {
+        heroes.push(positive_int(Some(h))?);
+    }
+    let cards_raw = o.get("cards")?.as_array()?;
+    if cards_raw.len() > deck_rules::ENCODE_MAX_KINDS {
+        return None;
+    }
+    let mut cards = Vec::with_capacity(cards_raw.len());
+    for row in cards_raw {
+        let pair = row.as_array().filter(|p| p.len() >= 2)?;
+        let id = positive_int(pair.first())?;
+        let count = positive_int(pair.get(1)).filter(|c| *c <= deck_rules::ENCODE_MAX_COPIES)?;
+        cards.push(json!([id, count]));
+    }
+    let mut sideboards = Vec::new();
+    if let Some(sb) = o.get("sideboards") {
+        let list = sb
+            .as_array()
+            .filter(|l| l.len() <= deck_rules::ENCODE_MAX_KINDS)?;
+        for row in list {
+            let r = row.as_object()?;
+            sideboards.push(json!({
+                "card": positive_int(r.get("card"))?,
+                "owner": positive_int(r.get("owner"))?,
+                "count": positive_int(r.get("count"))?,
+            }));
+        }
+    }
+    Some(json!({
+        "format": format,
+        "heroes": heroes,
+        "cards": cards,
+        "sideboards": sideboards,
+    }))
+}
+
+fn parse_tags(raw: Option<&Value>) -> Vec<String> {
+    let Some(list) = raw.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter(|v| v.is_string())
+        .take(MAX_IPC_TAGS)
+        .map(|v| bounded_string(Some(v), MAX_IPC_TAG_LEN))
+        .collect()
+}
+
+/// TS `parseDeckLibSave`：没有 `code` 就拒收。
+#[must_use]
+pub fn parse_deck_lib_save(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let code = bounded_string(o.get("code"), MAX_IPC_DECK_TEXT);
+    if code.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "name": bounded_string(o.get("name"), MAX_IPC_NAME).trim(),
+        "code": code,
+        "tags": parse_tags(o.get("tags")),
+        "notes": bounded_string(o.get("notes"), MAX_IPC_NOTE),
+    }))
+}
+
+/// TS `parseDeckLibUpdate`：patch 里只保留登记过的五个字段，且**只在出现时**保留
+/// （缺省 ≠ 空串：缺省是「不改」，空串是「改成空」）。
+#[must_use]
+pub fn parse_deck_lib_update(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let id = bounded_string(o.get("id"), MAX_IPC_ID);
+    if id.is_empty() {
+        return None;
+    }
+    let src = o.get("patch").and_then(Value::as_object);
+    let mut patch = Map::new();
+    if let Some(p) = src {
+        for (key, max) in [
+            ("name", MAX_IPC_NAME),
+            ("notes", MAX_IPC_NOTE),
+            ("code", MAX_IPC_DECK_TEXT),
+            ("klass", MAX_IPC_FILTER_STR),
+        ] {
+            if p.get(key).is_some_and(Value::is_string) {
+                patch.insert(key.to_string(), json!(bounded_string(p.get(key), max)));
+            }
+        }
+        if p.get("tags").is_some_and(Value::is_array) {
+            patch.insert("tags".to_string(), json!(parse_tags(p.get("tags"))));
+        }
+    }
+    Some(json!({ "id": id, "patch": patch }))
+}
+
+/* ───────────────────────────── 分享图 / 皮肤 ───────────────────────────── */
+
+/// TS `parseShareImageDataUrl`：必须是 PNG dataURL 且不超上限。
+#[must_use]
+pub fn parse_share_image_data_url(raw: Option<&Value>) -> Option<String> {
+    let s = bounded_string(raw, MAX_SHARE_IMAGE_CHARS + 1);
+    if !s.starts_with(SHARE_PNG_PREFIX) || s.chars().count() > MAX_SHARE_IMAGE_CHARS {
+        return None;
+    }
+    Some(s)
+}
+
+/// TS `shareImageSizeOk`。
+#[must_use]
+pub fn share_image_size_ok(width: f64, height: f64) -> bool {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return false;
+    }
+    width <= MAX_SHARE_IMAGE_SIDE
+        && height <= MAX_SHARE_IMAGE_SIDE
+        && width * height <= MAX_SHARE_IMAGE_PIXELS
+}
+
+/// ISO 日期前 10 位；非法则无日期后缀（TS `sharePngDefaultName`）。
+#[must_use]
+pub fn share_png_default_name(iso: &str) -> String {
+    let day: String = iso.chars().take(10).collect();
+    let b = day.as_bytes();
+    let ok = b.len() == 10
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[7] == b'-'
+        && b[8..].iter().all(u8::is_ascii_digit);
+    if ok {
+        format!("hearthmate-share-{day}.png")
+    } else {
+        "hearthmate-share.png".to_string()
+    }
+}
+
+/// TS `MATCHES_CSV_DEFAULT_NAME`。
+pub const MATCHES_CSV_DEFAULT_NAME: &str = "hearthmate-matches.csv";
+
+/// 皮肤导出（TS `parseSkinExportPayload`）：JSON 必须可解析且顶层是对象，≤64 KB。
+#[must_use]
+pub fn parse_skin_export_payload(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let name = bounded_string(o.get("name"), 48);
+    let text = o.get("json")?.as_str()?;
+    if text.is_empty() || text.len() > 64 * 1024 {
+        return None;
+    }
+    let parsed: Value = serde_json::from_str(text).ok()?;
+    if !parsed.is_object() {
+        return None;
+    }
+    Some(json!({ "name": name, "json": text }))
+}
+
+fn user_skin_id(value: Option<&Value>) -> Option<&str> {
+    let id = value?.as_str()?;
+    let mut chars = id.chars();
+    let first = chars.next()?;
+    (id.len() <= 48
+        && first.is_ascii_lowercase()
+        && first.is_ascii_alphanumeric()
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+    .then_some(id)
+}
+
+#[must_use]
+pub fn parse_user_skin_id(raw: Option<&Value>) -> Option<String> {
+    user_skin_id(raw).map(str::to_string)
+}
+
+#[must_use]
+pub fn parse_user_skin_save_payload(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let name = o.get("name")?.as_str()?.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return None;
+    }
+    let parsed = parse_skin_export_payload(raw)?;
+    if o.get("id").is_some() && user_skin_id(o.get("id")).is_none() {
+        return None;
+    }
+    let mut out = parsed.as_object()?.clone();
+    if let Some(id) = o.get("id").and_then(|v| user_skin_id(Some(v))) {
+        out.insert("id".to_string(), Value::from(id));
+    }
+    out.insert("name".to_string(), Value::from(name));
+    let image = match o.get("image") {
+        None | Some(Value::Null) => "",
+        Some(v) => v.as_str().filter(|s| user_skin_image_ok(s))?,
+    };
+    out.insert("image".to_string(), Value::from(image));
+    Some(Value::Object(out))
+}
+
+/// `skin-preset-save` 的 `image`（E1-08）：空串、内置 `asset:` 底图，或本机绝对路径形状的
+/// `file://`（[`decode_file_url`] 的形状关：拒 UNC / 设备路径 / `..`）。
+/// 其余（别的协议、裸路径）在边界就拒。来源目录与体积的约束在 hm-app 的 `skin_presets::save` 里。
+fn user_skin_image_ok(image: &str) -> bool {
+    image.is_empty()
+        || (image.len() <= 4096
+            && (image.starts_with("asset:") || decode_file_url(image).is_some()))
+}
+
+#[must_use]
+pub fn parse_user_skin_rename_payload(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let id = user_skin_id(o.get("id"))?;
+    let name = o.get("name")?.as_str()?.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return None;
+    }
+    Some(json!({ "id": id, "name": name }))
+}
+
+/* ───────────────────────────── 悬浮层桥 ───────────────────────────── */
+
+/// 主窗可跳转的页签（与 `index.html` 的 `section#tab-*` 同集合）。
+const MAIN_TABS: [&str; 6] = ["status", "deck", "decklib", "matches", "arena", "settings"];
+
+/// 锚点 id 形态：`/^[A-Za-z][\w-]{0,63}$/`。
+fn is_anchor_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.is_empty() || b.len() > 64 || !b[0].is_ascii_alphabetic() {
+        return false;
+    }
+    b[1..]
+        .iter()
+        .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
+}
+
+/// 悬浮层「更多设置…」深链（TS `parseFocusMainTarget`）：只收页签 + id，不收选择器。
+#[must_use]
+pub fn parse_focus_main_target(raw: Option<&Value>) -> Option<Value> {
+    let tab = raw?
+        .get("tab")?
+        .as_str()
+        .filter(|t| MAIN_TABS.contains(t))?;
+    let anchor = raw
+        .and_then(|v| v.get("anchor"))
+        .and_then(Value::as_str)
+        .filter(|a| is_anchor_id(a));
+    Some(match anchor {
+        Some(a) => json!({ "tab": tab, "anchor": a }),
+        None => json!({ "tab": tab }),
+    })
+}
+
+const OVERLAY_NOTICE_KINDS: [&str; 4] = ["ok", "warn", "err", "info"];
+
+/// i18n 键形态：`/^[a-z][\w.]{0,63}$/i`。
+fn is_i18n_key(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.is_empty() || b.len() > 64 || !b[0].is_ascii_alphabetic() {
+        return false;
+    }
+    b[1..]
+        .iter()
+        .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'.')
+}
+
+/// 悬浮层给主窗的次要提示（TS `parseOverlayNotice`）：只传状态与 i18n 键，不传自由文本。
+#[must_use]
+pub fn parse_overlay_notice(raw: Option<&Value>) -> Option<Value> {
+    let kind = raw?
+        .get("kind")?
+        .as_str()
+        .filter(|k| OVERLAY_NOTICE_KINDS.contains(k))?;
+    let key = raw?.get("key")?.as_str().filter(|k| is_i18n_key(k))?;
+    Some(json!({ "kind": kind, "key": key }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        bounded_string, parse_arena_mode_payload, parse_backup_include_replays, parse_card_id,
+        parse_card_search, parse_csv_export_opts, parse_deck_lib_save, parse_deck_lib_update,
+        parse_deck_stats_query, parse_deck_text, parse_encode_deck, parse_focus_main_target,
+        parse_hero_class, parse_include_archived, parse_match_filter, parse_match_key,
+        parse_match_note_payload, parse_match_page_query, parse_overlay_ignore,
+        parse_overlay_notice, parse_overlay_rects, parse_premium, parse_replay_export_opts,
+        parse_share_image_data_url, parse_skin_export_payload, share_image_size_ok,
+        share_png_default_name, MAX_OVERLAY_RECTS, SHARE_PNG_PREFIX,
+    };
+    use serde_json::json;
+
+    /// E1-08：`skin-preset-save` 的 `image` 只收空串、内置 `asset:`、本机绝对路径形状的 `file://`；
+    /// UNC（`file:////host/…`、`file://host/…`）与别的协议在边界就拒掉（旧实现只要是字符串就收）。
+    #[test]
+    fn user_skin_save_image_accepts_only_local_file_urls() {
+        use super::parse_user_skin_save_payload as parse;
+        let with = |image: serde_json::Value| {
+            parse(Some(&json!({"name": "A", "json": "{}", "image": image})))
+        };
+        for ok in [
+            json!(""),
+            json!("asset:wood.png"),
+            json!("file:///C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1.png"),
+            // Rust 版 C3-15 之前写进设置的旧形状（少一个斜杠），仍要能存
+            json!("file://C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1.png"),
+        ] {
+            assert!(with(ok.clone()).is_some(), "{ok}");
+        }
+        #[cfg(not(windows))]
+        assert!(with(json!(
+            "file:///home/u/.config/HearthMate/skins/current/bg-1.png"
+        ))
+        .is_some());
+        assert_eq!(
+            with(json!("asset:wood.png")).expect("ok")["image"],
+            json!("asset:wood.png")
+        );
+        for bad in [
+            json!("file:////attacker/share/x.png"),
+            json!("file://attacker/share/x.png"),
+            json!("file:///%2F%2Fattacker/share/x.png"),
+            json!("file:///%5C%5Cattacker/share/x.png"),
+            json!("file:///C:/x/../../Windows/x.png"),
+            json!("http://example.com/x.png"),
+            json!("C:/Users/x.png"),
+            json!(5),
+        ] {
+            assert!(with(bad.clone()).is_none(), "{bad}");
+        }
+        // 缺省仍按空串（不带 image 的旧调用）
+        assert_eq!(
+            parse(Some(&json!({"name": "A", "json": "{}"}))).expect("ok")["image"],
+            json!("")
+        );
+    }
+
+    #[test]
+    fn bounded_string_truncates_and_defaults() {
+        assert_eq!(bounded_string(Some(&json!("abcdef")), 3), "abc");
+        assert_eq!(bounded_string(Some(&json!(5)), 3), "");
+        assert_eq!(bounded_string(None, 3), "");
+        // 多字节不被切碎
+        assert_eq!(bounded_string(Some(&json!("中文测试")), 2), "中文");
+    }
+
+    #[test]
+    fn strict_true_only_flags() {
+        assert!(parse_overlay_ignore(Some(&json!(true))));
+        assert!(!parse_overlay_ignore(Some(&json!("false"))));
+        assert!(!parse_overlay_ignore(Some(&json!(1))));
+        assert!(!parse_overlay_ignore(None));
+        assert!(parse_include_archived(Some(
+            &json!({"includeArchived": true})
+        )));
+        assert!(!parse_include_archived(Some(
+            &json!({"includeArchived": "true"})
+        )));
+        assert!(!parse_include_archived(Some(&json!([]))));
+    }
+
+    /// 审阅 A03 跟进：`includeReplays` 缺省带回放，只有严格 `false` 不带。
+    #[test]
+    fn backup_include_replays_defaults_to_true() {
+        assert!(parse_backup_include_replays(None));
+        assert!(parse_backup_include_replays(Some(&json!(true))));
+        assert!(parse_backup_include_replays(Some(&json!(null))));
+        assert!(parse_backup_include_replays(Some(&json!("false"))));
+        assert!(parse_backup_include_replays(Some(&json!(0))));
+        assert!(!parse_backup_include_replays(Some(&json!(false))));
+    }
+
+    #[test]
+    fn overlay_rects_drop_bad_entries_and_cap_count() {
+        let rects = parse_overlay_rects(Some(&json!([
+            {"x": 1, "y": 2, "w": 3, "h": 4},
+            {"x": 1, "y": 2, "w": 0, "h": 4},
+            {"x": 1, "y": 2, "w": 3},
+            "nope"
+        ])));
+        assert_eq!(rects.len(), 1);
+        assert_eq!(rects[0].w, 3.0);
+        let many: Vec<_> = (0..200)
+            .map(|i| json!({"x": i, "y": 0, "w": 1, "h": 1}))
+            .collect();
+        assert_eq!(
+            parse_overlay_rects(Some(&json!(many))).len(),
+            MAX_OVERLAY_RECTS
+        );
+        assert!(parse_overlay_rects(None).is_empty());
+        assert!(parse_overlay_rects(Some(&json!({}))).is_empty());
+    }
+
+    #[test]
+    fn match_filter_normalizes_never_rejects() {
+        let f = parse_match_filter(Some(&json!({
+            "result": "WON", "month": "2026-09", "oppName": "  Bob  ",
+            "coinPlay": "coin", "duration": "bogus", "gameType": "x".repeat(200), "rankTier": "diamond"
+        })));
+        assert_eq!(f["result"], json!("WON"));
+        assert_eq!(f["month"], json!("2026-09"));
+        assert_eq!(f["oppName"], json!("Bob"));
+        assert_eq!(f["coinPlay"], json!("coin"));
+        assert_eq!(f["duration"], json!(""));
+        assert_eq!(f["rankTier"], json!("diamond"));
+        assert_eq!(
+            parse_match_filter(Some(&json!({"rankTier": "bogus"})))["rankTier"],
+            json!("")
+        );
+        assert_eq!(f["gameType"].as_str().expect("字符串").len(), 100);
+        // 非对象 → 全空
+        let empty = parse_match_filter(None);
+        assert_eq!(empty["result"], json!(""));
+        assert_eq!(parse_match_filter(Some(&json!([])))["month"], json!(""));
+        // 非法月份丢弃
+        assert_eq!(
+            parse_match_filter(Some(&json!({"month": "2026-9"})))["month"],
+            json!("")
+        );
+    }
+
+    #[test]
+    fn page_query_clamps_offset_and_limit() {
+        let q = parse_match_page_query(Some(&json!({"offset": -5, "limit": 99999})));
+        assert_eq!(q["offset"], json!(0));
+        assert_eq!(q["limit"], json!(1000));
+        let d = parse_match_page_query(None);
+        assert_eq!(d["offset"], json!(0));
+        assert_eq!(d["limit"], json!(500));
+        assert_eq!(d["before"], json!(""));
+        // 非有限数回落缺省
+        assert_eq!(
+            parse_match_page_query(Some(&json!({"limit": "x"})))["limit"],
+            json!(500)
+        );
+        assert_eq!(
+            parse_match_page_query(Some(&json!({"offset": 12.7})))["offset"],
+            json!(12)
+        );
+    }
+
+    #[test]
+    fn csv_opts_omit_filter_when_absent() {
+        let a = parse_csv_export_opts(None);
+        assert!(a.get("filter").is_none(), "省略 filter = 全量导出");
+        assert_eq!(a["includeArchived"], json!(false));
+        assert_eq!(a["preserveRealNames"], json!(false));
+        let b = parse_csv_export_opts(Some(
+            &json!({"filter": {}, "includeArchived": true, "preserveRealNames": true}),
+        ));
+        assert!(b.get("filter").is_some());
+        assert_eq!(b["includeArchived"], json!(true));
+        assert_eq!(b["preserveRealNames"], json!(true));
+        assert_eq!(
+            parse_replay_export_opts(Some(&json!(" legacy "))),
+            json!({"key": "legacy", "preserveRealNames": false})
+        );
+        assert_eq!(
+            parse_replay_export_opts(Some(&json!({"key": " k ", "preserveRealNames": true}))),
+            json!({"key": "k", "preserveRealNames": true})
+        );
+    }
+
+    #[test]
+    fn match_note_and_arena_mode_reject_missing_fields() {
+        assert!(parse_match_note_payload(Some(&json!({"note": "x"}))).is_none());
+        let n = parse_match_note_payload(Some(&json!({"key": " k ", "note": "hi"}))).expect("合法");
+        assert_eq!(n["key"], json!("k"));
+        assert_eq!(n["note"], json!("hi"));
+        assert!(parse_arena_mode_payload(Some(&json!({"runId": "r"}))).is_none());
+        assert!(parse_arena_mode_payload(Some(&json!({"mode": "normal"}))).is_none());
+        assert!(parse_arena_mode_payload(Some(&json!({"runId": "r", "mode": "x"}))).is_none());
+        assert_eq!(
+            parse_arena_mode_payload(Some(&json!({"runId": "r", "mode": "underground"})))
+                .expect("合法")["mode"],
+            json!("underground")
+        );
+        assert_eq!(parse_match_key(Some(&json!("  a  "))), "a");
+    }
+
+    #[test]
+    fn card_ids_and_premium() {
+        assert_eq!(parse_card_id(Some(&json!("  EX1_001  "))), "EX1_001");
+        assert_eq!(parse_card_id(Some(&json!(7))), "");
+        assert_eq!(parse_premium(Some(&json!(2))), Some(2));
+        assert_eq!(parse_premium(Some(&json!(4))), None);
+        assert_eq!(parse_premium(Some(&json!("1"))), None);
+        assert_eq!(parse_deck_text(Some(&json!("AAECAQ=="))), "AAECAQ==");
+    }
+
+    #[test]
+    fn hero_class_whitelist_excludes_neutral() {
+        assert_eq!(parse_hero_class(Some(&json!("mage"))), "MAGE");
+        assert_eq!(
+            parse_hero_class(Some(&json!({"cardClass": "rogue"}))),
+            "ROGUE"
+        );
+        assert_eq!(parse_hero_class(Some(&json!({"klass": "druid"}))), "DRUID");
+        assert_eq!(parse_hero_class(Some(&json!("NEUTRAL"))), "");
+        assert_eq!(parse_hero_class(Some(&json!("SHAMAN_INJECT"))), "");
+        assert_eq!(parse_hero_class(None), "");
+    }
+
+    #[test]
+    fn card_search_accepts_bare_string_and_filters() {
+        let s = parse_card_search(Some(&json!("  火球  ")));
+        assert_eq!(s["query"], json!("火球"));
+        assert_eq!(s["format"], json!(0));
+        let o = parse_card_search(Some(&json!({
+            "query": "a", "cardClass": "mage", "rarity": "epic",
+            "type": "spell", "cost": "7+", "format": 2
+        })));
+        assert_eq!(o["cardClass"], json!("MAGE"));
+        assert_eq!(o["rarity"], json!("EPIC"));
+        assert_eq!(o["type"], json!("SPELL"));
+        assert_eq!(o["cost"], json!("7+"));
+        assert_eq!(o["format"], json!(2));
+        let bad = parse_card_search(Some(&json!({"cost": "8", "format": 5, "rarity": "FREE"})));
+        assert_eq!(bad["cost"], json!(""));
+        assert_eq!(bad["format"], json!(0));
+        assert_eq!(bad["rarity"], json!(""));
+        let ids = parse_card_search(Some(
+            &json!({"dbfIds":[2,1,2,0,"3",1.5],"sideboardOwner":90749}),
+        ));
+        assert_eq!(ids["dbfIds"], json!([1, 2]));
+        assert_eq!(ids["sideboardOwner"], 90749);
+    }
+
+    #[test]
+    fn deck_stats_query_accepts_bare_code() {
+        assert_eq!(
+            parse_deck_stats_query(Some(&json!(" AAECAQ== ")))["deckCode"],
+            json!("AAECAQ==")
+        );
+        let q = parse_deck_stats_query(Some(&json!({"deckCode": " c ", "deckName": " n "})));
+        assert_eq!(q["deckCode"], json!("c"));
+        assert_eq!(q["deckName"], json!("n"));
+        assert_eq!(parse_deck_stats_query(None)["deckCode"], json!(""));
+        let batch = super::parse_deck_stats_batch_query(Some(&json!([
+            {"deckCode": " a ", "deckName": " n "}, {"deckCode": "b"}
+        ])))
+        .expect("批量查询");
+        assert_eq!(batch[0].deck_code, "a");
+        assert_eq!(batch[0].deck_name.as_deref(), Some("n"));
+        assert_eq!(batch[1].deck_code, "b");
+        assert_eq!(batch[1].deck_name, None);
+        assert_eq!(
+            super::parse_deck_stats_batch_query(Some(&json!([]))),
+            Some(vec![])
+        );
+        assert!(
+            super::parse_deck_stats_batch_query(Some(&json!([
+                {"deckCode": "a"}, {"deckCode": " "}
+            ])))
+            .is_none(),
+            "不能丢弃坏行导致索引错位"
+        );
+    }
+
+    #[test]
+    fn encode_deck_rejects_any_bad_entry() {
+        let good = parse_encode_deck(Some(&json!({
+            "format": 2, "heroes": [7], "cards": [[1, 2], [3, 1]],
+            "sideboards": [{"card": 5, "owner": 3, "count": 1}]
+        })))
+        .expect("合法");
+        assert_eq!(good["cards"], json!([[1, 2], [3, 1]]));
+        assert_eq!(good["sideboards"][0]["owner"], json!(3));
+        // 逐条非法输入
+        assert!(parse_encode_deck(Some(&json!({"heroes": [7], "cards": []}))).is_none());
+        assert!(
+            parse_encode_deck(Some(&json!({"format": 0, "heroes": [7], "cards": []}))).is_none()
+        );
+        assert!(
+            parse_encode_deck(Some(&json!({"format": 2, "heroes": [], "cards": []}))).is_none()
+        );
+        assert!(parse_encode_deck(Some(
+            &json!({"format": 2, "heroes": [1,2,3,4,5], "cards": []})
+        ))
+        .is_none());
+        assert!(
+            parse_encode_deck(Some(&json!({"format": 2, "heroes": [0], "cards": []}))).is_none()
+        );
+        assert!(
+            parse_encode_deck(Some(&json!({"format": 2, "heroes": [1], "cards": [[1]]}))).is_none()
+        );
+        assert!(parse_encode_deck(Some(
+            &json!({"format": 2, "heroes": [1], "cards": [[1, 41]]})
+        ))
+        .is_none());
+        assert!(parse_encode_deck(Some(
+            &json!({"format": 2, "heroes": [1], "cards": [[1.5, 1]]})
+        ))
+        .is_none());
+        assert!(parse_encode_deck(Some(&json!({
+            "format": 2, "heroes": [1], "cards": [], "sideboards": [{"card": 1, "owner": 0, "count": 1}]
+        })))
+        .is_none());
+        // sideboards 省略时为空数组（与 TS 同）
+        assert_eq!(
+            parse_encode_deck(Some(&json!({"format": 1, "heroes": [1], "cards": []})))
+                .expect("合法")["sideboards"],
+            json!([])
+        );
+    }
+
+    /// M-05：职业白名单与卡组码上限只有 `deck_rules` 一份——组卡器下拉的 11 个职业在搜卡与英雄查询里都认，
+    /// `NEUTRAL` 只在搜卡里认；卡种 120 / 单种 40 的边界与组卡器编码前的本地预检同值。
+    #[test]
+    fn class_whitelist_and_encode_limits_follow_deck_rules() {
+        use hm_core::deck_rules::{BUILDER_CLASSES, ENCODE_MAX_COPIES, ENCODE_MAX_KINDS};
+        for klass in BUILDER_CLASSES {
+            assert_eq!(
+                parse_hero_class(Some(&json!(klass.to_ascii_lowercase()))),
+                klass
+            );
+            assert_eq!(
+                parse_card_search(Some(&json!({ "cardClass": klass })))["cardClass"],
+                json!(klass)
+            );
+        }
+        assert_eq!(
+            parse_card_search(Some(&json!({ "cardClass": "neutral" })))["cardClass"],
+            json!("NEUTRAL")
+        );
+        assert_eq!(parse_hero_class(Some(&json!("NEUTRAL"))), "");
+        let deck = |kinds: usize, copies: i64| {
+            let cards: Vec<serde_json::Value> = (1..=kinds).map(|i| json!([i, copies])).collect();
+            parse_encode_deck(Some(&json!({ "format": 2, "heroes": [7], "cards": cards })))
+        };
+        assert!(deck(ENCODE_MAX_KINDS, 1).is_some());
+        assert!(deck(ENCODE_MAX_KINDS + 1, 1).is_none());
+        assert!(deck(1, ENCODE_MAX_COPIES).is_some());
+        assert!(deck(1, ENCODE_MAX_COPIES + 1).is_none());
+    }
+
+    #[test]
+    fn deck_lib_save_and_update() {
+        assert!(
+            parse_deck_lib_save(Some(&json!({"name": "n"}))).is_none(),
+            "没 code 就拒"
+        );
+        let s = parse_deck_lib_save(Some(&json!({
+            "code": "AAEC", "name": " n ", "tags": ["a", 1, "b"], "notes": "x"
+        })))
+        .expect("合法");
+        assert_eq!(s["name"], json!("n"));
+        assert_eq!(s["tags"], json!(["a", "b"]));
+
+        assert!(parse_deck_lib_update(Some(&json!({"patch": {}}))).is_none());
+        let u = parse_deck_lib_update(Some(&json!({
+            "id": "1", "patch": {"name": "n", "evil": 1, "tags": ["t"], "code": 5}
+        })))
+        .expect("合法");
+        assert_eq!(u["patch"]["name"], json!("n"));
+        assert_eq!(u["patch"]["tags"], json!(["t"]));
+        assert!(u["patch"].get("evil").is_none());
+        assert!(u["patch"].get("code").is_none(), "类型不符不进 patch");
+        // 没有 patch 时是空对象（「什么都不改」）
+        assert_eq!(
+            parse_deck_lib_update(Some(&json!({"id": "1"}))).expect("合法")["patch"],
+            json!({})
+        );
+    }
+
+    #[test]
+    fn share_image_guards() {
+        assert!(parse_share_image_data_url(Some(&json!("data:image/jpeg;base64,x"))).is_none());
+        assert_eq!(
+            parse_share_image_data_url(Some(&json!(format!("{SHARE_PNG_PREFIX}AAA"))))
+                .expect("合法"),
+            format!("{SHARE_PNG_PREFIX}AAA")
+        );
+        assert!(share_image_size_ok(1920.0, 1080.0));
+        assert!(!share_image_size_ok(0.0, 100.0));
+        assert!(!share_image_size_ok(9000.0, 10.0));
+        assert!(!share_image_size_ok(8000.0, 8000.0), "像素总数超限");
+        assert!(!share_image_size_ok(f64::NAN, 10.0));
+        assert_eq!(
+            share_png_default_name("2026-09-19T00:00:00.000Z"),
+            "hearthmate-share-2026-09-19.png"
+        );
+        assert_eq!(share_png_default_name("bogus"), "hearthmate-share.png");
+    }
+
+    #[test]
+    fn skin_export_requires_object_json() {
+        assert!(parse_skin_export_payload(Some(&json!({"json": "[1]"}))).is_none());
+        assert!(parse_skin_export_payload(Some(&json!({"json": "{"}))).is_none());
+        assert!(parse_skin_export_payload(Some(&json!({"json": ""}))).is_none());
+        let p = parse_skin_export_payload(Some(&json!({"name": "n", "json": "{\"a\":1}"})))
+            .expect("合法");
+        assert_eq!(p["name"], json!("n"));
+        // 名字缺省是空串，不拒收
+        assert_eq!(
+            parse_skin_export_payload(Some(&json!({"json": "{}"}))).expect("合法")["name"],
+            json!("")
+        );
+    }
+
+    #[test]
+    fn focus_main_and_notice_are_narrow() {
+        assert!(parse_focus_main_target(Some(&json!({"tab": "nope"}))).is_none());
+        assert_eq!(
+            parse_focus_main_target(Some(&json!({"tab": "settings", "anchor": "set-opacity"})))
+                .expect("合法"),
+            json!({"tab": "settings", "anchor": "set-opacity"})
+        );
+        // 选择器形态的 anchor 被丢掉，但 tab 仍然生效
+        assert_eq!(
+            parse_focus_main_target(Some(&json!({"tab": "deck", "anchor": "#a .b"})))
+                .expect("合法"),
+            json!({"tab": "deck"})
+        );
+        assert!(parse_overlay_notice(Some(&json!({"kind": "boom", "key": "a"}))).is_none());
+        assert!(parse_overlay_notice(Some(&json!({"kind": "ok", "key": "<script>"}))).is_none());
+        assert_eq!(
+            parse_overlay_notice(Some(&json!({"kind": "warn", "key": "overlay.locked"})))
+                .expect("合法"),
+            json!({"kind": "warn", "key": "overlay.locked"})
+        );
+    }
+}

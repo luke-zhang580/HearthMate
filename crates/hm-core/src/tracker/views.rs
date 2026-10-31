@@ -1,0 +1,484 @@
+//! `archive/electron-ts:src/main/trackerViews.ts` 的机械翻译：墓地 / 场面 / 机制池徽章的纯拼装。
+//!
+//! 另含 `src/shared/overlay/{panel,counters}.ts` 里被 `gameVM` 用到的两个纯函数
+//! （`constructedHeroVitals` / `remainingMana`）—— 它们属渲染层共享工具，
+//! 在 TS 里由 `tracker.ts` 直接 import，这里就近放在视图模块。
+
+use indexmap::IndexMap;
+
+use crate::cards_db::{CardData, CardsDb};
+use crate::collate::compare_card_name;
+use crate::types::{
+    BoardMinionVM, BoardVM, GraveCardVM, GraveKind, GravePoolBadgeVM, GravePoolCardVM,
+    GravePoolsVM, GraveVM,
+};
+
+use super::model::{grave_kind_order, GraveEntry};
+use super::session::{ConstructedSession, MinionInPlay};
+
+/// 构筑英雄当前生命、生命上限和护甲。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeroVitalsVM {
+    pub hp: i64,
+    pub max_hp: i64,
+    pub armor: i64,
+}
+
+/// TS `src/shared/overlay/panel.ts:192 constructedHeroVitals`。
+#[must_use]
+pub fn constructed_hero_vitals(v: Option<&super::session::HeroVitals>) -> Option<HeroVitalsVM> {
+    let v = v?;
+    let health = v.health?;
+    Some(HeroVitalsVM {
+        hp: (health - v.damage).max(0),
+        max_hp: health.max(0),
+        armor: v.armor.max(0),
+    })
+}
+
+/// TS `src/shared/overlay/counters.ts:77 remainingMana`（IR-A2-02：纳入临时水晶与过载锁定，
+/// 口径 = `RESOURCES + TEMP_RESOURCES − RESOURCES_USED − OVERLOAD_LOCKED`）。
+#[must_use]
+pub fn remaining_mana(
+    resources: Option<i64>,
+    temp: Option<i64>,
+    used: Option<i64>,
+    overload_locked: Option<i64>,
+) -> Option<i64> {
+    let resources = resources?;
+    let temp = temp.unwrap_or(0).max(0);
+    let used = used.unwrap_or(0).max(0);
+    let overload_locked = overload_locked.unwrap_or(0).max(0);
+    Some((resources + temp - used - overload_locked).max(0))
+}
+
+/// TS `sideGraveVM`。
+#[must_use]
+pub fn side_grave_vm(map: &IndexMap<String, GraveEntry>, cards: &dyn CardsDb) -> Vec<GraveCardVM> {
+    let mut list: Vec<GraveCardVM> = map
+        .values()
+        .map(|e| {
+            let card = cards.get_by_alias(&e.card_id);
+            GraveCardVM {
+                card_id: e.card_id.clone(),
+                name: card.map_or_else(|| e.card_id.clone(), |c| c.name.clone()),
+                cost: card.map_or(0, |c| c.cost),
+                count: e.count,
+                kind: e.kind,
+                // 阵亡行池标记由 `decorate_grave` 在整份 `GraveVM` 上补（要读本侧机制池）
+                pool_marks: None,
+            }
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        grave_kind_order(a.kind)
+            .cmp(&grave_kind_order(b.kind))
+            .then(a.cost.cmp(&b.cost))
+            .then_with(|| compare_card_name(&a.name, &b.name))
+    });
+    list
+}
+
+/// TS `mechanicPoolCards`：仅 `kind='died'` 的随从，按 filter 筛选、同 id 只取首次。
+#[must_use]
+pub fn mechanic_pool_cards(
+    grave: &IndexMap<String, GraveEntry>,
+    cards: &dyn CardsDb,
+    filter: &dyn Fn(&CardData) -> bool,
+) -> Vec<CardData> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out: Vec<CardData> = Vec::new();
+    for e in grave.values() {
+        if e.kind != GraveKind::Died {
+            continue;
+        }
+        if seen.contains(&e.card_id) {
+            continue;
+        }
+        let Some(card) = cards.get_by_alias(&e.card_id) else {
+            continue;
+        };
+        if card.card_type.as_deref() != Some("MINION") {
+            continue;
+        }
+        if !filter(card) {
+            continue;
+        }
+        seen.push(e.card_id.clone());
+        let mut card = card.clone();
+        // 元数据可以借用复刻版本，计数和墓地行仍须使用本局记录的实际 id。
+        card.id = e.card_id.clone();
+        out.push(card);
+    }
+    out.sort_by(|a, b| {
+        a.cost
+            .cmp(&b.cost)
+            .then_with(|| compare_card_name(&a.name, &b.name))
+    });
+    out
+}
+
+/// TS `poolBadgeOf`（`titleLimit = 5`）。
+fn pool_badge_of(cards: &[CardData], grave: &IndexMap<String, GraveEntry>) -> GravePoolBadgeVM {
+    const TITLE_LIMIT: usize = 5;
+    let mut count = 0;
+    let mut listed: Vec<GravePoolCardVM> = Vec::new();
+    for c in cards {
+        let n = grave.get(&format!("{}\0died", c.id)).map_or(1, |e| e.count);
+        count += n;
+        listed.push(GravePoolCardVM {
+            card_id: c.id.clone(),
+            name: c.name.clone(),
+            cost: c.cost,
+            count: n,
+        });
+    }
+    GravePoolBadgeVM {
+        count,
+        names: cards
+            .iter()
+            .take(TITLE_LIMIT)
+            .map(|c| c.name.clone())
+            .collect(),
+        cards: Some(listed),
+    }
+}
+
+/// TS `myPoolsVMFrom`，但两侧墓地各算一份：对手的复活 / 亡语 / 鱼人池同样要能看到
+/// （`GraveVM.oppPools`）。函数本身只认传进来的那一份墓地，与哪边无关。
+fn pools_vm_from(
+    grave: &IndexMap<String, GraveEntry>,
+    cards: &dyn CardsDb,
+) -> Option<GravePoolsVM> {
+    let resurrect = pool_badge_of(&mechanic_pool_cards(grave, cards, &|_| true), grave);
+    let deathrattle = pool_badge_of(
+        &mechanic_pool_cards(grave, cards, &|c| c.has_mechanic("DEATHRATTLE")),
+        grave,
+    );
+    let murloc = pool_badge_of(
+        &mechanic_pool_cards(grave, cards, &|c| c.has_race("MURLOC")),
+        grave,
+    );
+    if resurrect.count == 0 && deathrattle.count == 0 && murloc.count == 0 {
+        return None;
+    }
+    Some(GravePoolsVM {
+        resurrect,
+        deathrattle,
+        murloc,
+        // 区头徽章由 `decorate_grave` 补
+        badges: None,
+    })
+}
+
+/// TS `graveVMFrom`。
+#[must_use]
+pub fn grave_vm_from(
+    my_grave: &IndexMap<String, GraveEntry>,
+    opp_grave: &IndexMap<String, GraveEntry>,
+    cards: &dyn CardsDb,
+) -> Option<GraveVM> {
+    if my_grave.is_empty() && opp_grave.is_empty() {
+        return None;
+    }
+    let mut vm = GraveVM {
+        mine: side_grave_vm(my_grave, cards),
+        opp: side_grave_vm(opp_grave, cards),
+        pools: pools_vm_from(my_grave, cards),
+        opp_pools: pools_vm_from(opp_grave, cards),
+        ..GraveVM::default()
+    };
+    // WASM 批 4 O-02：张数合计、区头池徽章、阵亡行池标记
+    crate::game_view::decorate_grave(&mut vm);
+    Some(vm)
+}
+
+/// TS `boardVMFrom` 的 `combatOf` 返回（`BoardCombatSnap`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BoardCombatSnap {
+    pub atk: Option<i64>,
+    pub health: Option<i64>,
+    pub damage: Option<i64>,
+    pub flags: super::session::BoardFlags,
+    pub titan_used: Option<i64>,
+}
+
+/// 从会话里取某实体的战斗快照（TS `tracker.ts:906-920` 的内联 `combatOf`）。
+#[must_use]
+pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> Option<BoardCombatSnap> {
+    let state = cs.board.get(&entity_id);
+    // 古神第 4 项（F1-01）与泰坦共用的 1–3 合计
+    let titan_used = titan_abilities_used(
+        cs.titan_used1.get(&entity_id).copied().unwrap_or(0),
+        cs.titan_used2.get(&entity_id).copied().unwrap_or(0),
+        cs.titan_used3.get(&entity_id).copied().unwrap_or(0),
+    ) + i64::from(cs.titan_used4.get(&entity_id).copied().unwrap_or(0) > 0);
+    // health / damage 同来源同时刻，一律同进同出（缺一说明日志还没给这只随从的血量）
+    let (health, damage) = match state.and_then(|s| s.health) {
+        Some(h) => (Some(h), Some(state.and_then(|s| s.damage).unwrap_or(0))),
+        None => (None, None),
+    };
+    Some(BoardCombatSnap {
+        atk: state.and_then(|s| s.atk),
+        health,
+        damage,
+        flags: state.map(|s| s.flags).unwrap_or_default(),
+        titan_used: (titan_used != 0).then_some(titan_used),
+    })
+}
+
+/// TS `hs/specialCounters.ts:196 titanAbilitiesUsed`。
+#[must_use]
+pub fn titan_abilities_used(u1: i64, u2: i64, u3: i64) -> i64 {
+    i64::from(u1 > 0) + i64::from(u2 > 0) + i64::from(u3 > 0)
+}
+
+/// 四古神（黑暗帝国的统治，F1-01）：各 4 项技能；其余可激活随从（泰坦）3 项。
+const OLD_GOD_CARD_IDS: [&str; 4] = ["BE_009", "BE_013", "BE_017", "BE_784"];
+
+/// TS `boardVMFrom`。
+#[must_use]
+pub fn board_vm_from(
+    bg_mode: bool,
+    minions_in_play: &IndexMap<i64, MinionInPlay>,
+    my_player_id: i64,
+    cards: &dyn CardsDb,
+    combat_of: impl Fn(i64) -> Option<BoardCombatSnap>,
+) -> Option<BoardVM> {
+    if bg_mode || minions_in_play.is_empty() {
+        return None;
+    }
+    let mut mine: Vec<BoardMinionVM> = Vec::new();
+    let mut opp: Vec<BoardMinionVM> = Vec::new();
+    for (entity_id, m) in minions_in_play {
+        let card = cards.get_by_alias(&m.card_id);
+        let combat = combat_of(*entity_id);
+        let hp = combat
+            .and_then(|c| c.health)
+            .map(|h| (h - combat.and_then(|c| c.damage).unwrap_or(0)).max(0));
+        let flags = combat.map(|c| c.flags).unwrap_or_default();
+        let mut vm = BoardMinionVM {
+            card_id: m.card_id.clone(),
+            name: card.map_or_else(|| m.card_id.clone(), |c| c.name.clone()),
+            cost: card.map_or(0, |c| c.cost),
+            play_index: m.seq,
+            atk: combat.and_then(|c| c.atk),
+            health: hp,
+            taunt: flags.taunt.then_some(true),
+            divine_shield: flags.divine_shield.then_some(true),
+            poisonous: flags.poisonous.then_some(true),
+            reborn: flags.reborn.then_some(true),
+            windfury: flags.windfury.then_some(true),
+            stealth: flags.stealth.then_some(true),
+            frozen: flags.frozen.then_some(true),
+            dormant: flags.dormant.then_some(true),
+            lifesteal: flags.lifesteal.then_some(true),
+            silenced: flags.silenced.then_some(true),
+            immune: flags.immune.then_some(true),
+            cant_attack: flags.cant_attack.then_some(true),
+            titan_used: combat.and_then(|c| c.titan_used),
+            titan_max: combat
+                .and_then(|c| c.titan_used)
+                .and(OLD_GOD_CARD_IDS.contains(&m.card_id.as_str()).then_some(4)),
+            ..BoardMinionVM::default()
+        };
+        // WASM 批 4 O-02：关键词短标与身材文字
+        crate::game_view::decorate_board_minion(&mut vm);
+        if m.controller == my_player_id {
+            mine.push(vm);
+        } else {
+            opp.push(vm);
+        }
+    }
+    mine.sort_by_key(|v| v.play_index);
+    opp.sort_by_key(|v| v.play_index);
+    Some(BoardVM { mine, opp })
+}
+
+#[cfg(test)]
+mod tests {
+    use indexmap::IndexMap;
+
+    use super::{constructed_hero_vitals, grave_vm_from, remaining_mana, titan_abilities_used};
+    use crate::cards_db::CardData;
+    use crate::test_support::MapCardsDb;
+    use crate::tracker::model::GraveEntry;
+    use crate::tracker::session::HeroVitals;
+    use crate::types::GraveKind;
+
+    fn minion(id: &str, name: &str, cost: i64, mechanics: &[&str], races: &[&str]) -> CardData {
+        CardData {
+            id: id.into(),
+            name: name.into(),
+            cost,
+            card_type: Some("MINION".into()),
+            mechanics: (!mechanics.is_empty())
+                .then(|| mechanics.iter().map(|m| (*m).to_string()).collect()),
+            races: (!races.is_empty()).then(|| races.iter().map(|r| (*r).to_string()).collect()),
+            ..CardData::default()
+        }
+    }
+
+    /// 只认 `get` / `get_by_alias` 的最小卡库（机制池只查卡面的 `mechanics` / `races`；
+    /// 共用替身，C3-14）。
+    fn db() -> MapCardsDb {
+        MapCardsDb {
+            dbf_lookup: false,
+            ..MapCardsDb::from_cards([
+                minion("MUR", "亡语鱼人", 2, &["DEATHRATTLE"], &["MURLOC"]),
+                minion("PLAIN", "白板随从", 4, &[], &[]),
+                minion("SPELLY", "法术", 1, &[], &[]),
+            ])
+        }
+    }
+
+    fn died(card_id: &str, count: i64) -> (String, GraveEntry) {
+        (
+            format!("{card_id}\0died"),
+            GraveEntry {
+                card_id: card_id.into(),
+                count,
+                kind: GraveKind::Died,
+                died_turns: None,
+                last_seq: None,
+            },
+        )
+    }
+
+    fn discarded(card_id: &str) -> (String, GraveEntry) {
+        (
+            format!("{card_id}\0discarded"),
+            GraveEntry {
+                card_id: card_id.into(),
+                count: 1,
+                kind: GraveKind::Discarded,
+                died_turns: None,
+                last_seq: None,
+            },
+        )
+    }
+
+    /// 两侧墓地各算一份机制池：`pools` 只看我方，`oppPools` 只看对手。
+    #[test]
+    fn grave_vm_counts_both_sides_pools() {
+        let cards = db();
+        let mine: IndexMap<String, GraveEntry> = [died("PLAIN", 1)].into_iter().collect();
+        let opp: IndexMap<String, GraveEntry> =
+            [died("MUR", 2), died("PLAIN", 1)].into_iter().collect();
+
+        let vm = grave_vm_from(&mine, &opp, &cards).expect("两边都有牌，墓地面板不缺省");
+        let my_pools = vm.pools.expect("我方有阵亡随从");
+        assert_eq!(my_pools.resurrect.count, 1);
+        assert_eq!(my_pools.deathrattle.count, 0);
+        assert_eq!(my_pools.murloc.count, 0);
+
+        let opp_pools = vm.opp_pools.expect("对手有阵亡随从");
+        assert_eq!(opp_pools.resurrect.count, 3, "可复活池 = 全部阵亡随从");
+        assert_eq!(opp_pools.deathrattle.count, 2);
+        assert_eq!(opp_pools.murloc.count, 2);
+        assert_eq!(opp_pools.murloc.names, vec!["亡语鱼人".to_string()]);
+    }
+
+    /// 三池皆 0（只有弃牌 / 没有随从阵亡）时 `oppPools` 缺省，我方那份不受影响。
+    #[test]
+    fn opp_pools_absent_when_all_three_are_zero() {
+        let cards = db();
+        let mine: IndexMap<String, GraveEntry> = [died("MUR", 1)].into_iter().collect();
+        let opp: IndexMap<String, GraveEntry> = [discarded("PLAIN")].into_iter().collect();
+
+        let vm = grave_vm_from(&mine, &opp, &cards).expect("我方有牌");
+        assert!(vm.pools.is_some());
+        assert_eq!(vm.opp_pools, None, "对手只有弃牌，三池皆 0 → 缺省");
+
+        // 两边都空：整个墓地面板缺省
+        assert_eq!(
+            grave_vm_from(&IndexMap::new(), &IndexMap::new(), &cards),
+            None
+        );
+    }
+
+    #[test]
+    fn hero_vitals_need_health() {
+        assert_eq!(constructed_hero_vitals(None), None);
+        assert_eq!(
+            constructed_hero_vitals(Some(&HeroVitals {
+                health: None,
+                damage: 3,
+                armor: 1
+            })),
+            None
+        );
+        let v = constructed_hero_vitals(Some(&HeroVitals {
+            health: Some(30),
+            damage: 7,
+            armor: 2,
+        }))
+        .expect("有 health 就有结果");
+        assert_eq!((v.hp, v.max_hp, v.armor), (23, 30, 2));
+        // 伤害超过生命不得出负
+        let v = constructed_hero_vitals(Some(&HeroVitals {
+            health: Some(5),
+            damage: 40,
+            armor: -3,
+        }))
+        .expect("有 health 就有结果");
+        assert_eq!((v.hp, v.armor), (0, 0));
+    }
+
+    #[test]
+    fn remaining_mana_clamps() {
+        assert_eq!(remaining_mana(None, None, Some(1), None), None);
+        assert_eq!(remaining_mana(Some(10), None, None, None), Some(10));
+        assert_eq!(remaining_mana(Some(10), None, Some(3), None), Some(7));
+        assert_eq!(remaining_mana(Some(2), None, Some(9), None), Some(0));
+        assert_eq!(remaining_mana(Some(2), None, Some(-5), None), Some(2));
+    }
+
+    /// IR-A2-02：临时水晶加回来，过载锁定扣掉；两者都缺省时口径不变。
+    #[test]
+    fn remaining_mana_covers_temp_resources_and_overload_locked() {
+        assert_eq!(
+            remaining_mana(Some(2), Some(1), None, None),
+            Some(3),
+            "硬币后 +1"
+        );
+        assert_eq!(
+            remaining_mana(Some(7), None, None, Some(2)),
+            Some(5),
+            "过载锁定 2 点要扣"
+        );
+        assert_eq!(
+            remaining_mana(Some(7), Some(1), Some(3), Some(2)),
+            Some(3),
+            "四项同时生效：7+1-3-2"
+        );
+        assert_eq!(
+            remaining_mana(Some(2), Some(-5), None, Some(-1)),
+            Some(2),
+            "负值一律钳到 0 再参与运算"
+        );
+    }
+
+    #[test]
+    fn titan_counts_used_slots() {
+        assert_eq!(titan_abilities_used(0, 0, 0), 0);
+        assert_eq!(titan_abilities_used(1, 0, 2), 2);
+        assert_eq!(titan_abilities_used(1, 1, 1), 3);
+    }
+
+    /// F1-01：古神第 4 项技能与 1–3 合计（1–3 与泰坦共用标签）。
+    #[test]
+    fn old_god_fourth_ability_counts() {
+        let mut cs = super::ConstructedSession::default();
+        cs.titan_used1.insert(7, 1);
+        cs.titan_used4.insert(7, 1);
+        let snap = super::board_combat_snap(&cs, 7).expect("快照");
+        assert_eq!(snap.titan_used, Some(2));
+        cs.titan_used2.insert(7, 1);
+        cs.titan_used3.insert(7, 1);
+        assert_eq!(
+            super::board_combat_snap(&cs, 7).and_then(|s| s.titan_used),
+            Some(4)
+        );
+    }
+}

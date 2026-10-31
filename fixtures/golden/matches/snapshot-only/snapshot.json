@@ -1,0 +1,35 @@
+[
+ {
+  "ts": 1768478400000,
+  "sourceKey": "m-1768478400000",
+  "result": "LOST",
+  "turns": 8,
+  "durationSec": 300,
+  "myClass": "MAGE",
+  "oppClass": "ROGUE",
+  "gameType": "GT_RANKED",
+  "formatType": "FT_STANDARD"
+ },
+ {
+  "ts": 1768564800000,
+  "sourceKey": "m-1768564800000",
+  "result": "LOST",
+  "turns": 8,
+  "durationSec": 300,
+  "myClass": "MAGE",
+  "oppClass": "ROGUE",
+  "gameType": "GT_RANKED",
+  "formatType": "FT_STANDARD"
+ },
+ {
+  "ts": 1768651200000,
+  "sourceKey": "m-1768651200000",
+  "result": "LOST",
+  "turns": 8,
+  "durationSec": 300,
+  "myClass": "DRUID",
+  "oppClass": "ROGUE",
+  "gameType": "GT_RANKED",
+  "formatType": "FT_STANDARD"
+ }
+]

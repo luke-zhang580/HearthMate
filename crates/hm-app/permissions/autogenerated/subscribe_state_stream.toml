@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-subscribe-state-stream"
+description = "Enables the subscribe_state_stream command without any pre-configured scope."
+commands.allow = ["subscribe_state_stream"]
+
+[[permission]]
+identifier = "deny-subscribe-state-stream"
+description = "Denies the subscribe_state_stream command without any pre-configured scope."
+commands.deny = ["subscribe_state_stream"]

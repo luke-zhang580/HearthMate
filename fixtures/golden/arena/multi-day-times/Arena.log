@@ -1,0 +1,4 @@
+D 23:50:00.0000000 DraftManager.OnBegin()
+D 23:55:00.0000000 DraftManager.OnHeroChosen(): hero=x Hero Card = HERO_02
+D 00:10:00.0000000 Client chooses: 治疗之环 (EX1_621)
+D 01:00:00.0000000 Client chooses: 圣光术 (CS1_112)

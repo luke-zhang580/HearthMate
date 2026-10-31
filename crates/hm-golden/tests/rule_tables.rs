@@ -1,0 +1,968 @@
+//! 规则表逐表校验（C-12 在 Rust 侧重建，B2-10）。
+//!
+//! TS 侧原有一套 `ruleTables.test.ts` + `fixtures/ruleCards.json` + `scripts/build-rule-fixture.mjs`
+//! 的一致性校验，随 TS 主进程归档（eb010a7）整套删除；此后 `data/rules/*.json` 改卡、改 id、
+//! 拼错 id、写错卡文语义都不会有任何测试红（`tests/rules.rs` 只拿规则表跟它自己的旧快照比）。
+//! 本文件按 Rust 口径恢复：
+//!
+//! * 夹具 `fixtures/rules/rule-cards.json`：HearthstoneJSON enUS `cards.json` 的子集，只收
+//!   [`RuleSet::rule_tables`] 引用到的 id（外加全部可收藏奥秘），带 `text` / `mechanics` /
+//!   `referencedTags` / `set`，由 `node scripts/build-rule-fixture.mjs` 生成；
+//! * 逐表对 [`RuleExpect`] 求值（类型 / 机制 / 系列 / 名称 / 卡文）；
+//! * 覆盖检查：标准与竞技场卡池里每张可收藏奥秘都必须在触发表（⊇ 仅手动表）里——
+//!   卡池取**生产卡库**（hm-data 读随包 enUS 快照）的 `secrets_of_class_with`，与奥秘助手
+//!   候选池同一口径，新系列进池而规则表没跟上会在这里红。
+//!
+//! 表里新增一个夹具没有的 id 会报警：先对着 HSJSON 核实，再重跑生成脚本。
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use hm_core::rules::gen_pool::GenPoolFilter;
+use hm_core::rules::meta::{RuleExpect, RuleTable};
+use hm_core::rules::RuleSet;
+use indexmap::IndexMap;
+use regex::Regex;
+use serde::Deserialize;
+
+/// 夹具里的一张卡（字段口径同 HSJSON，`text` 已去掉排版标记）。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuleCard {
+    id: String,
+    name: String,
+    #[serde(rename = "type")]
+    card_type: String,
+    #[serde(default)]
+    mechanics: Vec<String>,
+    #[serde(default)]
+    referenced_tags: Vec<String>,
+    #[serde(default)]
+    set: Option<String>,
+    #[serde(default)]
+    collectible: bool,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Fixture {
+    cards: Vec<RuleCard>,
+}
+
+/// 仓库根：取**本测试自己**编译期的 `CARGO_MANIFEST_DIR`，不走 `hm_golden::repo_root()`。
+///
+/// 多个 worktree 共用一个 cargo 目标目录时，工作区成员的产物哈希按「相对工作区根」的路径算，
+/// 各 worktree 的 `libhm_golden` 同名同哈希；按 mtime 判新鲜度会把别的 worktree 编出来的
+/// 库当成自己的，其中 `env!` 固化的就是那个 worktree 的路径——读到的规则表与夹具都不是本树的。
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+fn rules_dir() -> PathBuf {
+    repo_root().join("data").join("rules")
+}
+
+fn fixture_path() -> PathBuf {
+    repo_root()
+        .join("fixtures")
+        .join("rules")
+        .join("rule-cards.json")
+}
+
+fn fixture() -> IndexMap<String, RuleCard> {
+    let text = std::fs::read_to_string(fixture_path()).expect("读 fixtures/rules/rule-cards.json");
+    let doc: Fixture = serde_json::from_str(&text).expect("rule-cards.json 不是合法夹具");
+    doc.cards.into_iter().map(|c| (c.id.clone(), c)).collect()
+}
+
+fn rules() -> RuleSet {
+    let set = RuleSet::load(&rules_dir());
+    assert!(
+        set.rule_data_issues().is_empty(),
+        "规则表载入有问题：{:?}",
+        set.rule_data_issues()
+    );
+    set
+}
+
+fn tables(set: &RuleSet) -> Vec<RuleTable> {
+    let (ok, bad) = set.rule_tables_checked();
+    assert!(bad.is_empty(), "规则表登记失败：{bad:?}");
+    ok
+}
+
+/// 全部表引用的 id（去重、排序）——夹具生成脚本的输入。
+fn all_rule_card_ids(tables: &[RuleTable]) -> BTreeSet<String> {
+    tables.iter().flat_map(|t| t.ids.iter().cloned()).collect()
+}
+
+fn is_collectible_secret(c: &RuleCard) -> bool {
+    c.collectible && c.card_type == "SPELL" && c.mechanics.iter().any(|m| m == "SECRET")
+}
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).unwrap_or_else(|e| panic!("非法正则 {pattern}: {e}"))
+}
+
+/// 夹具生成脚本用：设置了 `HM_RULE_IDS_OUT` 时把表内 id 写成 JSON 数组，否则什么都不做。
+///
+/// `node scripts/build-rule-fixture.mjs` 先跑这一条拿到 id 列表，再按 HSJSON 抽夹具——
+/// 「哪些 id 属于规则表」只在 Rust 这一处定义，脚本不再手抄一遍各表的 JSON 结构。
+#[test]
+fn dump_rule_card_ids_for_fixture_script() {
+    let Some(out) = std::env::var_os("HM_RULE_IDS_OUT") else {
+        return;
+    };
+    let ids: Vec<String> = all_rule_card_ids(&tables(&rules())).into_iter().collect();
+    std::fs::write(
+        &out,
+        serde_json::to_string(&ids).expect("序列化 id 列表不应失败"),
+    )
+    .expect("写 HM_RULE_IDS_OUT");
+}
+
+#[test]
+fn every_table_is_registered_with_src_and_date() {
+    let tables = tables(&rules());
+    let mut names = BTreeSet::new();
+    for t in &tables {
+        assert!(!t.src.is_empty(), "{} 缺 src", t.name);
+        assert!(
+            re(r"^\d{4}-\d{2}-\d{2}$").is_match(&t.verified),
+            "{} verified",
+            t.name
+        );
+        assert!(names.insert(t.name.clone()), "重复登记 {}", t.name);
+        assert!(!t.ids.is_empty(), "{} 空表", t.name);
+    }
+    // 各家族都在：墓地池 / 抽牌池 / 生成池 / Oracle / 减费联动 / 奥秘 / 计数器
+    for must in [
+        "POOL_RULES",
+        "DRAW_POOL_RULES",
+        "GENERATED_GENPOOL",
+        "MANUAL_GENPOOL",
+        "ORACLE_RULES",
+        "DECK_AFFECT_RULES",
+        "COPIED_FROM_OPPONENT_CREATORS",
+        "SECRET_TRIGGERS",
+        "LIBRAM_CARDS",
+    ] {
+        assert!(names.contains(must), "未登记 {must}");
+    }
+}
+
+#[test]
+fn every_table_id_exists_in_hsjson_fixture() {
+    let cards = fixture();
+    let tables = tables(&rules());
+    let mut missing = Vec::new();
+    for t in &tables {
+        for id in &t.ids {
+            if !cards.contains_key(id) {
+                missing.push(format!("{}:{id}", t.name));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "夹具缺 id（改卡 / 拼错？先核对 HSJSON，再 cargo xtask build-rule-fixture）：{missing:?}"
+    );
+    // 夹具不含表外 id（除全部可收藏奥秘外）：多出来说明表删了 id 但没重生成夹具
+    let referenced = all_rule_card_ids(&tables);
+    let extra: Vec<&String> = cards
+        .values()
+        .filter(|c| !referenced.contains(&c.id) && !is_collectible_secret(c))
+        .map(|c| &c.id)
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "夹具有表外 id：重跑 cargo xtask build-rule-fixture：{extra:?}"
+    );
+}
+
+/// 一张卡是否满足所在表的语义约束；不满足返回原因。
+fn check_expect(table: &str, e: &RuleExpect, c: &RuleCard) -> Option<String> {
+    if let Some(types) = &e.types {
+        if !types.contains(&c.card_type) {
+            return Some(format!(
+                "{table}:{} 类型 {} 不在 {}",
+                c.id,
+                c.card_type,
+                types.join("/")
+            ));
+        }
+    }
+    if let Some(set) = &e.set {
+        if c.set.as_deref() != Some(set.as_str()) {
+            return Some(format!("{table}:{} 系列 {:?} ≠ {set}", c.id, c.set));
+        }
+    }
+    if let Some(m) = &e.mechanic {
+        if !c.mechanics.iter().any(|x| x == m) {
+            return Some(format!("{table}:{} 缺机制 {m}", c.id));
+        }
+    }
+    // 名称 / 卡文类断言允许登记免检 id；类型 / 系列 / 机制不给豁免
+    if e.exceptions.as_ref().is_some_and(|x| x.contains(&c.id)) {
+        return None;
+    }
+    let text = c.text.as_deref().unwrap_or("");
+    if let Some(p) = &e.name_pattern {
+        if !re(p).is_match(&c.name) {
+            return Some(format!("{table}:{} 名称「{}」不匹配 {p}", c.id, c.name));
+        }
+    }
+    if let Some(p) = &e.text_pattern {
+        if !re(p).is_match(text) {
+            return Some(format!("{table}:{} 卡文不匹配 {p}：{text}", c.id));
+        }
+    }
+    if let Some(p) = &e.name_pattern_or_text {
+        let r = re(p);
+        if !r.is_match(&c.name) && !r.is_match(text) {
+            return Some(format!(
+                "{table}:{}「{}」名称与卡文都不匹配 {p}",
+                c.id, c.name
+            ));
+        }
+    }
+    None
+}
+
+#[test]
+fn exceptions_are_in_table_and_only_waive_name_or_text() {
+    for t in tables(&rules()) {
+        let Some(e) = &t.expect else { continue };
+        let Some(ex) = &e.exceptions else { continue };
+        for id in ex {
+            assert!(t.ids.contains(id), "{} 免检了表外 id {id}", t.name);
+        }
+        assert!(
+            e.name_pattern.is_some()
+                || e.text_pattern.is_some()
+                || e.name_pattern_or_text.is_some(),
+            "{} 登记了免检却没有名称 / 卡文断言",
+            t.name
+        );
+    }
+}
+
+#[test]
+fn every_table_matches_its_expect_semantics() {
+    let cards = fixture();
+    let mut problems = Vec::new();
+    for t in tables(&rules()) {
+        let Some(e) = &t.expect else { continue };
+        for id in &t.ids {
+            let Some(c) = cards.get(id) else { continue };
+            if let Some(p) = check_expect(&t.name, e, c) {
+                problems.push(p);
+            }
+        }
+    }
+    assert!(problems.is_empty(), "表语义不符：\n{}", problems.join("\n"));
+}
+
+/// 反证：约束求值本身会红（防止 `check_expect` 退化成恒真）。
+#[test]
+fn expect_checker_rejects_wrong_semantics() {
+    let card = RuleCard {
+        id: "X_1".to_owned(),
+        name: "Libram of Wisdom".to_owned(),
+        card_type: "SPELL".to_owned(),
+        mechanics: vec!["SECRET".to_owned()],
+        referenced_tags: Vec::new(),
+        set: Some("BLACK_TEMPLE".to_owned()),
+        collectible: true,
+        text: Some("Give a minion +1/+1.".to_owned()),
+    };
+    let ok = RuleExpect::name("(?i)^libram of").with_types(&["SPELL"]);
+    assert_eq!(check_expect("T", &ok, &card), None);
+    assert!(check_expect("T", &RuleExpect::types(&["MINION"]), &card).is_some());
+    assert!(check_expect("T", &RuleExpect::set("DRAGONS"), &card).is_some());
+    assert!(check_expect("T", &RuleExpect::text("(?i)shuffl"), &card).is_some());
+    assert!(check_expect("T", &RuleExpect::name_or_text("(?i)jade"), &card).is_some());
+    let waived = RuleExpect::text("(?i)shuffl").with_exceptions(&["X_1"]);
+    assert_eq!(
+        check_expect("T", &waived, &card),
+        None,
+        "免检只豁免名称 / 卡文"
+    );
+    let mech = RuleExpect {
+        mechanic: Some("DEATHRATTLE".to_owned()),
+        ..RuleExpect::default()
+    };
+    assert!(check_expect("T", &mech, &card).is_some());
+}
+
+/// B2-14：灌注 / 星舰协同表按 HSJSON 的标签生成（IMBUE 只在 `referencedTags`，零件挂
+/// `STARSHIP_PIECE`），每个 id 都得真带这些标签——卡文正则之外再核一层结构化字段。
+#[test]
+fn imbue_and_starship_tables_follow_hsjson_tags() {
+    let set = rules();
+    let cards = fixture();
+    let has = |c: &RuleCard, tags: &[&str]| {
+        c.mechanics
+            .iter()
+            .chain(c.referenced_tags.iter())
+            .any(|t| tags.contains(&t.as_str()))
+    };
+    let tables = set.special_counters();
+    for (name, tags) in [
+        ("IMBUE_COUNTER_CARDS", &["IMBUE"][..]),
+        (
+            "STARSHIP_COUNTER_CARDS",
+            &["STARSHIP", "STARSHIP_PIECE"][..],
+        ),
+    ] {
+        let ids = tables.table(name);
+        assert!(!ids.is_empty(), "{name} 空表");
+        for id in ids {
+            let c = cards
+                .get(id)
+                .unwrap_or_else(|| panic!("{name}:{id} 不在夹具"));
+            assert!(c.collectible, "{name}:{id} 不是可收藏卡");
+            assert!(has(c, tags), "{name}:{id} 不带 {tags:?}");
+        }
+    }
+}
+
+#[test]
+fn secret_tables_are_consistent_and_all_secrets() {
+    let set = rules();
+    let cards = fixture();
+    let s = set.secrets();
+    for id in s.conditions().keys() {
+        assert!(s.triggers().contains_key(id), "条件表 {id} 不在触发表");
+    }
+    for id in s.manual_only_ids() {
+        assert!(s.triggers().contains_key(id), "仅手动表 {id} 不在触发表");
+    }
+    for id in s.triggers().keys() {
+        let c = cards
+            .get(id)
+            .unwrap_or_else(|| panic!("触发表 {id} 不在夹具"));
+        assert_eq!(c.card_type, "SPELL", "{id}");
+        assert!(c.mechanics.iter().any(|m| m == "SECRET"), "{id} 不是奥秘");
+    }
+    for (alias, base) in s.aliases() {
+        assert!(
+            s.triggers().contains_key(base),
+            "别名 {alias} → {base} 指向表外"
+        );
+    }
+}
+
+#[test]
+fn generated_genpool_semantics_hold() {
+    let set = rules();
+    let cards = fixture();
+    let g = set.gen_pool();
+    for (id, f) in g.manual() {
+        assert_eq!(g.rules().get(id), Some(f), "{id} 手写规则应压过生成表");
+    }
+    // Discover 缺省排除自身；随机生成（非 Discover）一律 excludeSelf: false（C-06）
+    let discover = re(r"(?i)\bDiscover\b");
+    let random = re(r"(?i)\brandom\b");
+    let mut random_without_flag = Vec::new();
+    let mut discover_with_flag = Vec::new();
+    for (id, f) in g.generated() {
+        if g.manual().contains_key(id) || f.branches.is_some() {
+            continue;
+        }
+        let text = cards.get(id).and_then(|c| c.text.as_deref()).unwrap_or("");
+        let is_discover = discover.is_match(text);
+        if !is_discover && f.exclude_self != Some(false) {
+            random_without_flag.push(id.clone());
+        }
+        if is_discover && !random.is_match(text) && f.exclude_self == Some(false) {
+            discover_with_flag.push(id.clone());
+        }
+    }
+    assert!(
+        random_without_flag.is_empty(),
+        "随机生成规则缺 excludeSelf: false：{random_without_flag:?}"
+    );
+    assert!(
+        discover_with_flag.is_empty(),
+        "纯 Discover 规则不该写 excludeSelf: false：{discover_with_flag:?}"
+    );
+    for (id, f) in g.rules() {
+        if hm_core::rules::gen_pool::gen_pool_needs_klass(f) {
+            assert_ne!(f.any_class, Some(true), "{id} anyClass 与需要职业矛盾");
+        }
+    }
+}
+
+#[test]
+fn pool_name_fallback_invariant_holds_on_real_names() {
+    let set = rules();
+    let cards = fixture();
+    let pools = set.pools();
+    for id in set
+        .gen_pool()
+        .rules()
+        .keys()
+        .chain(pools.draw_pool_rules().keys())
+    {
+        if pools.pool_rules().contains_key(id) {
+            continue;
+        }
+        let Some(c) = cards.get(id) else { continue };
+        assert_eq!(
+            set.pool_kind_of(id, Some(&c.name), Some(&c.card_type)),
+            None,
+            "{id}「{}」被名称兜底命中（C-01）",
+            c.name
+        );
+    }
+    for (id, kind) in pools.pool_rules() {
+        let c = cards
+            .get(id)
+            .unwrap_or_else(|| panic!("墓地池 {id} 不在夹具"));
+        assert_eq!(
+            set.pool_kind_of(id, Some(&c.name), Some(&c.card_type)),
+            Some(*kind),
+            "{id}"
+        );
+    }
+}
+
+const CLASSES: [&str; 11] = [
+    "DEATHKNIGHT",
+    "DEMONHUNTER",
+    "DRUID",
+    "HUNTER",
+    "MAGE",
+    "PALADIN",
+    "PRIEST",
+    "ROGUE",
+    "SHAMAN",
+    "WARLOCK",
+    "WARRIOR",
+];
+
+/// 狂野池里已知不自动排除、也没登记进触发表的奥秘（`rules/secrets.rs` 模块头逐条写了理由）。
+/// 新的狂野奥秘不在此列时同样会红——要么补规则，要么写明理由后加进这里。
+const WILD_SECRETS_WITHOUT_RULES: [&str; 4] = ["DMF_107", "EX1_295", "LOE_021", "tt_010"];
+
+fn production_db() -> hm_data::cards::CardsDb {
+    let dir = std::env::temp_dir().join(format!("hm-golden-rule-tables-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("建临时缓存目录");
+    let snapshot = repo_root().join("data").join("cards-snapshot-enUS.json.gz");
+    hm_golden::cards_fixture::production_snapshot_db(&snapshot, &dir).expect("生产库读 enUS 快照")
+}
+
+fn uncovered_secrets(
+    db: &hm_data::cards::CardsDb,
+    set: &RuleSet,
+    format: hm_data::cards::db::CardPoolFormat,
+) -> (usize, Vec<String>) {
+    let s = set.secrets();
+    let mut total = 0;
+    let mut missing = Vec::new();
+    for klass in CLASSES {
+        for c in db.secrets_of_class_ruled(klass, format, set) {
+            total += 1;
+            let nid = s.normalize_secret_id(&c.id);
+            if !s.triggers().contains_key(&nid) && !s.manual_only_ids().contains(&nid) {
+                missing.push(format!("{klass}:{}（{}）", c.id, c.name));
+            }
+        }
+    }
+    (total, missing)
+}
+
+#[test]
+fn standard_and_arena_secret_pools_are_fully_covered() {
+    use hm_data::cards::db::CardPoolFormat;
+    let db = production_db();
+    let set = rules();
+    for format in [CardPoolFormat::Standard, CardPoolFormat::Arena] {
+        let (total, missing) = uncovered_secrets(&db, &set, format);
+        // 扫描面非空才算数（卡池塌成空集会静默全绿）
+        assert!(
+            total >= 8,
+            "{format:?} 奥秘池只有 {total} 张，快照或系列白名单坏了？"
+        );
+        assert!(
+            missing.is_empty(),
+            "{format:?} 池里这些奥秘不在 triggers ∪ manualOnly（补 data/rules/secrets.json）：{missing:?}"
+        );
+    }
+}
+
+#[test]
+fn wild_secret_gaps_are_the_registered_ones() {
+    use hm_data::cards::db::CardPoolFormat;
+    let db = production_db();
+    let set = rules();
+    let (total, missing) = uncovered_secrets(&db, &set, CardPoolFormat::Wild);
+    assert!(total >= 60, "狂野奥秘池只有 {total} 张？");
+    let ids: BTreeSet<String> = missing
+        .iter()
+        .map(|m| {
+            m.split(':')
+                .nth(1)
+                .and_then(|r| r.split('（').next())
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    let want: BTreeSet<String> = WILD_SECRETS_WITHOUT_RULES
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    assert_eq!(ids, want, "狂野池未登记奥秘与已登记清单不符：{missing:?}");
+}
+
+/// IR-A2-01 护栏：`race` 只对随从有意义、`spellSchool` 只对法术有意义——
+/// 写反会让过滤器自相矛盾、快照上恒空（如 `TLC_479` 曾写成
+/// `type:SPELL + race:BEAST + spellSchool:FEL`，递归下钻 `branches` / `any` 子池）。
+fn push_gen_pool_contradictions(
+    table: &str,
+    id: &str,
+    filter: &GenPoolFilter,
+    out: &mut Vec<String>,
+) {
+    if let Some(branches) = filter.branches.as_deref() {
+        for b in branches {
+            push_gen_pool_contradictions(table, id, &b.filter, out);
+        }
+    }
+    if let Some(any) = filter.any.as_deref() {
+        for sub in any {
+            push_gen_pool_contradictions(table, id, sub, out);
+        }
+    }
+    let ty = filter.card_type.as_deref();
+    if filter.race.is_some() && ty == Some("SPELL") {
+        out.push(format!(
+            "{table}:{id} type:SPELL 却写了 race（只对随从有意义）"
+        ));
+    }
+    if filter.spell_school.is_some() && matches!(ty, Some("MINION") | Some("WEAPON") | Some("HERO"))
+    {
+        out.push(format!(
+            "{table}:{id} type:{} 却写了 spellSchool（只对法术有意义）",
+            ty.unwrap_or("?")
+        ));
+    }
+}
+
+#[test]
+fn gen_pool_filters_are_not_self_contradictory() {
+    let set = rules();
+    let gp = set.gen_pool();
+    let mut bad = Vec::new();
+    for (id, filter) in gp.generated() {
+        push_gen_pool_contradictions("GENERATED_GENPOOL", id, filter, &mut bad);
+    }
+    for (id, filter) in gp.manual() {
+        push_gen_pool_contradictions("MANUAL_GENPOOL", id, filter, &mut bad);
+    }
+    assert!(bad.is_empty(), "生成池过滤器自相矛盾（IR-A2-01）：{bad:?}");
+}
+
+/// IR-A2-07：生成池分支页签按 `pop.pool_<label>` 取文案——同一张卡的两支同名（`EDR_872`
+/// 生命火花曾两支都叫 `spell`，页签显示两个「法术」）或 label 没有文案（退回原串）都算错。
+#[test]
+fn gen_pool_branch_labels_are_distinct_and_translated() {
+    let set = rules();
+    let locale = |lang: &str| -> serde_json::Value {
+        let path = repo_root().join("locales").join(format!("{lang}.json"));
+        let text = std::fs::read_to_string(&path).expect("读 locales");
+        serde_json::from_str(&text).expect("locales 不是合法 JSON")
+    };
+    let (zh, en) = (locale("zh-CN"), locale("en-US"));
+    let mut problems = Vec::new();
+    let mut branched = 0;
+    for (id, f) in set.gen_pool().rules() {
+        let Some(branches) = f.branches.as_deref() else {
+            continue;
+        };
+        branched += 1;
+        let mut seen = BTreeSet::new();
+        for b in branches {
+            if !seen.insert(b.label.as_str()) {
+                problems.push(format!("{id}：分支 label {} 重复", b.label));
+            }
+            let key = format!("pop.pool_{}", b.label);
+            for (lang, dict) in [("zh-CN", &zh), ("en-US", &en)] {
+                if dict.get(&key).and_then(serde_json::Value::as_str).is_none() {
+                    problems.push(format!("{id}：{lang} 缺文案 {key}"));
+                }
+            }
+        }
+    }
+    assert!(
+        branched >= 5,
+        "带分支的生成池规则只有 {branched} 条，扫描面塌了？"
+    );
+    assert!(
+        problems.is_empty(),
+        "生成池分支页签：\n{}",
+        problems.join("\n")
+    );
+}
+
+/// IR-A2-08：`specialCounters.json` 的每张白名单都得登记进 `rule_tables()`——漏登记的表
+/// （曾是 `LIBRAM_REDUCTION_COUNTER_CARDS`）逐表的 id 存在性 / 语义校验全都绕过。
+#[test]
+fn every_counter_table_is_registered() {
+    let names: BTreeSet<String> = tables(&rules()).into_iter().map(|t| t.name).collect();
+    let missing: Vec<&str> = hm_core::rules::special_counters::COUNTER_TABLE_NAMES
+        .iter()
+        .copied()
+        .filter(|n| !names.contains(*n))
+        .collect();
+    assert!(missing.is_empty(), "未登记的计数器白名单：{missing:?}");
+}
+
+/// 还没按随包快照 build 逐条复核过的规则文件（IR-A2-08）。补丁日按
+/// `docs/rust/03-补丁日与规则维护.md` §3 第 7 行核对完，改文件头的 `gameBuild` / `verified`，
+/// 并从这里删掉——清单过期（文件已跟上）同样会红。
+const GAME_BUILD_EXEMPT: [(&str, &str); 0] = [];
+
+/// 随包卡库快照（enUS）的 build。
+fn card_snapshot_build() -> u64 {
+    let path = repo_root().join("data").join("cards-snapshot-enUS.json.gz");
+    let file = std::fs::File::open(&path).expect("读随包 enUS 快照");
+    let doc: serde_json::Value =
+        serde_json::from_reader(flate2::read::GzDecoder::new(std::io::BufReader::new(file)))
+            .expect("快照是 gzip JSON");
+    doc["build"].as_u64().expect("快照头带 build")
+}
+
+/// IR-A2-08：规则表登记的 `gameBuild` 不得落后于随包卡库快照，落后的文件必须显式豁免。
+#[test]
+fn rule_table_builds_are_not_behind_the_card_snapshot() {
+    let snapshot = card_snapshot_build();
+    let set = rules();
+    let mut problems = Vec::new();
+    let mut exempt_used = BTreeSet::new();
+    for (file, t) in set.rule_tables_by_file() {
+        let build: u64 = t
+            .game_build
+            .as_deref()
+            .and_then(|b| b.parse().ok())
+            .unwrap_or(0);
+        if build >= snapshot {
+            continue;
+        }
+        if GAME_BUILD_EXEMPT.iter().any(|(f, _)| *f == file) {
+            exempt_used.insert(file);
+            continue;
+        }
+        problems.push(format!(
+            "{file}:{} gameBuild {build} < 快照 {snapshot}",
+            t.name
+        ));
+    }
+    assert!(
+        problems.is_empty(),
+        "规则表落后于随包快照（核对后改文件头，或写进 GAME_BUILD_EXEMPT 并说明理由）：\n{}",
+        problems.join("\n")
+    );
+    for (file, why) in GAME_BUILD_EXEMPT {
+        assert!(
+            exempt_used.contains(file),
+            "{file} 已跟上快照 build {snapshot}，删掉豁免（{why}）"
+        );
+    }
+}
+
+/* ───────────── IR-A2-01-r1：生成池两条语义护栏（剥前缀同一性 / 收藏源实算非空） ───────────── */
+
+/// 随包 enUS 快照的「id → 英文名」（精确 id，不做别名回退）。
+fn snapshot_en_names() -> std::collections::HashMap<String, String> {
+    let path = repo_root().join("data").join("cards-snapshot-enUS.json.gz");
+    let file = std::fs::File::open(&path).expect("读随包 enUS 快照");
+    let doc: serde_json::Value =
+        serde_json::from_reader(flate2::read::GzDecoder::new(std::io::BufReader::new(file)))
+            .expect("快照是 gzip JSON");
+    doc["cards"]
+        .as_array()
+        .expect("快照带 cards")
+        .iter()
+        .filter_map(|c| Some((c["id"].as_str()?.to_owned(), c["name"].as_str()?.to_owned())))
+        .collect()
+}
+
+/// 复刻标注（「[CORE 2024] Cheat Death」）不算改名：去掉再比（与 build-genpool.mjs 同口径）。
+fn norm_card_name(name: &str) -> String {
+    let t = name.trim();
+    let t = match t.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((_, rest)) => rest.trim(),
+        None => t,
+    };
+    t.to_lowercase()
+}
+
+/// 一张规则表的键集合与查表口径：`exact_first` = 先精确 id 再剥前缀（生成池，IR-A2-01），
+/// 否则只按剥前缀后的 id 查（其余各表）。
+struct KeyedTable {
+    name: String,
+    exact_first: bool,
+    keys: BTreeSet<String>,
+}
+
+/// 查 `variant` 时会不会落到 `key` 这一条上。
+fn lookup_hits(table: &KeyedTable, variant: &str, key: &str) -> bool {
+    let base = hm_core::card_id::strip_set_prefix(variant);
+    if table.exact_first && table.keys.contains(variant) {
+        return variant == key;
+    }
+    base == key
+}
+
+/// 护栏 (a)：任一表 id X 若快照里 X 与 `CORE_X` / `VAN_X` 英文名不同（不是同一张卡），
+/// 那张不同名的变体就不得经剥前缀命中 X 的规则——必须以精确 id 另行登记（且该表先精确后剥前缀）。
+fn prefix_collisions(
+    tables: &[KeyedTable],
+    names: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in tables {
+        for key in &t.keys {
+            let Some(key_name) = names.get(key) else {
+                continue;
+            };
+            let base = hm_core::card_id::strip_set_prefix(key);
+            for variant in [
+                base.to_owned(),
+                format!("CORE_{base}"),
+                format!("VAN_{base}"),
+            ] {
+                if variant == *key {
+                    continue;
+                }
+                let Some(variant_name) = names.get(&variant) else {
+                    continue;
+                };
+                if norm_card_name(variant_name) == norm_card_name(key_name) {
+                    continue;
+                }
+                if lookup_hits(t, &variant, key) {
+                    out.push(format!(
+                        "{}:{key}（{key_name}）会被 {variant}（{variant_name}）按剥前缀命中——不是同一张卡，须按精确 id 分开登记",
+                        t.name
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 仓库全部规则表按查表口径分组：生成池两段合并成一张（运行期查的是合并表）。
+fn keyed_tables(set: &RuleSet) -> Vec<KeyedTable> {
+    let mut out = vec![KeyedTable {
+        name: "GENPOOL（generated ∪ manual）".to_owned(),
+        exact_first: true,
+        keys: set.gen_pool().rules().keys().cloned().collect(),
+    }];
+    for (_, t) in set.rule_tables_by_file() {
+        if t.name == "GENERATED_GENPOOL" || t.name == "MANUAL_GENPOOL" {
+            continue;
+        }
+        out.push(KeyedTable {
+            name: t.name.clone(),
+            exact_first: false,
+            keys: t.ids.iter().cloned().collect(),
+        });
+    }
+    out
+}
+
+#[test]
+fn rule_ids_do_not_absorb_differently_named_prefix_variants() {
+    let names = snapshot_en_names();
+    let set = rules();
+    let tables = keyed_tables(&set);
+    assert!(tables.len() > 50, "规则表只有 {} 张？", tables.len());
+    let problems = prefix_collisions(&tables, &names);
+    assert!(
+        problems.is_empty(),
+        "剥前缀撞表（IR-A2-01 护栏 a）：\n{}",
+        problems.join("\n")
+    );
+}
+
+/// 独立核心卡已由共享 id 归一入口保护；护栏仍须拒绝尚未登记的异名别名碰撞。
+/// 复刻标注造成的名字差（`[CORE 2024] Cheat Death`）不报。
+#[test]
+fn prefix_collision_guard_preserves_independent_cards_and_rejects_unknown_aliases() {
+    let names: std::collections::HashMap<String, String> = [
+        ("EDR_001", "Hopeful Dryad"),
+        ("CORE_EDR_001", "Babbling Bookcase"),
+        ("TEST_001", "Original Card"),
+        ("CORE_TEST_001", "Independent Card"),
+        ("LOOT_204", "Cheat Death"),
+        ("CORE_LOOT_204", "[CORE 2024] Cheat Death"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_owned(), b.to_owned()))
+    .collect();
+    let table = |keys: &[&str], exact_first: bool| KeyedTable {
+        name: "T".to_owned(),
+        exact_first,
+        keys: keys.iter().map(|k| (*k).to_owned()).collect(),
+    };
+    // 独立核心卡不再剥前缀，无论表是否先查精确 id，都不会命中树妖。
+    for exact_first in [true, false] {
+        assert!(prefix_collisions(&[table(&["EDR_001"], exact_first)], &names).is_empty());
+        assert!(
+            prefix_collisions(&[table(&["EDR_001", "CORE_EDR_001"], exact_first)], &names)
+                .is_empty()
+        );
+    }
+    // 未登记的异名变体仍会剥前缀；缺少精确条目必须报红。
+    assert_eq!(
+        prefix_collisions(&[table(&["TEST_001"], true)], &names).len(),
+        1
+    );
+    // 修后：两条各按精确 id 登记
+    assert!(prefix_collisions(&[table(&["TEST_001", "CORE_TEST_001"], true)], &names).is_empty());
+    // 只剥前缀的表里，两条同登也救不回来（CORE_ 那条永远查不到）
+    assert_eq!(
+        prefix_collisions(&[table(&["TEST_001", "CORE_TEST_001"], false)], &names).len(),
+        1
+    );
+    // 复刻标注不算改名
+    assert!(prefix_collisions(&[table(&["LOOT_204"], false)], &names).is_empty());
+}
+
+/// 收藏源部分在 Wild、给定职业下实算的卡 id；对局内来源（牌库 / 墓地 / 已打出 …）返回 `None`。
+/// `any` 子池与运行期同口径（`merged_for_any_branch`），`ids` 固定集走精确 id。
+fn collectible_pool_ids(
+    db: &hm_data::cards::CardsDb,
+    filter: &GenPoolFilter,
+    klass: &str,
+) -> Option<Vec<String>> {
+    use hm_core::rules::gen_pool::GenPoolSource;
+    use hm_core::CardsDb as _;
+    if filter.branches.as_deref().is_some_and(|b| !b.is_empty()) {
+        return None;
+    }
+    if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
+        let mut out = Vec::new();
+        let mut resolvable = false;
+        for sub in any {
+            if let Some(part) = collectible_pool_ids(db, &filter.merged_for_any_branch(sub), klass)
+            {
+                resolvable = true;
+                out.extend(part);
+            }
+        }
+        return resolvable.then_some(out);
+    }
+    if filter.source.unwrap_or(GenPoolSource::Collectible) != GenPoolSource::Collectible {
+        return None;
+    }
+    if let Some(ids) = filter.ids.as_deref().filter(|i| !i.is_empty()) {
+        return Some(
+            ids.iter()
+                .filter(|id| db.get(id).is_some())
+                .cloned()
+                .collect(),
+        );
+    }
+    Some(
+        db.collectible_pool(
+            &filter.without_source(),
+            hm_core::cards_db::CardPoolFormat::Wild,
+            Some(klass),
+        )
+        .into_iter()
+        .map(|c| c.id)
+        .collect(),
+    )
+}
+
+/// 「该卡本职业」：多职业卡取 `classes`，单职业卡取 `cardClass`；中立（或查不到职业）取全部职业，
+/// 任一职业下非空即可。
+fn own_classes(db: &hm_data::cards::CardsDb, card_id: &str) -> Vec<String> {
+    let card = db.get(card_id).or_else(|| db.get_by_alias(card_id));
+    let multi: Vec<String> = card
+        .and_then(|c| c.classes.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|k| CLASSES.contains(&k.as_str()))
+        .collect();
+    if !multi.is_empty() {
+        return multi;
+    }
+    match card.and_then(|c| c.card_class.clone()) {
+        Some(k) if CLASSES.contains(&k.as_str()) => vec![k],
+        _ => CLASSES.iter().map(|k| (*k).to_owned()).collect(),
+    }
+}
+
+/// 护栏 (c) 的判定：返回「收藏源、本职业下实算为空」的规则（分支逐支判），与参与判定的份数。
+fn empty_collectible_rules<'a>(
+    db: &hm_data::cards::CardsDb,
+    rules: impl IntoIterator<Item = (&'a String, &'a GenPoolFilter)>,
+) -> (usize, Vec<String>) {
+    let mut checked = 0usize;
+    let mut empty = Vec::new();
+    for (id, filter) in rules {
+        let parts: Vec<(Option<&str>, &GenPoolFilter)> = match filter.branches.as_deref() {
+            Some(b) if !b.is_empty() => b
+                .iter()
+                .map(|b| (Some(b.label.as_str()), &b.filter))
+                .collect(),
+            _ => vec![(None, filter)],
+        };
+        let classes = own_classes(db, id);
+        for (label, part) in parts {
+            let pools: Vec<Option<Vec<String>>> = classes
+                .iter()
+                .map(|k| collectible_pool_ids(db, part, k))
+                .collect();
+            if pools.iter().all(Option::is_none) {
+                continue;
+            }
+            checked += 1;
+            if !pools.iter().flatten().any(|p| !p.is_empty()) {
+                empty.push(match label {
+                    Some(l) => format!("{id}[{l}]"),
+                    None => id.clone(),
+                });
+            }
+        }
+    }
+    (checked, empty)
+}
+
+/// 护栏 (c)：每条收藏源生成池规则在生产 enUS 快照、该卡本职业下实算池非空（Wild）。
+/// 自相矛盾 / 写错字段的过滤器（如修前的 `TLC_479`）弹层只会说「没有符合条件的可收藏牌」。
+#[test]
+fn collectible_gen_pool_rules_are_non_empty_on_the_snapshot() {
+    let db = production_db();
+    let set = rules();
+    let (checked, empty) = empty_collectible_rules(&db, set.gen_pool().rules());
+    // 2026-09-24 仓库表：395 条（分支逐支计）
+    assert!(
+        checked >= 300,
+        "收藏源规则只判到 {checked} 条，扫描面塌了？"
+    );
+    assert!(
+        empty.is_empty(),
+        "收藏源生成池在快照上实算为空（IR-A2-01 护栏 c）：{empty:?}"
+    );
+}
+
+/// 反证：护栏 (c) 对修前 `TLC_479` 的过滤器（`type:SPELL + race:BEAST + spellSchool:FEL`）报红。
+#[test]
+fn empty_pool_guard_rejects_the_pre_fix_tlc_479_filter() {
+    let db = production_db();
+    let bad: GenPoolFilter = serde_json::from_value(serde_json::json!({
+        "anyClass": true, "spellSchool": "FEL", "race": "BEAST", "type": "SPELL", "excludeSelf": false
+    }))
+    .expect("过滤器应可反序列化");
+    let id = "TLC_479".to_owned();
+    let (checked, empty) = empty_collectible_rules(&db, [(&id, &bad)]);
+    assert_eq!((checked, empty), (1, vec!["TLC_479".to_owned()]));
+}

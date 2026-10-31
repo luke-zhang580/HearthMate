@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-match-replay"
+description = "Enables the export_match_replay command without any pre-configured scope."
+commands.allow = ["export_match_replay"]
+
+[[permission]]
+identifier = "deny-export-match-replay"
+description = "Denies the export_match_replay command without any pre-configured scope."
+commands.deny = ["export_match_replay"]

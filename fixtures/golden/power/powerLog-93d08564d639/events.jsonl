@@ -1,0 +1,7 @@
+{"logTime":"10:00:00.0000000","type":"gameStart"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"currentPlayerId":0,"turn":1,"type":"turn"}
+{"currentPlayerId":1,"turn":1,"type":"turn"}
+{"currentPlayerId":1,"turn":2,"type":"turn"}
+{"currentPlayerId":2,"turn":2,"type":"turn"}

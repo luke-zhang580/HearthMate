@@ -1,0 +1,14 @@
+{
+  "$comment": "首次当前候选的 Windows x64 正式安装包实测，包含行表级 PDB。每种格式上限取实测加 20% 与既有 40 MiB 总闸的较小值。构建和身份收据保存在 target/project-review-20261025/package-42f0b716/receipt.json；出包成功不表示已完成安装验收。",
+  "installers": {
+    "msi": 25915392,
+    "nsis": 18674737
+  },
+  "headroom": 0.2,
+  "measuredAt": "2026-10-26 Windows x64 / Rust 1.98.1-MSVC / tauri-cli 2.11.5",
+  "sourceCommit": "42f0b71630927c758e04d879b1fa671a3710de53",
+  "sha256": {
+    "msi": "b05e7de72b38c746a17cfeafcfb736eebffa6f4d8ab98d4e7f8cf246a31b0956",
+    "nsis": "ab42df3a58aa8bf573dac377e02bed4224aa675c3a190fc1578a35bd7b457adb"
+  }
+}

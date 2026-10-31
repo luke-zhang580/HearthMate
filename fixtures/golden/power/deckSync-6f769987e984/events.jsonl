@@ -1,0 +1,5 @@
+{"logTime":"10:00:00.0000000","synthesized":true,"type":"gameStart"}
+{"currentPlayerId":0,"turn":7,"type":"turn"}
+{"name":"Me#123","playerId":1,"type":"playerName"}
+{"name":"Me#123","playerId":1,"type":"localPlayer"}
+{"name":"Rival#456","playerId":2,"type":"playerName"}

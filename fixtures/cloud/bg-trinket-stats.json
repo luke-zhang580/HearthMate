@@ -1,0 +1,308 @@
+{
+  "_source": "Firestone 公开统计 https://static.zerotoheroes.com/api/bgs/trinket-stats/last-patch/overview-from-hourly.gz.json（2026-09-23 抓取，原样摘 5 条；数据归 Firestone / Zero-to-Heroes 所有，未获授权、仅供个人使用与解析单测，D-11）",
+  "lastUpdateDate": "2026-09-23T00:10:27.047Z",
+  "dataPoints": 2916751,
+  "timePeriod": "last-patch",
+  "trinketStats": [
+    {
+      "trinketCardId": "BG36_MagicItem_400",
+      "dataPoints": 6841,
+      "pickRate": 0.43617699566437135,
+      "averagePlacement": 3.6540564751336104,
+      "averagePlacementAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 6841,
+          "placement": 3.6540564751336104
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 3941,
+          "placement": 3.810632656250762
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 2160,
+          "placement": 3.8229908898967238
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 938,
+          "placement": 3.856539219346706
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 121,
+          "placement": 3.015201465201465
+        }
+      ],
+      "pickRateAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 6841,
+          "pickRate": 0.43617699566437135
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 3941,
+          "pickRate": 0.5012081902581712
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 2160,
+          "pickRate": 0.5482233502538071
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 938,
+          "pickRate": 0.6075129533678757
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 121,
+          "pickRate": 0.7707006369426752
+        }
+      ]
+    },
+    {
+      "trinketCardId": "BG30_MagicItem_426",
+      "dataPoints": 37860,
+      "pickRate": 0.3361240089846143,
+      "averagePlacement": 3.769628670857589,
+      "averagePlacementAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 37860,
+          "placement": 3.769628670857589
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 16894,
+          "placement": 3.93590493565404
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 8044,
+          "placement": 4.014998570560497
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 3045,
+          "placement": 3.9989818740836864
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 280,
+          "placement": 3.4482087227414335
+        }
+      ],
+      "pickRateAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 37860,
+          "pickRate": 0.3361240089846143
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 16894,
+          "pickRate": 0.3010066815144766
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 8044,
+          "pickRate": 0.29003064719668287
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 3045,
+          "pickRate": 0.27686852154937264
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 280,
+          "pickRate": 0.39325842696629215
+        }
+      ]
+    },
+    {
+      "trinketCardId": "BG30_MagicItem_416",
+      "dataPoints": 17482,
+      "pickRate": 0.20983268118203424,
+      "averagePlacement": 4.140223208875336,
+      "averagePlacementAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 17482,
+          "placement": 4.140223208875336
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 10723,
+          "placement": 4.252045738007132
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 5773,
+          "placement": 4.276727324558301
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 2472,
+          "placement": 4.265009101164281
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 260,
+          "placement": 3.3922558922558927
+        }
+      ],
+      "pickRateAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 17482,
+          "pickRate": 0.20983268118203424
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 10723,
+          "pickRate": 0.254093504893249
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 5773,
+          "pickRate": 0.2741606116730778
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 2472,
+          "pickRate": 0.2940057088487155
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 260,
+          "pickRate": 0.4896421845574388
+        }
+      ]
+    },
+    {
+      "trinketCardId": "BG30_MagicItem_422t",
+      "dataPoints": 10506,
+      "pickRate": 0.38271829805835855,
+      "averagePlacement": 3.735276192078376,
+      "averagePlacementAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 10506,
+          "placement": 3.735276192078376
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 4454,
+          "placement": 3.949629150541769
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 1840,
+          "placement": 4.121062194686044
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 558,
+          "placement": 4.067576791808875
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 29,
+          "placement": 3.793103448275862
+        }
+      ],
+      "pickRateAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 10506,
+          "pickRate": 0.38271829805835855
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 4454,
+          "pickRate": 0.31739471246347895
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 1840,
+          "pickRate": 0.27715017321885826
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 558,
+          "pickRate": 0.2796992481203007
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 29,
+          "pickRate": 0.6744186046511628
+        }
+      ]
+    },
+    {
+      "trinketCardId": "BGDUO_MagicItem_005",
+      "dataPoints": 1,
+      "pickRate": 1,
+      "averagePlacement": 1,
+      "averagePlacementAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 1,
+          "placement": 1
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 0,
+          "placement": 0
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 0,
+          "placement": 0
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 0,
+          "placement": 0
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 0,
+          "placement": 0
+        }
+      ],
+      "pickRateAtMmr": [
+        {
+          "mmr": 100,
+          "dataPoints": 1,
+          "pickRate": 1
+        },
+        {
+          "mmr": 50,
+          "dataPoints": 0,
+          "pickRate": null
+        },
+        {
+          "mmr": 25,
+          "dataPoints": 0,
+          "pickRate": null
+        },
+        {
+          "mmr": 10,
+          "dataPoints": 0,
+          "pickRate": null
+        },
+        {
+          "mmr": 1,
+          "dataPoints": 0,
+          "pickRate": null
+        }
+      ]
+    }
+  ]
+}

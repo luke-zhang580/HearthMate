@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-match-summary"
+description = "Enables the get_match_summary command without any pre-configured scope."
+commands.allow = ["get_match_summary"]
+
+[[permission]]
+identifier = "deny-get-match-summary"
+description = "Denies the get_match_summary command without any pre-configured scope."
+commands.deny = ["get_match_summary"]

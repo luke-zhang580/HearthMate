@@ -1,0 +1,2073 @@
+//! 20 条断言（逐项平移 `scripts/cascade-smoke/run.mjs` 的 `checks`）+ A10 W-ovl 的 WASM 悬浮层接线场景（[`super::wovl`]）与 W-main / W-main2 的主窗接线场景（[`super::wmain`]，JS 版都没有）：页面里执行的量取脚本逐字照抄，
+//! 判定与 detail 的键序照 JS，便于与 JS 版的 `summary.json` 逐条对拍。
+
+use crate::browser::{Tab, R};
+use crate::jobj;
+use crate::json::{js_num, js_round, to_fixed, J};
+
+use super::{OpenOpts, Smoke};
+
+/// 一条断言的结论（`{ pass, detail, expect }`）。
+pub struct Outcome {
+    pub pass: bool,
+    pub detail: J,
+    pub expect: J,
+}
+
+fn outcome(pass: bool, detail: J, expect: impl Into<J>) -> Outcome {
+    Outcome {
+        pass,
+        detail,
+        expect: expect.into(),
+    }
+}
+
+pub struct Check {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub needs_settings_schema: bool,
+    pub run: CheckFn,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum CheckFn {
+    H01,
+    H02,
+    E01,
+    E02,
+    E203,
+    E202,
+    E204,
+    E07,
+    E04,
+    E31,
+    E05,
+    E08,
+    E24,
+    E43,
+    E1232,
+    F02,
+    F03,
+    F04,
+    F05,
+    F06,
+    W01,
+    W02,
+    W03,
+    W04,
+    W05,
+    W06,
+    W07,
+    W08,
+    W09,
+    W10,
+    W11,
+    W12,
+    W13,
+    W14,
+    W15,
+    W16,
+    TspB01,
+    TspB02,
+    TspB03,
+    TspB04,
+    W17,
+    W18,
+    W19,
+    W20,
+    W21,
+    W22,
+    W23,
+    W24,
+    W25,
+    W26,
+    W27,
+    W28,
+    W29,
+    W30,
+    W31,
+    AuditA04,
+    AuditA05,
+    AuditA06,
+    RrBuilder,
+    RrSkin,
+    RrRestore,
+    AsyncCardDetails,
+    AsyncMatchPages,
+    AsyncReplayRetry,
+    TooltipUpdates,
+    ExportFocus,
+    SkinPreviewContrast,
+    OverlayCountContrast,
+    OverlayNameContrast,
+    OverlayStateContrast,
+    OverlayPanelDrag,
+    OverlayMaxHealth,
+    WU3,
+    WO6,
+}
+
+pub const CHECKS: &[Check] = &[
+    Check {
+        id: "OVERLAY-MAX-HEALTH",
+        title: "双方生命上限变化即时显示，护甲独立，未知上限不猜默认值",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayMaxHealth,
+    },
+    Check {
+        id: "OVERLAY-PANEL-DRAG",
+        title: "记牌器拖动松手后保留位置（高分辨率、非默认缩放和已保存锚点）",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayPanelDrag,
+    },
+    Check { id: "IR-H-01", title: "模态框居中（点侧栏版本号弹「关于」，dialog 不贴左上角）", needs_settings_schema: false, run: CheckFn::H01 },
+    Check { id: "IR-H-02", title: "结论条不溢出（状态页长错误原因，图标 + 文案同一行、不越出卡片）", needs_settings_schema: false, run: CheckFn::H02 },
+    Check {
+        id: "IR2-E-01",
+        title: "结论条文案可见（最小 820×600 / 出厂 1000×700 × 中英 × 健康态 / 多错误态；放不下时按钮行先折，文案最多两行）",
+        needs_settings_schema: false,
+        run: CheckFn::E01,
+    },
+    Check {
+        id: "IR2-E-02",
+        title: "竞技场职业梯队职业名不截断（出厂 1000×700 / 最小 820×600 × 中英，普通 + 地下各 11 行）",
+        needs_settings_schema: false,
+        run: CheckFn::E02,
+    },
+    Check {
+        id: "IR-E2-03",
+        title: "表头 sticky（R5-X1：战绩表 / 战棋英雄表，滚动前后表头都在页头之下且不压首行，滚动后吸在页头正下方）",
+        needs_settings_schema: false,
+        run: CheckFn::E203,
+    },
+    Check { id: "IR-E2-02", title: "条形统计数值列右对齐（战绩页「按职业」桶，胜负/胜率贴列右缘）", needs_settings_schema: false, run: CheckFn::E202 },
+    Check { id: "IR-E2-04", title: "页头无横向溢出（英文长导出路径不撑出 #content 横向滚动条）", needs_settings_schema: false, run: CheckFn::E204 },
+    Check {
+        id: "IR2-E-07",
+        title: "计数器表头「我 / 对手」各落在对应下拉列正上方（专家模式设置页，1000×700 zh / en）",
+        needs_settings_schema: true,
+        run: CheckFn::E07,
+    },
+    Check {
+        id: "IR2-E-04",
+        title: "设置页依赖未开启的行：说明段 / 行名的透明度链为 1（不再整行 .45），行名与说明同为三级字色",
+        needs_settings_schema: true,
+        run: CheckFn::E04,
+    },
+    Check {
+        id: "IR2-E-31",
+        title: "依赖行缩进：不透明度、缩放、字号三滑杆归外观组，与同组依赖行同一起点；浏览器源地址键值行与同组依赖行同一起点",
+        needs_settings_schema: true,
+        run: CheckFn::E31,
+    },
+    Check { id: "IR2-E-05", title: "取色行「恢复默认」是 ≥24×24 的图标按钮且带 tooltip（强调色 / 背景色两枚）", needs_settings_schema: true, run: CheckFn::E05 },
+    Check { id: "IR2-E-08", title: "战绩首页拉取失败：页顶错误横幅与「重试」在出厂 1000×700 首屏内，四格「—」指标收起", needs_settings_schema: false, run: CheckFn::E08 },
+    Check {
+        id: "IR2-E-24",
+        title: "战绩表（地下竞技场 / 战棋 / 天梯混排，1000×700 英文）行高一致、无横向溢出；筛选条两颗按钮同一行",
+        needs_settings_schema: false,
+        run: CheckFn::E24,
+    },
+    Check {
+        id: "IR2-E-43",
+        title: "卡组库（最小尺寸 820×600 中文）每行「使用 / ⋯」贴行右缘，长名卡组不再把按钮挤到第二行最左",
+        needs_settings_schema: false,
+        run: CheckFn::E43,
+    },
+    Check { id: "IR2-E-12/32", title: "竞技场：1000×700 英文右栏不溢出栅格 / 视口；1280×800 英文选牌卡名截断 ≤5%", needs_settings_schema: false, run: CheckFn::E1232 },
+    Check { id: "IR2-F-02", title: "对手 9 张手牌（真实金标形态）的标记胶囊互不压盖：任意两枚重叠 ≤10%", needs_settings_schema: false, run: CheckFn::F02 },
+    Check { id: "IR2-F-03", title: "奥秘候选浮窗不压我方面板（缺省落位与面板停在屏顶两种）", needs_settings_schema: false, run: CheckFn::F03 },
+    Check { id: "IR2-F-04", title: "留牌评分格不压两侧面板（16:10 / 4:3 / 1080p × 1.4）", needs_settings_schema: false, run: CheckFn::F04 },
+    Check { id: "IR2-F-05", title: "我方面板缺省落位不压结束回合按钮估算区（1366×768 / 1280×800）", needs_settings_schema: false, run: CheckFn::F05 },
+    Check { id: "IR2-F-06", title: "独立卡组窗（300×640）不放大、只在装不下且缩得下时缩小；头部 ≤64px", needs_settings_schema: false, run: CheckFn::F06 },
+    // A10 W-ovl：hm-ui 悬浮层（WASM overlay.html）的 DOM 接线，替代悬浮层源码锁的 W 类（见 [`super::wovl`]）
+    Check {
+        id: "A10-W-01",
+        title: "WASM 悬浮层留牌格：卡牌锚点与宿主一致（G23），混合统计状态下各格水平对齐",
+        needs_settings_schema: false,
+        run: CheckFn::W01,
+    },
+    Check {
+        id: "A10-W-02",
+        title: "WASM 悬浮层运行期错误：#overlay-fatal 一行 role=alert、无按钮、不画通栏横幅，8 s 后收起",
+        needs_settings_schema: false,
+        run: CheckFn::W02,
+    },
+    Check {
+        id: "A10-W-03",
+        title: "WASM 悬浮层留牌舞台 / 对手手牌标记层拖开：宿主不回显时超时弹回、回显时不弹回，拖动中只随指针",
+        needs_settings_schema: false,
+        run: CheckFn::W03,
+    },
+    // A10 W-main：hm-ui 主窗（WASM）设置页的 DOM 接线，替代 A10 清理删掉的主窗源码锁（见 [`super::wmain`]）
+    Check {
+        id: "A10-W-04",
+        title: "WASM 主窗深链露出收回（IR-A10-L1）：再点设置导航或宿主切专家时摘掉露出标记，回到普通模式仅外观组常驻",
+        needs_settings_schema: true,
+        run: CheckFn::W04,
+    },
+    Check {
+        id: "A10-W-05",
+        title: "WASM 主窗皮肤写失败（IR-A10-R1a）：退回原色后再点同一预设仍当场换肤",
+        needs_settings_schema: true,
+        run: CheckFn::W05,
+    },
+    Check {
+        id: "A10-W-06",
+        title: "WASM 主窗皮肤失败信封（IR-A10-R1b）：拒列预设 / 取图失败落宿主日志，用户取消不落",
+        needs_settings_schema: true,
+        run: CheckFn::W06,
+    },
+    // A10 W-ovl2：悬浮层（WASM overlay.html）里余下 5 条 W 类锁的场景替代（见 [`super::wovl`]，W-10 一条替两条锁）
+    Check {
+        id: "A10-W-07",
+        title: "WASM 悬浮层战棋随从池：行进可见区才挂卡图背景、滚进来补上，行卸下后观察器不留脱离文档的行（C-41）",
+        needs_settings_schema: false,
+        run: CheckFn::W07,
+    },
+    Check {
+        id: "A10-W-08",
+        title: "WASM 悬浮层墓地：区块卸下期间换局（matchKey 变），重新挂上时两侧墓地回到展开；同局卸下再挂仍折叠（#103）",
+        needs_settings_schema: false,
+        run: CheckFn::W08,
+    },
+    Check {
+        id: "A10-W-09",
+        title: "WASM 悬浮层对手副标题：只改对手面板宽（overlaySizeOpp）280 → 420 → 280，面板实宽到位、拉宽后补回 chip（同当场重画）、不溢出（#66）",
+        needs_settings_schema: false,
+        run: CheckFn::W09,
+    },
+    Check {
+        id: "A10-W-10",
+        title: "WASM 悬浮层字体就绪：fonts.ready 落定后卡组 / 对手副标题 chip 与 9 张对手手牌标记按新字宽重量一次（标记须先构成压盖，r15 ②）",
+        needs_settings_schema: false,
+        run: CheckFn::W10,
+    },
+    // R15b1-X2 W-main2：A10 删锁后主窗三处接线里 W-04 ~ 06 没覆盖到的调用点（见 [`super::wmain`]）
+    Check {
+        id: "A10-W-11",
+        title: "WASM 主窗设置页元数据拉取失败（IR-A10-L1）：在途切走不 panic；卡片挂失败提示 +「重试」，点了先收起再重拉，宿主恢复后复原",
+        needs_settings_schema: true,
+        run: CheckFn::W11,
+    },
+    Check {
+        id: "A10-W-12",
+        title: "WASM 主窗外观写失败的其余调用点（IR-A10-R1a）：色点（actions.rs）/「全部重置外观」（advanced.rs）预览后退回原色，再点仍当场换肤",
+        needs_settings_schema: true,
+        run: CheckFn::W12,
+    },
+    Check {
+        id: "A10-W-13",
+        title: "WASM 主窗皮肤失败信封的其余调用点（IR-A10-R1b）：删除预设 / 导入 / 导出 / 移除底图被拒落宿主日志，导入导出取消不落",
+        needs_settings_schema: true,
+        run: CheckFn::W13,
+    },
+    // W-09 补强（ACCEPTANCE-LOG-r15b1 §5 / NEW-GW-02）：卡组副标题拉宽、窗口缩放、面板显隐三路（见 [`super::wovl`]）
+    Check {
+        id: "A10-W-14",
+        title: "WASM 悬浮层卡组副标题：只改卡组面板宽（overlaySizeDeck）280 → 420 → 280，拉宽后补回 chip、改回窄后再删（NEW-GW-02）",
+        needs_settings_schema: false,
+        run: CheckFn::W14,
+    },
+    Check {
+        id: "A10-W-15",
+        title: "WASM 悬浮层窗口缩放：1920×1080 → 1280×720 → 1920×1080，卡组 / 对手副标题每步不溢出、chip 数同当场重画（#66 viewport 一路）",
+        needs_settings_schema: false,
+        run: CheckFn::W15,
+    },
+    Check {
+        id: "A10-W-16",
+        title: "WASM 悬浮层面板显隐：隐藏期间两面板 280 → 420，重新显示后副标题按新宽补回 chip、同当场重画（#66 visible 一路）",
+        needs_settings_schema: false,
+        run: CheckFn::W16,
+    },
+    // r15 删 TS 前补锁（tsport-b）：TS 用例删掉后仍出货的 boot.js 与主窗样式 UI10 兜底（见 [`super::tsport_b`]）
+    Check {
+        id: "TSPORT-B-01",
+        title: "hm-ui boot.js 首屏预写皮肤（R13-X2）：主窗包在 import 胶水 JS 之前按缓存预写 <html>（白名单 / ≤200 字 / meta）；关闭 / 损坏 / 存储不可用 / 悬浮层包静默跳过，都照常 init",
+        needs_settings_schema: false,
+        run: CheckFn::TspB01,
+    },
+    Check {
+        id: "TSPORT-B-02",
+        title: "hm-ui boot.js wasm 起不来（P2-2）：落 renderer_log、写双语致命横幅（复用隐藏的静态横幅、不覆盖 wasm 已挂出的）；「打开日志目录」只在主窗包 + 有宿主时加",
+        needs_settings_schema: false,
+        run: CheckFn::TspB02,
+    },
+    Check {
+        id: "TSPORT-B-03",
+        title: "hm-ui boot.js 致命横幅「打开日志目录」失败给日志路径、「导出诊断」成功给目录 / 失败说一句 / 取消不提示（外部审阅 U7）",
+        needs_settings_schema: false,
+        run: CheckFn::TspB03,
+    },
+    Check {
+        id: "TSPORT-B-04",
+        title: "主窗样式 UI10 中文最小字号：无 lang / 英文照原 11px，中文兜底到 12px，竞技场收窄档选牌胜率数字仍为 0",
+        needs_settings_schema: false,
+        run: CheckFn::TspB04,
+    },
+    // ovl-pre-1 四项（r15a A 组，悬浮层切默认 WASM 前）补真 DOM 场景（见 [`super::wovl`] 的子模块 ovlpre1）
+    Check {
+        id: "A10-W-17",
+        title: "WASM 悬浮层 html[lang] 跟帧（ovl-pre-1 ①）：中文首帧不重写；推 en-US 帧后 lang / --hm-font / 文案随帧换，同值与空串不写，切回复原",
+        needs_settings_schema: false,
+        run: CheckFn::W17,
+    },
+    Check {
+        id: "A10-W-18",
+        title: "WASM 悬浮层样式换代（ovl-pre-1 ②）：开 / 关强制配色、换语言后对手手牌标记胶囊重排不压盖，卡组 / 对手副标题重删不溢出",
+        needs_settings_schema: false,
+        run: CheckFn::W18,
+    },
+    Check {
+        id: "A10-W-19",
+        title: "WASM 悬浮层战棋副标题补量（ovl-pre-1 ③）：样式表落定 / 开强制配色换代后清掉旧摘除数，chip 数同当场重画",
+        needs_settings_schema: false,
+        run: CheckFn::W19,
+    },
+    Check {
+        id: "A10-W-20",
+        title: "WASM 悬浮层 tip 跟随锚点（ovl-pre-1 ④）：悬停手牌第 3 行，打出第 1 张后 tip 按新矩形落位；行被摘 / 面板关掉后 tip 收起",
+        needs_settings_schema: false,
+        run: CheckFn::W20,
+    },
+    // hb-lock-l5：TS 悬浮层删除前补的真 DOM 覆盖（G26 锁定角标、L5 切语言、O21 折叠、O12 工具弹层，见 [`super::wovl_lock`]）
+    Check {
+        id: "A10-W-21",
+        title: "WASM 悬浮层锁定角标（G26 DOM 半边）：锁定后卡组 / 对手各露一枚 button.lock-badge、说明随语言、html[data-locked]、工具条隐藏；点角标解锁，解锁后复原",
+        needs_settings_schema: false,
+        run: CheckFn::W21,
+    },
+    Check {
+        id: "A10-W-22",
+        title: "WASM 悬浮层对手面板切语言（L5）：zh → en 后手牌 / 已使用行不丢、行文案换英文且同当场重建，切回中文复原",
+        needs_settings_schema: false,
+        run: CheckFn::W22,
+    },
+    Check {
+        id: "A10-W-23",
+        title: "WASM 悬浮层区块折叠（O21）：对手墓地 / 卡组墓地区头键盘折叠 → 行卸下、正文变矮、焦点留在区头；展开复原行数与尺寸",
+        needs_settings_schema: false,
+        run: CheckFn::W23,
+    },
+    Check {
+        id: "A10-W-24",
+        title: "WASM 悬浮层工具弹层（O12 / IR-F-06）：至多一个弹层、再点收起、点面板外收起、图例开关、锁定那一刻收起弹层与图例、锁定按钮点两次才锁",
+        needs_settings_schema: false,
+        run: CheckFn::W24,
+    },
+    // hb-hit-panic：命中矩形上报与 panic 自动恢复（真机清单 O01 / O02 / O04 / O25 / O30 / O32 的浏览器半段，见 [`super::wovl_hit`]）
+    Check {
+        id: "A10-W-25",
+        title: "WASM 悬浮层命中矩形：首帧即发；面板关 / 开、拖动中、松手、锁定 / 解锁后宿主收到的矩形 = DOM，锁定态拖柄不上报，同内容不重发",
+        needs_settings_schema: false,
+        run: CheckFn::W25,
+    },
+    Check {
+        id: "A10-W-26",
+        title: "WASM 悬浮层命中矩形被宿主拒绝：同内容按 50 / 200 / 800 ms 退避补排、用尽后不再发；内容变了照常发，成功后补排从头再来",
+        needs_settings_schema: false,
+        run: CheckFn::W26,
+    },
+    Check {
+        id: "A10-W-27",
+        title: "WASM 悬浮层 panic 自动恢复：藏内容 + 空矩形穿透 + 致命行倒数 1 / 5 秒，按退避自动重载、重载账递增，重载后恢复",
+        needs_settings_schema: false,
+        run: CheckFn::W27,
+    },
+    Check {
+        id: "A10-W-28",
+        title: "WASM 悬浮层 panic 退避用尽：第 3 次倒数 30 秒，第 4 次停在「已停止自动恢复」、不再重载、致命行常驻",
+        needs_settings_schema: false,
+        run: CheckFn::W28,
+    },
+    Check {
+        id: "A10-W-29",
+        title: "WASM 悬浮层提示（P-G27）：卡名仅截断时显示，双方底部徽章只显示一份提示，悬停摘 title 移开装回",
+        needs_settings_schema: false,
+        run: CheckFn::W29,
+    },
+    Check {
+        id: "A10-W-30",
+        title: "WASM 悬浮层锁定翻转收起浮层（P-G25）：图例 / 工具弹层 / 钉住大图 / 自绘 tip 逢锁定帧收起，锁定热键当场收大图与 tip，未翻转的帧不收",
+        needs_settings_schema: false,
+        run: CheckFn::W30,
+    },
+    // r15d d-twitch：出货包没有 Twitch 应用 ID 时设置页不露「连接 Twitch」（见 [`super::wmain`]）
+    Check {
+        id: "A10-W-31",
+        title: "WASM 主窗「连接 Twitch」按宿主应用 ID 显隐（r15d d-twitch）：twitch-auth 回包标未配置时整块不在、手工令牌行照旧；标已配置时块在、排在手工令牌行之前",
+        needs_settings_schema: true,
+        run: CheckFn::W31,
+    },
+    // 审阅 2026-10-11 A04 ~ A06：异步乱序回归，断言正确行为（产品修复合入前红，见 [`super::wmain`]）
+    Check {
+        id: "AUDIT-A04",
+        title: "WASM 主窗笔记乱序保存（审阅 A04）：A 在途时 B 只排队，A 存失败后 B 续发成功，不回滚 B、不亮失败提示，收起再展开仍是 B",
+        needs_settings_schema: false,
+        run: CheckFn::AuditA04,
+    },
+    Check {
+        id: "AUDIT-A05",
+        title: "WASM 卡组库统计错过修订（审阅 A05）：修订 42 的统计在途时推修订 43，旧回包落定后补取 43 并显示其统计",
+        needs_settings_schema: false,
+        run: CheckFn::AuditA05,
+    },
+    Check {
+        id: "AUDIT-A06",
+        title: "WASM 主窗回放快速开关（审阅 A06）：关闭再打开后旧请求的失败回包不覆盖新请求的战报",
+        needs_settings_schema: false,
+        run: CheckFn::AuditA06,
+    },
+    // wp17 真机疑点实测定论（编排者 2026-10-13）：W-U3 见 [`super::wmain`]，W-O6 见本文件 `w_o6`
+    Check {
+        id: "W-U3",
+        title: "WASM 主窗「另存为预设」取名框（wp17 真机疑点）：真鼠标开框、CDP 按 Esc 关框后焦点回触发按钮；写 80 个 N 真点确认，交给宿主的名字截到 64、不落错误 toast",
+        needs_settings_schema: true,
+        run: CheckFn::WU3,
+    },
+    Check {
+        id: "W-O6",
+        title: "WASM 独立卡组窗 / 对手窗皮肤面一致（wp17 真机疑点，象牙 + 深色基底）：两扇窗 html[data-tile-tone] 都是 light、--hm-surface-rgb 相同、面板根节点计算背景色相同",
+        needs_settings_schema: true,
+        run: CheckFn::WO6,
+    },
+    Check {
+        id: "RR-BUILDER",
+        title: "组卡快照、乱序载入、无损备牌与只读格式",
+        needs_settings_schema: false,
+        run: CheckFn::RrBuilder,
+    },
+    Check {
+        id: "RR-SKIN",
+        title: "外观旧失败不撤新预览，当前失败仍回滚",
+        needs_settings_schema: true,
+        run: CheckFn::RrSkin,
+    },
+    Check {
+        id: "RR-RESTORE",
+        title: "恢复预览覆盖范围、坏行提示、取消与确认单飞",
+        needs_settings_schema: true,
+        run: CheckFn::RrRestore,
+    },
+    Check {
+        id: "R25-CARD-DETAILS",
+        title: "卡牌详情逆序、卡库语言换代与关闭重开（主窗及悬浮层）",
+        needs_settings_schema: false,
+        run: CheckFn::AsyncCardDetails,
+    },
+    Check {
+        id: "R25-MATCH-PAGES",
+        title: "战绩分页在途期间新增、清除与切排序（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::AsyncMatchPages,
+    },
+    Check {
+        id: "R25-REPLAY-RETRY",
+        title: "回放 busy 原地重试、关闭与卡库换代（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::AsyncReplayRetry,
+    },
+    Check {
+        id: "R25-TOOLTIP-UPDATES",
+        title: "悬停与聚焦期间切语言、更新和清空提示（主窗及悬浮层）",
+        needs_settings_schema: false,
+        run: CheckFn::TooltipUpdates,
+    },
+    Check {
+        id: "R25-EXPORT-FOCUS",
+        title: "CSV、回放、分享图保存结束后的焦点与异步卸载（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::ExportFocus,
+    },
+    Check {
+        id: "R25-SKIN-CONTRAST",
+        title: "皮肤预览卡名、数量和费用在跨明暗底色与透明度下可读（中英文）",
+        needs_settings_schema: true,
+        run: CheckFn::SkinPreviewContrast,
+    },
+    Check {
+        id: "R25-OVERLAY-COUNT-CONTRAST",
+        title: "覆盖窗单张与多张数量在卡图、跨明暗底色和透明度下可读（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayCountContrast,
+    },
+    Check {
+        id: "R25-OVERLAY-NAME-CONTRAST",
+        title: "覆盖窗普通、已知、未知和耗尽卡名与独立行色的配对（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayNameContrast,
+    },
+    Check {
+        id: "R25-OVERLAY-STATE-CONTRAST",
+        title: "覆盖窗排除、不可打出、已见与关联卡名的底片和状态语义（中英文）",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayStateContrast,
+    },
+];
+
+impl Smoke {
+    pub async fn run_check(&self, which: CheckFn) -> R<Outcome> {
+        match which {
+            CheckFn::H01 => self.h01().await,
+            CheckFn::H02 => self.h02().await,
+            CheckFn::E01 => self.e01().await,
+            CheckFn::E02 => self.e02().await,
+            CheckFn::E203 => self.e203().await,
+            CheckFn::E202 => self.e202().await,
+            CheckFn::E204 => self.e204().await,
+            CheckFn::E07 => self.e07().await,
+            CheckFn::E04 => self.e04().await,
+            CheckFn::E31 => self.e31().await,
+            CheckFn::E05 => self.e05().await,
+            CheckFn::E08 => self.e08().await,
+            CheckFn::E24 => self.e24().await,
+            CheckFn::E43 => self.e43().await,
+            CheckFn::E1232 => self.e1232().await,
+            CheckFn::F02 => self.f02().await,
+            CheckFn::F03 => self.f03().await,
+            CheckFn::F04 => self.f04().await,
+            CheckFn::F05 => self.f05().await,
+            CheckFn::F06 => self.f06().await,
+            CheckFn::W01 => self.w01().await,
+            CheckFn::W02 => self.w02().await,
+            CheckFn::W03 => self.w03().await,
+            CheckFn::W04 => self.w04().await,
+            CheckFn::W05 => self.w05().await,
+            CheckFn::W06 => self.w06().await,
+            CheckFn::W07 => self.w07().await,
+            CheckFn::W08 => self.w08().await,
+            CheckFn::W09 => self.w09().await,
+            CheckFn::W10 => self.w10().await,
+            CheckFn::W11 => self.w11().await,
+            CheckFn::W12 => self.w12().await,
+            CheckFn::W13 => self.w13().await,
+            CheckFn::W14 => self.w14().await,
+            CheckFn::W15 => self.w15().await,
+            CheckFn::W16 => self.w16().await,
+            CheckFn::TspB01
+            | CheckFn::TspB02
+            | CheckFn::TspB03
+            | CheckFn::TspB04
+            | CheckFn::W17
+            | CheckFn::W18
+            | CheckFn::W19
+            | CheckFn::W20
+            | CheckFn::W21
+            | CheckFn::W22
+            | CheckFn::W23
+            | CheckFn::W24
+            | CheckFn::W25
+            | CheckFn::W26
+            | CheckFn::W27
+            | CheckFn::W28
+            | CheckFn::W29
+            | CheckFn::W30
+            | CheckFn::W31
+            | CheckFn::AuditA04
+            | CheckFn::AuditA05
+            | CheckFn::AuditA06
+            | CheckFn::RrBuilder
+            | CheckFn::RrSkin
+            | CheckFn::RrRestore
+            | CheckFn::AsyncCardDetails
+            | CheckFn::AsyncMatchPages
+            | CheckFn::AsyncReplayRetry
+            | CheckFn::TooltipUpdates
+            | CheckFn::ExportFocus
+            | CheckFn::WU3
+            | CheckFn::WO6
+            | CheckFn::SkinPreviewContrast
+            | CheckFn::OverlayCountContrast
+            | CheckFn::OverlayNameContrast
+            | CheckFn::OverlayPanelDrag
+            | CheckFn::OverlayMaxHealth
+            | CheckFn::OverlayStateContrast => self.run_late_check(which).await,
+        }
+    }
+
+    /// r15 删 TS 前补锁（tsport-b）与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 30）及其后的主窗场景（A10-W-31）：从 [`Self::run_check`] 拆出来，
+    /// 压住单个 match 的认知复杂度（clippy cognitive_complexity 上限 40）。
+    async fn run_late_check(&self, which: CheckFn) -> R<Outcome> {
+        match which {
+            CheckFn::TspB01 => self.tsp_b01().await,
+            CheckFn::TspB02 => self.tsp_b02().await,
+            CheckFn::TspB03 => self.tsp_b03().await,
+            CheckFn::TspB04 => self.tsp_b04().await,
+            CheckFn::W17 => self.w17().await,
+            CheckFn::W18 => self.w18().await,
+            CheckFn::W19 => self.w19().await,
+            CheckFn::W20 => self.w20().await,
+            CheckFn::W21 => self.w21().await,
+            CheckFn::W22 => self.w22().await,
+            CheckFn::W23 => self.w23().await,
+            CheckFn::W24 => self.w24().await,
+            CheckFn::W25 => self.w25().await,
+            CheckFn::W26 => self.w26().await,
+            CheckFn::W27 => self.w27().await,
+            CheckFn::W28 => self.w28().await,
+            CheckFn::W29 => self.w29().await,
+            CheckFn::W30 => self.w30().await,
+            CheckFn::W31 => self.w31().await,
+            CheckFn::AuditA04 => self.audit_a04().await,
+            CheckFn::AuditA05 => self.audit_a05().await,
+            CheckFn::AuditA06 => self.audit_a06().await,
+            CheckFn::RrBuilder => self.rr_builder().await,
+            CheckFn::RrSkin => self.rr_skin().await,
+            CheckFn::RrRestore => self.rr_restore().await,
+            CheckFn::AsyncCardDetails => self.async_card_details().await,
+            CheckFn::AsyncMatchPages => self.async_match_pages().await,
+            CheckFn::AsyncReplayRetry => self.async_replay_retry().await,
+            CheckFn::TooltipUpdates => self.tooltip_updates().await,
+            CheckFn::ExportFocus => self.export_focus().await,
+            CheckFn::SkinPreviewContrast => self.skin_preview_contrast().await,
+            CheckFn::OverlayCountContrast => self.overlay_count_contrast().await,
+            CheckFn::OverlayNameContrast => self.overlay_name_contrast().await,
+            CheckFn::OverlayStateContrast => self.overlay_state_contrast().await,
+            CheckFn::OverlayPanelDrag => self.overlay_panel_drag().await,
+            CheckFn::OverlayMaxHealth => self.overlay_max_health().await,
+            CheckFn::WU3 => self.w_u3().await,
+            CheckFn::WO6 => self.w_o6().await,
+            other => Err(format!(
+                "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
+            )),
+        }
+    }
+
+    async fn goto_tab(tab: &Tab, name: &str) -> R<()> {
+        tab.click(&format!(".nav-btn[data-tab=\"{name}\"]"), true)
+            .await?;
+        tab.settle(400).await
+    }
+
+    /* ───────── IR-H-01 ───────── */
+    async fn h01(&self) -> R<Outcome> {
+        self.with_page("modal", OpenOpts::main(1280, 800, "zh-CN"), async |tab: &Tab| {
+            tab.click("#version", true).await?;
+            tab.settle(200).await?;
+            let r = tab
+                .eval(
+                    "(() => { const d = document.getElementById('hm-info'); const rect = d.getBoundingClientRect(); \
+                     return { x: rect.x, y: rect.y, w: rect.width, margin: getComputedStyle(d).margin, open: d.open }; })()",
+                )
+                .await?;
+            let expect_x = (1280.0 - r.get("w").num()) / 2.0;
+            let pass = r.get("open").truthy() && r.get("y").num() > 0.0 && (r.get("x").num() - expect_x).abs() <= 24.0;
+            Ok(outcome(pass, r, format!("open && y>0 && x≈{}", to_fixed(expect_x, 0))))
+        })
+        .await
+    }
+
+    /* ───────── IR-H-02 ───────── */
+    async fn h02(&self) -> R<Outcome> {
+        self.with_page("logconfig-error", OpenOpts::main(1000, 700, "zh-CN"), async |tab: &Tab| {
+            let r = tab
+                .eval(
+                    "(() => { const hero = document.querySelector('.status-hero').getBoundingClientRect(); \
+                     const ic = document.querySelector('.status-hero > .ic').getBoundingClientRect(); \
+                     const lead = document.getElementById('status-hero-lead').getBoundingClientRect(); \
+                     return { heroRight: hero.right, leadRight: lead.right, icTop: ic.top, leadTop: lead.top }; })()",
+                )
+                .await?;
+            let pass = r.get("leadRight").num() <= r.get("heroRight").num() + 1.0
+                && (r.get("icTop").num() - r.get("leadTop").num()).abs() <= 4.0;
+            Ok(outcome(pass, r, "leadRight<=heroRight && icTop≈leadTop（同一行）"))
+        })
+        .await
+    }
+
+    /* ───────── IR2-E-01 ───────── */
+    async fn e01(&self) -> R<Outcome> {
+        let cases: [(&str, &str, i64, i64); 8] = [
+            ("status-ok", "zh-CN", 820, 600),
+            ("status-ok", "en-US", 1000, 700),
+            ("status-ok", "zh-CN", 1000, 700),
+            ("status-ok", "en-US", 820, 600),
+            ("status-err-many", "zh-CN", 1000, 700),
+            ("status-err-many", "en-US", 1000, 700),
+            ("status-err-many", "zh-CN", 820, 600),
+            ("status-err-many", "en-US", 820, 600),
+        ];
+        let mut detail = Vec::new();
+        for (scenario, lang, w, h) in cases {
+            let m = self
+                .with_page(scenario, OpenOpts::main(w, h, lang), async |tab: &Tab| {
+                    tab.eval(READ_HERO_LEAD).await
+                })
+                .await?;
+            let (pass, reasons) = judge_hero(scenario, &m);
+            let row = jobj! {
+                "scenario" => scenario,
+                "lang" => lang,
+                "viewport" => format!("{w}x{h}"),
+                "pass" => pass,
+                "reasons" => reasons,
+            }
+            .spread(m);
+            detail.push(row);
+        }
+        let pass = detail.len() == cases.len() && detail.iter().all(|d| d.get("pass").truthy());
+        Ok(outcome(
+            pass,
+            J::Arr(detail),
+            "健康态：.lead scrollWidth<=clientWidth 且 scrollHeight<=clientHeight（文案完整）；\
+             多错误态：文案完整，或可见字符 >=60% 且复述的错误原因（前 16 字）与「n 项错误」计数都在可见区域；\
+             所有用例：可见行数 <=2、文案不越出卡片、图标与文案同一行（|icTop-leadTop|<=4）",
+        ))
+    }
+
+    /* ───────── IR2-E-02 ───────── */
+    async fn e02(&self) -> R<Outcome> {
+        let mut detail = Vec::new();
+        for lang in ["zh-CN", "en-US"] {
+            for (w, h) in [(1000, 700), (820, 600)] {
+                let r = self
+                    .with_page("arena-ladder", OpenOpts::main(w, h, lang), async |tab: &Tab| {
+                        Self::goto_tab(tab, "arena").await?;
+                        tab.wait_for(
+                            "document.querySelectorAll('#arena-class-ladder-host .arena-ladder-name').length >= 11",
+                            10_000,
+                        )
+                        .await?;
+                        tab.settle(200).await?;
+                        tab.eval(
+                            "(() => { const side = document.getElementById('arena-side'); \
+                             const host = document.getElementById('arena-class-ladder-host'); \
+                             const rows = [...host.querySelectorAll('.arena-ladder-row')].map((row) => { \
+                               const name = row.querySelector('.arena-ladder-name'); \
+                               const track = row.querySelector('.arena-ladder-track'); \
+                               return { text: name.textContent, clientWidth: name.clientWidth, scrollWidth: name.scrollWidth, \
+                                 track: track ? Math.round(track.getBoundingClientRect().width) : null }; }); \
+                             return { rows, sideRight: side ? side.getBoundingClientRect().right : null, \
+                               hostRight: host.getBoundingClientRect().right }; })()",
+                        )
+                        .await
+                    })
+                    .await?;
+                let rows = r.get("rows").items();
+                let truncated: Vec<J> = rows
+                    .iter()
+                    .filter(|x| x.get("scrollWidth").num() > x.get("clientWidth").num())
+                    .cloned()
+                    .collect();
+                let tracks: Vec<f64> = rows
+                    .iter()
+                    .map(|x| x.get("track"))
+                    .filter(|t| !t.is_null())
+                    .map(J::num)
+                    .collect();
+                let min = tracks.iter().copied().fold(f64::INFINITY, f64::min);
+                let max = tracks.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                detail.push(jobj! {
+                    "lang" => lang,
+                    "viewport" => format!("{w}x{h}"),
+                    "pass" => rows.len() >= 11 && truncated.is_empty(),
+                    "rows" => rows.len(),
+                    "truncated" => J::Arr(truncated),
+                    "trackMin" => if tracks.is_empty() { J::Null } else { J::Num(min) },
+                    "trackMax" => if tracks.is_empty() { J::Null } else { J::Num(max) },
+                    "sideRight" => r.get("sideRight"),
+                    "hostRight" => r.get("hostRight"),
+                });
+            }
+        }
+        let pass = detail.len() == 4 && detail.iter().all(|d| d.get("pass").truthy());
+        Ok(outcome(
+            pass,
+            J::Arr(detail),
+            "每个 .arena-ladder-name scrollWidth<=clientWidth（职业名不出省略号；挤不下时由细条让宽到下限），\
+             且每个用例至少量到 11 行",
+        ))
+    }
+
+    /* ───────── IR-E2-03 ───────── */
+    async fn e203(&self) -> R<Outcome> {
+        let tables = [
+            (
+                "matches-table",
+                "#matches-table",
+                "#matches-body tr.match-row",
+            ),
+            (
+                "matches-bg",
+                "#matches-bg-heroes",
+                "#matches-bg-heroes-body tr[data-card-id]",
+            ),
+        ];
+        let viewports: [((i64, i64), &[&str]); 3] = [
+            ((1000, 700), &["top", "shallow", "deep"]),
+            ((1000, 2600), &["top", "shallow", "deep"]),
+            ((820, 520), &["top"]),
+        ];
+        let mut detail = Vec::new();
+        for (scenario, table, ready) in tables {
+            for ((w, h), states) in viewports {
+                let rows = self
+                    .with_page(
+                        scenario,
+                        OpenOpts::main(w, h, "zh-CN"),
+                        async |tab: &Tab| {
+                            Self::goto_tab(tab, "matches").await?;
+                            tab.wait_for(
+                                &format!(
+                                    "!!document.querySelector({})",
+                                    J::from(ready).to_compact()
+                                ),
+                                10_000,
+                            )
+                            .await?;
+                            tab.settle(200).await?;
+                            let mut out = Vec::new();
+                            for state in states {
+                                out.push(sticky_state(tab, table, state).await?);
+                            }
+                            Ok(out)
+                        },
+                    )
+                    .await?;
+                for r in rows {
+                    detail.push(
+                        jobj! { "table" => table, "viewport" => format!("{w}x{h}") }.spread(r),
+                    );
+                }
+            }
+        }
+        let pass = !detail.is_empty() && detail.iter().all(|d| d.get("pass").truthy());
+        Ok(outcome(
+            pass,
+            J::Arr(detail),
+            "top：thTop>=页头底-1 且 thTop<首行.top 且 thBottom<=首行.top+2（R5-X1 现状 thTop 比首行低 25px）；\
+             shallow（表顶滚到页头底上方 12px）：|thTop-页头底|<=1 且 thTop<首行.top 且表头在最上层；\
+             deep（滚进表内约一半）：|thTop-页头底|<=1 且表头在最上层 且表头下方第一条完整可见行在它之下；\
+             820 宽（页头不粘顶一档）只测 top",
+        ))
+    }
+
+    /* ───────── IR-E2-02 ───────── */
+    async fn e202(&self) -> R<Outcome> {
+        self.with_page("matches-table", OpenOpts::main(1280, 900, "zh-CN"), async |tab: &Tab| {
+            Self::goto_tab(tab, "matches").await?;
+            tab.settle(300).await?;
+            let r = tab
+                .eval(
+                    "(() => { const rows = [...document.querySelectorAll('#stats-by-class .bar-row')]; \
+                     return rows.slice(0, 5).map((row) => { \
+                       const el = row.querySelector('.bar-text'); const box = el.getBoundingClientRect(); \
+                       const range = document.createRange(); range.selectNodeContents(el); \
+                       const textBox = range.getBoundingClientRect(); \
+                       const pseudo = getComputedStyle(el, '::after'); \
+                       const hasMark = pseudo.content !== 'none' && pseudo.content !== 'normal'; \
+                       const mark = hasMark ? (parseFloat(pseudo.width) || 0) + (parseFloat(getComputedStyle(el).columnGap) || 0) : 0; \
+                       return { text: el.textContent, boxRight: box.right, markWidth: mark, textRight: textBox.right, \
+                         gap: box.right - mark - textBox.right }; }); })()",
+                )
+                .await?;
+            let pass = r.len() > 0 && r.items().iter().all(|row| row.get("gap").num() <= 2.0);
+            Ok(outcome(pass, r, "每行 .bar-text 的文字右缘 == 列右缘减去 ::after 趋势标记（gap<=2px）"))
+        })
+        .await
+    }
+
+    /* ───────── IR-E2-04 ───────── */
+    async fn e204(&self) -> R<Outcome> {
+        self.with_page("matches-export", OpenOpts::main(1000, 700, "en-US"), async |tab: &Tab| {
+            Self::goto_tab(tab, "matches").await?;
+            tab.click("#btn-export-csv", true).await?;
+            tab.wait_for(
+                "(() => { const msg = document.getElementById('matches-io-msg'); \
+                 return !!msg && msg.textContent && msg.textContent.trim().length > 0; })()",
+                30_000,
+            )
+            .await?;
+            tab.settle(200).await?;
+            let r = tab
+                .eval(
+                    "(() => { const tools = document.querySelector('#tab-matches .page-tools'); \
+                     const content = document.getElementById('content'); \
+                     return { toolsScroll: tools.scrollWidth, toolsClient: tools.clientWidth, \
+                       contentScroll: content.scrollWidth, contentClient: content.clientWidth }; })()",
+                )
+                .await?;
+            let pass = r.get("contentScroll").num() <= r.get("contentClient").num() + 1.0;
+            Ok(outcome(pass, r, "contentScroll<=contentClient（#content 无横向溢出）"))
+        })
+        .await
+    }
+
+    /* ───────── IR2-E-07 ───────── */
+    async fn e07(&self) -> R<Outcome> {
+        let mut detail = Vec::new();
+        for lang in ["zh-CN", "en-US"] {
+            let r = self
+                .with_page("settings-expert", OpenOpts::main(1000, 700, lang), async |tab: &Tab| {
+                    Self::goto_tab(tab, "settings").await?;
+                    tab.eval(
+                        "(() => { const fold = document.querySelector('details.fold[data-tone=\"turn\"]'); \
+                         if (fold) fold.open = true; \
+                         document.getElementById('counter-modes')?.scrollIntoView({ block: 'start' }); })()",
+                    )
+                    .await?;
+                    tab.settle(300).await?;
+                    tab.eval(
+                        "(() => { const head = document.getElementById('counter-modes'); \
+                         const spans = head ? [...head.children].filter((c) => c.tagName === 'SPAN') : []; \
+                         const textCenter = (el) => { const range = document.createRange(); range.selectNodeContents(el); \
+                           const b = range.getBoundingClientRect(); return b.left + b.width / 2; }; \
+                         const row = [...document.querySelectorAll('.counter-tone-rows .cm-row')].find( \
+                           (r) => (r.querySelector('select')?.getBoundingClientRect().height ?? 0) > 0); \
+                         const sels = row ? [...row.querySelectorAll('select')] : []; \
+                         if (spans.length < 3 || sels.length < 2) return { missing: true }; \
+                         const box = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.right]; }; \
+                         return { mine: textCenter(spans[1]), opp: textCenter(spans[2]), mineSel: box(sels[0]), oppSel: box(sels[1]) }; })()",
+                    )
+                    .await
+                })
+                .await?;
+            let inside = |x: &J, range: &J| {
+                let x = x.num();
+                x >= range.idx(0).num() && x <= range.idx(1).num()
+            };
+            let pass = !r.get("missing").truthy()
+                && inside(r.get("mine"), r.get("mineSel"))
+                && inside(r.get("opp"), r.get("oppSel"));
+            detail.push(jobj! { "lang" => lang, "pass" => pass }.spread(r));
+        }
+        let pass = detail.iter().all(|d| d.get("pass").truthy());
+        Ok(outcome(
+            pass,
+            J::Arr(detail),
+            "表头「我」文字中心落在首行第一个下拉 [left,right] 内，「对手」落在第二个下拉内",
+        ))
+    }
+
+    /* ───────── IR2-E-04 ───────── */
+    async fn e04(&self) -> R<Outcome> {
+        self.with_page("settings-expert", OpenOpts::main(1280, 800, "zh-CN"), async |tab: &Tab| {
+            Self::goto_tab(tab, "settings").await?;
+            tab.settle(300).await?;
+            let r = tab
+                .eval(
+                    "(() => { const chain = (el) => { let o = 1; \
+                       for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement) o *= Number(getComputedStyle(cur).opacity); \
+                       return Math.round(o * 1000) / 1000; }; \
+                     const rows = [...document.querySelectorAll('.dep.off')].filter((r) => r.getBoundingClientRect().height > 0); \
+                     const normalHint = document.querySelector('.setting-row:not(.dep) .hnt'); \
+                     const text3 = normalHint ? getComputedStyle(normalHint).color : null; \
+                     return { rows: rows.length, text3, items: rows.slice(0, 12).map((row) => { \
+                       const lbl = row.querySelector('.lbl, .k'); const hnt = row.querySelector('.hnt'); \
+                       return { row: row.className, lblOpacity: lbl ? chain(lbl) : null, hntOpacity: hnt ? chain(hnt) : null, \
+                         lblColor: lbl ? getComputedStyle(lbl).color : null }; }) }; })()",
+                )
+                .await?;
+            let text3 = r.get("text3");
+            let is_one_or_null = |v: &J| v.is_null() || matches!(v, J::Num(n) if *n == 1.0);
+            let pass = r.get("rows").num() > 0.0
+                && r.get("items").items().iter().all(|it| {
+                    is_one_or_null(it.get("lblOpacity"))
+                        && is_one_or_null(it.get("hntOpacity"))
+                        && (it.get("lblColor").is_null() || it.get("lblColor") == text3)
+                });
+            Ok(outcome(
+                pass,
+                r,
+                ".dep.off 行里 .lbl / .hnt 的祖先 opacity 连乘 = 1；行名颜色 = 普通行说明段颜色（--hm-text-3）",
+            ))
+        })
+        .await
+    }
+
+    /* ───────── IR2-E-31 ───────── */
+    async fn e31(&self) -> R<Outcome> {
+        self.with_page("settings-expert", OpenOpts::main(1280, 800, "en-US"), async |tab: &Tab| {
+            Self::goto_tab(tab, "settings").await?;
+            tab.settle(300).await?;
+            let r = tab
+                .eval(
+                    "(() => { const rowOf = (id) => document.getElementById(id)?.closest('.setting-row') ?? null; \
+                     const lblLeft = (id) => rowOf(id)?.querySelector('.lbl')?.getBoundingClientRect().left ?? null; \
+                     const kv = document.querySelector('.kv.dep.dep-http .k'); \
+                     return { opacityGroup: rowOf('set-opacity')?.closest('.settings-fold')?.getAttribute('data-group') ?? null, \
+                       appearanceDepOverlay: document.querySelectorAll('.settings-fold[data-group=\"appearance\"] .setting-row.dep-overlay').length, \
+                       opacity: lblLeft('set-opacity'), sibling: lblLeft('set-scale'), \
+                       kv: kv ? kv.getBoundingClientRect().left : null, port: lblLeft('set-http-overlay-port') }; })()",
+                )
+                .await?;
+            let near = |a: &J, b: &J| !a.is_null() && !b.is_null() && (a.num() - b.num()).abs() <= 1.0;
+            let pass = r.get("opacityGroup").as_str() == Some("appearance")
+                && matches!(r.get("appearanceDepOverlay"), J::Num(n) if *n == 3.0)
+                && near(r.get("opacity"), r.get("sibling"))
+                && near(r.get("kv"), r.get("port"));
+            Ok(outcome(
+                pass,
+                r,
+                "三滑杆在外观组；外观组 .dep-overlay 行数 = 3；|不透明度.lbl.left − 缩放.lbl.left| ≤ 1；|浏览器源地址.k.left − 端口.lbl.left| ≤ 1",
+            ))
+        })
+        .await
+    }
+
+    /* ───────── IR2-E-05 ───────── */
+    async fn e05(&self) -> R<Outcome> {
+        self.with_page("settings-expert", OpenOpts::main(1000, 700, "zh-CN"), async |tab: &Tab| {
+            Self::goto_tab(tab, "settings").await?;
+            tab.settle(300).await?;
+            let r = tab
+                .eval(
+                    "['btn-skin-accent-reset', 'btn-skin-bg-color-reset'].map((id) => { \
+                     const el = document.getElementById(id); const b = el ? el.getBoundingClientRect() : null; \
+                     return { id, w: b ? b.width : 0, h: b ? b.height : 0, tip: el ? el.getAttribute('data-tip') : null, \
+                       icon: !!el?.querySelector('svg use') }; })",
+                )
+                .await?;
+            let pass = r.items().iter().all(|x| {
+                x.get("w").num() >= 24.0 && x.get("h").num() >= 24.0 && x.get("tip").truthy() && x.get("icon").truthy()
+            });
+            Ok(outcome(pass, r, "两枚复位控件 ≥24×24、有复位图标、data-tip 非空（修前 8×8 无字圆点）"))
+        })
+        .await
+    }
+
+    /* ───────── IR2-E-08 ───────── */
+    async fn e08(&self) -> R<Outcome> {
+        let mut detail = Vec::new();
+        for lang in ["zh-CN", "en-US"] {
+            let r = self
+                .with_page("matches-fail", OpenOpts::main(1000, 700, lang), async |tab: &Tab| {
+                    Self::goto_tab(tab, "matches").await?;
+                    tab.settle(600).await?;
+                    tab.eval(
+                        "(() => { const banner = document.getElementById('matches-load-error'); \
+                         const retry = document.getElementById('btn-matches-load-retry'); \
+                         const metrics = document.getElementById('matches-metrics'); \
+                         const vis = (el) => !!el && getComputedStyle(el).display !== 'none'; \
+                         return { bannerVisible: vis(banner), bannerBottom: banner ? banner.getBoundingClientRect().bottom : null, \
+                           retryBottom: retry ? retry.getBoundingClientRect().bottom : null, metricsVisible: vis(metrics), \
+                           innerHeight: window.innerHeight }; })()",
+                    )
+                    .await
+                })
+                .await?;
+            let ih = r.get("innerHeight").num();
+            let pass = r.get("bannerVisible").truthy()
+                && !r.get("bannerBottom").is_null()
+                && r.get("bannerBottom").num() <= ih
+                && !r.get("retryBottom").is_null()
+                && r.get("retryBottom").num() <= ih
+                && !r.get("metricsVisible").truthy();
+            detail.push(jobj! { "lang" => lang, "pass" => pass }.spread(r));
+        }
+        let pass = detail.iter().all(|d| d.get("pass").truthy());
+        Ok(outcome(
+            pass,
+            J::Arr(detail),
+            "横幅可见且 bottom<=innerHeight、「重试」bottom<=innerHeight、#matches-metrics 不显示",
+        ))
+    }
+
+    /* ───────── IR2-E-24 ───────── */
+    async fn e24(&self) -> R<Outcome> {
+        self.with_page("matches-mixed", OpenOpts::main(1000, 700, "en-US"), async |tab: &Tab| {
+            Self::goto_tab(tab, "matches").await?;
+            tab.wait_for("!!document.querySelector('#matches-body tr.match-row')", 10_000).await?;
+            tab.settle(300).await?;
+            let r = tab
+                .eval(
+                    "(() => { const rows = [...document.querySelectorAll('#matches-body tr.match-row')].slice(0, 24); \
+                     const hs = rows.map((tr) => Math.round(tr.getBoundingClientRect().height)); \
+                     const content = document.getElementById('content'); \
+                     const more = document.getElementById('btn-filter-more').getBoundingClientRect(); \
+                     const clear = document.getElementById('btn-filter-clear').getBoundingClientRect(); \
+                     const noteRows = rows.filter((tr) => tr.classList.contains('has-note')); \
+                     const noteMarks = noteRows.map((tr) => { const td = tr.querySelector('td'); \
+                       const mark = td.querySelector('.match-note-mark'); const cellRect = td.getBoundingClientRect(); \
+                       const mr = mark ? mark.getBoundingClientRect() : { width: 0, right: 0 }; \
+                       const pad = parseFloat(getComputedStyle(td).paddingRight) || 0; \
+                       return { w: Math.round(mr.width), slack: Math.round(cellRect.right - pad - mr.right), \
+                         timeCut: (() => { const t = td.querySelector('.match-time'); return t ? t.scrollWidth > t.clientWidth : true; })() }; }); \
+                     return { rows: rows.length, minH: Math.min(...hs), maxH: Math.max(...hs), \
+                       contentScroll: content.scrollWidth, contentClient: content.clientWidth, \
+                       moreTop: more.top, clearTop: clear.top, noteRows: noteRows.length, noteMarks }; })()",
+                )
+                .await?;
+            let pass = r.get("rows").num() > 0.0
+                && r.get("maxH").num() - r.get("minH").num() <= 1.0
+                && r.get("contentScroll").num() <= r.get("contentClient").num() + 1.0
+                && (r.get("moreTop").num() - r.get("clearTop").num()).abs() <= 2.0
+                && r.get("noteRows").num() > 0.0
+                && r.get("noteMarks").items().iter().all(|m| m.get("w").num() >= 12.0 && m.get("slack").num() >= -1.0);
+            Ok(outcome(
+                pass,
+                r,
+                "行高 max−min ≤1（修前战棋 / 地下竞技场行 48、其余 36）；#content 无横向溢出；两颗按钮 top 相差 ≤2；\
+                 有笔记的行笔记标记宽 ≥12 且右缘不越过单元格内容区（NEW-ui-css-02；timeCut 只记录时间文字是否被截）",
+            ))
+        })
+        .await
+    }
+
+    /* ───────── IR2-E-43 ───────── */
+    async fn e43(&self) -> R<Outcome> {
+        self.with_page("decklib-long", OpenOpts::main(820, 600, "zh-CN"), async |tab: &Tab| {
+            Self::goto_tab(tab, "decklib").await?;
+            tab.wait_for("document.querySelectorAll('.decklib-head').length >= 5", 10_000).await?;
+            tab.settle(300).await?;
+            let r = tab
+                .eval(
+                    "[...document.querySelectorAll('.decklib-head')].map((head) => { \
+                     const h = head.getBoundingClientRect(); const a = head.querySelector('.decklib-actions').getBoundingClientRect(); \
+                     const n = head.querySelector('.decklib-name').getBoundingClientRect(); \
+                     return { gap: Math.round(h.right - a.right), sameLine: Math.abs(a.top - n.top) < n.height }; })",
+                )
+                .await?;
+            let pass = r.len() >= 5
+                && r.items().iter().all(|x| x.get("gap").num() <= 12.0 && x.get("sameLine").truthy());
+            Ok(outcome(pass, r, "每行 .decklib-actions 右缘与行右缘差 ≤12px，且与卡名同一行"))
+        })
+        .await
+    }
+
+    /* ───────── IR2-E-12/32 ───────── */
+    async fn e1232(&self) -> R<Outcome> {
+        let mut detail = Vec::new();
+        for (w, h) in [(1000i64, 700i64), (1280, 800)] {
+            let r = self
+                .with_page("arena-runs", OpenOpts::main(w, h, "en-US"), async |tab: &Tab| {
+                    Self::goto_tab(tab, "arena").await?;
+                    tab.click("[data-run-id=\"run-smoke-1\"] .arena-picks-toggle", true).await?;
+                    tab.wait_for("document.querySelectorAll('.arena-picks .name').length >= 20", 10_000).await?;
+                    tab.settle(300).await?;
+                    let layout = tab.eval(
+                        "(() => { const tab = document.getElementById('tab-arena').getBoundingClientRect(); \
+                         const side = document.getElementById('arena-side').getBoundingClientRect(); \
+                         const names = [...document.querySelectorAll('.arena-picks .name')]; \
+                         const cut = names.filter((n) => n.scrollWidth > n.clientWidth + 1).length; \
+                         return { tabRight: tab.right, sideRight: side.right, pageScroll: document.documentElement.scrollWidth, \
+                           innerWidth: window.innerWidth, names: names.length, cut }; })()",
+                    )
+                    .await?;
+                    let rows = tab.eval(r#"(async () => {
+                      const sc = window.__HM_SCENARIO__;
+                      const mock = window.__HM_MOCK__;
+                      const card = (id) => document.querySelector(`#arena-list [data-run-id="${id}"]`);
+                      const wait = async (check) => {
+                        for (let i = 0; i < 200; i++) {
+                          if (check()) return true;
+                          await new Promise(resolve => setTimeout(resolve, 25));
+                        }
+                        return false;
+                      };
+                      const refresh = () => mock.patchState({arenaRevision: (mock.getState().arenaRevision || 0) + 1});
+                      const original = sc.arenaRuns[0];
+                      const history = card(original.id);
+                      const toggle = history.querySelector('.arena-picks-toggle');
+                      toggle.focus();
+                      const live = {...original, id: 'run-smoke-live', done: false, picks: [], heroName: 'Current run'};
+                      const second = {...original, id: 'run-smoke-history-2', heroName: 'Second history'};
+                      sc.arenaRuns = [live, original, second];
+                      refresh();
+                      if (!await wait(() => card(live.id) && card(second.id))) return {pass: false, stage: 'insert'};
+                      const keptOnInsert = card(original.id) === history && history.querySelector('.arena-picks-toggle') === toggle;
+                      sc.arenaRuns = [second, original, live];
+                      refresh();
+                      if (!await wait(() => document.querySelector('#arena-list .arena-run')?.dataset.runId === second.id)) return {pass: false, stage: 'reorder'};
+                      const keptOnReorder = card(original.id) === history && document.activeElement === toggle && toggle.getAttribute('aria-expanded') === 'true';
+                      let mutations = 0;
+                      const observer = new MutationObserver(records => { mutations += records.length; });
+                      observer.observe(history, {subtree: true, childList: true, attributes: true, characterData: true});
+                      mock.patchState({hs: {...mock.getState().hs, arenaOffer: {source: 'memory', cards: [{cardId: 'SMOKE_NEW_OFFER', name: 'Live offer updated', cost: 2}]}}});
+                      const offerVisible = await wait(() => card(live.id)?.querySelector('.arena-offer-list')?.textContent.includes('Live offer updated'));
+                      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                      observer.disconnect();
+                      const historyQuiet = mutations === 0;
+                      sc.arenaRuns = [live, {...original, heroName: 'Updated history'}];
+                      refresh();
+                      const updatedOwnRow = await wait(() => card(original.id)?.querySelector('.arena-run-hero-name')?.textContent === 'Updated history' && !card(second.id));
+                      const stillExpanded = card(original.id)?.querySelector('.arena-picks-toggle')?.getAttribute('aria-expanded') === 'true';
+                      return {pass: keptOnInsert && keptOnReorder && offerVisible && historyQuiet && updatedOwnRow && stillExpanded,
+                        keptOnInsert, keptOnReorder, offerVisible, historyQuiet, mutations, updatedOwnRow, stillExpanded};
+                    })()"#).await?;
+                    Ok(layout.spread(jobj! { "rowUpdates" => rows }))
+                })
+                .await?;
+            let pass = r.get("sideRight").num() <= r.get("tabRight").num() - 27.0
+                && r.get("pageScroll").num() <= r.get("innerWidth").num()
+                && (w < 1280 || r.get("cut").num() <= (r.get("names").num() * 0.05).floor())
+                && r.get("rowUpdates").get("pass").truthy();
+            detail.push(jobj! { "viewport" => format!("{w}x{h}"), "pass" => pass }.spread(r));
+        }
+        let pass = detail.iter().all(|d| d.get("pass").truthy());
+        Ok(outcome(
+            pass,
+            J::Arr(detail),
+            "右栏不溢出，1280宽截断卡名≤5%；轮次插入/换序保留历史行及焦点，实时报价不改历史行，行更新/删除按id生效",
+        ))
+    }
+
+    /* ───────────── 悬浮层几何（IR2 r7-overlay） ───────────── */
+
+    /// 逐个视口开悬浮层页、量一次，汇总成 `{ pass, detail }`。
+    async fn overlay_cases(
+        &self,
+        cases: &[OvlCase],
+        measure: &str,
+        judge: impl Fn(&J, &OvlCase) -> Vec<String>,
+    ) -> R<(bool, J)> {
+        let mut detail = Vec::new();
+        for c in cases {
+            let opts = OpenOpts {
+                page_overlay: true,
+                lang: c.lang.to_owned(),
+                width: c.w,
+                height: c.h,
+                light: false,
+                settings: c.settings.clone(),
+                query: c.query.map(str::to_owned),
+            };
+            let r = self
+                .with_page(c.scenario, opts, async |tab: &Tab| {
+                    let mounted = tab
+                        .wait_for(OVL_FIRST_FRAME_JS, OVL_FIRST_FRAME_MS)
+                        .await
+                        .is_ok();
+                    tab.settle(500).await?;
+                    let measured = tab
+                        .eval(measure)
+                        .await
+                        .unwrap_or_else(|e| jobj! { "measureError" => e });
+                    let frame = jobj! { "mounted" => mounted, "bad" => frame_bad_logs(tab) };
+                    Ok(measured.spread(jobj! { "frame" => frame }))
+                })
+                .await?;
+            // 防假绿：空页面上量出的「没相交 / 没溢出」不算数，首帧与页面日志的判据排在各条自己的判据前面
+            let mut reasons = frame_reasons(&r);
+            reasons.extend(judge(&r, c));
+            let label = format!(
+                "{} {}x{} {}",
+                c.scenario,
+                c.w,
+                c.h,
+                c.label.as_deref().unwrap_or("")
+            );
+            detail.push(
+                jobj! {
+                    "case" => label.trim(),
+                    "pass" => reasons.is_empty(),
+                    "reasons" => J::Arr(reasons.into_iter().map(J::from).collect()),
+                }
+                .spread(r),
+            );
+        }
+        let pass = !detail.is_empty() && detail.iter().all(|d| d.get("pass").truthy());
+        Ok((pass, J::Arr(detail)))
+    }
+
+    /* ───────── IR2-F-02 ───────── */
+    async fn f02(&self) -> R<Outcome> {
+        let cases: Vec<OvlCase> = [(1280, 800), (1366, 768), (1920, 1080), (2560, 1080)]
+            .into_iter()
+            .map(|(w, h)| OvlCase::new("ovl-constructed", w, h))
+            .collect();
+        let measure = format!(
+            "(() => {{ {RECT_HELPERS}
+            const chips = [...document.querySelectorAll('#opp-hand-markers-chips .ohm-chip')].map(window.__r7Rect);
+            const pairs = [];
+            for (let i = 0; i < chips.length; i += 1)
+              for (let j = i + 1; j < chips.length; j += 1) {{
+                const hit = window.__r7Hit(chips[i], chips[j]);
+                if (hit) pairs.push([i, j, Math.round(hit.ratio * 100) / 100]);
+              }}
+            return {{ n: chips.length, pairs }};
+          }})()"
+        );
+        let (pass, detail) = self
+            .overlay_cases(&cases, &measure, |r, _| {
+                let mut out = Vec::new();
+                if r.get("n").num() != 9.0 {
+                    out.push(format!("胶囊 {} 枚（应为 9）", r.get("n").js_string()));
+                }
+                for p in r.get("pairs").items() {
+                    if p.idx(2).num() > 0.1 {
+                        out.push(format!(
+                            "{}/{} 重叠 {}",
+                            p.idx(0).js_string(),
+                            p.idx(1).js_string(),
+                            p.idx(2).js_string()
+                        ));
+                    }
+                }
+                out
+            })
+            .await?;
+        Ok(outcome(
+            pass,
+            detail,
+            "9 枚胶囊两两重叠比例（交叠面积 ÷ 较小者）≤ 0.1",
+        ))
+    }
+
+    /* ───────── IR2-F-03 ───────── */
+    async fn f03(&self) -> R<Outcome> {
+        let views = [
+            (1920, 1080, 1.6),
+            (1280, 800, 1.6),
+            (1366, 768, 1.4),
+            (1024, 768, 1.0),
+        ];
+        let mut cases = Vec::new();
+        for (w, h, s) in views {
+            let mut a = OvlCase::new("ovl-constructed", w, h);
+            a.label = Some(format!("s{} 缺省", js_num(s)));
+            a.settings = jobj! { "overlayScale" => s };
+            cases.push(a);
+            let mut b = OvlCase::new("ovl-constructed", w, h);
+            b.label = Some(format!("s{} 面板在屏顶", js_num(s)));
+            b.pinned = true;
+            b.settings =
+                jobj! { "overlayScale" => s, "overlayPosDeck" => pinned_deck_pos(w, h, s) };
+            cases.push(b);
+        }
+        let measure = format!(
+            "(() => {{ {RECT_HELPERS}
+            const box = document.getElementById('secret-cands');
+            const deck = document.getElementById('deck-panel');
+            const b = window.__r7Rect(box);
+            const d = window.__r7Rect(deck);
+            return {{ shown: !box.classList.contains('hidden'), deckShown: !deck.classList.contains('hidden'), box: b, deck: d, hit: window.__r7Hit(b, d) }};
+          }})()"
+        );
+        let (pass, detail) = self
+            .overlay_cases(&cases, &measure, |r, c| {
+                let mut out = Vec::new();
+                if !r.get("shown").truthy() {
+                    out.push("奥秘浮窗没出来".to_owned());
+                }
+                if !r.get("deckShown").truthy() {
+                    out.push("我方面板没出来".to_owned());
+                }
+                if r.get("hit").truthy() {
+                    out.push(format!(
+                        "浮窗与面板相交 {}px",
+                        js_num(js_round(r.at(&["hit", "ix"]).num()))
+                    ));
+                }
+                let (box_r, deck_l) = (r.at(&["box", "r"]).num(), r.at(&["deck", "l"]).num());
+                if c.pinned && box_r > deck_l - 4.0 + 0.5 {
+                    out.push(format!(
+                        "浮窗右缘 {} > 面板左缘 {} − 4",
+                        to_fixed(box_r, 1),
+                        to_fixed(deck_l, 1)
+                    ));
+                }
+                out
+            })
+            .await?;
+        Ok(outcome(
+            pass,
+            detail,
+            "#secret-cands 与 #deck-panel 不相交；面板在屏顶时浮窗右缘 ≤ 面板左缘 − 4",
+        ))
+    }
+
+    /* ───────── IR2-F-04 ───────── */
+    async fn f04(&self) -> R<Outcome> {
+        let mut big = OvlCase::new("ovl-mulligan", 1920, 1080);
+        big.label = Some("s1.4".to_owned());
+        big.settings = jobj! { "overlayScale" => 1.4 };
+        let cases = [
+            OvlCase::new("ovl-mulligan", 1280, 800),
+            OvlCase::new("ovl-mulligan", 1024, 768),
+            big,
+        ];
+        let measure = format!(
+            "(() => {{ {RECT_HELPERS}
+            const cells = [...document.querySelectorAll('#mulligan-options .mulligan-card-stats')].map(window.__r7Rect);
+            const hits = [];
+            for (const id of ['opp-panel', 'deck-panel']) {{
+              const el = document.getElementById(id);
+              if (!el || el.classList.contains('hidden')) continue;
+              const p = window.__r7Rect(el);
+              cells.forEach((c, i) => {{ const hit = window.__r7Hit(p, c); if (hit) hits.push([id, i, Math.round(hit.ix)]); }});
+            }}
+            return {{ cells: cells.length, hits }};
+          }})()"
+        );
+        let (pass, detail) = self
+            .overlay_cases(&cases, &measure, |r, _| {
+                let mut out = Vec::new();
+                if r.get("cells").num() != 4.0 {
+                    out.push(format!(
+                        "评分格 {} 个（应为 4）",
+                        r.get("cells").js_string()
+                    ));
+                }
+                for hit in r.get("hits").items() {
+                    out.push(format!(
+                        "{} 压第 {} 格 {}px",
+                        hit.idx(0).js_string(),
+                        hit.idx(1).js_string(),
+                        hit.idx(2).js_string()
+                    ));
+                }
+                out
+            })
+            .await?;
+        Ok(outcome(
+            pass,
+            detail,
+            "4 个 .mulligan-card-stats 与可见的 #opp-panel / #deck-panel 均不相交",
+        ))
+    }
+
+    /* ───────── IR2-F-05 ───────── */
+    async fn f05(&self) -> R<Outcome> {
+        let cases = [
+            OvlCase::new("ovl-constructed", 1366, 768),
+            OvlCase::new("ovl-constructed", 1280, 800),
+        ];
+        let measure = format!(
+            "(() => {{ {RECT_HELPERS}
+            const z = document.querySelector('#calib-zones .calib-zone[data-zone=\"endTurn\"]');
+            if (!z) return {{ missing: true }};
+            const px = (v) => parseFloat(v) || 0;
+            const zone = {{ l: px(z.style.left), t: px(z.style.top), w: px(z.style.width), h: px(z.style.height) }};
+            zone.r = zone.l + zone.w; zone.b = zone.t + zone.h;
+            const d = window.__r7Rect(document.getElementById('deck-panel'));
+            const hit = window.__r7Hit(d, zone);
+            return {{ zone, deck: d, covered: hit ? Math.round((hit.area / (zone.w * zone.h)) * 100) : 0, bottomInView: d.b <= innerHeight + 0.5 }};
+          }})()"
+        );
+        let (pass, detail) = self
+            .overlay_cases(&cases, &measure, |r, _| {
+                if r.get("missing").truthy() {
+                    return vec!["校准层没有结束回合避让区".to_owned()];
+                }
+                let mut out = Vec::new();
+                if r.get("covered").num() > 0.0 {
+                    out.push(format!(
+                        "我方面板盖住结束回合区 {}%",
+                        r.get("covered").js_string()
+                    ));
+                }
+                if !r.get("bottomInView").truthy() {
+                    out.push("让位后面板底边越出客户区".to_owned());
+                }
+                out
+            })
+            .await?;
+        Ok(outcome(
+            pass,
+            detail,
+            "#deck-panel 与结束回合避让区不相交，底边仍在客户区内",
+        ))
+    }
+
+    /* ───────── IR2-F-06 ───────── */
+    async fn f06(&self) -> R<Outcome> {
+        let cases: Vec<OvlCase> = ["ovl-mulligan", "ovl-waiting", "ovl-constructed"]
+            .into_iter()
+            .map(|s| {
+                let mut c = OvlCase::new(s, 300, 640);
+                c.query = Some("panel=deck");
+                // 独立面板窗只在设置开着独立窗时存在：宿主据此收起全屏层的三块面板（场景照宿主口径改 `overlay.panels`）
+                c.settings = jobj! { "extraWindows" => true };
+                c
+            })
+            .collect();
+        let measure = "(() => {
+            const panel = document.getElementById('deck-panel');
+            const body = document.getElementById('deck-body');
+            const head = panel.querySelector('.panel-header');
+            const zoom = parseFloat(getComputedStyle(panel).getPropertyValue('--body-zoom')) || 1;
+            const rows = body.querySelectorAll('[data-deck-main]').length;
+            return { shown: !panel.classList.contains('hidden'), rows, zoom, header: head.getBoundingClientRect().height, scroll: [body.scrollHeight, body.clientHeight] };
+          })()";
+        let (pass, detail) = self
+            .overlay_cases(&cases, measure, |r, _| {
+                let mut out = Vec::new();
+                // 防假绿（hb-irf）：面板没显示时头部高 0、zoom 缺省 1、scroll [0,0]，几条判据全都「满足」
+                if !r.get("shown").truthy() {
+                    out.push("卡组面板没显示（#deck-panel.hidden）".to_owned());
+                }
+                if r.get("header").num() <= 0.0 || r.get("rows").num() <= 0.0 {
+                    out.push(format!(
+                        "卡组面板没渲染出来（头部 {}px、主列表 {} 行）",
+                        r.get("header").js_string(),
+                        r.get("rows").js_string()
+                    ));
+                }
+                let header = r.get("header");
+                if header.num() > 64.0 {
+                    out.push(format!("头部 {}px", header.js_string()));
+                }
+                let scroll = r.get("scroll");
+                let fits = scroll.idx(0).num() <= scroll.idx(1).num() + 2.0;
+                let zoom = r.get("zoom").num();
+                if !((0.9..=1.1).contains(&zoom)) && !fits {
+                    let joined = scroll
+                        .items()
+                        .iter()
+                        .map(J::js_string)
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    out.push(format!("缩放 {} 且仍要滚动 {joined}", js_num(zoom)));
+                }
+                if zoom > 1.001 {
+                    out.push(format!("内容被放大到 {}", js_num(zoom)));
+                }
+                out
+            })
+            .await?;
+        Ok(outcome(
+            pass,
+            detail,
+            "bodyZoom ≤ 1，且 ∈[0.9,1.1] 或内容装得下（scrollHeight ≤ clientHeight + 2）；头部 ≤ 64px",
+        ))
+    }
+
+    /* ───────── W-O6（wp17 真机疑点：象牙 + 深色基底时两扇独立面板窗的面色）───────── */
+    async fn w_o6(&self) -> R<Outcome> {
+        let vm = skin_vm_ivory_dark()?;
+        let measure = format!(
+            "(async () => {{ const s = window.__HM_MOCK__.getState(); \
+             window.__HM_MOCK__.emit('state', {{ ...s, seq: (s.seq || 0) + 100, skin: {} }}); {WO6_MEASURE} }})()",
+            vm.to_compact()
+        );
+        let cases: Vec<OvlCase> = [("panel=deck", "deck"), ("panel=opp", "opp")]
+            .into_iter()
+            .map(|(query, label)| {
+                let mut c = OvlCase::new("ovl-constructed", 300, 640);
+                c.query = Some(query);
+                c.label = Some(label.to_owned());
+                // 独立面板窗只在开着独立窗时存在；皮肤键同 hm-app 导出这份 VM 时的设置（两边同步改）
+                c.settings = jobj! {
+                    "extraWindows" => true,
+                    "skinPreset" => "ivory",
+                    "skinBase" => "dark",
+                    "skinAccent" => "#2468c4",
+                    "skinBgColor" => "#f2f2f5",
+                };
+                c
+            })
+            .collect();
+        let (each, windows) = self
+            .overlay_cases(&cases, &measure, |r, _| {
+                let mut out = Vec::new();
+                let which = r.get("which").js_string();
+                if !r.get("shown").truthy() {
+                    out.push(format!("#{which}-panel 没显示"));
+                }
+                if r.get("tone").as_str() != Some("light") {
+                    out.push(format!(
+                        "html[data-tile-tone] = {}（应为 light）",
+                        r.get("tone").js_string()
+                    ));
+                }
+                if r.get("surface").as_str().unwrap_or("").is_empty() {
+                    out.push("--hm-surface-rgb 为空".to_owned());
+                }
+                out
+            })
+            .await?;
+        // 两扇窗逐项对拍：实测值直接写进说明
+        let (deck, opp) = (windows.idx(0), windows.idx(1));
+        let diff: Vec<J> = ["tone", "surface", "panelBg"]
+            .into_iter()
+            .filter(|k| deck.get(k).to_compact() != opp.get(k).to_compact())
+            .map(|k| {
+                J::from(format!(
+                    "{k}：卡组窗 {} ≠ 对手窗 {}",
+                    deck.get(k).js_string(),
+                    opp.get(k).js_string()
+                ))
+            })
+            .collect();
+        let ov = vm.get("overlay");
+        let host = jobj! {
+            "base" => ov.get("base").clone(),
+            "tileTone" => ov.get("tileTone").clone(),
+            "panelAlpha" => ov.get("panelAlpha").clone(),
+            "surface" => ov.at(&["cssVars", "--hm-surface-rgb"]).clone(),
+        };
+        Ok(outcome(
+            each && windows.len() == 2 && diff.is_empty(),
+            jobj! { "diff" => J::Arr(diff), "hostVm" => host, "windows" => windows },
+            "象牙 + 深色基底（宿主 VM 由 schema 导出步顺带写）：?panel=deck / ?panel=opp 两扇 300×640 独立窗都显示面板，\
+             html[data-tile-tone] 都是 light、--hm-surface-rgb 相同、#deck-panel / #opp-panel 计算背景色相同",
+        ))
+    }
+}
+
+/// W-O6 的宿主皮肤 VM 夹具文件名：在 `HM_SMOKE_SETTINGS_SCHEMA` 同目录，由同一步导出（hm-app
+/// `tests/port_settings_schema.rs` 的 `export_settings_ui_schema_for_smoke` 顺带写，`SMOKE_SKIN_VM_FILE` 同名）。
+/// 悬浮层 / 独立面板窗的皮肤只认宿主下发的 `AppState.skin`（hm-ui 不按设置现算），光改帧里的 `skinPreset` / `skinBase`
+/// 量到的仍是回放夹具那套 slate。
+const SKIN_VM_FILE: &str = "skin-vm-ivory-dark.json";
+
+fn skin_vm_ivory_dark() -> R<J> {
+    let schema = std::env::var_os("HM_SMOKE_SETTINGS_SCHEMA")
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "W-O6 要 HM_SMOKE_SETTINGS_SCHEMA（皮肤 VM 夹具在它同目录）".to_owned())?;
+    let path = std::path::Path::new(&schema).with_file_name(SKIN_VM_FILE);
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "读 {} 失败：{e}（重跑 schema 导出步，它顺带写这份皮肤 VM）",
+            path.display()
+        )
+    })?;
+    J::parse(&text).map_err(|e| format!("解析 {} 失败：{e}", path.display()))
+}
+
+/// W-O6 的页内量取（接在推皮肤帧之后）：等两拍 rAF + 300 ms，量根节点的 tone / base / `--hm-surface-rgb` /
+/// `--panel-alpha`、本窗面板根节点（`?panel=` → `#<panel>-panel`）的计算背景色 / 背景图 / class、body 与 html 的背景色，
+/// 以及面板矩形与视口（看截图均值会不会把面板外的透明区算进去）。
+const WO6_MEASURE: &str = "await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); \
+     await new Promise((r) => setTimeout(r, 300)); \
+     const which = new URLSearchParams(location.search).get('panel'); \
+     const root = document.documentElement; const rs = getComputedStyle(root); \
+     const panel = document.getElementById(which + '-panel'); const ps = panel ? getComputedStyle(panel) : null; \
+     const rect = panel ? panel.getBoundingClientRect() : null; \
+     return { which, tone: root.getAttribute('data-tile-tone'), base: root.getAttribute('data-base'), \
+       surface: rs.getPropertyValue('--hm-surface-rgb').trim(), panelAlpha: rs.getPropertyValue('--panel-alpha').trim(), \
+       shown: !!panel && !panel.classList.contains('hidden') && panel.getClientRects().length > 0, \
+       panelBg: ps ? ps.backgroundColor : null, panelBgImage: ps ? ps.backgroundImage : null, \
+       panelClass: panel ? panel.className : null, bodyClass: document.body.className, \
+       bodyBg: getComputedStyle(document.body).backgroundColor, htmlBg: rs.backgroundColor, \
+       rect: rect ? [rect.x, rect.y, rect.width, rect.height].map(Math.round) : null, viewport: [innerWidth, innerHeight] };";
+
+/// 悬浮层用例。
+#[derive(Clone)]
+pub struct OvlCase {
+    scenario: &'static str,
+    w: i64,
+    h: i64,
+    lang: &'static str,
+    label: Option<String>,
+    pinned: bool,
+    settings: J,
+    query: Option<&'static str>,
+}
+
+impl OvlCase {
+    fn new(scenario: &'static str, w: i64, h: i64) -> Self {
+        Self {
+            scenario,
+            w,
+            h,
+            lang: "en-US",
+            label: None,
+            pinned: false,
+            settings: J::obj(),
+            query: None,
+        }
+    }
+}
+
+/// 面板实际缩放：与 shared/overlay/geometry.overlayEffectiveScale 同口径
+fn effective_scale(user: f64, inner_h: i64) -> f64 {
+    js_round((inner_h as f64 / 1080.0).clamp(0.8, 2.0) * user * 1000.0) / 1000.0
+}
+
+/// 我方面板停在屏顶右侧的像素落位（F-03 用它让面板与奥秘浮窗同处一排）
+fn pinned_deck_pos(w: i64, h: i64, user: f64) -> J {
+    let (wf, hf) = (w as f64, h as f64);
+    let gap = 4f64.max(js_round(hf * 0.006));
+    jobj! { "x" => js_round(wf - gap - 280.0 * effective_scale(user, h)), "y" => js_round(hf * 0.1) }
+}
+
+/// 页面里执行：两块矩形的交叠（像素面积）与比例（÷ 较小者面积）
+const RECT_HELPERS: &str = "
+  window.__r7Rect = (el) => { const x = el.getBoundingClientRect(); return { l: x.left, t: x.top, r: x.right, b: x.bottom, w: x.width, h: x.height }; };
+  window.__r7Hit = (a, b) => { const ix = Math.min(a.r, b.r) - Math.max(a.l, b.l); const iy = Math.min(a.b, b.b) - Math.max(a.t, b.t); return ix > 0 && iy > 0 ? { area: ix * iy, ratio: (ix * iy) / Math.min(a.w * a.h, b.w * b.h), ix } : null; };
+";
+
+/// 悬浮层首帧已解出契约：`html[data-calib]` 只在首帧（`settings` 到手）之后由壳写（hm-ui `overlay/phase.rs` 根属性表，
+/// 独立面板窗写 `off`）；帧解不出契约时页面停在空骨架，这个属性一直不在。
+const OVL_FIRST_FRAME_JS: &str = "document.documentElement.hasAttribute('data-calib')";
+const OVL_FIRST_FRAME_MS: u64 = 10_000;
+
+/// 悬浮层页日志里判空页面 / 崩溃的标记：hm-ui `state.rs` 的「宿主帧不符合契约」（整帧拒收）、`fatal.rs` 的 fatal init
+///（get-state 回包解不出）、`bridge.rs` 的 reply decode failed，以及 Rust panic / 未捕获异常（同 `wovl::crash_logs`）。
+const OVL_BAD_LOG_MARKS: [&str; 6] = [
+    "宿主帧不符合契约",
+    "fatal init",
+    "reply decode failed",
+    "panicked",
+    "Uncaught",
+    "RuntimeError",
+];
+
+/// 页面日志里命中 [`OVL_BAD_LOG_MARKS`] 的行（去重、最多 5 条）。
+fn frame_bad_logs(tab: &Tab) -> J {
+    let mut bad: Vec<String> = Vec::new();
+    for line in tab.logs() {
+        if OVL_BAD_LOG_MARKS.iter().any(|m| line.contains(m)) && !bad.contains(&line) {
+            bad.push(line);
+        }
+    }
+    bad.truncate(5);
+    J::Arr(bad.into_iter().map(J::from).collect())
+}
+
+/// 防假绿判据（hb-irf）：首帧没挂上、页面日志里有契约拒收 / fatal init / 崩溃、量取脚本抛错，都判该 case 失败。
+fn frame_reasons(r: &J) -> Vec<String> {
+    let frame = r.get("frame");
+    let mut out = Vec::new();
+    if !frame.get("mounted").truthy() {
+        out.push(format!(
+            "悬浮层首帧没挂上（{OVL_FIRST_FRAME_MS} ms 内 html[data-calib] 未写，空页面）"
+        ));
+    }
+    for line in frame.get("bad").items() {
+        out.push(format!("页面日志：{}", line.js_string()));
+    }
+    if let Some(err) = r.get("measureError").as_str() {
+        out.push(format!("量取脚本出错：{err}"));
+    }
+    out
+}
+
+/// IR2-E-01：结论条文案的可见性（页面里执行，逐字照抄 run.mjs 的 readHeroLead）。
+const READ_HERO_LEAD: &str = r"(() => {
+    const hero = document.querySelector('.status-hero');
+    const lead = document.getElementById('status-hero-lead');
+    const ic = hero && hero.querySelector(':scope > .ic');
+    const row = hero && hero.querySelector(':scope > .btn-row');
+    if (!hero || !lead || !ic || !row)
+      return { missing: { hero: !!hero, lead: !!lead, ic: !!ic, row: !!row } };
+    const hr = hero.getBoundingClientRect();
+    const lr = lead.getBoundingClientRect();
+    const ir = ic.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const cs = getComputedStyle(lead);
+    const text = lead.textContent || '';
+    const node = lead.firstChild && lead.firstChild.nodeType === 3 ? lead.firstChild : null;
+    const inBox = (r) =>
+      r.left >= lr.left - 1.5 &&
+      r.right <= lr.right + 1.5 &&
+      r.top >= lr.top - 2 &&
+      r.bottom <= lr.bottom + 2;
+    const rects = (start, end) => {
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      return [...range.getClientRects()].filter((r) => r.width > 0);
+    };
+    const spanVisible = (start, len) => {
+      if (!node || start < 0 || len <= 0) return false;
+      const got = rects(start, Math.min(text.length, start + len));
+      return got.length > 0 && got.every(inBox);
+    };
+    let chars = 0;
+    let visibleChars = 0;
+    if (node) {
+      for (let i = 0; i < text.length; i += 1) {
+        if (/\s/.test(text[i])) continue;
+        chars += 1;
+        if (spanVisible(i, 1)) visibleChars += 1;
+      }
+    }
+    const errKvs = [...document.querySelectorAll('#tab-status .st-group .kv.err:not(.hidden)')];
+    const reasons = errKvs
+      .map((kv) => ((kv.querySelector('.v') || {}).textContent || '').trim())
+      .filter(Boolean);
+    const reason = reasons.find((r) => text.includes(r)) || null;
+    const pill = document.querySelector('#health-pill .txt');
+    const countPhrase = errKvs.length > 1 && pill ? (pill.textContent || '').trim() : '';
+    const lineHeight = parseFloat(cs.lineHeight) || 20;
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    return {
+      kind: ['ok', 'warn', 'err'].find((k) => hero.classList.contains(k)) || '',
+      text,
+      clientWidth: lead.clientWidth,
+      scrollWidth: lead.scrollWidth,
+      clientHeight: lead.clientHeight,
+      scrollHeight: lead.scrollHeight,
+      visibleRatio: chars ? visibleChars / chars : 0,
+      visibleLines: Math.round((lead.clientHeight - padTop) / lineHeight),
+      errRows: errKvs.length,
+      reason,
+      reasonVisible: reason ? spanVisible(text.indexOf(reason), Math.min(16, reason.length)) : null,
+      countPhrase,
+      countVisible: countPhrase ? spanVisible(text.indexOf(countPhrase), countPhrase.length) : null,
+      heroRight: hr.right,
+      heroHeight: hr.height,
+      leadRight: lr.right,
+      leadWidth: lr.width,
+      icTop: ir.top,
+      leadTop: lr.top,
+      buttonsWrapped: rr.top >= lr.bottom - 1,
+      hasPreview: !!hero.querySelector('#btn-preview'),
+      diagnosticsInMenu: !!hero.querySelector('.hero-more .menu #btn-open-logs') &&
+        !!hero.querySelector('.hero-more .menu #btn-export-diagnostics'),
+    };
+  })()";
+
+/// 一个结论条用例的判定（run.mjs `judgeHero`）
+fn judge_hero(scenario: &str, m: &J) -> (bool, J) {
+    if m.get("missing").truthy() {
+        return (false, J::Arr(vec![J::from("结论条节点缺失")]));
+    }
+    let mut reasons: Vec<String> = Vec::new();
+    let full = m.get("scrollWidth").num() <= m.get("clientWidth").num()
+        && m.get("scrollHeight").num() <= m.get("clientHeight").num();
+    let kind = m.get("kind").js_string();
+    if scenario == "status-ok" {
+        if !m.get("hasPreview").truthy() {
+            reasons.push("健康态缺少预览入口".to_owned());
+        }
+        if kind != "ok" {
+            reasons.push(format!("健康态场景的结论条不是 ok（{kind}）——替身数据漂移"));
+        }
+        if !full {
+            reasons.push("文案没有完整显示（scrollWidth > clientWidth 或被截行）".to_owned());
+        }
+    } else {
+        if m.get("hasPreview").truthy() || !m.get("diagnosticsInMenu").truthy() {
+            reasons.push("修复态应移除预览，并将日志 / 诊断放进更多".to_owned());
+        }
+        if kind != "err" {
+            reasons.push(format!("多错误场景的结论条不是 err（{kind}）"));
+        }
+        if m.get("errRows").num() < 2.0 {
+            reasons.push(format!(
+                "多错误场景只有 {} 条 err 行——替身数据漂移",
+                m.get("errRows").js_string()
+            ));
+        }
+        if !full {
+            if m.get("visibleRatio").num() < 0.6 {
+                reasons.push(format!(
+                    "文案可见比例 {}% < 60%",
+                    to_fixed(m.get("visibleRatio").num() * 100.0, 0)
+                ));
+            }
+            if !m.get("reasonVisible").truthy() {
+                reasons.push("复述的错误原因不在可见区域".to_owned());
+            }
+            if !m.get("countVisible").truthy() {
+                reasons.push(format!(
+                    "错误计数「{}」不在可见区域",
+                    m.get("countPhrase").js_string()
+                ));
+            }
+        }
+    }
+    if m.get("visibleLines").num() > 2.0 {
+        reasons.push(format!(
+            "文案可见 {} 行（上限 2 行）",
+            m.get("visibleLines").js_string()
+        ));
+    }
+    if m.get("leadRight").num() > m.get("heroRight").num() + 1.0 {
+        reasons.push("文案越出卡片右缘".to_owned());
+    }
+    if (m.get("icTop").num() - m.get("leadTop").num()).abs() > 4.0 {
+        reasons.push("图标与文案不在同一行（IR-H-02）".to_owned());
+    }
+    (
+        reasons.is_empty(),
+        J::Arr(reasons.into_iter().map(J::from).collect()),
+    )
+}
+
+/* ───────────── IR-E2-03：表头 sticky ───────────── */
+
+/// 读当前滚动位置下表头 / 页头 / 行的几何（run.mjs `readSticky`）
+async fn read_sticky(tab: &Tab, table: &str) -> R<J> {
+    tab.eval(&format!(
+        "((sel) => {{
+    const content = document.getElementById('content');
+    const tbl = document.querySelector(sel);
+    const th = tbl && tbl.querySelector('thead th');
+    const rows = tbl ? [...tbl.querySelectorAll('tbody tr')] : [];
+    const head = document.querySelector('#tab-matches .page-head');
+    if (!content || !tbl || !th || !rows.length || !head)
+      return {{ missing: {{ table: !!tbl, th: !!th, rows: rows.length, head: !!head }} }};
+    const t = th.getBoundingClientRect();
+    const tb = tbl.getBoundingClientRect();
+    const h = head.getBoundingClientRect();
+    const firstRowTop = rows[0].getBoundingClientRect().top;
+    const below = rows.map((r) => r.getBoundingClientRect().top).find((y) => y >= t.bottom - 1);
+    const inView = t.top >= 0 && t.bottom <= window.innerHeight;
+    const hit = inView
+      ? document.elementFromPoint(t.left + Math.min(t.width / 2, 24), t.top + t.height / 2)
+      : null;
+    return {{
+      scrollTop: content.scrollTop,
+      headBottom: h.bottom,
+      headPosition: getComputedStyle(head).position,
+      thTop: t.top,
+      thBottom: t.bottom,
+      tableTop: tb.top,
+      tableHeight: tb.height,
+      firstRowTop,
+      firstVisibleRowTop: below ?? null,
+      thOnTop: !!hit && tbl.contains(hit) && !!hit.closest('thead'),
+    }};
+  }})({})",
+        J::from(table).to_compact()
+    ))
+    .await
+}
+
+async fn scroll_content_to(tab: &Tab, y: f64) -> R<()> {
+    tab.eval(&format!(
+        "(() => {{ document.getElementById('content').scrollTop = {}; }})()",
+        js_num(y)
+    ))
+    .await?;
+    Ok(())
+}
+
+/// 把 #content 滚到「表顶 = 页头底 - offset」处；返回滚动后的实测（run.mjs `scrollTableUnderHead`）
+async fn scroll_table_under_head(tab: &Tab, table: &str, offset_of: impl Fn(&J) -> f64) -> R<J> {
+    let before = read_sticky(tab, table).await?;
+    if before.get("missing").truthy() {
+        return Ok(before);
+    }
+    let offset = offset_of(&before);
+    let scroll_to = async |y: f64| -> R<J> {
+        scroll_content_to(tab, y).await?;
+        tab.settle(200).await?;
+        read_sticky(tab, table).await
+    };
+    let target_of = |m: &J| {
+        m.get("scrollTop").num() + (m.get("tableTop").num() - m.get("headBottom").num()) + offset
+    };
+    let mut target = target_of(&before);
+    let mut after = scroll_to(target).await?;
+    if (after.get("tableTop").num() - (after.get("headBottom").num() - offset)).abs() > 1.0 {
+        target = target_of(&after);
+        after = scroll_to(target).await?;
+    }
+    let want = after.get("headBottom").num() - offset;
+    Ok(after.spread(jobj! { "wantTableTop" => want, "targetScrollTop" => target }))
+}
+
+/// JS `!(a < b)`（含 NaN 时为真）
+fn not_lt(a: f64, b: f64) -> bool {
+    a.partial_cmp(&b) != Some(std::cmp::Ordering::Less)
+}
+
+/// 一个滚动状态的量取 + 判定（run.mjs `stickyState`）
+async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
+    let m = match state {
+        "top" => {
+            tab.eval("(() => { document.getElementById('content').scrollTop = 0; })()")
+                .await?;
+            tab.settle(200).await?;
+            read_sticky(tab, table).await?
+        }
+        "shallow" => scroll_table_under_head(tab, table, |_| 12.0).await?,
+        _ => {
+            scroll_table_under_head(tab, table, |b| {
+                let th = b.get("thBottom").num() - b.get("thTop").num();
+                // Math.max(40, Math.min(600, Math.floor(x)))：f64::clamp 同样让 NaN 原样传下去
+                ((b.get("tableHeight").num() - th) / 2.0)
+                    .floor()
+                    .clamp(40.0, 600.0)
+            })
+            .await?
+        }
+    };
+    if m.get("missing").truthy() {
+        return Ok(jobj! { "state" => state, "pass" => false }.spread(m));
+    }
+    let mut reasons: Vec<String> = Vec::new();
+    let n = |k: &str| m.get(k).num();
+    if n("thTop") < n("headBottom") - 1.0 {
+        reasons.push("表头钻到页头底下（thTop < 页头底）".to_owned());
+    }
+    if state == "top" {
+        if not_lt(n("thTop"), n("firstRowTop")) {
+            reasons.push("表头压在首行上（thTop >= 首行.top）".to_owned());
+        }
+        if n("thBottom") > n("firstRowTop") + 2.0 {
+            reasons.push("表头下缘盖住首行".to_owned());
+        }
+    } else {
+        if !m.get("wantTableTop").is_undef() && (n("tableTop") - n("wantTableTop")).abs() > 2.0 {
+            reasons.push(format!(
+                "滚动被夹住（表顶 {}，应为 {}）",
+                to_fixed(n("tableTop"), 1),
+                to_fixed(n("wantTableTop"), 1)
+            ));
+        }
+        if (n("thTop") - n("headBottom")).abs() > 1.0 {
+            reasons.push("没有吸在页头正下方（|thTop-页头底|>1）".to_owned());
+        }
+        if !m.get("thOnTop").truthy() {
+            reasons.push("表头中点被别的元素盖住".to_owned());
+        }
+        if state == "shallow" && not_lt(n("thTop"), n("firstRowTop")) {
+            reasons.push("表头压在首行上".to_owned());
+        }
+        if state == "deep"
+            && !(!m.get("firstVisibleRowTop").is_null() && n("thTop") < n("firstVisibleRowTop"))
+        {
+            reasons.push("表头下方找不到完整可见的行".to_owned());
+        }
+    }
+    Ok(jobj! {
+        "state" => state,
+        "pass" => reasons.is_empty(),
+        "reasons" => J::Arr(reasons.into_iter().map(J::from).collect()),
+    }
+    .spread(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_deck_pos_matches_js() {
+        // node -e 'const s=(u,h)=>Math.round(Math.max(0.8,Math.min(2,h/1080))*u*1000)/1000; …'
+        assert_eq!(
+            pinned_deck_pos(1920, 1080, 1.6).to_compact(),
+            r#"{"x":1466,"y":108}"#
+        );
+        assert_eq!(
+            pinned_deck_pos(1024, 768, 1.0).to_compact(),
+            r#"{"x":795,"y":77}"#
+        );
+    }
+
+    #[test]
+    fn js_checks_keep_their_order_then_a10_scenarios() {
+        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
+        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
+        // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
+        // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
+        // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
+        // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
+        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
+        assert_eq!(CHECKS.len(), 72);
+        assert_eq!(
+            CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
+            16
+        );
+        assert_eq!(CHECKS[14].id, "IR2-E-12/32");
+        assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
+        assert!(CHECKS[36..40].iter().all(|c| c.id.starts_with("TSPORT-B-")));
+        assert!(CHECKS[40..55].iter().all(|c| c.id.starts_with("A10-W-")));
+        assert_eq!(CHECKS[52].id, "A10-W-29");
+        assert_eq!(CHECKS[53].id, "A10-W-30");
+        assert_eq!(CHECKS[54].id, "A10-W-31");
+        let audit: Vec<&str> = CHECKS[55..58].iter().map(|c| c.id).collect();
+        assert_eq!(audit, ["AUDIT-A04", "AUDIT-A05", "AUDIT-A06"]);
+        let wp17: Vec<&str> = CHECKS[58..60].iter().map(|c| c.id).collect();
+        assert_eq!(wp17, ["W-U3", "W-O6"]);
+        let rr: Vec<&str> = CHECKS[60..63].iter().map(|c| c.id).collect();
+        assert_eq!(rr, ["RR-BUILDER", "RR-SKIN", "RR-RESTORE"]);
+        assert_eq!(CHECKS[63].id, "R25-CARD-DETAILS");
+        assert_eq!(CHECKS[64].id, "R25-MATCH-PAGES");
+        assert_eq!(CHECKS[65].id, "R25-REPLAY-RETRY");
+        assert_eq!(CHECKS[66].id, "R25-TOOLTIP-UPDATES");
+        assert_eq!(CHECKS[67].id, "R25-EXPORT-FOCUS");
+        assert_eq!(CHECKS[68].id, "R25-SKIN-CONTRAST");
+        assert_eq!(CHECKS[69].id, "R25-OVERLAY-COUNT-CONTRAST");
+        assert_eq!(CHECKS[70].id, "R25-OVERLAY-NAME-CONTRAST");
+        assert_eq!(CHECKS[71].id, "R25-OVERLAY-STATE-CONTRAST");
+    }
+}

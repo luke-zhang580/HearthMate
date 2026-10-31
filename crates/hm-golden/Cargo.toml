@@ -1,0 +1,109 @@
+[package]
+name = "hm-golden"
+description = "HearthMate 金标对拍（dev-only）：读 fixtures/golden/**，与 TS 产物逐字段比对"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hm-core = { path = "../hm-core" }
+hm-data = { path = "../hm-data" }
+serde_json.workspace = true
+indexmap.workspace = true
+# 随包卡库快照是 gzip（`data/cards-snapshot-*.json.gz`）；金标重放要按原样读它。
+flate2.workspace = true
+
+[dev-dependencies]
+# 只有 tests/ 下的对拍用 derive(Deserialize) 读夹具（TD-04）；库本体只用 serde_json::Value
+serde.workspace = true
+tempfile.workspace = true
+# 规则表逐表校验（tests/rule_tables.rs，B2-10）按 RuleExpect 的正则源码核对卡名 / 卡文
+regex.workspace = true
+
+[[test]]
+name = "golden"
+path = "tests/golden.rs"
+
+[[test]]
+name = "deckstring"
+path = "tests/deckstring.rs"
+
+[[test]]
+name = "counters"
+path = "tests/counters.rs"
+
+[[test]]
+name = "rules"
+path = "tests/rules.rs"
+
+# 规则表 × HSJSON 夹具逐表校验与奥秘池覆盖检查（C-12 在 Rust 侧重建，B2-10）
+[[test]]
+name = "rule_tables"
+path = "tests/rule_tables.rs"
+
+[[test]]
+name = "time_vectors"
+path = "tests/time_vectors.rs"
+
+[[test]]
+name = "power_events"
+path = "tests/power_events.rs"
+
+[[test]]
+name = "tracker_vm"
+path = "tests/tracker_vm.rs"
+
+[[test]]
+name = "matches"
+path = "tests/matches.rs"
+
+[[test]]
+name = "arena"
+path = "tests/arena.rs"
+
+[[test]]
+name = "matches_interop"
+path = "tests/matches_interop.rs"
+
+# W1-cards-cloud 的三组对拍
+[[test]]
+name = "cloud_parse"
+path = "tests/cloud_parse.rs"
+
+[[test]]
+name = "cards_snapshot"
+path = "tests/cards_snapshot.rs"
+
+[[test]]
+name = "archetypes"
+path = "tests/archetypes.rs"
+
+# 集成时补：生产卡库（hm-data）与夹具卡库的口径对拍
+[[test]]
+name = "cards_db_parity"
+path = "tests/cards_db_parity.rs"
+
+# B1-13：「无法识别行」计数在全部金标输入上为 0（防误报）
+[[test]]
+name = "parse_errors"
+path = "tests/parse_errors.rs"
+
+# B3-18：真实战棋日志（HearthSim/hsreplay-test-data，CC0）的语义断言
+[[test]]
+name = "real_bg"
+path = "tests/real_bg.rs"
+
+# WP-4B（F1-02）：调度记录状态机在金标事件流上的取数（真实日志 + 合成 mulligan-* case）
+[[test]]
+name = "mulligan"
+path = "tests/mulligan.rs"
+
+# WP-4E / F1-10：本机片段重放（hm_core::replay）在真实日志上的逐回合快照与文字战报
+[[test]]
+name = "replay_turns"
+path = "tests/replay_turns.rs"

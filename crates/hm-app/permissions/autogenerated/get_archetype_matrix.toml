@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-archetype-matrix"
+description = "Enables the get_archetype_matrix command without any pre-configured scope."
+commands.allow = ["get_archetype_matrix"]
+
+[[permission]]
+identifier = "deny-get-archetype-matrix"
+description = "Denies the get_archetype_matrix command without any pre-configured scope."
+commands.deny = ["get_archetype_matrix"]

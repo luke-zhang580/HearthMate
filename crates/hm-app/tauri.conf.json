@@ -1,0 +1,75 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "HearthMate",
+  "version": "0.10.0",
+  "identifier": "com.hearthmate.app",
+  "build": {
+    "frontendDist": "../../dist/tauri",
+    "beforeDevCommand": {
+      "script": "cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle",
+      "wait": true
+    },
+    "beforeBuildCommand": "cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "HearthMate",
+        "url": "index.html",
+        "width": 1000,
+        "height": 700,
+        "minWidth": 820,
+        "minHeight": 520,
+        "resizable": true,
+        "center": true,
+        "visible": false,
+        "backgroundColor": "#151517"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' tauri: http://tauri.localhost https://tauri.localhost; img-src 'self' card-art: data: tauri: http://tauri.localhost https://tauri.localhost http://card-art.localhost https://card-art.localhost asset: http://asset.localhost https://asset.localhost; style-src 'self' tauri: http://tauri.localhost https://tauri.localhost; script-src 'self' 'wasm-unsafe-eval' tauri: http://tauri.localhost https://tauri.localhost; base-uri 'self'; object-src 'none'; form-action 'none'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost tauri: http://tauri.localhost https://tauri.localhost",
+      "assetProtocol": {
+        "enable": true
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "publisher": "HearthMate",
+    "category": "Game",
+    "shortDescription": "炉石传说卡组跟踪与对局助手",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "resources": {
+      "../../locales": "locales",
+      "../../data/archetypes.json": "data/archetypes.json",
+      "../../data/related-cards.json": "data/related-cards.json",
+      "../../data/meta-stats.json": "data/meta-stats.json",
+      "../../data/firestone-pack.json": "data/firestone-pack.json",
+      "../../data/cards-snapshot-zhCN.json.gz": "data/cards-snapshot-zhCN.json.gz",
+      "../../data/cards-snapshot-enUS.json.gz": "data/cards-snapshot-enUS.json.gz",
+      "../../data/rules": "data/rules",
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "both",
+        "languages": ["SimpChinese", "English"],
+        "installerHooks": "windows/installer-hooks.nsh"
+      },
+      "wix": {
+        "language": "zh-CN",
+        "fragmentPaths": ["windows/hearthmate-pdb.wxs"],
+        "componentRefs": ["HearthMatePdb"]
+      }
+    }
+  },
+  "plugins": {}
+}

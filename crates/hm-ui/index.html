@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <!-- hm-ui 的 trunk 入口。r13 w3-switch 起是产品主窗页：tauri.conf.json 主窗 url = index.html，产物由
+         scripts/stage-tauri-frontend.mjs 装配到 dist/tauri 根（npm run build:ui 出产物；悬浮层 / 独立面板本波仍是 TS）。
+         「主窗 main + 悬浮层 overlay」两个 wasm 包（C.md §4.5；w-size 报告 §3.5 / §10.5）：本文件是主窗页，
+         trunk 一次构建同时出两个包——下面第一条 rel="rust" 是主窗包（带 hash，trunk 注入引导脚本），第二条是悬浮层包
+         （data-type="worker" 只为让 trunk 照常编译 / wasm-bindgen（target=web）/ wasm-opt、却不往本页注入脚本，
+         文件名固定 hm-ui-overlay.js / hm-ui-overlay_bg.wasm，由 overlay.html 的引导脚本加载；它不是 Web Worker）。
+         选包在 boot.js：本页带 `?page=overlay|status`，或 Tauri 窗口 label 不是 main 时改载悬浮层包（规则同
+         src/boot.rs 的 Params::parse），其余载主窗包。页面 DOM 全由 wasm 挂到 <body>（主窗 `#app` 与其后的反馈
+         宿主节点，悬浮层 `#deck-panel`）。
+         CSP：源码 meta 与 src/renderer/{index,overlay}.html 的源码基线相同，只在 script-src 加 'wasm-unsafe-eval'
+         （WebAssembly 编译所需，台账 C.md §4.2 CSP 行；verify-production-build 断言「只差这一项」）。与 TS 两页同一
+         做法保留这份 meta：装配时 stage-tauri-frontend.mjs 的 stageHtml 追加 Tauri 专属来源（ipc: / *.localhost /
+         asset: 等，TAURI_CSP_ADDITIONS），装配后必须与 crates/hm-app/tauri.conf.json 的 csp（宿主响应头，script-src
+         同样带 'wasm-unsafe-eval'）逐字相同，否则构建红——页面 meta 与响应头同时生效、取交集。
+         trunk 默认注入的是内联的模块脚本标签，会被 script-src 'self' 拦下，所以 Trunk.toml 用
+         pattern_script 换成外链的 boot.js（同源）；页面里没有任何内联脚本，'wasm-unsafe-eval' 之外不需要再放宽。 -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' card-art: data:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'self'; object-src 'none'; form-action 'none'"
+    />
+    <!-- 主窗首帧后由 wasm 按字典改成 app.title（同 TS applyI18n） -->
+    <title>HearthMate</title>
+    <!-- 不发 /favicon.ico 请求（实测脚本把 4xx 记作页面错误） -->
+    <link rel="icon" href="data:," />
+    <!-- 首帧骨架（r13 w3-parity-fix P2-1）：主窗三张样式表静态挂上（与 TS src/renderer/index.html 同序同路径），wasm
+         下载 / 编译期间页面已是 tokens.css 的 body 底色 var(--hm-base) = #151517（与宿主窗口 backgroundColor 同色；
+         html 无底色时画布取 body 底色），没有无样式闪烁。转载悬浮层包的入口（?page=overlay、非 main 窗口）由
+         src/boot.rs 摘掉这三张、换挂悬浮层三张；图标 sprite 由 boot.js 在 wasm 挂载前注入。 -->
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <link rel="stylesheet" href="./styles/components-main.css" />
+    <link rel="stylesheet" href="./styles/main.css" />
+
+    <!-- WASM 本体：release 档 wasm-opt（只在 --release 时跑）。Rust 1.82+ 的 wasm32 目标默认开这几项特性，
+         wasm-opt 要显式放行，否则校验失败。
+         trunk 的实参顺序是 `-Oz <输入> <下面的参数…>`，wasm-opt 按命令行顺序跑优化，所以实际流水线是
+         「-Oz → --flatten --rereloop（拍平控制流后用 Relooper 重建结构化控制流）→ -Oz -Oz」：只做等价的
+         控制流重排，不改语义。w-size 实测（cc01af80 同一份 wasm-bindgen 产物）：gz 576 684 → 567 297 B
+         （−9.4 KB），raw 1 461 787 → 1 448 014 B，br 434 172 → 425 491 B；wasm-opt 耗时约 5 s → 14 s。
+         试过无效 / 不采用的组合见 impl/r9/reports/w-size.md（-Os / -O3 / -O4 / --converge / --gufa /
+         --monomorphize 等无收益；-tnh / -iit / --low-memory-unused 有小收益但假设「不陷入 / 低 1K 不用」，不采用）。 -->
+    <link
+      data-trunk
+      rel="rust"
+      href="Cargo.toml"
+      data-bin="hm-ui"
+      data-wasm-opt="z"
+      data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --flatten --rereloop -Oz -Oz"
+    />
+    <!-- 悬浮层包（src/bin/hm-ui-overlay.rs）：wasm-opt 参数与主窗包相同 -->
+    <link
+      data-trunk
+      rel="rust"
+      href="Cargo.toml"
+      data-bin="hm-ui-overlay"
+      data-type="worker"
+      data-bindgen-target="web"
+      data-wasm-opt="z"
+      data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --flatten --rereloop -Oz -Oz"
+    />
+    <!-- 引导脚本（pattern_script 与 overlay.html 引用它） -->
+    <link data-trunk rel="copy-file" href="boot.js" />
+    <!-- 悬浮层页（静态，不经 trunk 改写；引导脚本固定指向悬浮层包） -->
+    <link data-trunk rel="copy-file" href="overlay.html" />
+    <!-- 现有样式表原样拷到 dist/styles/（CSS 零改动）；主窗三张在上面静态挂着，转载悬浮层包的入口由 src/boot.rs 换挂 -->
+    <link data-trunk rel="copy-dir" href="../../src/renderer/styles" />
+    <!-- 随包资源：皮肤内置纹理（预设「photo」的 asset:texture-1.jpg）→ dist/assets/skins/，src/skin.rs 的 asset_url
+         按本页 baseURI 解析到这里（r13 parity P1-①） -->
+    <link data-trunk rel="copy-dir" href="../../src/renderer/assets" />
+    <!-- 图标 sprite：boot.js 与胶水 JS 并行取、wasm 挂载前注入 body 最前（没取到由 src/boot.rs 补） -->
+    <link data-trunk rel="copy-file" href="../../src/renderer/icons.svg" />
+    <!-- 字典：无宿主时读（有宿主时字典随 get_state 回包来） -->
+    <link data-trunk rel="copy-file" href="../../locales/zh-CN.json" data-target-path="locales" />
+    <link data-trunk rel="copy-file" href="../../locales/en-US.json" data-target-path="locales" />
+    <!-- 内置样例帧（悬浮层 / 状态页 PoC） -->
+    <link data-trunk rel="copy-dir" href="fixtures" />
+    <!-- 主窗无宿主时的样例整帧：契约往返测试用的那份完整 AppState（不另存副本，直接拷仓库里的夹具） -->
+    <link
+      data-trunk
+      rel="copy-file"
+      href="../hm-core/tests/fixtures/appstate.sample.json"
+      data-target-path="samples"
+    />
+  </head>
+  <body></body>
+</html>

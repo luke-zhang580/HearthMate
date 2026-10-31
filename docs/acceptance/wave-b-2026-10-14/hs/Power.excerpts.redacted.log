@@ -1,0 +1,104 @@
+D 20:25:01.7419313 GameState.DebugPrintPower() - CREATE_GAME
+D 20:25:01.7419313 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=53 CardID=HERO_09aa
+D 20:25:01.7419313 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=54 CardID=HERO_09dbp
+D 20:25:01.7419313 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=55 CardID=HERO_09at
+D 20:25:01.7419313 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=56 CardID=HERO_09athp
+D 20:25:01.7419313 GameState.DebugPrintGame() - BuildNumber=254477
+D 20:25:01.7419313 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 20:25:01.7419313 GameState.DebugPrintGame() - FormatType=FT_WILD
+D 20:25:01.7419313 GameState.DebugPrintGame() - ScenarioID=2
+D 20:25:01.7419313 GameState.DebugPrintGame() - PlayerID=1, PlayerName=<redacted> HUMAN PLAYER
+D 20:25:01.7419313 GameState.DebugPrintGame() - PlayerID=2, PlayerName=<BattleTag>
+D 20:31:09.5667302 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE 
+D 20:36:53.9716254 GameState.DebugPrintPower() - CREATE_GAME
+D 20:36:53.9716254 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=70 CardID=HERO_09aa
+D 20:36:53.9716254 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=71 CardID=HERO_09dbp
+D 20:36:53.9716254 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=72 CardID=HERO_09bd
+D 20:36:53.9716254 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=73 CardID=HERO_09bdhp
+D 20:36:53.9716254 GameState.DebugPrintGame() - BuildNumber=254477
+D 20:36:53.9716254 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 20:36:53.9716254 GameState.DebugPrintGame() - FormatType=FT_WILD
+D 20:36:53.9716254 GameState.DebugPrintGame() - ScenarioID=2
+D 20:36:53.9716254 GameState.DebugPrintGame() - PlayerID=1, PlayerName=<BattleTag>
+D 20:36:53.9716254 GameState.DebugPrintGame() - PlayerID=2, PlayerName=<redacted> HUMAN PLAYER
+D 20:37:07.1866146 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE 
+D 20:37:39.2519743 GameState.DebugPrintPower() - CREATE_GAME
+D 20:37:39.2519743 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=53 CardID=HERO_09aa
+D 20:37:39.2519743 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=54 CardID=HERO_09dbp
+D 20:37:39.2519743 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=55 CardID=HERO_09bk
+D 20:37:39.2519743 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=56 CardID=HERO_09dbp
+D 20:37:39.2519743 GameState.DebugPrintGame() - BuildNumber=254477
+D 20:37:39.2519743 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 20:37:39.2519743 GameState.DebugPrintGame() - FormatType=FT_WILD
+D 20:37:39.2519743 GameState.DebugPrintGame() - ScenarioID=2
+D 20:37:39.2519743 GameState.DebugPrintGame() - PlayerID=1, PlayerName=<BattleTag>
+D 20:37:39.2519743 GameState.DebugPrintGame() - PlayerID=2, PlayerName=<redacted> HUMAN PLAYER
+D 20:38:12.3863954 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE 
+D 20:38:30.7059167 GameState.DebugPrintPower() - CREATE_GAME
+D 20:38:30.7059167 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=50 CardID=HERO_09aa
+D 20:38:30.7059167 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=51 CardID=HERO_09dbp
+D 20:38:30.7059167 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=52 CardID=HERO_09av
+D 20:38:30.7059167 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=53 CardID=HERO_09dbp
+D 20:38:30.7059167 GameState.DebugPrintGame() - BuildNumber=254477
+D 20:38:30.7059167 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 20:38:30.7059167 GameState.DebugPrintGame() - FormatType=FT_WILD
+D 20:38:30.7059167 GameState.DebugPrintGame() - ScenarioID=2
+D 20:38:30.7059167 GameState.DebugPrintGame() - PlayerID=1, PlayerName=<BattleTag>
+D 20:38:30.7059167 GameState.DebugPrintGame() - PlayerID=2, PlayerName=<redacted> HUMAN PLAYER
+D 20:38:45.0539698 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE 
+D 20:39:04.4064419 GameState.DebugPrintPower() - CREATE_GAME
+D 20:39:04.4064419 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=76 CardID=HERO_07bc
+D 20:39:04.4064419 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=77 CardID=HERO_07bchp
+D 20:39:04.4064419 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=78 CardID=HERO_09at
+D 20:39:04.4064419 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=79 CardID=HERO_09athp
+D 20:39:04.4064419 GameState.DebugPrintGame() - BuildNumber=254477
+D 20:39:04.4064419 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 20:39:04.4064419 GameState.DebugPrintGame() - FormatType=FT_WILD
+D 20:39:04.4064419 GameState.DebugPrintGame() - ScenarioID=2
+D 20:39:04.4064419 GameState.DebugPrintGame() - PlayerID=1, PlayerName=<redacted> HUMAN PLAYER
+D 20:39:04.4064419 GameState.DebugPrintGame() - PlayerID=2, PlayerName=<BattleTag>
+D 20:41:48.3759285 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE 
+D 20:42:30.2342302 GameState.DebugPrintPower() - CREATE_GAME
+D 20:42:30.2342302 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=63 CardID=HERO_09aa
+D 20:42:30.2342302 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=64 CardID=HERO_09dbp
+D 20:42:30.2342302 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=65 CardID=HERO_03b
+D 20:42:30.2342302 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=66 CardID=HERO_03bp
+D 20:42:30.2342302 GameState.DebugPrintGame() - BuildNumber=254477
+D 20:42:30.2342302 GameState.DebugPrintGame() - GameType=GT_RANKED
+D 20:42:30.2342302 GameState.DebugPrintGame() - FormatType=FT_WILD
+D 20:42:30.2342302 GameState.DebugPrintGame() - ScenarioID=2
+D 20:42:30.2342302 GameState.DebugPrintGame() - PlayerID=1, PlayerName=<BattleTag>
+D 20:42:30.2342302 GameState.DebugPrintGame() - PlayerID=2, PlayerName=<redacted> HUMAN PLAYER
+D 20:52:21.4780175 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE 
+D 21:15:02.5599849 GameState.DebugPrintPower() - CREATE_GAME
+D 21:15:02.5599849 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=27 CardID=TB_BaconShop_HERO_PH
+D 21:15:02.5599849 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=28 CardID=TB_BaconShop_HERO_PH
+D 21:15:02.5599849 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=49 CardID=TB_BaconShop_HERO_KelThuzad
+D 21:15:02.5599849 GameState.DebugPrintGame() - BuildNumber=254477
+D 21:15:02.5599849 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS
+D 21:15:02.5599849 GameState.DebugPrintGame() - FormatType=FT_WILD
+D 21:15:02.5599849 GameState.DebugPrintGame() - ScenarioID=3459
+D 21:15:02.5599849 GameState.DebugPrintGame() - PlayerID=2, PlayerName=<BattleTag>
+D 21:15:02.5599849 GameState.DebugPrintGame() - PlayerID=10, PlayerName=<redacted>
+D 21:15:03.5619109 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=124 CardID=BG31_HERO_802p
+D 21:15:03.5619109 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=125 CardID=BG31_HERO_802
+D 21:15:03.5951643 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=139 CardID=BG20_HERO_100p
+D 21:15:03.5951643 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=140 CardID=BG20_HERO_100
+D 21:15:10.4183721 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=152 CardID=BG20_HERO_202p
+D 21:15:10.4183721 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=153 CardID=BG20_HERO_202
+D 21:15:13.4051670 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=171 CardID=TB_BaconShop_HERO_08
+D 21:15:16.0745455 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=186 CardID=TB_BaconShop_HERO_59
+D 21:15:24.9675570 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=200 CardID=BG36_HERO_101p
+D 21:15:24.9675570 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=201 CardID=BG36_HERO_101
+D 21:16:12.9824634 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=230 CardID=BG28_HERO_400p
+D 21:16:12.9824634 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=231 CardID=BG28_HERO_400_SKIN_B
+D 21:16:29.5333654 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=511 CardID=BG22_HERO_004p
+D 21:17:01.6659999 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=861 CardID=BG20_HERO_202p
+D 21:17:48.0652599 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=1268 CardID=BG20_HERO_202p
+D 21:18:52.1975767 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=1848 CardID=BG20_HERO_202p
+D 21:20:13.0306869 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=2471 CardID=BG20_HERO_202p
+D 21:22:14.4557674 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=3148 CardID=BG20_HERO_202p
+D 21:22:16.5259742 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=3158 CardID=BG20_HERO_301p
+D 21:23:50.4705989 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=3790 CardID=BG20_HERO_202p
+D 21:25:43.7721033 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=4754 CardID=BG20_HERO_202p
+D 21:44:47.4633054 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE 

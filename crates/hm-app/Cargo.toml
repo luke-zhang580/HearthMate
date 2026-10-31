@@ -1,0 +1,152 @@
+[package]
+name = "hm-app"
+description = "HearthMate Tauri v2 壳：窗口 / 悬浮层 / 托盘 / 热键 / IPC 命令 / 状态广播"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# 更新检查源（D3 / EN-04）：GitHub `owner/repo`，空 = 不检查更新（出厂即空）。build.rs 按行读出、经
+# `HM_UPDATE_REPO` 编进二进制（`update::BUNDLED_UPDATE_REPO`）；运行期环境变量 `HEARTHMATE_UPDATE_REPO`
+# 优先，填了非法值即明确关闭。原在仓库根 package.json 的 `hearthmate.updateRepo`（r7-wasm0a：Rust 不再
+# include_str! npm 物件）。只写一行 `update-repo = "owner/repo"`，不要跨行、不要转义。
+[package.metadata.hearthmate]
+update-repo = ""
+
+[lints]
+workspace = true
+
+# 库 + 可执行：tauri 的移动端入口约定（run() 在 lib，main.rs 只调用它）。
+# 名字用下划线，`hm-app` 作 crate 名时 rustc 会自动改写，显式写出免得两处不一致。
+[lib]
+name = "hm_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hearthmate"
+path = "src/main.rs"
+
+[features]
+# 生产网络实现（`hm_data::net::http_client::ReqwestHttpClient`）。默认开：
+# W2-data 的卡库下载 / 云统计 / 卡图回源 / 更新检查都要真取数；关掉则整条出网降级成
+# `OfflineHttpClient`（本地缓存照常可用），便于无网 CI 只跑纯逻辑。
+default = ["reqwest-net"]
+reqwest-net = ["hm-data/reqwest-client", "dep:reqwest"]
+
+[build-dependencies]
+tauri-build = { workspace = true, features = [] }
+
+[dependencies]
+hm-core = { path = "../hm-core" }
+# 下沉出去的纯业务规则（WP-2C）：搬走的模块在本 crate 原位留垫片 `pub use hm_domain::X::*;`
+hm-domain = { path = "../hm-domain" }
+hm-data = { path = "../hm-data" }
+# 手动代理需要直接构造 reqwest client（阻塞档，与 hm-data 的 HttpClient 同一棵树）
+reqwest = { workspace = true, optional = true }
+hm-memory = { path = "../hm-memory" }
+# tray-icon：托盘由本 crate 自己建（mainShell.createTray 对位）。
+# protocol-asset：`app.security.assetProtocol` 打开后 tauri-build 会校验这个 feature
+#   （自定义底图经 convertFileSrc 走 asset: 协议读 `<userData>/skins/**`；放行根由 boot 时
+#   `asset_protocol_scope().allow_directory` 动态加，见 paths::skins_dir / EN-02）。
+# image-png：分享图落盘后经 `tauri::image::Image::from_bytes` 解 PNG 写剪贴板（M1）；
+#   依赖的 image / png 已因剪贴板插件（arboard）在锁里，不新增 crate。
+tauri = { workspace = true, features = ["tray-icon", "protocol-asset", "image-png"] }
+tauri-plugin-autostart.workspace = true
+tauri-plugin-clipboard-manager.workspace = true
+tauri-plugin-dialog.workspace = true
+tauri-plugin-global-shortcut.workspace = true
+tauri-plugin-opener.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+# integrations 要监听 127.0.0.1 与连 irc.chat.twitch.tv，工作区档位里没有 net
+tokio = { workspace = true, features = ["net"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+# ── integrations（W1-integrations；跨包改动只有本文件）────────────────────────────
+# OBS：obs-websocket v5 客户端。开 `tls`（IR-D-14：`wss://` 真走 TLS，= tokio-websockets 的
+# `ring` + `rustls-webpki-roots`，ring / rustls / webpki-roots 本就经 Twitch 与 reqwest 在树里）；
+# 不开 `events`（TS 的 eventSubscriptions = 0，关掉 events 时 obws 正好发 EventSubscription::NONE）。
+obws = { version = "0.15", default-features = false, features = ["tls"] }
+# HTTP 覆盖页：axum 路由 + hyper 连接层（为了 headersTimeout / maxConnections 自己接 accept 循环）
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower = { version = "0.5", features = ["util"] }
+form_urlencoded = "1"
+# Twitch：手写最小 IRC over TLS（不用 twitch-irc，理由见 integrations 模块头 §4）
+# `aws_lc_rs`（IR2-J-07）：`tls::install_process_crypto_provider` 在启动时装进程默认 aws-lc-rs——与 reqwest
+# 自带的默认同一套；reqwest 的 `rustls` 特性本就开着它（Cargo.lock 无变化），这里显式写出免得依赖别的包的特性。
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "ring", "logging", "tls12"] }
+webpki-roots = "1"
+# 共用小件：obs 鉴权向量（sha2+base64）、覆盖页 token（rand/hex/sha2/subtle 常量时间比较）、
+# OBS 地址解析（url）
+base64 = "0.22"
+hex = "0.4"
+rand = "0.9"
+sha2.workspace = true
+subtle = "2"
+url.workspace = true
+
+# 单实例插件只在桌面端有意义（也只在桌面端编译）
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance.workspace = true
+
+# Win32 直调：悬浮层穿透命中测试的 GetCursorPos（overlay.rs）、首启语言 GetUserDefaultLocaleName（app.rs）。
+# 密钥：Windows 凭据管理器（Electron safeStorage 的对位物）。非 Windows 走 secrets（crates/hm-app/src/secrets.rs）的
+# 明文文件回落（目标平台只有 Windows；Linux 的 secret-service 需要 DBus，无头开发机上必然失败，
+# 还会拖进十余个只在 Linux 有意义的依赖）。
+[target.'cfg(windows)'.dependencies]
+# 分享图使用显式窗口所有者；复用 arboard 已锁定的底层库和 HGLOBAL / 关闭保护。
+clipboard-win = "5.4.1"
+# 系统通知直调 WinRT toast（U14 真机：插件 2.4 在异步任务里吞掉 `show()` 的错误，失败无从定位）。
+# 只依赖 Windows 通知库，不注册前端通知插件或注入其权限探测脚本。
+tauri-winrt-notification = "0.8"
+# Win32_Globalization：首启语言取 GetUserDefaultLocaleName（CR-43，app.rs::platform_locale）。
+# Win32_System_Threading：安装目录由运行中炉石进程的映像路径兜底（B1-04，hs_path::process_image_path）。
+# Win32_UI_Input_KeyboardAndMouse：锁定态「按住 Alt 临时交互」读全局键态 GetAsyncKeyState（D-12，overlay.rs）。
+# Win32_System_Diagnostics_Debug：进程最早处 SetErrorMode（IR2-J-08，lib.rs：空读卡器 / 无盘光驱不弹「没有磁盘」）。
+# Win32_Storage_FileSystem + Win32_System_WindowsProgramming：安装目录候选按盘符类型过滤
+#   GetLogicalDrives / GetDriveTypeW / DRIVE_FIXED（IR2-J-08，hs_path.rs）。
+# Win32_Networking_WinHttp：代理「跟随系统」按 PAC / WPAD 逐地址取代理——WinHttpGetIEProxyConfigForCurrentUser /
+#   WinHttpOpen / WinHttpGetProxyForUrl（IR2-D-02，system_proxy/winhttp.rs）。只加特性，Cargo.lock 不变。
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Networking_WinHttp",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+winreg = "0.55"
+# WebView2 渲染进程失败的恢复（IR2-D-01，windows.rs）：`ICoreWebView2::add_ProcessFailed` 的事件处理器
+# 与 `Interface::cast`（取 Args2 的原因 / 退出码）。两个都已经在依赖树里（wry → webview2-com 0.38 →
+# windows-core 0.61），版本与 wry 用的一致，不引新 crate。
+webview2-com = "0.38"
+windows-core = "0.61"
+
+[dev-dependencies]
+hm-data = { path = "../hm-data", features = ["test-support"] }
+hm-core = { path = "../hm-core", features = ["ts-export"] }
+# `test`：MockRuntime（`tauri::test::mock_builder`）。只为 AR-04 的定向投递回归——
+# 在不起真 webview 的前提下验证 `emit_to` 只到目标窗口（旧 `win.emit` 是全局广播）。
+tauri = { workspace = true, features = ["tray-icon", "protocol-asset", "test"] }
+ts-rs.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
+tempfile.workspace = true
+# IR2-J-04 / IR2-J-14：假 obs-websocket v5 服务端（tokio-websockets 的 server 半边 + Sink / Stream 扩展，
+# 与 obws 自带 mock 同一套）。两个包本就经 obws 在依赖树里，只给 hm-app 加依赖边、不加新包
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-websockets = { version = "0.13", default-features = false, features = ["server"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# allocation_probe 只读默认进程堆摘要；动态查 HeapSummary，旧系统明确记为不可用。
+windows-sys = { workspace = true, features = ["Win32_System_Memory", "Win32_System_LibraryLoader"] }
