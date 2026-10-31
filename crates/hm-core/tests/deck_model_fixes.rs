@@ -210,7 +210,7 @@ fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
         "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Entities[0]=[entityName=小鬼奶奶 id=135 zone=SETASIDE zonePos=0 cardId=JAIL_399t1 player=2]".into(),
     ];
     feed(&mut t, &parse(&mut parser, &choice));
-    let chosen = vec![
+    let chosen = [
         "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - id=3 Player=Opp#456 EntitiesCount=1".into(),
         "D 10:00:02.0000000 GameState.DebugPrintEntitiesChosen() - Entities[0]=[entityName=小鬼奶奶 id=135 zone=SETASIDE zonePos=0 cardId=JAIL_399t1 player=2]".into(),
     ];

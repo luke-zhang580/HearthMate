@@ -2035,6 +2035,10 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
+        assert_eq!(CHECKS.len(), 74);
+        assert_eq!(CHECKS[0].id, "OVERLAY-MAX-HEALTH");
+        assert_eq!(CHECKS[1].id, "OVERLAY-PANEL-DRAG");
+        let checks = &CHECKS[2..];
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
@@ -2042,32 +2046,32 @@ mod tests {
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
-        assert_eq!(CHECKS.len(), 72);
+        assert_eq!(checks.len(), 72);
         assert_eq!(
-            CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
+            checks.iter().filter(|c| c.needs_settings_schema).count(),
             16
         );
-        assert_eq!(CHECKS[14].id, "IR2-E-12/32");
-        assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
-        assert!(CHECKS[36..40].iter().all(|c| c.id.starts_with("TSPORT-B-")));
-        assert!(CHECKS[40..55].iter().all(|c| c.id.starts_with("A10-W-")));
-        assert_eq!(CHECKS[52].id, "A10-W-29");
-        assert_eq!(CHECKS[53].id, "A10-W-30");
-        assert_eq!(CHECKS[54].id, "A10-W-31");
-        let audit: Vec<&str> = CHECKS[55..58].iter().map(|c| c.id).collect();
+        assert_eq!(checks[14].id, "IR2-E-12/32");
+        assert!(checks[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
+        assert!(checks[36..40].iter().all(|c| c.id.starts_with("TSPORT-B-")));
+        assert!(checks[40..55].iter().all(|c| c.id.starts_with("A10-W-")));
+        assert_eq!(checks[52].id, "A10-W-29");
+        assert_eq!(checks[53].id, "A10-W-30");
+        assert_eq!(checks[54].id, "A10-W-31");
+        let audit: Vec<&str> = checks[55..58].iter().map(|c| c.id).collect();
         assert_eq!(audit, ["AUDIT-A04", "AUDIT-A05", "AUDIT-A06"]);
-        let wp17: Vec<&str> = CHECKS[58..60].iter().map(|c| c.id).collect();
+        let wp17: Vec<&str> = checks[58..60].iter().map(|c| c.id).collect();
         assert_eq!(wp17, ["W-U3", "W-O6"]);
-        let rr: Vec<&str> = CHECKS[60..63].iter().map(|c| c.id).collect();
+        let rr: Vec<&str> = checks[60..63].iter().map(|c| c.id).collect();
         assert_eq!(rr, ["RR-BUILDER", "RR-SKIN", "RR-RESTORE"]);
-        assert_eq!(CHECKS[63].id, "R25-CARD-DETAILS");
-        assert_eq!(CHECKS[64].id, "R25-MATCH-PAGES");
-        assert_eq!(CHECKS[65].id, "R25-REPLAY-RETRY");
-        assert_eq!(CHECKS[66].id, "R25-TOOLTIP-UPDATES");
-        assert_eq!(CHECKS[67].id, "R25-EXPORT-FOCUS");
-        assert_eq!(CHECKS[68].id, "R25-SKIN-CONTRAST");
-        assert_eq!(CHECKS[69].id, "R25-OVERLAY-COUNT-CONTRAST");
-        assert_eq!(CHECKS[70].id, "R25-OVERLAY-NAME-CONTRAST");
-        assert_eq!(CHECKS[71].id, "R25-OVERLAY-STATE-CONTRAST");
+        assert_eq!(checks[63].id, "R25-CARD-DETAILS");
+        assert_eq!(checks[64].id, "R25-MATCH-PAGES");
+        assert_eq!(checks[65].id, "R25-REPLAY-RETRY");
+        assert_eq!(checks[66].id, "R25-TOOLTIP-UPDATES");
+        assert_eq!(checks[67].id, "R25-EXPORT-FOCUS");
+        assert_eq!(checks[68].id, "R25-SKIN-CONTRAST");
+        assert_eq!(checks[69].id, "R25-OVERLAY-COUNT-CONTRAST");
+        assert_eq!(checks[70].id, "R25-OVERLAY-NAME-CONTRAST");
+        assert_eq!(checks[71].id, "R25-OVERLAY-STATE-CONTRAST");
     }
 }
