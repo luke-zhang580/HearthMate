@@ -1230,11 +1230,25 @@ impl Smoke {
  check('rollback evaluation keeps the saved preset and newer unsubmitted colour',draft.skinPreset==='ivory'&&draft.skinAccent==='#9966cc'&&document.querySelector('input[data-setting="skinAccent"]').value==='#9966cc'&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{preset:draft.skinPreset,accent:draft.skinAccent,waitingAccent:read()});
  await release('skin_evaluate_draft',draftN);await until(()=>read()===expected);
  check('multi-key failure preserves newer same-value unsubmitted preview',read()===expected&&document.querySelector('input[data-setting="skinAccent"]').value==='#9966cc'&&calls('set_setting').length===n+1&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected,actual:read()});
- pick('linked');await until(()=>window.__HM_MOCK__.getState().settings.skinPreset==='linked');await flush();
  const panel=document.querySelector('.skin-preview-panel'),preview=document.getElementById('skin-preview');
  const alpha=()=>Number(panel.style.getPropertyValue('--panel-alpha'));
  const font=()=>parseFloat(getComputedStyle(panel).fontSize);
- check('linked preview uses the overlay palette and readable sample cards',panel.dataset.tileTone==='dark'&&document.documentElement.dataset.base==='light'&&panel.textContent.includes('寒冰箭')&&panel.textContent.includes('样本较少')&&preview.textContent.includes('牌桌示意'),{tone:panel.dataset.tileTone,text:panel.textContent});
+ // set_setting 先改 mock 的 settings，再异步求值并推送 skin；预设 id 和两帧都不足以证明新预览已生效。
+ // 等到宿主 VM 与局部预览一致，再检验滑杆的即时反馈，保留 linked 的浅主窗 / 深悬浮层约束。
+ const linkedState=()=>{const host=window.__HM_MOCK__.getState();return {
+   preset:host.settings.skinPreset,hostTone:host.skin?.overlay?.tileTone,
+   hostBase:host.skin?.main?.base,base:document.documentElement.dataset.base,
+   tone:panel.dataset.tileTone,alpha:alpha(),hostAlpha:host.skin?.overlay?.panelAlpha,
+   surface:panel.style.getPropertyValue('--hm-surface-rgb').trim()};};
+ const linkedReady=()=>{const host=window.__HM_MOCK__.getState(),vm=host.skin?.overlay;return (
+   host.settings.skinPreset==='linked'&&host.skin?.main?.base==='light'&&
+   vm?.tileTone==='dark'&&panel.dataset.tileTone==='dark'&&
+   document.documentElement.dataset.base==='light'&&alpha()===vm.panelAlpha&&
+   Object.entries(vm.cssVars).every(([key,value])=>panel.style.getPropertyValue(key).trim()===value.trim()));};
+ pick('linked');
+ try{await until(linkedReady);}catch(error){throw Error('linked preview did not settle: '+JSON.stringify(linkedState())+'; '+error.message);}
+ await flush();
+ check('linked preview uses the overlay palette and readable sample cards',linkedReady()&&panel.textContent.includes('寒冰箭')&&panel.textContent.includes('样本较少')&&preview.textContent.includes('牌桌示意'),{...linkedState(),text:panel.textContent});
  const savedAlpha=alpha();n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
  input('set-opacity','0.4');await flush();
  check('opacity follows the slider before commit',alpha()===0.4,{alpha:alpha()});
