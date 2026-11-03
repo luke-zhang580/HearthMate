@@ -140,14 +140,16 @@ jobs:
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         id: install-deny
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.20.2
+      - name: Show cargo-deny version
+        run: cargo deny --version
       - name: cargo deny (workspace)
-        run: cargo deny --locked check advisories licenses bans sources
+        run: cargo deny --locked --config deny.toml check advisories licenses bans sources
       # 三份各自一步、互不依赖：前一份红了后面照跑（cargo-deny 装上了就跑），一次看全三份的结论
       - name: cargo deny (hm-ui)
         if: ${{ !cancelled() && steps.install-deny.outcome == 'success' }}
-        run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml check --config deny.toml advisories licenses bans sources
+        run: cargo deny --locked --config deny.toml --manifest-path crates/hm-ui/Cargo.toml check advisories licenses bans sources
       # hm-browser 不随安装包发（CI / 本机的冒烟与测量工具），但它的依赖在 CI runner 上执行，公告与来源照审
       - name: cargo deny (hm-browser)
         if: ${{ !cancelled() && steps.install-deny.outcome == 'success' }}
-        run: cargo deny --locked --manifest-path crates/hm-browser/Cargo.toml check --config deny.toml advisories licenses bans sources
+        run: cargo deny --locked --config deny.toml --manifest-path crates/hm-browser/Cargo.toml check advisories licenses bans sources

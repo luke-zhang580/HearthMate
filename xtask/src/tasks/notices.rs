@@ -37,12 +37,12 @@ const TEMPLATE_PLACEHOLDERS: [&str; 4] = [
     "Internet Systems Consortium",
 ];
 
-/// 许可证正文里像源码的行（IR2-B-10），JS 写法原样
+/// 许可证正文里像源码的行（IR2-B-10），包含源文件头许可证后面的 Rust const fn。
 const SOURCE_CODE_LINE: [&str; 5] = [
     r"^\s*#\s*(include|ifndef|ifdef|define|endif|pragma)\b",
     r"^\s*typedef\s+(struct|enum|union)\b",
     r"^\s*#!?\[[a-z_]+",
-    r"^\s*(pub(\([a-z]+\))?\s+)?(fn|mod|struct|enum|trait|impl)\s+[A-Za-z_]\w*",
+    r"^\s*(pub(\([a-z]+\))?\s+)?((const\s+)?fn|mod|struct|enum|trait|impl)\s+[A-Za-z_]\w*",
     r"^\s*(pub\s+)?use\s+[a-z_]\w*(::|;)",
 ];
 
@@ -1002,6 +1002,31 @@ mod tests {
             trim_source_header_licenses(&section, &checks),
             format!("{sep}ISC License\n\nUsed by:\n  - ring 0.17.0\n\n/* Copyright X\n * Permission granted */\n\n{sep}MIT\n")
         );
+
+        // cargo-about 把 ring 的 const fn 源文件当成许可正文时，版权头保留，文档与函数体都截掉。
+        let header = "// Copyright 2022 Brian Smith.\n// Permission granted.\n";
+        for declaration in [
+            "pub const fn unwrap_const<T>(x: Option<T>) -> T",
+            "const fn unwrap_const<T>(x: Option<T>) -> T",
+            "pub(crate) const fn unwrap_const<T>(x: Option<T>) -> T",
+        ] {
+            let section = format!(
+                "{sep}ISC License\n\nUsed by:\n  - ring 0.17.14\n\n{header}\n\
+                 /// Polyfill for Option::unwrap().\n{declaration}\n\
+                 where T: Copy,\n{{\n    x.unwrap()\n}}\n\n{sep}MIT\n"
+            );
+            assert!(
+                super::notices_problems(Some(&section), "", None, &checks)
+                    .iter()
+                    .any(|p| p.contains("许可证正文里夹着源码")),
+                "未拦下 {declaration}"
+            );
+            assert_eq!(
+                trim_source_header_licenses(&section, &checks),
+                format!("{sep}ISC License\n\nUsed by:\n  - ring 0.17.14\n\n{header}\n{sep}MIT\n"),
+                "{declaration}"
+            );
+        }
     }
 
     #[test]

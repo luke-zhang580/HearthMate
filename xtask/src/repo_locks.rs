@@ -592,17 +592,17 @@ fn deny_toml_follows_the_license_policy() {
     let has_line = |want: &str| workflow.lines().any(|l| l.trim() == want);
     let checks = "advisories licenses bans sources";
     assert!(has_line(&format!(
-        "run: cargo deny --locked check {checks}"
+        "run: cargo deny --locked --config deny.toml check {checks}"
     )));
     for krate in ["hm-ui", "hm-browser"] {
         assert!(
             has_line(&format!(
-                "run: cargo deny --locked --manifest-path crates/{krate}/Cargo.toml check --config deny.toml {checks}"
+                "run: cargo deny --locked --config deny.toml --manifest-path crates/{krate}/Cargo.toml check {checks}"
             )),
             "deps-audit 缺 {krate}"
         );
     }
-    assert!(workflow.contains("tool: cargo-deny"));
+    assert!(has_line("tool: cargo-deny@0.20.2"));
     assert!(workflow.contains("branches: ['feat/rust-rewrite', 'master']"));
 }
 
