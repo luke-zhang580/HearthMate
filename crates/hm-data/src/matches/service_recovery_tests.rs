@@ -598,11 +598,8 @@ fn unresolved_clear_rollback_does_not_accept_the_uncommitted_catchup_boundary() 
     let dir = tempfile::tempdir().expect("临时目录");
     let pending = dir.path().join(PENDING_MATCHES_FILE);
     let restore = dir.path().join("pending-matches.json.clear-restore-1");
-    std::fs::write(
-        &pending,
-        r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":1000}"#,
-    )
-    .expect("清除中的新边界");
+    let original = r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":1000}"#;
+    std::fs::write(&pending, original).expect("清除中的新边界");
     std::fs::create_dir(&restore).expect("回滚副本暂不可读");
     std::fs::write(
         dir.path().join("matches.clear-journal.json"),
@@ -619,7 +616,22 @@ fn unresolved_clear_rollback_does_not_accept_the_uncommitted_catchup_boundary() 
         landed.queued && !landed.appended,
         "不能按未提交边界静默丢弃：{landed:?}"
     );
+    for _ in 0..MAX_MATCH_WRITE_ATTEMPTS + 5 {
+        assert_eq!(service.retry_pending_matches().appended, 0);
+    }
+    {
+        let queue = lock(&service.queue);
+        assert_eq!(queue.pending.len(), 1);
+        assert_eq!(queue.pending[0].attempts, 0, "回滚拒写不消耗重试次数");
+        assert!(queue.failed.is_empty(), "回滚拒写不能转为 exhausted");
+        assert!(queue.spill_error.is_some(), "应报告 spill 保护性拒写");
+    }
     assert!(service.flush().is_err(), "不能覆盖待还原文件");
+    assert_eq!(
+        std::fs::read_to_string(&pending).expect("保留原件"),
+        original,
+        "重试和检查点均不能覆盖未完成回滚的 pending 原件"
+    );
     drop(service);
     std::fs::remove_dir(&restore).expect("解除回滚故障");
     std::fs::write(

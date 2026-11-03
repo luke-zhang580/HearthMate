@@ -24,7 +24,13 @@ $script:scenario = 'healthy'
 
 # Simulate externally observable tool behavior, including an executable that
 # claims success but fails to produce its output. Never run the fake binaries.
-function Find-DoctorTool { param([string]$Name) return $null }
+function Find-DoctorTool {
+    param([string]$Name)
+    # Keep discovery inside the simulated environment instead of falling back
+    # to the runner's Visual Studio installation under ProgramFiles(x86).
+    if ($Name -eq 'vswhere.exe') { return 'fake-vswhere.exe' }
+    return $null
+}
 function Find-ResourceCompiler {
     if ($script:scenario -ne 'missing-rc') { 'fake-rc.exe' }
 }
@@ -56,6 +62,7 @@ function Invoke-DoctorCommand {
         'trunk' { $output = if ($script:scenario -eq 'wrong-trunk') { 'trunk 0.0.0' } else { "trunk $trunkVersion" } }
         'cargo-tauri' { $output = "tauri-cli $tauriVersion" }
         'gzip' { $output = 'gzip 1.13' }
+        'fake-vswhere.exe' { $output = 'C:\FakeVisualStudio' }
         'fake-rc.exe' {
             if ($script:scenario -ne 'rc-no-output') { [IO.File]::WriteAllText($Arguments[2], 'fake resource output') }
         }
@@ -90,6 +97,7 @@ try {
             Assert-Doctor (@($report.checks | Where-Object { $_.name -eq $case[1] -and $_.status -eq 'fail' }).Count -eq 1) "Missing failure: $($case[1])."
         }
         Assert-Doctor ($report.lockfiles.Count -eq 3 -and $report.sources.Count -eq 1) 'Candidate fingerprints are missing.'
+        Assert-Doctor ($report.visualStudio -eq 'C:\FakeVisualStudio') 'Visual Studio discovery must use the simulated environment.'
         Assert-Doctor ($report.workingTree -eq ' M README.md') 'Dirty candidates must be recorded honestly.'
         Assert-Doctor ($env:RUSTUP_AUTO_INSTALL -eq '1') 'Preflight leaked environment changes.'
         Assert-Doctor ((Get-Location).Path -eq $testRoot) 'Preflight changed the caller working directory.'
