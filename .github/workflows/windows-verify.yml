@@ -142,7 +142,7 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
       - name: Show cargo-deny version
-        run: cargo deny --version
+        run: cargo deny --locked --version
       - name: cargo deny (workspace)
         run: cargo deny --locked --config deny.toml check advisories licenses bans sources
       # 三份各自一步、互不依赖：前一份红了后面照跑（cargo-deny 装上了就跑），一次看全三份的结论
