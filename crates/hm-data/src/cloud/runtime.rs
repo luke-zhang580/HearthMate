@@ -429,12 +429,25 @@ impl CloudService {
         }
     }
 
+    /// 清理废缓存，并返回允许等待下一次刷新的缓存年龄。
+    /// 磁盘缓存新鲜不代表内存已装载：首次启动 / 切换配置后必须立即跑一轮，
+    /// 由各端点的 TTL 命中磁盘缓存并发布数据，不能空着内存等到缓存过期。
     pub fn prepare_cache(&self, now: i64) -> Option<f64> {
-        let round = Self::round(&lock(&self.inner), now);
+        let (round, loaded) = {
+            let inner = lock(&self.inner);
+            (
+                Self::round(&inner, now),
+                inner.state.stats_fetched_at.is_some() || inner.state.stats_stale_at.is_some(),
+            )
+        };
         round
             .service
             .prune_cache(super::service::CLOUD_CACHE_PRUNE_AGE_MS, now as f64);
-        round.service.oldest_cache_age_ms()
+        if loaded {
+            round.service.oldest_cache_age_ms()
+        } else {
+            None
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]

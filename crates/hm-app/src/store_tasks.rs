@@ -465,7 +465,7 @@ pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
 
 /* ───────────────────────── 云统计编排 ───────────────────────── */
 
-/// 设置开关驱动（TS `syncCloudStats`）：按磁盘缓存年龄决定首刷延迟，之后固定 12 h。
+/// 设置开关驱动：未装载数据时立即恢复缓存；已有数据时按缓存年龄安排后续刷新。
 pub fn sync_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let settings = settings_snapshot(app);
@@ -489,6 +489,7 @@ pub fn sync_cloud_stats(app: &AppHandle) {
         .ok()
         .flatten();
         let delay = startup_delay_ms(age).max(0) as u64;
+        tracing::info!(delay_ms = delay, "[cloud] 启动统计加载调度");
         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         loop {
             if !stores.revisions.cloud_loop_current(epoch) {

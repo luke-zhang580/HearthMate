@@ -3516,6 +3516,68 @@ mod tests {
         );
     }
 
+    #[test]
+    fn fresh_cloud_cache_is_loaded_before_startup_waits_for_ttl() {
+        use crate::test_support::GatedHttp;
+        use hm_data::cloud::orchestrate::startup_delay_ms;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let (http, _entered) = GatedHttp::failing();
+        http.open();
+        stores.set_http_for_test(http);
+        let on = SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..SettingsSnapshot::default()
+        };
+        stores.apply_cloud_settings(&on);
+        let now = hm_data::clock::system_now_ms();
+        let fetched_at = now - 60_000;
+        let name = stores.cloud().current_slice_cache_keys(now)[1].clone();
+        assert!(name.starts_with("bg-hero-stats-"));
+        std::fs::create_dir_all(&stores.paths().cloud_cache).expect("缓存目录");
+        std::fs::write(
+            stores.paths().cloud_cache.join(format!("{name}.json")),
+            json!({
+                "fetchedAt": fetched_at,
+                "data": { "heroStats": [
+                    { "heroCardId": "BG_HERO_A", "averagePosition": 3.42, "dataPoints": 1000 }
+                ] }
+            })
+            .to_string(),
+        )
+        .expect("写新鲜磁盘缓存");
+        assert!(stores.cloud_snapshot().state.bg_heroes.is_none());
+        assert_eq!(
+            startup_delay_ms(stores.cloud().prepare_cache(now)),
+            0,
+            "内存没有数据时，不能因为磁盘缓存还有约 12 小时有效期就推迟首次装载"
+        );
+        assert!(super::refresh_cloud_stats_blocking(&stores, &on));
+        let loaded = stores.cloud_snapshot();
+        assert!(loaded
+            .state
+            .bg_heroes
+            .as_ref()
+            .is_some_and(|m| m.contains_key("BG_HERO_A")));
+        assert_eq!(
+            loaded.state.stats_fetched_at,
+            Some(fetched_at as f64),
+            "界面使用缓存的真实抓取时间，而不是伪报刚更新"
+        );
+        assert!(
+            startup_delay_ms(stores.cloud().prepare_cache(now)) > 0,
+            "数据已发布后继续尊重有效缓存，不重复出网刷新"
+        );
+        stores.apply_cloud_settings(&SettingsSnapshot::default());
+        stores.apply_cloud_settings(&on);
+        assert!(stores.cloud_snapshot().state.bg_heroes.is_none());
+        assert_eq!(
+            startup_delay_ms(stores.cloud().prepare_cache(now)),
+            0,
+            "重新启用云统计清空了内存，也必须立即恢复缓存"
+        );
+    }
+
     /// CR-56：云刷新拿到的竞技场发现池要挂进对局引擎（TS `tracker.setArenaDiscoverIds`），
     /// 否则发现池过滤恒关。离线时走陈旧缓存回落，同样生效；新装配的引擎也补挂。
     #[test]
