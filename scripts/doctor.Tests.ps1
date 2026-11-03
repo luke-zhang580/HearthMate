@@ -109,3 +109,6 @@ try {
 }
 Assert-Doctor ((Get-Location).Path -eq $initialLocation) 'Regression checks changed the caller working directory.'
 Write-Host 'Doctor: 8 checks passed (2 command checks, 6 simulated environments).'
+# The intentional native exit-7 probe leaves LASTEXITCODE nonzero. Publish the
+# suite result only after every assertion and cleanup check has completed.
+exit 0
