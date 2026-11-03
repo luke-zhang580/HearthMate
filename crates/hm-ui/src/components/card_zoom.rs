@@ -403,9 +403,10 @@ fn pool_filter<'a>(cards: &'a [CardLiteVM], f: &PoolFilter) -> Vec<&'a CardLiteV
 
 /// 费用 chip：去重后按数值升序，附张数（TS `costs` + `${cost}×${n}`）。
 fn pool_cost_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
-    let mut costs: Vec<i64> = cards.iter().map(|c| c.cost.max(0)).collect();
-    costs.sort_unstable();
-    costs.dedup();
+    let mut costs = Vec::new();
+    for c in cards {
+        pool_insert_unique_i64(&mut costs, c.cost.max(0));
+    }
     costs
         .into_iter()
         .map(|k| {
@@ -413,6 +414,13 @@ fn pool_cost_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
             (k.to_string(), n)
         })
         .collect()
+}
+
+/// 数值 chip 的有序唯一插入：与排序后去重同序，集合只存不同值；同 [`pool_types`] 不为小值域引入整套排序。
+fn pool_insert_unique_i64(values: &mut Vec<i64>, value: i64) {
+    if let Err(at) = values.binary_search(&value) {
+        values.insert(at, value);
+    }
 }
 
 /// 类型 chip：去重、字典序（TS `[...new Set(types)].sort()`）。
@@ -435,18 +443,18 @@ fn pool_types(cards: &[CardLiteVM]) -> Vec<String> {
 
 /// 身材 chip（攻 / 血）：去重值多于 1 个才出；`< 6` 的逐个升序，另有 `6+` 一档（TS atks / hps 段）。
 fn pool_stat_chips(values: impl Iterator<Item = Option<i64>>) -> Option<(Vec<i64>, bool)> {
-    let mut distinct: Vec<i64> = Vec::new();
+    let mut distinct = Vec::new();
     for v in values.flatten() {
-        if !distinct.contains(&v) {
-            distinct.push(v);
-        }
+        pool_insert_unique_i64(&mut distinct, v);
     }
+    // 先按完整值域判是否出 chip：6、7 虽然都落在 6+，仍是两个不同值，须返回 Some。
     if distinct.len() <= 1 {
         return None;
     }
-    let mut compact: Vec<i64> = distinct.iter().copied().filter(|n| *n < 6).collect();
-    compact.sort_unstable();
-    Some((compact, distinct.iter().any(|n| *n >= 6)))
+    let compact_len = distinct.partition_point(|n| *n < 6);
+    let has_large = compact_len < distinct.len();
+    distinct.truncate(compact_len);
+    Some((distinct, has_large))
 }
 
 /// 机制 chip：按出现次数降序（同数保持首次出现顺序），最多 8 个（TS `mechCount` 段）。
@@ -2656,6 +2664,123 @@ mod tests {
                 .collect();
             assert_eq!(pool_types(&cards), old_types(&cards), "前 {n} 张");
             assert_eq!(pool_mech_chips(&cards), old_mech(&cards), "前 {n} 张");
+        }
+    }
+
+    /// 数值 chip 与改前的排序 / 去重逐项对拍：缺值、负费用归零、6+ 合档前的不同值计数与 i64 边界。
+    #[test]
+    fn numeric_pool_chips_match_previous_sorting() {
+        fn old_cost_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
+            let mut costs: Vec<i64> = cards.iter().map(|c| c.cost.max(0)).collect();
+            costs.sort_unstable();
+            costs.dedup();
+            costs
+                .into_iter()
+                .map(|k| {
+                    let n = cards.iter().filter(|c| c.cost.max(0) == k).count();
+                    (k.to_string(), n)
+                })
+                .collect()
+        }
+
+        fn old_stat_chips(values: &[Option<i64>]) -> Option<(Vec<i64>, bool)> {
+            let mut distinct = Vec::new();
+            for v in values.iter().copied().flatten() {
+                if !distinct.contains(&v) {
+                    distinct.push(v);
+                }
+            }
+            if distinct.len() <= 1 {
+                return None;
+            }
+            let mut compact: Vec<i64> = distinct.iter().copied().filter(|n| *n < 6).collect();
+            compact.sort_unstable();
+            Some((compact, distinct.iter().any(|n| *n >= 6)))
+        }
+
+        fn same(values: &[Option<i64>]) {
+            let cards: Vec<CardLiteVM> = values
+                .iter()
+                .copied()
+                .flatten()
+                .map(|cost| card("numeric", cost))
+                .collect();
+            assert_eq!(
+                pool_cost_chips(&cards),
+                old_cost_chips(&cards),
+                "cost: {values:?}"
+            );
+            assert_eq!(
+                pool_stat_chips(values.iter().copied()),
+                old_stat_chips(values),
+                "stat: {values:?}"
+            );
+        }
+
+        let costs: Vec<CardLiteVM> = [i64::MIN, -9, -1, 0, 0, 5, 6, i64::MAX]
+            .into_iter()
+            .map(|cost| card("numeric", cost))
+            .collect();
+        assert_eq!(
+            pool_cost_chips(&costs),
+            vec![
+                ("0".to_owned(), 5),
+                ("5".to_owned(), 1),
+                ("6".to_owned(), 1),
+                (i64::MAX.to_string(), 1),
+            ]
+        );
+        assert_eq!(pool_stat_chips([Some(6), Some(6), None].into_iter()), None);
+        assert_eq!(
+            pool_stat_chips([Some(7), None, Some(6), Some(7)].into_iter()),
+            Some((Vec::new(), true))
+        );
+        assert_eq!(
+            pool_stat_chips([Some(5), Some(6), Some(5)].into_iter()),
+            Some((vec![5], true))
+        );
+
+        // 九个边界值组成长度 0..=4 的全部有序输入：覆盖重复、排列和 None 所处位置，共 7,381 组。
+        const VALUES: [Option<i64>; 9] = [
+            None,
+            Some(i64::MIN),
+            Some(-1),
+            Some(0),
+            Some(1),
+            Some(5),
+            Some(6),
+            Some(7),
+            Some(i64::MAX),
+        ];
+        for len in 0..=4u32 {
+            for mut code in 0..VALUES.len().pow(len) {
+                let mut values = Vec::new();
+                for _ in 0..len {
+                    values.push(VALUES[code % VALUES.len()]);
+                    code /= VALUES.len();
+                }
+                same(&values);
+            }
+        }
+
+        // 长集合：升序、降序、大量重复，另以固定种子混合完整 i64 位型与小值域，覆盖插入移位路径。
+        let mut ascending: Vec<Option<i64>> = (-128..=128).map(Some).collect();
+        same(&ascending);
+        ascending.reverse();
+        same(&ascending);
+        same(&VALUES.into_iter().cycle().take(512).collect::<Vec<_>>());
+        let mut seed = 0xdecafbad5eed_u64;
+        for group in 0..64 {
+            let mut values = Vec::new();
+            for _ in 0..(group * 7 + 1) {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                values.push(match seed & 3 {
+                    0 => None,
+                    1 => Some((seed >> 8) as i64 % 17 - 8),
+                    _ => Some(seed as i64),
+                });
+            }
+            same(&values);
         }
     }
 

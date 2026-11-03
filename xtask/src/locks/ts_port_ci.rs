@@ -547,6 +547,24 @@ fn rust_cascade_smoke_pins_chrome_for_testing() {
     assert!(steps[libs].contains("libnss3"), "装 Chrome 运行库");
     let run = find("Run cascade smoke (hm-browser)");
     assert!(libs < cft_at && cft_at < run, "运行库 → CfT → 冒烟");
+    // 复用正常 release 产物的体积门禁应先于耗时的宿主编译 / schema 导出；测量包不代表出货体积。
+    let build_ui = find("Build hm-ui + stage + verify frontendDist (release)");
+    let size = find("hm-ui size budget");
+    let schema = find("Export settings UI schema (hm-app, ignored test)");
+    must(
+        &steps[build_ui],
+        r"(?m)^\s+run: cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle$",
+        "体积门禁复用不带 --dev / --measure 的 release 产物",
+    );
+    must(
+        &steps[size],
+        r"(?m)^\s+run: cargo xtask ui-size$",
+        "前置门禁只测当前产物，不重编或改写预算",
+    );
+    assert!(
+        build_ui < size && size < schema && schema < run,
+        "release 构建 → 体积门禁 → schema 导出 → 冒烟"
+    );
     // schema 导出红时冒烟照跑（其余各条照出结果），但作业照红（不设 continue-on-error，见上一用例）
     must(
         &steps[run],

@@ -251,6 +251,9 @@ jobs:
         run: cargo build --locked -p xtask
       - name: Build hm-ui + stage + verify frontendDist (release)
         run: cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle
+      # 复用上一步的 release 产物，先检查体积再编宿主导 schema；Windows package 作业仍以 --base 核对上一放行头。
+      - name: hm-ui size budget
+        run: cargo xtask ui-size
       # M8：设置页四条冒烟要宿主 settings_ui_schema() 的真实产出（WASM 设置页的行由宿主下发）。用 hm-app 的 ignored
       # 导出用例现编现导（93cd5374；本机门禁 gate-final2.sh 末段同一条命令）。编 hm-app 要 Tauri 的 Linux 依赖（同
       # rust.yml linux 作业那一组），且 generate_context! 编译期读已装配的 dist/tauri，所以排在前端构建之后。

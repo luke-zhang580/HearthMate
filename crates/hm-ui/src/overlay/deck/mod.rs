@@ -189,15 +189,16 @@ const DECK_FOLD_FAMILIES: [OverlayFoldKey; 5] = [
 /// 折叠表里卡组面板用到的那几项（按键排好序；Memo 的值）：对手面板的 `fxOpp` / `poOpp` 翻转不让卡组面板重量正文
 /// zoom（w4-parity-audit-b §8 R8：此前订阅整张折叠表）。
 fn deck_folds(folds: &HashMap<String, bool>) -> Vec<(String, bool)> {
-    let mut mine: Vec<(String, bool)> = folds
-        .iter()
-        .filter(|(k, _)| {
-            let family = overlay_fold_family(k);
-            DECK_FOLD_FAMILIES.iter().any(|f| f.as_str() == family)
-        })
-        .map(|(k, v)| (k.clone(), *v))
-        .collect();
-    mine.sort();
+    let mut mine: Vec<(String, bool)> = Vec::new();
+    for (key, value) in folds {
+        let family = overlay_fold_family(key);
+        if DECK_FOLD_FAMILIES.iter().any(|f| f.as_str() == family) {
+            // HashMap 的键唯一；按键有序插入与原先的 (String, bool) 排序同序，
+            // 不为这个折叠小表单态化整套稳定排序。
+            let at = mine.partition_point(|(prev, _)| prev < key);
+            mine.insert(at, (key.clone(), *value));
+        }
+    }
     mine
 }
 
@@ -549,6 +550,43 @@ mod tests {
             ]
         );
         assert!(deck_folds(&HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn deck_folds_order_matches_tuple_sort() {
+        let keys = [
+            "myHand",
+            "spare",
+            "spare:ETC_080",
+            "spare:z",
+            "spare:Z",
+            "spare:中",
+            "secrets",
+            "poMine",
+            "fxMine",
+            "fxOpp",
+            "poOpp",
+            "spareX",
+            "",
+        ];
+        for seed in 0..64 {
+            let mut folds = HashMap::new();
+            for step in 0..keys.len() {
+                let i = (step + seed) % keys.len();
+                let i = if seed % 2 == 0 { i } else { keys.len() - 1 - i };
+                folds.insert(keys[i].to_owned(), (step + seed) % 3 == 0);
+            }
+            let mut expected: Vec<(String, bool)> = folds
+                .iter()
+                .filter(|(key, _)| {
+                    let family = overlay_fold_family(key);
+                    DECK_FOLD_FAMILIES.iter().any(|f| f.as_str() == family)
+                })
+                .map(|(key, value)| (key.clone(), *value))
+                .collect();
+            expected.sort();
+            assert_eq!(deck_folds(&folds), expected, "seed {seed}");
+        }
     }
 
     #[test]

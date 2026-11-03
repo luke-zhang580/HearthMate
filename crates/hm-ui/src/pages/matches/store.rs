@@ -591,7 +591,8 @@ pub(super) fn merge_page(
     };
     rows.extend(fresh.into_iter().map(|r| (row_key(&r), r)));
     let mut rows: Vec<Row> = rows.into_values().collect();
-    rows.sort_by(|a, b| {
+    // HashMap 已按 record_key 去重，compare 最后按同一唯一键破同值，无须稳定排序。
+    rows.sort_unstable_by(|a, b| {
         fn key(r: &Row) -> hm_contract::match_sort::MatchSortKey<'_> {
             hm_contract::match_sort::MatchSortKey {
                 ts: r.ts,
@@ -997,6 +998,89 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["c"]
         );
+    }
+
+    /// 键先由 HashMap 去重；六种排序都以 record_key 破同值，换非稳定排序仍与旧排列逐项一致。
+    #[test]
+    fn merge_page_matches_stable_order_for_all_modes() {
+        use hm_contract::match_sort::{MatchSort, MatchSortKey};
+
+        fn scored(key: &str, ts: i64, duration: i64, turns: i64) -> Row {
+            let mut r = row(Some(key), None, ts);
+            let fields = Arc::make_mut(&mut r);
+            fields.duration_sec = duration;
+            fields.turns = turns;
+            r
+        }
+        fn key(r: &Row) -> MatchSortKey<'_> {
+            MatchSortKey {
+                ts: r.ts,
+                duration: r.duration_sec,
+                turns: r.turns,
+                key: &r.record_key,
+            }
+        }
+        fn stable(mut rows: Vec<Row>, sort: MatchSort) -> Vec<Row> {
+            rows.sort_by(|a, b| sort.compare(key(a), key(b)));
+            rows
+        }
+
+        let kept = scored("kept", 3, 15, 4);
+        let old = vec![
+            Arc::clone(&kept),
+            scored("removed", 5, 90, 2),
+            scored("replace", -9, 7, 1),
+        ];
+        let fresh = vec![
+            scored("tie-z", 8, 30, 6),
+            scored("replace", 9, 60, 5),
+            scored("tie-a", 8, 30, 6),
+            scored("zero-duration", 8, 0, 6),
+            scored("negative-duration", 8, -1, 6),
+            scored("min-time", i64::MIN, 30, 6),
+            scored("max-time", i64::MAX, 30, 6),
+        ];
+        for sort in MatchSort::ALL {
+            for reset in [false, true] {
+                let mut expected = fresh.clone();
+                if !reset {
+                    expected.push(Arc::clone(&kept));
+                }
+                let got = merge_page(&old, fresh.clone(), &["removed".into()], reset, sort);
+                assert_eq!(got, stable(expected, sort), "{sort:?}, reset={reset}");
+                let unique: HashSet<_> = got.iter().map(|r| r.record_key.as_str()).collect();
+                assert_eq!(unique.len(), got.len(), "old/fresh 同键只留新行");
+                assert_eq!(
+                    got.iter()
+                        .find(|r| r.record_key == "replace")
+                        .expect("覆盖后的记录仍在")
+                        .ts,
+                    9
+                );
+            }
+            // 恰好到上限不能丢行；多一行时保留排序后的最高优先级 2000 行。
+            for count in [CACHE_MAX, CACHE_MAX + 1] {
+                let rows: Vec<Row> = (0..count)
+                    .rev()
+                    .map(|i| {
+                        scored(
+                            &format!("cache-{i:04}"),
+                            (i % 11) as i64,
+                            (i % 5) as i64 - 2,
+                            (i % 7) as i64,
+                        )
+                    })
+                    .collect();
+                let expected = stable(rows.clone(), sort);
+                let got = merge_page(&[], rows, &[], true, sort);
+                assert_eq!(got.len(), CACHE_MAX, "{sort:?}, count={count}");
+                assert_eq!(
+                    got,
+                    expected[count - CACHE_MAX..],
+                    "{sort:?}, count={count}"
+                );
+            }
+        }
     }
 
     #[test]

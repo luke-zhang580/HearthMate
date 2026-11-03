@@ -306,14 +306,18 @@ impl BuilderMemory {
         if first_source || self.draft.is_empty() {
             return None;
         }
-        let mut ids: Vec<i64> = self
+        // 草稿与备牌的 id 小集合按升序唯一插入，与 sort_unstable + dedup 同序，不另链接整数排序。
+        let mut ids = Vec::new();
+        for id in self
             .draft
             .iter()
             .map(|c| c.dbf_id)
             .chain(self.sideboards.iter().map(|s| s.card))
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
+        {
+            if let Err(at) = ids.binary_search(&id) {
+                ids.insert(at, id);
+            }
+        }
         for card in self
             .draft
             .iter_mut()
@@ -1961,6 +1965,137 @@ mod tests {
         assert_eq!(save_name(&tr, ""), "未知");
         let blank = i18n(&[("misc.unknown", ""), ("builder.title", "组卡")]);
         assert_eq!(save_name(&blank, ""), "组卡");
+    }
+
+    #[test]
+    fn facts_refresh_ids_match_sorted_unique_main_and_sideboards() {
+        let cases = [
+            vec![],
+            vec![7],
+            vec![7, 7, 7],
+            vec![9, 1, 5, 1, 9],
+            vec![0, -1, 0, 1, -1],
+            vec![i64::MAX, 6, i64::MIN, i64::MAX, i64::MIN],
+            (-32..=32).collect(),
+            (-32..=32).rev().collect(),
+            [9, 1, 5, 1, 9].into_iter().cycle().take(120).collect(),
+        ];
+        for main in &cases {
+            for side in &cases {
+                let mut mem = BuilderMemory {
+                    draft: main.iter().map(|&id| card(id, 2, None, None)).collect(),
+                    sideboards: side
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &id)| DeckSideboardCard {
+                            card: id,
+                            owner: i as i64 + 100,
+                            count: 2,
+                        })
+                        .collect(),
+                    ..BuilderMemory::default()
+                };
+                mem.adopt_facts("old".into());
+                let mut expected: Vec<i64> = main.iter().chain(side).copied().collect();
+                expected.sort_unstable();
+                expected.dedup();
+                let result = mem.begin_facts("new".into(), false);
+                if main.is_empty() {
+                    assert!(result.is_none(), "空草稿不发补事实请求，即使仍有备牌");
+                    assert!(!mem.facts_loading);
+                } else {
+                    assert_eq!(result, Some((2, expected)), "main={main:?}, side={side:?}");
+                    assert!(mem.facts_loading);
+                }
+                assert_eq!(mem.facts_seq, 2);
+                assert_eq!(mem.facts_source, "new");
+                assert!(!mem.facts_failed);
+            }
+        }
+    }
+
+    #[test]
+    fn facts_refresh_keeps_payload_and_code_and_invalidates_only_rules() {
+        let mut main = card(9, 3, Some("RARE"), Some("MAGE"));
+        main.count = 2;
+        let detail = card(5, 2, Some("COMMON"), Some("NEUTRAL"));
+        let mut mem = BuilderMemory {
+            draft: vec![main, card(1, 1, None, Some("MAGE"))],
+            draft_rev: 41,
+            code_rev: Some(41),
+            code: "SAVED-CODE".into(),
+            heroes: vec![637],
+            sideboards: vec![DeckSideboardCard {
+                card: 5,
+                owner: 9,
+                count: 2,
+            }],
+            sideboard_details: vec![detail],
+            editing_sideboard: Some(9),
+            hero: "MAGE".into(),
+            format: BUILDER_FORMAT_WILD,
+            ..BuilderMemory::default()
+        };
+        for c in mem.draft.iter_mut().chain(mem.sideboard_details.iter_mut()) {
+            c.construction = Some(Default::default());
+            c.rune_cost = Some(Default::default());
+            c.deck_eligible = Some(false);
+            c.standard_legal = Some(true);
+        }
+        let mut expected_main = mem.draft.clone();
+        let mut expected_details = mem.sideboard_details.clone();
+        let expected_sides = mem.sideboards.clone();
+
+        // 首次确认来源不发请求，也不抹掉现有事实。
+        assert!(mem.begin_facts("first".into(), false).is_none());
+        assert_eq!(mem.draft, expected_main);
+        assert_eq!(mem.sideboard_details, expected_details);
+        assert_eq!(mem.facts_seq, 1);
+        assert!(!mem.facts_loading);
+
+        mem.facts_failed = true;
+        assert_eq!(
+            mem.begin_facts("next".into(), false),
+            Some((2, vec![1, 5, 9]))
+        );
+        for c in expected_main.iter_mut().chain(expected_details.iter_mut()) {
+            c.construction = None;
+            c.rune_cost = None;
+            c.deck_eligible = None;
+            c.standard_legal = None;
+        }
+        assert_eq!(
+            mem.draft, expected_main,
+            "卡面、行序、份数保留，仅规则事实失效"
+        );
+        assert_eq!(mem.sideboard_details, expected_details);
+        assert_eq!(mem.sideboards, expected_sides, "备牌主人与份数不变");
+        assert_eq!(mem.heroes, [637]);
+        assert_eq!(mem.editing_sideboard, Some(9));
+        assert_eq!(mem.hero, "MAGE");
+        assert_eq!(mem.format, BUILDER_FORMAT_WILD);
+        assert_eq!(mem.draft_rev, 41);
+        assert_eq!(mem.code_rev, Some(41));
+        assert_eq!(mem.code, "SAVED-CODE");
+        assert!(mem.facts_loading);
+        assert!(!mem.facts_failed);
+
+        // 同源不重复；在途显式重试也不叠发。失败后允许同源重试，序号仍递增。
+        assert!(mem.begin_facts("next".into(), false).is_none());
+        assert!(mem.begin_facts("next".into(), true).is_none());
+        assert_eq!(mem.facts_seq, 2);
+        mem.facts_loading = false;
+        mem.facts_failed = true;
+        assert!(mem.begin_facts("next".into(), false).is_none());
+        assert_eq!(mem.facts_seq, 2);
+        assert!(mem.facts_failed);
+        assert_eq!(
+            mem.begin_facts("next".into(), true),
+            Some((3, vec![1, 5, 9]))
+        );
+        assert!(mem.facts_loading);
+        assert!(!mem.facts_failed);
+        assert_eq!(mem.code, "SAVED-CODE");
     }
 
     #[test]
