@@ -10,7 +10,10 @@
 //!   （两页之间切换不再各发一次 `get-deck-stats` / `analyze-deck`）；
 //! - [`row`]：卡组行（战绩三态、「使用」+「更多」菜单、分析面板、编辑表单）与行上动作；
 //! - [`meta`]：环境卡组区；
-//! - [`dom`]：页内锚点与 IntersectionObserver、焦点找回、下拉菜单收起、剪贴板。
+//! - [`dom`]：焦点找回、下拉菜单收起、剪贴板。
+//!
+//! 页面分三个页签（我的卡组 / 组卡器 / 环境卡组，`#decklib-nav`），一次只显示一个；从组卡器入口
+//! （`Tab::Builder`）进来时直接落在组卡器页签。
 //!
 //! 状态模型：TS 的模块级变量（列表缓存、展开 / 编辑态、草稿、表单值）放进 `thread_local` 底账
 //! [`model::LibMemory`]，与 TS 同寿命——壳切页会卸掉页面组件，切回来一切照旧。视图只读底账、按「刷新信号」
@@ -172,7 +175,6 @@ fn mount(ticks: Ticks) {
         if MOUNTED.get().is_some_and(|(e, _)| e == epoch) {
             MOUNTED.set(None);
         }
-        dom::disconnect_nav();
     });
 }
 
@@ -392,22 +394,38 @@ fn focus_code_input() {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// `#decklib-nav`：点击滚到对应区块并高亮；滚动时由 IntersectionObserver 同步当前区。
-fn nav_view(tr: Tr, active: RwSignal<&'static str>) -> impl IntoView {
-    dom::NAV_ANCHORS
+/// 页内三个分页签：同一时刻只显示一个，切走的照常挂着（组卡器的草稿、环境卡组的筛选都不丢）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LibView {
+    /// 卡组列表 + 新增 / 保存表单
+    Mine,
+    Builder,
+    Meta,
+}
+
+const LIB_VIEWS: [(LibView, &str, &str); 3] = [
+    (LibView::Mine, "mine", "decklib.nav.list"),
+    (LibView::Builder, "builder", "decklib.nav.builder"),
+    (LibView::Meta, "meta", "decklib.nav.meta"),
+];
+
+/// `#decklib-nav`：分页签按钮。
+fn nav_view(tr: Tr, active: RwSignal<LibView>) -> impl IntoView {
+    LIB_VIEWS
         .into_iter()
-        .map(|(anchor, key)| {
-            let on = move || active.get() == anchor;
+        .map(|(v, name, key)| {
+            let on = move || active.get() == v;
             view! {
                 <button
                     type="button"
+                    role="tab"
                     class="seg-item"
                     class:active=on
-                    aria-current=move || on().then_some("true")
-                    data-anchor=anchor
+                    aria-selected=move || on().to_string()
+                    data-view=name
                     on:click=move |_| {
-                        if dom::scroll_to_anchor(anchor) {
-                            active.set(anchor);
+                        if active.get_untracked() != v {
+                            active.set(v);
                         }
                     }
                 >
@@ -636,9 +654,19 @@ pub fn DeckLibPage() -> impl IntoView {
         }
     });
 
-    // 页内锚点：首项高亮；上屏后装 IntersectionObserver 同步当前区（TS bindDeckLibNav）
-    let nav = RwSignal::new(dom::NAV_ANCHORS[0].0);
-    request_animation_frame(move || dom::observe_nav(nav));
+    // 侧栏 / 深链落到 `Tab::Builder` 时先切到组卡器页签，锚点滚动随后才找得到可见的区块；从组卡器入口点回
+    // 「卡组库」入口时回到我的卡组
+    let current = RwSignal::new(LibView::Mine);
+    Effect::new(move |prev: Option<Tab>| {
+        let tab = ctx.tab.get();
+        if tab == Tab::Builder {
+            current.set(LibView::Builder);
+        } else if tab == Tab::DeckLib && prev == Some(Tab::Builder) {
+            current.set(LibView::Mine);
+        }
+        tab
+    });
+    let shown = move |v: LibView| current.get() == v;
 
     view! {
         <section
@@ -650,13 +678,21 @@ pub fn DeckLibPage() -> impl IntoView {
                 <h1 data-i18n="nav.decklib">{tr.t("nav.decklib")}</h1>
                 <div class="page-tools"></div>
             </div>
-            <div class="seg col-12" id="decklib-nav">
-                {nav_view(tr, nav)}
+            <div class="seg col-12" id="decklib-nav" role="tablist">
+                {nav_view(tr, current)}
             </div>
-            {list_block(env)}
-            {form_card(env)}
-            <BuilderSection/>
-            {meta::meta_section(env)}
+            // 外层 display:contents（走 CSSOM，CSP 不许内联 style 属性）：区块仍是页面网格的直接格子；
+            // 切走的那组由 .hidden 收起
+            <div style:display="contents" class:hidden=move || !shown(LibView::Mine)>
+                {list_block(env)}
+                {form_card(env)}
+            </div>
+            <div style:display="contents" class:hidden=move || !shown(LibView::Builder)>
+                <BuilderSection/>
+            </div>
+            <div style:display="contents" class:hidden=move || !shown(LibView::Meta)>
+                {meta::meta_section(env)}
+            </div>
         </section>
     }
     .into_any()

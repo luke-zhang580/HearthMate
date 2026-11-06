@@ -1659,7 +1659,6 @@
   "skin.semanticScheme.deuteranopia": "Deuteranopia",
   "skin.semanticScheme.tritanopia": "Tritanopia",
   "skin.semanticScheme.highContrast": "High contrast",
-  "decklib.nav.add": "Add deck",
   "session.metric.bgAvg": "BG avg place",
   "session.metric.bgTop4": "BG top 4",
   "session.metric.bgTop1": "BG first",

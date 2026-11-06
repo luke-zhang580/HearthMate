@@ -17,7 +17,7 @@ use hm_contract::types::{
 
 use crate::app::MainDeckStats as DeckStats;
 use crate::i18n::Tr;
-use crate::pages::{parse_float_prefix, t_enum, to_fixed};
+use crate::pages::{t_enum, to_fixed};
 
 /// 统计 / 分析缓存与卡组页共用（r10-gaps-b）：页内各处照旧经 `model::` 取这几个名字。
 pub(super) use crate::pages::analysis_cache::{analysis_key, stats_key, PanelState, StatsView};
@@ -653,25 +653,6 @@ impl LibMemory {
     }
 }
 
-/* ───────────────────────── DOM 口径的纯半边 ───────────────────────── */
-
-/// 页头吸顶时锚点滚动的避让量（TS `pageStickyOffsetPx`，IR-E2-10）：取不到页 / 页头为 72；页头不 sticky
-/// （≤640 宽）只留 16px；否则页头高 + 栅格间距（两个 CSS 变量，读不到 / 为 0 时 56 / 16）。
-pub(super) fn sticky_offset_px(position: Option<&str>, head_h: &str, gap: &str) -> f64 {
-    let Some(position) = position else {
-        return 72.0;
-    };
-    if position != "sticky" {
-        return 16.0;
-    }
-    let or = |raw: &str, fallback: f64| {
-        parse_float_prefix(raw)
-            .filter(|v| *v != 0.0)
-            .unwrap_or(fallback)
-    };
-    or(head_h, 56.0) + or(gap, 16.0)
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1176,15 +1157,5 @@ mod tests {
         assert_eq!(MetaFormat::of_value("wild"), MetaFormat::Wild);
         assert_eq!(MetaFormat::of_value("x"), MetaFormat::Standard);
         assert_eq!(MetaFormat::Wild.as_str(), "wild");
-    }
-
-    #[test]
-    fn sticky_offset_follows_page_head_position_ir_e2_10() {
-        // rendererDeckLib #decklib-nav：页头 sticky 避让 56+16=72；页头 relative（≤640 宽）只留 16
-        assert_eq!(sticky_offset_px(Some("sticky"), "", ""), 72.0);
-        assert_eq!(sticky_offset_px(Some("relative"), "56px", "16px"), 16.0);
-        assert_eq!(sticky_offset_px(Some("sticky"), "60px", " 8px"), 68.0);
-        assert_eq!(sticky_offset_px(Some("sticky"), "0", "0"), 72.0, "0 按缺省");
-        assert_eq!(sticky_offset_px(None, "", ""), 72.0, "取不到页头");
     }
 }
