@@ -120,10 +120,15 @@ pub struct BadgeInput<'a> {
     pub my_deck_left: Option<i64>,
     /// `opp.deckCount`：对手疲劳的 Auto 与危险色按它（各自的牌库，WP-4b #12）
     pub opp_deck_left: i64,
+    /// 该侧有法术的施放结果再也观测不到（[`crate::tracker::Tracker::spell_results_lost`]）：
+    /// 依赖施放结果的计数连 Always 也不显示。`AppState` 不携带，由帧装配从 tracker 取。
+    pub my_spell_results_lost: bool,
+    pub opp_spell_results_lost: bool,
 }
 
 impl<'a> BadgeInput<'a> {
     /// 从本帧快照取（宿主帧装配：`counters` / `game` / `opp` / `deck` 都已叠好）。
+    /// 快照里没有「施放结果丢失」，这里按未丢失给，须再经 [`Self::with_spell_results_lost`] 叠上。
     #[must_use]
     pub fn from_state(state: &'a AppState, settings: &'a BadgeSettings) -> Self {
         BadgeInput {
@@ -135,7 +140,17 @@ impl<'a> BadgeInput<'a> {
             opp_class: state.opp.klass.as_deref(),
             my_deck_left: state.deck.as_ref().map(|d| d.total_remaining),
             opp_deck_left: state.opp.deck_count,
+            my_spell_results_lost: false,
+            opp_spell_results_lost: false,
         }
+    }
+
+    /// 叠上 tracker 给的两侧「施放结果丢失」。
+    #[must_use]
+    pub fn with_spell_results_lost(mut self, mine: bool, opp: bool) -> Self {
+        self.my_spell_results_lost = mine;
+        self.opp_spell_results_lost = opp;
+        self
     }
 }
 
@@ -179,10 +194,14 @@ fn side_badges(
             input.opp_deck_left,
         ),
     };
+    let results_lost = pick.pick(input.my_spell_results_lost, input.opp_spell_results_lost);
     let mut shown = 0usize;
     for id in SPECIAL_COUNTER_IDS {
         // 对手侧不可得 / 单例：与设置页同表（counterSideAvailable，C-22）
         if !counter_side_available(id, side) {
+            continue;
+        }
+        if results_lost && reads_spell_results(id) {
             continue;
         }
         // 该侧无数据（value() 返回 null）：连 Always 也隐藏
@@ -196,6 +215,15 @@ fn side_badges(
         shown += 1;
         out.push(badge(id, side, spec, visible));
     }
+}
+
+/// 只数「成功施放」的计数（反制与结果未知的都不计）。
+fn reads_spell_results(id: SpecialCounterId) -> bool {
+    use SpecialCounterId as C;
+    matches!(
+        id,
+        C::Schools | C::Spells | C::Secrets | C::Holy | C::SpellsPlayed | C::SpellMana
+    )
 }
 
 /// 一条规格在本侧算出的结果（TS `CounterSpec.value` / `.auto` + `counterSemantics`）。
@@ -777,21 +805,23 @@ fn int(n: i64) -> UiText {
     UiText::raw(n.to_string())
 }
 
-/// 悬浮层的枚举翻译 `ui.tEnum(prefix, raw)`（`overlay.ts:228` → `i18nEnumValue`）：缺 raw 写 `misc.unknown`，
-/// 字典里没有 `<prefix>.<raw>` 时原样写 raw。
-fn enum_text(prefix: &str, raw: &str) -> UiText {
-    if raw.is_empty() {
-        return UiText::key("misc.unknown");
-    }
-    UiText::key(format!("{prefix}.{raw}")).or_missing(UiText::raw(raw))
+/// 悬浮层的枚举翻译 `ui.tEnum(prefix, raw)`（`overlay.ts:228` → `i18nEnumValue`）：字典里没有
+/// `<prefix>.<raw>` 时原样写 raw。缺 raw 的项不写（U-7）：列表只列确定的项，计数照常。
+fn enum_text(prefix: &str, raw: &str) -> Option<UiText> {
+    (!raw.is_empty()).then(|| UiText::key(format!("{prefix}.{raw}")).or_missing(UiText::raw(raw)))
 }
 
 /// 枚举列表以空格连接（`values.map(tEnum).join(' ')`；空表是空串）。
 fn enum_list(prefix: &str, values: &[String]) -> UiText {
-    if values.is_empty() {
+    spaced(values.iter().filter_map(|v| enum_text(prefix, v)).collect())
+}
+
+/// 以空格连接；没有项是空串。
+fn spaced(parts: Vec<UiText>) -> UiText {
+    if parts.is_empty() {
         return UiText::raw("");
     }
-    UiText::join(values.iter().map(|v| enum_text(prefix, v)).collect(), " ")
+    UiText::join(parts, " ")
 }
 
 /// 法术学派（`overlayHud.ts:912-916`）：`学派×次数` 以空格连接；一个都没有写 `0`。
@@ -799,39 +829,33 @@ fn schools_text(list: &[SpellSchoolCountVM]) -> UiText {
     if list.is_empty() {
         return UiText::raw("0");
     }
-    UiText::join(
+    spaced(
         list.iter()
-            .map(|k| {
-                UiText::join(
-                    vec![
-                        enum_text("school", &k.school),
-                        UiText::raw(format!("×{}", k.count)),
-                    ],
+            .filter_map(|k| {
+                let school = enum_text("school", &k.school)?;
+                Some(UiText::join(
+                    vec![school, UiText::raw(format!("×{}", k.count))],
                     "",
-                )
+                ))
             })
             .collect(),
-        " ",
     )
 }
 
 /// 延系（`overlayHud.ts:1307-1316`）：上一回合的种族在前、学派在后，以空格连接；一个都没有写 `0`。
 fn kindred_text(races: Option<&[String]>, schools: Option<&[String]>) -> UiText {
-    let parts: Vec<UiText> = races
-        .unwrap_or_default()
-        .iter()
-        .map(|r| enum_text("race", r))
-        .chain(
-            schools
-                .unwrap_or_default()
-                .iter()
-                .map(|k| enum_text("school", k)),
-        )
-        .collect();
-    if parts.is_empty() {
+    let races = races.unwrap_or_default();
+    let schools = schools.unwrap_or_default();
+    if races.is_empty() && schools.is_empty() {
         return UiText::raw("0");
     }
-    UiText::join(parts, " ")
+    spaced(
+        races
+            .iter()
+            .filter_map(|r| enum_text("race", r))
+            .chain(schools.iter().filter_map(|k| enum_text("school", k)))
+            .collect(),
+    )
 }
 
 /// 一枚徽章（TS `counterBadge` + `applyCounterTone` + `counterTipText`）。
@@ -999,6 +1023,7 @@ mod tests {
         opp_class: &'static str,
         my_deck_left: Option<i64>,
         opp_deck_left: i64,
+        spell_results_lost: (bool, bool),
     }
 
     impl Fx {
@@ -1015,6 +1040,7 @@ mod tests {
                 opp_class: "WARRIOR",
                 my_deck_left: Some(30),
                 opp_deck_left: 30,
+                spell_results_lost: (false, false),
             }
         }
 
@@ -1043,6 +1069,8 @@ mod tests {
                 opp_class: Some(self.opp_class),
                 my_deck_left: self.my_deck_left,
                 opp_deck_left: self.opp_deck_left,
+                my_spell_results_lost: self.spell_results_lost.0,
+                opp_spell_results_lost: self.spell_results_lost.1,
             })
         }
     }
@@ -1071,6 +1099,32 @@ mod tests {
 
     const MINE: CounterSide = CounterSide::Mine;
     const OPP: CounterSide = CounterSide::Opp;
+
+    #[test]
+    fn lost_spell_results_hide_only_that_sides_cast_counters() {
+        use SpecialCounterId as C;
+        let cast = [
+            C::Schools,
+            C::Spells,
+            C::Secrets,
+            C::Holy,
+            C::SpellsPlayed,
+            C::SpellMana,
+        ];
+        for (lost, hidden, kept) in [((true, false), MINE, OPP), ((false, true), OPP, MINE)] {
+            let mut fx = Fx::new().all_always();
+            fx.spell_results_lost = lost;
+            let badges = fx.badges();
+            for id in cast {
+                assert!(find(&badges, id, hidden).is_none(), "{id:?} {hidden:?}");
+                assert!(find(&badges, id, kept).is_some(), "{id:?} {kept:?}");
+            }
+            assert!(
+                find(&badges, C::Played, hidden).is_some(),
+                "出牌数不靠施放结果"
+            );
+        }
+    }
 
     /* ───────────── overlayCounters.test.ts：纯函数 ───────────── */
 
@@ -1568,7 +1622,7 @@ mod tests {
         assert_eq!(find(&b, C::Discovers, MINE).expect("发现").zero, Some(true));
     }
 
-    /// 法术学派 / 万灵节 / 延系的枚举翻译（悬浮层 `tEnum`）：字典缺键原样写 raw，空 raw 写 `misc.unknown`；
+    /// 法术学派 / 万灵节 / 延系的枚举翻译（悬浮层 `tEnum`）：字典缺键原样写 raw，空 raw 的项不写；
     /// 学派写「名×次数」以空格连接；万灵节空表是空串（Always 时也不造 0）。
     #[test]
     fn enum_texts_translate_with_raw_fallback() {
@@ -1593,13 +1647,19 @@ mod tests {
                 count: 1,
             },
         ];
-        fx.counters.my_tribes = vec!["MURLOC".to_string(), "BEAST".to_string()];
-        fx.counters.opp_kindred_schools = Some(vec!["FIRE".to_string()]);
+        fx.counters.my_tribes = vec!["MURLOC".to_string(), String::new(), "BEAST".to_string()];
+        fx.counters.opp_kindred_schools = Some(vec!["FIRE".to_string(), String::new()]);
+        fx.counters.my_kindred_schools = Some(vec![String::new()]);
         let b = fx.badges();
         let schools = find(&b, C::Schools, MINE).expect("学派");
-        assert_eq!(render(&schools.text, &dict), "火焰×2 FROST×1 未知×1");
+        assert_eq!(render(&schools.text, &dict), "火焰×2 FROST×1");
         let menagerie = find(&b, C::Menagerie, MINE).expect("万灵节");
         assert_eq!(render(&menagerie.text, &dict), "鱼人 野兽");
+        assert_eq!(
+            render(&find(&b, C::Kindred, MINE).expect("我方延系").text, &dict),
+            "",
+            "缺 raw 的项不写，也不当成没有（不写 0）"
+        );
         let empty = find(&b, C::Menagerie, OPP).expect("对手万灵节（always）");
         assert_eq!(render(&empty.text, &dict), "");
         assert_eq!(empty.zero, None);

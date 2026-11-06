@@ -312,6 +312,24 @@ impl Tracker {
         Some(vm)
     }
 
+    /// 该侧有法术的施放结果再也观测不到：依赖施放结果的计数（[`CountersVM`] 只能给下界）不可展示。
+    /// 仍在进行中的 PLAY 不算——它的结果随后就会结算。
+    #[must_use]
+    pub fn spell_results_lost(&self, mine: bool) -> bool {
+        let cs = &self.cs;
+        let unconfirmed = if mine {
+            &cs.my_unconfirmed_spells
+        } else {
+            &cs.opp_unconfirmed_spells
+        };
+        let in_flight = cs
+            .pending_spell_casts
+            .iter()
+            .filter(|p| p.mine == mine)
+            .count();
+        sum_counts(unconfirmed) > i64::try_from(in_flight).unwrap_or(i64::MAX)
+    }
+
     /// 「谁是对手」单一判定（TS `isOppController`，C-11）。
     fn is_opp_controller(&self, controller: i64, opp_pid: i64) -> bool {
         if controller == self.cs.my_player_id {
@@ -987,5 +1005,95 @@ mod tests {
         // 没打元素的回合归零
         roll_turn_counters(&mut cs, Side::Me);
         assert_eq!(cs.my_elemental_streak, 0);
+    }
+
+    /// 第 3 回合我方回合：我方手里法术 100，对手手里法术 200。
+    const OPEN: &str = "@1 STEP=MAIN_READY
+@1 TURN=3
+@2 CURRENT_PLAYER=1
++100 FB
+:t=S
+:p=1
+:z=HAND
++200 FB
+:t=S
+:p=2
+:z=HAND
+@1 STEP=MAIN_ACTION";
+
+    /// 两侧「施放结果丢失」与据此出的「本局法术」徽章（两侧都设 Always）。
+    fn lost_and_badges(log: &str, chunk: usize) -> ((bool, bool), (bool, bool)) {
+        use crate::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
+        use crate::ipc::CounterSide;
+        use crate::test_support::scenario::{card, header, power, ready};
+        use crate::types::{CounterSideModes, CounterVis, SpecialCounterId};
+
+        let cards = crate::test_support::MapCardsDb::from_cards([card("FB", 1, "SPELL")]);
+        let mut t = ready(crate::tracker::Tracker::new(Box::new(cards)));
+        let mut p = crate::log::power::PowerLogParser::new();
+        t.feed_power_events(&header(&mut p), false, true);
+        t.feed_power_events(
+            &[crate::events::PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Alice#111".into()),
+            }],
+            false,
+            true,
+        );
+        power(&mut p, &mut t, &format!("{OPEN}\n{log}"), chunk);
+        let lost = (t.spell_results_lost(true), t.spell_results_lost(false));
+        let mut settings = BadgeSettings {
+            show_counters: true,
+            ..BadgeSettings::default()
+        };
+        settings.counter_modes.insert(
+            SpecialCounterId::SpellsPlayed,
+            CounterSideModes {
+                mine: CounterVis::Always,
+                opp: CounterVis::Always,
+            },
+        );
+        let counters = t.counters_vm().expect("对局中");
+        let badges = counter_badges(
+            &BadgeInput {
+                counters: Some(&counters),
+                settings: &settings,
+                in_game: true,
+                game_type: Some("GT_RANKED"),
+                my_class: None,
+                opp_class: None,
+                my_deck_left: None,
+                opp_deck_left: 30,
+                my_spell_results_lost: false,
+                opp_spell_results_lost: false,
+            }
+            .with_spell_results_lost(lost.0, lost.1),
+        );
+        let shown = |side| {
+            badges
+                .iter()
+                .any(|b| b.id == SpecialCounterId::SpellsPlayed && b.side == side)
+        };
+        (lost, (shown(CounterSide::Mine), shown(CounterSide::Opp)))
+    }
+
+    #[test]
+    fn spell_counts_are_hidden_once_a_cast_outcome_is_lost() {
+        let my_cast = ">PLAY 100 0\n@100 z=PLAY\n@100 z=GRAVEYARD";
+        let opp_cast = ">PLAY 200 0\n@200 z=PLAY\n@200 z=GRAVEYARD";
+        let to_opp = "@1 TURN=4\n@3 CURRENT_PLAYER=1";
+        let to_me = "@1 TURN=5\n@2 CURRENT_PLAYER=1";
+        let cases = [
+            (format!("{my_cast}\n."), (false, false)),
+            (my_cast.to_owned(), (false, false)),
+            (format!("{my_cast}\n{to_opp}"), (true, false)),
+            (format!("{to_opp}\n{opp_cast}\n.\n{to_me}"), (false, false)),
+            (format!("{to_opp}\n{opp_cast}\n{to_me}"), (false, true)),
+        ];
+        for (log, lost) in cases {
+            let [line, batch] = [1, usize::MAX].map(|chunk| lost_and_badges(&log, chunk));
+            assert_eq!(line, batch, "{log}");
+            assert_eq!(batch, (lost, (!lost.0, !lost.1)), "{log}");
+        }
     }
 }
