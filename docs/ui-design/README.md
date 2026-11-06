@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | [`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md) | 最终设计规范 v2.0：核心原则、风格 C / E Token 全表、悬浮层与舞台、主窗口 | 现行 |
 | [`SCREENS.md`](./SCREENS.md) | 画板与场景的组件清单及验收点 | 现行 |
-| [`tokens.css`](./tokens.css) / [`icons.svg`](./icons.svg) | 设计令牌与线性图标的参考副本 | 参考；被 xtask 锁扫描，不要删除 |
+| [`tokens.css`](./tokens.css) / [`icons.svg`](./icons.svg) | 设计令牌与线性图标的参考副本 | 参考；不要删除：v1 画板（`prototype/boards/`）用到的图标符号与令牌变量只定义在这两份文件里，删了画板就无法还原 |
 | [`PROTOTYPE-v3.md`](./PROTOTYPE-v3.md) | 2026-11-06 的 v3 改版设计说明 | 已批准（2026-11-06），待实施；裁决见 ROADMAP §4 D12 |
 | [`prototype/v3.html`](./prototype/v3.html) | v3 单文件交互原型（浏览器直接打开；令牌与配色取自现行皮肤预设） | 已批准（2026-11-06），待实施 |
 | [`prototype/boards/`](./prototype/boards/) | 2026-09 v1 原型的 12 块画板（HTML 片段，依赖本目录 `tokens.css`），说明见 [`prototype/README.md`](./prototype/README.md) | 历史参考 |
