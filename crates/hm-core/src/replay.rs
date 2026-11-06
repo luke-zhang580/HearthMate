@@ -368,7 +368,7 @@ pub fn builtin_report_template(key: &str) -> &'static str {
         "result.WON" => "胜利",
         "result.LOST" => "失败",
         "result.TIED" => "平局",
-        "result.UNKNOWN" => "未知",
+        "result.UNKNOWN" => "无结果",
         _ => "",
     }
 }
@@ -794,7 +794,7 @@ mod tests {
         assert_eq!(lines[0], "第 2 回合 · 我方");
         assert_eq!(lines[2], "  生命 我方 ? · 对手 ?｜手牌 0 / 0｜牌库 0 / 0");
         assert_eq!(lines[4], "（回合数超过上限，之后的回合没有列出）");
-        assert_eq!(lines[5], "结果：未知", "未知结果串走 result.UNKNOWN");
+        assert_eq!(lines[5], "结果：无结果", "认不出的结果串走 result.UNKNOWN");
     }
 
     #[test]
