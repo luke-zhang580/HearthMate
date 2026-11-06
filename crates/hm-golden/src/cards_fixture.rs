@@ -31,8 +31,8 @@ use hm_core::rules::RuleSet;
 // 标准 / 竞技场白名单、不可生成系列与普通生成限制都直接引用 `hm_data` 的常量（原先手抄一份
 // `STANDARD_SETS`，两份之间没有同步测试，SOP §3 第 2 行缺口；2026-10 起只维护 `hm_data` 一处）。
 use hm_data::cards::db::{
-    ARENA_SETS_37_0, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_256589, STANDARD_SETS,
-    UNGENERATABLE_SETS,
+    ARENA_SETS_37_0, GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_256589,
+    STANDARD_SETS, UNGENERATABLE_SETS,
 };
 use indexmap::IndexMap;
 
@@ -580,7 +580,8 @@ impl FixtureCardsDb {
             if filter.ids.as_deref().is_none_or(|ids| ids.is_empty()) {
                 let restricted = GENERATION_RESTRICTED_MECHANICS
                     .into_iter()
-                    .any(|tag| c.has_mechanic(tag) && filter.mechanic.as_deref() != Some(tag));
+                    .any(|tag| c.has_mechanic(tag) && filter.mechanic.as_deref() != Some(tag))
+                    || GENERATION_RESTRICTED_IDS.contains(&strip_set_prefix(&c.id));
                 let three_runes = c
                     .rune_cost
                     .as_ref()
@@ -631,8 +632,21 @@ impl CardsDb for FixtureCardsDb {
     fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
         let base = self.get_by_alias(card_id);
         // ── 母卡（TS relatedParentsOf）：官方 related 数据在金标里恒空，
-        //    只剩 Firestone 反向索引。
+        //    剩补充表（与生产库同序，排在 Firestone 前）和 Firestone 反向索引。
         let mut parents_by_name: IndexMap<String, CardData> = IndexMap::new();
+        if let Some(base) = base.filter(|b| b.dbf_id != 0) {
+            for dbf in hm_data::cards::related_supplement::parents_of(base.dbf_id) {
+                let Some(c) = self.get_by_dbf(*dbf) else {
+                    continue;
+                };
+                if c.id != card_id
+                    && c.card_type.as_deref() != Some("ENCHANTMENT")
+                    && !parents_by_name.contains_key(&c.name)
+                {
+                    parents_by_name.insert(c.name.clone(), c.clone());
+                }
+            }
+        }
         {
             let mut seen: Vec<String> = Vec::new();
             for key in card_id_lookup_keys(card_id) {
@@ -674,6 +688,11 @@ impl CardsDb for FixtureCardsDb {
             }
             out.insert(c.id.clone(), c.clone());
         };
+        if let Some(base) = base.filter(|b| b.dbf_id != 0) {
+            for dbf in hm_data::cards::related_supplement::children_of(base.dbf_id) {
+                add(self.get_by_dbf(*dbf), false, false);
+            }
+        }
         for id in self.firestone_related_ids(card_id) {
             add(self.get_by_alias(&id), false, false);
         }

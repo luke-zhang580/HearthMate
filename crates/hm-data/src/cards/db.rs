@@ -330,9 +330,15 @@ pub enum CardPoolFormat {
 
 /// 普通随机生成不出的机制（只约束普通生成；`ids` 池与指名该机制的池照常）：泰坦（官方 TITANS FAQ、26.0.4）、
 /// 古神（Black Empire 开发者答疑）、奇闻 Fabled 及其附带的 Fabled+（POOL-5，ClayByte 确认，见
-/// `docs/card-support-questions.md` Q4）。夹具库（hm-golden `cards_fixture`）引用同一份。
-pub const GENERATION_RESTRICTED_MECHANICS: [&str; 4] =
-    ["TITAN", "OLD_GOD", "FABLED", "FABLED_PLUS"];
+/// `card-support-questions.md` Q4）、任务（官方 2019-11-01 文章“与任务一样……不能被随机效果生成”，见
+/// `card-support-questions.md` Q25）。夹具库（hm-golden `cards_fixture`）引用同一份。
+pub const GENERATION_RESTRICTED_MECHANICS: [&str; 5] =
+    ["TITAN", "OLD_GOD", "FABLED", "FABLED_PLUS", "QUEST"];
+
+/// 有一手说明不能被随机生成、又没有对应机制的单卡（`card-support-questions.md` Q25）：星空投影球、舞动全场
+/// （暴雪社区经理 2024-03-22 在 X 上确认），克苏恩，破碎之劫与快刀乱斩（开发者说明，经 wiki 转引）。按剥前缀后的
+/// id 比较，约束范围同 [`GENERATION_RESTRICTED_MECHANICS`]。夹具库（hm-golden `cards_fixture`）引用同一份。
+pub const GENERATION_RESTRICTED_IDS: [&str; 4] = ["TOY_378", "ETC_079", "DMF_254", "JAIL_500"];
 
 /// 不进生成 / 发现池与奥秘池的系列（RPL-3）：英雄皮肤，以及旧核心影子版本——卡面停在旧数值（如灵魂掠夺者 6 费、
 /// 集体诉讼律师缺德莱尼），狂野池按卡名去重时会留下影子版本、丢掉现行卡面。`VANILLA` 另按格式判（经典只出它，
@@ -1149,8 +1155,8 @@ impl CardsDb {
 
     /// [`CardsDb::collectible_pool_with`] 接 `hm_core::rules`：按
     /// [`GenPoolFilter`] 裁剪生成 / 发现池（TS `collectiblePool(filter, format, klass?)`）。
-    /// 普通生成排除泰坦、古神、奇闻（Fabled 与 Fabled+）与三符文牌（[`GENERATION_RESTRICTED_MECHANICS`]）；
-    /// 明确的机制池和 `ids` 保留自身规则。
+    /// 普通生成排除泰坦、古神、奇闻（Fabled 与 Fabled+）、任务（[`GENERATION_RESTRICTED_MECHANICS`]）、
+    /// 几张点名的单卡（[`GENERATION_RESTRICTED_IDS`]）与三符文牌；明确的机制池和 `ids` 保留自身规则。
     ///
     /// 缓存键 = `JSON.stringify(filter) | klass | format`（TS 是
     /// `${JSON.stringify(filter)}|${format}|${klass ?? ''}`；字段顺序不同但同样唯一，
@@ -1193,6 +1199,7 @@ impl CardsDb {
                 || (GENERATION_RESTRICTED_MECHANICS
                     .into_iter()
                     .all(|tag| !c.has_mechanic(tag) || filter.mechanic.as_deref() == Some(tag))
+                    && !GENERATION_RESTRICTED_IDS.contains(&strip_set_prefix(&c.id))
                     && c.rune_cost.is_none_or(|r| {
                         r.blood.saturating_add(r.frost).saturating_add(r.unholy) < 3
                     })))
@@ -1687,6 +1694,7 @@ impl CardsDb {
             if let Some(rev) = self.related_reverse.get(&base.dbf_id) {
                 parent_dbfs.extend(rev.iter().copied());
             }
+            parent_dbfs.extend_from_slice(super::related_supplement::parents_of(base.dbf_id));
             for dbf in parent_dbfs {
                 if let Some(idx) = self.index.by_dbf.get(&dbf).copied() {
                     if take(idx, &mut by_name) {
@@ -1740,6 +1748,11 @@ impl CardsDb {
                     if let Some(idx) = self.index.by_dbf.get(dbf).copied() {
                         add(idx, false, false, &mut out);
                     }
+                }
+            }
+            for dbf in super::related_supplement::children_of(base.dbf_id) {
+                if let Some(idx) = self.index.by_dbf.get(dbf).copied() {
+                    add(idx, false, false, &mut out);
                 }
             }
         }
@@ -3326,6 +3339,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// R21b 补充表：卡文点名、官网与 Firestone 都漏的衍生卡按 dbfId 生效，母卡方向同样补上；dbfId 对不上不生效。
+    #[test]
+    fn related_supplement_adds_named_tokens_both_ways() {
+        let dir = tmp_dir("related-supplement");
+        let mut db = db_in(&dir);
+        db.load_from_array(vec![
+            card("BE_552", 129820, 3.0),
+            card("BE_553t", 129794, 2.0),
+            card("BE_553", 129821, 1.0),
+            card("CATA_202", 123074, 2.0),
+            card("CATA_134", 122971, 3.0),
+            card("CATA_306", 122874, 3.0),
+            card("CATA_479", 123139, 4.0),
+            card("CATA_489", 123692, 5.0),
+            card("CATA_820", 121757, 6.0),
+            card("CAP_102", 999, 2.0),
+            card("CAP_107t", 127012, 1.0),
+        ]);
+        db.set_related(RelatedData {
+            construction: None,
+            children: IndexMap::from([("129821".to_string(), vec![129794])]),
+            parents: IndexMap::new(),
+        });
+        let ids = |cards: &[CardData]| cards.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&db.related_groups("BE_552").tokens), ["BE_553t"]);
+        assert_eq!(
+            ids(&db.related_groups("BE_553t").parents),
+            ["BE_553", "BE_552"],
+            "官网母卡与补充表母卡并列，按费用排"
+        );
+        assert_eq!(
+            ids(&db.related_groups("CATA_202").tokens),
+            ["CATA_134", "CATA_306", "CATA_479", "CATA_489", "CATA_820"]
+        );
+        assert!(
+            db.related_groups("CAP_102").tokens.is_empty(),
+            "dbfId 与补充表不符时不套用"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 真机缺陷 #15：战棋英雄阿塔尼斯（`BG31_HERO_802` / dbf 118510）的官方 childIds 7 张
     /// （英雄技能 1 + 衍生随从 6，卡库 build 255026 的真实卡号 / 类型）全部留在衍生物里，
     /// 不按「英雄技能 / 不可收藏 / 战棋」过滤；没列进 childIds 的金色版 `_G` 不被命名兜底带进来；
@@ -3559,6 +3613,56 @@ mod tests {
                 ..any
             }),
             ["TIME_005", "TIME_211"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `card-support-questions.md` Q25：任务与几张有一手说明的单卡不进普通生成池；`ids` 池与指名任务的池照常。
+    #[test]
+    fn quests_and_named_cards_stay_out_of_ordinary_generation_pools() {
+        let dir = tmp_dir("quests");
+        let mut db = db_in(&dir);
+        let mk = |id: &str, dbf: i64, mechanic: Option<&str>| CardDataWire {
+            id: id.into(),
+            dbf_id: dbf,
+            name: format!("name-{id}"),
+            cost: 1.0,
+            card_type: Some("SPELL".into()),
+            set: Some("UNGORO".into()),
+            collectible: Some(true),
+            mechanics: mechanic.map(|m| vec![m.to_owned()]),
+            ..CardDataWire::default()
+        };
+        db.load_from_array(vec![
+            mk("UNG_028", 1, Some("QUEST")),
+            mk("TOY_378", 2, None),
+            mk("JAIL_500", 3, None),
+            mk("PLAIN", 4, None),
+        ]);
+        let ids = |filter: GenPoolFilter| -> Vec<String> {
+            db.collectible_pool_filtered(&filter, CardPoolFormat::Wild, None)
+                .into_iter()
+                .map(|c| c.id)
+                .collect()
+        };
+        let any = GenPoolFilter {
+            any_class: Some(true),
+            ..GenPoolFilter::default()
+        };
+        assert_eq!(ids(any.clone()), ["PLAIN"]);
+        assert_eq!(
+            ids(GenPoolFilter {
+                mechanic: Some("QUEST".into()),
+                ..any.clone()
+            }),
+            ["UNG_028"]
+        );
+        assert_eq!(
+            ids(GenPoolFilter {
+                ids: Some(vec!["TOY_378".into()]),
+                ..any
+            }),
+            ["TOY_378"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

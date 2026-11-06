@@ -441,6 +441,62 @@ fn production_db() -> hm_data::cards::CardsDb {
     hm_golden::cards_fixture::production_snapshot_db(&snapshot, &dir).expect("生产库读 enUS 快照")
 }
 
+/// R21b 补充表自检：来源卡与衍生卡的 id、dbfId 都与随包快照一致，衍生卡不是魔法效果；
+/// 官网 childIds 或 Firestone 已经补上的条目要从补充表删掉（这里会红）。
+#[test]
+fn related_supplement_matches_the_bundled_snapshot() {
+    let db = production_db();
+    let read = |name: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(repo_root().join("data").join(name))
+            .unwrap_or_else(|e| panic!("读 {name}：{e}"));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name} 不是 JSON：{e}"))
+    };
+    let official = read("related-cards.json");
+    let firestone = read("firestone-pack.json");
+    let supplement: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("crates/hm-data/data/related-supplement.json"))
+            .expect("读补充表"),
+    )
+    .expect("补充表是 JSON");
+    let entries = supplement["related"].as_object().expect("related 段");
+    assert_eq!(entries.len(), 8);
+    let mut problems = Vec::new();
+    for (src, entry) in entries {
+        let src_dbf = entry["dbfId"].as_i64().expect("dbfId");
+        if db.get(src).map(|c| c.dbf_id) != Some(src_dbf) {
+            problems.push(format!("{src}：快照里的 dbfId 不是 {src_dbf}"));
+        }
+        let official_kids = official["children"][src_dbf.to_string()]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let firestone_kids = firestone["related"][src.as_str()]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        for (token, dbf) in entry["tokens"].as_object().expect("tokens") {
+            let dbf = &dbf.as_i64().expect("衍生卡 dbfId");
+            match db.get(token) {
+                Some(c) if c.dbf_id == *dbf && c.card_type.as_deref() != Some("ENCHANTMENT") => {}
+                other => problems.push(format!(
+                    "{src} → {token}：快照里是 {:?}",
+                    other.map(|c| (c.dbf_id, c.card_type.clone()))
+                )),
+            }
+            if official_kids.iter().any(|v| v.as_i64() == Some(*dbf)) {
+                problems.push(format!("{src} → {token}：官网 childIds 已有，删掉这条"));
+            }
+            if firestone_kids
+                .iter()
+                .any(|v| v.as_str() == Some(token.as_str()))
+            {
+                problems.push(format!("{src} → {token}：Firestone 已有，删掉这条"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
 fn uncovered_secrets(
     db: &hm_data::cards::CardsDb,
     set: &RuleSet,

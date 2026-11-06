@@ -43,6 +43,7 @@ pub mod firestone;
 pub mod mechanics;
 pub mod official;
 pub mod related;
+pub mod related_supplement;
 pub mod service;
 pub mod sets;
 pub mod snapshot;

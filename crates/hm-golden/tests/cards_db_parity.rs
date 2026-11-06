@@ -370,6 +370,42 @@ fn generation_limits_agree_between_the_two_dbs() {
             "MAW_017",
             "",
         ),
+        // `card-support-questions.md` Q25：任务与几张有一手说明的单卡不进普通生成池，点名机制与 `ids` 照常
+        (
+            r#"{"type":"SPELL","cost":1,"anyClass":true}"#,
+            Wild,
+            None,
+            "",
+            "UNG_028 ULD_131 TLC_229",
+        ),
+        (
+            r#"{"type":"SPELL","cost":1,"anyClass":true,"mechanic":"QUEST"}"#,
+            Wild,
+            None,
+            "UNG_028 ULD_131",
+            "",
+        ),
+        (
+            r#"{"type":"SPELL","cost":10,"anyClass":true}"#,
+            Wild,
+            None,
+            "",
+            "TOY_378",
+        ),
+        (
+            r#"{"type":"MINION","cost":10,"anyClass":true}"#,
+            Wild,
+            None,
+            "",
+            "DMF_254",
+        ),
+        (
+            r#"{"anyClass":true,"ids":["TOY_378","DMF_254"]}"#,
+            Wild,
+            None,
+            "TOY_378 DMF_254",
+            "",
+        ),
     ] {
         let filter: hm_core::rules::gen_pool::GenPoolFilter =
             serde_json::from_str(raw).expect("过滤器 JSON");
@@ -392,4 +428,39 @@ fn generation_limits_agree_between_the_two_dbs() {
             assert!(!got.iter().any(|c| c == id), "{raw}：不应含 {id}");
         }
     }
+}
+
+/// R21b 补充表：补充表涉及的每张卡，两库给出相同的母卡与衍生卡（两库都只读卡库快照，官网关联数据与
+/// Firestone 包都不装，差别只可能来自补充表的接法）。
+#[test]
+fn related_supplement_agrees_between_the_two_dbs() {
+    require_file(&snapshot_file());
+    let fixture = fixture_db();
+    let prod = SharedProdDb(prod_db());
+    let supplement: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("crates/hm-data/data/related-supplement.json"))
+            .expect("读补充表"),
+    )
+    .expect("补充表是 JSON");
+    let mut ids: Vec<String> = Vec::new();
+    for (src, entry) in supplement["related"].as_object().expect("related 段") {
+        ids.push(src.clone());
+        ids.extend(entry["tokens"].as_object().expect("tokens").keys().cloned());
+    }
+    ids.sort();
+    ids.dedup();
+    let names = |cards: &[hm_core::cards_db::CardData]| -> Vec<String> {
+        cards.iter().map(|c| c.id.clone()).collect()
+    };
+    for id in &ids {
+        let want = CardsDbTrait::related_groups_of(fixture.as_ref(), id);
+        let got = CardsDbTrait::related_groups_of(&prod, id);
+        assert_eq!(
+            (names(&got.parents), names(&got.tokens)),
+            (names(&want.parents), names(&want.tokens)),
+            "{id}：两库的母卡 / 衍生卡不一致"
+        );
+    }
+    let flamespitter = CardsDbTrait::related_groups_of(&prod, "BE_552");
+    assert!(names(&flamespitter.tokens).contains(&"BE_553t".to_string()));
 }
