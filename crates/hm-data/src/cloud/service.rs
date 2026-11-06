@@ -1,7 +1,7 @@
 //! Firestone 公开静态统计服务（`archive/electron-ts:src/main/cloudStats.ts` 的 `CloudStatsService`）。
 //!
 //! S3 gzip JSON，无需鉴权。磁盘缓存 `<cacheDir>/<key>.json`，TTL 12 h；
-//! 网络失败静默回落缓存或 `None`。数据来源致谢：Firestone / Zero-to-Heroes。
+//! 网络失败回落缓存或 `None`，并记该端点降级。数据来源致谢：Firestone / Zero-to-Heroes。
 //!
 //! # 磁盘格式（**必须与 TS 逐字节兼容**）
 //!
@@ -41,14 +41,14 @@ use super::parse::{
     CONSTRUCTED_MIN_DETAIL_COVERAGE,
 };
 use super::slices::{self, CloudSlice, MetaPatchInfo, ARENA_TIME_SLICE, PATCHES_CONFIG_URL};
+use crate::clock::Clock;
 use crate::net::http_client::{parse_maybe_gz_json, HttpClient, HttpError, HttpRequest};
+use crate::net::policy::DEFAULT_FETCH_TIMEOUT_MS;
 use indexmap::{IndexMap, IndexSet};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const FETCH_TIMEOUT_MS: u64 = 15_000;
 /// 时钟回拨 / 快照恢复后 `fetchedAt` 落在未来时的容忍上限；超过视为损坏。
 const CLOCK_SKEW_MAX_MS: f64 = 7.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 /// 普通端点响应上限（实测最大明细 ≈ 3 MB；16 MB 留余量）。
@@ -61,52 +61,8 @@ pub const CLOUD_CACHE_PRUNE_AGE_MS: f64 = 14.0 * CLOUD_CACHE_TTL_MS as f64;
 /// 只读信封头部即可拿到 `fetchedAt`（`wrapCache` 固定把它写在最前）。
 const ENVELOPE_HEAD_BYTES: usize = 64;
 
-/// 可注入时钟（TS 的 `opts.now`）。
-pub trait Clock: Send + Sync + std::fmt::Debug {
-    /// 当前 epoch 毫秒。
-    fn now_ms(&self) -> f64;
-}
-
-/// 墙钟。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now_ms(&self) -> f64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_millis() as f64)
-    }
-}
-
-/// 固定 / 可推进的测试时钟。
-#[derive(Debug)]
-pub struct FixedClock(std::sync::Mutex<f64>);
-
-impl FixedClock {
-    /// 从某个时刻开始。
-    #[must_use]
-    pub fn new(now_ms: f64) -> Self {
-        Self(std::sync::Mutex::new(now_ms))
-    }
-    /// 推进时钟（只有本 crate 的单测用；R7-X3）。
-    #[cfg(test)]
-    pub fn advance(&self, delta_ms: f64) {
-        if let Ok(mut t) = self.0.lock() {
-            *t += delta_ms;
-        }
-    }
-}
-
-impl Clock for FixedClock {
-    fn now_ms(&self) -> f64 {
-        self.0.lock().map_or(0.0, |t| *t)
-    }
-}
-
 /// 端点类别（P2-20c）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloudEndpointKind {
     BgHero,
     /// 战棋饰品统计（WP-4C）
@@ -117,13 +73,10 @@ pub enum CloudEndpointKind {
     ArenaMetaPatch,
     ConstructedOverview,
     ConstructedDetail,
-    /// 未登记的缓存键：分类不得再悄悄冒充 `arenaCards`。
-    Unknown,
 }
 
 /// 端点失败原因。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloudEndpointFailReason {
     Network,
     Http,
@@ -131,31 +84,19 @@ pub enum CloudEndpointFailReason {
 }
 
 /// 单端点最近一次失败。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct CloudEndpointError {
-    pub ts: f64,
     pub reason: CloudEndpointFailReason,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
 
 /// 单端点健康状态。
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct CloudEndpointStatus {
-    pub kind: Option<CloudEndpointKind>,
-    /// 当前所用数据的抓取时间（新鲜网络、TTL 内缓存或 stale 回落的落盘时间）。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_success_ts: Option<f64>,
-    /// 最近一次失败原因；端点恢复后清空。
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// 最近一次失败原因（原因与详情都没变就不再告警）；端点恢复后清空。
     pub last_error: Option<CloudEndpointError>,
     /// 最近一次加载未能获得 TTL 内有效数据（stale 回落或彻底失败）。
     pub degraded: bool,
-    /// 最近一次磁盘落盘失败；内存数据仍可用。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub persist_failed: Option<bool>,
 }
 
 /// 一次端点加载的结果。
@@ -190,7 +131,7 @@ pub struct CloudStatsService {
     cache_dir: PathBuf,
     endpoints: CloudEndpointsConfig,
     patches_url: String,
-    clock: std::sync::Arc<dyn Clock>,
+    clock: Clock,
     endpoint_status_by_name: IndexMap<String, CloudEndpointStatus>,
     persist_failed_warned: IndexSet<String>,
     slice: CloudSlice,
@@ -210,7 +151,7 @@ pub struct CloudStatsOptions {
     pub endpoints: CloudEndpointsConfig,
     /// Firestone 解包里的 `patches.json`；缺省用内置 URL。
     pub patches_url: String,
-    pub clock: std::sync::Arc<dyn Clock>,
+    pub clock: Clock,
 }
 
 impl Default for CloudStatsOptions {
@@ -219,7 +160,7 @@ impl Default for CloudStatsOptions {
             enabled: false,
             endpoints: CloudEndpointsConfig::default(),
             patches_url: PATCHES_CONFIG_URL.to_string(),
-            clock: std::sync::Arc::new(SystemClock),
+            clock: Clock::System,
         }
     }
 }
@@ -243,7 +184,7 @@ impl CloudStatsService {
     }
 
     fn now(&self) -> f64 {
-        self.clock.now_ms()
+        self.clock.now_ms() as f64
     }
 
     /// 切换切片后缓存键与 URL 同步变化；调用方负责重新拉取。
@@ -345,8 +286,8 @@ impl CloudStatsService {
     /* ---------------- 端点状态 ---------------- */
 
     /// 全部端点状态快照（键 = 含切片的端点缓存名）。
-    #[must_use]
-    pub fn endpoint_statuses(&self) -> IndexMap<String, CloudEndpointStatus> {
+    #[cfg(test)]
+    fn endpoint_statuses(&self) -> IndexMap<String, CloudEndpointStatus> {
         self.endpoint_status_by_name.clone()
     }
 
@@ -356,7 +297,7 @@ impl CloudStatsService {
         self.endpoint_status_by_name.values().any(|s| s.degraded)
     }
 
-    fn note_endpoint_healthy(&mut self, name: &str, kind: CloudEndpointKind, fetched_at: f64) {
+    fn note_endpoint_healthy(&mut self, name: &str) {
         if self
             .endpoint_status_by_name
             .get(name)
@@ -364,18 +305,11 @@ impl CloudStatsService {
         {
             tracing::info!("[cloud] 端点 {name} 已恢复");
         }
-        let persist_failed = self
-            .endpoint_status_by_name
-            .get(name)
-            .and_then(|s| s.persist_failed);
         self.endpoint_status_by_name.insert(
             name.to_string(),
             CloudEndpointStatus {
-                kind: Some(kind),
-                last_success_ts: Some(fetched_at),
                 last_error: None,
                 degraded: false,
-                persist_failed,
             },
         );
     }
@@ -383,71 +317,28 @@ impl CloudStatsService {
     fn note_endpoint_degraded(
         &mut self,
         name: &str,
-        kind: CloudEndpointKind,
         reason: CloudEndpointFailReason,
         detail: Option<String>,
-        stale_fetched_at: Option<f64>,
+        stale_fallback: bool,
     ) {
-        let prev = self.endpoint_status_by_name.get(name).cloned();
-        if prev
-            .as_ref()
-            .and_then(|p| p.last_error.as_ref())
+        if self
+            .endpoint_status_by_name
+            .get(name)
+            .and_then(|s| s.last_error.as_ref())
             .is_none_or(|e| e.reason != reason || e.detail != detail)
         {
             tracing::warn!(
-                "[cloud] 端点 {name} 失败：{reason:?}，{}；过期缓存回落={}",
+                "[cloud] 端点 {name} 失败：{reason:?}，{}；过期缓存回落={stale_fallback}",
                 detail.as_deref().unwrap_or("无详细原因"),
-                stale_fetched_at.is_some()
             );
         }
-        let last_success_ts =
-            stale_fetched_at.or_else(|| prev.as_ref().and_then(|p| p.last_success_ts));
-        let now = self.now();
         self.endpoint_status_by_name.insert(
             name.to_string(),
             CloudEndpointStatus {
-                kind: Some(kind),
-                last_success_ts,
-                last_error: Some(CloudEndpointError {
-                    ts: now,
-                    reason,
-                    detail,
-                }),
+                last_error: Some(CloudEndpointError { reason, detail }),
                 degraded: true,
-                persist_failed: prev.and_then(|p| p.persist_failed),
             },
         );
-    }
-
-    /// 由缓存键反推端点类别（只在「还没有显式类别就先写盘失败」的路径上用到）。
-    #[must_use]
-    pub fn infer_endpoint_kind(name: &str) -> CloudEndpointKind {
-        if name.starts_with("bg-hero") {
-            return CloudEndpointKind::BgHero;
-        }
-        if name.starts_with("bg-trinket") {
-            return CloudEndpointKind::BgTrinket;
-        }
-        if name == "arena-meta-patch" {
-            return CloudEndpointKind::ArenaMetaPatch;
-        }
-        if name.starts_with("arena-draft") {
-            return CloudEndpointKind::ArenaDraft;
-        }
-        if name.starts_with("arena-") {
-            return CloudEndpointKind::ArenaCards;
-        }
-        if name.starts_with("constructed-archetypes-") || name.starts_with("constructed-cards-agg-")
-        {
-            return CloudEndpointKind::ConstructedOverview;
-        }
-        if name.starts_with("constructed-archetype-") || name.starts_with("constructed-cards-") {
-            return CloudEndpointKind::ConstructedDetail;
-        }
-        if name.starts_with("constructed-") {
-            return CloudEndpointKind::ConstructedOverview;
-        }
-        CloudEndpointKind::Unknown
     }
 
     /* ---------------- 缓存年龄与清理 ---------------- */
@@ -583,8 +474,12 @@ impl CloudStatsService {
         } else {
             RESPONSE_MAX_BYTES
         };
-        let req = HttpRequest::new(url, response_max, Duration::from_millis(FETCH_TIMEOUT_MS))
-            .with_header("Accept-Encoding", "gzip, identity");
+        let req = HttpRequest::new(
+            url,
+            response_max,
+            Duration::from_millis(DEFAULT_FETCH_TIMEOUT_MS),
+        )
+        .with_header("Accept-Encoding", "gzip, identity");
         let buf = http.fetch_bytes_limited(&req).map_err(|e| match &e {
             HttpError::Status(s) => (CloudEndpointFailReason::Http, Some(format!("HTTP {s}"))),
             HttpError::TooLarge { .. } => {
@@ -594,12 +489,6 @@ impl CloudStatsService {
         })?;
         parse_maybe_gz_json(&buf, GUNZIP_MAX_BYTES)
             .map_err(|e| (CloudEndpointFailReason::InvalidPayload, Some(e)))
-    }
-
-    /// 兼容入口：结构化失败折叠为 `None`。
-    pub fn fetch_json_gz(&self, http: &dyn HttpClient, url: &str) -> Option<Value> {
-        self.fetch_json_detailed(http, url, CloudEndpointKind::Unknown)
-            .ok()
     }
 
     /// 新鲜数据时间只累进（D-04）。
@@ -614,27 +503,6 @@ impl CloudStatsService {
         );
     }
 
-    /// 读新鲜缓存；过期或不存在返回 `None`。命中时累进 `updated_at`。
-    pub fn read_cache(&mut self, name: &str) -> Option<Value> {
-        let env = self.read_envelope(name)?;
-        if !is_cache_fresh(env.fetched_at, self.now(), CLOUD_CACHE_TTL_MS as f64) {
-            return None;
-        }
-        self.note_fresh(env.fetched_at);
-        Some(env.data)
-    }
-
-    /// 读任意缓存（含过期），供网络失败回落；记入 `stale_updated_at` 而不倒退 `updated_at`。
-    pub fn read_cache_stale(&mut self, name: &str) -> Option<Value> {
-        let env = self.read_envelope(name)?;
-        if is_cache_fresh(env.fetched_at, self.now(), CLOUD_CACHE_TTL_MS as f64) {
-            self.note_fresh(env.fetched_at);
-        } else {
-            self.note_stale(env.fetched_at);
-        }
-        Some(env.data)
-    }
-
     fn read_envelope(&self, name: &str) -> Option<CacheEnvelope<Value>> {
         let text = std::fs::read_to_string(self.cache_file(name)).ok()?;
         let raw: Value = serde_json::from_str(&text).ok()?;
@@ -646,29 +514,15 @@ impl CloudStatsService {
         })
     }
 
-    /// 写缓存（带 `fetchedAt`，原子写）。成功 `true`；失败记 `persistFailed`。
+    /// 写缓存（带 `fetchedAt`，原子写）。成功 `true`；失败每个键只告警一次，内存数据照用。
     pub fn write_cache(&mut self, name: &str, data: &Value, fetched_at: f64) -> bool {
         let envelope = wrap_cache(data, fetched_at);
         match crate::cards::write_json_atomic(&self.cache_file(name), &envelope) {
-            Ok(()) => {
-                if let Some(prev) = self.endpoint_status_by_name.get_mut(name) {
-                    prev.persist_failed = None;
-                }
-                true
-            }
+            Ok(()) => true,
             Err(err) => {
-                if !self.persist_failed_warned.contains(name) {
-                    self.persist_failed_warned.insert(name.to_string());
+                if self.persist_failed_warned.insert(name.to_string()) {
                     tracing::warn!("[cloud] cache persist failed {name}: {err}");
                 }
-                let entry = self
-                    .endpoint_status_by_name
-                    .entry(name.to_string())
-                    .or_insert_with(|| CloudEndpointStatus {
-                        kind: Some(Self::infer_endpoint_kind(name)),
-                        ..CloudEndpointStatus::default()
-                    });
-                entry.persist_failed = Some(true);
                 false
             }
         }
@@ -691,7 +545,7 @@ impl CloudStatsService {
                 && is_valid(&cached.data)
             {
                 self.note_fresh(cached.fetched_at);
-                self.note_endpoint_healthy(name, kind, cached.fetched_at);
+                self.note_endpoint_healthy(name);
                 return Some(LoadedEndpoint {
                     source_updated_at: parse::payload_source_updated_at(&cached.data),
                     data: cached.data.clone(),
@@ -706,7 +560,7 @@ impl CloudStatsService {
                 let fetched_at = self.now();
                 self.write_cache(name, json, fetched_at);
                 self.note_fresh(fetched_at);
-                self.note_endpoint_healthy(name, kind, fetched_at);
+                self.note_endpoint_healthy(name);
                 return Some(LoadedEndpoint {
                     source_updated_at: parse::payload_source_updated_at(json),
                     data: json.clone(),
@@ -726,17 +580,11 @@ impl CloudStatsService {
         if let Some(stale) = stale.filter(|s| is_valid(&s.data)) {
             if is_cache_fresh(stale.fetched_at, self.now(), CLOUD_CACHE_TTL_MS as f64) {
                 self.note_fresh(stale.fetched_at);
-                self.note_endpoint_healthy(name, kind, stale.fetched_at);
+                self.note_endpoint_healthy(name);
             } else {
                 // stale 回落：不倒退 updatedAt（D-04）
                 self.note_stale(stale.fetched_at);
-                self.note_endpoint_degraded(
-                    name,
-                    kind,
-                    failure.0,
-                    failure.1,
-                    Some(stale.fetched_at),
-                );
+                self.note_endpoint_degraded(name, failure.0, failure.1, true);
             }
             return Some(LoadedEndpoint {
                 source_updated_at: parse::payload_source_updated_at(&stale.data),
@@ -745,7 +593,7 @@ impl CloudStatsService {
                 fetched_at: stale.fetched_at,
             });
         }
-        self.note_endpoint_degraded(name, kind, failure.0, failure.1, None);
+        self.note_endpoint_degraded(name, failure.0, failure.1, false);
         None
     }
 
@@ -765,41 +613,35 @@ impl CloudStatsService {
 
     /// `patches.json` 里的 `currentArenaMetaPatch`。
     pub fn load_arena_meta_patch(&mut self, http: &dyn HttpClient) -> Option<MetaPatchInfo> {
-        self.load_meta_patch(http, slices::parse_arena_meta_patch)
+        let json = self.load_meta_patch(http, |v| slices::parse_arena_meta_patch(v).is_some())?;
+        slices::parse_arena_meta_patch(&json)
     }
 
     /// `patches.json` 里的 `currentConstructedMetaPatch`（含 `version`），供原型库过期判定（D12）。
     pub fn load_constructed_meta_patch(&mut self, http: &dyn HttpClient) -> Option<MetaPatchInfo> {
-        self.load_meta_patch(http, slices::parse_constructed_meta_patch)
+        let json =
+            self.load_meta_patch(http, |v| slices::parse_constructed_meta_patch(v).is_some())?;
+        slices::parse_constructed_meta_patch(&json)
     }
 
-    /// 两个补丁字段读同一份 `patches.json`，缓存键沿用历史名 `arena-meta-patch`。
+    /// 两个补丁字段读同一份 `patches.json`，缓存键与端点状态键沿用历史名 `arena-meta-patch`；
+    /// 各按自己要读的字段校验，读不出就不写盘。
     fn load_meta_patch(
         &mut self,
         http: &dyn HttpClient,
-        parse_fn: fn(&Value) -> Option<MetaPatchInfo>,
-    ) -> Option<MetaPatchInfo> {
+        is_valid: fn(&Value) -> bool,
+    ) -> Option<Value> {
         if !self.enabled {
             return None;
         }
-        if let Some(hit) = self
-            .read_cache("arena-meta-patch")
-            .as_ref()
-            .and_then(parse_fn)
-        {
-            return Some(hit);
-        }
         let url = self.patches_url.clone();
-        if let Some(json) = self.fetch_json_gz(http, &url) {
-            if let Some(parsed) = parse_fn(&json) {
-                let now = self.now();
-                self.write_cache("arena-meta-patch", &json, now);
-                return Some(parsed);
-            }
-        }
-        self.read_cache_stale("arena-meta-patch")
-            .as_ref()
-            .and_then(parse_fn)
+        self.load_raw(
+            http,
+            "arena-meta-patch",
+            &url,
+            is_valid,
+            CloudEndpointKind::ArenaMetaPatch,
+        )
     }
 
     /// 战棋英雄场均 / 前四 / 冠军率。
@@ -1447,7 +1289,6 @@ mod tests {
     use super::*;
     use crate::net::http_client::StubHttpClient;
     use serde_json::json;
-    use std::sync::Arc;
 
     const NOW: f64 = 1_789_819_200_000.0;
 
@@ -1467,7 +1308,7 @@ mod tests {
             .map_or(0, |d| d.subsec_nanos() as i64)
     }
 
-    fn service(dir: &std::path::Path, clock: Arc<FixedClock>) -> CloudStatsService {
+    fn service(dir: &std::path::Path, clock: Clock) -> CloudStatsService {
         CloudStatsService::new(
             dir,
             CloudStatsOptions {
@@ -1476,6 +1317,14 @@ mod tests {
                 ..CloudStatsOptions::default()
             },
         )
+    }
+
+    fn fixed(at_ms: f64) -> Clock {
+        Clock::Fixed(at_ms as i64)
+    }
+
+    fn advance(svc: &mut CloudStatsService, delta_ms: f64) {
+        svc.clock = fixed(svc.now() + delta_ms);
     }
 
     fn bg_payload() -> Value {
@@ -1509,7 +1358,7 @@ mod tests {
         let plain = padded_json(&overview_payload(), 22 * 1024 * 1024);
         for compressed in [false, true] {
             let dir = tempfile::tempdir().expect("tempdir");
-            let mut svc = service(dir.path(), Arc::new(FixedClock::new(NOW)));
+            let mut svc = service(dir.path(), fixed(NOW));
             svc.configure_slice(&CloudSlice {
                 constructed_format: Some("wild".into()),
                 ..CloudSlice::default()
@@ -1550,8 +1399,7 @@ mod tests {
     #[test]
     fn oversized_constructed_overview_keeps_good_cache() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(dir.path(), clock.clone());
+        let mut svc = service(dir.path(), fixed(NOW));
         let url = svc.constructed_overview_url();
         let stub = StubHttpClient::new();
         stub.route_json(&url, &overview_payload());
@@ -1560,7 +1408,7 @@ mod tests {
             .path()
             .join("constructed-archetypes-legend-diamond-last-patch.json");
         let before = std::fs::read(&cache).expect("cache");
-        clock.advance(CLOUD_CACHE_TTL_MS as f64 + 1.0);
+        advance(&mut svc, CLOUD_CACHE_TTL_MS as f64 + 1.0);
         let oversized = padded_json(&overview_payload(), 64 * 1024 * 1024 + 1);
         for compressed in [false, true] {
             stub.route_bytes(
@@ -1594,7 +1442,7 @@ mod tests {
     #[test]
     fn other_cloud_endpoints_keep_16_mib_limit() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let mut svc = service(dir.path(), Arc::new(FixedClock::new(NOW)));
+        let mut svc = service(dir.path(), fixed(NOW));
         let url = svc.endpoint_url(
             EndpointField::BgHeroOverviewPath,
             &[("mmr", "mmr-100"), ("time", "last-patch")],
@@ -1633,8 +1481,7 @@ mod tests {
     #[test]
     fn absorb_round_keeps_timestamps_monotonic() {
         let dir = tmp_dir("absorb");
-        let clock = Arc::new(FixedClock::new(1_000.0));
-        let mut live = service(&dir, clock);
+        let mut live = service(&dir, fixed(1_000.0));
         live.updated_at = Some(500.0);
         let mut partial = live.clone();
         let mut round = live.clone();
@@ -1687,8 +1534,7 @@ mod tests {
     #[test]
     fn fetch_writes_envelope_in_ts_shape() {
         let dir = tmp_dir("envelope");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         let url = svc.endpoint_url(
             EndpointField::BgHeroOverviewPath,
@@ -1713,8 +1559,7 @@ mod tests {
     #[test]
     fn fresh_cache_short_circuits_network() {
         let dir = tmp_dir("fresh");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock.clone());
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         let url = svc.endpoint_url(
             EndpointField::BgHeroOverviewPath,
@@ -1722,7 +1567,7 @@ mod tests {
         );
         stub.route_json(&url, &bg_payload());
         svc.bg_hero_stats(&stub).expect("first");
-        clock.advance(60_000.0);
+        advance(&mut svc, 60_000.0);
         svc.bg_hero_stats(&stub).expect("second");
         assert_eq!(stub.call_count(&url), 1, "TTL 内必须命中缓存");
     }
@@ -1730,8 +1575,7 @@ mod tests {
     #[test]
     fn expired_cache_falls_back_when_network_fails() {
         let dir = tmp_dir("stale");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock.clone());
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         let url = svc.endpoint_url(
             EndpointField::BgHeroOverviewPath,
@@ -1740,7 +1584,7 @@ mod tests {
         stub.route_json(&url, &bg_payload());
         svc.bg_hero_stats(&stub).expect("first");
         // TTL 过期 + 端点 503
-        clock.advance(CLOUD_CACHE_TTL_MS as f64 + 1.0);
+        advance(&mut svc, CLOUD_CACHE_TTL_MS as f64 + 1.0);
         stub.route_status(&url, 503);
         let stats = svc.bg_hero_stats(&stub).expect("stale fallback");
         assert_eq!(stats.len(), 1);
@@ -1752,7 +1596,6 @@ mod tests {
             .get("bg-hero-stats-mmr-100-last-patch")
             .cloned()
             .expect("status");
-        assert_eq!(status.kind, Some(CloudEndpointKind::BgHero));
         assert_eq!(
             status.last_error.as_ref().map(|e| e.reason),
             Some(CloudEndpointFailReason::Http)
@@ -1767,8 +1610,7 @@ mod tests {
     #[test]
     fn invalid_payload_is_not_written_to_disk() {
         let dir = tmp_dir("invalid");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         let url = svc.endpoint_url(
             EndpointField::BgHeroOverviewPath,
@@ -1797,8 +1639,7 @@ mod tests {
     #[test]
     fn drifted_arena_draft_payload_keeps_the_good_cache() {
         let dir = tmp_dir("arena-draft-drift");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock.clone());
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         let time = svc.arena_time();
         let vars = [
@@ -1834,7 +1675,7 @@ mod tests {
         let cache_file = dir.join(format!("{draft_name}.json"));
         let good = std::fs::read_to_string(&cache_file).expect("首轮写好缓存");
 
-        clock.advance(CLOUD_CACHE_TTL_MS as f64 + 1.0);
+        advance(&mut svc, CLOUD_CACHE_TTL_MS as f64 + 1.0);
         stub.route_json(
             &draft_url,
             &json!({ "stats": [
@@ -1871,31 +1712,33 @@ mod tests {
     fn future_fetched_at_within_week_counts_as_expired() {
         // CR-33：时钟回拨后未来 ≤7 天的 fetchedAt 不能被夹成 now 当新鲜数据
         let dir = tmp_dir("skew-near");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let future = NOW + 3.0 * 24.0 * 60.0 * 60.0 * 1000.0;
         std::fs::write(
             dir.join("arena-discover-latest.json"),
             json!({ "fetchedAt": future, "data": { "cards": [{ "cardId": "A" }] } }).to_string(),
         )
         .expect("write");
-        assert!(
-            svc.read_cache("arena-discover-latest").is_none(),
-            "未来时间戳必须判过期、触发重拉"
-        );
-        assert!(
-            svc.read_cache_stale("arena-discover-latest").is_some(),
+        let stub = StubHttpClient::new();
+        assert_eq!(
+            svc.arena_discover_pool(&stub).as_deref(),
+            Some(["A".to_string()].as_slice()),
             "网络失败时仍可作陈旧数据回落"
         );
+        assert_eq!(
+            stub.call_count(&svc.endpoint_url(EndpointField::ArenaDiscoverPath, &[])),
+            1,
+            "未来时间戳必须判过期、触发重拉"
+        );
         assert_eq!(svc.updated_at, None, "不得显示「刚更新」");
+        assert_eq!(svc.stale_updated_at, Some(future));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn clock_skew_beyond_a_week_invalidates_cache() {
         let dir = tmp_dir("skew");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock.clone());
+        let mut svc = service(&dir, fixed(NOW));
         std::fs::write(
             dir.join("arena-discover-latest.json"),
             json!({ "fetchedAt": NOW + CLOCK_SKEW_MAX_MS + 1.0, "data": { "cards": [{ "cardId": "A" }] } })
@@ -1924,8 +1767,7 @@ mod tests {
     #[test]
     fn oldest_cache_age_reads_head_only() {
         let dir = tmp_dir("age");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let svc = service(&dir, clock);
+        let svc = service(&dir, fixed(NOW));
         assert!(svc.oldest_cache_age_ms().is_none());
         std::fs::write(
             dir.join("arena-discover-latest.json"),
@@ -1944,19 +1786,21 @@ mod tests {
     #[test]
     fn prune_removes_only_old_json_files() {
         let dir = tmp_dir("prune");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let svc = service(&dir, clock);
+        let svc = service(&dir, fixed(NOW));
         std::fs::write(dir.join("old.json"), "{}").expect("write");
         std::fs::write(dir.join("keep.txt"), "{}").expect("write");
         // mtime 用真实墙钟；给一个「未来」的 now 让所有文件都过期
-        let far_future = SystemClock.now_ms() + CLOUD_CACHE_PRUNE_AGE_MS + 10_000.0;
+        let far_future = crate::clock::system_now_ms() as f64 + CLOUD_CACHE_PRUNE_AGE_MS + 10_000.0;
         let removed = svc.prune_cache(CLOUD_CACHE_PRUNE_AGE_MS, far_future);
         assert_eq!(removed, vec!["old.json".to_string()]);
         assert!(dir.join("keep.txt").exists());
         // 年龄未到不删
         std::fs::write(dir.join("new.json"), "{}").expect("write");
         assert!(svc
-            .prune_cache(CLOUD_CACHE_PRUNE_AGE_MS, SystemClock.now_ms())
+            .prune_cache(
+                CLOUD_CACHE_PRUNE_AGE_MS,
+                crate::clock::system_now_ms() as f64
+            )
             .is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1974,8 +1818,7 @@ mod tests {
     #[test]
     fn trinket_stats_fetch_cache_and_disable() {
         let dir = tmp_dir("trinket");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock.clone());
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         let url = svc.endpoint_url(EndpointField::BgTrinketStatsPath, &[("time", "last-patch")]);
         assert_eq!(
@@ -1995,15 +1838,15 @@ mod tests {
             .get("bg-trinket-stats-last-patch")
             .cloned()
             .expect("status");
-        assert_eq!(status.kind, Some(CloudEndpointKind::BgTrinket));
-        clock.advance(60_000.0);
+        assert!(!status.degraded);
+        advance(&mut svc, 60_000.0);
         svc.bg_trinket_stats(&stub).expect("second");
         assert_eq!(stub.call_count(&url), 1, "TTL 内命中缓存");
         assert!(svc
             .current_slice_cache_keys()
             .contains(&"bg-trinket-stats-last-patch".to_string()));
 
-        let mut off = service(&tmp_dir("trinket-off"), clock);
+        let mut off = service(&tmp_dir("trinket-off"), fixed(NOW));
         off.enabled = false;
         let before = stub.call_count(&url);
         assert!(off.bg_trinket_stats(&stub).is_none());
@@ -2012,51 +1855,9 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_kind_inference_matches_ts_fixes() {
-        use CloudEndpointKind as K;
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("bg-hero-stats-x"),
-            K::BgHero
-        );
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("bg-trinket-stats-last-patch"),
-            K::BgTrinket
-        );
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("arena-meta-patch"),
-            K::ArenaMetaPatch
-        );
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("arena-draft-arena-x"),
-            K::ArenaDraft
-        );
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("arena-cards-arena-x"),
-            K::ArenaCards
-        );
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("constructed-archetypes-all-last-patch"),
-            K::ConstructedOverview
-        );
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("constructed-cards-agg-all-last-patch"),
-            K::ConstructedOverview
-        );
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("constructed-archetype-all-last-patch-1"),
-            K::ConstructedDetail
-        );
-        assert_eq!(
-            CloudStatsService::infer_endpoint_kind("whatever"),
-            K::Unknown
-        );
-    }
-
-    #[test]
     fn slice_change_clears_endpoint_status_and_keys() {
         let dir = tmp_dir("slice");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         svc.bg_hero_stats(&stub);
         assert!(!svc.endpoint_statuses().is_empty());
@@ -2081,10 +1882,9 @@ mod tests {
     #[test]
     fn non_global_context_needs_placeholder() {
         let dir = tmp_dir("ctx");
-        let clock = Arc::new(FixedClock::new(NOW));
         let mut opts = CloudStatsOptions {
             enabled: true,
-            clock,
+            clock: fixed(NOW),
             ..CloudStatsOptions::default()
         };
         opts.endpoints.arena_cards_path = "arena/{mode}/{time}/global.gz.json".into();
@@ -2100,8 +1900,7 @@ mod tests {
     #[test]
     fn meta_patch_uses_shared_cache_key() {
         let dir = tmp_dir("patch");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         stub.route_json(
             PATCHES_CONFIG_URL,
@@ -2127,6 +1926,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// TD-E-125：patches.json 与其他端点同口径记健康 / 降级——拉不到时降级提示要亮，恢复后转健康，
+    /// 过期缓存回落时照样记失败原因。
+    #[test]
+    fn meta_patch_failures_mark_the_endpoint_degraded() {
+        let dir = tmp_dir("patch-degraded");
+        let mut svc = service(&dir, fixed(NOW));
+        let stub = StubHttpClient::new();
+        stub.route_status(PATCHES_CONFIG_URL, 503);
+        assert!(svc.load_arena_meta_patch(&stub).is_none());
+        assert!(svc.cloud_degraded(), "没有缓存可回落也要记降级");
+
+        stub.route_json(
+            PATCHES_CONFIG_URL,
+            &json!({
+                "currentArenaMetaPatch": 1,
+                "currentConstructedMetaPatch": 2,
+                "patches": [
+                    { "number": 1, "date": "2026-09-01" },
+                    { "number": 2, "date": "2026-08-01", "version": "36.6" }
+                ]
+            }),
+        );
+        assert_eq!(svc.load_arena_meta_patch(&stub).map(|p| p.number), Some(1));
+        assert!(!svc.cloud_degraded(), "恢复后转健康");
+
+        advance(&mut svc, CLOUD_CACHE_TTL_MS as f64 + 1.0);
+        stub.route_status(PATCHES_CONFIG_URL, 503);
+        let constructed = svc
+            .load_constructed_meta_patch(&stub)
+            .expect("过期缓存回落");
+        assert_eq!(constructed.version.as_deref(), Some("36.6"));
+        assert!(svc.cloud_degraded());
+        let error = svc.endpoint_statuses()["arena-meta-patch"]
+            .last_error
+            .clone()
+            .map(|e| (e.reason, e.detail));
+        assert_eq!(
+            error,
+            Some((CloudEndpointFailReason::Http, Some("HTTP 503".to_string())))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn constructed_aggregate_decodes_only_the_stats_envelope() {
         let current = json!({
@@ -2148,8 +1990,7 @@ mod tests {
     #[test]
     fn bare_card_map_aggregate_is_ignored_and_refetched() {
         let dir = tmp_dir("constructed-bare-agg");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         std::fs::write(
             dir.join("constructed-cards-agg-legend-diamond-last-patch.json"),
@@ -2212,8 +2053,7 @@ mod tests {
     #[test]
     fn constructed_flow_writes_aggregate_and_picks_archetype() {
         let dir = tmp_dir("constructed");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         let overview_url = svc.constructed_overview_url();
         // 单一原型，概览一个就够（hot=1，覆盖率 1.0）
@@ -2278,8 +2118,7 @@ mod tests {
     #[test]
     fn constructed_falls_back_to_stale_aggregate_when_overview_dies() {
         let dir = tmp_dir("constructed-fallback");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         std::fs::write(
             dir.join("constructed-cards-agg-legend-diamond-last-patch.json"),
@@ -2319,8 +2158,7 @@ mod tests {
     #[test]
     fn archetype_refresh_inputs_collect_top_and_details() {
         let dir = tmp_dir("refresh-on");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         let stub = StubHttpClient::new();
         stub.route_json(
             svc.constructed_overview_url(),
@@ -2368,8 +2206,7 @@ mod tests {
     #[test]
     fn constructed_urls_use_endpoint_time_spelling() {
         let dir = tmp_dir("constructed-time");
-        let clock = Arc::new(FixedClock::new(NOW));
-        let mut svc = service(&dir, clock);
+        let mut svc = service(&dir, fixed(NOW));
         svc.configure_slice(&CloudSlice {
             constructed_time: "past-seven".to_string(),
             ..CloudSlice::default()

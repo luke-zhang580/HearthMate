@@ -32,7 +32,10 @@
 
 use std::time::Duration;
 
-use crate::net::policy::{FetchPolicy, NetError};
+use crate::net::policy::{FetchPolicy, DEFAULT_RETRY_BASE_DELAY_MS};
+
+/// 取数失败。转自 [`crate::net::policy`]：重试判据按它的变体分类，类型只有一份。
+pub use crate::net::policy::HttpError;
 
 /// 出站请求统一 UA 标识（`fetchSafe.ts` 的 `HEARTHMATE_USER_AGENT`，逐字节一致）。
 ///
@@ -109,7 +112,7 @@ impl HttpRequest {
             max_bytes,
             timeout: Some(timeout),
             max_attempts: 1,
-            retry_base_delay: Duration::from_millis(500),
+            retry_base_delay: Duration::from_millis(DEFAULT_RETRY_BASE_DELAY_MS),
             user_agent: Some(HEARTHMATE_USER_AGENT.to_string()),
             headers: Vec::new(),
             redirect: RedirectPolicy::same_host(),
@@ -151,15 +154,13 @@ impl HttpRequest {
         self
     }
 
-    /// 投影成 [`FetchPolicy`]：**实现方判策略时唯一该看的东西**。
+    /// 投影成 [`FetchPolicy`]：头部合并、尝试次数、退避与重定向白名单的判据面。
     ///
-    /// [`HttpRequest`] 是注入面（调用方填什么），[`FetchPolicy`] 是判据面
-    /// （`merged_headers` / `attempts` / `backoff` / `redirect_target` / `retryable`
-    /// 全挂在它上面）。两者字段一一对应，这里只做形态转换，不带任何策略决定。
+    /// [`HttpRequest`] 是注入面（调用方填什么），[`FetchPolicy`] 只取 `policy` 判据要读的字段，
+    /// 这里只做形态转换，不带任何策略决定；超时与体积上限由传输层直接读本结构。
     #[must_use]
     pub fn fetch_policy(&self) -> FetchPolicy {
         FetchPolicy {
-            timeout: self.timeout,
             redirect_hosts: self.redirect.extra_hosts.clone(),
             user_agent: self.user_agent.clone(),
             headers: self.headers.clone(),
@@ -167,61 +168,6 @@ impl HttpRequest {
             // `Duration` → 毫秒：`policy` 的夹紧（≤30 s）在 `retry_base_delay()` 里做。
             retry_base_delay_ms: u64::try_from(self.retry_base_delay.as_millis())
                 .unwrap_or(u64::MAX),
-            max_bytes: usize::try_from(self.max_bytes).unwrap_or(usize::MAX),
-        }
-    }
-}
-
-/// 取数失败。`Status` 的 `Display` 与 TS 的 `HttpStatusError` 逐字一致（`HTTP 404`），
-/// 云统计的每端点状态分类（`http` / `network` / `invalid-payload`）依赖这个口径。
-#[derive(Debug, thiserror::Error)]
-pub enum HttpError {
-    /// 非 2xx（含耗尽跳数的重定向）。
-    #[error("HTTP {0}")]
-    Status(u16),
-    /// 声明或实际体积超过 `max_bytes`。消息前缀 `response too large` 与 TS 一致。
-    #[error("response too large ({actual} > {limit})")]
-    TooLarge { actual: u64, limit: u64 },
-    /// 重定向目标被拒（非 https 或不在白名单）。
-    #[error("redirect target rejected: {0}")]
-    RedirectRejected(String),
-    /// 超时。
-    #[error("request timed out")]
-    Timeout,
-    /// 传输层错误（DNS / 连接 / 断流…）。
-    #[error("network error: {0}")]
-    Network(String),
-}
-
-impl From<NetError> for HttpError {
-    /// [`crate::net::policy`] 的错误 → 注入面的错误。两边是同一组情形的两种命名。
-    fn from(err: NetError) -> Self {
-        match err {
-            NetError::HttpStatus(status) => Self::Status(status),
-            NetError::RedirectRejected(host) => Self::RedirectRejected(host),
-            NetError::TooLarge { got, max } => Self::TooLarge {
-                actual: got,
-                limit: max,
-            },
-            NetError::Timeout => Self::Timeout,
-            NetError::Aborted => Self::Network("aborted".to_string()),
-            NetError::Transport(msg) | NetError::Json(msg) => Self::Network(msg),
-        }
-    }
-}
-
-impl From<&HttpError> for NetError {
-    /// 反向投影，供 [`crate::net::policy::retryable`] 判是否值得重试。
-    fn from(err: &HttpError) -> Self {
-        match err {
-            HttpError::Status(status) => Self::HttpStatus(*status),
-            HttpError::RedirectRejected(host) => Self::RedirectRejected(host.clone()),
-            HttpError::TooLarge { actual, limit } => Self::TooLarge {
-                got: *actual,
-                max: *limit,
-            },
-            HttpError::Timeout => Self::Timeout,
-            HttpError::Network(msg) => Self::Transport(msg.clone()),
         }
     }
 }
@@ -701,7 +647,7 @@ mod reqwest_client {
                 match self.attempt(req, &policy, progress) {
                     Ok(bytes) => return Ok(bytes),
                     Err(e) => {
-                        let again = attempt < attempts && policy::retryable(&(&e).into());
+                        let again = attempt < attempts && policy::retryable(&e);
                         last = e;
                         if !again {
                             break;

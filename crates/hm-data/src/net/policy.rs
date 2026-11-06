@@ -1,6 +1,6 @@
 //! 受限 fetch 的**策略纯函数**（TS：`archive/electron-ts:src/main/fetchSafe.ts`）。
 //!
-//! 这里一行网络 IO 都没有：重定向白名单、重试判据、退避时长、体积上限、代理规则
+//! 这里一行网络 IO 都没有：重定向白名单、重试判据、退避时长、代理规则
 //! 全是可单测的纯函数。真正发请求的那一层在 [`super::http_client`]。
 //!
 //! # 为什么重定向要自己跟
@@ -14,7 +14,7 @@
 //!
 //! # 什么值得重试
 //!
-//! 确定性失败不重试：4xx（**除 408 / 429**）、外部取消、重定向目标被拒、体积超限。
+//! 确定性失败不重试：4xx（**除 408 / 429**）、重定向目标被拒、体积超限。
 //! 其余（网络错误、超时、5xx、3xx 异常）按 500ms → 1s → 2s … 封顶 30s 指数退避。
 
 use std::time::Duration;
@@ -28,6 +28,8 @@ pub const HEARTHMATE_USER_AGENT: &str = "Mozilla/5.0 HearthMate";
 
 /// 重试退避基数（TS `DEFAULT_RETRY_BASE_DELAY_MS`）。
 pub const DEFAULT_RETRY_BASE_DELAY_MS: u64 = 500;
+/// 数据源请求单次尝试的缺省超时。
+pub const DEFAULT_FETCH_TIMEOUT_MS: u64 = 15_000;
 /// 退避上限（TS `MAX_RETRY_DELAY_MS`）。
 pub const MAX_RETRY_DELAY_MS: u64 = 30_000;
 /// 总尝试次数上限（TS `MAX_ATTEMPTS_CAP`）。
@@ -40,10 +42,11 @@ pub const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
 pub const RETRYABLE_CLIENT_STATUSES: [u16; 2] = [408, 429];
 
 /// 受限 fetch 的策略（TS `FetchPolicy`）。
+///
+/// 单次尝试的超时与响应体积上限不在这里：传输层直接按
+/// [`HttpRequest`](super::http_client::HttpRequest) 的字段执行。
 #[derive(Debug, Clone)]
 pub struct FetchPolicy {
-    /// 单次尝试的超时（每次重试独立计时）；`None` = 不限时。
-    pub timeout: Option<Duration>,
     /// 允许跟随重定向到的**额外**主机名（小写）。缺省只跟随回初始主机的 https 重定向。
     pub redirect_hosts: Vec<String>,
     /// `User-Agent` 请求头。
@@ -54,20 +57,16 @@ pub struct FetchPolicy {
     pub max_attempts: u32,
     /// 重试指数退避基数。
     pub retry_base_delay_ms: u64,
-    /// 响应体积硬上限（字节）。
-    pub max_bytes: usize,
 }
 
 impl Default for FetchPolicy {
     fn default() -> Self {
         Self {
-            timeout: None,
             redirect_hosts: Vec::new(),
             user_agent: Some(HEARTHMATE_USER_AGENT.to_string()),
             headers: Vec::new(),
             max_attempts: 1,
             retry_base_delay_ms: DEFAULT_RETRY_BASE_DELAY_MS,
-            max_bytes: 16 * 1024 * 1024,
         }
     }
 }
@@ -117,60 +116,38 @@ impl FetchPolicy {
     }
 }
 
-/// 网络层错误（TS 里是 `HttpStatusError` + 原生异常两类）。
+/// 取数失败。`Status` 的 `Display` 与 TS 的 `HttpStatusError` 逐字一致（`HTTP 404`）；
+/// [`retryable`] 按变体判是否重试。
 #[derive(Debug, thiserror::Error)]
-pub enum NetError {
-    /// 非 2xx 响应；消息保持 `HTTP <status>` 口径，`status` 供调用方分类
-    /// （TS `HttpStatusError`）。
+pub enum HttpError {
+    /// 非 2xx（含耗尽跳数的重定向）。
     #[error("HTTP {0}")]
-    HttpStatus(u16),
-    /// 重定向目标不可接受（非 https / 主机不在白名单 / URL 非法）。
+    Status(u16),
+    /// 声明或实际体积超过 `max_bytes`。消息前缀 `response too large` 与 TS 一致。
+    #[error("response too large ({actual} > {limit})")]
+    TooLarge { actual: u64, limit: u64 },
+    /// 重定向目标被拒（非 https / 主机不在白名单 / URL 非法 / 带 userinfo）。
     #[error("redirect target rejected: {0}")]
     RedirectRejected(String),
-    /// 响应体超过硬上限。
-    #[error("response too large ({got} > {max})")]
-    TooLarge {
-        /// 实际（或声明）字节数。
-        got: u64,
-        /// 上限。
-        max: u64,
-    },
-    /// 单次尝试超时。
+    /// 超时。
     #[error("request timed out")]
     Timeout,
-    /// 外部取消。
-    #[error("aborted")]
-    Aborted,
-    /// 传输层错误（连接失败 / 断流 / TLS…）。
-    #[error("transport error: {0}")]
-    Transport(String),
-    /// 响应体不是合法 JSON。
-    #[error("invalid JSON body: {0}")]
-    Json(String),
+    /// 传输层错误（DNS / 连接 / 断流…）。
+    #[error("network error: {0}")]
+    Network(String),
 }
 
-impl NetError {
-    /// 状态码（仅 [`NetError::HttpStatus`]）。
-    #[must_use]
-    pub fn status(&self) -> Option<u16> {
-        match self {
-            Self::HttpStatus(status) => Some(*status),
-            _ => None,
-        }
-    }
-}
-
-/// 确定性失败不重试（TS `retryable`）：4xx（除 408 / 429）、外部取消、重定向目标被拒、体积超限。
+/// 确定性失败不重试（TS `retryable`）：4xx（除 408 / 429）、重定向目标被拒、体积超限。
 #[must_use]
-pub fn retryable(error: &NetError) -> bool {
+pub fn retryable(error: &HttpError) -> bool {
     match error {
         // 重定向被拒 / 体积超限是配置或数据问题（NET-09）：重试只会得到同样的结果，
         // 流式读体超限时还会把最多 `max_bytes` 的正文再下载一遍
-        NetError::Aborted | NetError::RedirectRejected(_) | NetError::TooLarge { .. } => false,
-        NetError::HttpStatus(status) => {
+        HttpError::RedirectRejected(_) | HttpError::TooLarge { .. } => false,
+        HttpError::Status(status) => {
             *status < 400 || *status >= 500 || RETRYABLE_CLIENT_STATUSES.contains(status)
         }
-        NetError::Timeout | NetError::Transport(_) | NetError::Json(_) => true,
+        HttpError::Timeout | HttpError::Network(_) => true,
     }
 }
 
@@ -190,11 +167,11 @@ pub fn redirect_target(
     from: &str,
     location: &str,
     policy: &FetchPolicy,
-) -> Result<String, NetError> {
-    let origin = Url::parse(from).map_err(|_| NetError::RedirectRejected("bad origin".into()))?;
+) -> Result<String, HttpError> {
+    let origin = Url::parse(from).map_err(|_| HttpError::RedirectRejected("bad origin".into()))?;
     let target = origin
         .join(location)
-        .map_err(|_| NetError::RedirectRejected("invalid redirect target".into()))?;
+        .map_err(|_| HttpError::RedirectRejected("invalid redirect target".into()))?;
     let host = target.host_str().unwrap_or("").to_ascii_lowercase();
     let mut allowed: Vec<String> = vec![origin.host_str().unwrap_or("").to_ascii_lowercase()];
     allowed.extend(policy.redirect_hosts.iter().map(|h| h.to_ascii_lowercase()));
@@ -203,7 +180,7 @@ pub fn redirect_target(
         || !target.username().is_empty()
         || target.password().is_some()
     {
-        return Err(NetError::RedirectRejected(host));
+        return Err(HttpError::RedirectRejected(host));
     }
     Ok(target.to_string())
 }
@@ -215,11 +192,11 @@ pub(super) fn redirect_target_from_origin(
     from: &str,
     location: &str,
     policy: &FetchPolicy,
-) -> Result<String, NetError> {
+) -> Result<String, HttpError> {
     let target = Url::parse(from)
         .ok()
         .and_then(|current| current.join(location).ok())
-        .ok_or_else(|| NetError::RedirectRejected("invalid redirect target".into()))?;
+        .ok_or_else(|| HttpError::RedirectRejected("invalid redirect target".into()))?;
     redirect_target(initial, target.as_str(), policy)
 }
 
@@ -422,20 +399,22 @@ mod tests {
 
     #[test]
     fn retry_matrix_skips_deterministic_failures() {
-        assert!(!retryable(&NetError::HttpStatus(404)));
-        assert!(!retryable(&NetError::HttpStatus(403)));
-        assert!(retryable(&NetError::HttpStatus(408)));
-        assert!(retryable(&NetError::HttpStatus(429)));
-        assert!(retryable(&NetError::HttpStatus(500)));
-        assert!(retryable(&NetError::HttpStatus(302)));
-        assert!(retryable(&NetError::Timeout));
-        assert!(retryable(&NetError::Transport("boom".into())));
-        assert!(!retryable(&NetError::Aborted));
+        assert!(!retryable(&HttpError::Status(404)));
+        assert!(!retryable(&HttpError::Status(403)));
+        assert!(retryable(&HttpError::Status(408)));
+        assert!(retryable(&HttpError::Status(429)));
+        assert!(retryable(&HttpError::Status(500)));
+        assert!(retryable(&HttpError::Status(302)));
+        assert!(retryable(&HttpError::Timeout));
+        assert!(retryable(&HttpError::Network("boom".into())));
         // NET-09：配置 / 数据问题，重试结果不变
-        assert!(!retryable(&NetError::RedirectRejected(
+        assert!(!retryable(&HttpError::RedirectRejected(
             "evil.example".into()
         )));
-        assert!(!retryable(&NetError::TooLarge { got: 2, max: 1 }));
+        assert!(!retryable(&HttpError::TooLarge {
+            actual: 2,
+            limit: 1
+        }));
     }
 
     #[test]

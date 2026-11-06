@@ -25,8 +25,7 @@ pub const CARD_SETS_MIN_DISTINCT: usize = 3;
 const CARD_SETS_MAX_DISTINCT: usize = 20;
 
 /// 当前生效卡池的来源。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CardSetsSource {
     Derived,
     Cache,
@@ -47,16 +46,6 @@ pub enum CardSetsDeriveResult {
         reason: String,
         matched: usize,
     },
-}
-
-impl CardSetsDeriveResult {
-    /// 命中数（两个分支都有）。
-    #[must_use]
-    pub fn matched(&self) -> usize {
-        match self {
-            Self::Ok { matched, .. } | Self::Rejected { matched, .. } => *matched,
-        }
-    }
 }
 
 /// 由「一组卡」反推系列集合（TS 的 `deriveSetsFrom`）。
@@ -229,24 +218,21 @@ pub fn decode_card_sets_cache(text: &str) -> Option<CardSetsCache> {
 
 /* ---------------- 诊断 ---------------- */
 
-/// 单个卡池的来源与派生诊断（状态页 / 测试）。
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// 单个卡池的来源与派生诊断。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CardSetsPoolStatus {
     pub source: CardSetsSource,
     /// 当前生效的系列码（已排序）。
     pub sets: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub matched: Option<i64>,
     /// 最近一次派生失败的原因。
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     /// 累计派生失败次数。
     pub failures: i64,
 }
 
 /// 两套卡池的诊断（TS 的 `CardSetsStatus`）。
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CardSetsStatus {
     pub standard: CardSetsPoolStatus,
     pub arena: CardSetsPoolStatus,
@@ -301,8 +287,7 @@ mod tests {
             },
             3,
         );
-        assert_eq!(r.matched(), 3);
-        assert!(matches!(r, CardSetsDeriveResult::Ok { .. }));
+        assert!(matches!(r, CardSetsDeriveResult::Ok { matched: 3, .. }));
     }
 
     #[test]

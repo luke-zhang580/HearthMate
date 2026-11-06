@@ -44,6 +44,7 @@ use url::Url;
 
 use crate::art::cache::{looks_like_image, CARD_ART_MAX_BYTES};
 use crate::art::url::{CardArtKind, CardArtPremium, NormalizedCardArt};
+use crate::net::breaker::CircuitBreaker;
 use crate::net::http_client::{HttpClient, HttpRequest};
 
 /// 检索响应体积上限（一页 50 张约 60 KB）。
@@ -58,7 +59,7 @@ pub const CN_CARD_IMAGE_HOSTS: [&str; 1] = ["hs.res.netease.com"];
 pub const CN_NEGATIVE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// 连续失败多少次熔断。
 pub const CN_BREAKER_THRESHOLD: u32 = 3;
-/// 熔断冷却；到期放一次请求试探，成功即复位。
+/// 熔断冷却（到期后的口径见 [`CircuitBreaker`]）。
 pub const CN_BREAKER_COOLDOWN_MS: i64 = 5 * 60 * 1000;
 /// 检索结果缓存条数上限（按 dbfId）。
 pub const CN_CACHE_MAX: usize = 512;
@@ -282,12 +283,21 @@ struct CnEntry {
     expires_at: Option<i64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct CnState {
     cache: IndexMap<i64, CnEntry>,
-    failures: u32,
-    open_until: i64,
+    breaker: CircuitBreaker,
     last_error: Option<String>,
+}
+
+impl Default for CnState {
+    fn default() -> Self {
+        Self {
+            cache: IndexMap::new(),
+            breaker: CircuitBreaker::new(CN_BREAKER_THRESHOLD, CN_BREAKER_COOLDOWN_MS),
+            last_error: None,
+        }
+    }
 }
 
 /// 国服官网卡库兜底：检索缓存 + 熔断 + 故障记账（线程安全，进程内一份）。
@@ -319,9 +329,9 @@ impl CnCardsFallback {
     }
 
     /// 熔断是否打开。
-    #[must_use]
-    pub fn circuit_open(&self, now_ms: i64) -> bool {
-        self.with(|st| st.open_until > now_ms)
+    #[cfg(test)]
+    fn circuit_open(&self, now_ms: i64) -> bool {
+        self.with(|st| st.breaker.is_open(now_ms))
     }
 
     /// 取走「可用性翻转过」标记（hm-app 据此广播一帧）。
@@ -331,11 +341,7 @@ impl CnCardsFallback {
 
     fn note_failure(&self, err: &CnCardsError, now_ms: i64) {
         let flipped = self.with(|st| {
-            st.failures += 1;
-            if st.failures >= CN_BREAKER_THRESHOLD {
-                st.open_until = now_ms.saturating_add(CN_BREAKER_COOLDOWN_MS);
-                st.failures = 0;
-            }
+            st.breaker.note_failure(now_ms);
             st.last_error.replace(err.to_string()).is_none()
         });
         if flipped {
@@ -345,8 +351,7 @@ impl CnCardsFallback {
 
     fn note_success(&self) {
         let flipped = self.with(|st| {
-            st.failures = 0;
-            st.open_until = 0;
+            st.breaker.note_success();
             st.last_error.take().is_some()
         });
         if flipped {
@@ -374,7 +379,7 @@ impl CnCardsFallback {
                     return Some(Ok(hit.card));
                 }
             }
-            if st.open_until > now_ms {
+            if st.breaker.is_open(now_ms) {
                 return Some(Err(CnCardsError::CircuitOpen));
             }
             None

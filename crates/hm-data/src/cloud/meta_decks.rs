@@ -251,11 +251,11 @@ mod tests {
         is_valid_meta_decks_payload, normalize_meta_format, parse_meta_decks,
         CONSTRUCTED_DECKS_PATH, META_DECKS_LIMIT, META_DECKS_MIN_GAMES,
     };
-    use crate::cloud::service::{CloudStatsOptions, CloudStatsService, FixedClock};
+    use crate::clock::Clock;
+    use crate::cloud::service::{CloudStatsOptions, CloudStatsService};
     use crate::cloud::CloudSlice;
     use crate::net::http_client::StubHttpClient;
     use serde_json::{json, Value};
-    use std::sync::Arc;
 
     const NOW: f64 = 1_789_819_200_000.0;
 
@@ -360,7 +360,7 @@ mod tests {
             dir,
             CloudStatsOptions {
                 enabled,
-                clock: Arc::new(FixedClock::new(NOW)),
+                clock: Clock::Fixed(NOW as i64),
                 ..CloudStatsOptions::default()
             },
         )

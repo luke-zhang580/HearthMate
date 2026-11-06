@@ -10,7 +10,6 @@
 //! | 模块级 `cache` / `inflight` / `breaker` 三个单例 | [`OfficialImagesCache`] 的实例字段（可注入时钟，测试不再互相污染） |
 //! | `officialImages(dbfId, name, lang)` | [`OfficialImagesCache::lookup`] → 锁外 [`OfficialFetch::run`] → [`OfficialImagesCache::commit`] |
 //! | `resolveOfficialPremiumImage` | [`resolve_official_premium_image`] |
-//! | `officialImagesBreakerStatus` | [`OfficialImagesCache::breaker_status`] |
 //!
 //! 出网在缓存锁外（外审 A15）：调用方持锁 [`OfficialImagesCache::lookup`]（命中 / 熔断直接给结果，
 //! 未命中交回一份 [`OfficialFetch`]），**放锁**后 [`OfficialFetch::run`] 出网，再取锁
@@ -18,7 +17,9 @@
 //! 详情——哪怕命中缓存——都排在它后面。TS 的单飞 `inflight` 没有照搬：同一张卡的并发未命中各自出网
 //! （外联额度由宿主的限流器管），写回时核对同键是否已被并发写入，有效的命中以先到的为准。
 
+use crate::net::breaker::CircuitBreaker;
 use crate::net::http_client::{HttpClient, HttpRequest};
+use crate::net::policy::DEFAULT_FETCH_TIMEOUT_MS;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,17 +64,8 @@ pub const OFFICIAL_IMAGES_MAX_ATTEMPTS: u32 = 2;
 const OFFICIAL_IMAGES_RETRY_BASE_MS: u64 = 400;
 /// 连续失败多少次熔断（同卡重试只算一次）。
 pub const OFFICIAL_IMAGES_BREAKER_THRESHOLD: u32 = 5;
-/// 熔断冷却；到期后放一次请求试探，成功即复位。
+/// 熔断冷却（到期后的口径见 [`CircuitBreaker`]）。
 pub const OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS: i64 = 5 * 60 * 1000;
-
-/// 熔断状态（状态页 / 测试）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct BreakerStatus {
-    /// `true` 表示当前正降级，不发请求。
-    pub open: bool,
-    pub failures: u32,
-    pub open_until: i64,
-}
 
 /// 按品质挑选官网插画；缺字段时返回 `None`，不能将普图存入品质缓存键。
 #[must_use]
@@ -166,8 +158,7 @@ pub struct OfficialFetched {
 pub struct OfficialImagesCache {
     api_base: String,
     cache: IndexMap<String, CacheEntry>,
-    breaker_failures: u32,
-    breaker_open_until: i64,
+    breaker: CircuitBreaker,
     timeout: Duration,
 }
 
@@ -183,9 +174,11 @@ impl OfficialImagesCache {
         Self {
             api_base: crate::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE.to_owned(),
             cache: IndexMap::new(),
-            breaker_failures: 0,
-            breaker_open_until: 0,
-            timeout: Duration::from_millis(15_000),
+            breaker: CircuitBreaker::new(
+                OFFICIAL_IMAGES_BREAKER_THRESHOLD,
+                OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS,
+            ),
+            timeout: Duration::from_millis(DEFAULT_FETCH_TIMEOUT_MS),
         }
     }
 
@@ -218,31 +211,7 @@ impl OfficialImagesCache {
     /// 清空缓存与熔断计数（测试用）。
     pub fn clear(&mut self) {
         self.cache.clear();
-        self.breaker_failures = 0;
-        self.breaker_open_until = 0;
-    }
-
-    /// 熔断状态。
-    #[must_use]
-    pub fn breaker_status(&self, now_ms: i64) -> BreakerStatus {
-        BreakerStatus {
-            open: self.breaker_open_until > now_ms,
-            failures: self.breaker_failures,
-            open_until: self.breaker_open_until,
-        }
-    }
-
-    fn note_failure(&mut self, now_ms: i64) {
-        self.breaker_failures += 1;
-        if self.breaker_failures >= OFFICIAL_IMAGES_BREAKER_THRESHOLD {
-            self.breaker_open_until = now_ms + OFFICIAL_IMAGES_BREAKER_COOLDOWN_MS;
-            self.breaker_failures = 0;
-        }
-    }
-
-    fn note_success(&mut self) {
-        self.breaker_failures = 0;
-        self.breaker_open_until = 0;
+        self.breaker.note_success();
     }
 
     fn cache_set(&mut self, key: String, entry: CacheEntry) {
@@ -276,7 +245,7 @@ impl OfficialImagesCache {
         }
         // 负缓存 TTL 到期：允许重查
         self.cache.shift_remove(&key);
-        if self.breaker_open_until > now_ms {
+        if self.breaker.is_open(now_ms) {
             return OfficialLookup::Ready(None);
         }
         let req = HttpRequest::new(
@@ -300,10 +269,10 @@ impl OfficialImagesCache {
         let OfficialFetched { key, parsed } = fetched;
         let existing = self.fresh(&key, now_ms).map(|e| e.images.clone());
         let Some(out) = parsed else {
-            self.note_failure(now_ms);
+            self.breaker.note_failure(now_ms);
             return existing.flatten();
         };
-        self.note_success();
+        self.breaker.note_success();
         if let Some(Some(images)) = existing {
             return Some(images);
         }
@@ -550,9 +519,8 @@ mod tests {
         for _ in 0..OFFICIAL_IMAGES_BREAKER_THRESHOLD {
             assert!(cache.images(&stub, 1, "X", "en", 0).is_none());
         }
-        let status = cache.breaker_status(0);
-        assert!(status.open, "达到阈值应熔断");
-        assert_eq!(status.failures, 0, "熔断后计数归零");
+        assert!(cache.breaker.is_open(0), "达到阈值应熔断");
+        assert_eq!(cache.breaker.failures(), 0, "熔断后计数归零");
         let before = stub.call_count(&url);
         assert!(cache.images(&stub, 1, "X", "en", 0).is_none());
         assert_eq!(stub.call_count(&url), before, "熔断期内不再发请求");
@@ -584,9 +552,9 @@ mod tests {
         );
         let mut cache = OfficialImagesCache::new();
         assert!(cache.images(&stub, 1, "bad", "en", 0).is_none());
-        assert_eq!(cache.breaker_status(0).failures, 1);
+        assert_eq!(cache.breaker.failures(), 1);
         assert!(cache.images(&stub, 1, "good", "en", 0).is_some());
-        assert_eq!(cache.breaker_status(0).failures, 0);
+        assert_eq!(cache.breaker.failures(), 0);
     }
 
     /// 外审 A15：出网挪到缓存锁外后，同一张卡的两次未命中可能各自出网。写回时核对并发：先到的
@@ -622,7 +590,7 @@ mod tests {
         // 后到的失败：计熔断，交回已写进的命中
         stub.route_status(&url, 500);
         assert_eq!(cache.commit(next().run(&stub), 0).as_ref(), Some(&first));
-        assert_eq!(cache.breaker_status(0).failures, 1);
+        assert_eq!(cache.breaker.failures(), 1);
         assert_eq!(cache.len(), 1);
         match cache.lookup(1, "X", "en", 0) {
             OfficialLookup::Ready(hit) => assert_eq!(hit.as_ref(), Some(&first)),

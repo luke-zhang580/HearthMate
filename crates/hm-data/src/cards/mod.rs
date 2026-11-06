@@ -301,8 +301,9 @@ pub(crate) fn serialize_opt_f64_compact<S: serde::Serializer>(
 
 /* ─────────────────────────────── 原子写 ─────────────────────────────── */
 
-/// 原子写 JSON：转发 [`crate::fs::write_json_atomic`]（TS `cards.ts` 的 `writeJsonAtomic`，缺省
-/// fsync 档 = [`AtomicWriteOptions::durable`](crate::fs::AtomicWriteOptions::durable)，不缩进）。
+/// 原子写 JSON：转发 [`crate::fs::write_json_atomic`]（不缩进），走
+/// [`AtomicWriteOptions::fast`](crate::fs::AtomicWriteOptions::fast)——经它写的都是丢了能重新下载 / 派生的
+/// 缓存，不付三次 fsync；rename 仍是原子的。
 ///
 /// 保留文件错误的动作、路径与来源；状态投影时才转成文字。
 ///
@@ -312,7 +313,7 @@ pub(crate) fn write_json_atomic<T: serde::Serialize + ?Sized>(
     path: &std::path::Path,
     value: &T,
 ) -> Result<(), crate::fs::FsError> {
-    crate::fs::write_json_atomic(path, &value, None, crate::fs::AtomicWriteOptions::durable())
+    crate::fs::write_json_atomic(path, &value, None, crate::fs::AtomicWriteOptions::fast())
 }
 
 /* ───────────────────── src/shared/cardId.ts / archive/electron-ts:src/main/collate.ts ─────────────────────

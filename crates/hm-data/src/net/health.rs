@@ -15,7 +15,7 @@
 //! 才是坏样本。应答得慢但应答了的链路不会被判成慢网，超时也就不会被缩短。
 //!
 //! 纯逻辑在 [`NetHealth`]（时间一律由参数传入，单测不碰真时钟）；线程安全的外壳是
-//! [`NetHealthTracker`]（时钟可注入）；[`HealthTrackingHttpClient`] 把它套在任意
+//! [`NetHealthTracker`]（时间取自 [`Clock`]）；[`HealthTrackingHttpClient`] 把它套在任意
 //! [`HttpClient`] 外面，按当前状态改写请求的超时与尝试次数并记下结果。
 //!
 //! 锁：[`NetHealthTracker`] 内部一把 `std::sync::Mutex`，只在判定 / 记账的几条语句内持有，
@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::clock::Clock;
 use crate::net::http_client::{HttpClient, HttpError, HttpRequest};
 
 /// 一次请求的观测结果。
@@ -251,13 +252,10 @@ impl NetHealth {
     }
 }
 
-/// 墙钟（epoch 毫秒）注入点。
-pub type NowFn = Arc<dyn Fn() -> i64 + Send + Sync>;
-
 /// [`NetHealth`] 的线程安全外壳（进程内一份，所有取数客户端共用）。
 pub struct NetHealthTracker {
     inner: Mutex<NetHealth>,
-    now: NowFn,
+    clock: Clock,
     /// 模式翻转过、还没广播（hm-app 的 flush 循环取走）。
     changed: AtomicBool,
 }
@@ -280,15 +278,9 @@ impl NetHealthTracker {
     /// 系统时钟。
     #[must_use]
     pub fn new(policy: NetHealthPolicy) -> Self {
-        Self::with_clock(policy, Arc::new(crate::clock::system_now_ms))
-    }
-
-    /// 注入时钟（测试）。
-    #[must_use]
-    pub fn with_clock(policy: NetHealthPolicy, now: NowFn) -> Self {
         Self {
             inner: Mutex::new(NetHealth::new(policy)),
-            now,
+            clock: Clock::System,
             changed: AtomicBool::new(false),
         }
     }
@@ -304,7 +296,7 @@ impl NetHealthTracker {
     /// 按当前状态改写一份请求（原请求不动）。
     #[must_use]
     pub fn planned(&self, req: &HttpRequest) -> HttpRequest {
-        let now = (self.now)();
+        let now = self.clock.now_ms();
         let plan = self.with(|h| h.plan(req.timeout, req.max_attempts, req.max_bytes, now));
         let mut out = req.clone();
         out.timeout = plan.timeout;
@@ -314,7 +306,7 @@ impl NetHealthTracker {
 
     /// 记一个样本。
     pub fn record(&self, sample: NetSample) {
-        let now = (self.now)();
+        let now = self.clock.now_ms();
         if self.with(|h| h.record(sample, now)) {
             self.changed.store(true, Ordering::Release);
         }
@@ -402,7 +394,6 @@ impl HttpClient for HealthTrackingHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicI64;
 
     const SMALL: u64 = 2 * 1024 * 1024;
     const BULK: u64 = 64 * 1024 * 1024;
@@ -591,15 +582,10 @@ mod tests {
 
     #[test]
     fn decorator_records_outcomes_and_rewrites_requests() {
-        let clock = Arc::new(AtomicI64::new(T0));
-        let now = {
-            let clock = Arc::clone(&clock);
-            Arc::new(move || clock.load(Ordering::SeqCst)) as NowFn
-        };
-        let health = Arc::new(NetHealthTracker::with_clock(
-            NetHealthPolicy::default(),
-            now,
-        ));
+        let mut health = Arc::new(NetHealthTracker {
+            clock: Clock::Fixed(T0),
+            ..NetHealthTracker::default()
+        });
         let wire = Arc::new(Scripted::default());
         let client = HealthTrackingHttpClient::new(wire.clone(), Arc::clone(&health));
         let req = HttpRequest::new("https://art.example/x.png", SMALL, Duration::from_secs(10))
@@ -628,10 +614,10 @@ mod tests {
         assert_eq!(wire.last_seen().max_attempts, 1);
 
         // 到点的试探按原超时；试探与下一个请求都应答了 → 恢复
-        clock.store(
-            T0 + NetHealthPolicy::default().probe_interval_ms,
-            Ordering::SeqCst,
-        );
+        drop(client);
+        Arc::get_mut(&mut health).expect("装饰器已放下").clock =
+            Clock::Fixed(T0 + NetHealthPolicy::default().probe_interval_ms);
+        let client = HealthTrackingHttpClient::new(wire.clone(), Arc::clone(&health));
         wire.push(Ok(vec![1]));
         assert!(client.fetch_bytes_limited(&req).is_ok());
         assert_eq!(wire.last_seen().timeout, secs(10), "试探按原超时");
