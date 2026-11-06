@@ -1137,18 +1137,17 @@ enum SecretOwner {
 }
 
 /// 密钥问题的文案键。NEW-i18n-05：键名逐个写成字面量（此前 `format!("{prefix}.{suffix}")` 拼键，i18n 审计认不到这
-/// 6 个键，删 TS 后会被报成未引用、误删就显示裸键）。
+/// 几个键，删 TS 后会被报成未引用、误删就显示裸键）。宿主已不再登记 `ElectronCiphertext`（盘上的密文按非法值丢弃），
+/// 它没有专属文案。
 fn secret_issue_text(issue: SecretIssueKind, owner: SecretOwner) -> UiText {
     k(match (owner, issue) {
-        (SecretOwner::Obs, SecretIssueKind::ElectronCiphertext) => {
-            "status.obsSecretIssue.electronCiphertext"
+        (SecretOwner::Obs, SecretIssueKind::Missing | SecretIssueKind::ElectronCiphertext) => {
+            "status.obsSecretIssue.missing"
         }
-        (SecretOwner::Obs, SecretIssueKind::Missing) => "status.obsSecretIssue.missing",
         (SecretOwner::Obs, SecretIssueKind::BackendError) => "status.obsSecretIssue.backendError",
-        (SecretOwner::Twitch, SecretIssueKind::ElectronCiphertext) => {
-            "status.twitchSecretIssue.electronCiphertext"
+        (SecretOwner::Twitch, SecretIssueKind::Missing | SecretIssueKind::ElectronCiphertext) => {
+            "status.twitchSecretIssue.missing"
         }
-        (SecretOwner::Twitch, SecretIssueKind::Missing) => "status.twitchSecretIssue.missing",
         (SecretOwner::Twitch, SecretIssueKind::BackendError) => {
             "status.twitchSecretIssue.backendError"
         }
@@ -3464,6 +3463,21 @@ mod tests {
             "status.catchup.progress|phase=status.catchup.replay,done=1.3,total=5.0,pct=25"
         );
         assert_eq!(row.tone, StatusTone::Info);
+    }
+
+    /// 盘上的旧密文已按非法值丢弃、不再登记缺失原因，状态页不留它专属的文案：按「缺失」说。
+    #[test]
+    fn electron_ciphertext_secret_issue_reads_as_missing() {
+        for owner in [SecretOwner::Obs, SecretOwner::Twitch] {
+            assert_eq!(
+                render(&secret_issue_text(
+                    SecretIssueKind::ElectronCiphertext,
+                    owner
+                )),
+                render(&secret_issue_text(SecretIssueKind::Missing, owner)),
+                "{owner:?}"
+            );
+        }
     }
 
     /// 集成行：OBS 动作按成因（IR2-G-14）、Twitch 登录失败复述原文、浏览器源失败去端口 / 就绪占位、token 重生成。

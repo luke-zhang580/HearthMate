@@ -10,9 +10,9 @@
 //!
 //! 需要长期保存的四个密钥：
 //!
-//! | 键 | TS 出处 | 内容 |
+//! | 键 | 出处 | 内容 |
 //! | --- | --- | --- |
-//! | [`KEY_TWITCH_OAUTH`] | `settings.json` 的 `twitchOauth`（`safeStorage:v1:` 前缀） | Twitch 聊天令牌 |
+//! | [`KEY_TWITCH_OAUTH`] | `settings.json` 的 `twitchOauth`（盘上只留 `keyring:v1:` 占位） | Twitch 聊天令牌 |
 //! | [`KEY_TWITCH_REFRESH`] | —（Rust 版新增，外部审阅 U6） | Device Code 授权拿到的 refresh token 与到期时刻（JSON；读写方 [`crate::integrations::twitch_auth`]，U6） |
 //! | [`KEY_OBS_PASSWORD`] | `settings.json` 的 `obsPassword`（同上） | obs-websocket 密码 |
 //! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token`（明文；不读，启动时删掉，见 [`remove_legacy_overlay_token_file`]） | 覆盖页访问 token |
@@ -30,23 +30,6 @@
 //! 因此非 Windows 一律走文件回落，并在打开时打一条 `warn!` 明示「明文落盘」。
 //! 需要在 Linux 上真正加密时，打开 `keyring` 的 `sync-secret-service` 特性并把
 //! [`open_default`] 的分支改掉即可——接口不用动。
-//!
-//! # 与 Electron 版的兼容性（重要）
-//!
-//! TS 版把密钥写在 `settings.json` 里，形如 `safeStorage:v1:<base64>`，密文由 Electron 的
-//! `safeStorage.encryptString` 产生（Windows 上是 DPAPI + Chromium 自己的封装头）。
-//! **Rust 侧解不开这些密文**：Electron 的封装格式不是公开契约，也没有对应的 Rust 实现。
-//!
-//! 因此迁移口径是：
-//!
-//! 1. 读设置时若值以 [`ENCRYPTED_SECRET_PREFIX`] 开头（[`is_encrypted_secret`]），
-//!    **视为缺失**——不报错、不把密文当明文用；
-//! 2. `twitchOauth` / `obsPassword` 缺失即对应集成不启动，设置页提示用户重新填一次；
-//! 3. `httpOverlayToken` 缺失时重新生成，并置 `hs.httpOverlayTokenReset`（M-28 既有口径，
-//!    状态页提示「旧的 OBS 浏览器源地址已失效，请重新复制」）——TS 版在跨机器恢复
-//!    safeStorage 密文时走的就是这条路径，用户对它的表现已经熟悉。
-//!
-//! 这条口径由 [`decode_settings_secret`] 单点实现，设置加载（`settings.rs`）直接调用。
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -79,32 +62,11 @@ pub const ALL_SECRET_KEYS: &[&str] = &[
 /// `installerHardening.test.ts` 按这个形态核对。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
-/// Electron `safeStorage` 密文的前缀（`archive/electron-ts:src/main/settings.ts:17`）。
-pub const ENCRYPTED_SECRET_PREFIX: &str = "safeStorage:v1:";
-
 /// Electron 版留在 userData 下的明文覆盖页 token 文件；只删不读。
 const LEGACY_OVERLAY_TOKEN_FILE: &str = "http-overlay.token";
 
 /// 文件回落后端的文件名。
 pub const SECRETS_FILE_NAME: &str = "secrets.json";
-
-/// 值是否为 Electron safeStorage 密文（Rust 侧解不开）。
-#[must_use]
-pub fn is_encrypted_secret(value: &str) -> bool {
-    value.starts_with(ENCRYPTED_SECRET_PREFIX)
-}
-
-/// 从 `settings.json` 里读出的密钥值 → 可用的明文。
-///
-/// Electron 密文（`safeStorage:v1:…`）一律返回 `None`（视为缺失，见模块头），
-/// 旧明文与 Rust 版自己写的明文原样返回；空串也算缺失。
-#[must_use]
-pub fn decode_settings_secret(raw: &str) -> Option<&str> {
-    if raw.is_empty() || is_encrypted_secret(raw) {
-        return None;
-    }
-    Some(raw)
-}
 
 /// 密钥后端。
 ///
@@ -413,7 +375,6 @@ pub fn new_token() -> String {
 /// | TS 分支 | 这里 |
 /// | --- | --- |
 /// | 读 `http-overlay.token` 文件 | [`SecretStore::get`] |
-/// | `safeStorage:v1:` 密文解不开 → 重新生成 + `httpOverlayTokenReset` | 同（Electron 密文一律解不开，见模块头） |
 /// | 形状不合法 → 重新生成 | [`normalize_or_new_token`] |
 /// | 内容变了才写盘 | [`http_overlay_token_needs_persist`] |
 ///
@@ -439,7 +400,6 @@ pub fn load_overlay_token(store: &dyn SecretStore, in_memory: Option<&str>) -> L
     let usable = stored
         .as_deref()
         .map(str::trim)
-        .and_then(decode_settings_secret)
         .filter(|t| token_is_well_formed(t))
         .map(str::to_ascii_lowercase);
     let in_memory = in_memory.filter(|t| token_is_well_formed(t));
@@ -505,26 +465,14 @@ pub fn remove_legacy_overlay_token_file(user_data: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_settings_secret, is_encrypted_secret, load_overlay_token,
-        remove_legacy_overlay_token_file, rotate_overlay_token, FileStore, MemoryStore,
-        SecretStore, ALL_SECRET_KEYS, ENCRYPTED_SECRET_PREFIX, KEY_HTTP_OVERLAY_TOKEN,
-        KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
+        load_overlay_token, remove_legacy_overlay_token_file, rotate_overlay_token, FileStore,
+        MemoryStore, SecretStore, ALL_SECRET_KEYS, KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD,
+        KEY_TWITCH_OAUTH,
     };
     use super::{IntegrationError, LEGACY_OVERLAY_TOKEN_FILE};
     use hm_domain::text::token_is_well_formed;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-
-    #[test]
-    fn electron_ciphertext_is_treated_as_missing() {
-        assert!(is_encrypted_secret("safeStorage:v1:AQID"));
-        assert!(!is_encrypted_secret("plain"));
-        // 解不开的密文一律视为缺失，不能把密文当明文用
-        assert_eq!(decode_settings_secret("safeStorage:v1:AQID"), None);
-        assert_eq!(decode_settings_secret(""), None);
-        assert_eq!(decode_settings_secret("oauth:abc"), Some("oauth:abc"));
-        assert_eq!(ENCRYPTED_SECRET_PREFIX, "safeStorage:v1:");
-    }
 
     #[test]
     fn memory_store_round_trip() {
@@ -612,28 +560,15 @@ mod tests {
         assert!(!loaded.persisted, "内容没变就不该写盘");
     }
 
-    /// 跨机器恢复的 Electron 密文 → 重新生成并置 reset（M-28）。
-    #[test]
-    fn overlay_token_reset_on_unreadable_ciphertext() {
-        let store = MemoryStore::default();
-        store
-            .set(KEY_HTTP_OVERLAY_TOKEN, "safeStorage:v1:AQIDBAUGBwg=")
-            .expect("预置");
-        let loaded = load_overlay_token(&store, None);
-        assert!(token_is_well_formed(&loaded.token));
-        assert!(loaded.reset, "曾有 token 却读不回来必须提示地址失效");
-        assert!(loaded.persisted);
-        assert_ne!(loaded.token, "safeStorage:v1:AQIDBAUGBwg=");
-    }
-
-    /// 形状不合法的旧值同样重新生成并置 reset。
+    /// 库里的值形状不合法 → 重新生成、写回并置 reset（M-28：曾有 token 却读不回来，提示地址失效）。
     #[test]
     fn overlay_token_reset_on_malformed() {
         let store = MemoryStore::default();
         store.set(KEY_HTTP_OVERLAY_TOKEN, "nope").expect("预置");
         let loaded = load_overlay_token(&store, None);
         assert!(token_is_well_formed(&loaded.token));
-        assert!(loaded.reset);
+        assert!(loaded.reset, "曾有 token 却读不回来必须提示地址失效");
+        assert!(loaded.persisted);
     }
 
     /// 大写形态的合法 token 转小写沿用，不算重置。

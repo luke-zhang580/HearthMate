@@ -1,4 +1,4 @@
-//! 设置读写、净化、版本迁移与密钥封装。
+//! 设置读写、净化与密钥封装。
 //!
 //! # TS → Rust 对应
 //!
@@ -13,24 +13,22 @@
 //! | `settingsSchema.restrictSettingsPatchToOverlayKeys` | [`restrict_settings_patch_to_overlay_keys`] |
 //! | `settingsSchema.settingsPatchIsGeometryOnly` 与各 `SETTINGS_*_KEYS` | [`settings_patch_is_geometry_only`] / 本模块同名常量 |
 //! | `settingsSchema.autoLaunchLoginSettings` / `autoLaunchNeedsWrite` | [`auto_launch_login_settings`] / `auto_launch_needs_write`（hm-domain，只在测试里编） |
-//! | `settingsMigrate.*` | [`migrate_stored_settings`] 及同名自由函数 |
 //! | `settings.SettingsStore` | [`SettingsStore`] |
-//! | `settings.ENCRYPTED_SECRET_PREFIX`（Electron safeStorage） | [`ENCRYPTED_SECRET_PREFIX`] + [`SecretStore`] |
 //! | `i18n.normalizeLang` | [`normalize_lang`] |
 //!
-//! # 逐字节兼容
+//! # 落盘与读盘
 //!
-//! 落盘体是 `{...futureUnknown, ...persisted}`，`persisted` 由 `AppSettings` 序列化而来
-//! （camelCase、字段顺序 = `hm_core::types::AppSettings` 的声明顺序 = TS `defaultSettings()`
-//! 的书写顺序）。读盘走「迁移 → 净化 → `{...defaults, ...clean}`」，和 TS 完全一致：
+//! 落盘体由 `AppSettings` 序列化而来（camelCase、字段顺序 = `hm_core::types::AppSettings` 的声明顺序），
+//! 密钥只留 `keyring:v1:` 占位（[`SecretStore`]）。读盘走「版本校验 → 净化 → `{...defaults, ...clean}`」：
 //!
-//! - 未知键不丢：版本高于当前时进 `futureUnknown`，落盘时合并回去且不降版本号；
-//! - 认识但值非法的键丢弃 → 回落默认值（不是回落到「上一次的值」，与 TS 同）；
+//! - 解析失败、根不是对象、`settingsVersion` 不是当前版本（含缺键）：整份按坏档处理——改名留底
+//!   `settings.json.corrupt-<ts>`、按出厂值运行、状态页提示；
+//! - 认识但值非法的键丢弃 → 回落默认值（不是回落到「上一次的值」）；不认识的键丢弃，下次落盘不再写出；
 //! - 读失败（文件在但读不动）时本次会话**拒绝一切落盘**，防止默认值覆盖用户设置。
 //!
 //! # 纯规则在 hm-domain
 //!
-//! schema、净化、迁移、脱敏与默认值（上表除 `SettingsStore` / `SecretStore` 以外的各行）在
+//! schema、净化、脱敏与默认值（上表除 `SettingsStore` 以外的各行）在
 //! [`hm_domain::settings_rules`]（WP-2C W2 / P2-1），本模块整体 `pub use` 转出，`crate::settings::…`
 //! 路径不变；这里只剩落盘、密钥后端与 `SettingsStore`。
 
@@ -77,16 +75,8 @@ fn warn_oversized_json_settings(raw: &Value) {
 
 /* ─────────────────────────────── 密钥 ─────────────────────────────── */
 
-/// 密钥后端。
-///
-/// Electron 版用 `safeStorage`（Windows 上是 DPAPI），密文带 `safeStorage:v1:` 前缀写在
-/// settings.json 里。Rust 版改用**系统凭据管理器**（Windows Credential Manager，
-/// 经 `keyring` crate），settings.json 里只留 `keyring:v1:` 占位。
-///
-/// 老文件的 `safeStorage:v1:` 密文**解不开**（DPAPI 密文能解，但那是 Electron 的封装格式，
-/// 没有公开的解封装契约）。取舍：把它当作「密钥已丢失」，读成空串并在状态页提示用户重填；
-/// **不删掉原值**——`persistedSecrets` 会把原始磁盘形态留着，用户没改动时原样写回，
-/// 万一回退到 Electron 版还能用。见 [`SettingsStore::secret_issue`]。
+/// 密钥后端：**系统凭据管理器**（Windows Credential Manager，经 `keyring` crate），settings.json 里只留
+/// `keyring:v1:` 占位。
 ///
 /// Linux 上没有凭据管理器依赖（不引 libsecret），走 [`FileSecretStore`] 文件回落，
 /// 并在诊断里标注 `secrets=file-fallback`。**Linux 只是开发宿主，此路径不作生产承诺。**
@@ -260,9 +250,6 @@ pub struct SettingsWrite {
     file: PathBuf,
     secrets: Arc<dyn SecretStore>,
     data: Map<String, Value>,
-    future_unknown: Map<String, Value>,
-    /// 盘上 `counterModes` 里本构建不认识的计数器 id（IR-D-21）
-    counter_modes_unknown: Map<String, Value>,
     persisted_secrets: BTreeMap<String, String>,
     dirty_secrets: BTreeMap<String, ()>,
     synced_secrets: BTreeMap<String, String>,
@@ -341,9 +328,8 @@ impl SettingsWrite {
 
     /// 落盘失败后把本次改写过的凭据后端条目补回写入前的值（IR-D-20）。返回补偿不了的键。
     ///
-    /// 写入前的值：同步缓存里有 → 那就是后端里确定存着的明文；缓存里没有、盘上也不是
-    /// `keyring:v1:` 占位（空 / 明文 / Electron 密文）→ 写入前后端里没有这一项，删掉；
-    /// 盘上是占位却不知道原值（加载时后端读失败）→ 补偿不了。
+    /// 写入前的值：同步缓存里有 → 那就是后端里确定存着的明文；缓存里没有、盘上是空的
+    /// → 写入前后端里没有这一项，删掉；盘上是占位却不知道原值（加载时后端读失败）→ 补偿不了。
     fn compensate_secrets(&self, touched: &[String]) -> Vec<String> {
         let mut unsynced = Vec::new();
         for key in touched {
@@ -375,7 +361,7 @@ impl SettingsWrite {
 
     /// 组装落盘内容：密钥搬进凭据管理器，文件里只留 `keyring:v1:<id>` 占位。
     ///
-    /// AR-11：只有**值确实变了**（或盘上还不是 `keyring:v1:` 占位，需要迁移）的密钥才进后端；
+    /// AR-11：只有**值确实变了**（或盘上还不是本键的 `keyring:v1:` 占位）的密钥才进后端；
     /// 已空又被清空一次的也不再删第二遍。`touched` 记下本次真的改写了后端的键（IR-D-20）。
     fn persist_payload(&self, touched: &mut Vec<String>) -> Result<PersistPayload, SettingsError> {
         let mut persisted = self.data.clone();
@@ -426,13 +412,7 @@ impl SettingsWrite {
             persisted.insert(key.to_string(), Value::from(disk_value.clone()));
             next_secrets.insert(key.to_string(), disk_value);
         }
-        let mut body = self.future_unknown.clone();
-        for (k, v) in persisted {
-            body.insert(k, v);
-        }
-        // IR-D-21：新版本加的计数器 id 原样写回
-        merge_unknown_counter_modes(&mut body, &self.counter_modes_unknown);
-        Ok((body, next_secrets, next_synced))
+        Ok((persisted, next_secrets, next_synced))
     }
 }
 
@@ -463,7 +443,7 @@ pub(crate) mod io_probe {
 ///
 /// 内部状态是 `serde_json::Map`（保序，来自 workspace 的 `serde_json/preserve_order`），
 /// 对外用 [`SettingsStore::typed`] 转成 [`AppSettings`]。这样「磁盘形状」与「业务类型」
-/// 两件事各归各位：未知键、未来版本键都活在 Map 里，不会因为 Rust 结构体没有对应字段而丢。
+/// 两件事各归各位。
 #[derive(Debug)]
 pub struct SettingsStore {
     file: PathBuf,
@@ -478,10 +458,6 @@ pub struct SettingsStore {
     /// AR-11：保存时明文与这里一致、且磁盘占位已是 `keyring:v1:` 的密钥不再重写——
     /// 以前每次 `set`（含几何合并写的 flush）都把全部密钥重写一遍凭据管理器。
     synced_secrets: BTreeMap<String, String>,
-    /// 未来版本文件里 sanitize 会丢掉的未知键；保存时原样写回
-    future_unknown: Map<String, Value>,
-    /// 盘上 `counterModes` 里本构建不认识的计数器 id；保存时并回（IR-D-21）
-    counter_modes_unknown: Map<String, Value>,
     load_failed: bool,
     load_failed_at: Option<i64>,
     corrupt_backup: Option<String>,
@@ -519,8 +495,7 @@ pub struct SettingsStore {
 impl SettingsStore {
     /// 加载（或创建）`settings.json`。**永不 panic**：读不动就按默认值跑并拒写。
     ///
-    /// 与 TS 构造函数一一对应：坏档备份 → 迁移 → 净化 → 密钥解封 → `{...defaults, ...clean}`
-    /// →（首装 / 迁移 / 密钥迁移时）机会主义回写。
+    /// 坏档备份（含版本不是当前版本）→ 净化 → 按占位读凭据 → `{...defaults, ...clean}` → 全新安装时回写一次。
     #[must_use]
     pub fn load(file: PathBuf, secrets: Box<dyn SecretStore>, now_ms: i64) -> Self {
         // CR-39：上次崩溃在「写临时文件 → rename」之间留下的残留（别的进程、超过 1 h 的才删）
@@ -541,8 +516,6 @@ impl SettingsStore {
             persisted_secrets: BTreeMap::new(),
             dirty_secrets: BTreeMap::new(),
             synced_secrets: BTreeMap::new(),
-            future_unknown: Map::new(),
-            counter_modes_unknown: Map::new(),
             load_failed: false,
             load_failed_at: None,
             corrupt_backup: None,
@@ -560,65 +533,49 @@ impl SettingsStore {
             is_fresh: fresh,
         };
         let loaded = store.read_json_object_safe(fresh, now_ms);
-        let migrated = migrate_stored_settings(&loaded);
-        if let Some(error) = &migrated.error {
-            // 迁移表缺步（M-02）：hm-domain 不依赖 tracing，在这里记
-            tracing::warn!("[settings] {error}");
-        }
-        let mut clean = sanitize_stored_settings(&Value::Object(migrated.data.clone()));
+        let mut clean = sanitize_stored_settings(&Value::Object(loaded));
 
-        // 密钥：盘上的形态记进 persistedSecrets，内存里放明文
+        // 密钥：净化后只剩空串与 `keyring:v1:` 占位；占位记进 persistedSecrets，内存里放明文
         for key in SECRET_KEYS {
-            let Some(value) = clean
-                .get(key)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            else {
+            let Some(value) = clean.get(key).and_then(Value::as_str).map(str::to_string) else {
                 continue;
             };
-            let value = value.to_string();
+            let Some(id) = value.strip_prefix(KEYRING_SECRET_PREFIX) else {
+                continue;
+            };
             store
                 .persisted_secrets
                 .insert(key.to_string(), value.clone());
-            if let Some(id) = value.strip_prefix(KEYRING_SECRET_PREFIX) {
-                if id != key {
-                    // 占位指向别的条目（设置或备份被改过）：照读的话，下次保存会把那条凭据写进本键、覆盖真值
-                    tracing::warn!("[settings] 凭据占位与键名不符，按缺失处理：{key}");
+            if id != key {
+                // 占位指向别的条目（设置或备份被改过）：照读的话，下次保存会把那条凭据写进本键、覆盖真值
+                tracing::warn!("[settings] 凭据占位与键名不符，按缺失处理：{key}");
+                store
+                    .secret_issues
+                    .insert(key.to_string(), SecretIssueKind::Missing);
+                clean.insert(key.to_string(), Value::from(""));
+                continue;
+            }
+            match store.secrets.get(id) {
+                Ok(Some(plain)) if !plain.is_empty() => {
+                    store.synced_secrets.insert(key.to_string(), plain.clone());
+                    clean.insert(key.to_string(), Value::from(plain));
+                }
+                Ok(_) => {
+                    // 占位还在，后端里却查不到这个条目（例如备份恢复到了另一台机器）
                     store
                         .secret_issues
                         .insert(key.to_string(), SecretIssueKind::Missing);
                     clean.insert(key.to_string(), Value::from(""));
-                    continue;
                 }
-                match store.secrets.get(id) {
-                    Ok(Some(plain)) if !plain.is_empty() => {
-                        store.synced_secrets.insert(key.to_string(), plain.clone());
-                        clean.insert(key.to_string(), Value::from(plain));
-                    }
-                    Ok(_) => {
-                        // 占位还在，后端里却查不到这个条目（例如备份恢复到了另一台机器）
-                        store
-                            .secret_issues
-                            .insert(key.to_string(), SecretIssueKind::Missing);
-                        clean.insert(key.to_string(), Value::from(""));
-                    }
-                    Err(e) => {
-                        // 后端本身读失败（钥匙环锁定等）：是否还在存不确定，不能当「用户没填过」处理
-                        tracing::warn!("[settings] 读凭据失败 {key}: {e}");
-                        store
-                            .secret_issues
-                            .insert(key.to_string(), SecretIssueKind::BackendError);
-                        clean.insert(key.to_string(), Value::from(""));
-                    }
+                Err(e) => {
+                    // 后端本身读失败（钥匙环锁定等）：是否还在存不确定，不能当「用户没填过」处理
+                    tracing::warn!("[settings] 读凭据失败 {key}: {e}");
+                    store
+                        .secret_issues
+                        .insert(key.to_string(), SecretIssueKind::BackendError);
+                    clean.insert(key.to_string(), Value::from(""));
                 }
-            } else if value.starts_with(ENCRYPTED_SECRET_PREFIX) {
-                // Electron safeStorage 密文：本实现解不开，按「已丢失」处理（不删原值）
-                store
-                    .secret_issues
-                    .insert(key.to_string(), SecretIssueKind::ElectronCiphertext);
-                clean.insert(key.to_string(), Value::from(""));
             }
-            // 明文（safeStorage 不可用时的老形态）原样留在内存里，下次落盘自动搬进凭据管理器
         }
 
         let mut data = default_settings_map();
@@ -631,24 +588,12 @@ impl SettingsStore {
         for (k, v) in clean {
             data.insert(k, v);
         }
-        // r15 U3：读盘遗留的「不常驻 + 关窗最小化」（手改文件 / 回退旧构建再升级）同样纠正
+        // r15 U3：读盘遗留的「不常驻 + 关窗最小化」（手改文件）同样纠正
         couple_tray_patch(&Map::new(), &mut data);
-        data.insert("settingsVersion".to_string(), Value::from(migrated.version));
         store.data = data;
-        // B4-18（D-14：R2 补充）：同版本的未知键也原样保留。本项目新增设置键不升版本，
-        // 旧实现只在版本高于当前时保留——回退到旧构建后任何一次保存都删掉新版本加的键，
-        // 再升级回来该项被重置。取迁移**之后**的数据：迁移改名 / 删除的旧键不会被写回来。
-        store.future_unknown = if migrated.future {
-            migrated.leftover
-        } else {
-            collect_unknown_settings(&migrated.data)
-        };
-        // IR-D-21：嵌套一层——`counterModes` 里新版本新增的计数器 id 同样保留
-        store.counter_modes_unknown = collect_unknown_counter_modes(&migrated.data);
 
         // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来（P2-18）
-        let needs_write = fresh || migrated.migrated || store.has_plaintext_secret();
-        if needs_write && !store.load_failed {
+        if fresh {
             if let Err(e) = store.save() {
                 store.initial_save_error = Some(e.to_string());
                 store.initial_save_error_at = Some(now_ms);
@@ -661,7 +606,8 @@ impl SettingsStore {
         store
     }
 
-    /// 坏档自动备份为 `.corrupt-<ts>` 并回退默认值（TS `readJsonObjectSafe` 语义）。
+    /// 坏档自动备份为 `.corrupt-<ts>` 并回退默认值（TS `readJsonObjectSafe` 语义）。`settingsVersion` 不是当前版本的
+    /// 文件（含缺键）同样是坏档。
     fn read_json_object_safe(&mut self, fresh: bool, now_ms: i64) -> Map<String, Value> {
         if fresh {
             return Map::new();
@@ -678,7 +624,7 @@ impl SettingsStore {
             }
         };
         match serde_json::from_str::<Value>(&read.text) {
-            Ok(Value::Object(m)) => {
+            Ok(Value::Object(m)) if stored_settings_version_is_current(&m) => {
                 if read.lossy {
                     self.note_lossy_read(now_ms);
                 }
@@ -720,19 +666,6 @@ impl SettingsStore {
                 self.load_failed_at = Some(now_ms);
             }
         }
-    }
-
-    fn has_plaintext_secret(&self) -> bool {
-        SECRET_KEYS.iter().any(|k| {
-            self.data
-                .get(*k)
-                .and_then(Value::as_str)
-                .is_some_and(|v| !v.is_empty())
-                && !self
-                    .persisted_secrets
-                    .get(*k)
-                    .is_some_and(|p| p.starts_with(KEYRING_SECRET_PREFIX))
-        })
     }
 
     /// 当前设置的磁盘形状（含明文密钥）。
@@ -985,8 +918,6 @@ impl SettingsStore {
             file: self.file.clone(),
             secrets: Arc::clone(&self.secrets),
             data: self.data.clone(),
-            future_unknown: self.future_unknown.clone(),
-            counter_modes_unknown: self.counter_modes_unknown.clone(),
             persisted_secrets: self.persisted_secrets.clone(),
             dirty_secrets: self.dirty_secrets.clone(),
             synced_secrets: self.synced_secrets.clone(),
@@ -1367,10 +1298,9 @@ mod tests {
         }
     }
 
-    /// WP-4C（F1-05，R2）：老 settings.json 没有置顶三键 → 补默认（空表 / 不记住）；
-    /// 写进去再重开原样读回。
+    /// WP-4C（F1-05）：settings.json 没有置顶三键 → 补默认（空表 / 不记住）；写进去再重开原样读回。
     #[test]
-    fn bg_pins_persist_and_old_files_default() {
+    fn bg_pins_persist_and_missing_keys_default() {
         let dir = tempfile::tempdir().expect("临时目录");
         std::fs::write(
             dir.path().join("settings.json"),
@@ -1383,7 +1313,7 @@ mod tests {
         .expect("写夹具");
         let mut s = store_in(dir.path());
         let typed = s.typed();
-        assert!(typed.bg_pinned_minions.is_empty(), "老文件补默认空表");
+        assert!(typed.bg_pinned_minions.is_empty(), "缺键补默认空表");
         assert!(typed.bg_pinned_races.is_empty());
         assert!(!typed.bg_pins_remember, "缺省只在本局有效");
         s.set(&patch(json!({
@@ -1480,7 +1410,7 @@ mod tests {
         );
     }
 
-    /// r15 U3：读盘遗留的非法组合（手改文件 / 回退旧构建）加载时同样纠正，不出现无处可回的隐藏窗口。
+    /// r15 U3：读盘遗留的非法组合（手改文件）加载时同样纠正，不出现无处可回的隐藏窗口。
     #[test]
     fn load_corrects_stored_tray_combo_without_resident_tray() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1520,7 +1450,7 @@ mod tests {
         assert_eq!(v["uiMode"], json!("normal"), "全新安装是普通模式");
     }
 
-    /// D-6（WP-3A）：全新安装首启即锁定穿透；已有文件原样保留（R2），缺键的老文件回落出厂值。
+    /// D-6（WP-3A）：全新安装首启即锁定穿透；已有文件里的值原样保留，缺这一键时回落出厂值。
     #[test]
     fn first_run_locks_click_through_but_existing_files_keep_their_value() {
         // 1. 全新安装：锁定，且随首次回写落盘（下次启动读的是用户值，不再算首启）
@@ -1540,7 +1470,7 @@ mod tests {
             .expect("写盘");
         assert!(!store_in(fresh.path()).flag("clickThroughLocked"));
 
-        // 2. 老用户显式 false：原样保留
+        // 2. 已有文件里显式的 false：原样保留
         let old = tempfile::tempdir().expect("临时目录");
         std::fs::write(
             old.path().join("settings.json"),
@@ -1553,23 +1483,26 @@ mod tests {
         .expect("写夹具");
         assert!(
             !store_in(old.path()).flag("clickThroughLocked"),
-            "R2：老用户的 false 不被首启口径覆盖"
+            "已有文件里的 false 不被首启口径覆盖"
         );
 
-        // 3. 老文件缺这个键：不是新安装，回落出厂值 false
-        let legacy = tempfile::tempdir().expect("临时目录");
+        // 3. 已有文件缺这个键：不是新安装，回落出厂值 false
+        let missing = tempfile::tempdir().expect("临时目录");
         std::fs::write(
-            legacy.path().join("settings.json"),
-            serde_json::to_string(&json!({"lang": "zh-CN", "overlayOpacity": 0.8}))
-                .expect("序列化"),
+            missing.path().join("settings.json"),
+            serde_json::to_string(&json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "lang": "zh-CN",
+                "overlayOpacity": 0.8,
+            }))
+            .expect("序列化"),
         )
         .expect("写夹具");
-        assert!(
-            !store_in(legacy.path()).flag("clickThroughLocked"),
-            "缺键的老文件不是新安装"
-        );
+        let s = store_in(missing.path());
+        assert!(s.issues().is_empty(), "{:?}", s.issues());
+        assert!(!s.flag("clickThroughLocked"), "缺键的已有文件不是新安装");
 
-        // 4. 出厂值本身不动（与 TS defaultSettings 对拍的冻结参照）
+        // 4. 出厂值与首启值各是一套
         assert_eq!(default_settings_map()["clickThroughLocked"], json!(false));
         assert_eq!(
             super::first_run_overrides().get("clickThroughLocked"),
@@ -1694,7 +1627,7 @@ mod tests {
     }
 
     /// IR2-J-12：全新安装不注册任何全局热键（整层开关热键首启为空并随首次回写落盘）；已有文件里的
-    /// 热键原样保留，缺键的老文件回落冻结出厂值 Alt+H（用户裁决：只影响新装，不做迁移清空）。
+    /// 热键原样保留，缺这一键时回落出厂值 Alt+H（用户裁决：只影响新装）。
     #[test]
     fn fresh_install_has_no_global_hotkey_but_existing_files_keep_theirs() {
         // 1. 全新安装：七个热键全空，且落盘（下次启动读的是用户值）
@@ -1719,7 +1652,7 @@ mod tests {
             "Ctrl+Alt+H"
         );
 
-        // 2. 老用户已存的 Alt+H：原样保留，不做迁移清空
+        // 2. 已有文件里的 Alt+H：原样保留
         let old = tempfile::tempdir().expect("临时目录");
         std::fs::write(
             old.path().join("settings.json"),
@@ -1732,16 +1665,23 @@ mod tests {
         .expect("写夹具");
         assert_eq!(store_in(old.path()).text("hotkeyToggleOverlay"), "Alt+H");
 
-        // 3. 缺键的老文件不是新安装：回落冻结出厂值（此前的行为）
-        let legacy = tempfile::tempdir().expect("临时目录");
+        // 3. 已有文件缺这一键：不是新安装，回落出厂值
+        let missing = tempfile::tempdir().expect("临时目录");
         std::fs::write(
-            legacy.path().join("settings.json"),
-            serde_json::to_string(&json!({"lang": "zh-CN"})).expect("序列化"),
+            missing.path().join("settings.json"),
+            serde_json::to_string(&json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "lang": "zh-CN",
+            }))
+            .expect("序列化"),
         )
         .expect("写夹具");
-        assert_eq!(store_in(legacy.path()).text("hotkeyToggleOverlay"), "Alt+H");
+        assert_eq!(
+            store_in(missing.path()).text("hotkeyToggleOverlay"),
+            "Alt+H"
+        );
 
-        // 4. 冻结出厂值本身不动（与 TS defaultSettings 对拍）；首启口径里置空
+        // 4. 出厂值仍是 Alt+H，首启口径里置空
         assert_eq!(
             default_settings_map()["hotkeyToggleOverlay"],
             json!("Alt+H")
@@ -1771,62 +1711,108 @@ mod tests {
         assert!(!s2.fresh(), "文件已存在，不该再被当成全新安装");
     }
 
+    /// 不是当前版本的文件（没有 `settingsVersion`、旧版本、未来版本、版本不是整数）整份按坏档处理：改名留底、状态页记
+    /// corrupt、按出厂值运行且照常可写；下次落盘是当前版本的出厂值加这次的改动，原文件里的键一个不带。
     #[test]
-    fn old_settings_file_keeps_every_known_key_and_future_unknowns() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        // 老 v1 文件（无 settingsVersion），带一个我们不认识的键
-        std::fs::write(
-            dir.path().join("settings.json"),
-            serde_json::to_string_pretty(&json!({
+    fn settings_file_not_at_current_version_is_backed_up_and_reset() {
+        for version in [None, Some(json!(2)), Some(json!(99)), Some(json!("3"))] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let file = dir.path().join("settings.json");
+            let mut body = json!({
                 "lang": "en-US",
+                "uiMode": "expert",
                 "minimizeToTray": false,
-                "overlayOpacity": 0.7,
-                "hotkeyToggleOverlay": "Alt+H",
-                "legacyOnlyKey": 42
-            }))
-            .expect("序列化"),
-        )
-        .expect("写夹具");
-        let s = store_in(dir.path());
-        // 用户显式写过的值原样保留
-        assert_eq!(s.text("lang"), "en-US");
-        assert!(!s.flag("minimizeToTray"), "老用户的 false 不被新缺省覆盖");
-        // r15 U3：不升版本，老文件缺 trayResident 就按出厂值常驻——托盘还在，关窗仍然退出
-        assert!(
-            s.flag("trayResident"),
-            "老文件缺 trayResident 按出厂值 true"
-        );
-        assert_eq!(s.get("overlayOpacity"), Some(&json!(0.7)));
-        // v1→v3 的副作用生效
-        assert!(s.flag("onboardingDone"));
-        assert_eq!(s.text("uiMode"), "expert");
-        assert!(s.flag("cloudStatsEnabled"));
-        // 新键补上默认值，一个不少
-        assert_eq!(s.raw().len(), SETTING_SCHEMA.len());
-        // 当前版本的未知键按 TS 口径丢弃（只有 future 文件才保留）
-        assert!(!s.raw().contains_key("legacyOnlyKey"));
-        assert!(s.typed().overlay_hide_when_unfocused);
+                "keyFromAnotherBuild": 1,
+            });
+            if let Some(v) = &version {
+                body["settingsVersion"] = v.clone();
+            }
+            let text = body.to_string();
+            std::fs::write(&file, &text).expect("写夹具");
+            let mut s = store_in(dir.path());
+            assert!(!s.read_failed(), "{version:?}：留底成功后照常可写");
+            let issue = s
+                .issues()
+                .into_iter()
+                .find(|i| i.kind == "corrupt")
+                .unwrap_or_else(|| panic!("{version:?}：没按坏档记 corrupt"));
+            let backup = dir.path().join(issue.backup.expect("留底"));
+            assert_eq!(
+                std::fs::read_to_string(&backup).expect("读留底"),
+                text,
+                "{version:?}"
+            );
+            assert!(!file.exists(), "{version:?}：原文件已改名留底");
+            assert_eq!(s.raw().len(), SETTING_SCHEMA.len(), "{version:?}");
+            assert_eq!(s.text("lang"), "zh-CN", "{version:?}：按出厂值运行");
+            assert_eq!(s.text("uiMode"), "normal", "{version:?}");
+            assert!(s.flag("minimizeToTray"), "{version:?}");
+            assert!(!s.flag("onboardingDone"), "{version:?}");
+            s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+            let v: Value =
+                serde_json::from_str(&std::fs::read_to_string(&file).expect("读回")).expect("json");
+            assert_eq!(
+                v["settingsVersion"],
+                json!(CURRENT_SETTINGS_VERSION),
+                "{version:?}"
+            );
+            assert_eq!(v["lang"], json!("zh-CN"), "{version:?}");
+            assert_eq!(v["showGrave"], json!(false), "{version:?}");
+            assert!(v.get("keyFromAnotherBuild").is_none(), "{version:?}");
+        }
     }
 
+    /// 不认识的键（含退役的设置键）与 `counterModes` 里不认识的计数器 id：读盘时丢弃、不下发，下次落盘不再写出；
+    /// 认识的计数器 id 照常读写。
     #[test]
-    fn future_version_file_is_not_downgraded() {
+    fn unknown_keys_and_counter_ids_are_dropped_on_save() {
         let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let known = counter_modes_setting_value(&json!({}))
+            .expect("对象")
+            .as_object()
+            .expect("对象")
+            .keys()
+            .next()
+            .expect("至少一项")
+            .clone();
         std::fs::write(
-            dir.path().join("settings.json"),
-            serde_json::to_string(&json!({"settingsVersion": 99, "brandNewKey": {"a": 1}}))
-                .expect("序列化"),
+            &file,
+            json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "keyFromAnotherBuild": { "a": 1 },
+                "showBgSim": false,
+                "overlayEngine": "wasm",
+                "counterModes": {
+                    &known: {"mine": "never", "opp": "always"},
+                    "futureCounter": {"mine": "never", "opp": "auto"},
+                },
+            })
+            .to_string(),
         )
         .expect("写夹具");
+        let unknown = ["keyFromAnotherBuild", "showBgSim", "overlayEngine"];
         let mut s = store_in(dir.path());
-        assert_eq!(s.get("settingsVersion"), Some(&json!(99)));
-        s.set(&patch(json!({"overlayEnabled": false})))
-            .expect("写盘");
-        let v: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
-        )
-        .expect("合法 JSON");
-        assert_eq!(v["settingsVersion"], json!(99), "不降版本");
-        assert_eq!(v["brandNewKey"], json!({"a": 1}), "未知键写回去");
+        for key in unknown {
+            assert!(!s.raw().contains_key(key), "{key} 不进内存");
+            assert!(s.redacted().get(key).is_none(), "{key} 不下发");
+        }
+        assert!(s.raw()["counterModes"].get("futureCounter").is_none());
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("读回")).expect("json");
+        for key in unknown {
+            assert!(v.get(key).is_none(), "{key} 不写回");
+        }
+        assert!(
+            v["counterModes"].get("futureCounter").is_none(),
+            "不认识的计数器 id 不写回"
+        );
+        assert_eq!(
+            v["counterModes"][&known],
+            json!({"mine": "never", "opp": "always"})
+        );
+        assert_eq!(v["showGrave"], json!(false));
     }
 
     #[test]
@@ -1943,42 +1929,51 @@ mod tests {
         assert_eq!(again.redacted()["twitchOauth"], json!(SECRET_PLACEHOLDER));
     }
 
+    /// 盘上的密钥值只认空串与 `keyring:v1:` 占位：`safeStorage:v1:` 密文按非法值丢弃、回落空串，不登记缺失原因；
+    /// 下次落盘写的是空串。
     #[test]
-    fn electron_safe_storage_ciphertext_is_flagged_not_destroyed() {
+    fn ciphertext_secret_on_disk_falls_back_to_empty() {
         let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
         std::fs::write(
-            dir.path().join("settings.json"),
-            serde_json::to_string(&json!({
-                "settingsVersion": 3,
+            &file,
+            json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
                 "obsPassword": "safeStorage:v1:QUJD"
-            }))
-            .expect("序列化"),
+            })
+            .to_string(),
         )
         .expect("写夹具");
         let mut s = store_in(dir.path());
-        assert_eq!(s.text("obsPassword"), "", "解不开就按丢失处理");
-        // IR-D-06：不能只有一个笼统的全局标志位——界面得知道具体是哪个键、为什么不可用
-        assert_eq!(
-            s.secret_issue("obsPassword"),
-            Some(SecretIssueKind::ElectronCiphertext),
-            "要逐键标出「Electron 密文解不开」，而不是静默清空又不给理由"
-        );
-        // 用户没碰这个密钥时，磁盘上的老密文原样留着（回退 Electron 版还能用）
+        assert_eq!(s.text("obsPassword"), "");
+        assert_eq!(s.secret_issue("obsPassword"), None);
         s.set(&patch(json!({"overlayEnabled": false})))
             .expect("写盘");
-        let v: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json");
+        assert_eq!(v["obsPassword"], json!(""));
+    }
+
+    /// 盘上的明文密钥同样是非法值：不当密码用、不搬进凭据后端，下次落盘写空串。
+    #[test]
+    fn plaintext_secret_on_disk_is_dropped_not_migrated() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        std::fs::write(
+            &file,
+            json!({"settingsVersion": CURRENT_SETTINGS_VERSION, "obsPassword": "plain"})
+                .to_string(),
         )
-        .expect("合法 JSON");
-        assert_eq!(v["obsPassword"], json!("safeStorage:v1:QUJD"));
-        // 用户重填成功后要清掉缺失提示（IR-D-06 验收项）
-        s.set(&patch(json!({"obsPassword": "new-pw"})))
-            .expect("写盘");
-        assert_eq!(
-            s.secret_issue("obsPassword"),
-            None,
-            "重填成功后缺失提示要清掉，不能一直挂着过时的告警"
-        );
+        .expect("写夹具");
+        let (mut s, writes) = counting_store_in(dir.path());
+        assert_eq!(s.text("obsPassword"), "", "明文不当密码用");
+        assert_eq!(s.secret_issue("obsPassword"), None);
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        assert_eq!(writes.load(SeqCst), 0, "明文不进凭据后端");
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json");
+        assert_eq!(v["obsPassword"], json!(""));
     }
 
     /// IR-D-06：`Ok(None)`（占位还在、条目不存在）与 `Err`（后端读失败）是两回事——
@@ -2215,76 +2210,6 @@ mod tests {
         assert_eq!(reopened.get("overlayPosDeck"), Some(&geometry));
     }
 
-    /// B4-18（D-14：R2 补充）：同版本的未知键原样保留——新版本加的设置键不升版本号，
-    /// 回退到旧构建（或与归档 Electron 构建来回切）后任何一次保存都不能把它们删掉。
-    #[test]
-    fn same_version_unknown_keys_survive_a_save_by_an_older_build() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let file = dir.path().join("settings.json");
-        std::fs::write(
-            &file,
-            json!({
-                "settingsVersion": super::CURRENT_SETTINGS_VERSION,
-                "lang": "zh-CN",
-                "keyFromANewerBuild": { "a": 1 },
-            })
-            .to_string(),
-        )
-        .expect("写");
-        let mut s = store_in(dir.path());
-        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
-        let v: Value =
-            serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json");
-        assert_eq!(v["keyFromANewerBuild"], json!({ "a": 1 }), "未知键原样写回");
-        assert_eq!(v["showGrave"], json!(false));
-        assert!(
-            s.redacted().get("keyFromANewerBuild").is_none(),
-            "未知键不下发给渲染层"
-        );
-    }
-
-    /// D-5（R2）：旧 settings.json 里的 `showBgSim` 照常读得进来——不影响其余键、不下发给渲染层，
-    /// 而且下一次保存**不**把它当同版本未知键写回（D-14 的例外，见 `RETIRED_SETTING_KEYS`）。
-    /// 老 v1 文件与 future 版本文件同样丢弃。
-    #[test]
-    fn retired_show_bg_sim_is_read_then_dropped() {
-        for version in [None, Some(super::CURRENT_SETTINGS_VERSION), Some(99)] {
-            let dir = tempfile::tempdir().expect("临时目录");
-            let file = dir.path().join("settings.json");
-            let mut body = json!({
-                "lang": "en-US",
-                "showBgSim": false,
-                "showBgPanel": false,
-                "keyFromANewerBuild": 1,
-            });
-            if let Some(v) = version {
-                body["settingsVersion"] = json!(v);
-            }
-            std::fs::write(&file, body.to_string()).expect("写");
-            let mut s = store_in(dir.path());
-            assert!(!s.read_failed(), "{version:?}：旧文件照常读");
-            assert_eq!(s.text("lang"), "en-US", "{version:?}：其余键不受影响");
-            assert!(!s.flag("showBgPanel"), "{version:?}：用户的 false 保留");
-            assert!(
-                !s.raw().contains_key("showBgSim"),
-                "{version:?}：不进内存设置"
-            );
-            assert!(
-                s.redacted().get("showBgSim").is_none(),
-                "{version:?}：不下发给渲染层"
-            );
-            s.set(&patch(json!({"showGrave": false}))).expect("写盘");
-            let v: Value =
-                serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json");
-            assert!(v.get("showBgSim").is_none(), "{version:?}：保存后不写回");
-            assert_eq!(
-                v["keyFromANewerBuild"],
-                json!(1),
-                "{version:?}：别的未知键照旧保留"
-            );
-        }
-    }
-
     /// 数凭据后端写入次数的 [`FileSecretStore`] 包装（AR-11）。
     #[derive(Debug)]
     struct CountingSecrets {
@@ -2487,100 +2412,5 @@ mod tests {
         drop(s);
         let again = store_in(dir.path());
         assert_eq!(again.text("twitchOauth"), "oauth:old");
-    }
-
-    /// IR-D-21（R2）：`counterModes` 里新版本新增的计数器 id，旧构建保存时原样写回。旧实现
-    /// 只保住了顶层未知键：用户在新版里把某个新计数器设成 never，回退到旧版保存一次再升级回来，
-    /// 该项被重置为 auto。未知 id 不进内存、不下发渲染层；本构建认识的 id 以内存值为准。
-    #[test]
-    fn unknown_counter_ids_survive_a_save_by_an_older_build() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let file = dir.path().join("settings.json");
-        let known = counter_modes_setting_value(&json!({}))
-            .expect("对象")
-            .as_object()
-            .expect("对象")
-            .keys()
-            .next()
-            .expect("至少一项")
-            .clone();
-        std::fs::write(
-            &file,
-            json!({
-                "settingsVersion": CURRENT_SETTINGS_VERSION,
-                "counterModes": {
-                    &known: {"mine": "never", "opp": "always"},
-                    "futureCounter": {"mine": "never", "opp": "auto"},
-                },
-            })
-            .to_string(),
-        )
-        .expect("写夹具");
-        let read_back = || -> Value {
-            serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json")
-        };
-        let mut s = store_in(dir.path());
-        assert!(
-            s.raw()["counterModes"].get("futureCounter").is_none(),
-            "未知 id 不进内存"
-        );
-        assert!(s.redacted()["counterModes"].get("futureCounter").is_none());
-        assert_eq!(
-            s.raw()["counterModes"][&known],
-            json!({"mine": "never", "opp": "always"})
-        );
-
-        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
-        let v = read_back();
-        assert_eq!(
-            v["counterModes"]["futureCounter"],
-            json!({"mine": "never", "opp": "auto"}),
-            "旧构建保存一次，新版本的计数器 id 仍在"
-        );
-        assert_eq!(
-            v["counterModes"][&known],
-            json!({"mine": "never", "opp": "always"})
-        );
-
-        // 在旧构建里改了认识的 id：以内存值为准，未知 id 照旧保留
-        s.set(&patch(
-            json!({"counterModes": { &known: {"mine": "auto", "opp": "auto"} }}),
-        ))
-        .expect("写盘");
-        let v = read_back();
-        assert_eq!(
-            v["counterModes"][&known],
-            json!({"mine": "auto", "opp": "auto"})
-        );
-        assert_eq!(
-            v["counterModes"]["futureCounter"],
-            json!({"mine": "never", "opp": "auto"})
-        );
-
-        // 再加载、再保存（往返）
-        drop(s);
-        let mut again = store_in(dir.path());
-        again.set(&patch(json!({"showGrave": true}))).expect("写盘");
-        assert_eq!(
-            read_back()["counterModes"]["futureCounter"],
-            json!({"mine": "never", "opp": "auto"})
-        );
-    }
-
-    /// AR-11 的反面：盘上还是明文（老形态）时，第一次保存必须把它搬进凭据后端。
-    #[test]
-    fn plaintext_secret_on_disk_is_still_migrated_once() {
-        use std::sync::atomic::Ordering::SeqCst;
-        let dir = tempfile::tempdir().expect("临时目录");
-        std::fs::write(
-            dir.path().join("settings.json"),
-            serde_json::to_string(&json!({"settingsVersion": 3, "obsPassword": "plain"}))
-                .expect("序列化"),
-        )
-        .expect("写夹具");
-        let (mut s, writes) = counting_store_in(dir.path());
-        assert_eq!(writes.load(SeqCst), 1, "加载时的机会主义回写要迁明文");
-        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
-        assert_eq!(writes.load(SeqCst), 1, "迁过之后不再重写");
     }
 }

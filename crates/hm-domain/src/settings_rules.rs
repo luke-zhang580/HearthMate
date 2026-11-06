@@ -1,12 +1,11 @@
-//! 设置的 schema、规整（sanitize）、迁移（migrate）、脱敏（redact）与默认值（WP-2C W2 / P2-1，
+//! 设置的 schema、规整（sanitize）、脱敏（redact）与默认值（WP-2C W2 / P2-1，
 //! 自 hm-app `src/settings.rs` 下沉）。
 //!
 //! 落盘、密钥后端与 `SettingsStore`（读写文件、锁）留在 hm-app；hm-app 的 `settings.rs` 以
 //! `pub use hm_domain::settings_rules::*;` 转出本模块，`crate::settings::…` 路径不变。TS → Rust 对照表与
-//! 逐字节兼容口径见 hm-app `settings.rs` 的模块文档。
+//! 读盘口径见 hm-app `settings.rs` 的模块文档。
 //!
-//! 本 crate 不依赖 `tracing`：净化时因超限丢弃的 JSON 键由 [`oversized_json_settings`] 列出、迁移缺步由
-//! [`SettingsMigrateResult::error`] 带出，都由 hm-app 记 `warn!`。
+//! 本 crate 不依赖 `tracing`：净化时因超限丢弃的 JSON 键由 [`oversized_json_settings`] 列出，由 hm-app 记 `warn!`。
 
 use hm_contract::types::{TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN};
 use hm_core::types::AppSettings;
@@ -17,20 +16,14 @@ use serde_json::{Map, Value};
 /// 渲染进程看到的密钥占位符（TS `shared/settingsMeta.SECRET_PLACEHOLDER`，六个 U+2022）。
 pub const SECRET_PLACEHOLDER: &str = "••••••";
 
-/// Electron safeStorage 的落盘前缀。Rust 侧改用系统凭据管理器，但**必须认得这个前缀**：
-/// 老用户的 settings.json 里存的就是它（见 hm-app `SecretStore` 的迁移说明）。
-pub const ENCRYPTED_SECRET_PREFIX: &str = "safeStorage:v1:";
-
-/// 本 Rust 实现写入 settings.json 的密钥占位：真值在系统凭据管理器里。
+/// settings.json 里的密钥占位：真值在系统凭据管理器里。盘上的密钥值只有空串与这种占位两种形态。
 pub const KEYRING_SECRET_PREFIX: &str = "keyring:v1:";
 
 /// 两个密钥键（TS `SECRET_KEYS`）。
 pub const SECRET_KEYS: [&str; 2] = ["obsPassword", "twitchOauth"];
 
-/// 当前写入磁盘的版本。v1 = 历史无 `settingsVersion` 字段的文件。
+/// 当前写入磁盘的版本，也是读盘唯一认的版本（[`stored_settings_version_is_current`]）。
 pub const CURRENT_SETTINGS_VERSION: i64 = 3;
-/// 历史 v1。
-pub const LEGACY_SETTINGS_VERSION: i64 = 1;
 
 /// 高频几何写入的合并窗口（M6）。
 pub const SETTINGS_WRITE_DEBOUNCE_MS: u64 = 400;
@@ -85,7 +78,7 @@ pub enum SettingKind {
 
 /// `set-setting` 白名单：AppSettings 全键 → 校验类别（TS `SETTING_SCHEMA`，顺序照抄）。
 ///
-/// 这张表是唯一登记面：不在表里的键在净化时被丢弃，磁盘上的同名键进 `futureUnknown`。
+/// 这张表是唯一登记面：不在表里的键在净化时被丢弃（读盘时也一样，下次落盘不再写出）。
 pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("lang", SettingKind::Lang),
     ("overlayEnabled", SettingKind::Bool),
@@ -601,49 +594,11 @@ pub fn sanitize_setting_id_list(value: &Value) -> Option<Value> {
 ///
 /// IR2-B-02：规则只在 [`hm_core::counters::sanitize_counter_modes`] 一份（`counters` 金标对拍的就是它），
 /// 这里只把它的结果序列化成设置值。原先本 crate 另抄了一份遍历 `default_counter_modes()` 序列化键的
-/// 实现，生产走这份、金标护那份，改哪一份另一份都照样绿。本构建不认识的 id 由
-/// [`collect_unknown_counter_modes`] / [`merge_unknown_counter_modes`] 侧存并回（IR-D-21，依赖盘面原始 JSON，
-/// 留在本 crate）。
+/// 实现，生产走这份、金标护那份，改哪一份另一份都照样绿。
 #[must_use]
 pub fn counter_modes_setting_value(value: &Value) -> Option<Value> {
     let modes = hm_core::counters::sanitize_counter_modes(Some(value))?;
     serde_json::to_value(modes).ok()
-}
-
-/// 盘上 `counterModes` 里本构建不认识的计数器 id（IR-D-21，B4-18 / D-14 的嵌套层）。
-///
-/// [`counter_modes_setting_value`] 只遍历本构建的默认表，新版本新增的计数器 id 在旧构建里被丢掉，
-/// 任何一次保存都会把它们删掉——用户在新版里把某个新计数器设成 never，回退旧版保存一次再升级
-/// 回来，该项被重置为 auto。`CounterModes` 以枚举为键、放不进内存数据，所以侧存在
-/// hm-app `SettingsStore` 里、落盘时并回（[`merge_unknown_counter_modes`]）。只收对象形态的项。
-#[must_use]
-pub fn collect_unknown_counter_modes(raw: &Map<String, Value>) -> Map<String, Value> {
-    let Some(modes) = raw.get("counterModes").and_then(Value::as_object) else {
-        return Map::new();
-    };
-    let Ok(Value::Object(known)) = serde_json::to_value(hm_core::types::default_counter_modes())
-    else {
-        return Map::new();
-    };
-    modes
-        .iter()
-        .filter(|(id, row)| !known.contains_key(id.as_str()) && row.is_object())
-        .map(|(id, row)| (id.clone(), row.clone()))
-        .collect()
-}
-
-/// 把侧存的未知计数器 id 并回落盘体的 `counterModes`（IR-D-21）；本构建认识的 id 以内存值为准。
-pub fn merge_unknown_counter_modes(body: &mut Map<String, Value>, unknown: &Map<String, Value>) {
-    if unknown.is_empty() {
-        return;
-    }
-    if let Some(Value::Object(modes)) = body.get_mut("counterModes") {
-        for (id, row) in unknown {
-            if !modes.contains_key(id) {
-                modes.insert(id.clone(), row.clone());
-            }
-        }
-    }
 }
 
 /// 设置补丁净化的核心（TS `sanitizeSettings`）。
@@ -687,6 +642,16 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         .as_str()
                         .filter(|s| s.len() <= MAX_SETTING_STR_LEN)
                         .map(|s| Value::from(crate::policy::normalize_hotkey_accel(s)))
+                } else if !drop_secret_placeholders && SECRET_KEYS.contains(&key.as_str()) {
+                    // 盘上只认空串与 `keyring:v1:` 占位，明文也是非法值；占位与键名对不对得上由 hm-app 加载时核对
+                    value
+                        .as_str()
+                        .filter(|s| {
+                            s.is_empty()
+                                || (s.starts_with(KEYRING_SECRET_PREFIX)
+                                    && s.len() <= MAX_SETTING_STR_LEN)
+                        })
+                        .map(Value::from)
                 } else {
                     value
                         .as_str()
@@ -742,17 +707,10 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
             SettingKind::Path => sanitize_skin_image_path(value),
             SettingKind::Json => sanitize_setting_json(key, value),
             SettingKind::IdList => sanitize_setting_id_list(value),
-            SettingKind::Version => {
-                // 磁盘接受正整数版本；IPC 补丁一律丢弃，防止渲染进程改写迁移水位
-                if drop_secret_placeholders {
-                    None
-                } else {
-                    value
-                        .as_i64()
-                        .filter(|n| *n >= 1 && (*n as f64) <= MAX_SETTING_NUM)
-                        .map(Value::from)
-                }
-            }
+            // 版本只由宿主写：IPC 补丁一律丢弃；磁盘只认当前版本
+            SettingKind::Version => (!drop_secret_placeholders
+                && value.as_i64() == Some(CURRENT_SETTINGS_VERSION))
+            .then(|| Value::from(CURRENT_SETTINGS_VERSION)),
         };
         let Some(v) = v else { continue };
         if drop_secret_placeholders
@@ -1010,122 +968,13 @@ pub(crate) fn auto_launch_needs_write(
     norm(cur.path.as_deref().unwrap_or("")) != norm(want)
 }
 
-/* ─────────────────────────────── 迁移 ─────────────────────────────── */
+/* ─────────────────────────────── 版本 ─────────────────────────────── */
 
-/// v1→v2：一次性把云统计与内存侧车重置为新默认 true（TS `migrateV1toV2`）。
-pub fn migrate_v1_to_v2(raw: &mut Map<String, Value>) {
-    raw.insert("cloudStatsEnabled".to_string(), Value::Bool(true));
-    raw.insert("memoryReaderEnabled".to_string(), Value::Bool(true));
-}
-
-/// v2→v3：老用户升级不得被改现状——标记引导已完成并落 `expert`（TS `migrateV2toV3`）。
-pub fn migrate_v2_to_v3(raw: &mut Map<String, Value>) {
-    raw.insert("onboardingDone".to_string(), Value::Bool(true));
-    raw.insert("uiMode".to_string(), Value::from("expert"));
-}
-
-/// TS `readSettingsVersion`。
+/// 读盘时整份文件是不是当前格式：`settingsVersion` 必须正好是 [`CURRENT_SETTINGS_VERSION`]。缺键、旧版本、
+/// 未来版本、非整数都不是——hm-app 读盘时按坏档处理（改名留底、按出厂值运行）。
 #[must_use]
-pub fn read_settings_version(raw: &Map<String, Value>) -> i64 {
-    match raw.get("settingsVersion") {
-        Some(v) if v.is_i64() && v.as_i64().is_some_and(|n| n >= 1) => {
-            v.as_i64().unwrap_or(CURRENT_SETTINGS_VERSION)
-        }
-        // 全新安装（文件不存在 → 空对象）没有历史可迁（M-25）
-        None if raw.is_empty() => CURRENT_SETTINGS_VERSION,
-        // 键缺失 = 历史 v1 文件
-        None => LEGACY_SETTINGS_VERSION,
-        // 键存在但格式非法（字符串 / 小数 / 负数）：按当前版本处理，宁可少迁不误迁
-        Some(_) => CURRENT_SETTINGS_VERSION,
-    }
-}
-
-/// 已退役的设置键：读盘时丢弃，**不**当「未知键」原样写回（R2 / D-14 的例外）。
-///
-/// D-14 让同版本的未知键原样保留，好让新构建加的键经得起「回退旧构建 → 保存」；但本构建
-/// 主动删掉的键也会因此永远留在 settings.json 里。退役键不升版本号（升了也挡不住：旧构建在
-/// future 模式下照样把它写回来），而是在这里点名。只追加、不移除——退役是单向的。
-///
-/// - `showBgSim`：战棋战斗胜率估算开关。模拟不移植（ROADMAP R1），D-5（2026-09-23）连同
-///   `BgVM.sim*` 契约一并删除。
-/// - `overlayEngine`：r14 的 WASM 悬浮层试用开关（`ts` / `wasm`，只能手改 settings.json）。r15 起悬浮层与独立面板
-///   恒为 hm-ui，开关连同契约 `OverlayEngine`、TS 悬浮层一并删除（U1 一步到位）；r14 起每次落盘都写过它，这里点名丢弃。
-pub const RETIRED_SETTING_KEYS: &[&str] = &["showBgSim", "overlayEngine"];
-
-/// 版本高于当前时保留的未知键（TS `collectUnknownSettings`）；[`RETIRED_SETTING_KEYS`] 一律不留。
-#[must_use]
-pub fn collect_unknown_settings(raw: &Map<String, Value>) -> Map<String, Value> {
-    let mut out = Map::new();
-    for (k, v) in raw {
-        if k == "settingsVersion"
-            || setting_kind(k).is_some()
-            || RETIRED_SETTING_KEYS.contains(&k.as_str())
-        {
-            continue;
-        }
-        out.insert(k.clone(), v.clone());
-    }
-    out
-}
-
-/// TS `SettingsMigrateResult`。
-#[derive(Debug, Clone, Default)]
-pub struct SettingsMigrateResult {
-    pub data: Map<String, Value>,
-    pub version: i64,
-    /// 发生了迁移，调用方应回写磁盘
-    pub migrated: bool,
-    /// 磁盘版本高于当前：不跑迁移、不降版本、保留未知键
-    pub future: bool,
-    pub leftover: Map<String, Value>,
-    /// 迁移表缺步：停在能到达的最高版本，不 panic（M-25）
-    pub error: Option<String>,
-}
-
-/// 按版本依次跑迁移（TS `migrateStoredSettings`）。
-#[must_use]
-pub fn migrate_stored_settings(raw: &Map<String, Value>) -> SettingsMigrateResult {
-    let version = read_settings_version(raw);
-    if version > CURRENT_SETTINGS_VERSION {
-        return SettingsMigrateResult {
-            data: raw.clone(),
-            version,
-            future: true,
-            leftover: collect_unknown_settings(raw),
-            ..SettingsMigrateResult::default()
-        };
-    }
-    let mut data = raw.clone();
-    let mut current = version;
-    while current < CURRENT_SETTINGS_VERSION {
-        match current {
-            1 => migrate_v1_to_v2(&mut data),
-            2 => migrate_v2_to_v3(&mut data),
-            _ => {
-                // 缺步不是用户数据的错：不能让构造点因此炸掉成僵尸进程（M-02）
-                let error = format!("settings migration missing: v{current} → v{}", current + 1);
-                // 本 crate 不依赖 tracing：缺步经 `error` 带出，由 hm-app 的 `SettingsStore::load` 记 warn!
-                data.insert("settingsVersion".to_string(), Value::from(current));
-                return SettingsMigrateResult {
-                    data,
-                    version: current,
-                    error: Some(error),
-                    ..SettingsMigrateResult::default()
-                };
-            }
-        }
-        current += 1;
-    }
-    data.insert(
-        "settingsVersion".to_string(),
-        Value::from(CURRENT_SETTINGS_VERSION),
-    );
-    SettingsMigrateResult {
-        data,
-        version: CURRENT_SETTINGS_VERSION,
-        migrated: version < CURRENT_SETTINGS_VERSION,
-        ..SettingsMigrateResult::default()
-    }
+pub fn stored_settings_version_is_current(raw: &Map<String, Value>) -> bool {
+    raw.get("settingsVersion").and_then(Value::as_i64) == Some(CURRENT_SETTINGS_VERSION)
 }
 
 /// `AppSettings::default()`（= TS `defaultSettings('en-US')` 的逐字对应）的 JSON 形态。
@@ -1139,20 +988,16 @@ pub fn default_settings_map() -> Map<String, Value> {
     }
 }
 
-/// 全新安装时压在出厂值之上的首启值（D-6，WP-3A）。
-///
-/// 出厂值（[`default_settings_map`]）是与 TS `defaultSettings()` 逐字对拍的冻结参照
-/// （`tests/settings_compat.rs`），也是「读老文件缺键时回落的值」——改它等于连极老版本的
-/// 用户一起改了现状（R2 不允许）。所以首启口径单独放在这里：只在 settings.json **不存在**时
-/// 生效（hm-app `SettingsStore::load` 的 `fresh`），随首次回写落盘，此后就是普通的用户值。
+/// 全新安装时压在出厂值之上的首启值（D-6，WP-3A）：只在 settings.json **不存在**时生效（hm-app
+/// `SettingsStore::load` 的 `fresh`），随首次回写落盘，此后就是普通的用户值。已有文件缺这两键时回落的是出厂值
+/// （[`default_settings_map`]），不是这里的值。
 #[must_use]
 pub fn first_run_overrides() -> Map<String, Value> {
     let mut m = Map::new();
     // D-6：新用户首局不被面板挡住操作——锁定穿透；要看说明时按住 Alt 临时交互（D-12）
     m.insert("clickThroughLocked".to_string(), Value::Bool(true));
     // IR2-J-12：出厂不设任何全局热键。整层开关的 Alt+H 驻留托盘期间对全系统生效，会吞掉 Office
-    // 功能区键提示 / 浏览器与编辑器的同名快捷键；老用户（文件已存在，含缺键的老文件）照旧回落 Alt+H，
-    // 不做迁移清空（用户裁决：只影响新装）
+    // 功能区键提示 / 浏览器与编辑器的同名快捷键；已有文件缺这一键时照旧回落 Alt+H（用户裁决：只影响新装）
     m.insert("hotkeyToggleOverlay".to_string(), Value::from(""));
     m
 }
@@ -1172,12 +1017,11 @@ mod tests {
     use super::setting_num_value;
     use super::{
         auto_launch_login_settings, auto_launch_needs_write, clamp_setting_num,
-        collect_unknown_settings, counter_modes_setting_value, default_settings_map,
-        hs_path_shape_valid, migrate_stored_settings, normalize_lang, overlay_setting_key_writable,
-        read_settings_version, redact_settings, restrict_settings_patch_to_overlay_keys,
+        counter_modes_setting_value, default_settings_map, hs_path_shape_valid, normalize_lang,
+        overlay_setting_key_writable, redact_settings, restrict_settings_patch_to_overlay_keys,
         sanitize_hs_path, sanitize_ratio_pos, sanitize_settings_patch, sanitize_stored_settings,
-        settings_patch_is_geometry_only, win32_normalize, LoginItemSettings,
-        CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
+        settings_patch_is_geometry_only, stored_settings_version_is_current, win32_normalize,
+        LoginItemSettings, CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
     };
     use serde_json::{json, Map, Value};
 
@@ -1583,21 +1427,60 @@ mod tests {
         assert!(counter_modes_setting_value(&json!([])).is_none());
     }
 
+    /// 磁盘上的密钥只认空串与 `keyring:v1:` 占位（占位指向哪一条由 hm-app 加载时核对）；明文、Electron 密文、
+    /// 设置页的回显占位符都按非法值丢弃。IPC 补丁照收用户输入的明文，回显占位符不覆盖真值。
     #[test]
-    fn secret_placeholder_is_dropped_on_ipc_but_kept_on_disk_read() {
+    fn stored_secrets_accept_only_empty_or_a_keyring_placeholder() {
         assert!(patch(json!({ "obsPassword": SECRET_PLACEHOLDER })).is_empty());
-        assert_eq!(
-            patch(json!({"obsPassword":"real"}))["obsPassword"],
-            json!("real")
-        );
-        // 磁盘路径不套占位符语义，且接受 settingsVersion
+        for bad in ["plain", "safeStorage:v1:QUJD", SECRET_PLACEHOLDER] {
+            let stored =
+                sanitize_stored_settings(&json!({ "obsPassword": bad, "twitchOauth": bad }));
+            assert!(stored.is_empty(), "{bad}：{stored:?}");
+        }
         let stored = sanitize_stored_settings(&json!({
-            "obsPassword": SECRET_PLACEHOLDER, "settingsVersion": 3
+            "obsPassword": "keyring:v1:obsPassword",
+            "twitchOauth": "keyring:v1:obsPassword",
         }));
-        assert_eq!(stored["obsPassword"], json!(SECRET_PLACEHOLDER));
-        assert_eq!(stored["settingsVersion"], json!(3));
-        // IPC 补丁不得改写迁移水位
-        assert!(patch(json!({"settingsVersion": 99})).is_empty());
+        assert_eq!(stored["obsPassword"], json!("keyring:v1:obsPassword"));
+        assert_eq!(stored["twitchOauth"], json!("keyring:v1:obsPassword"));
+        assert_eq!(
+            sanitize_stored_settings(&json!({ "obsPassword": "" }))["obsPassword"],
+            json!("")
+        );
+        assert_eq!(
+            patch(json!({ "obsPassword": "plain" }))["obsPassword"],
+            json!("plain")
+        );
+    }
+
+    /// 磁盘上的 `settingsVersion` 只认当前版本，别的版本号（含未来版本）、非整数与缺键都不收；IPC 补丁一律不收。
+    #[test]
+    fn stored_settings_version_must_be_current() {
+        let current = json!({ "settingsVersion": CURRENT_SETTINGS_VERSION });
+        assert_eq!(
+            sanitize_stored_settings(&current)["settingsVersion"],
+            json!(CURRENT_SETTINGS_VERSION)
+        );
+        assert!(stored_settings_version_is_current(
+            current.as_object().expect("对象")
+        ));
+        for other in [
+            json!(1),
+            json!(2),
+            json!(4),
+            json!(99),
+            json!("3"),
+            json!(3.5),
+        ] {
+            let raw = json!({ "settingsVersion": other });
+            assert!(sanitize_stored_settings(&raw).is_empty(), "{other}");
+            assert!(
+                !stored_settings_version_is_current(raw.as_object().expect("对象")),
+                "{other}"
+            );
+        }
+        assert!(!stored_settings_version_is_current(&Map::new()), "缺键");
+        assert!(patch(json!({ "settingsVersion": CURRENT_SETTINGS_VERSION })).is_empty());
     }
 
     /// E1-09：代理地址里的账号密码不生效（hm-data 的代理规则会丢掉 userinfo，认证代理回 407），
@@ -1803,68 +1686,6 @@ mod tests {
             !settings_patch_is_geometry_only(&Map::new()),
             "空补丁不算几何"
         );
-    }
-
-    #[test]
-    fn migration_v1_to_v3_and_future_files() {
-        // 无版本字段的老文件 = v1，两步都跑
-        let Value::Object(old) = json!({"cloudStatsEnabled": false, "uiMode": "normal"}) else {
-            unreachable!()
-        };
-        let r = migrate_stored_settings(&old);
-        assert!(r.migrated);
-        assert_eq!(r.version, CURRENT_SETTINGS_VERSION);
-        assert_eq!(r.data["cloudStatsEnabled"], json!(true));
-        assert_eq!(r.data["memoryReaderEnabled"], json!(true));
-        assert_eq!(r.data["onboardingDone"], json!(true));
-        assert_eq!(r.data["uiMode"], json!("expert"), "老用户保持完整界面");
-
-        // v3 文件：不动
-        let Value::Object(cur) = json!({"settingsVersion": 3, "uiMode": "normal"}) else {
-            unreachable!()
-        };
-        let r = migrate_stored_settings(&cur);
-        assert!(!r.migrated);
-        assert_eq!(r.data["uiMode"], json!("normal"));
-
-        // 未来版本：不降级、未知键留着
-        let Value::Object(future) = json!({"settingsVersion": 9, "futureThing": 1}) else {
-            unreachable!()
-        };
-        let r = migrate_stored_settings(&future);
-        assert!(r.future);
-        assert_eq!(r.version, 9);
-        assert_eq!(r.leftover["futureThing"], json!(1));
-
-        // 全新安装（空对象）不跑带副作用的迁移（M-25）
-        assert_eq!(read_settings_version(&Map::new()), CURRENT_SETTINGS_VERSION);
-        // 非法版本值按当前版本处理
-        let Value::Object(bad) = json!({"settingsVersion": "3"}) else {
-            unreachable!()
-        };
-        assert_eq!(read_settings_version(&bad), CURRENT_SETTINGS_VERSION);
-        let Value::Object(neg) = json!({"settingsVersion": -1}) else {
-            unreachable!()
-        };
-        assert_eq!(read_settings_version(&neg), CURRENT_SETTINGS_VERSION);
-        // minimizeToTray 缺省翻转刻意没配迁移：老文件的 false 必须原样留着
-        let Value::Object(tray) = json!({"settingsVersion": 3, "minimizeToTray": false}) else {
-            unreachable!()
-        };
-        assert_eq!(
-            migrate_stored_settings(&tray).data["minimizeToTray"],
-            json!(false)
-        );
-    }
-
-    #[test]
-    fn collect_unknown_skips_schema_keys() {
-        let Value::Object(m) = json!({"lang":"zh-CN","settingsVersion":9,"weird":1}) else {
-            unreachable!()
-        };
-        let left = collect_unknown_settings(&m);
-        assert_eq!(left.len(), 1);
-        assert_eq!(left["weird"], json!(1));
     }
 
     #[test]

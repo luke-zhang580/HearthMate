@@ -3333,13 +3333,13 @@ mod tests {
 
     /// 运行期契约测试的「全填满」夹具：`Ctx` 与数据面的每个输入都有值。
     fn maximal_frame_inputs(dir: &std::path::Path) -> (Ctx, DataPlane) {
-        // IR-D-06：预置一份带迁移密钥的 settings.json，让 obsSecretIssue / twitchSecretIssue
-        // 在真实装配链上被点亮（而不是靠改 Ctx/DataPlane 造假字段）
+        // IR-D-06：预置一份带凭据占位、文件回落里却没有对应条目的 settings.json，让 obsSecretIssue /
+        // twitchSecretIssue 在真实装配链上被点亮（而不是靠改 Ctx/DataPlane 造假字段）
         std::fs::write(
             dir.join("settings.json"),
             serde_json::json!({
                 "settingsVersion": crate::settings::CURRENT_SETTINGS_VERSION,
-                "obsPassword": "safeStorage:v1:QUJD",
+                "obsPassword": "keyring:v1:obsPassword",
                 "twitchOauth": "keyring:v1:twitchOauth",
             })
             .to_string(),
@@ -5618,19 +5618,21 @@ mod tests {
         assert!(hs_json(&c, &data).get("httpOverlayTokenReset").is_none());
     }
 
-    /// IR-D-06：OBS 密码 / Twitch OAuth 在设置加载时被判定不可用时（Electron 密文解不开 /
-    /// 占位还在但凭据后端查不到条目），要在 `hs` 里逐键标出具体原因，而不是静默折成空串——
+    /// IR-D-06：OBS 密码 / Twitch OAuth 在设置加载时被判定不可用时（凭据后端读失败 /
+    /// 占位指向别的条目），要在 `hs` 里逐键标出具体原因，而不是静默折成空串——
     /// 状态页与设置页据此提示「需要重填」，用户才知道 OBS 认证失败 / 机器人不连是密钥丢了，
     /// 不是密码本身错了。同 `obsAuthError` 等字段一样套 `whenEnabled`：开关关着不下发。
     #[test]
     fn secret_issues_reach_hs_distinctly() {
         let dir = tempfile::tempdir().expect("临时目录");
+        // 文件回落的 secrets.json 读不懂：按占位读本键的凭据就是后端读失败
+        std::fs::write(dir.path().join("secrets.json"), "{ broken").expect("预置 secrets.json");
         std::fs::write(
             dir.path().join("settings.json"),
             serde_json::json!({
                 "settingsVersion": crate::settings::CURRENT_SETTINGS_VERSION,
-                "obsPassword": "safeStorage:v1:QUJD",
-                "twitchOauth": "keyring:v1:twitchOauth",
+                "obsPassword": "keyring:v1:obsPassword",
+                "twitchOauth": "keyring:v1:obsPassword",
             })
             .to_string(),
         )
@@ -5644,13 +5646,13 @@ mod tests {
         let hs = hs_json(&c, &DataPlane::default());
         assert_eq!(
             hs["obsSecretIssue"],
-            serde_json::json!("electron-ciphertext"),
-            "Electron safeStorage 密文解不开，要标成 electron-ciphertext"
+            serde_json::json!("backend-error"),
+            "凭据后端读失败，要标成 backend-error"
         );
         assert_eq!(
             hs["twitchSecretIssue"],
             serde_json::json!("missing"),
-            "占位还在但凭据后端（这里是空的文件回落）查不到条目，要标成 missing"
+            "占位指向别的条目（不去读凭据），要标成 missing"
         );
 
         // 开关关着时不下发（与 obsAuthError / twitchAuthError 同一口径）

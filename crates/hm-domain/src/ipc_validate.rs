@@ -236,14 +236,11 @@ pub fn parse_match_key(raw: Option<&Value>) -> String {
     bounded_string(raw, MAX_IPC_MATCH_KEY).trim().to_string()
 }
 
-/// 回放导出入参：兼容旧标量 key；新 UI 传 `{ key, preserveRealNames }`。
+/// 回放导出入参 `{ key, preserveRealNames }`：不是对象时 key 为空，命令体按缺 key 拒。
 #[must_use]
 pub fn parse_replay_export_opts(raw: Option<&Value>) -> Value {
     let Some(o) = obj(raw) else {
-        return json!({
-            "key": parse_match_key(raw),
-            "preserveRealNames": false
-        });
+        return json!({ "key": "", "preserveRealNames": false });
     };
     json!({
         "key": parse_match_key(o.get("key")),
@@ -899,14 +896,22 @@ mod tests {
         assert!(b.get("filter").is_some());
         assert_eq!(b["includeArchived"], json!(true));
         assert_eq!(b["preserveRealNames"], json!(true));
-        assert_eq!(
-            parse_replay_export_opts(Some(&json!(" legacy "))),
-            json!({"key": "legacy", "preserveRealNames": false})
-        );
+    }
+
+    /// 回放导出入参只认 `{ key, preserveRealNames }`：标量入参得空 key，命令体按缺 key 拒。
+    #[test]
+    fn replay_export_opts_take_only_the_object_form() {
         assert_eq!(
             parse_replay_export_opts(Some(&json!({"key": " k ", "preserveRealNames": true}))),
             json!({"key": "k", "preserveRealNames": true})
         );
+        for raw in [Some(json!(" k ")), None] {
+            assert_eq!(
+                parse_replay_export_opts(raw.as_ref()),
+                json!({"key": "", "preserveRealNames": false}),
+                "{raw:?}"
+            );
+        }
     }
 
     #[test]
