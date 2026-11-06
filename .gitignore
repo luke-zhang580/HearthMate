@@ -1,8 +1,5 @@
 dist/
 build/
-.cache/
-# 覆盖率产物（CI artifact）
-coverage/
 *.log
 # 金标产物里的日志输入（随仓库提交；bless / 重录由 Rust 侧的金标工具负责）
 !fixtures/golden/**/*.log
@@ -12,24 +9,11 @@ coverage/
 # Rust 工作区构建产物。开发机把 CARGO_TARGET_DIR 指到仓库外共用，默认构建仍落仓库根 target/。
 /target
 crates/*/target/
-# 旧 ts-rs 对照件目录：D-1 起生成物入库在 src/shared/contract/，这条留着挡旧检出的残留
-src/shared/generated/
-# TS 用例的编译输出（renderer / shared / test + tsbuildinfo）：r15 删 TS / 去 npm 后不再产生，
-# 这条留着挡删 TS 之前检出里残留的目录被误提交（10-10 主仓根下就留了一份）
-.test-dist/
-# 高保真原型的旧装配产物（C3-21；装配脚本 build-prototype.mjs 已于 2026-10-08 按 U7 删除）：留着这条，
-# 免得本地残留的旧产物被误提交
-docs/ui-design/prototype/prototype.html
 # tauri-build 生成的 capability JSON Schema（每次构建重算）
 crates/hm-app/gen/
 data/archetypes.draft.json
 
-# 末尾这条不是上面 node_modules/ 的重复：带斜杠的规则只匹配真目录，
-# 而 git worktree 里 node_modules 常是指向主仓库的符号链接（此时只有无斜杠写法能忽略它）。
-node_modules
 .idea/
-# IR-E2-08-r1：cascade-smoke 冒烟套件的运行产物（summary.json / 失败截图），CI 只传 artifact
-scripts/cascade-smoke/out/
 
 # 审阅 2026-10-11（Codex）的复现证据附件：用户裁定不入库，只留在本机工作区
 /docs/review-evidence-2026-10-11/
