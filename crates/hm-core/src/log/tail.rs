@@ -4,9 +4,12 @@
 //! fs 轮询、目录扫描、fd 生命周期、自适应 tick 留给 `hm-app::watcher`（规格 §3「IO 与算法分离」）。
 //! 本模块全部以 `&str` / `&[u8]` / `impl Read + Seek` 为入参，不 `use std::fs`。
 
+use std::borrow::Cow;
 use std::io::{self, Read, Seek, SeekFrom};
 
-use super::time::{day_start_ms, log_time_ticks};
+use super::time::{
+    day_start_ms, log_time_ticks, DAY_MS, DAY_ROLLBACK_MS, MIDNIGHT_ROLLBACK_WINDOW_MS,
+};
 
 /// 分块读取大小（Power.log 反向扫描 / 行首回溯 / 追赶重放共用）。
 pub const CATCHUP_CHUNK: u64 = 64 * 1024;
@@ -41,10 +44,10 @@ pub const SPECTATE_END_MARK: &str = "==== End Spectator Mode";
 /// 冷启动反扫观战状态时认的全部标记（最近的一个决定追赶起点处的观战状态）。
 pub const SPECTATE_MARKS: [&str; 3] = [SPECTATE_BEGIN_MARK, SPECTATE_START_MARK, SPECTATE_END_MARK];
 
-const DAY_TICKS: i64 = 24 * 60 * 60 * 10_000_000;
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-/// [`super::time::DAY_ROLLBACK_MS`] 的 ticks 口径（100 ns）。
-const DAY_ROLLBACK_TICKS: i64 = super::time::DAY_ROLLBACK_MS * 10_000;
+/// [`DAY_MS`] 的 ticks 口径（100 ns）。
+const DAY_TICKS: i64 = DAY_MS * 10_000;
+/// [`DAY_ROLLBACK_MS`] 的 ticks 口径。
+const DAY_ROLLBACK_TICKS: i64 = DAY_ROLLBACK_MS * 10_000;
 
 /// 分块读取失败。
 #[derive(Debug, thiserror::Error)]
@@ -75,7 +78,11 @@ fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
-/// 与增量 Tail 同口径：丢空行、NUL、超长行。
+/// 整段文本一次切行，与增量 Tail 同口径：丢空行、NUL、超长行（按 UTF-16 码元）。
+///
+/// 只给测试把整段日志切成行（hm-data / hm-app 的用例经 `test-support` 用到）；
+/// 生产的冷启动追赶与增量 tail 都走 [`CatchupLineSplitter`]。
+#[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn split_catchup_log_lines(text: &str, max_chars: usize) -> Vec<String> {
     let mut out = Vec::new();
@@ -87,20 +94,6 @@ pub fn split_catchup_log_lines(text: &str, max_chars: usize) -> Vec<String> {
         out.push(line.to_owned());
     }
     out
-}
-
-/// 行是否超过字节上限。阈值是字节常量而 `string.length` 是 UTF-16 码元数（中文差 3 倍，L-25）：
-/// 码元数 ×3 仍不到上限时免算，否则按真实 UTF-8 字节数判。
-#[must_use]
-pub fn line_exceeds_bytes(line: &str, max_bytes: usize) -> bool {
-    let units = utf16_len(line);
-    if units * 3 <= max_bytes {
-        return false;
-    }
-    if units > max_bytes {
-        return true;
-    }
-    line.len() > max_bytes
 }
 
 /// `AppState.hs.logIngestError` 的合成：LogWatcher 追赶降级文案 + powerLog 本局解析异常摘要。
@@ -196,8 +189,8 @@ pub fn anchored_ticks(ticks: Option<i64>, anchor_ms: i64) -> Option<f64> {
         return None;
     }
     let mut value = day_start_ms(anchor_ms) as f64 + ticks as f64 / 10_000.0;
-    if value > (anchor_ms + 6 * 60 * 60 * 1000) as f64 {
-        value -= 24.0 * 60.0 * 60.0 * 1000.0;
+    if value > (anchor_ms + MIDNIGHT_ROLLBACK_WINDOW_MS) as f64 {
+        value -= DAY_MS as f64;
     }
     Some(value)
 }
@@ -233,7 +226,7 @@ pub fn unfolded_anchored_log_times(lines: &[String], anchor_ms: i64) -> Vec<Opti
         };
         let mut value = day_start_ms(na.floor() as i64) as f64 + tick as f64 / 10_000.0;
         while value > na {
-            value -= 24.0 * 60.0 * 60.0 * 1000.0;
+            value -= DAY_MS as f64;
         }
         out[i] = Some(value);
         next_absolute = Some(value);
@@ -704,12 +697,6 @@ impl TickRollbackCounter {
         self.last = Some(t);
     }
 
-    /// 回退次数。
-    #[must_use]
-    pub fn rollbacks(&self) -> i64 {
-        self.rollbacks
-    }
-
     /// 以文件尾锚（墙钟帧 mtime）反推首行所在日的 00:00；没有带时间的行或锚不可用返回 `None`。
     #[must_use]
     pub fn start_day_ms(&self, anchor_ms: i64) -> Option<i64> {
@@ -863,22 +850,13 @@ pub fn scan_last_marker<R: Read + Seek>(
     Ok(None)
 }
 
-/// 正向分块扫描窗口内**全部** marker 偏移（L1）：应用启动前同会话已打完的对局
+/// 正向分块扫描窗口内**全部** marker 偏移：应用启动前同会话已打完的对局
 /// 也要补记，因此追赶起点取窗口内最早的一局而不是最后一局。
 /// 超过 `max_games` 时丢弃最早的若干局，保证重放窗口有界。
-pub fn scan_marker_offsets<R: Read + Seek>(
-    reader: &mut R,
-    size: u64,
-    marker: &str,
-    min_pos: u64,
-    max_games: usize,
-) -> Result<Vec<u64>, TailError> {
-    scan_marker_offsets_with(reader, size, marker, min_pos, max_games, &mut |_| {})
-}
-
-/// 同 [`scan_marker_offsets`]，每扫完一块回调一次「这一块新推进的字节数」（C1-07）：
-/// 各块之和 = `size - min_pos`（窗口重叠的那几个字节不重复计）。宿主据此逐块推进扫描进度、
-/// 在块间让出，64 MiB 窗口的定位不再是一段不可见、不可让出的整块。
+///
+/// 每扫完一块回调一次「这一块新推进的字节数」：各块之和 = `size - min_pos`（窗口重叠的那几个
+/// 字节不重复计）。宿主据此逐块推进扫描进度、在块间让出，64 MiB 窗口的定位不是一段不可见、
+/// 不可让出的整块。
 pub fn scan_marker_offsets_with<R: Read + Seek>(
     reader: &mut R,
     size: u64,
@@ -926,10 +904,10 @@ pub fn scan_marker_offsets_with<R: Read + Seek>(
     Ok(out)
 }
 
-/// [`scan_marker_offsets`] 的固定口径封装：正向收集窗口内**全部** `CREATE_GAME` 偏移，
-/// 上限 [`MAX_CATCHUP_CREATE_GAMES`]（200 局）。追赶起点取结果里最早的一个。
+/// [`scan_marker_offsets_with`] 的固定口径封装（不回调）：正向收集窗口内**全部** `CREATE_GAME`
+/// 偏移，上限 [`MAX_CATCHUP_CREATE_GAMES`]。追赶起点取结果里最早的一个。
 ///
-/// 仅测试可达（IR-A2-11）：生产冷启动走 [`locate_power_catchup_start_with`]（C1-07 按块回调），
+/// 仅测试可达：生产冷启动走 [`locate_power_catchup_start_with`]（按块回调），
 /// 这个不回调的包装只剩单测在护，留成 `cfg(test)` 以免「单测护副本」。
 #[cfg(test)]
 pub fn scan_create_game_offsets<R: Read + Seek>(
@@ -937,12 +915,13 @@ pub fn scan_create_game_offsets<R: Read + Seek>(
     size: u64,
     min_pos: u64,
 ) -> Result<Vec<u64>, TailError> {
-    scan_marker_offsets(
+    scan_marker_offsets_with(
         reader,
         size,
         CREATE_GAME_MARK,
         min_pos,
         MAX_CATCHUP_CREATE_GAMES,
+        &mut |_| {},
     )
 }
 
@@ -1194,7 +1173,7 @@ pub fn plan_chunks(start: u64, end: u64) -> Vec<ChunkPlan> {
 pub const MAX_TAIL_LINE_BYTES: usize = 1024 * 1024;
 
 /// 超长行的判据：追赶按 UTF-16 码元（TS `splitCatchupLogLines` 的 `line.length`），
-/// 增量 tail 按 UTF-8 字节（TS `Tail.read` 的 [`line_exceeds_bytes`]，CR-58）。
+/// 增量 tail 按 UTF-8 字节（TS `Tail.read` 的 `lineExceedsBytes`）。两种都按解码后的文本计长。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LineLimit {
     Utf16Units(usize),
@@ -1206,8 +1185,10 @@ enum LineLimit {
 #[derive(Debug, Clone)]
 pub struct CatchupLineSplitter {
     carry: Vec<u8>,
+    /// 跨块未完的半行。
     pending: String,
-    pending_units: usize,
+    /// `pending` 按 [`LineLimit`] 口径的长度（码元数或字节数）。
+    pending_len: usize,
     dropping_oversized: bool,
     first_chunk: bool,
     from_file_head: bool,
@@ -1222,7 +1203,7 @@ impl CatchupLineSplitter {
         Self::with_limit(start, LineLimit::Utf16Units(max_chars))
     }
 
-    /// 增量 tail 用：超长按 UTF-8 字节数判（TS `Tail.read`，CR-58）。
+    /// 增量 tail 用：超长按 UTF-8 字节数判（TS `Tail.read`）。
     #[must_use]
     pub fn with_byte_limit(start: u64, max_bytes: usize) -> Self {
         Self::with_limit(start, LineLimit::Bytes(max_bytes))
@@ -1232,7 +1213,7 @@ impl CatchupLineSplitter {
         Self {
             carry: Vec::new(),
             pending: String::new(),
-            pending_units: 0,
+            pending_len: 0,
             dropping_oversized: false,
             first_chunk: true,
             from_file_head: start == 0,
@@ -1241,15 +1222,15 @@ impl CatchupLineSplitter {
         }
     }
 
-    /// 把 `segment` 接到当前半行之后是否超限。
-    fn exceeds(&self, segment: &str) -> bool {
-        match self.limit {
-            LineLimit::Utf16Units(max) => self.pending_units + utf16_len(segment) > max,
-            LineLimit::Bytes(max) => match max.checked_sub(self.pending.len()) {
-                Some(room) => line_exceeds_bytes(segment, room),
-                None => true,
-            },
-        }
+    /// 把 `segment` 接到当前半行之后的长度（按 [`LineLimit`] 的口径）；超过上限返回 `None`。
+    fn grown_len(&self, segment: &str) -> Option<usize> {
+        let (added, max) = match self.limit {
+            LineLimit::Utf16Units(max) => (utf16_len(segment), max),
+            LineLimit::Bytes(max) => (segment.len(), max),
+        };
+        self.pending_len
+            .checked_add(added)
+            .filter(|len| *len <= max)
     }
 
     /// 已完整消费到的行边界（下次追赶的安全续读点）。
@@ -1263,45 +1244,57 @@ impl CatchupLineSplitter {
         if let Some(nl) = last_index_of(chunk, b"\n") {
             self.line_boundary = pos + nl as u64 + 1;
         }
-        let mut text = decode_incremental(&mut self.carry, chunk);
+        let decoded = decode_incremental(&mut self.carry, chunk);
+        let mut rest: &str = &decoded;
         if self.first_chunk && self.from_file_head {
-            text = strip_bom(&text).to_owned();
+            rest = strip_bom(rest);
         }
         self.first_chunk = false;
 
         let mut lines = Vec::new();
-        let mut cursor = 0usize;
-        while cursor < text.len() {
-            let nl = text[cursor..].find('\n').map(|i| cursor + i);
-            let terminated = nl.is_some();
-            let segment = &text[cursor..nl.unwrap_or(text.len())];
-
-            if self.dropping_oversized {
-                if terminated {
-                    self.dropping_oversized = false;
+        while !rest.is_empty() {
+            let (segment, terminated) = match rest.find('\n') {
+                Some(i) => {
+                    let segment = &rest[..i];
+                    rest = &rest[i + 1..];
+                    (segment, true)
                 }
-            } else if segment.contains('\0') || self.exceeds(segment) {
+                None => (std::mem::take(&mut rest), false),
+            };
+            if self.dropping_oversized {
+                self.dropping_oversized = !terminated;
+                continue;
+            }
+            let grown = if segment.contains('\0') {
+                None
+            } else {
+                self.grown_len(segment)
+            };
+            let Some(len) = grown else {
                 // 正常 Power.log 不含 NUL，单行也远小于 1 MiB；损坏行整行丢弃而不拆成伪行。
                 self.pending.clear();
-                self.pending_units = 0;
+                self.pending_len = 0;
                 self.dropping_oversized = !terminated;
+                continue;
+            };
+            if !terminated {
+                self.pending.push_str(segment);
+                self.pending_len = len;
+                continue;
+            }
+            // 没有跨块半行（常态）时直接从解码出的文本切出整行，不经 `pending` 中转
+            let line = if self.pending.is_empty() {
+                segment
             } else {
                 self.pending.push_str(segment);
-                self.pending_units += utf16_len(segment);
-                if terminated {
-                    let line = self.pending.strip_suffix('\r').unwrap_or(&self.pending);
-                    if !line.is_empty() {
-                        lines.push(line.to_owned());
-                    }
-                    self.pending.clear();
-                    self.pending_units = 0;
-                }
+                self.pending.as_str()
+            };
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if !line.is_empty() {
+                lines.push(line.to_owned());
             }
-
-            match nl {
-                Some(i) => cursor = i + 1,
-                None => break,
-            }
+            self.pending.clear();
+            self.pending_len = 0;
         }
         lines
     }
@@ -1309,7 +1302,20 @@ impl CatchupLineSplitter {
 
 /// 增量 UTF-8 解码：块尾的不完整序列留到下一块（对应 `node:string_decoder`）。
 /// 非法字节按 U+FFFD 替换（与 `StringDecoder` 同口径），不 panic。
-fn decode_incremental(carry: &mut Vec<u8>, chunk: &[u8]) -> String {
+/// 没有上一块的残尾、块内也没有非法序列（常态）时直接借用 `chunk`，不复制。
+fn decode_incremental<'a>(carry: &mut Vec<u8>, chunk: &'a [u8]) -> Cow<'a, str> {
+    if carry.is_empty() {
+        match std::str::from_utf8(chunk) {
+            Ok(text) => return Cow::Borrowed(text),
+            Err(e) if e.error_len().is_none() => {
+                // 只有块尾截断：合法前缀照借，残尾留到下一块
+                let (text, tail) = chunk.split_at(e.valid_up_to());
+                carry.extend_from_slice(tail);
+                return Cow::Borrowed(std::str::from_utf8(text).unwrap_or(""));
+            }
+            Err(_) => {}
+        }
+    }
     let mut buf: Vec<u8> = std::mem::take(carry);
     buf.extend_from_slice(chunk);
     let mut out = String::with_capacity(buf.len());
@@ -1337,7 +1343,7 @@ fn decode_incremental(carry: &mut Vec<u8>, chunk: &[u8]) -> String {
             }
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -1476,7 +1482,8 @@ mod tests {
         }
         let size = data.len() as u64;
         let mut cur = Cursor::new(data);
-        let got = scan_marker_offsets(&mut cur, size, CREATE_GAME_MARK, 0, 200).expect("扫描失败");
+        let got = scan_marker_offsets_with(&mut cur, size, CREATE_GAME_MARK, 0, 200, &mut |_| {})
+            .expect("扫描失败");
         assert_eq!(got, expected);
         let last = scan_last_marker(&mut cur, size, CREATE_GAME_MARK, 0).expect("反扫失败");
         assert_eq!(last, expected.last().copied());
@@ -1491,7 +1498,8 @@ mod tests {
         }
         let size = data.len() as u64;
         let mut cur = Cursor::new(data);
-        let got = scan_marker_offsets(&mut cur, size, CREATE_GAME_MARK, 0, 2).expect("扫描失败");
+        let got = scan_marker_offsets_with(&mut cur, size, CREATE_GAME_MARK, 0, 2, &mut |_| {})
+            .expect("扫描失败");
         assert_eq!(got.len(), 2);
     }
 
@@ -1640,6 +1648,55 @@ mod tests {
         assert_eq!(out, vec!["next"]);
     }
 
+    /// 输出与分块位置无关：整块喂与在任一字节处切成两块喂，结果与续读点都相同
+    /// （跨块的多字节字符与非法序列、CRLF、空行、NUL 行、超长行、末尾未换行的半行都在内）。
+    /// 非法字节换成 U+FFFD 后按解码出的文本计长（字节档一个 U+FFFD 算 3 字节）。
+    #[test]
+    fn splitter_output_does_not_depend_on_chunk_boundaries() {
+        const STREAM: &[u8] = b"ab\r\n\xe4\xb8\xad\xe4\xb8\xad\xe4\xb8\xad\r\n\
+            \xe4\xb8\xad\xe4\xb8\xad\xe4\xb8\xad\xe4\xb8\xad\xe4\xb8\xad\n\
+            x\xffy\n\xe4\xb8x\n\nnul\0line\n0123456789abc\nkeep\r\ntail";
+        fn check(make: fn() -> CatchupLineSplitter, expected: &[&str]) {
+            let tail_start = STREAM.len() as u64 - 4;
+            let mut whole = make();
+            assert_eq!(whole.push(0, STREAM), expected);
+            assert_eq!(whole.line_boundary(), tail_start);
+            for cut in 1..STREAM.len() {
+                let mut sp = make();
+                let mut out = sp.push(0, &STREAM[..cut]);
+                out.extend(sp.push(cut as u64, &STREAM[cut..]));
+                assert_eq!(out, expected, "切在第 {cut} 字节");
+                assert_eq!(sp.line_boundary(), tail_start, "切在第 {cut} 字节");
+            }
+        }
+        check(
+            || CatchupLineSplitter::with_byte_limit(0, 12),
+            &["ab", "中中中", "x\u{fffd}y", "\u{fffd}x", "keep"],
+        );
+        check(
+            || CatchupLineSplitter::new(0, 12),
+            &[
+                "ab",
+                "中中中",
+                "中中中中中",
+                "x\u{fffd}y",
+                "\u{fffd}x",
+                "keep",
+            ],
+        );
+    }
+
+    /// 字节档：超长行跨三块也整行丢弃（后续残段不拆成伪行）；没超限的半行跨块拼回一整行。
+    #[test]
+    fn splitter_byte_limit_drops_a_long_line_across_chunks() {
+        let mut sp = CatchupLineSplitter::with_byte_limit(0, 4);
+        let mut out = sp.push(0, b"ab");
+        out.extend(sp.push(2, b"cdef"));
+        out.extend(sp.push(6, b"gh\nok"));
+        out.extend(sp.push(11, b"!\n"));
+        assert_eq!(out, vec!["ok!"]);
+    }
+
     #[test]
     fn plan_chunks_covers_range() {
         let plan = plan_chunks(0, CATCHUP_CHUNK + 10);
@@ -1650,11 +1707,9 @@ mod tests {
     }
 
     #[test]
-    fn whole_catchup_start_and_line_limits() {
+    fn whole_catchup_start_keeps_the_tail_window() {
         assert_eq!(whole_catchup_start(100, 1000), 0);
         assert_eq!(whole_catchup_start(3000, 1000), 2000);
-        assert!(!line_exceeds_bytes("abc", 10));
-        assert!(line_exceeds_bytes(&"中".repeat(10), 10));
     }
 
     #[test]
@@ -1735,7 +1790,7 @@ mod tests {
         for l in &power {
             scan.push(log_time_ticks(l));
         }
-        assert_eq!(scan.rollbacks(), 1);
+        assert_eq!(scan.rollbacks, 1);
         let power_anchor = DAY1 + 24 * hour + 9 * hour + 31 * 60_000;
         let decks_anchor = DAY1 + 24 * hour + 9 * hour;
         let mut il = CatchupDeckInterleave::new(decks, decks_anchor, power_anchor, Some(&scan));

@@ -29,8 +29,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::time::{
-    day_start_ms, split_log_line, LocalOffset, DAY_ROLLBACK_MS, FUTURE_TOLERANCE_MS,
-    RE_LOG_TIME_PART,
+    day_start_ms, line_time_of_day_ms, split_log_line, LocalOffset, LogDayCursor, DAY_MS,
+    DAY_ROLLBACK_MS, MIDNIGHT_ROLLBACK_WINDOW_MS,
 };
 
 /// TS `type ArenaEvent` 的判别联合（`type` 为判别键，变体字段逐一对应）。
@@ -84,63 +84,24 @@ pub enum ArenaEvent {
     },
 }
 
-impl ArenaEvent {
-    fn kind(&self) -> &'static str {
-        match self {
-            ArenaEvent::Begin { .. } => "begin",
-            ArenaEvent::RedraftBegin { .. } => "redraftBegin",
-            ArenaEvent::Hero { .. } => "hero",
-            ArenaEvent::Pick { .. } => "pick",
-            ArenaEvent::ContainsBegin { .. } => "containsBegin",
-            ArenaEvent::Contains { .. } => "contains",
-            ArenaEvent::Mode { .. } => "mode",
-        }
-    }
-
-    fn with_ts(mut self, ts: Option<i64>) -> Self {
-        if let Some(value) = ts {
-            let slot = match &mut self {
-                ArenaEvent::Begin { ts, .. }
-                | ArenaEvent::RedraftBegin { ts }
-                | ArenaEvent::Hero { ts, .. }
-                | ArenaEvent::Pick { ts, .. }
-                | ArenaEvent::ContainsBegin { ts, .. }
-                | ArenaEvent::Contains { ts, .. }
-                | ArenaEvent::Mode { ts, .. } => ts,
-            };
-            *slot = Some(value);
-        }
-        self
-    }
-
-    fn snapshot_flag(&self) -> bool {
-        matches!(
-            self,
-            ArenaEvent::Hero {
-                snapshot: Some(true),
-                ..
-            }
-        )
-    }
-}
-
 /// `OnChoicesAndContents` 没有结束行；静默窗内其它事件要先提交快照。
 pub const ARENA_CONTAINS_SETTLE_MS: i64 = 1500;
 
-/// 静默窗内某事件是否应先把 contains 快照提交掉。
+/// 静默窗内某事件是否应先把 contains 快照提交掉：快照自己的行（头、牌、快照里的英雄）与
+/// 模式切换不算。
 #[must_use]
 pub fn arena_should_flush_contains_on_event(ev: &ArenaEvent, timer_active: bool) -> bool {
-    if !timer_active {
-        return false;
-    }
-    let kind = ev.kind();
-    if kind == "contains" || kind == "containsBegin" || kind == "mode" {
-        return false;
-    }
-    if kind == "hero" && ev.snapshot_flag() {
-        return false;
-    }
-    true
+    timer_active
+        && !matches!(
+            ev,
+            ArenaEvent::Contains { .. }
+                | ArenaEvent::ContainsBegin { .. }
+                | ArenaEvent::Mode { .. }
+                | ArenaEvent::Hero {
+                    snapshot: Some(true),
+                    ..
+                }
+        )
 }
 
 /// `SetDraftMode IN_REWARDS / NO_ACTIVE_DRAFT` 表示本轮结束。
@@ -170,18 +131,11 @@ pub fn arena_offer_ui_drafting(mode: Option<&str>) -> bool {
 /// 地下竞技场输后重抽的 `SetDraftMode` 值（B3-12）。
 pub const ARENA_REDRAFTING_MODE: &str = "REDRAFTING";
 
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-/// 行内时间比上一行回退超过该阈值才视为跨日，避免秒级乱序误加一天。
-const CATCHUP_DAY_ROLLBACK_MS: i64 = DAY_ROLLBACK_MS;
-/// catchup 前向推进不得把事件推到「现在」之后超过该容差（时钟偏差 / 秒级乱序留余量，L-10）。
-const CATCHUP_FUTURE_TOLERANCE_MS: i64 = FUTURE_TOLERANCE_MS;
 /// `Client chooses` 回显窗口：真实日志把同一选择连打两行（毫秒级间隔）；
 /// 同名同 id 且相隔不超过该窗口才算回显，之后再选同一张牌是合法的新一轮选择（L-09）。
 const CLIENT_CHOOSE_ECHO_WINDOW_MS: i64 = 2000;
 /// catchup 日期对齐的预扫上限（与 `tail::MAX_WHOLE_CATCHUP_BYTES` 同口径）。
 pub const MAX_CATCHUP_ALIGN_BYTES: u64 = 8 * 1024 * 1024;
-/// 锚点刚过午夜时的回卷窗口。
-const MIDNIGHT_ROLLBACK_WINDOW_MS: i64 = 6 * 60 * 60 * 1000;
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -280,7 +234,7 @@ pub struct CatchupScan {
 /// 预扫 Arena.log 全文，数出「日内时刻回退 > 1h」的次数（判据与逐行前向推进完全相同），
 /// 并带回首个带时间的行的日内毫秒供一致性校验。没有带时间的行返回 `None`。
 ///
-/// 序列头是会话启动时刻（与 `catchup_last_tod_ms` 的初值同源），
+/// 序列头是会话启动时刻（与前向推进游标的首行参照同源），
 /// 因此计数覆盖「会话启动 → 首行」那一次比较。
 #[must_use]
 pub fn scan_catchup_day_rollbacks(text: &str, session_start_tod_ms: i64) -> Option<CatchupScan> {
@@ -293,14 +247,13 @@ pub fn scan_catchup_day_rollbacks(text: &str, session_start_tod_ms: i64) -> Opti
         if line.is_empty() {
             continue;
         }
-        let tod = time_of_day_ms(split_log_line(line).map(|(t, _)| t));
-        if tod < 0 {
+        let Some(tod) = line_time_of_day_ms(line) else {
             continue;
-        }
+        };
         if first_tod_ms < 0 {
             first_tod_ms = tod;
         }
-        if prev >= 0 && prev - tod > CATCHUP_DAY_ROLLBACK_MS {
+        if prev >= 0 && prev - tod > DAY_ROLLBACK_MS {
             rollbacks += 1;
         }
         prev = tod;
@@ -329,6 +282,8 @@ pub struct SessionAnchor {
 struct CatchupAlign {
     first_tod_ms: i64,
     base_day_ms: i64,
+    /// 会话启动时刻的日内毫秒：对齐后的游标仍以它作首行参照。
+    reference_tod_ms: i64,
 }
 
 /// TS `class ArenaLogParser`。`onEvent` 回调改为 [`ArenaLogParser::handle_line`] 的返回值。
@@ -349,20 +304,15 @@ pub struct ArenaLogParser {
     session_anchor_ms: i64,
     /// 会话目录名解析出的启动时刻；>0 时 catchup 走多日前向推进。
     session_start_ms: i64,
-    /// 前向推进的当日 00:00；0 = 尚未初始化。
-    catchup_cursor_day_ms: i64,
-    /// 上一行（或会话启动）的日内毫秒；-1 = 尚无参照。
-    catchup_last_tod_ms: i64,
+    /// catchup 的多日前向推进（墙钟帧）：以会话启动日起步、启动时刻作首行参照；
+    /// 目录名解析不出时不就绪，catchup 退回 mtime 单次午夜回卷。
+    catchup_cursor: LogDayCursor,
     /// P2-13：待生效的 catchup 日期对齐。首个带时间的 catchup 行到达时校验后生效。
     catchup_align: Option<CatchupAlign>,
-    /// 单调防御（仅限 catchup 前向推进）：多日 catchup 折叠错误不得让事件回退。
+    /// 单调防御（仅限 mtime 单次回卷的 catchup）：折叠错误不得让事件回退。
     last_ts: i64,
     /// 单调防御（仅限实时行）：与 catchup 的钳制互不影响。
     live_last_ts: i64,
-    /// 当前行解析出的绝对时间；`handle_line` 每行重算。
-    current_line_ts: Option<i64>,
-    /// 最近一次 `handle_line` 的 catchup 标志（供 store `beginRun` 重置 picks）。
-    current_catchup: bool,
     /// 本地 UTC 偏移（CR-01）：会话目录名与行内时刻是本地墙钟，mtime / now 是 epoch。
     /// 不随 [`ArenaLogParser::reset_with_anchor`] 清除。
     tz: LocalOffset,
@@ -373,7 +323,7 @@ impl ArenaLogParser {
     pub fn new() -> Self {
         Self {
             last_choose_tod_ms: -1,
-            catchup_last_tod_ms: -1,
+            catchup_cursor: LogDayCursor::new(),
             ..Default::default()
         }
     }
@@ -399,11 +349,9 @@ impl ArenaLogParser {
         self.pending_hero = None;
         self.last_ts = 0;
         self.live_last_ts = 0;
-        self.current_line_ts = None;
         self.session_anchor_ms = 0;
         self.session_start_ms = 0;
-        self.catchup_cursor_day_ms = 0;
-        self.catchup_last_tod_ms = -1;
+        self.catchup_cursor = LogDayCursor::new();
         self.catchup_align = None;
         let Some(anchor) = anchor else { return };
         self.session_start_ms = anchor.session_start_ms;
@@ -425,7 +373,7 @@ impl ArenaLogParser {
     fn prepare_catchup_alignment(&mut self, scan: Option<CatchupScan>) {
         self.catchup_align = None;
         if self.session_start_ms == 0
-            || self.catchup_cursor_day_ms == 0
+            || !self.catchup_cursor.active()
             || self.session_anchor_ms == 0
         {
             return;
@@ -434,23 +382,25 @@ impl ArenaLogParser {
         // 游标在墙钟帧（目录名 = 本地时间），mtime 先换进同一帧再折日（CR-01）
         let anchor_day_ms = day_start_ms(self.tz.to_wall(self.session_anchor_ms));
         let base_day_ms = anchor_day_ms - scan.rollbacks * DAY_MS;
-        if base_day_ms <= self.catchup_cursor_day_ms {
+        let start_day_ms = day_start_ms(self.session_start_ms);
+        if base_day_ms <= start_day_ms {
             return;
         }
         self.catchup_align = Some(CatchupAlign {
             first_tod_ms: scan.first_tod_ms,
             base_day_ms,
+            reference_tod_ms: self.session_start_ms - start_day_ms,
         });
     }
 
     fn init_catchup_cursor_from_session_start(&mut self) {
         if self.session_start_ms == 0 {
-            self.catchup_cursor_day_ms = 0;
-            self.catchup_last_tod_ms = -1;
+            self.catchup_cursor.reset(0);
             return;
         }
-        self.catchup_cursor_day_ms = day_start_ms(self.session_start_ms);
-        self.catchup_last_tod_ms = self.session_start_ms - self.catchup_cursor_day_ms;
+        let start_day_ms = day_start_ms(self.session_start_ms);
+        self.catchup_cursor
+            .reset_with_reference(start_day_ms, self.session_start_ms - start_day_ms);
     }
 
     /// 行内时间 → 绝对 ms（epoch；口径见文件头注释）；不可得返回 `None`。
@@ -469,37 +419,20 @@ impl ArenaLogParser {
         catchup: bool,
         now: i64,
     ) -> Option<i64> {
-        RE_LOG_TIME_PART.captures(time_part.unwrap_or(""))?;
         let tod = super::time::log_time_of_day_ms(time_part)?;
 
-        if catchup && self.session_start_ms != 0 && self.catchup_cursor_day_ms != 0 {
-            // P2-13：首个带时间的 catchup 行到达时把起始日对齐到 mtime 锚（校验预扫序列一致）
+        if catchup && self.catchup_cursor.active() {
+            // 首个带时间的 catchup 行到达时把起始日对齐到 mtime 锚（校验预扫序列一致）。
+            // 此前游标还没推进过，换个起始日、沿用同一参照重新起步即可
             if let Some(align) = self.catchup_align.take() {
-                if align.first_tod_ms == tod && align.base_day_ms > self.catchup_cursor_day_ms {
-                    self.catchup_cursor_day_ms = align.base_day_ms;
+                if align.first_tod_ms == tod {
+                    self.catchup_cursor
+                        .reset_with_reference(align.base_day_ms, align.reference_tod_ms);
                 }
             }
-            // 行内时间比上一行（首行则比会话启动时刻）显著回退 → 跨日，可累计多日；
-            // 但推进后若落到「现在」之后（超容差）说明回退是误判，拒绝推进
-            if self.catchup_last_tod_ms >= 0
-                && self.catchup_last_tod_ms - tod > CATCHUP_DAY_ROLLBACK_MS
-            {
-                let advanced = self.catchup_cursor_day_ms + DAY_MS;
-                if advanced + tod <= now + CATCHUP_FUTURE_TOLERANCE_MS {
-                    self.catchup_cursor_day_ms = advanced;
-                }
-            }
-            self.catchup_last_tod_ms = tod;
-            let mut candidate = self.catchup_cursor_day_ms + tod;
-            if candidate > now + CATCHUP_FUTURE_TOLERANCE_MS {
-                candidate = now;
-            }
-            // 钳制只限本次 catchup 内（last_ts 随 reset 清零），实时行另有 live_last_ts
-            if candidate < self.last_ts {
-                candidate = self.last_ts;
-            }
-            self.last_ts = candidate;
-            return Some(candidate);
+            // 比上一行（首行则比会话启动时刻）显著回退即跨日，可累计多日；推进到「现在」之后
+            // （超容差）说明是误判、不推进。单调钳制只在本次 catchup 内，实时行另有 live_last_ts
+            return Some(self.catchup_cursor.resolve(tod, now));
         }
 
         // 实时行必须锚到当前墙钟（会话可跨日）；catchup 且目录名失败才用 mtime 单次午夜回卷
@@ -534,7 +467,6 @@ impl ArenaLogParser {
     /// 喂一行，返回该行产生的事件。`now_ms` 是墙钟（TS 构造函数注入的 `nowMs()`）。
     pub fn handle_line(&mut self, raw: &str, catchup: bool, now_ms: i64) -> Vec<ArenaEvent> {
         let mut out = Vec::new();
-        self.current_catchup = catchup;
         // BOM 容错（解码出口已统一剥除，这里兜底）
         let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
         let parts = split_log_line(raw);
@@ -543,8 +475,7 @@ impl ArenaLogParser {
         if t.is_empty() {
             return out;
         }
-        self.current_line_ts = self.resolve_line_ts(parts.map(|(time, _)| time), catchup, now_ms);
-        let ts = self.current_line_ts;
+        let ts = self.resolve_line_ts(parts.map(|(time, _)| time), catchup, now_ms);
 
         if let Some(m) = RE_CLIENT_CHOOSE.captures(&t) {
             // 回显判定用行内时间：同名同 id 且与上一条真实选择相隔 ≤ 回显窗口才是回显；
@@ -575,23 +506,13 @@ impl ArenaLogParser {
                 self.pending_hero = Some(card_id);
             } else {
                 if let Some(hero) = self.pending_hero.take() {
-                    out.push(
-                        ArenaEvent::Hero {
-                            hero_card_id: hero,
-                            snapshot: None,
-                            ts: None,
-                        }
-                        .with_ts(ts),
-                    );
+                    out.push(ArenaEvent::Hero {
+                        hero_card_id: hero,
+                        snapshot: None,
+                        ts,
+                    });
                 }
-                out.push(
-                    ArenaEvent::Pick {
-                        card_id,
-                        name,
-                        ts: None,
-                    }
-                    .with_ts(ts),
-                );
+                out.push(ArenaEvent::Pick { card_id, name, ts });
             }
             return out;
         }
@@ -605,7 +526,7 @@ impl ArenaLogParser {
             || (t.contains("DraftManager.OnBegin") && t.contains("Redraft"))
         {
             self.replaying = false;
-            out.push(ArenaEvent::RedraftBegin { ts: None }.with_ts(ts));
+            out.push(ArenaEvent::RedraftBegin { ts });
             return out;
         }
 
@@ -614,7 +535,7 @@ impl ArenaLogParser {
             self.pending_hero = None;
             let run_key = draft_run_key(&t);
             self.pending_begin_run_key = run_key.clone();
-            out.push(ArenaEvent::Begin { run_key, ts: None }.with_ts(ts));
+            out.push(ArenaEvent::Begin { run_key, ts });
             return out;
         }
 
@@ -622,23 +543,17 @@ impl ArenaLogParser {
             // 快照的每一行都带同一前缀：可能是「Deck ID + Hero」头行，也可能是 contains 行
             if let Some(cm) = RE_CONTAINS_ANY.captures(&t) {
                 if !self.replaying {
-                    out.push(
-                        ArenaEvent::ContainsBegin {
-                            run_key: None,
-                            related_run_key: None,
-                            ts: None,
-                        }
-                        .with_ts(ts),
-                    );
+                    out.push(ArenaEvent::ContainsBegin {
+                        run_key: None,
+                        related_run_key: None,
+                        ts,
+                    });
                     self.replaying = true;
                 }
-                out.push(
-                    ArenaEvent::Contains {
-                        card_id: cm[1].trim().to_owned(),
-                        ts: None,
-                    }
-                    .with_ts(ts),
-                );
+                out.push(ArenaEvent::Contains {
+                    card_id: cm[1].trim().to_owned(),
+                    ts,
+                });
                 return out;
             }
             // 头行必须先按稳定 key 选中轮次，再写英雄，避免延迟快照串改当前轮。
@@ -647,26 +562,20 @@ impl ArenaLogParser {
                 (Some(rk), Some(pending)) if rk != pending => Some(pending.clone()),
                 _ => None,
             };
-            out.push(
-                ArenaEvent::ContainsBegin {
-                    run_key,
-                    related_run_key,
-                    ts: None,
-                }
-                .with_ts(ts),
-            );
+            out.push(ArenaEvent::ContainsBegin {
+                run_key,
+                related_run_key,
+                ts,
+            });
             self.pending_begin_run_key = None;
             if let Some(hm) = RE_HERO_CARD.captures(&t) {
                 let hero = hm[1].to_owned();
                 if !is_hero_power_id(&hero) {
-                    out.push(
-                        ArenaEvent::Hero {
-                            hero_card_id: hero,
-                            snapshot: Some(true),
-                            ts: None,
-                        }
-                        .with_ts(ts),
-                    );
+                    out.push(ArenaEvent::Hero {
+                        hero_card_id: hero,
+                        snapshot: Some(true),
+                        ts,
+                    });
                 }
             }
             self.replaying = true;
@@ -677,14 +586,11 @@ impl ArenaLogParser {
             self.pending_hero = None;
             let hero = hm[1].to_owned();
             if !is_hero_power_id(&hero) {
-                out.push(
-                    ArenaEvent::Hero {
-                        hero_card_id: hero,
-                        snapshot: None,
-                        ts: None,
-                    }
-                    .with_ts(ts),
-                );
+                out.push(ArenaEvent::Hero {
+                    hero_card_id: hero,
+                    snapshot: None,
+                    ts,
+                });
             }
             return out;
         }
@@ -695,14 +601,11 @@ impl ArenaLogParser {
             if let Some(hm) = RE_HERO_CARD.captures(&t) {
                 let hero = hm[1].to_owned();
                 if !is_hero_power_id(&hero) {
-                    out.push(
-                        ArenaEvent::Hero {
-                            hero_card_id: hero,
-                            snapshot: None,
-                            ts: None,
-                        }
-                        .with_ts(ts),
-                    );
+                    out.push(ArenaEvent::Hero {
+                        hero_card_id: hero,
+                        snapshot: None,
+                        ts,
+                    });
                 }
             }
             return out;
@@ -714,19 +617,16 @@ impl ArenaLogParser {
             if arena_draft_mode_ends_run(&mode) {
                 self.pending_begin_run_key = None;
             }
-            out.push(ArenaEvent::Mode { mode, ts: None }.with_ts(ts));
+            out.push(ArenaEvent::Mode { mode, ts });
             return out;
         }
 
         if self.replaying {
             if let Some(m) = RE_CONTAINS.captures(&t) {
-                out.push(
-                    ArenaEvent::Contains {
-                        card_id: m[1].trim().to_owned(),
-                        ts: None,
-                    }
-                    .with_ts(ts),
-                );
+                out.push(ArenaEvent::Contains {
+                    card_id: m[1].trim().to_owned(),
+                    ts,
+                });
             }
         }
         // 无法识别的行忽略
@@ -901,7 +801,13 @@ mod tests {
         assert!(
             matches!(&ev[0], ArenaEvent::ContainsBegin { run_key: Some(k), .. } if k == "draft:42")
         );
-        assert!(ev[1].snapshot_flag());
+        assert!(matches!(
+            ev[1],
+            ArenaEvent::Hero {
+                snapshot: Some(true),
+                ..
+            }
+        ));
         let ev = p.handle_line(
             "D 10:00:00.0 DraftManager.OnChoicesAndContents - Draft deck contains card CS2_029",
             false,

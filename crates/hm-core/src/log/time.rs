@@ -24,35 +24,14 @@ use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 
-/// JS 正则里的 `.`：排除 `\n` `\r` `\u2028` `\u2029`。
-///
-/// Rust 的 `.` 只排除 `\n`，**行尾残留的 `\r` 会被它吃掉**——而 TS 靠这一点把
-/// 「CRLF 没剥干净」的行整条丢掉（`powerLogRealFormat.test.ts`：若 `\r` 混进解析器，
-/// 标签值会被污染）。这条差异是金标 421 例里唯一一个能照出来的，必须逐字对齐。
-pub const JS_DOT: &str = r"[^\n\r\x{2028}\x{2029}]";
-
-/// 日志行：级别 + 时分秒 + 正文。四份合一（Power / Decks / Arena / LogWatcher 共用）。
-///
-/// TS：`/^[DIWE] ([\d:.]+)\s+(.*)$/`。两处改写：`\d` 在 Rust 的 `regex` 里默认是
-/// Unicode Nd（JS 是 `[0-9]`），`.` 的排除集也不同（见 [`JS_DOT`]）。
-/// 本正则是所有日志通道的**闸门**：它不匹配的行一律丢弃，因此下游拿到的 `rest`
-/// 必然不含 `\r`，其余正则里的 `.` 可以照搬。
-pub static RE_LOG_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"^[DIWE] ([0-9:.]+)\s+({JS_DOT}*)$")).expect("RE_LOG_LINE")
-});
-
-/// 行内时间：只有时分秒（小数秒位数不定，炉石为 7 位 100ns）。
-pub static RE_LOG_TIME_PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?$").expect("RE_LOG_TIME_PART")
-});
-
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// 一天的毫秒数（本模块、tail 与 Arena 的折日 / 跨日推进共用）。
+pub(crate) const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// 时刻回退超过此阈值才判跨日（乱序几分钟不算）。
 pub const DAY_ROLLBACK_MS: i64 = 60 * 60 * 1000;
 /// 推进结果允许比「现在」超前的容差（时区 / 时钟漂移）。
 pub const FUTURE_TOLERANCE_MS: i64 = 60 * 60 * 1000;
-/// 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天。
-const MIDNIGHT_ROLLBACK_WINDOW_MS: i64 = 6 * 60 * 60 * 1000;
+/// 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天：单日锚定折叠里落在锚点之后超过它就回卷一天。
+pub(crate) const MIDNIGHT_ROLLBACK_WINDOW_MS: i64 = 6 * 60 * 60 * 1000;
 
 /// 本地 UTC 偏移的来源（分钟，东为正；对应 JS 的 `-new Date(ts).getTimezoneOffset()`）。
 ///
@@ -148,18 +127,23 @@ impl LocalOffset {
     }
 }
 
-/// 把整行按 [`RE_LOG_LINE`] 的口径拆成 `(时间段, 正文)`；不匹配返回 `None`。
+/// 把整行拆成 `(时间段, 正文)`；不是日志行返回 `None`。
 ///
-/// **手写前缀解析，逐位等价于 [`RE_LOG_LINE`]**（B1-05）：冷启动追赶里同一行要被切三遍
-/// （预扫 ticks、Decks 交错、解析器分流），全行正则（两个捕获组 + Unicode 排除类）
-/// 实测 3.4 µs/行，是追赶 98% CPU 的来源；前缀解析约 0.1 µs/行。等价性由
-/// `split_log_line_matches_the_regex_oracle`（生成的边角行逐条对拍正则）守住：
+/// 口径是 TS 的行正则 `/^[DIWE] ([\d:.]+)\s+(.*)$/`（Power / Decks / Arena / LogWatcher 共用），按 JS 语义
+/// 改写两处：`\d` 只认 ASCII 数字；`.` 排除 JS 的四个行终止符 `\n` `\r` `\u{2028}` `\u{2029}`。Rust 正则的
+/// `.` 只排除 `\n`，**行尾残留的 `\r` 会被它吃掉**——而 TS 靠这一点把「CRLF 没剥干净」的行整条丢掉
+/// （`powerLogRealFormat.test.ts`：`\r` 混进解析器会污染标签值），金标照得出这条差异，必须逐字对齐。
+/// 本函数是所有日志通道的**闸门**：不匹配的行一律丢弃，下游拿到的正文必然不含 `\r`。
+///
+/// **手写前缀解析而不跑正则**：冷启动追赶里同一行要被切三遍（预扫 ticks、Decks 交错、解析器分流），
+/// 全行正则（两个捕获组 + Unicode 排除类）实测 3.4 µs/行，是追赶 98% CPU 的来源；前缀解析约 0.1 µs/行。
+/// 与正则逐位等价由 `split_log_line_matches_the_regex_oracle`（生成的边角行逐条对拍正则）守住：
 ///
 /// - `[DIWE]` + 一个 ASCII 空格；
 /// - 时间段 = 其后**最长**的 `[0-9:.]` 串（至少一个字符；正则的贪婪回溯不会给出更短的解）；
 /// - 至少一个空白，再**贪婪**吃掉整段空白（`\s` = Unicode `White_Space`，与
 ///   [`char::is_whitespace`] 同一集合，含 `\r` `\u{2028}` `\u{2029}`）；
-/// - 剩余正文不得含 `\n` `\r` `\u{2028}` `\u{2029}`（[`JS_DOT`]），否则整行拒收。
+/// - 剩余正文不得含 `\n` `\r` `\u{2028}` `\u{2029}`，否则整行拒收。
 #[must_use]
 pub fn split_log_line(line: &str) -> Option<(&str, &str)> {
     // 纯下标循环、不走迭代器适配器：调试档（工作区代码 opt-level 0）里也要比正则快
@@ -199,7 +183,7 @@ pub fn split_log_line(line: &str) -> Option<(&str, &str)> {
     Some((&line[2..time_end], rest))
 }
 
-/// 串里有没有 [`JS_DOT`] 排除的字符（`\n` `\r` `\u{2028}` `\u{2029}`）。
+/// 串里有没有 JS 正则 `.` 不匹配的行终止符（`\n` `\r` `\u{2028}` `\u{2029}`）。
 ///
 /// `\u{2028}` / `\u{2029}` 的 UTF-8 是 `E2 80 A8` / `E2 80 A9`：按字节找 `\n` `\r` `0xE2`
 /// 三个候选（`memchr3`），命中 `0xE2` 再看后两个字节。
@@ -219,7 +203,7 @@ fn has_js_line_break(s: &str) -> bool {
     false
 }
 
-/// 行内时间段拆出的时、分、秒与小数位（[`RE_LOG_TIME_PART`] 的口径）。
+/// 行内时间段拆出的时、分、秒与小数位（口径见 [`parse_time_part`]）。
 struct TimeParts<'a> {
     h: i64,
     m: i64,
@@ -228,8 +212,8 @@ struct TimeParts<'a> {
     frac: Option<&'a str>,
 }
 
-/// 手写解析，逐位等价于 [`RE_LOG_TIME_PART`]
-/// （`^([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?$`，B1-05）。
+/// 行内时间段只有时分秒（小数秒位数不定，炉石为 7 位 100ns）。手写解析，逐位等价于 TS 的时间段正则
+/// `^([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?$`（对拍见 `time_part_matches_the_regex_oracle`）。
 fn parse_time_part(t: &str) -> Option<TimeParts<'_>> {
     let b = t.as_bytes();
     let n = b.len();
@@ -289,7 +273,7 @@ fn fraction_millis(frac: Option<&str>) -> i64 {
     (value * 1000.0).floor() as i64
 }
 
-/// 整行 → 日内毫秒（行首级别与时间由 [`RE_LOG_LINE`] 剥离）；无时间返回 `None`。
+/// 整行 → 日内毫秒（时间段由 [`split_log_line`] 剥出）；无时间返回 `None`。
 #[must_use]
 pub fn line_time_of_day_ms(line: &str) -> Option<i64> {
     log_time_of_day_ms(split_log_line(line).map(|(time, _)| time))
@@ -498,7 +482,18 @@ mod tests {
         );
     }
 
-    /// 正则口径的参照实现（B1-05 之前的生产代码，逐字保留作对拍基准）。
+    /// TS 的行正则按 JS 语义改写（`\d` → `[0-9]`；`.` → 排除 JS 的四个行终止符），[`split_log_line`] 的对拍基准。
+    static RE_LOG_LINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[DIWE] ([0-9:.]+)\s+([^\n\r\x{2028}\x{2029}]*)$").expect("RE_LOG_LINE")
+    });
+
+    /// TS 的时间段正则，[`parse_time_part`] 的对拍基准。
+    static RE_LOG_TIME_PART: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?$")
+            .expect("RE_LOG_TIME_PART")
+    });
+
+    /// 正则口径的参照实现（手写解析之前的生产代码，逐字保留作对拍基准）。
     fn split_by_regex(line: &str) -> Option<(&str, &str)> {
         let caps = RE_LOG_LINE.captures(line)?;
         Some((caps.get(1)?.as_str(), caps.get(2)?.as_str()))

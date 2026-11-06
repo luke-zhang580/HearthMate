@@ -6,7 +6,7 @@
 //!
 //! | Rust | TS | 说明 |
 //! | --- | --- | --- |
-//! | [`time`] | `hs/logTime.ts` | `RE_LOG_LINE`、日内毫秒 / ticks、锚定折叠、[`time::LogDayCursor`] |
+//! | [`time`] | `hs/logTime.ts` | 日志行切分（[`time::split_log_line`]）、日内毫秒 / ticks、锚定折叠、[`time::LogDayCursor`] |
 //! | [`power`] | `hs/powerLog.ts` | [`power::PowerLogParser`]：实体 Map + 标签状态机 → [`crate::events::PowerEvent`] |
 //! | [`decks`] | `hs/decksLog.ts` | [`decks::DecksLogParser`]：排队 / 编辑 / 收藏列表三类卡组块 |
 //! | [`arena`] | `hs/arenaLog.ts` | [`arena::ArenaLogParser`]：轮抽事件 + 多日前向推进的时间锚 |
@@ -36,13 +36,13 @@
 //!    真机本地时区由 `hm-app` 注入 [`time::LocalOffset`]（WP-1A 已接线）。见 [`time`] 头注释。
 //! 2. **`parseInt` 的 NaN**：TS 里 `parseInt(tags.get('CONTROLLER') ?? '0', 10)` 在标签值非数字时
 //!    得到 `NaN`，序列化成 JSON 的 `null`；Rust 的 `i64` 表达不了 NaN，统一落 `0`。
-//!    只有畸形日志才触发，金标 421 例无一命中。
+//!    只有畸形日志才触发，金标无一命中。
 //! 3. **正则字符类**：JS 的 `\d` `\w` `\b` 是 ASCII 语义，Rust `regex` 默认按 Unicode 解释；
 //!    JS 的 `.` 还排除 `\r`，Rust 的只排除 `\n`。两者都已逐条改写（显式 ASCII 类、
-//!    `(?-u:\b)`、[`time::JS_DOT`]），**行为无差异**——`.` 那一条是金标 421 例里唯一
-//!    照得出来的（`powerLogRealFormat` 用例专门验「CRLF 没剥干净的行必须整条丢掉」）。
+//!    `(?-u:\b)`、[`time::split_log_line`] 拒收带 JS 行终止符的行），**行为无差异**——`.` 那一条
+//!    金标照得出来（`powerLogRealFormat` 用例专门验「CRLF 没剥干净的行必须整条丢掉」）。
 //! 4. 除以上三条外，**无**其它已知差异：事件形状、发出时机与顺序逐行对照 TS 翻译，
-//!    由 `crates/hm-golden/tests/power_events.rs` 的 421 例逐事件对拍锁住（421/421）。
+//!    由 `crates/hm-golden/tests/power_events.rs` 的全部金标逐事件对拍锁住。
 
 pub mod arena;
 pub mod decks;
