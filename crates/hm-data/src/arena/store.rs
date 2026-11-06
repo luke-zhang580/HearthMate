@@ -1270,6 +1270,7 @@ impl ArenaStore {
         }
         self.staging_run_id = None;
         // 日志快照是权威来源：没有可绑定的轮次时兜底新建（内存侧车路径不建轮，见 A-01）。
+        // 空快照没有牌可写，不建：建了只是一个没落盘的空轮次，列表里多一轮、重启后又没了。
         let target = run_index.or_else(|| self.current_index());
         let replace = target.is_some_and(|i| self.runs[i].redrafting == Some(true));
         let run_id = run_index.map(|i| self.runs[i].id.clone());
@@ -1279,7 +1280,7 @@ impl ArenaStore {
                 run_id: run_id.as_deref(),
                 ts: staging_ts,
                 clear_redrafting: true,
-                create_run: true,
+                create_run: !ids.is_empty(),
                 replace,
             },
         );
@@ -2392,6 +2393,24 @@ mod tests {
         assert_eq!(deck.len(), 2);
         assert_eq!(deck[0].count, 2, "张数只升不降");
         assert!(deck.iter().any(|d| d.card_id == "B"), "未列出的牌不得删");
+    }
+
+    /// 只有 contains 头、没有牌的空快照，且没有可绑定的轮次：不兜底建轮；有牌的快照照旧建轮并落盘。
+    #[test]
+    fn empty_snapshot_without_a_run_creates_nothing() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().join("arena.json");
+        let mut store = ArenaStore::open(&path, opts());
+        store.begin_contains(None, None, Some(200));
+        store.finish_contains();
+        assert!(store.list().is_empty(), "空快照不建轮");
+        store.begin_contains(None, None, Some(300));
+        store.add_contains("A");
+        store.finish_contains();
+        assert_eq!(store.list().len(), 1, "有牌的快照照旧兜底建轮");
+        assert!(store.flush());
+        let reopened = ArenaStore::open(&path, opts());
+        assert_eq!(reopened.list().len(), 1, "兜底建的轮次随牌集落盘");
     }
 
     #[test]
