@@ -264,7 +264,7 @@ cargo xtask pre-push                    # 本地门禁组合：fmt → clippy（
 cargo xtask gen-contract-fixture        # 重新生成契约往返夹具
 cargo xtask cross-win                   # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
 cargo xtask build-sidecar               # 构建外部工具用的 HmReader.exe 并发布不可变产物（HmReader.<hash>.exe + current.json，应用本体不消费）
-cargo xtask notices                     # 依赖变了之后重新生成 THIRD-PARTY-NOTICES.txt（需 cargo install cargo-about --locked --features cli）
+cargo xtask notices                     # 依赖变了之后重新生成 THIRD-PARTY-NOTICES.txt（需 cargo install cargo-about --version 0.9.3 --locked --features cli）
 cargo xtask verify-restore "%APPDATA%\HearthMate"   # 核对用户数据目录的 JSON / JSONL 能解析、清除日志不处于中断态
 ```
 
@@ -281,6 +281,21 @@ cargo xtask verify-restore "%APPDATA%\HearthMate"   # 核对用户数据目录�
 | `npm run perf-baseline`                                              | 待在 Rust 侧重做（战绩存储在 `crates/hm-data`）                                                                                                                                    |
 
 新扩展 / 大补丁上线时要更新哪些数据、怎么录真实日志和验证，见 [docs/rust/03-补丁日与规则维护.md](docs/rust/03-补丁日与规则维护.md)。
+
+### 开发启动
+
+仅 Windows。除上面“快速开始”的工具链外，还需要 Visual Studio C++ 生成工具（脚本找不到时报 `Visual Studio C++ build tools were not found.`）、Windows SDK 的调试引擎（`dbgeng.lib`）和 `cargo tauri` 子命令；工具链按 `rust-toolchain.toml`（MSVC）。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1
+```
+
+- 脚本在后台起一个隐藏的工作进程，打印启动器 PID 和日志目录。日志与崩溃 dump 在 `target/dev-sessions/<会话>`，`target/dev-session.json` 指向最近一次会话。
+- 同一工作区只跑一份：已在运行时改为请求它的主窗口；正在启动时提示后退出。
+- 启动前做两项锁文件预检：`cargo build --locked -p xtask`、`cargo metadata --locked --filter-platform wasm32-unknown-unknown --manifest-path crates/hm-ui/Cargo.toml`。锁文件不同步时弹窗报错，并保留 cargo 的退出码。预检通过后以 `cargo tauri dev --runner <heap-debugger> -- --locked` 启动。
+- 原生堆诊断：每次会话用 `cl.exe` 编译 `scripts/windows/heap-debugger.cpp`。它是基于 dbgeng 的 runner：把应用放进“关闭即结束子进程”的 Job，保留完整退出码；调试器自身失败时写 `debugger-failed`；崩溃 dump 命名为 `fault-<应用 PID>-<序号>-…`。
+- 要启动的程序从 `cargo metadata` 的 `target_directory` 推出，`CARGO_TARGET_DIR` 或 `build.target-dir` 指向别处时也不会误启动旧二进制。
+- 自测：`scripts/windows/heap-debugger.Tests.ps1`（4 个 Tauri 场景加 runner 约定检查；`-RunnerOnly` 只测 runner，`-SurviveSeconds` 调整存活判据，默认 5 秒）。
 
 ### 质量门禁与 CI
 
@@ -391,7 +406,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 
 Requires a Rust toolchain pinned by `rust-toolchain.toml` (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the standalone `HmReader.exe` from `crates/hm-memory/`, kept for external tools only); Node.js / npm are no longer needed (removed in r15). The app itself links `hm-memory` as a library and reads memory on an in-process thread; no sidecar executable ships with the installer.
 
-`cargo tauri dev` runs the app (its `beforeDevCommand` runs `cargo xtask build-ui --dev`, `cargo xtask stage-tauri` and `cargo xtask verify-bundle`; `hm-app` embeds `dist/tauri` at compile time, so for a plain `cargo build` run `cargo xtask build-ui && cargo xtask stage-tauri` first — the main window and the overlay / panel windows are the two `crates/hm-ui` WASM bundles); `cargo tauri build` produces the Windows installers. CI: `.github/workflows/rust.yml` (which absorbed the former `ci.yml` on 2026-11-06) runs a per-commit golden bless audit together with the i18n audit, the xtask frontend build chain plus fmt / clippy / test / coverage on Ubuntu, a `x86_64-pc-windows-gnu` cross clippy, the tests on Windows, and a `package` job that runs `cargo tauri build` (msi + nsis) followed by a silent NSIS install, `--smoke`, a golden `--replay` and a silent uninstall; `.github/workflows/release.yml` checks that the seven required checks passed on the tagged commit and re-runs the golden bless audit over the full history before building a draft release; `.github/workflows/windows-verify.yml` only builds the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags) and runs a `cargo deny` dependency audit. An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `update-repo` under `[package.metadata.hearthmate]` in `crates/hm-app/Cargo.toml` or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. After dependency changes, regenerate `THIRD-PARTY-NOTICES.txt` with `cargo xtask notices` (needs `cargo install cargo-about --locked --features cli`). Patch-day maintenance is described in `docs/rust/03-补丁日与规则维护.md`.
+`cargo tauri dev` runs the app (its `beforeDevCommand` runs `cargo xtask build-ui --dev`, `cargo xtask stage-tauri` and `cargo xtask verify-bundle`; `hm-app` embeds `dist/tauri` at compile time, so for a plain `cargo build` run `cargo xtask build-ui && cargo xtask stage-tauri` first — the main window and the overlay / panel windows are the two `crates/hm-ui` WASM bundles); `cargo tauri build` produces the Windows installers. On Windows, `scripts/start-dev.ps1` (`powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1`) runs `cargo tauri dev` after lockfile pre-checks under a native heap-debugger runner, keeping logs and crash dumps in `target/dev-sessions/`; only one dev session runs per workspace. CI: `.github/workflows/rust.yml` (which absorbed the former `ci.yml` on 2026-11-06) runs a per-commit golden bless audit together with the i18n audit, the xtask frontend build chain plus fmt / clippy / test / coverage on Ubuntu, a `x86_64-pc-windows-gnu` cross clippy, the tests on Windows, and a `package` job that runs `cargo tauri build` (msi + nsis) followed by a silent NSIS install, `--smoke`, a golden `--replay` and a silent uninstall; `.github/workflows/release.yml` checks that the seven required checks passed on the tagged commit and re-runs the golden bless audit over the full history before building a draft release; `.github/workflows/windows-verify.yml` only builds the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags) and runs a `cargo deny` dependency audit. An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `update-repo` under `[package.metadata.hearthmate]` in `crates/hm-app/Cargo.toml` or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. After dependency changes, regenerate `THIRD-PARTY-NOTICES.txt` with `cargo xtask notices` (needs `cargo install cargo-about --version 0.9.3 --locked --features cli`; `xtask notices` rejects other versions). Patch-day maintenance is described in `docs/rust/03-补丁日与规则维护.md`.
 
 ### License
 
