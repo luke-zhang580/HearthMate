@@ -26,8 +26,8 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
   - 悬浮层自带工具条：**层内切换卡组**（下一套 / 卡组库弹层）、自绘 tooltip。锁定穿透后游戏照常可点；**按住 Alt 把指针移到面板上即可临时交互**（悬停看说明、滚动列表、手动排除奥秘候选），松开恢复穿透；锁上的那一刻，固定着的卡牌大图、图例与工具弹层会一并收起
   - **跟随炉石窗口**：宿主用 Win32 窗口 API（`EnumWindows` / `GetClientRect` / `GetForegroundWindow`）找到炉石窗口，悬浮层按客户区逐像素跟随并在炉石失焦 / 最小化时自动隐藏；**与内存读取开关无关**（D-19：跟窗与内存读取解耦，关掉内存读取照常跟窗、失焦隐藏）；找不到炉石窗口时按显示器工作区铺满；独占全屏会给出「改为无边框窗口」的指引
 - **奥秘助手**：对手盖下奥秘后自动列出该职业所有可能的奥秘（**按标准 / 狂野自动过滤卡池**）；你的行动（下随从/施法/攻击英雄或随从等）会按规则表自动排除不可能的奥秘；也可左键手动排除/恢复，右键查看卡牌大图——**普通模式下的贴屏奥秘浮窗同样可交互**，不是只读展示。每个候选标注会被哪类动作检验（随从 / 法术 / 打脸 / 回合结束…），条件型标「?」、日志无法判定的仅手动项标「✋」；可能项置顶、已排除沉底，标题显示「可能 x/y」
-- **机制计数器**（61 项；对标 Firestone 81 项计数器实现，收入其中纯日志可得者）：双方独立 Auto/Always/Never，悬停有解释。基础：疲劳、阵亡、已抽、本回合出牌、场攻、法术学派、尸体 / 已耗尸体、挖掘、龙、最大法力、过载、法术 / 元素回合、英雄技能、万灵节、职业牌；卡牌专属：克苏恩、青玉、祈求、碎片、弹跳、岗哨、圣契 / 圣契减费、遗物、深渊诅咒、灌注、星舰 / 零件、奥秘施放 / 触发、神圣、法术总数、连击牌、他职业牌、洗入牌库、发现、英雄攻击、元素连击、地标使用、己回合受伤、龙 / 海盗 / 树人 / 土灵进场、树人 / 骷髅 / 野猪阵亡、混乱触须、无界空宇、手牌龙、卡组外牌、本局过载、法术法力、兆示、延系、拉法姆、克苏恩技能、亡语召唤、随从法力（2026-10 新增）。2026-09 新增的 26 项目前只有合成日志夹具验证，待真机复验；对手侧日志不可见的（发现、手牌龙）不提供
-- **场上持续物**：双方装备的武器、任务 / 支线任务实时进度（X/Y）、地标
+- **机制计数器**（61 项；对标 Firestone 81 项计数器实现，收入其中纯日志可得者）：双方独立 Auto/Always/Never，悬停有解释。基础：疲劳、阵亡、已抽、本回合出牌、场攻、法术学派、尸体 / 已耗尸体、挖掘、龙、最大法力、过载、法术 / 元素回合、英雄技能、万灵节、职业牌；卡牌专属：克苏恩、青玉、祈求、碎片、弹跳、岗哨、圣契 / 圣契减费、遗物、深渊诅咒、灌注、星舰 / 零件、奥秘施放 / 触发（触发 2026-11 新增）、神圣、法术总数、连击牌、他职业牌、洗入牌库、发现、英雄攻击、元素连击、地标使用、己回合受伤、龙 / 海盗 / 树人 / 土灵进场、树人 / 骷髅 / 野猪阵亡、混乱触须、无界空宇、手牌龙、卡组外牌、本局过载、法术法力、兆示、延系、拉法姆、克苏恩技能、亡语召唤、随从法力（2026-10 新增）。2026-09 新增的 26 项目前只有合成日志夹具验证，待真机复验；对手侧日志不可见的（发现、手牌龙）不提供
+- **场上持续物与玩家效果**：双方装备的武器、任务 / 支线任务实时进度（X/Y）、地标；持续法术（原牌在场期间单独显示，与它产生的附魔分开）；156 种玩家效果（永久 / 条件 / 临时，按作用方显示份数，不推算剩余回合）
 - **墓地面板**：双方阵亡随从 / 被弃 / 被磨的牌分类可折叠查看
 - **对手原型识别**：根据对手已打出的牌匹配本地原型库（`data/archetypes.json`，可自行编辑维护），面板显示「疑似：XX」；命中后「牌库推测」逐张给出**推测**概率（原型核心牌先验 + 本机同原型对局里对手的出牌频率，标「推测」、不是确定结论），并按基础费用淡化对手下回合打不出的牌。构筑 PvP 结算时把判出的原型写进战绩（`oppArchetype`；证据不足或两个原型打平时不写），旧战绩启动后按当前原型库离线补判并标「回填」；战绩页「原型对阵」按「对手原型 × 我的卡组」出胜负矩阵。原型库依据 Firestone 公开统计生成、人工维护（授权状态见 [NOTICE](NOTICE)）；战绩页「刷新原型库」在云统计开启时对照云端生成草稿与差异报告，确认后才写入用户目录的 `archetypes.json`（可「恢复原型库」撤销；云统计关着时不发请求）
 - **对手卡组导入**：对局中粘贴对手卡组码（已知套路 / 预组卡组时），悬浮层实时推算其牌库剩余，并在模型可信时显示每张牌的下一抽概率
@@ -37,6 +37,9 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
   - 反向索引：点一张衍生物（如米莎）能看到所有会产生它的卡（动物伙伴、兽群呼唤…）
   - HearthstoneJSON entourage 与 token 命名规则（`母卡id + t` 前缀）兜底
   - 对局动态池：OutFinder 式发现/生成池（含多职业卡、Carrier Whelp 等声明式规则与费用分布）以及 Tess、Mixtape、Sivara/Tidepool Pupil、Fizzle、Macaw 的已观测 Oracle；Fizzle 的快照牌保留原手牌顺序与重复，且每局只冻结首次快照
+  - **拼装（Assemble）**：拼装组件按实际半段分别显示两半文案和各自的候选池，成品与可选组件分开；开启内存读取时读取我方拼装界面上实际给出的候选（这部分尚未经炉石实战验收）
+  - **候选池分支与当前状态预览**：同一张牌有多个条件分支时逐个列出，费用 / 学派 / 种族等条件只说明适用范围、不代表已满足；依赖场面、手牌、牌库或玩家状态的池标明「按当前状态预览，触发时可能变化」；覆盖过去系列池，以及古神 / 泰坦 / 巨型等官方生成限制
+  - **规则不明时保持未知**：无法从日志或权威资料确定的规则不猜测，候选、数量或状态如实显示为未知
   - 数据更新：应用内点「刷新卡牌数据」自动同步官网最新关系（写入用户目录，不改内置快照）。维护随包快照可用 `cargo xtask build-related-snapshot --pages <分页响应目录> [--out <文件>]`，它读取已保存的官网分页 JSON 并离线生成关系数据；独立的在线抓取 CLI 尚未补回。
   - **卡图磁盘缓存**：按 cardId + 品质 + 语言 + 尺寸落盘到 `%APPDATA%\HearthMate\cards\art\`，渲染层经 `card-art://` 协议读取（命中即本地读，未命中才回源），离线时不再整屏空白
 - **卡组自动检测**：排队进入对局时自动从游戏日志识别当前套牌（构筑 / 竞技场 / 地下竞技场都支持），也可手动粘贴卡组码；在收藏界面编辑卡组点「完成」后立即同步为当前卡组；对局结束返回菜单时自动清空上一局的残留状态（剩余/手牌计数、对手数据、奥秘、墓地、计数器），卡组恢复满编显示
@@ -58,7 +61,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 - **主播套件**：OBS 自动录制联动（obs-websocket v5）、Twitch 聊天机器人（`!deck` / `!wr`）、OBS 浏览器源（本地 HTTP 卡组覆盖页）、回合提示音、一键生成战绩分享图（经保存对话框存为 PNG，存盘后同时复制到剪贴板）
 - **本地 meta 数据层**：放入 `meta-stats.json`（社区/自制数据）即可在卡组行显示卡牌胜率与调度期留牌率徽章；只有同时提供样本量与可靠性标记时才生成「留 / 换」建议，否则只展示数值，无数据时自动隐藏。内置 `meta-stats.json` 是合成占位样本，**默认不上屏**，只有打开「设置 → 数据 → 演示模式」才显示
 - **云端环境数据（默认开启，可在设置中关闭）**：接入 Firestone（Zero to Heroes）公开统计——战棋英雄场均名次/前四率、竞技场卡牌胜率与选率、构筑原型环境胜率；12 小时磁盘缓存，离线自动回落（全部端点回落到过期缓存时状态页如实写「离线缓存，缓存于 …」，不冒充「更新于 …」）。本地原型库标注补丁落后于上游主版本时，状态页给出「原型库待更新」提醒。**这些数据与接口的使用未获 Firestone 授权、仅供个人使用**（[NOTICE](NOTICE)）
-- **内存读取（默认开启，可在设置中关闭，实验性）**：Rust 只读内存读取（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），在应用进程内的独立线程里读取当前场景、段位、竞技场三选一候选等日志拿不到的信息（跟窗与失焦 / 最小化隐藏不依赖它，走 Win32 窗口 API，D-19）；Mono 偏移表在**编译期内嵌**（`crates/hm-memory/offsets/`），应用本体没有运行期覆盖文件（外部工具 `HmReader.exe` 可用 `--offsets` 整表覆盖），游戏升级 Unity 后要随新版本修复；附着失败时自动降级为纯日志模式并在状态页提示；源码见 [`crates/hm-memory/`](crates/hm-memory/README.md)（同一 crate 另出 `HmReader.exe` 独立二进制，保留给外部工具，应用本体不用）
+- **内存读取（默认开启，可在设置中关闭，实验性）**：Rust 只读内存读取（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），在应用进程内的独立线程里读取当前场景、段位、竞技场三选一候选、拼装界面上实际给出的候选（出现拼装界面时切到 200 ms 热态采样，这部分尚未经炉石实战验收）等日志拿不到的信息（跟窗与失焦 / 最小化隐藏不依赖它，走 Win32 窗口 API，D-19）；Mono 偏移表在**编译期内嵌**（`crates/hm-memory/offsets/`），应用本体没有运行期覆盖文件（外部工具 `HmReader.exe` 可用 `--offsets` 整表覆盖），游戏升级 Unity 后要随新版本修复；附着失败时自动降级为纯日志模式并在状态页提示；源码见 [`crates/hm-memory/`](crates/hm-memory/README.md)（同一 crate 另出 `HmReader.exe` 独立二进制，保留给外部工具，应用本体不用）
 - **内置卡库快照**：随包附带裁剪过的 zhCN / enUS 卡牌数据（gz），首次启动离线也能出名字与卡图信息；联网后按 HSJSON build 号判定过期，过期即**整份重新下载当前界面语言**的卡库（2026-09 实测 zhCN 约 10 MB，压缩传输约 2 MB）。build 只在启动时与手动「刷新卡牌数据」时检查。标准卡池由运行期数据派生；竞技场发现池及缓存必须与官方赛季名单完全一致才可采用，否则使用内置的官方轮换名单（轮换时需维护）
 - **中英双语**：界面语言与卡牌名**联动切换**（设置里只有一个 `lang`；切换时同时重载 [HearthstoneJSON](https://hearthstonejson.com) 卡牌缓存）
 - **外观**：深色 / 浅色 / **跟随系统**三档基底，强调色与背景底图可换，字号与缩放独立可调
@@ -194,6 +197,7 @@ HearthMate **不上传你的对局、战绩或账号信息**。它会访问的�
 - 收藏/开包跟踪依赖更深的内存数据；本工具不做游戏收藏内存扫描。
 - 不提供战棋战斗模拟（ROADMAP R1）；「上次战斗」只展示双方阵容快照。
 - 断线重连会保留墓地、机制计数、对手手牌来源与已导入的对手卡组等历史状态；极端时序下逐张剩余计数仍可能有少量偏差（总数以实时牌库计数为准）。
+- 少数卡牌规则暂时无法从日志确认，相关候选保持「未知」而不猜测：法术被重定向后的历史目标（莉亚德琳、健谈的金刚鹦鹉）、暗脉女士影子保存的法术（择期修复，见 [bug.md](bug.md) B001 / B002）。
 - 炉石大版本更新偶尔会调整日志格式或内存布局，届时需要新版本适配；卡库只在启动与手动刷新时检查新版本，补丁当天新卡可能暂时显示为 `#dbfId`。
 
 ### 免责声明与数据来源
@@ -363,6 +367,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 - In-game overlay: your deck with live remaining counts, per-card next-draw and cumulative draw odds, a mulligan helper, opponent's played cards, per-card opponent hand tracking (turn drawn, origin, revealed cards, created-by hints with possible pools), turn indicator and timers; draggable, resizable, scalable, per-module toggles, click-through lock (fresh installs start locked; while locked, hold Alt over a panel to interact, and a small lock icon sits in each panel's title row), detached-window mode for a second monitor (one set of windows per game mode, expert mode only; mulligan / draft ratings and opponent hand markers stay on the game screen, secret candidates move to the detached Opponent window)
 - Format-aware secret helper with automatic and manual elimination, in-play effects (weapons / quest progress / locations), graveyard panels, 61 mechanic counters, opponent archetype detection (local, data-driven)
 - Opponent deck-code import with live remaining-cards estimation; card hover preview with related/token cards and golden-quality display
+- Card details with candidate pools: Assemble components show each half's text and pool separately (with the memory reader on, the Assemble choices actually offered on screen are read — not yet verified in live games); multi-branch pools are listed per branch, and pools that depend on the board, hand, deck or player state are marked as previews of the current state; "from the past" set pools and the official generation limits for Old Gods, Titans and Colossals are covered. Ongoing spells and 156 player effects (permanent / conditional / temporary) are shown on their own. Rules that cannot be confirmed from the logs stay unknown instead of being guessed
 - Automatic deck detection when queueing (Constructed / Arena / Underground Arena), manual deck-code import
 - Deck library and deck builder (expert mode); match history with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export (follows the current filters, optionally including the archive) and backup
 - Battlegrounds panel (heroes' hp/armor/tier/place, last seen boards, minion pool browser with per-tier remaining estimates, hero pick stats). **Battlegrounds combat simulation is not provided** in this build (no win / tie / loss probabilities; ROADMAP R1)
