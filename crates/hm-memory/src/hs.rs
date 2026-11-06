@@ -242,12 +242,7 @@ impl<'a, M: Mem> Reader<'a, M> {
     }
 
     /// NetCache.s_instance → m_netCache（字典）→ 找 MedalInfo / BaconRating。
-    /// NetCache 里的段位与战棋分（兼容旧调用方：只要单人分）。
-    pub fn read_net_cache(&self) -> (Option<Rank>, Option<i32>) {
-        let read = self.read_net_cache_full();
-        (read.rank, read.bg_rating)
-    }
-
+    ///
     /// NetCache 全量读取：段位、战棋单人分、战棋 Duo 分（B3-11：Duo 分是独立字段，
     /// HDT 口径 `IsBattlegroundsDuosMatch ? DuosRating : Rating`）。
     ///
@@ -1410,13 +1405,11 @@ mod tests {
 
         let classes = g.classes();
         let r = Reader::new(&g.heap.mem, &classes, OFF);
-        let (rank, bg) = r.read_net_cache();
-        let rank = rank.expect("rank");
+        let full = r.read_net_cache_full();
+        let rank = full.rank.as_ref().expect("rank");
         assert_eq!(rank.standard.league, Some(5));
         assert_eq!(rank.standard.stars, Some(2));
         assert_eq!(rank.wild.legend, Some(120));
-        assert_eq!(bg, Some(4500));
-        let full = r.read_net_cache_full();
         assert_eq!(full.bg_rating, Some(4500));
         assert_eq!(full.bg_duos_rating, Some(3900), "Duo 分另读 DuosRating");
     }
