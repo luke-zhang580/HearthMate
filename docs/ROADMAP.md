@@ -55,7 +55,7 @@
 - `REVIEW §x` 与 `Q` / `R` / `U` / `A` 字母编号：原 `REVIEW.md`；`外审 *`：2026-10-09 外部审阅（归档在仓库外）
 - `A01`～`A11`（两位数字，只见于 §3.9）：[对抗性审阅-2026-10-11.md](archive/对抗性审阅-2026-10-11.md)，与原 REVIEW 的 `A10` 等不是同一套
 - `RR-01`～`RR-07`：2026-10-15 Rust 实现审阅（[archive/review-implementation-2026-10-15.md](archive/review-implementation-2026-10-15.md)，§3.12）；`R25-01`～`R25-12`：2026-10-25 整体审阅（§3.13）
-- `RM-R01`～`RM-R10`、`RM-U01`：2026-11-03 非 UI 审阅整改（[archive/review-remediation-2026-11-03.md](archive/review-remediation-2026-11-03.md) 中的 R01–R10、U01，§1）；`CS-R11`～`CS-R20`：标准 / 狂野全卡支持批次（§3.14）；`CS-Q1`～`CS-Q22`：[card-support-questions.md](card-support-questions.md) 的 Q1–Q22；`B001` / `B002`：[bug.md](../bug.md)。`RM-` / `CS-` 前缀只在本文使用，用来和原 REVIEW 的 `Q` / `R` / `U` 编号（如 §4 的 Q1、R1、U1）区分；其他文档里仍写作 R20、Q13 等
+- `RM-R01`～`RM-R10`、`RM-U01`：2026-11-03 非 UI 审阅整改（[archive/review-remediation-2026-11-03.md](archive/review-remediation-2026-11-03.md) 中的 R01–R10、U01，§1）；`CS-R11`～`CS-R20`：标准 / 狂野全卡支持批次（§3.14）；`CS-Qn`：[card-support-questions.md](card-support-questions.md) 的 Qn（从 Q1 起，逐题见该文文首索引）；`B001` / `B002`：[bug.md](../bug.md)。`RM-` / `CS-` 前缀只在本文使用，用来和原 REVIEW 的 `Q` / `R` / `U` 编号（如 §4 的 Q1、R1、U1）区分；其他文档里仍写作 R20、Q13 等
 
 状态：**未修**；**部分**（只写剩下的部分）；**顺延**（原定后续排期）；**待拍板**；**待外部条件**；**待核**（原文记为未修或部分完成，r15c 之后
 是否仍成立没有逐条核过，动手前先核）。一条做完就从本节删掉，不留「已完成」记录（写在提交说明里）。新一轮审阅的未完成项也直接并进本节。
@@ -275,14 +275,14 @@ cargo xtask pre-push
 
 - 新增行为回归集中在 `crates/hm-golden/tests/card_support.rs` 一个文件、9 组参数化矩阵，自设上限 64 KiB（65,536 B）。用户只要求单文件并限制大小，早先的 32 KiB / 48 KiB 都是代理自设值。通用准备代码可复用已有 test-support 模块，业务断言留在该文件。
 - 一批功能全部改完并登记待测后再统一验证；首次失败保留原始记录，只定向复验受影响项，不把重复通过计为新增。
-- 不能从日志或权威资料确定的规则保持未知、不猜，记入 [card-support-questions.md](card-support-questions.md)（CS-Q1～CS-Q22）；用户决定延期的记入 [bug.md](../bug.md)。
+- 不能从日志或权威资料确定的规则保持未知、不猜，记入 [card-support-questions.md](card-support-questions.md)（CS-Q1 起，逐题见该文文首索引）；用户决定延期的记入 [bug.md](../bug.md)。
 - 产品 WASM 预算不变（§4 D9）；金标历史卡库固定为 build 255026，不用新补丁重写历史期望（[rust/03](rust/03-补丁日与规则维护.md) §3 第 1 行）。
 
 **现状。**
 
 | 范围 | 现状 |
 | --- | --- |
-| 清点与数据 | build 256589：7,156 条构筑可收藏记录，沿静态关联闭包补入 2,389 个身份，共 9,545 个身份 / 7,930 条边、缺失引用 0（只覆盖静态关联图）。双语随包卡库各 36,390 条；机制补充表 699 条（只对精确 build + dbfId 生效，含 76 个 OBJECTIVE、16 个 PALADIN_AURA、4 个 OLD_GOD）；拼装组件 314 个（CardDefs `31b034c2`）；手写候选池规则 444 条（以 `hm-core` 规则表测试的断言为准）。 |
+| 清点与数据 | build 256589：7,156 条构筑可收藏记录，沿静态关联闭包补入 2,389 个身份，共 9,545 个身份 / 7,930 条边、缺失引用 0（只覆盖静态关联图）。双语随包卡库各 36,390 条；机制补充表 699 条（只对精确 build + dbfId 生效，含 76 个 OBJECTIVE、16 个 PALADIN_AURA、4 个 OLD_GOD）；拼装组件 314 个（CardDefs `31b034c2`）；手写候选池规则条数以 `crates/hm-core/src/rules/mod.rs` 的断言为准（截至 2026-11-07 为 488）。 |
 | 解析与结算 | 已修：嵌套 PLAY 提前冲掉外层打出、带空格的发现玩家名、9 张 SIDE_QUEST、备牌按实际取出扣减、护甲吸收的伤害（META_DATA DAMAGE）、回溯（12 处真实样本，36 份原生快照逐字段核对）、奥秘触发历史、SHOW 揭示的实际费用、CANT_PLAY 反制、逐次成功施法历史与迟到反制。 |
 | UI 标记 | 69 种机制标记；玩家效果 156 项（永久 24 / 条件 71 / 临时 61）；持续法术（objective）；拼装两半文案、逐半段多池与关联高亮；候选池分支标签双语。 |
 | 拼装内存 | 只读 `AssembleUIManager` 候选状态与实体详情 IPC 已接通，合成回归通过；**炉石运行中的实战读取未验收**。 |
