@@ -81,13 +81,7 @@ jobs:
         shell: bash
         run: bash scripts/check-candidate.Tests.sh
       # 工具链按 rust-toolchain.toml 装（不要 wasm32 / 额外组件）；rust-cache 只缓存 xtask 及其依赖。
-      - name: Read pinned toolchain
-        id: toolchain
-        shell: bash
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
-        with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: '. -> target'
@@ -144,14 +138,9 @@ jobs:
       # hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/tauri，
       # `tauri::generate_context!` 在**编译期**就要求该目录存在——所以 Rust 作业
       # 也得先把前端产物生出来（见下面的构建链）。
-      # EN-10：工具链版本只在 rust-toolchain.toml 写一处，这里读出来交给安装动作
-      - name: Read pinned toolchain
-        id: toolchain
-        shell: bash
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
+      # EN-10：工具链版本只在 rust-toolchain.toml 写一处，由本地 action 读出后装上
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
           # llvm-tools-preview：cargo-llvm-cov 要它的 llvm-profdata / llvm-cov（EN-13c）
           components: rustfmt, clippy, llvm-tools-preview
           # r13 w3-switch：hm-ui 主窗包（WASM）进 frontendDist
@@ -299,13 +288,8 @@ jobs:
       - name: Verify candidate identity
         shell: bash
         run: bash scripts/check-candidate.sh
-      - name: Read pinned toolchain
-        id: toolchain
-        shell: bash
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
           # wasm32：hm-ui 主窗包（r13 w3-switch，同 linux 作业）
           targets: x86_64-pc-windows-gnu, wasm32-unknown-unknown
           components: clippy
@@ -367,13 +351,8 @@ jobs:
       - name: Windows doctor regression checks
         shell: pwsh
         run: ./scripts/doctor.Tests.ps1
-      - name: Read pinned toolchain
-        id: toolchain
-        shell: bash
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
           # hm-ui 主窗包（r13 w3-switch）
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -472,13 +451,8 @@ jobs:
           fi
           echo "上一放行头：${base:-（无）} ${how}"
           echo "base=$base" >> "$GITHUB_OUTPUT"
-      - name: Read pinned toolchain
-        id: toolchain
-        shell: bash
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
           # hm-ui 主窗包（r13 w3-switch）
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

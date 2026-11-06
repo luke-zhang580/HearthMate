@@ -506,7 +506,8 @@ fn toml_string_array(toml: &str, name: &str) -> Vec<String> {
 /// r15 U6：cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同（两处一起改），范围限出货平台；
 /// 外部审阅 R10 起四项全审（advisories / licenses / bans / sources，后两项只认 crates.io、通配版本红），
 /// CI 的 deps-audit 作业对根工作区、hm-ui、hm-browser 三份 lock 各跑一遍，push / PR 到 feat/rust-rewrite 也跑；
-/// CI 钉死的 cargo-deny 版本与 deny.toml 头注释里的本地安装命令一致（BLD-11）。
+/// hm-browser 跑在 linux runner 与本机 Windows 上，用自己的 `crates/hm-browser/deny.toml`：平台范围换成这两个，
+/// 其余逐行同根配置；CI 钉死的 cargo-deny 版本与 deny.toml 头注释里的本地安装命令一致（BLD-11）。
 #[test]
 fn deny_toml_follows_the_license_policy() {
     let deny = read("deny.toml");
@@ -545,14 +546,34 @@ fn deny_toml_follows_the_license_policy() {
     assert!(has_line(&format!(
         "run: cargo deny --locked check {checks}"
     )));
-    for krate in ["hm-ui", "hm-browser"] {
+    for (krate, config) in [
+        ("hm-ui", "deny.toml"),
+        ("hm-browser", "crates/hm-browser/deny.toml"),
+    ] {
         assert!(
             has_line(&format!(
-                "run: cargo deny --locked --manifest-path crates/{krate}/Cargo.toml --config deny.toml check {checks}"
+                "run: cargo deny --locked --manifest-path crates/{krate}/Cargo.toml --config {config} check {checks}"
             )),
             "deps-audit 缺 {krate}"
         );
     }
+    let browser = read("crates/hm-browser/deny.toml");
+    assert_eq!(
+        toml_string_array(&browser, "targets"),
+        ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+    );
+    let policy = |toml: &str| -> Vec<String> {
+        toml.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("targets ="))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        policy(&browser),
+        policy(&deny),
+        "crates/hm-browser/deny.toml 除 targets 外要与根 deny.toml 逐行相同（注释不计）"
+    );
     // CI 装钉死版本的 cargo-deny；deny.toml 头注释里的本地安装命令与它同一版本（BLD-11）
     let pinned = re(r"tool: cargo-deny@(\d+\.\d+\.\d+)\b")
         .captures(&workflow)

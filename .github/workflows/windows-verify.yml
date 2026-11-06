@@ -59,16 +59,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # 工具链与 rust.yml 同一种装法（A3 未覆盖提示）：EN-10 起版本只在 rust-toolchain.toml 写一处，原先这里
-      # 只 `rustup target add`，工具链本身靠 rustup 对 toolchain 文件的自动安装，行为随 runner 镜像的 rustup
-      # 版本而定（1.28.0 关掉过自动安装）。现在读出版本显式装上；host 即 msvc，targets 写明，不回落 gnu。
-      - name: Read pinned toolchain
-        id: toolchain
-        shell: bash
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
+      # 工具链与 rust.yml 同一种装法（本地 action 按 rust-toolchain.toml 显式装上）；host 即 msvc，targets 写明，不回落 gnu。
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
           targets: x86_64-pc-windows-msvc
       # 不读写缓存：每周一次，xtask（带着 hm-data 整棵依赖树，冷编约 86 个 crate）与侧车每次冷编。
       # 先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。
@@ -90,7 +83,7 @@ jobs:
           overwrite: true
   # r15 用户裁定 U6：原 test 作业里 JS 依赖审计的替代（那一步已随 JS 工具链删除），依赖审计由
   # cargo-deny 做：RustSec 公告（advisories）+ 许可证（licenses，口径同 scripts/licenses/about.toml 的 accepted），
-  # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）。
+  # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）；hm-browser 用 crates/hm-browser/deny.toml（只多审 linux）。
   # 外部审阅 R10：再加 bans（通配版本红、重复版本告警）与 sources（只认 crates.io，git / 未知 registry 红）；
   # 根工作区、hm-ui、hm-browser（后两个是独立工作区）三份 Cargo.lock 各跑一遍；除每周 / 发版 tag / 手动外，push 与
   # PR 到 feat/rust-rewrite 也跑。只跑 cargo metadata、不编译，用 ubuntu（1x 计费）。
@@ -104,13 +97,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/candidate/')
         shell: bash
         run: bash scripts/check-candidate.sh
-      - name: Read pinned toolchain
-        id: toolchain
-        shell: bash
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
-        with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: ./.github/actions/rust-toolchain
       # 预编译二进制（同 rust.yml 装 cargo-llvm-cov 的方式），不走 cargo install 源码编译
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         id: install-deny
@@ -122,7 +109,8 @@ jobs:
       - name: cargo deny (hm-ui)
         if: ${{ !cancelled() && steps.install-deny.outcome == 'success' }}
         run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml --config deny.toml check advisories licenses bans sources
-      # hm-browser 不随安装包发（CI / 本机的冒烟与测量工具），但它的依赖在 CI runner 上执行，公告与来源照审
+      # hm-browser 不随安装包发（CI / 本机的冒烟与测量工具），但它的依赖在 CI runner 上执行，公告与来源照审；
+      # 它跑在 linux runner 与本机 Windows 上，用自己的配置（除 targets 外与根 deny.toml 相同）
       - name: cargo deny (hm-browser)
         if: ${{ !cancelled() && steps.install-deny.outcome == 'success' }}
-        run: cargo deny --locked --manifest-path crates/hm-browser/Cargo.toml --config deny.toml check advisories licenses bans sources
+        run: cargo deny --locked --manifest-path crates/hm-browser/Cargo.toml --config crates/hm-browser/deny.toml check advisories licenses bans sources

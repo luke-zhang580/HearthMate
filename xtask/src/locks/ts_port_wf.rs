@@ -17,7 +17,8 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::ts_port_ci::{
-    block_of, check_run_name, job_blocks, step_blocks, uncommented, workflow_files,
+    block_of, check_run_name, job_blocks, local_action_files, step_blocks, uncommented,
+    with_local_actions, workflow_files,
 };
 use super::{index_of, must, must_not, read_raw, root};
 use crate::util::js_re;
@@ -99,14 +100,15 @@ fn grants_write(text: &str) -> bool {
 }
 
 /// ciWorkflows「E1-02：工作流里每个 uses: 都钉 40 位 commit SHA，行尾注释写版本」（ciWorkflows.test.ts:20）。
-/// 同 TS：全部工作流逐行扫，仓库内本地 action（`./`）不用钉；`uses:` 下限 20 处（去 npm 删掉 setup-node 后仍有 40 处上下）。
+/// 同 TS：全部工作流逐行扫，仓库内本地 action（`./`）不用钉、但它们自己引用的 action 一并扫；`uses:` 下限 20 处
+/// （去 npm 删掉 setup-node 后仍有 40 处上下）。
 #[test]
 fn e1_02_every_uses_pinned_to_commit_sha_with_version_comment() {
     let line_re = js_re(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$");
     let pinned = js_re(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$");
     let note = js_re(r"^\s+#\s*\S");
     let mut seen = 0;
-    for rel in workflow_files() {
+    for rel in workflow_files().into_iter().chain(local_action_files()) {
         for (i, line) in read_raw(&rel).split('\n').enumerate() {
             let Some(c) = line_re.captures(line) else {
                 continue;
@@ -152,11 +154,12 @@ fn e1_02_dependabot_checks_github_actions_weekly() {
 /// env 进脚本（E1-02）：run: 块里不直接内插 github.ref_name」，按全部工作流扫：任何 `run:` 脚本都不直接内插
 /// `${{ … }}`（tag / 分支名 / PR 字段可被推送方控制，内插进脚本就是注入面），一律经 `env:` 传入再用 `"$VAR"`。
 /// 读原文（不去注释）：`${{ }}` 在 shell 注释里同样会被 Actions 先展开。A3-02 那三步「脚本里不直接内插表达式」也由这条覆盖。
+/// 本地 composite action 的 `run:` 同样跑在调用方作业里，一并扫。
 #[test]
 fn e1_02_run_scripts_take_expressions_via_env_only() {
     let expr = js_re(r"\$\{\{[^}]*\}\}");
     let mut scripts = 0;
-    for rel in workflow_files() {
+    for rel in workflow_files().into_iter().chain(local_action_files()) {
         for (line, script) in run_scripts(&read_raw(&rel)) {
             scripts += 1;
             if let Some(m) = expr.find(&script) {
@@ -333,9 +336,9 @@ fn e1_01_write_permission_never_shares_a_job_with_build_code() {
             continue;
         }
         must_not(
-            &text,
+            &with_local_actions(&text),
             r"Swatinem/rust-cache@|actions/cache@",
-            &format!("{rel} 有写权限作业，同一工作流里的构建不读写缓存"),
+            &format!("{rel} 有写权限作业，同一工作流里的构建（连同它用的本地 action）不读写缓存"),
         );
         for step in step_blocks(&text)
             .iter()
@@ -371,7 +374,11 @@ fn e1_01_release_splits_readonly_build_and_publish() {
     must(build, r"contents:\s*read", "build 作业只读");
     must_not(build, r"contents:\s*write", "build 作业不拿写权限");
     must(build, r"persist-credentials:\s*false", "build 检出不留凭据");
-    must_not(build, r"rust-cache|actions/cache@", "build 作业不读写缓存");
+    must_not(
+        &with_local_actions(build),
+        r"rust-cache|actions/cache@",
+        "build 作业（连同它用的本地 action）不读写缓存",
+    );
     must(publish, r"needs:\s*build\b", "publish 等 build");
     must(publish, r"contents:\s*write", "publish 才有写权限");
     must_not(

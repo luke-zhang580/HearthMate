@@ -21,6 +21,8 @@ use crate::util::{js_re, read_text};
 const RUST_YML: &str = ".github/workflows/rust.yml";
 const RELEASE_YML: &str = ".github/workflows/release.yml";
 const SMOKE_RS_YML: &str = ".github/workflows/cascade-smoke-rs.yml";
+/// 按 rust-toolchain.toml 装钉版工具链的本地 composite action（目录，作业里写 `uses: ./<目录>`）。
+const TOOLCHAIN_ACTION: &str = ".github/actions/rust-toolchain";
 
 /// ci-gate 必需项来自这两份工作流的全部作业（NEW-GW-01：2026-10-10 用户裁定 Rust 版真层叠冒烟转必过，
 /// 连同同文件的 hm-browser 门禁一起进清单）。
@@ -42,6 +44,41 @@ pub(super) fn workflow_files() -> Vec<String> {
         .collect();
     out.sort();
     assert!(out.len() >= 3, "只找到 {} 份工作流，扫描不作数", out.len());
+    out
+}
+
+/// `.github/actions/<名>/action.yml`（相对仓库根，排序）：本地 composite action 的步骤跑在调用它的作业里，
+/// 按全部工作流扫的安全锁要连它们一起扫。
+pub(super) fn local_action_files() -> Vec<String> {
+    let dir = root().join(".github/actions");
+    let mut out: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|err| panic!("{}：{err}", dir.display()))
+        .map(|e| {
+            e.expect("目录项")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .map(|name| format!(".github/actions/{name}/action.yml"))
+        .filter(|rel| root().join(rel).is_file())
+        .collect();
+    out.sort();
+    assert!(
+        !out.is_empty(),
+        "{} 下没有 action.yml，扫描不作数",
+        dir.display()
+    );
+    out
+}
+
+/// `text` 后面接上它经 `uses: ./<目录>` 引用的本地 action 正文（去掉整行注释）。
+pub(super) fn with_local_actions(text: &str) -> String {
+    let local = js_re(r"(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*\./([^\s#]+?)/?[ \t]*$");
+    let mut out = text.to_string();
+    for c in local.captures_iter(text) {
+        out.push('\n');
+        out.push_str(&uncommented(&read_raw(&format!("{}/action.yml", &c[1]))));
+    }
     out
 }
 
@@ -120,12 +157,48 @@ fn must_include(found: &BTreeSet<String>, want: &[(&str, &[&str])], what: &str) 
 /// a559ba34 之后作业数 11 → 13（rust.yml 的 package：外审 C1 出包从 windows 拆出；cascade-smoke-rs.yml 的
 /// hm-browser：外审 R3）。总数改成「必含」名单；windows-verify 的两个作业（侧车产物、依赖审计）与 release.yml
 /// golden-audit 跑的也是 cargo / xtask，一并点名（JS 版 cascade-smoke 已整份删除）。
+/// 「读 channel + 按它装」两步收在本地 action [`TOOLCHAIN_ACTION`] 里：作业在第一个跑 cargo 的步骤之前用它；action 先读
+/// channel 再装，目标 / 组件原样转给安装动作，且不碰缓存（release.yml 的 build 作业也用它，E1-01）。
 #[test]
 fn cargo_jobs_install_pinned_toolchain_first() {
+    let action_file = format!("{TOOLCHAIN_ACTION}/action.yml");
+    let action = uncommented(&read_raw(&action_file));
+    let channel = action
+        .find("sed -n 's/^channel")
+        .unwrap_or_else(|| panic!("{action_file} 没读 rust-toolchain.toml 的 channel"));
+    let install = js_re(r"uses:\s*dtolnay/rust-toolchain@")
+        .find(&action)
+        .unwrap_or_else(|| panic!("{action_file} 没装工具链"))
+        .start();
+    assert!(channel < install, "{action_file}：先读 channel 再装");
+    for (pat, what) in [
+        (
+            r"\n\s+toolchain:\s*\$\{\{ steps\.toolchain\.outputs\.channel \}\}",
+            "按读出的 channel 装",
+        ),
+        (
+            r"\n\s+targets:\s*\$\{\{ inputs\.targets \}\}",
+            "目标原样转给安装动作",
+        ),
+        (
+            r"\n\s+components:\s*\$\{\{ inputs\.components \}\}",
+            "组件原样转给安装动作",
+        ),
+    ] {
+        must(&action[install..], pat, &format!("{action_file}：{what}"));
+    }
+    must_not(
+        &action,
+        r"rust-cache|actions/cache@",
+        &format!("{action_file} 不碰缓存（release.yml 的 build 作业也用它）"),
+    );
+
     // 去 npm 后构建链只剩 `cargo xtask …` 写法，本身带 `cargo `
     let runs_cargo = js_re(r"run:[^\n]*(?-u:\b)cargo ");
-    let action = js_re(r"uses:\s*dtolnay/rust-toolchain@");
-    let pinned = js_re(r"toolchain:\s*\$\{\{ steps\.toolchain\.outputs\.channel \}\}");
+    let uses_action = js_re(&format!(
+        r"uses:\s*\./{}[ \t]*(?:\n|$)",
+        regex::escape(TOOLCHAIN_ACTION)
+    ));
     let mut found = BTreeSet::new();
     for rel in workflow_files() {
         for (id, job) in job_blocks(&read_raw(&rel)) {
@@ -133,15 +206,11 @@ fn cargo_jobs_install_pinned_toolchain_first() {
             let Some(first) = steps.iter().position(|b| runs_cargo.is_match(b)) else {
                 continue;
             };
-            let channel = steps.iter().position(|b| b.contains("sed -n 's/^channel"));
-            let install = steps
-                .iter()
-                .position(|b| action.is_match(b) && pinned.is_match(b));
-            match (channel, install) {
-                (Some(c), Some(i)) if i > c => {
-                    assert!(i < first, "{rel} {id}：cargo 跑在装工具链之前");
-                }
-                _ => panic!("{rel} {id}：没按 rust-toolchain.toml 装工具链"),
+            match steps.iter().position(|b| uses_action.is_match(b)) {
+                Some(i) => assert!(i < first, "{rel} {id}：cargo 跑在装工具链之前"),
+                None => panic!(
+                    "{rel} {id}：没按 rust-toolchain.toml 装工具链（用 ./{TOOLCHAIN_ACTION}）"
+                ),
             }
             found.insert(format!("{rel}#{id}"));
         }
@@ -177,6 +246,8 @@ fn cargo_jobs_install_pinned_toolchain_first() {
 /// 构建链与 tauri.conf.json 的 before*Command 同链写在一步里（`build-ui && stage-tauri && verify-bundle`）时，
 /// 同一行里 build-ui 排在 stage-tauri 之前也算「装配之前先出 hm-ui」。
 /// tauri.conf.json 的 beforeBuildCommand 由 `repo_locks::bundling_stages_the_frontend` 锁，这里不重复。
+/// wasm32 目标经本地 action [`TOOLCHAIN_ACTION`] 的 `targets` 传入（action 原样转给安装动作，由
+/// [`cargo_jobs_install_pinned_toolchain_first`] 锁）。
 #[test]
 fn ui_assembling_jobs_install_wasm32_and_pinned_trunk_first() {
     let trunk_toml = read_raw("crates/hm-ui/Trunk.toml");
@@ -186,7 +257,10 @@ fn ui_assembling_jobs_install_wasm32_and_pinned_trunk_first() {
         .expect("crates/hm-ui/Trunk.toml 缺 trunk-version");
     let install_trunk = format!("cargo install trunk --version {pinned} --locked");
     let needs_ui = js_re(r"run:[^\n]*(stage-tauri|cargo tauri build)");
-    let action = js_re(r"uses:\s*dtolnay/rust-toolchain@");
+    let action = js_re(&format!(
+        r"uses:\s*\./{}[ \t]*(?:\n|$)",
+        regex::escape(TOOLCHAIN_ACTION)
+    ));
     let wasm = js_re(r"targets:[^\n]*wasm32-unknown-unknown");
     let build_ui = js_re(r"run:[^\n]*cargo xtask build-ui(?-u:\b)");
     let build_ui_cmd = js_re(r"cargo xtask build-ui(?-u:\b)");
@@ -712,7 +786,7 @@ fn trigger_path_lists(text: &str) -> Vec<(String, BTreeSet<String>)> {
 /// - 冒烟编的三个 crate——hm-app（导设置页 schema）、hm-ui（前端）、hm-browser（驱动）——及其在本仓库里的全部依赖，
 ///   按各自 Cargo.toml 推导（[`workspace_path_deps`]），每个都要有 `crates/<名>/**` 一行；
 /// - 根工作区的 `Cargo.toml` / `Cargo.lock`（依赖版本、features、profile）、构建链 `xtask/**` 与 `cargo xtask` 别名所在的
-///   `.cargo/config.toml`、钉版工具链与本文件。
+///   `.cargo/config.toml`、钉版工具链、两个作业装工具链用的本地 action（`.github/actions/**`）与本文件。
 ///
 /// 按字面逐行比（`crates/**` 这类更宽的通配也要求逐个写出，读的人一眼看得到哪些 crate 会触发）。
 /// `ci_gates_are_covered`（pre_push.rs）只管 cargo 命令与本地 pre-push 对得上，不看触发路径，所以锁放这里。
@@ -739,6 +813,7 @@ fn smoke_rs_paths_cover_build_inputs() {
         "xtask/**",
         ".cargo/config.toml",
         "rust-toolchain.toml",
+        ".github/actions/**",
         SMOKE_RS_YML,
     ] {
         want.insert(f.to_string());

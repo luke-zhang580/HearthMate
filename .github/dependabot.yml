@@ -7,7 +7,10 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # `/` 管 .github/workflows；本地 composite action（.github/actions/<名>/action.yml）里钉的 action 要单列目录
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     # 所有 action 的升级合成一个 PR，免得每周一串

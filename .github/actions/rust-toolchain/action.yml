@@ -1,0 +1,27 @@
+# 按 rust-toolchain.toml 钉的版本显式装 Rust 工具链（EN-10：版本只在 rust-toolchain.toml 写一处）。不靠 rustup 对
+# toolchain 文件的自动安装：那随 runner 镜像的 rustup 版本而定（1.28.0 关掉过自动安装）。
+# 只装工具链，不读写缓存：release.yml 的 build 作业不许碰缓存（E1-01），也用这一份。
+# 第三方 action 钉 40 位 commit SHA、行尾注释写版本（E1-02），升级走 .github/dependabot.yml。
+name: Pinned Rust toolchain
+description: 读 rust-toolchain.toml 的 channel，装上该版本与所需的目标、组件
+inputs:
+  targets:
+    description: 额外目标，逗号分隔
+    required: false
+    default: ''
+  components:
+    description: 额外组件，逗号分隔
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Read pinned toolchain
+      id: toolchain
+      shell: bash
+      run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
+      with:
+        toolchain: ${{ steps.toolchain.outputs.channel }}
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}

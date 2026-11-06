@@ -1,0 +1,53 @@
+# hm-browser（独立工作区）的 cargo-deny 配置：.github/workflows/windows-verify.yml 的 deps-audit 作业经
+# `--config crates/hm-browser/deny.toml` 用它。
+#
+# 除 targets 外与仓库根 deny.toml 逐行相同（注释不计；xtask 用例 repo_locks::deny_toml_follows_the_license_policy
+# 锁住），各项口径与理由见根配置。只有平台范围不同：hm-browser 不随安装包发，但跑在 CI 的 linux runner 与本机
+# Windows 上，两个平台独有的依赖都会执行，都要审。
+
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+all-features = true
+exclude-dev = true
+
+[advisories]
+version = 2
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+version = 2
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OpenSSL",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+]
+unused-allowed-license = "allow"
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
