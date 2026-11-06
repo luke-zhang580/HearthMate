@@ -21,6 +21,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+/// 重判对手原型前自动写的标准备份包，目录名后缀（「从备份恢复」认得出；按手动备份对待，不自动删）。
+const REJUDGE_BACKUP_SUFFIX: &str = "-pre-archetype-rejudge";
+/// 重判前备份的文件：战绩快照、WAL、归档、待重投队列。
+const REJUDGE_BACKUP_FILES: [&str; 4] = [
+    "matches.json",
+    "matches.json.wal",
+    "matches.archive.jsonl",
+    "pending-matches.json",
+];
+
 #[derive(Debug, Default)]
 struct PendingQueue {
     pending: Vec<PendingMatchWrite>,
@@ -708,14 +718,40 @@ impl MatchService {
             })
         })
     }
-    pub fn backfill_archetypes(&self, db: &ArchetypeDb) -> Result<usize, MatchStoreError> {
+    /// 按现行口径重判全部战绩的对手原型（活动集 + 归档）。有改动时先写一份标准备份包（「从备份恢复」
+    /// 认得出），备份失败就不改；返回计数与备份包目录（没有改动时不写备份）。
+    ///
+    /// # Errors
+    /// 存储不可写、读归档失败、备份或落盘失败。
+    pub fn rejudge_archetypes(
+        &self,
+        db: &ArchetypeDb,
+        app_version: &str,
+        iso: &str,
+        now: i64,
+    ) -> Result<(super::ArchetypeRejudge, Option<PathBuf>), MatchStoreError> {
+        use crate::fs::backup as bk;
         let _transaction = lock(&self.transaction);
-        self.with_store(|m| {
-            m.backfill_opp_archetypes(
-                |r| crate::archetypes::classify::backfill_opp_archetype(db, r),
-                usize::MAX,
-            )
-        })
+        let rejudge = |r: &MatchRecord| crate::archetypes::classify::rejudge_opp_archetype(db, r);
+        let plan = self.with_store(|m| m.rejudge_opp_archetypes(&rejudge, true))?;
+        if plan.changed == 0 {
+            return Ok((plan, None));
+        }
+        let (backup, _) = bk::publish_backup(
+            &bk::backups_dir(&self.user_data),
+            &self.user_data,
+            app_version,
+            iso,
+            now,
+            REJUDGE_BACKUP_SUFFIX,
+            &[],
+            |staging| {
+                let _store = lock(&self.store);
+                bk::backup_copy_user_data_files(&REJUDGE_BACKUP_FILES, &self.user_data, staging)
+            },
+        )?;
+        let done = self.with_store(|m| m.rejudge_opp_archetypes(&rejudge, false))?;
+        Ok((done, Some(backup)))
     }
     pub fn archetype_matrix(
         &self,

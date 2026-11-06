@@ -561,20 +561,6 @@ impl ArchetypeDb {
         None
     }
 
-    /// 测试注入：不经文件直接设置原型列表（同样过校验）。
-    pub fn load_from_array(&mut self, archetypes: Vec<Archetype>) {
-        let valid: Vec<Archetype> = archetypes
-            .into_iter()
-            .take(MAX_ARCHETYPES)
-            .filter(|a| {
-                serde_json::to_value(a)
-                    .as_ref()
-                    .is_ok_and(is_valid_archetype)
-            })
-            .collect();
-        self.set_list(valid, None);
-    }
-
     /// 能不能叫出对手原型的名字（口径见模块头「叫名字」）。
     ///
     /// `played_card_ids` 按对手出牌顺序排列（重复的只看第一次）；`current_patch` 是当前构筑补丁的

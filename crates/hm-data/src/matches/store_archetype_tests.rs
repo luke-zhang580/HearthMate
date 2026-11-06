@@ -1,11 +1,12 @@
-//! WP-4A（F1-03，R2）：战绩里的对手原型——旧文件兼容、离线回填（只补缺、可中断重跑）、
+//! WP-4A（F1-03，R2）：战绩里的对手原型——旧文件兼容、旧战绩按现行口径重判（含归档、可中断重跑）、
 //! 重放合并不冲掉已有原型、对阵矩阵的范围与筛选。
 //!
 //! 挂在 `store` 模块下（`#[path]`），可直接用 `MatchStore` 的私有字段核对磁盘状态。
 
 use super::*;
-use crate::archetypes::classify::backfill_opp_archetype;
+use crate::archetypes::classify::rejudge_opp_archetype;
 use crate::archetypes::db::ArchetypeDb;
+use crate::matches::read_match_archive;
 
 fn opts() -> MatchStoreOptions {
     MatchStoreOptions {
@@ -150,73 +151,85 @@ fn failed_class_backfill_does_not_publish_uncommitted_classes() {
     assert_eq!(MatchStore::open(&file, opts()).records(), before);
 }
 
+fn rejudge(db: &ArchetypeDb) -> impl Fn(&MatchRecord) -> Option<Option<MatchOppArchetype>> + '_ {
+    move |r| rejudge_opp_archetype(db, r)
+}
+
 #[test]
-fn old_matches_json_reads_and_backfills_only_missing() {
+fn old_matches_json_is_rejudged_by_the_current_rules() {
     let dir = tempfile::tempdir().expect("临时目录");
     let file = dir.path().join("matches.json");
     let mut kept = old_rec(3, "GT_RANKED", "HUNTER", &["A", "B", "C"]);
-    kept["oppArchetype"] = json!({ "id": "keep-me", "confidence": 0.5 });
+    kept["oppArchetype"] = json!({ "id": "old-face", "confidence": 0.5, "ambiguous": true });
+    let mut few = old_rec(5, "GT_RANKED", "HUNTER", &["A"]);
+    few["oppArchetype"] = json!({ "id": "hunter-face", "confidence": 0.4 });
+    let mut wild = old_rec(6, "GT_RANKED", "HUNTER", &["A", "B", "C"]);
+    wild["formatType"] = json!("FT_WILD");
+    wild["oppArchetype"] = json!({ "id": "hunter-face", "confidence": 0.9 });
+    let mut arena = old_rec(2, "GT_ARENA", "HUNTER", &["A", "B", "C"]);
+    arena["oppArchetype"] = json!({ "id": "arena-left-alone" });
     write_old_snapshot(
         &file,
         &[
             old_rec(1, "GT_RANKED", "HUNTER", &["A", "B", "C"]),
-            old_rec(2, "GT_ARENA", "HUNTER", &["A", "B", "C"]),
+            arena,
             kept,
             old_rec(4, "GT_RANKED", "HUNTER", &["A"]),
+            few,
+            wild,
         ],
     );
 
-    // 1. 旧文件照读：没有字段的是 None，已有的保留
     let mut store = MatchStore::open(&file, opts());
-    assert_eq!(store.len(), 4);
-    assert!(store.records()[0].opp_archetype.is_none());
-    assert_eq!(
-        store.records()[2]
-            .opp_archetype
-            .as_ref()
-            .map(|a| a.id.as_str()),
-        Some("keep-me")
-    );
     let before: Vec<Value> = store.records().iter().map(without_archetype).collect();
     let rev_before = store.revision;
-
-    // 2. 回填：只补第 1 条（竞技场不适用、第 3 条已有、第 4 条牌太少判不出）
     let db = db();
-    let filled = store
-        .backfill_opp_archetypes(|r| backfill_opp_archetype(&db, r), usize::MAX)
-        .expect("回填");
-    assert_eq!(filled, 1);
+    let counts = store
+        .rejudge_opp_archetypes(rejudge(&db), false)
+        .expect("重判");
+    assert_eq!(
+        counts,
+        ArchetypeRejudge {
+            judged: 5,
+            changed: 4,
+            unidentified: 2
+        },
+        "竞技场不判；第 4 条本来就未识别"
+    );
     assert!(
         store.revision > rev_before,
         "有改动要抬版本号（汇总缓存作废）"
     );
     let check = |store: &MatchStore| {
         let recs = store.records();
-        let a = recs[0].opp_archetype.as_ref().expect("第 1 条补上");
-        assert_eq!(a.id, "hunter-face");
+        let id = |i: usize| recs[i].opp_archetype.as_ref().map(|a| a.id.as_str());
+        assert_eq!(id(0), Some("hunter-face"));
+        let a = recs[0].opp_archetype.as_ref().expect("第 1 条判出");
         assert_eq!(a.cloud_id, Some(815));
-        assert_eq!(a.backfilled, Some(true), "标「回填」");
-        assert!(recs[1].opp_archetype.is_none(), "竞技场不回填");
-        let k = recs[2].opp_archetype.as_ref().expect("已有字段");
-        assert_eq!(k.id, "keep-me", "已有字段不改写");
-        assert_eq!(k.backfilled, None);
-        assert!(recs[3].opp_archetype.is_none(), "证据不足不写");
+        assert_eq!(a.backfilled, Some(true), "离线判出的标「回填」");
+        assert_eq!(id(1), Some("arena-left-alone"), "竞技场原样不动");
+        assert_eq!(id(2), Some("hunter-face"), "旧标签按现行口径改写");
+        assert_eq!(
+            recs[2].opp_archetype.as_ref().and_then(|a| a.confidence),
+            None
+        );
+        assert_eq!(id(3), None);
+        assert_eq!(id(4), None, "判不出：改记未识别");
+        assert_eq!(id(5), None, "狂野：改记未识别");
         let after: Vec<Value> = recs.iter().map(without_archetype).collect();
         assert_eq!(after, before, "其它字段一个都不动（含笔记、出牌）");
     };
     check(&store);
-
-    // 3. 已经落盘：重开读回同样的状态
     drop(store);
     let mut store = MatchStore::open(&file, opts());
     check(&store);
 
-    // 4. 重跑：没有可补的，不写盘
+    // 重跑：没有改动，不写盘
     let bytes = std::fs::read(&file).expect("读快照");
     let again = store
-        .backfill_opp_archetypes(|r| backfill_opp_archetype(&db, r), usize::MAX)
+        .rejudge_opp_archetypes(rejudge(&db), false)
         .expect("重跑");
-    assert_eq!(again, 0);
+    assert_eq!(again.changed, 0);
     assert_eq!(
         std::fs::read(&file).expect("读快照"),
         bytes,
@@ -225,7 +238,25 @@ fn old_matches_json_reads_and_backfills_only_missing() {
 }
 
 #[test]
-fn interrupted_backfill_can_be_rerun() {
+fn dry_run_only_counts() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let file = dir.path().join("matches.json");
+    write_old_snapshot(&file, &[old_rec(1, "GT_RANKED", "HUNTER", &["A", "B"])]);
+    let mut store = MatchStore::open(&file, opts());
+    let bytes = std::fs::read(&file).expect("读快照");
+    let rev = store.revision;
+    let db = db();
+    let counts = store
+        .rejudge_opp_archetypes(rejudge(&db), true)
+        .expect("试算");
+    assert_eq!(counts.changed, 1);
+    assert!(store.records()[0].opp_archetype.is_none());
+    assert_eq!(store.revision, rev);
+    assert_eq!(std::fs::read(&file).expect("读快照"), bytes);
+}
+
+#[test]
+fn interrupted_rejudge_leaves_no_partial_state_and_can_be_rerun() {
     let dir = tempfile::tempdir().expect("临时目录");
     let file = dir.path().join("matches.json");
     write_old_snapshot(
@@ -237,92 +268,114 @@ fn interrupted_backfill_can_be_rerun() {
         ],
     );
     let db = db();
-
-    // ① 在判定途中崩溃（panic）：内存里补了一半，但还没落盘——磁盘仍是旧快照
     {
         let mut store = MatchStore::open(&file, opts());
         let mut calls = 0usize;
         let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            store.backfill_opp_archetypes(
+            store.rejudge_opp_archetypes(
                 |r| {
                     calls += 1;
                     assert!(calls < 3, "模拟：判到第 3 条时进程崩溃");
-                    backfill_opp_archetype(&db, r)
+                    rejudge_opp_archetype(&db, r)
                 },
-                usize::MAX,
+                false,
             )
         }));
         assert!(crashed.is_err(), "用例前提：中途崩了");
     }
-    let store = MatchStore::open(&file, opts());
+    let mut store = MatchStore::open(&file, opts());
     assert!(
         store.records().iter().all(|r| r.opp_archetype.is_none()),
         "崩溃前没落盘：没有半截状态"
     );
-    drop(store);
-
-    // ② 分批：第一批只补 1 条就「退出」
-    {
-        let mut store = MatchStore::open(&file, opts());
-        let n = store
-            .backfill_opp_archetypes(|r| backfill_opp_archetype(&db, r), 1)
-            .expect("第一批");
-        assert_eq!(n, 1);
-    }
-    let mut store = MatchStore::open(&file, opts());
-    let first = store.records()[0]
-        .opp_archetype
-        .clone()
-        .expect("第一批已落盘");
-    assert!(store.records()[1].opp_archetype.is_none());
-
-    // ③ 重跑：只处理还缺的，已补的那条不再进判定、也不被改写
-    let mut seen_ts: Vec<i64> = Vec::new();
-    let n = store
-        .backfill_opp_archetypes(
-            |r| {
-                seen_ts.push(r.ts);
-                backfill_opp_archetype(&db, r)
-            },
-            usize::MAX,
-        )
+    let counts = store
+        .rejudge_opp_archetypes(rejudge(&db), false)
         .expect("重跑");
-    assert_eq!(n, 2);
-    assert_eq!(seen_ts, vec![2, 3], "已补的第 1 条不再判定");
+    assert_eq!(counts.changed, 3);
     drop(store);
     let store = MatchStore::open(&file, opts());
-    let recs = store.records();
+    let ids: Vec<Option<&str>> = store
+        .records()
+        .iter()
+        .map(|r| r.opp_archetype.as_ref().map(|a| a.id.as_str()))
+        .collect();
     assert_eq!(
-        recs[0].opp_archetype.as_ref(),
-        Some(&first),
-        "已补的不被改写"
+        ids,
+        vec![Some("hunter-face"), Some("hunter-face"), Some("mage-x")]
     );
-    assert_eq!(
-        recs[1].opp_archetype.as_ref().map(|a| a.id.as_str()),
-        Some("hunter-face")
-    );
-    assert_eq!(
-        recs[2].opp_archetype.as_ref().map(|a| a.id.as_str()),
-        Some("mage-x")
-    );
-    assert!(recs.iter().all(|r| r
-        .opp_archetype
-        .as_ref()
-        .is_some_and(|a| a.backfilled == Some(true))));
 }
 
+/// 归档平时只追加；重判是一次性迁移，整份重写：只改字段有变化的行，坏行原样保留，索引作废重建。
 #[test]
-fn backfill_with_zero_budget_is_a_no_op() {
+fn rejudge_rewrites_archived_records_too() {
     let dir = tempfile::tempdir().expect("临时目录");
     let file = dir.path().join("matches.json");
-    write_old_snapshot(&file, &[old_rec(1, "GT_RANKED", "HUNTER", &["A", "B"])]);
+    let archive = match_archive_path(&file);
+    let to_rec = |v: Value| sanitize_match_record(&v).expect("合法记录");
+    let mut old_label = old_rec(1, "GT_RANKED", "HUNTER", &["A"]);
+    old_label["oppArchetype"] = json!({ "id": "hunter-face", "confidence": 0.4 });
+    append_match_archive(
+        &archive,
+        &[
+            to_rec(old_label),
+            to_rec(old_rec(2, "GT_RANKED", "HUNTER", &["A", "B", "C"])),
+            to_rec(old_rec(3, "GT_ARENA", "HUNTER", &["A", "B", "C"])),
+        ],
+    )
+    .expect("写归档");
+    let mut raw = std::fs::read(&archive).expect("读归档");
+    raw.extend_from_slice(b"\n{not json");
+    std::fs::write(&archive, &raw).expect("加一行坏行");
+    let untouched_arena = raw.split(|b| *b == b'\n').nth(2).expect("第 3 行").to_vec();
+    write_old_snapshot(&file, &[old_rec(10, "GT_RANKED", "MAGE", &["M1", "M2"])]);
+
     let mut store = MatchStore::open(&file, opts());
+    let _ = store.archive_index();
     let db = db();
-    let n = store
-        .backfill_opp_archetypes(|r| backfill_opp_archetype(&db, r), 0)
-        .expect("0 条预算");
-    assert_eq!(n, 0);
-    assert!(store.records()[0].opp_archetype.is_none());
+    let counts = store
+        .rejudge_opp_archetypes(rejudge(&db), false)
+        .expect("重判");
+    assert_eq!(
+        counts,
+        ArchetypeRejudge {
+            judged: 3,
+            changed: 3,
+            unidentified: 1
+        }
+    );
+    let archived = read_match_archive(&archive);
+    let ids: Vec<Option<&str>> = archived
+        .iter()
+        .map(|r| r.opp_archetype.as_ref().map(|a| a.id.as_str()))
+        .collect();
+    assert_eq!(ids, vec![None, Some("hunter-face"), None]);
+    let after = std::fs::read(&archive).expect("读归档");
+    let lines: Vec<&[u8]> = after.split(|b| *b == b'\n').collect();
+    assert_eq!(
+        lines.len(),
+        raw.split(|b| *b == b'\n').count(),
+        "行数不变（空行也留着）"
+    );
+    assert_eq!(lines[2], untouched_arena.as_slice(), "没变的行逐字节保留");
+    assert_eq!(
+        lines.last().copied(),
+        Some(&b"{not json"[..]),
+        "坏行原样保留"
+    );
+    assert_eq!(
+        store.records()[0]
+            .opp_archetype
+            .as_ref()
+            .map(|a| a.id.as_str()),
+        Some("mage-x")
+    );
+    let label = |id: &str| db.label_of(id, "zh");
+    let m = store.archetype_matrix(None, true, &label);
+    assert_eq!(
+        (m.total, m.identified),
+        (3, 2),
+        "含归档：读到的是重判后的结果"
+    );
 }
 
 /// 冷启动重放同一局（这次没判出原型）不得冲掉已有 / 回填的原型。
@@ -369,14 +422,16 @@ fn matrix_respects_scope_filter_and_eligibility() {
     let c = old_rec(3, "GT_RANKED", "MAGE", &["X"]);
     let mut arena = old_rec(4, "GT_ARENA", "HUNTER", &["A", "B"]);
     arena["oppArchetype"] = json!({ "id": "hunter-face" });
-    for r in [&a, &b, &c, &arena] {
+    let mut wild = old_rec(5, "GT_RANKED", "HUNTER", &["A", "B"]);
+    wild["formatType"] = json!("FT_WILD");
+    for r in [&a, &b, &c, &arena, &wild] {
         store.append(r).expect("写入");
     }
     let db = db();
     let label = |id: &str| db.label_of(id, "zh");
     let m = store.archetype_matrix(None, false, &label);
     assert_eq!(m.scope, "active");
-    assert_eq!(m.total, 3, "竞技场不进矩阵");
+    assert_eq!(m.total, 3, "竞技场、狂野不进矩阵");
     assert_eq!(m.identified, 2);
     assert_eq!(m.backfilled, 1);
     assert_eq!(m.decks.len(), 1, "同一卡组码合成一列");

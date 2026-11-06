@@ -74,8 +74,8 @@ use serde_json::{json, Value};
 use super::archive::{
     append_match_archive, archive_index_from_iter, archive_size, match_archive_index_path,
     match_archive_path, match_archive_pre_clear_path, match_pending_pre_clear_path,
-    read_match_archive_line_at, read_match_archive_lines_map, read_match_archive_lines_upto,
-    ArchiveAppend, ArchiveLine, MatchArchiveIndex,
+    parse_match_archive_line, read_match_archive_line_at, read_match_archive_lines_map,
+    read_match_archive_lines_upto, ArchiveAppend, ArchiveLine, MatchArchiveIndex,
 };
 use super::filter::{matches_filter, MatchFilter};
 use super::record::{
@@ -256,6 +256,17 @@ pub struct MatchStoreOptions {
     /// 卡组码 → 牌表指纹。缺省 [`NoDeckFingerprint`]（按码原文聚合）；生产注入
     /// [`super::CoreDeckFingerprint`]（`hm-app` 的 `Stores::open`，CR-24）。
     pub fingerprint: Option<Arc<dyn DeckFingerprint>>,
+}
+
+/// [`MatchStore::rejudge_opp_archetypes`] 的计数（活动集 + 归档）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ArchetypeRejudge {
+    /// 进了判定的局数（天梯 / 休闲 / 好友）。
+    pub judged: usize,
+    /// 对手原型字段有变化的局数。
+    pub changed: usize,
+    /// 原来有原型、重判后改为未识别的局数。
+    pub unidentified: usize,
 }
 
 /// [`MatchStore::clear_all_with`] 的选项。
@@ -2822,50 +2833,93 @@ impl MatchStore {
         Ok(filled)
     }
 
-    /// 历史战绩离线回填对手原型（WP-4A / F1-03）。
+    /// 按现行口径重判全部战绩的对手原型（活动集 + 归档）；`dry_run` 只计数、不改。
     ///
-    /// - **只补缺**：已有 `oppArchetype` 的记录不动；`classify` 只给出新字段，其它字段一概不改；
-    /// - 只动活动集（归档是只追加文件，不改写；归档时带着的原型照旧在）；
-    /// - 改完在内存里**一次性**压缩落盘（原子写快照）：中途退出时磁盘仍是旧快照，没有半截状态，
-    ///   下次再跑一遍即可——已补的因为「只补缺」不会被重复处理；
-    /// - `max_fill` 限制本轮最多补几条（测试用它模拟「补到一半中断」）。
+    /// - `rejudge` 返回 `None` 的记录原样不动，返回 `Some(新字段)` 的整字段替换，其它字段一概不改；
+    /// - 归档平时只追加、不改写；这里是一次性迁移，整份原子重写：只重写字段有变化的行，坏行和没变的行
+    ///   逐字节保留；之后作废归档缓存与索引；
+    /// - 先写归档、再原子压缩快照。中途失败或退出时重跑一遍即可：同一份原型库，判定结果不变。
     ///
-    /// 快照没能完整读入（`snapshot_load_failed`）时直接返回 0：不在残缺的内存上落盘。
+    /// 快照没能完整读入（`snapshot_load_failed`）时返回空计数：不在残缺的内存上落盘。
     ///
     /// # Errors
-    /// 清空还原未完成（拒写）或压缩落盘失败。
-    pub fn backfill_opp_archetypes(
+    /// 清空还原未完成（拒写）、读归档失败或落盘失败。
+    pub fn rejudge_opp_archetypes(
         &mut self,
-        mut classify: impl FnMut(&MatchRecord) -> Option<MatchOppArchetype>,
-        max_fill: usize,
-    ) -> Result<usize, MatchStoreError> {
-        if self.snapshot_load_failed || max_fill == 0 {
-            return Ok(0);
+        mut rejudge: impl FnMut(&MatchRecord) -> Option<Option<MatchOppArchetype>>,
+        dry_run: bool,
+    ) -> Result<ArchetypeRejudge, MatchStoreError> {
+        if self.snapshot_load_failed {
+            return Ok(ArchetypeRejudge::default());
         }
-        self.ensure_writable()?;
+        if !dry_run {
+            self.ensure_writable()?;
+        }
+        let mut counts = ArchetypeRejudge::default();
+        let mut apply = |rec: &mut MatchRecord, counts: &mut ArchetypeRejudge| -> bool {
+            let Some(next) = rejudge(rec) else {
+                return false;
+            };
+            counts.judged += 1;
+            if rec.opp_archetype == next {
+                return false;
+            }
+            counts.changed += 1;
+            if rec.opp_archetype.is_some() && next.is_none() {
+                counts.unidentified += 1;
+            }
+            rec.opp_archetype = next;
+            true
+        };
+        let archive = match crate::fs::read_bytes_with_retry(&self.archive_file) {
+            Ok(bytes) => bytes,
+            Err(e) if crate::fs::is_not_found_error(&e) => Vec::new(),
+            Err(e) => return Err(FsError::io("read", &self.archive_file, e).into()),
+        };
+        let mut archive_changed = false;
+        let mut lines: Vec<Vec<u8>> = Vec::new();
+        for raw in archive.split(|b| *b == b'\n') {
+            let mut line = raw.to_vec();
+            if let Some(mut rec) = parse_match_archive_line(raw) {
+                if apply(&mut rec, &mut counts) {
+                    line = serde_json::to_vec(&rec).map_err(FsError::json)?;
+                    archive_changed = true;
+                }
+            }
+            lines.push(line);
+        }
+        let mut records = self.records.clone();
         let mut changed_keys = Vec::new();
-        let mut filled = 0usize;
-        for rec in &mut self.records {
-            if filled >= max_fill {
-                break;
-            }
-            if rec.opp_archetype.is_some() {
-                continue;
-            }
-            if let Some(hit) = classify(&*rec) {
+        for rec in &mut records {
+            if apply(rec, &mut counts) {
                 changed_keys.push(match_record_key(rec));
-                rec.opp_archetype = Some(hit);
-                filled += 1;
             }
         }
-        if filled == 0 {
-            return Ok(0);
+        if dry_run || counts.changed == 0 {
+            return Ok(counts);
         }
-        // 对手原型不进身份载荷：键不变
+        if archive_changed {
+            write_file_atomic(
+                &self.archive_file,
+                &lines.join(&b'\n'),
+                AtomicWriteOptions::durable(),
+            )?;
+            self.archive_cache = None;
+            self.archive_index_cache = None;
+            // 索引残留会在下次 archive_index() 时重建
+            let _ = fs::remove_file(match_archive_index_path(&self.archive_file));
+        }
+        if !changed_keys.is_empty() {
+            let prev = std::mem::replace(&mut self.records, records);
+            if let Err(e) = self.compact() {
+                self.records = prev;
+                return Err(e);
+            }
+        }
+        // 对手原型不进身份载荷：键不变。归档行的改动没有活动集键可报，只能整体重置
         self.sync_active_keys(KeyEdit::Unchanged);
-        self.bump_revision(Some(changed_keys));
-        self.compact()?;
-        Ok(filled)
+        self.bump_revision((!archive_changed).then_some(changed_keys));
+        Ok(counts)
     }
 
     /// 「对手原型 × 我的卡组」对阵矩阵（WP-4A / PR-02）：范围与筛选同 [`MatchStore::summary`]，
@@ -2883,8 +2937,10 @@ impl MatchStore {
             .into_iter()
             .filter(|s| {
                 let r = self.slot_record(*s);
-                hm_core::game_type::is_archetype_eligible(r.game_type.as_deref())
-                    && matches_filter(r, filter, tz)
+                hm_core::game_type::archetype_names_apply(
+                    r.game_type.as_deref(),
+                    r.format_type.as_deref(),
+                ) && matches_filter(r, filter, tz)
             })
             .collect();
         // 卡组键先算好（指纹记忆化要可变借用 self，分桶阶段只读借用）

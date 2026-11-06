@@ -493,11 +493,14 @@ fn active_key_memo_follows_every_write_site_without_rebuild() {
         .patch_missing_sidecar(&key, Some(7200.0), None)
         .expect("侧车"));
     assert_memo_matches_recompute(&store, "补侧车分数");
-    let filled = store
-        .backfill_opp_archetypes(|r| r.opp_archetype.is_none().then(archetype), 3)
-        .expect("回填");
-    assert_eq!(filled, 3);
-    assert_memo_matches_recompute(&store, "回填原型");
+    let rejudged = store
+        .rejudge_opp_archetypes(
+            |r| r.opp_archetype.is_none().then(|| Some(archetype())),
+            false,
+        )
+        .expect("重判");
+    assert!(rejudged.changed > 0);
+    assert_memo_matches_recompute(&store, "重判原型");
 
     // 读路径照常与旧算法一致
     assert_eq!(
@@ -573,8 +576,11 @@ fn active_key_memo_equals_full_recompute_under_random_operations() {
             }
             7 => {
                 store
-                    .backfill_opp_archetypes(|r| r.opp_archetype.is_none().then(archetype), 2)
-                    .expect("回填");
+                    .rejudge_opp_archetypes(
+                        |r| r.opp_archetype.is_none().then(|| Some(archetype())),
+                        false,
+                    )
+                    .expect("重判");
             }
             _ => {
                 let key = match_record_key(&store.records[pick]);

@@ -1,4 +1,4 @@
-//! WP-4A（F1-03 / F1-09，PR-01 / 02 / 05）：原型库装配、历史战绩回填、本机历史索引、
+//! WP-4A（F1-03 / F1-09，PR-01 / 02 / 05）：原型库装配、旧战绩重判、本机历史索引、
 //! 对阵矩阵与应用内刷新。
 //!
 //! 是 `stores` 的子模块（直接用 [`Stores`] 的私有字段与锁）。锁序照 `stores.rs` 模块头，
@@ -6,7 +6,7 @@
 //!
 //! | 操作 | 取锁顺序 |
 //! | --- | --- |
-//! | 回填 | `archetypes` 读锁里克隆一份原型表（放锁）→ `matches`（逐条判定 + 一次压缩落盘） |
+//! | 重判 | `archetypes` 读锁里克隆一份原型表（放锁）→ MatchService 事务内：试算 → 备份包 → 改写归档与快照 |
 //! | 历史索引 | MatchService 发布快照 → `archetypes` 写锁按单调修订号换上共享历史表 |
 //! | 对阵矩阵 | 发布快照修订号 → `memo` 查（放锁）→ 未命中：`archetypes` 取名字表（放锁）→ MatchService 查询 → `memo` 存 |
 //! | 刷新草稿 | CloudService 取具体请求副本 → **锁外出网** → 读写文件都不持锁 |
@@ -35,11 +35,14 @@ use hm_data::archetypes::matrix::{ArchetypeLibraryInfo, ArchetypeMatrix};
 use hm_data::archetypes::refresh::{core_card_candidates, CoreCardCandidate};
 use hm_data::fs::{write_json_atomic, AtomicWriteOptions};
 use hm_data::matches::filter::MatchFilter;
+use hm_data::matches::ArchetypeRejudge;
 
 use super::{read_json_flagged, read_text_lossy, StorePaths, Stores};
 
 /// 刷新草稿里每个云端原型最多取几张核心卡候选（与旧 `npm run refresh-archetypes` 相同）。
 const DRAFT_CORE_LIMIT: usize = 8;
+/// 旧战绩重判的记录文件（用户目录）：有它说明已经重判过。
+const REJUDGE_MARKER_FILE: &str = "archetype-rejudge.json";
 /// 核心卡候选的最低平均每局携带份数（同上）。
 const DRAFT_CORE_MIN_PER_GAME: f64 = 0.5;
 
@@ -123,28 +126,53 @@ impl Stores {
         self.revisions.bump_archetypes_revision();
     }
 
-    /// 历史战绩离线回填对手原型（**只补缺**，见 `MatchStore::backfill_opp_archetypes`）；返回补了几条。
+    /// 旧战绩按现行口径一次性重判对手原型（活动集 + 归档，见 `MatchStore::rejudge_opp_archetypes`）。
     ///
-    /// 不在启动时自动跑：战绩里没有补丁号，旧对局拿当前原型库去判可能叫错名字。
-    /// 失败只记日志：下次再跑时从头补（已补的不会重复处理）。
-    pub fn backfill_opp_archetypes(&self) -> usize {
+    /// 跑完在用户目录写 [`REJUDGE_MARKER_FILE`]（重判局数、改为未识别的局数、备份包），有它就不再跑；
+    /// 用户从重判前的备份恢复，等于撤销重判，也不会再自动重判。失败只记日志，下次启动再试。
+    pub fn rejudge_opp_archetypes_once(&self) -> Option<ArchetypeRejudge> {
+        let marker = self.paths.user_data.join(REJUDGE_MARKER_FILE);
+        if marker.exists() {
+            return None;
+        }
         let db = ArchetypeDb::clone(&self.archetypes.read());
         if db.is_empty() {
-            return 0;
+            return None;
         }
-        let result = self.matches().backfill_archetypes(&db);
-        match result {
-            Ok(0) => 0,
-            Ok(n) => {
-                self.bump_arena_matches_revision();
-                tracing::info!("[archetypes] 历史战绩回填对手原型 {n} 条");
-                n
-            }
-            Err(e) => {
-                tracing::warn!("[archetypes] 历史战绩回填失败（下次再跑）：{e}");
-                0
-            }
+        let now = crate::logging::now_ms();
+        let iso = crate::logging::iso_ms(now);
+        let (counts, backup) =
+            match self
+                .matches()
+                .rejudge_archetypes(&db, env!("CARGO_PKG_VERSION"), &iso, now)
+            {
+                Ok(done) => done,
+                Err(e) => {
+                    tracing::warn!("[archetypes] 旧战绩重判失败（下次启动再试）：{e}");
+                    return None;
+                }
+            };
+        if counts.changed > 0 {
+            self.bump_arena_matches_revision();
         }
+        tracing::info!(
+            "[archetypes] 旧战绩按现行口径重判 {} 局：改动 {} 局，其中 {} 局改为未识别",
+            counts.judged,
+            counts.changed,
+            counts.unidentified
+        );
+        let record = serde_json::json!({
+            "at": iso,
+            "judged": counts.judged,
+            "changed": counts.changed,
+            "unidentified": counts.unidentified,
+            "backup": backup.map(|p| p.to_string_lossy().into_owned()),
+        });
+        if let Err(e) = write_json_atomic(&marker, &record, Some(2), AtomicWriteOptions::durable())
+        {
+            tracing::warn!("[archetypes] 重判记录写入失败：{e}");
+        }
+        Some(counts)
     }
 
     /// 本机历史索引（逐张推测用）过期就重建；返回是否重建了。
@@ -236,6 +264,7 @@ pub fn archetype_lang(lang: &str) -> &'static str {
 pub fn spawn_archetype_backfill(stores: Arc<Stores>) {
     tauri::async_runtime::spawn_blocking(move || {
         let _ = stores.backfill_match_classes();
+        let _ = stores.rejudge_opp_archetypes_once();
         let _ = stores.refresh_archetype_history();
     });
 }
@@ -554,25 +583,54 @@ mod tests {
     }
 
     #[test]
-    fn backfill_fills_history_and_feeds_the_index() {
+    fn rejudge_runs_once_with_a_backup_and_feeds_the_index() {
         let dir = tempfile::tempdir().expect("临时目录");
         let stores = test_stores(dir.path());
         for ts in 1..=3 {
             assert!(stores.on_match(&match_rec(ts, &DRUID_CORE), true).appended);
         }
-        // 走 on_match 落库的记录本身不带原型（结算判定在 Tracker 里）：回填补上
+        // 一局带旧标签、按现行口径判不出：重判后改记未识别
+        let mut old = match_rec(4, &["BE_017"]);
+        old["oppArchetype"] = json!({ "id": "druid-attack-2609", "confidence": 0.4 });
+        assert!(stores.on_match(&old, true).appended);
         let rev = stores.matches_revision();
-        assert_eq!(stores.backfill_opp_archetypes(), 3);
-        assert!(stores.matches_revision() > rev, "补到了要抬版本号");
+        let counts = stores.rejudge_opp_archetypes_once().expect("第一次要重判");
+        assert_eq!(
+            (counts.judged, counts.changed, counts.unidentified),
+            (4, 4, 1)
+        );
+        assert!(stores.matches_revision() > rev, "有改动要抬版本号");
         stores.with_matches(|m| {
             for r in m.records() {
-                let a = r.opp_archetype.as_ref().expect("已回填");
+                if r.ts == 4 {
+                    assert_eq!(r.opp_archetype, None, "判不出的改记未识别");
+                    continue;
+                }
+                let a = r.opp_archetype.as_ref().expect("已重判");
                 assert_eq!(a.id, DRUID_ID);
                 assert_eq!(a.backfilled, Some(true));
                 assert_eq!(a.confidence, None);
             }
         });
-        assert_eq!(stores.backfill_opp_archetypes(), 0, "只补缺：重跑无事可做");
+        let marker: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join(REJUDGE_MARKER_FILE)).expect("重判记录"),
+        )
+        .expect("JSON");
+        assert_eq!(marker["judged"], json!(4));
+        assert_eq!(marker["unidentified"], json!(1));
+        let backup = std::path::PathBuf::from(marker["backup"].as_str().expect("备份包"));
+        assert!(
+            backup.join("manifest.json").is_file(),
+            "改写前先写了标准备份包"
+        );
+        assert!(
+            backup.join("matches.json").is_file() || backup.join("matches.json.wal").is_file(),
+            "备份包带着战绩（刚落库的还在 WAL 里）"
+        );
+        assert!(
+            stores.rejudge_opp_archetypes_once().is_none(),
+            "已经重判过：不再跑"
+        );
         assert!(stores.refresh_archetype_history());
         assert!(!stores.refresh_archetype_history(), "版本号没动不重建");
         let games = stores.with_archetypes(|db| db.history_of(DRUID_ID).map(|h| h.games));
@@ -620,7 +678,7 @@ mod tests {
         let stores = test_stores(dir.path());
         assert!(stores.on_match(&match_rec(1, &DRUID_CORE), true).appended);
         assert!(stores.on_match(&match_rec(2, &["X"]), true).appended);
-        stores.backfill_opp_archetypes();
+        stores.rejudge_opp_archetypes_once();
         let zh = stores.archetype_matrix(&MatchFilter::default(), false, "zh-CN");
         assert_eq!(zh.total, 2);
         assert_eq!(zh.identified, 1);
