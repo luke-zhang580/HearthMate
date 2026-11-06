@@ -3,13 +3,13 @@
 //! beforeDev / beforeBuild 末步）。
 //!
 //! 做的事照抄 JS 版（理由全文见其头注释）：
-//! 0. 主窗 url 必须是 WASM 主窗页（[`main_window::assert_main_page`]；r15 起 TS 主窗已删）；
+//! 0. 主窗 url 必须是 WASM 主窗页（[`main_window::assert_main_page`]）；
 //! 1. 把 hm-ui 产物（`crates/hm-ui/dist`）按排除表装配到旁路目录 `dist/.tauri-next-<pid>` 的根（主窗页、悬浮层页
 //!    `overlay.html` 与两个包），两页各追加 Tauri 专属 CSP 来源并整体自检（两页的 CSP 都必须与 tauri.conf.json 的
-//!    `app.security.csp` 逐字相同）；hm-ui 源比产物新时只告警。r15 起 TS 两窗都已删除，TS 产物树
-//!    `dist/{renderer,shared}` 不再装配；
+//!    `app.security.csp` 逐字相同）；hm-ui 源比产物新时只告警。旁路目录归本进程所有：中途失败也删掉（[`NextDir`]），
+//!    别的进程的旁路目录不碰（可能正在装配）；
 //! 2. 「禁止进包」检查（IR2-H-16）后发布到 `dist/tauri`：不先删 live 目录，运行时文件先覆盖、入口 HTML 最后覆盖，
-//!    再清掉新树里没有的旧文件（r15 前装配的 `renderer/`、`shared/` 随之清掉）。
+//!    再清掉新树里没有的旧文件。
 //!
 //! 用法：`cargo xtask stage-tauri`（参数忽略，同 JS 版）。
 //! 与 JS 版的差别：失败时打印 `[xtask stage-tauri] <原因>`（JS 是未捕获异常的栈），退出码同为 1；源树里的符号链接
@@ -308,6 +308,26 @@ fn remove_file_force(file: &Path) -> crate::Result<()> {
     }
 }
 
+/// 本进程的旁路装配目录（`dist/.tauri-next-<pid>`）：drop 时删掉，经 `?` 提前返回也不留下。只删自己这一个——
+/// 并行的另一个装配进程在用它自己 pid 的目录。
+struct NextDir(PathBuf);
+
+impl NextDir {
+    /// 清掉同名残留（同一 pid 的旧进程留下的）后新建。
+    fn create(path: PathBuf) -> crate::Result<Self> {
+        let dir = NextDir(path);
+        remove_dir_force(&dir.0)?;
+        fs::create_dir_all(&dir.0)?;
+        Ok(dir)
+    }
+}
+
+impl Drop for NextDir {
+    fn drop(&mut self) {
+        remove_dir_force(&self.0).ok();
+    }
+}
+
 /// 把已完整自检的旁路树发布到 live stage：不先删 live 目录（开发版 WebView 正从这里取资源），运行时代码先覆盖、
 /// 入口 HTML 最后覆盖，最后才清理新树里不存在的旧文件（空目录留着，同 JS 版）。
 fn publish_stage(next_root: &Path, stage_root: &Path) -> crate::Result<()> {
@@ -393,21 +413,6 @@ fn stage_hm_ui(
         .map(|f| rel_native(dist_dir, f))
         .collect();
     let plan = main_window::hm_ui_stage_plan(&rels);
-    // r15 删掉的 TS 树目录不许借 hm-ui 产物回到 frontendDist（dist/tauri/renderer 不再出现）
-    let ts_tree = util::js_re(r"^(renderer|shared)(/|$)");
-    let clash: Vec<&str> = plan
-        .keep
-        .iter()
-        .filter(|rel| ts_tree.is_match(rel))
-        .map(String::as_str)
-        .collect();
-    if !clash.is_empty() {
-        return Err(format!(
-            "hm-ui 产物里出现了 r15 已删的 TS 树目录:\n  {}",
-            clash.join("\n  ")
-        )
-        .into());
-    }
     for rel in &plan.keep {
         let to = next_root.join(rel);
         if let Some(parent) = to.parent() {
@@ -478,25 +483,31 @@ fn stage_hm_ui_from_repo(
 }
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
-    let root = util::repo_root()?;
-    // 主窗页（tauri.conf.json 主窗 url）必须是 WASM 主窗：r15 起 TS 主窗已删，写回 renderer/index.html 直接报错
-    let conf = main_window::read_tauri_conf(&root)?;
+    let summary = stage(&util::repo_root()?)?;
+    println!("{summary}");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// 装配 `<root>/dist/tauri`，返回汇总行。
+fn stage(root: &Path) -> crate::Result<String> {
+    // 主窗页（tauri.conf.json 主窗 url）必须是 WASM 主窗
+    let conf = main_window::read_tauri_conf(root)?;
     main_window::assert_main_page(&main_window::main_window_url(&conf)?)?;
     let stage_root = normalize(&root.join(STAGE_DIR));
-    let next_root = root
+
+    // 先在旁路目录装配并完整自检；live stage 在发布前始终保持可用
+    let next_path = root
         .join("dist")
         .join(format!(".tauri-next-{}", std::process::id()));
-
-    // 先在旁路目录装配并完整自检；live stage 在发布前始终保持可用。r15 起 TS 两窗都已删除，TS 产物树不再装配
-    remove_dir_force(&next_root)?;
-    fs::create_dir_all(&next_root)?;
+    let next = NextDir::create(next_path)?;
+    let next_root = next.0.as_path();
     // hm-ui 产物（主窗页 + 悬浮层页 + 两个包）装配到根；装配后两页的 CSP 必须与宿主 CSP 逐字相同
-    let (staged, skipped) = stage_hm_ui_from_repo(&root, &conf, &next_root)?;
+    let (staged, skipped) = stage_hm_ui_from_repo(root, &conf, next_root)?;
 
     // 禁止进包（IR2-H-16）：frontendDist 整棵进安装包，测试夹具 / 测试文件 / sourcemap 混进来要在构建期红
-    let all: Vec<String> = walk(&next_root)?
+    let all: Vec<String> = walk(next_root)?
         .iter()
-        .map(|f| rel_native(&next_root, f).replace('\\', "/"))
+        .map(|f| rel_native(next_root, f).replace('\\', "/"))
         .collect();
     let forbidden = bundle_guard::forbidden_bundle_paths(&all);
     if !forbidden.is_empty() {
@@ -507,14 +518,15 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
         .into());
     }
 
-    publish_stage(&next_root, &stage_root)?;
-    remove_dir_force(&next_root)?;
+    publish_stage(next_root, &stage_root)?;
+    remove_dir_force(next_root)?;
     let files = walk(&stage_root)?.len();
     let detail = format!(
         "；主窗 WASM：hm-ui 装配 {staged} 个、排除 {skipped} 个，含悬浮层页 {OVERLAY_PAGE}"
     );
-    println!("tauri frontend staged: {STAGE_DIR} ({files} files{detail})");
-    Ok(ExitCode::SUCCESS)
+    Ok(format!(
+        "tauri frontend staged: {STAGE_DIR} ({files} files{detail})"
+    ))
 }
 
 #[cfg(test)]
@@ -788,10 +800,44 @@ mod tests {
             None
         ))
         .contains("cargo xtask build-ui"));
-        // 产物里出现 r15 已删的 TS 树目录即红（dist/tauri/renderer 不再出现）
-        put(&dist, "renderer/x.js", "");
-        assert!(err(stage_hm_ui(&dist, &tmp.0.join("next5"), None))
-            .contains("hm-ui 产物里出现了 r15 已删的 TS 树目录"));
+    }
+
+    /// 旁路目录 drop 即删；同名残留先清掉；别的进程的旁路目录不碰。
+    #[test]
+    fn next_dir_removes_only_itself() {
+        let tmp = TempDir::new("next-dir");
+        let mine = tmp.0.join("dist/.tauri-next-1");
+        let other = tmp.0.join("dist/.tauri-next-2");
+        put(&mine, "stale.js", "stale");
+        put(&other, MAIN_PAGE, "other");
+        {
+            let next = NextDir::create(mine.clone()).unwrap();
+            assert!(!next.0.join("stale.js").exists(), "同名残留没清掉");
+            put(&next.0, MAIN_PAGE, "mine");
+        }
+        assert!(!mine.exists(), "drop 后旁路目录还在");
+        assert_eq!(read(&other, MAIN_PAGE), "other");
+    }
+
+    /// 装配中途失败（这里缺 hm-ui 产物）经 `?` 返回时，本进程的旁路目录也删掉；别的进程的旁路目录不碰。
+    #[test]
+    fn failed_stage_leaves_no_next_dir() {
+        let tmp = TempDir::new("stage-leak");
+        put(
+            &tmp.0,
+            main_window::TAURI_CONF,
+            &repo_text(main_window::TAURI_CONF),
+        );
+        let other = tmp.0.join("dist/.tauri-next-0");
+        put(&other, MAIN_PAGE, "other");
+        let err = stage(&tmp.0).unwrap_err().to_string();
+        assert!(err.contains("先跑 cargo xtask build-ui"), "{err}");
+        let mine = tmp
+            .0
+            .join(format!("dist/.tauri-next-{}", std::process::id()));
+        assert!(!mine.exists(), "失败后旁路目录还在：{}", mine.display());
+        assert_eq!(read(&other, MAIN_PAGE), "other");
+        assert!(!tmp.0.join(STAGE_DIR).exists(), "失败时不该动 live stage");
     }
 
     /// A4：期望清单本身——14 个、已排序无重复，含两页与主窗运行期必需文件（`HM_UI_REQUIRED`）。
