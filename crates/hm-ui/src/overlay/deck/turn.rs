@@ -24,6 +24,10 @@ use crate::ui_text;
 const TURN_BUDGET_SEC: f64 = 75.0;
 /// 预警档：最后 20 秒（TS `TURN_ROPE_WARN_SEC`）。
 const TURN_ROPE_WARN_SEC: f64 = 20.0;
+/// 读数上限：一个回合到不了 15 分钟、一局到不了 3 小时；超过说明起点来自旧帧（回放）或墙钟跳变，读数不可信，
+/// 不显示（两个都不可信时整个秒表不挂）。
+const TURN_CLOCK_CAP_SEC: f64 = 900.0;
+const MATCH_CLOCK_CAP_SEC: f64 = 10_800.0;
 
 /// 回合行左段（TS `turnLineMode` 三态）。
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -60,19 +64,26 @@ fn stamp(v: Option<i64>) -> Option<i64> {
     v.filter(|t| *t != 0)
 }
 
+/// 有起点且距 `now` 不超过 `cap_sec` 秒的起点（时钟回拨的负值照常算数，读数按 0）。
+fn fresh(now: f64, v: Option<i64>, cap_sec: f64) -> Option<i64> {
+    stamp(v).filter(|t| now - *t as f64 <= cap_sec * 1000.0)
+}
+
 /// TS `renderTurnLine` 的结构部分（`turnLineMode` + 结果色档 + 秒表有无）。回合档读宿主 `DeckPanelVM.turnNo`
 /// （`turn_no`：宿主只在没有结算结果、对局中且 TURN > 0 时给，「回合 N」的 N 已按游戏回合折算），「我方 / 对方回合」
-/// 与 `mine` 仍读 `game.myTurn`。
+/// 与 `mine` 仍读 `game.myTurn`。秒表要有一个距 `now` 未超读数上限的起点。
 fn turn_model(
     tr: Tr,
     lang: &str,
     g: &GameVM,
     turn_no: Option<&UiText>,
     show_timer: bool,
+    now: f64,
 ) -> TurnModel {
     let clock = show_timer
         && g.in_game
-        && (stamp(g.turn_started_at).is_some() || stamp(g.match_started_at).is_some());
+        && (fresh(now, g.turn_started_at, TURN_CLOCK_CAP_SEC).is_some()
+            || fresh(now, g.match_started_at, MATCH_CLOCK_CAP_SEC).is_some());
     if let Some(result) = g.result.as_deref().filter(|r| !r.is_empty()) {
         let tone = match result {
             "WON" => "win",
@@ -183,9 +194,9 @@ pub(super) fn t_label(raw: &str, ph: &str) -> String {
 /// 秒表一跳的读数（TS `updateTurnElapsed` 局内分支）。
 #[derive(Clone, Debug, PartialEq, Default)]
 struct ClockModel {
-    /// 对局总时长（有对局起点才有）
+    /// 对局总时长（有未超上限的对局起点才有）
     match_text: Option<String>,
-    /// 本回合（有回合起点才有）
+    /// 本回合（有未超上限的回合起点才有）
     turn_text: Option<String>,
     tone: TimerTone,
     /// 进度条 `--p`（0–1）
@@ -194,8 +205,8 @@ struct ClockModel {
 
 fn clock_model(now: f64, turn_at: Option<i64>, match_at: Option<i64>) -> ClockModel {
     let since = |t: i64| (now - t as f64) / 1000.0;
-    let match_text = match_at.map(|t| format_mm_ss(since(t)));
-    let Some(t) = turn_at else {
+    let match_text = fresh(now, match_at, MATCH_CLOCK_CAP_SEC).map(|t| format_mm_ss(since(t)));
+    let Some(t) = fresh(now, turn_at, TURN_CLOCK_CAP_SEC) else {
         return ClockModel {
             match_text,
             ..ClockModel::default()
@@ -243,7 +254,7 @@ pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
                 let turn_no = p.as_ref().and_then(|p| p.turn_no.as_ref());
                 ctx.frame.game.with(|g| {
                     g.as_ref()
-                        .map(|g| turn_model(tr, lang, g, turn_no, show_timer))
+                        .map(|g| turn_model(tr, lang, g, turn_no, show_timer, js_sys::Date::now()))
                         .unwrap_or_default()
                 })
             })
@@ -497,6 +508,7 @@ mod tests {
             ("result.WON", "胜利"),
             ("result.LOST", "失败"),
         ]);
+        let now = 1_758_600_060_000.0;
         // `game.turn` 不在悬浮层投影里（回合数只读宿主 `turnNo`，前端结构上无从补算）
         let turn = GameVM {
             in_game: true,
@@ -504,7 +516,7 @@ mod tests {
             ..GameVM::default()
         };
         let no = turn_no("3");
-        let m = turn_model(tr, "zh-CN", &turn, Some(&no), false);
+        let m = turn_model(tr, "zh-CN", &turn, Some(&no), false, now);
         assert_eq!(
             m.head,
             TurnHead::Turn {
@@ -519,7 +531,7 @@ mod tests {
             result: Some("WON".to_owned()),
             ..GameVM::default()
         };
-        let m = turn_model(tr, "zh-CN", &won, None, true);
+        let m = turn_model(tr, "zh-CN", &won, None, true, now);
         assert_eq!(
             m.head,
             TurnHead::Result {
@@ -534,7 +546,7 @@ mod tests {
             ..GameVM::default()
         };
         assert!(matches!(
-            turn_model(tr, "zh-CN", &lost, None, false).head,
+            turn_model(tr, "zh-CN", &lost, None, false, now).head,
             TurnHead::Result { tone: "loss", .. }
         ));
         let tied = GameVM {
@@ -542,7 +554,7 @@ mod tests {
             ..GameVM::default()
         };
         assert!(matches!(
-            turn_model(tr, "zh-CN", &tied, None, false).head,
+            turn_model(tr, "zh-CN", &tied, None, false, now).head,
             TurnHead::Result { tone: "draw", .. }
         ));
 
@@ -552,7 +564,7 @@ mod tests {
             match_started_at: Some(1_758_600_000_000),
             ..GameVM::default()
         };
-        let m = turn_model(tr, "zh-CN", &mull, None, true);
+        let m = turn_model(tr, "zh-CN", &mull, None, true, now);
         assert_eq!(m.head, TurnHead::Idle);
         assert!(m.clock);
         // 起点为 0 按没有算（JS 真值）
@@ -561,10 +573,10 @@ mod tests {
             turn_started_at: Some(0),
             ..GameVM::default()
         };
-        assert!(!turn_model(tr, "zh-CN", &zero, None, true).clock);
+        assert!(!turn_model(tr, "zh-CN", &zero, None, true, now).clock);
         // 局内但宿主没给 turnNo（旧宿主 / 结算前一帧）：不出回合字，不在前端补算
         assert_eq!(
-            turn_model(tr, "zh-CN", &turn, None, false).head,
+            turn_model(tr, "zh-CN", &turn, None, false, now).head,
             TurnHead::Idle
         );
     }
@@ -580,6 +592,39 @@ mod tests {
         assert_eq!(only_match.turn_text, None);
         assert_eq!(only_match.tone, TimerTone::Ok);
         assert!((only_match.bar).abs() < 1e-9);
+    }
+
+    /// 回放旧帧（起点在几十天前）不出现「1053:59:23」：超上限的读数不显示，两个都超时整个秒表不挂；上限两侧各取
+    /// 一点，真实长局照常走到小时。
+    #[test]
+    fn stale_stamps_hide_readings() {
+        let s = 1_000_000_000_i64;
+        let at = |sec: i64| (s + sec * 1000) as f64;
+        let edge = clock_model(at(900), Some(s), Some(s));
+        assert_eq!(edge.turn_text.as_deref(), Some("15:00"));
+        assert_eq!(edge.tone, TimerTone::Rope);
+        let stale = clock_model(at(901), Some(s), Some(s));
+        assert_eq!(stale.turn_text, None);
+        assert_eq!(stale.match_text.as_deref(), Some("15:01"));
+        assert_eq!(stale.tone, TimerTone::Ok, "旧帧不报超时");
+        assert!(stale.bar.abs() < 1e-9);
+        let long = clock_model(at(10_800), None, Some(s));
+        assert_eq!(long.match_text.as_deref(), Some("3:00:00"));
+        let replay = clock_model(at(3_794_363), Some(s), Some(s));
+        assert_eq!((replay.match_text, replay.turn_text), (None, None));
+
+        let tr = Tr::default();
+        let game = GameVM {
+            in_game: true,
+            turn_started_at: Some(s),
+            match_started_at: Some(s),
+            ..GameVM::default()
+        };
+        let clock = |now: f64| turn_model(tr, "zh-CN", &game, None, true, now).clock;
+        assert!(clock(at(901)), "对局钟还在上限内");
+        assert!(clock(at(10_800)));
+        assert!(!clock(at(10_801)), "两个读数都超上限：不挂秒表");
+        assert!(clock(at(-30)), "时钟回拨照常挂");
     }
 
     #[test]
@@ -694,8 +739,9 @@ mod tests {
             match_started_at: match_at,
             ..GameVM::default()
         };
-        let clock =
-            |g: &GameVM, show_timer: bool| turn_model(tr, "zh-CN", g, None, show_timer).clock;
+        let clock = |g: &GameVM, show_timer: bool| {
+            turn_model(tr, "zh-CN", g, None, show_timer, 6_000.0).clock
+        };
         assert!(clock(&game(true, Some(5), None), true));
         assert!(clock(&game(true, None, Some(5)), true));
         assert!(!clock(&game(false, Some(5), None), true), "局外");
