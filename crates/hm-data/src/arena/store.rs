@@ -743,8 +743,13 @@ impl ArenaStore {
     /// 把一帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表（WP-4D，F1-06 c）。
     ///
     /// 返回表是否有变化；落盘跟随本存储的防抖（防抖 0 即写，否则等 [`ArenaStore::flush`]）。
-    pub fn learn_packages(&mut self, choices: &[String], packages: &[Vec<String>]) -> bool {
-        self.packages.learn(choices, packages)
+    pub fn learn_packages(
+        &mut self,
+        choices: &[String],
+        packages: &[Vec<String>],
+        season_start: i64,
+    ) -> bool {
+        self.packages.learn(choices, packages, season_start)
     }
 
     /// 「传说 → 组卡」表的查表索引（状态帧每拍取一次，`Arc` 克隆）。
@@ -2072,7 +2077,8 @@ mod tests {
         // ② 换轮：上一轮记下的候选不串用（本机表里没有 LEG_B 的组 → 只记面卡）
         assert!(store.learn_packages(
             &choices,
-            &[vec!["A_1".into(), "A_2".into()], vec![], vec![]]
+            &[vec!["A_1".into(), "A_2".into()], vec![], vec![]],
+            0
         ));
         store.begin_run(Some("draft:2"), Some(10_000), false);
         store.add_pick("LEG_B", "", Some(11_000));
@@ -2810,13 +2816,13 @@ mod tests {
         assert!(!store.is_dirty());
         let choices: Vec<String> = vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()];
         let packages = vec![vec!["A_1".to_string(), "A_2".to_string()], vec![], vec![]];
-        assert!(store.learn_packages(&choices, &packages));
+        assert!(store.learn_packages(&choices, &packages, 0));
         assert!(
             store.is_dirty(),
             "表的改动计入 is_dirty，写盘循环才会冲刷它"
         );
         assert!(
-            !store.learn_packages(&choices, &packages),
+            !store.learn_packages(&choices, &packages, 0),
             "同一帧重读不算变化"
         );
         assert!(store.flush());

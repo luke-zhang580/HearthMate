@@ -401,7 +401,8 @@ impl ArenaService {
     pub fn set_package_members(&self, lookup: Option<Arc<dyn PackageMembers>>) {
         lock(&self.state).store.set_package_members_of(lookup);
     }
-    pub fn learn_packages(&self, mem: &hm_core::types::MemReaderVM) -> bool {
+    /// `season_start`：本赛季起点（`super::season::arena_season_start_ts`），早于它见到的组整组换新。
+    pub fn learn_packages(&self, mem: &hm_core::types::MemReaderVM, season_start: i64) -> bool {
         if mem.offsets_suspect == Some(true) {
             return false;
         }
@@ -415,7 +416,7 @@ impl ArenaService {
         }
         let mut state = lock(&self.state);
         state.store.note_recent_packages(choices, packages);
-        state.store.learn_packages(choices, packages)
+        state.store.learn_packages(choices, packages, season_start)
     }
 
     pub fn tally_snapshot(&self) -> ArenaTallySnapshot {

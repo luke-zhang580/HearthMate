@@ -2138,13 +2138,28 @@ impl Stores {
     /// 同时记为本轮最近一次见到的传说组候选（[`hm_data::arena::store::ArenaStore::note_recent_packages`]）。
     /// 返回表是否有变化；表只在对局里给对手提示用，调用方**不必**为它广播。
     pub fn learn_arena_packages(&self, mem: &hm_core::types::MemReaderVM) -> bool {
-        self.arena.learn_packages(mem)
+        self.arena.learn_packages(mem, self.arena_season_start())
     }
 
-    /// 本机「传说 → 组卡」表的查表索引（WP-4D；每帧一次，`Arc` 克隆）。
+    /// 本机「传说 → 组卡」表的查表索引（WP-4D；每帧一次，`Arc` 克隆）。只含本赛季见到的组。
     #[must_use]
     pub fn arena_package_index(&self) -> Arc<hm_data::arena::packages::ArenaPackageIndex> {
-        self.arena.package_index()
+        let index = self.arena.package_index();
+        let season_start = self.arena_season_start();
+        if index.all_seen_since(season_start) {
+            index
+        } else {
+            Arc::new(index.since(season_start))
+        }
+    }
+
+    /// 竞技场本赛季起点：云端补丁日，拿不到时回退 30 天（与竞技场页同口径）。
+    fn arena_season_start(&self) -> i64 {
+        use hm_data::arena::season::{arena_season_clock, arena_season_start_ts};
+        arena_season_start_ts(
+            arena_season_clock(hm_data::clock::system_now_ms()),
+            self.cloud_snapshot().state.arena_patch_start_ms,
+        )
     }
 
     fn arena_cloud_token(cloud: &CloudSnapshot, enabled: bool) -> (String, Option<i64>) {

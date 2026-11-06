@@ -9,7 +9,7 @@
 //! # 文件格式（`<userData>/arena-packages.json`，新文件）
 //!
 //! ```text
-//! {"version":1,"groups":{"<面卡 cardId>":{"members":["<组卡>",…],"firstTs":…,"updatedTs":…}}}
+//! {"version":1,"groups":{"<面卡 cardId>":{"members":["<组卡>",…],"firstTs":…,"updatedTs":…,"seenTs":…}}}
 //! ```
 //!
 //! - 缺文件 = 空表（老用户升级零迁移；`arena.json` 的格式不动，R2）；
@@ -20,17 +20,17 @@
 //!
 //! # 累积与去重
 //!
-//! 同一组每帧都会读到，[`learn_arena_package_groups`] 只在「新面卡 / 新组员」时算变化：
-//! 组员按首次见到的顺序并集保存、去重，面卡自己不算组员；超过 [`ARENA_PACKAGE_MAX_MEMBERS`]
-//! 时先丢这一次没见到的旧组员（补丁换组后旧组员自然被挤掉）。组数超过
+//! 同一组每帧都会读到，[`learn_arena_package_groups`] 只在「新面卡 / 新组员 / 本赛季第一次见到」时
+//! 算变化：同一赛季内组员按首次见到的顺序并集保存、去重，面卡自己不算组员；上次见到早于本赛季
+//! 起点（[`super::season::arena_season_start_ts`]）的组整组换成这次读到的组员。超过
+//! [`ARENA_PACKAGE_MAX_MEMBERS`] 时先丢这一次没见到的旧组员。组数超过
 //! [`ARENA_PACKAGE_MAX_GROUPS`] 时丢最久没更新的那组。
 //!
 //! # 提示判定（[`arena_package_hints`]）
 //!
-//! - 对手打出的是**面卡**：直接提示该组；
-//! - 打出的是**组员**：只有这张牌恰好只属于一组时才提示——通用卡同时出现在几组里时
-//!   猜不出对手选的是哪一组，宁可不提示；
-//! - 同组已全部打出就不再提示。卡牌 id 比较忽略 `CORE_` / `VAN_` 前缀。
+//! 选了传说就会带上整组配套卡，所以只在对手打出**面卡**时提示该组，且只用本赛季见到的组
+//! （[`ArenaPackageIndex::since`]）；打出组员不提示（同一张牌可能在别的组里，猜不出是哪一组）。
+//! 同组已全部打出就不再提示。卡牌 id 比较忽略 `CORE_` / `VAN_` 前缀。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -76,6 +76,8 @@ pub struct ArenaPackageGroup {
     pub first_ts: i64,
     /// 组员最近一次变化的时刻（epoch ms）。
     pub updated_ts: i64,
+    /// 本赛季第一次见到的时刻（epoch ms）；早于赛季起点的组不提示，下次见到时整组换新。
+    pub seen_ts: i64,
 }
 
 /// 磁盘根形状。
@@ -104,12 +106,14 @@ fn clean_members<'a>(face: &str, raw: impl Iterator<Item = &'a str>) -> Vec<Stri
 /// 把一帧三选一 + 礼包子卡记进表（纯函数）。返回表是否有变化。
 ///
 /// 只认「恰好三张候选 + 三组礼包」的帧（与侧车的礼包口径一致）；没有子卡的候选不是传说组，跳过。
-/// 已有的组按并集追加新组员，组员集合没变就不算变化（每帧重读同一组不会反复落盘）。
+/// 本赛季见过的组按并集追加新组员，组员集合没变就不算变化（每帧重读同一组不会反复落盘）；
+/// 上次见到早于 `season_start` 的组整组换成这次读到的组员。
 pub fn learn_arena_package_groups(
     groups: &mut IndexMap<String, ArenaPackageGroup>,
     choices: &[String],
     packages: &[Vec<String>],
     now: i64,
+    season_start: i64,
 ) -> bool {
     if choices.len() != 3 || packages.len() != 3 {
         return false;
@@ -125,6 +129,13 @@ pub fn learn_arena_package_groups(
             continue;
         }
         if let Some(group) = groups.get_mut(face) {
+            if group.seen_ts < season_start {
+                group.members = observed;
+                group.updated_ts = now;
+                group.seen_ts = now;
+                changed = true;
+                continue;
+            }
             let mut merged = group.members.clone();
             for id in &observed {
                 if !merged.contains(id) {
@@ -153,6 +164,7 @@ pub fn learn_arena_package_groups(
                 members: observed,
                 first_ts: now,
                 updated_ts: now,
+                seen_ts: now,
             },
         );
         changed = true;
@@ -190,8 +202,10 @@ fn card_key(id: &str) -> String {
 pub struct ArenaPackageIndex {
     /// 面卡 → 组员（与表同序）。
     groups: IndexMap<String, Vec<String>>,
-    /// 比较键 → 含这张牌的面卡（作面卡或组员；按表序、去重）。
-    owners: HashMap<String, Vec<String>>,
+    /// 面卡的比较键 → 面卡（表序里第一张）。
+    faces: HashMap<String, String>,
+    /// 面卡 → 本赛季第一次见到的时刻。
+    seen: HashMap<String, i64>,
 }
 
 impl ArenaPackageIndex {
@@ -201,12 +215,36 @@ impl ArenaPackageIndex {
         let mut index = Self::default();
         for (face, group) in groups {
             index.groups.insert(face.clone(), group.members.clone());
-            for id in std::iter::once(face).chain(group.members.iter()) {
-                let owners = index.owners.entry(card_key(id)).or_default();
-                if !owners.contains(face) {
-                    owners.push(face.clone());
-                }
+            index
+                .faces
+                .entry(card_key(face))
+                .or_insert_with(|| face.clone());
+            index.seen.insert(face.clone(), group.seen_ts);
+        }
+        index
+    }
+
+    /// 是否每一组都是 `season_start` 之后见到的。
+    #[must_use]
+    pub fn all_seen_since(&self, season_start: i64) -> bool {
+        self.seen.values().all(|ts| *ts >= season_start)
+    }
+
+    /// 只留 `season_start` 之后见到的组（本赛季的组表）。
+    #[must_use]
+    pub fn since(&self, season_start: i64) -> Self {
+        let mut index = Self::default();
+        for (face, members) in &self.groups {
+            let seen = self.seen.get(face).copied().unwrap_or(0);
+            if seen < season_start {
+                continue;
             }
+            index.groups.insert(face.clone(), members.clone());
+            index
+                .faces
+                .entry(card_key(face))
+                .or_insert_with(|| face.clone());
+            index.seen.insert(face.clone(), seen);
         }
         index
     }
@@ -247,20 +285,11 @@ pub fn arena_package_hints(
         opp_played.iter().map(|id| card_key(id)).collect();
     let mut faces: Vec<&str> = Vec::new();
     for id in opp_played {
-        let key = card_key(id);
-        let Some(owners) = index.owners.get(&key) else {
+        let Some(face) = index.faces.get(&card_key(id)).map(String::as_str) else {
             continue;
         };
-        let triggered: Vec<&str> = owners
-            .iter()
-            .map(String::as_str)
-            // 面卡：直接触发；组员：只属于一组时才触发（通用卡猜不出是哪一组）
-            .filter(|face| card_key(face) == key || owners.len() == 1)
-            .collect();
-        for face in triggered {
-            if !faces.contains(&face) {
-                faces.push(face);
-            }
+        if !faces.contains(&face) {
+            faces.push(face);
         }
     }
     let card = |id: &str| {
@@ -325,6 +354,7 @@ fn sanitize_group(face: &str, raw: &Value) -> Option<ArenaPackageGroup> {
         members,
         first_ts: ts("firstTs"),
         updated_ts: ts("updatedTs"),
+        seen_ts: ts("seenTs"),
     })
 }
 
@@ -485,6 +515,7 @@ impl ArenaPackageBook {
 
     /// 当前表（面卡 → 组）。
     #[must_use]
+    #[cfg(test)]
     pub fn groups(&self) -> &IndexMap<String, ArenaPackageGroup> {
         &self.groups
     }
@@ -496,9 +527,14 @@ impl ArenaPackageBook {
     }
 
     /// 记一帧三选一 + 礼包子卡（见 [`learn_arena_package_groups`]）。返回表是否有变化。
-    pub fn learn(&mut self, choices: &[String], packages: &[Vec<String>]) -> bool {
+    pub fn learn(
+        &mut self,
+        choices: &[String],
+        packages: &[Vec<String>],
+        season_start: i64,
+    ) -> bool {
         let now = self.clock.now_ms();
-        if !learn_arena_package_groups(&mut self.groups, choices, packages, now) {
+        if !learn_arena_package_groups(&mut self.groups, choices, packages, now, season_start) {
             return false;
         }
         self.index = Arc::new(ArenaPackageIndex::from_groups(&self.groups));
@@ -660,7 +696,8 @@ mod tests {
             &mut groups,
             &choices,
             &packages,
-            10
+            10,
+            0
         ));
         assert_eq!(groups.len(), 2, "没有子卡的候选不是传说组");
         assert_eq!(
@@ -675,7 +712,8 @@ mod tests {
             &mut groups,
             &choices,
             &packages,
-            20
+            20,
+            0
         ));
         assert_eq!(groups["LEG_A"].updated_ts, 10);
 
@@ -688,7 +726,8 @@ mod tests {
             &mut groups,
             &choices2,
             &packages2,
-            30
+            30,
+            0
         ));
         assert_eq!(members(&groups, "LEG_A"), ids(&["A_1", "A_2", "A_3"]));
         assert_eq!(groups["LEG_A"].first_ts, 10);
@@ -704,7 +743,8 @@ mod tests {
             &mut groups,
             &ids(&["LEG_A", "LEG_B"]),
             &[ids(&["A_1"]), ids(&["B_1"])],
-            1
+            1,
+            0
         ));
         let (choices, packages) = frame(
             ["LEG_A", "!!", "LEG_C"],
@@ -714,7 +754,8 @@ mod tests {
             &mut groups,
             &choices,
             &packages,
-            1
+            1,
+            0
         ));
         assert_eq!(groups.keys().collect::<Vec<_>>(), vec!["LEG_A"]);
         assert_eq!(members(&groups, "LEG_A"), ids(&["A_1"]));
@@ -733,7 +774,8 @@ mod tests {
             &mut groups,
             &choices,
             &packages,
-            1
+            1,
+            0
         ));
         let (choices, packages) = frame(
             ["LEG_A", "LEG_B", "LEG_C"],
@@ -743,7 +785,8 @@ mod tests {
             &mut groups,
             &choices,
             &packages,
-            2
+            2,
+            0
         ));
         let got = members(&groups, "LEG_A");
         assert_eq!(got.len(), ARENA_PACKAGE_MAX_MEMBERS);
@@ -762,6 +805,7 @@ mod tests {
                         members: vec!["X_1".to_string()],
                         first_ts: 100 + i as i64,
                         updated_ts: 100 + i as i64,
+                        seen_ts: 100 + i as i64,
                     },
                 )
             })
@@ -772,7 +816,8 @@ mod tests {
             &mut groups,
             &choices,
             &packages,
-            5000
+            5000,
+            0
         ));
         assert_eq!(groups.len(), ARENA_PACKAGE_MAX_GROUPS);
         assert!(groups.contains_key("NEW_A"));
@@ -808,9 +853,75 @@ mod tests {
         hint.rest.iter().map(|c| c.card_id.clone()).collect()
     }
 
-    /// 对手打出面卡：列出全部组员；打出组员：列出面卡 + 其余组员；已打出的归进 played。
+    /// 上次见到早于本赛季起点的组：这次读到时整组换新；同一赛季内再读到不算变化。
     #[test]
-    fn hints_follow_a_played_face_or_unique_member() {
+    fn learning_replaces_groups_last_seen_before_the_season() {
+        let mut groups = IndexMap::new();
+        let (choices, packages) = frame(
+            ["LEG_A", "LEG_B", "LEG_C"],
+            [&["A_1", "A_2"], &["B_1"], &[]],
+        );
+        assert!(learn_arena_package_groups(
+            &mut groups,
+            &choices,
+            &packages,
+            10,
+            0
+        ));
+        let (choices, packages) = frame(["LEG_A", "LEG_D", "LEG_E"], [&["A_3"], &["D_1"], &[]]);
+        assert!(learn_arena_package_groups(
+            &mut groups,
+            &choices,
+            &packages,
+            60,
+            50
+        ));
+        assert_eq!(
+            members(&groups, "LEG_A"),
+            ids(&["A_3"]),
+            "补丁换组：旧组员不留"
+        );
+        assert_eq!(groups["LEG_A"].seen_ts, 60);
+        assert_eq!(groups["LEG_A"].first_ts, 10);
+        assert_eq!(groups["LEG_B"].seen_ts, 10, "这一帧没见到的组不动");
+        assert!(!learn_arena_package_groups(
+            &mut groups,
+            &choices,
+            &packages,
+            70,
+            50
+        ));
+    }
+
+    /// 只用本赛季见到的组。
+    #[test]
+    fn index_since_keeps_only_this_seasons_groups() {
+        let map: IndexMap<String, ArenaPackageGroup> = [("LEG_OLD", 10), ("LEG_NEW", 60)]
+            .into_iter()
+            .map(|(face, seen)| {
+                (
+                    face.to_string(),
+                    ArenaPackageGroup {
+                        members: vec![format!("{face}_1")],
+                        seen_ts: seen,
+                        ..ArenaPackageGroup::default()
+                    },
+                )
+            })
+            .collect();
+        let index = ArenaPackageIndex::from_groups(&map);
+        assert!(index.all_seen_since(10));
+        assert!(!index.all_seen_since(50));
+        let current = index.since(50);
+        assert_eq!(current.len(), 1);
+        assert!(current.members_of("LEG_OLD").is_none());
+        assert!(arena_package_hints(&current, &["LEG_OLD"], &lite).is_empty());
+        assert_eq!(arena_package_hints(&current, &["LEG_NEW"], &lite).len(), 1);
+    }
+
+    /// 只在对手打出面卡时提示：列出全部组员，已打出的归进 played；打出组员不提示。
+    #[test]
+    fn hints_follow_only_a_played_face() {
         let index = book_with(&[
             ("LEG_A", &["A_1", "A_2", "A_3"]),
             ("LEG_B", &["B_1", "B_2"]),
@@ -822,39 +933,35 @@ mod tests {
         assert_eq!(rest_ids(&by_face[0]), ids(&["A_1", "A_2", "A_3"]));
         assert_eq!(by_face[0].played.len(), 1);
 
-        let by_member = arena_package_hints(&index, &["B_2"], &lite);
-        assert_eq!(by_member.len(), 1);
-        assert_eq!(by_member[0].face.card_id, "LEG_B");
-        assert_eq!(rest_ids(&by_member[0]), ids(&["LEG_B", "B_1"]));
-        assert_eq!(by_member[0].played[0].card_id, "B_2");
+        assert!(
+            arena_package_hints(&index, &["B_2"], &lite).is_empty(),
+            "只打出组员：同一张牌可能在别的组里，不提示"
+        );
 
-        // 两组都触发：按首次触发的顺序
-        let both = arena_package_hints(&index, &["B_1", "A_2", "B_2"], &lite);
+        // 两组都触发：按面卡打出的顺序；先打出的组员归进 played
+        let both = arena_package_hints(&index, &["B_2", "LEG_B", "A_2", "LEG_A"], &lite);
         let faces: Vec<&str> = both.iter().map(|h| h.face.card_id.as_str()).collect();
         assert_eq!(faces, vec!["LEG_B", "LEG_A"]);
-        assert_eq!(rest_ids(&both[0]), ids(&["LEG_B"]));
+        assert_eq!(rest_ids(&both[0]), ids(&["B_1"]));
+        assert_eq!(rest_ids(&both[1]), ids(&["A_1", "A_3"]));
     }
 
-    /// 通用卡同时在两组里：猜不出是哪一组，不提示；整组打完不再提示；前缀差异照样认；没命中为空。
+    /// 整组打完不再提示；面卡带前缀照样认；没命中为空；查不到卡面时用 id。
     #[test]
-    fn hints_skip_ambiguous_members_and_finished_groups() {
+    fn hints_skip_finished_groups_and_normalize_prefixes() {
         let index = book_with(&[("LEG_A", &["SHARED", "A_1"]), ("LEG_B", &["SHARED", "B_1"])]);
         assert!(arena_package_hints(&index, &["SHARED"], &lite).is_empty());
-        // 面卡照样触发，SHARED 算已打出
         let hints = arena_package_hints(&index, &["SHARED", "LEG_A"], &lite);
         assert_eq!(hints.len(), 1);
-        assert_eq!(rest_ids(&hints[0]), ids(&["A_1"]));
-        // 整组已打完
+        assert_eq!(rest_ids(&hints[0]), ids(&["A_1"]), "已打出的组员不再列");
         assert!(
             arena_package_hints(&index, &["LEG_A", "SHARED", "A_1"], &lite)
                 .iter()
                 .all(|h| h.face.card_id != "LEG_A")
         );
-        // CORE_ 前缀
-        let core = arena_package_hints(&index, &["CORE_B_1"], &lite);
+        let core = arena_package_hints(&index, &["CORE_LEG_B"], &lite);
         assert_eq!(core.len(), 1);
         assert_eq!(core[0].face.card_id, "LEG_B");
-        // 没命中 / 空表 / 查不到卡面时用 id
         assert!(arena_package_hints(&index, &["CS2_029"], &lite).is_empty());
         assert!(arena_package_hints(&ArenaPackageIndex::default(), &["LEG_A"], &lite).is_empty());
         let bare = arena_package_hints(&index, &["LEG_B"], &|_: &str| None);
@@ -877,9 +984,9 @@ mod tests {
         let mut book = ArenaPackageBook::open(&file, Clock::Fixed(1_000), 0);
         assert!(book.index().is_empty(), "缺文件 = 空表");
         let (choices, packages) = frame_owned();
-        assert!(book.learn(&choices, &packages));
+        assert!(book.learn(&choices, &packages, 0));
         assert!(!book.is_dirty());
-        assert!(!book.learn(&choices, &packages), "重复一帧不算变化");
+        assert!(!book.learn(&choices, &packages, 0), "重复一帧不算变化");
         let text = std::fs::read_to_string(&file).expect("已落盘");
         let raw: Value = serde_json::from_str(&text).expect("JSON");
         assert_eq!(raw["version"], serde_json::json!(1));
@@ -888,6 +995,7 @@ mod tests {
             serde_json::json!(["A_1", "A_2"])
         );
         assert_eq!(raw["groups"]["LEG_A"]["firstTs"], serde_json::json!(1_000));
+        assert_eq!(raw["groups"]["LEG_A"]["seenTs"], serde_json::json!(1_000));
 
         let reopened = ArenaPackageBook::open(&file, Clock::Fixed(2_000), 0);
         assert_eq!(reopened.groups(), book.groups());
@@ -899,7 +1007,7 @@ mod tests {
 
         let deferred_file = dir.path().join("deferred.json");
         let mut deferred = ArenaPackageBook::open(&deferred_file, Clock::Fixed(1), 250);
-        assert!(deferred.learn(&choices, &packages));
+        assert!(deferred.learn(&choices, &packages, 0));
         assert!(deferred.is_dirty() && !deferred_file.exists());
         assert!(deferred.flush());
         assert!(!deferred.is_dirty() && deferred_file.exists());
@@ -911,12 +1019,12 @@ mod tests {
         let file = dir.path().join(ARENA_PACKAGE_BOOK_FILE);
         let mut book = ArenaPackageBook::open(&file, Clock::Fixed(1), 250);
         let (choices, mut packages) = frame_owned();
-        book.learn(&choices, &packages);
+        book.learn(&choices, &packages, 0);
         let ArenaPackageFlushStep::Write(job) = book.begin_flush() else {
             panic!("待写作业")
         };
         packages[0].push("A_NEW".into());
-        book.learn(&choices, &packages);
+        book.learn(&choices, &packages, 0);
         assert!(book.finish_flush(job.revision(), job.write()));
         assert!(book.is_dirty());
         assert!(book.flush());
@@ -943,7 +1051,7 @@ mod tests {
         );
         assert!(dir.path().join("arena-packages.json.corrupt-42").exists());
         let (choices, packages) = frame_owned();
-        assert!(book.learn(&choices, &packages));
+        assert!(book.learn(&choices, &packages, 0));
         assert!(file.exists(), "有备份即可正常写");
     }
 
@@ -990,7 +1098,7 @@ mod tests {
         assert!(book.write_blocked());
         let (choices, packages) = frame_owned();
         assert!(
-            book.learn(&choices, &packages),
+            book.learn(&choices, &packages, 0),
             "内存里照样累积（本次会话可用）"
         );
         assert_eq!(
@@ -1015,7 +1123,7 @@ mod tests {
             Some(StoreIssueKind::ReadError)
         );
         let (choices, packages) = frame_owned();
-        assert!(book.learn(&choices, &packages));
+        assert!(book.learn(&choices, &packages, 0));
         assert!(file.is_dir(), "原物不动");
     }
 }
