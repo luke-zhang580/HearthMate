@@ -988,20 +988,6 @@ pub fn default_settings_map() -> Map<String, Value> {
     }
 }
 
-/// 全新安装时压在出厂值之上的首启值（D-6，WP-3A）：只在 settings.json **不存在**时生效（hm-app
-/// `SettingsStore::load` 的 `fresh`），随首次回写落盘，此后就是普通的用户值。已有文件缺这两键时回落的是出厂值
-/// （[`default_settings_map`]），不是这里的值。
-#[must_use]
-pub fn first_run_overrides() -> Map<String, Value> {
-    let mut m = Map::new();
-    // D-6：新用户首局不被面板挡住操作——锁定穿透；要看说明时按住 Alt 临时交互（D-12）
-    m.insert("clickThroughLocked".to_string(), Value::Bool(true));
-    // IR2-J-12：出厂不设任何全局热键。整层开关的 Alt+H 驻留托盘期间对全系统生效，会吞掉 Office
-    // 功能区键提示 / 浏览器与编辑器的同名快捷键；已有文件缺这一键时照旧回落 Alt+H（用户裁决：只影响新装）
-    m.insert("hotkeyToggleOverlay".to_string(), Value::from(""));
-    m
-}
-
 /// 系统 locale → 默认语言（TS `defaultSettings(osLocale)` 的第一行）。
 #[must_use]
 pub fn default_lang_for_locale(os_locale: &str) -> &'static str {

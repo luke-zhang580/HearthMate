@@ -579,12 +579,6 @@ impl SettingsStore {
         }
 
         let mut data = default_settings_map();
-        // D-6（WP-3A）：首启口径只压在**全新安装**的出厂值上；已有文件（哪怕缺键）不受影响
-        if fresh {
-            for (k, v) in first_run_overrides() {
-                data.insert(k, v);
-            }
-        }
         for (k, v) in clean {
             data.insert(k, v);
         }
@@ -1450,13 +1444,15 @@ mod tests {
         assert_eq!(v["uiMode"], json!("normal"), "全新安装是普通模式");
     }
 
-    /// D-6（WP-3A）：全新安装首启即锁定穿透；已有文件里的值原样保留，缺这一键时回落出厂值。
+    /// 出厂即锁定穿透：全新安装锁定并随首次回写落盘；已有文件里的值原样保留，缺这一键时回落出厂值（锁定）。
     #[test]
-    fn first_run_locks_click_through_but_existing_files_keep_their_value() {
-        // 1. 全新安装：锁定，且随首次回写落盘（下次启动读的是用户值，不再算首启）
+    fn click_through_is_locked_by_default_but_existing_files_keep_their_value() {
+        assert_eq!(default_settings_map()["clickThroughLocked"], json!(true));
+
+        // 1. 全新安装：锁定，且随首次回写落盘
         let fresh = tempfile::tempdir().expect("临时目录");
         let s = store_in(fresh.path());
-        assert!(s.flag("clickThroughLocked"), "D-6：首启默认锁定穿透");
+        assert!(s.flag("clickThroughLocked"), "全新安装默认锁定穿透");
         let on_disk: Value = serde_json::from_str(
             &std::fs::read_to_string(fresh.path().join("settings.json")).expect("已落盘"),
         )
@@ -1464,7 +1460,7 @@ mod tests {
         assert_eq!(on_disk["clickThroughLocked"], json!(true));
         let mut again = store_in(fresh.path());
         assert!(again.flag("clickThroughLocked"));
-        // 用户解锁后重启：文件已存在，首启口径不得再次生效
+        // 用户解锁后重启：读的是盘上的用户值
         again
             .set(&patch(json!({"clickThroughLocked": false})))
             .expect("写盘");
@@ -1483,10 +1479,10 @@ mod tests {
         .expect("写夹具");
         assert!(
             !store_in(old.path()).flag("clickThroughLocked"),
-            "已有文件里的 false 不被首启口径覆盖"
+            "已有文件里的 false 不被出厂值覆盖"
         );
 
-        // 3. 已有文件缺这个键：不是新安装，回落出厂值 false
+        // 3. 已有文件缺这个键：回落出厂值，锁定
         let missing = tempfile::tempdir().expect("临时目录");
         std::fs::write(
             missing.path().join("settings.json"),
@@ -1500,14 +1496,7 @@ mod tests {
         .expect("写夹具");
         let s = store_in(missing.path());
         assert!(s.issues().is_empty(), "{:?}", s.issues());
-        assert!(!s.flag("clickThroughLocked"), "缺键的已有文件不是新安装");
-
-        // 4. 出厂值与首启值各是一套
-        assert_eq!(default_settings_map()["clickThroughLocked"], json!(false));
-        assert_eq!(
-            super::first_run_overrides().get("clickThroughLocked"),
-            Some(&json!(true))
-        );
+        assert!(s.flag("clickThroughLocked"), "缺键回落出厂值");
     }
 
     /// U2：首启引导预览期间临时解锁——只改读侧（生效值 / 下发分片），盘上始终是锁定；预览关掉 / 引导完成 /
@@ -1626,11 +1615,16 @@ mod tests {
         assert!(s.flag("clickThroughLocked"), "落盘值不动");
     }
 
-    /// IR2-J-12：全新安装不注册任何全局热键（整层开关热键首启为空并随首次回写落盘）；已有文件里的
-    /// 热键原样保留，缺这一键时回落出厂值 Alt+H（用户裁决：只影响新装）。
+    /// 出厂不设任何全局热键：全新安装七个热键全空并随首次回写落盘；已有文件里的热键原样保留，缺这一键时
+    /// 回落出厂值（空）。
     #[test]
-    fn fresh_install_has_no_global_hotkey_but_existing_files_keep_theirs() {
-        // 1. 全新安装：七个热键全空，且落盘（下次启动读的是用户值）
+    fn no_global_hotkey_by_default_but_existing_files_keep_theirs() {
+        let defaults = default_settings_map();
+        for key in super::SETTINGS_HOTKEY_KEYS {
+            assert_eq!(defaults[key], json!(""), "出厂不该预设全局热键：{key}");
+        }
+
+        // 1. 全新安装：七个热键全空，且落盘
         let fresh = tempfile::tempdir().expect("临时目录");
         let s = store_in(fresh.path());
         for key in super::SETTINGS_HOTKEY_KEYS {
@@ -1643,7 +1637,7 @@ mod tests {
         assert_eq!(on_disk["hotkeyToggleOverlay"], json!(""));
         let mut again = store_in(fresh.path());
         assert_eq!(again.text("hotkeyToggleOverlay"), "");
-        // 用户自己录了热键：重启后照旧，首启口径不再生效
+        // 用户自己录了热键：重启后照旧
         again
             .set(&patch(json!({"hotkeyToggleOverlay": "Ctrl+Alt+H"})))
             .expect("写盘");
@@ -1665,7 +1659,7 @@ mod tests {
         .expect("写夹具");
         assert_eq!(store_in(old.path()).text("hotkeyToggleOverlay"), "Alt+H");
 
-        // 3. 已有文件缺这一键：不是新安装，回落出厂值
+        // 3. 已有文件缺这一键：回落出厂值（空）
         let missing = tempfile::tempdir().expect("临时目录");
         std::fs::write(
             missing.path().join("settings.json"),
@@ -1676,20 +1670,7 @@ mod tests {
             .expect("序列化"),
         )
         .expect("写夹具");
-        assert_eq!(
-            store_in(missing.path()).text("hotkeyToggleOverlay"),
-            "Alt+H"
-        );
-
-        // 4. 出厂值仍是 Alt+H，首启口径里置空
-        assert_eq!(
-            default_settings_map()["hotkeyToggleOverlay"],
-            json!("Alt+H")
-        );
-        assert_eq!(
-            super::first_run_overrides().get("hotkeyToggleOverlay"),
-            Some(&json!(""))
-        );
+        assert_eq!(store_in(missing.path()).text("hotkeyToggleOverlay"), "");
     }
 
     /// IR-D-05：`fresh()` 必须按「加载时文件是否存在」定死，不能用 `text("lang").is_empty()`

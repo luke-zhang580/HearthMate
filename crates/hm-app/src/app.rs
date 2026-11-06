@@ -4910,31 +4910,12 @@ mod tests {
         assert!(ov.get("mulligan").is_none(), "{ov}");
     }
 
-    /// 设置开关逐键落到 `OverlayFlags`：出厂值（`default_settings_map`，不含首启覆盖）与契约 `AppSettings::default()`
+    /// 设置开关逐键落到 `OverlayFlags`：全新安装的设置（出厂值 `default_settings_map`）与契约 `AppSettings::default()`
     /// 同口径——金标 `tracker_vm` 的 `overlay` 子树按后者取设置，两边不得漂移。
     #[test]
     fn overlay_flags_follow_factory_settings() {
         let dir = tempfile::tempdir().expect("临时目录");
-        let mut c = ctx(dir.path());
-        // 首启覆盖（D-6 锁定穿透）不是出厂值：按出厂值写回再比
-        let factory = crate::settings::default_settings_map();
-        let mut patch = serde_json::Map::new();
-        for key in [
-            "overlayEnabled",
-            "overlayPreview",
-            "extraWindows",
-            "uiMode",
-            "clickThroughLocked",
-            "showOpponentPanel",
-            "showSecrets",
-            "showOppHandMarkers",
-            "showEffects",
-            "showPlayOrder",
-            "showBgPanel",
-        ] {
-            patch.insert(key.to_string(), factory[key].clone());
-        }
-        c.settings.set(&patch).expect("写盘");
+        let c = ctx(dir.path());
         let d = hm_core::types::AppSettings::default();
         assert_eq!(
             super::overlay_flags_of(&c.settings),

@@ -2840,7 +2840,7 @@ pub enum UiMode {
 }
 
 contract_custom_default! {
-    /// 应用设置。新增字段须同步出厂值、设置校验与界面 schema；旧文件由设置迁移补默认值。
+    /// 应用设置。新增字段须同步出厂值、设置校验与界面 schema；当前版本的文件缺键时，读盘按出厂值补齐。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -2963,8 +2963,8 @@ contract_custom_default! {
         /// bot 账号与频道不同名时必须填写，否则 IRC NICK 对不上 Token。
         /// /
         pub twitch_nick: String,
-        /// Twitch OAuth token。内存中是明文；落盘经 Electron safeStorage 加密
-        /// （settings.json 里为 safeStorage:v1: 前缀）。加密不可用时才可能仍是明文。
+        /// Twitch OAuth token。内存中是明文；settings.json 里只写 `keyring:v1:` 占位，
+        /// 真值存在凭据后端（Windows 凭据管理器 / 文件回落）。
         /// /
         pub twitch_oauth: String,
         /// OBS 浏览器源 HTTP 服务开关
@@ -3043,11 +3043,11 @@ contract_custom_default! {
         pub skin_advanced_json: String,
 
         // ───── 引导与提示（§5.2 / §6.13） ─────
-        /// 五步就绪旅程是否走完；老用户由 v2→v3 迁移置 true
+        /// 五步就绪旅程是否走完
         pub onboarding_done: bool,
         /// 就绪旅程当前步 0–5
         pub onboarding_step: i64,
-        /// 信息量档位；老用户由 v2→v3 迁移落 'expert'（不改现状）
+        /// 信息量档位
         pub ui_mode: UiMode,
         /// 首启信息量改写前的设置快照（≤16 KB，按 UTF-8 字节计），供「恢复上次设置」回滚
         pub prev_settings_snapshot: String,
@@ -3066,8 +3066,8 @@ contract_custom_default! {
         /// 置顶跨局记住（缺省 false = 只在本局有效）
         pub bg_pins_remember: bool,
 
-        /// 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
-        /// 由主进程迁移管线维护，渲染进程不可写。
+        /// 磁盘 settings.json 版本。读盘只认 [`CURRENT_SETTINGS_VERSION`]：缺键或别的版本整份按坏档
+        /// 重置为出厂值。由宿主读写盘维护，界面不可写。
         /// /
         pub settings_version: i64,
 
@@ -3084,12 +3084,12 @@ contract_custom_default! {
 }
 
 impl Default for AppSettings {
-    /// 照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`。
+    /// 照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`，锁定穿透与整层开关热键
+    /// 两项除外（见字段处）。
     ///
     /// `lang` 在 TS 侧按 OS locale 选 zh-CN / en-US；Rust 侧的 `Default` 没有 locale
     /// 可读，取 `ZhCn`（与 `Lang::default()` 一致），真实值由 hm-app 启动时按系统
-    /// locale 覆盖。其余每一项都与 TS 逐字相同——`settingsMigrate` 的 v2→v3 迁移
-    /// 与「普通模式外壳」的模块开关口径都依赖它。
+    /// locale 覆盖。「普通模式外壳」的模块开关口径依赖这里的模块开关值。
     fn default() -> Self {
         AppSettings {
             lang: Lang::ZhCn,
@@ -3098,7 +3098,8 @@ impl Default for AppSettings {
             overlay_scale: 1.0,
             overlay_opacity: 0.94,
             overlay_font_scale: 1.0,
-            click_through_locked: false,
+            // 新用户首局不被面板挡住操作：锁定穿透，要看说明时按住 Alt 临时交互
+            click_through_locked: true,
             // 模块开关按 uiMode='normal' 落，口径单源 shared/uiMode.uiModeShowPatch
             show_opponent_panel: true,
             show_secrets: true,
@@ -3151,10 +3152,9 @@ impl Default for AppSettings {
             overlay_size_opp: OverlaySize { w: -1.0, h: -1.0 },
             overlay_hide_when_unfocused: true,
             notify_turn_flash: true,
-            // 读老文件缺键时回落的冻结出厂值；全新安装由 hm-app `first_run_overrides` 置空（IR2-J-12：
-            // 出厂不设任何全局热键，Alt+H 会吞掉 Office / 浏览器的同名快捷键）
-            hotkey_toggle_overlay: "Alt+H".to_string(),
-            // 热键组（O5）：除整层开关外默认全空——全局热键会抢占系统按键
+            // 热键组（O5）出厂全空，不设任何全局热键：注册了就在驻留托盘期间对全系统生效，会吞掉别的程序的同名
+            // 快捷键（整层开关设成 Alt+H 就会吞掉 Office 功能区键提示与浏览器 / 编辑器里的 Alt+H）
+            hotkey_toggle_overlay: String::new(),
             hotkey_toggle_lock: String::new(),
             hotkey_panel_deck: String::new(),
             hotkey_panel_opp: String::new(),
@@ -3258,7 +3258,7 @@ impl Default for AppSettings {
     }
 }
 
-/// 磁盘 settings.json 的当前版本（`archive/electron-ts:src/main/settingsMigrate.ts` 的 `CURRENT_SETTINGS_VERSION`）。
+/// 磁盘 settings.json 的当前版本；不是这个版本的文件读盘时按坏档重置。
 pub const CURRENT_SETTINGS_VERSION: i64 = 3;
 
 /// 回合提示音量 [`AppSettings::turn_sound_volume`] 的下限（TS `TURN_CHIME_VOLUME_MIN`）。单一来源：宿主设置净化

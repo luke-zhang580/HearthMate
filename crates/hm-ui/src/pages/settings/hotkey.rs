@@ -529,6 +529,7 @@ mod tests {
     fn clash_names_the_first_other_row_with_the_same_combo() {
         let rows = rows();
         let s = AppSettings {
+            hotkey_toggle_overlay: "Alt+H".to_owned(),
             hotkey_toggle_lock: "Ctrl+Enter".to_owned(),
             hotkey_next_deck: "Control+Enter".to_owned(),
             ..AppSettings::default()
