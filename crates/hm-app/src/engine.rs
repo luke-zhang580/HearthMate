@@ -1,7 +1,7 @@
 //! 对局引擎装配：`hm_core::tracker::Tracker` + 四个日志解析器 + 内存读取快照。
 //!
-//! 引擎住在 [`crate::engine_host::EngineHost`] 里（S5：不在 `Ctx` 锁内），命令层 / watcher /
-//! 内存线程 / 定时器都经它的单一写入口 `with` 借出；读者读它发布的事实快照。
+//! 引擎归 [`crate::engine_host::EngineHost`] 的专用线程独占：命令层、watcher、内存线程与定时器
+//! 都把输入作为具体命令排给它，读者读它发布的事实与帧快照。
 //!
 //! # TS → Rust 对应
 //!
@@ -16,28 +16,26 @@
 //! | `postGameTimer` / `detachTimer` / `matchRetryTimer` | [`crate::engine_timers::spawn_engine_timers`] |
 //! | `memoryReader.ts` 的 `lineToMemState` | [`frame_to_mem_reader`] |
 //!
-//! # 线程与锁模型
+//! # 线程模型
 //!
-//! | 谁 | 跑在哪 | 碰什么 |
+//! | 谁 | 跑在哪 | 交给引擎什么 |
 //! | --- | --- | --- |
-//! | [`crate::watcher::spawn_log_watcher`] | 专用 OS 线程 `hm-log-watcher`（400 / 1800 ms 节拍，C1-07） | 文件 IO 在锁外做完，只把**行**带进引擎锁里喂 [`Engine`] |
-//! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 只写 `Ctx::hs_window*`（不碰引擎） |
-//! | [`crate::memory::spawn_memory_reader`] | 独立 OS 线程（`hm_memory` 的读是同步阻塞调用） | 采样在锁外，只把 [`hm_memory::Frame`] 换算后的快照写进 [`Engine`] |
-//! | [`crate::engine_timers::spawn_engine_timers`] | 引擎线程（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
-//! | IPC 命令 | Tauri 命令线程 | `import_deck` / `toggle_secret` / … |
+//! | [`crate::watcher::spawn_log_watcher`] | 专用 OS 线程 `hm-log-watcher`（400 / 1800 ms 节拍） | 文件 IO 在本线程做完，只把**行**作为日志动作交给 [`Engine`] |
+//! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 不碰引擎，只写 `Ctx::hs_window*` |
+//! | [`crate::memory::spawn_memory_reader`] | 独立 OS 线程（`hm_memory` 的读是同步阻塞调用） | 采样在本线程做完，只交 [`hm_memory::Frame`] 换算后的快照 |
+//! | [`crate::engine_timers::spawn_engine_timers`] | 引擎线程自己的 250 ms 节拍 | 到点调 `fire_post_game_clear` / `detach_session` |
+//! | IPC 命令 | Tauri 命令线程 / 阻塞池 | 导入、清除卡组与奥秘开关等具体命令 |
 //!
-//! 上面每一行都通过具体消息交给 [`crate::engine_host::EngineHost`] 的专用线程，不进 `Ctx`；
-//! 悬浮层显隐、OBS、覆盖页、战棋榜读的是引擎发布的事实快照，连引擎锁都不取。
+//! 引擎只在 [`crate::engine_host::EngineHost`] 的专用线程上运行，输入按到达顺序逐条执行，不进 `Ctx`；
+//! 悬浮层显隐、OBS、覆盖页、战棋榜读的是引擎发布的事实快照，不排引擎线程的队。
 //!
-//! **引擎锁内不做 IO**（与 `Ctx` 同一条约定）。本模块唯一的例外是 `Tracker` 的
-//! `log_anchor` 注入点——它要 `stat` 一次 `Power.log`——因此改成「进锁前由
-//! [`crate::watcher`] 读好 mtime，锁内只读缓存」：[`Engine::set_log_anchor`]。
-//! 锁持有时长上限：一次 `feed_*`（一个 poll 批次，实时最多几百行；追赶期一块 64 KiB）
-//! 加一次 `state_snapshot`，都是纯内存运算。
+//! **引擎线程上不做 IO**：一次 IO 会拖住排在后面的全部输入。本模块唯一要 IO 的是 `Tracker` 的
+//! `log_anchor` 注入点（要 `stat` 一次 `Power.log`），因此改成由 [`crate::watcher`] 读好 mtime、
+//! 引擎只读缓存：[`Engine::set_log_anchor`]。一条输入的执行时长上限：一次 `feed_*`（一个 poll 批次，
+//! 实时最多几百行；追赶期一块 64 KiB）加一次 `state_snapshot`，都是纯内存运算。
 //!
-//! `Tracker::on_change` / `on_match` **不在锁内回调出去**（会重入宿主）：
-//! 它们只写 `Signals`（私有）的原子量与队列，由驱动方出锁后 `take_changed()` / `take_matches()`
-//! 取走再广播 / 落库。
+//! `Tracker::on_change` / `on_match` **不直接回调宿主**：它们只写 `Signals`（私有）的原子量与队列，
+//! 由引擎线程执行完这条输入后 `take_changed()` / `take_matches()` 取走，再发布 / 交给持久化队列。
 //!
 //! # 注入件装配（`Tracker` 的七个接缝）
 //!
@@ -50,7 +48,7 @@
 //! | `with_decks` | [`DecksBridge`]（与 [`Engine`] 共享同一个 `DecksLogParser`） |
 //! | `with_deckstring` | [`hm_core::tracker::deckstring_impl::HmDeckstring`] |
 //! | `with_power_reset` | 本包 `PowerLogParser::reset`（解析器因此是 `Arc<Mutex<_>>`） |
-//! | `with_now` / `local_offset` / `log_anchor` | `hm_data::clock` / 系统时区（`LocalTz::System.local_offset()`） / 锁外读好的 mtime |
+//! | `with_now` / `local_offset` / `log_anchor` | `hm_data::clock` / 系统时区（`LocalTz::System.local_offset()`） / watcher 读好的 mtime |
 //! | `with_archetypes` / `quality` | [`Engine::set_archetypes`] / [`Engine::set_quality`]（都由 `crate::stores` 提供） |
 //!
 //! 另有两条不经 `Tracker`：卡库就绪 / 换快照后先调一次
@@ -60,8 +58,8 @@
 //!
 //! # 与数据层（`crate::stores`）的接线
 //!
-//! 出口全部经 [`Engine::drain`]，由 [`crate::drain::drain_engine`] 在 **`Ctx` 锁之外**投递
-//! （存储调用会读写磁盘）。锁内只做一次纯内存的队列搬运。
+//! 出口全部经 [`Engine::drain`]：引擎线程只做一次纯内存的队列搬运、交给持久化队列
+//! （[`crate::drain::drain_engine`]），存储读写盘在持久化线程上执行。
 //!
 //! | 本模块产出 | 消费点 |
 //! | --- | --- |
@@ -73,15 +71,15 @@
 //! | [`Engine::mem_reader`] 的三选一候选 | `Stores::build_arena_offer`（`hs.arenaOffer` / `get-arena-runs` 的 `offer`） |
 //! | [`crate::watcher`] 换会话目录时 | `Stores::cancel_arena_contains()` |
 //! | [`Engine::set_session_rows`] ← 当日战绩行 | `MatchService::snapshot()` 的今日切片（`sessionRecapFrom` 的输入） |
-//! | [`Engine::new`] 的卡库 ← | `Stores::cards_snapshot()`；刷新后 `Stores::push_cards_snapshot` → [`Engine::set_cards`] |
+//! | [`Engine::new`] 的卡库 ← | `Stores::cards_snapshot()`；刷新后 `store_tasks::push_cards_snapshot` → [`Engine::set_cards`] |
 //! | [`Engine::set_quality`] ← | `crate::stores::QualityBridge`（`Stores::with_quality`） |
 //! | 当前卡组 / 先后手 / 环境 / 职业 | `Stores::schedule_constructed_refresh`（500 ms 合并的构筑云刷新） |
 //!
 //! 不在引擎里、由数据面叠加的两处（代码里标「叠加点」）：`cardsDb` 分片的 `error`/`source`/`build`/`firestone`
 //! （热帧里已由 [`crate::app::DataPlane`] 整片覆盖，这里那一份只在 `--replay` dump 时露脸），
 //! 以及 `bg` 的云端英雄场均 / `discover` 的 meta 胜率 / `deck.record` / `opp.history`——
-//! 它们要读 `Stores`，由 `app::attach_store_lookups` 在 `app::compose_frame`（引擎锁与 `Ctx` 锁之外）
-//! 那层叠上（已接线）。
+//! 它们要读 `Stores`，由 `app::compose_frame` 经 `hm_data::state_view::attach_store_lookups` 叠上
+//! （在引擎线程与 `Ctx` 锁之外）。
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -200,24 +198,6 @@ fn persisted_key<'a>(
         })
         .find_map(|(r, _)| r.source_key.clone().filter(|k| !k.is_empty()))
 }
-
-/// 奥秘候选池预热的职业表（[`Engine::preheat_secret_pools`]）。
-///
-/// 十一个可选职业各一遍；中立没有奥秘，不进表。多出来的职业（真有奥秘的只有四五个）
-/// 只是几次空扫描，漏掉一个却会让那个职业落回「先到先得」的错版本，宁可全填。
-const SECRET_POOL_CLASSES: [&str; 11] = [
-    "MAGE",
-    "HUNTER",
-    "PALADIN",
-    "ROGUE",
-    "WARRIOR",
-    "SHAMAN",
-    "DRUID",
-    "WARLOCK",
-    "PRIEST",
-    "DEMONHUNTER",
-    "DEATHKNIGHT",
-];
 
 /* ═════════════════════════ 注入件 ═════════════════════════ */
 
@@ -386,8 +366,8 @@ impl DecksSource for DecksBridge {
     }
 }
 
-/// `Tracker` 的两个回调出口。**回调在 `Ctx` 锁内触发**，所以只许写这里，
-/// 由驱动方出锁后取走（见模块头「线程与锁模型」）。
+/// `Tracker` 的两个回调出口。回调在 `Tracker` 处理事件的半途触发，所以只许写这里，
+/// 由引擎线程执行完这条输入后取走（见模块头「线程模型」）。
 #[derive(Debug, Default)]
 struct Signals {
     changed: AtomicBool,
@@ -446,7 +426,7 @@ pub struct Engine {
     ingest_published: Option<String>,
     /// Decks.log 解析出的卡组块，等 [`crate::drain::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
-    /// 当前会话目录（`log_session_key`）下 `Power.log` 的 mtime，锁外读好。
+    /// 当前会话目录（`log_session_key`）下 `Power.log` 的 mtime，由 watcher 读好。
     log_anchor_ms: Arc<Mutex<i64>>,
     /// 当日战绩行（`session` 的输入）。数据面每次战绩变动时写。
     session_rows: Arc<Vec<SessionRow>>,
@@ -456,7 +436,7 @@ pub struct Engine {
     /// `bgPool` 分片的记忆化（C1-08）：池 VM 身份 → 上次给出的分片（同一个 `Arc`）。
     bg_pool_shard: Option<(u64, crate::state::ShardValue)>,
     /// 本局 Power.log 片段截取（WP-4E / F1-10）：`feed_power` 逐行喂，`drain` 按战绩来源键取走，
-    /// 由 [`crate::drain::deliver_drain`] 在锁外写进 `<userData>/replays/`。
+    /// 由 [`crate::drain::deliver_drain`] 在持久化线程上写进 `<userData>/replays/`。
     snippets: hm_data::matches::snippet::SnippetCapture,
     /// 主播遮罩主贴片的窗口起点（WASM 批 4 O-07g）：设置下发时记「对局中途打开」的沿，出快照时只做比较
     /// （`GameVM.streamerMaskUntil`；组帧不读时钟）。
@@ -601,7 +581,7 @@ impl Engine {
         // 与竞技场解析器、watcher 的 tail 锚点同一来源（CR-01～03）。
         let local_offset = tz.local_offset();
         tracker.local_offset = local_offset.clone();
-        // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：锁内不做 IO，读锁外备好的缓存
+        // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：引擎线程不做 IO，读 watcher 备好的缓存
         tracker.log_anchor = Box::new(move |_key| *lock_keep(&anchor_read, "Power.log 锚点"));
         tracker.on_change = Box::new(move || {
             change_sig.changed.store(true, Ordering::Release);
@@ -664,7 +644,9 @@ impl Engine {
         if self.cards.count() == 0 {
             return; // 空卡库预热出来的是空池，还会把空结果钉进缓存
         }
-        for klass in SECRET_POOL_CLASSES {
+        // 每个可选职业各一遍（中立没有奥秘）：没有奥秘的职业只是几次空扫描，漏掉一个却会让
+        // 那个职业落回「先到先得」的错版本
+        for klass in hm_core::deck_rules::BUILDER_CLASSES {
             for format in [
                 hm_data::cards::db::CardPoolFormat::Standard,
                 hm_data::cards::db::CardPoolFormat::Wild,
@@ -911,7 +893,7 @@ impl Engine {
         self.tracker.set_catchup_day_hint(hint);
     }
 
-    /// 冷启动追赶开始前：盘上已有片段的文件名主干（watcher 在引擎锁外列目录得出，IR2-H-07）。
+    /// 冷启动追赶开始前：盘上已有片段的文件名主干（watcher 在日志线程上列目录得出）。
     /// 追赶期间这些局不开流式压缩；[`Engine::finish_power_catchup`] 清空。
     pub fn set_catchup_snippet_skips(&mut self, stems: std::collections::HashSet<String>) {
         self.snippets.set_existing_stems(stems);
@@ -1086,7 +1068,7 @@ impl Engine {
         self.arm_timers();
     }
 
-    /// 锁外读好的 `Power.log` mtime（`Tracker::log_anchor` 的数据源）。
+    /// watcher 读好的 `Power.log` mtime（`Tracker::log_anchor` 的数据源）。
     pub fn set_log_anchor(&mut self, mtime_ms: i64) {
         *lock_keep(&self.log_anchor_ms, "Power.log 锚点") = mtime_ms;
     }
@@ -1600,10 +1582,9 @@ impl Engine {
     }
 }
 
-/* ═════════════════════════ 命令层的动作（原 `TrackerLike`） ═════════════════════════ */
+/* ═════════════════════════ 命令层的动作 ═════════════════════════ */
 
-// S5：`TrackerLike` 删掉了（它只剩「借出引擎」一个用途，被 `as_engine()` 旁路了 20 处）。
-// 原 trait 的这几个动作改成引擎自己的方法；命令层经 `crate::engine_host::EngineHost` 调。
+// 只在引擎线程上调：`crate::engine_host::EngineHost` 发布事实与帧时读，执行导入 / 清除 / 奥秘命令时写。
 impl Engine {
     /// 本地玩家 BattleTag（主播模式脱敏时要保住「我」自己那一格）。
     #[must_use]
