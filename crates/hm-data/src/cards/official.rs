@@ -189,13 +189,6 @@ impl OfficialImagesCache {
         self
     }
 
-    /// 覆盖单次请求超时（测试用；TS 的 `opts.timeoutMs`）。
-    #[must_use]
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
     /// 当前缓存条数（测试用）。
     #[must_use]
     pub fn len(&self) -> usize {

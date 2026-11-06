@@ -232,13 +232,6 @@ impl CardArtCache {
         self
     }
 
-    /// 覆盖单次回源超时（测试用）。
-    #[must_use]
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.fetch_timeout = timeout;
-        self
-    }
-
     /// 换回源基址（镜像，F1-08 / WP-4F）。
     #[must_use]
     pub fn with_bases(mut self, bases: DataSourceBases) -> Self {
