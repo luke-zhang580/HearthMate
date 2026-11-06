@@ -251,8 +251,8 @@ cargo tauri dev            # Tauri 壳开发模式（beforeDevCommand：build-ui
 cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked  # Windows 上出 msi / nsis
 ```
 
-`hm-app` 在**编译期**内嵌 `dist/tauri`：干净检出上先 `cargo xtask build-ui && cargo xtask stage-tauri` 再编 Rust；hm-ui 源码比装配产物新时，
-`cargo build` 会给出 `cargo:warning` 提示内嵌的是旧前端。
+`hm-app` 在**编译期**内嵌 `dist/tauri`：干净检出上先 `cargo xtask build-ui && cargo xtask stage-tauri` 再编 Rust；`crates/hm-ui/dist` 比 `dist/tauri` 新时（跑了 build-ui 却没装配），
+`cargo build` 会给出 `cargo:warning` 提示内嵌的是旧前端；只改了 hm-ui 源码、没跑 build-ui 时不会告警。
 
 验证候选时，先保存预检报告，再依次运行根工作区 `cargo test --locked --workspace --all-features`、`cargo test --locked --manifest-path crates/hm-ui/Cargo.toml`、`cargo test --locked --manifest-path crates/hm-browser/Cargo.toml` 和 `cargo xtask pre-push`，保留各命令退出码与日志。预检本身的无依赖回归入口是 `./scripts/doctor.Tests.ps1`，Windows CI 在安装 Rust 前运行它；模拟环境通过只证明诊断逻辑，不能代替本机编译与真实运行验收。
 
@@ -260,7 +260,8 @@ Rust 工作区的其余脚本：
 
 ```powershell
 cargo test --workspace --all-features   # 全工作区测试（hm-ui / hm-browser 是独立工作区，各用 --manifest-path）
-cargo xtask pre-push                    # 本地门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → i18n-audit → golden-diff → notices → min-tests
+cargo xtask pre-push                    # 本地门禁组合；步骤以 cargo xtask pre-push --list 为准，--skip <步骤> 可跳过单步
+cargo xtask help                        # 列出全部 xtask 任务（含 build-rule-fixture、build-genpool、build-assemble-snapshot 等）
 cargo xtask gen-contract-fixture        # 重新生成契约往返夹具
 cargo xtask cross-win                   # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
 cargo xtask build-sidecar               # 构建外部工具用的 HmReader.exe 并发布不可变产物（HmReader.<hash>.exe + current.json，应用本体不消费）
@@ -291,12 +292,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1
 
 ### 质量门禁与 CI
 
-- 本地门禁入口 `cargo xtask pre-push`；单项另有 `cargo xtask i18n-audit --check`（文案键缺失 / 占位符不一致即红）、`cargo xtask verify-production-build`（版本号三方一致、卡库快照上限、安装器形状、`tauri.conf.json` 的 `bundle.resources` 覆盖 `data/` 与 `locales/` 全部文件、`LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt` 随包且第三方声明与 `Cargo.lock` 同步、hm-ui 主窗页与悬浮层页自检）、`cargo xtask min-tests --check`（cargo 用例数下限）。
-- Rust：`cargo fmt --check`、`cargo clippy --workspace --all-targets --all-features -D warnings`（含复杂度门禁 `cognitive_complexity`，阈值见 `clippy.toml`）、`cargo test --workspace --all-features`（金标夹具缺失即失败，不会静默跳过）。
-- `.github/workflows/rust.yml`：全分支 push 与 PR 触发（纯文档改动 `docs/**`、`*.md` 除外；`candidate/<完整 SHA>` 标签可补验纯文档候选），同分支旧运行自动取消；2026-11-06 起原 `ci.yml` 并入本工作流。`golden-audit` 核对候选身份（含 `check-candidate.Tests.sh`），逐提交用该提交自己的 `fixtures/golden/BLESS.allow` 核对金标改动，并跑 `cargo xtask i18n-audit --check`（金标审计红了照跑）；Ubuntu 先走前端构建链（`build-ui --dev` → `stage-tauri` → `verify-bundle`），再跑 fmt / clippy / test（`--locked`）+ `cargo llvm-cov` 覆盖率产物，末步断言工作区无改动（含未跟踪文件）；`windows-clippy` 用 `x86_64-pc-windows-gnu` 交叉 clippy 覆盖 `cfg(windows)` 代码；Windows 作业跑测试；`package` 作业 `cargo tauri build`（msi + nsis，上传 artifact），再**静默安装 NSIS 包 → `--smoke` → 金标 `--replay` → 静默卸载并核对删净**。
-- `.github/workflows/release.yml`：只在 `v*` tag 触发；先断言 tag 所在提交上七项必需检查（`rust.yml` 五项、`cascade-smoke-rs.yml` 两项）全部成功，只读作业出 msi + nsis + `SHA256SUMS`，另一个作业建 **draft** Release。
-- `.github/workflows/windows-verify.yml`：`sidecar` 作业只出 `HmReader.exe` 侧车证据产物（编 xtask → `build-sidecar` → 上传；手动 / 每周定时 / `v*` 标签），`deps-audit` 作业跑 `cargo deny` 依赖审计（PR 时也跑）；Windows 上的单测与前端构建由 `rust.yml` 的 windows 作业每次推送都跑。
-- 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 `cargo xtask pre-push`（fmt → clippy 含 hm-ui wasm32 → lint-attrs → de-npm-check 去 npm 判据 → mod-cycles `--check` 模块环棘轮 → i18n-audit → golden-diff `--audit --full` → notices `--check` → `min-tests --run` 用例数下限）；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，重型步骤各自经它排锁。
+- 本地门禁入口 `cargo xtask pre-push`；单项另有 `cargo xtask i18n-audit --check`（文案键缺失 / 占位符不一致即红）、`cargo xtask verify-production-build`（版本号三方一致、卡库快照上限、安装器形状、`tauri.conf.json` 的 `bundle.resources` 覆盖 `data/` 与 `locales/` 全部文件、`LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt` 随包且第三方声明与 `Cargo.lock` 同步、hm-ui 主窗页与悬浮层页自检）、`cargo xtask min-tests --run`（逐套跑 cargo test 并判用例数下限；`--check` 只校验 `xtask/min-tests.json` 本身）。棘轮与基线的数字以文件为准，不在这里写死：用例数下限 `xtask/min-tests.json`、模块环 `xtask/mod-cycles.json`（`cargo xtask mod-cycles --check`）、生产走不到的公开函数 `xtask/src/tasks/dead_pub_fns.rs`（`cargo xtask dead-pub-fns`）、hm-ui 体积 `crates/hm-ui/size-budget.json`（`cargo xtask ui-size`）。
+- Rust：`cargo fmt --check`、`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含复杂度门禁 `cognitive_complexity`，阈值见 `clippy.toml`）、`cargo test --workspace --all-features`（金标夹具缺失即失败，不会静默跳过）。hm-ui 另有 wasm32 clippy（`cargo clippy --locked --manifest-path crates/hm-ui/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings`），hm-browser 的 fmt / clippy / test 在 `cascade-smoke-rs.yml` 里跑。
+- `.github/workflows/rust.yml`：全分支 push 与 PR 触发（纯文档改动 `docs/**`、`*.md` 与只改 `windows-verify.yml` 的除外；`candidate/<完整 SHA>` 标签或带 `candidate_sha` 的手动运行可补验同一提交），同分支旧运行自动取消；2026-11-06 起原 `ci.yml` 并入本工作流。`golden-audit` 核对候选身份（含 `check-candidate.Tests.sh`），逐提交用该提交自己的 `fixtures/golden/BLESS.allow` 核对金标改动，并跑 `cargo xtask i18n-audit --check`（金标审计红了照跑）；Ubuntu 先走前端构建链（`build-ui --dev` → `stage-tauri` → `verify-bundle`），再跑 xtask 门禁（`notices --check`、根与 hm-ui 的 fmt、`de-npm-check`、`lint-attrs`、`mod-cycles --check`、`dead-pub-fns`）、根与 hm-ui wasm32 的 clippy，测试经 `min-tests --run` 跑根工作区与 hm-ui 两套并判用例数下限，另出 `cargo llvm-cov` 覆盖率产物（明细以 `rust.yml` 为准），末步断言工作区无改动（含未跟踪文件）；`windows-clippy` 用 `x86_64-pc-windows-gnu` 交叉 clippy 覆盖 `cfg(windows)` 代码；Windows 作业跑测试；`package` 作业先过 hm-ui 体积门禁（`cargo xtask ui-size`），再 `cargo tauri build`（msi + nsis，上传 artifact），断言 Release 带 PDB、安装包体积不超限（`cargo xtask installer-size`），然后**静默安装 NSIS 包 → `--smoke` → 金标 `--replay` → 带 `/DELETEAPPDATA` 静默卸载，核对安装目录、用户数据目录与凭据删净**。
+- `.github/workflows/release.yml`：只在 `v*` tag 触发；先断言 tag 所在提交上七项必需检查（`rust.yml` 五项、`cascade-smoke-rs.yml` 两项）全部成功，另有作业按全部历史重跑金标审计；出包作业先用 `cargo xtask versions --tag` 核对版本，只读出 msi + nsis + `SHA256SUMS`，另一个作业建 **draft** Release。
+- `.github/workflows/windows-verify.yml`：`sidecar` 作业只出 `HmReader.exe` 侧车证据产物（编 xtask → `build-sidecar` → 上传；手动 / 每周定时 / `v*` 标签），`deps-audit` 作业跑 `cargo deny`（advisories / licenses / bans / sources，审根工作区、hm-ui、hm-browser 三份锁文件；推 `feat/rust-rewrite` / `master`、对这两个分支的 PR、`candidate/**` 与 `v*` 标签、每周与手动都会触发）；Windows 上的单测与前端构建由 `rust.yml` 的 windows 作业每次推送都跑。
+- `.github/workflows/cascade-smoke-rs.yml`：按路径触发（可用 `candidate/**` 标签补验），两个必过作业：hm-browser 的 fmt / clippy / test，以及无头 Chrome 里的 Rust 版真层叠冒烟；两项都在 `release.yml` 的必需检查里。
+- `.github/workflows/bench.yml`：每周与手动跑 `#[ignore]` 的基准，不进必需检查；`.github/dependabot.yml` 每周升级 action 版本。
+- 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 `cargo xtask pre-push`（步骤以 `cargo xtask pre-push --list` 为准）；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，重型步骤各自经它排锁。
 - 去 npm 进度：`cargo xtask de-npm-check` 列出仍受控的 `*.ts` / `*.mjs` / `*.js` / `*.cjs` / `package*.json` / `tsconfig*.json` / JS 锁文件（运行期 JS 白名单 `crates/hm-ui/boot.js`、`crates/hm-browser/assets/tauri-mock.js` 除外，白名单文件被删报「白名单过期」）与工作流里的 npm / npx / pnpm / yarn / bun / `node <参数>` 调用，全部为 0 才算完成（r15 去 npm 后应为 0）。
 
 ### 更新检查源
@@ -311,9 +314,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1
 ### 安装包内容与体积
 
 仓库里已没有 `package.json` 与 node_modules（r15 去 npm；此前 2026-09-22 已删除战棋模拟引擎 `@firestone-hs/simulate-bgs-battle`）。运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist`（`dist/tauri`）由 `cargo xtask stage-tauri` 只装配 hm-ui 产物（主窗页、悬浮层页与两个 WASM 包及样式 / 图标资源）。
-随包资源为 `locales/`、`data/`（其中两份卡库快照 `cards-snapshot-*.json.gz` 各有 3 MB 上限断言）与 `LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt`。
+随包资源为 `locales/`、`data/`（其中两份卡库快照 `cards-snapshot-*.json.gz` 各有 3 MiB 上限断言）与 `LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt`。
 `THIRD-PARTY-NOTICES.txt` 由 `cargo xtask notices`（cargo-about，msvc 目标的运行期依赖）生成并入库；外部依赖一变，`cargo xtask verify-production-build` 就会要求重新生成。
-WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.8 MB；没有 WebView2 运行时的机器装包时仍需联网下载运行时本体）。CI 出包后由 `cargo xtask installer-size` 断言 msi / nsis 各不超过 40 MiB，实际体积打印在 CI 日志里，首批实测后按实际收紧。
+WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.8 MB；没有 WebView2 运行时的机器装包时仍需联网下载运行时本体）。CI 出包后由 `cargo xtask installer-size` 断言 msi / nsis 的体积，实际体积打印在 CI 日志里；上限规则见 `xtask/src/tasks/installer_size.rs` 头注释（总闸 40 MiB，`scripts/installer-size-baseline.json` 登记了实测时按实测 × 1.2 收紧）。
 
 ### 冒烟测试
 
@@ -321,7 +324,7 @@ WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.
 它在一次性临时 userData 里起主窗与悬浮层，**不**起常驻服务（托盘 / 热键 / 剪贴板 / 更新检查一律跳过，也不碰 `log.config`），
 等两个窗口的渲染层都发出 `renderer-ready`（上限 30 s）后写结果文件（`SMOKE_OK` 或 `SMOKE_FAIL <原因>`）并退出——白屏、入口脚本抛错、资源没打进包都会失败。
 原生恢复验收可追加 `--smoke-hold-ms=60000`：两窗就绪后停留指定毫秒，期间每秒向 stdout 输出 `SMOKE_STATE_STREAM <JSON>`（订阅代次、在途消息/字节、停写和遗留计数），结束时重新检查当前页面就绪状态。参数只接受配合 `--smoke` 的单个 `0..300000` 整数，默认 `0`；非法值在初始化用户数据与窗口之前失败。重载会作废旧页面的就绪标记；遗留字节是旧订阅未 ACK 的保守上界，重载保留，WebView 销毁才清除。
-CI 的 Windows 作业在出包后静默安装 NSIS 包、跑 `--smoke`、再用 `--replay` 跑一份真实竞技场金标，最后静默卸载并核对安装目录删净。
+CI 的 `package` 作业在出包后静默安装 NSIS 包、跑 `--smoke`、再用 `--replay` 跑一份真实竞技场金标，最后带 `/DELETEAPPDATA` 静默卸载，核对安装目录、用户数据目录与凭据删净。
 `--smoke` 读不到自定义 userData、也不起第二阶段，验证启动类问题要用隔离 userData 的普通启动。
 
 ### 离线回放调试
@@ -349,7 +352,10 @@ data/rules/          外置规则表（奥秘条件 DSL、生成池等）
 docs/                路线图、架构规格、补丁日 SOP、真机验收计划（分工见 docs/README.md）
 fixtures/golden/     金标快照与日志原件（Rust 回归基准）
 locales/             zh-CN / en-US 界面文案
-scripts/licenses/    cargo-about 的配置与模板（THIRD-PARTY-NOTICES.txt）
+xtask/               构建、装配、门禁与源码锁（cargo xtask help 列出全部任务；source-locks.d/、min-tests.json、mod-cycles.json）
+scripts/             预检 doctor.ps1、开发启动 start-dev.ps1 与 windows/heap-debugger.*、pre-push.sh 与 githooks/、候选身份 check-candidate.sh、
+                     安装包体积基线 installer-size-baseline.json、cargo-about 的配置与模板 licenses/
+.github/workflows/   CI 工作流（见上文“质量门禁与 CI”）
 ```
 
 > Electron 主进程时代的 `src/main/`（日志监控、tracker、cards、stats、窗口与打包链）在分支
@@ -398,7 +404,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 
 Requires a Rust toolchain pinned by `rust-toolchain.toml` (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the standalone `HmReader.exe` from `crates/hm-memory/`, kept for external tools only); Node.js / npm are no longer needed (removed in r15). The app itself links `hm-memory` as a library and reads memory on an in-process thread; no sidecar executable ships with the installer.
 
-`cargo tauri dev` runs the app (its `beforeDevCommand` runs `cargo xtask build-ui --dev`, `cargo xtask stage-tauri` and `cargo xtask verify-bundle`; `hm-app` embeds `dist/tauri` at compile time, so for a plain `cargo build` run `cargo xtask build-ui && cargo xtask stage-tauri` first — the main window and the overlay / panel windows are the two `crates/hm-ui` WASM bundles); `cargo tauri build` produces the Windows installers. On Windows, `scripts/start-dev.ps1` (`powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1`) runs `cargo tauri dev` after lockfile pre-checks under a native heap-debugger runner, keeping logs and crash dumps in `target/dev-sessions/`; only one dev session runs per workspace. CI: `.github/workflows/rust.yml` (which absorbed the former `ci.yml` on 2026-11-06) runs a per-commit golden bless audit together with the i18n audit, the xtask frontend build chain plus fmt / clippy / test / coverage on Ubuntu, a `x86_64-pc-windows-gnu` cross clippy, the tests on Windows, and a `package` job that runs `cargo tauri build` (msi + nsis) followed by a silent NSIS install, `--smoke`, a golden `--replay` and a silent uninstall; `.github/workflows/release.yml` checks that the seven required checks passed on the tagged commit and re-runs the golden bless audit over the full history before building a draft release; `.github/workflows/windows-verify.yml` only builds the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags) and runs a `cargo deny` dependency audit. An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `update-repo` under `[package.metadata.hearthmate]` in `crates/hm-app/Cargo.toml` or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. After dependency changes, regenerate `THIRD-PARTY-NOTICES.txt` with `cargo xtask notices` (needs `cargo install cargo-about --version 0.9.3 --locked --features cli`; `xtask notices` rejects other versions). Patch-day maintenance is described in `docs/rust/03-补丁日与规则维护.md`.
+`cargo tauri dev` runs the app (its `beforeDevCommand` runs `cargo xtask build-ui --dev`, `cargo xtask stage-tauri` and `cargo xtask verify-bundle`; `hm-app` embeds `dist/tauri` at compile time, so for a plain `cargo build` run `cargo xtask build-ui && cargo xtask stage-tauri` first — the main window and the overlay / panel windows are the two `crates/hm-ui` WASM bundles); `cargo tauri build` produces the Windows installers. On Windows, `scripts/start-dev.ps1` (`powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1`) runs `cargo tauri dev` after lockfile pre-checks under a native heap-debugger runner, keeping logs and crash dumps in `target/dev-sessions/`; only one dev session runs per workspace. CI: `.github/workflows/rust.yml` (which absorbed the former `ci.yml` on 2026-11-06) runs a per-commit golden bless audit together with the i18n audit, the xtask frontend build chain plus fmt / clippy / test / coverage on Ubuntu, a `x86_64-pc-windows-gnu` cross clippy, the tests on Windows, and a `package` job that runs `cargo tauri build` (msi + nsis) followed by a silent NSIS install, `--smoke`, a golden `--replay` and a silent uninstall; `.github/workflows/release.yml` checks that the seven required checks passed on the tagged commit and re-runs the golden bless audit over the full history before building a draft release; `.github/workflows/windows-verify.yml` only builds the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags) and runs a `cargo deny` dependency audit (also on pushes and PRs to `feat/rust-rewrite` / `master`); `.github/workflows/cascade-smoke-rs.yml` adds two required checks (hm-browser fmt / clippy / test and the Rust cascade smoke in headless Chrome); `.github/workflows/bench.yml` runs the ignored benchmarks weekly, outside the required checks. Local gate steps: `cargo xtask pre-push --list`. An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `update-repo` under `[package.metadata.hearthmate]` in `crates/hm-app/Cargo.toml` or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. After dependency changes, regenerate `THIRD-PARTY-NOTICES.txt` with `cargo xtask notices` (needs `cargo install cargo-about --version 0.9.3 --locked --features cli`; `xtask notices` rejects other versions). Patch-day maintenance is described in `docs/rust/03-补丁日与规则维护.md`.
 
 ### License
 
