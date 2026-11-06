@@ -229,15 +229,6 @@ impl ArtFetchPool {
         limiter.allow(now_ms)
     }
 
-    /// 排一次回源。同键已在途返回 `false`（去重）；负缓存期内、原画代图未到期（真机缺陷 #15）也返回 `false`。
-    pub fn request<S: ArtSink + 'static>(
-        &self,
-        sink: &std::sync::Arc<S>,
-        art: hm_data::art::url::NormalizedCardArt,
-    ) -> bool {
-        matches!(self.enqueue(sink, art), Some((_, true)))
-    }
-
     /// 排（或并入）一次回源并等结果，最多 `timeout`（B4-06）。返回回源是否成功；
     /// 负缓存期内 / 原画代图未到期 / 超时 / 池不可用返回 `false`。
     pub fn request_and_wait<S: ArtSink + 'static>(
