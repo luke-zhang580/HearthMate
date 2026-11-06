@@ -254,7 +254,7 @@ fn unregistered_sideboard_owner_lists_nothing() {
     assert!(t.dynamic_related("M_2").is_none());
 }
 
-/// Q16：范达尔·鹿盔只说牌库里的抉择牌受影响，不是减费也不是加成（界面标题“受影响的牌”）。
+/// `card-support-questions.md` Q16：范达尔·鹿盔只说牌库里的抉择牌受影响，不是减费也不是加成（界面标题“受影响的牌”）。
 #[test]
 fn fandral_lists_choose_one_cards_in_the_deck_as_affected() {
     let mut cards = deck_cards();
@@ -274,7 +274,7 @@ fn fandral_lists_choose_one_cards_in_the_deck_as_affected() {
     assert_eq!(names(&vm), vec!["CO_1"]);
 }
 
-/// Q16：蒸汽清洁器摧毁牌库里不在起始套牌的牌。列出已知的洗入牌；身份隐藏的洗入牌确定也在其中，
+/// `card-support-questions.md` Q16：蒸汽清洁器摧毁牌库里不在起始套牌的牌。列出已知的洗入牌；身份隐藏的洗入牌确定也在其中，
 /// 按背面朝上计数。
 #[test]
 fn steamcleaner_lists_shuffled_in_cards_and_counts_hidden_ones() {
@@ -302,7 +302,7 @@ fn tracker_with(extra: Vec<CardData>) -> Tracker {
         .with_now(Box::new(|| 1_789_819_200_000))
 }
 
-/// Q14：始祖龟旅行者“抽一张其他嘲讽随从牌”，牌库里另一张始祖龟旅行者不算候选。
+/// `card-support-questions.md` Q14：始祖龟旅行者“抽一张其他嘲讽随从牌”，牌库里另一张始祖龟旅行者不算候选。
 #[test]
 fn tortollan_traveler_skips_its_own_copies() {
     let mut t = tracker_with(vec![
@@ -316,7 +316,7 @@ fn tortollan_traveler_skips_its_own_copies() {
     assert_eq!(names(&vm), vec!["TAUNT_1"]);
 }
 
-/// Q14：巨型图腾埃索尔给“所有其他图腾”加成，牌库里的另一张埃索尔不列为受影响。
+/// `card-support-questions.md` Q14：巨型图腾埃索尔给“所有其他图腾”加成，牌库里的另一张埃索尔不列为受影响。
 #[test]
 fn eysor_buffs_other_totems_but_not_its_own_copies() {
     let mut t = tracker_with(vec![
@@ -331,7 +331,7 @@ fn eysor_buffs_other_totems_but_not_its_own_copies() {
     assert_eq!(names(&vm), vec!["TOTEM_1"]);
 }
 
-/// Q14：追踪术“从你的牌库中发现一张牌”没有限定词，牌库里的另一张追踪术照常算候选。
+/// `card-support-questions.md` Q14：追踪术“从你的牌库中发现一张牌”没有限定词，牌库里的另一张追踪术照常算候选。
 #[test]
 fn tracking_can_find_its_own_copy() {
     let mut t = tracker_with(vec![with_class(
