@@ -332,7 +332,7 @@ pub async fn main(argv: &[String], crate_dir: &Path) -> i32 {
     };
     let mut failed = 0;
     if !o.sizes_only {
-        let server = match crate::server::start(&o.dist, 0, "index.html", true).await {
+        let server = match crate::server::start(&o.dist, 0, true).await {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("[hm-ui measure] {e}");

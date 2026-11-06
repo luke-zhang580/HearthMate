@@ -265,7 +265,7 @@ pub async fn run(args: &Args) -> R<i32> {
     let _ = std::fs::remove_dir_all(&out_dir);
     std::fs::create_dir_all(&out_dir).ctx(&format!("建 {}", out_dir.display()))?;
 
-    let server = crate::server::start(&dist, 0, main_page, false).await?;
+    let server = crate::server::start(&dist, 0, false).await?;
     let session = Session::launch().await?;
     let smoke = Smoke {
         repo: args.repo.clone(),
@@ -384,7 +384,7 @@ pub async fn probe(args: &Args) -> R<i32> {
     let light = a.get(4).map(String::as_str) == Some("light");
     let actions = a.get(6).cloned().unwrap_or_default();
     let main_page = conf_main_page(&args.repo)?;
-    let server = crate::server::start(&args.dist(), 0, main_page, false).await?;
+    let server = crate::server::start(&args.dist(), 0, false).await?;
     let session = Session::launch().await?;
     let smoke = Smoke {
         repo: args.repo.clone(),
@@ -456,8 +456,7 @@ pub async fn serve(args: &Args) -> R<i32> {
             other => return Err(format!("未知参数 {other}")),
         }
     }
-    let index = conf_main_page(&args.repo)?;
-    let server = crate::server::start(&root, port, index, false).await?;
+    let server = crate::server::start(&root, port, false).await?;
     println!(
         "cascade-smoke static server: {} (root {})",
         server.origin,

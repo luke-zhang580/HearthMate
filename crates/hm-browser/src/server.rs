@@ -1,6 +1,6 @@
 //! 本地静态服务（替代 `scripts/cascade-smoke/server.mjs` 与 `crates/hm-ui/tools/measure.mjs` 的 `startServer`）。
 //!
-//! 服务已构建的产物目录：URL 路径与目录下的文件路径逐段相同（不做任何改写），`/` 给 `index`；
+//! 服务已构建的产物目录：URL 路径与目录下的文件路径逐段相同（不做任何改写），`/` 给主窗页 `index.html`；
 //! `.wasm` 按 `application/wasm` 发（否则胶水 JS 的 `instantiateStreaming` 失败、退回整包读入并打一条 console 警告）。
 //! 越出根目录 → 403，读不到（含目录）→ 404 `not found: <rel>`。皮肤草稿的两个替身端点复用 `hm_contract::skin::draft`：
 //! `/__mock/skin-catalog` 回内置皮肤目录；`POST /__mock/skin-evaluate` 按 `content-length`（≤ 512 KiB，缺省或超限即断开）
@@ -28,7 +28,6 @@ impl Drop for Server {
 
 struct Conf {
     root: PathBuf,
-    index: String,
     /// measure 版服务带 `cache-control: no-store`
     no_store: bool,
 }
@@ -55,17 +54,13 @@ fn mime(path: &Path) -> &'static str {
 }
 
 /// 起服务：`port = 0` 取随机端口，只听 127.0.0.1。
-pub async fn start(root: &Path, port: u16, index: &str, no_store: bool) -> R<Server> {
+pub async fn start(root: &Path, port: u16, no_store: bool) -> R<Server> {
     let root = std::fs::canonicalize(root).ctx(&format!("产物目录 {}", root.display()))?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
         .ctx("监听端口")?;
     let addr = listener.local_addr().ctx("取监听地址")?;
-    let conf = Arc::new(Conf {
-        root,
-        index: index.to_owned(),
-        no_store,
-    });
+    let conf = Arc::new(Conf { root, no_store });
     let task = tokio::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
             let conf = Arc::clone(&conf);
@@ -176,11 +171,11 @@ async fn respond(conf: &Conf, target: &str) -> (u16, Option<&'static str>, Vec<u
         return (400, Some("text/plain"), b"bad request".to_vec());
     };
     let rel_or_index = if rel.is_empty() {
-        conf.index.clone()
+        "index.html"
     } else {
-        rel.clone()
+        rel.as_str()
     };
-    let Some(file) = join_inside(&conf.root, &rel_or_index) else {
+    let Some(file) = join_inside(&conf.root, rel_or_index) else {
         return (403, None, Vec::new());
     };
     match tokio::fs::read(&file).await {
@@ -278,7 +273,7 @@ mod tests {
         assert_eq!(request_rel("/bad%zz"), None);
         // 同一静态服务的真实草稿端点复用宿主求值；不靠 JS 重写皮肤引擎。
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let server = start(root, 0, "Cargo.toml", false).await.expect("server");
+        let server = start(root, 0, false).await.expect("server");
         let input = hm_contract::ipc::SkinDraftInput {
             settings: hm_contract::skin::SkinSettings::default(),
             overlay_opacity: 0.4,
