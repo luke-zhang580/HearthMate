@@ -176,10 +176,9 @@ fn pool_kinds_and_declared_rules_match() {
         let got = json!({
             "cardId": card_id,
             "declared": set.has_declared_pool_rule(&card_id),
-            "kind": set.pool_kind_of(&card_id, None, None).map(|k| k.as_str()),
-            "kindWithName": set
-                .pool_kind_of(&card_id, Some("复活法术"), Some("SPELL"))
-                .map(|k| k.as_str()),
+            "kind": set.pool_kind_of(&card_id).map(|k| k.as_str()),
+            // 金标仍带这一列，取值与 kind 相同
+            "kindWithName": set.pool_kind_of(&card_id).map(|k| k.as_str()),
             "drawPool": set.draw_pool_of(&card_id),
             "genPool": set.gen_pool_of(&card_id),
         });

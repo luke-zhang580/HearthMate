@@ -396,7 +396,7 @@ fn generated_genpool_semantics_hold() {
 }
 
 #[test]
-fn pool_name_fallback_invariant_holds_on_real_names() {
+fn grave_pool_kinds_come_only_from_the_table() {
     let set = rules();
     let cards = fixture();
     let pools = set.pools();
@@ -406,26 +406,13 @@ fn pool_name_fallback_invariant_holds_on_real_names() {
         .keys()
         .chain(pools.draw_pool_rules().keys())
     {
-        if pools.pool_rules().contains_key(id) {
-            continue;
+        if !pools.pool_rules().contains_key(id) {
+            assert_eq!(set.pool_kind_of(id), None, "{id}");
         }
-        let Some(c) = cards.get(id) else { continue };
-        assert_eq!(
-            set.pool_kind_of(id, Some(&c.name), Some(&c.card_type)),
-            None,
-            "{id}「{}」被名称兜底命中（C-01）",
-            c.name
-        );
     }
     for (id, kind) in pools.pool_rules() {
-        let c = cards
-            .get(id)
-            .unwrap_or_else(|| panic!("墓地池 {id} 不在夹具"));
-        assert_eq!(
-            set.pool_kind_of(id, Some(&c.name), Some(&c.card_type)),
-            Some(*kind),
-            "{id}"
-        );
+        assert!(cards.get(id).is_some(), "墓地池 {id} 不在夹具");
+        assert_eq!(set.pool_kind_of(id), Some(*kind), "{id}");
     }
 }
 

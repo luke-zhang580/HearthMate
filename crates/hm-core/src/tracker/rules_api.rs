@@ -471,13 +471,8 @@ pub trait RulesProvider: Send + Sync {
 
     /* ───────────── hs/poolRules ───────────── */
 
-    /// TS `poolKindOf(cardId, name?, type?)`。
-    fn pool_kind_of(
-        &self,
-        card_id: &str,
-        name: Option<&str>,
-        card_type: Option<&str>,
-    ) -> Option<PoolKind>;
+    /// TS `poolKindOf(cardId)`：只认白名单，不按卡名猜。
+    fn pool_kind_of(&self, card_id: &str) -> Option<PoolKind>;
 
     /* ─────── 声明式过滤器三件（`dynamicRelated` 的三支用） ─────── */
 
@@ -649,12 +644,7 @@ impl RulesProvider for NoRules {
     fn libram_reduction_on_death(&self, _card_id: &str) -> Option<i64> {
         None
     }
-    fn pool_kind_of(
-        &self,
-        _card_id: &str,
-        _name: Option<&str>,
-        _card_type: Option<&str>,
-    ) -> Option<PoolKind> {
+    fn pool_kind_of(&self, _card_id: &str) -> Option<PoolKind> {
         None
     }
 }
@@ -730,12 +720,7 @@ mod tests {
             fn libram_reduction_on_death(&self, _c: &str) -> Option<i64> {
                 None
             }
-            fn pool_kind_of(
-                &self,
-                _c: &str,
-                _n: Option<&str>,
-                _t: Option<&str>,
-            ) -> Option<super::PoolKind> {
+            fn pool_kind_of(&self, _c: &str) -> Option<super::PoolKind> {
                 None
             }
         }

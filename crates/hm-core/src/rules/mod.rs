@@ -272,32 +272,20 @@ impl RuleSet {
         self.secrets.secret_source_eliminations(pool_ids, allowed)
     }
 
-    /// TS `poolRules.hasDeclaredPoolRule`：该 id 是否已有声明式池规则
-    ///（生成池 / 抽牌池）——有则名称兜底让位（表级不变量 C-01）。
+    /// TS `poolRules.hasDeclaredPoolRule`：该 id 是否已有声明式池规则（生成池 / 抽牌池）。
     #[must_use]
     pub fn has_declared_pool_rule(&self, card_id: &str) -> bool {
         let base = strip_set_prefix(card_id);
         self.gen_pool.rules().contains_key(base) || self.pools.draw_pool_of(card_id).is_some()
     }
 
-    /// TS `poolRules.poolKindOf`：查询卡 → 墓地池种类；先查白名单，再按名称兜底。
-    ///
-    /// 名称兜底的前提：无声明式规则且 `card_type` 是随从 / 法术（或未知）。
+    /// TS `poolRules.poolKindOf`：查询卡 → 墓地池种类，只认白名单，不按卡名猜。
     #[must_use]
-    pub fn pool_kind_of(
-        &self,
-        card_id: &str,
-        name: Option<&str>,
-        card_type: Option<&str>,
-    ) -> Option<PoolKind> {
-        let base = strip_set_prefix(card_id);
-        if let Some(kind) = self.pools.pool_rules().get(base) {
-            return Some(*kind);
-        }
-        if self.has_declared_pool_rule(base) {
-            return None;
-        }
-        pools::pool_kind_by_name(name, card_type)
+    pub fn pool_kind_of(&self, card_id: &str) -> Option<PoolKind> {
+        self.pools
+            .pool_rules()
+            .get(strip_set_prefix(card_id))
+            .copied()
     }
 
     /// TS `poolRules.drawPoolOf`。
@@ -419,7 +407,7 @@ impl RuleSet {
 
 #[cfg(test)]
 mod tests {
-    use super::{RuleSet, RULE_FILES};
+    use super::{PoolKind, RuleSet, RULE_FILES};
     use std::path::PathBuf;
 
     fn repo_rules_dir() -> PathBuf {
@@ -433,7 +421,17 @@ mod tests {
     #[test]
     fn missing_dir_degrades_to_empty_tables_with_issues() {
         let rules = RuleSet::load(&PathBuf::from("/nonexistent-hm-rules"));
-        assert_eq!(rules.rule_data_issues().len(), RULE_FILES.len());
+        let issues: Vec<String> = rules
+            .rule_data_issues()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        for (file, _) in RULE_FILES {
+            assert!(
+                issues.iter().any(|i| i.contains(file)),
+                "{file}：{issues:?}"
+            );
+        }
         assert_eq!(rules.rule_game_build(), "");
         assert!(rules.secrets().triggers().is_empty());
         assert!(rules.pools().pool_rules().is_empty());
@@ -442,7 +440,7 @@ mod tests {
         assert!(rules
             .secrets_eliminated_by(super::SecretTrigger::MinionPlayed, None)
             .is_empty());
-        assert!(rules.pool_kind_of("BRM_017", None, None).is_none());
+        assert!(rules.pool_kind_of("BRM_017").is_none());
     }
 
     #[test]
@@ -840,15 +838,18 @@ mod tests {
         }
     }
 
+    /// 墓地池只认显式登记：恩佐斯一族按各自卡效分流。
     #[test]
-    fn declared_rules_win_over_name_fallback() {
+    fn grave_pools_come_only_from_registered_ids() {
         let rules = RuleSet::load(&repo_rules_dir());
-        // DMF_002「恩佐斯，深海之神」有生成池规则，不得被恩佐斯正则判成亡语池。
+        // 「恩佐斯，深渊之神」要的是“各种类型一只”的生成池，不是亡语池。
         assert!(rules.has_declared_pool_rule("DMF_002"));
-        assert_eq!(
-            rules.pool_kind_of("DMF_002", Some("恩佐斯，深海之神"), Some("MINION")),
-            None
-        );
+        assert_eq!(rules.pool_kind_of("DMF_002"), None);
+        // 「恩佐斯，梦境之末」的复活技能取阵亡的亡语随从；复刻的玛瑙主教与原版同池。
+        assert_eq!(rules.pool_kind_of("BE_017"), Some(PoolKind::Deathrattle));
+        assert_eq!(rules.pool_kind_of("WON_057"), Some(PoolKind::Resurrect));
+        // 中文卡名「复活」的 DRG_099t2 实际是召唤一条龙。
+        assert_eq!(rules.pool_kind_of("DRG_099t2"), None);
     }
 
     /// 37.0「黑暗帝国的统治」（BE，按 HSJSON build 255026 卡文核对）新增条目的接线：

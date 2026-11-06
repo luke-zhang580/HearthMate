@@ -237,13 +237,8 @@ impl RulesProvider for RuleSet {
         libram_per(&LIBRAM_REDUCTION_ON_DEATH, card_id)
     }
 
-    fn pool_kind_of(
-        &self,
-        card_id: &str,
-        name: Option<&str>,
-        card_type: Option<&str>,
-    ) -> Option<ApiPoolKind> {
-        RuleSet::pool_kind_of(self, card_id, name, card_type).map(pool_kind_out)
+    fn pool_kind_of(&self, card_id: &str) -> Option<ApiPoolKind> {
+        RuleSet::pool_kind_of(self, card_id).map(pool_kind_out)
     }
 
     fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {

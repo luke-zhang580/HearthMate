@@ -3,9 +3,11 @@
   "gameBuild": "256589",
   "generatedAt": "2026-10-18",
   "pool": {
-    "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml",
-    "verified": "2026-11-04",
+    "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; BE_017 / WON_057 registered explicitly when the card-name fallback was removed (HDT@2698623dc0e91491671a614ae176f9db68831aa7 NzothDreamsEnd)",
+    "verified": "2026-11-06",
     "rules": {
+      "BE_017": "deathrattle",
+      "WON_057": "resurrect",
       "BRM_017": "resurrect",
       "DAL_724": "resurrect",
       "ICC_213": "resurrect",

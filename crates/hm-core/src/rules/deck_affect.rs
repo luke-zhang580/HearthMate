@@ -317,8 +317,8 @@ impl DeckAffectTables {
                 raw.and_then(|v| v.get("playerEffects")),
             ),
             copied_from_opponent_creators,
-            src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
-            verified: verified.unwrap_or_else(|| "2026-09-09".to_owned()),
+            src: src.unwrap_or_default(),
+            verified: verified.unwrap_or_default(),
         }
     }
 
@@ -591,6 +591,8 @@ mod tests {
             super::FILE.to_owned(),
             serde_json::json!({
                 "schema": super::SCHEMA,
+                "src": "test",
+                "verified": "2026-11-06",
                 "rules": {},
                 "copiedFromOpponentCreators": {
                     "EX1_339": "Thoughtsteal",

@@ -72,8 +72,8 @@ mod trigger_rules {
         fn libram_reduction_on_death(&self, c: &str) -> Option<i64> {
             self.0.libram_reduction_on_death(c)
         }
-        fn pool_kind_of(&self, c: &str, n: Option<&str>, t: Option<&str>) -> Option<PoolKind> {
-            self.0.pool_kind_of(c, n, t)
+        fn pool_kind_of(&self, c: &str) -> Option<PoolKind> {
+            self.0.pool_kind_of(c)
         }
     }
 }

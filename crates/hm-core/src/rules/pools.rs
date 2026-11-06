@@ -1,13 +1,7 @@
 //! 墓地机制池与抽牌池规则表（TS: `archive/electron-ts:src/main/hs/poolRules.ts`）。
 //!
 //! 白名单覆盖「查询墓地的牌」（复活术 / 恩佐斯 / 任何鳍等），不是池内成员本身。
-//! 未知新卡用名称启发式兜底（恩佐斯 / Anyfin / 明确复活法术名），
-//! 宁可漏匹配也不把「复生」随从算进复活查询。
-//!
-//! 表级不变量（C-01）：已在 `GENPOOL_RULES` / `DRAW_POOL_RULES` 里有声明式规则的 id
-//! **永不走名称兜底**——`DMF_002`「恩佐斯，深海之神」要弹「各种族一只」的生成池，
-//! 不是恩佐斯正则命中的亡语池；`WON_057` 玛瑙主教复刻同理。名称兜底也只对随从 / 法术
-//! 生效，英雄皮肤 `HERO_07at`「恩佐斯，最后的手段」不查墓地。
+//! 只认表里登记的卡，不按卡名猜：新卡要显式登记。
 //!
 //! | TS | Rust |
 //! | --- | --- |
@@ -20,10 +14,7 @@
 //! | `poolKindOf` | [`super::RuleSet::pool_kind_of`]（同上） |
 //! | `cardMatchesDrawPool` | [`card_matches_draw_pool`] |
 
-use std::sync::OnceLock;
-
 use indexmap::IndexMap;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
@@ -352,49 +343,6 @@ pub fn card_matches_draw_pool(card: &DrawPoolCard, filter: &DrawPoolFilter) -> b
     true
 }
 
-/// 只匹配恩佐斯本体（名字以「恩佐斯，」/ `N'Zoth,` 开头），不误伤「恩佐斯的 xx」衍生随从。
-fn nzoth_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^恩佐斯[，,]|^n['’]zoth,").expect("内置正则必然可编译"))
-}
-
-fn anyfin_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)任何鳍|anyfin").expect("内置正则必然可编译"))
-}
-
-/// 明确的复活查询法术名，避免「复生」随从误入。
-fn resurrect_name_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)复活术|群体复活|永恒服役|玛瑙主教|^复活$|^resurrect$|mass resurrection")
-            .expect("内置正则必然可编译")
-    })
-}
-
-/// 名称兜底只对这两类查询卡生效；类型未知（卡库缺卡）时仍允许兜底。
-const NAME_FALLBACK_TYPES: [&str; 2] = ["MINION", "SPELL"];
-
-/// 名称启发式兜底（已确认无声明式规则后才调用）。
-pub(super) fn pool_kind_by_name(name: Option<&str>, card_type: Option<&str>) -> Option<PoolKind> {
-    if let Some(t) = card_type.filter(|t| !t.is_empty()) {
-        if !NAME_FALLBACK_TYPES.contains(&t.to_uppercase().as_str()) {
-            return None;
-        }
-    }
-    let n = name.unwrap_or_default();
-    if nzoth_re().is_match(n) {
-        return Some(PoolKind::Deathrattle);
-    }
-    if anyfin_re().is_match(n) {
-        return Some(PoolKind::Murloc);
-    }
-    if resurrect_name_re().is_match(n) {
-        return Some(PoolKind::Resurrect);
-    }
-    None
-}
-
 const FILE: &str = "poolRules.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.poolRules/1";
@@ -447,10 +395,10 @@ impl PoolTables {
         Self {
             pool_rules,
             draw_pool_rules,
-            pool_src: pool_src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
-            pool_verified: pool_verified.unwrap_or_else(|| "2026-09-09".to_owned()),
-            draw_src: draw_src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
-            draw_verified: draw_verified.unwrap_or_else(|| "2026-09-09".to_owned()),
+            pool_src: pool_src.unwrap_or_default(),
+            pool_verified: pool_verified.unwrap_or_default(),
+            draw_src: draw_src.unwrap_or_default(),
+            draw_verified: draw_verified.unwrap_or_default(),
         }
     }
 
@@ -509,9 +457,7 @@ impl PoolTables {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        card_matches_draw_pool, pool_kind_by_name, DrawPoolCard, DrawPoolFilter, PoolKind,
-    };
+    use super::{card_matches_draw_pool, DrawPoolCard, DrawPoolFilter};
 
     fn beast(cost: i64) -> DrawPoolCard {
         DrawPoolCard {
@@ -663,26 +609,5 @@ mod tests {
         let empty: Vec<crate::cards_db::CardData> = Vec::new();
         let got = select_draw_pool("QUERY", &highest_minion, &empty, Some(&empty));
         assert_eq!(got.as_deref().map(ids), Some(Vec::new()));
-    }
-
-    #[test]
-    fn name_fallback_only_for_minion_and_spell() {
-        assert_eq!(
-            pool_kind_by_name(Some("恩佐斯，深海之神"), Some("MINION")),
-            Some(PoolKind::Deathrattle)
-        );
-        assert_eq!(
-            pool_kind_by_name(Some("恩佐斯，最后的手段"), Some("HERO")),
-            None
-        );
-        assert_eq!(pool_kind_by_name(Some("恩佐斯的信徒"), None), None);
-        assert_eq!(
-            pool_kind_by_name(Some("任何鳍都行"), None),
-            Some(PoolKind::Murloc)
-        );
-        assert_eq!(
-            pool_kind_by_name(Some("群体复活术"), Some("SPELL")),
-            Some(PoolKind::Resurrect)
-        );
     }
 }

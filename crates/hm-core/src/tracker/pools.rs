@@ -162,14 +162,8 @@ impl Tracker {
         if let Some(assembled) = self.assemble_related(card_id, side) {
             return assembled;
         }
-        let base_id = strip_set_prefix(card_id);
         // 墓地机制池
-        let pool_kind = self.rules.pool_kind_of(
-            base_id,
-            card.map(|c| c.name.as_str()),
-            card.and_then(|c| c.card_type.as_deref()),
-        );
-        if let Some(kind) = pool_kind {
+        if let Some(kind) = self.rules.pool_kind_of(strip_set_prefix(card_id)) {
             let cards = self.pool_by_kind(kind, side);
             if cards.is_empty() {
                 return None;
