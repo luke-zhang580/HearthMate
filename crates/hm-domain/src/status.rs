@@ -375,7 +375,11 @@ mod tests {
         // 优先表里一条都没有：按页面顺序取第一条
         hs.hs_window = None;
         hs.store_issues = None;
-        hs.hotkey_register_error = Some("Alt+H".into());
+        hs.hotkey_register_failures = Some(vec![HotkeyRegisterFailure {
+            key: "hotkeyToggleOverlay".into(),
+            accel: "Alt+H".into(),
+            ..HotkeyRegisterFailure::default()
+        }]);
         let h = status_health(&input(&hs, &db, &game, flags));
         assert_eq!(
             ids(&h),
@@ -384,7 +388,7 @@ mod tests {
                 ("st-hotkey", StatusRowKind::Err),
                 ("st-autolaunch", StatusRowKind::Err),
             ],
-            "侧车开着却没上报窗口 → 跟窗 warn；旧宿主只给 hotkeyRegisterError 也算热键失败"
+            "侧车开着却没上报窗口 → 跟窗 warn；热键注册失败 → err"
         );
         assert_eq!(h.first_err.as_deref(), Some("st-hotkey"));
     }

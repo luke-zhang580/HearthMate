@@ -479,16 +479,7 @@ async fn recheck(ctx: AppCtx) {
     let dict = tr.now();
     if error {
         let lang = lang_or_default(snapshot["lang"].as_str().unwrap_or(""));
-        // 快照里没有整页（旧宿主）时退回当前帧的同一行，再不行写不带原因的句子
-        let row = snapshot_row(&snapshot, "st-logconfig").or_else(|| {
-            ctx.state.with_untracked(|s| {
-                s.as_deref()
-                    .and_then(|s| s.status.as_ref())
-                    .and_then(|st| st.page.as_ref())
-                    .and_then(|p| p.rows.iter().find(|r| r.id == "st-logconfig").cloned())
-            })
-        });
-        let text = row
+        let text = snapshot_row(&snapshot, "st-logconfig")
             .filter(|row| row.tone == StatusTone::Err)
             .map(|row| ui_text::render(tr, &row.text, &lang))
             .unwrap_or_else(|| dict.format("logConfig.error", &[("err", "")]));

@@ -1381,8 +1381,8 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 ///
 /// 声明了主窗投影的订阅（[`crate::state::FrameAudience::MainProjection`]，hm-ui 主窗包；r14-frame-keys）不靠这里逐键登记：
 /// 它只收 `hm_core::ipc::MAIN_PROJECTION_KEYS` 里的顶层键，这里的悬浮层类字段与热帧主体里的对局态 7 键（`secrets` /
-/// `grave` / `board` / `counters` / `effects` / `discover` / `bg`）一并不收，`status` 收整份（同主窗）。没声明受众的主窗
-/// （r15 删 TS 主窗前的 TS 桥；现只剩旧宿主协议的兜底）照旧收 [`crate::state::FrameAudience::Main`] 这一份。
+/// `grave` / `board` / `counters` / `effects` / `discover` / `bg`）一并不收，`status` 收整份（同主窗）。主窗订阅没声明受众时
+/// 收 [`crate::state::FrameAudience::Main`] 这一份。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
 fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
@@ -4639,7 +4639,7 @@ mod tests {
 
     /// r14-frame-keys：生产装配的一帧里，声明了主窗投影的 hm-ui 主窗只收 `MAIN_PROJECTION_KEYS`——热帧恰好少对局态 7 键
     /// （`secrets` / `grave` / `board` / `counters` / `effects` / `discover` / `bg`）与本帧在场的悬浮层类字段，`status` 收整份；
-    /// 分片恰好少 `metaStats` / `metaStatsSources` / `metaStatsSample` / `bgPool`。没声明受众的主窗（TS 桥）那份照旧带对局态 7 键。
+    /// 分片恰好少 `metaStats` / `metaStatsSources` / `metaStatsSample` / `bgPool`。没声明受众的主窗那份照旧带对局态 7 键。
     #[test]
     fn frame_main_projection_view_keeps_only_main_projection_keys() {
         use crate::state::FrameAudience;

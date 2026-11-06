@@ -12,8 +12,8 @@
 //!   （[`hotkey_clash`]，IR2-G-22：重复就地提示、不写入），否则经设置页写回事务 `SettingsCtx::write` 写
 //!   `{ <本行键>: 组合 }`（保存点 / 本地先回显 / 失败撤回与行内提示 / 帧追平才撤，与其他行同一套，r13 ⑥）；其余键保持捕获态；
 //! - 行内错误（`.setting-error-msg[data-local]` + `i-err-f`，挂在行根末尾，同 TS `setRowError`）：宿主注册失败
-//!   （`hs.hotkeyRegisterFailures`，旧字段 `hotkeyRegisterError` 记在整层开关那一行）优先，`duplicate` 点名先占用的
-//!   那一行；否则本页被拒的重复组合——占用它的那一行改掉后提示随之撤下、记录删掉（r8）。捕获框同时挂 `.is-invalid`。
+//!   （`hs.hotkeyRegisterFailures`）优先，`duplicate` 点名先占用的那一行；否则本页被拒的重复组合——占用它的那一行
+//!   改掉后提示随之撤下、记录删掉（r8）。捕获框同时挂 `.is-invalid`。
 //!
 //! 行内错误挂在 `.ctl` 之外（行根的最后一个子节点），组件自己的视图够不着，照 TS 用 DOM 接口就地增删（锚点是捕获框，
 //! `closest('.setting-row, .row')`）。
@@ -31,7 +31,7 @@ use crate::feedback::{confirm, ConfirmSpec};
 use crate::i18n::Tr;
 use crate::pages::{icon, t_or};
 
-/// 整层开关那一行（旧字段 `hotkeyRegisterError` 只说它；确认框里单给一句动作名，TS `HOTKEY_ACTION_KEYS`）
+/// 整层开关那一行（确认框里单给一句动作名，TS `HOTKEY_ACTION_KEYS`）
 const TOGGLE_OVERLAY: &str = "hotkeyToggleOverlay";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
@@ -93,22 +93,17 @@ fn label_key_of<'a>(rows: &'a [SettingRowSchema], key: &str) -> Option<&'a str> 
 }
 
 /// 宿主报给这一行的注册失败（TS `hotkeyFailuresOf(hs).find(f => f.key === key)`）：（加速键, 重复时先占用的设置键）。
-/// `hotkeyRegisterFailures` 非空时只看它；否则旧字段 `hotkeyRegisterError`（非空）记在整层开关那一行。
 fn host_failure<'a>(hs: &'a MainHs, key: &str) -> Option<(&'a str, Option<&'a str>)> {
-    match hs.hotkey_register_failures.as_deref() {
-        Some(list) if !list.is_empty() => list.iter().find(|f| f.key == key).map(|f| {
-            let dup = matches!(f.reason, Some(HotkeyFailureReason::Duplicate));
-            (
-                f.accel.as_str(),
-                dup.then_some(f.conflicts_with.as_deref().unwrap_or_default()),
-            )
-        }),
-        _ => hs
-            .hotkey_register_error
-            .as_deref()
-            .filter(|accel| !accel.is_empty() && key == TOGGLE_OVERLAY)
-            .map(|accel| (accel, None)),
-    }
+    let failure = hs
+        .hotkey_register_failures
+        .as_deref()?
+        .iter()
+        .find(|f| f.key == key)?;
+    let dup = matches!(failure.reason, Some(HotkeyFailureReason::Duplicate));
+    Some((
+        failure.accel.as_str(),
+        dup.then_some(failure.conflicts_with.as_deref().unwrap_or_default()),
+    ))
 }
 
 /// 本行的行内错误文案（TS `syncHotkeyUi`：`failed ? hotkeyRowErrorText(failed) : dup`）；都没有为空串。
@@ -571,17 +566,10 @@ mod tests {
         assert_eq!(clash_of("", &others), None);
     }
 
-    /// TS `hotkeyFailuresOf`：新列表非空时只看列表；否则旧字段只记在整层开关那一行；`duplicate` 带上先占用的键。
+    /// TS `hotkeyFailuresOf`：按设置键取宿主清单里的那一项；`duplicate` 带上先占用的键。
     #[test]
-    fn host_failure_reads_the_list_then_the_legacy_field() {
+    fn host_failure_reads_the_host_list() {
         let hs = MainHs {
-            hotkey_register_error: Some("Alt+H".to_owned()),
-            ..MainHs::default()
-        };
-        assert_eq!(host_failure(&hs, TOGGLE_OVERLAY), Some(("Alt+H", None)));
-        assert_eq!(host_failure(&hs, "hotkeyToggleLock"), None);
-        let hs = MainHs {
-            hotkey_register_error: Some("Alt+H".to_owned()),
             hotkey_register_failures: Some(vec![
                 HotkeyRegisterFailure {
                     key: "hotkeyToggleLock".to_owned(),
@@ -597,11 +585,7 @@ mod tests {
             ]),
             ..MainHs::default()
         };
-        assert_eq!(
-            host_failure(&hs, TOGGLE_OVERLAY),
-            None,
-            "列表非空时旧字段不算"
-        );
+        assert_eq!(host_failure(&hs, TOGGLE_OVERLAY), None, "清单里没有这一行");
         assert_eq!(
             host_failure(&hs, "hotkeyToggleLock"),
             Some(("Ctrl+L", None))
@@ -610,12 +594,7 @@ mod tests {
             host_failure(&hs, "hotkeyNextDeck"),
             Some(("Ctrl+L", Some("hotkeyToggleLock")))
         );
-        let empty = MainHs {
-            hotkey_register_error: Some(String::new()),
-            hotkey_register_failures: Some(Vec::new()),
-            ..MainHs::default()
-        };
-        assert_eq!(host_failure(&empty, TOGGLE_OVERLAY), None);
+        assert_eq!(host_failure(&MainHs::default(), TOGGLE_OVERLAY), None);
     }
 
     /// statusHostIssuesDom「IR-E-08 / IR2-J-12」+ r8 的判重提示：宿主失败优先；重复点名那一行的标签（没有标签退回

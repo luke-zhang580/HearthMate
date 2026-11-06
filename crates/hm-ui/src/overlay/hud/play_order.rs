@@ -209,7 +209,7 @@ mod tests {
         assert!(row.right.contains(&tr.get("marker.ELUSIVE")));
         assert!(
             !row.right.contains(&taunt),
-            "current tags replace legacy marks"
+            "current tags replace the compact marks"
         );
     }
 

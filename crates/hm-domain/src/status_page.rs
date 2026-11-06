@@ -1509,29 +1509,6 @@ pub fn hotkey_row_id(key: &str) -> &'static str {
     crate::settings_ui_schema::row_id_of_key(key).unwrap_or("set-hotkey")
 }
 
-/// 注册失败的热键清单（`ui/hostIssues.ts:290-298` 的 `hotkeyFailuresOf`）：旧宿主只给 `hotkeyRegisterError` 时
-/// 退化成「显示 / 隐藏悬浮层」那一条。
-fn hotkey_failures_of(hs: &HsVM) -> Vec<HotkeyRegisterFailure> {
-    if let Some(failures) = hs
-        .hotkey_register_failures
-        .as_ref()
-        .filter(|f| !f.is_empty())
-    {
-        return failures.clone();
-    }
-    hs.hotkey_register_error
-        .as_deref()
-        .filter(|e| !e.is_empty())
-        .map(|accel| {
-            vec![HotkeyRegisterFailure {
-                key: "hotkeyToggleOverlay".to_string(),
-                accel: accel.to_string(),
-                ..HotkeyRegisterFailure::default()
-            }]
-        })
-        .unwrap_or_default()
-}
-
 /// 热键行正文（`ui/hostIssues.ts:320-329` 的 `hotkeyStatusText`，IR2-J-12）：系统拒绝的与本应用内重复的分开说。
 fn hotkey_status_text(failures: &[HotkeyRegisterFailure]) -> UiText {
     let accels = |list: Vec<&HotkeyRegisterFailure>| {
@@ -1559,13 +1536,12 @@ fn hotkey_status_text(failures: &[HotkeyRegisterFailure]) -> UiText {
     UiText::join_key(parts, "list.sepClause")
 }
 
-/// 热键行（`app.ts:1756-1774`，D4 / IR-E-08）：失败才露出，err +「去设置」深链到第一个失败的那一行。
+/// 热键行（`app.ts:1756-1774`，D4 / IR-E-08）：宿主的注册失败清单（`ui/hostIssues.ts:290-298` 的 `hotkeyFailuresOf`）
+/// 非空才露出，err +「去设置」深链到第一个失败的那一行。
 fn hotkey_line(hs: &HsVM) -> Option<Line> {
-    let failures = hotkey_failures_of(hs);
+    let failures = hs.hotkey_register_failures.as_deref()?;
     let anchor = hotkey_row_id(&failures.first()?.key);
-    Some(
-        Line::new(StatusTone::Err, hotkey_status_text(&failures)).act(go("act.goSettings", anchor)),
-    )
+    Some(Line::new(StatusTone::Err, hotkey_status_text(failures)).act(go("act.goSettings", anchor)))
 }
 
 /// 开机自启行（`app.ts:1775-1785`）。
@@ -2991,7 +2967,6 @@ mod tests {
     #[test]
     fn hotkey_row_lists_all_failures_and_links_the_first() {
         let mut fx = Fx::healthy();
-        fx.hs.hotkey_register_error = Some("Ctrl+L".into());
         fx.hs.hotkey_register_failures = Some(vec![
             HotkeyRegisterFailure {
                 key: "hotkeyToggleLock".into(),
@@ -3034,10 +3009,10 @@ mod tests {
             fx.text("st-hotkey"),
             "status.hotkeyRegisterFailed|accel=Ctrl+Llist.sepClausestatus.hotkeyDuplicate|accel=Alt+H"
         );
-        // 旧宿主只给 hotkeyRegisterError：退化成「显示 / 隐藏悬浮层」那一行
+        fx.hs.hotkey_register_failures = Some(Vec::new());
+        assert!(fx.row("st-hotkey").is_none(), "清单为空时行收起");
         fx.hs.hotkey_register_failures = None;
-        let row = fx.row("st-hotkey").expect("露出");
-        assert_eq!(row.actions[0].anchor.as_deref(), Some("set-hotkey"));
+        assert!(fx.row("st-hotkey").is_none());
     }
 
     fn session(wins: i64, losses: i64, bg_games: i64) -> SessionRecapVM {

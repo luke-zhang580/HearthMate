@@ -455,13 +455,10 @@ fn apply_summary(summary: MatchSummary) {
         }
         b.summary_retry_delay_ms = RETRY_BASE_MS;
     });
-    // 下拉选项读宿主 `filterOptions`（恒给）；旧宿主没有时退回 `facets`
-    let facets = summary
-        .filter_options
-        .clone()
-        .unwrap_or_else(|| summary.facets.clone());
+    // 下拉选项读宿主 `filterOptions`
+    let facets = summary.filter_options.clone().map(Arc::new);
     sto(|s| {
-        s.facets.set(Some(Arc::new(facets)));
+        s.facets.set(facets);
         s.summary.set(Some(Arc::new(summary)));
         s.summary_failed.set(false);
     });

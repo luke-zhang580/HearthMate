@@ -19,7 +19,7 @@
 //! 设置页皮肤编辑器（`pages::settings::skin`）用 `hm_contract::skin` 纯函数（与宿主同一份引擎）现算主窗那一套
 //! `SkinVM`，经 [`apply_preview`] 走同一条注入路径；预览没落盘就离开控件时 [`reapply`] 扳回宿主那一套；
 //! 「全部重置外观」先 [`clear`]。系统深浅色的信号由 [`prefers_light`] / [`prefers_light_now`] 读（编辑器派生
-//! `auto` 基底时要用）。宿主帧里没有 `skin`（老宿主）时不注入，界面停在首屏预写 / tokens.css 静态默认值。
+//! `auto` 基底时要用）。帧里没有 `skin` 时不注入，界面停在首屏预写 / tokens.css 静态默认值。
 //!
 //! 两个注入点（WASM 批 4 起，w4-shell）：主窗 [`install`]（取 `main` / `autoLight.main`，底图失败给 warn toast）与悬浮层 /
 //! 独立面板窗 [`install_with`]`(…, `[`overlay_vm`]`, …)`（取 `overlay` / `autoLight.overlay`；那一套带 `panelAlpha`，注入时另写

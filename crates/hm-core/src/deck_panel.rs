@@ -1991,7 +1991,7 @@ mod tests {
     }
 
     /// overlayConstructed/opp.ts 推测段：宿主给了逐张概率即「推测」，未见的牌写 `formatDrawPct(prob)`，已见的不写；
-    /// 导入了卡组时推测段不出百分比；一张都没给概率（旧宿主只给核心牌）时也不写。
+    /// 导入了卡组时推测段不出百分比；一张都没给概率（原型只有核心牌）时也不写。
     #[test]
     fn opp_guess_rows_format_inferred_probabilities() {
         use crate::types::OppGuessCardVM;

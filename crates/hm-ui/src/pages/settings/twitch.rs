@@ -10,8 +10,8 @@
 //!   显示「已连接，但到期后会掉线，请重新连接」（外部审阅 R5）；`revoked`（refresh token 被撤销，宿主已清令牌、机器人已下线）
 //!   显示「授权已失效，请重新连接」（外部审阅 R6：此前只删续期记录、令牌留着，这里仍显示已连接）。
 //! - **只在宿主配了 Twitch 应用 ID 时渲染**（r15d d-twitch，用户 10-11 裁定：出货包暂无应用 ID）：每份回包带
-//!   `clientIdConfigured`，块按最近一份回包的这一位决定露不露（[`connect_shown`]）。`status` 还没回、查询失败、旧宿主
-//!   没这一位、静态预览没有宿主，一律不露——宁可不露入口，也不让用户点进必失败的流程。构建时配上 `HM_TWITCH_CLIENT_ID`，
+//!   `clientIdConfigured`，块按最近一份回包的这一位决定露不露（[`connect_shown`]）。`status` 还没回、查询失败、静态预览
+//!   没有宿主，一律不露——宁可不露入口，也不让用户点进必失败的流程。构建时配上 `HM_TWITCH_CLIENT_ID`，
 //!   入口自动回来；宿主 `start` 没应用 ID 时仍回 `no-client-id`（[`Show::NoClientId`]）兜底。隐藏期间本块的文案键照留。
 //! - 手工粘贴令牌行照旧留在下面，作为高级回退（本构建没配应用 ID、或想用别的账号的令牌）。
 //! - 原因码（`network` / `http` / `bad-reply` …）不直接给用户看，经 [`reason_key`] 换成一句短因（外部审阅 R12）。
@@ -837,20 +837,13 @@ mod tests {
         );
     }
 
-    /// r15d d-twitch：块只在宿主回包明说配了应用 ID 时露出。还没回过（缺省快照）、回包标未配置、旧宿主没这一位都不露；
+    /// r15d d-twitch：块只在宿主回包明说配了应用 ID 时露出。还没回过（缺省快照）、回包标未配置都不露；
     /// 配了才露；之后的失败信封 / 桥失败沿用上一份的判断，下一份回包说没配就收起。
     #[test]
     fn connect_block_shows_only_when_host_has_a_client_id() {
         assert!(!connect_shown(&Flow::default()), "还没回过：不露");
         let unconfigured = absorb(&Flow::default(), A::Status, &reply(true, P::Idle), 0.0);
         assert!(!connect_shown(&unconfigured), "未配置：不露");
-        let legacy: TwitchAuthReply =
-            serde_json::from_value(json!({ "ok": true, "phase": "idle", "autoRefresh": false }))
-                .expect("旧宿主回包");
-        assert!(
-            !connect_shown(&absorb(&Flow::default(), A::Status, &legacy, 0.0)),
-            "旧宿主没这一位：按未配置"
-        );
         let configured = TwitchAuthReply {
             client_id_configured: true,
             ..reply(true, P::Idle)

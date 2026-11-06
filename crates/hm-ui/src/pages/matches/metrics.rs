@@ -93,18 +93,14 @@ struct Head {
     shape: &'static str,
 }
 
-/// 场均名次的形状类：宿主 `PlaceTone` 的线上字面量就是类名（`good` / `neutral` / `bad`，TS `placeShape`）；
-/// 旧宿主没给时按中档。
+/// 场均名次的形状类：宿主 `PlaceTone` 的线上字面量就是类名（`good` / `neutral` / `bad`，TS `placeShape`）。
 fn place_class(tone: Option<PlaceTone>) -> &'static str {
     tone.unwrap_or_default().as_str()
 }
 
-/// 战棋局数（单人 + Duo）：宿主 `shareCard.bgGames`；没有分享图投影时按两桶局数相加（`summaryBgGames`）。
+/// 战棋局数（单人 + Duo）：宿主 `shareCard.bgGames`。
 pub(super) fn bg_games(s: &MatchSummary) -> i64 {
-    s.share_card.as_ref().map_or_else(
-        || s.bg.games + s.bg_duo.as_ref().map_or(0, |d| d.games),
-        |c| c.bg_games,
-    )
+    s.share_card.as_ref().map_or(0, |c| c.bg_games)
 }
 
 /// 范围里只有战棋局（非战棋 0 局且战棋有局，IR-H2-04 / IR2-E-23）。
@@ -168,7 +164,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
     };
     let (w, l, tied, total) = (s.w, s.l, s.tied, s.total);
     let decided = w + l;
-    // 胜率 / 色阶 / 样本标记读宿主 `shareCard`（恒给）；旧宿主没有时胜率记 0、色阶按中档、不标样本少
+    // 胜率 / 色阶 / 样本标记读宿主 `shareCard`
     let card = s.share_card.as_ref();
     let rate = card.map_or(0, |c| c.rate);
     let tone = card.and_then(|c| c.rate_tone).unwrap_or_default();
@@ -662,7 +658,7 @@ mod tests {
     #[test]
     fn bg_only_summary_explains_no_winrate() {
         let tr = tr();
-        let mut s = MatchSummary {
+        let s = MatchSummary {
             share_card: Some(MatchShareCardVM {
                 bg_games: 3,
                 bg_only: true,
@@ -677,7 +673,6 @@ mod tests {
             }),
             ..MatchSummary::default()
         };
-        s.bg.games = 3;
         assert!(bg_only(&s));
         let m = metrics_model(tr, &input(Some(&s)));
         assert_eq!(m.winrate.text, "—");
@@ -699,12 +694,11 @@ mod tests {
     }
 
     /// 色阶 / 色档只读宿主：前端不比 56 / 45 / 200 / 3.5 / 5（阈值用例在 hm-data `place_tone_matches_ts_place_shape`、
-    /// `share_card_rate_tone_and_low_sample_follow_ts_metrics`）；旧宿主没给时按中档、不标样本少。
+    /// `share_card_rate_tone_and_low_sample_follow_ts_metrics`）。
     #[test]
     fn tones_come_from_the_host() {
         assert_eq!(place_class(Some(PlaceTone::Bad)), "bad");
         assert_eq!(place_class(Some(PlaceTone::Good)), "good");
-        assert_eq!(place_class(None), "neutral");
         let tr = tr();
         let s = MatchSummary {
             w: 3,
@@ -721,13 +715,6 @@ mod tests {
         let m = metrics_model(tr, &input(Some(&s)));
         assert_eq!(m.winrate.class, "value winrate shape bad wr-low");
         assert_eq!(m.sample, None, "宿主说样本够就不叠标记");
-        let legacy = MatchSummary {
-            share_card: None,
-            ..s
-        };
-        let m = metrics_model(tr, &input(Some(&legacy)));
-        assert_eq!(m.winrate.class, "value winrate shape neutral wr-mid");
-        assert_eq!(m.sample, None);
     }
 
     #[test]

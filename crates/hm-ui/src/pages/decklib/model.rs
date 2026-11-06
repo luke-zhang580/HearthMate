@@ -163,8 +163,7 @@ pub(super) struct RecordModel {
 }
 
 /// 胜率文字的形状 + 色阶类（`shape good wr-high`）：读宿主 `DeckStats.rateTone`（r10 补缺；TS `fillDeckRecord`
-/// 的 `wrShapeClass` / `wrTone`）。前端只做「色阶 → 类名」的映射（`WrTone::shape_class` / `as_str`），不比阈值；
-/// 旧宿主没给时按中档（`WrTone` 的缺省值）。
+/// 的 `wrShapeClass` / `wrTone`）。前端只做「色阶 → 类名」的映射（`WrTone::shape_class` / `as_str`），不比阈值。
 pub(super) fn record_rate_class(stats: &DeckStats) -> String {
     let tone = stats.rate_tone.unwrap_or_default();
     format!("shape {} {}", tone.shape_class(), tone.as_str())
@@ -839,11 +838,6 @@ mod tests {
         assert_eq!(class(WrTone::High), "shape good wr-high");
         assert_eq!(class(WrTone::Mid), "shape neutral wr-mid");
         assert_eq!(class(WrTone::Low), "shape bad wr-low");
-        assert_eq!(
-            record_rate_class(&stats(1, 0, 100)),
-            "shape neutral wr-mid",
-            "旧宿主没给色阶：按中档"
-        );
     }
 
     #[test]

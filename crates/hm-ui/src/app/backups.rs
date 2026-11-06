@@ -77,7 +77,7 @@ fn flag(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// `backup-data` 回包的 `overCap`（宿主新增字段，旧宿主没有 = `false`）。
+/// `backup-data` 回包的 `overCap`（宿主为 `false` 时不写出，缺键 = `false`）。
 pub(crate) fn over_cap(reply: &Value) -> bool {
     flag(reply, "overCap")
 }

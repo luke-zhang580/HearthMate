@@ -730,8 +730,7 @@ pub fn decode_frame_bytes(bytes: &[u8]) -> Option<FrameMsg> {
     })
 }
 
-/// 订阅回包可用时的订阅号：`{ ok: true, format: STATE_STREAM_FORMAT }` 才算（失败信封 / 版本不认识都退回事件，`None`）；
-/// 缺 `sub` 的旧宿主 / 替身宿主照走 Channel，订阅号 0 = 不回执。
+/// 订阅回包可用时的订阅号：`{ ok: true, format: STATE_STREAM_FORMAT, sub }` 才算（失败信封 / 版本不认识都退回事件，`None`）。
 fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> Option<u64> {
     match reply {
         IpcReply::Data(r) if r.ok && r.format == STATE_STREAM_FORMAT => Some(r.sub),
@@ -855,7 +854,7 @@ fn ack_applied(link: &AckCell, decoded: bool) {
     send_ack(ack);
 }
 
-/// 订阅回包到了：按回包的 `sub` 起回执（0 = 宿主不支持 / 替身宿主，不回、不挂计时），挂心跳，回包前攒下的按节流补回。
+/// 订阅回包到了：按回包的 `sub` 起回执，挂心跳，回包前攒下的按节流补回。
 fn ack_start(link: &AckCell, sub: u64) {
     let now = js_sys::Date::now();
     let Ok(mut l) = link.try_borrow_mut() else {
@@ -913,7 +912,7 @@ fn ack_close(link: &AckCell) {
 /// `invoke('subscribe_state_stream', { onFrame, audience? })`（`audience` 见 [`subscribe_frames`]）。成功返回 `true`；
 /// 没有 `core.Channel` / 订阅失败返回 `false`（Channel 回调就地停用，调用方改挂事件）。
 ///
-/// 回执（审阅 A08）：每条消息处理完（交给合帧器，或作坏帧丢弃）计一条，订阅回包带非 0 的 `sub` 时按 `stream_ack.rs` 的节流
+/// 回执（审阅 A08）：每条消息处理完（交给合帧器，或作坏帧丢弃）计一条，按订阅回包的 `sub` 与 `stream_ack.rs` 的节流
 /// 发 `state-stream-ack` 并挂 1 s 心跳；回包前到的消息照计、等回包再回。本订阅成为本页当前订阅时，旧订阅的回执停掉。
 /// 坏帧（丢的可能是字典 / 分片）另记待请求重同步，下一次回执带 `resync: true` 请宿主整份重发（限速见 `stream_ack.rs`）。
 ///
@@ -1260,8 +1259,8 @@ mod tests {
         }
     }
 
-    /// 订阅回包按 JSON 树判（同 `subscribe_channel`）：`ok` + 认识的 `format` 才走 Channel，订阅号读契约的 `sub`；缺 `sub` 的
-    /// 旧宿主 / 替身照走 Channel、订阅号 0（不回执，契约 `#[serde(default)]`）；`sub` 形状不对整条回包不认，退回事件。
+    /// 订阅回包按 JSON 树判（同 `subscribe_channel`）：`ok` + 认识的 `format` 才走 Channel，订阅号读契约的 `sub`；缺 `sub`
+    /// 或 `sub` 形状不对整条回包不认，退回事件。
     #[test]
     fn channel_reply_needs_ok_and_known_format() {
         let accepted = |tree: &Value| {
@@ -1269,8 +1268,8 @@ mod tests {
                 .ok()
                 .and_then(|r| channel_accepted(&r))
         };
-        let ok = serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT });
-        assert_eq!(accepted(&ok), Some(0));
+        let no_sub = serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT });
+        assert_eq!(accepted(&no_sub), None);
         let with_sub = serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT, "sub": 5 });
         assert_eq!(accepted(&with_sub), Some(5));
         for bad_sub in [serde_json::json!("3"), serde_json::json!(-1), Value::Null] {
@@ -1323,7 +1322,7 @@ mod tests {
         assert_eq!(via_value, direct);
 
         for reply in [
-            r#"{"ok":true,"format":1}"#,
+            r#"{"ok":true,"format":1,"sub":1}"#,
             r#"{"ok":false,"error":"forbidden"}"#,
         ] {
             let via_value: IpcReply<StateStreamSubscribed> = decode_text(reply).expect("回包");
@@ -1361,6 +1360,7 @@ mod tests {
             assert_eq!(ours, theirs, "{input} as {}", std::any::type_name::<T>());
         }
         for input in [
+            r#"{"ok":true,"format":1,"sub":3}"#,
             r#"{"ok":true,"format":1}"#,
             r#"{"ok":false,"error":"forbidden"}"#,
             r#"{"ok":true,"error":null}"#,

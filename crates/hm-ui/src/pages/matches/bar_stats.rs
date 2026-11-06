@@ -149,7 +149,7 @@ fn duration_label(tr: Tr, key: &str) -> String {
 }
 
 /// 一张卡的全部行（`renderBarSummary` 的四处调用点）：行序照宿主（职业 / 先后手按局数降序，时长固定短 / 中 / 长，
-/// IR2-E-25）。旧宿主没给 `barRows` 时为空（写「暂无统计数据」）。
+/// IR2-E-25）。
 fn card_rows(tr: Tr, s: &MatchSummary, card: BarCard) -> Vec<BarRow> {
     let Some(rows) = s.bar_rows.as_ref() else {
         return Vec::new();
@@ -393,10 +393,6 @@ mod tests {
             card_rows(tr, &s, BarCard::ByCoin)[0].klass,
             None,
             "非职业桶不挂 tile"
-        );
-        assert!(
-            card_rows(tr, &MatchSummary::default(), BarCard::ByClass).is_empty(),
-            "旧宿主没给 barRows：空组"
         );
     }
 }

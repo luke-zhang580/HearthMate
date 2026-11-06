@@ -165,8 +165,8 @@ pub struct MainStatus {
     pub onboarding: Option<hm_contract::types::OnboardingVM>,
 }
 
-/// 战绩摘要的主窗投影：原始分桶已由宿主派生成图表 / 分享 VM，页面只保留这些展示字段。
-/// `bg` / `bgDuo` 的 games 仍供旧宿主缺少 shareCard 时回退，其余原始战棋汇总不再解码。
+/// 战绩摘要的主窗投影：原始分桶已由宿主派生成图表 / 分享 VM，页面只读这些展示字段。
+/// `bg` / `bgDuo` 只解局数、页面不读，随树读取器 `tree_de::match_summary` 的必填 / 可缺省口径保留。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
@@ -380,7 +380,7 @@ pub struct MainHs {
     pub update_available: Option<String>,
     /// 设置页更新检查行的可用态（`pages/settings/mod.rs:143`）
     pub update_source_configured: bool,
-    /// 设置页热键行内错误的旧字段（`pages/settings/hotkey.rs:113`）
+    /// 页面不读（设置页热键行只认 `hotkey_register_failures`）；随契约 `HsVM` 与树读取器 `tree_de::main_frame` 保留
     pub hotkey_register_error: Option<String>,
     /// 状态页 HTTP 浏览器源地址（`pages/status_page.rs:274`）、设置页同一行（`pages/settings/mod.rs:146`）
     pub http_overlay_ready: Option<bool>,

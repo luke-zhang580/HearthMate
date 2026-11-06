@@ -207,7 +207,7 @@ fn curve(tr: Tr, label: String, c: &MatchRatingCurveVM) -> Option<Curve> {
     })
 }
 
-/// 整卡模型；`None` = 整卡收起（摘要缺席 / 旧宿主没给 `bgStats`，或单人、Duo 都没有局）。
+/// 整卡模型；`None` = 整卡收起（单人、Duo 都没有局）。
 fn bg_model(tr: Tr, s: &MatchSummary) -> Option<BgModel> {
     let stats = s.bg_stats.as_ref()?;
     if stats.solo.is_none() && stats.duo.is_none() {
@@ -538,11 +538,6 @@ mod tests {
     #[test]
     fn hidden_without_bg_games_and_solo_only_overview() {
         let tr = tr_with(&[]);
-        assert_eq!(
-            bg_model(tr, &summary(serde_json::json!({}))),
-            None,
-            "旧宿主没给 bgStats"
-        );
         assert_eq!(
             bg_model(tr, &summary(serde_json::json!({ "bgStats": {} }))),
             None,

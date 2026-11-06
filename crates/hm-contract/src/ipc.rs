@@ -2748,8 +2748,7 @@ pub fn decode_stream_message(bytes: &[u8]) -> Option<(StreamKind, &[u8])> {
 
 /* 订阅时声明受众（r14-frame-keys，w3-size-r13 §3.2）：`subscribe-state-stream` 的可选入参 `audience`。
  *
- * 不声明（TS 桥恒不传，r15 起只有悬浮层 / 独立面板窗）：宿主照旧按窗口 label 定受众（主窗 / 悬浮层类），帧与改造前
- * 逐字节相同。声明 [`STATE_STREAM_AUDIENCE_MAIN`]（hm-ui 主窗包；只在
+ * 不声明（悬浮层包 / 独立面板窗不传）：宿主按窗口 label 定受众（主窗 / 悬浮层类）。声明 [`STATE_STREAM_AUDIENCE_MAIN`]（hm-ui 主窗包；只在
  * 主窗 label 上认）：宿主经这条 Channel 只写 [`MAIN_PROJECTION_KEYS`] 里的顶层键——热帧少对局态 7 键与悬浮层类字段，
  * 分片少 metaStats 三片与 bgPool。事件回落不裁（没有按订阅区分的余地，仍是全量）；`get-state` 回包见下（r14-getstate-audience）。
  */
@@ -2781,8 +2780,8 @@ pub const MAIN_PROJECTION_KEYS: [&str; 14] = [
  * （只在主窗 label 上认 [`STATE_STREAM_AUDIENCE_MAIN`]；没声明、`null`、不认识的值、非主窗声明，一律按没声明处理）。
  *
  * 声明了：回包（完整快照）只带 [`MAIN_PROJECTION_KEYS`] 里的顶层键，外加字典 `i18n`（字典不按受众裁，同状态流）——热帧部分
- * 就是这扇窗经 Channel 收的那份，分片只留 `settings` / `cloud` / `skin`。不声明（TS 桥恒不传、悬浮层包不传）：回包与改造前
- * 逐字节相同。没有新增类型，只是入参：ts-rs 生成物不变。
+ * 就是这扇窗经 Channel 收的那份，分片只留 `settings` / `cloud` / `skin`。不声明（悬浮层包不传、主窗状态页重探也不传）：
+ * 回包是完整快照。没有新增类型，只是入参：ts-rs 生成物不变。
  */
 
 ipc_contract! {
@@ -2793,9 +2792,7 @@ ipc_contract! {
         pub ok: bool,
         pub format: u32,
         /// 这条订阅的代次（审阅 A08）：宿主全局单调递增、每次订阅分配新值，从 1 起。渲染层确认
-        /// （`state-stream-ack`）时原样带回，宿主据此拒掉上一页 / 上一条订阅的迟到确认。缺省 0 = 宿主不收确认
-        /// （老宿主 / 替身宿主），渲染层此时不发确认
-        #[serde(default)]
+        /// （`state-stream-ack`）时原样带回，宿主据此拒掉上一页 / 上一条订阅的迟到确认
         pub sub: u64,
     }
 }
@@ -2874,7 +2871,7 @@ mod w0_channel_tests {
         );
     }
 
-    /// 回包的线上形状：成功 `{ ok: true, format: 1 }`；失败走信封；wasm 端 untagged 读回不混淆。
+    /// 回包的线上形状：成功 `{ ok: true, format: 1, sub }`（`sub` 必填）；失败走信封；wasm 端 untagged 读回不混淆。
     #[test]
     fn subscribe_reply_is_wire_transparent() {
         let ok: IpcReply<StateStreamSubscribed> = IpcReply::Data(StateStreamSubscribed {
@@ -2886,17 +2883,12 @@ mod w0_channel_tests {
         assert_eq!(v, json!({ "ok": true, "format": 1, "sub": 7 }));
         let back: IpcReply<StateStreamSubscribed> = serde_json::from_value(v).expect("读回");
         assert_eq!(back, ok);
-        // 审阅 A08：老宿主不带 `sub`——读成 0（「宿主不收确认」），不是读不出
-        let legacy: IpcReply<StateStreamSubscribed> =
-            serde_json::from_value(json!({ "ok": true, "format": 1 })).expect("读回");
-        assert_eq!(
-            legacy,
-            IpcReply::Data(StateStreamSubscribed {
-                ok: true,
-                format: STATE_STREAM_FORMAT,
-                sub: 0,
-            })
-        );
+        assert!(!matches!(
+            serde_json::from_value::<IpcReply<StateStreamSubscribed>>(
+                json!({ "ok": true, "format": 1 })
+            ),
+            Ok(IpcReply::Data(_))
+        ));
         let failed: IpcReply<StateStreamSubscribed> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
         assert_eq!(failed, IpcReply::failed("forbidden"));
@@ -3144,9 +3136,7 @@ ipc_contract! {
         /// 凭据管理器里有可续期的 Twitch 令牌（经本流程取得，过期前宿主自动续）
         pub auto_refresh: bool,
         /// 本构建配了 Twitch 应用 ID（构建期 `HM_TWITCH_CLIENT_ID`）。每个动作的回包都带；`false` 时 Device Code 授权走不通
-        ///（`start` 回 `no-client-id`），设置页不渲染「连接 Twitch」块，只留手工粘贴令牌（r15d d-twitch，用户 10-11 裁定）。
-        /// 缺省 `false`：旧宿主没有这一位时按未配置处理，宁可不露入口也不让用户点进必失败的流程
-        #[serde(default)]
+        ///（`start` 回 `no-client-id`），设置页不渲染「连接 Twitch」块，只留手工粘贴令牌（r15d d-twitch，用户 10-11 裁定）
         pub client_id_configured: bool,
     }
 }
@@ -3200,18 +3190,12 @@ mod twitch_auth_tests {
             serde_json::from_value::<IpcReply<TwitchAuthReply>>(v).expect("读回"),
             waiting
         );
-        // r15d d-twitch：旧宿主的回包没有 `clientIdConfigured`，按未配置读（设置页不露「连接 Twitch」）
-        let legacy: IpcReply<TwitchAuthReply> =
-            serde_json::from_value(json!({ "ok": true, "phase": "idle", "autoRefresh": false }))
-                .expect("读回");
-        assert_eq!(
-            legacy,
-            IpcReply::Data(TwitchAuthReply {
-                ok: true,
-                client_id_configured: false,
-                ..TwitchAuthReply::default()
-            })
-        );
+        assert!(!matches!(
+            serde_json::from_value::<IpcReply<TwitchAuthReply>>(
+                json!({ "ok": true, "phase": "idle", "autoRefresh": false })
+            ),
+            Ok(IpcReply::Data(_))
+        ));
         let failed: IpcReply<TwitchAuthReply> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
         assert_eq!(failed, IpcReply::failed("forbidden"));

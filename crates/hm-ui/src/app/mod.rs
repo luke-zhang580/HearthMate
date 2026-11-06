@@ -185,7 +185,7 @@ pub fn nav_tab_shown(
 /// 「这个人玩竞技场」的现成信号（TS `hasArenaContext`）：读宿主 `StatusVM.arenaContext`（w1-host `3d880077`：
 /// 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 / 活动集战绩里有竞技场局，
 /// 任一即真）。不在前端重算（C.md §4.3；NEW-hmui-b1-07：此前前端现算且缺「战绩里有竞技场局」这条兜底）。
-/// 帧里没有 `status`（旧宿主 / 样例帧）时按没有上下文；「一经出现本次会话不再隐藏」的粘滞在壳里。
+/// 帧里没有 `status`（手搭的样例帧）时按没有上下文；「一经出现本次会话不再隐藏」的粘滞在壳里。
 pub fn has_arena_context(state: &MainState) -> bool {
     state.status.as_ref().is_some_and(|s| s.arena_context)
 }

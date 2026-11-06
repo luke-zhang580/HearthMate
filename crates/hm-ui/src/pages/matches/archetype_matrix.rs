@@ -229,7 +229,7 @@ fn library_text(tr: Tr, lib: Option<&ArchetypeLibraryInfo>) -> String {
     }
 }
 
-/// 格说明（`cellTip`）：胜率读宿主投影，没有（没有分出胜负 / 旧宿主）写「—」。
+/// 格说明（`cellTip`）：胜率读宿主投影，没有分出胜负时写「—」。
 fn cell_tip(tr: Tr, deck: &str, arch: &str, b: &MatchSummaryBucket, rate: Option<i64>) -> String {
     let (w, l) = (b.w.to_string(), b.l.to_string());
     let rate = rate.map_or_else(|| "—".to_owned(), |r| r.to_string());
@@ -885,14 +885,12 @@ pub(crate) fn ArchetypeMatrixCard() -> AnyView {
         st.data
             .with(|d| d.as_deref().and_then(|d| table_model(tr, d)))
     });
-    // IR2-E-23：只有战棋局时整卡收起（宿主 `shareCard.bgOnly`；旧宿主没给分享图投影时看 `bgOnlyMetrics`）
+    // IR2-E-23：只有战棋局时整卡收起（宿主 `shareCard.bgOnly`）
     let bg_only = move || {
         mc.summary.with(|s| {
-            s.as_ref().is_some_and(|s| {
-                s.share_card
-                    .as_ref()
-                    .map_or(s.bg_only_metrics.is_some(), |c| c.bg_only)
-            })
+            s.as_ref()
+                .and_then(|s| s.share_card.as_ref())
+                .is_some_and(|c| c.bg_only)
         })
     };
     // 热帧每帧都换整帧：按值比较，只在开关真变了时通知按钮
@@ -1241,12 +1239,6 @@ mod tests {
         let full = cell_model(tr, &bucket(2, 3), Some(&full_view), String::new(), true, 5);
         assert_eq!(full.rate, Some(("40%".to_owned(), "wr-low")));
         assert_eq!(full.thin, None, "5 局不算样本少");
-        let legacy = cell_model(tr, &bucket(2, 3), None, String::new(), false, 0);
-        assert_eq!(
-            (legacy.rate, legacy.thin),
-            (None, None),
-            "旧宿主没给投影：只写 W-L"
-        );
     }
 
     #[test]

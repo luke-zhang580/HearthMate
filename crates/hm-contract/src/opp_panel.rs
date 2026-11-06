@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(back, turn);
     }
 
-    /// r14 追加的三项（`alerts` / `ingestAlerts` / `guessTip`）都可缺省：缺省不写出、旧宿主的回包照样能解；
+    /// r14 追加的三项（`alerts` / `ingestAlerts` / `guessTip`）都可缺省：缺省不写出、缺键读回缺省；
     /// 有值时线上键名与形状同 `DeckPanelVM.alerts` / `setTipKv` 的 `[键, 值]`，往返不变。
     #[test]
     fn r14_alert_and_tip_fields_are_optional() {
@@ -345,8 +345,8 @@ mod tests {
                 "缺省的 {absent} 不写出：{empty}"
             );
         }
-        let old: OppPanelVM = serde_json::from_value(empty).expect("没有新键也能解");
-        assert_eq!(old, OppPanelVM::default());
+        let back: OppPanelVM = serde_json::from_value(empty).expect("缺键读回缺省");
+        assert_eq!(back, OppPanelVM::default());
         let vm = OppPanelVM {
             alerts: Some(vec![PanelAlertVM {
                 tone: crate::presentation::StatusTone::Unknown,

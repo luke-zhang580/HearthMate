@@ -52,7 +52,7 @@ pub(super) fn GuessSection() -> impl IntoView {
         })
     };
 
-    // 推测行：未导入对手卡组且有推测（旧宿主只给核心牌，新宿主带逐张概率）；行键 = cardId
+    // 推测行：未导入对手卡组且有推测（原型有逐张推测时带概率，只有核心牌时不带）；行键 = cardId
     let guess_keys = Memo::new(move |_| {
         ctx.frame.opp.with(|o| {
             let guess = o
@@ -147,7 +147,7 @@ pub(super) struct GuessRow {
     pub tip: Option<String>,
 }
 
-/// 推测行（TS `opp.guess` 循环）：有概率时右端让给概率列；旧宿主（只给核心牌）照旧写已见 / 未见。
+/// 推测行（TS `opp.guess` 循环）：有概率时右端让给概率列；只有核心牌（没有逐张推测）时写已见 / 未见。
 pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow {
     let fabled = g.fabled == Some(true);
     let pct = g.prob_pct.clone().unwrap_or_default();
@@ -389,9 +389,9 @@ mod tests {
         }
     }
 
-    /// overlayOppGuessDom ②：旧口径（只有核心牌、没有概率）——不出概率列，照旧已见 / 未见，不挂行提示。
+    /// overlayOppGuessDom ②：只有核心牌、没有概率（原型没有逐张推测）——不出概率列，写已见 / 未见，不挂行提示。
     #[test]
-    fn legacy_guess_rows() {
+    fn core_only_guess_rows() {
         let tr = zh();
         let row = guess_row(tr, &g("A", false), false);
         assert_eq!(row.data.pct, None);
