@@ -6,14 +6,14 @@
 
 ## 1. 当前状态
 
-**主线与版本。** Rust / Tauri 是唯一主线：主窗、悬浮层和 4 扇独立面板都由 hm-ui（WASM）出货，Electron / TypeScript 运行代码与 npm 构建链已删除，历史留在 `archive/electron-ts`。Rust 重写已于 2026-10-31 合入 `master`（`31739c0d`）并推送，版本 0.10.0；本地 `master` 与 `origin/master` 同在 `6273a796`（2026-11-03）。合入后远端 CI 的运行结果本文未核实（§3.2 A3-02）。
+**主线与版本。** Rust / Tauri 是唯一主线：主窗、悬浮层和 4 扇独立面板都由 hm-ui（WASM）出货，Electron / TypeScript 运行代码与 npm 构建链已删除，历史留在 `archive/electron-ts`。Rust 重写已于 2026-10-31 合入 `master`（`31739c0d`）并推送，版本 0.10.0；`origin/master` 在 `6273a796`（2026-11-03）；本地 `master` 在其上提交了 WIP 基线 `7b8156dc`（2026-11-06，434 个文件，未推送）。合入后远端 CI 的运行结果本文未核实（§3.2 A3-02）。
 
-**本地未提交的两组改动**（都在 `master` 工作区，未提交、合并或推送）：
+**WIP 基线 `7b8156dc` 包含的两组改动**（另含 11-06 的文档整理；用 `git diff 6273a796 7b8156dc` 查看）：
 
 1. **2026-11-03 非 UI 审阅整改 R01–R10、U01，已完成。** 内容为 semver 版本比较、HTTP 重定向的时间预算与白名单基准、卡图磁盘缓存的体积与签名边界、夏令时当天的午夜换算、回放压缩体积上限、备份路径（盘符 / ADS / junction）、8 条 RustSec 公告的依赖升级、cargo-deny 固定 0.20.2、幸运币文案（U01），以及日志断点持久化（R10：重启不再重复回放约 66 MB / 26 局历史日志）。集中验证 4,280 通过 / 0 失败 / 15 忽略（根工作区 3,318、hm-ui 930、hm-browser 32）。记录见 [archive/review-remediation-2026-11-03.md](archive/review-remediation-2026-11-03.md)。
 2. **标准 / 狂野全卡支持，进行中。** R11–R19 已逐批验收，R20 进行中；范围、约束与剩余见 §3.14。
 
-**当前工作树的门禁是红的（2026-11-06 基线）。** 在 HEAD `6273a796` 加 11-06 未提交工作区上实测：三个工作区的格式检查都只报 `crates/hm-core/src/tracker/origin.rs`；根工作区 Clippy 在 hm-core 两处错误（`events.rs:31` 的 `large_enum_variant`、`log/power.rs:3326` 的 `collapsible_match`）处停止，下游 crate 尚未检查；根工作区测试 3,326 通过、1 失败（`hm-golden` 的 `rule_tables::every_table_id_exists_in_hsjson_fixture`：R20 的 3 张卡不在规则夹具里）、15 忽略。hm-ui（930）、hm-browser（32）与 xtask 7 项静态门禁通过。整改进行中，详见 [archive/2026-11-06-工作区缺陷审阅.md](archive/2026-11-06-工作区缺陷审阅.md) §2；门禁转绿后更新本段。
+**WIP 基线的门禁是红的。** 2026-11-06 在 `6273a796` 加当时工作区（随后提交为 `7b8156dc`）上实测：三个工作区的格式检查都只报 `crates/hm-core/src/tracker/origin.rs`；根工作区 Clippy 在 hm-core 两处错误（`events.rs:31` 的 `large_enum_variant`、`log/power.rs:3326` 的 `collapsible_match`）处停止，下游 crate 尚未检查；根工作区测试 3,326 通过、1 失败（`hm-golden` 的 `rule_tables::every_table_id_exists_in_hsjson_fixture`：R20 的 3 张卡不在规则夹具里）、15 忽略。hm-ui（930）、hm-browser（32）与 xtask 7 项静态门禁通过。多条工作线正在同时整改（本轮完成标准见 §2），详见 [archive/2026-11-06-工作区缺陷审阅.md](archive/2026-11-06-工作区缺陷审阅.md) §2；门禁转绿后更新本段。
 
 **最近一次验证（工作区，2026-11-05）。** 下表是 11-05 各批次的结果，不代表当前工作树。每批在功能冻结后统一验证，首次失败保留、只定向复验受影响项。下表数字来自不同批次，不能拼成“同一候选全绿”：
 
@@ -34,6 +34,8 @@
 **仍未结案的真实环境验收。** 安装版（安装 / 升级 / 卸载）、远端 CI、炉石运行中的对局与内存读取（含拼装界面）、混合 DPI 与物理键鼠、慢盘 / 磁盘满 / 睡眠恢复、长稳内存增长归因，以及标准天梯 / 观战 / 重连 / Duo 真实日志。Chromium 替身、合成输入和日志回放不能代替这些证据；执行项见 [Windows 真机验收计划](Windows真机验收计划-2026-10-11.md)，产品取舍见 §4，明确非目标见 §5。
 
 ## 2. 下一步
+
+**本轮完成标准（2026-11-06 用户拍板）**：[工作区缺陷审阅](archive/2026-11-06-工作区缺陷审阅.md)的 P0–P3 全部修复，根工作区、hm-ui、hm-browser 三个工作区门禁全绿；R20 全部修复，不许遗漏。各工作线同时开工，WASM 体积上限不变（§4 D9），界面改版与技术债清理的裁决见 §4 D12、D13。
 
 真实日志或外部条件暂缺时，继续处理不依赖它们的项目；每批先完成全部功能修改并登记待测，再统一验证。
 
@@ -216,7 +218,7 @@ RR-01～RR-05（WAL 检查点、组卡器异步一致性、卡组编辑无损往
 | R25-08 | P2 | 端到端性能、启动与长稳可度量 | 部分 | 常驻主进程增长归因（目前收窄到默认堆保留空间）；真实下载 / 慢盘 / 退出组合复验；Windows 冷启动；原生帧应用 p95（2026-10-18 Chromium 回放已测得 1.8–1.9 ms，未接原生宿主）；读取、处理、持久化、广播与帧应用的分段计时 | §3.5、A08、A09 |
 | R25-09 | P2 | 主窗与游戏内的完整交互可用 | 部分 | 以真实操作链验收：首次启动到开始记牌、其余卡组导入、其它备牌主人 / 多主人、战绩其余筛选排序与分享图其它维度、恢复流程跨 DPI / 跨屏、皮肤预设导入导出与乱序写入、覆盖窗已知 / 关联卡名及其它配色的原生复验、Alt 临时交互与面板分离；覆盖中英文、深浅色、100 / 150 / 200% DPI 与跨屏 | §3.7、A09、RR-06 |
 | R25-10 | P3 | 按领域减少依赖环和不必要的公开接口 | 部分 | 宿主 `overlay ↔ windows` 白名单环；`stores.rs` / `app.rs` 按生命周期整理；45 个仅测试引用的公开函数、49 处字符串错误返回（数据层、核心层、契约层的模块环已清零） | IR2-A-07、TD-13、C2-13、IR2-B-09、IR2-B-04 |
-| R25-11 | P2 | 测试证据和文档状态可追踪且不重复 | 部分 | 源码文本锁（25 条 / 35 站点）中受模块迁移影响的形状锁，换成行为或编译期约束；保持每条未完成项只有一个主记录（2026-11-06 已按 [docs/README.md](README.md) 整理文档分工） | R7、D2、§3.6 |
+| R25-11 | P2 | 测试证据和文档状态可追踪且不重复 | 部分 | 源码文本锁（25 条 / 35 站点）中受模块迁移影响的形状锁，换成行为或编译期约束（清理口径见 §4 D13）；保持每条未完成项只有一个主记录（2026-11-06 已按 [docs/README.md](README.md) 整理文档分工） | R7、D2、§3.6 |
 | R25-12 | P2；公开分发条件单列 | 原生系统集成、隐私边界和交付条件收口 | 部分 | 安装 / 重装 / 跨版本升级 / 卸载；托盘与关闭、热键冲突、自启、睡眠恢复、WebView2 重建、日志轮转；系统代理 / PAC / 手动代理 / 离线缓存 / 镜像；OBS / Twitch；公开分发前的 E1-13 / E1-14 / A10 | §3.1、§3.4、§3.8 |
 
 #### 各项验收标准
@@ -309,7 +311,7 @@ cargo xtask pre-push
 
 | # | 事项 | 裁决 |
 | --- | --- | --- |
-| D1 | CI | GitHub Actions 免费额度内：`ci.yml` 覆盖全部分支（r15 去 npm 后只剩 xtask 步骤：`cargo xtask i18n-audit --check` → `cargo xtask build-ui --dev` / `verify-production-build` / `stage-tauri` → 工作树必须干净；TS 期的 lint / format / dts / test 与 TS 覆盖率 lcov 已随 TS 删除）；`rust.yml` 除纯文档改动外全部触发：`golden-audit`（`fixtures/golden/**` 有变动时按 `BLESS.allow` 跑 `cargo xtask golden-diff --audit`）、ubuntu 跑 fmt / clippy / test（`--locked`，工具链钉 `rust-toolchain.toml`）+ `cargo llvm-cov` lcov 产物（无阈值）、windows 真编译出 msi / nsis 后**装包 smoke**（静默装 NSIS → `--smoke` 等两窗 renderer-ready → 金标 `--replay` → 静默卸载核干净）；`release.yml` 只在 `v*` tag 触发，断言 tag / Cargo 工作区 / tauri.conf 三方版本一致（`cargo xtask versions --tag`；package.json 已随 r15 去 npm 删除）后出 msi + nsis + SHA256SUMS 建 **draft** Release（不重跑门禁）；`windows-verify.yml` 只在 dispatch / 每周 / tag 触发（单测、前端构建、`HmReader.exe` 证据产物；2026-09-22 起不再有 Electron 作业与 electron-builder 打包作业）。首次实跑是否全绿见 §3.2 A3-02；**2026-09-23（D-18）**：`release.yml` 出包前断言 tag 所在提交的 CI 作业全部成功 |
+| D1 | CI | **2026-11-06 修订（D13）**：`ci.yml` 将并入 `rust.yml`，`windows-verify.yml` 只保留 HmReader 产物；合并落地后按新结构重写本行，下面是合并前的现状。GitHub Actions 免费额度内：`ci.yml` 覆盖全部分支（r15 去 npm 后只剩 xtask 步骤：`cargo xtask i18n-audit --check` → `cargo xtask build-ui --dev` / `verify-production-build` / `stage-tauri` → 工作树必须干净；TS 期的 lint / format / dts / test 与 TS 覆盖率 lcov 已随 TS 删除）；`rust.yml` 除纯文档改动外全部触发：`golden-audit`（`fixtures/golden/**` 有变动时按 `BLESS.allow` 跑 `cargo xtask golden-diff --audit`）、ubuntu 跑 fmt / clippy / test（`--locked`，工具链钉 `rust-toolchain.toml`）+ `cargo llvm-cov` lcov 产物（无阈值）、windows 真编译出 msi / nsis 后**装包 smoke**（静默装 NSIS → `--smoke` 等两窗 renderer-ready → 金标 `--replay` → 静默卸载核干净）；`release.yml` 只在 `v*` tag 触发，断言 tag / Cargo 工作区 / tauri.conf 三方版本一致（`cargo xtask versions --tag`；package.json 已随 r15 去 npm 删除）后出 msi + nsis + SHA256SUMS 建 **draft** Release（不重跑门禁）；`windows-verify.yml` 只在 dispatch / 每周 / tag 触发（单测、前端构建、`HmReader.exe` 证据产物；2026-09-22 起不再有 Electron 作业与 electron-builder 打包作业）。首次实跑是否全绿见 §3.2 A3-02；**2026-09-23（D-18）**：`release.yml` 出包前断言 tag 所在提交的 CI 作业全部成功 |
 | D2 | docs 治理 | **2026-10-11 起只保留 `ROADMAP.md` 一份滚动台账**（用户要求：`REVIEW.md`、两份改进计划、两份独立审阅整并后删除，已完成项不留、未完成项并进本文 §3）；`ui-design/`、`rust/*`、`侧车协议v2.md` 是规格与记录，`Windows真机验收计划-*.md` 是真机执行清单，都不是台账。新一轮审阅只把未完成项并进 §3，不新开审阅 / 计划文档 |
 | D3 | 更新检查源 | 「收费即弃用」；`UPDATE_REPO` 可配置（`HEARTHMATE_UPDATE_REPO` > `crates/hm-app/Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`（build.rs 读取；原 `package.json hearthmate.updateRepo` 已随去 npm 删除），缺省空 = 不检查） |
 | Q1 | 升级即清空战绩 | 删除；改设置页「清除战绩」按钮：**渲染层 modal 二次确认**（唯一一道）→ 先备份 → 失败即放弃 → 清空 |
@@ -325,12 +327,12 @@ cargo xtask pre-push
 | U5 | `minimizeToTray` | 缺省 `true`，但**只改 `defaultSettings`**，不加 v3→v4 迁移；`mainWindowCloseShouldHide` 要求托盘实例真的存在 |
 | U6 | 设计令牌旧名 | 只保留仍被 `var()` 引用的；旧名「永久保留」口径已作废 |
 | R1 | 战棋战斗模拟 | **Rust 版不移植**（不引 Node / V8 / QuickJS）。`simulate-bg-battle` 命令已随 D-5 整条删除（不再保留恒返回 `unsupported` 的占位），悬浮层沿用 fail-close 展示：没有模拟结果就不出任何模拟占位 |
-| R2 | 用户数据格式 | Rust 版与已归档的 Electron 版**向后兼容**：settings / matches + WAL + archive / arena / decklib / quality / 卡库快照 / 云缓存全部沿用现有格式与路径（归档不改变这条约束）；**2026-09-23 补充（D-14）**：同版本的未知设置键也原样保留；持久化文件改用旁路 `store-versions.json` 记格式版本（D-2） |
+| R2 | 用户数据格式 | Rust 版与已归档的 Electron 版**向后兼容**：settings / matches + WAL + archive / arena / decklib / quality / 卡库快照 / 云缓存全部沿用现有格式与路径（归档不改变这条约束）；**2026-09-23 补充（D-14）**：同版本的未知设置键也原样保留；持久化文件改用旁路 `store-versions.json` 记格式版本（D-2）；例外（2026-11-06，D13）：D-7 之前按像素保存的悬浮层位置不再迁移 |
 | R3 | 迁移路线 | Tauri v2 + 保留前端（可行性评估的路线 A）；迁移期功能冻结，不并行大改；**2026-09-23 放行**：结构性重构（拆 `Ctx`、hm-app 业务下沉，D-3）与已授权的 PR-01～06 / 08～10、F1-06 / 08 不受冻结限制 |
 | R4 | 提交历史 | 已推送的提交不 rebase、不 amend（B19）；信息不符的那次在后续提交里写清楚 |
 | U10 | 对手手牌标记层 | **2026-09-22 用户裁决恢复**（推翻 34e2bb7 的移除）：贴在游戏对手手牌扇形上的胶囊标记，Firestone `opponent-card-infos` 落位表 × 0.2 vh；普通 / 专家两档都显示（同 U2）；`showOppHandMarkers` 主窗控制显隐、`overlayPosOppHandMarkers` 拖柄校准；缺省几何待真机校准 |
-| D4 | 契约与广播（2026-09-23） | D-1：契约源改为 Rust（ts-rs）生成物入库、前端 import，推翻 `docs/rust/00` §2.1；D-4：热帧全局一次投递、删 Broadcaster 按窗口记账，改 `docs/rust/00` §2.2；D-5：删除 `BgVM.sim*`、`showBgSim` 与只服务模拟的残留；**批 1（C1-01）**：帧里的 `hs` / `cardsDb` 改由类型化 `HsVM` / `CardsDbVM` 逐字段构造后序列化（不用 `..Default`，漏字段即编译不过），运行期契约测试断言生产帧键集 = `types.ts` 声明；**批 2 落地（WP-2A/2D）**：D-1 生成物入库 `src/shared/contract/*.ts`，手写 `types.ts` 已删除；D-4 最终口径是「常规广播（含分片增量与字典）全局一次投递，只有 `renderer-ready` 补发是定向」——按窗口记账与定向发送互相矛盾，全局发送在 tauri 2.11 下也更省；D-3（拆 `Ctx`、业务下沉）的**当时状态**是 S5：Engine 移出 Ctx 收成单写者 `EngineHost` + 发布快照（`FrameHub`），尚未使用专用线程、未拆 ShellState；S6 业务下沉随 r15 WP-2C（W0–W4，新 crate `hm-domain`）落地。**当前实现（2026-10-27）**：`engine_host.rs` 已由 `hm-engine` 专用线程处理有界队列，`context.rs` 已分出 `ShellState`，生命周期和接口整理仍见 R25-10；Rust 前端直接共享 `hm-contract`，状态投递采用每窗、按受众订阅的 Channel 与 ACK 背压（`ipc/stream.rs`），早期的 TS 导入路径及广播描述仅保留为历史记录，当前验证见 R25-06 与[执行记录](archive/2026-10-整体审阅执行记录.md) |
-| U11 | 悬浮层锁定与落位（2026-09-23） | D-6 首启默认 `clickThroughLocked = true`；D-7 位置改存「锚边 + 比例」并迁移；D-8 锁定态拖柄淡出、不上报命中矩形；**D-12 锁定态按住 Alt 临时可交互**（光标在面板矩形内即临时取消穿透，覆盖提示与调度评分悬停） |
+| D4 | 契约与广播（2026-09-23） | D-1：契约源改为 Rust（ts-rs）生成物入库、前端 import，推翻 `docs/rust/00` §2.1；D-4：热帧全局一次投递、删 Broadcaster 按窗口记账，改 `docs/rust/00` §2.2；D-5：删除 `BgVM.sim*`、`showBgSim` 与只服务模拟的残留；**批 1（C1-01）**：帧里的 `hs` / `cardsDb` 改由类型化 `HsVM` / `CardsDbVM` 逐字段构造后序列化（不用 `..Default`，漏字段即编译不过），运行期契约测试断言生产帧键集 = `types.ts` 声明；**批 2 落地（WP-2A/2D）**：D-1 生成物入库 `src/shared/contract/*.ts`，手写 `types.ts` 已删除；D-4 最终口径是「常规广播（含分片增量与字典）全局一次投递，只有 `renderer-ready` 补发是定向」——按窗口记账与定向发送互相矛盾，全局发送在 tauri 2.11 下也更省；D-3（拆 `Ctx`、业务下沉）的**当时状态**是 S5：Engine 移出 Ctx 收成单写者 `EngineHost` + 发布快照（`FrameHub`），尚未使用专用线程、未拆 ShellState；S6 业务下沉随 r15 WP-2C（W0–W4，新 crate `hm-domain`）落地。**当前实现（2026-10-27）**：`engine_host.rs` 已由 `hm-engine` 专用线程处理有界队列，`context.rs` 已分出 `ShellState`，生命周期和接口整理仍见 R25-10；Rust 前端直接共享 `hm-contract`，状态投递采用每窗、按受众订阅的 Channel 与 ACK 背压（`ipc/stream.rs`），早期的 TS 导入路径及广播描述仅保留为历史记录，当前验证见 R25-06 与[执行记录](archive/2026-10-整体审阅执行记录.md)；**2026-11-06 修订（D13）**：ts-rs 与 `ts-export` 退役（TS 与生成物均已删除，ts-rs 只剩测试在用），先补等价的字段覆盖测试再删 |
+| U11 | 悬浮层锁定与落位（2026-09-23） | D-6 首启默认 `clickThroughLocked = true`；D-7 位置改存「锚边 + 比例」并迁移（旧像素位置的迁移已于 2026-11-06 下线，见 D13）；D-8 锁定态拖柄淡出、不上报命中矩形；**D-12 锁定态按住 Alt 临时可交互**（光标在面板矩形内即临时取消穿透，覆盖提示与调度评分悬停） |
 | U12 | 内存读取（2026-09-23） | D-19：普通模式也露出开关；首启说明作用与暴雪 EULA 风险（默认仍开）；跟窗 / 失焦隐藏与内存读取解耦 |
 | U13 | 竞技场口径（2026-09-23） | D-15：胜场阈值与赛季摘要按普通（5 胜 2 负）/ 地下（12 胜 3 负）分开，UI 规范 §5.6 同步，赛季摘要新增契约类型 `ArenaSeasonModeVM`、轮次行加 `format`；**批 1**：不再按稀有度限张数，重放改按选牌事件（卡 + 日志时刻）去重，仅进程内、不改 `arena.json`（R2）；一次性修复标记升到 `arena-repaired-v3`（跑过 v2 的补跑一次）；`Stores::retry_pending_arena_decks` 是卡库就绪 / 刷新后的统一入口（补做稀有度折叠 + 重投挂起的开局码） |
 | D5 | 数据来源（2026-09-23） | D-11：**自用口径 + 如实标注**——保留 Firestone 数据与端点，关于页 / README / NOTICE 写明来源、版权归属与「未获授权、仅供个人使用」，云统计一键可关；公开发行前须取得书面授权或去掉随包快照（§3.8 E1-13）。**D-11 补充**：PR-08 / PR-09 用到的 Firestone 端点一律挂在云统计开关下，关掉云统计即不出网 |
@@ -343,6 +345,7 @@ cargo xtask pre-push
 | D11 | 审阅 2026-10-11 处理期间裁决（2026-10-11） | ① **备份占用上限**：新设置 `backupQuotaGb`「备份占用上限（GB）」，默认 2、0 = 不限、范围 0–200、步长 0.5，数据与备份组，普通 / 专家都显示，紧跟「数据与备份」行。超限先自动清理较旧的自动备份（清除前 `-pre-clear`、恢复前 `-pre-restore`、恢复残留 `-restore-previous` / `-restore-rollback`），按创建时间从旧到新删，**每类保留最新一份**，并保留「撤销清除」所用那份；**手动备份从不自动删除**。清完仍超限，主窗弹「备份占用超出上限」窗：列全部备份（类型、时间、大小），勾选后「删除所选」（框内二次确认）；「稍后处理」本次运行不再自动弹；个别包删不掉提示「n 个未能删除（可能被占用），已保留」。弹窗触发：手动「备份数据」后超限、主窗启动后一次（每次运行一次）；设置页「数据与备份」行加「管理备份…」随时打开同一窗口。自动清理挂点：手动备份成功后、清除战绩的清除前备份发布后、启动时恢复换入之后（只记日志）。新 IPC `get-backup-usage`、`delete-backups`（命令 70 → 72），`backup-data` 回包加 `overCap` / `pruned`，设置键 104 → 105；实现头 `4c8b3001`，2026-10-11 已合入本地 `feat/rust-rewrite`。② 审阅证据目录 `docs/review-evidence-2026-10-11/` 不入库（`.gitignore`）。③ 主窗 WASM 体积上限**一次性**上调到 1 023 000 B（`d4aad84a`），下不为例：以后超限先削减，不再上调。④ §3.9 三项剩余——A07（收起不取消宿主计算 / 排队无上限；合并键与缓存失效未纳入卡库版本）、A08 完整闭环（卡死后 reload / 重建策略、UNRESPONSIVE 误报实测、降级窗口重建、IR2-D-01 ②③）、A09（迁屏后不主动缩窗）——真机验收完成后择机安排修复 |
 | R8 | 追赶补分与持久化编码 | CR-22：冷启动追赶重放出来的对局，只在结束距今不到 10 分钟时才叠加「此刻」读到的 bgRating / rank，更早的局不补分（防止把当前分写进旧局）；IR-E-06：`onboardingStep` 两位编码，4 = 只完成预览、3 = 只选了档、5 = 两步都完成，旧数据里的 5 照旧读成两步都完成（R2） |
 | D12 | v3 界面改版（2026-11-06） | 用户 19:49 拍板，全部采用 [PROTOTYPE-v3.md](ui-design/PROTOTYPE-v3.md) §9 的建议：批准 v3 原型；IR2-F-05：16:9 及更宽时左侧面板默认宽度收窄到 262 设计宽，16:10、4:3 维持 280，不加拖开提示（沿用 D7 F-05）；D-IR2-3 ⑤：「悬浮层大小」上限 1.6× → 1.4×，旧值读入时钳到 1.4×；U7（原 REVIEW §6）：维持不放行悬浮层面板内的缩放档，不扩大悬浮层角色的 `set-setting` 白名单；手牌标记用词统一为「起手 / T1…」，悬停显示全称；对手未知手牌压缩成一行仍视为符合 U2「两档都逐张显示」；首页改为「今日」，导航「状态」改名「首页」，U1 的普通 / 专家两档不变；战绩页拆成「对局 / 统计 / 战棋」三个视图，每次渲染 50 行；D-IR2-3 ①、②、③ 的其余 7 项与 ④ 随原型一并批准。实施受 D9 体积上限约束（新增体积先削减等量），悬浮层面板保持深色（D7 F-01）；待办见 §3.7 |
+| D13 | 技术债清理（2026-11-06） | 用户 20:02 拍板（编号沿用[技术债改进计划](archive/2026-11-06-技术债改进计划.md)的 E-Q1～E-Q7）：`start_sample`（无宿主时读样例快照的开发预览）移出正式包，无宿主预览改用 `cargo xtask build-ui --measure` 或单独的预览开关（E-Q1）；浮点格式化改走 JS，先实测，显示口径一致才采用（E-Q2）；合并 CI 工作流：`ci.yml` 并入 `rust.yml`，`windows-verify.yml` 只保留 HmReader 产物，release 的 ci-gate 清单同步，推翻 D1 的工作流划分（E-Q3）；ts-rs 与 `ts-export` 退役，先补等价的字段覆盖测试再删，修订 D4 的 D-1（E-Q4）；源码文本锁按“安全 / 合规 / i18n 类保留，布局类迁到 hm-browser 冒烟，只锁写法的删除”清理（E-Q5）；下线 D-7 旧像素位置迁移（`overlay/layout.rs` 的 `migrate_legacy` 等），旧版本按像素保存的位置不再迁移，修订 R2 / U11 中与 D-7 相关的部分（E-Q6）；旧宿主回退全部移除，契约里宿主恒给的字段改为非 Option，删除前先补齐冒烟替身 `tauri-mock.js` 的回包（E-Q7） |
 
 ## 5. 明确非目标
 
