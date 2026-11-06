@@ -233,6 +233,32 @@ fn hand_buff_blocks_carry_the_hand_pool_source() {
     assert_eq!(reduce.pool_source, None);
 }
 
+/// `card-support-questions.md` Q14：绿色拉法姆只加成手牌里的其他拉法姆（CardDefs 256589 标签 3928 的
+/// 其余 10 张），另一张绿色拉法姆与普通随从都不列。
+#[test]
+fn green_rafaam_lists_other_rafaams_in_hand() {
+    let mut t = tracker_with(vec![
+        card("TIME_005", 980, "时空大盗拉法姆", 10, "MINION"),
+        card("TIME_005t2", 981, "绿色拉法姆", 2, "MINION"),
+        card("TIME_005t9t", 982, "拉法姆绵羊", 1, "MINION"),
+    ]);
+    start(&mut t);
+    for (eid, id) in [
+        (11, "TIME_005"),
+        (12, "TIME_005t2"),
+        (13, "TIME_005t9t"),
+        (14, "M_1"),
+    ] {
+        t.cs.my_hand.insert(eid, id.into());
+    }
+    let vm = t.dynamic_related("TIME_005t2").expect("应出加成列表");
+    assert_eq!(vm.affect_kind, Some(AffectKind::Buff));
+    assert_eq!(vm.pool_source, Some(PoolSource::Hand));
+    let mut got = names(&vm);
+    got.sort_unstable();
+    assert_eq!(got, vec!["TIME_005", "TIME_005t9t"]);
+}
+
 /// TRK-08（U-7）：备牌区主人的类型没在 deckModel 里登记时，不知道备牌怎么取用，
 /// 和卡组面板一样不列出。
 #[test]

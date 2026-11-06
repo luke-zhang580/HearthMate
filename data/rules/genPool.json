@@ -887,8 +887,8 @@
     }
   },
   "manual": {
-    "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; uncast schools: HearthSim/Hearthstone-Deck-Tracker@2698623dc0e91491671a614ae176f9db68831aa7 DiscoveryOfMagic.cs / SirenSong.cs; Product9.cs (friendly triggered secrets, fixed same commit); pools reviewed against fixed HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem, CardDefs/HSJSON 256589, official 28.0.2/28.2/27.0.2/37.0 pool corrections (2026-11-05); past: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and Firestone@0a30f066 dynamic-pools.ts; exact build 256589 set scope; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05); R22a generators and Tavish Improved Secrets (9 = every Improved Secret entity in build 256589): HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem, Firestone secret-config tavishSecrets, HSJSON / CardDefs 256589; WW_421 ogre gang includes CS2_200 per user ruling Q22 (2026-11-06)",
-    "verified": "2026-11-06",
+    "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; uncast schools: HearthSim/Hearthstone-Deck-Tracker@2698623dc0e91491671a614ae176f9db68831aa7 DiscoveryOfMagic.cs / SirenSong.cs; Product9.cs (friendly triggered secrets, fixed same commit); pools reviewed against fixed HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem, CardDefs/HSJSON 256589, official 28.0.2/28.2/27.0.2/37.0 pool corrections (2026-11-05); past: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and Firestone@0a30f066 dynamic-pools.ts; exact build 256589 set scope; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05); R22a generators and Tavish Improved Secrets (9 = every Improved Secret entity in build 256589): HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem, Firestone secret-config tavishSecrets, HSJSON / CardDefs 256589; WW_421 ogre gang includes CS2_200 per user ruling Q22 (2026-11-06); local Power.log evidence (2026-11-07): JAIL_458t4 gives any-class Battlecry minions (a Priest got END_013), TTN_485 takes current cost + 3 capped at 10",
+    "verified": "2026-11-07",
     "rules": {
       "RLK_803": {"source": "cast", "type": "SPELL", "notInInitialDeck": true, "anyClass": true, "excludeSelf": false},
       "TTN_481": {"source": "played", "type": "MINION", "notInInitialDeck": true, "anyClass": true, "excludeSelf": true},
@@ -2495,6 +2495,12 @@
         "excludeSelf": false,
         "excludeMechanic": "COLOSSAL"
       },
+      "JAIL_458t4": {
+        "anyClass": true,
+        "type": "MINION",
+        "mechanic": "BATTLECRY",
+        "excludeSelf": false
+      },
       "JAIL_735": {
         "anyClass": true,
         "type": "MINION",
@@ -3378,7 +3384,7 @@
           "source": "handMinions",
           "offset": 3,
           "missingCostUnknown": true,
-          "maxInputCost": 7
+          "evolve": true
         }
       },
       "ULD_304": {

@@ -17142,6 +17142,22 @@
       "text": "After your hero attacks, summon a random 3-Cost minion. Give it Taunt . Choose another ammunition."
     },
     {
+      "id": "JAIL_458t4",
+      "name": "Tiny Pal",
+      "type": "WEAPON",
+      "cost": 4,
+      "cardClass": "SHAMAN",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "referencedTags": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "text": "After your hero attacks, get a random Battlecry minion. It costs (2) less. Choose another ammunition."
+    },
+    {
       "id": "JAIL_460",
       "name": "Concealing Confection",
       "type": "MINION",

@@ -466,13 +466,15 @@ mod tests {
         // 2026-11-05：候选池遗漏与古神 +172（→ 341）、运行时费用池 +63（→ 404）、过去系列 +23（→ 427）、
         // 变体候选 R18 +10（→ 437）、施放历史 R19 +4（→ 441）、来源历史 R20 +3（→ 444）；
         // 2026-11-06：R22a 生成器与普德的食人魔帮众 +20（→ 464）；`card-support-questions.md` Q14 卡面无限定词的生成段 19 条
-        // 改手写覆盖（不排除同名）、新登记“其他 / 另一 / 不同”5 张（→ 488）。
-        assert_eq!(rules.gen_pool().manual().len(), 488);
+        // 改手写覆盖（不排除同名）、新登记“其他 / 另一 / 不同”5 张（→ 488）；
+        // 2026-11-07：`card-support-questions.md` Q8 小朋友 `JAIL_458t4` 的任意职业战吼随从池（→ 489）。
+        assert_eq!(rules.gen_pool().manual().len(), 489);
         assert_eq!(rules.oracles().rules().len(), 10);
         // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）；
         // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）；
         // `card-support-questions.md` Q16 不分减费 / 加成的“受影响的牌”3 条（→ 31）；`card-support-questions.md` Q14 给牌库里“其他”牌加成的 3 条（→ 34）
-        assert_eq!(rules.deck_affect().rules().len(), 34);
+        // `card-support-questions.md` Q14 绿色拉法姆 `TIME_005t2` 加成手牌里的其他拉法姆（→ 35）
+        assert_eq!(rules.deck_affect().rules().len(), 35);
         // IR-A2-06-r1 / r2：「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
         let creators = rules
             .rule_tables()
