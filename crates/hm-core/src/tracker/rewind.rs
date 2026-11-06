@@ -11,6 +11,8 @@ pub(super) struct ActionCheckpoint {
     active_code: Option<String>,
     turn_history: TurnHistory,
     played_card_types: IndexMap<String, String>,
+    cards_generation: u64,
+    opp_deck_revision: u64,
 }
 
 impl Tracker {
@@ -25,6 +27,8 @@ impl Tracker {
             active_code: self.active_code.clone(),
             turn_history: self.turn_history.clone(),
             played_card_types: self.played_card_types.clone(),
+            cards_generation: self.cards_generation,
+            opp_deck_revision: self.opp_deck_revision,
         });
     }
 
@@ -38,16 +42,154 @@ impl Tracker {
             return;
         };
         let manual_excluded = std::mem::take(&mut self.cs.secret_manual_excluded);
+        let opp_import = (self.opp_deck_revision != saved.opp_deck_revision).then(|| {
+            (
+                std::mem::take(&mut self.cs.opp_entries),
+                self.cs.opp_deck_imported,
+            )
+        });
         self.cs = saved.cs;
         self.cs.secret_manual_excluded = manual_excluded;
         self.turn_history = saved.turn_history;
         self.played_card_types = saved.played_card_types;
-        // A user's deck selection between action and rollback is not a game
-        // effect. Reconstruct that selection using the restored game history.
+        // Deck selection, card database refresh and opponent deck import between
+        // action and rollback are not game effects. Re-apply them on top of the
+        // restored game history.
         if self.active_code == saved.active_code {
             self.deck = saved.deck;
         } else {
             self.apply_active_deck();
         }
+        if self.cards_generation != saved.cards_generation {
+            self.rebuild_card_lookups();
+        }
+        if let Some((entries, imported)) = opp_import {
+            self.reapply_opponent_deck(entries, imported);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::events::PowerEvent;
+    use crate::test_support::scenario::{card, started, zone};
+    use crate::test_support::MapCardsDb;
+    use crate::tracker::deck::{DeckstringCodec, DecodedDeck};
+    use crate::tracker::Tracker;
+
+    struct FakeCodec(DecodedDeck);
+
+    impl DeckstringCodec for FakeCodec {
+        fn extract(&self, text: &str) -> Option<String> {
+            Some(text.to_owned())
+        }
+        fn decode(&self, _code: &str) -> Result<DecodedDeck, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn deck(cards: &[(i64, i64)]) -> DecodedDeck {
+        DecodedDeck {
+            heroes: vec![7],
+            cards: cards.to_vec(),
+            ..DecodedDeck::default()
+        }
+    }
+
+    fn feed(t: &mut Tracker, events: &[PowerEvent]) {
+        t.feed_power_events(events, false, true);
+    }
+
+    fn checkpoint() -> PowerEvent {
+        PowerEvent::ActionCheckpoint {
+            entity_id: 90,
+            block_seq: 1,
+        }
+    }
+
+    fn rollback() -> PowerEvent {
+        PowerEvent::ActionRollback { block_seq: 1 }
+    }
+
+    fn opp_remaining(t: &Tracker) -> Vec<(i64, i64, i64)> {
+        t.cs.opp_entries
+            .values()
+            .map(|e| (e.dbf_id, e.initial, e.remaining))
+            .collect()
+    }
+
+    fn opp_tracker() -> Tracker {
+        let mut t = started(vec![card("O1", 21, "MINION"), card("O2", 22, "MINION")]);
+        t.deckstring = Box::new(FakeCodec(deck(&[(21, 2), (22, 1)])));
+        feed(&mut t, &[zone(50, "O1", 2, "DECK", "HAND")]);
+        t
+    }
+
+    #[test]
+    fn opponent_import_after_checkpoint_survives_rollback() {
+        let mut t = opp_tracker();
+        feed(&mut t, &[checkpoint(), zone(51, "O2", 2, "DECK", "HAND")]);
+        t.import_opponent_deck("code").expect("import");
+        assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
+
+        feed(&mut t, &[rollback()]);
+        assert!(t.cs.opp_deck_imported);
+        assert!(t.opp_vm().deck_imported);
+        assert_eq!(
+            opp_remaining(&t),
+            [(21, 2, 1), (22, 1, 1)],
+            "the discarded branch's draw is not debited"
+        );
+        feed(&mut t, &[zone(52, "O2", 2, "DECK", "HAND")]);
+        assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
+    }
+
+    #[test]
+    fn opponent_clear_after_checkpoint_survives_rollback() {
+        let mut t = opp_tracker();
+        t.import_opponent_deck("code").expect("import");
+        feed(&mut t, &[checkpoint()]);
+        t.clear_opponent_deck();
+        feed(&mut t, &[rollback()]);
+        assert!(!t.cs.opp_deck_imported);
+        assert!(t.cs.opp_entries.is_empty());
+        assert!(t.opp_vm().deck.is_empty());
+    }
+
+    #[test]
+    fn untouched_opponent_import_rolls_back_with_the_game() {
+        let mut t = opp_tracker();
+        t.import_opponent_deck("code").expect("import");
+        feed(&mut t, &[checkpoint(), zone(51, "O2", 2, "DECK", "HAND")]);
+        assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
+        feed(&mut t, &[rollback()]);
+        assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 1)]);
+    }
+
+    #[test]
+    fn card_refresh_after_checkpoint_is_redone_on_rollback() {
+        let mut t = started(vec![card("A", 11, "MINION")]);
+        t.deckstring = Box::new(FakeCodec(deck(&[(99, 1)])));
+        t.deck.add(11, 2);
+        t.deck.add(99, 1);
+        t.import_opponent_deck("code").expect("import");
+        feed(&mut t, &[zone(10, "NEW_X", 1, "DECK", "HAND")]);
+        assert_eq!(t.dbf_of("NEW_X"), None);
+        assert_eq!(t.opp_dbf_of("NEW_X"), None);
+        assert!(t.cs.my_unresolved_draws.contains_key(&10));
+
+        feed(&mut t, &[checkpoint()]);
+        t.cards = Box::new(MapCardsDb::from_cards([
+            card("A", 11, "MINION"),
+            card("NEW_X", 99, "MINION"),
+        ]));
+        t.refresh_names();
+        assert_eq!(t.deck.get(99).map(|e| e.remaining), Some(0));
+
+        feed(&mut t, &[rollback()]);
+        assert!(t.cs.my_unresolved_draws.is_empty());
+        assert_eq!(t.deck.get(99).map(|e| e.remaining), Some(0));
+        assert_eq!(t.dbf_of("NEW_X"), Some(99), "no stale negative cache");
+        assert_eq!(t.opp_dbf_of("NEW_X"), Some(99), "no stale negative cache");
     }
 }

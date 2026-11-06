@@ -404,7 +404,8 @@ pub struct ConstructedSession {
     pub opening_coin_play: Option<crate::types::CoinPlay>,
     pub my_hand_gained: IndexMap<i64, HandGained>,
     pub my_hand: IndexMap<i64, String>,
-    /// Explicit HAND/PLAY keyword values, including removals; rebuilt from reconnect entities.
+    /// Explicit HAND/PLAY keyword values, including removals; cleared when the entity leaves
+    /// HAND/PLAY or changes identity.
     pub entity_keywords: IndexMap<i64, IndexMap<String, bool>>,
     pub held_spell_casts: IndexMap<i64, HeldSpellCasts>,
     pub reconnect_held_replay: IndexSet<i64>,

@@ -2,6 +2,8 @@
 //!
 //! 对手手牌与牌库的事件维护在 [`super::constructed`]；这里只读会话状态组装视图。
 
+use indexmap::IndexMap;
+
 use crate::cards_db::CardData;
 use crate::collate::compare_card_name;
 use crate::markers::{
@@ -77,7 +79,40 @@ impl Tracker {
             }
         }
         self.cs.opp_deck_imported = true;
-        // 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining（T-05）
+        self.opp_deck_revision = self.opp_deck_revision.wrapping_add(1);
+        self.debit_opp_deck_history();
+        self.fire_change();
+        Ok(())
+    }
+
+    /// TS `clearOpponentDeck`。
+    pub fn clear_opponent_deck(&mut self) {
+        self.cs.opp_entries.clear();
+        self.cs.opp_dbf_by_card_id.clear();
+        self.cs.opp_deck_imported = false;
+        self.opp_deck_revision = self.opp_deck_revision.wrapping_add(1);
+        self.fire_change();
+    }
+
+    /// 回溯恢复时沿用检查点之后用户导入（或清除）的卡组：条目照旧，剩余按恢复后的历史重算。
+    pub(super) fn reapply_opponent_deck(
+        &mut self,
+        mut entries: IndexMap<i64, DeckEntry>,
+        imported: bool,
+    ) {
+        for e in entries.values_mut() {
+            e.remaining = e.initial;
+        }
+        self.cs.opp_entries = entries;
+        self.cs.opp_dbf_by_card_id.clear();
+        self.cs.opp_deck_imported = imported;
+        if imported {
+            self.debit_opp_deck_history();
+        }
+    }
+
+    /// 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining（T-05）。
+    fn debit_opp_deck_history(&mut self) {
         let hand_from_deck: Vec<String> = self
             .cs
             .opp_hand
@@ -100,16 +135,6 @@ impl Tracker {
                 self.opp_dec_remaining(&card_id);
             }
         }
-        self.fire_change();
-        Ok(())
-    }
-
-    /// TS `clearOpponentDeck`。
-    pub fn clear_opponent_deck(&mut self) {
-        self.cs.opp_entries.clear();
-        self.cs.opp_dbf_by_card_id.clear();
-        self.cs.opp_deck_imported = false;
-        self.fire_change();
     }
 
     /// TS `oppVM`。

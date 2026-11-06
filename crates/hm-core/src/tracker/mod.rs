@@ -343,6 +343,10 @@ struct TurnHistory {
 /// 子模块不再是对象，只是 `impl Tracker` 的分块。
 pub struct Tracker {
     action_checkpoint: Option<rewind::ActionCheckpoint>,
+    /// [`Tracker::refresh_names`] 的次数；回溯恢复据此判断检查点之后是否换过卡库。
+    cards_generation: u64,
+    /// 对手卡组导入 / 清除的次数；回溯恢复据此保留检查点之后的用户操作。
+    opp_deck_revision: u64,
     live_assembly: Option<live_assemble::LiveAssemblyCapture>,
     hidden_assembly_choice: Option<(i64, i64)>,
     closed_assembly_choice: Option<(i64, i64)>,
@@ -468,6 +472,8 @@ impl Tracker {
         Self {
             cs: ConstructedSession::default(),
             action_checkpoint: None,
+            cards_generation: 0,
+            opp_deck_revision: 0,
             live_assembly: None,
             hidden_assembly_choice: None,
             closed_assembly_choice: None,
@@ -792,10 +798,15 @@ impl Tracker {
     /// 这也是 tracker 的「卡库变更」入口（B2-09）：宿主换了一份卡库（`Engine::set_cards`，
     /// 补丁日后台刷新 / 手动刷新 / 切语言）后调用，负缓存作废，补丁日记成「未知」的抽牌按新卡库重算。
     pub fn refresh_names(&mut self) {
+        self.cards_generation = self.cards_generation.wrapping_add(1);
+        self.rebuild_card_lookups();
+        self.fire_change();
+    }
+
+    fn rebuild_card_lookups(&mut self) {
         self.deck.invalidate_lookup();
         self.cs.opp_dbf_by_card_id.clear();
         self.reconcile_unresolved_draws();
-        self.fire_change();
     }
 
     /* ═══════════════════ 事件分派 ═══════════════════ */
@@ -1736,8 +1747,7 @@ impl Tracker {
             }) && self.cs.effects.values().any(|source| {
                 source.kind == crate::types::EffectKind::Objective
                     && source.controller == e.controller
-                    && crate::card_id::strip_set_prefix(&source.card_id)
-                        == crate::card_id::strip_set_prefix(display_id)
+                    && self.same_card(&source.card_id, display_id)
             }) {
                 continue;
             }
@@ -1758,6 +1768,7 @@ impl Tracker {
                 assemble: self.assembled_text(e.entity_id, display_id),
                 ..EffectVM::default()
             };
+            // Spell-school rows put per-school charge labels in `keywords` instead of keyword labels.
             if player_effect.is_some_and(|rule| rule.mode == PlayerEffectMode::SpellSchools) {
                 vm.keywords = Some(self.spell_school_charges(e.controller, display_id));
             }
@@ -1808,6 +1819,19 @@ impl Tracker {
             return None;
         }
         Some(EffectsVM { mine, opp })
+    }
+
+    /// Reprints such as Legacy `LEG_` cards get their own id and dbf but keep the
+    /// card's name and type. A card missing from the database only matches by id.
+    fn same_card(&self, a: &str, b: &str) -> bool {
+        if crate::card_id::strip_set_prefix(a) == crate::card_id::strip_set_prefix(b) {
+            return true;
+        }
+        let (Some(x), Some(y)) = (self.cards.get_by_alias(a), self.cards.get_by_alias(b)) else {
+            return false;
+        };
+        (x.dbf_id != 0 && x.dbf_id == y.dbf_id)
+            || (!x.name.is_empty() && x.name == y.name && x.card_type == y.card_type)
     }
 
     /// Live enchantments are the charge ledger, including duplicate copies.
@@ -1956,7 +1980,154 @@ fn round_half_away_from_zero(v: f64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::stable_session_key;
+    use super::{stable_session_key, Tracker};
+    use crate::cards_db::CardData;
+    use crate::test_support::scenario::{card, effect_parser, empty, power, ready};
+    use crate::types::EffectKind;
+
+    fn effect_rules() -> crate::rules::RuleSet {
+        fn temporary(card_id: &str) -> serde_json::Value {
+            serde_json::json!({ "cardId": card_id, "unique": false, "mode": "temporary" })
+        }
+        let mut enemy = temporary("TTN_851");
+        enemy["target"] = "enemy".into();
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            "deckAffect.json".to_owned(),
+            serde_json::json!({
+                "schema": crate::rules::deck_affect::SCHEMA,
+                "playerEffects": {
+                    "ETC_335e": temporary("ETC_335"),
+                    "WW_341e": temporary("WW_341"),
+                    "TTN_854e": temporary("TTN_854"),
+                    "TTN_851e": enemy,
+                    "TTN_908e": temporary("TTN_908"),
+                }
+            })
+            .to_string(),
+        );
+        crate::rules::RuleSet::from_texts(&texts)
+    }
+
+    fn effect_cards() -> Vec<CardData> {
+        let objective = |id: &str, dbf: i64, name: &str| CardData {
+            name: name.into(),
+            mechanics: Some(vec!["OBJECTIVE".into()]),
+            ..card(id, dbf, "SPELL")
+        };
+        let charge = |id: &str, dbf: i64, name: &str| CardData {
+            name: name.into(),
+            collectible: false,
+            ..card(id, dbf, "ENCHANTMENT")
+        };
+        vec![
+            objective("ETC_335", 1, "Ballad"),
+            charge("ETC_335e", 2, "Ballad"),
+            objective("WW_341", 3, "Saloon"),
+            charge("WW_341e", 4, "Saloon"),
+            objective("TTN_854", 5, "Contract"),
+            charge("TTN_854e", 6, "Contract"),
+            objective("TTN_851", 7, "Curse"),
+            charge("TTN_851e", 8, "Curse"),
+            objective("TTN_908", 96917, "Crusader Aura"),
+            charge("TTN_908e", 96918, "Crusader Aura"),
+            objective("LEG_TTN_908", 130586, "Crusader Aura"),
+        ]
+    }
+
+    type Rows = Vec<(EffectKind, String)>;
+
+    /// (owner's side, other side).
+    fn effect_rows(t: &Tracker, owner: i64) -> (Rows, Rows) {
+        let vm = t.effects_vm().unwrap_or_default();
+        let rows = |list: Vec<crate::types::EffectVM>| -> Rows {
+            list.into_iter().map(|e| (e.kind, e.card_id)).collect()
+        };
+        if owner == 1 {
+            (rows(vm.mine), rows(vm.opp))
+        } else {
+            (rows(vm.opp), rows(vm.mine))
+        }
+    }
+
+    /// An objective and its per-turn charge live and end independently; while both are
+    /// live the owner's charge row folds into the objective, Legacy reprints included.
+    #[test]
+    fn temporary_charge_folds_into_the_same_objective_card() {
+        for (objective, charge, shown) in [
+            ("ETC_335", "ETC_335e", "ETC_335"),
+            ("WW_341", "WW_341e", "WW_341"),
+            ("TTN_854", "TTN_854e", "TTN_854"),
+            ("TTN_851", "TTN_851e", "TTN_851"),
+            ("TTN_908", "TTN_908e", "TTN_908"),
+            ("LEG_TTN_908", "TTN_908e", "TTN_908"),
+        ] {
+            let enemy = charge == "TTN_851e";
+            for owner in [1, 2] {
+                let mut t = ready(empty(effect_cards()).with_rules(Box::new(effect_rules())));
+                let mut p = effect_parser();
+                let expect = |t: &Tracker, objective_live: bool, charge_live: bool, step: &str| {
+                    let mut own: Rows = Vec::new();
+                    let mut other: Rows = Vec::new();
+                    if charge_live && enemy {
+                        other.push((EffectKind::Temporary, shown.to_owned()));
+                    } else if charge_live && !objective_live {
+                        own.push((EffectKind::Temporary, shown.to_owned()));
+                    }
+                    if objective_live {
+                        own.push((EffectKind::Objective, objective.to_owned()));
+                    }
+                    assert_eq!(
+                        effect_rows(t, owner),
+                        (own, other),
+                        "{objective} + {charge}, owner {owner}: {step}"
+                    );
+                };
+                let enter =
+                    |id: i64| format!("+{id} {objective}\n:p={owner}\n:t=S\n:z=SECRET\n@1 TURN=3");
+                power(
+                    &mut p,
+                    &mut t,
+                    &format!("+101 {charge}\n:p={owner}\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3"),
+                    1,
+                );
+                expect(&t, false, true, "charge only");
+                power(&mut p, &mut t, &enter(100), 1);
+                expect(&t, true, true, "both live");
+                power(&mut p, &mut t, "@100 z=GRAVEYARD", 1);
+                expect(&t, false, true, "objective ended");
+                power(&mut p, &mut t, &enter(102), 1);
+                expect(&t, true, true, "objective again");
+                power(&mut p, &mut t, "@101 z=GRAVEYARD", 1);
+                expect(&t, true, false, "charge ended");
+            }
+        }
+    }
+
+    #[test]
+    fn temporary_charge_stays_beside_a_different_objective() {
+        let mut t = ready(empty(effect_cards()).with_rules(Box::new(effect_rules())));
+        let mut p = effect_parser();
+        power(
+            &mut p,
+            &mut t,
+            "+101 TTN_908e\n:p=1\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3",
+            1,
+        );
+        power(
+            &mut p,
+            &mut t,
+            "+100 ETC_335\n:p=1\n:t=S\n:z=SECRET\n@1 TURN=3",
+            1,
+        );
+        assert_eq!(
+            effect_rows(&t, 1).0,
+            [
+                (EffectKind::Temporary, "TTN_908".to_owned()),
+                (EffectKind::Objective, "ETC_335".to_owned()),
+            ]
+        );
+    }
 
     #[test]
     fn session_key_is_the_lowercased_basename() {
