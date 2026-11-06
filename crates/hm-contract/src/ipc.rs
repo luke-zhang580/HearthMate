@@ -193,6 +193,11 @@ ipc_contract! {
     }
 }
 
+/// `get-match-page` 入参缺 `limit`（或不是有限数）时的单页条数。
+pub const MATCH_PAGE_DEFAULT_LIMIT: i64 = 500;
+/// `get-match-page` 的单页条数上限：宿主入参校验与存储分页按同一个数夹紧。
+pub const MATCH_PAGE_MAX_LIMIT: i64 = 1000;
+
 ipc_contract! {
     /// `get-match-detail`：按稳定键读取活动集或归档明细，未知持久化字段不向渲染层透传。
     pub struct MatchDetailReply {

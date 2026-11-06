@@ -42,6 +42,8 @@
 
 // 通用统计口径定义在纯逻辑层；保留原有公开路径。
 pub use hm_core::match_stats::{match_rate_from_wl, wr_tone, WR_TONE_HIGH_MIN, WR_TONE_MID_MIN};
+// 分页条数是 IPC 契约，定义在 hm-contract；保留原有公开路径。
+pub use hm_core::ipc::{MATCH_PAGE_DEFAULT_LIMIT, MATCH_PAGE_MAX_LIMIT};
 use hm_core::match_views::PlaceTone;
 use hm_core::types::{
     BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,
@@ -54,10 +56,6 @@ use crate::clock::{civil_from_ms, local_day_start_ms, LocalTz};
 
 /// 战绩活动集上限（TS `MATCH_ACTIVE_RECORDS_MAX` / `MAX_RECORDS`，规格 D-01）。
 pub const MATCH_ACTIVE_RECORDS_MAX: usize = 2000;
-/// 分页 IPC 单页缺省条数（TS `MATCH_PAGE_DEFAULT_LIMIT`）。
-pub const MATCH_PAGE_DEFAULT_LIMIT: usize = 500;
-/// 分页 IPC 单页上限（TS `MATCH_PAGE_MAX_LIMIT`）。
-pub const MATCH_PAGE_MAX_LIMIT: usize = 1000;
 
 /// 按 UTF-16 码元数截断，只在字符边界切（见模块文档）。
 #[must_use]

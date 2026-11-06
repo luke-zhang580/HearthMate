@@ -39,7 +39,6 @@ pub enum SkinPresetError {
 }
 
 type SkinResult<T> = Result<T, SkinPresetError>;
-const JSON_MAX_BYTES: usize = 64 * 1024;
 /// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）：「选底图」与「存预设」同一口径（E1-08）。
 pub const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -94,7 +93,7 @@ fn clean_name(name: &str) -> SkinResult<String> {
 }
 
 fn clean_json(text: &str) -> SkinResult<String> {
-    if text.len() > JSON_MAX_BYTES {
+    if text.len() > hm_core::skin::MAX_SKIN_JSON_BYTES {
         return Err(SkinPresetError::JsonTooBig);
     }
     let value: Value = serde_json::from_str(text)?;
@@ -841,5 +840,17 @@ mod tests {
         );
         let io = std::io::Error::other("boom");
         assert_eq!(E::from(io).to_string(), "boom");
+    }
+
+    /// 预设 JSON 的体积按 UTF-8 字节卡，上限本身仍收。
+    #[test]
+    fn preset_json_cap_is_inclusive() {
+        let body = |bytes: usize| format!("{{\"a\":\"{}\"}}", "x".repeat(bytes - 8));
+        let max = hm_core::skin::MAX_SKIN_JSON_BYTES;
+        assert!(super::clean_json(&body(max)).is_ok());
+        assert!(matches!(
+            super::clean_json(&body(max + 1)),
+            Err(super::SkinPresetError::JsonTooBig)
+        ));
     }
 }

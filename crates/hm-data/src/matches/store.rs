@@ -1804,7 +1804,7 @@ impl MatchStore {
             };
             total.saturating_sub(offset)
         });
-        let start = end.saturating_sub(query.limit.clamp(1, MATCH_PAGE_MAX_LIMIT as i64) as usize);
+        let start = end.saturating_sub(query.limit.clamp(1, MATCH_PAGE_MAX_LIMIT) as usize);
         hm_core::ipc::MatchPageReply {
             total: total as i64,
             records: hits[start..end].iter().map(|slot| row(*slot)).collect(),
@@ -1832,11 +1832,10 @@ impl MatchStore {
         before: Option<&str>,
         include_archived: bool,
     ) -> MatchPage {
-        // TS 还要先把 `Number(limit)` 里的 NaN / 非整数挡掉（缺省回
-        // MATCH_PAGE_DEFAULT_LIMIT）；Rust 的入参已经是 i64，缺省值由调用方
-        // （IPC 层）用 [`MATCH_PAGE_DEFAULT_LIMIT`] 填，这里只做同样的夹紧。
+        // 入参已是整数：缺省条数 `MATCH_PAGE_DEFAULT_LIMIT` 由 IPC 入参校验（hm-domain
+        // `parse_match_page_query`）填，IPC 走的是 `page_view`；这里与它同样只做夹紧。
         let safe_offset = offset.max(0) as usize;
-        let safe_limit = limit.clamp(1, MATCH_PAGE_MAX_LIMIT as i64) as usize;
+        let safe_limit = limit.clamp(1, MATCH_PAGE_MAX_LIMIT) as usize;
         let hits = self.filtered_slots(filter, include_archived);
         let total = hits.len();
         let mut end = total.saturating_sub(safe_offset);
