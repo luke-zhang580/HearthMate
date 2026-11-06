@@ -38,8 +38,6 @@ pub struct IntegrationsState {
     pub secrets: Box<dyn crate::secrets::SecretStore>,
     /// 注入给集成的真值宿主
     pub host: Arc<dyn IntegrationHost>,
-    /// Electron 版覆盖页 token 文件（`userData/http-overlay.token`，CR-38 迁移源）
-    pub legacy_token_file: std::path::PathBuf,
     /// 覆盖页 token 的会话态：本会话在用的 token（密钥库写不进 / 读不出时沿用它，OBS 地址不漂移，
     /// CR-40 / IR-D-15）+ 粘性的「旧地址已失效」提示位（IR-D-11）。叶子锁：持有期间只做密钥库 IO，
     /// 不取 [`IntegrationsState::inner`]。
@@ -62,12 +60,8 @@ impl OverlayTokenSession {
     /// IR-D-11：提示位只置不清。token 重生成之后的第二次同步 `reset` 恒为 false（库里已是新 token），
     /// 旧实现每次同步都把它原样写回——用户还没去复制新地址，改一下 OBS 密码提示就没了；
     /// 启动时覆盖页关着、之后再打开的用户则根本看不到这条提示。TS 只在创建实例时算一次。
-    pub fn refresh(
-        &mut self,
-        store: &dyn crate::secrets::SecretStore,
-        legacy_file: Option<&std::path::Path>,
-    ) -> String {
-        let loaded = crate::secrets::load_overlay_token(store, legacy_file, self.token.as_deref());
+    pub fn refresh(&mut self, store: &dyn crate::secrets::SecretStore) -> String {
+        let loaded = crate::secrets::load_overlay_token(store, self.token.as_deref());
         if let Some(e) = &loaded.persist_error {
             // CR-40：写不进密钥库也沿用这一份（下次同步作为 in_memory 传回），不换新
             tracing::warn!("[integrations] 覆盖页 token 落盘失败，本会话沿用内存值：{e}");
@@ -91,14 +85,17 @@ impl OverlayTokenSession {
 }
 
 impl IntegrationsState {
-    /// 装配（`app::boot` 在 `AppContext` 之后调用）。
+    /// 装配（`app::boot` 在 `AppContext` 之后调用）。顺带删掉 Electron 版留下的明文覆盖页 token 文件
+    /// （在换入备份恢复之后，恢复带回来的那份同样删掉）。
     #[must_use]
     pub fn new(app: &AppHandle, user_data: &std::path::Path) -> Self {
+        if crate::secrets::remove_legacy_overlay_token_file(user_data) {
+            tracing::info!("[integrations] 已删除旧版明文覆盖页 token 文件");
+        }
         Self {
             inner: Mutex::new(Integrations::default()),
             secrets: crate::secrets::open_default(user_data),
             host: Arc::new(AppHost { app: app.clone() }),
-            legacy_token_file: user_data.join(crate::secrets::LEGACY_OVERLAY_TOKEN_FILE),
             overlay_token: Mutex::new(OverlayTokenSession::default()),
         }
     }
@@ -262,7 +259,7 @@ pub fn sync_report(app: &AppHandle) -> Result<IntegrationsSyncReport, String> {
             .overlay_token
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let token = session.refresh(state.secrets.as_ref(), Some(&state.legacy_token_file));
+        let token = session.refresh(state.secrets.as_ref());
         (token, session.reset())
     };
     let host = Arc::clone(&state.host);
@@ -398,9 +395,9 @@ mod tests {
     #[tokio::test]
     async fn token_reset_hint_is_sticky_until_rotation() {
         let store = MemoryStore::default();
-        // 恢复到新机器：库里是本机解不开的 Electron 密文
+        // 库里有值但形状不合法：重新生成 token，旧地址失效
         store
-            .set(KEY_HTTP_OVERLAY_TOKEN, "safeStorage:v1:AQIDBAUGBwg=")
+            .set(KEY_HTTP_OVERLAY_TOKEN, "not-a-token")
             .expect("预置");
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::with_deck());
         let mut integrations = Integrations::default();
@@ -412,18 +409,18 @@ mod tests {
         };
 
         // 启动时的第一次同步：覆盖页关着，token 重生成
-        let token = session.refresh(&store, None);
+        let token = session.refresh(&store);
         assert!(session.reset(), "token 重生成要提示");
         let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
 
         // 第二次同步（例如改了一下 OBS 密码）：这次装载的 reset 为 false，提示位不得被清
-        let again = session.refresh(&store, None);
+        let again = session.refresh(&store);
         assert_eq!(again, token, "同一会话 token 不变");
         assert!(session.reset(), "第二次同步不得清掉提示");
 
         // 之后才打开覆盖页：提示要出现
         settings.http_overlay_enabled = true;
-        let token = session.refresh(&store, None);
+        let token = session.refresh(&store);
         let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
         assert!(integrations.status().http_overlay.ready, "覆盖页已监听");
         assert_eq!(token_reset_in_frame(&integrations), Some(true));
@@ -435,14 +432,14 @@ mod tests {
             "停机不丢提示位"
         );
         settings.http_overlay_port = i64::from(free_port());
-        let token = session.refresh(&store, None);
+        let token = session.refresh(&store);
         let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
         assert_eq!(token_reset_in_frame(&integrations), Some(true));
 
         // 轮换成功才清
         session.rotated(new_token());
         assert!(!session.reset());
-        let token = session.refresh(&store, None);
+        let token = session.refresh(&store);
         let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
         assert_eq!(token_reset_in_frame(&integrations), None);
         integrations.stop_all();

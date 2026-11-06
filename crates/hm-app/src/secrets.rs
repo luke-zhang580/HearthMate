@@ -15,7 +15,7 @@
 //! | [`KEY_TWITCH_OAUTH`] | `settings.json` 的 `twitchOauth`（`safeStorage:v1:` 前缀） | Twitch 聊天令牌 |
 //! | [`KEY_TWITCH_REFRESH`] | —（Rust 版新增，外部审阅 U6） | Device Code 授权拿到的 refresh token 与到期时刻（JSON；读写方 [`crate::integrations::twitch_auth`]，U6） |
 //! | [`KEY_OBS_PASSWORD`] | `settings.json` 的 `obsPassword`（同上） | obs-websocket 密码 |
-//! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token` | 覆盖页访问 token |
+//! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token`（明文；不读，启动时删掉，见 [`remove_legacy_overlay_token_file`]） | 覆盖页访问 token |
 //!
 //! # 后端选择
 //!
@@ -82,8 +82,8 @@ pub const KEYRING_SERVICE: &str = "HearthMate";
 /// Electron `safeStorage` 密文的前缀（`archive/electron-ts:src/main/settings.ts:17`）。
 pub const ENCRYPTED_SECRET_PREFIX: &str = "safeStorage:v1:";
 
-/// Electron 版覆盖页 token 的独立文件（`userData/http-overlay.token`，CR-38 迁移源）。
-pub const LEGACY_OVERLAY_TOKEN_FILE: &str = "http-overlay.token";
+/// Electron 版留在 userData 下的明文覆盖页 token 文件；只删不读。
+const LEGACY_OVERLAY_TOKEN_FILE: &str = "http-overlay.token";
 
 /// 文件回落后端的文件名。
 pub const SECRETS_FILE_NAME: &str = "secrets.json";
@@ -412,14 +412,12 @@ pub fn new_token() -> String {
 ///
 /// | TS 分支 | 这里 |
 /// | --- | --- |
-/// | 读 `http-overlay.token` 文件 | [`SecretStore::get`]；密钥库里没有时回读 `legacy_file`（CR-38） |
+/// | 读 `http-overlay.token` 文件 | [`SecretStore::get`] |
 /// | `safeStorage:v1:` 密文解不开 → 重新生成 + `httpOverlayTokenReset` | 同（Electron 密文一律解不开，见模块头） |
 /// | 形状不合法 → 重新生成 | [`normalize_or_new_token`] |
 /// | 内容变了才写盘 | [`http_overlay_token_needs_persist`] |
 ///
-/// 取值优先级：密钥库里的合法 token → Electron 版旧文件 `userData/http-overlay.token`
-/// 里的合法明文（CR-38：迁进密钥库沿用，老用户 OBS 浏览器源地址不变；旧文件原样保留，
-/// 回退旧版本仍可用）→ `in_memory`（本会话已在用的 token）→ 新生成。
+/// 取值优先级：密钥库里的合法 token → `in_memory`（本会话已在用的 token）→ 新生成。
 ///
 /// **写回失败不换 token**（CR-40）：结果里带 `persist_error`，调用方把 token 留在内存，
 /// 下次同步作为 `in_memory` 传回来——否则凭据管理器不可用时每次集成同步都换新 token，
@@ -427,20 +425,9 @@ pub fn new_token() -> String {
 ///
 /// **读失败不写回**（IR-D-15）：读报错时不知道库里有没有 token，按「没有」处理就会生成新 token
 /// 并覆盖掉真实值（启动时凭据管理器临时读不出——服务刚起、被安全软件拦——主播的 OBS 浏览器源
-/// 地址就此失效，还没有任何提示）。此时本会话用内存 token（旧文件里有合法 token 就沿用它），
-/// 结果带 `read_error`；只能新生成时置 `reset`，让状态页提示这次的地址对不上。
-pub fn load_overlay_token(
-    store: &dyn SecretStore,
-    legacy_file: Option<&std::path::Path>,
-    in_memory: Option<&str>,
-) -> LoadedOverlayToken {
-    let usable_of = |raw: Option<&str>| {
-        raw.map(str::trim)
-            .and_then(decode_settings_secret)
-            .filter(|t| token_is_well_formed(t))
-            .map(str::to_ascii_lowercase)
-    };
-
+/// 地址就此失效，还没有任何提示）。此时本会话用内存 token，结果带 `read_error`；只能新生成时置
+/// `reset`，让状态页提示这次的地址对不上。
+pub fn load_overlay_token(store: &dyn SecretStore, in_memory: Option<&str>) -> LoadedOverlayToken {
     let (stored, read_error) = match store.get(KEY_HTTP_OVERLAY_TOKEN) {
         Ok(v) => (v.filter(|s| !s.trim().is_empty()), None),
         Err(e) => {
@@ -448,17 +435,13 @@ pub fn load_overlay_token(
             (None, Some(e.to_string()))
         }
     };
-    // 密钥库里没有 → Electron 版的独立文件（TS `httpOverlayPersistedToken` = trim 后的正文）
-    let legacy = if stored.is_none() {
-        legacy_file
-            .and_then(|f| std::fs::read(f).ok())
-            .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
-            .filter(|s| !s.is_empty())
-    } else {
-        None
-    };
-    let had_something = stored.is_some() || legacy.is_some();
-    let usable = usable_of(stored.as_deref()).or_else(|| usable_of(legacy.as_deref()));
+    let had_something = stored.is_some();
+    let usable = stored
+        .as_deref()
+        .map(str::trim)
+        .and_then(decode_settings_secret)
+        .filter(|t| token_is_well_formed(t))
+        .map(str::to_ascii_lowercase);
     let in_memory = in_memory.filter(|t| token_is_well_formed(t));
 
     // 内存里已有本会话的 token（上次写回失败）时不算重置：reset 在那一次已经报过。
@@ -499,12 +482,33 @@ pub fn rotate_overlay_token(store: &dyn SecretStore) -> Result<String, Integrati
     Ok(token)
 }
 
+/// 删掉 Electron 版留在 `user_data` 下的明文覆盖页 token 文件（`http-overlay.token`）。
+///
+/// 只删不读：里面可能就是现役 token 的明文。文件不存在什么也不做；删不掉记一条 warn，下次启动再删。
+/// 返回这次是否删掉了文件。
+pub fn remove_legacy_overlay_token_file(user_data: &std::path::Path) -> bool {
+    let file = user_data.join(LEGACY_OVERLAY_TOKEN_FILE);
+    match std::fs::remove_file(&file) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            tracing::warn!(
+                path = %file.display(),
+                error = %e,
+                "删除旧版明文覆盖页 token 文件失败，下次启动再试"
+            );
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_settings_secret, is_encrypted_secret, load_overlay_token, rotate_overlay_token,
-        FileStore, MemoryStore, SecretStore, ALL_SECRET_KEYS, ENCRYPTED_SECRET_PREFIX,
-        KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
+        decode_settings_secret, is_encrypted_secret, load_overlay_token,
+        remove_legacy_overlay_token_file, rotate_overlay_token, FileStore, MemoryStore,
+        SecretStore, ALL_SECRET_KEYS, ENCRYPTED_SECRET_PREFIX, KEY_HTTP_OVERLAY_TOKEN,
+        KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
     };
     use super::{IntegrationError, LEGACY_OVERLAY_TOKEN_FILE};
     use hm_domain::text::token_is_well_formed;
@@ -587,7 +591,7 @@ mod tests {
     #[test]
     fn overlay_token_first_run() {
         let store = MemoryStore::default();
-        let loaded = load_overlay_token(&store, None, None);
+        let loaded = load_overlay_token(&store, None);
         assert!(token_is_well_formed(&loaded.token));
         assert!(!loaded.reset, "第一次没有 token 不算重置");
         assert!(loaded.persisted);
@@ -602,7 +606,7 @@ mod tests {
     fn overlay_token_is_stable() {
         let store = MemoryStore::default();
         store.set(KEY_HTTP_OVERLAY_TOKEN, TOKEN).expect("预置");
-        let loaded = load_overlay_token(&store, None, None);
+        let loaded = load_overlay_token(&store, None);
         assert_eq!(loaded.token, TOKEN);
         assert!(!loaded.reset);
         assert!(!loaded.persisted, "内容没变就不该写盘");
@@ -615,7 +619,7 @@ mod tests {
         store
             .set(KEY_HTTP_OVERLAY_TOKEN, "safeStorage:v1:AQIDBAUGBwg=")
             .expect("预置");
-        let loaded = load_overlay_token(&store, None, None);
+        let loaded = load_overlay_token(&store, None);
         assert!(token_is_well_formed(&loaded.token));
         assert!(loaded.reset, "曾有 token 却读不回来必须提示地址失效");
         assert!(loaded.persisted);
@@ -627,7 +631,7 @@ mod tests {
     fn overlay_token_reset_on_malformed() {
         let store = MemoryStore::default();
         store.set(KEY_HTTP_OVERLAY_TOKEN, "nope").expect("预置");
-        let loaded = load_overlay_token(&store, None, None);
+        let loaded = load_overlay_token(&store, None);
         assert!(token_is_well_formed(&loaded.token));
         assert!(loaded.reset);
     }
@@ -639,7 +643,7 @@ mod tests {
         store
             .set(KEY_HTTP_OVERLAY_TOKEN, &TOKEN.to_uppercase())
             .expect("预置");
-        let loaded = load_overlay_token(&store, None, None);
+        let loaded = load_overlay_token(&store, None);
         assert_eq!(loaded.token, TOKEN);
         assert!(!loaded.reset);
         assert!(loaded.persisted, "大小写归一后要写回");
@@ -700,7 +704,7 @@ mod tests {
     #[test]
     fn read_failure_never_overwrites_the_stored_token() {
         let store = UnreadableStore::default();
-        let loaded = load_overlay_token(&store, None, None);
+        let loaded = load_overlay_token(&store, None);
         assert!(
             store.writes.lock().expect("记账锁").is_empty(),
             "读失败时不得写回（会覆盖真实 token）"
@@ -710,62 +714,38 @@ mod tests {
         assert!(!loaded.persisted);
         assert!(loaded.read_error.is_some());
         // 同一会话的下一次同步仍读不出：沿用内存 token，不写回、不重复提示
-        let again = load_overlay_token(&store, None, Some(&loaded.token));
+        let again = load_overlay_token(&store, Some(&loaded.token));
         assert_eq!(again.token, loaded.token, "同一会话 token 不得漂移");
         assert!(!again.reset);
         assert!(store.writes.lock().expect("记账锁").is_empty());
-        // Electron 版旧文件里有合法 token：沿用（地址不变），不提示、也不写回
-        let dir = tempfile::tempdir().expect("临时目录");
-        let legacy = dir.path().join(LEGACY_OVERLAY_TOKEN_FILE);
-        std::fs::write(&legacy, format!("{TOKEN}\n")).expect("旧文件");
-        let from_legacy = load_overlay_token(&store, Some(&legacy), None);
-        assert_eq!(from_legacy.token, TOKEN);
-        assert!(!from_legacy.reset);
-        assert!(store.writes.lock().expect("记账锁").is_empty());
     }
 
-    /// CR-38：Electron 版的 `http-overlay.token`（明文）要迁进密钥库沿用，OBS 地址不变。
+    /// Electron 版的明文 `http-overlay.token` 只删不读：存在就删掉；不存在什么也不做；
+    /// 删不掉（这里用同名目录占位）只记 warn，原样留着，不 panic。
     #[test]
-    fn legacy_plaintext_token_file_is_migrated() {
+    fn legacy_plaintext_token_file_is_deleted() {
         let dir = tempfile::tempdir().expect("临时目录");
         let legacy = dir.path().join(LEGACY_OVERLAY_TOKEN_FILE);
         std::fs::write(&legacy, format!("{TOKEN}\n")).expect("旧文件");
-        let store = MemoryStore::default();
-        let loaded = load_overlay_token(&store, Some(&legacy), None);
-        assert_eq!(loaded.token, TOKEN, "沿用旧 token");
-        assert!(!loaded.reset);
-        assert!(loaded.persisted);
-        assert_eq!(
-            store.get(KEY_HTTP_OVERLAY_TOKEN).expect("get").as_deref(),
-            Some(TOKEN)
+        assert!(remove_legacy_overlay_token_file(dir.path()));
+        assert!(!legacy.exists(), "明文 token 文件必须删掉");
+        assert!(
+            !remove_legacy_overlay_token_file(dir.path()),
+            "不存在时什么也不做"
         );
-        // 已迁入后以密钥库为准，旧文件不再影响
-        std::fs::write(&legacy, "ffffffffffffffffffffffffffffffff\n").expect("改旧文件");
-        let again = load_overlay_token(&store, Some(&legacy), None);
-        assert_eq!(again.token, TOKEN);
-        assert!(!again.persisted);
-    }
-
-    /// CR-38：旧文件是 safeStorage 密文（解不开）→ 新 token + reset 提示旧地址失效。
-    #[test]
-    fn legacy_ciphertext_token_file_flags_reset() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let legacy = dir.path().join(LEGACY_OVERLAY_TOKEN_FILE);
-        std::fs::write(&legacy, "safeStorage:v1:AQIDBAUGBwg=\n").expect("旧文件");
-        let store = MemoryStore::default();
-        let loaded = load_overlay_token(&store, Some(&legacy), None);
-        assert!(token_is_well_formed(&loaded.token));
-        assert!(loaded.reset, "旧地址失效必须提示");
+        std::fs::create_dir(&legacy).expect("同名目录占位");
+        assert!(!remove_legacy_overlay_token_file(dir.path()));
+        assert!(legacy.is_dir(), "删不掉时原样留着");
     }
 
     /// CR-40：密钥库写失败时沿用内存里那份 token，而不是每次同步都换新（OBS 地址漂移）。
     #[test]
     fn persist_failure_keeps_in_memory_token() {
         let store = ReadOnlyStore::default();
-        let first = load_overlay_token(&store, None, None);
+        let first = load_overlay_token(&store, None);
         assert!(first.persist_error.is_some());
         assert!(token_is_well_formed(&first.token));
-        let second = load_overlay_token(&store, None, Some(&first.token));
+        let second = load_overlay_token(&store, Some(&first.token));
         assert_eq!(second.token, first.token, "同一会话内 token 不得漂移");
         assert!(second.persist_error.is_some(), "仍标记落盘失败");
         assert!(!second.reset);
