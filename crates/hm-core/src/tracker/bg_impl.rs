@@ -15,9 +15,8 @@
 //! 之后只是出借期间的空槽；缓存（`pool_cache` / `ench_idx` / `pool_seen_rev`）仍归
 //! 实现方，这正是 `bg_api` 要的「只持缓存与派生状态」。
 //!
-//! 两个 `&self` 方法（`is_bg_teammate` / `latest_opp_board_cards`）借不到会话——
-//! `Tracker::resolve_opp_pid` 是只读路径——改调战棋包的同名自由函数
-//! [`is_bg_teammate_of`] / [`latest_opp_board_cards_of`]，直接吃 `ctx.bg`。
+//! `&self` 方法 `is_bg_teammate` 借不到会话——`Tracker::resolve_opp_pid` 是只读路径——
+//! 改调战棋包的自由函数 [`is_bg_teammate_of`]，直接吃 `ctx.bg`。
 //!
 //! ## 2. 事件分派
 //!
@@ -46,7 +45,6 @@
 //! | `attach_bg_board_live` | [`BgOps::attach_bg_board_live`] | 借会话 |
 //! | `snapshot_my_combat_board` | [`BgOps::snapshot_my_combat_board`] | 借会话 |
 //! | `complete_frozen_duo_team_boards` | [`BgOps::complete_frozen_duo_team_boards`] | 借会话 |
-//! | `latest_opp_board_cards` | [`latest_opp_board_cards_of`] | `&self`：直接读 `ctx.bg` |
 //! | `make_bg_board_card` | [`BgOps::make_bg_board_card`] | 借会话（trait 已改 `&mut self`） |
 //! | `looks_like_bg_hero` | [`BgOps::looks_like_bg_hero`] | 纯字符串启发，不读会话 |
 //! | `ensure_bg_hero` | [`BgOps::ensure_bg_hero`] | 借会话；返回 `heroes_bg` 的键 |
@@ -65,7 +63,7 @@ use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
 use crate::types::{BgBoardCardVM, BgPoolVM, BgVM};
 
-use crate::bg::ops::{is_bg_teammate_of, latest_opp_board_cards_of, BgContext, BgOps};
+use crate::bg::ops::{is_bg_teammate_of, BgContext, BgOps};
 use crate::bg::session::BgSession;
 
 /// 构筑会话 + 卡库 → 战棋包的 [`BgContext`]。
@@ -213,10 +211,6 @@ impl TrackerBgOps for BgOps {
         self.with_session(session, |ops| {
             BgOps::complete_frozen_duo_team_boards(ops, &inner)
         });
-    }
-
-    fn latest_opp_board_cards(&self, ctx: &BgReadCtx<'_>) -> Option<Vec<BgBoardCardVM>> {
-        latest_opp_board_cards_of(ctx.bg)
     }
 
     /* ── 卡面构造 / 英雄登记 ── */

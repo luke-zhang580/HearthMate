@@ -212,12 +212,6 @@ impl BgOps {
         self.pool_seen_rev = self.pool_seen_rev.wrapping_add(1);
     }
 
-    /// 是否战棋局。
-    #[must_use]
-    pub fn bg_mode(&self) -> bool {
-        self.session.bg_mode
-    }
-
     /// 一局结束后整份换新（TS `Tracker.resetBg`：`this.bg = emptyBgSession()`）。
     pub fn reset_after_game(&mut self) {
         self.session = BgSession::default();
@@ -2276,14 +2270,6 @@ impl BgOps {
         is_bg_teammate_of(&self.session, pid, ctx)
     }
 
-    /// 对手最近阵容（TS `latestOppBoardCards`）。
-    ///
-    /// 本体是自由函数 [`latest_opp_board_cards_of`]（理由同 [`BgOps::is_bg_teammate`]）。
-    #[must_use]
-    pub fn latest_opp_board_cards(&self) -> Option<Vec<BgBoardCardVM>> {
-        latest_opp_board_cards_of(&self.session)
-    }
-
     /* ═════════════════════ VM ═════════════════════ */
 
     /// 战棋面板 VM（TS `bgVM`）；非战棋局 `None`。
@@ -2618,34 +2604,6 @@ pub fn is_bg_teammate_of(session: &BgSession, pid: i64, ctx: &BgContext<'_>) -> 
     session.bg_teammate_of(ctx.my_player_id) == pid
 }
 
-/// 对手最近阵容（TS `latestOppBoardCards`），按显式会话。
-#[must_use]
-pub fn latest_opp_board_cards_of(session: &BgSession) -> Option<Vec<BgBoardCardVM>> {
-    let locked_pid = if session.bg_board_owner_pid != 0 {
-        session.bg_board_owner_pid
-    } else {
-        session.bg_last_combat_opp_pid
-    };
-    if locked_pid != 0 {
-        let locked = session.hero_entry_for_player(locked_pid);
-        if let Some(last) = locked.and_then(|h| h.last_board.clone()) {
-            return Some(last);
-        }
-        return latest_board_cards(locked.and_then(|h| h.boards.as_deref()));
-    }
-    let next = session.heroes_bg.values().find(|h| h.is_next_opponent);
-    if let Some(last) = next.and_then(|h| h.last_board.clone()) {
-        return Some(last);
-    }
-    if let Some(cards) = latest_board_cards(next.and_then(|h| h.boards.as_deref())) {
-        return Some(cards);
-    }
-    if session.bg_last_board_global_known {
-        return Some(session.bg_last_board_global.clone());
-    }
-    None
-}
-
 /// 日志 `CARDTYPE`：`INVALID` 与缺省同义（TS 的 `ev.cardType && ev.cardType !== 'INVALID'`）。
 fn explicit_card_type(card_type: Option<&str>) -> Option<&str> {
     card_type.filter(|t| !t.is_empty() && *t != "INVALID")
@@ -2679,16 +2637,6 @@ fn append_boards_history(list: &mut Vec<BgBoardSnap>, turn: i64, cards: Vec<BgBo
     while list.len() > BG_BOARDS_MAX {
         list.remove(0);
     }
-}
-
-fn latest_board_cards(boards: Option<&[BgBoardSnap]>) -> Option<Vec<BgBoardCardVM>> {
-    let boards = boards?;
-    if boards.is_empty() {
-        return None;
-    }
-    let mut sorted: Vec<&BgBoardSnap> = boards.iter().collect();
-    sorted.sort_by_key(|b| std::cmp::Reverse(b.turn));
-    sorted.first().map(|b| b.cards.clone())
 }
 
 /// 对手饰品：每场战斗亮出的都是新副本实体，按 cardId 去重（B3-08）。
@@ -3150,7 +3098,7 @@ mod tests {
         assert!(!h.ops.session().bg_pool_seen.is_empty());
         h.ops.reset_after_game();
         assert!(h.ops.session().bg_pool_seen.is_empty());
-        assert!(!h.ops.bg_mode());
+        assert!(!h.ops.session().bg_mode);
         assert!(h.ops.session().heroes_bg.is_empty());
     }
 

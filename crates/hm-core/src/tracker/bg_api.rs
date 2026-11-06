@@ -17,7 +17,6 @@
 //! | [`BgOps::attach_bg_board_live`] | `:564 attachBgBoardLive` | `trackerCs.ts:411,431,496,842` |
 //! | [`BgOps::snapshot_my_combat_board`] | `:484 snapshotMyCombatBoard` | `tracker.ts:951`、`trackerCs.ts:435,651` |
 //! | [`BgOps::complete_frozen_duo_team_boards`] | `:766 completeFrozenDuoTeamBoards` | `tracker.ts:704`（TEAM_ID 晚到） |
-//! | [`BgOps::latest_opp_board_cards`] | `:684 latestOppBoardCards` | `tracker.ts:963`（测试入口） |
 //! | [`BgOps::make_bg_board_card`] | `:366 makeBgBoardCard` | `trackerCs.ts:388,424,835,849` |
 //! | [`BgOps::looks_like_bg_hero`] | `:218 looksLikeBgHero` | `trackerCs.ts:822` |
 //! | [`BgOps::ensure_bg_hero`] | `:229 ensureBgHero` | `trackerCs.ts:823` |
@@ -150,7 +149,6 @@ pub trait BgOps: Send + Sync {
     fn snapshot_my_combat_board(&mut self, ctx: &mut BgCtx<'_>);
     /// TEAM_ID 晚于首攻冻结盘时补齐 Duo 四盘。
     fn complete_frozen_duo_team_boards(&mut self, ctx: &mut BgCtx<'_>);
-    fn latest_opp_board_cards(&self, ctx: &BgReadCtx<'_>) -> Option<Vec<BgBoardCardVM>>;
 
     /* ── 卡面构造 / 英雄登记 ── */
 
@@ -234,9 +232,6 @@ impl BgOps for NoBg {
     fn attach_bg_board_live(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn snapshot_my_combat_board(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn complete_frozen_duo_team_boards(&mut self, _ctx: &mut BgCtx<'_>) {}
-    fn latest_opp_board_cards(&self, _ctx: &BgReadCtx<'_>) -> Option<Vec<BgBoardCardVM>> {
-        None
-    }
     fn make_bg_board_card(
         &mut self,
         _ctx: &mut BgCtx<'_>,
