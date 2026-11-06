@@ -15,7 +15,7 @@
 //! | `panel.ts` `overlayPhase`（`overlay.ts` `applyPhase` 的入参拼法） | `overlay_phase`（全屏层 / 独立卡组窗两份入参） |
 //! | `panel.ts` `autoExpandKeys` | `auto_expand_keys`（含按族豁免；`prevPhase` 恒按 `''` 算，见「无帧间状态」） |
 //! | `panel.ts` `mulliganOfferCards(..).length` | `mulligan_offer_len` |
-//! | `panel.ts` `mulliganSectionVisible` | `mulligan_section_visible` |
+//! | `panel.ts` `mulliganSectionVisible` | `mulligan_section_visible`（另加客户端牌桌门 [`ClientTable`]，UI-MULL-1） |
 //! | `panel.ts` `oppHandMarkersShouldShow`（全屏层，`soloPanel` 恒空） | `opp_hand_markers_should_show` |
 //! | `oppHandMarkers.ts` `buildMarkerChip`（门开着时的胶囊内容，O-07d） | [`OverlayVM::hand_markers`]（`crate::overlay_stage`） |
 //! | `overlay.ts` `panelsDetached`、`arena.ts` `renderArenaDraftPanel` 的 `drafting` 早退、`bg.ts` `deckPanelHiddenForBg` / `oppPanelHiddenForBg` / `bgPanelShouldShow`、`panel.ts` `secretsFallbackToDeck`、`overlay.ts` `boardBase` | [`overlay_vm`] 的 `panels` / `solo` 段 |
@@ -57,7 +57,46 @@ pub struct OverlayFlags {
     pub show_bg_panel: bool,
 }
 
-/// [`overlay_vm`] 的输入：本帧已叠好的几片 + 两项宿主事实 + 设置开关。
+/// 客户端牌桌是否已经出现（UI-MULL-1），由 LoadingScreen.log 推进：进入 GAMEPLAY 场景（`OnSceneLoaded() …
+/// currMode=GAMEPLAY`）时还在加载画面，之后的 `LoadingScreen.OnFadeInComplete()` 才是牌桌淡入完成。BEGIN_MULLIGAN
+/// 在开局后约 0.15 秒就写入 Power.log，比淡入早数秒（真机 10-14 那局早约 8 秒），留牌舞台要等牌桌出现再贴。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClientTable {
+    /// 还没读到场景切换（LoadingScreen 日志缺失、未开启，或换了日志会话）：不作为显隐门
+    #[default]
+    Unknown,
+    /// 客户端在 GAMEPLAY 以外的场景
+    Elsewhere,
+    /// 已进入 GAMEPLAY，加载画面还没淡入
+    Loading,
+    /// 进入 GAMEPLAY 之后加载画面已淡入
+    Ready,
+}
+
+impl ClientTable {
+    /// 场景切换（`LoadingScreen.OnSceneLoaded()` 的 `currMode`）之后的状态。
+    #[cfg(test)]
+    #[must_use]
+    pub fn from_scene(scene: &str) -> Self {
+        if scene == "GAMEPLAY" {
+            Self::Loading
+        } else {
+            Self::Elsewhere
+        }
+    }
+
+    /// `LoadingScreen.OnFadeInComplete()`：只有进入 GAMEPLAY 之后的那一次算牌桌就绪；其它场景的淡入不改状态。
+    #[cfg(test)]
+    #[must_use]
+    pub fn on_fade_in_complete(self) -> Self {
+        match self {
+            Self::Loading | Self::Ready => Self::Ready,
+            other => other,
+        }
+    }
+}
+
+/// [`overlay_vm`] 的输入：本帧已叠好的几片 + 三项宿主事实 + 设置开关。
 #[derive(Debug, Clone, Copy)]
 pub struct OverlayInput<'a> {
     pub game: &'a GameVM,
@@ -69,6 +108,8 @@ pub struct OverlayInput<'a> {
     /// 竞技场选秀界面进行中且不在对局（TS `renderArenaDraftPanel` 的 `drafting`；宿主用
     /// `hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible}` 按 `hs` 算好传入）
     pub arena_draft_ui: bool,
+    /// 客户端牌桌是否已出现（[`ClientTable`]；宿主按 LoadingScreen.log 推进后传入）
+    pub client_table: ClientTable,
     pub flags: OverlayFlags,
 }
 
@@ -115,6 +156,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
             game.during_mulligan,
             mulligan_offer_len(mulligan_hand),
             game.turn,
+            i.client_table,
         ),
         opp_hand_markers: opp_hand_markers_should_show(&HandMarkersInput {
             overlay_enabled: f.overlay_enabled,
@@ -294,15 +336,18 @@ fn mulligan_offer_len(hand: &[CardLiteVM]) -> usize {
     }
 }
 
-/// 留牌贴牌舞台（`panel.ts` `mulliganSectionVisible`）：BEGIN_MULLIGAN 必贴、已离开换牌必收；尚未收到 STEP
-/// 事件时仍按 `turn ≤ 1` 的调度手牌窗口贴，避免画面上有牌、层上空白。
+/// 留牌贴牌舞台（`panel.ts` `mulliganSectionVisible`）：BEGIN_MULLIGAN 之后贴、已离开换牌（含重连的
+/// `Some(false)`）必收；尚未收到 STEP 事件时仍按 `turn ≤ 1` 的调度手牌窗口贴，避免画面上有牌、层上空白。
+/// 牌桌还没出现（[`ClientTable::Loading`] / [`ClientTable::Elsewhere`]）时一律不贴；没有场景信息
+/// （[`ClientTable::Unknown`]）时不拦。
 fn mulligan_section_visible(
     in_game: bool,
     during_mulligan: Option<bool>,
     offer_len: usize,
     turn: i64,
+    table: ClientTable,
 ) -> bool {
-    if !in_game || offer_len == 0 {
+    if !in_game || offer_len == 0 || !matches!(table, ClientTable::Unknown | ClientTable::Ready) {
         return false;
     }
     during_mulligan.unwrap_or(turn <= 1)
@@ -473,13 +518,76 @@ mod tests {
 
     #[test]
     fn mulligan_section_visibility() {
-        assert!(!mulligan_section_visible(true, Some(true), 0, 0));
-        assert!(mulligan_section_visible(true, Some(true), 3, 0));
-        assert!(!mulligan_section_visible(true, Some(false), 3, 0));
-        assert!(mulligan_section_visible(true, None, 3, 0));
-        assert!(!mulligan_section_visible(true, None, 3, 2));
-        // 局外一律不贴
-        assert!(!mulligan_section_visible(false, Some(true), 4, 0));
+        for table in [ClientTable::Unknown, ClientTable::Ready] {
+            assert!(!mulligan_section_visible(true, Some(true), 0, 0, table));
+            assert!(mulligan_section_visible(true, Some(true), 3, 0, table));
+            assert!(!mulligan_section_visible(true, Some(false), 3, 0, table));
+            assert!(mulligan_section_visible(true, None, 3, 0, table));
+            assert!(!mulligan_section_visible(true, None, 3, 2, table));
+            // 局外一律不贴
+            assert!(!mulligan_section_visible(false, Some(true), 4, 0, table));
+        }
+        // 牌桌还没出现：调度中也不贴
+        for table in [ClientTable::Loading, ClientTable::Elsewhere] {
+            assert!(!mulligan_section_visible(true, Some(true), 3, 0, table));
+            assert!(!mulligan_section_visible(true, None, 3, 0, table));
+        }
+    }
+
+    /// UI-MULL-1：LoadingScreen.log 的场景切换与淡入推进牌桌状态（顺序取自真机日志
+    /// `docs/acceptance/wave-b-2026-10-14/hs/LoadingScreen.log.redacted.log` 49–211 行）。
+    #[test]
+    fn client_table_follows_loading_screen() {
+        let mut t = ClientTable::default();
+        assert_eq!(t, ClientTable::Unknown);
+        assert_eq!(
+            t.on_fade_in_complete(),
+            ClientTable::Unknown,
+            "没有场景时淡入不算数"
+        );
+        t = ClientTable::from_scene("TOURNAMENT");
+        assert_eq!(
+            t.on_fade_in_complete(),
+            ClientTable::Elsewhere,
+            "别的场景淡入不算牌桌"
+        );
+        t = ClientTable::from_scene("GAMEPLAY");
+        assert_eq!(t, ClientTable::Loading);
+        t = t.on_fade_in_complete();
+        assert_eq!(t, ClientTable::Ready);
+        assert_eq!(t.on_fade_in_complete(), ClientTable::Ready);
+        // 结算回到选牌界面：离开 GAMEPLAY，之后那次淡入属于新场景
+        t = ClientTable::from_scene("TOURNAMENT").on_fade_in_complete();
+        assert_eq!(t, ClientTable::Elsewhere);
+        // 下一局重新进 GAMEPLAY：又要等淡入
+        assert_eq!(ClientTable::from_scene("GAMEPLAY"), ClientTable::Loading);
+    }
+
+    /// UI-MULL-1：BEGIN_MULLIGAN 已到但牌桌未淡入不贴、淡入后贴、离开调度收起；重连（`Some(false)`）在牌桌就绪后
+    /// 也不贴。
+    #[test]
+    fn mulligan_stage_waits_for_the_table_fade_in() {
+        let mut f = Frame::new();
+        f.game = game(true, 0, false);
+        f.game.during_mulligan = Some(true);
+        f.deck = Some(DeckVM {
+            mulligan_hand: Some(vec![lite("A1"), lite("B2"), lite("C3")]),
+            ..deck_of(12)
+        });
+        f.client_table = ClientTable::from_scene("GAMEPLAY");
+        assert!(!f.vm().panels.mulligan_stage, "加载画面还没淡入");
+        f.client_table = f.client_table.on_fade_in_complete();
+        assert!(f.vm().panels.mulligan_stage, "淡入后贴");
+        f.game.during_mulligan = Some(false);
+        f.game.turn = 2;
+        assert!(!f.vm().panels.mulligan_stage, "离开调度收起");
+        // 重连：调度早已结束（during_mulligan = Some(false)），牌桌就绪也不贴
+        f.game.turn = 1;
+        assert!(!f.vm().panels.mulligan_stage);
+        // 没有 LoadingScreen 信息：按原门（BEGIN_MULLIGAN 即贴）
+        f.client_table = ClientTable::Unknown;
+        f.game.during_mulligan = Some(true);
+        assert!(f.vm().panels.mulligan_stage);
     }
 
     fn lite(card_id: &str) -> CardLiteVM {
@@ -669,6 +777,7 @@ mod tests {
         opp: OppVM,
         has_bg: bool,
         arena_draft_ui: bool,
+        client_table: ClientTable,
         flags: OverlayFlags,
     }
 
@@ -684,6 +793,7 @@ mod tests {
                 opp: OppVM::default(),
                 has_bg: false,
                 arena_draft_ui: false,
+                client_table: ClientTable::default(),
                 flags: defaults(),
             }
         }
@@ -696,6 +806,7 @@ mod tests {
                 opp: &self.opp,
                 has_bg: self.has_bg,
                 arena_draft_ui: self.arena_draft_ui,
+                client_table: self.client_table,
                 flags: self.flags,
             })
         }

@@ -197,11 +197,12 @@ pub fn opp_panel_vm(input: &OppPanelInput<'_>) -> OppPanelVM {
 }
 
 /// 对手面板自己的告警（TS `opp.ts` `buildOppBody` 657–660）：牌库推测段显示时，导入了对手卡组但模型不可信 →
-/// 「推算不可靠」（unknown；不再在列表里占一行 `.placeholder`，合并进告警行）。
+/// 「推算不可靠」（warn，与卡组面板的牌库模型污染告警同档，不用「未知」档，U-7；不再在列表里占一行
+/// `.placeholder`，合并进告警行）。
 fn opp_alerts(opp: &OppVM, guess_shown: bool) -> Option<Vec<PanelAlertVM>> {
     (guess_shown && opp.deck_imported && !opp.deck_model_reliable).then(|| {
         vec![PanelAlertVM {
-            tone: StatusTone::Unknown,
+            tone: StatusTone::Warn,
             text: UiText::key("overlay.oppDeckGuessUnreliable"),
         }]
     })
@@ -398,8 +399,8 @@ fn header(opp: &OppVM, slice: Option<CloudSlice<'_>>) -> (Vec<OppSubChipVM>, Opt
 }
 
 /// 对手手牌分区标题上的两样（只在有手牌行时出——空手牌整段不出，不留空标题）：
-/// - 「已知 M / N」（IR2-F-19）：总数以 `handSize` 为准，逐张列表漏了牌（重连、日志缺口）才写；一致时不写，
-///   手牌总数只在头部胶囊写一次；
+/// - 手牌总数（IR2-F-19）：以 `handSize` 为准，逐张列表漏了牌（重连、日志缺口）才写；一致时不写，
+///   手牌总数只在头部胶囊写一次。文案只用 `n`（U7-A-18），`m` 照传；
 /// - 「调度换 N 张」：真换过才出，0 张不占位。
 fn hand_head(opp: &OppVM) -> (Option<UiText>, Option<UiText>) {
     if opp.hand.is_empty() {
@@ -859,8 +860,8 @@ mod tests {
 
     /* ── r14 告警行：opp.ts `buildOppBody` 657–660（推算不可靠）+ 124–134 `oppIngestAlerts`（整局告警） ── */
 
-    /// 「推算不可靠」：推测段显示（`oppDeckGuessVisible`）、导入了对手卡组、模型不可信三者同时才有；色档 unknown。
-    /// 平移 `overlayOppDom` 的 opp.ts 末尾分支（hm-ui 过渡读法 `guess::unreliable_alert` 同式）。
+    /// 「推算不可靠」：推测段显示（`oppDeckGuessVisible`）、导入了对手卡组、模型不可信三者同时才有；色档 warn（U-7）。
+    /// 平移 `overlayOppDom` 的 opp.ts 末尾分支。
     #[test]
     fn unreliable_guess_alert_needs_shown_imported_and_unreliable() {
         let game = GameVM::default();
@@ -876,7 +877,7 @@ mod tests {
         assert_eq!(
             opp_panel_vm(&input(&imported, &game, guess_on)).alerts,
             Some(vec![PanelAlertVM {
-                tone: StatusTone::Unknown,
+                tone: StatusTone::Warn,
                 text: UiText::key("overlay.oppDeckGuessUnreliable"),
             }])
         );

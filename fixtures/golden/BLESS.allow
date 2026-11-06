@@ -1,7 +1,11 @@
-# 本轮：R21d——扰咒术 tt_010 挂新触发 SPELL_TARGETS_MINION（我方法术以随从为目标、PLAY 封口且未被反制）+ boardFree。
-# 只有 rules/secrets.json 变：条件表与触发表各在表尾多 tt_010 一项；倒排在原有各行之后多出新触发一行；
-# triggerInfo 里 tt_010 由“仅手动”变为条件型。power 金标不变（清算改按生命值后，现有金标的护甲吸收量都是 0）。
-rules added:conditions
-rules added:triggerTable
-rules added:eliminations
-rules added+changed:triggerInfo
+# 本轮：U-7 批——宿主侧 game_view / markers / opp_panel / overlay_stage / overlay_vm / replay / tracker opp / relative_pools、
+# 竞技场选秀视图与 Firestone 牌表，帧装配带 client_table（恒为 Unknown）。
+# 82 份 vm.json 只动两处：身材只知一侧时的写法（78 份）、对手手牌第 0 回合入手的标签（44 份），两者重叠 40 份。
+# 预览、候选、留牌格、标记、竞技场 stage、复盘报告、原型闸门、「下回合打不出」、样本不足标记：金标不变。
+# ── vm.json ──
+# U-7 3.5：随从攻 / 血只知一侧时只写知道的那侧（`5/`、`/2`），不再补 `?`
+changed:board.mine[*].atkHp
+changed:board.opp[*].atkHp
+# U7-C-04：对手手牌第 0 回合入手的牌统一成起手（`{kind: turn, round: 0}` → `{kind: start}`）
+changed:opp.hand[*].turnLabel.kind
+removed:opp.hand[*].turnLabel.round

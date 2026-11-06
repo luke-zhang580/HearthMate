@@ -666,7 +666,6 @@ mod tests {
             ("meta.wr", "胜率 {wr}%"),
             ("meta.sampleN", "样本 {n}"),
             ("meta.sampleTag", "（示例数据）"),
-            ("meta.wrArenaLowSample", "胜率 —（竞技场样本不足）"),
             ("deck.sideboard", "备牌"),
         ])
     }
@@ -791,16 +790,16 @@ mod tests {
             cell(tr, &flags, &c).map(|c| c.1),
             Some("下一抽 10.0%\n胜率 58%\n（示例数据） · 样本 40".to_owned())
         );
-        // 竞技场表外：只有「胜率 —（竞技场样本不足）」，注记缺省时不出第二行
+        // 只有胜率行、注记缺省时不出第二行
         c.meta = Some(CardMetaVM {
-            line: UiText::key("meta.wrArenaLowSample"),
+            line: UiText::with_vars("meta.wr", [("wr", UiText::raw("61"))]),
             note: None,
             sample_n: None,
         });
         c.draw_odds = None;
         assert_eq!(
             cell(tr, &flags, &c),
-            Some((String::new(), "胜率 —（竞技场样本不足）".to_owned()))
+            Some((String::new(), "胜率 61%".to_owned()))
         );
         // 注记种类在本帧注记表里缺：不出注记行（TS metaSampleSuffix 取不到来源时回空串）
         c.meta = Some(CardMetaVM {

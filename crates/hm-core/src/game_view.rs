@@ -43,10 +43,11 @@ fn opp_hand_aged(turns_in_hand: Option<i64>) -> bool {
     turns_in_hand.unwrap_or(0) >= OPP_HAND_AGED_TURNS
 }
 
-/// TS `oppHandTurnLabel`：起手牌不写回合；其余把 TURN tag（半回合）折成游戏回合——漏了这一步就是真机报过的
-/// 「回合 5 / 在手 10 回合」两套单位同屏。偷来的起手牌不算「起手」（它是对面某个回合从我这儿拿走的）。
+/// TS `oppHandTurnLabel`：起手牌与回合标签还没落的牌（`turn <= 0`）归调度期，写起手（与标记层胶囊
+/// `overlay_stage::marker_turn` 同一判定，不写「回合 0」）；其余把 TURN tag（半回合）折成游戏回合——漏了这一步
+/// 就是真机报过的「回合 5 / 在手 10 回合」两套单位同屏。偷来的起手牌不算「起手」（它是对面某个回合从我这儿拿走的）。
 fn opp_hand_turn_label(source: OppHandSource, turn: i64) -> OppHandTurnLabelVM {
-    if source == OppHandSource::Start {
+    if source == OppHandSource::Start || turn <= 0 {
         return OppHandTurnLabelVM::default();
     }
     OppHandTurnLabelVM {
@@ -176,12 +177,13 @@ fn board_keyword_marks(m: &BoardMinionVM) -> Vec<BoardKeywordMark> {
     .collect()
 }
 
-/// TS `boardAtkHp`：两项都没有时不写；缺一项写 `?`。
+/// TS `boardAtkHp`：「攻/血」；缺一项只写知道的那项、留在它自己那一侧（`5/`、`/2`），不写 `?`（U-7 R5）；
+/// 两项都没有时不写。
 fn board_atk_hp(atk: Option<i64>, health: Option<i64>) -> Option<String> {
     match (atk, health) {
         (None, None) => None,
-        (None, Some(hp)) => Some(format!("?/{hp}")),
-        (Some(atk), None) => Some(format!("{atk}/?")),
+        (None, Some(hp)) => Some(format!("/{hp}")),
+        (Some(atk), None) => Some(format!("{atk}/")),
         (Some(atk), Some(hp)) => Some(format!("{atk}/{hp}")),
     }
 }
@@ -303,6 +305,12 @@ mod tests {
         assert_eq!(label(OppHandOrigin::Created, 8, false), turn(4));
         // 偷来的起手牌不再算「起手」
         assert_eq!(label(OppHandOrigin::Start, 6, true), turn(3));
+        // 回合标签还没落（turn ≤ 0）的非起手牌也归调度期写起手，不写「回合 0」（与标记层胶囊同口径）
+        for origin in [OppHandOrigin::Created, OppHandOrigin::Drawn] {
+            assert_eq!(label(origin, 0, false), OppHandTurnLabelVM::default());
+            let chips = crate::overlay_stage::opp_hand_markers_vm(&[hand_card(0, origin)]).chips;
+            assert_eq!(chips[0].turn, UiText::key("overlay.oppHandMarkMull"));
+        }
     }
 
     #[test]
@@ -529,8 +537,10 @@ mod tests {
             Some(vec![BoardKeywordMark::Taunt, BoardKeywordMark::Silence])
         );
         assert_eq!(m.atk_hp.as_deref(), Some("2/3"));
-        assert_eq!(board_atk_hp(None, Some(4)).as_deref(), Some("?/4"));
-        assert_eq!(board_atk_hp(Some(5), None).as_deref(), Some("5/?"));
+        // 缺一项：只写知道的那项、留在它那一侧，不写 `?`
+        assert_eq!(board_atk_hp(None, Some(4)).as_deref(), Some("/4"));
+        assert_eq!(board_atk_hp(Some(5), None).as_deref(), Some("5/"));
+        assert_eq!(board_atk_hp(Some(0), Some(2)).as_deref(), Some("0/2"));
         assert_eq!(board_atk_hp(None, None), None);
         // 十二种全开：顺序即 TS 的 push 顺序
         let mut all = BoardMinionVM {

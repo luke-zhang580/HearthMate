@@ -335,15 +335,12 @@ mod tests {
         assert_eq!(render(tr, &text, "zh-CN"), "日志配置：权限不足（共 3 项）");
     }
 
-    /// 宿主 `scene_label`：字典没有 `scene.<raw>` 时回退「未知场景（{raw}）」
+    /// 宿主 `scene_label`：字典没有 `scene.<raw>` 时回退「场景 {raw}」
     #[test]
     fn fallback_only_when_key_is_missing() {
         let tr = tr_with(
             "zh-CN",
-            &[
-                ("scene.HUB", "酒馆"),
-                ("scene.unknown", "未知场景（{raw}）"),
-            ],
+            &[("scene.HUB", "酒馆"), ("scene.unknown", "场景 {raw}")],
         );
         let scene = |raw: &str| {
             k(&format!("scene.{raw}")).or_missing(UiText::with_vars(
@@ -352,7 +349,7 @@ mod tests {
             ))
         };
         assert_eq!(render(tr, &scene("HUB"), "zh-CN"), "酒馆");
-        assert_eq!(render(tr, &scene("FOO"), "zh-CN"), "未知场景（FOO）");
+        assert_eq!(render(tr, &scene("FOO"), "zh-CN"), "场景 FOO");
     }
 
     /// NEW-r11-hmui-03：首帧前的启动字典缺键写空串（不是键名），`fallback` 照样生效；没给 `fallback` 时仍是空串。

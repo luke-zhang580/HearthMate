@@ -1,7 +1,7 @@
 //! O-04 留牌贴牌舞台 `#mulligan-stage`（TS `overlayConstructed/mulligan.ts`）。
 //!
 //! 门与内容全是宿主的：`OverlayVM.panels.mulliganStage`（调度期且去掉幸运币后有 3–4 张）+ `OverlayVM.mulligan`
-//! （逐格徽章文案 / 色阶 / 可信 / 低样本 / 数值 / 样本量，`hm_core::overlay_stage`）。这里只把 VM 映射成 TS
+//! （逐格徽章文案 / 色阶 / 数值 / 样本量，`hm_core::overlay_stage`）。这里只把 VM 映射成 TS
 //! `renderMulliganOnCards` 写出的 DOM（类名 / 文本），外加舞台几何（与竞技场三选一舞台同一套 1.4H × H，
 //! `overlay::geometry::arena_draft_stage_*`）与格内字号倍率 `--mulligan-font-scale`（IR2-F-18）。
 //!
@@ -140,35 +140,30 @@ pub(crate) fn MulliganStage() -> AnyView {
 /// 一格渲染出的全部文本 / 类名（格级 Memo 的值：相等就不碰 DOM）。
 #[derive(Clone, Debug, PartialEq)]
 struct CellData {
-    /// `mulligan-card-widget` + `mull-offer-best` / `mull-offer-low-data`
-    class: String,
+    /// `mulligan-card-widget`（+ `mull-offer-best`）
+    class: &'static str,
     /// 协同高亮锚点（`#mulligan-options` 登记在 `OVERLAY_HOVER_CONTAINERS`）
     card_id: String,
     /// `data-tip` / `title`（TS `setTip`）
     tip: Option<String>,
-    /// `mulligan-card-badge mull-adv-*`（+ `mull-adv-sample`）
+    /// 留牌率与留牌胜率都没有：整格不显示，只留格位（U-7 / B 清单 3.9）
+    empty: bool,
+    /// `mulligan-card-badge mull-adv-*`
     badge_class: String,
-    show_badge: bool,
-    /// 徽章前挂 ○（低样本的 sample 形状通道，§4.2）
-    sample_shape: bool,
     advice_shape: Option<&'static str>,
     badge_text: String,
     /// 头行：`Some` = 出头行（有一格有样本量就每格都出）；文本为空 = 本格没有样本量
     head: Option<String>,
     keep_label: String,
     keep_class: &'static str,
-    keep_text: String,
+    /// 没有留牌率时不出这一行
+    keep_text: Option<String>,
     wr_label: String,
-    wr_class: &'static str,
-    wr_text: String,
+    /// 没有留牌胜率时不出这一行
+    wr_text: Option<String>,
 }
 
-/// 可信时的留牌色阶（不可信 / 无数据时 `None`）：徽章色、推荐标记与留牌率格的正负色都按它。
-fn advice_tone(c: &MulliganStageCardVM) -> Option<MulliganAdvice> {
-    c.tone.filter(|_| c.trusted)
-}
-
-/// 徽章色类（TS `advCls`）：无数据与不可信都是 `mull-adv-none`。
+/// 徽章色类（TS `advCls`）：宿主没给色阶时 `mull-adv-none`。
 const fn adv_class(tone: Option<MulliganAdvice>) -> &'static str {
     match tone {
         Some(MulliganAdvice::Keep) => "mull-adv-keep",
@@ -178,29 +173,21 @@ const fn adv_class(tone: Option<MulliganAdvice>) -> &'static str {
     }
 }
 
-/// 留牌率格的值类（TS `advice.keepPct ? keepValueClass(advCls) : 'is-empty'`）。
-const fn keep_value_class(has_keep: bool, tone: Option<MulliganAdvice>) -> &'static str {
-    if !has_keep {
-        return "value is-empty";
-    }
+/// 留牌率格的值类：有数值就照常显示（R4，不按样本量置灰），按色阶上正负色。
+const fn keep_value_class(tone: Option<MulliganAdvice>) -> &'static str {
     match tone {
         Some(MulliganAdvice::Keep) => "value impact-pos",
         Some(MulliganAdvice::Swap) => "value impact-neg",
-        Some(MulliganAdvice::Mid) => "value",
-        None => "value is-empty",
+        Some(MulliganAdvice::Mid) | None => "value",
     }
 }
 
-/// 格根类：可信且建议留 → `mull-offer-best`；不可信（含无数据）→ `mull-offer-low-data`（TS `recommended` / `lowData`）。
-fn widget_class(c: &MulliganStageCardVM) -> String {
-    let mut class = String::from("mulligan-card-widget");
-    if advice_tone(c) == Some(MulliganAdvice::Keep) {
-        class.push_str(" mull-offer-best");
+/// 格根类：建议留 → `mull-offer-best`（TS `recommended`）。
+const fn widget_class(tone: Option<MulliganAdvice>) -> &'static str {
+    match tone {
+        Some(MulliganAdvice::Keep) => "mulligan-card-widget mull-offer-best",
+        _ => "mulligan-card-widget",
     }
-    if !c.trusted {
-        class.push_str(" mull-offer-low-data");
-    }
-    class
 }
 
 /// 格的悬停提示（TS `[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`）：宿主整段给好
@@ -213,24 +200,18 @@ fn cell_tip(tr: Tr, lang: &str, c: &MulliganStageCardVM) -> Option<String> {
 }
 
 fn cell_data(tr: Tr, lang: &str, c: &MulliganStageCardVM, with_head: bool) -> CellData {
-    let tone = advice_tone(c);
-    let adv = adv_class(tone);
-    let badge_class = if c.low_sample {
-        format!("mulligan-card-badge {adv} mull-adv-sample")
-    } else {
-        format!("mulligan-card-badge {adv}")
-    };
+    let tone = c.tone;
     CellData {
-        class: widget_class(c),
+        class: widget_class(tone),
         card_id: c.card_id.clone(),
         tip: cell_tip(tr, lang, c),
-        badge_class,
-        show_badge: c.advice.key.as_deref() != Some("overlay.mullAggregate"),
-        sample_shape: c.low_sample || tone == Some(MulliganAdvice::Mid),
+        empty: c.keep_pct.is_none() && c.keep_wr.is_none(),
+        badge_class: format!("mulligan-card-badge {}", adv_class(tone)),
         advice_shape: match tone {
             Some(MulliganAdvice::Keep) => Some("shape good"),
             Some(MulliganAdvice::Swap) => Some("shape bad"),
-            _ => None,
+            Some(MulliganAdvice::Mid) => Some("shape neutral"),
+            None => None,
         },
         badge_text: ui_text::render(tr, &c.advice, lang),
         head: with_head.then(|| {
@@ -240,15 +221,10 @@ fn cell_data(tr: Tr, lang: &str, c: &MulliganStageCardVM, with_head: bool) -> Ce
                 .unwrap_or_default()
         }),
         keep_label: tr.get("overlay.mullKeepLabel"),
-        keep_class: keep_value_class(c.keep_pct.is_some(), tone),
-        keep_text: ui_text::render(tr, &c.keep_text, lang),
+        keep_class: keep_value_class(tone),
+        keep_text: c.keep_pct.map(|_| ui_text::render(tr, &c.keep_text, lang)),
         wr_label: tr.get("overlay.mullWrLabel"),
-        wr_class: if c.keep_wr.is_some() {
-            "value"
-        } else {
-            "value is-empty"
-        },
-        wr_text: ui_text::render(tr, &c.wr_text, lang),
+        wr_text: c.keep_wr.map(|_| ui_text::render(tr, &c.wr_text, lang)),
     }
 }
 
@@ -268,11 +244,15 @@ fn mull_cell(vm: Memo<Option<MulliganStageVM>>, ix: usize) -> impl IntoView {
 }
 
 /// 一格的 DOM（TS `renderMulliganOnCards` 循环体 + `appendMullStat`）。
-fn cell_view(c: &CellData) -> impl IntoView {
+fn cell_view(c: &CellData) -> AnyView {
+    if c.empty {
+        return view! {
+            <section class=c.class aria-hidden="true"></section>
+        }
+        .into_any();
+    }
     let tip = c.tip.clone();
-    let shape = c
-        .sample_shape
-        .then(|| view! { <span class="shape sample pre" aria-hidden="true"></span> });
+    let show_badge = !c.badge_text.is_empty();
     let advice_shape = c
         .advice_shape
         .map(|class| view! { <span class=class aria-hidden="true"></span> });
@@ -280,29 +260,36 @@ fn cell_view(c: &CellData) -> impl IntoView {
         .head
         .clone()
         .map(|text| view! { <div class="mulligan-card-head">{text}</div> });
+    let keep = c.keep_text.clone().map(|text| {
+        view! {
+            <div class="mulligan-stat">
+                <span class="label">{c.keep_label.clone()}</span>
+                <span class=c.keep_class>{text}</span>
+            </div>
+        }
+    });
+    let wr = c.wr_text.clone().map(|text| {
+        view! {
+            <div class="mulligan-stat">
+                <span class="label">{c.wr_label.clone()}</span>
+                <span class="value">{text}</span>
+            </div>
+        }
+    });
     view! {
-        <section class=c.class.clone() data-card-id=c.card_id.clone() data-tip=tip.clone() title=tip>
-            // 聚合数据不显示徽章文案，但保留同高占位，避免与无统计 / 低样本卡片的统计框错位。
+        <section class=c.class data-card-id=c.card_id.clone() data-tip=tip.clone() title=tip>
+            // 没有建议文案时徽章留同高占位（空文本会塌成只剩内边距，故垫一个不换行空格），避免各格统计框错位。
             <div
                 class=c.badge_class.clone()
-                class:mull-badge-placeholder=!c.show_badge
-                aria-hidden=(!c.show_badge).then_some("true")
+                class:mull-badge-placeholder=!show_badge
+                aria-hidden=(!show_badge).then_some("true")
             >
-                {shape}{c.badge_text.clone()}{advice_shape}
+                {if show_badge { c.badge_text.clone() } else { "\u{a0}".to_owned() }}{advice_shape}
             </div>
-            <div class="mulligan-card-stats">
-                {head}
-                <div class="mulligan-stat">
-                    <span class="label">{c.keep_label.clone()}</span>
-                    <span class=c.keep_class>{c.keep_text.clone()}</span>
-                </div>
-                <div class="mulligan-stat">
-                    <span class="label">{c.wr_label.clone()}</span>
-                    <span class=c.wr_class>{c.wr_text.clone()}</span>
-                </div>
-            </div>
+            <div class="mulligan-card-stats">{head}{keep}{wr}</div>
         </section>
     }
+    .into_any()
 }
 
 #[cfg(test)]
@@ -318,8 +305,7 @@ mod tests {
             ("overlay.mullKeepLabel", "留牌率"),
             ("overlay.mullWrLabel", "留牌胜率"),
             ("overlay.mullAdvKeep", "建议留"),
-            ("overlay.mullLowSample", "样本不足"),
-            ("overlay.mullNoData", "无统计"),
+            ("overlay.mullAdvMid", "均可"),
             ("meta.sampleN", "样本 {n}"),
         ]
         .into_iter()
@@ -333,8 +319,7 @@ mod tests {
         Some(UiText::with_vars("meta.sampleN", [("n", UiText::raw(n))]))
     }
 
-    /// `overlayStageLowSampleDom` 调度段的三格（宿主按同一份 metaStats 给出的形状，`hm_core::overlay_stage`
-    /// `untrusted_cells_name_the_reason` / `cells_without_keep_data_and_the_sample_head` 锁 VM 本身）。
+    /// 三格：可信、样本少（R4：有数值照常显示，不挂 ○、不置灰）、两项都没有。
     fn three_cells() -> [MulliganStageCardVM; 3] {
         let trusted = MulliganStageCardVM {
             card_id: "CS2_029".to_owned(),
@@ -354,12 +339,11 @@ mod tests {
             card_id: "CS2_033".to_owned(),
             name: "水元素".to_owned(),
             pos: Some(2),
-            keep_pct: Some(60.0),
-            keep_wr: Some(51.0),
+            keep_pct: Some(50.0),
             low_sample: true,
-            advice: UiText::key("overlay.mullLowSample"),
-            keep_text: UiText::raw("60%"),
-            wr_text: UiText::raw("51%"),
+            tone: Some(MulliganAdvice::Mid),
+            advice: UiText::key("overlay.mullAdvMid"),
+            keep_text: UiText::raw("50%"),
             sample: sample("12"),
             ..MulliganStageCardVM::default()
         };
@@ -367,63 +351,52 @@ mod tests {
             card_id: "LOOT_062".to_owned(),
             name: "狗头人地卜师".to_owned(),
             pos: Some(3),
-            advice: UiText::key("overlay.mullNoData"),
-            keep_text: UiText::raw("—"),
-            wr_text: UiText::raw("—"),
             ..MulliganStageCardVM::default()
         };
         [trusted, low, none]
     }
 
-    /// TS `overlayStageLowSampleDom`「舞台低样本」调度段：样本不足挂 ○、样本量写进头行（5.2k / 12），
-    /// 可信格不挂 ○，无数据不是「样本少」（徽章写无统计、不挂 ○），三格都有头行（无样本量的头行留空）。
+    /// 有数值照常显示、缺的那项不写、两项都没有整格不显示；样本量写进头行（有一格有就每格都出）。
     #[test]
-    fn low_sample_and_no_data_cells_match_ts_dom() {
+    fn cells_show_known_values_only() {
         let tr = tr_zh();
         let [trusted, low, none] = three_cells();
         let t = cell_data(tr, "zh-CN", &trusted, true);
         assert_eq!(t.class, "mulligan-card-widget mull-offer-best");
         assert_eq!(t.badge_class, "mulligan-card-badge mull-adv-keep");
-        assert!(!t.sample_shape, "可信格不挂 ○");
+        assert_eq!(t.advice_shape, Some("shape good"));
         assert_eq!(t.badge_text, "建议留");
         assert_eq!(t.head.as_deref(), Some("样本 5.2k"));
         assert_eq!(
-            (t.keep_class, t.keep_text.as_str()),
-            ("value impact-pos", "70%")
+            (t.keep_class, t.keep_text.as_deref()),
+            ("value impact-pos", Some("70%"))
         );
-        assert_eq!((t.wr_class, t.wr_text.as_str()), ("value", "55%"));
+        assert_eq!(t.wr_text.as_deref(), Some("55%"));
         assert_eq!(
             (t.keep_label.as_str(), t.wr_label.as_str()),
             ("留牌率", "留牌胜率")
         );
+        assert!(!t.empty);
 
         let l = cell_data(tr, "zh-CN", &low, true);
-        assert_eq!(l.class, "mulligan-card-widget mull-offer-low-data");
+        assert_eq!(l.class, "mulligan-card-widget", "样本少不置灰");
+        assert_eq!(l.badge_class, "mulligan-card-badge mull-adv-mid");
         assert_eq!(
-            l.badge_class,
-            "mulligan-card-badge mull-adv-none mull-adv-sample"
+            l.advice_shape,
+            Some("shape neutral"),
+            "均可用中性 ●，不用 ○"
         );
-        assert!(l.sample_shape, "样本不足的徽章缺 ○");
-        assert_eq!(l.badge_text, "样本不足");
+        assert_eq!(l.badge_text, "均可");
         assert_eq!(l.head.as_deref(), Some("样本 12"));
-        // 低样本数值照常显示，只是不上正负色（TS keepValueClass('mull-adv-none') = is-empty）
         assert_eq!(
-            (l.keep_class, l.keep_text.as_str()),
-            ("value is-empty", "60%")
+            (l.keep_class, l.keep_text.as_deref()),
+            ("value", Some("50%"))
         );
-        assert_eq!(l.wr_class, "value");
+        assert_eq!(l.wr_text, None, "没有留牌胜率不写这一行");
 
         let n = cell_data(tr, "zh-CN", &none, true);
-        assert_eq!(n.class, "mulligan-card-widget mull-offer-low-data");
-        assert_eq!(n.badge_class, "mulligan-card-badge mull-adv-none");
-        assert!(!n.sample_shape, "无数据不挂 ○");
-        assert_eq!(n.badge_text, "无统计");
-        assert_eq!(n.head.as_deref(), Some(""), "有一格有样本量就每格都出头行");
-        assert_eq!(
-            (n.keep_class, n.keep_text.as_str()),
-            ("value is-empty", "—")
-        );
-        assert_eq!((n.wr_class, n.wr_text.as_str()), ("value is-empty", "—"));
+        assert!(n.empty, "两项都没有：整格不显示");
+        assert_eq!((n.keep_text, n.wr_text), (None, None));
 
         // 没有任何一格有样本量：不出头行
         assert_eq!(cell_data(tr, "zh-CN", &none, false).head, None);
@@ -436,39 +409,19 @@ mod tests {
         assert_eq!(adv_class(Some(MulliganAdvice::Mid)), "mull-adv-mid");
         assert_eq!(adv_class(None), "mull-adv-none");
         assert_eq!(
-            keep_value_class(false, Some(MulliganAdvice::Keep)),
-            "value is-empty"
-        );
-        assert_eq!(
-            keep_value_class(true, Some(MulliganAdvice::Keep)),
+            keep_value_class(Some(MulliganAdvice::Keep)),
             "value impact-pos"
         );
         assert_eq!(
-            keep_value_class(true, Some(MulliganAdvice::Swap)),
+            keep_value_class(Some(MulliganAdvice::Swap)),
             "value impact-neg"
         );
-        assert_eq!(keep_value_class(true, Some(MulliganAdvice::Mid)), "value");
-        assert_eq!(keep_value_class(true, None), "value is-empty");
-        // 宿主只在可信时给 tone；万一不可信也带了 tone，按不可信画（不推荐、不上色）
-        let odd = MulliganStageCardVM {
-            tone: Some(MulliganAdvice::Keep),
-            keep_pct: Some(70.0),
-            ..MulliganStageCardVM::default()
-        };
-        assert_eq!(advice_tone(&odd), None);
+        assert_eq!(keep_value_class(Some(MulliganAdvice::Mid)), "value");
+        assert_eq!(keep_value_class(None), "value");
         assert_eq!(
-            widget_class(&odd),
-            "mulligan-card-widget mull-offer-low-data"
-        );
-        let swap = MulliganStageCardVM {
-            tone: Some(MulliganAdvice::Swap),
-            trusted: true,
-            ..MulliganStageCardVM::default()
-        };
-        assert_eq!(
-            widget_class(&swap),
+            widget_class(Some(MulliganAdvice::Swap)),
             "mulligan-card-widget",
-            "建议换的格不挂推荐也不挂低数据"
+            "建议换的格不挂推荐"
         );
     }
 

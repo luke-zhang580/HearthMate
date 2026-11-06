@@ -36,7 +36,7 @@
 //!
 //! # `bg` 不再有 `sim*` 字段
 //!
-//! 战斗模拟不移植（规格 §0.1）。此前 `BgVM` 带着恒缺省的 `sim*` 结果字段与恒为
+//! 战斗模拟不移植（用户定案，见 `hm_core::bg` 模块文档）。此前 `BgVM` 带着恒缺省的 `sim*` 结果字段与恒为
 //! `"unsupported"` 的 `simUnsupportedReason`，比对时两侧一起剔除、bless 时保留金标原值；
 //! D-5（2026-09-23）把这些字段从契约里删掉、金标同步 bless 掉，本文件不再有任何 `sim*` 特判，
 //! `bg` 与其余十个键一样整棵比对。
@@ -375,10 +375,11 @@ fn run_case_with(
 
 /// `AppState.overlay`（WASM 批 4 O-00 的悬浮层阶段机）的金标口径：宿主帧装配里它另有 `hs` 与设置两路输入，
 /// 金标只锁对局态这一路——`hs` 取缺省（无场景、无三选一）、设置取出厂值（契约 `AppSettings::default()`，
-/// 与 hm-app `overlay_flags_follow_factory_settings` 同口径）、不在选秀。对局态（`game` / `deck` / `opp` / 有无 `bg`）
+/// 与 hm-app `overlay_flags_follow_factory_settings` 同口径）、不在选秀。点击穿透锁定例外，钉为关：锁定时
+/// `auto_expand` 展开全部非豁免键，与对局态无关，由 hm-app 的用例覆盖。对局态（`game` / `deck` / `opp` / 有无 `bg`）
 /// 从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。
 fn golden_overlay(vm: &Value) -> Result<Value, String> {
-    use hm_core::overlay_vm::{overlay_vm, OverlayFlags, OverlayInput};
+    use hm_core::overlay_vm::{overlay_vm, ClientTable, OverlayFlags, OverlayInput};
     use hm_core::types::{AppSettings, DeckVM, GameVM, HsVM, OppVM, UiMode};
     let game: GameVM =
         serde_json::from_value(vm["game"].clone()).map_err(|e| format!("game 读回：{e}"))?;
@@ -394,12 +395,13 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
         opp: &opp,
         has_bg: !vm["bg"].is_null(),
         arena_draft_ui: false,
+        client_table: ClientTable::Unknown,
         flags: OverlayFlags {
             overlay_enabled: d.overlay_enabled,
             overlay_preview: d.overlay_preview,
             extra_windows: d.extra_windows,
             expert: d.ui_mode == UiMode::Expert,
-            click_through_locked: d.click_through_locked,
+            click_through_locked: false,
             show_opponent_panel: d.show_opponent_panel,
             show_secrets: d.show_secrets,
             show_opp_hand_markers: d.show_opp_hand_markers,

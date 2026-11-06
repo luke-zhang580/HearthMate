@@ -156,7 +156,7 @@ pub(super) fn package_row(tr: Tr, c: &CardLiteVM) -> CardRowData {
     }
 }
 
-/// 一条提示：「对手打出了 X，同组可能还有：」+ 同组其余的牌。
+/// 一条提示：「对手打出了 X，同组其他牌：」+ 同组其余的牌。
 fn package_block(tr: Tr, h: &ArenaPackageHintVM) -> impl IntoView {
     let note = tr.fmt(
         "overlay.arenaPackagePlayed",

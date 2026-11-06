@@ -33,14 +33,18 @@ pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
             e.stacks.map_or(label.clone(), |n| format!("{label} ×{n}"))
         }
         EffectKind::Objective => tr.get("overlay.ongoingSpell"),
-        EffectKind::Quest => {
-            let x = e.progress.unwrap_or(0).to_string();
-            let y = e.total.unwrap_or(0).to_string();
-            tr.fmt(
-                "overlay.questProgress",
-                &[("x", x.as_str()), ("y", y.as_str())],
-            )
-        }
+        // 目标（缺或为 0）与进度都读到才写；缺标签当 0 只由宿主判定（U-7）
+        EffectKind::Quest => match (e.progress, e.total.filter(|n| *n > 0)) {
+            (Some(progress), Some(total)) => {
+                let x = progress.to_string();
+                let y = total.to_string();
+                tr.fmt(
+                    "overlay.questProgress",
+                    &[("x", x.as_str()), ("y", y.as_str())],
+                )
+            }
+            _ => String::new(),
+        },
         EffectKind::Weapon => e
             .atk_durability
             .as_ref()
@@ -184,7 +188,20 @@ mod tests {
             atk_durability: Some(hm_contract::types::UiText::raw("3/2")),
             ..effect("W1", EffectKind::Weapon)
         };
-        let rows: Vec<HudRowData> = [going, done, weapon]
+        let fresh = EffectVM {
+            total: Some(0),
+            ..effect("Q3", EffectKind::Quest)
+        };
+        let started = EffectVM {
+            progress: Some(0),
+            total: Some(3),
+            ..effect("Q4", EffectKind::Quest)
+        };
+        let unread = EffectVM {
+            total: Some(3),
+            ..effect("Q6", EffectKind::Quest)
+        };
+        let rows: Vec<HudRowData> = [going, done, weapon, fresh, started, unread]
             .iter()
             .map(|e| effect_row(tr, "zh-CN", e))
             .collect();
@@ -192,7 +209,19 @@ mod tests {
         let rights: Vec<&str> = rows.iter().map(|r| r.right.as_str()).collect();
         assert_eq!(
             rights,
-            [progress("2", "5"), progress("5", "5"), "3/2".to_owned()]
+            [
+                progress("2", "5"),
+                progress("5", "5"),
+                "3/2".to_owned(),
+                String::new(),
+                progress("0", "3"),
+                String::new(),
+            ],
+            "目标没读到（0 或缺）不写「0/0」；宿主没给进度不写，界面不补 0"
+        );
+        assert_eq!(
+            effect_row(tr, "zh-CN", &effect("Q5", EffectKind::Quest)).right,
+            ""
         );
         // 进行中：没有达成态
         assert!(!rows[0].quest_done && !rows[0].cnt_best);
@@ -314,5 +343,9 @@ mod tests {
         );
         let bare = effect_row(tr, "zh-CN", &effect("W3", EffectKind::Weapon));
         assert_eq!(bare.tip, None, "没有关键词与拼装文案不挂说明");
+        // 宿主有一份学派未知时整组不给（keywords = None）：只剩「剩余」，不出学派分组
+        let schools = effect_row(tr, "zh-CN", &effect("S1", EffectKind::Conditional));
+        assert_eq!(schools.right, tr.get("overlay.remainingEffect"));
+        assert_eq!(schools.tip, None);
     }
 }

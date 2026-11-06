@@ -2,7 +2,7 @@
 //!
 //! 门与胶囊内容是宿主的：`OverlayVM.panels.oppHandMarkers`（悬浮层与开关都开着、构筑对局中、对手有手牌）+
 //! `OverlayVM.handMarkers`（逐张入手回合 / 来源角标 / 预备 / 宝石 / 卡名缩写 / 增益计数 / 久持，拥挤态已裁好，
-//! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：弹层锚点（`data-card-id` / 「可能的牌」三件套）
+//! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：弹层锚点（`data-card-id` / 候选池三件套）
 //! 与悬停键值表读 `opp.hand[i]` 的原始字段（来源档用宿主的 `sourceKind`，入手回合用胶囊上宿主给的 `round`）。
 //!
 //! 前端只做几何（O-07e，照 TS）：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，拖过按设置落位），
@@ -616,7 +616,7 @@ fn pop_anchor_id(c: &OppHandCardVM) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// 「可能的牌」三件套（TS `buildMarkerChip` 末段）：未知生成牌（无本体、有创建者）挂 `data-possible-pool`；
+/// 候选池三件套（TS `buildMarkerChip` 末段）：未知生成牌（无本体、有创建者）挂 `data-possible-pool`；
 /// 有候选列表时再挂 id 串与整份 JSON（`JSON.stringify(c.possibleCards)`，字段序同契约）。
 fn possible_pool(c: &OppHandCardVM) -> (bool, Option<String>, Option<String>) {
     let unknown_created = c.card_id.as_deref().is_none_or(str::is_empty)
@@ -646,7 +646,7 @@ fn pool_key_label(tr: Tr, key: &str) -> String {
 }
 
 /// 胶囊的悬停键值表（TS `chipTipRows`，锁定穿透时按住 Alt 由坐标唤出）。行序同 TS：来源 → 入手回合 → 生成者 →
-/// 在手 → 增益 → 预备 → 生成池 → 可能 N → 机制标记。
+/// 在手 → 增益 → 预备 → 生成池 → 候选 N → 机制标记。
 ///
 /// 「在手」行：宿主 `turnsInHand` 已是游戏回合（契约与 `hm_core::opp_panel` 注释），这里原样写；TS 胶囊提示又过了
 /// 一次 `gameRound`（折半）——与对手面板行（不折半）两套单位，见报告「偏离」。
@@ -705,8 +705,11 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
         rows.push((tr.get("pop.possiblePool"), pool_key_label(tr, key)));
     }
     if let Some(list) = c.possible_cards.as_deref().filter(|l| !l.is_empty()) {
-        let n = list.len().to_string();
-        rows.push((String::new(), tr.fmt("overlay.possibleCount", &[("n", &n)])));
+        let n = i64::try_from(list.len()).unwrap_or(i64::MAX);
+        rows.push((
+            String::new(),
+            tr.fmt_plural("overlay.possibleCount", n, &[]),
+        ));
     }
     let markers = tr.mechanic_labels(c.markers.as_deref().unwrap_or_default());
     if !markers.is_empty() {
@@ -716,17 +719,15 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
     rows
 }
 
-/// 键值表 → `data-tip-kv` / `data-tip-title` / 原生 `title`（TS `setTipKv(chip, rows, c.name ?? t('overlay.oppHandUnknown'))`）。
+/// 键值表 → `data-tip-kv` / `data-tip-title` / 原生 `title`（TS `setTipKv(chip, rows, c.name)`）。身份未知时不写标题
+/// （U-7：不写「身份未知」），键值表照常。
 fn chip_tip(
     tr: Tr,
     c: &OppHandCardVM,
     chip: &OppHandMarkerChipVM,
 ) -> (Option<String>, Option<String>, Option<String>) {
     let rows = chip_tip_rows(tr, c, chip);
-    let title = match c.name.as_deref() {
-        Some(name) => name.to_owned(),
-        None => tr.get("overlay.oppHandUnknown"),
-    };
+    let title = c.name.clone().unwrap_or_default();
     let native = rows
         .iter()
         .map(|(k, v)| format!("{k} {v}"))
@@ -921,10 +922,9 @@ mod tests {
             ("legend.mark.buffed", "已强化"),
             ("legend.mark.prepared", "已预备"),
             ("overlay.oppHandPrepared", "下回合减费"),
-            ("pop.possiblePool", "可能的牌"),
-            ("overlay.possibleCount", "可能 {n}"),
+            ("pop.possiblePool", "候选"),
+            ("overlay.possibleCount", "候选 {n}"),
             ("overlay.oppHand", "对手手牌"),
-            ("overlay.oppHandUnknown", "身份未知"),
             ("marker.SECRET", "奥"),
             ("marker.TAUNT", "嘲"),
             ("pool.CONCOCTIONS", "药剂"),
@@ -1098,14 +1098,14 @@ mod tests {
             )
         );
         assert!(!known.possible_pool && known.possible_ids.is_none());
-        // 键值表：有来源行；标题是卡名，未知牌写「身份未知」
+        // 键值表：有来源行；标题是卡名，未知牌不写标题
         let kv: Vec<(String, String)> =
             serde_json::from_str(created.tip_kv.as_deref().unwrap_or("[]")).unwrap_or_default();
         assert!(
             kv.iter().any(|(k, _)| k == "来源"),
             "tooltip 缺来源行：{kv:?}"
         );
-        assert_eq!(created.tip_title.as_deref(), Some("身份未知"));
+        assert_eq!(created.tip_title, None);
         assert_eq!(known.tip_title.as_deref(), Some("暴风城勇士"));
         // 还没量过：不挂 data-drop / margin-top / .lower
         assert!(rows
@@ -1146,14 +1146,19 @@ mod tests {
             ("在手", "回合 3"),
             ("已强化", "激怒 · 力量"),
             ("已预备", "下回合减费"),
-            ("可能的牌", "药剂"),
-            ("", "可能 3"),
+            ("候选", "药剂"),
+            ("", "候选 3"),
             ("对手手牌", "奥 · 嘲"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
         assert_eq!(rows, expect);
+
+        // MARK-1：候选不截断，计数是完整张数
+        c.possible_cards = Some(vec![PossibleCardVM::default(); 17]);
+        let rows = chip_tip_rows(tr, &c, &chip);
+        assert!(rows.contains(&(String::new(), "候选 17".to_owned())));
 
         // 调度期胶囊不写「入手回合」；生成者名缺省退到 id；表里没有的池退回原始键名
         let mut plain = card(0, OppHandOrigin::Start);
@@ -1168,7 +1173,7 @@ mod tests {
             },
         );
         let keys: Vec<&str> = rows.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, ["来源", "生成", "可能的牌"]);
+        assert_eq!(keys, ["来源", "生成", "候选"]);
         assert_eq!(rows[1].1, "由 CRE 生成");
         assert_eq!(rows[2].1, "UNKNOWN_POOL");
 

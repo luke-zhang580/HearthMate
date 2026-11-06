@@ -310,18 +310,15 @@ fn ir2_f_21_bg_today_counts_prefixed_with_times() {
     );
 }
 
-/// 入组样本少与收起的文案两种语言都在（IR2-F-17 / F-13）。
+/// 收起的文案两种语言都在（IR2-F-17 / F-13）。
 #[test]
 fn ir2_f_17_f_13_low_deck_sample_and_collapse_copy() {
     let (zh, en) = locales();
-    for key in ["arena.offerLowDeckSampleTip", "overlay.countersCollapse"] {
-        assert!(
-            !text(&zh, key).is_empty() && !text(&en, key).is_empty(),
-            "缺文案 {key}"
-        );
-    }
-    // 「入组样本少」与胜率格的「样本 N」不是一个口径：说明里两个都点名
-    assert!(text(&zh, "arena.offerLowDeckSampleTip").contains("样本"));
+    let key = "overlay.countersCollapse";
+    assert!(
+        !text(&zh, key).is_empty() && !text(&en, key).is_empty(),
+        "缺文案 {key}"
+    );
 }
 
 /* ───────────────────────── 压暗行对比度 ───────────────────────── */

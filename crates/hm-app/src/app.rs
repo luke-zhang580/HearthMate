@@ -1487,6 +1487,7 @@ fn attach_overlay_vm(
         opp: &snapshot.opp,
         has_bg: snapshot.bg.is_some(),
         arena_draft_ui: arena_draft_panel_visible(drafting, snapshot.game.in_game),
+        client_table: hm_core::overlay_vm::ClientTable::Unknown,
         flags,
     });
     snapshot.overlay = Some(vm);
@@ -4888,15 +4889,18 @@ mod tests {
         assert_eq!(a["keepText"]["raw"], json!("61.5%"), "{a}");
         assert_eq!(a["wrText"]["raw"], json!("52.3%"), "{a}");
         assert_eq!(a["sample"]["vars"]["n"]["raw"], json!("1.2k"), "{a}");
-        // 云端来源 + 跨原型聚合：不可信，挂 ○、写原因（多键回查命中 CORE_B2）
+        // 云端来源 + 跨原型聚合：不可信，数值、建议与色阶照常，不挂 ○、不写原因（多键回查命中 CORE_B2）
         let b = &stage["cards"][1];
         assert_eq!(b["trusted"], json!(false), "{b}");
-        assert_eq!(b["lowSample"], json!(true), "{b}");
-        assert_eq!(b["advice"]["key"], json!("overlay.mullAggregate"), "{b}");
-        assert!(b.get("tone").is_none(), "{b}");
+        assert_eq!(b["lowSample"], json!(false), "{b}");
+        assert_eq!(b["keepText"]["raw"], json!("40%"), "{b}");
+        assert_eq!(b["advice"]["key"], json!("overlay.mullAdvSwap"), "{b}");
+        assert_eq!(b["tone"], json!("swap"), "{b}");
+        // 没有留牌率：空白卡位，不写「—」与原因，也不挂提示
         let c3 = &stage["cards"][2];
-        assert_eq!(c3["advice"]["key"], json!("overlay.mullNoData"), "{c3}");
-        assert_eq!(c3["keepText"]["raw"], json!("—"), "{c3}");
+        assert_eq!(c3["advice"], json!({}), "{c3}");
+        assert_eq!(c3["keepText"], json!({}), "{c3}");
+        assert!(c3.get("tip").is_none(), "{c3}");
 
         // 已离开换牌（MAIN_*）：门关着，不带舞台
         let hot = build_frame_with(&mut c, engine(false), 2, &data).hot_map();

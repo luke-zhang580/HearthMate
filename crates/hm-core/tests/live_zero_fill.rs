@@ -387,7 +387,7 @@ fn live_zeros_reach_the_board_and_quest_rows() {
 fn snapshot_games_keep_the_unknown_rows() {
     for chunk in [1, usize::MAX] {
         let t = replay(&opening(SYNTHESIZED_HEAD), chunk);
-        assert_eq!(egg_atk_hp(&t).as_deref(), Some("?/2"), "chunk {chunk}");
+        assert_eq!(egg_atk_hp(&t).as_deref(), Some("/2"), "chunk {chunk}");
         assert_eq!(quest_progress(&t), Some((None, None)), "chunk {chunk}");
     }
 }

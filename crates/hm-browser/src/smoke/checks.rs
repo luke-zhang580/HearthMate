@@ -494,13 +494,13 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "R25-OVERLAY-NAME-CONTRAST",
-        title: "覆盖窗普通、已知、未知和耗尽卡名与独立行色的配对（中英文）",
+        title: "覆盖窗普通、已知和耗尽卡名与独立行色的配对（中英文）",
         needs_settings_schema: false,
         run: CheckFn::OverlayNameContrast,
     },
     Check {
         id: "R25-OVERLAY-STATE-CONTRAST",
-        title: "覆盖窗排除、不可打出、已见与关联卡名的底片和状态语义（中英文）",
+        title: "覆盖窗排除、已见与关联卡名的底片和状态语义（中英文）",
         needs_settings_schema: false,
         run: CheckFn::OverlayStateContrast,
     },

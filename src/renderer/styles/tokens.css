@@ -1714,6 +1714,27 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 .pop-rel-card:hover {
   filter: brightness(1.08);
 }
+/* 隐藏身份、确定在池里的牌：接在网格末尾画成牌背并标「×n」；比例同 512 宽的卡面渲染图（512×775）。
+   牌背纹理与对手手牌未知行的 .gem.back 同款，底色不随浅色翻面，字色固定取浅色 */
+.pop-rel-card.pop-back {
+  aspect-ratio: 512 / 775;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  cursor: default;
+  color: #f2f2f7;
+  font-weight: 700;
+  font-size: max(calc(var(--hm-fs-13) * var(--hm-type-scale)), var(--hm-fs-min-zh));
+  background:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 6px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 6px),
+    var(--hm-gem-unknown);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+}
+.pop-rel-card.pop-back:hover {
+  filter: none;
+}
 .pop-rel-card:focus-visible {
   outline: 2px solid var(--hm-accent);
   outline-offset: 1px;
@@ -1723,9 +1744,11 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
   height: auto;
   display: block;
 }
+/* 卡格的 line-height: 0 只为去掉图片下方空隙，文字退路折行时要还原行高，否则两行叠在一起 */
 .pop-rel-card .pop-fallback {
   min-height: 0;
   padding: 8px 4px;
+  line-height: 1.25;
   font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
 }
 .pop-cost-chips {

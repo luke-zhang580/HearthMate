@@ -133,8 +133,8 @@ pub(super) enum TrigChip {
     Manual,
     /// 一个触发动作的名字：`.secret-trig`
     Trigger(String),
-    /// 条件型：`.secret-trig.cond` + `.shape.unknown`
-    Cond,
+    /// 条件型：`.secret-trig.cond`，文案为「条件」小签
+    Cond(String),
 }
 
 /// HUD 一行的数据：TS `mkRow(opts)` 在 HUD 里用到的几项（`cost` / `name` / `right` / `cardId` / `excluded` / `marks`），
@@ -255,12 +255,9 @@ fn trigs_slot(trigs: Vec<TrigChip>) -> Option<impl IntoView> {
                 TrigChip::Trigger(name) => {
                     view! { <span class="secret-trig">{name}</span> }.into_any()
                 }
-                TrigChip::Cond => view! {
-                    <span class="secret-trig cond">
-                        <span class="shape unknown" aria-hidden="true"></span>
-                    </span>
+                TrigChip::Cond(label) => {
+                    view! { <span class="secret-trig cond">{label}</span> }.into_any()
                 }
-                .into_any(),
             })
             .collect_view();
         view! { <span class="secret-trigs">{chips}</span> }
@@ -284,6 +281,7 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
         marks,
         trigs,
     } = d;
+    let gem = row_gem(&name, &card_id, cost);
     let card_id = non_empty(card_id);
     let background = card_id.as_deref().map(card_art_tile_css);
     // setTip(name, opts.name)：卡名 tip 只在被省略号截断时才出（data-tip-overflow）
@@ -304,7 +302,7 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
             role=button.then_some("button")
         >
             <div class="shade"></div>
-            <div class="gem">{cost.to_string()}</div>
+            {gem}
             <div class="name" data-tip=name_tip.clone() title=name_tip data-tip-overflow="">
                 <span>{name}</span>
             </div>
@@ -312,6 +310,21 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
             {trigs}
             <div class=cnt>{right}</div>
         </div>
+    }
+}
+
+/// 行首费用宝石。宿主查不到卡名时名称退回 cardId：费用也不可信，宝石留位不画。
+fn row_gem(name: &str, card_id: &str, cost: i64) -> impl IntoView {
+    let (class, cost) = gem_parts(name, card_id, cost);
+    view! { <div class=class>{cost}</div> }
+}
+
+/// [`row_gem`] 的类名与文字。
+fn gem_parts(name: &str, card_id: &str, cost: i64) -> (&'static str, Option<String>) {
+    if !card_id.is_empty() && name == card_id {
+        ("gem blank", None)
+    } else {
+        ("gem", Some(cost.to_string()))
     }
 }
 
@@ -473,6 +486,21 @@ mod tests {
         assert!(!grave_collapsed_untracked(Side::Opp));
         set_grave_collapsed(Side::Mine, false);
         assert!(!grave_collapsed(Side::Mine));
+    }
+
+    /// 名称退回 cardId 的行：宝石是 `.gem.blank`、不写费用；正常卡名照旧画费用。
+    #[test]
+    fn row_gem_blanks_when_name_is_card_id() {
+        assert_eq!(gem_parts("EX1_287", "EX1_287", 3), ("gem blank", None));
+        assert_eq!(
+            gem_parts("法术反制", "EX1_287", 3),
+            ("gem", Some("3".to_owned()))
+        );
+        assert_eq!(
+            gem_parts("", "", 3),
+            ("gem", Some("3".to_owned())),
+            "无 cardId 不算退回"
+        );
     }
 
     #[test]

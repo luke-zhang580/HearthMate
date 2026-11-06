@@ -1,4 +1,4 @@
-//! 卡牌机制标记与「可能牌池」裁剪
+//! 卡牌机制标记与「可能牌池」整理
 //!（TS: `src/shared/cardMarkers.ts` + `archive/electron-ts:src/main/cardMarkers.ts`）。
 //!
 //! | TS | Rust |
@@ -7,7 +7,7 @@
 //! | `MARKER_I18N` / `isTrackedMechanic` / `showPossibleCount` | 只在渲染层（`shared/cardMarkers.ts`），不在 Rust 侧重复 |
 //! | `mechanicMarkers` | [`mechanic_markers`] |
 //! | `mechanicMarkersFromPool` | [`mechanic_markers_from_pool`] |
-//! | `clipPossibleCards` | [`clip_possible_cards`] |
+//! | `clipPossibleCards` | [`dedup_possible_cards`]（不截断：候选全部列出，MARK-1） |
 //! | `possiblePoolWorthShowing` | [`possible_pool_worth_showing`] |
 //! | `handBuffVMs`（`hs/handPools.ts:124`） | [`hand_buff_vms`] |
 //!
@@ -71,9 +71,6 @@ pub fn keyword_labels(
 /// 芯片上最多展示的标记数（TS 的默认参数 `max = 3`）。
 pub const MECHANIC_MARKER_MAX: usize = 3;
 
-/// 可能牌池展示上限（TS `firestonePack.POSSIBLE_POOL_MAX`）。
-pub const POSSIBLE_POOL_MAX: usize = 16;
-
 /// 一张牌的机制标记，按 [`TRACKED_MECHANICS`] 的顺序取前 `max` 个。
 ///
 /// 入参大小写不敏感（TS 先 `toUpperCase()`）。
@@ -129,7 +126,7 @@ pub fn mechanic_markers_from_pool<S: AsRef<str>>(
     out
 }
 
-/// [`clip_possible_cards`] 的输出行（TS `PossibleCardLite`）。
+/// [`dedup_possible_cards`] 的输出行（TS `PossibleCardLite`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PossibleCardLite {
     pub card_id: String,
@@ -137,7 +134,7 @@ pub struct PossibleCardLite {
     pub cost: i64,
 }
 
-/// [`clip_possible_cards`] 的输入行（TS 的 `{ id, name, cost, type? }`）。
+/// [`dedup_possible_cards`] 的输入行（TS 的 `{ id, name, cost, type? }`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PossibleCardInput {
     pub id: String,
@@ -161,13 +158,12 @@ fn card_id_rank(id: &str) -> u8 {
     1
 }
 
-/// 按卡名去重、按「费用 → 卡名 → cardId」排序，截到 `max` 张。
+/// 按卡名去重、按「费用 → 卡名 → cardId」排序；不截断，界面拿到的就是全部候选。
 ///
 /// `name_cmp` 是卡名定序器（TS 的 `compareCardName`，ICU `zh-Hans-CN`）；
 /// cardId 一律按码点序（TS 的 `compareKey`）。
-pub fn clip_possible_cards(
+pub fn dedup_possible_cards(
     cards: &[PossibleCardInput],
-    max: usize,
     name_cmp: impl Fn(&str, &str) -> Ordering,
 ) -> Vec<PossibleCardLite> {
     let mut by_name: indexmap::IndexMap<String, PossibleCardLite> = indexmap::IndexMap::new();
@@ -202,7 +198,6 @@ pub fn clip_possible_cards(
             .then_with(|| name_cmp(&a.name, &b.name))
             .then_with(|| a.card_id.cmp(&b.card_id))
     });
-    out.truncate(max);
     out
 }
 
@@ -251,7 +246,7 @@ pub fn hand_buff_vms(
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
+        dedup_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
         possible_pool_worth_showing, PossibleCardInput, PossibleCardLite, TrackedMechanic,
         MECHANIC_MARKER_MAX,
     };
@@ -288,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn clip_prefers_core_reprint_and_sorts_by_cost() {
+    fn dedup_prefers_core_reprint_and_sorts_by_cost() {
         let cards = vec![
             PossibleCardInput {
                 id: "VAN_EX1_001".into(),
@@ -315,11 +310,40 @@ mod tests {
                 card_type: Some("ENCHANTMENT".into()),
             },
         ];
-        let got = clip_possible_cards(&cards, 16, str::cmp);
+        let got = dedup_possible_cards(&cards, str::cmp);
         assert_eq!(
             got.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(),
             vec!["EX1_002", "CORE_EX1_001"]
         );
+    }
+
+    /// MARK-1：超过旧上限 16 种的候选全部下发（去重、排序照旧），不再只留最便宜的 16 张。
+    #[test]
+    fn dedup_keeps_every_candidate_past_sixteen() {
+        let cards: Vec<PossibleCardInput> = (0..40_i64)
+            .map(|i| PossibleCardInput {
+                id: format!("TOK_{i:02}"),
+                name: format!("候选{i:02}"),
+                cost: 10 - i % 11,
+                card_type: Some("MINION".into()),
+            })
+            .chain(std::iter::once(PossibleCardInput {
+                id: "CORE_TOK_00".into(),
+                name: "候选00".into(),
+                cost: 10,
+                card_type: Some("MINION".into()),
+            }))
+            .collect();
+        let got = dedup_possible_cards(&cards, str::cmp);
+        assert_eq!(got.len(), 40, "同名只留一张，其余全部保留");
+        assert_eq!(got[0].cost, 0);
+        assert_eq!(got[39].cost, 10);
+        let sorted = got
+            .windows(2)
+            .all(|w| (w[0].cost, &w[0].name) <= (w[1].cost, &w[1].name));
+        assert!(sorted);
+        assert!(got.iter().any(|c| c.card_id == "CORE_TOK_00"));
+        assert!(!got.iter().any(|c| c.card_id == "TOK_00"));
     }
 
     #[test]

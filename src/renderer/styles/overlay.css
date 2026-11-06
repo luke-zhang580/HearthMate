@@ -285,6 +285,11 @@ body.solo-panel .resize-grip {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
+/* 名称退回 cardId 的行：费用不可信，宝石只留位 */
+.row > .gem.blank {
+  visibility: hidden;
+}
+
 .row.q-1 > .gem,
 .row > .gem.q-1 {
   box-shadow:
@@ -327,12 +332,10 @@ html:root .row.unknown .name > span {
   background: var(--hm-tile-unknown-bg, rgb(var(--hm-surface-rgb)));
 }
 /* 淡化状态改用三级字时也必须一起换底片；排除态继续由整行灰度与删除线表达。 */
-html:root .row.depleted .name,
-html:root .row.guess-unplayable .name {
+html:root .row.depleted .name {
   color: var(--hm-tile-depleted-text, var(--hm-text-3));
 }
-html:root .row.depleted .name > span,
-html:root .row.guess-unplayable .name > span {
+html:root .row.depleted .name > span {
   background: var(--hm-tile-depleted-bg, rgb(var(--hm-surface-rgb)));
 }
 html:root .row.excluded .name {
@@ -799,8 +802,11 @@ html:root .row.excluded .name > span {
   align-items: flex-start;
 }
 
+/* 侧栏拉满到被 max-height 夹住的行高，候选池块才有可滚的上限 */
 #card-pop.has-related .pop-side {
   min-width: 0;
+  min-height: 0;
+  align-self: stretch;
 }
 
 #card-pop.has-related .pop-main {
@@ -841,6 +847,15 @@ html:root .row.excluded .name > span {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* 候选池全部列出：超出弹层可用高度时在块内滚动，不裁张数 */
+#card-pop .pop-possible {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
 }
 
 #card-pop .pop-rel-grid {
@@ -1942,11 +1957,6 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-text-2);
 }
 
-/* 缺值的统计格（宿主写「—」）不显示，但保留格子位置，三张卡的统计行照样对齐 */
-.arena-draft-stat:has(> .value.is-empty) {
-  visibility: hidden;
-}
-
 /* 留牌助手：与竞技场同舞台几何，评分叠在换牌展示牌上方（选项区 top:16vh）。
    [LOCK] 本规则体不得含 max-width / transform:，且必须含 pointer-events: none。 */
 .mulligan-stage {
@@ -2185,13 +2195,6 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
   width: auto;
   margin-left: 0.2em;
-}
-/* 留牌徽章：有数据但不可信（样本不足 / 示例 / 聚合）= sample 态，与「无数据」的虚线 unknown 分开 */
-.mulligan-card-badge.mull-adv-sample {
-  color: var(--hm-sample-text);
-  background: var(--hm-sample-soft);
-  box-shadow: inset 0 0 0 1px var(--hm-sample-line);
-  border-style: solid;
 }
 /* 传说组整组分格（WP-4D，F1-06 a）：横跨两列，写在四格下面 */
 .arena-draft-stat.arena-draft-package {
@@ -2799,12 +2802,6 @@ html[data-locked='true'] .calib-zones {
   font-family: var(--hm-font);
   line-height: 1.3;
   white-space: nowrap;
-}
-
-/* 对手牌库推测（WP-4A / F1-09）：按基础费用下回合打不出的只压暗卡名与概率——
-   是提示，不是「这张牌不可能出现」，所以不按 .depleted 整行压掉 */
-.row.guess-unplayable .pct {
-  color: var(--hm-text-3);
 }
 
 /* ===== Windows 高对比度 / 强制配色（forced-colors，UI-18）=====

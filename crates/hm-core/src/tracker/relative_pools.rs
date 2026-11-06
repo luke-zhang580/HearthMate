@@ -8,21 +8,9 @@ use crate::types::{EffectKind, MatchSide};
 
 use super::Tracker;
 
-pub(super) fn preview(filter: &GenPoolFilter) -> Option<String> {
-    let key = if let Some(rule) = &filter.relative_cost {
-        match rule.source {
-            GenPoolCostSource::HandCards
-            | GenPoolCostSource::HandMinions
-            | GenPoolCostSource::HandSpells => "pop.poolPreview.hand",
-            GenPoolCostSource::DeckSpells => "pop.poolPreview.deck",
-            _ => "pop.poolPreview.board",
-        }
-    } else if filter.cost_state.is_some() {
-        "pop.poolPreview.state"
-    } else {
-        return None;
-    };
-    Some(key.to_owned())
+/// 生成池不附「按当前…预览」的说明（U-7）：`DynamicRelatedVM.preview` 与分支的 `preview` 恒为 `None`。
+pub(super) fn preview(_filter: &GenPoolFilter) -> Option<String> {
+    None
 }
 
 impl Tracker {
@@ -141,46 +129,32 @@ impl Tracker {
             | GenPoolCostSource::EnemyMinions
             | GenPoolCostSource::AllMinions
             | GenPoolCostSource::AdjacentMinions => {
-                let mut costs: Vec<_> = self
-                    .cs
-                    .minions_in_play
-                    .iter()
-                    .filter(|(eid, m)| {
-                        m.controller > 0
-                            && Some(**eid) != excluded
-                            && match rule.source {
-                                GenPoolCostSource::FriendlyMinions
-                                | GenPoolCostSource::AdjacentMinions => m.controller == player,
-                                GenPoolCostSource::EnemyMinions => m.controller != player,
-                                _ => true,
-                            }
-                            && adjacent_to.is_none_or(|pos| {
-                                self.cs
-                                    .board_positions
-                                    .get(*eid)
-                                    .is_some_and(|(_, here)| here.abs_diff(pos) == 1)
-                            })
-                            && !self.relative_keyword(**eid, &m.card_id, "DORMANT")
-                            && (rule.targeting.is_none()
-                                || ((m.controller == player
-                                    || (!self.relative_keyword(**eid, &m.card_id, "STEALTH")
-                                        && !self.relative_keyword(**eid, &m.card_id, "IMMUNE")))
-                                    && (rule.targeting == Some(GenPoolTargeting::Battlecry)
-                                        || !self.relative_keyword(**eid, &m.card_id, "ELUSIVE"))))
-                    })
-                    .map(|(eid, m)| {
-                        current_cost(eid).map(|cost| {
-                            (
-                                cost,
-                                if m.controller == player {
-                                    rule.offset
-                                } else {
-                                    rule.opponent_offset.unwrap_or(rule.offset)
-                                },
-                            )
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+                let mut costs = Vec::new();
+                for (eid, m) in &self.cs.minions_in_play {
+                    let placed = m.controller > 0
+                        && Some(*eid) != excluded
+                        && match rule.source {
+                            GenPoolCostSource::FriendlyMinions
+                            | GenPoolCostSource::AdjacentMinions => m.controller == player,
+                            GenPoolCostSource::EnemyMinions => m.controller != player,
+                            _ => true,
+                        }
+                        && adjacent_to.is_none_or(|pos| {
+                            self.cs
+                                .board_positions
+                                .get(eid)
+                                .is_some_and(|(_, here)| here.abs_diff(pos) == 1)
+                        });
+                    if !placed || !self.relative_minion_counts(*eid, m, player, rule)? {
+                        continue;
+                    }
+                    let offset = if m.controller == player {
+                        rule.offset
+                    } else {
+                        rule.opponent_offset.unwrap_or(rule.offset)
+                    };
+                    costs.push((current_cost(eid)?, offset));
+                }
                 if let Some(cost) = rule.summon_before {
                     let occupied = self.relative_board_occupancy(player);
                     if occupied < 7 {
@@ -274,18 +248,60 @@ impl Tracker {
         }
     }
 
-    fn relative_keyword(&self, entity: i64, card: &str, tag: &str) -> bool {
+    /// 场上随从算不算进费用来源：休眠的不算；要指定目标时，对方的潜行 / 免疫挡住，扰魔挡住非战吼。
+    /// 关键词拿不准、且会改变结论时为 `None`。
+    fn relative_minion_counts(
+        &self,
+        entity: i64,
+        minion: &super::session::MinionInPlay,
+        player: i64,
+        rule: &GenPoolRelativeCost,
+    ) -> Option<bool> {
+        let lacks = |tag| {
+            self.relative_keyword(entity, &minion.card_id, tag)
+                .map(|v| !v)
+        };
+        let targetable = if rule.targeting.is_none() {
+            Some(true)
+        } else {
+            let visible = if minion.controller == player {
+                Some(true)
+            } else {
+                all_known([lacks("STEALTH"), lacks("IMMUNE")])
+            };
+            let reachable = if rule.targeting == Some(GenPoolTargeting::Battlecry) {
+                Some(true)
+            } else {
+                lacks("ELUSIVE")
+            };
+            all_known([visible, reachable])
+        };
+        all_known([lacks("DORMANT"), targetable])
+    }
+
+    /// 实体当前有没有这个关键词。重连快照只列出部分关键词的实体（[`super::session::ConstructedSession::keywords_unlisted`]）：
+    /// 表里预置的 `false` 只挡牌面回落，能确定的只有快照之后补发的真值与沉默，其余为 `None`。
+    fn relative_keyword(&self, entity: i64, card: &str, tag: &str) -> Option<bool> {
         if let Some(values) = self.cs.entity_keywords.get(&entity) {
-            if let Some(value) = values.get(tag) {
-                return *value;
+            let silenced = values.get("SILENCED") == Some(&true);
+            if self.cs.keywords_unlisted(entity) {
+                return match values.get(tag) {
+                    Some(true) => Some(true),
+                    _ => silenced.then_some(false),
+                };
             }
-            if values.get("SILENCED") == Some(&true) {
-                return false;
+            if let Some(value) = values.get(tag) {
+                return Some(*value);
+            }
+            if silenced {
+                return Some(false);
             }
         }
-        self.cards
-            .get_by_alias(card)
-            .is_some_and(|c| c.has_mechanic(tag))
+        Some(
+            self.cards
+                .get_by_alias(card)
+                .is_some_and(|c| c.has_mechanic(tag)),
+        )
     }
 
     fn relative_board_occupancy(&self, player: i64) -> usize {
@@ -301,6 +317,14 @@ impl Tracker {
                 .filter(|e| e.controller == player && e.kind == EffectKind::Location)
                 .count()
     }
+}
+
+/// 三值「且」：有一项确定为假就是假；否则有一项未知就是未知。
+fn all_known<const N: usize>(values: [Option<bool>; N]) -> Option<bool> {
+    if values.contains(&Some(false)) {
+        return Some(false);
+    }
+    values.iter().all(Option::is_some).then_some(true)
 }
 
 pub(super) fn restrict_costs(
@@ -352,9 +376,23 @@ pub(super) fn restrict_costs(
 
 #[cfg(test)]
 mod tests {
-    use super::restrict_costs;
+    use super::{preview, restrict_costs};
     use crate::cards_db::CardData;
-    use crate::rules::gen_pool::GenPoolRelativeCost;
+    use crate::rules::gen_pool::{GenPoolFilter, GenPoolRelativeCost};
+
+    /// U7-A-04：按手牌 / 牌库 / 场面现费或当前状态算出的池不再附「触发时可能变化」的预览说明。
+    #[test]
+    fn relative_and_state_pools_carry_no_preview_note() {
+        for json in [
+            serde_json::json!({ "relativeCost": { "source": "handCards" } }),
+            serde_json::json!({ "relativeCost": { "source": "deckSpells" } }),
+            serde_json::json!({ "relativeCost": { "source": "friendlyMinions" } }),
+            serde_json::json!({ "costState": "remainingMana" }),
+        ] {
+            let filter: GenPoolFilter = serde_json::from_value(json).unwrap();
+            assert_eq!(preview(&filter), None, "{filter:?}");
+        }
+    }
 
     fn costs(
         available: &[i64],

@@ -7,8 +7,8 @@ use indexmap::IndexMap;
 use crate::cards_db::CardData;
 use crate::collate::compare_card_name;
 use crate::markers::{
-    clip_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
-    possible_pool_worth_showing, PossibleCardInput, POSSIBLE_POOL_MAX, TRACKED_MECHANICS,
+    dedup_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
+    possible_pool_worth_showing, PossibleCardInput, TRACKED_MECHANICS,
 };
 use crate::types::{
     CardVM, OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, OppVM,
@@ -17,10 +17,6 @@ use crate::types::{
 
 use super::model::{deck_known_vms, replay_deck_history, DeckEntry};
 use super::{hand_age_rounds, Tracker};
-
-/// 未读到法力上限标签时的默认值（可打出性提示不计过载 / 减费）。
-const OPP_MANA_CAP: i64 = 10;
-
 impl Tracker {
     /// 导入对手卡组码（TS `importOpponentDeck`）；失败返回 `Err("invalid")`。
     pub fn import_opponent_deck(&mut self, text: &str) -> Result<(), &'static str> {
@@ -280,10 +276,15 @@ impl Tracker {
                 if self.assembled_halves(rec.entity_id).is_some() {
                     marks.clear();
                 }
-                crate::markers::apply_keyword_overrides(
-                    &mut marks,
-                    self.cs.entity_keywords.get(&rec.entity_id),
-                );
+                // 重连快照只列出部分关键词：牌面与补发的真值都只是其中一部分，不能当整组
+                if self.cs.keywords_unlisted(rec.entity_id) {
+                    marks.clear();
+                } else {
+                    crate::markers::apply_keyword_overrides(
+                        &mut marks,
+                        self.cs.entity_keywords.get(&rec.entity_id),
+                    );
+                }
                 let buffs = hand_buff_vms(
                     self.cs.opp_hand_buffs.get(&rec.entity_id),
                     &|id| self.cards.name_of(id),
@@ -405,11 +406,16 @@ impl Tracker {
             crate::types::Lang::ZhCn => "zh",
             crate::types::Lang::EnUs => "en",
         };
+        let names_apply = crate::game_type::archetype_names_apply(
+            self.cs.meta.game_type.as_deref(),
+            self.cs.meta.format_type.as_deref(),
+        );
         let played_ids: Vec<String> = self.cs.opp_played.keys().cloned().collect();
         let arch_hit = self
             .archetypes
             .as_ref()
-            .and_then(|db| db.match_archetype(klass.as_deref(), &played_ids, lang));
+            .and_then(|db| db.match_archetype(klass.as_deref(), &played_ids, lang))
+            .filter(|_| names_apply);
         let archetype = arch_hit.as_ref().map(|h| OppArchetypeVM {
             name: h.name.clone(),
             matched_count: h.matched_count,
@@ -528,7 +534,6 @@ impl Tracker {
                 .values()
                 .filter_map(|c| c.card_id.as_deref()),
         );
-        let next_mana = self.opp_next_turn_mana();
         crate::rules::fabled::FABLED_GROUPS
             .iter()
             .filter(|group| group.iter().any(|id| original.contains(id)))
@@ -540,16 +545,14 @@ impl Tracker {
                 name: card.name.clone(),
                 cost: card.cost,
                 fabled: Some(true),
-                unplayable: next_mana.is_some_and(|m| card.cost > m).then_some(true),
                 ..OppGuessCardVM::default()
             })
             .collect()
     }
 
     /// 逐张推测 → 视图（WP-4A / F1-09）。卡库查不到的非核心牌丢掉（多半是生成 / 衍生牌的 id）；
-    /// 未见的牌带概率，并按基础费用标出对手下回合打不出的（DeckPredictor 的可打出性提示）。
+    /// 未见的牌带概率。
     fn opp_guess_cards(&self, guess: &[super::ArchetypeGuessCard]) -> Vec<OppGuessCardVM> {
-        let next_mana = self.opp_next_turn_mana();
         guess
             .iter()
             .filter_map(|g| {
@@ -557,37 +560,17 @@ impl Tracker {
                 if card.is_none() && !g.core {
                     return None;
                 }
-                let cost = card.map_or(0, |x| x.cost);
                 Some(OppGuessCardVM {
                     card_id: card.map_or_else(|| g.card_id.clone(), |x| x.id.clone()),
                     name: card.map_or_else(|| g.card_id.clone(), |x| x.name.clone()),
-                    cost,
+                    cost: card.map_or(0, |x| x.cost),
                     seen: g.seen,
                     prob: (!g.seen).then_some(g.prob),
                     core: g.core.then_some(true),
-                    unplayable: (!g.seen && card.is_some() && next_mana.is_some_and(|m| cost > m))
-                        .then_some(true),
                     ..OppGuessCardVM::default()
                 })
             })
             .collect()
-    }
-
-    /// 对手下回合法力：当前 RESOURCES + 1，受实际 MAXRESOURCES 限制；缺少资源信息时未知。
-    fn opp_next_turn_mana(&self) -> Option<i64> {
-        if self.bg.bg_mode {
-            return None;
-        }
-        let opp = self.resolve_opp_pid(None);
-        let mana = *self.cs.mana.get(&opp)?;
-        let cap = self
-            .cs
-            .max_resources
-            .get(&opp)
-            .copied()
-            .unwrap_or_else(|| OPP_MANA_CAP.max(mana))
-            .max(0);
-        Some(mana.saturating_add(1).clamp(0, cap))
     }
 
     /// TS `possibleFromCreator`。
@@ -614,7 +597,7 @@ impl Tracker {
         if tokens.is_empty() {
             return None;
         }
-        // `markers::clip_possible_cards` 取 `PossibleCardInput` 并由调用方传定序器
+        // `markers::dedup_possible_cards` 取 `PossibleCardInput` 并由调用方传定序器
         // （合并裁决：markers 以规则包那份为准）。
         let inputs: Vec<PossibleCardInput> = tokens
             .iter()
@@ -625,7 +608,7 @@ impl Tracker {
                 card_type: c.card_type.clone(),
             })
             .collect();
-        let pool = clip_possible_cards(&inputs, POSSIBLE_POOL_MAX, compare_card_name);
+        let pool = dedup_possible_cards(&inputs, compare_card_name);
         if !possible_pool_worth_showing(&pool, known_card_id) {
             return None;
         }
@@ -679,6 +662,8 @@ mod guess_tests {
         t.cs.my_player_id = 1;
         t.cs.heroes.insert(2, "HERO_OPP".into());
         t.cs.mana.insert(2, 3);
+        t.cs.meta.game_type = Some("GT_RANKED".into());
+        t.cs.meta.format_type = Some("FT_STANDARD".into());
         t
     }
 
@@ -692,7 +677,7 @@ mod guess_tests {
     }
 
     #[test]
-    fn guess_carries_probability_and_playability() {
+    fn guess_carries_probability_without_playability() {
         let hit = ArchetypeHit {
             name: "快攻猎".into(),
             matched_count: 2,
@@ -721,15 +706,50 @@ mod guess_tests {
         let a = &guess[0];
         assert_eq!(a.prob, Some(0.9));
         assert_eq!(a.core, Some(true));
-        assert_eq!(a.unplayable, None, "2 费：下回合 4 费打得出");
         let b = &guess[1];
         assert_eq!(b.core, None, "历史学到的非核心牌");
-        assert_eq!(b.unplayable, Some(true), "7 费 > 下回合 4 费");
-        assert_eq!(guess[2].unplayable, None, "卡库查不到费用的不判可打出性");
         let c = &guess[3];
         assert!(c.seen);
         assert_eq!(c.prob, None, "已见的牌不给概率");
-        assert_eq!(c.unplayable, None);
+        assert!(
+            guess.iter().all(|c| c.unplayable.is_none()),
+            "7 费超出下回合 4 费也不标「下回合打不出」"
+        );
+    }
+
+    #[test]
+    fn archetype_name_only_in_standard_constructed_pvp() {
+        let hit = ArchetypeHit {
+            name: "快攻猎".into(),
+            matched_count: 2,
+            guess: vec![g("A", 0.9, true, false)],
+            ..ArchetypeHit::default()
+        };
+        for (game_type, format_type) in [
+            (Some("GT_RANKED"), Some("FT_WILD")),
+            (Some("GT_ARENA"), Some("FT_STANDARD")),
+            (Some("GT_TAVERNBRAWL"), Some("FT_STANDARD")),
+            (Some("GT_CASUAL"), None),
+            (None, Some("FT_STANDARD")),
+        ] {
+            let mut t = tracker(hit.clone());
+            t.cs.meta.game_type = game_type.map(Into::into);
+            t.cs.meta.format_type = format_type.map(Into::into);
+            let vm = t.opp_vm();
+            // 原型推测跟着原型名一起不出
+            let shown = vm.archetype.is_some() || vm.guess.is_some();
+            assert!(!shown, "{game_type:?} {format_type:?}");
+        }
+        for game_type in ["GT_RANKED", "GT_CASUAL", "GT_VS_FRIEND"] {
+            let mut t = tracker(hit.clone());
+            t.cs.meta.game_type = Some(game_type.into());
+            let vm = t.opp_vm();
+            assert_eq!(
+                vm.archetype.map(|a| a.name).as_deref(),
+                Some("快攻猎"),
+                "{game_type}"
+            );
+        }
     }
 
     /// IR-G3-01：`OppVM.archetype` 透传宿主给的云端胜率表键，显示名本地化不影响它。
@@ -787,5 +807,281 @@ mod guess_tests {
             .iter()
             .all(|c| c.prob.is_none() && c.unplayable.is_none()));
         assert!(guess[0].seen && !guess[1].seen);
+    }
+}
+
+/// MARK-1：对手未知生成牌的候选池全部下发，不再截到 16 张。
+#[cfg(test)]
+mod possible_pool_tests {
+    use crate::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+    use crate::rules::gen_pool::GenPoolFilter;
+    use crate::test_support::MapCardsDb;
+    use crate::tracker::Tracker;
+    use crate::types::OppHandOrigin;
+
+    const TOKENS: i64 = 30;
+
+    /// 创建者 `CRE` 关联 30 种衍生物；其余查询转给 [`MapCardsDb`]。
+    struct BigPoolDb(MapCardsDb);
+
+    impl CardsDb for BigPoolDb {
+        fn get(&self, card_id: &str) -> Option<&CardData> {
+            self.0.get(card_id)
+        }
+        fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+            self.0.get_by_alias(card_id)
+        }
+        fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+            self.0.get_by_dbf(dbf_id)
+        }
+        fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
+            if card_id != "CRE" {
+                return RelatedGroups::default();
+            }
+            RelatedGroups {
+                parents: Vec::new(),
+                tokens: self
+                    .0
+                    .cards
+                    .values()
+                    .filter(|c| c.id.starts_with("TOK_"))
+                    .cloned()
+                    .collect(),
+            }
+        }
+        fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
+            self.0.secrets_of_class(class, format)
+        }
+        fn collectible_pool(
+            &self,
+            filter: &GenPoolFilter,
+            format: CardPoolFormat,
+            klass: Option<&str>,
+        ) -> Vec<CardData> {
+            self.0.collectible_pool(filter, format, klass)
+        }
+        fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+            self.0.past_pool(filter, klass)
+        }
+        fn class_of(&self, card_id: &str) -> Option<String> {
+            self.0.class_of(card_id)
+        }
+        fn is_dark_gift(&self, card_id: &str) -> bool {
+            self.0.is_dark_gift(card_id)
+        }
+        fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
+            self.0.pool_looks_like_dark_gifts(ids)
+        }
+        fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
+            self.0.special_pool_key(ids)
+        }
+        fn is_standard_set(&self, set: &str) -> bool {
+            self.0.is_standard_set(set)
+        }
+        fn bg_minions_by_tier(&self) -> BgMinionPool {
+            self.0.bg_minions_by_tier()
+        }
+    }
+
+    fn card(id: &str, cost: i64) -> CardData {
+        CardData {
+            id: id.into(),
+            name: format!("n-{id}"),
+            cost,
+            card_type: Some("MINION".into()),
+            ..CardData::default()
+        }
+    }
+
+    #[test]
+    fn unknown_created_card_lists_every_candidate() {
+        let mut cards = vec![card("CRE", 3)];
+        cards.extend((0..TOKENS).map(|i| card(&format!("TOK_{i:02}"), i % 8)));
+        let mut t = Tracker::new(Box::new(BigPoolDb(MapCardsDb::from_cards(cards))));
+        t.cs.my_player_id = 1;
+        t.cs.opp_hand.insert(
+            70,
+            crate::tracker::session::OppHandRec {
+                entity_id: 70,
+                turn: 5,
+                origin: OppHandOrigin::Created,
+                creator_card_id: Some("CRE".into()),
+                ..crate::tracker::session::OppHandRec::default()
+            },
+        );
+        let vm = t.opp_vm();
+        let pool = vm.hand[0].possible_cards.as_deref().expect("候选池");
+        assert_eq!(pool.len(), 30, "超过 16 种也全部列出");
+        assert!(
+            pool.windows(2).all(|w| w[0].cost <= w[1].cost),
+            "按费用排序"
+        );
+        assert_eq!(
+            pool.iter().filter(|c| c.cost == 7).count(),
+            3,
+            "最贵的一档没有被截掉"
+        );
+    }
+}
+
+/// TRK-03：客户端内重连的快照只列出部分关键词时，对手手牌标记与依赖关键词的候选池都拿不准、不出。
+#[cfg(test)]
+mod snapshot_keyword_tests {
+    use crate::cards_db::CardData;
+    use crate::events::PowerEvent as E;
+    use crate::log::power::PowerLogParser as P;
+    use crate::rules::gen_pool::GenPoolRelativeCost;
+    use crate::test_support::scenario::{card, header, power, ready};
+    use crate::test_support::MapCardsDb;
+    use crate::tracker::Tracker;
+    use crate::types::{MatchSide, TrackedMechanic};
+
+    /// 逐行与整批两种喂法。
+    const BOTH: [usize; 2] = [1, usize::MAX];
+
+    /// 客户端内重连重打的 CREATE_GAME（第 3 回合我方回合），后接全量实体快照。
+    const RECREATE: &str = "CREATE_GAME
+    GameEntity EntityID=1
+        tag=CARDTYPE value=GAME
+        tag=TURN value=3
+        tag=STEP value=MAIN_ACTION
+    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+        tag=CONTROLLER value=1
+        tag=CARDTYPE value=PLAYER
+        tag=CURRENT_PLAYER value=1
+    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+        tag=CONTROLLER value=2
+        tag=CARDTYPE value=PLAYER";
+
+    /// 对手手里公开的 K1（嘲讽 + 圣盾）、对手场上的潜行随从 S1、我方场上的 F1。
+    const LIVE: &str = "@1 STEP=MAIN_READY
+@1 TURN=3
+@2 CURRENT_PLAYER=1
++90 K1
+:t=M
+:p=2
+:z=HAND
+:TAUNT=1
+:DIVINE_SHIELD=1
++60 S1
+:t=M
+:p=2
+:z=PLAY
+:COST=3
+:STEALTH=1
++61 F1
+:t=M
+:p=1
+:z=PLAY
+:COST=2
+@1 STEP=MAIN_ACTION";
+
+    /// 快照重新定义三者：K1 只列嘲讽，S1 / F1 只列费用。
+    const SNAPSHOT: &str = "+90 K1
+:t=M
+:p=2
+:z=HAND
+:TAUNT=1
++60 S1
+:t=M
+:p=2
+:z=PLAY
+:COST=3
++61 F1
+:t=M
+:p=1
+:z=PLAY
+:COST=2
+@1 STEP=MAIN_ACTION";
+
+    /// 快照之后补发的真值。
+    const RESENT: &str = "@90 DIVINE_SHIELD=1
+@60 STEALTH=1
+@61 TAUNT=1";
+
+    fn minion(id: &str, dbf_id: i64, cost: i64, mechanics: &[&str]) -> CardData {
+        CardData {
+            cost,
+            mechanics: Some(mechanics.iter().map(|m| (*m).to_string()).collect()),
+            ..card(id, dbf_id, "MINION")
+        }
+    }
+
+    type Read = (
+        Option<Vec<TrackedMechanic>>,
+        Option<Vec<(i64, i64)>>,
+        Option<Vec<(i64, i64)>>,
+    );
+
+    /// （对手手牌 90 的标记，指向敌方随从的法术费用来源，友方随从费用来源）
+    fn read(t: &Tracker) -> Read {
+        let rule = |json| -> GenPoolRelativeCost { serde_json::from_value(json).expect("规则") };
+        let marks = t
+            .opp_vm()
+            .hand
+            .into_iter()
+            .find(|c| c.entity_id == Some(90))
+            .and_then(|c| c.markers);
+        let enemy = t.relative_pool_costs(
+            &rule(serde_json::json!({ "source": "enemyMinions", "targeting": "spell" })),
+            MatchSide::Me,
+            None,
+        );
+        let friendly = t.relative_pool_costs(
+            &rule(serde_json::json!({ "source": "friendlyMinions" })),
+            MatchSide::Me,
+            None,
+        );
+        (marks, enemy, friendly)
+    }
+
+    fn replay(chunk: usize) -> [Read; 3] {
+        let mut t = ready(Tracker::new(Box::new(MapCardsDb::from_cards([
+            minion("K1", 1, 2, &["TAUNT", "DIVINE_SHIELD"]),
+            minion("S1", 2, 3, &["STEALTH"]),
+            minion("F1", 3, 2, &[]),
+        ]))));
+        let mut p = P::new();
+        t.feed_power_events(&header(&mut p), false, true);
+        t.feed_power_events(
+            &[E::LocalPlayer {
+                player_id: 1,
+                name: Some("Alice#111".into()),
+            }],
+            false,
+            true,
+        );
+        power(&mut p, &mut t, LIVE, chunk);
+        let live = read(&t);
+        power(&mut p, &mut t, &format!("{RECREATE}\n{SNAPSHOT}"), chunk);
+        let redefined = read(&t);
+        power(&mut p, &mut t, RESENT, chunk);
+        [live, redefined, read(&t)]
+    }
+
+    #[test]
+    fn partly_listed_keywords_hide_markers_and_keyword_pools() {
+        let [line, batch] = BOTH.map(replay);
+        assert_eq!(line, batch, "逐行与整批一致");
+        let [live, redefined, resent] = batch;
+        assert_eq!(
+            live,
+            (
+                Some(vec![TrackedMechanic::Taunt, TrackedMechanic::DivineShield]),
+                Some(Vec::new()),
+                Some(vec![(2, 0)]),
+            ),
+            "现场看到的完整定义照常：潜行的敌方随从不可选，友方随从计入"
+        );
+        assert_eq!(
+            redefined,
+            (None, None, None),
+            "快照只列一部分：标记不出；潜行 / 休眠未知，两个池都不出"
+        );
+        assert_eq!(
+            resent,
+            (None, Some(Vec::new()), None),
+            "补发的真值也只是一部分：标记仍不出；补发的潜行能确定敌方随从不可选，友方的休眠仍未知"
+        );
     }
 }

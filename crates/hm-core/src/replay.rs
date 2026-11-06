@@ -302,13 +302,20 @@ const KEY_TURN_ME: &str = "matches.replayReport.turnMe";
 const KEY_TURN_OPP: &str = "matches.replayReport.turnOpp";
 const KEY_PLAYED: &str = "matches.replayReport.played";
 const KEY_PLAYED_NONE: &str = "matches.replayReport.playedNone";
-const KEY_VITALS: &str = "matches.replayReport.vitals";
+const KEY_HP: &str = "matches.replayReport.hp";
+const KEY_HP_ME: &str = "matches.replayReport.hpMe";
+const KEY_HP_OPP: &str = "matches.replayReport.hpOpp";
+const KEY_COUNTS: &str = "matches.replayReport.counts";
+/// 状态行里各项之间的分隔（「｜」/「 | 」）：缺值的那一项整段不写（U-7 R5），其余照常相连。
+const KEY_ITEM_SEP: &str = "matches.replayReport.sep";
 const KEY_BOARD: &str = "matches.replayReport.board";
 const KEY_BOARD_EMPTY: &str = "matches.replayReport.boardEmpty";
 /// 列举分隔符沿用全局的 `list.sep`（「、」/「, 」）。
 const KEY_SEP: &str = "list.sep";
 const KEY_BG_ROUND: &str = "matches.replayReport.bgRound";
-const KEY_BG_VITALS: &str = "matches.replayReport.bgVitals";
+const KEY_BG_HP: &str = "matches.replayReport.bgHp";
+const KEY_BG_TIER: &str = "matches.replayReport.bgTier";
+const KEY_BG_RANK: &str = "matches.replayReport.bgRank";
 const KEY_BG_BOARD: &str = "matches.replayReport.bgBoard";
 const KEY_BG_VS: &str = "matches.replayReport.bgVs";
 const KEY_BG_PLACE: &str = "matches.replayReport.bgPlace";
@@ -318,17 +325,23 @@ const KEY_CAPPED: &str = "matches.replayReport.turnsCapped";
 const KEY_EMPTY: &str = "matches.replayReport.empty";
 
 /// 文字战报用到的全部文案键（两份 `locales` 都必须有；单测逐键核对）。
-pub const REPORT_KEYS: [&str; 21] = [
+pub const REPORT_KEYS: [&str; 27] = [
     KEY_TURN_ME,
     KEY_TURN_OPP,
     KEY_PLAYED,
     KEY_PLAYED_NONE,
-    KEY_VITALS,
+    KEY_HP,
+    KEY_HP_ME,
+    KEY_HP_OPP,
+    KEY_COUNTS,
+    KEY_ITEM_SEP,
     KEY_BOARD,
     KEY_BOARD_EMPTY,
     KEY_SEP,
     KEY_BG_ROUND,
-    KEY_BG_VITALS,
+    KEY_BG_HP,
+    KEY_BG_TIER,
+    KEY_BG_RANK,
     KEY_BG_BOARD,
     KEY_BG_VS,
     KEY_BG_PLACE,
@@ -350,14 +363,18 @@ pub fn builtin_report_template(key: &str) -> &'static str {
         KEY_TURN_OPP => "第 {round} 回合 · 对手",
         KEY_PLAYED => "打出：{cards}",
         KEY_PLAYED_NONE => "没有打出牌",
-        KEY_VITALS => {
-            "生命 我方 {me} · 对手 {opp}｜手牌 {meHand} / {oppHand}｜牌库 {meDeck} / {oppDeck}"
-        }
+        KEY_HP => "生命 我方 {me} · 对手 {opp}",
+        KEY_HP_ME => "生命 我方 {me}",
+        KEY_HP_OPP => "生命 对手 {opp}",
+        KEY_COUNTS => "手牌 {meHand} / {oppHand}｜牌库 {meDeck} / {oppDeck}",
+        KEY_ITEM_SEP => "｜",
         KEY_BOARD => "场面 我方 {me} · 对手 {opp}",
         KEY_BOARD_EMPTY => "空",
         KEY_SEP => "、",
         KEY_BG_ROUND => "第 {round} 轮",
-        KEY_BG_VITALS => "生命 {hp}｜酒馆 {tier} 级｜排名 {place}",
+        KEY_BG_HP => "生命 {hp}",
+        KEY_BG_TIER => "酒馆 {tier} 级",
+        KEY_BG_RANK => "排名 {place}",
         KEY_BG_BOARD => "阵容：{cards}",
         KEY_BG_VS => "对手：{name}",
         KEY_BG_PLACE => "最终名次：第 {place} 名",
@@ -401,11 +418,9 @@ pub fn fill_template(template: &str, args: &[(&str, &str)]) -> String {
     out
 }
 
-/// 英雄生命的展示串：`24`、护甲 `24+3`、与上一快照相比有变化时加 `(-6)`；未知为 `?`。
-fn hp_text(hp: Option<i64>, armor: Option<i64>, prev: Option<i64>) -> String {
-    let Some(hp) = hp else {
-        return "?".to_string();
-    };
+/// 英雄生命的展示串：`24`、护甲 `24+3`、与上一快照相比有变化时加 `(-6)`；生命未知时 `None`（那一项不写）。
+fn hp_text(hp: Option<i64>, armor: Option<i64>, prev: Option<i64>) -> Option<String> {
+    let hp = hp?;
     let mut s = hp.to_string();
     if let Some(a) = armor.filter(|a| *a > 0) {
         let _ = write!(s, "+{a}");
@@ -416,11 +431,7 @@ fn hp_text(hp: Option<i64>, armor: Option<i64>, prev: Option<i64>) -> String {
             let _ = write!(s, " ({delta:+})");
         }
     }
-    s
-}
-
-fn opt_text(v: Option<i64>) -> String {
-    v.map_or_else(|| "?".to_string(), |n| n.to_string())
+    Some(s)
 }
 
 fn card_name(c: &ReplayCardVM) -> &str {
@@ -459,6 +470,7 @@ fn result_key(result: &str) -> &'static str {
 struct ReportText<'a> {
     text: &'a dyn Fn(&str) -> Option<String>,
     sep: String,
+    item_sep: String,
     empty: String,
 }
 
@@ -467,9 +479,11 @@ impl<'a> ReportText<'a> {
         let mut me = Self {
             text,
             sep: String::new(),
+            item_sep: String::new(),
             empty: String::new(),
         };
         me.sep = me.tr(KEY_SEP, &[]);
+        me.item_sep = me.tr(KEY_ITEM_SEP, &[]);
         me.empty = me.tr(KEY_BOARD_EMPTY, &[]);
         me
     }
@@ -486,6 +500,11 @@ impl<'a> ReportText<'a> {
         format!("  {}", self.tr(key, args))
     }
 
+    /// 由几项拼成的明细行（状态行）；一项都没有时不出这一行。
+    fn items_detail(&self, items: Vec<String>) -> Option<String> {
+        (!items.is_empty()).then(|| format!("  {}", items.join(&self.item_sep)))
+    }
+
     fn cards(&self, cards: &[ReplayCardVM]) -> String {
         cards_text(cards, &self.sep, &self.empty)
     }
@@ -498,20 +517,16 @@ impl<'a> ReportText<'a> {
     ) -> Vec<String> {
         let round = t.round.to_string();
         let prev_hp = prev.and_then(|p| p.bg.as_ref()).and_then(|b| b.health);
-        let hp = hp_text(bg.health, bg.armor, prev_hp);
-        let tier = opt_text(bg.tech_level);
-        let place = opt_text(bg.place);
-        let mut out = vec![
-            self.tr(KEY_BG_ROUND, &[("round", round.as_str())]),
-            self.detail(
-                KEY_BG_VITALS,
-                &[
-                    ("hp", hp.as_str()),
-                    ("tier", tier.as_str()),
-                    ("place", place.as_str()),
-                ],
-            ),
-        ];
+        let hp = hp_text(bg.health, bg.armor, prev_hp)
+            .map(|hp| self.tr(KEY_BG_HP, &[("hp", hp.as_str())]));
+        let tier = bg
+            .tech_level
+            .map(|tier| self.tr(KEY_BG_TIER, &[("tier", tier.to_string().as_str())]));
+        let place = bg
+            .place
+            .map(|place| self.tr(KEY_BG_RANK, &[("place", place.to_string().as_str())]));
+        let mut out = vec![self.tr(KEY_BG_ROUND, &[("round", round.as_str())])];
+        out.extend(self.items_detail([hp, tier, place].into_iter().flatten().collect()));
         if let Some(name) = bg.opponent.as_deref().filter(|n| !n.is_empty()) {
             out.push(self.detail(KEY_BG_VS, &[("name", name)]));
         }
@@ -544,19 +559,24 @@ impl<'a> ReportText<'a> {
             t.opp.hero_armor,
             prev.and_then(|p| p.opp.hero_hp),
         );
+        let hp = match (me_hp.as_deref(), opp_hp.as_deref()) {
+            (Some(me), Some(opp)) => Some(self.tr(KEY_HP, &[("me", me), ("opp", opp)])),
+            (Some(me), None) => Some(self.tr(KEY_HP_ME, &[("me", me)])),
+            (None, Some(opp)) => Some(self.tr(KEY_HP_OPP, &[("opp", opp)])),
+            (None, None) => None,
+        };
         let (me_hand, opp_hand) = (t.me.hand.to_string(), t.opp.hand.to_string());
         let (me_deck, opp_deck) = (t.me.deck.to_string(), t.opp.deck.to_string());
-        out.push(self.detail(
-            KEY_VITALS,
+        let counts = self.tr(
+            KEY_COUNTS,
             &[
-                ("me", me_hp.as_str()),
-                ("opp", opp_hp.as_str()),
                 ("meHand", me_hand.as_str()),
                 ("oppHand", opp_hand.as_str()),
                 ("meDeck", me_deck.as_str()),
                 ("oppDeck", opp_deck.as_str()),
             ],
-        ));
+        );
+        out.extend(self.items_detail(hp.into_iter().chain([counts]).collect()));
         let me_board = self.cards(&t.me.board);
         let opp_board = self.cards(&t.opp.board);
         out.push(self.detail(
@@ -722,7 +742,10 @@ mod tests {
         let lines = replay_report(&constructed_vm(), &en);
         assert_eq!(lines[0], "Turn 1 · You");
         assert_eq!(lines[1], "  Played: 幸运币, 火车王");
-        assert!(lines[2].starts_with("  生命 我方 30+2"), "{}", lines[2]);
+        assert_eq!(
+            lines[2], "  生命 我方 30+2 · 对手 30｜手牌 4 / 5｜牌库 25 / 25",
+            "状态行各项与分隔都回落内置模板"
+        );
         assert_eq!(lines[3], "  场面 我方 火车王 1/1 · 对手 empty");
         assert_eq!(lines[4], "Turn 1 · Opponent");
         assert_eq!(lines[5], "  No cards played");
@@ -775,8 +798,9 @@ mod tests {
         );
     }
 
+    /// 缺生命 / 酒馆等级 / 名次时那一项整段不写，不写 `?`（U-7 R5）；一项都没有时整行不出。
     #[test]
-    fn empty_replay_says_so_and_unknown_hp_is_question_mark() {
+    fn empty_replay_says_so_and_missing_vitals_are_left_out() {
         let lines = replay_report(&MatchReplayVM::default(), &|_| None);
         assert_eq!(lines, vec!["片段里没有可回放的回合".to_string()]);
         let vm = MatchReplayVM {
@@ -792,9 +816,70 @@ mod tests {
         };
         let lines = replay_report(&vm, &|_| None);
         assert_eq!(lines[0], "第 2 回合 · 我方");
-        assert_eq!(lines[2], "  生命 我方 ? · 对手 ?｜手牌 0 / 0｜牌库 0 / 0");
+        assert_eq!(lines[2], "  手牌 0 / 0｜牌库 0 / 0");
         assert_eq!(lines[4], "（回合数超过上限，之后的回合没有列出）");
         assert_eq!(lines[5], "结果：无结果", "认不出的结果串走 result.UNKNOWN");
+        assert!(lines.iter().all(|l| !l.contains('?')), "{lines:?}");
+
+        // 只知道一方的生命：只写那一方
+        let one_side = |me: Option<i64>, opp: Option<i64>| {
+            let vm = MatchReplayVM {
+                turns: vec![ReplayTurnVM {
+                    turn: 1,
+                    round: 1,
+                    side: MatchSide::Me,
+                    me: ReplaySideVM {
+                        hero_hp: me,
+                        ..side(0, 3, 26)
+                    },
+                    opp: ReplaySideVM {
+                        hero_hp: opp,
+                        ..side(0, 4, 26)
+                    },
+                    bg: None,
+                }],
+                ..MatchReplayVM::default()
+            };
+            replay_report(&vm, &|_| None)[2].clone()
+        };
+        assert_eq!(
+            one_side(Some(30), None),
+            "  生命 我方 30｜手牌 3 / 4｜牌库 26 / 26"
+        );
+        assert_eq!(
+            one_side(None, Some(28)),
+            "  生命 对手 28｜手牌 3 / 4｜牌库 26 / 26"
+        );
+
+        // 战棋：缺等级 / 名次的那一项不写；三项全缺时不出状态行
+        let bg_round = |health: Option<i64>, tier: Option<i64>, place: Option<i64>| {
+            let vm = MatchReplayVM {
+                bg_mode: true,
+                turns: vec![ReplayTurnVM {
+                    turn: 2,
+                    round: 1,
+                    side: MatchSide::Me,
+                    me: ReplaySideVM::default(),
+                    opp: ReplaySideVM::default(),
+                    bg: Some(ReplayBgVM {
+                        health,
+                        armor: None,
+                        tech_level: tier,
+                        place,
+                        board: Vec::new(),
+                        opponent: None,
+                    }),
+                }],
+                ..MatchReplayVM::default()
+            };
+            replay_report(&vm, &|_| None)
+        };
+        assert_eq!(bg_round(Some(30), None, Some(2))[1], "  生命 30｜排名 2");
+        assert_eq!(bg_round(None, Some(3), None)[1], "  酒馆 3 级");
+        assert_eq!(
+            bg_round(None, None, None),
+            vec!["第 1 轮".to_string(), "  阵容：空".to_string()]
+        );
     }
 
     #[test]

@@ -42,7 +42,7 @@ const SYNERGY_ANY_SEL: &str = ".synergy, .synergy-src, .synergy-locked";
 
 /* ───────────────────────── 协同高亮（TS shared/overlay synergyKeySet / synergyLinked） ───────────────────────── */
 
-/// 悬停协同键集合（TS `synergyKeySet`）：来源卡 + 衍生物 + 母卡 + 动态关联 + 锚点的「可能的牌」，全部剥前缀。
+/// 悬停协同键集合（TS `synergyKeySet`）：来源卡 + 衍生物 + 母卡 + 动态关联（含全部分支）+ 锚点的候选池，全部剥前缀。
 fn synergy_key_set(card_id: &str, det: &CardDetailVM, possible_ids: &str) -> HashSet<String> {
     let dynamic = det
         .dynamic
@@ -348,51 +348,35 @@ fn meta_num(n: f64) -> String {
     js_number_text(meta_num_value(n))
 }
 
-/// meta 行文案（TS `buildPopMetaLine`）：竞技场局里宿主清掉构筑胜率并标 `wrReliable=false` 的牌写「样本不足」那句；
-/// 其余胜率 / 留牌率都没有时不出；`sample` 时补「示例数据」后缀。`num` 是数字格式（产品 [`meta_num`]）。
+/// meta 行文案（TS `buildPopMetaLine`）：只写有值的胜率 / 留牌率（缺的那项不写，都缺不出这一行）；有数值就照常
+/// 显示（R4，不按样本量加标记）；`sample` 时补「示例数据」后缀。`num` 是数字格式（产品 [`meta_num`]）。
 fn meta_line_text(
     meta: &MetaLite,
     sample: bool,
-    arena: bool,
     i18n: &I18n,
     num: &dyn Fn(f64) -> String,
 ) -> Option<String> {
-    let suffix = if sample {
-        format!(" · {}", i18n.text("meta.sampleTag"))
-    } else {
-        String::new()
-    };
-    if meta.wr.is_none() && meta.wr_reliable == Some(false) && arena {
-        let mut bits = vec![i18n.text("meta.wrArenaLowSample")];
-        if let Some(n) = meta.wr_n.filter(|n| *n != 0) {
-            let n = n.to_string();
-            bits.push(i18n.format("meta.sampleN", &[("n", n.as_str())]));
-        }
-        if let Some(keep) = meta.mull_keep {
-            bits.push(format!(
-                "{} {}%",
-                i18n.text("overlay.mullKeepLabel"),
-                num(keep)
-            ));
-        }
-        return Some(bits.join(" · ") + &suffix);
+    let mut bits = Vec::new();
+    if let Some(wr) = meta.wr {
+        bits.push(i18n.format("meta.wr", &[("wr", num(wr).as_str())]));
     }
-    if meta.wr.is_none() && meta.mull_keep.is_none() {
+    if let Some(keep) = meta.mull_keep {
+        bits.push(format!(
+            "{} {}%",
+            i18n.text("overlay.mullKeepLabel"),
+            num(keep)
+        ));
+    }
+    if bits.is_empty() {
         return None;
     }
-    let dash = || "—".to_owned();
-    let wr = meta.wr.map_or_else(dash, num);
-    let keep = meta.mull_keep.map_or_else(dash, num);
-    Some(
-        i18n.format(
-            "meta.line",
-            &[("wr", wr.as_str()), ("mullKeep", keep.as_str())],
-        ) + &suffix,
-    )
+    if sample {
+        bits.push(i18n.text("meta.sampleTag"));
+    }
+    Some(i18n.format("meta.line", &[("text", bits.join(" · ").as_str())]))
 }
 
-/// 一帧里某张牌的 meta 行：查 `metaStats`、带 `metaStatsSample`，竞技场判定读宿主结论 `game.isArena`（不在渲染层按
-/// `gameType` 重判）。
+/// 一帧里某张牌的 meta 行：查 `metaStats`、带 `metaStatsSample`。
 fn meta_line_of_frame(
     s: &OverlayState,
     card_id: &str,
@@ -400,8 +384,7 @@ fn meta_line_of_frame(
     num: &dyn Fn(f64) -> String,
 ) -> Option<String> {
     let meta = meta_of(s.meta_stats.as_ref()?, card_id)?;
-    let arena = s.game.is_arena == Some(true);
-    meta_line_text(meta, s.meta_stats_sample, arena, i18n, num)
+    meta_line_text(meta, s.meta_stats_sample, i18n, num)
 }
 
 /// `OverlayZoomCfg::meta_line`：读本窗口帧（不订阅），交 [`meta_line_of_frame`]。
@@ -591,6 +574,33 @@ mod tests {
         assert!(!linked(Some("EX1_777"), Some("EX1_888"), false));
     }
 
+    /// 抽牌池分两支（克洛诺戈尔：你抽到的 / 对手抽走的，`cards` 只填第一支）：两支的牌都进协同键集合。
+    #[test]
+    fn synergy_key_set_covers_every_drawpool_branch() {
+        use hm_contract::types::{DynamicRelatedBranchVM, DynamicRelatedKind};
+        let branch = |label: &str, id: &str| DynamicRelatedBranchVM {
+            label: label.to_owned(),
+            cards: vec![lite(id)],
+            pool_source: None,
+            preview: None,
+        };
+        let det = CardDetailVM {
+            dynamic: Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Drawpool,
+                cards: vec![lite("SELF_1")],
+                branches: Some(vec![
+                    branch("selfDraws", "SELF_1"),
+                    branch("oppDraws", "OPP_1"),
+                ]),
+                ..DynamicRelatedVM::default()
+            }),
+            ..CardDetailVM::default()
+        };
+        let set = synergy_key_set("SRC", &det, "");
+        assert_eq!(set, keys(&["SRC", "SELF_1", "OPP_1"]));
+        assert!(synergy_linked(Some("OPP_1"), None, "SRC", &set, false));
+    }
+
     // overlayHandHighlightDom.test.ts ②④⑥：受影响行 .synergy、来源行 .synergy-src、钉住整组 .synergy-locked、
     // 内存悬停 includeSelf 时来源行自己也算受影响
     #[test]
@@ -663,10 +673,9 @@ mod tests {
     fn zh() -> I18n {
         let pairs = [
             ("meta.sampleTag", "示例数据（非实时统计）"),
-            ("meta.wrArenaLowSample", "胜率 —（竞技场样本不足）"),
-            ("meta.sampleN", "样本 {n}"),
+            ("meta.wr", "胜率 {wr}%"),
             ("overlay.mullKeepLabel", "留牌率"),
-            ("meta.line", "数据：胜率 {wr}% · 留牌率 {mullKeep}%"),
+            ("meta.line", "数据：{text}"),
         ];
         I18n::new(
             "zh-CN".to_owned(),
@@ -677,24 +686,22 @@ mod tests {
         )
     }
 
-    // overlay.ts buildPopMetaLine（IR-C-14 竞技场样本不足句）
+    // overlay.ts buildPopMetaLine；U-7：缺的那项不写、都缺不出这一行，R4：有数值照常显示
     #[test]
-    fn meta_line_follows_ts() {
+    fn meta_line_writes_only_known_values() {
         let d = zh();
         let num = |n: f64| crate::pages::js_num(meta_num_value(n));
-        let line =
-            |m: &MetaLite, sample: bool, arena: bool| meta_line_text(m, sample, arena, &d, &num);
+        let line = |m: &MetaLite, sample: bool| meta_line_text(m, sample, &d, &num);
         let both = MetaLite {
             wr: Some(55.5),
             mull_keep: Some(60.0),
-            ..MetaLite::default()
         };
         assert_eq!(
-            line(&both, false, false).as_deref(),
+            line(&both, false).as_deref(),
             Some("数据：胜率 55.5% · 留牌率 60%")
         );
         assert_eq!(
-            line(&both, true, false).as_deref(),
+            line(&both, true).as_deref(),
             Some("数据：胜率 55.5% · 留牌率 60% · 示例数据（非实时统计）")
         );
         let keep_only = MetaLite {
@@ -702,67 +709,39 @@ mod tests {
             ..MetaLite::default()
         };
         assert_eq!(
-            line(&keep_only, false, true).as_deref(),
-            Some("数据：胜率 —% · 留牌率 40.3%"),
-            "宿主没标 wrReliable=false 时不写样本不足"
+            line(&keep_only, false).as_deref(),
+            Some("数据：留牌率 40.3%"),
+            "没有胜率不写「胜率 —%」"
         );
-        assert_eq!(line(&MetaLite::default(), false, false), None);
-        let low = MetaLite {
-            wr_reliable: Some(false),
-            wr_n: Some(3),
-            mull_keep: Some(50.0),
+        let wr_only = MetaLite {
+            wr: Some(48.0),
             ..MetaLite::default()
         };
-        assert_eq!(
-            line(&low, false, true).as_deref(),
-            Some("胜率 —（竞技场样本不足） · 样本 3 · 留牌率 50%")
-        );
-        assert_eq!(
-            line(&low, false, false).as_deref(),
-            Some("数据：胜率 —% · 留牌率 50%"),
-            "构筑局不走竞技场那句"
-        );
-        let low_bare = MetaLite {
-            wr_reliable: Some(false),
-            wr_n: Some(0),
-            ..MetaLite::default()
-        };
-        assert_eq!(
-            line(&low_bare, true, true).as_deref(),
-            Some("胜率 —（竞技场样本不足） · 示例数据（非实时统计）"),
-            "样本数 0 不写；竞技场那句即使没有留牌率也出"
-        );
+        assert_eq!(line(&wr_only, false).as_deref(), Some("数据：胜率 48%"));
+        assert_eq!(line(&MetaLite::default(), false), None);
+        assert_eq!(line(&MetaLite::default(), true), None, "只有示例标签也不出");
     }
 
-    /// r15-ovl-host-gaps §3.2：meta 行的竞技场判定读宿主 `game.isArena`，不按 `gameType` 重判；卡 id 多键回查
-    /// （`CORE_` 前缀归一取 `hm_contract::card_id`，逐值用例在 hm-contract `card_id::tests`）。
+    /// 卡 id 多键回查（`CORE_` 前缀归一取 `hm_contract::card_id`，逐值用例在 hm-contract `card_id::tests`）。
     #[test]
-    fn meta_line_reads_arena_from_the_host_flag() {
+    fn meta_line_of_frame_reads_meta_stats() {
         let d = zh();
         let num = |n: f64| crate::pages::js_num(meta_num_value(n));
         let mut s = OverlayState::default();
-        let low = MetaLite {
-            wr_reliable: Some(false),
+        let keep = MetaLite {
             mull_keep: Some(50.0),
             ..MetaLite::default()
         };
-        s.meta_stats = Some(HashMap::from([("EX1_609".to_owned(), low)]));
-        s.game.game_type = Some("GT_ARENA".to_owned());
-        assert_eq!(
-            meta_line_of_frame(&s, "CORE_EX1_609", &d, &num).as_deref(),
-            Some("数据：胜率 —% · 留牌率 50%"),
-            "宿主没标 isArena：不按 gameType 重判"
-        );
+        s.meta_stats = Some(HashMap::from([("EX1_609".to_owned(), keep)]));
         s.game.is_arena = Some(true);
-        s.game.game_type = Some("GT_RANKED".to_owned());
         assert_eq!(
             meta_line_of_frame(&s, "CORE_EX1_609", &d, &num).as_deref(),
-            Some("胜率 —（竞技场样本不足） · 留牌率 50%")
+            Some("数据：留牌率 50%")
         );
         s.meta_stats_sample = true;
         assert_eq!(
             meta_line_of_frame(&s, "EX1_609", &d, &num).as_deref(),
-            Some("胜率 —（竞技场样本不足） · 留牌率 50% · 示例数据（非实时统计）")
+            Some("数据：留牌率 50% · 示例数据（非实时统计）")
         );
         assert_eq!(
             meta_line_of_frame(&s, "EX1_610", &d, &num),

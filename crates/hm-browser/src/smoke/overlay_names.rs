@@ -21,7 +21,7 @@ impl Smoke {
         Ok(Outcome {
             pass: runs.iter().all(|r| r.at(&["detail", "pass"]).truthy()),
             detail: J::Arr(runs),
-            expect: J::from("中英文 × 全部预设 × 7 组行色/面色/自定义字色 × 两档透明度 × 黑/白/缺图：普通/已知/未知卡名 ≥4.5；保留整行淡化的已用尽卡名 ≥3；斜体与删除线保留"),
+            expect: J::from("中英文 × 全部预设 × 7 组行色/面色/自定义字色 × 两档透明度 × 黑/白/缺图：普通/已知卡名 ≥4.5；保留整行淡化的已用尽卡名 ≥3；删除线保留"),
         })
     }
 }
@@ -57,7 +57,7 @@ const CONTRAST: &str = r#"(async()=>{
      const ratio=contrast(visibleFg,visibleBg);if(!Number.isFinite(ratio))throw Error('nonfinite contrast');
      values.push({x,underlay,background:visibleBg,foreground:visibleFg,ratio});
    }
-   return {text:el.textContent,kind:row.classList.contains('depleted')?'depleted':row.classList.contains('known')?'known':row.classList.contains('unknown')?'unknown':'normal',rowClass:row.className,elementClass:el.className,style:es,row:rs,shade:ss,stateStyle:{italic:ns.fontStyle==='italic',struck:ns.textDecorationLine.includes('line-through')},visibleText:{left,right,ellipsized:right<textRect.right},geometry:{row:rect.toJSON(),shade:sr.toJSON(),text:textRect.toJSON()},minimum:Math.min(...values.map(v=>v.ratio)),values};
+   return {text:el.textContent,kind:row.classList.contains('depleted')?'depleted':row.classList.contains('known')?'known':'normal',rowClass:row.className,elementClass:el.className,style:es,row:rs,shade:ss,stateStyle:{italic:ns.fontStyle==='italic',struck:ns.textDecorationLine.includes('line-through')},visibleText:{left,right,ellipsized:right<textRect.right},geometry:{row:rect.toJSON(),shade:sr.toJSON(),text:textRect.toJSON()},minimum:Math.min(...values.map(v=>v.ratio)),values};
  };
  const cases=[];
  const variants=[['default',{}],['dark-surface',{overlay:{surfaceRgb:'55 45 35'}}],['light-surface',{overlay:{surfaceRgb:'240 240 245'}}],['white-row',{overlay:{rowRgb:'255 255 255'}}],['black-row',{overlay:{rowRgb:'0 0 0'}}],['custom-blue',{overlay:{rowRgb:'0 0 0'},text:{onTile:'#1976d2'}}],['custom-alpha',{overlay:{rowRgb:'255 255 255'},text:{onTile:'rgba(119,119,119,.1)'}}]];
@@ -67,15 +67,15 @@ const CONTRAST: &str = r#"(async()=>{
    if(!expected.valid)throw Error('invalid name test skin');
    await window.__TAURI__.core.invoke('set_setting',{patch:settings});
    await until(()=>['--hm-text-on-tile','--hm-tile-text-bg','--hm-row-rgb','--hm-surface-rgb'].every(k=>document.documentElement.style.getPropertyValue(k).trim()===expected.overlay.cssVars[k].trim()));await frame();await frame();
-   const rows=['#deck-panel .row:not(.depleted)', '#opp-panel .row.known', '#opp-panel .row.unknown', '#deck-panel .row.depleted'].map(s=>{const row=document.querySelector(s);if(!row)throw Error('no row '+s);return row;});
+   const rows=['#deck-panel .row:not(.depleted)', '#opp-panel .row.known', '#deck-panel .row.depleted'].map(s=>{const row=document.querySelector(s);if(!row)throw Error('no row '+s);return row;});
    for(const art of [null,0,255]){
      // 只替换卡图输入，保留实际组件结构、字体、令牌、背景层、尺寸、遮罩和透明度。
      for(const row of rows)row.style.backgroundImage=art===null?'none':`url("${artImages[art]}")`;
      await frame();
      const samples=rows.map(row=>({...sample(row.querySelector('.name>span'),row,art),threshold:row.classList.contains('depleted')?3:4.5}));
-     const pass=samples.every(s=>s.minimum>=s.threshold&&(!['unknown','depleted'].includes(s.kind)||(s.kind==='unknown'?s.stateStyle.italic:s.stateStyle.struck)));cases.push({preset:preset.id,variant,opacity,art,pass,minimum:Math.min(...samples.map(s=>s.minimum)),samples});
+     const pass=samples.every(s=>s.minimum>=s.threshold&&(s.kind!=='depleted'||s.stateStyle.struck));cases.push({preset:preset.id,variant,opacity,art,pass,minimum:Math.min(...samples.map(s=>s.minimum)),samples});
    }
  }
- return {pass:catalog.length>0&&cases.length===catalog.length*42&&cases.every(c=>c.pass),method:'Actual WASM normal/known/unknown/depleted rows; controlled black/white/missing art; computed shade, backing and row opacity over black/white row underlays. Visible name area only; ellipsis permitted. Does not credit text shadows or assert arbitrary colours.',caseCount:cases.length,cases};
+ return {pass:catalog.length>0&&cases.length===catalog.length*42&&cases.every(c=>c.pass),method:'Actual WASM normal/known/depleted rows; controlled black/white/missing art; computed shade, backing and row opacity over black/white row underlays. Visible name area only; ellipsis permitted. Does not credit text shadows or assert arbitrary colours.',caseCount:cases.length,cases};
 })()
 "#;

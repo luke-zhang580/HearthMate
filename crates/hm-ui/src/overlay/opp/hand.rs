@@ -4,7 +4,7 @@
 //! 来源四分类、身份已知、久持、入手回合都是宿主 tracker 填在 `OppHandCardVM` 上的（`sourceKind` / `known` / `aged` /
 //! `turnLabel`），分区计数与调度标签在 `OppPanelVM.handCount` / `.mulligan`；这里只照 TS 把它们写成行。
 //!
-//! 行不走 `CardRow`：未知身份的宝石要写 `?`（`.gem.r-unknown`）、具名池的 `.pool-tag` 要插在 `.cnt` 之前，`CardRow`
+//! 行不走 `CardRow`：隐藏身份的牌按牌背画（`.gem.r-unknown.back`）、具名池的 `.pool-tag` 要插在 `.cnt` 之前，`CardRow`
 //! 两样都没有通道（报告「缺口」一节）。槽位与 `CardRow` / TS `buildCardRow` 相同：
 //! `[.shade][.gem][.name > span][.marks][.pool-tag][.cnt]`。
 
@@ -99,9 +99,9 @@ pub(super) struct HandRow {
     pub class: String,
     /// 身份已知时的卡牌 id（卡图背景 + 卡牌大图锚点）
     pub card_id: Option<String>,
-    /// `gem` / 未知身份 `gem r-unknown`
+    /// `gem` / 隐藏身份 `gem r-unknown back`
     pub gem_class: &'static str,
-    /// 宝石数字：费用 / 未知身份 `?`
+    /// 宝石数字：费用；没有费用或隐藏身份时为空
     pub gem: String,
     pub name: String,
     /// marks 槽：`(图标 id, 说明)`，按 TS 的先后
@@ -163,17 +163,12 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
         (
             c.card_id.clone().filter(|id| !id.is_empty()),
             "gem",
-            c.cost.unwrap_or(0).to_string(),
+            c.cost.map(|n| n.to_string()).unwrap_or_default(),
             c.name.clone().unwrap_or_default(),
         )
     } else {
-        // 未知身份：宝石改成 `?` 的 unknown 档（与未知牌行同口径），不硬写一个 0 费
-        (
-            None,
-            "gem r-unknown",
-            "?".to_owned(),
-            tr.get("overlay.oppHandUnknown"),
-        )
+        // 游戏隐藏身份：按背面朝上的牌画（`.row.unknown` / `.gem.r-unknown.back`），不写「?」与说明
+        (None, "gem r-unknown back", String::new(), String::new())
     };
     HandRow {
         class,
@@ -188,15 +183,18 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
     }
 }
 
-/// 「回合 N」（宿主已把 TURN 半回合折成游戏回合）。
+/// 「回合 N」（宿主已把 TURN 半回合折成游戏回合）；第 0 回合或没有回合数写「起手」。
 fn turn_text(tr: Tr, round: Option<i64>) -> String {
-    let n = round.unwrap_or(0).to_string();
-    tr.fmt("overlay.turn", &[("n", n.as_str())])
+    match round.filter(|n| *n > 0) {
+        Some(n) => tr.fmt("overlay.turn", &[("n", n.to_string().as_str())]),
+        None => tr.get("overlay.oppHandStart"),
+    }
 }
 
-/// 「已在手 N 回合」（`turnsInHand` 是游戏回合数，缺省按 0）。
-fn aged_text(tr: Tr, c: &OppHandCardVM) -> String {
-    tr.fmt_plural("overlay.oppHandAged", c.turns_in_hand.unwrap_or(0), &[])
+/// 「已在手 N 回合」（`turnsInHand` 是游戏回合数）；没有回合数不写。
+fn aged_text(tr: Tr, c: &OppHandCardVM) -> Option<String> {
+    c.turns_in_hand
+        .map(|n| tr.fmt_plural("overlay.oppHandAged", n, &[]))
 }
 
 /// marks 槽：来源只给「非常规」两种上图标（起手 / 抽到是默认路径，右端胶囊已经说清楚了），其后锻造 / 预备 / 礼物 /
@@ -229,7 +227,7 @@ fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
         marks.push(("i-buff", tr.fmt("overlay.handBuffs", &[("n", n.as_str())])));
     }
     if on(c.aged) {
-        marks.push(("i-hourglass", aged_text(tr, c)));
+        marks.push(("i-hourglass", aged_text(tr, c).unwrap_or_default()));
     }
     marks
 }
@@ -253,8 +251,8 @@ fn hand_tip_rows(
         let round = c.turn_label.as_ref().and_then(|t| t.round);
         kv.push((tr.get("overlay.oppHandEntered"), turn_text(tr, round)));
     }
-    if c.aged == Some(true) {
-        kv.push((tr.get("overlay.oppHandHeld"), aged_text(tr, c)));
+    if let Some(held) = aged_text(tr, c).filter(|_| c.aged == Some(true)) {
+        kv.push((tr.get("overlay.oppHandHeld"), held));
     }
     if let Some(p) = pool {
         kv.push((tr.get("pop.possiblePool"), p.to_owned()));
@@ -397,7 +395,6 @@ mod tests {
         tr_with(&[
             ("overlay.oppHandStart", "起手"),
             ("overlay.oppHandDrawn", "抽到"),
-            ("overlay.oppHandUnknown", "身份未知"),
             ("overlay.oppHandSource", "来源"),
             ("overlay.oppHandEntered", "入手"),
             ("overlay.oppHandHeld", "在手"),
@@ -414,7 +411,7 @@ mod tests {
             ("legend.mark.prepared", "已预备"),
             ("legend.mark.gift", "礼物"),
             ("legend.mark.buffed", "附魔"),
-            ("pop.possiblePool", "可能来自"),
+            ("pop.possiblePool", "候选"),
             ("pool.CONCOCTIONS", "药剂"),
             ("marker.TAUNT", "嘲讽"),
             ("marker.DEATHRATTLE", "亡语"),
@@ -480,13 +477,23 @@ mod tests {
             ..OppHandCardVM::default()
         };
         let row = hand_row(tr, &created);
-        assert_eq!(
-            (row.name.as_str(), row.right.as_str()),
-            ("身份未知", "回合 4")
-        );
+        assert_eq!((row.name.as_str(), row.right.as_str()), ("", "回合 4"));
+        // 第 0 回合 / 没有回合数：写「起手」，不写「回合 0」
+        for round in [Some(0), None] {
+            let opening = OppHandCardVM {
+                turn_label: Some(OppHandTurnLabelVM {
+                    kind: OppHandTurnKind::Turn,
+                    round,
+                }),
+                ..known("D", "寒冰箭", 2)
+            };
+            let row = hand_row(tr, &opening);
+            assert_eq!(row.right, "起手");
+            assert!(row.kv.contains(&("入手".to_owned(), "起手".to_owned())));
+        }
     }
 
-    /// overlayOppDom ②：身份已知 = `.row.known` + data-card-id；未知 = `.row.unknown` + `?` 宝石 + 生成标记。
+    /// overlayOppDom ②：身份已知 = `.row.known` + data-card-id；隐藏身份 = `.row.unknown` 牌背 + 生成标记。
     #[test]
     fn known_and_unknown_rows() {
         let tr = zh();
@@ -505,8 +512,15 @@ mod tests {
         let u = hand_row(tr, &created);
         assert_eq!(u.class, "row unknown");
         assert_eq!(u.card_id, None, "未知身份不挂卡图 / 卡牌大图");
-        assert_eq!((u.gem_class, u.gem.as_str()), ("gem r-unknown", "?"));
+        assert_eq!((u.gem_class, u.gem.as_str()), ("gem r-unknown back", ""));
+        assert_eq!(u.name, "", "牌背不写说明");
         assert_eq!(ids(&u), ["i-sparkle"]);
+        // 身份已知但没有费用：不写 0
+        let no_cost = OppHandCardVM {
+            cost: None,
+            ..known("A", "火球术", 4)
+        };
+        assert_eq!(hand_row(tr, &no_cost).gem, "");
         assert_eq!(
             u.kv,
             kv(&[
@@ -545,6 +559,14 @@ mod tests {
         let row = hand_row(tr, &young);
         assert_eq!(row.class, "row known");
         assert!(row.marks.is_empty());
+        // 久持但没有回合数：沙漏照画，不写「已在手 0 回合」
+        let unknown_turns = OppHandCardVM {
+            aged: Some(true),
+            ..known("C", "炎爆术", 10)
+        };
+        let row = hand_row(tr, &unknown_turns);
+        assert_eq!(row.marks, [("i-hourglass", String::new())]);
+        assert!(!row.kv.iter().any(|(k, _)| k == "在手"));
     }
 
     /// overlayOppDom ⑧：生成 / 锻造 / 礼物 / 增益 / 久持五枚——只画第一枚 + 「+4」，说明里一枚不丢；附魔名进键值表。
@@ -604,7 +626,7 @@ mod tests {
             .contains(&("已预备".to_owned(), "下回合减费".to_owned())));
     }
 
-    /// overlayOppDom (3)：未知生成牌有具名池时显示池名；表里没有的池退回原始键名；键值表补「可能来自」一行。
+    /// overlayOppDom (3)：未知生成牌有具名池时显示池名；表里没有的池退回原始键名；键值表补「候选」一行。
     #[test]
     fn pool_tag_label_and_fallback() {
         let tr = zh();
@@ -616,7 +638,7 @@ mod tests {
         };
         let row = hand_row(tr, &card);
         assert_eq!(row.pool.as_deref(), Some("药剂"));
-        assert!(row.kv.contains(&("可能来自".to_owned(), "药剂".to_owned())));
+        assert!(row.kv.contains(&("候选".to_owned(), "药剂".to_owned())));
         let odd = OppHandCardVM {
             pool_key: Some("CREWMATES".to_owned()),
             ..card
@@ -665,7 +687,7 @@ mod tests {
         );
     }
 
-    /// 候选池三项透传到行（交给 `#card-pop` 的「可能的牌」）。
+    /// 候选池三项透传到行（交给 `#card-pop` 的候选池）。
     #[test]
     fn possible_cards_reach_the_row_attrs() {
         let card = OppHandCardVM {

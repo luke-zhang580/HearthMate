@@ -355,12 +355,6 @@ fn d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content() {
         r"color: var\(--hm-text-3\);",
         ".arena-draft-note 用三级字",
     );
-    // 留牌 sample 态徽章的样式在
-    must(
-        rule_body(&overlay, ".mulligan-card-badge.mull-adv-sample {"),
-        r"color: var\(--hm-sample-text\);",
-        "留牌徽章 sample 态字色",
-    );
     // 渲染层：头行、注记都真的有产出点（不是只留 CSS；hm-ui 竞技场 / 留牌组件）
     must(&arena, "arena-draft-card-head", "hm-ui 三选一格没有头行");
     must(&arena, "arena-draft-note", "hm-ui 三选一舞台没有注记");

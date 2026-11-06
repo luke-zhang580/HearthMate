@@ -135,7 +135,7 @@ fn trigger_names(tr: Tr, c: &SecretCardVM) -> Vec<String> {
         .collect()
 }
 
-/// 触发 chip（TS `secretTrigChips`）：仅手动只出一枚 `i-undo`；否则逐个触发名，条件型再补一枚「?」形状。
+/// 触发 chip（TS `secretTrigChips`）：仅手动只出一枚 `i-undo`；否则逐个触发名，条件型再补一枚「条件」小签。
 fn trig_chips(tr: Tr, c: &SecretCardVM) -> Vec<TrigChip> {
     if c.manual_only == Some(true) {
         return vec![TrigChip::Manual];
@@ -145,7 +145,7 @@ fn trig_chips(tr: Tr, c: &SecretCardVM) -> Vec<TrigChip> {
         .map(TrigChip::Trigger)
         .collect();
     if c.conditional == Some(true) {
-        chips.push(TrigChip::Cond);
+        chips.push(TrigChip::Cond(tr.get("overlay.secretTrigCond")));
     }
     chips
 }
@@ -333,6 +333,7 @@ fn secrets_view(
     view! {
         <div
             class="secret-block"
+            data-card-side="opp"
             on:click=move |ev| on_row_click(&ev, toggle, source)
             on:keydown=move |ev| on_row_key(&ev, toggle, source)
         >
@@ -456,7 +457,7 @@ mod tests {
                 TrigChip::Trigger(tr.get("secretTrig.MINION_PLAYED")),
                 // 字典没有的触发名原样回显（tOr）
                 TrigChip::Trigger("NOT_IN_DICT".to_owned()),
-                TrigChip::Cond,
+                TrigChip::Cond(tr.get("overlay.secretTrigCond")),
             ]
         );
         assert!(row

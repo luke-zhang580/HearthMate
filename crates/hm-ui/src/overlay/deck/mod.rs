@@ -342,14 +342,13 @@ const fn alert_state(tone: StatusTone) -> &'static str {
     }
 }
 
-/// 六态 → 图标（TS `ALERT_ICON`）。
+/// 六态 → 图标（TS `ALERT_ICON`）。`Unknown` 档的告警都是确定的事实（截断、不支持的模式等），用信息图标，不画「?」。
 const fn alert_icon(tone: StatusTone) -> &'static str {
     match tone {
         StatusTone::Ok => "i-ok-f",
-        StatusTone::Info => "i-info-f",
+        StatusTone::Info | StatusTone::Unknown => "i-info-f",
         StatusTone::Warn => "i-warn-f",
         StatusTone::Err => "i-err-f",
-        StatusTone::Unknown => "i-unknown",
     }
 }
 
@@ -506,7 +505,7 @@ mod tests {
 
         let single = alert_view(None, &items[1..]);
         assert_eq!(single.state, Some("unknown"));
-        assert_eq!(single.icon, Some("i-unknown"));
+        assert_eq!(single.icon, Some("i-info-f"), "不画「?」图标");
         assert_eq!(single.more, "");
 
         // 恢复：收起、摘 data-state、清空文字；图标与 tip 沿用上一次（TS 不动它们）

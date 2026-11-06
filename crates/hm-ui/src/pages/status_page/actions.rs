@@ -293,20 +293,30 @@ pub(crate) fn refresh_cards(env: Env) {
 }
 
 /// 「刷新卡牌数据」本次下载失败的 toast 正文（真机验收 M26）：宿主短因拼进 `cards.error{err}`，通用短因换 toast 措辞；
-/// 没带短因的失败信封（窗口无权调用等）不弹，回 `None`。
+/// 短因渲染为空时只说失败（`cards.errorNoDetail`）；没带短因的失败信封（窗口无权调用等）不弹，回 `None`。
 fn refresh_failed_text(
     dict: &I18n,
     reason: Option<&UiText>,
     render: impl FnOnce(&UiText) -> String,
 ) -> Option<String> {
     let reason = reason?;
-    Some(ui_text::failed_why_text(
+    let mut blank = false;
+    let text = ui_text::failed_why_text(
         dict,
         "cards.error",
         Some(reason),
-        render,
+        |r| {
+            let s = render(r);
+            blank = s.trim().is_empty();
+            s
+        },
         String::new,
-    ))
+    );
+    Some(if blank {
+        dict.text("cards.errorNoDetail")
+    } else {
+        text
+    })
 }
 
 /// 「导出诊断包」（TS `runExportDiagnostics`）：成功给出落地目录；取消不提示。
@@ -614,6 +624,7 @@ mod tests {
             [
                 ("err.kind.otherToast", "details in log"),
                 ("cards.error", "Failed to load card data: {err}"),
+                ("cards.errorNoDetail", "Failed to load card data"),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -632,6 +643,11 @@ mod tests {
             })
             .as_deref(),
             Some("Failed to load card data: details in log")
+        );
+        assert_eq!(
+            refresh_failed_text(&dict, Some(&UiText::raw(" ")), |_| " ".to_owned()).as_deref(),
+            Some("Failed to load card data"),
+            "短因为空不留「：」"
         );
         assert_eq!(
             refresh_failed_text(&dict, None, |_| unreachable!("没有短因不渲染")),

@@ -5,7 +5,7 @@
 //! `None`，非 `Option` 缺键即整帧解不出、退回合帧闸门），类型除两处瘦身结构外照抄 `AppState`：
 //!
 //! - `counters`：[`CountersLite`]，只取血量胶囊法力回退用的两项（`CountersVM` 其余 210 个字段不解码，w4-opp-b 读）；
-//! - `meta_stats`：按卡 id 的 [`MetaLite`] 表，只取卡牌大图 meta 行要的四项（w4-zoom 读；整表不进 Memo，现查）。
+//! - `meta_stats`：按卡 id 的 [`MetaLite`] 表，只取卡牌大图 meta 行要的两项（w4-zoom 读；整表不进 Memo，现查）。
 //! - `cards_db`：只取修订号，让已打开的卡牌详情在卡库更新后重新取数。
 //!
 //! **二级投影**（w4-size，做法同主窗 r14-proj2）：只部分读取的六个子树 `settings` / `hs` / `game` / `opp` / `deck` / `bg`
@@ -127,14 +127,12 @@ pub struct CountersLite {
     pub opp_max_resources: i64,
 }
 
-/// `MetaStatEntry` 的瘦身：卡牌大图 meta 行要的四项（胜率 / 样本量 / 可信 / 留牌率）。
+/// `MetaStatEntry` 的瘦身：卡牌大图 meta 行要的两项（胜率 / 留牌率）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase", default)]
 pub struct MetaLite {
     pub wr: Option<f64>,
-    pub wr_n: Option<i64>,
-    pub wr_reliable: Option<bool>,
     pub mull_keep: Option<f64>,
 }
 
@@ -187,8 +185,6 @@ mod tests {
     fn meta_lite(m: &MetaStatEntry) -> MetaLite {
         MetaLite {
             wr: m.wr,
-            wr_n: m.wr_n,
-            wr_reliable: m.wr_reliable,
             mull_keep: m.mull_keep,
         }
     }
@@ -712,7 +708,7 @@ mod tests {
             let lite = MetaLite::deserialize(raw).expect("瘦身 meta");
             let lite = serde_json::to_value(&lite).expect("序列化");
             let lite = lite.as_object().expect("对象");
-            assert_eq!(lite.len(), 4);
+            assert_eq!(lite.len(), 2);
             for (k, val) in lite {
                 assert!(!val.is_null(), "样例 {id} 的 {k} 有值，才验得到线上名");
                 assert_eq!(full.get(k), Some(val), "MetaStatEntry.{k}（{id}）");

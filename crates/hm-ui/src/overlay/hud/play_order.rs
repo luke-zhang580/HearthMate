@@ -1,6 +1,6 @@
 //! 场上随从入场序区块（TS `overlayHud.ts` `playOrderSection` 276–306；亡语触发顺序近似）。
 //!
-//! 只读宿主：关键词短标（`BoardMinionVM.marks`，固定顺序）与身材「攻/血」（`BoardMinionVM.atkHp`，缺一项写 `?`）由
+//! 只读宿主：关键词短标（`BoardMinionVM.marks`，固定顺序）与身材「攻/血」（`BoardMinionVM.atkHp`，宿主只写已知的那项、两项都缺不给）由
 //! `hm_core::opp_panel::decorate_board_minion` 给；这里只取关键词文案（TS `BOARD_MARK_I18N`）、拼「身材 #序号」。
 
 use hm_contract::opp_panel::BoardKeywordMark;
@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(bare.right, "#4", "身材两项都缺：只写序号");
 
         let rich = BoardMinionVM {
-            atk_hp: Some("?/5".to_owned()),
+            atk_hp: Some("3/5".to_owned()),
             titan_used: Some(1),
             marks: Some(vec![BoardKeywordMark::Taunt, BoardKeywordMark::Shield]),
             ..minion("C", 2)
@@ -196,10 +196,10 @@ mod tests {
         let titan = tr.fmt("overlay.titanAbilities", &[("n", "1"), ("max", "3")]);
         let taunt = tr.get("overlay.boardTaunt");
         let shield = tr.get("overlay.boardShield");
-        assert_eq!(row.right, format!("?/5 #2 {titan} {taunt} {shield}"));
+        assert_eq!(row.right, format!("3/5 #2 {titan} {taunt} {shield}"));
         assert_eq!(
             row.tip.as_deref(),
-            Some(format!("?/5 #2 · {titan} · {taunt} · {shield}").as_str())
+            Some(format!("3/5 #2 · {titan} · {taunt} · {shield}").as_str())
         );
         let current = BoardMinionVM {
             keywords: Some(vec![hm_contract::types::UiText::key("marker.ELUSIVE")]),

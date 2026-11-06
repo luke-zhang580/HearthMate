@@ -180,16 +180,25 @@ fn gen_pool_stat_match(value: Option<i64>, selected: &str) -> bool {
 }
 
 /// 没有牌也要出区块的动态关联（TS `dynamicEmptyOk`）。
-fn dynamic_empty_ok(kind: DynamicRelatedKind, unknown: Option<i64>) -> bool {
+fn dynamic_empty_ok(kind: DynamicRelatedKind) -> bool {
     matches!(
         kind,
         DynamicRelatedKind::Drawpool | DynamicRelatedKind::Oracle | DynamicRelatedKind::Genpool
-    ) || unknown.is_some_and(|n| n > 0)
+    )
 }
 
-/// 动态关联区块是否出现（TS `dynamicSection` 的早退条件）。
+/// 动态关联区块是否出现（TS `dynamicSection` 的早退条件）。多分支时宿主的 `unknownCount` 是各分支合计，
+/// 背面牌归不到某一支，整块不出（U-7）。
 fn dynamic_visible(dy: &DynamicRelatedVM) -> bool {
-    !dy.cards.is_empty() || dynamic_empty_ok(dy.kind, dy.unknown_count)
+    if hidden_count(dy).is_some() && dy.branches.as_ref().is_some_and(|b| b.len() > 1) {
+        return false;
+    }
+    !dy.cards.is_empty() || dynamic_empty_ok(dy.kind)
+}
+
+/// 游戏隐藏了身份、宿主确定在这个池里的张数（只在确定属于时才给）。
+fn hidden_count(dy: &DynamicRelatedVM) -> Option<i64> {
+    dy.unknown_count.filter(|n| *n > 0)
 }
 
 /// 来源 / 衍生物各显示几张（TS `relatedSection`：合计不超过 16，来源优先）。
@@ -255,12 +264,11 @@ fn gen_pool_empty_key(source: Option<PoolSource>) -> &'static str {
     }
 }
 
-/// 预言类区块的三个键（TS `oraclePopKeys`）。
+/// 预言类区块的两个键（TS `oraclePopKeys`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct OracleKeys {
     title: &'static str,
     empty: &'static str,
-    unknown: &'static str,
 }
 
 fn oracle_pop_keys(kind: Option<OracleKind>) -> OracleKeys {
@@ -268,27 +276,22 @@ fn oracle_pop_keys(kind: Option<OracleKind>) -> OracleKeys {
         Some(OracleKind::Mixtape) => OracleKeys {
             title: "pop.oracleMixtape",
             empty: "pop.oracleMixtapeEmpty",
-            unknown: "pop.oracleMixtapeUnknown",
         },
         Some(OracleKind::Held3) => OracleKeys {
             title: "pop.oracleHeld",
             empty: "pop.oracleHeldEmpty",
-            unknown: "pop.oracleIdUnknown",
         },
         Some(OracleKind::Fizzle) => OracleKeys {
             title: "pop.oracleFizzle",
             empty: "pop.oracleFizzleEmpty",
-            unknown: "pop.oracleIdUnknown",
         },
         Some(OracleKind::Macaw) => OracleKeys {
             title: "pop.oracleMacaw",
             empty: "pop.oracleMacawEmpty",
-            unknown: "pop.oracleIdUnknown",
         },
         Some(OracleKind::Tess) | None => OracleKeys {
             title: "pop.oracle",
             empty: "pop.oracleEmpty",
-            unknown: "pop.oracleUnknown",
         },
     }
 }
@@ -313,6 +316,30 @@ fn dynamic_title_key(
         (None, DynamicRelatedKind::Oracle) => oracle_pop_keys(oracle).title,
         (None, _) => "pop.affected",
     }
+}
+
+/// 区块标题键：宿主给了 `titleKey`（Q16）就用它，否则按种类推。
+fn block_title_key(dy: &DynamicRelatedVM) -> &str {
+    dy.title_key.as_deref().unwrap_or_else(|| {
+        dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind, dy.pool_source)
+    })
+}
+
+/// 非生成池区块的空态键。
+fn empty_key(dy: &DynamicRelatedVM) -> &'static str {
+    if dy.kind == DynamicRelatedKind::Oracle {
+        oracle_pop_keys(dy.oracle_kind).empty
+    } else {
+        "pop.drawPoolEmpty"
+    }
+}
+
+/// 抽牌池分支（如克洛诺戈尔的「你抽到的 / 对手抽走的」）：各支分组列出。
+fn drawpool_branches(dy: &DynamicRelatedVM) -> Option<&[DynamicRelatedBranchVM]> {
+    if dy.kind != DynamicRelatedKind::Drawpool {
+        return None;
+    }
+    dy.branches.as_deref().filter(|b| !b.is_empty())
 }
 
 /// 固定胶囊文案拆两段（TS `applyPinChrome`：`pop.pinnedHint` 按 ` · ` 拆，首段进胶囊，其余进说明句）。
@@ -1655,25 +1682,36 @@ fn pop_rel_card(card: &CardLiteVM, locale: &'static str) -> impl IntoView {
     }
 }
 
-/// 一组相关卡（TS `popRelGroup`）：`.pop-title` + `.pop-rel-grid.gallery`（列数经 `--pop-rel-cols`）。
+/// 一组相关卡（TS `popRelGroup`）：组标题（`head_class`，通常是 `pop-title`）+ `.pop-rel-grid.gallery`（列数经 `--pop-rel-cols`）。
+/// `backs`：游戏隐藏身份、确定在池里的张数，排在末尾画成一张背面朝上的牌并写「×n」。
 /// 多个静态 / 动态池共用同一份视图构建代码，避免在每个父视图内重复展开完整卡牌网格。
 #[inline(never)]
-fn pop_rel_group(title: String, cards: Vec<&CardLiteVM>, locale: &'static str) -> Option<AnyView> {
-    if cards.is_empty() {
+fn pop_rel_group(
+    head_class: &'static str,
+    title: String,
+    cards: Vec<&CardLiteVM>,
+    backs: Option<i64>,
+    locale: &'static str,
+) -> Option<AnyView> {
+    if cards.is_empty() && backs.is_none() {
         return None;
     }
-    let cols = pop_rel_gallery_cols(cards.len()).to_string();
+    let cols = pop_rel_gallery_cols(cards.len() + usize::from(backs.is_some())).to_string();
     let cols_var = cols.clone();
     let cells = cards
         .into_iter()
         .map(|c| pop_rel_card(c, locale))
         .map(IntoAny::into_any)
         .collect_view();
+    let back = backs.map(|n| {
+        view! { <div class="pop-rel-card pop-back">{format!("×{n}")}</div> }
+    });
     Some(
         view! {
-            <div class="pop-title">{title}</div>
+            <div class=head_class>{title}</div>
             <div class="pop-rel-grid gallery" data-cols=cols style=("--pop-rel-cols", cols_var)>
                 {cells}
+                {back}
             </div>
         }
         .into_any(),
@@ -1709,13 +1747,17 @@ fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<A
         view! { <div class="pop-rel-more">{tr.fmt("pop.more", &[("n", n.as_str())])}</div> }
     });
     let parents = pop_rel_group(
+        "pop-title",
         tr.t("pop.sources")(),
         head(&det.parents, shown_parents).iter().collect(),
+        None,
         locale,
     );
     let tokens = pop_rel_group(
+        "pop-title",
         token_title,
         head(&det.related, shown_tokens).iter().collect(),
+        None,
         locale,
     );
     Some(
@@ -1768,26 +1810,6 @@ fn perspective_note(side: Option<MatchSide>, tr: Tr) -> Option<AnyView> {
     (side == Some(MatchSide::Opp)).then(|| detail_note(tr.get("pop.opponentPerspective")))
 }
 
-/// 「未知」行的文案键。多分支时宿主给的 `unknownCount` 是各分支合并后的张数，不能记到当前分支名下，改用不归属分支的说法。
-fn unknown_key(dy: &DynamicRelatedVM, branches: usize) -> &'static str {
-    if dy.kind == DynamicRelatedKind::Oracle {
-        oracle_pop_keys(dy.oracle_kind).unknown
-    } else if branches > 1 {
-        "pop.poolUnknownBranches"
-    } else if dy.pool_source == Some(PoolSource::SecretsTriggered) {
-        "pop.genPoolSecretsTriggeredUnknown"
-    } else if dy.kind == DynamicRelatedKind::Drawpool
-        || matches!(
-            dy.pool_source,
-            Some(PoolSource::Hand | PoolSource::Deck | PoolSource::OppDeck)
-        )
-    {
-        "pop.poolUnknown"
-    } else {
-        "pop.affectedUnknown"
-    }
-}
-
 #[inline(never)]
 fn dynamic_pool_section(
     data: &PoolData,
@@ -1802,48 +1824,54 @@ fn dynamic_pool_section(
     }
     let perspective = perspective_note(side, tr);
     let genpool = dy.kind == DynamicRelatedKind::Genpool;
-    let unknown = dy.unknown_count.filter(|n| *n > 0);
+    let backs = hidden_count(dy);
     let body = if genpool {
-        gen_pool_browser(data, dy, tr, locale, search).into_any()
-    } else if !dy.cards.is_empty() {
-        let title = tr.fmt(
-            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind, dy.pool_source),
-            &[],
-        );
-        pop_rel_group(title, head(&dy.cards, POP_REL_MAX).iter().collect(), locale).into_any()
-    } else if matches!(
-        dy.kind,
-        DynamicRelatedKind::Drawpool | DynamicRelatedKind::Oracle
-    ) {
-        let title = tr.fmt(
-            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind, dy.pool_source),
-            &[],
-        );
-        // 已观测但全部无法识别时只显示 unknown 行，避免与绝对空态并列
-        let empty = unknown.is_none().then(|| {
-            let key = if dy.kind == DynamicRelatedKind::Oracle {
-                oracle_pop_keys(dy.oracle_kind).empty
-            } else {
-                "pop.drawPoolEmpty"
-            };
-            view! { <div class="pop-rel-more">{tr.fmt(key, &[])}</div> }
-        });
-        view! { <div class="pop-title">{title}</div>{empty} }.into_any()
+        gen_pool_browser(data, tr, locale, search).into_any()
+    } else if let Some(branches) = drawpool_branches(dy) {
+        let title = tr.fmt(block_title_key(dy), &[]);
+        // 多支带背面牌时整块已不出，这里的背面牌只会属于唯一的一支
+        let groups: Vec<AnyView> = branches
+            .iter()
+            .filter_map(|b| {
+                let n = (b.cards.len() as i64).saturating_add(backs.unwrap_or(0));
+                let label = format!("{} ×{n}", branch_label(tr, &b.label));
+                let cards = head(&b.cards, POP_REL_MAX).iter().collect();
+                pop_rel_group("pop-meta", label, cards, backs, locale)
+            })
+            .collect();
+        let empty = groups
+            .is_empty()
+            .then(|| view! { <div class="pop-rel-more">{tr.fmt(empty_key(dy), &[])}</div> });
+        view! {
+            <div class="pop-title">{title}</div>
+            {groups}
+            {empty}
+        }
+        .into_any()
     } else {
-        ().into_any()
+        let mut title = tr.fmt(block_title_key(dy), &[]);
+        // 有背面牌时标题写总数（已知 + 背面）
+        if let Some(n) = backs {
+            title = format!("{title} ×{}", n.saturating_add(dy.cards.len() as i64));
+        }
+        if dy.cards.is_empty() && backs.is_none() {
+            view! {
+                <div class="pop-title">{title}</div>
+                <div class="pop-rel-more">{tr.fmt(empty_key(dy), &[])}</div>
+            }
+            .into_any()
+        } else {
+            let cards = head(&dy.cards, POP_REL_MAX).iter().collect();
+            pop_rel_group("pop-title", title, cards, backs, locale).into_any()
+        }
     };
-    let unknown_line = unknown.map(|n| {
-        let key = unknown_key(dy, data.branches().len());
-        let n = n.to_string();
-        view! { <div class="pop-rel-more">{tr.fmt(key, &[("n", n.as_str())])}</div> }
-    });
     // 生成池打 .pop-genpool：悬浮层裁高时据此认出「已分页、禁止再裁行」的网格
     let class = if genpool {
         "pop-related-wrap pop-dynamic pop-genpool"
     } else {
         "pop-related-wrap pop-dynamic"
     };
-    Some(view! { <div class=class>{perspective}{body}{unknown_line}</div> }.into_any())
+    Some(view! { <div class=class>{perspective}{body}</div> }.into_any())
 }
 
 /// 生成池借用当前详情；每个半段只记录索引，避免复制候选、分支和完整组件表。
@@ -1885,14 +1913,9 @@ impl PoolData {
         }
     }
 
-    fn preview(&self, branch: usize) -> Option<&str> {
-        let dy = self.dynamic()?;
-        let branches = dy.branches.as_deref().unwrap_or_default();
-        if branches.is_empty() {
-            dy.preview.as_deref()
-        } else {
-            branches.get(branch)?.preview.as_deref()
-        }
+    /// 背面牌张数（多分支时整块已不出，这里只会是单支或无分支）。
+    fn backs(&self) -> Option<i64> {
+        self.dynamic().and_then(hidden_count)
     }
 }
 
@@ -2097,27 +2120,20 @@ fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static str) -> Any
     let (cards, source) = data.active(ctl.branch.get());
     let shown = pool_filter(cards, &f);
     let page = gen_pool_page_clamp(ctl.page.get(), shown.len(), GEN_PAGE);
+    // 背面牌（有它时不出筛选，`shown` 即全部已知牌）排在最后一页末尾；标题写总数
+    let backs = data.backs();
     let heading = format!(
         "{} ×{}",
         tr.fmt(gen_pool_heading_key(source), &[]),
-        shown.len()
+        (shown.len() as i64).saturating_add(backs.unwrap_or(0))
     );
+    let backs = backs.filter(|_| page + 1 == gen_pool_page_count(shown.len(), GEN_PAGE));
     let slice = shown
         .get(gen_pool_page_range(page, shown.len(), GEN_PAGE))
         .unwrap_or_default()
         .to_vec();
-    if slice.is_empty() {
-        let empty = tr.fmt(
-            if data
-                .dynamic()
-                .is_some_and(|d| d.unknown_count.is_some_and(|n| n > 0))
-            {
-                "pop.poolKnownEmpty"
-            } else {
-                gen_pool_empty_key(source)
-            },
-            &[],
-        );
+    if slice.is_empty() && backs.is_none() {
+        let empty = tr.fmt(gen_pool_empty_key(source), &[]);
         view! {
             <div class="pop-title">{heading}</div>
             <div class="pop-rel-more">{empty}</div>
@@ -2150,7 +2166,7 @@ fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static str) -> Any
             .collect::<Vec<_>>();
         view! { <div class="pop-title">{heading}</div>{rows} }.into_any()
     } else {
-        pop_rel_group(heading, slice, locale).into_any()
+        pop_rel_group("pop-title", heading, slice, backs, locale).into_any()
     }
 }
 
@@ -2194,22 +2210,18 @@ fn pool_pager(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Option<AnyView> {
 
 /// 生成池浏览器（TS `appendGenPoolSection`）：[分支页签] [搜索] 筛选 chip、网格、翻页；`search=false` 时不造
 /// 搜索框（费用 / 属性 chip 与翻页照常）。
-fn gen_pool_browser(
-    data: &PoolData,
-    dy: &DynamicRelatedVM,
-    tr: Tr,
-    locale: &'static str,
-    search: bool,
-) -> AnyView {
-    let notice = dy.assemble.as_ref().map(|info| {
-        let text = tr.fmt("pop.assembleRange", &[]);
-        let build = tr.fmt("pop.assembleBuild", &[("build", &info.game_build)]);
-        view! { <div class="pop-meta">{text}</div><div class="pop-rel-more">{build}</div> }
-            .into_any()
-    });
-    if dy.assemble.is_some() && dy.branches.is_none() {
-        return notice.into_any();
-    }
+fn gen_pool_browser(data: &PoolData, tr: Tr, locale: &'static str, search: bool) -> AnyView {
+    let notice = data
+        .dynamic()
+        .and_then(|d| d.assemble.as_ref())
+        .map(|info| {
+            let text = tr.fmt("pop.assembleRange", &[]);
+            let build = tr.fmt("pop.assembleBuild", &[("build", &info.game_build)]);
+            view! { <div class="pop-meta">{text}</div><div class="pop-rel-more">{build}</div> }
+                .into_any()
+        });
+    // 隐藏身份的牌费用、类型都不明，按条件筛不出它们：有背面牌时不出筛选与搜索
+    let filterable = data.backs().is_none();
     let data = data.clone();
     let ctl = PoolCtl {
         branch: RwSignal::new(0),
@@ -2225,25 +2237,16 @@ fn gen_pool_browser(
         let label = branch_label(tr, &data.branches()[0].label);
         view! { <div class="pop-meta">{label}</div> }.into_any()
     });
-    let preview = {
+    let chips = filterable.then(|| {
         let data = data.clone();
-        move || {
-            data.preview(ctl.branch.get()).map(|key| {
-                let text = tr.get(key);
-                view! { <div class="pop-meta pop-pool-preview">{text}</div> }.into_any()
-            })
-        }
-    };
-    let chips = {
-        let data = data.clone();
-        move || filter_chips(&data, ctl, tr)
-    };
+        view! { <div class="pop-cost-chips">{move || filter_chips(&data, ctl, tr)}</div> }
+    });
     let list = {
         let data = data.clone();
         move || pool_list(&data, ctl, tr, locale)
     };
     let pager = move || pool_pager(&data, ctl, tr);
-    let search_box = search.then(|| {
+    let search_box = (search && filterable).then(|| {
         view! {
             <input
                 type="search"
@@ -2263,9 +2266,8 @@ fn gen_pool_browser(
         {notice}
         {tabs}
         {summary}
-        {preview}
         {search_box}
-        <div class="pop-cost-chips">{chips}</div>
+        {chips}
         <div>{list}</div>
         <div class="pop-gen-pager">{pager}</div>
     }
@@ -2671,11 +2673,33 @@ mod tests {
 
     #[test]
     fn dynamic_and_related_counts_match_ts() {
-        assert!(dynamic_empty_ok(DynamicRelatedKind::Drawpool, Some(0)));
-        assert!(!dynamic_empty_ok(DynamicRelatedKind::Affected, Some(0)));
-        assert!(dynamic_empty_ok(DynamicRelatedKind::Affected, Some(2)));
-        assert!(dynamic_empty_ok(DynamicRelatedKind::Genpool, None));
-        assert!(!dynamic_empty_ok(DynamicRelatedKind::Sideboard, None));
+        assert!(dynamic_empty_ok(DynamicRelatedKind::Drawpool));
+        assert!(!dynamic_empty_ok(DynamicRelatedKind::Affected));
+        assert!(dynamic_empty_ok(DynamicRelatedKind::Genpool));
+        assert!(!dynamic_empty_ok(DynamicRelatedKind::Sideboard));
+        let affected = DynamicRelatedVM {
+            kind: DynamicRelatedKind::Affected,
+            unknown_count: Some(2),
+            ..DynamicRelatedVM::default()
+        };
+        assert!(!dynamic_visible(&affected), "只有未知数不再放行空列表");
+        let branch = |label: &str| DynamicRelatedBranchVM {
+            label: label.to_owned(),
+            cards: vec![card("A", 1)],
+            pool_source: None,
+            preview: None,
+        };
+        let mut genpool = DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            branches: Some(vec![branch("mine")]),
+            unknown_count: Some(3),
+            ..DynamicRelatedVM::default()
+        };
+        assert!(dynamic_visible(&genpool), "单支：背面牌归这一支");
+        genpool.branches = Some(vec![branch("mine"), branch("opp")]);
+        assert!(!dynamic_visible(&genpool), "多分支的合计未知数归不到某一支");
+        genpool.unknown_count = None;
+        assert!(dynamic_visible(&genpool));
         assert_eq!(related_hidden_count(20, 16, 0), 4);
         assert_eq!(related_split(20, 3), (16, 0));
         assert_eq!(related_split(2, 30), (2, 14));
@@ -2753,7 +2777,6 @@ mod tests {
             OracleKeys {
                 title: "pop.oracleMixtape",
                 empty: "pop.oracleMixtapeEmpty",
-                unknown: "pop.oracleMixtapeUnknown",
             }
         );
         assert_eq!(
@@ -2765,7 +2788,6 @@ mod tests {
             OracleKeys {
                 title: "pop.oracle",
                 empty: "pop.oracleEmpty",
-                unknown: "pop.oracleUnknown",
             }
         );
         assert_eq!(oracle_pop_keys(None).empty, "pop.oracleEmpty");
@@ -2829,51 +2851,47 @@ mod tests {
         );
     }
 
-    /// 多分支时 `unknownCount` 是各分支合并的张数：「未知」行改用不归属分支的文案；单分支与无分支照旧按来源选键。
+    /// Q16：宿主的 `titleKey` 优先于按种类推的标题；条件阻断类抽牌池空 = 条件已满足；抽牌池分支各自成组。
     #[test]
-    fn unknown_line_key_is_neutral_across_branches() {
-        let genpool = |source| DynamicRelatedVM {
-            kind: DynamicRelatedKind::Genpool,
-            pool_source: source,
-            unknown_count: Some(3),
+    fn host_title_key_and_drawpool_branches() {
+        use DynamicRelatedKind as K;
+        let mut dy = DynamicRelatedVM {
+            kind: K::Drawpool,
             ..DynamicRelatedVM::default()
         };
-        assert_eq!(
-            unknown_key(&genpool(Some(PoolSource::Hand)), 0),
-            "pop.poolUnknown"
-        );
-        assert_eq!(
-            unknown_key(&genpool(Some(PoolSource::Hand)), 1),
-            "pop.poolUnknown"
-        );
-        assert_eq!(
-            unknown_key(&genpool(Some(PoolSource::Hand)), 2),
-            "pop.poolUnknownBranches"
-        );
-        assert_eq!(
-            unknown_key(&genpool(Some(PoolSource::SecretsTriggered)), 2),
-            "pop.poolUnknownBranches",
-            "根上的来源只是第一支的，不能代表合并的张数"
-        );
-        assert_eq!(
-            unknown_key(&genpool(Some(PoolSource::SecretsTriggered)), 1),
-            "pop.genPoolSecretsTriggeredUnknown"
-        );
-        assert_eq!(
-            unknown_key(&genpool(Some(PoolSource::Played)), 1),
-            "pop.affectedUnknown"
-        );
-        let drawpool = DynamicRelatedVM {
-            kind: DynamicRelatedKind::Drawpool,
+        assert_eq!(block_title_key(&dy), "pop.drawPool");
+        assert_eq!(empty_key(&dy), "pop.drawPoolEmpty");
+        assert_eq!(drawpool_branches(&dy), None);
+        dy.title_key = Some("pop.conditionBlockers".to_owned());
+        assert_eq!(block_title_key(&dy), "pop.conditionBlockers");
+        assert_eq!(empty_key(&dy), "pop.drawPoolEmpty", "空态不随标题键变");
+        let branch = |label: &str| DynamicRelatedBranchVM {
+            label: label.to_owned(),
+            cards: vec![card("A", 1)],
+            pool_source: None,
+            preview: None,
+        };
+        dy.branches = Some(vec![branch("selfDraws"), branch("oppDraws")]);
+        let labels: Vec<&str> = drawpool_branches(&dy)
+            .unwrap_or_default()
+            .iter()
+            .map(|b| b.label.as_str())
+            .collect();
+        assert_eq!(labels, ["selfDraws", "oppDraws"]);
+        dy.branches = Some(Vec::new());
+        assert_eq!(drawpool_branches(&dy), None, "空分支表按无分支画");
+        let genpool = DynamicRelatedVM {
+            kind: K::Genpool,
+            branches: Some(vec![branch("mine")]),
             ..DynamicRelatedVM::default()
         };
-        assert_eq!(unknown_key(&drawpool, 0), "pop.poolUnknown");
+        assert_eq!(drawpool_branches(&genpool), None, "生成池分支走浏览器页签");
         let oracle = DynamicRelatedVM {
-            kind: DynamicRelatedKind::Oracle,
-            oracle_kind: Some(OracleKind::Mixtape),
+            kind: K::Oracle,
+            title_key: Some("pop.conditionBlockers".to_owned()),
             ..DynamicRelatedVM::default()
         };
-        assert_eq!(unknown_key(&oracle, 0), "pop.oracleMixtapeUnknown");
+        assert_eq!(empty_key(&oracle), "pop.oracleEmpty");
     }
 
     /// 机制筛选 chip：有 `marker.*` 文案的显示文案，三种生成池专用机制走各自的键，字典里没有的机制不出 chip。
@@ -3128,7 +3146,8 @@ mod tests {
                 dynamic: Some(DynamicRelatedVM {
                     cards: vec![card("A", 1)],
                     pool_source: Some(PoolSource::Hand),
-                    preview: Some("pop.poolPreview.hand".into()),
+                    preview: Some("p.hand".into()),
+                    unknown_count: Some(2),
                     ..DynamicRelatedVM::default()
                 }),
                 ..CardDetailVM::default()
@@ -3137,7 +3156,7 @@ mod tests {
         };
         assert_eq!(root.active(3).0.len(), 1);
         assert_eq!(root.active(3).1, Some(PoolSource::Hand));
-        assert_eq!(root.preview(3), Some("pop.poolPreview.hand"));
+        assert_eq!(root.backs(), Some(2));
         let branched = PoolData {
             detail: Arc::new(CardDetailVM {
                 dynamic: Some(DynamicRelatedVM {
@@ -3160,21 +3179,12 @@ mod tests {
         assert_eq!(branched.active(0).1, Some(PoolSource::Died));
         assert!(branched.active(1).0.is_empty());
         assert_eq!(branched.active(1).1, None);
-        assert!(
-            branched.preview(0).is_none(),
-            "root preview must not leak into a branch"
-        );
-        assert!(branched.preview(1).is_none());
+        assert_eq!(branched.backs(), None, "宿主没给未知数就没有背面牌");
         let mut marked = branched.clone();
-        Arc::make_mut(&mut marked.detail)
-            .dynamic
-            .as_mut()
-            .unwrap()
-            .branches
-            .as_mut()
-            .unwrap()[0]
-            .preview = Some("pop.poolPreview.board".into());
-        assert_eq!(marked.preview(0), Some("pop.poolPreview.board"));
+        let dy = Arc::make_mut(&mut marked.detail).dynamic.as_mut().unwrap();
+        dy.unknown_count = Some(0);
+        dy.branches.as_mut().unwrap()[0].preview = Some("p.board".into());
+        assert_eq!(marked.backs(), None, "0 张不画背面牌");
         Arc::make_mut(&mut marked.detail).dynamic_parts = Some(
             [root.dynamic().unwrap(), marked.dynamic().unwrap()]
                 .into_iter()
@@ -3194,11 +3204,11 @@ mod tests {
             decoded.as_ref(),
             "optional preview must survive the Value decoder"
         );
-        for (part, expected) in [(0, "pop.poolPreview.hand"), (1, "pop.poolPreview.board")] {
+        for (part, expected) in [(0, Some(2)), (1, None)] {
             marked.part = Some(part);
-            assert_eq!(marked.preview(0), Some(expected));
+            assert_eq!(marked.backs(), expected, "半段各读自己的未知数");
         }
         marked.part = Some(2);
-        assert!(marked.preview(0).is_none());
+        assert!(marked.backs().is_none());
     }
 }

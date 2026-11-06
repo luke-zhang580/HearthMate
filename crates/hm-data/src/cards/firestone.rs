@@ -24,8 +24,6 @@ const MAX_RELATED_SOURCES: usize = 20_000;
 const MAX_RELATED_PER_SOURCE: usize = 200;
 const MAX_GROUPS: usize = 400;
 const MAX_GROUP_CARDS: usize = 400;
-/// 可能牌池展示上限。
-pub const POSSIBLE_POOL_MAX: usize = 16;
 
 /// 本机 Firestone 扩展的一份可解包安装。
 #[derive(Debug, Clone, PartialEq, Eq)]

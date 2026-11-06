@@ -141,9 +141,7 @@ pub(super) fn deck_order(deck: &[CardVM]) -> Vec<usize> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct GuessRow {
     pub data: CardRowData,
-    /// 按基础费用下回合打不出（`.guess-unplayable`）
-    pub unplayable: bool,
-    /// 行级提示（`setTip(row, …)`）：非核心牌注明来自本机历史、打不出的原因
+    /// 行级提示（`setTip(row, …)`）：非核心牌注明来自本机历史
     pub tip: Option<String>,
 }
 
@@ -173,18 +171,11 @@ pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow 
         ..CardRowData::default()
     };
     let mut lines = Vec::new();
-    let mut unplayable = false;
     if fabled {
         lines.push(tr.get("overlay.guessFabledTip"));
     }
-    if inferred {
-        if !fabled && g.core != Some(true) {
-            lines.push(tr.get("overlay.guessLearned"));
-        }
-        if g.unplayable == Some(true) {
-            unplayable = true;
-            lines.push(tr.get("overlay.guessUnplayable"));
-        }
+    if inferred && !fabled && g.core != Some(true) {
+        lines.push(tr.get("overlay.guessLearned"));
     }
     let tip = (!lines.is_empty()).then(|| lines.join("\n"));
     GuessRow {
@@ -193,18 +184,13 @@ pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow 
             tip: tip.clone(),
             ..data
         },
-        unplayable,
         tip,
     }
 }
 
 fn guess_row_view(tr: Tr, input: &(OppGuessCardVM, bool)) -> impl IntoView {
-    let GuessRow {
-        data,
-        unplayable,
-        tip,
-    } = guess_row(tr, &input.0, input.1);
-    let style = row_style(if unplayable { "guess-unplayable" } else { "" });
+    let GuessRow { data, tip } = guess_row(tr, &input.0, input.1);
+    let style = row_style("");
     let extra = RowExtra {
         order: order::GUESS,
         tip,
@@ -300,7 +286,6 @@ mod tests {
                 "overlay.guessFabledTip",
                 "同组未见牌，来自已公开的起始牌库成员",
             ),
-            ("overlay.guessUnplayable", "下回合打不出"),
             ("overlay.drawNext", "下一抽"),
             ("overlay.drawWithin", "{n} 抽内"),
         ])
@@ -327,7 +312,7 @@ mod tests {
         }
     }
 
-    /// overlayOppGuessDom ①：宿主给了逐张推测——未见的写百分比与「推测」提示，打不出的淡化并说明，非核心牌注明来源，
+    /// overlayOppGuessDom ①：宿主给了逐张推测——未见的写百分比与「推测」提示，非核心牌注明来源，
     /// 已见的压暗、不给概率。
     #[test]
     fn inferred_guess_rows() {
@@ -342,19 +327,16 @@ mod tests {
         assert_eq!(row.data.pct.as_deref(), Some("92.5%"));
         assert_eq!(row.data.pct_title.as_deref(), Some("推测 92.5%：对局占比"));
         assert_eq!(row.data.right, "");
-        assert!(!row.unplayable);
         assert_eq!(row.tip, None);
 
         let b = OppGuessCardVM {
             prob: Some(0.5),
             prob_pct: Some("50.0%".to_owned()),
-            unplayable: Some(true),
             ..g("B", false)
         };
         let row = guess_row(tr, &b, true);
         assert_eq!(row.data.pct.as_deref(), Some("50.0%"));
-        assert!(row.unplayable);
-        assert_eq!(row.tip.as_deref(), Some("本机历史学到\n下回合打不出"));
+        assert_eq!(row.tip.as_deref(), Some("本机历史学到"));
         assert_eq!(
             row.data.tip, row.tip,
             "原生 title 同 data-tip（TS setTip，#30）"
@@ -397,7 +379,6 @@ mod tests {
         assert_eq!(row.data.pct, None);
         assert_eq!(row.data.right, "未见");
         assert_eq!(row.tip, None);
-        assert!(!row.unplayable);
         let seen = guess_row(tr, &g("C", true), false);
         assert_eq!(seen.data.right, "已见");
         assert!(seen.data.depleted);

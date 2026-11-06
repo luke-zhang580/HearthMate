@@ -25,11 +25,11 @@ use web_sys::{DomRect, Element, Event, HtmlElement, KeyboardEvent, MouseEvent, N
 
 use super::{
     attr_value_safe, clear_card_session, clear_hover_timer, current_locale, document,
-    dynamic_section, element_of, has_side_blocks, head, is_editable, is_pinned, listen,
-    mount_store, on_pop_click, on_pop_leave, pop_art, pop_class, pop_element, pop_rel_group,
-    pop_visible, position_now, ready_detail, related_section, set_if_ne, set_pinned, store,
-    toggle_pin_or_hide, viewport_size, with_session, zoom_hide, zoom_reconcile, zoom_show,
-    AnchorBox, Detail, ShowReq, Shown, ZoomEnv, ZoomStore, POOL_ONLY_CARD_ID, POP_REL_MAX,
+    dynamic_section, element_of, has_side_blocks, is_editable, is_pinned, listen, mount_store,
+    on_pop_click, on_pop_leave, pop_art, pop_class, pop_element, pop_rel_group, pop_visible,
+    position_now, ready_detail, related_section, set_if_ne, set_pinned, store, toggle_pin_or_hide,
+    viewport_size, with_session, zoom_hide, zoom_reconcile, zoom_show, AnchorBox, Detail, ShowReq,
+    Shown, ZoomEnv, ZoomStore, POOL_ONLY_CARD_ID,
 };
 use crate::components::js_number_text;
 use crate::i18n::Tr;
@@ -461,9 +461,16 @@ fn trim_rows(grid: &HtmlElement, rows_to_drop: f64, trimmed: &mut u32) -> f64 {
     let (need_rows, keep_items) = fit_pop_keep_items(f64::from(items), cols, rows_to_drop, 1.0);
     let mut left = items;
     while f64::from(left) > keep_items {
-        let Some(last) = grid.last_element_child() else {
+        let Some(mut last) = grid.last_element_child() else {
             break;
         };
+        // 背面牌代表 ×n 张、排在末尾：留着它，从它前面的已知牌裁
+        if last.class_list().contains("pop-back") {
+            let Some(prev) = last.previous_element_sibling() else {
+                break;
+            };
+            last = prev;
+        }
         if grid.remove_child(&last).is_err() {
             break;
         }
@@ -522,7 +529,12 @@ fn fit_pop_to_viewport(pop: &HtmlElement) {
     }
     let grids: Vec<HtmlElement> = query_all(pop, ".pop-rel-grid")
         .into_iter()
-        .filter(|g| g.closest(".pop-genpool").ok().flatten().is_none())
+        .filter(|g| {
+            g.closest(".pop-genpool, .pop-possible")
+                .ok()
+                .flatten()
+                .is_none()
+        })
         .collect();
     let mut trimmed = 0_u32;
     let mut last_row_h = FIT_ROW_FALLBACK_STRIP + FIT_GRID_GAP;
@@ -775,19 +787,17 @@ fn install_overlay_listeners() {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 「可能的牌」区块（TS `buildPopSideBlocks` 的 usePossible 分支）：`.pop-related-wrap.pop-possible`。
+/// 「可能的牌」区块（TS `buildPopSideBlocks` 的 usePossible 分支）：`.pop-related-wrap.pop-possible`。全部列出
+/// （MARK-1），网格超高时在区块内滚动，裁高不裁这一块。
 fn possible_section(cards: &[CardLiteVM], tr: Tr, locale: &'static str) -> Option<AnyView> {
-    if cards.is_empty() {
-        return None;
-    }
-    let shown: Vec<_> = head(cards, POP_REL_MAX).iter().collect();
-    let hidden = cards.len() - shown.len();
-    let more = (hidden > 0).then(|| {
-        let n = hidden.to_string();
-        view! { <div class="pop-rel-more">{tr.fmt("pop.more", &[("n", n.as_str())])}</div> }
-    });
-    let group = pop_rel_group(tr.t("pop.possiblePool")(), shown, locale);
-    Some(view! { <div class="pop-related-wrap pop-possible">{group}{more}</div> }.into_any())
+    let group = pop_rel_group(
+        "pop-title",
+        tr.t("pop.possiblePool")(),
+        cards.iter().collect(),
+        None,
+        locale,
+    )?;
+    Some(view! { <div class="pop-related-wrap pop-possible">{group}</div> }.into_any())
 }
 
 /// 侧栏（TS `buildPopSideBlocks` → `mountPopRelated`）：纯池子锚点立即铺池；其余详情到达后铺
