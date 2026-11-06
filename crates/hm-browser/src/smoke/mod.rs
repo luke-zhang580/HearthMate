@@ -35,14 +35,14 @@ use crate::json::J;
 /// 宿主替身：原样注入（早于页面任何脚本执行）。
 const MOCK_JS: &str = include_str!("../../assets/tauri-mock.js");
 
-/// 主窗页（相对 frontendDist；`scripts/lib/mainWindow.mjs` 的 `MAIN_PAGE`）：WASM 主窗。
+/// 主窗页（相对 frontendDist；`xtask/src/main_window.rs` 的 `MAIN_PAGE`）：WASM 主窗。
 const MAIN_PAGE: &str = "index.html";
-/// 悬浮层 / 独立面板页（相对 frontendDist 根；`scripts/lib/mainWindow.mjs` 的 `OVERLAY_PAGE`）：hm-ui 悬浮层页。
+/// 悬浮层 / 独立面板页（相对 frontendDist 根；`xtask/src/main_window.rs` 的 `OVERLAY_PAGE`）：hm-ui 悬浮层页。
 /// r15 起是唯一的悬浮层页（TS 的 `renderer/overlay.html` 已删）。
 pub const OVERLAY_PAGE: &str = "overlay.html";
 const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
 
-/// tauri.conf.json 的主窗 `url` 必须是 [`MAIN_PAGE`]（`scripts/lib/mainWindow.mjs` 的 mainPage / assertMainPage）。
+/// tauri.conf.json 的主窗 `url` 必须是 [`MAIN_PAGE`]（`xtask/src/main_window.rs` 的 `main_page` / `assert_main_page`）。
 fn conf_main_page(repo: &Path) -> R<&'static str> {
     let conf = scenarios::load_json(repo, TAURI_CONF)?;
     let windows = conf.at(&["app", "windows"]);
