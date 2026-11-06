@@ -260,6 +260,8 @@ pub struct PendingSecretElim {
     /// 打出这次移动所在的最内层块。块序号单调递增：奥秘触发的根块序号比它大，说明打出所在的
     /// 根动作已经结束；不大于它则仍在同一根动作里。`None` = 不知道，任何对手奥秘触发都作废。
     pub(crate) play_block_seq: Option<i64>,
+    /// 只在这次打出封口时的目标是随从才落账（扰咒术）。
+    pub(crate) require_minion_target: bool,
 }
 
 impl Clone for PendingSecretElim {
@@ -270,6 +272,7 @@ impl Clone for PendingSecretElim {
             require_in_play_entity_id: self.require_in_play_entity_id,
             play: self.play.as_ref().map(PlayTargetObservation::detached),
             play_block_seq: self.play_block_seq,
+            require_minion_target: self.require_minion_target,
         }
     }
 }

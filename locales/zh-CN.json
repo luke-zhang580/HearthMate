@@ -1106,6 +1106,7 @@
   "secretTrig.MINION_DEALT_DAMAGE": "随从伤害",
   "secretTrig.OWNER_TURN_START": "对手回合开始",
   "secretTrig.HERO_POWER_USED": "英雄技能",
+  "secretTrig.SPELL_TARGETS_MINION": "法术指向随从",
   "overlay.turnRope": "拉绳",
   "overlay.turnBudgetTip": "回合计时自日志读到 TURN 起算，与客户端可能相差数秒；75 秒拉绳",
   "overlay.matchClock": "对局 {t}",

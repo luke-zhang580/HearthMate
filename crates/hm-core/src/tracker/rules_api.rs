@@ -92,6 +92,8 @@ pub enum SecretTrigger {
     OwnerTurnStart,
     /// 我方使用英雄技能
     HeroPowerUsed,
+    /// 我方法术以随从为目标（封口、未被反制后落账）
+    SpellTargetsMinion,
 }
 
 impl SecretTrigger {
@@ -113,6 +115,7 @@ impl SecretTrigger {
             Self::MinionDealtDamage => "MINION_DEALT_DAMAGE",
             Self::OwnerTurnStart => "OWNER_TURN_START",
             Self::HeroPowerUsed => "HERO_POWER_USED",
+            Self::SpellTargetsMinion => "SPELL_TARGETS_MINION",
         }
     }
 }
@@ -148,7 +151,7 @@ pub struct SecretTriggerCtx {
     pub is_actor_turn: Option<bool>,
     /// 奥秘所有者场上有卡库未确认类型的实体
     pub owner_has_unknown_in_play: Option<bool>,
-    /// `MINION_DEALT_DAMAGE`：我方随从本次单笔造成的伤害量
+    /// `MINION_DEALT_DAMAGE`：我方随从本次单笔打掉的生命值（英雄扣掉护甲吸收的量）
     pub minion_damage_dealt: Option<i64>,
     /// 奥秘方英雄在我方本回合是否受过伤（非公平游戏用）
     pub owner_hero_damaged_this_turn: Option<bool>,

@@ -74,6 +74,7 @@ fn trigger_in(t: ApiTrigger) -> SecretTrigger {
         ApiTrigger::MinionDealtDamage => SecretTrigger::MinionDealtDamage,
         ApiTrigger::OwnerTurnStart => SecretTrigger::OwnerTurnStart,
         ApiTrigger::HeroPowerUsed => SecretTrigger::HeroPowerUsed,
+        ApiTrigger::SpellTargetsMinion => SecretTrigger::SpellTargetsMinion,
     }
 }
 
@@ -94,6 +95,7 @@ fn trigger_out(t: SecretTrigger) -> ApiTrigger {
         SecretTrigger::MinionDealtDamage => ApiTrigger::MinionDealtDamage,
         SecretTrigger::OwnerTurnStart => ApiTrigger::OwnerTurnStart,
         SecretTrigger::HeroPowerUsed => ApiTrigger::HeroPowerUsed,
+        SecretTrigger::SpellTargetsMinion => ApiTrigger::SpellTargetsMinion,
     }
 }
 
@@ -330,7 +332,7 @@ mod tests {
         for t in SECRET_TRIGGERS_ALL {
             assert_eq!(trigger_in(trigger_out(t)), t);
         }
-        // trait 侧的 14 个变体也各走一遍（两边同集）
+        // trait 侧的 15 个变体也各走一遍（两边同集）
         for t in [
             ApiTrigger::MinionPlayed,
             ApiTrigger::SpellPlayed,
@@ -346,6 +348,7 @@ mod tests {
             ApiTrigger::MinionDealtDamage,
             ApiTrigger::OwnerTurnStart,
             ApiTrigger::HeroPowerUsed,
+            ApiTrigger::SpellTargetsMinion,
         ] {
             assert_eq!(trigger_in(t).as_str(), t.as_str());
         }

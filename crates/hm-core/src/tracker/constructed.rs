@@ -1804,6 +1804,7 @@ impl Tracker {
             controller,
             is_hero,
             amount,
+            armor_absorbed,
             attacker_entity_id,
             attacker_controller,
             attacker_is_minion,
@@ -1822,14 +1823,19 @@ impl Tracker {
                 self.cs.opp_damage_on_turn = self.cs.opp_damage_on_turn.saturating_add(*amount);
             }
         }
-        // 清算（CS3_016）：归因 + 回合闸门 + 攻击者存活门
+        // 清算（CS3_016）：归因 + 回合闸门 + 攻击者存活门。按生命值真掉的部分判（宁可漏排除）：英雄扣掉护甲吸收的量，
+        // 吸收量未知就不给
         if self.cs.game.my_turn
             && attacker_entity_id.is_some()
             && *attacker_controller == Some(self.cs.my_player_id)
             && *attacker_is_minion == Some(true)
         {
             let extra = SecretTriggerCtx {
-                minion_damage_dealt: Some(*amount),
+                minion_damage_dealt: if *is_hero {
+                    armor_absorbed.map(|absorbed| amount.saturating_sub(absorbed))
+                } else {
+                    Some(*amount)
+                },
                 ..SecretTriggerCtx::default()
             };
             self.fire_secret_trigger(
@@ -2835,8 +2841,18 @@ impl Tracker {
                             SecretTrigger::SpellPlayed,
                             None,
                             None,
-                            play,
+                            play.clone(),
                         );
+                        // 目标要等 PLAY 封口才知道是不是随从
+                        if let Some(play) = play {
+                            self.queue_secret_trigger(
+                                SecretTrigger::SpellTargetsMinion,
+                                None,
+                                None,
+                                Some(play),
+                                true,
+                            );
+                        }
                     }
                 }
                 let mechanics = card.as_ref().and_then(|c| c.mechanics.clone());
@@ -3458,6 +3474,17 @@ impl Tracker {
     }
 
     fn apply_secret_elimination(&mut self, p: PendingSecretElim) {
+        if p.require_minion_target
+            && !matches!(
+                p.play.as_ref().map(PlayTargetObservation::resolution),
+                Some(PlayResolution::Sealed {
+                    target: crate::events::PlayTarget::Character { minion: true, .. },
+                    countered: false,
+                })
+            )
+        {
+            return;
+        }
         // 存活门：清算要摧毁造成伤害的随从。
         if p.require_in_play_entity_id
             .is_some_and(|eid| !self.cs.minions_in_play.contains_key(&eid))
@@ -3493,6 +3520,17 @@ impl Tracker {
         extra: Option<&SecretTriggerCtx>,
         require_in_play_entity_id: Option<i64>,
         play: Option<(PlayTargetObservation, Option<i64>)>,
+    ) {
+        self.queue_secret_trigger(trigger, extra, require_in_play_entity_id, play, false);
+    }
+
+    fn queue_secret_trigger(
+        &mut self,
+        trigger: SecretTrigger,
+        extra: Option<&SecretTriggerCtx>,
+        require_in_play_entity_id: Option<i64>,
+        play: Option<(PlayTargetObservation, Option<i64>)>,
+        require_minion_target: bool,
     ) {
         if self.cs.active_secrets.is_empty() {
             return;
@@ -3543,6 +3581,7 @@ impl Tracker {
             require_in_play_entity_id,
             play,
             play_block_seq: play_block_seq.flatten(),
+            require_minion_target,
         });
     }
 
@@ -4677,6 +4716,24 @@ mod tests {
         assert_eq!(line, batch);
         assert!(batch.contains("EX1_287"), "施法无响应：{batch:?}");
         assert!(!batch.contains("EX1_610"), "奥秘响应了这次攻击：{batch:?}");
+    }
+
+    /// 扰咒术：法术以随从为目标、封口未被反制才排除；以英雄为目标不排除。
+    #[test]
+    fn spellbender_needs_a_spell_on_a_minion() {
+        for (target, on_minion) in [(60, true), (11, false)] {
+            let log = format!(
+                ">PLAY 100 {target}\n@100 CARD_TARGET={target}\n@100 z=PLAY\n@100 z=GRAVEYARD\n.\n@1 TURN=4\n@3 CURRENT_PLAYER=1"
+            );
+            let [line, batch] = BOTH.map(|chunk| elims(&table(&log, chunk), 51));
+            assert_eq!(line, batch);
+            assert!(batch.contains("EX1_287"), "target={target}: {batch:?}");
+            assert_eq!(
+                batch.contains("tt_010"),
+                on_minion,
+                "target={target}: {batch:?}"
+            );
+        }
     }
 
     #[test]

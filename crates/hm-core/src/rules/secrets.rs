@@ -25,8 +25,6 @@
 //!   现有「触发揭示作废整批排除」已覆盖；c) 英雄存活且无揭示 → 只可能是免疫 /
 //!   伤害被改写 / 多段结算错位，恰好全是必须防御「不排除」的歧义场景。
 //!   收益为零、误排除风险为正，故不解析 `PREDAMAGE`、不做寒冰屏障排除（仅手动）。
-//! * **扰咒术 Spellbender（tt_010）**：要分出法术目标是随从还是英雄，等解析器在
-//!   `PlayTarget::Character` 上给出 `minion` 后再登记。
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -106,6 +104,8 @@ dsl_names! {
         OwnerTurnStart = "OWNER_TURN_START",
         /// 我方使用英雄技能（英雄技能使用次数标签上涨；毒镖陷阱用）。
         HeroPowerUsed = "HERO_POWER_USED",
+        /// 我方法术以随从为目标（PLAY 封口、未被反制才落账；扰咒术用）。
+        SpellTargetsMinion = "SPELL_TARGETS_MINION",
     }
     /// 全部触发；触发表里不认识的名字装表时丢弃并留痕（表脏了就少排除几张，绝不按不认识的名字误排除）。
     pub const SECRET_TRIGGERS_ALL;
@@ -178,10 +178,10 @@ pub struct SecretTriggerCtx {
     /// 「恰好 N 个随从」类条件在未知实体存在时不得用下界计数下结论。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_has_unknown_in_play: Option<bool>,
-    /// `MINION_DEALT_DAMAGE`：我方随从本次单笔造成的伤害量（`DAMAGE` 标签一次增量）。
+    /// `MINION_DEALT_DAMAGE`：我方随从本次单笔打掉的生命值（`Meta=DAMAGE`；打在英雄身上扣掉护甲吸收的量，
+    /// 与 HDT 一致，吸收量未知时省略）。
     ///
-    /// 护甲吸收的部分不产生增量、多段 / 多目标不累加——单笔口径是真实造成量的下界，
-    /// 只会低估（漏排除方向安全）。未知时省略，清算不得排除。
+    /// 多段 / 多目标不累加——单笔口径只会低估（漏排除方向安全）。未知时省略，清算不得排除。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minion_damage_dealt: Option<i64>,
     /// 奥秘方英雄在我方本回合是否受过伤（生命值伤害与护甲下降都算；非公平游戏用）。

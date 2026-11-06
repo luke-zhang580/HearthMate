@@ -1,5 +1,6 @@
 //! R21c：奥秘方回合开始（`OWNER_TURN_START`）、毒镖陷阱（`HERO_POWER_USED`）、非公平游戏
-//! （`ownerHeroUndamagedThisTurn`）三处排除的接线（`card-support-questions.md` 本轮已自行确定）。
+//! （`ownerHeroUndamagedThisTurn`）三处排除的接线（`card-support-questions.md` 本轮已自行确定）；
+//! R21d：清算（`MINION_DEALT_DAMAGE`）按生命值真掉的部分。
 //!
 //! 事件一律经 JSON 构造；场上只有一个对手奥秘时排除立即落账，直接读 `active_secrets`。
 
@@ -133,4 +134,35 @@ fn rigged_faire_game_needs_an_undamaged_opponent_turn() {
         ],
     );
     assert!(!excluded(&t, "DMF_107"));
+}
+
+/// 清算：我方随从单笔打掉 3 点以上生命值才排除；打在英雄身上扣掉护甲吸收的量，吸收量未知不排除。
+#[test]
+fn reckoning_counts_only_health_lost() {
+    let damage = |target: i64, is_hero: bool, amount: i64, absorbed: Option<i64>| {
+        let card_id = if is_hero { "HERO_01" } else { "M2" };
+        let mut ev = json!({
+            "type": "damage", "entityId": target, "controller": 2,
+            "cardId": card_id, "isHero": is_hero, "amount": amount,
+            "attackerEntityId": 70, "attackerController": 1, "attackerIsMinion": true
+        });
+        if let Some(absorbed) = absorbed {
+            ev["armorAbsorbed"] = json!(absorbed);
+        }
+        ev
+    };
+    for (ev, want) in [
+        (damage(64, true, 4, Some(0)), true),
+        (damage(64, true, 4, Some(2)), false),
+        (damage(64, true, 4, None), false),
+        (damage(60, false, 3, None), true),
+    ] {
+        let context = ev.to_string();
+        let mut t = started();
+        feed(
+            &mut t,
+            vec![zone(70, "M2", 1, "HAND", "PLAY"), ev, turn(4, 2)],
+        );
+        assert_eq!(excluded(&t, "CS3_016"), want, "{context}");
+    }
 }
