@@ -55,7 +55,7 @@ pub(super) struct CardHead {
 /// 一张父卡（`.arena-draft-card-widget`）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Widget {
-    /// `arena-draft-card-widget` + `arena-offer-best` / `arena-offer-low-data`
+    /// `arena-draft-card-widget` + `arena-offer-best`
     pub class: String,
     /// 整块的 `data-tip` / `title`；空串不挂
     pub tip: Option<String>,
@@ -124,9 +124,6 @@ fn widget(tr: Tr, lang: &str, w: &ArenaDraftWidgetVM, with_head: bool) -> Widget
     let mut class = String::from("arena-draft-card-widget");
     if w.recommended {
         class.push_str(" arena-offer-best");
-    }
-    if w.low_data {
-        class.push_str(" arena-offer-low-data");
     }
     Widget {
         class,
@@ -670,8 +667,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            widgets[2].class,
-            "arena-draft-card-widget arena-offer-low-data"
+            widgets[2].class, "arena-draft-card-widget",
+            "低样本不挂修饰类"
         );
         assert!(
             widgets.iter().all(|w| w.package.is_none()),
