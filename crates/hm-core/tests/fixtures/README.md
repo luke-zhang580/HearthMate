@@ -2,7 +2,7 @@
 
 | 文件                       | 内容                                                                      | 谁读                                                            | 怎么更新                                                                                         |
 | -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `appstate.sample.json`     | 契约往返用的 `AppState` 饱和样本                                          | `tests/contract_roundtrip.rs`、hm-ui 若干单测（`include_str!`） | `cargo xtask gen-contract-fixture`（JS 版 `scripts/gen-rust-contract-fixture.mjs` 并存期同口径） |
+| `appstate.sample.json`     | 契约往返用的 `AppState` 饱和样本                                          | `tests/contract_roundtrip.rs`、hm-ui 若干单测（`include_str!`） | `cargo xtask gen-contract-fixture`                                                               |
 | `reference-data-race.json` | `@firestone-hs/reference-data` 的 `Race` 枚举（`TAG_RACE` 整型 ↔ 种族名） | `tests/bg_tribes_reference.rs`                                  | 见下文，手工刷新                                                                                 |
 
 ## reference-data-race.json
