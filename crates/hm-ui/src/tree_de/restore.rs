@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn restore_reader_preserves_preview_order_generations_and_large_counts() {
-        for legacy in [false, true] {
+        for scheduled in [false, true] {
             let wire = json!({"ok":true,"preview":{
                 "sourceName":"备份/~原始包",
                 "entries":[
@@ -70,10 +70,10 @@ mod tests {
                     {"name":"replays","kind":"tree","bytes":0,"replacesCurrent":false}
                 ],
                 "displaced":["pending-matches.json","matches.clear-journal.json"],
-                "retainedTrees":["skins","replays"],"legacy":legacy,
+                "retainedTrees":["skins","replays"],"legacy":false,
                 "skippedLines":[{"file":"matches.json.wal","lines":u64::MAX},
                     {"file":"matches.archive.jsonl","lines":1}],
-                "replacesScheduledRestore":!legacy,
+                "replacesScheduledRestore":scheduled,
                 "createdAt":"2026-10-27T01:02:03Z","appVersion":"0.9.0"
             }});
             let decoded = restore_data(&wire).unwrap();
@@ -86,8 +86,7 @@ mod tests {
             assert_eq!(p.retained_trees, ["skins", "replays"]);
             assert_eq!(p.skipped_lines[0].lines, u64::MAX);
             assert_eq!(p.skipped_lines[1].file, "matches.archive.jsonl");
-            assert_eq!(p.legacy, legacy);
-            assert_eq!(p.replaces_scheduled_restore, !legacy);
+            assert_eq!(p.replaces_scheduled_restore, scheduled);
             check_tree_with(wire.clone(), restore_data);
             for kind in [
                 json!({"file":null}),

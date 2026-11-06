@@ -579,7 +579,7 @@ fn records_in_scope_dedupes_active_over_archive() {
     assert_eq!(months_total, 1, "按月胜负也不重复计");
 }
 
-/// B4-04①：恢复一份不含归档的旧备份——现存归档（其中的记录在备份快照里仍在活动集）要一并挪进
+/// B4-04①：恢复一份不含归档的备份（备份时还没滚动过）——现存归档（其中的记录在备份快照里仍在活动集）要一并挪进
 /// 回滚目录，否则同一局同时在活动集与归档里，且之后每次滚动还会把它们再归档一遍。
 #[test]
 fn restoring_a_backup_without_archive_does_not_duplicate_records() {
@@ -595,13 +595,23 @@ fn restoring_a_backup_without_archive_does_not_duplicate_records() {
             s.append(&rec(i)).expect("append");
         }
     }
-    let backup = dir.path().join("hearthmate-backup-x");
-    std::fs::create_dir_all(&backup).expect("mkdir");
-    for name in ["matches.json", "matches.json.wal"] {
-        if ud.join(name).exists() {
-            std::fs::copy(ud.join(name), backup.join(name)).expect("copy");
-        }
-    }
+    let (backup, _) = hm_data::fs::backup::publish_backup(
+        &dir.path().join("pkgs"),
+        &ud,
+        "test",
+        "2026-11-07T00:00:00.000Z",
+        1,
+        "",
+        &[],
+        |staging| {
+            hm_data::fs::backup::backup_copy_user_data_files(
+                &["matches.json", "matches.json.wal"],
+                &ud,
+                staging,
+            )
+        },
+    )
+    .expect("不含归档的备份");
     {
         let mut s = MatchStore::open(&file, opts());
         for i in 1990..2020 {

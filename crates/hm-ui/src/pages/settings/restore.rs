@@ -68,9 +68,6 @@ fn preview_content(dict: &I18n, preview: &RestorePreview) -> Option<Element> {
         body.heading(&dict.text("restore.preview.retained"), "");
         body.list("", &preview.retained_trees);
     }
-    if preview.legacy {
-        body.paragraph(&dict.text("restore.preview.legacy"), "note warn");
-    }
     if !preview.skipped_lines.is_empty() {
         body.heading(&dict.text("restore.preview.skipped"), "");
         let lines: Vec<String> = preview

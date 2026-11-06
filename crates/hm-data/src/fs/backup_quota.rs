@@ -5,8 +5,8 @@
 //! （清除前 / 恢复前 / 恢复残留两类），**每一类始终保留最新一份**（最近一次撤销清除 / 撤销恢复仍可用）；
 //! 清完仍超限由界面弹窗请用户选（[`QuotaReport::over_cap`] + [`delete_backup_packages`]）。
 //!
-//! 清点范围与 [`discover_backup_dirs`] 相同：新版 `userData/backups/` 与旧版 userData 根目录下
-//! `hearthmate-backup-` 前缀的目录。种类按目录名后缀判定（[`BackupKind::from_dir_name`]）。
+//! 清点范围同 [`discover_backup_dirs`]：`userData/backups/` 下 `hearthmate-backup-` 前缀的目录。
+//! 种类按目录名后缀判定（[`BackupKind::from_dir_name`]）。删除一律经 [`remove_dir_via_tomb`]（NET-10）。
 //! 本模块只依赖 `fs` 内部与 std（mod-cycles 棘轮：不引 `matches` / `decklib` 等）。
 //!
 //! 既有的「清除前备份只留 3 份」（[`super::backup::prune_pre_clear_backups`]）照旧，与这里的上限各管各的。
@@ -20,8 +20,8 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use super::backup::{
-    discover_backup_dirs, is_backup_dir_name, latest_pre_clear_backup, BACKUP_DIR_PREFIX,
-    PRE_CLEAR_BACKUP_SUFFIX,
+    discover_backup_dirs, is_backup_dir_name, latest_pre_clear_backup, remove_dir_via_tomb,
+    sweep_backup_leftovers, BACKUP_DIR_PREFIX, PRE_CLEAR_BACKUP_SUFFIX,
 };
 use super::restore::{
     iso_utc, PRE_RESTORE_BACKUP_SUFFIX, RESTORE_PREVIOUS_BACKUP_SUFFIX,
@@ -127,7 +127,7 @@ pub fn backup_usage(user_data: &Path, cap_bytes: u64) -> QuotaReport {
 /// 两份都留）；[`BackupKind::Manual`] 从不删。删除失败的包跳过并 warn，不中断，结束时重新清点一次总量。
 /// `cap_bytes == 0` 视为不限：只统计、不删、`over_cap` 为假。
 pub fn enforce_backup_quota(user_data: &Path, cap_bytes: u64) -> QuotaReport {
-    sweep_deleting_leftovers(user_data);
+    sweep_backup_leftovers(user_data, crate::clock::system_now_ms());
     let found = scan(user_data);
     let mut total = total_bytes(&found);
     if cap_bytes == 0 || total <= cap_bytes {
@@ -144,7 +144,7 @@ pub fn enforce_backup_quota(user_data: &Path, cap_bytes: u64) -> QuotaReport {
         if !item.pkg.kind.is_auto() || protected.contains(&item.path) {
             continue;
         }
-        match remove_backup_dir(&item.path) {
+        match remove_dir_via_tomb(&item.path) {
             Ok(()) => {
                 total = total.saturating_sub(item.pkg.bytes);
                 pruned.push(item.pkg.name.clone());
@@ -174,15 +174,15 @@ pub fn enforce_backup_quota(user_data: &Path, cap_bytes: u64) -> QuotaReport {
 /// **校验先行、全有或全无**：`names` 里任一名字为空、含 `/` / `\` / `..`、或不在当下
 /// [`list_backup_packages`] 的清单里，返回 [`FsError::BackupNameRejected`]，**一个都不删**。
 ///
-/// 校验通过后逐个经 [`remove_backup_dir`]（先改名移出清单再删，删不了时整包原样保留）删除（同名在新旧两处都有时两处都删；重复的名字只处理一次）。
+/// 校验通过后逐个经 [`remove_dir_via_tomb`]（先改名移出清单再删，删不了时整包原样保留）删除（重复的名字只处理一次）。
 /// **I/O 失败不返回 `Err`**：失败项 warn 后跳过，返回 `Ok(实际删掉的名字)`——调用方拿它与请求的
-/// `names` 比对，差集即删除失败的包（可能已删掉一部分文件，重新 [`list_backup_packages`] 可见现状）。
+/// `names` 比对，差集即删除失败的包（整包原样保留，重新 [`list_backup_packages`] 可见现状）。
 /// 删除时目录已不存在算删掉了。
 ///
 /// # Errors
 /// 名字校验不通过时返回 [`FsError::BackupNameRejected`]（此时未删任何包）。
 pub fn delete_backup_packages(user_data: &Path, names: &[String]) -> Result<Vec<String>, FsError> {
-    sweep_deleting_leftovers(user_data);
+    sweep_backup_leftovers(user_data, crate::clock::system_now_ms());
     // 与 list_backup_packages 同一来源（discover_backup_dirs 只收 UTF-8 名），这里不必算体积
     let listed: Vec<(String, PathBuf)> = discover_backup_dirs(user_data)
         .into_iter()
@@ -213,7 +213,7 @@ pub fn delete_backup_packages(user_data: &Path, names: &[String]) -> Result<Vec<
         }
         let mut all_gone = true;
         for (_, dir) in listed.iter().filter(|(n, _)| n == name) {
-            match remove_backup_dir(dir) {
+            match remove_dir_via_tomb(dir) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => {
@@ -227,54 +227,6 @@ pub fn delete_backup_packages(user_data: &Path, names: &[String]) -> Result<Vec<
         }
     }
     Ok(deleted)
-}
-
-/// 正在删除的备份包的临时目录名前缀（不以 `hearthmate-backup-` 开头，不会被当成备份包列出或恢复）。
-const DELETING_PREFIX: &str = ".hm-deleting-";
-
-/// 删一个备份包，不留「删了一半、仍以备份包名出现」的残缺包：先在同目录原子改名为 `.hm-deleting-<名>-<纳秒>`，
-/// 改名失败（Windows 上包内有文件被占用时即失败）= 一个文件都没动，原样返回错误，调用方据此报「已保留」；
-/// 改名成功后整树删除，删不净的残留已不在备份清单里，下次清点时由 [`sweep_deleting_leftovers`] 补删。
-fn remove_backup_dir(dir: &Path) -> io::Result<()> {
-    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name().and_then(|n| n.to_str()))
-    else {
-        return fs::remove_dir_all(dir);
-    };
-    let nanos = std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let tomb = parent.join(format!("{DELETING_PREFIX}{name}-{nanos}"));
-    fs::rename(dir, &tomb)?;
-    if let Err(e) = fs::remove_dir_all(&tomb) {
-        tracing::warn!(
-            "[backup] 备份包已移出清单，残留未删净 {}：{e}（下次清点补删）",
-            tomb.display()
-        );
-    }
-    Ok(())
-}
-
-/// 补删上次没删净的 `.hm-deleting-*` 残留（新版 `backups/` 与旧版 userData 根目录两处）。失败只记日志。
-fn sweep_deleting_leftovers(user_data: &Path) {
-    for root in [
-        super::backup::backups_dir(user_data),
-        user_data.to_path_buf(),
-    ] {
-        let Ok(entries) = fs::read_dir(&root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let is_tomb = entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(DELETING_PREFIX));
-            if is_tomb && entry.file_type().is_ok_and(|t| t.is_dir()) {
-                if let Err(e) = fs::remove_dir_all(entry.path()) {
-                    tracing::warn!("[backup] 补删残留 {} 失败：{e}", entry.path().display());
-                }
-            }
-        }
-    }
 }
 
 fn report(total_bytes: u64, cap_bytes: u64, pruned: Vec<String>) -> QuotaReport {
@@ -605,14 +557,14 @@ mod tests {
         assert_eq!(normalize_iso("2026-10-05T01:02:03.Z"), None);
     }
 
-    /// 排序按 created_at 新 → 旧，跨新旧两处目录混排；manifest 时间可改变名字序。
+    /// 排序按 created_at 新 → 旧；manifest 时间可改变名字序。
     #[test]
     fn packages_sorted_newest_first() {
         let (_tmp, user) = user_dir();
         let root = backups_dir(&user);
         make_pkg(&root, "2026-10-01T00-00-00-000Z", 1);
         make_pkg(&root, "2026-10-03T00-00-00-000Z-pre-clear", 1);
-        make_pkg(&user, "2026-10-02T00-00-00-000Z", 1);
+        make_pkg(&root, "2026-10-02T00-00-00-000Z", 1);
         let late = make_pkg(&root, "2026-09-01T00-00-00-000Z-pre-restore", 1);
         fs::write(
             late.join("manifest.json"),
@@ -631,26 +583,28 @@ mod tests {
         );
     }
 
-    /// 旧版落在 userData 根目录的备份包也列出；非前缀目录、前缀同名的文件、暂存目录不算。
+    /// 只清点 `backups/`：userData 根目录下的同名目录不列出、不计占用，按名删除时当作不在清单里（一个都不删）；
+    /// 非前缀目录、前缀同名的文件、暂存目录也不算。
     #[test]
-    fn legacy_root_packages_are_listed() {
+    fn only_packages_under_backups_are_counted() {
         let (_tmp, user) = user_dir();
-        make_pkg(&user, "2025-01-01T00-00-00-000Z", 7);
-        make_pkg(&backups_dir(&user), "2026-10-01T00-00-00-000Z", 3);
-        fs::create_dir_all(user.join("not-a-backup")).expect("mkdir");
-        fs::write(user.join("hearthmate-backup-file"), b"x").expect("写");
-        fs::create_dir_all(user.join(".hearthmate-backup-1-2.tmp")).expect("mkdir");
+        let root_pkg = make_pkg(&user, "2025-01-01T00-00-00-000Z", 7);
+        let root = backups_dir(&user);
+        make_pkg(&root, "2026-10-01T00-00-00-000Z", 3);
+        fs::create_dir_all(root.join("not-a-backup")).expect("mkdir");
+        fs::write(root.join("hearthmate-backup-file"), b"x").expect("写");
+        fs::create_dir_all(root.join(".hearthmate-backup-1-2.tmp")).expect("mkdir");
         let listed = list_backup_packages(&user);
         assert_eq!(
             names(&listed),
-            vec![
-                "hearthmate-backup-2026-10-01T00-00-00-000Z",
-                "hearthmate-backup-2025-01-01T00-00-00-000Z",
-            ]
+            vec!["hearthmate-backup-2026-10-01T00-00-00-000Z"]
         );
-        assert_eq!(listed[1].kind, BackupKind::Manual);
-        assert_eq!(listed[1].bytes, 7);
-        assert_eq!(backup_usage(&user, 0).total_bytes, 10);
+        assert_eq!(listed[0].kind, BackupKind::Manual);
+        assert_eq!(backup_usage(&user, 0).total_bytes, 3);
+        let err = delete_backup_packages(&user, &[pkg_name("2025-01-01T00-00-00-000Z")])
+            .expect_err("根目录的不在清单里");
+        assert!(matches!(err, FsError::BackupNameRejected { .. }), "{err}");
+        assert!(root_pkg.exists());
     }
 
     /// 8 个包各 100 字节：手动 1 个；清除前 3 个、恢复前 2 个、两类恢复残留各 1 个。
@@ -749,7 +703,7 @@ mod tests {
         let root = backups_dir(&user);
         make_pkg(&root, "2026-09-01T00-00-00-000Z", 100);
         make_pkg(&root, "2026-09-02T00-00-00-000Z", 100);
-        make_pkg(&user, "2025-09-03T00-00-00-000Z", 100);
+        make_pkg(&root, "2025-09-03T00-00-00-000Z", 100);
         let report = enforce_backup_quota(&user, 150);
         assert!(report.pruned.is_empty());
         assert_eq!(report.total_bytes, 300);
@@ -776,12 +730,12 @@ mod tests {
         assert_eq!(list_backup_packages(&user).len(), 8);
     }
 
-    /// 按名删除：新旧两处的包都能删；返回实际删掉的名字。
+    /// 按名删除：返回实际删掉的名字；重复的名字只处理一次。
     #[test]
     fn delete_removes_listed_packages() {
         let (_tmp, user) = user_dir();
-        let new_pkg = make_pkg(&backups_dir(&user), "2026-10-01T00-00-00-000Z", 1);
-        let old_pkg = make_pkg(&user, "2025-10-01T00-00-00-000Z", 1);
+        let first = make_pkg(&backups_dir(&user), "2026-10-01T00-00-00-000Z", 1);
+        let second = make_pkg(&backups_dir(&user), "2025-10-01T00-00-00-000Z", 1);
         let keep = make_pkg(&backups_dir(&user), "2026-10-02T00-00-00-000Z", 1);
         let req = vec![
             pkg_name("2026-10-01T00-00-00-000Z"),
@@ -796,8 +750,8 @@ mod tests {
                 pkg_name("2025-10-01T00-00-00-000Z"),
             ]
         );
-        assert!(!new_pkg.exists());
-        assert!(!old_pkg.exists());
+        assert!(!first.exists());
+        assert!(!second.exists());
         assert!(keep.exists());
     }
 
@@ -807,14 +761,13 @@ mod tests {
     fn delete_renames_away_before_removing_and_sweeps_leftovers() {
         let (_tmp, user) = user_dir();
         let pkg = make_pkg(&backups_dir(&user), "2026-10-01T00-00-00-000Z", 1);
-        let leftover =
-            backups_dir(&user).join(format!("{DELETING_PREFIX}{BACKUP_DIR_PREFIX}old-1"));
+        let leftover = backups_dir(&user).join(format!(".hm-deleting-{BACKUP_DIR_PREFIX}old-1"));
         fs::create_dir_all(&leftover).expect("建残留");
         fs::write(leftover.join("matches.json"), b"x").expect("写残留");
         assert!(
             names(&list_backup_packages(&user))
                 .iter()
-                .all(|n| !n.starts_with(DELETING_PREFIX)),
+                .all(|n| !n.starts_with(".hm-deleting-")),
             "残留不进清单"
         );
         let deleted =
@@ -834,7 +787,7 @@ mod tests {
     #[test]
     fn enforce_sweeps_deleting_leftovers() {
         let (_tmp, user) = user_dir();
-        let leftover = user.join(format!("{DELETING_PREFIX}x"));
+        let leftover = backups_dir(&user).join(".hm-deleting-x");
         fs::create_dir_all(&leftover).expect("建残留");
         let _ = enforce_backup_quota(&user, 1);
         assert!(!leftover.exists());

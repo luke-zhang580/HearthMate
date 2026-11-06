@@ -2270,7 +2270,7 @@ mod tests {
         assert!(copied.contains(&"settings.json") && copied.contains(&"decks.json"));
     }
 
-    /// 恢复：只搬白名单，空目录回 `empty`。IR2-B-02（C2-12 ③）：原先打的是只在测试里用的
+    /// 恢复：只搬白名单；没有清单的目录是 `invalid`，空 userData 的备份回 `empty`。IR2-B-02（C2-12 ③）：原先打的是只在测试里用的
     /// `backup::restore_user_data_files` 副本（拿掉生产 `stage_restore` 的白名单它照样绿）；
     /// 改打生产入口 `restore_backup_blocking`（→ `stage_restore`）→ `apply_pending_restore`。
     #[test]
@@ -2302,12 +2302,21 @@ mod tests {
             hm_data::fs::restore::RestoreOutcome::Applied { .. }
         ));
         assert!(!target.path().join("not-in-whitelist.json").exists());
-        let empty = tempfile::tempdir().expect("空备份");
+        let empty = tempfile::tempdir().expect("空目录");
         let none = restore_staged(empty.path(), target.path());
         assert_eq!(
             none,
+            json!({ "ok": false, "error": "invalid", "reason": { "key": "restore.defect.manifest" } }),
+            "没有清单的目录 → error:'invalid'"
+        );
+        let blank = tempfile::tempdir().expect("空 userData");
+        let blank_out = tempfile::tempdir().expect("空备份");
+        let published = run_backup(blank_out.path(), blank.path(), "9.9.9");
+        let blank_pkg = std::path::PathBuf::from(published["path"].as_str().expect("path"));
+        assert_eq!(
+            restore_staged(&blank_pkg, target.path()),
             json!({ "ok": false, "error": "empty" }),
-            "空备份目录 → error:'empty'"
+            "空 userData 的备份 → error:'empty'"
         );
     }
 
@@ -2347,11 +2356,14 @@ mod tests {
     fn restore_stages_and_swaps_in_before_stores_open() {
         let root = tempfile::tempdir().expect("临时目录");
         let ud = root.path().join("userData");
-        let bk = root.path().join("backup");
+        let src = root.path().join("src");
         std::fs::create_dir_all(&ud).expect("mkdir");
-        std::fs::create_dir_all(&bk).expect("mkdir");
+        std::fs::create_dir_all(&src).expect("mkdir");
+        std::fs::write(src.join("arena.json"), "{\"runs\":[],\"restored\":true}")
+            .expect("写备份源");
+        let published = run_backup(&root.path().join("backup"), &src, "9.9.9");
+        let bk = std::path::PathBuf::from(published["path"].as_str().expect("path"));
         std::fs::write(ud.join("arena.json"), "{\"current\":true}").expect("写当前");
-        std::fs::write(bk.join("arena.json"), "{\"runs\":[],\"restored\":true}").expect("写备份");
         let out = restore_staged(&bk, &ud);
         assert_eq!(out["ok"], json!(true), "{out}");
         assert_eq!(out["restored"], json!(["arena.json"]));
@@ -2370,11 +2382,14 @@ mod tests {
             std::fs::read_to_string(ud.join("arena.json")).expect("读"),
             "{\"runs\":[],\"restored\":true}"
         );
-        // 空目录：不暂存、不重启
+        // 没有清单的目录：不暂存、不重启
         let empty = root.path().join("empty");
         std::fs::create_dir_all(&empty).expect("mkdir");
         let out = restore_staged(&empty, &ud);
-        assert_eq!(out, json!({ "ok": false, "error": "empty" }));
+        assert_eq!(
+            out,
+            json!({ "ok": false, "error": "invalid", "reason": { "key": "restore.defect.manifest" } })
+        );
     }
 
     /// IR2-G-10：旧调用也只进入预览，确认消费已选中的 pre-clear 副本，不重新取最新包。
@@ -2789,14 +2804,19 @@ mod tests {
     fn restore_reply_matches_the_hand_built_json() {
         let root = tempfile::tempdir().expect("临时目录");
         let ud = root.path().join("userData");
-        let bk = root.path().join("backup");
+        let src = root.path().join("src");
         std::fs::create_dir_all(&ud).expect("mkdir");
-        std::fs::create_dir_all(&bk).expect("mkdir");
-        std::fs::write(bk.join("arena.json"), "{\"runs\":[]}").expect("写备份");
+        std::fs::create_dir_all(&src).expect("mkdir");
+        std::fs::write(src.join("arena.json"), "{\"runs\":[]}").expect("写备份源");
+        let published = run_backup(&root.path().join("backup"), &src, "9.9.9");
+        let bk = std::path::PathBuf::from(published["path"].as_str().expect("path"));
         let prepared = super::prepare_restore_blocking(&bk, &ud).expect("预览");
         let preview = RestoreDataReply::prepared(prepared.preview().clone());
         let value = wire(&preview);
-        assert_eq!(value["preview"]["sourceName"], json!("backup"));
+        assert_eq!(
+            value["preview"]["sourceName"],
+            json!(bk.file_name().expect("包名").to_string_lossy())
+        );
         assert_eq!(value["preview"]["entries"][0]["kind"], json!("file"));
         assert!(value.get("restarting").is_none());
         assert_eq!(
@@ -2810,11 +2830,13 @@ mod tests {
         );
         let back: RestoreDataReply = serde_json::from_value(wire(&staged)).expect("读回");
         assert_eq!(back, staged);
-        let empty = root.path().join("empty");
-        std::fs::create_dir_all(&empty).expect("mkdir");
+        let blank = root.path().join("blank");
+        std::fs::create_dir_all(&blank).expect("mkdir");
+        let blank_out = run_backup(&root.path().join("blank-backup"), &blank, "9.9.9");
+        let blank_pkg = std::path::PathBuf::from(blank_out["path"].as_str().expect("path"));
         assert_eq!(
-            wire_text(&restore_backup_blocking(&empty, &ud)),
-            wire_text(&json!({ "ok": false, "error": "empty" }))
+            wire_text(&restore_backup_blocking(&blank_pkg, &ud)),
+            r#"{"ok":false,"error":"empty"}"#
         );
         // 取消 / 越权：原 `reply::canceled()` / `forbidden()` 的字节
         assert_eq!(
@@ -2913,10 +2935,12 @@ mod tests {
     fn restore_rejects_a_corrupt_backup_as_invalid() {
         let root = tempfile::tempdir().expect("临时目录");
         let ud = root.path().join("userData");
-        let bk = root.path().join("backup");
+        let src = root.path().join("src");
         std::fs::create_dir_all(&ud).expect("mkdir");
-        std::fs::create_dir_all(&bk).expect("mkdir");
-        std::fs::write(bk.join("matches.json"), "{not json").expect("写坏正文");
+        std::fs::create_dir_all(&src).expect("mkdir");
+        std::fs::write(src.join("matches.json"), "{not json").expect("写坏正文");
+        let published = run_backup(&root.path().join("backup"), &src, "9.9.9");
+        let bk = std::path::PathBuf::from(published["path"].as_str().expect("path"));
         let out = restore_backup_blocking(&bk, &ud);
         assert_eq!(
             wire(&out),
