@@ -1124,7 +1124,7 @@ fn hero_row(h: &BgHeroVM, top_cut: i64, s: &BgPanelSettings) -> BgHeroRowVM {
         } else {
             h.health.to_string()
         },
-        hp_low: h.health + h.armor < HP_LOW,
+        hp_low: h.health.saturating_add(h.armor) < HP_LOW,
         tier: h
             .tech_level
             .map(|level| hero_tier(level, h.tier_ups.as_deref())),

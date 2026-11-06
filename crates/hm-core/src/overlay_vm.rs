@@ -13,7 +13,7 @@
 //! | `overlay.ts` `applyDefaultBlockSets` 的 `matchKey` | `overlay_match_key` |
 //! | `panel.ts` `overlaySettling` | `overlay_settling` |
 //! | `panel.ts` `overlayPhase`（`overlay.ts` `applyPhase` 的入参拼法） | `overlay_phase`（全屏层 / 独立卡组窗两份入参） |
-//! | `panel.ts` `autoExpandKeys` | `auto_expand_keys`（逐分支平移，含按族豁免） |
+//! | `panel.ts` `autoExpandKeys` | `auto_expand_keys`（含按族豁免；`prevPhase` 恒按 `''` 算，见「无帧间状态」） |
 //! | `panel.ts` `mulliganOfferCards(..).length` | `mulligan_offer_len` |
 //! | `panel.ts` `mulliganSectionVisible` | `mulligan_section_visible` |
 //! | `panel.ts` `oppHandMarkersShouldShow`（全屏层，`soloPanel` 恒空） | `opp_hand_markers_should_show` |
@@ -80,12 +80,11 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     let in_game = game.in_game;
     let scene = overlay_scene(game);
     let settling = overlay_settling(in_game, game.result.as_deref(), i.hs.scene.as_deref());
-    // `overlay.ts` `applyPhase` 的入参拼法；`previewable` / `deckHosted` 两项随窗口变，分两份给
+    // `overlay.ts` `applyPhase` 的入参拼法；`previewable` 随窗口变，分两份给
     let phase_of = |previewable: bool| {
         overlay_phase(&PhaseInput {
             previewable,
             drafting: i.hs.arena_offer.is_some(),
-            deck_hosted: true,
             in_game,
             settling,
             no_deck: i.deck.is_none_or(|d| d.cards.is_empty()),
@@ -133,13 +132,12 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         arena: i.arena_draft_ui,
     };
 
-    // 场景默认展开集：上一帧按「本局尚未落过场景」、已展开集按跨局重置后的初值（两族豁免），
-    // 键集是固定折叠键全集——「每键一次」的帧间记账在渲染层（模块头「无帧间状态」）
+    // 场景默认展开集：已展开集按跨局重置后的初值（两族豁免），键集是固定折叠键全集——
+    // 「每键一次」的帧间记账在渲染层（模块头「无帧间状态」）
     let exempt = OVERLAY_FOLD_AUTO_EXEMPT.map(OverlayFoldKey::as_str);
     let keys = OVERLAY_FOLD_KEYS.map(OverlayFoldKey::as_str);
     let auto_expand = auto_expand_keys(&AutoExpandInput {
         scene,
-        prev_scene: None,
         expert: f.expert,
         locked: f.click_through_locked,
         show_effects: f.show_effects,
@@ -198,15 +196,13 @@ fn overlay_settling(in_game: bool, result: Option<&str>, scene: Option<&str>) ->
     !in_game && result.is_some_and(|r| !r.is_empty()) && scene == Some("GAMEPLAY")
 }
 
-/// [`overlay_phase`] 的入参（TS `overlayPhase` 的对象参数）。
+/// [`overlay_phase`] 的入参（TS `overlayPhase` 的对象参数去掉恒真的 `deckHosted`：只给全屏层与独立卡组窗算）。
 #[derive(Debug, Clone, Copy, Default)]
 struct PhaseInput {
     /// 预览开着或本窗口是独立面板窗
     previewable: bool,
     /// `!!hs.arenaOffer`（竞技场选秀：局外但舞台 / 列表要显示）
     drafting: bool,
-    /// 本窗口承载卡组面板（全屏层，或 `?panel=deck`）
-    deck_hosted: bool,
     in_game: bool,
     settling: bool,
     /// `!deck?.cards.length`
@@ -215,11 +211,11 @@ struct PhaseInput {
     bg_game: bool,
 }
 
-/// 卡组面板阶段标记（`panel.ts` `overlayPhase`，§6.13）：只在预览或独立卡组窗里设；竞技场选秀、只承载
-/// opp / bg / arena 的独立窗、结算画面（IR-F-04-r1）都不设；局外 = waiting，局内无卡组 = nodeck（战棋局不进：
-/// 卡组面板整块隐藏，「未检测到卡组」不是战棋的事）。
+/// 卡组面板阶段标记（`panel.ts` `overlayPhase`，§6.13）：只在预览或独立卡组窗里设；竞技场选秀、结算画面
+/// （IR-F-04-r1）都不设（只承载 opp / bg / arena 的独立窗在契约里没有阶段字段）；局外 = waiting，局内无卡组 =
+/// nodeck（战棋局不进：卡组面板整块隐藏，「未检测到卡组」不是战棋的事）。
 fn overlay_phase(o: &PhaseInput) -> Option<OverlayPhase> {
-    if !o.previewable || o.drafting || !o.deck_hosted || o.settling {
+    if !o.previewable || o.drafting || o.settling {
         return None;
     }
     if !o.in_game {
@@ -228,12 +224,10 @@ fn overlay_phase(o: &PhaseInput) -> Option<OverlayPhase> {
     (o.no_deck && !o.bg_game).then_some(OverlayPhase::NoDeck)
 }
 
-/// [`auto_expand_keys`] 的入参（TS `AutoExpandInput`）。
+/// [`auto_expand_keys`] 的入参（TS `AutoExpandInput` 去掉 `prevPhase`：宿主不留帧间状态，恒按 `''` 算）。
 #[derive(Debug, Clone, Copy)]
 struct AutoExpandInput<'a> {
     scene: OverlayScene,
-    /// 上一帧场景；`None` = 本局尚未落过场景（TS `''`）
-    prev_scene: Option<OverlayScene>,
     expert: bool,
     locked: bool,
     show_effects: bool,
@@ -244,12 +238,13 @@ struct AutoExpandInput<'a> {
     keys: &'a [&'a str],
 }
 
-/// 本帧应当自动展开哪些折叠键（`panel.ts` `autoExpandKeys`，§6.4），逐分支平移：
+/// 本帧应当自动展开哪些折叠键（`panel.ts` `autoExpandKeys`，§6.4）：
 ///
 /// - 只增不减：返回的键一律置为展开，永远不返回「该折起」的键；
 /// - 每键本局一次：已在 `auto_expanded` 里的（或其族在里面的）不再返回；
 /// - 专家档与锁定穿透档都按 more 档渲染：本局还没自动展开过的键一次性展开；
-/// - 普通模式：第一次离开等待场景时把开着的持续物 / 入场序各展开一次；对方回合额外展开奥秘助手一次。
+/// - 普通模式：不在等待场景时给开着的持续物 / 入场序（TS「第一次离开等待」那一支，见模块头）；对方回合额外给
+///   奥秘助手。
 fn auto_expand_keys<'a>(input: &AutoExpandInput<'a>) -> Vec<&'a str> {
     let fresh = |keys: &[&'a str]| -> Vec<&'a str> {
         keys.iter()
@@ -264,9 +259,7 @@ fn auto_expand_keys<'a>(input: &AutoExpandInput<'a>) -> Vec<&'a str> {
         return fresh(input.keys);
     }
     let mut out: Vec<&'a str> = Vec::new();
-    if matches!(input.prev_scene, None | Some(OverlayScene::Wait))
-        && input.scene != OverlayScene::Wait
-    {
+    if input.scene != OverlayScene::Wait {
         if input.show_effects {
             out.extend([
                 OverlayFoldKey::FxMine.as_str(),
@@ -346,13 +339,11 @@ mod tests {
 
     fn expand_input<'a>(
         scene: OverlayScene,
-        prev_scene: Option<OverlayScene>,
         auto_expanded: &'a [&'a str],
         keys: &'a [&'a str],
     ) -> AutoExpandInput<'a> {
         AutoExpandInput {
             scene,
-            prev_scene,
             expert: true,
             locked: false,
             show_effects: true,
@@ -365,7 +356,7 @@ mod tests {
     /// 「autoExpandKeys：专家 / 锁定态只展开『本局还没自动展开过』的键」
     #[test]
     fn auto_expand_expert_and_locked_only_fresh_keys() {
-        let base = expand_input(OverlayScene::Mull, None, &RESET_EXPANDED, &FOLD_KEYS);
+        let base = expand_input(OverlayScene::Mull, &RESET_EXPANDED, &FOLD_KEYS);
         // 首次：除备牌 / 手牌外全部展开
         assert_eq!(
             auto_expand_keys(&base),
@@ -381,13 +372,11 @@ mod tests {
         };
         assert!(auto_expand_keys(&AutoExpandInput {
             scene: OverlayScene::Opp,
-            prev_scene: Some(OverlayScene::Mull),
             ..after
         })
         .is_empty());
         assert!(auto_expand_keys(&AutoExpandInput {
             scene: OverlayScene::Mine,
-            prev_scene: Some(OverlayScene::Opp),
             ..after
         })
         .is_empty());
@@ -416,12 +405,7 @@ mod tests {
             "spare:ETC_080",
             "spare:MODULE_1",
         ];
-        let out = auto_expand_keys(&expand_input(
-            OverlayScene::Mull,
-            None,
-            &RESET_EXPANDED,
-            &keys,
-        ));
+        let out = auto_expand_keys(&expand_input(OverlayScene::Mull, &RESET_EXPANDED, &keys));
         assert!(
             !out.iter()
                 .any(|k| overlay_fold_family(k) == "spare" || *k == "myHand"),
@@ -434,18 +418,19 @@ mod tests {
     fn auto_expand_normal_mode_on_leaving_wait() {
         let common = AutoExpandInput {
             expert: false,
-            ..expand_input(
-                OverlayScene::Mull,
-                Some(OverlayScene::Wait),
-                &RESET_EXPANDED,
-                &FOLD_KEYS,
-            )
+            ..expand_input(OverlayScene::Mull, &RESET_EXPANDED, &FOLD_KEYS)
         };
-        // 等待 → 调度：两个开关都开着，四个键一次性展开
+        // 进入调度：两个开关都开着，四个键一次性展开
         assert_eq!(
             auto_expand_keys(&common),
             ["fxMine", "fxOpp", "poMine", "poOpp"]
         );
+        // 等待场景什么都不给
+        assert!(auto_expand_keys(&AutoExpandInput {
+            scene: OverlayScene::Wait,
+            ..common
+        })
+        .is_empty());
         // 开关关着就不展开：自动展开不得替用户打开他关掉的模块
         assert!(auto_expand_keys(&AutoExpandInput {
             show_effects: false,
@@ -453,39 +438,35 @@ mod tests {
             ..common
         })
         .is_empty());
-        // 只在「第一次离开等待」那一帧：局中回合切换不再重复展开
+        // 渲染层登记过之后，局中回合切换不再重复展开
+        let registered = ["spare", "myHand", "fxMine", "fxOpp", "poMine", "poOpp"];
+        let mid_game = AutoExpandInput {
+            auto_expanded: &registered,
+            ..common
+        };
         assert!(auto_expand_keys(&AutoExpandInput {
             scene: OverlayScene::Mine,
-            prev_scene: Some(OverlayScene::Mull),
-            ..common
+            ..mid_game
         })
         .is_empty());
         // 对方回合额外展开奥秘助手一次
         assert_eq!(
             auto_expand_keys(&AutoExpandInput {
                 scene: OverlayScene::Opp,
-                prev_scene: Some(OverlayScene::Mine),
-                ..common
+                ..mid_game
             }),
             ["secrets"]
         );
         // 已经自动展开过就不再返回（手动折起的奥秘不会被下一个对方回合掰开）
-        let with_secrets = ["spare", "myHand", "secrets"];
+        let with_secrets = [
+            "spare", "myHand", "fxMine", "fxOpp", "poMine", "poOpp", "secrets",
+        ];
         assert!(auto_expand_keys(&AutoExpandInput {
             scene: OverlayScene::Opp,
-            prev_scene: Some(OverlayScene::Mine),
             auto_expanded: &with_secrets,
             ..common
         })
         .is_empty());
-        // 上一帧是 `''`（本局尚未落过场景）与 wait 同一支
-        assert_eq!(
-            auto_expand_keys(&AutoExpandInput {
-                prev_scene: None,
-                ..common
-            }),
-            ["fxMine", "fxOpp", "poMine", "poOpp"]
-        );
     }
 
     /* ───────── 平移 TS `overlayCounters.test.ts`：mulliganSectionVisible / mulliganOfferCards ───────── */
@@ -613,7 +594,6 @@ mod tests {
     fn phase_branches() {
         let waiting = PhaseInput {
             previewable: true,
-            deck_hosted: true,
             ..PhaseInput::default()
         };
         assert_eq!(overlay_phase(&waiting), Some(OverlayPhase::Waiting));
@@ -624,10 +604,6 @@ mod tests {
             },
             PhaseInput {
                 drafting: true,
-                ..waiting
-            },
-            PhaseInput {
-                deck_hosted: false,
                 ..waiting
             },
             PhaseInput {

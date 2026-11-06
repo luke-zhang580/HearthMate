@@ -307,7 +307,8 @@ pub fn bg_tag_effective_health(
     if !health_known || health <= 0 {
         return None;
     }
-    let effective = health - damage + armor;
+    // 三项都取自日志标签，畸形值可达 i64 极值：饱和而不是溢出（与解析器同口径）
+    let effective = health.saturating_sub(damage).saturating_add(armor);
     (effective > 0).then_some(effective)
 }
 
@@ -447,6 +448,21 @@ mod tests {
         assert_eq!(bg_tag_effective_health(30, 40, 10, true), None);
         assert_eq!(bg_tag_effective_health(30, 0, 0, false), None);
         assert_eq!(bg_tag_effective_health(0, 0, 10, true), None);
+    }
+
+    /// 日志标签可给出 i64 极值：饱和，不回绕成相反符号、不在 dev 档 panic。
+    #[test]
+    fn effective_health_saturates_on_extreme_tags() {
+        assert_eq!(
+            bg_tag_effective_health(30, i64::MIN, 0, true),
+            Some(i64::MAX)
+        );
+        assert_eq!(
+            bg_tag_effective_health(i64::MAX, 0, i64::MAX, true),
+            Some(i64::MAX)
+        );
+        // 回绕的话会变成一个很大的正数，把出局英雄算成满血
+        assert_eq!(bg_tag_effective_health(30, i64::MAX, i64::MIN, true), None);
     }
 
     #[test]

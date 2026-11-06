@@ -35,7 +35,7 @@ use crate::bg::session::{
     BG_GOLDEN_POOL_COPIES, BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
 };
 use crate::bg::tribes::normalize_bg_race;
-use crate::cards_db::{BgCard, CardsDb};
+use crate::cards_db::{CardData, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PowerEvent;
 use crate::game_type::is_battlegrounds_duo;
@@ -343,8 +343,8 @@ impl BgOps {
         if !self.session.bg_mode || card_id.is_empty() {
             return;
         }
-        let card = ctx.cards.bg_card(card_id);
-        let card_type = card.as_ref().and_then(|c| c.card_type.as_deref());
+        let card = ctx.cards.get(card_id);
+        let card_type = card.and_then(|c| c.card_type.as_deref());
         // B3-08：饰品槽位经 CHANGE_ENTITY 变成选中的饰品（此刻槽位可能恰在 SETASIDE）；
         // 已在 PLAY 的我方饰品换身份同样就地更新
         if is_bg_trinket_card(card_type, card_id) && !is_bg_trinket_slot(card_id) {
@@ -401,8 +401,8 @@ impl BgOps {
                 }
             }
         }
-        let name = card_name(card.as_ref(), card_id);
-        let cost = card.as_ref().map_or(0, |c| c.cost);
+        let name = card_name(card, card_id);
+        let cost = card.map_or(0, |c| c.cost);
         for minions in [
             &mut self.session.bg_my_play_minions,
             &mut self.session.bg_shop,
@@ -557,8 +557,8 @@ impl BgOps {
         if !self.session.bg_in_combat || !self.is_enemy_seat(controller, ctx) {
             return;
         }
-        let card = ctx.cards.bg_card(card_id);
-        let card_type = card.as_ref().and_then(|c| c.card_type.as_deref());
+        let card = ctx.cards.get(card_id);
+        let card_type = card.and_then(|c| c.card_type.as_deref());
         // CARDTYPE 可用时只信日志；缺失时再用卡库，二者都缺才保守兼容合成测试 id
         let rejected = match explicit_type {
             Some(t) => t != "MINION",
@@ -567,8 +567,8 @@ impl BgOps {
         if rejected {
             return;
         }
-        let name = card_name(card.as_ref(), card_id);
-        let cost = card.as_ref().map_or(0, |c| c.cost);
+        let name = card_name(card, card_id);
+        let cost = card.map_or(0, |c| c.cost);
         let fighter = self.fighter_on_seat(controller, ctx);
         if is_battlegrounds_duo(ctx.game_type) {
             self.buffer_duo_board_minion(fighter, entity_id, card_id, &name, cost, ctx);
@@ -716,17 +716,17 @@ impl BgOps {
         if *controller != ctx.my_player_id || card_id.is_empty() || to != "PLAY" {
             return;
         }
-        let card = ctx.cards.bg_card(card_id);
+        let card = ctx.cards.get(card_id);
         let explicit_type = explicit_card_type(card_type.as_deref());
         let is_minion = match explicit_type {
             Some(t) => t == "MINION",
-            None => card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("MINION"),
+            None => card.and_then(|c| c.card_type.as_deref()) == Some("MINION"),
         };
         if !is_minion {
             return;
         }
-        let name = card_name(card.as_ref(), card_id);
-        let cost = card.as_ref().map_or(0, |c| c.cost);
+        let name = card_name(card, card_id);
+        let cost = card.map_or(0, |c| c.cost);
         // B3-05：Duo 队友在我方座位出战时，上场的是队友的阵容
         if self.session.bg_in_combat && is_battlegrounds_duo(ctx.game_type) {
             let fighter = self.fighter_on_seat(*controller, ctx);
@@ -771,11 +771,11 @@ impl BgOps {
         {
             return;
         }
-        let card = ctx.cards.bg_card_by_alias(card_id);
+        let card = ctx.cards.get_by_alias(card_id);
         let explicit_type = explicit_card_type(card_type.as_deref());
         let is_minion = match explicit_type {
             Some(t) => t == "MINION",
-            None => card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("MINION"),
+            None => card.and_then(|c| c.card_type.as_deref()) == Some("MINION"),
         };
         if !is_minion {
             return;
@@ -784,8 +784,8 @@ impl BgOps {
             *entity_id,
             BgPlayMinion {
                 card_id: card_id.clone(),
-                name: card_name(card.as_ref(), card_id),
-                cost: card.as_ref().map_or(0, |c| c.cost),
+                name: card_name(card, card_id),
+                cost: card.map_or(0, |c| c.cost),
             },
         );
     }
@@ -828,8 +828,8 @@ impl BgOps {
         if card_id.is_empty() {
             return;
         }
-        let card = ctx.cards.bg_card(card_id);
-        let card_type = card.as_ref().and_then(|c| c.card_type.as_deref());
+        let card = ctx.cards.get(card_id);
+        let card_type = card.and_then(|c| c.card_type.as_deref());
         let trinket_type = explicit_card_type(log_card_type).or(card_type);
         self.note_bg_dark_gift(card_id, ctx);
 
@@ -861,7 +861,7 @@ impl BgOps {
             return;
         }
         let Some(card) = card else { return };
-        for race in &card.races {
+        for race in card.races.iter().flatten() {
             if !race.is_empty() && race != "ALL" {
                 // 与 BACON_SUBSET_* 同一口径（MECHANICAL → MECH，CR-16）
                 self.session
@@ -913,7 +913,7 @@ impl BgOps {
             *choice_id,
             source_card_id.as_deref(),
             cards,
-            |id| ctx.cards.bg_card(id).and_then(|c| c.card_type),
+            |id| ctx.cards.get(id).and_then(|c| c.card_type.clone()),
             |eid| dark_gift_attached(eid, ctx.ench_parent, ctx.ench_cards),
         );
         if let Some(offer) = offer {
@@ -1113,8 +1113,7 @@ impl BgOps {
             return;
         }
         let explicit_type = explicit_card_type(card_type.as_deref());
-        let card = ctx.cards.bg_card(card_id);
-        let card_type_of = card.as_ref().and_then(|c| c.card_type.as_deref());
+        let card_type_of = ctx.cards.get(card_id).and_then(|c| c.card_type.as_deref());
         // 手牌里混着酒馆法术 / 饰品：日志 CARDTYPE 优先，缺失时才用卡库，都不能确认就不计
         let is_minion = match explicit_type {
             Some(t) => t == "MINION",
@@ -1155,11 +1154,7 @@ impl BgOps {
             match self.session.bg_hand_types.get(&eid).map(String::as_str) {
                 Some(t) => t == "MINION",
                 None => {
-                    ctx.cards
-                        .bg_card(card_id)
-                        .and_then(|c| c.card_type)
-                        .as_deref()
-                        == Some("MINION")
+                    ctx.cards.get(card_id).and_then(|c| c.card_type.as_deref()) == Some("MINION")
                 }
             }
         };
@@ -1867,7 +1862,7 @@ impl BgOps {
             cleave: st.cleave.then_some(true),
             mega_windfury: st.mega_windfury.then_some(true),
             // 酒馆等级来自卡库（缺数据时留空）
-            tech_level: ctx.cards.bg_card(card_id).and_then(|c| c.tech_level),
+            tech_level: ctx.cards.get(card_id).and_then(|c| c.tech_level),
             enchant_card_ids: None,
             enchant_script_nums: None,
             enchant_script_nums2: None,
@@ -2201,8 +2196,8 @@ impl BgOps {
         {
             return;
         }
-        let card = ctx.cards.bg_card(card_id);
-        let card_type = card.as_ref().and_then(|c| c.card_type.as_deref());
+        let card = ctx.cards.get(card_id);
+        let card_type = card.and_then(|c| c.card_type.as_deref());
         // 已确认 MINION（日志或卡库）优先于 id 启发，避免 BG22_HERO_305t 一类随从被误杀
         if card_type != Some("MINION") && !known_minion && looks_like_bg_hero(card_id) {
             return;
@@ -2212,7 +2207,7 @@ impl BgOps {
         if !known_minion && card_type != Some("MINION") {
             return;
         }
-        let name = card_name(card.as_ref(), card_id);
+        let name = card_name(card, card_id);
         let entry = counts.entry(card_id.to_string()).or_insert((0, name));
         entry.0 += 1;
     }
@@ -2448,7 +2443,7 @@ impl BgOps {
                 continue;
             }
             // 展示用剩余生命（不含护甲，护甲单独一栏）；与「有效生命」不是同一个量
-            let hp = (hero.health - hero.damage).max(0);
+            let hp = hero.health.saturating_sub(hero.damage).max(0);
             let mut vm = BgHeroVM {
                 hero_card_id: hero.hero_card_id.clone(),
                 name: name_of(ctx, &hero.hero_card_id),
@@ -2656,15 +2651,16 @@ fn explicit_card_type(card_type: Option<&str>) -> Option<&str> {
     card_type.filter(|t| !t.is_empty() && *t != "INVALID")
 }
 
-fn card_name(card: Option<&BgCard>, card_id: &str) -> String {
-    card.map(|c| c.name.clone())
+fn card_name(card: Option<&CardData>, card_id: &str) -> String {
+    card.map(|c| c.name.as_str())
         .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| card_id.to_string())
+        .unwrap_or(card_id)
+        .to_string()
 }
 
 /// TS 里到处都是的 `this.cardsDb.get(id)?.name ?? id`。
 fn name_of(ctx: &BgContext<'_>, card_id: &str) -> String {
-    card_name(ctx.cards.bg_card(card_id).as_ref(), card_id)
+    card_name(ctx.cards.get(card_id), card_id)
 }
 
 fn sorted_races(set: &std::collections::BTreeSet<String>) -> Vec<String> {
@@ -2733,8 +2729,7 @@ mod tests {
     /// 最小卡库：只喂战棋要的四项（type / name / cost / races / techLevel）。
     ///
     /// 共用替身（C3-14）：精确 id、不查 dbf、非标准，随从池 = 有 techLevel 的卡减去排除名单
-    /// （金卡 `TB_BaconUps_*` 之类带等级却不在池里）。`bg_card` / `bg_card_by_alias` 由 trait
-    /// 默认实现从 `CardData` 投影。
+    /// （金卡 `TB_BaconUps_*` 之类带等级却不在池里）。
     type FakeDb = MapCardsDb;
 
     fn fake_db() -> FakeDb {

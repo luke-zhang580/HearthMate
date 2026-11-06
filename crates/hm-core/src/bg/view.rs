@@ -1,8 +1,8 @@
 //! 战棋视图纯函数（`src/shared/bgView.ts` 中主进程会用到的部分）。
 //!
 //! `src/shared` 按规格 §0.2 原样保留为 TS，本模块只搬**追踪路径**要用的几支：
-//! 随从池的部落过滤、「余 n」可信度，以及落库时要写进战绩的上一场战斗盘面
-//! （`snapshotBgBoardExport`）。盘面 JSON 的**导入**方向随手动模拟一起不移植；
+//! 随从池的部落过滤，以及落库时要写进战绩的上一场战斗盘面（`snapshotBgBoardExport`）。
+//! 盘面 JSON 的**导入**方向随手动模拟一起不移植；
 //! `bgMainStructureSlice` / `bgMainValuesSlice` / `BG_SIM_ITERS` 是渲染层的增量渲染指纹，留在 TS。
 //!
 //! 对手盘面的选取（[`pick_opp_combat_source`]）同时喂战棋面板「上次战斗」对手那一列（WASM 批 5 O-05，
@@ -13,13 +13,8 @@ use std::collections::BTreeSet;
 use crate::bg::tribes::normalize_bg_race;
 
 use crate::types::{
-    BgBoardCardVM, BgBoardSnapVM, BgHeroVM, BgPoolRemainingDoubt, BgVM, MatchBgCombat,
-    MatchBgCombatMinion,
+    BgBoardCardVM, BgBoardSnapVM, BgHeroVM, BgVM, MatchBgCombat, MatchBgCombatMinion,
 };
-
-/// 盘面导出格式版本（`archive/electron-ts:src/shared/bgView.ts` 的 `BG_BOARD_EXPORT_VERSION`；渲染层副本已随 TD-06 删除）。
-/// 写进战绩时不带 `v`；渲染层的「复制盘面」按钮已随 TD-05 删除，现无消费者补回。
-pub const BG_BOARD_EXPORT_VERSION: i64 = 2;
 
 /// 单张随从最多导出的附魔数（TS `MAX_EXPORT_ENCHANTS`）。
 const MAX_EXPORT_ENCHANTS: usize = 8;
@@ -44,19 +39,9 @@ pub fn bg_minion_in_available_races(races: &[String], available: &BTreeSet<Strin
     })
 }
 
-/// 「余 n」是否可信。
-///
-/// D-16 / B3-17：wiki.gg 的 Duo 份数表与单人逐档相同（15/15/13/11/9/7/5，2026-09 核对，Q8 结案），
-/// Duo 只是随从种类更多；「余 n」的上界口径（只扣我方占用）两种模式一样，因此不再隐藏。
-/// 契约里的 `BgPoolRemainingDoubt::Duo` 保留（R2），当前没有会产生它的口径。
-#[must_use]
-pub fn bg_pool_remaining_doubt(_is_duo: bool) -> Option<BgPoolRemainingDoubt> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{bg_minion_in_available_races, bg_pool_remaining_doubt};
+    use super::bg_minion_in_available_races;
     use std::collections::BTreeSet;
 
     fn races(list: &[&str]) -> Vec<String> {
@@ -108,13 +93,6 @@ mod tests {
         let av = available(&["ABERRATION"]);
         assert!(bg_minion_in_available_races(&races(&["ABERRATION"]), &av));
         assert!(!bg_minion_in_available_races(&races(&["MURLOC"]), &av));
-    }
-
-    #[test]
-    /// D-16：Duo 份数表与单人相同，「余 n」不再隐藏。
-    fn duo_no_longer_casts_doubt_on_remaining() {
-        assert_eq!(bg_pool_remaining_doubt(true), None);
-        assert_eq!(bg_pool_remaining_doubt(false), None);
     }
 }
 
@@ -272,8 +250,8 @@ pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
                 .find(|h| h.is_next_opponent.unwrap_or(false))
         });
     let positive = |v: Option<i64>| v.filter(|n| *n > 0);
-    let my_health = me.map_or(0, |h| h.health + h.armor);
-    let opp_health = opponent.map_or(0, |h| h.health + h.armor);
+    let my_health = me.map_or(0, |h| h.health.saturating_add(h.armor));
+    let opp_health = opponent.map_or(0, |h| h.health.saturating_add(h.armor));
     Some(MatchBgCombat {
         mine: mine.iter().map(bg_board_minion_to_json).collect(),
         opp: opp_cards.iter().map(bg_board_minion_to_json).collect(),
