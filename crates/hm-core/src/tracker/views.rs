@@ -195,9 +195,9 @@ pub struct BoardCombatSnap {
     pub titan_used: Option<i64>,
 }
 
-/// 从会话里取某实体的战斗快照（TS `tracker.ts:906-920` 的内联 `combatOf`）。
+/// 从会话里取某实体的战斗快照（TS `tracker.ts:906-920` 的内联 `combatOf`）；会话里没有的项留空。
 #[must_use]
-pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> Option<BoardCombatSnap> {
+pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> BoardCombatSnap {
     let state = cs.board.get(&entity_id);
     // 古神第 4 项（F1-01）与泰坦共用的 1–3 合计
     let titan_used = titan_abilities_used(
@@ -210,13 +210,13 @@ pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> Option<Boar
         Some(h) => (Some(h), Some(state.and_then(|s| s.damage).unwrap_or(0))),
         None => (None, None),
     };
-    Some(BoardCombatSnap {
+    BoardCombatSnap {
         atk: state.and_then(|s| s.atk),
         health,
         damage,
         flags: state.map(|s| s.flags).unwrap_or_default(),
         titan_used: (titan_used != 0).then_some(titan_used),
-    })
+    }
 }
 
 /// TS `hs/specialCounters.ts:196 titanAbilitiesUsed`。
@@ -235,7 +235,7 @@ pub fn board_vm_from(
     minions_in_play: &IndexMap<i64, MinionInPlay>,
     my_player_id: i64,
     cards: &dyn CardsDb,
-    combat_of: impl Fn(i64) -> Option<BoardCombatSnap>,
+    combat_of: impl Fn(i64) -> BoardCombatSnap,
     keywords_of: impl Fn(i64) -> Option<Vec<crate::types::UiText>>,
     decorate: impl Fn(i64, &mut BoardMinionVM),
 ) -> Option<BoardVM> {
@@ -248,9 +248,9 @@ pub fn board_vm_from(
         let card = cards.get_by_alias(&m.card_id);
         let combat = combat_of(*entity_id);
         let hp = combat
-            .and_then(|c| c.health)
-            .map(|h| (h - combat.and_then(|c| c.damage).unwrap_or(0)).max(0));
-        let flags = combat.map(|c| c.flags).unwrap_or_default();
+            .health
+            .map(|h| (h - combat.damage.unwrap_or(0)).max(0));
+        let flags = combat.flags;
         let mut vm = BoardMinionVM {
             entity_id: Some(*entity_id),
             card_id: m.card_id.clone(),
@@ -258,7 +258,7 @@ pub fn board_vm_from(
             cost: card.map_or(0, |c| c.cost),
             play_index: m.seq,
             keywords: keywords_of(*entity_id),
-            atk: combat.and_then(|c| c.atk),
+            atk: combat.atk,
             health: hp,
             taunt: flags.taunt.then_some(true),
             divine_shield: flags.divine_shield.then_some(true),
@@ -272,9 +272,9 @@ pub fn board_vm_from(
             silenced: flags.silenced.then_some(true),
             immune: flags.immune.then_some(true),
             cant_attack: flags.cant_attack.then_some(true),
-            titan_used: combat.and_then(|c| c.titan_used),
+            titan_used: combat.titan_used,
             titan_max: combat
-                .and_then(|c| c.titan_used)
+                .titan_used
                 .and(OLD_GOD_CARD_IDS.contains(&m.card_id.as_str()).then_some(4)),
             ..BoardMinionVM::default()
         };
@@ -479,13 +479,9 @@ mod tests {
         let mut cs = super::ConstructedSession::default();
         cs.titan_used1.insert(7, 1);
         cs.titan_used4.insert(7, 1);
-        let snap = super::board_combat_snap(&cs, 7).expect("快照");
-        assert_eq!(snap.titan_used, Some(2));
+        assert_eq!(super::board_combat_snap(&cs, 7).titan_used, Some(2));
         cs.titan_used2.insert(7, 1);
         cs.titan_used3.insert(7, 1);
-        assert_eq!(
-            super::board_combat_snap(&cs, 7).and_then(|s| s.titan_used),
-            Some(4)
-        );
+        assert_eq!(super::board_combat_snap(&cs, 7).titan_used, Some(4));
     }
 }
