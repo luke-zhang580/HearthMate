@@ -2,7 +2,7 @@
 //!
 //! TS 版靠三条正则（`COLOR_BLOCKLIST` / `HEX_RE` / `RGB_RE`）与 `Number()` / `String(n)` / `Math.round`
 //! 定口径；本 crate 不用 regex（要进 wasm），这里逐条手写等价的扫描器。凡是 JS 内建语义与 Rust 默认不同、
-//! 又会改变产出的地方都单独垫一层：
+//! 又会改变产出的地方都单独垫一层（数字解析之外都用 [`crate::jsfmt`] 那一份）：
 //!
 //! - **空白**：JS 的 `\s` / `String.prototype.trim` 认 WhiteSpace + LineTerminator（含 U+FEFF、不含
 //!   U+0085），Rust 的 `char::is_whitespace` 恰好相反——见 [`is_js_space`]；
@@ -44,40 +44,9 @@ impl Rgb {
 
 /* ───────────────────────── JS 语义垫片 ───────────────────────── */
 
-/// JS 正则 `\s` 与 `String.prototype.trim` 认的空白（WhiteSpace + LineTerminator，ES2023 §12.2 / §12.3）。
-pub(crate) fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
-}
-
-/// `String.prototype.trim`。
-pub(crate) fn js_trim(s: &str) -> &str {
-    s.trim_matches(is_js_space)
-}
-
-/// `s.length`（UTF-16 码元数）。
-pub(crate) fn utf16_len(s: &str) -> usize {
-    s.encode_utf16().count()
-}
-
-/// `Math.round`：最近整数，恰在 .5 时往 +∞（`Math.round(-2.5) === -2`）。
-pub(crate) fn js_round(x: f64) -> f64 {
-    let f = x.floor();
-    if x - f >= 0.5 {
-        f + 1.0
-    } else {
-        f
-    }
-}
+pub(crate) use crate::jsfmt::{
+    is_js_space, js_number_to_string as js_num_str, js_round, js_trim, utf16_len,
+};
 
 /// TS 私有 `clamp`：有限数夹进 `[min, max]`，NaN / ±Infinity 一律落到 `min`。
 pub(crate) fn js_clamp(n: f64, min: f64, max: f64) -> f64 {
@@ -91,30 +60,6 @@ pub(crate) fn js_clamp(n: f64, min: f64, max: f64) -> f64 {
 /// `Number.isInteger`。
 pub(crate) fn is_js_integer(n: f64) -> bool {
     n.is_finite() && n.trunc() == n
-}
-
-/// `String(n)` / 模板串里的数字（Number::toString，基数 10）。
-pub(crate) fn js_num_str(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
-    }
-    if n == 0.0 {
-        // `-0` 也写 `0`
-        return "0".to_string();
-    }
-    let abs = n.abs();
-    if !(1e-6..1e21).contains(&abs) {
-        // JS 的指数形态：`1e-7`、`1.5e+21`（正指数带 `+`）
-        let s = format!("{n:e}");
-        return match s.split_once('e') {
-            Some((mantissa, exp)) if !exp.starts_with('-') => format!("{mantissa}e+{exp}"),
-            _ => s,
-        };
-    }
-    format!("{n}")
 }
 
 /// `Number(str)`（ES StringToNumber）：前后空白剥掉；空串是 0；`0x` / `0o` / `0b` 前缀（不带符号）；
