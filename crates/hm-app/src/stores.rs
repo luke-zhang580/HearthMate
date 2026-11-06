@@ -3253,7 +3253,10 @@ mod tests {
         assert_eq!(vm.total_bytes, None);
     }
 
-    /// AR-02：卡库下载期间（HTTP 桩卡在闸门上）另一线程 100 ms 内读得到卡库状态，
+    /// 闸门放行前被锁挡住的线程永远拿不到结果，所以门限只需吸收多路构建同跑时的调度延迟。
+    const UNBLOCKED_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// AR-02：卡库下载期间（HTTP 桩卡在闸门上）另一线程不等闸门放行就读得到卡库状态，
     /// 且看到的是 `downloading`。以前整段 `load` 在 `RwLock` 写锁里，读者要等满 8 s + 3×15 s。
     /// 闸门先拦下的是下载前补探 build 的请求（IR-C-09-r1），这段出网同样算下载中（int-r6）。
     #[test]
@@ -3272,17 +3275,14 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("下载请求没发出去");
         let reader = std::sync::Arc::clone(&stores);
-        let read = within(Duration::from_millis(100), move || {
-            reader.cards_db_vm().status
-        });
-        let busy = within(Duration::from_millis(100), {
+        let read = within(UNBLOCKED_WITHIN, move || reader.cards_db_vm().status);
+        let busy = within(UNBLOCKED_WITHIN, {
             let reader = std::sync::Arc::clone(&stores);
             move || reader.with_cards(|db| db.count())
         });
         http.open();
         loader.join().expect("加载线程");
-        let (status, elapsed) = read.expect("下载期间读卡库状态被写锁挡住（>100 ms）");
-        assert!(elapsed < Duration::from_millis(100), "{elapsed:?}");
+        let (status, _) = read.expect("下载期间读卡库状态被写锁挡住");
         assert_eq!(status, hm_core::types::CardsDbStatus::Downloading);
         assert!(busy.is_some(), "下载期间查卡被挡住");
         // 下载失败且无缓存：落到 Error，读者随后看得到
@@ -3292,7 +3292,7 @@ mod tests {
         );
     }
 
-    /// AR-01 / FN-D-02：云刷新一轮在出网（HTTP 桩卡在闸门上）时，改云设置 100 ms 内返回；
+    /// AR-01 / FN-D-02：云刷新一轮在出网（HTTP 桩卡在闸门上）时，改云设置不等这一轮就返回；
     /// 那一轮随后因代际变化整体作废，不把旧设置下的结果（这里是退避计数）写进新状态。
     /// 以前 `sync_cloud_stats` 要在调用线程上 `with_cloud`，等满整轮（单端点 15 s × 8）。
     #[test]
@@ -3317,16 +3317,13 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("云刷新没出网");
         let off = SettingsSnapshot::default();
-        let applied = within(Duration::from_millis(100), {
+        let applied = within(UNBLOCKED_WITHIN, {
             let stores = std::sync::Arc::clone(&stores);
             move || stores.apply_cloud_settings(&off)
         });
         http.open();
         let broadcast = round.join().expect("刷新线程");
-        assert!(
-            applied.is_some(),
-            "云刷新出网期间改云设置被服务锁挡住（>100 ms）"
-        );
+        assert!(applied.is_some(), "云刷新出网期间改云设置被服务锁挡住");
         assert!(!broadcast, "代际已变的一轮不该提交");
         assert_eq!(
             stores.with_cloud_state(|s| s.retry.fail_count()),
