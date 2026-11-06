@@ -102,4 +102,5 @@ pub mod net;
 pub mod quality;
 pub mod restore_checks;
 pub mod state_view;
+mod sync;
 mod unknown_fields;

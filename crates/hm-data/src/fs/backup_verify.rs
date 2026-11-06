@@ -309,12 +309,6 @@ fn check_store_versions(file: &str, value: &Value) -> Result<(), FsError> {
     Ok(())
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
 /// 按读取器口径数一份日志 / 归档：`(合法行, 坏行)`。空白行两边都不算（读取器同样略过）。
 fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usize) {
     let (mut good, mut bad) = (0usize, 0usize);
@@ -334,7 +328,7 @@ fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usi
         return (good, bad);
     }
     // 两份 WAL：与 `replay_wal` 同一切法（`split_jsonl_lines`，非法 UTF-8 的行算坏行）
-    let now = now_ms();
+    let now = crate::clock::system_now_ms();
     for line in split_jsonl_lines(bytes) {
         let Some(line) = line else {
             bad += 1;

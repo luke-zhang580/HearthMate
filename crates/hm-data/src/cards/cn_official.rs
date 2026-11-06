@@ -46,6 +46,7 @@ use crate::art::cache::{looks_like_image, CARD_ART_MAX_BYTES};
 use crate::art::url::{CardArtKind, CardArtPremium, NormalizedCardArt};
 use crate::net::breaker::CircuitBreaker;
 use crate::net::http_client::{HttpClient, HttpRequest};
+use crate::sync::lock;
 
 /// 检索响应体积上限（一页 50 张约 60 KB）。
 pub const CN_CARDS_MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
@@ -315,10 +316,7 @@ impl CnCardsFallback {
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut CnState) -> R) -> R {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.state);
         f(&mut guard)
     }
 

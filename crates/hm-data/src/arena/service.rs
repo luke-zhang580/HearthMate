@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hm_core::log::arena::{ArenaEvent, ARENA_CONTAINS_SETTLE_MS};
 use hm_core::types::{ArenaMode, ArenaRun, StoreIssue};
@@ -16,6 +16,7 @@ use super::store::{ArenaFlushStep, ArenaStore, ArenaStoreOptions, RarityLookup, 
 use super::{runs, wiring, PackageMembers};
 use crate::cards::CardsDb;
 use crate::clock::Clock;
+use crate::sync::lock;
 
 #[path = "service_view.rs"]
 mod views;
@@ -48,12 +49,6 @@ pub struct ArenaService {
     deck_model_file: PathBuf,
     deck_model: OnceLock<hm_core::rules::deck_model::DeckModelTables>,
     rarity: Arc<CardsRarity>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[derive(Debug)]

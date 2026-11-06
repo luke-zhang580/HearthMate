@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use crate::clock::Clock;
 use crate::net::http_client::{HttpClient, HttpError, HttpRequest};
+use crate::sync::lock;
 
 /// 一次请求的观测结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,10 +287,7 @@ impl NetHealthTracker {
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut NetHealth) -> R) -> R {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.inner);
         f(&mut guard)
     }
 

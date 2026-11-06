@@ -52,6 +52,7 @@ use crate::fs::{
     JsonCorruptKind,
 };
 use crate::matches::record::clip_utf16;
+use crate::sync::lock;
 
 /// 卡组库条数上限（TS `MAX_SAVED_DECKS`）。
 pub const MAX_SAVED_DECKS: usize = 1000;
@@ -199,12 +200,7 @@ pub struct DeckLibraryReader {
 impl DeckLibraryReader {
     #[must_use]
     pub fn snapshot(&self) -> Arc<DeckLibrarySnapshot> {
-        Arc::clone(
-            &self
-                .published
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        Arc::clone(&lock(&self.published))
     }
 }
 
@@ -334,11 +330,7 @@ impl DeckLibrary {
         } else {
             Arc::new(self.issue_list.clone())
         };
-        *self
-            .reader
-            .published
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(DeckLibrarySnapshot {
+        *lock(&self.reader.published) = Arc::new(DeckLibrarySnapshot {
             revision: self.revision,
             issues,
             decks,

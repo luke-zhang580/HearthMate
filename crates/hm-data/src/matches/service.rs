@@ -12,6 +12,7 @@ use crate::archetypes::{
     predict::{build_archetype_history, ArchetypeHistory},
 };
 use crate::clock::{Clock, LocalTz};
+use crate::sync::lock;
 use hm_core::tracker::match_::SessionRow;
 use hm_core::types::{MatchRecord, StoreIssue};
 use indexmap::IndexMap;
@@ -19,7 +20,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 /// 重判对手原型前自动写的标准备份包，目录名后缀（「从备份恢复」认得出；按手动备份对待，不自动删）。
 const REJUDGE_BACKUP_SUFFIX: &str = "-pre-archetype-rejudge";
@@ -82,11 +83,6 @@ pub struct MatchService {
     lost_matches: LostMatches,
     published: Mutex<Arc<MatchSnapshot>>,
     user_data: PathBuf,
-}
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl MatchService {

@@ -4,11 +4,12 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use super::db::{self, CardsDb, CardsDbAccess, CardsDbSource, CardsDbStatus};
 use super::firestone::FirestonePack;
 use crate::net::http_client::HttpClient;
+use crate::sync::lock;
 
 pub const CARDS_CATCHUP_INTERVAL_MS: i64 = 30 * 60 * 1000;
 pub const CARDS_CATCHUP_PATIENCE_MS: i64 = 12 * 60 * 60 * 1000;
@@ -40,12 +41,6 @@ pub struct CardsService {
     progress_dirty: AtomicBool,
     game_build: AtomicI64,
     catchup: Mutex<Catchup>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 // 只有服务内部的分段加载能借工作库；宿主不持有锁或传入可写回调。

@@ -9,14 +9,12 @@ use super::service::{ArchetypeRefreshInputs, CloudStatsService};
 use super::slices::CloudSlice;
 use crate::meta::{MetaStatsDb, MetaStatsSource};
 use crate::net::http_client::HttpClient;
+use crate::sync::{lock, recover};
 use indexmap::IndexMap;
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 pub type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
 pub const ARENA_CLASS_FETCH_COOLDOWN_MS: i64 = 30 * 60 * 1000;
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 /// `mainCloud.ts` 里散在 `AppContext` 上的云内存态。
 #[derive(Debug, Clone, Default)]
 pub struct CloudState {
@@ -260,12 +258,8 @@ impl CloudService {
     }
 
     pub fn snapshot(&self) -> Arc<CloudSnapshot> {
-        Arc::clone(
-            &self
-                .published
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        let published = recover(self.published.read());
+        Arc::clone(&published)
     }
 
     fn discover_wr(meta: &MetaStatsDb) -> Arc<IndexMap<String, (f64, Option<f64>)>> {
@@ -297,10 +291,7 @@ impl CloudService {
             meta: Arc::clone(&inner.meta),
             discover_wr,
         });
-        *self
-            .published
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = snapshot;
+        *recover(self.published.write()) = snapshot;
     }
 
     fn round(inner: &Inner, now: i64) -> CloudRound {
