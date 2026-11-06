@@ -7,8 +7,11 @@
 //!   分页 + 展开详情 + 逐步回放 + 逐回合复盘 + 空态（[`table`] / [`detail`] / [`replay`] / [`board_replay`]），
 //!   以及数据拉取（[`fetch`]：分页 / 摘要的序号丢弃旧响应、失败退避）与页内状态（[`store`]）；
 //! - w2-ui-matches-b：统计卡片（会话复盘、趋势、四张分桶卡、原型对阵矩阵、留牌统计、战棋统计卡）。
-//!   各卡渲染**自己的根元素**，本页只在 `#matches-bg-metrics` 之后、`#matches-archive` 之前按 index.html
-//!   顺序原样放置；数据经 [`MatchesCtx`] 共享。
+//!   各卡渲染**自己的根元素**；数据经 [`MatchesCtx`] 共享。
+//!
+//! 页面分三个视图（页头 `#matches-views`），筛选共用、一次只显示一个：「对局」= 指标行 + 明细表（默认）；
+//! 「统计」= 会话、趋势、分桶、原型对阵、留牌、归档；「战棋」= 战棋统计卡。三组照常挂载，切走的一组只是
+//! `display:none`（外层 `display:contents`，卡片仍是页面网格的直接格子）：比按视图重建省主窗体积，切回也不重拉。
 //!
 //! 数据只读宿主：分页行（`get-match-page`，宿主已按筛选过滤，前端不再二次筛）、摘要（`get-match-summary`，
 //! 含 w2-host-matches 追加的 `filterOptions` / `bgOnlyMetrics` 等投影）、单局留牌对比（行上的
@@ -46,14 +49,16 @@ use self::bar_stats::MatchesStatsGrid;
 use self::bg_stats::BgStatsCard;
 use self::mulligan_stats::MulliganStatsCard;
 use self::session::MatchesSessionCard;
+use self::store::{sto, MatchView};
 use self::trend::MatchesTrendCard;
 use super::lang_or_default;
 use crate::app::{use_app, AppCtx, Tab};
 use crate::i18n::Tr;
 
-/// 状态页的更新入口即使在战棋筛选下也须可达；本次挂载临时露出原型库管理卡。
+/// 状态页的更新入口即使在战棋筛选下也须可达；本次挂载临时露出原型库管理卡（它在统计视图里）。
 pub(crate) fn open_archetypes(ctx: AppCtx) {
     archetype_matrix::reveal_library();
+    sto(|s| s.view.set(MatchView::Stats));
     crate::app::deep_link(ctx, Tab::Matches, Some("btn-archetypes-refresh".to_owned()));
 }
 
@@ -150,6 +155,7 @@ pub(crate) fn MatchesPage() -> impl IntoView {
     fetch::install(ctx);
     replay::install();
     board_replay::install(ctx);
+    let shown = move |v: MatchView| sto(|s| s.view.get()) == v;
 
     view! {
         <section
@@ -161,16 +167,24 @@ pub(crate) fn MatchesPage() -> impl IntoView {
             {head::scope_note(env)}
             {head::load_error_banner(env)}
             {filters::filter_card(env)}
-            {metrics::metrics_row(env)}
-            {metrics::bg_metrics_row(env)}
-            <MatchesSessionCard/>
-            <MatchesTrendCard/>
-            <MatchesStatsGrid/>
-            <ArchetypeMatrixCard/>
-            <MulliganStatsCard/>
-            <BgStatsCard/>
-            {archive::archive_card(env)}
-            {table::table_card(env)}
+            <div class="matches-view" class:hidden=move || !shown(MatchView::Games)>
+                {metrics::metrics_row(env)}
+                {metrics::bg_metrics_row(env)}
+                {table::table_card(env)}
+            </div>
+            <div class="matches-view" class:hidden=move || !shown(MatchView::Stats)>
+                {head::view_empty(env, MatchView::Stats)}
+                <MatchesSessionCard/>
+                <MatchesTrendCard/>
+                <MatchesStatsGrid/>
+                <ArchetypeMatrixCard/>
+                <MulliganStatsCard/>
+                {archive::archive_card(env)}
+            </div>
+            <div class="matches-view" class:hidden=move || !shown(MatchView::Bg)>
+                {head::view_empty(env, MatchView::Bg)}
+                <BgStatsCard/>
+            </div>
         </section>
     }
     .into_any()

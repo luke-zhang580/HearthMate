@@ -640,6 +640,13 @@ impl Smoke {
         tab.settle(400).await
     }
 
+    /// 战绩页一次只渲染一个视图（games / stats / bg），量统计卡、战棋卡之前先切过去。
+    async fn goto_matches_view(tab: &Tab, view: &str) -> R<()> {
+        tab.click(&format!("#matches-views [data-view=\"{view}\"]"), true)
+            .await?;
+        tab.settle(300).await
+    }
+
     /* ───────── IR-H-01 ───────── */
     async fn h01(&self) -> R<Outcome> {
         self.with_page("modal", OpenOpts::main(1280, 800, "zh-CN"), async |tab: &Tab| {
@@ -794,9 +801,10 @@ impl Smoke {
                 "#matches-bg-heroes-body tr[data-card-id]",
             ),
         ];
+        // 战绩页分视图、每次 50 行后，对局视图和战棋视图都矮于 2600：高窗口滚不动，只量 top
         let viewports: [((i64, i64), &[&str]); 3] = [
             ((1000, 700), &["top", "shallow", "deep"]),
-            ((1000, 2600), &["top", "shallow", "deep"]),
+            ((1000, 2600), &["top"]),
             ((820, 520), &["top"]),
         ];
         let mut detail = Vec::new();
@@ -808,6 +816,9 @@ impl Smoke {
                         OpenOpts::main(w, h, "zh-CN"),
                         async |tab: &Tab| {
                             Self::goto_tab(tab, "matches").await?;
+                            if scenario == "matches-bg" {
+                                Self::goto_matches_view(tab, "bg").await?;
+                            }
                             tab.wait_for(
                                 &format!(
                                     "!!document.querySelector({})",
@@ -839,7 +850,7 @@ impl Smoke {
             "top：thTop>=页头底-1 且 thTop<首行.top 且 thBottom<=首行.top+2（R5-X1 现状 thTop 比首行低 25px）；\
              shallow（表顶滚到页头底上方 12px）：|thTop-页头底|<=1 且 thTop<首行.top 且表头在最上层；\
              deep（滚进表内约一半）：|thTop-页头底|<=1 且表头在最上层 且表头下方第一条完整可见行在它之下；\
-             820 宽（页头不粘顶一档）只测 top",
+             820 宽（页头不粘顶一档）与 1000×2600（分视图后页面矮于窗口、滚不动）只测 top",
         ))
     }
 
@@ -847,7 +858,7 @@ impl Smoke {
     async fn e202(&self) -> R<Outcome> {
         self.with_page("matches-table", OpenOpts::main(1280, 900, "zh-CN"), async |tab: &Tab| {
             Self::goto_tab(tab, "matches").await?;
-            tab.settle(300).await?;
+            Self::goto_matches_view(tab, "stats").await?;
             let r = tab
                 .eval(
                     "(() => { const rows = [...document.querySelectorAll('#stats-by-class .bar-row')]; \

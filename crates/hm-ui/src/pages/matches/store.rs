@@ -35,8 +35,8 @@ pub(super) enum Detail {
 
 /// 每次向宿主请求的条数（`MATCH_PAGE_SIZE`，D-10）。
 pub(super) const PAGE_SIZE: usize = 200;
-/// 「加载更早」每次放宽的本地显示上限（`MATCH_DISPLAY_STEP`）。
-pub(super) const DISPLAY_STEP: usize = 200;
+/// 明细表首次显示的条数，「加载更早」每次再放宽这么多：一次只渲染 50 行，取数仍按整页。
+pub(super) const DISPLAY_STEP: usize = 50;
 /// 渲染层缓存上限（`MATCH_CACHE_MAX` = 活动集上限 2000）：到了就不再向后翻页。
 pub(super) const CACHE_MAX: usize = 2000;
 /// 退避起点 / 上限（ms）。
@@ -227,8 +227,22 @@ impl BoardCache {
     }
 }
 
+/// 战绩页的三个视图：同一份筛选，一次只渲染其中一个。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum MatchView {
+    /// 指标行 + 明细表
+    #[default]
+    Games,
+    /// 会话、趋势、分桶、原型对阵、留牌、归档
+    Stats,
+    /// 战棋统计卡
+    Bg,
+}
+
 /// 界面订阅的页内状态（对照 TS `st` 中进渲染的部分 + 各分节模块的小状态）。
 pub(super) struct PageStore {
+    /// 当前视图；切走本页再切回时保留
+    pub(super) view: ArcRwSignal<MatchView>,
     /// 列显隐是本窗口的视图偏好，不改变筛选、统计或导出。
     pub(super) hidden_columns: ArcRwSignal<u8>,
     /* 筛选与统计范围；文本框的未提交草稿单独放 */
@@ -283,6 +297,7 @@ pub(super) struct PageStore {
 impl PageStore {
     fn new() -> Self {
         Self {
+            view: ArcRwSignal::new(MatchView::Games),
             hidden_columns: ArcRwSignal::new(0),
             query: ArcRwSignal::new(MatchQuery::default()),
             include_archived: ArcRwSignal::new(false),
@@ -293,7 +308,7 @@ impl PageStore {
             rows: ArcRwSignal::new(Arc::new(Vec::new())),
             total: ArcRwSignal::new(0),
             archived: ArcRwSignal::new(None),
-            display_limit: ArcRwSignal::new(PAGE_SIZE),
+            display_limit: ArcRwSignal::new(DISPLAY_STEP),
             load_error: ArcRwSignal::new(false),
             loading: ArcRwSignal::new(false),
             summary: ArcRwSignal::new(None),

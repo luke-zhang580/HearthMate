@@ -455,6 +455,15 @@ select:focus {
 }
 
 /* ---------- 战绩（§5.5） ---------- */
+/* 三个视图的分段切换紧跟标题，页头工具照旧贴右 */
+.page-head .matches-views {
+  flex: none;
+  margin: 0 auto 0 var(--hm-space-4);
+}
+/* 视图外层不占盒子：卡片仍是页面网格的直接格子（col-12 / col-6 照旧生效）；切走的视图由 .hidden 收起 */
+.matches-view {
+  display: contents;
+}
 /* 常显筛选条本体是 tokens.css 的 .filter-bar；.matches-filters 在组卡器工具条里复用，
    页面级排布放在 .toolbar 作用域下。 */
 .toolbar .matches-filters {

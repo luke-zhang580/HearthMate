@@ -13,10 +13,12 @@ use serde::Serialize;
 use wasm_bindgen::JsCast;
 
 use super::fetch;
-use super::store::{load_failed, sto, IoKind};
+use super::metrics::bg_games;
+use super::store::{load_failed, sto, IoKind, MatchView};
 use super::{finish_export, Env, MatchQuery};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
+use crate::i18n::Tr;
 use crate::pages::icon;
 use crate::pages::share::build_share_image;
 
@@ -261,7 +263,65 @@ fn io_msg() -> impl IntoView {
     }
 }
 
-/// `.page-head`：标题 + 页头工具（保留真实名称 / 导出 CSV / 分享图 / 行内提示）。
+/// `#matches-views`：三个视图的分段切换。筛选三者共用；切走的视图隐藏，一次只显示一个。
+fn view_tabs(tr: Tr) -> impl IntoView {
+    const VIEWS: [(MatchView, &str, &str); 3] = [
+        (MatchView::Games, "games", "matches.view.games"),
+        (MatchView::Stats, "stats", "matches.view.stats"),
+        (MatchView::Bg, "bg", "matches.view.bg"),
+    ];
+    let tabs = VIEWS
+        .into_iter()
+        .map(|(v, name, key)| {
+            let on = move || sto(|s| s.view.get()) == v;
+            let pick = move |_| {
+                sto(|s| {
+                    if s.view.get_untracked() != v {
+                        s.view.set(v);
+                    }
+                });
+            };
+            view! {
+                <button
+                    type="button"
+                    role="tab"
+                    data-view=name
+                    class:on=on
+                    aria-selected=move || on().to_string()
+                    on:click=pick
+                >
+                    <span data-i18n=key>{tr.t(key)}</span>
+                </button>
+            }
+        })
+        .collect_view();
+    view! { <div id="matches-views" class="seg matches-views" role="tablist">{tabs}</div> }
+}
+
+/// 统计 / 战棋视图在当前范围里没有可算的局时的一行说明（统计只算构筑局，战棋只算战棋局）。
+pub(super) fn view_empty(env: Env, view: MatchView) -> impl IntoView {
+    let key = if view == MatchView::Bg {
+        "matches.view.bgEmpty"
+    } else {
+        "matches.view.statsEmpty"
+    };
+    let empty = move || {
+        env.m.summary.with(|s| {
+            s.as_deref().is_some_and(|s| match view {
+                MatchView::Bg => bg_games(s) == 0,
+                _ => s.total == 0,
+            })
+        })
+    };
+    view! {
+        <p class="note info col-12 matches-view-empty" class:hidden=move || !empty()>
+            {icon("i-info-f", "ic")}
+            <span data-i18n=key>{env.tr.t(key)}</span>
+        </p>
+    }
+}
+
+/// `.page-head`：标题 + 视图切换 + 页头工具（保留真实名称 / 导出 CSV / 分享图 / 行内提示）。
 pub(super) fn page_head(env: Env) -> impl IntoView {
     let tr = env.tr;
     let on_preserve = move |ev: web_sys::Event| {
@@ -271,6 +331,7 @@ pub(super) fn page_head(env: Env) -> impl IntoView {
     view! {
         <div class="page-head">
             <h1 data-i18n="matches.title">{tr.t("matches.title")}</h1>
+            {view_tabs(tr)}
             <div class="page-tools">
                 <label class="fb-check-row matches-export-names">
                     <input

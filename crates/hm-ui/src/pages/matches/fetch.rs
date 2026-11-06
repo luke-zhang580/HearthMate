@@ -307,11 +307,11 @@ fn apply_page(ctx: AppCtx, plan: &FetchPlan, page: MatchPageReply, older: bool) 
             s.archived.set(page.archived);
         }
         s.display_limit.set(if page.reset {
-            PAGE_SIZE
+            DISPLAY_STEP
         } else if older {
             limit + DISPLAY_STEP
         } else {
-            limit.max(PAGE_SIZE)
+            limit.max(DISPLAY_STEP)
         });
         s.load_error.set(false);
         s.loading.set(false);
@@ -402,7 +402,7 @@ pub(super) fn bump(ctx: AppCtx) {
         // 「统计暂不可用，正在重试」（失败态按键现算，TS `matchSummaryFailed`）
         s.summary.set(None);
         s.summary_failed.set(failed);
-        s.display_limit.set(PAGE_SIZE);
+        s.display_limit.set(DISPLAY_STEP);
         s.loading.set(true);
     });
     maybe_refetch(ctx, true);
