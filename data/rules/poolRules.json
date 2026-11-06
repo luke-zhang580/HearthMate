@@ -668,7 +668,8 @@
         "cost": 10
       },
       "AV_290": {
-        "type": "SPELL"
+        "type": "SPELL",
+        "excludeSelf": true
       },
       "LOOT_414": {
         "type": "SPELL"
@@ -859,7 +860,8 @@
       },
       "NX2_026": {
         "type": "MINION",
-        "race": "DEMON"
+        "race": "DEMON",
+        "excludeSelf": true
       },
       "AV_101": {
         "type": "SPELL",
@@ -955,11 +957,13 @@
         "mechanic": "CHOOSE_ONE"
       },
       "VAC_431": {
-        "type": "SPELL"
+        "type": "SPELL",
+        "excludeSelf": true
       },
       "WW_425": {
         "type": "SPELL",
-        "spellSchool": "ARCANE"
+        "spellSchool": "ARCANE",
+        "excludeSelf": true
       },
       "WW_429": {
         "type": "MINION",
