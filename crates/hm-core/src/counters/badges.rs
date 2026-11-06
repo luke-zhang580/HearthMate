@@ -726,6 +726,22 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_minion_mana_synergy, c.opp_minion_mana_synergy),
             |v| format!("{v}/30"),
         ),
+        // `card-support-questions.md` Q17：双方合计的阵亡数（本局与本回合），两侧数值相同，各按本侧协同显示
+        C::DiedAll => shown(
+            UiText::raw(counter_turn_suffix(
+                c.my_minions_died.saturating_add(c.opp_minions_died),
+                c.my_minions_died_this_turn
+                    .saturating_add(c.opp_minions_died_this_turn),
+            )),
+            synergy_only_auto(x.bg, s.on(c.my_died_all_synergy, c.opp_died_all_synergy)),
+        ),
+        // `card-support-questions.md` Q17：只在本侧有戈霍恩时自动显示
+        C::BloodRunes => synergy_counter(
+            x,
+            s.n_opt(c.my_blood_runes, c.opp_blood_runes),
+            s.on(c.my_blood_runes_synergy, c.opp_blood_runes_synergy),
+            plain,
+        ),
     }
 }
 
@@ -1694,6 +1710,30 @@ mod tests {
         assert_eq!(render(&menagerie.text, &dict), "龙 野兽/鱼人 全部");
     }
 
+    /// `card-support-questions.md` Q17：全场阵亡两侧同一个数（本局与本回合），只在本侧有协同牌时自动显示；
+    /// 鲜血符文只在本侧有戈霍恩时自动显示。
+    #[test]
+    fn died_all_and_blood_runes_show_with_their_synergy() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new();
+        fx.counters.my_minions_died = 3;
+        fx.counters.opp_minions_died = 2;
+        fx.counters.opp_minions_died_this_turn = 1;
+        fx.counters.my_blood_runes = Some(4);
+        let b = fx.badges();
+        assert!(find(&b, C::DiedAll, MINE).is_none());
+        assert!(find(&b, C::BloodRunes, MINE).is_none());
+        fx.counters.my_died_all_synergy = Some(true);
+        fx.counters.opp_died_all_synergy = Some(true);
+        fx.counters.my_blood_runes_synergy = Some(true);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::DiedAll), "5 (1)");
+        let opp = find(&b, C::DiedAll, OPP).expect("对手侧同一个数");
+        assert_eq!(render(&opp.text, &[]), "5 (1)");
+        assert_eq!(mine_text(&b, C::BloodRunes), "4");
+        assert!(find(&b, C::BloodRunes, OPP).is_none());
+    }
+
     /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
     /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
     #[test]
@@ -1794,7 +1834,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 61);
+        assert_eq!(s.counter_modes.len(), 63);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

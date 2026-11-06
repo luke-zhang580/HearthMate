@@ -254,6 +254,14 @@
     "secretsTriggered": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "diedAll": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "bloodRunes": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,

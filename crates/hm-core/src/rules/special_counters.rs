@@ -477,6 +477,18 @@ impl SpecialCounterTables {
                 HSJSON,
                 RuleExpect::text("(?i)c'thun"),
             );
+            // `card-support-questions.md` Q17：愤怒残魂 / 火山邪木按本回合、矿坑老板雷斯卡按本局（HDT `MinionsDied*`）
+            push(
+                "DIED_ALL_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)each minion that died this (turn|game)"),
+            );
+            // `card-support-questions.md` Q17：戈霍恩（HDT `BloodRunesPlayedCounter`）
+            push(
+                "BLOOD_RUNES_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)blood runes you.ve played"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -523,7 +535,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 52] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 54] = [$($key,)*];
     };
 }
 
@@ -635,6 +647,10 @@ counter_tables! {
     rafaam_counter_cards => "RAFAAM_COUNTER_CARDS",
     /// 克苏恩技能计数的激活牌（F1-01）：`BE_013` 克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」。
     cthun_ability_counter_cards => "CTHUN_ABILITY_COUNTER_CARDS",
+    /// 全场随从阵亡计数的激活牌（`card-support-questions.md` Q17）：愤怒残魂、火山邪木、矿坑老板雷斯卡。
+    died_all_counter_cards => "DIED_ALL_COUNTER_CARDS",
+    /// 鲜血符文计数的激活牌（`card-support-questions.md` Q17）：戈霍恩。
+    blood_runes_counter_cards => "BLOOD_RUNES_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

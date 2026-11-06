@@ -87,6 +87,8 @@ impl SpecialCounterId {
             C::CthunAbilities => "cthunAbilities",
             C::DeathrattleSummons => "deathrattleSummons",
             C::MinionMana => "minionMana",
+            C::DiedAll => "diedAll",
+            C::BloodRunes => "bloodRunes",
         }
     }
 

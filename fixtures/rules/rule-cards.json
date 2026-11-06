@@ -1975,6 +1975,20 @@
       "text": "Battlecry: Draw two cards. For each that isn't a minion,& summon a 3/6 Water Elemental."
     },
     {
+      "id": "BE_287",
+      "name": "G'huun",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "BE",
+      "collectible": true,
+      "text": "Battlecry: Steal 6 Health split among the lowest Health enemies. Improved by Blood Runes you've played."
+    },
+    {
       "id": "BE_298",
       "name": "Scion of Insight",
       "type": "MINION",
@@ -3444,6 +3458,20 @@
       "cardClass": "WARLOCK",
       "races": ["DEMON"],
       "set": "BRM"
+    },
+    {
+      "id": "BRM_009",
+      "name": "Volcanic Lumberer",
+      "type": "MINION",
+      "cost": 9,
+      "cardClass": "DRUID",
+      "mechanics": [
+        "TAUNT"
+      ],
+      "rarity": "RARE",
+      "set": "BRM",
+      "collectible": true,
+      "text": "Taunt Costs (1) less for each minion that died this turn."
     },
     {
       "id": "BRM_017",
@@ -32137,6 +32165,24 @@
       ],
       "set": "WILD_WEST",
       "text": "Charge After this attacks, Discover a card from another class. It costs (3) less."
+    },
+    {
+      "id": "WW_373",
+      "name": "Reska, the Pit Boss",
+      "type": "MINION",
+      "cost": 20,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "DEATHRATTLE",
+        "RUSH"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "Rush . Costs (1) less for each minion that died this game. Deathrattle: Take control of a random enemy minion."
     },
     {
       "id": "WW_375",

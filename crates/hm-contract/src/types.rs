@@ -1480,6 +1480,20 @@ contract! {
         pub my_minion_mana_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_minion_mana_synergy: Option<bool>,
+        /// 全场随从阵亡计数的协同位（只在为真时写出；数值复用双方阵亡数，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_died_all_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_died_all_synergy: Option<bool>,
+        /// 本局用过的鲜血符文数（戈霍恩的提高进度；没用过时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_blood_runes: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_blood_runes: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_blood_runes_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_blood_runes_synergy: Option<bool>,
     }
 }
 

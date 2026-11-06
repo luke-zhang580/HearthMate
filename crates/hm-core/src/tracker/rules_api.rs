@@ -288,6 +288,8 @@ pub enum CounterTable {
     RafaamTokenIds,
     RafaamCounterCards,
     CthunAbilityCounterCards,
+    DiedAllCounterCards,
+    BloodRunesCounterCards,
 }
 
 impl CounterTable {
@@ -351,12 +353,14 @@ impl CounterTable {
             T::RafaamTokenIds => "RAFAAM_TOKEN_IDS",
             T::RafaamCounterCards => "RAFAAM_COUNTER_CARDS",
             T::CthunAbilityCounterCards => "CTHUN_ABILITY_COUNTER_CARDS",
+            T::DiedAllCounterCards => "DIED_ALL_COUNTER_CARDS",
+            T::BloodRunesCounterCards => "BLOOD_RUNES_COUNTER_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 52] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 54] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -411,6 +415,8 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 52] = {
         T::RafaamTokenIds,
         T::RafaamCounterCards,
         T::CthunAbilityCounterCards,
+        T::DiedAllCounterCards,
+        T::BloodRunesCounterCards,
     ]
 };
 

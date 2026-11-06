@@ -1,5 +1,6 @@
-# 本轮：Q19 种族计数按 HDT 最大匹配（每张随从只算一种类型，ALL 可当任一种，HDT 那 12 种以外的类型不计）。
-# 只有两份战棋实录 real-bg-139963 / real-bg-36393 的 counters.myTribes 与万灵节徽章的文字 / 提示随之变化；其余 case 不变。
-added+changed:counters.myTribes
-added+changed:counterBadges[*].text.parts
-added+changed:counterBadges[*].tip.parts[*].parts[*].parts
+# 本轮：Q17 第 1 批——计数器 id 表追加 diedAll（全场阵亡）、bloodRunes（鲜血符文）。
+# counters/vectors.json 只在出厂模式表与净化后的模式表里各多出这两键（按 auto 补齐）；其余向量与各 vm.json 不变。
+counters added:defaultCounterModes.diedAll
+counters added:defaultCounterModes.bloodRunes
+counters added:sanitizeCounterModes[*].out.diedAll
+counters added:sanitizeCounterModes[*].out.bloodRunes

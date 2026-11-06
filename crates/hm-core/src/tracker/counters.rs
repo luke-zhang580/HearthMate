@@ -229,6 +229,19 @@ fn count_hand_with_race(hand: &IndexMap<i64, String>, race: &str, cards: &dyn Ca
         .count() as i64
 }
 
+/// 本局用过的鲜血符文（`card-support-questions.md` Q17，HDT `BloodRunesPlayedCounter`）：按卡库符文消耗累加，
+/// 打出即算、被反制的那次也算；没用过时缺省。
+fn blood_runes_played(played: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Option<i64> {
+    let total = played.iter().fold(0i64, |total, (id, count)| {
+        let blood = cards
+            .get_by_alias(id)
+            .and_then(|card| card.rune_cost)
+            .map_or(0, |rune| rune.blood);
+        total.saturating_add(blood.saturating_mul(*count))
+    });
+    non_zero(total)
+}
+
 /// 计入“不同类型”的 12 种随从类型（HDT `MinionTypesPlayedThisGameCounter.MinionTypes`）。
 const MINION_TYPES: [&str; 12] = [
     "BEAST",
@@ -702,6 +715,8 @@ impl Tracker {
             opp_kindred_schools: non_empty(&cs.opp_kindred.schools_last_turn),
             my_rafaam: non_zero(self.distinct_played(&cs.my_played, T::RafaamTokenIds)),
             opp_rafaam: non_zero(self.distinct_played(&cs.opp_played, T::RafaamTokenIds)),
+            my_blood_runes: blood_runes_played(&cs.my_played, cards),
+            opp_blood_runes: blood_runes_played(&cs.opp_played, cards),
             ..CountersVM::default()
         }
     }
@@ -1060,6 +1075,10 @@ impl Tracker {
             .chain(self.cs.opp_hand.values().filter_map(|c| c.card_id.as_ref()))
             .any(|id| crate::card_id::strip_set_prefix(id) == "BE_784")
             .then_some(true);
+        vm.my_died_all_synergy = only_true(touches(&my_ids, T::DiedAllCounterCards));
+        vm.opp_died_all_synergy = only_true(touches(&opp_ids, T::DiedAllCounterCards));
+        vm.my_blood_runes_synergy = only_true(touches(&my_ids, T::BloodRunesCounterCards));
+        vm.opp_blood_runes_synergy = only_true(touches(&opp_ids, T::BloodRunesCounterCards));
 
         (my_ceaseless, opp_ceaseless)
     }
@@ -1098,8 +1117,9 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ceaseless_events, count_played_other_class, cthun_pieces_count, elemental_streak_display,
-        open_minion_types, roll_turn_counters, sum_counts, unique_minion_races,
+        blood_runes_played, ceaseless_events, count_played_other_class, cthun_pieces_count,
+        elemental_streak_display, open_minion_types, roll_turn_counters, sum_counts,
+        unique_minion_races,
     };
     use crate::tracker::session::ConstructedSession;
     use crate::tracker::Side;
@@ -1164,6 +1184,30 @@ mod tests {
         assert_eq!(after.len(), 10);
         assert!(!after.contains(&"DRAGON") && !after.contains(&"MECHANICAL"));
         assert_eq!(open(&[("NOPE", 1)]), None);
+    }
+
+    /// `card-support-questions.md` Q17：鲜血符文按卡库符文消耗累加（打出几次算几次），没用过时缺省。
+    #[test]
+    fn blood_runes_add_up_the_runes_of_played_cards() {
+        let dk = |id: &str, blood: i64| crate::cards_db::CardData {
+            id: id.into(),
+            rune_cost: Some(crate::cards_db::RuneCost {
+                blood,
+                frost: 0,
+                unholy: 0,
+            }),
+            ..Default::default()
+        };
+        let cards =
+            crate::test_support::MapCardsDb::from_cards([dk("B2", 2), dk("B1", 1), dk("F0", 0)]);
+        let played = |ids: &[(&str, i64)]| -> IndexMap<String, i64> {
+            ids.iter().map(|(id, n)| ((*id).to_owned(), *n)).collect()
+        };
+        assert_eq!(
+            blood_runes_played(&played(&[("B2", 2), ("B1", 1), ("F0", 3)]), &cards),
+            Some(5)
+        );
+        assert_eq!(blood_runes_played(&played(&[("F0", 1)]), &cards), None);
     }
 
     #[test]

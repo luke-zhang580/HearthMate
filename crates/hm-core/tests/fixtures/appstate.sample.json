@@ -263,6 +263,14 @@
       "secretsTriggered": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "diedAll": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "bloodRunes": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -2128,7 +2136,13 @@
     "myDeathrattleSummonsSynergy": false,
     "oppDeathrattleSummonsSynergy": true,
     "myMinionManaSynergy": false,
-    "oppMinionManaSynergy": true
+    "oppMinionManaSynergy": true,
+    "myDiedAllSynergy": false,
+    "oppDiedAllSynergy": true,
+    "myBloodRunes": 223,
+    "oppBloodRunes": 224,
+    "myBloodRunesSynergy": false,
+    "oppBloodRunesSynergy": true
   },
   "effects": {
     "mine": [

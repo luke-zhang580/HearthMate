@@ -113,7 +113,8 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::HeroAttacks
         | C::LocationsUsed
         | C::DamageOnTurn
-        | C::NotInDeck => S::Match,
+        | C::NotInDeck
+        | C::DiedAll => S::Match,
         C::Fatigue
         | C::Corpses
         | C::CorpsesSpent
@@ -154,7 +155,8 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::Rafaam
         | C::CthunAbilities
         | C::DeathrattleSummons
-        | C::MinionMana => S::Card,
+        | C::MinionMana
+        | C::BloodRunes => S::Card,
     }
 }
 
@@ -550,8 +552,8 @@ mod tests {
         let totals: Vec<usize> = table.sections.iter().map(|s| s.total).collect();
         assert_eq!(
             totals,
-            // F1-01：克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节。
-            vec![3, 17, 7, 11, 23],
+            // F1-01：克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；Q17：全场阵亡归对局节、鲜血符文归卡牌节。
+            vec![3, 18, 7, 11, 24],
             "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
         );
         // 节内行序 = SPECIAL_COUNTER_IDS 的顺序（TS 逐个 append 进所属小节）
@@ -610,14 +612,14 @@ mod tests {
                 "settings.counterTone.summary",
                 [
                     ("tone", UiText::key("settings.counterTone.match")),
-                    ("total", UiText::raw("17")),
+                    ("total", UiText::raw("18")),
                 ],
             )
         );
         assert_eq!(table.changed, 2);
         assert_eq!(
             table.note,
-            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("59"))])
+            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("61"))])
         );
     }
 

@@ -2,10 +2,12 @@
   "schema": "hearthmate.rules.specialCounters/1",
   "gameBuild": "256589",
   "generatedAt": "2026-10-18",
-  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml",
-  "verified": "2026-11-04",
+  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; Q17 diedAll / bloodRunes: HDT@2698623dc0e91491671a614ae176f9db68831aa7 MinionsDiedThisTurnCounter / MinionsDiedThisGameCounter / BloodRunesPlayedCounter, HSJSON 256589 (2026-11-07)",
+  "verified": "2026-11-07",
   "tables": {
     "SECRETS_TRIGGERED_COUNTER_CARDS": ["DMF_109", "MIS_914", "TTN_088"],
+    "DIED_ALL_COUNTER_CARDS": ["END_004", "BRM_009", "WW_373"],
+    "BLOOD_RUNES_COUNTER_CARDS": ["BE_287"],
     "ABYSSAL_COUNTER_CARDS": [
       "TSC_924",
       "TSC_955",

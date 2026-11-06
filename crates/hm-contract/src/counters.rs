@@ -114,10 +114,14 @@ pub enum SpecialCounterId {
     /// 亚煞极：本局施放随从实际消耗的法力（F1-01）
     MinionMana,
     SecretsTriggered,
+    /// 全场随从阵亡：本局与本回合（HDT `MinionsDiedThisGame` / `MinionsDiedThisTurn`，`card-support-questions.md` Q17）
+    DiedAll,
+    /// 本局用过的鲜血符文（HDT `BloodRunesPlayedCounter`，`card-support-questions.md` Q17）
+    BloodRunes,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 61] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 63] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -181,6 +185,8 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 61] = {
         C::DeathrattleSummons,
         C::MinionMana,
         C::SecretsTriggered,
+        C::DiedAll,
+        C::BloodRunes,
     ]
 };
 

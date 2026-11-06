@@ -18,7 +18,7 @@
 //!
 //! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（105 键；D-5 删 showBgSim、WP-4C 追加置顶三键、WP-4F 加 `cnCardsFallback`、r15 U3 加 `trayResident`、r15 R14 加 `clipboardNotify`、r15 UI2 加隐藏键 `mainWinBounds`、2026-10-11 加 `backupQuotaGb`；r14 加、r15 U1 删隐藏键 `overlayEngine`）；
 //! 2. **出厂值**：每一项与 `defaultSettings('en-US')` 逐值相同——`uiMode:'normal'`、
-//!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 61 项全 auto 这些口径
+//!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 63 项全 auto 这些口径
 //!    一旦漂移，全新安装的用户拿到的就不是产品定下的那套；
 //! 3. **读老文件不丢键**：v1 形态的 settings.json（没有 `settingsVersion`）读完之后，
 //!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 105。
@@ -125,8 +125,8 @@ fn factory_values_match_ts_default_settings() {
     assert_eq!(rs["showDiscover"], Value::from(false));
     assert_eq!(
         rs["counterModes"].as_object().expect("对象").len(),
-        61,
-        "机制计数器 61 项（含奥秘触发、克苏恩技能、亡语召唤与随从耗蓝）"
+        63,
+        "机制计数器 63 项（含奥秘触发、克苏恩技能、亡语召唤、随从耗蓝、全场阵亡与鲜血符文）"
     );
     assert!(
         rs["counterModes"]
