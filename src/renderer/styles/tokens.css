@@ -2,7 +2,7 @@
    HearthMate · tokens.css
    来源：FINAL-SPEC v1.1（2026-09-12，含附录 A 修订）§2.1 token 全表 / §2.2 字体阶 / §2.3 圆角间距 /
          §3 炉石语义层 / §4 状态系统 / §6 悬浮层 / §7.6–7.7 皮肤 / §8 组件清单
-   结构（与规范 §2.1「文件与加载」一致）：
+   结构：
      A 段  :root  --hm-* 原语（深色默认值）
      A'段  悬浮层宿主覆盖（html[data-host="overlay"]；独立面板窗同样从 html 继承）
      B 段  html[data-base="light"] 浅色覆盖
@@ -418,7 +418,7 @@ html[data-host='overlay'][data-tile-tone='light'] body {
    改为：零 var() 引用的旧名别名一律清除，新代码只用 A–C 段令牌名。最后 13 个仍被
    main.css 引用的旧名（--surface / --text / --border / --accent / --radius-sm …）
    2026-09-23 随 D1-15 全部迁移到 --hm-* 并删除，本段只留作索引。
-   被删名单见 docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
+   被删名单见 xtask/src/locks/tokens.rs 的 DELETED_VARS（UI-DESIGN-SPEC v2.0 不再收录这张表）。
    --------------------------------------------------------------------- */
 
 /* ---------------------------------------------------------------------

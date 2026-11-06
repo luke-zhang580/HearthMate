@@ -18,7 +18,7 @@
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4));
   /* 悬浮层的旧名兼容面已于 2026-09-19 按用户裁决整体删除：本文件与 JS 行内样式
      都已改用 A–C 段令牌名，那批别名零 var() 引用。被删名单见
-     docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
+     xtask/src/locks/tokens.rs 的 DELETED_VARS（UI-DESIGN-SPEC v2.0 不再收录这张表）。
      tokens.test.ts 锁定本块只剩 --hm-glass 一条，别再往回加别名。 */
 }
 
@@ -224,12 +224,14 @@ body.solo-panel .resize-grip {
   order: 1;
 }
 
-/* 底栏 26 高 / padding / 底与线在 tokens.css；这里只留单行与两端对齐。
-   不换行（IR2-F-20）：定高 26px 却 flex-wrap: wrap，长文案 / 英文下折到第二行的胶囊被面板
-   overflow:hidden 整枚裁掉（「Today 3-2」消失）。改单行、胶囊可收缩、文字省略，谁也不整枚消失。 */
+/* 底栏两行（v3 §6.1）：第一行「牌库 · 手牌」+「思考」，第二行「今日」，胶囊整枚换行、不再省略号截断
+   （280 设计宽下三枚合计约 340，单行只能截断）。IR2-F-20 当年改单行，是因为 26px 定高会把折到第二行的
+   胶囊整枚裁掉；定高已改为 min-height（components-overlay.css），高度随行数走。正文缩放按 .panel-body
+   的实际可用高度计算，胶囊出没时 footer.rs 会排一次 refit。 */
 .panel-footer {
   flex-shrink: 0;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  row-gap: 0;
   overflow: hidden;
   font-weight: 500;
   color: var(--hm-text-2);
@@ -237,8 +239,20 @@ body.solo-panel .resize-grip {
 }
 
 .panel-footer .foot-pill {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
+  max-width: 100%;
+}
+
+.panel-footer .foot-pill.think {
+  order: 1;
+  margin-left: auto;
+}
+
+/* 独占第二行：思考时间变长挤不下时，它自己再起一行，「今日」不会被挤出可视区 */
+.panel-footer .foot-pill.today {
+  order: 2;
+  flex-basis: 100%;
 }
 
 .panel-footer .foot-pill > span {
@@ -280,7 +294,7 @@ body.solo-panel .resize-grip {
     0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
-/* v2.2 精简：金卡统一由左侧费用微章的 1px 金色内描边表达，不再在牌名后重复渲染黄色 ★ 星标（SCREENS.md §3.3.1 #2） */
+/* v2.2 精简：金卡统一由左侧费用微章的 1px 金色内描边表达，不再在牌名后重复渲染黄色 ★ 星标（UI-DESIGN-SPEC §3.3.1 #2） */
 #deck-panel .row .marks > .ic.q-1 {
   display: none;
 }
@@ -765,6 +779,14 @@ html:root .row.excluded .name > span {
 /* ===== 卡牌大图弹层 =====
    底 --hm-pop-bg（不吃 --panel-alpha）、1px --hm-line-strong、--hm-shadow-pop、radius 8、
    宽 280 / two-col 400、is-pinned accent 外框：全在 tokens.css。这里只留本窗口的几何约束。 */
+/* 弹层底恒不透明（v3 §6.4，D-IR2-3 ③）：皮肤注入的 --hm-pop-bg 带 .96–.98 的透明度，压在卡牌行上
+   能看到下面的字影。底下垫一层面板实色，皮肤配色本身不变。只在悬浮层生效，主窗的弹层不受影响；
+   工具弹层 .tools-pop 的同款写法在 components-overlay.css（同一选择器不分两层写）。 */
+#card-pop,
+#hm-tip {
+  background: linear-gradient(var(--hm-pop-bg), var(--hm-pop-bg)), rgb(var(--hm-surface-rgb));
+}
+
 #card-pop {
   /* 超高时由 JS fitPopToViewport 裁切相关卡 */
   max-height: calc(100vh - 16px);
@@ -945,10 +967,25 @@ html:root .row.excluded .name > span {
   display: none;
 }
 
+/* 锁定态计数器最多两行（v3 §6.1，D-IR2-3 ③）。锁定时「+N」点不到，badges.rs 会把零值徽章也全部铺出，
+   原先最多四行、挤掉牌表约三行。这里先按解锁态的零值静默藏掉 .zero（全是零时不藏，免得整条空掉），
+   再限高两行；按住 Alt 窥视（html[data-peek]）时全部恢复。徽章宿主的高度签名含 html 属性，
+   锁定 / 窥视翻转都会重测（layout.rs counter_sig）。两行 = 2 × 19 徽章 + 5 行距 + 上下内距 + 1 上边框。 */
+html[data-locked='true']:not([data-peek='true'])
+  .panel-counters:has(.counter-badge:not(.zero))
+  .counter-badge.zero {
+  display: none;
+}
+
+html[data-locked='true']:not([data-peek='true']) .panel-counters {
+  max-height: calc(43px + 12px * var(--bz, 1) + 1px);
+  overflow: hidden;
+}
+
 /* §6.6：计数徽章默认 neutral（值色 --hm-text，无色点、无发光）；
    分类只做为组件级覆写范本保留，不再给每类一个彩色圆点（语义靠值与形状，不靠底色）。
    只留 --tone-text 一个通道：色点底色那个通道随色点一起废掉了，
-   2026-09-19 按用户裁决删除声明（名单见规范 §2.1「文件与加载」）。 */
+   2026-09-19 按用户裁决删除声明（名单见 xtask/src/locks/tokens.rs 的 DELETED_VARS）。 */
 .counter-badge {
   --tone-text: var(--hm-text);
   font-variant-numeric: tabular-nums;
@@ -1015,6 +1052,28 @@ html:root .row.excluded .name > span {
 .bg-hero-row .bg-tier {
   position: relative;
   z-index: 1;
+}
+
+/* 名次 tile 叠在头像右下角、不占行内位置（v3 §6.5，D-IR2-3 ③）：只有名次已知的行才有 tile，
+   原先这些行的头像和名字比其余行右移 26px，整列对不齐。写在上一条之后，同特异性靠顺序覆盖 relative。
+   压在原画上时，浅色底（top4 / bottom 的 -soft）下面垫一层面板实色，字色对比度不受原画影响。 */
+.bg-hero-row > .bg-place {
+  position: absolute;
+  left: 9px;
+  bottom: calc(1px * var(--body-zoom, 1));
+  width: 17px;
+  height: 17px;
+  line-height: 1;
+  z-index: 2;
+  box-shadow: 0 0 0 1.5px rgb(var(--hm-surface-rgb));
+}
+
+.bg-hero-row > .bg-place.top4 {
+  background: linear-gradient(var(--hm-ok-soft), var(--hm-ok-soft)), rgb(var(--hm-surface-rgb));
+}
+
+.bg-hero-row > .bg-place.bottom {
+  background: linear-gradient(var(--hm-err-soft), var(--hm-err-soft)), rgb(var(--hm-surface-rgb));
 }
 
 .bg-hero-row .name {
@@ -1249,6 +1308,8 @@ html:root .row.excluded .name > span {
 .bg-env-text {
   white-space: normal;
   overflow-wrap: anywhere;
+  /* 汉字之间不断行，只在空格与「 · 」处折：1280×800 下「（疑似）」原先会被拆到两行（D-IR2-3 ③） */
+  word-break: keep-all;
   height: auto;
   line-height: 1.35;
 }
@@ -2716,7 +2777,11 @@ html[data-locked='true'] .calib-zones {
 
 .calib-zone {
   position: absolute;
-  border: 1px dashed var(--hm-warn-line);
+  /* 实色琥珀虚线 + 内外各一道深色描边（v3 §6.7，D-IR2-3 ③）：原先 45% 的琥珀虚线在浅色皮肤下融进木纹牌桌 */
+  border: 1.5px dashed var(--hm-warn);
+  box-shadow:
+    0 0 0 1px var(--hm-on-tile-halo),
+    inset 0 0 0 1px var(--hm-on-tile-halo);
   border-radius: var(--hm-radius-sm);
   background: var(--hm-warn-soft);
 }

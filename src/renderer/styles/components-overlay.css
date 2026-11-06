@@ -306,7 +306,8 @@ body.solo-panel .panel-tools {
   overflow: auto;
   padding: 8px;
   border-radius: var(--hm-radius-md);
-  background: var(--hm-pop-bg);
+  /* 底恒不透明（v3 §6.4）：--hm-pop-bg 带透明度，下面垫面板实色，免得透出卡牌行字影 */
+  background: linear-gradient(var(--hm-pop-bg), var(--hm-pop-bg)), rgb(var(--hm-surface-rgb));
   border: 1px solid var(--hm-line-strong);
   box-shadow: var(--hm-shadow-2);
   z-index: 3;
@@ -558,10 +559,10 @@ body.solo-panel .panel-tools {
   border: 1px dashed var(--hm-line-strong);
 }
 
-/* ---- ⑦ 底栏 26 ---- */
+/* ---- ⑦ 底栏：单行 24，两行时随内容增高（v3 §6.1，排布见 overlay.css） ---- */
 .panel-footer {
-  height: calc(24px * var(--bz));
-  padding: 0 calc(10px * var(--bz));
+  min-height: calc(24px * var(--bz));
+  padding: calc(3px * var(--bz)) calc(10px * var(--bz));
   display: flex;
   align-items: center;
   gap: 4px;
