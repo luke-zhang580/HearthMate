@@ -19,7 +19,7 @@
 | [Windows真机验收计划-2026-10-11.md](Windows真机验收计划-2026-10-11.md) | 执行清单 | §0–§8 清单与准备，§9–§16 执行记录 | 结果填在条目的「结果」栏；新缺陷转入 ROADMAP §3 |
 | [acceptance/wave-b-2026-10-14/](acceptance/wave-b-2026-10-14/INDEX.md) | 证据包 | 波次 B 缺陷 #7–#15 的脱敏日志、截图与索引 | 冻结 |
 | [侧车协议v2.md](侧车协议v2.md) | 规格 | `HmReader` / 进程内内存读取的 JSON 协议（握手、帧、`diag`、`hsWindow`、`assemble`） | 协议字段变化时同步，并在 `crates/hm-memory` 升 `schema` |
-| [rust/00-架构与阶段.md](rust/00-架构与阶段.md) | 规格 | 已定取舍、crate 划分与依赖方向、契约、事件与命令、金标口径、模块映射 | 架构变化时更新；增删事件时同步 §2.2 |
+| [rust/00-架构与阶段.md](rust/00-架构与阶段.md) | 规格 | 现行架构：已定取舍、crate 划分与依赖方向、契约、事件与命令、金标口径、模块划分、共同约束 | 架构变化时更新；增删事件或命令时同步 §2.2 |
 | [rust/01-前端桥.md](rust/01-前端桥.md) | 规格 / 记录 | 宿主桥职责、Tauri 与 Electron 差异、状态流 Channel、装配与 CSP | r15 后实现在 hm-ui，文首注明仍适用的章节 |
 | [rust/02-装配现状与出包.md](rust/02-装配现状与出包.md) | 规格 | 命令落地表、Windows 出包、候选补验、用户升级说明、与 Electron 版的差异、主窗装配 / CSP / 回退（§7）、CI 里的前端构建（§8） | 增删命令时同步 §2 |
 | [rust/03-补丁日与规则维护.md](rust/03-补丁日与规则维护.md) | SOP | 录真实日志、上线当天检查清单、要更新的文件与验证、金标扩样、回退 | 每次补丁维护后补充 |
@@ -37,6 +37,7 @@
 | [2026-11-全卡支持证据索引.md](archive/2026-11-全卡支持证据索引.md) | 全卡支持的来源数据摘要、各批冻结候选与主收据的 SHA-256、关键计数（证据原件在本机 `target/`） |
 | [review-remediation-2026-11-03.md](archive/review-remediation-2026-11-03.md) | 2026-11-03 非 UI 审阅整改清单 R01–R19、U01 与集中验证记录 |
 | [dev-session-exit-2026-11-03.md](archive/dev-session-exit-2026-11-03.md) | 开发会话以退出码 101 结束的原因与修复（`Cargo.lock` 未同步 + Tauri CLI 的失败分类） |
+| [rust-00-迁移阶段史.md](archive/rust-00-迁移阶段史.md) | 原 `docs/rust/00-架构与阶段.md` 2026-11 按现状重写前的全文：迁移依据、TS → Rust 模块映射原表、阶段与波次、当时的共同约束 |
 | [rust-main-window-switch.md](archive/rust-main-window-switch.md) | 2026-10 主窗从 TS 切到 WASM 的记录（r13 / r15c，原 `docs/rust/main-window-switch.md`）：切换内容、构建与装配、cascade-smoke、真机核对清单、r13 门禁数字；现行的装配、CSP、回退与 CI 已并入 `rust/02` §7 / §8 |
 | [rust-ts-test-ledger.md](archive/rust-ts-test-ledger.md) | r15 删除 TS 用例时的“TS 用例 → Rust 落点”台账（原 `docs/rust/ts-test-ledger.md`），G 编号与章节号不变、代码注释照旧引用；未落地项已并入 ROADMAP §3 |
 | [review-implementation-2026-10-15.md](archive/review-implementation-2026-10-15.md) | 2026-10-15 Rust 重写分支审阅与实施方案（RR-01～RR-07） |

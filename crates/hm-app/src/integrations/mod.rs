@@ -1,7 +1,7 @@
 //! # 外部集成：OBS 录像 / Twitch 聊天机器人 / OBS 浏览器源 HTTP 覆盖页 / 主播模式脱敏 / 密钥存储
 //!
 //! 对应 TS 的 `archive/electron-ts:src/main/{obs,twitchBot,httpOverlay,mainIntegrations,streamerMode}.ts`
-//! 与 `src/shared/streamer.ts`（规格 `docs/rust/00-架构与阶段.md` §3 倒数第四行）。
+//! 与 `src/shared/streamer.ts`（现行模块划分见 `docs/rust/00-架构与阶段.md` §3 的 `hm-app::integrations` 一行）。
 //!
 //! ## 1. TS → Rust 对应表
 //!
