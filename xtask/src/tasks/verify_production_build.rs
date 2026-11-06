@@ -11,10 +11,7 @@
 //! 4. 随包资源：`bundle.resources` 的源都在、禁止进包（[`bundle_guard`]）、`data/` 与 `locales/` 的版本库文件逐个
 //!    按同名路径进包（拿不到 git 时退回整目录扫描）；
 //! 5. 许可与声明：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随包且声明与 Cargo.lock 同步（[`notices`]）；
-//! 6. 反证：仓库里不得有 r15 已删的 TS 产物树 `dist/renderer/`（r15-denpm-2b 编排者裁定）。原「TS 两棵产物树与
-//!    源码树一一对应、关键入口、相对 import、宿主页入口」一节随 TS 主窗（r15-rebase-main）与 TS 悬浮层
-//!    （r15-del-ovl-ts）删除，TS 产物树不再进 frontendDist（stage 不装配）；
-//! 7. 主窗：主窗页只能是 WASM 主窗（r15 删 TS 主窗）；hm-ui 主窗页源码 CSP 的 script-src 带 `'wasm-unsafe-eval'`、
+//! 6. 主窗：主窗页只能是 WASM 主窗；hm-ui 主窗页源码 CSP 的 script-src 带 `'wasm-unsafe-eval'`、
 //!    装配后等于 tauri.conf.json 的 csp，悬浮层页源码 CSP 与主窗页逐字相同；核 hm-ui 产物（主窗页与悬浮层页各自自检、
 //!    wasm 文件头 `\0asm`、胶水 JS 的缺省导出）。
 //!
@@ -76,8 +73,6 @@ const RUNTIME_RESOURCES: [&str; 16] = [
 ];
 /// 随包的许可与声明（关于页从资源根目录读）。
 const LICENSE_FILES: [&str; 3] = ["LICENSE", "NOTICE", notices::THIRD_PARTY_NOTICES];
-/// r15 已删的 TS 产物树（相对仓库根；去 npm 前 TS 构建的输出）：第 6 节反证用，存在即失败。
-const REMOVED_TS_DIST: &str = "dist/renderer";
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     let root = root_str(&util::repo_root()?);
@@ -96,7 +91,6 @@ fn verify(root: &str) -> crate::Result<()> {
     check_forbidden(root, &resources)?;
     check_runtime_resources(root, &resources)?;
     check_licenses(root, &resources)?;
-    check_no_ts_dist(root)?;
     check_main_window(root, &conf)
 }
 
@@ -459,23 +453,11 @@ fn check_licenses(root: &str, resources: &[Resource]) -> crate::Result<()> {
     ensure(problems.is_empty(), || problems.join("\n"))
 }
 
-// ── 6. 反证：TS 产物树不得残留（r15 删 TS 两窗；r15-denpm-2b 编排者裁定） ─────────────
+// ── 6. 主窗（r13 w3-switch）与悬浮层页（r14-ovl-trial 随包，r15 起唯一） ──────────────────
 
-/// 仓库里有 [`REMOVED_TS_DIST`]（`dist/renderer/`，空目录也算）即失败：TS 两窗与 npm 构建链都已删除，这棵树只可能
-/// 是旧构建的残留（stage 不装配它），留着会让人误以为 TS 产物仍在随包。
-fn check_no_ts_dist(root: &str) -> crate::Result<()> {
-    ensure(!exists(&join(root, REMOVED_TS_DIST)), || {
-        format!(
-            "产物里不得存在 {REMOVED_TS_DIST}/（r15 已删的 TS 产物树，去 npm 后不再生成）——删掉该目录后重跑"
-        )
-    })
-}
-
-// ── 7. 主窗（r13 w3-switch；r15 删 TS 主窗）与悬浮层页（r14-ovl-trial 随包，r15 起唯一） ──
-
-/// 主窗页取值、hm-ui 两页源码 CSP 同源且装配后等于宿主 CSP，再核 hm-ui 产物（r15 起恒核）。
+/// 主窗页取值、hm-ui 两页源码 CSP 同源且装配后等于宿主 CSP，再核 hm-ui 产物。
 fn check_main_window(root: &str, conf: &Value) -> crate::Result<()> {
-    // 主窗页 = tauri.conf.json 主窗 url；不是 WASM 主窗页（含 r13 的回退值）直接报错
+    // 主窗页 = tauri.conf.json 主窗 url；不是 WASM 主窗页直接报错
     main_window::assert_main_page(&main_window::main_window_url(conf)?)?;
     let Some(ui_csp) = main_window::csp_of(&read(&join(root, HM_UI_INDEX_SRC))?) else {
         return Err(format!("{HM_UI_INDEX_SRC} 要有 CSP meta").into());
@@ -901,7 +883,6 @@ mod tests {
         for rel in &files {
             put(dir, rel, &fs::read(join(&real, rel)).unwrap());
         }
-        // r15：TS 两窗都已删除，TS 产物树不再核（verify 第 6 节整节删除），最小树里只放 hm-ui 产物
         let dist = |rel: &str| format!("{HM_UI_DIST}/{rel}");
         put(dir, &dist("index.html"), minified(&ui_csp()).as_bytes());
         put(
@@ -928,8 +909,8 @@ mod tests {
         }
     }
 
-    /// 端到端：最小树通过；内联脚本 / 缺悬浮层页 / 悬浮层包缺 wasm / 胶水 JS 没有缺省导出 / 主窗 url 写回 TS 主窗逐一
-    /// 报出（r15 起没有不看 hm-ui 产物的分支；TS 产物树那几节随 TS 两窗删除）。
+    /// 端到端：最小树通过；内联脚本 / 缺悬浮层页 / 悬浮层包缺 wasm / 胶水 JS 没有缺省导出 / 主窗 url 不是 WASM 主窗页
+    /// 逐一报出（没有不看 hm-ui 产物的分支）。
     #[test]
     fn verify_end_to_end_on_a_minimal_tree() {
         let tmp = TempDir::new("verify-e2e");
@@ -985,7 +966,7 @@ mod tests {
             format!("/{JS} 不像 wasm-bindgen（--target web）的胶水 JS（缺缺省导出的 init）")
         );
 
-        // 主窗 url 写回 r13 的回退值：r15 起 TS 主窗已删，直接报错（不再有「不核 hm-ui 产物」的分支）
+        // 主窗 url 不是 WASM 主窗页：先于 hm-ui 产物报错（产物整个删掉也报的是 url）
         let conf = repo_text(main_window::TAURI_CONF).replacen(
             "\"url\": \"index.html\"",
             "\"url\": \"renderer/index.html\"",
@@ -995,27 +976,10 @@ mod tests {
         fs::remove_dir_all(path(HM_UI_DIST)).unwrap();
         assert_eq!(
             err(&root),
-            main_window::assert_main_page("renderer/index.html").unwrap_err()
+            format!(
+                "{} 的主窗 url「renderer/index.html」不是 WASM 主窗（index.html）",
+                main_window::TAURI_CONF
+            )
         );
-    }
-
-    /// 第 6 节反证：最小树通过；仓库里出现 r15 已删的 TS 产物树 `dist/renderer/`（空目录或带文件）即失败，删掉即恢复。
-    #[test]
-    fn verify_rejects_leftover_ts_dist() {
-        let tmp = TempDir::new("verify-ts-dist");
-        let root = tmp.root();
-        minimal_tree(&root);
-        let run = |root: &str| verify(root).map_err(|e| e.to_string());
-        assert_eq!(run(&root), Ok(()));
-        let expected = "产物里不得存在 dist/renderer/（r15 已删的 TS 产物树，去 npm 后不再生成）——删掉该目录后重跑";
-        fs::create_dir_all(join(&root, REMOVED_TS_DIST)).unwrap();
-        assert_eq!(run(&root), Err(expected.to_string()));
-        put(&root, "dist/renderer/index.html", b"<!doctype html>");
-        assert_eq!(run(&root), Err(expected.to_string()));
-        fs::remove_dir_all(join(&root, REMOVED_TS_DIST)).unwrap();
-        assert_eq!(run(&root), Ok(()));
-        // hm-ui 的 frontendDist（dist/tauri）不受影响：只认 dist/renderer 这一棵
-        put(&root, "dist/tauri/index.html", b"<!doctype html>");
-        assert_eq!(run(&root), Ok(()));
     }
 }

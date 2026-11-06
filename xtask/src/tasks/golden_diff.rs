@@ -1,5 +1,5 @@
-//! `golden-diff-check`（JS 版已随 de-npm 删除）：金标 bless 之后的逐路径 diff 核对（WP-3a）与逐提交审计
-//! （EN-13c / A3-01 / IR2-B-01）。
+//! `cargo xtask golden-diff`（JS 版 `golden-diff-check` 已随 de-npm 删除）：金标 bless 之后的逐路径 diff 核对
+//! （WP-3a）与逐提交审计（EN-13c / A3-01 / IR2-B-01）。
 //!
 //! 每份变动文件的「之前」与「之后」都解析成 JSON 逐路径求差，再拿允许清单卡一遍。规则写成
 //! `[kinds:]path`：`kinds` 是 `added` / `removed` / `changed` / `reordered` 的 `+` 分隔子集（缺省
@@ -52,7 +52,7 @@ const RAW_STRICT_MARKER: &str = "IR-G-01:raw-strict-since";
 const DIFF_STRICT_MARKER: &str = "IR2-B-08:diff-strict-since";
 
 /// git 调钩子时导出的仓库位置变量：带着它们跑 git，cwd 就不起作用了，一律去掉。
-const GIT_LOCATION_ENV: [&str; 8] = [
+pub(crate) const GIT_LOCATION_ENV: [&str; 8] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",

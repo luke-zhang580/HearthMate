@@ -2,8 +2,7 @@
 //! hm-ui 产物口径，供 `build-ui` / `stage-tauri` / `verify-production-build` 共用。
 //!
 //! `crates/hm-app/tauri.conf.json` 里 label = `main` 那扇窗的 `url`（相对 frontendDist）**只能**是 `index.html`
-//! ——WASM 主窗（hm-ui 主窗包装配在 `dist/tauri` 根）。r13 时还能一行改回 `renderer/index.html`（TS 主窗）；r15 删掉
-//! TS 主窗后写回去直接报错（[`assert_main_page`]），回退需 revert 删除提交（docs/rust/main-window-switch.md §4）。
+//! ——WASM 主窗（hm-ui 主窗包装配在 `dist/tauri` 根）；写别的由 [`assert_main_page`] 报错。
 //!
 //! 只移植了三个任务用到的部分（bin crate 里没人调用的 `pub` 会触发 `dead_code`）。报错文本照抄 JS 版。
 //!
@@ -25,9 +24,6 @@ pub const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
 const MAIN_LABEL: &str = "main";
 /// 主窗页（相对 frontendDist；`MAIN_PAGE`）：WASM 主窗（hm-ui 主窗包）。
 pub const MAIN_PAGE: &str = "index.html";
-/// r15 已删除的 TS 主窗页（相对 frontendDist；`REMOVED_TS_MAIN_PAGE`）：只用来把「一行回退」的旧写法报成可读的错，
-/// 以及 stage / verify 反证 TS 树里没有它。
-pub const REMOVED_TS_MAIN_PAGE: &str = "renderer/index.html";
 /// 悬浮层 / 独立面板页（相对 frontendDist 根；同 `windows.rs` 的 `OVERLAY_PAGE`）：hm-ui 的 `overlay.html`，面板窗拼
 /// `?panel=…`。r15 起是唯一的悬浮层页（TS 的 `renderer/overlay.html` 已删，r14 时它是本常量的值）。
 pub const OVERLAY_PAGE: &str = "overlay.html";
@@ -57,18 +53,12 @@ pub fn main_window_url(conf: &Value) -> Result<String, String> {
 }
 
 /// 主窗 `url` 必须是 WASM 主窗页，返回 [`MAIN_PAGE`]：去掉开头的 `/`、`?` / `#` 之后的部分再比。认不出的一律报错
-/// ——宁可构建期红，也不装配出一个主窗页不存在的 frontendDist。写回 r13 的回退值 `renderer/index.html` 时单独说明。
+/// ——宁可构建期红，也不装配出一个主窗页不存在的 frontendDist。
 pub fn assert_main_page(url: &str) -> Result<&'static str, String> {
     let clean = url.trim_start_matches('/');
     let clean = clean.split(['?', '#']).next().unwrap_or_default();
     if clean == MAIN_PAGE {
         return Ok(MAIN_PAGE);
-    }
-    if clean == REMOVED_TS_MAIN_PAGE {
-        return Err(format!(
-            "{TAURI_CONF} 的主窗 url「{url}」是 r15 已删除的 TS 主窗页——一行回退已不可用，\
-             回退需 revert 删除 TS 主窗的提交（docs/rust/main-window-switch.md §4）"
-        ));
     }
     Err(format!(
         "{TAURI_CONF} 的主窗 url「{url}」不是 WASM 主窗（{MAIN_PAGE}）"
@@ -504,8 +494,8 @@ mod tests {
             json!({ "app": { "windows": [{ "label": "other", "url": "x.html" }, main] } })
         };
         assert_eq!(
-            main_window_url(&conf(Some("renderer/index.html"))).unwrap(),
-            "renderer/index.html"
+            main_window_url(&conf(Some("app/main.html"))).unwrap(),
+            "app/main.html"
         );
         assert_eq!(main_window_url(&conf(None)).unwrap(), "index.html");
         let err =
@@ -517,13 +507,7 @@ mod tests {
         assert_eq!(assert_main_page("index.html"), Ok(MAIN_PAGE));
         assert_eq!(assert_main_page("/index.html?x=1"), Ok(MAIN_PAGE));
         assert_eq!(assert_main_page("index.html#a"), Ok(MAIN_PAGE));
-        // TS 主窗 r15 已删：写回一行回退要报得出「回退需 revert」
-        let removed = assert_main_page("renderer/index.html").unwrap_err();
-        assert!(
-            removed.contains("r15 已删除的 TS 主窗页") && removed.contains("revert"),
-            "{removed}"
-        );
-        for bad in ["renderer/overlay.html", "wasm/index.html", ""] {
+        for bad in ["renderer/index.html", "overlay.html", "wasm/index.html", ""] {
             assert!(
                 assert_main_page(bad)
                     .unwrap_err()

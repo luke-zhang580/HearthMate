@@ -23,7 +23,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type TaskFn = fn(&[String]) -> Result<ExitCode>;
 
 struct Task {
-    /// 第一个是主名；其后是别名（对应的 JS 脚本名、IR2 C.md 里的简称）。
+    /// 第一个是主名；其后是别名（只留仍有调用方的旧名）。
     names: &'static [&'static str],
     run: TaskFn,
     about: &'static str,
@@ -31,13 +31,13 @@ struct Task {
 
 const TASKS: &[Task] = &[
     Task {
-        names: &["golden-diff", "golden-diff-check"],
+        names: &["golden-diff"],
         run: tasks::golden_diff::run,
         about:
             "金标 bless 后逐路径 diff 核对 / --audit 逐提交审计",
     },
     Task {
-        names: &["lint-attrs", "rust-lint-attrs"],
+        names: &["lint-attrs"],
         run: tasks::lint_attrs::run,
         about: "Rust 源码 allow / 缺 reason 的 expect 守卫",
     },
@@ -52,42 +52,38 @@ const TASKS: &[Task] = &[
         about: "i18n 键对拍与引用审计，--check 门禁 / --json",
     },
     Task {
-        names: &["versions", "check-versions"],
+        names: &["versions"],
         run: tasks::versions::run,
         about:
             "版本一致：Cargo 工作区（真源）/ tauri.conf / Cargo.lock，--tag",
     },
     Task {
-        names: &["installer-size", "check-installer-size"],
+        names: &["installer-size"],
         run: tasks::installer_size::run,
         about: "安装包体积预算",
     },
     Task {
-        names: &["ui-size", "check-ui-size"],
+        names: &["ui-size"],
         run: tasks::ui_size::run,
         about: "hm-ui 两包体积门禁与棘轮，--update / --base",
     },
     Task {
-        names: &["build-ui", "build:ui"],
+        names: &["build-ui"],
         run: tasks::build_ui::run,
         about: "hm-ui 主窗包 trunk 构建，--dev / --locked",
     },
     Task {
-        names: &["stage-tauri", "stage-tauri-frontend", "stage:tauri"],
+        names: &["stage-tauri"],
         run: tasks::stage_tauri::run,
         about: "装配 Tauri 前端 dist/tauri（hm-ui 主窗页 / 悬浮层页与两个包，CSP 与自检）",
     },
     Task {
-        names: &[
-            "gen-contract-fixture",
-            "contract-fixture",
-            "gen-rust-contract-fixture",
-        ],
+        names: &["gen-contract-fixture"],
         run: tasks::gen_contract_fixture::run,
         about: "生成 Rust 契约饱和夹具",
     },
     Task {
-        names: &["build-rule-fixture", "rule-fixture"],
+        names: &["build-rule-fixture"],
         run: tasks::build_rule_fixture::run,
         about: "抽取规则表卡牌夹具",
     },
@@ -102,25 +98,25 @@ const TASKS: &[Task] = &[
         about: "从同 build CardDefs 抽取拼装组件及双语半卡文案（--card-defs <file> --source <url>）",
     },
     Task {
-        names: &["build-genpool", "genpool"],
+        names: &["build-genpool"],
         run: tasks::build_genpool::run,
         about: "生成 data/rules/genPool.json",
     },
     // 2026-10 黑暗帝国的统治适配：随包卡库快照的 Rust 入口（原 npm run build:cards-snapshot 随 TS 归档）
     Task {
-        names: &["build-cards-snapshot", "build:cards-snapshot", "cards-snapshot"],
+        names: &["build-cards-snapshot"],
         run: tasks::build_cards_snapshot::run,
         about: "由本地 HSJSON cards.json 生成随包卡库快照 data/cards-snapshot-<locale>.json.gz（离线）",
     },
     Task {
-        names: &["notices", "gen-third-party-notices"],
+        names: &["notices"],
         run: tasks::notices::run,
         about: "生成 / --check 第三方声明",
     },
     Task {
-        names: &["verify-production-build", "verify-build", "verify-bundle"],
+        names: &["verify-production-build", "verify-bundle"],
         run: tasks::verify_production_build::run,
-        about: "生产构建自检：清单 / 版本 / 随包资源 / 许可 / 产物树 / 三份 CSP / hm-ui 两页",
+        about: "生产构建自检：清单 / 版本 / 卡库快照 / 安装器 / 随包资源 / 许可 / 三份 CSP / hm-ui 两页",
     },
     Task {
         names: &["verify-restore"],
@@ -128,30 +124,30 @@ const TASKS: &[Task] = &[
         about: "核对备份目录恢复所需文件",
     },
     Task {
-        names: &["cross-win", "cross-build-windows"],
+        names: &["cross-win"],
         run: tasks::cross_win::run,
         about: "Linux 交叉编译 Windows exe",
     },
     Task {
-        names: &["build-sidecar", "sidecar"],
+        names: &["build-sidecar"],
         run: tasks::build_sidecar::run,
         about: "构建内存侧车 HmReader",
     },
     // r15-xtask-finish：去 npm 之后才有的任务（没有对应的 JS 版）
     Task {
-        names: &["min-tests", "test-floor"],
+        names: &["min-tests"],
         run: tasks::min_tests::run,
         about: "cargo 测试用例数下限守卫（xtask/min-tests.json；--check / --run / --log）",
     },
     Task {
         names: &["pre-push"],
         run: tasks::pre_push::run,
-        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → de-npm-check → mod-cycles → i18n-audit → golden-diff → notices → min-tests；重型步骤经 $HM_HEAVY",
+        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32、hm-browser）→ lint-attrs → de-npm-check → mod-cycles → dead-pub-fns → i18n-audit → golden-diff → notices → min-tests → hm-browser 单测；重型步骤经 $HM_HEAVY",
     },
     Task {
-        names: &["de-npm-check", "no-npm"],
+        names: &["de-npm-check"],
         run: tasks::de_npm_check::run,
-        about: "去 npm 判据：受控 *.ts / *.mjs / package*.json / tsconfig*.json 计数与工作流里的 npm 调用（r15 期间预期为红）",
+        about: "去 npm 判据：受控 JS / TS 文件、package*.json、tsconfig*.json 与 JS 锁文件计数，以及工作流里的 JS 工具链调用",
     },
     // WP-2C P0-1：模块环棘轮（没有 JS 版）
     Task {

@@ -1,4 +1,4 @@
-//! `cargo xtask de-npm-check`（别名 `no-npm`）：去 npm 的判据（r15 规约 §3.3-5 / §3.4-6，r15-xtask-finish）。
+//! `cargo xtask de-npm-check`：去 npm 的判据（r15 规约 §3.3-5 / §3.4-6，r15-xtask-finish）。
 //!
 //! - **判据 1**：`git ls-files` 里 `*.ts`（含 `.tsx` / `.mts` / `.cts` / `.d.ts`）/ `*.mjs` / `*.js`（含 `.jsx`）/
 //!   `*.cjs` / `package*.json` / `tsconfig*.json` / JS 包管理器的锁文件（[`LOCKFILES`]）计数为 0；合法的运行期 JS
@@ -19,19 +19,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::golden_diff::GIT_LOCATION_ENV;
 use crate::util;
-
-/// git 调钩子时导出的仓库位置变量（同 golden_diff）：带着它们跑 git，cwd 就不起作用了，一律去掉。
-const GIT_LOCATION_ENV: [&str; 8] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_NAMESPACE",
-    "GIT_PREFIX",
-];
 
 /// 判据 1 的七类文件（`*.ts` 一类另按前两级目录分组）。
 pub(crate) const FILE_KINDS: [&str; 7] = [
@@ -559,13 +548,13 @@ mod tests {
 
     #[test]
     fn surfaces() {
-        assert!(is_workflow(".github/workflows/ci.yml"));
+        assert!(is_workflow(".github/workflows/rust.yml"));
         assert!(is_workflow(".github/workflows/x.yaml"));
         assert!(!is_workflow(".github/dependabot.yml"));
         for hint in [
             "crates/hm-app/tauri.conf.json",
             "scripts/pre-push.sh",
-            "scripts/xtask-parity.sh",
+            "scripts/check-candidate.sh",
             "scripts/githooks/pre-push",
             "crates/hm-app/build.rs",
         ] {

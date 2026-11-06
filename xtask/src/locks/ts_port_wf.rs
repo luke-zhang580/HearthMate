@@ -4,59 +4,27 @@
 //! 用例的文档注释写原 TS 用例名与行号；逐条去向见 `review-archive/hearthmate-2026-09-23/impl/r15/reports/tsport.md`
 //! 的「tsport-c」节。
 //!
-//! - 只读工作流 YAML、`.github/dependabot.yml`、`tauri.conf.json`、安装器钩子 `.nsh`、README，以及（仍在时的）
-//!   `package.json` / `package-lock.json`，不读 `.rs`。按文本切块（xtask 不依赖 YAML 解析器），只锁关键行。
-//! - 一律按「去 npm 之后」仍成立来写：不断言 setup-node / npm 步骤；JS 脚本与 xtask 两种写法都认
-//!   （`node scripts/x.mjs` ↔ `cargo xtask x`，含别名）；ci.yml / windows-verify.yml 在不在都成立。
+//! - 只读工作流 YAML、`.github/dependabot.yml`、`tauri.conf.json`、安装器钩子 `.nsh`、README，不读 `.rs`。按文本切块
+//!   （xtask 不依赖 YAML 解析器），只锁关键行。
+//! - 命令只认 `cargo xtask <任务>` 写法：JS 脚本与 npm 入口由 de-npm-check（CI 与 pre-push 都跑）拦住，不留双写法。
 //! - 安全 / 结构锁（E1-02 钉 SHA 与表达式经 env、E1-01 写权限与构建隔离、A3-06 overwrite、IR-G2-03 并组）按
 //!   全部工作流扫描，不写死作业；TS 原文点名的作业照样锁。
 //! - 原断言本身锁 npm 步骤的（Q2「npm ci --ignore-scripts」）：供应链意图在 cargo 一侧落成「解析依赖的 cargo
-//!   命令一律 --locked，`cargo xtask` 别名之前先 `cargo build --locked -p xtask`」；npm 安装步骤若还在，仍须
-//!   --ignore-scripts。
+//!   命令一律 --locked，`cargo xtask` 别名之前先 `cargo build --locked -p xtask`」。
 
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use super::ts_port_ci::{
+    block_of, check_run_name, job_blocks, step_blocks, uncommented, workflow_files,
+};
 use super::{index_of, must, must_not, read_raw, root};
 use crate::util::js_re;
 
 const RUST_YML: &str = ".github/workflows/rust.yml";
 const RELEASE_YML: &str = ".github/workflows/release.yml";
-const CI_YML: &str = ".github/workflows/ci.yml";
 const BENCH_YML: &str = ".github/workflows/bench.yml";
-
-/// 金标审计的两种写法：JS 版（去 npm 时删）与 xtask 版（含别名）。
-const GOLDEN_AUDIT_RUN: &str =
-    r"(?:node scripts/golden-diff-check\.mjs|cargo xtask golden-diff(?:-check)?)";
-
-/// `.github/workflows/*.yml` / `*.yaml`（相对仓库根，排序）。ci.yml / windows-verify.yml 去 npm 时可能整份删除，
-/// 下限按 3 份（rust / release / bench 必在）。
-fn workflow_files() -> Vec<String> {
-    let dir = root().join(".github/workflows");
-    let mut out: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|err| panic!("{}：{err}", dir.display()))
-        .map(|e| {
-            e.expect("目录项")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .filter(|f| f.ends_with(".yml") || f.ends_with(".yaml"))
-        .map(|f| format!(".github/workflows/{f}"))
-        .collect();
-    out.sort();
-    assert!(out.len() >= 3, "只找到 {} 份工作流，扫描不作数", out.len());
-    out
-}
-
-/// 去掉整行注释（`^\s*#`）后的正文。
-fn uncommented(text: &str) -> String {
-    text.split('\n')
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
 
 /// 读工作流并去掉整行注释（头注释里会提到 contents: write、Electron 等历史写法）。
 fn workflow(rel: &str) -> String {
@@ -74,54 +42,6 @@ fn top_block(text: &str, key: &str) -> Option<String> {
             .collect::<Vec<_>>()
             .join("\n"),
     )
-}
-
-/// 作业块（同 TS `jobBlocks`）：`jobs:` 之后按两格缩进的 `<id>:` 行切，返回（id, 块原文）。
-fn job_blocks(text: &str) -> Vec<(String, String)> {
-    let at = text.find("\njobs:\n").expect("工作流没有顶层 jobs:");
-    let head = js_re(r"^ {2}([A-Za-z0-9_-]+):\s*$");
-    let mut jobs: Vec<(String, Vec<&str>)> = Vec::new();
-    for line in text[at + "\njobs:\n".len()..].split('\n') {
-        if let Some(c) = head.captures(line) {
-            jobs.push((c[1].to_string(), Vec::new()));
-        }
-        if let Some((_, lines)) = jobs.last_mut() {
-            lines.push(line);
-        }
-    }
-    jobs.into_iter()
-        .map(|(id, lines)| (id, lines.join("\n")))
-        .collect()
-}
-
-/// [`job_blocks`] 结果里的某个作业块；找不到就 panic（列出现有作业）。
-fn block_of<'a>(jobs: &'a [(String, String)], rel: &str, id: &str) -> &'a str {
-    if let Some((_, block)) = jobs.iter().find(|(i, _)| i == id) {
-        return block;
-    }
-    let ids: Vec<&str> = jobs.iter().map(|(i, _)| i.as_str()).collect();
-    panic!("{rel} 没有作业 {id}（现有：{}）", ids.join(", "));
-}
-
-/// 步骤块（同 TS `stepBlocks`）：按六格缩进的 `- ` 行切；第 0 块是文件 / 作业头。
-fn step_blocks(text: &str) -> Vec<String> {
-    let mut out: Vec<Vec<&str>> = vec![Vec::new()];
-    for line in text.split('\n') {
-        if line.starts_with("      - ") {
-            out.push(Vec::new());
-        }
-        if let Some(block) = out.last_mut() {
-            block.push(line);
-        }
-    }
-    out.into_iter().map(|lines| lines.join("\n")).collect()
-}
-
-/// 作业的 check-run 名：作业级 `name:`（四格缩进），没有就是作业 id。
-fn check_run_name(id: &str, job: &str) -> String {
-    js_re(r"(?m)^ {4}name:[ \t]*(.+?)[ \t]*$")
-        .captures(job)
-        .map_or_else(|| id.to_string(), |c| c[1].to_string())
 }
 
 fn indent_of(line: &str) -> usize {
@@ -256,7 +176,7 @@ fn e1_02_run_scripts_take_expressions_via_env_only() {
 }
 
 /// ciWorkflows「A3-06：每个 upload-artifact 步骤都允许覆盖同名产物（重跑失败作业不撞 409）」（ciWorkflows.test.ts:58）。
-/// 同 TS 扫全部工作流；去掉注释行再看（注释里的 `overwrite: true` 不算）。下限 5 → 4：ci.yml 去 npm 后可能整份删除。
+/// 同 TS 扫全部工作流；去掉注释行再看（注释里的 `overwrite: true` 不算）。下限 4 处。
 #[test]
 fn a3_06_every_upload_artifact_step_overwrites() {
     let upload = js_re(r"uses:\s*actions/upload-artifact@");
@@ -372,7 +292,7 @@ fn e1_05_cfg_windows_code_goes_through_cross_clippy_gate() {
 
 /// ciWorkflows「E1-01：release 拆成只读的 build 与只管发布的 publish，写权限不和构建代码同作业」
 /// （ciWorkflows.test.ts:123）的通用部分，按全部工作流扫：工作流级权限只读；任何授予写权限的作业都要 `needs:`
-/// 别的作业、自己不检出、不跑 npm / cargo；有这种作业的工作流（发版）里，检出一律 `persist-credentials: false`、
+/// 别的作业、自己不检出、不跑 cargo；有这种作业的工作流（发版）里，检出一律 `persist-credentials: false`、
 /// 不读写缓存；`contents: write` 全仓只出现一次，且在 release.yml 的 publish 作业。
 #[test]
 fn e1_01_write_permission_never_shares_a_job_with_build_code() {
@@ -400,7 +320,7 @@ fn e1_01_write_permission_never_shares_a_job_with_build_code() {
             );
             must_not(
                 job,
-                r"actions/checkout@|npm |cargo ",
+                r"actions/checkout@|cargo ",
                 &format!("{rel}#{id} 有写权限，不检出、不跑构建"),
             );
             contents_write.extend(
@@ -414,7 +334,7 @@ fn e1_01_write_permission_never_shares_a_job_with_build_code() {
         }
         must_not(
             &text,
-            r"Swatinem/rust-cache@|actions/cache@|\bcache:\s*(?:npm|yarn|pnpm)\b",
+            r"Swatinem/rust-cache@|actions/cache@",
             &format!("{rel} 有写权限作业，同一工作流里的构建不读写缓存"),
         );
         for step in step_blocks(&text)
@@ -436,7 +356,7 @@ fn e1_01_write_permission_never_shares_a_job_with_build_code() {
 }
 
 /// ciWorkflows「E1-01：release 拆成只读的 build 与只管发布的 publish，写权限不和构建代码同作业」
-/// （ciWorkflows.test.ts:123）点名 build / publish 的部分，逐条照搬（`cache: npm` 那半在去 npm 后自然恒真，保留无害）。
+/// （ciWorkflows.test.ts:123）点名 build / publish 的部分，逐条照搬（`cache: npm` 那半随 npm 删除）。
 #[test]
 fn e1_01_release_splits_readonly_build_and_publish() {
     let text = workflow(RELEASE_YML);
@@ -451,16 +371,12 @@ fn e1_01_release_splits_readonly_build_and_publish() {
     must(build, r"contents:\s*read", "build 作业只读");
     must_not(build, r"contents:\s*write", "build 作业不拿写权限");
     must(build, r"persist-credentials:\s*false", "build 检出不留凭据");
-    must_not(
-        build,
-        r"rust-cache|cache:\s*npm|actions/cache@",
-        "build 作业不读写缓存",
-    );
+    must_not(build, r"rust-cache|actions/cache@", "build 作业不读写缓存");
     must(publish, r"needs:\s*build\b", "publish 等 build");
     must(publish, r"contents:\s*write", "publish 才有写权限");
     must_not(
         publish,
-        r"actions/checkout@|npm |cargo ",
+        r"actions/checkout@|cargo ",
         "publish 不检出、不跑构建",
     );
     must(
@@ -481,9 +397,8 @@ fn e1_01_release_splits_readonly_build_and_publish() {
 }
 
 /// ciWorkflows「IR2-B-01：发版前独立按全部历史重跑金标审计（不信历史检查结论），build 等它；push 审计要完整历史」
-/// （ciWorkflows.test.ts:318）。审计命令认 JS（`node scripts/golden-diff-check.mjs`）与 xtask（`cargo xtask
-/// golden-diff`，含别名）两种写法；TS 的「审计作业不跑 cargo / npm（只要 Node + git 历史）」随 xtask 化失效，
-/// 改成「只读、不 continue-on-error」。
+/// （ciWorkflows.test.ts:318）。审计命令是 `cargo xtask golden-diff`；TS 的「审计作业不跑 cargo / npm（只要 Node +
+/// git 历史）」随 xtask 化失效，改成「只读、不 continue-on-error」。
 #[test]
 fn ir2_b_01_release_reruns_full_history_golden_audit() {
     let release = workflow(RELEASE_YML);
@@ -501,7 +416,7 @@ fn ir2_b_01_release_reruns_full_history_golden_audit() {
     );
     must(
         audit,
-        &format!(r"(?m)^\s+run: {GOLDEN_AUDIT_RUN} --audit --full\s*$"),
+        r"(?m)^\s+run: cargo xtask golden-diff --audit --full\s*$",
         "发版前按全部历史重跑金标审计（--audit --full）",
     );
     must_not(
@@ -520,7 +435,7 @@ fn ir2_b_01_release_reruns_full_history_golden_audit() {
     must(push, r"fetch-depth:\s*0\b", "push 审计要完整历史");
     must(
         push,
-        &format!(r#"run: {GOLDEN_AUDIT_RUN} --audit --pr-base "\$PR_BASE""#),
+        r#"run: cargo xtask golden-diff --audit --pr-base "\$PR_BASE""#,
         "push / PR 审计按 PR base 审",
     );
 }
@@ -577,36 +492,19 @@ fn ir2_h_08_ignored_benchmarks_run_off_the_gates() {
 }
 
 /// toolchainConfig「Q1：CI 在所有分支的 push 上触发，且 push 与 PR 归并到同一 concurrency 组」
-/// （toolchainConfig.test.ts:207）。TS 读 ci.yml；ci.yml 去 npm 后可能整份删除，push 门禁落在 rust.yml，于是 rust.yml
-/// 必须满足、ci.yml 在就照原文锁（含 ci- 前缀的组名）。
+/// （toolchainConfig.test.ts:207）。TS 读的是 ci.yml；push 门禁是 rust.yml，按它锁触发器（concurrency 组见下一条）。
 #[test]
 fn q1_ci_runs_on_every_branch_push_and_pull_request() {
-    let ci_present = root().join(CI_YML).is_file();
-    let mut gates = vec![RUST_YML];
-    if ci_present {
-        gates.push(CI_YML);
-    }
-    for rel in gates {
-        let on = top_block(&workflow(rel), "on").unwrap_or_else(|| panic!("{rel} 没有顶层 on:"));
-        assert!(
-            pushes_every_branch(&on),
-            "{rel}：要在所有分支的 push 上触发（branches: ['**']），feature 分支推送不能零 CI"
-        );
-        assert!(runs_on_pull_request(&on), "{rel}：要在 pull_request 上触发");
-    }
-    if ci_present {
-        let ci = workflow(CI_YML);
-        must(
-            &ci,
-            r"group:\s*ci-\$\{\{ github\.workflow \}\}-\$\{\{ github\.head_ref \|\| github\.ref_name \}\}",
-            "ci.yml 的 concurrency 组用 head_ref || ref_name 兜底",
-        );
-        must(
-            &ci,
-            r"cancel-in-progress:\s*true",
-            "ci.yml 同组旧运行自动取消",
-        );
-    }
+    let on =
+        top_block(&workflow(RUST_YML), "on").unwrap_or_else(|| panic!("{RUST_YML} 没有顶层 on:"));
+    assert!(
+        pushes_every_branch(&on),
+        "{RUST_YML}：要在所有分支的 push 上触发（branches: ['**']），feature 分支推送不能零 CI"
+    );
+    assert!(
+        runs_on_pull_request(&on),
+        "{RUST_YML}：要在 pull_request 上触发"
+    );
 }
 
 /// toolchainConfig「IR-G2-03：rust.yml 的 concurrency 组同样用 github.ref_name 兜底，push 与 PR 归并」
@@ -656,8 +554,7 @@ fn ir_g2_03_push_and_pr_runs_share_one_concurrency_group() {
 
 /// toolchainConfig「Q2：CI 与仓库里不再有任何 Electron 面（归档到 archive/electron-ts 之后）」
 /// （toolchainConfig.test.ts:231）的 Electron 部分：工作流（去注释）里一个 electron 字样都不剩（含 electron-node 作业、
-/// ELECTRON_RUN_AS_NODE、node_modules/electron）；package.json / package-lock.json 去 npm 后已删，仍在就照原文锁；
-/// 仓库根没有 electron-builder / electron.vite 一类配置。
+/// ELECTRON_RUN_AS_NODE、node_modules/electron）；仓库根没有 electron-builder / electron.vite 一类配置。
 #[test]
 fn q2_no_electron_surface_in_ci_or_repo() {
     for rel in workflow_files() {
@@ -668,32 +565,6 @@ fn q2_no_electron_surface_in_ci_or_repo() {
         );
     }
     let root = root();
-    if root.join("package.json").is_file() {
-        let pkg: Value =
-            serde_json::from_str(&read_raw("package.json")).expect("package.json 不是 JSON");
-        assert!(
-            pkg.get("main").is_none(),
-            "package.json 不该再有 Electron 入口 main 字段"
-        );
-        assert!(
-            pkg.get("build").is_none(),
-            "package.json 不该再有 electron-builder 配置块"
-        );
-        for table in ["devDependencies", "dependencies"] {
-            for dep in ["electron", "electron-builder"] {
-                assert!(
-                    pkg.get(table).and_then(|t| t.get(dep)).is_none(),
-                    "{table} 仍有 {dep}"
-                );
-            }
-        }
-    }
-    if root.join("package-lock.json").is_file() {
-        assert!(
-            !read_raw("package-lock.json").contains("\"node_modules/electron\""),
-            "package-lock.json 仍会把 electron 拉回来"
-        );
-    }
     let stray: Vec<String> = std::fs::read_dir(&root)
         .unwrap_or_else(|err| panic!("{}：{err}", root.display()))
         .filter_map(Result::ok)
@@ -710,14 +581,12 @@ fn q2_no_electron_surface_in_ci_or_repo() {
 /// toolchainConfig「Q2：CI 与仓库里不再有任何 Electron 面」（toolchainConfig.test.ts:231）的子断言「check 作业仍然
 /// npm ci --ignore-scripts（省额度，也是供应链习惯）」：去 npm 后 npm 安装步骤没了，供应链意图落到 cargo 一侧——
 /// 全部工作流里解析依赖的 cargo 命令（build / test / clippy / run / install / deny / llvm-cov / tauri build …）一律带
-/// `--locked`；`cargo xtask` 别名不带 --locked，同一作业里要先 `cargo build --locked -p xtask`。npm 安装步骤若还在，
-/// 仍须 --ignore-scripts。
+/// `--locked`；`cargo xtask` 别名不带 --locked，同一作业里要先 `cargo build --locked -p xtask`。
 #[test]
 fn q2_ci_dependency_resolution_stays_locked() {
     let resolve = js_re(
         r"\bcargo\s+(?:build|test|clippy|run|check|doc|install|deny|llvm-cov|metadata|nextest|bench|fetch|tree|tauri\s+build)\b",
     );
-    let npm_install = js_re(r"\bnpm\s+(?:ci|install|i)\b");
     let built = js_re(r"\bcargo build --locked (?:-p|--package) xtask\b");
     let alias = js_re(r"\bcargo xtask\b");
     let mut cargo = 0;
@@ -734,13 +603,6 @@ fn q2_ci_dependency_resolution_stays_locked() {
                     assert!(
                         line.contains("--locked"),
                         "{rel}#{id}：「{}」没带 --locked",
-                        line.trim()
-                    );
-                }
-                if npm_install.is_match(line) {
-                    assert!(
-                        line.contains("--ignore-scripts"),
-                        "{rel}#{id}：「{}」没带 --ignore-scripts",
                         line.trim()
                     );
                 }
@@ -798,9 +660,7 @@ fn run_commands(job: &str) -> Vec<String> {
 /// 链后面）时，之后的某条命令必须是安装包体积预算；返回 None＝不是出包作业，Some(是否跑了体积预算)。
 fn installer_size_after_tauri_build(job: &str) -> Option<bool> {
     let build = js_re(r"(?:^|&&|;)[ \t]*cargo tauri build(?:[ \t]|$)");
-    let size = js_re(
-        r"^(?:node scripts/check-installer-size\.mjs|cargo xtask (?:check-)?installer-size) target/release/bundle$",
-    );
+    let size = js_re(r"^cargo xtask installer-size target/release/bundle$");
     let cmds = run_commands(job);
     let at = cmds.iter().position(|c| build.is_match(c))?;
     Some(cmds[at + 1..].iter().any(|c| size.is_match(c)))
@@ -808,9 +668,9 @@ fn installer_size_after_tauri_build(job: &str) -> Option<bool> {
 
 /// installerHardening「E1-11：rust.yml / release.yml 出包之后都跑体积预算」（installerHardening.test.ts:183）。
 /// TS 按整份文本比下标；这里按作业：全部工作流里每个跑 `cargo tauri build` 的作业，之后都要跑安装包体积预算
-/// （`node scripts/check-installer-size.mjs` 或 `cargo xtask installer-size` / `check-installer-size`），rust.yml 与
-/// release.yml 都得有这种作业。出包与体积命令写成单行 `run:` 或写在 `run: |` 多行块里都认（work-55 登记：原先只认
-/// 单行，块里的出包命令会漏查），判定见 [`installer_size_after_tauri_build`]，正反例见下一条用例。
+/// （`cargo xtask installer-size`），rust.yml 与 release.yml 都得有这种作业。出包与体积命令写成单行 `run:` 或写在
+/// `run: |` 多行块里都认（work-55 登记：原先只认单行，块里的出包命令会漏查），判定见
+/// [`installer_size_after_tauri_build`]，正反例见下一条用例。
 #[test]
 fn e1_11_installer_size_budget_runs_after_every_tauri_build() {
     let mut packaging: BTreeSet<String> = BTreeSet::new();
@@ -854,7 +714,7 @@ fn e1_11_detects_tauri_build_in_single_line_and_block_runs() {
         "      - name: Size\n",
         "        run: |\n",
         "          # 体积预算\n",
-        "          cargo xtask check-installer-size target/release/bundle\n",
+        "          cargo xtask installer-size target/release/bundle\n",
     ));
     assert_eq!(installer_size_after_tauri_build(&block), Some(true));
     // 反例：块里出包、之后没有体积预算（旧口径只认单行，这种会漏查）
