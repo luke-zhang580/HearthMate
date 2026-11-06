@@ -65,20 +65,18 @@ struct WaitingInputs<'a> {
     lib_has: bool,
 }
 
-/// 场景名回显（IR-H-05：`hs.scene` 是内部枚举，走 `scene.*` 字典；缺译时「未知场景（原值）」）。
+/// 场景名回显（IR-H-05：`hs.scene` 是内部枚举，走 `scene.*` 字典）；字典里没有的场景不写（原值仍在悬停里）。
 fn scene_text(tr: Tr, scene: &str) -> String {
     if scene.is_empty() {
         return String::new();
     }
     let key = format!("scene.{scene}");
     let text = tr.get(&key);
-    if text != key {
-        return text;
+    if text == key {
+        String::new()
+    } else {
+        text
     }
-    if tr.get("scene.unknown") == "scene.unknown" {
-        return format!("Unknown scene ({scene})");
-    }
-    tr.fmt("scene.unknown", &[("raw", scene)])
 }
 
 /// TS `applyPhase` 的内容段（阶段已定）。
@@ -451,15 +449,12 @@ mod tests {
     }
 
     #[test]
-    fn scene_text_falls_back_to_unknown_template() {
-        let tr = tr_with(&[
-            ("scene.HUB", "主界面"),
-            ("scene.unknown", "未知场景（{raw}）"),
-        ]);
+    fn scene_text_hides_scenes_missing_from_the_dictionary() {
+        let tr = tr_with(&[("scene.HUB", "主界面")]);
         assert_eq!(scene_text(tr, "HUB"), "主界面");
-        assert_eq!(scene_text(tr, "BACON"), "未知场景（BACON）");
+        assert_eq!(scene_text(tr, "BACON"), "");
         assert_eq!(scene_text(tr, ""), "");
-        assert_eq!(scene_text(tr_with(&[]), "BACON"), "Unknown scene (BACON)");
+        assert_eq!(scene_text(tr_with(&[]), "BACON"), "");
     }
 
     /// overlayEntryDom「教练行（F2-02）：热键说成『显示 / 隐藏整个悬浮层』并带实际按键，不再说锁定 / 解锁」

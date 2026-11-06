@@ -184,7 +184,7 @@ fn package_block(tr: Tr, h: &ArenaPackageHintVM) -> impl IntoView {
 
 /* ───────────────────────── 已使用 ───────────────────────── */
 
-/// 已使用（A 级主列表，`.sep.primary`）：空表时一行占位「已使用的牌 —」。
+/// 已使用（A 级主列表，`.sep.primary`）：对手还没打出牌时整段不出。
 #[component]
 pub(super) fn PlayedSection() -> impl IntoView {
     let ctx = use_overlay();
@@ -198,24 +198,15 @@ pub(super) fn PlayedSection() -> impl IntoView {
     });
     let has = Memo::new(move |_| keys.with(|k| !k.is_empty()));
     let pick = move |i: usize| ctx.frame.opp.with(|o| o.as_ref()?.played.get(i).cloned());
-    let placeholder = move || format!("{} —", tr.get("overlay.played"));
     move || {
-        if has.get() {
+        has.get().then(|| {
             view! {
                 <div class="sep primary" style:order={order::PLAYED}>
                     {tr.t("overlay.played")}
                 </div>
                 {keyed_rows(tr, keys, pick, played_row_view)}
             }
-            .into_any()
-        } else {
-            view! {
-                <div class="placeholder" style:order={order::PLAYED}>
-                    {placeholder}
-                </div>
-            }
-            .into_any()
-        }
+        })
     }
 }
 

@@ -329,14 +329,7 @@ fn secrets_view(
         .into_iter()
         .map(|r| hud_row(r).into_any())
         .collect_view();
-    // 「可能 3/6」是样本 / 不确定语义：sample 胶囊 + ○ 形状通道（§6.8）
-    let pill = possible.map(|p| {
-        view! {
-            <span class="sep-count pill sample">
-                {p}<span class="shape sample" aria-hidden="true"></span>
-            </span>
-        }
-    });
+    let pill = possible.map(|p| view! { <span class="sep-count pill">{p}</span> });
     view! {
         <div
             class="secret-block"

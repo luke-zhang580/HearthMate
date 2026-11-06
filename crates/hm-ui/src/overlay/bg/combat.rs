@@ -13,7 +13,7 @@ use crate::components::card_row::CardRow;
 use crate::overlay::ctx::{overlay_row_style, use_overlay, OverlayCtx};
 use crate::overlay::frame::OvlBg as BgVM;
 
-/// 一列：标题 + 要画的卡（空 = 写「—」）。
+/// 一列：标题 + 要画的卡（空 = 只有标题）。
 #[derive(Clone, Debug, PartialEq)]
 struct CombatColumn {
     title: UiText,
@@ -97,19 +97,13 @@ fn combat_block(ctx: OverlayCtx, st: BgView) -> impl IntoView {
     }
 }
 
-/// `.bg-combat-col`：标题 + 卡牌行（右侧身材）；盘面空时一行「—」。
+/// `.bg-combat-col`：标题 + 卡牌行（右侧身材）；盘面空时只有标题。
 fn combat_column(ctx: OverlayCtx, c: CombatColumn) -> AnyView {
-    let cards = if c.cards.is_empty() {
-        view! { <div class="bg-board-names">"—"</div> }.into_any()
-    } else {
-        c.cards
-            .into_iter()
-            .map(|card| {
-                view! { <CardRow data=card.row_data() style=overlay_row_style()/> }.into_any()
-            })
-            .collect_view()
-            .into_any()
-    };
+    let cards = c
+        .cards
+        .into_iter()
+        .map(|card| view! { <CardRow data=card.row_data() style=overlay_row_style()/> }.into_any())
+        .collect_view();
     view! {
         <div class="bg-combat-col">
             <div class="sep bg-combat-col-title">{ui(ctx, &c.title)}</div>
@@ -149,7 +143,7 @@ mod tests {
         }
     }
 
-    /// D-5 / F2-11 + Duo 四方：每列按 side 取盘面，右列是身材；没有盘面的列为空（画「—」）。
+    /// D-5 / F2-11 + Duo 四方：每列按 side 取盘面，右列是身材；没有盘面的列为空（只画标题）。
     #[test]
     fn columns_pick_boards_by_side() {
         let bg = BgVM {
@@ -188,7 +182,7 @@ mod tests {
         };
         assert!(
             columns(&bg, &no_opp)[0].cards.is_empty(),
-            "对手没有盘面：列照出、写「—」"
+            "对手没有盘面：列照出、只有标题"
         );
     }
 }

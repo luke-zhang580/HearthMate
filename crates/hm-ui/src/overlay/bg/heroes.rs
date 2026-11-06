@@ -431,33 +431,24 @@ fn cloud_capsule(ctx: OverlayCtx, c: &BgHeroCloudVM) -> impl IntoView {
 struct BoardView {
     /// 最新一次阵容的卡（宿主 `latest` 缺省 = `lastBoard`，有值 = `boards[latest]`）
     latest: Vec<BoardCard>,
-    /// 最近几次历史：[回合标签, 随从名以 ` · ` 连接（空盘「—」）]
+    /// 最近几次历史：[回合标签, 随从名以 ` · ` 连接（空盘为空串，不出名单行）]
     recent: Vec<(UiText, String)>,
     /// 交手次数
     encounters: UiText,
 }
 
-/// 历史一段的随从名（TS `snap.cards.map(c => c.name).join(' · ') || '—'`）。
+/// 历史一段的随从名（TS `snap.cards.map(c => c.name).join(' · ')`；空盘为空串）。
 fn names_line(cards: &[BgBoardCardVM]) -> String {
-    let line = cards
+    cards
         .iter()
         .map(|c| c.name.as_str())
         .collect::<Vec<_>>()
-        .join(" · ");
-    if line.is_empty() {
-        "—".to_owned()
-    } else {
-        line
-    }
+        .join(" · ")
 }
 
-/// `line == names_line(cards)`（`cards` 为 `None` = 宿主下标越界，画「—」），逐段剥前缀比较，不分配。
+/// `line == names_line(cards)`（`cards` 为 `None` = 宿主下标越界，按空盘算），逐段剥前缀比较，不分配。
 fn names_eq(line: &str, cards: Option<&[BgBoardCardVM]>) -> bool {
     let cards = cards.unwrap_or_default();
-    // `names_line` 拼出空串（没有卡 / 只有一张且名字为空）时写「—」；两张以上必含分隔符，不会是空串
-    if cards.is_empty() || matches!(cards, [only] if only.name.is_empty()) {
-        return line == "—";
-    }
     let mut rest = line;
     for (i, c) in cards.iter().enumerate() {
         if i > 0 {
@@ -499,7 +490,7 @@ fn board_view(h: &BgHeroVM, b: &BgHeroBoardVM) -> BoardView {
             .recent
             .iter()
             .map(|r| {
-                let names = snap_cards(h, r.index).map_or_else(|| "—".to_owned(), names_line);
+                let names = snap_cards(h, r.index).map_or_else(String::new, names_line);
                 (r.label.clone(), names)
             })
             .collect(),
@@ -574,9 +565,11 @@ fn HeroBoard(at: Memo<Option<usize>>) -> impl IntoView {
                             .recent
                             .into_iter()
                             .map(|(label, names)| {
+                                let names = (!names.is_empty())
+                                    .then(|| view! { <div class="bg-board-names">{names}</div> });
                                 view! {
                                     <div class="sep bg-board-turn">{ui(ctx, &label)}</div>
-                                    <div class="bg-board-names">{names}</div>
+                                    {names}
                                 }
                                     .into_any()
                             })
@@ -640,7 +633,7 @@ mod tests {
         assert!(!i.mine && !i.teammate && i.next);
     }
 
-    /// 交手阵容：latest 缺省画 lastBoard、有值画 boards[latest]；历史段按宿主下标取名、空盘写「—」。
+    /// 交手阵容：latest 缺省画 lastBoard、有值画 boards[latest]；历史段按宿主下标取名、空盘与越界为空串。
     #[test]
     fn board_view_resolves_host_indices() {
         let h = BgHeroVM {
@@ -685,7 +678,7 @@ mod tests {
         );
         assert_eq!(
             v.recent.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(),
-            ["—", "乙 · 丙", "—"]
+            ["", "乙 · 丙", ""]
         );
         let latest = BgHeroBoardVM {
             latest: Some(0),
@@ -894,7 +887,7 @@ mod tests {
         assert_eq!(row_keys(&hp), keys);
     }
 
-    /// r15-ovl-perf-s4：`names_eq` 与「拼出名单再比较」同判（含空盘 / 唯一空名字写「—」、分隔符错位、顺序颠倒）。
+    /// r15-ovl-perf-s4：`names_eq` 与「拼出名单再比较」同判（含空盘 / 唯一空名字为空串、分隔符错位、顺序颠倒）。
     #[test]
     fn names_eq_agrees_with_names_line() {
         let sets: [&[&str]; 6] = [&[], &[""], &["甲"], &["甲", "乙"], &["", ""], &["—"]];
@@ -910,7 +903,8 @@ mod tests {
                 );
             }
         }
-        assert!(names_eq("—", None), "下标越界画「—」");
+        assert!(names_eq("", None), "下标越界按空盘算");
+        assert!(!names_eq("—", None));
         assert!(!names_eq("甲", None));
     }
 

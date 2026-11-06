@@ -591,13 +591,6 @@ html:root .row.excluded .name > span {
   flex-shrink: 0;
 }
 
-/* 奥秘是「可能 n/m」的估算 → 计数胶囊走 sample（○），标题走 B 级 accent-text（见 .sep 三级） */
-.secret-head .sep-count {
-  color: var(--hm-sample-text);
-  border-color: var(--hm-sample-line);
-  background: var(--hm-sample-soft);
-}
-
 /* 触发提示 chip：会被哪些我方动作检验；? = 条件型；✋ = 仅手动。
    主信息是卡名（IR2-F-20）：此前触发标签 flex-shrink:0，长文案 / 英文下卡名被挤成「Rat…」「捕…」而
    「Minion / Spell」完整。现在卡名至少留 6 个字宽，标签先收缩（整枚裁在右侧，全文在行提示里） */
@@ -1608,6 +1601,16 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   box-shadow: none;
 }
 
+/* 背面朝上的牌（卡组里身份未知的牌）：宝石画成牌背的菱格纹，不写字 */
+.row.unknown .gem.back {
+  border: 0;
+  background:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    var(--hm-gem-unknown);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+}
+
 /* ===== 主播模式遮罩贴片 =====
    §6.15：必须完全不透明（遮住游戏内对手名），故不吃 --panel-alpha、不吃皮肤底图；
    底 --hm-mask-bg + 1px --hm-line-strong + --hm-text（无木纹 / 无金边 / 无发光）——
@@ -1935,9 +1938,13 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 .arena-draft-stat .value.impact-neg {
   color: var(--hm-err-text);
 }
-.arena-draft-stat .value.impact-mid,
-.arena-draft-stat .value.is-empty {
+.arena-draft-stat .value.impact-mid {
   color: var(--hm-text-2);
+}
+
+/* 缺值的统计格（宿主写「—」）不显示，但保留格子位置，三张卡的统计行照样对齐 */
+.arena-draft-stat:has(> .value.is-empty) {
+  visibility: hidden;
 }
 
 /* 留牌助手：与竞技场同舞台几何，评分叠在换牌展示牌上方（选项区 top:16vh）。
@@ -2404,8 +2411,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   overflow: hidden;
 }
 
-/* 标题行「可能 x/y」：样本 / 不确定语义走 --hm-text-2，与面板里那枚 .sep-count.pill.sample
-   同一个数（shared/overlay.secretPossibleCount）。它不可点，穿透照旧。 */
+/* 标题行的剩余候选数 x/y：与面板里那枚 .sep-count.pill 同一个数。它不可点，穿透照旧。 */
 .secret-cands-head {
   flex: 0 0 auto;
   padding: 0 0.3em 0.15em;

@@ -577,7 +577,7 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
 }
 
 /// 「获得 / 洗入」（DECK_ORDER.gained = 3）：普通档不出分节标题、行照留（衍生牌就在牌库里，底栏「牌库 N」算它们）；
-/// 专家档有衍生或未知牌时出 `.sep` 标题。未知身份的牌两档都是一条「未知牌 ×N」裸行。
+/// 专家档有衍生或未知牌时出 `.sep` 标题。未知身份的牌两档都是一条背面朝上的「×N」裸行。
 ///
 /// 标题 / 衍生行 / 未知行三段各自更新（§8 R1 / R3）：衍生行是按下标的带键 `<For>`（多洗入一张只插一行），标题与
 /// 未知行只在出没时建 / 卸，换语言只改标题文字。
@@ -633,7 +633,7 @@ fn GainedRow(env: DeckEnv, ix: usize) -> impl IntoView {
     }
 }
 
-/// 「未知牌 ×N」行（TS `buildUnknownRow('row', count)`：无卡牌 id、不带悬停，宝石写「?」）。
+/// 身份未知的牌（无卡牌 id、不带悬停）：游戏里背面朝上，这里同样只画牌背宝石与张数，不配文字。
 #[component]
 fn UnknownRow(env: DeckEnv) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
@@ -645,10 +645,8 @@ fn UnknownRow(env: DeckEnv) -> impl IntoView {
     view! {
         <div class="row unknown" style:order="3">
             <div class="shade"></div>
-            <div class="gem r-unknown">"?"</div>
-            <div class="name">
-                <span>{ctx.tr.t("deck.unknown")}</span>
-            </div>
+            <div class="gem r-unknown back"></div>
+            <div class="name"></div>
             <div class="cnt">{move || times(count.get())}</div>
         </div>
     }
