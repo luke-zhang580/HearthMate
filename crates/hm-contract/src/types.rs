@@ -1953,10 +1953,9 @@ pub enum StoreIssueKind {
     PersistFailed,
 }
 
-/// 密钥（OBS 密码 / Twitch OAuth）在设置加载时被判定不可用的具体原因（IR-D-06）。
+/// 密钥（OBS 密码 / Twitch OAuth）在设置加载时被判定不可用的具体原因。
 ///
-/// 三种情况此前都会被静默折成空串，界面上与「用户压根没填」无法区分：
-/// - `electron-ciphertext`：盘上是 Electron `safeStorage:v1:` 密文，本实现解不开；
+/// 两种情况若静默折成空串，界面上会与「用户压根没填」无法区分：
 /// - `missing`：占位 `keyring:v1:` 还在，但凭据后端（Windows 凭据管理器 / 文件回落）
 ///   里已经没有这个条目（例如把备份恢复到另一台机器）；
 /// - `backend-error`：读凭据后端本身失败（钥匙环被锁定等），是否还在存不确定。
@@ -1964,8 +1963,6 @@ pub enum StoreIssueKind {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SecretIssueKind {
     #[default]
-    #[serde(rename = "electron-ciphertext")]
-    ElectronCiphertext,
     #[serde(rename = "missing")]
     Missing,
     #[serde(rename = "backend-error")]

@@ -563,7 +563,7 @@
     "extraDeckWindowReady": true,
     "twitchConnected": false,
     "twitchAuthError": "login failed",
-    "twitchSecretIssue": "electron-ciphertext",
+    "twitchSecretIssue": "backend-error",
     "obsRemoteBlocked": true,
     "httpOverlayReady": true,
     "httpOverlayError": "HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use",
