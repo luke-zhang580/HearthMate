@@ -1183,12 +1183,21 @@ impl Tracker {
             self.cs.turn_start_wall = self.now_ms();
         }
         self.cs.game.my_turn = now_my_turn;
+        if extra_turn {
+            // 额外回合边界：对手的回合没有到来，非公平游戏说的“对手回合”从哪算起说不清，不判
+            self.cs.opp_hero_damaged_on_my_turn = None;
+        }
         if was_my_turn && (!self.cs.game.my_turn || extra_turn) {
             self.fire_secret_trigger(rules_api::SecretTrigger::EndMyTurn, None, None);
+        }
+        // 奥秘方（对手）的回合开始：正常交给对手，或对手的额外回合；我方额外回合时它没有开始
+        if !self.cs.game.my_turn && (was_my_turn || extra_turn) {
+            self.fire_secret_trigger(rules_api::SecretTrigger::OwnerTurnStart, None, None);
         }
         // 回合切换清零「本回合出牌数」（END_MY_TURN 采样之后）
         if flipped || extra_turn {
             self.cs.extra_turn_candidate = false;
+            self.cs.opp_hero_damaged_on_my_turn = (flipped && now_my_turn).then_some(false);
             // CURRENT_PLAYER 也可能先于 TURN：先结算旧回合，等回合号补到时只更新归属，
             // 不把之后的 MAIN_START_TRIGGERS 再认成同一玩家的额外回合。
             self.turn_history.player_changed_before_turn =

@@ -584,6 +584,9 @@ pub struct ConstructedSession {
     /// 当前写入 `hero_vitals` 的英雄实体；换英雄时整份重置。
     pub hero_entity_id: IndexMap<i64, i64>,
     pub extra_turn_candidate: bool,
+    /// 非公平游戏：对手英雄在我方本回合是否受过伤。真正交到我方时从 `Some(false)` 记起；交给对手、
+    /// 额外回合边界之后、重连都是 `None`（不判）。
+    pub opp_hero_damaged_on_my_turn: Option<bool>,
     pub current_player_at_turn: i64,
     pub minions_in_play: IndexMap<i64, MinionInPlay>,
     /// 场面槽位（实体 → 控制者/位置），独立于手牌顺序，包含地标。

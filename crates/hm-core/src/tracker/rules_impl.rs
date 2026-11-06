@@ -35,9 +35,9 @@
 //!
 //! # `SecretTriggerCtx` 的形状对齐
 //!
-//! 两边都是 13 个全 `Option` 字段，语义同为「缺字段 = 无法确认 ⇒ 不排除」，
+//! 两边都是 14 个全 `Option` 字段，语义同为「缺字段 = 无法确认 ⇒ 不排除」，
 //! 字段名逐一相同。`secret_ctx` 是逐字段搬运，`ctx_shapes_match` 用例用
-//! 「每个字段单独置位」的 13 次往返锁住它不漏字段。
+//! 「每个字段单独置位」的 14 次往返锁住它不漏字段。
 
 use super::rules_api::{
     CounterTable, PlayerCounterTagKind as ApiTagKind, PoolKind as ApiPoolKind, RulesProvider,
@@ -72,6 +72,8 @@ fn trigger_in(t: ApiTrigger) -> SecretTrigger {
         ApiTrigger::CardDrawn => SecretTrigger::CardDrawn,
         ApiTrigger::CardPlayed => SecretTrigger::CardPlayed,
         ApiTrigger::MinionDealtDamage => SecretTrigger::MinionDealtDamage,
+        ApiTrigger::OwnerTurnStart => SecretTrigger::OwnerTurnStart,
+        ApiTrigger::HeroPowerUsed => SecretTrigger::HeroPowerUsed,
     }
 }
 
@@ -90,10 +92,12 @@ fn trigger_out(t: SecretTrigger) -> ApiTrigger {
         SecretTrigger::CardDrawn => ApiTrigger::CardDrawn,
         SecretTrigger::CardPlayed => ApiTrigger::CardPlayed,
         SecretTrigger::MinionDealtDamage => ApiTrigger::MinionDealtDamage,
+        SecretTrigger::OwnerTurnStart => ApiTrigger::OwnerTurnStart,
+        SecretTrigger::HeroPowerUsed => ApiTrigger::HeroPowerUsed,
     }
 }
 
-/// trait 侧条件上下文 → 规则层条件上下文（逐字段搬运，13 项）。
+/// trait 侧条件上下文 → 规则层条件上下文（逐字段搬运，14 项）。
 fn secret_ctx(c: &ApiCtx) -> SecretTriggerCtx {
     SecretTriggerCtx {
         owner_minions_in_play: c.owner_minions_in_play,
@@ -109,6 +113,7 @@ fn secret_ctx(c: &ApiCtx) -> SecretTriggerCtx {
         is_actor_turn: c.is_actor_turn,
         owner_has_unknown_in_play: c.owner_has_unknown_in_play,
         minion_damage_dealt: c.minion_damage_dealt,
+        owner_hero_damaged_this_turn: c.owner_hero_damaged_this_turn,
     }
 }
 
@@ -325,7 +330,7 @@ mod tests {
         for t in SECRET_TRIGGERS_ALL {
             assert_eq!(trigger_in(trigger_out(t)), t);
         }
-        // trait 侧的 12 个变体也各走一遍（两边同集）
+        // trait 侧的 14 个变体也各走一遍（两边同集）
         for t in [
             ApiTrigger::MinionPlayed,
             ApiTrigger::SpellPlayed,
@@ -339,17 +344,19 @@ mod tests {
             ApiTrigger::CardDrawn,
             ApiTrigger::CardPlayed,
             ApiTrigger::MinionDealtDamage,
+            ApiTrigger::OwnerTurnStart,
+            ApiTrigger::HeroPowerUsed,
         ] {
             assert_eq!(trigger_in(t).as_str(), t.as_str());
         }
     }
 
-    /// 13 个字段逐个单独置位：漏搬一个字段这里就红。
+    /// 14 个字段逐个单独置位：漏搬一个字段这里就红。
     #[test]
     fn ctx_shapes_match_field_by_field() {
-        /// 「字段名 → 置位器」：13 个字段各一条。
+        /// 「字段名 → 置位器」：14 个字段各一条。
         type Setter = (&'static str, fn(&mut ApiCtx));
-        let setters: [Setter; 13] = [
+        let setters: [Setter; 14] = [
             ("ownerMinionsInPlay", |c| c.owner_minions_in_play = Some(3)),
             ("ownerBoardOccupancy", |c| c.owner_board_occupancy = Some(3)),
             ("actorMinionsInPlay", |c| c.actor_minions_in_play = Some(3)),
@@ -375,6 +382,9 @@ mod tests {
                 c.owner_has_unknown_in_play = Some(true);
             }),
             ("minionDamageDealt", |c| c.minion_damage_dealt = Some(3)),
+            ("ownerHeroDamagedThisTurn", |c| {
+                c.owner_hero_damaged_this_turn = Some(true);
+            }),
         ];
         let base = secret_ctx(&ApiCtx::default());
         for (name, set) in setters {

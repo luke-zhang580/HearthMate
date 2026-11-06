@@ -679,6 +679,7 @@ mod tests {
             my_elementals_this_turn: _, opp_elementals_this_turn: _, my_elementals_last_turn: _,
             opp_elementals_last_turn: _, my_minions_died_this_turn: _,
             opp_minions_died_this_turn: _, extra_turn_candidate: _, current_player_at_turn: _,
+            opp_hero_damaged_on_my_turn: _,
             turn_start_wall: _, turn_played: _, turn_drawn: _, turn_graved: _,
             // ── 不进快照：按实体 / 按块的去重表（对应的打出、洗入、奥秘触发已记进上面的历史账）──
             countered: _, shuffle_blocks: _, play_seq: _, secret_trigger_blocks: _,

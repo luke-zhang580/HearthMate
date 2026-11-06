@@ -1104,6 +1104,8 @@
   "secretTrig.CARD_DRAWN": "Draw",
   "secretTrig.CARD_PLAYED": "Card",
   "secretTrig.MINION_DEALT_DAMAGE": "Minion dmg",
+  "secretTrig.OWNER_TURN_START": "Opp turn",
+  "secretTrig.HERO_POWER_USED": "Hero Power",
   "overlay.turnRope": "Rope",
   "overlay.turnBudgetTip": "Turn clock starts when TURN is read from the log and may lag the client by a few seconds; rope at 75s",
   "overlay.matchClock": "Match {t}",

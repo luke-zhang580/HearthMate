@@ -1582,6 +1582,9 @@ impl Tracker {
             } else {
                 value
             };
+        let hero_power_prev = (self.rules.player_counter_tag(tag)
+            == Some(PlayerCounterTagKind::HeroPower))
+        .then(|| self.cs.hero_power_used.get(&player_id).copied());
         // 兆示层数只收非零值（HDT `HeraldCounter` 同口径：清零不覆盖已兆示的层数，B2-21）
         let herald_reset =
             self.rules.player_counter_tag(tag) == Some(PlayerCounterTagKind::Herald) && value == 0;
@@ -1613,6 +1616,9 @@ impl Tracker {
             } else {
                 slot.insert(player_id, value);
             }
+        }
+        if let Some(prev) = hero_power_prev {
+            self.note_hero_power_used(player_id, prev, value);
         }
         // IR-A2-02：硬币 / 激活后的临时水晶，剩余法力要把它加回来。
         if !self.bg.bg_mode {
@@ -1830,6 +1836,33 @@ impl Tracker {
                 Some(&extra),
                 *attacker_entity_id,
             );
+        }
+        // 非公平游戏：我方回合对手英雄受伤（`Meta=DAMAGE` 含护甲吸收的部分，护甲被打掉也算）
+        if !self.bg.bg_mode
+            && self.cs.game.my_turn
+            && *is_hero
+            && *controller > 0
+            && *controller != self.cs.my_player_id
+        {
+            if let Some(damaged) = self.cs.opp_hero_damaged_on_my_turn.as_mut() {
+                *damaged = true;
+            }
+        }
+    }
+
+    /// 毒镖陷阱（`card-support-questions.md` 本轮已自行确定）：我方回合英雄技能使用次数上涨就是用了英雄技能。本局头一次没有旧值
+    /// （零值标签不打印），缺省按 0 算；本局历史有缺口（重连等）时一律不判，快照带来的值只当基线。
+    fn note_hero_power_used(&mut self, player_id: i64, prev: Option<i64>, value: i64) {
+        if self.bg.bg_mode
+            || player_id != self.cs.my_player_id
+            || !self.cs.game.my_turn
+            || self.cs.play_timeline.has_gap()
+        {
+            return;
+        }
+        if value > prev.unwrap_or(0) {
+            self.begin_secret_action();
+            self.fire_secret_trigger(SecretTrigger::HeroPowerUsed, None, None);
         }
     }
 
@@ -3291,6 +3324,7 @@ impl Tracker {
             actor_cards_drawn_this_turn: Some(self.cs.my_cards_drawn_this_turn),
             is_actor_turn: Some(self.cs.game.my_turn),
             owner_has_unknown_in_play: Some(owner_unknown > 0),
+            owner_hero_damaged_this_turn: self.cs.opp_hero_damaged_on_my_turn,
             ..SecretTriggerCtx::default()
         }
     }

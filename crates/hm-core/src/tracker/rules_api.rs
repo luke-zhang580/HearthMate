@@ -88,6 +88,10 @@ pub enum SecretTrigger {
     CardPlayed,
     /// 我方随从单次造成伤害
     MinionDealtDamage,
+    /// 奥秘方回合开始（正常交接与对手额外回合，我方额外回合不算）
+    OwnerTurnStart,
+    /// 我方使用英雄技能
+    HeroPowerUsed,
 }
 
 impl SecretTrigger {
@@ -107,6 +111,8 @@ impl SecretTrigger {
             Self::CardDrawn => "CARD_DRAWN",
             Self::CardPlayed => "CARD_PLAYED",
             Self::MinionDealtDamage => "MINION_DEALT_DAMAGE",
+            Self::OwnerTurnStart => "OWNER_TURN_START",
+            Self::HeroPowerUsed => "HERO_POWER_USED",
         }
     }
 }
@@ -114,7 +120,7 @@ impl SecretTrigger {
 /// 奥秘条件上下文（TS `hs/secrets.ts:89 SecretTriggerCtx`）。
 ///
 /// **全字段 `Option` 是语义而非风格**：缺字段 = 「无法确认」⇒ 不排除。
-/// `CsOps.secretCtx()` 只填其中 8 个，另外 5 个由事件路径按需覆盖（TS 的
+/// `CsOps.secretCtx()` 只填其中 9 个，另外 5 个由事件路径按需覆盖（TS 的
 /// `Partial<SecretTriggerCtx>` 叠加）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SecretTriggerCtx {
@@ -144,6 +150,8 @@ pub struct SecretTriggerCtx {
     pub owner_has_unknown_in_play: Option<bool>,
     /// `MINION_DEALT_DAMAGE`：我方随从本次单笔造成的伤害量
     pub minion_damage_dealt: Option<i64>,
+    /// 奥秘方英雄在我方本回合是否受过伤（非公平游戏用）
+    pub owner_hero_damaged_this_turn: Option<bool>,
 }
 
 impl SecretTriggerCtx {
@@ -178,6 +186,9 @@ impl SecretTriggerCtx {
                 .owner_has_unknown_in_play
                 .or(self.owner_has_unknown_in_play),
             minion_damage_dealt: extra.minion_damage_dealt.or(self.minion_damage_dealt),
+            owner_hero_damaged_this_turn: extra
+                .owner_hero_damaged_this_turn
+                .or(self.owner_hero_damaged_this_turn),
         }
     }
 }

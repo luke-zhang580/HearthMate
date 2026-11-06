@@ -432,7 +432,7 @@ const CLASSES: [&str; 11] = [
 
 /// 狂野池里已知不自动排除、也没登记进触发表的奥秘（`rules/secrets.rs` 模块头逐条写了理由）。
 /// 新的狂野奥秘不在此列时同样会红——要么补规则，要么写明理由后加进这里。
-const WILD_SECRETS_WITHOUT_RULES: [&str; 4] = ["DMF_107", "EX1_295", "LOE_021", "tt_010"];
+const WILD_SECRETS_WITHOUT_RULES: [&str; 2] = ["EX1_295", "tt_010"];
 
 fn production_db() -> hm_data::cards::CardsDb {
     let dir = std::env::temp_dir().join(format!("hm-golden-rule-tables-{}", std::process::id()));

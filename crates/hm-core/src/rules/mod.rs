@@ -452,8 +452,9 @@ mod tests {
         // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它（IR-A2-08）
         // 2026-11-04：8 表按 build 256589 差分复核，记录见补丁 SOP。
         assert_eq!(rules.rule_game_build(), "256589");
-        assert_eq!(rules.secrets().triggers().len(), 70);
-        assert_eq!(rules.secrets().conditions().len(), 45);
+        // R21c：毒镖陷阱、非公平游戏 + Tavish 的 9 张强化奥秘（70 → 81）；条件 +1、强化版 +6（45 → 52）
+        assert_eq!(rules.secrets().triggers().len(), 81);
+        assert_eq!(rules.secrets().conditions().len(), 52);
         assert_eq!(rules.secrets().manual_only_ids().len(), 5);
         // IR-A2-01：generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
         // CORE_EDR_001（条数不变）；manual 补 EDR_001（梦境牌）与 TLC_479（邪能野兽）两条（121 → 123）

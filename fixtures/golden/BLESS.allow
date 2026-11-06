@@ -1,16 +1,11 @@
-# 本轮：Q17 第 2 批——计数器 id 表追加 voidSoul、archmage、ysondre、bigSpells、colossus。
-# counters/vectors.json 只在出厂与净化后的模式表里各多出这 5 键（按 auto 补齐）。
-# 两份实录的 vm.json 只多出大法术计数一格（outFinder-c61b037d3cca 的 myBigSpells、real-arena-underground-2026-09-10
-# 的 oppBigSpells，都是 1；没有奥兰纳，徽章不出），其余 case 不变。
-counters added:defaultCounterModes.voidSoul
-counters added:defaultCounterModes.archmage
-counters added:defaultCounterModes.ysondre
-counters added:defaultCounterModes.bigSpells
-counters added:defaultCounterModes.colossus
-counters added:sanitizeCounterModes[*].out.voidSoul
-counters added:sanitizeCounterModes[*].out.archmage
-counters added:sanitizeCounterModes[*].out.ysondre
-counters added:sanitizeCounterModes[*].out.bigSpells
-counters added:sanitizeCounterModes[*].out.colossus
-added:counters.myBigSpells
-added:counters.oppBigSpells
+# 本轮：R21c——奥秘方回合开始（OWNER_TURN_START：四张“当你的回合开始时”的奥秘改挂它，我方额外回合不再误排）、
+# 毒镖陷阱（HERO_POWER_USED）、非公平游戏（END_MY_TURN + ownerHeroUndamagedThisTurn）、Tavish 的 9 张强化奥秘镜像基础版。
+# 只有 rules/secrets.json 变：ctx 矩阵加两行、all-fields-permissive 补新字段；条件、触发表、触发倒排随规则表重算，
+# 新触发的两行接在原有各行之后；END_MY_TURN 的倒排里四张“当你的回合开始时”奥秘移走（removed）；
+# triggerInfo / normalizeSecretId 探针各加 5 张。power 金标不变。
+rules added+changed:ctxMatrix
+rules added+changed:conditions
+rules added+changed+removed:eliminations
+rules added+changed:triggerTable
+rules added+changed:triggerInfo
+rules added:normalizeSecretId

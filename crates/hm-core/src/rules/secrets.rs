@@ -25,10 +25,8 @@
 //!   现有「触发揭示作废整批排除」已覆盖；c) 英雄存活且无揭示 → 只可能是免疫 /
 //!   伤害被改写 / 多段结算错位，恰好全是必须防御「不排除」的歧义场景。
 //!   收益为零、误排除风险为正，故不解析 `PREDAMAGE`、不做寒冰屏障排除（仅手动）。
-//! * **扰咒术 Spellbender（tt_010）**：需「法术指定随从目标」信息，本项目不跟踪法术目标。
-//! * **英雄技能奥秘（如 Dart Trap LOE_021）**：无英雄技能语义事件流。
-//! * **Rigged Faire Game**：需「奥秘方本回合是否受过伤」的合并口径与先后手回合号修正，
-//!   未经真实日志实证。
+//! * **扰咒术 Spellbender（tt_010）**：要分出法术目标是随从还是英雄，等解析器在
+//!   `PlayTarget::Character` 上给出 `minion` 后再登记。
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -104,6 +102,10 @@ dsl_names! {
         CardPlayed = "CARD_PLAYED",
         /// 我方随从单次造成伤害（powerLog damage 事件；清算 CS3_016 用）。
         MinionDealtDamage = "MINION_DEALT_DAMAGE",
+        /// 奥秘方回合开始：正常交接到对手、对手的额外回合开始；我方额外回合不算（「当你的回合开始时」类）。
+        OwnerTurnStart = "OWNER_TURN_START",
+        /// 我方使用英雄技能（英雄技能使用次数标签上涨；毒镖陷阱用）。
+        HeroPowerUsed = "HERO_POWER_USED",
     }
     /// 全部触发；触发表里不认识的名字装表时丢弃并留痕（表脏了就少排除几张，绝不按不认识的名字误排除）。
     pub const SECRET_TRIGGERS_ALL;
@@ -126,6 +128,7 @@ dsl_names! {
         ActorTurn = "actorTurn",
         PlayedEnteredHandThisTurn = "playedEnteredHandThisTurn",
         MinionDamageAtLeast = "minionDamageAtLeast",
+        OwnerHeroUndamagedThisTurn = "ownerHeroUndamagedThisTurn",
     }
     /// 全部算子；条件里写了别的名字，装表时整条按结构非法处理。
     pub const SECRET_CONDITION_OPS;
@@ -181,6 +184,11 @@ pub struct SecretTriggerCtx {
     /// 只会低估（漏排除方向安全）。未知时省略，清算不得排除。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minion_damage_dealt: Option<i64>,
+    /// 奥秘方英雄在我方本回合是否受过伤（生命值伤害与护甲下降都算；非公平游戏用）。
+    ///
+    /// 只在我方回合从交接起完整观测时给；额外回合边界、重连、中途接入时省略，非公平游戏不得排除。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_hero_damaged_this_turn: Option<bool>,
 }
 
 /// 子句的算子作用于哪一方。
@@ -606,6 +614,7 @@ pub fn eval_secret_clause(clause: &SecretConditionClause, c: &SecretTriggerCtx) 
         Op::MinionDamageAtLeast => {
             matches!((value, c.minion_damage_dealt), (Some(v), Some(n)) if n >= v)
         }
+        Op::OwnerHeroUndamagedThisTurn => owner && c.owner_hero_damaged_this_turn == Some(false),
     }
 }
 
@@ -727,6 +736,28 @@ mod tests {
             &clause(Op::BoardFullyKnown, None, None),
             &ctx
         ));
+    }
+
+    /// 非公平游戏：只有确认奥秘方英雄本回合没受伤才成立；未知、受过伤、写成我方都不成立。
+    #[test]
+    fn owner_hero_undamaged_needs_an_observed_false() {
+        let mut ctx = SecretTriggerCtx::default();
+        let owner = clause(
+            Op::OwnerHeroUndamagedThisTurn,
+            Some(SecretSide::Owner),
+            None,
+        );
+        assert!(!eval_secret_clause(&owner, &ctx));
+        ctx.owner_hero_damaged_this_turn = Some(true);
+        assert!(!eval_secret_clause(&owner, &ctx));
+        ctx.owner_hero_damaged_this_turn = Some(false);
+        assert!(eval_secret_clause(&owner, &ctx));
+        let actor = clause(
+            Op::OwnerHeroUndamagedThisTurn,
+            Some(SecretSide::Actor),
+            None,
+        );
+        assert!(!eval_secret_clause(&actor, &ctx));
     }
 
     /// 写出的 `"owner"` 与缺省各自原样写回（金标逐条对拍规则本身）。
