@@ -1,38 +1,28 @@
-//! 侧车进程的附着状态机与主循环（原 `sidecar-rs/src/main.rs`）。
+//! 附着状态机与排程事实，HmReader 侧车与 hm-app 的进程内读取线程共用。
 //!
-//! stdout 逐行 JSON：首行握手，之后是快照帧；stdin 收到 `exit` 或 EOF 即退出。
-//! 可执行入口在 `src/bin/HmReader.rs`，只调用本模块的 [`main`]。hm-app 的进程内读取线程复用
-//! 同一个 [`App`]（附着 / 类表缓存 / 退避）与 [`SampleFacts`]（排程事实），只是不写 stdout。
+//! [`App`] 管附着 / 类表缓存 / 退避，[`SampleFacts`] 是排下一帧用的事实；侧车的主循环、命令行与
+//! stdout 输出在 [`sidecar`]，宿主不写 stdout。
 //!
 //! v1 字段的输出与迁入前逐字节一致。之后的增量：对局中的拼装界面（帧的 `assemble` /
 //! `assembleMiss`，界面开着时同样进 200 ms 热态），以及对局中缺 `AssembleUIManager` 时按 30 s
 //! 退避重扫类表。
 
-use std::io::{BufRead, Write};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::mono::Classes;
 use crate::offsets::{MonoOffsets, OffsetsTable};
 use crate::proc::{Attached, FindOutcome};
 use crate::protocol::Frame;
-use crate::sched::{Backoff, DiagState, Scheduler};
-use crate::{hs, mem, mono, offsets, pe, proc, protocol, window};
+use crate::sched::{Backoff, DiagState};
+use crate::{hs, mem, mono, offsets, pe, proc, protocol};
+
+pub mod sidecar;
 
 /// 类表全量重扫的最小间隔：每秒扫十万桶会把 Unity 拖死（v1 ClassCacheRescanMinMs）。
 const CLASS_CACHE_RESCAN_MS: u64 = 30_000;
 /// 选秀期补扫类表的退避与次数上限（A-03）。
 const DRAFT_RESCAN_MS: u64 = 5_000;
 const DRAFT_RESCAN_MAX: u32 = 12;
-
-fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
 
 /// 附着后的每进程缓存（v1 Snapshot 的一组 static：句柄、mono 模块、根域、image、偏移方案）。
 pub struct Session {
@@ -231,15 +221,13 @@ fn frame_is_hot(frame: &Frame) -> bool {
                 .is_some_and(hs::assemble_miss_while_shown))
 }
 
-/// 侧车运行时：附着状态机 + 诊断 + 上一帧完整 v1 字段。
+/// 侧车与宿主共用的运行时：附着状态机 + 诊断。
 ///
 /// 不派生 `Debug`：内部持有进程句柄与整张 Mono 类表，打印它没有意义也很贵。
 pub struct App {
     table: OffsetsTable,
     session: Option<Session>,
     diag: DiagState,
-    /// 上一帧完整 v1 字段：窗口变化帧原样带上，Node 端每行整体替换状态时才不会丢 scene/rank。
-    last_full: Frame,
 }
 
 impl App {
@@ -248,7 +236,6 @@ impl App {
             table,
             session: None,
             diag: DiagState::default(),
-            last_full: Frame::detached(None),
         }
     }
 
@@ -549,178 +536,9 @@ fn finish_game_data<M: mem::Mem>(
     }
 }
 
-fn emit(out: &mut impl Write, line: &str) {
-    // 写失败说明 Node 端管道没了，下一轮 stdin EOF 会收尾，这里不喧哗
-    let _ = writeln!(out, "{line}");
-    let _ = out.flush();
-}
-
-#[derive(Debug)]
-struct Args {
-    offsets_path: Option<String>,
-    once: bool,
-}
-
-fn parse_args(argv: &[String]) -> Result<Args, String> {
-    let mut args = Args {
-        offsets_path: None,
-        once: false,
-    };
-    let mut i = 0;
-    while i < argv.len() {
-        match argv[i].as_str() {
-            "--offsets" => {
-                i += 1;
-                let Some(p) = argv.get(i) else {
-                    return Err("--offsets 需要一个路径参数".into());
-                };
-                args.offsets_path = Some(p.clone());
-            }
-            "--once" => args.once = true,
-            "--version" | "-V" => return Err(format!("__print__{}", protocol::SIDECAR_VERSION)),
-            "--help" | "-h" => {
-                return Err(
-                    "__print__HmReader [--offsets <path>] [--once]\n  --offsets  覆盖内嵌 Mono 偏移表（JSON，见 crates/hm-memory/README.md）\n  --once     只输出握手与一帧快照后退出（诊断用）"
-                        .into(),
-                )
-            }
-            other => return Err(format!("未知参数: {other}")),
-        }
-        i += 1;
-    }
-    Ok(args)
-}
-
-/// 侧车主流程。返回进程退出码（0 正常 / 2 参数错误），由 `src/bin/HmReader.rs` 交给
-/// `std::process::exit`——放在 lib 里是为了 hm-app 将来能在进程内复用同一套状态机。
-pub fn main() -> i32 {
-    // 崩溃也要给 Node 端留一行可解析的错误，语义同 v1 的 catch → Err(...)
-    std::panic::set_hook(Box::new(|info| {
-        let msg = format!("sidecar panic: {info}");
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{}", protocol::err_line(&msg));
-        let _ = out.flush();
-    }));
-
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    let args = match parse_args(&argv) {
-        Ok(a) => a,
-        Err(msg) => {
-            if let Some(text) = msg.strip_prefix("__print__") {
-                println!("{text}");
-                return 0;
-            }
-            eprintln!("HmReader: {msg}");
-            return 2;
-        }
-    };
-
-    // 协议 §3：所有矩形必须是物理像素
-    window::init_dpi_awareness();
-
-    let table = match args.offsets_path.as_deref() {
-        Some(path) => match offsets::load_file(path) {
-            Ok(t) => t,
-            Err(e) => {
-                // 偏移表读不了不是致命错误：回落内嵌表，行为与 v1 一致
-                eprintln!("HmReader: {e}；回落内嵌偏移表");
-                offsets::embedded_table()
-            }
-        },
-        None => offsets::embedded_table(),
-    };
-    let source = table.source.to_string();
-    let mut out = std::io::stdout().lock();
-    emit(&mut out, &protocol::hello_line(&table.schema, source));
-
-    let exit = Arc::new(AtomicBool::new(false));
-    spawn_stdin_watch(exit.clone());
-
-    let mut app = App::new(table);
-    let start = Instant::now();
-    let mut sched = Scheduler::new(0);
-
-    while !exit.load(Ordering::Relaxed) {
-        let now = start.elapsed().as_millis() as u64;
-        let attached = app.attached_pid().is_some();
-        let plan = sched.plan(now, attached);
-        if plan.full {
-            let mut frame = app.capture(now);
-            let facts = app.sample_facts(&frame);
-            // 附着时顺带采一次窗口，心跳帧也带上 hsWindow
-            if let Some(pid) = app.attached_pid() {
-                let w = window::sample(pid, unix_ms());
-                sched.note_window(now, &w);
-                frame.hs_window = Some(w);
-            } else {
-                sched.reset_window();
-            }
-            app.last_full = frame.clone();
-            emit(&mut out, &frame.to_line());
-            sched.note_full(
-                now,
-                facts.attached,
-                facts.has_critical,
-                facts.hot,
-                facts.suspect,
-            );
-            if args.once {
-                break;
-            }
-        } else if plan.window {
-            if let Some(pid) = app.attached_pid() {
-                let w = window::sample(pid, unix_ms());
-                if sched.note_window(now, &w) {
-                    // 变化帧：带上一帧完整 v1 字段，Node 端整行替换状态时不会丢 scene/rank；
-                    // 一次性的 diag 不重复发。
-                    let mut frame = app.last_full.clone();
-                    frame.diag = None;
-                    frame.hs_window = Some(w);
-                    emit(&mut out, &frame.to_line());
-                }
-            }
-        }
-        let now = start.elapsed().as_millis() as u64;
-        std::thread::sleep(std::time::Duration::from_millis(
-            sched.sleep_ms(now, app.attached_pid().is_some()),
-        ));
-    }
-    0
-}
-
-/// stdin 收到 `exit` 或 EOF（主进程崩溃 / 管道关闭）即退出，杜绝孤儿进程（A-21）。
-fn spawn_stdin_watch(exit: Arc<AtomicBool>) {
-    std::thread::spawn(move || {
-        let stdin = std::io::stdin();
-        for line in stdin.lock().lines() {
-            match line {
-                Ok(l) if l.trim().eq_ignore_ascii_case("exit") => break,
-                Ok(_) => continue,
-                Err(_) => break,
-            }
-        }
-        exit.store(true, Ordering::Relaxed);
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::HsWindow;
-
-    #[test]
-    fn args_parse() {
-        let a = parse_args(&["--offsets".into(), "/tmp/x.json".into()]).expect("ok");
-        assert_eq!(a.offsets_path.as_deref(), Some("/tmp/x.json"));
-        assert!(!a.once);
-        assert!(parse_args(&["--once".into()]).expect("ok").once);
-        assert!(parse_args(&[]).is_ok());
-        assert!(parse_args(&["--offsets".into()]).is_err());
-        assert!(parse_args(&["--nope".into()]).is_err());
-        assert!(parse_args(&["--help".into()])
-            .unwrap_err()
-            .starts_with("__print__"));
-    }
 
     #[test]
     fn detached_capture_matches_v1_line() {
@@ -744,25 +562,6 @@ mod tests {
             );
         }
         assert!(app.attached_pid().is_none());
-    }
-
-    #[test]
-    fn window_change_frame_carries_previous_v1_fields() {
-        // 窗口变化帧复用上一完整帧：Node 端 lineToMemState 整行替换时不会丢 scene/rank
-        let mut app = App::new(offsets::embedded_table());
-        let mut full = Frame::attached(4242);
-        full.scene = Some(1);
-        full.bg_rating = Some(4500);
-        full.diag = Some(protocol::DIAG_OFFSETS_SUSPECT);
-        app.last_full = full;
-        let mut frame = app.last_full.clone();
-        frame.diag = None;
-        frame.hs_window = Some(HsWindow::absent(7));
-        let line = frame.to_line();
-        assert!(line.contains("\"scene\":1"));
-        assert!(line.contains("\"bgRating\":4500"));
-        assert!(line.contains("\"hsWindow\":{\"present\":false,\"ts\":7}"));
-        assert!(!line.contains("diag"), "一次性诊断不随窗口帧重复");
     }
 
     /// IR-D-04（F2-10）：选秀中读不到三张候选、牌集还没选满 30 张 → 必须产出 `arenaMiss`。

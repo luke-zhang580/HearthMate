@@ -11,7 +11,7 @@
 //! - **lib**：给 hm-app 的进程内读取线程用。对外主要是 [`Reader`]（炉石语义层）、
 //!   [`WindowTracker`]（协议 §3 的窗口跟踪 + 变化检测）与 [`protocol`] 里的协议结构；
 //! - **bin `HmReader`**：独立进程侧车，stdout 逐行 JSON，协议对 v1 完全向后兼容。
-//!   入口在 `src/bin/HmReader.rs`，主循环在 [`runner`]。
+//!   入口在 `src/bin/HmReader.rs`，主循环在 [`runner::sidecar`]。
 //!
 //! Win32 调用只存在于 `proc` 与 `window` 的 `#[cfg(windows)]` 分支；非 Windows 有占位
 //! 实现，`cargo test` / `cargo build` 在开发机上可跑，侧车会稳定输出未附着帧。
