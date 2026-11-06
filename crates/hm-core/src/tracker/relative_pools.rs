@@ -1,6 +1,6 @@
 //! Candidate costs from observed entities. Never fill a missing COST with printed stats.
 
-use crate::cards_db::CardData;
+use crate::cards_db::{CardData, MechanicFacts};
 use crate::rules::gen_pool::{
     GenPoolCostSource, GenPoolFilter, GenPoolRelativeCost, GenPoolTargeting,
 };
@@ -280,7 +280,8 @@ impl Tracker {
     }
 
     /// 实体当前有没有这个关键词。重连快照只列出部分关键词的实体（[`super::session::ConstructedSession::keywords_unlisted`]）：
-    /// 表里预置的 `false` 只挡牌面回落，能确定的只有快照之后补发的真值与沉默，其余为 `None`。
+    /// 表里预置的 `false` 只挡牌面回落，能确定的只有快照之后补发的真值与沉默，其余为 `None`。回落到卡面时，补充标签
+    /// （休眠、免疫等）在补充事实未知的牌上说不准：卡面没有不代表没有（CDB-2）。
     fn relative_keyword(&self, entity: i64, card: &str, tag: &str) -> Option<bool> {
         if let Some(values) = self.cs.entity_keywords.get(&entity) {
             let silenced = values.get("SILENCED") == Some(&true);
@@ -297,11 +298,17 @@ impl Tracker {
                 return Some(false);
             }
         }
-        Some(
-            self.cards
-                .get_by_alias(card)
-                .is_some_and(|c| c.has_mechanic(tag)),
-        )
+        let found = self.cards.get_by_alias(card);
+        if found.is_some_and(|c| c.has_mechanic(tag)) {
+            return Some(true);
+        }
+        let id = found.map_or(card, |c| c.id.as_str());
+        if crate::rules::pools::is_supplement_mechanic(tag)
+            && self.cards.mechanic_facts(id) == MechanicFacts::Unknown
+        {
+            return None;
+        }
+        Some(false)
     }
 
     fn relative_board_occupancy(&self, player: i64) -> usize {

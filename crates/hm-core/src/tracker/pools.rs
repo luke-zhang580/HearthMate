@@ -2424,6 +2424,35 @@ mod tests {
         );
     }
 
+    /// CDB-2：场上随从没观测到休眠标签、卡面也没有，而它的补充事实未知时，“是否休眠”说不准，
+    /// 依赖它的相对费用池整块不出。
+    #[test]
+    fn unknown_facts_hide_relative_pools_that_check_dormant() {
+        let cards = vec![
+            card("CATA_567", "SPELL", "SHAMAN"),
+            with(card("M_NEW", "MINION", "NEUTRAL"), |c| c.cost = 3),
+            with(card("FOUR", "MINION", "NEUTRAL"), |c| c.cost = 4),
+        ];
+        let rules = || {
+            gen_pool(json!({
+                "CATA_567": { "type": "MINION", "anyClass": true, "excludeSelf": false,
+                    "relativeCost": { "source": "friendlyMinions", "offset": 1, "evolve": true } }
+            }))
+        };
+        let board = |unknown: &[&str]| {
+            let mut t = tracker_with_unknown(cards.clone(), &[rules()], unknown);
+            send(&mut t, &[zone(60, "M_NEW", 1, "HAND", "PLAY")]);
+            t.cs.entity_cost.insert(60, 3);
+            t
+        };
+        assert_eq!(pool(&board(&[]), "CATA_567", Me), want(&["FOUR"]));
+        assert_eq!(
+            pool(&board(&["M_NEW"]), "CATA_567", Me),
+            None,
+            "未知的随从可能在休眠"
+        );
+    }
+
     /// CDB-2：抽牌池点名补充标签（连击）时，牌库里补充事实未知的牌让池整块不出；不点名的抽牌池照常。
     #[test]
     fn unknown_facts_hide_draw_pools_that_name_a_supplement_tag() {
