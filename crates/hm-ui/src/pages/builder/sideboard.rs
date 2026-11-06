@@ -101,10 +101,10 @@ fn cards_editor(tr: Tr, owner: i64, rows: &[DeckSideboardCard], kind: SideboardK
         let card = with_mem(|m| m.sideboard_details.iter().find(|c| c.dbf_id == dbf).cloned());
         let id = card.as_ref().map_or_else(String::new, |c| c.card_id.clone());
         let name = card.as_ref().map_or_else(|| format!("#{dbf}"), |c| c.name.clone());
-        let cost = card.as_ref().map_or_else(|| "?".into(), |c| c.cost.to_string());
+        let cost = card.as_ref().map(|c| view! { <span class="pill">{c.cost.to_string()}</span> });
         view! {
             <div class="builder-sideboard-row" data-card-id=id data-sideboard-card=dbf>
-                <span class="pill">{cost}</span><span class="builder-sideboard-card-name">{format!("{name} ×{}", row.count)}</span>
+                {cost}<span class="builder-sideboard-card-name">{format!("{name} ×{}", row.count)}</span>
                 <button type="button" class="btn ghost sm" disabled=read_only
                     data-focus-key=format!("builder:side-minus:{owner}:{dbf}")
                     on:click=move |_| {
@@ -221,21 +221,17 @@ fn module_choice(tr: Tr, dbf: i64, index: usize) -> AnyView {
         card.as_ref()
             .map_or_else(|| module.card_id.into(), |c| c.name.clone())
     };
-    let stats = card.as_ref().filter(|_| !module.cosmetic).map(|c| {
-        tr.fmt(
+    // 身材没到齐就不写这一行（不拿「?」占位）
+    let stats = card.as_ref().filter(|_| !module.cosmetic).and_then(|c| {
+        let (attack, health) = (c.attack?, c.health?);
+        Some(tr.fmt(
             "builder.sideboardStats",
             &[
                 ("cost", &c.cost.to_string()),
-                (
-                    "attack",
-                    &c.attack.map_or_else(|| "?".into(), |n| n.to_string()),
-                ),
-                (
-                    "health",
-                    &c.health.map_or_else(|| "?".into(), |n| n.to_string()),
-                ),
+                ("attack", &attack.to_string()),
+                ("health", &health.to_string()),
             ],
-        )
+        ))
     });
     let art = module.cosmetic.then(|| {
         let src = card_art_tile_urls(module.card_id)

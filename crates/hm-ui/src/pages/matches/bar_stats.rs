@@ -85,12 +85,12 @@ pub(crate) struct BarRow {
     tone: WrTone,
     /// `matches.barLine`：`w-l (rate%)`
     text: String,
-    /// 悬停键值表（胜 / 负 / 胜率 [/ 样本少]）
+    /// 悬停键值表（胜 / 负 / 胜率）
     kv: Vec<(String, String)>,
 }
 
-/// 一行（`appendBarRow`）：读宿主算好的 `WlBarRowVM`（胜率 / 色阶 / 低样本）；`klass` 传原始桶键（`_` / 空串
-/// 不挂 tile，同 TS `klass && klass !== '_'`）。
+/// 一行（`appendBarRow`）：读宿主算好的 `WlBarRowVM`（胜率 / 色阶；样本少照常显示，不读 `low_sample`）；`klass` 传原始
+/// 桶键（`_` / 空串不挂 tile，同 TS `klass && klass !== '_'`）。
 pub(crate) fn bar_row(tr: Tr, label: String, klass: Option<&str>, b: &WlBarRowVM) -> BarRow {
     let rate = b.rate;
     let (w, l, r) = (b.w.to_string(), b.l.to_string(), rate.to_string());
@@ -98,18 +98,11 @@ pub(crate) fn bar_row(tr: Tr, label: String, klass: Option<&str>, b: &WlBarRowVM
         "matches.barLine",
         &[("w", w.as_str()), ("l", l.as_str()), ("rate", r.as_str())],
     );
-    let mut kv = vec![
+    let kv = vec![
         (tr.t("matches.filter.won")(), w),
         (tr.t("matches.filter.lost")(), l),
         (tr.t("matches.metric.winrate")(), format!("{rate}%")),
     ];
-    if b.low_sample {
-        let n = b.total.to_string();
-        kv.push((
-            tr.t("state.lowSample")(),
-            tr.fmt("state.sampleN", &[("n", n.as_str())]),
-        ));
-    }
     BarRow {
         klass: klass
             .filter(|k| !k.is_empty() && *k != "_")
@@ -295,11 +288,8 @@ mod tests {
     }
 
     #[test]
-    fn bar_row_reads_host_rate_tone_and_low_sample() {
-        let tr = tr_with(&[
-            ("matches.barLine", "{w}-{l} ({rate}%)"),
-            ("state.sampleN", "样本 {n}"),
-        ]);
+    fn bar_row_reads_host_rate_tone() {
+        let tr = tr_with(&[("matches.barLine", "{w}-{l} ({rate}%)")]);
         let b = bar_row(
             tr,
             "法师".to_owned(),
@@ -314,7 +304,7 @@ mod tests {
         );
         assert_eq!(b.text, "1-7 (13%)");
         assert_eq!(b.klass.as_deref(), Some("MAGE"), "data-klass 大写");
-        assert_eq!(b.kv.len(), 3, "宿主说样本够时不挂低样本行");
+        assert_eq!(b.kv.len(), 3);
         let thin = bar_row(
             tr,
             "未知".to_owned(),
@@ -322,10 +312,7 @@ mod tests {
             &row("_", 0, 0, 2, 0, WrTone::Low, true),
         );
         assert_eq!(thin.klass, None, "未知职业不挂 tile");
-        assert_eq!(
-            thin.kv.last(),
-            Some(&("state.lowSample".to_owned(), "样本 2".to_owned()))
-        );
+        assert_eq!(thin.kv.len(), 3, "样本少也只写胜 / 负 / 胜率");
         assert_eq!(
             bar_row(
                 tr,

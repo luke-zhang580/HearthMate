@@ -1142,6 +1142,7 @@ tr.match-row:focus-visible > td:last-child {
 }
 .metric .value.empty {
   color: var(--hm-text-3);
+  min-height: 1lh; /* 缺值留空时保住一行高，指标卡不塌 */
 }
 
 /* ---- 条形统计 .bar-stats / 图表 .bar ---- */

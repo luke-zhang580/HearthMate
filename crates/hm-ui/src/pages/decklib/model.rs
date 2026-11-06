@@ -145,13 +145,12 @@ pub(super) enum RecordBody {
     Loading,
     /// 「暂无战绩」
     Empty,
-    /// W-L 胶囊 + 胜率形状（+ 样本不足标记）；悬停键值表
+    /// W-L 胶囊 + 胜率形状；悬停键值表
     Stats {
         kv: Vec<(String, String)>,
         wl: String,
         rate_class: String,
         rate_text: String,
-        sample: Option<String>,
     },
 }
 
@@ -210,11 +209,6 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
         (tr.get("matches.filter.lost"), l.clone()),
         (tr.get("matches.metric.winrate"), format!("{rate}%")),
     ];
-    // 样本不足（§3.6 <200，宿主 `DeckStats.lowSample`）：○ +「样本 n」，数值不变灰
-    let sample = stats.low_sample.unwrap_or(false).then(|| {
-        let total = stats.total.to_string();
-        tr.fmt("state.sampleN", &[("n", total.as_str())])
-    });
     RecordModel {
         tip,
         body: RecordBody::Stats {
@@ -222,7 +216,6 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
             wl: tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())]),
             rate_class: record_rate_class(stats),
             rate_text: tr.fmt("cloud.wr", &[("n", rate.as_str())]),
-            sample,
         },
     }
 }
@@ -699,13 +692,9 @@ mod tests {
         tr
     }
 
-    /// `rendererDeckLib.test.ts` 的 I18N：只给三个模板真值。
+    /// `rendererDeckLib.test.ts` 的 I18N：只给两个模板真值。
     fn record_tr() -> Tr {
-        tr_with(&[
-            ("arena.record", "{w}-{l}"),
-            ("cloud.wr", "{n}%"),
-            ("state.sampleN", "样本 {n}"),
-        ])
+        tr_with(&[("arena.record", "{w}-{l}"), ("cloud.wr", "{n}%")])
     }
 
     fn stats(w: i64, l: i64, rate: i64) -> DeckStats {
@@ -722,7 +711,7 @@ mod tests {
         }
     }
 
-    /// 宿主口径的战绩（r10：色阶与样本标记由宿主 `DeckStats.rateTone` / `lowSample` 给，这里按宿主会给的值写死）。
+    /// 宿主口径的战绩（r10：色阶由宿主 `DeckStats.rateTone` 给，这里按宿主会给的值写死；`lowSample` 界面不读）。
     fn host_stats(w: i64, l: i64, rate: i64, tone: WrTone, low_sample: bool) -> DeckStats {
         DeckStats {
             rate_tone: Some(tone),
@@ -787,7 +776,7 @@ mod tests {
 
     #[test]
     fn record_model_three_states() {
-        // rendererDeckLib：战绩三态——在途 .skel / 失败 + 重试 / 有数 W-L 胶囊（样本 <200 叠标记）
+        // rendererDeckLib：战绩三态——在途 .skel / 失败 + 重试 / 有数 W-L 胶囊（样本少也只写数值）
         let tr = record_tr();
         let loading = record_model(tr, StatsView::Loading);
         assert_eq!(loading.body, RecordBody::Loading);
@@ -808,7 +797,6 @@ mod tests {
             wl,
             rate_class,
             rate_text,
-            sample,
         } = m.body
         else {
             panic!("有数应当是胶囊");
@@ -816,7 +804,6 @@ mod tests {
         assert_eq!(wl, "7-3");
         assert_eq!(rate_text, "70%");
         assert_eq!(rate_class, "shape good wr-high");
-        assert_eq!(sample.as_deref(), Some("样本 10"), "样本 <200 叠标记");
         assert_eq!(
             kv,
             vec![
@@ -828,11 +815,11 @@ mod tests {
     }
 
     #[test]
-    fn record_model_large_sample_has_no_marker_and_rate_class_thresholds() {
+    fn record_model_rate_class_follows_host_tone() {
         let tr = record_tr();
         let s = host_stats(150, 150, 50, WrTone::Mid, false);
         let m = record_model(tr, StatsView::Ready(&s));
-        assert!(matches!(m.body, RecordBody::Stats { sample: None, .. }));
+        assert!(matches!(m.body, RecordBody::Stats { .. }));
         // 色阶读宿主（宿主按 56 / 45 判：56 高、45 中、44 低），形状类与之一一对应
         let class = |tone| record_rate_class(&host_stats(1, 0, 0, tone, true));
         assert_eq!(class(WrTone::High), "shape good wr-high");

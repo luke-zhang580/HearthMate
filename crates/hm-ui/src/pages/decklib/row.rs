@@ -232,18 +232,12 @@ fn record_view(env: Env, model: RecordModel, key: String) -> AnyView {
             wl,
             rate_class,
             rate_text,
-            sample,
             ..
-        } => {
-            // 样本不足（§3.6 <200）：○ +「样本 n」，数值不变灰
-            let sample = sample.map(|s| view! { <span class="shape pre sample">{s}</span> });
-            view! {
-                <span class="pill">{wl}</span>
-                <span class=rate_class>{rate_text}</span>
-                {sample}
-            }
-            .into_any()
+        } => view! {
+            <span class="pill">{wl}</span>
+            <span class=rate_class>{rate_text}</span>
         }
+        .into_any(),
     };
     view! {
         <div

@@ -3,11 +3,11 @@
 //!
 //! 对照 `appMatches.ts` 的 `renderMatchMetrics` / `renderMatchMetricsPending`、`appMatches/charts.ts` 写
 //! 连胜（`renderStreakMetric`，含摘要缺席时的加载态）与战棋场均（`renderBgAvgMetric`）的两处，以及
-//! `renderBgOnlyMetrics`。**摘要是唯一数据源**（IR2-A-01）：摘要缺席写「—」带 `loading`，失败退避中写
-//! 「统计暂不可用」，不在已加载页上现算。
+//! `renderBgOnlyMetrics`。**摘要是唯一数据源**（IR2-A-01）：摘要缺席时数值留空带 `loading`，失败退避中写
+//! 「统计暂不可用」，不在已加载页上现算；缺的数值一律留空（不写占位符），连胜没有时写 0。
 //!
-//! 宿主读点：胜率 / 胜率色阶 / 样本标记 / 战棋局数 / 战棋名次指标读 `summary.shareCard`（批 1 恒给；色阶
-//! `rateTone`、样本 `lowSample`、名次色档 `bgHead.avgTone` 为 r10 补缺）；连胜读 `summary.streak`（宿主剔
+//! 宿主读点：胜率 / 胜率色阶 / 战棋局数 / 战棋名次指标读 `summary.shareCard`（批 1 恒给；色阶
+//! `rateTone`、名次色档 `bgHead.avgTone` 为 r10 补缺；`lowSample` 不读，样本少照常显示）；连胜读 `summary.streak`（宿主剔
 //! 「结果」筛选，IR2-C-03）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳名次、
 //! 场均色档都由宿主算好）。前端只剩格式化（一位小数、`%`）与「色阶类名 → 形状类名」的映射，不比阈值。
 
@@ -70,8 +70,6 @@ struct Metrics {
     winrate: Cell,
     /// 胜率副行的紧凑战绩（`12-8` / 「12-8-1 平」）；没有非战棋局时 `None`
     record: Option<String>,
-    /// 样本不足（○ +「样本 n」，§4.2）
-    sample: Option<String>,
     /// 只有战棋局时的说明（战棋按名次统计、不计胜负）
     bg_note: Option<String>,
     games: Cell,
@@ -138,7 +136,7 @@ struct Input<'a> {
     /// 表格当前显示的行数（「显示最近 n 场」）
     shown: usize,
     scope_key: &'static str,
-    /// 模式筛选是非战棋模式（战棋场均写「—」）
+    /// 模式筛选是非战棋模式（战棋场均留空）
     mode_non_bg: bool,
 }
 
@@ -149,11 +147,11 @@ fn pending_model(tr: Tr, input: &Input) -> Metrics {
         "matches.summaryLoading"
     });
     Metrics {
-        winrate: Cell::new("—", "value winrate empty loading", Some(note.clone())),
-        games: Cell::new("—", "value empty loading", Some(tr.get(input.scope_key))),
+        winrate: Cell::new("", "value winrate empty loading", Some(note.clone())),
+        games: Cell::new("", "value empty loading", Some(tr.get(input.scope_key))),
         games_sub: note.clone(),
-        streak: Cell::new("—", "value empty loading", Some(note.clone())),
-        bg_avg: Cell::new("—", "value empty loading", Some(note)),
+        streak: Cell::new("", "value empty loading", Some(note.clone())),
+        bg_avg: Cell::new("", "value empty loading", Some(note)),
         ..Metrics::default()
     }
 }
@@ -164,7 +162,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
     };
     let (w, l, tied, total) = (s.w, s.l, s.tied, s.total);
     let decided = w + l;
-    // 胜率 / 色阶 / 样本标记读宿主 `shareCard`
+    // 胜率 / 色阶读宿主 `shareCard`
     let card = s.share_card.as_ref();
     let rate = card.map_or(0, |c| c.rate);
     let tone = card.and_then(|c| c.rate_tone).unwrap_or_default();
@@ -219,7 +217,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
         );
         Cell::new(format!("{big}%"), class, Some(winrate_tip))
     } else {
-        Cell::new("—", "value winrate empty", Some(winrate_tip))
+        Cell::new("", "value winrate empty", Some(winrate_tip))
     };
     let record = (total > 0).then(|| {
         if tied > 0 {
@@ -232,18 +230,9 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
             format!("{w}-{l}")
         }
     });
-    // 宿主 `lowSample` 已含「有非战棋局」与「决出局数 < 200」两个条件
-    let sample = card
-        .and_then(|c| c.low_sample)
-        .unwrap_or(false)
-        .then(|| tr.fmt("state.sampleN", &[("n", decided_s.as_str())]));
     let bg_note = (total == 0 && only_bg).then(|| tr.get("matches.bgNoWinrate"));
 
-    let games = if total > 0 {
-        Cell::new(total_s.clone(), "value", Some(tr.get(input.scope_key)))
-    } else {
-        Cell::new("—", "value empty", Some(tr.get(input.scope_key)))
-    };
+    let games = Cell::new(total_s.clone(), "value", Some(tr.get(input.scope_key)));
     // 有战棋局时副行说明「另有 n 局战棋不计入胜负」；截断提示在表格上方 #matches-cap
     let games_sub = if bg > 0 {
         tr.fmt_plural("matches.gamesExclBg", bg, &[])
@@ -258,7 +247,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
         String::new()
     };
 
-    // 连胜只认摘要：宿主剔除「结果」筛选与战棋（C-03）；没有非战棋局时写空值态
+    // 连胜只认摘要：宿主剔除「结果」筛选与战棋（C-03）；没有非战棋局时写 0
     let streak_vm = s.streak.as_ref().filter(|_| total > 0);
     let (streak, streak_badge) = match streak_vm {
         Some(st) => {
@@ -279,7 +268,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
             });
             (Cell::new(n, "value", Some(tip)), Some((won, dir)))
         }
-        None => (Cell::new("—", "value empty", None), None),
+        None => (Cell::new("0", "value", None), None),
     };
 
     let head = (!input.mode_non_bg).then(|| headline(s)).flatten();
@@ -296,13 +285,12 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
                 headline_sub(tr, &h),
             )
         }
-        None => (Cell::new("—", "value empty", None), String::new()),
+        None => (Cell::new("", "value empty", None), String::new()),
     };
 
     Metrics {
         winrate,
         record,
-        sample,
         bg_note,
         games,
         games_sub,
@@ -348,15 +336,7 @@ pub(super) fn metrics_row(env: Env) -> AnyView {
     let winrate_sub = move || {
         model.with(|m| {
             if let Some(record) = &m.record {
-                let sample = m
-                    .sample
-                    .clone()
-                    .map(|n| view! { " " <span class="shape pre sample">{n}</span> });
-                view! {
-                    <span>{record.clone()}</span>
-                    {sample}
-                }
-                .into_any()
+                view! { <span>{record.clone()}</span> }.into_any()
             } else if let Some(note) = &m.bg_note {
                 view! { <span>{note.clone()}</span> }.into_any()
             } else {
@@ -466,15 +446,15 @@ fn bg_metrics_model(tr: Tr, m: &MatchBgOnlyMetricsVM) -> BgMetrics {
                 Some(tip),
             )
         }
-        None => Cell::new("—", "value empty", None),
+        None => Cell::new("", "value empty", None),
     };
     let rate = match m.rate.filter(|_| m.place_n > 0) {
         Some(rate) => Cell::new(format!("{rate}%"), "value", None),
-        None => Cell::new("—", "value empty", None),
+        None => Cell::new("", "value empty", None),
     };
     let best = match m.best {
         Some(best) => Cell::new(best.to_string(), "value", None),
-        None => Cell::new("—", "value empty", None),
+        None => Cell::new("", "value empty", None),
     };
     BgMetrics {
         duo: m.duo,
@@ -575,7 +555,6 @@ mod tests {
             ),
             ("matches.winrate", "{rate}% {won}/{total} n={n}"),
             ("matches.recordWithTies", "{w}-{l}-{n}平"),
-            ("state.sampleN", "样本 {n}"),
             ("matches.gamesExclBg", "另有 {n} 局战棋"),
             ("matches.showingLatest", "显示 {n} / {total}"),
             ("matches.streakWin", "连胜 {n}"),
@@ -604,10 +583,10 @@ mod tests {
     }
 
     #[test]
-    fn pending_summary_writes_dash_with_loading() {
+    fn pending_summary_leaves_values_empty() {
         let tr = tr();
         let m = metrics_model(tr, &input(None));
-        assert_eq!(m.winrate.text, "—");
+        assert_eq!(m.winrate.text, "");
         assert_eq!(m.winrate.class, "value winrate empty loading");
         assert_eq!(m.games_sub, "统计加载中…");
         assert_eq!(m.streak.class, "value empty loading");
@@ -633,7 +612,7 @@ mod tests {
                 result: StreakResult::Won,
                 count: 3,
             }),
-            // 宿主口径：9 / 16 → 56 高、决出 16 局 < 200 样本少（hm-data `share_card_rate_tone_and_low_sample_follow_ts_metrics`）
+            // 宿主口径：9 / 16 → 56 高；样本少也照常显示，不叠标记
             share_card: Some(MatchShareCardVM {
                 rate: 56,
                 rate_tone: Some(WrTone::High),
@@ -647,12 +626,11 @@ mod tests {
         assert_eq!(m.winrate.class, "value winrate shape good wr-high");
         assert_eq!(m.winrate.tip.as_deref(), Some("56|9|7|1|16|17"));
         assert_eq!(m.record.as_deref(), Some("9-7-1平"));
-        assert_eq!(m.sample.as_deref(), Some("样本 16"));
         assert_eq!(m.games.text, "17");
         assert_eq!(m.games_sub, "显示 12 / 17");
         assert_eq!(m.streak.text, "3");
         assert_eq!(m.streak_badge, Some((true, "连胜".to_owned())));
-        assert_eq!(m.bg_avg.text, "—", "没有战棋名次");
+        assert_eq!(m.bg_avg.text, "", "没有战棋名次");
     }
 
     #[test]
@@ -675,7 +653,9 @@ mod tests {
         };
         assert!(bg_only(&s));
         let m = metrics_model(tr, &input(Some(&s)));
-        assert_eq!(m.winrate.text, "—");
+        assert_eq!(m.winrate.text, "");
+        assert_eq!(m.games.text, "0");
+        assert_eq!(m.streak.text, "0", "没有构筑局时连胜写 0");
         assert_eq!(m.winrate.tip.as_deref(), Some("战棋不计胜负"));
         assert_eq!(m.bg_note.as_deref(), Some("战棋不计胜负"));
         assert_eq!(m.record, None);
@@ -690,7 +670,7 @@ mod tests {
                 ..input(Some(&s))
             },
         );
-        assert_eq!(non_bg.bg_avg.text, "—", "筛到非战棋模式不写战棋场均");
+        assert_eq!(non_bg.bg_avg.text, "", "筛到非战棋模式不写战棋场均");
     }
 
     /// 色阶 / 色档只读宿主：前端不比 56 / 45 / 200 / 3.5 / 5（阈值用例在 hm-data `place_tone_matches_ts_place_shape`、
@@ -714,7 +694,6 @@ mod tests {
         };
         let m = metrics_model(tr, &input(Some(&s)));
         assert_eq!(m.winrate.class, "value winrate shape bad wr-low");
-        assert_eq!(m.sample, None, "宿主说样本够就不叠标记");
     }
 
     #[test]
@@ -746,8 +725,8 @@ mod tests {
             },
         );
         assert_eq!(empty.avg.class, "value empty");
-        assert_eq!(empty.rate.text, "—");
-        assert_eq!(empty.best.text, "—");
+        assert_eq!(empty.rate.text, "");
+        assert_eq!(empty.best.text, "");
         assert!(empty.duo);
     }
 }
