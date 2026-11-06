@@ -20,6 +20,17 @@ use wasm_bindgen::JsValue;
 use crate::i18n::{I18n, Tr};
 use crate::pages::{js_num, js_options, js_round, lang_or_default};
 
+/// A compact row preserves every label in its separate tooltip.
+#[inline(never)]
+pub(crate) fn compact_labels(labels: &[String], max: usize, sep: &str) -> String {
+    use std::fmt::Write;
+    let mut text = labels[..labels.len().min(max)].join(sep);
+    if labels.len() > max {
+        let _ = write!(text, " +{}", labels.len() - max);
+    }
+    text
+}
+
 /// 渲染一段宿主文案（规则见模块头）。`lang` 只给本地化数值用（时间 / 字节数）。
 pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
     if let Some(parts) = &t.parts {

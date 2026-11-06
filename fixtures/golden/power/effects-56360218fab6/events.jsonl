@@ -26,9 +26,12 @@
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
+{"blockSeq":1,"entityId":53,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"SW_450","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":53,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SECRET","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":5,"2":0},"type":"counts"}
+{"blockSeq":2,"entityId":54,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"SW_450t2","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":54,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SECRET","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":4,"2":0},"type":"counts"}
+{"blockSeq":3,"entityId":55,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"EX1_287","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":55,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SECRET","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":3,"2":0},"type":"counts"}

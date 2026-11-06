@@ -74,12 +74,12 @@
   check('language and database revision reject a stale reply for the same pinned card', shown() && pop().classList.contains('is-pinned') && marker('R25_CURRENT_SOURCE') && !marker('R25_OLD_SOURCE'), calls('get_card_details').slice(n));
 
   const beforeHot = calls('get_card_details').length;
-  for (let turn = 30; turn < 34; turn++) {
+  for (let frame = 0; frame < 4; frame++) {
     const state = mock.getState();
-    mock.patchState({ game: { ...state.game, turn } });
+    mock.patchState({ seq: state.seq + 1 });
     await flush();
   }
-  check('hot frames do not refetch unchanged card details', calls('get_card_details').length === beforeHot && marker('R25_CURRENT_SOURCE'), { before: beforeHot, after: calls('get_card_details').length });
+  check('sequence-only frames do not refetch unchanged card details', calls('get_card_details').length === beforeHot && marker('R25_CURRENT_SOURCE'), { before: beforeHot, after: calls('get_card_details').length });
 
   n = queue('get_card_details', [reply('R25_AFTER_CLOSE')]);
   revision(); await held(n);

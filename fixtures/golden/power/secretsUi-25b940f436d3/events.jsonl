@@ -26,6 +26,6 @@
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"beingPlayed":false,"cardId":"","cardType":"SPELL","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SECRET","type":"zone"}
-{"cardId":"CS2_120","cardType":"MINION","controller":2,"entityId":80,"tag":"REBORN","type":"entityTag","value":1,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"CS2_120","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":80,"from":"CREATED","premium":0,"reborn":true,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"cardId":"CS2_120","cardType":"MINION","controller":2,"entityId":80,"tag":"REBORN","type":"entityTag","value":1,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"CS2_120","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":80,"from":"PLAY","premium":0,"reborn":true,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}

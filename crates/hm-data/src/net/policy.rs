@@ -191,18 +191,36 @@ pub fn redirect_target(
     location: &str,
     policy: &FetchPolicy,
 ) -> Result<String, NetError> {
-    let origin =
-        Url::parse(from).map_err(|_| NetError::RedirectRejected(format!("bad origin {from}")))?;
+    let origin = Url::parse(from).map_err(|_| NetError::RedirectRejected("bad origin".into()))?;
     let target = origin
         .join(location)
-        .map_err(|_| NetError::RedirectRejected(format!("invalid redirect target: {location}")))?;
+        .map_err(|_| NetError::RedirectRejected("invalid redirect target".into()))?;
     let host = target.host_str().unwrap_or("").to_ascii_lowercase();
     let mut allowed: Vec<String> = vec![origin.host_str().unwrap_or("").to_ascii_lowercase()];
     allowed.extend(policy.redirect_hosts.iter().map(|h| h.to_ascii_lowercase()));
-    if target.scheme() != "https" || !allowed.contains(&host) {
+    if target.scheme() != "https"
+        || !allowed.contains(&host)
+        || !target.username().is_empty()
+        || target.password().is_some()
+    {
         return Err(NetError::RedirectRejected(host));
     }
     Ok(target.to_string())
+}
+
+/// 多跳重定向始终以最初请求的主机为白名单基准，相对路径仍按当前 URL 解析。
+#[cfg(any(feature = "reqwest-client", test))]
+pub(super) fn redirect_target_from_origin(
+    initial: &str,
+    from: &str,
+    location: &str,
+    policy: &FetchPolicy,
+) -> Result<String, NetError> {
+    let target = Url::parse(from)
+        .ok()
+        .and_then(|current| current.join(location).ok())
+        .ok_or_else(|| NetError::RedirectRejected("invalid redirect target".into()))?;
+    redirect_target(initial, target.as_str(), policy)
 }
 
 /* ───────────────────────── 代理设置（M4） ───────────────────────── */
@@ -370,6 +388,36 @@ mod tests {
                 .expect("白名单主机"),
             "https://cdn.example/f"
         );
+    }
+
+    #[test]
+    fn redirects_can_return_from_cdn_to_original_host() {
+        let policy = FetchPolicy {
+            redirect_hosts: vec!["cdn.example".into()],
+            ..FetchPolicy::default()
+        };
+        let initial = "https://api.example/start";
+        let cdn =
+            redirect_target_from_origin(initial, initial, "https://cdn.example/path/file", &policy)
+                .unwrap();
+        assert_eq!(
+            redirect_target_from_origin(initial, &cdn, "next", &policy).unwrap(),
+            "https://cdn.example/path/next"
+        );
+        assert_eq!(
+            redirect_target_from_origin(initial, &cdn, initial, &policy).unwrap(),
+            initial
+        );
+        assert!(
+            redirect_target_from_origin(initial, &cdn, "https://evil.example/", &policy).is_err()
+        );
+        assert!(redirect_target_from_origin(
+            initial,
+            &cdn,
+            "https://user:secret@api.example/",
+            &policy
+        )
+        .is_err());
     }
 
     #[test]

@@ -55,8 +55,8 @@ impl<T: Default> Default for Published<T> {
 
 /// 引擎每次写完发布的一份小快照（S5）。读者要的都是这几项，不值得为它们取引擎锁。
 ///
-/// 全部是「引擎状态的纯函数」：只在引擎被写（[`EngineHost::ingest`]）之后才会变，
-/// 所以发布之后、下一次写之前，它与引擎逐项一致。
+/// 实时输入写完后与引擎一致；历史追赶期间，对局字段保持最后的稳定值，
+/// 实时场景与内存侧车字段继续更新，避免历史局触发窗口 / OBS 等副作用。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EngineFacts {
     /// 引擎已装配（`false` = 冷启动装配前）
@@ -71,6 +71,9 @@ pub struct EngineFacts {
     pub my_turn: bool,
     /// 本局已有结果（OBS 停录，C1-05）
     pub game_has_result: bool,
+    /// Capture identity for read-only assembly input; rewind changes generation.
+    pub assembly_match_started_at: Option<i64>,
+    pub assembly_generation: u64,
     /// 内存侧车读到三选一候选（悬浮层显隐的 `arena_drafting`）
     pub arena_has_draft_choices: bool,
     /// 战棋局（战棋榜循环判据之一）
@@ -102,6 +105,8 @@ impl EngineFacts {
             in_game: engine.in_game(),
             my_turn: engine.my_turn(),
             game_has_result: engine.game_has_result(),
+            assembly_match_started_at: engine.tracker().game_vm().match_started_at,
+            assembly_generation: engine.tracker().assembly_generation(),
             arena_has_draft_choices: engine.arena_has_draft_choices(),
             bg_mode,
             game_type,
@@ -207,13 +212,16 @@ impl std::fmt::Debug for RuntimeHooks {
 enum Command {
     Install(Box<Engine>),
     Log(LogInput),
+    GameResultForCheckpoint,
     NoteLinePanic,
     Memory(Box<(Option<MemReaderVM>, Option<hm_memory::protocol::ArenaDraft>)>),
+    Assembly(Option<Box<hm_core::tracker::live_assemble::LiveAssembly>>),
     NextDeck(Vec<String>),
     Import(String, bool),
     Clear(bool),
     Secret(String),
     DynamicRelated(String),
+    CardRelated(String, Option<hm_core::types::CardQueryContext>),
     SessionPins(hm_core::bg::panel::BgPins),
     Tick(i64),
     Drain(Option<crate::engine_persist::DrainPersister>),
@@ -234,12 +242,14 @@ enum Command {
 
 enum Reply {
     Unit,
+    GameResult(bool),
     Changed(bool),
     Error(Option<String>),
     NextDeck(Result<bool, String>),
     Offset(hm_core::log::time::LocalOffset),
     Poison(Option<crate::line_guard::LineSource>),
     Related(Option<DynamicRelatedVM>),
+    CardRelated(hm_core::tracker::card_details::CardRelatedContext),
     Drains(Vec<EngineDrain>),
     PersistFallback(Vec<EngineDrain>, crate::engine_persist::PersistJob),
     #[cfg(test)]
@@ -347,6 +357,13 @@ impl EngineHost {
     pub fn facts(&self) -> Arc<EngineFacts> {
         self.hub.facts.load()
     }
+    /// 断点读解析中的实际结果；历史追赶期公开 facts 故意不发布旧对局状态。
+    pub fn game_has_result_for_checkpoint(&self) -> bool {
+        matches!(
+            self.call(Command::GameResultForCheckpoint),
+            Some(Reply::GameResult(true))
+        )
+    }
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.facts().revision
@@ -420,6 +437,15 @@ impl EngineHost {
             Some(Reply::Changed(true))
         )
     }
+    pub fn set_assembly(
+        &self,
+        state: Option<hm_core::tracker::live_assemble::LiveAssembly>,
+    ) -> bool {
+        matches!(
+            self.call(Command::Assembly(state.map(Box::new))),
+            Some(Reply::Changed(true))
+        )
+    }
     pub fn set_cards(&self, revision: u64, cards: Arc<hm_data::cards::CardsDb>, locale: String) {
         let mut pending = self
             .pending
@@ -463,6 +489,16 @@ impl EngineHost {
         match self.request(Command::DynamicRelated(id)).await {
             Some(Reply::Related(related)) => related,
             _ => None,
+        }
+    }
+    pub async fn card_related_async(
+        &self,
+        id: String,
+        query: Option<hm_core::types::CardQueryContext>,
+    ) -> hm_core::tracker::card_details::CardRelatedContext {
+        match self.request(Command::CardRelated(id, query)).await {
+            Some(Reply::CardRelated(related)) => related,
+            _ => hm_core::tracker::card_details::CardRelatedContext::default(),
         }
     }
     pub async fn import_deck_async(&self, text: String, opponent: bool) -> Option<String> {
@@ -645,7 +681,20 @@ impl Actor {
         self.revision += 1;
         self.dirty = true;
         if let Some(engine) = &self.engine {
-            self.hub.facts.store(EngineFacts::of(engine, self.revision));
+            let mut facts = EngineFacts::of(engine, self.revision);
+            if engine.catchup().is_some() {
+                // 历史回放只推进解析器；窗口显隐、热键等不能把旧局当成当前局。
+                let mut stable = (*self.hub.facts.load()).clone();
+                stable.installed = facts.installed;
+                stable.revision = self.revision;
+                stable.scene = facts.scene;
+                stable.arena_has_draft_choices = facts.arena_has_draft_choices;
+                stable.arena_choices = facts.arena_choices;
+                stable.arena_packages = facts.arena_packages;
+                stable.arena_package_popup = facts.arena_package_popup;
+                facts = stable;
+            }
+            self.hub.facts.store(facts);
         }
     }
     fn publish(&mut self) {
@@ -654,9 +703,17 @@ impl Actor {
         }
         let now = self.now();
         if let Some(engine) = &mut self.engine {
-            self.hub
-                .snapshot
-                .store(EngineFrameInput::of(engine, self.revision, now));
+            let frame = if engine.catchup().is_some() {
+                // 保持最后一份稳定对局；追赶进度与实时内存诊断仍可持续更新。
+                let mut stable = (*self.hub.snapshot.load()).clone();
+                stable.hs = EngineHsInput::of(engine, now);
+                stable.cards = Some(engine.cards());
+                stable.revision = self.revision;
+                stable
+            } else {
+                EngineFrameInput::of(engine, self.revision, now)
+            };
+            self.hub.snapshot.store(frame);
         }
         self.dirty = false;
         if let Some(hooks) = &self.hooks {
@@ -872,10 +929,15 @@ impl Actor {
         let mut force = false;
         let reply = match command {
             Command::Log(input) => apply_log(engine, input),
+            Command::GameResultForCheckpoint => return Reply::GameResult(engine.game_has_result()),
             Command::NoteLinePanic => return Reply::Poison(engine.note_line_panic()),
             Command::Memory(update) => {
                 let (vm, deck) = *update;
                 engine.set_mem_reader(vm, deck);
+                Reply::Changed(engine.take_changed())
+            }
+            Command::Assembly(state) => {
+                engine.set_live_assembly(state.map(|s| *s));
                 Reply::Changed(engine.take_changed())
             }
             Command::NextDeck(codes) => {
@@ -911,6 +973,11 @@ impl Actor {
             }
             Command::DynamicRelated(id) => {
                 return Reply::Related(engine.tracker().dynamic_related(&id))
+            }
+            Command::CardRelated(id, query) => {
+                return Reply::CardRelated(
+                    engine.tracker().card_related_context(&id, query.as_ref()),
+                )
             }
             Command::SessionPins(pins) => {
                 force = true;
@@ -950,6 +1017,11 @@ fn apply_log(engine: &mut Engine, input: LogInput) -> Reply {
             arena_anchor,
         } => {
             engine.disarm_detach();
+            if engine.catchup().is_some() {
+                // 作废的历史中间态不能成为新会话的「断线前当前局」。
+                engine.restart_power_catchup();
+            }
+            engine.set_catchup(None);
             engine.reset_session(&key, power_anchor, arena_anchor);
             return Reply::Offset(engine.local_offset().clone());
         }
@@ -1152,6 +1224,80 @@ mod tests {
         let before = host.revision();
         let _ = host.read(|e| e.game_has_result());
         assert_eq!(host.revision(), before);
+    }
+
+    #[test]
+    fn catchup_publishes_progress_and_memory_without_historical_decks() {
+        let host = EngineHost::new();
+        host.install(crate::test_support::test_engine());
+        let before = serde_json::to_value(&host.snapshot().snapshot).expect("初始快照");
+        host.with(|engine| {
+            engine.set_catchup(Some(hm_core::types::CatchupVM {
+                phase: hm_core::types::CatchupPhase::Replay,
+                bytes_done: 64,
+                bytes_total: 1024,
+            }));
+            engine.feed_power(&crate::test_support::real_arena_log_head(400), true);
+        });
+        assert!(host
+            .read(|engine| engine.in_game())
+            .expect("引擎已进入旧局"));
+        assert!(!host.facts().in_game, "旧局不能触发悬浮层和 OBS 的开局行为");
+        assert_eq!(
+            serde_json::to_value(&host.snapshot().snapshot).unwrap(),
+            before
+        );
+        assert_eq!(host.snapshot().hs.catchup.as_ref().unwrap().bytes_done, 64);
+
+        host.set_memory(
+            Some(hm_core::types::MemReaderVM {
+                attached: true,
+                ..Default::default()
+            }),
+            None,
+        );
+        host.call(super::Command::Wake);
+        assert!(host.snapshot().hs.mem_reader.as_ref().unwrap().attached);
+        assert_eq!(
+            serde_json::to_value(&host.snapshot().snapshot).unwrap(),
+            before
+        );
+
+        host.with(|engine| {
+            engine.finish_power_catchup();
+            engine.set_catchup(None);
+        });
+        assert!(host.snapshot().hs.catchup.is_none());
+        assert!(host.facts().in_game, "收口后才发布恢复好的当前局");
+        assert_ne!(
+            serde_json::to_value(&host.snapshot().snapshot).unwrap(),
+            before
+        );
+        assert_eq!(
+            serde_json::to_value(&host.snapshot().snapshot).unwrap(),
+            host.with(|engine| serde_json::to_value(engine.state_snapshot()).unwrap())
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn session_reset_clears_cancelled_catchup() {
+        let host = EngineHost::new();
+        host.install(crate::test_support::test_engine());
+        host.with(|engine| {
+            engine.set_catchup(Some(hm_core::types::CatchupVM {
+                phase: hm_core::types::CatchupPhase::Replay,
+                bytes_done: 64,
+                bytes_total: 1024,
+            }));
+            engine.feed_power(&crate::test_support::real_arena_log_head(400), true);
+        });
+        assert!(host.read(|engine| engine.in_game()).unwrap());
+        host.reset_session("new-session".into(), 0, Default::default());
+        host.call(super::Command::Wake);
+        assert!(host.read(|engine| engine.catchup().is_none()).unwrap());
+        assert!(host.snapshot().hs.catchup.is_none());
+        assert!(!host.facts().in_game, "新会话不能带入已取消的历史对局");
     }
 
     /// Stop 关闭接收端，但在它前后已经获准入队的输入仍必须全部执行。

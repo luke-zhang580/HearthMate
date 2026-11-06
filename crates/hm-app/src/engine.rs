@@ -236,6 +236,9 @@ impl hm_core::CardsDb for SharedCards {
     ) -> Vec<CardData> {
         hm_core::CardsDb::collectible_pool(&*self.0, filter, format, klass)
     }
+    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+        hm_core::CardsDb::past_pool(&*self.0, filter, klass)
+    }
     fn class_of(&self, card_id: &str) -> Option<String> {
         hm_core::CardsDb::class_of(&*self.0, card_id)
     }
@@ -1317,11 +1320,26 @@ impl Engine {
         vm: Option<MemReaderVM>,
         arena_deck: Option<hm_memory::protocol::ArenaDraft>,
     ) {
+        if vm
+            .as_ref()
+            .is_none_or(|v| !v.attached || v.offsets_suspect == Some(true))
+        {
+            self.set_live_assembly(None);
+        }
         if arena_deck.is_some() {
             self.mem_arena_deck = arena_deck;
         }
         if self.mem != vm {
             self.mem = vm;
+            self.signals.changed.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn set_live_assembly(
+        &mut self,
+        state: Option<hm_core::tracker::live_assemble::LiveAssembly>,
+    ) {
+        if self.tracker.set_live_assembly(state) {
             self.signals.changed.store(true, Ordering::Release);
         }
     }

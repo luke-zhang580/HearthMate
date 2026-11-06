@@ -141,7 +141,7 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
     let aged = c.aged == Some(true);
     let turn = c.turn_label.clone().unwrap_or_default();
     let right = if c.opening_coin == Some(true) {
-        tr.get("overlay.oppHandCoin")
+        String::new()
     } else {
         match turn.kind {
             OppHandTurnKind::Start => tr.get("overlay.oppHandStart"),
@@ -282,16 +282,12 @@ fn hand_tip_rows(
     if !buffs.is_empty() {
         kv.push((tr.get("legend.mark.buffed"), buffs.join(" · ")));
     }
-    let markers: Vec<String> = c
-        .markers
-        .iter()
-        .flatten()
-        .map(|m| tr.get(&format!("marker.{}", m.as_str())))
-        .collect();
-    let markers = markers.join(" ");
+    let markers = tr.mechanic_labels(c.markers.as_deref().unwrap_or_default());
+    let markers = markers.join(" · ");
     if !markers.is_empty() {
         kv.push((tr.get("overlay.oppHandMarkers"), markers));
     }
+    tr.assemble_tip(&mut kv, c.assemble.as_ref());
     kv
 }
 
@@ -361,6 +357,7 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> impl IntoView {
     let name_tip = (!name.is_empty()).then(|| name.clone());
     let marks = (!marks.is_empty()).then(|| marks_view(marks));
     let pool = pool.map(|p| view! { <span class="pool-tag">{p}</span> });
+    let right = (!right.is_empty()).then(|| view! { <div class="cnt">{right}</div> });
     view! {
         <div
             class=class
@@ -383,7 +380,7 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> impl IntoView {
             </div>
             {marks}
             {pool}
-            <div class="cnt">{right}</div>
+            {right}
         </div>
     }
 }
@@ -642,7 +639,7 @@ mod tests {
         assert_eq!(row.kv[0], ("来源".to_owned(), "偷来".to_owned()));
         assert!(row
             .kv
-            .contains(&("机制".to_owned(), "嘲讽 亡语".to_owned())));
+            .contains(&("机制".to_owned(), "嘲讽 · 亡语".to_owned())));
     }
 
     /// marks 槽：≤2 枚原样，3 枚起 1 + 「+n」；收进去的全无说明时只出「+n」。

@@ -547,7 +547,7 @@ struct PlaceInput<'a> {
     avoid: &'a [Rect],
 }
 
-/// 面板本帧左上角：锚点折算 → 夹进视口（负值走缺省）→ 留牌期让位。
+/// 面板本帧左上角：锚点折算 → 夹进视口；只有缺省位置自动避让留牌评分格，手动落点优先。
 fn place_xy(i: &PlaceInput<'_>) -> Xy {
     // 拉伸刚提交：按提交的宽折算锚点（D-7）——贴右的面板这几帧不整块错开 Δw
     let w = i
@@ -555,7 +555,7 @@ fn place_xy(i: &PlaceInput<'_>) -> Xy {
         .map_or(i.width, |pw| overlay_panel_width(pw, PANEL_W) * i.scale);
     let px = resolve_overlay_panel_pos(i.saved, w, i.vw, i.vh);
     let pos = clamp_overlay_panel_pos(px, i.def.x, i.def.y, i.vw, i.vh, VIEW_MARGIN);
-    if i.avoid.is_empty() {
+    if i.avoid.is_empty() || (px.x >= 0.0 && px.y >= 0.0) {
         return pos;
     }
     let y = overlay_panel_top_avoiding(
@@ -1351,14 +1351,14 @@ mod tests {
 
     #[test]
     fn mulligan_rects_push_overlapping_panel_below() {
-        let saved = pos(100.0, 100.0);
+        let saved = pos(-1.0, -1.0);
         let rects = [Rect {
             x: 50.0,
             y: 80.0,
             w: 200.0,
             h: 100.0,
         }];
-        let mut i = input(&saved, Xy::default(), 280.0, 1920.0, 1080.0);
+        let mut i = input(&saved, Xy { x: 100.0, y: 100.0 }, 280.0, 1920.0, 1080.0);
         i.avoid = &rects;
         // 底边 180 + 间距 6
         assert_eq!(place_xy(&i).y, 186.0);
@@ -1371,6 +1371,33 @@ mod tests {
         }];
         i.avoid = &far;
         assert_eq!(place_xy(&i).y, 100.0);
+    }
+
+    #[test]
+    fn manual_panel_positions_stay_put_while_mulligan_stats_are_visible() {
+        let rects = [Rect {
+            x: 50.0,
+            y: 80.0,
+            w: 200.0,
+            h: 100.0,
+        }];
+        let manual = [
+            pos(100.0, 100.0),
+            OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: Some(OverlayAnchor {
+                    h: OverlayAnchorEdge::Left,
+                    x: 100.0 / 1920.0,
+                    y: 100.0 / 1080.0,
+                }),
+            },
+        ];
+        for saved in manual {
+            let mut i = input(&saved, Xy::default(), 280.0, 1920.0, 1080.0);
+            i.avoid = &rects;
+            assert_eq!(place_xy(&i), Xy { x: 100.0, y: 100.0 });
+        }
     }
 
     /// overlayR7Dom「IR2-F-04」：1280×800 调度期，缺省对手面板（屏上宽 224）让到留牌评分格下方；调度结束回 80。

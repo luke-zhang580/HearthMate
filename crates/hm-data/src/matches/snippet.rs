@@ -586,6 +586,9 @@ pub fn prune_snippets(dir: &Path, max_files: usize, max_bytes: u64) -> Vec<Strin
 /// # Errors
 /// 不是完整有效的片段时返回 [`SnippetError::Corrupt`]。
 pub fn decode_snippet(bytes: impl AsRef<[u8]>) -> Result<SnippetText, SnippetError> {
+    if bytes.as_ref().len() as u64 > SNIPPET_GZ_MAX_BYTES {
+        return Err(SnippetError::Corrupt("压缩片段超过上限".to_string()));
+    }
     let inflated = inflate_snippet(bytes.as_ref());
     drop(bytes);
     parse_snippet_text(inflated?)
@@ -696,7 +699,8 @@ pub fn read_snippet(dir: &Path, source_key: &str) -> Result<SnippetText, Snippet
         return Err(SnippetError::NotFound);
     }
     let path = snippet_path(dir, source_key);
-    let bytes = match crate::fs::read_bytes_with_retry(&path) {
+    let bytes = match crate::fs::atomic::read_bytes_limited_with_retry(&path, SNIPPET_GZ_MAX_BYTES)
+    {
         Ok(b) => b,
         Err(e) if crate::fs::is_not_found_error(&e) => return Err(SnippetError::NotFound),
         Err(e) => return Err(SnippetError::Io(e.to_string())),
@@ -722,6 +726,23 @@ mod tests {
     use hm_core::tracker::match_::match_source_key_for_session;
 
     const SESSION: &str = "Logs/Hearthstone_2026_09_10_21_35_00";
+
+    #[test]
+    fn oversized_compressed_snippet_is_rejected_without_deleting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "oversized-replay";
+        let path = snippet_path(dir.path(), source);
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(super::SNIPPET_GZ_MAX_BYTES + 1).unwrap();
+        drop(file);
+        assert!(
+            matches!(read_snippet(dir.path(), source), Err(SnippetError::Corrupt(detail)) if detail.contains("压缩片段超过上限"))
+        );
+        assert_eq!(
+            std::fs::metadata(path).unwrap().len(),
+            super::SNIPPET_GZ_MAX_BYTES + 1
+        );
+    }
 
     fn power(t: &str, payload: &str) -> String {
         format!("D {t} GameState.DebugPrintPower() - {payload}")

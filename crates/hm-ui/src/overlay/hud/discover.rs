@@ -30,24 +30,45 @@ pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
     let wr_text = wr
         .as_deref()
         .map(|n| tr.fmt("overlay.discoverWr", &[("n", n)]));
-    let right = [
-        in_pool.then(|| tr.get("overlay.discoverInPool")),
-        wr_text.clone(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|s| !s.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ");
-    let tip = wr.as_deref().map(|n| match c.wr_n.filter(|s| *s != 0) {
-        Some(s) => {
-            let s = s.to_string();
-            tr.fmt("overlay.discoverWrSample", &[("n", n), ("s", s.as_str())])
-        }
-        None => wr_text.clone().unwrap_or_default(),
+    let half = c.assemble_half.and_then(|half| match half {
+        1 => Some(tr.get("pop.assembleTop")),
+        2 => Some(tr.get("pop.assembleBottom")),
+        _ => None,
     });
+    let mut bits = Vec::new();
+    if let Some(half) = half {
+        bits.push(half);
+    }
+    if c.assemble_selected == Some(true) {
+        bits.push(tr.get("pop.assembleSelected"));
+    }
+    if c.assemble_hovered == Some(true) {
+        bits.push(tr.get("pop.assembleHovered"));
+    }
+    if in_pool {
+        bits.push(tr.get("overlay.discoverInPool"));
+    }
+    if let Some(wr) = &wr_text {
+        bits.push(wr.clone());
+    }
+    bits.retain(|s| !s.is_empty());
+    let right = bits.join(" ");
+    let tip = c
+        .assemble
+        .as_ref()
+        .map(|text| tr.assemble_text(text))
+        .or_else(|| {
+            wr.as_deref().map(|n| match c.wr_n.filter(|s| *s != 0) {
+                Some(s) => {
+                    let s = s.to_string();
+                    tr.fmt("overlay.discoverWrSample", &[("n", n), ("s", s.as_str())])
+                }
+                None => wr_text.clone().unwrap_or_default(),
+            })
+        });
     let extra: &[&str] = if in_pool { &["arena-offer-best"] } else { &[] };
     HudRowData {
+        entity_id: c.entity_id,
         cost: c.cost,
         name: c.name.clone(),
         right,
@@ -71,7 +92,7 @@ fn discover_view(m: DiscoverModel) -> AnyView {
         .map(|r| hud_row(r).into_any())
         .collect_view();
     view! {
-        <div class="discover-block">
+        <div class="discover-block" data-card-side="me">
             <div class="sep discover-head">{head}</div>
             {rows}
         </div>

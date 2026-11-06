@@ -299,6 +299,33 @@ pub fn parse_card_id(raw: Option<&Value>) -> String {
     bounded_string(raw, MAX_IPC_CARD_ID).trim().to_string()
 }
 
+/// Live query context is strict: malformed sides or entity IDs cannot default to Me.
+#[must_use]
+pub fn parse_card_query_context(
+    raw: Option<&Value>,
+) -> Option<hm_contract::types::CardQueryContext> {
+    use hm_contract::types::{CardQueryContext, MatchSide};
+    let o = raw?.as_object()?;
+    let side = match o.get("side")?.as_str()? {
+        "me" => MatchSide::Me,
+        "opp" => MatchSide::Opp,
+        _ => return None,
+    };
+    let positive = |v: &Value| {
+        v.as_i64()
+            .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+    };
+    let entity_id = match o.get("entityId") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(positive(v)?),
+    };
+    Some(CardQueryContext {
+        side,
+        entity_id,
+        match_started_at: positive(o.get("matchStartedAt")?)?,
+    })
+}
+
 /// 品质：1 金 / 2 钻 / 3 异画；其余视为普通（TS `parsePremium`）。
 #[must_use]
 pub fn parse_premium(raw: Option<&Value>) -> Option<i64> {

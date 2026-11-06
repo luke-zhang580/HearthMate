@@ -317,7 +317,7 @@ fn side_present(pool_only: bool, possible: &PossibleSrc, det: Option<&CardDetail
     let Some(det) = det else {
         return false;
     };
-    let dynamic = det.dynamic.as_ref().is_some_and(super::dynamic_visible);
+    let dynamic = super::has_dynamic_blocks(det);
     match possible {
         PossibleSrc::CardOnly => false,
         PossibleSrc::Off => has_side_blocks(det),
@@ -399,6 +399,8 @@ fn show_pool_only(o: &OverlayHost, req: ShowReq) {
     with_session(|s| {
         s.show_seq += 1;
         s.hover_card_id = Some(POOL_ONLY_CARD_ID.to_owned());
+        s.query = super::anchor_query(anchor.as_ref(), st);
+        s.anchor_side = anchor.as_ref().and_then(super::anchor_side);
         s.anchor_entity_id = anchor
             .as_ref()
             .and_then(|a| a.get_attribute("data-entity-id"));
@@ -742,6 +744,7 @@ fn on_click(ev: &Event) {
     let same = with_session(|s| {
         s.hover_card_id.as_deref() == Some(card_id.as_str())
             && s.anchor_entity_id == row.get_attribute("data-entity-id")
+            && s.anchor_side == super::anchor_side(&row)
     });
     if click_closes(same, is_pinned(), pop_visible()) {
         zoom_hide();
@@ -852,7 +855,7 @@ fn possible_section(cards: &[CardLiteVM], tr: Tr, locale: &'static str) -> Optio
     if cards.is_empty() {
         return None;
     }
-    let shown = head(cards, POP_REL_MAX).to_vec();
+    let shown: Vec<_> = head(cards, POP_REL_MAX).iter().collect();
     let hidden = cards.len() - shown.len();
     let more = (hidden > 0).then(|| {
         let n = hidden.to_string();
@@ -976,7 +979,14 @@ pub(crate) fn OverlayCardZoomHost(env: ZoomEnv, cfg: OverlayZoomCfg) -> impl Int
         possible: RwSignal::new(PossibleSrc::Off),
         meta: RwSignal::new(None),
     };
-    let st = mount_store(env.tr, env.lang, env.cards_revision, env.kind, Some(host));
+    let st = mount_store(
+        env.tr,
+        env.lang,
+        env.cards_revision,
+        env.match_started_at,
+        env.kind,
+        Some(host),
+    );
     install_overlay_listeners();
     // 帧到达、面板更新之后跟随 / 找回锚点（TS renderOverlayFrame 末尾的 reconcileCardPop；这里按帧 seq 节拍）。
     // 不经宿主帧的本地重建由壳另排（`overlay::observe_local_rebuilds` → `reconcile_card_zoom`），同一帧时让给这里

@@ -26,7 +26,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
   - 悬浮层自带工具条：**层内切换卡组**（下一套 / 卡组库弹层）、自绘 tooltip。锁定穿透后游戏照常可点；**按住 Alt 把指针移到面板上即可临时交互**（悬停看说明、滚动列表、手动排除奥秘候选），松开恢复穿透；锁上的那一刻，固定着的卡牌大图、图例与工具弹层会一并收起
   - **跟随炉石窗口**：宿主用 Win32 窗口 API（`EnumWindows` / `GetClientRect` / `GetForegroundWindow`）找到炉石窗口，悬浮层按客户区逐像素跟随并在炉石失焦 / 最小化时自动隐藏；**与内存读取开关无关**（D-19：跟窗与内存读取解耦，关掉内存读取照常跟窗、失焦隐藏）；找不到炉石窗口时按显示器工作区铺满；独占全屏会给出「改为无边框窗口」的指引
 - **奥秘助手**：对手盖下奥秘后自动列出该职业所有可能的奥秘（**按标准 / 狂野自动过滤卡池**）；你的行动（下随从/施法/攻击英雄或随从等）会按规则表自动排除不可能的奥秘；也可左键手动排除/恢复，右键查看卡牌大图——**普通模式下的贴屏奥秘浮窗同样可交互**，不是只读展示。每个候选标注会被哪类动作检验（随从 / 法术 / 打脸 / 回合结束…），条件型标「?」、日志无法判定的仅手动项标「✋」；可能项置顶、已排除沉底，标题显示「可能 x/y」
-- **机制计数器**（60 项；对标 Firestone 81 项计数器实现，收入其中纯日志可得者）：双方独立 Auto/Always/Never，悬停有解释。基础：疲劳、阵亡、已抽、本回合出牌、场攻、法术学派、尸体 / 已耗尸体、挖掘、龙、最大法力、过载、法术 / 元素回合、英雄技能、万灵节、职业牌；卡牌专属：克苏恩、青玉、祈求、碎片、弹跳、岗哨、圣契 / 圣契减费、遗物、深渊诅咒、灌注、星舰 / 零件、奥秘、神圣、法术总数、连击牌、他职业牌、洗入牌库、发现、英雄攻击、元素连击、地标使用、己回合受伤、龙 / 海盗 / 树人 / 土灵进场、树人 / 骷髅 / 野猪阵亡、混乱触须、无界空宇、手牌龙、卡组外牌、本局过载、法术法力、兆示、延系、拉法姆、克苏恩技能、亡语召唤、随从法力（2026-10 新增）。2026-09 新增的 26 项目前只有合成日志夹具验证，待真机复验；对手侧日志不可见的（发现、手牌龙）不提供
+- **机制计数器**（61 项；对标 Firestone 81 项计数器实现，收入其中纯日志可得者）：双方独立 Auto/Always/Never，悬停有解释。基础：疲劳、阵亡、已抽、本回合出牌、场攻、法术学派、尸体 / 已耗尸体、挖掘、龙、最大法力、过载、法术 / 元素回合、英雄技能、万灵节、职业牌；卡牌专属：克苏恩、青玉、祈求、碎片、弹跳、岗哨、圣契 / 圣契减费、遗物、深渊诅咒、灌注、星舰 / 零件、奥秘施放 / 触发、神圣、法术总数、连击牌、他职业牌、洗入牌库、发现、英雄攻击、元素连击、地标使用、己回合受伤、龙 / 海盗 / 树人 / 土灵进场、树人 / 骷髅 / 野猪阵亡、混乱触须、无界空宇、手牌龙、卡组外牌、本局过载、法术法力、兆示、延系、拉法姆、克苏恩技能、亡语召唤、随从法力（2026-10 新增）。2026-09 新增的 26 项目前只有合成日志夹具验证，待真机复验；对手侧日志不可见的（发现、手牌龙）不提供
 - **场上持续物**：双方装备的武器、任务 / 支线任务实时进度（X/Y）、地标
 - **墓地面板**：双方阵亡随从 / 被弃 / 被磨的牌分类可折叠查看
 - **对手原型识别**：根据对手已打出的牌匹配本地原型库（`data/archetypes.json`，可自行编辑维护），面板显示「疑似：XX」；命中后「牌库推测」逐张给出**推测**概率（原型核心牌先验 + 本机同原型对局里对手的出牌频率，标「推测」、不是确定结论），并按基础费用淡化对手下回合打不出的牌。构筑 PvP 结算时把判出的原型写进战绩（`oppArchetype`；证据不足或两个原型打平时不写），旧战绩启动后按当前原型库离线补判并标「回填」；战绩页「原型对阵」按「对手原型 × 我的卡组」出胜负矩阵。原型库依据 Firestone 公开统计生成、人工维护（授权状态见 [NOTICE](NOTICE)）；战绩页「刷新原型库」在云统计开启时对照云端生成草稿与差异报告，确认后才写入用户目录的 `archetypes.json`（可「恢复原型库」撤销；云统计关着时不发请求）
@@ -336,6 +336,7 @@ crates/              Rust 工作区（见 docs/rust/00-架构与阶段.md）
   hm-browser/        无头 Chrome 驱动的真层叠冒烟与测量（独立工作区；cascade-smoke-rs.yml）
   hm-golden/         金标回归（fixtures/golden 的整局回放对拍）
 data/rules/          外置规则表（奥秘条件 DSL、生成池等）
+docs/                路线图、架构规格、补丁日 SOP、真机验收计划（分工见 docs/README.md）
 fixtures/golden/     金标快照与日志原件（Rust 回归基准）
 locales/             zh-CN / en-US 界面文案
 scripts/licenses/    cargo-about 的配置与模板（THIRD-PARTY-NOTICES.txt）
@@ -360,7 +361,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 ### Features
 
 - In-game overlay: your deck with live remaining counts, per-card next-draw and cumulative draw odds, a mulligan helper, opponent's played cards, per-card opponent hand tracking (turn drawn, origin, revealed cards, created-by hints with possible pools), turn indicator and timers; draggable, resizable, scalable, per-module toggles, click-through lock (fresh installs start locked; while locked, hold Alt over a panel to interact, and a small lock icon sits in each panel's title row), detached-window mode for a second monitor (one set of windows per game mode, expert mode only; mulligan / draft ratings and opponent hand markers stay on the game screen, secret candidates move to the detached Opponent window)
-- Format-aware secret helper with automatic and manual elimination, in-play effects (weapons / quest progress / locations), graveyard panels, 60 mechanic counters, opponent archetype detection (local, data-driven)
+- Format-aware secret helper with automatic and manual elimination, in-play effects (weapons / quest progress / locations), graveyard panels, 61 mechanic counters, opponent archetype detection (local, data-driven)
 - Opponent deck-code import with live remaining-cards estimation; card hover preview with related/token cards and golden-quality display
 - Automatic deck detection when queueing (Constructed / Arena / Underground Arena), manual deck-code import
 - Deck library and deck builder (expert mode); match history with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export (follows the current filters, optionally including the archive) and backup

@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub enum GenPoolSource {
     Collectible,
+    /// 明确来自退环境系列；不受当前对局的标准 / 狂野格式裁剪。
+    Past,
     Deck,
     Hand,
     Died,
@@ -20,7 +22,83 @@ pub enum GenPoolSource {
     Cast,
     OppCast,
     OppPlayed,
+    /// 我方实际触发过的奥秘，不包括只施放、摧毁或偷取。
+    SecretsTriggered,
     Discarded,
+}
+
+/// 由当前对局状态提供的精确费用。缺少所需观测时不展开候选。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GenPoolCostState {
+    CorpsesUpTo8,
+    ArmorUpTo10,
+    WeaponAttack,
+    SourceAttack,
+    HandSizeAfterPlaying,
+    SourceScript1,
+    RemainingMana,
+    Leyline,
+}
+
+/// 已观测的费用来源；不是目标选择或随机结果的预测。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GenPoolCostSource {
+    FriendlyMinions,
+    EnemyMinions,
+    AllMinions,
+    AdjacentMinions,
+    BothBoardSlots,
+    HandCards,
+    HandMinions,
+    HandSpells,
+    DeckSpells,
+    FriendlyWeapon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GenPoolTargeting {
+    Spell,
+    Battlecry,
+    HeroPower,
+}
+
+/// 已成功施放法术的目标，归属相对于当时的施法方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CastTarget {
+    Friendly,
+    Enemy,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GenPoolRelativeCost {
+    pub source: GenPoolCostSource,
+    #[serde(default)]
+    pub offset: i64,
+    /// 场面随从的进化/退化规则；精确同费召唤不使用此规则。
+    #[serde(default)]
+    pub evolve: bool,
+    #[serde(default)]
+    pub exclude_source: bool,
+    pub targeting: Option<GenPoolTargeting>,
+    /// 同时影响双方时，对手方向可与我方不同。
+    pub opponent_offset: Option<i64>,
+    /// 没有该费用候选时，尚无来源证明是空池还是特殊回退。
+    #[serde(default)]
+    pub missing_cost_unknown: bool,
+    /// 只在已核实的输入费用范围内给出精确池。
+    pub max_input_cost: Option<i64>,
+    /// 费用口径尚待单卡证据时，仅在实际费与印刷费一致时展开。
+    #[serde(default)]
+    pub cost_must_match_printed: bool,
+    /// 效果先尝试召唤此费用随从，再按当前费用变形；满场不添加目标。
+    pub summon_before: Option<i64>,
+    /// 同一实体可能连续遭受的次数（例如三发退化飞弹）。
+    pub steps: Option<u8>,
 }
 
 /// Choose One 等互斥分支，分别展示。
@@ -46,13 +124,32 @@ pub struct GenPoolFilter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mechanic: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_mechanic: Option<String>,
+    /// 指定生成器的独立禁配（例如净化的龙巢不能发现瑞亚丝塔萨）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub race: Option<String>,
+    /// 至少两种不同随从类型；ALL 同样符合（如 Tortotem）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multiple_races: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_school: Option<String>,
+    /// 明确要求的死亡骑士符文：BLOOD / FROST / UNHOLY。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rune: Option<String>,
+    /// 仅我方本局尚未成功施放的七种派系法术；由 Tracker 按施放历史过滤。
+    /// 获得法术不消耗派系；无派系法术不进池，全部施放过时返回空池。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncast_spell_school: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_state: Option<GenPoolCostState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relative_cost: Option<GenPoolRelativeCost>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_cost: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +160,8 @@ pub struct GenPoolFilter {
     /// 攻击力下限（如 Giant Anaconda 从手牌召唤 ≥5 攻）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_attack: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub odd_attack: Option<bool>,
     /// 精确生命值（如 Jepetto 的 1 血已打出随从）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<i64>,
@@ -78,6 +177,9 @@ pub struct GenPoolFilter {
     /// true：仅玩家职业，不含中立（如 Wandmaker）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub class_only: Option<bool>,
+    /// 精确职业数；多职业法术发现不能包含单职业或三职业卡。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class_count: Option<usize>,
     /// 固定职业集合（如 Gadgetzan 三职业 Discover），不含中立。
     ///
     /// 有此字段时不看玩家职业，也不走 `anyClass` / `classOnly`。
@@ -119,9 +221,15 @@ pub struct GenPoolFilter {
     /// 仅当前回合时间线上的已打出（依赖 `playTimeline.turn`；无时间线则空）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub played_this_turn: Option<bool>,
-    /// 仅该侧上一回合时间线上的已打出（我方回合看 turn-2，对方回合看 turn-1）。
+    /// 仅该侧上一已结束回合的记录；优先实际回合交接历史，缺失时才按轮流回合回落。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub played_last_turn: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cast_target: Option<CastTarget>,
+    /// Successful manual plays/casts with per-occurrence evidence that they
+    /// did not start in the actor's deck. Unknown provenance is not a match.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_in_initial_deck: Option<bool>,
     /// 至少有一个随从种族（「每类型各一只」的候选池，不猜具体哪一只）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has_race: Option<bool>,
@@ -143,21 +251,36 @@ impl GenPoolFilter {
             card_type: sub.card_type.clone().or_else(|| self.card_type.clone()),
             types: sub.types.clone().or_else(|| self.types.clone()),
             mechanic: sub.mechanic.clone().or_else(|| self.mechanic.clone()),
+            exclude_mechanic: sub
+                .exclude_mechanic
+                .clone()
+                .or_else(|| self.exclude_mechanic.clone()),
+            exclude_ids: sub.exclude_ids.clone().or_else(|| self.exclude_ids.clone()),
             race: sub.race.clone().or_else(|| self.race.clone()),
+            multiple_races: sub.multiple_races.or(self.multiple_races),
             spell_school: sub
                 .spell_school
                 .clone()
                 .or_else(|| self.spell_school.clone()),
+            rune: sub.rune.clone().or_else(|| self.rune.clone()),
+            uncast_spell_school: sub.uncast_spell_school.or(self.uncast_spell_school),
             rarity: sub.rarity.clone().or_else(|| self.rarity.clone()),
             cost: sub.cost.or(self.cost),
+            cost_state: sub.cost_state.or(self.cost_state),
+            relative_cost: sub
+                .relative_cost
+                .clone()
+                .or_else(|| self.relative_cost.clone()),
             min_cost: sub.min_cost.or(self.min_cost),
             max_cost: sub.max_cost.or(self.max_cost),
             attack: sub.attack.or(self.attack),
             min_attack: sub.min_attack.or(self.min_attack),
+            odd_attack: sub.odd_attack.or(self.odd_attack),
             health: sub.health.or(self.health),
             exclude_self: sub.exclude_self.or(self.exclude_self),
             any_class: sub.any_class.or(self.any_class),
             class_only: sub.class_only.or(self.class_only),
+            class_count: sub.class_count.or(self.class_count),
             pool_classes: sub
                 .pool_classes
                 .clone()
@@ -175,6 +298,8 @@ impl GenPoolFilter {
             first_played: sub.first_played.or(self.first_played),
             played_this_turn: sub.played_this_turn.or(self.played_this_turn),
             played_last_turn: sub.played_last_turn.or(self.played_last_turn),
+            cast_target: sub.cast_target.or(self.cast_target),
+            not_in_initial_deck: sub.not_in_initial_deck.or(self.not_in_initial_deck),
             has_race: sub.has_race.or(self.has_race),
             ids: sub.ids.clone().or_else(|| self.ids.clone()),
         }
@@ -232,5 +357,6 @@ impl GenPoolFilter {
             || self.first_played == Some(true)
             || self.played_this_turn == Some(true)
             || self.played_last_turn == Some(true)
+            || self.cast_target.is_some()
     }
 }

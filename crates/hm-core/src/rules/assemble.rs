@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::card_id::strip_set_prefix;
 use crate::types::AssembleComponentVM;
+use crate::types::{AffectKind, DynamicRelatedKind};
 
 use super::data::RuleLoader;
 use super::gen_pool::GenPoolFilter;
@@ -13,6 +14,26 @@ use super::meta::{rule_table, RuleMetaError, RuleTable};
 
 pub const SCHEMA: &str = "hearthmate.rules.assemble/1";
 const FILE: &str = "assemble.json";
+
+/// Explicitly reviewed contributions, never inferred from localized card text.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AssembleRelation {
+    Printed,
+    Pool {
+        filter: Box<GenPoolFilter>,
+        presentation: DynamicRelatedKind,
+        #[serde(default)]
+        affect: Option<AffectKind>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssembleRelations {
+    pub halves: [Vec<AssembleRelation>; 2],
+    pub static_half: Option<u8>,
+}
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -33,6 +54,8 @@ pub struct AssembleTables {
     src: String,
     rules_src: String,
     verified: Option<String>,
+    relation_overrides: IndexMap<String, AssembleRelations>,
+    relations_reviewed: bool,
 }
 
 impl AssembleTables {
@@ -49,18 +72,45 @@ impl AssembleTables {
                 .unwrap_or_default()
                 .to_owned()
         };
+        let raw_relations = value.and_then(|v| v.get("relationOverrides"));
+        let components: IndexMap<String, AssembleComponentVM> =
+            loader.typed_record(FILE, "components", value.and_then(|v| v.get("components")));
+        let relation_overrides: IndexMap<String, AssembleRelations> =
+            loader.typed_record(FILE, "relationOverrides", raw_relations);
+        let relations_valid = raw_relations
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|raw| raw.len() == relation_overrides.len())
+            && relation_overrides
+                .keys()
+                .all(|id| components.contains_key(id))
+            && relation_overrides
+                .values()
+                .all(|r| r.static_half.is_none_or(|n| matches!(n, 1 | 2)));
+        if !relations_valid {
+            loader.note(FILE, "拼装关联映射无效，已停用半段关联查询".to_owned());
+        }
         Self {
-            components: loader.typed_record(
-                FILE,
-                "components",
-                value.and_then(|v| v.get("components")),
-            ),
+            components,
             rules: loader.typed_record(FILE, "rules", value.and_then(|v| v.get("rules"))),
             game_build: text("gameBuild"),
             src: text("src"),
             rules_src: text("rulesSource"),
             verified: Some(text("verified")),
+            relation_overrides,
+            // Updating CardDefs invalidates the review of the default lower-half routing.
+            relations_reviewed: relations_valid
+                && !text("sourceSha256").is_empty()
+                && text("gameBuild") == text("relationsGameBuild")
+                && text("sourceSha256") == text("relationsSourceSha256"),
         }
+    }
+
+    pub fn relations_reviewed(&self, id: &str) -> bool {
+        self.relations_reviewed && self.components.contains_key(id)
+    }
+
+    pub fn relation_override(&self, id: &str) -> Option<&AssembleRelations> {
+        self.relation_overrides.get(id)
     }
 
     pub fn rule(&self, id: &str) -> Option<&AssembleRule> {

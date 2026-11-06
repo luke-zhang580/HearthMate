@@ -254,6 +254,7 @@ pub enum CounterTable {
     AbyssalCounterCards,
     AbyssalCurseTokens,
     SpellsPlayedCounterCards,
+    SecretsTriggeredCounterCards,
     ComboCounterCards,
     OtherClassCounterCards,
     ShuffledCounterCards,
@@ -316,6 +317,7 @@ impl CounterTable {
             T::AbyssalCounterCards => "ABYSSAL_COUNTER_CARDS",
             T::AbyssalCurseTokens => "ABYSSAL_CURSE_TOKENS",
             T::SpellsPlayedCounterCards => "SPELLS_PLAYED_COUNTER_CARDS",
+            T::SecretsTriggeredCounterCards => "SECRETS_TRIGGERED_COUNTER_CARDS",
             T::ComboCounterCards => "COMBO_COUNTER_CARDS",
             T::OtherClassCounterCards => "OTHER_CLASS_COUNTER_CARDS",
             T::ShuffledCounterCards => "SHUFFLED_COUNTER_CARDS",
@@ -354,7 +356,7 @@ impl CounterTable {
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 51] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 52] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -375,6 +377,7 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 51] = {
         T::AbyssalCounterCards,
         T::AbyssalCurseTokens,
         T::SpellsPlayedCounterCards,
+        T::SecretsTriggeredCounterCards,
         T::ComboCounterCards,
         T::OtherClassCounterCards,
         T::ShuffledCounterCards,

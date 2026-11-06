@@ -1,21 +1,30 @@
-# HearthMate 高保真交互原型（v2.0）
+# HearthMate 原型
 
-- **主原型文件（直接用浏览器打开即可交互）**：[`prototype.html`](./prototype.html)
-- **依据规范**：[`../UI-DESIGN-SPEC.md`](../UI-DESIGN-SPEC.md)（FINAL-SPEC v2.0，2026-10-15）
-- **源码映射基线**：[`crates/hm-ui/src/overlay/`](../../../crates/hm-ui/src/overlay/mod.rs) 与 [`crates/hm-ui/src/main_win/`](../../../crates/hm-ui/src/main_win/mod.rs)
+本目录有两套原型：
 
-## 核心特性
+- **`v3.html`（2026-11-06 批准，待实施）**：单文件交互原型，浏览器直接打开，无外部依赖；8 屏（首页、卡组、卡组库、战绩、竞技场、设置、悬浮层对局 / 留牌），主窗有浅色 / 深色两态，令牌与配色取自现行皮肤预设。设计说明见 [`../PROTOTYPE-v3.md`](../PROTOTYPE-v3.md)。
+- **`boards/*.html`（2026-09，v1）**：12 块画板。每块是一个 `<section class="screen">` HTML 片段，依赖 [`../tokens.css`](../tokens.css) 的设计令牌，不能单独打开渲染；截图见 [`../preview/`](../preview/)。
 
-1. **定稿双核素雅风格实时切换**：
-   - **风格 C · 素雅宣纸 (`Serene Alabaster`)**：日间/浅色默认主题（`#F4F3EF` 宣纸米白 + `#3568D4` 普鲁士蓝 + `#1A1917` 浓墨黑字）。
-   - **风格 E · 暮云水墨 (`Dusk Ink Wash`)**：夜间/深色默认主题（`#191B1F` 徽墨暖炭 + `#73A2CC` 暮云青蓝 + `#E7E4DC` 亚麻宣纸白字）。
-   - **C + E 双态联动模式**：桌面主窗口采用风格 C（素雅宣纸），局内全屏悬浮窗自动采用风格 E（暮云水墨）。
-2. **局内悬浮层 6 大源码级重构场景**（零外部依赖，点击顶部场景栏即可切换）：
-   - `O-01/02` 构筑对局双面板（`#deck-panel` + `#opp-panel`）+ 对手手牌弧线标记（`#opp-hand-markers`）+ 贴屏奥秘浮窗（`#secret-cands`）
-   - `O-03` 起手留牌舞台（`#mulligan-stage`，支持 3 张 / 4 张切换）
-   - `O-06` 竞技场三选一贴牌舞台（`#arena-draft-stage`，含地下竞技场传说礼包第 5 项整组评分与战败重抽参考）+ 独立选秀面板（`#arena-draft-panel`）
-   - `O-05` 酒馆战棋面板（`#bg-panel`，含血量双折线、8 人排行榜与悬停上次阵容记忆、随从池置顶）
-   - `O-07/09` 卡牌大图双栏生成池筛选器（`#card-pop.has-related`）+ 17 项视觉符号图例（`#card-pop.text-mode`）
-   - `O-04` 等待对局态（`.waiting-card`）/ 局内无卡组态 / 对局结算态
-3. **桌面主窗口 5 大功能工作区**：
-   - 状态与概览 / 卡组与组卡器 / 战绩与复盘 / 竞技场与战棋 / 外观与设置
+注意事项：
+
+- 单文件原型 `prototype.html` 原由 npm 装配脚本拼接画板生成，路径已被 `.gitignore` 忽略；r15 去 npm 后没有生成入口，新原型不要用这个文件名。
+- v2.0（风格 C / E 双核素雅主题）的单文件原型没有入库。现行设计以 [`../UI-DESIGN-SPEC.md`](../UI-DESIGN-SPEC.md)（FINAL-SPEC v2.0）和 [`crates/hm-ui/src/`](../../../crates/hm-ui/src/lib.rs) 源码为准。
+- `boards/` 被 `xtask/src/locks/tokens.rs` 扫描（被删的 CSS 变量不得复现），不要删除或改名，新原型也不要放进这个目录。`v3.html` 不在扫描范围内。
+- 不要新增独立的 `.js` / `.ts` / `.mjs` / `package*.json` 文件：`cargo xtask de-npm-check` 按扩展名统计，HTML 内联脚本不计入。
+
+v1 画板清单：
+
+| 画板 | 内容 |
+| --- | --- |
+| `C01-components.html` | 组件规范 · 卡牌行 / 五通道 / token |
+| `F01-status.html` | F-01 状态页（主窗） |
+| `F02-deck.html` | 卡组页 |
+| `F03-decklib.html` | 卡组库 + 组卡器 |
+| `F04-matches.html` | F-04 战绩页（主窗） |
+| `F05-arena.html` | F-05 竞技场页（主窗） |
+| `F06-settings.html` | 设置页（外观组展开） |
+| `F08-feedback.html` | F-07 + F-08 反馈组件与首启选择卡 |
+| `O01-ovl-deck.html` | 悬浮层 · 我的卡组面板 / 对手面板 |
+| `O03-ovl-states.html` | 悬浮层 · 调度助手 / 等待 · 结算 / 图例 |
+| `O05-ovl-bg.html` | 战棋面板 · 三选一舞台 · 手牌弧形条 |
+| `O07-pop-skin.html` | 卡牌弹层 / tooltip 与皮肤系统 |

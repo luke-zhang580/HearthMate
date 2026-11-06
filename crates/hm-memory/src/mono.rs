@@ -9,7 +9,7 @@ use crate::mem::{Mem, PTR_SIZE};
 use crate::offsets::MonoOffsets;
 
 /// 只有这些类需要字段表；其余只扫名字定位，避免启动期对上万类型做字段探针把 Unity 拖死。
-pub const FIELDS_WANTED: [&str; 15] = [
+pub const FIELDS_WANTED: [&str; 16] = [
     "SceneMgr",
     "NetCache",
     "NetCacheMedalInfo",
@@ -28,6 +28,7 @@ pub const FIELDS_WANTED: [&str; 15] = [
     "InputManager",
     // 新版 NetCache.Get() 从独立 Blizzard.T5.ServiceLocator 程序集取服务。
     "ServiceManager",
+    "AssembleUIManager",
 ];
 
 pub fn wants_fields(name: &str) -> bool {
@@ -771,7 +772,7 @@ impl Classes {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod fixture {
     //! 合成 Mono 对象图，供 host 上的 mono / hs 用例使用。
     use super::*;
@@ -807,13 +808,99 @@ pub mod fixture {
         pub is_static: bool,
     }
 
+    /// Replaces a byte range on repeated reads of one address. Callers supply
+    /// the mutation and keep scene-specific consistency assertions themselves.
+    pub struct Changing<'a> {
+        pub mem: &'a FakeMem,
+        pub address: u64,
+        pub offset: usize,
+        pub replacement: Vec<u8>,
+        pub seen: std::cell::Cell<bool>,
+    }
+
+    impl<'a> Changing<'a> {
+        pub fn new(mem: &'a FakeMem, address: u64, offset: usize, replacement: &[u8]) -> Self {
+            Self {
+                mem,
+                address,
+                offset,
+                replacement: replacement.to_vec(),
+                seen: Default::default(),
+            }
+        }
+    }
+
+    impl Mem for Changing<'_> {
+        fn read_into(&self, at: u64, bytes: &mut [u8]) -> bool {
+            let ok = self.mem.read_into(at, bytes);
+            if ok && at == self.address && self.seen.replace(true) {
+                let Some(out) = bytes.get_mut(self.offset..self.offset + self.replacement.len())
+                else {
+                    return false;
+                };
+                out.copy_from_slice(&self.replacement);
+            }
+            ok
+        }
+    }
+
     impl Default for Heap {
         fn default() -> Self {
             Heap::new()
         }
     }
 
+    /// 构造有名称/类型的字段布局；后缀 * 为静态字段，? 为布尔字段。
+    pub fn node(h: &mut Heap, row: &'static str, values: &[u64]) -> u64 {
+        let bool_fields: Vec<_> = row
+            .split_whitespace()
+            .skip(1)
+            .map(|f| f.ends_with('?'))
+            .collect();
+        let mut row = row.split_whitespace();
+        let name = row.next().expect("fixture class name");
+        let fields: Vec<_> = row
+            .enumerate()
+            .map(|(i, f)| FieldSpec {
+                name: f.trim_end_matches(['*', '?']),
+                offset: 16 + i as i64 * 8,
+                is_static: f.ends_with('*'),
+            })
+            .collect();
+        let (class, vt, statics) = h.class(name, &fields);
+        let table = h
+            .mem
+            .read_ptr(class + OFF.type_definition_fields as u64)
+            .expect("fixture field table");
+        for (i, _) in fields.iter().enumerate() {
+            if bool_fields[i] {
+                let ty = h
+                    .mem
+                    .read_ptr(table + i as u64 * 32)
+                    .expect("fixture field type");
+                h.mem.put_i32(ty + 8, 0x20006);
+            }
+        }
+        let obj = h.object(vt, 128);
+        h.mem.put_u64(statics + 16, obj);
+        for (f, v) in fields.iter().zip(values) {
+            h.mem.put_u64(obj + f.offset as u64, *v);
+        }
+        obj
+    }
+
     impl Heap {
+        pub fn classes(&self, objects: &[(&str, u64)]) -> super::Classes {
+            let mut classes = super::Classes::new(Default::default());
+            for &(name, object) in objects {
+                let class = classes
+                    .class_of(&self.mem, object, &OFF)
+                    .expect("fixture class");
+                classes.by_name.insert(name.into(), class);
+            }
+            classes
+        }
+
         pub fn new() -> Self {
             Heap {
                 mem: FakeMem::new(),
@@ -827,6 +914,26 @@ pub mod fixture {
             self.next += ((size as u64 + 0xff) / 0x10) * 0x10 + 0x100;
             self.mem.put(addr, &vec![0u8; size.max(0x40)]);
             addr
+        }
+
+        /// Mono Dictionary<int, int>；返回 (字典, entries 数组) 供调用方修改原始内存。
+        pub fn int_dictionary(&mut self, entries: &[(i32, i32)]) -> (u64, u64) {
+            let arr = self.alloc(32 + entries.len() * 16);
+            self.mem.put_i32(arr + 24, entries.len() as i32);
+            self.mem.put(
+                arr + 32,
+                &entries
+                    .iter()
+                    .flat_map(|&(key, value)| [0, 0, key, value])
+                    .flat_map(i32::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            );
+            let dict = node(
+                self,
+                "Dictionary _count _freeCount _version _entries",
+                &[entries.len() as u64, 0, 0, arr],
+            );
+            (dict, arr)
         }
 
         pub fn cstr(&mut self, s: &str) -> u64 {

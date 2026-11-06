@@ -734,6 +734,7 @@ const STATE_TEMPLATE: &str = r##"{
     ],
     "hand": [
       {
+        "entityId": 90,
         "cardId": "CS2_029",
         "name": "火球术",
         "cost": 2,
@@ -769,7 +770,41 @@ const STATE_TEMPLATE: &str = r##"{
           "sep": " · ",
           "format": "clock",
           "num": 1.5
-        }
+        },
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ],
     "runes": {
@@ -1060,6 +1095,16 @@ const STATE_TEMPLATE: &str = r##"{
         "turnLabel": {
           "kind": "turn",
           "round": 2
+        },
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
         }
       }
     ],
@@ -1290,8 +1335,10 @@ const STATE_TEMPLATE: &str = r##"{
     "localUnresolved": false,
     "unsupportedMode": "mercenaries",
     "myHeroHp": 24,
+    "myHeroMaxHp": 40,
     "myHeroArmor": 3,
     "oppHeroHp": 18,
+    "oppHeroMaxHp": 30,
     "oppHeroArmor": 0,
     "myMana": 5,
     "oppMana": 2,
@@ -1303,7 +1350,55 @@ const STATE_TEMPLATE: &str = r##"{
     "oppSpellPower": 0,
     "matchStartedAt": 1758268000000,
     "playTimelineTruncated": true,
-    "streamerMaskUntil": 1758268020000
+    "streamerMaskUntil": 1758268020000,
+    "myHeroKeywords": [
+      {
+        "key": "marker.CORRUPTED_CARD",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      }
+    ],
+    "oppHeroKeywords": [
+      {
+        "key": "marker.CORRUPTED_CARD",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      }
+    ]
   },
   "secrets": {
     "count": 2,
@@ -1468,6 +1563,7 @@ const STATE_TEMPLATE: &str = r##"{
   "board": {
     "mine": [
       {
+        "entityId": 90,
         "cardId": "CS2_029",
         "name": "火球术",
         "cost": 4,
@@ -1496,11 +1592,46 @@ const STATE_TEMPLATE: &str = r##"{
           "lifesteal",
           "immune"
         ],
-        "atkHp": "3/4"
+        "atkHp": "3/4",
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ],
     "opp": [
       {
+        "entityId": 91,
         "cardId": "CS2_032",
         "name": "暴风雪",
         "cost": 6,
@@ -1535,7 +1666,41 @@ const STATE_TEMPLATE: &str = r##"{
           "silence",
           "cantAttack"
         ],
-        "atkHp": "1/1"
+        "atkHp": "1/1",
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ]
   },
@@ -1543,6 +1708,7 @@ const STATE_TEMPLATE: &str = r##"{
   "effects": {
     "mine": [
       {
+        "entityId": 90,
         "cardId": "CS2_112",
         "name": "灰烬使者",
         "cost": 5,
@@ -1577,11 +1743,46 @@ const STATE_TEMPLATE: &str = r##"{
           "format": "clock",
           "num": 1.5
         },
-        "done": true
+        "done": true,
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ],
     "opp": [
       {
+        "entityId": 91,
         "cardId": "CS2_113",
         "name": "任务",
         "cost": 1,
@@ -1622,7 +1823,41 @@ const STATE_TEMPLATE: &str = r##"{
           "format": "clock",
           "num": 1.5
         },
-        "done": true
+        "done": true,
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ]
   },
@@ -1630,12 +1865,26 @@ const STATE_TEMPLATE: &str = r##"{
     "sourceName": "发现源",
     "cards": [
       {
+        "entityId": 90,
         "cardId": "CS2_029",
         "name": "火球术",
         "cost": 4,
         "inArenaPool": true,
         "wr": 55.5,
-        "wrN": 900
+        "wrN": 900,
+        "assembleHalf": 1,
+        "assembleSelected": true,
+        "assembleHovered": true,
+        "assemble": {
+          "en": [
+            "Combo:",
+            ""
+          ],
+          "zh": [
+            "连击：",
+            ""
+          ]
+        }
       }
     ]
   },

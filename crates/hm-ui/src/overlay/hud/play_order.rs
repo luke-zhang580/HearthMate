@@ -65,22 +65,31 @@ pub(super) fn play_order_row(tr: Tr, m: &BoardMinionVM) -> HudRowData {
             )
         })
         .and_then(non_empty);
-    let marks: Vec<String> = m
-        .marks
-        .iter()
-        .flatten()
-        .map(|k| tr.get(board_mark_key(*k)))
-        .collect();
-    let has_extra = !marks.is_empty() || titan.is_some();
-    let bits: Vec<String> = std::iter::once(first)
-        .chain(titan)
-        .chain(marks)
-        .filter(|s| !s.is_empty())
-        .collect();
+    let marks: Vec<String> = match m.keywords.as_deref() {
+        Some(labels) => tr.keyword_labels(labels),
+        None => m
+            .marks
+            .iter()
+            .flatten()
+            .map(|k| tr.get(board_mark_key(*k)))
+            .collect(),
+    };
+    let has_extra = !marks.is_empty() || titan.is_some() || m.assemble.is_some();
+    let mut bits = vec![first];
+    if let Some(titan) = titan {
+        bits.push(titan);
+    }
+    bits.extend(marks);
+    bits.retain(|s| !s.is_empty());
+    let right = crate::ui_text::compact_labels(&bits, 4, " ");
+    if let Some(text) = &m.assemble {
+        bits.push(tr.assemble_text(text));
+    }
     HudRowData {
+        entity_id: m.entity_id,
         cost: m.cost,
         name: m.name.clone(),
-        right: bits.join(" "),
+        right,
         card_id: m.card_id.clone(),
         class: row_class(false, &[]),
         tip: has_extra.then(|| bits.join(" · ")),
@@ -191,6 +200,16 @@ mod tests {
         assert_eq!(
             row.tip.as_deref(),
             Some(format!("?/5 #2 · {titan} · {taunt} · {shield}").as_str())
+        );
+        let current = BoardMinionVM {
+            keywords: Some(vec![hm_contract::types::UiText::key("marker.ELUSIVE")]),
+            ..rich
+        };
+        let row = play_order_row(tr, &current);
+        assert!(row.right.contains(&tr.get("marker.ELUSIVE")));
+        assert!(
+            !row.right.contains(&taunt),
+            "current tags replace legacy marks"
         );
     }
 

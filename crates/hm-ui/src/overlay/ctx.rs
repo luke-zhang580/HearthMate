@@ -585,6 +585,7 @@ pub(crate) fn overlay_row_style() -> CardRowStyle {
 /// `-ids` / `-json`，只有对手面板给）。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RowExtra {
+    pub entity_id: Option<i64>,
     pub flag: (&'static str, Option<&'static str>),
     pub order: &'static str,
     pub tip: Option<String>,
@@ -612,12 +613,14 @@ pub(crate) fn overlay_card_row_at(
     use leptos::tachys::html::attribute::custom::custom_attribute;
     use leptos::tachys::html::style::style as inline_style;
     let RowExtra {
+        entity_id,
         flag: (flag_key, flag_value),
         order,
         tip,
         possible: (pool, ids, json),
     } = extra;
     let attrs = (
+        custom_attribute("data-entity-id", entity_id.map(|n| n.to_string())),
         custom_attribute(flag_key, flag_value),
         custom_attribute("data-possible-pool", pool),
         custom_attribute("data-possible-ids", ids),

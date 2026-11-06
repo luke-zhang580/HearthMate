@@ -41,6 +41,10 @@ fn sample_fixture() -> Value {
 /// 解压并解码随包快照；文件缺失即失败（C3-01）。
 fn bundled_snapshot() -> snapshot::CardsSnapshot {
     let path = repo_root().join("data").join("cards-snapshot-zhCN.json.gz");
+    read_snapshot(path)
+}
+
+fn read_snapshot(path: PathBuf) -> snapshot::CardsSnapshot {
     hm_golden::require_file(&path);
     let gz = std::fs::read(&path).expect("读随包快照失败");
     let plain = hm_data::net::http_client::gunzip_limited(&gz, 64 * 1024 * 1024)
@@ -50,8 +54,8 @@ fn bundled_snapshot() -> snapshot::CardsSnapshot {
 }
 
 #[test]
-fn bundled_snapshot_header_matches_fixture() {
-    let snap = bundled_snapshot();
+fn replay_snapshot_header_matches_fixture() {
+    let snap = read_snapshot(hm_golden::replay_snapshot());
     let fixture = sample_fixture();
     assert_eq!(snap.v, snapshot::CARDS_SNAPSHOT_VERSION);
     assert_eq!(snap.locale, fixture["locale"].as_str().expect("locale"));
@@ -67,11 +71,10 @@ fn bundled_snapshot_header_matches_fixture() {
     );
 }
 
-/// 快照 build 与 `MANIFEST.json` 里记录的一致——
-/// 两边对不上说明金标与随包快照来自不同版本，后续所有卡库相关断言都不可信。
+/// 历史输入保持 MANIFEST 记录的版本，不随产品补丁覆盖。
 #[test]
-fn bundled_snapshot_build_matches_manifest() {
-    let snap = bundled_snapshot();
+fn replay_snapshot_build_matches_manifest() {
+    let snap = read_snapshot(hm_golden::replay_snapshot());
     let path = hm_golden::require_golden().join("MANIFEST.json");
     hm_golden::require_file(&path);
     let manifest: Value =
@@ -91,7 +94,7 @@ fn bundled_snapshot_build_matches_manifest() {
 
 #[test]
 fn fifty_sampled_cards_match_ts_trimming() {
-    let snap = bundled_snapshot();
+    let snap = read_snapshot(hm_golden::replay_snapshot());
     let fixture = sample_fixture();
     let want_cards = fixture["cards"].as_array().expect("cards");
     assert_eq!(want_cards.len(), 50, "夹具应抽 50 张卡");
@@ -124,7 +127,7 @@ fn every_snapshot_card_passes_deep_validation() {
 
 #[test]
 fn cards_db_built_from_snapshot_serves_lookups() {
-    let snap = bundled_snapshot();
+    let snap = read_snapshot(hm_golden::replay_snapshot());
     let fixture = sample_fixture();
     let dir = std::env::temp_dir().join(format!("hm-golden-cards-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");

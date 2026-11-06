@@ -2,7 +2,6 @@
 
 use indexmap::IndexMap;
 
-use crate::card_id::card_id_lookup_keys;
 use crate::collate::compare_card_name;
 use crate::rules::deck_model::SideboardKind;
 use crate::types::{
@@ -372,7 +371,7 @@ impl Tracker {
                                 Some(owner_left) => (*count).min(owner_left.max(0)),
                                 None => sideboard_remaining(
                                     *count,
-                                    self.sideboard_played(*dbf, &card_id),
+                                    self.sideboard_taken(*owner_dbf, *dbf),
                                 ),
                             },
                             premium: None,
@@ -488,30 +487,6 @@ impl Tracker {
         })
     }
 
-    /// 拼装随从的显示名（F1-01）：「基础名 · 拼入名」。两个 `CRAFTABLE_*_HALF_DBID` 各指哪张尚无真实日志
-    /// （解析器每局记「拼装随从」诊断供校准）：取与实体自身卡号不同的那几半作拼入名；一半也查不到就不改名。
-    pub(super) fn assembled_name(
-        &self,
-        entity_id: i64,
-        card_id: &str,
-        base: &str,
-    ) -> Option<String> {
-        let halves = self.cs.assembled.get(&entity_id)?;
-        let own = self.cards.get_by_alias(card_id).map(|c| c.dbf_id);
-        let mut parts: Vec<&str> = Vec::new();
-        for dbf in halves {
-            if *dbf <= 0 || Some(*dbf) == own {
-                continue;
-            }
-            if let Some(c) = self.cards.get_by_dbf(*dbf) {
-                if !parts.contains(&c.name.as_str()) {
-                    parts.push(c.name.as_str());
-                }
-            }
-        }
-        (!parts.is_empty()).then(|| format!("{base} · {}", parts.join(" + ")))
-    }
-
     /// `DeckVM.hand`：我方当前手牌逐张（TS 939437e 之前的 `currentHand` 块）。
     ///
     /// 条件是「对局中且手牌非空」——不再要求 `turn > 1`：调度舞台也要能按手牌高亮
@@ -536,6 +511,7 @@ impl Tracker {
                 .or(base_cost)
                 .unwrap_or(0);
             let mut item = OwnHandCardVM {
+                entity_id: Some(*eid),
                 card_id: card_id.clone(),
                 name: card.map_or_else(
                     || card_id.clone(),
@@ -546,8 +522,21 @@ impl Tracker {
                 ),
                 cost,
                 pos: self.cs.entity_pos.get(eid).copied(),
+                assemble: self.assembled_text(*eid, card_id),
                 ..OwnHandCardVM::default()
             };
+            let values = self.cs.entity_keywords.get(eid);
+            let mut marks = crate::markers::mechanic_markers(
+                card.and_then(|c| c.mechanics.as_deref())
+                    .unwrap_or_default(),
+                crate::types::TRACKED_MECHANICS.len(),
+            );
+            if self.assembled_halves(*eid).is_some() {
+                marks.clear();
+            }
+            crate::markers::apply_keyword_overrides(&mut marks, values);
+            let labels = crate::markers::keyword_labels(&marks, values);
+            item.keywords = (!labels.is_empty()).then_some(labels);
             // 来源提示：获得（发现/偷取/复制/生成/卡组码外）、创建者、减费、入手回合、锻造、偷取
             if base_cost.is_some_and(|b| b != cost) {
                 item.base_cost = base_cost;
@@ -593,24 +582,51 @@ impl Tracker {
         (!list.is_empty()).then_some(list)
     }
 
-    /// TS `sideboardPlayed`。
-    fn sideboard_played(&self, dbf: i64, card_id: &str) -> i64 {
-        let aliases: Vec<String> = if card_id.is_empty() {
-            Vec::new()
-        } else {
-            card_id_lookup_keys(card_id)
+    /// 从这一备牌区实际取出的张数，与主卡组出牌历史无关。
+    pub(crate) fn sideboard_taken(&self, owner: i64, dbf: i64) -> i64 {
+        self.cs
+            .sideboard_taken
+            .values()
+            .filter(|origin| **origin == (owner, dbf))
+            .count() as i64
+    }
+
+    pub(crate) fn note_sideboard_offers(
+        &mut self,
+        player_id: Option<i64>,
+        source: Option<&str>,
+        choices: &[crate::events::DiscoverChoice],
+    ) {
+        if player_id != Some(self.cs.my_player_id) {
+            return;
+        }
+        let Some(owner) = source
+            .and_then(|id| self.cards.get_by_alias(id))
+            .map(|c| c.dbf_id)
+            .filter(|owner| self.sideboard_kind_of(*owner) == Some(SideboardKind::Separate))
+        else {
+            return;
         };
-        let mut n = 0;
-        for (id, count) in &self.cs.my_played {
-            if id.is_empty() || *count <= 0 {
-                continue;
-            }
-            let by_dbf = self.cards.get_by_alias(id).map(|c| c.dbf_id) == Some(dbf);
-            if by_dbf || aliases.iter().any(|a| a == id) {
-                n += count;
+        let Some(sideboard) = self.sideboards.get(&owner) else {
+            return;
+        };
+        for choice in choices {
+            if let Some(dbf) = self
+                .cards
+                .get_by_alias(&choice.card_id)
+                .map(|c| c.dbf_id)
+                .filter(|dbf| sideboard.contains_key(dbf))
+            {
+                self.cs
+                    .sideboard_offers
+                    .insert(choice.entity_id, (owner, dbf));
             }
         }
-        n
+        // Four pending sessions with three choices each cover delayed selection
+        // lines without retaining cancelled offers forever.
+        while self.cs.sideboard_offers.len() > 12 {
+            self.cs.sideboard_offers.shift_remove_index(0);
+        }
     }
 
     /// 牌库中身份未知的牌数（TS `unknownInDeckCount`）。

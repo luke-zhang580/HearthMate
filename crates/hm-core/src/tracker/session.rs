@@ -25,7 +25,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::events::DiscoverChoice;
+use crate::events::{DiscoverChoice, PlayTargetObservation};
 use crate::types::{DeckKnownSource, DeckPosition, GameVM, OppHandOrigin};
 
 use super::model::{DeckEntry, EffectEntry, GraveEntry, PlayTimeline};
@@ -48,6 +48,7 @@ pub struct DiscoverSession {
     pub choice_id: i64,
     pub player_id: Option<i64>,
     pub source_card_id: Option<String>,
+    pub source_entity_id: Option<i64>,
     pub cards: Vec<DiscoverChoice>,
 }
 
@@ -71,6 +72,77 @@ pub struct HandGained {
 pub struct HeldSpellCasts {
     pub card_id: String,
     pub spells: Vec<String>,
+    pub(crate) pending: Vec<HeldSpellCast>,
+    pub(crate) incomplete: bool,
+}
+
+pub(crate) const MAX_PENDING_CASTS: usize = 400;
+
+/// A pending PLAY belongs to the hand occurrence that observed it. Keeping it
+/// here prevents a returned/replaced oracle from inheriting an earlier cast.
+#[derive(Debug, PartialEq)]
+pub(crate) struct HeldSpellCast {
+    pub card_id: String,
+    pub observation: PlayTargetObservation,
+}
+
+impl Clone for HeldSpellCast {
+    fn clone(&self) -> Self {
+        Self {
+            card_id: self.card_id.clone(),
+            observation: self.observation.detached(),
+        }
+    }
+}
+
+impl HeldSpellCasts {
+    pub(crate) fn settle(&mut self, cap: Option<usize>) {
+        // Preserve cast order even when a nested PLAY finishes before its parent.
+        while self
+            .pending
+            .first()
+            .is_some_and(|p| p.observation.get().is_some())
+        {
+            let play = self.pending.remove(0);
+            if !play.observation.countered() && !cap.is_some_and(|c| self.spells.len() >= c) {
+                self.spells.push(play.card_id);
+            }
+        }
+        if cap.is_some_and(|c| self.spells.len() >= c) {
+            self.pending.clear();
+            self.incomplete = false;
+        }
+    }
+
+    pub(crate) fn history_known(&self) -> bool {
+        !self.incomplete && self.pending.is_empty()
+    }
+}
+
+/// Successful-spell effects wait for the owning PLAY to finish. Everything
+/// needed for accounting is captured at the accepted hand exit, not re-read
+/// from an entity that may have changed cost, owner or identity by BLOCK_END.
+#[derive(Debug)]
+pub(crate) struct PendingSpellCast {
+    pub card_id: String,
+    pub mine: bool,
+    pub turn: i64,
+    pub mana: Option<i64>,
+    pub school: Option<String>,
+    pub observation: PlayTargetObservation,
+}
+
+impl Clone for PendingSpellCast {
+    fn clone(&self) -> Self {
+        Self {
+            card_id: self.card_id.clone(),
+            mine: self.mine,
+            turn: self.turn,
+            mana: self.mana,
+            school: self.school.clone(),
+            observation: self.observation.detached(),
+        }
+    }
 }
 
 /// 入手回合（TS `{ turn: number; fromMulligan: boolean }`）。
@@ -160,6 +232,8 @@ pub struct HeroVitals {
     pub health: Option<i64>,
     pub damage: i64,
     pub armor: i64,
+    /// HEALTH/DAMAGE alone must not imply an observed zero ARMOR for card pools.
+    pub armor_known: bool,
 }
 
 /// 任务进度缓存（TS `{ progress?: number; total?: number }`）。
@@ -170,11 +244,23 @@ pub struct QuestTagCache {
 }
 
 /// 一次延迟落账的奥秘排除（TS `{ ids, targets, requireInPlayEntityId? }`）。
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default)]
 pub struct PendingSecretElim {
     pub ids: Vec<String>,
     pub targets: Vec<i64>,
     pub require_in_play_entity_id: Option<i64>,
+    pub(crate) play: Option<PlayTargetObservation>,
+}
+
+impl Clone for PendingSecretElim {
+    fn clone(&self) -> Self {
+        Self {
+            ids: self.ids.clone(),
+            targets: self.targets.clone(),
+            require_in_play_entity_id: self.require_in_play_entity_id,
+            play: self.play.as_ref().map(PlayTargetObservation::detached),
+        }
+    }
 }
 
 /// 本回合进墓地的一条登记（B2-06：回溯回滚时撤销墓地条目与阵亡计数）。
@@ -192,9 +278,13 @@ pub struct TurnGraved {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Counts {
     pub my_hand: i64,
+    pub my_hand_known: bool,
     pub my_deck: i64,
+    pub my_deck_known: bool,
     pub opp_hand: i64,
+    pub opp_hand_known: bool,
     pub opp_deck: i64,
+    pub opp_deck_known: bool,
 }
 
 /// 对局元信息（TS `cs.meta`）。
@@ -294,6 +384,7 @@ pub struct ConstructedSession {
     pub my_played: IndexMap<String, i64>,
     pub opp_played: IndexMap<String, i64>,
     pub play_timeline: PlayTimeline,
+    pub(crate) origin_history: super::origin::OriginHistory,
     /// `play_timeline` 已丢过最早的记录（L9）。
     pub play_timeline_truncated: bool,
     pub opp_premium: IndexMap<String, i64>,
@@ -313,6 +404,8 @@ pub struct ConstructedSession {
     pub opening_coin_play: Option<crate::types::CoinPlay>,
     pub my_hand_gained: IndexMap<i64, HandGained>,
     pub my_hand: IndexMap<i64, String>,
+    /// Explicit HAND/PLAY keyword values, including removals; rebuilt from reconnect entities.
+    pub entity_keywords: IndexMap<i64, IndexMap<String, bool>>,
     pub held_spell_casts: IndexMap<i64, HeldSpellCasts>,
     pub reconnect_held_replay: IndexSet<i64>,
     /// 合成重连时对手手牌来源快照。
@@ -327,6 +420,10 @@ pub struct ConstructedSession {
     pub local_heuristic_conflict: bool,
     /// 最近几次发现会话（choiceId → 会话），供迟到的 EntitiesChosen 归因（T-14）。
     pub recent_discovers: IndexMap<i64, DiscoverSession>,
+    /// 独立备牌区候选实体 → (主人 dbf, 候选 dbf)。只在实际离开 SETASIDE 时消费。
+    pub sideboard_offers: IndexMap<i64, (i64, i64)>,
+    /// 已取出的备牌实体与所属备牌区；普通同名牌、回手重打均不重复扣减。
+    pub sideboard_taken: IndexMap<i64, (i64, i64)>,
     pub fizzle_snapshot: Option<Vec<String>>,
     pub last_battlecry_card_id: Option<String>,
     pub pending_deck_exit: IndexMap<i64, PendingDeckExit>,
@@ -471,6 +568,8 @@ pub struct ConstructedSession {
     pub extra_turn_candidate: bool,
     pub current_player_at_turn: i64,
     pub minions_in_play: IndexMap<i64, MinionInPlay>,
+    /// 场面槽位（实体 → 控制者/位置），独立于手牌顺序，包含地标。
+    pub board_positions: IndexMap<i64, (i64, i64)>,
     pub unknown_type_in_play: IndexMap<i64, i64>,
     /// 场上随从的战斗状态，按实体聚合。
     pub board: IndexMap<i64, BoardEntityState>,
@@ -480,10 +579,19 @@ pub struct ConstructedSession {
     pub temp_mana: IndexMap<i64, i64>,
     pub hero_atk: IndexMap<i64, i64>,
     pub spell_power: IndexMap<i64, i64>,
+    /// Positive values actually observed from tag 4288, keyed by CONTROLLER.
+    /// Zero is ignored by the reference counter, so absence is not known zero.
+    pub leyline_effect_increase: IndexMap<i64, i64>,
     pub weapon_atk: IndexMap<i64, i64>,
     pub entity_cost: IndexMap<i64, i64>,
+    /// 手牌当前攻击，仅由实体 ATK 标签提供，离手或变形后清除。
+    pub hand_attack: IndexMap<i64, i64>,
     pub my_secret_cards: IndexMap<i64, String>,
     pub play_seq: i64,
+    /// 玩家 → 奥秘身份 → 实际触发次数。空身份仍计数，不猜候选。
+    pub secret_triggers: IndexMap<i64, IndexMap<String, i64>>,
+    /// 当前解析会话内的触发块去重；重连时不恢复块序号。
+    pub secret_trigger_blocks: IndexSet<i64>,
     pub pending_drop_warned: bool,
     pub pending_overflowed: bool,
     pub my_grave: IndexMap<String, GraveEntry>,
@@ -518,6 +626,11 @@ pub struct ConstructedSession {
     /// 由它们派生的「本局施放法术」类计数（法术总数 / 神圣 / 奥秘）扣掉这部分（B2-15）。
     pub my_countered_played: IndexMap<String, i64>,
     pub opp_countered_played: IndexMap<String, i64>,
+    /// Accepted spells whose PLAY outcome is not yet known. They are still
+    /// played cards, but neither successful casts nor confirmed countered casts.
+    pub(crate) my_unconfirmed_spells: IndexMap<String, i64>,
+    pub(crate) opp_unconfirmed_spells: IndexMap<String, i64>,
+    pub(crate) pending_spell_casts: Vec<PendingSpellCast>,
     /// 对手手牌里做过「预备」的实体（`PREPARE_REVEALED` 出现过，B2-20）。
     pub opp_prepared: IndexSet<i64>,
     /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，按玩家；0 值不覆盖，同 HDT，B2-21）。
@@ -529,8 +642,6 @@ pub struct ConstructedSession {
     /// 本回合 / 上一回合打出的种族与法术学派（Kindred 的激活条件，B2-21）。
     pub my_kindred: KindredLog,
     pub opp_kindred: KindredLog,
-    /// 最近一次回溯边界所在的回合（B2-06）；回合变了即失效。
-    pub rewind_turn: Option<i64>,
     /// 本回合打出过的实体（双方；B2-06 回溯重放去重）。
     pub turn_played: IndexSet<i64>,
     /// 本回合抽到过的实体（双方；B2-06 回溯重放去重、回滚撤销）。
@@ -586,6 +697,16 @@ impl KindredLog {
 // | 阶段（B3-03） | 无 | `bg_in_combat` 按 GameEntity `TURN` 奇偶切换 | 不再依赖「我方回合开始 / 结束」，tracker 的 `game.my_turn` 与战棋阶段互不牵连 |
 // | `bg_sim_result` / `bg_sim_unsupported_reason` / `bg_sim_unknown_inputs` / `bg_sim_tiers` / `bg_duo_data_ready` / `bg_global_counts`、`BgHeroPower.exhausted` | 有 | 无 | 战斗模拟不移植（规格 §0.1），这些字段本就没有读点 |
 pub use crate::bg::session::{BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession};
+
+impl ConstructedSession {
+    /// Printed abilities are not evidence of an active board/hero effect.
+    pub fn current_keywords(&self, entity: i64) -> Option<Vec<crate::types::UiText>> {
+        let values = self.entity_keywords.get(&entity)?;
+        let mut marks = Vec::new();
+        crate::markers::apply_keyword_overrides(&mut marks, Some(values));
+        Some(crate::markers::keyword_labels(&marks, Some(values)))
+    }
+}
 
 #[cfg(test)]
 mod tests {

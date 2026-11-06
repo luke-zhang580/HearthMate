@@ -10,6 +10,9 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+test-support = []
+
 # 迁自仓库根的 `sidecar-rs/`（保留 git 历史）。lib 供 hm-app 进程内线程直接调用，
 # bin 仍叫 HmReader.exe、输出协议逐字节不变（docs/侧车协议v2.md）。
 [lib]

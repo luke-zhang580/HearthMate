@@ -73,12 +73,12 @@ fn appstate_sample_roundtrips_field_for_field() {
     assert!(diffs.is_empty(), "往返不一致：\n{}", diffs.join("\n"));
 }
 
-/// 饱和样本必须真的把 `CountersVM` 的 224 个字段都铺满——否则上面那条断言是空转。
+/// 饱和样本必须真的把 `CountersVM` 的 228 个字段都铺满——否则上面那条断言是空转。
 #[test]
 fn counters_sample_is_saturated() {
     let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
     let counters = original["counters"].as_object().expect("counters 段缺失");
-    assert_eq!(counters.len(), 224, "CountersVM 字段数变了，重新生成夹具");
+    assert_eq!(counters.len(), 228, "CountersVM 字段数变了，重新生成夹具");
 }
 
 /// 可选字段缺省时不得出现在输出里（TS 的 `JSON.stringify` 会省略 undefined）。
@@ -168,14 +168,14 @@ fn deck_position_union_roundtrips() {
     }
 }
 
-/// `CounterModes` 是 `Record<SpecialCounterId, …>`：60 项、键是 camelCase 字面量、保序。
+/// `CounterModes` 是 `Record<SpecialCounterId, …>`：61 项、键是 camelCase 字面量、保序。
 #[test]
 fn counter_modes_cover_all_ids_in_order() {
     let modes = default_counter_modes();
-    assert_eq!(modes.len(), 60);
+    assert_eq!(modes.len(), 61);
     let json = serde_json::to_value(&modes).expect("序列化");
     let obj = json.as_object().expect("对象");
-    assert_eq!(obj.len(), 60);
+    assert_eq!(obj.len(), 61);
     let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
     assert_eq!(keys[0], "fatigue");
     assert_eq!(keys[7], "corpsesSpent");
@@ -190,7 +190,8 @@ fn counter_modes_cover_all_ids_in_order() {
             "rafaam",
             "cthunAbilities",
             "deathrattleSummons",
-            "minionMana"
+            "minionMana",
+            "secretsTriggered"
         ]
     );
     assert_eq!(
@@ -506,8 +507,19 @@ fn literal_enums_roundtrip_every_value() {
             EffectKind::Quest,
             EffectKind::Location,
             EffectKind::Permanent,
+            EffectKind::Conditional,
+            EffectKind::Temporary,
+            EffectKind::Objective,
         ],
-        &["weapon", "quest", "location", "permanent"],
+        &[
+            "weapon",
+            "quest",
+            "location",
+            "permanent",
+            "conditional",
+            "temporary",
+            "objective",
+        ],
     );
     check(
         &[
@@ -1025,6 +1037,57 @@ fn literal_enums_roundtrip_every_value() {
             "FORGE",
             "TRADEABLE",
             "TITAN",
+            "BATTLECRY",
+            "CHOOSE_ONE",
+            "INSPIRE",
+            "OVERHEAL",
+            "SPELLPOWER",
+            "CANT_ATTACK",
+            "HONORABLE_KILL",
+            "FRENZY",
+            "ELUSIVE",
+            "MAGNETIC",
+            "ECHO",
+            "FREEZE",
+            "COLOSSAL",
+            "ENRAGED",
+            "START_OF_GAME_KEYWORD",
+            "INFUSE",
+            "TWINSPELL",
+            "EXCAVATE",
+            "QUICKDRAW",
+            "CORRUPT",
+            "CORRUPTED_CARD",
+            "SIDE_QUEST",
+            "QUEST",
+            "SILENCE",
+            "STARSHIP_PIECE",
+            "SPELLBURST",
+            "GIGANTIFY",
+            "MINIATURIZE",
+            "MANATHIRST",
+            "DREDGE",
+            "OVERKILL",
+            "MEGA_WINDFURY",
+            "REWIND",
+            "KINDRED",
+            "HERALD",
+            "FINALE",
+            "QUESTLINE",
+            "FABLED",
+            "FABLED_PLUS",
+            "PREPARE",
+            "TOURIST",
+            "SHATTER",
+            "CASTS_WHEN_DRAWN",
+            "DORMANT",
+            "IMMUNE",
+            "IMMUNE_WHILE_ATTACKING",
+            "ADAPT",
+            "RECRUIT",
+            "IMBUE",
+            "ASSEMBLE",
+            "INVOKE",
         ],
     );
     check(

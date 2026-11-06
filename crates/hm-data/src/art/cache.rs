@@ -32,14 +32,28 @@ const CARD_ART_SWEEP_EVERY: u64 = 32;
 /// 命中后刷新访问时刻的最短间隔（IR-C-12）：同一张图这段时间内多次命中只写一次 mtime。
 const CARD_ART_TOUCH_MIN_AGE: Duration = Duration::from_secs(3600);
 
-/// 读一张已缓存的卡图（空文件当未命中）；命中时把 mtime 刷成现在（IR-C-12）。
+/// 读一张已缓存的卡图（空、超限或非图片文件当未命中）；命中时把 mtime 刷成现在（IR-C-12）。
 ///
 /// 淘汰按 mtime 最旧优先，而命中读取以前不刷新 mtime——实为按写入时刻的 FIFO，不是 LRU：
 /// 最早缓存下来的常用卡组、悬浮层常驻卡的图最先被删，下次显示要等回源。刷新有节流
 /// （[`CARD_ART_TOUCH_MIN_AGE`]），不是每次命中都写。协议处理器与 [`CardArtCache::get`] 共用。
 #[must_use]
 pub fn read_cached_card_art(file: &Path) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(file).ok().filter(|b| !b.is_empty())?;
+    use std::io::Read as _;
+    let source = std::fs::File::open(file).ok()?;
+    let metadata = source.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > CARD_ART_MAX_BYTES {
+        return None;
+    }
+    // 读同一句柄并再次限流，避免检查后文件增长绕过上限。
+    let mut bytes = Vec::new();
+    source
+        .take(CARD_ART_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > CARD_ART_MAX_BYTES || !looks_like_image(&bytes) {
+        return None;
+    }
     touch_if_stale(file);
     Some(bytes)
 }
@@ -386,6 +400,30 @@ mod tests {
     fn dir_layout_matches_ts() {
         let root = card_art_dir(Path::new("/u"));
         assert!(root.ends_with("cards/art"));
+    }
+
+    #[test]
+    fn invalid_disk_cache_is_refetched_and_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cache = CardArtCache::new(dir.path());
+        let art = tile("CS2_029");
+        let file = card_art_file_path(cache.dir(), &art).unwrap();
+        std::fs::create_dir_all(cache.dir()).unwrap();
+        let http = StubHttpClient::new();
+        let upstream = card_art_upstream_urls(&art)[0].clone();
+        http.route_bytes(&upstream, PNG);
+        for corrupt in [
+            b"<html>bad gateway</html>".to_vec(),
+            vec![0; CARD_ART_MAX_BYTES as usize + 1],
+        ] {
+            std::fs::write(&file, corrupt).unwrap();
+            assert!(read_cached_card_art(&file).is_none());
+            assert_eq!(cache.get(&http, &art).unwrap().bytes, PNG);
+            assert_eq!(std::fs::read(&file).unwrap(), PNG);
+        }
+        assert_eq!(http.call_count(&upstream), 2);
+        assert_eq!(cache.get(&http, &art).unwrap().bytes, PNG);
+        assert_eq!(http.call_count(&upstream), 2);
     }
 
     #[test]

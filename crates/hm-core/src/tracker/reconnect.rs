@@ -83,6 +83,10 @@ pub struct ReconnectSnapshot {
 /// history 组（TS `RECONNECT_HISTORY_*_KEYS` 四张表合起来的 41 个字段，外加 IR-A-03 补收的批 1 字段）。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectHistory {
+    pub(crate) origin_history: super::origin::OriginHistory,
+    pub secret_triggers: IndexMap<i64, IndexMap<String, i64>>,
+    pub sideboard_offers: IndexMap<i64, (i64, i64)>,
+    pub sideboard_taken: IndexMap<i64, (i64, i64)>,
     // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS`，37 项）──
     pub death_seq: i64,
     pub my_minions_died: i64,
@@ -156,6 +160,9 @@ pub struct ReconnectHistory {
     /// 就会把被反制的那几张重新计入法术类计数。
     pub my_countered_played: IndexMap<String, i64>,
     pub opp_countered_played: IndexMap<String, i64>,
+    pub(crate) my_unconfirmed_spells: IndexMap<String, i64>,
+    pub(crate) opp_unconfirmed_spells: IndexMap<String, i64>,
+    pub(crate) pending_spell_casts: Vec<super::session::PendingSpellCast>,
     /// 延系（B2-21）：本回合 / 上一回合打出的种族与学派。
     pub my_kindred: super::session::KindredLog,
     pub opp_kindred: super::session::KindredLog,
@@ -221,6 +228,10 @@ pub struct ReconnectDeckState {
 #[must_use]
 pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
     ReconnectHistory {
+        origin_history: cs.origin_history.clone(),
+        secret_triggers: cs.secret_triggers.clone(),
+        sideboard_offers: cs.sideboard_offers.clone(),
+        sideboard_taken: cs.sideboard_taken.clone(),
         death_seq: cs.death_seq,
         my_minions_died: cs.my_minions_died,
         opp_minions_died: cs.opp_minions_died,
@@ -286,6 +297,9 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         my_hand_enter_turn: cs.my_hand_enter_turn.clone(),
         my_countered_played: cs.my_countered_played.clone(),
         opp_countered_played: cs.opp_countered_played.clone(),
+        my_unconfirmed_spells: cs.my_unconfirmed_spells.clone(),
+        opp_unconfirmed_spells: cs.opp_unconfirmed_spells.clone(),
+        pending_spell_casts: cs.pending_spell_casts.clone(),
         my_kindred: cs.my_kindred.clone(),
         opp_kindred: cs.opp_kindred.clone(),
         opp_prepared: cs.opp_prepared.clone(),
@@ -302,6 +316,10 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
 
 /// TS `restoreReconnectHistory`。
 pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHistory) {
+    cs.origin_history = h.origin_history.clone();
+    cs.secret_triggers = h.secret_triggers.clone();
+    cs.sideboard_offers = h.sideboard_offers.clone();
+    cs.sideboard_taken = h.sideboard_taken.clone();
     cs.death_seq = h.death_seq;
     cs.my_minions_died = h.my_minions_died;
     cs.opp_minions_died = h.opp_minions_died;
@@ -372,6 +390,9 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.my_hand_enter_turn = h.my_hand_enter_turn.clone();
     cs.my_countered_played = h.my_countered_played.clone();
     cs.opp_countered_played = h.opp_countered_played.clone();
+    cs.my_unconfirmed_spells = h.my_unconfirmed_spells.clone();
+    cs.opp_unconfirmed_spells = h.opp_unconfirmed_spells.clone();
+    cs.pending_spell_casts = h.pending_spell_casts.clone();
     cs.my_kindred = h.my_kindred.clone();
     cs.opp_kindred = h.opp_kindred.clone();
     cs.opp_prepared = h.opp_prepared.clone();
@@ -543,6 +564,7 @@ mod tests {
         #[rustfmt::skip]
         let ConstructedSession {
             // ── history 组（`restore_reconnect_history` 无条件恢复）──
+            origin_history: _,
             death_seq: _, my_minions_died: _, opp_minions_died: _, my_cards_drawn: _,
             opp_cards_drawn: _, my_dragons_played: _, opp_dragons_played: _, my_class_played: _,
             opp_class_played: _, my_hero_attacks: _, opp_hero_attacks: _, my_damage_on_turn: _,
@@ -561,6 +583,7 @@ mod tests {
             my_deck_known: _, opp_deck_known: _, deck_positions: _,
             // IR-A-03 补收
             my_hand_enter_turn: _, my_countered_played: _, opp_countered_played: _,
+            my_unconfirmed_spells: _, opp_unconfirmed_spells: _, pending_spell_casts: _,
             my_kindred: _, opp_kindred: _, opp_prepared: _, faceless_enigma: _,
             my_unresolved_draws: _, play_timeline_truncated: _, my_think_ms: _, opp_think_ms: _,
             // ── history 组里「不整表还原、走合成重放逐张命中」的（见模块头；奥秘三张 IR2-I2-04）──
@@ -580,11 +603,11 @@ mod tests {
             // ── 不进快照：重连的全量实体快照会把实体 / 玩家标签与区位重放一遍，由它重建 ──
             // （`game.my_turn` 例外：快照顶层单独收，见 `ReconnectSnapshot::my_turn`，IR2-I2-01；
             // `my_hand` 收实体与身份作抽牌基线，见 `ReconnectSnapshot::my_hand_entities`，IR2-I2-02）
-            my_player_id: _, entity_pos: _, my_hand: _, heroes: _, hero_classes: _, counts: _,
+            my_player_id: _, entity_pos: _, my_hand: _, entity_keywords: _, heroes: _, hero_classes: _, counts: _, board_positions: _,
             game: _, meta: _,
             my_name: _, opp_name: _, player_names: _, my_secret_cards: _, minions_in_play: _,
             unknown_type_in_play: _, board: _, mana: _, mana_used: _, temp_mana: _, hero_atk: _,
-            spell_power: _, weapon_atk: _, entity_cost: _, hero_vitals: _, hero_entity_id: _,
+            spell_power: _, leyline_effect_increase: _, weapon_atk: _, entity_cost: _, hand_attack: _, hero_vitals: _, hero_entity_id: _,
             overload_owed: _, overload_locked: _, overload_this_game: _, corpses: _,
             corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
@@ -600,13 +623,15 @@ mod tests {
             my_elementals_this_turn: _, opp_elementals_this_turn: _, my_elementals_last_turn: _,
             opp_elementals_last_turn: _, my_minions_died_this_turn: _,
             opp_minions_died_this_turn: _, extra_turn_candidate: _, current_player_at_turn: _,
-            turn_start_wall: _, rewind_turn: _, turn_played: _, turn_drawn: _, turn_graved: _,
+            turn_start_wall: _, turn_played: _, turn_drawn: _, turn_graved: _,
             // ── 不进快照：按实体 / 按块的去重表（对应的打出、洗入已记进上面的历史账）──
             countered: _, shuffle_blocks: _, play_seq: _,
             // ── 不进快照：流水线与会话基础设施（来源键由 Tracker 另存进快照）──
             pending: _, pending_head: _, pending_drop_warned: _, pending_overflowed: _,
             local_heuristic: _, local_heuristic_conflict: _, recent_discovers: _, discover: _,
             pending_secret_elims: _, match_source_key: _,
+            // 备牌来源和已消费身份属于 history，不能由重连当前区域反推。
+            sideboard_offers: _, sideboard_taken: _, secret_triggers: _, secret_trigger_blocks: _,
         } = &cs;
     }
 

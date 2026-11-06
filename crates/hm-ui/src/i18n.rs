@@ -193,6 +193,46 @@ impl Tr {
         self.0.with(|d| d.text(key))
     }
 
+    /// Full keyword labels shared by hand chips and summoned rows.
+    #[inline(never)]
+    pub fn mechanic_labels(self, markers: &[hm_contract::types::TrackedMechanic]) -> Vec<String> {
+        markers
+            .iter()
+            .map(|m| self.get(&format!("marker.{}", m.as_str())))
+            .collect()
+    }
+
+    #[inline(never)]
+    pub fn keyword_labels(self, labels: &[hm_contract::types::UiText]) -> Vec<String> {
+        labels
+            .iter()
+            .map(|label| crate::ui_text::render(self, label, ""))
+            .collect()
+    }
+
+    #[inline(never)]
+    pub fn assemble_text(self, text: &hm_contract::types::AssembleComponentVM) -> String {
+        self.0.with(|d| {
+            let halves = if d.lang.starts_with("zh") {
+                &text.zh
+            } else {
+                &text.en
+            };
+            halves.join(" ").trim().to_owned()
+        })
+    }
+
+    #[inline(never)]
+    pub fn assemble_tip(
+        self,
+        rows: &mut Vec<(String, String)>,
+        text: Option<&hm_contract::types::AssembleComponentVM>,
+    ) {
+        if let Some(text) = text {
+            rows.push((self.get("marker.ASSEMBLE"), self.assemble_text(text)));
+        }
+    }
+
     /// 字典里有没有这个键（订阅字典）。「缺键走回退」一律按它判，不按「取词结果 == 键名」判：首帧前的启动字典缺键写
     /// 空串，按键名判会把空串当成译文、不走回退（NEW-r11-hmui-03）。
     pub fn has(self, key: &str) -> bool {

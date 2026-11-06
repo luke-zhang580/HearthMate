@@ -858,6 +858,11 @@ fn collectible_pool_ids(
         }
         return resolvable.then_some(out);
     }
+    if filter.source == Some(GenPoolSource::Past) {
+        return db
+            .past_pool(&filter.without_source(), Some(klass))
+            .map(|cards| cards.into_iter().map(|c| c.id).collect());
+    }
     if filter.source.unwrap_or(GenPoolSource::Collectible) != GenPoolSource::Collectible {
         return None;
     }
@@ -869,15 +874,16 @@ fn collectible_pool_ids(
                 .collect(),
         );
     }
+    // Runtime COST is resolved by Tracker, not by a stateless database. Check the
+    // collectible basis here; exact state, empty buckets and unknowns live in card_support.
+    let mut basis = filter.without_source();
+    basis.cost_state = None;
+    basis.relative_cost = None;
     Some(
-        db.collectible_pool(
-            &filter.without_source(),
-            hm_core::cards_db::CardPoolFormat::Wild,
-            Some(klass),
-        )
-        .into_iter()
-        .map(|c| c.id)
-        .collect(),
+        db.collectible_pool(&basis, hm_core::cards_db::CardPoolFormat::Wild, Some(klass))
+            .into_iter()
+            .map(|c| c.id)
+            .collect(),
     )
 }
 

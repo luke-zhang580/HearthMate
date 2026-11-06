@@ -280,19 +280,16 @@ pub(super) struct SummonedRow {
 /// 衍生行：右端「礼品 机制… ×n」以空格分隔（连写会把「嘲讽亡语」糊成一个词）。
 pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
     let gift = c.gift == Some(true);
-    let marks: Vec<String> = c
-        .markers
-        .iter()
-        .flatten()
-        .map(|m| tr.get(&format!("marker.{}", m.as_str())))
-        .collect();
-    let marks = marks.join(" ");
+    let marks = tr.mechanic_labels(c.markers.as_deref().unwrap_or_default());
+    // 紧凑行只摘要前两项；所有机制保留在提示里，不能在宿主截断。
+    let summary = crate::ui_text::compact_labels(&marks, 2, " ");
+    let marks = marks.join(" · ");
     let gift_text = if gift {
         tr.get("overlay.gift")
     } else {
         String::new()
     };
-    let right = [gift_text, marks.clone(), times(c.count)]
+    let right = [gift_text, summary, times(c.count)]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -490,7 +487,7 @@ mod tests {
         assert_eq!(row.data.right, "嘲讽 亡语 ×1");
         assert!(!row.gift);
         assert!(row.data.marks.is_empty());
-        assert_eq!(row.tip.as_deref(), Some("嘲讽 亡语"));
+        assert_eq!(row.tip.as_deref(), Some("嘲讽 · 亡语"));
 
         let gift = OppSummonedVM {
             gift: Some(true),

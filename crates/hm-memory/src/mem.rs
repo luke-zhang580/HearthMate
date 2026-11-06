@@ -90,13 +90,13 @@ pub trait Mem {
 }
 
 /// 测试用内存：若干 [base, base+len) 区间，越界即读失败。
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default, Clone)]
 pub struct FakeMem {
     regions: Vec<(u64, Vec<u8>)>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl FakeMem {
     pub fn new() -> Self {
         Self::default()
@@ -127,7 +127,7 @@ impl FakeMem {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Mem for FakeMem {
     fn read_into(&self, addr: u64, buf: &mut [u8]) -> bool {
         if addr == 0 || buf.is_empty() {

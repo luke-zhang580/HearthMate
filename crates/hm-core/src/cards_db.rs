@@ -284,7 +284,9 @@ pub trait CardsDb: Send + Sync {
     /// 现在连调用点一起改过来。
     ///
     /// 口径（实现方必须一致，`crates/hm-golden/tests/cards_db_parity.rs` 对拍）：
-    /// 可收藏、`set != "VANILLA"`、格式合法、`card_matches_gen_pool(card, filter, klass)`；
+    /// 可收藏、格式合法、`card_matches_gen_pool(card, filter, klass)`；普通随机生成池
+    /// 排除 TITAN、OLD_GOD 与三符文牌；显式机制池 / `ids` 按其白名单处理。
+    /// 手牌 / 牌库 / 历史复制不经过此接口；经典格式只含 VANILLA，其余格式排除 VANILLA。
     /// **按卡名去重**，同名多版本优先保留 `CORE` 系列；结果按（费用，卡名）排序。
     fn collectible_pool(
         &self,
@@ -292,6 +294,10 @@ pub trait CardsDb: Send + Sync {
         format: CardPoolFormat,
         klass: Option<&str>,
     ) -> Vec<CardData>;
+
+    /// 过去系列的生成池。必须先按已核实的系列筛选，再按名称去重。
+    /// 卡库构建或系列范围未知时返回 None，不能冒充空池或当前格式收藏池。
+    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>>;
 
     /// 卡牌职业（中立为 `NEUTRAL`）。TS：`getByAlias(cardId)?.cardClass`。
     fn class_of(&self, card_id: &str) -> Option<String>;

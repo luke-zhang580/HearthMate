@@ -36,6 +36,7 @@ publish = false
 hm-contract = { path = "crates/hm-contract" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+semver = "1"
 indexmap = { version = "2", features = ["serde"] }
 # 卡名定序（hm-core::collate）：TS 侧 `Intl.Collator(['zh-Hans-CN','zh'])` 的等价物。
 # 卡名排序进 VM（战棋随从池 / 英雄行 / 商店 / 三连提示），不是展示层可选项，

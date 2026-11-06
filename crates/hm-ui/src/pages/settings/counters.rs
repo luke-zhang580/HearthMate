@@ -477,7 +477,7 @@ mod tests {
             assert_eq!(table.sections[i].section, section);
             counts.push(ids.len());
         }
-        assert_eq!(counts, [3, 16, 7, 11, 23]);
+        assert_eq!(counts, [3, 17, 7, 11, 23]);
     }
 
     /// 搜索掩码：五节的位互不相交、合起来覆盖全部计数器。

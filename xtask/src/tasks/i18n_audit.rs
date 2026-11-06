@@ -1093,7 +1093,7 @@ mod tests {
         );
         assert_eq!(skin_issue_domain(&root).unwrap().len(), 19);
         let markers = marker_domain(&root).unwrap();
-        assert_eq!(markers.len(), 18);
+        assert_eq!(markers.len(), 69);
         assert_eq!(markers.first().map(String::as_str), Some("TAUNT"));
         assert_eq!(bg_pool_remaining_doubt_domain(&root).unwrap(), ["duo"]);
     }

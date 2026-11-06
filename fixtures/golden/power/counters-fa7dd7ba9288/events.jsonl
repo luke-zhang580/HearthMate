@@ -28,9 +28,11 @@
 {"playerId":1,"tag":"NUM_TIMES_HERO_POWER_USED_THIS_GAME","type":"playerTag","value":2}
 {"beingPlayed":false,"cardId":"TST_BEAST","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
+{"blockSeq":1,"entityId":70,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"TST_BEAST","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"beingPlayed":false,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":71,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
+{"blockSeq":2,"entityId":71,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":71,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}

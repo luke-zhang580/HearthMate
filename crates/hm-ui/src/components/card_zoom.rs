@@ -31,8 +31,8 @@ use std::time::Duration;
 
 use hm_contract::ipc::IpcReply;
 use hm_contract::types::{
-    AffectKind, AssemblePoolVM, CardDetailVM, CardLiteVM, DynamicRelatedBranchVM,
-    DynamicRelatedKind, DynamicRelatedVM, OracleKind, PoolSource,
+    AffectKind, CardDetailVM, CardLiteVM, CardQueryContext, DynamicRelatedBranchVM,
+    DynamicRelatedKind, DynamicRelatedVM, MatchSide, OracleKind, PoolSource,
 };
 use leptos::either::Either;
 use leptos::prelude::*;
@@ -205,9 +205,17 @@ fn related_hidden_count(total: usize, shown_parents: usize, shown_tokens: usize)
 
 /// 侧栏是否有区块（决定 `.has-related`）。
 fn has_side_blocks(det: &CardDetailVM) -> bool {
-    !det.parents.is_empty()
-        || !det.related.is_empty()
-        || det.dynamic.as_ref().is_some_and(dynamic_visible)
+    if det.assemble.is_some() {
+        return true;
+    }
+    !det.parents.is_empty() || !det.related.is_empty() || has_dynamic_blocks(det)
+}
+
+fn has_dynamic_blocks(det: &CardDetailVM) -> bool {
+    det.dynamic_parts.as_ref().map_or_else(
+        || det.dynamic.as_ref().is_some_and(dynamic_visible),
+        |parts| parts.iter().any(|p| dynamic_visible(&p.dynamic)),
+    )
 }
 
 /// 生成池标题键（TS `genPoolHeadingKey`）。
@@ -220,6 +228,7 @@ fn gen_pool_heading_key(source: Option<PoolSource>) -> &'static str {
         Some(PoolSource::OppDeck) => "pop.genPoolOppDeck",
         Some(PoolSource::OppClass) => "pop.genPoolOppClass",
         Some(PoolSource::Played) => "pop.genPoolPlayed",
+        Some(PoolSource::SecretsTriggered) => "pop.genPoolSecretsTriggered",
         Some(PoolSource::Cast) => "pop.genPoolCast",
         Some(PoolSource::OppPlayed) => "pop.genPoolOppPlayed",
         Some(PoolSource::OppCast) => "pop.genPoolOppCast",
@@ -237,6 +246,7 @@ fn gen_pool_empty_key(source: Option<PoolSource>) -> &'static str {
         Some(PoolSource::OppDied) => "pop.genPoolOppDiedEmpty",
         Some(PoolSource::OppDeck) => "pop.genPoolNeedOppDeck",
         Some(PoolSource::Played) => "pop.genPoolPlayedEmpty",
+        Some(PoolSource::SecretsTriggered) => "pop.genPoolSecretsTriggeredEmpty",
         Some(PoolSource::Cast) => "pop.genPoolCastEmpty",
         Some(PoolSource::OppPlayed) => "pop.genPoolOppPlayedEmpty",
         Some(PoolSource::OppCast) => "pop.genPoolOppCastEmpty",
@@ -434,9 +444,14 @@ fn pool_types(cards: &[CardLiteVM]) -> Vec<String> {
 }
 
 /// 身材 chip（攻 / 血）：去重值多于 1 个才出；`< 6` 的逐个升序，另有 `6+` 一档（TS atks / hps 段）。
-fn pool_stat_chips(values: impl Iterator<Item = Option<i64>>) -> Option<(Vec<i64>, bool)> {
+/// 两种属性共用同一个循环，避免为两个迭代器闭包分别生成筛选与排序代码。
+#[inline(never)]
+fn pool_stat_chips(
+    cards: &[CardLiteVM],
+    stat: fn(&CardLiteVM) -> Option<i64>,
+) -> Option<(Vec<i64>, bool)> {
     let mut distinct: Vec<i64> = Vec::new();
-    for v in values.flatten() {
+    for v in cards.iter().filter_map(stat) {
         if !distinct.contains(&v) {
             distinct.push(v);
         }
@@ -495,6 +510,7 @@ pub(crate) struct ZoomEnv {
     /// 卡图语言段（`art_locale`）的来源：本窗口帧里的 `lang`
     pub lang: Signal<String>,
     pub cards_revision: Signal<u64>,
+    pub match_started_at: Signal<Option<i64>>,
     /// 帧到达（seq 变化）后找回锚点 / 重新定位
     pub frame_tick: Signal<i64>,
     /// 帧内容纪元（不订阅；只换 seq 的同内容帧不变）：跟帧核对的早退键（ovl-early，悬浮层传 `content_epoch`）
@@ -536,6 +552,7 @@ struct ZoomStore {
     /// 本窗口帧里的 `lang`（只在 show 时不订阅地读一次，定卡图语言段）
     lang: Signal<String>,
     cards_revision: Signal<u64>,
+    match_started_at: Signal<Option<i64>>,
     tr: Tr,
     kind: ZoomHostKind,
 }
@@ -573,6 +590,8 @@ struct Session {
     anchor_card_id: Option<String>,
     /// 逐张手牌的身份，避免位置复用或同名牌把浮窗接到另一张上。
     anchor_entity_id: Option<String>,
+    anchor_side: Option<MatchSide>,
+    query: Option<CardQueryContext>,
     /// 委托路径把行元素先放这里，再经 `show_card_zoom` 取走
     pending_anchor: Option<Element>,
     show_seq: u64,
@@ -812,12 +831,16 @@ fn find_anchor(card_id: &str) -> Option<Element> {
 }
 
 /// 找回锚点：主窗限当前 tab（[`find_anchor`]），悬浮层全文档（TS `findCardRow`）。
-fn find_anchor_any(card_id: &str, entity_id: Option<&str>) -> Option<Element> {
-    if let Some(id) = entity_id {
-        let list = document()?.query_selector_all("[data-entity-id]").ok()?;
+fn find_anchor_any(
+    card_id: &str,
+    entity_id: Option<&str>,
+    side: Option<MatchSide>,
+) -> Option<Element> {
+    if entity_id.is_some() || side.is_some() {
+        let list = document()?.query_selector_all(ANCHOR_SEL).ok()?;
         return (0..list.length())
             .filter_map(|i| list.item(i)?.dyn_into::<Element>().ok())
-            .find(|el| anchor_matches_card(el, Some(card_id), Some(id)));
+            .find(|el| anchor_matches_card(el, Some(card_id), entity_id, side));
     }
     match overlay() {
         Some(o) => (o.ops.find_anchor)(card_id),
@@ -995,6 +1018,8 @@ fn forget_anchor(s: &mut Session) {
     s.anchor_box = None;
     s.anchor_card_id = None;
     s.anchor_entity_id = None;
+    s.anchor_side = None;
+    s.query = None;
     s.placed = None;
 }
 
@@ -1050,9 +1075,44 @@ fn should_keep_on_leave(to: Option<&Element>, ctrl: bool) -> bool {
     to.is_some_and(|el| matches_closest(el, ANCHOR_SEL) || matches_closest(el, pop_sel()))
 }
 
+fn anchor_side(anchor: &Element) -> Option<MatchSide> {
+    match anchor
+        .closest("[data-card-side]")
+        .ok()??
+        .get_attribute("data-card-side")?
+        .as_str()
+    {
+        "me" => Some(MatchSide::Me),
+        "opp" => Some(MatchSide::Opp),
+        _ => None,
+    }
+}
+
+fn anchor_query(anchor: Option<&Element>, st: ZoomStore) -> Option<CardQueryContext> {
+    let anchor = anchor?;
+    let entity_id = match anchor.get_attribute("data-entity-id") {
+        Some(id) => Some(id.parse::<i64>().ok().filter(|n| *n > 0)?),
+        None => None,
+    };
+    Some(CardQueryContext {
+        side: anchor_side(anchor)?,
+        entity_id,
+        match_started_at: st.match_started_at.get_untracked().filter(|n| *n > 0)?,
+    })
+}
+
+fn query_current(st: ZoomStore, query: Option<&CardQueryContext>) -> bool {
+    query.is_none_or(|q| st.match_started_at.get_untracked() == Some(q.match_started_at))
+}
+
 /// 手牌行按位置复用后，必须核对当前身份，不能仅凭节点仍在就认作原来的牌。
-fn anchor_matches_card(anchor: &Element, card_id: Option<&str>, entity_id: Option<&str>) -> bool {
-    if !anchor.is_connected() {
+fn anchor_matches_card(
+    anchor: &Element,
+    card_id: Option<&str>,
+    entity_id: Option<&str>,
+    side: Option<MatchSide>,
+) -> bool {
+    if !anchor.is_connected() || side.is_some_and(|s| anchor_side(anchor) != Some(s)) {
         return false;
     }
     if entity_id.is_some_and(|id| anchor.get_attribute("data-entity-id").as_deref() != Some(id)) {
@@ -1075,20 +1135,25 @@ fn zoom_reconcile() {
     if !pop_visible() {
         return;
     }
-    let (anchor, key, entity_id, rect_only) = with_session(|s| {
+    if store().is_some_and(|st| !with_session(|s| query_current(st, s.query.as_ref()))) {
+        zoom_hide();
+        return;
+    }
+    let (anchor, key, entity_id, side, rect_only) = with_session(|s| {
         (
             s.anchor.clone(),
             s.anchor_card_id.clone().or_else(|| s.hover_card_id.clone()),
             s.anchor_entity_id.clone(),
+            s.anchor_side,
             s.anchor.is_none() && s.anchor_box.is_some(),
         )
     });
     let live = anchor
         // 手牌按位置复用行节点；节点仍在不代表它仍是原来那张牌。
-        .filter(|a| anchor_matches_card(a, key.as_deref(), entity_id.as_deref()))
+        .filter(|a| anchor_matches_card(a, key.as_deref(), entity_id.as_deref(), side))
         .or_else(|| {
             key.as_deref()
-                .and_then(|key| find_anchor_any(key, entity_id.as_deref()))
+                .and_then(|key| find_anchor_any(key, entity_id.as_deref(), side))
         });
     match live {
         Some(row) => {
@@ -1139,12 +1204,22 @@ fn zoom_show(req: ShowReq) {
     } else {
         anchor_meta(anchor.as_ref(), &card_id)
     };
+    let query = if retain_anchor {
+        with_session(|s| s.query.clone()).map(|mut q| {
+            q.entity_id = None;
+            q
+        })
+    } else {
+        anchor_query(anchor.as_ref(), st)
+    };
     let seq = with_session(|s| {
+        s.query = query;
         s.show_seq += 1;
         s.details_source = detail_source(st);
         s.details_pin_after = pin_after;
         s.hover_card_id = Some(card_id.clone());
         if !retain_anchor {
+            s.anchor_side = anchor.as_ref().and_then(anchor_side);
             s.anchor_entity_id = anchor
                 .as_ref()
                 .and_then(|a| a.get_attribute("data-entity-id"));
@@ -1168,17 +1243,30 @@ fn zoom_show(req: ShowReq) {
     leptos::task::spawn_local(load_details(st, card_id, meta.premium, seq, pin_after));
 }
 
-/// `get-card-details` 的入参（`IPC_ARG_NAMES['get-card-details'] = ['cardId', 'premium']`）。
+/// `get-card-details` 的入参（`IPC_ARG_NAMES['get-card-details'] = ['cardId', 'premium', 'context']`）。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CardDetailsArgs {
     card_id: String,
     premium: u8,
+    context: Option<CardQueryContext>,
 }
 
 /// `get-card-details`（悬浮层的内存读卡悬停也经它取详情，`overlay::zoom`）。
 pub(crate) async fn fetch_details(card_id: String, premium: u8) -> Option<CardDetailVM> {
-    let args = CardDetailsArgs { card_id, premium };
+    fetch_details_context(card_id, premium, None).await
+}
+
+async fn fetch_details_context(
+    card_id: String,
+    premium: u8,
+    context: Option<CardQueryContext>,
+) -> Option<CardDetailVM> {
+    let args = CardDetailsArgs {
+        card_id,
+        premium,
+        context,
+    };
     // 回包是 CardDetailVM 或 null（空 id）；越权 / 非法入参回失败信封（按信封收，不算形状不符）。三者与桥拒绝
     // 一并按失败处理（大图只留卡图）；真正的形状不符由桥按命令名落宿主日志（NEW-hmui-b1-05）。
     // `cmd_reply` 而不是把 `IpcReply` 当 `cmd` 的回包类型（r15 s3-size）：后者经 `IpcReply` 手写的 `Deserialize`，卡面详情整棵
@@ -1196,16 +1284,26 @@ fn anchor_lost() -> bool {
             a,
             s.anchor_card_id.as_deref(),
             s.anchor_entity_id.as_deref(),
+            s.anchor_side,
         ),
         None => s.anchor_box.is_none(),
     })
 }
 
 async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin_after: bool) {
-    let details = fetch_details(card_id.clone(), premium).await.map(Arc::new);
+    let query = with_session(|s| s.query.clone());
+    if !query_current(st, query.as_ref()) {
+        zoom_hide();
+        return;
+    }
+    let details = fetch_details_context(card_id.clone(), premium, query.clone())
+        .await
+        .map(Arc::new);
     let source = detail_source(st);
     let current = with_session(|s| {
-        s.show_seq == seq
+        query_current(st, query.as_ref())
+            && s.query == query
+            && s.show_seq == seq
             && s.hover_card_id.as_deref() == Some(card_id.as_str())
             && source.is_some()
             && s.details_source == source
@@ -1480,13 +1578,10 @@ fn ready_detail(st: ZoomStore) -> Option<Arc<CardDetailVM>> {
 }
 
 /// 相关卡完整卡面（TS `popRelCard`）：可再点进这张牌；卡图全失败换成「费用 卡名」。
-fn pop_rel_card(card: CardLiteVM, locale: &'static str) -> impl IntoView {
-    let CardLiteVM {
-        card_id,
-        name,
-        cost,
-        ..
-    } = card;
+fn pop_rel_card(card: &CardLiteVM, locale: &'static str) -> impl IntoView {
+    let card_id = card.card_id.clone();
+    let name = card.name.clone();
+    let cost = card.cost;
     let urls = card_art_render_urls(locale, &card_id, 0, 512);
     let count = urls.len();
     let idx = RwSignal::new(0_usize);
@@ -1524,11 +1619,9 @@ fn pop_rel_card(card: CardLiteVM, locale: &'static str) -> impl IntoView {
 }
 
 /// 一组相关卡（TS `popRelGroup`）：`.pop-title` + `.pop-rel-grid.gallery`（列数经 `--pop-rel-cols`）。
-fn pop_rel_group(
-    title: String,
-    cards: Vec<CardLiteVM>,
-    locale: &'static str,
-) -> Option<impl IntoView> {
+/// 多个静态 / 动态池共用同一份视图构建代码，避免在每个父视图内重复展开完整卡牌网格。
+#[inline(never)]
+fn pop_rel_group(title: String, cards: Vec<&CardLiteVM>, locale: &'static str) -> Option<AnyView> {
     if cards.is_empty() {
         return None;
     }
@@ -1539,20 +1632,33 @@ fn pop_rel_group(
         .map(|c| pop_rel_card(c, locale))
         .map(IntoAny::into_any)
         .collect_view();
-    Some(view! {
-        <div class="pop-title">{title}</div>
-        <div class="pop-rel-grid gallery" data-cols=cols style=("--pop-rel-cols", cols_var)>
-            {cells}
-        </div>
-    })
+    Some(
+        view! {
+            <div class="pop-title">{title}</div>
+            <div class="pop-rel-grid gallery" data-cols=cols style=("--pop-rel-cols", cols_var)>
+                {cells}
+            </div>
+        }
+        .into_any(),
+    )
+}
+
+#[inline(never)]
+fn detail_note(text: String) -> AnyView {
+    view! { <div class="pop-meta">{text}</div> }.into_any()
 }
 
 /// 来源 / 衍生物区块（TS `relatedSection`）。
+#[inline(never)]
 fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<AnyView> {
     let total = det.parents.len() + det.related.len();
-    if total == 0 {
+    if total == 0 && det.assemble.is_none() {
         return None;
     }
+    let assembled = det
+        .assemble
+        .as_ref()
+        .map(|text| detail_note(tr.assemble_text(text)));
     let (shown_parents, shown_tokens) = related_split(det.parents.len(), det.related.len());
     let related_label = tr.t("pop.related")();
     let token_title = if det.related.len() > 1 {
@@ -1567,16 +1673,16 @@ fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<A
     });
     let parents = pop_rel_group(
         tr.t("pop.sources")(),
-        head(&det.parents, shown_parents).to_vec(),
+        head(&det.parents, shown_parents).iter().collect(),
         locale,
     );
     let tokens = pop_rel_group(
         token_title,
-        head(&det.related, shown_tokens).to_vec(),
+        head(&det.related, shown_tokens).iter().collect(),
         locale,
     );
     Some(
-        view! { <div class="pop-related-wrap pop-related">{parents}{tokens}{more}</div> }
+        view! { <div class="pop-related-wrap pop-related">{assembled}{parents}{tokens}{more}</div> }
             .into_any(),
     )
 }
@@ -1584,28 +1690,57 @@ fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<A
 /// 对局动态关联区块（TS `dynamicSection`）：备牌区 / 受影响的牌 / 抽牌池 / 预言 / 生成池。
 /// `search`：生成池浏览器带不带搜索框（TS `genPoolSearch`：主窗恒带；全屏悬浮层 focusable:false 拿不到键盘，
 /// 只在独立面板窗带，P2-24）。
+#[inline(never)]
 fn dynamic_section(
-    det: &CardDetailVM,
+    det: &Arc<CardDetailVM>,
     tr: Tr,
     locale: &'static str,
     search: bool,
 ) -> Option<AnyView> {
-    let dy = det.dynamic.as_ref()?;
+    if let Some(parts) = &det.dynamic_parts {
+        let blocks: Vec<_> = parts.iter().enumerate().filter_map(|(index, part)| {
+            let data = PoolData { detail: Arc::clone(det), part: Some(index) };
+            let body = dynamic_pool_section(&data, det.query_side, tr, locale, search)?;
+            let label = detail_note(part.label[usize::from(locale.starts_with("zh"))].clone());
+            let source = part.source.card_id.clone();
+            let half = part.half;
+            Some(view! { <div data-assemble-half=half data-pool-source-card=source>{label}{body}</div> }.into_any())
+        }).collect();
+        return (!blocks.is_empty()).then(|| blocks.into_any());
+    }
+    let data = PoolData {
+        detail: Arc::clone(det),
+        part: None,
+    };
+    dynamic_pool_section(&data, det.query_side, tr, locale, search)
+}
+
+#[inline(never)]
+fn dynamic_pool_section(
+    data: &PoolData,
+    side: Option<MatchSide>,
+    tr: Tr,
+    locale: &'static str,
+    search: bool,
+) -> Option<AnyView> {
+    let dy = data.dynamic()?;
     if !dynamic_visible(dy) {
         return None;
     }
+    let perspective =
+        (side == Some(MatchSide::Opp)).then(|| detail_note(tr.get("pop.opponentPerspective")));
     let genpool = dy.kind == DynamicRelatedKind::Genpool;
     let is_oracle = dy.kind == DynamicRelatedKind::Oracle;
     let keys = oracle_pop_keys(dy.oracle_kind);
     let unknown = dy.unknown_count.filter(|n| *n > 0);
     let body = if genpool {
-        gen_pool_browser(dy, tr, locale, search).into_any()
+        gen_pool_browser(data, dy, tr, locale, search).into_any()
     } else if !dy.cards.is_empty() {
         let title = tr.fmt(
             dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind),
             &[],
         );
-        pop_rel_group(title, head(&dy.cards, POP_REL_MAX).to_vec(), locale).into_any()
+        pop_rel_group(title, head(&dy.cards, POP_REL_MAX).iter().collect(), locale).into_any()
     } else if matches!(
         dy.kind,
         DynamicRelatedKind::Drawpool | DynamicRelatedKind::Oracle
@@ -1630,6 +1765,15 @@ fn dynamic_section(
     let unknown_line = unknown.map(|n| {
         let key = if is_oracle {
             keys.unknown
+        } else if dy.pool_source == Some(PoolSource::SecretsTriggered) {
+            "pop.genPoolSecretsTriggeredUnknown"
+        } else if dy.kind == DynamicRelatedKind::Drawpool
+            || matches!(
+                dy.pool_source,
+                Some(PoolSource::Hand | PoolSource::Deck | PoolSource::OppDeck)
+            )
+        {
+            "pop.poolUnknown"
         } else {
             "pop.affectedUnknown"
         };
@@ -1642,25 +1786,55 @@ fn dynamic_section(
     } else {
         "pop-related-wrap pop-dynamic"
     };
-    Some(view! { <div class=class>{body}{unknown_line}</div> }.into_any())
+    Some(view! { <div class=class>{perspective}{body}{unknown_line}</div> }.into_any())
 }
 
-/// 生成池数据（分支优先；TS `activeCards` / `activeSource`）。
+/// 生成池借用当前详情；每个半段只记录索引，避免复制候选、分支和完整组件表。
+#[derive(Clone)]
 struct PoolData {
-    branches: Vec<DynamicRelatedBranchVM>,
-    cards: Vec<CardLiteVM>,
-    source: Option<PoolSource>,
-    assemble: Option<AssemblePoolVM>,
+    detail: Arc<CardDetailVM>,
+    part: Option<usize>,
 }
 
 impl PoolData {
-    fn active(&self, branch: usize) -> (&[CardLiteVM], Option<PoolSource>) {
-        if self.branches.is_empty() {
-            return (self.cards.as_slice(), self.source);
+    fn dynamic(&self) -> Option<&DynamicRelatedVM> {
+        match self.part {
+            Some(index) => self
+                .detail
+                .dynamic_parts
+                .as_ref()?
+                .get(index)
+                .map(|p| &p.dynamic),
+            None => self.detail.dynamic.as_ref(),
         }
-        match self.branches.get(branch) {
+    }
+
+    fn branches(&self) -> &[DynamicRelatedBranchVM] {
+        self.dynamic()
+            .and_then(|d| d.branches.as_deref())
+            .unwrap_or_default()
+    }
+
+    fn active(&self, branch: usize) -> (&[CardLiteVM], Option<PoolSource>) {
+        let Some(dy) = self.dynamic() else {
+            return (&[], None);
+        };
+        if self.branches().is_empty() {
+            return (dy.cards.as_slice(), dy.pool_source);
+        }
+        match self.branches().get(branch) {
             Some(b) => (b.cards.as_slice(), b.pool_source),
             None => (&[], None),
+        }
+    }
+
+    fn preview(&self, branch: usize) -> Option<&str> {
+        let dy = self.dynamic()?;
+        let branches = dy.branches.as_deref().unwrap_or_default();
+        if branches.is_empty() {
+            dy.preview.as_deref()
+        } else {
+            branches.get(branch)?.preview.as_deref()
         }
     }
 }
@@ -1689,14 +1863,16 @@ fn pool_chip(
     selected: Option<String>,
     on_pick: impl Fn(Option<String>) + 'static,
 ) -> AnyView {
-    pool_chip_view(label, key, selected, Box::new(on_pick))
+    pool_chip_view(label, key, selected, false, Box::new(on_pick))
 }
 
-/// [`pool_chip`] 的非泛型本体。
+/// [`pool_chip`] 与翻页按钮共用的非泛型本体。
+#[inline(never)]
 fn pool_chip_view(
     label: String,
     key: String,
     selected: Option<String>,
+    disabled: bool,
     on_pick: Box<dyn Fn(Option<String>)>,
 ) -> AnyView {
     let active = selected.as_deref() == Some(key.as_str());
@@ -1709,6 +1885,7 @@ fn pool_chip_view(
         <button
             type="button"
             class=class
+            disabled=disabled
             on:click=move |ev| {
                 ev.prevent_default();
                 ev.stop_propagation();
@@ -1724,7 +1901,7 @@ fn pool_chip_view(
 /// 分支页签（TS：点当前页签回到第 0 个分支；换分支清掉费用 / 类型 / 身材 / 机制筛选与页码，保留搜索词）。
 fn branch_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
     let current = ctl.branch.get().to_string();
-    data.branches
+    data.branches()
         .iter()
         .enumerate()
         .map(|(i, b)| {
@@ -1819,7 +1996,7 @@ fn filter_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
     }
     stat_chips(
         &mut out,
-        pool_stat_chips(cards.iter().map(|c| c.attack)),
+        pool_stat_chips(cards, |c| c.attack),
         ("pop.atkN", "pop.atk6plus"),
         f.atk.clone(),
         ctl,
@@ -1828,7 +2005,7 @@ fn filter_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
     );
     stat_chips(
         &mut out,
-        pool_stat_chips(cards.iter().map(|c| c.health)),
+        pool_stat_chips(cards, |c| c.health),
         ("pop.hpN", "pop.hp6plus"),
         f.hp.clone(),
         ctl,
@@ -1836,7 +2013,13 @@ fn filter_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
         |f, v| f.hp = v,
     );
     for (mech, n) in pool_mech_chips(cards) {
-        let label = format!("{mech}×{n}");
+        let name = match mech.as_str() {
+            "OBJECTIVE" => tr.get("overlay.ongoingSpell"),
+            "PALADIN_AURA" => tr.get("pop.paladinAura"),
+            "OLD_GOD" => tr.get("pop.oldGod"),
+            _ => mech.clone(),
+        };
+        let label = format!("{name}×{n}");
         out.push(
             pool_chip(label, mech, f.mech.clone(), move |next| {
                 ctl.filter.update(|f| f.mech = next);
@@ -1859,21 +2042,28 @@ fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static str) -> Any
         tr.fmt(gen_pool_heading_key(source), &[]),
         shown.len()
     );
-    let slice: Vec<CardLiteVM> = shown
+    let slice = shown
         .get(gen_pool_page_range(page, shown.len(), GEN_PAGE))
         .unwrap_or_default()
-        .iter()
-        .copied()
-        .cloned()
-        .collect();
+        .to_vec();
     if slice.is_empty() {
-        let empty = tr.fmt(gen_pool_empty_key(source), &[]);
+        let empty = tr.fmt(
+            if data
+                .dynamic()
+                .is_some_and(|d| d.unknown_count.is_some_and(|n| n > 0))
+            {
+                "pop.poolKnownEmpty"
+            } else {
+                gen_pool_empty_key(source)
+            },
+            &[],
+        );
         view! {
             <div class="pop-title">{heading}</div>
             <div class="pop-rel-more">{empty}</div>
         }
         .into_any()
-    } else if let Some(assemble) = &data.assemble {
+    } else if let Some(assemble) = data.dynamic().and_then(|d| d.assemble.as_ref()) {
         let rows = slice
             .into_iter()
             .filter_map(|card| {
@@ -1921,33 +2111,22 @@ fn pool_pager(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Option<AnyView> {
     );
     let at_first = page == 0;
     let at_last = page + 1 >= pages;
+    let button = |label, disabled, target| {
+        pool_chip_view(
+            tr.get(label),
+            String::new(),
+            None,
+            disabled,
+            Box::new(move |_| ctl.page.set(target)),
+        )
+    };
+    let prev = button("pop.genPoolPrev", at_first, page.saturating_sub(1));
+    let next = button("pop.genPoolNext", at_last, page + 1);
     Some(
         view! {
-            <button
-                type="button"
-                class="pop-cost-chip"
-                disabled=at_first
-                on:click=move |ev| {
-                    ev.prevent_default();
-                    ev.stop_propagation();
-                    ctl.page.set(page.saturating_sub(1));
-                }
-            >
-                {tr.t("pop.genPoolPrev")}
-            </button>
+            {prev}
             <span class="pop-rel-more">{info}</span>
-            <button
-                type="button"
-                class="pop-cost-chip"
-                disabled=at_last
-                on:click=move |ev| {
-                    ev.prevent_default();
-                    ev.stop_propagation();
-                    ctl.page.set(page + 1);
-                }
-            >
-                {tr.t("pop.genPoolNext")}
-            </button>
+            {next}
         }
         .into_any(),
     )
@@ -1955,7 +2134,13 @@ fn pool_pager(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Option<AnyView> {
 
 /// 生成池浏览器（TS `appendGenPoolSection`）：[分支页签] [搜索] 筛选 chip、网格、翻页；`search=false` 时不造
 /// 搜索框（费用 / 属性 chip 与翻页照常）。
-fn gen_pool_browser(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str, search: bool) -> AnyView {
+fn gen_pool_browser(
+    data: &PoolData,
+    dy: &DynamicRelatedVM,
+    tr: Tr,
+    locale: &'static str,
+    search: bool,
+) -> AnyView {
     let notice = dy.assemble.as_ref().map(|info| {
         let text = tr.fmt(&info.notice, &[]);
         let build = tr.fmt("pop.assembleBuild", &[("build", &info.game_build)]);
@@ -1965,31 +2150,36 @@ fn gen_pool_browser(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str, search:
     if dy.assemble.is_some() && dy.branches.is_none() {
         return notice.into_any();
     }
-    let data = Arc::new(PoolData {
-        branches: dy.branches.clone().unwrap_or_default(),
-        cards: dy.cards.clone(),
-        source: dy.pool_source,
-        assemble: dy.assemble.clone(),
-    });
+    let data = data.clone();
     let ctl = PoolCtl {
         branch: RwSignal::new(0),
         filter: RwSignal::new(PoolFilter::default()),
         page: RwSignal::new(0),
     };
-    let tabs = (data.branches.len() > 1).then(|| {
-        let data = Arc::clone(&data);
+    let tabs = (data.branches().len() > 1).then(|| {
+        let data = data.clone();
         view! { <div class="pop-cost-chips">{move || branch_chips(&data, ctl, tr)}</div> }
+            .into_any()
     });
-    let summary = (data.branches.len() == 1).then(|| {
-        let label = branch_label(tr, &data.branches[0].label);
-        view! { <div class="pop-meta">{label}</div> }
+    let summary = (data.branches().len() == 1).then(|| {
+        let label = branch_label(tr, &data.branches()[0].label);
+        view! { <div class="pop-meta">{label}</div> }.into_any()
     });
+    let preview = {
+        let data = data.clone();
+        move || {
+            data.preview(ctl.branch.get()).map(|key| {
+                let text = tr.get(key);
+                view! { <div class="pop-meta pop-pool-preview">{text}</div> }.into_any()
+            })
+        }
+    };
     let chips = {
-        let data = Arc::clone(&data);
+        let data = data.clone();
         move || filter_chips(&data, ctl, tr)
     };
     let list = {
-        let data = Arc::clone(&data);
+        let data = data.clone();
         move || pool_list(&data, ctl, tr, locale)
     };
     let pager = move || pool_pager(&data, ctl, tr);
@@ -2007,11 +2197,13 @@ fn gen_pool_browser(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str, search:
                 on:click=move |ev| ev.stop_propagation()
             />
         }
+        .into_any()
     });
     view! {
         {notice}
         {tabs}
         {summary}
+        {preview}
         {search_box}
         <div class="pop-cost-chips">{chips}</div>
         <div>{list}</div>
@@ -2165,6 +2357,7 @@ fn mount_store(
     tr: Tr,
     lang: Signal<String>,
     cards_revision: Signal<u64>,
+    match_started_at: Signal<Option<i64>>,
     kind: ZoomHostKind,
     ovl: Option<OverlayHost>,
 ) -> ZoomStore {
@@ -2175,6 +2368,7 @@ fn mount_store(
         pinned: RwSignal::new(false),
         lang,
         cards_revision,
+        match_started_at,
         tr,
         kind,
     };
@@ -2225,6 +2419,7 @@ pub fn CardZoomHost() -> impl IntoView {
         app.tr,
         lang,
         cards_revision.into(),
+        Signal::derive(|| None),
         ZoomHostKind::Main,
         None,
     );
@@ -2694,10 +2889,14 @@ mod tests {
             vec!["MINION".to_owned(), "SPELL".to_owned()]
         );
         assert_eq!(
-            pool_stat_chips(cards.iter().map(|c| c.attack)),
+            pool_stat_chips(&cards, |c| c.attack),
             Some((vec![1, 4], true))
         );
-        assert_eq!(pool_stat_chips([Some(3), Some(3), None].into_iter()), None);
+        let repeated = [Some(3), Some(3), None].map(|attack| CardLiteVM {
+            attack,
+            ..CardLiteVM::default()
+        });
+        assert_eq!(pool_stat_chips(&repeated, |c| c.attack), None);
         // 同数（2 次）保持首次出现顺序：DAMAGE 先于 TAUNT
         assert_eq!(
             pool_mech_chips(&cards),
@@ -2741,26 +2940,81 @@ mod tests {
     #[test]
     fn pool_data_prefers_branches() {
         let root = PoolData {
-            branches: Vec::new(),
-            cards: vec![card("A", 1)],
-            source: Some(PoolSource::Hand),
-            assemble: None,
+            detail: Arc::new(CardDetailVM {
+                dynamic: Some(DynamicRelatedVM {
+                    cards: vec![card("A", 1)],
+                    pool_source: Some(PoolSource::Hand),
+                    preview: Some("pop.poolPreview.hand".into()),
+                    ..DynamicRelatedVM::default()
+                }),
+                ..CardDetailVM::default()
+            }),
+            part: None,
         };
         assert_eq!(root.active(3).0.len(), 1);
         assert_eq!(root.active(3).1, Some(PoolSource::Hand));
+        assert_eq!(root.preview(3), Some("pop.poolPreview.hand"));
         let branched = PoolData {
-            branches: vec![DynamicRelatedBranchVM {
-                label: "mine".to_owned(),
-                cards: vec![card("B", 2), card("C", 3)],
-                pool_source: Some(PoolSource::Died),
-            }],
-            cards: vec![card("A", 1)],
-            source: Some(PoolSource::Hand),
-            assemble: None,
+            detail: Arc::new(CardDetailVM {
+                dynamic: Some(DynamicRelatedVM {
+                    branches: Some(vec![DynamicRelatedBranchVM {
+                        label: "mine".to_owned(),
+                        cards: vec![card("B", 2), card("C", 3)],
+                        pool_source: Some(PoolSource::Died),
+                        preview: None,
+                    }]),
+                    cards: vec![card("A", 1)],
+                    pool_source: Some(PoolSource::Hand),
+                    preview: root.dynamic().unwrap().preview.clone(),
+                    ..DynamicRelatedVM::default()
+                }),
+                ..CardDetailVM::default()
+            }),
+            part: None,
         };
         assert_eq!(branched.active(0).0.len(), 2);
         assert_eq!(branched.active(0).1, Some(PoolSource::Died));
         assert!(branched.active(1).0.is_empty());
         assert_eq!(branched.active(1).1, None);
+        assert!(
+            branched.preview(0).is_none(),
+            "root preview must not leak into a branch"
+        );
+        assert!(branched.preview(1).is_none());
+        let mut marked = branched.clone();
+        Arc::make_mut(&mut marked.detail)
+            .dynamic
+            .as_mut()
+            .unwrap()
+            .branches
+            .as_mut()
+            .unwrap()[0]
+            .preview = Some("pop.poolPreview.board".into());
+        assert_eq!(marked.preview(0), Some("pop.poolPreview.board"));
+        Arc::make_mut(&mut marked.detail).dynamic_parts = Some(
+            [root.dynamic().unwrap(), marked.dynamic().unwrap()]
+                .into_iter()
+                .enumerate()
+                .map(|(index, dynamic)| hm_contract::types::CardDynamicPartVM {
+                    source: card("half", 1),
+                    half: (index + 1) as u8,
+                    label: ["part".into(), "半段".into()],
+                    dynamic: dynamic.clone(),
+                })
+                .collect(),
+        );
+        let encoded = serde_json::to_value(&*marked.detail).unwrap();
+        let decoded = crate::tree_de::card_detail(&encoded).unwrap();
+        assert_eq!(
+            Some(&*marked.detail),
+            decoded.as_ref(),
+            "optional preview must survive the Value decoder"
+        );
+        for (part, expected) in [(0, "pop.poolPreview.hand"), (1, "pop.poolPreview.board")] {
+            marked.part = Some(part);
+            assert_eq!(marked.preview(0), Some(expected));
+        }
+        marked.part = Some(2);
+        assert!(marked.preview(0).is_none());
     }
 }

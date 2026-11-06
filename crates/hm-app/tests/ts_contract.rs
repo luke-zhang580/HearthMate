@@ -142,6 +142,7 @@ fn modules() -> Vec<Module> {
                 AssemblePoolVM,
                 DynamicRelatedVM,
                 CardDetailVM,
+                CardDynamicPartVM,
                 TrackedMechanic,
             ],
         },

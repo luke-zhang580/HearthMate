@@ -99,12 +99,18 @@ pub fn backup_trees(include_replays: bool) -> &'static [&'static str] {
 
 /// 回放片段目录（`userData/replays`，[`BACKUP_REPLAYS_TREE`]）当前占用的字节数（审阅 A03 跟进：设置页「备份包含回放
 /// 片段」复选框旁的体积）。只 stat、不读内容；口径同「备份」复制整树（[`walk_tree`]）：递归计普通文件，跳过原子写的
-/// 临时文件（`.<名>.<pid>.<hex>.tmp`）与非 UTF-8 文件名；目录不存在 / 读不了的项记 0。
+/// 临时文件（`.<名>.<pid>.<hex>.tmp`）、链接与非 UTF-8 文件名；目录不存在 / 读不了的项记 0。
 #[must_use]
 pub fn replays_dir_bytes(user_data: &Path) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![user_data.join(BACKUP_REPLAYS_TREE)];
     while let Some(dir) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if is_link(&meta) {
+            continue;
+        }
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
@@ -118,6 +124,9 @@ pub fn replays_dir_bytes(user_data: &Path) -> u64 {
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
+            if is_link(&meta) {
+                continue;
+            }
             if meta.is_dir() {
                 stack.push(entry.path());
             } else if meta.is_file() {
@@ -211,6 +220,10 @@ pub fn backup_restore_start_dir(user_data: &Path) -> PathBuf {
 /// `file_name` 不是单层文件名时返回 [`FsError::EscapesUserData`]。
 pub fn user_data_file(user_data: &Path, file_name: &str) -> Result<PathBuf, FsError> {
     let single = !file_name.is_empty()
+        && !file_name.contains(['/', '\\', ':', '\0'])
+        && !file_name.ends_with(['.', ' '])
+        && file_name != "."
+        && file_name != ".."
         && Path::new(file_name).file_name().and_then(|n| n.to_str()) == Some(file_name);
     if !single {
         return Err(FsError::EscapesUserData {
@@ -229,7 +242,12 @@ pub fn user_data_rel(user_data: &Path, rel: &str) -> Result<PathBuf, FsError> {
         .split(['/', '\\'])
         .filter(|segment| !segment.is_empty())
         .collect();
-    let bad = parts.is_empty() || parts.iter().any(|p| *p == "." || *p == "..");
+    // 不能仅按分隔符切段：Windows 的盘符段会让 PathBuf::push 换根，冒号也可打开 ADS。
+    // 所有平台都按同一规则拒绝，避免 Linux CI 放过 Windows 路径。
+    let bad = parts.is_empty()
+        || rel.starts_with(['/', '\\'])
+        || rel.contains([':', '\0'])
+        || parts.iter().any(|p| p.ends_with(['.', ' ']));
     if bad {
         return Err(FsError::EscapesUserData {
             rel: rel.to_string(),
@@ -268,8 +286,15 @@ pub fn backup_copy_user_data_files(
     let mut copied = Vec::new();
     for name in names {
         let src = backup_join(user_data, name)?;
-        if !src.exists() {
-            continue;
+        let meta = match fs::symlink_metadata(&src) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(FsError::io("metadata", &src, error)),
+        };
+        if is_link(&meta) {
+            return Err(FsError::EscapesUserData {
+                rel: (*name).to_string(),
+            });
         }
         let dest = backup_join(dest_dir, name)?;
         if let Some(parent) = dest.parent() {
@@ -300,6 +325,16 @@ pub fn backup_copy_user_data_tree(
     Ok(copied)
 }
 
+fn is_link(meta: &fs::Metadata) -> bool {
+    let linked = meta.file_type().is_symlink();
+    #[cfg(windows)]
+    let linked = {
+        use std::os::windows::fs::MetadataExt as _;
+        linked || meta.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+    };
+    linked
+}
+
 fn walk_tree(
     rel: &str,
     user_data: &Path,
@@ -307,7 +342,7 @@ fn walk_tree(
     copied: &mut Vec<String>,
 ) -> Result<(), FsError> {
     let src = user_data_rel(user_data, rel)?;
-    let metadata = fs::metadata(&src);
+    let metadata = fs::symlink_metadata(&src);
     #[cfg(test)]
     let metadata = tree_tests::metadata_result(rel, metadata);
     let meta = match metadata {
@@ -315,6 +350,12 @@ fn walk_tree(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(FsError::io("metadata", &src, error)),
     };
+    // 链接和 Windows junction 不能跟随：既可越出用户目录，也可形成无限递归。
+    if is_link(&meta) {
+        return Err(FsError::EscapesUserData {
+            rel: rel.to_string(),
+        });
+    }
     if meta.is_dir() {
         let dest = user_data_rel(dest_dir, rel)?;
         fs::create_dir_all(&dest).map_err(|e| FsError::io("mkdir", &dest, e))?;
@@ -638,6 +679,81 @@ mod tests {
         );
         assert!(user_data_rel(root, "skins/../../etc").is_err());
         assert!(user_data_rel(root, "").is_err());
+    }
+
+    #[test]
+    fn backup_paths_reject_windows_prefixes_and_alternate_streams() {
+        let root = Path::new("/user-data");
+        for path in [
+            "C:/outside/file",
+            "C:outside",
+            "skins/C:/outside",
+            r"C:\outside\file",
+            r"\\server\share\file",
+            r"\\?\C:\outside",
+            "/outside",
+            r"\outside",
+            "settings.json:secret",
+            "skins/file.png:secret",
+            "skins/.. /outside",
+            "skins/../outside.",
+            "skins/../outside",
+            "bad\0name",
+        ] {
+            assert!(user_data_rel(root, path).is_err(), "{path:?}");
+            assert!(backup_join(root, path).is_err(), "{path:?}");
+        }
+        for name in ["a/b", r"a\b", "C:outside", "file:stream", ".", ".."] {
+            assert!(user_data_file(root, name).is_err(), "{name:?}");
+        }
+        assert_eq!(
+            user_data_rel(root, r"skins\中文.png").unwrap(),
+            root.join("skins").join("中文.png")
+        );
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn backup_tree_rejects_links_outside_user_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user");
+        let outside = dir.path().join("outside");
+        let dest = dir.path().join("backup");
+        fs::create_dir_all(&user).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("private.txt"), b"not user data").unwrap();
+        let link = user.join("skins");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        #[cfg(windows)]
+        {
+            let result = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&outside)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        assert!(backup_copy_user_data_tree("skins", &user, &dest).is_err());
+        assert!(backup_copy_user_data_files(&["skins"], &user, &dest).is_err());
+        assert!(!dest.join("skins/private.txt").exists());
+        assert!(outside.join("private.txt").exists());
+        let replays = user.join("replays");
+        fs::rename(&link, &replays).unwrap();
+        assert_eq!(replays_dir_bytes(&user), 0, "根目录链接不计入体积");
+        fs::rename(&replays, &link).unwrap();
+        fs::create_dir(&replays).unwrap();
+        let nested = replays.join("external");
+        fs::rename(&link, &nested).unwrap();
+        fs::write(replays.join("game.log.gz"), b"abc").unwrap();
+        assert_eq!(replays_dir_bytes(&user), 3, "子目录链接不计入体积");
+        #[cfg(windows)]
+        fs::remove_dir(&nested).unwrap();
     }
 
     #[test]

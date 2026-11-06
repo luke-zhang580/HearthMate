@@ -170,6 +170,8 @@ pub struct OvlHsWindow {}
 pub struct OvlGame {
     /// 对局中：`chime`、`hotkey`、`layout`、`streamer`、`deck/turn`、`hud/hp`
     pub in_game: bool,
+    /// 当前 / 上回合动态牌池的失效边界：`zoom`
+    pub turn: i64,
     /// 我方回合：`chime`、`deck/turn`
     pub my_turn: bool,
     /// 卡组面板标题回退的模式名：`deck/header`；卡牌大图 meta 行的竞技场判定：`zoom`
@@ -191,6 +193,8 @@ pub struct OvlGame {
     pub opp_hero_hp: Option<i64>,
     pub opp_hero_max_hp: Option<i64>,
     pub opp_hero_armor: Option<i64>,
+    pub my_hero_keywords: Option<Vec<hm_contract::types::UiText>>,
+    pub opp_hero_keywords: Option<Vec<hm_contract::types::UiText>>,
     pub my_mana: Option<i64>,
     pub opp_mana: Option<i64>,
     pub my_mana_max: Option<i64>,
@@ -376,6 +380,8 @@ pub struct OvlBoard {
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
 pub struct OvlBoardMinion {
+    pub entity_id: Option<i64>,
+    pub assemble: Option<hm_contract::types::AssembleComponentVM>,
     pub card_id: String,
     pub name: String,
     pub cost: i64,
@@ -388,4 +394,6 @@ pub struct OvlBoardMinion {
     pub marks: Option<Vec<BoardKeywordMark>>,
     #[serde(default)]
     pub atk_hp: Option<String>,
+    #[serde(default)]
+    pub keywords: Option<Vec<hm_contract::types::UiText>>,
 }

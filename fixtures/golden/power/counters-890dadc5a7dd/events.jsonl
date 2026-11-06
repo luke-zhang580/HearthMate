@@ -27,13 +27,16 @@
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"beingPlayed":false,"cardId":"EX1_130","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":90,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
+{"blockSeq":1,"entityId":90,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"EX1_130","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":90,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SECRET","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"beingPlayed":false,"cardId":"CS2_089","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":91,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
+{"blockSeq":2,"entityId":91,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"CS2_089","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":91,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"beingPlayed":false,"cardId":"SC_403a","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":92,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
+{"blockSeq":3,"entityId":92,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"SC_403a","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":92,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}

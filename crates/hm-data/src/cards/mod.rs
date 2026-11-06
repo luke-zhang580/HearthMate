@@ -40,6 +40,7 @@ pub mod analysis;
 pub mod cn_official;
 pub mod db;
 pub mod firestone;
+pub mod mechanics;
 pub mod official;
 pub mod related;
 pub mod service;

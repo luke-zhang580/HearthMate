@@ -355,17 +355,19 @@ impl NoteTone {
 pub(crate) type NoteAction = (String, Box<dyn Fn()>);
 
 /// `mkNote(tone, text, act)`：16px 状态图标 + 文字，可挂一个 ghost 按钮。
-pub(crate) fn note(tone: NoteTone, text: String, action: Option<NoteAction>) -> impl IntoView {
+pub(crate) fn note(tone: NoteTone, text: String, action: Option<NoteAction>) -> AnyView {
     note_classed(tone, text, action, "")
 }
 
 /// 同 [`note`]，`extra` 追加在 `.note.<tone>` 之后（TS 的 `note.classList.add(extra)`）。
+/// 状态提示在多个页面反复使用；共同入口封装视图，保留原有 DOM 和事件而共享构建实现。
+#[inline(never)]
 pub(crate) fn note_classed(
     tone: NoteTone,
     text: String,
     action: Option<NoteAction>,
     extra: &'static str,
-) -> impl IntoView {
+) -> AnyView {
     let class = if extra.is_empty() {
         tone.class().to_owned()
     } else {
@@ -385,6 +387,7 @@ pub(crate) fn note_classed(
             {button}
         </p>
     }
+    .into_any()
 }
 
 /// `.metric.mini` 的数据（标签 / 值 / 副行 / 整格悬停说明）。

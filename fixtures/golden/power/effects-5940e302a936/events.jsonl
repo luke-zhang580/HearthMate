@@ -26,5 +26,6 @@
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
+{"blockSeq":1,"entityId":50,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"CS2_106","cardType":"WEAPON","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":5,"2":0},"type":"counts"}

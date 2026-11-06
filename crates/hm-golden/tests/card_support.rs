@@ -1,0 +1,1744 @@
+#![cfg(test)]
+
+use hm_core::test_support::scenario::*;
+use hm_core::{
+    events::PowerEvent as E,
+    log::power::PowerLogParser as P,
+    rules::RuleSet,
+    tracker::{reconnect as rec, Tracker},
+    types::{
+        EffectKind,
+        MatchSide::{Me, Opp},
+    },
+};
+use hm_golden::{load_rules as rules, repo_json as fixture_json, repo_root};
+use serde_json as json;
+macro_rules! eq {
+    ($a:expr => $b:expr $(, $($msg:tt)*)?) => { assert_eq!($a, $b $(, $($msg)*)?) };
+}
+
+macro_rules! rows { ($($row:expr);* $(;)?) => { [$($row),*] }; }
+
+#[rustfmt::skip]
+fn pool(t: &Tracker, query: &str, want: &str) {
+    let (want, samples) = want.split_once('~').unwrap_or((want, ""));
+    let cards = pool_cards(t, query);
+    if want == "?" { assert!(cards.is_none(), "{query}"); return; }
+    let cards = cards.expect(query);
+    for sample in samples.split_whitespace() {
+        let id = sample.trim_start_matches('-');
+        let name = &t.cards.get_by_alias(id).expect(id).name;
+        eq!(cards.iter().any(|c| &c.name == name) => !sample.starts_with('-'), "{query}: {sample}");
+    }
+    let schools = want.starts_with('@');
+    let costs = want.starts_with('$');
+    let mut got: Vec<_> = cards.into_iter().map(|c| {
+        if schools { t.cards.get(&c.card_id).expect(query).spell_school.clone().unwrap_or_default() }
+        else if costs { c.cost.to_string() }
+        else { c.card_id }
+    }).collect();
+    let mut want: Vec<_> = want.trim_start_matches(['@', '$']).split_whitespace().collect();
+    got.sort();
+    if schools || costs { got.dedup(); }
+    want.sort();
+    eq!(got => want, "{query}");
+}
+
+#[test]
+fn plays() {
+    for (actor, moves) in [(40, false), (42, false), (42, true)] {
+        for (side, cost) in [(1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)] {
+            for mode in 0..5 {
+                nested_case(actor, moves, side, cost, mode);
+            }
+        }
+    }
+}
+fn nested_case(actor: i64, moves: bool, side: i64, cost: i64, mode: i64) {
+    let mut p = effect_parser();
+    let mut c = card("CS2_029", 1, "SPELL");
+    c.cost = 5;
+    let mut t = started(vec![c]);
+    for (id, card, zone, ctrl) in rows![
+        (40, if mode == 0 { "CS2_029" } else { "" }, "HAND", side);
+        (41, "EX1_287", "SECRET", 3 - side);
+        (42, "CS2_024", "HAND", 1);
+    ] {
+        run!(p, t, 1; = "+{id} {card}
+:z={zone}
+:p={ctrl}
+:t=S");
+    }
+    run!(p, t, 1; "@1 STEP=MAIN_READY");
+    if mode == 0 {
+        run!(p, t, 1; = "@40 COST={cost}");
+    }
+    run!(p, t, 1; ">PLAY 40 0");
+    let entry = match mode {
+        0 => "@40 z=PLAY".into(),
+        2 => format!("~40 CS2_029\n:z=PLAY\n:COST={cost}"),
+        _ => format!("~40 CS2_029\n:COST={cost}\n:z=PLAY"),
+    };
+    let mut ev = run!(p, t, 1; = "{entry}\n@40 COST=5\n>PLAY {actor} 0");
+    if moves {
+        ev.extend(run!(p, t, 1; "@42 z=PLAY\n@42 z=GRAVEYARD"));
+    }
+    ev.extend(run!(p, t, 1; "."));
+    eq!(!ev .iter() .any(|e| matches!(e, E::Zone { entity_id: 40, to, .. } if to == "PLAY" )) => true);
+    ev.extend(run!(p, t, 1; ">TRIGGER 41 0"));
+    if mode >= 3 {
+        let tag = if mode == 3 { "CANT_PLAY" } else { "231" };
+        ev.extend(run!(p, t, 1; = "@40 {tag}=1\n.\n@40 z=SETASIDE"));
+    } else {
+        ev.extend(run!(p, t, 1; "."));
+    }
+    ev.extend(run!(p, t, 1; "."));
+    eq!(if side == 1 { t.cs.my_spell_mana } else { t.cs.opp_spell_mana } => if mode >= 3 { 0 } else { cost }, "{side}/{cost}/{mode}");
+    eq!(ev.iter().filter_map(|e| match e { E::Zone { entity_id: 40, to, secret_triggered_in_play: flag, .. } if to == "PLAY" => Some(*flag), _ => None }).collect::<Vec<_>>() => vec![Some(true)]);
+}
+
+#[test]
+fn choices() {
+    eq!(std::fs::metadata(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/card_support.rs")).expect("io").len() <= 65536 => true);
+    for (player, want) in rows![
+        ("A S#111", Some(1));
+        ("A S", Some(1));
+        ("[entityName=A S#111 id=2 player=1]", Some(1));
+        ("[entityName=B J#222 id=3 player=2]", Some(2));
+        ("[entityName=B J#222 id=3]", Some(2));
+        ("1", Some(1));
+        ("2", Some(2));
+        ("99", None);
+    ] {
+        for fields in ["", "TaskList=1 ", "TaskList=1 Extra=0 "] {
+            let mut p = P::new();
+            let mut ev = header(&mut p);
+            for (kind, line) in rows![
+                ("Game", "PlayerID=1, PlayerName=A S#111".into());
+                ("Game", "PlayerID=2, PlayerName=B J#222".into());
+                ("EntityChoices", format!("id=7 Player={player} {fields}ChoiceType=GENERAL CountMin=1 CountMax=1"));
+                ("EntityChoices", "Entities[0]=[entityName=Fireball id=40 zone=SETASIDE zonePos=0 cardId=CS2_029 player=1]".into());
+            ] {
+                parse(&mut p, &mut ev, kind, &line);
+            }
+            assert!(ev.iter().any(|e| matches!(e, E::Discover { choice_id: 7, player_id, cards, .. } if *player_id == want && cards.len() == 1 && cards[0].card_id == "CS2_029" )), "{player:?}, {fields:?}: {ev:?}");
+        }
+    }
+}
+
+#[test]
+fn moves() {
+    let mut t = started(vec![card("A", 11, "MINION"), card("B", 12, "MINION")]);
+    send!(t; &[
+        zone(20, "A", 1, "DECK", "HAND"),
+        played(20, "A", 1, "PLAY"),
+        zone(21, "B", 1, "DECK", "HAND"),
+        E::Rewind {
+            source: "GAME_RESET".into(),
+        },
+    ]);
+    let mut back = zone(20, "A", 1, "PLAY", "HAND");
+    let mut replay = played(20, "A", 1, "PLAY");
+    for ev in [&mut back, &mut replay] {
+        if let E::Zone { block_ctx, .. } = ev {
+            *block_ctx = Some(hm_core::events::ZoneBlockCtx {
+                in_game_reset: true,
+                ..Default::default()
+            });
+        }
+    }
+    send!(t; &[back, replay]);
+    eq!(t.cs.my_played.get("A") => Some(&1));
+    send!(t; &[
+        zone(20, "A", 1, "PLAY", "HAND"),
+        played(20, "A", 1, "PLAY"),
+        zone(21, "B", 1, "HAND", "DECK"),
+        zone(20, "A", 1, "PLAY", "GRAVEYARD"),
+        zone(20, "A", 1, "GRAVEYARD", "PLAY"),
+    ]);
+    eq!(t.cs.my_played.get("A") => Some(&2));
+    eq!(t.cs.my_shuffled => 1);
+    eq!(t.cs.my_cards_drawn => 2);
+    eq!(t.cs.my_minions_died => 1);
+    eq!(t.cs.my_grave.values().any(|g| g.card_id == "A" && g.count == 1) => true);
+}
+
+#[test]
+fn pools() {
+    let ids = "DRG_008 DRG_051 DRG_251 DRG_255 DRG_258 DRG_317 DRG_323 DRG_324 TLC_EVENT_400";
+    let cache = tempfile::tempdir().unwrap();
+    let db = hm_golden::cards_fixture::production_snapshot_db(
+        &repo_root().join("data/cards-snapshot-zhCN.json.gz"),
+        cache.path(),
+    )
+    .unwrap();
+    let mut t = ready(Tracker::new(Box::new(db)).with_rules(rules()));
+    let mut p = effect_parser();
+    for player in [1, 2] {
+        for (n, id) in ids.split_whitespace().enumerate() {
+            let eid = player * 100 + n as i64;
+            run!(p, t, 1; = "+{eid} {id}\n:t=S\n:p={player}\n:z=SECRET\n:QUEST_PROGRESS=2\n:QUEST_PROGRESS_TOTAL=3\n@1 TURN=3");
+            let effect = &t.cs.effects[&eid];
+            eq!((effect.kind, effect.progress, effect.total) => (EffectKind::Quest, Some(2), Some(3)), "{id}");
+        }
+    }
+    eq!(t.cs.effects.len() => ids.split_whitespace().count() * 2);
+    assert!(t.cs.active_secrets.is_empty());
+    for row in "D1|CATA_820t DMF_054 DMF_054t EDR_843b CATA_820@deck|EX1_298 CS2_029|EX1_298
+D1|TOY_801 TOY_801t TOY_801a EDR_843a|EX1_298 CS2_029|CS2_029
+D1|BAR_536 BAR_536t BAR_536t2|CS2_172 EX1_008 CS2_029|CS2_172
+D1|EDR_843 EDR_843t1|EX1_298 CS2_029 CS2_106|EX1_298 CS2_029
+H1|CATA_820t2 CATA_820@hand|EX1_298 CS2_029|EX1_298
+D1|TOY_801b|CS2_029|?
+B1|TTN_855 TTN_855t|EX1_134 EX1_008 EX1_383|EX1_134|@100 z=GRAVEYARD;@101 z=GRAVEYARD;@102 z=GRAVEYARD
+B2|^TTN_855 ^TTN_855t|EX1_134 EX1_008 EX1_383|EX1_134|@100 z=GRAVEYARD;@101 z=GRAVEYARD;@102 z=GRAVEYARD
+P2|CS3_005|EX1_008 CS3_005|CS3_005
+P2|TTN_859|EX1_008 TTN_859|TTN_859
+P2|DINO_407|EX1_008 DINO_407 CS2_029|DINO_407
+P1|CATA_560|EX1_008 CS2_005|EX1_008
+P1|GIL_820|CS2_189 AV_258 TSC_086 GIL_820|CS2_189 AV_258 TSC_086
+P1|DED_509|CS2_189 AV_258|AV_258
+P1|DED_509|CS2_189 AV_258 TSC_086|TSC_086
+P1|VAC_333|CS2_029 EX1_008 CS2_072|CS2_029
+P1|DMF_188|DMF_054 DMF_054t DMF_054t DMF_117t DMF_117t2 DMF_188 EDR_846t2|DMF_054t DMF_117t DMF_117t2
+H1|YOP_007|DMF_054 DMF_054t DMF_117t EDR_846t2 YOP_007|DMF_054 DMF_054t DMF_117t
+H1|SW_109 EDR_259|CS2_029:1:0 CS2_024:2:0|CS2_024
+H1|SW_109|CS2_029:7:0 CS2_029:1:0|CS2_029
+H1|BAR_325 BAR_326|EX1_096:2:2 EX1_096:5:2|EX1_096
+H1|UNG_086|EX1_096:3:5 CS2_200:6:2|EX1_096
+X1|OG_121 WON_105|OG_121 CS2_029|OG_121 CS2_029
+X2|OG_121 WON_105|CS2_029|
+D1|BE_270/1 JAIL_462/1|CS2_029 EX1_008 CS2_106|CS2_029 EX1_008 CS2_106
+D1|TLC_226/1 JAIL_379/1|CS2_029 EX1_008 CS2_106 CS2_024|CS2_029 CS2_024
+D1|TIME_037/1|CS2_029 EX1_008 CS2_106|EX1_008
+H1|FIR_952/2|BT_035 CS2_029 EX1_008|BT_035
+H1|TIME_037/2|BT_035 CS2_029 EX1_008|EX1_008
+D1|DED_002|DED_002 CS2_029 CS2_106 REV_290 EX1_043|DED_002 CS2_029 CS2_106 REV_290 EX1_043
+D1|KAR_114 ICC_235 CORE_ICC_235 DAL_070 DMF_053 DMF_055|CS2_029 DMF_053 CS2_171|DMF_053 CS2_171
+D1|TOY_351 TOY_351t|CS2_171 EX1_043 CS2_029|CS2_171
+H1|RLK_713|EX1_295 CS2_029 EX1_043|EX1_295
+H1|TRL_328|EX1_043 CS2_171 CS2_029|EX1_043
+D1|AV_116|CS2_032 EX1_279 CS2_029 EX1_298|CS2_032 EX1_279
+T1|MIS_914||
+T1|MIS_914|EX1_287 EX1_287 EX1_289|EX1_287 EX1_289
+T2|MIS_914|EX1_287|
+T2|^MIS_914|EX1_287 EX1_289|EX1_287 EX1_289
+P1|^CS3_005|EX1_008 CS3_005|CS3_005
+P2|^GIL_820|CS2_189 AV_258 GIL_820|CS2_189 AV_258
+S1|TRL_345 CORE_TRL_345|EX1_287:Q EX1_289:E|EX1_287|@1 TURN=4;@3 CURRENT_PLAYER=1
+S1|REV_373 CORE_REV_373|EX1_302 EX1_621 EX1_622:C|EX1_302
+S1|REV_373|EX1_302:C|
+S2|^REV_373|EX1_302 EX1_622|EX1_622
+S0|TTN_476 VAC_308||@ARCANE FIRE FROST NATURE HOLY SHADOW FEL
+S1|TTN_476 VAC_308|GAME_005 CS2_029:C CS2_024:O CS2_013:G CS2_013:G|@ARCANE FIRE FROST NATURE HOLY SHADOW FEL
+S1|TTN_476 VAC_308|CS2_029:C CS2_029 CS2_029|@ARCANE FROST NATURE HOLY SHADOW FEL
+S1|TTN_476 VAC_308|EX1_277 CS2_029 CS2_024 CS2_013 EX1_621 EX1_302 BT_035|@
+H1|WW_374 CORE_WW_374 LOOT_519 TRL_324 SCH_522 MEND_502 DEEP_003||?
+H1|WW_374||?|@2 CORPSES=0
+H1|^WW_374||?|@2 CORPSES=8
+B1|LOOT_519 TRL_324|HERO_01|$0|@2 HERO_ENTITY=100;@100 ARMOR=0
+B1|SCH_522|CS2_106:2:0|$0
+H1|WW_814#100|WW_814:4:6 WW_814:4:4|$6~EX1_534 -CS2_200
+H1|WW_814#101|WW_814:4:6 WW_814:4:4|$4
+H1|WW_814 ^WW_814#100 WW_814#999|WW_814:4:6|?
+H1|WW_814#100|WW_814:4:14|$
+H1|BOT_256#100|BOT_256|$0
+H1|CORE_BOT_256#100|CORE_BOT_256|$0
+H1|BOT_256#100|BOT_256 CS2_029 CS2_029|$2|@100 z=PLAY
+H1|SW_035#100|SW_035:3:0:0|?
+B1|REV_920 CORE_REV_920 REV_920t ICC_481 CORE_ICC_481 BT_042|CS2_200:12|$12
+B1|YOD_020|CS2_200:9|$10
+B1|TLC_235 BE_252|CS2_200:4|$|@100 ELUSIVE=1
+B2|TLC_235|CS2_200:4|$|@100 STEALTH=1
+B2|DMF_700|CS2_200:4|$4|@100 STEALTH=1
+B1|OG_027|CS2_200:4|$|@100 DORMANT=1
+H1|TTN_485|CS2_200:8|?
+H1|MIS_303 BE_009t3 JAIL_122 TOY_531 LOE_086 GDB_311 SCH_157|CS2_029:3|?
+K1|LOOT_539@summonMinion|CS2_029:3|?
+B1|TLC_461#100|TLC_461:0|?|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
+H1|^MEND_502||?|@2 p=1;@2 4288=3
+H1|MEND_502||?|@2 p=1;@2 4288=3junk
+B1|OG_027|CS2_200:4|$1|@100 COST=0
+B1|OG_027|CS2_200:4|?|@100 COST=-1
+B1|OG_027|CS2_200:4|?|@100 COST=3junk
+B1|OG_027|CS2_200:4|?|@100 COST=99999999999999999999
+B1|OG_027|CS2_200:4|$8|!100 CS2_200;:COST=7;@1 TURN=4
+K1|DMF_108|CS2_029:4|$3|@100 COST=0
+K1|DMF_108|CS2_029:4|?|@100 COST=-1
+K1|DMF_108|CS2_029:4|$5|!100 CS2_024;:COST=2;@1 TURN=4
+H1|WW_814#100|CS2_200:4:6|$7|!100 WW_814;:ATK=7;@1 TURN=4
+H1|WW_814#100|CS2_200:4:6|$6|!100 WW_814;@1 TURN=4
+H1|OG_027|CS2_200:2|$3|@100 z=PLAY
+B1|OG_027|CS2_200:4|?|+101;:t=LOCATION;:p=1;:z=PLAY;@1 TURN=4
+B1|OG_027|CS2_200:4|$5|+101;:t=LOCATION;:p=2;:z=PLAY;@1 TURN=4
+B1|DED_511|CS2_106 CS2_106|?
+H1|DED_511||?
+B1|BT_106#100|BT_106 CS2_200:4 EDR_520 CS2_200:9|$5|@100 ZONE_POSITION=2;@101 ZONE_POSITION=1;@102 ZONE_POSITION=3;@103 ZONE_POSITION=4
+B1|BT_106#100|BT_106 CS2_200:4|?|@100 ZONE_POSITION=1;@101 ZONE_POSITION=1
+B1|BT_106#100|BT_106 CS2_200:4|?|@100 ZONE_POSITION=1;@101 ZONE_POSITION=3
+B1|BT_106#100|BT_106 CS2_200:4|?|@100 ZONE_POSITION=1
+B1|JAIL_EVENT_102@friendlyEvolve|CS2_200 CS2_200 CS2_200 CS2_200 CS2_200 CS2_200 CS2_200|$7
+H1|MEND_502||$9|@2 p=1;@2 4288=3;@2 4288=0;@2 4288=-1;@2 4283=10
+H1|MEND_502||?|+100;:4288=3;:t=M;:z=PLAY;@1 TURN=4
+H1|WW_374 CORE_WW_374||$8|@2 CORPSES=11
+B1|SCH_522|CS2_106:2:4|$4
+B1|DED_511|CS2_106:2:4|$3
+H1|BE_870#100|BE_870:4:9|$9~ULD_718 -EX1_562
+H1|JAIL_732#100|JAIL_732:3:0:3|$3~EX1_301 -CS2_125
+H1|JAIL_200#100|JAIL_200:3:0:3|$3
+H1|EDR_445pt3#100|EDR_445pt3:3:0:9|$9~EX1_562 -ULD_718
+H1|MEND_100t#100|MEND_100t:3:0:3|$3
+H1|YOG_514#100|YOG_514:3:0:3|$3
+H1|SW_035#100|SW_035:3:0:3|$3
+B1|CATA_567 OG_027 DAL_071 LOOT_504 LOOT_504t REV_923 CORE_REV_923 ICC_481p BT_102|CS2_200:9|$10
+B1|TLC_235 BE_252 DMF_700 AT_002|CS2_200:4|$4
+B1|NX2_008 VAC_324|CS2_200:4|$5
+B2|CFM_696 REV_924 CORE_REV_924|CS2_200:15|$13
+B2|SCH_235|CS2_200:4|$1 2 3
+B1|REV_924|CS2_200:4|$5
+B1|GVG_108#100|GVG_108:4 CS2_200:2|$2
+B1|DAL_615#100|DAL_615:4 CS2_200:2|$3
+B1|OG_328#100|OG_328:4 CS2_200:2|$3
+B1|DEEP_999t5#100|DEEP_999t5:4 CS2_200:2|$5
+B1|VAC_450#100|VAC_450:4 CS2_200:2|$3
+B1|TRL_082|CS2_200:9|$10
+H1|JAIL_313#100|JAIL_313 CS2_029|$9
+H1|RLK_545 BE_009t3|CS2_029|$7~CS2_032 -CS2_186
+H1|TTN_485|CS2_200:4|$7~CS2_186 -CS2_032
+H1|ULD_304 JAIL_122 TOY_531 LOE_086 GDB_311|CS2_029|$4~CS2_182 -CS2_029
+H1|SCH_157|CS2_029|$4~CS2_029 -CS2_182
+H1|MIS_303|CS2_029|$5
+K1|DMF_108|CS2_029:3|$6
+K1|LOOT_539@revealSpell|CS2_029|CS2_029
+K1|LOOT_539@summonMinion|CS2_029|$4
+H1|OG_101#100|OG_101:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
+H1|CATA_EVENT_400#100|CATA_EVENT_400:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
+H1|YOP_029#100|YOP_029:0|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
+B1|EDR_520#100|EDR_520:1|$9|@2 RESOURCES=10;@2 TEMP_RESOURCES=2;@2 RESOURCES_USED=3
+H1|JAIL_EVENT_102@cost2||$2
+H1|JAIL_EVENT_102@friendlyEvolve||$3
+B1|LOOT_519|HERO_01|?|@100 ARMOR=oops
+H1|WW_814#100|WW_814:4:6|?|@100 ATK=3junk
+B1|SCH_522|CS2_106:2:4|?|@100 ATK=-1
+H1|WW_814#100|WW_814:4:6|$4|@100 ATK=oops;@100 ATK=4
+H1|WW_374||?|@2 CORPSES=3junk
+H1|OG_101#100|OG_101:0|?|@2 RESOURCES=10;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=oops
+H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
+        .lines()
+    {
+        let f: Vec<_> = row.split('|').collect();
+        t = prepare_pool(t, f[0], f[2], f.get(4).copied());
+        for query in f[1].split_whitespace() {
+            pool(&t, query, f[3]);
+        }
+    }
+    for id in "TSC_087 VAC_304 TSC_658 DEEP_004".split_whitespace() {
+        t = ready(t);
+        send!(t; &[zone(90, id, 1, "DECK", "HAND"), played(95, "CS2_029", 1, "PLAY"), zone(91, id, 1, "DECK", "HAND")]);
+        for (suffix, want) in rows![("#90", "CS2_029"); ("#91", ""); ("", "?"); ("#99", "?")] {
+            pool(&t, &format!("{id}{suffix}"), want);
+        }
+        t.cs.held_spell_casts.get_mut(&91).unwrap().spells = vec!["CS2_029".into()];
+        pool(&t, id, "CS2_029");
+        t.cs.my_hand.shift_remove(&90);
+        t.cs.held_spell_casts.shift_remove(&91);
+        for suffix in ["#90", "#91", ""] {
+            pool(&t, &format!("{id}{suffix}"), "?");
+        }
+        pool(&t, &format!("^{id}#90"), "?");
+    }
+    t = cast_history(t);
+    t = assembled_matrix(t);
+    t.cs.heroes.clear();
+    assert!(t.dynamic_related("VAC_333").is_none());
+    t = ready(t);
+    for (n, id) in ["CS2_232", "LOOT_314", "TRL_513", "ULD_253", "CS2_179"]
+        .into_iter()
+        .enumerate()
+    {
+        send!(t; &[
+            zone(120 + n as i64, id, 1, "HAND", "PLAY"),
+            zone(120 + n as i64, id, 1, "PLAY", "GRAVEYARD"),
+        ]);
+    }
+    let pool = t.dynamic_related("VAC_948").unwrap().cards;
+    eq!(pool.len() => 4);
+    assert!(pool.iter().all(|c| c.cost == 8));
+    use hm_core::{cards_db::CardPoolFormat, rules::gen_pool::GenPoolFilter};
+    let mut filter: GenPoolFilter = json::from_str(r#"{"anyClass":true}"#).unwrap();
+    let banned = [
+        "TTN_960", "YOG_516", "RLK_063", "ETC_210", "BE_009", "BE_013", "BE_017", "BE_784",
+    ];
+    for explicit in [false, true, false] {
+        filter.ids = explicit.then(|| banned.iter().map(|id| (*id).into()).collect());
+        let pool = t
+            .cards
+            .collectible_pool(&filter, CardPoolFormat::Wild, None);
+        for id in banned {
+            eq!(pool.iter() .any(|c| hm_core::card_id::strip_set_prefix(&c.id) == id) => explicit, "{id}");
+        }
+        if !explicit {
+            assert!(pool.iter().any(|c| c.id == "RLK_025"));
+        }
+    }
+    assembly_boundaries(school_effects(objective_effects(player_effects(
+        generated_pools(t),
+    ))));
+}
+
+fn cast_history(mut t: Tracker) -> Tracker {
+    for (side, prefix) in [(1, ""), (2, "^")] {
+        for chunk in [1, usize::MAX] {
+            for row in "M|1|90||CS2_061|
+H|1|90|@90 p=2;@100 267=90|CS2_061|
+M|2|0|@100 CARD_TARGET=90||CS2_061
+M|1|90|@90 z=GRAVEYARD|CS2_061|
+M|0|90||?|?
+?|1|90||?|?
+LOCATION|1|90|||
+LOCATION|2|90|||?
+M|1|0|||
+M|1|90|@100 CARD_TARGET=0|?|?
+M|1|90|@100 CARD_TARGET=91;@100 CARD_TARGET=90|?|?
+M|1|90|@100 CANT_PLAY=1||
+M|1|90|@100 231=1||
+M|1|90|@100 340=1||
+M|1|90|@100 COUNTER=1||
+M|1|90|@100 231=1;@100 COUNTER=0|CS2_061|"
+                .lines()
+            {
+                let f: Vec<_> = row.split('|').collect();
+                let target = rows![f[0]; f[1]; f[2]; "+80 TSC_087\n:t=M\n:p=1\n:z=HAND"];
+                let (next, mut p) = cast_scenario(t, side, "CS2_061", &target, f[3], chunk, true);
+                t = next;
+                t.cs.play_timeline = t.cs.play_timeline.clone();
+                for (id, want) in [("BT_334", f[4]), ("CORE_BT_334", f[4]), ("VAC_407", f[5])] {
+                    pool(&t, &format!("{prefix}{id}"), want);
+                }
+                let n = i64::from(!f[3].ends_with("=1"));
+                eq!(cast_stats(&t,side) => (n,3*n,n));
+                pool(
+                    &t,
+                    "TSC_087#80",
+                    if side == 1 && n == 1 { "CS2_061" } else { "" },
+                );
+                pool(
+                    &t,
+                    &format!("{prefix}ETC_532"),
+                    if n == 1 { "CS2_061" } else { "" },
+                );
+                run!(p,t,chunk; = "@1 TURN=4\n@{} CURRENT_PLAYER=1", side+1);
+                let want = if f[3].ends_with("=1") { "" } else { "CS2_061" };
+                pool(&t, &format!("{prefix}TRL_345"), want);
+            }
+        }
+    }
+    let mut p = effect_parser();
+    seed_pool(&mut t, &mut p, "S", 1, 200, "EX1_622");
+    pool(&t, "REV_373", "EX1_622");
+    send!(t; &[E::GameStart { synthesized: None, reconnect: Some(true), log_time: None }]);
+    pool(&t, "REV_373", "?");
+    seed_pool(&mut t, &mut p, "S", 1, 201, "EX1_302");
+    pool(&t, "REV_373", "EX1_302");
+    pool(&t, "BT_334", "?");
+    let (next, mut p) = cast_scenario(t, 1, "EX1_302", &["M", "1", "90"], "", 1, false);
+    t = next;
+    pool(&t, "REV_373", "?");
+    eq!(t.counters_vm().unwrap().my_spells_played => 0);
+    let pending = t.cs.clone();
+    run!(p,t,1; ".");
+    pool(&t, "BT_334", "EX1_302");
+    t.cs = pending;
+    eq!(cast_stats(&t,1) => (0,0,0));
+    pool(&t, "REV_373", "?");
+    t = ready(t);
+    send!(t; &[played(10,"EX1_302",1,"PLAY")]);
+    for n in 20..420 {
+        send!(t; &[played(n,"EX1_621",1,"PLAY")]);
+    }
+    pool(&t, "REV_373", "?");
+    for turn in [4, 5, 6] {
+        send!(t; &[E::Turn { turn, current_player_id: if turn==5 {1} else {2} }]);
+        if turn == 5 {
+            send!(t; &[played(500,"EX1_622",1,"PLAY")]);
+        }
+        pool(&t, "TRL_345", if turn == 6 { "EX1_622" } else { "?" });
+    }
+    t
+}
+
+fn generated_pools(mut t: Tracker) -> Tracker {
+    t = ready(t);
+    t.cs.heroes.insert(2, "HERO_01".into());
+    t.deck.clear();
+    t.deck.add(t.cards.get("CS2_172").unwrap().dbf_id, 1);
+    let samples: Vec<_> = "CS2_172 CS2_029 CS2_150 CS2_182 CS2_117 EX1_008 EX1_096 RLK_024 RLK_015 BE_571 RLK_063 CS2_032 BAR_328 AV_209 CS2_106 BT_732 CFM_651 CATA_151 TSC_029 GIL_681 CS2_120 AT_037 CS2_200 AT_058 EX1_610 EX1_287 AV_244 AT_003 CS2_025 BAR_854 CS2_062 AT_063 TSC_639 EX1_298 AT_094 SCH_427 TTN_908 BE_005 EX1_621 AT_016 CS2_013 AT_051 AT_123 AV_133 EX1_402 EX1_410 CS2_024 TTN_429 EX1_562 WW_824 CATA_139 TIME_003 CS2_065 CS2_186 CS2_171 CS2_108 CS1_130 CS2_125 EX1_189 EX1_283 EX1_016 EX1_160 CS2_009 BT_035 EX1_561 EX1_613 EX1_559 CS2_173 EX1_116 EX1_543 EX1_082 CS2_008 BOT_544 EX1_017 BT_715 AV_133 AT_120 AT_017 NEW1_030 CS2_005 GIL_549 ICC_910 UNG_208 TSC_937 BOT_906 CS2_097 EX1_350 ICC_834 CS2_045 HERO_04ay DRG_660 EX1_130 MIS_006".split_whitespace().collect();
+    let mut failures = Vec::new();
+    for row in "TTN_039 TTN_039t|38|1
+TTN_076 TTN_076t|1|38
+TOY_307 TOY_307t|8 46|1
+DAL_141 DAL_141ts|91|25
+MIS_006 MIS_006t|60|92|K
+JAIL_879 JAIL_879t|72|0
+FIR_900|0|1
+TOY_830@cost5|2|3
+TOY_830@cost3|4|0
+TOY_830@cost1|5|6
+RLK_066 BE_298@blood|7|8
+RLK_116 BE_298@unholy|9|7
+RLK_025 TLC_435 BE_298@frost|8|7 10
+TOY_822|1|11
+RLK_215|12|1
+ETC_400|13|14
+EDR_882 TIME_446|15|6
+CATA_527t2 WORK_012|16|17
+CATA_136|18|6
+SCH_606@cost2 TLC_824|0|4
+TLC_824|19|20
+EDR_273|21|1
+UNG_078|22|0
+ULD_429@beast|23|0
+ULD_429@secret|24|25
+ULD_429@weapon|26|14
+DEEP_001@beast|0|27
+DEEP_001@undead|27|0
+TID_707|28|1
+ETC_535@cost1|29|0
+TLC_462@noDiscoverThisTurn|6|3
+TLC_462@discoveredThisTurn|3|6
+JAM_032@mage BT_028t LOOT_104 ETC_088 GDB_227 JAIL_319 ULD_209|1|30
+JAM_032@warlock|30|1
+DINO_430|31|32
+VAC_959t05t BOT_245 DRG_092 ICC_838t TOY_806 DINO_424 EDR_102|33|3
+GDB_723 GDB_462|34|0
+YOP_018|35|1
+DRG_062|1|3
+CATA_621|36|37
+TLC_814@holy|38|1
+TLC_814@shadow|39|38
+WW_416@common|21|1
+FIR_920|4|3
+CATA_569@cost3|4|6
+YOG_524|41|1
+VAC_329@naga|16|1
+VAC_329@spell|1|16
+TOY_506@dragon|19|4
+ETC_370@cost6 TTN_429t3|22|2
+DINO_412|19 42|0
+TID_715|18|3
+DINO_433@cost6|43|6
+TSC_660|16|0
+FIR_939 CS3_009@minion|44|0
+CS3_009@spell|45|1
+CS3_009@weapon|14|26
+WW_400t6|22|6
+TSC_772t@fire|1|46
+TSC_772t@frost TOY_307|46|1
+WW_001t24|47|33
+WW_824t|48|49
+WW_415|50|18
+AV_107 AT_018 WON_063|33|18
+END_036 TIME_035|51|0
+AT_044 OG_123|52|1
+BE_183 JAIL_735 GDB_479 WW_001t27|33|53
+BE_265 LOOT_154 TIME_872 END_013 ETC_506t TLC_449 WW_400t1|54|0
+BOT_087|55|3
+BT_254|56|1
+CAP_405t6 GDB_233 GIL_213 TLC_469 WON_039 WW_001t16 WW_001t3 WW_400t2|0|57
+CATA_140 DRG_320t EDR_465 END_037 SW_078 DRG_086 EDR_456 WW_824t|58|54
+CATA_488t CATA_488t2 FIR_959 GDB_301 GDB_303|30|46
+CFM_697 EDR_461t|22|53
+CFM_781 WW_364t|55|1 3
+CORE_EDR_004_2026|54|3
+DEEP_037 DEEP_999t3 FIR_913|59|3
+DMF_081 TTN_060t10t VAC_959t06t WON_077 WW_400t4|3|57
+EDR_105 TOY_374 JAIL_458t3 LOOT_079 WON_026 WW_001t9 WW_400t3|57|3
+EDR_488 RLK_122 TIME_615|60|3
+EDR_493|52|54
+ETC_028 TTN_302 TTN_302t UNG_011|25|1
+ETC_098t GVG_119 OG_220 TIME_034|14|55
+ICC_811|55|14 1
+JAIL_861 ONY_019 ULD_136|61|62|D
+JAIL_892|63|1
+LOOT_106t OG_134 RLK_590 TIME_211t1t TTN_090 ULD_209t ULD_216 WW_001t23|30|3
+MIS_305|64|53
+OG_087|11|1
+REV_365|62|1
+REV_951t WW_415|65|33 66
+SC_013 ULD_172 ULD_289 UNG_942t|67|54
+SW_034 TIME_049|68|22
+TIME_055|53|22
+TLC_830t@atk8|69|0
+TRL_077|70|3
+TTN_317|62|71|D
+TTN_429 VAC_702t|65|3
+WW_001t14 WW_400t5|68|3
+TLC_830t@atk6|72|69 0
+TLC_830t@atk4|73|72 0
+CFM_313|41|1
+ETC_375@discoverBeast|0|3
+ETC_375@drawBeast|0|20
+JAIL_507@below10Mana|74|75
+JAIL_507@atLeast10Mana|75|74
+TIME_859@cost10|76|22
+TIME_859@cost1|5|6
+TOY_643@randomDemons|52|1
+TOY_643@outcastDemons|15|52
+WW_821@costAtMost5|77|42
+WW_821@costAtLeast6|42|77
+TIME_444|52|1|P
+TIME_707|61|1|P
+GDB_857|78|3|P
+TIME_704|11|1|P
+TOY_355|69|3|P
+TIME_857|28|1|P
+WON_040|25|1|P
+NX2_001|1|79|P
+TIME_861|79|51|P
+GIL_549|80|51|P
+TIME_052|81|51|P
+WW_428|82 19|0|P
+TIME_040 ETC_349|81|4|P
+CATA_EVENT_000|83|51|P
+TIME_016|84|0|P
+MIS_700|85|14|P
+TTN_484|86|80|P
+END_027|77|1|P
+TIME_711|5|6|P
+VAC_336|87|89 90|P
+TIME_013|88|1|P
+MIS_701|80|51|P"
+        .lines()
+    {
+        let f: Vec<_> = row.split('|').collect();
+        t.cs.heroes.insert(
+            1,
+            if f.get(3) == Some(&"D") {
+                "HERO_06"
+            } else if f.get(3) == Some(&"K") {
+                "HERO_11"
+            } else {
+                "HERO_08"
+            }
+            .into(),
+        );
+        for query in f[0].split_whitespace() {
+            let (id, branch) = query
+                .split_once('@')
+                .map_or((query, None), |(i, b)| (i, Some(b)));
+            let vm = t.dynamic_related(id).expect(query);
+            if f.get(3) == Some(&"P") {
+                t.cs.game.format_type = Some("FT_STANDARD".into());
+                eq!(t.dynamic_related(id).as_ref() => Some(&vm));
+                eq!(vm.cards.iter().all(|c| !matches!( t.cards.get(&c.card_id).unwrap().set.as_deref(), Some("CORE" | "CORE_HIDDEN" | "VANILLA" | "HERO_SKINS") )) => true);
+                t.cs.game.format_type = None;
+            }
+            let cards = match branch {
+                Some(label) => {
+                    &vm.branches
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .find(|b| b.label == label)
+                        .unwrap()
+                        .cards
+                }
+                None => &vm.cards,
+            };
+            for (n, indices) in f[1..3].iter().enumerate() {
+                for i in indices.split_whitespace() {
+                    let expected = samples[i.parse::<usize>().unwrap()];
+                    let name = &t.cards.get_by_alias(expected).expect(expected).name;
+                    if cards.iter().any(|c| &c.name == name) != (n == 0) {
+                        failures.push(format!("{query}: {expected}, include={}", n == 0));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("; "));
+    t.cs.game.format_type = Some("FT_STANDARD".into());
+    t.cs.active_secrets.insert(99, Default::default());
+    for source in
+        "WON_040 WON_040e NX2_001 NX2_001e TIME_861 TIME_861e1 TIME_857".split_whitespace()
+    {
+        t.cs.secret_creators.insert(99, source.into());
+        t.cs.secret_classes.insert(99, "MAGE".into());
+        let vm = t.secrets_vm().unwrap();
+        assert!(vm.candidates.iter().any(|c| c.card_id == "EX1_287"));
+        eq!(vm.candidates.iter().all(|c| t .cards .get(&c.card_id) .unwrap() .card_class .as_deref() == Some("MAGE")) => true);
+    }
+    t.cs.game.format_type = None;
+    for source in ["DAL_141", "DAL_141ts"] {
+        t.cs.secret_creators.insert(99, source.into());
+        for known in [false, true] {
+            t.cs.secret_classes.clear();
+            if known {
+                t.cs.secret_classes.insert(99, "PALADIN".into());
+            }
+            for hero in [Some("HERO_08"), None] {
+                t.cs.heroes.clear();
+                if let Some(hero) = hero {
+                    t.cs.heroes.insert(2, hero.into());
+                }
+                let vm = t.secrets_vm().unwrap();
+                eq!(vm.count => 1);
+                assert!(!vm.candidates.is_empty());
+                eq!(vm.candidates.iter().all(|c| t .cards .get(&c.card_id) .unwrap() .card_class .as_deref() == Some("PALADIN")) => true);
+            }
+        }
+    }
+    t.cs.secret_classes.clear();
+    t.cs.secret_creators.insert(99, "WON_040".into());
+    eq!(t .secrets_vm() .unwrap() .candidates .iter() .any(|c| c.card_id == "EX1_610") => true);
+    t.cs.active_secrets.clear();
+    t.cs.game.format_type = None;
+    let mut u = started(vec![]).with_rules(rules());
+    u.cs.active_secrets
+        .extend([(1, Default::default()), (2, Default::default())]);
+    u.cs.opp_known_secrets.insert(1, "EX1_287".into());
+    u.cs.secret_creators.insert(2, "WON_040".into());
+    let vm = u.secrets_vm().unwrap();
+    eq!((vm.count,vm.known.unwrap().len(),vm.possible_count,vm.candidates.len()) => (2,1,None,0));
+    t.cs.heroes.clear();
+    assert!(t.dynamic_related("CFM_313").is_none());
+    t
+}
+
+fn one_effect(t: &Tracker, side: i64) -> hm_core::types::EffectVM {
+    let vm = t.effects_vm().unwrap();
+    let mut rows = if side == 1 { vm.mine } else { vm.opp };
+    eq!(rows.len() => 1);
+    rows.remove(0)
+}
+
+fn objective_effects(mut t: Tracker) -> Tracker {
+    let facts: json::Value = fixture_json("data/card-mechanics.json");
+    let mut identities: Vec<_> = facts["builds"]["256589"]["cards"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, c)| {
+            c["mechanics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m == "OBJECTIVE")
+        })
+        .map(|(id, c)| {
+            let dbf = c["dbfId"].as_i64().unwrap();
+            let card = t.cards.get(id).unwrap();
+            eq!(card.dbf_id => dbf);
+            assert!(card.has_mechanic("OBJECTIVE"), "{id}");
+            format!("{id}|{dbf}")
+        })
+        .collect();
+    identities.sort_by(|a, b| {
+        a.split_once('|')
+            .unwrap()
+            .0
+            .cmp(b.split_once('|').unwrap().0)
+    });
+    eq!(identities.len() => 76);
+    // CardDefs 256589 OBJECTIVE=1, all modes.
+    eq!(hm_core::util::sha256_hex(format!("{}\n",identities.join("\n")).as_bytes()) => "d6462726794e02ac2faaa9489da619adfaec4a024e72537e2a3d2b579e0d6387");
+    for id in "AV_147 AV_268 AV_290 AV_344 AV_360 AV_400 AV_657 AV_660 AV_661 AV_664 BE_005 BE_085 BE_090t1 BE_090t2 BE_090t3 BE_146 BE_726 CAP_405tb2 CAP_405tb3 CAP_405tb3b CATA_480 DINO_405 EDR_259e1 END_011 ETC_335 GDB_124t GDB_140 JAIL_327 LEG_TTN_908 SC_011 TIME_009t1 TIME_009t2 TIME_700 TLC_232 TLC_466 TOY_808 TTN_851 TTN_854 TTN_908 VAC_519t3 VAC_922 WW_341 ETC_387t".split_whitespace() {
+        for owner in [1,2] {
+            t = ready(t);
+            send!(t; &[zone(100,id,owner,"HAND","SECRET")]);
+            let vm = t.effects_vm().unwrap();
+            let (list, other) = if owner == 1 {(vm.mine,vm.opp)} else {(vm.opp,vm.mine)};
+            assert!(other.is_empty());
+            eq!(list.len() => 1, "{id}");
+            eq!((list[0].kind,list[0].entity_id,list[0].card_id.as_str()) => (EffectKind::Objective,Some(100),id));
+            send!(t; &[zone(100,id,owner,"SECRET","GRAVEYARD")]);
+            assert!(t.effects_vm().is_none());
+        }
+    }
+    for id in ["ETC_335", "TTN_908", "WW_341", "TTN_854", "TTN_851"] {
+        assert!(t.cards.get(id).unwrap().has_mechanic("OBJECTIVE"));
+        let enemy = id == "TTN_851";
+        for owner in [1, 2] {
+            t = ready(t);
+            let mut p = effect_parser();
+            let check = |t: &Tracker, source: Option<i64>, charge: bool| {
+                let vm = t.effects_vm().unwrap_or_default();
+                eq!((t.cs.active_secrets.contains_key(&100),t.cs.my_secret_cards.contains_key(&100)) => (false,false), "objective is not a secret: {id}");
+                for (side, list) in [(1, &vm.mine), (2, &vm.opp)] {
+                    let context =
+                        format!("{id} owner={owner} side={side} source={source:?} charge={charge}");
+                    let objective = source == Some(side);
+                    let temporary = charge
+                        && (if enemy { 3 - owner } else { owner }) == side
+                        && (enemy || source != Some(owner));
+                    eq!(list.len() => usize::from(objective)+usize::from(temporary), "{context}");
+                    for e in list {
+                        eq!(e.card_id.as_str() => id);
+                        assert_ne!(e.done, Some(true), "{id}");
+                        if e.kind == EffectKind::Objective {
+                            assert!(objective, "{context}");
+                            eq!((e.entity_id,e.progress,e.total,e.stacks) => (Some(100),Some(1),Some(1),None), "{context}");
+                            eq!(json::to_value(e).unwrap()["kind"] => "objective");
+                        } else {
+                            assert!(temporary, "{context}");
+                            eq!((e.kind,e.entity_id,e.stacks) => (EffectKind::Temporary,None,None));
+                        }
+                    }
+                }
+            };
+            // HAND progress cannot activate an objective.
+            for (input, source, charge) in rows![
+                (format!("+100 {id}\n:p={owner}\n:t=S\n:z=HAND\n:QUEST_PROGRESS=1\n:QUEST_PROGRESS_TOTAL=1\n@1 TURN=3"),None,false);
+                (format!("+101 {id}e\n:p={owner}\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3"),None,true);
+                ("@100 z=SECRET".into(),Some(owner),true)
+            ] {
+                run!(p,t,1; &input);
+                check(&t, source, charge);
+            }
+            send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9 }]);
+            for (eid, source) in [(101, Some(owner)), (100, None)] {
+                run!(p,t,1; = "@{eid} z=GRAVEYARD");
+                check(&t, source, false);
+            }
+            send!(t; &[E::ActionRollback { block_seq: 9 }]);
+            check(&t, Some(owner), true);
+            run!(p,t,1; "@100 z=SECRET\n@101 z=PLAY");
+            run!(p,t,1; "@100 z=GRAVEYARD");
+            check(&t, None, true);
+            // Fresh source, no stale SECRET tags.
+            t = ready(t);
+            p = effect_parser();
+            run!(p,t,1; = "+100 {id}\n:p={owner}\n:t=S\n:z=SECRET\n:QUEST_PROGRESS=1\n:QUEST_PROGRESS_TOTAL=1\n+101 {id}e\n:p={owner}\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3");
+            run!(p,t,1; = "@100 p={}",3-owner);
+            check(&t, Some(3 - owner), true);
+        }
+    }
+    // Late objective identity; unknown progress.
+    for owner in [1, 2] {
+        t = ready(t);
+        let mut p = effect_parser();
+        run!(p,t,1; = "+100\n:p={owner}\n:t=S\n:z=SECRET\n@1 TURN=3");
+        assert!(t.effects_vm().is_none());
+        run!(p,t,1; "~100 AV_147\n@1 TURN=3");
+        let read = |t: &Tracker| {
+            let e = one_effect(t, owner);
+            eq!((e.kind,e.entity_id) => (EffectKind::Objective,Some(100)));
+            e
+        };
+        for (input, progress, total) in rows![
+            ("",None,None); ("@100 QUEST_PROGRESS=0\n@100 QUEST_PROGRESS_TOTAL=3",Some(0),Some(3))
+        ] {
+            run!(p,t,1; input);
+            let e = read(&t);
+            eq!((e.progress,e.total,e.done) => (progress,total,None));
+        }
+        t.cs.my_player_id = 0;
+        assert!(t.effects_vm().is_none());
+        t.cs.my_player_id = 1;
+        run!(p,t,1; "!100 CS2_029\n@1 TURN=3");
+        assert!(t.effects_vm().is_none());
+    }
+    t
+}
+
+fn player_effects(mut t: Tracker) -> Tracker {
+    let data: json::Value = fixture_json("data/rules/deckAffect.json");
+    let rules = data["playerEffects"].as_object().unwrap();
+    let field = |v: &json::Value, key, default| v[key].as_str().unwrap_or(default).to_owned();
+    let rows = hm_golden::json_rows(
+        rules,
+        &[
+            ("cardId", ""),
+            ("mode", "permanent"),
+            ("target", "self"),
+            ("unique", ""),
+        ],
+    );
+    eq!(rows.len() => 156);
+    // Fixed HDT inventory, sorted rows + LF.
+    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "f80056d08661c6023b69a8ba4ffdab1a0a64e560a27fd8d91593f31eb996a29c");
+    for (id, rule) in rules {
+        let input = match id.as_str() {
+            "CATA_001e" => "CORE_CATA_001e",
+            "NEW1_029e" => "VAN_NEW1_029e",
+            _ => id,
+        };
+        let mode = field(rule, "mode", "permanent");
+        let target = field(rule, "target", "self");
+        let kind = match mode.as_str() {
+            "permanent" => EffectKind::Permanent,
+            "temporary" => EffectKind::Temporary,
+            _ => EffectKind::Conditional,
+        };
+        let display = rule["cardId"].as_str().unwrap();
+        let unique = rule["unique"].as_bool().unwrap() || mode == "spellSchools";
+        for owner in [1, 2] {
+            t = ready(t);
+            let mut p = effect_parser();
+            let check = |t: &Tracker, counts: [usize; 2]| {
+                let vm = t.effects_vm().unwrap_or_default();
+                for (side, list) in [(1, &vm.mine), (2, &vm.opp)] {
+                    let n = match target.as_str() {
+                        "both" => counts.iter().sum(),
+                        "enemy" => counts[2 - side],
+                        _ => counts[side - 1],
+                    };
+                    eq!(list.len() => usize::from(n>0), "{id} owner={owner} side={side} {counts:?}");
+                    if let Some(e) = list.first() {
+                        eq!((e.card_id.as_str(),e.kind,e.stacks,e.entity_id) => (display,kind,(!unique && n>1).then_some(n as i64),None), "{id}");
+                    }
+                }
+            };
+            let counts = |a, b| if owner == 1 { [a, b] } else { [b, a] };
+            let other = 3 - owner;
+            for (log, a, b) in rows![
+                (format!("+100 {input}\n:p={owner}\n:t=ENCHANTMENT\n:z=HAND\n@1 TURN=3"),0,0);
+                ("@100 z=PLAY".into(),1,0);
+                (format!("+101\n:p={owner}\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3"),1,0);
+                (format!("~101 {input}\n@1 TURN=3"),2,0);
+                (format!("~101 {input}\n@1 TURN=3"),2,0);
+                (format!("+102 {input}\n:p={other}\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3"),2,1)
+            ] {
+                run!(p,t,1; &log);
+                check(&t, counts(a, b));
+            }
+            send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9 }]);
+            for (log, n) in [("!101 CS2_029\n@1 TURN=3", 1), ("@100 z=GRAVEYARD", 0)] {
+                run!(p,t,1; log);
+                check(&t, counts(n, 1));
+            }
+            run!(p,t,1; "@102 z=GRAVEYARD");
+            assert!(t.effects_vm().is_none());
+            send!(t; &[E::ActionRollback { block_seq: 9 }]);
+            check(&t, counts(2, 1));
+            t.cs.my_player_id = 0;
+            assert!(t.effects_vm().is_none(), "unknown local player: {id}");
+        }
+    }
+    t
+}
+
+fn school_effects(mut t: Tracker) -> Tracker {
+    let read = |t: &Tracker, side| {
+        let e = one_effect(t, side);
+        eq!((e.card_id.as_str(), e.kind, e.stacks) => ("BE_337", EffectKind::Conditional, None));
+        e.keywords
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                eq!(v.key.as_deref() => Some("overlay.schoolCharges"));
+                let v = v.vars.as_ref().unwrap();
+                let (_, school) = v["school"].key.as_ref().unwrap().rsplit_once('.').unwrap();
+                format!("{school}:{}", v["n"].raw.as_ref().unwrap())
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let all = "ARCANE:1 FIRE:1 FROST:1 NATURE:1 HOLY:1 SHADOW:1 FEL:1";
+    for side in [1, 2] {
+        t = ready(t);
+        let mut p = effect_parser();
+        for n in 1..=7 {
+            let id = 100 + n;
+            run!(p,t,1; = "+{id} BE_337e2\n:t=ENCHANTMENT\n:p={side}\n:TAG_SCRIPT_DATA_NUM_1={n}\n:z=PLAY\n@1 TURN=3");
+        }
+        eq!(read(&t,side) => all);
+        send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9 }]);
+        for (n, want) in [
+            (6, "ARCANE:1 FIRE:1 FROST:1 NATURE:1 HOLY:1 FEL:1"),
+            (2, "ARCANE:1 FROST:1 NATURE:1 HOLY:1 FEL:1"),
+        ] {
+            let id = 100 + n;
+            run!(p,t,1; = "@{id} z=GRAVEYARD");
+            eq!(read(&t,side) => want);
+        }
+        send!(t; &[E::ActionRollback { block_seq: 9 }]);
+        eq!(read(&t,side) => all);
+        for (id, n) in [(11, 2), (12, 0), (13, -1), (14, 99)] {
+            run!(p,t,1; = "+{id}\n:t=ENCHANTMENT\n:p={side}\n:z=PLAY\n:TAG_SCRIPT_DATA_NUM_1={n}\n~{id} BE_337e2");
+        }
+        run!(p,t,1; = "+15 BE_337e2\n:p={side}\n:z=PLAY\n@1 TURN=3");
+        eq!(read(&t,side) => "ARCANE:1 FIRE:2 FROST:1 NATURE:1 HOLY:1 SHADOW:1 FEL:1 unknownSpellSchool:4");
+        run!(p,t,1; "@15 TAG_SCRIPT_DATA_NUM_1=5");
+        assert!(read(&t, side).ends_with("HOLY:2 SHADOW:1 FEL:1 unknownSpellSchool:3"));
+        let history = rec::capture_reconnect_history(&t.cs);
+        for id in (101..=107).chain(11..=15) {
+            send!(t; &[zone(id,"BE_337e2",side,"PLAY","GRAVEYARD")]);
+        }
+        assert!(t.effects_vm().is_none());
+        rec::restore_reconnect_history(&mut t.cs, &history);
+        assert!(t.effects_vm().is_none(), "stale");
+    }
+    t
+}
+
+fn assembled_matrix(mut t: Tracker) -> Tracker {
+    let rules = rules();
+    let parts = &rules.assemble().components;
+    eq!(parts["EX1_131"].en[0] => "Combo:");
+    eq!(parts["BAR_551"].en[1] => "Draw a 1, 2, and 3-Cost spell.");
+    eq!(parts.len() => 314);
+    for id in "CORE_RLK_121 RLK_121 CORE_SW_047 SW_047 MEND_801 TIME_720 TLC_220".split_whitespace()
+    {
+        assert!(!parts.contains_key(id), "{id}");
+    }
+    eq!(parts["BE_207"].en[1] => "Give all minions in your hand +1 Attack.");
+    for row in "EX1_131:BAR_551:-d FIR_927:FIR_952:ga BE_749:TIME_037:ga TIME_037:DINO_434:dg DINO_434:FIR_927:g- TLC_226:BE_749:d- BE_270:JAIL_462:d- JAIL_462:JAIL_379:d- JAIL_379:FIR_952:ga FIR_952:DINO_434:gg".split_whitespace() {
+    let fields: Vec<_> = row.split(':').collect();
+    let (top, bottom, kinds) = (fields[0], fields[1], fields[2].as_bytes());
+    let a = t.cards.get(top).unwrap().dbf_id;
+    let b = t.cards.get(bottom).unwrap().dbf_id;
+    for (first, second, want) in rows![
+        (a, b, Some([parts[top].en[0].as_str(), parts[bottom].en[1].as_str()]));
+        ( 0, b, Some(["Taunt Deathrattle:", parts[bottom].en[1].as_str()]));
+        (1, b, None);
+        (a, 1, None);
+        (1, 1, None);
+        (0, 0, None);
+    ] {
+        t = ready(t);
+        for pid in [1, 2] { t.cs.heroes.insert(pid, "HERO_07".into()); }
+        t.deck.add(315, 1);
+        let mut p = effect_parser();
+        for (eid, owner, id, ty, z) in rows![
+            (90, 1, "AV_337", "MINION", "HAND");
+            (91, 2, "AV_337", "MINION", "HAND");
+            (92, 1, "AV_337", "MINION", "PLAY");
+            (93, 2, "BE_004p", "HERO_POWER", "PLAY");
+        ] {
+            run!(p, t, 1; = "+{eid} {id}
+:t={ty}
+:p={owner}
+:z={z}
+:CRAFTABLE_FIRST_HALF_DBID={first}
+:CRAFTABLE_SECOND_HALF_DBID={second}
+@1 TURN=3");
+        }
+        for (eid, side, text) in rows![
+            ( 90, Me, t.deck_vm().unwrap().hand.unwrap()[0].assemble.clone());
+            (91, Opp, t.opp_vm().hand[0].assemble.clone());
+            (92, Me, t.board_vm().unwrap().mine[0].assemble.clone());
+        ] {
+            let q = ctx(side, Some(eid));
+            let detail = t.card_related_context("AV_337", Some(&q));
+            eq!(detail.assemble => text);
+            let pools = detail.dynamic_parts.unwrap_or_default();
+            eq!(pools.len() => usize::from(first == a && kinds[0] != b'-') + usize::from(second == b && kinds[1] != b'-'));
+            for pool in pools {
+                let half = usize::from(pool.half - 1);
+                eq!(format!("{:?}", pool.dynamic.kind).as_bytes()[0].to_ascii_lowercase() => kinds[half], "{row}");
+                eq!(pool.source.card_id.as_str() => [top, bottom][half]);
+            }
+            eq!(text.map(|c| c.en) => want.map(|v| v.map(str::to_owned)));
+            for (side, at) in [(if side == Me { Opp } else { Me }, 36000000), (side, 2)] {
+                let mut bad = ctx(side, Some(eid));
+                bad.match_started_at = at;
+                eq!(t.card_related_context("AV_337", Some(&bad)).effect_id => None);
+            }
+        }
+        eq!(t.effects_vm().unwrap().opp[0].assemble.is_some() => first == a && second == b);
+        run!(p, t, 1; "!90 EX1_131\n@1 TURN=4");
+        assert!(!t.cs.assembled.contains_key(&90));
+    }
+    }
+    t
+}
+
+#[test]
+fn sideboard() {
+    let mut t = started(vec![
+        card("ETC_080", 90749, "MINION"),
+        card("JAIL_831", 125998, "MINION"),
+        card("CS2_029", 315, "SPELL"),
+    ])
+    .with_rules(rules());
+    t.deck.add(315, 2);
+    for owner in [90749, 125998] {
+        t.sideboards.insert(owner, [(315, 1)].into_iter().collect());
+    }
+    send!(t; &[played(40, "CS2_029", 1, "PLAY")]);
+    eq!(sideboard_remaining(&t) => [1, 1], "main copy");
+    send!(t; &json::from_value::<Vec<E>>(json::json!([
+        {"type":"discover","choiceId":10,"playerId":1,"sourceCardId":"ETC_080","sourceEntityId":30,"cards":[{"entityId":171,"cardId":"CS2_029"}]},
+        {"type":"discoverEnd","choiceId":10}
+    ])).unwrap());
+    eq!(sideboard_remaining(&t) => [1, 1], "not taken");
+    send!(t; &[zone(171, "CS2_029", 1, "SETASIDE", "HAND")]);
+    eq!(sideboard_remaining(&t) => [0, 1], "ETC only");
+    assert!(t.dynamic_related("ETC_080").unwrap().cards.is_empty());
+    eq!(t.dynamic_related("JAIL_831").unwrap().cards.len() => 1);
+    send!(t; &[
+        played(171, "CS2_029", 1, "PLAY"),
+        zone(171, "CS2_029", 1, "PLAY", "HAND"),
+        played(171, "CS2_029", 1, "PLAY"),
+    ]);
+    eq!(sideboard_remaining(&t) => [0, 1]);
+    let history = rec::capture_reconnect_history(&t.cs);
+    let mut back = Default::default();
+    rec::restore_reconnect_history(&mut back, &history);
+    eq!(back.sideboard_taken => t.cs.sideboard_taken);
+}
+
+#[test]
+fn damage_once() {
+    for chunk in [1, 8, usize::MAX] {
+        let mut p = P::new();
+        let mut t = empty(vec![
+            card("HERO_01", 1, "HERO"),
+            card("CS2_168", 2, "MINION"),
+        ]);
+        send!(t; &header(&mut p));
+        let body = "@GameEntity STEP=MAIN_READY
+@GameEntity TURN=4
+@2 CURRENT_PLAYER=1
++70 HERO_01
+:t=H
+:p=1
+:z=PLAY
+:HEALTH=30
+:DAMAGE=0
+:ARMOR=8
+@2 HERO_ENTITY=70
++80 CS2_168
+:t=M
+:p=2
+:z=PLAY
+>ATTACK 80 70 -1
+META_DATA - Meta=DAMAGE Data=3 InfoCount=1
+    Info[0] = 70
+@70 ARMOR=5
+META_DATA - Meta=DAMAGE Data=7 InfoCount=1
+    Info[0] = 70
+@70 ARMOR=0
+@70 DAMAGE=2
+.
+@70 ARMOR=4
+@70 ARMOR=0
+>POWER 70 0 -1
+META_DATA - Meta=DAMAGE Data=5 InfoCount=1
+    Info[0] = 70
+@70 DAMAGE=7
+.
+@70 DAMAGE=9
+%70 HERO_01
+:DAMAGE=9
+@3 CURRENT_PLAYER=1
+@GameEntity TURN=5
+META_DATA - Meta=DAMAGE Data=2 InfoCount=1
+    Info[0] = 70
+@70 DAMAGE=11
++90 EX1_287
+:t=S
+:p=1
+:z=SECRET
+>TRIGGER 90 0 SECRET
+.
+@90 z=GRAVEYARD
+>TRIGGER 90 0 SECRET
+@90 p=2
+!90 EX1_289
+.
++91
+:t=S
+:p=1
+:z=SECRET
+>TRIGGER 91 0 SECRET
+~91 EX1_611
+!91 EX1_610
+.
+>POWER 91 0
+@91 z=GRAVEYARD
+.
++92
+:t=S
+:p=1
+:z=SECRET
+>TRIGGER 92 0 SECRET
+!92 EX1_289
+~92 EX1_287
+.
+>PLAY 80 0
+>TRIGGER 91 0 SECRET
+.
+.
+>GAME_RESET 80 0
+>TRIGGER 91 0 SECRET
+.
+.
++93 EX1_287
+:t=ENCHANTMENT
+:p=1
+:z=PLAY
+>TRIGGER 93 0 SECRET
+.";
+        let events = run!(p, t, chunk; body);
+        eq!(events.iter().filter_map(|e| match e { E::Damage {amount,..} => Some(*amount), _=>None }).collect::<Vec<_>>() => [3,7,5,2,2]);
+        eq!(t.cs.my_damage_on_turn => 17);
+        eq!(events.iter().filter_map(|e| match e { E::SecretTriggered { card_id, controller, .. } => { eq!(*controller => 1); Some(card_id.as_str()) }, _=>None }).collect::<Vec<_>>().join(" ") => "EX1_287 EX1_287 EX1_611  EX1_610");
+        send!(t; &events
+        .iter()
+        .filter(|e| matches!(e,E::SecretTriggered {card_id,..} if card_id=="EX1_287"))
+        .cloned()
+        .collect::<Vec<_>>());
+        eq!(t.counters_vm().unwrap().my_secrets_triggered => Some(4));
+        let h = rec::capture_reconnect_history(&t.cs);
+        let mut back = Default::default();
+        rec::restore_reconnect_history(&mut back, &h);
+        eq!(back.secret_triggers => t.cs.secret_triggers);
+    }
+}
+#[test]
+fn rewind() {
+    for (source, ty) in rows![
+        ("TIME_003", "MINION");
+        ("TIME_014", "SPELL");
+        ("END_000p", "HERO_POWER");
+    ] {
+        for player in [1, 2] {
+            rewind_case(source, ty, player);
+        }
+    }
+}
+fn rewind_case(source: &str, ty: &str, player: i64) {
+    let mut p = P::new();
+    let mut t = empty(vec![
+        card(source, 11, ty),
+        card("CS2_168", 12, "MINION"),
+        card("CS2_029", 13, "SPELL"),
+    ]);
+    send!(t; &header(&mut p));
+    macro_rules! log { ($($args:tt)*) => {
+        run!(p, t, usize::MAX; = $($args)*)
+    }; }
+    let pid = player + 1;
+    let src_zone = if ty == "HERO_POWER" { "PLAY" } else { "HAND" };
+    for (id, cid, zone, kind) in rows![
+        (49, if ty == "HERO_POWER" { source } else { "" }, src_zone, ty);
+        (60, "CS2_168", "PLAY", "MINION");
+        (61, "CS2_029", "DECK", "SPELL");
+    ] {
+        log!(
+            "+{id} {cid}
+:z={zone}
+:p={player}
+:t={kind}
+:HEALTH=2"
+        );
+    }
+    log!(
+        "@GameEntity STEP=MAIN_READY
+@GameEntity TURN=4
+@{pid} CURRENT_PLAYER=1
+@{pid} p={player}
+@{pid} 4288=3"
+    );
+    let play = format!("BLOCK_START BlockType=PLAY Entity=[entityName=S id=49 zone=PLAY zonePos=0 cardId={source} player={player}] EffectCardId= EffectIndex=0 Target=0 SubOption=-1");
+    log!(
+        ">PLAY 49 0 -1
+@{pid} 4288=4
+@{pid} RESOURCES_USED=3
+~49 {source}
+:t={ty}
+:z=PLAY
+@60 DAMAGE=2
+@60 z=GRAVEYARD
+@61 z=HAND
++62 CS2_029
+:p={player}
+:t=S
+:z=HAND
+."
+    );
+    let mut reset = log!(
+        ">GAME_RESET 49 0 -1
+RESET_GAME
+@{pid} RESOURCES_USED=0"
+    );
+    for (id, zone) in [(49, src_zone), (60, "PLAY"), (61, "DECK")] {
+        reset.extend(log!("FULL_ENTITY - Updating [entityName=R id={id} zone=PLAY zonePos=0 cardId= player={player}] CardID=
+:z={zone}
+:DAMAGE=0"));
+    }
+    reset.extend(log!("."));
+    eq!(t.cs.leyline_effect_increase.get(&player) => Some(&3));
+    eq!(reset .iter() .filter(|e| matches!(e, E::ActionRollback { .. })) .count() => 1);
+    log!(
+        "{play}
+@{pid} RESOURCES_USED=3
+~49 {source}
+:t={ty}
+:z=PLAY
+:USED_REWIND=1
+@61 z=HAND
+."
+    );
+    if ty != "HERO_POWER" {
+        log!(
+            "@49 z=HAND
+{play}
+@49 z=PLAY
+."
+        );
+    }
+    log!(
+        "@61 z=DECK
+@60 z=GRAVEYARD
+@60 z=PLAY"
+    );
+    let (played, drawn, died, shuffled, ghost) = rows![
+        (&t.cs.my_played, t.cs.my_cards_drawn, t.cs.my_minions_died, t.cs.my_shuffled, t.cs.my_hand.contains_key(&62));
+        (&t.cs.opp_played, t.cs.opp_cards_drawn, t.cs.opp_minions_died, t.cs.opp_shuffled, t.cs.opp_hand.contains_key(&62));
+    ][usize::from(player == 2)];
+    eq!((drawn, died, shuffled, ghost) => (1, 1, 1, false), "{source}, player={player}");
+    eq!(played.get(source).copied().unwrap_or(0) => if ty == "HERO_POWER" { 0 } else { 2 });
+}
+
+#[test]
+fn facts() {
+    use hm_core::markers::{mechanic_markers, mechanic_markers_from_pool};
+    use hm_core::types::{TrackedMechanic, TRACKED_MECHANICS};
+    let cases: Vec<_> = "TIME_003:REWIND
+TLC_107:KINDRED
+CATA_156:HERALD
+ETC_075:FINALE
+SW_028:QUESTLINE
+TIME_009:FABLED
+TIME_005:FABLED_PLUS
+JAIL_321:PREPARE
+CATA_134:SHATTER
+VAC_336:TOURIST
+WW_382:MEGA_WINDFURY
+GVG_007:CASTS_WHEN_DRAWN
+TSC_007:IMMUNE_WHILE_ATTACKING
+TSC_657:DORMANT
+EDR_449:IMBUE
+EDR_800:IMBUE
+LOOT_306:RECRUIT
+LOOT_314:RECRUIT
+DRG_021:INVOKE
+UNG_075:ADAPT
+BE_702:ASSEMBLE
+BE_702:COMBO
+EDR_860:!IMBUE
+EDR_264:!TAUNT
+BT_737:!DORMANT
+CORE_AT_075:!RECRUIT
+BE_740:!TAUNT
+DMF_054t:CORRUPTED_CARD
+DMF_188:!CORRUPTED_CARD
+EDR_846t2:!CORRUPTED_CARD"
+        .lines()
+        .map(|row| {
+            let (id, tag) = row.split_once(':').unwrap();
+            (id, tag.trim_start_matches('!'), !tag.starts_with('!'))
+        })
+        .collect();
+    for locale in ["enUS", "zhCN"] {
+        let snap = hm_golden::cards_fixture::read_snapshot(
+            &repo_root().join(format!("data/cards-snapshot-{locale}.json.gz")),
+        )
+        .unwrap();
+        eq!(snap.build => 256_589);
+        let cards: Vec<_> = snap
+            .cards
+            .into_iter()
+            .filter(|c| cases.iter().any(|(id, _, _)| *id == c.id))
+            .map(|mut c| {
+                for &(_, tag, has) in cases.iter().filter(|(id, _, _)| *id == c.id) {
+                    eq!(c.mechanics.as_ref().is_some_and(|m|m.iter().any(|v|v==tag)) => has, "{} {tag}", c.id);
+                }
+                c.mechanics = None;
+                c
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        for build in [255_026, 255_790, 256_589, 999_999] {
+            let mut db =
+                hm_golden::cards_fixture::prepare_cards_cache(dir.path(), locale, &cards, build)
+                    .unwrap();
+            assert!(db.load_cache_only(locale));
+            eq!(hm_core::CardsDb::past_pool(&db, &Default::default(), Some("MAGE")).is_some() => build == 256_589);
+            for &(id, tag, has) in &cases {
+                let c = db.get(id).unwrap();
+                eq!(mechanic_markers(c.mechanics.as_deref().unwrap_or_default(), usize::MAX).iter().any(|m| m.as_str() == tag) => has && build != 999_999, "{locale} {build} {id} {tag}");
+            }
+        }
+    }
+    let mut all = card("MARKERS", 999, "MINION");
+    all.mechanics = Some(
+        TRACKED_MECHANICS
+            .iter()
+            .map(|m| m.as_str().into())
+            .collect(),
+    );
+    let mut t = started(vec![all.clone()]);
+    send!(t; &[zone(90, &all.id, 2, "SETASIDE", "HAND")]);
+    eq!(t.opp_vm().hand[0].markers.as_deref() => Some(TRACKED_MECHANICS.as_slice()));
+    send!(t; &[zone(91, &all.id, 2, "SETASIDE", "PLAY")]);
+    eq!(t.opp_vm().summoned[0].markers.as_deref() => Some(TRACKED_MECHANICS.as_slice()));
+    assert!(mechanic_markers(&["TAUNT"], 0).is_empty());
+    assert!(mechanic_markers_from_pool(&[Some(vec!["TAUNT"])], 0).is_empty());
+    assert!(json::from_str::<TrackedMechanic>(r#""TRIGGER_VISUAL""#).is_err());
+}
+
+#[rustfmt::skip]
+fn keys(t: &Tracker, view: &str, want: &str) -> String {
+    let labels = match view {
+        "hand" => {
+            let markers = t.opp_vm().hand[0].markers.clone();
+            eq!(markers.is_none() => want.is_empty());
+            return markers.unwrap_or_default().iter().map(|m| m.as_str()).collect::<Vec<_>>().join(" ");
+        }
+        "board" => t.board_vm().expect(view).opp[0].keywords.clone(),
+        "effect" => t.effects_vm().expect(view).mine[0].keywords.clone(),
+        "mine" => t.deck_vm().expect(view).hand.expect(view).into_iter()
+            .find(|c| c.card_id == "A").expect(view).keywords,
+        "hero" => t.game_vm().my_hero_keywords,
+        "cleared" => { assert!(!t.cs.entity_keywords.contains_key(&90)); None }
+        _ => unreachable!(),
+    };
+    labels.unwrap_or_default().into_iter().map(|v| v.key.expect(view)).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn keywords() {
+    for chunk in [1, 9] {
+        let mut a = card("A", 9001, "MINION");
+        a.mechanics = Some(vec!["TAUNT".into(), "BATTLECRY".into()]);
+        let mut t = started(vec![
+            a,
+            card("B", 9002, "MINION"),
+            card("CS2_106", 9003, "WEAPON"),
+        ]);
+        let mut p = P::new();
+        send!(t; &header(&mut p));
+        send!(t; &[E::LocalPlayer { player_id: 1, name: None }]);
+        for step in "+90 A
+:TAUNT=1
+:BATTLECRY=1
+:RUSH=0
+:t=M
+:z=HAND
+:p=2
+@1 TURN=3
+?hand=TAUNT BATTLECRY
+
+@90 TAUNT=0
+@90 RUSH=1
++10 HERO_08
+:t=H
+:z=PLAY
+:p=1
+:HEALTH=30
+:ELUSIVE=1
+:DIVINE_SHIELD=1
+@2 HERO_ENTITY=10
+?hero=marker.DIVINE_SHIELD marker.ELUSIVE
+
+>PLAY 90 0
+@90 RUSH=0
+@90 LIFESTEAL=1
+@10 DIVINE_SHIELD=0
+.
+>GAME_RESET 90 0
+.
+?hand=RUSH BATTLECRY;hero=marker.DIVINE_SHIELD marker.ELUSIVE
+
+!90 B
+:TAUNT=0
+:RUSH=0
+:BATTLECRY=0
+:LIFESTEAL=0
+@90 COST=2
+?hand=
+
+@90 z=PLAY
+@90 MEGA_WINDFURY=1
+@90 RUSH=1
+@90 FROZEN=1
+?board=marker.RUSH marker.MEGA_WINDFURY overlay.boardFrozen
+
+@90 SILENCED=1
+@90 ELUSIVE=1
+?board=marker.ELUSIVE overlay.boardFrozen overlay.boardSilence
+
+FULL_ENTITY - Updating Entity=90 CardID=B
+:ELUSIVE=1
+:MEGA_WINDFURY=0
+:RUSH=0
+:SILENCED=1
+@1 TURN=4
+?board=marker.ELUSIVE overlay.boardFrozen overlay.boardSilence
+
+@90 z=GRAVEYARD
+?cleared=
+
++91 A
+:t=M
+:z=HAND
+:p=1
+:TAUNT=0
+:CHARGE=1
++11 HERO_01
+:t=H
+:z=HAND
+:p=1
+:IMMUNE=1
+@1 TURN=5
+?mine=marker.CHARGE marker.BATTLECRY;hero=marker.DIVINE_SHIELD marker.ELUSIVE
+
+@10 z=GRAVEYARD
+@2 HERO_ENTITY=11
+@11 z=PLAY
+@11 HEALTH=40
+?hero=marker.IMMUNE
+
++92 CS2_106
+:t=W
+:p=1
+:z=PLAY
+:LIFESTEAL=1
+:DEATHRATTLE=1
+@1 TURN=6
+?effect=marker.DEATHRATTLE marker.LIFESTEAL"
+            .split("\n\n")
+        {
+            let (text, checks) = step.rsplit_once("\n?").unwrap();
+            run!(p, t, chunk; text);
+            for check in checks.split(';') {
+                let (view, want) = check.split_once('=').unwrap();
+                let got = keys(&t, view, want);
+                eq!(got => want, "{view}, chunk={chunk}");
+            }
+        }
+    }
+}
+
+fn assembly_boundaries(mut t: Tracker) {
+    use hm_core::tracker::live_assemble::{LiveAssembleEntity, LiveAssembly};
+    let detail = |t: &Tracker| t.card_related_context("FIR_952", Some(&ctx(Me, Some(90))));
+    let memory = memory_assembly();
+    let entity = |c: hm_memory::protocol::AssembleEntity| LiveAssembleEntity {
+        entity_id: c.entity_id.into(),
+        controller: c.controller.into(),
+        card_id: c.card_id,
+        halves: c.halves.map(i64::from),
+        target_id: c.target_id.into(),
+    };
+    t = ready(t);
+    macro_rules! live {
+        ($v:expr) => {
+            t.set_live_assembly($v)
+        };
+    }
+    let mut state = LiveAssembly {
+        generation: t.assembly_generation(),
+        match_started_at: 36000000,
+        choice_id: 7,
+        source_entity_id: 70,
+        target: entity(memory.target),
+        choices: memory.choices.into_iter().map(entity).collect(),
+        selected_entity_id: Some(90),
+        hovered: Some((90, 1)),
+    };
+    t.cs.heroes.insert(1, "HERO_07".into());
+    send!(t; &[zone(70,"FIR_952",1,"DECK","HAND")]);
+    for mode in 0..7 {
+        let mut s = state.clone();
+        match mode {
+            1 => s.match_started_at += 1,
+            2 => s.target.controller = 2,
+            3 => s.choices[0].target_id = 9,
+            4 => s.choices[1].entity_id = 91,
+            5 => s.hovered = Some((91, 1)),
+            6 => s.choices[0].halves = [1, 1],
+            _ => {}
+        }
+        live!(Some(s));
+        eq!(t.discover_vm().is_some() => mode == 0, "live identity {mode}");
+        if mode == 0 {
+            let d = t.discover_vm().unwrap();
+            eq!((d.cards[0].assemble_half,d.cards[1].assemble_half,d.cards[1].assemble_selected,d.cards[1].assemble_hovered) => (Some(2),Some(1),Some(true),Some(true)));
+            eq!(detail(&t).dynamic_parts.unwrap().iter().map(|p| p.half).collect::<Vec<_>>() => [1,2]);
+        }
+    }
+    for gate in 0..3 {
+        live!(Some(state.clone()));
+        match gate {
+            0 => {
+                live!(None);
+            }
+            1 => t.catchup = true,
+            _ => t.now = Box::new(|| 36002000),
+        }
+        assert!(t.discover_vm().is_none());
+        assert!(detail(&t).effect_id.is_none());
+        t.catchup = false;
+        t.now = Box::new(|| 36000000);
+    }
+    assert!(t.cs.assembled.is_empty(), "ephemeral state");
+    let discover = E::Discover {
+        choice_id: 7,
+        player_id: Some(1),
+        source_card_id: Some("FIR_952".into()),
+        source_entity_id: Some(70),
+        cards: state
+            .choices
+            .iter()
+            .map(|c| hm_core::events::DiscoverChoice {
+                entity_id: c.entity_id,
+                card_id: c.card_id.clone(),
+            })
+            .collect(),
+    };
+    for setaside in [false, true] {
+        if setaside {
+            send!(t; &[zone(70,"FIR_952",1,"HAND","SETASIDE")]);
+        }
+        send!(t; std::slice::from_ref(&discover));
+        for mode in 0..5 {
+            let mut s = state.clone();
+            match mode {
+                1 => s.source_entity_id = 9,
+                2 => s.choice_id = 8,
+                3 => s.choices.swap(0, 1),
+                4 => s.choices[0].card_id = "CS2_029".into(),
+                _ => {}
+            }
+            live!(Some(s));
+            eq!(detail(&t).dynamic_parts.is_some() => mode == 0, "log anchor {setaside}/{mode}");
+        }
+    }
+    live!(Some(state.clone()));
+    live!(None);
+    assert!(t.discover_vm().is_none(), "concealed choice");
+    live!(Some(state.clone()));
+    assert!(t.discover_vm().is_some(), "reopen choice");
+    send!(t; &[E::ActionCheckpoint { entity_id: 70, block_seq: 9 }, E::DiscoverEnd { choice_id: Some(7) }]);
+    send!(t; &[zone(70,"FIR_952",1,"SETASIDE","HAND")]);
+    live!(Some(state.clone()));
+    assert!(t.discover_vm().is_none(), "closed choice");
+    send!(t; &[E::ActionRollback { block_seq: 9 }]);
+    let stale = state.clone();
+    state.generation = t.assembly_generation();
+    assert!(live!(Some(state.clone())));
+    assert!(!live!(Some(stale)));
+    assert!(t.discover_vm().is_some());
+    t = ready(t);
+    state.generation = t.assembly_generation();
+    t.cs.heroes.insert(1, "HERO_07".into());
+    send!(t; &[zone(70,"FIR_952",1,"DECK","HAND")]);
+    let mut unknown = state.clone();
+    unknown.choices[1].halves = [i64::from(i32::MAX), 1];
+    live!(Some(unknown));
+    let unknown = detail(&t);
+    assert!(unknown.assemble.is_none(), "unknown half");
+    eq!(unknown.dynamic_parts.unwrap().iter().map(|p|p.half).collect::<Vec<_>>() => [2]);
+    t.now = Box::new(|| 36001000);
+    send!(t; &[json::from_str::<E>(r#"{"type":"gameStart"}"#).unwrap(), E::LocalPlayer { player_id: 1, name: None }]);
+    live!(Some(state));
+    assert!(t.discover_vm().is_none(), "previous game");
+    t = ready(t);
+
+    let parts = t
+        .card_related_context("DINO_434", Some(&ctx(Me, None)))
+        .dynamic_parts
+        .unwrap();
+    eq!(parts.len() => 2);
+    for (part, ty, known) in
+        rows![(&parts[0], "MINION", "EX1_008"); (&parts[1], "SPELL", "CS2_005")]
+    {
+        eq!(part .dynamic .cards .iter() .any(|c| hm_core::card_id::strip_set_prefix(&c.card_id) == known) => true);
+        eq!(part .dynamic .cards .iter() .all(|c| c.cost == 1 && c.card_type.as_deref() == Some(ty)) => true);
+    }
+    let original: json::Value = fixture_json("data/rules/assemble.json");
+    for mode in 0..6 {
+        let mut data = original.clone();
+        match mode {
+            1 => data["relationsGameBuild"] = "old".into(),
+            2 => data["relationsSourceSha256"] = "different".into(),
+            3 => data["relationOverrides"]["FIR_952"]["staticHalf"] = 3.into(),
+            4 => data["relationOverrides"]["FIR_952"]["halves"][0][0]["kind"] = "unreviewed".into(),
+            5 => data["relationOverrides"]["BAD_ID"] = data["relationOverrides"]["FIR_952"].clone(),
+            _ => {}
+        }
+        let rules = RuleSet::from_texts(&[("assemble.json".into(), data.to_string())].into());
+        eq!(rules.assemble().relations_reviewed("FIR_952") => mode == 0, "review {mode}");
+        assert!(!rules.assemble().relations_reviewed("UNKNOWN"));
+    }
+}
+
+fn memory_assembly() -> hm_memory::protocol::AssembleState {
+    use hm_memory::{
+        mono::fixture::{node, Changing, Heap, OFF},
+        Mem, Reader,
+    };
+    let mut h = Heap::new();
+    let id = h.mono_string("FIR_952");
+    let mut entities = Vec::new();
+    let mut tag_storage = Vec::new();
+    for (eid, first, second) in [(70, 0, 0), (91, 1, 0), (90, 0, 1)] {
+        let tags = [
+            (53, eid),
+            (50, 1),
+            (4572, first),
+            (4573, second),
+            (4694, if eid == 70 { 0 } else { 70 }),
+        ];
+        let (dict, arr) = h.int_dictionary(&tags);
+        let tags = node(&mut h, "TagMap m_values", &[dict]);
+        entities.push(node(&mut h, "Entity m_cardIdInternal m_tags", &[id, tags]));
+        tag_storage.push((arr, dict + 32));
+    }
+    let cards: Vec<_> = entities[1..]
+        .iter()
+        .map(|e| node(&mut h, "Card m_entity", &[*e]))
+        .collect();
+    let array_list = h.list(&cards);
+    let array = h.mem.read_ptr(array_list + 16).unwrap();
+    let list = node(&mut h, "List _items _size _version", &[array, 2, 0]);
+    let state = node(
+        &mut h,
+        "ChoiceState m_isFriendly? m_hideChoiceUI? m_choiceID m_sourceEntityId m_cards",
+        &[1, 0, 7, 70, list],
+    );
+    let top = node(&mut h, "UIBButton m_interactionState", &[2]);
+    let bottom = node(&mut h, "UIBButton m_interactionState", &[0]);
+    let prop = node(
+        &mut h,
+        "AssembleChoiceParams m_choiceFirstHalfButton m_choiceSecondHalfButton",
+        &[top, bottom],
+    );
+    let props_list = h.list(&[prop]);
+    let props = h.mem.read_ptr(props_list + 16).unwrap();
+    let manager=node(&mut h,"AssembleUIManager m_instance* m_isShowingAssembleUI? m_choicesConcealed? m_isPerformingOutroSequence? m_cachedChoiceState m_assembleTarget m_currentAssembleChoice m_assembleCardProperties",&[0,65537,0,0,state,entities[0],entities[2],props]);
+    let cs = h.classes(&[("AssembleUIManager", manager)]);
+    let read = |h: &Heap| Reader::new(&h.mem, &cs, OFF).read_assemble();
+    let got = read(&h).unwrap().unwrap();
+    eq!((got.target.entity_id,got.selected_entity_id,got.hovered.map(|h|(h.entity_id,h.half))) => (70,Some(90),Some((90,1))));
+    eq!(got.choices.iter().map(|c|(c.entity_id,c.card_id.as_str())).collect::<Vec<_>>() => [(91,"FIR_952"),(90,"FIR_952")]);
+    for (at, value, hidden) in [
+        (manager + 32, 1, true),
+        (state + 16, 0, true),
+        (list + 24, 33, false),
+        (entities[1] + 16, 0, false),
+    ] {
+        let old = h.mem.read_ptr(at).unwrap();
+        h.mem.put_u64(at, value);
+        if hidden {
+            eq!(read(&h) => Ok(None));
+        } else {
+            assert!(read(&h).is_err());
+        }
+        h.mem.put_u64(at, old);
+    }
+    for (at, offset, error) in [
+        (tag_storage[1].0 + 32, 44, "assemble:choicesChanged"),
+        (tag_storage[1].1, 0, "assemble:choiceEntity"),
+    ] {
+        let changing = Changing::new(&h.mem, at, offset, &999_i32.to_le_bytes());
+        eq!(Reader::new(&changing,&cs,OFF).read_assemble() => Err(error));
+    }
+    got
+}

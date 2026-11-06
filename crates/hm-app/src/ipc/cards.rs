@@ -112,6 +112,7 @@ pub async fn get_card_details(
     window: Window,
     card_id: Option<Value>,
     premium: Option<Value>,
+    context: Option<Value>,
 ) -> Result<IpcReply<Option<CardDetailVM>>, ()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-card-details") {
         return Ok(IpcReply::Failed(denied));
@@ -122,21 +123,25 @@ pub async fn get_card_details(
         return Ok(IpcReply::Data(None));
     }
     let ctx = app.state::<AppContext>();
-    let dynamic = ctx.engine().dynamic_related_async(id.clone()).await;
+    let context = validate::parse_card_query_context(context.as_ref());
+    let side = context.as_ref().map(|q| q.side);
+    let resolved = ctx.engine().card_related_async(id.clone(), context).await;
     // 卡库关系投影仍在阻塞池；等待引擎队列只占一个挂起的 async future。
     crate::ipc::blocking_reply(app, move |app| {
         let stores = app.state::<AppContext>().stores();
         let (card, parents, related) = stores.with_cards(|db| {
-            let groups = db.related_groups(&id);
+            let groups = db.related_groups(resolved.effect_id.as_deref().unwrap_or(""));
             (
                 db.get(&id).map(|c| c.to_lite()),
                 lite_list(&groups.parents),
                 lite_list(&groups.tokens),
             )
         });
-        IpcReply::Data(Some(details_payload(
-            card, parents, related, None, None, dynamic,
-        )))
+        let mut detail = details_payload(card, parents, related, None, None, resolved.dynamic);
+        detail.assemble = resolved.assemble;
+        detail.dynamic_parts = resolved.dynamic_parts;
+        detail.query_side = side;
+        IpcReply::Data(Some(detail))
     })
     .await
 }
@@ -159,6 +164,9 @@ fn details_payload(
     dynamic: Option<DynamicRelatedVM>,
 ) -> CardDetailVM {
     CardDetailVM {
+        assemble: None,
+        dynamic_parts: None,
+        query_side: None,
         card,
         parents,
         related,

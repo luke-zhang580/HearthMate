@@ -493,6 +493,8 @@ fn aside_view(tr: Tr, aside: &SettingAside) -> AnyView {
 }
 
 /// 一颗带文案的按钮（图标是兄弟 `<svg>`、文案在内层 `<span data-i18n>`，TS `iconButton`）。行内按钮与手写块共用。
+/// 在共同入口完成视图封装，避免九个调用点把完整按钮实现重复展开到各自的父视图。
+#[inline(never)]
 pub(super) fn button_view(
     tr: Tr,
     id: String,
@@ -500,7 +502,7 @@ pub(super) fn button_view(
     label_key: String,
     class: &'static str,
     disabled: Signal<bool>,
-) -> impl IntoView {
+) -> AnyView {
     let key = label_key.clone();
     view! {
         <button type="button" class=class id=id disabled=move || disabled.get()>
@@ -508,6 +510,7 @@ pub(super) fn button_view(
             <span data-i18n=label_key>{tr_key(tr, key)}</span>
         </button>
     }
+    .into_any()
 }
 
 fn row_button(tr: Tr, b: &SettingButton, meta: Memo<RowMeta>) -> AnyView {

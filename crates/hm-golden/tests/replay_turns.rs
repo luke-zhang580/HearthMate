@@ -21,9 +21,7 @@ use serde_json::Value;
 fn snapshot_db() -> Arc<FixtureCardsDb> {
     static CELL: OnceLock<Arc<FixtureCardsDb>> = OnceLock::new();
     CELL.get_or_init(|| {
-        let path = hm_golden::repo_root()
-            .join("data")
-            .join("cards-snapshot-zhCN.json.gz");
+        let path = hm_golden::replay_snapshot();
         hm_golden::require_file(&path);
         Arc::new(FixtureCardsDb::from_snapshot(&path).expect("读 zhCN 快照"))
     })

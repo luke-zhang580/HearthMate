@@ -259,6 +259,10 @@
       "minionMana": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "secretsTriggered": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -889,6 +893,7 @@
     ],
     "hand": [
       {
+        "entityId": 90,
         "cardId": "CS2_029",
         "name": "火球术",
         "cost": 2,
@@ -924,7 +929,41 @@
           "sep": " · ",
           "format": "clock",
           "num": 1.5
-        }
+        },
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ],
     "runes": {
@@ -1215,6 +1254,16 @@
         "turnLabel": {
           "kind": "turn",
           "round": 2
+        },
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
         }
       }
     ],
@@ -1460,7 +1509,55 @@
     "oppSpellPower": 0,
     "matchStartedAt": 1758268000000,
     "playTimelineTruncated": true,
-    "streamerMaskUntil": 1758268020000
+    "streamerMaskUntil": 1758268020000,
+    "myHeroKeywords": [
+      {
+        "key": "marker.CORRUPTED_CARD",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      }
+    ],
+    "oppHeroKeywords": [
+      {
+        "key": "marker.CORRUPTED_CARD",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      }
+    ]
   },
   "secrets": {
     "count": 2,
@@ -1625,6 +1722,7 @@
   "board": {
     "mine": [
       {
+        "entityId": 90,
         "cardId": "CS2_029",
         "name": "火球术",
         "cost": 4,
@@ -1653,11 +1751,46 @@
           "lifesteal",
           "immune"
         ],
-        "atkHp": "3/4"
+        "atkHp": "3/4",
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ],
     "opp": [
       {
+        "entityId": 91,
         "cardId": "CS2_032",
         "name": "暴风雪",
         "cost": 6,
@@ -1692,7 +1825,41 @@
           "silence",
           "cantAttack"
         ],
-        "atkHp": "1/1"
+        "atkHp": "1/1",
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ]
   },
@@ -1787,104 +1954,108 @@
     "oppStarship": 60,
     "mySecrets": 61,
     "oppSecrets": 62,
+    "mySecretsTriggered": 63,
+    "oppSecretsTriggered": 64,
+    "mySecretsTriggeredSynergy": false,
+    "oppSecretsTriggeredSynergy": true,
     "mySecretsSynergy": false,
     "oppSecretsSynergy": true,
-    "myHoly": 65,
-    "oppHoly": 66,
+    "myHoly": 69,
+    "oppHoly": 70,
     "myHolySynergy": false,
     "oppHolySynergy": true,
-    "myStarshipPieces": 69,
-    "oppStarshipPieces": 70,
-    "mySpellsPlayed": 71,
-    "oppSpellsPlayed": 72,
+    "myStarshipPieces": 73,
+    "oppStarshipPieces": 74,
+    "mySpellsPlayed": 75,
+    "oppSpellsPlayed": 76,
     "mySpellsPlayedSynergy": false,
     "oppSpellsPlayedSynergy": true,
-    "myCombo": 75,
-    "oppCombo": 76,
+    "myCombo": 79,
+    "oppCombo": 80,
     "myComboSynergy": false,
     "oppComboSynergy": true,
-    "myOtherClass": 79,
-    "oppOtherClass": 80,
+    "myOtherClass": 83,
+    "oppOtherClass": 84,
     "myOtherClassSynergy": false,
     "oppOtherClassSynergy": true,
-    "myShuffled": 83,
-    "oppShuffled": 84,
+    "myShuffled": 87,
+    "oppShuffled": 88,
     "myShuffledSynergy": false,
     "oppShuffledSynergy": true,
-    "myHeroAttacks": 87,
-    "oppHeroAttacks": 88,
+    "myHeroAttacks": 91,
+    "oppHeroAttacks": 92,
     "myHeroAttacksSynergy": false,
     "oppHeroAttacksSynergy": true,
-    "myElementalStreak": 91,
-    "oppElementalStreak": 92,
+    "myElementalStreak": 95,
+    "oppElementalStreak": 96,
     "myElementalStreakSynergy": false,
     "oppElementalStreakSynergy": true,
-    "myLocationsUsed": 95,
-    "oppLocationsUsed": 96,
+    "myLocationsUsed": 99,
+    "oppLocationsUsed": 100,
     "myLocationsUsedSynergy": false,
     "oppLocationsUsedSynergy": true,
-    "myDamageOnTurn": 99,
-    "oppDamageOnTurn": 100,
+    "myDamageOnTurn": 103,
+    "oppDamageOnTurn": 104,
     "myDamageOnTurnSynergy": false,
     "oppDamageOnTurnSynergy": true,
-    "myDragonsSummoned": 103,
-    "oppDragonsSummoned": 104,
+    "myDragonsSummoned": 107,
+    "oppDragonsSummoned": 108,
     "myDragonsSummonedSynergy": false,
     "oppDragonsSummonedSynergy": true,
-    "myPiratesSummoned": 107,
-    "oppPiratesSummoned": 108,
+    "myPiratesSummoned": 111,
+    "oppPiratesSummoned": 112,
     "myPiratesSummonedSynergy": false,
     "oppPiratesSummonedSynergy": true,
-    "myTreants": 111,
-    "oppTreants": 112,
+    "myTreants": 115,
+    "oppTreants": 116,
     "myTreantsSynergy": false,
     "oppTreantsSynergy": true,
-    "myTreantsDead": 115,
-    "oppTreantsDead": 116,
+    "myTreantsDead": 119,
+    "oppTreantsDead": 120,
     "myTreantsDeadSynergy": false,
     "oppTreantsDeadSynergy": true,
-    "myEarthenGolems": 119,
-    "oppEarthenGolems": 120,
+    "myEarthenGolems": 123,
+    "oppEarthenGolems": 124,
     "myEarthenGolemsSynergy": false,
     "oppEarthenGolemsSynergy": true,
-    "myVolatileSkeletons": 123,
-    "oppVolatileSkeletons": 124,
+    "myVolatileSkeletons": 127,
+    "oppVolatileSkeletons": 128,
     "myVolatileSkeletonsSynergy": false,
     "oppVolatileSkeletonsSynergy": true,
-    "myElwynnBoars": 127,
-    "oppElwynnBoars": 128,
+    "myElwynnBoars": 131,
+    "oppElwynnBoars": 132,
     "myElwynnBoarsSynergy": false,
     "oppElwynnBoarsSynergy": true,
-    "myChaoticTendrils": 131,
-    "oppChaoticTendrils": 132,
+    "myChaoticTendrils": 135,
+    "oppChaoticTendrils": 136,
     "myChaoticTendrilsSynergy": false,
     "oppChaoticTendrilsSynergy": true,
-    "myNotInDeck": 135,
-    "oppNotInDeck": 136,
+    "myNotInDeck": 139,
+    "oppNotInDeck": 140,
     "myNotInDeckSynergy": false,
     "oppNotInDeckSynergy": true,
-    "myOverloadGame": 139,
-    "oppOverloadGame": 140,
+    "myOverloadGame": 143,
+    "oppOverloadGame": 144,
     "myOverloadGameSynergy": false,
     "oppOverloadGameSynergy": true,
-    "mySpellMana": 143,
-    "oppSpellMana": 144,
+    "mySpellMana": 147,
+    "oppSpellMana": 148,
     "mySpellManaSynergy": false,
     "oppSpellManaSynergy": true,
-    "myLibramReduction": 147,
-    "oppLibramReduction": 148,
+    "myLibramReduction": 151,
+    "oppLibramReduction": 152,
     "myLibramReductionSynergy": false,
     "oppLibramReductionSynergy": true,
-    "myDiscovers": 151,
+    "myDiscovers": 155,
     "myDiscoversSynergy": true,
-    "myDragonsInHand": 153,
+    "myDragonsInHand": 157,
     "myDragonsInHandSynergy": true,
-    "ceaseless": 155,
+    "ceaseless": 159,
     "ceaselessSynergy": true,
-    "myMinionsDiedThisTurn": 157,
-    "oppMinionsDiedThisTurn": 158,
-    "myCardsDrawnThisTurn": 159,
-    "oppCardsDrawnThisTurn": 160,
+    "myMinionsDiedThisTurn": 161,
+    "oppMinionsDiedThisTurn": 162,
+    "myCardsDrawnThisTurn": 163,
+    "oppCardsDrawnThisTurn": 164,
     "myOverloadSynergy": false,
     "oppOverloadSynergy": true,
     "myElementalsSynergy": false,
@@ -1919,8 +2090,8 @@
     "oppImbueSynergy": true,
     "myStarshipSynergy": false,
     "oppStarshipSynergy": true,
-    "myHerald": 195,
-    "oppHerald": 196,
+    "myHerald": 199,
+    "oppHerald": 200,
     "myHeraldSynergy": false,
     "oppHeraldSynergy": true,
     "myKindredRaces": [
@@ -1941,18 +2112,18 @@
     ],
     "myKindredSynergy": false,
     "oppKindredSynergy": true,
-    "myRafaam": 201,
-    "oppRafaam": 202,
+    "myRafaam": 205,
+    "oppRafaam": 206,
     "myRafaamSynergy": false,
     "oppRafaamSynergy": true,
-    "myCthunAbilities": 205,
-    "oppCthunAbilities": 206,
+    "myCthunAbilities": 209,
+    "oppCthunAbilities": 210,
     "myCthunAbilitiesSynergy": false,
     "oppCthunAbilitiesSynergy": true,
-    "myDeathrattleSummons": 209,
-    "oppDeathrattleSummons": 210,
-    "myMinionMana": 211,
-    "oppMinionMana": 212,
+    "myDeathrattleSummons": 213,
+    "oppDeathrattleSummons": 214,
+    "myMinionMana": 215,
+    "oppMinionMana": 216,
     "myDeathrattleSummonsSynergy": false,
     "oppDeathrattleSummonsSynergy": true,
     "myMinionManaSynergy": false,
@@ -1961,6 +2132,7 @@
   "effects": {
     "mine": [
       {
+        "entityId": 90,
         "cardId": "CS2_112",
         "name": "灰烬使者",
         "cost": 5,
@@ -1995,11 +2167,46 @@
           "format": "clock",
           "num": 1.5
         },
-        "done": true
+        "done": true,
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ],
     "opp": [
       {
+        "entityId": 91,
         "cardId": "CS2_113",
         "name": "任务",
         "cost": 1,
@@ -2040,7 +2247,41 @@
           "format": "clock",
           "num": 1.5
         },
-        "done": true
+        "done": true,
+        "assemble": {
+          "en": [
+            "Combo:",
+            "Draw a card."
+          ],
+          "zh": [
+            "连击：",
+            "抽一张牌。"
+          ]
+        },
+        "keywords": [
+          {
+            "key": "marker.CORRUPTED_CARD",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        ]
       }
     ]
   },
@@ -2048,12 +2289,26 @@
     "sourceName": "发现源",
     "cards": [
       {
+        "entityId": 90,
         "cardId": "CS2_029",
         "name": "火球术",
         "cost": 4,
         "inArenaPool": true,
         "wr": 55.5,
-        "wrN": 900
+        "wrN": 900,
+        "assembleHalf": 1,
+        "assembleSelected": true,
+        "assembleHovered": true,
+        "assemble": {
+          "en": [
+            "Combo:",
+            ""
+          ],
+          "zh": [
+            "连击：",
+            ""
+          ]
+        }
       }
     ]
   },

@@ -1,0 +1,87 @@
+//! Resolve the two reviewed halves independently. Unknown definitions never borrow printed pools.
+
+use crate::rules::assemble::AssembleRelation;
+use crate::types::{CardDynamicPartVM, CardQueryContext};
+
+use super::{card_details::CardRelatedContext, Tracker};
+
+impl Tracker {
+    pub(super) fn resolve_assembled_relations(
+        &self,
+        id: &str,
+        query: &CardQueryContext,
+        result: &mut CardRelatedContext,
+    ) {
+        result.effect_id = None;
+        let mut parts = Vec::new();
+        let halves = query
+            .entity_id
+            .and_then(|eid| self.detail_assembled_halves(eid));
+        let offered = query
+            .entity_id
+            .filter(|eid| self.live_assemble_preview(*eid).is_none())
+            .and_then(|eid| self.assemble_choice_half(eid));
+        for half in 0..2 {
+            if offered.is_some_and(|n| usize::from(n) != half + 1) {
+                continue;
+            }
+            let dbf = halves.map_or(0, |h| h[half]);
+            if dbf == 1 || dbf < 0 {
+                continue;
+            }
+            let source = if dbf > 1 {
+                self.cards.get_by_dbf(dbf)
+            } else {
+                self.cards.get_by_alias(id)
+            };
+            let Some(source) = source else { continue };
+            let Some(table) = self
+                .rules
+                .assemble()
+                .filter(|t| t.relations_reviewed(&source.id))
+            else {
+                continue;
+            };
+            let rule = table.relation_override(&source.id);
+            let static_half = rule.map_or(Some(2), |r| r.static_half);
+            if static_half == Some((half + 1) as u8) {
+                result.effect_id = Some(source.id.clone());
+            }
+            let default = [AssembleRelation::Printed];
+            let relations = rule.map_or_else(
+                || if half == 1 { default.as_slice() } else { &[] },
+                |r| r.halves[half].as_slice(),
+            );
+            for relation in relations {
+                let dynamic = match relation {
+                    AssembleRelation::Printed => {
+                        self.dynamic_related_for(&source.id, query.side, query.entity_id)
+                    }
+                    AssembleRelation::Pool {
+                        filter,
+                        presentation,
+                        affect,
+                    } => self
+                        .related_filter(&source.id, filter, query.side, query.entity_id)
+                        .map(|mut pool| {
+                            pool.kind = *presentation;
+                            pool.affect_kind = *affect;
+                            pool
+                        }),
+                };
+                if let Some(dynamic) = dynamic {
+                    parts.push(CardDynamicPartVM {
+                        source: source.to_lite(),
+                        half: (half + 1) as u8,
+                        label: [
+                            table.components[&source.id].en[half].clone(),
+                            table.components[&source.id].zh[half].clone(),
+                        ],
+                        dynamic,
+                    });
+                }
+            }
+        }
+        result.dynamic_parts = Some(parts);
+    }
+}

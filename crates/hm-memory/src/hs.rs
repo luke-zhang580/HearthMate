@@ -12,6 +12,8 @@ use crate::mono::{self, Classes};
 use crate::offsets::MonoOffsets;
 use crate::protocol::{ArenaDecks, ArenaDraft, DeckSlot, DeckSlots, Rank, RankMedal};
 
+mod assemble;
+
 /// SceneMgr.Mode.DRAFT（HDT/Firestone 枚举；8 是 FRIENDLY，不能拿来判选秀）。
 pub const SCENE_DRAFT: i32 = 10;
 /// SceneMgr.Mode.GAMEPLAY（对局中；悬停读取的诊断只在这一场景报）。

@@ -379,7 +379,7 @@ fn size_key(r: &ChipRow) -> String {
         key.push(' ');
     }
     for part in [
-        Some(turn.as_str()),
+        (!turn.is_empty()).then_some(turn.as_str()),
         *badge,
         prepared.then_some(""),
         gem.as_deref(),
@@ -708,15 +708,11 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
         let n = list.len().to_string();
         rows.push((String::new(), tr.fmt("overlay.possibleCount", &[("n", &n)])));
     }
-    let markers: Vec<String> = c
-        .markers
-        .iter()
-        .flatten()
-        .map(|m| tr.get(&format!("marker.{}", m.as_str())))
-        .collect();
+    let markers = tr.mechanic_labels(c.markers.as_deref().unwrap_or_default());
     if !markers.is_empty() {
-        rows.push((tr.get("overlay.oppHand"), markers.join(" ")));
+        rows.push((tr.get("overlay.oppHand"), markers.join(" · ")));
     }
+    tr.assemble_tip(&mut rows, c.assemble.as_ref());
     rows
 }
 
@@ -776,7 +772,12 @@ fn chip_row(
         tip_kv,
         tip_title,
         title,
-        turn: ui_text::render(tr, &chip.turn, lang),
+        // 幸运币保留卡名，省去额外的赠币标签；量宽与实际节点共用此结果。
+        turn: if chip.turn.key.as_deref() == Some("overlay.oppHandCoin") {
+            String::new()
+        } else {
+            ui_text::render(tr, &chip.turn, lang)
+        },
         badge: chip.badge.map(badge_icon),
         prepared: chip.prepared == Some(true),
         gem: chip.cost.map(|c| c.to_string()),
@@ -826,6 +827,9 @@ fn marker_chip(
 
 /// 一枚胶囊的 DOM（TS `buildMarkerChip`：回合 → 来源 → 预备 → 宝石 → 卡名 → 增益）。
 fn chip_view(r: &ChipRow) -> impl IntoView {
+    let turn = (!r.turn.is_empty()).then(|| {
+        view! { <span class="ohm-turn">{r.turn.clone()}</span> }
+    });
     let badge = r.badge.map(|href| {
         view! {
             <span class="ohm-src">
@@ -869,6 +873,7 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
             style:top=r.top.clone()
             style=("--ohm-z", r.z.clone())
             style:margin-top=r.margin_top.clone()
+            data-card-side="opp"
             data-card-id=r.card_id.clone()
             data-entity-id=r.entity_id.clone()
             data-opening-coin=r.opening_coin.then_some("1")
@@ -880,7 +885,7 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
             title=r.title.clone()
             data-drop=r.drop.clone()
         >
-            <span class="ohm-turn">{r.turn.clone()}</span>
+            {turn}
             {badge}
             {prep}
             {gem}
@@ -1142,7 +1147,7 @@ mod tests {
             ("已预备", "下回合减费"),
             ("可能的牌", "药剂"),
             ("", "可能 3"),
-            ("对手手牌", "奥 嘲"),
+            ("对手手牌", "奥 · 嘲"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))

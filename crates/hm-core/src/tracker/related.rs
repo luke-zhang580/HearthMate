@@ -11,7 +11,7 @@
 //! 卡库查询一律走 [`CardsDb`] 而不是闭包：TS 里传的 `(id) => this.cardsDb.get(id)`
 //! 只是为了绕开 `this` 绑定，Rust 侧没有这个问题。
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::{CardData, CardsDb};
@@ -22,13 +22,136 @@ use crate::rules::deck_affect::{
 };
 use crate::rules::gen_pool::{
     card_matches_gen_pool, card_matches_gen_pool_shape, gen_pool_card_of, GenPoolFilter,
+    GenPoolSource,
 };
 use crate::rules::pools::{card_matches_draw_pool, draw_pool_card_of, DrawPoolFilter};
 use crate::types::{
-    AffectKind, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, GraveKind, OracleKind,
+    AffectKind, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, GraveKind, MatchSide, OracleKind,
 };
 
 use super::model::{DeckEntry, GraveEntry};
+
+pub(super) fn other_side(side: MatchSide) -> MatchSide {
+    match side {
+        MatchSide::Me => MatchSide::Opp,
+        MatchSide::Opp => MatchSide::Me,
+    }
+}
+
+/// 规则中的「对手」相对于被查询卡牌的控制方，而不是固定的客户端对手。
+pub(super) fn relative_source_side(source: GenPoolSource, query: MatchSide) -> MatchSide {
+    match source {
+        GenPoolSource::OppDeck
+        | GenPoolSource::OppDied
+        | GenPoolSource::OppCast
+        | GenPoolSource::OppPlayed
+        | GenPoolSource::OppClass => other_side(query),
+        _ => query,
+    }
+}
+
+/// 同一隐藏区域被 OR / 多分支反复引用只计一次；各区域的未知张数分别相加。
+/// 根契约没有逐分支未知数，这里表示整项查询涉及的未知范围，非某分支的命中数。
+#[derive(Default)]
+pub(super) struct PoolUnknowns {
+    counts: [[i64; 3]; 2],
+    hand_entities: [IndexSet<i64>; 2],
+}
+
+impl PoolUnknowns {
+    pub(super) fn add(&mut self, source: GenPoolSource, side: MatchSide, count: i64) {
+        let zone = match source {
+            GenPoolSource::Hand => 0,
+            GenPoolSource::Deck | GenPoolSource::OppDeck => 1,
+            GenPoolSource::SecretsTriggered => 2,
+            _ => return,
+        };
+        let entry = &mut self.counts[usize::from(side == MatchSide::Opp)][zone];
+        *entry = (*entry).max(count);
+    }
+
+    pub(super) fn add_hand_entity(&mut self, side: MatchSide, entity_id: i64) {
+        self.hand_entities[usize::from(side == MatchSide::Opp)].insert(entity_id);
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        for (ours, theirs) in self
+            .counts
+            .iter_mut()
+            .flatten()
+            .zip(other.counts.iter().flatten())
+        {
+            *ours = (*ours).max(*theirs);
+        }
+        for (ours, theirs) in self.hand_entities.iter_mut().zip(other.hand_entities) {
+            ours.extend(theirs);
+        }
+    }
+
+    pub(super) fn count(&self) -> Option<i64> {
+        let count = self
+            .counts
+            .iter()
+            .flatten()
+            .fold(0_i64, |n, count| n.saturating_add(*count));
+        let count = self
+            .hand_entities
+            .iter()
+            .fold(count, |n, ids| n.saturating_add(ids.len() as i64));
+        (count > 0).then_some(count)
+    }
+}
+
+pub(super) fn hand_pool_filter(filter: &DrawPoolFilter) -> GenPoolFilter {
+    GenPoolFilter {
+        card_type: filter.card_type.clone(),
+        mechanic: filter.mechanic.clone(),
+        race: filter.race.clone(),
+        cost: filter.cost,
+        min_cost: filter.min_cost,
+        max_cost: filter.max_cost,
+        attack: filter.attack,
+        health: filter.health,
+        has_race: filter.has_race,
+        spell_school: filter.spell_school.clone(),
+        ids: filter.ids.clone(),
+        any: filter
+            .any
+            .as_ref()
+            .map(|any| any.iter().map(hand_pool_filter).collect()),
+        source: Some(GenPoolSource::Hand),
+        ..GenPoolFilter::default()
+    }
+}
+
+pub(super) fn hand_pool_needs_cost(filter: &GenPoolFilter) -> bool {
+    filter.cost.is_some()
+        || filter.min_cost.is_some()
+        || filter.max_cost.is_some()
+        || filter.highest_cost == Some(true)
+        || filter.highest_distinct.is_some()
+        || filter
+            .any
+            .as_ref()
+            .is_some_and(|any| any.iter().any(hand_pool_needs_cost))
+}
+
+pub(super) fn hand_pool_needs_attack(filter: &GenPoolFilter) -> bool {
+    filter.attack.is_some()
+        || filter.min_attack.is_some()
+        || filter
+            .any
+            .as_ref()
+            .is_some_and(|any| any.iter().any(hand_pool_needs_attack))
+}
+
+pub(super) fn hand_pool_needs_health(filter: &GenPoolFilter) -> bool {
+    filter.health.is_some()
+        || filter
+            .any
+            .as_ref()
+            .is_some_and(|any| any.iter().any(hand_pool_needs_health))
+}
 
 // TS `genPoolCostBuckets`（费用 → 张数）随 IR-G1c-11 删除：渲染层生成池弹层按 `genPoolCostKey`
 // 就地分桶，宿主算好的 `costBuckets` 从来没有读者。
@@ -187,8 +310,8 @@ pub struct DeckAffectRelated {
     pub kind: DynamicRelatedKind,
     pub affect_kind: Option<AffectKind>,
     pub cards: Vec<CardData>,
-    /// 牌库里身份未知、可能也受影响的张数（只有 `includeDeck` 规则给；
-    /// 为 0 也要写出来——「已知 0 张未知」和「没这回事」不是一个意思）
+    /// 相关区域中证据不足、可能也受影响的张数；不代表已确认命中规则。
+    /// 我方 `includeDeck` 即使为 0 也保留，区分「已知没有未知牌」和未提供此计数。
     pub unknown_count: Option<i64>,
 }
 
@@ -304,7 +427,7 @@ pub fn zone_matches_gen_pool(card: &CardData, filter: &GenPoolFilter, klass: Opt
     }
 }
 
-/// TS `refineDiedGenPool`：对局内集合的相对过滤器（最高费 / 前 N 张不同卡）。
+/// 对局内集合的相对过滤器：最高费 / 前 N 张不同卡，保留末档同费的所有候选。
 #[must_use]
 pub fn refine_died_gen_pool(cards: Vec<CardData>, filter: &GenPoolFilter) -> Vec<CardData> {
     let mut out = cards;
@@ -319,7 +442,11 @@ pub fn refine_died_gen_pool(cards: Vec<CardData>, filter: &GenPoolFilter) -> Vec
                 .cmp(&a.cost)
                 .then_with(|| compare_card_name(&a.name, &b.name))
         });
-        out.truncate(take);
+        if take > 0 {
+            // 同费时游戏会随机选择；候选池不能按本地化名称替游戏选定其中几张。
+            let cutoff = out[take - 1].cost;
+            out.retain(|c| c.cost >= cutoff);
+        }
     }
     out
 }

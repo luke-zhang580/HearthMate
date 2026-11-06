@@ -18,7 +18,7 @@ use crate::pages::tip_kv_attrs;
 const HP_LOW_THRESHOLD: i64 = 15;
 
 /// 一侧胶囊组要读的数（TS `fillHud` 的 opts；`None` = 该项不出）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 struct HpInput {
     hp: Option<i64>,
     max_hp: Option<i64>,
@@ -30,6 +30,7 @@ struct HpInput {
     deck_count: Option<i64>,
     hand_size: Option<i64>,
     secret_count: Option<i64>,
+    keywords: Option<Vec<hm_contract::types::UiText>>,
 }
 
 /// 一枚胶囊。
@@ -128,6 +129,17 @@ fn build_pills(tr: Tr, i: &HpInput) -> Vec<Pill> {
             });
         }
     }
+    if let Some(labels) = i.keywords.as_deref().filter(|v| !v.is_empty()) {
+        let labels = tr.keyword_labels(labels);
+        let text = crate::ui_text::compact_labels(&labels, 2, " · ");
+        out.push(Pill {
+            cls: "keywords",
+            icon: "i-sparkle",
+            text,
+            tip: vec![(tr.get("overlay.keywords"), labels.join(" · "))],
+            ..Pill::default()
+        });
+    }
     out
 }
 
@@ -206,13 +218,14 @@ fn pill_view(p: Pill) -> impl IntoView {
 pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    // r15-ovl-perf-s4：胶囊的输入是十来个整数（`HpInput`，`Copy`），先按值记忆——`game` / `counters` / `opp` / `secrets`
+    // r15-ovl-perf-s4：胶囊的输入是生命、资源与关键词（`HpInput`），先按值记忆——`game` / `counters` / `opp` / `secrets`
     // 回放里几乎每帧都在变，但这些数没变时不重拼胶囊（改前每次都 `build_pills` 拼文案 / 键值表再整份比较）
     let input = Memo::new(move |_| -> Option<HpInput> {
         let input: Option<HpInput> = ctx.frame.game.with(|g| {
             g.as_ref().filter(|g| g.in_game).map(|g| match side {
                 Side::Mine => HpInput {
                     hp: g.my_hero_hp,
+                    keywords: g.my_hero_keywords.clone(),
                     max_hp: g.my_hero_max_hp,
                     armor: g.my_hero_armor,
                     atk: g.my_hero_atk,
@@ -223,6 +236,7 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
                 },
                 Side::Opp => HpInput {
                     hp: g.opp_hero_hp,
+                    keywords: g.opp_hero_keywords.clone(),
                     max_hp: g.opp_hero_max_hp,
                     armor: g.opp_hero_armor,
                     atk: g.opp_hero_atk,
@@ -374,6 +388,19 @@ mod tests {
             ..opp
         };
         assert!(build_pills(tr, &none).iter().all(|p| p.cls != "secret"));
+        let marked = HpInput {
+            keywords: Some(vec![
+                hm_contract::types::UiText::key("marker.DIVINE_SHIELD"),
+                hm_contract::types::UiText::key("marker.ELUSIVE"),
+                hm_contract::types::UiText::key("overlay.boardFrozen"),
+            ]),
+            ..none
+        };
+        let pills = build_pills(tr, &marked);
+        let keywords = pills.last().unwrap();
+        assert_eq!(keywords.cls, "keywords");
+        assert!(keywords.text.ends_with("+1"));
+        assert!(keywords.tip[0].1.contains(&tr.get("overlay.boardFrozen")));
     }
 
     #[test]
@@ -422,7 +449,13 @@ mod tests {
             .tip
             .contains(&(tr.get("overlay.hudMaxHp"), "32".into())));
         for max_hp in [None, Some(0)] {
-            let p = build_pills(tr, &HpInput { max_hp, ..i });
+            let p = build_pills(
+                tr,
+                &HpInput {
+                    max_hp,
+                    ..i.clone()
+                },
+            );
             assert_eq!(p[0].text, "25", "未知上限不能硬写 30");
         }
         let p = build_pills(

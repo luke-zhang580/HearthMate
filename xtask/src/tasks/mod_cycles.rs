@@ -100,7 +100,7 @@ impl Masked {
     fn new(src: &str) -> Self {
         let text = mask_rust_source(src);
         let starts = line_starts(&text);
-        let test_lines = cfg_test_line_mask(&text);
+        let test_lines = cfg_test_line_mask(src);
         Masked {
             text,
             starts,

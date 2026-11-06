@@ -24,6 +24,50 @@ use crate::types::CardBuffVM;
 
 use crate::card_id::strip_set_prefix;
 
+#[must_use]
+pub fn is_entity_keyword(tag: &str) -> bool {
+    matches!(tag, "SILENCED" | "FROZEN" | "VENOMOUS")
+        || TRACKED_MECHANICS.iter().any(|m| m.as_str() == tag)
+}
+
+/// Explicit entity tags override printed keywords; zero is an observed removal.
+pub fn apply_keyword_overrides(
+    marks: &mut Vec<TrackedMechanic>,
+    values: Option<&indexmap::IndexMap<String, bool>>,
+) {
+    let Some(values) = values else { return };
+    if values.get("SILENCED") == Some(&true) {
+        marks.clear();
+    }
+    marks.retain(|m| values.get(m.as_str()) != Some(&false));
+    for m in TRACKED_MECHANICS {
+        if values.get(m.as_str()) == Some(&true) && !marks.contains(&m) {
+            marks.push(m);
+        }
+    }
+    marks.sort_by_key(|m| *m as usize);
+}
+
+/// Current keywords plus states. FREEZE/SILENCE abilities are distinct from being frozen/silenced.
+pub fn keyword_labels(
+    marks: &[TrackedMechanic],
+    values: Option<&indexmap::IndexMap<String, bool>>,
+) -> Vec<crate::types::UiText> {
+    let mut labels: Vec<_> = marks
+        .iter()
+        .map(|m| crate::types::UiText::key(format!("marker.{}", m.as_str())))
+        .collect();
+    for (tag, key) in [
+        ("FROZEN", "overlay.boardFrozen"),
+        ("SILENCED", "overlay.boardSilence"),
+    ] {
+        if values.is_some_and(|v| v.get(tag) == Some(&true)) {
+            labels.push(crate::types::UiText::key(key));
+        }
+    }
+    labels
+}
+
 /// 芯片上最多展示的标记数（TS 的默认参数 `max = 3`）。
 pub const MECHANIC_MARKER_MAX: usize = 3;
 
@@ -34,7 +78,7 @@ pub const POSSIBLE_POOL_MAX: usize = 16;
 ///
 /// 入参大小写不敏感（TS 先 `toUpperCase()`）。
 pub fn mechanic_markers<S: AsRef<str>>(mechanics: &[S], max: usize) -> Vec<TrackedMechanic> {
-    if mechanics.is_empty() {
+    if max == 0 || mechanics.is_empty() {
         return Vec::new();
     }
     let have: Vec<String> = mechanics
@@ -61,7 +105,7 @@ pub fn mechanic_markers_from_pool<S: AsRef<str>>(
     mechanics_list: &[Option<Vec<S>>],
     max: usize,
 ) -> Vec<TrackedMechanic> {
-    if mechanics_list.is_empty() {
+    if max == 0 || mechanics_list.is_empty() {
         return Vec::new();
     }
     let sets: Vec<Vec<String>> = mechanics_list

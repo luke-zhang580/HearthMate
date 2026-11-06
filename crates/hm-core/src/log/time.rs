@@ -133,12 +133,10 @@ impl LocalOffset {
 
     /// 该时刻所在**本地**自然日 00:00 的 epoch。
     ///
-    /// 与 `hm_data::clock::local_day_start_ms` 同口径：偏移按**原时刻**取
-    /// （JS `setHours(0,0,0,0)` 的行为）。
+    /// 午夜偏移与输入时刻可能不同（夏令时切换日），按午夜的墙钟时间换回 epoch。
     #[must_use]
     pub fn local_day_start_ms(&self, epoch_ms: i64) -> i64 {
-        let off = self.offset_ms(epoch_ms);
-        day_start_ms(epoch_ms + off) - off
+        self.from_wall(day_start_ms(self.to_wall(epoch_ms)))
     }
 }
 
@@ -349,11 +347,11 @@ pub fn anchored_log_time_ms(tod_ms: i64, anchor_ms: i64, tz: &LocalOffset) -> Op
     if anchor_ms <= 0 {
         return None;
     }
-    let mut candidate = tz.local_day_start_ms(anchor_ms) + tod_ms;
-    if candidate > anchor_ms + MIDNIGHT_ROLLBACK_WINDOW_MS {
-        candidate -= DAY_MS;
+    let mut wall = day_start_ms(tz.to_wall(anchor_ms)) + tod_ms;
+    if tz.from_wall(wall) > anchor_ms + MIDNIGHT_ROLLBACK_WINDOW_MS {
+        wall -= DAY_MS;
     }
-    Some(candidate)
+    Some(tz.from_wall(wall))
 }
 
 /// 追赶首行所在日的「文件尾锚定」推算（B1-08 / A1-01 ②）。
@@ -759,6 +757,37 @@ mod tests {
         let wall = session_day_start_ms("Hearthstone_2026_09_17_20_00_00");
         assert_eq!(cst.from_wall(wall), 1_789_603_200_000 - 8 * 3_600_000);
         assert_eq!(LocalOffset::fixed(-330).offset_ms(0), -330 * 60_000);
+    }
+
+    #[test]
+    fn dst_days_use_the_offset_at_each_wall_time() {
+        const HOUR: i64 = 3_600_000;
+        let spring = civil_day_start_ms(2026, 3, 8);
+        let fall = civil_day_start_ms(2026, 11, 1);
+        let ny = LocalOffset::from_fn(move |ms| {
+            if (spring + 7 * HOUR..fall + 6 * HOUR).contains(&ms) {
+                -240
+            } else {
+                -300
+            }
+        });
+        // 正午已切换时区，但午夜仍沿用切换前的偏移。
+        assert_eq!(ny.local_day_start_ms(spring + 16 * HOUR), spring + 5 * HOUR);
+        assert_eq!(ny.local_day_start_ms(fall + 17 * HOUR), fall + 4 * HOUR);
+        // 一次延迟输入在切换后锚定凌晨日志，不能借用锚点的偏移。
+        assert_eq!(
+            anchored_log_time_ms(HOUR, spring + 8 * HOUR, &ny),
+            Some(spring + 6 * HOUR)
+        );
+        assert_eq!(
+            anchored_log_time_ms(3 * HOUR, spring + 8 * HOUR, &ny),
+            Some(spring + 7 * HOUR)
+        );
+        // 次日凌晨回卷到切换日的 23 点，按墙钟减一天（不是 24h epoch）。
+        assert_eq!(
+            anchored_log_time_ms(23 * HOUR, fall + DAY_MS + 5 * HOUR, &ny),
+            Some(fall + 28 * HOUR)
+        );
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! - **目录轮询**：找 `Logs/Hearthstone_<时间戳>` 里最新的会话目录（400 ms / 1800 ms 两档）；
 //! - **四文件 tail**：`Power.log` / `LoadingScreen.log` / `Decks.log` / `Arena.log`；
 //! - **截断检测**：文件变短 = 炉石重开了同名文件，从头再读；
-//! - **冷启动追赶**：反扫 `CREATE_GAME` → 64 KiB 分块回放，每块后 `yield_now`；
+//! - **冷启动追赶**：优先持久化断点；缺失/失效时定位历史窗口，再 64 KiB 分块回放；
 //! - **fd 生命周期**：换会话目录时关掉旧句柄。
 //!
 //! # 与 TS 的语义对齐（逐条）
@@ -46,6 +46,8 @@ use hm_core::types::{CatchupPhase, CatchupVM};
 use tauri::{AppHandle, Manager as _};
 
 use crate::context::AppContext;
+
+mod checkpoint;
 
 /// 炉石在跑时的轮询节拍。
 pub const POLL_ACTIVE_MS: u64 = 400;
@@ -284,6 +286,9 @@ fn error_label(e: &std::io::Error) -> String {
 /// 上屏，也是 `--replay` 冒烟的报错行。
 #[derive(Debug, thiserror::Error)]
 pub enum CatchupError {
+    /// 有更新的会话：中止旧日志回放，不消耗文件读取失败预算。
+    #[error("日志会话已切换")]
+    Cancelled,
     /// 读文件失败：有 errno 时只给 `os error N`（[`error_label`]，避免把本机路径带上屏）。
     #[error("{}", error_label(.0))]
     Read(std::io::Error),
@@ -293,6 +298,70 @@ pub enum CatchupError {
     /// `--replay` 指向的 `Power.log` 不存在。
     #[error("读不到 {}", .0.display())]
     MissingPowerLog(PathBuf),
+}
+
+/// 每个重放阶段共用的会话检查；一旦作废就不再恢复旧文件。
+struct SessionCancellation {
+    logs: Option<PathBuf>,
+    session: Option<PathBuf>,
+    checked_at: Option<std::time::Instant>,
+    cancelled: bool,
+}
+
+impl SessionCancellation {
+    fn new(logs: Option<PathBuf>, session: Option<PathBuf>) -> Self {
+        Self {
+            logs,
+            session,
+            checked_at: None,
+            cancelled: false,
+        }
+    }
+
+    fn check(&mut self, force: bool) -> bool {
+        if self.cancelled {
+            return true;
+        }
+        let now = std::time::Instant::now();
+        if !force
+            && self.checked_at.is_some_and(|last| {
+                now.duration_since(last) < std::time::Duration::from_millis(POLL_ACTIVE_MS)
+            })
+        {
+            return false;
+        }
+        self.checked_at = Some(now);
+        self.cancelled = self
+            .logs
+            .as_deref()
+            .and_then(find_newest_session_dir)
+            .is_some_and(|latest| Some(latest.as_path()) != self.session.as_deref());
+        self.cancelled
+    }
+}
+
+/// 纯扫描器同步运行时也在 IO 分块边界检查取消；Other 避免 read_exact 重试 Interrupted。
+struct CancellableReader<'a, R, F> {
+    inner: &'a mut R,
+    cancelled: F,
+}
+
+impl<R: std::io::Read, F: FnMut() -> bool> std::io::Read for CancellableReader<'_, R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if (self.cancelled)() {
+            return Err(std::io::Error::other("log session changed"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl<R: std::io::Seek, F: FnMut() -> bool> std::io::Seek for CancellableReader<'_, R, F> {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        if (self.cancelled)() {
+            return Err(std::io::Error::other("log session changed"));
+        }
+        self.inner.seek(pos)
+    }
 }
 
 /* ─────────────────────── 读失败时的跨文件暂存 ─────────────────────── */
@@ -440,6 +509,10 @@ pub struct LogWatcher {
     tz: LocalOffset,
     /// 某文件读失败时暂存的其它文件行（B1-15）。
     held: HeldLines,
+    /// 成功落盘的日志断点；对局状态不序列化，重启回读最后一局的上下文。
+    checkpoint: Option<checkpoint::Checkpoint>,
+    replay_floor: Option<u64>,
+    checkpoint_attempt_at: i64,
 }
 
 impl Default for LogWatcher {
@@ -466,6 +539,9 @@ impl LogWatcher {
             spectate_guard: false,
             tz: hm_data::clock::LocalTz::System.local_offset(),
             held: HeldLines::default(),
+            checkpoint: None,
+            replay_floor: None,
+            checkpoint_attempt_at: 0,
         }
     }
 
@@ -639,6 +715,9 @@ impl LogWatcher {
         self.pending_scenes.clear();
         self.pending_scenes_anchor = 0;
         self.held = HeldLines::default();
+        self.checkpoint = None;
+        self.replay_floor = None;
+        self.checkpoint_attempt_at = 0;
         self.last_growth_at = crate::logging::now_ms();
 
         let power_anchor = std::fs::metadata(dir.join("Power.log"))
@@ -711,6 +790,11 @@ impl LogWatcher {
             self.tails[ARENA].truncated,
         ]);
         let truncated = resets.any();
+        if resets.power {
+            self.checkpoint = None;
+            self.replay_floor = Some(0);
+            self.checkpoint_attempt_at = 0;
+        }
         let now = crate::logging::now_ms();
         // B1-15：归并只在「同一拍都读成功」时成立；有文件读失败就先暂存其余两路
         let any_failed = [POWER, LOADING, DECKS]
@@ -757,6 +841,7 @@ impl LogWatcher {
             if changed {
                 crate::bus::broadcast(app);
             }
+            self.save_checkpoint(app, false, false);
             return;
         }
         let changed = ingest(
@@ -776,6 +861,7 @@ impl LogWatcher {
         if changed || drained {
             crate::bus::broadcast(app);
         }
+        self.save_checkpoint(app, false, false);
     }
 
     /* ────────────────────── 冷启动追赶 ────────────────────── */
@@ -783,6 +869,11 @@ impl LogWatcher {
     /// TS `runInitialCatchup`：顺序 decks（只读不发）→ loading → arena → power。
     async fn run_catchup(&mut self, app: &AppHandle) {
         let now = crate::logging::now_ms();
+        // Loading / Arena 也能改变引擎；从首个历史输入之前就隔离对局快照。
+        if self.slots[POWER].pending && self.progress.is_none() {
+            self.begin_phase(CatchupPhase::Scan, 0);
+            self.publish_progress(app, true);
+        }
         // 1. Decks：整读但**不发**，留着和 Power 行交错
         if self.slots[DECKS].pending {
             match self.read_whole(DECKS) {
@@ -843,6 +934,10 @@ impl LogWatcher {
         // 4. Power：前两个收口后才开始（离场事件顺序约束）
         if self.slots[POWER].pending && !self.slots[DECKS].pending && !self.slots[LOADING].pending {
             if let Err(e) = self.catchup_power(app).await {
+                if matches!(e, CatchupError::Cancelled) {
+                    tracing::info!("[watcher] 检测到新会话，已中止旧日志追赶");
+                    return;
+                }
                 if self.slots[POWER].note_failure(e, now) {
                     self.tail(POWER).seek_to_end();
                     self.finish_catchup(app);
@@ -889,9 +984,8 @@ impl LogWatcher {
         let meta = match std::fs::metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.tail(POWER).seek_to(0);
-                self.finish_catchup(app);
-                return Ok(());
+                // 启动时日志尚未创建，后续增量读取也要能够建立断点。
+                return self.skip_power(app, 0);
             }
             Err(e) => return Err(CatchupError::Read(e)),
         };
@@ -907,11 +1001,52 @@ impl LogWatcher {
         // 正扫窗口内**全部** CREATE_GAME 取最早一局（L1）；没有就回退 GameState 的
         // `GameEntity` 定义行（powerLog 会合成伪对局，不记战绩）。定位口径见 `tail`（CR-05）。
         // 逐块推进「扫描」进度（C1-07：64 MiB 窗口约 0.5 s，旧实现整段不可见、进度一步跳满）
-        let located = tail::locate_power_catchup_start_with(&mut file, size, scan_min, &mut |n| {
-            self.note_chunk(n);
-            self.publish_progress(app, false);
-        })
-        .map_err(CatchupError::Scan)?;
+        let mut cancellation =
+            SessionCancellation::new(self.logs_dir.clone(), self.session_dir.clone());
+        let saved = app.try_state::<AppContext>().and_then(|ctx| {
+            let checkpoint_path = ctx.paths().user_data.join(checkpoint::FILE_NAME);
+            let session = self.session_dir.as_deref()?;
+            match checkpoint::Checkpoint::load(&checkpoint_path, session, &mut file) {
+                Ok(saved) => saved,
+                Err(error) => {
+                    tracing::info!("[watcher] 日志断点不可用，回退有界历史追赶：{error}");
+                    None
+                }
+            }
+        });
+        let located = if let Some(saved) = saved {
+            tracing::info!(
+                "[watcher] 命中日志断点：已处理 {}，对局恢复起点 {}，回读 {} 字节，新增 {} 字节",
+                saved.consumed,
+                saved.replay_start,
+                saved.consumed - saved.replay_start,
+                size - saved.consumed
+            );
+            let start = saved.replay_start;
+            self.checkpoint = Some(saved);
+            Ok(Some(tail::PowerCatchupStart {
+                line_start: start,
+                create_games: 0,
+            }))
+        } else {
+            self.checkpoint = None;
+            tail::locate_power_catchup_start_with(
+                &mut CancellableReader {
+                    inner: &mut file,
+                    cancelled: || cancellation.check(false),
+                },
+                size,
+                scan_min,
+                &mut |n| {
+                    self.note_chunk(n);
+                    self.publish_progress(app, false);
+                },
+            )
+        };
+        if cancellation.check(true) {
+            return Err(CatchupError::Cancelled);
+        }
+        let located = located.map_err(CatchupError::Scan)?;
         self.publish_progress(app, false);
         tokio::task::yield_now().await;
         let Some(tail::PowerCatchupStart {
@@ -919,20 +1054,44 @@ impl LogWatcher {
             create_games,
         }) = located
         else {
-            return self.skip_power(app, size);
+            // 文件末尾可能正在写第一条 CREATE_GAME，保留半行给增量读取完成。
+            let boundary = tail::find_line_start(
+                &mut file,
+                size,
+                size.saturating_sub(MAX_TAIL_LINE_BYTES as u64),
+            )
+            .map_err(CatchupError::Scan)?
+            .unwrap_or(size);
+            return self.skip_power(app, boundary);
         };
+        self.replay_floor = Some(line_start);
+        if line_start == size {
+            return self.skip_power(app, size);
+        }
 
         // 观战守卫：回放前一次反扫观战标记（L-08：finally 无条件配对）；
         // 交回场景交错的时间边界（IR-A-02-r2 / r3）
         let scene_boundary = self
-            .replay_spectate_marker(app, &mut file, line_start)
-            .await?;
+            .replay_spectate_marker(
+                app,
+                &mut CancellableReader {
+                    inner: &mut file,
+                    cancelled: || cancellation.check(false),
+                },
+                line_start,
+            )
+            .await;
+        if cancellation.check(true) {
+            return Err(CatchupError::Cancelled);
+        }
+        let scene_boundary = scene_boundary?;
 
         tracing::info!(
-            "[watcher] 冷启动追赶：{} 从 {line_start} 起回放 {} 字节（窗口内 {} 局）",
+            "[watcher] 冷启动追赶：{} 从 {line_start} 起回放 {} 字节（历史扫描 {} 局，断点增量 {}）",
             path.display(),
             size - line_start,
-            create_games
+            create_games,
+            self.checkpoint.is_some()
         );
         self.begin_phase(CatchupPhase::Replay, size - line_start);
         self.publish_progress(app, true);
@@ -949,12 +1108,17 @@ impl LogWatcher {
             )
             .await?;
         self.tail(POWER).seek_to(boundary.max(line_start));
+        // 最后一块之后也核对一次，避免刚换会话就发布旧会话的最终对局。
+        if cancellation.check(true) {
+            return Err(CatchupError::Cancelled);
+        }
         self.finish_catchup(app);
         Ok(())
     }
 
     /// 窗口内没有任何对局标记：跳到文件尾，只发存量 Decks（TS `finishSkip`）。
     fn skip_power(&mut self, app: &AppHandle, size: u64) -> Result<(), CatchupError> {
+        self.replay_floor = Some(size);
         self.tail(POWER).seek_to(size);
         self.finish_catchup(app);
         Ok(())
@@ -986,7 +1150,9 @@ impl LogWatcher {
             boundary: scene_boundary,
         };
         let tz = self.tz.clone();
-        let result = replay_power_stream_with_scenes(
+        let mut cancellation =
+            SessionCancellation::new(self.logs_dir.clone(), self.session_dir.clone());
+        let result = replay_power_stream_controlled(
             file,
             range,
             &mut decks,
@@ -996,31 +1162,37 @@ impl LogWatcher {
                 decks_anchor: self.pending_decks_anchor,
                 power_anchor,
             },
-            &mut |out| match out {
-                ReplayOut::DayHint(hint) => {
-                    ingest(app, LogInput::DayHint(hint));
-                }
-                ReplayOut::Batches(batches) => {
-                    ingest(
-                        app,
-                        LogInput::CatchupBatches {
-                            anchor: power_anchor,
-                            batches,
-                        },
-                    );
-                }
-                ReplayOut::RestDecks(rest) => {
-                    ingest(app, LogInput::Decks(rest));
-                }
-            },
-            &mut |bytes| {
-                self.note_chunk(bytes);
-                self.publish_progress(app, false);
+            ReplayCallbacks {
+                feed: &mut |out| match out {
+                    ReplayOut::DayHint(hint) => {
+                        ingest(app, LogInput::DayHint(hint));
+                    }
+                    ReplayOut::Batches(batches) => {
+                        ingest(
+                            app,
+                            LogInput::CatchupBatches {
+                                anchor: power_anchor,
+                                batches,
+                            },
+                        );
+                    }
+                    ReplayOut::RestDecks(rest) => {
+                        ingest(app, LogInput::Decks(rest));
+                    }
+                },
+                on_chunk: &mut |bytes| {
+                    self.note_chunk(bytes);
+                    self.publish_progress(app, false);
+                },
+                cancelled: &mut || cancellation.check(false),
             },
         )
         .await;
         self.pending_scenes = scene_lines;
-        if result.is_err() {
+        if result
+            .as_ref()
+            .is_err_and(|e| !matches!(e, CatchupError::Cancelled))
+        {
             // CR-07：Decks 整份放回、下次从头重试；A1-02：解析器与 Tracker 的追赶状态
             // （日期游标、在途对局）一起作废，重放才与首轮逐位同构
             self.pending_decks = decks;
@@ -1035,10 +1207,10 @@ impl LogWatcher {
     /// 返回场景交错的时间边界（[`CatchupScenes::boundary`]，IR-A-02-r2 / r3）：重放了观战标记时是
     /// 那一行；挂守卫时是反扫窗口下界之后的第一行（窗口里确认过没有观战标记，此后从自己排队的界面
     /// 进对局即可撤守卫）；照常补记（`Clear`）时不需要。
-    async fn replay_spectate_marker(
+    async fn replay_spectate_marker<R: std::io::Read + std::io::Seek>(
         &mut self,
         app: &AppHandle,
-        file: &mut File,
+        file: &mut R,
         line_start: u64,
     ) -> Result<Option<String>, CatchupError> {
         let plan = tail::plan_catchup_spectate(file, line_start, MAX_REVERSE_SCAN_BYTES)
@@ -1081,6 +1253,11 @@ impl LogWatcher {
     ///
     /// 记一行 INFO：L1 的「追赶花了多久 / 停在哪个偏移」在真机排查时是第一手证据。
     fn finish_catchup(&mut self, app: &AppHandle) {
+        // FinishCatchup 会清掉已结束对局；追赶期间公开 facts 又刻意保留实时状态。
+        // 必须在清理前从 actor 读取结果，否则每次重启仍会重放最后一场已结束对局。
+        let completed_game = app
+            .try_state::<AppContext>()
+            .is_some_and(|ctx| ctx.engine().game_has_result_for_checkpoint());
         tracing::info!(
             "[watcher] 追赶收口，Power.log 续读偏移 {}",
             self.tails.get(POWER).map_or(0, TailState::offset)
@@ -1105,8 +1282,103 @@ impl LogWatcher {
         );
         // 追赶期攒下的战绩 / 竞技场事件一次投完（`catchup = true`，去重靠 sourceKey）
         crate::drain::drain_engine(app);
+        self.save_checkpoint(app, true, completed_game);
         self.progress_at = 0;
         crate::bus::broadcast(app);
+    }
+
+    /// 只在已完整消费且战绩已落盘后推进；写失败保留旧断点，最多多重放，不跳过未保存对局。
+    fn save_checkpoint<R: tauri::Runtime>(
+        &mut self,
+        app: &tauri::AppHandle<R>,
+        force: bool,
+        completed_game: bool,
+    ) {
+        if self.catchup_pending()
+            || self.slots.iter().any(|s| s.degraded)
+            || self.tails.iter().any(|t| t.read_failed)
+            || self.held.is_holding()
+        {
+            return;
+        }
+        let (Some(floor), Some(session), Some(power)) = (
+            self.replay_floor,
+            self.session_dir.as_deref(),
+            self.tails.get(POWER),
+        ) else {
+            return;
+        };
+        let consumed = power.splitter.line_boundary();
+        if consumed == 0
+            || self.checkpoint.as_ref().is_some_and(|p| {
+                p.consumed == consumed && (!completed_game || p.replay_start == consumed)
+            })
+        {
+            return;
+        }
+        let now = crate::logging::now_ms();
+        if !force && now.saturating_sub(self.checkpoint_attempt_at) < checkpoint::SAVE_INTERVAL_MS {
+            return;
+        }
+        self.checkpoint_attempt_at = now;
+        let Some(ctx) = app.try_state::<AppContext>() else {
+            return;
+        };
+        // drain 已按 actor 顺序入队；屏障检查投递 panic，存储状态检查普通写盘失败。
+        if let Some(persister) = app.try_state::<crate::drain::DrainPersister>() {
+            if !matches!(persister.flush_report(std::time::Duration::from_secs(2)), Ok(report) if report == Default::default())
+            {
+                tracing::warn!("[watcher] 持久化屏障尚未确认成功，本次不推进日志断点");
+                return;
+            }
+        }
+        if ctx.stores().pending_match_writes_vm().is_some()
+            || ctx.stores().lost_matches_vm().is_some()
+        {
+            tracing::warn!("[watcher] 存在未保存战绩，本次不推进日志断点");
+            return;
+        }
+        let mut cancellation =
+            SessionCancellation::new(self.logs_dir.clone(), self.session_dir.clone());
+        let result = (|| -> Result<checkpoint::Checkpoint, std::io::Error> {
+            let mut file = File::open(&power.path)?;
+            let meta = file.metadata()?;
+            let saved = checkpoint::Checkpoint::capture(
+                session,
+                &mut CancellableReader {
+                    inner: &mut file,
+                    cancelled: || cancellation.check(false),
+                },
+                &meta,
+                consumed,
+                floor,
+                self.checkpoint.as_ref(),
+            )?;
+            // in_game=false 也可能是断线离场，仍要保留重连上下文；只有确认已有结果才跳过旧局。
+            let saved = if completed_game || ctx.engine().facts().game_has_result {
+                saved.without_game_context()
+            } else {
+                saved
+            };
+            if cancellation.check(true) {
+                return Err(std::io::Error::other("session changed before checkpoint"));
+            }
+            saved
+                .save(&ctx.paths().user_data.join(checkpoint::FILE_NAME))
+                .map_err(std::io::Error::other)?;
+            Ok(saved)
+        })();
+        match result {
+            Ok(saved) => {
+                tracing::info!(
+                    "[watcher] 日志断点已保存：位置 {}，对局恢复起点 {}",
+                    saved.consumed,
+                    saved.replay_start
+                );
+                self.checkpoint = Some(saved);
+            }
+            Err(error) => tracing::warn!("[watcher] 日志断点保存失败，保留旧断点：{error}"),
+        }
     }
 }
 
@@ -1229,6 +1501,43 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     feed: &mut (dyn FnMut(ReplayOut) + Send),
     on_chunk: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CatchupError> {
+    replay_power_stream_controlled(
+        reader,
+        range,
+        decks,
+        scenes,
+        clock,
+        ReplayCallbacks {
+            feed,
+            on_chunk,
+            cancelled: &mut || false,
+        },
+    )
+    .await
+}
+
+struct ReplayCallbacks<'a> {
+    feed: &'a mut (dyn FnMut(ReplayOut) + Send),
+    on_chunk: &'a mut (dyn FnMut(u64) + Send),
+    cancelled: &'a mut (dyn FnMut() -> bool + Send),
+}
+
+async fn replay_power_stream_controlled<R: std::io::Read + std::io::Seek>(
+    reader: &mut R,
+    range: ReplayRange,
+    decks: &mut Vec<String>,
+    scenes: CatchupScenes<'_>,
+    clock: ReplayClock<'_>,
+    callbacks: ReplayCallbacks<'_>,
+) -> Result<u64, CatchupError> {
+    let ReplayCallbacks {
+        feed,
+        on_chunk,
+        cancelled,
+    } = callbacks;
+    if cancelled() {
+        return Err(CatchupError::Cancelled);
+    }
     let ReplayRange { start, end } = range;
     let decks_anchor = clock.tz.anchor_to_wall(clock.decks_anchor);
     let power_anchor = clock.tz.anchor_to_wall(clock.power_anchor);
@@ -1238,12 +1547,15 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     // 区间不大时整段只读一遍（IR2-H-07）：预扫与回放都从这份内存里切块。读失败发生在取走 Decks 之前，
     // 与旧实现预扫失败同口径（Decks 原样留在调用方）
     let cached: Option<Vec<u8>> = if end.saturating_sub(start) <= catchup_single_read_max() {
-        Some(read_range(reader, start, end).await?)
+        Some(read_range(reader, start, end, cancelled).await?)
     } else {
         None
     };
     let (power_scan, scene_scan) =
-        scan_power_rollbacks(reader, start, end, boundary, cached.as_deref()).await?;
+        scan_power_rollbacks(reader, start, end, boundary, cached.as_deref(), cancelled).await?;
+    if cancelled() {
+        return Err(CatchupError::Cancelled);
+    }
     feed(ReplayOut::DayHint(power_scan.day_hint(power_anchor)));
     let mut interleave = tail::CatchupDeckInterleave::new(
         std::mem::take(decks),
@@ -1264,6 +1576,10 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     }
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
+        if cancelled() {
+            *decks = interleave.into_decks();
+            return Err(CatchupError::Cancelled);
+        }
         let len = usize::try_from(plan.len()).unwrap_or(0);
         let buf = match chunk_bytes(cached.as_deref(), start, reader, plan) {
             Ok(b) => b,
@@ -1287,6 +1603,10 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
         if read < len {
             break;
         }
+    }
+    if cancelled() {
+        *decks = interleave.into_decks();
+        return Err(CatchupError::Cancelled);
     }
     // 最后一行 Power 之后的场景切换（例如刚排进一局、Power 还没写行）同样交给观战兜底
     if let Some(rest) = scene_interleave
@@ -1396,9 +1716,13 @@ async fn read_range<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
     start: u64,
     end: u64,
+    cancelled: &mut (dyn FnMut() -> bool + Send),
 ) -> Result<Vec<u8>, CatchupError> {
     let mut out = Vec::with_capacity(usize::try_from(end.saturating_sub(start)).unwrap_or(0));
     for plan in tail::plan_chunks(start, end) {
+        if cancelled() {
+            return Err(CatchupError::Cancelled);
+        }
         let len = usize::try_from(plan.len()).unwrap_or(0);
         let buf = read_chunk(reader, plan).map_err(CatchupError::Read)?;
         let read = buf.len();
@@ -1466,6 +1790,7 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
     end: u64,
     lead: Option<&str>,
     cached: Option<&[u8]>,
+    cancelled: &mut (dyn FnMut() -> bool + Send),
 ) -> Result<(tail::TickRollbackCounter, tail::TickRollbackCounter), CatchupError> {
     let mut counter = tail::TickRollbackCounter::new();
     let mut led = tail::TickRollbackCounter::new();
@@ -1474,6 +1799,9 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
     }
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
+        if cancelled() {
+            return Err(CatchupError::Cancelled);
+        }
         let len = usize::try_from(plan.len()).unwrap_or(0);
         let buf = chunk_bytes(cached, start, reader, plan).map_err(CatchupError::Read)?;
         let read = buf.len();
@@ -2046,6 +2374,171 @@ mod tests {
         fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
             self.inner.seek(pos)
         }
+    }
+
+    #[test]
+    fn catchup_marker_scan_can_be_cancelled_before_reading_the_whole_file() {
+        let bytes = format!(
+            "{}\n{}",
+            hm_core::log::tail::CREATE_GAME_MARK,
+            "x\n".repeat(200_000)
+        )
+        .into_bytes();
+        let size = bytes.len() as u64;
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(bytes),
+            bytes: 0,
+        };
+        let mut checks = 0;
+        let result = hm_core::log::tail::locate_power_catchup_start_with(
+            &mut super::CancellableReader {
+                inner: &mut reader,
+                cancelled: || {
+                    checks += 1;
+                    checks >= 3
+                },
+            },
+            size,
+            0,
+            &mut |_| {},
+        );
+        assert!(result.is_err());
+        assert!(
+            reader.bytes > 0 && reader.bytes < size as usize,
+            "扫描应在下个 IO 分块中止，不能读完旧文件才发现取消"
+        );
+    }
+
+    #[tokio::test]
+    async fn catchup_cancels_during_cache_read_and_prescan_without_feeding_history() {
+        let bytes = (0..4000)
+            .map(|i| format!("D 10:00:00.0000000 GameState.DebugPrintPower() - line {i}\n"))
+            .collect::<String>()
+            .into_bytes();
+        let size = bytes.len() as u64;
+        for cache in [true, false] {
+            super::SINGLE_READ_MAX_OVERRIDE
+                .with(|limit| limit.set(Some(if cache { size } else { 0 })));
+            let mut reader = CountingReader {
+                inner: std::io::Cursor::new(bytes.clone()),
+                bytes: 0,
+            };
+            let original = vec!["D 09:59:00.0000000 old deck".to_owned()];
+            let mut decks = original.clone();
+            let mut checks = 0;
+            let mut fed = Vec::new();
+            let result = super::replay_power_stream_controlled(
+                &mut reader,
+                super::ReplayRange {
+                    start: 0,
+                    end: size,
+                },
+                &mut decks,
+                super::CatchupScenes {
+                    lines: &[],
+                    anchor: 0,
+                    boundary: None,
+                },
+                super::ReplayClock {
+                    tz: &super::LocalOffset::utc(),
+                    decks_anchor: 0,
+                    power_anchor: 0,
+                },
+                super::ReplayCallbacks {
+                    feed: &mut |out| fed.push(out),
+                    on_chunk: &mut |_| {},
+                    cancelled: &mut || {
+                        checks += 1;
+                        checks >= 3
+                    },
+                },
+            )
+            .await;
+            super::SINGLE_READ_MAX_OVERRIDE.with(|limit| limit.set(None));
+            assert!(matches!(result, Err(super::CatchupError::Cancelled)));
+            assert!(
+                reader.bytes > 0 && reader.bytes < size as usize,
+                "cache={cache}"
+            );
+            assert!(fed.is_empty(), "准备阶段取消后不能向引擎投递任何旧输入");
+            assert_eq!(decks, original);
+        }
+    }
+
+    #[test]
+    fn catchup_completion_forces_a_session_check_and_cancellation_stays_set() {
+        let logs = tempfile::tempdir().unwrap();
+        let old = logs.path().join("Hearthstone_2026_11_01_15_36_15");
+        let new = logs.path().join("Hearthstone_2026_11_02_20_53_00");
+        std::fs::create_dir(&old).unwrap();
+        let mut cancellation = super::SessionCancellation::new(Some(logs.path().into()), Some(old));
+        assert!(!cancellation.check(true));
+        std::fs::create_dir(&new).unwrap();
+        assert!(cancellation.check(true), "收口检查不能被 400 ms 节流跳过");
+        // 路径是 tempfile 根下显式创建的新会话空目录。
+        std::fs::remove_dir(&new).unwrap();
+        assert!(cancellation.check(false), "旧回放一旦取消就不能再继续");
+    }
+
+    #[tokio::test]
+    async fn catchup_stops_between_chunks_when_a_new_session_appears() {
+        let logs = tempfile::tempdir().expect("日志根");
+        let old_session = logs.path().join("Hearthstone_2026_11_01_15_36_15");
+        let new_session = logs.path().join("Hearthstone_2026_11_02_20_52_55");
+        std::fs::create_dir(&old_session).unwrap();
+        let text = (0..4000)
+            .map(|i| format!("D 10:00:00.0000000 GameState.DebugPrintPower() - line {i}\n"))
+            .collect::<String>();
+        let size = text.len() as u64;
+        assert!(size > 3 * hm_core::log::tail::CATCHUP_CHUNK);
+        let mut reader = std::io::Cursor::new(text.into_bytes());
+        let original_decks = vec!["D 09:59:00.0000000 old deck".to_owned()];
+        let mut decks = original_decks.clone();
+        let mut fed_lines = 0;
+        let result = super::replay_power_stream_controlled(
+            &mut reader,
+            super::ReplayRange {
+                start: 0,
+                end: size,
+            },
+            &mut decks,
+            super::CatchupScenes {
+                lines: &[],
+                anchor: 0,
+                boundary: None,
+            },
+            super::ReplayClock {
+                tz: &super::LocalOffset::utc(),
+                decks_anchor: 0,
+                power_anchor: 0,
+            },
+            super::ReplayCallbacks {
+                feed: &mut |out| {
+                    if let super::ReplayOut::Batches(batches) = out {
+                        fed_lines += batches
+                            .iter()
+                            .filter(|b| b.kind == hm_core::log::tail::LogKind::Power)
+                            .map(|b| b.lines.len())
+                            .sum::<usize>();
+                        if !new_session.exists() {
+                            std::fs::create_dir(&new_session).unwrap();
+                        }
+                    }
+                },
+                on_chunk: &mut |_| {},
+                cancelled: &mut || {
+                    super::find_newest_session_dir(logs.path())
+                        .is_some_and(|latest| latest != old_session)
+                },
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(super::CatchupError::Cancelled)));
+        assert!(
+            fed_lines > 0 && fed_lines < 4000,
+            "换会话后不能继续回放旧局"
+        );
+        assert_eq!(decks, original_decks, "取消不能丢失调用方持有的 Decks 行");
     }
 
     /// IR2-H-07 ①：回放区间只读一遍——跨日回退预扫与回放共用同一份字节（旧实现先预扫读一遍、

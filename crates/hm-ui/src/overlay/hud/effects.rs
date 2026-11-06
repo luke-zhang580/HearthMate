@@ -22,11 +22,17 @@ fn fold_key(side: Side) -> &'static str {
 /// 一行持续物（TS `effectsSection` 的行）：任务达成时右端计数走 `.cnt.best` 的 ok 色并补一枚 `i-ok-f`
 /// （形状通道，不只靠颜色），行挂 `data-quest-done="1"`。
 pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
-    let right = match e.kind {
-        EffectKind::Permanent => {
-            let label = tr.get("overlay.permanentEffect");
+    let mut right = match e.kind {
+        EffectKind::Permanent | EffectKind::Conditional | EffectKind::Temporary => {
+            let key = match e.kind {
+                EffectKind::Permanent => "overlay.permanentEffect",
+                EffectKind::Conditional => "overlay.remainingEffect",
+                _ => "overlay.temporaryEffect",
+            };
+            let label = tr.get(key);
             e.stacks.map_or(label.clone(), |n| format!("{label} ×{n}"))
         }
+        EffectKind::Objective => tr.get("overlay.ongoingSpell"),
         EffectKind::Quest => {
             let x = e.progress.unwrap_or(0).to_string();
             let y = e.total.unwrap_or(0).to_string();
@@ -57,11 +63,25 @@ pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
                 .join(" ")
         }
     };
-    let done = e.done == Some(true);
+    let done = e.kind == EffectKind::Quest && e.done == Some(true);
+    let mut labels = tr.keyword_labels(e.keywords.as_deref().unwrap_or_default());
+    if !labels.is_empty() {
+        let compact = ui_text::compact_labels(&labels, 2, " · ");
+        if !right.is_empty() {
+            right.push(' ');
+        }
+        right.push_str(&compact);
+    }
+    if let Some(text) = &e.assemble {
+        labels.push(tr.assemble_text(text));
+    }
+    let tip = (!labels.is_empty()).then(|| labels.join(" · "));
     HudRowData {
+        entity_id: e.entity_id,
         cost: e.cost,
         name: e.name.clone(),
         right,
+        tip,
         card_id: e.card_id.clone(),
         class: row_class(false, &[]),
         quest_done: done,

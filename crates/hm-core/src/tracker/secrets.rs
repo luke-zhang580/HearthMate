@@ -131,18 +131,32 @@ impl Tracker {
         hero_class: Option<&str>,
         known_ids: &[String],
         cards_out: &mut IndexMap<String, CardData>,
-    ) -> SecretSlot {
+    ) -> Option<SecretSlot> {
         let creator = self.cs.secret_creators.get(&entity_id);
-        let klass = self
-            .cs
-            .secret_classes
-            .get(&entity_id)
-            .map(String::as_str)
-            .or(hero_class);
+        let entity_class = self.cs.secret_classes.get(&entity_id).map(String::as_str);
+        let klass = entity_class.or(hero_class);
         let format = self.secret_pool_format(creator.is_some());
-        let mut pool_cards = klass
-            .map(|k| self.cards.secrets_of_class(k, format))
-            .unwrap_or_default();
+        let mut pool_cards =
+            if let Some(filter) = self.past_secret_filter(creator.map(String::as_str)) {
+                self.past_secret_pool(filter, entity_class)?
+            } else if let Some(classes) = creator
+                .and_then(|id| self.rules.gen_pool_of(id))
+                .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)))
+                .and_then(|f| f.pool_classes.as_deref())
+                .filter(|classes| !classes.is_empty())
+            {
+                // 固定职业来源（如孤注一掷）不取施法者英雄职业。
+                // 实体 CLASS 是更具体的观测；已知时与来源职业取交集。
+                classes
+                    .iter()
+                    .filter(|class| entity_class.is_none_or(|known| known == class.as_str()))
+                    .flat_map(|class| self.cards.secrets_of_class(class, format))
+                    .collect()
+            } else {
+                klass
+                    .map(|k| self.cards.secrets_of_class(k, format))
+                    .unwrap_or_default()
+            };
         let mut elim = elim.clone();
         elim.extend(known_ids.iter().cloned());
         if let Some((allowed, excluded)) = self.faceless_pin(entity_id) {
@@ -217,7 +231,43 @@ impl Tracker {
             pool.insert(self.rules.normalize_secret_id(&c.id));
             cards_out.entry(c.id.clone()).or_insert(c);
         }
-        SecretSlot { pool, elim }
+        Some(SecretSlot { pool, elim })
+    }
+
+    fn past_secret_filter(
+        &self,
+        creator: Option<&str>,
+    ) -> Option<&crate::rules::gen_pool::GenPoolFilter> {
+        let creator = match creator? {
+            "NX2_001e" => "NX2_001",
+            "WON_040e" => "WON_040",
+            "TIME_861e1" => "TIME_861",
+            id => id,
+        };
+        let filter = self.rules.gen_pool_of(creator)?;
+        (filter.source == Some(GenPoolSource::Past)).then_some(filter)
+    }
+
+    /// 过去来源能在标准对局留下狂野奥秘；使用实体 CLASS，不用英雄职业限制跨职业生成。
+    fn past_secret_pool(
+        &self,
+        filter: &crate::rules::gen_pool::GenPoolFilter,
+        klass: Option<&str>,
+    ) -> Option<Vec<CardData>> {
+        let mut filter = filter.without_source();
+        // 发现的职业是生成时的职业；此处只有奥秘的公开 CLASS，不能用后来换过的英雄猜。
+        filter.any_class = Some(true);
+        let mut pool = self.cards.past_pool(&filter, None)?;
+        pool.retain(|c| {
+            c.has_mechanic("SECRET")
+                && klass.is_none_or(|klass| {
+                    c.card_class.as_deref() == Some(klass)
+                        || c.classes
+                            .as_ref()
+                            .is_some_and(|cs| cs.iter().any(|k| k == klass))
+                })
+        });
+        Some(pool)
     }
 
     /// TS `secretVM`（VM 键名是 `secrets`，故方法名取复数）。
@@ -238,7 +288,7 @@ impl Tracker {
         // 身份已知的奥秘（被偷走的我方奥秘 / 以明牌入区的对手奥秘）不参与候选推断。
         // 候选 = 各奥秘池的并集，按首次出现的池序（同职业同格式时与旧口径逐张一致）。
         let mut cards: IndexMap<String, CardData> = IndexMap::new();
-        let slots: Vec<SecretSlot> = self
+        let slots: Option<Vec<SecretSlot>> = self
             .cs
             .active_secrets
             .iter()
@@ -247,6 +297,8 @@ impl Tracker {
                 self.secret_slot(*eid, elim, hero_class.as_deref(), &known_ids, &mut cards)
             })
             .collect();
+        let resolved = slots.is_some();
+        let slots = slots.unwrap_or_default();
         // 全部活跃奥秘身份已知时无候选可猜
         let mut candidates: Vec<SecretCardVM> = if slots.is_empty() {
             Vec::new()
@@ -299,7 +351,7 @@ impl Tracker {
         crate::game_view::sort_secret_candidates(&mut candidates);
         Some(SecretVM {
             count: self.cs.active_secrets.len() as i64,
-            possible_count: Some(crate::game_view::secret_possible_count(&candidates)),
+            possible_count: resolved.then(|| crate::game_view::secret_possible_count(&candidates)),
             candidates,
             known: (!known.is_empty()).then_some(known),
         })
@@ -323,6 +375,9 @@ impl Tracker {
                 }
             }
             "COUNTER" => {
+                // The raw PLAY observation settles spell accounting once at
+                // BLOCK_END. This set also serves legacy JSON/non-spell plays;
+                // repeated tags must not themselves increment aggregate counts.
                 if ev.value > 0 {
                     self.cs.countered.insert(ev.entity_id);
                 } else {
@@ -344,10 +399,8 @@ impl Tracker {
         true
     }
 
-    /// 这次打出是否被反制（`COUNTER`）；是则记进 `*_countered_played`（B2-15）。
-    ///
-    /// `COUNTER` 在反制奥秘的 TRIGGER 块里置位，早于延迟到 PLAY 块尾（或该法术进墓地时）
-    /// 才发出的打出 Zone 事件，所以这里查得到。
+    /// 非施法记账路径的打出是否被反制；法术由逐 PLAY 观测结算，
+    /// 不能假设 COUNTER 总在首次 Zone 消费前到达。
     pub(crate) fn note_countered_play(
         &mut self,
         entity_id: i64,

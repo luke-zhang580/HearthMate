@@ -165,7 +165,7 @@ pub(crate) fn OppPanel(solo: bool) -> AnyView {
     let alerts = Signal::from(alerts);
     let body = move || live.get().then(|| view! { <OppBody solo=solo /> });
     view! {
-        <div id="opp-panel" class=root_class data-klass=klass_attr node_ref=root>
+        <div data-card-side="opp" id="opp-panel" class=root_class data-klass=klass_attr node_ref=root>
             <OppHeader live=live klass=klass />
             <PanelToolPops panel=PanelName::Opp />
             <AlertLine id="opp-alert" alerts=alerts />

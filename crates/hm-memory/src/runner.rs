@@ -430,7 +430,8 @@ impl App {
     pub fn compute_hot(&mut self, frame: &Frame) {
         self.hot = frame.scene == Some(hs::SCENE_DRAFT)
             || frame.arena_draft.is_some()
-            || frame.hover_card.is_some();
+            || frame.hover_card.is_some()
+            || frame.assemble.is_some();
     }
 }
 
@@ -492,6 +493,12 @@ fn finish_game_data<M: mem::Mem>(
     } else if frame.scene == Some(hs::SCENE_GAMEPLAY) {
         // 只在对局中报：别的场景没有输入单例是常态（真机缺陷 #10）
         frame.hover_miss = hover.miss;
+    }
+    if frame.scene == Some(hs::SCENE_GAMEPLAY) {
+        match reader.read_assemble() {
+            Ok(state) => frame.assemble = state,
+            Err(miss) => frame.assemble_miss = Some(miss.to_owned()),
+        }
     }
     if let Some(shop) = reader.read_shop().filter(|s| !s.is_empty()) {
         frame.bg_shop = Some(shop);

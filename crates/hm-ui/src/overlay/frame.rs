@@ -294,6 +294,8 @@ mod tests {
 
     fn minion_of(m: BoardMinionVM) -> OvlBoardMinion {
         same_name!(m => OvlBoardMinion {
+            entity_id,
+            assemble,
             card_id,
             name,
             cost,
@@ -302,6 +304,7 @@ mod tests {
             titan_max,
             marks,
             atk_hp,
+            keywords,
         })
     }
 
@@ -322,6 +325,7 @@ mod tests {
     fn game_of(g: GameVM) -> OvlGame {
         same_name!(g => OvlGame {
             in_game,
+            turn,
             my_turn,
             game_type,
             format_type,
@@ -335,6 +339,8 @@ mod tests {
             opp_hero_hp,
             opp_hero_max_hp,
             opp_hero_armor,
+            my_hero_keywords,
+            opp_hero_keywords,
             my_mana,
             opp_mana,
             my_mana_max,
@@ -544,7 +550,7 @@ mod tests {
         v["hs"]["loopHealth"] = Value::String("not-a-loop-health-vm".to_owned());
         v["hs"]["memReader"]["attached"] = Value::Null;
         v["hs"]["hsWindow"]["client"] = Value::Bool(true);
-        v["game"]["turn"] = Value::Null;
+        v["game"]["myThinkSec"] = Value::Null;
         v["opp"]["history"] = Value::from(1);
         v["deck"]["mulliganHand"] = Value::String("x".to_owned());
         v["bg"]["hpCurve"] = Value::Bool(false);
@@ -560,6 +566,7 @@ mod tests {
             ("settings", "overlayScale"),
             ("hs", "processRunning"),
             ("game", "inGame"),
+            ("game", "turn"),
             ("opp", "deckImported"),
             ("deck", "name"),
             ("bg", "heroes"),
@@ -590,6 +597,12 @@ mod tests {
         v["opp"]["oddsColumn"] = Value::Bool(true);
         v["deck"]["libDeckId"] = Value::String("lib-1".to_owned());
         v["cardsDb"]["revision"] = Value::from(7);
+        for key in ["myHeroKeywords", "oppHeroKeywords"] {
+            v["game"][key] = serde_json::json!([{"key": "marker.ELUSIVE"}]);
+        }
+        v["board"]["mine"][0]["keywords"] = serde_json::json!([{"key": "marker.RUSH"}]);
+        v["board"]["mine"][0]["assemble"] =
+            serde_json::json!({"en":["Combo:","Draw a card."],"zh":["连击：","抽一张牌。"]});
         check_slim::<CardsDbVM, CardsRevision>(&v, "/cardsDb", |c| CardsRevision {
             revision: c.revision,
         });

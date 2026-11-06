@@ -102,6 +102,13 @@ impl CardsDbTrait for SharedProdDb {
     ) -> Vec<hm_core::cards_db::CardData> {
         CardsDbTrait::collectible_pool(&*self.0, filter, format, klass)
     }
+    fn past_pool(
+        &self,
+        filter: &hm_core::rules::gen_pool::GenPoolFilter,
+        klass: Option<&str>,
+    ) -> Option<Vec<hm_core::cards_db::CardData>> {
+        CardsDbTrait::past_pool(&*self.0, filter, klass)
+    }
     fn class_of(&self, card_id: &str) -> Option<String> {
         CardsDbTrait::class_of(&*self.0, card_id)
     }
@@ -226,7 +233,11 @@ fn production_db_replays_bg_golden() {
     let cases = snapshot_cases(true);
     let picked = sample(&cases, SAMPLE);
     assert!(!picked.is_empty(), "没有可用的快照 bg case");
-    let db = SharedProdDb(prod_db());
+    let cache = tempfile::tempdir().expect("historical cache");
+    let db = SharedProdDb(Arc::new(
+        production_snapshot_db(&hm_golden::replay_snapshot(), cache.path())
+            .expect("production DB with historical input"),
+    ));
     let mut checked = 0usize;
     for dir in &picked {
         let expected = read_vm(dir).expect("vm.json");
@@ -308,6 +319,16 @@ fn collectible_pool_agrees_between_the_two_dbs() {
 
     let fixture = fixture_db();
     let prod = prod_db();
+    for (id, filter) in &all {
+        if filter.source == Some(hm_core::rules::gen_pool::GenPoolSource::Past) {
+            let f = filter.without_source();
+            assert_eq!(
+                fixture.past_pool(&f, Some("MAGE")),
+                prod.past_pool(&f, Some("MAGE")),
+                "{id}"
+            );
+        }
+    }
     let mut checked = 0usize;
     for (id, filter) in &picked {
         for klass in [None, Some("MAGE")] {

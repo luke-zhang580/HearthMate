@@ -62,6 +62,14 @@ pub enum PowerEvent {
     /// 回合切换。
     Turn { turn: i64, current_player_id: i64 },
 
+    /// 明确 TRIGGER / TriggerKeyword=SECRET。与奥秘离区、施放事件独立。
+    SecretTriggered {
+        entity_id: i64,
+        card_id: String,
+        controller: i64,
+        block_seq: i64,
+    },
+
     /// 调度窗口开/关（STEP=BEGIN_MULLIGAN）。
     Mulligan { active: bool },
 
@@ -303,10 +311,18 @@ pub enum PowerEvent {
         spectated: Option<bool>,
     },
 
-    /// 回溯（Rewind）边界：整局状态退回到那张牌打出之前再重放（B2-06，⏳ 真实日志）。
+    /// 回溯（Rewind）日志标记。USED_REWIND 也出现在重新结算后的定义中，
+    /// 单独的标记不能代表整回合都在重放；真正撤销由 ActionRollback 指定。
     /// `source` 是识别依据：`GAME_RESET`（块）/ `RESET_GAME`（行）/ `USED_REWIND`（标签）。
     /// Rust 新增（TS 联合里没有），排在最后。
     Rewind { source: String },
+
+    /// 顶层 PLAY 开始前的状态边界，包括尚未揭示的对手卡牌和英雄技能。
+    /// 只保留最近一个动作，内层自动 PLAY 不得覆盖它。
+    ActionCheckpoint { entity_id: i64, block_seq: i64 },
+
+    /// GAME_RESET 来源与最近动作、回合都匹配，恢复该动作开始前的状态。
+    ActionRollback { block_seq: i64 },
 }
 
 /// 解析器给 [`PowerEvent::Zone`] 附带的块上下文（`block_ctx`）。
@@ -327,7 +343,130 @@ pub struct ZoneBlockCtx {
     pub in_game_reset: bool,
     /// 当前公开 POWER / TRIGGER 效果的卡牌；用于 DECK→HAND 的抽牌来源，区别于 CREATOR。
     pub draw_source_card_id: Option<String>,
+    /// 此实体的 PLAY 目标，在观察时冻结；未知或矛盾的目标不推断归属。
+    pub play_target: PlayTargetObservation,
+    /// 本次移动时的来源事实；只在原始日志路径流转，不写入事件 JSON。
+    pub origin: Option<EntityOriginObservation>,
 }
+
+/// Birth observations are evidence, not a verdict about starting-deck eligibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OriginDefinition {
+    #[default]
+    Unknown,
+    InitialDeckObserved,
+    LiveCreationObserved,
+}
+
+/// A creator reference frozen at the observation time. An unresolved reference
+/// keeps its entity ID; an explicit zero is distinct from an absent tag.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OriginCreator {
+    pub entity_id: i64,
+    pub card_id: String,
+    pub card_type: Option<String>,
+    pub zone: String,
+    pub controller: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EntityOriginObservation {
+    pub definition: OriginDefinition,
+    pub initial_controller: Option<i64>,
+    pub creator: Option<OriginCreator>,
+    pub displayed_creator: Option<OriginCreator>,
+    /// Sticky since the entity's first observed definition; revealing a hidden
+    /// identity alone does not set this flag.
+    pub identity_changed: bool,
+    pub transformed_from_card: Option<i64>,
+    pub forged: Option<bool>,
+}
+
+/// 一次打出动作的目标观测，只随进程内块上下文流转。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayTarget {
+    #[default]
+    Unknown,
+    NoTarget,
+    NonCharacter {
+        controller: i64,
+    },
+    Character {
+        controller: i64,
+    },
+}
+
+/// A PLAY may publish its first Zone before CARD_TARGET arrives. The parser owns
+/// writes until BLOCK_END; readers see Unknown until the observation is sealed.
+/// This handle is never serialized. Session snapshots detach it at capture time.
+#[derive(Debug, Clone)]
+pub struct PlayTargetObservation(std::sync::Arc<std::sync::Mutex<(PlayTarget, bool, bool)>>);
+
+impl Default for PlayTargetObservation {
+    fn default() -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new((
+            PlayTarget::Unknown,
+            true,
+            false,
+        ))))
+    }
+}
+
+impl PlayTargetObservation {
+    pub(crate) fn completed(countered: bool) -> Self {
+        let observation = Self::pending(PlayTarget::Unknown);
+        observation.seal(countered);
+        observation
+    }
+
+    pub(crate) fn pending(target: PlayTarget) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new((
+            target, false, false,
+        ))))
+    }
+
+    pub(crate) fn set(&self, target: PlayTarget) {
+        if let Ok(mut state) = self.0.lock() {
+            if !state.1 {
+                state.0 = target;
+            }
+        }
+    }
+
+    pub(crate) fn seal(&self, countered: bool) {
+        if let Ok(mut state) = self.0.lock() {
+            if !state.1 {
+                state.1 = true;
+                state.2 = countered;
+            }
+        }
+    }
+
+    pub(crate) fn get(&self) -> Option<PlayTarget> {
+        self.0.lock().ok().filter(|s| s.1).map(|s| s.0)
+    }
+
+    pub(crate) fn countered(&self) -> bool {
+        self.0.lock().is_ok_and(|s| s.1 && s.2)
+    }
+
+    pub(crate) fn detached(&self) -> Self {
+        let state = self
+            .0
+            .lock()
+            .map(|s| *s)
+            .unwrap_or((PlayTarget::Unknown, false, false));
+        Self(std::sync::Arc::new(std::sync::Mutex::new(state)))
+    }
+}
+
+impl PartialEq for PlayTargetObservation {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get() && self.countered() == other.countered()
+    }
+}
+
+impl Eq for PlayTargetObservation {}
 
 /// 解析器在随从 PLAY 块内由累计资源标签算出的实际耗蓝增量；不是客户端 GameTag。
 pub const MINION_MANA_SPENT_TAG: &str = "HM_MINION_MANA_SPENT";
@@ -377,6 +516,9 @@ impl PowerEvent {
             PowerEvent::PlayerName { .. } => "playerName",
             PowerEvent::GameOver { .. } => "gameOver",
             PowerEvent::Rewind { .. } => "rewind",
+            PowerEvent::ActionCheckpoint { .. } => "actionCheckpoint",
+            PowerEvent::ActionRollback { .. } => "actionRollback",
+            PowerEvent::SecretTriggered { .. } => "secretTriggered",
         }
     }
 }
@@ -385,7 +527,7 @@ impl PowerEvent {
 ///
 /// 解析器新增事件时这里必须同步——`powerLog.ts` 改了而这里没改，
 /// 下面的用例会红。
-pub const POWER_EVENT_KINDS: [&str; 25] = [
+pub const POWER_EVENT_KINDS: [&str; 28] = [
     "gameStart",
     "gameMeta",
     "localPlayer",
@@ -411,6 +553,9 @@ pub const POWER_EVENT_KINDS: [&str; 25] = [
     "playerName",
     "gameOver",
     "rewind",
+    "actionCheckpoint",
+    "actionRollback",
+    "secretTriggered",
 ];
 
 #[cfg(test)]
@@ -657,6 +802,17 @@ mod tests {
             },
             PowerEvent::Rewind {
                 source: String::new(),
+            },
+            PowerEvent::ActionCheckpoint {
+                entity_id: 1,
+                block_seq: 1,
+            },
+            PowerEvent::ActionRollback { block_seq: 1 },
+            PowerEvent::SecretTriggered {
+                entity_id: 1,
+                card_id: "EX1_287".into(),
+                controller: 1,
+                block_seq: 1,
             },
         ];
         assert_eq!(

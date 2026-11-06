@@ -28,11 +28,13 @@
 {"beingPlayed":false,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
 {"cardId":"TST_DRAGON","controller":1,"entityId":40,"premium":0,"type":"reveal","zone":"HAND"}
+{"blockSeq":1,"entityId":40,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"currentPlayerId":2,"turn":1,"type":"turn"}
 {"currentPlayerId":2,"turn":2,"type":"turn"}
 {"beingPlayed":false,"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":2},"type":"counts"}
+{"blockSeq":2,"entityId":50,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"TST_DRAGON","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}

@@ -47,50 +47,21 @@ pub const GITHUB_HEADERS: [(&str, &str); 2] = [
     ("User-Agent", "HearthMate"),
 ];
 
-/// 解析出的版本：`major.minor.patch` + 可选预发行标识。
-type Parsed = (u64, u64, u64, String);
-
-fn parse_version(v: &str) -> Option<Parsed> {
-    let s = v.trim().strip_prefix('v').unwrap_or(v.trim());
-    let (core, pre) = match s.split_once('-') {
-        Some((c, p)) => (c, p.to_string()),
-        None => (s, String::new()),
-    };
-    if !pre.is_empty()
-        && !pre
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-    {
-        return None;
-    }
-    let mut it = core.split('.');
-    let major = it.next()?.parse().ok()?;
-    let minor = it.next()?.parse().ok()?;
-    let patch = it.next()?.parse().ok()?;
-    if it.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch, pre))
+fn parse_version(v: &str) -> Option<semver::Version> {
+    let s = v.trim();
+    semver::Version::parse(s.strip_prefix(['v', 'V']).unwrap_or(s)).ok()
 }
 
 /// 发行版本比较（TS `isNewerVersion`）。
 ///
-/// 只认 `major.minor.patch`，可选 `v` 前缀与 `-pre` 标识；解析失败视为**不更新**
+/// 按 SemVer 比较（预发布数字按数值排序、构建元数据不影响优先级），允许 `v` / `V` 前缀；解析失败视为**不更新**
 /// ——拿不准的时候不该骚扰用户。
 #[must_use]
 pub fn is_newer_version(remote: &str, local: &str) -> bool {
     let (Some(r), Some(l)) = (parse_version(remote), parse_version(local)) else {
         return false;
     };
-    if (r.0, r.1, r.2) != (l.0, l.1, l.2) {
-        return (r.0, r.1, r.2) > (l.0, l.1, l.2);
-    }
-    // 同核心版本：稳定版高于预发行；两个预发行按标识符字典序做保守比较
-    match (r.3.is_empty(), l.3.is_empty()) {
-        (true, false) => true,
-        (false, true) => false,
-        _ => r.3 > l.3,
-    }
+    r.cmp_precedence(&l).is_gt()
 }
 
 /// GitHub latest tag：比本地新则返回规范化 `vX.Y.Z`；否则 `None`（TS `newerReleaseTag`）。
@@ -348,6 +319,33 @@ mod tests {
         assert!(!is_newer_version("nightly", "1.2.3"));
         assert!(!is_newer_version("1.2.3.4", "1.2.3"));
         assert!(!is_newer_version("1.2.3", "garbage"));
+    }
+
+    #[test]
+    fn prerelease_versions_follow_semver_precedence() {
+        let versions = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0-rc.2",
+            "1.0.0-rc.10",
+            "1.0.0",
+        ];
+        for pair in versions.windows(2) {
+            assert!(is_newer_version(pair[1], pair[0]), "{pair:?}");
+            assert!(!is_newer_version(pair[0], pair[1]), "{pair:?}");
+        }
+        assert!(!is_newer_version("1.0.0+build.2", "1.0.0+build.1"));
+        assert!(!is_newer_version("1.0.0+build.1", "1.0.0+build.2"));
+        assert!(is_newer_version("V1.0.1+build.1", "v1.0.0"));
+        for invalid in ["01.0.1", "1.0.1-", "1.0.1-rc..1", "1.0.1-01", "1.0.1+"] {
+            assert!(!is_newer_version(invalid, "1.0.0"), "{invalid}");
+            assert!(!is_newer_version("2.0.0", invalid), "{invalid}");
+        }
     }
 
     #[test]

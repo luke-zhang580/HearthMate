@@ -153,15 +153,28 @@ fn masked_span_at(s: &[char], i: usize) -> Option<(usize, usize)> {
 /// 覆盖 `//…`（含 `///`、`//!`）、可嵌套的块注释、`"…"` / `b"…"` / `c"…"`（含转义）、
 /// `r#"…"#` 一类原始串、字符字面量；生命周期与标签（`'a`）原样保留。
 pub(crate) fn mask_rust_source(src: &str) -> String {
+    mask_source(src, false)
+}
+
+/// cfg 扫描保留唯一约定的测试 feature 名；普通引用扫描仍抹掉所有字符串。
+pub(crate) fn mask_cfg_test_source(src: &str) -> String {
+    mask_source(src, true)
+}
+
+fn mask_source(src: &str, keep_test_support: bool) -> String {
     let s: Vec<char> = src.chars().collect();
     let mut blanked = vec![false; s.len()];
     let mut i = 0;
     while i < s.len() {
         match masked_span_at(&s, i) {
             Some((from, to)) => {
-                for (gone, c) in blanked[from..to].iter_mut().zip(&s[from..to]) {
-                    if *c != '\n' {
-                        *gone = true;
+                if !(keep_test_support
+                    && s[from..to].iter().copied().eq("\"test-support\"".chars()))
+                {
+                    for (gone, c) in blanked[from..to].iter_mut().zip(&s[from..to]) {
+                        if *c != '\n' {
+                            *gone = true;
+                        }
                     }
                 }
                 i = to.max(i + 1);

@@ -52,13 +52,17 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
     }
 }
 
-/// 已打出牌里「施放」口径的计数：扣掉被反制的那部分（B2-15）。
+/// 已打出牌里「成功施放」口径：反制与尚未完成的 PLAY 均不计。
 fn cast_count(
     played: &IndexMap<String, i64>,
     countered: &IndexMap<String, i64>,
+    unconfirmed: &IndexMap<String, i64>,
     count: impl Fn(&IndexMap<String, i64>) -> i64,
 ) -> i64 {
-    (count(played) - count(countered)).max(0)
+    count(played)
+        .saturating_sub(count(countered))
+        .saturating_sub(count(unconfirmed))
+        .max(0)
 }
 
 /// 非空才给（B2-21 的新计数器缺省即空，见 `CountersVM` 注释）。
@@ -414,26 +418,46 @@ impl Tracker {
             opp_imbue: opp_of(&cs.imbue),
             my_starship: my_of(&cs.starship_discount),
             opp_starship: opp_of(&cs.starship_discount),
-            my_secrets: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
-                count_played_with_mechanic(m, "SECRET", cards)
-            }),
-            opp_secrets: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
-                count_played_with_mechanic(m, "SECRET", cards)
-            }),
-            my_holy: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
-                count_played_spell_school(m, "HOLY", cards)
-            }),
-            opp_holy: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
-                count_played_spell_school(m, "HOLY", cards)
-            }),
+            my_secrets: cast_count(
+                &cs.my_played,
+                &cs.my_countered_played,
+                &cs.my_unconfirmed_spells,
+                |m| count_played_with_mechanic(m, "SECRET", cards),
+            ),
+            opp_secrets: cast_count(
+                &cs.opp_played,
+                &cs.opp_countered_played,
+                &cs.opp_unconfirmed_spells,
+                |m| count_played_with_mechanic(m, "SECRET", cards),
+            ),
+            my_secrets_triggered: cs.secret_triggers.get(&me).map(sum_counts),
+            opp_secrets_triggered: cs.secret_triggers.get(&opp_pid).map(sum_counts),
+            my_holy: cast_count(
+                &cs.my_played,
+                &cs.my_countered_played,
+                &cs.my_unconfirmed_spells,
+                |m| count_played_spell_school(m, "HOLY", cards),
+            ),
+            opp_holy: cast_count(
+                &cs.opp_played,
+                &cs.opp_countered_played,
+                &cs.opp_unconfirmed_spells,
+                |m| count_played_spell_school(m, "HOLY", cards),
+            ),
             my_starship_pieces: self.starship_pieces(&|c| c == me),
             opp_starship_pieces: self.starship_pieces(&|c| self.is_opp_controller(c, opp_pid)),
-            my_spells_played: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
-                count_played_with_type(m, "SPELL", cards, &self.played_card_types)
-            }),
-            opp_spells_played: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
-                count_played_with_type(m, "SPELL", cards, &self.played_card_types)
-            }),
+            my_spells_played: cast_count(
+                &cs.my_played,
+                &cs.my_countered_played,
+                &cs.my_unconfirmed_spells,
+                |m| count_played_with_type(m, "SPELL", cards, &self.played_card_types),
+            ),
+            opp_spells_played: cast_count(
+                &cs.opp_played,
+                &cs.opp_countered_played,
+                &cs.opp_unconfirmed_spells,
+                |m| count_played_with_type(m, "SPELL", cards, &self.played_card_types),
+            ),
             my_combo: count_played_with_mechanic(&cs.my_played, "COMBO", cards),
             opp_combo: count_played_with_mechanic(&cs.opp_played, "COMBO", cards),
             my_other_class: count_played_other_class(
@@ -755,6 +779,8 @@ impl Tracker {
             mech(&my_cards, "STARSHIP_PIECE"),
         );
         vm.my_secrets_synergy = mech(&my_cards, "SECRET");
+        vm.my_secrets_triggered_synergy =
+            touches(&my_ids, T::SecretsTriggeredCounterCards).filter(|v| *v);
         vm.my_holy_synergy = school(&my_cards, "HOLY");
         vm.my_spells_played_synergy = touches(&my_ids, T::SpellsPlayedCounterCards);
         vm.my_combo_synergy = touches(&my_ids, T::ComboCounterCards);
@@ -831,6 +857,8 @@ impl Tracker {
             mech(&opp_cards, "STARSHIP_PIECE"),
         );
         vm.opp_secrets_synergy = mech(&opp_cards, "SECRET");
+        vm.opp_secrets_triggered_synergy =
+            touches(&opp_ids, T::SecretsTriggeredCounterCards).filter(|v| *v);
         vm.opp_holy_synergy = school(&opp_cards, "HOLY");
         vm.opp_spells_played_synergy = touches(&opp_ids, T::SpellsPlayedCounterCards);
         vm.opp_combo_synergy = touches(&opp_ids, T::ComboCounterCards);

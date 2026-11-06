@@ -19,6 +19,8 @@ indexmap.workspace = true
 flate2.workspace = true
 
 [dev-dependencies]
+hm-memory = { path = "../hm-memory", features = ["test-support"] }
+hm-core = { path = "../hm-core", features = ["test-support"] }
 # 只有 tests/ 下的对拍用 derive(Deserialize) 读夹具（TD-04）；库本体只用 serde_json::Value
 serde.workspace = true
 tempfile.workspace = true

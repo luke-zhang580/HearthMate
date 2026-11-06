@@ -1,6 +1,6 @@
 # HearthMate 设计画板与场景清单（SCREENS v2.0，2026-10-15）
 
-> **依据**：[`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md)（v2.0 源码级重构版）+ [`prototype/prototype.html`](./prototype/prototype.html)（单文件高保真交互原型）。
+> **依据**：[`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md)（v2.0 源码级重构版）与 `crates/hm-ui` 现行源码；v2.0 单文件交互原型没有入库（见 [`prototype/README.md`](./prototype/README.md)）。
 > 所有画板均直接对应 [`crates/hm-ui/src/`](../../crates/hm-ui/src/lib.rs) 现行 Rust 组件结构，并同时支持 **风格 C（素雅宣纸 `Serene Alabaster`）** 与 **风格 E（暮云水墨 `Dusk Ink Wash`）**。
 
 ---
@@ -19,12 +19,12 @@
 
 ---
 
-## 2 桌面主窗口工作区（Main Window Host，`crates/hm-ui/src/main_win/`）
+## 2 桌面主窗口工作区（Main Window Host，`crates/hm-ui/src/pages/`）
 
 | 编号 | 页面名称 | 对应源码模块 | 必含核心组件与状态验收点 |
 | :--- | :--- | :--- | :--- |
-| **F-01** | 状态与概览 (`#tab-status`) | `main_win/status.rs` | 侧栏 `#health-pill` / `.readiness`；首启五步就绪旅程 `#onboard-card`（含 `精简 / 推荐 / 全部` 三档 `helpLevel` 选择与一键回滚快照）；`.status-hero` 结论条；今日会话指标条 `.metric-strip`；四组 `.st-group`（游戏/数据/集成/系统）与 `.kv-act` 修复动作 |
-| **F-02/03** | 卡组、卡组库与组卡器 (`#tab-deck` / `#tab-decklib`) | `main_win/{deck,decklib,builder}.rs` | 34px `.hm-cardrow` 列表（含金/钻/异画内环与耗尽删除线）、`#deck-matchup` 职业对阵胜率条、我方/对手卡组码导入；卡组库 `.deck-analysis` 法力曲线展開；双列组卡器 `#builder-section` |
-| **F-04** | 战绩与复盘 (`#tab-matches`) | `main_win/matches.rs` | `.filter-bar` 筛选栏、4 格 `.metric-row`、月度胜平负堆叠柱图、段位折线 `.rank-spark`、四宫格 `.stats-grid`（含战棋八名次墙 `.bg-place-wall`）、可展开三列明细与回合时间轴回放控制器 |
-| **F-05** | 竞技场页 (`#tab-arena`) | `main_win/arena.rs` | 右侧 `.arena-season` 按 **普通竞技场（5 胜制）** 与 **地下竞技场（12 胜制）** 分列统计；职业梯队 `.arena-class-ladder`；左侧置顶进行中轮次卡与本手三选一 44px 双行推荐行 |
-| **F-06** | 外观与设置 (`#tab-settings`) | `main_win/settings.rs`<br/>`skin.rs` | 置顶「外观」组：`.skin-presets` 主题画廊（**风格 C 素雅宣纸** / **风格 E 暮云水墨** / **C+E 双态联动** / 恢复上一个）、不透明度/缩放/字号三滑杆、职业色与色盲方案、高级 JSON 折叠器、右侧 `.skin-preview` 实时迷你预览；54 项计数器按五小节折叠矩阵 |
+| **F-01** | 状态与概览 (`#tab-status`) | `pages/status_page.rs` | 侧栏 `#health-pill` / `.readiness`；首启五步就绪旅程 `#onboard-card`（含 `精简 / 推荐 / 全部` 三档 `helpLevel` 选择与一键回滚快照）；`.status-hero` 结论条；今日会话指标条 `.metric-strip`；四组 `.st-group`（游戏/数据/集成/系统）与 `.kv-act` 修复动作 |
+| **F-02/03** | 卡组、卡组库与组卡器 (`#tab-deck` / `#tab-decklib`) | `pages/{deck,decklib,builder}.rs` | 34px `.hm-cardrow` 列表（含金/钻/异画内环与耗尽删除线）、`#deck-matchup` 职业对阵胜率条、我方/对手卡组码导入；卡组库 `.deck-analysis` 法力曲线展開；双列组卡器 `#builder-section` |
+| **F-04** | 战绩与复盘 (`#tab-matches`) | `pages/matches/` | `.filter-bar` 筛选栏、4 格 `.metric-row`、月度胜平负堆叠柱图、段位折线 `.rank-spark`、四宫格 `.stats-grid`（含战棋八名次墙 `.bg-place-wall`）、可展开三列明细与回合时间轴回放控制器 |
+| **F-05** | 竞技场页 (`#tab-arena`) | `pages/arena.rs` | 右侧 `.arena-season` 按 **普通竞技场（5 胜制）** 与 **地下竞技场（12 胜制）** 分列统计；职业梯队 `.arena-class-ladder`；左侧置顶进行中轮次卡与本手三选一 44px 双行推荐行 |
+| **F-06** | 外观与设置 (`#tab-settings`) | `pages/settings/`<br/>`skin.rs` | 置顶「外观」组：`.skin-presets` 主题画廊（**风格 C 素雅宣纸** / **风格 E 暮云水墨** / **C+E 双态联动** / 恢复上一个）、不透明度/缩放/字号三滑杆、职业色与色盲方案、高级 JSON 折叠器、右侧 `.skin-preview` 实时迷你预览；54 项计数器按五小节折叠矩阵 |

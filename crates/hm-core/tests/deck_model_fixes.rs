@@ -1660,11 +1660,11 @@ fn b2_09_unknown_draw_with_fully_resolved_deck_stays_foreign() {
     assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));
 }
 
-/* ─────────────── B2-06：回溯（Rewind）防御（⏳ 真实日志） ─────────────── */
+/* ─────────────── B2-06：回溯（Rewind）派生状态恢复 ─────────────── */
 
-/// B2-06：回溯把整局状态退回到那张牌打出之前再重放。若回滚以逆向区移动出现在日志里：
-/// 同一张牌打出计 2、第一次结算的抽牌也计、抽到的牌回库算「洗入」、第一次结算阵亡的随从
-/// 留在墓地成了幽灵。回溯边界之后本回合内：二次打出 / 二次抽到去重，回滚撤销对应记账。
+/// B2-06：真实日志以 GAME_RESET 恢复出牌前快照，然后在块外重新结算。
+/// 原用例假定孤立 USED_REWIND 开启整回合重放，已被 2026-11 的真实输入证伪；
+/// 保留各项独立预期，改为使用解析器确认的动作检查点 / 撤销协议。
 #[test]
 fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
     let mut t = started(vec![
@@ -1680,6 +1680,10 @@ fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
             zone(40, "M", 1, "CREATED", "PLAY"),
             zone(20, "A", 1, "DECK", "HAND"),
             zone(30, "TIME_003", 1, "DECK", "HAND"),
+            PowerEvent::ActionCheckpoint {
+                entity_id: 30,
+                block_seq: 1,
+            },
             // 第一次结算：打出、抽到 B、M 阵亡
             played(30, "TIME_003", 1, "PLAY"),
             zone(21, "B", 1, "DECK", "HAND"),
@@ -1692,12 +1696,10 @@ fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
     feed(
         &mut t,
         &[
+            PowerEvent::ActionRollback { block_seq: 1 },
             PowerEvent::Rewind {
-                source: "USED_REWIND".into(),
+                source: "GAME_RESET".into(),
             },
-            zone(21, "B", 1, "HAND", "DECK"),
-            zone(40, "M", 1, "GRAVEYARD", "PLAY"),
-            zone(30, "TIME_003", 1, "PLAY", "HAND"),
             played(30, "TIME_003", 1, "PLAY"),
             zone(22, "C", 1, "DECK", "HAND"),
         ],

@@ -463,6 +463,7 @@ mod reqwest_client {
 
     use super::{HttpClient, HttpError, HttpMethod, HttpRequest, HttpResponse, MAX_REDIRECTS};
     use crate::net::policy::{self, FetchPolicy};
+    use std::time::Duration;
 
     /// `reqwest` 阻塞客户端。构造一次全进程复用（连接池）。
     #[derive(Debug)]
@@ -497,13 +498,14 @@ mod reqwest_client {
             progress: &mut dyn FnMut(u64, Option<u64>),
         ) -> Result<HttpResponse, HttpError> {
             use std::io::Read as _;
+            let started = std::time::Instant::now();
             let mut current = req.url.clone();
             for _ in 0..=req.redirect.hops().min(MAX_REDIRECTS) {
                 let mut builder = match req.method {
                     HttpMethod::Get => self.inner.get(&current),
                     HttpMethod::Post => self.inner.post(&current),
                 };
-                if let Some(t) = req.timeout {
+                if let Some(t) = attempt_timeout(req.timeout, started.elapsed())? {
                     builder = builder.timeout(t);
                 }
                 for (name, value) in policy.merged_headers() {
@@ -526,7 +528,8 @@ mod reqwest_client {
                         .map(str::to_owned)
                         .ok_or(HttpError::Status(status))?;
                     // https + 同主机/白名单 + 相对地址解析，一律交给 policy。
-                    current = policy::redirect_target(&current, &location, policy)?;
+                    current =
+                        policy::redirect_target_from_origin(&req.url, &current, &location, policy)?;
                     continue;
                 }
                 let etag = res
@@ -565,9 +568,7 @@ mod reqwest_client {
                 let mut reader = res.take(req.max_bytes.saturating_add(1));
                 let mut chunk = [0_u8; 64 * 1024];
                 loop {
-                    let n = reader
-                        .read(&mut chunk)
-                        .map_err(|e| HttpError::Network(e.to_string()))?;
+                    let n = reader.read(&mut chunk).map_err(map_body_err)?;
                     if n == 0 {
                         break;
                     }
@@ -589,6 +590,34 @@ mod reqwest_client {
             }
             // 跳数耗尽：TS 按最后一次的重定向状态码报错，这里统一用 310（Too many redirects）。
             Err(HttpError::Status(310))
+        }
+    }
+
+    /// 一次尝试的所有重定向共享预算，重试从新的 Instant 开始。
+    fn attempt_timeout(
+        timeout: Option<Duration>,
+        elapsed: Duration,
+    ) -> Result<Option<Duration>, HttpError> {
+        timeout
+            .map(|total| {
+                total
+                    .checked_sub(elapsed)
+                    .filter(|left| !left.is_zero())
+                    .ok_or(HttpError::Timeout)
+            })
+            .transpose()
+    }
+
+    fn map_body_err(error: std::io::Error) -> HttpError {
+        if error.kind() == std::io::ErrorKind::TimedOut
+            || error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<reqwest::Error>())
+                .is_some_and(reqwest::Error::is_timeout)
+        {
+            HttpError::Timeout
+        } else {
+            HttpError::Network(error.to_string())
         }
     }
 
@@ -638,6 +667,79 @@ mod reqwest_client {
                 }
             }
             Err(last)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn redirects_consume_one_attempt_budget() {
+            let total = Some(Duration::from_secs(10));
+            assert_eq!(
+                attempt_timeout(total, Duration::from_secs(3)).unwrap(),
+                Some(Duration::from_secs(7))
+            );
+            assert_eq!(
+                attempt_timeout(total, Duration::from_secs(8)).unwrap(),
+                Some(Duration::from_secs(2))
+            );
+            for elapsed in [10, 11] {
+                assert!(matches!(
+                    attempt_timeout(total, Duration::from_secs(elapsed)),
+                    Err(HttpError::Timeout)
+                ));
+            }
+            assert_eq!(attempt_timeout(None, Duration::MAX).unwrap(), None);
+        }
+
+        #[test]
+        fn body_timeout_is_reported_as_timeout() {
+            use std::io::{Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let address = listener.local_addr().unwrap();
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let server = std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            if wait.try_recv().is_ok() || start.elapsed() > Duration::from_secs(5) {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("accept: {error}"),
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = [0; 4096];
+                assert!(socket.read(&mut request).unwrap() > 0);
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nx")
+                    .unwrap();
+                let _ = wait.recv_timeout(Duration::from_secs(5));
+            });
+            let client = ReqwestHttpClient::with_client(
+                reqwest::blocking::Client::builder()
+                    .no_proxy()
+                    .build()
+                    .unwrap(),
+            );
+            let result = client.fetch_bytes_limited(&HttpRequest::new(
+                format!("http://{address}/"),
+                16,
+                Duration::from_millis(250),
+            ));
+            let _ = release.send(());
+            server.join().unwrap();
+            assert!(matches!(result, Err(HttpError::Timeout)), "{result:?}");
         }
     }
 }

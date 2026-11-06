@@ -316,18 +316,7 @@ pub fn parse_iso8601_ms(text: &str) -> Option<i64> {
 /// 对应 TS `todayRecordFrom` 里的 `start.setHours(0,0,0,0)`。
 #[must_use]
 pub fn local_day_start_ms(ts_ms: i64, tz: LocalTz) -> i64 {
-    let offset = tz.offset_minutes(ts_ms);
-    let civil = civil_from_ms(ts_ms, offset);
-    let midnight = CivilTime {
-        hour: 0,
-        minute: 0,
-        second: 0,
-        millis: 0,
-        ..civil
-    };
-    // 与 JS `setHours(0,0,0,0)` 同口径：偏移按**原时刻**取（同一天内偏移基本不变；
-    // 夏令时跳变日的边缘差一小时，JS 也有同样的行为差）。
-    ms_from_civil(&midnight, offset)
+    tz.local_offset().local_day_start_ms(ts_ms)
 }
 
 #[cfg(test)]

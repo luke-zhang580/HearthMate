@@ -6,6 +6,9 @@
 {"deck":{},"hand":{},"type":"counts"}
 {"beingPlayed":false,"cardId":"CS2_121","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":92,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"HAND","type":"zone"}
 {"deck":{},"hand":{"1":1},"type":"counts"}
+{"cardId":"CS2_121","cardType":"MINION","controller":1,"entityId":92,"tag":"ATK","type":"entityTag","value":2,"zone":"HAND"}
+{"cardId":"CS2_121","cardType":"MINION","controller":1,"entityId":92,"tag":"TAUNT","type":"entityTag","value":1,"zone":"HAND"}
+{"cardId":"CS2_121","cardType":"MINION","controller":1,"entityId":92,"tag":"DIVINE_SHIELD","type":"entityTag","value":1,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"CS2_121","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":92,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{},"hand":{},"type":"counts"}
 {"cardId":"CS2_121","cardType":"MINION","controller":1,"entityId":92,"tag":"ATK","type":"entityTag","value":2,"zone":"PLAY"}

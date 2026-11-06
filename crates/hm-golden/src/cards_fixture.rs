@@ -12,7 +12,7 @@
 //! | `meta.cardsDb` | 来源 | 构造 |
 //! | --- | --- | --- |
 //! | `"fake"` | 同目录 `cards.json`（**可重放的种子操作序列**） | [`FixtureCardsDb::from_seed_file`] |
-//! | `"snapshot"` | 随包 `data/cards-snapshot-zhCN.json.gz` | [`FixtureCardsDb::from_snapshot`] |
+//! | `"snapshot"` | 固定历史 `fixtures/golden/cards/cards-snapshot-255026.json.gz` | [`FixtureCardsDb::from_snapshot`] |
 //!
 //! 种子操作只有两种（导出器录的就是这两个注入点）：
 //! `loadFromArray(cards[])` 与 `loadFirestonePack({ related, groups, … })`。
@@ -30,7 +30,7 @@ use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolF
 use hm_core::rules::RuleSet;
 // 标准 / 竞技场白名单直接引用 `hm_data` 的兜底常量（原先手抄一份 `STANDARD_SETS`，
 // 两份之间没有同步测试，SOP §3 第 2 行缺口；2026-10 起只维护 `hm_data` 一处）。
-use hm_data::cards::db::{ARENA_SETS_37_0, STANDARD_SETS};
+use hm_data::cards::db::{ARENA_SETS_37_0, PAST_SETS_256589, STANDARD_SETS};
 use indexmap::IndexMap;
 
 /// 格式裁剪（口径同 `hm_data::cards::db::CardsDb::format_allows` + `VANILLA` 规则，B2-05）：
@@ -60,6 +60,7 @@ const RELATED_PARENTS_MAX: usize = 8;
 /// 内存卡库。
 #[derive(Debug, Default)]
 pub struct FixtureCardsDb {
+    build: Option<i64>,
     by_id: IndexMap<String, CardData>,
     by_dbf: HashMap<i64, String>,
     /// `archive/electron-ts:src/main/cards.ts:841 tokenByBase`：id 里每个小写 `t` 的切分前缀 → 以它开头的非附魔卡。
@@ -144,9 +145,17 @@ impl FixtureCardsDb {
             .get("cards")
             .and_then(|c| c.as_array())
             .ok_or_else(|| format!("{}: 缺 cards 数组", path.display()))?;
-        let cards: Vec<CardData> = list.iter().map(card_from_json).collect();
+        let mut wire: Vec<hm_data::cards::CardDataWire> =
+            serde_json::from_value(serde_json::Value::Array(list.clone()))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        hm_data::cards::mechanics::supplement(
+            &mut wire,
+            snap.get("build").and_then(serde_json::Value::as_i64),
+        );
+        let cards: Vec<CardData> = wire.into_iter().map(CardData::from).collect();
         let mut db = Self::default();
         db.load_from_array(&cards);
+        db.build = snap.get("build").and_then(serde_json::Value::as_i64);
         Ok(db)
     }
 
@@ -307,20 +316,47 @@ pub fn production_snapshot_db(
     snapshot_path: &Path,
     cache_dir: &Path,
 ) -> Result<hm_data::cards::CardsDb, String> {
+    let snap = read_snapshot(snapshot_path)?;
+    let mut db = hm_data::cards::db::CardsDb::new(
+        cache_dir.to_path_buf(),
+        hm_data::cards::db::CardsDbOptions::default(),
+    );
+    let mut cards = snap.cards;
+    hm_data::cards::mechanics::supplement(&mut cards, Some(snap.build));
+    db.load_from_array_with_build(cards, Some(snap.build));
+    Ok(db)
+}
+
+/// Read a bounded snapshot for tests without adding or changing card facts.
+pub fn read_snapshot(
+    snapshot_path: &Path,
+) -> Result<hm_data::cards::snapshot::CardsSnapshot, String> {
     let gz =
         std::fs::read(snapshot_path).map_err(|e| format!("{}: {e}", snapshot_path.display()))?;
     let plain = hm_data::net::http_client::gunzip_limited(&gz, 64 * 1024 * 1024)
         .map_err(|e| format!("{}: gunzip {e}", snapshot_path.display()))?;
     let text = String::from_utf8(plain)
         .map_err(|e| format!("{}: 不是合法 UTF-8：{e}", snapshot_path.display()))?;
-    let snap = hm_data::cards::snapshot::decode_cards_snapshot(&text)
-        .ok_or_else(|| format!("{}: decode_cards_snapshot 拒绝", snapshot_path.display()))?;
-    let mut db = hm_data::cards::db::CardsDb::new(
-        cache_dir.to_path_buf(),
-        hm_data::cards::db::CardsDbOptions::default(),
-    );
-    db.load_from_array(snap.cards);
-    Ok(db)
+    hm_data::cards::snapshot::decode_cards_snapshot(&text)
+        .ok_or_else(|| format!("{}: decode_cards_snapshot 拒绝", snapshot_path.display()))
+}
+
+/// Prepare ordinary disk cache files; loading and assertions remain with the test.
+pub fn prepare_cards_cache(
+    dir: &Path,
+    locale: &str,
+    cards: &[hm_data::cards::CardDataWire],
+    build: i64,
+) -> Result<hm_data::cards::CardsDb, String> {
+    let bytes = serde_json::to_vec(cards).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(format!("cards-{locale}-v6.json")), bytes)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join(format!("cards-{locale}-v6.meta.json")),
+        format!(r#"{{"v":1,"build":{build}}}"#),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(hm_data::cards::CardsDb::new(dir, Default::default()))
 }
 
 /// 共享只读卡库：`Tracker` 要 `Box<dyn CardsDb>`，而 zhCN 快照有 36022 张卡，
@@ -351,6 +387,9 @@ impl CardsDb for SharedCardsDb {
         klass: Option<&str>,
     ) -> Vec<CardData> {
         self.0.collectible_pool(filter, format, klass)
+    }
+    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+        self.0.past_pool(filter, klass)
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         self.0.class_of(card_id)
@@ -425,6 +464,68 @@ fn card_from_json(v: &serde_json::Value) -> CardData {
             .unwrap_or(false),
         counterpart_dbf_id: i64_field(v, "counterpartDbfId"),
         deck_duplicate_dbf_id: i64_field(v, "deckDuplicateDbfId"),
+    }
+}
+
+impl FixtureCardsDb {
+    fn generation_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+        past: bool,
+    ) -> Vec<CardData> {
+        if format == CardPoolFormat::None {
+            return Vec::new();
+        }
+        let mut by_name: IndexMap<String, CardData> = IndexMap::new();
+        for c in self.by_id.values() {
+            if !c.collectible
+                || c.set.as_deref() == Some("HERO_SKINS")
+                || (past
+                    && !c
+                        .set
+                        .as_deref()
+                        .is_some_and(|s| PAST_SETS_256589.contains(&s)))
+                || !fixture_format_allows(format, c.set.as_deref().unwrap_or(""), |s| {
+                    self.is_standard_set(s)
+                })
+            {
+                continue;
+            }
+            if !card_matches_gen_pool(&gen_pool_card_of(c), filter, klass) {
+                continue;
+            }
+            if filter.ids.as_deref().is_none_or(|ids| ids.is_empty()) {
+                let restricted = ["TITAN", "OLD_GOD"]
+                    .into_iter()
+                    .any(|tag| c.has_mechanic(tag) && filter.mechanic.as_deref() != Some(tag));
+                let three_runes = c
+                    .rune_cost
+                    .as_ref()
+                    .is_some_and(|r| r.blood.saturating_add(r.frost).saturating_add(r.unholy) >= 3);
+                if restricted || three_runes {
+                    continue;
+                }
+            }
+            match by_name.get(&c.name) {
+                None => {
+                    by_name.insert(c.name.clone(), c.clone());
+                }
+                Some(prev) => {
+                    if c.set.as_deref() == Some("CORE") && prev.set.as_deref() != Some("CORE") {
+                        by_name.insert(c.name.clone(), c.clone());
+                    }
+                }
+            }
+        }
+        let mut out: Vec<CardData> = by_name.into_values().collect();
+        out.sort_by(|a, b| {
+            a.cost
+                .cmp(&b.cost)
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
+        out
     }
 }
 
@@ -579,39 +680,12 @@ impl CardsDb for FixtureCardsDb {
         format: CardPoolFormat,
         klass: Option<&str>,
     ) -> Vec<CardData> {
-        if format == CardPoolFormat::None {
-            return Vec::new();
-        }
-        let mut by_name: IndexMap<String, CardData> = IndexMap::new();
-        for c in self.by_id.values() {
-            if !c.collectible
-                || !fixture_format_allows(format, c.set.as_deref().unwrap_or(""), |s| {
-                    self.is_standard_set(s)
-                })
-            {
-                continue;
-            }
-            if !card_matches_gen_pool(&gen_pool_card_of(c), filter, klass) {
-                continue;
-            }
-            match by_name.get(&c.name) {
-                None => {
-                    by_name.insert(c.name.clone(), c.clone());
-                }
-                Some(prev) => {
-                    if c.set.as_deref() == Some("CORE") && prev.set.as_deref() != Some("CORE") {
-                        by_name.insert(c.name.clone(), c.clone());
-                    }
-                }
-            }
-        }
-        let mut out: Vec<CardData> = by_name.into_values().collect();
-        out.sort_by(|a, b| {
-            a.cost
-                .cmp(&b.cost)
-                .then_with(|| compare_card_name(&a.name, &b.name))
-        });
-        out
+        self.generation_pool(filter, format, klass, false)
+    }
+
+    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+        (self.build == Some(256_589))
+            .then(|| self.generation_pool(filter, CardPoolFormat::Wild, klass, true))
     }
 
     fn class_of(&self, card_id: &str) -> Option<String> {

@@ -311,10 +311,10 @@ fn rule_tables_carry_the_file_game_build() {
         .any(|(_, t)| t.name == "LIBRAM_REDUCTION_ON_DEATH"));
     assert!(tables
         .iter()
-        .any(|(f, t)| *f == "deckModel.json" && t.game_build.as_deref() == Some("255026")));
+        .any(|(f, t)| *f == "deckModel.json" && t.game_build.as_deref() == Some("256589")));
     assert!(tables
         .iter()
-        .any(|(f, t)| *f == "specialCounters.json" && t.game_build.as_deref() == Some("255026")));
+        .any(|(f, t)| *f == "specialCounters.json" && t.game_build.as_deref() == Some("256589")));
 }
 
 /// `deckModel.json`（WP-1B）逐条核对随包卡库快照：每个 id 都存在、类型符合表语义，

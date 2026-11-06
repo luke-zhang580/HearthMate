@@ -17,16 +17,16 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
 
 ## 1. 切换了什么
 
-| 面                                                  | 切换前（r12）                          | 现状（r15c）                                                                                                                                                                                       |
-| --------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 主窗页（`tauri.conf.json` 的 `app.windows[0].url`） | `renderer/index.html`                  | `index.html`（hm-ui 主窗页，装配在 `dist/tauri` 根）；写回 `renderer/index.html` 即构建报错（§4）                                                                                                  |
-| 悬浮层 / 独立面板页（`windows.rs` 运行期建窗）      | `renderer/overlay.html`                | `overlay.html`（hm-ui 悬浮层页，`OVERLAY_PAGE`；面板窗再拼查询串）                                                                                                                                 |
-| 构建链（`beforeBuildCommand`）                      | `npm run build && npm run stage:tauri` | `cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle`                                                                                                                     |
-| 开发态（`beforeDevCommand`）                        | 同上                                   | `cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle`（`wait: true`）                                                                                               |
-| frontendDist（`dist/tauri`）                        | `renderer/` + `shared/`                | 只有根下的 hm-ui 产物：`index.html`、`overlay.html`、`boot.js`、`hm-ui-<hash>.js`、`hm-ui-<hash>_bg.wasm`、`hm-ui-overlay.js`、`hm-ui-overlay_bg.wasm`、`styles/`、`icons.svg`、`assets/skins/` |
-| 宿主 CSP（`app.security.csp`）                      | `script-src 'self' tauri: …`           | `script-src 'self' 'wasm-unsafe-eval' tauri: …`（只加这一项）                                                                                                                                      |
-| `build.rs` 的前端产物判据                           | 写死 `renderer/index.html`             | r13 跟主窗 url 走（`main_entry`）；r15 起写死 `MAIN_ENTRY = "index.html"`                                                                                                                          |
-| 主窗 label                                          | `main`                                 | `main`（不变）                                                                                                                                                                                     |
+| 面 | 切换前（r12） | 现状（r15c） |
+| --- | --- | --- |
+| 主窗页（`tauri.conf.json` 的 `app.windows[0].url`） | `renderer/index.html` | `index.html`（hm-ui 主窗页，装配在 `dist/tauri` 根）；写回 `renderer/index.html` 即构建报错（§4） |
+| 悬浮层 / 独立面板页（`windows.rs` 运行期建窗） | `renderer/overlay.html` | `overlay.html`（hm-ui 悬浮层页，`OVERLAY_PAGE`；面板窗再拼查询串） |
+| 构建链（`beforeBuildCommand`） | `npm run build && npm run stage:tauri` | `cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle` |
+| 开发态（`beforeDevCommand`） | 同上 | `cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle`（`wait: true`） |
+| frontendDist（`dist/tauri`） | `renderer/` + `shared/` | 只有根下的 hm-ui 产物：`index.html`、`overlay.html`、`boot.js`、`hm-ui-<hash>.js`、`hm-ui-<hash>_bg.wasm`、`hm-ui-overlay.js`、`hm-ui-overlay_bg.wasm`、`styles/`、`icons.svg`、`assets/skins/` |
+| 宿主 CSP（`app.security.csp`） | `script-src 'self' tauri: …` | `script-src 'self' 'wasm-unsafe-eval' tauri: …`（只加这一项） |
+| `build.rs` 的前端产物判据 | 写死 `renderer/index.html` | r13 跟主窗 url 走（`main_entry`）；r15 起写死 `MAIN_ENTRY = "index.html"` |
+| 主窗 label | `main` | `main`（不变） |
 
 宿主侧没有任何按 URL 判断的逻辑：帧裁剪（`state.rs` 的 `FrameAudience`，`label == MAIN_LABEL` 即主窗投影）、托盘双击 /
 菜单「显示」、单实例唤起、`focus-main` 深链、关窗藏托盘、渲染进程崩溃后的 `reload()`、capability（`capabilities/main.json`
@@ -123,15 +123,15 @@ build-ui / stage / verify / `build.rs` / cascade-smoke 里的这些分支随 r15
 所有先装配 `dist/tauri` 的作业都要 hm-ui 产物，统一走 `cargo xtask build-ui [--dev]` → `verify-production-build` → `stage-tauri`
 （出包作业由 `cargo tauri build` 的 beforeBuildCommand 跑同一条构建链）：
 
-| 作业                              | hm-ui 档位 | 说明                                                                       |
-| --------------------------------- | ---------- | -------------------------------------------------------------------------- |
-| `ci.yml` check                    | `--dev`    | xtask 的 verify / stage 要产物                                             |
-| `rust.yml` linux / windows-clippy | `--dev`    | `generate_context!` 编译期内嵌 frontendDist                                |
-| `rust.yml` windows                | `--dev`    | 只跑测试（`cargo test`）；出包 r15b 起拆到 `package` 作业                  |
-| `rust.yml` package                | release    | 出包（`needs: windows`）；体积门禁紧跟 release 档 build-ui，`cargo tauri build` 的 beforeBuildCommand 再跑一遍（增量） |
-| `release.yml` build               | release    | 由 beforeBuildCommand 构建；不读写缓存（E1-01）                            |
-| `windows-verify.yml` test         | `--dev`    | `cargo xtask build-ui --dev` 后 verify / stage                             |
-| `cascade-smoke-rs.yml`            | release    | 冒烟开 WASM 主窗与 hm-ui 悬浮层页，与出货同口径；2026-10-10 起必过、进 ci-gate |
+| 作业 | hm-ui 档位 | 说明 |
+| --- | --- | --- |
+| `ci.yml` check | `--dev` | xtask 的 verify / stage 要产物 |
+| `rust.yml` linux / windows-clippy | `--dev` | `generate_context!` 编译期内嵌 frontendDist |
+| `rust.yml` windows | `--dev` | 只跑测试（`cargo test`）；出包 r15b 起拆到 `package` 作业 |
+| `rust.yml` package | release | 出包（`needs: windows`）；体积门禁紧跟 release 档 build-ui，`cargo tauri build` 的 beforeBuildCommand 再跑一遍（增量） |
+| `release.yml` build | release | 由 beforeBuildCommand 构建；不读写缓存（E1-01） |
+| `windows-verify.yml` test | `--dev` | `cargo xtask build-ui --dev` 后 verify / stage |
+| `cascade-smoke-rs.yml` | release | 冒烟开 WASM 主窗与 hm-ui 悬浮层页，与出货同口径；2026-10-10 起必过、进 ci-gate |
 
 - release 档 hm-ui 带 `--remap-path-prefix`（经 `CARGO_ENCODED_RUSTFLAGS` 进 cargo 指纹）：`rust.yml` package 与
   `cascade-smoke-rs.yml` 的 rust-cache 加 `key: hm-ui-remap-v1`，映射口径变了就改后缀换键。JS 版 `cascade-smoke.yml` 已随去 npm 删除。

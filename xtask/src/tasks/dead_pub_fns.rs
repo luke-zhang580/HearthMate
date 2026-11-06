@@ -4,7 +4,8 @@
 //! 扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` 生产代码里定义的 `pub fn` / `pub(crate) fn`，统计名字在
 //! **全工作区生产代码**里另有几处出现；0 处即「生产不可达」，再按测试代码里有没有出现分成
 //! 「仅测试引用」与「零引用」。口径（词法级、只会少报）见 JS 版头注释，这里逐项照抄：
-//!   - 生产代码 = 去掉注释 / 字符串、去掉 `#[cfg(test)]` / `#[cfg(all(test, …))]` 条目后的源码；
+//!   - 生产代码 = 去掉注释 / 字符串、测试 cfg 条目后的源码；包括只由 test 或约定的
+//!     `test-support` feature 启用的条目，其他 feature / 生产分支不排除；
 //!     `tests/`、`benches/`、`*_tests.rs`、`test_support.rs`、`hm-golden` 整个 crate 算测试；
 //!   - 引用 = 名字作为小写标识符出现（一行记一次；定义那一行扣掉）；`new` / `default` / `fmt` / `from` 跳过；
 //!   - serde 属性里按字符串写的函数路径（`serialize_with = "…"` 等）算生产引用。
@@ -23,7 +24,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::lint_attrs::{list_rust_files, mask_rust_source};
+use super::lint_attrs::{list_rust_files, mask_cfg_test_source, mask_rust_source};
 use crate::util;
 
 /// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45）。只许下调。JS 版已随 de-npm 删除，
@@ -54,8 +55,15 @@ const GONE_PUB_FNS: [&str; 11] = [
     "match_streak_from",
 ];
 
-static CFG_TEST_RE: LazyLock<Regex> =
-    LazyLock::new(|| util::js_re(r"#\[cfg\((test|all\(test[^\]]*)\)\]"));
+static CFG_TEST_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::js_re(concat!(
+        r#"#\[<ws>*cfg<ws>*\(<ws>*(?:test|all<ws>*\(<ws>*test<ws>*(?:,[^\]]*)?\)|"#,
+        r#"feature<ws>*=<ws>*"test-support"|any<ws>*\(<ws>*(?:"#,
+        r#"test<ws>*,<ws>*feature<ws>*=<ws>*"test-support"|"#,
+        r#"feature<ws>*=<ws>*"test-support"<ws>*,<ws>*test"#,
+        r#")<ws>*,?<ws>*\))<ws>*\)<ws>*\]"#,
+    ))
+});
 static WORD_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r"(?-u:\b)[a-z_][a-z_0-9]*(?-u:\b)"));
 static SERDE_REF_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -146,13 +154,14 @@ fn cfg_item_end(b: &[u8], from: usize) -> usize {
     j
 }
 
-/// 逐行标出落在 `#[cfg(test)]` 条目里的行（`masked` 为 `mask_rust_source` 的输出）。
-pub(crate) fn cfg_test_line_mask(masked: &str) -> Vec<bool> {
+/// 逐行标出测试 cfg 条目。接收原源码，以免普通掩码丢失 feature 名后误判生产 feature。
+pub(crate) fn cfg_test_line_mask(src: &str) -> Vec<bool> {
+    let masked = mask_cfg_test_source(src);
     let mut mask = vec![false; masked.split('\n').count()];
-    for m in CFG_TEST_RE.find_iter(masked) {
+    for m in CFG_TEST_RE.find_iter(&masked) {
         let end = cfg_item_end(masked.as_bytes(), m.end());
-        let first = line_at(masked, m.start());
-        let last = line_at(masked, end);
+        let first = line_at(&masked, m.start());
+        let last = line_at(&masked, end);
         for slot in mask.iter_mut().take(last + 1).skip(first) {
             *slot = true;
         }
@@ -185,7 +194,7 @@ struct Counts {
 
 fn scan_file(rel: &str, src: &str, counts: &mut Counts, defs: &mut Vec<Def>) {
     let masked = mask_rust_source(src);
-    let mask = cfg_test_line_mask(&masked);
+    let mask = cfg_test_line_mask(src);
     let test_file = is_test_file(rel);
     let raw_lines: Vec<&str> = src.split('\n').collect();
     let crate_name = rel.split('/').nth(1).unwrap_or("");
@@ -335,8 +344,9 @@ fn scan_string_error_results(root: &Path) -> crate::Result<Vec<(String, usize)>>
         if !is_string_error_crate(crate_name) || is_test_file(&rel) {
             continue;
         }
-        let masked = mask_rust_source(&util::read_text(&root.join(&rel))?);
-        let mask = cfg_test_line_mask(&masked);
+        let src = util::read_text(&root.join(&rel))?;
+        let masked = mask_rust_source(&src);
+        let mask = cfg_test_line_mask(&src);
         for (i, line) in masked.split('\n').enumerate() {
             if mask.get(i).copied().unwrap_or(false) {
                 continue;
@@ -455,6 +465,43 @@ mod tests {
             cfg_test_line_mask(&fields),
             [false, false, true, true, false, true, true, true, true, true, true, false]
         );
+        for (attr, test_only) in [
+            (r#"#[cfg(any(test, feature = "test-support"))]"#, true),
+            ("#[cfg(any(\nfeature = \"test-support\", test,\n))]", true),
+            (r#"#[cfg(feature = "test-support")]"#, true),
+            ("#[cfg(all(test, windows))]", true),
+            (r#"#[cfg(any(test, feature = "production"))]"#, false),
+            (
+                r#"#[cfg(any(test, feature = "test-support", windows))]"#,
+                false,
+            ),
+            ("#[cfg(any(test, windows))]", false),
+            ("#[cfg(not(test))]", false),
+            ("#[cfg(all(testing, windows))]", false),
+            (r#"// #[cfg(any(test, feature = "test-support"))]"#, false),
+            (
+                r##"const S: &str = r#"#[cfg(any(test, feature = "test-support"))]"#;"##,
+                false,
+            ),
+        ] {
+            let src = format!("// 中文 😀\n{attr}\npub fn fixture() {{}}\npub fn live() {{}}");
+            let mask = cfg_test_line_mask(&src);
+            assert!(!mask[0] && !mask[mask.len() - 1], "{attr}");
+            assert_eq!(mask[mask.len() - 2], test_only, "{attr}");
+            let mut defs = Vec::new();
+            scan_file(
+                "crates/hm-memory/src/fixture.rs",
+                &src,
+                &mut Counts::default(),
+                &mut defs,
+            );
+            assert_eq!(
+                defs.iter().any(|d| d.name == "fixture"),
+                !test_only,
+                "{attr}"
+            );
+            assert!(defs.iter().any(|d| d.name == "live"), "{attr}");
+        }
         assert!(is_test_file("crates/hm-app/tests/ts_contract.rs"));
         assert!(is_test_file("crates/hm-app/src/app_drain_tests.rs"));
         assert!(is_test_file("crates/hm-core/src/test_support.rs"));

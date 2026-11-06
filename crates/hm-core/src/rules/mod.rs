@@ -474,8 +474,8 @@ mod tests {
             rules.rule_data_issues()
         );
         // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它（IR-A2-08）
-        // 2026-10-14：secrets / deckModel / deckAffect 三表按 37.0（build 255026）核对后改文件头
-        assert_eq!(rules.rule_game_build(), "255026");
+        // 2026-11-04：8 表按 build 256589 差分复核，记录见补丁 SOP。
+        assert_eq!(rules.rule_game_build(), "256589");
         assert_eq!(rules.secrets().triggers().len(), 70);
         assert_eq!(rules.secrets().conditions().len(), 45);
         assert_eq!(rules.secrets().manual_only_ids().len(), 5);
@@ -485,16 +485,18 @@ mod tests {
         // EDR_271），JAIL_200 改（451 → 459）
         assert_eq!(rules.gen_pool().generated().len(), 459);
         // 37.0 黑暗帝国的统治：manual 补 BE 22 条（生成器只扫可收集卡、且解析不了的子句）（123 → 145）
-        assert_eq!(rules.gen_pool().manual().len(), 148);
+        // 256589：DINO_434 双生成池、JAIL_379 牌库法术池补齐（167 → 169）。
+        // 固定 256589 卡文 / HDT 候选池审阅与官方特殊排除：新增 172 条。
+        assert_eq!(rules.gen_pool().manual().len(), 444);
         assert_eq!(rules.oracles().rules().len(), 10);
         // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）
-        assert_eq!(rules.deck_affect().rules().len(), 20);
+        assert_eq!(rules.deck_affect().rules().len(), 21);
         // IR-A2-06-r1 / r2：「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
         assert_eq!(
             rules.deck_affect().copied_from_opponent_creators().len(),
             50
         );
-        assert_eq!(rules.special_counters().tables().len(), 51);
+        assert_eq!(rules.special_counters().tables().len(), 52);
         assert_eq!(rules.special_counters().player_counter_tags().len(), 23);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 6);
@@ -503,9 +505,9 @@ mod tests {
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");
         // IR-A2-08：每张表的 gameBuild 取自己文件头，不被第一份文件的值统一覆盖——
-        // deckModel.json 按 37.0（build 255026）核过，登记出来就得是 255026
+        // deckModel.json 按 build 256589 核过，登记出来须保留这一版本。
         for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
-            assert_eq!(t.game_build.as_deref(), Some("255026"), "{}", t.name);
+            assert_eq!(t.game_build.as_deref(), Some("256589"), "{}", t.name);
         }
         // 逐文件：登记值 = 该文件头（文件头的值直接读 JSON，不经装表逻辑）
         for (file, t) in rules.rule_tables_by_file() {
@@ -518,11 +520,11 @@ mod tests {
                 t.name
             );
         }
-        assert_eq!(rules.file_game_build("deckModel.json"), Some("255026"));
-        assert_eq!(rules.file_game_build("poolRules.json"), Some("255026"));
+        assert_eq!(rules.file_game_build("deckModel.json"), Some("256589"));
+        assert_eq!(rules.file_game_build("poolRules.json"), Some("256589"));
         assert_eq!(
             rules.file_game_build("specialCounters.json"),
-            Some("255026")
+            Some("256589")
         );
     }
 

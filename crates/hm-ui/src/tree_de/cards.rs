@@ -1,13 +1,37 @@
 //! 大卡牌子树共用字段读取器；保持契约声明顺序与缺字段规则。
 
 use hm_contract::types::{
-    ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, CardDetailVM, CardLiteVM, CardVM,
-    DeckKnownCardVM, DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM,
-    OppHandCardVM, OwnHandCardVM, SideboardGroupVM,
+    ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, AssembleComponentVM, AssemblePoolVM,
+    CardDetailVM, CardDynamicPartVM, CardLiteVM, CardVM, CreatedCardVM, DeckKnownCardVM,
+    DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM, OppCardVM,
+    OppGuessCardVM, OppHandCardVM, OppSummonedVM, OwnHandCardVM, PossibleCardVM, SideboardGroupVM,
 };
 use serde_json::{Error, Value};
 
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{invalid_type, seq_with, Fields};
+
+pub(super) fn assemble_component(v: &Value) -> Result<AssembleComponentVM, Error> {
+    let f = Fields::of(v, "AssembleComponentVM")?;
+    Ok(AssembleComponentVM {
+        en: f.req("en")?,
+        zh: f.req("zh")?,
+    })
+}
+
+fn assemble_pool(v: &Value) -> Result<AssemblePoolVM, Error> {
+    let f = Fields::of(v, "AssemblePoolVM")?;
+    Ok(AssemblePoolVM {
+        game_build: f.req("gameBuild")?,
+        notice: f.req("notice")?,
+        components: f.req_with("components", |v| match v {
+            Value::Object(map) => map
+                .iter()
+                .map(|(key, value)| assemble_component(value).map(|c| (key.clone(), c)))
+                .collect(),
+            other => Err(invalid_type(other, &"a map")),
+        })?,
+    })
+}
 
 pub(crate) fn card_lite(v: &Value) -> Result<CardLiteVM, Error> {
     let f = Fields::of(v, "CardLiteVM")?;
@@ -84,6 +108,9 @@ pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {
     }
     let f = Fields::of(v, "CardDetailVM")?;
     Ok(Some(CardDetailVM {
+        query_side: f.opt("querySide")?,
+        assemble: f.opt_with("assemble", assemble_component)?,
+        dynamic_parts: f.opt_with("dynamicParts", |v| seq_with(v, dynamic_part))?,
         card: f.opt_with("card", card_lite)?,
         parents: f.req_with("parents", card_lites)?,
         related: f.req_with("related", card_lites)?,
@@ -102,8 +129,19 @@ pub(super) fn dynamic_related(v: &Value) -> Result<DynamicRelatedVM, Error> {
         cards: f.req_with("cards", card_lites)?,
         unknown_count: f.opt("unknownCount")?,
         pool_source: f.opt("poolSource")?,
+        preview: f.opt("preview")?,
         branches: f.opt_with("branches", related_branches)?,
-        assemble: f.opt("assemble")?,
+        assemble: f.opt_with("assemble", assemble_pool)?,
+    })
+}
+
+fn dynamic_part(v: &Value) -> Result<CardDynamicPartVM, Error> {
+    let f = Fields::of(v, "CardDynamicPartVM")?;
+    Ok(CardDynamicPartVM {
+        source: f.req_with("source", card_lite)?,
+        half: f.req("half")?,
+        label: f.req("label")?,
+        dynamic: f.req_with("dynamic", dynamic_related)?,
     })
 }
 
@@ -117,6 +155,7 @@ pub(super) fn related_branch(v: &Value) -> Result<DynamicRelatedBranchVM, Error>
         label: f.req("label")?,
         cards: f.req_with("cards", card_lites)?,
         pool_source: f.opt("poolSource")?,
+        preview: f.opt("preview")?,
     })
 }
 
@@ -196,6 +235,8 @@ pub(super) fn cards(v: &Value) -> Result<Vec<CardVM>, Error> {
 pub(super) fn own_hand(v: &Value) -> Result<OwnHandCardVM, Error> {
     let f = Fields::of(v, "OwnHandCardVM")?;
     Ok(OwnHandCardVM {
+        entity_id: f.opt("entityId")?,
+        assemble: f.opt_with("assemble", assemble_component)?,
         card_id: f.req("cardId")?,
         name: f.req("name")?,
         cost: f.req("cost")?,
@@ -211,6 +252,7 @@ pub(super) fn own_hand(v: &Value) -> Result<OwnHandCardVM, Error> {
         source_kind: f.opt("sourceKind")?,
         cost_delta: f.opt("costDelta")?,
         turn_label: f.opt("turnLabel")?,
+        keywords: f.opt("keywords")?,
     })
 }
 
@@ -221,6 +263,7 @@ pub(super) fn own_hands(v: &Value) -> Result<Vec<OwnHandCardVM>, Error> {
 pub(super) fn opp_hand(v: &Value) -> Result<OppHandCardVM, Error> {
     let f = Fields::of(v, "OppHandCardVM")?;
     Ok(OppHandCardVM {
+        assemble: f.opt_with("assemble", assemble_component)?,
         entity_id: f.opt("entityId")?,
         turn: f.req("turn")?,
         origin: f.req("origin")?,
@@ -236,7 +279,7 @@ pub(super) fn opp_hand(v: &Value) -> Result<OppHandCardVM, Error> {
         turns_in_hand: f.opt("turnsInHand")?,
         forged: f.opt("forged")?,
         stolen: f.opt("stolen")?,
-        possible_cards: f.opt("possibleCards")?,
+        possible_cards: f.opt_with("possibleCards", possible_cards)?,
         gift: f.opt("gift")?,
         markers: f.opt("markers")?,
         buffs: f.opt("buffs")?,
@@ -251,6 +294,92 @@ pub(super) fn opp_hand(v: &Value) -> Result<OppHandCardVM, Error> {
 
 pub(super) fn opp_hands(v: &Value) -> Result<Vec<OppHandCardVM>, Error> {
     seq_with(v, opp_hand)
+}
+
+pub(super) fn summoned(v: &Value) -> Result<OppSummonedVM, Error> {
+    let f = Fields::of(v, "OppSummonedVM")?;
+    Ok(OppSummonedVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        count: f.req("count")?,
+        creator_card_id: f.opt("creatorCardId")?,
+        creator_name: f.opt("creatorName")?,
+        possible_cards: f.opt_with("possibleCards", possible_cards)?,
+        gift: f.opt("gift")?,
+        markers: f.opt("markers")?,
+    })
+}
+
+pub(super) fn summoned_cards(v: &Value) -> Result<Vec<OppSummonedVM>, Error> {
+    seq_with(v, summoned)
+}
+
+pub(super) fn played(v: &Value) -> Result<OppCardVM, Error> {
+    let f = Fields::of(v, "OppCardVM")?;
+    Ok(OppCardVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        count: f.req("count")?,
+        premium: f.opt("premium")?,
+    })
+}
+
+pub(super) fn played_cards(v: &Value) -> Result<Vec<OppCardVM>, Error> {
+    seq_with(v, played)
+}
+
+pub(super) fn guess(v: &Value) -> Result<OppGuessCardVM, Error> {
+    let f = Fields::of(v, "OppGuessCardVM")?;
+    Ok(OppGuessCardVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        card_type: f.opt("type")?,
+        rarity: f.opt("rarity")?,
+        attack: f.opt("attack")?,
+        health: f.opt("health")?,
+        mechanics: f.opt("mechanics")?,
+        pos: f.opt("pos")?,
+        seen: f.req("seen")?,
+        fabled: f.opt("fabled")?,
+        prob: f.opt("prob")?,
+        core: f.opt("core")?,
+        unplayable: f.opt("unplayable")?,
+        prob_pct: f.opt("probPct")?,
+    })
+}
+
+pub(super) fn guess_cards(v: &Value) -> Result<Vec<OppGuessCardVM>, Error> {
+    seq_with(v, guess)
+}
+
+pub(super) fn possible(v: &Value) -> Result<PossibleCardVM, Error> {
+    let f = Fields::of(v, "PossibleCardVM")?;
+    Ok(PossibleCardVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+    })
+}
+
+fn possible_cards(v: &Value) -> Result<Vec<PossibleCardVM>, Error> {
+    seq_with(v, possible)
+}
+
+pub(super) fn created(v: &Value) -> Result<CreatedCardVM, Error> {
+    let f = Fields::of(v, "CreatedCardVM")?;
+    Ok(CreatedCardVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        cost: f.req("cost")?,
+        count: f.req("count")?,
+    })
+}
+
+pub(super) fn created_cards(v: &Value) -> Result<Vec<CreatedCardVM>, Error> {
+    seq_with(v, created)
 }
 
 pub(super) fn sideboard(v: &Value) -> Result<SideboardGroupVM, Error> {
@@ -281,5 +410,13 @@ mod tests {
                 {"face":{"cardId":"B","name":"空组","cost":0},"played":[],"rest":[]}]),
             arena_packages,
         );
+        let mut guess_card = card;
+        guess_card["seen"] = json!(true);
+        guess_card["fabled"] = json!(true);
+        guess_card["prob"] = json!(0.6);
+        guess_card["probPct"] = json!("60.0%");
+        guess_card["core"] = json!(false);
+        guess_card["unplayable"] = json!(false);
+        check_tree_with(guess_card, guess);
     }
 }

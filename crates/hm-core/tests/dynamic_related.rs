@@ -495,7 +495,7 @@ fn assemble_components_respect_source_constraints_and_report_unknown_pools() {
     );
     let vm = t.dynamic_related("BE_044").unwrap();
     let metadata = vm.assemble.unwrap();
-    assert_eq!(metadata.game_build, "255026");
+    assert_eq!(metadata.game_build, "256589");
     assert_eq!(metadata.notice, "pop.assembleRange");
     assert!(!metadata.components["BE_861"].en[0].is_empty());
     assert!(!metadata.components["BE_861"].zh[1].is_empty());
@@ -1150,6 +1150,13 @@ impl hm_core::cards_db::CardsDb for VanillaAwareDb {
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         self.0.class_of(card_id)
+    }
+    fn past_pool(
+        &self,
+        filter: &hm_core::rules::gen_pool::GenPoolFilter,
+        klass: Option<&str>,
+    ) -> Option<Vec<CardData>> {
+        self.0.past_pool(filter, klass)
     }
     fn is_dark_gift(&self, card_id: &str) -> bool {
         self.0.is_dark_gift(card_id)

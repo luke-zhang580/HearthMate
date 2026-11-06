@@ -398,7 +398,7 @@ impl Smoke {
     }
 
     pub(super) async fn overlay_panel_drag(&self) -> R<Outcome> {
-        let row = self
+        let result = self
             .with_wasm_overlay(J::obj(), async |tab: &Tab| {
                 resize(tab, 2560, 1440).await?;
                 tab.eval(
@@ -412,6 +412,7 @@ impl Smoke {
                 raf_settle(tab, 200).await?;
                 tab.eval(r"(() => {
                   const invoke = window.__TAURI__.core.invoke;
+                  window.__dragInvoke = invoke;
                   window.__TAURI__.core.invoke = async (cmd, args, ...rest) => {
                     if (cmd === 'set_setting' && args?.patch?.overlayPosDeck)
                       await new Promise(resolve => { window.__releaseDragSetting = resolve; });
@@ -450,12 +451,41 @@ impl Smoke {
                 raf_settle(tab, 200).await?;
                 let after = tab.eval(read).await?;
                 tab.eval("clearInterval(window.__dragFrames)").await?;
+                tab.eval("window.__TAURI__.core.invoke = window.__dragInvoke").await?;
                 let calls = tab
                     .eval("window.__HM_CALLS__.filter(c=>c.cmd==='set_setting')")
                     .await?;
-                Ok(jobj! {"start"=>start,"held"=>held,"waiting"=>waiting,"after"=>after,"calls"=>calls})
+                let delayed = jobj! {"start"=>start,"held"=>held,"waiting"=>waiting,"after"=>after,"calls"=>calls};
+                // 留牌评分格仍显示时，向上拖到它的横向范围：松手不能被自动避让推回格下。
+                tab.eval("window.__hmPush(s => ({...s,overlay:{...s.overlay,panels:{...s.overlay.panels,mulliganStage:true}}}))").await?;
+                raf_settle(tab, 100).await?;
+                tab.eval(r"window.__hmPush(s => {
+                  const r=[...document.querySelectorAll('.mulligan-card-stats')].at(-1).getBoundingClientRect();
+                  return {...s,settings:{...s.settings,
+                    overlayPosDeck:{x:Math.round(r.left+20),y:Math.round(r.bottom+80)}}};
+                })")
+                .await?;
+                raf_settle(tab, 200).await?;
+                let start = tab.eval(read).await?;
+                let (x, y) = (start.get("x").num(), start.get("y").num());
+                let dy = 20.0 - start.get("top").num();
+                mouse(tab, "mouseMoved", x, y, 0).await?;
+                mouse(tab, "mousePressed", x, y, 1).await?;
+                for step in 1..=6 {
+                    mouse(tab, "mouseMoved", x, y + dy * f64::from(step) / 6.0, 1).await?;
+                    sleep(30).await;
+                }
+                let held = tab.eval(read).await?;
+                mouse(tab, "mouseReleased", x, y + dy, 0).await?;
+                raf_settle(tab, 100).await?;
+                let released = tab.eval(read).await?;
+                sleep(1700).await;
+                let after = tab.eval(read).await?;
+                Ok(jobj! {"delayed"=>delayed,"mulligan"=>jobj! {
+                    "start"=>start,"held"=>held,"released"=>released,"after"=>after}})
             })
             .await?;
+        let row = result.get("delayed");
         let pass = near(
             row.at(&["held", "left"]).num(),
             row.at(&["waiting", "left"]).num(),
@@ -466,7 +496,20 @@ impl Smoke {
             <= 2.0
             && (row.at(&["held", "top"]).num() - row.at(&["after", "top"]).num()).abs() <= 2.0
             && (row.at(&["start", "left"]).num() - row.at(&["after", "left"]).num()).abs() > 200.0;
-        Ok(outcome(pass, row, "松手超过回显超时后，仍保留实际拖动落点"))
+        let mulligan = result.get("mulligan");
+        let stays_put = ["released", "after"].iter().all(|step| {
+            ["left", "top"].iter().all(|axis| {
+                (mulligan.at(&["held", axis]).num() - mulligan.at(&[step, axis]).num()).abs() <= 2.0
+            })
+        }) && (mulligan.at(&["start", "top"]).num()
+            - mulligan.at(&["held", "top"]).num())
+        .abs()
+            > 100.0;
+        Ok(outcome(
+            pass && stays_put,
+            result,
+            "写入延迟或留牌评分格显示时，松手后均保留用户的实际拖动落点",
+        ))
     }
 
     /// 开 WASM 悬浮层页（1920×1080 深色、中文），等我方面板挂上并稳定后跑 `f`，关页。

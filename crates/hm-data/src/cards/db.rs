@@ -151,6 +151,50 @@ pub const KNOWN_COLLECTIBLE_SETS_2026_10: [&str; 49] = [
     "YEAR_OF_THE_DRAGON",
 ];
 
+/// build 256589 的过去系列：Firestone 显式 Wild 系列对照 HSJSON 系列码，
+/// 不含旧核心影子版本、皮肤、VANILLA 或当年标准；旧核心独占牌使用 LEGACY 版本。
+/// 只供精确构建查询；不能拿未知新系列当作退环境。
+pub const PAST_SETS_256589: [&str; 38] = [
+    "ALTERAC_VALLEY",
+    "BATTLE_OF_THE_BANDS",
+    "BLACK_TEMPLE",
+    "BOOMSDAY",
+    "BRM",
+    "DALARAN",
+    "DARKMOON_FAIRE",
+    "DEMON_HUNTER_INITIATE",
+    "DRAGONS",
+    "EXPERT1",
+    "GANGS",
+    "GILNEAS",
+    "GVG",
+    "ICECROWN",
+    "ISLAND_VACATION",
+    "KARA",
+    "LEGACY",
+    "LOE",
+    "LOOTAPALOOZA",
+    "NAXX",
+    "OG",
+    "PATH_OF_ARTHAS",
+    "RETURN_OF_THE_LICH_KING",
+    "REVENDRETH",
+    "SCHOLOMANCE",
+    "SPACE",
+    "STORMWIND",
+    "TGT",
+    "THE_BARRENS",
+    "THE_SUNKEN_CITY",
+    "TITANS",
+    "TROLL",
+    "ULDUM",
+    "UNGORO",
+    "WHIZBANGS_WORKSHOP",
+    "WILD_WEST",
+    "WONDERS",
+    "YEAR_OF_THE_DRAGON",
+];
+
 /// 未知新系列可收藏卡达到该数量才告警。
 pub const ARENA_SENTINEL_MIN_NEW_SET_CARDS: usize = 20;
 
@@ -641,7 +685,13 @@ impl CardsDb {
 
     /// 测试 / 离线场景：不经网络与缓存，直接注入卡牌数据。
     pub fn load_from_array(&mut self, raw: Vec<CardDataWire>) {
-        self.index(raw);
+        self.load_from_array_with_build(raw, None);
+    }
+
+    /// 离线快照保留其明确构建号；没有版本的数组不得继承上次卡库的版本。
+    pub fn load_from_array_with_build(&mut self, raw: Vec<CardDataWire>, build: Option<i64>) {
+        self.index(raw, build);
+        self.build = build;
         self.loaded_locale = Some(self.locale.clone());
         self.status = CardsDbStatus::Ready;
         self.mark_changed();
@@ -725,10 +775,10 @@ impl CardsDb {
 
     /// 整表重建索引：磁盘形态 [`CardDataWire`] 在这里、也只在这里转成内存形态
     /// [`CardData`]（`hm_core::cards_db::CardData`）。
-    fn index(&mut self, raw: Vec<CardDataWire>) {
+    fn index(&mut self, raw: Vec<CardDataWire>, build: Option<i64>) {
         self.card_validator = None;
         let locale = self.loaded_locale.clone();
-        self.index = std::sync::Arc::new(CardIndex::build(raw));
+        self.index = std::sync::Arc::new(CardIndex::build(raw, build));
         self.clear_pool_caches();
         self.loaded_locale = locale;
         self.mark_content_changed();
@@ -1033,6 +1083,7 @@ impl CardsDb {
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
         for (idx, c) in self.index.cards.iter().enumerate() {
             if !c.collectible
+                || c.set.as_deref() == Some("HERO_SKINS")
                 || (c.set.as_deref() == Some("VANILLA")) != format.allows_vanilla_only()
             {
                 continue;
@@ -1082,6 +1133,7 @@ impl CardsDb {
 
     /// [`CardsDb::collectible_pool_with`] 接 `hm_core::rules`：按
     /// [`GenPoolFilter`] 裁剪生成 / 发现池（TS `collectiblePool(filter, format, klass?)`）。
+    /// 普通生成排除泰坦、古神与三符文牌；明确的机制池和 `ids` 保留自身规则。
     ///
     /// 缓存键 = `JSON.stringify(filter) | klass | format`（TS 是
     /// `${JSON.stringify(filter)}|${format}|${klass ?? ''}`；字段顺序不同但同样唯一，
@@ -1094,13 +1146,41 @@ impl CardsDb {
         format: CardPoolFormat,
         klass: Option<&str>,
     ) -> Vec<CardData> {
+        self.generation_pool(filter, format, klass, false)
+    }
+
+    fn generation_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+        past: bool,
+    ) -> Vec<CardData> {
         let key = format!(
-            "{}|{}",
+            "{}|{}|{past}",
             serde_json::to_string(filter).unwrap_or_else(|_| "#unkeyed".to_string()),
             klass.unwrap_or("")
         );
+        let explicit_pool = filter.ids.as_deref().is_some_and(|ids| !ids.is_empty());
         self.collectible_pool_with(&key, format, |c| {
-            card_matches_gen_pool(&gen_pool_card_of(c), filter, klass)
+            if past
+                && !c
+                    .set
+                    .as_deref()
+                    .is_some_and(|s| PAST_SETS_256589.contains(&s))
+            {
+                return false;
+            }
+            // 官方 TITANS FAQ / 26.0.4 / Black Empire 开发者答疑；仅约束普通随机生成，
+            // 不修改基础收藏池、组牌查询或对局内复制来源。
+            (explicit_pool
+                || (["TITAN", "OLD_GOD"]
+                    .into_iter()
+                    .all(|tag| !c.has_mechanic(tag) || filter.mechanic.as_deref() == Some(tag))
+                    && c.rune_cost.is_none_or(|r| {
+                        r.blood.saturating_add(r.frost).saturating_add(r.unholy) < 3
+                    })))
+                && card_matches_gen_pool(&gen_pool_card_of(c), filter, klass)
         })
     }
 
@@ -1785,6 +1865,11 @@ impl hm_core::CardsDb for CardsDb {
         self.collectible_pool_filtered(filter, format.into(), klass)
     }
 
+    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+        (self.build == Some(256_589))
+            .then(|| self.generation_pool(filter, CardPoolFormat::Wild, klass, true))
+    }
+
     fn class_of(&self, card_id: &str) -> Option<String> {
         self.class_of(card_id)
     }
@@ -2288,7 +2373,8 @@ struct CardIndex {
 }
 
 impl CardIndex {
-    fn build(raw: Vec<CardDataWire>) -> Self {
+    fn build(mut raw: Vec<CardDataWire>, build: Option<i64>) -> Self {
+        super::mechanics::supplement(&mut raw, build);
         let mut cards: Vec<CardData> = Vec::with_capacity(raw.len());
         let mut by_id: IndexMap<String, usize> = IndexMap::new();
         let mut by_dbf: IndexMap<i64, usize> = IndexMap::new();
@@ -2476,7 +2562,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     if let Some(local) = local {
         plan.validator = local.validator.clone();
         let bundled_cards = (local.source == CardsDbSource::Bundled).then(|| local.cards.clone());
-        let index = CardIndex::build(local.cards);
+        let index = CardIndex::build(local.cards, local.build);
         db.with_db(|d| {
             d.install_index(index, locale);
             d.mark_loaded(local.source, local.build);
@@ -2597,18 +2683,19 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             } else {
                 None
             };
-            let index = CardIndex::build(raw.clone());
+            let build = match (stamp, target, after) {
+                (Some(build), _, _) => Some(build),
+                (None, Some(before), Some(after)) => Some(before.min(after)),
+                (None, before, after) => {
+                    after.or(before).or_else(|| db.with_db(|d| d.latest_build))
+                }
+            };
+            let index = CardIndex::build(raw.clone(), build);
             // D-03：先入内存再 best-effort 落盘。
-            let build = db.with_db(|d| {
+            db.with_db(|d| {
                 d.install_index(index, locale);
-                let build = match (stamp, target, after) {
-                    (Some(build), _, _) => Some(build),
-                    (None, Some(before), Some(after)) => Some(before.min(after)),
-                    (None, before, after) => after.or(before).or(d.latest_build),
-                };
                 d.latest_build = after.or(target).or(build);
                 d.mark_loaded(CardsDbSource::Network, build);
-                build
             });
             if let Some(v) = &mut validator {
                 v.build = build;
@@ -2639,11 +2726,12 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             if kept {
                 return !skip_local;
             }
-            let fallback = read_cards_cache_file(&plan.cache).map(CardIndex::build);
+            let fallback = read_cards_cache_file(&plan.cache);
             let build = fallback
                 .as_ref()
                 .and_then(|_| read_cache_meta_at(&plan.meta))
                 .and_then(|m| m.build);
+            let fallback = fallback.map(|raw| CardIndex::build(raw, build));
             db.with_db(|d| {
                 match fallback {
                     Some(index) => {
@@ -2664,14 +2752,21 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
 /// [`CardsDb::load_cache_only`] 的分段版：读文件与建索引都在锁外（AR-02）。
 pub fn load_cards_cache_only_phased<A: CardsDbAccess + ?Sized>(db: &A, locale: &str) -> bool {
     let plan = db.with_db(|d| d.begin_load(locale));
-    let index = read_cards_cache_file(&plan.cache)
-        .or_else(|| read_cards_cache_file(&plan.legacy))
-        .map(CardIndex::build);
-    let Some(index) = index else {
+    let loaded = read_cards_cache_file(&plan.cache)
+        .map(|raw| {
+            let build = read_cache_meta_at(&plan.meta).and_then(|m| m.build);
+            (CardIndex::build(raw, build), build)
+        })
+        // v6 元信息不能给回退的 v5 卡表盖版本戳。
+        .or_else(|| {
+            read_cards_cache_file(&plan.legacy).map(|raw| (CardIndex::build(raw, None), None))
+        });
+    let Some((index, build)) = loaded else {
         return false;
     };
     db.with_db(|d| {
         d.install_index(index, locale);
+        d.build = build;
         d.status = CardsDbStatus::Ready;
         d.error = None;
         d.mark_changed();

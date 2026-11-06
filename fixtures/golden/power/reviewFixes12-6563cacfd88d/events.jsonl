@@ -3,6 +3,7 @@
 {"deck":{"1":0,"2":0},"hand":{"1":1,"2":0},"type":"counts"}
 {"beingPlayed":false,"cardId":"B2","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":21,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":2,"2":0},"type":"counts"}
+{"blockSeq":1,"entityId":20,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"B2","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":21,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
 {"beingPlayed":true,"cardId":"A1","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":20,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}

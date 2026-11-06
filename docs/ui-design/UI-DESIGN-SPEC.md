@@ -3,14 +3,14 @@
 > **版本基线说明（v2.0 源码级重构版）**
 > 1. 本文档已彻底替代表述 Electron 旧时代的 `v1.1 (2026-09-12)` 快照，所有 DOM 节点、类名、状态机与数据绑定均 **100% 逆向重构自现行 Rust (`tao + wry + crates/hm-ui`) 源码**：
 >    - 局内悬浮层与舞台：[`crates/hm-ui/src/overlay/`](../../crates/hm-ui/src/overlay/mod.rs)（含 `deck/`、`opp/`、`hud/`、`stage/`、`arena/`、`bg/`、`badges.rs`、`tools.rs`、`tools_pop.rs`、`legend.rs`、`zoom.rs`）
->    - 桌面主窗口：[`crates/hm-ui/src/main_win/`](../../crates/hm-ui/src/main_win/mod.rs)
+>    - 桌面主窗口：[`crates/hm-ui/src/pages/`](../../crates/hm-ui/src/pages/mod.rs)
 >    - 皮肤契约与注入引擎：[`crates/hm-contract/src/skin.rs`](../../crates/hm-contract/src/skin.rs)、[`crates/hm-ui/src/skin.rs`](../../crates/hm-ui/src/skin.rs)
 >    - 样式与令牌体系：[`src/renderer/styles/tokens.css`](../../src/renderer/styles/tokens.css)、[`main.css`](../../src/renderer/styles/main.css)、[`overlay.css`](../../src/renderer/styles/overlay.css)、[`components-overlay.css`](../../src/renderer/styles/components-overlay.css)
 > 2. **定稿视觉体系（双核素雅主题）**：
 >    - **风格 C（主推浅色 · 素雅宣纸 `Serene Alabaster`）**：温润宣纸米白 `#F4F3EF` + 纯白卡片 `#FFFFFF` + 普鲁士蓝印泥主调 `#3568D4` + 浓墨文字 `#1A1917`。清爽通透、久看不累，适合日间桌面与副屏独立面板。
 >    - **风格 E（主推深色 · 暮云水墨 `Dusk Ink Wash`）**：徽墨淡染暖炭 `#191B1F` + 松烟墨卡片 `#22252B` + 暮云青蓝强调色 `#73A2CC` + 亚麻宣纸白字 `#E7E4DC`。专为暗光/夜间对局打造，拒绝刺眼纯黑电竞风，与炉石棋盘浑然一体。
 >    - **C + E 双态联动模式**：支持「桌面主窗口使用风格 C（素雅宣纸）+ 局内全屏悬浮窗自动使用风格 E（暮云水墨）」。
-> 3. **交互式高保真原型**：见 [`docs/ui-design/prototype/prototype.html`](./prototype/prototype.html)。
+> 3. **原型**：v2.0 的单文件交互原型没有入库；仓库内只有 2026-09 v1 原型的画板片段，见 [`prototype/README.md`](./prototype/README.md)。本规范以现行 `crates/hm-ui` 源码为准。
 
 ---
 
@@ -222,25 +222,25 @@
 
 ---
 
-## 4 桌面主窗口规范（对应 `crates/hm-ui/src/main_win/`）
+## 4 桌面主窗口规范（对应 `crates/hm-ui/src/pages/`）
 
 1. **外壳与侧边栏 `#sidebar` (`196px`)**：
    - 顶部 `#logo` + 6 个扁平导航项 `.nav-btn[data-tab]`（`状态 / 卡组 / 卡组库 / 战绩 / 竞技场 / 设置`），无左侧粗色条，选中态采用 `--hm-surface-active` 底 + `--hm-accent` 图标与文字。
    - 中部健康胶囊 `#health-pill`（`✓ 运行正常` / `n 项待处理` / 首启未完成时显示 `就绪 n / 5` 进度条）。
    - 底部 `#sidebar-footer`：版本号 `#version`（点击打开「关于与数据授权说明」弹窗 `#hm-info`）+ 中英切换 `#btn-lang-quick`。
-2. **状态页 `#tab-status` (`main_win/status.rs`)**：
+2. **状态页 `#tab-status` (`pages/status_page.rs`)**：
    - 首启五步就绪旅程 `#onboard-card`（找炉石目录 → 写 `log.config` 并检测进程重启 → 缓存卡牌库 → 预览悬浮层 → 选择「精简 / 推荐 / 全部」三档信息量并自动保存 `prevSettingsSnapshot` 供一键回滚）。
    - 健康总览条 `.status-hero` + 今日会话指标条 `.metric-strip` + 四组系统状态 `.st-group`（游戏 / 数据 / 集成 / 系统，未启用项自动隐藏，异常项右侧提供 `.kv-act` 一键修复按钮）。
-3. **卡组页 `#tab-deck` 与卡组库 `#tab-decklib` (`main_win/deck.rs`, `decklib.rs`, `builder.rs`)**：
+3. **卡组页 `#tab-deck` 与卡组库 `#tab-decklib` (`pages/deck.rs`, `decklib.rs`, `builder.rs`)**：
    - 7:5 双栏布局：左侧 34px `.hm-cardrow` 卡牌列表（与悬浮层共享五通道语义），右侧本套对阵胜率条 `#deck-matchup` 与我方/对手卡组码导入框。
    - 卡组库支持展开法力曲线与四维迷你指标 `.deck-analysis`，内置双列离线组卡器 `#builder-section`。
-4. **战绩页 `#tab-matches` (`main_win/matches.rs`)**：
+4. **战绩页 `#tab-matches` (`pages/matches/`)**：
    - 顶部筛选条 `.filter-bar`（4 主筛选项 + `更多筛选 · n` 折叠行 + `清除筛选`）+ 4 格核心指标 `.metric-row`（总胜率、场次、连胜、战棋场均）。
    - 月度胜平负堆叠趋势柱图 + 段位折线 `.rank-spark` + 四宫格职业/模式分布 `.stats-grid`（含战棋八名次墙 `.bg-place-wall`）。
    - 对局表 `.table`：点击任意行展开三列明细（我方已出牌 / 对手已出牌 / 对局笔记）与回合时间轴回放控制器（支持逐步/自动回放与「导入对手已用牌」）。
-5. **竞技场页 `#tab-arena` (`main_win/arena.rs`)**：
+5. **竞技场页 `#tab-arena` (`pages/arena.rs`)**：
    - 右侧 `.arena-season` 按 **普通竞技场（5 胜 2 负制）** 与 **地下竞技场（12 胜 3 负制）** 分列统计本季场次、胜负、场均胜场与高胜套数；下方展示职业胜率梯队 `.arena-class-ladder`。
    - 左侧置顶进行中轮次卡（含 30 格抓位进度、法力曲线、本手三选一 44px 双行推荐卡片与已选套牌列表）。
-6. **设置页 `#tab-settings` (`main_win/settings.rs`)**：
+6. **设置页 `#tab-settings` (`pages/settings/`)**：
    - 左侧 sticky 分组导航 `.settings-nav`（**外观置顶** / 悬浮层 / 模块 / 计数器 / 系统 / 主播工具 / 数据）。
    - **外观组 (`settings.group.appearance`)**：顶部为主题卡片画廊 `.skin-presets`（内置 **风格 C 素雅宣纸**、**风格 E 暮云水墨**、**C+E 双态联动** 及色盲/高对比预设，首位固定「恢复上一个」回滚槽）+ 深浅基底切换 + 纯色/背景图设置 + 强调色 6 预置色点（带色相冲突守卫）+ **不透明度 / 缩放 / 字号三滑杆** + 职业色与色盲方案 + 高级 JSON 折叠编辑器；右侧配 sticky 实时迷你预览窗 `.skin-preview`。

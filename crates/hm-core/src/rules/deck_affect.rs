@@ -83,7 +83,7 @@ pub struct DeckAffectRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gained: Option<bool>,
     /// 从对手处复制（来源确定的敌方复制，见 [`HandAffectEntity::copied_from_opponent`]）。
-    /// 例：`REV_246` 神秘访客「使你从对手处复制的卡牌的法力值消耗减少（3）点」。
+    /// 例：`REV_246` 神秘访客「使你从对手处复制的卡牌的法力值消耗减少（2）点」。
     #[serde(
         default,
         rename = "copiedFromOpponent",
@@ -101,7 +101,7 @@ pub struct DeckAffectRule {
     pub other_class: Option<bool>,
     /// 效果不限于手牌：牌库里**已知**的获得牌（`createdCards`）一并列出，
     /// 并给出身份未知的复制数（`unknownCount`）。
-    /// 例：`REV_246` 神秘访客「使你从对手处复制的卡牌的法力值消耗减少（3）点」
+    /// 例：`REV_246` 神秘访客「使你从对手处复制的卡牌的法力值消耗减少（2）点」
     /// ——卡文不限区域，裂魂者洗进牌库的那几张同样受影响；
     /// `JAIL_434` 被奴役的影魔写的是「使你**手牌中**……」，就不开这一项。
     #[serde(
@@ -221,12 +221,39 @@ pub struct DeckAffectTables {
     verified: String,
 }
 
-/// 已由公开附魔实体确认的永久玩家效果。来源卡仅用于显示，不以打出来源卡推断效果生效。
+/// 已由公开附魔实体确认的玩家效果。来源卡仅用于显示，不以打出来源卡推断效果生效。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlayerEffectRule {
     pub card_id: String,
     pub unique: bool,
+    #[serde(default)]
+    pub mode: PlayerEffectMode,
+    #[serde(default)]
+    pub target: PlayerEffectTarget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlayerEffectMode {
+    #[default]
+    Permanent,
+    /// One live enchantment per charge; TAG_SCRIPT_DATA_NUM_1 is its SpellSchool.
+    SpellSchools,
+    Conditional,
+    Temporary,
+}
+
+/// The enchantment controller can differ from the player affected by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PlayerEffectTarget {
+    #[default]
+    #[serde(rename = "self")]
+    Controller,
+    #[serde(rename = "enemy")]
+    Opponent,
+    #[serde(rename = "both")]
+    Both,
 }
 
 impl DeckAffectTables {
@@ -320,10 +347,19 @@ impl DeckAffectTables {
         vec![
             rule_table(
                 "PERMANENT_PLAYER_EFFECTS",
-                "HearthSim/Hearthstone-Deck-Tracker 555499e EffectSystem + HSJSON 255026",
-                "2026-10-18",
+                "HearthSim/Hearthstone-Deck-Tracker 2698623 EffectSystem (156 effects), HearthDb 47b0fa0 IDs + CardDefs 256589; BE_337e2 charges verified in local 2026-11-01 Power.log",
+                "2026-11-05",
                 self.player_effects.keys().cloned(),
                 Some(RuleExpect::types(&["ENCHANTMENT"])),
+                None,
+                game_build,
+            ),
+            rule_table(
+                "PLAYER_EFFECT_SOURCES",
+                "HearthSim/Hearthstone-Deck-Tracker 2698623 EffectSystem display sources + HearthDb 47b0fa0 IDs + CardDefs 256589",
+                "2026-11-05",
+                self.player_effects.values().map(|rule| rule.card_id.clone()),
+                Some(RuleExpect::types(&["MINION", "SPELL", "LOCATION", "HERO", "WEAPON"])),
                 None,
                 game_build,
             ),
@@ -577,6 +613,7 @@ mod tests {
             names,
             vec![
                 "PERMANENT_PLAYER_EFFECTS",
+                "PLAYER_EFFECT_SOURCES",
                 "DECK_AFFECT_RULES",
                 "COPIED_FROM_OPPONENT_CREATORS"
             ]

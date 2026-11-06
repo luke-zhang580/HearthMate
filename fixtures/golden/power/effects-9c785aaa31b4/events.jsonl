@@ -27,5 +27,6 @@
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"deck":{"1":0,"2":0},"hand":{"1":7,"2":0},"type":"counts"}
+{"blockSeq":1,"entityId":60,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"NEW_999","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":60,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SECRET","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":6,"2":0},"type":"counts"}

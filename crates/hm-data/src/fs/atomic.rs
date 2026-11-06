@@ -348,6 +348,23 @@ pub fn read_bytes_with_retry(file: &Path) -> Result<Vec<u8>, io::Error> {
     )
 }
 
+/// 有界读取可再生文件，保留瞬时占用重试。最多读 `max + 1` 字节，调用方据此判超限。
+pub fn read_bytes_limited_with_retry(file: &Path, max: u64) -> Result<Vec<u8>, io::Error> {
+    use std::io::Read as _;
+    retry_with_backoff(
+        READ_MAX_ATTEMPTS,
+        retryable_read_error,
+        std::thread::sleep,
+        || {
+            let mut bytes = Vec::new();
+            fs::File::open(file)?
+                .take(max.saturating_add(1))
+                .read_to_end(&mut bytes)?;
+            Ok(bytes)
+        },
+    )
+}
+
 /// 对杀毒扫描 / 网络盘瞬时占用做有限同步重试（TS `readTextFileWithRetry`）。
 ///
 /// 持续失败由调用方决定降级，**绝不判成 JSON 损坏**。

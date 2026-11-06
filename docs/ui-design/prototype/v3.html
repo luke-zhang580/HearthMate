@@ -1,0 +1,1137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>HearthMate 界面 v3 原型</title>
+<!--
+  HearthMate 界面 v3 原型（用户 2026-11-06 批准）。配套文档：../PROTOTYPE-v3.md，拍板结果见其 §9。
+  单文件、无外部依赖，浏览器直接打开。配色逐值取自产品现行预设：主窗 alabaster（浅）/ dusk（深），悬浮层恒为 dusk（D7 F-01）。
+  这是设计稿，不是产品代码：DOM 结构只表达布局与层级，实施时沿用 hm-ui 现有 id / class（见文档 §2.3）。
+-->
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+i{font-style:normal}
+:root{
+  --font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+  /* v3 新增：间距令牌（D-IR2-3 ①） */
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-7:32px;--sp-8:48px;
+  --r-xs:4px;--r-sm:6px;--r-md:8px;--r-lg:12px;--r-pill:999px;
+}
+body{font:13px/1.45 var(--font);background:#101114;color:#e9e7e1;min-width:1380px}
+.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+.ic.s{width:14px;height:14px}
+.ic.f{fill:currentColor;stroke:none}
+.num{font-variant-numeric:tabular-nums}
+
+/* ───────── 原型工具栏 ───────── */
+.proto-bar{position:sticky;top:0;z-index:100;display:flex;align-items:center;gap:10px;padding:10px 20px;background:#16181d;border-bottom:1px solid #2a2d35}
+.proto-bar b{font-size:14px;margin-right:6px}
+.proto-bar .grp{display:flex;gap:2px;background:#0d0e11;border:1px solid #2a2d35;border-radius:8px;padding:2px}
+.proto-bar button{all:unset;cursor:pointer;padding:5px 10px;border-radius:6px;color:#a8a59d;font-size:12.5px}
+.proto-bar button:hover{color:#eceae4;background:#22252c}
+.proto-bar button.on{background:#2b3a4d;color:#cfe3f7}
+.proto-bar .sep{width:1px;height:20px;background:#2a2d35;margin:0 4px}
+.proto-bar .hint{margin-left:auto;color:#77746d;font-size:12px}
+.stage{display:none;padding:24px 20px 40px;gap:20px;align-items:flex-start}
+.stage.on{display:flex}
+.stage.col{flex-direction:column}
+
+/* ───────── 标注 ───────── */
+.mark{position:absolute;z-index:40;width:20px;height:20px;border-radius:50%;background:#e8b04a;color:#1a1408;font:700 11px/20px var(--font);text-align:center;box-shadow:0 0 0 3px rgba(232,176,74,.28);pointer-events:none}
+.mark.r{position:relative;display:inline-block;vertical-align:middle;margin-right:6px}
+body.no-marks .mark{display:none}
+.notes{width:340px;flex:none;background:#16181d;border:1px solid #2a2d35;border-radius:12px;padding:16px 18px;color:#cfccc4;font-size:12.5px}
+.notes h3{margin:0 0 4px;font-size:14px;color:#eceae4}
+.notes .lead{color:#8d8a83;margin:0 0 12px}
+.notes ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px}
+.notes li{display:block;line-height:1.55}
+.notes .tag{display:inline-block;font-size:10.5px;font-weight:700;padding:0 5px;border-radius:4px;margin-right:4px;vertical-align:1px}
+.tag.A{background:#1f3b2d;color:#7fd3a6}.tag.B{background:#3b331c;color:#e6c06a}.tag.C{background:#2b2f4a;color:#a9b4ff}.tag.K{background:#33282c;color:#e8a3b1}.tag.D{background:#2a2a2a;color:#bdbab3}
+.notes .keep{margin-top:14px;padding-top:12px;border-top:1px solid #2a2d35;color:#8d8a83}
+.notes .toggle{margin-top:12px;display:flex;gap:6px;flex-wrap:wrap}
+.notes .toggle button{all:unset;cursor:pointer;font-size:12px;padding:4px 10px;border:1px solid #33363f;border-radius:6px;color:#cfccc4}
+.notes .toggle button.on{background:#2b3a4d;border-color:#3b5470;color:#cfe3f7}
+.notes.wide{width:1600px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px 28px}
+.notes.wide h3,.notes.wide .lead{grid-column:1/-1}
+.notes.wide ol{display:contents}
+
+/* ───────── 主窗主题（逐值取自 alabaster / dusk 预设） ───────── */
+.win{
+  --base:#f4f3ef;--sidebar:#eceae3;--elev:#e5e2d9;--s1:#ffffff;--s3:#f0eee8;--hover:rgba(26,25,23,.045);--active:rgba(53,104,212,.10);
+  --line:rgba(26,25,23,.085);--line2:rgba(26,25,23,.16);--t1:#1a1917;--t2:#57544e;--t3:#68645c;
+  --acc:#3568d4;--acc-t:#204697;--acc-fill:#3568d4;--acc-soft:rgba(53,104,212,.11);
+  --ok:#237b52;--ok-t:#1a5b3d;--ok-soft:rgba(35,123,82,.13);--warn:#b87314;--warn-t:#6e450c;--warn-soft:rgba(184,115,20,.14);
+  --err:#c43b3b;--err-t:#852828;--err-soft:rgba(196,59,59,.12);--sample:#7055b8;--sample-soft:rgba(112,85,184,.12);--tie:#8e8a82;
+  --shadow:0 2px 10px rgba(26,25,23,.05),0 1px 2px rgba(26,25,23,.04);--pop:0 14px 34px rgba(26,25,23,.14),0 2px 6px rgba(26,25,23,.08);
+  --gem-c:#5a6578;--gem-r:#2b62a8;--gem-e:#6b449c;--gem-l:linear-gradient(145deg,#d09438,#9e6316);--gold:#b67d1e;
+  --rowbg:#faf9f6;--track:rgba(26,25,23,.08);--scrim:rgba(26,25,23,.32);
+  --k-MAGE:#2f8fc4;--k-HUNTER:#5e9a2f;--k-PALADIN:#d66b9d;--k-WARRIOR:#c79c6e;--k-DRUID:#ff7d0a;--k-PRIEST:#8f99a6;--k-ROGUE:#b8a52e;--k-SHAMAN:#3f8fe6;--k-WARLOCK:#9482c9;--k-DH:#a330c9;--k-DK:#c41f3b;
+}
+.win[data-tone=dark]{
+  --base:#181a20;--sidebar:#14161b;--elev:#262a33;--s1:#20242c;--s3:#2b303b;--hover:rgba(236,234,228,.06);--active:rgba(115,162,204,.16);
+  --line:rgba(236,234,228,.075);--line2:rgba(236,234,228,.15);--t1:#eceae4;--t2:#a8a59d;--t3:#9b9891;
+  --acc:#73a2cc;--acc-t:#91b6d7;--acc-fill:#3b79aa;--acc-soft:rgba(115,162,204,.15);
+  --ok:#56b886;--ok-t:#56b886;--ok-soft:rgba(86,184,134,.14);--warn:#d99b43;--warn-t:#d99b43;--warn-soft:rgba(217,155,67,.14);
+  --err:#df6c6c;--err-t:#e68e8e;--err-soft:rgba(223,108,108,.14);--sample:#a38ce0;--sample-soft:rgba(163,140,224,.14);--tie:#9a978f;
+  --shadow:none;--pop:0 16px 40px rgba(0,0,0,.52),0 2px 8px rgba(0,0,0,.32);
+  --gem-c:#4a5568;--gem-r:#2f66a8;--gem-e:#6e479e;--gold:#d4a459;--rowbg:#222630;--track:rgba(236,234,228,.08);--scrim:rgba(0,0,0,.5);
+  --k-MAGE:#69ccf0;--k-HUNTER:#abd473;--k-PALADIN:#f58cba;--k-PRIEST:#d8d8d8;--k-ROGUE:#fff569;
+}
+.win{position:relative;width:1000px;height:700px;flex:none;display:grid;grid-template-columns:196px 1fr;background:var(--base);color:var(--t1);border-radius:10px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.06)}
+[data-k]{--klass:var(--k-MAGE)}
+[data-k=HUNTER]{--klass:var(--k-HUNTER)}[data-k=PALADIN]{--klass:var(--k-PALADIN)}[data-k=WARRIOR]{--klass:var(--k-WARRIOR)}[data-k=DRUID]{--klass:var(--k-DRUID)}[data-k=PRIEST]{--klass:var(--k-PRIEST)}[data-k=ROGUE]{--klass:var(--k-ROGUE)}[data-k=SHAMAN]{--klass:var(--k-SHAMAN)}[data-k=WARLOCK]{--klass:var(--k-WARLOCK)}[data-k=DH]{--klass:var(--k-DH)}[data-k=DK]{--klass:var(--k-DK)}
+
+/* 侧栏 */
+.side{position:relative;background:var(--sidebar);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:var(--sp-3) var(--sp-2) var(--sp-2)}
+.logo{display:flex;align-items:center;gap:10px;padding:4px 8px 16px}
+.logo-mark{width:28px;height:28px;border-radius:8px;background:var(--acc-soft);color:var(--acc);display:grid;place-items:center}
+.logo b{font-size:14px;letter-spacing:.2px}.logo small{display:block;color:var(--t3);font-size:11px;font-weight:400;margin-top:-1px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{all:unset;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:8px;color:var(--t2);cursor:pointer;font-size:13px}
+.nav button:hover{background:var(--hover);color:var(--t1)}
+.nav button.on{background:var(--active);color:var(--acc-t);font-weight:600}
+.nav .xp{margin-left:auto;font-size:10.5px;color:var(--t3);border:1px solid var(--line2);border-radius:4px;padding:0 4px;font-weight:500}
+.side-ovl{position:relative;margin-top:auto;border:1px solid var(--line);background:var(--s1);border-radius:10px;padding:10px;box-shadow:var(--shadow)}
+.side-ovl .t{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--t2);margin-bottom:8px}
+.side-ovl .t .st{margin-left:auto;font-size:11px;color:var(--ok-t);display:flex;align-items:center;gap:4px}
+.side-ovl .t .st::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.side-ovl .row2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.side-foot{display:flex;align-items:center;justify-content:space-between;padding:10px 8px 2px;color:var(--t3);font-size:12px}
+.side-foot .lang{display:flex;align-items:center;gap:4px;cursor:pointer}
+
+/* 内容区 */
+.content{overflow:auto;position:relative;scrollbar-width:thin}
+.page{display:none;padding:0 var(--sp-6) var(--sp-6)}
+.page.on{display:block}
+.phead{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:var(--sp-3);height:60px;margin:0 calc(-1 * var(--sp-6)) var(--sp-4);padding:0 var(--sp-6);background:color-mix(in srgb,var(--base) 94%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.phead h1{font-size:20px;font-weight:650;margin:0;white-space:nowrap}
+.phead .sub{color:var(--t3);font-size:12px;white-space:nowrap}
+.phead .tools{margin-left:auto;display:flex;gap:var(--sp-2);align-items:center}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--sp-4)}
+.s12{grid-column:span 12}.s8{grid-column:span 8}.s7{grid-column:span 7}.s6{grid-column:span 6}.s5{grid-column:span 5}.s4{grid-column:span 4}
+.card{position:relative;background:var(--s1);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--sp-4);box-shadow:var(--shadow);min-width:0}
+.card h2{font-size:14px;font-weight:650;margin:0 0 var(--sp-3);display:flex;align-items:center;gap:var(--sp-2)}
+.card h2 .more{margin-left:auto;font-size:12px;font-weight:500;color:var(--acc-t);display:flex;align-items:center;gap:2px;cursor:pointer}
+.muted{color:var(--t2)}.faint{color:var(--t3)}
+.btn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 12px;border-radius:var(--r-sm);font-size:13px;cursor:pointer;background:var(--s1);border:1px solid var(--line2);color:var(--t1);white-space:nowrap}
+.btn:hover{background:color-mix(in srgb,var(--s1) 90%,var(--t1))}
+.btn.primary{background:var(--acc-fill);border-color:transparent;color:#fff}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--t2)}
+.btn.ghost:hover{background:var(--hover);color:var(--t1)}
+.btn.sm{height:26px;padding:0 9px;font-size:12px}
+.btn.icon{width:30px;padding:0}
+.chip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:var(--r-pill);background:var(--s3);color:var(--t2);font-size:12px;white-space:nowrap}
+.chip.ok{background:var(--ok-soft);color:var(--ok-t)}.chip.err{background:var(--err-soft);color:var(--err-t)}.chip.warn{background:var(--warn-soft);color:var(--warn-t)}.chip.acc{background:var(--acc-soft);color:var(--acc-t)}.chip.sample{background:var(--sample-soft);color:var(--sample)}
+.chip.x::after{content:"×";margin-left:2px;opacity:.6}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--klass);display:inline-block;flex:none}
+.ktile{width:28px;height:28px;border-radius:8px;flex:none;background:color-mix(in srgb,var(--klass) 22%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--klass) 55%,transparent);display:grid;place-items:center}
+.ktile i{width:10px;height:10px;border-radius:50%;background:var(--klass)}
+.info{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;color:var(--t3);cursor:help;position:relative;vertical-align:middle}
+.info:hover{color:var(--acc-t)}
+.info[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:50%;top:22px;transform:translateX(-50%);width:260px;padding:8px 10px;border-radius:8px;background:var(--s1);color:var(--t1);border:1px solid var(--line2);box-shadow:var(--pop);font-size:12px;line-height:1.5;z-index:30;white-space:normal;font-weight:400}
+.up{color:var(--ok-t)}.down{color:var(--err-t)}
+.seg{display:inline-flex;background:var(--s3);border-radius:8px;padding:2px;gap:2px}
+.seg button{all:unset;cursor:pointer;height:26px;padding:0 12px;border-radius:6px;font-size:13px;color:var(--t2)}
+.seg button.on{background:var(--s1);color:var(--t1);font-weight:600;box-shadow:var(--shadow)}
+.win[data-tone=dark] .seg button.on{background:var(--elev)}
+.kpi .lab{font-size:12px;color:var(--t2);display:flex;align-items:center;gap:4px}
+.kpi .val{font-size:28px;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
+.kpi .val small{font-size:14px;font-weight:600;margin-left:4px}
+.kpi .aux{font-size:12px;color:var(--t3)}
+.bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px;background:var(--ok)}
+.bar i.mid{background:var(--tie)}.bar i.low{background:var(--err)}
+hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
+
+/* 主窗卡牌行（34px，与悬浮层共享五通道语义） */
+.crow{position:relative;display:flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 5px;border-radius:8px;background:var(--rowbg);overflow:hidden;margin-bottom:3px;border:1px solid var(--line)}
+.crow .art{position:absolute;right:0;top:0;bottom:0;width:160px;background:var(--art,linear-gradient(90deg,#7aa,#356));-webkit-mask-image:linear-gradient(90deg,transparent,rgba(0,0,0,.55) 45%,#000 85%);mask-image:linear-gradient(90deg,transparent,rgba(0,0,0,.55) 45%,#000 85%);opacity:.85}
+.gem{position:relative;z-index:1;width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-weight:700;font-size:13px;color:#fff;background:var(--gem-c);text-shadow:0 1px 0 rgba(0,0,0,.35);flex:none}
+.gem.r{background:var(--gem-r)}.gem.e{background:var(--gem-e)}.gem.l{background:var(--gem-l)}.gem.u{background:var(--s3);color:var(--t2);text-shadow:none;border:1px dashed var(--line2)}
+.gem.q1{box-shadow:inset 0 0 0 1px #f0c348}
+.crow .nm{position:relative;z-index:1;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:550}
+.win:not([data-tone=dark]) .crow .nm{color:var(--t1)}
+.crow .cnt{position:relative;z-index:1;font-size:12px;font-weight:650;padding:0 6px;height:20px;line-height:20px;border-radius:999px;background:var(--s1);color:var(--t1);font-variant-numeric:tabular-nums}
+.crow .cnt.multi{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 65%,transparent)}
+.crow.dep{opacity:.55}.crow.dep .nm{text-decoration:line-through}
+.subsep{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--t2);margin:10px 0 6px}
+.subsep::before{content:"";width:2.5px;height:12px;border-radius:2px;background:var(--acc)}
+.tree{margin-left:6px;padding-left:8px;border-left:1px solid var(--line2)}
+
+/* 表格 */
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{position:sticky;top:0;text-align:left;font-weight:600;font-size:12px;color:var(--t3);padding:8px 10px;border-bottom:1px solid var(--line2);background:var(--s1);white-space:nowrap}
+.tbl td{padding:0 10px;height:38px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl tr:hover td{background:var(--hover)}
+.tbl tr.open td{background:var(--active)}
+.res{font-weight:650}.res.w{color:var(--ok-t)}.res.l{color:var(--err-t)}.res.t{color:var(--tie)}
+.vs{display:flex;align-items:center;gap:6px}.vs .faint{font-size:12px}
+
+/* 首页 */
+.hero-bar{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:12px;background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);color:var(--t1);margin-bottom:var(--sp-4)}
+.hero-bar .ic{color:var(--warn)}
+.hero-bar b{font-weight:650}
+.hero-bar .acts{margin-left:auto;display:flex;gap:8px}
+.deck-hd{display:flex;align-items:center;gap:12px}
+.deck-hd .nm{font-size:16px;font-weight:650}
+.deck-hd .meta{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
+.curve{display:flex;align-items:flex-end;gap:5px;height:56px;padding-top:4px}
+.curve div{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--t3)}
+.curve i{display:block;width:100%;max-width:22px;border-radius:3px 3px 1px 1px;background:color-mix(in srgb,var(--acc) 55%,transparent)}
+.stat-line{display:flex;gap:16px;margin:12px 0;flex-wrap:wrap}
+.stat-line div{display:flex;flex-direction:column}
+.stat-line b{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
+.stat-line span{font-size:12px;color:var(--t3)}
+.wl{display:flex;gap:3px;margin:10px 0 6px}
+.wl i{width:14px;height:14px;border-radius:3px;background:var(--ok)}
+.wl i.l{background:var(--err)}.wl i.n{background:var(--track)}
+.last{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center}
+.res-badge{width:56px;height:56px;border-radius:12px;display:grid;place-items:center;font-size:18px;font-weight:700;background:var(--ok-soft);color:var(--ok-t)}
+.mini-cards{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.mini-cards span{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px 0 3px;border-radius:6px;background:var(--s3);font-size:12px}
+.mini-cards .gem{width:18px;height:18px;font-size:11px;border-radius:5px}
+.qa{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.qa .btn{justify-content:flex-start;height:36px}
+.sys{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.sys .sum{display:flex;gap:6px;margin-left:auto}
+.sys-body{display:none;grid-template-columns:1fr 1fr;gap:4px 24px;margin-top:12px}
+.sys-body.on{display:grid}
+.kv{display:flex;align-items:center;gap:8px;height:30px;border-bottom:1px solid var(--line);font-size:12.5px}
+.kv .k{color:var(--t2);width:72px}.kv .v{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kv .ic{color:var(--ok)}.kv.warn .ic{color:var(--warn)}.kv.warn .v{color:var(--warn-t)}
+.gtitle{font-size:12px;font-weight:650;color:var(--t2);margin:8px 0 2px;grid-column:span 1}
+
+/* 战绩 */
+.fbar{position:sticky;top:60px;z-index:5;margin:0 calc(-1 * var(--sp-6)) var(--sp-4);padding:10px var(--sp-6);background:color-mix(in srgb,var(--base) 94%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.fbar .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fsel{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 10px;border:1px solid var(--line2);background:var(--s1);border-radius:6px;font-size:12.5px;color:var(--t2);cursor:pointer}
+.fsel b{color:var(--t1);font-weight:600}
+.kstrip{display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:0}
+.kstrip .kpi{padding:14px 16px;border-right:1px solid var(--line)}
+.kstrip .kpi:last-child{border-right:0}
+.subview{display:none}.subview.on{display:block}
+.expand{padding:12px 10px 14px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;background:var(--active)}
+.expand h4{margin:0 0 6px;font-size:12px;color:var(--t2);font-weight:600}
+.expand .crow{height:28px}
+.expand .gem{width:20px;height:20px;font-size:12px}
+.note-box{border:1px solid var(--line2);border-radius:8px;padding:8px 10px;background:var(--s1);font-size:12.5px;min-height:64px}
+.pager{display:flex;align-items:center;justify-content:space-between;padding:10px 4px 0;color:var(--t3);font-size:12px}
+.hbars .r{display:grid;grid-template-columns:84px 1fr 92px;align-items:center;gap:10px;height:26px;font-size:12.5px}
+.hbars .r .lab{display:flex;align-items:center;gap:6px}
+.hbars .r .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--t2)}
+.cols{display:flex;align-items:flex-end;gap:10px;height:120px;padding:6px 4px 0;border-bottom:1px solid var(--line)}
+.cols div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:1px;height:100%}
+.cols i{display:block;border-radius:2px}
+.cols-lab{display:flex;gap:10px;padding:4px 4px 0;font-size:11px;color:var(--t3)}
+.cols-lab span{flex:1;text-align:center}
+.place{display:flex;align-items:flex-end;gap:6px;height:90px}
+.place div{flex:1;border-radius:4px 4px 2px 2px;position:relative}
+.place div span{position:absolute;bottom:-18px;left:0;right:0;text-align:center;font-size:11px;color:var(--t3)}
+
+/* 卡组页 */
+.drawer{display:none;margin-bottom:var(--sp-4)}
+.drawer.on{display:block}
+.drawer textarea{width:100%;height:64px;resize:vertical;border:1px solid var(--line2);border-radius:8px;background:var(--s3);color:var(--t1);font:12.5px/1.5 var(--font);padding:8px 10px}
+.sticky{position:sticky;top:76px}
+.mu .r{display:grid;grid-template-columns:76px 1fr 64px;gap:8px;align-items:center;height:26px;font-size:12.5px}
+.mu .r .v{text-align:right;color:var(--t2);font-variant-numeric:tabular-nums}
+.dist{display:flex;height:10px;border-radius:5px;overflow:hidden;margin:8px 0 6px}
+.dist i{display:block;height:100%}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--t2)}
+.legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;background:var(--c)}
+
+/* 卡组库（保持单行，D-26 #2） */
+.lrow{display:grid;grid-template-columns:28px minmax(0,1fr) 150px 120px auto;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--s1);margin-bottom:8px;box-shadow:var(--shadow)}
+.lrow:hover{border-color:var(--line2)}
+.lrow.cur{border-color:color-mix(in srgb,var(--acc) 55%,transparent)}
+.lrow .nm{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .meta{font-size:12px;color:var(--t3);margin-top:2px}
+.lrow .acts{display:flex;gap:4px;align-items:center;justify-content:flex-end;min-width:118px}
+.lrow .acts .hov{opacity:0;transition:opacity .12s}
+.lrow:hover .acts .hov{opacity:1}
+.mini-curve{display:flex;align-items:flex-end;gap:2px;height:22px}
+.mini-curve i{flex:1;background:color-mix(in srgb,var(--acc) 45%,transparent);border-radius:1px}
+
+/* 竞技场 */
+.season{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4)}
+.season .card{padding:12px 16px}
+.season .hd{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:650;margin-bottom:6px}
+.season .hd .faint{font-weight:400}
+.season .m4{display:grid;grid-template-columns:repeat(4,1fr)}
+.season .m4 .kpi .val{font-size:22px}
+.prog{display:grid;grid-template-columns:repeat(30,1fr);gap:2px;margin:8px 0}
+.prog i{height:8px;border-radius:2px;background:var(--acc)}
+.prog i.n{background:var(--track)}
+.offer{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+.offer .o{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--rowbg)}
+.offer .o.best{border-color:color-mix(in srgb,var(--ok) 55%,transparent)}
+.offer .o .top{display:flex;align-items:center;gap:6px;font-weight:600}
+.offer .o .st{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;margin-top:6px;font-size:12px;color:var(--t2)}
+.offer .o .st b{color:var(--t1);font-variant-numeric:tabular-nums}
+.runrow{display:grid;grid-template-columns:78px 28px minmax(0,1fr) 44px auto 16px;align-items:center;gap:10px;height:46px;padding:0 12px;border-bottom:1px solid var(--line);font-size:13px;white-space:nowrap}
+.runrow:last-child{border-bottom:0}
+.runrow .who{overflow:hidden;text-overflow:ellipsis}
+.runrow .tail{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.ladder .r{display:grid;grid-template-columns:14px 10px minmax(0,1fr) 48px 64px;align-items:center;gap:8px;height:26px;font-size:12.5px;white-space:nowrap}
+
+/* 设置 */
+.set-wrap{display:grid;grid-template-columns:160px minmax(0,1fr);gap:var(--sp-5)}
+.set-nav{position:sticky;top:76px;align-self:start;display:flex;flex-direction:column;gap:2px}
+.set-nav a{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;color:var(--t2);text-decoration:none;font-size:13px}
+.set-nav a.on{background:var(--active);color:var(--acc-t);font-weight:600}
+.set-nav a .chip{margin-left:auto;height:18px;font-size:11px;padding:0 6px}
+.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.theme{border:1px solid var(--line2);border-radius:12px;padding:8px;cursor:pointer;background:var(--s1)}
+.theme.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.theme .pv{height:74px;border-radius:8px;display:grid;grid-template-columns:28% 1fr;overflow:hidden;border:1px solid var(--line)}
+.theme .pv .a{padding:6px}.theme .pv .b{padding:8px;display:flex;flex-direction:column;gap:5px}
+.theme .pv i{display:block;height:6px;border-radius:3px}
+.theme .nm{display:flex;align-items:center;gap:6px;margin-top:8px;font-weight:600;font-size:13px}
+.theme .ds{font-size:11.5px;color:var(--t3);margin-top:2px}
+.srow{display:flex;align-items:center;gap:16px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--line)}
+.srow:last-child{border-bottom:0}
+.srow .l{flex:1;min-width:0}
+.srow .l b{font-weight:550;display:flex;align-items:center;gap:4px}
+.srow .l span{display:block;font-size:12px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slider{display:flex;align-items:center;gap:10px;width:240px}
+.slider .tr{flex:1;height:4px;border-radius:2px;background:var(--track);position:relative}
+.slider .tr i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--acc)}
+.slider .tr b{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--s1);box-shadow:0 0 0 1.5px var(--t3),0 1px 2px rgba(0,0,0,.2)}
+.slider .v{width:44px;text-align:right;font-size:12px;color:var(--t2);font-variant-numeric:tabular-nums}
+.swatches{display:flex;gap:8px}
+.swatches i{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.swatches i.on{box-shadow:0 0 0 2px var(--s1),0 0 0 3.5px var(--acc)}
+.searchbox{display:flex;align-items:center;gap:8px;height:32px;width:260px;padding:0 10px;border:1px solid var(--line2);border-radius:8px;background:var(--s1);color:var(--t3);font-size:12.5px}
+
+/* ───────── 悬浮层（恒为 dusk 深色，D7 F-01） ───────── */
+.game{position:relative;width:1600px;height:900px;flex:none;border-radius:10px;overflow:hidden;
+  background:radial-gradient(60% 70% at 50% 50%,#6d5434 0%,#4a3822 55%,#2a2016 100%);box-shadow:0 30px 80px rgba(0,0,0,.45);font-size:13px}
+.board{position:absolute;left:200px;top:120px;width:1200px;height:660px;border-radius:40px;background:radial-gradient(70% 80% at 50% 50%,#b98b55 0%,#9a6f40 60%,#7a5530 100%);box-shadow:inset 0 0 0 10px #5b4127,inset 0 0 40px rgba(0,0,0,.4)}
+.board::after{content:"";position:absolute;left:30px;right:30px;top:50%;height:2px;background:rgba(60,40,20,.35)}
+.hero{position:absolute;width:150px;height:170px;border-radius:50% 50% 44% 44%;background:radial-gradient(circle at 50% 35%,#5d6b7d,#2c3440);box-shadow:inset 0 0 0 6px #b48d4a,0 6px 20px rgba(0,0,0,.4)}
+.hero.opp{left:725px;top:18px}.hero.me{left:725px;top:700px}
+.hero b{position:absolute;right:-6px;bottom:6px;width:36px;height:36px;border-radius:50%;background:#b8322f;color:#fff;font:700 15px/36px var(--font);text-align:center;box-shadow:0 0 0 3px #f1d8a0}
+.history{position:absolute;left:182px;top:108px;width:86px;height:666px;display:flex;flex-direction:column;gap:6px;padding:8px 10px}
+.history i{display:block;height:58px;border-radius:10px;background:linear-gradient(135deg,#486078,#2c3a4a);box-shadow:inset 0 0 0 3px #a68449;opacity:.92}
+.endturn{position:absolute;left:1262px;top:388px;width:116px;height:54px;border-radius:14px;background:linear-gradient(#f2cb52,#c98f1f);color:#4a2d07;font:700 16px/54px var(--font);text-align:center;box-shadow:0 0 0 3px #7c561a,0 6px 14px rgba(0,0,0,.4)}
+.fan{position:absolute;left:560px;top:-40px;width:480px;height:120px}
+.fan i{position:absolute;width:70px;height:100px;border-radius:8px;background:linear-gradient(#5c3f8c,#352057);box-shadow:inset 0 0 0 3px #b1924f;transform-origin:50% 300%}
+.zone{position:absolute;border:1.5px dashed rgba(255,214,120,.85);border-radius:8px;background:rgba(255,214,120,.08)}
+.zone span{position:absolute;left:4px;bottom:-20px;font-size:11px;color:#ffd678;white-space:nowrap;text-shadow:0 1px 2px #000}
+
+.ovl{--o-glass:rgba(24,27,34,.94);--o-line:rgba(236,234,228,.075);--o-line2:rgba(236,234,228,.15);--o-t1:#eceae4;--o-t2:#a8a59d;--o-t3:#9b9891;
+  --o-acc:#73a2cc;--o-acc-t:#91b6d7;--o-ok:#56b886;--o-warn:#d99b43;--o-err:#df6c6c;--o-sample:#a38ce0;--o-row:rgb(34 38 48);--o-gold:#d4a459;
+  --gem-c:#4a5568;--gem-r:#2f66a8;--gem-e:#6e479e;--gem-l:linear-gradient(145deg,#d09438,#9e6316);
+  --k-MAGE:#69ccf0;--k-HUNTER:#abd473;--k-PALADIN:#f58cba;--k-WARRIOR:#c79c6e;--k-PRIEST:#d8d8d8;--k-DH:#a330c9;--k-DK:#c41f3b;--k-ROGUE:#fff569;--k-WARLOCK:#9482c9;--k-SHAMAN:#3f8fe6;--k-DRUID:#ff7d0a}
+.pnl{position:absolute;width:280px;background:var(--o-glass);border:1px solid var(--o-line2);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.52),0 2px 8px rgba(0,0,0,.32);color:var(--o-t1);overflow:hidden;transform:scale(.8333)}
+.pnl.right{transform-origin:top right}.pnl.left{transform-origin:top left}
+.pnl::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--klass)}
+.ph1{display:flex;align-items:center;gap:6px;height:30px;padding:2px 10px 0}
+.kd{width:8px;height:8px;border-radius:50%;background:var(--klass);flex:none}.kd.ring{background:transparent;box-shadow:inset 0 0 0 2px var(--klass)}
+.ph1 .tt{font-weight:650;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph1 .lk{color:var(--o-t3)}
+.pill{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 7px;border-radius:999px;background:rgba(236,234,228,.07);font-weight:650;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pill .ic{width:12px;height:12px}
+.pill.hp .ic{color:#df6c6c}.pill.mana .ic{color:#73a2cc}
+.ph2{display:flex;align-items:center;gap:6px;height:22px;padding:0 10px 4px;color:var(--o-t2);font-size:11.5px;white-space:nowrap}
+.ph2 .sample{color:var(--o-sample)}
+.ptools{margin-left:auto;display:flex;gap:1px;opacity:.25;transition:opacity .12s}
+.pnl:hover .ptools{opacity:1}
+.ptools i{display:grid;place-items:center;width:18px;height:18px;border-radius:4px;color:var(--o-t2)}
+.ptools i .ic{width:13px;height:13px}
+.turn{display:flex;align-items:center;gap:8px;height:24px;padding:0 10px;border-top:1px solid var(--o-line);font-size:12px;position:relative}
+.turn .who{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;background:color-mix(in srgb,var(--o-acc) 18%,transparent);color:var(--o-acc-t);font-weight:650;font-size:11.5px}
+.turn .t{font-weight:650;font-variant-numeric:tabular-nums}
+.turn .b{margin-left:auto;color:var(--o-t3);font-size:11.5px;font-variant-numeric:tabular-nums}
+.turn::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:var(--p,40%);background:var(--o-acc)}
+.body{padding:4px 0 2px;border-top:1px solid var(--o-line)}
+.osep{display:flex;align-items:center;gap:6px;height:22px;padding:0 10px;font-size:11.5px;font-weight:650;color:var(--o-t2)}
+.osep::before{content:"";width:2.5px;height:11px;border-radius:2px;background:var(--o-acc)}
+.osep .r{margin-left:auto;font-weight:500;color:var(--o-t3)}
+.osep.fold::before{background:var(--o-t3)}
+.osep .chev{width:12px;height:12px;color:var(--o-t3)}
+.orow{position:relative;display:flex;align-items:center;gap:7px;height:27px;margin:0 6px 2px;padding:0 5px 0 3px;border-radius:8px;background:var(--o-row);overflow:hidden}
+.orow .art{position:absolute;right:0;top:0;bottom:0;width:118px;background:var(--art,linear-gradient(90deg,#3b5,#174));-webkit-mask-image:linear-gradient(90deg,transparent 0%,rgba(0,0,0,.35) 38%,rgba(0,0,0,.8) 70%,#000 96%);mask-image:linear-gradient(90deg,transparent 0%,rgba(0,0,0,.35) 38%,rgba(0,0,0,.8) 70%,#000 96%)}
+.orow .g{position:relative;z-index:1;width:20px;height:20px;border-radius:5px;display:grid;place-items:center;font-weight:700;font-size:12px;color:#fff;background:var(--gem-c);text-shadow:0 1px 1px rgba(0,0,0,.85);flex:none}
+.orow .g.r{background:var(--gem-r)}.orow .g.e{background:var(--gem-e)}.orow .g.l{background:var(--gem-l)}.orow .g.u{background:#303640;color:var(--o-t2)}
+.orow .g.q1{box-shadow:inset 0 0 0 1px #f0c348}
+.orow .nm{position:relative;z-index:1;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;font-weight:550;text-shadow:0 1px 2px rgba(0,0,0,.55)}
+.orow .nm.unk{font-style:italic;color:var(--o-t2)}
+.orow .nm.lnk{color:var(--o-acc-t)}
+.orow .mk{position:relative;z-index:1;font-size:11px;color:#cfd8ff;text-shadow:0 0 2px #000}
+.orow .ct{position:relative;z-index:1;font-size:11.5px;font-weight:650;padding:0 5px;height:18px;line-height:18px;border-radius:999px;background:rgb(24 27 34);font-variant-numeric:tabular-nums}
+.orow .ct.multi{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--o-gold) 70%,transparent)}
+.orow .tn{position:relative;z-index:1;font-size:11px;font-weight:650;color:var(--o-t2);padding:0 5px;height:18px;line-height:18px;border-radius:4px;background:rgb(24 27 34);font-variant-numeric:tabular-nums}
+.orow .pc{position:relative;z-index:1;width:36px;text-align:right;font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px rgba(0,0,0,.8)}
+.orow.dep{opacity:.55}.orow.dep .nm{text-decoration:line-through}
+.orow.lnk::before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:2px;border-radius:2px;background:var(--o-acc);z-index:2}
+.orow.exc{opacity:.5}.orow.exc .nm{text-decoration:line-through}
+.unk-row{display:flex;align-items:center;flex-wrap:wrap;gap:3px;margin:0 6px 2px;padding:4px 5px 4px 3px;border-radius:8px;background:var(--o-row);min-height:27px}
+.unk-row .lab{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:650;color:var(--o-t2);margin-right:2px;white-space:nowrap}
+.unk-row .lab .q{width:20px;height:20px;border-radius:5px;display:grid;place-items:center;background:#303640;font-size:11px}
+.hc{display:inline-flex;align-items:center;gap:2px;height:19px;padding:0 5px;border-radius:999px;background:rgb(24 27 34);font-size:11px;font-weight:650;color:var(--o-t1);font-variant-numeric:tabular-nums;white-space:nowrap}
+.hc.aged{color:var(--o-warn)}.hc .sp{color:#cfd8ff}
+.ctrs{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;border-top:1px solid var(--o-line);max-height:58px;overflow:hidden;position:relative}
+.ctr{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;background:rgba(236,234,228,.06);font-size:11.5px;color:var(--o-t2);white-space:nowrap}
+.ctr b{color:var(--o-t1);font-variant-numeric:tabular-nums}
+.ctr.more{color:var(--o-acc-t)}
+.foot{display:grid;grid-template-columns:auto auto;justify-content:space-between;gap:2px 8px;padding:5px 10px 6px;border-top:1px solid var(--o-line);font-size:11.5px;color:var(--o-t2)}
+.foot b{color:var(--o-t1);font-variant-numeric:tabular-nums;font-weight:650}
+.foot .full{grid-column:1/-1}
+.foot .ic{width:12px;height:12px;margin-right:2px;vertical-align:-1px}
+.secret{position:absolute;width:230px;background:var(--o-glass);border:1px solid var(--o-line2);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.52);color:var(--o-t1);overflow:hidden;transform:scale(.8333);transform-origin:top left}
+.secret .hd{display:flex;align-items:center;gap:6px;height:26px;padding:0 10px;font-size:12px;font-weight:650}
+.secret .hd .r{margin-left:auto;color:var(--o-sample);font-weight:600}
+.trig{position:relative;z-index:1;font-size:10.5px;font-weight:650;height:17px;line-height:17px;padding:0 5px;border-radius:4px;background:rgb(24 27 34);color:var(--o-t2)}
+.ohm{position:absolute;display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;background:rgba(24,27,34,.92);border:1px solid rgba(236,234,228,.15);color:var(--o-t1);font-size:12px;font-weight:650;white-space:nowrap;box-shadow:0 1px 2px rgba(0,0,0,.4)}
+.ohm .g{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;font-size:10.5px;color:#fff;background:var(--gem-r)}
+.ohm.known{border-color:color-mix(in srgb,var(--o-acc) 60%,transparent)}
+.ohm .sp{color:#cfd8ff}
+.ohm.aged{color:var(--o-warn)}
+/* 留牌舞台 */
+.mcard{position:absolute;top:330px;width:230px;height:320px;border-radius:18px;background:linear-gradient(160deg,#4f3a78,#2a1d45);box-shadow:inset 0 0 0 6px #b99752,0 10px 30px rgba(0,0,0,.5);color:#f4e6c3;text-align:center}
+.mcard .c{position:absolute;left:-10px;top:-10px;width:52px;height:52px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#5aa3ff,#1d4f9a);font:800 26px/52px var(--font);color:#fff;box-shadow:0 0 0 3px #e5d3a0}
+.mcard .n{position:absolute;left:18px;right:18px;top:176px;height:30px;border-radius:6px;background:#6a4a26;font:700 15px/30px var(--font)}
+.mstat{position:absolute;top:196px;width:200px;background:rgba(24,27,34,.93);border:1px solid rgba(236,234,228,.15);border-radius:10px;padding:8px 10px 6px;color:#eceae4;font-size:12px;box-shadow:0 8px 20px rgba(0,0,0,.4)}
+.mstat .badge{position:absolute;left:50%;top:-12px;transform:translateX(-50%);height:22px;padding:0 10px;border-radius:999px;font-weight:700;font-size:12px;line-height:22px;white-space:nowrap}
+.mstat .badge.keep{background:#1f3b2d;color:#7fd3a6;box-shadow:inset 0 0 0 1px rgba(86,184,134,.6)}
+.mstat .badge.swap{background:#3d2224;color:#f0a0a0;box-shadow:inset 0 0 0 1px rgba(223,108,108,.6)}
+.mstat .badge.mid{background:#2b2741;color:#bdace9;box-shadow:inset 0 0 0 1px rgba(163,140,224,.5)}
+.mstat .hd{color:#a8a59d;font-size:11px;margin:4px 0 4px}
+.mstat .r{display:flex;justify-content:space-between;height:20px;align-items:center}
+.mstat .r b{font-variant-numeric:tabular-nums}
+.mstat .r b.up{color:#56b886}.mstat .r b.down{color:#e68e8e}
+.mpill{position:absolute;left:50%;top:238px;transform:translateX(-50%);display:none;align-items:center;gap:8px;height:30px;padding:0 14px;border-radius:999px;background:rgba(24,27,34,.93);border:1px solid rgba(236,234,228,.15);color:#a8a59d;font-size:12.5px}
+.game[data-mstats=none] .mstat{display:none}
+.game[data-mstats=none] .mpill{display:inline-flex}
+.banner{position:absolute;left:560px;top:150px;width:480px;height:70px;border-radius:12px;background:linear-gradient(#e7cf96,#bd9a57);box-shadow:0 0 0 4px #6d5126,0 8px 20px rgba(0,0,0,.4);color:#3b2a10;text-align:center;font:700 26px/70px var(--font)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></symbol>
+  <symbol id="i-deck" viewBox="0 0 24 24"><rect x="8" y="3" width="11" height="16" rx="2"/><path d="M5 7v11a3 3 0 0 0 3 3h8"/></symbol>
+  <symbol id="i-lib" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="m17 5 3.5 1 -3 14L14 19"/></symbol>
+  <symbol id="i-matches" viewBox="0 0 24 24"><path d="M5 20v-7M11 20V5M17 20v-10M3 20h18"/></symbol>
+  <symbol id="i-arena" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 8v6l-4-2v-4z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-mana" viewBox="0 0 24 24"><path d="M12 3 20 12 12 21 4 12z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z"/><path d="M9 12h6M9 16h4"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 9v4l2 2M10 3h4"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 9 5-9 5-9-5z"/><path d="m3 14 9 5 9-5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-deck2" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><rect x="4" y="7" width="8" height="12" rx="1.5" transform="rotate(-10 8 13)"/><rect x="12" y="6" width="8" height="12" rx="1.5" transform="rotate(8 16 12)"/></symbol>
+  <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+  <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 .3c0 1.7-2.5 2-2.5 3.7M12 17h.01"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.5 0-1-.8-1.4-.8-2.3 0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4c0-4.4-4-8.5-9-8.5z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/></symbol>
+</svg>
+
+<div class="proto-bar">
+  <b>HearthMate v3 原型</b>
+  <div class="grp" id="screens">
+    <button data-s="home" class="on">首页</button>
+    <button data-s="deck">卡组</button>
+    <button data-s="decklib">卡组库</button>
+    <button data-s="matches">战绩</button>
+    <button data-s="arena">竞技场</button>
+    <button data-s="settings">设置</button>
+    <button data-s="ovl">悬浮层 · 对局</button>
+    <button data-s="mull">悬浮层 · 留牌</button>
+  </div>
+  <span class="sep"></span>
+  <div class="grp" id="tones">
+    <button data-t="light" class="on">主窗浅色（默认 · 双态联动）</button>
+    <button data-t="dark">主窗深色</button>
+  </div>
+  <span class="sep"></span>
+  <div class="grp"><button id="marks" class="on">标注</button></div>
+  <span class="hint">标签：<span class="tag A">A</span>纯样式 <span class="tag B">B</span>小逻辑 <span class="tag C">C</span>结构 <span class="tag K">字</span>仅改文案</span>
+</div>
+
+<!-- ═════════════════════ 主窗 ═════════════════════ -->
+<div class="stage on" id="stage-main">
+<div class="win" id="win" data-tone="light">
+  <aside class="side">
+    <div class="logo"><span class="logo-mark"><svg class="ic"><use href="#i-deck"/></svg></span><div><b>HearthMate</b><small>炉石助手</small></div></div>
+    <nav class="nav" id="nav">
+      <button data-s="home" class="on"><svg class="ic"><use href="#i-home"/></svg>首页</button>
+      <button data-s="deck"><svg class="ic"><use href="#i-deck"/></svg>卡组</button>
+      <button data-s="decklib"><svg class="ic"><use href="#i-lib"/></svg>卡组库<span class="xp">专家</span></button>
+      <button data-s="matches"><svg class="ic"><use href="#i-matches"/></svg>战绩</button>
+      <button data-s="arena"><svg class="ic"><use href="#i-arena"/></svg>竞技场</button>
+      <button data-s="settings"><svg class="ic"><use href="#i-settings"/></svg>设置</button>
+    </nav>
+    <div class="side-ovl">
+      <span class="mark" style="left:-8px;top:-8px">5</span>
+      <div class="t"><svg class="ic s"><use href="#i-layers"/></svg>悬浮层<span class="st">已跟随炉石</span></div>
+      <div class="row2">
+        <button class="btn sm"><svg class="ic s"><use href="#i-eye"/></svg>预览</button>
+        <button class="btn sm"><svg class="ic s"><use href="#i-lock"/></svg>已锁定</button>
+      </div>
+    </div>
+    <div class="side-foot"><span class="num">v0.10.0</span><span class="lang"><svg class="ic s"><use href="#i-globe"/></svg>EN</span></div>
+  </aside>
+
+  <main class="content" id="content">
+
+  <!-- 首页「今日」 -->
+  <section class="page on" data-page="home">
+    <div class="phead"><h1>今日</h1><span class="sub">11 月 6 日 周五 · 天梯 钻石 5</span>
+      <div class="tools"><button class="btn"><svg class="ic s"><use href="#i-eye"/></svg>预览悬浮层</button></div></div>
+    <div class="hero-bar" id="home-err" style="display:none">
+      <span class="mark r">2</span><svg class="ic"><use href="#i-warn"/></svg>
+      <div><b>日志配置已写入，重启炉石后生效</b><div class="muted" style="font-size:12px">重启之前开的这一局不会被记录</div></div>
+      <div class="acts"><button class="btn primary sm">我已重启</button><button class="btn ghost sm">查看详情</button></div>
+    </div>
+    <div class="grid">
+      <div class="card s7" data-k="MAGE">
+        <span class="mark" style="left:-8px;top:-8px">1</span>
+        <h2>当前卡组<span class="more">查看卡组<svg class="ic s"><use href="#i-right"/></svg></span></h2>
+        <div class="deck-hd"><span class="ktile"><i></i></span>
+          <div><div class="nm">冰法 · 天梯上分</div>
+            <div class="meta"><span class="chip">法师</span><span class="chip">标准</span><span class="chip acc">自动检测</span></div></div></div>
+        <div class="stat-line">
+          <div><b>12-8</b><span>本套战绩</span></div><div><b class="up">60% ▲</b><span>胜率</span></div>
+          <div><b>64%</b><span>先手</span></div><div><b>55%</b><span>后手</span></div><div><b>4,800</b><span>合成尘</span></div>
+        </div>
+        <div class="curve">
+          <div><i style="height:2px"></i>0</div><div><i style="height:22px"></i>1</div><div><i style="height:28px"></i>2</div><div><i style="height:22px"></i>3</div>
+          <div><i style="height:28px"></i>4</div><div><i style="height:12px"></i>5</div><div><i style="height:12px"></i>6</div><div><i style="height:30px"></i>7+</div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn"><svg class="ic s"><use href="#i-copy"/></svg>复制卡组码</button>
+          <button class="btn ghost"><svg class="ic s"><use href="#i-swap"/></svg>切换卡组<svg class="ic s"><use href="#i-down"/></svg></button>
+        </div>
+      </div>
+      <div class="card s5">
+        <h2>今日战绩<span class="info" data-tip="不受战绩页筛选影响；战棋按名次单独统计（D-29）。"><svg class="ic s"><use href="#i-info"/></svg></span></h2>
+        <div class="kpi"><div class="val">3-1<small class="up">75% ▲</small></div><div class="aux">连胜 2 · 平均 8 分 12 秒 / 局</div></div>
+        <div class="wl"><i></i><i></i><i class="l"></i><i></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i></div>
+        <div class="faint" style="font-size:12px">今日 4 局 · 构筑</div>
+        <hr class="div">
+        <div class="stat-line" style="margin:0">
+          <div><b>钻石 4</b><span>段位 ▲1</span></div><div><b>2</b><span>战棋局</span></div><div><b>3.5</b><span>场均名次</span></div><div><b>100%</b><span>前四率</span></div>
+        </div>
+      </div>
+      <div class="card s12">
+        <h2>上一局<span class="faint" style="font-weight:400;font-size:12px">14:32 结束</span><span class="more">全部战绩<svg class="ic s"><use href="#i-right"/></svg></span></h2>
+        <div class="last">
+          <div class="res-badge">胜</div>
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot" data-k="MAGE"></span>冰法 <span class="faint">vs</span> <span class="dot" data-k="HUNTER"></span>猎人 <span class="chip sample">○ 疑似 野兽猎</span></div>
+            <div class="faint" style="font-size:12px;margin-top:2px">排名 · 9 回合 · 7:12 · 先手 · 对手 Rexxar#3124（历史 1-2）</div>
+            <div class="mini-cards"><span><i class="gem">3</i>动物伙伴 ×2</span><span><i class="gem">3</i>杀戮命令</span><span><i class="gem r">2</i>冰冻陷阱</span><span><i class="gem">5</i>饥饿的秃鹫</span></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <button class="btn"><svg class="ic s"><use href="#i-play"/></svg>复盘</button>
+            <button class="btn ghost"><svg class="ic s"><use href="#i-note"/></svg>写笔记</button>
+          </div>
+        </div>
+      </div>
+      <div class="card s7">
+        <h2>最近对局<span class="more">查看全部<svg class="ic s"><use href="#i-right"/></svg></span></h2>
+        <table class="tbl">
+          <tr><td class="faint num">14:32</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>vs<span class="dot" data-k="HUNTER"></span>猎人</div></td><td class="res w">胜</td><td class="faint num">9 回合</td><td class="faint num">7:12</td></tr>
+          <tr><td class="faint num">13:58</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>vs<span class="dot" data-k="WARRIOR"></span>战士</div></td><td class="res l">负</td><td class="faint num">12 回合</td><td class="faint num">11:40</td></tr>
+          <tr><td class="faint num">13:20</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>vs<span class="dot" data-k="PALADIN"></span>圣骑士</div></td><td class="res w">胜</td><td class="faint num">8 回合</td><td class="faint num">6:05</td></tr>
+          <tr><td class="faint num">12:47</td><td><div class="vs">酒馆战棋 · 伊利丹</div></td><td class="res w">#2</td><td class="faint num">16 回合</td><td class="faint num">21:07</td></tr>
+          <tr><td class="faint num">12:10</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>vs<span class="dot" data-k="WARLOCK"></span>术士</div></td><td class="res w">胜</td><td class="faint num">7 回合</td><td class="faint num">5:48</td></tr>
+        </table>
+      </div>
+      <div class="card s5">
+        <h2>快捷操作</h2>
+        <div class="qa">
+          <button class="btn"><svg class="ic s"><use href="#i-eye"/></svg>预览悬浮层</button>
+          <button class="btn"><svg class="ic s"><use href="#i-unlock"/></svg>解锁悬浮层</button>
+          <button class="btn"><svg class="ic s"><use href="#i-refresh"/></svg>刷新卡牌数据</button>
+          <button class="btn"><svg class="ic s"><use href="#i-folder"/></svg>打开日志目录</button>
+          <button class="btn"><svg class="ic s"><use href="#i-download"/></svg>导出诊断包</button>
+          <button class="btn ghost"><svg class="ic s"><use href="#i-settings"/></svg>悬浮层设置</button>
+        </div>
+      </div>
+      <div class="card s12">
+        <span class="mark" style="left:-8px;top:-8px">3</span>
+        <div class="sys" id="sys-toggle"><svg class="ic s" id="sys-chev"><use href="#i-right"/></svg><b style="font-size:14px">系统状态</b>
+          <span class="sum" id="sys-sum"><span class="chip ok">游戏 4</span><span class="chip ok">数据 5</span><span class="chip ok">集成 3</span><span class="chip ok">系统 2</span></span></div>
+        <div class="sys-body" id="sys-body">
+          <div><div class="gtitle">游戏</div>
+            <div class="kv"><svg class="ic s"><use href="#i-check"/></svg><span class="k">安装目录</span><span class="v">D:\游戏\Hearthstone</span></div>
+            <div class="kv" id="kv-log"><svg class="ic s"><use href="#i-check"/></svg><span class="k">日志配置</span><span class="v">四段齐全</span></div>
+            <div class="kv"><svg class="ic s"><use href="#i-check"/></svg><span class="k">炉石进程</span><span class="v">运行中（PID 18240）</span></div>
+            <div class="kv"><svg class="ic s"><use href="#i-check"/></svg><span class="k">游戏窗口</span><span class="v">无边框全屏 · 已跟随</span></div></div>
+          <div><div class="gtitle">数据</div>
+            <div class="kv"><svg class="ic s"><use href="#i-check"/></svg><span class="k">卡牌库</span><span class="v">12,431 张 · 11-05 更新</span></div>
+            <div class="kv"><svg class="ic s"><use href="#i-check"/></svg><span class="k">战绩存档</span><span class="v">正常 · 233 场</span></div>
+            <div class="kv"><svg class="ic s"><use href="#i-check"/></svg><span class="k">云统计</span><span class="v">已启用 · 更新于 09:12</span></div>
+            <div class="kv"><svg class="ic s"><use href="#i-check"/></svg><span class="k">内存读取</span><span class="v">已附着</span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 卡组 -->
+  <section class="page" data-page="deck">
+    <div class="phead"><h1>卡组</h1><span class="sub">对局中自动检测，也可手动导入</span>
+      <div class="tools"><button class="btn" id="btn-import"><svg class="ic s"><use href="#i-download"/></svg>导入卡组码</button><button class="btn icon ghost"><svg class="ic"><use href="#i-more"/></svg></button></div></div>
+    <div class="card drawer" id="drawer">
+      <span class="mark" style="left:-8px;top:-8px">2</span>
+      <h2>导入卡组码<span class="faint" style="font-weight:400;font-size:12px">未提交的文字切页后保留</span></h2>
+      <textarea placeholder="粘贴卡组码（AAEB…）或游戏内「复制套牌」的整段文本"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn primary">导入</button><button class="btn ghost">清除手动卡组</button></div>
+    </div>
+    <div class="grid">
+      <div class="card s7" data-k="MAGE">
+        <span class="mark" style="left:-8px;top:-8px">1</span>
+        <div class="deck-hd" style="margin-bottom:12px"><span class="ktile"><i></i></span>
+          <div style="flex:1"><div class="nm">冰法 · 天梯上分</div>
+            <div class="meta"><span class="chip">法师</span><span class="chip">标准</span><span class="chip acc">自动检测</span><span class="chip">剩余 26 / 30</span><span class="chip">手牌 4</span></div></div></div>
+        <div class="crow"><i class="gem">1</i><span class="nm">镜像</span><span class="cnt multi">×2</span><i class="art" style="--art:linear-gradient(90deg,#9fd3f7,#3d7fbf)"></i></div>
+        <div class="crow"><i class="gem">1</i><span class="nm">冰枪术</span><span class="cnt">×1</span><i class="art" style="--art:linear-gradient(90deg,#c3e9ff,#5aa7d6)"></i></div>
+        <div class="crow"><i class="gem">2</i><span class="nm">寒冰箭</span><span class="cnt multi">×2</span><i class="art" style="--art:linear-gradient(90deg,#bfe6ff,#3b86c7)"></i></div>
+        <div class="crow"><i class="gem q1">2</i><span class="nm">巫师学徒</span><span class="cnt">×1</span><i class="art" style="--art:linear-gradient(90deg,#f6d7a8,#a8743a)"></i></div>
+        <div class="crow"><i class="gem l">2</i><span class="nm">血法师萨尔诺斯</span><span class="cnt">×1</span><i class="art" style="--art:linear-gradient(90deg,#f3b0a0,#a8382c)"></i></div>
+        <div class="crow"><i class="gem">3</i><span class="nm">冰霜新星</span><span class="cnt multi">×2</span><i class="art" style="--art:linear-gradient(90deg,#d5f0ff,#5e9fd0)"></i></div>
+        <div class="crow"><i class="gem e">3</i><span class="nm">寒冰屏障</span><span class="cnt">×1</span><i class="art" style="--art:linear-gradient(90deg,#c5e8ff,#4f8fcf)"></i></div>
+        <div class="crow"><i class="gem r">3</i><span class="nm">法术反制</span><span class="cnt">×1</span><i class="art" style="--art:linear-gradient(90deg,#d8c7ff,#7552c4)"></i></div>
+        <div class="crow"><i class="gem">4</i><span class="nm">火球术</span><span class="cnt multi">×2</span><i class="art" style="--art:linear-gradient(90deg,#ffd1a1,#d4571f)"></i></div>
+        <div class="crow"><i class="gem">4</i><span class="nm">水元素</span><span class="cnt multi">×2</span><i class="art" style="--art:linear-gradient(90deg,#b8e3ff,#2f7bbd)"></i></div>
+        <div class="crow"><i class="gem r">6</i><span class="nm">暴风雪</span><span class="cnt multi">×2</span><i class="art" style="--art:linear-gradient(90deg,#e1f4ff,#6aa8d8)"></i></div>
+        <div class="crow"><i class="gem l">7</i><span class="nm">大法师安东尼达斯</span><span class="cnt">×1</span><i class="art" style="--art:linear-gradient(90deg,#f2e2b8,#9b7a3c)"></i></div>
+        <div class="crow dep"><i class="gem">1</i><span class="nm">奥术飞弹</span><span class="cnt">×0</span><i class="art" style="--art:linear-gradient(90deg,#e0c8ff,#8a5bd1)"></i></div>
+        <div class="subsep">获得 / 洗入的牌</div>
+        <div class="tree">
+          <div class="crow"><i class="gem r">6</i><span class="nm">暴风雪</span><span class="chip" style="height:18px;font-size:11px;position:relative;z-index:1">洗入</span><span class="cnt">×1</span><i class="art" style="--art:linear-gradient(90deg,#e1f4ff,#6aa8d8)"></i></div>
+          <div class="crow"><i class="gem u">?</i><span class="nm faint" style="font-style:italic">未知牌</span><span class="cnt">×1</span></div>
+        </div>
+      </div>
+      <div class="s5" style="display:flex;flex-direction:column;gap:var(--sp-4)">
+        <div class="card sticky" style="position:relative;top:auto">
+          <span class="mark" style="left:-8px;top:-8px">3</span>
+          <h2>概览</h2>
+          <div class="curve" style="height:72px">
+            <div><i style="height:2px"></i>0</div><div><i style="height:26px"></i>1</div><div><i style="height:34px"></i>2</div><div><i style="height:26px"></i>3</div>
+            <div><i style="height:34px"></i>4</div><div><i style="height:14px"></i>5</div><div><i style="height:14px"></i>6</div><div><i style="height:38px"></i>7+</div>
+          </div>
+          <div class="dist"><i style="width:47%;background:color-mix(in srgb,var(--acc) 70%,transparent)"></i><i style="width:47%;background:color-mix(in srgb,var(--sample) 60%,transparent)"></i><i style="width:6%;background:var(--tie)"></i></div>
+          <div class="legend"><span style="--c:color-mix(in srgb,var(--acc) 70%,transparent)">随从 14</span><span style="--c:color-mix(in srgb,var(--sample) 60%,transparent)">法术 14</span><span style="--c:var(--tie)">武器 2</span><span class="faint" style="margin-left:auto">合成 4,800 尘</span></div>
+        </div>
+        <div class="card mu">
+          <h2>本套对阵<span class="faint" style="font-weight:400;font-size:12px">样本 20 场</span></h2>
+          <div class="r"><span><span class="dot" data-k="HUNTER"></span> 猎人</span><div class="bar"><i style="width:67%"></i></div><span class="v">4-2</span></div>
+          <div class="r"><span><span class="dot" data-k="WARRIOR"></span> 战士</span><div class="bar"><i class="low" style="width:33%"></i></div><span class="v">1-2</span></div>
+          <div class="r"><span><span class="dot" data-k="PALADIN"></span> 圣骑士</span><div class="bar"><i style="width:75%"></i></div><span class="v">3-1</span></div>
+          <div class="r"><span><span class="dot" data-k="WARLOCK"></span> 术士</span><div class="bar"><i class="mid" style="width:50%"></i></div><span class="v">2-2</span></div>
+        </div>
+        <div class="card" style="padding:12px 16px"><div class="sys"><svg class="ic s"><use href="#i-right"/></svg><b style="white-space:nowrap">对手卡组</b><span class="faint" style="margin-left:auto;font-size:12px;white-space:nowrap">可选 · 粘贴卡组码推算牌库</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 卡组库（专家） -->
+  <section class="page" data-page="decklib">
+    <div class="phead"><h1>卡组库</h1>
+      <div class="seg"><button class="on">我的卡组 5</button><button>组卡器</button><button>环境卡组</button></div>
+      <div class="tools"><button class="btn primary"><svg class="ic s"><use href="#i-plus"/></svg>新增卡组</button></div></div>
+    <span class="mark" style="left:330px;top:18px">2</span>
+    <div style="position:relative">
+      <span class="mark" style="left:-10px;top:-8px">1</span>
+      <div class="lrow cur" data-k="MAGE"><span class="ktile"><i></i></span><div style="min-width:0"><div class="nm">冰法 · 天梯上分</div><div class="meta">法师 · 标准 · 标签：上分</div></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:12px"><b class="num">12-8</b><span class="up">60% ▲</span></div><div class="bar" style="margin-top:4px"><i style="width:60%"></i></div></div>
+        <div class="mini-curve"><i style="height:2px"></i><i style="height:12px"></i><i style="height:16px"></i><i style="height:12px"></i><i style="height:16px"></i><i style="height:7px"></i><i style="height:7px"></i><i style="height:18px"></i></div>
+        <div class="acts"><span class="chip acc">使用中</span><button class="btn icon ghost sm"><svg class="ic s"><use href="#i-more"/></svg></button></div></div>
+      <div class="lrow" data-k="PALADIN"><span class="ktile"><i></i></span><div style="min-width:0"><div class="nm">奥秘骑 — 狂野实验版（别删）</div><div class="meta">圣骑士 · 狂野</div></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:12px"><b class="num">5-6</b><span class="muted">45% ●</span></div><div class="bar" style="margin-top:4px"><i class="mid" style="width:45%"></i></div></div>
+        <div class="mini-curve"><i style="height:6px"></i><i style="height:18px"></i><i style="height:16px"></i><i style="height:12px"></i><i style="height:8px"></i><i style="height:6px"></i><i style="height:3px"></i><i style="height:4px"></i></div>
+        <div class="acts"><button class="btn sm hov"><svg class="ic s"><use href="#i-play"/></svg>使用</button><button class="btn icon ghost sm"><svg class="ic s"><use href="#i-more"/></svg></button></div></div>
+      <div class="lrow" data-k="PRIEST"><span class="ktile"><i></i></span><div style="min-width:0"><div class="nm">亡语牧</div><div class="meta">牧师 · 标准</div></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:12px"><b class="num">—</b><span class="faint">暂无战绩</span></div><div class="bar" style="margin-top:4px"></div></div>
+        <div class="mini-curve"><i style="height:4px"></i><i style="height:10px"></i><i style="height:18px"></i><i style="height:14px"></i><i style="height:12px"></i><i style="height:8px"></i><i style="height:5px"></i><i style="height:6px"></i></div>
+        <div class="acts"><button class="btn sm hov"><svg class="ic s"><use href="#i-play"/></svg>使用</button><button class="btn icon ghost sm"><svg class="ic s"><use href="#i-more"/></svg></button></div></div>
+      <div class="lrow" data-k="WARRIOR"><span class="ktile"><i></i></span><div style="min-width:0"><div class="nm">Cannon Warrior (Legend #412 list, updated after patch 32.4)</div><div class="meta">战士 · 标准 · 从环境卡组导入</div></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:12px"><b class="num">9-4</b><span class="up">69% ▲</span></div><div class="bar" style="margin-top:4px"><i style="width:69%"></i></div></div>
+        <div class="mini-curve"><i style="height:3px"></i><i style="height:14px"></i><i style="height:18px"></i><i style="height:14px"></i><i style="height:10px"></i><i style="height:8px"></i><i style="height:6px"></i><i style="height:8px"></i></div>
+        <div class="acts"><button class="btn sm hov"><svg class="ic s"><use href="#i-play"/></svg>使用</button><button class="btn icon ghost sm"><svg class="ic s"><use href="#i-more"/></svg></button></div></div>
+      <div class="lrow" data-k="DK"><span class="ktile"><i></i></span><div style="min-width:0"><div class="nm">鲜血 DK</div><div class="meta">死亡骑士 · 标准 · 符文 BBB</div></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:12px"><b class="num">3-5</b><span class="down">38% ▼</span></div><div class="bar" style="margin-top:4px"><i class="low" style="width:38%"></i></div></div>
+        <div class="mini-curve"><i style="height:2px"></i><i style="height:8px"></i><i style="height:14px"></i><i style="height:16px"></i><i style="height:14px"></i><i style="height:10px"></i><i style="height:6px"></i><i style="height:10px"></i></div>
+        <div class="acts"><button class="btn sm hov"><svg class="ic s"><use href="#i-play"/></svg>使用</button><button class="btn icon ghost sm"><svg class="ic s"><use href="#i-more"/></svg></button></div></div>
+    </div>
+    <div class="faint" style="font-size:12px;margin-top:8px">战绩按「同名 ∪ 同牌表」聚合；悬停一行才显示「使用」。</div>
+  </section>
+
+  <!-- 战绩 -->
+  <section class="page" data-page="matches">
+    <div class="phead"><h1>战绩</h1>
+      <div class="seg" id="msub"><button data-v="games" class="on">对局</button><button data-v="stats">统计</button><button data-v="bg">战棋</button></div>
+      <div class="tools"><button class="btn"><svg class="ic s"><use href="#i-download"/></svg>导出<svg class="ic s"><use href="#i-down"/></svg></button></div></div>
+    <span class="mark" style="left:248px;top:20px">1</span>
+    <div class="fbar">
+      <span class="mark" style="left:6px;top:8px">3</span>
+      <div class="row">
+        <span class="fsel">模式 <b>全部</b><svg class="ic s"><use href="#i-down"/></svg></span>
+        <span class="fsel">我方 <b>全部</b><svg class="ic s"><use href="#i-down"/></svg></span>
+        <span class="fsel">对手 <b>全部</b><svg class="ic s"><use href="#i-down"/></svg></span>
+        <span class="fsel">结果 <b>全部</b><svg class="ic s"><use href="#i-down"/></svg></span>
+        <button class="btn sm ghost"><svg class="ic s"><use href="#i-filter"/></svg>更多筛选 · 2</button>
+        <span class="chip x">标准</span><span class="chip x">2026-10</span>
+        <span style="margin-left:auto;display:flex;align-items:center;gap:2px" class="faint">最近 2000 条<span class="info" data-tip="胜率、筛选、导出与分享均基于最近 2000 条活动记录；更早的在归档里，勾选「更多筛选 → 含归档」后一并计入。"><svg class="ic s"><use href="#i-info"/></svg></span></span>
+      </div>
+    </div>
+    <div class="card kstrip" style="margin-bottom:var(--sp-4)">
+      <div class="kpi"><div class="lab">胜率</div><div class="val">56.3%<small class="up">▲</small></div><div class="aux">131-100（2 平）· 本月 58.1%</div></div>
+      <div class="kpi"><div class="lab">场次</div><div class="val">233</div><div class="aux">构筑 · 不含战棋</div></div>
+      <div class="kpi"><div class="lab">连胜</div><div class="val">4</div><div class="aux">最近 4 场全胜</div></div>
+      <div class="kpi"><div class="lab">战棋场均</div><div class="val">3.6</div><div class="aux">32 局 · 前四 68%</div></div>
+    </div>
+    <div class="subview on" data-v="games">
+      <div class="card" style="padding:4px 8px 10px">
+        <span class="mark" style="left:-8px;top:-8px">2</span>
+        <table class="tbl">
+          <tr><th>时间</th><th>模式</th><th>对阵</th><th>结果</th><th>回合</th><th>时长</th><th>先后手</th><th></th></tr>
+          <tr class="open"><td class="num">11-06 14:32</td><td>排名</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>冰法<span class="faint">vs</span><span class="dot" data-k="HUNTER"></span>猎人 <span class="faint">· 疑似 野兽猎</span></div></td><td class="res w">胜</td><td class="num">9</td><td class="num">7:12</td><td>先手</td><td><svg class="ic s faint"><use href="#i-note"/></svg></td></tr>
+          <tr><td colspan="8" style="padding:0;height:auto"><div class="expand">
+            <div><h4>我方打出 · 8</h4>
+              <div class="crow"><i class="gem">1</i><span class="nm">镜像</span><span class="cnt">×1</span></div>
+              <div class="crow"><i class="gem l">2</i><span class="nm">血法师萨尔诺斯</span><span class="cnt">×1</span></div>
+              <div class="crow"><i class="gem">4</i><span class="nm">火球术</span><span class="cnt multi">×2</span></div></div>
+            <div><h4>对手打出 · 5</h4>
+              <div class="crow"><i class="gem">3</i><span class="nm">动物伙伴</span><span class="cnt multi">×2</span></div>
+              <div class="crow"><i class="gem">3</i><span class="nm">杀戮命令</span><span class="cnt">×1</span></div>
+              <div class="crow"><i class="gem r">2</i><span class="nm">冰冻陷阱</span><span class="cnt">×1</span></div></div>
+            <div><h4>笔记</h4><div class="note-box">先手 2 费萨尔诺斯站场，对手奥秘 2 盖未拆，火球 ×2 斩杀。</div>
+              <div style="display:flex;gap:6px;margin-top:8px"><button class="btn sm"><svg class="ic s"><use href="#i-play"/></svg>逐回合复盘</button><button class="btn sm ghost">导入对手已用牌</button></div></div>
+          </div></td></tr>
+          <tr><td class="num">11-06 13:58</td><td>排名</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>冰法<span class="faint">vs</span><span class="dot" data-k="WARRIOR"></span>战士</div></td><td class="res l">负</td><td class="num">12</td><td class="num">11:40</td><td>后手</td><td></td></tr>
+          <tr><td class="num">11-06 13:20</td><td>排名</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>冰法<span class="faint">vs</span><span class="dot" data-k="PALADIN"></span>圣骑士</div></td><td class="res w">胜</td><td class="num">8</td><td class="num">6:05</td><td>先手</td><td></td></tr>
+          <tr><td class="num">11-06 12:47</td><td>酒馆战棋</td><td><div class="vs">伊利丹 · 单人</div></td><td class="res w">#2</td><td class="num">16</td><td class="num">21:07</td><td>—</td><td></td></tr>
+          <tr><td class="num">11-06 12:10</td><td>排名</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>冰法<span class="faint">vs</span><span class="dot" data-k="WARLOCK"></span>术士</div></td><td class="res w">胜</td><td class="num">7</td><td class="num">5:48</td><td>后手</td><td></td></tr>
+          <tr><td class="num">11-05 22:41</td><td>竞技场</td><td><div class="vs"><span class="dot" data-k="PRIEST"></span>牧师<span class="faint">vs</span><span class="dot" data-k="ROGUE"></span>潜行者</div></td><td class="res w">胜</td><td class="num">10</td><td class="num">9:31</td><td>后手</td><td></td></tr>
+        </table>
+        <div class="pager"><span>第 1–50 场，共 233 场</span><button class="btn sm ghost"><svg class="ic s"><use href="#i-down"/></svg>加载更早 50 场</button></div>
+      </div>
+    </div>
+    <div class="subview" data-v="stats">
+      <div class="grid">
+        <div class="card s6 hbars"><h2>按我方职业</h2>
+          <div class="r"><span class="lab"><span class="dot" data-k="MAGE"></span>法师</span><div class="bar"><i style="width:61%"></i></div><span class="v">61% · 75 场</span></div>
+          <div class="r"><span class="lab"><span class="dot" data-k="HUNTER"></span>猎人</span><div class="bar"><i class="mid" style="width:52%"></i></div><span class="v">52% · 44 场</span></div>
+          <div class="r"><span class="lab"><span class="dot" data-k="WARLOCK"></span>术士</span><div class="bar"><i class="mid" style="width:49%"></i></div><span class="v">49% · 38 场</span></div>
+          <div class="r"><span class="lab"><span class="dot" data-k="PRIEST"></span>牧师</span><div class="bar"><i style="width:58%"></i></div><span class="v">58% · 31 场</span></div>
+          <div class="r"><span class="lab"><span class="dot" data-k="DK"></span>死亡骑士</span><div class="bar"><i class="low" style="width:41%"></i></div><span class="v">41% · 17 场</span></div></div>
+        <div class="card s6 hbars"><h2>对阵职业</h2>
+          <div class="r"><span class="lab"><span class="dot" data-k="HUNTER"></span>猎人</span><div class="bar"><i class="mid" style="width:48%"></i></div><span class="v">48% · 41 场</span></div>
+          <div class="r"><span class="lab"><span class="dot" data-k="WARRIOR"></span>战士</span><div class="bar"><i style="width:62%"></i></div><span class="v">62% · 37 场</span></div>
+          <div class="r"><span class="lab"><span class="dot" data-k="MAGE"></span>法师</span><div class="bar"><i class="mid" style="width:55%"></i></div><span class="v">55% · 33 场</span></div>
+          <div class="r"><span class="lab"><span class="dot" data-k="PALADIN"></span>圣骑士</span><div class="bar"><i style="width:60%"></i></div><span class="v">60% · 30 场</span></div>
+          <div class="r"><span class="lab"><span class="dot" data-k="ROGUE"></span>潜行者</span><div class="bar"><i class="mid" style="width:51%"></i></div><span class="v">51% · 29 场</span></div></div>
+        <div class="card s8"><h2>按月趋势<span class="faint" style="font-weight:400;font-size:12px">胜 / 平 / 负</span></h2>
+          <div class="cols">
+            <div><i style="height:26%;background:var(--err)"></i><i style="height:36%;background:var(--ok)"></i></div>
+            <div><i style="height:30%;background:var(--err)"></i><i style="height:42%;background:var(--ok)"></i></div>
+            <div><i style="height:4%;background:var(--tie)"></i><i style="height:32%;background:var(--err)"></i><i style="height:50%;background:var(--ok)"></i></div>
+            <div><i style="height:28%;background:var(--err)"></i><i style="height:44%;background:var(--ok)"></i></div>
+            <div><i style="height:24%;background:var(--err)"></i><i style="height:48%;background:var(--ok)"></i></div>
+            <div><i style="height:12%;background:var(--err)"></i><i style="height:20%;background:var(--ok)"></i></div></div>
+          <div class="cols-lab"><span>06</span><span>07</span><span>08</span><span>09</span><span>10</span><span>11</span></div></div>
+        <div class="card s4 hbars"><h2>先后手</h2>
+          <div class="r" style="grid-template-columns:40px 1fr 64px"><span>先手</span><div class="bar"><i style="width:59%"></i></div><span class="v">59%</span></div>
+          <div class="r" style="grid-template-columns:40px 1fr 64px"><span>后手</span><div class="bar"><i class="mid" style="width:53%"></i></div><span class="v">53%</span></div>
+          <h2 style="margin-top:14px">按时长</h2>
+          <div class="r" style="grid-template-columns:64px 1fr 40px"><span>&lt; 5 分</span><div class="bar"><i style="width:64%"></i></div><span class="v">64%</span></div>
+          <div class="r" style="grid-template-columns:64px 1fr 40px"><span>5–15 分</span><div class="bar"><i class="mid" style="width:54%"></i></div><span class="v">54%</span></div>
+          <div class="r" style="grid-template-columns:64px 1fr 40px"><span>&gt; 15 分</span><div class="bar"><i class="low" style="width:43%"></i></div><span class="v">43%</span></div></div>
+        <div class="card s12" style="padding:12px 16px"><div class="sys"><svg class="ic s"><use href="#i-right"/></svg><b>原型对阵</b><span class="faint" style="font-size:12px;margin-left:8px">对手原型 × 我的卡组</span><span class="sum"><span class="chip">留牌统计</span><span class="chip">归档概览 · 412 场</span></span></div></div>
+      </div>
+    </div>
+    <div class="subview" data-v="bg">
+      <div class="grid">
+        <div class="card s12 kstrip" style="padding:0">
+          <div class="kpi"><div class="lab">场均名次</div><div class="val">3.6</div><div class="aux">32 局 · 单人</div></div>
+          <div class="kpi"><div class="lab">前四率</div><div class="val">68%</div><div class="aux">22 / 32</div></div>
+          <div class="kpi"><div class="lab">第一率</div><div class="val">19%</div><div class="aux">6 / 32</div></div>
+          <div class="kpi"><div class="lab">MMR</div><div class="val">7,412</div><div class="aux up">本周 +186 ▲</div></div></div>
+        <div class="card s7"><h2>名次分布</h2>
+          <div class="place" style="margin-bottom:22px">
+            <div style="height:60%;background:var(--ok)"><span>1</span></div><div style="height:72%;background:var(--ok)"><span>2</span></div><div style="height:88%;background:var(--ok)"><span>3</span></div><div style="height:66%;background:var(--ok)"><span>4</span></div>
+            <div style="height:40%;background:var(--err)"><span>5</span></div><div style="height:30%;background:var(--err)"><span>6</span></div><div style="height:22%;background:var(--err)"><span>7</span></div><div style="height:18%;background:var(--err)"><span>8</span></div></div></div>
+        <div class="card s5 hbars"><h2>按英雄</h2>
+          <div class="r" style="grid-template-columns:1fr 60px 50px"><span>伊利丹·怒风</span><span class="v">6 局</span><span class="v up">2.8</span></div>
+          <div class="r" style="grid-template-columns:1fr 60px 50px"><span>玛法里奥</span><span class="v">5 局</span><span class="v">3.4</span></div>
+          <div class="r" style="grid-template-columns:1fr 60px 50px"><span>吉安娜</span><span class="v">4 局</span><span class="v">3.9</span></div>
+          <div class="r" style="grid-template-columns:1fr 60px 50px"><span>阿塔尼斯</span><span class="v">3 局</span><span class="v down">5.3</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 竞技场 -->
+  <section class="page" data-page="arena">
+    <div class="phead"><h1>竞技场</h1>
+      <div class="tools"><span class="chip ok">▲ ≥56% 推荐</span><span class="chip">● 45–56%</span><span class="chip err">▼ &lt;45%</span><span class="chip sample">○ 样本少</span></div></div>
+    <div class="season" style="margin-bottom:var(--sp-4)">
+      <div class="card"><span class="mark" style="left:-8px;top:-8px">1</span><div class="hd">普通竞技场 <span class="faint">5 胜 2 负 · 本季</span></div>
+        <div class="m4"><div class="kpi"><div class="lab">轮次</div><div class="val">8</div></div><div class="kpi"><div class="lab">战绩</div><div class="val">25-14</div></div><div class="kpi"><div class="lab">场均胜场</div><div class="val">3.1</div></div><div class="kpi"><div class="lab">满胜</div><div class="val">3</div></div></div></div>
+      <div class="card"><div class="hd">地下竞技场 <span class="faint">12 胜 3 负 · 本季</span></div>
+        <div class="m4"><div class="kpi"><div class="lab">轮次</div><div class="val">5</div></div><div class="kpi"><div class="lab">战绩</div><div class="val">38-15</div></div><div class="kpi"><div class="lab">场均胜场</div><div class="val">7.6</div></div><div class="kpi"><div class="lab">10+ 胜</div><div class="val">2</div></div></div></div>
+    </div>
+    <div class="card" data-k="PRIEST" style="margin-bottom:var(--sp-4)">
+      <span class="mark" style="left:-8px;top:-8px">2</span>
+      <div class="deck-hd"><span class="ktile"><i></i></span><div style="flex:1"><div class="nm">勇士泰兰德 <span class="chip warn" style="vertical-align:2px">进行中</span></div>
+        <div class="meta"><span class="chip">牧师</span><span class="chip">地下竞技场</span><span class="chip">已选 27 / 30</span><span class="chip">套分 45.6</span><span class="chip">统计口径：自动</span></div></div>
+        <button class="btn ghost"><svg class="ic s"><use href="#i-right"/></svg>选牌（27）</button></div>
+      <div class="prog"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="n"></i><i class="n"></i><i class="n"></i></div>
+      <div class="faint" style="font-size:12px;margin-top:10px">本手三选一（内存读取）</div>
+      <div class="offer">
+        <div class="o"><div class="top"><i class="gem">3</i>暗影升腾者</div><div class="st"><span>抽到影响</span><b class="up">+1.70 ▲</b><span>选取率</span><b>19.2%</b></div></div>
+        <div class="o best"><div class="top"><i class="gem e">6</i>伊瑟拉的影子 <span class="chip ok" style="margin-left:auto;height:18px;font-size:11px">推荐</span></div><div class="st"><span>抽到影响</span><b class="up">+2.15 ▲</b><span>选取率</span><b>64.2%</b></div></div>
+        <div class="o"><div class="top"><i class="gem">2</i>琥珀女祭司</div><div class="st"><span>抽到影响</span><b class="down">−0.60 ▼</b><span>选取率</span><b>—</b></div></div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="card s7" style="padding:4px 4px">
+        <div class="runrow"><span class="faint num">11-05 20:54</span><span class="ktile" data-k="WARRIOR"><i></i></span><span class="who">冬天爷爷麦格尼 <span class="faint">· 普通</span></span><b class="num">5-1</b><span class="tail"><span class="chip ok">满胜</span><span class="faint num">套分 55.2</span></span><svg class="ic s faint"><use href="#i-right"/></svg></div>
+        <div class="runrow"><span class="faint num">11-03 21:10</span><span class="ktile" data-k="MAGE"><i></i></span><span class="who">吉安娜 <span class="faint">· 地下</span></span><b class="num">10-3</b><span class="tail"><span class="chip acc">10+</span><span class="faint num">套分 58.6</span></span><svg class="ic s faint"><use href="#i-right"/></svg></div>
+        <div class="runrow"><span class="faint num">11-01 19:32</span><span class="ktile" data-k="ROGUE"><i></i></span><span class="who">瓦莉拉 <span class="faint">· 普通</span></span><b class="num">2-2</b><span class="tail"><span class="faint num">套分 47.0</span></span><svg class="ic s faint"><use href="#i-right"/></svg></div>
+        <div class="runrow"><span class="faint num">10-29 23:05</span><span class="ktile" data-k="DH"><i></i></span><span class="who">伊利丹 <span class="faint">· 普通</span></span><b class="num">4-2</b><span class="tail"><span class="faint num">套分 51.8</span></span><svg class="ic s faint"><use href="#i-right"/></svg></div>
+      </div>
+      <div class="card s5 ladder"><h2>职业梯队 · 地下</h2>
+        <div class="r"><span class="faint">1</span><span class="dot" data-k="DK"></span><span>死亡骑士</span><span class="num up">60.6%</span><div class="bar"><i style="width:80%"></i></div></div>
+        <div class="r"><span class="faint">2</span><span class="dot" data-k="WARLOCK"></span><span>术士</span><span class="num up">59.3%</span><div class="bar"><i style="width:76%"></i></div></div>
+        <div class="r"><span class="faint">3</span><span class="dot" data-k="PALADIN"></span><span>圣骑士</span><span class="num">55.1%</span><div class="bar"><i class="mid" style="width:62%"></i></div></div>
+        <div class="r"><span class="faint">4</span><span class="dot" data-k="PRIEST"></span><span>牧师</span><span class="num">52.4%</span><div class="bar"><i class="mid" style="width:55%"></i></div></div>
+        <div class="r"><span class="faint">5</span><span class="dot" data-k="ROGUE"></span><span>潜行者</span><span class="num down">44.2%</span><div class="bar"><i class="low" style="width:36%"></i></div></div></div>
+    </div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="page" data-page="settings">
+    <div class="phead"><h1>设置</h1><span class="sub">专家模式 · 还有 0 项隐藏</span>
+      <div class="tools"><span class="searchbox"><svg class="ic s"><use href="#i-search"/></svg>搜索设置（例如：透明度、热键）</span></div></div>
+    <div class="set-wrap">
+      <nav class="set-nav">
+        <a class="on" href="#"><svg class="ic s"><use href="#i-palette"/></svg>外观<span class="chip acc">已改 2</span></a>
+        <a href="#"><svg class="ic s"><use href="#i-layers"/></svg>悬浮层</a>
+        <a href="#"><svg class="ic s"><use href="#i-adjust"/></svg>模块开关</a>
+        <a href="#"><svg class="ic s"><use href="#i-matches"/></svg>计数器</a>
+        <a href="#"><svg class="ic s"><use href="#i-settings"/></svg>系统</a>
+        <a href="#"><svg class="ic s"><use href="#i-eye"/></svg>主播工具</a>
+        <a href="#"><svg class="ic s"><use href="#i-folder"/></svg>数据与备份</a>
+      </nav>
+      <div style="display:flex;flex-direction:column;gap:var(--sp-4);min-width:0">
+        <div class="card">
+          <span class="mark" style="left:-8px;top:-8px">1</span>
+          <h2>主题<span class="more" style="color:var(--t2)">↺ 恢复上一个主题</span></h2>
+          <div class="themes">
+            <div class="theme on"><div class="pv" style="background:#f4f3ef"><div class="a" style="background:#181a20"><i style="background:#73a2cc;width:70%"></i></div><div class="b"><i style="background:#3568d4;width:55%"></i><i style="background:#e5e2d9;width:85%"></i><i style="background:#e5e2d9;width:70%"></i></div></div>
+              <div class="nm">双态联动 <span class="chip acc" style="height:18px;font-size:11px">默认</span></div><div class="ds">主窗素雅宣纸 · 悬浮层暮云水墨</div></div>
+            <div class="theme"><div class="pv" style="background:#f4f3ef"><div class="a" style="background:#eceae3"><i style="background:#3568d4;width:70%"></i></div><div class="b"><i style="background:#3568d4;width:55%"></i><i style="background:#e5e2d9;width:85%"></i><i style="background:#e5e2d9;width:70%"></i></div></div>
+              <div class="nm">素雅宣纸</div><div class="ds">浅色 · 普鲁士蓝</div></div>
+            <div class="theme"><div class="pv" style="background:#181a20"><div class="a" style="background:#14161b"><i style="background:#73a2cc;width:70%"></i></div><div class="b"><i style="background:#73a2cc;width:55%"></i><i style="background:#2b303b;width:85%"></i><i style="background:#2b303b;width:70%"></i></div></div>
+              <div class="nm">暮云水墨</div><div class="ds">深色 · 暮云青蓝</div></div>
+          </div>
+          <div style="margin-top:10px"><button class="btn ghost sm"><svg class="ic s"><use href="#i-right"/></svg>更多主题（9）与自定义预设</button></div>
+        </div>
+        <div class="card" style="padding:4px 16px">
+          <div class="srow"><div class="l"><b>基底</b><span>跟随系统时，主窗按 Windows 深浅色切换；悬浮层面板始终深色</span></div><div class="seg"><button>深色</button><button class="on">浅色</button><button>跟随系统</button></div></div>
+          <div class="srow"><div class="l"><b>强调色</b><span>与成功 / 警告 / 错误色相冲突时自动微调</span></div><div class="swatches"><i class="on" style="background:#3568d4"></i><i style="background:#2fa3a0"></i><i style="background:#6a7fe0"></i><i style="background:#d94f9a"></i><i style="background:#b67d1e"></i><i style="background:#5a6578"></i></div></div>
+          <div class="srow"><div class="l"><b>悬浮层不透明度</b><span>低于 70% 时文字自动加光晕</span></div><div class="slider"><div class="tr"><i style="width:86%"></i><b style="left:86%"></b></div><span class="v">86%</span></div></div>
+          <div class="srow"><span class="mark r">3</span><div class="l"><b>悬浮层大小<span class="info" data-tip="上限由 1.6× 降到 1.4×：1.6× 时两侧面板合计遮住 1080p 客户区约 47% 宽，1.4× 约 41%（D-IR2-3 ⑤）。"><svg class="ic s"><use href="#i-info"/></svg></span></b><span>0.7× – 1.4×，随客户区高度自动缩放后再乘此倍率</span></div><div class="slider"><div class="tr"><i style="width:43%"></i><b style="left:43%"></b></div><span class="v">1.0×</span></div></div>
+          <div class="srow"><div class="l"><b>悬浮层字号</b><span>只影响文字，不改面板尺寸</span></div><div class="slider"><div class="tr"><i style="width:50%"></i><b style="left:50%"></b></div><span class="v">100%</span></div></div>
+          <div class="srow"><div class="l"><b>职业色方案</b><span>WoW 职业色 / 卡框色</span></div><button class="btn sm">WoW 职业色<svg class="ic s"><use href="#i-down"/></svg></button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  </main>
+</div>
+
+<!-- 主窗标注 -->
+<aside class="notes" id="notes-main">
+  <div data-n="home">
+    <h3>首页「今日」</h3><p class="lead">完成首启后，玩家每天打开最关心的是当前卡组、今日战绩和上一局（交接 §2.3-5）。</p>
+    <ol>
+      <li><span class="mark r">1</span><span><span class="tag C">C</span>「状态」页改为「首页 · 今日」：当前卡组、今日战绩、上一局、最近对局、快捷操作。全部用现有 VM 与命令，不新增宿主接口。</span></li>
+      <li><span class="mark r">2</span><span><span class="tag B">B</span>结论条只在异常时出现，按钮只给与问题相关的修复动作（D-IR2-3 ④）；最多 3 个主动作（D-26 #7）。</span></li>
+      <li><span class="mark r">3</span><span><span class="tag C">C</span>健康明细收进「系统状态」，有异常时自动展开；首启五步引导在完成前始终置顶（U1 / D10 不变）。</span></li>
+      <li><span class="mark r">4</span><span><span class="tag A">A</span>间距令牌 <code>--sp-1…8</code>、KPI 28 号字、卡片层级统一（D-IR2-3 ①）。</span></li>
+      <li><span class="mark r">5</span><span><span class="tag C">C</span>侧栏底部常驻「悬浮层」小卡：预览、锁定穿透。锁定语义不变（U11）。</span></li>
+    </ol>
+    <div class="toggle"><button id="t-ok" class="on">状态：正常</button><button id="t-err">状态：有异常</button></div>
+    <div class="keep">不变：普通 / 专家两档与深链就地露出（U1）；内存读取开关与说明仍在首启引导里（U12、D10）。</div>
+  </div>
+  <div data-n="deck" hidden>
+    <h3>卡组</h3><p class="lead">现状左列只有几行，右列常驻两套导入表单（交接 §2.3-6）。</p>
+    <ol>
+      <li><span class="mark r">1</span><span><span class="tag A">A</span>两栏 7 : 5，牌表占满左栏；780 宽以下回落单栏（D-26 #1 断点不变）。</span></li>
+      <li><span class="mark r">2</span><span><span class="tag C">C</span>导入表单改成点「导入卡组码」才展开的抽屉；未提交文字切页后保留（D10）。点右上按钮可看效果。</span></li>
+      <li><span class="mark r">3</span><span><span class="tag A">A</span>右栏「概览」集中法力曲线、类型分布、合成尘、本套对阵；对手卡组折叠为次级区块。</span></li>
+      <li><span class="mark r">4</span><span><span class="tag A">A</span>浅色主题卡名改为「深字 + 卡图从右侧淡入」，与正文同风格（D-IR2-3 ②）。</span></li>
+    </ol>
+    <div class="keep">不变：卡图贴右等比铺法（U4）；五通道语义与 34px 行。</div>
+  </div>
+  <div data-n="decklib" hidden>
+    <h3>卡组库（专家）</h3><p class="lead">保持单行列表（D-26 #2），只改层级和行内信息。</p>
+    <ol>
+      <li><span class="mark r">1</span><span><span class="tag A">A</span>行内「使用」从主色按钮降为次级按钮，悬停才显示；当前卡组显示「使用中」并加强调色描边。现状 5 行就是 5 个主色按钮。</span></li>
+      <li><span class="mark r">2</span><span><span class="tag C">C</span>「我的卡组 / 组卡器 / 环境卡组」改为真正的分页签，一次只渲染一个，不再同页堆叠。</span></li>
+      <li><span class="mark r">3</span><span><span class="tag C">C</span>行内加胜率条和迷你法力曲线（数据已有：卡组分析与聚合战绩）。</span></li>
+    </ol>
+    <div class="keep">候选：组卡器、环境卡组、皮肤高级设置可拆进第三个按需加载的 WASM 包（见文档 §8.2）。</div>
+  </div>
+  <div data-n="matches" hidden>
+    <h3>战绩</h3><p class="lead">现状 1000×700 下整页约 9,077 px（约 13 屏），对局表从约 1,665 px 处才开始。</p>
+    <ol>
+      <li><span class="mark r">1</span><span><span class="tag C">C</span>拆成「对局 / 统计 / 战棋」三个视图，默认「对局」，对局表首屏可见。切换上方分段可看三种视图。</span></li>
+      <li><span class="mark r">2</span><span><span class="tag C">C</span>每次渲染 50 行并提供「加载更早 50 场」，替代一次 200 行。行展开、复盘、笔记保持原样。</span></li>
+      <li><span class="mark r">3</span><span><span class="tag A">A</span>筛选条吸顶；已选条件显示为可移除胶囊；「最近 2000 条」口径收成一行加 ⓘ（交接 §2.3-4）。</span></li>
+      <li><span class="tag C">C</span>「今日会话回顾」移到首页：它本来就不受筛选影响。</li>
+      <li><span class="tag A">A</span>CSV 与分享图合并为一个「导出」菜单；备份仍只在设置页（D7 G-05）。</li>
+    </ol>
+    <div class="keep">不变：胜负只算非战棋、战棋看名次（D-29）；归档概览（D-32）；含归档（Q2）；连胜大数（D-26 #5）；只打战棋时四格换成战棋指标（D7 E-23）。</div>
+  </div>
+  <div data-n="arena" hidden>
+    <h3>竞技场</h3><p class="lead">现状统计 8 张卡竖排在右侧窄栏，左侧大片留白（交接 §2.3-6）。</p>
+    <ol>
+      <li><span class="mark r">1</span><span><span class="tag A">A</span>赛季摘要改为两条横排（普通 / 地下各 4 项）。</span></li>
+      <li><span class="mark r">2</span><span><span class="tag A">A</span>进行中轮次置顶：30 格进度、标签行、本手三选一。</span></li>
+      <li><span class="tag B">B</span>空态写「还没有轮抽记录」而摘要显示「本季 7」：列表来自 <code>get-arena-runs</code>，摘要来自 <code>ArenaSeasonVM</code>，两路数据独立。先由宿主线程核实真实数据，再决定改数据还是改空态文案（交接 §2.3-7）。</li>
+    </ol>
+    <div class="keep">不变：普通 / 地下分开统计（U13）；样本不足显示「—」（D-23）；1000 宽英文截名（D9）；三选一舞台不写卡名（D-26 #6）。</div>
+  </div>
+  <div data-n="settings" hidden>
+    <h3>设置</h3><p class="lead">现状外观组首屏只有「恢复上一个」一张卡，主题画廊折叠在后面；专家模式整页约 6,200 px。</p>
+    <ol>
+      <li><span class="mark r">1</span><span><span class="tag C">C</span>首屏直接给 3 张推荐主题（双态联动 / 素雅宣纸 / 暮云水墨）与「更多主题」；「恢复上一个」降为标题旁的文字按钮。</span></li>
+      <li><span class="tag A">A</span>每行说明不超过 1 行，其余进 ⓘ；分组导航显示「已改 n」。</li>
+      <li><span class="mark r">3</span><span><span class="tag B">B</span>「悬浮层大小」上限 1.6× → 1.4×，旧值读入时钳到 1.4×（D-IR2-3 ⑤，宿主侧改动，不占 WASM）。</span></li>
+    </ol>
+    <div class="keep">不变：不设「高级」总开关、计数器五小节折叠（D-24）；设置行由宿主元数据驱动；面板内不放行「缩放」档（U7 建议维持）。</div>
+  </div>
+</aside>
+</div>
+
+<!-- ═════════════════════ 悬浮层 · 对局 ═════════════════════ -->
+<div class="stage col" id="stage-ovl">
+<div class="game ovl">
+  <div class="board"></div>
+  <div class="history"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="hero opp"><b>18</b></div><div class="hero me"><b>30</b></div>
+  <div class="endturn">结束回合</div>
+  <div class="fan"><i style="left:40px;transform:rotate(-18deg)"></i><i style="left:95px;transform:rotate(-12deg)"></i><i style="left:150px;transform:rotate(-6deg)"></i><i style="left:205px;transform:rotate(0)"></i><i style="left:260px;transform:rotate(6deg)"></i><i style="left:315px;transform:rotate(12deg)"></i><i style="left:370px;transform:rotate(18deg)"></i></div>
+
+  <!-- 出牌历史避让示意（IR2-F-05） -->
+  <div class="zone" style="left:182px;top:108px;width:86px;height:666px"><span>出牌历史 · 压住 ≤ 50%</span></div>
+
+  <!-- 对手手牌标记（U10），用词统一 -->
+  <span class="ohm" style="left:612px;top:86px">起手</span>
+  <span class="ohm" style="left:668px;top:96px">起手</span>
+  <span class="ohm" style="left:724px;top:102px">起手 <span class="sp">↺</span></span>
+  <span class="ohm aged" style="left:790px;top:104px">T2</span>
+  <span class="ohm known" style="left:836px;top:100px"><i class="g" style="background:var(--gem-c)">5</i>饥饿的秃鹫 · T3</span>
+  <span class="ohm" style="left:972px;top:92px">T5 <span class="sp">✧</span></span>
+  <span class="ohm" style="left:1026px;top:80px">T6</span>
+  <span class="mark" style="left:600px;top:62px">6</span>
+
+  <!-- 贴屏奥秘浮窗（普通模式；20vh 固定，D7 F-03） -->
+  <div class="secret" style="left:1000px;top:180px">
+    <div class="hd">奥秘<span class="r">○ 可能 3 / 5</span></div>
+    <div class="orow"><i class="g r">2</i><span class="nm">冰冻陷阱</span><span class="trig">攻击</span><i class="art" style="--art:linear-gradient(90deg,#bfe6ff,#3b86c7)"></i></div>
+    <div class="orow"><i class="g r">2</i><span class="nm">爆炸陷阱</span><span class="trig">打脸</span><i class="art" style="--art:linear-gradient(90deg,#ffd1a1,#c4501d)"></i></div>
+    <div class="orow"><i class="g r">2</i><span class="nm">毒蛇陷阱</span><span class="trig">攻击</span><i class="art" style="--art:linear-gradient(90deg,#c9f2a8,#4f8f2f)"></i></div>
+    <div class="orow exc"><i class="g r">2</i><span class="nm">狙击</span><span class="trig">随从</span></div>
+    <div class="orow exc" style="margin-bottom:6px"><i class="g">2</i><span class="nm">误导</span><span class="trig">攻击</span></div>
+  </div>
+  <span class="mark" style="left:990px;top:168px">5</span>
+
+  <!-- 对手面板（默认宽度收窄，IR2-F-05） -->
+  <div class="pnl left" data-k="HUNTER" style="left:5px;top:90px;width:262px">
+    <div class="ph1"><span class="kd ring"></span><span class="tt">对手 · 猎人</span><svg class="ic s lk"><use href="#i-lock"/></svg><span class="pill hp"><svg class="ic"><use href="#i-heart"/></svg>18</span><span class="pill mana"><svg class="ic"><use href="#i-mana"/></svg>6/6</span></div>
+    <div class="ph2"><span class="sample">○ 疑似 野兽猎 78%</span>· 交手 1-2<span class="ptools"><i><svg class="ic"><use href="#i-adjust"/></svg></i><i><svg class="ic"><use href="#i-layers"/></svg></i><i><svg class="ic"><use href="#i-question"/></svg></i></span></div>
+    <div class="body">
+      <div class="osep">对手手牌 7<span class="r">已知 1 · 生成 1 · 调度换 1</span></div>
+      <div class="orow lnk"><i class="g">5</i><span class="nm lnk">饥饿的秃鹫</span><span class="mk">已知</span><span class="tn">T3</span><i class="art" style="--art:linear-gradient(90deg,#e6c99b,#8a5a2b)"></i></div>
+      <div class="orow"><i class="g u">?</i><span class="nm unk">由 动物伙伴 生成 · 3 种可能</span><span class="mk">✧</span><span class="tn">T5</span></div>
+      <div class="unk-row"><span class="lab"><span class="q">?</span>未知 ×5</span><span class="hc">起手</span><span class="hc">起手</span><span class="hc">起手 <span class="sp">↺</span></span><span class="hc aged">T2</span><span class="hc">T6</span></div>
+      <div class="osep">已使用的牌 6</div>
+      <div class="orow"><i class="g">1</i><span class="nm">追踪术</span><span class="ct">×1</span><i class="art" style="--art:linear-gradient(90deg,#d9e8b0,#6b8a2f)"></i></div>
+      <div class="orow"><i class="g">1</i><span class="nm">奥术射击</span><span class="ct multi">×2</span><i class="art" style="--art:linear-gradient(90deg,#e0c8ff,#7b4fc4)"></i></div>
+      <div class="orow"><i class="g">3</i><span class="nm">动物伙伴</span><span class="ct multi">×2</span><i class="art" style="--art:linear-gradient(90deg,#f1d7a6,#9a6a2e)"></i></div>
+      <div class="orow"><i class="g">3</i><span class="nm">杀戮命令</span><span class="ct">×1</span><i class="art" style="--art:linear-gradient(90deg,#f3b8a0,#a3402c)"></i></div>
+      <div class="osep fold"><svg class="ic chev"><use href="#i-right"/></svg>牌库推算 ×12<span class="r">已见 3</span></div>
+      <div class="osep fold"><svg class="ic chev"><use href="#i-right"/></svg>墓地 ×2<span class="r">可复活 2</span></div>
+    </div>
+    <div class="ctrs"><span class="ctr">阵亡 <b>2</b></span><span class="ctr">已抽 <b>9</b></span><span class="ctr">奥秘 <b>2</b></span><span class="ctr more">+3</span></div>
+  </div>
+  <span class="mark" style="left:2px;top:196px">3</span>
+  <span class="mark" style="left:250px;top:80px">7</span>
+
+  <!-- 我方卡组面板 -->
+  <div class="pnl right" data-k="MAGE" style="right:5px;top:90px">
+    <div class="ph1"><span class="kd"></span><span class="tt">冰法 · 天梯上分</span><svg class="ic s lk"><use href="#i-lock"/></svg><span class="pill hp"><svg class="ic"><use href="#i-heart"/></svg>30</span><span class="pill mana"><svg class="ic"><use href="#i-mana"/></svg>6/10</span></div>
+    <div class="ph2">法师 · 标准 · 后手<span class="ptools"><i><svg class="ic"><use href="#i-swap"/></svg></i><i><svg class="ic"><use href="#i-adjust"/></svg></i><i><svg class="ic"><use href="#i-layers"/></svg></i><i><svg class="ic"><use href="#i-question"/></svg></i></span></div>
+    <div class="turn" style="--p:56%"><span class="who">我的回合</span><span class="t">0:42</span><span class="b">预算 1:15</span></div>
+    <div class="body">
+      <div class="osep">剩余 21 / 30<span class="r">下一抽 · 2 张内</span></div>
+      <div class="orow"><i class="g">1</i><span class="nm">镜像</span><span class="ct multi">×2</span><span class="pc">9.5%</span><i class="art" style="--art:linear-gradient(90deg,#9fd3f7,#3d7fbf)"></i></div>
+      <div class="orow"><i class="g">1</i><span class="nm">冰枪术</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#c3e9ff,#5aa7d6)"></i></div>
+      <div class="orow"><i class="g">2</i><span class="nm">寒冰箭</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#bfe6ff,#3b86c7)"></i></div>
+      <div class="orow"><i class="g q1">2</i><span class="nm">巫师学徒</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#f6d7a8,#a8743a)"></i></div>
+      <div class="orow"><i class="g">3</i><span class="nm">冰霜新星</span><span class="ct multi">×2</span><span class="pc">9.5%</span><i class="art" style="--art:linear-gradient(90deg,#d5f0ff,#5e9fd0)"></i></div>
+      <div class="orow"><i class="g e">3</i><span class="nm">寒冰屏障</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#c5e8ff,#4f8fcf)"></i></div>
+      <div class="orow"><i class="g r">3</i><span class="nm">法术反制</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#d8c7ff,#7552c4)"></i></div>
+      <div class="orow"><i class="g">4</i><span class="nm">火球术</span><span class="ct multi">×2</span><span class="pc">9.5%</span><i class="art" style="--art:linear-gradient(90deg,#ffd1a1,#d4571f)"></i></div>
+      <div class="orow"><i class="g">4</i><span class="nm">水元素</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#b8e3ff,#2f7bbd)"></i></div>
+      <div class="orow"><i class="g r">4</i><span class="nm">变形术</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#f7d2f0,#a24f96)"></i></div>
+      <div class="orow"><i class="g r">5</i><span class="nm">碧蓝幼龙</span><span class="ct multi">×2</span><span class="pc">9.5%</span><i class="art" style="--art:linear-gradient(90deg,#b5d9ff,#3366b5)"></i></div>
+      <div class="orow"><i class="g r">6</i><span class="nm">暴风雪</span><span class="ct multi">×2</span><span class="pc">9.5%</span><i class="art" style="--art:linear-gradient(90deg,#e1f4ff,#6aa8d8)"></i></div>
+      <div class="orow"><i class="g">7</i><span class="nm">烈焰风暴</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#ffc79a,#c4421b)"></i></div>
+      <div class="orow"><i class="g l">7</i><span class="nm">大法师安东尼达斯</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#f2e2b8,#9b7a3c)"></i></div>
+      <div class="orow"><i class="g l">8</i><span class="nm">拉格纳罗斯</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#ffb38a,#b03515)"></i></div>
+      <div class="orow"><i class="g e">10</i><span class="nm">炎爆术</span><span class="ct">×1</span><span class="pc">4.8%</span><i class="art" style="--art:linear-gradient(90deg,#ffcf8a,#c45a12)"></i></div>
+      <div class="orow dep"><i class="g">1</i><span class="nm">奥术飞弹</span><span class="ct">×0</span><span class="pc"></span></div>
+      <div class="orow dep"><i class="g l">2</i><span class="nm">血法师萨尔诺斯</span><span class="ct">×0</span><span class="pc"></span></div>
+      <div class="orow dep"><i class="g">2</i><span class="nm">奥术智慧</span><span class="ct">×0</span><span class="pc"></span></div>
+    </div>
+    <div class="ctrs"><span class="ctr">阵亡 <b>7 (2)</b></span><span class="ctr">已抽 <b>9</b></span><span class="ctr">法术学派 <b>3</b></span><span class="ctr">本回合 <b>2</b></span><span class="ctr">元素 <b>1</b></span><span class="ctr more">+4</span></div>
+    <div class="foot"><span><svg class="ic"><use href="#i-deck2"/></svg>牌库 <b>21</b> · 手牌 <b>3</b></span><span><svg class="ic"><use href="#i-timer"/></svg>思考 <b>1:19</b> / <b>2:18</b></span><span class="full">今日 <b>3-2</b> · 连胜 1</span></div>
+  </div>
+  <span class="mark" style="left:1348px;top:146px">2</span>
+  <span class="mark" style="left:1348px;top:772px">4</span>
+  <span class="mark" style="left:1348px;top:808px">1</span>
+  <span class="mark" style="left:1572px;top:80px">8</span>
+</div>
+<aside class="notes wide">
+  <h3>悬浮层 · 对局（1600×900，面板 280 设计宽 × 0.833）</h3>
+  <p class="lead">面板始终深色（D7 F-01）；锁定穿透 + 按住 Alt 临时交互（U11）；对手手牌标记层两档都显示（U10 / U2）；27px 行与五通道语义沿用 v2.0。</p>
+  <ol>
+    <li><span class="mark r">1</span><span><span class="tag A">A</span>页脚分两行排布，233 px 宽下不再省略号截断（交接 §2.3-1）。</span></li>
+    <li><span class="mark r">2</span><span><span class="tag B">B</span>回合计时超过 15 分钟显示「—」，回放旧帧不再出现「1053:59:23」（交接 §2.3-2，<code>overlay/deck/turn.rs</code>）。</span></li>
+    <li><span class="mark r">3</span><span><span class="tag C">C</span>对手未知手牌压成一行胶囊，逐张保留入手回合、调度换（↺）与久持（琥珀）；已知 / 生成的牌仍整行展开（交接 §2.3-3；用户已确认符合 U2）。</span></li>
+    <li><span class="mark r">4</span><span><span class="tag A">A</span>锁定态计数器最多 2 行，其余收进「+n」；按住 Alt 窥视时展开（D-IR2-3 ③）。</span></li>
+    <li><span class="mark r">5</span><span><span class="tag A">A</span>奥秘浮窗与面板同一玻璃底和外框，不再是 .42 的半透明层（D-IR2-3 ③）；位置仍固定 20vh（D7 F-03）。</span></li>
+    <li><span class="mark r">6</span><span><span class="tag K">字</span>手牌标记与对手面板统一用「起手 / T2…」，不再一边「M / T1」一边「起手 / 回合 1」；悬停给全称「第 2 回合入手」（D-IR2-3 ③）。</span></li>
+    <li><span class="mark r">7</span><span><span class="tag B">B</span>16:9 及更宽时，左侧面板默认宽度按「压住出牌历史 ≤ 50%」收窄（280 → 262 设计宽）；16:10 与 4:3 下收不到可读宽度，维持 280，不加拖开提示（IR2-F-05、D7 F-05）。</span></li>
+    <li><span class="mark r">8</span><span><span class="tag A">A</span>标题行统一：实心 / 空心职业点 + 标题 + 锁 + 血量 / 法力胶囊；战棋面板补齐同高头部（D-IR2-3 ③、D-26 #4）；工具图标平时淡化、悬停浮现、锁定隐藏。</span></li>
+    <li><span class="tag A">A</span>工具弹层、图例与卡牌大图的底色改为不透明，不再透出下方卡牌行的字影（D-IR2-3 ③）。</li>
+  </ol>
+</aside>
+</div>
+
+<!-- ═════════════════════ 悬浮层 · 留牌 ═════════════════════ -->
+<div class="stage col" id="stage-mull">
+<div class="game ovl" id="game-mull" data-mstats="some">
+  <div class="banner">起始手牌</div>
+  <div class="mcard" style="left:290px"><span class="c">3</span><span class="n">大地坠饰</span></div>
+  <div class="mcard" style="left:560px"><span class="c">1</span><span class="n">纳鲁碎片</span></div>
+  <div class="mcard" style="left:830px"><span class="c">3</span><span class="n">嫉妒收割者</span></div>
+  <div class="mcard" style="left:1100px"><span class="c">2</span><span class="n">观赏鸟类</span></div>
+  <div class="mstat" style="left:305px"><span class="badge keep">建议留 ▲</span><div class="hd">样本 1.1k</div><div class="r"><span>留牌率</span><b class="up">73.5%</b></div><div class="r"><span>留牌胜率</span><b>57.1%</b></div></div>
+  <div class="mstat" style="left:575px"><span class="badge swap">建议换 ▼</span><div class="hd">样本 5.5k</div><div class="r"><span>留牌率</span><b class="down">32.7%</b></div><div class="r"><span>留牌胜率</span><b>50.8%</b></div></div>
+  <div class="mstat" style="left:845px"><span class="badge mid">○ 可留可换</span><div class="hd">样本 1.0k</div><div class="r"><span>留牌率</span><b>48.5%</b></div><div class="r"><span>留牌胜率</span><b>53.0%</b></div></div>
+  <div class="mstat" style="left:1115px"><span class="badge keep">建议留 ▲</span><div class="hd">样本 974</div><div class="r"><span>留牌率</span><b class="up">72.9%</b></div><div class="r"><span>留牌胜率</span><b>57.4%</b></div></div>
+  <div class="mpill"><svg class="ic s"><use href="#i-info"/></svg>这套卡组暂无留牌统计（云端样本不足）</div>
+  <span class="mark" style="left:292px;top:172px">1</span>
+  <div class="pnl left" data-k="PRIEST" style="left:5px;top:90px;width:262px">
+    <div class="ph1"><span class="kd ring"></span><span class="tt">对手 · 牧师</span><span class="pill hp"><svg class="ic"><use href="#i-heart"/></svg>30</span><span class="pill mana"><svg class="ic"><use href="#i-mana"/></svg>0/0</span></div>
+    <div class="ph2">后手 · 牌库 26</div>
+    <div class="body"><div class="osep">对手手牌 5<span class="r">调度中</span></div>
+      <div class="unk-row" style="margin-bottom:6px"><span class="lab"><span class="q">?</span>未知 ×5</span><span class="hc">起手</span><span class="hc">起手</span><span class="hc">起手</span><span class="hc">起手</span><span class="hc">起手 <span class="sp">◎</span></span></div></div>
+  </div>
+  <span class="mark" style="left:40px;top:190px">2</span>
+</div>
+<aside class="notes wide">
+  <h3>悬浮层 · 留牌</h3>
+  <p class="lead">留牌舞台普通 / 专家两档都显示（U3），数据盒结构不变（留牌率 + 留牌胜率，D-26 #6 的「不写卡名」同样适用）。</p>
+  <ol>
+    <li><span class="mark r">1</span><span><span class="tag B">B</span>四张都没有统计时，只显示一枚居中说明胶囊，不再出现四个「—」空数据盒（10-14 验收截图里 VS 画面上出现过空盒，出现时机需宿主线程一并核实）。</span></li>
+    <li><span class="mark r">2</span><span><span class="tag C">C</span>调度期对手面板同样使用未知手牌压缩行，幸运币以 ◎ 标出。</span></li>
+    <li><span class="tag D">现状</span>其余视觉沿用：建议胶囊三态（留 ▲ / 换 ▼ / ○）、样本头、低样本标记。</li>
+  </ol>
+  <div class="toggle" style="grid-column:1/-1"><button id="m-some" class="on">有统计</button><button id="m-none">全部无统计</button></div>
+</aside>
+</div>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const mainPages = ['home', 'deck', 'decklib', 'matches', 'arena', 'settings'];
+  function show(s) {
+    $$('#screens button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+    const main = mainPages.includes(s);
+    $('#stage-main').classList.toggle('on', main);
+    $('#stage-ovl').classList.toggle('on', s === 'ovl');
+    $('#stage-mull').classList.toggle('on', s === 'mull');
+    if (!main) return;
+    $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+    $$('.page').forEach(p => p.classList.toggle('on', p.dataset.page === s));
+    $$('#notes-main [data-n]').forEach(n => (n.hidden = n.dataset.n !== s));
+    $('#content').scrollTop = 0;
+    location.hash = s;
+  }
+  $$('#screens button').forEach(b => b.addEventListener('click', () => show(b.dataset.s)));
+  $$('#nav button').forEach(b => b.addEventListener('click', () => show(b.dataset.s)));
+  $$('#tones button').forEach(b => b.addEventListener('click', () => {
+    $$('#tones button').forEach(x => x.classList.toggle('on', x === b));
+    $('#win').dataset.tone = b.dataset.t;
+  }));
+  $('#marks').addEventListener('click', e => {
+    e.currentTarget.classList.toggle('on');
+    document.body.classList.toggle('no-marks');
+  });
+  $$('#msub button').forEach(b => b.addEventListener('click', () => {
+    $$('#msub button').forEach(x => x.classList.toggle('on', x === b));
+    $$('.subview').forEach(v => v.classList.toggle('on', v.dataset.v === b.dataset.v));
+  }));
+  $('#btn-import').addEventListener('click', () => $('#drawer').classList.toggle('on'));
+  const sysBody = $('#sys-body');
+  $('#sys-toggle').addEventListener('click', () => sysBody.classList.toggle('on'));
+  function homeState(err) {
+    $('#t-ok').classList.toggle('on', !err);
+    $('#t-err').classList.toggle('on', err);
+    $('#home-err').style.display = err ? 'flex' : 'none';
+    sysBody.classList.toggle('on', err);
+    const kv = $('#kv-log');
+    kv.classList.toggle('warn', err);
+    kv.querySelector('use').setAttribute('href', err ? '#i-warn' : '#i-check');
+    kv.querySelector('.v').textContent = err ? '已写入 · 需重启炉石' : '四段齐全';
+    const first = $('#sys-sum .chip');
+    first.className = err ? 'chip warn' : 'chip ok';
+    first.textContent = err ? '游戏 1 项待处理' : '游戏 4';
+  }
+  $('#t-ok').addEventListener('click', () => homeState(false));
+  $('#t-err').addEventListener('click', () => homeState(true));
+  function mullState(none) {
+    $('#m-some').classList.toggle('on', !none);
+    $('#m-none').classList.toggle('on', none);
+    $('#game-mull').dataset.mstats = none ? 'none' : 'some';
+  }
+  $('#m-some').addEventListener('click', () => mullState(false));
+  $('#m-none').addEventListener('click', () => mullState(true));
+  const start = location.hash.slice(1);
+  if (start && (mainPages.includes(start) || start === 'ovl' || start === 'mull')) show(start);
+})();
+</script>
+</body>
+</html>

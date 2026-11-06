@@ -22,8 +22,10 @@
 {"deck":{"1":0,"2":0},"hand":{"1":5,"2":0},"type":"counts"}
 {"beingPlayed":false,"cardId":"VAC_304","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":41,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":6,"2":0},"type":"counts"}
+{"blockSeq":1,"entityId":20,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"CS2_029","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":20,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":5,"2":0},"type":"counts"}
+{"blockSeq":2,"entityId":40,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"VAC_304","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":4,"2":0},"type":"counts"}
 {"beingPlayed":false,"cardId":"VAC_304","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":41,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}

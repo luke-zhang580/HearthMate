@@ -4,8 +4,9 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::cards_db::{CardData, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
+use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectRule};
 use crate::types::{
-    DeckKnownCardVM, DeckPosition, DeckPositionNamed, EffectKind, GameVM, GraveKind,
+    DeckKnownCardVM, DeckPosition, DeckPositionNamed, EffectKind, EffectVM, GameVM, GraveKind,
     MatchTimelinePlay, SpellSchoolCountVM, UnsupportedMode,
 };
 
@@ -34,11 +35,36 @@ pub struct GraveEntry {
 #[derive(Debug, Clone, Default)]
 pub struct PlayTimeline {
     played: Vec<MatchTimelinePlay>,
-    casts: Vec<MatchTimelinePlay>,
+    casts: Vec<RecordedCast>,
+    casts_truncated: bool,
+    /// Records before the latest reconnect gap remain evidence, but cannot
+    /// establish an exact last cast or a complete later turn.
+    cast_floor: usize,
+}
+
+#[derive(Debug)]
+struct RecordedCast {
+    play: MatchTimelinePlay,
+    target: crate::events::PlayTargetObservation,
+}
+
+impl Clone for RecordedCast {
+    fn clone(&self) -> Self {
+        Self {
+            play: self.play.clone(),
+            target: self.target.detached(),
+        }
+    }
 }
 
 impl PlayTimeline {
-    pub fn record(&mut self, play: MatchTimelinePlay, cast: bool, limit: usize) -> bool {
+    pub fn record(
+        &mut self,
+        play: MatchTimelinePlay,
+        cast: bool,
+        target: crate::events::PlayTargetObservation,
+        limit: usize,
+    ) -> bool {
         let truncated = self.played.len() >= limit;
         if truncated {
             self.played.remove(0);
@@ -46,15 +72,42 @@ impl PlayTimeline {
         if cast {
             if self.casts.len() >= limit {
                 self.casts.remove(0);
+                self.casts_truncated = true;
+                self.cast_floor = self.cast_floor.saturating_sub(1);
             }
-            self.casts.push(play.clone());
+            self.casts.push(RecordedCast {
+                play: play.clone(),
+                target,
+            });
         }
         self.played.push(play);
         truncated
     }
 
-    pub fn casts(&self) -> &[MatchTimelinePlay] {
-        &self.casts
+    pub(super) fn records(
+        &self,
+        casts: bool,
+    ) -> impl Iterator<Item = (&MatchTimelinePlay, Option<crate::events::PlayTarget>)> {
+        self.casts
+            .iter()
+            .skip(self.cast_floor)
+            .filter(move |entry| casts && !entry.target.countered())
+            .map(|entry| (&entry.play, entry.target.get()))
+            .chain(
+                self.played
+                    .iter()
+                    .filter(move |_| !casts)
+                    .map(|play| (play, Some(crate::events::PlayTarget::Unknown))),
+            )
+    }
+
+    pub(super) fn casts_truncated(&self) -> bool {
+        self.casts_truncated
+    }
+
+    pub(super) fn mark_cast_history_incomplete(&mut self) {
+        self.casts_truncated = true;
+        self.cast_floor = self.casts.len();
     }
 }
 
@@ -141,7 +194,30 @@ pub fn effect_kind_order(kind: EffectKind) -> i64 {
         EffectKind::Quest => 1,
         EffectKind::Location => 2,
         EffectKind::Permanent => 3,
+        EffectKind::Conditional => 4,
+        EffectKind::Temporary => 5,
+        EffectKind::Objective => 6,
     }
+}
+
+/// Aggregate live player enchantments after routing them to the affected side.
+pub(super) fn push_effect_vm(
+    list: &mut Vec<EffectVM>,
+    vm: EffectVM,
+    player_effect: Option<&PlayerEffectRule>,
+) {
+    if let Some(rule) = player_effect {
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|row| row.kind == vm.kind && row.card_id == vm.card_id)
+        {
+            if !rule.unique && rule.mode != PlayerEffectMode::SpellSchools {
+                existing.stacks = Some(existing.stacks.unwrap_or(1) + 1);
+            }
+            return;
+        }
+    }
+    list.push(vm);
 }
 
 pub use crate::game_type::is_battlegrounds_type;
@@ -226,7 +302,7 @@ pub fn sideboard_remaining(initial: i64, played: i64) -> i64 {
     (initial - played.max(0)).max(0)
 }
 
-const QUEST_MECHANICS: [&str; 3] = ["QUEST", "QUESTLINE", "SIDEQUEST"];
+const QUEST_MECHANICS: [&str; 4] = ["QUEST", "QUESTLINE", "SIDE_QUEST", "SIDEQUEST"];
 
 fn has_quest_mechanic(card: &CardData) -> bool {
     card.mechanics
@@ -307,7 +383,7 @@ pub enum ReplayPath {
 /// 我方卡组条目 + `cardId → dbf` 记忆化表的单写端（TS `DeckIndex`，T-08）。
 ///
 /// 不变量：条目成员变化（`add` / `clear`）必然清缓存；卡库变化（`invalidate_lookup`）只清缓存。
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct DeckIndex {
     map: IndexMap<i64, DeckEntry>,
     /// cardId → 当前卡组 dbf（`Some(None)` = 负缓存）。

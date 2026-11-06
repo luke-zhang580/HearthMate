@@ -26,11 +26,13 @@
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
+{"blockSeq":1,"entityId":50,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"CS2_106","cardType":"WEAPON","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":50,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":5,"2":0},"type":"counts"}
 {"cardId":"CS2_106","cardType":"WEAPON","controller":1,"entityId":50,"tag":"ATK","type":"entityTag","value":3,"zone":"PLAY"}
 {"cardId":"CS2_106","cardType":"WEAPON","controller":1,"entityId":50,"tag":"DURABILITY","type":"entityTag","value":2,"zone":"PLAY"}
 {"cardId":"CS2_106","cardType":"WEAPON","controller":1,"entityId":50,"tag":"DAMAGE","type":"entityTag","value":1,"zone":"PLAY"}
+{"blockSeq":2,"entityId":52,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"REV_290","cardType":"LOCATION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":52,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":4,"2":0},"type":"counts"}
 {"cardId":"REV_290","cardType":"LOCATION","controller":1,"entityId":52,"tag":"LOCATION_ACTION_COOLDOWN","type":"entityTag","value":2,"zone":"PLAY"}

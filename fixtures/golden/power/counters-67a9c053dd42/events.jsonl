@@ -27,6 +27,7 @@
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"beingPlayed":false,"cardId":"WW_025","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
+{"blockSeq":1,"entityId":70,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"WW_025","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"currentPlayerId":2,"turn":1,"type":"turn"}
@@ -35,6 +36,7 @@
 {"currentPlayerId":1,"turn":3,"type":"turn"}
 {"beingPlayed":false,"cardId":"WW_025","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":71,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
+{"blockSeq":2,"entityId":71,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"WW_025","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":71,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"currentPlayerId":2,"turn":3,"type":"turn"}

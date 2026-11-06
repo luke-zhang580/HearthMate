@@ -86,8 +86,8 @@ fn maximum_health_tracks_stolen_health_separately_from_damage_and_armor() {
     let g = t.game_vm();
     assert_eq!(
         (g.my_hero_max_hp, g.my_hero_armor),
-        (Some(30), Some(0)),
-        "换英雄重置血甲来源"
+        (Some(30), None),
+        "换英雄后等待实际护甲标签"
     );
     t.bg.bg_mode = true;
     let g = t.game_vm();

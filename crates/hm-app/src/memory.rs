@@ -322,6 +322,7 @@ fn memory_reader_loop(app: &AppHandle) {
                 reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
                 cadence = ReaderCadence::new();
                 st.log = MemLog::default();
+                ctx.engine().set_assembly(None);
                 crate::bus::broadcast(app);
                 backoff_ms
             }
@@ -350,7 +351,8 @@ impl SampleFacts {
                 || frame.arena_draft.is_some(),
             hot: frame.scene == Some(SCENE_DRAFT)
                 || frame.arena_draft.is_some()
-                || frame.hover_card.is_some(),
+                || frame.hover_card.is_some()
+                || frame.assemble.is_some(),
             suspect,
         }
     }
@@ -477,6 +479,7 @@ pub(crate) struct MemLog {
     hover_flips: u32,
     net_miss: Option<String>,
     hover_miss: Option<String>,
+    assemble_miss: Option<String>,
     miss_lines: u32,
 }
 
@@ -557,6 +560,11 @@ impl MemLog {
             }
         }
         for (label, now, last) in [
+            (
+                "拼装界面读取未命中",
+                &frame.assemble_miss,
+                &mut self.assemble_miss,
+            ),
             ("段位 / 战棋分未读全", &frame.net_miss, &mut self.net_miss),
             (
                 "对局中悬停卡读取未命中",
@@ -613,6 +621,7 @@ fn memory_reader_tick(
         return cadence.sleep_ms(now);
     }
     // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
+    let assembly_identity = ctx.engine().facts();
     let frame = reader.capture(now);
     // IR-D-02：疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
     let suspect = reader.offsets_suspect();
@@ -624,13 +633,49 @@ fn memory_reader_tick(
     }
 
     // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
-    let changed = ctx.engine().set_memory(Some(vm), arena_deck);
+    let assembly = (frame.ok && frame.attached && vm.offsets_suspect != Some(true))
+        .then(|| {
+            live_assembly_input(
+                &frame,
+                assembly_identity.assembly_match_started_at,
+                assembly_identity.assembly_generation,
+            )
+        })
+        .flatten();
+    let changed =
+        ctx.engine().set_assembly(assembly) | ctx.engine().set_memory(Some(vm), arena_deck);
     if changed {
         crate::bus::broadcast(app);
     }
 
     cadence.note_sample(now, facts);
     cadence.sleep_ms(now)
+}
+
+fn live_assembly_input(
+    frame: &hm_memory::Frame,
+    match_started_at: Option<i64>,
+    generation: u64,
+) -> Option<hm_core::tracker::live_assemble::LiveAssembly> {
+    use hm_core::tracker::live_assemble::{LiveAssembleEntity, LiveAssembly};
+    let s = frame.assemble.as_ref()?;
+    let entity = |c: &hm_memory::protocol::AssembleEntity| LiveAssembleEntity {
+        entity_id: i64::from(c.entity_id),
+        controller: i64::from(c.controller),
+        card_id: c.card_id.clone(),
+        halves: c.halves.map(i64::from),
+        target_id: i64::from(c.target_id),
+    };
+    Some(LiveAssembly {
+        match_started_at: match_started_at.filter(|n| *n > 0)?,
+        generation,
+        choice_id: i64::from(s.choice_id),
+        source_entity_id: i64::from(s.source_entity_id),
+        target: entity(&s.target),
+        choices: s.choices.iter().map(entity).collect(),
+        selected_entity_id: s.selected_entity_id.map(i64::from),
+        hovered: s.hovered.map(|h| (i64::from(h.entity_id), h.half)),
+    })
 }
 
 /* ─────────────────── 内存侧车的竞技场权威牌集 ─────────────────── */

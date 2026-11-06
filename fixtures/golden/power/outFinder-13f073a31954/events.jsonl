@@ -13,9 +13,11 @@
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"beingPlayed":false,"cardId":"CS2_023","cardType":"SPELL","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":90,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":1},"type":"counts"}
+{"blockSeq":1,"entityId":90,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"CS2_023","cardType":"SPELL","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":90,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
 {"beingPlayed":false,"cardId":"BEAST_M","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":91,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":1},"type":"counts"}
+{"blockSeq":2,"entityId":91,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"BEAST_M","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":91,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}

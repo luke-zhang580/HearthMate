@@ -2,7 +2,7 @@
 //!
 //! 硬约束：v1 字段的**名称、类型、语义、出现条件**与 `sidecar/HmReader.cs` 逐字一致，
 //! Node 端 `archive/electron-ts:src/main/memoryReader.ts` 不改一行也必须能解析。新增的只有握手行的 `impl` /
-//! `offsetsSource` 与帧里的 `hsWindow`，老解析器会直接忽略。
+//! `offsetsSource` 与帧里的 `hsWindow`、`assemble` / `assembleMiss`，老解析器会直接忽略。
 //! 序列化用 serde 的结构体字段序 = v1 的拼接顺序，因此输出与 v1 在字节层面同形。
 
 use serde::Serialize;
@@ -14,8 +14,8 @@ pub const IMPL: &str = "rust";
 /// mono 模块名，同时是 v1 `module` 字段的取值来源。
 pub const MONO_DLL: &str = "mono-2.0-bdwgc.dll";
 
-/// 能力清单：v1 七项 + v2 的 `hsWindow`。Node 端据此判断是否启用侧车跟窗。
-pub const CAPABILITIES: [&str; 8] = [
+/// 能力清单：v1 七项 + v2 的 `hsWindow` 与 `assemble`。Node 端据此判断是否启用侧车跟窗。
+pub const CAPABILITIES: [&str; 9] = [
     "scene",
     "rank",
     "bgRating",
@@ -24,6 +24,7 @@ pub const CAPABILITIES: [&str; 8] = [
     "bgShop",
     "bgRaces",
     "hsWindow",
+    "assemble",
 ];
 
 /// 一次性诊断值，与 Node 端 `DIAG_OFFSETS_SUSPECT` 对齐。
@@ -123,6 +124,39 @@ impl ArenaDraft {
             && self.underground_active.is_none()
             && self.decks.is_none()
     }
+}
+
+/// A visible assembly choice read from the game's own UI. IDs refer to this live
+/// game only; the host binds the capture to a match before passing it to core.
+#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AssembleEntity {
+    pub entity_id: i32,
+    pub controller: i32,
+    pub card_id: String,
+    pub halves: [i32; 2],
+    pub target_id: i32,
+}
+
+#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AssembleState {
+    pub choice_id: i32,
+    pub source_entity_id: i32,
+    pub target: AssembleEntity,
+    pub choices: Vec<AssembleEntity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_entity_id: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hovered: Option<AssembleHover>,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AssembleHover {
+    pub entity_id: i32,
+    /// 1 = first half, 2 = second half. Never inferred from a card's text.
+    pub half: u8,
 }
 
 /// 物理像素、屏幕坐标的矩形（协议 §3）。
@@ -254,6 +288,10 @@ pub struct Frame {
     /// 对局中读不到悬停卡的结构性原因（输入单例 / 字段缺失、对象解不出卡号；没悬停不算），真机缺陷 #10
     #[serde(rename = "hoverMiss", skip_serializing_if = "Option::is_none")]
     pub hover_miss: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assemble: Option<AssembleState>,
+    #[serde(rename = "assembleMiss", skip_serializing_if = "Option::is_none")]
+    pub assemble_miss: Option<String>,
     #[serde(rename = "bgShop", skip_serializing_if = "Option::is_none")]
     pub bg_shop: Option<Vec<String>>,
     #[serde(rename = "bgRaces", skip_serializing_if = "Option::is_none")]
@@ -287,6 +325,8 @@ impl Default for Frame {
             arena_draft: None,
             hover_card: None,
             hover_miss: None,
+            assemble: None,
+            assemble_miss: None,
             bg_shop: None,
             bg_races: None,
             l3note: None,
@@ -352,7 +392,7 @@ mod tests {
         let line = hello_line("unity2019-22/v2", "embedded".to_string());
         assert_eq!(
             line,
-            "{\"ok\":true,\"hello\":true,\"sidecarVersion\":\"1.0.0\",\"offsetsSchema\":\"unity2019-22/v2\",\"capabilities\":[\"scene\",\"rank\",\"bgRating\",\"arenaDraft\",\"hoverCard\",\"bgShop\",\"bgRaces\",\"hsWindow\"],\"impl\":\"rust\",\"offsetsSource\":\"embedded\"}"
+            "{\"ok\":true,\"hello\":true,\"sidecarVersion\":\"1.0.0\",\"offsetsSchema\":\"unity2019-22/v2\",\"capabilities\":[\"scene\",\"rank\",\"bgRating\",\"arenaDraft\",\"hoverCard\",\"bgShop\",\"bgRaces\",\"hsWindow\",\"assemble\"],\"impl\":\"rust\",\"offsetsSource\":\"embedded\"}"
         );
         // 原 Node 宿主 parseSidecarHandshake 的限制（archive/electron-ts:src/main/memoryReader.ts）：
         // 每个 capability ≤32 字符、最多 16 项；独立侧车 exe 的握手行仍按此口径

@@ -250,6 +250,10 @@
     "minionMana": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "secretsTriggered": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,

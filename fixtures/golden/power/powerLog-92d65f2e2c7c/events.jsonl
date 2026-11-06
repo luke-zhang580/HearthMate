@@ -77,9 +77,11 @@
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
+{"blockSeq":1,"entityId":20,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"CS2_029","cardType":"INVALID","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":20,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":2,"2":2},"hand":{"1":0,"2":1},"type":"counts"}
+{"blockSeq":2,"entityId":30,"type":"actionCheckpoint"}
+{"cardId":"CS2_030","controller":2,"entityId":30,"premium":0,"type":"reveal","zone":"PLAY"}
 {"beingPlayed":true,"cardId":"CS2_030","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":30,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":2,"2":2},"hand":{"1":0,"2":0},"type":"counts"}
-{"cardId":"CS2_030","controller":2,"entityId":30,"premium":0,"type":"reveal","zone":"PLAY"}
 {"localResolved":true,"logTime":"10:00:00.0000000","myName":"Me#123","oppName":"Rival#456","result":"WON","turns":1,"type":"gameOver"}

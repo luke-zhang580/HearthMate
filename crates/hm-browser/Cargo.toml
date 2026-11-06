@@ -22,7 +22,7 @@ chromiumoxide = { version = "=0.9.1", default-features = false }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "=1.0.151"
-tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "time", "fs", "process", "net", "io-util"] }
+tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros", "time", "fs", "process", "net", "io-util"] }
 
 # 独立工作区的根（同 hm-ui）：lint 口径抄根工作区 [workspace.lints.clippy]（两边改动要同步），本包以
 # `[lints] workspace = true` 继承——根仓库 xtask 用例 `repo_locks::workspace_allow_lints_are_on_and_inherited`

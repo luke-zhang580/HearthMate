@@ -3,6 +3,8 @@
 
 use hm_contract::arena_draft::{ArenaDraftListVM, ArenaDraftStageVM, ArenaDraftVM};
 use hm_contract::bg_panel::BgPanelVM;
+use hm_contract::deck_panel::DeckPanelVM;
+use hm_contract::opp_panel::OppPanelVM;
 use hm_contract::overlay::OverlayVM;
 use serde_json::{Error, Value};
 
@@ -31,14 +33,40 @@ pub(crate) fn overlay_state(v: &Value) -> Result<OverlayState, Error> {
         meta_stats: f.opt("metaStats")?,
         meta_stats_sample: f.req("metaStatsSample")?,
         overlay: f.opt_with("overlay", overlay_vm)?,
-        counter_badges: f.opt("counterBadges")?,
+        counter_badges: f.opt_with("counterBadges", super::combat::counter_badges)?,
         skin: f.opt_with("skin", super::skin::skin_frame)?,
         arena_draft: f.opt_with("arenaDraft", arena_draft)?,
-        opp_panel: f.opt("oppPanel")?,
-        deck_panel: f.opt("deckPanel")?,
+        opp_panel: f.opt_with("oppPanel", opp_panel)?,
+        deck_panel: f.opt_with("deckPanel", deck_panel)?,
         bg_panel: f.opt_with("bgPanel", bg_panel)?,
     };
     Ok(out)
+}
+
+fn opp_panel(v: &Value) -> Result<OppPanelVM, Error> {
+    let f = Fields::of(v, "OppPanelVM")?;
+    Ok(OppPanelVM {
+        chips: f.req("chips")?,
+        sub_tip: f.opt("subTip")?,
+        hand_count: f.opt("handCount")?,
+        mulligan: f.opt("mulligan")?,
+        sections: f.req("sections")?,
+        guess_inferred: f.req("guessInferred")?,
+        secrets: f.opt("secrets")?,
+        alerts: f.opt("alerts")?,
+        ingest_alerts: f.opt("ingestAlerts")?,
+        guess_tip: f.opt("guessTip")?,
+    })
+}
+
+fn deck_panel(v: &Value) -> Result<DeckPanelVM, Error> {
+    let f = Fields::of(v, "DeckPanelVM")?;
+    Ok(DeckPanelVM {
+        alerts: f.req("alerts")?,
+        session: f.opt("session")?,
+        think: f.opt("think")?,
+        turn_no: f.opt("turnNo")?,
+    })
 }
 
 fn settings(v: &Value) -> Result<OvlSettings, Error> {
@@ -80,13 +108,13 @@ fn opp(v: &Value) -> Result<OvlOpp, Error> {
         klass: f.opt("klass")?,
         hand_size: f.req("handSize")?,
         deck_count: f.req("deckCount")?,
-        played: f.req("played")?,
-        summoned: f.req("summoned")?,
+        played: f.req_with("played", super::cards::played_cards)?,
+        summoned: f.req_with("summoned", super::cards::summoned_cards)?,
         hand: f.req_with("hand", super::cards::opp_hands)?,
         deck: f.req_with("deck", super::cards::cards)?,
         deck_imported: f.req("deckImported")?,
         deck_model_reliable: f.req("deckModelReliable")?,
-        guess: f.opt("guess")?,
+        guess: f.opt_with("guess", super::cards::guess_cards)?,
         deck_known: f.req_with("deckKnown", super::cards::deck_known_cards)?,
         arena_package_hints: f.opt_with("arenaPackageHints", super::cards::arena_packages)?,
         odds_column: f.opt("oddsColumn")?,
@@ -101,7 +129,7 @@ fn deck(v: &Value) -> Result<OvlDeck, Error> {
         total_remaining: f.req("totalRemaining")?,
         hand_size: f.req("handSize")?,
         cards: f.req_with("cards", super::cards::cards)?,
-        created_cards: f.req("createdCards")?,
+        created_cards: f.req_with("createdCards", super::cards::created_cards)?,
         unknown_count: f.req("unknownCount")?,
         sideboards: f.req_with("sideboards", super::cards::sideboards)?,
         hand: f.opt_with("hand", super::cards::own_hands)?,
@@ -140,6 +168,7 @@ fn game(v: &Value) -> Result<OvlGame, Error> {
     let f = Fields::of(v, "OvlGame")?;
     let out = OvlGame {
         in_game: f.req("inGame")?,
+        turn: f.req("turn")?,
         my_turn: f.req("myTurn")?,
         game_type: f.opt("gameType")?,
         format_type: f.opt("formatType")?,
@@ -153,6 +182,8 @@ fn game(v: &Value) -> Result<OvlGame, Error> {
         opp_hero_hp: f.opt("oppHeroHp")?,
         opp_hero_max_hp: f.opt("oppHeroMaxHp")?,
         opp_hero_armor: f.opt("oppHeroArmor")?,
+        my_hero_keywords: f.opt("myHeroKeywords")?,
+        opp_hero_keywords: f.opt("oppHeroKeywords")?,
         my_mana: f.opt("myMana")?,
         opp_mana: f.opt("oppMana")?,
         my_mana_max: f.opt("myManaMax")?,

@@ -128,6 +128,12 @@ contract! {
     ///
     /// 悬浮层「手牌」区与手牌 → 记牌器高亮的行都用它；对局中且手牌非空时逐帧产出。
     pub struct OwnHandCardVM {
+        /// Exact live entity; absent for aggregate rows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entity_id: Option<i64>,
+        /// Actual assembled text, or the offered half only; never a predicted combination.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble: Option<AssembleComponentVM>,
         pub card_id: String,
         pub name: String,
         /// 当前费用（手牌 COST 标签优先）
@@ -166,6 +172,9 @@ contract! {
         /// 入手回合文案（WASM 批 4 O-01）：调度期入手为 `overlay.oppHandStart`，否则 `overlay.turn`（游戏回合）；无 `turn` 时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub turn_label: Option<UiText>,
+        /// Current keyword/state labels, after explicit entity overrides.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub keywords: Option<Vec<UiText>>,
     }
 }
 
@@ -360,6 +369,9 @@ contract! {
 contract! {
     /// 对手手牌一张。
     pub struct OppHandCardVM {
+        /// Actual assembled text, or the offered half only; never a predicted combination.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble: Option<AssembleComponentVM>,
         /// 对局内实体编号，区分同名 / 未知手牌；位置变化时仍保持不变。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub entity_id: Option<i64>,
@@ -765,6 +777,12 @@ contract! {
 contract! {
     /// 场上随从（入场序号 = 亡语触发顺序近似）。
     pub struct BoardMinionVM {
+        /// Exact live entity; absent for aggregate rows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entity_id: Option<i64>,
+        /// Actual assembled text, or the offered half only; never a predicted combination.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble: Option<AssembleComponentVM>,
         pub card_id: String,
         pub name: String,
         pub cost: i64,
@@ -810,6 +828,9 @@ contract! {
         /// 身材「攻/血」，缺一项写 `?`；两项都没有时缺省（WASM 批 4 O-02）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub atk_hp: Option<String>,
+        /// Complete current keyword/state labels; supersedes legacy compact marks when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub keywords: Option<Vec<UiText>>,
     }
 }
 
@@ -903,6 +924,8 @@ pub enum AffectKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum PoolSource {
+    #[serde(rename = "secretsTriggered")]
+    SecretsTriggered,
     #[serde(rename = "collectible")]
     Collectible,
     #[serde(rename = "deck")]
@@ -937,6 +960,9 @@ contract! {
         /// 本分支的取材来源（标题与空态跟着分支走，IR-A2-07）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_source: Option<PoolSource>,
+        /// 当前状态预览说明的本地化键；候选不是最终触发结果。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub preview: Option<String>,
     }
 }
 
@@ -971,6 +997,9 @@ contract! {
         pub unknown_count: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_source: Option<PoolSource>,
+        /// 当前状态预览说明的本地化键，与分支说明各自独立。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub preview: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub branches: Option<Vec<DynamicRelatedBranchVM>>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -979,8 +1008,36 @@ contract! {
 }
 
 contract! {
+    /// A detail query belongs to one live game and one controller.
+    pub struct CardQueryContext {
+        pub side: MatchSide,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entity_id: Option<i64>,
+        pub match_started_at: i64,
+    }
+}
+
+contract! {
+    /// One independently resolved contribution of an assembled card.
+    pub struct CardDynamicPartVM {
+        pub source: CardLiteVM,
+        pub half: u8,
+        /// The contributing half's text, in enUS and zhCN order.
+        pub label: [String; 2],
+        pub dynamic: DynamicRelatedVM,
+    }
+}
+
+contract! {
     /// 卡面详情（`get-card-details` IPC）。
     pub struct CardDetailVM {
+        /// Relative sources and branch labels use this controller as their perspective.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub query_side: Option<MatchSide>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble: Option<AssembleComponentVM>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
         /// TS：`CardLiteVM | null` ——**显式 null**（不是缺省），所以序列化时不跳过
         #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub card: Option<CardLiteVM>,
@@ -1103,6 +1160,15 @@ contract! {
         /// 本局已打出奥秘（SECRET mechanic）
         pub my_secrets: i64,
         pub opp_secrets: i64,
+        /// 明确触发次数；与施放次数独立，同名重复触发累计。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_secrets_triggered: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_secrets_triggered: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_secrets_triggered_synergy: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_secrets_triggered_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub my_secrets_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1416,7 +1482,7 @@ contract! {
 
 /* ═════════════════════════ 场上持续物 ═════════════════════════ */
 
-/// `EffectVM.kind`：武器 / 任务进度 / 地标 / 永久玩家效果。
+/// `EffectVM.kind`：武器 / 任务进度 / 地标 / 永久、条件或临时玩家效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum EffectKind {
@@ -1429,16 +1495,28 @@ pub enum EffectKind {
     Location,
     #[serde(rename = "permanent")]
     Permanent,
+    #[serde(rename = "conditional")]
+    Conditional,
+    #[serde(rename = "temporary")]
+    Temporary,
+    #[serde(rename = "objective")]
+    Objective,
 }
 
 contract! {
     /// 场上持续物：武器 / 任务进度 / 地标。
     pub struct EffectVM {
+        /// Exact live entity; absent for aggregate rows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entity_id: Option<i64>,
+        /// Actual assembled text, or the offered half only; never a predicted combination.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble: Option<AssembleComponentVM>,
         pub card_id: String,
         pub name: String,
         pub cost: i64,
         pub kind: EffectKind,
-        /// 同一永久效果的生效层数；仅可叠加且多于一层时写出。
+        /// 同一玩家效果的生效份数；仅可叠加且多于一份时写出，不代表数值倍率。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub stacks: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1467,6 +1545,9 @@ contract! {
         /// 任务已达成（进度 ≥ 目标且目标 > 0）；只写 true（WASM 批 4 O-02）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub done: Option<bool>,
+        /// Current weapon/location keyword and state labels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub keywords: Option<Vec<UiText>>,
     }
 }
 
@@ -1615,6 +1696,11 @@ contract! {
         pub opp_hero_max_hp: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_hero_armor: Option<i64>,
+        /// Keywords currently granted to the active heroes (including assembled passives).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_hero_keywords: Option<Vec<UiText>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_hero_keywords: Option<Vec<UiText>>,
         /// 构筑剩余法力（RESOURCES − RESOURCES_USED）；战棋走金币，不填
         #[serde(skip_serializing_if = "Option::is_none")]
         pub my_mana: Option<i64>,
@@ -1659,6 +1745,19 @@ contract! {
 contract! {
     /// 发现/选择助手的一个候选。
     pub struct DiscoverCardVM {
+        /// Exact live entity; absent for aggregate rows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entity_id: Option<i64>,
+        /// 1 = trigger half, 2 = effect half; absent for ordinary choices.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble_half: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble_selected: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble_hovered: Option<bool>,
+        /// Actual assembled text, or the offered half only; never a predicted combination.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub assemble: Option<AssembleComponentVM>,
         pub card_id: String,
         pub name: String,
         pub cost: i64,
@@ -3901,10 +4000,8 @@ pub const MAX_ARENA_RUNS: usize = 500;
 
 /* ═════════════════════════ 卡牌机制标记 ═════════════════════════ */
 
-/// 会在手牌 / 召唤物上展示的机制标记（`src/shared/cardMarkers.ts` 的 `TRACKED_MECHANICS`）。
-///
-/// 值就是炉石日志里的 mechanic 名（全大写下划线），故逐个 `rename`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// 手牌与衍生牌的机制；值域覆盖当前构筑关键词，内部动画 / 触发标签不属于显示机制。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum TrackedMechanic {
     #[serde(rename = "TAUNT")]
@@ -3943,10 +4040,112 @@ pub enum TrackedMechanic {
     Tradeable,
     #[serde(rename = "TITAN")]
     Titan,
+    #[serde(rename = "BATTLECRY")]
+    Battlecry,
+    #[serde(rename = "CHOOSE_ONE")]
+    ChooseOne,
+    #[serde(rename = "INSPIRE")]
+    Inspire,
+    #[serde(rename = "OVERHEAL")]
+    Overheal,
+    #[serde(rename = "SPELLPOWER")]
+    SpellDamage,
+    #[serde(rename = "CANT_ATTACK")]
+    CantAttack,
+    #[serde(rename = "HONORABLE_KILL")]
+    HonorableKill,
+    #[serde(rename = "FRENZY")]
+    Frenzy,
+    #[serde(rename = "ELUSIVE")]
+    Elusive,
+    #[serde(rename = "MAGNETIC")]
+    Magnetic,
+    #[serde(rename = "ECHO")]
+    Echo,
+    #[serde(rename = "FREEZE")]
+    Freeze,
+    #[serde(rename = "COLOSSAL")]
+    Colossal,
+    #[serde(rename = "ENRAGED")]
+    Enrage,
+    #[serde(rename = "START_OF_GAME_KEYWORD")]
+    StartOfGame,
+    #[serde(rename = "INFUSE")]
+    Infuse,
+    #[serde(rename = "TWINSPELL")]
+    Twinspell,
+    #[serde(rename = "EXCAVATE")]
+    Excavate,
+    #[serde(rename = "QUICKDRAW")]
+    Quickdraw,
+    #[serde(rename = "CORRUPT")]
+    Corrupt,
+    #[serde(rename = "CORRUPTED_CARD")]
+    Corrupted,
+    #[serde(rename = "SIDE_QUEST")]
+    SideQuest,
+    #[serde(rename = "QUEST")]
+    Quest,
+    #[serde(rename = "SILENCE")]
+    Silence,
+    #[serde(rename = "STARSHIP_PIECE")]
+    StarshipPiece,
+    #[serde(rename = "SPELLBURST")]
+    Spellburst,
+    #[serde(rename = "GIGANTIFY")]
+    Gigantify,
+    #[serde(rename = "MINIATURIZE")]
+    Miniaturize,
+    #[serde(rename = "MANATHIRST")]
+    Manathirst,
+    #[serde(rename = "DREDGE")]
+    Dredge,
+    #[serde(rename = "OVERKILL")]
+    Overkill,
+    #[serde(rename = "MEGA_WINDFURY")]
+    MegaWindfury,
+    #[serde(rename = "REWIND")]
+    Rewind,
+    #[serde(rename = "KINDRED")]
+    Kindred,
+    #[serde(rename = "HERALD")]
+    Herald,
+    #[serde(rename = "FINALE")]
+    Finale,
+    #[serde(rename = "QUESTLINE")]
+    Questline,
+    #[serde(rename = "FABLED")]
+    Fabled,
+    #[serde(rename = "FABLED_PLUS")]
+    FabledPlus,
+    #[serde(rename = "PREPARE")]
+    Prepare,
+    #[serde(rename = "TOURIST")]
+    Tourist,
+    #[serde(rename = "SHATTER")]
+    Shatter,
+    #[serde(rename = "CASTS_WHEN_DRAWN")]
+    WhenDrawn,
+    #[serde(rename = "DORMANT")]
+    Dormant,
+    #[serde(rename = "IMMUNE")]
+    Immune,
+    #[serde(rename = "IMMUNE_WHILE_ATTACKING")]
+    ImmuneWhileAttacking,
+    #[serde(rename = "ADAPT")]
+    Adapt,
+    #[serde(rename = "RECRUIT")]
+    Recruit,
+    #[serde(rename = "IMBUE")]
+    Imbue,
+    #[serde(rename = "ASSEMBLE")]
+    Assemble,
+    #[serde(rename = "INVOKE")]
+    Invoke,
 }
 
-/// 与 TS `TRACKED_MECHANICS` 同序同集。
-pub const TRACKED_MECHANICS: [TrackedMechanic; 18] = {
+/// 标记展示的稳定顺序；完整列表进入契约，紧凑布局由渲染层处理。
+pub const TRACKED_MECHANICS: [TrackedMechanic; 69] = {
     use TrackedMechanic as M;
     [
         M::Taunt,
@@ -3967,8 +4166,79 @@ pub const TRACKED_MECHANICS: [TrackedMechanic; 18] = {
         M::Forge,
         M::Tradeable,
         M::Titan,
+        M::Battlecry,
+        M::ChooseOne,
+        M::Inspire,
+        M::Overheal,
+        M::SpellDamage,
+        M::CantAttack,
+        M::HonorableKill,
+        M::Frenzy,
+        M::Elusive,
+        M::Magnetic,
+        M::Echo,
+        M::Freeze,
+        M::Colossal,
+        M::Enrage,
+        M::StartOfGame,
+        M::Infuse,
+        M::Twinspell,
+        M::Excavate,
+        M::Quickdraw,
+        M::Corrupt,
+        M::Corrupted,
+        M::SideQuest,
+        M::Quest,
+        M::Silence,
+        M::StarshipPiece,
+        M::Spellburst,
+        M::Gigantify,
+        M::Miniaturize,
+        M::Manathirst,
+        M::Dredge,
+        M::Overkill,
+        M::MegaWindfury,
+        M::Rewind,
+        M::Kindred,
+        M::Herald,
+        M::Finale,
+        M::Questline,
+        M::Fabled,
+        M::FabledPlus,
+        M::Prepare,
+        M::Tourist,
+        M::Shatter,
+        M::WhenDrawn,
+        M::Dormant,
+        M::Immune,
+        M::ImmuneWhileAttacking,
+        M::Adapt,
+        M::Recruit,
+        M::Imbue,
+        M::Assemble,
+        M::Invoke,
     ]
 };
+
+// 同一份值域用于字符串解码，避免为每个枚举分支生成重复的 WASM 错误路径。
+impl<'de> Deserialize<'de> for TrackedMechanic {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MechanicVisitor;
+        impl serde::de::Visitor<'_> for MechanicVisitor {
+            type Value = TrackedMechanic;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a supported card mechanic")
+            }
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                TRACKED_MECHANICS
+                    .into_iter()
+                    .find(|m| m.as_str() == value)
+                    .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Str(value), &self))
+            }
+        }
+        deserializer.deserialize_str(MechanicVisitor)
+    }
+}
 
 /* ═════════════════════════ AppState ═════════════════════════ */
 

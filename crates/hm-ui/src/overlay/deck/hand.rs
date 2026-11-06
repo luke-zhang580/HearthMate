@@ -86,6 +86,13 @@ fn hand_tip_rows(tr: Tr, lang: &str, c: &OwnHandCardVM) -> Vec<(String, String)>
     if let Some(n) = c.turns_in_hand.filter(|n| *n != 0) {
         rows.push((tr.fmt_plural("overlay.oppHandAged", n, &[]), String::new()));
     }
+    if let Some(labels) = &c.keywords {
+        rows.push((
+            tr.get("overlay.keywords"),
+            tr.keyword_labels(labels).join(" · "),
+        ));
+    }
+    tr.assemble_tip(&mut rows, c.assemble.as_ref());
     rows
 }
 
@@ -137,10 +144,14 @@ const SHOW_MY_HAND_SECTION: bool = false;
 
 /// 手牌分区（DECK_ORDER.hand = -1）：折叠头 `.sep.deck-hand-head`（「手牌 N 张」+ 键值表说明）+ 逐行；没有手牌整段不出。
 #[component]
-pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
+pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> AnyView {
+    // 固定关闭的分区在组件边界直接返回，让编译器删除不可达视图和订阅；开启时仍保留完整实现。
+    if !SHOW_MY_HAND_SECTION {
+        return ().into_any();
+    }
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
-    let present = Memo::new(move |_| SHOW_MY_HAND_SECTION && count.get() > 0);
+    let present = Memo::new(move |_| count.get() > 0);
     let collapsed = Memo::new(move |_| ctx.ui.collapsed(OverlayFoldKey::MyHand.as_str()));
     // 行键表（同 [`follow`]：面板不可见时冻结、不订阅卡组，与 `count` 同一份快照）
     let keys = Memo::new_owning(move |prev: Option<Vec<RowKey>>| {
@@ -155,7 +166,7 @@ pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
             hand_keys_step(prev, hand)
         })
     });
-    move || {
+    (move || {
         present.get().then(|| {
             let label = move || {
                 let n = count.get().to_string();
@@ -188,7 +199,8 @@ pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
                 {rows}
             }
         })
-    }
+    })
+    .into_any()
 }
 
 #[component]
@@ -215,6 +227,7 @@ fn HandRow(env: DeckEnv, keys: Memo<Vec<RowKey>>, card_key: RowKey) -> impl Into
                 data,
                 overlay_row_style(),
                 RowExtra {
+                    entity_id: card.with(|c| c.as_ref().and_then(|c| c.entity_id)),
                     flag: ("data-my-hand", Some("1")),
                     order: "-1",
                     tip: None,

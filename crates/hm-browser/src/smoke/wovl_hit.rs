@@ -45,9 +45,8 @@ const RELOAD_KEY: &str = "hmOverlayPanicReloads";
 const RELOAD_SLACK_MS: f64 = 3_000.0;
 /// 悬浮层首帧挂出（同 wovl 起页的等待条件）。
 const MOUNTED: &str = "!!document.querySelector('#mulligan-options .mulligan-card-stats')";
-/// 卡组面板拖动位移（朝视口中线取号）。横向只挪 20 px：夹具在留牌期，hm-ui 落位要避让留牌评分格（layout.rs
-/// `mulligan_avoid_rects`，TS `mulliganAvoidRects` 对等，有意为之）；原先横挪 160 px 压到评分格的横向范围，松手回显后
-/// 面板被推到格下（y 168 → 280），判成「没停在拖到处」（10-10 编排者单跑定位）。
+/// 卡组面板拖动位移（朝视口中线取号）。本场景用小位移核对命中矩形；留牌评分格显示时的大幅拖动
+/// 由 OVERLAY-PANEL-DRAG 覆盖，用户手动落点优先于默认布局的自动避让。
 const DRAG_DX: f64 = 20.0;
 const DRAG_DY: f64 = 60.0;
 

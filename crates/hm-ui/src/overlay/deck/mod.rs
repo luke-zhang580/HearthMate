@@ -288,7 +288,7 @@ pub(crate) fn DeckPanel(solo: bool) -> AnyView {
     };
 
     view! {
-        <div id="deck-panel" class=panel_root_class(PanelName::Deck, "") data-klass=klass node_ref=root>
+        <div data-card-side="me" id="deck-panel" class=panel_root_class(PanelName::Deck, "") data-klass=klass node_ref=root>
             <div class="panel-header">
                 <DeckTitleRow header=header/>
                 <DeckSubRow env=env header=header/>

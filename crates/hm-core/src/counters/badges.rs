@@ -441,6 +441,18 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             plain,
         ),
         // :1109
+        C::SecretsTriggered => card_counter(
+            x,
+            s.n(
+                c.my_secrets_triggered.unwrap_or(0),
+                c.opp_secrets_triggered.unwrap_or(0),
+            ),
+            s.on(
+                c.my_secrets_triggered_synergy,
+                c.opp_secrets_triggered_synergy,
+            ),
+            plain,
+        ),
         C::Holy => card_counter(
             x,
             s.n(c.my_holy, c.opp_holy),
@@ -1694,7 +1706,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 60);
+        assert_eq!(s.counter_modes.len(), 61);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

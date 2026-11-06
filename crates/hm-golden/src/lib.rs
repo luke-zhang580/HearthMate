@@ -16,6 +16,41 @@ use std::path::{Path, PathBuf};
 /// 金标重放用的内存卡库（`FixtureCardsDb` / `SharedCardsDb`，两份对拍共用）。
 pub mod cards_fixture;
 
+/// Read a repository JSON input without altering its contents.
+pub fn repo_json(path: &str) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(repo_root().join(path)).expect("fixture JSON file"))
+        .expect("fixture JSON")
+}
+
+/// Load the repository rule tables for a scenario.
+pub fn load_rules() -> Box<hm_core::rules::RuleSet> {
+    Box::new(hm_core::rules::RuleSet::load(&rules_dir()))
+}
+
+/// Stable pipe-separated rows for a JSON object. Field names, defaults and
+/// expected digests belong to the caller; booleans use 0/1 for wire inventories.
+pub fn json_rows(
+    rows: &serde_json::Map<String, serde_json::Value>,
+    fields: &[(&str, &str)],
+) -> Vec<String> {
+    let mut result: Vec<_> = rows
+        .iter()
+        .map(|(id, value)| {
+            std::iter::once(id.clone())
+                .chain(fields.iter().map(|(field, default)| match &value[*field] {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Bool(b) => u8::from(*b).to_string(),
+                    serde_json::Value::Null => (*default).into(),
+                    other => other.to_string(),
+                }))
+                .collect::<Vec<_>>()
+                .join("|")
+        })
+        .collect();
+    result.sort();
+    result
+}
+
 /// 金标根目录：仓库根的 `fixtures/golden`。
 ///
 /// `CARGO_MANIFEST_DIR` 指向 `crates/hm-golden`，向上两级即仓库根。
@@ -26,6 +61,12 @@ pub fn golden_root() -> PathBuf {
         .join("..")
         .join("fixtures")
         .join("golden")
+}
+
+/// Historical replay input pinned to MANIFEST.cardsSnapshot; independent of live bundles.
+#[must_use]
+pub fn replay_snapshot() -> PathBuf {
+    golden_root().join("cards/cards-snapshot-255026.json.gz")
 }
 
 /// 取金标根目录；**不存在就直接失败**（C3-01）。

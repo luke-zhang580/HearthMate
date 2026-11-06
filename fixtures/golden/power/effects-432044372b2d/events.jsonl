@@ -26,6 +26,7 @@
 {"active":false,"type":"mulligan"}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
+{"blockSeq":1,"entityId":51,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"UNG_028","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":51,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SECRET","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":5,"2":0},"type":"counts"}
 {"cardId":"UNG_028","cardType":"SPELL","controller":1,"entityId":51,"tag":"QUEST_PROGRESS_TOTAL","type":"entityTag","value":6,"zone":"SECRET"}

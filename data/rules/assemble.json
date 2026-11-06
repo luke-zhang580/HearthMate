@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.assemble/1",
-  "gameBuild": "255026",
-  "verified": "2026-10-18",
-  "src": "https://github.com/HearthSim/hsdata/blob/be4ef28ef9bd9e613045d495138061ba31a6d2f9/CardDefs.xml",
-  "sourceSha256": "d55d66eee4cd97a5114ef7c7db0e486601f92154f9415fa901e5a714d9445e62",
+  "gameBuild": "256589",
+  "verified": "2026-11-04",
+  "src": "https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml",
+  "sourceSha256": "420224a8c02eeea4ce7d3f1b39f50d5754b2b869118d4d215ef7c5ca1526594c",
   "rulesSource": "https://www.reddit.com/r/hearthstone/comments/1whw4cv/reign_of_the_black_empire_how_does_this_work/",
   "components": {
     "AV_337": {
@@ -109,11 +109,11 @@
     "BE_207": {
       "en": [
         "Reborn Deathrattle:",
-        "Give all minions in your hand +1/+1."
+        "Give all minions in your hand +1 Attack."
       ],
       "zh": [
         "复生。亡语：",
-        "使你手牌中的所有随从牌获得+1/+1。"
+        "使你手牌中的所有随从牌获得+1攻击力。"
       ]
     },
     "BE_255": {
@@ -1186,16 +1186,6 @@
         "随机对两个敌人造成1点伤害。"
       ]
     },
-    "CORE_RLK_121": {
-      "en": [
-        "After a friendly Undead dies,",
-        "draw a card."
-      ],
-      "zh": [
-        "在一个友方亡灵死亡后，",
-        "抽一张牌。"
-      ]
-    },
     "CORE_RLK_657": {
       "en": [
         "Rush Battlecry and Deathrattle:",
@@ -1224,16 +1214,6 @@
       "zh": [
         "战吼：",
         "下个回合你的对手法术的法力值消耗增加（1）点。"
-      ]
-    },
-    "CORE_SW_047": {
-      "en": [
-        "Divine Shield After a friendly minion loses Divine Shield,",
-        "give a minion in your hand +5/+5."
-      ],
-      "zh": [
-        "圣盾。在一个友方随从失去圣盾后，",
-        "使你手牌中的一张随从牌获得+5/+5。"
       ]
     },
     "CORE_SW_072": {
@@ -2366,16 +2346,6 @@
         "在本局对战中，使你的白银之手新兵获得+1攻击力。"
       ]
     },
-    "MEND_801": {
-      "en": [
-        "Divine Shield After this loses Divine Shield,",
-        "give your Silver Hand Recruits +1 Health this game."
-      ],
-      "zh": [
-        "圣盾。在本随从失去圣盾后，",
-        "在本局对战中，使你的白银之手新兵获得+1生命值。"
-      ]
-    },
     "MEND_803": {
       "en": [
         "Battlecry:",
@@ -2486,16 +2456,6 @@
         "随机对两个敌人造成1点伤害。"
       ]
     },
-    "RLK_121": {
-      "en": [
-        "After a friendly Undead dies,",
-        "draw a card."
-      ],
-      "zh": [
-        "在一个友方亡灵死亡后，",
-        "抽一张牌。"
-      ]
-    },
     "RLK_223": {
       "en": [
         "Reborn Battlecry and Deathrattle:",
@@ -2564,16 +2524,6 @@
       "zh": [
         "战吼：",
         "下个回合你的对手法术的法力值消耗增加（1）点。"
-      ]
-    },
-    "SW_047": {
-      "en": [
-        "Divine Shield After a friendly minion loses Divine Shield,",
-        "give a minion in your hand +5/+5."
-      ],
-      "zh": [
-        "圣盾。在一个友方随从失去圣盾后，",
-        "使你手牌中的一张随从牌获得+5/+5。"
       ]
     },
     "SW_072": {
@@ -2776,16 +2726,6 @@
         "随机获取一张传说随从牌，其法力值消耗减少（1）点。"
       ]
     },
-    "TIME_720": {
-      "en": [
-        "Taunt Battlecry:",
-        "Double this minion's Health."
-      ],
-      "zh": [
-        "嘲讽。战吼：",
-        "本随从的生命值翻倍。"
-      ]
-    },
     "TIME_871": {
       "en": [
         "Taunt Battlecry:",
@@ -2804,16 +2744,6 @@
       "zh": [
         "突袭。战吼：",
         "用随机的法力值消耗为（1）的随从填满你对手的面板。"
-      ]
-    },
-    "TLC_220": {
-      "en": [
-        "After you summon an Elemental,",
-        "deal 3 damage to a random enemy."
-      ],
-      "zh": [
-        "在你召唤一个元素后，",
-        "随机对一个敌人造成3点伤害。"
       ]
     },
     "TLC_225": {
@@ -3307,6 +3237,171 @@
         "race": "BEAST"
       },
       "secondary": {}
+    }
+  },
+  "relationsGameBuild": "256589",
+  "relationsSourceSha256": "420224a8c02eeea4ce7d3f1b39f50d5754b2b869118d4d215ef7c5ca1526594c",
+  "relationOverrides": {
+    "FIR_927": {
+      "halves": [
+        [
+          {
+            "kind": "printed"
+          }
+        ],
+        []
+      ],
+      "staticHalf": null
+    },
+    "FIR_952": {
+      "halves": [
+        [
+          {
+            "kind": "printed"
+          }
+        ],
+        [
+          {
+            "kind": "pool",
+            "filter": {
+              "source": "hand",
+              "type": "SPELL",
+              "excludeSelf": false,
+              "spellSchool": "FEL"
+            },
+            "presentation": "affected",
+            "affect": "costReduce"
+          }
+        ]
+      ],
+      "staticHalf": null
+    },
+    "BE_749": {
+      "halves": [
+        [
+          {
+            "kind": "printed"
+          }
+        ],
+        []
+      ],
+      "staticHalf": null
+    },
+    "TIME_037": {
+      "halves": [
+        [
+          {
+            "kind": "printed"
+          }
+        ],
+        [
+          {
+            "kind": "pool",
+            "filter": {
+              "source": "hand",
+              "type": "MINION",
+              "excludeSelf": false
+            },
+            "presentation": "affected",
+            "affect": "buff"
+          }
+        ]
+      ],
+      "staticHalf": null
+    },
+    "DINO_434": {
+      "halves": [
+        [
+          {
+            "kind": "pool",
+            "filter": {
+              "anyClass": true,
+              "cost": 1,
+              "type": "MINION",
+              "excludeSelf": false
+            },
+            "presentation": "genpool"
+          }
+        ],
+        [
+          {
+            "kind": "pool",
+            "filter": {
+              "anyClass": true,
+              "cost": 1,
+              "type": "SPELL",
+              "excludeSelf": false
+            },
+            "presentation": "genpool"
+          }
+        ]
+      ],
+      "staticHalf": null
+    },
+    "TLC_226": {
+      "halves": [
+        [
+          {
+            "kind": "printed"
+          }
+        ],
+        []
+      ],
+      "staticHalf": null
+    },
+    "BE_270": {
+      "halves": [
+        [
+          {
+            "kind": "printed"
+          }
+        ],
+        []
+      ],
+      "staticHalf": 2
+    },
+    "JAIL_462": {
+      "halves": [
+        [
+          {
+            "kind": "printed"
+          }
+        ],
+        []
+      ],
+      "staticHalf": null
+    },
+    "JAIL_379": {
+      "halves": [
+        [
+          {
+            "kind": "printed"
+          }
+        ],
+        []
+      ],
+      "staticHalf": null
+    },
+    "BE_550": {
+      "halves": [
+        [],
+        []
+      ],
+      "staticHalf": null
+    },
+    "CATA_300": {
+      "halves": [
+        [],
+        []
+      ],
+      "staticHalf": null
+    },
+    "CATA_488": {
+      "halves": [
+        [],
+        []
+      ],
+      "staticHalf": null
     }
   }
 }

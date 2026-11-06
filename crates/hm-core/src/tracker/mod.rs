@@ -129,21 +129,28 @@
 //! （trait 上的 `secrets_of_class` 拿不到规则表，同名多版本会挑错版本；两条路共用同一份
 //! 缓存，先调哪条哪条的结果就被缓存），以及定时器（见上「已知语义差异」第 1 条）。
 
+mod assemble;
+mod assemble_related;
 pub mod bg_api;
 mod bg_impl;
+pub mod card_details;
 pub mod constructed;
 pub mod counters;
 pub mod deck;
 pub mod decks_impl;
 pub mod deckstring_impl;
+pub mod live_assemble;
 pub mod match_;
 pub mod model;
 /// 调度记录的取数状态机与调度建议（WP-4B，F1-02）。
 pub mod mulligan;
 pub mod opp;
+mod origin;
 pub mod pools;
 pub mod reconnect;
 pub mod related;
+mod relative_pools;
+mod rewind;
 pub mod rules_api;
 mod rules_impl;
 pub mod secrets;
@@ -168,7 +175,7 @@ use bg_api::{BgCtx, BgOps, BgReadCtx, NoBg};
 use deck::{DeckstringCodec, NoDeckstring};
 
 use model::{
-    effect_kind_order, empty_game, is_battlegrounds_type, is_unrecorded_game_type,
+    effect_kind_order, empty_game, is_battlegrounds_type, is_unrecorded_game_type, push_effect_vm,
     unsupported_game_mode, DeckIndex, MAX_PENDING,
 };
 use reconnect::{reconnect_snapshot_usable, ReconnectSnapshot, RECONNECT_SNAPSHOT_TTL_MS};
@@ -322,7 +329,7 @@ pub trait ArchetypeDb: Send + Sync {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct TurnHistory {
     active: Option<i64>,
     my_completed: Option<i64>,
@@ -335,6 +342,11 @@ struct TurnHistory {
 /// TS 里的 `implements BgHost, CsHost, …` 八个宿主接口在 Rust 侧不存在：
 /// 子模块不再是对象，只是 `impl Tracker` 的分块。
 pub struct Tracker {
+    action_checkpoint: Option<rewind::ActionCheckpoint>,
+    live_assembly: Option<live_assemble::LiveAssemblyCapture>,
+    hidden_assembly_choice: Option<(i64, i64)>,
+    closed_assembly_choice: Option<(i64, i64)>,
+    assembly_generation: u64,
     /* ── 对局会话 ── */
     /// 构筑对局会话。`reset_after_game` 整份换成 `Default`。
     pub cs: ConstructedSession,
@@ -455,6 +467,11 @@ impl Tracker {
     pub fn new(cards: Box<dyn CardsDb>) -> Self {
         Self {
             cs: ConstructedSession::default(),
+            action_checkpoint: None,
+            live_assembly: None,
+            hidden_assembly_choice: None,
+            closed_assembly_choice: None,
+            assembly_generation: 0,
             turn_history: TurnHistory::default(),
             played_card_types: IndexMap::new(),
             bg: BgSession::default(),
@@ -587,6 +604,10 @@ impl Tracker {
         for ev in events {
             self.on_power(ev);
         }
+        // BLOCK_END can seal a previously emitted Zone without emitting another
+        // event. Resolve it even for an empty final batch.
+        self.settle_spell_casts();
+        self.settle_play_secret_elims();
         self.catchup = false;
         // 追赶解析结束时：已离开对局场景，或重放出的对局已结束 → 清残留
         if catchup && catchup_final {
@@ -628,6 +649,8 @@ impl Tracker {
 
     /// 场景切换（TS `loading.onChange`）。
     pub fn on_scene(&mut self, scene: Option<String>) {
+        self.settle_spell_casts();
+        self.settle_play_secret_elims();
         let prev = self.scene.take();
         self.scene = scene;
         // 对局结束离开战斗场景：清空上一局的残留状态。
@@ -727,6 +750,8 @@ impl Tracker {
 
     /// 清空一局对局的全部状态（TS `resetAfterGame`）。
     fn reset_after_game(&mut self) {
+        self.action_checkpoint = None;
+        self.invalidate_live_assembly();
         self.cs = ConstructedSession::default();
         self.turn_history = TurnHistory::default();
         self.played_card_types.clear();
@@ -777,6 +802,9 @@ impl Tracker {
 
     /// 解析器事件入口（TS `onPower`）。
     pub fn on_power(&mut self, ev: &PowerEvent) {
+        // Settle before checkpoints and turn changes so the frozen contribution
+        // belongs to the same turn in line-by-line and whole-batch playback.
+        self.settle_spell_casts();
         match ev {
             PowerEvent::GameStart { .. } => self.on_game_start(ev),
             PowerEvent::GameMeta { .. } => self.on_game_meta(ev),
@@ -801,6 +829,7 @@ impl Tracker {
             }
             PowerEvent::GameOver { .. } => self.on_game_over(ev),
             PowerEvent::Fatigue { .. }
+            | PowerEvent::SecretTriggered { .. }
             | PowerEvent::PlayerTag { .. }
             | PowerEvent::Discover { .. }
             | PowerEvent::DiscoverEnd { .. }
@@ -816,6 +845,8 @@ impl Tracker {
             | PowerEvent::Attack { .. }
             | PowerEvent::Damage { .. }
             | PowerEvent::EntityTag { .. }
+            | PowerEvent::ActionCheckpoint { .. }
+            | PowerEvent::ActionRollback { .. }
             | PowerEvent::Rewind { .. } => {
                 if self.cs.my_player_id == 0 {
                     // 环形缓冲：满则丢最旧；localPlayer 到达后按原顺序重放（含 turn）。
@@ -901,6 +932,8 @@ impl Tracker {
         };
         // 客户端内断线重连（L2）：同一局重打 CREATE_GAME + 全量实体快照。
         if *reconnect == Some(true) && self.cs.game.in_game {
+            self.cs.play_timeline.mark_cast_history_incomplete();
+            self.cs.origin_history.mark_incomplete();
             self.cs.game.during_mulligan = Some(false);
             // 重打的全量快照不是起手（WP-4B）：调度记录到此为止
             self.cs.mulligan_capture.freeze();
@@ -944,6 +977,9 @@ impl Tracker {
         };
         self.reset_after_game();
         self.cs.game = empty_game(true);
+        if !synthesized && !reconnect_after_leave {
+            self.cs.origin_history.begin_game();
+        }
         let stable_session_key = stable_session_key(&self.log_session_key);
         self.cs.match_source_key = match (stable_session_key.as_deref(), log_time.as_deref()) {
             (Some(key), Some(lt)) if !key.is_empty() => Some(match_::match_source_key(key, lt)),
@@ -986,6 +1022,12 @@ impl Tracker {
                 }
                 self.cs.counts.my_deck = my_deck_count.max(0);
             }
+        }
+        if synthesized || reconnect_after_leave {
+            // A restored oracle only proves observed history. It cannot rule
+            // out casts during the disconnected interval.
+            self.cs.play_timeline.mark_cast_history_incomplete();
+            self.cs.origin_history.mark_incomplete();
         }
         // 真实 CREATE_GAME 与已消费 / 已过期的快照都在这里作废
         self.reconnect_snapshot = None;
@@ -1546,12 +1588,22 @@ impl Tracker {
             if let Some(m) = mine {
                 vm.my_hero_hp = Some(m.hp);
                 vm.my_hero_max_hp = Some(m.max_hp);
-                vm.my_hero_armor = Some(m.armor);
+                vm.my_hero_armor = self
+                    .cs
+                    .hero_vitals
+                    .get(&my_pid)
+                    .filter(|v| v.armor_known)
+                    .map(|_| m.armor);
             }
             if let Some(o) = opp {
                 vm.opp_hero_hp = Some(o.hp);
                 vm.opp_hero_max_hp = Some(o.max_hp);
-                vm.opp_hero_armor = Some(o.armor);
+                vm.opp_hero_armor = self
+                    .cs
+                    .hero_vitals
+                    .get(&opp_pid)
+                    .filter(|v| v.armor_known)
+                    .map(|_| o.armor);
             }
             if let Some(m) = my_mana {
                 vm.my_mana = Some(m);
@@ -1561,6 +1613,15 @@ impl Tracker {
                 vm.opp_mana = Some(m);
                 vm.opp_mana_max = self.cs.mana.get(&opp_pid).copied();
             }
+            let hero_keywords = |pid| {
+                self.cs
+                    .hero_entity_id
+                    .get(&pid)
+                    .and_then(|eid| self.cs.current_keywords(*eid))
+                    .filter(|labels| !labels.is_empty())
+            };
+            vm.my_hero_keywords = hero_keywords(my_pid);
+            vm.opp_hero_keywords = hero_keywords(opp_pid);
             vm.my_hero_atk = self.cs.hero_atk.get(&my_pid).copied().filter(|a| *a > 0);
             vm.opp_hero_atk = self.cs.hero_atk.get(&opp_pid).copied().filter(|a| *a > 0);
             vm.my_spell_power = self.cs.spell_power.get(&my_pid).copied().filter(|a| *a > 0);
@@ -1571,6 +1632,8 @@ impl Tracker {
                 .copied()
                 .filter(|a| *a > 0);
         } else {
+            vm.my_hero_keywords = None;
+            vm.opp_hero_keywords = None;
             vm.my_hero_hp = None;
             vm.my_hero_max_hp = None;
             vm.my_hero_armor = None;
@@ -1592,6 +1655,12 @@ impl Tracker {
     /// TS `discoverVM`。
     #[must_use]
     pub fn discover_vm(&self) -> Option<DiscoverVM> {
+        if let Some(assembly) = self.live_assemble_vm() {
+            return Some(assembly);
+        }
+        if self.assembly_choice_hidden() {
+            return None;
+        }
         let d = self.cs.discover.as_ref()?;
         if d.cards.is_empty() {
             return None;
@@ -1618,6 +1687,9 @@ impl Tracker {
                     let card = self.cards.get_by_alias(&c.card_id);
                     let in_arena_pool = arena_gate && self.arena_discover_has(&c.card_id);
                     DiscoverCardVM {
+                        entity_id: Some(c.entity_id),
+                        assemble_half: self.assemble_choice_half(c.entity_id),
+                        assemble: self.assemble_choice_text(c.entity_id, &c.card_id),
                         card_id: c.card_id.clone(),
                         name: card.map_or_else(|| c.card_id.clone(), |x| x.name.clone()),
                         cost: card.map_or(0, |x| x.cost),
@@ -1632,6 +1704,7 @@ impl Tracker {
     /// TS `effectsVM`。
     #[must_use]
     pub fn effects_vm(&self) -> Option<EffectsVM> {
+        use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectTarget};
         if self.cs.effects.is_empty() {
             return None;
         }
@@ -1641,36 +1714,60 @@ impl Tracker {
             if e.controller <= 0 {
                 continue;
             }
-            let permanent = (e.kind == crate::types::EffectKind::Permanent)
-                .then(|| self.rules.player_effect_of(&e.card_id))
-                .flatten();
-            let display_id = permanent.map_or(e.card_id.as_str(), |rule| rule.card_id.as_str());
-            let card = self.cards.get(display_id);
-            let list = if e.controller == self.cs.my_player_id {
-                &mut mine
-            } else {
-                &mut opp
-            };
-            if let Some(rule) = permanent {
-                if let Some(existing) = list.iter_mut().find(|row| {
-                    row.kind == crate::types::EffectKind::Permanent && row.card_id == display_id
-                }) {
-                    if !rule.unique {
-                        existing.stacks = Some(existing.stacks.unwrap_or(1) + 1);
-                    }
-                    continue;
-                }
+            let player_effect = matches!(
+                e.kind,
+                crate::types::EffectKind::Permanent
+                    | crate::types::EffectKind::Conditional
+                    | crate::types::EffectKind::Temporary
+            )
+            .then(|| self.rules.player_effect_of(&e.card_id))
+            .flatten();
+            if (player_effect.is_some() || e.kind == crate::types::EffectKind::Objective)
+                && self.cs.my_player_id <= 0
+            {
+                continue;
             }
+            let display_id = player_effect.map_or(e.card_id.as_str(), |rule| rule.card_id.as_str());
+            // The public ongoing spell outlives its per-turn charge (e.g. Love Everlasting).
+            // Keep enemy-target debuffs on the affected side as well as the owner's objective.
+            if player_effect.is_some_and(|rule| {
+                rule.mode == PlayerEffectMode::Temporary
+                    && rule.target == PlayerEffectTarget::Controller
+            }) && self.cs.effects.values().any(|source| {
+                source.kind == crate::types::EffectKind::Objective
+                    && source.controller == e.controller
+                    && crate::card_id::strip_set_prefix(&source.card_id)
+                        == crate::card_id::strip_set_prefix(display_id)
+            }) {
+                continue;
+            }
+            let card = self.cards.get(display_id);
             let mut vm = EffectVM {
+                entity_id: player_effect.is_none().then_some(e.entity_id),
                 card_id: display_id.to_owned(),
-                name: card.map_or_else(|| display_id.to_owned(), |c| c.name.clone()),
+                name: card.map_or_else(
+                    || display_id.to_owned(),
+                    |c| {
+                        self.assembled_name(e.entity_id, display_id, &c.name)
+                            .unwrap_or_else(|| c.name.clone())
+                    },
+                ),
                 cost: card.map_or(0, |c| c.cost),
                 kind: e.kind,
+                keywords: self.cs.current_keywords(e.entity_id),
+                assemble: self.assembled_text(e.entity_id, display_id),
                 ..EffectVM::default()
             };
+            if player_effect.is_some_and(|rule| rule.mode == PlayerEffectMode::SpellSchools) {
+                vm.keywords = Some(self.spell_school_charges(e.controller, display_id));
+            }
             if e.kind == crate::types::EffectKind::Quest {
                 vm.progress = Some(e.progress.unwrap_or(0));
                 vm.total = Some(e.total.unwrap_or(0));
+            }
+            if e.kind == crate::types::EffectKind::Objective {
+                vm.progress = e.progress;
+                vm.total = e.total;
             }
             if e.kind == crate::types::EffectKind::Weapon {
                 vm.durability = e.durability;
@@ -1683,7 +1780,19 @@ impl Tracker {
             }
             // WASM 批 4 O-02：武器「攻/剩余耐久」、任务达成
             crate::game_view::decorate_effect(&mut vm);
-            list.push(vm);
+            let controlled_by_me = e.controller == self.cs.my_player_id;
+            let (affects_me, affects_opp) =
+                match player_effect.map_or(PlayerEffectTarget::Controller, |rule| rule.target) {
+                    PlayerEffectTarget::Controller => (controlled_by_me, !controlled_by_me),
+                    PlayerEffectTarget::Opponent => (!controlled_by_me, controlled_by_me),
+                    PlayerEffectTarget::Both => (true, true),
+                };
+            if affects_me {
+                push_effect_vm(&mut mine, vm.clone(), player_effect);
+            }
+            if affects_opp {
+                push_effect_vm(&mut opp, vm, player_effect);
+            }
         }
         let sort = |list: &mut Vec<EffectVM>| {
             list.sort_by(|a, b| {
@@ -1701,6 +1810,57 @@ impl Tracker {
         Some(EffectsVM { mine, opp })
     }
 
+    /// Live enchantments are the charge ledger, including duplicate copies.
+    /// A cast alone does not prove consumption; removal from PLAY does.
+    fn spell_school_charges(&self, controller: i64, card_id: &str) -> Vec<crate::types::UiText> {
+        use crate::rules::deck_affect::PlayerEffectMode;
+        use crate::types::{EffectKind, UiText};
+        // HearthDb SpellSchool 1..7; missing/unrecognized tags remain unknown.
+        const KEYS: [&str; 8] = [
+            "overlay.unknownSpellSchool",
+            "school.ARCANE",
+            "school.FIRE",
+            "school.FROST",
+            "school.NATURE",
+            "school.HOLY",
+            "school.SHADOW",
+            "school.FEL",
+        ];
+        let mut counts = [0_i64; 8];
+        for effect in self.cs.effects.values().filter(|effect| {
+            effect.controller == controller
+                && effect.kind == EffectKind::Conditional
+                && self
+                    .rules
+                    .player_effect_of(&effect.card_id)
+                    .is_some_and(|rule| {
+                        rule.card_id == card_id && rule.mode == PlayerEffectMode::SpellSchools
+                    })
+        }) {
+            let school = self
+                .cs
+                .script_data_num1
+                .get(&effect.entity_id)
+                .and_then(|n| usize::try_from(*n).ok())
+                .filter(|n| (1..=7).contains(n))
+                .unwrap_or(0);
+            counts[school] += 1;
+        }
+        (1..8)
+            .chain(std::iter::once(0))
+            .filter(|school| counts[*school] > 0)
+            .map(|school| {
+                UiText::with_vars(
+                    "overlay.schoolCharges",
+                    [
+                        ("school", UiText::key(KEYS[school])),
+                        ("n", UiText::raw(counts[school].to_string())),
+                    ],
+                )
+            })
+            .collect()
+    }
+
     /// TS `boardVM`。
     #[must_use]
     pub fn board_vm(&self) -> Option<BoardVM> {
@@ -1710,6 +1870,13 @@ impl Tracker {
             self.cs.my_player_id,
             &*self.cards,
             |eid| views::board_combat_snap(&self.cs, eid),
+            |eid| self.cs.current_keywords(eid),
+            |eid, vm| {
+                if let Some(name) = self.assembled_name(eid, &vm.card_id, &vm.name) {
+                    vm.name = name;
+                }
+                vm.assemble = self.assembled_text(eid, &vm.card_id);
+            },
         )
     }
 

@@ -244,6 +244,8 @@ pub fn board_vm_from(
     my_player_id: i64,
     cards: &dyn CardsDb,
     combat_of: impl Fn(i64) -> Option<BoardCombatSnap>,
+    keywords_of: impl Fn(i64) -> Option<Vec<crate::types::UiText>>,
+    decorate: impl Fn(i64, &mut BoardMinionVM),
 ) -> Option<BoardVM> {
     if bg_mode || minions_in_play.is_empty() {
         return None;
@@ -258,10 +260,12 @@ pub fn board_vm_from(
             .map(|h| (h - combat.and_then(|c| c.damage).unwrap_or(0)).max(0));
         let flags = combat.map(|c| c.flags).unwrap_or_default();
         let mut vm = BoardMinionVM {
+            entity_id: Some(*entity_id),
             card_id: m.card_id.clone(),
             name: card.map_or_else(|| m.card_id.clone(), |c| c.name.clone()),
             cost: card.map_or(0, |c| c.cost),
             play_index: m.seq,
+            keywords: keywords_of(*entity_id),
             atk: combat.and_then(|c| c.atk),
             health: hp,
             taunt: flags.taunt.then_some(true),
@@ -284,6 +288,7 @@ pub fn board_vm_from(
         };
         // WASM 批 4 O-02：关键词短标与身材文字
         crate::game_view::decorate_board_minion(&mut vm);
+        decorate(*entity_id, &mut vm);
         if m.controller == my_player_id {
             mine.push(vm);
         } else {
@@ -404,7 +409,8 @@ mod tests {
             constructed_hero_vitals(Some(&HeroVitals {
                 health: None,
                 damage: 3,
-                armor: 1
+                armor: 1,
+                armor_known: true,
             })),
             None
         );
@@ -412,6 +418,7 @@ mod tests {
             health: Some(30),
             damage: 7,
             armor: 2,
+            armor_known: true,
         }))
         .expect("有 health 就有结果");
         assert_eq!((v.hp, v.max_hp, v.armor), (23, 30, 2));
@@ -420,6 +427,7 @@ mod tests {
             health: Some(5),
             damage: 40,
             armor: -3,
+            armor_known: true,
         }))
         .expect("有 health 就有结果");
         assert_eq!((v.hp, v.armor), (0, 0));

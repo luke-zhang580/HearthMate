@@ -110,10 +110,11 @@ pub enum SpecialCounterId {
     DeathrattleSummons,
     /// 亚煞极：本局施放随从实际消耗的法力（F1-01）
     MinionMana,
+    SecretsTriggered,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 60] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 61] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -176,6 +177,7 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 60] = {
         C::CthunAbilities,
         C::DeathrattleSummons,
         C::MinionMana,
+        C::SecretsTriggered,
     ]
 };
 

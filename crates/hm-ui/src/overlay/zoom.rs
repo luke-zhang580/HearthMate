@@ -46,13 +46,18 @@ const SYNERGY_ANY_SEL: &str = ".synergy, .synergy-src, .synergy-locked";
 fn synergy_key_set(card_id: &str, det: &CardDetailVM, possible_ids: &str) -> HashSet<String> {
     let dynamic = det
         .dynamic
-        .as_ref()
-        .map(|d| d.cards.as_slice())
-        .unwrap_or_default();
+        .iter()
+        .filter(|_| det.dynamic_parts.is_none())
+        .chain(det.dynamic_parts.iter().flatten().map(|p| &p.dynamic));
     std::iter::once(card_id)
         .chain(det.related.iter().map(|c| c.card_id.as_str()))
         .chain(det.parents.iter().map(|c| c.card_id.as_str()))
-        .chain(dynamic.iter().map(|c| c.card_id.as_str()))
+        .chain(dynamic.flat_map(|d| {
+            d.cards
+                .iter()
+                .chain(d.branches.iter().flatten().flat_map(|b| &b.cards))
+                .map(|c| c.card_id.as_str())
+        }))
         .chain(possible_ids.split(',').filter(|id| !id.is_empty()))
         .map(|id| strip_set_prefix(id).to_owned())
         .collect()
@@ -481,6 +486,10 @@ pub(crate) fn OverlayZoom() -> impl IntoView {
         ctx.frame.deck.with(|_| ());
         ctx.frame.opp.with(|_| ());
         ctx.frame.grave.with(|_| ());
+        ctx.frame.board.with(|_| ());
+        ctx.frame.effects.with(|_| ());
+        ctx.frame.discover.with(|_| ());
+        ctx.frame.counters.with(|_| ());
         ctx.frame.game.with(|_| ());
         if prev.is_some() {
             request_animation_frame(|| {
@@ -510,6 +519,11 @@ pub(crate) fn OverlayZoom() -> impl IntoView {
                 .with(|s| s.as_ref().map_or(0, |s| s.cards_db.revision))
         })
         .into(),
+        match_started_at: Signal::derive(move || {
+            ctx.frame
+                .game
+                .with(|g| g.as_ref().and_then(|g| g.match_started_at))
+        }),
         frame_tick: ctx.frame.seq.into(),
         frame_key: super::ctx::content_epoch,
         kind: ZoomHostKind::Overlay,

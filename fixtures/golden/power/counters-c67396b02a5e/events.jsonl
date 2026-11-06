@@ -28,6 +28,7 @@
 {"beingPlayed":false,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
 {"cardId":"TST_DRAGON","controller":1,"entityId":40,"premium":0,"type":"reveal","zone":"HAND"}
+{"blockSeq":1,"entityId":40,"type":"actionCheckpoint"}
 {"beingPlayed":true,"cardId":"TST_DRAGON","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"localResolved":true,"logTime":"10:00:00.0000000","myName":"Me#123","result":"WON","turns":1,"type":"gameOver"}

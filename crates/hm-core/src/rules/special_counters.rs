@@ -481,6 +481,11 @@ impl SpecialCounterTables {
             );
             // F1-01：克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」（hsdata `OLD_GOD_CTHUN_TOOLTIP`）
             push(
+                "SECRETS_TRIGGERED_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)secret.*trigger"),
+            );
+            push(
                 "CTHUN_ABILITY_COUNTER_CARDS",
                 HSJSON,
                 RuleExpect::text("(?i)c'thun"),
@@ -531,7 +536,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 51] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 52] = [$($key,)*];
     };
 }
 
@@ -573,6 +578,8 @@ counter_tables! {
     abyssal_curse_tokens => "ABYSSAL_CURSE_TOKENS",
     /// 本局法术总数协同。
     spells_played_counter_cards => "SPELLS_PLAYED_COUNTER_CARDS",
+    /// Sayge / Product 9 / Starstrung Bow：实际触发次数或不同身份。
+    secrets_triggered_counter_cards => "SECRETS_TRIGGERED_COUNTER_CARDS",
     /// 连击牌计数协同（Rhyme Spinner）。
     combo_counter_cards => "COMBO_COUNTER_CARDS",
     /// 他职业牌计数协同（Snatch and Grab / Contraband Stash）。

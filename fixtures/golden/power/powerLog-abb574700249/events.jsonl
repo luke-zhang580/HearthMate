@@ -1,4 +1,4 @@
 {"logTime":"10:00:00.0000000","type":"gameStart"}
-{"cardId":"CS2_120","cardType":"MINION","controller":1,"entityId":40,"tag":"DORMANT","type":"entityTag","value":1,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"CS2_120","cardType":"MINION","controller":1,"deathrattle":false,"dormant":true,"duringMulligan":false,"entityId":40,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
 {"deck":{"1":0},"hand":{"1":0},"type":"counts"}
+{"cardId":"CS2_120","cardType":"MINION","controller":1,"entityId":40,"tag":"DORMANT","type":"entityTag","value":1,"zone":"PLAY"}

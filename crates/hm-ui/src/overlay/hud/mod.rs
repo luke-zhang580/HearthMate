@@ -141,6 +141,7 @@ pub(super) enum TrigChip {
 /// 加上各区块事后补的（行根追加类、行级说明、任务达成、触发 chip、可键盘触达）。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct HudRowData {
+    pub(super) entity_id: Option<i64>,
     pub(super) cost: i64,
     pub(super) name: String,
     /// `.cnt` 文案
@@ -270,6 +271,7 @@ fn trigs_slot(trigs: Vec<TrigChip>) -> Option<impl IntoView> {
 /// 行数据按值给、行内不挂响应式闭包：区块原位重建时 tachys 按值比较，只改变了的那几处。
 pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
     let HudRowData {
+        entity_id,
         cost,
         name,
         right,
@@ -293,6 +295,7 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
         <div
             class=class
             data-card-id=card_id
+            data-entity-id=entity_id.map(|n| n.to_string())
             style:background-image=background
             data-tip=tip.clone()
             title=tip

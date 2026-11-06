@@ -1,5 +1,6 @@
 //! 墓地和持续效果共用逐字段读取器，避免为两侧列表生成整套 serde Visitor。
 
+use hm_contract::badges::CounterBadgeVM;
 use hm_contract::types::{
     DiscoverCardVM, DiscoverVM, EffectVM, EffectsVM, GraveCardVM, GravePoolBadgeVM,
     GravePoolCardVM, GravePoolsVM, GraveVM, SecretCardVM, SecretVM,
@@ -8,6 +9,25 @@ use serde_json::{Error, Value};
 
 use crate::overlay::{OvlBoard, OvlBoardMinion};
 use crate::value_de::{seq_with, Fields};
+
+pub(super) fn counter_badges(v: &Value) -> Result<Vec<CounterBadgeVM>, Error> {
+    seq_with(v, counter_badge)
+}
+
+fn counter_badge(v: &Value) -> Result<CounterBadgeVM, Error> {
+    let f = Fields::of(v, "CounterBadgeVM")?;
+    Ok(CounterBadgeVM {
+        id: f.req("id")?,
+        side: f.req("side")?,
+        tone: f.req("tone")?,
+        label: f.req("label")?,
+        text: f.req("text")?,
+        tip: f.opt("tip")?,
+        visible: f.req("visible")?,
+        danger: f.opt("danger")?,
+        zero: f.opt("zero")?,
+    })
+}
 
 pub(super) fn discover(v: &Value) -> Result<DiscoverVM, Error> {
     let f = Fields::of(v, "DiscoverVM")?;
@@ -24,6 +44,11 @@ fn discover_cards(v: &Value) -> Result<Vec<DiscoverCardVM>, Error> {
 fn discover_card(v: &Value) -> Result<DiscoverCardVM, Error> {
     let f = Fields::of(v, "DiscoverCardVM")?;
     Ok(DiscoverCardVM {
+        entity_id: f.opt("entityId")?,
+        assemble_half: f.opt("assembleHalf")?,
+        assemble_selected: f.opt("assembleSelected")?,
+        assemble_hovered: f.opt("assembleHovered")?,
+        assemble: f.opt_with("assemble", super::cards::assemble_component)?,
         card_id: f.req("cardId")?,
         name: f.req("name")?,
         cost: f.req("cost")?,
@@ -48,6 +73,8 @@ fn board_minions(v: &Value) -> Result<Vec<OvlBoardMinion>, Error> {
 fn board_minion(v: &Value) -> Result<OvlBoardMinion, Error> {
     let f = Fields::of(v, "OvlBoardMinion")?;
     Ok(OvlBoardMinion {
+        entity_id: f.opt("entityId")?,
+        assemble: f.opt_with("assemble", super::cards::assemble_component)?,
         card_id: f.req("cardId")?,
         name: f.req("name")?,
         cost: f.req("cost")?,
@@ -56,6 +83,7 @@ fn board_minion(v: &Value) -> Result<OvlBoardMinion, Error> {
         titan_max: f.opt("titanMax")?,
         marks: f.opt("marks")?,
         atk_hp: f.opt("atkHp")?,
+        keywords: f.opt("keywords")?,
     })
 }
 
@@ -163,6 +191,8 @@ fn effect_rows(v: &Value) -> Result<Vec<EffectVM>, Error> {
 fn effect(v: &Value) -> Result<EffectVM, Error> {
     let f = Fields::of(v, "EffectVM")?;
     Ok(EffectVM {
+        entity_id: f.opt("entityId")?,
+        assemble: f.opt_with("assemble", super::cards::assemble_component)?,
         card_id: f.req("cardId")?,
         name: f.req("name")?,
         cost: f.req("cost")?,
@@ -177,6 +207,7 @@ fn effect(v: &Value) -> Result<EffectVM, Error> {
         uses: f.opt("uses")?,
         atk_durability: f.opt("atkDurability")?,
         done: f.opt("done")?,
+        keywords: f.opt("keywords")?,
     })
 }
 
@@ -200,7 +231,7 @@ mod tests {
     #[test]
     fn board_tree_keeps_play_order_keywords_and_titan_uses() {
         let minion = json!({"cardId":"A", "name":"随从", "cost":4, "playIndex":i64::MAX,
-            "titanUsed":2, "titanMax":4, "atkHp":"4/5",
+            "titanUsed":2, "titanMax":4, "atkHp":"4/5", "keywords":[{"key":"marker.ELUSIVE"}],
             "marks":["taunt","shield","poison","reborn","windfury","stealth",
                 "frozen","dormant","lifesteal","silence","immune","cantAttack"]});
         check(json!({"mine":[minion],"opp":[minion]}), board);
@@ -242,7 +273,7 @@ mod tests {
         for kind in ["weapon", "quest", "location", "permanent"] {
             let row = json!({"cardId":"B", "name":"持续效果", "cost":3, "kind":kind,
                 "stacks":2, "progress":1, "total":3, "durability":2, "damage":1,
-                "atk":3, "cooldown":1, "uses":2, "done":true,
+                "atk":3, "cooldown":1, "uses":2, "done":true, "keywords":[{"key":"marker.LIFESTEAL"}],
                 "atkDurability":{"key":"overlay.weaponDurability", "vars":{"n":{"num":2}}}});
             check(json!({"mine":[row], "opp":[row]}), effects);
         }

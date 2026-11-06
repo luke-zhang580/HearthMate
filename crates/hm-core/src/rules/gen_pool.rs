@@ -29,7 +29,10 @@ use super::data::RuleLoader;
 use super::meta::{rule_table, RuleMetaError, RuleTable};
 
 // 查询条件由卡库接口定义；保留规则模块的既有公开路径。
-pub use crate::cards_db::pool_filter::{GenPoolBranch, GenPoolFilter, GenPoolSource};
+pub use crate::cards_db::pool_filter::{
+    GenPoolBranch, GenPoolCostSource, GenPoolCostState, GenPoolFilter, GenPoolRelativeCost,
+    GenPoolSource, GenPoolTargeting,
+};
 
 /// `CardsDb` 卡 → 生成池判定用的投影（TS 里直接传 `CardData`）。
 #[must_use]
@@ -40,6 +43,7 @@ pub fn gen_pool_card_of(c: &crate::cards_db::CardData) -> GenPoolCard {
         mechanics: c.mechanics.clone(),
         races: c.races.clone(),
         spell_school: c.spell_school.clone(),
+        rune_cost: c.rune_cost.map(|r| [r.blood, r.frost, r.unholy]),
         rarity: c.rarity.clone(),
         cost: c.cost,
         attack: c.attack,
@@ -63,6 +67,9 @@ pub struct GenPoolCard {
     pub races: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_school: Option<String>,
+    /// Blood, Frost, Unholy 的实际符文要求，缺失与零均不匹配符文池。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rune_cost: Option<[i64; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<String>,
     pub cost: i64,
@@ -95,7 +102,7 @@ pub fn gen_pool_needs_klass(filter: &GenPoolFilter) -> bool {
     }
     if filter
         .source
-        .is_some_and(|s| s != GenPoolSource::Collectible)
+        .is_some_and(|s| !matches!(s, GenPoolSource::Collectible | GenPoolSource::Past))
     {
         return false;
     }
@@ -111,6 +118,24 @@ pub fn gen_pool_needs_klass(filter: &GenPoolFilter) -> bool {
 /// 对局内集合（牌库 / 手牌 / 墓地 …）只用这一半（`trackerRelated.zoneMatchesGenPool`）。
 #[must_use]
 pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -> bool {
+    // 状态费用须先由 Tracker 解出，卡库查询不能把缺少状态的条件当作不限费用。
+    if filter.cost_state.is_some()
+        || filter.relative_cost.is_some()
+        || filter.cast_target.is_some()
+        || filter.not_in_initial_deck.is_some()
+        || filter.source == Some(GenPoolSource::Past)
+    {
+        return false;
+    }
+    if filter.exclude_ids.as_ref().is_some_and(|excluded| {
+        card.id.as_deref().is_some_and(|id| {
+            excluded
+                .iter()
+                .any(|other| strip_set_prefix(other) == strip_set_prefix(id))
+        })
+    }) {
+        return false;
+    }
     if let Some(ids) = filter.ids.as_deref().filter(|i| !i.is_empty()) {
         let id = card.id.as_deref().map(strip_set_prefix).unwrap_or_default();
         if id.is_empty() || !ids.iter().any(|x| strip_set_prefix(x) == id) {
@@ -123,6 +148,14 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
             .any(|sub| card_matches_gen_pool_shape(card, &filter.merged_with(sub)));
     }
     if filter.card_type.is_some() && card.card_type != filter.card_type {
+        return false;
+    }
+    if filter.exclude_mechanic.as_ref().is_some_and(|excluded| {
+        card.mechanics
+            .as_deref()
+            .unwrap_or_default()
+            .contains(excluded)
+    }) {
         return false;
     }
     if let Some(types) = filter.types.as_deref().filter(|t| !t.is_empty()) {
@@ -153,6 +186,31 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
     if filter.spell_school.is_some() && card.spell_school != filter.spell_school {
         return false;
     }
+    if let Some(rune) = filter.rune.as_deref() {
+        let cost = card.rune_cost.unwrap_or_default();
+        let present = match rune {
+            "BLOOD" => cost[0] > 0,
+            "FROST" => cost[1] > 0,
+            "UNHOLY" => cost[2] > 0,
+            _ => false,
+        };
+        if !present {
+            return false;
+        }
+    }
+    if filter.multiple_races == Some(true) {
+        let races = card.races.as_deref().unwrap_or_default();
+        if !races.iter().any(|r| r == "ALL") && !races.iter().any(|a| races.iter().any(|b| a != b))
+        {
+            return false;
+        }
+    }
+    if let Some(count) = filter.class_count {
+        let classes: IndexSet<_> = card.classes.iter().flatten().collect();
+        if classes.len() != count {
+            return false;
+        }
+    }
     if filter.rarity.is_some() && card.rarity != filter.rarity {
         return false;
     }
@@ -175,6 +233,9 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
         return false;
     }
     if filter.health.is_some() && card.health != filter.health {
+        return false;
+    }
+    if filter.odd_attack == Some(true) && !card.attack.is_some_and(|a| a % 2 == 1) {
         return false;
     }
     true
@@ -274,6 +335,7 @@ pub struct GenPoolTables {
 fn rule_card_ids(rules: &IndexMap<String, GenPoolFilter>) -> IndexSet<String> {
     fn collect(filter: &GenPoolFilter, ids: &mut IndexSet<String>) {
         ids.extend(filter.ids.iter().flatten().cloned());
+        ids.extend(filter.exclude_ids.iter().flatten().cloned());
         for sub in filter.any.iter().flatten() {
             collect(sub, ids);
         }

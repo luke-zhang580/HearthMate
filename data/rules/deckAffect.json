@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.deckAffect/1",
-  "gameBuild": "255026",
+  "gameBuild": "256589",
   "generatedAt": "2026-09-19",
-  "src": "HSJSON enUS cards.json",
-  "verified": "2026-10-14",
+  "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05)",
+  "verified": "2026-11-05",
   "rules": {
     "EX1_145": {
       "affect": "costReduce",
@@ -106,13 +106,795 @@
       "source": "hand",
       "type": "SPELL",
       "spellSchool": "SHADOW"
-    }
+    },
+    "CATA_820t2": {"affect": "buff", "source": "hand", "type": "MINION"}
   },
   "playerEffects": {
-    "BE_209e2": { "cardId": "BE_209", "unique": true },
-    "BE_250e": { "cardId": "BE_250", "unique": true },
-    "BE_565e": { "cardId": "BE_565", "unique": true },
-    "BE_852e": { "cardId": "BE_852", "unique": false }
+    "AT_086e": {
+      "cardId": "AT_086",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "AV_109e": {
+      "cardId": "AV_109",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "BAR_705e": {
+      "cardId": "BAR_705",
+      "unique": true,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "BAR_854e": {
+      "cardId": "BAR_854",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "BE_008e": {
+      "cardId": "BE_008",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "BE_009t1e": {
+      "cardId": "BE_009t1",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "BE_209e2": {
+      "cardId": "BE_209",
+      "unique": true
+    },
+    "BE_221e": {
+      "cardId": "BE_221",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "BE_222e": {
+      "cardId": "BE_222",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "BE_223e": {
+      "cardId": "BE_223",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "BE_250e": {
+      "cardId": "BE_250",
+      "unique": true
+    },
+    "BE_327te": {
+      "cardId": "BE_327t1",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "BE_337e2": {
+      "cardId": "BE_337",
+      "unique": false,
+      "mode": "spellSchools"
+    },
+    "BE_557e2": {
+      "cardId": "BE_557",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "BE_565e": {
+      "cardId": "BE_565",
+      "unique": true
+    },
+    "BE_784t4e": {
+      "cardId": "BE_784t4",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "BE_852e": {
+      "cardId": "BE_852",
+      "unique": false
+    },
+    "BE_EVENT_100e": {
+      "cardId": "BE_EVENT_100",
+      "unique": true,
+      "mode": "temporary"
+    },
+    "BE_EVENT_101e": {
+      "cardId": "BE_EVENT_101",
+      "unique": true,
+      "mode": "temporary"
+    },
+    "BT_416e": {
+      "cardId": "CORE_BT_416",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "BT_753e": {
+      "cardId": "BT_753",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "CAP_406e": {
+      "cardId": "CAP_406",
+      "unique": false
+    },
+    "CATA_001e": {
+      "cardId": "CORE_CATA_001",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "CATA_180e": {
+      "cardId": "CATA_180",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "CATA_216e": {
+      "cardId": "CATA_216",
+      "unique": false
+    },
+    "CATA_301e": {
+      "cardId": "CATA_301",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "CATA_307e": {
+      "cardId": "CATA_307",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "CATA_553e": {
+      "cardId": "CATA_553",
+      "unique": false
+    },
+    "CATA_591e": {
+      "cardId": "CATA_591",
+      "unique": false
+    },
+    "CS3_008e": {
+      "cardId": "CS3_008",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "DAL_081e": {
+      "cardId": "DAL_081",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "DEEP_020e": {
+      "cardId": "DEEP_020",
+      "unique": false
+    },
+    "DMF_511e": {
+      "cardId": "DMF_511",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "DMF_512e": {
+      "cardId": "DMF_512",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "DRG_074e": {
+      "cardId": "DRG_074",
+      "unique": true,
+      "mode": "temporary"
+    },
+    "DRG_401e": {
+      "cardId": "DRG_401",
+      "unique": false,
+      "mode": "temporary",
+      "target": "both"
+    },
+    "EDR_482e": {
+      "cardId": "EDR_482",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "EDR_483e": {
+      "cardId": "EDR_483",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "EDR_489e2": {
+      "cardId": "EDR_489",
+      "unique": true,
+      "mode": "conditional"
+    },
+    "EDR_847e": {
+      "cardId": "EDR_847",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "ETC_106e": {
+      "cardId": "ETC_106",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "ETC_330e1": {
+      "cardId": "ETC_330",
+      "unique": false
+    },
+    "ETC_335e": {
+      "cardId": "ETC_335",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "ETC_367e": {
+      "cardId": "ETC_367",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "ETC_371e1": {
+      "cardId": "ETC_371",
+      "unique": false
+    },
+    "ETC_813e": {
+      "cardId": "ETC_813",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "ETC_831e": {
+      "cardId": "ETC_831",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "EX1_128e": {
+      "cardId": "EX1_128",
+      "unique": true,
+      "mode": "temporary"
+    },
+    "EX1_145o": {
+      "cardId": "CORE_EX1_145",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "FP1_030e": {
+      "cardId": "FP1_030",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "GDB_121e": {
+      "cardId": "GDB_121",
+      "unique": false
+    },
+    "GDB_122e2": {
+      "cardId": "GDB_122",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_135e": {
+      "cardId": "GDB_135",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_229e": {
+      "cardId": "GDB_229",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_232e": {
+      "cardId": "GDB_232",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_333e": {
+      "cardId": "GDB_333",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_444e": {
+      "cardId": "GDB_444",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_450e": {
+      "cardId": "GDB_450",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_455e": {
+      "cardId": "GDB_455",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_720e": {
+      "cardId": "GDB_720",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_861e": {
+      "cardId": "GDB_861",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_873e": {
+      "cardId": "GDB_873",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_874e": {
+      "cardId": "GDB_874",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GDB_875e": {
+      "cardId": "GDB_875",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "GIL_203e": {
+      "cardId": "GIL_203",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "GIL_665e": {
+      "cardId": "GIL_665",
+      "unique": true,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "ICC_827e3": {
+      "cardId": "ICC_827",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "JAIL_122e5": {
+      "cardId": "JAIL_122",
+      "unique": false
+    },
+    "JAIL_509e": {
+      "cardId": "JAIL_509",
+      "unique": false
+    },
+    "JAM_006e": {
+      "cardId": "JAM_006",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "JAM_026e": {
+      "cardId": "JAM_026",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "JAM_034e": {
+      "cardId": "JAM_034",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "MAW_014e2": {
+      "cardId": "MAW_014",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "MIS_902e": {
+      "cardId": "MIS_902",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "NEW1_029e": {
+      "cardId": "NEW1_029",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "REV_378e": {
+      "cardId": "REV_378",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "REV_504e": {
+      "cardId": "REV_504",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "REV_960e": {
+      "cardId": "REV_960",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "RLK_207e": {
+      "cardId": "RLK_207",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "RLK_527e2": {
+      "cardId": "RLK_527",
+      "unique": true,
+      "mode": "temporary"
+    },
+    "RLK_656e": {
+      "cardId": "RLK_656",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "RLK_706e3": {
+      "cardId": "RLK_706",
+      "unique": false
+    },
+    "SCH_158e": {
+      "cardId": "SCH_158",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SCH_233e": {
+      "cardId": "SCH_233",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SCH_237e": {
+      "cardId": "SCH_237",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SCH_250e": {
+      "cardId": "SCH_250",
+      "unique": true,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "SCH_270e": {
+      "cardId": "SCH_270",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SCH_300e": {
+      "cardId": "SCH_300",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SCH_305e2": {
+      "cardId": "SCH_305",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "SCH_333e": {
+      "cardId": "SCH_333",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SCH_713e": {
+      "cardId": "SCH_713",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "SC_002e": {
+      "cardId": "SC_002",
+      "unique": false
+    },
+    "SC_751e": {
+      "cardId": "SC_751",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SC_755e2": {
+      "cardId": "SC_755",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SC_759e": {
+      "cardId": "SC_759",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "SW_462e": {
+      "cardId": "SW_462",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TID_719e": {
+      "cardId": "TID_719",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "TID_744e": {
+      "cardId": "TID_744",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "TIME_005t8e": {
+      "cardId": "TIME_005t8",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TIME_446e": {
+      "cardId": "TIME_446",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TIME_716e3": {
+      "cardId": "TIME_716",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "TLC_232e": {
+      "cardId": "TLC_232",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TLC_250e": {
+      "cardId": "TLC_250",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "TLC_251e": {
+      "cardId": "TLC_251",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TLC_257e1": {
+      "cardId": "TLC_257",
+      "unique": false
+    },
+    "TLC_428e": {
+      "cardId": "TLC_428",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TLC_439e2": {
+      "cardId": "TLC_439",
+      "unique": false,
+      "mode": "conditional",
+      "target": "enemy"
+    },
+    "TLC_450e": {
+      "cardId": "TLC_450",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TLC_631e": {
+      "cardId": "TLC_631t",
+      "unique": false
+    },
+    "TLC_823e1": {
+      "cardId": "TLC_823",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TOY_383e": {
+      "cardId": "TOY_383",
+      "unique": false
+    },
+    "TOY_501e": {
+      "cardId": "TOY_501",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TOY_512e1": {
+      "cardId": "TOY_512",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TOY_521e": {
+      "cardId": "TOY_521",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TOY_800e1": {
+      "cardId": "TOY_800",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TOY_850e": {
+      "cardId": "TOY_850",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TRL_302e": {
+      "cardId": "TRL_302",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TRL_310e": {
+      "cardId": "TRL_310",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TRL_390e2": {
+      "cardId": "TRL_390",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TTN_095e": {
+      "cardId": "TTN_095",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TTN_503e": {
+      "cardId": "TTN_503",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TTN_726e": {
+      "cardId": "TTN_726",
+      "unique": true,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "TTN_744e1": {
+      "cardId": "TTN_744",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "TTN_752e": {
+      "cardId": "TTN_752",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "TTN_811e": {
+      "cardId": "TTN_811",
+      "unique": false
+    },
+    "TTN_830e": {
+      "cardId": "TTN_830",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TTN_842t1": {
+      "cardId": "TTN_842",
+      "unique": false
+    },
+    "TTN_850e1": {
+      "cardId": "TTN_850",
+      "unique": false,
+      "target": "enemy"
+    },
+    "TTN_851e": {
+      "cardId": "TTN_851",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "TTN_854e": {
+      "cardId": "TTN_854",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "TTN_908e": {
+      "cardId": "TTN_908",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "UNG_067t1e": {
+      "cardId": "UNG_067t1",
+      "unique": true
+    },
+    "UNG_831e": {
+      "cardId": "UNG_831",
+      "unique": true,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "VAC_332e": {
+      "cardId": "VAC_332",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "VAC_409e": {
+      "cardId": "VAC_409",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "VAC_426e": {
+      "cardId": "VAC_426",
+      "unique": false
+    },
+    "VAC_443e": {
+      "cardId": "VAC_443",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "VAC_508e": {
+      "cardId": "VAC_508",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "VAC_524e": {
+      "cardId": "VAC_524",
+      "unique": false,
+      "mode": "temporary",
+      "target": "both"
+    },
+    "VAC_919e": {
+      "cardId": "VAC_919",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "VAC_952e": {
+      "cardId": "VAC_952",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "WON_015e": {
+      "cardId": "WON_015",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "WORK_022e": {
+      "cardId": "WORK_022",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "WW_324e": {
+      "cardId": "WW_324",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "WW_335e": {
+      "cardId": "WW_335",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "WW_341e": {
+      "cardId": "WW_341",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "WW_356e": {
+      "cardId": "WW_356",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "WW_383e": {
+      "cardId": "WW_383",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "WW_403e": {
+      "cardId": "WW_403",
+      "unique": false,
+      "mode": "conditional",
+      "target": "enemy"
+    },
+    "WW_409e": {
+      "cardId": "WW_409",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "YOD_033e": {
+      "cardId": "YOD_033",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "YOG_082e": {
+      "cardId": "YOG_082",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "YOG_300e": {
+      "cardId": "YOG_300",
+      "unique": false,
+      "mode": "conditional"
+    },
+    "YOG_503e1": {
+      "cardId": "YOG_503",
+      "unique": false,
+      "mode": "temporary",
+      "target": "enemy"
+    },
+    "YOG_522e": {
+      "cardId": "YOG_522",
+      "unique": false,
+      "mode": "temporary"
+    },
+    "YOP_001e": {
+      "cardId": "YOP_001",
+      "unique": false,
+      "mode": "conditional"
+    }
   },
   "copiedFromOpponentCreators": {
     "AT_015": "Convert：把一个敌方随从的复制置入手牌",

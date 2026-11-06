@@ -6,7 +6,7 @@ use crate::cards_db::CardData;
 use crate::collate::compare_card_name;
 use crate::markers::{
     clip_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
-    possible_pool_worth_showing, PossibleCardInput, MECHANIC_MARKER_MAX, POSSIBLE_POOL_MAX,
+    possible_pool_worth_showing, PossibleCardInput, POSSIBLE_POOL_MAX, TRACKED_MECHANICS,
 };
 use crate::types::{
     CardVM, OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, OppVM,
@@ -165,9 +165,10 @@ impl Tracker {
                 let gift = self.cards.is_dark_gift(card_id)
                     || self.cards.pool_looks_like_dark_gifts(&pool_ids);
                 let marks = match card {
-                    Some(c) => {
-                        mechanic_markers(c.mechanics.as_deref().unwrap_or(&[]), MECHANIC_MARKER_MAX)
-                    }
+                    Some(c) => mechanic_markers(
+                        c.mechanics.as_deref().unwrap_or(&[]),
+                        TRACKED_MECHANICS.len(),
+                    ),
                     None => mechanic_markers_from_pool(
                         &pool
                             .as_deref()
@@ -179,7 +180,7 @@ impl Tracker {
                                     .and_then(|c| c.mechanics.clone())
                             })
                             .collect::<Vec<_>>(),
-                        MECHANIC_MARKER_MAX,
+                        TRACKED_MECHANICS.len(),
                     ),
                 };
                 OppSummonedVM {
@@ -232,10 +233,11 @@ impl Tracker {
                     .as_deref()
                     .is_some_and(|id| self.cards.is_dark_gift(id))
                     || self.cards.pool_looks_like_dark_gifts(&pool_ids);
-                let marks = match known_card {
-                    Some(c) => {
-                        mechanic_markers(c.mechanics.as_deref().unwrap_or(&[]), MECHANIC_MARKER_MAX)
-                    }
+                let mut marks = match known_card {
+                    Some(c) => mechanic_markers(
+                        c.mechanics.as_deref().unwrap_or(&[]),
+                        TRACKED_MECHANICS.len(),
+                    ),
                     None => mechanic_markers_from_pool(
                         &pool
                             .as_deref()
@@ -247,9 +249,16 @@ impl Tracker {
                                     .and_then(|c| c.mechanics.clone())
                             })
                             .collect::<Vec<_>>(),
-                        MECHANIC_MARKER_MAX,
+                        TRACKED_MECHANICS.len(),
                     ),
                 };
+                if self.assembled_halves(rec.entity_id).is_some() {
+                    marks.clear();
+                }
+                crate::markers::apply_keyword_overrides(
+                    &mut marks,
+                    self.cs.entity_keywords.get(&rec.entity_id),
+                );
                 let buffs = hand_buff_vms(
                     self.cs.opp_hand_buffs.get(&rec.entity_id),
                     &|id| self.cards.name_of(id),
@@ -268,6 +277,10 @@ impl Tracker {
                     self.cs.turns_in_hand.get(&rec.entity_id).copied(),
                 );
                 OppHandCardVM {
+                    assemble: rec
+                        .card_id
+                        .as_deref()
+                        .and_then(|id| self.assembled_text(rec.entity_id, id)),
                     entity_id: Some(rec.entity_id),
                     turn: rec.turn,
                     origin: rec.origin,

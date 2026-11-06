@@ -8,7 +8,10 @@
 //! 参数：`--input <cards.json>`（必填，HSJSON `/v1/<build>/<locale>/cards.json` 全量）、
 //! `--locale zhCN|enUS`（必填）、`--build <n>`（必填，HSJSON 目录的 build 号）、
 //! `--out <file>`（默认 `data/cards-snapshot-<locale>.json.gz`）、`--date YYYY-MM-DD`（默认今天，UTC）。
-//! 换快照后要同提交改 `fixtures/golden/MANIFEST.json` 的 `cardsSnapshot`（build / cardCount / generatedAt）。
+//! 产品快照更新不覆盖金标的历史输入：MANIFEST.cardsSnapshot 固定回放版本，
+//! `hm-golden::replay_snapshot` 加载其独立副本；当前 build 由 card_support 矩阵核对。
+//! 先用 `--card-defs <CardDefs.xml> --source <pinned URL>` 只生成版本化机制补充表
+//! （可选 `--mechanics-out`）；随后重新运行常规生成命令，编入新事实后再构建快照。
 
 use std::fs;
 use std::io::Write as _;
@@ -21,6 +24,8 @@ use hm_data::cards::snapshot::{
 };
 
 use super::build_genpool::node;
+
+mod mechanics;
 
 /// 随包快照只发这两种语言（`verify-production-build` 按同一清单核对）。
 const LOCALES: [&str; 2] = ["zhCN", "enUS"];
@@ -61,6 +66,16 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     };
     let date = node::arg(args, "--date").unwrap_or_else(node::today_iso);
     let text = fs::read_to_string(&input).map_err(|e| format!("{input}: {e}"))?;
+    if let Some(xml) = node::arg(args, "--card-defs") {
+        let source =
+            node::arg(args, "--source").ok_or("--card-defs requires --source <pinned URL>")?;
+        let facts_out = node::arg(args, "--mechanics-out").map_or_else(
+            || node::repo_root().map(|r| r.join("data/card-mechanics.json")),
+            |p| Ok(PathBuf::from(p)),
+        )?;
+        mechanics::write(&fs::read_to_string(xml)?, build, &source, &facts_out)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let built = build_snapshot(&text, &locale, build, &date, &out)?;
     println!(
         "已写出 {}：locale {locale}，build {}，{} 张卡（可收集 {}），gzip {} 字节",
@@ -82,7 +97,8 @@ pub(crate) fn build_snapshot(
     out: &Path,
 ) -> crate::Result<Built> {
     let value: serde_json::Value = serde_json::from_str(cards_json)?;
-    let cards = map_hsjson_cards(&value)?;
+    let mut cards = map_hsjson_cards(&value)?;
+    hm_data::cards::mechanics::supplement(&mut cards, Some(build));
     let collectible = cards.iter().filter(|c| c.collectible == Some(true)).count();
     let snapshot = CardsSnapshot {
         v: CARDS_SNAPSHOT_VERSION,

@@ -30,6 +30,7 @@
 {"beingPlayed":false,"cardId":"CS2_120","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":52,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"beingPlayed":false,"cardId":"CS2_121","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":53,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":2,"2":1},"type":"counts"}
+{"cardId":"CS2_121","cardType":"MINION","controller":1,"entityId":53,"tag":"ATK","type":"entityTag","value":6,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"CS2_121","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":53,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":1},"type":"counts"}
 {"cardId":"CS2_121","cardType":"MINION","controller":1,"entityId":53,"tag":"ATK","type":"entityTag","value":6,"zone":"PLAY"}

@@ -45,7 +45,7 @@ fn deck(v: &Value) -> Result<MainDeck, Error> {
         total_remaining: f.req("totalRemaining")?,
         hand_size: f.req("handSize")?,
         cards: f.req_with("cards", main_cards)?,
-        created_cards: f.req("createdCards")?,
+        created_cards: f.req_with("createdCards", super::cards::created_cards)?,
         unknown_count: f.req("unknownCount")?,
         sideboards: f.req_with("sideboards", |v| seq_with(v, main_sideboard))?,
         record: f.opt("record")?,
@@ -203,12 +203,14 @@ mod tests {
         let side = json!({"cardId":"B","name":"备牌","cost":0,"initial":1,
             "remaining":0,"premium":i64::MAX});
         let wire = json!({"name":"Deck","source":"manual","code":"AAE=",
-            "totalRemaining":1,"handSize":3,"cards":[card],"createdCards":[],
+            "totalRemaining":1,"handSize":3,"cards":[card],
+            "createdCards":[{"cardId":"TOKEN","name":"生成牌","cost":0,"count":2}],
             "unknownCount":0,"sideboards":[
                 {"ownerCardId":"OWNER_A","ownerName":"Owner A","cards":[side]},
                 {"ownerCardId":"OWNER_B","ownerName":"Owner B","cards":[]}]});
         let decoded = deck(&wire).expect("主牌与备牌");
         assert_eq!(decoded.cards[0].remaining, 1);
+        assert_eq!(decoded.created_cards[0].count, 2);
         assert_eq!(decoded.sideboards[0].cards[0].premium, Some(i64::MAX));
         assert_eq!(decoded.sideboards[1].owner_card_id, "OWNER_B");
         crate::value_de::parity::check_tree_with(wire, deck);
@@ -516,7 +518,8 @@ mod tests {
             "cardId": "CARD", "name": "Card", "cost": 2, "pos": 1, "turn": 4,
             "baseCost": 3, "gained": true, "creatorCardId": "CREATOR", "creatorName": "Creator",
             "turnsInHand": 2, "forged": true, "stolen": false, "sourceKind": "created",
-            "costDelta": "down", "turnLabel": {"raw": "Turn 4"}
+            "costDelta": "down", "turnLabel": {"raw": "Turn 4"},
+            "keywords": [{"key": "marker.CHARGE"}]
         });
         check_keys(&own_hand, super::super::cards::own_hand, true, "我方手牌");
         let opp_hand = json!({
@@ -529,6 +532,42 @@ mod tests {
             "aged": false, "turnLabel": {"kind": "turn", "round": 2}
         });
         check_keys(&opp_hand, super::super::cards::opp_hand, true, "对手手牌");
+        let summoned = json!({"cardId":"TOKEN", "name":"Token", "cost":3, "count":2,
+            "creatorCardId":"CREATOR", "creatorName":"Creator", "gift":true,
+            "possibleCards":[{"cardId":"POSSIBLE", "name":"Possible", "cost":1}],
+            "markers":["TAUNT", "BATTLECRY", "REWIND", "ASSEMBLE"]});
+        check_keys(
+            &summoned,
+            super::super::cards::summoned,
+            true,
+            "衍生牌完整标记",
+        );
+        check_keys(
+            &json!({"cardId":"PLAYED", "name":"Played", "cost":2, "count":3, "premium":1}),
+            super::super::cards::played,
+            true,
+            "已打出牌",
+        );
+        check_keys(
+            &json!({"cardId":"GUESS", "name":"Guess", "cost":3, "type":"MINION",
+            "rarity":"RARE", "attack":2, "health":4, "mechanics":["REWIND"], "pos":1,
+            "seen":false, "fabled":true, "prob":0.5, "core":true, "unplayable":false, "probPct":"50%"}),
+            super::super::cards::guess,
+            true,
+            "推测牌完整字段",
+        );
+        check_keys(
+            &json!({"cardId":"POSSIBLE", "name":"Possible", "cost":1}),
+            super::super::cards::possible,
+            true,
+            "候选牌",
+        );
+        check_keys(
+            &json!({"cardId":"CREATED", "name":"Created", "cost":1, "count":2}),
+            super::super::cards::created,
+            true,
+            "生成牌",
+        );
         let offer_card = json!({
             "cardId": "CARD", "name": "Card", "cost": 3, "wr": 52.1, "wrKind": "deck",
             "wrTone": "wr-mid", "n": 100, "pickRate": 30.2, "pickRateHighWins": 40.3,
