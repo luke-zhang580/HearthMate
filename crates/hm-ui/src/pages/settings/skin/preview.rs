@@ -70,7 +70,11 @@ pub(super) fn SkinPreview() -> AnyView {
         let Some(panel) = panel.get() else { return };
         let panel: &web_sys::HtmlElement = &panel;
         vm.with(|vm| {
-            crate::skin::write_scoped_vars(panel, &vm.css_vars, &mut last_keys.borrow_mut());
+            crate::skin::write_scoped_vars(
+                panel,
+                &crate::skin::with_host_bg_image(&vm.css_vars),
+                &mut last_keys.borrow_mut(),
+            );
             let _ = panel
                 .style()
                 .set_property("--panel-alpha", &js_num(alpha.get()));

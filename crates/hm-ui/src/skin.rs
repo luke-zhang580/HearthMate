@@ -342,7 +342,18 @@ fn write_vars(root: &web_sys::HtmlElement, vars: &hm_contract::skin::SkinVars) {
     LAST_KEYS.with_borrow_mut(|last| write_scoped_vars(root, vars, last));
 }
 
-/// 向一个预览区域写同一份令牌表；不改页面皮肤、缓存或底图探测状态。
+/// 令牌表的副本，底图地址已按宿主改写（[`host_bg_image_css`]）：注入与设置页预览各改写一次再交给 [`write_scoped_vars`]。
+pub(crate) fn with_host_bg_image(
+    vars: &hm_contract::skin::SkinVars,
+) -> hm_contract::skin::SkinVars {
+    let mut vars = vars.clone();
+    if let Some(image) = vars.get_mut(PANEL_IMAGE) {
+        *image = host_bg_image_css(image);
+    }
+    vars
+}
+
+/// 向一个区域原样写一份令牌表（底图地址先经 [`with_host_bg_image`]）；不改页面皮肤、缓存或底图探测状态。
 pub(crate) fn write_scoped_vars(
     root: &web_sys::HtmlElement,
     vars: &hm_contract::skin::SkinVars,
@@ -353,12 +364,7 @@ pub(crate) fn write_scoped_vars(
         let _removed = style.remove_property(&key);
     }
     for (key, value) in vars {
-        let value = if key == PANEL_IMAGE {
-            std::borrow::Cow::Owned(host_bg_image_css(value))
-        } else {
-            std::borrow::Cow::Borrowed(value.as_str())
-        };
-        if let Err(err) = style.set_property(key, &value) {
+        if let Err(err) = style.set_property(key, value) {
             leptos::logging::warn!("[hm-ui] setProperty {key} 失败：{err:?}");
         }
     }
@@ -394,10 +400,7 @@ fn apply_vm(vm: &SkinVM) {
         "data-semantic-scheme",
         Some(semantic_scheme_attr(vm.semantic_scheme)),
     );
-    let mut vars = vm.css_vars.clone();
-    if let Some(image) = vars.get_mut(PANEL_IMAGE) {
-        *image = host_bg_image_css(image);
-    }
+    let vars = with_host_bg_image(&vm.css_vars);
     write_vars(&root, &vars);
     // 悬浮层 / 独立面板窗那一套才有（§7.7 预设钳制后的面板不透明度）；主窗的 VM 不带
     if let Some(alpha) = vm.panel_alpha {

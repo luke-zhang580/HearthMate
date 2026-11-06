@@ -23,7 +23,7 @@ use hm_contract::ipc::{
     ArchetypeLibraryInfo, ArchetypeMatrix, ArchetypeMatrixDeck, ArchetypeMatrixRow,
     ArchetypeOrigin, ArchetypeRefreshReply, ArchetypeRefreshReport, IpcReply,
 };
-use hm_contract::match_views::ArchetypeCellVM;
+use hm_contract::match_views::{ArchetypeCellVM, WrTone};
 use hm_contract::types::MatchSummaryBucket;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -34,7 +34,7 @@ use crate::app::use_app;
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{confirm, show_info, toast, ConfirmSpec, InfoAction, InfoBody, ToastKind};
 use crate::i18n::{I18n, Tr};
-use crate::pages::{icon, t_enum, wire_str};
+use crate::pages::{icon, t_enum};
 
 /* ───────────────────────── 拉取 ───────────────────────── */
 
@@ -250,8 +250,8 @@ fn cell_tip(tr: Tr, deck: &str, arch: &str, b: &MatchSummaryBucket, rate: Option
 struct CellModel {
     /// `W-L` / `W-L-T`；`None` = 没有对局（写「—」挂 `.matrix-empty-cell`，不挂说明）
     record: Option<String>,
-    /// 胜率文本与三档色阶类（宿主 `rateTone` 的线上字面量）
-    rate: Option<(String, String)>,
+    /// 胜率文本与三档色阶类（宿主 `rateTone` 的线上字面量；没给时空串）
+    rate: Option<(String, &'static str)>,
     /// 样本少时的 ○ 标记文本（`state.sampleN`）
     thin: Option<String>,
     tip: Option<String>,
@@ -284,7 +284,7 @@ fn cell_model(
     };
     let rate = view.and_then(|v| {
         v.rate
-            .map(|r| (format!("{r}%"), wire_str(&v.rate_tone).unwrap_or_default()))
+            .map(|r| (format!("{r}%"), v.rate_tone.map_or("", WrTone::as_str)))
     });
     let is_thin = view.is_some_and(|v| v.thin);
     let (thin, tip) = if is_thin {
@@ -1167,7 +1167,7 @@ mod tests {
         assert_eq!(first.cells[0].record.as_deref(), Some("5-2"));
         assert_eq!(
             first.cells[0].rate,
-            Some(("71%".to_owned(), "wr-high".to_owned())),
+            Some(("71%".to_owned(), "wr-high")),
             "胜率与色阶读宿主 cellViews"
         );
         assert_eq!(first.cells[0].thin, None, "7 局不叠样本标记");
@@ -1239,7 +1239,7 @@ mod tests {
             thin: false,
         };
         let full = cell_model(tr, &bucket(2, 3), Some(&full_view), String::new(), true, 5);
-        assert_eq!(full.rate, Some(("40%".to_owned(), "wr-low".to_owned())));
+        assert_eq!(full.rate, Some(("40%".to_owned(), "wr-low")));
         assert_eq!(full.thin, None, "5 局不算样本少");
         let legacy = cell_model(tr, &bucket(2, 3), None, String::new(), false, 0);
         assert_eq!(

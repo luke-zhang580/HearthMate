@@ -36,11 +36,11 @@ use serde::Serialize;
 use wasm_bindgen::JsCast;
 
 use self::model::{
-    add_err_key, db_gen, display_rows, save_current_err_key, DeckRow, FormMsg, LibMemory, LoadState,
+    add_err_key, display_rows, save_current_err_key, DeckRow, FormMsg, LibMemory, LoadState,
 };
 use super::analysis_cache::{self, Part};
 use super::builder::BuilderSection;
-use super::{icon, scroll_into_view, wire_str, NoArgs};
+use super::{db_gen_of, icon, scroll_into_view, NoArgs};
 use crate::app::{use_app, AppCtx, MainState, Tab};
 use crate::bridge;
 use crate::feedback::{toast, ToastKind};
@@ -68,18 +68,11 @@ impl LibFrame {
         let Some(s) = state else {
             return Self::default();
         };
-        let db = &s.cards_db;
         Self {
             ready: true,
             lang: s.lang.clone(),
             matches_revision: s.matches_revision,
-            db_gen: db_gen(
-                &wire_str(&db.status).unwrap_or_default(),
-                &db.locale,
-                db.count,
-                db.build,
-                db.revision,
-            ),
+            db_gen: db_gen_of(&s.cards_db),
             has_deck_code: s
                 .deck
                 .as_ref()

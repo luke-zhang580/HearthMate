@@ -49,6 +49,28 @@ pub enum WrTone {
     Low,
 }
 
+impl WrTone {
+    /// 线上字面量（= serde 名），也是渲染层的色阶类名。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            WrTone::High => "wr-high",
+            WrTone::Mid => "wr-mid",
+            WrTone::Low => "wr-low",
+        }
+    }
+
+    /// 形状通道的类名（TS `wrShapeClass`）：高 `good` / 中 `neutral` / 低 `bad`。
+    #[must_use]
+    pub const fn shape_class(self) -> &'static str {
+        match self {
+            WrTone::High => "good",
+            WrTone::Mid => "neutral",
+            WrTone::Low => "bad",
+        }
+    }
+}
+
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`：`Option` 字段导出为 TS 可选字段）。
 macro_rules! view_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
@@ -75,6 +97,18 @@ pub enum PlaceTone {
     Neutral,
     #[serde(rename = "bad")]
     Bad,
+}
+
+impl PlaceTone {
+    /// 线上字面量（= serde 名），也是渲染层的形状类名。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            PlaceTone::Good => "good",
+            PlaceTone::Neutral => "neutral",
+            PlaceTone::Bad => "bad",
+        }
+    }
 }
 
 view_contract! {
@@ -159,5 +193,40 @@ view_contract! {
         pub rate_tone: Option<WrTone>,
         /// 样本少（0 < 局数 < `ArchetypeMatrix.thinMin`）：格挂 `.matrix-thin` 并叠 ○ 样本标记
         pub thin: bool,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Serialize;
+
+    use super::{PlaceTone, WrTone};
+
+    /// `as_str` 恰好是 serde 名（线上写出的那个字面量）。
+    fn assert_serde_name<T: Serialize>(value: T, name: &str) {
+        assert_eq!(
+            serde_json::to_value(value).expect("序列化"),
+            serde_json::json!(name),
+            "{name}：as_str 与 serde 名不一致"
+        );
+    }
+
+    #[test]
+    fn as_str_is_the_serde_name() {
+        for tone in [WrTone::High, WrTone::Mid, WrTone::Low] {
+            assert_serde_name(tone, tone.as_str());
+        }
+        for tone in [PlaceTone::Good, PlaceTone::Neutral, PlaceTone::Bad] {
+            assert_serde_name(tone, tone.as_str());
+        }
+    }
+
+    /// 胜率色阶的形状通道（TS `wrShapeClass`）：高 ▲ `good` / 中 ● `neutral` / 低 ▼ `bad`。
+    #[test]
+    fn wr_tone_shape_class_follows_the_tone() {
+        assert_eq!(
+            [WrTone::High, WrTone::Mid, WrTone::Low].map(WrTone::shape_class),
+            ["good", "neutral", "bad"]
+        );
     }
 }

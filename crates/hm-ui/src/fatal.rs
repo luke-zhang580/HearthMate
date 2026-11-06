@@ -53,8 +53,8 @@ use crate::i18n::I18n;
 
 /// 单条上报的长度上限（同 TS `RENDERER_LOG_MAX_CHARS`；主进程另有截断）。
 pub const RENDERER_LOG_MAX_CHARS: usize = 4000;
-/// 横幅里错误原文的长度上限（同 TS `errorText(err)` 的缺省 `max = 200`）。
-const DETAIL_MAX_CHARS: usize = 200;
+/// 错误原文展示的长度上限（同 TS `errorText(err)` 的缺省 `max = 200`；横幅与状态页的失败 toast 共用）。
+pub(crate) const DETAIL_MAX_CHARS: usize = 200;
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// 动态造的横幅在没有对应 CSS 的窗口里也要可见：最小内联样式（与 TS `ensureBanner` 逐字相同）。
 const FALLBACK_CSS: &str =

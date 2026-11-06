@@ -31,7 +31,7 @@ use hm_contract::deck_rules::{
 use hm_contract::ipc::{
     DecodeDeckReply, EncodeDeckReply, HeroDbfReply, IpcResult, SearchCardsReply,
 };
-use js_sys::{Array, Function, Object, Promise, Reflect};
+use js_sys::{Array, Function, Object, Reflect};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::closure::Closure;
@@ -540,7 +540,7 @@ async fn copy_code() {
     if !operation_current(op, epoch) {
         return;
     }
-    let ok = write_clipboard(&code).await;
+    let ok = bridge::write_clipboard(&code).await;
     if !operation_current(op, epoch) {
         return;
     }
@@ -555,27 +555,6 @@ async fn copy_code() {
             "settings.httpOverlay.copyFailed"
         }),
     );
-}
-
-/// `navigator.clipboard.writeText(text)`（web-sys 没开 Clipboard 特性，经 Reflect）；不可用或被拒为 `false`。
-async fn write_clipboard(text: &str) -> bool {
-    let clipboard = web_sys::window()
-        .and_then(|w| Reflect::get(&w, &JsValue::from_str("navigator")).ok())
-        .filter(JsValue::is_object)
-        .and_then(|n| Reflect::get(&n, &JsValue::from_str("clipboard")).ok())
-        .filter(JsValue::is_object);
-    let Some(clipboard) = clipboard else {
-        return false;
-    };
-    let args = Array::new();
-    args.push(&JsValue::from_str(text));
-    let promise = bridge::call_js_method(&clipboard, "writeText", &args)
-        .ok()
-        .and_then(|p| p.dyn_into::<Promise>().ok());
-    match promise {
-        Some(promise) => bridge::promise_future(&promise).await.is_ok(),
-        None => false,
-    }
 }
 
 /* ───────────────────────── 草稿行 / 结果行的交互 ───────────────────────── */

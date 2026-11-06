@@ -199,81 +199,6 @@ fn pop_art_max_height_vh(over_px: f64, art_px: f64, inner_h: f64, start_vh: f64)
     ART_MIN_VH.max(start_vh.min(stepped))
 }
 
-/// JS `parseFloat`（只认十进制：前导空白、符号、整数 / 小数、指数）；没有数字时 `None`（JS 的 NaN）。
-///
-/// W-7（悬浮层包不链 Rust 的浮点解析）：不走 `str::parse::<f64>`，按十进制定点累加——尾数逐位 `×10 + d`，小数位与指数
-/// 合成一个十的幂次，再逐次 `×10` / `÷10`。读的是卡图 `max-height`（本文件自己写的整数 vh，见 [`fit_pop_to_viewport`]），
-/// 整数与一位小数精确，长小数可能差末位，不影响 6vh 步进。
-fn parse_float_prefix(raw: &str) -> Option<f64> {
-    let bytes = raw.trim_start().as_bytes();
-    let mut i = 0;
-    let negative = match bytes.first() {
-        Some(b'-') => {
-            i = 1;
-            true
-        }
-        Some(b'+') => {
-            i = 1;
-            false
-        }
-        _ => false,
-    };
-    let mut mantissa = 0.0_f64;
-    let mut digits = 0_usize;
-    let mut scale = 0_i32;
-    while let Some(&d) = bytes.get(i).filter(|b| b.is_ascii_digit()) {
-        mantissa = mantissa * 10.0 + f64::from(d - b'0');
-        digits += 1;
-        i += 1;
-    }
-    if bytes.get(i) == Some(&b'.') {
-        i += 1;
-        while let Some(&d) = bytes.get(i).filter(|b| b.is_ascii_digit()) {
-            mantissa = mantissa * 10.0 + f64::from(d - b'0');
-            digits += 1;
-            scale -= 1;
-            i += 1;
-        }
-    }
-    if digits == 0 {
-        return None;
-    }
-    if matches!(bytes.get(i), Some(b'e' | b'E')) {
-        let mut j = i + 1;
-        let exp_negative = match bytes.get(j) {
-            Some(b'-') => {
-                j += 1;
-                true
-            }
-            Some(b'+') => {
-                j += 1;
-                false
-            }
-            _ => false,
-        };
-        let exp_start = j;
-        let mut exp = 0_i32;
-        while let Some(&d) = bytes.get(j).filter(|b| b.is_ascii_digit()) {
-            exp = exp.saturating_mul(10).saturating_add(i32::from(d - b'0'));
-            j += 1;
-        }
-        // `7e` / `7e+`：指数没有数字，JS 只认到 `7`
-        if j > exp_start {
-            scale = scale.saturating_add(if exp_negative { -exp } else { exp });
-        }
-    }
-    // 超出 f64 范围的幂次早已是 0 / ∞，封顶免得长串指数空转
-    let mut value = mantissa;
-    for _ in 0..scale.unsigned_abs().min(400) {
-        if scale > 0 {
-            value *= 10.0;
-        } else {
-            value /= 10.0;
-        }
-    }
-    Some(if negative { -value } else { value })
-}
-
 /// 锚点 `data-possible-json`（TS `JSON.parse` 后 `Array.isArray && length > 0` 才用）：解不出 / 不是非空数组为
 /// `None`；数组里形状不对的单项跳过。
 fn possible_cards(raw: &str) -> Option<Vec<CardLiteVM>> {
@@ -654,7 +579,7 @@ fn fit_pop_to_viewport(pop: &HtmlElement) {
         .get_property_value("max-height")
         .ok()
         .as_deref()
-        .and_then(parse_float_prefix)
+        .and_then(crate::pages::parse_float_prefix)
         .filter(|cur| cur.is_finite() && *cur > 0.0)
         .unwrap_or(ART_START_VH);
     let vh = pop_art_max_height_vh(over_px, f64::from(art.offset_height()), inner_h, start);
@@ -1093,26 +1018,6 @@ mod tests {
         );
         assert_eq!(pop_art_max_height_vh(1.0, 300.0, 1000.0, 30.0), 24.0);
         assert_eq!(pop_art_max_height_vh(50.0, 0.0, 1000.0, ART_START_VH), 52.0);
-    }
-
-    #[test]
-    fn parse_float_prefix_like_js() {
-        assert_eq!(parse_float_prefix("42vh"), Some(42.0));
-        assert_eq!(parse_float_prefix(" 52.5vh"), Some(52.5));
-        assert_eq!(parse_float_prefix("-3"), Some(-3.0));
-        assert_eq!(parse_float_prefix(".5px"), Some(0.5));
-        assert_eq!(parse_float_prefix("1e2x"), Some(100.0));
-        assert_eq!(parse_float_prefix("7e"), Some(7.0));
-        assert_eq!(parse_float_prefix(""), None);
-        assert_eq!(parse_float_prefix("vh"), None);
-        assert_eq!(parse_float_prefix("-."), None);
-        // W-7 定点累加：整数 vh 与常见小数精确，指数两向、带符号指数
-        assert_eq!(parse_float_prefix("+16vh"), Some(16.0));
-        assert_eq!(parse_float_prefix("46."), Some(46.0));
-        assert_eq!(parse_float_prefix("25e-1"), Some(2.5));
-        assert_eq!(parse_float_prefix("3E+1vh"), Some(30.0));
-        assert_eq!(parse_float_prefix("1e999"), Some(f64::INFINITY));
-        assert_eq!(parse_float_prefix("e5"), None);
     }
 
     #[test]

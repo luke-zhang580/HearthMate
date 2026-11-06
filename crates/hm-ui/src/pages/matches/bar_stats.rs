@@ -9,14 +9,14 @@
 
 use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::match_views::MatchBarRowsVM;
-use hm_contract::types::WlBarRowVM;
+use hm_contract::types::{WlBarRowVM, WrTone};
 use leptos::prelude::*;
 
 use super::trend::charts_collapsed;
 use super::MatchesCtx;
 use crate::app::use_app;
 use crate::i18n::Tr;
-use crate::pages::{t_enum, tip_kv_attrs, tone_shape, wire_str};
+use crate::pages::{t_enum, tip_kv_attrs};
 
 /// 四张卡（index.html 同序）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,8 +81,8 @@ pub(crate) struct BarRow {
     label: String,
     /// 胜率百分比整数（宿主 `rate`；无决出局为 0）
     rate: i64,
-    /// 色阶类名（宿主 `rateTone` 的线上字面量：`wr-high` / `wr-mid` / `wr-low`）
-    tone: String,
+    /// 宿主色阶（`rateTone`）
+    tone: WrTone,
     /// `matches.barLine`：`w-l (rate%)`
     text: String,
     /// 悬停键值表（胜 / 负 / 胜率 [/ 样本少]）
@@ -116,7 +116,7 @@ pub(crate) fn bar_row(tr: Tr, label: String, klass: Option<&str>, b: &WlBarRowVM
             .map(str::to_ascii_uppercase),
         label,
         rate,
-        tone: wire_str(&b.rate_tone).unwrap_or_default(),
+        tone: b.rate_tone,
         text,
         kv,
     }
@@ -167,9 +167,9 @@ fn card_rows(tr: Tr, s: &MatchSummary, card: BarCard) -> Vec<BarRow> {
 /// 一行条形统计（label + track + 数值；形状是主通道、颜色是副通道 §3.8）。
 fn bar_row_view(row: BarRow) -> impl IntoView {
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
-    let tone = row.tone;
+    let tone = row.tone.as_str();
     let fill_class = format!("bar-fill {tone}");
-    let text_class = format!("bar-text shape {} {tone}", tone_shape(&tone));
+    let text_class = format!("bar-text shape {} {tone}", row.tone.shape_class());
     let width = format!("{}%", row.rate);
     let tip_title = (!row.label.is_empty()).then(|| row.label.clone());
     let tile = row.klass.map(|k| {
@@ -259,8 +259,6 @@ pub(crate) fn MatchesStatsGrid() -> impl IntoView {
 mod tests {
     use std::collections::HashMap;
 
-    use hm_contract::types::WrTone;
-
     use super::*;
     use crate::i18n::I18n;
 
@@ -309,7 +307,11 @@ mod tests {
             &row("mage", 1, 7, 300, 13, WrTone::Low, false),
         );
         assert_eq!(b.rate, 13);
-        assert_eq!(b.tone, "wr-low", "色阶读宿主 rateTone 的线上字面量");
+        assert_eq!(
+            b.tone.as_str(),
+            "wr-low",
+            "色阶读宿主 rateTone 的线上字面量"
+        );
         assert_eq!(b.text, "1-7 (13%)");
         assert_eq!(b.klass.as_deref(), Some("MAGE"), "data-klass 大写");
         assert_eq!(b.kv.len(), 3, "宿主说样本够时不挂低样本行");

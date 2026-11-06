@@ -4,7 +4,7 @@
 //!    `[data-tip] / [data-tip-kv] / [data-tip-legend] / [data-tip-title]`，三种模板（文本 / 键值表 /
 //!    图例列表），350 ms 延迟，贴锚点上方居中、越界翻到下方并夹进视口；hover 期间摘掉原生 `title`
 //!    （移开装回）；`data-tip-overflow` 只在内容真被截断时出、`data-tip-when-iconic` 只在按钮文案被
-//!    窄宽规则裁掉时出；滚动 / 失焦 / Esc 立即收起。回退开关 `hm.tip.legacy = "true"` 时不接管。
+//!    窄宽规则裁掉时出；滚动 / 失焦 / Esc 立即收起。
 //!    **350 ms 计时**同 TS 存 `setTimeout` 原样的 id、收起时原样 `clearTimeout`，回调再过一道代次闸
 //!    （[`TipArming`]）：收起 / 换锚点之后，先前挂上的计时不会再把 tip 显示出来（fix13-tip；计时句柄见 [`crate::timers`]）。
 //!    悬停期间观察提示属性，语言 / 数据变化时更新自绘提示和暂存标题，移开不会恢复旧文案。
@@ -24,7 +24,6 @@ use std::cell::{Cell, RefCell};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::bridge;
 use crate::tip_observer::{title_to_restore, TipObserver, TIP_ATTRS};
 
 const SHOW_DELAY_MS: u32 = 350;
@@ -184,10 +183,6 @@ fn tip_el() -> Option<web_sys::HtmlElement> {
         .get_element_by_id("hm-tip")?
         .dyn_into::<web_sys::HtmlElement>()
         .ok()
-}
-
-fn legacy() -> bool {
-    bridge::storage_get("hm.tip.legacy").as_deref() == Some("true")
 }
 
 fn is_same(a: &web_sys::Element, b: &web_sys::Element) -> bool {
@@ -620,9 +615,6 @@ pub fn install() {
         close_menus_outside(ev.target())
     });
     add_listener(doc_target, "keydown", false, on_menu_keydown);
-    if legacy() {
-        return;
-    }
     add_listener(doc_target, "mouseover", true, on_over);
     add_listener(doc_target, "mouseout", true, on_out);
     add_listener(doc_target, "focusin", true, on_over);

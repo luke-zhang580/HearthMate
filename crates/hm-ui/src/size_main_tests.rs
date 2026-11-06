@@ -274,34 +274,6 @@ fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     }
 }
 
-/// `<` 之后到配对的 `>` 之前（turbofish 的类型实参）。
-fn turbofish(after_lt: &str) -> &str {
-    let mut depth = 1usize;
-    for (i, c) in after_lt.char_indices() {
-        match c {
-            '<' => depth += 1,
-            '>' => {
-                depth -= 1;
-                if depth == 0 {
-                    return &after_lt[..i];
-                }
-            }
-            _ => {}
-        }
-    }
-    after_lt
-}
-
-#[test]
-fn turbofish_takes_the_balanced_type_arguments() {
-    assert_eq!(
-        turbofish("Value, IpcReply<Option<String>>>(x)"),
-        "Value, IpcReply<Option<String>>"
-    );
-    assert_eq!(turbofish("IpcApplied>(SET_SETTING"), "IpcApplied");
-    assert_eq!(turbofish("_, Vec<i64>>(\"a\")"), "_, Vec<i64>");
-}
-
 /* ───────────────────────── 2. 状态页快照行改在树上解 ───────────────────────── */
 
 /// 状态页 `snapshot_row`：共用 `tree_de::status_row` 与改前的

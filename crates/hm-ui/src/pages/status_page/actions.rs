@@ -12,12 +12,10 @@ use hm_contract::ipc::{
     SetUiModeReply, SetUiModeRequest, UiModeSource,
 };
 use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone, UiText};
-use js_sys::{Array, Promise, Reflect};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 use serde_json::{json, Value};
-use wasm_bindgen::{JsCast, JsValue};
 
 use super::about::open_about;
 use crate::app::AppCtx;
@@ -72,18 +70,13 @@ fn ui_mode_failed_key(source: UiModeSource) -> &'static str {
     }
 }
 
-/// 桥失败的可读文本（TS `errorText(err)`：reject 原文，超长截断到 200 字）。
+/// 桥失败的可读文本（TS `errorText(err)`：reject 原文，口径见 [`crate::fatal::error_text`]）。
 fn err_text(err: &BridgeError) -> String {
     let text = match err {
         BridgeError::Rejected(s) => s.clone(),
         other => other.to_string(),
     };
-    if text.chars().count() > 200 {
-        let head: String = text.chars().take(200).collect();
-        format!("{head}…")
-    } else {
-        text
-    }
+    crate::fatal::error_text(&text, crate::fatal::DETAIL_MAX_CHARS)
 }
 
 /// 发一条宿主命令（入参一律是 JSON 值：`Value::Null` = 不带参数），失败先落宿主日志。
@@ -285,9 +278,7 @@ pub(crate) fn refresh_cards(env: Env) {
                 }
                 return;
             }
-            // 桥拒绝（TS `userErr(errorText(err))`）：拒绝原文不经宿主，渲染层不复刻正则——原文为空时同 TS 写空，
-            // 否则写通用短因（原文已进宿主日志）
-            Err(err) if err_text(&err).trim().is_empty() => String::new(),
+            // 桥拒绝（TS `userErr(errorText(err))`）：拒绝原文不经宿主，渲染层不复刻正则，写通用短因（原文已进宿主日志）
             Err(_) => tr.now().text("err.kind.other"),
         };
         toast(
@@ -531,7 +522,7 @@ async fn copy_log_config(tr: Tr) {
         Ok(_) | Err(_) => None,
     };
     let copied = match &reply {
-        Some(reply) => write_clipboard(&reply.config).await,
+        Some(reply) => bridge::write_clipboard(&reply.config).await,
         None => false,
     };
     let dict = tr.now();
@@ -547,27 +538,6 @@ async fn copy_log_config(tr: Tr) {
             );
         }
         None => toast(ToastKind::Err, dict.text("settings.httpOverlay.copyFailed")),
-    }
-}
-
-/// `navigator.clipboard.writeText(text)`（web-sys 没开 Clipboard 特性，经 Reflect）；不可用或被拒为 `false`。
-async fn write_clipboard(text: &str) -> bool {
-    let clipboard = web_sys::window()
-        .and_then(|w| Reflect::get(&w, &JsValue::from_str("navigator")).ok())
-        .filter(JsValue::is_object)
-        .and_then(|n| Reflect::get(&n, &JsValue::from_str("clipboard")).ok())
-        .filter(JsValue::is_object);
-    let Some(clipboard) = clipboard else {
-        return false;
-    };
-    let args = Array::new();
-    args.push(&JsValue::from_str(text));
-    let promise = bridge::call_js_method(&clipboard, "writeText", &args)
-        .ok()
-        .and_then(|p| p.dyn_into::<Promise>().ok());
-    match promise {
-        Some(p) => bridge::promise_future(&p).await.is_ok(),
-        None => false,
     }
 }
 
@@ -825,16 +795,27 @@ mod tests {
         );
     }
 
-    /// TS `errorText`：reject 原文超 200 字截断加省略号；非拒绝类给桥的说明。
+    /// TS `errorText`（同致命横幅的 `fatal::error_text`）：reject 原文折空白，超 200 字截成 199 字加省略号，空原文写
+    /// `Unknown error`；非拒绝类给桥的说明。
     #[test]
     fn err_text_truncates_long_rejections() {
         let long = "x".repeat(205);
         let text = err_text(&BridgeError::Rejected(long));
-        assert_eq!(text.chars().count(), 201);
+        assert_eq!(text.chars().count(), 200);
         assert!(text.ends_with('…'));
         assert_eq!(
             err_text(&BridgeError::Rejected("EBUSY".to_owned())),
             "EBUSY"
+        );
+        assert_eq!(
+            err_text(&BridgeError::Rejected(
+                " EBUSY:\n resource busy ".to_owned()
+            )),
+            "EBUSY: resource busy"
+        );
+        assert_eq!(
+            err_text(&BridgeError::Rejected(String::new())),
+            "Unknown error"
         );
         assert!(!err_text(&BridgeError::NoHost).is_empty());
     }

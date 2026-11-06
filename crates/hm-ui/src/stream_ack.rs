@@ -19,8 +19,6 @@
 //! 时刻一律由调用方传入（生产 `js_sys::Date::now()`，单测直接给数）；接线（两只计时、发命令、重新订阅 / 页面卸载时停掉）
 //! 在 `bridge.rs`。只走 Channel 路径：事件回落（没有 `core.Channel` / 订阅失败）不建本状态机。
 
-use serde_json::Value;
-
 /// 距上次回执满这么久（毫秒），处理完一条消息就回。
 pub(crate) const ACK_GAP_MS: f64 = 250.0;
 /// 自上次回执起新处理满这么多条就立即回，不等 [`ACK_GAP_MS`]（宿主在途预算 32 条的一半）。
@@ -180,16 +178,8 @@ pub(crate) fn delay_ms(due: f64, now: f64) -> u64 {
     (due - now).max(0.0).ceil() as u64
 }
 
-/// `subscribe-state-stream` 回包（JSON 树）里的订阅号：按 JSON 取 `sub`，缺失 / 不是非负整数时为 0（旧宿主、替身宿主）。
-/// 不经契约类型的字段：宿主侧给 `StateStreamSubscribed` 加字段前后都能编、语义不变。
-pub(crate) fn reply_sub(reply: &Value) -> u64 {
-    reply.get("sub").and_then(Value::as_u64).unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     /// 照 `bridge.rs` 的接线跑一条时间线：`start_at` 订阅成功，`msgs` 是各条消息处理完的时刻（升序），跑到 `until`。
@@ -554,17 +544,5 @@ mod tests {
         assert_eq!(p.on_applied(1000.0), None);
         assert_eq!(p.on_tail(2000.0), None);
         assert_eq!(p.on_heartbeat(2000.0), None);
-    }
-
-    /// 订阅号按 JSON 取：有就用，缺失 / 非数 / 负数 / 小数都当 0。
-    #[test]
-    fn reply_sub_reads_json_and_defaults_to_zero() {
-        assert_eq!(reply_sub(&json!({"ok": true, "format": 1, "sub": 42})), 42);
-        assert_eq!(reply_sub(&json!({"ok": true, "format": 1})), 0);
-        assert_eq!(reply_sub(&json!({"ok": true, "format": 1, "sub": null})), 0);
-        assert_eq!(reply_sub(&json!({"ok": true, "format": 1, "sub": "3"})), 0);
-        assert_eq!(reply_sub(&json!({"ok": true, "format": 1, "sub": -1})), 0);
-        assert_eq!(reply_sub(&json!({"ok": true, "format": 1, "sub": 1.5})), 0);
-        assert_eq!(reply_sub(&json!(null)), 0);
     }
 }

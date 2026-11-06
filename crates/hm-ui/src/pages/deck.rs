@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::thread::LocalKey;
 
 use hm_contract::ipc::IpcResult;
-use hm_contract::types::{CreatedCardVM, DeckRunes, DeckSource, WlBarRowVM};
+use hm_contract::types::{CreatedCardVM, DeckRunes, DeckSource, WlBarRowVM, WrTone};
 use leptos::either::Either;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -22,8 +22,8 @@ use serde::Serialize;
 
 use super::analysis_cache::{self, PanelState, Part, StatsView};
 use super::{
-    chip, icon, js_num, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs, tone_shape, wire,
-    wire_str, NoArgs, NoteTone,
+    chip, db_gen_of, icon, js_num, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs,
+    NoArgs, NoteTone,
 };
 use crate::app::{
     use_app, MainCard as CardVM, MainDeck as DeckVM, MainDeckAnalysis as DeckAnalysis,
@@ -60,22 +60,15 @@ impl DeckFrame {
         let Some(s) = state else {
             return Self::default();
         };
-        let db = &s.cards_db;
         Self {
             ready: true,
             deck: s.deck.clone(),
             game_type: s.game.game_type.clone(),
-            is_arena: wire(&s.game.is_arena).as_bool().unwrap_or(false),
+            is_arena: s.game.is_arena.unwrap_or(false),
             my_class: s.game.my_class.clone(),
             format_type: s.game.format_type.clone(),
             in_match: s.game.in_game || s.game.result.as_deref().is_some_and(|r| !r.is_empty()),
-            db_gen: analysis_cache::db_gen(
-                &wire_str(&db.status).unwrap_or_default(),
-                &db.locale,
-                db.count,
-                db.build,
-                db.revision,
-            ),
+            db_gen: db_gen_of(&s.cards_db),
             matches_revision: s.matches_revision,
             opp_deck_imported: s.opp.deck_imported,
         }
@@ -310,7 +303,7 @@ fn deck_meta_items(
         items.push(MetaItem::Record {
             wl: tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())]),
             // 形状通道读宿主色阶 `DeckRecord.rateTone`（w1-host @ `3d880077`），不在前端比阈值
-            shape: wire_str(&r.rate_tone).map_or("neutral", |t| tone_shape(&t)),
+            shape: r.rate_tone.map_or("neutral", WrTone::shape_class),
             rate: tr.fmt("cloud.wr", &[("n", rate.as_str())]),
             tip: tr.fmt(
                 "decklib.record",
@@ -511,8 +504,8 @@ struct BarRow {
     label: String,
     /// 胜率百分比整数（宿主 `rate`，平局不进分母、无决出局为 0）
     rate: i64,
-    /// 色阶类名（宿主 `rateTone` 的线上字面量：`wr-high` / `wr-mid` / `wr-low`）
-    tone: String,
+    /// 宿主色阶（`rateTone`）
+    tone: WrTone,
     text: String,
     kv: Vec<(String, String)>,
 }
@@ -549,7 +542,7 @@ fn bar_rows(tr: Tr, rows: &[WlBarRowVM]) -> Vec<BarRow> {
                 klass: (!unknown).then(|| b.key.to_ascii_uppercase()),
                 label,
                 rate: b.rate,
-                tone: wire_str(&b.rate_tone).unwrap_or_default(),
+                tone: b.rate_tone,
                 text,
                 kv,
             }
@@ -713,8 +706,9 @@ fn list_item_view(tr: Tr, item: ListItem) -> AnyView {
 
 fn bar_row_view(row: BarRow) -> impl IntoView {
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
-    let fill_class = format!("bar-fill {}", row.tone);
-    let text_class = format!("bar-text shape {} {}", tone_shape(&row.tone), row.tone);
+    let tone = row.tone.as_str();
+    let fill_class = format!("bar-fill {tone}");
+    let text_class = format!("bar-text shape {} {tone}", row.tone.shape_class());
     let width = format!("{}%", row.rate);
     let tile = row.klass.as_deref().map(|k| klass_tile(Some(k), "sm"));
     let tip_title = row.label.clone();
@@ -1466,7 +1460,7 @@ mod tests {
         assert_eq!((rows[0].rate, rows[0].tone.as_str()), (13, "wr-low"));
         assert_eq!(rows[1].klass.as_deref(), Some("MAGE"));
         assert_eq!(rows[1].text, "5-3 63%");
-        assert_eq!(rows[1].tone, "wr-high");
+        assert_eq!(rows[1].tone.as_str(), "wr-high");
         assert_eq!(rows[2].klass, None, "未知职业不挂 tile");
         assert_eq!(rows[1].kv.len(), 3, "样本够时不挂低样本行");
         assert_eq!(

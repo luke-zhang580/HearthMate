@@ -1,19 +1,20 @@
 //! 卡组库页的少量 DOM 操作：页内锚点（滚动 + IntersectionObserver 同步当前区，TS `bindDeckLibNav`）、
 //! 页头避让量（TS `pageStickyOffsetPx`）、整块变更后的焦点找回（TS `preserveFocus`，UI-10）、
-//! 菜单项点完收起下拉、剪贴板。
+//! 菜单项点完收起下拉；剪贴板写入转出 [`crate::bridge::write_clipboard`]。
 //!
-//! web-sys 没开特性的 API（`IntersectionObserver`、`scrollIntoView(options)`、`focus(options)`、
-//! `navigator.clipboard`）一律经 `js_sys::Reflect` 调，不改 Cargo.toml。
+//! web-sys 没开特性的 API（`IntersectionObserver`、`scrollIntoView(options)`、`focus(options)`）一律经
+//! `js_sys::Reflect` 调，不改 Cargo.toml。
 
 use std::cell::RefCell;
 
-use js_sys::{Array, Function, Object, Promise, Reflect};
+use js_sys::{Array, Function, Object, Reflect};
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::model::sticky_offset_px;
-use crate::bridge;
+pub(super) use crate::bridge::write_clipboard;
+use crate::bridge::{self, js_prop};
 use crate::feedback::{focus_key_of, focus_quietly};
 use crate::pages::{attr_selector, js_num};
 
@@ -29,10 +30,6 @@ pub(super) fn doc() -> Option<web_sys::Document> {
     web_sys::window()?.document()
 }
 
-fn js_prop(target: &JsValue, key: &str) -> Option<JsValue> {
-    Reflect::get(target, &JsValue::from_str(key)).ok()
-}
-
 fn js_options(pairs: &[(&str, JsValue)]) -> JsValue {
     let obj = Object::new();
     for (k, v) in pairs {
@@ -40,12 +37,6 @@ fn js_options(pairs: &[(&str, JsValue)]) -> JsValue {
         let _ = Reflect::set(&obj, &JsValue::from_str(k), v);
     }
     obj.into()
-}
-
-fn call1(target: &JsValue, method: &str, arg: &JsValue) -> Result<JsValue, JsValue> {
-    let args = Array::new();
-    args.push(arg);
-    bridge::call_js_method(target, method, &args)
 }
 
 /* ───────────────────────── 页内锚点 ───────────────────────── */
@@ -98,7 +89,7 @@ pub(super) fn scroll_to_anchor(anchor: &str) -> bool {
         ("behavior", JsValue::from_str("smooth")),
         ("block", JsValue::from_str("start")),
     ]);
-    let _ = call1(target.as_ref(), "scrollIntoView", &opts);
+    let _ = bridge::call_js_method(target.as_ref(), "scrollIntoView", &Array::of1(&opts));
     true
 }
 
@@ -175,7 +166,7 @@ pub(super) fn observe_nav(active: RwSignal<&'static str>) {
     };
     for (anchor, _) in NAV_ANCHORS {
         if let Some(el) = document.get_element_by_id(anchor) {
-            let _ = call1(&observer, "observe", el.as_ref());
+            let _ = bridge::call_js_method(&observer, "observe", &Array::of1(el.as_ref()));
         }
     }
     NAV_OBSERVER.with_borrow_mut(|slot| {
@@ -271,7 +262,7 @@ pub(super) fn restore_focus_later(memo: FocusMemo) {
     request_animation_frame(move || restore_focus(memo.key.as_deref()));
 }
 
-/* ───────────────────────── 下拉菜单 / 剪贴板 ───────────────────────── */
+/* ───────────────────────── 下拉菜单 ───────────────────────── */
 
 /// 菜单项点完即收起（TS `asMenuItem`：`more.open = false`），焦点回到它的「更多」按钮
 /// （TS 靠整表重建时的 `data-focus-return` 落到同一处）。
@@ -286,26 +277,5 @@ pub(super) fn close_menu(ev: &web_sys::MouseEvent) {
     let _ = details.remove_attribute("open");
     if let Some(summary) = details.query_selector("summary").ok().flatten() {
         let _ = focus_quietly(&summary);
-    }
-}
-
-/// `navigator.clipboard.writeText(text)`；剪贴板不可用或被拒为 `false`。
-pub(super) async fn write_clipboard(text: &str) -> bool {
-    let Some(win) = web_sys::window() else {
-        return false;
-    };
-    let clipboard = js_prop(&win, "navigator")
-        .filter(JsValue::is_object)
-        .and_then(|n| js_prop(&n, "clipboard"))
-        .filter(JsValue::is_object);
-    let Some(clipboard) = clipboard else {
-        return false;
-    };
-    let promise = call1(&clipboard, "writeText", &JsValue::from_str(text))
-        .ok()
-        .and_then(|p| p.dyn_into::<Promise>().ok());
-    match promise {
-        Some(p) => bridge::promise_future(&p).await.is_ok(),
-        None => false,
     }
 }

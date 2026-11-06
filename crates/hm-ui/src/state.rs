@@ -32,8 +32,9 @@
 //!
 //! 帧来源经 [`crate::bridge::subscribe_frames`]（w0-channel 的每窗 Channel，替身 / 订阅失败时回落事件；
 //! 两条路给出同样的消息，合帧器不区分；两条都挂不上时挂「未处理的错误」横幅，同 TS）。
-//! 无宿主（普通浏览器预览 / 截图）时读内置样例：`locales/<lang>.json` + `samples/appstate.sample.json`
-//! （即 `crates/hm-core/tests/fixtures/appstate.sample.json`，契约往返测试用的那份完整快照）。
+//! 无宿主（普通浏览器预览 / 截图）时，测量包（feature `replay`）读内置样例：`locales/<lang>.json` +
+//! `samples/appstate.sample.json`（即 `crates/hm-core/tests/fixtures/appstate.sample.json`，契约往返测试用的那份完整快照）；
+//! 出货包装配时不带这两样，无宿主按初始化失败挂 `fatal.init` 横幅。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -500,6 +501,7 @@ fn stream_failure_detail(err: &bridge::BridgeError) -> String {
 }
 
 /// 无宿主：先读字典再读样例快照（字典先到，首帧不闪键名）；样例以 URL 的 `lang` 为准。
+#[cfg(feature = "replay")]
 fn start_sample<F: Frame>(state: FrameSignal<F>, tr: Tr, lang: String) {
     leptos::task::spawn_local(async move {
         let dict = match bridge::fetch_text_async(&format!("./locales/{lang}.json")).await {
@@ -534,7 +536,8 @@ fn start_sample<F: Frame>(state: FrameSignal<F>, tr: Tr, lang: String) {
     });
 }
 
-/// 启动帧来源：有宿主桥走 invoke / listen，否则读内置样例（`sample_lang` 为 URL 的 `lang`）。
+/// 启动帧来源（测量包）：有宿主桥走 invoke / listen，否则读内置样例（`sample_lang` 为 URL 的 `lang`）。
+#[cfg(feature = "replay")]
 pub fn start_frames<F: Frame>(
     state: FrameSignal<F>,
     tr: Tr,
@@ -547,6 +550,19 @@ pub fn start_frames<F: Frame>(
     } else {
         start_sample(state, tr, sample_lang.to_owned());
     }
+}
+
+/// 启动帧来源（出货包）：一律走宿主桥。没有宿主时订阅与 `get-state` 都以 [`bridge::BridgeError::NoHost`] 失败，
+/// `get-state` 那一下按初始化失败交给 `on_init_error`（`fatal.init` 横幅）。
+#[cfg(not(feature = "replay"))]
+pub fn start_frames<F: Frame>(
+    state: FrameSignal<F>,
+    tr: Tr,
+    _has_host: bool,
+    _sample_lang: &str,
+    on_init_error: impl Fn(String) + 'static,
+) {
+    start_host(state, tr, Rc::new(on_init_error));
 }
 
 /// 订阅一个派生值，并保证它求过值（hm-ui `.track()` 审计，与 10-09 `settled_memo` 同因）。`Memo::track()` 只登记

@@ -15,7 +15,6 @@ use hm_contract::arena_draft::{
     ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
     ArenaDraftRowVM,
 };
-use hm_contract::types::WrTone;
 use leptos::prelude::*;
 
 use super::{text, text_opt};
@@ -98,15 +97,6 @@ pub(super) struct ListModel {
     pub body: ListBody,
 }
 
-/// 胜率色阶类名：宿主 `WrTone` 的线上字面量就是 CSS 类名，这里只是 const 表，单测与 serde 名对拍。
-const fn wr_tone_class(tone: WrTone) -> &'static str {
-    match tone {
-        WrTone::High => "wr-high",
-        WrTone::Mid => "wr-mid",
-        WrTone::Low => "wr-low",
-    }
-}
-
 /// 稀有度白名单（TS `cardRow.ts` 的 `RARITY_CLASS`）：未知值不拼 class。
 const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
 
@@ -162,7 +152,7 @@ fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOffer
     let mut pct_class = String::from("pct");
     if let Some(tone) = card.and_then(|c| c.wr.and(c.wr_tone)) {
         pct_class.push(' ');
-        pct_class.push_str(wr_tone_class(tone));
+        pct_class.push_str(tone.as_str());
     }
     ListRow {
         class,
@@ -584,15 +574,6 @@ mod tests {
                 ..ArenaDraftRowVM::default()
             },
         ]
-    }
-
-    /// 线上字面量就是 CSS 类名：const 表与 serde 名逐个对拍。
-    #[test]
-    fn wr_tone_class_matches_wire_literal() {
-        for tone in [WrTone::High, WrTone::Mid, WrTone::Low] {
-            let wire = serde_json::to_value(tone).expect("序列化");
-            assert_eq!(wire.as_str(), Some(wr_tone_class(tone)));
-        }
     }
 
     #[test]

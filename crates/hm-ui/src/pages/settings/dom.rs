@@ -1,21 +1,22 @@
 //! 设置页对 DOM 的命令式小段（与 TS 同算法）：搜索过滤（TS `applySettingsFilter` / `settingUnits`）与命中词高亮槽
 //! （TS `highlightUnit`）、深链露出与收回（TS `revealSettingAnchor` / `clearRevealedSettingFolds`）、左侧导航随滚动高亮
-//! （TS `bindSettingsNav` 的 IntersectionObserver 观察带）、按钮 loading、剪贴板、底图缩略图地址（改写交
-//! `crate::skin::host_bg_image_css`）。
+//! （TS `bindSettingsNav` 的 IntersectionObserver 观察带）、按钮 loading、底图缩略图地址（改写交
+//! `crate::skin::host_bg_image_css`）；剪贴板写入转出 [`crate::bridge::write_clipboard`]。
 //!
 //! 过滤单元里有计数器 / 皮肤两包渲染的节点，只能按选择器扫；`querySelectorAll` / `scrollIntoView(options)` /
-//! `navigator.clipboard` / `IntersectionObserver` 这些 web-sys 没开特性的 API 一律经 `js_sys::Reflect` 调，不改 Cargo.toml。
+//! `IntersectionObserver` 这些 web-sys 没开特性的 API 一律经 `js_sys::Reflect` 调，不改 Cargo.toml。
 
 use std::cell::{Cell, RefCell};
 
-use js_sys::{Array, Function, Object, Promise, Reflect};
+use js_sys::{Array, Function, Object, Reflect};
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::Element;
 
 use super::SettingsCtx;
-use crate::bridge;
+pub(super) use crate::bridge::write_clipboard;
+use crate::bridge::{self, js_prop};
 use crate::i18n::I18n;
 use crate::pages::{attr_selector, js_num};
 
@@ -51,24 +52,21 @@ pub(super) fn document() -> Option<web_sys::Document> {
     web_sys::window()?.document()
 }
 
-fn js_call(target: &JsValue, method: &str, args: &[&JsValue]) -> Option<JsValue> {
-    let list = Array::new();
-    for arg in args {
-        list.push(arg);
-    }
-    bridge::call_js_method(target, method, &list).ok()
-}
-
 /// `root.querySelectorAll(selector)`（文档序）。
 fn select_all(root: &JsValue, selector: &str) -> Vec<Element> {
-    js_call(root, "querySelectorAll", &[&JsValue::from_str(selector)])
-        .map(|list| {
-            Array::from(&list)
-                .iter()
-                .filter_map(|n| n.dyn_into::<Element>().ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    bridge::call_js_method(
+        root,
+        "querySelectorAll",
+        &Array::of1(&JsValue::from_str(selector)),
+    )
+    .ok()
+    .map(|list| {
+        Array::from(&list)
+            .iter()
+            .filter_map(|n| n.dyn_into::<Element>().ok())
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// 直接子元素。
@@ -308,8 +306,7 @@ fn scroll_to(el: &Element, block: &str, smooth: bool) {
             &JsValue::from_str("smooth"),
         );
     }
-    let opts: JsValue = opts.into();
-    let _scrolled = js_call(el.as_ref(), "scrollIntoView", &[&opts]);
+    let _scrolled = bridge::call_js_method(el.as_ref(), "scrollIntoView", &Array::of1(&opts));
 }
 
 /// 把锚点所在的设置行滚到视口中间（「查看」正在生效的专家设置）。
@@ -413,10 +410,6 @@ fn mark_nav(group: String) {
     }
 }
 
-fn js_prop(target: &JsValue, key: &str) -> Option<JsValue> {
-    Reflect::get(target, &JsValue::from_str(key)).ok()
-}
-
 /// IntersectionObserver 回调（TS `bindSettingsNav`）：导航锁期间不动；滚到底高亮最后一个露着的组；否则高亮这批条目里正在相交的
 /// 最上面一组。条目的 `boundingClientRect` 由浏览器随回调算好，读它不强制布局。
 fn on_intersect(entries: JsValue) {
@@ -509,7 +502,7 @@ pub(super) fn observe_folds() {
     };
     for fold in &folds {
         let target: &JsValue = fold.as_ref();
-        let _observed = js_call(&observer, "observe", &[target]);
+        let _observed = bridge::call_js_method(&observer, "observe", &Array::of1(target));
     }
     NAV_IO.with_borrow_mut(|slot| {
         *slot = Some(NavObserver {
@@ -522,7 +515,7 @@ pub(super) fn observe_folds() {
 /// 断开观察并释放回调（设置页卸载、或重新观察之前）。
 fn unobserve_folds() {
     if let Some(io) = NAV_IO.with_borrow_mut(Option::take) {
-        let _disconnected = js_call(&io.observer, "disconnect", &[]);
+        let _disconnected = bridge::call_js_method(&io.observer, "disconnect", &Array::new());
     }
 }
 
@@ -594,24 +587,6 @@ pub(super) fn loading(btn: &Element, on: bool, was_disabled: bool) -> bool {
     let _class = btn.class_list().toggle_with_force("is-loading", on);
     button.set_disabled(if on { true } else { was_disabled });
     before
-}
-
-/// `navigator.clipboard.writeText(text)`；不可用或被拒为 `false`。
-pub(super) async fn write_clipboard(text: &str) -> bool {
-    let Some(win) = web_sys::window() else {
-        return false;
-    };
-    let clipboard = Reflect::get(&win, &JsValue::from_str("navigator"))
-        .ok()
-        .and_then(|n| Reflect::get(&n, &JsValue::from_str("clipboard")).ok())
-        .filter(|c| !c.is_undefined() && !c.is_null());
-    let Some(promise) = clipboard
-        .and_then(|c| js_call(&c, "writeText", &[&JsValue::from_str(text)]))
-        .and_then(|p| p.dyn_into::<Promise>().ok())
-    else {
-        return false;
-    };
-    bridge::promise_future(&promise).await.is_ok()
 }
 
 /// 底图缩略图的 `background-image`（TS `syncAppearanceUi`：去掉 `"` `\\` 换行后 `skinImageCss(src)`）：地址改写（`asset:` →

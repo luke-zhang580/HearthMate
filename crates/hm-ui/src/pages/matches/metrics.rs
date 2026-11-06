@@ -19,7 +19,7 @@ use leptos::prelude::*;
 use super::store::{is_bg_type, load_failed, sto};
 use super::Env;
 use crate::i18n::Tr;
-use crate::pages::{icon, to_fixed, tone_shape, wire_str};
+use crate::pages::{icon, to_fixed};
 
 /// 一格的值：文字 / 类 / 悬停说明。
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -90,13 +90,13 @@ struct Head {
     n: i64,
     duo: bool,
     /// 场均名次的形状类（宿主 `avgTone`）
-    shape: String,
+    shape: &'static str,
 }
 
 /// 场均名次的形状类：宿主 `PlaceTone` 的线上字面量就是类名（`good` / `neutral` / `bad`，TS `placeShape`）；
 /// 旧宿主没给时按中档。
-fn place_class(tone: Option<PlaceTone>) -> String {
-    wire_str(&tone.unwrap_or_default()).unwrap_or_default()
+fn place_class(tone: Option<PlaceTone>) -> &'static str {
+    tone.unwrap_or_default().as_str()
 }
 
 /// 战棋局数（单人 + Duo）：宿主 `shareCard.bgGames`；没有分享图投影时按两桶局数相加（`summaryBgGames`）。
@@ -171,7 +171,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
     // 胜率 / 色阶 / 样本标记读宿主 `shareCard`（恒给）；旧宿主没有时胜率记 0、色阶按中档、不标样本少
     let card = s.share_card.as_ref();
     let rate = card.map_or(0, |c| c.rate);
-    let tone = wire_str(&card.and_then(|c| c.rate_tone).unwrap_or_default()).unwrap_or_default();
+    let tone = card.and_then(|c| c.rate_tone).unwrap_or_default();
     let bg = bg_games(s);
     let only_bg = total == 0 && bg > 0;
     let (rate_s, w_s, l_s, tied_s, decided_s, total_s) = (
@@ -216,7 +216,11 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
     let winrate = if decided > 0 {
         // 大数一位小数（§5.5「56.3%」）
         let big = to_fixed(w as f64 / decided as f64 * 100.0, 1);
-        let class = format!("value winrate shape {} {tone}", tone_shape(&tone));
+        let class = format!(
+            "value winrate shape {} {}",
+            tone.shape_class(),
+            tone.as_str()
+        );
         Cell::new(format!("{big}%"), class, Some(winrate_tip))
     } else {
         Cell::new("—", "value winrate empty", Some(winrate_tip))

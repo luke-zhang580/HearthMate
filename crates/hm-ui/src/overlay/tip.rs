@@ -4,7 +4,7 @@
 //! 一处文档级委托接管 `[data-tip] / [data-tip-kv] / [data-tip-legend] / [data-tip-title]` 三种模板
 //! （文本 / 键值表 / 图例列表）：350 ms 延迟、贴锚点上方居中、越界翻到下方并夹进视口；hover 期间摘掉原生
 //! `title`（移开装回）；`data-tip-overflow` 只在内容真被截断时出、`data-tip-when-iconic` 只在按钮文案被裁掉
-//! 时出；滚动 / 失焦 / Esc 立即收起。回退开关 `hm.tip.legacy = "true"` 时不接管。
+//! 时出；滚动 / 失焦 / Esc 立即收起。
 //!
 //! 与主窗共用 [`crate::tip_observer`]：悬停期间改写提示时，新 title 收进暂存，自绘提示按新属性重绘；
 //! 移开前先收完尚未投递的标题改写，再恢复当前值。悬浮层不做主窗的 `dialog:modal` 判定；
@@ -27,7 +27,6 @@ use std::time::Duration;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::bridge;
 use crate::tip_observer::{title_to_restore, TipObserver};
 
 /// 悬停出 tip 的延迟（TS `SHOW_DELAY_MS`）。
@@ -134,11 +133,6 @@ fn tip_el() -> Option<web_sys::HtmlElement> {
         .get_element_by_id("hm-tip")?
         .dyn_into::<web_sys::HtmlElement>()
         .ok()
-}
-
-/// 回退开关（TS `legacy`）：`hm.tip.legacy = "true"` 时完全不接管，退回原生 `title`。
-fn legacy() -> bool {
-    bridge::storage_get("hm.tip.legacy").as_deref() == Some("true")
 }
 
 fn is_same(a: &web_sys::Element, b: &web_sys::Element) -> bool {
@@ -421,17 +415,17 @@ fn add_listener(
     }
 }
 
-/// 装全局 tooltip 委托（TS `installTips`）。幂等：重复调用只绑一次；回退开关开着时不接管。
+/// 装全局 tooltip 委托（TS `installTips`）。幂等：重复调用只绑一次。
 /// 焦点也触发（键盘用户拿得到同一份说明），滚动 / 失焦 / Esc 立即收起。
 pub(crate) fn install_tips() {
-    if INSTALLED.get() || legacy() {
+    if INSTALLED.get() {
         return;
     }
     let (Some(win), Some(doc)) = (web_sys::window(), document()) else {
         return;
     };
     INSTALLED.set(true);
-    // 共用部件（CardRow）认锚点 / 改原生 title 走本窗口这份（回退开关开着时不登记：原生 title 照常直写）
+    // 共用部件（CardRow）认锚点 / 改原生 title 走本窗口这份
     crate::app::set_tip_host(crate::app::TipHost {
         is_anchor,
         set_title: set_native_title,
@@ -450,9 +444,6 @@ pub(crate) fn install_tips() {
 /// 按坐标命中并**立即**显示（TS `showTipAtPoint`，无 350 ms 延迟）：锁定穿透时 webview 收不到 mouseover，
 /// w4-frame 在 mousemove 上判「按住了 Alt」再调这里。返回命中并显示；未命中顺手收起当前 tip。
 pub(crate) fn show_tip_at_point(x: f64, y: f64) -> bool {
-    if legacy() {
-        return false;
-    }
     let hit = document().and_then(|d| d.element_from_point(x as f32, y as f32));
     let Some(target) = tip_target(hit.map(Into::into)) else {
         hide_tip();

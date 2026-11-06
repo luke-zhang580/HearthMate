@@ -17,12 +17,10 @@ use hm_contract::types::{
 
 use crate::app::MainDeckStats as DeckStats;
 use crate::i18n::Tr;
-use crate::pages::{t_enum, to_fixed, tone_shape, wire_str};
+use crate::pages::{parse_float_prefix, t_enum, to_fixed};
 
 /// 统计 / 分析缓存与卡组页共用（r10-gaps-b）：页内各处照旧经 `model::` 取这几个名字。
-pub(super) use crate::pages::analysis_cache::{
-    analysis_key, db_gen, stats_key, PanelState, StatsView,
-};
+pub(super) use crate::pages::analysis_cache::{analysis_key, stats_key, PanelState, StatsView};
 
 /* ───────────────────────── 列表加载（X-06） ───────────────────────── */
 
@@ -165,11 +163,11 @@ pub(super) struct RecordModel {
 }
 
 /// 胜率文字的形状 + 色阶类（`shape good wr-high`）：读宿主 `DeckStats.rateTone`（r10 补缺；TS `fillDeckRecord`
-/// 的 `wrShapeClass` / `wrTone`）。前端只做「色阶类名 → 形状类名」的映射（[`tone_shape`]），不比阈值；
+/// 的 `wrShapeClass` / `wrTone`）。前端只做「色阶 → 类名」的映射（`WrTone::shape_class` / `as_str`），不比阈值；
 /// 旧宿主没给时按中档（`WrTone` 的缺省值）。
 pub(super) fn record_rate_class(stats: &DeckStats) -> String {
-    let tone = wire_str(&stats.rate_tone.unwrap_or_default()).unwrap_or_default();
-    format!("shape {} {tone}", tone_shape(&tone))
+    let tone = stats.rate_tone.unwrap_or_default();
+    format!("shape {} {}", tone.shape_class(), tone.as_str())
 }
 
 /// 战绩格（TS `fillDeckRecord` + `deckRecordText`）。
@@ -664,40 +662,6 @@ impl LibMemory {
 }
 
 /* ───────────────────────── DOM 口径的纯半边 ───────────────────────── */
-
-/// JS `Number.parseFloat`：跳过前导空白，取最长的数字前缀（`"56px"` → 56）；没有数字为 `None`（NaN）。
-pub(super) fn parse_float_prefix(s: &str) -> Option<f64> {
-    let t = s.trim_start();
-    let bytes = t.as_bytes();
-    let digits_from = |mut i: usize| {
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        i
-    };
-    let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    let int_end = digits_from(end);
-    let mut has_digits = int_end > end;
-    end = int_end;
-    if bytes.get(end) == Some(&b'.') {
-        let frac_end = digits_from(end + 1);
-        if frac_end > end + 1 || has_digits {
-            has_digits = true;
-            end = frac_end;
-        }
-    }
-    if !has_digits {
-        return None;
-    }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
-        let exp_end = digits_from(end + 1 + sign);
-        if exp_end > end + 1 + sign {
-            end = exp_end;
-        }
-    }
-    t.get(..end)?.parse().ok()
-}
 
 /// 页头吸顶时锚点滚动的避让量（TS `pageStickyOffsetPx`，IR-E2-10）：取不到页 / 页头为 72；页头不 sticky
 /// （≤640 宽）只留 16px；否则页头高 + 栅格间距（两个 CSS 变量，读不到 / 为 0 时 56 / 16）。
@@ -1231,20 +1195,6 @@ mod tests {
         assert_eq!(MetaFormat::of_value("wild"), MetaFormat::Wild);
         assert_eq!(MetaFormat::of_value("x"), MetaFormat::Standard);
         assert_eq!(MetaFormat::Wild.as_str(), "wild");
-    }
-
-    #[test]
-    fn parse_float_prefix_matches_js_parse_float() {
-        assert_eq!(parse_float_prefix("56px"), Some(56.0));
-        assert_eq!(parse_float_prefix("  16"), Some(16.0));
-        assert_eq!(parse_float_prefix("72.5px"), Some(72.5));
-        assert_eq!(parse_float_prefix(".5em"), Some(0.5));
-        assert_eq!(parse_float_prefix("-4"), Some(-4.0));
-        assert_eq!(parse_float_prefix("1e2px"), Some(100.0));
-        assert_eq!(parse_float_prefix("3e"), Some(3.0));
-        assert_eq!(parse_float_prefix(""), None);
-        assert_eq!(parse_float_prefix("px"), None);
-        assert_eq!(parse_float_prefix("-"), None);
     }
 
     #[test]

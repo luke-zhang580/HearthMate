@@ -9,9 +9,10 @@
 //!
 //! 页面复用共享样式与组件；数据只读 `AppCtx.state` 与 `bridge::cmd` 拉取的类型化回包。
 //!
-//! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round`）、宿主色阶类名 → 形状、取词辅助、
+//! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round` / `parseFloat`）、卡库代次、取词辅助、
 //! 主窗小构件（chip / badge / note / metric / 职业 tile / 法力曲线，对照 `appDeckLib.ts` 的 `mk*`）、
-//! 焦点 / 滚动 / 深链。卡图地址口径只在 `components`（`card_art_tile_css` / `card_art_tile_urls`）一处。
+//! 焦点 / 滚动 / 深链。卡图地址口径只在 `components`（`card_art_tile_css` / `card_art_tile_urls`）一处；宿主色阶 /
+//! 色档的类名读 `hm_contract::match_views` 的 `WrTone` / `PlaceTone`。
 
 pub mod analysis_cache;
 pub mod arena;
@@ -33,7 +34,7 @@ use leptos::prelude::*;
 use serde::Serialize;
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::app::{AppCtx, Tab};
+use crate::app::{AppCtx, MainCardsDb, Tab};
 use crate::i18n::Tr;
 
 /* ───────────────────────── IPC 入参 ───────────────────────── */
@@ -101,6 +102,86 @@ pub(crate) fn to_fixed(x: f64, digits: u32) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use hm_contract::jsfmt::js_to_fixed as to_fixed;
 
+/// JS `parseFloat`：跳过前导空白，取最长的十进制数字前缀（`"56px"` → 56）；没有数字为 `None`（JS 的 NaN）。
+/// wasm 里直接交给 JS（W-7：悬浮层包不链 Rust 的浮点解析）。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn parse_float_prefix(raw: &str) -> Option<f64> {
+    Some(js_sys::parse_float(raw)).filter(|v| !v.is_nan())
+}
+
+/// [`parse_float_prefix`] 的原生单测版：JS 不在，按十进制定点累加（前导空白、符号、整数 / 小数、指数）——尾数逐位
+/// `×10 + d`，小数位与指数合成一个十的幂次，再逐次 `×10` / `÷10`；整数与短小数精确，长小数可能差末位。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_float_prefix(raw: &str) -> Option<f64> {
+    let bytes = raw.trim_start().as_bytes();
+    let mut i = 0;
+    let negative = match bytes.first() {
+        Some(b'-') => {
+            i = 1;
+            true
+        }
+        Some(b'+') => {
+            i = 1;
+            false
+        }
+        _ => false,
+    };
+    let mut mantissa = 0.0_f64;
+    let mut digits = 0_usize;
+    let mut scale = 0_i32;
+    while let Some(&d) = bytes.get(i).filter(|b| b.is_ascii_digit()) {
+        mantissa = mantissa * 10.0 + f64::from(d - b'0');
+        digits += 1;
+        i += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        while let Some(&d) = bytes.get(i).filter(|b| b.is_ascii_digit()) {
+            mantissa = mantissa * 10.0 + f64::from(d - b'0');
+            digits += 1;
+            scale -= 1;
+            i += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        let exp_negative = match bytes.get(j) {
+            Some(b'-') => {
+                j += 1;
+                true
+            }
+            Some(b'+') => {
+                j += 1;
+                false
+            }
+            _ => false,
+        };
+        let exp_start = j;
+        let mut exp = 0_i32;
+        while let Some(&d) = bytes.get(j).filter(|b| b.is_ascii_digit()) {
+            exp = exp.saturating_mul(10).saturating_add(i32::from(d - b'0'));
+            j += 1;
+        }
+        // `7e` / `7e+`：指数没有数字，JS 只认到 `7`
+        if j > exp_start {
+            scale = scale.saturating_add(if exp_negative { -exp } else { exp });
+        }
+    }
+    // 超出 f64 范围的幂次早已是 0 / ∞，封顶免得长串指数空转
+    let mut value = mantissa;
+    for _ in 0..scale.unsigned_abs().min(400) {
+        if scale > 0 {
+            value *= 10.0;
+        } else {
+            value /= 10.0;
+        }
+    }
+    Some(if negative { -value } else { value })
+}
+
 /* ───────────────────────── 小表排序 ───────────────────────── */
 
 /// 按 `.0` 升序的稳定排序（同 `sort_by_key(|p| p.0)`：只在前一项**严格**更大时后移，同键保持原序）。手写插入排序，
@@ -115,30 +196,22 @@ pub(crate) fn sort_pairs_by_key<T>(v: &mut [(i64, T)]) {
     }
 }
 
-/* ───────────────────────── 宿主新字段的线上读法 ───────────────────────── */
+/* ───────────────────────── 宿主字段的线上形状 ───────────────────────── */
 
-/// 按线上 JSON 读一个宿主字段（w1-host 批 1 新增的 VM 字段一律经这里读）：字段的 Rust 类型（`Option<T>` /
-/// 枚举 / 定长数组）由宿主定，这里只认线上形状，宿主改类型不必改页面；字段名对不上时编译报在读点上。
+/// 一个契约值的线上 JSON（设置页把皮肤枚举写回补丁时用）：枚举按 serde 字面量写出。
 pub(crate) fn wire<T: Serialize>(value: &T) -> serde_json::Value {
     serde_json::to_value(value).unwrap_or(serde_json::Value::Null)
 }
 
-/// [`wire`] 读成非空字符串（枚举字面量 / 可选字符串）。
-pub(crate) fn wire_str<T: Serialize>(value: &T) -> Option<String> {
-    wire(value)
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-/// 胜率色阶类名 → 形状类（宿主 `WrTone` 的线上字面量就是 CSS 类名：`wr-high` ▲ good / `wr-mid` ● neutral /
-/// `wr-low` ▼ bad，同 `appDeckLib.ts` 的 `wrShapeClass`）。这是类名映射，不比阈值。
-pub(crate) fn tone_shape(tone: &str) -> &'static str {
-    match tone {
-        "wr-high" => "good",
-        "wr-low" => "bad",
-        _ => "neutral",
-    }
+/// 卡库代次（[`analysis_cache::db_gen`]）：卡组页与卡组库共用分析缓存，代次同一口径。
+pub(crate) fn db_gen_of(db: &MainCardsDb) -> String {
+    analysis_cache::db_gen(
+        db.status.as_str(),
+        &db.locale,
+        db.count,
+        db.build,
+        db.revision,
+    )
 }
 
 /* ───────────────────────── 取词辅助 ───────────────────────── */
@@ -537,16 +610,55 @@ mod tests {
     }
 
     #[test]
-    fn host_tone_maps_to_shape_and_wire_reads_any_type() {
-        assert_eq!(tone_shape("wr-high"), "good");
-        assert_eq!(tone_shape("wr-mid"), "neutral");
-        assert_eq!(tone_shape("wr-low"), "bad");
-        assert_eq!(tone_shape(""), "neutral");
-        // 线上读法与字段的 Rust 类型无关：可选串、枚举字面量、缺省都读得出
-        assert_eq!(wire_str(&Some("ok")), Some("ok".to_owned()));
-        assert_eq!(wire_str(&None::<String>), None);
-        assert_eq!(wire_str(&""), None, "空串按缺省");
+    fn parse_float_prefix_matches_js_parse_float() {
+        assert_eq!(parse_float_prefix("56px"), Some(56.0));
+        assert_eq!(parse_float_prefix("  16"), Some(16.0));
+        assert_eq!(parse_float_prefix("72.5px"), Some(72.5));
+        assert_eq!(parse_float_prefix(".5em"), Some(0.5));
+        assert_eq!(parse_float_prefix("-4"), Some(-4.0));
+        assert_eq!(parse_float_prefix("1e2px"), Some(100.0));
+        assert_eq!(parse_float_prefix("3e"), Some(3.0));
+        assert_eq!(parse_float_prefix(""), None);
+        assert_eq!(parse_float_prefix("px"), None);
+        assert_eq!(parse_float_prefix("-"), None);
+        assert_eq!(parse_float_prefix("42vh"), Some(42.0));
+        assert_eq!(parse_float_prefix(" 52.5vh"), Some(52.5));
+        assert_eq!(parse_float_prefix("-3"), Some(-3.0));
+        assert_eq!(parse_float_prefix(".5px"), Some(0.5));
+        assert_eq!(parse_float_prefix("1e2x"), Some(100.0));
+        assert_eq!(parse_float_prefix("7e"), Some(7.0));
+        assert_eq!(parse_float_prefix("vh"), None);
+        assert_eq!(parse_float_prefix("-."), None);
+        // 定点累加：整数与常见小数精确，指数两向、带符号指数
+        assert_eq!(parse_float_prefix("+16vh"), Some(16.0));
+        assert_eq!(parse_float_prefix("46."), Some(46.0));
+        assert_eq!(parse_float_prefix("25e-1"), Some(2.5));
+        assert_eq!(parse_float_prefix("3E+1vh"), Some(30.0));
+        assert_eq!(parse_float_prefix("1e999"), Some(f64::INFINITY));
+        assert_eq!(parse_float_prefix("e5"), None);
+    }
+
+    #[test]
+    fn wire_writes_the_serde_literal() {
         assert_eq!(wire(&Some(3_i64)).as_i64(), Some(3));
+        assert_eq!(wire(&None::<String>), serde_json::Value::Null);
+        assert_eq!(
+            wire(&hm_contract::types::WrTone::High),
+            serde_json::json!("wr-high")
+        );
+    }
+
+    /// 卡库代次按状态的线上字面量拼（不是 `Debug`），与 `analysis_cache::db_gen` 同口径。
+    #[test]
+    fn db_gen_of_uses_the_wire_status() {
+        let db = MainCardsDb {
+            revision: 3,
+            status: hm_contract::types::CardsDbStatus::Downloading,
+            locale: "enUS".to_owned(),
+            count: 1,
+            build: Some(2),
+        };
+        assert_eq!(db_gen_of(&db), "downloading:enUS:1:2:3");
     }
 
     #[test]

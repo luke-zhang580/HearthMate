@@ -29,8 +29,8 @@ use serde::Serialize;
 use super::{
     active_focus_key, attr_selector, badge, chip, curve_chart, fmt_plural_num, fmt_time,
     go_settings, icon, js_num, js_round, klass_tile, lang_or_default, metric, note, note_classed,
-    refocus_later, scroll_to_later, t_enum, t_or, tip_kv_attrs, to_fixed, tone_shape, MetricModel,
-    NoteAction, NoteTone,
+    refocus_later, scroll_to_later, t_enum, t_or, tip_kv_attrs, to_fixed, MetricModel, NoteAction,
+    NoteTone,
 };
 use crate::app::{use_app, AppCtx, MainState, Tab};
 use crate::bridge;
@@ -48,15 +48,6 @@ const ARENA_LIST_LIMIT: usize = 50;
 const REF_LIST_LIMIT: usize = 30;
 /// 职业梯队每档最多 12 行。
 const LADDER_LIMIT: usize = 12;
-
-/// 宿主色阶只映射 CSS，不重新计算阈值，也不经过 JSON 转换。
-fn wr_tone(tone: Option<WrTone>) -> Option<&'static str> {
-    tone.map(|tone| match tone {
-        WrTone::High => "wr-high",
-        WrTone::Mid => "wr-mid",
-        WrTone::Low => "wr-low",
-    })
-}
 
 /// 旧记录没有展示张数时，沿用宿主相同的牌表行数口径。
 fn display_count(run: &ArenaRunVM) -> i64 {
@@ -529,7 +520,7 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
             value: pct_fixed1(tr, wr),
             tone: "",
             // 形状通道取宿主色阶（WrTone），不在前端比阈值
-            shape: wr_tone(p.wr_tone).map_or("", tone_shape),
+            shape: p.wr_tone.map_or("", WrTone::shape_class),
             sample: sample_tail(tr, p.n),
         });
     }
@@ -770,7 +761,7 @@ fn ref_row(tr: Tr, p: &ArenaRefCard) -> TwoLineRow {
         cost: js_num(p.cost),
         name: display_name(&p.name, &p.card_id),
         right: String::new(),
-        pct: Some((wr_text, pct_tone_class(wr_tone(p.wr_tone)))),
+        pct: Some((wr_text, pct_tone_class(p.wr_tone))),
         card_id: p.card_id.clone(),
         rarity: None,
         classes: Vec::new(),
@@ -882,7 +873,10 @@ impl RefRetryClock {
 /// 参考榜是否「还在拉取」（TS `arenaRefEmptyReason` 的 `loading`：没有表、云统计开着、没降级），
 /// 即 [`ref_empty`] 落到 `AutoMode` / `Loading` 两支。
 fn ref_loading(frame: &ArenaFrame, run: &ArenaRunVM) -> bool {
-    run.ref_cards.is_none() && frame.cloud_stats_enabled && !frame.cloud_degraded
+    matches!(
+        ref_empty(frame, run),
+        RefEmpty::AutoMode | RefEmpty::Loading
+    )
 }
 
 /// 每次渲染参考榜走一步：不在「拉取中」就清掉起点（返回 `None`）；在就记起点、返回是否超时 / 还差多久。
@@ -908,8 +902,8 @@ fn ref_klass_label(tr: Tr, ref_klass: Option<&str>) -> String {
 }
 
 /// `.pct` 的附加类：宿主色阶 + 对应形状（`wr-mid shape neutral`）；宿主没给色阶时不上色。
-fn pct_tone_class(tone: Option<&str>) -> String {
-    tone.map(|t| format!("{t} shape {}", tone_shape(t)))
+fn pct_tone_class(tone: Option<WrTone>) -> String {
+    tone.map(|t| format!("{} shape {}", t.as_str(), t.shape_class()))
         .unwrap_or_default()
 }
 
@@ -1002,7 +996,7 @@ fn record_text(tr: Tr, wins: i64, losses: i64) -> String {
 fn pick_row(tr: Tr, p: &ArenaOfferCard) -> CardRowData {
     let name = display_name(&p.name, &p.card_id);
     let (pct, pct_class) = match p.wr.filter(|v| v.is_finite()) {
-        Some(wr) => (pct_round(tr, wr), pct_tone_class(wr_tone(p.wr_tone))),
+        Some(wr) => (pct_round(tr, wr), pct_tone_class(p.wr_tone)),
         None => (String::new(), String::new()),
     };
     let mut kv = Vec::new();
@@ -1239,8 +1233,8 @@ struct LadderRow {
     wr_text: String,
     /// 细条长度（0–100 夹紧）
     wr: f64,
-    /// 宿主色阶类名（`wr-high` / `wr-mid` / `wr-low`；没给时空串）
-    tone: String,
+    /// 宿主色阶（没给时不上色、形状按中档）
+    tone: Option<WrTone>,
     kv: Vec<(String, String)>,
 }
 
@@ -1263,7 +1257,7 @@ fn ladder_rows(tr: Tr, rows: &[CloudArenaClassRow]) -> Vec<LadderRow> {
                 name,
                 wr_text,
                 wr: row.wr,
-                tone: wr_tone(row.wr_tone).unwrap_or_default().to_owned(),
+                tone: row.wr_tone,
             }
         })
         .collect()
@@ -2020,12 +2014,11 @@ fn season_view(tr: Tr, season: &ArenaSeasonVM) -> AnyView {
 fn ladder_row_view(row: LadderRow) -> impl IntoView {
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
     let tip_title = row.name.clone();
-    let wr_class = format!(
-        "shape {} {} arena-ladder-wr",
-        tone_shape(&row.tone),
-        row.tone
-    );
-    let fill_class = format!("bar-fill {} arena-ladder-fill", row.tone);
+    let (shape, tone) = row
+        .tone
+        .map_or(("neutral", ""), |t| (t.shape_class(), t.as_str()));
+    let wr_class = format!("shape {shape} {tone} arena-ladder-wr");
+    let fill_class = format!("bar-fill {tone} arena-ladder-fill");
     let width = format!("{}%", js_num(row.wr.clamp(0.0, 100.0)));
     view! {
         <div class="row arena-ladder-row" data-tip-kv=kv_json data-tip-title=tip_title title=kv_title>
@@ -3006,7 +2999,7 @@ mod tests {
         assert_eq!(out[0].klass, "MAGE");
         assert_eq!(out[0].name, "法师");
         assert_eq!(out[0].wr_text, "55.3%", "toFixed 的恰好一半取大");
-        assert_eq!(out[0].tone, "wr-mid", "色阶读宿主 wrTone");
+        assert_eq!(out[0].tone, Some(WrTone::Mid), "色阶读宿主 wrTone");
         assert_eq!(out[0].kv.len(), 3);
     }
 

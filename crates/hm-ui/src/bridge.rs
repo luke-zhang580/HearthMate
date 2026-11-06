@@ -1,7 +1,7 @@
 //! 宿主桥（台账 §4.3 推荐第 4 条）：仍经 `window.__TAURI__.core.invoke` / `event.listen`
 //! （`tauri.conf.json` 的 `app.withGlobalTauri: true` 已注入），不依赖 `tauri-sys`。审阅工具 D2 与
 //! cascade-smoke 的 `tauri-mock.js` 替的正是这个全局对象，所以两套替身可原样驱动 WASM 页面，
-//! 做 TS 构建 ↔ WASM 构建的截图对拍。无宿主时读内置样例帧（同源静态文件）。
+//! 做 TS 构建 ↔ WASM 构建的截图对拍。无宿主时测量包读内置样例帧（同源静态文件，见 `state.rs`）。
 //!
 //! 三层：
 //! - **类型化命令** [`cmd`]：请求按 serde 序列化成 Tauri 的具名参数对象，回包按声明类型反序列化
@@ -730,9 +730,13 @@ pub fn decode_frame_bytes(bytes: &[u8]) -> Option<FrameMsg> {
     })
 }
 
-/// 订阅回包是否可用：`{ ok: true, format: STATE_STREAM_FORMAT }` 才算（失败信封 / 版本不认识都退回事件）。
-fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> bool {
-    matches!(reply, IpcReply::Data(r) if r.ok && r.format == STATE_STREAM_FORMAT)
+/// 订阅回包可用时的订阅号：`{ ok: true, format: STATE_STREAM_FORMAT }` 才算（失败信封 / 版本不认识都退回事件，`None`）；
+/// 缺 `sub` 的旧宿主 / 替身宿主照走 Channel，订阅号 0 = 不回执。
+fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> Option<u64> {
+    match reply {
+        IpcReply::Data(r) if r.ok && r.format == STATE_STREAM_FORMAT => Some(r.sub),
+        _ => None,
+    }
 }
 
 /// 状态流回执命令（审阅 A08）：入参 `{ sub, received, resync? }`（`resync: true` = 本订阅丢过坏帧、请整份重发，只在
@@ -985,22 +989,19 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
     };
     // 同 `decode_value` 解 `IpcReply`（JSON 文本 → 树 → 解码），只是树上直接按变体试（[`ipc_reply_from_tree`]）、
     // 不经 `IpcReply` 手写的 `Deserialize`：那一路会给 `IpcResult` / `UiText` 多编一份 `serde_json` `&Value` 后端（r15 s3-size）
-    // `sub` 按 JSON 取（[`stream_ack::reply_sub`]，缺失 = 0 = 不回执），不经契约类型的字段
-    let tree = reply
+    let sub = reply
         .ok()
-        .and_then(|v| serde_json::from_str::<Value>(&reply_text(&v)).ok());
-    let accepted = tree
-        .as_ref()
-        .and_then(|tree| ipc_reply_from_tree::<StateStreamSubscribed>(tree).ok())
-        .is_some_and(|r| channel_accepted(&r));
-    match tree.filter(|_| accepted) {
-        Some(tree) => ack_start(&ack, stream_ack::reply_sub(&tree)),
+        .and_then(|v| serde_json::from_str::<Value>(&reply_text(&v)).ok())
+        .and_then(|tree| ipc_reply_from_tree::<StateStreamSubscribed>(&tree).ok())
+        .and_then(|r| channel_accepted(&r));
+    match sub {
+        Some(sub) => ack_start(&ack, sub),
         None => {
             active.set(false);
             ack_close(&ack);
         }
     }
-    accepted
+    sub.is_some()
 }
 
 /// 订阅三条状态流（WASM-BRIEF-w1 §2 `subscribe_frames(cb)`），挂上后返回实际传输——调用方随后
@@ -1080,7 +1081,8 @@ pub fn fetch_text(url: &str, done: impl FnOnce(Result<String, JsValue>) + 'stati
     });
 }
 
-/// [`fetch_text`] 的 async 版。
+/// [`fetch_text`] 的 async 版（无宿主的样例帧与回放帧，只在测量包里）。
+#[cfg(any(test, feature = "replay"))]
 pub async fn fetch_text_async(url: &str) -> Result<String, JsValue> {
     let (tx, rx) = oneshot();
     fetch_text(url, move |res| tx.send(res));
@@ -1124,6 +1126,34 @@ pub fn storage_set(key: &str, value: &str) -> bool {
 pub fn call_js_method(target: &JsValue, method: &str, args: &Array) -> Result<JsValue, JsValue> {
     let func: Function = Reflect::get(target, &JsValue::from_str(method))?.dyn_into()?;
     Reflect::apply(&func, target, args)
+}
+
+/// 读 JS 对象的属性（web-sys 没开对应特性的少数 API）；目标不是对象 / 取值抛异常为 `None`。
+pub fn js_prop(target: &JsValue, key: &str) -> Option<JsValue> {
+    Reflect::get(target, &JsValue::from_str(key)).ok()
+}
+
+/// `navigator.clipboard.writeText(text)`（web-sys 没开 Clipboard 特性，经 Reflect）；剪贴板不可用或被拒为 `false`。
+pub async fn write_clipboard(text: &str) -> bool {
+    let clipboard = web_sys::window()
+        .and_then(|w| js_prop(&w, "navigator"))
+        .filter(JsValue::is_object)
+        .and_then(|n| js_prop(&n, "clipboard"))
+        .filter(JsValue::is_object);
+    let Some(clipboard) = clipboard else {
+        return false;
+    };
+    let promise = call_js_method(
+        &clipboard,
+        "writeText",
+        &Array::of1(&JsValue::from_str(text)),
+    )
+    .ok()
+    .and_then(|p| p.dyn_into::<Promise>().ok());
+    match promise {
+        Some(p) => promise_future(&p).await.is_ok(),
+        None => false,
+    }
 }
 
 #[cfg(test)]
@@ -1230,27 +1260,32 @@ mod tests {
         }
     }
 
-    /// 订阅回包按 JSON 树判（同 `subscribe_channel`）：`ok` + 认识的 `format` 才走 Channel；带不带 `sub` 都认（缺 `sub` 的旧宿主 /
-    /// 替身照走 Channel、只是不回执——契约给 `StateStreamSubscribed` 加 `sub` 时须 `#[serde(default)]`），`sub` 另按 JSON 取。
-    /// 不写契约结构体字面量：宿主侧加字段后本用例照样编。
+    /// 订阅回包按 JSON 树判（同 `subscribe_channel`）：`ok` + 认识的 `format` 才走 Channel，订阅号读契约的 `sub`；缺 `sub` 的
+    /// 旧宿主 / 替身照走 Channel、订阅号 0（不回执，契约 `#[serde(default)]`）；`sub` 形状不对整条回包不认，退回事件。
     #[test]
     fn channel_reply_needs_ok_and_known_format() {
         let accepted = |tree: &Value| {
-            ipc_reply_from_tree::<StateStreamSubscribed>(tree).is_ok_and(|r| channel_accepted(&r))
+            ipc_reply_from_tree::<StateStreamSubscribed>(tree)
+                .ok()
+                .and_then(|r| channel_accepted(&r))
         };
         let ok = serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT });
-        assert!(accepted(&ok));
-        assert_eq!(stream_ack::reply_sub(&ok), 0);
+        assert_eq!(accepted(&ok), Some(0));
         let with_sub = serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT, "sub": 5 });
-        assert!(accepted(&with_sub));
-        assert_eq!(stream_ack::reply_sub(&with_sub), 5);
+        assert_eq!(accepted(&with_sub), Some(5));
+        for bad_sub in [serde_json::json!("3"), serde_json::json!(-1), Value::Null] {
+            let reply =
+                serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT, "sub": bad_sub });
+            assert_eq!(accepted(&reply), None, "{reply}");
+        }
         let future_format =
             serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT + 1, "sub": 5 });
-        assert!(!accepted(&future_format));
-        assert!(!accepted(
-            &serde_json::json!({ "ok": false, "error": "forbidden" })
-        ));
-        assert!(!channel_accepted(&IpcReply::failed("forbidden")));
+        assert_eq!(accepted(&future_format), None);
+        assert_eq!(
+            accepted(&serde_json::json!({ "ok": false, "error": "forbidden" })),
+            None
+        );
+        assert_eq!(channel_accepted(&IpcReply::failed("forbidden")), None);
     }
 
     #[test]
