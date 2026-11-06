@@ -160,7 +160,7 @@ impl Tracker {
             }
         }
         if let Some(assembled) = self.assemble_related(card_id, side) {
-            return Some(assembled);
+            return assembled;
         }
         let base_id = strip_set_prefix(card_id);
         // 墓地机制池
@@ -215,7 +215,7 @@ impl Tracker {
             Some(OracleKind::Held3) if side == MatchSide::Me => {
                 self.held3_oracle(card_id, entity_id)
             }
-            Some(OracleKind::Fizzle) if side == MatchSide::Me => Some(self.fizzle_oracle()),
+            Some(OracleKind::Fizzle) if side == MatchSide::Me => self.fizzle_oracle(),
             Some(OracleKind::Macaw) if side == MatchSide::Me => Some(self.macaw_oracle()),
             _ => None,
         }
@@ -408,13 +408,16 @@ impl Tracker {
                     }
                 }
             }
-            let unknown = unknown.count().unwrap_or(0);
-            if !cards.is_empty() || unknown > 0 {
+            // 对手手里身份隐藏的牌拿不准是否受影响：有就整块不出（U-7）
+            if unknown.count().is_some() {
+                return Some(None);
+            }
+            if !cards.is_empty() {
                 return Some(Some(DeckAffectRelated {
                     kind: DynamicRelatedKind::Affected,
                     affect_kind: Some(hand.affect),
                     cards,
-                    unknown_count: (unknown > 0).then_some(unknown),
+                    unknown_count: None,
                     pool_source: super::related::hand_affect_pool_source(hand.affect),
                 }));
             }
@@ -432,8 +435,11 @@ impl Tracker {
         let Some(cards) = select_draw_pool(card_id, filter, &cards, None) else {
             return Some(None);
         };
-        let unknown = self.related_deck_unknown(MatchSide::Opp);
-        if draw.is_none() && cards.is_empty() && unknown == 0 {
+        // 对手牌库里身份隐藏的牌拿不准是否符合过滤条件：有就整块不出（U-7）
+        if self.related_deck_unknown(MatchSide::Opp) > 0 {
+            return Some(None);
+        }
+        if draw.is_none() && cards.is_empty() {
             return Some(None);
         }
         Some(Some(DeckAffectRelated {
@@ -446,7 +452,7 @@ impl Tracker {
                 .filter(|r| r.source == DeckAffectSource::Deck)
                 .map(|r| r.affect),
             cards,
-            unknown_count: (unknown > 0).then_some(unknown),
+            unknown_count: None,
             pool_source: None,
         }))
     }
@@ -505,26 +511,32 @@ impl Tracker {
                 (rule.include_deck == Some(true)).then(|| self.related_deck_unknown(MatchSide::Me))
             },
         );
-        // 只取洗入牌的池：身份未揭示的洗入牌只有在池子不再附加别的条件时才确定在池里，
-        // 此时按背面朝上计数；还有别的条件就拿不准，整块不出（U-7）。
-        let hidden = self.cs.created.get("?").copied().unwrap_or(0);
-        let Some(created_only) = draw.filter(|f| f.not_in_initial_deck == Some(true) && hidden > 0)
-        else {
+        // 牌库侧的块（抽牌池、牌库加成）遇到身份隐藏的牌：只有“只取洗入牌、别无条件”且未知的
+        // 全是隐藏洗入时，它们才确定在池里，按背面朝上计数；其余拿不准，整块不出（U-7）。
+        let unknown = self.related_deck_unknown(MatchSide::Me);
+        if unknown == 0 {
             return hit;
-        };
-        let nothing_else = DrawPoolFilter {
-            not_in_initial_deck: None,
-            ..created_only.clone()
-        } == DrawPoolFilter::default();
+        }
+        let hidden = self.cs.created.get("?").copied().unwrap_or(0);
+        let created_only = draw.is_some_and(|f| {
+            f.not_in_initial_deck == Some(true)
+                && DrawPoolFilter {
+                    not_in_initial_deck: None,
+                    ..f.clone()
+                } == DrawPoolFilter::default()
+        });
+        let deck_rule = rule.is_some_and(|r| r.source == DeckAffectSource::Deck);
         hit.map(|r| {
             r.and_then(|mut r| {
-                if r.kind != DynamicRelatedKind::Drawpool {
+                if r.kind != DynamicRelatedKind::Drawpool && !deck_rule {
                     return Some(r);
                 }
-                nothing_else.then(|| {
-                    r.unknown_count = Some(hidden);
-                    r
-                })
+                (r.kind == DynamicRelatedKind::Drawpool && created_only && unknown == hidden).then(
+                    || {
+                        r.unknown_count = Some(hidden);
+                        r
+                    },
+                )
             })
         })
     }
@@ -663,27 +675,18 @@ impl Tracker {
 
     /// 组件名单来自独立 CardDefs 事实表；复用收藏池的格式与同名 Core 去重。
     /// 次半是所有可选主半对应费用窗口的并集，不把未知配对排斥伪装成合法组合。
-    fn assemble_related(&self, card_id: &str, side: MatchSide) -> Option<DynamicRelatedVM> {
+    ///
+    /// 三态同 [`resolve_deck_affect_related`]：拉基的精选名单未定、或职业还没识别时命中但隐藏（U-7）。
+    fn assemble_related(&self, card_id: &str, side: MatchSide) -> Option<Option<DynamicRelatedVM>> {
         let table = self.rules.assemble()?;
         let rule = table.rule(card_id)?;
         let mut metadata = AssemblePoolVM {
             game_build: table.game_build.clone(),
-            notice: "pop.assembleRange".into(),
             ..AssemblePoolVM::default()
         };
         let klass = self.class_of_player(self.related_player_id(side));
         if rule.unknown || klass.is_none() {
-            metadata.notice = if rule.unknown {
-                "pop.assembleRajhUnknown"
-            } else {
-                "pop.assembleClassUnknown"
-            }
-            .into();
-            return Some(DynamicRelatedVM {
-                kind: DynamicRelatedKind::Genpool,
-                assemble: Some(metadata),
-                ..DynamicRelatedVM::default()
-            });
+            return Some(None);
         }
         let pool = |base: &GenPoolFilter| {
             let mut filter = base.clone();
@@ -730,12 +733,12 @@ impl Tracker {
             preview: None,
         })
         .collect();
-        Some(DynamicRelatedVM {
+        Some(Some(DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
             branches: Some(branches),
             assemble: Some(metadata),
             ..DynamicRelatedVM::default()
-        })
+        }))
     }
 
     /// TS `genPoolRelated`：把过滤器展开成卡表 + 费用分桶（有分支时逐支各一份）。
@@ -768,7 +771,12 @@ impl Tracker {
                 else {
                     continue;
                 };
-                unknown.merge(self.gen_pool_unknowns(&b.filter, side));
+                // 隐藏身份的牌拿不准是否属于这一支：整支不出（U-7）
+                let branch_unknown = self.gen_pool_unknowns(&b.filter, side);
+                if !branch_unknown.certainly_in(&b.filter) {
+                    continue;
+                }
+                unknown.merge(branch_unknown);
                 let cards = exclude_gen_pool_self(card_id, &b.filter, raw);
                 out.push(DynamicRelatedBranchVM {
                     label: b.label.clone(),
@@ -790,13 +798,17 @@ impl Tracker {
             });
         }
         let raw = self.resolve_gen_pool_cards(card_id, filter, klass, side, entity_id)?;
+        let unknown = self.gen_pool_unknowns(filter, side);
+        if !unknown.certainly_in(filter) {
+            return None;
+        }
         let cards = exclude_gen_pool_self(card_id, filter, raw);
         Some(DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
             cards: cards.iter().map(CardData::to_lite).collect(),
             pool_source: filter.source.map(pool_source_of),
             preview: super::relative_pools::preview(filter),
-            unknown_count: self.gen_pool_unknowns(filter, side).count(),
+            unknown_count: unknown.count(),
             ..DynamicRelatedVM::default()
         })
     }
@@ -1559,11 +1571,9 @@ impl Tracker {
     /// TS `tessOracle`：重放本局查询控制方打出的其他职业牌。职业未知则整块隐藏。
     fn tess_oracle(&self, side: MatchSide) -> Option<DynamicRelatedVM> {
         let my_klass = self.class_of_player(self.related_player_id(side))?;
-        Some(tess_oracle_cards(
-            self.related_played(side),
-            &my_klass,
-            &*self.cards,
-        ))
+        let vm = tess_oracle_cards(self.related_played(side), &my_klass, &*self.cards);
+        // 卡库没有职业信息的牌拿不准是不是他职业：有就整块不出（U-7）
+        vm.unknown_count.is_none().then_some(vm)
     }
 
     /// TS `mixtapeOracle`：发现本局对手打出过的牌。
@@ -1621,14 +1631,20 @@ impl Tracker {
     }
 
     /// TS `fizzleOracle`。
-    fn fizzle_oracle(&self) -> DynamicRelatedVM {
+    fn fizzle_oracle(&self) -> Option<DynamicRelatedVM> {
         let ids = match &self.cs.fizzle_snapshot {
             Some(ids) => ids.clone(),
+            // 打出前的预览：手牌里有身份为空的实体时，预览会少掉它们（U-7）
+            None if self.cs.my_hand.values().any(String::is_empty) => return None,
             None => fizzle_hand_preview(self.cs.my_hand.values().cloned(), &|id| {
                 self.rules.oracle_base_id(id)
             }),
         };
-        oracle_cards_from_ids(OracleKind::Fizzle, &ids, &self.lookup_lite())
+        Some(oracle_cards_from_ids(
+            OracleKind::Fizzle,
+            &ids,
+            &self.lookup_lite(),
+        ))
     }
 
     /// TS `macawOracle`。
@@ -2050,9 +2066,20 @@ mod tests {
             }],
         );
         assert_eq!(unknown(&t, "MY_DECK"), Some(deck));
+        // 隐藏洗入的那张拿不准是不是随从：带条件的分支和抽牌池整块不出（U-7）
+        assert_eq!(branch(&t, "CATA_820", "deck"), None);
+        assert_eq!(pool(&t, "DRAW_X", Me), None);
+        assert_eq!(unknown(&t, "OPP_DECK"), Some((Vec::new(), Some(30))));
+        t.cs.created.insert("?".into(), 0);
+        send(
+            &mut t,
+            &[E::Counts {
+                hand: counts(0, 0),
+                deck: counts(3, 30),
+            }],
+        );
         assert_eq!(branch(&t, "CATA_820", "deck"), want(&["D_MIN"]));
         assert_eq!(pool(&t, "DRAW_X", Me), want(&["D_MIN"]));
-        assert_eq!(unknown(&t, "OPP_DECK"), Some((Vec::new(), Some(30))));
         send(&mut t, &[played(30, "EDR_873", 1, "PLAY")]);
         assert_eq!(
             branch(&t, "CATA_820", "deck"),
@@ -2061,7 +2088,7 @@ mod tests {
         );
         assert_eq!(branch(&t, "CATA_820", "hand"), want(&[]));
         assert_eq!(pool(&t, "DRAW_X", Me), None);
-        assert_eq!(t.related_deck_unknown(Me), 4, "整副牌库都按未知计");
+        assert_eq!(t.related_deck_unknown(Me), 3, "整副牌库都按未知计");
     }
 
     #[test]

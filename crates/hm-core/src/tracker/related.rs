@@ -101,6 +101,23 @@ impl PoolUnknowns {
             .fold(count, |n, ids| n.saturating_add(ids.len() as i64));
         (count > 0).then_some(count)
     }
+
+    /// 隐藏身份的牌是否确定都在池里（U-7）：只有手牌 / 牌库来源、且池子不附加任何卡牌条件时
+    /// 才确定；卡库查不到的已触发奥秘连身份和去重都不明。
+    pub(super) fn certainly_in(&self, filter: &GenPoolFilter) -> bool {
+        if self.count().is_none() {
+            return true;
+        }
+        if self.counts.iter().any(|zones| zones[2] > 0) {
+            return false;
+        }
+        GenPoolFilter {
+            source: None,
+            exclude_self: None,
+            any_class: None,
+            ..filter.clone()
+        } == GenPoolFilter::default()
+    }
 }
 
 pub(super) fn hand_pool_filter(filter: &DrawPoolFilter) -> GenPoolFilter {
@@ -316,8 +333,7 @@ pub struct DeckAffectRelated {
     pub kind: DynamicRelatedKind,
     pub affect_kind: Option<AffectKind>,
     pub cards: Vec<CardData>,
-    /// 相关区域中证据不足、可能也受影响的张数；不代表已确认命中规则。
-    /// 我方 `includeDeck` 即使为 0 也保留，区分「已知没有未知牌」和未提供此计数。
+    /// 确定在块内、但身份隐藏的张数（界面画背面牌）。成员资格拿不准时整块不出，不在这里计数（U-7）。
     pub unknown_count: Option<i64>,
     /// 只有手牌来源的加成类填 `Hand`（界面据此用“会加成的手牌”标题）；减费类不填，保留原措辞。
     pub pool_source: Option<PoolSource>,
@@ -340,8 +356,7 @@ pub fn hand_affect_pool_source(affect: AffectKind) -> Option<PoolSource> {
 /// | `Some(Some(x))` | 对象 | 展示 |
 ///
 /// `hand_unknown` 只对 `includeDeck` 规则返回 `Some`：那类卡（神秘访客）连牌库里
-/// 身份未知的复制也影响，「一张已知的都没有」不等于「没得可说」——
-/// 未知数 > 0 时照样出块。
+/// 身份未知的复制也影响。未知数 > 0 时拿不准它们是否受影响，整块不出（U-7）。
 #[must_use]
 pub fn resolve_deck_affect_related(
     affect: Option<&DeckAffectRule>,
@@ -352,14 +367,17 @@ pub fn resolve_deck_affect_related(
     hand_unknown: &dyn Fn(&DeckAffectRule) -> Option<i64>,
 ) -> Option<Option<DeckAffectRelated>> {
     if let Some(rule) = affect.filter(|a| a.source == DeckAffectSource::Hand) {
+        // 牌库里身份未知的牌拿不准是否受影响，只列已知的会把部分结果当成完整列表（U-7）
+        if hand_unknown(rule).is_some_and(|n| n > 0) {
+            return Some(None);
+        }
         let cards = hand_cards(rule);
-        let unknown = hand_unknown(rule);
-        if !cards.is_empty() || unknown.is_some_and(|n| n > 0) {
+        if !cards.is_empty() {
             return Some(Some(DeckAffectRelated {
                 kind: DynamicRelatedKind::Affected,
                 affect_kind: Some(rule.affect),
                 cards,
-                unknown_count: unknown,
+                unknown_count: None,
                 pool_source: hand_affect_pool_source(rule.affect),
             }));
         }

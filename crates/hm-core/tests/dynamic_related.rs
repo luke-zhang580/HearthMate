@@ -254,6 +254,41 @@ fn unregistered_sideboard_owner_lists_nothing() {
     assert!(t.dynamic_related("M_2").is_none());
 }
 
+/// U-7：菲兹尔打出前的快照预览，手牌里有身份为空的实体时整块不出，不把少掉的列表当成完整快照。
+#[test]
+fn fizzle_preview_hides_while_a_hand_card_is_unknown() {
+    let mut t = tracker();
+    start(&mut t);
+    t.cs.my_hand.insert(11, "S_1".into());
+    t.cs.my_hand.insert(12, "ETC_113".into());
+    let vm = t.dynamic_related("ETC_113").expect("快照预览");
+    assert_eq!(names(&vm), vec!["S_1"]);
+    t.cs.my_hand.insert(13, String::new());
+    assert!(t.dynamic_related("ETC_113").is_none());
+}
+
+/// U-7：苔丝重放其他职业的牌，卡库查不到职业的已打出牌拿不准，整块不出。
+#[test]
+fn tess_hides_while_a_played_card_has_no_class() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+            card_class: Some("MAGE".into()),
+        }],
+        false,
+        true,
+    );
+    t.cs.my_played.insert("P_1".into(), 1);
+    let vm = t.dynamic_related("GIL_598").expect("苔丝的重放池");
+    assert_eq!(names(&vm), vec!["P_1"]);
+    assert_eq!(vm.unknown_count, None);
+    t.cs.my_played.insert("NOT_IN_DB".into(), 1);
+    assert!(t.dynamic_related("GIL_598").is_none());
+}
+
 /// `LOOT_211`：只有抽牌池规则 `{ type: MINION }`。
 /// 没导入卡组 → 隐藏（不猜牌库内容）；导入后列出 `remaining > 0` 的随从。
 #[test]
@@ -493,9 +528,9 @@ fn gen_pool_branches_carry_their_pool_source() {
     assert!(t.cs.created.is_empty(), "预览候选不制造实际洗入牌");
 }
 
-/// 拼装组件范围遵循主卡条件、费用窗口与职业；未确认的专用池必须显式报告未知。
+/// 拼装组件范围遵循主卡条件、费用窗口与职业；专用池名单未定或职业未识别时整块不出（U-7）。
 #[test]
-fn assemble_components_respect_source_constraints_and_report_unknown_pools() {
+fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {
     let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
     for (i, (id, cost, class, kind)) in [
         ("BE_008", 3, "NEUTRAL", "MINION"),
@@ -519,8 +554,7 @@ fn assemble_components_respect_source_constraints_and_report_unknown_pools() {
     }
     let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
     start(&mut t);
-    let unknown = t.dynamic_related("BE_044").unwrap();
-    assert_eq!(unknown.assemble.unwrap().notice, "pop.assembleClassUnknown");
+    assert!(t.dynamic_related("BE_044").is_none(), "职业还没识别");
     t.feed_power_events(
         &[PowerEvent::Hero {
             player_id: 1,
@@ -533,7 +567,10 @@ fn assemble_components_respect_source_constraints_and_report_unknown_pools() {
     let vm = t.dynamic_related("BE_044").unwrap();
     let metadata = vm.assemble.unwrap();
     assert_eq!(metadata.game_build, "256589");
-    assert_eq!(metadata.notice, "pop.assembleRange");
+    assert!(
+        metadata.notice.is_empty(),
+        "范围是按职业、环境与费用筛出的确定结果，不附免责句"
+    );
     assert!(!metadata.components["BE_861"].en[0].is_empty());
     assert!(!metadata.components["BE_861"].zh[1].is_empty());
     let branches = vm.branches.unwrap();
@@ -576,9 +613,7 @@ fn assemble_components_respect_source_constraints_and_report_unknown_pools() {
     let sigil = t.dynamic_related("BE_262").unwrap().branches.unwrap();
     assert!(sigil[0].cards.iter().all(|c| c.card_id != "CATA_528"));
     assert!(sigil[1].cards.iter().any(|c| c.card_id == "CATA_528"));
-    let rajh = t.dynamic_related("BE_004").unwrap();
-    assert!(rajh.branches.is_none());
-    assert_eq!(rajh.assemble.unwrap().notice, "pop.assembleRajhUnknown");
+    assert!(t.dynamic_related("BE_004").is_none(), "拉基的精选名单未定");
     assert!(t.cs.created.is_empty(), "组件预览不改变实际对局");
 }
 
@@ -760,10 +795,10 @@ fn rev246_lists_gained_foreign_cards_in_hand_and_deck() {
          凭空进手的牧师牌 P_1（发现 / 生成）与没有来源证据的洗入牌 P_2 都不是从对手复制来的；\
          自己牌库抽到的 M_1 与中立的 N_1 也不算"
     );
+    assert_eq!(t.unknown_in_deck_count(), 0);
     assert_eq!(
-        vm.unknown_count,
-        Some(t.unknown_in_deck_count()),
-        "牌库里身份未知的复制数要给出来（语义同旧分支：unknownInDeckCount）"
+        vm.unknown_count, None,
+        "牌库里有身份未知的牌时整块不出（见 rev246_hides_while_the_deck_has_unknown_copies）"
     );
 
     // 核心系列变体同样命中（规则表按剥前缀后的 id 查）
@@ -1009,11 +1044,10 @@ fn provenance_rules_hide_when_nothing_qualifies() {
     }
 }
 
-/// `includeDeck` 的另一半语义：一张已知的都没有，但牌库里还有身份未知的复制时，
-/// 神秘访客照样出块（旧硬编码分支的 `cards.length === 0 && unknownCount === 0`
-/// 才隐藏）；不开 `includeDeck` 的同族规则则继续隐藏。
+/// `includeDeck` 的另一半语义：牌库里还有身份未知的牌时，拿不准它们是不是从对手复制来的，
+/// 神秘访客整块不出（U-7）；不开 `includeDeck` 的同族规则照旧隐藏。
 #[test]
-fn rev246_shows_up_for_unknown_copies_alone() {
+fn rev246_hides_while_the_deck_has_unknown_copies() {
     let mut t = tracker();
     start(&mut t);
     t.feed_power_events(
@@ -1037,10 +1071,7 @@ fn rev246_shows_up_for_unknown_copies_alone() {
     );
     assert_eq!(t.unknown_in_deck_count(), 2);
 
-    let vm = t.dynamic_related("REV_246").expect("只有未知数也要出块");
-    assert!(vm.cards.is_empty(), "一张已知的都没有");
-    assert_eq!(vm.unknown_count, Some(2));
-
+    assert!(t.dynamic_related("REV_246").is_none());
     assert!(
         t.dynamic_related("JAIL_434").is_none(),
         "只看手牌的卡不因牌库未知数而出块"
