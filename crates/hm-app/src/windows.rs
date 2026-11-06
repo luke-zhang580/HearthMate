@@ -410,7 +410,10 @@ pub struct PanelPlacement {
 
 /// 面板建窗位置（IR2-J-05 + A2-03）：有物理左上角就按物理像素复位到保存时那块屏
 /// （[`physical_panel_target`]），并预判 tao 会不会挑错屏（[`tao_creation_display`]）；
-/// 旧数据（只有逻辑四项）与哨兵走 [`resolve_extra_panel_bounds_on_displays`]。
+/// 哨兵走 [`resolve_extra_panel_bounds_on_displays`]。
+///
+/// 写几何时恒带物理左上角；只有逻辑四项的是旧版本写的，混合 DPI 下分不清落在哪块屏，按哨兵默认落位
+/// （尺寸照留）。读不到显示器时本来就没有物理路径，仍按逻辑坐标夹进主屏。
 #[must_use]
 pub fn resolve_extra_panel_placement(
     saved: SavedBounds,
@@ -419,6 +422,15 @@ pub fn resolve_extra_panel_placement(
     displays: &[DisplaySig],
     primary: &DipRect,
 ) -> PanelPlacement {
+    let saved = if anchor.is_none() && !displays.is_empty() {
+        SavedBounds {
+            x: -1.0,
+            y: -1.0,
+            ..saved
+        }
+    } else {
+        saved
+    };
     if !saved.is_sentinel() {
         if let Some(t) = anchor.and_then(|a| physical_panel_target(saved, a, displays)) {
             let tao_pick = tao_creation_display(t.logical.x, t.logical.y, displays);
@@ -3533,7 +3545,7 @@ mod tests {
             placement.physical_fix.is_some(),
             "tao 会把逻辑 (1333, 66) 挑到主屏：必须按物理像素修正"
         );
-        // 旧数据（只有逻辑四项）照旧路径：tao 放到主屏（这正是旧行为，按主屏缩放解读）
+        // 只有逻辑四项（旧版本写的）：按哨兵默认落位，尺寸照留
         let legacy = resolve_extra_panel_placement(
             saved2,
             None,
@@ -3541,8 +3553,35 @@ mod tests {
             &displays,
             &primary,
         );
+        let unplaced = SavedBounds {
+            x: -1.0,
+            y: -1.0,
+            ..saved2
+        };
+        assert_eq!(
+            legacy,
+            resolve_extra_panel_placement(
+                unplaced,
+                None,
+                ExtraPanel::Deck.offset_x(),
+                &displays,
+                &primary
+            )
+        );
         assert_eq!(legacy.physical_fix, None);
-        assert_eq!(effective_physical(&legacy, &displays), (1333, 66));
+        assert_ne!(effective_physical(&legacy, &displays), (1333, 66));
+        // 读不到显示器：没有物理路径，仍按逻辑坐标夹进主屏
+        let blind =
+            resolve_extra_panel_placement(saved2, None, ExtraPanel::Deck.offset_x(), &[], &primary);
+        assert_eq!(
+            blind.logical,
+            super::resolve_extra_panel_bounds_on_displays(
+                saved2,
+                ExtraPanel::Deck.offset_x(),
+                &[],
+                &primary
+            )
+        );
     }
 
     /// IR2-J-05：副屏右段（逻辑坐标只落在副屏里）不需要修正；反向布局（高 DPI 主屏）同样不需要。
