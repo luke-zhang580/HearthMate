@@ -663,11 +663,12 @@ fn ui_size_budget_warns_below_half_margin() {
 /// 一半。TS 一侧（`src/shared/settingsMeta.ts`）随删，渲染层改锚 hm-ui：hm-ui 自抄的副本与宿主
 /// `hm-domain` 的 `SECRET_PLACEHOLDER` 必须同值（不一致时渲染层回写的占位值会被宿主当成新密码存下，丢真密钥）。
 /// hm-ui 侧的副本份数也锁住（审阅 work-fe：只数宿主时 hm-ui 两份一处都匹配不到也能过，同值比较形同虚设）：
-/// 现有 `pages/settings/actions.rs` 与 `pages/status_page/model.rs` 两份。hm-ui 改成引用 hm-contract 的单一定义
-/// 时把 `HM_UI_COPIES` 一并改掉（hm-contract 那份同样进同值比较）。
+/// 现剩 `pages/settings/actions.rs` 一份；`pages/status_page/model.rs` 已改引 hm-contract `settings_guard` 的定义，
+/// 那份同样进同值比较。再有副本改引共享定义时同步下调 `HM_UI_COPIES`；hm-ui 与 hm-domain 都不再自留定义后，
+/// 改锁「三个 crate 里只有 hm-contract 一处定义」。
 #[test]
 fn secret_placeholder_same_in_host_and_hm_ui() {
-    const HM_UI_COPIES: usize = 2;
+    const HM_UI_COPIES: usize = 1;
     let expected = "\u{2022}".repeat(6);
     let def = js_re(r#"(?m)^\s*(pub(\([a-z]+\))? )?const SECRET_PLACEHOLDER: &str = "([^"]*)";"#);
     let mut host = 0;

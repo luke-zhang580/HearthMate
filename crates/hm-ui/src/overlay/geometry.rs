@@ -10,6 +10,7 @@
 //! 不平移（宿主已下发结论 / 另有归属）：`oppHandMarkerCompact`（用 `OppHandMarkersVM.compact`）、`curveBarHeightPct` /
 //! `curveBarLabel`（无调用方）、`SOLO_PANEL_NAMES` / `isSoloPanelName`（归 w4-shell `overlay/route.rs`）。
 
+pub(crate) use hm_contract::jsfmt::js_round;
 use hm_contract::types::{OverlayAnchor, OverlayAnchorEdge, OverlayPixelPos, OverlayRatioPos};
 
 /* ───────────────────────── 通用类型与 JS 数值助手 ───────────────────────── */
@@ -49,16 +50,6 @@ pub(crate) enum AnchorMode {
 pub(crate) enum PanelSide {
     Left,
     Right,
-}
-
-/// `Math.round`：半数向 +∞（`-2.5 → -2`），NaN / ±∞ 原样。
-pub(crate) fn js_round(x: f64) -> f64 {
-    let f = x.floor();
-    if x - f >= 0.5 {
-        f + 1.0
-    } else {
-        f
-    }
 }
 
 /// `Math.max`：任一为 NaN 得 NaN。
@@ -112,21 +103,9 @@ pub(crate) fn counter_host_needs_refit(prev: (usize, f64), next: (usize, f64)) -
 
 /* ───────────────────────── D-7：锚边 + 比例 ───────────────────────── */
 
-/// 锚点只剩数值合法性（边已由类型解码保证）：`y` ∈ [0,1]；left / right 的 `x` ∈ [0,1]，center 的 `x` ∈ [-2,2]；
-/// 非有限数一律非法。取值域与 hm-app `settings::sanitize_overlay_anchor` 相同。
-pub(crate) fn valid_overlay_anchor(a: &OverlayAnchor) -> bool {
-    if !a.x.is_finite() || !a.y.is_finite() || !(0.0..=1.0).contains(&a.y) {
-        return false;
-    }
-    match a.h {
-        OverlayAnchorEdge::Left | OverlayAnchorEdge::Right => (0.0..=1.0).contains(&a.x),
-        OverlayAnchorEdge::Center => (-2.0..=2.0).contains(&a.x),
-    }
-}
-
 /// 位置里带的锚点，合法才返回（TS `validOverlayAnchor(pos.anchor)`）。
 fn valid_anchor_of(pos: &OverlayPixelPos) -> Option<&OverlayAnchor> {
-    pos.anchor.as_ref().filter(|a| valid_overlay_anchor(a))
+    pos.anchor.as_ref().filter(|a| a.is_valid())
 }
 
 /// 像素落位 → 锚边 + 比例（D-7）。`width` 是屏上的实际宽（面板要乘缩放，舞台就是自身宽）。
@@ -1229,21 +1208,10 @@ mod tests {
     }
 
     // D-7：坏锚点不用；解析出的负坐标不会被当成「用缺省」的哨兵
-    // （TS 里 null / 字符串 / 未知边 / 字符串数值等「形状错误」的坏值在 Rust 里由类型解码挡掉，此处只测数值域）
+    // （锚点数值域的逐例在 hm-contract `settings_guard::tests`；TS 里形状错误的坏值在 Rust 里由类型解码挡掉）
     #[test]
     fn d7_bad_anchors_and_resolve() {
-        use OverlayAnchorEdge::{Center, Left, Right};
-        for bad in [
-            anchor(Left, 1.2, 0.1),
-            anchor(Right, 0.1, -0.1),
-            anchor(Center, 2.5, 0.0),
-            anchor(Left, f64::NAN, 0.0),
-            anchor(Left, 0.1, f64::NAN),
-            anchor(Right, f64::INFINITY, 0.0),
-        ] {
-            assert!(!valid_overlay_anchor(&bad), "{bad:?}");
-        }
-        assert!(valid_overlay_anchor(&anchor(Center, -0.5, 0.2)));
+        use OverlayAnchorEdge::{Left, Right};
         // 没有锚点（哨兵）原样交回，由 clamp_overlay_panel_pos 换成缺省落位
         near_xy(
             resolve_overlay_panel_pos(&pos(-1.0, -1.0), 280.0, 1920.0, 1080.0),
@@ -1633,15 +1601,31 @@ mod tests {
 
     /* ── 新增（TS 无对应用例的函数，防平移手误） ── */
 
+    /// `Math.round` 在 [−0.5, 0) 上得 −0：舞台缺省落位与锚点比例同 TS 带出 −0；折算成像素时归一成 +0。
     #[test]
-    fn js_round_is_half_toward_positive_infinity() {
-        near(js_round(2.5), 3.0);
-        near(js_round(-2.5), -2.0);
-        near(js_round(-0.4), 0.0);
-        near(js_round(0.49999999999999994), 0.0);
-        assert!(js_round(f64::NAN).is_nan());
-        // -0 归一：round(-0.3) 在 JS 是 -0，pixel_from_anchor 再 + 0.0 归成 +0
-        assert!((js_round(-0.3) + 0.0).is_sign_positive());
+    fn negative_zero_follows_math_round() {
+        // 客户区比舞台窄 0.5px：(1511.5 − 1512) / 2 = −0.25
+        let stage = arena_draft_stage_rect(1511.5, 1080.0);
+        assert!(
+            stage.default_x == 0.0 && stage.default_x.is_sign_negative(),
+            "{stage:?}"
+        );
+        // 中线偏左 0.004px：比例 −3.7e-6 存五位小数得 −0
+        let a = overlay_anchor_from_pixel(
+            Xy { x: 203.996, y: 0.0 },
+            1512.0,
+            1920.0,
+            1080.0,
+            AnchorMode::Center,
+        );
+        assert!(a.x == 0.0 && a.x.is_sign_negative(), "{a:?}");
+        let p = overlay_pixel_from_anchor(
+            &anchor(OverlayAnchorEdge::Center, -1e-7, 0.0),
+            1000.0,
+            1000.0,
+            1000.0,
+        );
+        assert!(p.x == 0.0 && p.x.is_sign_positive(), "{p:?}");
     }
 
     #[test]

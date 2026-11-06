@@ -25,30 +25,11 @@ use std::cell::Cell;
 use hm_contract::bg_panel::{BgPinReply, BgPinRequest};
 use hm_contract::ipc::{IpcApplied, IpcReply, IpcResult};
 use hm_contract::overlay::{OverlayHotkeyPayload, OverlayIgnoreRequest};
+use hm_contract::settings_guard::overlay_setting_allowed;
 use hm_contract::types::SavedDeck;
 use serde_json::{json, Map, Value};
 
 use crate::bridge::{self, BridgeError};
-
-/// 悬浮层 / 独立面板窗可写的设置键前缀（TS `OVERLAY_SETTING_KEY_PREFIXES`，宿主 `settings.rs` 同名常量）。
-pub(crate) const OVERLAY_SETTING_KEY_PREFIXES: [&str; 2] = ["overlayPos", "overlaySize"];
-/// 悬浮层就地工具条可写的显式键（TS `OVERLAY_INPANEL_KEYS`，宿主 `settings.rs` 同名常量）。
-pub(crate) const OVERLAY_INPANEL_KEYS: [&str; 6] = [
-    "overlayOpacity",
-    "overlayFontScale",
-    "clickThroughLocked",
-    "bgPinnedMinions",
-    "bgPinnedRaces",
-    "bgPinsRemember",
-];
-
-/// 这个设置键悬浮层能不能写（前端先滤、宿主再滤，构成纵深）。
-pub(crate) fn overlay_setting_allowed(key: &str) -> bool {
-    OVERLAY_SETTING_KEY_PREFIXES
-        .iter()
-        .any(|p| key.starts_with(p))
-        || OVERLAY_INPANEL_KEYS.contains(&key)
-}
 
 /// 补丁按白名单过滤（TS `setSetting` 的 `filtered`）：全部被滤掉时 `None`（不发命令）。
 pub(crate) fn filter_overlay_patch(mut patch: Map<String, Value>) -> Option<Map<String, Value>> {
@@ -283,10 +264,11 @@ mod tests {
             .collect()
     }
 
-    /// A10 白名单：IPC 能力最小化——悬浮层可写设置键白名单必须与宿主 `hm-domain/src/settings_rules.rs` 同表（hm-app 下沉后改 T：常量放进
-    /// hm-contract 两侧共用）。
+    /// A10 白名单：IPC 能力最小化——悬浮层滤补丁用的 hm-contract `settings_guard` 白名单必须与宿主
+    /// `hm-domain/src/settings_rules.rs` 自留的那份同表；宿主改调 `overlay_setting_allowed`、两侧只剩一份后连同白名单条目删掉。
     #[test]
     fn whitelist_matches_host_constants() {
+        use hm_contract::settings_guard::{OVERLAY_INPANEL_KEYS, OVERLAY_SETTING_KEY_PREFIXES};
         const HOST_SETTINGS: &str = include_str!("../../../hm-domain/src/settings_rules.rs");
         assert_eq!(
             host_const(HOST_SETTINGS, "OVERLAY_SETTING_KEY_PREFIXES"),
@@ -317,8 +299,6 @@ mod tests {
         only_bad.insert("uiMode".into(), json!("expert"));
         assert_eq!(filter_overlay_patch(only_bad), None, "全滤掉不发命令");
         assert_eq!(filter_overlay_patch(Map::new()), None);
-        assert!(overlay_setting_allowed("overlayPosStreamerMaskBg"));
-        assert!(!overlay_setting_allowed("overlayEnabled"), "前缀之外不放行");
     }
 
     /// w4-d2 §10.1：无宿主时 `overlay-set-ignore` 失败只报第一次；宿主拒绝等其余失败每次照报（有宿主时行为不变）。

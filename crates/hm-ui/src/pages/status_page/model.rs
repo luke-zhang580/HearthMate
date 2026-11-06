@@ -2,6 +2,7 @@
 //!
 //! 只做「宿主判定之后的排版」——每行说什么、什么色档、给什么动作全由宿主 `StatusPageVM` 定，这里不重判。
 
+use hm_contract::settings_guard::SECRET_PLACEHOLDER;
 use hm_contract::types::{StatusActionKind, StatusActionVM, StatusHealthKind, StatusTone, UiText};
 
 use crate::pages::{js_num, js_round};
@@ -191,9 +192,6 @@ pub(crate) fn journey_lead(lead: &UiText, ready: i64) -> Option<UiText> {
 pub(crate) fn readiness_width(ready: i64) -> String {
     format!("{}%", js_num(js_round(ready as f64 / 5.0 * 100.0)))
 }
-
-/// 密钥占位（`src/shared/settingsMeta.ts` 的 `SECRET_PLACEHOLDER`）。
-const SECRET_PLACEHOLDER: &str = "••••••";
 
 /// `HTTP_URL_SHAPE = /^https?:\/\/[^\s/?#]+[^\s]*$/i`：http(s) 开头、主机段非空、整串无空白。
 fn http_url_shape(url: &str) -> bool {

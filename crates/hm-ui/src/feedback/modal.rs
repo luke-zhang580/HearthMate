@@ -26,6 +26,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use hm_contract::jsfmt::js_trim;
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -215,12 +216,6 @@ fn clamp_utf16(s: &str, max: u32) -> &str {
         }
     }
     s
-}
-
-/// JS `String.prototype.trim` 的空白口径：WhiteSpace（含 U+FEFF）+ LineTerminator。与 Rust `char::is_whitespace`
-/// 只差两处——U+FEFF 算（Rust 不算）、U+0085 不算（Rust 算）。
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
 /// 输入框的初值：截到上限（`value` 赋值不受 `maxlength` 约束，先截齐，看到的就是会交出去的）。
@@ -602,25 +597,6 @@ mod tests {
         assert_eq!(clamp_utf16("😀😀😀", 5), "😀😀");
         let long = "名".repeat(70);
         assert_eq!(clamp_utf16(&long, 64).chars().count(), 64);
-    }
-
-    /// JS `trim`：WhiteSpace（含 NBSP / U+3000 / U+FEFF）与行终止符都去；U+0085 不算空白。只去首尾。
-    #[test]
-    fn js_trim_matches_js_whitespace_set() {
-        assert_eq!(js_trim("  深海改  "), "深海改");
-        assert_eq!(js_trim("\t\n\r\u{0B}\u{0C}x\u{2028}\u{2029}"), "x");
-        assert_eq!(
-            js_trim("\u{A0}\u{3000}名\u{FEFF}"),
-            "名",
-            "NBSP、全角空格、BOM"
-        );
-        assert_eq!(
-            js_trim("\u{85}名\u{85}"),
-            "\u{85}名\u{85}",
-            "NEL 在 JS 里不是空白"
-        );
-        assert_eq!(js_trim("a  b"), "a  b", "中间的空白保留");
-        assert_eq!(js_trim("   "), "");
     }
 
     /// 初值只截不去空白（TS 原样写进输入框）；交出的值先截再去空白，全是空白时为空串（确认键不置灰，由调用方判空）。
