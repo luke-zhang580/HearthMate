@@ -240,7 +240,7 @@ pub fn spawn_archetype_backfill(stores: Arc<Stores>) {
     });
 }
 
-/// 当前构筑补丁（云统计拉到的上游版本串）；没有时原型判定一律不叫名字。
+/// 当前构筑补丁（云统计拉到的上游版本串）；没有时按原型库照常判定。
 fn current_patch(stores: &Stores) -> Option<String> {
     stores
         .cloud_snapshot()
@@ -577,9 +577,17 @@ mod tests {
         assert!(!stores.refresh_archetype_history(), "版本号没动不重建");
         let games = stores.with_archetypes(|db| db.history_of(DRUID_ID).map(|h| h.games));
         assert_eq!(games, Some(3));
-        // 实时匹配带上逐张推测；当前补丁不知道时不叫名字
+        // 实时匹配带上逐张推测：当前补丁不知道时按原型库照常叫，已知补丁与原型库主版本不同时不叫
         let played: Vec<String> = DRUID_CORE[..2].iter().map(|s| (*s).to_string()).collect();
+        assert_eq!(
+            match_with_guess(&stores, Some("DRUID"), &played, "zh").map(|h| h.id),
+            Some(DRUID_ID.to_owned())
+        );
+        stores.with_cloud_state_mut_for_test(|st| {
+            st.upstream_constructed_patch = Some("38.0".to_string());
+        });
         assert!(match_with_guess(&stores, Some("DRUID"), &played, "zh").is_none());
+        assert!(classify_for_record(&stores, Some("DRUID"), &played).is_none());
         stores.with_cloud_state_mut_for_test(|st| {
             st.upstream_constructed_patch = Some("37.2".to_string());
         });

@@ -19,7 +19,7 @@
 //!
 //! # 叫名字（只给确定结论）
 //!
-//! 原型库的主版本号要等于当前补丁的主版本号，否则整库不叫名字；当前补丁不知道时也不叫。
+//! 当前补丁已知且主版本号与原型库不同，整库不叫名字；当前补丁不知道时按原型库照常判。
 //! 只有 `evidencePatch` 与原型库同一主版本的原型参与，其余条目既不叫名字也不算竞争者。
 //! 某一时刻能叫出原型 X，当且仅当：
 //! - 同职业参与的原型里只有 X 过门槛（命中了权重 ≥ [`SINGLE_HIT_MIN_WEIGHT`] 决定性信号的
@@ -578,7 +578,7 @@ impl ArchetypeDb {
     /// 能不能叫出对手原型的名字（口径见模块头「叫名字」）。
     ///
     /// `played_card_ids` 按对手出牌顺序排列（重复的只看第一次）；`current_patch` 是当前构筑补丁的
-    /// 版本串（如 `37.0`），不知道时传 `None`。
+    /// 版本串（如 `37.0`），不知道时传 `None`（解析不出的串同样当作不知道）。
     #[must_use]
     pub fn match_archetype(
         &self,
@@ -589,7 +589,7 @@ impl ArchetypeDb {
     ) -> Option<ArchetypeMatch> {
         let klass = klass.filter(|k| !k.is_empty())?;
         let major = archetype_patch_number(self.patch.as_deref())? / 100;
-        if archetype_patch_number(current_patch)? / 100 != major {
+        if archetype_patch_number(current_patch).is_some_and(|p| p / 100 != major) {
             return None;
         }
         let pool: Vec<&CompiledArchetype> = self
@@ -1089,9 +1089,17 @@ mod tests {
             Some("a"),
             "同一主版本的小补丁照常"
         );
-        assert_eq!(at(Some("37.0")), None, "主版本翻篇：整库不叫名字");
-        assert_eq!(at(None), None, "当前补丁不知道：不叫名字");
-        assert_eq!(at(Some("251952")), None, "构建号不是版本串");
+        assert_eq!(at(Some("37.0")), None, "已知主版本翻篇：整库不叫名字");
+        assert_eq!(
+            at(None).as_deref(),
+            Some("a"),
+            "当前补丁不知道：按原型库照常判"
+        );
+        assert_eq!(
+            at(Some("251952")).as_deref(),
+            Some("a"),
+            "构建号不是版本串，当作不知道"
+        );
         let mut untagged = ArchetypeDb::new();
         untagged.load_from_values(&[
             json!({ "archetypes": [arch("a", "MAGE", json!(["X", "Y"]), 2)] }),

@@ -170,16 +170,18 @@ mod tests {
     }
 
     #[test]
-    fn unknown_or_other_patch_is_not_recorded() {
+    fn known_other_patch_is_not_recorded_but_unknown_patch_is() {
         let db = sample_db();
         let played = ids(&["A", "B", "C"]);
         assert_eq!(
-            classify_opp_archetype(&db, Some("HUNTER"), &played, None),
-            None
+            classify_opp_archetype(&db, Some("HUNTER"), &played, Some("37.0")),
+            None,
+            "已知补丁与原型库主版本不一致：不写"
         );
         assert_eq!(
-            classify_opp_archetype(&db, Some("HUNTER"), &played, Some("37.0")),
-            None
+            classify_opp_archetype(&db, Some("HUNTER"), &played, None).map(|h| h.id),
+            Some("hunter-face".to_owned()),
+            "补丁不知道：按原型库照常判"
         );
     }
 
