@@ -1482,29 +1482,37 @@ contract! {
 
 /* ═════════════════════════ 场上持续物 ═════════════════════════ */
 
-/// `EffectVM.kind`：武器 / 任务进度 / 地标 / 永久、条件或临时玩家效果。
+/// `EffectVM.kind`：武器 / 任务 / 地标 / 持续法术，以及已识别的永久、条件、临时玩家效果。
+///
+/// 玩家效果以公开附魔仍在场为准，打出来源卡本身不算生效。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum EffectKind {
     #[default]
     #[serde(rename = "weapon")]
     Weapon,
+    /// 进入 SECRET 区的任务；进度与目标恒写出。
     #[serde(rename = "quest")]
     Quest,
     #[serde(rename = "location")]
     Location,
+    /// 永久玩家效果；可叠加的同源效果的份数见 `stacks`。
     #[serde(rename = "permanent")]
     Permanent,
+    /// 生效到触发条件用掉为止的玩家效果；按法术学派计份的（如 `BE_337`）在 `keywords` 里逐学派列份数。
     #[serde(rename = "conditional")]
     Conditional,
+    /// 限时玩家效果；不推算剩余回合。
     #[serde(rename = "temporary")]
     Temporary,
+    /// 留在 SECRET 区的持续法术原牌（`OBJECTIVE` 机制）；只转发日志报告的进度，不判定达成。
     #[serde(rename = "objective")]
     Objective,
 }
 
 contract! {
-    /// 场上持续物：武器 / 任务进度 / 地标。
+    /// 场上持续物的一行。武器 / 任务 / 地标 / 持续法术逐实体一行；同类别、同来源卡的玩家效果合并成一行，
+    /// 按作用方归入 [`EffectsVM`] 的 `mine` / `opp`，双方都受影响时两侧各一行。
     pub struct EffectVM {
         /// Exact live entity; absent for aggregate rows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1545,7 +1553,8 @@ contract! {
         /// 任务已达成（进度 ≥ 目标且目标 > 0）；只写 true（WASM 批 4 O-02）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub done: Option<bool>,
-        /// Current weapon/location keyword and state labels.
+        /// 实体当前的关键词与状态标签，只取日志明确给出的标签值。按法术学派计份的条件效果（如 `BE_337`）
+        /// 改放逐学派的剩余份数（`overlay.schoolCharges`，未知学派排最后），不给总份数。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub keywords: Option<Vec<UiText>>,
     }

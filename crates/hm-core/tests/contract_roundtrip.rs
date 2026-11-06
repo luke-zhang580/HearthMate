@@ -288,6 +288,7 @@ roundtrip_default!(
     ArenaSeasonVM,
     // IR2-I-08
     ArenaSideboardEntry,
+    AssembleComponentVM,
     BgBoardCardVM,
     BgBoardSnapVM,
     BgCardRefVM,
@@ -306,7 +307,9 @@ roundtrip_default!(
     BoardVM,
     CardBuffVM,
     CardDetailVM,
+    CardDynamicPartVM,
     CardLiteVM,
+    CardQueryContext,
     CardVM,
     CardsDbFirestone,
     CardsDbRelatedError,
@@ -462,7 +465,7 @@ roundtrip_default!(
 /// 字面量枚举逐值往返（联合里的每个字面量都要能原样写回）。
 #[test]
 fn literal_enums_roundtrip_every_value() {
-    fn check<T>(values: &[T], expect: &[&str])
+    fn check_listed<T>(values: &[T], expect: &[&str])
     where
         T: serde::Serialize + for<'de> serde::Deserialize<'de> + PartialEq + std::fmt::Debug,
     {
@@ -473,6 +476,23 @@ fn literal_enums_roundtrip_every_value() {
             let back: T = serde_json::from_str(&s).expect("反序列化");
             assert_eq!(&back, v);
         }
+    }
+    /// 派生 `Deserialize` 的枚举：列表还必须恰好覆盖 serde 的全部线上变体，枚举加了变体而这里没跟上即红。
+    fn check<T>(values: &[T], expect: &[&str])
+    where
+        T: serde::Serialize + for<'de> serde::Deserialize<'de> + PartialEq + std::fmt::Debug,
+    {
+        let mut listed = expect.to_vec();
+        listed.sort_unstable();
+        let mut wire = serde_variant_names::<T>().to_vec();
+        wire.sort_unstable();
+        assert_eq!(
+            listed,
+            wire,
+            "{} 的逐值列表与线上变体不一致",
+            std::any::type_name::<T>()
+        );
+        check_listed(values, expect);
     }
 
     check(
@@ -547,6 +567,7 @@ fn literal_enums_roundtrip_every_value() {
     );
     check(
         &[
+            PoolSource::SecretsTriggered,
             PoolSource::Collectible,
             PoolSource::Deck,
             PoolSource::Hand,
@@ -555,10 +576,13 @@ fn literal_enums_roundtrip_every_value() {
             PoolSource::OppDeck,
             PoolSource::OppClass,
             PoolSource::Played,
+            PoolSource::Cast,
             PoolSource::OppPlayed,
+            PoolSource::OppCast,
             PoolSource::Discarded,
         ],
         &[
+            "secretsTriggered",
             "collectible",
             "deck",
             "hand",
@@ -567,7 +591,9 @@ fn literal_enums_roundtrip_every_value() {
             "oppDeck",
             "oppClass",
             "played",
+            "cast",
             "oppPlayed",
+            "oppCast",
             "discarded",
         ],
     );
@@ -923,8 +949,9 @@ fn literal_enums_roundtrip_every_value() {
                 BgSubChipKind::Turn,
                 BgSubChipKind::Tier,
                 BgSubChipKind::Gold,
+                BgSubChipKind::Deity,
             ],
-            &["turn", "tier", "gold"],
+            &["turn", "tier", "gold", "deity"],
         );
         check(
             &[BgPlaceTone::Top1, BgPlaceTone::Top4, BgPlaceTone::Bottom],
@@ -1000,6 +1027,7 @@ fn literal_enums_roundtrip_every_value() {
             OverlayPixelPosKey::OverlayPosBg,
             OverlayPixelPosKey::OverlayPosArena,
             OverlayPixelPosKey::OverlayPosMulligan,
+            OverlayPixelPosKey::OverlayPosOppHandMarkers,
         ],
         &[
             "overlayPosDeck",
@@ -1007,6 +1035,7 @@ fn literal_enums_roundtrip_every_value() {
             "overlayPosBg",
             "overlayPosArena",
             "overlayPosMulligan",
+            "overlayPosOppHandMarkers",
         ],
     );
     check(
@@ -1016,7 +1045,8 @@ fn literal_enums_roundtrip_every_value() {
         ],
         &["overlayPosStreamerMask", "overlayPosStreamerMaskBg"],
     );
-    check(
+    // 手写 `Deserialize` 按 `TRACKED_MECHANICS` 解码，值域就是这张表，serde 报不出变体表
+    check_listed(
         &TRACKED_MECHANICS,
         &[
             "TAUNT",
@@ -1158,6 +1188,47 @@ fn serde_field_names<T: serde::de::DeserializeOwned>() -> &'static [&'static str
     fields.expect(
         "派生的 Deserialize 经 deserialize_struct 报出字段表（有 flatten 时走 map，这里不适用）",
     )
+}
+
+/// 同一手法用于枚举：派生的 `Deserialize` 把全部线上变体名（按 `rename` 改名后）交给
+/// `Deserializer::deserialize_enum`，这里只记下它们就报错收工。
+struct VariantNamesOf<'a>(&'a mut Option<&'static [&'static str]>);
+
+impl<'de> serde::Deserializer<'de> for VariantNamesOf<'_> {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("只认枚举"))
+    }
+
+    fn deserialize_enum<V: serde::de::Visitor<'de>>(
+        self,
+        _: &'static str,
+        variants: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, Self::Error> {
+        *self.0 = Some(variants);
+        Err(serde::de::Error::custom("变体名已记下"))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct identifier ignored_any
+    }
+}
+
+/// 派生 `Deserialize` 的枚举的线上变体名（手写的 `Deserialize` 不走 `deserialize_enum`，拿不到）。
+fn serde_variant_names<T: serde::de::DeserializeOwned>() -> &'static [&'static str] {
+    let mut variants = None;
+    let probe = T::deserialize(VariantNamesOf(&mut variants));
+    assert!(probe.is_err(), "探针反序列化器不产出值");
+    variants.unwrap_or_else(|| {
+        panic!(
+            "{} 没有经 deserialize_enum 报出变体表；手写 Deserialize 的枚举改用 check_listed",
+            std::any::type_name::<T>()
+        )
+    })
 }
 
 /// LOG-r12 NEW-r12-mainstate-01：饱和样本的**顶层**也必须饱和——`AppState` 的每个线上键都在、且值不是 `null`。

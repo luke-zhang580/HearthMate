@@ -1729,7 +1729,8 @@ fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
     );
 }
 
-/// B2-06：没有回溯边界时，同一实体的「弹回手再打出」照常计两次（防御只在边界之后生效）。
+/// B2-06：重复记账只靠 `ActionRollback` 恢复动作检查点的快照来撤销，追踪器不按「同一实体再次打出」猜测回溯；
+/// 没有撤销时，「弹回手再打出」照常计两次。
 #[test]
 fn b2_06_bounce_replay_without_rewind_still_counts_twice() {
     let mut t = started(vec![card("A", 11, "MINION")]);
@@ -1745,7 +1746,26 @@ fn b2_06_bounce_replay_without_rewind_still_counts_twice() {
     assert_eq!(t.cs.my_played.get("A"), Some(&2));
 }
 
-/// B2-06：解析器识别三种回溯边界（GAME_RESET 块 / RESET_GAME 行 / USED_REWIND 标签），
+/// B2-06：单独的回溯标记（USED_REWIND 也出现在重新结算后的定义里）不撤销任何记账，再次打出照常计数。
+#[test]
+fn b2_06_lone_rewind_marker_does_not_dedupe_replays() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    feed(
+        &mut t,
+        &[
+            zone(20, "A", 1, "DECK", "HAND"),
+            played(20, "A", 1, "PLAY"),
+            PowerEvent::Rewind {
+                source: "USED_REWIND".into(),
+            },
+            zone(20, "A", 1, "PLAY", "HAND"),
+            played(20, "A", 1, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.my_played.get("A"), Some(&2));
+}
+
+/// B2-06：解析器识别三种回溯标记（GAME_RESET 块 / RESET_GAME 行 / USED_REWIND 标签），
 /// GAME_RESET 块内的区移动带 `in_game_reset`。
 #[test]
 fn b2_06_parser_emits_rewind_boundaries() {
