@@ -3,15 +3,20 @@
 //! distinct from the CORRUPT action.
 //!
 //! This table is the only source of these facts: snapshots keep HearthstoneJSON's own mechanics and
-//! the facts are layered on when the index is built (CDB-3). A build is used as the facts version only
-//! when the card table is known to be exactly that build — downloaded from the build's own directory,
-//! the bundled snapshot, or a cache whose meta records a matching body SHA-256 (CDB-4). Only exact card
-//! identity (id + dbfId) matches are applied; future patches do not inherit old facts.
+//! the facts are layered on when the index is built (CDB-3). It holds the bundled snapshot's build and
+//! the golden replay build. A card table known to be exactly a covered build — downloaded from the
+//! build's own directory, the bundled snapshot, or a cache whose meta records a matching body SHA-256
+//! (CDB-4) — gets that build's facts. Any other table inherits the newest covered build's facts card by
+//! card, only where the card's HearthstoneJSON record (dbfId, text, mechanics, referencedTags, type,
+//! cost) is the same as in that build; new and edited cards have unknown facts (CDB-2).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
+use hm_core::cards_db::MechanicFacts;
+pub use hm_core::cards_db::{SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS};
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::CardDataWire;
 
@@ -69,6 +74,12 @@ pub fn covers_build(build: i64) -> bool {
     FACTS.contains_key(&build.to_string())
 }
 
+/// The build an uncovered card table inherits from: the newest covered one (the golden replay build is
+/// older than every bundled build).
+pub(crate) fn inheritance_source() -> Option<i64> {
+    FACTS.keys().filter_map(|b| b.parse().ok()).max()
+}
+
 /// Add independently verified intrinsic keywords, actions and state tags. Never merge referencedTags:
 /// e.g. a spell granting Taunt is not itself a Taunt card. Idempotent: keywords already present are kept once.
 pub fn supplement(cards: &mut [CardDataWire], build: Option<i64>) {
@@ -76,20 +87,118 @@ pub fn supplement(cards: &mut [CardDataWire], build: Option<i64>) {
         return;
     };
     for card in cards {
-        let Some(fact) = facts
-            .cards
-            .get(&card.id)
-            .filter(|f| f.dbf_id == card.dbf_id)
-        else {
-            continue;
-        };
-        let mechanics = card.mechanics.get_or_insert_with(Vec::new);
-        for keyword in &fact.mechanics {
-            if !mechanics.contains(keyword) {
-                mechanics.push(keyword.clone());
-            }
+        layer(card, facts);
+    }
+}
+
+/// Only an exact (id, dbfId) match takes the facts.
+fn layer(card: &mut CardDataWire, facts: &BuildFacts) {
+    let Some(fact) = facts
+        .cards
+        .get(&card.id)
+        .filter(|f| f.dbf_id == card.dbf_id)
+    else {
+        return;
+    };
+    let mechanics = card.mechanics.get_or_insert_with(Vec::new);
+    for keyword in &fact.mechanics {
+        if !mechanics.contains(keyword) {
+            mechanics.push(keyword.clone());
         }
     }
+}
+
+/// Where a card table's supplementary facts come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FactsSource {
+    /// The table is exactly this covered build.
+    Exact(i64),
+    /// Cards outside `changed` have the same record as in `from` and take its facts; `changed` holds the
+    /// new and edited cards.
+    Inherit {
+        from: i64,
+        changed: BTreeSet<String>,
+    },
+    /// Injected cards: their mechanics are the complete facts.
+    AsGiven,
+    Unknown,
+}
+
+impl FactsSource {
+    /// A table known to be exactly `build`.
+    pub(crate) fn exact(build: Option<i64>) -> Self {
+        build
+            .filter(|b| covers_build(*b))
+            .map_or(Self::Unknown, Self::Exact)
+    }
+}
+
+/// Layer the facts `source` vouches for onto `cards`; returns the build they come from and, per card,
+/// how much is known.
+pub(crate) fn apply(
+    cards: &mut [CardDataWire],
+    source: &FactsSource,
+) -> (Option<i64>, Vec<MechanicFacts>) {
+    let count = cards.len();
+    let all = |state| vec![state; count];
+    match source {
+        FactsSource::Exact(build) => {
+            supplement(cards, Some(*build));
+            (Some(*build), all(MechanicFacts::Reviewed))
+        }
+        FactsSource::Inherit { from, changed } => {
+            let Some(facts) = FACTS.get(&from.to_string()) else {
+                return (None, all(MechanicFacts::Unknown));
+            };
+            let states = cards
+                .iter_mut()
+                .map(|card| {
+                    if changed.contains(&card.id) {
+                        return MechanicFacts::Unknown;
+                    }
+                    layer(card, facts);
+                    MechanicFacts::Inherited
+                })
+                .collect();
+            (Some(*from), states)
+        }
+        FactsSource::AsGiven => (None, all(MechanicFacts::Reviewed)),
+        FactsSource::Unknown => (None, all(MechanicFacts::Unknown)),
+    }
+}
+
+/// The HearthstoneJSON record fields that must all be unchanged for a card to inherit facts. Null and
+/// absent are the same.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CardRecord {
+    id: String,
+    dbf_id: i64,
+    text: Option<Value>,
+    mechanics: Option<Value>,
+    referenced_tags: Option<Value>,
+    #[serde(rename = "type")]
+    card_type: Option<Value>,
+    cost: Option<Value>,
+}
+
+/// The comparison records of a HearthstoneJSON `cards.json`; `None` if it is not a card array.
+pub(crate) fn card_records(cards_json: Value) -> Option<Vec<CardRecord>> {
+    serde_json::from_value(cards_json).ok()
+}
+
+/// Ids in `cards` whose record differs from the same id's record in `reviewed`, or that `reviewed`
+/// lacks: the cards that cannot inherit.
+pub(crate) fn changed_cards(cards: &[CardRecord], reviewed: Vec<CardRecord>) -> BTreeSet<String> {
+    let reviewed: HashMap<String, CardRecord> = reviewed
+        .into_iter()
+        .map(|record| (record.id.clone(), record))
+        .collect();
+    cards
+        .iter()
+        .filter(|card| reviewed.get(&card.id) != Some(*card))
+        .map(|card| card.id.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -112,13 +221,10 @@ mod tests {
         cards.iter().map(|c| c.mechanics.clone()).collect()
     }
 
-    /// Build stamped in a bundled snapshot header (the header precedes the card list).
-    fn bundled_snapshot_build(locale: &str) -> i64 {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../data")
-            .join(super::super::snapshot::cards_snapshot_file_name(locale));
+    /// Build stamped in a gzip snapshot header (the header precedes the card list).
+    fn snapshot_build(path: &std::path::Path) -> i64 {
         let mut head = String::new();
-        flate2::read::GzDecoder::new(std::fs::File::open(&path).unwrap())
+        flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
             .take(4096)
             .read_to_string(&mut head)
             .unwrap();
@@ -132,8 +238,23 @@ mod tests {
             .unwrap()
     }
 
+    fn repo_file(path: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(path)
+    }
+
+    fn bundled_snapshot_build(locale: &str) -> i64 {
+        snapshot_build(&repo_file(&format!(
+            "data/{}",
+            super::super::snapshot::cards_snapshot_file_name(locale)
+        )))
+    }
+
     /// CDB-5: the bundled table is readable by this build, every entry is a well-formed exact identity,
-    /// and both bundled snapshots have facts for their build.
+    /// and both bundled snapshots have facts for their build, generated with the current tag list (part of
+    /// the CDB-2 release check). D5-09: the table holds exactly the bundled build (the one uncovered tables
+    /// inherit from) and the golden replay build.
     #[test]
     fn bundled_table_invariants() {
         let builds = parse(include_str!("../../data/card-mechanics.json")).expect("bundled table");
@@ -159,21 +280,42 @@ mod tests {
                 assert!(
                     fact.mechanics
                         .iter()
-                        .all(|k| !k.is_empty()
-                            && k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')),
+                        .all(|k| SUPPLEMENT_TAGS.contains(&k.as_str())
+                            || SUPPLEMENT_ACTIONS.contains(&k.as_str())),
                     "{build}/{id}: {:?}",
                     fact.mechanics
                 );
             }
         }
-        for locale in ["enUS", "zhCN"] {
-            let build = bundled_snapshot_build(locale);
-            assert!(
-                covers_build(build),
-                "{locale} snapshot build {build} has no facts"
-            );
-        }
+        let bundled = bundled_snapshot_build("enUS");
+        assert_eq!(bundled_snapshot_build("zhCN"), bundled);
+        assert!(
+            covers_build(bundled),
+            "snapshot build {bundled} has no facts"
+        );
         assert!(!covers_build(999_999));
+        let raw: Value =
+            serde_json::from_str(include_str!("../../data/card-mechanics.json")).unwrap();
+        let mut current: Vec<&str> = SUPPLEMENT_TAGS
+            .into_iter()
+            .chain(SUPPLEMENT_ACTIONS)
+            .collect();
+        current.sort_unstable();
+        assert_eq!(
+            raw["builds"][bundled.to_string()]["tags"],
+            serde_json::json!(current),
+            "build {bundled} was not reviewed for every supplemented tag: regenerate its facts"
+        );
+        let golden = snapshot_build(&repo_file(
+            "fixtures/golden/cards/cards-snapshot-255026.json.gz",
+        ));
+        let mut kept: Vec<i64> = builds.keys().map(|b| b.parse().unwrap()).collect();
+        kept.sort_unstable();
+        let mut want = vec![golden, bundled];
+        want.sort_unstable();
+        want.dedup();
+        assert_eq!(kept, want, "only the bundled and golden builds");
+        assert_eq!(inheritance_source(), Some(bundled));
     }
 
     #[test]
@@ -236,6 +378,135 @@ mod tests {
         assert_eq!(
             once[1],
             Some(vec!["BATTLECRY".to_owned(), "OLD_GOD".to_owned()])
+        );
+    }
+
+    fn record(value: Value) -> CardRecord {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// CDB-2: a card inherits only when every compared field is the same; null equals absent, and a
+    /// field outside the comparison (name, flavor) does not matter.
+    #[test]
+    fn only_unchanged_records_inherit() {
+        use serde_json::json;
+        let base = json!({
+            "id": "BE_013", "dbfId": 132_339, "name": "Old", "text": "Battlecry: x",
+            "mechanics": ["BATTLECRY"], "referencedTags": ["TAUNT"], "type": "MINION", "cost": 10
+        });
+        let with = |key: &str, value: Value| {
+            let mut v = base.clone();
+            v[key] = value;
+            v
+        };
+        let reviewed = || {
+            vec![
+                record(base.clone()),
+                record(json!({ "id": "CS2_029", "dbfId": 315, "cost": 4, "text": null })),
+            ]
+        };
+        let unchanged = [
+            with("name", json!("Renamed")),
+            with("flavor", json!("new flavor")),
+        ];
+        for card in unchanged {
+            assert!(
+                changed_cards(&[record(card.clone())], reviewed()).is_empty(),
+                "{card}"
+            );
+        }
+        assert!(changed_cards(
+            &[record(json!({ "id": "CS2_029", "dbfId": 315, "cost": 4 }))],
+            reviewed()
+        )
+        .is_empty());
+        for (key, value) in [
+            ("dbfId", json!(1)),
+            ("text", json!("Battlecry: y")),
+            ("mechanics", json!(["BATTLECRY", "TAUNT"])),
+            ("referencedTags", Value::Null),
+            ("type", json!("SPELL")),
+            ("cost", json!(9)),
+        ] {
+            let card = record(with(key, value));
+            assert_eq!(
+                changed_cards(&[card], reviewed()),
+                BTreeSet::from(["BE_013".to_owned()]),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            changed_cards(&[record(json!({ "id": "NEW_1", "dbfId": 9 }))], reviewed()),
+            BTreeSet::from(["NEW_1".to_owned()])
+        );
+        assert!(card_records(json!({ "id": "x" })).is_none());
+    }
+
+    /// CDB-2: exact covered tables are reviewed; an inheriting table takes the source build's facts for
+    /// unchanged cards only; an uncovered table without a comparison knows nothing.
+    #[test]
+    fn facts_sources_mark_each_card() {
+        let pristine = vec![
+            card("BE_013", 132_339, Some(&["BATTLECRY"])),
+            card("TIME_211", 119_928, None),
+            card("NEW_1", 9, None),
+        ];
+        let mut cards = pristine.clone();
+        assert_eq!(
+            apply(&mut cards, &FactsSource::exact(Some(256_589))),
+            (Some(256_589), vec![MechanicFacts::Reviewed; 3])
+        );
+        assert_eq!(
+            cards[0].mechanics,
+            Some(vec!["BATTLECRY".to_owned(), "OLD_GOD".to_owned()])
+        );
+
+        let mut cards = pristine.clone();
+        let inherit = FactsSource::Inherit {
+            from: 256_589,
+            changed: BTreeSet::from(["TIME_211".to_owned(), "NEW_1".to_owned()]),
+        };
+        assert_eq!(
+            apply(&mut cards, &inherit),
+            (
+                Some(256_589),
+                vec![
+                    MechanicFacts::Inherited,
+                    MechanicFacts::Unknown,
+                    MechanicFacts::Unknown
+                ]
+            )
+        );
+        assert_eq!(
+            cards[0].mechanics,
+            Some(vec!["BATTLECRY".to_owned(), "OLD_GOD".to_owned()])
+        );
+        assert_eq!(
+            cards[1].mechanics, None,
+            "an edited card keeps only its own mechanics"
+        );
+
+        for source in [FactsSource::exact(Some(999_999)), FactsSource::exact(None)] {
+            let mut cards = pristine.clone();
+            assert_eq!(source, FactsSource::Unknown);
+            assert_eq!(
+                apply(&mut cards, &source),
+                (None, vec![MechanicFacts::Unknown; 3])
+            );
+            assert_eq!(mechanics_of(&cards), mechanics_of(&pristine));
+        }
+        let mut cards = pristine.clone();
+        let stale = FactsSource::Inherit {
+            from: 999_999,
+            changed: BTreeSet::new(),
+        };
+        assert_eq!(
+            apply(&mut cards, &stale),
+            (None, vec![MechanicFacts::Unknown; 3])
+        );
+        assert_eq!(
+            apply(&mut pristine.clone(), &FactsSource::AsGiven),
+            (None, vec![MechanicFacts::Reviewed; 3])
         );
     }
 }

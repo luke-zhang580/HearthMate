@@ -243,6 +243,47 @@ pub struct BgCard {
     pub health: Option<i64>,
 }
 
+/// 机制补充表（hm-data `card-mechanics.json`）按 CardDefs 标签补进 `mechanics` 的关键词。HearthstoneJSON 的
+/// `mechanics` 漏了它们（OLD_GOD、PALADIN_AURA、OBJECTIVE、CORRUPTED_CARD 原生一次都不出现），补充事实未知的牌上
+/// 它们有没有都说不准。生成器按这张表取标签。
+pub const SUPPLEMENT_TAGS: [&str; 19] = [
+    "REWIND",
+    "KINDRED",
+    "HERALD",
+    "FINALE",
+    "QUESTLINE",
+    "FABLED",
+    "FABLED_PLUS",
+    "PREPARE",
+    "SHATTER",
+    "TOURIST",
+    "MEGA_WINDFURY",
+    "CASTS_WHEN_DRAWN",
+    "IMMUNE_WHILE_ATTACKING",
+    "IMMUNE",
+    "CORRUPT",
+    "CORRUPTED_CARD",
+    "OBJECTIVE",
+    "PALADIN_AURA",
+    "OLD_GOD",
+];
+
+/// 同上，补充表按英文卡文的祈使句式补的动作关键词（生成器按同序配正则）。
+pub const SUPPLEMENT_ACTIONS: [&str; 7] = [
+    "ASSEMBLE", "IMBUE", "INVOKE", "ADAPT", "RECRUIT", "COMBO", "DORMANT",
+];
+
+/// 一张牌的补充事实（[`SUPPLEMENT_TAGS`] 与 [`SUPPLEMENT_ACTIONS`]）掌握到什么程度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MechanicFacts {
+    /// 卡库就是审阅过补充事实的 build。
+    Reviewed,
+    /// 卡记录与上一份审阅过的 build 逐字段相同（dbfId / text / mechanics / referencedTags / type / cost），沿用那份事实。
+    Inherited,
+    /// 新卡、记录变过的卡，或卡库说不清来历：`mechanics` 里没有这些标签不代表这张牌没有。
+    Unknown,
+}
+
 /// 战棋随从池：酒馆等级 → 该档随从，**组内序即 TS `bgMinionsByTier` 的 `cost → 卡名` 序**。
 ///
 /// 用 [`Arc`] 传出而不是每次重建：TS 侧 `bgMinionsByTier()` 带缓存，调用方
@@ -282,11 +323,13 @@ pub trait CardsDb: Send + Sync {
     ///
     /// 口径（实现方必须一致，`crates/hm-golden/tests/cards_db_parity.rs` 对拍）：
     /// 可收藏、格式合法、`card_matches_gen_pool(card, filter, klass)`；普通随机生成池
-    /// 排除 TITAN、OLD_GOD、FABLED / FABLED_PLUS（Fabled 与其附带卡）与三符文牌；
+    /// 排除 TITAN、OLD_GOD、FABLED / FABLED_PLUS（Fabled 与其附带卡）、任务、几张点名的单卡与三符文牌；
     /// 显式机制池 / `ids` 按其白名单处理。不可生成系列（`HERO_SKINS`、`CORE_HIDDEN`，即
     /// hm-data 的 `UNGENERATABLE_SETS`）在任何格式下都不进池。
     /// 手牌 / 牌库 / 历史复制不经过此接口；经典格式只含 VANILLA，其余格式排除 VANILLA。
     /// **按卡名去重**，同名多版本优先保留 `CORE` 系列；结果按（费用，卡名）排序。
+    /// 只列确定在池里的牌：补充事实未知、在不在池里取决于这些事实的牌不列，个数见
+    /// [`CardsDb::collectible_pool_unknown`]。
     fn collectible_pool(
         &self,
         filter: &GenPoolFilter,
@@ -294,9 +337,31 @@ pub trait CardsDb: Send + Sync {
         klass: Option<&str>,
     ) -> Vec<CardData>;
 
+    /// 与 [`CardsDb::collectible_pool`] 同参数：补充事实未知、因而拿不准在不在池里的牌数（按卡名计，已确定在池里
+    /// 的卡名不计）。不为 0 时池的成员与张数都不确定。默认实现只适合卡面即事实的测试替身，转发包装必须转发。
+    fn collectible_pool_unknown(
+        &self,
+        _filter: &GenPoolFilter,
+        _format: CardPoolFormat,
+        _klass: Option<&str>,
+    ) -> usize {
+        0
+    }
+
     /// 过去系列的生成池。必须先按已核实的系列筛选，再按名称去重。
-    /// 卡库构建或系列范围未知时返回 None，不能冒充空池或当前格式收藏池。
+    /// 卡库构建或系列范围未知、或有牌因补充事实未知而拿不准在不在池里时返回 None，不能冒充空池或当前格式收藏池。
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>>;
+
+    /// 这张牌（精确 id）的补充事实掌握到什么程度；卡库里没有的牌为 `Unknown`。
+    ///
+    /// 默认实现只适合卡面即事实的测试替身；转发包装必须转发，否则生产卡库的未知会被当成已知。
+    fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
+        if self.get(card_id).is_some() {
+            MechanicFacts::Reviewed
+        } else {
+            MechanicFacts::Unknown
+        }
+    }
 
     /// 卡牌职业（中立为 `NEUTRAL`）。TS：`getByAlias(cardId)?.cardClass`。
     fn class_of(&self, card_id: &str) -> Option<String>;

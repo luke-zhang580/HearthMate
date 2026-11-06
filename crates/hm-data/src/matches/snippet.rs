@@ -248,8 +248,6 @@ pub struct SnippetCapture {
     existing: HashSet<String>,
     /// 当前这一局因「片段已存在」没开段（同一局的断线重连也跟着跳过）。
     skipping_existing: bool,
-    /// 因「片段已存在」跳过的局数（测试 / 诊断用）。
-    skipped_existing: u64,
 }
 
 impl Default for SnippetCapture {
@@ -276,7 +274,6 @@ impl SnippetCapture {
             gz_max,
             existing: HashSet::new(),
             skipping_existing: false,
-            skipped_existing: 0,
         }
     }
 
@@ -286,12 +283,6 @@ impl SnippetCapture {
     pub fn set_existing_stems(&mut self, stems: HashSet<String>) {
         self.existing = stems;
         self.skipping_existing = false;
-    }
-
-    /// 因「片段已存在」跳过压缩的局数（测试 / 诊断用）。
-    #[must_use]
-    pub fn skipped_existing(&self) -> u64 {
-        self.skipped_existing
     }
 
     /// 喂一行原文与**这一行**解析出的事件。`session_key` 是 Tracker 的 `log_session_key`；
@@ -382,7 +373,6 @@ impl SnippetCapture {
         if !self.existing.is_empty() && self.existing.contains(&snippet_stem(&key)) {
             // 追赶重放的旧局、片段已在盘上（写盘时本就不重写）：不开流式压缩（IR2-H-07）
             self.skipping_existing = true;
-            self.skipped_existing += 1;
             return;
         }
         let mut seg = Segment::new(key, self.raw_max, self.gz_max);
@@ -999,9 +989,18 @@ mod tests {
         assert!(stems.contains(&snippet_stem(&key(t0))), "{stems:?}");
         let mut cap = SnippetCapture::new();
         cap.set_existing_stems(stems);
+        cap.observe_line(&power(t0, "CREATE_GAME"), &[], SESSION);
+        cap.observe_line(
+            &power(t0, "    Player EntityID=2"),
+            &[start(t0, false)],
+            SESSION,
+        );
+        assert!(
+            cap.skipping_existing && !cap.has_open(),
+            "按「片段已存在」跳过"
+        );
         let _ = feed_game(&mut cap, t0, 50);
         assert_eq!(cap.completed_len(), 0, "片段已存在：不压、不产出");
-        assert_eq!(cap.skipped_existing(), 1);
         // 同一局的断线重连也跟着跳过
         let t1 = "10:05:00.0";
         let _ = feed_game(&mut cap, "10:06:00.0", 3);
@@ -1018,10 +1017,10 @@ mod tests {
             &[start(t1, true)],
             SESSION,
         );
+        assert!(cap.skipping_existing, "同一局的重连跟着跳过");
         cap.observe_line(&power(t1, "COMPLETE"), &[over()], SESSION);
         assert!(!cap.has_open(), "重连段不另开");
         assert_eq!(cap.completed_len(), 1, "只有前面那一局");
-        assert_eq!(cap.skipped_existing(), 2);
         // 收口：空集之后同一局照常截取（写盘时再按存在性跳过）
         cap.set_existing_stems(std::collections::HashSet::new());
         let _ = feed_game(&mut cap, t0, 2);

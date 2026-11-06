@@ -11,7 +11,7 @@
 //! | TS（`archive/electron-ts:src/main/fetchSafe.ts`） | Rust |
 //! | --- | --- |
 //! | `fetchBytesLimited(url, { maxBytes, timeoutMs, userAgent, maxAttempts, retryBaseDelayMs, headers, redirectHosts })` | [`HttpClient::fetch_bytes_limited`] + [`HttpRequest`] |
-//! | `FetchPolicy.fetchFn`（测试注入） | 实现 [`HttpClient`] 的任意类型（[`StubHttpClient`] 即测试桩） |
+//! | `FetchPolicy.fetchFn`（测试注入） | 实现 [`HttpClient`] 的任意类型（`StubHttpClient` 即测试桩，`test-support` 打开） |
 //! | `HttpStatusError`（`HTTP <status>`） | [`HttpError::Status`]，`Display` 逐字保持 `HTTP <status>` |
 //! | `HEARTHMATE_USER_AGENT` | [`HEARTHMATE_USER_AGENT`] |
 //! | `readResponseBytesLimited` 的流式上限 | 实现方在读体阶段执行 [`HttpRequest::max_bytes`] |
@@ -236,6 +236,7 @@ impl HttpResponse {
         }
     }
 
+    #[cfg(any(test, feature = "test-support", feature = "reqwest-client"))]
     fn into_bytes(self) -> Result<Vec<u8>, HttpError> {
         if (200..300).contains(&self.status) {
             Ok(self.body)
@@ -281,6 +282,7 @@ pub fn gunzip_limited(buf: &[u8], max_output: u64) -> Result<Vec<u8>, String> {
 /// 测试桩：按 URL 查表返回字节；未登记的 URL 返回 [`HttpError::Status`]`(404)`。
 ///
 /// 对应 TS 测试里注入的 `fetchFn`。金标与单测**必须离线可跑**，所有网络路径都走它。
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Default)]
 pub struct StubHttpClient {
     routes: std::sync::Mutex<indexmap::IndexMap<String, Result<HttpResponse, u16>>>,
@@ -290,6 +292,7 @@ pub struct StubHttpClient {
     last: std::sync::Mutex<indexmap::IndexMap<String, HttpRequest>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl StubHttpClient {
     #[must_use]
     pub fn new() -> Self {
@@ -336,6 +339,7 @@ impl StubHttpClient {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl HttpClient for StubHttpClient {
     fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
         self.fetch_response_limited_with_progress(req, &mut |_, _| {})

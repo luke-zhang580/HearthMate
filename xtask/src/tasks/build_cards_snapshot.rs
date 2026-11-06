@@ -15,7 +15,9 @@
 //! `mechanics`，补充事实由运行期按 build 叠加（CDB-3）。新 build 先用 `--card-defs <CardDefs.xml>
 //! --source <pinned URL>` 只生成补充表（`--input` 必须是同一 build 的 HSJSON，逐条核对 (id, dbfId)；
 //! 可选 `--mechanics-out`；该 build 已有不同条目时拒绝覆盖，确认要换加 `--force`）；补充表没有该 build
-//! 时拒绝生成快照（CDB-5）。
+//! 时拒绝生成快照（CDB-5）。补充表只留本次写入的 build 与金标回放的 build：写入新 build 即丢掉上一个随包 build
+//! 的条目（D5-09），所以随包快照要紧跟着按新 build 重新生成。运行期不在表里的 build 逐卡比对这一段：卡记录没变的
+//! 沿用，新卡与改过的卡事实未知（CDB-2）。
 
 use std::fs;
 use std::io::Write as _;

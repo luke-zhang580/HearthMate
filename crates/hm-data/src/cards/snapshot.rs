@@ -9,7 +9,7 @@
 //! | --- | --- |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 后的 [`CardsSnapshot`]（`{v,locale,build,generatedAt,cards}`） |
 //! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardDataWire[]`（**没有**外层信封） |
-//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?: {url,locale,build,etag,lastModified,cacheHash}, bodySha256? }` |
+//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?: {url,locale,build,etag,lastModified,cacheHash}, bodySha256?, factsInherit?: {from,bodySha256,changed?} }` |
 
 use super::CardDataWire;
 use serde::{Deserialize, Serialize};

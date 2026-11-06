@@ -10,9 +10,35 @@ use hm_data::cards::cn_official::{
     cn_cards_search_body, parse_cn_cards_page, CnCardsFallback, CN_CARDS_PAGE_SIZE,
     CN_CARD_IMAGE_HOSTS,
 };
-use hm_data::net::http_client::{HttpMethod, StubHttpClient};
+use hm_data::net::http_client::{HttpClient, HttpError, HttpMethod, HttpRequest};
 use hm_data::net::sources::DataSourceBases;
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// 按 URL 应答的离线桩（未登记的地址 404），记下收到的每个请求。
+#[derive(Debug, Default)]
+struct Routes {
+    bodies: HashMap<String, Vec<u8>>,
+    seen: Mutex<Vec<HttpRequest>>,
+}
+
+impl Routes {
+    fn requests(&self, url: &str) -> Vec<HttpRequest> {
+        let seen = self.seen.lock().expect("请求记录");
+        seen.iter().filter(|r| r.url == url).cloned().collect()
+    }
+}
+
+impl HttpClient for Routes {
+    fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        self.seen.lock().expect("请求记录").push(req.clone());
+        self.bodies
+            .get(&req.url)
+            .cloned()
+            .ok_or(HttpError::Status(404))
+    }
+}
 
 const FIXTURE: &str = include_str!("fixtures/cn-official/constructed-search-fireball.json");
 
@@ -84,10 +110,14 @@ fn fallback_fetches_the_chinese_face_through_the_configured_endpoint() {
         ..DataSourceBases::default()
     };
     let search = bases.cn_cards_search_url();
-    let stub = StubHttpClient::new();
-    stub.route_json(&search, &fixture());
-    stub.route_bytes(&plain, PNG.to_vec());
-    stub.route_bytes(&gold, PNG.to_vec());
+    let stub = Routes {
+        bodies: HashMap::from([
+            (search.clone(), fixture().to_string().into_bytes()),
+            (plain.clone(), PNG.to_vec()),
+            (gold.clone(), PNG.to_vec()),
+        ]),
+        ..Routes::default()
+    };
     let fb = CnCardsFallback::new();
     let golden = normalize_card_art(
         "CS2_029",
@@ -102,14 +132,13 @@ fn fallback_fetches_the_chinese_face_through_the_configured_endpoint() {
         .expect("国服可用")
         .expect("有卡面");
     assert_eq!(bytes, PNG.to_vec());
-    assert_eq!(stub.call_count(&gold), 1, "金卡取金图");
-    assert_eq!(stub.call_count(&plain), 0);
-    assert_eq!(
-        stub.call_count(&DataSourceBases::default().cn_cards_search_url()),
-        0
-    );
+    assert_eq!(stub.requests(&gold).len(), 1, "金卡取金图");
+    assert!(stub.requests(&plain).is_empty());
+    assert!(stub
+        .requests(&DataSourceBases::default().cn_cards_search_url())
+        .is_empty());
     // 请求形态：POST JSON，请求体只有公开检索条件（唯一变量是卡名），请求头只有 UA 与 Content-Type
-    let sent = stub.last_request(&search).expect("发过检索");
+    let sent = stub.requests(&search).pop().expect("发过检索");
     assert_eq!(sent.method, HttpMethod::Post);
     let body: Value =
         serde_json::from_slice(sent.body.as_deref().expect("请求体")).expect("请求体是 JSON");

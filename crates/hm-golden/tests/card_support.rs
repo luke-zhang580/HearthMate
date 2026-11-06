@@ -1424,7 +1424,7 @@ EDR_846t2:!CORRUPTED_CARD"
             })
             .collect();
         let dir = tempfile::tempdir().unwrap();
-        for build in [255_026, 255_790, 256_589, 999_999] {
+        for build in [255_026, 256_589, 999_999] {
             let mut db =
                 hm_golden::cards_fixture::prepare_cards_cache(dir.path(), locale, &cards, build)
                     .unwrap();
@@ -1433,6 +1433,7 @@ EDR_846t2:!CORRUPTED_CARD"
             for &(id, tag, has) in &cases {
                 let c = db.get(id).unwrap();
                 eq!(mechanic_markers(c.mechanics.as_deref().unwrap_or_default(), usize::MAX).iter().any(|m| m.as_str() == tag) => has && build != 999_999, "{locale} {build} {id} {tag}");
+                eq!(hm_core::CardsDb::mechanic_facts(&db, id) == hm_core::cards_db::MechanicFacts::Reviewed => build != 999_999, "{locale} {build} {id}");
             }
         }
     }

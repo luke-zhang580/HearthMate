@@ -116,6 +116,7 @@ pub struct CardDataWire {
 
 impl CardDataWire {
     /// `collectible === true`（TS 侧可选字段，缺省当 false）。
+    #[cfg(test)]
     #[must_use]
     pub fn is_collectible(&self) -> bool {
         self.collectible.unwrap_or(false)

@@ -23,7 +23,7 @@ use std::sync::{Arc, OnceLock};
 
 use hm_core::card_id::{card_id_lookup_keys, strip_set_prefix};
 use hm_core::cards_db::{
-    BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups, RuneCost,
+    BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, MechanicFacts, RelatedGroups, RuneCost,
 };
 use hm_core::collate::compare_card_name;
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
@@ -383,8 +383,20 @@ impl CardsDb for SharedProdDb {
     ) -> Vec<CardData> {
         CardsDb::collectible_pool(&*self.0, filter, format, klass)
     }
+    fn collectible_pool_unknown(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> usize {
+        CardsDb::collectible_pool_unknown(&*self.0, filter, format, klass)
+    }
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
         CardsDb::past_pool(&*self.0, filter, klass)
+    }
+    /// 必须转发：默认实现把卡库里有的牌一律当作审阅过，会把继承不到事实的新卡当成已知。
+    fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
+        CardsDb::mechanic_facts(&*self.0, card_id)
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         CardsDb::class_of(&*self.0, card_id)

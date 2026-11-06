@@ -73,9 +73,11 @@ pub mod policy;
 pub mod sources;
 pub mod system_proxy;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use http_client::StubHttpClient;
 pub use http_client::{
     gunzip_limited, parse_maybe_gz_json, HttpClient, HttpError, HttpMethod, HttpRequest,
-    OfflineHttpClient, RedirectPolicy, StubHttpClient,
+    OfflineHttpClient, RedirectPolicy,
 };
 
 // F1-08 / WP-4F：慢网判定（离线快照模式）与数据源基址覆盖

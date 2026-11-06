@@ -89,7 +89,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use hm_core::bg::BgOps;
-use hm_core::cards_db::{BgCard, BgMinionPool, CardData, CardPoolFormat, RelatedGroups};
+use hm_core::cards_db::{
+    BgCard, BgMinionPool, CardData, CardPoolFormat, MechanicFacts, RelatedGroups,
+};
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::decks::{DeckBlock, DecksLogParser};
 use hm_core::log::loading::LoadingScreenParser;
@@ -221,7 +223,8 @@ const SECRET_POOL_CLASSES: [&str; 11] = [
 
 /// 共享卡库：`Tracker` 要 `Box<dyn hm_core::CardsDb>`，而命令层要同一份 `Arc`。
 ///
-/// 逐项转发而不是走默认实现：`bg_minions_by_tier` 的 `Arc` 身份就是 `BgOps` 的缓存判据。
+/// 逐项转发而不是走默认实现：`bg_minions_by_tier` 的 `Arc` 身份就是 `BgOps` 的缓存判据；
+/// `mechanic_facts` / `collectible_pool_unknown` 的默认实现一律当已知，不转发会把事实未知的新卡当成已知。
 #[derive(Debug, Clone)]
 pub struct SharedCards(pub Arc<hm_data::cards::CardsDb>);
 
@@ -249,8 +252,19 @@ impl hm_core::CardsDb for SharedCards {
     ) -> Vec<CardData> {
         hm_core::CardsDb::collectible_pool(&*self.0, filter, format, klass)
     }
+    fn collectible_pool_unknown(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> usize {
+        hm_core::CardsDb::collectible_pool_unknown(&*self.0, filter, format, klass)
+    }
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
         hm_core::CardsDb::past_pool(&*self.0, filter, klass)
+    }
+    fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
+        hm_core::CardsDb::mechanic_facts(&*self.0, card_id)
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         hm_core::CardsDb::class_of(&*self.0, card_id)

@@ -3,38 +3,26 @@
 //!
 //! Consistency gates (CDB-5): every fact's (id, dbfId) must exist in the same build's HearthstoneJSON
 //! `cards.json`, and an existing build entry is only replaced with identical content unless `force`.
+//!
+//! The table keeps the build being written (the next bundled snapshot's) and [`GOLDEN_FACTS_BUILD`]
+//! (D5-09). Writing the golden build keeps the newest other build instead. Each entry records the tag
+//! list it was generated with; adding a tag to `SUPPLEMENT_TAGS` / `SUPPLEMENT_ACTIONS` requires
+//! regenerating the bundled build's entry.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
+use hm_data::cards::mechanics::{SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use serde_json::{json, Value};
 
 use crate::jscompat::node;
 
-const TAGS: &[&str] = &[
-    "REWIND",
-    "KINDRED",
-    "HERALD",
-    "FINALE",
-    "QUESTLINE",
-    "FABLED",
-    "FABLED_PLUS",
-    "PREPARE",
-    "SHATTER",
-    "TOURIST",
-    "MEGA_WINDFURY",
-    "CASTS_WHEN_DRAWN",
-    "IMMUNE_WHILE_ATTACKING",
-    "IMMUNE",
-    "CORRUPT",
-    "CORRUPTED_CARD",
-    "OBJECTIVE",
-    "PALADIN_AURA",
-    "OLD_GOD",
-];
+/// The build of the golden replay snapshot (`fixtures/golden/cards/cards-snapshot-255026.json.gz`):
+/// the golden replays layer this build's facts.
+const GOLDEN_FACTS_BUILD: i64 = 255_026;
 
 fn attr(e: &BytesStart<'_>, key: &str) -> crate::Result<Option<String>> {
     for a in e.attributes() {
@@ -58,15 +46,15 @@ pub(super) fn write(
 ) -> crate::Result<()> {
     let markup = regex::Regex::new(r"<[^>]+>")?;
     // Exact imperative forms, not Imbued/Invoked synergy text or Silver Hand Recruit nouns.
-    let actions = [
-        ("ASSEMBLE", r"\bAssemble\b"),
-        ("IMBUE", r"\bImbue your Hero Power\b"),
-        ("INVOKE", r"\bInvoke Galakrond\b"),
-        ("ADAPT", r"\bAdapt\b"),
-        ("RECRUIT", r"\bRecruit (?:a|an|[1-9])\b"),
-        ("COMBO", r"^Combo\s*:"),
-        ("DORMANT", r"^(?:(?:Rush|Taunt|Divine Shield|Poisonous|Lifesteal|Stealth|Windfury|Reborn)[,.\s]*)*(?:Starts?\s+)?Dormant\b"),
-    ].into_iter().map(|(tag, pattern)| Ok((tag, regex::Regex::new(pattern)?)))
+    let actions = SUPPLEMENT_ACTIONS.into_iter().zip([
+        r"\bAssemble\b",
+        r"\bImbue your Hero Power\b",
+        r"\bInvoke Galakrond\b",
+        r"\bAdapt\b",
+        r"\bRecruit (?:a|an|[1-9])\b",
+        r"^Combo\s*:",
+        r"^(?:(?:Rush|Taunt|Divine Shield|Poisonous|Lifesteal|Stealth|Windfury|Reborn)[,.\s]*)*(?:Starts?\s+)?Dormant\b",
+    ]).map(|(tag, pattern)| Ok((tag, regex::Regex::new(pattern)?)))
         .collect::<Result<Vec<_>, regex::Error>>()?;
     let mut reader = Reader::from_str(xml);
     let mut build = None;
@@ -99,7 +87,7 @@ pub(super) fn write(
                 if let Some(name) = attr(&e, "name")? {
                     let positive =
                         attr(&e, "value")?.is_some_and(|v| v.parse::<i64>().is_ok_and(|n| n > 0));
-                    if positive && TAGS.contains(&name.as_str()) {
+                    if positive && SUPPLEMENT_TAGS.contains(&name.as_str()) {
                         keywords.insert(name);
                     }
                 }
@@ -174,8 +162,14 @@ pub(super) fn write(
     }
     let count = cards.len();
     let key = expected_build.to_string();
+    let mut tags: Vec<&str> = SUPPLEMENT_TAGS
+        .into_iter()
+        .chain(SUPPLEMENT_ACTIONS)
+        .collect();
+    tags.sort_unstable();
     let entry = json!({
-        "source": source, "cardDefsSha256": node::sha256_hex(xml.as_bytes()), "cards": cards,
+        "source": source, "cardDefsSha256": node::sha256_hex(xml.as_bytes()), "tags": tags,
+        "cards": cards,
     });
     if !force
         && doc["builds"]
@@ -189,14 +183,45 @@ pub(super) fn write(
         .into());
     }
     doc["builds"][key] = entry;
+    let dropped = retain_bundled_and_golden(&mut doc, expected_build);
     let mut text = serde_json::to_string_pretty(&doc)?;
     text.push('\n');
     fs::write(path, text)?;
     println!(
-        "{}: {expected_build}, {count} card mechanic supplements",
+        "{}: {expected_build}, {count} card mechanic supplements; dropped builds {dropped:?}",
         path.display()
     );
     Ok(())
+}
+
+/// Drop every build except `written` and [`GOLDEN_FACTS_BUILD`] (when `written` is the golden build, the
+/// newest other build stays as the bundled one). Returns the dropped build keys.
+fn retain_bundled_and_golden(doc: &mut Value, written: i64) -> Vec<String> {
+    let Some(builds) = doc["builds"].as_object_mut() else {
+        return Vec::new();
+    };
+    let newest_other = builds
+        .keys()
+        .filter_map(|key| key.parse::<i64>().ok())
+        .filter(|build| *build != GOLDEN_FACTS_BUILD)
+        .max();
+    let bundled = if written == GOLDEN_FACTS_BUILD {
+        newest_other
+    } else {
+        Some(written)
+    };
+    let dropped: Vec<String> = builds
+        .keys()
+        .filter(|key| {
+            let build = key.parse::<i64>().ok();
+            build != bundled && build != Some(GOLDEN_FACTS_BUILD)
+        })
+        .cloned()
+        .collect();
+    for key in &dropped {
+        builds.shift_remove(key);
+    }
+    dropped
 }
 
 #[cfg(test)]
@@ -252,5 +277,64 @@ mod tests {
         write(&changed, HSJSON, 256_589, "src", &path, true).expect("--force 覆盖");
         assert_eq!(facts(&path)["mechanics"], json!(["FABLED_PLUS"]));
         let _ = fs::remove_file(&path);
+    }
+
+    fn builds(doc: &Value) -> Vec<&str> {
+        doc["builds"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// D5-09：写入新 build 后只留它与金标 build，旧的随包 build 不再累积；写金标 build 时留最新的那个。
+    #[test]
+    fn only_the_written_and_golden_builds_are_kept() {
+        let path = temp("retain");
+        let entry = json!({ "source": "s", "cardDefsSha256": "h", "cards": {} });
+        let old = json!({
+            "version": 1,
+            "builds": { "255026": entry, "255790": entry, "256000": entry }
+        });
+        fs::write(&path, old.to_string()).unwrap();
+        write(XML, HSJSON, 256_589, "src", &path, false).expect("写入");
+        let doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(builds(&doc), ["255026", "256589"]);
+        let tags = doc["builds"]["256589"]["tags"].as_array().unwrap();
+        assert_eq!(tags.len(), SUPPLEMENT_TAGS.len() + SUPPLEMENT_ACTIONS.len());
+        assert!(
+            tags.windows(2).all(|w| w[0].as_str() < w[1].as_str()),
+            "排好序、不重复"
+        );
+        let _ = fs::remove_file(&path);
+
+        let mut doc = json!({
+            "version": 1,
+            "builds": { "255026": entry, "256000": entry, "256589": entry }
+        });
+        assert_eq!(retain_bundled_and_golden(&mut doc, 255_026), ["256000"]);
+        assert_eq!(builds(&doc), ["255026", "256589"]);
+    }
+
+    /// 金标回放快照的 build 就是保留的金标 build。
+    #[test]
+    fn golden_build_matches_the_replay_snapshot() {
+        use std::io::Read as _;
+        let gz = node::repo_root()
+            .unwrap()
+            .join("fixtures/golden/cards/cards-snapshot-255026.json.gz");
+        let mut head = String::new();
+        flate2::read::GzDecoder::new(fs::File::open(gz).unwrap())
+            .take(4096)
+            .read_to_string(&mut head)
+            .unwrap();
+        let at = head.find("\"build\":").unwrap() + "\"build\":".len();
+        let build: String = head[at..]
+            .trim_start()
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        assert_eq!(build.parse::<i64>().unwrap(), GOLDEN_FACTS_BUILD);
     }
 }
