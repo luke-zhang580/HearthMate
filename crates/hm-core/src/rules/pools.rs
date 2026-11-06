@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
-use crate::cards_db::matches_minion_race;
+use crate::cards_db::{matches_minion_race, SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS};
 
 use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
@@ -280,6 +280,65 @@ pub fn select_draw_pool(
         }
     }
     Some(out)
+}
+
+/// 补充表才有的机制标签（[`SUPPLEMENT_TAGS`] / [`SUPPLEMENT_ACTIONS`]）：补充事实未知的牌上，它们有没有都说不准（CDB-2）。
+#[must_use]
+pub fn is_supplement_mechanic(tag: &str) -> bool {
+    SUPPLEMENT_TAGS.contains(&tag) || SUPPLEMENT_ACTIONS.contains(&tag)
+}
+
+/// 抽牌池的成员是否取决于补充事实（CDB-2）：过滤器（含 `any` 各支）点名补充标签，候选里却有补充事实未知、卡面上没有
+/// 这个标签、其余逐张条件都过得了的牌——它可能另带这个标签。“不在起始套牌”“费用最高 / 最低”这类集合条件不看，宁可多判拿不准。
+#[must_use]
+pub fn draw_pool_depends_on_facts<'a>(
+    query_card_id: &str,
+    filter: &DrawPoolFilter,
+    candidates: impl IntoIterator<Item = &'a crate::cards_db::CardData>,
+    facts_unknown: &dyn Fn(&crate::cards_db::CardData) -> bool,
+) -> bool {
+    let named: Vec<(String, bool, DrawPoolFilter)> = draw_pool_leaves(filter)
+        .into_iter()
+        .filter_map(|leaf| {
+            let tag = leaf
+                .mechanic
+                .clone()
+                .filter(|m| is_supplement_mechanic(m))?;
+            let exclude_self = leaf.exclude_self == Some(true);
+            let rest = DrawPoolFilter {
+                mechanic: None,
+                exclude_self: None,
+                not_in_initial_deck: None,
+                highest_cost: None,
+                lowest_cost: None,
+                ..leaf
+            };
+            Some((tag, exclude_self, rest))
+        })
+        .collect();
+    if named.is_empty() {
+        return false;
+    }
+    let query = strip_set_prefix(query_card_id);
+    candidates.into_iter().any(|c| {
+        facts_unknown(c)
+            && named.iter().any(|(tag, exclude_self, rest)| {
+                !c.has_mechanic(tag)
+                    && !(*exclude_self && strip_set_prefix(&c.id) == query)
+                    && card_matches_draw_pool(&draw_pool_card_of(c), rest)
+            })
+    })
+}
+
+/// 把 `any` 展开成各支（子过滤器覆盖父过滤器里出现过的字段，嵌套的 `any` 接着展开）。
+fn draw_pool_leaves(filter: &DrawPoolFilter) -> Vec<DrawPoolFilter> {
+    match filter.any.as_deref().filter(|a| !a.is_empty()) {
+        Some(any) => any
+            .iter()
+            .flat_map(|sub| draw_pool_leaves(&filter.merged_with(sub)))
+            .collect(),
+        None => vec![filter.clone()],
+    }
 }
 
 /// 卡是否落在抽牌池过滤器里。
@@ -602,5 +661,53 @@ mod tests {
         let empty: Vec<crate::cards_db::CardData> = Vec::new();
         let got = select_draw_pool("QUERY", &highest_minion, &empty, Some(&empty));
         assert_eq!(got.as_deref().map(ids), Some(Vec::new()));
+    }
+
+    /// CDB-2：只有点名补充标签的分支、卡面上没有这个标签、其余条件过得了的未知牌才让抽牌池拿不准。
+    #[test]
+    fn draw_pool_depends_on_facts_only_through_supplement_tags() {
+        use super::draw_pool_depends_on_facts;
+        let parse = |v: serde_json::Value| -> DrawPoolFilter {
+            serde_json::from_value(v).expect("过滤器应能反序列化")
+        };
+        let mut native = card("NATIVE", "MINION", 2);
+        native.mechanics = Some(vec!["COMBO".into()]);
+        let cards = vec![card("NEW", "MINION", 2), card("QUERY", "SPELL", 1), native];
+        let unknown = |ids: &'static [&'static str]| {
+            move |c: &crate::cards_db::CardData| ids.contains(&c.id.as_str())
+        };
+        let combo = parse(serde_json::json!({ "mechanic": "COMBO" }));
+        assert!(draw_pool_depends_on_facts(
+            "Q",
+            &combo,
+            &cards,
+            &unknown(&["NEW"])
+        ));
+        assert!(
+            !draw_pool_depends_on_facts("Q", &combo, &cards, &unknown(&["NATIVE"])),
+            "卡面上已有这个标签"
+        );
+        let taunt = parse(serde_json::json!({ "mechanic": "TAUNT" }));
+        assert!(
+            !draw_pool_depends_on_facts("Q", &taunt, &cards, &unknown(&["NEW"])),
+            "TAUNT 是原生标签"
+        );
+        let combo_spell = parse(serde_json::json!({ "type": "SPELL", "mechanic": "COMBO" }));
+        assert!(
+            !draw_pool_depends_on_facts("Q", &combo_spell, &cards, &unknown(&["NEW"])),
+            "其余条件已排除"
+        );
+        let other =
+            parse(serde_json::json!({ "excludeSelf": true, "any": [{ "mechanic": "COMBO" }] }));
+        assert!(
+            !draw_pool_depends_on_facts("QUERY", &other, &cards, &unknown(&["QUERY"])),
+            "排除自身"
+        );
+        assert!(draw_pool_depends_on_facts(
+            "Q",
+            &other,
+            &cards,
+            &unknown(&["QUERY"])
+        ));
     }
 }

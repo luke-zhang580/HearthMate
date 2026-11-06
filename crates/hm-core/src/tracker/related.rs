@@ -357,12 +357,13 @@ pub fn hand_affect_pool_source(affect: AffectKind) -> Option<PoolSource> {
 ///
 /// `hand_unknown` 只对 `includeDeck` 规则返回 `Some`：那类卡（神秘访客）连牌库里
 /// 身份未知的复制也影响。未知数 > 0 时拿不准它们是否受影响，整块不出（U-7）。
+/// `remaining_draw` 回 `None`：补充事实未知的牌让池的成员拿不准（CDB-2），同样整块不出。
 #[must_use]
 pub fn resolve_deck_affect_related(
     affect: Option<&DeckAffectRule>,
     draw_filter: Option<&DrawPoolFilter>,
     has_imported_deck: bool,
-    remaining_draw: &dyn Fn(&DrawPoolFilter) -> Vec<CardData>,
+    remaining_draw: &dyn Fn(&DrawPoolFilter) -> Option<Vec<CardData>>,
     hand_cards: &dyn Fn(&DeckAffectRule) -> Vec<CardData>,
     hand_unknown: &dyn Fn(&DeckAffectRule) -> Option<i64>,
 ) -> Option<Option<DeckAffectRelated>> {
@@ -382,10 +383,10 @@ pub fn resolve_deck_affect_related(
             }));
         }
         if let Some(draw) = draw_filter.filter(|_| has_imported_deck) {
-            return Some(Some(DeckAffectRelated {
+            return Some(remaining_draw(draw).map(|cards| DeckAffectRelated {
                 kind: DynamicRelatedKind::Drawpool,
                 affect_kind: None,
-                cards: remaining_draw(draw),
+                cards,
                 unknown_count: None,
                 pool_source: None,
             }));
@@ -396,10 +397,10 @@ pub fn resolve_deck_affect_related(
         if !has_imported_deck {
             return Some(None);
         }
-        return Some(Some(DeckAffectRelated {
+        return Some(remaining_draw(draw).map(|cards| DeckAffectRelated {
             kind: DynamicRelatedKind::Drawpool,
             affect_kind: affect.and_then(|a| a.affect),
-            cards: remaining_draw(draw),
+            cards,
             unknown_count: None,
             pool_source: None,
         }));
@@ -408,10 +409,9 @@ pub fn resolve_deck_affect_related(
         if !has_imported_deck {
             return Some(None);
         }
-        let cards = remaining_draw(&rule.filter);
-        if cards.is_empty() {
+        let Some(cards) = remaining_draw(&rule.filter).filter(|cards| !cards.is_empty()) else {
             return Some(None);
-        }
+        };
         return Some(Some(DeckAffectRelated {
             kind: DynamicRelatedKind::Affected,
             affect_kind: rule.affect,

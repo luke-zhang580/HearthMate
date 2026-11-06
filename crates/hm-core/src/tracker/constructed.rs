@@ -3088,8 +3088,16 @@ impl Tracker {
     }
 
     /// Public SECRET-zone objectives are ongoing spells, not completed quests.
+    /// 构筑里补充事实未知的牌分不清是不是持续法术 / 任务（OBJECTIVE、QUESTLINE 都是补充标签，CDB-2），按 U-7 不判。
     fn secret_effect_kind(&self, card_id: Option<&str>) -> Option<EffectKind> {
         let card = self.cards.get_by_alias(card_id.filter(|c| !c.is_empty())?);
+        if !self.bg.bg_mode
+            && card.is_some_and(|c| {
+                self.cards.mechanic_facts(&c.id) == crate::cards_db::MechanicFacts::Unknown
+            })
+        {
+            return None;
+        }
         if !self.bg.bg_mode && card.is_some_and(|c| c.has_mechanic("OBJECTIVE")) {
             Some(EffectKind::Objective)
         } else {

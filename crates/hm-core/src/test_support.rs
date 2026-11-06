@@ -14,6 +14,7 @@
 //! | [`dark_gifts`](MapCardsDb::dark_gifts) | 空 | `is_dark_gift` 命中列表里的 id |
 //! | [`standard_sets`](MapCardsDb::standard_sets) | `true` | `is_standard_set` 的恒定答案 |
 //! | [`bg_pool`](MapCardsDb::bg_pool) | [`BgPoolRule::Empty`] | 战棋随从池按 `techLevel` 分桶的口径 |
+//! | [`unknown_facts`](MapCardsDb::unknown_facts) | 空：卡库里的牌补充事实都已审阅 | 列表里的牌 `mechanic_facts` 为 `Unknown`，生成池按 hm-data 同口径判拿不准（CDB-2） |
 //!
 //! 只在 `cfg(test)` 或 `test-support` feature 下编译，生产构建里没有它。
 //! 其它 crate 在 `[dev-dependencies]` 里给 hm-core 打开 `test-support`；hm-core 自己的集成测试
@@ -24,7 +25,10 @@ use indexmap::IndexMap;
 use std::sync::Arc;
 
 use crate::card_id::card_id_lookup_keys;
-use crate::cards_db::{BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use crate::cards_db::{
+    BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, MechanicFacts, RelatedGroups,
+    SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS,
+};
 use crate::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 
 /// 战棋随从池（`bg_minions_by_tier`）的口径。
@@ -71,6 +75,8 @@ pub struct MapCardsDb {
     pub dark_gifts: Vec<String>,
     pub standard_sets: bool,
     pub bg_pool: BgPoolRule,
+    /// 补充事实未知的牌（精确 id，CDB-2）。
+    pub unknown_facts: Vec<String>,
 }
 
 /// 什么都查不到的卡库（原 `NoCards` / 各处空桩）：`NullCardsDb::default()`。
@@ -88,6 +94,7 @@ impl Default for MapCardsDb {
             dark_gifts: Vec::new(),
             standard_sets: true,
             bg_pool: BgPoolRule::Empty,
+            unknown_facts: Vec::new(),
         }
     }
 }
@@ -105,6 +112,31 @@ impl MapCardsDb {
     /// 插入 / 覆盖一张卡。
     pub fn insert(&mut self, card: CardData) {
         self.cards.insert(card.id.clone(), card);
+    }
+
+    /// 补充事实未知的牌：逐个假设它另带某个补充标签（或都不带），生成池过滤的结论会变就是拿不准（hm-data 同口径）。
+    fn gen_pool_verdict_depends_on_facts(
+        &self,
+        card: &CardData,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+    ) -> bool {
+        if !self.unknown_facts.contains(&card.id) {
+            return false;
+        }
+        let base = gen_pool_card_of(card);
+        let verdict = card_matches_gen_pool(&base, filter, klass);
+        SUPPLEMENT_TAGS
+            .iter()
+            .chain(&SUPPLEMENT_ACTIONS)
+            .any(|tag| {
+                let mut with_tag = base.clone();
+                with_tag
+                    .mechanics
+                    .get_or_insert_with(Vec::new)
+                    .push((*tag).to_owned());
+                card_matches_gen_pool(&with_tag, filter, klass) != verdict
+            })
     }
 }
 
@@ -187,10 +219,36 @@ impl CardsDb for MapCardsDb {
             .values()
             .filter(|c| c.collectible)
             .filter(|c| card_matches_gen_pool(&gen_pool_card_of(c), filter, klass))
+            .filter(|c| !self.gen_pool_verdict_depends_on_facts(c, filter, klass))
             .cloned()
             .collect();
         out.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.name.cmp(&b.name)));
         out
+    }
+
+    /// [`unknown_facts`](MapCardsDb::unknown_facts) 里过滤结论随补充事实变化的可收藏牌数（不按卡名去重）。
+    fn collectible_pool_unknown(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> usize {
+        if !self.gen_pool || format == CardPoolFormat::None {
+            return 0;
+        }
+        self.cards
+            .values()
+            .filter(|c| c.collectible)
+            .filter(|c| self.gen_pool_verdict_depends_on_facts(c, filter, klass))
+            .count()
+    }
+
+    fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
+        if self.cards.contains_key(card_id) && !self.unknown_facts.iter().any(|id| id == card_id) {
+            MechanicFacts::Reviewed
+        } else {
+            MechanicFacts::Unknown
+        }
     }
 
     fn class_of(&self, card_id: &str) -> Option<String> {

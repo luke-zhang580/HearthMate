@@ -30,13 +30,14 @@
 use crate::card_id::strip_set_prefix;
 use indexmap::IndexMap;
 
-use crate::cards_db::CardData;
+use crate::cards_db::{CardData, MechanicFacts};
 use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::gen_pool::{
     gen_pool_needs_klass, GenPoolCostState, GenPoolFilter, GenPoolSource,
 };
 use crate::rules::pools::{
-    card_matches_draw_pool, draw_pool_card_of, select_draw_pool, DrawPoolFilter,
+    card_matches_draw_pool, draw_pool_card_of, draw_pool_depends_on_facts, is_supplement_mechanic,
+    select_draw_pool, DrawPoolFilter,
 };
 use crate::types::{
     AssemblePoolVM, CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind,
@@ -427,6 +428,10 @@ impl Tracker {
         let Some(cards) = self.related_deck_cards(MatchSide::Opp) else {
             return Some(None);
         };
+        // 补充事实未知的牌在不在池里说不准（CDB-2）：整块不出
+        if draw_pool_depends_on_facts(card_id, filter, &cards, &|c| self.facts_unknown(c)) {
+            return Some(None);
+        }
         // 对手没有逐张的洗入来源账：要求「不在起始套牌」的分支保持未知。
         let Some(cards) = select_draw_pool(card_id, filter, &cards, None) else {
             return Some(None);
@@ -539,7 +544,8 @@ impl Tracker {
 
     /// 抽牌池 / 牌库联动的候选：卡组剩余与已知洗入牌分开交给 [`select_draw_pool`]，
     /// 「不在起始套牌」「排除自身」「费用最高 / 最低」这类条件只能对集合判定。
-    fn query_draw_pool(&self, card_id: &str, filter: &DrawPoolFilter) -> Vec<CardData> {
+    /// 补充事实未知的牌让成员拿不准时为 `None`（CDB-2）。
+    fn query_draw_pool(&self, card_id: &str, filter: &DrawPoolFilter) -> Option<Vec<CardData>> {
         let all = DrawPoolFilter::default();
         let initial = remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, &all);
         let created: Vec<CardData> = self
@@ -549,8 +555,13 @@ impl Tracker {
             .filter(|(id, n)| **n > 0 && id.as_str() != "?")
             .filter_map(|(id, _)| self.cards.get_by_alias(id).cloned())
             .collect();
+        if draw_pool_depends_on_facts(card_id, filter, initial.iter().chain(&created), &|c| {
+            self.facts_unknown(c)
+        }) {
+            return None;
+        }
         let cards = select_draw_pool(card_id, filter, &initial, Some(&created)).unwrap_or_default();
-        sort_gen_pool(cards)
+        Some(sort_gen_pool(cards))
     }
 
     /// 手牌 + 「获得账」的实体级上下文（来源谓词 `gained` / `copiedFromOpponent` / `otherClass` 的输入）。
@@ -672,7 +683,8 @@ impl Tracker {
     /// 组件名单来自独立 CardDefs 事实表；复用收藏池的格式与同名 Core 去重。
     /// 次半是所有可选主半对应费用窗口的并集，不把未知配对排斥伪装成合法组合。
     ///
-    /// 三态同 [`resolve_deck_affect_related`]：拉基的精选名单未定、或职业还没识别时命中但隐藏（U-7）。
+    /// 三态同 [`resolve_deck_affect_related`]：拉基的精选名单未定、或职业还没识别时命中但隐藏（U-7）；
+    /// 组件成员在补充事实上拿不准时同样隐藏（CDB-2）。
     fn assemble_related(&self, card_id: &str, side: MatchSide) -> Option<Option<DynamicRelatedVM>> {
         let table = self.rules.assemble()?;
         let rule = table.rule(card_id)?;
@@ -684,22 +696,35 @@ impl Tracker {
         if rule.unknown || klass.is_none() {
             return Some(None);
         }
+        let format = self.constructed_format();
         let pool = |base: &GenPoolFilter| {
             let mut filter = base.clone();
             filter.ids = Some(table.components.keys().cloned().collect());
-            self.cards
-                .collectible_pool(&filter, self.constructed_format(), klass.as_deref())
-                .into_iter()
-                .filter(|c| table.components.contains_key(&c.id))
-                .collect::<Vec<_>>()
+            if self
+                .cards
+                .collectible_pool_unknown(&filter, format, klass.as_deref())
+                > 0
+            {
+                return None;
+            }
+            Some(
+                self.cards
+                    .collectible_pool(&filter, format, klass.as_deref())
+                    .into_iter()
+                    .filter(|c| table.components.contains_key(&c.id))
+                    .collect::<Vec<_>>(),
+            )
         };
-        let primary: Vec<_> = pool(&rule.primary)
+        let (Some(primary), Some(secondary)) = (pool(&rule.primary), pool(&rule.secondary)) else {
+            return Some(None);
+        };
+        let primary: Vec<_> = primary
             .into_iter()
             .filter(|c| {
                 !rule.end_of_turn || table.components[&c.id].en[0].contains("At the end of")
             })
             .collect();
-        let secondary: Vec<_> = pool(&rule.secondary)
+        let secondary: Vec<_> = secondary
             .into_iter()
             .filter(|c| {
                 rule.independent_cost
@@ -891,6 +916,22 @@ impl Tracker {
             }
             return Some(cards);
         }
+        let cards = self.resolve_gen_pool_leaf(card_id, filter, klass, query_side, root)?;
+        if self.observed_leaf_uncertain(card_id, filter, klass, query_side, &cards) {
+            return None;
+        }
+        Some(cards)
+    }
+
+    /// 叶子池：`any` 与各类包装都已展开，按 `source` 取材。
+    fn resolve_gen_pool_leaf(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        query_side: MatchSide,
+        root: bool,
+    ) -> Option<Vec<CardData>> {
         let source = filter.source.unwrap_or(GenPoolSource::Collectible);
         let source_side = relative_source_side(source, query_side);
         // 逐叶处理职业条件：历史/牌库中的「其他职业」也需要我方职业，
@@ -990,6 +1031,10 @@ impl Tracker {
             let Some(part) =
                 self.resolve_gen_pool_at(card_id, &merged, klass, query_side, entity_id, false)
             else {
+                // 展不开的子池照常跳过；在补充事实上拿不准的子池让整个并集拿不准（CDB-2）
+                if self.gen_pool_uncertain(card_id, &merged, klass, query_side) {
+                    return None;
+                }
                 continue;
             };
             resolved = true;
@@ -1023,11 +1068,11 @@ impl Tracker {
             if source == GenPoolSource::Past {
                 self.cards.past_pool(&filter.without_source(), klass)
             } else {
-                Some(self.cards.collectible_pool(
-                    &filter.without_source(),
-                    self.constructed_format(),
-                    klass,
-                ))
+                let filter = filter.without_source();
+                let format = self.constructed_format();
+                // 成员在补充事实上拿不准（CDB-2）：整块不出，也不当空池去回退
+                (self.cards.collectible_pool_unknown(&filter, format, klass) == 0)
+                    .then(|| self.cards.collectible_pool(&filter, format, klass))
             }
         };
         let cards = get_pool(pool_klass)?;
@@ -1053,6 +1098,98 @@ impl Tracker {
             _ => None,
         };
         fallback.filter(|c| *c != "NEUTRAL" && Some(*c) != klass.filter(|k| !k.is_empty()))
+    }
+
+    /// 这张牌的补充事实未知（CDB-2）：卡面上没有补充标签不代表它没有。
+    fn facts_unknown(&self, card: &CardData) -> bool {
+        self.cards.mechanic_facts(&card.id) == MechanicFacts::Unknown
+    }
+
+    /// 对局内集合（打出 / 施放 / 手牌 / 牌库 / 墓地 / 奥秘触发 / 不在起始套牌）的叶子池在补充事实上拿不准（CDB-2）：
+    /// 过滤器点名补充标签时，去掉这些条件与集合相对条件再取一次；多出来的未知牌、或带排除 / 相对条件时出现的任何未知牌，
+    /// 在不在池里都说不准。收藏 / 过去系列 / 对手职业池由卡库按同一口径判。
+    fn observed_leaf_uncertain(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        query_side: MatchSide,
+        strict: &[CardData],
+    ) -> bool {
+        if !is_observed_leaf(filter) || !gen_pool_names_supplement(filter) {
+            return false;
+        }
+        let relaxed = without_supplement_conditions(filter);
+        let Some(loose) = self.resolve_gen_pool_leaf(card_id, &relaxed, klass, query_side, false)
+        else {
+            return true;
+        };
+        let any_unknown = filter
+            .exclude_mechanic
+            .as_deref()
+            .is_some_and(is_supplement_mechanic)
+            || gen_pool_has_set_keys(filter);
+        loose
+            .iter()
+            .any(|c| self.facts_unknown(c) && (any_unknown || !strict.iter().any(|s| s.id == c.id)))
+    }
+
+    /// `any` 的一支展不开时，分清是展不开（照常跳过，C-09）还是在补充事实上拿不准（CDB-2）。外层包装（相对费用、
+    /// 费用状态、未施放派系、未打出类型）只会再收窄结果，去掉后判更保守。
+    fn gen_pool_uncertain(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        query_side: MatchSide,
+    ) -> bool {
+        if !gen_pool_names_supplement(filter) {
+            return false;
+        }
+        if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
+            return any.iter().any(|sub| {
+                self.gen_pool_uncertain(
+                    card_id,
+                    &filter.merged_for_any_branch(sub),
+                    klass,
+                    query_side,
+                )
+            });
+        }
+        let leaf = GenPoolFilter {
+            relative_cost: None,
+            cost_state: None,
+            uncast_spell_school: None,
+            unplayed_minion_type: None,
+            ..filter.clone()
+        };
+        if is_observed_leaf(&leaf) {
+            return self
+                .resolve_gen_pool_leaf(card_id, &leaf, klass, query_side, false)
+                .is_some_and(|strict| {
+                    self.observed_leaf_uncertain(card_id, &leaf, klass, query_side, &strict)
+                });
+        }
+        let source = leaf.source.unwrap_or(GenPoolSource::Collectible);
+        if source == GenPoolSource::Past
+            || leaf.ids.as_deref().is_some_and(|ids| !ids.is_empty())
+            || (source != GenPoolSource::OppClass && klass.is_none() && gen_pool_needs_klass(&leaf))
+        {
+            return false;
+        }
+        let opp_klass = (source == GenPoolSource::OppClass).then(|| {
+            self.class_of_player(self.related_player_id(relative_source_side(source, query_side)))
+        });
+        let pool_klass = match &opp_klass {
+            Some(None) => return false,
+            Some(Some(k)) => Some(k.as_str()),
+            None => klass,
+        };
+        self.cards.collectible_pool_unknown(
+            &leaf.without_source(),
+            self.constructed_format(),
+            pool_klass.filter(|k| !k.is_empty()),
+        ) > 0
     }
 
     /// 本局成功施放的法术集合（不含被反制的打出）。
@@ -1722,6 +1859,52 @@ fn discover_class_fallback_applies(filter: &GenPoolFilter) -> bool {
             .all(|sub| discover_class_fallback_applies(&filter.merged_for_any_branch(sub)))
 }
 
+/// 叶子池取材于对局内集合（不是收藏 / 过去系列 / 对手职业池）。
+fn is_observed_leaf(filter: &GenPoolFilter) -> bool {
+    filter.not_in_initial_deck.is_some()
+        || !matches!(
+            filter.source.unwrap_or(GenPoolSource::Collectible),
+            GenPoolSource::Collectible | GenPoolSource::Past | GenPoolSource::OppClass
+        )
+}
+
+/// 过滤器（含 `any` 各支）点名补充标签（CDB-2）。
+fn gen_pool_names_supplement(filter: &GenPoolFilter) -> bool {
+    filter
+        .mechanic
+        .as_deref()
+        .is_some_and(is_supplement_mechanic)
+        || filter
+            .exclude_mechanic
+            .as_deref()
+            .is_some_and(is_supplement_mechanic)
+        || filter.any.iter().flatten().any(gen_pool_names_supplement)
+}
+
+/// 去掉点名补充标签的条件，以及只能对整个匹配集合判定的相对条件，只留逐张就能判的。
+fn without_supplement_conditions(filter: &GenPoolFilter) -> GenPoolFilter {
+    let keep = |m: &Option<String>| m.clone().filter(|m| !is_supplement_mechanic(m));
+    GenPoolFilter {
+        mechanic: keep(&filter.mechanic),
+        exclude_mechanic: keep(&filter.exclude_mechanic),
+        highest_cost: None,
+        highest_distinct: None,
+        last_died: None,
+        last_played: None,
+        first_played: None,
+        ..filter.clone()
+    }
+}
+
+/// 只能对整个匹配集合判定的相对条件（最高费、最后阵亡 / 打出、第一张打出）。
+fn gen_pool_has_set_keys(filter: &GenPoolFilter) -> bool {
+    filter.highest_cost == Some(true)
+        || filter.highest_distinct.is_some()
+        || filter.last_died == Some(true)
+        || filter.last_played == Some(true)
+        || filter.first_played == Some(true)
+}
+
 /// `myPlayed` / `oppPlayed`（`cardId → 次数`）里张数为正的那些 id。
 fn played_ids(played: &IndexMap<String, i64>) -> impl Iterator<Item = &str> {
     played
@@ -1782,11 +1965,21 @@ mod tests {
 
     /// 我方（1）战士、对手（2）法师，第 3 回合我方行动。
     fn tracker(cards: Vec<CardData>, files: &[(&str, Value)]) -> Tracker {
+        tracker_with_unknown(cards, files, &[])
+    }
+
+    /// 同 [`tracker`]，`unknown` 里的牌补充事实未知（CDB-2）。
+    fn tracker_with_unknown(
+        cards: Vec<CardData>,
+        files: &[(&str, Value)],
+        unknown: &[&str],
+    ) -> Tracker {
         let mut db = MapCardsDb::from_cards(cards.into_iter().zip(1000..).map(|(mut c, dbf)| {
             c.dbf_id = dbf;
             c
         }));
         db.gen_pool = true;
+        db.unknown_facts = unknown.iter().map(|id| (*id).to_owned()).collect();
         let texts: IndexMap<String, String> = files
             .iter()
             .map(|(file, doc)| ((*file).to_owned(), doc.to_string()))
@@ -2137,5 +2330,130 @@ mod tests {
             );
         }
         assert_eq!(pool(&t, "CATA_002", Me), want(&["CATA_002"]));
+    }
+
+    /// CDB-2：补充事实未知的牌让收藏池、发现回退与 `any` 并集拿不准——整块不出，而不是空池或残缺的并集；
+    /// 其余条件已排除的未知牌不算。
+    #[test]
+    fn unknown_facts_hide_collectible_pools_instead_of_emptying_them() {
+        let cards = vec![
+            card("CATA_621", "SPELL", "PALADIN"),
+            mechanic("P_AURA", "SPELL", "PALADIN", "PALADIN_AURA"),
+            card("P_NEW", "SPELL", "PALADIN"),
+            card("P_NEW_MINION", "MINION", "PALADIN"),
+            card("X_DISC", "SPELL", "ROGUE"),
+            mechanic("R_COMBO", "MINION", "ROGUE", "COMBO"),
+            card("W_NEW", "MINION", "WARRIOR"),
+            card("FIR_920", "SPELL", "ROGUE"),
+            mechanic("N_BATTLECRY", "MINION", "NEUTRAL", "BATTLECRY"),
+        ];
+        let rules = || {
+            gen_pool(json!({
+                "CATA_621": { "type": "SPELL", "mechanic": "PALADIN_AURA", "poolClasses": ["PALADIN"], "excludeSelf": false },
+                "X_DISC": { "mechanic": "COMBO", "type": "MINION" },
+                "FIR_920": { "type": "MINION", "any": [
+                    { "mechanic": "COMBO" }, { "mechanic": "BATTLECRY" }, { "mechanic": "STEALTH" }
+                ] }
+            }))
+        };
+        let t = tracker(cards.clone(), &[rules()]);
+        assert_eq!(pool(&t, "CATA_621", Me), want(&["P_AURA"]));
+        assert_eq!(
+            pool(&t, "X_DISC", Me),
+            want(&["R_COMBO"]),
+            "本职业池为空，按来源职业回退"
+        );
+        assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY"]));
+        let t = tracker_with_unknown(cards.clone(), &[rules()], &["P_NEW"]);
+        assert_eq!(pool(&t, "CATA_621", Me), None, "未知的圣骑士法术可能是光环");
+        let t = tracker_with_unknown(cards.clone(), &[rules()], &["P_NEW_MINION"]);
+        assert_eq!(
+            pool(&t, "CATA_621", Me),
+            want(&["P_AURA"]),
+            "类型不符的未知牌不算"
+        );
+        let t = tracker_with_unknown(cards, &[rules()], &["W_NEW"]);
+        assert_eq!(pool(&t, "X_DISC", Me), None, "本职业池拿不准时不当空池回退");
+        assert_eq!(
+            pool(&t, "FIR_920", Me),
+            None,
+            "连击一支拿不准，整个并集都拿不准"
+        );
+    }
+
+    /// CDB-2：对局内集合（打出过的牌）里补充事实未知的牌，过滤器点名补充标签时整块不出；
+    /// 卡面上已有这个标签的未知牌照常算，不点名补充标签的池不受影响。
+    #[test]
+    fn unknown_facts_hide_observed_pools_that_name_a_supplement_tag() {
+        let cards = vec![
+            card("DMF_188", "SPELL", "NEUTRAL"),
+            card("TAUNT_Q", "SPELL", "NEUTRAL"),
+            mechanic("K_CORR", "MINION", "NEUTRAL", "CORRUPTED_CARD"),
+            mechanic("K_TAUNT", "MINION", "NEUTRAL", "TAUNT"),
+            mechanic("U_NATIVE", "MINION", "NEUTRAL", "CORRUPTED_CARD"),
+            card("U_NEW", "MINION", "NEUTRAL"),
+        ];
+        let rules = || {
+            gen_pool(json!({
+                "DMF_188": { "source": "played", "anyClass": true, "mechanic": "CORRUPTED_CARD", "excludeSelf": false },
+                "TAUNT_Q": { "source": "played", "anyClass": true, "mechanic": "TAUNT", "excludeSelf": false }
+            }))
+        };
+        let played = |unknown: &[&str]| {
+            let mut t = tracker_with_unknown(cards.clone(), &[rules()], unknown);
+            for id in ["K_CORR", "K_TAUNT", "U_NATIVE", "U_NEW"] {
+                t.cs.my_played.insert(id.into(), 1);
+            }
+            t
+        };
+        assert_eq!(
+            pool(&played(&[]), "DMF_188", Me),
+            want(&["K_CORR", "U_NATIVE"])
+        );
+        let t = played(&["U_NEW"]);
+        assert_eq!(pool(&t, "DMF_188", Me), None, "未知的牌可能是腐化过的牌");
+        assert_eq!(
+            pool(&t, "TAUNT_Q", Me),
+            want(&["K_TAUNT"]),
+            "TAUNT 是原生标签"
+        );
+        assert_eq!(
+            pool(&played(&["U_NATIVE"]), "DMF_188", Me),
+            want(&["K_CORR", "U_NATIVE"]),
+            "卡面上已有这个标签"
+        );
+    }
+
+    /// CDB-2：抽牌池点名补充标签（连击）时，牌库里补充事实未知的牌让池整块不出；不点名的抽牌池照常。
+    #[test]
+    fn unknown_facts_hide_draw_pools_that_name_a_supplement_tag() {
+        let cards = vec![
+            card("GIL_557", "SPELL", "ROGUE"),
+            card("DRAW_ANY", "SPELL", "NEUTRAL"),
+            mechanic("R_COMBO", "MINION", "ROGUE", "COMBO"),
+            card("D_NEW", "MINION", "NEUTRAL"),
+        ];
+        let files = || {
+            [(
+                "poolRules.json",
+                json!({ "schema": "hearthmate.rules.poolRules/1",
+                    "drawPool": { "rules": {
+                        "GIL_557": { "mechanic": "COMBO" },
+                        "DRAW_ANY": { "type": "MINION" }
+                    } } }),
+            )]
+        };
+        let with_deck = |unknown: &[&str]| {
+            let mut t = tracker_with_unknown(cards.clone(), &files(), unknown);
+            for id in ["R_COMBO", "D_NEW"] {
+                let dbf = t.cards.get(id).map(|c| c.dbf_id).expect(id);
+                t.deck.add(dbf, 1);
+            }
+            t
+        };
+        assert_eq!(pool(&with_deck(&[]), "GIL_557", Me), want(&["R_COMBO"]));
+        let t = with_deck(&["D_NEW"]);
+        assert_eq!(pool(&t, "GIL_557", Me), None, "未知的随从可能是连击牌");
+        assert_eq!(pool(&t, "DRAW_ANY", Me), want(&["D_NEW", "R_COMBO"]));
     }
 }
