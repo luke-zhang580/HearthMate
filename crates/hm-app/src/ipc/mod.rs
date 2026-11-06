@@ -56,8 +56,8 @@
 //!    各生成一对 `allow-<command>` / `deny-<command>` 权限，三份
 //!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
 //!    不在列表里的命令在**进入命令体之前**就被拒。
-//! 2. **命令体内自查**：按 `Window::label()` 求角色（[`role_of`]），不在白名单里返回
-//!    [`reply::forbidden`]——与 TS 端 `ipcSenderAllowed` 同样 fail-close。
+//! 2. **命令体内自查**：按 `Window::label()` 求角色（[`role_of`]），不在白名单里经 [`deny_reply`]
+//!    返回 `forbidden`——与 TS 端 `ipcSenderAllowed` 同样 fail-close。
 //!    这一道不能省：capability 是构建期配置，写错了没有运行期兜底；而且
 //!    `panel-*` 是通配匹配，将来多一个 label 不该自动获得权限。
 //!
@@ -652,36 +652,6 @@ pub fn channel_allows(channel: &str, role: Option<IpcRole>) -> bool {
     policy_of(channel).is_some_and(|p| role_allowed(role, p.roles))
 }
 
-/// 命令体内的 ACL 自查：不放行时返回 [`reply::forbidden`]。
-///
-/// 未登记的通道名（代码写错）也返回 forbidden 而不是放行——fail-close。
-#[must_use]
-pub fn deny(label: &str, channel: &str) -> Option<serde_json::Value> {
-    if channel_allows(channel, role_of(label)) {
-        return None;
-    }
-    tracing::warn!("[ipc] 窗口 {label} 无权调用 {channel}");
-    Some(reply::forbidden())
-}
-
-/// 命令开头的 ACL 早退。
-///
-/// ```text
-/// #[tauri::command]
-/// pub fn clear_deck(window: tauri::Window, ctx: State<'_, AppContext>) -> Value {
-///     guard!(window, "clear-deck");
-///     // …业务
-/// }
-/// ```
-#[macro_export]
-macro_rules! guard {
-    ($window:expr, $channel:literal) => {
-        if let Some(denied) = $crate::ipc::deny($window.label(), $channel) {
-            return denied;
-        }
-    };
-}
-
 /// AR-01：把同步命令体搬出 UI 主线程，放进 tokio 的阻塞线程池跑。
 ///
 /// Tauri v2 的非 async 命令在主线程内联执行；命令体要抢 `Ctx` 锁（被追赶解析长期占用）、
@@ -709,18 +679,10 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
 }
 
-/// [`blocking`] 的类型化别名（IR2-A-04 起的名字，已类型化的命令用它）：命令体返回具名回包类型 `T`
-/// （多为 [`hm_core::ipc::IpcReply`]），`#[tauri::command]` 的返回类型随之是 `Result<T, ()>`——回包形状在
-/// 编译期落到契约类型上，不再是手拼的 `Value`。WASM 批 0 ①起 [`blocking`] 本身即泛型，两者等价。
-pub(crate) async fn blocking_reply<T: Send + 'static>(
-    app: tauri::AppHandle,
-    body: impl FnOnce(tauri::AppHandle) -> T + Send + 'static,
-) -> Result<T, ()> {
-    blocking(app, body).await
-}
-
-/// [`deny`] 的类型化版本（IR2-A-04）：不放行时返回 `{ ok: false, error: "forbidden" }` 信封，由调用方包进
-/// 各自的回包类型（`IpcReply::Failed` 等）。口径与 [`deny`] 相同（未登记的通道同样 fail-close）。
+/// 命令体内的 ACL 自查：不放行时返回 `{ ok: false, error: "forbidden" }` 信封，由调用方包进
+/// 各自的回包类型（`IpcReply::Failed` 等）。
+///
+/// 未登记的通道名（代码写错）也返回 forbidden 而不是放行——fail-close。
 #[must_use]
 pub fn deny_reply(label: &str, channel: &str) -> Option<hm_core::ipc::IpcResult> {
     if channel_allows(channel, role_of(label)) {
@@ -817,7 +779,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
 #[cfg(test)]
 mod tests {
     use super::{
-        channel_allows, deny, policy_of, role_allowed, role_of, IpcRole, ALL_WINDOWS,
+        channel_allows, deny_reply, policy_of, role_allowed, role_of, IpcRole, ALL_WINDOWS,
         IPC_CHANNEL_POLICY, IPC_COMMANDS, MAIN_ONLY, OVERLAY_WINDOWS,
     };
     use std::collections::BTreeSet;
@@ -843,9 +805,9 @@ mod tests {
         assert!(!role_allowed(role_of("main"), OVERLAY_WINDOWS));
         // 未登记通道也 fail-close
         assert!(!channel_allows("no-such-channel", Some(IpcRole::Main)));
-        assert!(deny("main", "no-such-channel").is_some());
-        assert!(deny("evil-window", "get-state").is_some());
-        assert!(deny("main", "get-state").is_none());
+        assert!(deny_reply("main", "no-such-channel").is_some());
+        assert!(deny_reply("evil-window", "get-state").is_some());
+        assert!(deny_reply("main", "get-state").is_none());
     }
 
     /// 75 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，

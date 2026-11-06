@@ -124,7 +124,7 @@ pub async fn get_meta_decks(
         return Ok(IpcReply::Failed(denied));
     }
     let format = validate::parse_meta_decks_query(query.as_ref());
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         let ctx = app.state::<AppContext>();
         meta_decks_payload(&ctx.stores(), &format)
     })
@@ -313,7 +313,7 @@ mod tests {
             match_replay_payload(&stores, &dict, &format!("source:{missing}"))["error"],
             "corrupt"
         );
-        // 失败信封与原 `reply::err` / `not_found` 同字节
+        // 失败信封的线上字节
         assert_eq!(
             serde_json::to_string(&super::match_replay_payload(
                 &stores,

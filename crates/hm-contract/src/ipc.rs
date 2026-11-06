@@ -1248,7 +1248,7 @@ mod r7_infra_tests {
  */
 
 impl IpcSavedPath {
-    /// 成功：`{ ok: true, path }`（TS `ipcSavedPath`，原 `reply::saved_path`）。
+    /// 成功：`{ ok: true, path }`（TS `ipcSavedPath`）。
     #[must_use]
     pub fn saved(path: &str) -> Self {
         Self {

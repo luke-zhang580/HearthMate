@@ -36,7 +36,7 @@ pub async fn subscribe_state_stream(
     on_frame: Channel<InvokeResponseBody>,
     audience: Option<Value>,
 ) -> Result<IpcReply<StateStreamSubscribed>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         subscribe_state_stream_blocking(&app, window.label(), on_frame, audience.as_ref())
     })
     .await
@@ -86,7 +86,7 @@ pub async fn state_stream_ack(
     received: Option<Value>,
     resync: Option<Value>,
 ) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         state_stream_ack_blocking(
             &app,
             window.label(),

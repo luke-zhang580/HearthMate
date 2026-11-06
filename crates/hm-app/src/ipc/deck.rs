@@ -148,7 +148,7 @@ pub async fn clear_opp_deck(app: AppHandle, window: Window) -> Result<IpcReply<(
 /// 通道 `deck-lib-list`：卡组库列表（只读，悬浮层也可调，WP-G；**裸数组**，越权时是 `forbidden` 信封）。
 #[tauri::command]
 pub async fn deck_lib_list(app: AppHandle, window: Window) -> Result<IpcReply<Vec<SavedDeck>>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         deck_lib_list_blocking(window, app.state::<AppContext>())
     })
     .await
@@ -170,7 +170,7 @@ fn deck_lib_list_blocking(window: Window, ctx: State<'_, AppContext>) -> IpcRepl
 /// 引擎的错误码、越权 `forbidden`。
 #[tauri::command]
 pub async fn deck_lib_next(app: AppHandle, window: Window) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| deck_lib_next_blocking(&app, &window)).await
+    crate::ipc::blocking(app, move |app| deck_lib_next_blocking(&app, &window)).await
 }
 
 fn deck_lib_next_blocking(app: &AppHandle, window: &Window) -> IpcResult {
@@ -196,7 +196,7 @@ pub async fn analyze_deck(
     window: Window,
     code: Option<Value>,
 ) -> Result<IpcReply<Option<DeckAnalysis>>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         analyze_deck_blocking(window, app.state::<AppContext>(), code)
     })
     .await
@@ -239,7 +239,7 @@ pub async fn deck_lib_save(
     window: Window,
     payload: Option<Value>,
 ) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         let reply = deck_lib_save_blocking(window, app.state::<AppContext>(), payload);
         broadcast_on_lib_change(&app, &reply);
         reply
@@ -334,7 +334,7 @@ pub async fn deck_lib_update(
     window: Window,
     payload: Option<Value>,
 ) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         let reply = deck_lib_update_blocking(window, app.state::<AppContext>(), payload);
         broadcast_on_lib_change(&app, &reply);
         reply
@@ -384,7 +384,7 @@ pub async fn deck_lib_delete(
     window: Window,
     id: Option<Value>,
 ) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         let reply = deck_lib_delete_blocking(window, app.state::<AppContext>(), id);
         broadcast_on_lib_change(&app, &reply);
         reply
@@ -411,7 +411,7 @@ fn deck_lib_delete_blocking(
 /// 通道 `deck-lib-save-current`：把当前追踪到的卡组存进库。
 #[tauri::command]
 pub async fn deck_lib_save_current(app: AppHandle, window: Window) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         let reply = deck_lib_save_current_blocking(window, app.state::<AppContext>());
         broadcast_on_lib_change(&app, &reply);
         reply
@@ -475,7 +475,7 @@ pub async fn encode_deck(
     window: Window,
     payload: Option<Value>,
 ) -> Result<EncodeDeckReply, ()> {
-    crate::ipc::blocking_reply(app, move |_app| {
+    crate::ipc::blocking(app, move |_app| {
         encode_deck_blocking(&window, payload.as_ref())
     })
     .await
@@ -562,7 +562,7 @@ pub async fn decode_deck(
     window: Window,
     text: Option<Value>,
 ) -> Result<DecodeDeckReply, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         decode_deck_blocking(window, app.state::<AppContext>(), text)
     })
     .await

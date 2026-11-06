@@ -101,7 +101,7 @@ pub async fn get_match_page(
     window: Window,
     query: Option<Value>,
 ) -> Result<IpcReply<MatchPageReply>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         get_match_page_blocking(window, app.state::<AppContext>(), query)
     })
     .await
@@ -163,7 +163,7 @@ pub async fn get_match_detail(
     window: Window,
     key: Option<Value>,
 ) -> Result<IpcReply<MatchDetailReply>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-match-detail") {
             return IpcReply::Failed(denied);
         }
@@ -191,7 +191,7 @@ pub async fn get_match_summary(
     window: Window,
     query: Option<Value>,
 ) -> Result<IpcReply<MatchSummary>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         get_match_summary_blocking(window, app.state::<AppContext>(), query)
     })
     .await
@@ -228,7 +228,7 @@ pub async fn get_archive_summary(
     app: AppHandle,
     window: Window,
 ) -> Result<IpcReply<ArchiveSummaryReply>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         get_archive_summary_blocking(window, app.state::<AppContext>())
     })
     .await
@@ -260,7 +260,7 @@ pub async fn set_match_note(
     window: Window,
     payload: Option<Value>,
 ) -> Result<IpcReply<bool>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         set_match_note_blocking(window, app.state::<AppContext>(), payload)
     })
     .await
@@ -305,7 +305,7 @@ pub async fn import_opp_from_match(
     window: Window,
     key: Option<Value>,
 ) -> Result<IpcResult, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         import_opp_from_match_blocking(app.clone(), window, app.state::<AppContext>(), key)
     })
     .await
@@ -391,7 +391,7 @@ pub async fn get_arena_runs(
     app: AppHandle,
     window: Window,
 ) -> Result<IpcReply<Vec<ArenaRunRow>>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         get_arena_runs_blocking(window, app.state::<AppContext>())
     })
     .await
@@ -439,7 +439,7 @@ pub async fn set_arena_mode(
     window: Window,
     payload: Option<Value>,
 ) -> Result<IpcReply<ArenaModeSetResult>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         set_arena_mode_blocking(app.clone(), window, app.state::<AppContext>(), payload)
     })
     .await
@@ -577,7 +577,7 @@ pub async fn export_matches_csv(
         return Ok(IpcSavedPath::failure("cancel"));
     };
     // AR-01：读战绩 + 生成 CSV + 写盘在阻塞线程池里
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         let ctx = app.state::<AppContext>();
         write_matches_csv(
             &ctx,
@@ -700,7 +700,7 @@ pub async fn export_match_replay(
         "record": record,
     });
     let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".to_string());
-    crate::ipc::blocking_reply(app, move |_app| {
+    crate::ipc::blocking(app, move |_app| {
         match hm_data::fs::write_file_atomic(
             &path,
             text.as_bytes(),
@@ -754,7 +754,7 @@ pub async fn save_share_image(
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
         return Ok(IpcSavedPath::failure("cancel"));
     };
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         match hm_data::fs::write_file_atomic(&path, &png, hm_data::fs::AtomicWriteOptions::fast()) {
             // 先落盘后复制：落盘失败就不碰剪贴板
             Ok(()) => share_saved_reply(&path, copy_share_image(&app, &png)),
@@ -873,7 +873,7 @@ pub async fn backup_data(
     }
     let include_replays = validate::parse_backup_include_replays(include_replays.as_ref());
     // AR-01：冲刷（设置 / 存储写盘）与复制都在阻塞线程池里
-    let out = crate::ipc::blocking_reply(app, move |app| {
+    let out = crate::ipc::blocking(app, move |app| {
         let ctx = app.state::<AppContext>();
         backup_context_reply(&ctx, include_replays)
     })
@@ -1034,7 +1034,7 @@ pub async fn get_backup_usage(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-backup-usage") {
         return Ok(IpcReply::Failed(denied));
     }
-    let out = crate::ipc::blocking_reply(app, move |app| {
+    let out = crate::ipc::blocking(app, move |app| {
         let ctx = app.state::<AppContext>();
         let user_data = ctx.paths().user_data.clone();
         BackupUsageReply::ok(backup_usage_of(&user_data, backup_quota_cap(&ctx)))
@@ -1065,7 +1065,7 @@ pub async fn delete_backups(
     let Some(names) = parse_backup_names(names.as_ref()) else {
         return Ok(IpcReply::Data(DeleteBackupsReply::failed("invalid")));
     };
-    let out = crate::ipc::blocking_reply(app, move |app| {
+    let out = crate::ipc::blocking(app, move |app| {
         let ctx = app.state::<AppContext>();
         let user_data = ctx.paths().user_data.clone();
         delete_backups_blocking(&user_data, &names, backup_quota_cap(&ctx))
@@ -1360,7 +1360,7 @@ pub async fn export_diagnostics(
         return Ok(DiagnosticsExportReply::failed("cancel"));
     };
     // AR-01：打包日志 / 快照要读写不少文件，放阻塞线程池
-    crate::ipc::blocking_reply(app, move |app| crate::diagnostics::export(&app, &dir)).await
+    crate::ipc::blocking(app, move |app| crate::diagnostics::export(&app, &dir)).await
 }
 
 #[cfg(test)]
@@ -2687,8 +2687,7 @@ mod tests {
         }
     }
 
-    /// `import-opp-from-match` 的前半：失败信封与原 `reply::not_found()` 同字节（`{"ok":false,"error":"notfound"}`，
-    /// 该字面量由 `reply::tests::shapes_match_ts_exactly` 锁住）。
+    /// `import-opp-from-match` 的前半：失败信封是 `{"ok":false,"error":"notfound"}`。
     #[test]
     fn opp_deck_from_match_failures_are_notfound_envelopes() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2738,10 +2737,8 @@ mod tests {
         }
     }
 
-    /// 三条存盘命令的 `IpcSavedPath`：各分支与原 `reply::saved_path` / `canceled` / `write` / `bad_data` /
-    /// `not_found` / `err("error")` / `forbidden` 同字节（成功不写 `error`，失败不写 `path`），读回不变。
-    /// 期望字面量即 `reply::tests::shapes_match_ts_exactly` 锁住的那几条（这里不再引用 `reply::*`，
-    /// 便于合并后删掉不再有生产调用的旧构造器）。
+    /// 三条存盘命令的 `IpcSavedPath`：成功只带 `path`、不写 `error`；取消 / 写盘 / 坏数据 / 找不到 / 越权等
+    /// 失败只带各自的 `error` 码、不写 `path`；读回不变。
     #[test]
     fn saved_path_replies_keep_the_legacy_bytes() {
         let cases = [
@@ -2838,7 +2835,7 @@ mod tests {
             wire_text(&restore_backup_blocking(&blank_pkg, &ud)),
             r#"{"ok":false,"error":"empty"}"#
         );
-        // 取消 / 越权：原 `reply::canceled()` / `forbidden()` 的字节
+        // 取消 / 越权：`{ ok: false, error: "cancel" | "forbidden" }` 的字节
         assert_eq!(
             wire_text(&RestoreDataReply::from(hm_core::ipc::IpcResult::failure(
                 "cancel"

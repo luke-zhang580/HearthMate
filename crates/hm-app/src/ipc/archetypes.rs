@@ -61,7 +61,7 @@ pub async fn get_archetype_matrix(
     window: Window,
     query: Option<Value>,
 ) -> Result<IpcReply<ArchetypeMatrix>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-archetype-matrix") {
             return IpcReply::Failed(denied);
         }
@@ -84,7 +84,7 @@ pub async fn refresh_archetypes(
     window: Window,
     payload: Option<Value>,
 ) -> Result<ArchetypeRefreshReply, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         if let Some(denied) = crate::ipc::deny_reply(window.label(), "refresh-archetypes") {
             return ArchetypeRefreshReply::Failed(denied);
         }

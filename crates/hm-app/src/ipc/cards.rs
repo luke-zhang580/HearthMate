@@ -48,7 +48,7 @@ pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<IpcReply<()
         return Ok(IpcReply::Failed(denied));
     }
     // AR-01：整段（读设置 / 下载 / 重建快照 / 重载 meta）都在阻塞线程池里
-    crate::ipc::blocking_reply(app, refresh_cards_blocking).await
+    crate::ipc::blocking(app, refresh_cards_blocking).await
 }
 
 fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
@@ -131,7 +131,7 @@ pub async fn get_card_details(
     let ctx = app.state::<AppContext>();
     let resolved = resolve_card_context(ctx.engine(), &id, context.as_ref()).await;
     // 卡库关系投影仍在阻塞池；等待引擎队列只占一个挂起的 async future。
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         let stores = app.state::<AppContext>().stores();
         IpcReply::Data(Some(stores.with_cards(|db| card_detail(db, &id, resolved))))
     })
@@ -245,7 +245,7 @@ pub async fn search_cards(
     window: Window,
     query: Option<Value>,
 ) -> Result<IpcReply<SearchCardsReply>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         search_cards_blocking(window, app.state::<AppContext>(), query)
     })
     .await
@@ -349,7 +349,7 @@ pub async fn hero_dbf_for_class(
     window: Window,
     card_class: Option<Value>,
 ) -> Result<HeroDbfReply, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         hero_dbf_for_class_blocking(window, app.state::<AppContext>(), card_class)
     })
     .await
@@ -369,7 +369,7 @@ fn hero_dbf_for_class_blocking(
     )
 }
 
-/// `{ ok: false, error: <码> }`（`HeroDbfReply` 的失败形状，与 `IpcResult::failure` 同字节；原 `reply::err`）。
+/// `{ ok: false, error: <码> }`（`HeroDbfReply` 的失败形状，与 `IpcResult::failure` 同字节）。
 fn hero_dbf_failed(code: &str) -> HeroDbfReply {
     hm_core::ipc::IpcResult::failure(code).into()
 }
@@ -404,7 +404,7 @@ pub async fn get_deck_stats(
     window: Window,
     payload: Option<Value>,
 ) -> Result<IpcReply<DeckStatsReply>, ()> {
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         get_deck_stats_blocking(window, app.state::<AppContext>(), payload)
     })
     .await
@@ -446,7 +446,7 @@ pub async fn get_deck_stats_batch(
     let Some(queries) = validate::parse_deck_stats_batch_query(payload.as_ref()) else {
         return Ok(IpcReply::failed("baddata"));
     };
-    crate::ipc::blocking_reply(app, move |app| {
+    crate::ipc::blocking(app, move |app| {
         let pairs: Vec<_> = queries
             .iter()
             .map(|q| (q.deck_code.as_str(), q.deck_name.as_deref()))

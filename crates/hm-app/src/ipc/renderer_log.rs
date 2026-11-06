@@ -189,21 +189,25 @@ mod tests {
         assert_eq!(g.stats()["dropped"], 3);
     }
 
-    /// WASM 批 0 ①（w0-typed-b）：`renderer-log` 的三个出口（放行 / 限流 / 入参非法）与越权，类型化回包
-    /// （`IpcResult`）与改造前的 `reply::*` 逐字节相同，并能读回。
+    /// `renderer-log` 的三个出口（放行 / 限流 / 入参非法）与越权：回包（`IpcResult`）逐字节对上手写 JSON，
+    /// 并能读回。
     #[test]
     fn renderer_log_replies_match_the_hand_built_json() {
-        use crate::ipc::reply;
         use hm_core::ipc::IpcResult;
-        for (typed, old) in [
-            (IpcResult::success(), reply::ok()),
-            (IpcResult::failure("rate"), reply::err("rate")),
-            (IpcResult::failure("invalid"), reply::invalid()),
-            (IpcResult::failure("forbidden"), reply::forbidden()),
+        for (typed, bytes) in [
+            (IpcResult::success(), r#"{"ok":true,"error":null}"#),
+            (IpcResult::failure("rate"), r#"{"ok":false,"error":"rate"}"#),
+            (
+                IpcResult::failure("invalid"),
+                r#"{"ok":false,"error":"invalid"}"#,
+            ),
+            (
+                IpcResult::failure("forbidden"),
+                r#"{"ok":false,"error":"forbidden"}"#,
+            ),
         ] {
-            let typed_wire = serde_json::to_string(&typed).expect("序列化");
-            assert_eq!(typed_wire, serde_json::to_string(&old).expect("序列化"));
-            let back: IpcResult = serde_json::from_str(&typed_wire).expect("读回");
+            assert_eq!(serde_json::to_string(&typed).expect("序列化"), bytes);
+            let back: IpcResult = serde_json::from_str(bytes).expect("读回");
             assert_eq!(back, typed);
         }
     }

@@ -8,40 +8,14 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `ipcOk()` | [`ok`] |
+//! | `ipcOk()` / `ipcErr(code)` 一族（`ipcInvalid()`、`ipcForbidden()`、`ipcSavedPath(p)` 等） | 命令直接回契约类型：`IpcResult::success()` / `IpcResult::failure(code)`、各回包类型的 `failed(code)`；序列化结果由 `hm_core::ipc` 的用例锁死 |
 //! | `ipcOkApplied(failed)` | [`ok_applied`] |
-//! | `ipcErr(code)` | [`err`] |
-//! | `ipcInvalid()` / `ipcNotFound()` / `ipcUnavailable()` / `ipcWrite()` / `ipcNoDeck()` | [`invalid`] / [`not_found`] / [`unavailable`] / [`fn@write`] / [`no_deck`] |
-//! | `ipcForbidden()` | [`forbidden`] |
-//! | `ipcBadData()` / `ipcCanceled()` / `ipcSavedPath(p)` / `ipcOkFlag(b)` | 生产直接回契约类型；`bad_data` / `canceled` / `saved_path` / `ok_flag` 只在测试里作线上字节的比对基准 |
 //! | `ipcOpenDirResult(found, err)` | [`open_dir_result`] |
 //! | `ipcErrorCode(err)` / `ipcCaughtError(err)` | [`caught_error`] |
 
-use hm_core::ipc::{IpcApplied, IpcOpenResult, IpcResult};
-use serde::Serialize;
-use serde_json::Value;
+use hm_core::ipc::{IpcApplied, IpcOpenResult};
 
-/// 契约类型 → 线上 JSON（D-1 / S7：返回形状由 `hm_core::ipc` 的类型定义，TS 从它生成）。
-///
-/// 这些类型只有 `bool` / `String` / `Option` 字段，序列化不会失败；万一失败回 `null`
-/// 而不是 panic（命令线程里 panic 会把整条 IPC 变成 Tauri 的英文异常）。
-fn to_json<T: Serialize>(reply: &T) -> Value {
-    serde_json::to_value(reply).unwrap_or(Value::Null)
-}
-
-/// `{ ok: true, error: null }`
-#[must_use]
-pub fn ok() -> Value {
-    to_json(&IpcResult::success())
-}
-
-/// `{ ok: false, error: <code> }`
-#[must_use]
-pub fn err(code: &str) -> Value {
-    to_json(&IpcResult::failure(code))
-}
-
-/// 设置已落盘，但部分副作用未生效（A05）。空列表与 [`ok`] 同形，避免调用方误判失败。
+/// 设置已落盘，但部分副作用未生效（A05）。空列表与 `IpcResult::success()` 同形，避免调用方误判失败。
 ///
 /// WASM 批 0 ①（w0-typed-b）起直接回契约类型：`set-lang` / `set-setting` 的回包是 `IpcApplied` 本身。
 #[must_use]
@@ -53,69 +27,6 @@ pub fn ok_applied(failed: &[String]) -> IpcApplied {
         skin_issues: None,
         reason: None,
     }
-}
-
-#[must_use]
-pub fn invalid() -> Value {
-    err("invalid")
-}
-
-#[must_use]
-pub fn not_found() -> Value {
-    err("notfound")
-}
-
-#[must_use]
-pub fn unavailable() -> Value {
-    err("unavailable")
-}
-
-#[must_use]
-pub fn write() -> Value {
-    err("write")
-}
-
-#[must_use]
-pub fn no_deck() -> Value {
-    err("nodeck")
-}
-
-/// 未授权 sender 的统一错误（fail-close）。
-#[must_use]
-pub fn forbidden() -> Value {
-    err("forbidden")
-}
-
-/// `{ ok: false, error: 'baddata' }`
-#[cfg(test)]
-#[must_use]
-pub fn bad_data() -> Value {
-    err("baddata")
-}
-
-/// `{ ok: false, error: 'cancel' }`（用户在文件对话框点了取消）
-#[cfg(test)]
-#[must_use]
-pub fn canceled() -> Value {
-    err("cancel")
-}
-
-/// `{ ok: true, path: <file> }`
-#[cfg(test)]
-#[must_use]
-pub fn saved_path(file: &str) -> Value {
-    to_json(&hm_core::ipc::IpcSavedPath {
-        ok: true,
-        path: Some(file.to_string()),
-        error: None,
-    })
-}
-
-/// `{ ok: <flag>, error: null }`
-#[cfg(test)]
-#[must_use]
-pub fn ok_flag(flag: bool) -> Value {
-    to_json(&IpcResult::flag(flag))
 }
 
 /// `open-logs-dir` 的三态（TS `ipcOpenDirResult`）：找到即 `{ok:true}`，
@@ -185,39 +96,12 @@ pub fn caught_error(e: &std::io::Error, fallback: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        bad_data, canceled, caught_error, err, forbidden, invalid, looks_like_error_code, no_deck,
-        not_found, ok, ok_applied, ok_flag, open_dir_result, saved_path, unavailable, write,
-    };
-    use serde_json::json;
-
-    /// 序列化形状逐字段锁死：渲染层的分支全靠这两个字段。
-    #[test]
-    fn shapes_match_ts_exactly() {
-        assert_eq!(ok(), json!({"ok": true, "error": null}));
-        assert_eq!(err("x"), json!({"ok": false, "error": "x"}));
-        assert_eq!(invalid(), json!({"ok": false, "error": "invalid"}));
-        assert_eq!(not_found(), json!({"ok": false, "error": "notfound"}));
-        assert_eq!(unavailable(), json!({"ok": false, "error": "unavailable"}));
-        assert_eq!(write(), json!({"ok": false, "error": "write"}));
-        assert_eq!(no_deck(), json!({"ok": false, "error": "nodeck"}));
-        assert_eq!(bad_data(), json!({"ok": false, "error": "baddata"}));
-        assert_eq!(forbidden(), json!({"ok": false, "error": "forbidden"}));
-        assert_eq!(canceled(), json!({"ok": false, "error": "cancel"}));
-        assert_eq!(
-            saved_path("/tmp/a.csv"),
-            json!({"ok": true, "path": "/tmp/a.csv"})
-        );
-        assert_eq!(ok_flag(false), json!({"ok": false, "error": null}));
-    }
+    use super::{caught_error, looks_like_error_code, ok_applied, open_dir_result};
 
     #[test]
     fn ok_applied_is_ok_shaped_when_nothing_failed() {
         let wire = |x: &hm_core::ipc::IpcApplied| serde_json::to_string(x).expect("序列化");
-        assert_eq!(
-            wire(&ok_applied(&[])),
-            serde_json::to_string(&ok()).expect("序列化")
-        );
+        assert_eq!(wire(&ok_applied(&[])), r#"{"ok":true,"error":null}"#);
         assert_eq!(
             wire(&ok_applied(&["syncTray".to_string()])),
             r#"{"ok":true,"error":null,"applyErrors":["syncTray"]}"#

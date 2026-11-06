@@ -10,7 +10,7 @@ const INDEX_VERSION: i64 = 1;
 
 /// 皮肤预设读写的失败原因（TD-12）。
 ///
-/// IPC 边界（`ipc::shell` 的 `skin-preset-*`）一律回 `reply::write()`（错误码 `write`，前端依赖），
+/// IPC 边界（`ipc::shell` 的 `skin-preset-*`）一律回 `{ ok: false, error: "write" }`（前端依赖这个码），
 /// 这里的 `Display` 只进日志，文本与改造前的错误串逐字相同。
 #[derive(Debug, thiserror::Error)]
 pub enum SkinPresetError {

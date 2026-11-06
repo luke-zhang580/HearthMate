@@ -184,34 +184,46 @@ mod tests {
         }
     }
 
-    /// WASM 批 0 ①（w0-typed-b）：三条桥命令的类型化回包（`IpcResult`）与改造前的 `reply::*` 逐字节相同。
+    /// 三条桥命令的回包（`IpcResult`）逐字节对上手写 JSON，并能读回。
     /// `overlay-hint-shown` 走真实业务体：计到上限前 `{ ok: true, error: null }` 且落盘，到上限后同形不再改。
     #[test]
     fn bridge_replies_match_the_hand_built_json() {
-        use crate::ipc::reply;
         use hm_core::ipc::IpcResult;
+        const OK: &str = r#"{"ok":true,"error":null}"#;
 
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = ctx(dir.path());
         for n in 1..=super::OVERLAY_HINTS_MAX {
             let (out, changed) = record_overlay_hint_shown(&ctx);
             assert!(changed, "第 {n} 次应计数");
-            assert_eq!(wire(&out), wire(&reply::ok()));
+            assert_eq!(wire(&out), OK);
         }
         let (out, changed) = record_overlay_hint_shown(&ctx);
         assert!(!changed, "到上限后不再改");
-        assert_eq!(wire(&out), wire(&reply::ok()));
+        assert_eq!(wire(&out), OK);
 
         // focus-main / overlay-notify 的各出口（命令体绑死 AppHandle，这里核构造出的形状）
-        for (typed, old) in [
-            (IpcResult::success(), reply::ok()),
-            (IpcResult::failure("invalid"), reply::invalid()),
-            (IpcResult::failure("unavailable"), reply::unavailable()),
-            (IpcResult::failure("write"), reply::write()),
-            (IpcResult::failure("forbidden"), reply::forbidden()),
+        for (typed, bytes) in [
+            (IpcResult::success(), OK),
+            (
+                IpcResult::failure("invalid"),
+                r#"{"ok":false,"error":"invalid"}"#,
+            ),
+            (
+                IpcResult::failure("unavailable"),
+                r#"{"ok":false,"error":"unavailable"}"#,
+            ),
+            (
+                IpcResult::failure("write"),
+                r#"{"ok":false,"error":"write"}"#,
+            ),
+            (
+                IpcResult::failure("forbidden"),
+                r#"{"ok":false,"error":"forbidden"}"#,
+            ),
         ] {
-            assert_eq!(wire(&typed), wire(&old));
-            let back: IpcResult = serde_json::from_str(&wire(&old)).expect("读回");
+            assert_eq!(wire(&typed), bytes);
+            let back: IpcResult = serde_json::from_str(bytes).expect("读回");
             assert_eq!(back, typed);
         }
     }

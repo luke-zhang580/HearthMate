@@ -1408,14 +1408,14 @@ mod tests {
         );
     }
 
-    /* ── WASM 批 0 ①（w0-typed-b）：类型化回包与改造前手拼的 JSON 逐字节对拍 ── */
+    /* ── 回包与手拼的 JSON 逐字节对拍 ── */
 
     fn wire<T: serde::Serialize>(x: &T) -> String {
         serde_json::to_string(x).expect("序列化")
     }
 
-    /// `renderer-ready` / `set-lang` / `set-setting`：每条出口的新回包与旧写法（`Value::Null` /
-    /// `reply::*`）逐字节相同，并能按同一类型读回。
+    /// `renderer-ready` / `set-lang` / `set-setting`：每条出口的回包与手拼的 JSON 逐字节相同，
+    /// 并能按同一类型读回。
     #[test]
     fn core_replies_match_the_hand_built_json() {
         use super::{applied_failure, applied_from};
@@ -1424,9 +1424,9 @@ mod tests {
 
         // renderer-ready：成功 null；越权 forbidden 信封
         let ready: IpcReply<()> = IpcReply::Data(());
-        assert_eq!(wire(&ready), wire(&serde_json::Value::Null));
+        assert_eq!(wire(&ready), "null");
         let denied: IpcReply<()> = IpcReply::Failed(IpcResult::failure("forbidden"));
-        assert_eq!(wire(&denied), wire(&reply::forbidden()));
+        assert_eq!(wire(&denied), r#"{"ok":false,"error":"forbidden"}"#);
         assert_eq!(
             serde_json::from_str::<IpcReply<()>>(&wire(&ready)).expect("读回"),
             ready
@@ -1443,11 +1443,17 @@ mod tests {
                 reply::ok_applied(&["syncTray".to_string(), "syncObsClient".to_string()]),
                 json!({"ok": true, "error": null, "applyErrors": ["syncTray", "syncObsClient"]}),
             ),
-            (applied_failure("invalid"), reply::invalid()),
-            (applied_failure("write"), reply::write()),
+            (
+                applied_failure("invalid"),
+                json!({"ok": false, "error": "invalid"}),
+            ),
+            (
+                applied_failure("write"),
+                json!({"ok": false, "error": "write"}),
+            ),
             (
                 applied_from(IpcResult::failure("forbidden")),
-                reply::forbidden(),
+                json!({"ok": false, "error": "forbidden"}),
             ),
         ];
         for (typed, old) in cases {

@@ -1133,7 +1133,7 @@ mod tests {
         );
     }
 
-    /* ── WASM 批 0 ①（w0-typed-b）：类型化回包与改造前手拼的 JSON 逐字节对拍 ── */
+    /* ── 回包与手拼的 JSON 逐字节对拍 ── */
 
     use crate::ipc::reply;
     use hm_core::ipc::{
@@ -1147,7 +1147,7 @@ mod tests {
         serde_json::to_string(x).expect("序列化")
     }
 
-    /// 新回包与旧写法逐字节相同，且能按新类型读回成同一个值（往返）。
+    /// 回包与手拼的 JSON 逐字节相同，且能按回包类型读回成同一个值（往返）。
     fn same_wire<T>(typed: &T, old: &Value)
     where
         T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
@@ -1158,17 +1158,22 @@ mod tests {
         assert_eq!(&back, typed, "{bytes}");
     }
 
+    /// 失败信封 `{ ok: false, error: <code> }`。
+    fn failure(code: &str) -> Value {
+        json!({ "ok": false, "error": code })
+    }
+
     /// `overlay-set-ignore`（成功 `null`）与 `get-http-overlay-url`（裸 `string | null`）。
     #[test]
     fn bare_replies_match_the_hand_built_json() {
         same_wire(&IpcReply::<()>::Data(()), &Value::Null);
-        same_wire(&IpcReply::<()>::failed("forbidden"), &reply::forbidden());
+        same_wire(&IpcReply::<()>::failed("forbidden"), &failure("forbidden"));
         let url = "http://127.0.0.1:9700/?token=0123456789abcdef";
         same_wire(&IpcReply::Data(Some(url.to_string())), &Value::from(url));
         same_wire(&IpcReply::<Option<String>>::Data(None), &Value::Null);
         same_wire(
             &IpcReply::<Option<String>>::failed("forbidden"),
-            &reply::forbidden(),
+            &failure("forbidden"),
         );
     }
 
@@ -1186,11 +1191,11 @@ mod tests {
         );
         same_wire::<IpcOpenResult>(
             &super::open_failed(IpcResult::failure("invalid")),
-            &reply::invalid(),
+            &failure("invalid"),
         );
         same_wire::<IpcOpenResult>(
             &super::open_failed(IpcResult::failure("forbidden")),
-            &reply::forbidden(),
+            &failure("forbidden"),
         );
     }
 
@@ -1222,7 +1227,7 @@ mod tests {
         }
         same_wire(
             &IpcReply::<hm_core::ipc::RecheckLogConfigReply>::failed("forbidden"),
-            &reply::forbidden(),
+            &failure("forbidden"),
         );
     }
 
@@ -1251,11 +1256,11 @@ mod tests {
         );
         same_wire(
             &PickHsInstallDirReply::failed("write", None),
-            &reply::write(),
+            &failure("write"),
         );
         same_wire(
             &PickHsInstallDirReply::from(IpcResult::failure("forbidden")),
-            &reply::forbidden(),
+            &failure("forbidden"),
         );
         same_wire(
             &PickHsInstallDirReply::picked(dir.to_string()),
@@ -1290,7 +1295,7 @@ mod tests {
         }
         same_wire(
             &IpcReply::<hm_core::ipc::AboutInfo>::failed("forbidden"),
-            &reply::forbidden(),
+            &failure("forbidden"),
         );
     }
 
@@ -1309,16 +1314,13 @@ mod tests {
         );
         // 失败信封只核写出：`RotateHttpOverlayTokenReply` 除 `ok` 外全是 Option，读回会先落到 Data（见契约文档）
         for code in ["unavailable", "write"] {
-            assert_eq!(
-                wire(&super::rotate_reply(Err(code))),
-                wire(&reply::err(code))
-            );
+            assert_eq!(wire(&super::rotate_reply(Err(code))), wire(&failure(code)));
         }
         assert_eq!(
             wire(&IpcReply::<RotateHttpOverlayTokenReply>::failed(
                 "forbidden"
             )),
-            wire(&reply::forbidden())
+            wire(&failure("forbidden"))
         );
     }
 
@@ -1335,39 +1337,42 @@ mod tests {
         );
         same_wire(
             &IpcReply::<SkinPickImageReply>::failed("cancel"),
-            &reply::canceled(),
+            &json!({ "ok": false, "error": "cancel" }),
         );
         for code in ["badExt", "empty", "tooBig"] {
             same_wire(
                 &IpcReply::<SkinPickImageReply>::failed(code),
-                &reply::err(code),
+                &failure(code),
             );
         }
         same_wire(
             &IpcReply::<SkinPickImageReply>::failed("write"),
-            &reply::write(),
+            &failure("write"),
         );
-        // skin-remove-image / skin-preset-delete：成功 ok_flag(true)，失败 write / invalid
-        same_wire(&IpcResult::flag(true), &reply::ok_flag(true));
-        same_wire(&IpcResult::failure("write"), &reply::write());
-        same_wire(&IpcResult::failure("invalid"), &reply::invalid());
-        // skin-export：成功 saved_path；取消 / 入参非法 / 越权 / 写盘失败（错误码经 caught_error）
+        // skin-remove-image / skin-preset-delete：成功 `{ ok: true, error: null }`，失败 write / invalid
+        same_wire(
+            &IpcResult::flag(true),
+            &json!({ "ok": true, "error": null }),
+        );
+        same_wire(&IpcResult::failure("write"), &failure("write"));
+        same_wire(&IpcResult::failure("invalid"), &failure("invalid"));
+        // skin-export：成功带 path；取消 / 入参非法 / 越权 / 写盘失败（错误码经 caught_error）
         let path = std::path::Path::new("/tmp/hm-skin.json");
         same_wire(
             &super::skin_export_reply(path, Ok(())),
-            &reply::saved_path(&path.to_string_lossy()),
+            &json!({ "ok": true, "path": path.to_string_lossy() }),
         );
         for code in ["cancel", "invalid", "forbidden"] {
             same_wire::<IpcSavedPath>(
                 &super::saved_path_failed(IpcResult::failure(code)),
-                &reply::err(code),
+                &failure(code),
             );
         }
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let old = reply::err(&reply::caught_error(&denied, "write"));
+        let old = failure(&reply::caught_error(&denied, "write"));
         same_wire(&super::skin_export_reply(path, Err(denied)), &old);
         let leaky = std::io::Error::other("failed to write /home/u/secret/path.json");
-        let old = reply::err(&reply::caught_error(&leaky, "write"));
+        let old = failure(&reply::caught_error(&leaky, "write"));
         same_wire(&super::skin_export_reply(path, Err(leaky)), &old);
     }
 
@@ -1384,17 +1389,29 @@ mod tests {
         );
         let array = dir.path().join("array.json");
         std::fs::write(&array, "[1, 2]").expect("写样本");
-        same_wire(&super::skin_read_import(&array), &reply::bad_data());
+        same_wire(
+            &super::skin_read_import(&array),
+            &json!({ "ok": false, "error": "baddata" }),
+        );
         let broken = dir.path().join("broken.json");
         std::fs::write(&broken, "{ not json").expect("写样本");
-        same_wire(&super::skin_read_import(&broken), &reply::bad_data());
+        same_wire(
+            &super::skin_read_import(&broken),
+            &json!({ "ok": false, "error": "baddata" }),
+        );
         let txt = dir.path().join("skin.txt");
         std::fs::write(&txt, "{}").expect("写样本");
-        same_wire(&super::skin_read_import(&txt), &reply::bad_data());
+        same_wire(
+            &super::skin_read_import(&txt),
+            &json!({ "ok": false, "error": "baddata" }),
+        );
         let big = dir.path().join("big.json");
         let huge = format!("{{\"pad\": \"{}\"}}", "x".repeat(70 * 1024));
         std::fs::write(&big, huge).expect("写样本");
-        same_wire(&super::skin_read_import(&big), &reply::bad_data());
+        same_wire(
+            &super::skin_read_import(&big),
+            &json!({ "ok": false, "error": "baddata" }),
+        );
         // R10-X1：形状对、语义不对（颜色白名单 / schemaVersion）**不是** `baddata`——原文照回（渲染层照修前填进编辑框），
         // 宿主皮肤闸的原因随 `issues`（码 + 变量，与 TS validateSkin 的 errors 同口径）
         let evil = dir.path().join("evil.hmskin.json");
@@ -1430,7 +1447,7 @@ mod tests {
             &json!({ "ok": true, "error": null, "json": one_side_text }),
         );
         let missing = dir.path().join("missing.json");
-        same_wire(&super::skin_read_import(&missing), &reply::err("notfound"));
+        same_wire(&super::skin_read_import(&missing), &failure("notfound"));
     }
 
     /// P3-1：`skin-preset-select` 的补丁过与 `set-setting` 同一道宿主皮肤闸——预设里的高级层过不了就整次不写、回
@@ -1523,11 +1540,11 @@ mod tests {
                 "重命名预设",
                 &crate::skin_presets::SkinPresetError::NotFound,
             )),
-            &reply::write(),
+            &failure("write"),
         );
         same_wire(
             &IpcReply::<SkinPresetRenameReply>::failed("invalid"),
-            &reply::invalid(),
+            &failure("invalid"),
         );
     }
 }
