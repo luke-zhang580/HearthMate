@@ -8,7 +8,7 @@ use crate::cards_db::CardData;
 use crate::collate::compare_card_name;
 use crate::markers::{
     dedup_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
-    possible_pool_worth_showing, PossibleCardInput, TRACKED_MECHANICS,
+    possible_pool_worth_showing, PossibleCardInput,
 };
 use crate::types::{
     CardVM, OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, OppVM,
@@ -186,10 +186,7 @@ impl Tracker {
                 let gift = self.cards.is_dark_gift(card_id)
                     || self.cards.pool_looks_like_dark_gifts(&pool_ids);
                 let marks = match card {
-                    Some(c) => mechanic_markers(
-                        c.mechanics.as_deref().unwrap_or(&[]),
-                        TRACKED_MECHANICS.len(),
-                    ),
+                    Some(c) => mechanic_markers(c.mechanics.as_deref().unwrap_or(&[])),
                     None => mechanic_markers_from_pool(
                         &pool
                             .as_deref()
@@ -201,7 +198,6 @@ impl Tracker {
                                     .and_then(|c| c.mechanics.clone())
                             })
                             .collect::<Vec<_>>(),
-                        TRACKED_MECHANICS.len(),
                     ),
                 };
                 OppSummonedVM {
@@ -255,10 +251,7 @@ impl Tracker {
                     .is_some_and(|id| self.cards.is_dark_gift(id))
                     || self.cards.pool_looks_like_dark_gifts(&pool_ids);
                 let mut marks = match known_card {
-                    Some(c) => mechanic_markers(
-                        c.mechanics.as_deref().unwrap_or(&[]),
-                        TRACKED_MECHANICS.len(),
-                    ),
+                    Some(c) => mechanic_markers(c.mechanics.as_deref().unwrap_or(&[])),
                     None => mechanic_markers_from_pool(
                         &pool
                             .as_deref()
@@ -270,7 +263,6 @@ impl Tracker {
                                     .and_then(|c| c.mechanics.clone())
                             })
                             .collect::<Vec<_>>(),
-                        TRACKED_MECHANICS.len(),
                     ),
                 };
                 if self.assembled_halves(rec.entity_id).is_some() {

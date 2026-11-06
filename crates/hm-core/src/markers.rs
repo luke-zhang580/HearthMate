@@ -68,31 +68,21 @@ pub fn keyword_labels(
     labels
 }
 
-/// 芯片上最多展示的标记数（TS 的默认参数 `max = 3`）。
-pub const MECHANIC_MARKER_MAX: usize = 3;
-
-/// 一张牌的机制标记，按 [`TRACKED_MECHANICS`] 的顺序取前 `max` 个。
+/// 一张牌的机制标记，按 [`TRACKED_MECHANICS`] 的顺序全部列出；紧凑布局由渲染层处理。
 ///
 /// 入参大小写不敏感（TS 先 `toUpperCase()`）。
-pub fn mechanic_markers<S: AsRef<str>>(mechanics: &[S], max: usize) -> Vec<TrackedMechanic> {
-    if max == 0 || mechanics.is_empty() {
+pub fn mechanic_markers<S: AsRef<str>>(mechanics: &[S]) -> Vec<TrackedMechanic> {
+    if mechanics.is_empty() {
         return Vec::new();
     }
     let have: Vec<String> = mechanics
         .iter()
         .map(|m| m.as_ref().to_uppercase())
         .collect();
-    let mut out = Vec::new();
-    for m in TRACKED_MECHANICS {
-        if !have.iter().any(|h| h == m.as_str()) {
-            continue;
-        }
-        out.push(m);
-        if out.len() >= max {
-            break;
-        }
-    }
-    out
+    TRACKED_MECHANICS
+        .into_iter()
+        .filter(|m| have.iter().any(|h| h == m.as_str()))
+        .collect()
 }
 
 /// 未知生成牌的机制：只保留池里**每张**牌都有的关键词。
@@ -100,9 +90,8 @@ pub fn mechanic_markers<S: AsRef<str>>(mechanics: &[S], max: usize) -> Vec<Track
 /// 并集会把发现 / 礼品大池误标成嘲讽 + 亡语。
 pub fn mechanic_markers_from_pool<S: AsRef<str>>(
     mechanics_list: &[Option<Vec<S>>],
-    max: usize,
 ) -> Vec<TrackedMechanic> {
-    if max == 0 || mechanics_list.is_empty() {
+    if mechanics_list.is_empty() {
         return Vec::new();
     }
     let sets: Vec<Vec<String>> = mechanics_list
@@ -113,17 +102,10 @@ pub fn mechanic_markers_from_pool<S: AsRef<str>>(
             })
         })
         .collect();
-    let mut out = Vec::new();
-    for m in TRACKED_MECHANICS {
-        if !sets.iter().all(|s| s.iter().any(|x| x == m.as_str())) {
-            continue;
-        }
-        out.push(m);
-        if out.len() >= max {
-            break;
-        }
-    }
-    out
+    TRACKED_MECHANICS
+        .into_iter()
+        .filter(|m| sets.iter().all(|s| s.iter().any(|x| x == m.as_str())))
+        .collect()
 }
 
 /// [`dedup_possible_cards`] 的输出行（TS `PossibleCardLite`）。
@@ -248,24 +230,21 @@ mod tests {
     use super::{
         dedup_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
         possible_pool_worth_showing, PossibleCardInput, PossibleCardLite, TrackedMechanic,
-        MECHANIC_MARKER_MAX,
     };
 
     #[test]
-    fn markers_follow_table_order_and_cap() {
-        let got = mechanic_markers(
-            &["RUSH", "taunt", "DEATHRATTLE", "TITAN"],
-            MECHANIC_MARKER_MAX,
-        );
+    fn markers_follow_table_order_without_cap() {
+        let got = mechanic_markers(&["RUSH", "taunt", "DEATHRATTLE", "TITAN"]);
         assert_eq!(
             got,
             vec![
                 TrackedMechanic::Taunt,
                 TrackedMechanic::Deathrattle,
-                TrackedMechanic::Rush
+                TrackedMechanic::Rush,
+                TrackedMechanic::Titan
             ]
         );
-        assert!(mechanic_markers::<&str>(&[], 3).is_empty());
+        assert!(mechanic_markers::<&str>(&[]).is_empty());
     }
 
     #[test]
@@ -275,11 +254,11 @@ mod tests {
             Some(vec!["TAUNT", "RUSH"]),
         ];
         assert_eq!(
-            mechanic_markers_from_pool(&pool, 3),
+            mechanic_markers_from_pool(&pool),
             vec![TrackedMechanic::Taunt]
         );
-        assert!(mechanic_markers_from_pool(&[None::<Vec<&str>>], 3).is_empty());
-        assert!(mechanic_markers_from_pool::<&str>(&[], 3).is_empty());
+        assert!(mechanic_markers_from_pool(&[None::<Vec<&str>>]).is_empty());
+        assert!(mechanic_markers_from_pool::<&str>(&[]).is_empty());
     }
 
     #[test]

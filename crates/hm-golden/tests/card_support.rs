@@ -1367,7 +1367,7 @@ RESET_GAME
 
 #[test]
 fn facts() {
-    use hm_core::markers::{mechanic_markers, mechanic_markers_from_pool};
+    use hm_core::markers::mechanic_markers;
     use hm_core::types::{TrackedMechanic, TRACKED_MECHANICS};
     let cases: Vec<_> = "TIME_003:REWIND
 TLC_107:KINDRED
@@ -1432,7 +1432,7 @@ EDR_846t2:!CORRUPTED_CARD"
             eq!(hm_core::CardsDb::past_pool(&db, &Default::default(), Some("MAGE")).is_some() => build == 256_589);
             for &(id, tag, has) in &cases {
                 let c = db.get(id).unwrap();
-                eq!(mechanic_markers(c.mechanics.as_deref().unwrap_or_default(), usize::MAX).iter().any(|m| m.as_str() == tag) => has && build != 999_999, "{locale} {build} {id} {tag}");
+                eq!(mechanic_markers(c.mechanics.as_deref().unwrap_or_default()).iter().any(|m| m.as_str() == tag) => has && build != 999_999, "{locale} {build} {id} {tag}");
                 eq!(hm_core::CardsDb::mechanic_facts(&db, id) == hm_core::cards_db::MechanicFacts::Reviewed => build != 999_999, "{locale} {build} {id}");
             }
         }
@@ -1449,8 +1449,6 @@ EDR_846t2:!CORRUPTED_CARD"
     eq!(t.opp_vm().hand[0].markers.as_deref() => Some(TRACKED_MECHANICS.as_slice()));
     send!(t; &[zone(91, &all.id, 2, "SETASIDE", "PLAY")]);
     eq!(t.opp_vm().summoned[0].markers.as_deref() => Some(TRACKED_MECHANICS.as_slice()));
-    assert!(mechanic_markers(&["TAUNT"], 0).is_empty());
-    assert!(mechanic_markers_from_pool(&[Some(vec!["TAUNT"])], 0).is_empty());
     assert!(json::from_str::<TrackedMechanic>(r#""TRIGGER_VISUAL""#).is_err());
 }
 

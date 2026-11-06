@@ -480,7 +480,6 @@ impl Tracker {
         let mut marks = crate::markers::mechanic_markers(
             card.and_then(|c| c.mechanics.as_deref())
                 .unwrap_or_default(),
-            crate::types::TRACKED_MECHANICS.len(),
         );
         if self.assembled_halves(entity_id).is_some() {
             marks.clear();
