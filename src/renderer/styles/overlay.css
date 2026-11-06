@@ -13,13 +13,11 @@
                                            半透明面板不得压在其上（否则名字从面板下透出）→ 高于所有 .panel
      3. #card-pop（--z-card-pop）         悬停卡牌大图：纯信息层、鼠标穿透，始终最顶 */
 :root {
-  /* [LOCK] skin.test.ts / tokens.test.ts：overlay.css 的 --hm-glass 下限必须保持**字面 .4**，
+  /* [LOCK] overlay.css 的 --hm-glass 下限必须保持**字面 .4**，
      让 §5.2「任何层不得把面板拉到全透」由 CSS 自证（§3.9）。值与 tokens.css 同源公式。 */
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4));
   /* 悬浮层的旧名兼容面已于 2026-09-19 按用户裁决整体删除：本文件与 JS 行内样式
-     都已改用 A–C 段令牌名，那批别名零 var() 引用。被删名单见
-     xtask/src/locks/tokens.rs 的 DELETED_VARS（UI-DESIGN-SPEC v2.0 不再收录这张表）。
-     tokens.test.ts 锁定本块只剩 --hm-glass 一条，别再往回加别名。 */
+     都只用 --hm-* 令牌名，不要再往这里加别名。 */
 }
 
 /* ===== 全局重置 ===== */
@@ -985,7 +983,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 /* §6.6：计数徽章默认 neutral（值色 --hm-text，无色点、无发光）；
    分类只做为组件级覆写范本保留，不再给每类一个彩色圆点（语义靠值与形状，不靠底色）。
    只留 --tone-text 一个通道：色点底色那个通道随色点一起废掉了，
-   2026-09-19 按用户裁决删除声明（名单见 xtask/src/locks/tokens.rs 的 DELETED_VARS）。 */
+   2026-09-19 按用户裁决删除声明。 */
 .counter-badge {
   --tone-text: var(--hm-text);
   font-variant-numeric: tabular-nums;
@@ -2083,7 +2081,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 /* 评分格是调度舞台上唯一可命中的一小块（D1-02）：舞台与选项区整块 pointer-events: none
    穿透游戏，只有这里放开，悬停出卡牌大图 + 记牌器协同高亮、看留牌率样本说明。
    配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL（Rust 按它上报的矩形做命中测试）。
-   [LOCK] 本规则体必须含 pointer-events: auto（overlayPlacement.test.ts）。 */
+   [LOCK] 本规则体必须含 pointer-events: auto。 */
 .mulligan-card-stats {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

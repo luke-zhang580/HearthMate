@@ -226,10 +226,10 @@
 }
 .tab {
   --hm-page-head-h: 56px;
-  --hm-tab-gap: 16px;
+  --hm-tab-gap: var(--hm-space-4);
   max-width: 1240px;
   margin: 0 auto;
-  padding: 24px 28px;
+  padding: var(--hm-space-6) 28px;
   /* 默认收起，`.tab.active`（main.css）才显示成 12 栏 grid；原先这里写 grid、main.css 再写
      none 覆盖——同一选择器两处各写一份（D1-15） */
   display: none;
@@ -271,7 +271,7 @@
 }
 .page-tools {
   display: flex;
-  gap: 8px;
+  gap: var(--hm-space-2);
   align-items: center;
   min-width: 0;
 }
@@ -480,7 +480,7 @@ select option {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--hm-knob);
   /* IR-E2-05-r1：thumb 是滑杆的取值指示（WCAG 1.4.11 ≥3:1）。浅色下白 thumb 对未填轨道 1.44、
      对卡片 1.21，原 --hm-line-strong 描边也只有 1.44；改控件描边（半透明描边叠在 thumb 自己的白底上，
      对卡片 4.55 / 对未填轨道 3.81:1；深色下白 thumb 本身已 ≥12:1） */
@@ -562,12 +562,12 @@ select option {
   box-shadow: var(--hm-shadow-1);
 }
 .card > h2 {
-  margin: 0 0 12px;
+  margin: 0 0 var(--hm-space-3);
   font: 600 var(--hm-fs-14)/20px var(--hm-font);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--hm-space-2);
 }
 .card h3 {
   margin: 12px 0 6px;
@@ -576,13 +576,13 @@ select option {
 }
 .card-tools {
   display: flex;
-  gap: 8px;
+  gap: var(--hm-space-2);
   align-items: center;
   font-weight: 400;
 }
 .card-grid {
   display: grid;
-  gap: 16px;
+  gap: var(--hm-space-4);
   /* 行按内容高堆在顶部：栏被同行另一栏拉高时，剩余高度不再平分给各行（空 #arena-list 曾因此被撑高） */
   align-content: start;
 }
@@ -591,9 +591,9 @@ select option {
 .kv {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hm-space-2);
   min-height: 36px;
-  padding: 0 4px;
+  padding: 0 var(--hm-space-1);
   border-bottom: 1px solid var(--hm-line);
 }
 .kv:last-child {
@@ -880,7 +880,7 @@ dialog.hm-modal {
   width: 420px;
   max-width: calc(100vw - 32px);
   margin: auto;
-  padding: 20px 20px 16px;
+  padding: var(--hm-space-5) var(--hm-space-5) var(--hm-space-4);
   border-radius: var(--hm-radius-lg);
   background: var(--hm-base-elevated);
   border: 1px solid var(--hm-line-strong);
@@ -888,7 +888,7 @@ dialog.hm-modal {
   color: var(--hm-text);
 }
 dialog.hm-modal::backdrop {
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--hm-scrim);
 }
 dialog.hm-modal h2 {
   margin: 0 0 8px;
@@ -1107,7 +1107,7 @@ tr.match-row:focus-visible > td:last-child {
 .metric-row,
 .metric-strip {
   display: flex;
-  gap: 12px;
+  gap: var(--hm-space-3);
   flex-wrap: wrap;
 }
 .metric {
@@ -1123,10 +1123,10 @@ tr.match-row:focus-visible > td:last-child {
   color: var(--hm-text-3);
 }
 .metric .value {
-  font: 700 var(--hm-fs-24)/36px var(--hm-font-num);
+  font: 700 var(--hm-fs-28)/36px var(--hm-font-num);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  margin-top: 4px;
+  margin-top: var(--hm-space-1);
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -1482,7 +1482,7 @@ tr.match-row:focus-visible > td:last-child {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--hm-swatch-ring);
   cursor: pointer;
 }
 #set-skin-json {

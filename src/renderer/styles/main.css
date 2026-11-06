@@ -3067,12 +3067,12 @@ tr.match-detail-row td {
 #arena-season-host .arena-season.metric-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--hm-space-2);
 }
 
 #arena-season-host .metric.mini {
   min-width: 0;
-  padding: 10px 12px;
+  padding: var(--hm-space-2) var(--hm-space-3);
 }
 
 /* 卡组页右栏先放「本套对阵」（§5.3）：卡组多为对局中自动检测，手动导入是次要动作 */

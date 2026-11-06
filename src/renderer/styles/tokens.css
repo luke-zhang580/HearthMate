@@ -18,7 +18,7 @@
        薄叠加层（hover / active / 骨架）用白或黑 alpha（§2.1 两条铁律）
      · --hm-glass 下限字面 .4（§0.1 #3，§3.9 硬约束），浅色 .55 由 JS 钳 --panel-alpha
      · 无外部字体（CSP），系统栈；不依赖 Electron，普通浏览器可渲染
-     · 测试锁字面声明（renderShellFixes.test.ts）原样保留，见各处「[LOCK]」注释
+     · 带「[LOCK]」注释的声明被源码文本锁或冒烟用例引用，改之前先查对应用例
    ===================================================================== */
 
 /* ---------------------------------------------------------------------
@@ -84,6 +84,10 @@
   --hm-text-3: rgba(242, 242, 244, 0.55);
   --hm-text-on-accent: #ffffff;
   --hm-text-on-tile: #ffffff;
+  /* 以下三条只给主窗控件用，B 段不覆盖（B 段令牌须进皮肤内联表或悬浮层面板块，见 css_locks 的 IR2-F-01） */
+  --hm-knob: #ffffff; /* 滑杆 thumb 底（配 --hm-control-stroke 描边） */
+  --hm-scrim: rgba(0, 0, 0, 0.5); /* 模态遮罩 */
+  --hm-swatch-ring: color-mix(in srgb, var(--hm-text) 35%, transparent); /* 色点描边，随字色翻转明暗 */
   --hm-text-shadow:
     0 1px 1px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.6); /* C 双层，替换 17 处字面 */
   --hm-on-tile-halo: rgba(0, 0, 0, 0.85); /* 压在卡图上的单色图标描边（marks / trig） */
@@ -104,6 +108,7 @@
   --hm-fs-16: 16px;
   --hm-fs-20: 20px;
   --hm-fs-24: 24px;
+  --hm-fs-28: 28px; /* 只给主窗指标卡大数（等宽数字） */
   /* 舞台以 1080px 客户区高为基准，字号 token 与布局共享自动缩放比例。 */
   --hm-viewport-scale: calc(100vh / 1080px);
   /* 每个字体只乘一次局部倍率；外部 transform 的补偿与字号倍率分开。 */
@@ -203,9 +208,14 @@
   /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale
      （--overlay-scale = 面板实际缩放，含自动基准；--overlay-user-scale = 用户倍率，给按 vh 落位的部件用，UI-06） */
 
-  /* 2.3 间距（4pt 基准 4/8/12/16/24/32/48）**不设令牌**：产品 CSS 一处都没引用过，
-     一律写字面值。原来的七个间距令牌已于 2026-09-19 按用户裁决删除，
-     C01 画板的间距阶示意条同步改成字面宽度（规范 §2.1「文件与加载」）。 */
+  /* 主窗间距阶（4pt 基准）。只定义有引用的档；悬浮层按 --body-zoom / --overlay-scale 缩放，不用这组。
+     2026-09-19 删过一组零引用的间距令牌，加新档时同样要有实际引用。 */
+  --hm-space-1: 4px; /* 图标与文字、紧凑行内边距 */
+  --hm-space-2: 8px; /* 行内元素、按钮组 */
+  --hm-space-3: 12px; /* 卡片标题与内容、指标卡之间 */
+  --hm-space-4: 16px; /* 卡片之间、栅格列距 */
+  --hm-space-5: 20px; /* 模态框内边距 */
+  --hm-space-6: 24px; /* 页面上下边距 */
 
   /* ---- 职业色派生（§2.1.4 尾 / §3.1） ---- */
   --klass: #7f8fa6; /* NEUTRAL / 缺省 */
@@ -418,14 +428,13 @@ html[data-host='overlay'][data-tile-tone='light'] body {
    改为：零 var() 引用的旧名别名一律清除，新代码只用 A–C 段令牌名。最后 13 个仍被
    main.css 引用的旧名（--surface / --text / --border / --accent / --radius-sm …）
    2026-09-23 随 D1-15 全部迁移到 --hm-* 并删除，本段只留作索引。
-   被删名单见 xtask/src/locks/tokens.rs 的 DELETED_VARS（UI-DESIGN-SPEC v2.0 不再收录这张表）。
    --------------------------------------------------------------------- */
 
 /* ---------------------------------------------------------------------
    D 段 · 基础样式 / 字体阶 / 状态六色派生 / 语义形状 / 图标
    --------------------------------------------------------------------- */
-/* color-scheme: dark 的字面声明只留 main.css 一份（被 renderShellFixes.test.ts 的 P2-25
-   用例锁定）；这里曾经也写过同选择器同声明的一份，被 main.css 同特异性的同名规则覆盖，
+/* color-scheme: dark 的字面声明只留 main.css 一份（源码文本锁要求 main.css 有这条）；
+   这里曾经也写过同选择器同声明的一份，被 main.css 同特异性的同名规则覆盖，
    是彻底的死代码，2026-09-23 IR-E2-08 删除。 */
 body {
   margin: 0;
