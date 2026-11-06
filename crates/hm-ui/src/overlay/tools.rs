@@ -229,9 +229,8 @@ pub(super) fn show_tip_once(panel: PanelName, text: String, ms: u64) {
         },
         Duration::from_millis(ms),
     );
-    match armed {
-        Ok(handle) => TIP_ONCE_TIMER.set(Some(handle)),
-        Err(err) => leptos::logging::warn!("[hm-ui] overlay 提示计时失败：{err:?}"),
+    if let Ok(handle) = armed {
+        TIP_ONCE_TIMER.set(Some(handle));
     }
 }
 
@@ -291,9 +290,8 @@ pub(crate) fn flash_panel_tools() {
         },
         Duration::from_millis(FLASH_MS),
     );
-    match armed {
-        Ok(handle) => FLASH_TIMER.set(Some(handle)),
-        Err(err) => leptos::logging::warn!("[hm-ui] overlay 工具条计时失败：{err:?}"),
+    if let Ok(handle) = armed {
+        FLASH_TIMER.set(Some(handle));
     }
 }
 

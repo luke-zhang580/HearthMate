@@ -35,11 +35,12 @@ use leptos::task::spawn_local;
 use serde_json::json;
 use wasm_bindgen::JsCast;
 
-use crate::app::{set_native_title, use_app};
+use crate::app::use_app;
 use crate::i18n::Tr;
 use crate::pages::counter_pending::with_pending;
 use crate::pages::icon;
 use crate::pages::status_page::write_setting;
+use crate::tip::set_native_title;
 use crate::ui_text;
 
 use super::SettingsMap;

@@ -22,9 +22,6 @@ use leptos::prelude::*;
 
 use crate::i18n::Tr;
 
-// 反应式原生 title 经 tip 委托写（hover 中的锚点只改暂存值，NEW-hmui-b1-15；是不是 hover 锚点见 is_tip_anchor，R13-X3）；
-// 悬浮层经 set_tip_host 登记自己的 tip 委托，共用部件（CardRow）在那里认的是悬浮层的锚点（fix14-prereq）
-pub(crate) use delegates::{is_tip_anchor, set_native_title, set_tip_host, TipHost};
 // 备份占用弹窗（用户 10-11 裁定）：设置页「备份数据」回包超限 / 「管理备份…」经它打开
 pub(crate) use backups::{over_cap, show_backups};
 // 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮，r10-gaps-b）

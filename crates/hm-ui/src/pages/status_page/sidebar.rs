@@ -203,20 +203,8 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::i18n::I18n;
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    use crate::test_support::tr_with;
 
     /// B4-08：同一条恢复结论本窗口只弹一次（内存记过不读存储）；主窗重载后内存清空，会话存储里记过同一 id 也不弹；
     /// 新 id 照弹；存储不可用（读不到）时只按内存。

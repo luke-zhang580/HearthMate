@@ -30,6 +30,7 @@ pub mod status_page;
 
 // 壳（w1-shell `app/shell.rs`）按全路径 `pages::deck::DeckPage` / `pages::arena::ArenaPage` 路由，这里不再重导出
 
+use hm_contract::ipc::IpcApplied;
 use leptos::prelude::*;
 use serde::Serialize;
 use wasm_bindgen::{JsCast, JsValue};
@@ -42,6 +43,29 @@ use crate::i18n::Tr;
 /// 无参命令的入参：序列化成 `{}`（与 TS `ipcArgs(channel, [])` 同形）。
 #[derive(Debug, Serialize)]
 pub(crate) struct NoArgs {}
+
+/// 发一组设置（各页共用）：补丁只有 `lang` 一个键时走 `set-lang`，其余走 `set-setting { patch }`；失败信封与桥失败都先
+/// 落宿主日志。桥失败或回包解不开时为 `None`。
+pub(crate) async fn send_settings(
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> Option<IpcApplied> {
+    let (name, args) = match patch.get("lang") {
+        Some(lang) if patch.len() == 1 => ("set-lang", serde_json::json!({ "lang": lang })),
+        _ => ("set-setting", serde_json::json!({ "patch": patch })),
+    };
+    match crate::bridge::cmd_with(name, &args, crate::tree_de::ipc_applied).await {
+        Ok(reply) => {
+            if !reply.ok {
+                status_page::report_refused(name, reply.error.as_deref());
+            }
+            Some(reply)
+        }
+        Err(err) => {
+            crate::bridge::report_error(name, &err);
+            None
+        }
+    }
+}
 
 /* ───────────────────────── JS 数字口径 ───────────────────────── */
 

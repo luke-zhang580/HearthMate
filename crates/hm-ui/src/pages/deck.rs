@@ -12,18 +12,18 @@
 use std::cell::RefCell;
 use std::thread::LocalKey;
 
-use hm_contract::ipc::IpcResult;
+use hm_contract::ipc::{IpcReply, IpcResult};
 use hm_contract::types::{CreatedCardVM, DeckRunes, DeckSource, WlBarRowVM, WrTone};
 use leptos::either::Either;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::de::IgnoredAny;
 use serde::Serialize;
 
 use super::analysis_cache::{self, PanelState, Part, StatsView};
+use super::status_page::report_refused;
 use super::{
     chip, db_gen_of, display_deck_name, icon, js_num, klass_tile, note, scroll_into_view, t_enum,
-    tip_kv_attrs, NoArgs, NoteTone,
+    tip_kv_attrs, NoteTone,
 };
 use crate::app::{
     use_app, MainCard as CardVM, MainDeck as DeckVM, MainDeckAnalysis as DeckAnalysis,
@@ -33,6 +33,10 @@ use crate::bridge;
 use crate::components::card_row::{CardRow, CardRowData};
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::Tr;
+
+/// 我方 / 对手导入框的 id：致命兜底的「编辑中」判定（`fatal::MAIN_EDITING_SELECTOR`）按它们找没提交的输入。
+pub(crate) const IMPORT_INPUT_ID: &str = "deck-import";
+pub(crate) const OPP_IMPORT_INPUT_ID: &str = "opp-deck-import";
 
 /* ───────────────────────── 帧切片 ───────────────────────── */
 
@@ -815,6 +819,28 @@ impl ImportForm {
     }
 }
 
+/// 导入为当前卡组（卡组页导入框与壳的剪贴板横幅共用，IR2-G-08 同一套反馈）：成败都写卡组页 `#import-msg` 的页外底账
+/// （[`show_import_msg`]）并 toast；失败返回原因文案（宿主原因码按 [`import_err_text`] 分），桥失败先落宿主日志。
+pub(crate) async fn import_as_current(tr: Tr, text: String) -> Result<(), String> {
+    let res: Result<IpcResult, _> = bridge::cmd("import-deck", &TextArgs { text }).await;
+    let failure = match res {
+        Ok(r) if r.ok => {
+            show_import_msg(true, tr.t("deck.import.ok")());
+            // 成功文案与卡组库「使用」同一个键（IR2-G-08）
+            toast(ToastKind::Ok, tr.t("decklib.used")());
+            return Ok(());
+        }
+        Ok(r) => import_err_text(tr, r.error.as_deref()),
+        Err(err) => {
+            bridge::report_error("import-deck", &err);
+            tr.t("deck.import.err")()
+        }
+    };
+    show_import_msg(false, failure.clone());
+    toast(ToastKind::Err, failure.clone());
+    Err(failure)
+}
+
 /// 「导入」我方卡组（`#btn-import`）。结果写页外底账（[`show_import_msg`]），不写页面的 `form.msg` 句柄：回包在切页后
 /// 才到时页面 Owner 已释放，写句柄是空操作，回到卡组页就看不到这次的结果（NEW-r11-hmui-02）。
 fn import_mine(tr: Tr, form: ImportForm) {
@@ -824,23 +850,8 @@ fn import_mine(tr: Tr, form: ImportForm) {
     }
     form.busy.set(true);
     spawn_local(async move {
-        let res: Result<IpcResult, _> = bridge::cmd("import_deck", &TextArgs { text }).await;
-        match res {
-            Ok(r) if r.ok => {
-                show_import_msg(true, tr.t("deck.import.ok")());
-                // 成功文案与卡组库「使用」、剪贴板横幅同一个键（IR2-G-08）
-                toast(ToastKind::Ok, tr.t("decklib.used")());
-                clear_draft(&IMPORT_TEXT);
-            }
-            Ok(r) => {
-                let err = import_err_text(tr, r.error.as_deref());
-                show_import_msg(false, err.clone());
-                toast(ToastKind::Err, err);
-            }
-            Err(_) => {
-                show_import_msg(false, tr.t("deck.import.err")());
-                toast(ToastKind::Err, tr.t("deck.import.err")());
-            }
+        if import_as_current(tr, text).await.is_ok() {
+            clear_draft(&IMPORT_TEXT);
         }
         form.busy.set(false);
     });
@@ -854,14 +865,17 @@ fn import_opp(tr: Tr, form: ImportForm) {
     }
     form.busy.set(true);
     spawn_local(async move {
-        let res: Result<IpcResult, _> = bridge::cmd("import_opp_deck", &TextArgs { text }).await;
+        let res: Result<IpcResult, _> = bridge::cmd("import-opp-deck", &TextArgs { text }).await;
         match res {
             Ok(r) if r.ok => {
                 show_opp_msg(true, tr.t("oppdeck.ok")());
                 toast(ToastKind::Ok, tr.t("toast.imported")());
                 clear_draft(&OPP_TEXT);
             }
-            _ => {
+            res => {
+                if let Err(err) = res {
+                    bridge::report_error("import-opp-deck", &err);
+                }
                 show_opp_msg(false, tr.t("oppdeck.err")());
                 toast(ToastKind::Err, tr.t("oppdeck.err")());
             }
@@ -870,19 +884,45 @@ fn import_opp(tr: Tr, form: ImportForm) {
     });
 }
 
+/// 清除命令回包（`IpcReply<()>`）的结论：数据 `null` 才算清掉；失败信封（越权 `forbidden`）原样交回给调用方落日志；
+/// 回包解不开时为 `Err(None)`（解码失败已按命令名上报）。
+fn clear_reply(name: &str, reply: &serde_json::Value) -> Result<(), Option<IpcResult>> {
+    match bridge::decode_ipc_reply::<()>(name, reply) {
+        Ok(IpcReply::Data(())) => Ok(()),
+        Ok(IpcReply::Failed(refused)) => Err(Some(refused)),
+        Err(_) => Err(None),
+    }
+}
+
+/// 发一条清除命令：失败信封与桥失败都先落宿主日志。
+async fn clear_deck_cmd(name: &str) -> bool {
+    let refused = match bridge::call(name, serde_json::Value::Null).await {
+        Ok(reply) => match clear_reply(name, &reply) {
+            Ok(()) => return true,
+            Err(refused) => refused,
+        },
+        Err(err) => {
+            bridge::report_error(name, &err);
+            None
+        }
+    };
+    if let Some(refused) = refused {
+        report_refused(name, refused.error.as_deref());
+    }
+    false
+}
+
 /// 「清除手动卡组」（`#btn-clear-manual`）：确认后清；失败文案不再说「无法识别卡组码」（IR-E-15），同样写页外底账。
 fn clear_mine(tr: Tr) {
     spawn_local(async move {
         if !confirm(clear_deck_spec(tr)).await {
             return;
         }
-        let res: Result<IgnoredAny, _> = bridge::cmd("clear_deck", &NoArgs {}).await;
-        match res {
-            Ok(_) => toast(ToastKind::Ok, tr.t("toast.cleared")()),
-            Err(_) => {
-                show_import_msg(false, tr.t("deck.clear.err")());
-                toast(ToastKind::Err, tr.t("deck.clear.err")());
-            }
+        if clear_deck_cmd("clear-deck").await {
+            toast(ToastKind::Ok, tr.t("toast.cleared")());
+        } else {
+            show_import_msg(false, tr.t("deck.clear.err")());
+            toast(ToastKind::Err, tr.t("deck.clear.err")());
         }
     });
 }
@@ -893,13 +933,11 @@ fn clear_opp(tr: Tr) {
         if !confirm(clear_opp_spec(tr)).await {
             return;
         }
-        let res: Result<IgnoredAny, _> = bridge::cmd("clear_opp_deck", &NoArgs {}).await;
-        match res {
-            Ok(_) => toast(ToastKind::Ok, tr.t("toast.cleared")()),
-            Err(_) => {
-                show_opp_msg(false, tr.t("oppdeck.err")());
-                toast(ToastKind::Err, tr.t("oppdeck.err")());
-            }
+        if clear_deck_cmd("clear-opp-deck").await {
+            toast(ToastKind::Ok, tr.t("toast.cleared")());
+        } else {
+            show_opp_msg(false, tr.t("oppdeck.err")());
+            toast(ToastKind::Err, tr.t("oppdeck.err")());
         }
     });
 }
@@ -1056,7 +1094,7 @@ pub fn DeckPage() -> impl IntoView {
                     <label>
                         <span data-i18n="deck.import.label">{tr.t("deck.import.label")}</span>
                         <textarea
-                            id="deck-import"
+                            id=IMPORT_INPUT_ID
                             rows="3"
                             data-i18n-placeholder="deck.import.placeholder"
                             placeholder=tr.t("deck.import.placeholder")
@@ -1096,7 +1134,7 @@ pub fn DeckPage() -> impl IntoView {
                     <label>
                         <span data-i18n="oppdeck.label">{tr.t("oppdeck.label")}</span>
                         <textarea
-                            id="opp-deck-import"
+                            id=OPP_IMPORT_INPUT_ID
                             rows="3"
                             data-i18n-placeholder="oppdeck.placeholder"
                             placeholder=tr.t("oppdeck.placeholder")
@@ -1145,24 +1183,11 @@ pub fn DeckPage() -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use crate::app::MainSideboard as SideboardGroupVM;
     use hm_contract::types::DeckRecord;
 
     use super::*;
-    use crate::i18n::I18n;
-
-    /// 取词句柄：只给出用例要看值的几个键，其余回显键名（同 TS 用例的 KEYS 代理）。
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    use crate::test_support::tr_with;
 
     fn card(id: &str, cost: i64, initial: i64, remaining: i64) -> CardVM {
         CardVM {
@@ -1528,6 +1553,17 @@ mod tests {
         );
         assert_eq!(import_err_text(tr, Some("badcode")), "deck.import.err");
         assert_eq!(import_err_text(tr, None), "deck.import.err");
+    }
+
+    /// 清除命令回 `IpcReply<()>`：`null` 才算清掉；越权的失败信封不能当成功提示「已清除」。
+    #[test]
+    fn clear_reply_treats_the_failure_envelope_as_failure() {
+        let forbidden = serde_json::json!({ "ok": false, "error": "forbidden" });
+        assert_eq!(
+            clear_reply("clear-deck", &forbidden),
+            Err(Some(IpcResult::failure("forbidden")))
+        );
+        assert_eq!(clear_reply("clear-deck", &serde_json::Value::Null), Ok(()));
     }
 
     /// NEW-r11-hmui-02：卡组页自己的导入回包在切页后才到——页面那份 arena 句柄已随页面 Owner 释放，写它是空操作；

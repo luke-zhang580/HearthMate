@@ -692,6 +692,21 @@ mod tests {
         assert!(sanitize_cached_vars("[1,2]").is_empty());
     }
 
+    /// 首屏预写在 `boot.js`（wasm 下载前）与 [`prime_from_cache`] 各一份：两边读同一对缓存键与回退开关，token 白名单与
+    /// 值长上限同一口径。
+    #[test]
+    fn boot_js_primes_from_the_same_cache() {
+        const BOOT_JS: &str = include_str!("../boot.js");
+        for key in [ENABLED_KEY, CACHE_KEY, CACHE_META_KEY] {
+            assert!(
+                BOOT_JS.contains(&format!("localStorage.getItem('{key}')")),
+                "{key}"
+            );
+        }
+        assert!(BOOT_JS.contains("/^--hm-[a-z0-9-]+$/.test(key)"));
+        assert!(BOOT_JS.contains(&format!("value.length <= {MAX_VAR_VALUE_LEN}")));
+    }
+
     #[test]
     fn cached_meta_reads_true_surface_tone() {
         assert_eq!(

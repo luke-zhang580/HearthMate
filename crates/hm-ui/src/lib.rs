@@ -37,6 +37,7 @@ mod state;
 mod status;
 mod stream_ack;
 mod timers;
+mod tip;
 mod tip_observer;
 mod tree_de;
 mod ui_text;
@@ -47,6 +48,8 @@ mod value_de;
 mod size_main_tests;
 #[cfg(test)]
 mod source_gate_tests;
+#[cfg(test)]
+mod test_support;
 
 use std::rc::Rc;
 

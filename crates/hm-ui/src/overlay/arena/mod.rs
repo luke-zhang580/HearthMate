@@ -44,11 +44,8 @@ pub(crate) fn ArenaStage() -> AnyView {
 /// 竞技场列表面板 `#arena-draft-panel`：只在独立竞技场窗（`?panel=arena`）里出现；全屏层与其余独立窗里
 /// 照骨架留着、恒带 `hidden`（显隐由壳的 `panel_root_class` 判）。
 #[component]
-pub(crate) fn ArenaDraftPanel(
-    /// 本窗口是独立竞技场窗
-    solo: bool,
-) -> AnyView {
-    list::list_root(solo).into_any()
+pub(crate) fn ArenaDraftPanel() -> AnyView {
+    list::list_root().into_any()
 }
 
 /// 宿主文案渲染成串（规则见 [`crate::ui_text`]）。
@@ -61,19 +58,9 @@ fn text_opt(tr: Tr, lang: &str, t: Option<&UiText>) -> Option<String> {
     t.map(|t| text(tr, lang, t)).filter(|s| !s.is_empty())
 }
 
-/// 原生单测共用：只给出用例要看值的键，其余回显键名（同 TS 用例的 zhDict 子集）。
+// 原生单测共用（`list` / `stage` 的用例经这里引）
 #[cfg(test)]
-fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-    use std::collections::HashMap;
-
-    let tr = Tr::default();
-    let dict: HashMap<String, String> = pairs
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-    tr.set(crate::i18n::I18n::new("zh-CN".to_owned(), dict));
-    tr
-}
+use crate::test_support::tr_with;
 
 #[cfg(test)]
 mod tests {

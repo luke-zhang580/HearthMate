@@ -170,10 +170,7 @@ pub fn start(params: &Params, ready: Rc<Ready>, hooks: FrameHooks) {
     };
     match crate::timers::interval(tick, Duration::from_millis(u64::from(params.interval_ms))) {
         Ok(handle) => driver.interval.set(Some(handle)),
-        Err(err) => {
-            leptos::logging::warn!("[hm-ui] setInterval 失败：{err:?}");
-            set_data(&driver.node, "data-state", "error");
-        }
+        Err(_) => set_data(&driver.node, "data-state", "error"),
     }
 }
 

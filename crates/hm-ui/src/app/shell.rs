@@ -23,7 +23,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use hm_contract::ipc::IpcResult;
 use hm_contract::types::UiMode;
 use leptos::prelude::*;
 use serde::Deserialize;
@@ -167,15 +166,14 @@ fn highlight_anchor(anchor: &str) {
     let _rect = hit.get_bounding_client_rect();
     let _added = classes.add_1("deeplink-hit");
     let target = hit.clone();
-    match crate::timers::timeout(
+    if let Ok(handle) = crate::timers::timeout(
         move || {
             HIT_TIMER.with_borrow_mut(|slot| *slot = None);
             let _removed = target.class_list().remove_1("deeplink-hit");
         },
         Duration::from_millis(1200),
     ) {
-        Ok(handle) => HIT_TIMER.with_borrow_mut(|slot| *slot = Some((hit, handle))),
-        Err(err) => leptos::logging::warn!("[hm-ui] 深链高亮计时失败：{err:?}"),
+        HIT_TIMER.with_borrow_mut(|slot| *slot = Some((hit, handle)));
     }
 }
 
@@ -211,15 +209,15 @@ fn save_failed(dict: &I18n) -> String {
     dict.text_or("settings.saveFailed", "Failed to save setting")
 }
 
-/// 写一组设置（TS `writeSetting`）：失败给 err toast。
-fn write_setting(tr: Tr, patch: serde_json::Value) {
+/// 写一个设置键（TS `writeSetting`）：失败给 err toast（日志由 [`crate::pages::send_settings`] 落）。
+fn write_setting(tr: Tr, key: &str, value: serde_json::Value) {
+    let mut patch = serde_json::Map::new();
+    patch.insert(key.to_owned(), value);
     leptos::task::spawn_local(async move {
-        let res = bridge::call("set-setting", json!({ "patch": patch }))
+        if !crate::pages::send_settings(patch)
             .await
-            .and_then(|v| {
-                bridge::decode_reply_with("set-setting", &v, crate::tree_de::ipc_applied)
-            });
-        if !matches!(res, Ok(ref r) if r.ok) {
+            .is_some_and(|r| r.ok)
+        {
             feedback::toast(ToastKind::Err, save_failed(&tr.now()));
         }
     });
@@ -234,15 +232,6 @@ fn toast_kind(kind: &str) -> ToastKind {
         "sample" => ToastKind::Sample,
         "unknown" => ToastKind::Unknown,
         _ => ToastKind::Info,
-    }
-}
-
-/// 导入失败原因码 → 文案（TS `deckImportErrText`）。
-fn deck_import_err_text(dict: &I18n, error: Option<&str>) -> String {
-    if error == Some("unavailable") {
-        dict.text("deck.import.unavailable")
-    } else {
-        dict.text("deck.import.err")
     }
 }
 
@@ -322,7 +311,7 @@ fn bind_host_events(ctx: AppCtx, clip: RwSignal<Option<ClipBanner>>) {
                     kind,
                     text,
                     dict.text("act.unlock"),
-                    move || write_setting(tr, json!({ "clickThroughLocked": false })),
+                    move || write_setting(tr, "clickThroughLocked", json!(false)),
                     0,
                 );
             } else {
@@ -416,16 +405,7 @@ fn sidebar(
         } else {
             "en-US"
         };
-        leptos::task::spawn_local(async move {
-            let res = bridge::call("set-lang", json!({ "lang": next }))
-                .await
-                .and_then(|v| {
-                    bridge::decode_reply_with("set-lang", &v, crate::tree_de::ipc_applied)
-                });
-            if !matches!(res, Ok(ref r) if r.ok) {
-                feedback::toast(ToastKind::Err, save_failed(&tr.now()));
-            }
-        });
+        write_setting(tr, "lang", json!(next));
     };
     let nav = Tab::NAV
         .into_iter()
@@ -528,28 +508,18 @@ fn clipboard_banner(
         };
         busy.set(true);
         leptos::task::spawn_local(async move {
-            let res = bridge::cmd::<_, IpcResult>("import-deck", &json!({ "text": code })).await;
+            // 与卡组页导入框同一套反馈（toast + 卡组页行内提示 `#import-msg`）；成功收横幅，失败横幅就地改成原因
+            // （TS `#clipboard-import`）
+            let res = crate::pages::deck::import_as_current(tr, code).await;
             busy.set(false);
-            let dict = tr.now();
-            // 三个「导入为当前卡组」入口同一套反馈（IR2-G-08）：toast + 卡组页行内提示 `#import-msg`；成功收横幅，
-            // 失败横幅就地改成原因（TS `#clipboard-import`）
-            let failure = match res {
-                Ok(r) if r.ok => {
-                    clip.set(None);
-                    crate::pages::deck::show_import_msg(true, dict.text("deck.import.ok"));
-                    feedback::toast(ToastKind::Ok, dict.text("decklib.used"));
-                    return;
-                }
-                Ok(r) => deck_import_err_text(&dict, r.error.as_deref()),
-                Err(_) => dict.text("deck.import.err"),
-            };
-            crate::pages::deck::show_import_msg(false, failure.clone());
-            clip.update(|c| {
-                if let Some(c) = c {
-                    c.error = Some(failure.clone());
-                }
-            });
-            feedback::toast(ToastKind::Err, failure);
+            match res {
+                Ok(()) => clip.set(None),
+                Err(failure) => clip.update(|c| {
+                    if let Some(c) = c {
+                        c.error = Some(failure);
+                    }
+                }),
+            }
         });
     };
     view! {
@@ -606,7 +576,7 @@ fn update_banner(
     let on_dismiss = move |_| {
         dismissed.set(true);
         if let Some(version) = update_version.get_untracked() {
-            write_setting(tr, json!({ "lastSeenVersion": version }));
+            write_setting(tr, "lastSeenVersion", json!(version));
         }
     };
     view! {

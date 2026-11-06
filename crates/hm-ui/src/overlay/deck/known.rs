@@ -108,22 +108,10 @@ fn KnownRow(env: DeckEnv, top: bool, ix: usize) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::types::{DeckKnownSource, UiText};
 
     use super::*;
-    use crate::i18n::I18n;
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    use crate::test_support::tr_with;
 
     /// overlayDeckDom (2)：牌库顶两行右端写已知来源；键值表来源 + 位置。
     #[test]

@@ -160,14 +160,11 @@ fn clear_timer(id: u64) {
 
 fn arm(id: u64, duration_ms: u32) {
     clear_timer(id);
-    match crate::timers::timeout(
+    if let Ok(handle) = crate::timers::timeout(
         move || remove(id),
         Duration::from_millis(u64::from(duration_ms)),
     ) {
-        Ok(handle) => {
-            TIMERS.with_borrow_mut(|t| t.insert(id, handle));
-        }
-        Err(err) => leptos::logging::warn!("[hm-ui] toast 计时失败：{err:?}"),
+        TIMERS.with_borrow_mut(|t| t.insert(id, handle));
     }
 }
 

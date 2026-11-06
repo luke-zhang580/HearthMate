@@ -144,9 +144,8 @@ fn HeroGroup(at: Memo<Option<usize>>) -> impl IntoView {
             timer.set_value(None);
             linger.set(false);
         };
-        match crate::timers::timeout(done, LINGER) {
-            Ok(handle) => timer.set_value(Some(handle)),
-            Err(err) => leptos::logging::warn!("[hm-ui] 交手阵容宽限计时失败：{err:?}"),
+        if let Ok(handle) = crate::timers::timeout(done, LINGER) {
+            timer.set_value(Some(handle));
         }
     };
     view! {

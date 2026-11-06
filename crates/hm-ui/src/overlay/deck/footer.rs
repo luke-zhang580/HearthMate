@@ -147,23 +147,11 @@ pub(super) fn DeckFooter(env: DeckEnv) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::deck_panel::SessionPillRowVM;
     use hm_contract::types::{CardVM, UiText};
 
     use super::*;
-    use crate::i18n::I18n;
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    use crate::test_support::tr_with;
 
     /// #58 的输入半边：牌库胶囊只在主列表有牌时出（底栏「形」= 三枚胶囊各有没有，形变了 `DeckFooter` 排一次正文 zoom
     /// 适配）；剩余张数变了只改字、胶囊照在（形不变，不多排适配）。

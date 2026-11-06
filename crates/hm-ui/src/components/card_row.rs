@@ -386,13 +386,13 @@ pub fn CardRow(
     let row_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         if let Some(el) = row_ref.get() {
-            let hovered = crate::app::is_tip_anchor(&el);
+            let hovered = crate::tip::is_tip_anchor(&el);
             if title_write_needed(
                 hovered,
                 el.get_attribute("title").as_deref(),
                 native.as_deref(),
             ) {
-                crate::app::set_native_title(&el, native.as_deref());
+                crate::tip::set_native_title(&el, native.as_deref());
             }
         }
     });

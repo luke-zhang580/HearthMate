@@ -51,8 +51,9 @@ use super::ctx::{
     overlay_card_row, overlay_row_style, panel_root_class, use_overlay, OverlayCtx, PanelName,
     RowExtra,
 };
+use super::deck::sections::{SecKind, SectionHost};
 use super::deck::AlertLine;
-use super::hud::{EffectsSection, GraveSection, PlayOrderSection, SecretsSection, Side};
+use super::hud::{PlayOrderSection, SecretsSection, Side};
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
 use crate::components::card_row::CardRowStyle;
@@ -90,27 +91,21 @@ mod order {
     pub(super) const GRAVE: &str = "8";
 }
 
-/// 对手面板（整块 `#opp-panel`）。`solo` = 本窗口是独立对手窗（`?panel=opp`）。
+/// 对手面板（整块 `#opp-panel`）。
 ///
 /// 根节点的 `style` 归 w4-frame（[`bind_panel`]），本组件不写；显隐类经 [`panel_root_class`]（全屏层看
 /// `overlay.panels.opp`、独立窗看 `?panel=`，再叠热键收起）。
 #[component]
-pub(crate) fn OppPanel(solo: bool) -> AnyView {
+pub(crate) fn OppPanel() -> AnyView {
     let ctx = use_overlay();
+    let solo = ctx.solo == Some(PanelName::Opp);
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Opp, root, true);
 
     // 面板在屏上且有数据才渲染内容（TS `renderOppPanel`：无状态早退；独立对手窗恒显；别的面板的独立窗早退；
     // 全屏层看宿主显隐——战棋局 / 选秀期 / showOpponentPanel 关 / 面板在独立窗都不出）
-    let live = Memo::new(move |_| {
-        let active = solo
-            || (ctx.solo.is_none()
-                && ctx
-                    .frame
-                    .overlay
-                    .with(|o| o.as_ref().is_some_and(|o| o.panels.opp)));
-        active && ctx.frame.opp.with(Option::is_some)
-    });
+    let live =
+        Memo::new(move |_| ctx.panel_live(PanelName::Opp) && ctx.frame.opp.with(Option::is_some));
     // 根与职业点的 `data-klass`（TS `oppPanel.dataset.klass = opp.klass ?? ''`）。面板不跟帧（隐藏）时留着上次的值：
     // TS 早退不碰它（审计 b #61）；从未跟过帧时不写
     let klass = Memo::new(move |prev: Option<&Option<String>>| {
@@ -204,39 +199,25 @@ fn OppBody(solo: bool) -> impl IntoView {
             view! { <SecretsSection solo=solo style:order={order::SECRETS} /> }
         })
     };
-    let effects = move || {
-        effects_on
-            .get()
-            .then(|| view! { <EffectsSection side=Side::Opp solo=solo /> })
-    };
     let play_order = move || {
         play_order_on.get().then(|| {
             view! { <PlayOrderSection side=Side::Opp solo=solo style:order={order::PLAY_ORDER} /> }
         })
     };
     let guess = move || guess_on.get().then(|| view! { <GuessSection /> });
-    let grave = move || {
-        grave_on
-            .get()
-            .then(|| view! { <GraveSection side=Side::Opp solo=solo /> })
-    };
-    // 墓地 / 持续物的常驻宿主（TS `sections.ts` 的 `.empty-slot.sec-host`）：宿主节点恒在、空时 CSS 折 0 高，
-    // 区块内容由 HUD 组件按自己的数据更新，不连累面板其余部分
+    // 墓地 / 持续物走卡组面板同一个常驻宿主（TS `sections.ts` 的 `.empty-slot.sec-host`）：宿主节点恒在、空时 CSS 折
+    // 0 高，区块内容由 HUD 组件按自己的数据更新，不连累面板其余部分
     view! {
         {secrets}
         <HandSection />
-        <div class="empty-slot sec-host" data-sec-host="effects:opp" style:order={order::BOARD}>
-            {effects}
-        </div>
+        <SectionHost kind=SecKind::Effects side=Side::Opp solo=solo order=order::BOARD live=effects_on />
         {play_order}
         <KnownSection />
         {guess}
         <PackageSection />
         <PlayedSection />
         <SummonedSection />
-        <div class="empty-slot sec-host" data-sec-host="grave:opp" style:order={order::GRAVE}>
-            {grave}
-        </div>
+        <SectionHost kind=SecKind::Grave side=Side::Opp solo=solo order=order::GRAVE live=grave_on />
     }
 }
 
@@ -429,20 +410,7 @@ fn klass_step(
 
 #[cfg(test)]
 mod test_util {
-    use std::collections::HashMap;
-
-    use crate::i18n::{I18n, Tr};
-
-    /// 带一份最小字典的取词句柄（缺键回显键名，同 TS `t()`）。
-    pub(super) fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    pub(super) use crate::test_support::tr_with;
 }
 
 #[cfg(test)]

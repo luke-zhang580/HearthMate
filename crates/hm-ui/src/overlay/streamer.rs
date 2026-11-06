@@ -272,9 +272,8 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
             },
             Duration::from_millis(delay as u64),
         );
-        match armed {
-            Ok(handle) => MASK_TIMER.set(Some(handle)),
-            Err(err) => leptos::logging::warn!("[hm-ui] 主播遮罩计时失败：{err:?}"),
+        if let Ok(handle) = armed {
+            MASK_TIMER.set(Some(handle));
         }
         key
     });

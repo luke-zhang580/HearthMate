@@ -469,16 +469,23 @@ pub(crate) struct OverlayCtx {
 }
 
 impl OverlayCtx {
-    /// 这块面板此刻该不该显示（**订阅**）：宿主 `OverlayVM` 的结论（[`panel_visible`]）再叠热键收起。首帧前恒隐藏
-    /// （TS 的 HTML 初始 `.hidden`）。
-    pub(crate) fn panel_shown(self, p: PanelName) -> bool {
+    /// 这块面板此刻该不该跟帧画内容（**订阅**）：宿主 `OverlayVM` 的结论（[`panel_visible`]），不叠热键收起（收起只藏
+    /// 根节点）。首帧前恒为假。
+    pub(crate) fn panel_live(self, p: PanelName) -> bool {
         let solo = self.solo;
-        let base = self
-            .frame
-            .panel_flags
-            .with(|f| f.is_some_and(|f| panel_visible_by(solo, p, f)));
-        base && !self.ui.panel_hidden_by_hotkey(p)
+        self.frame.panel_flags.with(|f| panel_live_by(solo, p, *f))
     }
+
+    /// 这块面板此刻该不该显示（**订阅**）：[`OverlayCtx::panel_live`] 再叠热键收起。首帧前恒隐藏（TS 的 HTML 初始
+    /// `.hidden`）。
+    pub(crate) fn panel_shown(self, p: PanelName) -> bool {
+        self.panel_live(p) && !self.ui.panel_hidden_by_hotkey(p)
+    }
+}
+
+/// [`OverlayCtx::panel_live`] 的纯函数部分：没收到悬浮层 VM（首帧前）时哪块面板都不画。
+fn panel_live_by(solo: Option<PanelName>, p: PanelName, flags: Option<PanelFlags>) -> bool {
+    flags.is_some_and(|f| panel_visible_by(solo, p, f))
 }
 
 /// 取悬浮层上下文（须在悬浮层根之下调用）。
@@ -788,6 +795,50 @@ mod tests {
         assert!(panel_visible(Some(PanelName::Bg), PanelName::Bg, &s));
         assert!(panel_visible(Some(PanelName::Arena), PanelName::Arena, &s));
         assert!(!panel_visible(Some(PanelName::Arena), PanelName::Bg, &s));
+    }
+
+    /// 面板内容的闸门与根节点显隐同一个判定（不叠热键）：没收到悬浮层 VM 时哪块都不画，独立对手窗也一样（根节点此时
+    /// 是 `hidden`）；战棋面板在全屏层看 `panels.bg`、独立战棋窗看 `solo.bg`、别的独立窗里不出。
+    #[test]
+    fn panel_live_needs_the_overlay_vm_and_follows_the_window() {
+        for solo in [None].into_iter().chain(PanelName::ALL.map(Some)) {
+            for p in PanelName::ALL {
+                assert!(!panel_live_by(solo, p, None), "{solo:?} {p:?}");
+            }
+        }
+        let bg_on = Some(PanelFlags::of(&vm(
+            OverlayPanelsVM {
+                bg: true,
+                ..OverlayPanelsVM::default()
+            },
+            OverlaySoloVM::default(),
+        )));
+        assert!(panel_live_by(None, PanelName::Bg, bg_on));
+        assert!(
+            !panel_live_by(Some(PanelName::Deck), PanelName::Bg, bg_on),
+            "卡组 / 对手独立窗里不出"
+        );
+        assert!(
+            !panel_live_by(Some(PanelName::Bg), PanelName::Bg, bg_on),
+            "独立战棋窗看 solo.bg"
+        );
+        assert!(panel_live_by(Some(PanelName::Opp), PanelName::Opp, bg_on));
+        let solo_on = Some(PanelFlags::of(&vm(
+            OverlayPanelsVM::default(),
+            OverlaySoloVM {
+                bg: true,
+                arena: true,
+                ..OverlaySoloVM::default()
+            },
+        )));
+        assert!(panel_live_by(Some(PanelName::Bg), PanelName::Bg, solo_on));
+        assert!(!panel_live_by(None, PanelName::Bg, solo_on));
+        assert!(panel_live_by(
+            Some(PanelName::Arena),
+            PanelName::Arena,
+            solo_on
+        ));
+        assert!(!panel_live_by(None, PanelName::Arena, solo_on));
     }
 
     #[test]

@@ -797,22 +797,12 @@ pub fn StatusPage() -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     use hm_contract::types::{StatusActionKind, UiText};
 
     use super::*;
-    use crate::i18n::I18n;
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    use crate::test_support::tr_with;
 
     /// 行表与宿主 `hm_domain::status_page::row_slots`（WP-2C 下沉）同序同组（27 个 `.v` id，index.html 的 DOM 顺序）
     #[test]

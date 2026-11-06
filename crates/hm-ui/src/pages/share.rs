@@ -599,12 +599,10 @@ pub fn build_share_image(summary: &MatchSummary, tr: Tr, lang: &str) -> Option<S
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::types::MatchShareBgHeroVM;
 
     use super::*;
-    use crate::i18n::I18n;
+    use crate::test_support::tr_with;
 
     /// 记录型画布：方法调用连同当时的 fillStyle / font 一起记下（同 TS 用例的假 context）；
     /// `measureText` 按每字 10px 量。
@@ -678,16 +676,6 @@ mod tests {
             self.push("fill", "", &[]);
         }
         fn stroke(&mut self) {}
-    }
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
     }
 
     /// 宿主的一行分桶展示（`WlBarRowVM`）。

@@ -304,20 +304,17 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     replay::start(&params, ready, state);
 
     let deck_solo = solo == Some(PanelName::Deck);
-    let opp_solo = solo == Some(PanelName::Opp);
-    let bg_solo = solo == Some(PanelName::Bg);
-    let arena_solo = solo == Some(PanelName::Arena);
     // 面板与舞台各自返回 AnyView：根的 build/rebuild 不再展开所有面板的泛型子树。
     // 边界只在常驻组件初始化时建立；内部 Memo、For 和按显隐更新的粒度保持不变。
     view! {
         <calib::CalibZones/>
         <streamer::StreamerMasks/>
         <deck::DeckPanel solo=deck_solo/>
-        <opp::OppPanel solo=opp_solo/>
-        <arena::ArenaDraftPanel solo=arena_solo/>
+        <opp::OppPanel/>
+        <arena::ArenaDraftPanel/>
         <arena::ArenaStage/>
         <stage::MulliganStage/>
-        <bg::BgPanel solo=bg_solo/>
+        <bg::BgPanel/>
         <stage::OppHandMarkers/>
         <hud::SecretCandsFloat/>
         <zoom::OverlayZoom/>

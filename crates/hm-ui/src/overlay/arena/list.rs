@@ -398,7 +398,7 @@ fn list_body_view(body: ListBody) -> AnyView {
 }
 
 /// 面板根节点（`ArenaDraftPanel` 组件体）。
-pub(super) fn list_root(solo: bool) -> impl IntoView {
+pub(super) fn list_root() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let frame = ctx.frame;
@@ -413,11 +413,7 @@ pub(super) fn list_root(solo: bool) -> impl IntoView {
     // 内容：只在独立竞技场窗、宿主判定选秀进行中时跟 VM 走；其余时候保留上一次（TS 隐藏面板不清内容，
     // 全屏层与别的独立窗从不画它——标题 / 正文一直是空的，同 TS）
     let model = Memo::new(move |prev: Option<&Option<ListModel>>| {
-        if solo
-            && frame
-                .overlay
-                .with(|o| o.as_ref().is_some_and(|o| o.solo.arena))
-        {
+        if ctx.panel_live(PanelName::Arena) {
             let fresh = frame.arena_draft.with(|d| {
                 d.as_ref().map(|d| {
                     frame.lang.with(|lang| {

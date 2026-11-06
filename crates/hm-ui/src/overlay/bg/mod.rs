@@ -29,7 +29,6 @@ mod tiles;
 use std::time::Duration;
 
 use hm_contract::bg_panel::{BgHeroRowVM, BgKvTipVM, BgPanelVM, BgSubChipKind};
-use hm_contract::overlay::OverlayVM;
 use hm_contract::types::{BgBoardCardVM, UiText};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -60,21 +59,17 @@ struct BgView {
 
 /// 战棋面板（TS `renderBgPanel`）：整块 `#bg-panel`，静态骨架同 `overlay.html` 2407–2492 行。
 ///
-/// `solo` = 本窗口是独立战棋窗。内容只在面板该出时渲染（TS 不在显示时根本不调 `renderBgPanel`）：全屏层看
-/// `overlay.panels.bg`、独立战棋窗看 `overlay.solo.bg`、别的独立面板窗里恒不出；根节点 class（含显隐与热键收起）一律
-/// 交给 [`panel_root_class`]。
+/// 内容只在面板该出时渲染（TS 不在显示时根本不调 `renderBgPanel`）：全屏层看 `overlay.panels.bg`、独立战棋窗看
+/// `overlay.solo.bg`、别的独立面板窗里恒不出（`OverlayCtx::panel_live`）；根节点 class（含显隐与热键收起）一律交给
+/// [`panel_root_class`]。
 #[component]
-pub(crate) fn BgPanel(solo: bool) -> AnyView {
+pub(crate) fn BgPanel() -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Bg, root, false);
-    let other_solo = ctx.solo.is_some() && !solo;
     let show = Memo::new(move |_| {
-        ctx.frame
-            .overlay
-            .with(|ov| panel_shown(solo, other_solo, ov.as_ref()))
-            && ctx.frame.bg_panel.with(Option::is_some)
+        ctx.panel_live(PanelName::Bg) && ctx.frame.bg_panel.with(Option::is_some)
     });
     let st = BgView {
         pool_collapsed: RwSignal::new(true),
@@ -137,17 +132,6 @@ fn main_view(st: BgView) -> impl IntoView {
         <heroes::HeroList/>
         <combat::CombatBlock st=st/>
     }
-}
-
-/// 面板该不该出（内容渲染的闸门；根节点显隐另由 [`panel_root_class`] 管）。
-fn panel_shown(solo: bool, other_solo: bool, ov: Option<&OverlayVM>) -> bool {
-    ov.is_some_and(|ov| {
-        if solo {
-            ov.solo.bg
-        } else {
-            !other_solo && ov.panels.bg
-        }
-    })
 }
 
 /// 标题行的两枚锁角标（`overlay.html` 静态节点；点击由工具条的全局委托接管）。`data-i18n-*` 照写，最终属性值随字典更新。
@@ -816,7 +800,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_contract::overlay::{OverlayPanelsVM, OverlaySoloVM};
 
     fn chip(kind: BgSubChipKind, prio: i64) -> SubChip {
         SubChip {
@@ -824,34 +807,6 @@ mod tests {
             prio,
             text: format!("{kind:?}"),
         }
-    }
-
-    /// TS `renderBgPanel`：非战棋独立窗里整块隐藏；全屏层看 panels.bg，独立战棋窗看 solo.bg。
-    #[test]
-    fn shown_follows_window_kind() {
-        let ov = OverlayVM {
-            panels: OverlayPanelsVM {
-                bg: true,
-                ..OverlayPanelsVM::default()
-            },
-            ..OverlayVM::default()
-        };
-        assert!(panel_shown(false, false, Some(&ov)));
-        assert!(
-            !panel_shown(false, true, Some(&ov)),
-            "卡组 / 对手独立窗里不出"
-        );
-        assert!(!panel_shown(true, false, Some(&ov)), "独立战棋窗看 solo.bg");
-        let solo = OverlayVM {
-            solo: OverlaySoloVM {
-                bg: true,
-                ..OverlaySoloVM::default()
-            },
-            ..OverlayVM::default()
-        };
-        assert!(panel_shown(true, false, Some(&solo)));
-        assert!(!panel_shown(false, false, Some(&solo)));
-        assert!(!panel_shown(false, false, None), "首帧前不出");
     }
 
     /// D2-30 #4：放不下时按保留优先级从回合开始摘（金币 > 酒馆 > 回合），余下保持页面顺序。

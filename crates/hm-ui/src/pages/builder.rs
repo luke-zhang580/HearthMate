@@ -658,10 +658,13 @@ fn document() -> Option<web_sys::Document> {
     web_sys::window()?.document()
 }
 
+/// 草稿牌表容器的 id：致命兜底的「编辑中」判定（`fatal::MAIN_EDITING_SELECTOR`）看它下面有没有行。
+pub(crate) const LIST_ID: &str = "builder-list";
+
 /// 焦点在 `#builder-list` 里（不含容器本身）时返回它的焦点身份（TS `preserveFocus` + `focusKeyOf`）；不在为 `None`。
 fn capture_list_focus() -> Option<Option<String>> {
     let doc = document()?;
-    let list = doc.get_element_by_id("builder-list")?;
+    let list = doc.get_element_by_id(LIST_ID)?;
     let active = doc.active_element()?;
     let active_node: &web_sys::Node = active.as_ref();
     if list.is_same_node(Some(active_node)) || !list.contains(Some(active_node)) {
@@ -676,7 +679,7 @@ fn restore_list_focus_later(key: Option<String>) {
         let Some(doc) = document() else {
             return;
         };
-        let Some(list) = doc.get_element_by_id("builder-list") else {
+        let Some(list) = doc.get_element_by_id(LIST_ID) else {
             return;
         };
         if let Some(key) = key.as_deref() {
@@ -1141,7 +1144,7 @@ fn draft_list(tr: Tr, ticks: Ticks) -> impl IntoView {
             .map(IntoAny::into_any)
             .collect_view()
     };
-    view! { <div id="builder-list" class="deck-list">{rows}</div> }
+    view! { <div id=LIST_ID class="deck-list">{rows}</div> }
 }
 
 /// 编码 / 存入卡组库 / 复制 / 清空 + `#builder-msg`。

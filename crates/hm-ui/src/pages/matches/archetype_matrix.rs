@@ -1022,23 +1022,12 @@ pub(crate) fn ArchetypeMatrixCard() -> AnyView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
+    use crate::test_support::tr_with;
 
     /// 文案取键名本身（同 TS 用例的 Proxy 写法）：断言只认「用的是哪个键」。
     fn tr_keys() -> Tr {
         Tr::default()
-    }
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
     }
 
     fn bucket(w: i64, l: i64) -> MatchSummaryBucket {

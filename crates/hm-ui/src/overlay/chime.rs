@@ -5,7 +5,8 @@
 //! 不为真）时由全屏层兜底；没开独立面板窗时只有全屏层响。首帧不响（TS `lastOverlayMyTurn` 取自首帧）。
 //!
 //! WebAudio 经 `js_sys::Reflect` 调（不加 web-sys 的 Audio* 特性，README「依赖白名单」惯例）。`AudioContext` 单例复用
-//! （每回合 new + close 会反复建销音频线程）；挂起态（首次手势限制）先 `resume()`。任何一步失败静默（TS `catch {}`）。
+//! （每回合 new + close 会反复建销音频线程）；挂起态（首次手势限制）先 `resume()`。任何一步失败都不打断悬浮层（TS
+//! `catch {}`），只记一条控制台告警：用户开了提示音却没响时，日志里看得出是建不了 `AudioContext` 还是播放失败。
 
 use std::cell::RefCell;
 
@@ -76,13 +77,23 @@ fn audio_context() -> Option<JsValue> {
         return Some(ctx);
     }
     let win: JsValue = web_sys::window()?.into();
-    let ctor: Function = get(&win, "AudioContext")
-        .or_else(|| get(&win, "webkitAudioContext"))?
-        .dyn_into()
-        .ok()?;
-    let ctx = Reflect::construct(&ctor, &Array::new()).ok()?;
-    CHIME_CTX.with_borrow_mut(|slot| *slot = Some(ctx.clone()));
-    Some(ctx)
+    let Some(ctor) = get(&win, "AudioContext")
+        .or_else(|| get(&win, "webkitAudioContext"))
+        .and_then(|c| c.dyn_into::<Function>().ok())
+    else {
+        leptos::logging::warn!("[hm-ui] 回合提示音：WebView 没有 AudioContext");
+        return None;
+    };
+    match Reflect::construct(&ctor, &Array::new()) {
+        Ok(ctx) => {
+            CHIME_CTX.with_borrow_mut(|slot| *slot = Some(ctx.clone()));
+            Some(ctx)
+        }
+        Err(err) => {
+            leptos::logging::warn!("[hm-ui] 回合提示音：AudioContext 建不了：{err:?}");
+            None
+        }
+    }
 }
 
 /// `promise.catch(Boolean)`：`resume()` 的拒绝不冒成 unhandledrejection（TS `void ctx.resume()` 本会落致命横幅）。
@@ -119,11 +130,16 @@ fn play_turn_chime(volume: f64) {
             swallow(&p);
         }
     }
-    let Some(t0) = get(&ctx, "currentTime").and_then(|t| t.as_f64()) else {
-        return;
-    };
-    let _first = beep(&ctx, 880.0, t0, volume);
-    let _second = beep(&ctx, 1320.0, t0 + 0.14, volume);
+    let played = get(&ctx, "currentTime")
+        .and_then(|t| t.as_f64())
+        .and_then(|t0| {
+            let first = beep(&ctx, 880.0, t0, volume);
+            let second = beep(&ctx, 1320.0, t0 + 0.14, volume);
+            first.and(second)
+        });
+    if played.is_none() {
+        leptos::logging::warn!("[hm-ui] 回合提示音：WebAudio 播放失败");
+    }
 }
 
 /// 回合提示音的接线（壳根上调用一次）。

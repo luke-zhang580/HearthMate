@@ -937,6 +937,47 @@ mod tests {
         I18n::new("zh-CN".to_owned(), map)
     }
 
+    /// 「编辑中」选择器点名的页面节点与页面渲染用的是同一份 id 常量：页面改名时这里先红，panic 后的编辑宽限不会悄悄失效。
+    #[test]
+    fn editing_selector_names_the_page_ids() {
+        for id in [
+            crate::pages::deck::IMPORT_INPUT_ID,
+            crate::pages::deck::OPP_IMPORT_INPUT_ID,
+            crate::pages::decklib::FORM_ID,
+            crate::pages::builder::LIST_ID,
+        ] {
+            let named = MAIN_EDITING_SELECTOR
+                .match_indices(&format!("#{id}"))
+                .any(|(at, hit)| {
+                    !MAIN_EDITING_SELECTOR[at + hit.len()..]
+                        .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                });
+            assert!(named, "{id}");
+        }
+    }
+
+    /// wasm 起不来时 `boot.js` 自己造启动失败横幅：兜底内联样式与这里动态造的横幅逐字相同。
+    #[test]
+    fn fallback_css_matches_boot_js() {
+        const BOOT_JS: &str = include_str!("../boot.js");
+        let head = "const FALLBACK_CSS =";
+        let start = BOOT_JS.find(head).expect("boot.js 声明了 FALLBACK_CSS") + head.len();
+        let mut rest = &BOOT_JS[start..];
+        let mut css = String::new();
+        loop {
+            let body = rest.trim_start().strip_prefix('\'').expect("单引号串");
+            let end = body.find('\'').expect("串收尾");
+            css.push_str(&body[..end]);
+            rest = body[end + 1..].trim_start();
+            match rest.strip_prefix('+') {
+                Some(next) => rest = next,
+                None => break,
+            }
+        }
+        assert!(rest.starts_with(';'), "声明以分号收尾");
+        assert_eq!(css, FALLBACK_CSS);
+    }
+
     /// 字典没就绪（getState 失败时常见）：英文回退与 TS `fmtOr` 的回退串逐字相同。
     #[test]
     fn banner_text_falls_back_to_ts_english() {

@@ -2,7 +2,7 @@
 
 use hm_contract::deck_rules::{
     sideboard_kind, zilliax_complete, zilliax_module, DraftCard, SideboardIssue, SideboardKind,
-    BEATRIX_DBF, ETC_DBF, KING_DBF, ZILLIAX_DBF, ZILLIAX_MODULES,
+    ZilliaxModule, BEATRIX_DBF, ETC_DBF, KING_DBF, ZILLIAX_DBF, ZILLIAX_MODULES,
 };
 use hm_contract::ipc::DeckSideboardCard;
 use leptos::prelude::*;
@@ -152,11 +152,16 @@ fn load_facts(ctx: AppCtx, retry: bool) {
     };
     bump(&[Tick::Draft]);
     spawn_local(async move {
-        let reply =
-            crate::bridge::call("search-cards", serde_json::json!({"query":{"dbfIds":ids}}))
-                .await
-                .and_then(|v| crate::bridge::decode_reply("search-cards", &v))
-                .ok();
+        let res = crate::bridge::call("search-cards", serde_json::json!({"query":{"dbfIds":ids}}))
+            .await
+            .and_then(|v| crate::bridge::decode_reply("search-cards", &v));
+        let reply = match res {
+            Ok(reply) => Some(reply),
+            Err(err) => {
+                crate::bridge::report_error("search-cards", &err);
+                None
+            }
+        };
         if source == source_key(ctx) && with_mem_mut(|m| m.complete_facts(seq, reply)) {
             bump(&[Tick::Draft]);
         }
@@ -186,8 +191,8 @@ fn focus_module(dbf: i64) {
     });
 }
 
-fn module_choice(tr: Tr, dbf: i64, index: usize) -> AnyView {
-    let module = zilliax_module(dbf).expect("固定模块白名单");
+fn module_choice(tr: Tr, module: &ZilliaxModule, index: usize) -> AnyView {
+    let dbf = module.dbf_id;
     let (card, selected, disabled, count) = with_mem(|m| {
         let row = m
             .sideboards
@@ -298,13 +303,13 @@ fn zilliax_editor(tr: Tr, ctx: AppCtx) -> AnyView {
         .iter()
         .filter(|m| !m.cosmetic)
         .enumerate()
-        .map(|(i, m)| module_choice(tr, m.dbf_id, i))
+        .map(|(i, m)| module_choice(tr, m, i))
         .collect_view();
     let cosmetic = ZILLIAX_MODULES
         .iter()
         .filter(|m| m.cosmetic)
         .enumerate()
-        .map(|(i, m)| module_choice(tr, m.dbf_id, i))
+        .map(|(i, m)| module_choice(tr, m, i))
         .collect_view();
     let extra = unexpected
         .into_iter()

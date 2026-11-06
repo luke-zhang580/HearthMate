@@ -25,10 +25,9 @@ use leptos::task::spawn_local;
 use serde_json::json;
 use wasm_bindgen::JsCast;
 
-use super::status_page::{action_button, report_refused, set_ui_mode, write_setting, Env};
-use super::{attr_selector, counter_pending, icon};
+use super::status_page::{action_button, set_ui_mode, write_setting, Env};
+use super::{attr_selector, counter_pending, icon, send_settings};
 use crate::app::{AppCtx, MainState};
-use crate::bridge;
 use crate::i18n::Tr;
 use crate::ui_text;
 
@@ -217,24 +216,11 @@ fn reset(ses: Session) {
 /// 去重（引导已完成 / 已发出未回流不再写）在 [`plan`]。进度记录失败不打扰用户：清掉 `marked`，下次满足条件再写。
 fn mark_preview(t: &Track, ses: Session) {
     ses.marked.set(true);
-    let patch = json!({ "patch": { "onboardingStep": t.preview_step_value } });
+    let mut patch = serde_json::Map::new();
+    patch.insert("onboardingStep".to_owned(), json!(t.preview_step_value));
     spawn_local(async move {
-        let ok = match bridge::call("set-setting", patch)
-            .await
-            .and_then(|v| bridge::decode_reply_with("set-setting", &v, crate::tree_de::ipc_applied))
-        {
-            Ok(reply) if reply.ok => true,
-            // 失败信封不打扰用户，但落日志（NEW-hmui-b2-01）
-            Ok(reply) => {
-                report_refused("set-setting", reply.error.as_deref());
-                false
-            }
-            Err(err) => {
-                bridge::report_error("set-setting", &err);
-                false
-            }
-        };
-        if !ok {
+        // 失败不打扰用户，日志由 send_settings 落（NEW-hmui-b2-01）
+        if !send_settings(patch).await.is_some_and(|r| r.ok) {
             ses.marked.set(false);
         }
     });
@@ -249,9 +235,8 @@ fn start_collapse(tr: Tr, ses: Session) {
             let _saved = write_setting(tr, json!({ "onboardingDone": true })).await;
         });
     };
-    match crate::timers::timeout(fire, Duration::from_millis(400)) {
-        Ok(handle) => COLLAPSE_TIMER.set(Some(handle)),
-        Err(err) => leptos::logging::warn!("[hm-ui] 首启折叠计时失败：{err:?}"),
+    if let Ok(handle) = crate::timers::timeout(fire, Duration::from_millis(400)) {
+        COLLAPSE_TIMER.set(Some(handle));
     }
 }
 
@@ -681,22 +666,10 @@ pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::types::{StatusActionKind, UiText};
 
     use super::*;
-    use crate::i18n::I18n;
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    use crate::test_support::tr_with;
 
     /// 引导未完成、总开关开着、预览关着、第 4 步宿主侧未完成、其余四步也没齐（不触发折叠）。
     fn pending_track() -> Track {

@@ -215,6 +215,19 @@ where
     decode_reply(name, &reply)
 }
 
+/// 类型化命令，回包是非信封的契约类型、按 `data` 解（大回包用 `tree_de` 的字段读取器）：请求序列化、失败口径与上报同
+/// [`cmd`]。解码函数经函数指针存进异步状态机、不再内联，每个调用点还多一份状态机：只给多处共用的写入口用（体积，W-9），
+/// 单处调用照旧在自己的 async 块里 [`call`] 再 [`decode_reply_with`]。
+pub(crate) async fn cmd_with<Req: Serialize + ?Sized, T>(
+    name: &str,
+    req: &Req,
+    data: fn(&Value) -> Result<T, serde_json::Error>,
+) -> Result<T, BridgeError> {
+    let args = serde_json::to_value(req).map_err(|e| BridgeError::Encode(e.to_string()))?;
+    let reply = call(name, args).await?;
+    decode_reply_with(name, &reply, data)
+}
+
 /// 非泛型命令调用：`args` 是已序列化的具名参数对象（`Value::Null` = 不带参数），回包只解析成 JSON 树、不按契约解码
 /// （再交给 [`decode_reply`]）。失败的口径与 [`cmd`] 相同：`Encode` / `NoHost` / `Rejected`，回包连 JSON 都解析不出时
 /// `Decode` 并按命令名上报（[`report_decode`]）。

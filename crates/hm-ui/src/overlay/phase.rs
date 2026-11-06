@@ -470,10 +470,7 @@ fn install_just_shown(ctx: OverlayCtx) {
                         Duration::from_millis(JUST_SHOWN_MS),
                     ) {
                         Ok(handle) => timer.set(Some(handle)),
-                        Err(err) => {
-                            leptos::logging::warn!("[hm-ui] 淡入计时失败：{err:?}");
-                            set(false);
-                        }
+                        Err(_) => set(false),
                     }
                 }
             }

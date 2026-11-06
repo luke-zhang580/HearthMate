@@ -1,11 +1,11 @@
 //! 备份占用超限弹窗与「管理备份」（用户 10-11 裁定：备份占用上限默认 2 GB、可在设置里改；手动备份不自动删；超出上限后
 //! 弹窗让用户选择删除）。
 //!
-//! 宿主两条命令按 JSON 字段名读（不依赖契约类型）：
-//! - `get-backup-usage` → `{ ok, totalBytes, capBytes, overCap, packages: [{ name, kind, bytes, createdAt }] }`（新的在前；
-//!   `capBytes` 为 0 = 不限）；
-//! - `delete-backups { names }` → `{ ok, deleted, usage }`（个别包 I/O 失败仍 `ok: true`，`deleted` 只含删掉的）；失败
-//!   `{ ok: false, error: "invalid" | "write", reason }`。
+//! 宿主两条命令的回包是契约类型（`hm_contract::ipc`，越权走失败信封），按字段读取器解（[`usage_reply`] / [`delete_reply`]）：
+//! - `get-backup-usage` → [`BackupUsageReply`]：`{ ok, error, totalBytes, capBytes, overCap, packages: [{ name, kind, bytes,
+//!   createdAt }] }`（新的在前；`capBytes` 为 0 = 不限）；
+//! - `delete-backups { names }` → [`DeleteBackupsReply`]：`{ ok, error, deleted, usage }`（个别包 I/O 失败仍 `ok: true`，
+//!   `deleted` 只含删掉的）；失败 `{ ok: false, error: "invalid" | "write", reason }`，`reason` 是宿主定稿的 `UiText` 短因。
 //!
 //! 触发点：① 设置页「备份数据」成功且回包 `overCap`（`pages::settings::actions` 的 `backup`）；② 主窗见到首帧后每个
 //! 会话自动查一次（[`install`]，「稍后处理」后本会话不再自动弹）；③ 设置页「数据与备份」行的「管理备份…」，任何时候可开，
@@ -22,6 +22,10 @@
 
 use std::cell::{Cell, RefCell};
 
+use hm_contract::ipc::{
+    BackupPackageInfo, BackupUsage, BackupUsageReply, DeleteBackupsReply, IpcReply,
+};
+use hm_contract::types::UiText;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Map, Value};
@@ -33,8 +37,10 @@ use super::AppCtx;
 use crate::bridge;
 use crate::feedback::{self, ToastKind};
 use crate::i18n::{I18n, Tr};
+use crate::pages::status_page::report_refused;
 use crate::pages::{fmt_time, lang_or_default};
-use crate::ui_text::format_byte_count;
+use crate::ui_text::{self, format_byte_count};
+use crate::value_de::{seq_with, Fields};
 
 const GET_USAGE: &str = "get-backup-usage";
 const DELETE: &str = "delete-backups";
@@ -52,117 +58,89 @@ const DONE_BTN: &str = "hm-backups-done";
 
 /* ───────────────────────── 纯函数（原生可测） ───────────────────────── */
 
-/// 一个备份包（`packages[]` 的一项）。
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Pkg {
-    pub(crate) name: String,
-    pub(crate) kind: String,
-    pub(crate) bytes: u64,
-    /// 创建时刻（毫秒）；宿主给 ISO 串时按 JS `Date.parse` 换算，缺失 / 换不出为 NaN（显示「—」）
-    pub(crate) created_ms: f64,
-}
-
-/// 备份占用（`get-backup-usage` 回包，或 `delete-backups` 回包的 `usage`）。
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Usage {
-    pub(crate) total: u64,
-    /// 上限字节数；0 = 不限
-    pub(crate) cap: u64,
-    pub(crate) over: bool,
-    pub(crate) pkgs: Vec<Pkg>,
-}
-
-/// 布尔字段：缺失 / 不是布尔一律 `false`。
-fn flag(v: &Value, key: &str) -> bool {
-    v.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
 /// `backup-data` 回包的 `overCap`（宿主为 `false` 时不写出，缺键 = `false`）。
 pub(crate) fn over_cap(reply: &Value) -> bool {
-    flag(reply, "overCap")
+    reply
+        .get("overCap")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
-fn bytes_at(v: &Value, key: &str) -> u64 {
-    v.get(key)
-        .and_then(Value::as_f64)
-        .map_or(0, |n| n.max(0.0) as u64)
-}
-
-fn str_at(v: &Value, key: &str) -> String {
-    v.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
-}
-
+/// 创建时刻（毫秒）：宿主给 UTC ISO 串，按 JS `Date.parse` 换算；换不出为 NaN（显示「—」）。
 #[cfg(target_arch = "wasm32")]
-fn parse_iso(s: &str) -> f64 {
-    js_sys::Date::parse(s)
+fn created_ms(created_at: &str) -> f64 {
+    js_sys::Date::parse(created_at)
 }
 
 /// 原生单测没有 JS：ISO 串一律当「换不出」。
 #[cfg(not(target_arch = "wasm32"))]
-fn parse_iso(_: &str) -> f64 {
+fn created_ms(_: &str) -> f64 {
     f64::NAN
 }
 
-fn created_ms(v: Option<&Value>) -> f64 {
-    match v {
-        Some(Value::String(s)) => parse_iso(s),
-        Some(v) => v.as_f64().unwrap_or(f64::NAN),
-        None => f64::NAN,
-    }
-}
-
-/// 占用回包 → [`Usage`]；不是对象或 `ok: false`（失败信封）时 `None`。没有名字的包丢掉（删不了）。
-pub(crate) fn parse_usage(v: &Value) -> Option<Usage> {
-    if !v.is_object() || v.get("ok").and_then(Value::as_bool) == Some(false) {
-        return None;
-    }
-    // 平铺循环（不经迭代器适配器链的 collect，体积）
-    let mut pkgs = Vec::new();
-    if let Some(list) = v.get("packages").and_then(Value::as_array) {
-        for p in list {
-            let name = str_at(p, "name");
-            if !name.is_empty() {
-                pkgs.push(Pkg {
-                    name,
-                    kind: str_at(p, "kind"),
-                    bytes: bytes_at(p, "bytes"),
-                    created_ms: created_ms(p.get("createdAt")),
-                });
-            }
-        }
-    }
-    Some(Usage {
-        total: bytes_at(v, "totalBytes"),
-        cap: bytes_at(v, "capBytes"),
-        over: flag(v, "overCap"),
-        pkgs,
+fn package(v: &Value) -> Result<BackupPackageInfo, serde_json::Error> {
+    let f = Fields::of(v, "BackupPackageInfo")?;
+    Ok(BackupPackageInfo {
+        name: f.req("name")?,
+        kind: f.req("kind")?,
+        bytes: f.req("bytes")?,
+        created_at: f.req("createdAt")?,
     })
 }
 
-/// `delete-backups` 回包（`names` = 请求名单）：成功 → （新的占用, 没删掉的个数）；失败（`invalid` 名字被拒 / `write`）→
-/// 原因（`reason`，缺失退到 `error` 码）。个别包 I/O 失败时宿主仍 `ok: true`、`deleted` 只含删掉的：没删掉的 =
-/// 请求名单 − `deleted`（回包缺 `deleted` 时按新列表里还在的算）。
-pub(crate) fn delete_outcome(names: &[String], v: &Value) -> Result<(Usage, usize), String> {
-    match v.get("usage").and_then(parse_usage) {
-        Some(usage) if flag(v, "ok") => {
-            let deleted = v.get("deleted").and_then(Value::as_array);
-            let kept = names
-                .iter()
-                .filter(|n| match deleted {
-                    Some(list) => !list.iter().any(|d| d.as_str() == Some(n.as_str())),
-                    None => usage.pkgs.iter().any(|p| p.name == **n),
-                })
-                .count();
-            Ok((usage, kept))
+fn usage(v: &Value) -> Result<BackupUsage, serde_json::Error> {
+    let f = Fields::of(v, "BackupUsage")?;
+    Ok(BackupUsage {
+        total_bytes: f.req("totalBytes")?,
+        cap_bytes: f.req("capBytes")?,
+        over_cap: f.req("overCap")?,
+        packages: f.req_with("packages", |v| seq_with(v, package))?,
+    })
+}
+
+/// `get-backup-usage` 回包的数据形状（占用字段与 `ok` / `error` 平铺在同一层）。
+pub(crate) fn usage_reply(v: &Value) -> Result<BackupUsageReply, serde_json::Error> {
+    let f = Fields::of(v, "BackupUsageReply")?;
+    Ok(BackupUsageReply {
+        ok: f.req("ok")?,
+        error: f.opt("error")?,
+        usage: usage(v)?,
+    })
+}
+
+/// `delete-backups` 回包的数据形状（成功与 `invalid` / `write` 失败同形）。
+pub(crate) fn delete_reply(v: &Value) -> Result<DeleteBackupsReply, serde_json::Error> {
+    let f = Fields::of(v, "DeleteBackupsReply")?;
+    Ok(DeleteBackupsReply {
+        ok: f.req("ok")?,
+        error: f.opt("error")?,
+        deleted: f.opt("deleted")?,
+        usage: f.opt_with("usage", usage)?,
+        reason: f.opt("reason")?,
+    })
+}
+
+/// `delete-backups` 的结论（`names` = 请求名单）：成功 → （新的占用, 没删掉的个数）；失败 → 宿主的短因（没给短因时用错误码
+/// 原文）。个别包 I/O 失败时宿主仍 `ok: true`、`deleted` 只含删掉的：没删掉的 = 请求名单 − `deleted`。
+pub(crate) fn delete_outcome(
+    names: &[String],
+    reply: IpcReply<DeleteBackupsReply>,
+) -> Result<(BackupUsage, usize), Box<UiText>> {
+    let (error, reason) = match reply {
+        IpcReply::Data(DeleteBackupsReply {
+            ok: true,
+            deleted,
+            usage: Some(usage),
+            ..
+        }) => {
+            let deleted = deleted.unwrap_or_default();
+            let kept = names.iter().filter(|n| !deleted.contains(n)).count();
+            return Ok((usage, kept));
         }
-        _ => Err(v
-            .get("reason")
-            .and_then(Value::as_str)
-            .map_or_else(|| str_at(v, "error"), str::to_owned)),
-    }
+        IpcReply::Data(r) => (r.error, r.reason.map(Box::new)),
+        IpcReply::Failed(r) => (r.error, r.reason),
+    };
+    Err(reason.unwrap_or_else(|| Box::new(UiText::raw(error.unwrap_or_default()))))
 }
 
 /// `delete-backups` 的具名参数（`{ names }`）。手拼（不经 `json!` 的 `to_value` 序列化，体积）。
@@ -192,18 +170,18 @@ pub(crate) fn kind_text(dict: &I18n, kind: &str) -> String {
 }
 
 /// 「已选 n 个，释放约 Z」：（勾选且仍在列表里的个数, 字节和）。
-pub(crate) fn picked_sum(pkgs: &[Pkg], picked: &[String]) -> (usize, u64) {
+pub(crate) fn picked_sum(pkgs: &[BackupPackageInfo], picked: &[String]) -> (usize, u64) {
     pkgs.iter()
         .filter(|p| picked.contains(&p.name))
         .fold((0, 0), |(n, b), p| (n + 1, b + p.bytes))
 }
 
 /// 汇总行：没有备份时写「没有备份」（列表随之不出），否则「已选 n 个，释放约 Z」。
-pub(crate) fn summary_text(dict: &I18n, u: &Usage, picked: &[String]) -> String {
-    if u.pkgs.is_empty() {
+pub(crate) fn summary_text(dict: &I18n, u: &BackupUsage, picked: &[String]) -> String {
+    if u.packages.is_empty() {
         return dict.text("backups.empty");
     }
-    let (n, bytes) = picked_sum(&u.pkgs, picked);
+    let (n, bytes) = picked_sum(&u.packages, picked);
     let size = format_byte_count(bytes as f64);
     dict.format(
         "backups.selected",
@@ -236,12 +214,12 @@ pub(crate) fn phase_of(opened_over: bool, over: bool) -> Phase {
 }
 
 /// 说明行：三种形态各一句，都带占用与上限读数（上限 0 写「不限」）。
-pub(crate) fn intro_text(dict: &I18n, phase: Phase, u: &Usage) -> String {
-    let total = format_byte_count(u.total as f64);
-    let cap = if u.cap == 0 {
+pub(crate) fn intro_text(dict: &I18n, phase: Phase, u: &BackupUsage) -> String {
+    let total = format_byte_count(u.total_bytes as f64);
+    let cap = if u.cap_bytes == 0 {
         dict.text("backups.noCap")
     } else {
-        format_byte_count(u.cap as f64)
+        format_byte_count(u.cap_bytes as f64)
     };
     let key = match phase {
         Phase::Over => "backups.overBody",
@@ -269,9 +247,9 @@ impl Latch {
 /// 开着的弹窗的状态（每次开框新建，关框即丢）。
 struct St {
     tr: Tr,
-    /// 界面语言（开框时取一次；创建时间按它本地化）
+    /// 界面语言（开框时取一次；创建时间与失败短因按它本地化）
     lang: String,
-    usage: Usage,
+    usage: BackupUsage,
     /// 勾选的备份名
     picked: Vec<String>,
     /// 打开时已超限（标题「超出上限」；删到上限以下转「已低于上限」形态）
@@ -357,7 +335,7 @@ fn fill_actions(row: &Element, st: &St, dict: &I18n) {
     } else {
         "actions"
     });
-    if phase_of(st.opened_over, st.usage.over) == Phase::Resolved {
+    if phase_of(st.opened_over, st.usage.over_cap) == Phase::Resolved {
         button(
             row,
             DONE_BTN,
@@ -393,7 +371,7 @@ fn fill_actions(row: &Element, st: &St, dict: &I18n) {
 fn build(d: &Element, st: &St) -> Option<()> {
     let dict = st.tr.now();
     let u = &st.usage;
-    let phase = phase_of(st.opened_over, u.over);
+    let phase = phase_of(st.opened_over, u.over_cap);
     let title = if st.opened_over {
         "backups.overTitle"
     } else {
@@ -402,10 +380,10 @@ fn build(d: &Element, st: &St) -> Option<()> {
     add(d, "h2", TITLE_ID, "", &dict.text(title))?;
     add(d, "p", BODY_ID, "", &intro_text(&dict, phase, u))?;
     if phase != Phase::Resolved {
-        if !u.pkgs.is_empty() {
+        if !u.packages.is_empty() {
             let list = add(d, "ul", LIST_ID, "bq-list", "")?;
             attr(&list, "aria-labelledby", TITLE_ID);
-            for p in &u.pkgs {
+            for p in &u.packages {
                 let row = add(
                     &add(&list, "li", "", "", "")?,
                     "label",
@@ -422,8 +400,9 @@ fn build(d: &Element, st: &St) -> Option<()> {
                 if st.confirming || st.busy {
                     attr(&check, "disabled", "");
                 }
-                let time = if p.created_ms.is_finite() {
-                    fmt_time(&st.lang, p.created_ms as i64)
+                let created = created_ms(&p.created_at);
+                let time = if created.is_finite() {
+                    fmt_time(&st.lang, created as i64)
                 } else {
                     "—".to_owned()
                 };
@@ -547,7 +526,7 @@ fn on_event(ev: web_sys::Event) {
     }
 }
 
-fn open_with(tr: Tr, usage: Usage) {
+fn open_with(tr: Tr, usage: BackupUsage) {
     let Some(ctx) = CTX.get() else {
         return;
     };
@@ -557,7 +536,7 @@ fn open_with(tr: Tr, usage: Usage) {
     ST.set(Some(St {
         tr,
         lang,
-        opened_over: usage.over,
+        opened_over: usage.over_cap,
         usage,
         picked: Vec::new(),
         confirming: false,
@@ -575,15 +554,22 @@ fn open_with(tr: Tr, usage: Usage) {
 /// 拉一次占用并打开弹窗。`only_over`：只在超限时打开（触发点 ① ②，读不到占用时不打扰）；`false` = 用户点了
 /// 「管理备份…」，读不到报 err toast。
 pub(crate) async fn show_backups(tr: Tr, only_over: bool) {
-    let usage = match bridge::call(GET_USAGE, Value::Null).await {
-        Ok(v) => parse_usage(&v),
+    let reply = bridge::call(GET_USAGE, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_ipc_reply_with(GET_USAGE, &v, usage_reply));
+    let usage = match reply {
+        Ok(IpcReply::Data(reply)) => Some(reply.usage),
+        Ok(IpcReply::Failed(refused)) => {
+            report_refused(GET_USAGE, refused.error.as_deref());
+            None
+        }
         Err(err) => {
             bridge::report_error(GET_USAGE, &err);
             None
         }
     };
     match usage {
-        Some(u) if u.over || !only_over => open_with(tr, u),
+        Some(u) if u.over_cap || !only_over => open_with(tr, u),
         None if !only_over => {
             feedback::toast(ToastKind::Err, tr.now().text("backups.loadFailed"));
         }
@@ -623,11 +609,14 @@ async fn delete_picked() {
         return;
     };
     relock("");
-    let outcome = match bridge::call(DELETE, delete_args(&names)).await {
-        Ok(v) => delete_outcome(&names, &v),
+    let reply = bridge::call(DELETE, delete_args(&names))
+        .await
+        .and_then(|v| bridge::decode_ipc_reply_with(DELETE, &v, delete_reply));
+    let outcome = match reply {
+        Ok(reply) => delete_outcome(&names, reply),
         Err(err) => {
             bridge::report_error(DELETE, &err);
-            Err(err.to_string())
+            Err(Box::new(UiText::raw(err.to_string())))
         }
     };
     // 框可能已关（状态已丢）：不再动
@@ -645,7 +634,7 @@ async fn delete_picked() {
                     String::new()
                 };
                 st.picked.clear();
-                let done = phase_of(st.opened_over, usage.over) == Phase::Resolved;
+                let done = phase_of(st.opened_over, usage.over_cap) == Phase::Resolved;
                 st.usage = usage;
                 if done {
                     DONE_BTN
@@ -654,6 +643,7 @@ async fn delete_picked() {
                 }
             }
             Err(reason) => {
+                let reason = ui_text::render(st.tr, &reason, &st.lang);
                 st.err = dict.format("backups.deleteFailed", &[("reason", reason.as_str())]);
                 DELETE_BTN
             }
@@ -668,17 +658,35 @@ async fn delete_picked() {
 mod tests {
     use std::collections::HashMap;
 
+    use hm_contract::ipc::IpcResult;
     use serde_json::json;
 
     use super::*;
+    use crate::bridge::ipc_reply_from_tree_with;
+    use crate::value_de::parity::check_tree_with;
 
-    fn pkg(name: &str, kind: &str, bytes: u64) -> Pkg {
-        Pkg {
+    fn pkg(name: &str, kind: &str, bytes: u64) -> BackupPackageInfo {
+        BackupPackageInfo {
             name: name.to_owned(),
             kind: kind.to_owned(),
             bytes,
-            created_ms: f64::NAN,
+            created_at: "2026-10-11T08:00:00.000Z".to_owned(),
         }
+    }
+
+    fn usage_of(total: u64, cap: u64, over: bool, packages: Vec<BackupPackageInfo>) -> BackupUsage {
+        BackupUsage {
+            total_bytes: total,
+            cap_bytes: cap,
+            over_cap: over,
+            packages,
+        }
+    }
+
+    /// 宿主序列化出的线上形状 → `delete-backups` 回包（与 `bridge::cmd_reply_with` 同一条解码路径）。
+    fn delete_wire(reply: &impl serde::Serialize) -> IpcReply<DeleteBackupsReply> {
+        let wire = serde_json::to_value(reply).expect("序列化");
+        ipc_reply_from_tree_with(&wire, delete_reply).expect("回包形状")
     }
 
     #[test]
@@ -732,14 +740,16 @@ mod tests {
         assert_eq!(kind_text(&dict, "manual"), "Manual");
         assert_eq!(kind_text(&dict, "weird"), "weird", "认不出的类型显示原文");
         assert_eq!(
-            summary_text(&dict, &Usage::default(), &["a".to_owned()]),
+            summary_text(&dict, &BackupUsage::default(), &["a".to_owned()]),
             "none",
             "没有备份"
         );
-        let u = Usage {
-            pkgs: vec![pkg("a", "manual", 100), pkg("b", "preClear", 7)],
-            ..Usage::default()
-        };
+        let u = usage_of(
+            0,
+            0,
+            false,
+            vec![pkg("a", "manual", 100), pkg("b", "preClear", 7)],
+        );
         assert_eq!(summary_text(&dict, &u, &[]), "0 picked, 0 B");
         let picked = ["a".to_owned(), "b".to_owned(), "gone".to_owned()];
         assert_eq!(summary_text(&dict, &u, &picked), "2 picked, 107 B");
@@ -759,67 +769,81 @@ mod tests {
         assert!(!over_cap(&Value::Null));
     }
 
+    /// 两条回包按宿主序列化出的形状解，与契约类型 derive 的解码逐字段一致；越权的失败信封走 `Failed`。
     #[test]
-    fn parse_usage_reads_fields_and_rejects_failure_envelope() {
-        let v = json!({
-            "ok": true, "error": null, "totalBytes": 3_000_000_000_u64, "capBytes": 2_147_483_648_u64,
-            "overCap": true,
-            "packages": [
-                { "name": "b2", "kind": "manual", "bytes": 10, "createdAt": 1_700_000_000_000_i64 },
-                { "name": "", "kind": "manual", "bytes": 5 },
-                { "name": "b1", "kind": "preClear", "bytes": -3 }
-            ]
-        });
-        let u = parse_usage(&v).expect("成功回包");
-        assert_eq!(
-            (u.total, u.cap, u.over),
-            (3_000_000_000, 2_147_483_648, true)
+    fn replies_decode_the_contract_shapes() {
+        let usage = usage_of(
+            3_000_000_000,
+            2_147_483_648,
+            true,
+            vec![pkg("b2", "manual", 10), pkg("b1", "preClear", 3)],
         );
-        assert_eq!(u.pkgs.len(), 2, "无名包丢掉");
-        assert_eq!(u.pkgs[0].name, "b2");
-        assert_eq!(u.pkgs[0].created_ms, 1_700_000_000_000.0);
-        assert_eq!(u.pkgs[1].bytes, 0, "负数按 0");
-        assert!(u.pkgs[1].created_ms.is_nan(), "缺 createdAt");
-        // overCap 缺省 false、packages 缺省空
-        let bare = parse_usage(&json!({ "totalBytes": 1 })).expect("没有 ok 字段也收");
-        assert!(!bare.over && bare.pkgs.is_empty() && bare.cap == 0);
-        assert_eq!(parse_usage(&json!({ "ok": false, "error": "io" })), None);
-        assert_eq!(parse_usage(&Value::Null), None);
-        assert_eq!(parse_usage(&json!([1])), None);
+        let wire = serde_json::to_value(BackupUsageReply::ok(usage.clone())).expect("序列化");
+        assert_eq!(
+            ipc_reply_from_tree_with(&wire, usage_reply),
+            Ok(IpcReply::Data(BackupUsageReply::ok(usage.clone())))
+        );
+        let forbidden = serde_json::to_value(IpcResult::failure("forbidden")).expect("序列化");
+        assert_eq!(
+            ipc_reply_from_tree_with(&forbidden, usage_reply),
+            Ok(IpcReply::Failed(IpcResult::failure("forbidden")))
+        );
+        let reason = UiText::key("err.kind.busy");
+        for reply in [
+            DeleteBackupsReply::deleted(vec!["b2".to_owned()], usage),
+            DeleteBackupsReply::failed("write").with_reason(reason),
+            DeleteBackupsReply::failed("invalid"),
+        ] {
+            assert_eq!(delete_wire(&reply), IpcReply::Data(reply.clone()));
+        }
+    }
+
+    /// 字段读取器与契约 derive 逐路径同成败（删键、换类型、加未知键）。
+    #[test]
+    fn readers_match_the_contract_derive() {
+        let usage = usage_of(5, 10, true, vec![pkg("a", "manual", 5)]);
+        let listed = BackupUsageReply::ok(usage.clone());
+        check_tree_with(serde_json::to_value(listed).expect("序列化"), usage_reply);
+        let busy = UiText::key("err.kind.busy");
+        for reply in [
+            DeleteBackupsReply::deleted(vec!["a".to_owned()], usage),
+            DeleteBackupsReply::failed("write").with_reason(busy),
+        ] {
+            check_tree_with(serde_json::to_value(reply).expect("序列化"), delete_reply);
+        }
     }
 
     #[test]
     fn delete_outcome_takes_usage_kept_count_or_reason() {
         let names = ["a".to_owned(), "b".to_owned()];
-        let ok = json!({
-            "ok": true, "error": null, "deleted": ["a", "b"],
-            "usage": { "totalBytes": 5, "capBytes": 10, "overCap": false, "packages": [] }
-        });
-        let usage = Usage {
-            total: 5,
-            cap: 10,
-            over: false,
-            pkgs: Vec::new(),
-        };
-        assert_eq!(delete_outcome(&names, &ok), Ok((usage.clone(), 0)));
+        let empty = usage_of(5, 10, false, Vec::new());
+        let all = DeleteBackupsReply::deleted(names.to_vec(), empty.clone());
+        assert_eq!(delete_outcome(&names, delete_wire(&all)), Ok((empty, 0)));
         // 个别包 I/O 失败：仍 ok:true，没删掉的 = 请求名单 − deleted
-        let partial = json!({
-            "ok": true, "deleted": ["a"],
-            "usage": { "totalBytes": 5, "capBytes": 10, "packages": [{ "name": "b", "kind": "manual", "bytes": 5 }] }
-        });
-        let (left, kept) = delete_outcome(&names, &partial).expect("部分成功仍是成功");
-        assert_eq!((left.pkgs.len(), kept), (1, 1));
-        // 缺 deleted：按新列表里还在的算
-        let no_list = json!({ "ok": true, "usage": partial["usage"].clone() });
-        assert_eq!(delete_outcome(&names, &no_list).map(|(_, k)| k), Ok(1));
-        let invalid = json!({ "ok": false, "error": "invalid", "reason": "bad name" });
-        assert_eq!(delete_outcome(&names, &invalid), Err("bad name".to_owned()));
-        let failed = json!({ "ok": false, "error": "write", "reason": "busy" });
-        assert_eq!(delete_outcome(&names, &failed), Err("busy".to_owned()));
-        let bare = json!({ "ok": false, "error": "write" });
-        assert_eq!(delete_outcome(&names, &bare), Err("write".to_owned()));
-        let no_usage = json!({ "ok": true, "deleted": [] });
-        assert_eq!(delete_outcome(&names, &no_usage), Err(String::new()));
+        let left = usage_of(5, 10, false, vec![pkg("b", "manual", 5)]);
+        let partial = DeleteBackupsReply::deleted(vec!["a".to_owned()], left.clone());
+        assert_eq!(delete_outcome(&names, delete_wire(&partial)), Ok((left, 1)));
+        // 没给短因：写错误码原文
+        let bare = DeleteBackupsReply::failed("write");
+        assert_eq!(
+            delete_outcome(&names, delete_wire(&bare)),
+            Err(Box::new(UiText::raw("write")))
+        );
+        let forbidden = IpcResult::failure("forbidden");
+        assert_eq!(
+            delete_outcome(&names, delete_wire(&forbidden)),
+            Err(Box::new(UiText::raw("forbidden")))
+        );
+    }
+
+    /// 宿主的失败短因是 `UiText` 对象（`DeleteBackupsReply::with_reason`），弹窗写渲染后的原因，不写裸错误码。
+    #[test]
+    fn delete_failure_shows_the_rendered_reason() {
+        let names = ["a".to_owned()];
+        let failed = DeleteBackupsReply::failed("write").with_reason(UiText::raw("disk full"));
+        let shown = delete_outcome(&names, delete_wire(&failed))
+            .map_err(|reason| ui_text::render(Tr::default(), &reason, "en-US"));
+        assert_eq!(shown, Err("disk full".to_owned()));
     }
 
     #[test]
@@ -847,14 +871,10 @@ mod tests {
                 ("backups.noCap".to_owned(), "none".to_owned()),
             ]),
         );
-        let u = Usage {
-            total: 512,
-            cap: 2048,
-            ..Usage::default()
-        };
+        let u = usage_of(512, 2048, false, Vec::new());
         assert_eq!(intro_text(&dict, Phase::Over, &u), "O 512 B/2.0 KB");
         assert_eq!(intro_text(&dict, Phase::Resolved, &u), "U 512 B/2.0 KB");
-        let unlimited = Usage { cap: 0, ..u };
+        let unlimited = BackupUsage { cap_bytes: 0, ..u };
         assert_eq!(intro_text(&dict, Phase::Manage, &unlimited), "M 512 B/none");
     }
 

@@ -1385,6 +1385,7 @@ fn image_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::tr_with;
 
     fn row(mode: SettingRowMode, when: Option<SettingNormalWhen>) -> SettingRowSchema {
         SettingRowSchema {
@@ -1471,16 +1472,6 @@ mod tests {
         assert_eq!(fill_pct(0.1, 0.3, 0.9), "0%");
         assert_eq!(fill_pct(0.5, 1.0, 1.0), "50%", "min == max 算不出");
         assert_eq!(fill_pct(f64::NAN, 0.0, 1.0), "50%");
-    }
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(crate::i18n::I18n::new("zh-CN".to_owned(), dict));
-        tr
     }
 
     /// r14：页面现场填字的槽（宿主表的 `labelText` / `hintText`）照 TS `tOr`：字典有键取译文、缺键写表给的回退句；

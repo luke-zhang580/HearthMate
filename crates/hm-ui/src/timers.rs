@@ -18,6 +18,7 @@
 //! 在编译期锁住；hm-ui 全部生产源码里不出现 leptos 的 i32 计时句柄、web-sys 的 i32 清除入口与 `once_into_js`
 //! 由 crate 级扫描用例守（A10 白名单 K2）。
 
+use std::panic::Location;
 use std::time::Duration;
 
 use js_sys::Array;
@@ -76,9 +77,19 @@ fn arm(method: &str, cb: &JsValue, ms: f64, repeat: bool) -> Result<Timer, JsVal
     id.as_f64().map(|n| Timer::from_id(n, repeat)).ok_or(id)
 }
 
-/// `setTimeout(cb, delay)`，返回原样 id 的句柄（替代 leptos `set_timeout_with_handle`，参数与返回同形）。
+/// 挂计时失败落一条带调用点的控制台告警（调用方不再各记一遍）。
+fn warn_failed(method: &str, at: &Location<'_>, err: &JsValue) {
+    leptos::logging::warn!("[hm-ui] {method} 失败（{at}）：{err:?}");
+}
+
+/// `setTimeout(cb, delay)`，返回原样 id 的句柄（替代 leptos `set_timeout_with_handle`，参数与返回同形）；挂不上时已记日志。
+#[track_caller]
 pub(crate) fn timeout(cb: impl FnOnce() + 'static, delay: Duration) -> Result<Timer, JsValue> {
-    timeout_boxed(Box::new(cb), delay)
+    let armed = timeout_boxed(Box::new(cb), delay);
+    if let Err(err) = &armed {
+        warn_failed("setTimeout", Location::caller(), err);
+    }
+    armed
 }
 
 fn timeout_boxed(cb: Box<dyn FnOnce()>, delay: Duration) -> Result<Timer, JsValue> {
@@ -99,9 +110,14 @@ fn timeout_boxed(cb: Box<dyn FnOnce()>, delay: Duration) -> Result<Timer, JsValu
     arm("setTimeout", &js, millis(delay), false)
 }
 
-/// `setInterval(cb, every)`，返回原样 id 的句柄（替代 leptos `set_interval_with_handle`，参数与返回同形）。
+/// `setInterval(cb, every)`，返回原样 id 的句柄（替代 leptos `set_interval_with_handle`，参数与返回同形）；挂不上时已记日志。
+#[track_caller]
 pub(crate) fn interval(cb: impl FnMut() + 'static, every: Duration) -> Result<Timer, JsValue> {
-    interval_boxed(Box::new(cb), every)
+    let armed = interval_boxed(Box::new(cb), every);
+    if let Err(err) = &armed {
+        warn_failed("setInterval", Location::caller(), err);
+    }
+    armed
 }
 
 fn interval_boxed(mut cb: Box<dyn FnMut()>, every: Duration) -> Result<Timer, JsValue> {
