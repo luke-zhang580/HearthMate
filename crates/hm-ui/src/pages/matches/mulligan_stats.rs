@@ -2,7 +2,7 @@
 //! `renderMulliganStats` / `renderSelected` / `renderGroupLine` / `renderGroupTable` / `lowSampleMark`）。
 //!
 //! 读 `MatchesCtx.summary.mulligan`（宿主全量口径，与其余汇总同一遍筛选）：按「卡组 × 对阵职业」选一组，逐张列
-//! 起手次数、留牌率、留下 / 换掉时胜率、与云端建议一致；`reliable = false` 的行灰显并写「样本不足」。摘要没有
+//! 起手次数、留牌率、留下 / 换掉时胜率、与云端建议一致（没有数值的格子留空）；`reliable = false` 的行写「样本不足」。摘要没有
 //! `mulligan`（范围里没有带调度记录的对局）或摘要缺席时整卡隐藏。百分比读宿主的 `winRate` / `adviceRate` /
 //! `keepRate` / `keptWr` / `replacedWr`（r10 补缺，TS `pctOrNull`），前端只拼 `n%` 与 `a/b` 比值说明。
 //!
@@ -50,9 +50,14 @@ fn opp_label(tr: Tr, g: &MulliganGroupStat) -> String {
     }
 }
 
-/// `pctText`：宿主给了百分比（分母 > 0）写 `n%`，否则「—」。
+/// `pctText`：宿主给了百分比（分母 > 0）写 `n%`，否则「—」（只剩组摘要行在用，表格单元见 [`pct_cell`]）。
 fn pct_text(rate: Option<i64>) -> String {
     rate.map_or_else(|| "—".to_owned(), |rate| format!("{rate}%"))
+}
+
+/// 表格单元的百分比：宿主给了（分母 > 0）写 `n%`，否则留空。
+fn pct_cell(rate: Option<i64>) -> String {
+    rate.map(|rate| format!("{rate}%")).unwrap_or_default()
 }
 
 /// 选中的组：选中键不在数据里时取第一组（同 TS `find(...) ?? groups[0]`）。
@@ -128,12 +133,8 @@ struct CardRowModel {
 }
 
 fn card_row(c: &MulliganCardStat) -> CardRowModel {
-    let ratio = |a: i64, b: i64| Some(format!("{a}/{b}"));
-    let advice = if c.advice_n > 0 {
-        (pct_text(c.advice_rate), ratio(c.advice_agree, c.advice_n))
-    } else {
-        ("—".to_owned(), None)
-    };
+    let ratio = |a: i64, b: i64| (b > 0).then(|| format!("{a}/{b}"));
+    let advice = (pct_cell(c.advice_rate), ratio(c.advice_agree, c.advice_n));
     let name = if c.name.is_empty() {
         c.card_id.clone()
     } else {
@@ -145,10 +146,10 @@ fn card_row(c: &MulliganCardStat) -> CardRowModel {
         reliable: c.reliable,
         nums: [
             (c.offered.to_string(), None),
-            (pct_text(c.keep_rate), ratio(c.kept, c.offered)),
-            (pct_text(c.kept_wr), ratio(c.kept_wins, c.kept_decided)),
+            (pct_cell(c.keep_rate), ratio(c.kept, c.offered)),
+            (pct_cell(c.kept_wr), ratio(c.kept_wins, c.kept_decided)),
             (
-                pct_text(c.replaced_wr),
+                pct_cell(c.replaced_wr),
                 ratio(c.replaced_wins, c.replaced_decided),
             ),
             advice,
@@ -208,7 +209,7 @@ fn row_view(tr: Tr, row: CardRowModel, min_sample: i64) -> impl IntoView {
         .map(IntoAny::into_any)
         .collect_view();
     view! {
-        <tr data-card-id=row.card_id class=(!row.reliable).then_some("mulligan-row-low")>
+        <tr data-card-id=row.card_id>
             <td data-tip=name_tip.clone() title=name_tip>
                 <span>{row.name}</span>
                 {mark}
@@ -446,10 +447,11 @@ mod tests {
         assert_eq!(row.name, "CS2_029", "无名回退 cardId");
         assert_eq!(
             row.nums.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
-            ["4", "75%", "67%", "—", "—"]
+            ["4", "75%", "67%", "", ""],
+            "没有数值的格子留空"
         );
         assert_eq!(row.nums[1].1.as_deref(), Some("3/4"));
-        assert_eq!(row.nums[3].1.as_deref(), Some("0/0"), "分母 0 仍写比值说明");
+        assert_eq!(row.nums[3].1, None, "分母 0 不写比值说明");
         assert_eq!(row.nums[4].1, None, "没有建议不写说明");
     }
 }

@@ -30,7 +30,7 @@ use crate::overlay::layout::bind_panel;
 /// 列表里的一行卡牌（候选行与重抽行同形，差异都在字段里）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ListRow {
-    /// 行根 class：`row` + `arena-offer-best` / `arena-offer-low-data` / `arena-offer-package` / `arena-redraft-replace`
+    /// 行根 class：`row` + `arena-offer-best` / `arena-offer-package` / `arena-redraft-replace`
     pub class: String,
     /// `data-card-id` 与卡图背景；空 id 不写
     pub card_id: Option<String>,
@@ -54,8 +54,6 @@ pub(super) struct ListRow {
     pub pct_class: String,
     /// `.pct` 的 `data-tip` / `title`
     pub pct_tip: Option<String>,
-    /// 样本少：`.pct` 里追加 `<span class="shape sample">`
-    pub low: bool,
     /// 礼包子卡的行尾标记（`.arena-offer-package-mark`）
     pub package_mark: Option<String>,
     /// 传说组父卡的行尾整组分（`.arena-offer-package-score`）：(文字, 提示)
@@ -136,14 +134,10 @@ fn redraft_card_id(c: &ArenaRedraftCardVM) -> &str {
 /// 候选行（TS `renderArenaDraftListPanel` 的循环体）。
 fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOfferCard>) -> ListRow {
     let recommended = card.and_then(|c| c.recommended) == Some(true);
-    let low = card.and_then(|c| c.low_data) == Some(true);
     let package_card = card.and_then(|c| c.is_package_card) == Some(true);
     let mut class = String::from("row");
     if recommended {
         class.push_str(" arena-offer-best");
-    }
-    if low {
-        class.push_str(" arena-offer-low-data");
     }
     if package_card {
         class.push_str(" arena-offer-package");
@@ -170,7 +164,6 @@ fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOffer
         pct: text_opt(tr, lang, row.pct.as_ref()).unwrap_or_default(),
         pct_class,
         pct_tip: text_opt(tr, lang, row.tip.as_ref()),
-        low,
         package_mark: package_card.then(|| tr.get("arena.offerPackage")),
         package_score: text_opt(tr, lang, row.package.as_ref())
             .map(|score| (score, tr.get("arena.packageTip"))),
@@ -206,7 +199,6 @@ fn redraft_row(
         pct: text(tr, lang, &row.pct),
         pct_class: "pct".to_owned(),
         pct_tip: None,
-        low: card.and_then(|c| c.low_data) == Some(true),
         package_mark: None,
         package_score: None,
     }
@@ -298,7 +290,6 @@ fn row_view(r: ListRow) -> impl IntoView {
         pct,
         pct_class,
         pct_tip,
-        low,
         package_mark,
         package_score,
     } = r;
@@ -317,7 +308,6 @@ fn row_view(r: ListRow) -> impl IntoView {
             </span>
         }
     });
-    let sample = low.then(|| view! { <span class="shape sample" aria-hidden="true"></span> });
     let package_mark =
         package_mark.map(|t| view! { <span class="arena-offer-package-mark">{t}</span> });
     let package_score = package_score.map(|(score, score_tip)| {
@@ -346,7 +336,6 @@ fn row_view(r: ListRow) -> impl IntoView {
             <div class="cnt">{right}</div>
             <div class=pct_class data-tip=pct_tip title=pct_title>
                 {pct}
-                {sample}
             </div>
             {package_mark}
             {package_score}
@@ -616,7 +605,7 @@ mod tests {
                 "row",
                 "row arena-offer-package",
                 "row arena-offer-best",
-                "row arena-offer-low-data",
+                "row",
             ]
         );
         let [a, child, b, c] = rows.as_slice() else {
@@ -640,7 +629,7 @@ mod tests {
                 "整组评分：父卡与礼包子卡的均值 / 最低".to_owned()
             ))
         );
-        assert_eq!((a.mark, a.low, a.redraft), (None, false, false));
+        assert_eq!((a.mark, a.redraft), (None, false));
         // 礼包子卡：名字空回退 id；没有胜率 → `.pct` 空槽、不挂色阶与提示
         assert_eq!(child.name, "A_1");
         assert_eq!(
@@ -657,8 +646,7 @@ mod tests {
         // 推荐：i-ok-f 标记 + 行类，右侧写「推荐」
         assert_eq!((b.mark, b.right.as_str()), (Some("#i-ok-f"), "推荐"));
         assert_eq!(b.pct_class, "pct wr-high");
-        // 样本少：○ 跟在胜率后；白名单外稀有度不拼类
-        assert!(c.low);
+        // 样本少的牌照常显示胜率、不挂标记；白名单外稀有度不拼类
         assert_eq!(
             (c.pct_class.as_str(), c.gem.as_str()),
             ("pct wr-low", "gem")
@@ -666,7 +654,7 @@ mod tests {
     }
 
     /// 统计全缺：列表顶上一行说明、牌照常列出；重抽中尾部接重抽参考分节——标了的行补 `arena-redraft-replace` 与 `i-warn-f`，
-    /// 行级提示照宿主，样本少在分数后补 ○，没标的行不补。
+    /// 行级提示照宿主，没标的行不补。
     #[test]
     fn stats_miss_note_and_trailing_redraft_section() {
         let tr = tr_with(ZH);
@@ -709,10 +697,7 @@ mod tests {
             (w1.gem.as_str(), w1.cost.as_str(), w1.name.as_str()),
             ("gem", "2", "弱卡一")
         );
-        assert_eq!(
-            (w2.right.as_str(), w2.low, w2.tip.as_deref()),
-            ("可考虑替换", true, None)
-        );
+        assert_eq!((w2.right.as_str(), w2.tip.as_deref()), ("可考虑替换", None));
         assert_eq!(
             (s1.class.as_str(), s1.mark, s1.right.as_str()),
             ("row", None, "")

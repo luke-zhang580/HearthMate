@@ -323,15 +323,18 @@ fn pin_flags(pool: Option<&BgPoolPanelVM>, card_id: &str) -> (bool, bool) {
     })
 }
 
-/// 「余 n」（TS `fmt('overlay.bgPoolLeft', { n: remaining, seen: seen ?? 0 })`；份数未知时空串）。
+/// 份数格（`overlay.bgPoolLeft`）：`{k}` 该等级每张的总份数、`{seen}` 我方占用（缺省 0）、`{n}` = k − seen；
+/// 份数未知时空串。宿主的 `remaining` 是 k − seen 夹到 ≥ 0，我方占用不会超过总份数，所以 k 按两者相加还原。
 fn pool_left(tr: Tr, m: &PoolMinion) -> String {
     m.remaining
         .map(|n| {
+            let seen = m.seen.unwrap_or(0);
             tr.fmt(
                 "overlay.bgPoolLeft",
                 &[
+                    ("k", (n + seen).to_string().as_str()),
                     ("n", n.to_string().as_str()),
-                    ("seen", m.seen.unwrap_or(0).to_string().as_str()),
+                    ("seen", seen.to_string().as_str()),
                 ],
             )
         })
@@ -530,30 +533,32 @@ mod tests {
         assert_eq!(find_minion(Some(&p), 1, "BG_NONE"), None);
     }
 
-    /// `overlay.bgPoolLeft`：`{n}` 剩余、`{seen}` 我方占用（缺省 0）；份数未知时空串。
+    /// `overlay.bgPoolLeft`：`{k}` 总份数、`{seen}` 我方占用（缺省 0）、`{n}` 剩余；份数未知时空串。
     #[test]
-    fn pool_left_formats_remaining_and_seen() {
-        let tr = Tr::default();
-        tr.set(crate::i18n::I18n::new(
-            "zh-CN".to_owned(),
-            [(
-                "overlay.bgPoolLeft".to_owned(),
-                "余 {n}（{seen}）".to_owned(),
-            )]
-            .into_iter()
-            .collect(),
-        ));
+    fn pool_left_formats_copies_seen_and_remaining() {
+        let with = |template: &str| {
+            let tr = Tr::default();
+            tr.set(crate::i18n::I18n::new(
+                "zh-CN".to_owned(),
+                [("overlay.bgPoolLeft".to_owned(), template.to_owned())]
+                    .into_iter()
+                    .collect(),
+            ));
+            tr
+        };
         let known = PoolMinion {
             name: String::new(),
             remaining: Some(12),
             seen: Some(3),
         };
-        assert_eq!(pool_left(tr, &known), "余 12（3）");
+        let tr = with("共 {k} · 我方 {seen}");
+        assert_eq!(pool_left(tr, &known), "共 15 · 我方 3");
         let unseen = PoolMinion {
             seen: None,
             ..known.clone()
         };
-        assert_eq!(pool_left(tr, &unseen), "余 12（0）");
+        assert_eq!(pool_left(tr, &unseen), "共 12 · 我方 0");
+        assert_eq!(pool_left(with("余 {n}（{seen}）"), &known), "余 12（3）");
         let unknown = PoolMinion {
             remaining: None,
             ..known

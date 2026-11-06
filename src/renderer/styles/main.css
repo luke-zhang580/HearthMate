@@ -601,16 +601,12 @@ select:focus {
   cursor: default;
 }
 
-/* 留牌统计（F1-02，WP-4B）：分出胜负的局数不到样本下限的行整行降一档文字色，
-   卡名后跟 ○「样本不足」（形状通道，§3.8）。 */
+/* 留牌统计（F1-02，WP-4B）：分出胜负的局数不到样本下限的行，卡名后跟 ○「样本不足」（形状通道，§3.8），数值不变灰。 */
 .mulligan-stats-table td:first-child {
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.mulligan-stats-table tr.mulligan-row-low td {
-  color: var(--hm-text-3);
 }
 .mulligan-low-sample {
   font: 400 var(--hm-fs-11)/1 var(--hm-font);

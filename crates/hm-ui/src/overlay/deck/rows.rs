@@ -4,7 +4,7 @@
 //!
 //! 行一律 `CardRow` + `overlay_row_style()`；行数据 `CardRowData` 由本文件的纯函数从宿主 VM 映射（原生单测）。宿主口径
 //! （概率、胜率、联动、灰显 / 隐藏）全读 `CardVM` 上的 WASM 批 4 字段；这里只做 TS 本来就在 DOM 侧写的固定格式：
-//! `×n` / 污染时的 `≤n`、概率悬停两枚固定标签（`overlay.drawNext` / `overlay.drawWithin`）、胜率行的拼接次序、
+//! `×n`（污染时不写）、概率悬停两枚固定标签（`overlay.drawNext` / `overlay.drawWithin`）、胜率行的拼接次序、
 //! `.linked` 行的「卡组联动」悬停。
 //!
 //! 与 TS 的行级标记一致：主列表 `data-deck-main="1"`、衍生行 `data-deck-gained="1"`（组件属性透传到行根），内联
@@ -33,14 +33,12 @@ pub(super) fn times(n: i64) -> String {
     format!("×{n}")
 }
 
-/// 主列表张数（TS `deckMainCountLabel`）：卡组模型已污染（B2-16）时剩余只是上界——写「≤n」，抽光的写空串。
+/// 主列表张数（TS `deckMainCountLabel`）：卡组模型已污染（B2-16）时剩余只是上界，不是确定数，不写。
 pub(super) fn count_label(remaining: i64, tainted: bool) -> String {
-    if !tainted {
-        times(remaining)
-    } else if remaining > 0 {
-        format!("≤{remaining}")
-    } else {
+    if tainted {
         String::new()
+    } else {
+        times(remaining)
     }
 }
 
@@ -765,10 +763,10 @@ mod tests {
         assert_eq!(cell(tr, &RowFlags::of(&off), &a), None);
     }
 
-    /// overlayDeckDom ⑧（B2-16）：污染后张数写上界、抽光写空串、不压暗（宿主不标 depleted）、无概率列。
+    /// overlayDeckDom ⑧（B2-16）：污染后剩余只是上界，张数格不写、不压暗（宿主不标 depleted）、无概率列。
     #[test]
-    fn tainted_deck_uses_upper_bound_counts() {
-        assert_eq!(count_label(2, true), "≤2");
+    fn tainted_deck_hides_upper_bound_counts() {
+        assert_eq!(count_label(2, true), "");
         assert_eq!(count_label(0, true), "");
         assert_eq!(count_label(0, false), "×0");
         let deck = DeckVM {
@@ -776,7 +774,7 @@ mod tests {
             ..DeckVM::default()
         };
         let row = main_row(zh(), "zh-CN", &RowFlags::of(&deck), &card("C", "炎爆术", 1));
-        assert_eq!(row.data.right, "≤1");
+        assert_eq!(row.data.right, "");
         assert_eq!(row.data.pct, None);
         assert_eq!(row.meta, None);
     }
