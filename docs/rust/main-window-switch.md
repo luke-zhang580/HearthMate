@@ -55,8 +55,8 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
 
 ### 2.1 装配口径
 
-- **排除表**（`xtask/src/main_window.rs` 的 `HM_UI_SKIP`，其余整棵装配）：`fixtures/`（测试夹具）、`samples/`（无宿主时的样例
-  整帧）、`locales/`（有宿主时字典随 `get-state` 来）、隐藏文件。r13 时还排除悬浮层页 `overlay.html` 与悬浮层包，r14 起它们随包。
+- **排除表**（`xtask/src/main_window.rs` 的 `HM_UI_SKIP`，其余整棵装配）：`fixtures/`（测试夹具）、`samples/`（测量包无宿主时读的样例
+  整帧；出货包无宿主时显示初始化失败横幅，预览请用 `cargo xtask build-ui --measure` 或 hm-browser 的替身宿主）、`locales/`（有宿主时字典随 `get-state` 来）、隐藏文件。r13 时还排除悬浮层页 `overlay.html` 与悬浮层包，r14 起它们随包。
 - **两页都过 `stage_html`**：主窗页与悬浮层页的源码 meta 追加 Tauri 专属来源（`ipc:` / `*.localhost` / `asset:` 等），装配后
   的 CSP 必须与 `tauri.conf.json` 的 `app.security.csp` **逐字相同**，否则构建红（页面 meta 与响应头同时生效、取交集）。
 - **装配自检**（`main_window::hm_ui_page_problems`，按 `HmUiEntry` 分主窗 / 悬浮层两套口径）：

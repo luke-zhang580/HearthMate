@@ -52,8 +52,9 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 | `fixtures/*`                               | PoC / w4-d2  | 状态页样例帧 `status-frame.json`；悬浮层回放帧 `overlay-replay.ndjson`（w4-d2 产出，一行一帧；没有时用样例快照两帧交替）             |
 | `tools/measure.mjs`                        | PoC          | 已删（r15 去 npm），由 `crates/hm-browser` 的 `hm-browser measure` 接替                                                   |
 
-无宿主时主窗的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），由 `index.html`
-拷到 `dist/samples/`，不另存副本。
+出货包无宿主时显示初始化失败横幅（`fatal.init`）；预览请用 `cargo xtask build-ui --measure` 或 hm-browser 的替身宿主。
+测量包（feature `replay`）无宿主时读的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），
+由 `index.html` 拷到 `dist/samples/`，不另存副本。
 
 手写 JS 的检查面（r15 去 npm 后）：本包的 `boot.js`，以及 `crates/hm-browser/assets/` 下的宿主替身和回归探针，
 由 hm-browser 在 Chromium 中执行（`.github/workflows/cascade-smoke-rs.yml`；这些路径均在触发面里）。目前没有 ESLint 门禁。
@@ -154,7 +155,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 | `panel`    | `deck`/`opp`/`bg`/`arena`     | 全屏悬浮层                | 悬浮层包：独立面板窗（宿主开窗时带上，白名单外按全屏层）；`frames` > 0 时悬浮层的帧驱动是回放（`src/overlay/replay.rs`）                                                |
 | `warmup`   | 整数                          | 30                        | 预热帧（不计入）                                                                                                                                                        |
 | `interval` | 毫秒                          | 16                        | 帧间隔                                                                                                                                                                  |
-| `lang`     | `zh-CN` / `en-US`             | `zh-CN`                   | 无宿主时读哪份字典（主窗的样例整帧也按它改 `lang`）                                                                                                                     |
+| `lang`     | `zh-CN` / `en-US`             | `zh-CN`                   | 无宿主时读哪份字典（测量包的样例整帧也按它改 `lang`；出货包无宿主时显示初始化失败横幅）                                                                                 |
 | `base`     | `light`                       | 深色                      | 浅色基底（`html[data-base=light]`）                                                                                                                                     |
 | `art`      | `cdn`                         | 不加载                    | 卡牌行背景走 HearthstoneJSON 小图（需联网）                                                                                                                             |
 
