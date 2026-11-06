@@ -4,10 +4,12 @@
 //! # 磁盘格式
 //!
 //! `data/related-cards.json` 与 `<userData>/cards/related-cards.json`：
-//! `{ "children": { "<dbfId>": number[] }, "parents": { "<dbfId>": number } }`。
-//! 键是**字符串化的 dbfId**（TS `String(c.id)`），与 TS 逐字节兼容。
+//! `{ "children": { "<dbfId>": number[] }, "parents": { "<dbfId>": number },
+//! "construction": { v: 1, source, revision, covered: number[], cards: { "<dbfId>": … } } }`。
+//! 键是**字符串化的 dbfId**。`construction` 必填，缺失或不合法的文件不是合法快照（[`is_valid_related_data`]）。
 
 use crate::net::http_client::{HttpClient, HttpError, HttpRequest};
+use crate::net::policy::{DEFAULT_FETCH_TIMEOUT_MS, DEFAULT_RETRY_BASE_DELAY_MS};
 use hm_core::ipc::DeckConstructionCard;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -115,7 +117,7 @@ pub fn is_valid_related_data(v: &Value) -> bool {
         }
     }
     parents.iter().all(|(id, p)| is_dbf_key(id) && is_dbf_id(p))
-        && o.get("construction").is_none_or(|v| {
+        && o.get("construction").is_some_and(|v| {
             serde_json::from_value::<ConstructionData>(v.clone()).is_ok_and(|c| c.valid())
         })
 }
@@ -138,8 +140,6 @@ pub struct RelatedFetchError {
 const PAGE_SIZE: usize = 500;
 /// 每页最多尝试次数（1 次首发 + 2 次重试）。
 pub const DEFAULT_PAGE_MAX_ATTEMPTS: u32 = 3;
-const DEFAULT_PAGE_TIMEOUT_MS: u64 = 15_000;
-const DEFAULT_RETRY_BASE_DELAY_MS: u64 = 500;
 const MAX_PAGE_COUNT: i64 = 100;
 const MAX_CARDS_PER_PAGE: usize = PAGE_SIZE;
 const MAX_TOTAL_CARDS: usize = 40_000;
@@ -286,7 +286,7 @@ pub fn fetch_related_from_blizzard(
         let req = HttpRequest::new(
             related_page_url(api_base, page),
             PAGE_MAX_BYTES,
-            Duration::from_millis(DEFAULT_PAGE_TIMEOUT_MS),
+            Duration::from_millis(DEFAULT_FETCH_TIMEOUT_MS),
         )
         .with_attempts(
             DEFAULT_PAGE_MAX_ATTEMPTS,
@@ -384,23 +384,40 @@ mod tests {
 
     #[test]
     fn validation_rejects_bad_keys_and_values() {
-        assert!(is_valid_related_data(&json!({
-            "children": { "1": [2, 3] },
-            "parents": { "2": 1 }
-        })));
-        assert!(!is_valid_related_data(&json!({ "children": {} })));
+        let construction = json!({
+            "v": 1, "source": "official", "revision": "r", "covered": [1, 2, 3], "cards": {}
+        });
+        let snapshot = |children: Value, parents: Value| {
+            json!({
+                "children": children, "parents": parents, "construction": construction
+            })
+        };
+        assert!(is_valid_related_data(&snapshot(
+            json!({ "1": [2, 3] }),
+            json!({ "2": 1 })
+        )));
         assert!(
-            !is_valid_related_data(&json!({
-                "children": { "01": [2] }, "parents": {}
-            })),
+            !is_valid_related_data(&json!({ "children": { "1": [2, 3] }, "parents": { "2": 1 } })),
+            "缺构筑事实不合法"
+        );
+        let mut bad_facts = snapshot(json!({ "1": [2] }), json!({}));
+        bad_facts["construction"]["v"] = json!(2);
+        assert!(!is_valid_related_data(&bad_facts), "构筑事实不合法");
+        assert!(!is_valid_related_data(
+            &json!({ "children": {}, "construction": construction })
+        ));
+        assert!(
+            !is_valid_related_data(&snapshot(json!({ "01": [2] }), json!({}))),
             "前导零键不合法"
         );
-        assert!(!is_valid_related_data(&json!({
-            "children": { "1": [0] }, "parents": {}
-        })));
-        assert!(!is_valid_related_data(&json!({
-            "children": { "1": [2] }, "parents": { "2": -1 }
-        })));
+        assert!(!is_valid_related_data(&snapshot(
+            json!({ "1": [0] }),
+            json!({})
+        )));
+        assert!(!is_valid_related_data(&snapshot(
+            json!({ "1": [2] }),
+            json!({ "2": -1 })
+        )));
         assert!(!is_valid_related_data(&json!([])));
     }
 
@@ -493,8 +510,10 @@ mod tests {
 
     #[test]
     fn disk_shape_round_trips() {
-        let text = r#"{"children":{"1":[10,11]},"parents":{"10":1}}"#;
-        let data: RelatedData = serde_json::from_str(text).expect("parse");
+        let text = r#"{"children":{"1":[10,11]},"parents":{"10":1},"construction":{"v":1,"source":"official","revision":"r","covered":[1,10],"cards":{"1":{}}}}"#;
+        let value: Value = serde_json::from_str(text).expect("json");
+        assert!(is_valid_related_data(&value));
+        let data: RelatedData = serde_json::from_value(value).expect("parse");
         assert_eq!(serde_json::to_string(&data).expect("serialize"), text);
     }
 }

@@ -3,13 +3,12 @@
 //! 来自 HearthstoneJSON（<https://hearthstonejson.com>），按语言缓存到本地；冷启动可用随包
 //! 裁剪快照兜底。实现 [`hm_core::CardsDb`]，供 hm-core 的解析与 VM 组装查询。
 //!
-//! # 磁盘格式（**必须与 TS 逐字节兼容**）
+//! # 磁盘格式
 //!
-//! | 路径 | 内容 | 兼容点 |
+//! | 路径 | 内容 | 说明 |
 //! | --- | --- | --- |
 //! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardData[]` | 无信封，字段 camelCase |
 //! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?, bodySha256? }` | `v` 不等于 1 即忽略；`bodySha256` 只在卡表确定就是 `build` 时写，读回一致才拿 `build` 当补充事实的版本（CDB-4） |
-//! | `<cacheDir>/cards-<locale>-v5.json` | 旧版（缺 `attack`） | 只读兼容；v6 写盘成功后删除 |
 //! | `<cacheDir>/card-sets-v1.json` | 见 [`crate::cards::sets`] | |
 //! | `<bundledDir>/cards-snapshot-<locale>.json.gz` | 见 [`crate::cards::snapshot`] | |
 //!
@@ -28,14 +27,13 @@ use super::{
 };
 use crate::cards::firestone::{self, FirestonePack};
 use crate::cards::related::{self, related_data_entry_count, RelatedData, RelatedFetchError};
-use crate::cards::sets::{
-    self, CardSetsPoolStatus, CardSetsSource, CardSetsStatus, ARENA_SETS_MIN_MATCHED,
-    STANDARD_SETS_MIN_MATCHED,
-};
+use crate::cards::sets::{self, ARENA_SETS_MIN_MATCHED, STANDARD_SETS_MIN_MATCHED};
 use crate::cards::snapshot::{
     self, cards_snapshot_file_name, map_hsjson_cards, parse_hsjson_build,
 };
+use crate::clock::system_now_ms;
 use crate::net::http_client::{gunzip_limited, HttpClient, HttpError, HttpRequest};
+use crate::net::policy::{DEFAULT_FETCH_TIMEOUT_MS, DEFAULT_RETRY_BASE_DELAY_MS};
 use crate::net::sources::DataSourceBases;
 use hm_core::cards_db::{BgCard, BgMinionPool, RelatedGroups};
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
@@ -442,10 +440,7 @@ pub struct SearchFilter {
 
 #[derive(Debug, Clone, Default)]
 struct PoolState {
-    source: CardSetsSource,
-    matched: Option<i64>,
     last_error: Option<String>,
-    failures: i64,
 }
 
 /// 卡牌库。
@@ -533,10 +528,10 @@ pub struct CardsDbOptions {
 impl Default for CardsDbOptions {
     fn default() -> Self {
         Self {
-            fetch_timeout: Duration::from_millis(15_000),
+            fetch_timeout: Duration::from_millis(DEFAULT_FETCH_TIMEOUT_MS),
             cache_ttl_ms: DEFAULT_CACHE_TTL_MS,
             download_max_attempts: 3,
-            download_retry_base_delay: Duration::from_millis(500),
+            download_retry_base_delay: Duration::from_millis(DEFAULT_RETRY_BASE_DELAY_MS),
             bundled_dir: None,
             sources: DataSourceBases::default(),
         }
@@ -681,10 +676,6 @@ impl CardsDb {
         self.cache_dir.join(format!("cards-{locale}-v6.json"))
     }
 
-    fn legacy_cache_path(&self, locale: &str) -> PathBuf {
-        self.cache_dir.join(format!("cards-{locale}-v5.json"))
-    }
-
     fn meta_path(&self, locale: &str) -> PathBuf {
         self.cache_dir.join(format!("cards-{locale}-v6.meta.json"))
     }
@@ -693,10 +684,10 @@ impl CardsDb {
         self.cache_dir.join("card-sets-v1.json")
     }
 
-    /// 该语言是否已有本地缓存（v6 或 v5）。
+    /// 该语言是否已有本地缓存。
     #[must_use]
     pub fn has_cache(&self, locale: &str) -> bool {
-        self.cache_path(locale).exists() || self.legacy_cache_path(locale).exists()
+        self.cache_path(locale).exists()
     }
 
     /* ---------------- 加载 ---------------- */
@@ -753,7 +744,6 @@ impl CardsDb {
         CardsLoadPlan {
             locale: locale.to_string(),
             cache: self.cache_path(locale),
-            legacy: self.legacy_cache_path(locale),
             meta: self.meta_path(locale),
             bundled_dir: self.bundled_dir.clone(),
             fetch_timeout: self.fetch_timeout,
@@ -1291,32 +1281,6 @@ impl CardsDb {
         set.is_some_and(|s| !s.is_empty() && self.arena_sets().contains(s))
     }
 
-    /// 两套卡池的来源与派生诊断（状态页 / 测试）。
-    #[must_use]
-    pub fn card_sets_status(&self) -> CardSetsStatus {
-        let sorted = |set: IndexSet<String>| {
-            let mut v: Vec<String> = set.into_iter().collect();
-            v.sort();
-            v
-        };
-        CardSetsStatus {
-            standard: CardSetsPoolStatus {
-                source: self.standard_sets_state.source,
-                sets: sorted(self.standard_sets()),
-                matched: self.standard_sets_state.matched,
-                last_error: self.standard_sets_state.last_error.clone(),
-                failures: self.standard_sets_state.failures,
-            },
-            arena: CardSetsPoolStatus {
-                source: self.arena_sets_state.source,
-                sets: sorted(self.arena_sets()),
-                matched: self.arena_sets_state.matched,
-                last_error: self.arena_sets_state.last_error.clone(),
-                failures: self.arena_sets_state.failures,
-            },
-        }
-    }
-
     /// 卡牌库加载后的赛季哨兵结论（供协调层挂状态 / 徽标）。
     #[must_use]
     pub fn arena_sets_status(&self) -> ArenaSetsSentinelResult {
@@ -1333,16 +1297,13 @@ impl CardsDb {
         self.standard_sets_build = cache.standard_build;
         if let Some(standard) = cache.standard {
             self.derived_standard = Some(standard.into_iter().collect());
-            self.standard_sets_state.source = CardSetsSource::Cache;
         }
         if let Some(arena) = cache.arena {
             if let Some(reason) = arena_season_mismatch(&arena) {
                 self.arena_sets_state.last_error = Some(reason);
-                self.arena_sets_state.failures += 1;
             } else {
                 self.derived_arena = Some(arena.into_iter().collect());
                 self.arena_sets_build = cache.arena_build;
-                self.arena_sets_state.source = CardSetsSource::Cache;
             }
         }
     }
@@ -1389,17 +1350,13 @@ impl CardsDb {
             .collect();
         let result = sets::derive_sets_from(sets_of, |s| s.clone(), ARENA_SETS_MIN_MATCHED);
         match result {
-            sets::CardSetsDeriveResult::Rejected { reason, matched } => {
-                self.arena_sets_state.failures += 1;
+            sets::CardSetsDeriveResult::Rejected { reason } => {
                 self.arena_sets_state.last_error = Some(reason);
-                self.arena_sets_state.matched = Some(matched as i64);
                 (false, None)
             }
-            sets::CardSetsDeriveResult::Ok { sets, matched } => {
+            sets::CardSetsDeriveResult::Ok { sets } => {
                 if let Some(reason) = arena_season_mismatch(&sets) {
-                    self.arena_sets_state.failures += 1;
                     self.arena_sets_state.last_error = Some(reason);
-                    self.arena_sets_state.matched = Some(matched as i64);
                     // 落盘时移除被拒收的旧缓存；保留标准卡池和已验证的竞技场卡池。
                     return (
                         false,
@@ -1409,8 +1366,6 @@ impl CardsDb {
                 let next: IndexSet<String> = sets.into_iter().collect();
                 let changed = self.derived_arena.as_ref() != Some(&next);
                 self.derived_arena = Some(next);
-                self.arena_sets_state.source = CardSetsSource::Derived;
-                self.arena_sets_state.matched = Some(matched as i64);
                 self.arena_sets_state.last_error = None;
                 if changed {
                     self.clear_pool_caches();
@@ -1456,7 +1411,6 @@ impl CardsDb {
         let dbf_ids = match fetched {
             Ok(ids) => ids,
             Err(err) => {
-                self.standard_sets_state.failures += 1;
                 self.standard_sets_state.last_error = Some(err.to_string());
                 return (false, None);
             }
@@ -1467,18 +1421,14 @@ impl CardsDb {
             .collect();
         let result = sets::derive_sets_from(sets_of, |s| s.clone(), STANDARD_SETS_MIN_MATCHED);
         match result {
-            sets::CardSetsDeriveResult::Rejected { reason, matched } => {
-                self.standard_sets_state.failures += 1;
+            sets::CardSetsDeriveResult::Rejected { reason } => {
                 self.standard_sets_state.last_error = Some(reason);
-                self.standard_sets_state.matched = Some(matched as i64);
                 (false, None)
             }
-            sets::CardSetsDeriveResult::Ok { sets, matched } => {
+            sets::CardSetsDeriveResult::Ok { sets } => {
                 let next: IndexSet<String> = sets.into_iter().collect();
                 let changed = self.derived_standard.as_ref() != Some(&next);
                 self.derived_standard = Some(next);
-                self.standard_sets_state.source = CardSetsSource::Derived;
-                self.standard_sets_state.matched = Some(matched as i64);
                 self.standard_sets_state.last_error = None;
                 if changed {
                     self.clear_pool_caches();
@@ -1814,39 +1764,27 @@ impl CardsDb {
 
 /// 多个候选衍生关系文件按 mtime 择优（TS `loadRelated` 的纯逻辑部分）。
 ///
-/// 现有快照没有版本元数据，因此在全部合法候选中按 mtime 选最新者；同 mtime 保持传入
-/// 优先级。时钟漂移的未来文件按「刚更新」处理（钳到 `now_ms`）。
+/// 现有快照没有版本元数据，因此在全部合法候选（[`related::is_valid_related_data`]，构筑事实必填）中
+/// 按 mtime 选最新者；同 mtime 保持传入优先级。时钟漂移的未来文件按「刚更新」处理（钳到 `now_ms`）。
 #[must_use]
 pub fn pick_newest_related(candidates: &[(Value, i64)], now_ms: i64) -> Option<RelatedData> {
     let mut best: Option<(RelatedData, i64)> = None;
-    let mut construction = None;
     for (parsed, raw_mtime) in candidates {
         if !related::is_valid_related_data(parsed) {
             continue;
         }
-        let Ok(mut data) = serde_json::from_value::<RelatedData>(parsed.clone()) else {
+        let Ok(data) = serde_json::from_value::<RelatedData>(parsed.clone()) else {
             continue;
         };
         if data.children.is_empty() && data.parents.is_empty() {
             continue;
         }
         let mtime = (*raw_mtime).min(now_ms);
-        if let Some(facts) = data
-            .construction
-            .take()
-            .filter(|_| construction.as_ref().is_none_or(|(_, time)| mtime > *time))
-        {
-            construction = Some((facts, mtime));
-        }
         if best.as_ref().is_none_or(|(_, m)| mtime > *m) {
             best = Some((data, mtime));
         }
     }
-    best.map(|(mut data, _)| {
-        // 更新的旧格式用户关系缓存不能抹掉随包的官方构筑事实。
-        data.construction = construction.map(|(facts, _)| facts);
-        data
-    })
+    best.map(|(data, _)| data)
 }
 
 /* ═══════════════════════ hm_core::CardsDb 实现 ═══════════════════════ */
@@ -1972,7 +1910,6 @@ impl CardsDbAccess for ExclusiveCardsDb<'_> {
 struct CardsLoadPlan {
     locale: String,
     cache: PathBuf,
-    legacy: PathBuf,
     meta: PathBuf,
     bundled_dir: Option<PathBuf>,
     fetch_timeout: Duration,
@@ -1983,15 +1920,13 @@ struct CardsLoadPlan {
     validator: Option<CardsValidator>,
 }
 
-/// 锁外读到的本地数据（v6 缓存 → v5 缓存 → 随包快照，先到先得；随包 build 更高时随包胜出）。
+/// 锁外读到的本地数据（v6 缓存 → 随包快照，先到先得；随包 build 更高时随包胜出）。
 #[derive(Debug)]
 struct LocalCardsRead {
     source: CardsDbSource,
     build: Option<i64>,
-    /// 补充事实的版本（CDB-4）：随包快照就是它的 build；缓存要 meta 记了一致的正文摘要；v5 旧缓存未知。
+    /// 补充事实的版本（CDB-4）：随包快照就是它的 build；缓存要 meta 记了一致的正文摘要。
     facts_build: Option<i64>,
-    /// v5 旧缓存缺 attack：无论 build 如何都要升级到 v6。
-    upgradable: bool,
     /// 随包快照顶替了 build 更旧的用户缓存（B4-09）：装上后立即落成用户缓存。
     supersedes_cache: bool,
     /// 卡表本体（磁盘形态）。
@@ -2036,7 +1971,6 @@ impl CardsLoadPlan {
                             source: CardsDbSource::Bundled,
                             build: Some(snapshot.build),
                             facts_build: Some(snapshot.build),
-                            upgradable: false,
                             supersedes_cache: true,
                             cards: snapshot.cards,
                             validator: None,
@@ -2045,7 +1979,7 @@ impl CardsLoadPlan {
                 }
             }
             if build.is_none() {
-                if let Some(bundled) = self.bundled_over_unstamped(cached.cards.len(), false) {
+                if let Some(bundled) = self.bundled_over_unstamped(cached.cards.len()) {
                     return Some(bundled);
                 }
             }
@@ -2053,7 +1987,6 @@ impl CardsLoadPlan {
                 source: CardsDbSource::Cache,
                 build,
                 facts_build: cached.facts_build,
-                upgradable: false,
                 supersedes_cache: false,
                 cards: cached.cards,
                 validator: cached
@@ -2061,40 +1994,24 @@ impl CardsLoadPlan {
                     .filter(|v| v.locale == self.locale && v.build == build),
             });
         }
-        // v5 缺 attack：一律当过期，在线时升到 v6；离线仍保留这份可用索引。
-        if let Some(cards) = read_cards_cache_file(&self.legacy) {
-            if let Some(bundled) = self.bundled_over_unstamped(cards.len(), true) {
-                return Some(bundled);
-            }
-            return Some(LocalCardsRead {
-                source: CardsDbSource::Cache,
-                build: None,
-                facts_build: None,
-                upgradable: true,
-                supersedes_cache: false,
-                cards,
-                validator: None,
-            });
-        }
         let snapshot = load_bundled_snapshot_at(self.bundled_dir.as_deref(), &self.locale)?;
         Some(LocalCardsRead {
             source: CardsDbSource::Bundled,
             build: Some(snapshot.build),
             facts_build: Some(snapshot.build),
-            upgradable: false,
             supersedes_cache: false,
             cards: snapshot.cards,
             validator: None,
         })
     }
 
-    /// 缓存说不出 build（v5 旧缓存 / meta 缺失或没盖章）时按张数与随包快照比（真机验收 H-4）：卡只增不减，张数少的
-    /// 那份是更早的 build——随包更多（v5 缺 attack，持平也换）就改用随包并落成带 build 的缓存。旧口径这类缓存一律
-    /// 压过随包（B4-09 只比得了有 build 的缓存）：实测切到英文后 35807 张的旧缓存压过 36022 张的随包快照。
-    fn bundled_over_unstamped(&self, cached: usize, legacy: bool) -> Option<LocalCardsRead> {
+    /// 缓存说不出 build（meta 缺失或没盖章）时按张数与随包快照比（真机验收 H-4）：卡只增不减，张数少的
+    /// 那份是更早的 build——随包更多就改用随包并落成带 build 的缓存。旧口径这类缓存一律压过随包
+    /// （B4-09 只比得了有 build 的缓存）：实测切到英文后 35807 张的旧缓存压过 36022 张的随包快照。
+    fn bundled_over_unstamped(&self, cached: usize) -> Option<LocalCardsRead> {
         let snapshot = load_bundled_snapshot_at(self.bundled_dir.as_deref(), &self.locale)?;
         let bundled = snapshot.cards.len();
-        if bundled < cached || (bundled == cached && !legacy) {
+        if bundled <= cached {
             return None;
         }
         tracing::info!(
@@ -2105,7 +2022,6 @@ impl CardsLoadPlan {
             source: CardsDbSource::Bundled,
             build: Some(snapshot.build),
             facts_build: Some(snapshot.build),
-            upgradable: false,
             supersedes_cache: true,
             cards: snapshot.cards,
             validator: None,
@@ -2240,10 +2156,10 @@ impl CardsLoadPlan {
         let Some(mtime) = file_mtime_ms(&meta) else {
             return false;
         };
-        is_card_cache_fresh(mtime, now_ms(), self.cache_ttl_ms)
+        is_card_cache_fresh(mtime, system_now_ms(), self.cache_ttl_ms)
     }
 
-    /// 落盘卡表 + build 元数据（**无锁**）；成功后清掉同语言 v5 遗留（P2-21b）。
+    /// 落盘卡表 + build 元数据（**无锁**）。
     ///
     /// `exact`：卡表确定就是 `build`（按 build 目录下载 / 随包快照）。只有这时 meta 才记正文摘要，
     /// 读回时据此把 `build` 当补充事实的版本（CDB-4）；按 `latest/` 别名下载的只盖比新旧用的 build。
@@ -2254,20 +2170,15 @@ impl CardsLoadPlan {
         exact: bool,
         validator: &mut Option<CardsValidator>,
     ) -> Result<(), crate::fs::FsError> {
-        // 先写正文，失败时旧 meta 不动；只有对应正文已经落盘才提交 validator。
+        // 先写正文，失败时旧 meta 不动；只有对应正文已经落盘才提交 validator。正文可再生：
+        // 读回校验不过即删掉重下，meta 按正文摘要核对，不付 fsync。
         let bytes = crate::fs::to_json_bytes(&raw, None)?;
         let hash = hm_core::util::sha256_hex(&bytes);
         if let Some(v) = validator {
             v.cache_hash.clone_from(&hash);
         }
-        crate::fs::write_file_atomic(
-            &self.cache,
-            &bytes,
-            crate::fs::AtomicWriteOptions::durable(),
-        )?;
-        self.persist_meta(build, validator.clone(), exact.then_some(hash))?;
-        let _ = std::fs::remove_file(&self.legacy);
-        Ok(())
+        crate::fs::write_file_atomic(&self.cache, &bytes, crate::fs::AtomicWriteOptions::fast())?;
+        self.persist_meta(build, validator.clone(), exact.then_some(hash))
     }
 
     fn persist_meta(
@@ -2279,7 +2190,7 @@ impl CardsLoadPlan {
         let meta = CardsCacheMeta {
             v: CARDS_META_VERSION,
             build,
-            fetched_at: Some(now_ms()),
+            fetched_at: Some(system_now_ms()),
             validator,
             body_sha256,
         };
@@ -2287,15 +2198,7 @@ impl CardsLoadPlan {
     }
 }
 
-/// 读一份 `cards-*.json` 缓存；缺失返回 `None`，解析 / 校验失败删除坏文件后返回 `None`（自愈）。
-///
-/// B4-12：**读失败（I/O）不删**——杀软 / 共享冲突占用一次就删掉 6.5 MB 缓存、整份重下，
-/// 旧实现把读失败与内容损坏混为一谈。读按字节 + 退避重试，有损解码。
-fn read_cards_cache_file(cache: &Path) -> Option<Vec<CardDataWire>> {
-    read_cards_cache_body(cache, false).map(|(cards, _)| cards)
-}
-
-/// 缓存卡表连同它的 meta（[`read_cards_cache_file`] 的口径）。
+/// 缓存卡表连同它的 meta（[`read_cards_cache_body`] 的口径）。
 #[derive(Debug)]
 struct CachedCards {
     cards: Vec<CardDataWire>,
@@ -2334,7 +2237,11 @@ fn read_cached_cards(
     })
 }
 
-/// 读缓存正文；`with_hash` 时一并算出正文的 SHA-256（与 [`CardsLoadPlan::persist`] 记下的同口径）。
+/// 读一份 `cards-*.json` 缓存正文；缺失返回 `None`，解析 / 校验失败删除坏文件后返回 `None`（自愈）。
+/// `with_hash` 时一并算出正文的 SHA-256（与 [`CardsLoadPlan::persist`] 记下的同口径）。
+///
+/// B4-12：**读失败（I/O）不删**——杀软 / 共享冲突占用一次就删掉 6.5 MB 缓存、整份重下，
+/// 旧实现把读失败与内容损坏混为一谈。读按字节 + 退避重试，有损解码。
 fn read_cards_cache_body(
     cache: &Path,
     with_hash: bool,
@@ -2578,12 +2485,12 @@ fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
 /// | 段 | 持锁 | 做什么 |
 /// | --- | --- | --- |
 /// | plan | 是 | 记目标语言、取路径与超时 |
-/// | 读本地 | 否 | v6 → v5 → 随包快照；坏文件就地删 |
+/// | 读本地 | 否 | v6 → 随包快照；坏文件就地删 |
 /// | 建索引 | 否 | [`CardIndex::build`] |
 /// | commit 本地 | 是 | 换索引 + `mark_loaded` |
 /// | 探 build | 否 | 8 KB 目录索引（有本地数据时：决定要不要下载） |
 /// | 标 `Downloading` | 是 | 读者此刻能看到「下载中」（此后一定出网下载） |
-/// | 补探 build | 否 | 强制刷新 / 无本地数据 / v5 旧缓存：选取哪个 build 目录 |
+/// | 补探 build | 否 | 强制刷新 / 无本地数据：选取哪个 build 目录 |
 /// | 下载 + 重探 build + 建索引 | 否 | 最长 3×15 s |
 /// | commit 下载 | 是 | 换索引 + `mark_loaded(Network)` |
 /// | 落盘 | 否 | 卡表 + meta，结果回锁内记账 |
@@ -2663,19 +2570,15 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         // 随发布单调增长（2026-09-24 核对：近 45 个 build 的发布时刻与号码同序）；线上比本地旧只会是
         // CDN 拿旧索引应答（`stale-while-revalidate=1800`）或镜像落后，这时去下载只会换回更旧的卡表
         // （与上面「已装好先探 build」同口径）。
-        let current = if local.upgradable {
-            false
-        } else {
-            let latest = plan.fetch_latest_build(http);
-            probed = Some(latest);
-            // 随包快照没有可信 mtime，探测失败时一律当过期继续尝试下载。
-            let fresh_by_mtime =
-                latest.is_none() && local.source != CardsDbSource::Bundled && plan.cache_is_fresh();
-            db.with_db(|d| d.latest_build = latest);
-            match latest {
-                None => fresh_by_mtime,
-                Some(latest) => local.build.is_some_and(|b| b > latest),
-            }
+        let latest = plan.fetch_latest_build(http);
+        probed = Some(latest);
+        // 随包快照没有可信 mtime，探测失败时一律当过期继续尝试下载。
+        let fresh_by_mtime =
+            latest.is_none() && local.source != CardsDbSource::Bundled && plan.cache_is_fresh();
+        db.with_db(|d| d.latest_build = latest);
+        let current = match latest {
+            None => fresh_by_mtime,
+            Some(latest) => local.build.is_some_and(|b| b > latest),
         };
         if current {
             // 随包快照不低于线上 build：落成用户缓存，之后启动不必再解压一遍。
@@ -2688,9 +2591,9 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     }
 
     // 走到这里就一定下载：**先**标 `Downloading`、报 0 字节，再补探 build（int-r6）。
-    // 补探只是在选取哪个 build 目录，属于下载这一段。先探再标的话，强制刷新 / 无本地数据 /
-    // v5 升级时，界面在这次出网（最长 8 s 超时）期间停在旧状态：点「重试」后「卡牌数据错误」
-    // 原样挂着，无本地数据时停在 idle；帧也要等补探结束才广播。这与「一开始下载就看得到」
+    // 补探只是在选取哪个 build 目录，属于下载这一段。先探再标的话，强制刷新 / 无本地数据时，
+    // 界面在这次出网（最长 8 s 超时）期间停在旧状态：点「重试」后「卡牌数据错误」原样挂着，
+    // 无本地数据时停在 idle；帧也要等补探结束才广播。这与「一开始下载就看得到」
     // （C2-06 / AR-02）不一致。
     db.with_db(|d| {
         d.status = CardsDbStatus::Downloading;
@@ -2698,7 +2601,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     });
     progress(0, None);
 
-    // 要下载哪个 build：本轮还没探过（强制刷新 / 无本地数据 / v5 旧缓存）就先探一次
+    // 要下载哪个 build：本轮还没探过（强制刷新 / 无本地数据）就先探一次
     let target = match probed {
         Some(latest) => latest,
         None => {
@@ -2851,9 +2754,7 @@ pub fn load_cards_cache_only_phased<A: CardsDbAccess + ?Sized>(db: &A, locale: &
             CardIndex::build(cached.cards, cached.facts_build),
             cached.build,
         )
-    })
-    // v6 元信息不能给回退的 v5 卡表盖版本戳。
-    .or_else(|| read_cards_cache_file(&plan.legacy).map(|raw| (CardIndex::build(raw, None), None)));
+    });
     let Some((index, build)) = loaded else {
         return false;
     };
@@ -3006,7 +2907,6 @@ struct CardsValidator {
     build: Option<i64>,
     etag: Option<String>,
     last_modified: Option<String>,
-    #[serde(default)]
     cache_hash: String,
 }
 
@@ -3025,12 +2925,6 @@ fn token_suffix_ok(suffix: &str) -> bool {
         && suffix
             .bytes()
             .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn file_mtime_ms(meta: &std::fs::Metadata) -> Option<i64> {
@@ -3067,7 +2961,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "hm-cards-{tag}-{}-{}",
             std::process::id(),
-            now_ms()
+            system_now_ms()
         ));
         std::fs::create_dir_all(&dir).expect("mkdir");
         dir
@@ -3895,34 +3789,41 @@ mod tests {
 
     #[test]
     fn pick_newest_related_clamps_future_mtime() {
-        let old = json!({ "children": { "1": [2] }, "parents": {} });
-        let new = json!({ "children": { "3": [4] }, "parents": {} });
+        let related = |children: Value| {
+            json!({ "children": children, "parents": {}, "construction": {
+                "v": 1, "source": "official", "revision": "r", "covered": [1], "cards": {}
+            }})
+        };
+        let old = related(json!({ "1": [2] }));
+        let new = related(json!({ "3": [4] }));
         let picked = pick_newest_related(&[(old.clone(), 100), (new, 200)], 1_000).expect("pick");
         assert!(picked.children.contains_key("3"));
         // 未来文件钳到 now：与 now 相同的候选按「先到先得」
         let picked2 = pick_newest_related(
-            &[
-                (old, 5_000),
-                (json!({ "children": { "9": [1] }, "parents": {} }), 1_000),
-            ],
+            &[(old, 5_000), (related(json!({ "9": [1] })), 1_000)],
             1_000,
         )
         .expect("pick");
         assert!(picked2.children.contains_key("1"));
         assert!(pick_newest_related(&[(json!({}), 1)], 10).is_none());
+    }
+
+    /// 没有构筑事实的关系缓存不是合法候选：再新也跳过，随包快照连同它的构筑事实胜出。
+    #[test]
+    fn pick_newest_related_skips_candidates_without_construction() {
         let bundled = json!({"children":{"1":[2]},"parents":{},"construction":{
             "v":1,"source":"official","revision":"sha256:offline","covered":[1,2],"cards":{}
         }});
-        let legacy_cache = json!({"children":{"3":[4]},"parents":{}});
-        let upgraded = pick_newest_related(&[(bundled, 100), (legacy_cache, 200)], 1_000).unwrap();
-        assert!(
-            upgraded.children.contains_key("3"),
-            "旧关系缓存保持原优先级"
+        let stale = json!({"children":{"3":[4]},"parents":{}});
+        let picked =
+            pick_newest_related(&[(stale.clone(), 200), (bundled, 100)], 1_000).expect("随包合法");
+        assert_eq!(
+            picked.children.keys().collect::<Vec<_>>(),
+            ["1"],
+            "缺构筑事实的较新缓存不参与择优"
         );
-        assert!(
-            upgraded.construction.unwrap().card(1).is_some(),
-            "离线升级采用新随包构筑事实"
-        );
+        assert!(picked.construction.expect("构筑事实").card(1).is_some());
+        assert!(pick_newest_related(&[(stale, 200)], 1_000).is_none());
     }
 
     #[test]
@@ -4191,7 +4092,7 @@ mod tests {
         std::fs::write(dir.join("cards-zhCN-v6.json"), cards.to_string()).expect("写缓存");
         std::fs::write(
             dir.join("cards-zhCN-v6.meta.json"),
-            json!({ "v": 1, "build": build, "fetchedAt": now_ms() }).to_string(),
+            json!({ "v": 1, "build": build, "fetchedAt": system_now_ms() }).to_string(),
         )
         .expect("写 meta");
     }
@@ -4546,7 +4447,7 @@ mod tests {
         .expect("写缓存");
         std::fs::write(
             dir.join("cards-zhCN-v6.meta.json"),
-            json!({ "v": 1, "build": 100, "fetchedAt": now_ms() }).to_string(),
+            json!({ "v": 1, "build": 100, "fetchedAt": system_now_ms() }).to_string(),
         )
         .expect("写 meta");
         let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -4572,7 +4473,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 真机验收 H-4：说不出 build 的旧缓存（meta 缺失 / v5 旧缓存）张数少于随包快照时改用随包并落成带 build 的缓存——
+    /// 真机验收 H-4：说不出 build 的缓存（meta 缺失）张数少于随包快照时改用随包并落成带 build 的缓存——
     /// 旧口径这类缓存一律压过随包（实测切到英文后 35807 张的旧缓存压过 36022 张的随包快照）；张数多于随包时照旧用缓存。
     #[test]
     fn bundled_snapshot_supersedes_smaller_cache_without_build() {
@@ -4613,16 +4514,6 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
 
-        // v5 旧缓存同理：落成 v6 后删掉 v5
-        let dir = tmp_dir("unstamped-v5");
-        std::fs::write(dir.join("cards-enUS-v5.json"), old.to_string()).expect("写缓存");
-        let mut db = open(&dir);
-        db.load(&StubHttpClient::new(), "enUS", false);
-        assert_eq!(db.build, Some(bundled_build));
-        assert!(db.get("OLD_1").is_none());
-        assert!(!dir.join("cards-enUS-v5.json").exists(), "v5 遗留已清");
-        let _ = std::fs::remove_dir_all(&dir);
-
         // 对照：张数多于随包的无 build 缓存照旧用缓存
         let dir = tmp_dir("unstamped-bigger");
         let rows: Vec<Value> = (1..=bundled_count + 1)
@@ -4638,6 +4529,40 @@ mod tests {
         assert_eq!(db.source, Some(CardsDbSource::Cache));
         assert_eq!(db.build, None);
         assert_eq!(db.count(), bundled_count + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `cards-<locale>-v5.json` 不是缓存：不算已有缓存、离线与只读缓存都不读它，下载落盘后也不删。
+    #[test]
+    fn v5_cache_file_is_neither_read_nor_deleted() {
+        let dir = tmp_dir("v5-orphan");
+        let v5 = dir.join("cards-zhCN-v5.json");
+        std::fs::write(
+            &v5,
+            json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]).to_string(),
+        )
+        .expect("写 v5");
+        let mut db = db_in(&dir);
+        assert!(!db.has_cache("zhCN"));
+        assert!(!db.load_cache_only("zhCN"));
+        db.load(&StubHttpClient::new(), "zhCN", false); // 全部 404 = 离线
+        assert_eq!(db.status, CardsDbStatus::Error);
+        assert!(db.get("OLD_1").is_none());
+
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            snapshot::hsjson_fixture::latest_index(251_952),
+        );
+        stub.route_json(
+            snapshot::hsjson_build_cards_url(251_952, "zhCN"),
+            &json!([{ "id": "NEW_1", "dbfId": 2, "name": "新", "cost": 2 }]),
+        );
+        db.load(&stub, "zhCN", false);
+        assert_eq!(db.source, Some(CardsDbSource::Network));
+        assert!(db.get("NEW_1").is_some());
+        assert!(dir.join("cards-zhCN-v6.json").exists());
+        assert!(v5.exists(), "v5 文件原样留着");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4720,7 +4645,7 @@ mod tests {
             r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"mechanics":["TAUNT"],"counterpartDbfId":2}]"#,
         )
         .expect("write");
-        let cards = read_cards_cache_file(&path).expect("合法缓存");
+        let (cards, _) = read_cards_cache_body(&path, false).expect("合法缓存");
         assert_eq!(cards.len(), 1);
         assert_eq!(
             cards[0].mechanics.as_deref(),
@@ -4738,7 +4663,7 @@ mod tests {
             r#"{"id":"A"}"#,
         ] {
             std::fs::write(&path, bad).expect("write");
-            assert!(read_cards_cache_file(&path).is_none(), "{bad}");
+            assert!(read_cards_cache_body(&path, false).is_none(), "{bad}");
             assert!(!path.exists(), "坏缓存删除自愈：{bad}");
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -4777,13 +4702,14 @@ mod tests {
             .collect();
         assert!(db.apply_arena_discover_pool(&ids));
         assert_eq!(db.arena_sets().len(), ARENA_SETS_37_0.len());
-        assert_eq!(db.card_sets_status().arena.source, CardSetsSource::Derived);
+        assert!(db.derived_arena.is_some(), "派生结果生效");
         // 再来一次同样的池子：不算改变
         assert!(!db.apply_arena_discover_pool(&ids));
         // 新实例从缓存恢复
         let db2 = db_in(&dir);
         assert_eq!(db2.arena_sets().len(), ARENA_SETS_37_0.len());
-        assert_eq!(db2.card_sets_status().arena.source, CardSetsSource::Cache);
+        assert!(db2.derived_arena.is_some(), "读回缓存，不是内置名单");
+        assert_eq!(db2.arena_sets_build, Some(777));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4819,9 +4745,8 @@ mod tests {
                 1
             ))
             .is_some());
-        assert_eq!(
-            db.card_sets_status().standard.failures,
-            1,
+        assert!(
+            db.standard_sets_state.last_error.is_some(),
             "标准系列必须在新 build 下重新派生"
         );
         // 盘上：竞技场盖新 build，标准仍是旧 build
@@ -4838,10 +4763,11 @@ mod tests {
         let mut db = db_in(&dir);
         db.load_from_array(vec![card("A_0", 1, 1.0)]);
         assert!(!db.apply_arena_discover_pool(&["A_0".into()]));
-        let status = db.card_sets_status().arena;
-        assert_eq!(status.failures, 1);
-        assert_eq!(status.source, CardSetsSource::Builtin);
-        assert!(status.last_error.is_some());
+        assert!(db.derived_arena.is_none(), "沿用内置赛季名单");
+        assert_eq!(
+            db.arena_sets_state.last_error,
+            Some(format!("matched 1 < {ARENA_SETS_MIN_MATCHED}"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4867,7 +4793,7 @@ mod tests {
         let mut db = db_in(&dir);
         let expected: IndexSet<String> = ARENA_SETS_37_0.iter().map(|s| (*s).to_owned()).collect();
         assert_eq!(db.arena_sets(), expected, "旧缓存必须回落官方赛季名单");
-        assert_eq!(db.card_sets_status().arena.source, CardSetsSource::Builtin);
+        assert!(db.derived_arena.is_none());
         assert_eq!(db.standard_sets_build, Some(777), "保留标准卡池版本");
         let cards = (0..ARENA_SETS_MIN_MATCHED)
             .map(|i| {
@@ -4884,8 +4810,7 @@ mod tests {
         assert!(!db.apply_arena_discover_pool(&ids), "足量旧发现池仍须拒收");
         assert_eq!(db.arena_sets(), expected);
         assert!(db
-            .card_sets_status()
-            .arena
+            .arena_sets_state
             .last_error
             .as_deref()
             .is_some_and(|e| e.contains("official 37.0")));

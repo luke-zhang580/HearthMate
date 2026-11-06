@@ -24,27 +24,15 @@ pub const ARENA_SETS_MIN_MATCHED: usize = 150;
 pub const CARD_SETS_MIN_DISTINCT: usize = 3;
 const CARD_SETS_MAX_DISTINCT: usize = 20;
 
-/// 当前生效卡池的来源。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CardSetsSource {
-    Derived,
-    Cache,
-    #[default]
-    Builtin,
-}
-
 /// [`derive_sets_from`] 的结果（TS 的 `CardSetsDeriveResult` 判别联合）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardSetsDeriveResult {
     Ok {
         /// 已排序的系列码。
         sets: Vec<String>,
-        /// 回查到 set 码的卡数（诊断用）。
-        matched: usize,
     },
     Rejected {
         reason: String,
-        matched: usize,
     },
 }
 
@@ -73,18 +61,16 @@ where
     if matched < min_matched {
         return CardSetsDeriveResult::Rejected {
             reason: format!("matched {matched} < {min_matched}"),
-            matched,
         };
     }
     if sets.len() < CARD_SETS_MIN_DISTINCT || sets.len() > CARD_SETS_MAX_DISTINCT {
         return CardSetsDeriveResult::Rejected {
             reason: format!("distinct sets {} out of range", sets.len()),
-            matched,
         };
     }
     let mut out: Vec<String> = sets.into_iter().collect();
     out.sort();
-    CardSetsDeriveResult::Ok { sets: out, matched }
+    CardSetsDeriveResult::Ok { sets: out }
 }
 
 /* ---------------- 官网卡牌库：当前标准合法卡 ---------------- */
@@ -216,28 +202,6 @@ pub fn decode_card_sets_cache(text: &str) -> Option<CardSetsCache> {
     })
 }
 
-/* ---------------- 诊断 ---------------- */
-
-/// 单个卡池的来源与派生诊断。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CardSetsPoolStatus {
-    pub source: CardSetsSource,
-    /// 当前生效的系列码（已排序）。
-    pub sets: Vec<String>,
-    pub matched: Option<i64>,
-    /// 最近一次派生失败的原因。
-    pub last_error: Option<String>,
-    /// 累计派生失败次数。
-    pub failures: i64,
-}
-
-/// 两套卡池的诊断（TS 的 `CardSetsStatus`）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CardSetsStatus {
-    pub standard: CardSetsPoolStatus,
-    pub arena: CardSetsPoolStatus,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,18 +216,19 @@ mod tests {
             STANDARD_SETS_MIN_MATCHED,
         );
         match &ok {
-            CardSetsDeriveResult::Ok { sets, matched } => {
-                assert_eq!(matched, &500);
+            CardSetsDeriveResult::Ok { sets } => {
                 assert_eq!(sets.len(), 5);
                 assert!(sets.windows(2).all(|w| w[0] <= w[1]), "必须排序");
             }
             other => panic!("应派生成功：{other:?}"),
         }
         // 命中太少
-        assert!(matches!(
+        assert_eq!(
             derive_sets_from(vec![1i64, 2], |_| Some("A".into()), 10),
-            CardSetsDeriveResult::Rejected { .. }
-        ));
+            CardSetsDeriveResult::Rejected {
+                reason: "matched 2 < 10".into()
+            }
+        );
         // 系列数越界
         assert!(matches!(
             derive_sets_from(ids.clone(), |i| Some(format!("SET_{i}")), 100),
@@ -277,17 +242,27 @@ mod tests {
 
     #[test]
     fn derive_skips_unresolvable_cards() {
-        let r = derive_sets_from(
-            vec![1i64, 2, 3, 4],
-            |i| match i {
+        let set_of = |i: &i64| -> Option<String> {
+            match i {
                 1 => Some("A".into()),
                 2 => Some("B".into()),
                 3 => Some("C".into()),
                 _ => None,
-            },
-            3,
+            }
+        };
+        assert_eq!(
+            derive_sets_from(vec![1i64, 2, 3, 4], set_of, 3),
+            CardSetsDeriveResult::Ok {
+                sets: vec!["A".into(), "B".into(), "C".into()]
+            }
         );
-        assert!(matches!(r, CardSetsDeriveResult::Ok { matched: 3, .. }));
+        assert_eq!(
+            derive_sets_from(vec![1i64, 2, 3, 4], set_of, 4),
+            CardSetsDeriveResult::Rejected {
+                reason: "matched 3 < 4".into()
+            },
+            "回查不到的卡不计入命中数"
+        );
     }
 
     #[test]

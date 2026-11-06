@@ -3106,21 +3106,30 @@ mod tests {
         })
     }
 
-    /// 写一份衍生关系文件并把 mtime 钉到 `mtime_s`（epoch 秒）。`entries` 条母卡各带一张衍生卡。
+    /// 写一份衍生关系文件（带必填的构筑事实）并把 mtime 钉到 `mtime_s`（epoch 秒）。
+    /// `entries` 条母卡各带一张衍生卡。
     fn write_related(path: &std::path::Path, entries: usize, mtime_s: u64) {
         let mut children = serde_json::Map::new();
         let mut parents = serde_json::Map::new();
+        let mut covered = Vec::new();
         for i in 0..entries {
             let parent = 1000 + i as i64;
             let kid = 2000 + i as i64;
             children.insert(parent.to_string(), json!([kid]));
             parents.insert(kid.to_string(), json!(parent));
+            covered.extend([parent, kid]);
         }
+        covered.sort_unstable();
+        let construction = json!({
+            "v": 1, "source": "test", "revision": "test", "covered": covered, "cards": {}
+        });
         std::fs::create_dir_all(path.parent().expect("父目录")).expect("建目录");
         std::fs::write(
             path,
-            serde_json::to_string(&json!({ "children": children, "parents": parents }))
-                .expect("序列化"),
+            serde_json::to_string(
+                &json!({ "children": children, "parents": parents, "construction": construction }),
+            )
+            .expect("序列化"),
         )
         .expect("写关系");
         let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime_s);
@@ -3173,7 +3182,7 @@ mod tests {
         );
         let paths = StorePaths::new(&user, &bundled);
         let db = super::new_cards_db(&paths, &Default::default(), &Default::default());
-        assert_eq!(db.related_entry_count(), 4, "TS 版写下的较新缓存胜出");
+        assert_eq!(db.related_entry_count(), 4, "较新的用户缓存胜出");
         assert_eq!(
             super::user_related_file(&paths),
             user.join("cards").join("related-cards.json")
