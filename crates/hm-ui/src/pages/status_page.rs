@@ -735,6 +735,11 @@ fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) 
     }
 }
 
+/// 页脚「独占全屏下悬浮层无法显示」只在宿主确认独占全屏时露出（IR2-G-21）；首帧前收起
+fn footer_tip_hidden(page: Option<&StatusPageVM>) -> bool {
+    !page.is_some_and(|p| p.footer_tip)
+}
+
 /* ───────────────────────── 页面 ───────────────────────── */
 
 /// 状态页（`?page=main` 的 `Tab::Status`）。
@@ -761,8 +766,7 @@ pub fn StatusPage() -> impl IntoView {
         .map(|g| group_view(env, g, page, ready, lang, http))
         .map(IntoAny::into_any)
         .collect_view();
-    // 页脚「独占全屏下悬浮层无法显示」：只在窗口模式未知 / 独占全屏时出现（IR2-G-21）；首帧前照 index.html 露出
-    let tip_hidden = move || page.with(|p| p.as_ref().is_some_and(|p| !p.footer_tip));
+    let tip_hidden = move || page.with(|p| footer_tip_hidden(p.as_ref()));
     view! {
         <section
             id="tab-status"
@@ -871,6 +875,15 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(shown, expect_shown);
+    }
+
+    #[test]
+    fn footer_tip_shows_only_when_host_says_so() {
+        assert!(footer_tip_hidden(None), "首帧前收起");
+        let mut page = StatusPageVM::default();
+        assert!(footer_tip_hidden(Some(&page)));
+        page.footer_tip = true;
+        assert!(!footer_tip_hidden(Some(&page)));
     }
 
     fn vm_row(id: &str, tone: StatusTone, text: UiText) -> StatusPageRowVM {
