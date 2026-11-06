@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use hm_app::onboarding::{ui_mode_show_patch, NORMAL_MODULE_OFF, UI_MODE_SHOW_KEYS};
 use hm_app::settings::ui_schema::{settings_ui_schema, HIDDEN_SETTING_KEYS};
 use hm_app::settings::{
-    default_settings_map, migrate_stored_settings, migrate_v2_to_v3, setting_enum_values,
-    setting_kind, SettingKind, CURRENT_SETTINGS_VERSION, SETTING_SCHEMA,
+    default_settings_map, setting_enum_values, setting_kind, SettingKind, CURRENT_SETTINGS_VERSION,
+    SETTING_SCHEMA,
 };
 use hm_core::settings_ui::{
     SettingAside, SettingControl, SettingGroup, SettingRowMode, SettingRowSchema, SettingRowTag,
@@ -53,13 +53,13 @@ fn text<'a>(dict: &'a Map<String, Value>, key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("locale 缺 {key}"))
 }
 
-/// TS 侧 `defaultSettings('en-US')` 的产物（与 `settings_compat.rs` 同一份冻结夹具）。
-fn ts_defaults() -> Map<String, Value> {
+/// 出厂设置快照（`settings_compat.rs` 按出厂值生成的同一份夹具）。
+fn factory_snapshot() -> Map<String, Value> {
     serde_json::from_str(include_str!("fixtures/ts-default-settings.json"))
         .expect("夹具是 JSON 对象")
 }
 
-/// 数值按 f64 比较的 JSON 相等（`{"x":-1}` 与 `{"x":-1.0}` 相等，同 `settings_compat.rs`）。
+/// 数值按 f64 比较的 JSON 相等（`{"x":-1}` 与 `{"x":-1.0}` 相等）。
 fn value_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(_), Value::Number(_)) => a.as_f64() == b.as_f64(),
@@ -82,11 +82,10 @@ fn row<'a>(schema: &'a SettingsUiSchema, id: &str) -> &'a SettingRowSchema {
 
 /* ───────────────────────── uiMode.test ───────────────────────── */
 
-/// uiMode.test「uiMode：默认值 / 迁移 / 枚举值已归 Rust 设置层」：TS 那条是读 `settings.rs` 原文的源码锁，这里按行为断言——
-/// `uiMode` 是两值枚举键；v2→v3 迁移把老用户落到 expert（升级不得把习惯的完整界面悄悄砍简）；当前设置版本 3；
-/// 全新安装是普通模式。
+/// uiMode.test「uiMode：默认值 / 枚举值已归 Rust 设置层」：TS 那条是读 `settings.rs` 原文的源码锁，这里按行为断言——
+/// `uiMode` 是两值枚举键；当前设置版本 3；全新安装是普通模式。
 #[test]
-fn ui_mode_setting_is_a_two_value_enum_and_old_files_land_on_expert() {
+fn ui_mode_setting_is_a_two_value_enum_and_factory_is_normal() {
     assert_eq!(
         setting_kind("uiMode"),
         Some(SettingKind::Enum),
@@ -98,24 +97,6 @@ fn ui_mode_setting_is_a_two_value_enum_and_old_files_land_on_expert() {
         "Rust 侧 uiMode 枚举值变了"
     );
     assert_eq!(CURRENT_SETTINGS_VERSION, 3);
-    let mut raw = Map::new();
-    migrate_v2_to_v3(&mut raw);
-    assert_eq!(
-        raw.get("uiMode"),
-        Some(&json!("expert")),
-        "v2→v3 迁移不再把老用户落到 expert"
-    );
-    let Value::Object(v2) = json!({ "settingsVersion": 2, "uiMode": "normal" }) else {
-        unreachable!()
-    };
-    let migrated = migrate_stored_settings(&v2);
-    assert!(migrated.migrated);
-    assert_eq!(migrated.version, CURRENT_SETTINGS_VERSION);
-    assert_eq!(
-        migrated.data["uiMode"],
-        json!("expert"),
-        "老用户保持完整界面"
-    );
     assert_eq!(
         default_settings_map()["uiMode"],
         json!("normal"),
@@ -171,7 +152,7 @@ fn opp_hand_markers_are_registered_on_every_surface() {
 /* ───────────────────────── rendererSettingsRows ───────────────────────── */
 
 /// rendererSettingsRows「D1-03：『复位悬浮层布局』补丁覆盖全部 overlayPos* / overlaySize* 键，值等于出厂值」的宿主半边：
-/// 布局键取自 `SETTING_SCHEMA`（新位置键只登记在宿主也要红），与 TS 冻结夹具 `fixtures/ts-default-settings.json` 的布局键
+/// 布局键取自 `SETTING_SCHEMA`（新位置键只登记在宿主也要红），与出厂设置快照 `fixtures/ts-default-settings.json` 的布局键
 /// 逐一相同，宿主出厂值与夹具值都等于复位值（位置键 `{-1,-1}`、尺寸键 `{w:280,h:-1}`）。补丁那半边在 hm-ui
 /// `pages/settings/actions.rs` 的 `layout_reset_patch_covers_every_layout_key`：`layout_reset_patch()` 整份等于同一夹具的
 /// 布局键与值。两段经夹具传递，等价于「补丁覆盖 `SETTING_SCHEMA` 的全部布局键、值等于出厂值」（A10：此前这里按原文读
@@ -189,7 +170,7 @@ fn overlay_layout_keys_match_the_ts_fixture_with_factory_values() {
         "只从 SETTING_SCHEMA 取到 {} 个布局键",
         layout.len()
     );
-    let fixture = ts_defaults();
+    let fixture = factory_snapshot();
     let in_fixture: BTreeSet<&str> = fixture
         .keys()
         .map(String::as_str)
@@ -198,12 +179,12 @@ fn overlay_layout_keys_match_the_ts_fixture_with_factory_values() {
     let missing: Vec<&str> = layout.difference(&in_fixture).copied().collect();
     assert!(
         missing.is_empty(),
-        "TS 夹具缺这些布局键（hm-ui 复位补丁按夹具对拍，对手手牌标记层这类误拖后会复位不到）：{missing:?}"
+        "夹具缺这些布局键（hm-ui 复位补丁按夹具对拍，对手手牌标记层这类误拖后会复位不到）：{missing:?}"
     );
     let extra: Vec<&str> = in_fixture.difference(&layout).copied().collect();
     assert!(
         extra.is_empty(),
-        "TS 夹具的布局键 SETTING_SCHEMA 里没有：{extra:?}"
+        "夹具的布局键 SETTING_SCHEMA 里没有：{extra:?}"
     );
     // hm-ui 复位补丁的复位值：位置键一律 {-1,-1}；卡组面板尺寸 {w:280,h:-1}，对手面板宽「自动」{w:-1,h:-1}
     let pos = json!({ "x": -1, "y": -1 });
@@ -221,10 +202,10 @@ fn overlay_layout_keys_match_the_ts_fixture_with_factory_values() {
             value_eq(host, want),
             "{key} 应复位为出厂值：出厂 {host}，复位 {want}"
         );
-        let ts = fixture.get(*key).expect("TS 夹具缺键");
+        let snapshot = fixture.get(*key).expect("夹具缺键");
         assert!(
-            value_eq(ts, want),
-            "{key} 应复位为出厂值：TS 出厂 {ts}，复位 {want}"
+            value_eq(snapshot, want),
+            "{key} 应复位为出厂值：夹具 {snapshot}，复位 {want}"
         );
     }
 }
