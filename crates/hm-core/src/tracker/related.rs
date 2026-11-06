@@ -27,6 +27,7 @@ use crate::rules::gen_pool::{
 use crate::rules::pools::{card_matches_draw_pool, draw_pool_card_of, DrawPoolFilter};
 use crate::types::{
     AffectKind, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, GraveKind, MatchSide, OracleKind,
+    PoolSource,
 };
 
 use super::model::{DeckEntry, GraveEntry};
@@ -318,6 +319,14 @@ pub struct DeckAffectRelated {
     /// 相关区域中证据不足、可能也受影响的张数；不代表已确认命中规则。
     /// 我方 `includeDeck` 即使为 0 也保留，区分「已知没有未知牌」和未提供此计数。
     pub unknown_count: Option<i64>,
+    /// 只有手牌来源的加成类填 `Hand`（界面据此用“会加成的手牌”标题）；减费类不填，保留原措辞。
+    pub pool_source: Option<PoolSource>,
+}
+
+/// 手牌来源规则的 `pool_source`：只有加成类标出手牌。
+#[must_use]
+pub fn hand_affect_pool_source(affect: AffectKind) -> Option<PoolSource> {
+    (affect == AffectKind::Buff).then_some(PoolSource::Hand)
 }
 
 /// TS `resolveDeckAffectRelated`：手牌减费 / 加成优先于抽牌池。
@@ -351,6 +360,7 @@ pub fn resolve_deck_affect_related(
                 affect_kind: Some(rule.affect),
                 cards,
                 unknown_count: unknown,
+                pool_source: hand_affect_pool_source(rule.affect),
             }));
         }
         if let Some(draw) = draw_filter.filter(|_| has_imported_deck) {
@@ -359,6 +369,7 @@ pub fn resolve_deck_affect_related(
                 affect_kind: None,
                 cards: remaining_draw(draw),
                 unknown_count: None,
+                pool_source: None,
             }));
         }
         return Some(None);
@@ -372,6 +383,7 @@ pub fn resolve_deck_affect_related(
             affect_kind: affect.map(|a| a.affect),
             cards: remaining_draw(draw),
             unknown_count: None,
+            pool_source: None,
         }));
     }
     if let Some(rule) = affect.filter(|a| a.source == DeckAffectSource::Deck) {
@@ -387,6 +399,7 @@ pub fn resolve_deck_affect_related(
             affect_kind: Some(rule.affect),
             cards,
             unknown_count: None,
+            pool_source: None,
         }));
     }
     None

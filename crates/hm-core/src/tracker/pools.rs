@@ -136,14 +136,15 @@ impl Tracker {
                 if side == MatchSide::Opp {
                     return None;
                 }
+                // 主人类型未登记时不知道备牌区怎么取用，与卡组面板一样不列出（U-7）。
+                let kind = self.sideboard_kind_of(owner_dbf)?;
                 let mut cards: Vec<crate::cards_db::CardData> = self
                     .sideboards
                     .get(&owner_dbf)
                     .map(|m| {
                         m.iter()
                             .filter(|(dbf, count)| {
-                                self.sideboard_kind_of(owner_dbf)
-                                    != Some(crate::rules::deck_model::SideboardKind::Separate)
+                                kind != crate::rules::deck_model::SideboardKind::Separate
                                     || self.sideboard_taken(owner_dbf, **dbf) < **count
                             })
                             .filter_map(|(dbf, _)| self.cards.get_by_dbf(*dbf).cloned())
@@ -195,6 +196,7 @@ impl Tracker {
                 kind: r.kind,
                 affect_kind: r.affect_kind,
                 unknown_count: r.unknown_count,
+                pool_source: r.pool_source,
                 cards: r
                     .cards
                     .iter()
@@ -413,6 +415,7 @@ impl Tracker {
                     affect_kind: Some(hand.affect),
                     cards,
                     unknown_count: (unknown > 0).then_some(unknown),
+                    pool_source: super::related::hand_affect_pool_source(hand.affect),
                 }));
             }
             if draw.is_none() {
@@ -444,6 +447,7 @@ impl Tracker {
                 .map(|r| r.affect),
             cards,
             unknown_count: (unknown > 0).then_some(unknown),
+            pool_source: None,
         }))
     }
 

@@ -15,7 +15,7 @@
 //! 卡文，说明这条规则凭什么这么写。
 
 use hm_core::cards_db::CardData;
-use hm_core::deckstring::{encode_deckstring, DeckDefinition};
+use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
 use hm_core::events::PowerEvent;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::MapCardsDb;
@@ -215,6 +215,43 @@ fn hand_affect_lists_matching_hand_cards() {
     assert_eq!(vm.kind, DynamicRelatedKind::Affected);
     assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
     assert_eq!(names(&vm), vec!["S_1"], "只列法术，随从不受预备影响");
+}
+
+/// UI-15：手牌来源的加成类（`SW_315`）标出手牌来源，界面据此用“会加成的手牌”标题；
+/// 减费类（`EX1_145`）不标，保留原措辞。
+#[test]
+fn hand_buff_blocks_carry_the_hand_pool_source() {
+    let mut t = tracker();
+    start(&mut t);
+    t.cs.my_hand.insert(11, "S_1".into());
+    t.cs.my_hand.insert(12, "M_1".into());
+    let buff = t.dynamic_related("SW_315").expect("应出加成列表");
+    assert_eq!(buff.affect_kind, Some(AffectKind::Buff));
+    assert_eq!(names(&buff), vec!["M_1"]);
+    assert_eq!(buff.pool_source, Some(PoolSource::Hand));
+    let reduce = t.dynamic_related("EX1_145").expect("应出减费列表");
+    assert_eq!(reduce.pool_source, None);
+}
+
+/// TRK-08（U-7）：备牌区主人的类型没在 deckModel 里登记时，不知道备牌怎么取用，
+/// 和卡组面板一样不列出。
+#[test]
+fn unregistered_sideboard_owner_lists_nothing() {
+    let mut t = tracker();
+    start(&mut t);
+    let def = DeckDefinition {
+        format: 2,
+        heroes: vec![637],
+        cards: vec![(102, 1)],
+        sideboards: vec![SideboardCard {
+            card: 101,
+            owner: 102,
+            count: 1,
+        }],
+    };
+    let code = encode_deckstring(&def).expect("编码卡组码");
+    t.set_active_deck(&code).expect("导入卡组码");
+    assert!(t.dynamic_related("M_2").is_none());
 }
 
 /// `LOOT_211`：只有抽牌池规则 `{ type: MINION }`。
