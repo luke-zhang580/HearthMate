@@ -1,11 +1,11 @@
-//! 「禁止进包」清单（IR2-H-16；r14-xtask-port 自 JS 版移植，JS 版已随 de-npm 删除）——随包资源映射与前端产物里
-//! 不得混进测试夹具、测试文件、测试目录、sourcemap、对拍向量。体积闸只看总量，`fixtures/` 误进 resources 时安装包
-//! 仍在上限以内，所以另按路径形状拦。`stage-tauri` 用（以后 verify-bundle 也用）。
+//! 「禁止进包」清单——随包资源映射与前端产物里不得混进测试夹具、测试文件、测试目录、sourcemap、对拍向量
+//! （IR2-H-16）。体积闸只看总量，`fixtures/` 误进 resources 时安装包仍在上限以内，所以另按路径形状拦。
+//! `stage-tauri` 与 `verify-production-build` 共用。
 
 use regex::Regex;
 
-/// 每条：（正则源码, 是否带 JS 的 `i` 标志, 原因）。正则源码与 JS 版逐字相同（只是 `\/` 写成 `/`）；`i` 标志编成
-/// `(?i-u:…)`——ASCII 大小写折叠，与 JS 非 Unicode 模式的 `i` 对 ASCII 模式同口径（不让 `s` 匹配 U+017F）。
+/// 每条：（正则源码, 是否带 `i` 标志, 原因）。`i` 标志编成 `(?i-u:…)`：只折叠 ASCII 大小写（不让 `s` 匹配
+/// U+017F）。
 const FORBIDDEN_BUNDLE_RULES: [(&str, bool, &str); 5] = [
     (r"(^|/)fixtures(/|$)", false, "测试夹具（fixtures/）"),
     (r"(^|/)src/test(/|$)", false, "测试目录（src/test）"),
@@ -53,7 +53,7 @@ pub fn forbidden_bundle_paths<S: AsRef<str>>(paths: &[S]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// 同 src/test/installerHardening.test.ts「IR2-H-16」的样本。
+    /// 禁止进包规则的正反样本（IR2-H-16）。
     #[test]
     fn forbidden_paths_follow_vectors() {
         let got = forbidden_bundle_paths(&[

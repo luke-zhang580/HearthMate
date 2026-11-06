@@ -4,9 +4,9 @@
 //! pub fn run(args: &[String]) -> crate::Result<std::process::ExitCode>
 //! ```
 //!
-//! `args` 是任务名之后的命令行参数（与 JS 版 `process.argv.slice(2)` 对应）。
+//! `args` 是任务名之后的命令行参数。
 
-// 门禁类（x0-xtask-a）
+// 门禁类
 pub mod dead_pub_fns;
 pub mod golden_diff;
 pub mod i18n_audit;
@@ -15,7 +15,7 @@ pub mod lint_attrs;
 pub mod ui_size;
 pub mod versions;
 
-// 生成 / 构建类（x0-xtask-b）
+// 生成 / 构建类
 pub mod build_assemble_snapshot;
 pub mod build_cards_snapshot;
 pub mod build_genpool;
@@ -30,10 +30,10 @@ pub mod stage_tauri;
 pub mod verify_production_build;
 pub mod verify_restore;
 
-// 去 npm（r15-xtask-finish）：没有 JS 版的新任务
+// 去 npm 判据、用例数下限与推送前的门禁组合
 pub mod de_npm_check;
 pub mod min_tests;
 pub mod pre_push;
 
-// WP-2C（r15）：业务下沉与解环的防回退，同样没有 JS 版
+// 业务下沉与解环的防回退
 pub mod mod_cycles;

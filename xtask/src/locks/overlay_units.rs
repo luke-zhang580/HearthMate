@@ -1,10 +1,9 @@
-//! 悬浮层模块级用例里的 CSS / 文案源码锁（r15 规约 §2.4 C 类）：`overlayPlacement`（G32–G35）、`overlayR5Units`
-//! （G36–G39）、`overlayR7Units` 的文案两条与 IR2-F-10 / F-23 的非层叠一半、`overlayDimRowsContrast` 反证用例的
-//! 字面锁一半。依赖层叠求值（`fixtures/cssCascade` 的 `usedValue` / `winning`）的断言不在这里，交 D2。
+//! 悬浮层的 CSS / 文案源码锁：落位与锁定态（G32–G35）、告警行 / 教练行 / 推荐胶囊 / 环境区卡名（G36–G39）、
+//! 解锁态角标的非层叠一半（IR2-F-10 / F-23）与两条文案、压暗行对比度反证的字面锁一半。依赖层叠求值的断言不在
+//! 这里，归台账 D2 类。
 //!
-//! 改锚：三枚拖柄表 `OVERLAY_DRAG_HANDLE_SELS`（TS `shared/overlay/geometry.ts`）→ hm-ui
-//! `crates/hm-ui/src/overlay/geometry.rs` 的同名常量（同一张表，命中矩形与锁定态隐藏规则两侧共用）；
-//! `overlay.html` 静态标题行 → hm-ui 三个标题行组件。
+//! 三枚拖柄表读 hm-ui `crates/hm-ui/src/overlay/geometry.rs` 的 `OVERLAY_DRAG_HANDLE_SELS`（同一张表，命中矩形与
+//! 锁定态隐藏规则两侧共用）；标题行读 hm-ui 三个标题行组件。
 
 use serde_json::{Map, Value};
 
@@ -14,7 +13,7 @@ use super::{
 };
 use crate::util::js_re;
 
-/// overlayPlacement 的 `ruleBody`：从行首精确匹配 `\n<选择器> {`（免得命中 `.a .b {` 里的 `.b {`），返回从那里到
+/// 按行首取规则体：从行首精确匹配 `\n<选择器> {`（免得命中 `.a .b {` 里的 `.b {`），返回从那里到
 /// 其后第一个 `}` 之前的文本（含选择器本身）。
 fn rule_at_line<'a>(css: &'a str, selector_line: &str) -> &'a str {
     let at = css
@@ -24,7 +23,7 @@ fn rule_at_line<'a>(css: &'a str, selector_line: &str) -> &'a str {
     &css[at..end]
 }
 
-/// overlayR5Units 的 `ruleBody`：先去注释，按首次出现取规则体（选择器须写全）。
+/// 先去注释，按首次出现取规则体（选择器须写全）。
 fn rule_body_nc(css: &str, head: &str) -> String {
     let src = strip_block_comments(css, "");
     let at = src
@@ -40,9 +39,9 @@ fn locales() -> (Map<String, Value>, Map<String, Value>) {
     (locale("zh-CN"), locale("en-US"))
 }
 
-/* ───────────────────────── overlayPlacement ───────────────────────── */
+/* ───────────────────────── 落位与锁定态 ───────────────────────── */
 
-/// overlayPlacement「D-8：锁定态三枚拖柄淡出且不接指针、拉伸把手收起；Alt 临时交互给面板描边」（G32）
+/// 锁定态三枚拖柄淡出且不接指针、拉伸把手收起；Alt 临时交互给面板描边（D-8，G32）。
 #[test]
 fn d_8_locked_drag_handles_fade_and_grip_hides() {
     let css = read_raw(OVERLAY);
@@ -74,7 +73,7 @@ fn d_8_locked_drag_handles_fade_and_grip_hides() {
     );
 }
 
-/// UI-06：面板高度按缩放前坐标写；奥秘候选独立按视口、字号与用户倍率缩放一次。
+/// 面板高度按缩放前坐标写；奥秘候选独立按视口、字号与用户倍率缩放一次（UI-06）。
 #[test]
 fn ui_06_panel_max_height_and_secret_font_scale() {
     let css = read_raw(OVERLAY);
@@ -101,7 +100,7 @@ fn ui_06_panel_max_height_and_secret_font_scale() {
     );
 }
 
-/// overlayPlacement「IR-F-02：独立面板窗整窗兜底可拖——面板被藏（非本模式 / 数据未到）时也不是拖不动的空白窗」（G34）
+/// 独立面板窗整窗兜底可拖——面板被藏（非本模式 / 数据未到）时也不是拖不动的空白窗（IR-F-02，G34）。
 #[test]
 fn ir_f_02_solo_window_drag_region_fallback() {
     let css = read_raw(OVERLAY);
@@ -122,7 +121,7 @@ fn ir_f_02_solo_window_drag_region_fallback() {
     }
 }
 
-/// overlayPlacement「IR-F-03：独立面板窗的设置提示与实际行为一致（按模式分窗、全屏层保留贴屏部件）」（G35）
+/// 独立面板窗的设置提示与实际行为一致（按模式分窗、全屏层保留贴屏部件；IR-F-03，G35）。
 #[test]
 fn ir_f_03_extra_windows_hint_matches_behavior() {
     let (zh, en) = locales();
@@ -139,10 +138,10 @@ fn ir_f_03_extra_windows_hint_matches_behavior() {
     must(en_hint, "(?i)mulligan", en_hint);
 }
 
-/* ───────────────────────── overlayR5Units ───────────────────────── */
+/* ───────────────────────── 告警行、教练行与推荐胶囊 ───────────────────────── */
 
-/// overlayR5Units「IR-F-12：告警行正文不再按 12 个 UTF-16 单元硬截，截断交给 CSS 按宽度省略」的样式一半（G36）。
-/// 前一半（`renderAlertLine` 不截字）是 TS 渲染逻辑，不在本族。
+/// 告警行正文不再按 12 个 UTF-16 单元硬截，截断交给 CSS 按宽度省略：这里锁样式一半（IR-F-12，G36）。
+/// 渲染层不截字的那一半不在这里。
 #[test]
 fn ir_f_12_alert_line_ellipsis_by_css() {
     // 宽度截断的前提：行 nowrap + overflow:hidden，正文可收缩（min-width:0）且带省略号
@@ -160,7 +159,7 @@ fn ir_f_12_alert_line_ellipsis_by_css() {
     );
 }
 
-/// overlayR5Units「IR-F-19：教练行 / 设置提示按实际把手写「右下角」，锁定提示写全三条解锁路径（含锁定热键）」（G37）
+/// 教练行 / 设置提示按实际把手写「右下角」，锁定提示写全三条解锁路径（含锁定热键；IR-F-19，G37）。
 #[test]
 fn ir_f_19_grip_is_bottom_right_and_unlock_paths_listed() {
     // 实现只有右下角 16px 把手（.resize-grip），没有「拖右缘 / 下缘」的边
@@ -198,12 +197,12 @@ fn ir_f_19_grip_is_bottom_right_and_unlock_paths_listed() {
         must(e, "(?i)tray menu", key);
         must(e, "(?i)main window", key);
         assert!(e.contains(en_lock), "en {key} lacks the lock hotkey");
-        // 整层显隐热键（Alt+H）不是锁定键：不得写成「按热键解锁」（F2-02，overlayEntryDom 同锁）
+        // 整层显隐热键（Alt+H）不是锁定键：不得写成「按热键解锁」（F2-02）
         must_not(z, r"Alt\+H|热键解锁", key);
     }
 }
 
-/// overlayR5Units「IR-F-14：竞技场「推荐」胶囊只在一处定义，高度随 vh 字号走（不再钉 18px，4K 下字高溢出底色）」（G38）
+/// 竞技场「推荐」胶囊只在一处定义，高度随 vh 字号走（不再钉 18px，4K 下字高溢出底色；IR-F-14，G38）。
 #[test]
 fn ir_f_14_arena_badge_single_rule_sized_by_vh() {
     // 只看常规层：@media（forced-colors 兜底）里的同名选择器是有意的条件覆盖
@@ -246,24 +245,24 @@ fn ir_f_14_arena_badge_single_rule_sized_by_vh() {
     must(&badge, r"top: -0\.8vh;", "胶囊置格顶");
 }
 
-/// overlayR5Units「IR-F-10 收口：环境区单列之后卡名 chip 上限为整行宽，不再按 120px 把英文卡名截成省略号」（G39）
+/// 环境区单列之后卡名 chip 上限为整行宽，不再按 120px 把英文卡名截成省略号（IR-F-10 收口，G39）。
 #[test]
 fn ir_f_10_trinket_chip_max_width_full_row() {
     let css = read_raw(OVERLAY);
     let chip = rule_body_nc(&css, ".bg-env-trinket {");
     must(&chip, "max-width: 100%;", "卡名 chip 仍有固定像素上限");
     must_not(&chip, r"max-width: \d+px;", "卡名 chip 仍有固定像素上限");
-    // 单列前提（PD 的 IR-F-10 修复）仍在：环境区是纵向 flex，不是两行按列增长的网格
+    // 单列前提（IR-F-10 的修复）仍在：环境区是纵向 flex，不是两行按列增长的网格
     let env = rule_body_nc(&css, ".bg-env {");
     must(&env, "flex-direction: column;", "环境区应单列");
     must_not(&env, "grid-auto-flow: column", "环境区仍按列增长");
 }
 
-/* ───────────────────────── overlayR7Units ───────────────────────── */
+/* ───────────────────────── 解锁态角标与文案 ───────────────────────── */
 
-/// overlayR7Units「IR2-F-10 / F-23：解锁态工具条 / 拉伸把手常显、回合计时图标用正文色；解锁态有开锁角标、锁定态有锁标」
-/// 的非层叠一半：三块面板标题行都有带说明文案键的开锁角标，说明文案两种语言都在。常显 / 色值 / 两态 display
-/// 的层叠求值交 D2。
+/// 解锁态工具条 / 拉伸把手常显、回合计时图标用正文色；解锁态有开锁角标、锁定态有锁标（IR2-F-10 / F-23）。这里锁
+/// 非层叠的一半：三块面板标题行都有带说明文案键的开锁角标，说明文案两种语言都在。常显 / 色值 / 两态 display
+/// 的层叠求值归台账 D2 类。
 #[test]
 fn ir2_f_10_f_23_title_rows_have_unlock_badge_with_tip() {
     for (file, id) in [
@@ -291,7 +290,7 @@ fn ir2_f_10_f_23_title_rows_have_unlock_badge_with_tip() {
     );
 }
 
-/// overlayR7Units「IR2-F-21：战棋今日一行英文数量不再贴在「Top 4」后（「Top 4 2」读成「前 42」）」
+/// 战棋今日一行英文数量不再贴在「Top 4」后（「Top 4 2」读成「前 42」；IR2-F-21）。
 #[test]
 fn ir2_f_21_bg_today_counts_prefixed_with_times() {
     let en = locale("en-US");
@@ -311,7 +310,7 @@ fn ir2_f_21_bg_today_counts_prefixed_with_times() {
     );
 }
 
-/// overlayR7Units「IR2-F-17 / F-13 文案：入组样本少与收起两种语言都在」
+/// 入组样本少与收起的文案两种语言都在（IR2-F-17 / F-13）。
 #[test]
 fn ir2_f_17_f_13_low_deck_sample_and_collapse_copy() {
     let (zh, en) = locales();
@@ -325,14 +324,14 @@ fn ir2_f_17_f_13_low_deck_sample_and_collapse_copy() {
     assert!(text(&zh, "arena.offerLowDeckSampleTip").contains("样本"));
 }
 
-/* ───────────────────────── overlayDimRowsContrast ───────────────────────── */
+/* ───────────────────────── 压暗行对比度 ───────────────────────── */
 
-/// overlayDimRowsContrast「IR2-F-08 / F-09：反证——修前的整行 .5 / .32 与无底场均在同一套合成口径下确实 <3:1
-/// （算术锁不是空转）」的字面锁一半：合成模型的两个前提（名牌区 shade .96、英雄行遮罩右端的不透明度）。
-/// 反证算术本身要层叠取已用尽行 / 场均的字色与底片，交 D2。
+/// 反证：修前的整行 .5 / .32 与无底场均在同一套合成口径下确实 <3:1（算术锁不是空转；IR2-F-08 / F-09）。这里锁
+/// 字面的一半：合成模型的两个前提（名牌区 shade .96、英雄行遮罩右端的不透明度）。反证算术本身要层叠取已用尽行 /
+/// 场均的字色与底片，归台账 D2 类。
 #[test]
 fn ir2_f_08_f_09_counter_proof_premises() {
-    // 合成模型的前提：名牌区 shade 恒 .96（改了这里要同步改 D2 合成口径的 PLATE）
+    // 合成模型的前提：名牌区 shade 恒 .96（改了这里要同步改台账 D2 类合成口径的 PLATE）
     must(
         &read(TOKENS),
         r"rgba\(var\(--hm-row-rgb\) / 0\.96\) 100%",

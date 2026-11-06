@@ -1,15 +1,12 @@
-//! 测试专用（r15-css-locks；用户 2026-10-08 拍板 U4 = A）：CSS / 文案源码锁从 TS（vitest / node:test 读
-//! CSS、HTML、locales 文本断言）迁成 `cargo test -p xtask` 原生用例。去 npm 之后这一族用例没有别的落点。
+//! 测试专用：CSS / 文案源码锁（读 CSS、HTML、locales 的文本断言），是 `cargo test -p xtask` 的原生用例。
 //!
 //! - 只用 xtask 已有的 regex / serde_json，不加依赖；正则一律经 [`crate::util::js_re`] 编译（写错时 panic 带模式原文）。
-//!   JS 的先行 / 后行断言（`(?![\w-])`、`(?<!-)`）regex crate 不支持，改写成消耗一个字符的等价式，逐处注明。
-//! - 文件按运行期仓库根（[`crate::util::repo_root`]，r13-xtask ①）定位，不写死路径。
-//! - 断言与 TS 原用例逐条等价：同样的文件、同样的选择器 / 文案键、同样的判据，零匹配守卫照搬（扫描面先断言非空）。
-//!   TS 用例读的 TS 渲染层源码（`src/renderer/src/**`、`src/shared/**`）与 TS 宿主页（`src/renderer/overlay.html`）
-//!   随批 5 删除（r15-del-ovl-ts），这几处「产出点 / 宿主结构」前提改锚 hm-ui 的对应源码（DOM / 类名与 TS 1:1），
-//!   逐处在用例里写明；CSS（`src/renderer/styles/*.css`）、`locales/*.json`、`icons.svg` 在批 5 之后原样保留。
+//!   先行 / 后行断言（`(?![\w-])`、`(?<!-)`）regex crate 不支持，改写成消耗一个字符的等价式，逐处注明。
+//! - 文件按运行期仓库根（[`crate::util::repo_root`]）定位，不写死路径。
+//! - 零匹配守卫：扫描面先断言非空。「产出点 / 宿主结构」一类前提读 hm-ui 的对应源码，逐处在用例里写明；其余读
+//!   CSS（`src/renderer/styles/*.css`）、`locales/*.json` 与 `icons.svg`。
 //! - 要用皮肤令牌派生（`hm_contract::skin`）算对比度的几条不在这里：它们在 `crates/hm-contract/tests/css_locks.rs`
-//!   （xtask 不为它们新增依赖）。依赖浏览器 / happy-dom 层叠求值的用例不迁，由 D2 承接。
+//!   （xtask 不为它们新增依赖）。依赖浏览器层叠求值的断言也不在这里，归台账的 D2 类（只能在浏览器里验证）。
 //! - TS 用例名 → 本模块用例名的对照表：`docs/archive/rust-ts-test-ledger.md`「CSS / 文案锁（r15-css-locks）」。
 
 use std::path::{Path, PathBuf};
@@ -44,14 +41,14 @@ fn root() -> PathBuf {
     repo_root().expect("定位仓库根")
 }
 
-/// 读仓库文件（相对仓库根），`\r\n` 归一成 `\n`（TS `readFileSync(…).replace(/\r\n/g, '\n')`）。
+/// 读仓库文件（相对仓库根），`\r\n` 归一成 `\n`。
 fn read_raw(rel: &str) -> String {
     read_text(&root().join(rel))
         .unwrap_or_else(|err| panic!("读不到 {rel}：{err}"))
         .replace("\r\n", "\n")
 }
 
-/// [`read_raw`] 加零匹配守卫的第一层：文件本身必须读到了像样的内容（UTF-16 长度 > `min`，同 TS `text.length`）。
+/// [`read_raw`] 加零匹配守卫的第一层：文件本身必须读到了像样的内容（UTF-16 长度 > `min`）。
 fn read_min(rel: &str, min: usize) -> String {
     let text = read_raw(rel);
     let len = text.encode_utf16().count();
@@ -59,7 +56,7 @@ fn read_min(rel: &str, min: usize) -> String {
     text
 }
 
-/// 大多数 TS 用例的 `read`：长度下限 1000。
+/// 大多数用例的读法：长度下限 1000。
 fn read(rel: &str) -> String {
     read_min(rel, 1000)
 }
@@ -92,8 +89,7 @@ fn strip_block_comments(s: &str, with: &str) -> String {
     js_re(r"/\*[\s\S]*?\*/").replace_all(s, with).into_owned()
 }
 
-/// 取一条规则的声明体：选择器首次出现处之后的第一个 `{` 到其后第一个 `}`（不含括号）；找不到直接失败
-/// （overlayUiLocks / tokens / overlayPanelToneSkin 的 `ruleBody`）。
+/// 取一条规则的声明体：选择器首次出现处之后的第一个 `{` 到其后第一个 `}`（不含括号）；找不到直接失败。
 fn rule_body<'a>(css: &'a str, selector: &str) -> &'a str {
     let start = css
         .find(selector)
@@ -235,8 +231,8 @@ fn rust_str_list(src: &str, head: &str, what: &str) -> Vec<String> {
 }
 
 /// hm-ui 悬浮层页按序挂的三张样式表（契约常量 `hm_contract::overlay::OVERLAY_STYLESHEETS`，`crates/hm-ui/src/boot.rs`
-/// 的 `Page::stylesheets` 直接用它；hm-ui 的 `overlay.html` 不挂静态样式表，由 `prepare_document` 按页插入）。TS 宿主页
-/// `src/renderer/overlay.html` 的 `<link>` 顺序随批 5 删除，加载顺序的前提改锚这里。
+/// 的 `Page::stylesheets` 直接用它；hm-ui 的 `overlay.html` 不挂静态样式表，由 `prepare_document` 按页插入）。
+/// 加载顺序的前提都读这里。
 fn overlay_sheet_names() -> Vec<String> {
     let names = rust_str_list(
         &read("crates/hm-contract/src/overlay.rs"),
@@ -253,7 +249,7 @@ fn overlay_sheet_names() -> Vec<String> {
 
 /// Rust 源码的轻量词法：去掉注释（换成等长空白，保留换行）后的文本，以及全部字符串字面量的内容（普通 / 原始
 /// `r#"…"#` / 字节串；转义序列换成一个空格，`"a\nb"` 不拼成 `anb`）。跳过字符字面量（`'"'`、`'\''`、`'\u{2022}'`）
-/// 与生命周期（`'a`）。同 prep `tokens.test.ts` 的 `rustStrings` 口径（逐字符走），不是完整的词法分析。
+/// 与生命周期（`'a`）。逐字符走，不是完整的词法分析。
 struct RustLex {
     code: String,
     strings: Vec<String>,

@@ -1,16 +1,12 @@
-//! 删 TS 后补锁（r15 tsport-c）：TS 用例在 `69dee951` 整体删除时，`ciWorkflows`（8 条）、`toolchainConfig`
-//! （Q1 / IR-G2-03 / Q2）、`installerHardening`（E1-11 183 / IR2-J-16 240）这 13 条工作流 / 配置锁在 xtask 里没有
-//! 落点（台账 `docs/archive/rust-ts-test-ledger.md` §0.4，原标「待迁·xtask」）。断言按 `a559ba34` 的 TS 原文逐条移植，每条
-//! 用例的文档注释写原 TS 用例名与行号；逐条去向见 `review-archive/hearthmate-2026-09-23/impl/r15/reports/tsport.md`
-//! 的「tsport-c」节。
+//! 工作流 / 配置锁：CI 触发与并组、发版隔离、供应链、出包后的体积预算、静默卸载删数据（台账
+//! `docs/archive/rust-ts-test-ledger.md` §0.4）。
 //!
 //! - 只读工作流 YAML、`.github/dependabot.yml`、`tauri.conf.json`、安装器钩子 `.nsh`，不读 `.rs`。按文本切块
 //!   （xtask 不依赖 YAML 解析器），只锁关键行。
 //! - 命令只认 `cargo xtask <任务>` 写法：JS 脚本与 npm 入口由 de-npm-check（CI 与 pre-push 都跑）拦住，不留双写法。
 //! - 安全 / 结构锁（E1-02 钉 SHA 与表达式经 env、E1-01 写权限与构建隔离、A3-06 overwrite、IR-G2-03 并组）按
-//!   全部工作流扫描，不写死作业；TS 原文点名的作业照样锁。
-//! - 原断言本身锁 npm 步骤的（Q2「npm ci --ignore-scripts」）：供应链意图在 cargo 一侧落成「解析依赖的 cargo
-//!   命令一律 --locked，`cargo xtask` 别名之前先 `cargo build --locked -p xtask`」。
+//!   全部工作流扫描，不写死作业；点名的作业照样锁。
+//! - 供应链：解析依赖的 cargo 命令一律 --locked，`cargo xtask` 别名之前先 `cargo build --locked -p xtask`（Q2）。
 
 use std::collections::BTreeSet;
 
@@ -99,9 +95,9 @@ fn grants_write(text: &str) -> bool {
     js_re(r"(?m)^[ \t]+[a-z-]+:[ \t]*write[ \t]*$|\bwrite-all\b").is_match(text)
 }
 
-/// ciWorkflows「E1-02：工作流里每个 uses: 都钉 40 位 commit SHA，行尾注释写版本」（ciWorkflows.test.ts:20）。
-/// 同 TS：全部工作流逐行扫，仓库内本地 action（`./`）不用钉、但它们自己引用的 action 一并扫；`uses:` 下限 20 处
-/// （去 npm 删掉 setup-node 后仍有 40 处上下）。
+/// 工作流里每个 uses: 都钉 40 位 commit SHA，行尾注释写版本（E1-02）。
+/// 全部工作流逐行扫，仓库内本地 action（`./`）不用钉、但它们自己引用的 action 一并扫；`uses:` 下限 20 处
+/// （现有 40 处上下）。
 #[test]
 fn e1_02_every_uses_pinned_to_commit_sha_with_version_comment() {
     let line_re = js_re(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$");
@@ -133,7 +129,7 @@ fn e1_02_every_uses_pinned_to_commit_sha_with_version_comment() {
     assert!(seen >= 20, "只找到 {seen} 处 uses:，解析口径可能坏了");
 }
 
-/// ciWorkflows「E1-02：dependabot 每周检查 github-actions 升级」（ciWorkflows.test.ts:48）。逐条照搬。
+/// dependabot 每周检查 github-actions 升级（E1-02）。
 #[test]
 fn e1_02_dependabot_checks_github_actions_weekly() {
     let text = read_raw(".github/dependabot.yml");
@@ -150,9 +146,8 @@ fn e1_02_dependabot_checks_github_actions_weekly() {
     must(&text, r"interval:\s*weekly", "github-actions 升级按周检查");
 }
 
-/// ciWorkflows「E1-01：release 拆成只读的 build 与只管发布的 publish」（ciWorkflows.test.ts:123）的子断言「tag 名经
-/// env 进脚本（E1-02）：run: 块里不直接内插 github.ref_name」，按全部工作流扫：任何 `run:` 脚本都不直接内插
-/// `${{ … }}`（tag / 分支名 / PR 字段可被推送方控制，内插进脚本就是注入面），一律经 `env:` 传入再用 `"$VAR"`。
+/// tag 名经 env 进脚本，按全部工作流扫：任何 `run:` 脚本都不直接内插 `${{ … }}`（tag / 分支名 / PR 字段可被推送方
+/// 控制，内插进脚本就是注入面），一律经 `env:` 传入再用 `"$VAR"`（E1-02；E1-01 发版隔离的子断言）。
 /// 读原文（不去注释）：`${{ }}` 在 shell 注释里同样会被 Actions 先展开。A3-02 那三步「脚本里不直接内插表达式」也由这条覆盖。
 /// 本地 composite action 的 `run:` 同样跑在调用方作业里，一并扫。
 #[test]
@@ -178,8 +173,8 @@ fn e1_02_run_scripts_take_expressions_via_env_only() {
     );
 }
 
-/// ciWorkflows「A3-06：每个 upload-artifact 步骤都允许覆盖同名产物（重跑失败作业不撞 409）」（ciWorkflows.test.ts:58）。
-/// 同 TS 扫全部工作流；去掉注释行再看（注释里的 `overwrite: true` 不算）。下限 4 处。
+/// 每个 upload-artifact 步骤都允许覆盖同名产物（重跑失败作业不撞 409；A3-06）。
+/// 扫全部工作流；去掉注释行再看（注释里的 `overwrite: true` 不算）。下限 4 处。
 #[test]
 fn a3_06_every_upload_artifact_step_overwrites() {
     let upload = js_re(r"uses:\s*actions/upload-artifact@");
@@ -204,9 +199,8 @@ fn a3_06_every_upload_artifact_step_overwrites() {
     assert!(uploads >= 4, "只找到 {uploads} 个 upload-artifact 步骤");
 }
 
-/// ciWorkflows「A3-02：windows 装包不传 /D=，安装目录读安装器写的注册表，smoke / replay / 卸载同源」
-/// （ciWorkflows.test.ts:71）。装包与三步取输出照搬（rust.yml）；「递归列目录带 -ErrorAction SilentlyContinue」
-/// 扩到全部工作流。
+/// windows 装包不传 /D=，安装目录读安装器写的注册表，smoke / replay / 卸载同源（A3-02）。装包与三步取输出锁
+/// rust.yml；「递归列目录带 -ErrorAction SilentlyContinue」扩到全部工作流。
 #[test]
 fn a3_02_windows_install_reads_install_dir_from_registry() {
     let steps = step_blocks(&read_raw(RUST_YML));
@@ -265,9 +259,9 @@ fn a3_02_windows_install_reads_install_dir_from_registry() {
     }
 }
 
-/// ciWorkflows「E1-05：cfg(windows) 代码进 lint 门禁（ubuntu 交叉 clippy x86_64-pc-windows-gnu，-D warnings）」
-/// （ciWorkflows.test.ts:101）。TS 按整份 rust.yml 匹配，这里收紧到跑交叉 clippy 的那个作业：目标、mingw 链接器与
-/// ubuntu runner 都在同一作业里。`pre_push::ci_gates_are_covered` 只把这一行登记成「CI 专属」，不断言它存在。
+/// cfg(windows) 代码进 lint 门禁（ubuntu 交叉 clippy x86_64-pc-windows-gnu，-D warnings；E1-05）：目标、mingw
+/// 链接器与 ubuntu runner 都在跑交叉 clippy 的同一作业里。`pre_push::ci_gates_are_covered` 只把这一行登记成
+/// 「CI 专属」，不断言它存在。
 #[test]
 fn e1_05_cfg_windows_code_goes_through_cross_clippy_gate() {
     let gate = "run: cargo clippy --locked --target x86_64-pc-windows-gnu --workspace --all-targets --all-features -- -D warnings";
@@ -293,10 +287,10 @@ fn e1_05_cfg_windows_code_goes_through_cross_clippy_gate() {
     );
 }
 
-/// ciWorkflows「E1-01：release 拆成只读的 build 与只管发布的 publish，写权限不和构建代码同作业」
-/// （ciWorkflows.test.ts:123）的通用部分，按全部工作流扫：工作流级权限只读；任何授予写权限的作业都要 `needs:`
-/// 别的作业、自己不检出、不跑 cargo；有这种作业的工作流（发版）里，检出一律 `persist-credentials: false`、
-/// 不读写缓存；`contents: write` 全仓只出现一次，且在 release.yml 的 publish 作业。
+/// release 拆成只读的 build 与只管发布的 publish，写权限不和构建代码同作业（E1-01）。通用部分按全部工作流扫：
+/// 工作流级权限只读；任何授予写权限的作业都要 `needs:` 别的作业、自己不检出、不跑 cargo；有这种作业的工作流
+/// （发版）里，检出一律 `persist-credentials: false`、不读写缓存；`contents: write` 全仓只出现一次，且在 release.yml
+/// 的 publish 作业。
 #[test]
 fn e1_01_write_permission_never_shares_a_job_with_build_code() {
     let mut contents_write: Vec<String> = Vec::new();
@@ -358,8 +352,7 @@ fn e1_01_write_permission_never_shares_a_job_with_build_code() {
     );
 }
 
-/// ciWorkflows「E1-01：release 拆成只读的 build 与只管发布的 publish，写权限不和构建代码同作业」
-/// （ciWorkflows.test.ts:123）点名 build / publish 的部分，逐条照搬（`cache: npm` 那半随 npm 删除）。
+/// release 拆成只读的 build 与只管发布的 publish，写权限不和构建代码同作业（E1-01）：点名 build / publish 的部分。
 #[test]
 fn e1_01_release_splits_readonly_build_and_publish() {
     let text = workflow(RELEASE_YML);
@@ -403,9 +396,8 @@ fn e1_01_release_splits_readonly_build_and_publish() {
     );
 }
 
-/// ciWorkflows「IR2-B-01：发版前独立按全部历史重跑金标审计（不信历史检查结论），build 等它；push 审计要完整历史」
-/// （ciWorkflows.test.ts:318）。审计命令是 `cargo xtask golden-diff`；TS 的「审计作业不跑 cargo / npm（只要 Node +
-/// git 历史）」随 xtask 化失效，改成「只读、不 continue-on-error」。
+/// 发版前独立按全部历史重跑金标审计（不信历史检查结论），build 等它；push 审计要完整历史（IR2-B-01）。审计命令是
+/// `cargo xtask golden-diff`，审计作业只读、不 continue-on-error。
 #[test]
 fn ir2_b_01_release_reruns_full_history_golden_audit() {
     let release = workflow(RELEASE_YML);
@@ -447,10 +439,9 @@ fn ir2_b_01_release_reruns_full_history_golden_audit() {
     );
 }
 
-/// ciWorkflows「IR2-H-08：#[ignore] 的性能基准有工作流跑（手动 / 每周），且不进 push 门禁与发版 ci-gate」
-/// （ciWorkflows.test.ts:334）的工作流部分。TS 另读 `crates/hm-data/tests/matches_volume.rs` 锁单页 200 条与三个探针，
-/// 是 `.rs` 源码锁，不在本模块读取面（未移植，见 tsport.md）。标题里「不进 push 门禁与 ci-gate」TS 只锁了触发器，这里
-/// 补上：别的工作流不跑这几个基准，release.yml 的 ci-gate 清单不含基准作业。
+/// #[ignore] 的性能基准有工作流跑（手动 / 每周），且不进 push 门禁与发版 ci-gate（IR2-H-08）：锁触发器，也锁别的
+/// 工作流不跑这几个基准、release.yml 的 ci-gate 清单不含基准作业。读 `crates/hm-data/tests/matches_volume.rs` 的那一半
+/// （单页 200 条与三个探针）是 `.rs` 源码锁，不在本模块读取面。
 #[test]
 fn ir2_h_08_ignored_benchmarks_run_off_the_gates() {
     let bench = workflow(BENCH_YML);
@@ -498,8 +489,8 @@ fn ir2_h_08_ignored_benchmarks_run_off_the_gates() {
     }
 }
 
-/// toolchainConfig「Q1：CI 在所有分支的 push 上触发，且 push 与 PR 归并到同一 concurrency 组」
-/// （toolchainConfig.test.ts:207）。TS 读的是 ci.yml；push 门禁是 rust.yml，按它锁触发器（concurrency 组见下一条）。
+/// CI 在所有分支的 push 上触发，且 push 与 PR 归并到同一 concurrency 组（Q1）：push 门禁是 rust.yml，按它锁触发器
+/// （concurrency 组见下一条）。
 #[test]
 fn q1_ci_runs_on_every_branch_push_and_pull_request() {
     let on =
@@ -514,9 +505,9 @@ fn q1_ci_runs_on_every_branch_push_and_pull_request() {
     );
 }
 
-/// toolchainConfig「IR-G2-03：rust.yml 的 concurrency 组同样用 github.ref_name 兜底，push 与 PR 归并」
-/// （toolchainConfig.test.ts:222）。rust.yml 照原文锁；另按全部工作流扫：凡是在全部分支 push 与 PR 上都触发的，
-/// 顶层 concurrency 组都要用 `head_ref || ref_name`（不是带 refs/heads/ 前缀的 github.ref）兜底、开 cancel-in-progress。
+/// rust.yml 的 concurrency 组同样用 github.ref_name 兜底，push 与 PR 归并（IR-G2-03）。除了锁 rust.yml，另按全部
+/// 工作流扫：凡是在全部分支 push 与 PR 上都触发的，顶层 concurrency 组都要用 `head_ref || ref_name`（不是带
+/// refs/heads/ 前缀的 github.ref）兜底、开 cancel-in-progress。
 #[test]
 fn ir_g2_03_push_and_pr_runs_share_one_concurrency_group() {
     let rust = workflow(RUST_YML);
@@ -559,8 +550,7 @@ fn ir_g2_03_push_and_pr_runs_share_one_concurrency_group() {
     );
 }
 
-/// toolchainConfig「Q2：CI 与仓库里不再有任何 Electron 面（归档到 archive/electron-ts 之后）」
-/// （toolchainConfig.test.ts:231）的 Electron 部分：工作流（去注释）里一个 electron 字样都不剩（含 electron-node 作业、
+/// CI 与仓库里不再有任何 Electron 面（Q2）：工作流（去注释）里一个 electron 字样都不剩（含 electron-node 作业、
 /// ELECTRON_RUN_AS_NODE、node_modules/electron）；仓库根没有 electron-builder / electron.vite 一类配置。
 #[test]
 fn q2_no_electron_surface_in_ci_or_repo() {
@@ -585,10 +575,9 @@ fn q2_no_electron_surface_in_ci_or_repo() {
     );
 }
 
-/// toolchainConfig「Q2：CI 与仓库里不再有任何 Electron 面」（toolchainConfig.test.ts:231）的子断言「check 作业仍然
-/// npm ci --ignore-scripts（省额度，也是供应链习惯）」：去 npm 后 npm 安装步骤没了，供应链意图落到 cargo 一侧——
-/// 全部工作流里解析依赖的 cargo 命令（build / test / clippy / run / install / deny / llvm-cov / tauri build …）一律带
-/// `--locked`；`cargo xtask` 别名不带 --locked，同一作业里要先 `cargo build --locked -p xtask`。
+/// 依赖解析锁死版本（Q2 的供应链子断言）：全部工作流里解析依赖的 cargo 命令（build / test / clippy / run / install /
+/// deny / llvm-cov / tauri build …）一律带 `--locked`；`cargo xtask` 别名不带 --locked，同一作业里要先
+/// `cargo build --locked -p xtask`。
 #[test]
 fn q2_ci_dependency_resolution_stays_locked() {
     let resolve = js_re(
@@ -673,10 +662,9 @@ fn installer_size_after_tauri_build(job: &str) -> Option<bool> {
     Some(cmds[at + 1..].iter().any(|c| size.is_match(c)))
 }
 
-/// installerHardening「E1-11：rust.yml / release.yml 出包之后都跑体积预算」（installerHardening.test.ts:183）。
-/// TS 按整份文本比下标；这里按作业：全部工作流里每个跑 `cargo tauri build` 的作业，之后都要跑安装包体积预算
-/// （`cargo xtask installer-size`），rust.yml 与 release.yml 都得有这种作业。出包与体积命令写成单行 `run:` 或写在
-/// `run: |` 多行块里都认（work-55 登记：原先只认单行，块里的出包命令会漏查），判定见
+/// rust.yml / release.yml 出包之后都跑体积预算（E1-11）。按作业：全部工作流里每个跑 `cargo tauri build` 的作业，
+/// 之后都要跑安装包体积预算（`cargo xtask installer-size`），rust.yml 与 release.yml 都得有这种作业。出包与体积命令
+/// 写成单行 `run:` 或写在 `run: |` 多行块里都认（只认单行时块里的出包命令会漏查），判定见
 /// [`installer_size_after_tauri_build`]，正反例见下一条用例。
 #[test]
 fn e1_11_installer_size_budget_runs_after_every_tauri_build() {
@@ -759,8 +747,8 @@ fn e1_11_detects_tauri_build_in_single_line_and_block_runs() {
     );
 }
 
-/// installerHardening「IR2-J-16：静默卸载可经 /DELETEAPPDATA 走「删除应用程序数据」，CI 真跑一遍并断言数据目录与
-/// 凭据已删」（installerHardening.test.ts:240）。钩子路径从 tauri.conf.json 取，PREUNINSTALL 认开关、还原寄存器；
+/// 静默卸载可经 /DELETEAPPDATA 走「删除应用程序数据」，CI 真跑一遍并断言数据目录与凭据已删（IR2-J-16）。钩子路径从
+/// tauri.conf.json 取，PREUNINSTALL 认开关、还原寄存器；
 /// rust.yml 的卸载步骤带开关、种凭据、卸后断言。
 #[test]
 fn ir2_j_16_silent_uninstall_deleteappdata_runs_in_ci() {

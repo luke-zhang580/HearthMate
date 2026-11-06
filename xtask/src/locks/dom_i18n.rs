@@ -1,26 +1,21 @@
-//! `src/test/domI18n.test.ts`（宿主 HTML 的结构契约 + 文案键集合，FINAL-SPEC v1.1 §9.2）的平移，按
-//! prep/r15-del-main-ts 之后的 13 条。
+//! 宿主页面的结构契约与文案键集合：文案（`locales/*.json`）与 `icons.svg` 的断言，以及读 hm-ui 源码的几条前提：
+//! - 图标：hm-ui 源码（`view!` 与字符串字面量）与两份 trunk 页引用的 `#i-*` 都能解析；hm-ui 页面不内联 sprite，
+//!   `boot.rs` 运行期读 `icons.svg` 注入，锁这一点；
+//! - 第 2 档悬浮层宿主节点读 hm-ui 悬浮层组件源码；CSP（EN-17）读 hm-ui 两份 trunk 页的 CSP meta；
+//! - 战棋种族白名单读宿主真源 `crates/hm-core/src/bg/tribes.rs` 的 `BG_TRIBE_RACES`。
 //!
-//! 文案（`locales/*.json`）与 `icons.svg` 的断言原样平移。读 TS 宿主页 `src/renderer/overlay.html` / TS 渲染层的
-//! 几条在批 5 之后改锚 hm-ui（悬浮层 DOM / 类名与 TS 1:1）：
-//! - 图标：`overlay.html` 的 `<use href="#i-*">` 与 TS 源码里的 `#i-*` 字面量 → hm-ui 源码（`view!` 与字符串字面量）
-//!   与两份 trunk 页；内联 sprite 与 `icons.svg` 同步那一半随 `sync-icons.mjs` 退场——hm-ui 页面不内联 sprite，
-//!   `boot.rs` 运行期读 `icons.svg` 注入，改锁这一点；
-//! - 第 2 档悬浮层宿主节点 → hm-ui 悬浮层组件源码；EN-17 CSP → hm-ui 两份 trunk 页的 CSP meta；
-//! - 战棋种族白名单 `shared/bgTribes.ts` → 宿主真源 `crates/hm-core/src/bg/tribes.rs` 的 `BG_TRIBE_RACES`。
-//!
-//! 不迁的两条见 `docs/archive/rust-ts-test-ledger.md`：`[data-i18n]` 节点无子元素（hm-ui 不按 `data-i18n` 回写 textContent，
-//! 机制随 TS 退场）、`data-i18n*` 引用的键存在（hm-ui 已有 `source_gate_tests.rs` 的同口径门禁）。
+//! 没有落地的两条见 `docs/archive/rust-ts-test-ledger.md`：`[data-i18n]` 节点无子元素（hm-ui 不按 `data-i18n` 回写
+//! textContent）、`data-i18n*` 引用的键存在（hm-ui 已有 `source_gate_tests.rs` 的同口径门禁）。
 
 use std::collections::BTreeSet;
 
 use super::{files_with_ext, locale, read, read_raw, rust_lex, rust_sources, rust_str_list, text};
 use crate::util::{js_re, read_text};
 
-/// 文案总键数下限（IR-G2-06：「下限」而非等值；与 TS `EXPECTED_I18N_KEYS` 同值，S2 删 TS 前两处一起回填）。
+/// 文案总键数下限（「下限」而非等值；IR-G2-06）。
 const EXPECTED_I18N_KEYS: usize = 1841;
 
-/// domI18n「zh-CN 与 en-US 键集合完全一致，且总数不低于合并后回填的下限」
+/// zh-CN 与 en-US 键集合完全一致，且总数不低于合并后回填的下限。
 #[test]
 fn locale_key_sets_equal_and_above_floor() {
     let zh = locale("zh-CN");
@@ -46,10 +41,10 @@ fn locale_key_sets_equal_and_above_floor() {
     }
 }
 
-/// domI18n「战棋种族白名单每一族都有 race.* 文案键（缺键时随从池 chip 走 tEnum 回退）」
+/// 战棋种族白名单每一族都有 race.* 文案键（缺键时随从池 chip 只能显示回退值）。
 #[test]
 fn every_bg_tribe_has_race_copy() {
-    // 白名单真源：宿主 hm-core（TS shared/bgTribes.ts 是它的镜像，随批 5 删除）
+    // 白名单真源：宿主 hm-core
     let races = rust_str_list(
         &read("crates/hm-core/src/bg/tribes.rs"),
         "pub const BG_TRIBE_RACES:",
@@ -68,7 +63,7 @@ fn every_bg_tribe_has_race_copy() {
     assert_eq!(text(&locale("en-US"), "race.ABERRATION"), "Aberration");
 }
 
-/// domI18n「破坏性动作只确认一遍：清除战绩没有原生对话框的文案键」
+/// 破坏性动作只确认一遍：清除战绩没有原生对话框的文案键。
 #[test]
 fn clear_matches_confirms_once() {
     // 确认只在 modal 里做（UI 规范 §4.3），原生框那组键随之删除；键一旦回来，就说明某一侧又加回了第二道确认框
@@ -93,7 +88,7 @@ fn clear_matches_confirms_once() {
         .is_match(text(&locale("en-US"), "modal.clearMatches.body")));
 }
 
-/// domI18n「IR-E-20：英文界面「普通模式」不再借用与「悬浮层展示档位 / 标准赛制」相同的 Standard」
+/// 英文界面「普通模式」不再借用与「悬浮层展示档位 / 标准赛制」相同的 Standard（IR-E-20）。
 #[test]
 fn ir_e_20_normal_mode_not_named_standard() {
     let en = locale("en-US");
@@ -103,7 +98,7 @@ fn ir_e_20_normal_mode_not_named_standard() {
     assert_ne!(normal, text(&en, "ft.FT_STANDARD"));
 }
 
-/// domI18n「UI 升级新增的文案分组都在（每组抽查，防整组漏收）」
+/// UI 升级新增的文案分组都在（每组抽查，防整组漏收）。
 #[test]
 fn ui_upgrade_copy_groups_present() {
     let zh = locale("zh-CN");
@@ -164,7 +159,7 @@ fn ui_upgrade_copy_groups_present() {
     }
 }
 
-/// domI18n「页头与侧栏同名（§10 末段：nav 与 *.title 值统一）」
+/// 页头与侧栏同名（§10 末段：nav 与 *.title 值统一）。
 #[test]
 fn page_titles_match_nav_labels() {
     for lang in ["zh-CN", "en-US"] {
@@ -193,7 +188,7 @@ fn symbol_ids(svg: &str) -> Vec<String> {
         .collect()
 }
 
-/// domI18n「icons.svg：symbol id 唯一，且覆盖规范 §2.4 的 68 枚清单」
+/// icons.svg：symbol id 唯一，且覆盖规范 §2.4 的 68 枚清单。
 #[test]
 fn icons_svg_symbols_unique_and_cover_spec_list() {
     let ids = symbol_ids(&read_raw(ICONS));
@@ -271,8 +266,8 @@ fn icons_svg_symbols_unique_and_cover_spec_list() {
 /// hm-ui 两份 trunk 页（相对仓库根）。
 const HM_UI_PAGES: [&str; 2] = ["crates/hm-ui/index.html", "crates/hm-ui/overlay.html"];
 
-/// domI18n「宿主 HTML 引用的每个 #i-* 都能解析到 symbol；sprite 与 icons.svg 同步」。改锚 hm-ui：`view!` 里的
-/// `<use href="#i-*">` 都能解析；sprite 不再内联副本（无从漂移），由 `boot.rs` 运行期读 `icons.svg` 注入。
+/// 页面引用的每个 #i-* 都能解析到 symbol：hm-ui `view!` 里的 `<use href="#i-*">` 都能解析；sprite 不内联副本
+/// （无从漂移），由 `boot.rs` 运行期读 `icons.svg` 注入。
 #[test]
 fn host_use_refs_resolve_and_sprite_comes_from_icons_svg() {
     let ids: BTreeSet<String> = symbol_ids(&read_raw(ICONS)).into_iter().collect();
@@ -296,8 +291,8 @@ fn host_use_refs_resolve_and_sprite_comes_from_icons_svg() {
     );
 }
 
-/// domI18n「渲染层 TS 里写死的 #i-* 也都存在（<use href> 与 setAttribute 两种写法）」。改锚 hm-ui：只在代码里的
-/// 字符串字面量中找（注释里的写法示例不算），两种写法 `"#i-x"` 与传给图标助手的裸 id `"i-x"`。
+/// 渲染层代码里写死的 #i-* 也都存在：只在 hm-ui 代码里的字符串字面量中找（注释里的写法示例不算），两种写法
+/// `"#i-x"` 与传给图标助手的裸 id `"i-x"`。
 #[test]
 fn renderer_icon_literals_exist() {
     let ids: BTreeSet<String> = symbol_ids(&read_raw(ICONS)).into_iter().collect();
@@ -339,8 +334,7 @@ fn renderer_icon_literals_exist() {
 
 /* ───────────────────────── 第 2 档新节点存在 ───────────────────────── */
 
-/// domI18n「第 2 档新增的悬浮层宿主节点都在（TS 侧全部按「缺节点就跳过」降级，少一个就是静默失效；主窗节点 r15 起
-/// 归 hm-ui）」。改锚 hm-ui 悬浮层组件源码（批 5 之后的唯一宿主）。
+/// 第 2 档新增的悬浮层宿主节点都在：读 hm-ui 悬浮层组件源码。
 #[test]
 fn tier_2_overlay_host_nodes_present() {
     let overlay = rust_sources("crates/hm-ui/src/overlay");
@@ -359,8 +353,8 @@ fn tier_2_overlay_host_nodes_present() {
     }
 }
 
-/// domI18n「EN-17：宿主 HTML 的 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议）」。改锚 hm-ui
-/// 两份 trunk 页（装配后与 tauri.conf.json 的 CSP 逐字相同由 stage-tauri 锁住）。
+/// 页面 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议；EN-17）：读 hm-ui 两份 trunk 页
+/// （装配后与 tauri.conf.json 的 CSP 逐字相同由 stage-tauri 锁住）。
 #[test]
 fn en_17_host_csp_has_no_file_scheme() {
     let meta = js_re(r#"content="([^"]*img-src[^"]*)""#);

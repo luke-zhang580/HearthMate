@@ -1,12 +1,10 @@
-//! `cross-build-windows` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
+//! `cross-win`：在 Linux / macOS 上把 hm-app 交叉编译成 Windows exe（只出 exe，不出安装包）。先试
+//! `x86_64-pc-windows-msvc` + cargo-xwin（须开发者自己设 `XWIN_ACCEPT_LICENSE=1` 接受微软 SDK 许可，E1-16），
+//! 失败回落 `x86_64-pc-windows-gnu`（只作烟测，不得分发）。
 //!
-//! 在 Linux / macOS 上把 hm-app 交叉编译成 Windows exe（只出 exe，不出安装包）。目标优先级与依据见
-//! JS 版文件头：先试 `x86_64-pc-windows-msvc` + cargo-xwin（须开发者自己设 `XWIN_ACCEPT_LICENSE=1`
-//! 接受微软 SDK 许可，E1-16），失败回落 `x86_64-pc-windows-gnu`（只作烟测，不得分发）。
+//! 参数：`--target <triple>`、`--debug`。环境变量：`CARGO_TARGET_DIR`、`HEARTHMATE_CARGO_JOBS`、`XWIN_ACCEPT_LICENSE`。
 //!
-//! 参数与 JS 版相同：`--target <triple>`、`--debug`。环境变量 `CARGO_TARGET_DIR`、
-//! `HEARTHMATE_CARGO_JOBS`、`XWIN_ACCEPT_LICENSE` 口径不变。与 JS 版的差别只在 cargo 起不来时
-//! 括号里的原因文字（Node 是 `spawnSync cargo ENOENT`，这里是操作系统的错误描述）。
+//! 来源：旧版 `scripts/cross-build-windows.mjs`（目标优先级的依据见其文件头）。
 
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -24,7 +22,7 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
-/// 开发者是否自己显式接受了微软许可（E1-16：不代为设置）。
+/// 开发者是否自己显式接受了微软许可（不代为设置；E1-16）。
 fn xwin_license_accepted() -> bool {
     matches!(
         std::env::var("XWIN_ACCEPT_LICENSE").as_deref(),
@@ -68,7 +66,7 @@ fn parse_args(argv: &[String]) -> Result<Args, ExitCode> {
     Ok(out)
 }
 
-/// `spawnSync(cmd, args)` 能起来且退出码为 0
+/// `cmd args` 能起来且退出码为 0
 fn has(cmd: &str, args: &[&str]) -> bool {
     Command::new(cmd)
         .args(args)
@@ -116,7 +114,7 @@ fn build_failure(root: &Path, target: &str, debug: bool) -> Option<String> {
             args.push(jobs);
         }
     }
-    // E1-16：原样透传环境，不替开发者接受微软许可（XWIN_ACCEPT_LICENSE 只能由开发者自己设）
+    // 原样透传环境，不替开发者接受微软许可（XWIN_ACCEPT_LICENSE 只能由开发者自己设；E1-16）
     println!("[cross-build] cargo {}", args.join(" "));
     match Command::new("cargo")
         .args(args)
@@ -146,8 +144,8 @@ pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
         Err(code) => return Ok(code),
     };
 
-    // IR-G2-07：tauri.conf.json 的 frontendDist 指向 dist/tauri；generate_context! 在编译期就要求它存在。
-    // 判据与 hm-app build.rs 同口径：主窗入口 dist/tauri/index.html（WASM 主窗页；r15 起不再产出 TS 主窗页）
+    // tauri.conf.json 的 frontendDist 指向 dist/tauri；generate_context! 在编译期就要求它存在（IR-G2-07）。
+    // 判据与 hm-app build.rs 同口径：主窗入口 dist/tauri/index.html（WASM 主窗页）
     let index = root.join("dist").join("tauri").join("index.html");
     if !index.exists() {
         return Ok(fail(

@@ -1,4 +1,4 @@
-//! i18n 使用审计（原 `scripts/i18n-audit.mjs` 的移植，r15 去 npm 起 JS 版删除，本任务是唯一实现）：
+//! i18n 使用审计：
 //!   - 对拍 locales/zh-CN.json 与 en-US.json（键集与 `{占位符}` 集合）；
 //!   - 扫描 crates/（.rs，含 hm-ui）中的静态引用与复数调用；
 //!   - 用显式登记表覆盖 Rust `format!` / 按值域选键产生的动态键族（可登记值域）；
@@ -6,8 +6,6 @@
 //!
 //! 用法：`cargo xtask i18n-audit [--json] [--check]`；`--check` 有门禁问题时退出码 1。
 //!
-//! 去 TS（r15）：TS 渲染层（主窗、悬浮层、共享层）全部删除后，`src/` 下的 `.ts` / `.html` 扫描段（原 `ts_scan`
-//! 词法扫描、`data-i18n*` 属性）、动态键族里的 `.ts` 证据与 TS 值域读法（原与 Rust 值域取并集对拍）随之删除：
 //! 动态键族的证据只认 hm-ui / 宿主 Rust 源码，值域只读 hm-contract 的 serde 枚举。
 
 use std::collections::{HashMap, HashSet};
@@ -24,15 +22,15 @@ use crate::util;
 const PLURAL_CATEGORIES: [&str; 5] = ["zero", "one", "two", "few", "many"];
 
 /// 整份文件都是测试代码、但靠 lib.rs 上的 `#[cfg(any(test, feature = "test-support"))]` 挡住生产
-/// 构建的模块（IR-G1c-12②），只能显式登记。
+/// 构建的模块，只能显式登记（IR-G1c-12②）。
 const TEST_SUPPORT_GATED_FILES: [&str; 1] = ["crates/hm-core/src/test_support.rs"];
 
 type DomainFn = fn(&Path) -> crate::Result<Vec<String>>;
 
-/// 动态键族登记（原 JS 版 `DYNAMIC_I18N_FAMILIES`）。
+/// 动态键族登记。
 ///
-/// `sources` 是生产代码证据（hm-ui 为主，键在宿主 / 契约里拼的指到那里），任一存在即可；r15 起只认 Rust 源码
-/// （`.rs`，TS 证据随 TS 渲染层删除）。`domain` 是 Rust 真源的值域读法（hm-contract 的 serde 枚举）。
+/// `sources` 是生产代码证据（hm-ui 为主，键在宿主 / 契约里拼的指到那里），任一存在即可；只认 Rust 源码
+/// （`.rs`）。`domain` 是 Rust 真源的值域读法（hm-contract 的 serde 枚举）。
 struct Family {
     prefix: &'static str,
     sources: &'static [&'static str],
@@ -89,7 +87,7 @@ const FAMILIES: &[Family] = &[
         ],
     ),
     // 「正在生效的专家设置」说明按条数取复数，键经设置界面契约的 summaryKey 传到 hm-ui（rows.rs 的
-    // `tr.fmt_plural(key, …)`），Rust 侧没有字面键的复数调用点，变体键登记成族（r15b NEW-ci-03）
+    // `tr.fmt_plural(key, …)`），Rust 侧没有字面键的复数调用点，变体键登记成族
     fam(
         "settings.expertActive.hint.",
         &[
@@ -117,7 +115,7 @@ const FAMILIES: &[Family] = &[
         "skin.preset.",
         &["crates/hm-ui/src/pages/settings/skin/gallery.rs"],
     ),
-    // hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
+    // hm-ui 卡组库按 `format!("slice.{value}")` 拼
     fam("slice.", &["crates/hm-ui/src/pages/decklib/model.rs"]),
     fam("status.catchup.", &["crates/hm-domain/src/status_page.rs"]),
     fam("status.store.", &["crates/hm-domain/src/status_page.rs"]),
@@ -136,7 +134,7 @@ static RUST_TEXT_RE: LazyLock<Regex> =
 static RUST_FORMAT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"format!\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*\.)\{"#));
 /// `tr.fmt_plural("<key>", …)` / `i18n.format_plural("<key>", …)` / `fmt_plural_num(tr, "<key>", …)` /
-/// `UiText::plural("<key>", …)`（原 JS 版 RUST_PLURAL_CALL_RE；`\b` 按 JS 取 ASCII）。
+/// `UiText::plural("<key>", …)`（`\b` 取 ASCII 口径）。
 static RUST_PLURAL_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
     util::js_re(
         r#"(?-u:\b)(?:(?:fmt_plural|format_plural|UiText::plural)\(|fmt_plural_num\(<ws>*[A-Za-z_][A-Za-z0-9_.]*<ws>*,)<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*)""#,
@@ -212,9 +210,9 @@ fn skip_cfg_item(b: &[u8], from: usize) -> usize {
     j
 }
 
-/// Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍；此前的两条
+/// Rust 源码去注释：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍；此前的两条
 /// 正则会把 `///` 文档注释里的 `/*`（如 hm-domain onboarding.rs 的「cloud/*」）当成块注释开头，一直吞到
-/// 后面的 `*/`。规则与原 JS 版 `stripRustComments` 逐条相同：
+/// 后面的 `*/`。规则：
 /// - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
 /// - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；
 /// - `"…"`（含 `b"…"`）按 `\` 转义走到配对引号；raw 串 `r"…"` / `r#"…"#` / `br#"…"#`（`r` 前不是标识符
@@ -305,7 +303,7 @@ fn strip_rust_comments(text: &str) -> String {
     out
 }
 
-/// Rust 源码里只保留生产部分（C2-18）：去掉注释（`strip_rust_comments`），去掉 `#[cfg(test)]` 标注的条目。
+/// Rust 源码里只保留生产部分：去掉注释（`strip_rust_comments`），去掉 `#[cfg(test)]` 标注的条目（C2-18）。
 fn rust_production_text(text: &str) -> String {
     let no_comments = strip_rust_comments(text);
     let src: &str = &no_comments;
@@ -325,10 +323,9 @@ fn rust_production_text(text: &str) -> String {
 }
 
 /// Rust 的复数调用（hm-ui 的 `tr.fmt_plural`、`I18n` 字典的 `.format_plural`、辅助函数
-/// `fmt_plural_num(tr, "<key>", …)` 与 hm-app / hm-core / hm-contract 的 `UiText::plural`）键是字面量时的键
-/// （r15-ext-i18n-plural；format_plural / fmt_plural_num 是 r15b NEW-ci-03 补的）；键是变量的不算——调用点改成
-/// 每个分支各写字面键，经契约数据传键的登记进 FAMILIES。调用点按 `<key>.<类别>` 隐式引用复数变体键（原 TS
-/// fmtPlural 的口径）；生产代码里的这些键也核对缺键。
+/// `fmt_plural_num(tr, "<key>", …)` 与 hm-app / hm-core / hm-contract 的 `UiText::plural`）键是字面量时的键；
+/// 键是变量的不算——调用点改成每个分支各写字面键，经契约数据传键的登记进 FAMILIES。调用点按 `<key>.<类别>`
+/// 隐式引用复数变体键；生产代码里的这些键也核对缺键。
 fn rust_plural_call_keys(text: &str) -> Vec<&str> {
     group1(&RUST_PLURAL_CALL_RE, text)
 }
@@ -340,7 +337,7 @@ fn placeholder_names(v: &Value) -> String {
     names.join(",")
 }
 
-/// 占位符对拍（C2-18）：同一键两种语言的 `{name}` 集合必须一致。
+/// 占位符对拍：同一键两种语言的 `{name}` 集合必须一致（C2-18）。
 fn placeholder_mismatches(zh: &Map<String, Value>, en: &Map<String, Value>) -> Vec<String> {
     let mut out = Vec::new();
     for key in util::js_object_keys(zh) {
@@ -364,7 +361,7 @@ fn strip_plural(s: &str) -> &str {
     s
 }
 
-/// 值域对拍（C2-18）：domain 里的值都要有键；族里的键（去掉复数后缀）都要在 domain 里。
+/// 值域对拍：domain 里的值都要有键；族里的键（去掉复数后缀）都要在 domain 里（C2-18）。
 fn family_domain_problems(prefix: &str, domain: &[String], keys: &[String]) -> Vec<String> {
     if domain.is_empty() {
         return vec![format!("{prefix}: 值域读不出来（登记的 domain 读法失效）")];
@@ -459,8 +456,8 @@ impl Scan<'_> {
                 }
             }
         }
-        // 复数调用的字面键也核对缺键（r15b NEW-ci-03）；与原 TS 静态调用同口径，只核对带点的。按出现顺序走，
-        // 重复项由 dedup_pairs 去掉（与原 JS 版遍历 Set 的顺序相同）
+        // 复数调用的字面键也核对缺键，只核对带点的。按出现顺序走，
+        // 重复项由 dedup_pairs 去掉（保留首次出现的顺序）
         if !test {
             for key in prod_plural_keys {
                 if key.contains('.') && !self.locale_keys.contains(key) {
@@ -527,15 +524,14 @@ fn dedup_pairs(items: Vec<(String, String)>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// 引用来源：`crates/` 下全部 `.rs`（r15 起 TS 渲染层已删，`src/` 不再扫）。hm-ui 自 r13 主窗切到 WASM 起是出货代码，
-/// 算引用来源（R7-X3 时它还是不进构建的 PoC，曾整目录排除）。
+/// 引用来源：`crates/` 下全部 `.rs`（含出货的 hm-ui）。
 fn source_files(root: &Path) -> crate::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     walk(&root.join("crates"), &[".rs"], &mut files)?;
     Ok(files)
 }
 
-/// 族证据里的 Rust 文件（r15 起证据只认 `.rs`；非 Rust 的证据由 `every_family_has_rust_evidence_on_disk` 拦）。
+/// 族证据里的 Rust 文件（证据只认 `.rs`；非 Rust 的证据由 `every_family_has_rust_evidence_on_disk` 拦）。
 fn rust_sources(family: &Family) -> impl Iterator<Item = &'static str> {
     family
         .sources
@@ -689,9 +685,8 @@ fn analyze(root: &Path) -> crate::Result<Report> {
     })
 }
 
-/// 门禁问题（`--check` 有任一条即退出码 1；与原 JS 版 `gateProblems` 同序同措辞）。r15b NEW-ci-04 起「生产与
-/// 测试都不引用的键」也算：这条锁此前只在 npm 用例 IR2-D-15，去 npm 后由本任务（pre-push 与 CI 都跑
-/// `i18n-audit --check`）接住。
+/// 门禁问题（`--check` 有任一条即退出码 1）。「生产与测试都不引用的键」也算（IR2-D-15；pre-push 与 CI 都跑
+/// `i18n-audit --check`）。
 fn gate_problems(r: &Report) -> Vec<String> {
     let mut out = Vec::new();
     out.extend(r.only_zh.iter().map(|k| format!("en-US 缺键 {k}")));
@@ -751,7 +746,7 @@ fn render_report(r: &Report) -> String {
     lines.join("\n")
 }
 
-/// `--json`：与原 JS 版 `JSON.stringify(report, null, 2)` 同字段、同顺序。
+/// `--json`：按 `JSON.stringify(report, null, 2)` 的形态输出，字段与顺序固定。
 fn report_json(r: &Report) -> Value {
     let key_files = |items: &[(String, Vec<String>)]| -> Vec<Value> {
         items
@@ -792,7 +787,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 mod tests {
     use super::*;
 
-    /// 原 `src/test/i18nAudit.test.ts` ① 平移（TS 用例已删，本条是唯一实现）：Rust 的注释与 #[cfg(test)] 条目从生产文本里剥掉。
+    /// Rust 的注释与 #[cfg(test)] 条目从生产文本里剥掉。
     #[test]
     fn rust_production_text_strips_comments_and_cfg_test() {
         let src = [
@@ -814,8 +809,7 @@ mod tests {
         }
     }
 
-    /// r15b NEW-ci-02（原与 `src/test/i18nAudit.test.ts` 同名用例同输入，TS 用例已删）：行注释 / 字符串 / 字符字面量里的
-    /// `/*` 不开块注释，块注释可嵌套，raw 串原样保留，生命周期不开字符字面量。
+    /// 行注释 / 字符串 / 字符字面量里的 `/*` 不开块注释，块注释可嵌套，raw 串原样保留，生命周期不开字符字面量。
     #[test]
     fn rust_comment_lexer_ignores_block_openers_in_line_comments_and_strings() {
         let src = [
@@ -861,9 +855,8 @@ mod tests {
         assert_eq!(strip_rust_comments("“x”/*注*/'😀'é//尾"), "“x” '😀'é");
     }
 
-    /// r15-ext-i18n-plural（原 `src/test/i18nAudit.test.ts` 同名用例平移，TS 用例已删）：Rust 的
-    /// `tr.fmt_plural("…")` / `UiText::plural("…")` / `.format_plural("…")` 取第一个实参的字面键（实参换行也算），
-    /// `fmt_plural_num(<句柄>, "…")` 取第二个（r15b NEW-ci-03）；键是变量、名字只是后缀相同（`my_fmt_plural`）、
+    /// Rust 的 `tr.fmt_plural("…")` / `UiText::plural("…")` / `.format_plural("…")` 取第一个实参的字面键（实参换行
+    /// 也算），`fmt_plural_num(<句柄>, "…")` 取第二个；键是变量、名字只是后缀相同（`my_fmt_plural`）、
     /// 局部 `plural(…)`、`fmt_plural_num` 的定义都不算。
     #[test]
     fn rust_plural_calls_pick_literal_first_arg() {
@@ -898,7 +891,7 @@ mod tests {
         );
     }
 
-    /// r15-ext-i18n-plural：Rust 复数调用隐式引用 `<key>.<类别>`；`#[cfg(test)]` 里的调用只算测试引用。
+    /// Rust 复数调用隐式引用 `<key>.<类别>`；`#[cfg(test)]` 里的调用只算测试引用。
     #[test]
     fn rust_plural_calls_reference_variant_keys() {
         let zh_keys: Vec<String> = ["a.n", "a.n.one", "b.n", "b.n.one", "c.n", "c.n.few"]
@@ -936,7 +929,7 @@ mod tests {
         assert_eq!(files("b.n.one"), ["crates/test/crates/hm-ui/src/x.rs"]);
     }
 
-    /// r15b NEW-ci-03：生产代码里复数调用的字面键不在 locales 里要报缺键（此前打错键门禁仍是绿的）；
+    /// 生产代码里复数调用的字面键不在 locales 里要报缺键（此前打错键门禁仍是绿的）；
     /// `#[cfg(test)]` 条目、`*_tests.rs` 与不带点的键不报，同键只报一次。
     #[test]
     fn rust_plural_call_keys_are_checked_for_missing() {
@@ -974,7 +967,7 @@ mod tests {
         );
     }
 
-    /// r15b NEW-ci-04（接替 npm 用例 IR2-D-15）：生产与测试都不引用的键进门禁，排在其余问题之后。
+    /// 生产与测试都不引用的键进门禁，排在其余问题之后（IR2-D-15）。
     #[test]
     fn unused_keys_are_gate_problems() {
         let report = Report {
@@ -999,7 +992,7 @@ mod tests {
         assert!(text.contains("  ✖ 未引用键 a.orphan"), "{text}");
     }
 
-    /// ⑥：两种语言同键的占位符集合对拍。
+    /// 两种语言同键的占位符集合对拍。
     #[test]
     fn placeholder_sets_are_compared() {
         let zh: Value = serde_json::from_str(r#"{"a":"{n} 张","b":"{w}-{l}","c":"无"}"#).unwrap();
@@ -1011,7 +1004,7 @@ mod tests {
         );
     }
 
-    /// ④：值域对拍——漏译与孤儿都报，复数变体按基键算。
+    /// 值域对拍——漏译与孤儿都报，复数变体按基键算。
     #[test]
     fn family_domain_checks() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
@@ -1032,8 +1025,7 @@ mod tests {
         );
     }
 
-    /// IR-G1c-12：`_tests.rs`、`tests/` 目录与登记的 test-support 文件算测试文件，生产文件不误伤（r15 起只扫
-    /// `.rs`，原 `.test.ts` 那条规则与输入随 TS 删除）。
+    /// `_tests.rs`、`tests/` 目录与登记的 test-support 文件算测试文件，生产文件不误伤（只扫 `.rs`；IR-G1c-12）。
     #[test]
     fn test_file_rules() {
         for f in [
@@ -1050,7 +1042,7 @@ mod tests {
         assert!(!is_test_file("crates/hm-core/src/markers.rs"));
     }
 
-    /// r15-xtask-finish：每族都有 Rust 证据（hm-ui 为主）且在盘上；r15 起证据只认 Rust 源码（`.rs`）。
+    /// 每族都有 Rust 证据（hm-ui 为主）且在盘上；证据只认 Rust 源码（`.rs`）。
     #[test]
     fn every_family_has_rust_evidence_on_disk() {
         let root = util::repo_root().unwrap();
@@ -1072,7 +1064,7 @@ mod tests {
         }
     }
 
-    /// r15-xtask-finish：值域读 hm-contract 的 serde 枚举（不依赖 TS；r15 起与 TS 常量取并集那一段随 TS 删除）。
+    /// 值域读 hm-contract 的 serde 枚举。
     #[test]
     fn domains_read_rust_enums() {
         let root = util::repo_root().unwrap();
@@ -1086,7 +1078,7 @@ mod tests {
         assert_eq!(markers.first().map(String::as_str), Some("TAUNT"));
     }
 
-    /// 复数变体按基键算（值域对拍里用）；原与 TS 动态前缀用例同一条，r15 起 TS 扫描删除后单列。
+    /// 复数变体按基键算（值域对拍里用）。
     #[test]
     fn strip_plural_keeps_the_base_key() {
         assert_eq!(strip_plural("a.b.one"), "a.b");

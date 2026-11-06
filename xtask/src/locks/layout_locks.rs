@@ -1,8 +1,7 @@
-//! `src/test/layoutLocks.test.ts`（布局回归锁，源码锁）的平移，按 prep/r15-del-main-ts 之后的 23 条
-//! （TS 主窗删除后读 `index.html` DOM 的两条已由 prep 移交 D2 / cascade-smoke，不在本族）。
+//! 布局回归锁（源码锁）。读 `index.html` DOM 的两条不在这里，归台账 D2 类（cascade-smoke）。
 //!
-//! 两处渲染层前提锁 prep 已改读 hm-ui（`pages/decklib/row.rs` 的 `class:is-expanded=`、`pages/settings/skin.rs` 的
-//! `<span class="skin-prev-wrap">`），这里照读同两处。其余全是 `main.css` / `components-main.css` / `tokens.css` 与
+//! 两处渲染层前提读 hm-ui（`pages/decklib/row.rs` 的 `class:is-expanded=`、`pages/settings/skin.rs` 的
+//! `<span class="skin-prev-wrap">`）。其余全是 `main.css` / `components-main.css` / `tokens.css` 与
 //! `locales/zh-CN.json` 的文本断言。
 
 use super::{
@@ -11,12 +10,12 @@ use super::{
 };
 use crate::util::js_re;
 
-/// 本文件 TS `read` 的长度下限是 200（不是 1000）。
+/// 本文件的读法长度下限是 200（不是 1000）。
 fn read(rel: &str) -> String {
     read_min(rel, 200)
 }
 
-/// `css.indexOf(sel)`，断言 `> 0`（TS 原式 `assert.ok(at > 0, …)`）。
+/// `css.indexOf(sel)`，断言 `> 0`。
 fn at_after_start(css: &str, sel: &str, msg: &str) -> usize {
     match css.find(sel) {
         Some(at) if at > 0 => at,
@@ -78,7 +77,7 @@ fn container_block<'a>(css: &'a str, query: &str) -> &'a str {
     }
 }
 
-/// layoutLocks「卡组库的行展开（分析 / 编辑）时由内容撑高 —— 写死 height 会溢出 200+px」
+/// 卡组库的行展开（分析 / 编辑）时由内容撑高 —— 写死 height 会溢出 200+px。
 #[test]
 fn decklib_item_grows_with_content_when_expanded() {
     let tokens = read(COMP_MAIN);
@@ -95,7 +94,7 @@ fn decklib_item_grows_with_content_when_expanded() {
     );
     must(block, r"min-height:\s*56px", ".decklib-item 缺 min-height");
     must(&tokens, r"\.decklib-item\.is-expanded", "缺展开态规则");
-    // 展开态靠渲染层挂类名，漏了的话行会长高但左侧职业方块吊在正中（prep：TS appDeckLib.ts → hm-ui 卡组库条目）
+    // 展开态靠渲染层挂类名，漏了的话行会长高但左侧职业方块吊在正中（hm-ui 卡组库条目）
     must(
         &read("crates/hm-ui/src/pages/decklib/row.rs"),
         "class:is-expanded=",
@@ -103,7 +102,7 @@ fn decklib_item_grows_with_content_when_expanded() {
     );
 }
 
-/// layoutLocks「浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏」。主窗卡牌行（`.hm-cardrow`）浅色下改走正文
+/// 浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏。主窗卡牌行（`.hm-cardrow`）浅色下改走正文
 /// 深字 + 面板色光晕、不再垫底片，这一类改锁 main.css 的那套配方。
 #[test]
 fn light_skin_tile_rows_all_have_name_backing() {
@@ -194,7 +193,7 @@ fn light_skin_tile_rows_all_have_name_backing() {
     );
 }
 
-/// layoutLocks「设置行的高度由内容决定 —— 别被悬浮层那条定高的 .row 钉住」
+/// 设置行的高度由内容决定 —— 别被悬浮层那条定高的 .row 钉住。
 #[test]
 fn setting_row_height_follows_content() {
     let tokens = read(COMP_MAIN);
@@ -233,7 +232,7 @@ fn setting_row_height_follows_content() {
     );
 }
 
-/// layoutLocks「粘顶三件套只有 .is-sticky 一个出处 —— 复制一份就等于绕开了取消规则」
+/// 粘顶三件套只有 .is-sticky 一个出处 —— 复制一份就等于绕开了取消规则。
 #[test]
 fn sticky_triplet_only_on_is_sticky() {
     let tokens = read(COMP_MAIN);
@@ -258,7 +257,7 @@ fn sticky_triplet_only_on_is_sticky() {
     );
 }
 
-/// layoutLocks「窄屏取消粘顶的规则确实存在（其余页 ≤1099），卡组库 / 战绩之类的页面不受 D2-30 断点下调影响」
+/// 窄屏取消粘顶的规则确实存在（其余页 ≤1099），卡组库 / 战绩之类的页面不受 D2-30 断点下调影响。
 #[test]
 fn narrow_unsticky_rule_exists_and_excludes_780_pages() {
     let main = read(MAIN);
@@ -269,7 +268,7 @@ fn narrow_unsticky_rule_exists_and_excludes_780_pages() {
         r"\.is-sticky\s*\{\s*position:\s*static",
         "窄屏未取消粘顶",
     );
-    // D2-30 #1+#8：卡组 / 竞技场 / 设置三页断点降到 780，此处必须排除它们，否则两条规则会在 780–1099 区间同时命中
+    // 卡组 / 竞技场 / 设置三页断点降到 780，此处必须排除它们，否则两条规则会在 780–1099 区间同时命中（D2-30 #1+#8）
     for id in ["#tab-deck", "#tab-arena", "#tab-settings"] {
         must(
             query,
@@ -279,8 +278,8 @@ fn narrow_unsticky_rule_exists_and_excludes_780_pages() {
     }
 }
 
-/// layoutLocks「D2-30 #1+#8：卡组 / 竞技场 / 设置三页的两列断点降到 780（出厂 1000×700 即两列），设置页单列改横排的
-/// 规则挪到同一断点」
+/// 卡组 / 竞技场 / 设置三页的两列断点降到 780（出厂 1000×700 即两列），设置页单列改横排的规则挪到同一断点
+/// （D2-30 #1+#8）。
 #[test]
 fn d2_30_two_column_breakpoint_is_780() {
     let main = read(MAIN);
@@ -292,7 +291,7 @@ fn d2_30_two_column_breakpoint_is_780() {
             "D2-30 旧断点 {stale} 还在"
         );
     }
-    // ≥780 两列网格（原 ≥1100，r5 先降到 900）
+    // ≥780 两列网格（原 ≥1100，曾降到 900）
     let wide = container_block(&main, "(min-width: 780px)");
     assert!(!wide.is_empty(), "main.css 缺 D2-30 的 ≥780 两列网格断点");
     for sel in [
@@ -339,8 +338,8 @@ fn d2_30_two_column_breakpoint_is_780() {
     );
 }
 
-/// layoutLocks「D2-30（780 口径）/ IR2-E-02：窄栏里的定宽件放开——设置行说明另起一行，竞技场职业榜只让细条让位、
-/// 职业名不截断」
+/// 窄栏里的定宽件放开——设置行说明另起一行，竞技场职业榜只让细条让位、职业名不截断（D2-30 的 780 口径 /
+/// IR2-E-02）。
 #[test]
 fn d2_30_ir2_e_02_narrow_column_fixed_widths_relaxed() {
     let main = read(MAIN);
@@ -370,7 +369,7 @@ fn d2_30_ir2_e_02_narrow_column_fixed_widths_relaxed() {
         strip_block_comments(slice_to(&main, at, "}", at), "")
     };
     let track = rule(".arena-ladder-track");
-    // JS `(?<!-)width:\s*100px`：regex crate 无后行断言，改成「行首或前一字符不是 -」
+    // `(?<!-)width:\s*100px`：regex crate 无后行断言，改成「行首或前一字符不是 -」
     must_not(
         &track,
         r"flex:\s*none|(?:^|[^-])width:\s*100px",
@@ -382,7 +381,7 @@ fn d2_30_ir2_e_02_narrow_column_fixed_widths_relaxed() {
         r"flex:\s*0 [1-9]\d* 100px",
         "挤不下时由细条让宽（flex-shrink > 0，100px 为上限）",
     );
-    // IR2-E-02：职业名必须不参与收缩，只让细条缩到下限（真实排版由 cascade-smoke 的 IR2-E-02 兜底）
+    // 职业名必须不参与收缩，只让细条缩到下限（IR2-E-02；真实排版由 cascade-smoke 的同名场景兜底）
     let name = rule(".arena-ladder-name");
     must(
         &name,
@@ -392,7 +391,7 @@ fn d2_30_ir2_e_02_narrow_column_fixed_widths_relaxed() {
     must(&name, r"white-space:\s*nowrap", "职业名不得折行");
 }
 
-/// layoutLocks「卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌口径）」
+/// 卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌口径）。
 #[test]
 fn tile_art_auto_100_right_and_shade_follows_art_width() {
     let tokens = read(TOKENS);
@@ -463,8 +462,8 @@ fn tile_art_auto_100_right_and_shade_follows_art_width() {
     );
 }
 
-/// layoutLocks「状态页结论条：放不下时按钮行先折到第二行，文案按真实宽度参与换行、不被挤成竖排，超长两行后省略
-/// （IR2-E-01 / IR-H-02）」
+/// 状态页结论条：放不下时按钮行先折到第二行，文案按真实宽度参与换行、不被挤成竖排，超长两行后省略
+/// （IR2-E-01 / IR-H-02）。
 #[test]
 fn ir2_e_01_ir_h_02_status_hero_wraps_by_real_width() {
     let css = read(COMP_MAIN);
@@ -488,7 +487,7 @@ fn ir2_e_01_ir_h_02_status_hero_wraps_by_real_width() {
         "结论条各项须顶端对齐（两行文案时图标对齐首行）",
     );
     let lead = rule(".status-hero .lead");
-    // IR2-E-01：basis 0 让文案的假想宽度恒为 0——按钮行永远排得进第一行，代价全转给文案
+    // basis 0 让文案的假想宽度恒为 0——按钮行永远排得进第一行，代价全转给文案（IR2-E-01）
     must_not(
         &lead,
         r"flex:\s*1 1 0(px)?\s*;",
@@ -499,7 +498,7 @@ fn ir2_e_01_ir_h_02_status_hero_wraps_by_real_width() {
         r"flex:\s*1 1 auto;",
         "IR2-E-01：文案须按真实宽度参与换行判断（basis:auto）",
     );
-    // IR-H-02（r1）：长文案的假想宽度不能超过「行宽 − 图标 28 − 间距 12」
+    // 长文案的假想宽度不能超过「行宽 − 图标 28 − 间距 12」（IR-H-02-r1）
     must(
         &lead,
         r"max-width:\s*calc\(100% - 40px\)",
@@ -549,7 +548,7 @@ fn ir2_e_01_ir_h_02_status_hero_wraps_by_real_width() {
     );
 }
 
-/// layoutLocks「IR-H-03：toast 正文允许任意位置折行，不许无空格长串（备份路径）横向溢出压住撤销键」
+/// toast 正文允许任意位置折行，不许无空格长串（备份路径）横向溢出压住撤销键（IR-H-03）。
 #[test]
 fn ir_h_03_toast_text_breaks_anywhere() {
     let css = read(COMP_MAIN);
@@ -567,7 +566,7 @@ fn ir_h_03_toast_text_breaks_anywhere() {
     );
 }
 
-/// layoutLocks「IR-H-03-r1：设置页「清除全部战绩」的行内结果消息同样允许任意位置折行，不许备份路径越出卡片右缘」
+/// 设置页「清除全部战绩」的行内结果消息同样允许任意位置折行，不许备份路径越出卡片右缘（IR-H-03-r1）。
 #[test]
 fn ir_h_03_r1_clear_matches_msg_breaks_anywhere() {
     let css = read(MAIN);
@@ -592,7 +591,7 @@ fn ir_h_03_r1_clear_matches_msg_breaks_anywhere() {
     );
 }
 
-/// layoutLocks「IR-H-01：main.css 的 `* {margin:0}` 会压掉 UA 的 `dialog:modal{margin:auto}`，dialog.hm-modal 必须显式声明居中」
+/// main.css 的 `* {margin:0}` 会压掉 UA 的 `dialog:modal{margin:auto}`，dialog.hm-modal 必须显式声明居中（IR-H-01）。
 #[test]
 fn ir_h_01_hm_modal_declares_margin_auto() {
     let reset = read(MAIN);
@@ -620,7 +619,7 @@ fn ir_h_01_hm_modal_declares_margin_auto() {
     );
 }
 
-/// layoutLocks「IR-E2-02：.bar-text 挂 .shape 后是 flex 容器，text-align:right 不生效，必须补 justify-content」
+/// .bar-text 挂 .shape 后是 flex 容器，text-align:right 不生效，必须补 justify-content（IR-E2-02）。
 #[test]
 fn ir_e2_02_bar_text_justifies_end() {
     let main = read(MAIN);
@@ -640,8 +639,8 @@ fn ir_e2_02_bar_text_justifies_end() {
     );
 }
 
-/// layoutLocks「IR-E2-02 / IR-E2-02-r1：条形三列提到 .bar-stats 容器、数值列按内容定宽，各行 subgrid 共用列线；
-/// 最长数值也不压进度条、四宫格四列不溢出卡片」
+/// 条形三列提到 .bar-stats 容器、数值列按内容定宽，各行 subgrid 共用列线；最长数值也不压进度条、四宫格四列不溢出
+/// 卡片（IR-E2-02 / IR-E2-02-r1）。
 #[test]
 fn ir_e2_02_r1_bar_stats_grid_and_subgrid_rows() {
     let main = read(MAIN);
@@ -663,7 +662,7 @@ fn ir_e2_02_r1_bar_stats_grid_and_subgrid_rows() {
     let px = |i: usize| -> u32 { caps[i].parse().expect("px") };
     let (label_min, label_max, track_min) = (px(1), px(2), px(3));
     assert!(label_min < label_max, "标签列 minmax 下限应小于上限");
-    // 实测（D2 measure）：`9999-9999 (100%)▲` 101.1px；两道 8px 列距 + 标签 / 轨道下限 + 这串实宽须留在单卡内容区（约 213px）
+    // 浏览器实测：`9999-9999 (100%)▲` 101.1px；两道 8px 列距 + 标签 / 轨道下限 + 这串实宽须留在单卡内容区（约 213px）
     const LONGEST_VALUE_PX: u32 = 102;
     let total = label_min + track_min + LONGEST_VALUE_PX + 16;
     assert!(
@@ -705,7 +704,7 @@ fn ir_e2_02_r1_bar_stats_grid_and_subgrid_rows() {
     }
 }
 
-/// layoutLocks「IR-E2-02：中文数值徽章改半角括号（全角会把 76px 数值列撑得更宽）」
+/// 中文数值徽章改半角括号（全角会把 76px 数值列撑得更宽；IR-E2-02）。
 #[test]
 fn ir_e2_02_zh_bar_line_uses_ascii_parens() {
     let zh = locale("zh-CN");
@@ -717,7 +716,7 @@ fn ir_e2_02_zh_bar_line_uses_ascii_parens() {
     must_not(text(&zh, "matches.barLine"), "[（）]", "不得再含全角括号");
 }
 
-/// layoutLocks「IR-E2-11：.fb-field select 改 auto 宽度 + 上下限，不再是裁字的定宽 120px」
+/// .fb-field select 改 auto 宽度 + 上下限，不再是裁字的定宽 120px（IR-E2-11）。
 #[test]
 fn ir_e2_11_filter_select_auto_width_with_bounds() {
     let main = read(MAIN);
@@ -754,7 +753,7 @@ fn ir_e2_11_filter_select_auto_width_with_bounds() {
     );
 }
 
-/// layoutLocks「IR-H2-05：.deck-meta-rest 必须有自己的 flex + gap，appDeck 塞进去的 chip 才不会首尾相接」
+/// .deck-meta-rest 必须有自己的 flex + gap，塞进去的 chip 才不会首尾相接（IR-H2-05）。
 #[test]
 fn ir_h2_05_deck_meta_rest_is_flex_with_gap() {
     let main = read(MAIN);
@@ -781,7 +780,7 @@ fn ir_h2_05_deck_meta_rest_is_flex_with_gap() {
     );
 }
 
-/// layoutLocks「IR-H2-13：.setting-row .ctl input 必须清掉全局 10px 下外边距，否则同行按钮比输入框低」
+/// .setting-row .ctl input 必须清掉全局 10px 下外边距，否则同行按钮比输入框低（IR-H2-13）。
 #[test]
 fn ir_h2_13_setting_row_input_clears_margin() {
     let css = read(COMP_MAIN);
@@ -803,7 +802,7 @@ fn ir_h2_13_setting_row_input_clears_margin() {
     );
 }
 
-/// layoutLocks「IR-H2-12：.seg-help 改右对齐竖排，别再用 grid-auto-flow:column 从卡片左缘横铺两句」
+/// .seg-help 改右对齐竖排，别再用 grid-auto-flow:column 从卡片左缘横铺两句（IR-H2-12）。
 #[test]
 fn ir_h2_12_seg_help_right_aligned_column() {
     let css = read(COMP_MAIN);
@@ -822,7 +821,7 @@ fn ir_h2_12_seg_help_right_aligned_column() {
     must(block, r"text-align:\s*right", "缺 text-align:right");
 }
 
-/// layoutLocks「UI-18-r1：主窗专有组件（侧栏导航当前项 / 分段选中项 / 状态页结论条）补 forced-colors 兜底」
+/// 主窗专有组件（侧栏导航当前项 / 分段选中项 / 状态页结论条）补 forced-colors 兜底（UI-18-r1）。
 #[test]
 fn ui_18_r1_main_window_forced_colors_fallbacks() {
     let comp = read(COMP_MAIN);
@@ -864,8 +863,8 @@ fn system_color(body: &str, prop: &str) -> String {
         .unwrap_or_else(|| panic!("缺 {prop}（系统色关键字）：{body}"))
 }
 
-/// layoutLocks「UI-18-r2：forced-colors 下开关用系统色自绘（轨道描边 + knob 着色、开 / 关两态可分），滑杆轨道与皮肤
-/// 选中卡不再消失」
+/// forced-colors 下开关用系统色自绘（轨道描边 + knob 着色、开 / 关两态可分），滑杆轨道与皮肤选中卡不再消失
+/// （UI-18-r2）。
 #[test]
 fn ui_18_r2_forced_colors_switch_range_and_skin_card() {
     let main = read(MAIN);
@@ -940,7 +939,7 @@ fn ui_18_r2_forced_colors_switch_range_and_skin_card() {
     );
 }
 
-/// layoutLocks「IR-E-07：D2-18 的两列网格只在左栏导航真的可见时生效，普通模式（导航挂 .hidden）不该留出空列」
+/// D2-18 的两列网格只在左栏导航真的可见时生效，普通模式（导航挂 .hidden）不该留出空列（IR-E-07）。
 #[test]
 fn ir_e_07_two_column_grid_only_when_nav_visible() {
     let css = read(MAIN);

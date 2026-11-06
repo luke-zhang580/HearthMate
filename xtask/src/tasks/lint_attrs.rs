@@ -1,14 +1,13 @@
-//! `rust-lint-attrs`（JS 版已随 de-npm 删除）：扫 `crates/**/*.rs` 与 `xtask/**/*.rs`（r13-xtask ②），找出
+//! `lint-attrs`：扫 `crates/**/*.rs` 与 `xtask/**/*.rs`，找出
 //!   - `allow(…)`：外层 `#[allow]`、内层 `#![allow]`、`#[cfg_attr(…, allow(…))]` 一律不许；
 //!   - 缺 `reason = "…"` 的 `expect(…)`；
 //!
 //! 并数 `clippy::cognitive_complexity` 的 `#[expect]` 豁免站点（复杂度门禁基线，只降不升）。
-//! 为什么 clippy 之外还要这一道，见 JS 版头注释（其它平台 cfg 分支、内层 `#![allow]`、lint 被删）。
+//! clippy 之外还要这一道，是为了覆盖它看不到的情形（其它平台 cfg 分支、内层 `#![allow]`、lint 被删）。
 //!
-//! 用法：`cargo xtask lint-attrs`，有违例 → 逐条打印并退出码 1。参数一律忽略（同 JS 版）。
+//! 用法：`cargo xtask lint-attrs`，有违例 → 逐条打印并退出码 1。参数一律忽略。
 //!
-//! 与 JS 版的口径对齐：掩码按字符走（JS 按 UTF-16 码元），被抹掉的增补平面字符写两个空格，
-//! 掩码后的文本与 JS 逐字相同；下标只用于算行号，不对外输出。
+//! 掩码按字符走，被抹掉的增补平面字符写两个空格（按 UTF-16 码元计宽）；下标只用于算行号，不对外输出。
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -18,13 +17,12 @@ use regex::Regex;
 
 use crate::util;
 
-/// 全工作区 `clippy::cognitive_complexity` 豁免站点的上限（与 JS 版 `COGNITIVE_COMPLEXITY_SITE_CAP`、
-/// Cargo.toml 注释、`hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently`
-/// 的上限一起改）。
+/// 全工作区 `clippy::cognitive_complexity` 豁免站点的上限（与 Cargo.toml 注释、
+/// `hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently` 的上限一起改）。
 const COGNITIVE_COMPLEXITY_SITE_CAP: usize = 0;
 
-/// lint 属性守卫扫的目录（相对仓库根，与 JS 版 `LINT_SCAN_DIRS` 同值）：r13-xtask ② 把工作区成员
-/// `xtask/` 纳入。[`list_rust_files`]（dead-pub-fns 也用）仍只扫 `crates/`。
+/// lint 属性守卫扫的目录（相对仓库根），含工作区成员 `xtask/`。[`list_rust_files`]（dead-pub-fns 也用）只扫
+/// `crates/`。
 const LINT_SCAN_DIRS: [&str; 2] = ["crates", "xtask"];
 
 static ATTR_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"#(!?)<ws>*\["));
@@ -32,8 +30,7 @@ static LEVEL_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r"(^|[^\p{L}\p{N}_:.])(allow|expect)<ws>*\("));
 static IDENT_CHAR_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"^[\p{L}\p{N}_]$"));
 
-/// JS 版 `isIdentChar`：单个 UTF-16 码元是否是字母 / 数字 / 下划线（增补平面字符在 JS 里是代理项，
-/// 不算标识符字符）。
+/// 单个 UTF-16 码元是否是字母 / 数字 / 下划线（增补平面字符按代理项算，不算标识符字符）。
 fn is_ident_char(c: Option<char>) -> bool {
     match c {
         Some(c) if u32::from(c) <= 0xFFFF => {
@@ -78,7 +75,7 @@ fn raw_string_at(s: &[char], i: usize) -> Option<(usize, usize, usize)> {
     if at(s, j) != Some('"') {
         return None;
     }
-    // 纯函数，判定顺序与 JS 版不同不影响结果：先看引号（绝大多数 `r` 到这里就返回），再看前缀
+    // 纯函数，判定顺序不影响结果：先看引号（绝大多数 `r` 到这里就返回），再看前缀
     let start = match before(s, i) {
         Some('b' | 'c') => i - 1,
         _ => i,
@@ -95,7 +92,7 @@ fn char_literal_end(s: &[char], i: usize) -> Option<usize> {
         // 转义：跳过反斜杠与紧跟的一个字符，再找收尾的 `'`
         return find_char_from(s, '\'', i + 3).map(|j| j + 1);
     }
-    // JS 版先判「下一位不存在」：那时 `i + 2` 也不存在，下式同样给 None
+    // 下一位不存在时 `i + 2` 也不存在，下式同样给 None
     (at(s, i + 2) == Some('\'')).then_some(i + 3)
 }
 
@@ -185,7 +182,7 @@ fn mask_source(src: &str, keep_test_support: bool) -> String {
     let mut out = String::with_capacity(src.len());
     for (c, gone) in s.iter().zip(&blanked) {
         if *gone {
-            // JS 按 UTF-16 码元抹：增补平面字符占两个码元，写两个空格
+            // 按 UTF-16 码元抹：增补平面字符占两个码元，写两个空格
             out.push_str(if u32::from(*c) > 0xFFFF { "  " } else { " " });
         } else {
             out.push(*c);
@@ -325,7 +322,7 @@ fn walk_rs(root: &Path, dir: &Path, out: &mut Vec<String>) -> crate::Result<()> 
 }
 
 /// `dirs` 下全部 `.rs`（跳过 `target`、`node_modules` 与点目录、不跟随符号链接），
-/// 相对仓库根、`/` 分隔、按 JS 默认排序（UTF-16 序；多个目录合起来排）。
+/// 相对仓库根、`/` 分隔、按 UTF-16 序排序（多个目录合起来排）。
 fn list_rust_files_in(root: &Path, dirs: &[&str]) -> crate::Result<Vec<String>> {
     let mut out = Vec::new();
     for dir in dirs {
@@ -335,7 +332,7 @@ fn list_rust_files_in(root: &Path, dirs: &[&str]) -> crate::Result<Vec<String>> 
     Ok(out)
 }
 
-/// `crates/` 下全部 `.rs`（JS 版 `listRustFiles` 的缺省口径；dead-pub-fns 用）。
+/// `crates/` 下全部 `.rs`（dead-pub-fns 用）。
 pub(crate) fn list_rust_files(root: &Path) -> crate::Result<Vec<String>> {
     list_rust_files_in(root, &["crates"])
 }
@@ -426,7 +423,7 @@ mod tests {
         find_lint_attrs(&mask_rust_source(src))
     }
 
-    /// 平移 `src/test/rustLintAttrs.test.ts`「扫描器自检」。
+    /// 扫描器自检。
     #[test]
     fn scanner_self_check() {
         let bad = [
@@ -471,7 +468,7 @@ mod tests {
         assert_eq!(masked, format!("a{}\nb{}", " ".repeat(8), " ".repeat(10)));
     }
 
-    /// r13-xtask ②：守卫扫 crates/ 与 xtask/；dead-pub-fns 用的 list_rust_files 仍只看 crates/。
+    /// 守卫扫 crates/ 与 xtask/；dead-pub-fns 用的 list_rust_files 只看 crates/。
     #[test]
     fn scan_covers_xtask_but_dead_pub_fn_listing_does_not() {
         let root = util::repo_root().unwrap();

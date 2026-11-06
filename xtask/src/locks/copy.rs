@@ -1,10 +1,8 @@
-//! 共享层 / 工具类用例里的文案锁（r15-test-ledger 台账记为「待迁·css」）：`locales/*.json`、`NOTICE`、
-//! 安装器钩子 `.nsh` 与宿主源码常量的文本断言。
+//! 文案锁：`locales/*.json`、`NOTICE`、安装器钩子 `.nsh` 与宿主源码常量的文本断言。
 //!
-//! - `rendererI18nResidue`（字符图标、`.one` 变体）、`r7UiBUnits`（内部文件名、复盘命名）、`rendererR5Units`（`.one`）、
-//!   `proxyPacHint`（代理提示）、`copyR7a`（重逢战绩、撤销清除）、`toolchainConfig`（独立面板窗提示）、
-//!   `licenseNotices`（NOTICE）、`installerHardening`（卸载删凭据）。
-//! - 改锚：TS 渲染层调用点随批 5 删除，`.one` 变体的调用点改扫 hm-ui 源码。
+//! - 分节：字符图标与 `.one` 变体、内部文件名与复盘命名、竞技场 / 皮肤计数的 `.one`、代理提示、重逢战绩与撤销清除、
+//!   独立面板窗提示、NOTICE、卸载删凭据。
+//! - `.one` 变体的调用点扫 hm-ui 源码。
 //! - 要读宿主设置行表（`settings_ui_schema()`）的几条在 `crates/hm-app/tests/settings_copy_locks.rs`。
 
 use std::collections::BTreeSet;
@@ -23,9 +21,9 @@ fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
-/* ───────────────────────── rendererI18nResidue ───────────────────────── */
+/* ───────────────────────── 字符图标与 .one 变体 ───────────────────────── */
 
-/// rendererI18nResidue「副标题 chip：图标走 <svg><use>，不再拿 ⚔ 之类字符当图标；locale 里也不留字符图标」的文案一半
+/// 副标题 chip：图标走 <svg><use>，不再拿 ⚔ 之类字符当图标；locale 里也不留字符图标。这里锁文案一半
 /// （chip 的 `<svg><use>` 结构由 hm-ui `deck/header.rs` 的 `sub_chips_follow_deck_ts_order` 承接）。
 #[test]
 fn locales_carry_no_glyph_icons() {
@@ -95,12 +93,12 @@ const PLURAL_EXEMPT: [(&str, &str); 15] = [
     ),
 ];
 
-/// rendererI18nResidue「D1-10：英文「{计数} 名词s」都有 .one 变体，调用点一律 fmtPlural」。调用点一半改锚 hm-ui：有 `.one`
-/// 变体的键不得经 `.fmt(…)` / `.format(…)` / `.format_or(…)` 直接格式化（应走 `fmt_plural` / `format_plural`）。
+/// 英文「{计数} 名词s」都有 .one 变体，调用点一律走复数格式化（D1-10）：hm-ui 里有 `.one` 变体的键不得经
+/// `.fmt(…)` / `.format(…)` / `.format_or(…)` 直接格式化（应走 `fmt_plural` / `format_plural`）。
 #[test]
 fn d1_10_counted_nouns_have_one_variant() {
     let en = locale("en-US");
-    // JS `/\{(\w+)\}\s+(?:\w+\s+)?([a-z]+s)\b/i`：\w 取 ASCII 口径
+    // `{名}` 之后（可隔一个词）跟以 s 结尾的词，不分大小写；\w 取 ASCII 口径
     let noun_after_count =
         js_re(r"(?i)\{([A-Za-z0-9_]+)\}<ws>+(?:[A-Za-z0-9_]+<ws>+)?([a-z]+s)(?-u:\b)");
     let not_noun = js_re("(?i)^(is|was|has|its|this|plus|vs|as|us)$");
@@ -152,9 +150,9 @@ fn d1_10_counted_nouns_have_one_variant() {
     );
 }
 
-/* ───────────────────────── r7UiBUnits ───────────────────────── */
+/* ───────────────────────── 内部文件名与复盘命名 ───────────────────────── */
 
-/// r7UiBUnits「IR2-G-20：确认框 / 状态行 / 设置说明不再列内部文件名（.json / WAL / journal）」
+/// 确认框 / 状态行 / 设置说明不再列内部文件名（.json / WAL / journal；IR2-G-20）。
 #[test]
 fn ir2_g_20_copy_hides_internal_file_names() {
     let (zh, en) = zh_en();
@@ -186,7 +184,7 @@ fn ir2_g_20_copy_hides_internal_file_names() {
             assert!(!file_name.is_match(v), "{lang} {key}：{v}");
         }
     }
-    // 清除确认仍要说清「先备份、失败回滚」（domI18n 的既有口径）
+    // 清除确认仍要说清「先备份、失败回滚」（与 `dom_i18n.rs` 的清除确认用例同口径）
     must(
         text(&zh, "modal.clearMatches.body"),
         "备份",
@@ -199,7 +197,8 @@ fn ir2_g_20_copy_hides_internal_file_names() {
     );
 }
 
-/// r7UiBUnits「IR2-E-34：「逐条显示出牌」与「场面复盘（日志重放）」命名与图标可区分」的文案一半（图标由 hm-ui 战绩页与 D2）。
+/// 「逐条显示出牌」与「场面复盘（日志重放）」命名与图标可区分（IR2-E-34）：这里锁文案一半（图标归 hm-ui 战绩页与台账
+/// D2 类）。
 #[test]
 fn ir2_e_34_replay_entries_are_named_apart() {
     let (zh, en) = zh_en();
@@ -217,9 +216,9 @@ fn ir2_e_34_replay_entries_are_named_apart() {
     );
 }
 
-/* ───────────────────────── rendererR5Units ───────────────────────── */
+/* ───────────────────────── 竞技场 / 皮肤计数的 .one ───────────────────────── */
 
-/// rendererR5Units「IR-H2-10：arena.highWinList / arena.seasonAvgWins / skin.msg.ok 补 .one，调用点走 fmtPlural」的文案一半。
+/// arena.highWinList / arena.seasonAvgWins / skin.msg.ok 补 .one、调用点走复数格式化：这里锁文案一半（IR-H2-10）。
 #[test]
 fn ir_h2_10_one_variants_present() {
     let (zh, en) = zh_en();
@@ -248,9 +247,9 @@ fn ir_h2_10_one_variants_present() {
     );
 }
 
-/* ───────────────────────── proxyPacHint ───────────────────────── */
+/* ───────────────────────── 代理提示 ───────────────────────── */
 
-/// proxyPacHint「IR2-D-02 / IR2-G-20：代理行内提示 ≤60 字，写明「跟随系统」认 PAC / 自动检测并指向「手动指定」」
+/// 代理行内提示 ≤60 字，写明「跟随系统」认 PAC / 自动检测并指向「手动指定」（IR2-D-02 / IR2-G-20）。
 #[test]
 fn ir2_d_02_proxy_hint_short_and_current() {
     for lang in ["zh-CN", "en-US"] {
@@ -286,7 +285,7 @@ fn ir2_d_02_proxy_hint_short_and_current() {
     assert!(hint.contains("自动检测"), "{hint}");
 }
 
-/* ───────────────────────── copyR7a ───────────────────────── */
+/* ───────────────────────── 重逢战绩与撤销清除 ───────────────────────── */
 
 /// `tpl.replace(/\{(\w+)\}/g, …)`：按名填变量，未给的占位符原样保留。
 fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
@@ -299,7 +298,7 @@ fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
         .into_owned()
 }
 
-/// copyR7a「IR2-D-11：对手面板「重逢战绩」主语是我方，英文不再读作对手对你的战绩」
+/// 对手面板「重逢战绩」主语是我方，英文不再读作对手对你的战绩（IR2-D-11）。
 #[test]
 fn ir2_d_11_rematch_subject_is_me() {
     let (zh, en) = zh_en();
@@ -327,7 +326,7 @@ fn ir2_d_11_rematch_subject_is_me() {
     );
 }
 
-/// IR2-G-10：清除确认说明可撤销且撤销会重启。实际恢复预览与确认由宿主及浏览器行为用例覆盖。
+/// 清除确认说明可撤销且撤销会重启（IR2-G-10）。实际恢复预览与确认由宿主及浏览器行为用例覆盖。
 #[test]
 fn ir2_g_10_clear_explains_undo_restart() {
     let (zh, en) = zh_en();
@@ -343,9 +342,9 @@ fn ir2_g_10_clear_explains_undo_restart() {
     }
 }
 
-/* ───────────────────────── toolchainConfig ───────────────────────── */
+/* ───────────────────────── 独立面板窗提示 ───────────────────────── */
 
-/// toolchainConfig「IR2-D-09：独立面板窗只在专家模式可开，专家模式不画贴屏奥秘浮窗」：设置提示不再说奥秘提示照常显示。
+/// 独立面板窗只在专家模式可开，专家模式不画贴屏奥秘浮窗（IR2-D-09）：设置提示不再说奥秘提示照常显示。
 #[test]
 fn ir2_d_09_extra_windows_hint_drops_secret_hints() {
     for lang in ["zh-CN", "en-US"] {
@@ -360,9 +359,9 @@ fn ir2_d_09_extra_windows_hint_drops_secret_hints() {
     }
 }
 
-/* ───────────────────────── licenseNotices ───────────────────────── */
+/* ───────────────────────── NOTICE ───────────────────────── */
 
-/// licenseNotices「E1-13 / E1-14（D-11）：NOTICE 写明暴雪版权、无关联，Firestone 数据未获授权、仅供个人使用」
+/// NOTICE 写明暴雪版权、无关联，Firestone 数据未获授权、仅供个人使用（E1-13 / E1-14，D-11）。
 #[test]
 fn e1_13_e1_14_notice_states_rights_and_sources() {
     // 按空白归一后再找：NOTICE 是按 90 列手工折行的纯文本，短语可能跨行
@@ -385,10 +384,10 @@ fn e1_13_e1_14_notice_states_rights_and_sources() {
     }
 }
 
-/* ───────────────────────── installerHardening ───────────────────────── */
+/* ───────────────────────── 卸载删凭据 ───────────────────────── */
 
-/// installerHardening「IR-D-24：勾「删除应用程序数据」时一并删凭据管理器里的 HearthMate 凭据（OBS 密码 / Twitch 令牌 /
-/// 覆盖页 token）」
+/// 勾「删除应用程序数据」时一并删凭据管理器里的 HearthMate 凭据（OBS 密码 / Twitch 令牌 / 覆盖页 token；
+/// IR-D-24）。
 #[test]
 fn ir_d_24_uninstall_deletes_credentials() {
     let conf: Value =

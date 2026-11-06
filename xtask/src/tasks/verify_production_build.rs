@@ -1,11 +1,8 @@
-//! `verify-production-build` 的移植（r14-xtask-verify；JS 版已随 de-npm 删除）：生产构建自检。r15-denpm-1 起是
-//! tauri.conf.json `before*Command` 的末步：`cargo xtask build-ui [--dev] && cargo xtask stage-tauri &&
-//! cargo xtask verify-bundle`（去 npm 之前是 `npm run build` 的末步，在 stage-tauri 之前跑）。
+//! `verify-production-build`：生产构建自检，是 tauri.conf.json `before*Command` 的末步：
+//! `cargo xtask build-ui [--dev] && cargo xtask stage-tauri && cargo xtask verify-bundle`。
 //!
-//! 逐节照抄 JS 版，顺序、判据与报错文本相同（理由全文见其头注释）。遇到第一处不合格即失败（JS 是第一条
-//! `assert` 抛出）：
-//! 1. 清单：版本号三方一致（Cargo.toml / Cargo.lock / tauri.conf.json，[`versions`]）；原 package.json /
-//!    package-lock.json 两段（一致、零生产依赖、reference-data 开发依赖、Node engines）随 npm 删除（r15-de-npm）；
+//! 按节检查，遇到第一处不合格即失败：
+//! 1. 清单：版本号三方一致（Cargo.toml / Cargo.lock / tauri.conf.json，[`versions`]）；
 //! 2. 内置卡库快照在位且不超过 3 MiB；
 //! 3. Windows 安装器形状：`embedBootstrapper`，NSIS 卸载钩子在勾选时删 `$APPDATA\HearthMate`；
 //! 4. 随包资源：`bundle.resources` 的源都在、禁止进包（[`bundle_guard`]）、`data/` 与 `locales/` 的版本库文件逐个
@@ -15,20 +12,18 @@
 //!    装配后等于 tauri.conf.json 的 csp，悬浮层页源码 CSP 与主窗页逐字相同；核 hm-ui 产物（主窗页与悬浮层页各自自检、
 //!    wasm 文件头 `\0asm`、胶水 JS 的缺省导出）。
 //!
-//! **批 5 去 npm**：第 1 节的 package*.json 两段已删（r15-de-npm）；JS 版已随 de-npm 删除，两版对拍随之删除。
-//! 提示文本统一写 `cargo xtask build-ui`（10-08 编排者收尾）。
+//! 提示文本统一写 `cargo xtask build-ui`。
 //!
-//! 路径一律按 Node `path.posix` 的字面口径拼接与规范化（不解析符号链接、保留尾部 `/`），报错里的仓库相对路径用 `/`。
+//! 路径一律按 `path.posix` 的字面口径拼接与规范化（不解析符号链接、保留尾部 `/`），报错里的仓库相对路径用 `/`。
 //!
-//! **共用库**（原 JS 版 import 的同源模块）：`mainWindow` 那几样在 [`main_window`]（`cspAddToken` →
-//! [`main_window::csp_add_token`]、`hmUiEntryRefs` / `hmUiPageProblems` → [`main_window::hm_ui_entry_refs`] /
+//! **共用库**：主窗页那几样在 [`main_window`]（[`main_window::csp_add_token`]、[`main_window::hm_ui_entry_refs`] /
 //! [`main_window::hm_ui_page_problems`]（[`HmUiEntry`] 两口径）、`HM_UI_INDEX_SRC` / `HM_UI_OVERLAY_SRC` /
-//! `OVERLAY_PAGE` 等常量）；`tauriCsp` 同 JS 从 `stage-tauri-frontend` 取，即 `stage_tauri` 的 [`tauri_csp`]；
-//! 禁止进包规则在 [`bundle_guard`]。r14-xtask-verify 起初写的本地副本已由 fix14-compile 收拢删除。
+//! `OVERLAY_PAGE` 等常量）；Tauri CSP 追加项从 `stage_tauri` 的 [`tauri_csp`] 取；禁止进包规则在 [`bundle_guard`]。
 //!
-//! 用法：`cargo xtask verify-production-build`（参数忽略，同 JS 版）。
-//! 与 JS 版的差别：失败时打印 `[xtask verify-production-build] <原因>`（JS 打未捕获的 `AssertionError` / `Error` 的
-//! 栈），退出码同为 1。
+//! 用法：`cargo xtask verify-production-build`（参数忽略）。失败时打印 `[xtask verify-production-build] <原因>`，
+//! 退出码 1。
+//!
+//! 来源：旧版 `scripts/verify-production-build.mjs`（各节判据的理由见其头注释）。
 
 use std::collections::HashSet;
 use std::fs;
@@ -50,7 +45,7 @@ use crate::util;
 const TAURI_CONF_DIR: &str = "crates/hm-app";
 /// 内置卡库快照的体积上限。
 const CARDS_SNAPSHOT_MAX_BYTES: u64 = 3 * 1024 * 1024;
-/// 内置卡库快照的语言（JS 的循环顺序）。
+/// 内置卡库快照的语言（按这个顺序检查）。
 const SNAPSHOT_LOCALES: [&str; 2] = ["zhCN", "enUS"];
 /// hm-app / hm-data 按文件名去读的随包资源（另点名：文件被误删时报错更可读）。
 const RUNTIME_RESOURCES: [&str; 16] = [
@@ -81,7 +76,7 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// 全部检查（JS 的模块顶层，逐节）。
+/// 全部检查（逐节）。
 fn verify(root: &str) -> crate::Result<()> {
     check_manifest(root)?;
     check_snapshots(root)?;
@@ -94,7 +89,7 @@ fn verify(root: &str) -> crate::Result<()> {
     check_main_window(root, &conf)
 }
 
-// ── 小件：路径（Node `path.posix` 口径）、读文件、JS 值语义 ─────────────────────
+// ── 小件：路径（`path.posix` 口径）、读文件、JS 值语义 ──────────────────────────
 
 /// `path.posix.normalize`：按字面消去 `.` / `..` 与重复的 `/`，保留尾部 `/`；绝对路径不越过根。
 fn normalize(p: &str) -> String {
@@ -177,7 +172,7 @@ fn read_json(root: &str, rel: &str) -> crate::Result<Value> {
     serde_json::from_str(&read(&path)?).map_err(|err| format!("{path} 不是合法 JSON：{err}").into())
 }
 
-/// 目录下的全部文件（递归、跟随符号链接、同层按字节序，同 JS 的 `walk`）；目录不存在返回空。
+/// 目录下的全部文件（递归、跟随符号链接、同层按字节序）；目录不存在返回空。
 fn walk(dir: &str) -> crate::Result<Vec<String>> {
     let mut out = Vec::new();
     if exists(dir) {
@@ -198,7 +193,7 @@ fn walk_into(dir: &str, out: &mut Vec<String>) -> crate::Result<()> {
     Ok(())
 }
 
-/// 保序去重（JS `new Set([...])` 的迭代序）。
+/// 保序去重（保留首次出现的顺序）。
 fn unique(items: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
     items
@@ -207,7 +202,7 @@ fn unique(items: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// 条件不成立即以 `msg` 失败（JS `assert.*` 抛出）。
+/// 条件不成立即以 `msg` 失败。
 fn ensure(ok: bool, msg: impl FnOnce() -> String) -> crate::Result<()> {
     if ok {
         Ok(())
@@ -258,9 +253,7 @@ fn invalid_path_arg(v: Option<&Value>) -> String {
 // ── 1. 清单一致性 ──────────────────────────────────────────────────────────────
 
 fn check_manifest(root: &str) -> crate::Result<()> {
-    // r15-de-npm：package.json / package-lock.json 两段（一致性、零生产依赖、reference-data 直接开发依赖、Node engines）
-    // 随 npm 删除；reference-data 的 Race 表已固化成 hm-core tests/fixtures 夹具（r15-contract-rs）。
-    // EN-11：三处版本号（安装包 / 启动日志 / 更新检查各读一处）必须一致
+    // 三处版本号（安装包 / 启动日志 / 更新检查各读一处）必须一致（EN-11）
     let sources = versions::read_sources_in(Path::new(root))?;
     ensure(
         versions::version_mismatches(&sources, None)?.is_empty(),
@@ -386,7 +379,7 @@ fn bundled_path_of(resources: &[Resource], repo_rel: &str) -> Option<String> {
 }
 
 /// 版本库跟踪的 `dir` 下文件（`git ls-files -z -- <dir>`，cwd 为仓库根）；拿不到 git（源码包构建）时退回整目录扫描。
-/// 同 `execFileSync` 不给 stdio：git 的 stderr 原样转写到本进程 stderr（成功、失败都转）。
+/// git 的 stderr 原样转写到本进程 stderr（成功、失败都转）。
 fn tracked_under(root: &str, dir: &str) -> crate::Result<Vec<String>> {
     let output = Command::new("git")
         .args(["ls-files", "-z", "--", dir])
@@ -453,7 +446,7 @@ fn check_licenses(root: &str, resources: &[Resource]) -> crate::Result<()> {
     ensure(problems.is_empty(), || problems.join("\n"))
 }
 
-// ── 6. 主窗（r13 w3-switch）与悬浮层页（r14-ovl-trial 随包，r15 起唯一） ──────────────────
+// ── 6. 主窗与悬浮层页 ──────────────────────────────────────────────────────────
 
 /// 主窗页取值、hm-ui 两页源码 CSP 同源且装配后等于宿主 CSP，再核 hm-ui 产物。
 fn check_main_window(root: &str, conf: &Value) -> crate::Result<()> {
@@ -462,8 +455,7 @@ fn check_main_window(root: &str, conf: &Value) -> crate::Result<()> {
     let Some(ui_csp) = main_window::csp_of(&read(&join(root, HM_UI_INDEX_SRC))?) else {
         return Err(format!("{HM_UI_INDEX_SRC} 要有 CSP meta").into());
     };
-    // r15：TS 两份宿主页都已删除，原「hm-ui 页只比 TS 页多 script-src 的 'wasm-unsafe-eval'」改为直接核这一项在位
-    //（再追加一次不变 = 已有；WebAssembly 编译所需）
+    // 直接核 script-src 带 'wasm-unsafe-eval'（再追加一次不变 = 已有；WebAssembly 编译所需）
     let with_wasm = csp_add_token(&ui_csp, "script-src", "'wasm-unsafe-eval'")?;
     ensure(ui_csp == with_wasm, || {
         format!(
@@ -505,7 +497,7 @@ fn check_hm_ui_dist(root: &str, ui_csp: &str) -> crate::Result<()> {
         )
     })?;
     check_package_files(&dist, &html)?;
-    // 悬浮层页（stage 装到 dist/tauri 根，悬浮层 / 独立面板窗载它；r15 起是唯一的悬浮层页）
+    // 悬浮层页（stage 装到 dist/tauri 根，悬浮层 / 独立面板窗载它；是唯一的悬浮层页）
     let overlay_page = join(&dist, OVERLAY_PAGE);
     ensure(exists(&overlay_page), || {
         format!(
@@ -601,7 +593,7 @@ mod tests {
     const JS: &str = "hm-ui-341cfd74561944d8.js";
     const WASM: &str = "hm-ui-341cfd74561944d8_bg.wasm";
 
-    /// trunk `--release` 的主窗页形状（同 src/test/mainWindowSwitch.test.ts 的 MINIFIED）。
+    /// trunk `--release` 的主窗页形状。
     fn minified(csp: &str) -> String {
         format!(
             "<!doctype html><html lang=zh-CN><meta charset=utf-8><meta content=\"{csp}\" http-equiv=Content-Security-Policy>\
@@ -613,7 +605,7 @@ mod tests {
         )
     }
 
-    /// 同一页的源码式写法（属性带引号；同 QUOTED）。
+    /// 同一页的源码式写法（属性带引号）。
     fn quoted(csp: &str) -> String {
         format!(
             "<!doctype html><html lang=\"zh-CN\"><head><meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\" />\
@@ -643,7 +635,7 @@ mod tests {
         assert_eq!(root_str(Path::new("/")), "/");
     }
 
-    /// 平移 mainWindowSwitch.test.ts ⑤ 的 cspAddToken 三条。
+    /// 给 CSP 指令追加来源：追加、已有不重复、指令不存在报错。
     #[test]
     fn csp_add_token_follows_js() {
         assert_eq!(
@@ -669,7 +661,7 @@ mod tests {
         );
     }
 
-    /// 平移 tauriBridge.test.ts「装配：CSP 追加 IPC 与资产来源且幂等」（verify 经 JS 同源的 `stage_tauri::tauri_csp` 用它）。
+    /// 装配：CSP 追加 IPC 与资产来源且幂等（verify 经 `stage_tauri::tauri_csp` 用它）。
     #[test]
     fn tauri_csp_seeds_connect_src_and_is_idempotent() {
         let out =
@@ -685,7 +677,7 @@ mod tests {
         );
     }
 
-    /// 平移 mainWindowSwitch.test.ts「w3-switch ⑤：主窗页入口解析兼容 trunk 去掉引号的写法；问题清单逐项报」。
+    /// 主窗页入口解析兼容 trunk 去掉引号的写法；问题清单逐项报。
     #[test]
     fn main_page_problems_follow_js() {
         let csp = ui_csp();
@@ -751,7 +743,7 @@ mod tests {
         );
     }
 
-    /// 平移 overlayEngineTrial.test.ts「CSP 一致——…入口页口径各管各的包」的页面口径部分。
+    /// 入口页口径各管各的包（页面口径部分）。
     #[test]
     fn overlay_page_problems_follow_js() {
         let overlay_src = repo_text(HM_UI_OVERLAY_SRC);
@@ -811,11 +803,10 @@ mod tests {
         );
     }
 
-    /// 仓库里的 CSP 同源（平移 tauriBridge.test.ts D1-19 与 overlayEngineTrial.test.ts 的仓库断言；r15 起 TS 两份宿主页
-    /// 都已删除，只剩 hm-ui 两页与宿主 CSP）。
+    /// 仓库里的 CSP 同源：hm-ui 两页与宿主 CSP（D1-19）。
     #[test]
     fn repo_csps_are_one_source() {
-        // r15：TS 两份宿主页都已删除，「hm-ui 页只比 TS 页多 'wasm-unsafe-eval'」改为直接核 script-src 已带它
+        // 直接核 script-src 已带 'wasm-unsafe-eval'
         let ui = ui_csp();
         assert_eq!(
             csp_add_token(&ui, "script-src", "'wasm-unsafe-eval'").unwrap(),
@@ -832,7 +823,7 @@ mod tests {
         );
     }
 
-    /// 仓库源文件那几节在当前检出上通过（平移 installerHardening E1-11 / F2-17 / IR2-H-16、licenseNotices E1-12 的仓库断言）。
+    /// 仓库源文件那几节在当前检出上通过（E1-11 / F2-17 / IR2-H-16、E1-12 的仓库断言）。
     #[test]
     fn repo_sources_pass_the_source_sections() {
         let root = real_root();

@@ -1,21 +1,20 @@
-//! `build-ui` 的移植（r14-xtask-port；JS 版已随 de-npm 删除）：hm-ui 主窗包构建——在 `crates/hm-ui` 里跑
-//! `trunk build [--release] [--locked]`，产物落 `crates/hm-ui/dist`，随后由 `stage-tauri` 装配进 `dist/tauri` 根。
+//! `build-ui`：hm-ui 主窗包构建——在 `crates/hm-ui` 里跑 `trunk build [--release] [--locked]`，产物落
+//! `crates/hm-ui/dist`，随后由 `stage-tauri` 装配进 `dist/tauri` 根。
 //!
-//! 规则照抄 JS 版（全文见其头注释）：
-//! - **先核主窗页**：tauri.conf.json 的主窗 url 必须是 WASM 主窗 `index.html`（[`main_window::main_page`]）；r13 的
-//!   「主窗是 TS 时跳过、`--force` 照跑」随 r15 删除 TS 主窗一并去掉（`--force` 与其它未知参数一样忽略）；
+//! 规则：
+//! - **先核主窗页**：tauri.conf.json 的主窗 url 必须是 WASM 主窗 `index.html`（[`main_window::main_page`]）；
+//!   `--force` 与其它未知参数一样忽略；
 //! - **档位**：缺省 `--release`；`--dev` 走 trunk 的 debug 档；
 //! - **测量包**（W10）：`--measure` 给 trunk 加 `--features replay`（回放驱动 / 状态页 PoC / `#hm-perf` 打点进悬浮层包，
-//!   给 `hm-browser measure` 用（原 `measure.mjs` 已随 de-npm 删除）；产物同落 `crates/hm-ui/dist`，体积不作数）；
+//!   给 `hm-browser measure` 用；产物同落 `crates/hm-ui/dist`，体积不作数）；
 //! - **锁文件**：`--locked`，或环境变量 `CI` 为真（未设、空串、`0`、`false` 为假）时自动加；
 //! - **目标目录**：`HM_UI_TARGET_DIR` 给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`；
 //! - **路径前缀映射（只在 release 档）**：仓库根 → `/hm`、`$CARGO_HOME` → `/cargo`、`$RUSTUP_HOME` → `/rustup`，经
 //!   `CARGO_ENCODED_RUSTFLAGS` 追加 `--remap-path-prefix`（已有的 `CARGO_ENCODED_RUSTFLAGS` / `RUSTFLAGS` 原样保留在前，
 //!   并删掉 `RUSTFLAGS`）。`ui-size` 的「未映射」断言共用这里的映射表（[`local_prefixes`]）。
 //!
-//! 用法：`cargo xtask build-ui [--dev] [--measure] [--locked]`（未知参数忽略，同 JS 版）。
-//! 与 JS 版的差别：trunk 退出码超出 0–255（只在 Windows 上可能）时退出码记 1；主窗页读不出 / 不是 WASM 主窗时报
-//! `[xtask build-ui] …`（JS 是未捕获异常的栈）。
+//! 用法：`cargo xtask build-ui [--dev] [--measure] [--locked]`（未知参数忽略）。trunk 退出码超出 0–255（只在
+//! Windows 上可能）时退出码记 1；主窗页读不出 / 不是 WASM 主窗时报 `[xtask build-ui] …`。
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -68,8 +67,8 @@ fn trunk_args(opts: Opts) -> Vec<&'static str> {
     out
 }
 
-/// 构建机绝对路径 → 固定前缀（JS 版 `remapPrefixes`）：同一目录只留第一条，按 `from` 的长度（UTF-16 码元数，与
-/// JS `.length` 同口径）升序稳定排序——rustc 对同一路径取最后一条匹配的映射，更长（更具体）的放后面才生效。
+/// 构建机绝对路径 → 固定前缀：同一目录只留第一条，按 `from` 的长度（UTF-16 码元数）升序稳定排序——rustc 对
+/// 同一路径取最后一条匹配的映射，更长（更具体）的放后面才生效。
 /// 入参是已解析好的目录（None / 空串 = 取不到）。
 fn remap_prefixes(
     root: String,
@@ -95,7 +94,7 @@ fn remap_prefixes(
 }
 
 /// 本机的映射表：仓库根、`$CARGO_HOME`（缺省 `<家目录>/.cargo`）、`$RUSTUP_HOME`（缺省 `<家目录>/.rustup`）；
-/// 家目录 Windows 取 `USERPROFILE`、其余取 `HOME`（cargo / rustup 同口径）；显式给的目录按 `path.resolve` 口径
+/// 家目录 Windows 取 `USERPROFILE`、其余取 `HOME`（cargo / rustup 同口径）；显式给的目录经 `util::resolve_path`
 /// 相对当前目录解析。
 pub(crate) fn local_prefixes(root: &Path) -> crate::Result<Vec<(String, &'static str)>> {
     let env = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
@@ -170,7 +169,7 @@ fn env_lossy(key: &str) -> Option<String> {
     std::env::var_os(key).map(|v| v.to_string_lossy().into_owned())
 }
 
-/// 子进程被信号终止时的信号名（Node `spawnSync` 的 `signal` 字段）。
+/// 子进程被信号终止时的信号名。
 #[cfg(unix)]
 fn signal_name(status: &ExitStatus) -> Option<String> {
     use std::os::unix::process::ExitStatusExt;
@@ -200,7 +199,7 @@ fn signal_name(_status: &ExitStatus) -> Option<String> {
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let root = util::repo_root()?;
     let opts = parse_args(args, env_lossy("CI").as_deref());
-    // 主窗 url 不是 WASM 主窗页（含 r13 的回退值 renderer/index.html）直接报错：r15 起没有可跳过的另一种主窗
+    // 主窗 url 不是 WASM 主窗页（含旧回退值 renderer/index.html）直接报错：没有可跳过的另一种主窗
     main_window::main_page(&root)?;
     let trunk = trunk_args(opts);
     let prefixes = if opts.dev {
@@ -272,7 +271,7 @@ mod tests {
         items.iter().map(|s| (*s).to_string()).collect()
     }
 
-    /// 同 src/test/mainWindowSwitch.test.ts「w3-switch ①：build:ui 的 trunk 参数 / 环境」。
+    /// build-ui 的 trunk 参数 / 环境。
     #[test]
     fn trunk_args_and_options_follow_js() {
         let default = Opts::default();
@@ -318,7 +317,7 @@ mod tests {
                 locked: false
             }
         );
-        // r15：`--force`（主窗是 TS 时照跑）随 TS 主窗删除，与其它未知参数一样忽略
+        // `--force` 与其它未知参数一样忽略
         assert_eq!(
             parse_args(&argv(&["--locked", "--force", "--bogus"]), None),
             Opts {

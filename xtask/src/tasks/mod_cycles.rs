@@ -1,12 +1,11 @@
-//! `cargo xtask mod-cycles`：crate 内模块依赖环的棘轮（WP-2C P0-1；外审 A1 / A2 的防回退，方案
-//! `impl/r15/WP-2C-PLAN.md` §4）。没有 JS 版，不进 `scripts/xtask-parity.sh` 对拍。
+//! `cargo xtask mod-cycles`：crate 内模块依赖环的棘轮（外审 A1 / A2 的防回退）。
 //!
-//! 为什么要它：hm-app 的生产模块绕成一个 28 模块的强连通分量（外审 A1），WP-2C 分波下沉、成组切边把它拆开。
+//! 为什么要它：hm-app 的生产模块曾绕成一个 28 模块的强连通分量（外审 A1），分波下沉、成组切边才把它拆开。
 //! 编译器与 clippy 都不管模块环，拆到一半有人顺手加回一条 `crate::` 边，环就悄悄长回去。本任务把每个 crate
 //! 的环量登记在 `xtask/mod-cycles.json`：只降不升，降了也当场回写，让基线始终等于实测。
 //!
-//! 口径（同方案 §0，词法级、只会少报）：
-//!   - 扫 [`SCAN_CRATES`] 各自的 `src/`；没有 `src/lib.rs` 的 crate 跳过（hm-domain 由 P0-2 新建）；
+//! 口径（词法级、只会少报）：
+//!   - 扫 [`SCAN_CRATES`] 各自的 `src/`；没有 `src/lib.rs` 的 crate 跳过；
 //!   - 节点 = `lib.rs` 在顶层（花括号深度 0、不在 `#[cfg(test)]` 条目里）声明的 `mod`，含 `#[cfg(windows)]`
 //!     一类平台模块；`lib.rs` 里的内联模块（`pub mod types { … }`）按花括号范围归属；
 //!   - 文件归属按 `src/` 下第一级：`src/x.rs` 与 `src/x/**` 都算模块 `x`；`main.rs`、`src/bin/**` 是另一个
@@ -21,7 +20,7 @@
 //!
 //! 基线（json 的 `crates.<名>`）：`cyclicModules` 成环模块总数、`largestScc` 最大分量的模块数、`members` 各
 //! 分量的模块；`allow` 白名单环——与某个分量**恰好相同**才豁免（不计入上面三项、不判红），仍在大分量里时
-//! 不起作用（方案终态只留 hm-app 的 windows ↔ overlay）；`measured.at` 实测出处。
+//! 不起作用；`measured.at` 实测出处。
 //!
 //! 判红（`--check`，缺省即此）：
 //!   ① 实测成环模块数或最大分量 > 基线（只降不升）；
@@ -29,7 +28,7 @@
 //!   ③ 实测 < 基线、或分量划分变了：同样红，打印要回写的数（基线只单向下降、始终等于实测，同 min-tests）；
 //!   以及 json 自身的口径：登记的 crate 覆盖 [`SCAN_CRATES`]、`members` 与两个数自洽、白名单环至少两个模块。
 //!
-//! **`measured.at == "pending"`**：该 crate 的基线还没实测过（数字只是方案推演值、`members` 为空）。此时只
+//! **`measured.at == "pending"`**：该 crate 的基线还没实测过（数字只是推演值、`members` 为空）。此时只
 //! 打印实测值、不判红，`--check` 同样退出 0；由编排者跑一次 `--write` 回写真值。新 crate 先登记成 pending。
 //!
 //! 用法：
@@ -53,7 +52,7 @@ use crate::util;
 /// 基线文件（相对仓库根）。
 pub(crate) const BASELINE_FILE: &str = "xtask/mod-cycles.json";
 
-/// 扫的 crate（方案 §4；顺序即输出与回写 json 的顺序）。hm-domain 由 P0-2 新建，目录不在时跳过。
+/// 扫的 crate（顺序即输出与回写 json 的顺序）；目录不在时跳过。
 const SCAN_CRATES: [&str; 6] = [
     "hm-app",
     "hm-domain",
@@ -657,7 +656,7 @@ fn json_str(s: &str) -> String {
     Value::String(s.to_string()).to_string()
 }
 
-/// prettier 的行宽（`.prettierrc` 的 `printWidth`）。
+/// prettier 的行宽（原 `.prettierrc` 的 `printWidth`）。
 const PRINT_WIDTH: usize = 100;
 
 /// 一个分量写成单行 json 数组：`["a", "b"]`。
@@ -668,8 +667,7 @@ fn flat_group(group: &[String]) -> String {
 
 /// 字符串数组的数组属性（`members` / `allow`）一整段，含行首缩进与末尾逗号（`comma` 为 `","` 或 `""`）。
 ///
-/// `xtask/` 在 prettier `format:check` 的范围里，`--write` 写出的排版必须与 prettier（JSON、printWidth 100）
-/// 的输出逐字一致，所以照它的规则排：
+/// `--write` 写出的排版与 prettier（JSON、printWidth 100）的输出逐字一致，所以照它的规则排：
 ///   - 外层多于一项、且每一项都是至少两个元素的数组时一律展开（prettier 对「数组的数组」的强制换行）；
 ///   - 否则整段（连同末尾逗号）放得进一行就写一行，放不下就展开成每项一行；
 ///   - 展开后每个分量各自再判一次：放得下写一行，放不下每个模块名一行。

@@ -1,4 +1,4 @@
-//! `cargo xtask de-npm-check`：去 npm 的判据（r15 规约 §3.3-5 / §3.4-6，r15-xtask-finish）。
+//! `cargo xtask de-npm-check`：去 npm 的判据。
 //!
 //! - **判据 1**：`git ls-files` 里 `*.ts`（含 `.tsx` / `.mts` / `.cts` / `.d.ts`）/ `*.mjs` / `*.js`（含 `.jsx`）/
 //!   `*.cjs` / `package*.json` / `tsconfig*.json` / JS 包管理器的锁文件（[`LOCKFILES`]）计数为 0；合法的运行期 JS
@@ -6,9 +6,9 @@
 //! - **判据 2**：`.github/workflows/*.yml` 里没有 `setup-node` / `npm` / `npx` / `pnpm` / `yarn` / `bun`（`bunx`）/
 //!   `node <参数>`（`node -e`、`node scripts/…` 一类的调用；`node_modules`、`node-version` 不算）（整行注释不算）。
 //!
-//! 两项合计为 0 才算去 npm 完成（r15 去 npm 后应为 0；r15d d-npm 扩判据：原先不计 `.js` / `.cjs`、锁文件与
-//! pnpm / yarn / bun / `node -e`）。输出给出分类计数与工作流里逐行的位置。另列「其它调用方」作提示、不计入判据：`crates/hm-app/tauri.conf.json` 的
-//! `before*Command`、受控的 shell 脚本与 git 钩子、crates 的 `build.rs` 提示文字（规约 §3.4-1 要 grep 的那几处）。
+//! 两项合计为 0 才算去 npm 完成（现应为 0）。输出给出分类计数与工作流里逐行的位置。另列「其它调用方」作提示、
+//! 不计入判据：`crates/hm-app/tauri.conf.json` 的 `before*Command`、受控的 shell 脚本与 git 钩子、crates 的 `build.rs`
+//! 提示文字。
 //!
 //! 用法：`cargo xtask de-npm-check [--list]`；`--list` 逐个列出判据 1 命中的文件与提示行。
 //! 退出码：0 = 判据全部为 0；1 = 还有残留；2 = 参数错。
@@ -504,7 +504,7 @@ mod tests {
         );
     }
 
-    /// r15d 扩的写法：pnpm / yarn / bun(x) / `node <参数>`；反例是名字里带这些字母但不是调用的行。
+    /// 其它包管理器与 node 调用的写法：pnpm / yarn / bun(x) / `node <参数>`；反例是名字里带这些字母但不是调用的行。
     #[test]
     fn workflow_lines_cover_other_js_runners() {
         for (line, want) in [

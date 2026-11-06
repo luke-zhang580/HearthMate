@@ -1,12 +1,11 @@
-//! `src/test/overlayUiLocks.test.ts`（悬浮层视觉修复的样式锁，WP-1J）的平移。10 条里 9 条在这里；
-//! 「D2-06」要按皮肤令牌算对比度，在 `crates/hm-contract/tests/css_locks.rs`。
+//! 悬浮层视觉修复的样式锁。要按皮肤令牌算对比度的一条（D2-06）在 `crates/hm-contract/tests/css_locks.rs`。
 //!
-//! 改锚（TS 宿主页 / TS 渲染层随批 5 删除，hm-ui 悬浮层 DOM / 类名与 TS 1:1）：
-//! - 样式表加载顺序：`src/renderer/overlay.html` 的 `<link>` → hm-ui `boot.rs` 的 `Page::stylesheets`；
-//! - 「TS 侧确实有产出点」：`overlayBg/main.ts` → `crates/hm-ui/src/overlay/bg/`；`overlayConstructed/{arena,mulligan}.ts`
-//!   → `crates/hm-ui/src/overlay/arena/stage.rs`、`crates/hm-ui/src/overlay/stage/mulligan.rs`；
-//! - 三块面板标题行的锁定角标：`overlay.html` 静态节点 → hm-ui 三个标题行组件（`deck/header.rs`、`opp/header.rs`、
-//!   `bg/mod.rs`；从 `id="<标题>"` 起到该行开锁角标为止）。
+//! 读 hm-ui 源码的前提：
+//! - 样式表加载顺序：hm-ui `boot.rs` 的 `Page::stylesheets`；
+//! - 渲染层确实有产出点：`crates/hm-ui/src/overlay/bg/`、`crates/hm-ui/src/overlay/arena/stage.rs`、
+//!   `crates/hm-ui/src/overlay/stage/mulligan.rs`；
+//! - 三块面板标题行的锁定角标：hm-ui 三个标题行组件（`deck/header.rs`、`opp/header.rs`、`bg/mod.rs`；从
+//!   `id="<标题>"` 起到该行开锁角标为止）。
 
 use super::{
     flat_rules, forced_colors_block, index_of, must, must_not, overlay_sheet_names, read,
@@ -14,7 +13,7 @@ use super::{
 };
 use crate::util::js_re;
 
-/// overlayUiLocks「浅色底片名单与 .bg-hero-row 互不冲突：名字不再是白字，名单里也不该有它」
+/// 浅色底片名单与 .bg-hero-row 互不冲突：名字不再是白字，名单里也不该有它。
 #[test]
 fn light_backing_list_excludes_bg_hero_row() {
     let tokens = read(TOKENS);
@@ -35,7 +34,7 @@ fn light_backing_list_excludes_bg_hero_row() {
     );
 }
 
-/// overlayUiLocks「D2-04：HUD 胶囊组可收缩、单行高度内折行整枚隐藏；标题有下限 / 整词不缩」
+/// HUD 胶囊组可收缩、单行高度内折行整枚隐藏；标题有下限 / 整词不缩（D2-04）。
 #[test]
 fn d2_04_hud_pills_shrink_and_wrap_within_one_row() {
     let css = read(COMP_OVERLAY);
@@ -69,7 +68,7 @@ fn d2_04_hud_pills_shrink_and_wrap_within_one_row() {
     );
 }
 
-/// overlayUiLocks「D2-08：战棋「可用部落 / 饰品 / 差一张三连」行可以换到第二行，不被 .bg-chip 的定高裁掉」
+/// 战棋「可用部落 / 饰品 / 差一张三连」行可以换到第二行，不被 .bg-chip 的定高裁掉（D2-08）。
 #[test]
 fn d2_08_bg_env_rows_wrap_past_bg_chip_height() {
     let chip_css = read(COMP_OVERLAY);
@@ -93,7 +92,7 @@ fn d2_08_bg_env_rows_wrap_past_bg_chip_height() {
         matches!((at("components-overlay.css"), at("overlay.css")), (Some(c), Some(o)) if c < o),
         "加载顺序变了：overlay.css 的放开高度会被 .bg-chip 的定高压回去（{sheets:?}）"
     );
-    // 渲染层三行确实同时挂着 .bg-chip（否则这条锁锁的是空气；TS overlayBg/main.ts → hm-ui overlay/bg）
+    // 渲染层三行确实同时挂着 .bg-chip（否则这条锁锁的是空气；hm-ui overlay/bg）
     must(
         &rust_sources("crates/hm-ui/src/overlay/bg"),
         r#""bg-chip bg-env-races"#,
@@ -101,7 +100,7 @@ fn d2_08_bg_env_rows_wrap_past_bg_chip_height() {
     );
 }
 
-/// overlayUiLocks「IR-F-10：战棋环境区单列排布；金币 / MMR 纯文本行可折行，不被 .bg-chip 的 nowrap 硬裁」
+/// 战棋环境区单列排布；金币 / MMR 纯文本行可折行，不被 .bg-chip 的 nowrap 硬裁（IR-F-10）。
 #[test]
 fn ir_f_10_bg_env_single_column_text_rows_wrap() {
     let css = read(OVERLAY);
@@ -121,7 +120,7 @@ fn ir_f_10_bg_env_single_column_text_rows_wrap() {
     must(text, "height: auto;", ".bg-env-text 不能定高");
     must(text, "overflow-wrap: anywhere;", ".bg-env-text 长串要能断");
     let bg = rust_sources("crates/hm-ui/src/overlay/bg");
-    // 金币行 D2-30 #4 起移到头部胶囊（环境区不再有它）；MMR 行仍是整串文本，须挂 .bg-env-text
+    // 金币行在头部胶囊（D2-30 #4），环境区不再有它；MMR 行仍是整串文本，须挂 .bg-env-text
     must_not(&bg, "bg-gold-row", "环境区仍在造金币行");
     must(
         &bg,
@@ -130,7 +129,7 @@ fn ir_f_10_bg_env_single_column_text_rows_wrap() {
     );
 }
 
-/// overlayUiLocks「UI-07：悬浮层面板不再用 backdrop-filter；低不透明度时的文字光晕走 --hm-text-halo（深浅两套）」
+/// 悬浮层面板不再用 backdrop-filter；低不透明度时的文字光晕走 --hm-text-halo（深浅两套；UI-07）。
 #[test]
 fn ui_07_no_backdrop_filter_and_text_halo_tokens() {
     // 透明置顶窗里 backdrop-filter 采样不到游戏画面（WebView2 只看得到自己窗口的透明底），白占 GPU
@@ -191,8 +190,8 @@ const TITLE_ROWS: [(&str, &str); 3] = [
     ("crates/hm-ui/src/overlay/bg/mod.rs", "bg-title"),
 ];
 
-/// overlayUiLocks「UX-3 + IR2-G-04：卡组 / 对手 / 战棋面板标题行都有锁定角标（i-lock + 说明 tip），只在锁定态显示，
-/// 且是可点的解锁键」
+/// 卡组 / 对手 / 战棋面板标题行都有锁定角标（i-lock + 说明 tip），只在锁定态显示，且是可点的解锁键
+/// （UX-3 + IR2-G-04）。
 #[test]
 fn ux_3_ir2_g_04_title_rows_carry_clickable_lock_badge() {
     for (file, id) in TITLE_ROWS {
@@ -201,7 +200,7 @@ fn ux_3_ir2_g_04_title_rows_carry_clickable_lock_badge() {
             row.contains("class=\"lock-badge\""),
             "#{id} 所在标题行没有锁定角标"
         );
-        // IR2-G-04：角标是 <button>（此前 aria-hidden 的 span，锁定后悬浮层里没有任何解锁点）
+        // 角标是 <button>（此前 aria-hidden 的 span，锁定后悬浮层里没有任何解锁点；IR2-G-04）
         must(
             &row,
             r#"<button\s+type="button"\s+class="lock-badge""#,
@@ -235,12 +234,12 @@ fn ux_3_ir2_g_04_title_rows_carry_clickable_lock_badge() {
     );
 }
 
-/// overlayUiLocks「UI-18：强制配色（Windows 高对比度）下靠内阴影 / 彩底表达的状态改用 outline / border + 系统色」
+/// 强制配色（Windows 高对比度）下靠内阴影 / 彩底表达的状态改用 outline / border + 系统色（UI-18）。
 #[test]
 fn ui_18_forced_colors_use_outline_and_system_colors() {
     let overlay_css = read(OVERLAY);
     let overlay = forced_colors_block(&overlay_css, OVERLAY);
-    // 3A 移交清单点名的几类：焦点环、协同高亮三档、关联 / 已知左缘线、推荐格、留牌徽章
+    // 要改的几类：焦点环、协同高亮三档、关联 / 已知左缘线、推荐格、留牌徽章
     for sel in [
         "button:focus-visible",
         "[data-card-id].synergy {",
@@ -283,7 +282,7 @@ fn ui_18_forced_colors_use_outline_and_system_colors() {
     );
 }
 
-/// overlayUiLocks「D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再比内容区宽出一个 padding）」
+/// 悬浮层文字弹层只给宿主定宽，内层随宿主（不再比内容区宽出一个 padding；D2-23）。
 #[test]
 fn d2_23_text_pop_width_on_host_only() {
     let tokens = read(TOKENS);
@@ -313,7 +312,7 @@ fn d2_23_text_pop_width_on_host_only() {
     must(inner, "overflow-wrap: break-word;", "内层长词要断");
 }
 
-/// overlayUiLocks「D1-13：低样本不降透明 / 不整块变灰，CSS 里不再有写死中文的 content」
+/// 低样本不降透明 / 不整块变灰，CSS 里不再有写死中文的 content（D1-13）。
 #[test]
 fn d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content() {
     let low = js_re("low-data");
@@ -362,7 +361,7 @@ fn d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content() {
         r"color: var\(--hm-sample-text\);",
         "留牌徽章 sample 态字色",
     );
-    // 渲染层：头行、注记都真的有产出点（不是只留 CSS；TS arena.ts / mulligan.ts → hm-ui 同名组件）
+    // 渲染层：头行、注记都真的有产出点（不是只留 CSS；hm-ui 竞技场 / 留牌组件）
     must(&arena, "arena-draft-card-head", "hm-ui 三选一格没有头行");
     must(&arena, "arena-draft-note", "hm-ui 三选一舞台没有注记");
     must(
@@ -372,7 +371,7 @@ fn d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content() {
     );
 }
 
-/// O-8（验收 §2.2 G）：行 hover 的 1px 内描边不得盖掉协同高亮三档。`.row[data-card-id]:hover` 与
+/// 行 hover 的 1px 内描边不得盖掉协同高亮三档（O-8，验收 §2.2 G）。`.row[data-card-id]:hover` 与
 /// `[data-card-id].synergy-src.synergy-locked` 同特异性且写在后面：指针停在刚点开钉住的来源行上时，来源行只剩 1px、
 /// 没有外发光，比「受影响 + 钉住」那档（1px + 外光）还弱。凡是会落到卡牌行上的 hover 描边规则都要避开三档。
 #[test]

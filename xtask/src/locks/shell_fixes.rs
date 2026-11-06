@@ -1,9 +1,7 @@
-//! `src/test/renderShellFixes.test.ts`（渲染层 / 悬浮层样式 / 窗口壳修复的回归锁，prep 之后）里的 CSS / 文案半条，
-//! 外加 `uiMode.test.ts`「战场部件不吃鼠标」。r15-test-ledger 台账把这些行记为「待迁·css」。
+//! 渲染层 / 悬浮层样式 / 窗口壳修复的回归锁（CSS / 文案那一半），外加「战场部件不吃鼠标」。
 //!
-//! 只迁读 `src/renderer/styles/*.css` / `locales/*.json` 的那一半；读 TS 渲染层 / `overlay.html` 的前提改锚 hm-ui
-//! （DOM / 类名与 TS 1:1），读 TS 生成物 `src/shared/contract/*.ts` 的改读 Rust 契约真源。纯函数一半（几何、柱高、
-//! 协同键）早有 hm-ui / 宿主原生用例，不在本族。
+//! 读 `src/renderer/styles/*.css` / `locales/*.json`；渲染层前提读 hm-ui，契约前提读 Rust 契约真源。纯函数一半
+//! （几何、柱高、协同键）有 hm-ui / 宿主原生用例，不在这里。
 
 use super::{locale, must, must_not, read, read_raw, slice_to, text, MAIN, OVERLAY};
 use crate::util::js_re;
@@ -14,7 +12,7 @@ fn rule_from(css: &str, sel: &str) -> String {
         .map_or(String::new(), |at| slice_to(css, at, "}", at).to_string())
 }
 
-/// renderShellFixes「P1-2：body.solo-panel 同时给出可拖标题栏与无边框窗内的圆角/边框/投影清零」
+/// body.solo-panel 同时给出可拖标题栏与无边框窗内的圆角/边框/投影清零（P1-2）。
 #[test]
 fn p1_2_solo_panel_frame_reset_and_drag_header() {
     let css = read_raw(OVERLAY);
@@ -36,7 +34,7 @@ fn p1_2_solo_panel_frame_reset_and_drag_header() {
     );
 }
 
-/// renderShellFixes「P2-21：交手阵容显隐交给 CSS :hover，重建 #bg-main 不再把展开态弄丢」。渲染层一半改锚 hm-ui
+/// 交手阵容显隐交给 CSS :hover，重建 #bg-main 不再把展开态弄丢（P2-21）。渲染层一半读 hm-ui
 /// `overlay/bg/heroes.rs`：阵容浮层恒挂 `.bg-last-board`、不靠切 `hidden`，150 ms 宽限是组上的 `linger` 类。
 #[test]
 fn p2_21_last_board_shown_by_css_hover() {
@@ -62,7 +60,7 @@ fn p2_21_last_board_shown_by_css_hover() {
         r"\.bg-hero-group:hover > \.bg-last-board,\s*\n\.bg-hero-group\.linger > \.bg-last-board \{[^}]*display: block;",
         "悬停 / 宽限时展开阵容的规则不见了",
     );
-    // 默认收起写在 .bg-last-board 自身，不再依赖 JS 挂 .hidden
+    // 默认收起写在 .bg-last-board 自身，不再依赖渲染层挂 .hidden
     must(
         &css,
         r"\.bg-last-board \{[^}]*display: none;",
@@ -75,7 +73,7 @@ fn p2_21_last_board_shown_by_css_hover() {
     );
 }
 
-/// renderShellFixes「P2-25：组卡器搜索框吃到深色输入框样式，且不改动战绩筛选区的行内尺寸」
+/// 组卡器搜索框吃到深色输入框样式，且不改动战绩筛选区的行内尺寸（P2-25）。
 #[test]
 fn p2_25_search_input_dark_and_filters_unchanged() {
     let css = read_raw(MAIN);
@@ -108,7 +106,7 @@ fn p2_25_search_input_dark_and_filters_unchanged() {
     }
 }
 
-/// renderShellFixes「X-07：组卡器标准过滤过期提示的文案」
+/// 组卡器标准过滤过期提示的文案（X-07）。
 #[test]
 fn x_07_standard_sets_stale_copy() {
     for lang in ["zh-CN", "en-US"] {
@@ -120,7 +118,7 @@ fn x_07_standard_sets_stale_copy() {
     }
 }
 
-/// renderShellFixes「N02：卡组统计失败的两条文案齐备（失败有记忆本身由 DOM 用例覆盖）」
+/// 卡组统计失败的两条文案齐备（失败有记忆本身由 DOM 用例覆盖；N02）。
 #[test]
 fn n02_record_failed_copy() {
     for lang in ["zh-CN", "en-US"] {
@@ -132,7 +130,7 @@ fn n02_record_failed_copy() {
     }
 }
 
-/// renderShellFixes「P2-26：组卡器结果行（<button>）拿到深色皮肤，不再是系统默认按钮」
+/// 组卡器结果行（<button>）拿到深色皮肤，不再是系统默认按钮（P2-26）。
 #[test]
 fn p2_26_builder_result_rows_skinned() {
     let css = read_raw(MAIN);
@@ -163,7 +161,7 @@ fn p2_26_builder_result_rows_skinned() {
     );
 }
 
-/// renderShellFixes「IR-H2-01：组卡器搜索结果行没有卡图贴底，卡名不得沿用 tokens.css 的「压卡图白字」色阶」
+/// 组卡器搜索结果行没有卡图贴底，卡名不得沿用 tokens.css 的「压卡图白字」色阶（IR-H2-01）。
 #[test]
 fn ir_h2_01_builder_result_names_use_plain_text() {
     let css = read_raw(MAIN);
@@ -187,7 +185,7 @@ fn ir_h2_01_builder_result_names_use_plain_text() {
     );
 }
 
-/// renderShellFixes「P2-27：名次分布柱按像素算高，柱高与局数成正比而不是一律 2px」的 CSS 一半（柱高算法在 hm-ui
+/// 名次分布柱按像素算高，柱高与局数成正比而不是一律 2px（P2-27）：这里锁 CSS 一半（柱高算法在 hm-ui
 /// `pages/matches/bg_stats.rs` 原生用例）。
 #[test]
 fn p2_27_place_wall_fits_full_bar() {
@@ -205,7 +203,7 @@ fn p2_27_place_wall_fits_full_bar() {
     );
 }
 
-/// renderShellFixes「P2-28：.panel-title 补 min-width:0，ellipsis 真正生效」
+/// .panel-title 补 min-width:0，ellipsis 真正生效（P2-28）。
 #[test]
 fn p2_28_panel_title_can_shrink() {
     let css = read_raw(OVERLAY);
@@ -219,7 +217,7 @@ fn p2_28_panel_title_can_shrink() {
     assert!(rule_from(&css, ".panel-sub {").contains("min-width: 0;"));
 }
 
-/// renderShellFixes「P2-29 的后继：面板行走 .row 五通道，屏上标记层走 .ohm-chip 胶囊（两套各司其职）」
+/// 面板行走 .row 五通道，屏上标记层走 .ohm-chip 胶囊（两套各司其职；P2-29 的后继）。
 #[test]
 fn p2_29_rows_and_hand_marker_chips_stay_separate() {
     let css = read_raw(OVERLAY);
@@ -254,7 +252,7 @@ fn p2_29_rows_and_hand_marker_chips_stay_separate() {
     ] {
         assert!(css.contains(sel), "缺 {sel}（胶囊四格里少一格）");
     }
-    // 舞台自身不得被整体缩放 / 夹宽：几何全由 JS 按像素写
+    // 舞台自身不得被整体缩放 / 夹宽：几何全由渲染层按像素写
     let stage_at = css
         .find(".ohm-stage {")
         .filter(|&at| at > 0)
@@ -300,9 +298,8 @@ fn assert_stage_rule(css: &str, stage: &str) {
     );
 }
 
-/// renderShellFixes「P2-30：舞台有拖动手柄、被穿透白名单放行，CSS 不再写 max-width:100vw」。CSS 一半照搬；
-/// `overlay.html` / `overlay.ts` 的前提改锚 hm-ui（拖柄节点 `overlay/arena/stage.rs`、拖拽落盘键 `overlay/drag.rs`、
-/// 穿透白名单 `overlay/geometry.rs`）。
+/// 舞台有拖动手柄、被穿透白名单放行，CSS 不再写 max-width:100vw（P2-30）。渲染层前提读 hm-ui（拖柄节点
+/// `overlay/arena/stage.rs`、拖拽落盘键 `overlay/drag.rs`、穿透白名单 `overlay/geometry.rs`）。
 #[test]
 fn p2_30_arena_stage_handle_and_whitelist() {
     let css = read_raw(OVERLAY);
@@ -328,9 +325,9 @@ fn p2_30_arena_stage_handle_and_whitelist() {
     assert!(white.contains(".panel"));
 }
 
-/// renderShellFixes「留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringMulligan 收起」的 CSS 一半与宿主节点 / 拖拽 /
-/// 白名单前提（改锚 hm-ui `overlay/stage/mulligan.rs`、`overlay/drag.rs`、`overlay/geometry.rs`）。收起时机在宿主
-/// `hm-core overlay_stage`，不在本族。
+/// 留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringMulligan 收起。这里锁 CSS 一半与宿主节点 / 拖拽 / 白名单
+/// 前提（读 hm-ui `overlay/stage/mulligan.rs`、`overlay/drag.rs`、`overlay/geometry.rs`）。收起时机在宿主
+/// `hm-core overlay_stage`，不在这里。
 #[test]
 fn mulligan_stage_above_cards_and_draggable() {
     let css = read_raw(OVERLAY);
@@ -364,8 +361,8 @@ fn mulligan_stage_above_cards_and_draggable() {
     assert!(ignore_closest_sel().contains(".mulligan-handle"));
 }
 
-/// renderShellFixes「P3：deck.source==='none' 不再显示成「自动检测」」。契约一半从 TS 生成物
-/// `src/shared/contract/cards.ts` 改读真源 `crates/hm-contract/src/types.rs` 的 `DeckSource` 三态。
+/// deck.source==='none' 不再显示成「自动检测」（P3）。契约一半读真源 `crates/hm-contract/src/types.rs` 的
+/// `DeckSource` 三态。
 #[test]
 fn p3_deck_source_none_is_not_auto() {
     for lang in ["zh-CN", "en-US"] {
@@ -410,7 +407,7 @@ fn utf16_window(s: &str, at: usize, n: usize) -> &str {
     &s[at..end]
 }
 
-/// uiMode「战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击」
+/// 战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击。
 #[test]
 fn board_widgets_ignore_pointer() {
     let css = super::read_min(OVERLAY, 200);
@@ -424,7 +421,7 @@ fn board_widgets_ignore_pointer() {
         r"pointer-events:\s*none",
         ".secret-cands 必须 pointer-events: none",
     );
-    // UI-03 / D2-29：奥秘浮窗在对手英雄簇右侧、对手手牌下方，底边停在对手随从行之上
+    // 奥秘浮窗在对手英雄簇右侧、对手手牌下方，底边停在对手随从行之上（UI-03 / D2-29）
     must(
         block,
         r"left:\s*calc\(50% \+ 24vh\)",

@@ -1,9 +1,9 @@
-//! xtask 共用工具：仓库根定位、读文件、目录列举、子进程，以及「与 JS 版逐项一致」要用到的几个
-//! JS 语义小件（空白字符集、`String.prototype.trim`、默认 `sort` 的 UTF-16 序、`Object.keys` 键序、
-//! `Number.prototype.toFixed` / `String(number)`）。
+//! xtask 共用工具：仓库根定位、读文件、目录列举、子进程，以及几个 JS 语义小件（空白字符集、
+//! `String.prototype.trim`、默认 `sort` 的 UTF-16 序、`Object.keys` 键序、`Number.prototype.toFixed` /
+//! `String(number)`）。
 //!
-//! 移植约定：各任务的报错文本、输出顺序与退出码照抄原先对应的 JS 脚本（JS 版已随 de-npm 删除）；凡是 JS 与 Rust
-//! 语义不同的地方（正则的 `\s` / `\d` / `.`、键序、数字格式）都经这里的函数取 JS 口径。
+//! 凡是 JS 与 Rust 语义不同的地方（正则的 `\s` / `\d` / `.`、键序、数字格式）都经这里的函数取 JS 口径：生成物与
+//! 输出沿用这套口径，换成 Rust 的默认语义可能改变生成物字节。
 
 use std::cmp::Ordering;
 use std::io::Write;
@@ -13,13 +13,13 @@ use std::process::{Command, Stdio};
 use regex::Regex;
 use serde_json::{Map, Value};
 
-/// 仓库根（JS 版的 `fileURLToPath(new URL('..', import.meta.url))`），**运行期**定位（r13-xtask ①）。
+/// 仓库根，**运行期**定位。
 ///
 /// 此前用编译期的 `env!("CARGO_MANIFEST_DIR")`：二进制里写死了编译它的那份检出的路径——同一个
-/// target 目录给多个 worktree 共用、或把构建出的二进制拿到另一份检出里对跑时，审计 / 扫描的是
+/// target 目录给多个 worktree 共用、或把构建出的二进制拿到另一份检出里运行时，审计 / 扫描的是
 /// 编译时那份仓库，而不是当前这份。现在依次从
 ///   1. 运行期环境变量 `CARGO_MANIFEST_DIR`（`cargo xtask` 即 `cargo run -p xtask`、`cargo test` 运行时由 cargo 设置）；
-///   2. 当前工作目录（直接执行构建出的二进制时，如 `scripts/xtask-parity.sh`）
+///   2. 当前工作目录（直接执行构建出的二进制时）
 ///
 /// 出发向上找，第一个同时含 `Cargo.toml` 与 `xtask/Cargo.toml` 的目录即仓库根；都找不到报错。
 pub fn repo_root() -> crate::Result<PathBuf> {
@@ -53,7 +53,7 @@ fn find_repo_root(starts: &[PathBuf]) -> Option<PathBuf> {
     })
 }
 
-/// 读文本文件；非法 UTF-8 按 U+FFFD 替换（与 Node `readFileSync(…, 'utf8')` 同口径，BOM 原样保留）。
+/// 读文本文件；非法 UTF-8 按 U+FFFD 替换，BOM 原样保留。
 pub fn read_text(path: &Path) -> crate::Result<String> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
@@ -61,13 +61,13 @@ pub fn read_text(path: &Path) -> crate::Result<String> {
     }
 }
 
-/// `path` 相对 `root` 的路径，分隔符统一成 `/`（JS 版 `path.relative(root, p).replaceAll('\\', '/')`）。
+/// `path` 相对 `root` 的路径，分隔符统一成 `/`。
 pub fn rel_slash(root: &Path, path: &Path) -> String {
     let rel = path.strip_prefix(root).unwrap_or(path);
     rel.to_string_lossy().replace('\\', "/")
 }
 
-/// 目录下的条目名，按字节序排序（Node 在 POSIX 上的 `readdirSync` 经 libuv `scandir` 按 `strcmp` 排序）。
+/// 目录下的条目名，按字节序排序（各平台同序）。
 pub fn sorted_dir_names(dir: &Path) -> crate::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in std::fs::read_dir(dir)? {
@@ -77,8 +77,7 @@ pub fn sorted_dir_names(dir: &Path) -> crate::Result<Vec<String>> {
     Ok(names)
 }
 
-/// Node `path.resolve(p)`：相对当前工作目录拼成绝对路径，再按字面消去 `.` / `..` 与尾部分隔符
-/// （不解析符号链接）。
+/// 相对当前工作目录拼成绝对路径，再按字面消去 `.` / `..` 与尾部分隔符（不解析符号链接）。
 pub fn resolve_path(p: &str) -> crate::Result<PathBuf> {
     let joined = std::env::current_dir()?.join(p);
     let mut out = PathBuf::new();
@@ -94,8 +93,8 @@ pub fn resolve_path(p: &str) -> crate::Result<PathBuf> {
     Ok(out)
 }
 
-/// 子进程失败：`message` 与 Node `execFileSync` 抛出的 `err.message` 同形（`Command failed: <命令行>`
-/// 加换行与 stderr；启动失败是 `spawnSync <程序> ENOENT`），`stderr` 是子进程的标准错误全文。
+/// 子进程失败：`message` 是 `Command failed: <命令行>` 加换行与 stderr（启动失败是 `spawnSync <程序> ENOENT`），
+/// `stderr` 是子进程的标准错误全文。
 #[derive(Debug)]
 pub struct CmdError {
     pub message: String,
@@ -118,7 +117,7 @@ impl CmdError {
         }
     }
 
-    /// JS 版 `(err.stderr || err.message).toString().trim()`：有 stderr 取 stderr，否则取消息。
+    /// 有 stderr 取 stderr，否则取消息（去掉首尾空白）。
     pub fn stderr_or_message(&self) -> &str {
         let text = if self.stderr.is_empty() {
             &self.message
@@ -129,7 +128,7 @@ impl CmdError {
     }
 }
 
-/// 子进程起不来时的 Node 口径文本（`spawnSync <程序> ENOENT` / `EACCES`；其余照操作系统描述）。
+/// 子进程起不来时的报错文本（`spawnSync <程序> ENOENT` / `EACCES`；其余照操作系统描述）。
 pub fn spawn_message(program: &str, err: &std::io::Error) -> String {
     let code = match err.kind() {
         std::io::ErrorKind::NotFound => "ENOENT".to_string(),
@@ -142,7 +141,7 @@ pub fn spawn_message(program: &str, err: &std::io::Error) -> String {
 /// 在 `cwd` 里跑 `program args…`，收集标准输出（非法 UTF-8 按 U+FFFD 替换）。
 ///
 /// `input` 为 `None` 时标准输入接空设备，否则把它写进标准输入；`env_remove` 里的环境变量不传给子进程。
-/// 退出码非 0 返回 [`CmdError`]（stderr 不打到终端，与 JS 版 `stdio: [.., 'pipe', 'pipe']` 一致）。
+/// 退出码非 0 返回 [`CmdError`]（stderr 不打到终端）。
 pub fn run_capture(
     program: &str,
     args: &[&str],
@@ -400,7 +399,7 @@ mod tests {
         assert_eq!(keys, ["1", "2", "b", "a", "01"]);
     }
 
-    /// r13-xtask ①：仓库根按运行期起点向上找，不依赖编译期路径。
+    /// 仓库根按运行期起点向上找，不依赖编译期路径。
     #[test]
     fn repo_root_is_found_upward_at_runtime() {
         // 编译期路径只在测试里拿来造起点，被测的 find_repo_root 不碰它

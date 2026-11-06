@@ -1,35 +1,22 @@
-//! 测试专用（r15-xtask-finish）：从 `src/test/*.test.ts` 迁来的 8 条与 TS 无关的仓库锁。
+//! 测试专用：读 Rust 源码、`Cargo.toml` 与配置的仓库锁（台账 `docs/archive/rust-ts-test-ledger.md` §6.2-1）。
 //!
-//! 它们读的是 Rust 源码、`Cargo.toml` 与配置，只是用例当初写在 TS 里；删 `src/test` 之前必须先迁到
-//! cargo 这一侧，否则就是静默丢锁（`docs/archive/rust-ts-test-ledger.md` §6.2-1）。逐条对应：
+//! 前面几条锁 IPC 命令表与回包类型化、计数器模式清洗只有一份、工作区 allow lint、系统代理走 WinHTTP、cargo 配置
+//! 不带 rustflags、出包前先装配前端、交叉编译不代为接受 SDK 许可；`deny_toml_follows_the_license_policy` 锁
+//! cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同、CI 的 deps-audit 作业对各份 Cargo.lock 都跑。
 //!
-//! | 用例 | 原 TS 用例 |
-//! | --- | --- |
-//! | `ipc_commands_declared_length_matches_entries` | toolchainConfig「IR2-A-09」（代码那一半；docs 的条数与事件清单不锁） |
-//! | `counter_mode_sanitizer_has_a_single_definition` | toolchainConfig「IR2-B-02」 |
-//! | `ipc_commands_stay_typed` | toolchainConfig「IR2-A-04」（Rust 那一半；`types.d.ts` 那句随 TS 删） |
-//! | `workspace_allow_lints_are_on_and_inherited` | rustLintAttrs「IR-G2-04-r1：工作区开着两条 allow lint」 |
-//! | `system_proxy_uses_winhttp` | proxyPacHint「IR2-D-02：宿主真的接了 WinHTTP」 |
-//! | `cargo_config_has_no_rustflags` | uiSizeBudget「R12-X1：映射经环境变量传」 |
-//! | `bundling_stages_the_frontend` | buildManifest「C3-21」（改锁 `tauri.conf.json` 的 `before*Command`，只认 `cargo xtask` 写法） |
-//! | `cross_build_never_accepts_the_sdk_license` | installerHardening「E1-16」（改锁 xtask `cross_win.rs`；JS 版已随 de-npm 删除） |
-//!
-//! 另有一条新锁 `deny_toml_follows_the_license_policy`（r15 U6）：cargo-deny 的许可证白名单与 cargo-about 的
-//! accepted 逐条相同、CI 的 deps-audit 作业对两份 Cargo.lock 都跑。
-//!
-//! 文件尾部是 A10 守卫（r15 第二轮 G）：`source_text_locks_are_allowlisted` 要求 `crates/`、`xtask/src/locks/`、
+//! 文件尾部是源码文本锁白名单守卫（A10）：`source_text_locks_are_allowlisted` 要求 `crates/`、`xtask/src/locks/`、
 //! `xtask/tests/` 里读 `.rs` 源码断言文本的用例都按「用例 + 站点数」登记在 `xtask/source-locks.d/*.allow`、
-//! 总量等于同目录 `baseline.txt`（口径见该目录的 README），以及接第一轮 L7 删掉的源码锁的三条 hm-app crate 级
-//! lint（常驻计时器不补拍、热键插件调用点、主线程回调经 `guard_main`）。
+//! 总量等于同目录 `baseline.txt`（口径见该目录的 README），以及三条 hm-app crate 级 lint（常驻计时器不补拍、
+//! 热键插件调用点、主线程回调经 `guard_main`）。
 //!
-//! 最末是 WP-2C P0-2 的三条：hm-domain 依赖白名单（`hm_domain_dependencies_stay_on_the_allowlist`）、
+//! 其后是三条 crate 边界：hm-domain 依赖白名单（`hm_domain_dependencies_stay_on_the_allowlist`）、
 //! hm-ui 依赖链里没有 hm-domain（`hm_ui_never_depends_on_hm_domain`）、hm-domain 的 clippy.toml 带齐根目录配置
 //! （`hm_domain_clippy_toml_carries_the_root_config`）。只读 Cargo.toml / clippy.toml，不读 `.rs`。
 //!
-//! 再往后是 BLD-9 的 `test_support_feature_stays_in_dev_dependencies`：`test-support` 特性只在 dev-dependencies
+//! 最后是 `test_support_feature_stays_in_dev_dependencies`（BLD-9）：`test-support` 特性只在 dev-dependencies
 //! 里打开（dead-pub-fns / mod-cycles 把它门控的条目当测试代码的前提）。同样只读 Cargo.toml。
 //!
-//! 新文件放在 `xtask/src/` 下而不是 `xtask/tests/`：后者是 r15-css-locks 的领地；锁只读仓库文本，不需要集成测试的形态。
+//! 放在 `xtask/src/` 下而不是 `xtask/tests/`：锁只读仓库文本，不需要集成测试的形态。
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,7 +69,7 @@ fn declared_ipc_commands() -> usize {
         .unwrap()
 }
 
-/// IR2-A-09（代码那一半）：`IPC_COMMANDS` 的声明长度与表里的条目数一致——[`declared_ipc_commands`] 的解析自检，
+/// `IPC_COMMANDS` 的声明长度与表里的条目数一致（IR2-A-09 的代码那一半）——[`declared_ipc_commands`] 的解析自检，
 /// `ipc_commands_stay_typed` 拿它核对扫到的命令数。
 #[test]
 fn ipc_commands_declared_length_matches_entries() {
@@ -95,7 +82,8 @@ fn ipc_commands_declared_length_matches_entries() {
     assert!(declared >= 60, "只数到 {declared} 条命令，解析口径可能坏了");
 }
 
-/// IR2-B-02：「生产走 A、单测护副本 B」的副本已删，计数器模式清洗只剩 hm-core 一份（金标对拍的就是生产那份）。
+/// 计数器模式清洗只有 hm-core 一份（金标对拍的就是生产那份），不许再出「生产走 A、单测护副本 B」的副本
+/// （IR2-B-02）。
 #[test]
 fn counter_mode_sanitizer_has_a_single_definition() {
     let mut sources = Vec::new();
@@ -115,7 +103,7 @@ fn counter_mode_sanitizer_has_a_single_definition() {
         defs(r"\bfn sanitize_counter_modes\b"),
         ["crates/hm-core/src/counters.rs"]
     );
-    // C2-12 ② / ③ / ⑤ / ⑥：生产零调用、只被单测调用的副本
+    // 生产零调用、只被单测调用的副本（C2-12 ② / ③ / ⑤ / ⑥）
     for pattern in [
         r"\bstruct HandEnchantState\b",
         r"\bfn restore_user_data_files\b",
@@ -124,8 +112,7 @@ fn counter_mode_sanitizer_has_a_single_definition() {
     ] {
         assert_eq!(defs(pattern), Vec::<String>::new(), "{pattern} 又出现了");
     }
-    // hm-app 的设置净化调 hm-core 那份
-    // WP-2C W2：设置净化规则下沉到 hm-domain settings_rules.rs（hm-app settings.rs 只剩 IO 与垫片）
+    // 设置净化调 hm-core 那份：规则在 hm-domain settings_rules.rs（hm-app settings.rs 只剩 IO 与垫片）
     let settings = read("crates/hm-domain/src/settings_rules.rs");
     assert!(settings.contains("hm_core::counters::sanitize_counter_modes(Some(value))"));
     assert!(
@@ -134,15 +121,15 @@ fn counter_mode_sanitizer_has_a_single_definition() {
     );
 }
 
-/// 已改为具名回包类型的命令（同 TS 版 `TYPED_COMMANDS`）：不许退回 `Result<Value, ()>`（改名 / 删除命令时同步这里）。
+/// 已改为具名回包类型的命令：不许退回 `Result<Value, ()>`（改名 / 删除命令时同步这里）。
 const TYPED_COMMANDS: [&str; 75] = [
     "get_archetype_matrix",
     "get_deck_stats",
     "get_deck_stats_batch",
     "refresh_archetypes",
-    // IR2-C-06（fix7-matches）：新命令直接回契约类型 IpcResult
+    // 新命令直接回契约类型 IpcResult（IR2-C-06）
     "deck_lib_next",
-    // WASM 批 0 ①（w0-typed-a）：ipc/{data,deck,cards,replay}.rs 其余命令
+    // ipc/{data,deck,cards,replay}.rs 其余命令
     "analyze_deck",
     "backup_data",
     "clear_deck",
@@ -177,7 +164,7 @@ const TYPED_COMMANDS: [&str; 75] = [
     "set_arena_mode",
     "set_match_note",
     "toggle_secret",
-    // WASM 批 0 ①（w0-typed-b）：ipc/{core,bridge,renderer_log,shell}.rs 的 26 条
+    // ipc/{core,bridge,renderer_log,shell}.rs 的 26 条
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -205,24 +192,24 @@ const TYPED_COMMANDS: [&str; 75] = [
     "skin_preset_rename",
     "skin_preset_select",
     "skin_preset_delete",
-    // w0-channel（WASM 批 0 ②）
+    // 状态流通道
     "subscribe_state_stream",
-    // WASM 批 2 / 3 / 5 的新命令直接回契约类型
+    // 后加的命令直接回契约类型
     "set_ui_mode",
     "restore_prev_settings",
     "get_settings_ui_schema",
     "bg_pin",
-    // r15 外部审阅 U6：Twitch Device Code 授权，直接回契约类型 IpcReply<TwitchAuthReply>
+    // Twitch Device Code 授权：直接回契约类型 IpcReply<TwitchAuthReply>
     "twitch_auth",
-    // 审阅 A08：状态流确认，直接回契约类型 IpcResult
+    // 状态流确认：直接回契约类型 IpcResult
     "state_stream_ack",
     // 用户 2026-10-11 裁定（备份占用上限）：直接回契约类型 IpcReply<BackupUsageReply> / IpcReply<DeleteBackupsReply>
     "get_backup_usage",
     "delete_backups",
 ];
 
-/// AC-S12（A7 缓解）：hm-ui 源码里 `cmd("…")` / `call("…")` / `cmd_reply("…")` 的字面量通道名
-/// （kebab 转 snake 后）都必须在 `IPC_COMMANDS` 里，拼错的通道名在编译期查不出，只会在运行时回 unknown command。
+/// hm-ui 源码里 `cmd("…")` / `call("…")` / `cmd_reply("…")` 的字面量通道名（kebab 转 snake 后）都必须在
+/// `IPC_COMMANDS` 里，拼错的通道名在编译期查不出，只会在运行时回 unknown command（AC-S12，A7 缓解）。
 #[test]
 fn hm_ui_command_literals_are_registered_ipc_commands() {
     let commands = read("crates/hm-app/src/ipc/commands.rs");
@@ -260,7 +247,7 @@ fn hm_ui_command_literals_are_registered_ipc_commands() {
     );
 }
 
-/// IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退。
+/// 命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退（IR2-A-04）。
 #[test]
 fn ipc_commands_stay_typed() {
     let declared = declared_ipc_commands();
@@ -295,7 +282,7 @@ fn ipc_commands_stay_typed() {
             "{name} 的回包已类型化，不能退回 Result<Value, ()>"
         );
     }
-    // 仍返回 `Result<Value, ()>`（手拼 JSON）的命令：WASM 批 0 ① 起全部类型化，上限归零
+    // 仍返回 `Result<Value, ()>`（手拼 JSON）的命令：已全部类型化，上限归零
     assert!(
         untyped.is_empty(),
         "仍返回 Result<Value, ()> 的命令 {} 条，上限 0：新命令请直接用具名回包类型（{untyped:?}）",
@@ -303,8 +290,7 @@ fn ipc_commands_stay_typed() {
     );
 }
 
-/// `toml` 里某张表（`[header]` 一行到下一个 `[` 开头的行）的非空、非注释行（同原 JS 版 rust-lint-attrs 的
-/// `tomlTableLines`；JS 版已随 de-npm 删除）。
+/// `toml` 里某张表（`[header]` 一行到下一个 `[` 开头的行）的非空、非注释行。
 fn toml_table_lines<'a>(toml: &'a str, header: &str) -> Vec<&'a str> {
     let lines: Vec<&str> = toml.lines().collect();
     let Some(start) = lines.iter().position(|l| l.trim() == header) else {
@@ -339,8 +325,8 @@ fn inherits_workspace_lints(crate_toml: &str) -> bool {
         .any(|l| r.is_match(l))
 }
 
-/// IR-G2-04-r1：工作区开着 allow_attributes / allow_attributes_without_reason，成员 crate 全部继承；
-/// hm-ui（独立工作区）的 `[workspace.lints.clippy]` 与根逐条相同（它的头注释写着「两边改动要同步」）。
+/// 工作区开着 allow_attributes / allow_attributes_without_reason，成员 crate 全部继承；hm-ui（独立工作区）的
+/// `[workspace.lints.clippy]` 与根逐条相同（它的头注释写着「两边改动要同步」；IR-G2-04-r1）。
 #[test]
 fn workspace_allow_lints_are_on_and_inherited() {
     let lints = workspace_clippy_lints(&read("Cargo.toml"));
@@ -367,7 +353,7 @@ fn workspace_allow_lints_are_on_and_inherited() {
             "crates/{name}/Cargo.toml 缺 [lints] workspace = true"
         );
     }
-    // r13-xtask ②：xtask 也是工作区成员，同样继承工作区 lint
+    // xtask 也是工作区成员，同样继承工作区 lint
     assert!(
         inherits_workspace_lints(&read("xtask/Cargo.toml")),
         "xtask/Cargo.toml 缺 [lints] workspace = true"
@@ -395,7 +381,7 @@ fn workspace_allow_lints_are_on_and_inherited() {
     ));
 }
 
-/// IR2-D-02：代理「跟随系统」时宿主真的接了 WinHTTP——取数客户端挂逐地址代理回调，签名含「自动检测设置」。
+/// 代理「跟随系统」时宿主真的接了 WinHTTP——取数客户端挂逐地址代理回调，签名含「自动检测设置」（IR2-D-02）。
 #[test]
 fn system_proxy_uses_winhttp() {
     let winhttp = read("crates/hm-app/src/system_proxy/winhttp.rs");
@@ -426,7 +412,7 @@ fn system_proxy_uses_winhttp() {
     );
 }
 
-/// R12-X1：build-ui 的路径前缀映射经环境变量传，cargo 配置文件里不能有 rustflags（否则会被静默盖掉）。
+/// build-ui 的路径前缀映射经环境变量传，cargo 配置文件里不能有 rustflags（否则会被静默盖掉；R12-X1）。
 #[test]
 fn cargo_config_has_no_rustflags() {
     let uncommented: String = read(".cargo/config.toml")
@@ -441,9 +427,8 @@ fn cargo_config_has_no_rustflags() {
     assert!(!root().join("crates/hm-ui/.cargo").exists());
 }
 
-/// C3-21：出包与开发启动前先出 hm-ui 产物、再装配 dist/tauri（hm-app 不会内嵌过期前端）；装配过期时
-/// build.rs 告警。只认 `cargo xtask` 写法（r15-del-ovl-ts 把 `before*Command` 改成 cargo xtask；npm 写法随
-/// de-npm 删除）。
+/// 出包与开发启动前先出 hm-ui 产物、再装配 dist/tauri（hm-app 不会内嵌过期前端）；装配过期时 build.rs 告警
+/// （C3-21）。只认 `cargo xtask` 写法。
 #[test]
 fn bundling_stages_the_frontend() {
     let conf: serde_json::Value =
@@ -473,7 +458,7 @@ fn bundling_stages_the_frontend() {
     assert!(build_rs.contains("fn warn_if_stage_is_stale"));
 }
 
-/// E1-16：交叉编译不替开发者接受微软 SDK 许可（只读 `XWIN_ACCEPT_LICENSE`，从不替设），并给出许可链接。
+/// 交叉编译不替开发者接受微软 SDK 许可（只读 `XWIN_ACCEPT_LICENSE`，从不替设），并给出许可链接（E1-16）。
 #[test]
 fn cross_build_never_accepts_the_sdk_license() {
     const LICENSE_URL: &str = "https://go.microsoft.com/fwlink/?LinkId=2086102";
@@ -503,8 +488,8 @@ fn toml_string_array(toml: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// r15 U6：cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同（两处一起改），范围限出货平台；
-/// 外部审阅 R10 起四项全审（advisories / licenses / bans / sources，后两项只认 crates.io、通配版本红），
+/// cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同（两处一起改），范围限出货平台；四项全审
+/// （advisories / licenses / bans / sources，后两项只认 crates.io、通配版本红；外审 R10），
 /// CI 的 deps-audit 作业对根工作区、hm-ui、hm-browser 三份 lock 各跑一遍，push / PR 到 feat/rust-rewrite 也跑；
 /// hm-browser 跑在 linux runner 与本机 Windows 上，用自己的 `crates/hm-browser/deny.toml`：平台范围换成这两个，
 /// 其余逐行同根配置；CI 钉死的 cargo-deny 版本与 deny.toml 头注释里的本地安装命令一致（BLD-11）。
@@ -587,7 +572,7 @@ fn deny_toml_follows_the_license_policy() {
     assert!(workflow.contains("branches: ['feat/rust-rewrite', 'master']"));
 }
 
-// ── A10 守卫（r15 第二轮 G）：源码文本锁必须登记白名单 ─────────────────────────────────────────────
+// ── 源码文本锁必须登记白名单（A10 守卫） ─────────────────────────────────────────────────────
 //
 // 口径（与 `xtask/source-locks.d/README.md` 同步改）：
 // - 扫描面：[`SOURCE_LOCK_ROOTS`] 下全部 `.rs`；
@@ -602,7 +587,7 @@ fn deny_toml_follows_the_license_policy() {
 //   （同名的内嵌助手不串到兄弟用例）；顶层助手 → 本文件里调用它的函数逐层上溯；不在函数里（模块级
 //   `const` / `static`）→ 本文件整词引用该名的函数上溯；上溯经过的顶层助手 / 常量再到子模块（逐层往下）里找调用者
 //   （子模块同名的 `fn` / 常量遮住它）；都上溯不到 → 记助手 / 常量自己的名字。
-// - 登记（r15b，审阅 @3ca1fbe6 实验 (a)：已登记用例里再加一处读取原来看不出）：白名单按「用例 + 站点数」登记，
+// - 登记（只按用例登记时，已登记的用例里再加一处读取看不出来）：白名单按「用例 + 站点数」登记，
 //   实测站点数多于登记红、少于登记也红并提示回写；全部条目数与站点数之和恰等于总量基线
 //   `xtask/source-locks.d/baseline.txt`，高了红（只降不升）、低了也红（回写），同 min-tests / mod-cycles。
 
@@ -1362,7 +1347,7 @@ fn describe_sites(sites: &[(usize, String)]) -> String {
     at.join("、")
 }
 
-/// A10 守卫判定：`sources`（相对仓库根的路径, 源码）里的每个源码文本锁 `<文件>::<用例>` 都在白名单片段
+/// 白名单守卫（A10）的判定：`sources`（相对仓库根的路径, 源码）里的每个源码文本锁 `<文件>::<用例>` 都在白名单片段
 /// （片段文件名, 内容）的并集里、站点数与登记的恰好相等，白名单条目也都还对得上一处锁；全部条目数与站点数
 /// 之和恰等于总量基线 `baseline`（[`SOURCE_LOCKS_BASELINE`] 的内容）——多了是回退，少了要回写（只降不升，
 /// 同 min-tests / mod-cycles）。通过时返回实测总量。
@@ -1465,7 +1450,7 @@ fn check_source_locks(
     }
 }
 
-/// A10 守卫（r15 第二轮 G；r15b 按站点数登记 + 总量棘轮）：[`SOURCE_LOCK_ROOTS`] 里读 `.rs` 源码断言文本的用例都登记在
+/// 源码文本锁白名单守卫（A10）：[`SOURCE_LOCK_ROOTS`] 里读 `.rs` 源码断言文本的用例都登记在
 /// `xtask/source-locks.d/*.allow` 的并集里、站点数对得上，白名单条目也都对得上，总量等于
 /// `xtask/source-locks.d/baseline.txt`；口径与 K 类准入见该目录的 README。
 #[test]
@@ -1491,7 +1476,7 @@ fn source_text_locks_are_allowlisted() {
     }
 }
 
-// ── hm-app crate 级 lint（A10 第二轮 G，接第一轮 L7 删掉 / 留给 xtask 的源码锁） ─────────────────────
+// ── hm-app crate 级 lint ─────────────────────────────────────────────────────────────────────────
 //
 // 按整个 crate 的 `src/` 扫生产代码，不写死文件名；「生产代码」= 代码视图再抹掉 `#[cfg(test)]` /
 // `#[cfg(all(test, …))]` / `#[test]` 项，`#[cfg(test)] mod x;` 声明的文件（含 `#[path]`、其下子模块文件）与
@@ -1631,7 +1616,7 @@ fn crate_production_code(krate: &str) -> Vec<(String, String)> {
     production_code(&sources)
 }
 
-/// 常驻计时器不补拍（接 L7 删掉的 overlay.rs `resident_intervals_set_missed_tick_behavior`）：每个
+/// 常驻计时器不补拍：每个
 /// `tokio::time::interval(` / `interval_at(` 都绑定到变量，且紧接的下一条语句就是
 /// `<变量>.set_missed_tick_behavior(…)`——默认的 Burst 在休眠唤醒 / 退避后会连补一串过期的 tick。
 /// 返回 (查过的处数, 违规行)。
@@ -1669,7 +1654,7 @@ fn interval_violations(prod: &[(String, String)]) -> (usize, Vec<String>) {
     (checked, bad)
 }
 
-/// 热键插件调用点（接 L7 删掉的 hotkeys.rs `hotkey_plugin_calls_only_run_inside_main_thread_tasks`）：生产代码
+/// 热键插件调用点：生产代码
 /// 不调 `unregister_all(`（插件的 `shortcuts` 锁与主线程按键回调互等，见 hotkeys.rs 模块注释），
 /// `global_shortcut()` 只出现在 `impl HotkeyBackend for PluginBackend` 里（主线程任务由它统一投递）。
 /// 返回 (查过的 `global_shortcut()` 处数, 违规行)。
@@ -1715,9 +1700,7 @@ fn closure_body_head(args: &str) -> Option<&str> {
     Some(body.strip_prefix('{').unwrap_or(body).trim_start())
 }
 
-/// 主线程回调经 `guard_main` 进入（接 L7 未处理的 tray.rs `tray_menu_toggles_run_off_the_main_thread` 与
-/// hotkeys.rs `hotkey_callback_only_dispatches_off_the_main_thread` 里「回调以 guard_main 开头」那一半）：
-/// `.on_window_event(` / `.on_tray_icon_event(` / `.on_menu_event(` / `.on_shortcut(` / `single_instance::init(`
+/// 主线程回调经 `guard_main` 进入：`.on_window_event(` / `.on_tray_icon_event(` / `.on_menu_event(` / `.on_shortcut(` / `single_instance::init(`
 /// 的闭包体以 `guard_main(`（可带路径）开头；先按事件过滤的 `.on_page_load(` /
 /// `ProcessFailedEventHandler::create(` 实参里要有 `guard_main(`。返回 (查过的注册点数, 违规行)。
 fn guard_main_violations(prod: &[(String, String)]) -> (usize, Vec<String>) {
@@ -2190,8 +2173,8 @@ fn source_lock_guard_rejects_malformed_allow_entries() {
     }
 }
 
-/// [`FAKE_LOCKS`] 的 `direct_include` 里再加一处 `include_str!("app.rs")`（第 29 行；审阅方 @3ca1fbe6 实验 (a)
-/// 的写法：在已登记的用例里多读一个源文件）。
+/// [`FAKE_LOCKS`] 的 `direct_include` 里再加一处 `include_str!("app.rs")`（第 29 行：在已登记的用例里多读一个
+/// 源文件）。
 fn fake_locks_with_extra_site() -> String {
     let anchor = "assert!(include_str!(\"direct.rs\").contains('x'));";
     assert!(FAKE_LOCKS.contains(anchor));
@@ -2408,7 +2391,7 @@ fn guard_main_lint_checks_main_thread_callbacks() {
     );
 }
 
-// ── WP-2C P0-2：hm-domain 的纯度边界与 hm-ui 的体积边界（只读 Cargo.toml / clippy.toml，不读 `.rs`，不算源码锁）──
+// ── hm-domain 的纯度边界与 hm-ui 的体积边界（只读 Cargo.toml / clippy.toml，不读 `.rs`，不算源码锁）──
 
 /// 一份 Cargo.toml 里各依赖表的依赖名：表头（`dependencies`、`dev-dependencies`、`build-dependencies`、
 /// `target.'cfg(…)'.dependencies`）→ 依赖名。`[dependencies.x]` 子表写法记在 `dependencies` 下；
@@ -2447,9 +2430,9 @@ fn dependency_tables(cargo_toml: &str) -> BTreeMap<String, BTreeSet<String>> {
     out
 }
 
-/// WP-2C P0-2（方案 §2.3 第 3 条）：hm-domain 的非 dev 依赖只许这 6 个——tokio / tauri / reqwest / hm-data /
+/// hm-domain 的非 dev 依赖只许这 6 个——tokio / tauri / reqwest / hm-data /
 /// hm-memory 进不来，它就碰不到异步运行时、窗口、网络与数据层 IO；`std::fs` / `std::net` / `std::thread`
-/// 另由 `crates/hm-domain/clippy.toml` 拦。A10 起 crates/ 下不许新增源码文本锁，所以不扫 hm-domain 的 `.rs`。
+/// 另由 `crates/hm-domain/clippy.toml` 拦。crates/ 下不许新增源码文本锁（A10），所以不扫 hm-domain 的 `.rs`。
 #[test]
 fn hm_domain_dependencies_stay_on_the_allowlist() {
     const ALLOWED: [&str; 6] = [
@@ -2508,7 +2491,7 @@ fn hm_domain_dependencies_stay_on_the_allowlist() {
     );
 }
 
-/// WP-2C P0-2（方案 §2.3 第 6 条、§5「体积」）：hm-ui（WASM 渲染层）不得依赖 hm-domain，宿主业务规则不进 wasm 包。
+/// hm-ui（WASM 渲染层）不得依赖 hm-domain，宿主业务规则不进 wasm 包。
 /// 顺着 hm-ui 的工作区内依赖（`crates/<名>/Cargo.toml` 存在的那些）逐层往下找，间接依赖也算；
 /// hm-ui 自己的 dev 依赖也查，下游 crate 的 dev 依赖不参与 hm-ui 的构建，不跟。
 #[test]
@@ -2540,7 +2523,7 @@ fn hm_ui_never_depends_on_hm_domain() {
     );
 }
 
-/// WP-2C P0-2：clippy 只认离 crate 最近的那份 clippy.toml、不与上层合并。hm-domain 自带一份（纯度守卫），
+/// clippy 只认离 crate 最近的那份 clippy.toml、不与上层合并。hm-domain 自带一份（纯度守卫），
 /// 它必须逐项带上根目录 clippy.toml 的配置——否则根目录改 msrv / 复杂度阈值时 hm-domain 悄悄停在旧值；
 /// 同时确认禁用项真的在（`std::fs` / `std::net` / `std::thread` 各抽查几个）。
 #[test]
@@ -2587,7 +2570,7 @@ fn hm_domain_clippy_toml_carries_the_root_config() {
     }
 }
 
-// ── BLD-9：`test-support` 特性只在测试构建里打开（只读 Cargo.toml，不读 `.rs`，不算源码锁）─────────────────
+// ── `test-support` 特性只在测试构建里打开（BLD-9；只读 Cargo.toml，不读 `.rs`，不算源码锁）──────────────
 //
 // dead-pub-fns 与 mod-cycles 的 `cfg_test_line_mask` 把 `#[cfg(feature = "test-support")]` 门控的条目当测试代码。
 // 这个口径成立的前提：该特性只在 dev-dependencies 里打开，不进 default、不被别的特性转开；根工作区 resolver ≥ 2
@@ -2639,8 +2622,8 @@ fn test_support_violation(table: &str, key: &str) -> Option<&'static str> {
     }
 }
 
-/// BLD-9：`test-support` 只在 dev-dependencies（含 target 限定表）里打开、只在本包 `[features]` 里定义，
-/// 根工作区 resolver ≥ 2。扫根目录、xtask 与 `crates/*` 的全部 Cargo.toml（含独立工作区 hm-ui / hm-browser）。
+/// `test-support` 只在 dev-dependencies（含 target 限定表）里打开、只在本包 `[features]` 里定义，根工作区
+/// resolver ≥ 2（BLD-9）。扫根目录、xtask 与 `crates/*` 的全部 Cargo.toml（含独立工作区 hm-ui / hm-browser）。
 #[test]
 fn test_support_feature_stays_in_dev_dependencies() {
     let resolver: u32 = re(r#"(?m)^resolver\s*=\s*"(\d+)""#)

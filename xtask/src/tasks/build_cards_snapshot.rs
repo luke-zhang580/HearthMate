@@ -1,5 +1,5 @@
-//! `build-cards-snapshot`：生成随包卡库快照 `data/cards-snapshot-<locale>.json.gz`（SOP §3 第 1 行缺口；
-//! 原 `npm run build:cards-snapshot` 随 TS 归档，2026-10 「黑暗帝国的统治」适配时补回 Rust 入口）。
+//! `build-cards-snapshot`：生成随包卡库快照 `data/cards-snapshot-<locale>.json.gz`（补丁日 SOP `docs/rust/03`
+//! §3 第 1 行）。
 //!
 //! 裁剪与编码不在这里另写一份：直接调生产代码 `hm_data::cards::snapshot` 的
 //! `map_hsjson_cards`（逐卡校验 + 裁剪）与 `encode_cards_snapshot`，再 gzip；写盘前用
@@ -221,7 +221,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// CDB-3：快照只存 HSJSON 原样的 `mechanics`，补充事实（TIME_211 的 FABLED）不编进快照——单一事实源在补充表。
+    /// 快照只存 HSJSON 原样的 `mechanics`，补充事实（TIME_211 的 FABLED）不编进快照——单一事实源在补充表（CDB-3）。
     #[test]
     fn build_snapshot_keeps_hsjson_mechanics_only() {
         let sample = r#"[
@@ -248,7 +248,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// CDB-5：补充表没有这个 build 时不生成快照（运行期没有事实可叠）。
+    /// 补充表没有这个 build 时不生成快照（运行期没有事实可叠；CDB-5）。
     #[test]
     fn build_snapshot_rejects_a_build_without_facts() {
         let dir =

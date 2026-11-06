@@ -1,11 +1,9 @@
-//! `build-sidecar` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
-//!
-//! 构建内存侧车（`crates/hm-memory` 的 `HmReader`）并发布不可变产物：
+//! `build-sidecar`：构建内存侧车（`crates/hm-memory` 的 `HmReader`）并发布不可变产物：
 //! `<outDir>/HmReader.<binaryHash 前 16 位>.exe` + `current.json`（字段 file / sourceHash / buildHash /
 //! binaryHash，格式不变）。Linux / macOS 交叉编译 x86_64-pc-windows-gnu；Windows 优先 msvc、缺工具链回落
-//! gnu。参数与 JS 版相同：`--out-dir <dir>`（或 `--out`，给 .exe 路径时取其目录；缺省 build/sidecar-dist）、
+//! gnu。参数：`--out-dir <dir>`（或 `--out`，给 .exe 路径时取其目录；缺省 build/sidecar-dist）、
 //! `--target <triple>`；环境变量 `HEARTHMATE_CARGO_JOBS` 限制并行度。源码指纹与构建配方指纹的算法
-//! （含 `sidecar-rs-v1` 前缀）与 JS 版逐字节相同，已发布产物不会因换实现而判成过期。
+//! （含 `sidecar-rs-v1` 前缀）保持不变，改了已发布的产物会被判成过期。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,7 +121,7 @@ fn source_hash(crate_dir: &Path) -> crate::Result<String> {
             walk(&full, &mut files)?;
         }
     }
-    // files.sort()：按完整路径串的 UTF-16 序（平台分隔符参与比较，与 JS 版同口径）
+    // files.sort()：按完整路径串的 UTF-16 序（平台分隔符参与比较；属于指纹算法，不能改）
     let mut keyed: Vec<(String, PathBuf)> = files
         .into_iter()
         .map(|f| (f.to_string_lossy().into_owned(), f))
@@ -181,7 +179,7 @@ fn cargo_version() -> Option<String> {
         return None;
     }
     let version = js_trim(&String::from_utf8_lossy(&out.stdout)).to_string();
-    // JS 版 `if (!cargo)`：空串也算没找到
+    // 空串也算没找到
     (!version.is_empty()).then_some(version)
 }
 
@@ -208,7 +206,7 @@ fn build_failure(crate_dir: &Path, target: &str) -> Option<String> {
             args.push(jobs);
         }
     }
-    // 编辑器终端注入的 ELECTRON_RUN_AS_NODE 对 cargo 无害，但保持与其它脚本同口径剥离
+    // 编辑器终端注入的 ELECTRON_RUN_AS_NODE 对 cargo 无害，照样剥掉
     match Command::new("cargo")
         .args(args)
         .current_dir(crate_dir)
@@ -260,7 +258,7 @@ fn publish(
     let bytes = fs::read(exe_path)?;
     let binary_hash = node::sha256_hex(&bytes);
     let name = format!("HmReader.{}.exe", &binary_hash[..16]);
-    // 产物名必须同时被打包 glob（HmReader.*.exe）与主进程 manifest 校验接受
+    // 产物名必须同时被打包 glob（HmReader.*.exe）与宿主的 manifest 校验接受
     if !is_artifact_name(&name) {
         return Ok(Err(fail(&format!(
             "unexpected sidecar artifact name: {name}"

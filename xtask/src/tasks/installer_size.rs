@@ -1,15 +1,16 @@
-//! `check-installer-size`（JS 版已随 de-npm 删除）：安装包体积预算（E1-11 / EN-17；IR2-H-16 按实测基线收紧）。
+//! `installer-size`：安装包体积预算（E1-11 / EN-17；IR2-H-16 按实测基线收紧）。
 //!
 //! 单个安装包上限 40 MiB（总闸）；`scripts/installer-size-baseline.json` 登记了某种类（`msi` / `nsis`）
-//! 的实测时，该种类上限 = 实测 × (1 + headroom)（缺省 20%，向下取整），且不超过总闸。为什么是这些数，
-//! 见 JS 版头注释。
+//! 的实测时，该种类上限 = 实测 × (1 + headroom)（缺省 20%，向下取整），且不超过总闸。
 //!
-//! C13（含 PDB）：安装包里 hearthmate.pdb 与 hearthmate.exe 并列（release 档 strip = "none" +
+//! 含 PDB（C13）：安装包里 hearthmate.pdb 与 hearthmate.exe 并列（release 档 strip = "none" +
 //! debug = "line-tables-only"）；按行表级 PDB 约为 exe 的 1.5～2.5 倍、LZMA / CAB 约压到 1/4 估，每个安装包
-//! 预计 +6～11 MB，估算依据见 JS 版头注释。总闸与基线规则不变，回填基线时以含 PDB 的实测为准。
+//! 预计 +6～11 MB。总闸与基线规则不变，回填基线时以含 PDB 的实测为准。
 //!
 //! 用法：`cargo xtask installer-size [bundle 目录，缺省 target/release/bundle]`（相对当前工作目录）。
 //! 找不到任何安装包也算失败（出包步骤悄悄没产物时不能静默放行）。体积打印按 JS `toFixed(1)` 的舍入。
+//!
+//! 来源：旧版 `scripts/check-installer-size.mjs`（这些数值与 PDB 估算的依据见其头注释）。
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -71,7 +72,7 @@ fn safe_integer(v: &Value) -> Option<f64> {
 /// 形状不对返回 None（按没有基线处理，不让一份坏文件把闸放宽或卡死）。
 fn parse_baseline(text: &str) -> Option<Baseline> {
     let raw: Value = serde_json::from_str(text).ok()?;
-    // JS：`!installers || typeof installers !== 'object'`（数组也是 object，但取不到 msi / nsis）
+    // 缺失或不是对象即无基线（数组也放过这一步，但取不到 msi / nsis）
     let installers = raw.get("installers")?;
     if !matches!(installers, Value::Object(_) | Value::Array(_)) {
         return None;
@@ -216,7 +217,7 @@ mod tests {
 
     const MIB: f64 = 1024.0 * 1024.0;
 
-    /// 平移 `src/test/installerHardening.test.ts`「IR2-H-16 按实测基线收紧」。
+    /// 按实测基线收紧（IR2-H-16）。
     #[test]
     fn baseline_tightens_limit() {
         let baseline = parse_baseline(&format!(

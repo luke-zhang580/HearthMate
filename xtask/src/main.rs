@@ -1,8 +1,6 @@
-//! HearthMate 的 `cargo xtask`（IR2 C.md §5.1 批 0 ④）：仓库脚本的 Rust 实现，按子命令分派。
+//! HearthMate 的 `cargo xtask`：仓库脚本的 Rust 实现，按子命令分派。
 //!
 //! 用法：`cargo xtask <任务> [参数…]`（别名在 `.cargo/config.toml`）；`cargo xtask help` 列出全部任务。
-//! 各任务起初是对应 JS 脚本的移植（同输入同退出码、同报错文本）；JS 版已随 de-npm 删除，两版对拍随之删除，
-//! 这里是唯一实现。列表末尾几项（min-tests、mod-cycles 等）是去 npm 时新加的，本来就没有 JS 版。
 
 mod bundle_guard;
 mod jscompat;
@@ -17,7 +15,7 @@ mod util;
 use std::process::ExitCode;
 
 /// 任务函数的统一错误类型：任务内部的意外（读文件失败、子进程起不来）一律冒泡到 `main`，
-/// 打印后以退出码 1 结束（JS 版这类情况是未捕获异常，同样退出码 1）。
+/// 打印后以退出码 1 结束。
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// 任务入口的统一签名。
@@ -103,7 +101,6 @@ const TASKS: &[Task] = &[
         run: tasks::build_genpool::run,
         about: "生成 data/rules/genPool.json",
     },
-    // 2026-10 黑暗帝国的统治适配：随包卡库快照的 Rust 入口（原 npm run build:cards-snapshot 随 TS 归档）
     Task {
         names: &["build-cards-snapshot"],
         run: tasks::build_cards_snapshot::run,
@@ -134,7 +131,6 @@ const TASKS: &[Task] = &[
         run: tasks::build_sidecar::run,
         about: "构建内存侧车 HmReader",
     },
-    // r15-xtask-finish：去 npm 之后才有的任务（没有对应的 JS 版）
     Task {
         names: &["min-tests"],
         run: tasks::min_tests::run,
@@ -150,7 +146,6 @@ const TASKS: &[Task] = &[
         run: tasks::de_npm_check::run,
         about: "去 npm 判据：受控 JS / TS 文件、package*.json、tsconfig*.json 与 JS 锁文件计数，以及工作流里的 JS 工具链调用",
     },
-    // WP-2C P0-1：模块环棘轮（没有 JS 版）
     Task {
         names: &["mod-cycles"],
         run: tasks::mod_cycles::run,

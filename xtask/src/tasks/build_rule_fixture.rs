@@ -1,11 +1,8 @@
-//! `build-rule-fixture` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
+//! `build-rule-fixture`：规则表一致性夹具（C-12）。从 HearthstoneJSON 全量 enUS cards.json 抽出
+//! `fixtures/rules/rule-cards.json`（prettier 排版），供 `crates/hm-golden/tests/rule_tables.rs` 逐表核对。
+//! 夹具收两类卡：规则表引用到的 id（由 `RuleSet::rule_tables()` 经 `HM_RULE_IDS_OUT` 写出）与全部可收藏奥秘。
 //!
-//! 规则表一致性夹具（C-12）：从 HearthstoneJSON 全量 enUS cards.json 抽出
-//! `fixtures/rules/rule-cards.json`（prettier 排版，与 JS 版逐字节相同），供
-//! `crates/hm-golden/tests/rule_tables.rs` 逐表核对。夹具收两类卡：规则表引用到的 id（由 Rust 侧
-//! `RuleSet::rule_tables()` 经 `HM_RULE_IDS_OUT` 写出）与全部可收藏奥秘。
-//!
-//! 参数与 JS 版相同：`--cards <file>`（离线；不给时经 curl 联网拉取）、`--out <file>`、
+//! 参数：`--cards <file>`（离线；不给时经 curl 联网拉取）、`--out <file>`、
 //! `--ids <file>`（直接给 id 列表，跳过 cargo）、`--source <s>`（写进夹具头的来源说明）。
 //! 表内 id 在 cards.json 中找不到时退出码 1 并列出——先改表再生成。
 
@@ -104,7 +101,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     if let Some(dir) = out_path.parent() {
         fs::create_dir_all(dir)?;
     }
-    // 生成物必须自带仓库格式（format:check 覆盖 fixtures/rules/）：输入是 JSON.stringify(doc, null, 2)
+    // 生成物自带仓库格式（prettier 排版）：输入是 JSON.stringify(doc, null, 2)
     let text = prettier::format_json(&doc, true, &out_path)?;
     fs::write(&out_path, text)?;
     println!(
@@ -127,7 +124,7 @@ fn non_empty_array(v: Option<&JsValue>) -> bool {
     matches!(v, Some(JsValue::Array(items)) if !items.is_empty())
 }
 
-/// 夹具一行：键序与 JS 版 `row()` 的对象字面量一致，undefined 的键不出现。
+/// 夹具一行：键序固定，undefined 的键不出现。
 fn row(id: Option<&JsValue>, card: &JsValue) -> JsValue {
     let field = |key: &str| card.get(key).cloned();
     let cost = match card.get("cost") {

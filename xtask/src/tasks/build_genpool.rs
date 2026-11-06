@@ -1,10 +1,9 @@
-//! `build-genpool` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
+//! `build-genpool`：从 HearthstoneJSON collectible 扫描可声明式编码的 Discover / 随机生成池，重写
+//! `data/rules/genPool.json` 的 generated 段（prettier 排版），并写报表 `build/genpool-report.json`。
+//! 参数：`--cards <file>`（离线夹具）、`--dry-run`、`--out <file>`、`--report <file>`、`--date YYYY-MM-DD`、
+//! `--build <gameBuild>`；不给 `--cards` 时经 `curl` 联网拉取。
 //!
-//! 从 HearthstoneJSON collectible 扫描可声明式编码的 Discover / 随机生成池：重写
-//! `data/rules/genPool.json` 的 generated 段（prettier 排版，与 JS 版逐字节相同），并写报表
-//! `build/genpool-report.json`。参数与 JS 版相同：`--cards <file>`（离线夹具）、`--dry-run`、
-//! `--out <file>`、`--report <file>`、`--date YYYY-MM-DD`、`--build <gameBuild>`；不给 `--cards`
-//! 时经 `curl` 联网拉取（JS 版用 fetch）。合表口径、excludeSelf 口径见 JS 版文件头。
+//! 来源：旧版 `scripts/build-genpool.mjs`（合表口径、excludeSelf 口径的说明见其文件头）。
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -109,7 +108,7 @@ const RARITIES: [(&str, &str); 4] = [
     ("common", "COMMON"),
 ];
 
-/// JS 版 `SKIP_RE`（全部带 `i`）；命中时 skip 原因写正则源码（`re.source`），所以按 JS 写法原样保存。
+/// 跳过规则（全部带 `i`）；命中时 skip 原因写正则源码（`re.source`），所以按 JS 写法原样保存。
 const SKIP_RE: [&str; 31] = [
     r"\bfrom the past\b",
     r"\bfrom the future\b",
@@ -144,7 +143,7 @@ const SKIP_RE: [&str; 31] = [
     r"\bfrom the core\b",
 ];
 
-/// 认出来源 / 职业范围之后，从子句里剥掉的上下文短语（JS 版 parseBody 第二段 replace 链，全部 `gi`）。
+/// 认出来源 / 职业范围之后，从子句里剥掉的上下文短语（按序替换，全部 `gi`）。
 const STRIP_CONTEXT: [&str; 14] = [
     r"\bfrom your deck\b",
     r"\bin your deck\b",
@@ -162,7 +161,7 @@ const STRIP_CONTEXT: [&str; 14] = [
     r"\bdifferent class(?:es)?\b",
 ];
 
-/// 残词检查前剥掉的已理解词（JS 版 `leftover` 的 replace 链，全部 `gi`；末尾 `[(),]` 另做）。
+/// 残词检查前剥掉的已理解词（按序替换，全部 `gi`；末尾 `[(),]` 另做）。
 const LEFTOVER: [&str; 16] = [
     r"\b(?:a|an|two|three|random|collectible)\b",
     r"\b(?:minions?|spells?|weapons?|locations?|cards?|secrets?)\b",
@@ -182,7 +181,7 @@ const LEFTOVER: [&str; 16] = [
     r"\byour\b",
 ];
 
-/// extractClauses 的泛化子句（顺序即 JS 版拼接顺序；`Get N random cards (…)` 另行优先）。
+/// 抽取子句用的泛化子句（顺序即拼接顺序；`Get N random cards (…)` 另行优先）。
 const CLAUSES: [&str; 6] = [
     r"\bDiscover (?:a |an |two |three |\d+ )?([^.!]+)",
     r"\bAdd (?:a |an |two |three |\d+ )?random ([^.!]+)",
@@ -346,7 +345,7 @@ fn write_table(
         ),
         ("manual", Some(manual)),
     ]);
-    // 仓库门禁跑 prettier --check，生成物必须自带仓库格式：输入是 JSON.stringify(next) 的紧凑形态
+    // 生成物自带仓库格式（prettier 排版）：输入是 JSON.stringify(next) 的紧凑形态
     let text = prettier::format_json(&next, false, out_path)?;
     fs::write(out_path, text)?;
     println!(
@@ -604,7 +603,7 @@ fn norm_name(name: Option<&JsValue>, re: &Re) -> crate::Result<String> {
 
 type IdName = (Option<JsValue>, Option<JsValue>);
 
-/// IR-A2-01-r1：剥前缀合表前核对「同 tableId 两边同名」，返回 idCollisions 行与要按精确 id 登记的卡。
+/// 剥前缀合表前核对「同 tableId 两边同名」，返回 idCollisions 行与要按精确 id 登记的卡（IR-A2-01-r1）。
 fn id_collisions(cards: &[JsValue], re: &Re) -> crate::Result<(Vec<JsValue>, HashSet<String>)> {
     let mut by_table: OrderedMap<OrderedMap<IdName>> = OrderedMap::new();
     for card in cards {
@@ -1168,7 +1167,7 @@ fn scan_choose_one(cx: &Cx, card: &JsValue, text: &str, scan: &mut Scan) -> crat
     Ok(true)
 }
 
-/// IR-A2-01-r1：同一张卡（同 tableId、同名）一版解析成功、另一版 skip——规则照写，记 conflict 待人工核对。
+/// 同一张卡（同 tableId、同名）一版解析成功、另一版 skip——规则照写，记 conflict 待人工核对（IR-A2-01-r1）。
 fn add_parsed_vs_skipped(cx: &Cx, scan: &mut Scan) {
     let mut first_skip: OrderedMap<usize> = OrderedMap::new();
     for (i, row) in scan.skipped.iter().enumerate() {

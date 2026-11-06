@@ -244,7 +244,7 @@ mod tests {
             .clone()
     }
 
-    /// CDB-5：事实的 (id, dbfId) 必须出现在同一 build 的 HSJSON 里，对不上整份拒绝、不写盘。
+    /// 事实的 (id, dbfId) 必须出现在同一 build 的 HSJSON 里，对不上整份拒绝、不写盘（CDB-5）。
     #[test]
     fn facts_must_match_the_same_build_hsjson() {
         let path = temp("identity");
@@ -263,7 +263,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    /// CDB-5：已有 build 条目只允许同内容重写；内容不同要 `--force`。
+    /// 已有 build 条目只允许同内容重写；内容不同要 `--force`（CDB-5）。
     #[test]
     fn existing_build_entry_is_not_silently_replaced() {
         let path = temp("overwrite");

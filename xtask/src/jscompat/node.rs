@@ -7,12 +7,12 @@ use std::path::{Component, Path, PathBuf, MAIN_SEPARATOR_STR};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 仓库根：运行期从 `CARGO_MANIFEST_DIR` 或当前目录向上找（同 [`crate::util::repo_root`]，r13-xtask ①）。
+/// 仓库根：运行期从 `CARGO_MANIFEST_DIR` 或当前目录向上找（同 [`crate::util::repo_root`]）。
 pub(crate) fn repo_root() -> crate::Result<PathBuf> {
     crate::util::repo_root()
 }
 
-/// JS 版 `arg(name)`：`process.argv[process.argv.indexOf(name) + 1]`
+/// 命令行里紧跟 `name` 的那个参数：`process.argv[process.argv.indexOf(name) + 1]`
 pub(crate) fn arg(args: &[String], name: &str) -> Option<String> {
     let i = args.iter().position(|a| a == name)?;
     args.get(i + 1).cloned()
@@ -124,7 +124,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (y, m, d)
 }
 
-/// 联网取文本（JS 版用 fetch；这里调 curl，Windows 10 起系统自带）
+/// 联网取文本（调 curl，Windows 10 起系统自带）
 pub(crate) fn fetch_text(url: &str) -> crate::Result<String> {
     let out = Command::new("curl")
         .args(["-sSfL", url])

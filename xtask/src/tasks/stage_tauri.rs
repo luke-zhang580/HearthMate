@@ -1,8 +1,6 @@
-//! `stage-tauri-frontend` 的移植（JS 版已随 de-npm 删除；r14-xtask-port；fix14-compile 补上 r14-ovl-trial 的悬浮层页，
-//! r15-rebase-main 去掉 TS 主窗，r15-del-ovl-ts 去掉 TS 悬浮层）：Tauri 前端资产装配（`tauri.conf.json` 的
-//! beforeDev / beforeBuild 末步）。
+//! `stage-tauri`：Tauri 前端资产装配（`tauri.conf.json` 的 beforeDev / beforeBuild 末步）。
 //!
-//! 做的事照抄 JS 版（理由全文见其头注释）：
+//! 做的事：
 //! 0. 主窗 url 必须是 WASM 主窗页（[`main_window::assert_main_page`]）；
 //! 1. 把 hm-ui 产物（`crates/hm-ui/dist`）按排除表装配到旁路目录 `dist/.tauri-next-<pid>` 的根（主窗页、悬浮层页
 //!    `overlay.html` 与两个包），两页各追加 Tauri 专属 CSP 来源并整体自检（两页的 CSP 都必须与 tauri.conf.json 的
@@ -11,9 +9,10 @@
 //! 2. 「禁止进包」检查（IR2-H-16）后发布到 `dist/tauri`：不先删 live 目录，运行时文件先覆盖、入口 HTML 最后覆盖，
 //!    再清掉新树里没有的旧文件。
 //!
-//! 用法：`cargo xtask stage-tauri`（参数忽略，同 JS 版）。
-//! 与 JS 版的差别：失败时打印 `[xtask stage-tauri] <原因>`（JS 是未捕获异常的栈），退出码同为 1；源树里的符号链接
-//! 按所指内容复制（Node `cpSync` 缺省复制链接本身）。
+//! 用法：`cargo xtask stage-tauri`（参数忽略）。失败时打印 `[xtask stage-tauri] <原因>`，退出码 1；源树里的符号链接
+//! 按所指内容复制。
+//!
+//! 来源：旧版 `scripts/stage-tauri-frontend.mjs`（各步做法与 Tauri CSP 追加项的理由见其头注释）。
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -30,7 +29,7 @@ use crate::util;
 /// 装配根（相对仓库根）。
 const STAGE_DIR: &str = "dist/tauri";
 
-/// Tauri 下必须追加的 CSP 来源，按指令分组（顺序即 JS 对象的键序）。依据见 JS 版注释（tauri 2.11.5 源码）。
+/// Tauri 下必须追加的 CSP 来源，按指令分组（顺序固定）。依据是 tauri 2.11.5 源码。
 const TAURI_CSP_ADDITIONS: [(&str, &[&str]); 5] = [
     (
         "default-src",
@@ -83,7 +82,7 @@ const TAURI_CSP_ADDITIONS: [(&str, &[&str]); 5] = [
 ];
 
 /// 入口 HTML：最后覆盖（见 [`publish_stage`]）；根 `index.html` 是 WASM 主窗页、根 `overlay.html` 是悬浮层 / 独立面板页
-/// （r15 起两窗都只有 hm-ui 这一种）。
+/// （两窗都只有 hm-ui 这一种）。
 const HOST_FILES: [&str; 2] = [MAIN_PAGE, OVERLAY_PAGE];
 /// hm-ui 产物的源（相对仓库根）：任何一项比产物新就告警。
 const HM_UI_SOURCES: [&str; 10] = [
@@ -99,12 +98,11 @@ const HM_UI_SOURCES: [&str; 10] = [
     "src/renderer/icons.svg",
 ];
 
-/// A4 装配文件数锁：hm-ui 产物按排除表装配进 `dist/tauri` 后应恰好是这些文件（`/` 分隔、相对装配根，已排序），多一个
-/// 少一个都红（[`staged_list_problems`]）。主窗包两个文件名带 trunk filehash（`Trunk.toml` `filehash = true`，
+/// 装配文件数锁（A4）：hm-ui 产物按排除表装配进 `dist/tauri` 后应恰好是这些文件（`/` 分隔、相对装配根，已排序），
+/// 多一个少一个都红（[`staged_list_problems`]）。主窗包两个文件名带 trunk filehash（`Trunk.toml` `filehash = true`，
 /// 不补前导零的 u64 十六进制），按 [`staged_shape`] 归一成 `{hash}`；悬浮层包文件名固定。
-/// 来源：r15c 验收装配实测 14 个（审阅 D2 快照 app-accept-0130d221，去掉审阅工具另写的
-/// `SOURCE_COMMIT`；`--measure` 包 measure-accept-0130d221 / 9303ae80 的 dist 19 个、排除 fixtures / locales / samples
-/// 5 个后同为这 14 个）。两页 + 两包各 2 个，其余是 `main_window::HM_UI_REQUIRED` 的 5 个与悬浮层两份样式、boot.js。
+/// 来源：验收装配实测 14 个（`--measure` 包的 dist 19 个，排除 fixtures / locales / samples 5 个后同为这 14 个）。
+/// 两页 + 两包各 2 个，其余是 `main_window::HM_UI_REQUIRED` 的 5 个与悬浮层两份样式、boot.js。
 /// 确需增删随包文件时同步改这里。
 const EXPECTED_STAGED: [&str; 14] = [
     "assets/skins/texture-1.jpg",
@@ -131,8 +129,8 @@ fn staged_shape(rel: &str) -> String {
         .into_owned()
 }
 
-/// A4：装配清单（`StagePlan::keep`）与 [`EXPECTED_STAGED`] 逐项比较（按形状计数，同形状出现两次——如两份不同 hash
-/// 的主窗包——也算多了）→ 问题列表（先「多了」后「少了」，各按路径排序）。
+/// 装配清单（`StagePlan::keep`）与 [`EXPECTED_STAGED`] 逐项比较（按形状计数，同形状出现两次——如两份不同 hash
+/// 的主窗包——也算多了）→ 问题列表（先「多了」后「少了」，各按路径排序；A4）。
 fn staged_list_problems<S: AsRef<str>>(keep: &[S]) -> Vec<String> {
     let mut extra: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for rel in keep {
@@ -179,10 +177,10 @@ fn parse_csp(csp: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// 给 CSP 追加 Tauri 来源（JS `tauriCsp`；verify-production-build 同 JS 从这里取）。`connect-src` 在源码 CSP 里没有显式声明（回落到 `default-src`）时，先用
-/// `default-src` 的 token 做种子——否则新增一条只含 `ipc:` 的 `connect-src` 会收紧其它连接。
+/// 给 CSP 追加 Tauri 来源（verify-production-build 也从这里取）。`connect-src` 在源码 CSP 里没有显式声明（回落到
+/// `default-src`）时，先用 `default-src` 的 token 做种子——否则新增一条只含 `ipc:` 的 `connect-src` 会收紧其它连接。
 ///
-/// 同名指令出现多次时与 JS 的 `new Map(directives)` 同口径：查的、改的都是**最后**一条。
+/// 同名指令出现多次时，查的、改的都是**最后**一条。
 pub(crate) fn tauri_csp(csp: &str) -> String {
     let mut directives = parse_csp(csp);
     let last = |ds: &[(String, Vec<String>)], name: &str| ds.iter().rposition(|(n, _)| n == name);
@@ -230,7 +228,7 @@ fn stage_html(html: &str) -> Result<String, String> {
 
 // ── 文件树 ───────────────────────────────────────────────────────────────────────
 
-/// 目录下的全部文件（递归；跟随符号链接；同层按字节序，与 Node `readdirSync` 在 POSIX 上一致）。目录不存在返回空。
+/// 目录下的全部文件（递归；跟随符号链接；同层按字节序）。目录不存在返回空。
 fn walk(dir: &Path) -> crate::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     if dir.exists() {
@@ -251,7 +249,7 @@ fn walk_into(dir: &Path, out: &mut Vec<PathBuf>) -> crate::Result<()> {
     Ok(())
 }
 
-/// `path.relative(root, file)`（`file` 在 `root` 下；分隔符保持本机口径，同 JS 版不替换的地方）。
+/// `file` 相对 `root` 的路径（`file` 在 `root` 下；分隔符保持本机口径）。
 fn rel_native(root: &Path, file: &Path) -> String {
     file.strip_prefix(root)
         .unwrap_or(file)
@@ -259,8 +257,7 @@ fn rel_native(root: &Path, file: &Path) -> String {
         .into_owned()
 }
 
-/// 按字面消去 `.` / `..`（Node `path.join` / `path.resolve` 的规范化；不解析符号链接）。在 Windows 上顺带把
-/// `/` 统一成 `\`。
+/// 按字面消去 `.` / `..`（不解析符号链接）。在 Windows 上顺带把 `/` 统一成 `\`。
 fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
@@ -275,8 +272,7 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// 递归复制（Node `cpSync(from, to, { recursive: true, force: true, filter })`）：`keep(src)` 为假的条目（含目录）
-/// 整个跳过；目标里已有的文件覆盖。
+/// 递归复制：`keep(src)` 为假的条目（含目录）整个跳过；目标里已有的文件覆盖。
 fn copy_tree(from: &Path, to: &Path, keep: &dyn Fn(&Path) -> bool) -> crate::Result<()> {
     if !keep(from) {
         return Ok(());
@@ -329,7 +325,7 @@ impl Drop for NextDir {
 }
 
 /// 把已完整自检的旁路树发布到 live stage：不先删 live 目录（开发版 WebView 正从这里取资源），运行时代码先覆盖、
-/// 入口 HTML 最后覆盖，最后才清理新树里不存在的旧文件（空目录留着，同 JS 版）。
+/// 入口 HTML 最后覆盖，最后才清理新树里不存在的旧文件（空目录留着）。
 fn publish_stage(next_root: &Path, stage_root: &Path) -> crate::Result<()> {
     fs::create_dir_all(stage_root)?;
     copy_tree(next_root, stage_root, &|src| {
@@ -356,7 +352,7 @@ fn publish_stage(next_root: &Path, stage_root: &Path) -> crate::Result<()> {
 
 // ── hm-ui 主窗页与悬浮层页 ─────────────────────────────────────────────────────
 
-/// 文件或目录树（取其中最新的文件）的修改时间；空目录为纪元起点（同 JS 的 0）。
+/// 文件或目录树（取其中最新的文件）的修改时间；空目录为纪元起点。
 fn newest_mtime(path: &Path) -> crate::Result<SystemTime> {
     if !fs::metadata(path)?.is_dir() {
         return Ok(fs::metadata(path)?.modified()?);
@@ -452,7 +448,7 @@ fn stage_hm_ui(
         )
         .into());
     }
-    // A4 文件数锁：放在两页自检之后，缺页 / 缺必需文件先报更具体的原因
+    // 文件数锁（A4）：放在两页自检之后，缺页 / 缺必需文件先报更具体的原因
     let unexpected = staged_list_problems(&plan.keep);
     if !unexpected.is_empty() {
         return Err(format!(
@@ -465,7 +461,7 @@ fn stage_hm_ui(
     Ok((plan.keep.len(), plan.skip.len()))
 }
 
-/// 装配 hm-ui（r15 起两窗都只有 hm-ui，恒装；CSP 以 tauri.conf.json 的 `app.security.csp` 为准）。
+/// 装配 hm-ui（两窗都只有 hm-ui，恒装；CSP 以 tauri.conf.json 的 `app.security.csp` 为准）。
 fn stage_hm_ui_from_repo(
     root: &Path,
     conf: &Value,
@@ -573,7 +569,7 @@ mod tests {
         (ui, host)
     }
 
-    /// 同 src/test/tauriBridge.test.ts「装配：CSP 追加 IPC 与资产来源且幂等」与 mainWindowSwitch 的 parity P1-②。
+    /// 装配：CSP 追加 IPC 与资产来源且幂等。
     #[test]
     fn csp_additions_seed_connect_src_and_are_idempotent() {
         let out =
@@ -591,7 +587,7 @@ mod tests {
         assert!(tokens("connect-src").contains(&"'self'".to_string()));
         assert!(tokens("img-src").contains(&"http://card-art.localhost".to_string()));
         assert_eq!(tauri_csp(&out), out, "再跑一遍不重复堆 token");
-        // 同名指令：追加到最后一条（JS Map 口径）；没有 default-src 时不造 connect-src
+        // 同名指令：追加到最后一条；没有 default-src 时不造 connect-src
         assert_eq!(
             tauri_csp("img-src a; img-src b"),
             "img-src a; img-src b tauri: http://tauri.localhost https://tauri.localhost \
@@ -614,9 +610,8 @@ mod tests {
         );
     }
 
-    /// 原同 overlayEngineTrial.test.ts「CSP 一致」（该 TS 用例随试用开关删除）：hm-ui 悬浮层页源码 CSP 与主窗页逐字相同、
-    /// 装配后等于宿主 CSP；宿主 CSP 里 `'wasm-unsafe-eval'` 只在 script-src，且不放行 `'unsafe-eval'` / `'unsafe-inline'`。
-    /// r15 起 TS 两份宿主页都已删除，「只比 TS 页多 script-src 的 `'wasm-unsafe-eval'`」那一比随之删除。
+    /// CSP 一致：hm-ui 悬浮层页源码 CSP 与主窗页逐字相同、装配后等于宿主 CSP；宿主 CSP 里 `'wasm-unsafe-eval'` 只在
+    /// script-src，且不放行 `'unsafe-eval'` / `'unsafe-inline'`。
     #[test]
     fn overlay_page_csp_matches_host_and_only_adds_wasm_unsafe_eval() {
         let (ui, host) = csps();
@@ -638,8 +633,8 @@ mod tests {
         }
     }
 
-    /// 同 tauriBridge.test.ts 的两条 publishStage 用例（r15：TS 两窗都已删除，入口只剩根 `index.html` / `overlay.html`；
-    /// r15 前装配进 live 的 TS 两棵树与上一版 hm-ui 产物随发布清掉）。
+    /// 发布到 live stage：入口只有根 `index.html` / `overlay.html`，入口最后覆盖；live 里的旧树（含旧的
+    /// `renderer/`、`shared/`）与上一版 hm-ui 产物随发布清掉。
     #[test]
     fn publish_overwrites_hosts_last_and_cleans_leftovers() {
         let tmp = TempDir::new("publish");
@@ -682,8 +677,7 @@ mod tests {
     const JS: &str = "hm-ui-341cfd74561944d8.js";
     const WASM: &str = "hm-ui-341cfd74561944d8_bg.wasm";
 
-    /// 一棵假的 hm-ui dist（同 mainWindowSwitch.test.ts / overlayEngineTrial.test.ts 的 fakeDist）：悬浮层页是仓库
-    /// 真源码（trunk copy-file 原样拷）。`overlay` 给了就替换悬浮层页全文。
+    /// 一棵假的 hm-ui dist：悬浮层页是仓库真源码（trunk copy-file 原样拷）。`overlay` 给了就替换悬浮层页全文。
     fn fake_dist(dir: &Path, csp: &str, omit: &[&str]) {
         fake_dist_with(dir, csp, omit, None);
     }
@@ -725,7 +719,7 @@ mod tests {
         }
     }
 
-    /// 同 mainWindowSwitch.test.ts「stageHmUi 把 hm-ui 产物装到根、过 stageHtml、CSP 与宿主逐字相同」。
+    /// `stage_hm_ui` 把 hm-ui 产物装到根、过 `stage_html`、CSP 与宿主逐字相同。
     #[test]
     fn hm_ui_is_staged_at_root_with_host_csp() {
         let (ui, host) = csps();
@@ -840,7 +834,7 @@ mod tests {
         assert!(!tmp.0.join(STAGE_DIR).exists(), "失败时不该动 live stage");
     }
 
-    /// A4：期望清单本身——14 个、已排序无重复，含两页与主窗运行期必需文件（`HM_UI_REQUIRED`）。
+    /// 期望清单本身——14 个、已排序无重复，含两页与主窗运行期必需文件（`HM_UI_REQUIRED`；A4）。
     #[test]
     fn expected_staged_list_is_locked() {
         assert_eq!(EXPECTED_STAGED.len(), 14, "r15c 验收装配实测 14 个");
@@ -874,7 +868,7 @@ mod tests {
         );
     }
 
-    /// A4：装配清单逐项比较——恰好相等无问题；多了 / 少了 / 两份主窗包各报一条。
+    /// 装配清单逐项比较——恰好相等无问题；多了 / 少了 / 两份主窗包各报一条（A4）。
     #[test]
     fn staged_list_problems_flag_extra_and_missing() {
         let real: Vec<String> = EXPECTED_STAGED
@@ -921,7 +915,7 @@ mod tests {
         );
     }
 
-    /// A4：stage_hm_ui 装配清单多一个文件即红（假 dist 恰好是期望的 14 个时通过，见上一条用例的 `(14, 4)`）。
+    /// stage_hm_ui 装配清单多一个文件即红（假 dist 恰好是期望的 14 个时通过，见上一条用例的 `(14, 4)`；A4）。
     #[test]
     fn stage_hm_ui_rejects_unexpected_files() {
         let (ui, host) = csps();

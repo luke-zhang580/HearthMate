@@ -1,34 +1,33 @@
-//! `ui-size`（r13-size-ratchet，R12-X1 / r11 NEW-02）：hm-ui 两个 wasm 包的体积门禁。JS 版已随 de-npm 删除。
+//! `ui-size`：hm-ui 两个 wasm 包的体积门禁（R12-X1）。
 //!
-//! 读同一份预算 `crates/hm-ui/size-budget.json` 与产物目录 `crates/hm-ui/dist`，规则、输出文本与退出码照抄 JS 版
-//! （规则全文见 JS 版头注释）：产物断言（各包 wasm 与伴随文件恰好一个）、量法 GNU `gzip -9 -n -c` 的输出字节数、
+//! 读预算 `crates/hm-ui/size-budget.json` 与产物目录 `crates/hm-ui/dist`：产物断言（各包 wasm 与伴随文件恰好一个）、
+//! 量法 GNU `gzip -9 -n -c` 的输出字节数、
 //! wasm 里残留构建机绝对路径即不作数（本机三前缀，外加通用特征 `/home/` `/Users/` `/data/` `/root/` `/tmp/` 与盘符
 //! `X:\` / `X:/`，只认「路径起点」、特征后至少一段目录名再接分隔符，见 [`generic_leaks`]；R13-X7 余项）、
 //! 超上限红 / 余量 < warnRatio × margin 预警 / 较 last 涨超步长预警、低于上限超过步长时
 //! 提示下调（`--update` 自动下调并改写 last）、max 只能经 history 追加条目改动（上调须 reason + approvedBy）、
-//! `--base <提交>` 核 history 只许追加。R13-X1 的「主窗是 TS（回退）时跳过、`--force` 照量」随 r15 删 TS 主窗去掉：
-//! 主窗只能是 WASM，恒量；`--force` 照收、不再有作用。
+//! `--base <提交>` 核 history 只许追加。主窗只能是 WASM，恒量；`--force` 照收、不再有作用。
 //!
-//! R13-X7（`--base` 守卫补全，同 JS 版头注释）：`--base` 比较时除各包 `last`、`history` / `ruleChanges` 追加与随 history
+//! `--base` 守卫（R13-X7）：`--base` 比较时除各包 `last`、`history` / `ruleChanges` 追加与随 history
 //! 改动的 `max` 外一字不许改（改动逐处报路径，确需改规则须在 `ruleChanges` 追加登记），上限变了的包必须有追加的
 //! history 条目；基线无预算文件时明说跳过并记一条预警；静态校验 `max − last.gz > step` 记预警「应 --update 下调」。
-//! 同源映射构建的主窗包 gz 仍有约 ±0.7 KB 噪声（r13 验收三份构建 1 114 846 / 1 115 444 / 1 114 771 B），远小于
+//! 同源映射构建的主窗包 gz 仍有约 ±0.7 KB 噪声（验收时三份构建 1 114 846 / 1 115 444 / 1 114 771 B），远小于
 //! margin / step，判据不会被它来回翻。
 //!
-//! W-7（r15 w7-guard，ovl-float 报告 §6；JS 版没有这条）：两个包（[`FLOAT_FREE_PACKAGES`]）都不许链入 Rust 浮点格式化
+//! W-7：两个包（[`FLOAT_FREE_PACKAGES`]）都不许链入 Rust 浮点格式化
 //! （core flt2dec）与浮点解析（core dec2flt），按字节认两张常量表（grisu `CACHED_POW10` 前两项尾数相隔 16 B、dec2flt
 //! `POWER_OF_FIVE_128[0].hi`，见 [`float_code_problems`]），命中即判红。正对照是 xtask 自己的可执行文件：与 hm-ui 同一份
 //! `rust-toolchain.toml` 钉的工具链、同一份 core 表，两种特征都必须命中，0 命中即判红「特征字节失效」
-//! （[`exe_float_control_problems`]，NEW-r15c-b2hb-01；原先由主窗包作正对照，TD-E-55a 起主窗设置页的浮点改走 JS，
-//! 主窗包也归入不得命中）。不认符号名：wasm-bindgen 处理后没有 name 段，`strings | grep grisu` 必然 0 命中。与路径残留
-//! 同处检查、同样计入不通过项；测量包（`build-ui --measure`，体积本就不作数）不另开口径。
+//! （[`exe_float_control_problems`]；主窗设置页的浮点格式化 / 解析走 JS，主窗包同样不得命中，TD-E-55a）。不认符号名：
+//! wasm-bindgen 处理后没有 name 段，`strings | grep grisu` 必然 0 命中。与路径残留同处检查、同样计入不通过项；测量包
+//! （`build-ui --measure`，体积本就不作数）不另开口径。
 //!
-//! JS 版删除后判定逻辑只剩这一份，原先保证两版一致的常量对拍与两版对跑随之删除。判定 / 文案仍走向量
-//! `xtask/fixtures/ui-size-vectors.json`（r15-xtask-finish 从 `src/test/fixtures/` 搬来，由本文件的单测读）。
+//! 判定 / 文案走向量 `xtask/fixtures/ui-size-vectors.json`（由本文件的单测读）。
 //!
-//! 与 JS 版的差别只在环境异常时的报错文字（gzip 中途失败：JS 是未捕获异常的栈，这里是 `[xtask ui-size] …`）。
 //! 写回用 `serde_json::to_string_pretty`（工作区开了 `preserve_order`，键序保持），与 `JSON.stringify(…, null, 2)`
 //! 对这份文件（对象 / 对象数组 / 整数 / 小数 / 字符串 / null）逐字节相同。
+//!
+//! 来源：旧版 `scripts/check-ui-size.mjs`（各条规则的完整说明见其头注释）。
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -98,7 +97,7 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
 
 // ── 预算文件校验 ─────────────────────────────────────────────────────────────────
 
-/// 一个包的字段自检（JS 版 `packageProblems`）。`warn_ratio` 只在顶层合法（(0, 1] 之间的数）时为 `Some`，
+/// 一个包的字段自检。`warn_ratio` 只在顶层合法（(0, 1] 之间的数）时为 `Some`，
 /// 否则跳过与它相关的判定。
 fn package_problems(
     name: &str,
@@ -149,7 +148,7 @@ fn package_problems(
             ));
         }
     }
-    // NEW-c13ci-03：下调后余量最少 margin − roundTo + 1；预警线 warnRatio × margin 高过 margin − roundTo 就天生预警。
+    // 下调后余量最少 margin − roundTo + 1；预警线 warnRatio × margin 高过 margin − roundTo 就天生预警。
     // 按乘积比（与 evaluate 的预警判据同一个表达式 warnRatio × margin），不算 1 − roundTo / margin 的小数。
     if let (Some(ratio), Some(margin), Some(round_to)) =
         (warn_ratio, pos_int(pkg.get("margin")), round_to)
@@ -183,7 +182,7 @@ fn package_problems(
     out
 }
 
-/// 一条 history 的改动方向与理由检查（JS 版 `historyProblems` 循环体的后半段）。
+/// 一条 history 的改动方向与理由检查。
 fn entry_kind_problems(at: &str, h: &Map<String, Value>, to: Option<u64>) -> Vec<String> {
     let mut out = Vec::new();
     let from_v = h.get("from");
@@ -327,8 +326,8 @@ fn validate_budget(raw: &Value) -> Vec<String> {
     out
 }
 
-/// R13-X7：`ruleChanges`（可选）的自检（JS 版 `ruleChangesProblems`）——除 `last` / `max` / `history` 外的字段改动的
-/// 登记簿，每条 `{ date, path, reason, approvedBy }`（`path` 是字符串：写回格式与 prettier 一致，见 JS 版头注释），
+/// `ruleChanges`（可选）的自检（R13-X7）——除 `last` / `max` / `history` 外的字段改动的
+/// 登记簿，每条 `{ date, path, reason, approvedBy }`（`path` 是字符串：写回格式与 prettier 一致），
 /// `--base` 比较时只认相对基线追加的条目。
 fn rule_changes_problems(list: Option<&Value>) -> Vec<String> {
     let items = match list {
@@ -439,11 +438,11 @@ fn count_occurrences(hay: &[u8], needle: &[u8]) -> usize {
     n
 }
 
-/// 通用构建机绝对路径特征的 POSIX 部分（[`generic_leaks`]；JS 版同名常量对拍）。
+/// 通用构建机绝对路径特征的 POSIX 部分（[`generic_leaks`]）。
 const POSIX_BUILD_ROOTS: [&str; 5] = ["/home/", "/Users/", "/data/", "/root/", "/tmp/"];
-/// 路径 / URL 字符（「路径起点」判定）：ASCII 字母数字，加上这些（JS 版同名常量对拍）。
+/// 路径 / URL 字符（「路径起点」判定）：ASCII 字母数字，加上这些。
 const PATH_PUNCT_CHARS: &str = "-._~%+@$:/\\";
-/// 目录名字符：ASCII 字母数字，加上这些（JS 版同名常量对拍）。
+/// 目录名字符：ASCII 字母数字，加上这些。
 const SEGMENT_PUNCT_CHARS: &str = "._~$+@-";
 
 fn is_path_char(b: u8) -> bool {
@@ -478,7 +477,7 @@ fn generic_root_end(bytes: &[u8], at: usize) -> Option<usize> {
     (i > start && i < bytes.len() && seps.contains(&bytes[i])).then_some(i + 1)
 }
 
-/// wasm 里**通用的**构建机绝对路径特征（R13-X7 余项；规则全文同 JS 版 `genericLeaks` 的注释）：本机映射表只认本机
+/// wasm 里**通用的**构建机绝对路径特征（R13-X7 余项）：本机映射表只认本机
 /// 三个前缀，别的机器的家目录、没映射的 CARGO_TARGET_DIR / OUT_DIR 之类会漏过去。返回（聚合键, 次数），按首次出现排列。
 ///
 /// - 特征：[`POSIX_BUILD_ROOTS`]，或盘符 `X:\` / `X:/`（X 为 ASCII 字母）；
@@ -587,7 +586,7 @@ fn float_signature_counts(bytes: &[u8]) -> (usize, usize) {
     (grisu, count_occurrences(bytes, &signature(DEC2FLT_POW5_0)))
 }
 
-/// W-7（ovl-float 报告 §6）：wasm 里 Rust 浮点格式化（core flt2dec，认 grisu 的 `CACHED_POW10` 表）与浮点解析（core
+/// W-7：wasm 里 Rust 浮点格式化（core flt2dec，认 grisu 的 `CACHED_POW10` 表）与浮点解析（core
 /// dec2flt，认 `POWER_OF_FIVE_128` 表）的按字节特征，命中即报。只认常量表的字节、不认符号名：wasm-bindgen 处理后没有
 /// name 段，`strings | grep grisu` 必然 0 命中。只对 [`FLOAT_FREE_PACKAGES`] 调用。
 fn float_code_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
@@ -609,7 +608,7 @@ fn float_code_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
     out
 }
 
-/// W-7 正对照的判定（NEW-r15c-b2hb-01）：确实链着 core 浮点格式化与解析的字节必须两种特征都命中；0 命中说明工具链换了
+/// W-7 正对照的判定：确实链着 core 浮点格式化与解析的字节必须两种特征都命中；0 命中说明工具链换了
 /// 常量表，特征字节已对不上——此时两个包「不命中」也可能是漏检，W-7 不可信，判红。字节取自
 /// [`exe_float_control_problems`]。
 fn float_control_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
@@ -720,7 +719,7 @@ fn propose(budget: &Value, measured: &HashMap<String, Measure>) -> Vec<Proposal>
     out
 }
 
-/// R13-X7 静态校验（只看预算文件，JS 版 `staleMaxWarnings`）：`max − last.gz > step` 的包——上限比登记的上次实测高出
+/// 静态校验（只看预算文件；R13-X7）：`max − last.gz > step` 的包——上限比登记的上次实测高出
 /// 一个步长以上（上调后还没实测，或实测后忘了 `--update`）。返回预警行（不带 `[ui-size]` 前缀），不判红。
 fn stale_max_warnings(budget: &Value) -> Vec<String> {
     let round_to = num(budget, "roundTo");
@@ -908,7 +907,7 @@ fn json_equal(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// `--base` 比较的字段差异（R13-X7，JS 版 `changedPaths`）：`a` 是基线、`b` 是当前，跳过 `skip` 里的路径；对象按 `a` 的
+/// `--base` 比较的字段差异（R13-X7）：`a` 是基线、`b` 是当前，跳过 `skip` 里的路径；对象按 `a` 的
 /// 键序逐键比、再补 `b` 新增的键，数组等长时逐项比、不等长整体算一处。每处记（路径, 说明后缀）：新增 / 删除，两边都是
 /// 数时写出新旧值。
 fn changed_paths(
@@ -1002,8 +1001,8 @@ fn appended_entries<'a>(
 }
 
 /// 新旧比较：`base` 是 `--base` 提交里的预算（可能形状不对），`cur` 是已校验的当前预算 → （errors, infos）。
-/// R13-X7：除各包 `last`、`history` / `ruleChanges` 追加与随 history 改动的 `max` 外一字不许改；其余改动须由相对基线
-/// 追加的 `ruleChanges` 条目覆盖（覆盖的列为信息行）。
+/// 除各包 `last`、`history` / `ruleChanges` 追加与随 history 改动的 `max` 外一字不许改；其余改动须由相对基线
+/// 追加的 `ruleChanges` 条目覆盖（覆盖的列为信息行；R13-X7）。
 fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<String>) {
     let mut errors = Vec::new();
     let mut infos = Vec::new();
@@ -1125,7 +1124,7 @@ fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<
     (errors, infos)
 }
 
-/// `--base` 指向的提交里还没有预算文件（r13 之前，JS 版 `baseMissingLines`）：明确说跳过，并记一条预警。
+/// `--base` 指向的提交里还没有预算文件：明确说跳过，并记一条预警。
 fn base_missing_lines(rev: &str) -> Vec<(Level, String)> {
     vec![
         (
@@ -1164,7 +1163,7 @@ fn parse_cli(args: &[String]) -> Result<Opts, String> {
             i += 1;
             continue;
         }
-        // r15 删 TS 主窗后「主窗是 TS 时 --force 照量」已无意义；旧调用里带着它照收、不报错
+        // `--force` 已无作用；旧调用里带着它照收、不报错
         if flag == "--force" {
             i += 1;
             continue;
@@ -1276,7 +1275,7 @@ fn load_budget(path: &Path, shown: &str) -> Result<Value, ExitCode> {
     Ok(budget)
 }
 
-/// dist 顶层的普通文件名（跟随符号链接，按 JS 默认 sort 的 UTF-16 序）。
+/// dist 顶层的普通文件名（跟随符号链接，按 UTF-16 序）。
 fn dist_names(dist: &Path) -> crate::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in std::fs::read_dir(dist)? {
@@ -1413,7 +1412,7 @@ fn check(root: &Path, opts: &Opts) -> crate::Result<ExitCode> {
                 return Ok(ExitCode::from(2));
             }
             BaseRead::Missing => {
-                // R13-X7：不再静默跳过——明说跳过并记一条预警（退出码不受影响）
+                // 不静默跳过——明说跳过并记一条预警（退出码不受影响；R13-X7）
                 for (level, text) in base_missing_lines(rev) {
                     println!("{TAG} {text}");
                     if level == Level::Warn {
@@ -1433,7 +1432,7 @@ fn check(root: &Path, opts: &Opts) -> crate::Result<ExitCode> {
             }
         }
     }
-    // R13-X7 静态校验：上限比登记的上次实测高出一个步长以上 → 预警「应 --update 下调」（不判红）
+    // 静态校验：上限比登记的上次实测高出一个步长以上 → 预警「应 --update 下调」（不判红；R13-X7）
     for text in stale_max_warnings(&budget) {
         println!("{TAG} {text}");
         warnings += 1;
@@ -1612,7 +1611,7 @@ mod tests {
         assert_eq!(count_occurrences(b"abc", b""), 0);
     }
 
-    /// W-7 的字节特征与 ovl-float 报告 §6 给的十六进制逐字节一致。按十六进制文本比：测试可执行文件里也不放特征的原样字节，
+    /// W-7 的字节特征按十六进制文本核对：测试可执行文件里也不放特征的原样字节，
     /// [`w7_float_control_reads_the_running_executable`] 才只会命中 core 的表。
     #[test]
     fn w7_float_signatures_match_report() {
@@ -1690,7 +1689,7 @@ mod tests {
             "{dec2flt:?}"
         );
 
-        // 主窗包同一口径（TD-E-55a 起也受 W-7 约束）
+        // 主窗包同一口径（同样受 W-7 约束，TD-E-55a）
         let both = float_code_problems(
             "主窗包",
             "hm-ui-0123456789abcdef_bg.wasm",
@@ -1708,7 +1707,7 @@ mod tests {
         );
     }
 
-    /// W-7 正对照（NEW-r15c-b2hb-01）：合成字节驱动——两种特征都在则无问题；缺任一种（模拟工具链换表）即逐条报红，
+    /// W-7 正对照：合成字节驱动——两种特征都在则无问题；缺任一种（模拟工具链换表）即逐条报红，
     /// 文案点明「特征字节失效、W-7 不可信」。
     #[test]
     fn w7_float_control_problems() {
@@ -1885,7 +1884,7 @@ mod tests {
         }
     }
 
-    /// NEW-c13ci-03：`warnRatio ≤ 1 − roundTo / margin` 自检（与 JS 版同名用例同口径）——满足时最差的下调也不预警，
+    /// `warnRatio ≤ 1 − roundTo / margin` 自检——满足时最差的下调也不预警，
     /// 不满足判配置错误（照它下调完即预警）；仓库预算两包满足。
     #[test]
     fn warn_ratio_must_leave_room_after_ratchet() {
@@ -1962,8 +1961,8 @@ mod tests {
         assert!(!json_equal(&c, &d));
     }
 
-    /// R13-X7：静态校验 `max − last.gz > step` 记预警；基线无预算文件时明说跳过并记一条预警；`ruleChanges` 路径覆盖口径
-    /// （与 JS 版同一份向量）。
+    /// 静态校验 `max − last.gz > step` 记预警；基线无预算文件时明说跳过并记一条预警；`ruleChanges` 路径覆盖口径
+    /// （R13-X7）。
     #[test]
     fn vectors_stale_and_base_missing() {
         let v = vectors();
@@ -2050,7 +2049,7 @@ mod tests {
         }
     }
 
-    /// 仓库里的预算文件合法，且 Rust 写回与提交的字节一致（与 JS `JSON.stringify(…, null, 2)` 同格式）。
+    /// 仓库里的预算文件合法，且写回与提交的字节一致（`JSON.stringify(…, null, 2)` 的格式）。
     #[test]
     fn repo_budget_is_valid_and_round_trips() {
         let path = util::repo_root().unwrap().join(BUDGET_FILE);
@@ -2060,7 +2059,7 @@ mod tests {
         assert_eq!(serialize_budget(&budget).unwrap(), text);
     }
 
-    /// NEW-r15c-b2hb-02：预算文件的说明文字不再引用已随 de-npm 删除的 `scripts/check-ui-size.mjs` 与 `npm run build:ui`。
+    /// 预算文件的说明文字不引用已删除的 `scripts/check-ui-size.mjs` 与 `npm run build:ui`。
     #[test]
     fn repo_budget_about_names_xtask() {
         let path = util::repo_root().unwrap().join(BUDGET_FILE);

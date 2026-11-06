@@ -1,6 +1,4 @@
-//! `gen-third-party-notices` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
-//!
-//! 生成随安装包分发的第三方声明 `THIRD-PARTY-NOTICES.txt`（E1-12）：`cargo about generate` 出 crate
+//! `notices`：生成随安装包分发的第三方声明 `THIRD-PARTY-NOTICES.txt`（E1-12）：`cargo about generate` 出 crate
 //! 部分，前面拼上固定文件头（含 Cargo.lock 外部包清单的 SHA-256）与非 crate 组件署名，写盘前用
 //! `notices_problems` 自检（带上 `cargo metadata` 推出的 Windows 依赖闭包）。`--check` 只核对：
 //! 记录的 Cargo.lock 哈希 + `cargo metadata --filter-platform x86_64-pc-windows-msvc` 重推的闭包。
@@ -585,7 +583,7 @@ fn listed_crates(notices: &str) -> Vec<String> {
 }
 
 /// 核对声明文件（生成自检与 `--check` 共用）：`notices` 为 None 表示文件不存在；给了 metadata 才核对
-/// Windows 依赖闭包。返回问题清单，空即通过。文字与 JS 版逐字相同。
+/// Windows 依赖闭包。返回问题清单，空即通过。
 fn notices_problems(
     notices: Option<&str>,
     cargo_lock: &str,
@@ -679,7 +677,7 @@ fn notices_problems(
     problems
 }
 
-/// verify-production-build「许可与声明」一节的核对（JS `noticesProblems({ notices, cargoLock })`，不带 metadata）：
+/// verify-production-build「许可与声明」一节的核对（不带 metadata）：
 /// 不调 cargo，「只改特性、锁不变」那一层由 `notices --check` 按 Windows 依赖闭包核。
 pub(crate) fn lock_sync_problems(notices: &str, cargo_lock: &str) -> crate::Result<Vec<String>> {
     let checks = Checks::new()?;
@@ -731,7 +729,7 @@ fn compose(
         "{HEADER_HEAD}{LOCK_LINE_PREFIX}{}\n\n",
         lock_hash(cargo_lock)
     );
-    // IR2-B-10：源文件头式的许可证正文只留许可声明，截掉夹带的代码
+    // 源文件头式的许可证正文只留许可声明，截掉夹带的代码（IR2-B-10）
     let trimmed = trim_source_header_licenses(&crate_section.replace("\r\n", "\n"), checks);
     let body = js_trim_end(trimmed.trim_start_matches('\n'));
     let components = non_crate_notices(root)?;
@@ -775,7 +773,7 @@ fn generate(root: &Path, checks: &Checks) -> crate::Result<ExitCode> {
     let tmp = std::env::temp_dir().join(format!("hm-notices-{}-{nanos:x}", std::process::id()));
     fs::create_dir_all(&tmp)?;
     let result = generate_in(root, &tmp, checks);
-    // finally { rmSync(tmp, { recursive: true, force: true }) }
+    // 成败都删掉临时目录
     let _ = fs::remove_dir_all(&tmp);
     result
 }
@@ -838,7 +836,7 @@ fn generate_in(root: &Path, tmp: &Path, checks: &Checks) -> crate::Result<ExitCo
         return Ok(ExitCode::from(1));
     }
     fs::write(root.join(THIRD_PARTY_NOTICES), &text)?;
-    // JS 的 text.length 是 UTF-16 码元数
+    // 「bytes」实为 UTF-16 码元数，不是 UTF-8 字节数
     println!(
         "wrote {THIRD_PARTY_NOTICES} ({} bytes)",
         text.encode_utf16().count()
@@ -1039,7 +1037,7 @@ mod tests {
         );
     }
 
-    /// BLD-7：条目前带 const / unsafe / async / extern 限定词的 Rust 源码行也认得出；许可证散文不误判。
+    /// 条目前带 const / unsafe / async / extern 限定词的 Rust 源码行也认得出；许可证散文不误判（BLD-7）。
     #[test]
     fn source_code_rule_accepts_item_qualifiers() {
         let checks = Checks::new().unwrap();
@@ -1069,8 +1067,8 @@ mod tests {
         }
     }
 
-    /// BLD-7：cargo-about 0.9.3 把 ring 的 src/polyfill/unwrap_const.rs 整个当成许可证正文，裁剪后只留文件头的
-    /// 许可声明（旧规则认不出 `pub const fn`，代码原样进了声明文件）。
+    /// cargo-about 0.9.3 把 ring 的 src/polyfill/unwrap_const.rs 整个当成许可证正文，裁剪后只留文件头的
+    /// 许可声明（旧规则认不出 `pub const fn`，代码原样进了声明文件；BLD-7）。
     #[test]
     fn const_fn_source_is_trimmed_to_the_license_comment() {
         let checks = Checks::new().unwrap();
@@ -1088,7 +1086,7 @@ mod tests {
         );
     }
 
-    /// BLD-7：生成前核对 cargo-about 版本；没装或版本不同都给出带版本号的安装命令。
+    /// 生成前核对 cargo-about 版本；没装或版本不同都给出带版本号的安装命令（BLD-7）。
     #[test]
     fn cargo_about_version_is_pinned() {
         let current = format!("cargo-about {CARGO_ABOUT_VERSION}");

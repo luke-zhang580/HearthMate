@@ -1,13 +1,9 @@
-//! 删 TS 前补锁（r15 tsport-a）：`a559ba34`（prep/r15-stack 基线）之后在 `src/test/ciWorkflows.test.ts`、
-//! `uiSizeBudget.test.ts`、`sharedModules.test.ts` 里新增或改动、xtask / Rust 侧又没有对应的断言，赶在 TS 用例
-//! 整体删除前移到这里。每条用例的文档注释写原 TS 用例名；逐条分类见
-//! `review-archive/hearthmate-2026-09-23/impl/r15/reports/tsport.md` 的「tsport-a」节。
+//! CI 工作流、hm-ui 体积预算与密钥占位符的仓库锁。
 //!
-//! - **工作流锁**按文本切块（同 TS：xtask 不依赖 YAML 解析器）：作业 = `jobs:` 之后两格缩进的 `<id>:` 行起的块，
+//! - **工作流锁**按文本切块（xtask 不依赖 YAML 解析器）：作业 = `jobs:` 之后两格缩进的 `<id>:` 行起的块，
 //!   步骤 = 六格缩进的 `- ` 行起的块；只锁关键行。
-//! - 原按「去 npm 之后」仍成立来写；2026-10-10 r15 ci-denpm 去 npm 落地后按现状收紧：构建链只认 `cargo xtask`
-//!   写法，`build-ui` 与 `stage-tauri` 写在同一步的 `&&` 链里（与 tauri.conf.json 的 before*Command 同链）
-//!   也算先出 hm-ui；体积门禁步骤名只认去掉「(xtask)」后的「hm-ui size budget」；作业数是「必含这些作业」的名单，
+//! - 构建链只认 `cargo xtask` 写法，`build-ui` 与 `stage-tauri` 写在同一步的 `&&` 链里（与 tauri.conf.json 的
+//!   before*Command 同链）也算先出 hm-ui；体积门禁步骤名只认「hm-ui size budget」；作业数是「必含这些作业」的名单，
 //!   不锁总数。
 //! - 读的是工作流 / TOML / JSON；只有密钥占位符一条读 `.rs` 的常量行（跨 crate 的副本，xtask 调不到生产入口）。
 
@@ -24,8 +20,8 @@ const SMOKE_RS_YML: &str = ".github/workflows/cascade-smoke-rs.yml";
 /// 按 rust-toolchain.toml 装钉版工具链的本地 composite action（目录，作业里写 `uses: ./<目录>`）。
 const TOOLCHAIN_ACTION: &str = ".github/actions/rust-toolchain";
 
-/// ci-gate 必需项来自这两份工作流的全部作业（NEW-GW-01：2026-10-10 用户裁定 Rust 版真层叠冒烟转必过，
-/// 连同同文件的 hm-browser 门禁一起进清单）。
+/// ci-gate 必需项来自这两份工作流的全部作业（用户 2026-10-10 裁定 Rust 版真层叠冒烟必过，连同同文件的 hm-browser
+/// 门禁一起进清单）。
 const CI_GATE_WORKFLOWS: [&str; 2] = [RUST_YML, SMOKE_RS_YML];
 
 /// `.github/workflows/*.yml` / `*.yaml`（相对仓库根，排序）。
@@ -82,7 +78,7 @@ pub(super) fn with_local_actions(text: &str) -> String {
     out
 }
 
-/// 作业块（同 TS `jobBlocks`）：`jobs:` 之后按两格缩进的 `<id>:` 行切，返回（id, 块原文）。
+/// 作业块：`jobs:` 之后按两格缩进的 `<id>:` 行切，返回（id, 块原文）。
 pub(super) fn job_blocks(text: &str) -> Vec<(String, String)> {
     let at = text.find("\njobs:\n").expect("工作流没有顶层 jobs:");
     let head = js_re(r"^ {2}([A-Za-z0-9_-]+):\s*$");
@@ -114,7 +110,7 @@ fn job(rel: &str, id: &str) -> String {
     block_of(&job_blocks(&read_raw(rel)), rel, id).to_string()
 }
 
-/// 步骤块（同 TS `stepBlocks`）：按六格缩进的 `- ` 行切；第 0 块是文件 / 作业头（runs-on / permissions 等）。
+/// 步骤块：按六格缩进的 `- ` 行切；第 0 块是文件 / 作业头（runs-on / permissions 等）。
 pub(super) fn step_blocks(text: &str) -> Vec<String> {
     let mut out: Vec<Vec<&str>> = vec![Vec::new()];
     for line in text.split('\n') {
@@ -153,10 +149,9 @@ fn must_include(found: &BTreeSet<String>, want: &[(&str, &[&str])], what: &str) 
     }
 }
 
-/// ciWorkflows「跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（windows-verify 原先靠 rustup 自动安装）」。
-/// a559ba34 之后作业数 11 → 13（rust.yml 的 package：外审 C1 出包从 windows 拆出；cascade-smoke-rs.yml 的
-/// hm-browser：外审 R3）。总数改成「必含」名单；windows-verify 的两个作业（侧车产物、依赖审计）与 release.yml
-/// golden-audit 跑的也是 cargo / xtask，一并点名（JS 版 cascade-smoke 已整份删除）。
+/// 跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（不靠 rustup 自动安装）。作业是「必含」名单：rust.yml 的
+/// package（外审 C1）、cascade-smoke-rs.yml 的 hm-browser（外审 R3）等；windows-verify 的两个作业（侧车产物、
+/// 依赖审计）与 release.yml golden-audit 跑的也是 cargo / xtask，一并点名。
 /// 「读 channel + 按它装」两步收在本地 action [`TOOLCHAIN_ACTION`] 里：作业在第一个跑 cargo 的步骤之前用它；action 先读
 /// channel 再装，目标 / 组件原样转给安装动作，且不碰缓存（release.yml 的 build 作业也用它，E1-01）。
 #[test]
@@ -193,7 +188,7 @@ fn cargo_jobs_install_pinned_toolchain_first() {
         &format!("{action_file} 不碰缓存（release.yml 的 build 作业也用它）"),
     );
 
-    // 去 npm 后构建链只剩 `cargo xtask …` 写法，本身带 `cargo `
+    // 构建链只有 `cargo xtask …` 写法，本身带 `cargo `
     let runs_cargo = js_re(r"run:[^\n]*(?-u:\b)cargo ");
     let uses_action = js_re(&format!(
         r"uses:\s*\./{}[ \t]*(?:\n|$)",
@@ -240,9 +235,8 @@ fn cargo_jobs_install_pinned_toolchain_first() {
     );
 }
 
-/// ciWorkflows「r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物」。
-/// a559ba34 之后作业数 8 → 9（rust.yml 的 package）。总数改成「必含」名单；去 npm（r15 ci-denpm）后只认
-/// `cargo xtask` 写法（JS 版 cascade-smoke 已整份删除）。
+/// 先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物。作业是「必含」名单，只认 `cargo xtask`
+/// 写法。
 /// 构建链与 tauri.conf.json 的 before*Command 同链写在一步里（`build-ui && stage-tauri && verify-bundle`）时，
 /// 同一行里 build-ui 排在 stage-tauri 之前也算「装配之前先出 hm-ui」。
 /// tauri.conf.json 的 beforeBuildCommand 由 `repo_locks::bundling_stages_the_frontend` 锁，这里不重复。
@@ -319,7 +313,7 @@ fn ui_assembling_jobs_install_wasm32_and_pinned_trunk_first() {
 }
 
 /// rust.yml package 作业里「hm-ui size budget」那一步的下标（恰好一步）。
-/// 并存期名字带「(xtask)」，r15 ci-denpm 删 JS 那步后改回「hm-ui size budget」，只认这个名字，且必须跑 `cargo xtask ui-size`。
+/// 只认「hm-ui size budget」这个名字，且必须跑 `cargo xtask ui-size`。
 fn xtask_size_gate(steps: &[String]) -> usize {
     let named = js_re(r"(?m)^ {6}- name: hm-ui size budget$");
     let xtask = js_re(r"cargo xtask ui-size(?-u:\b)");
@@ -337,9 +331,7 @@ fn xtask_size_gate(steps: &[String]) -> usize {
     hits[0]
 }
 
-/// ciWorkflows「R12-X1：rust.yml 的 package 作业在 release 档 build:ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip）」。
-/// a559ba34 之后从 windows 作业搬到 package 作业（外审 C1）；改锁 xtask 版（JS 版的体积脚本与 release 档构建那两步
-/// 随 r15 ci-denpm 删）。
+/// rust.yml 的 package 作业在 release 档 build-ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip；R12-X1，外审 C1）。
 #[test]
 fn package_job_size_gate_runs_after_release_build_ui() {
     let steps = step_blocks(&job(RUST_YML, "package"));
@@ -363,8 +355,7 @@ fn package_job_size_gate_runs_after_release_build_ui() {
     );
 }
 
-/// ciWorkflows「R13-X7：package 作业的体积门禁带 --base <上一放行头>（推放行分支取 before，其余取与放行分支的
-/// merge-base）」。a559ba34 之后从 windows 作业搬到 package 作业；体积那一步改锁 xtask 版。
+/// package 作业的体积门禁带 --base <上一放行头>（推放行分支取 before，其余取与放行分支的 merge-base；R13-X7）。
 #[test]
 fn package_job_size_gate_compares_with_previous_release_head() {
     let steps = step_blocks(&job(RUST_YML, "package"));
@@ -432,9 +423,8 @@ fn package_job_size_gate_compares_with_previous_release_head() {
     assert!(!read_raw("crates/hm-ui/size-budget.json").contains("releasedAt"));
 }
 
-/// ciWorkflows「E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml / cascade-smoke-rs.yml 全部作业已绿，清单与作业名同步」。
-/// a559ba34 之后：清单加 cascade-smoke-rs.yml 两个作业（NEW-GW-01），两个 check-run 名写死，必需作业不许
-/// continue-on-error、名字不带 optional。清单现在是 `CI_GATE_WORKFLOWS` 两份工作流的全部作业。
+/// 发版先断言 tag 指向的提交上 `CI_GATE_WORKFLOWS` 两份工作流的全部作业已绿，清单与作业名同步（E1-04）：两个冒烟
+/// check-run 名写死，必需作业不许 continue-on-error、名字不带 optional。
 #[test]
 fn release_ci_gate_lists_every_gate_workflow_job() {
     let release = read_raw(RELEASE_YML);
@@ -572,7 +562,7 @@ fn candidate_validation_reaches_all_required_gates_and_checks_checkout_identity(
     );
 }
 
-/// ciWorkflows「NEW-GW-01：Rust 版真层叠冒烟必过——钉 Chrome for Testing（sha256 校验），红了照样出摘要与 artifact」。
+/// Rust 版真层叠冒烟必过——钉 Chrome for Testing（sha256 校验），红了照样出摘要与 artifact。
 #[test]
 fn rust_cascade_smoke_pins_chrome_for_testing() {
     let job = job(SMOKE_RS_YML, "cascade-smoke-rs");
@@ -645,9 +635,8 @@ fn rust_cascade_smoke_pins_chrome_for_testing() {
     );
 }
 
-/// uiSizeBudget「R12-X1：仓库里的预算文件合法；两包 / 量法 / 阈值口径；写回格式与提交的字节一致」里 a559ba34 之后
-/// 改的一句：预警按余量——余量 < warnRatio × 该包 margin，warnRatio 0.9 → 0.5（棘轮把上限定在实测 + margin，
-/// 按到上限的百分比预警会常驻）。判定本身由 `ui_size.rs` 的 `vectors_evaluate_and_lower` 对拍跨语言向量。
+/// hm-ui 体积预算按余量预警——余量 < warnRatio × 该包 margin，warnRatio 0.9 → 0.5（棘轮把上限定在实测 + margin，
+/// 按到上限的百分比预警会常驻；R12-X1）。判定本身由 `ui_size.rs` 的 `vectors_evaluate_and_lower` 按向量夹具核对。
 #[test]
 fn ui_size_budget_warns_below_half_margin() {
     let budget: Value = serde_json::from_str(&read_raw("crates/hm-ui/size-budget.json"))
@@ -659,10 +648,9 @@ fn ui_size_budget_warns_below_half_margin() {
     );
 }
 
-/// sharedModules「IR-G3-02：密钥占位符 TS ↔ Rust 同值，安装目录形状校验拒 UNC / 设备路径 / 盘符相对路径」的占位符
-/// 一半。TS 一侧（`src/shared/settingsMeta.ts`）随删，渲染层改锚 hm-ui：hm-ui 自抄的副本与宿主
-/// `hm-domain` 的 `SECRET_PLACEHOLDER` 必须同值（不一致时渲染层回写的占位值会被宿主当成新密码存下，丢真密钥）。
-/// hm-ui 侧的副本份数也锁住（审阅 work-fe：只数宿主时 hm-ui 两份一处都匹配不到也能过，同值比较形同虚设）：
+/// 密钥占位符渲染层与宿主同值（IR-G3-02 的占位符一半）：hm-ui 自抄的副本与宿主 `hm-domain` 的 `SECRET_PLACEHOLDER`
+/// 必须同值（不一致时渲染层回写的占位值会被宿主当成新密码存下，丢真密钥）。
+/// hm-ui 侧的副本份数也锁住（只数宿主时 hm-ui 两份一处都匹配不到也能过，同值比较形同虚设）：
 /// 现剩 `pages/settings/actions.rs` 一份；`pages/status_page/model.rs` 已改引 hm-contract `settings_guard` 的定义，
 /// 那份同样进同值比较。再有副本改引共享定义时同步下调 `HM_UI_COPIES`；hm-ui 与 hm-domain 都不再自留定义后，
 /// 改锁「三个 crate 里只有 hm-contract 一处定义」。
@@ -782,7 +770,7 @@ fn trigger_path_lists(text: &str) -> Vec<(String, BTreeSet<String>)> {
     out
 }
 
-/// work-55 登记（r15d d-ci）：cascade-smoke-rs.yml 按路径触发，push 与 pull_request 两份 `paths:` 都要覆盖冒烟的全部
+/// cascade-smoke-rs.yml 按路径触发，push 与 pull_request 两份 `paths:` 都要覆盖冒烟的全部
 /// 构建输入，否则只改这些文件的提交上冒烟根本不跑（设置页 schema 的真源下沉 hm-domain 后，只改 hm-domain 曾漏触发）：
 /// - 冒烟编的三个 crate——hm-app（导设置页 schema）、hm-ui（前端）、hm-browser（驱动）——及其在本仓库里的全部依赖，
 ///   按各自 Cargo.toml 推导（[`workspace_path_deps`]），每个都要有 `crates/<名>/**` 一行；
@@ -832,7 +820,7 @@ fn smoke_rs_paths_cover_build_inputs() {
     );
 }
 
-/// work-55 登记（r15d d-ci）：任何工作流的非注释行都不许出现 `HM_SMOKE_ONLY`——它让 hm-browser 冒烟只跑指定场景，
+/// 任何工作流的非注释行都不许出现 `HM_SMOKE_ONLY`——它让 hm-browser 冒烟只跑指定场景，
 /// summary 只剩几条，顶不了整套门禁。hm-browser 自己在 CI 下（`CI` / `GITHUB_ACTIONS` 非空）遇到它也直接报错退出，
 /// summarize 另核条目与清单逐 id 对上；这里在工作流文本上先拦一道。
 #[test]

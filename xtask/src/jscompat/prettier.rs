@@ -1,5 +1,4 @@
-//! prettier 3.9.6（本机 `node_modules/prettier`）对 `.json` 文件的排版，只覆盖 JSON.stringify 产物会
-//! 走到的分支。
+//! prettier 3.9.6 对 `.json` 文件的排版，只覆盖 JSON.stringify 产物会走到的分支。
 //!
 //! 依据（estree 打印器 + doc 打印器源码）：json 解析器强制 `trailingComma: "none"`；对象是
 //! `group(["{", indent([line, 属性…]), line, "}"])`，`objectWrap: "preserve"` 下原文 `{` 与首个键之间有
@@ -34,9 +33,8 @@ impl Default for Options {
 }
 
 /// 生成物排版用的 prettier 选项：原仓库根 `.prettierrc`（`printWidth: 100`、`endOfLine: "auto"`，
-/// `singleQuote` 对 JSON 不起作用，其余缺省）的内联值（r15-xtask-finish，规约风险 6）。去 npm 删掉
-/// `.prettierrc` 之后（r15-denpm-1）不再查找任何 prettier 配置文件，genpool / rule-fixture 生成物恒照
-/// 这份排版，金标不出 diff；单测直接锁这几个值。
+/// `singleQuote` 对 JSON 不起作用，其余缺省）的内联值。不查找任何 prettier 配置文件，genpool / rule-fixture
+/// 生成物恒照这份排版，金标不出 diff；单测直接锁这几个值。
 pub(crate) const REPO_OPTIONS: Options = Options {
     print_width: 100,
     tab_width: 2,
@@ -523,8 +521,8 @@ mod tests {
         }
     }
 
-    /// r15-denpm-1：仓库 `.prettierrc` 已随 npm 删除，生成物恒照内联值排版；直接锁内联值（= 原
-    /// `.prettierrc` 的 `printWidth: 100`、`endOfLine: "auto"`，其余为 prettier 缺省）。
+    /// 生成物恒照内联值排版；直接锁内联值（= 原 `.prettierrc` 的 `printWidth: 100`、`endOfLine: "auto"`，
+    /// 其余为 prettier 缺省）。
     #[test]
     fn repo_prettier_options_are_inlined() {
         assert_eq!(

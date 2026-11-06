@@ -1,18 +1,17 @@
-//! `cargo xtask min-tests`（别名 `test-floor`）：cargo 测试的用例数下限守卫，接替原 JS 测试
-//! 脚本（已随 de-npm 删除）的 `MIN_TESTS` / `MIN_TEST_FILES`（E-13 / IR2-B-11，r15-xtask-finish）。
+//! `cargo xtask min-tests`：cargo 测试的用例数下限守卫（E-13 / IR2-B-11）。
 //!
 //! 为什么要它：`cargo test` 过滤串打错、集成测试文件改名后没编进来、`#[cfg]` 把整个模块关掉——这些都会让
-//! 跑到的用例静默变少而退出码照样是 0；整条门禁链（CI、pre-push）只看退出码，回归保护就悄悄归零了
-//! （记忆：「npm test 门禁零匹配会静默全绿」）。本任务数 libtest 打的 `test result:` 行，按套对照
+//! 跑到的用例静默变少而退出码照样是 0；整条门禁链（CI、pre-push）只看退出码，回归保护就悄悄归零了。
+//! 本任务数 libtest 打的 `test result:` 行，按套对照
 //! `xtask/min-tests.json` 的下限判：
 //!
 //! - 一行 `test result:` 都解析不到 → 红（零匹配，或输出格式变了；解析不到不能当放行）；
 //! - 有失败 / 有被过滤掉的用例 → 红（下限只对全量跑有意义）；
 //! - 测试二进制数 < `minBinaries`、通过的用例数 < `minTests` → 红；
 //! - 下限落后实测 10% 以上（比下限多 1 个以内不算，照顾只有两三个二进制的小套）**只预警、不判红**：打印该回写的
-//!   `measured` 与下限（CI 上另发 `::warning::`），由编排者按门禁实测回写。外审 R4（10-10）：原来判红，新增测试
-//!   就会把 CI 变红、每次都得手工回写，与「守住下限」的本意相反。
-//! - 兜底：下限落后实测 **25% 以上即红**（work-fe r15b1 建议）——预警可以一直不理，但不能落后到删掉大批用例也不报。
+//!   `measured` 与下限（CI 上另发 `::warning::`），由编排者按门禁实测回写。不判红：判红的话新增测试就会把 CI
+//!   变红、每次都得手工回写，与「守住下限」的本意相反（外审 R4）。
+//! - 兜底：下限落后实测 **25% 以上即红**——预警可以一直不理，但不能落后到删掉大批用例也不报。
 //!
 //! json 自身的口径（`--check`，以及每次判之前先查）：`floor(measured × 0.95) ≤ 下限 ≤ measured`。调低
 //! 必须是一次有意的、写进提交信息的决定。数字由编排者按门禁实测回写（实现包不改）。
@@ -39,12 +38,12 @@ use serde_json::Value;
 use super::pre_push::{cargo_program, heavy_command};
 use crate::util;
 
-/// 下限 = 实测 × 0.95（向下取整）：比实测少 5% 以上即红（沿用已删 JS 版 run-tests.mjs 的 `FLOOR_RATIO`；外审 R4 订正旧注释「删 10%」）。
+/// 下限 = 实测 × 0.95（向下取整）：比实测少 5% 以上即红。
 const FLOOR_RATIO: f64 = 0.95;
-/// 实测超过「下限 ÷ 0.9」即算下限过时，只预警（沿用已删 JS 版的 `STALE_RATIO`）。
+/// 实测超过「下限 ÷ 0.9」即算下限过时，只预警。
 const STALE_RATIO: f64 = 0.9;
-/// 兜底红线：实测超过「下限 ÷ 0.8」（下限落后实测 25% 以上）即红。R4 把「过时」改成预警后，下限可以一直不回写，
-/// 删用例只要还在旧下限之上就不报——work-fe r15b1 验收建议加这道线，保证下限不会落后到形同虚设。
+/// 兜底红线：实测超过「下限 ÷ 0.8」（下限落后实测 25% 以上）即红。「过时」只预警（外审 R4），下限可以一直不回写，
+/// 删用例只要还在旧下限之上就不报——这道线保证下限不会落后到形同虚设。
 const LAG_RED_RATIO: f64 = 0.8;
 /// 下限文件（相对仓库根）。
 pub(crate) const FLOOR_FILE: &str = "xtask/min-tests.json";
@@ -551,7 +550,7 @@ mod tests {
         }
     }
 
-    /// 平移 buildManifest「E-13」的汇总解析：只认行首的汇总行，缩进的同名行不算；颜色转义去掉。
+    /// 汇总解析：只认行首的汇总行，缩进的同名行不算；颜色转义去掉（E-13）。
     #[test]
     fn tally_reads_top_level_libtest_summaries() {
         let out = "\
@@ -577,7 +576,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         assert_eq!(tally("running 0 tests\n"), Tally::default());
     }
 
-    /// 平移 buildManifest「E-13」：零匹配、零用例、失败、过滤都红，达标放行。
+    /// 零匹配、零用例、失败、过滤都红，达标放行（E-13）。
     #[test]
     fn zero_match_and_shortfalls_fail() {
         let s = suite(1000, 50);
@@ -603,8 +602,8 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         assert!(violations(&s, &filtered)[0].contains("7 个用例被过滤掉"));
     }
 
-    /// 平移 buildManifest「IR2-B-11」：少于实测 × 0.95 即红；涨过 1/0.9 倍而下限没跟，只预警（外审 R4）并报出该调到多少；
-    /// 小套（两三个二进制）多 1 个不算过时。
+    /// 少于实测 × 0.95 即红；涨过 1/0.9 倍而下限没跟，只预警（外审 R4）并报出该调到多少；小套（两三个二进制）
+    /// 多 1 个不算过时（IR2-B-11）。
     #[test]
     fn floors_follow_measurements() {
         let measured = 2686;

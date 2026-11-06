@@ -1,9 +1,9 @@
-//! 仓库级 lint（A10 自 `crates/hm-contract/tests/` 挪来）：手写反序列化表 ↔ serde 属性的文本对照（含变异自测）。
+//! 仓库级 lint：手写反序列化表 ↔ serde 属性的文本对照（含变异自测）。
 //! 行为侧由 hm-contract `settings_ui.rs` 的 `structs_deserialize_like_the_derived_versions` 等覆盖，但那边的 `derived`
 //! 镜像同样是手抄的，所以这份对照仍要留着，只是归到 xtask（源码文本检查的归处）。
-//! 设置页 schema 的**手写反序列化表**与类型声明上的 serde 属性一致（LOG-r12 NEW-r12-mainstate-02）。
+//! 设置页 schema 的**手写反序列化表**与类型声明上的 serde 属性一致。
 //!
-//! `src/settings_ui.rs` 的结构体与两个内部打标枚举不 derive `Deserialize`（体积规约 W-9 / W-12），反序列化按字段手写：
+//! `src/settings_ui.rs` 的结构体与两个内部打标枚举不 derive `Deserialize`（为压 wasm 体积，W-9 / W-12），反序列化按字段手写：
 //! 结构体一张 `from_object!` 表（`字段: req | dflt("线上键")`），`SettingControl` / `SettingAside` 各一个按 `kind` 分派的
 //! 函数。此前它与字段的 serde 属性之间没有自动约束——以后给字段加 / 去 `#[serde(default)]`、改 `rename`、加字段，模块内
 //! 等价单测的 `derived` 镜像同样是手抄的，照样绿。本用例直接读源码，逐条对照：

@@ -1,19 +1,19 @@
-//! `cargo xtask pre-push`：本地推送前的 Rust 门禁组合（r15-xtask-finish；规约 §3.1 pre-push 行）。
+//! `cargo xtask pre-push`：本地推送前的 Rust 门禁组合。
 //!
 //! 只编排命令、不自带判定，按顺序跑，遇到第一个失败即停（同 `set -e`），退出码 1：
 //!
 //! | 步骤 | 命令 | 对应的 CI |
 //! | --- | --- | --- |
 //! | fmt | `cargo fmt --all -- --check` | rust.yml linux |
-//! | fmt-hm-ui | `cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check` | rust.yml linux（hm-ui 是独立工作区，根 fmt 不覆盖；U5 起单列） |
-//! | fmt-hm-browser | `cargo fmt --manifest-path crates/hm-browser/Cargo.toml --all -- --check` | cascade-smoke-rs.yml hm-browser（同为独立工作区；r15d d-ci 起单列） |
+//! | fmt-hm-ui | `cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check` | rust.yml linux（hm-ui 是独立工作区，根 fmt 不覆盖） |
+//! | fmt-hm-browser | `cargo fmt --manifest-path crates/hm-browser/Cargo.toml --all -- --check` | cascade-smoke-rs.yml hm-browser（同为独立工作区） |
 //! | clippy | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含 xtask） | rust.yml linux |
-//! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | rust.yml linux（外审 A4 起） |
+//! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | rust.yml linux（外审 A4） |
 //! | clippy-hm-browser | `cargo clippy --locked --manifest-path crates/hm-browser/Cargo.toml --all-targets -- -D warnings` | cascade-smoke-rs.yml hm-browser |
 //! | lint-attrs | `cargo xtask lint-attrs` | rust.yml linux |
-//! | de-npm-check | `cargo xtask de-npm-check`（去 npm 判据：仓库里不许再有 JS 工具链的入口；r15 删 TS / 去 npm 后转绿才进本地） | rust.yml linux |
-//! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`；WP-2C P0-1） | rust.yml linux |
-//! | dead-pub-fns | `cargo xtask dead-pub-fns`（生产不可达 pub fn / `Result<_, String>` 棘轮；TS 时代随 npm test 跑，删 npm 后转到这里，R15c-X1） | rust.yml linux |
+//! | de-npm-check | `cargo xtask de-npm-check`（去 npm 判据：仓库里不许再有 JS 工具链的入口） | rust.yml linux |
+//! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`） | rust.yml linux |
+//! | dead-pub-fns | `cargo xtask dead-pub-fns`（生产不可达 pub fn / `Result<_, String>` 棘轮；R15c-X1） | rust.yml linux |
 //! | i18n-audit | `cargo xtask i18n-audit --check` | rust.yml golden-audit |
 //! | golden-diff | `cargo xtask golden-diff --audit --full`（push 审全部历史，同 CI push 口径） | rust.yml golden-audit |
 //! | notices | `cargo xtask notices --check`（cargo metadata，不编译） | rust.yml linux |
@@ -22,7 +22,7 @@
 //!
 //! CI 专属、本地不跑的：windows-gnu 交叉 clippy（要 mingw-w64）、覆盖率、出包与体积（要 release 产物）、真 Chrome 层叠冒烟
 //! （要钉版 Chrome for Testing 与 release 档前端，见 cascade-smoke-rs.yml；hm-browser 自己的 fmt / clippy / test 本地照跑）。
-//! 「CI 有的门禁本地也要有」由本文件的 `ci_gates_are_covered` 用例锁住（接替 toolchainConfig 的 Q1 锁）。
+//! 「CI 有的门禁本地也要有」由本文件的 `ci_gates_are_covered` 用例锁住（Q1）。
 //!
 //! **重型任务**：clippy 与 cargo test 要编译整个工作区。共享开发机上先 `export HM_HEAVY=<全机锁脚本的路径>`：设了它，每个重型步骤（clippy、cargo test 的每一套，含 hm-browser 的两步）各自经它
 //! 排一次全机锁，不把多步捆成一次长持锁；没设就直接跑。xtask 本身的首次编译也算编译，git 钩子入口
@@ -294,9 +294,8 @@ mod tests {
         }
     }
 
-    /// 接替 toolchainConfig「Q1：pre-push 与 CI 的门禁口径逐条一致」：rust.yml / cascade-smoke-rs.yml
-    /// （push / PR 门禁；后一份的 hm-browser 作业 r15d d-ci 起纳入）里每一条单行 `run: cargo fmt|clippy|test` 都要么与
-    /// 本地某一步逐字相同，要么登记成 CI 专属并写明原因；
+    /// pre-push 与 CI 的门禁口径逐条一致（Q1）：rust.yml / cascade-smoke-rs.yml（push / PR 门禁）里每一条单行
+    /// `run: cargo fmt|clippy|test` 都要么与本地某一步逐字相同，要么登记成 CI 专属并写明原因；
     /// CI 里的 i18n 审计、金标审计、第三方声明核对、lint 属性守卫、模块环棘轮（只认 xtask 写法）本地都有对应步骤；
     /// 去 npm 判据 de-npm-check、dead-pub-fns 棘轮与 i18n 审计本地也跑，且 rust.yml 必须在跑它们（不许从 CI 里悄悄消失）。
     #[test]
@@ -347,7 +346,7 @@ mod tests {
             seen >= 4,
             "只在 CI 里找到 {seen} 条 cargo 门禁，解析口径可能坏了"
         );
-        // 只认 xtask 写法：JS 版脚本与 npm 入口已随 de-npm 删除
+        // 只认 xtask 写法
         for (ci_pattern, step) in [
             (r"xtask i18n-audit", "i18n-audit"),
             (r"xtask golden-diff --audit", "golden-diff"),
@@ -364,13 +363,12 @@ mod tests {
                 );
             }
         }
-        // 去 npm 判据（r15 ci-denpm 接入 rust.yml linux 作业）：本地有对应步骤，CI 里也不许悄悄消失
+        // 去 npm 判据（rust.yml linux 作业）：本地有对应步骤，CI 里也不许悄悄消失
         assert!(
             ci.contains("run: cargo xtask de-npm-check\n"),
             "rust.yml 要跑 `cargo xtask de-npm-check`（去 npm 判据）"
         );
-        // dead-pub-fns 棘轮（IR2-B-04 / B-09）：TS 时代随 npm test 在 ci.yml / windows-verify.yml 跑，删 npm 后
-        // 只剩 rust.yml 这一处，同样不许悄悄消失（R15c-X1，work-55 NEW-r15c-denpm-03）
+        // dead-pub-fns 棘轮（IR2-B-04 / B-09）只在 rust.yml 这一处跑，同样不许悄悄消失（R15c-X1）
         assert!(
             ci.contains("run: cargo xtask dead-pub-fns\n"),
             "rust.yml 要跑 `cargo xtask dead-pub-fns`（pub fn / String 错误棘轮）"

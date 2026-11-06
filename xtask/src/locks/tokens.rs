@@ -1,15 +1,13 @@
-//! `src/test/tokens.test.ts`（设计令牌的回归锁，FINAL-SPEC v1.1 §9.1）的平移，按 prep/r15-del-main-ts 之后的版本。
+//! 设计令牌的回归锁。
 //!
-//! 全是源码锁：零匹配守卫照搬（扫描面先断言非空）。对比度用例用 TS 原文自带的那份 WCAG 算术（不复用被测模块）。
+//! 全是源码锁，带零匹配守卫（扫描面先断言非空）。对比度用例自带一份 WCAG 算术（不复用被测模块）。
 //!
-//! 改锚（批 5 删 TS 悬浮层 / 共享层与 `src/renderer/overlay.html` 之后的扫描面）：
-//! - 「两个宿主页的加载顺序」悬浮层一侧：`overlay.html` 的 `<link>` → hm-ui `boot.rs` 的 `Page::stylesheets`；
-//!   `<html data-host="overlay">` → `prepare_document` 给悬浮层页写 `data-host="overlay"`；
-//! - 「D1-15 每个类选择器都有 DOM 来源」的来源：去掉 TS 源码与 `overlay.html`，留 hm-ui（字符串字面量、`format!`
-//!   占位符前后缀、`class:` 开关、两份 trunk 页、`boot.js`）与 hm-app 的 `class="…"`；另加宿主设置行表
-//!   `hm-domain/src/settings_ui_schema.rs`（WP-2C W4 从 hm-app `settings/ui_schema.rs` 下沉）的字符串（依赖规则 id
-//!   即行类名 `dep-*`，由 hm-ui `row_class` 原样拼进 class；TS 时代由 `src/shared/settingsMeta.ts` 产出）。
-//!   只剩 TS 碰巧产出的三个类登记进交接表。
+//! 读 hm-ui / 宿主源码的前提：
+//! - 「两个宿主页的加载顺序」悬浮层一侧：hm-ui `boot.rs` 的 `Page::stylesheets`；`prepare_document` 给悬浮层页写
+//!   `data-host="overlay"`；
+//! - 「每个类选择器都有 DOM 来源」（D1-15）的来源：hm-ui（字符串字面量、`format!` 占位符前后缀、`class:` 开关、
+//!   两份 trunk 页、`boot.js`）与 hm-app 的 `class="…"`；另加宿主设置行表 `hm-domain/src/settings_ui_schema.rs`
+//!   的字符串（依赖规则 id 即行类名 `dep-*`，由 hm-ui `row_class` 原样拼进 class）。还没有产出点的类登记进交接表。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -21,7 +19,7 @@ use super::{
 };
 use crate::util::{js_re, read_text};
 
-/// 一条规则的声明体（同 [`rule_body`]；TS 原式的第三参只是报错标签）。
+/// 一条规则的声明体（同 [`rule_body`]）。
 fn body<'a>(css: &'a str, selector: &str) -> &'a str {
     rule_body(css, selector)
 }
@@ -36,7 +34,7 @@ fn ab_blocks(tokens: &str) -> (&str, &str) {
 
 /* ───────────────────────── 面板不透明度 ───────────────────────── */
 
-/// tokens「tokens.css：--hm-glass 的下限是字面 .4，不许变量化（§0.1 #3 / §3.9 硬约束）」
+/// tokens.css：--hm-glass 的下限是字面 .4，不许变量化（§0.1 #3 / §3.9 硬约束）。
 #[test]
 fn glass_floor_is_literal_04() {
     for rel in [TOKENS, OVERLAY] {
@@ -100,10 +98,10 @@ fn overlay_css_uses_language_font_floor_formula() {
 
 /* ───────────────────────── 两个宿主都挂上了 tokens.css ───────────────────────── */
 
-/// tokens「两个宿主页各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主」
+/// 两个宿主页各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主。
 #[test]
 fn hosts_load_tokens_then_components_then_own() {
-    // 主窗：出货的 WASM 主窗页 crates/hm-ui/index.html（首帧骨架静态挂三张表，prep 同此）
+    // 主窗：出货的 WASM 主窗页 crates/hm-ui/index.html（首帧骨架静态挂三张表）
     let rel = "crates/hm-ui/index.html";
     let html = read(rel);
     let pos = |needle: &str| html.find(needle).filter(|&at| at > 0);
@@ -124,7 +122,7 @@ fn hosts_load_tokens_then_components_then_own() {
         !html.contains("components-overlay"),
         "{rel} 不该加载 components-overlay"
     );
-    // 悬浮层：hm-ui 悬浮层页由 boot.rs 按页插三张（TS overlay.html 的 <link> 随批 5 删除）
+    // 悬浮层：hm-ui 悬浮层页由 boot.rs 按页插三张
     let sheets = overlay_sheet_names();
     assert_eq!(
         sheets,
@@ -149,10 +147,10 @@ fn hosts_load_tokens_then_components_then_own() {
 
 /* ───────────────────────── 窗口底色 ───────────────────────── */
 
-/// tokens「窗口底色与 --hm-base 同值（消首屏闪色，§5.1 / §9.1）」
+/// 窗口底色与 --hm-base 同值（消首屏闪色，§5.1 / §9.1）。
 #[test]
 fn window_background_matches_hm_base() {
-    // 主进程归档到 archive/electron-ts 后，窗口底色由 Tauri 的窗口声明给出
+    // 窗口底色由 Tauri 的窗口声明给出
     let conf = read("crates/hm-app/tauri.conf.json");
     let hits = conf.matches(r##""backgroundColor": "#151517""##).count();
     assert!(
@@ -167,7 +165,7 @@ fn window_background_matches_hm_base() {
 /// 颜色（0–255 通道 + alpha）。
 type Rgba = [f64; 4];
 
-/// sRGB 通道线性化（TS 用例原式，阈值 0.03928）。
+/// sRGB 通道线性化（阈值 0.03928）。
 fn lin(c: f64) -> f64 {
     let v = c / 255.0;
     if v <= 0.03928 {
@@ -211,7 +209,7 @@ fn token_hex(body: &str, name: &str, label: &str) -> String {
     .unwrap_or_else(|| panic!("{label} 里找不到 {name} 的十六进制值"))
 }
 
-/// tokens「UI-08：primary 实底三档与 err 文字在两种基底上都达 AA 4.5:1」
+/// primary 实底三档与 err 文字在两种基底上都达 AA 4.5:1（UI-08）。
 #[test]
 fn ui_08_accent_fills_and_err_text_reach_aa() {
     let css = read(TOKENS);
@@ -255,7 +253,7 @@ fn ui_08_accent_fills_and_err_text_reach_aa() {
     assert!(wcag(&white, &token_hex(dark, "--hm-accent", "A 段")) < 4.5);
 }
 
-/// tokens「UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（浅色主题下不再整片消失）」
+/// 四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（浅色主题下不再整片消失；UI-09）。
 #[test]
 fn ui_09_thin_overlays_white_on_dark_black_on_light() {
     let css = read(TOKENS);
@@ -284,7 +282,7 @@ fn ui_09_thin_overlays_white_on_dark_black_on_light() {
     }
 }
 
-/// tokens「IR2-E-10：四种稀有度宝石渐变的两端色标对白色费用数字都 ≥4.5:1（两窗共用，不计投影 / 描边）」
+/// 四种稀有度宝石渐变的两端色标对白色费用数字都 ≥4.5:1（两窗共用，不计投影 / 描边；IR2-E-10）。
 #[test]
 fn ir2_e_10_gem_gradient_stops_hold_white_digits() {
     let css = read(TOKENS);
@@ -392,12 +390,12 @@ fn layered(fg: Rgba, layers: &[Rgba]) -> f64 {
     ratio(lum(over(fg, bg)), lum(bg))
 }
 
-/// tokens「IR2-E-04：依赖未开启的设置行不再整行 opacity，行名 / 数值 / 键值降到三级字（≥4.5，高于压暗行 3:1 下限），
-/// 说明段不再额外压暗」
+/// 依赖未开启的设置行不再整行 opacity，行名 / 数值 / 键值降到三级字（≥4.5，高于压暗行 3:1 下限），说明段不再
+/// 额外压暗（IR2-E-04）。
 #[test]
 fn ir2_e_04_dep_off_rows_dim_text_not_opacity() {
     let comp = read(COMP_MAIN);
-    // 压暗规则：选择器组以 `.dep.off {` 收尾（前面是 :has() 的无 JS 兜底）
+    // 压暗规则：选择器组以 `.dep.off {` 收尾（前面是 :has() 的无脚本兜底）
     let at = comp
         .find("\n.dep.off {")
         .filter(|&at| at > 0)
@@ -606,7 +604,7 @@ fn non_text_matrix(
     checked
 }
 
-/// tokens「IR-E2-05-r1：引导圆点白字 ≥4.5，下拉箭头 / 开关 / 滑杆 thumb ≥3（两主题 × 真实表面逐层合成）」
+/// 引导圆点白字 ≥4.5，下拉箭头 / 开关 / 滑杆 thumb ≥3（两主题 × 真实表面逐层合成；IR-E2-05-r1）。
 #[test]
 fn ir_e2_05_r1_non_text_ui_contrast() {
     let tokens = read(TOKENS);
@@ -670,7 +668,7 @@ fn ir_e2_05_r1_non_text_ui_contrast() {
     );
 }
 
-/// tokens「D1-08：两主题的文字 / 状态徽章在卡片、侧栏、输入框、页头上都达 AA 4.5:1（浅色进测试矩阵）」
+/// 两主题的文字 / 状态徽章在卡片、侧栏、输入框、页头上都达 AA 4.5:1（浅色进测试矩阵；D1-08）。
 #[test]
 fn d1_08_text_and_badges_reach_aa_on_all_surfaces() {
     let css = read(TOKENS);
@@ -712,7 +710,7 @@ fn d1_08_text_and_badges_reach_aa_on_all_surfaces() {
                 }
             }
         }
-        // IR2-E-03：卡片里再叠一层卡片——每叠一层 --hm-surface-1 底色抬一档，三档文字在这一层也要 ≥4.5
+        // 卡片里再叠一层卡片——每叠一层 --hm-surface-1 底色抬一档，三档文字在这一层也要 ≥4.5（IR2-E-03）
         let nested = [base, tok("--hm-surface-1"), tok("--hm-surface-1")];
         for fg in ["--hm-text", "--hm-text-2", "--hm-text-3"] {
             let r = layered(tok(fg), &nested);
@@ -736,7 +734,7 @@ fn d1_08_text_and_badges_reach_aa_on_all_surfaces() {
     );
 }
 
-/// tokens「IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text，且在卡片、卡片 + 悬停行、卡片 + 展开行三种表面达 AA」
+/// 胜率 / 胜负「原色作字」都必须走 -text，且在卡片、卡片 + 悬停行、卡片 + 展开行三种表面达 AA（IR-E2-05）。
 #[test]
 fn ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces() {
     let css = read(TOKENS);
@@ -819,18 +817,18 @@ fn ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces() {
     assert!(rows.is_empty(), "不达 AA：\n{}", rows.join("\n"));
 }
 
-/* ───────── D1-15（= C2-16）：选择器必须有来源；同一选择器不在组件层与页面层各写一份 ───────── */
+/* ───────── 选择器必须有来源；同一选择器不在组件层与页面层各写一份（D1-15 = C2-16） ───────── */
 
 /// 五份产品样式表。
 const CSS_FILES: [&str; 5] = [TOKENS, COMP_MAIN, MAIN, COMP_OVERLAY, OVERLAY];
 
 /// 死选择器交接表。hm-ui 已恢复 `gained` / `stolen` 的真实 DOM 来源；
-/// `pop-tip` 仍没有产出点，原 TS `showKvPop` 也仅有定义。
+/// `pop-tip` 仍没有产出点。
 ///
 /// 修掉（删 CSS 或 hm-ui 补产出）后必须从表里删除（下面「已解决」断言会红）。
 const PENDING_DEAD: [&str; 1] = ["pop-tip"];
 
-/// 同名选择器冲突交接表（TS 版同为空，IR-F-14 已清零）。
+/// 同名选择器冲突交接表（已清零，IR-F-14）。
 const PENDING_DUP_OVERLAY: [&str; 0] = [];
 
 /// 渲染层能产出的 class 名：完整 token、动态前缀（`format!("pq-{…}")` 的 `pq-`）、动态后缀。
@@ -893,7 +891,7 @@ impl Producers {
     }
 }
 
-/// 批 5 之后渲染层的 class 来源（见模块头「改锚」）。
+/// 渲染层的 class 来源（见模块头）。
 fn class_producers() -> Producers {
     let mut p = Producers::new();
     let attr = js_re(r#"\s[a-zA-Z-]+="([^"]*)""#);
@@ -923,7 +921,7 @@ fn class_producers() -> Producers {
     for s in rust_lex(&read_raw("crates/hm-domain/src/settings_ui_schema.rs")).strings {
         p.add(&s);
     }
-    // hm-ui：字符串字面量照 TS 的口径全收；`format!` 的 `{…}` 占位符当模板插值，切出动态前后缀
+    // hm-ui：字符串字面量全收；`format!` 的 `{…}` 占位符当模板插值，切出动态前后缀
     let ui_files = files_with_ext("crates/hm-ui/src", "rs");
     assert!(
         ui_files.len() > 50,
@@ -958,7 +956,7 @@ fn blank_comments(css: &str) -> String {
         .into_owned()
 }
 
-/// tokens「D1-15：五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列）」
+/// 五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列；D1-15）。
 #[test]
 fn d1_15_every_class_selector_has_a_dom_source() {
     let producers = class_producers();
@@ -1056,7 +1054,7 @@ fn top_level_rules(rel: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     out
 }
 
-/// tokens「D1-15：同一选择器不在组件层与页面层各写一份同名属性（后者静默覆盖前者，改一处不生效）」
+/// 同一选择器不在组件层与页面层各写一份同名属性（后者静默覆盖前者，改一处不生效；D1-15）。
 #[test]
 fn d1_15_no_selector_property_split_between_layers() {
     let mut bad = Vec::new();
@@ -1101,11 +1099,11 @@ fn d1_15_no_selector_property_split_between_layers() {
     );
 }
 
-/// tokens「D1-21：战绩行的键盘焦点环画在格子里（inset），不再落到会被横向滚动容器裁掉的 outline」
+/// 战绩行的键盘焦点环画在格子里（inset），不再落到会被横向滚动容器裁掉的 outline（D1-21）。
 #[test]
 fn d1_21_match_row_focus_ring_inset() {
     let css = strip_block_comments(&read(COMP_MAIN), " ");
-    // UI-17 摘掉 tr 的 role=button 之后，专给它的焦点规则已不命中任何行
+    // tr 已不带 role=button（UI-17），专给它的焦点规则不命中任何行
     assert!(
         !css.contains("tr[role='button']"),
         "死选择器 tr[role=button] 还在"
@@ -1125,7 +1123,7 @@ fn d1_21_match_row_focus_ring_inset() {
     );
 }
 
-/// tokens「D2-05：舞台容器把文字 / 语义色重映射到 --hm-stage-*，A 段有深色默认值、B 段不覆盖」
+/// 舞台容器把文字 / 语义色重映射到 --hm-stage-*，A 段有深色默认值、B 段不覆盖（D2-05）。
 #[test]
 fn d2_05_stage_remaps_to_stage_tokens() {
     let tokens = read(TOKENS);
@@ -1157,7 +1155,7 @@ fn d2_05_stage_remaps_to_stage_tokens() {
             "舞台容器没把 --hm-{key} 换成 --hm-stage-{key}"
         );
     }
-    // 重映射块不能抢在主规则前面：renderShellFixes 按首个 `.mulligan-stage {` 锁主规则体
+    // 重映射块不能抢在主规则前面：`shell_fixes.rs` 按首个 `.mulligan-stage {` 锁主规则体
     let main_rule = css.find(".mulligan-stage {");
     let remap = css.find(".arena-draft-stage,\n.mulligan-stage {");
     assert!(

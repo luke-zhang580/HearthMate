@@ -1,20 +1,20 @@
-//! 版本号一致（EN-11）。原 `check-versions` 的移植（JS 版已随 de-npm 删除），r15-xtask-finish 起改成去 npm 的口径：
+//! `versions`：版本号一致（EN-11）。
 //!
-//! - **真源只有 Cargo 工作区**（根 `Cargo.toml` 的 `[workspace.package] version`），不再读 `package.json`；
+//! - **真源只有 Cargo 工作区**（根 `Cargo.toml` 的 `[workspace.package] version`）；
 //! - `crates/hm-app/tauri.conf.json` 的 `version`（安装包文件名 / 安装器显示的版本）必须与真源相等；
 //! - Cargo.lock 里工作区成员（`hm-*`、无 `source`）的版本必须与真源相等（lock 没重算时提前给出可读原因）；
 //! - 真源本身要是 MSI（WiX）收的形状（x.y.z 或 x.y.z-N，E1-03）；
 //! - 发版时 tag（去掉 `refs/tags/`、`v` 前缀）也必须等于真源。
 //!
-//! 去 npm 之前曾保留的 `package.json` 对拍随 npm 删除（r15-denpm-1）：版本源只剩 Cargo.toml / Cargo.lock /
-//! tauri.conf.json 三处，成功行为 `[check-versions] 一致：<版本>（Cargo 工作区 / tauri.conf[ / tag …]）`。
+//! 版本源只有 Cargo.toml / Cargo.lock / tauri.conf.json 三处，成功行为
+//! `[check-versions] 一致：<版本>（Cargo 工作区 / tauri.conf[ / tag …]）`。
 //!
 //! 用法：
 //!   cargo xtask versions              # 一致性
 //!   cargo xtask versions --tag v0.9.0 # 发版：tag 也必须相等
 //!
 //! 退出码：0 = 一致；1 = 有不一致（逐条打印）。JSON 里的 version 不是字符串时按 JS 的 `String(…)` /
-//! `!==` 口径处理（与 JS 版同）。
+//! `!==` 口径处理。
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -290,7 +290,7 @@ mod tests {
         }
     }
 
-    /// 平移 `src/test/releaseVersions.test.ts` 的纯函数断言。
+    /// 工作区版本号与 lock 成员的解析（纯函数）。
     #[test]
     fn workspace_version_and_lock_members() {
         assert_eq!(
@@ -347,7 +347,7 @@ mod tests {
         assert!(version_mismatches(&crlf, None).unwrap().is_empty());
     }
 
-    /// r15-xtask-finish / r15-denpm-1：package.json 随 npm 删除，只比 Cargo 真源、tauri.conf、lock 与 tag。
+    /// 只比 Cargo 真源、tauri.conf、lock 与 tag。
     #[test]
     fn cargo_is_the_only_source_once_package_json_is_gone() {
         let no_pkg = fixture("1.2.3");
@@ -375,7 +375,7 @@ mod tests {
             version_mismatches(&tauri, None).unwrap(),
             ["crates/hm-app/tauri.conf.json 1.2.4 ≠ Cargo.toml [workspace.package] 1.2.3"]
         );
-        // 真源本身的 MSI 形状照查（不再借 package.json 查）
+        // 真源本身的 MSI 形状照查
         let rc = fixture("1.0.0-rc.1");
         assert!(version_mismatches(&rc, None).unwrap().iter().any(|p| p
             .starts_with("Cargo.toml [workspace.package] 1.0.0-rc.1")
