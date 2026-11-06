@@ -53,27 +53,33 @@ use crate::ipc::dialog::{pick_folder, pick_folder_from, pick_save_file};
 use crate::ipc::validate;
 use crate::stores::backup_quota::{backup_quota_cap_bytes, enforce_backup_quota_logged};
 
-/// `parse_match_filter` 的产物 → [`MatchFilter`]（空串 = 不筛）。`get-archetype-matrix` 共用（WP-4A）。
-pub(crate) fn filter_of(query: &Value) -> MatchFilter {
-    let pick = |k: &str| {
-        query
-            .get(k)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
+/// [`validate::MatchFilterQuery`] → [`MatchFilter`]（`None` = 不筛）。`get-archetype-matrix` 共用。
+pub(crate) fn filter_of(query: &validate::MatchFilterQuery) -> MatchFilter {
+    let validate::MatchFilterQuery {
+        game_type,
+        my_class,
+        result,
+        opp_name,
+        format_type,
+        month,
+        opp_class,
+        note,
+        coin_play,
+        duration,
+        rank_tier,
+    } = query.clone();
     MatchFilter {
-        game_type: pick("gameType"),
-        my_class: pick("myClass"),
-        result: pick("result"),
-        opp_name: pick("oppName"),
-        format_type: pick("formatType"),
-        month: pick("month"),
-        opp_class: pick("oppClass"),
-        note: pick("note"),
-        coin_play: pick("coinPlay"),
-        duration: pick("duration"),
-        rank_tier: pick("rankTier"),
+        game_type,
+        my_class,
+        result,
+        opp_name,
+        format_type,
+        month,
+        opp_class,
+        note,
+        coin_play,
+        duration,
+        rank_tier,
     }
 }
 
@@ -128,23 +134,23 @@ fn get_match_page_blocking(
 /// `get-match-page` 的业务体（与命令分开，便于用真存储做行为测试）。
 pub(crate) fn match_page_payload(
     stores: &crate::stores::Stores,
-    q: &Value,
+    q: &validate::MatchPageQuery,
     include_archived: bool,
     mask: Option<&str>,
 ) -> MatchPageReply {
-    let filter = filter_of(q);
+    let filter = filter_of(&q.filter);
     let mut page = stores
         .matches()
         .page(hm_data::matches::store::MatchListQuery {
-            sort: hm_core::match_sort::MatchSort::from_key(q["sort"].as_str().unwrap_or_default()),
-            offset: q["offset"].as_i64().unwrap_or(0),
-            limit: q["limit"].as_i64().unwrap_or(500),
+            sort: q.sort,
+            offset: q.offset,
+            limit: q.limit,
             filter: Some(&filter),
             include_archived,
-            before: q["before"].as_str(),
-            base_revision: q["baseRevision"].as_u64(),
-            since_revision: q["sinceRevision"].as_u64(),
-            oldest_key: q["oldestKey"].as_str(),
+            before: q.before.as_deref(),
+            base_revision: q.base_revision,
+            since_revision: q.since_revision,
+            oldest_key: q.oldest_key.as_deref(),
         });
     if let Some(label) = mask {
         for row in &mut page.records {
@@ -277,13 +283,14 @@ fn set_match_note_blocking(
     let Some(p) = validate::parse_match_note_payload(payload.as_ref()) else {
         return IpcReply::Data(false);
     };
-    let key = p["key"].as_str().unwrap_or("").to_string();
-    let note = p["note"].as_str().unwrap_or("").to_string();
     let ok = ctx
         .stores()
         .matches()
-        .set_note(&key, &note)
-        .unwrap_or(false);
+        .set_note(&p.key, &p.note)
+        .unwrap_or_else(|e| {
+            tracing::warn!("[matches] 写备注失败：{e}");
+            false
+        });
     IpcReply::Data(ok)
 }
 
@@ -457,15 +464,10 @@ fn set_arena_mode_blocking(
     let Some(p) = validate::parse_arena_mode_payload(payload.as_ref()) else {
         return IpcReply::Data(ArenaModeSetResult::NotFound);
     };
-    let run_id = p["runId"].as_str().unwrap_or("").to_string();
-    let mode = match p["mode"].as_str() {
-        Some("underground") => hm_core::types::ArenaMode::Underground,
-        _ => hm_core::types::ArenaMode::Normal,
-    };
     let stores = ctx.stores();
     let result = stores
         .arena()
-        .set_run_mode(&run_id, mode, stores.match_snapshot().revision);
+        .set_run_mode(&p.run_id, p.mode, stores.match_snapshot().revision);
     // 只有真的改了才抬版本号并广播（`unchanged` 不抬）
     if result == hm_data::arena::store::SetRunModeResult::Ok {
         crate::bus::broadcast(&app);
@@ -493,10 +495,10 @@ pub async fn export_matches_csv(
         return Ok(denied.into());
     }
     let parsed = validate::parse_csv_export_opts(opts.as_ref());
-    let include_archived = parsed["includeArchived"] == Value::Bool(true);
-    let preserve_real_names = parsed["preserveRealNames"] == Value::Bool(true);
+    let include_archived = parsed.include_archived;
+    let preserve_real_names = parsed.preserve_real_names;
     // filter 省略 = 全量导出（老行为）
-    let filter = parsed.get("filter").map(filter_of);
+    let filter = parsed.filter.as_ref().map(filter_of);
     let Some(path) =
         pick_save_file(&app, validate::MATCHES_CSV_DEFAULT_NAME, "CSV", &["csv"]).await
     else {
@@ -578,8 +580,8 @@ pub async fn export_match_replay(
         return Ok(denied.into());
     }
     let parsed = validate::parse_replay_export_opts(payload.as_ref());
-    let key = parsed["key"].as_str().unwrap_or_default().to_string();
-    let preserve_real_names = parsed["preserveRealNames"] == Value::Bool(true);
+    let key = parsed.key;
+    let preserve_real_names = parsed.preserve_real_names;
     if key.is_empty() {
         return Ok(IpcSavedPath::failure("notfound"));
     }
@@ -1368,7 +1370,7 @@ mod tests {
     /// `get-match-page` 的线上形状（回包类型化后照旧按 JSON 断言）。
     fn match_page_payload(
         s: &Stores,
-        q: &serde_json::Value,
+        q: &validate::MatchPageQuery,
         include_archived: bool,
         mask: Option<&str>,
     ) -> serde_json::Value {
@@ -1540,22 +1542,88 @@ mod tests {
     fn filter_maps_every_field() {
         let q = validate::parse_match_filter(Some(&json!({
             "gameType": "GT_RANKED",
+            "myClass": "MAGE",
             "result": "WON",
             "oppName": " Alice ",
+            "formatType": "FT_WILD",
+            "month": "2026-09",
+            "oppClass": "DRUID",
+            "note": " 笔记 ",
             "coinPlay": "coin",
             "duration": "short",
-            "month": "2026-09",
             "rankTier": "diamond",
         })));
         let f = filter_of(&q);
         assert_eq!(f.game_type.as_deref(), Some("GT_RANKED"));
+        assert_eq!(f.my_class.as_deref(), Some("MAGE"));
         assert_eq!(f.result.as_deref(), Some("WON"));
         assert_eq!(f.opp_name.as_deref(), Some("Alice"));
+        assert_eq!(f.format_type.as_deref(), Some("FT_WILD"));
+        assert_eq!(f.month.as_deref(), Some("2026-09"));
+        assert_eq!(f.opp_class.as_deref(), Some("DRUID"));
+        assert_eq!(f.note.as_deref(), Some("笔记"));
         assert_eq!(f.coin_play.as_deref(), Some("coin"));
         assert_eq!(f.duration.as_deref(), Some("short"));
-        assert_eq!(f.month.as_deref(), Some("2026-09"));
         assert_eq!(f.rank_tier.as_deref(), Some("diamond"));
         assert!(filter_of(&validate::parse_match_filter(None)).is_empty());
+        // 非字符串、白名单外、全空白一律不筛
+        let junk = filter_of(&validate::parse_match_filter(Some(&json!({
+            "gameType": 1, "myClass": null, "result": "won", "oppName": "   ",
+            "formatType": [], "month": "2026-9", "oppClass": {}, "note": " ",
+            "coinPlay": "first", "duration": "", "rankTier": "mythic",
+        }))));
+        assert!(junk.is_empty(), "{junk:?}");
+    }
+
+    /// 分页入参逐项接到存储：条数（夹紧、缺省）、偏移、排序（未知回落最新）、向前翻页游标与修订号、增量起点。
+    #[test]
+    fn match_page_query_fields_reach_the_store() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let page = |raw: serde_json::Value| {
+            super::match_page_payload(
+                &s,
+                &validate::parse_match_page_query(Some(&raw)),
+                false,
+                None,
+            )
+        };
+        let names = |p: &MatchPageReply| {
+            p.records
+                .iter()
+                .map(|r| r.opp_name.clone().unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&page(json!({ "limit": 1 }))), ["Bob#2"]);
+        assert_eq!(names(&page(json!({ "limit": 0 }))), ["Bob#2"]);
+        assert_eq!(names(&page(json!({ "limit": "x" }))), ["Alice#1", "Bob#2"]);
+        assert_eq!(
+            names(&page(json!({ "offset": 1, "limit": 1 }))),
+            ["Alice#1"]
+        );
+        assert_eq!(
+            names(&page(json!({ "sort": "oldest", "limit": 1 }))),
+            ["Alice#1"]
+        );
+        assert_eq!(
+            names(&page(json!({ "sort": "bogus", "limit": 1 }))),
+            ["Bob#2"]
+        );
+        let first = page(json!({ "limit": 1 }));
+        let bob = first.records[0].record_key.clone();
+        let older = page(json!({ "limit": 5, "before": bob, "baseRevision": first.revision }));
+        assert!(!older.reset);
+        assert_eq!(names(&older), ["Alice#1"]);
+        let stale = page(json!({ "limit": 5, "before": bob, "baseRevision": first.revision + 1 }));
+        assert!(stale.reset, "跨版本翻页同包回首页");
+        assert_eq!(names(&stale), ["Alice#1", "Bob#2"]);
+        assert!(
+            s.on_match(&record(1_700_000_120_000, "WON", "Cat#3"), false)
+                .appended
+        );
+        let delta = page(json!({ "limit": 1, "sinceRevision": first.revision, "oldestKey": bob }));
+        assert!(!delta.reset);
+        assert_eq!(names(&delta), ["Cat#3"]);
     }
 
     /// 筛选真的作用到分页上。

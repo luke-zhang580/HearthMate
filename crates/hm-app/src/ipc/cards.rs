@@ -271,32 +271,30 @@ pub const SEARCH_CARDS_LIMIT: usize = 80;
 ///
 /// 回 `{ cards, truncated }`：多取一条判断是否还有更多（`truncated`），渲染层据此提示
 /// 「结果已截断」，不再自己按条数猜。
-pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> SearchCardsReply {
-    let text = q["query"].as_str().unwrap_or("");
-    let card_class = q["cardClass"].as_str().unwrap_or("");
-    let ids = q["dbfIds"].as_array();
+pub(crate) fn search_payload(
+    stores: &crate::stores::Stores,
+    q: &validate::CardSearchQuery,
+) -> SearchCardsReply {
     // 两个字符以下且没选职业时不搜（否则整库扫描）
-    if ids.is_none() && text.chars().count() < 2 && card_class.is_empty() {
+    if q.dbf_ids.is_none() && q.query.chars().count() < 2 && q.card_class.is_none() {
         return SearchCardsReply::default();
     }
     let filter = hm_data::cards::db::SearchFilter {
-        card_class: non_empty(card_class),
-        rarity: non_empty(q["rarity"].as_str().unwrap_or("")),
-        card_type: non_empty(q["type"].as_str().unwrap_or("")),
-        cost: non_empty(q["cost"].as_str().unwrap_or("")),
-        standard_only: q["format"].as_i64() == Some(2),
-        sideboard_owner: q["sideboardOwner"].as_i64().filter(|id| *id > 0),
+        card_class: q.card_class.clone(),
+        rarity: q.rarity.clone(),
+        card_type: q.card_type.clone(),
+        cost: q.cost.clone(),
+        standard_only: q.format == 2,
+        sideboard_owner: q.sideboard_owner,
     };
     let (rows, truncated) = stores.with_cards(|db| {
-        let (hits, truncated) = if let Some(ids) = ids {
+        let (hits, truncated) = if let Some(ids) = &q.dbf_ids {
             (
-                ids.iter()
-                    .filter_map(|id| db.get_by_dbf(id.as_i64()?))
-                    .collect(),
+                ids.iter().filter_map(|id| db.get_by_dbf(*id)).collect(),
                 false,
             )
         } else {
-            let mut hits = db.search_collectible(text, SEARCH_CARDS_LIMIT + 1, &filter);
+            let mut hits = db.search_collectible(&q.query, SEARCH_CARDS_LIMIT + 1, &filter);
             let truncated = hits.len() > SEARCH_CARDS_LIMIT;
             hits.truncate(SEARCH_CARDS_LIMIT);
             (hits, truncated)
@@ -333,10 +331,6 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Searc
         cards: rows,
         truncated,
     }
-}
-
-fn non_empty(s: &str) -> Option<String> {
-    (!s.is_empty()).then(|| s.to_string())
 }
 
 /// 通道 `hero-dbf-for-class`：职业 → 默认英雄 dbfId。
@@ -420,15 +414,13 @@ fn get_deck_stats_blocking(
         return IpcReply::Failed(denied);
     }
     let q = validate::parse_deck_stats_query(payload.as_ref());
-    let code = q["deckCode"].as_str().unwrap_or("").to_string();
-    if code.is_empty() {
+    if q.deck_code.is_empty() {
         return IpcReply::failed("baddata");
     }
-    let name = q["deckName"].as_str().unwrap_or("").to_string();
     let stats = ctx
         .stores()
         .matches()
-        .deck_stats(&code, (!name.is_empty()).then_some(name.as_str()));
+        .deck_stats(&q.deck_code, q.deck_name.as_deref());
     IpcReply::Data(DeckStatsReply::of(stats))
 }
 
@@ -513,7 +505,7 @@ mod tests {
     }
 
     /// `search-cards` 的线上形状（回包类型化后照旧按 JSON 断言）。
-    fn search_payload(s: &Stores, q: &serde_json::Value) -> serde_json::Value {
+    fn search_payload(s: &Stores, q: &validate::CardSearchQuery) -> serde_json::Value {
         wire(&super::search_payload(s, q))
     }
 
@@ -800,7 +792,7 @@ mod tests {
         assert_eq!(stats.scope, "active");
         assert_eq!(stats.total, 0);
         let q = validate::parse_deck_stats_query(Some(&json!("")));
-        assert_eq!(q["deckCode"], json!(""), "空码 → 命令回 baddata");
+        assert!(q.deck_code.is_empty(), "空码 → 命令回 baddata");
     }
 
     /// r13 b2-09：`refresh-cards` 本次强制下载失败 → 失败信封带宿主短因（与状态行 `cards.error{err}` 同一个

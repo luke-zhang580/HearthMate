@@ -36,6 +36,7 @@ use hm_core::ipc::{
     SkinImportReply, SkinPickImageReply, SkinPresetListReply, SkinPresetRenameReply,
     SkinPresetSelectionReply,
 };
+use hm_core::skin::MAX_SKIN_JSON_BYTES;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_opener::OpenerExt as _;
@@ -613,18 +614,17 @@ pub async fn skin_export(
     let Some(parsed) = validate::parse_skin_export_payload(payload.as_ref()) else {
         return Ok(saved_path_failed(IpcResult::failure("invalid")));
     };
-    let name = parsed["name"].as_str().unwrap_or("");
-    let default_name = if name.is_empty() {
+    let default_name = if parsed.name.is_empty() {
         "hearthmate-skin.json".to_string()
     } else {
-        format!("{name}.json")
+        format!("{}.json", parsed.name)
     };
     let Some(path) =
         crate::ipc::dialog::pick_save_file(&app, &default_name, "JSON", &["json"]).await
     else {
         return Ok(saved_path_failed(IpcResult::failure("cancel")));
     };
-    let body = parsed["json"].as_str().unwrap_or("{}").to_string();
+    let body = parsed.json;
     crate::ipc::blocking(app, move |_app| {
         let written = hm_data::fs::write_file_atomic(
             &path,
@@ -662,9 +662,6 @@ fn saved_path_failed(result: IpcResult) -> IpcSavedPath {
     }
 }
 
-/// 皮肤 JSON 体积上限，与 `shared/skin.ts` 的 `MAX_SKIN_JSON_BYTES` 同值。
-const SKIN_JSON_MAX_BYTES: u64 = 64 * 1024;
-
 /// TS `isSkinImportName`：`*.hmskin.json` / `*.json`（大小写不敏感）。
 fn is_skin_import_name(path: &std::path::Path) -> bool {
     path.file_name()
@@ -690,9 +687,8 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
     if !is_skin_import_name(path) {
         return IpcReply::failed("baddata");
     }
-    // 体积闸在**读之前**（TS 侧是 `fs.statSync(src).size > 64 * 1024`）：用户在对话框里
-    // 挑一个几百 MB 的 .json，先整读进内存再拒绝属于自伤
-    if std::fs::metadata(path).is_ok_and(|m| m.len() > SKIN_JSON_MAX_BYTES) {
+    // 体积闸在**读之前**：用户在对话框里挑一个几百 MB 的 .json，先整读进内存再拒绝属于自伤
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_SKIN_JSON_BYTES as u64) {
         return IpcReply::failed("baddata");
     }
     let text = match std::fs::read_to_string(path) {
@@ -700,7 +696,7 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
         Err(e) => return IpcReply::failed(&reply::caught_error(&e, "error")),
     };
     // 形状仍要验：metadata 读不到时不拦，这里兜住（UTF-8 字节数与 len 同口径）
-    if text.len() as u64 > SKIN_JSON_MAX_BYTES {
+    if text.len() > MAX_SKIN_JSON_BYTES {
         return IpcReply::failed("baddata");
     }
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
@@ -875,16 +871,12 @@ fn skin_preset_save_blocking(
     let Some(parsed) = validate::parse_user_skin_save_payload(payload.as_ref()) else {
         return IpcReply::failed("invalid");
     };
-    let id = parsed.get("id").and_then(Value::as_str);
-    let name = parsed["name"].as_str().unwrap_or("");
-    let body = parsed["json"].as_str().unwrap_or("{}");
-    let image = parsed["image"].as_str().unwrap_or("");
     match crate::skin_presets::save(
         &ctx.paths().user_data,
-        id,
-        name,
-        body,
-        image,
+        parsed.id.as_deref(),
+        &parsed.name,
+        &parsed.json,
+        &parsed.image,
         crate::logging::now_ms(),
     ) {
         Ok(selection) => IpcReply::Data(preset_selection_reply(selection)),
@@ -919,8 +911,8 @@ fn skin_preset_rename_blocking(
     };
     match crate::skin_presets::rename(
         &ctx.paths().user_data,
-        parsed["id"].as_str().unwrap_or(""),
-        parsed["name"].as_str().unwrap_or(""),
+        &parsed.id,
+        &parsed.name,
         crate::logging::now_ms(),
     ) {
         Ok(preset) => IpcReply::Data(SkinPresetRenameReply::of(preset)),
@@ -1422,6 +1414,21 @@ mod tests {
         std::fs::write(&big, huge).expect("写样本");
         same_wire(
             &super::skin_read_import(&big),
+            &json!({ "ok": false, "error": "baddata" }),
+        );
+        // 体积闸按字节、上限本身仍收
+        let max = hm_core::skin::MAX_SKIN_JSON_BYTES;
+        let sized = |bytes: usize| format!("{{\"pad\": \"{}\"}}", "x".repeat(bytes - 11));
+        let at_cap = dir.path().join("at-cap.json");
+        std::fs::write(&at_cap, sized(max)).expect("写样本");
+        assert_eq!(
+            serde_json::to_value(super::skin_read_import(&at_cap)).expect("序列化")["ok"],
+            json!(true)
+        );
+        let over_cap = dir.path().join("over-cap.json");
+        std::fs::write(&over_cap, sized(max + 1)).expect("写样本");
+        same_wire(
+            &super::skin_read_import(&over_cap),
             &json!({ "ok": false, "error": "baddata" }),
         );
         // R10-X1：形状对、语义不对（颜色白名单 / schemaVersion）**不是** `baddata`——原文照回（渲染层照修前填进编辑框），
