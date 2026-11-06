@@ -110,14 +110,17 @@
     "CATA_820t2": {"affect": "buff", "source": "hand", "type": "MINION"},
     "GDB_304": {"affect": "buff", "source": "deck", "type": "MINION", "race": "ELEMENTAL"},
     "DEEP_036": {"affect": "buff", "source": "deck", "type": "MINION", "race": "ELEMENTAL"},
-    "WORK_013": {"affect": "buff", "source": "deck", "type": "MINION", "mechanic": "BATTLECRY"},
+    "WORK_013": {"affect": "buff", "source": "deck", "type": "MINION", "mechanic": "BATTLECRY", "excludeSelf": true},
     "ETC_417": {"affect": "buff", "source": "deck", "type": "MINION"},
     "ETC_085t4": {"affect": "buff", "source": "deck", "type": "MINION"},
     "GDB_852": {"affect": "costReduce", "source": "deck", "type": "SPELL"},
     "EDR_844": {"affect": "costReduce", "source": "deck", "type": "MINION", "race": "DRAGON"},
     "OG_044": {"source": "deck", "mechanic": "CHOOSE_ONE"},
     "TOY_809": {"source": "deck", "ids": ["BE_146", "CATA_480", "END_011", "GDB_140", "JAIL_327", "LEG_TTN_908", "TIME_700", "TOY_808", "TTN_851", "TTN_854", "TTN_908", "VAC_922", "WW_341"]},
-    "REV_946": {"source": "deck", "notInInitialDeck": true}
+    "REV_946": {"source": "deck", "notInInitialDeck": true},
+    "DMF_709": {"affect": "buff", "source": "deck", "type": "MINION", "race": "TOTEM", "excludeSelf": true},
+    "DEEP_999t4": {"affect": "buff", "source": "deck", "type": "MINION", "excludeSelf": true},
+    "TSC_039t": {"affect": "buff", "source": "deck", "type": "MINION", "race": "MURLOC", "excludeSelf": true}
   },
   "playerEffects": {
     "AT_086e": {

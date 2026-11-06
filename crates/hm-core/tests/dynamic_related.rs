@@ -316,6 +316,21 @@ fn tortollan_traveler_skips_its_own_copies() {
     assert_eq!(names(&vm), vec!["TAUNT_1"]);
 }
 
+/// Q14：巨型图腾埃索尔给“所有其他图腾”加成，牌库里的另一张埃索尔不列为受影响。
+#[test]
+fn eysor_buffs_other_totems_but_not_its_own_copies() {
+    let mut t = tracker_with(vec![
+        with_race(card("DMF_709", 974, "巨型图腾埃索尔", 4, "MINION"), "TOTEM"),
+        with_race(card("TOTEM_1", 975, "图腾随从", 2, "MINION"), "TOTEM"),
+    ]);
+    start(&mut t);
+    import_deck(&mut t, &[(974, 2), (975, 1), (101, 1)]);
+    let vm = t.dynamic_related("DMF_709").expect("应出受影响的牌");
+    assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+    assert_eq!(vm.affect_kind, Some(AffectKind::Buff));
+    assert_eq!(names(&vm), vec!["TOTEM_1"]);
+}
+
 /// Q14：追踪术“从你的牌库中发现一张牌”没有限定词，牌库里的另一张追踪术照常算候选。
 #[test]
 fn tracking_can_find_its_own_copy() {

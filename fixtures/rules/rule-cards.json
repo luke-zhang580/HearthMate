@@ -8589,6 +8589,18 @@
       "text": "Discover an Elemental to summon. Add the others to your hand."
     },
     {
+      "id": "DEEP_999t4",
+      "name": "The Azerite Dragon",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL", "DRAGON"],
+      "rarity": "LEGENDARY",
+      "set": "WILD_WEST",
+      "text": "Battlecry: Give all other minions in your hand, deck, and battlefield +3/+3."
+    },
+    {
       "id": "DINO_130",
       "name": "Longneck Egg",
       "type": "MINION",
@@ -9558,6 +9570,19 @@
       "set": "DARKMOON_FAIRE",
       "collectible": true,
       "text": "After a friendly Murloc dies, add a random Legendary minion to your hand."
+    },
+    {
+      "id": "DMF_709",
+      "name": "Grand Totem Eys'or",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "SHAMAN",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["TOTEM"],
+      "rarity": "LEGENDARY",
+      "set": "DARKMOON_FAIRE",
+      "collectible": true,
+      "text": "At the end of your turn, give +1/+1 to all other Totems in your hand, deck and battlefield."
     },
     {
       "id": "DMF_732",
@@ -27175,6 +27200,17 @@
       "set": "THE_SUNKEN_CITY",
       "collectible": true,
       "text": "Battlecry: Draw 3 Murlocs."
+    },
+    {
+      "id": "TSC_039t",
+      "name": "Sunken Scavenger",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "races": ["MURLOC"],
+      "set": "THE_SUNKEN_CITY",
+      "text": "Battlecry: Give your other Murlocs +1/+1 (wherever they are) ."
     },
     {
       "id": "TSC_052",
