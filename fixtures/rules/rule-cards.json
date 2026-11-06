@@ -1,5 +1,5 @@
 {
-  "source": "https://api.hearthstonejson.com/v1/255026/enUS/cards.json",
+  "source": "255026 基础 + 256589 增补（HearthstoneJSON enUS：https://api.hearthstonejson.com/v1/255026/enUS/cards.json；https://api.hearthstonejson.com/v1/256589/enUS/cards.json）",
   "generated": "2026-10-18",
   "cards": [
     {
@@ -772,6 +772,18 @@
       "text": "Battlecry: Discover a Beast from your deck. Give all copies of it +2/+1 (wherever they are) ."
     },
     {
+      "id": "BAR_038",
+      "name": "Tavish Stormpike",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "HUNTER",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "rarity": "LEGENDARY",
+      "set": "THE_BARRENS",
+      "collectible": true,
+      "text": "After a friendly Beast attacks, summon a Beast from your deck that costs (1) less."
+    },
+    {
       "id": "BAR_043",
       "name": "Tinyfin's Caravan",
       "type": "MINION",
@@ -1304,6 +1316,15 @@
       "text": "Your next spell this turn casts twice."
     },
     {
+      "id": "BE_009t4",
+      "name": "Domain of Yogg-Saron",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "set": "BE",
+      "text": "Draw 5 spells."
+    },
+    {
       "id": "BE_012",
       "name": "Dark Deacon",
       "type": "MINION",
@@ -1625,6 +1646,17 @@
       "set": "BE",
       "collectible": true,
       "text": "Reborn Deathrattle: & Give all minions in your hand +1/+1."
+    },
+    {
+      "id": "BE_208",
+      "name": "Titan Sized",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DRUID",
+      "rarity": "RARE",
+      "set": "BE",
+      "collectible": true,
+      "text": "Draw a minion. Give Beasts in your hand +2/+2."
     },
     {
       "id": "BE_209",
@@ -8203,6 +8235,19 @@
       "text": "Battlecry: Gain two random Bonus Effects . Excavate a treasure."
     },
     {
+      "id": "DEEP_036",
+      "name": "Therazane",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["DEATHRATTLE", "TAUNT"],
+      "races": ["ELEMENTAL"],
+      "rarity": "LEGENDARY",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "Taunt Deathrattle: Double the stats of all Elementals in your hand and deck."
+    },
+    {
       "id": "DEEP_037",
       "name": "Maruut Stonebinder",
       "type": "MINION",
@@ -10384,6 +10429,18 @@
       "text": "Battlecry: Resurrect all different friendly minions that cost (8) or more."
     },
     {
+      "id": "EDR_251",
+      "name": "Dragonscale Armaments",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PALADIN",
+      "spellSchool": "HOLY",
+      "rarity": "RARE",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Draw a spell that started in your deck and one that didn't."
+    },
+    {
       "id": "EDR_253",
       "name": "Ursine Maul",
       "type": "WEAPON",
@@ -11007,6 +11064,19 @@
       "text": "Deathrattle: Draw a spell that costs (5) or more."
     },
     {
+      "id": "EDR_572",
+      "name": "Tormented Dreadwing",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["DEATHRATTLE"],
+      "races": ["DRAGON"],
+      "rarity": "COMMON",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Deathrattle: Draw 2 Dragons. Reduce their Costs by (1)."
+    },
+    {
       "id": "EDR_780",
       "name": "Bloodthistle Illusionist",
       "type": "MINION",
@@ -11114,6 +11184,18 @@
       "set": "EMERALD_DREAM",
       "collectible": true,
       "text": "Choose One - Draw a spell; or Draw a minion. (Hold this for 3 turns to do both!)"
+    },
+    {
+      "id": "EDR_844",
+      "name": "Naralex, Herald of the Flights",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["AURA"],
+      "rarity": "LEGENDARY",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Your first Dragon each turn costs (1)."
     },
     {
       "id": "EDR_845",
@@ -11897,6 +11979,15 @@
       "text": "Discover 2 Demons. Finale: Give them +1/+2."
     },
     {
+      "id": "ETC_085t4",
+      "name": "Movement of Gluttony",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "set": "BATTLE_OF_THE_BANDS",
+      "text": "Give a random minion in your hand, deck, and battlefield +6/+6."
+    },
+    {
       "id": "ETC_088",
       "name": "Ghost Writer",
       "type": "MINION",
@@ -11974,6 +12065,31 @@
       "cardClass": "NEUTRAL",
       "set": "BATTLE_OF_THE_BANDS",
       "text": "Add the snapshotted cards to your hand. (Once per game)"
+    },
+    {
+      "id": "ETC_200",
+      "name": "Rush the Stage",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "DEMONHUNTER",
+      "referencedTags": ["RUSH"],
+      "rarity": "RARE",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Draw two Rush minions. They cost (1) less."
+    },
+    {
+      "id": "ETC_205",
+      "name": "Volume Up",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "MAGE",
+      "mechanics": ["DISCOVER"],
+      "spellSchool": "ARCANE",
+      "rarity": "EPIC",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Draw 3 spells. Finale: Discover a copy of one."
     },
     {
       "id": "ETC_206",
@@ -12224,6 +12340,18 @@
       "text": "Choose One - Draw a Beast; or Discover one."
     },
     {
+      "id": "ETC_376",
+      "name": "Summer Flowerchild",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "DRUID",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "RARE",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Battlecry: Draw two cards that cost (6) or more. Finale: They cost (1) less."
+    },
+    {
       "id": "ETC_394",
       "name": "Taste of Chaos",
       "type": "SPELL",
@@ -12251,6 +12379,18 @@
       "set": "BATTLE_OF_THE_BANDS",
       "collectible": true,
       "text": "Whenever your weapon is destroyed, equip a random Demon Hunter weapon."
+    },
+    {
+      "id": "ETC_417",
+      "name": "Blackrock 'n' Roll",
+      "type": "SPELL",
+      "cost": 5,
+      "cardClass": "WARRIOR",
+      "spellSchool": "FIRE",
+      "rarity": "LEGENDARY",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Give all minions in your deck Attack and Health equal to their Cost."
     },
     {
       "id": "ETC_418",
@@ -13281,6 +13421,19 @@
       "text": "Deal $2 damage. Discover a Warrior minion with a Dark Gift ."
     },
     {
+      "id": "FIR_941",
+      "name": "Searing Reflection",
+      "type": "SPELL",
+      "cost": 7,
+      "cardClass": "PALADIN",
+      "referencedTags": ["DIVINE_SHIELD"],
+      "spellSchool": "FIRE",
+      "rarity": "COMMON",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Draw a minion. Summon an 8/8 copy of it with Divine Shield ."
+    },
+    {
       "id": "FIR_952",
       "name": "Scorchreaver",
       "type": "MINION",
@@ -13792,6 +13945,19 @@
       "text": "Deathrattle: Summon a minion with Cost equal to this minion's Attack (up to 10) . Starship Piece"
     },
     {
+      "id": "GDB_117",
+      "name": "Dirdra, Rebel Captain",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": ["BATTLECRY", "DEATHRATTLE", "RUSH"],
+      "races": ["DRAENEI"],
+      "rarity": "LEGENDARY",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Rush . Battlecry: Shuffle all 8 Crewmates into your deck. Deathrattle: Draw two Crewmates."
+    },
+    {
       "id": "GDB_120",
       "name": "The Exodar",
       "type": "MINION",
@@ -13882,6 +14048,23 @@
       "set": "SPACE",
       "collectible": true,
       "text": "In 2 turns, summon two 6/6 Demons with Taunt . If you're building a Starship , summon them now."
+    },
+    {
+      "id": "GDB_128",
+      "name": "Archimonde",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "DEMON"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Summon every Demon you played this game that didn't start in your deck."
     },
     {
       "id": "GDB_129",
@@ -14175,6 +14358,19 @@
       "text": "Fill your hand with random Fire spells. They cost (1)."
     },
     {
+      "id": "GDB_302",
+      "name": "Blazing Accretion",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL"],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Destroy the top 3 cards of your deck. Any Fire spells or Elementals are drawn instead."
+    },
+    {
       "id": "GDB_303",
       "name": "Blasteroid",
       "type": "MINION",
@@ -14190,6 +14386,19 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Battlecry: Shuffle 5 random Fire spells into your deck. They cost (2) less."
+    },
+    {
+      "id": "GDB_304",
+      "name": "Saruun",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL"],
+      "rarity": "LEGENDARY",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Give all Elementals in your deck Fire Spell Damage +1 ."
     },
     {
       "id": "GDB_310",
@@ -14680,6 +14889,18 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Battlecry: Replace your Hero Power with Tracking ( Discover a card from your deck) ."
+    },
+    {
+      "id": "GDB_852",
+      "name": "Arkonite Revelation",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DRUID",
+      "spellSchool": "ARCANE",
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Draw a card. If it's a spell, it costs (1) less."
     },
     {
       "id": "GDB_856",
@@ -17580,6 +17801,18 @@
       "text": "Secret: When an enemy attacks your hero, summon a 3-Cost minion as the new target."
     },
     {
+      "id": "LOOT_093",
+      "name": "Call to Arms",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "referencedTags": ["RECRUIT"],
+      "rarity": "EPIC",
+      "set": "LOOTAPALOOZA",
+      "collectible": true,
+      "text": "Recruit 3 minions that cost (2) or less."
+    },
+    {
       "id": "LOOT_101",
       "name": "Explosive Runes",
       "type": "SPELL",
@@ -20404,6 +20637,20 @@
       "text": "Taunt , Lifesteal At the end of your turn,& attack the lowest Health enemy."
     },
     {
+      "id": "RLK_803",
+      "name": "Grand Magister Rommath",
+      "type": "MINION",
+      "cost": 9,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Battlecry: Recast each spell you've cast this game that didn't start in your deck. (Once per game)"
+    },
+    {
       "id": "RLK_812",
       "name": "Animate Dead",
       "type": "SPELL",
@@ -21205,6 +21452,17 @@
       "text": "Battlecry: Summon four random Murlocs, then shoot them at enemy minions. (You pick the targets!)"
     },
     {
+      "id": "SC_015",
+      "name": "Nydus Worm",
+      "type": "SPELL",
+      "cost": 3,
+      "classes": ["DEATHKNIGHT", "HUNTER", "WARLOCK", "DEMONHUNTER"],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Draw two Zerg cards. They cost (1) less."
+    },
+    {
       "id": "SC_400",
       "name": "Jim Raynor",
       "type": "HERO",
@@ -21475,6 +21733,18 @@
       "text": "Battlecry: Deal 5 damage. (Transforms if you launched a Starship this game.)"
     },
     {
+      "id": "SC_750",
+      "name": "Chrono Boost",
+      "type": "SPELL",
+      "cost": 4,
+      "classes": ["DRUID", "MAGE", "PRIEST", "ROGUE"],
+      "referencedTags": ["CHARGE"],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Draw 2 Protoss cards. Summon a 3/4 Zealot with Charge ."
+    },
+    {
       "id": "SC_751",
       "name": "Warp Gate",
       "type": "LOCATION",
@@ -21541,6 +21811,18 @@
       "cardClass": "NEUTRAL",
       "set": "SPACE",
       "text": "Your next Protoss spell costs (2) less."
+    },
+    {
+      "id": "SC_761",
+      "name": "Blink",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "ROGUE",
+      "mechanics": ["COMBO"],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Draw a Protoss minion. Combo: It costs (2) less."
     },
     {
       "id": "SW_006",
@@ -21626,6 +21908,19 @@
       "set": "STORMWIND",
       "collectible": true,
       "text": "Discover a 1-Cost minion and summon it. (Upgraded for each Overload card you played this game!)"
+    },
+    {
+      "id": "SW_043",
+      "name": "Felgorger",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DEMON"],
+      "rarity": "EPIC",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "Battlecry: Draw a Fel spell. Reduce its Cost by (2)."
     },
     {
       "id": "SW_044",
@@ -22299,6 +22594,19 @@
       "text": "Battlecry: Transform all minions that aren't Rafaam into 1/1 Sheep."
     },
     {
+      "id": "TIME_009",
+      "name": "Gelbin of Tomorrow",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY"],
+      "races": ["MECHANICAL"],
+      "rarity": "LEGENDARY",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Fabled Battlecry: Put one of each Aura from your deck into the battlefield."
+    },
+    {
       "id": "TIME_013",
       "name": "Farseer Wo",
       "type": "MINION",
@@ -22344,6 +22652,16 @@
       "text": "Battlecry: If you control an Aura,& deal 3 damage to all enemies."
     },
     {
+      "id": "TIME_020t1",
+      "name": "Axe of Cenarius",
+      "type": "WEAPON",
+      "cost": 3,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": ["LIFESTEAL", "TRIGGER_VISUAL"],
+      "set": "TIME_TRAVEL",
+      "text": "Lifesteal After your hero attacks and kills a minion, draw a Portal to Argus."
+    },
+    {
       "id": "TIME_021",
       "name": "Doomsday Prepper",
       "type": "MINION",
@@ -22359,6 +22677,32 @@
       "set": "TIME_TRAVEL",
       "collectible": true,
       "text": "Outcast: & Your hero is Immune until your next turn."
+    },
+    {
+      "id": "TIME_028",
+      "name": "Fatebreaker",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY", "LIFESTEAL"],
+      "races": ["DRAGON"],
+      "rarity": "RARE",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Lifesteal Battlecry: Cast a Shred of Time from your deck to gain +3/+3."
+    },
+    {
+      "id": "TIME_029",
+      "name": "Ruinous Velocidrake",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY", "RUSH"],
+      "races": ["DRAGON"],
+      "rarity": "COMMON",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Rush Battlecry: Cast a Shred of Time from your deck to summon a copy of this."
     },
     {
       "id": "TIME_033",
@@ -22627,6 +22971,18 @@
       "text": "Deathrattle: Draw another copy of cards you've played this game.@ (@ cards)"
     },
     {
+      "id": "TIME_209",
+      "name": "Muradin, High King",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "SHAMAN",
+      "mechanics": ["BATTLECRY", "DEATHRATTLE", "RUSH"],
+      "rarity": "LEGENDARY",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Fabled , Rush . Battlecry: Bring the High King's Hammer to ME! Deathrattle: Add it to your hand."
+    },
+    {
       "id": "TIME_211t1t",
       "name": "The Well of Eternity",
       "type": "LOCATION",
@@ -22862,6 +23218,19 @@
       "text": "Summon the highest Cost friendly Undead that died this game."
     },
     {
+      "id": "TIME_619",
+      "name": "Talanji of the Graves",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": ["BATTLECRY"],
+      "races": ["UNDEAD"],
+      "rarity": "LEGENDARY",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Fabled. Battlecry: Draw Bwonsamdi (or resurrect him if he has died) . Choose a Boon to give him."
+    },
+    {
       "id": "TIME_620",
       "name": "Untimely Death",
       "type": "SPELL",
@@ -23050,6 +23419,16 @@
       "set": "TIME_TRAVEL",
       "collectible": true,
       "text": "Rush . Battlecry: & Fill your opponent's board with random 1-Cost minions."
+    },
+    {
+      "id": "TIME_875t1",
+      "name": "The Kingslayers",
+      "type": "WEAPON",
+      "cost": 2,
+      "cardClass": "ROGUE",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "set": "TIME_TRAVEL",
+      "text": "After your hero attacks, both players draw a Legendary card."
     },
     {
       "id": "TIME_EVENT_301",
@@ -24785,6 +25164,18 @@
       "text": "Summon a random 3-Cost Beast, Dragon, Elemental, and Murloc."
     },
     {
+      "id": "TOY_507",
+      "name": "Fairy Tale Forest",
+      "type": "LOCATION",
+      "cost": 3,
+      "cardClass": "SHAMAN",
+      "referencedTags": ["BATTLECRY"],
+      "rarity": "RARE",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Draw a Battlecry minion. It costs (1) less."
+    },
+    {
       "id": "TOY_510",
       "name": "Dig for Treasure",
       "type": "SPELL",
@@ -24968,6 +25359,18 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Battlecry: Resurrect two different friendly Mechs that cost (5) or more. They attack random enemies."
+    },
+    {
+      "id": "TOY_641",
+      "name": "Umpire's Grasp",
+      "type": "WEAPON",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": ["DEATHRATTLE"],
+      "rarity": "COMMON",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Deathrattle: Draw a Demon and reduce its Cost by (2)."
     },
     {
       "id": "TOY_643",
@@ -25229,6 +25632,18 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Resurrect your last Demon that died."
+    },
+    {
+      "id": "TOY_916",
+      "name": "Sketch Artist",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "RARE",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Battlecry: Draw a Shadow spell. Get a Temporary copy of it."
     },
     {
       "id": "TOY_960",
@@ -25785,6 +26200,17 @@
       "text": "Battlecry: Add a 1/1 Nagaling to your hand. Discover a spell that costs (3) or less to teach it."
     },
     {
+      "id": "TSC_055",
+      "name": "Seafloor Gateway",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "MAGE",
+      "rarity": "RARE",
+      "set": "THE_SUNKEN_CITY",
+      "collectible": true,
+      "text": "Draw a Mech. Reduce the Cost of Mechs in your hand by (1)."
+    },
+    {
       "id": "TSC_072",
       "name": "Conch's Call",
       "type": "SPELL",
@@ -26291,6 +26717,19 @@
       "text": "Costs (1) less for each damage you've taken on your turns this game."
     },
     {
+      "id": "TTN_468",
+      "name": "Steam Guardian",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARRIOR",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL"],
+      "rarity": "COMMON",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Battlecry: Draw a spell. Reduce the Cost of a random Fire spell in your hand by (1)."
+    },
+    {
       "id": "TTN_476",
       "name": "Discovery of Magic",
       "type": "SPELL",
@@ -26346,6 +26785,21 @@
       "set": "TITANS",
       "collectible": true,
       "text": "For each spell school you have cast this game, summon a 4/5 Vortex with a random Bonus Effect .@ (@)"
+    },
+    {
+      "id": "TTN_481",
+      "name": "Ra-den",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "PRIEST",
+      "mechanics": [
+        "DEATHRATTLE",
+        "TAUNT"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Taunt . Deathrattle: Summon each other minion you've played this game that did not start in your deck."
     },
     {
       "id": "TTN_487",
@@ -26478,6 +26932,19 @@
       "text": "Battlecry: Get two random Magnetic Mechs. They cost (2) less."
     },
     {
+      "id": "TTN_723",
+      "name": "Tram Operator",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["MECHANICAL"],
+      "rarity": "COMMON",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Battlecry: Draw a Mech. The next Mech you play costs (2) less."
+    },
+    {
       "id": "TTN_726",
       "name": "Tar Slick",
       "type": "SPELL",
@@ -26572,6 +27039,27 @@
       "cardClass": "HUNTER",
       "set": "TITANS",
       "text": "The next 3 minions you play are set to 8/8"
+    },
+    {
+      "id": "TTN_800",
+      "name": "Golganneth, the Thunderer",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "SHAMAN",
+      "mechanics": ["AURA", "TITAN"],
+      "rarity": "LEGENDARY",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Titan Your first spell each turn costs (3) less."
+    },
+    {
+      "id": "TTN_800t3",
+      "name": "Shargahn's Wrath",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "SHAMAN",
+      "set": "TITANS",
+      "text": "Draw 3 Overload cards."
     },
     {
       "id": "TTN_811",
@@ -26785,6 +27273,27 @@
       "set": "TITANS",
       "collectible": true,
       "text": "Battlecry: Resurrect a 2, 3, and 4-Attack minion from your class."
+    },
+    {
+      "id": "TTN_858",
+      "name": "Amitus, the Peacekeeper",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "PALADIN",
+      "mechanics": ["TAUNT", "TITAN"],
+      "rarity": "LEGENDARY",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Titan Taunt . Your minions can't take more than 2 damage at a time."
+    },
+    {
+      "id": "TTN_858t1",
+      "name": "Reinforced",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "PALADIN",
+      "set": "TITANS",
+      "text": "Draw 2 minions. Set their Attack, Health, and Cost to 2."
     },
     {
       "id": "TTN_859",
@@ -29430,6 +29939,19 @@
       "text": "Battlecry and Deathrattle: Summon a{1} {0} Jade Golem ."
     },
     {
+      "id": "WON_139",
+      "name": "Timeline Accelerator",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["MECHANICAL"],
+      "rarity": "COMMON",
+      "set": "WONDERS",
+      "collectible": true,
+      "text": "Battlecry: Draw a Mech. It costs (2) less."
+    },
+    {
       "id": "WON_143",
       "name": "Infinite Amalgam",
       "type": "MINION",
@@ -29774,6 +30296,19 @@
       "text": "Fill your board with random Naga."
     },
     {
+      "id": "WORK_013",
+      "name": "Turbulus",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "SHAMAN",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL"],
+      "rarity": "LEGENDARY",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Hunter Tourist . Battlecry: Give +1/+1 to all other Battlecry minions in your hand, deck, and battlefield."
+    },
+    {
       "id": "WORK_022",
       "name": "Punch Card",
       "type": "SPELL",
@@ -29821,6 +30356,17 @@
       "set": "ISLAND_VACATION",
       "collectible": true,
       "text": "Draw two minions. Give them +2/+2. (Flips each turn.)"
+    },
+    {
+      "id": "WORK_050t",
+      "name": "Dalaran Brochure",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "DRUID",
+      "spellSchool": "ARCANE",
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "text": "Draw two spells. They cost (1) less. (Flips each turn.)"
     },
     {
       "id": "WORK_070",
@@ -30259,6 +30805,18 @@
       "text": "Battlecry: Start a Brawl! If you've Excavated twice, this always wins."
     },
     {
+      "id": "WW_351",
+      "name": "Cattle Rustler",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "Battlecry: Draw a Beast. It costs (3) less."
+    },
+    {
       "id": "WW_352",
       "name": "Reap What You Sow",
       "type": "SPELL",
@@ -30519,6 +31077,19 @@
       "cardClass": "DEMONHUNTER",
       "set": "WILD_WEST",
       "text": "Discover a 6-Cost card."
+    },
+    {
+      "id": "WW_402",
+      "name": "Blindeye Sharpshooter",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["NAGA"],
+      "rarity": "EPIC",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "After you play a Naga, deal 2 damage to a random enemy and draw a spell. (Then switch!)"
     },
     {
       "id": "WW_403",

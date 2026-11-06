@@ -768,8 +768,8 @@ fn keyed_tables(set: &RuleSet) -> Vec<KeyedTable> {
             continue;
         }
         out.push(KeyedTable {
+            exact_first: t.name == "DRAW_POOL_RULES",
             name: t.name.clone(),
-            exact_first: false,
             keys: t.ids.iter().cloned().collect(),
         });
     }

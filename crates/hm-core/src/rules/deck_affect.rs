@@ -345,6 +345,8 @@ impl DeckAffectTables {
     /// 规则表登记（C-12）。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
         vec![
+            // 表名沿用最初只登记永久效果时的叫法；现登记全部 `playerEffects`
+            // （永久、条件、临时与学派份数，见 [`PlayerEffectMode`]）。
             rule_table(
                 "PERMANENT_PLAYER_EFFECTS",
                 "HearthSim/Hearthstone-Deck-Tracker 2698623 EffectSystem (156 effects), HearthDb 47b0fa0 IDs + CardDefs 256589; BE_337e2 charges verified in local 2026-11-01 Power.log",
@@ -369,9 +371,9 @@ impl DeckAffectTables {
                 &self.verified,
                 self.rules.keys().cloned(),
                 // 卡文必须真在改费用 / 加身材（IR-A2-03：`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
-                // 这类 TS 继承的错条目只查类型照样过）
+                // 这类 TS 继承的错条目只查类型照样过）；`double` 对应「属性值翻倍」（`DEEP_036`）
                 Some(RuleExpect {
-                    text_pattern: Some(r"(?i)cost|\+\d+/\+\d+|give".to_owned()),
+                    text_pattern: Some(r"(?i)cost|\+\d+/\+\d+|give|double".to_owned()),
                     ..RuleExpect::types(&["MINION", "SPELL", "WEAPON"])
                 }),
                 None,

@@ -114,13 +114,16 @@ pub struct DrawPoolFilter {
     /// OR 子池（如 Countess 的突袭 / 吸血 / 亡语）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<DrawPoolFilter>>,
+    /// 稀有度精确匹配（如 The Kingslayers 抽传说牌）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rarity: Option<String>,
 }
 
 /// [`DrawPoolFilter`] 在 JSON 里的全部键名（与结构体同集，单测锁住）。
 ///
 /// `deckAffect.json` 用 `#[serde(flatten)]` 把过滤器平铺进联动规则，serde 的
 /// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查（IR-A-07）。
-pub const DRAW_POOL_FILTER_KEYS: [&str; 12] = [
+pub const DRAW_POOL_FILTER_KEYS: [&str; 13] = [
     "type",
     "mechanic",
     "race",
@@ -133,6 +136,7 @@ pub const DRAW_POOL_FILTER_KEYS: [&str; 12] = [
     "spellSchool",
     "ids",
     "any",
+    "rarity",
 ];
 
 impl DrawPoolFilter {
@@ -157,6 +161,7 @@ impl DrawPoolFilter {
             ids: sub.ids.clone().or_else(|| self.ids.clone()),
             // 父的 `any` 被显式清掉；子若自带 `any` 则带上（递归再展开）。
             any: sub.any.clone(),
+            rarity: sub.rarity.clone().or_else(|| self.rarity.clone()),
         }
     }
 }
@@ -183,6 +188,8 @@ pub struct DrawPoolCard {
     pub spell_school: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rarity: Option<String>,
 }
 
 /// `CardsDb` 卡 → 抽牌池 / 联动判定用的投影（TS 里直接传 `CardData`）。
@@ -198,6 +205,7 @@ pub fn draw_pool_card_of(c: &crate::cards_db::CardData) -> DrawPoolCard {
         health: c.health,
         spell_school: c.spell_school.clone(),
         name: Some(c.name.clone()),
+        rarity: c.rarity.clone(),
     }
 }
 
@@ -232,6 +240,9 @@ pub fn card_matches_draw_pool(card: &DrawPoolCard, filter: &DrawPoolFilter) -> b
         return false;
     }
     if filter.spell_school.is_some() && card.spell_school != filter.spell_school {
+        return false;
+    }
+    if filter.rarity.is_some() && card.rarity != filter.rarity {
         return false;
     }
     if let Some(ids) = filter.ids.as_deref().filter(|i| !i.is_empty()) {
@@ -372,10 +383,13 @@ impl PoolTables {
         &self.draw_pool_rules
     }
 
-    /// 查询卡 → 抽牌池过滤器（id 归一化）。
+    /// 查询卡 → 抽牌池过滤器：先查精确 id，再查剥前缀后的 id。
+    /// 只有复刻身份、没有原版的卡（`CORE_EDR_003`）只能按精确 id 登记。
     #[must_use]
     pub fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
-        self.draw_pool_rules.get(strip_set_prefix(card_id))
+        self.draw_pool_rules
+            .get(card_id)
+            .or_else(|| self.draw_pool_rules.get(strip_set_prefix(card_id)))
     }
 
     /// 本模块规则表登记（C-12）：查询卡都是随从 / 法术 / 武器 / 英雄牌，池内成员不在表里。
@@ -490,6 +504,7 @@ mod tests {
             spell_school: Some("FIRE".to_owned()),
             ids: Some(vec!["X".to_owned()]),
             any: Some(Vec::new()),
+            rarity: Some("LEGENDARY".to_owned()),
         };
         let value = serde_json::to_value(&full).expect("序列化不应失败");
         let mut got: Vec<&str> = value

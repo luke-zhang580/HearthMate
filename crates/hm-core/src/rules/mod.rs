@@ -277,7 +277,7 @@ impl RuleSet {
     #[must_use]
     pub fn has_declared_pool_rule(&self, card_id: &str) -> bool {
         let base = strip_set_prefix(card_id);
-        self.gen_pool.rules().contains_key(base) || self.pools.draw_pool_rules().contains_key(base)
+        self.gen_pool.rules().contains_key(base) || self.pools.draw_pool_of(card_id).is_some()
     }
 
     /// TS `poolRules.poolKindOf`：查询卡 → 墓地池种类；先查白名单，再按名称兜底。
@@ -485,12 +485,15 @@ mod tests {
         // EDR_271），JAIL_200 改（451 → 459）
         assert_eq!(rules.gen_pool().generated().len(), 459);
         // 37.0 黑暗帝国的统治：manual 补 BE 22 条（生成器只扫可收集卡、且解析不了的子句）（123 → 145）
-        // 256589：DINO_434 双生成池、JAIL_379 牌库法术池补齐（167 → 169）。
-        // 固定 256589 卡文 / HDT 候选池审阅与官方特殊排除：新增 172 条。
+        // 2026-11-03～04 全卡首批：复制 / 回手、腐蚀分支、未施放学派等（145 → 167）；
+        // 256589：DINO_434 双生成池、JAIL_379 牌库法术池（167 → 169）。
+        // 2026-11-05：候选池遗漏与古神 +172（→ 341）、运行时费用池 +63（→ 404）、过去系列 +23（→ 427）、
+        // 变体候选 R18 +10（→ 437）、施放历史 R19 +4（→ 441）、来源历史 R20 +3（→ 444）。
         assert_eq!(rules.gen_pool().manual().len(), 444);
         assert_eq!(rules.oracles().rules().len(), 10);
-        // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）
-        assert_eq!(rules.deck_affect().rules().len(), 21);
+        // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）；
+        // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）
+        assert_eq!(rules.deck_affect().rules().len(), 28);
         // IR-A2-06-r1 / r2：「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
         assert_eq!(
             rules.deck_affect().copied_from_opponent_creators().len(),
