@@ -802,7 +802,6 @@
   "overlay.temporaryEffect": "Temporary effect",
   "overlay.ongoingSpell": "Ongoing spell",
   "overlay.schoolCharges": "{school} ×{n}",
-  "overlay.unknownSpellSchool": "Unknown spell school",
   "pop.pool_oldGodFallback": "Random fallback if none can be drawn",
   "pop.pool_summonAttack0": "Summon a 0-Attack minion",
   "pop.pool_summonAttack1": "Summon a 1-Attack minion",

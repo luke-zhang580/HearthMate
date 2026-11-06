@@ -44,5 +44,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=99 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - CHANGE_ENTITY - Updating Entity=[entityName=河爪豺狼人 id=99 zone=DECK zonePos=0 cardId=CS2_120 player=2] CardID=CS2_030
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=冰霜新星 id=99 zone=DECK zonePos=0 cardId=CS2_030 player=2] tag=ZONE value=HAND 

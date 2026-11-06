@@ -24,8 +24,12 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=40 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=41 CardID=CS2_120
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY

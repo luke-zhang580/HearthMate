@@ -699,7 +699,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         let c = t.cards.get_by_alias(id).expect(id).clone();
         match kind {
             "T" => {
-                send!(t; &[E::SecretTriggered { entity_id: eid, card_id: id.into(), controller: side, block_seq: eid }])
+                send!(t; &[E::SecretTriggered { entity_id: eid, card_id: id.into(), controller: side, block_seq: eid, root_block_seq: eid }])
             }
             "D" => t.deck.add(c.dbf_id, 1),
             "P" => send!(t; &[played(eid, id, side, "PLAY")]),

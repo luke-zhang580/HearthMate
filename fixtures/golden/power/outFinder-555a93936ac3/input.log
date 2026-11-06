@@ -30,7 +30,11 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=60 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=61 CardID=CS2_121
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2

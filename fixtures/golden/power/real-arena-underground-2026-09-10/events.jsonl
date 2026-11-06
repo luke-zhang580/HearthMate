@@ -199,6 +199,19 @@
 {"cardId":"","controller":2,"entityId":63,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"","controller":2,"entityId":63,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"HAND"}
 {"buildNumber":250339,"type":"gameMeta"}
+{"playerId":1,"tag":"RESOURCES","type":"playerTag","value":0}
+{"playerId":1,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
+{"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":0}
+{"playerId":1,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
+{"playerId":1,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":2,"tag":"RESOURCES","type":"playerTag","value":0}
+{"playerId":2,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
+{"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":0}
+{"playerId":2,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
+{"playerId":2,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"cardId":"HERO_01q","cardType":"HERO","controller":1,"entityId":66,"tag":"ARMOR","type":"entityTag","value":0,"zone":"PLAY"}
+{"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"ARMOR","type":"entityTag","value":0,"zone":"PLAY"}
+{"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"COST","type":"entityTag","value":0,"zone":"HAND"}
 {"buildNumber":250339,"gameType":"GT_UNDERGROUND_ARENA","type":"gameMeta"}
 {"buildNumber":250339,"formatType":"FT_WILD","gameType":"GT_UNDERGROUND_ARENA","type":"gameMeta"}
 {"buildNumber":250339,"formatType":"FT_WILD","gameType":"GT_UNDERGROUND_ARENA","scenarioId":5511,"type":"gameMeta"}
@@ -347,8 +360,10 @@
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"playerId":1,"tag":"TEMP_RESOURCES","type":"playerTag","value":1}
+{"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"COST","type":"entityTag","value":0,"zone":"GRAVEYARD"}
 {"beingPlayed":true,"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":24,"2":25},"hand":{"1":6,"2":5},"type":"counts"}
+{"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"COST","type":"entityTag","value":0,"zone":"GRAVEYARD"}
 {"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"GRAVEYARD"}
 {"beingPlayed":true,"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"blockSeq":47,"entityId":10,"type":"actionCheckpoint"}
@@ -895,6 +910,7 @@
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"TAG_SCRIPT_DATA_NUM_1","type":"entityTag","value":132,"zone":"SETASIDE"}
 {"beingPlayed":false,"cardId":"EDR_454t","cardType":"MINION","controller":1,"creatorCardId":"EDR_454","creatorDbfId":114215,"deathrattle":true,"dormant":false,"duringMulligan":false,"entityId":131,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"ATK","type":"entityTag","value":0,"zone":"PLAY"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"HEALTH","type":"entityTag","value":2,"zone":"PLAY"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"DEATHRATTLE","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"ZONE_POSITION","type":"entityTag","value":3,"zone":"PLAY"}
@@ -955,6 +971,7 @@
 {"cardId":"MEND_505t2","controller":2,"creatorCardId":"MEND_505","creatorDbfId":123514,"entityId":137,"premium":1,"type":"reveal","zone":"SETASIDE"}
 {"beingPlayed":false,"cardId":"MEND_505t2","cardType":"SPELL","controller":2,"creatorCardId":"MEND_505","creatorDbfId":123514,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":137,"from":"SETASIDE","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"beingPlayed":false,"cardId":"MEND_505t2","cardType":"SPELL","controller":2,"creatorCardId":"MEND_505","creatorDbfId":123514,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":137,"from":"GRAVEYARD","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"cardId":"MEND_505t2","cardType":"SPELL","controller":2,"entityId":137,"tag":"COST","type":"entityTag","value":0,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":140,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"cardId":"MEND_501t2e","controller":2,"entityId":140,"tag":"PREMIUM","type":"entityTag","value":1}
 {"cardId":"MEND_501t2e","cardType":"ENCHANTMENT","controller":2,"entityId":140,"tag":"ATTACHED","type":"entityTag","value":3,"zone":"SETASIDE"}
@@ -976,6 +993,7 @@
 {"cardId":"MEND_505t2","controller":2,"creatorCardId":"MEND_505","creatorDbfId":123514,"entityId":145,"premium":1,"type":"reveal","zone":"SETASIDE"}
 {"beingPlayed":false,"cardId":"MEND_505t2","cardType":"SPELL","controller":2,"creatorCardId":"MEND_505","creatorDbfId":123514,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":145,"from":"SETASIDE","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"beingPlayed":false,"cardId":"MEND_505t2","cardType":"SPELL","controller":2,"creatorCardId":"MEND_505","creatorDbfId":123514,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":145,"from":"GRAVEYARD","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"cardId":"MEND_505t2","cardType":"SPELL","controller":2,"entityId":145,"tag":"COST","type":"entityTag","value":0,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":148,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"cardId":"MEND_501t2e","controller":2,"entityId":148,"tag":"PREMIUM","type":"entityTag","value":1}
 {"cardId":"MEND_501t2e","cardType":"ENCHANTMENT","controller":2,"entityId":148,"tag":"ATTACHED","type":"entityTag","value":3,"zone":"SETASIDE"}

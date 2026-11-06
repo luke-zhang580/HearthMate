@@ -22,26 +22,33 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=50 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=WEAPON
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=51 CardID=UNG_028
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=52 CardID=REV_290
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=LOCATION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=53 CardID=SW_450
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=54 CardID=SW_450t2
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=55 CardID=EX1_287
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
 D 10:00:00.0000000 GameState.DebugPrintGame() - BuildNumber=244584
 D 10:00:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED
 D 10:00:00.0000000 GameState.DebugPrintGame() - FormatType=FT_STANDARD
@@ -56,11 +63,14 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Enti
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=寻求指引 id=53 zone=HAND zonePos=1 cardId=SW_450 player=1] tag=ZONE value=SECRET 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
 D 10:00:00.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN id=53 zone=SECRET zonePos=0 cardId= player=1] CardID=SW_450
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=寻求指引（第二阶段） id=54 zone=HAND zonePos=1 cardId=SW_450t2 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=寻求指引（第二阶段） id=54 zone=HAND zonePos=1 cardId=SW_450t2 player=1] tag=ZONE value=SECRET 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
 D 10:00:00.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN id=54 zone=SECRET zonePos=0 cardId= player=1] CardID=SW_450t2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=法术反制 id=55 zone=HAND zonePos=1 cardId=EX1_287 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=法术反制 id=55 zone=HAND zonePos=1 cardId=EX1_287 player=1] tag=ZONE value=SECRET 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
 D 10:00:00.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN id=55 zone=SECRET zonePos=0 cardId= player=1] CardID=EX1_287
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3

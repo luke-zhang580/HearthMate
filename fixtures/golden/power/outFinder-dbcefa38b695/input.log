@@ -30,6 +30,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=94 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=Stonehill Defender id=94 zone=HAND zonePos=1 cardId=UNG_072 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=Stonehill Defender id=94 zone=HAND zonePos=1 cardId=UNG_072 player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -37,6 +39,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=95 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=霜狼步兵 id=95 zone=HAND zonePos=1 cardId=CS2_121 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=霜狼步兵 id=95 zone=HAND zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -44,6 +48,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=96 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=第二战吼 id=96 zone=HAND zonePos=1 cardId=BC_MIN2 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=第二战吼 id=96 zone=HAND zonePos=1 cardId=BC_MIN2 player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -52,6 +58,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=97 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=第二战吼 id=97 zone=HAND zonePos=1 cardId=BC_MIN2 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=第二战吼 id=97 zone=HAND zonePos=1 cardId=BC_MIN2 player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END

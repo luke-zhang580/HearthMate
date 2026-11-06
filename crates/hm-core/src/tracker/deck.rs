@@ -488,6 +488,29 @@ impl Tracker {
         })
     }
 
+    /// 手牌的牌面关键词经实体标签覆盖后的列表。只知道一部分时不给：只列已知的会被读成全部。
+    fn own_hand_keywords(
+        &self,
+        entity_id: i64,
+        card: Option<&crate::cards_db::CardData>,
+    ) -> Option<Vec<crate::types::UiText>> {
+        if self.cs.keywords_unlisted(entity_id) {
+            return None;
+        }
+        let values = self.cs.entity_keywords.get(&entity_id);
+        let mut marks = crate::markers::mechanic_markers(
+            card.and_then(|c| c.mechanics.as_deref())
+                .unwrap_or_default(),
+            crate::types::TRACKED_MECHANICS.len(),
+        );
+        if self.assembled_halves(entity_id).is_some() {
+            marks.clear();
+        }
+        crate::markers::apply_keyword_overrides(&mut marks, values);
+        let labels = crate::markers::keyword_labels(&marks, values);
+        (!labels.is_empty()).then_some(labels)
+    }
+
     /// `DeckVM.hand`：我方当前手牌逐张（TS 939437e 之前的 `currentHand` 块）。
     ///
     /// 条件是「对局中且手牌非空」——不再要求 `turn > 1`：调度舞台也要能按手牌高亮
@@ -526,18 +549,7 @@ impl Tracker {
                 assemble: self.assembled_text(*eid, card_id),
                 ..OwnHandCardVM::default()
             };
-            let values = self.cs.entity_keywords.get(eid);
-            let mut marks = crate::markers::mechanic_markers(
-                card.and_then(|c| c.mechanics.as_deref())
-                    .unwrap_or_default(),
-                crate::types::TRACKED_MECHANICS.len(),
-            );
-            if self.assembled_halves(*eid).is_some() {
-                marks.clear();
-            }
-            crate::markers::apply_keyword_overrides(&mut marks, values);
-            let labels = crate::markers::keyword_labels(&marks, values);
-            item.keywords = (!labels.is_empty()).then_some(labels);
+            item.keywords = self.own_hand_keywords(*eid, card);
             // 来源提示：获得（发现/偷取/复制/生成/卡组码外）、创建者、减费、入手回合、锻造、偷取
             if base_cost.is_some_and(|b| b != cost) {
                 item.base_cost = base_cost;

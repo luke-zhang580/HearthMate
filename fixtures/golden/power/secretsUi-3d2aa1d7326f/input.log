@@ -47,6 +47,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=70 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=4
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=50 CardID=
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=SECRET
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2

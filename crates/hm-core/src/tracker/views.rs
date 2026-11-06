@@ -36,20 +36,12 @@ pub fn constructed_hero_vitals(v: Option<&super::session::HeroVitals>) -> Option
     })
 }
 
-/// TS `src/shared/overlay/counters.ts:77 remainingMana`（IR-A2-02：纳入临时水晶与过载锁定，
-/// 口径 = `RESOURCES + TEMP_RESOURCES − RESOURCES_USED − OVERLOAD_LOCKED`）。
+/// 剩余法力 = `RESOURCES + TEMP_RESOURCES − RESOURCES_USED`（HUD-1，推翻 IR-A2-02 的再扣
+/// `OVERLOAD_LOCKED`）：游戏在回合开始就把过载锁定的水晶计入 `RESOURCES_USED`，与候选池、
+/// HDT、Firestone 一致。三项任一未知即返回 `None`（U-7）。
 #[must_use]
-pub fn remaining_mana(
-    resources: Option<i64>,
-    temp: Option<i64>,
-    used: Option<i64>,
-    overload_locked: Option<i64>,
-) -> Option<i64> {
-    let resources = resources?;
-    let temp = temp.unwrap_or(0).max(0);
-    let used = used.unwrap_or(0).max(0);
-    let overload_locked = overload_locked.unwrap_or(0).max(0);
-    Some((resources + temp - used - overload_locked).max(0))
+pub fn remaining_mana(resources: Option<i64>, temp: Option<i64>, used: Option<i64>) -> Option<i64> {
+    Some((resources? + temp?.max(0) - used?.max(0)).max(0))
 }
 
 /// TS `sideGraveVM`。
@@ -435,35 +427,42 @@ mod tests {
 
     #[test]
     fn remaining_mana_clamps() {
-        assert_eq!(remaining_mana(None, None, Some(1), None), None);
-        assert_eq!(remaining_mana(Some(10), None, None, None), Some(10));
-        assert_eq!(remaining_mana(Some(10), None, Some(3), None), Some(7));
-        assert_eq!(remaining_mana(Some(2), None, Some(9), None), Some(0));
-        assert_eq!(remaining_mana(Some(2), None, Some(-5), None), Some(2));
+        assert_eq!(remaining_mana(Some(10), Some(0), Some(3)), Some(7));
+        assert_eq!(remaining_mana(Some(2), Some(0), Some(9)), Some(0));
+        assert_eq!(remaining_mana(Some(2), Some(0), Some(-5)), Some(2));
+        assert_eq!(remaining_mana(Some(2), Some(-5), Some(0)), Some(2));
     }
 
-    /// IR-A2-02：临时水晶加回来，过载锁定扣掉；两者都缺省时口径不变。
     #[test]
-    fn remaining_mana_covers_temp_resources_and_overload_locked() {
+    fn remaining_mana_unknown_input_is_unknown() {
+        assert_eq!(remaining_mana(None, Some(0), Some(1)), None);
+        assert_eq!(remaining_mana(Some(10), None, Some(0)), None);
+        assert_eq!(remaining_mana(Some(10), Some(0), None), None);
+    }
+
+    /// 真实日志（conditional-native-probes Power.log 173291–173294、239717 一带）：回合开始未出牌时
+    /// 锁定的水晶已在 `RESOURCES_USED` 里，不再另扣 `OVERLOAD_LOCKED`。
+    #[test]
+    fn remaining_mana_covers_temp_resources_and_overload_in_used() {
         assert_eq!(
-            remaining_mana(Some(2), Some(1), None, None),
+            remaining_mana(Some(9), Some(0), Some(1)),
+            Some(8),
+            "RESOURCES=9 / RESOURCES_USED=1 / OVERLOAD_LOCKED=1"
+        );
+        assert_eq!(
+            remaining_mana(Some(7), Some(0), Some(3)),
+            Some(4),
+            "RESOURCES=7 / RESOURCES_USED=3 / OVERLOAD_LOCKED=3"
+        );
+        assert_eq!(
+            remaining_mana(Some(2), Some(1), Some(0)),
             Some(3),
-            "硬币后 +1"
+            "硬币后 TEMP_RESOURCES=1"
         );
         assert_eq!(
-            remaining_mana(Some(7), None, None, Some(2)),
-            Some(5),
-            "过载锁定 2 点要扣"
-        );
-        assert_eq!(
-            remaining_mana(Some(7), Some(1), Some(3), Some(2)),
-            Some(3),
-            "四项同时生效：7+1-3-2"
-        );
-        assert_eq!(
-            remaining_mana(Some(2), Some(-5), None, Some(-1)),
-            Some(2),
-            "负值一律钳到 0 再参与运算"
+            remaining_mana(Some(9), Some(1), Some(1)),
+            Some(9),
+            "临时水晶与过载同回合：9+1-1"
         );
     }
 

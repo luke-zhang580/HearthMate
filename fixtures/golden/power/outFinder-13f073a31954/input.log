@@ -30,6 +30,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=90 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=奥术智慧 id=90 zone=HAND zonePos=1 cardId=CS2_023 player=2] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=奥术智慧 id=90 zone=HAND zonePos=1 cardId=CS2_023 player=2] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -37,6 +38,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=91 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=法师野兽 id=91 zone=HAND zonePos=1 cardId=BEAST_M player=2] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=法师野兽 id=91 zone=HAND zonePos=1 cardId=BEAST_M player=2] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END

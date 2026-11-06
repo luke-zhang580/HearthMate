@@ -30,19 +30,26 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=50 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=奥术智慧 id=50 zone=HAND zonePos=1 cardId=CS2_023 player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=51 CardID=CS2_121
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=霜狼步兵 id=51 zone=HAND zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=52 CardID=BEAST_N
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=中立野兽 id=52 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=53 CardID=DEM_A
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=恶魔随从 id=53 zone=DECK zonePos=0 cardId=DEM_A player=1] tag=ZONE value=GRAVEYARD 

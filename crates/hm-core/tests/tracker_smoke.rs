@@ -321,29 +321,38 @@ fn game_over_delivers_a_match_record_once() {
     assert!(!t.game_vm().in_game);
 }
 
-/// IR-A2-02：剩余法力必须扣掉过载锁定，否则过载回合整回合多报。
-///
-/// 用真表：`OVERLOAD_LOCKED` 经 `playerCounterTags` 才落进 `cs.overload_locked`
-///（`NoRules` 下 7 − 0 = 7，断言测的就不是扣减本身了）。
-#[test]
-fn remaining_mana_subtracts_overload_locked() {
-    let mut t = tracker_with_repo_rules(vec![]);
+fn player_tags(tags: &[(&str, i64)]) -> Vec<PowerEvent> {
     let mut evs = start();
-    evs.push(PowerEvent::PlayerTag {
+    evs.extend(tags.iter().map(|(tag, value)| PowerEvent::PlayerTag {
         player_id: 1,
-        tag: "RESOURCES".into(),
-        value: 7,
-    });
-    evs.push(PowerEvent::PlayerTag {
-        player_id: 1,
-        tag: "OVERLOAD_LOCKED".into(),
-        value: 2,
-    });
-    t.feed_power_events(&evs, false, true);
+        tag: (*tag).into(),
+        value: *value,
+    }));
+    evs
+}
+
+/// 回合开始时被过载锁定的水晶已计入 `RESOURCES_USED`，`OVERLOAD_LOCKED` 不再另扣。
+///
+/// 用真表：`OVERLOAD_LOCKED` 经 `playerCounterTags` 才落进 `cs.overload_locked`，
+/// 在 `NoRules` 下它根本进不来，测不出“不另扣”。
+#[test]
+fn remaining_mana_counts_overload_through_resources_used() {
+    let mut t = tracker_with_repo_rules(vec![]);
+    t.feed_power_events(
+        &player_tags(&[
+            ("RESOURCES", 7),
+            ("TEMP_RESOURCES", 0),
+            ("RESOURCES_USED", 2),
+            ("OVERLOAD_LOCKED", 2),
+        ]),
+        false,
+        true,
+    );
+    assert_eq!(t.cs.overload_locked.get(&1), Some(&2));
     assert_eq!(
         t.game_vm().my_mana,
         Some(5),
-        "RESOURCES=7、OVERLOAD_LOCKED=2 时可用法力应为 5，不是满水晶"
+        "RESOURCES=7、RESOURCES_USED=2（含过载锁定的 2）时可用法力是 5，不是 3"
     );
 }
 
@@ -351,23 +360,37 @@ fn remaining_mana_subtracts_overload_locked() {
 #[test]
 fn remaining_mana_adds_temp_resources() {
     let mut t = tracker(vec![]);
-    let mut evs = start();
-    evs.push(PowerEvent::PlayerTag {
-        player_id: 1,
-        tag: "RESOURCES".into(),
-        value: 2,
-    });
-    evs.push(PowerEvent::PlayerTag {
-        player_id: 1,
-        tag: "TEMP_RESOURCES".into(),
-        value: 1,
-    });
-    t.feed_power_events(&evs, false, true);
+    t.feed_power_events(
+        &player_tags(&[
+            ("RESOURCES", 2),
+            ("TEMP_RESOURCES", 1),
+            ("RESOURCES_USED", 0),
+        ]),
+        false,
+        true,
+    );
     assert_eq!(
         t.game_vm().my_mana,
         Some(3),
         "打出幸运币后 RESOURCES=2、TEMP_RESOURCES=1，可用法力应为 3"
     );
+}
+
+#[test]
+fn remaining_mana_is_unknown_without_temp_or_used() {
+    for missing in ["TEMP_RESOURCES", "RESOURCES_USED"] {
+        let tags: Vec<_> = [
+            ("RESOURCES", 5),
+            ("TEMP_RESOURCES", 0),
+            ("RESOURCES_USED", 1),
+        ]
+        .into_iter()
+        .filter(|(tag, _)| *tag != missing)
+        .collect();
+        let mut t = tracker(vec![]);
+        t.feed_power_events(&player_tags(&tags), false, true);
+        assert_eq!(t.game_vm().my_mana, None, "缺 {missing}");
+    }
 }
 
 #[test]

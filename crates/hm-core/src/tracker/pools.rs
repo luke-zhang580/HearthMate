@@ -1996,6 +1996,7 @@ mod tests {
                     card_id: "SECRET_A".into(),
                     controller: 1,
                     block_seq: 30,
+                    root_block_seq: 30,
                 },
             ],
         );

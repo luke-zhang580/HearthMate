@@ -5,6 +5,8 @@ build/
 !fixtures/golden/**/*.log
 # 真机验收脱敏证据包（否则会被上面的 *.log 挡掉）
 !docs/acceptance/**/*.log
+# hm-core 解析器用例读的脱敏 Power.log 片段（出处与脱敏规则见该目录的 README）
+!crates/hm-core/tests/fixtures/**/*.log
 .DS_Store
 # Rust 工作区构建产物。开发机把 CARGO_TARGET_DIR 指到仓库外共用，默认构建仍落仓库根 target/。
 /target

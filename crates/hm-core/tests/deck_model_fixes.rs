@@ -341,7 +341,7 @@ fn parse(parser: &mut PowerLogParser, lines: &[String]) -> Vec<PowerEvent> {
 
 /* ─────────────── B1-09：i64 极值下的算术溢出 ─────────────── */
 
-/// B1-09：`DAMAGE` 从 i64::MAX 跳到 −i64::MAX，差值裸减在 debug 档直接 panic。
+/// B1-09：`DAMAGE` 从 i64::MAX 跳到 −i64::MAX 不 panic；没有 `Meta=DAMAGE` 也不算受伤。
 #[test]
 fn b1_09_extreme_damage_delta_does_not_overflow() {
     let mut parser = PowerLogParser::new();
@@ -360,7 +360,10 @@ fn b1_09_extreme_damage_delta_does_not_overflow() {
             _ => None,
         })
         .collect();
-    assert_eq!(damages, vec![i64::MAX], "负增量不发伤害事件，也不 panic");
+    assert!(
+        damages.is_empty(),
+        "生命 DAMAGE 不算受伤，极值也不 panic：{damages:?}"
+    );
 }
 
 /// B1-09：场上两个随从攻击力 1 与 i64::MAX，`counters_vm` 场攻求和溢出。

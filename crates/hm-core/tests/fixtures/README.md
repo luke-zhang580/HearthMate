@@ -1,9 +1,13 @@
 # hm-core 测试夹具
 
-| 文件                       | 内容                                                                      | 谁读                                                            | 怎么更新                                                                                         |
-| -------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `appstate.sample.json`     | 契约往返用的 `AppState` 饱和样本                                          | `tests/contract_roundtrip.rs`、hm-ui 若干单测（`include_str!`） | `cargo xtask gen-contract-fixture`                                                               |
-| `reference-data-race.json` | `@firestone-hs/reference-data` 的 `Race` 枚举（`TAG_RACE` 整型 ↔ 种族名） | `tests/bg_tribes_reference.rs`                                  | 见下文，手工刷新                                                                                 |
+| 文件                                          | 内容                                                                                  | 谁读                                                            | 怎么更新                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `appstate.sample.json`                        | 契约往返用的 `AppState` 饱和样本                                                      | `tests/contract_roundtrip.rs`、hm-ui 若干单测（`include_str!`） | `cargo xtask gen-contract-fixture`                                                               |
+| `reference-data-race.json`                    | `@firestone-hs/reference-data` 的 `Race` 枚举（`TAG_RACE` 整型 ↔ 种族名）             | `tests/bg_tribes_reference.rs`                                  | 见下文，手工刷新                                                                                 |
+| `power-log/spellpower-minion-2026-11-01.log`  | 真实 Power.log 片段：对手法伤随从入场、离场（`CURRENT_SPELLPOWER_BASE` 1 → 0）        | `tests/spell_power_base.rs`                                     | 见下文「power-log 片段」                                                                         |
+| `power-log/spellpower-double-2026-11-05.log`  | 真实 Power.log 片段：`SPELLPOWER_DOUBLE` 1 → 0                                        | `tests/spell_power_base.rs`                                     | 见下文「power-log 片段」                                                                         |
+| `power-log/damage-gauntlet-2026-11-05.log`    | 真实 Power.log 片段：英雄受击带 `Meta=DAMAGE`，随后护甲触发推高 `DAMAGE` 而没有元数据 | `tests/damage_meta_only.rs`                                     | 见下文「power-log 片段」                                                                         |
+| `power-log/damage-alexstrasza-2026-11-01.log` | 真实 Power.log 片段：阿莱克丝塔萨把英雄生命设为 15，没有元数据                        | `tests/damage_meta_only.rs`                                     | 见下文「power-log 片段」                                                                         |
 
 ## reference-data-race.json
 
@@ -44,3 +48,22 @@ cargo test -p hm-core --test bg_tribes_reference   # 不带变量整跑一遍
    `fixture_version_matches_the_pinned_npm_package` 会比对两边版本。
 
 夹具不要手改：`refresh_fixture_from_race_js` 会按刷新器的排版重渲染一遍，与仓库里的文件逐字节比对。
+
+## power-log 片段
+
+本机真实 `Power.log` 的片段，用来对拍解析器在真实行形上的行为。每份取自哪份日志的哪几行写在读它的测试文件的模块文档里。
+
+**怎么截取**：
+
+1. 只留 `GameState.DebugPrintPower()` 与 `GameState.DebugPrintGame()` 两种行（PowerTaskList 等其他行解析器不读）；
+2. 开局整段保留：本局 `CREATE_GAME` 到 `PlayerName` 两行为止（现场开局补 0 依赖它）；
+3. 其余只取包含关键事件的顶层块，从顶层 `BLOCK_START` 到配对的顶层 `BLOCK_END`，块内不删行；
+4. 除下面的脱敏外，行内容与时间戳原样保留，行尾统一为 LF。
+
+**怎么脱敏**：
+
+- 战网名（`名字#数字`，出现在 `PlayerName=` 与 `Entity=` 里）按 PlayerID 换成 `PlayerOne#1001` / `PlayerTwo#1002`。对手的名字只出现在 `Entity=` 里，归到另一个 PlayerID；
+- `GameAccountId=[hi=… lo=…]` 换成 `[hi=1 lo=1001]` / `[hi=1 lo=1002]`；
+- 写完复查：除这两个名字外不得再有 `#数字`，`hi=` / `lo=` 只能是上面的值，不得有盘符路径、`AppData` / `Program Files`、IP、URL、邮箱；原名、原账号号码逐个全文搜索为零。
+
+与 `fixtures/golden/power/real-arena-underground-2026-09-10` 的写法一致。

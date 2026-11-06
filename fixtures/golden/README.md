@@ -168,6 +168,11 @@ fixtures/golden/
   读取端 `read_case_text` 明文优先、否则读 `.gz`，bless 的 `write_case_text` 沿用已有形态。唯一例外是
   `power/real-arena-underground-2026-09-10/input.log`（1.4 MB）：CI 的 Replay 步骤与 hm-app / hm-data 的
   端到端用例按明文路径复制 / 读取它。`tests/golden.rs` 的 `oversize_golden_files_are_gzipped` 锁住这一口径。
+- 合成 `input.log` 照真实日志的形态写，解析器按真实日志读：新开局的完整定义（Player / `FULL_ENTITY` /
+  `SHOW_ENTITY` / `CHANGE_ENTITY` 带卡号）里，非 0 的 `ATK` / `COST` / `ARMOR` / `RESOURCES` 等数值标签要印出来，
+  不印即 0；「受到伤害」只认 `META_DATA - Meta=DAMAGE`，生命 `DAMAGE` 增量本身不算；合计法伤写在玩家实体的
+  `CURRENT_SPELLPOWER_BASE` 上。改了 `input.log` 要同步 `meta.json` 的 `chunks` / `lineCount` / `inputSha256`
+  （case 目录名不改）。
 
 ## 真实战棋日志（B3-18，2026-09-23）
 
@@ -413,3 +418,4 @@ TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts
 | --- | --- | --- | --- |
 | 4bbcc1b（零件改判 `STARSHIP_PIECE`） | `counters-890dadc5a7dd`（「奥秘打出 / 神圣法术 / 场上星舰零件」） | `counters.myStarshipPieces` 1 → 0 | **已修夹具**（IR-A-05）：`cards.json` 的 `SC_403a` 改挂 `STARSHIP_PIECE`，期望回到 1；`tests/golden.rs::watched_counters_keep_a_positive_golden_case` 锁住「至少一份非零」 |
 | c7061e2（HAND→PLAY 只在 `being_played` 时计打出，CR-47） | `counters-a199960cf6eb`、`deckExtras-82677a7987bb`、`reconnectSnapshot-6fa2cbf50ea9`、`powerLog-ea0e2510110e`、`bgPool-c07e23addd77` 等 10 份 | `counters.ceaseless`、`myNotInDeck`、`mySpellsPlayed` / `mySpellSchools`、`myTribes` | **原测试意图未丢**：这几份用例名测的是场攻、获得牌洗回、L2 重连、快照重放、战棋池，归零的是无 PLAY 块的合成 HAND→PLAY 顺带算出的计数器，不是它们要护的字段；这些计数器的正向断言在 `hm-core/tests/constructed_fixes.rs::cr47_*` 与其它带 PLAY 块的 case 里 |
+| LOG-10（受到伤害只认 `Meta=DAMAGE`） | `counters-1948f52cb777`、`counters-1d69cc4a792c`、`counters-bdf6a81e2988`、`reconnectSnapshot-9ecbf1955cd7` | `counters.myDamageOnTurn` 5 / 9 / 9 / 3 → 0 | **原测试意图未丢**：前三份测英雄血甲显示（HEALTH / DAMAGE / ARMOR、换英雄、手牌英雄牌不盖场上英雄），第四份测离开对局后快照作废；英雄 `DAMAGE` 在这里只是设定血量，没有伤害元数据。测「受到伤害」的 12 份已在 `DAMAGE` 增量前补 `Meta=DAMAGE`：`myDamageOnTurn` / `oppDamageOnTurn` 的正向断言在 `counters-9855b4ba9cb4`，奥秘伤害维度在 `secretPools-e7323bf32b40` 与 6 份 `secretsUi-*`，伤害事件归因在 4 份 `powerLog-*` |

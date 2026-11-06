@@ -30,6 +30,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=70 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=致命药膏 id=70 zone=HAND zonePos=1 cardId=CS2_074 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=致命药膏 id=70 zone=HAND zonePos=1 cardId=CS2_074 player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -37,6 +38,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=71 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=邪能法术 id=71 zone=HAND zonePos=1 cardId=FEL_SP player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=邪能法术 id=71 zone=HAND zonePos=1 cardId=FEL_SP player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -44,6 +46,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=72 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=亡语随从 id=72 zone=HAND zonePos=1 cardId=DR_MIN player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=亡语随从 id=72 zone=HAND zonePos=1 cardId=DR_MIN player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -51,6 +54,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=73 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=中立野兽 id=73 zone=HAND zonePos=1 cardId=BEAST_N player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=中立野兽 id=73 zone=HAND zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -58,6 +63,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=74 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=恶魔随从 id=74 zone=HAND zonePos=1 cardId=DEM_A player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=恶魔随从 id=74 zone=HAND zonePos=1 cardId=DEM_A player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
@@ -65,6 +72,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=75 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=霜狼步兵 id=75 zone=HAND zonePos=1 cardId=CS2_121 player=1] EffectCardId= EffectIndex=0 Target=0 SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=霜狼步兵 id=75 zone=HAND zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=PLAY 
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END

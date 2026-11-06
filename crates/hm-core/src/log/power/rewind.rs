@@ -3,13 +3,16 @@
 
 use super::{HsEntity, PendingDiscover, PowerEvent, PowerLogParser};
 use indexmap::{IndexMap, IndexSet};
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub(super) struct ActionCheckpoint {
     entity_id: i64,
     seq: i64,
     turn: i64,
-    entities: IndexMap<i64, HsEntity>,
+    /// Shares unchanged entities with the parser; writes after the checkpoint
+    /// copy the touched entity first.
+    entities: IndexMap<i64, Arc<HsEntity>>,
     origin_entity_high_water: i64,
     hand_count: IndexMap<i64, i64>,
     deck_count: IndexMap<i64, i64>,

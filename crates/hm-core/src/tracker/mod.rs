@@ -51,12 +51,12 @@
 //! [`related`] 与 [`pools`] 直接调 `crate::rules::{pools, gen_pool, deck_affect}`
 //! 的同名自由函数。
 //!
-//! ## [`bg_api::BgOps`] 方法表（20 项；逐 TS 调用点见该模块文档）
+//! ## [`bg_api::BgOps`] 方法表（19 项；逐 TS 调用点见该模块文档）
 //!
 //! | 分组 | 方法 |
 //! | --- | --- |
 //! | 事件入口 | `track_bg_zone` / `track_bg_env_zone` / `apply_bg_tag` / `note_bg_dark_gift` |
-//! | 阵容快照 | `begin_bg_board_snap` / `commit_bg_board_snap` / `attach_bg_board_live` / `snapshot_my_combat_board` / `complete_frozen_duo_team_boards` / `latest_opp_board_cards` |
+//! | 阵容快照 | `begin_bg_board_snap` / `commit_bg_board_snap` / `attach_bg_board_live` / `snapshot_my_combat_board` / `complete_frozen_duo_team_boards` |
 //! | 卡面 / 英雄 | `make_bg_board_card` / `looks_like_bg_hero` / `ensure_bg_hero` |
 //! | 派生状态 | `refresh_bg_triples_near` / `note_bg_hp_curve` / `is_bg_teammate` |
 //! | 视图 | `bg_vm` / `bg_pool_vm` |
@@ -343,6 +343,9 @@ struct TurnHistory {
 /// 子模块不再是对象，只是 `impl Tracker` 的分块。
 pub struct Tracker {
     action_checkpoint: Option<rewind::ActionCheckpoint>,
+    /// 最近一个顶层 PLAY 的块序号（`ActionCheckpoint.block_seq`）。回溯恢复不回退它：
+    /// 恢复出的挂起推断序号更小，比较落空，只会等到下一个动作边界再结算。
+    root_play_seq: Option<i64>,
     /// [`Tracker::refresh_names`] 的次数；回溯恢复据此判断检查点之后是否换过卡库。
     cards_generation: u64,
     /// 对手卡组导入 / 清除的次数；回溯恢复据此保留检查点之后的用户操作。
@@ -472,6 +475,7 @@ impl Tracker {
         Self {
             cs: ConstructedSession::default(),
             action_checkpoint: None,
+            root_play_seq: None,
             cards_generation: 0,
             opp_deck_revision: 0,
             live_assembly: None,
@@ -613,7 +617,7 @@ impl Tracker {
         // BLOCK_END can seal a previously emitted Zone without emitting another
         // event. Resolve it even for an empty final batch.
         self.settle_spell_casts();
-        self.settle_play_secret_elims();
+        self.settle_root_play_secret_elims();
         self.catchup = false;
         // 追赶解析结束时：已离开对局场景，或重放出的对局已结束 → 清残留
         if catchup && catchup_final {
@@ -757,6 +761,7 @@ impl Tracker {
     /// 清空一局对局的全部状态（TS `resetAfterGame`）。
     fn reset_after_game(&mut self) {
         self.action_checkpoint = None;
+        self.root_play_seq = None;
         self.invalidate_live_assembly();
         self.cs = ConstructedSession::default();
         self.turn_history = TurnHistory::default();
@@ -943,7 +948,7 @@ impl Tracker {
         };
         // 客户端内断线重连（L2）：同一局重打 CREATE_GAME + 全量实体快照。
         if *reconnect == Some(true) && self.cs.game.in_game {
-            self.cs.play_timeline.mark_cast_history_incomplete();
+            self.cs.play_timeline.mark_history_gap();
             self.cs.origin_history.mark_incomplete();
             self.cs.game.during_mulligan = Some(false);
             // 重打的全量快照不是起手（WP-4B）：调度记录到此为止
@@ -1037,8 +1042,9 @@ impl Tracker {
         if synthesized || reconnect_after_leave {
             // A restored oracle only proves observed history. It cannot rule
             // out casts during the disconnected interval.
-            self.cs.play_timeline.mark_cast_history_incomplete();
+            self.cs.play_timeline.mark_history_gap();
             self.cs.origin_history.mark_incomplete();
+            self.abandon_unsealed_plays();
         }
         // 真实 CREATE_GAME 与已消费 / 已过期的快照都在这里作废
         self.reconnect_snapshot = None;
@@ -1151,12 +1157,14 @@ impl Tracker {
         let prev_turn = self.cs.game.turn;
         let turn_advanced = prev_turn > 0 && turn != prev_turn;
         self.cs.game.turn = turn;
+        self.cs.play_timeline.observe_turn(turn);
         let now_my_turn = self.cs.my_player_id > 0 && current_player_id == self.cs.my_player_id;
         let flipped = was_my_turn != now_my_turn;
         let player_changed_before_turn = self.turn_history.player_changed_before_turn;
         // TURN 先到、CURRENT_PLAYER 后到；同一玩家的第二次通知才确认额外回合。
         let extra_turn = self.cs.extra_turn_candidate && !flipped && !turn_advanced;
         if flipped || extra_turn {
+            self.settle_play_secret_elims();
             self.begin_secret_action();
         }
         // 思考计时
@@ -1241,6 +1249,7 @@ impl Tracker {
             self.cs.current_player_at_turn = 0;
         }
         self.cs.game.turn = turn;
+        self.cs.play_timeline.observe_turn(turn);
         if self.bg.bg_mode {
             self.with_bg_ctx(|ops, ctx| ops.on_bg_turn(ctx));
         }
@@ -1567,18 +1576,7 @@ impl Tracker {
         vm.local_unresolved = local_unresolved.then_some(true);
         vm.play_timeline_truncated = self.cs.play_timeline_truncated.then_some(true);
         // unsupported_mode 已在 cs.game 里，clone 时带过来
-        if self.cs.game.in_game {
-            let log_start = self.game_start_log_ts;
-            let wall_start = (self.game_start_wall > 0).then_some(self.game_start_wall);
-            // 日志时刻可用且不在未来：冷启动追赶用 CREATE_GAME 行时间
-            let start = match log_start {
-                Some(ls) if ls <= self.now_ms() + 5000 => Some(ls),
-                _ => wall_start,
-            };
-            vm.match_started_at = start;
-        } else {
-            vm.match_started_at = None;
-        }
+        vm.match_started_at = self.match_started_at();
         if !self.bg.bg_mode {
             let mine =
                 views::constructed_hero_vitals(self.cs.hero_vitals.get(&self.cs.my_player_id));
@@ -1588,13 +1586,11 @@ impl Tracker {
                 self.cs.mana.get(&my_pid).copied(),
                 self.cs.temp_mana.get(&my_pid).copied(),
                 self.cs.mana_used.get(&my_pid).copied(),
-                self.cs.overload_locked.get(&my_pid).copied(),
             );
             let opp_mana = views::remaining_mana(
                 self.cs.mana.get(&opp_pid).copied(),
                 self.cs.temp_mana.get(&opp_pid).copied(),
                 self.cs.mana_used.get(&opp_pid).copied(),
-                self.cs.overload_locked.get(&opp_pid).copied(),
             );
             if let Some(m) = mine {
                 vm.my_hero_hp = Some(m.hp);
@@ -1770,11 +1766,14 @@ impl Tracker {
             };
             // Spell-school rows put per-school charge labels in `keywords` instead of keyword labels.
             if player_effect.is_some_and(|rule| rule.mode == PlayerEffectMode::SpellSchools) {
-                vm.keywords = Some(self.spell_school_charges(e.controller, display_id));
+                vm.keywords = self.spell_school_charges(e.controller, display_id);
             }
+            // A quest's progress means nothing until its goal has been read.
             if e.kind == crate::types::EffectKind::Quest {
-                vm.progress = Some(e.progress.unwrap_or(0));
-                vm.total = Some(e.total.unwrap_or(0));
+                if let (Some(progress), Some(total)) = (e.progress, e.total.filter(|t| *t > 0)) {
+                    vm.progress = Some(progress);
+                    vm.total = Some(total);
+                }
             }
             if e.kind == crate::types::EffectKind::Objective {
                 vm.progress = e.progress;
@@ -1836,12 +1835,17 @@ impl Tracker {
 
     /// Live enchantments are the charge ledger, including duplicate copies.
     /// A cast alone does not prove consumption; removal from PLAY does.
-    fn spell_school_charges(&self, controller: i64, card_id: &str) -> Vec<crate::types::UiText> {
+    /// One charge of unknown school leaves the per-school split unknown, so no
+    /// school is listed: the rest alone would read as every remaining charge.
+    fn spell_school_charges(
+        &self,
+        controller: i64,
+        card_id: &str,
+    ) -> Option<Vec<crate::types::UiText>> {
         use crate::rules::deck_affect::PlayerEffectMode;
         use crate::types::{EffectKind, UiText};
         // HearthDb SpellSchool 1..7; missing/unrecognized tags remain unknown.
-        const KEYS: [&str; 8] = [
-            "overlay.unknownSpellSchool",
+        const KEYS: [&str; 7] = [
             "school.ARCANE",
             "school.FIRE",
             "school.FROST",
@@ -1850,7 +1854,7 @@ impl Tracker {
             "school.SHADOW",
             "school.FEL",
         ];
-        let mut counts = [0_i64; 8];
+        let mut counts = [0_i64; 7];
         for effect in self.cs.effects.values().filter(|effect| {
             effect.controller == controller
                 && effect.kind == EffectKind::Conditional
@@ -1866,23 +1870,23 @@ impl Tracker {
                 .script_data_num1
                 .get(&effect.entity_id)
                 .and_then(|n| usize::try_from(*n).ok())
-                .filter(|n| (1..=7).contains(n))
-                .unwrap_or(0);
-            counts[school] += 1;
+                .filter(|n| (1..=7).contains(n))?;
+            counts[school - 1] += 1;
         }
-        (1..8)
-            .chain(std::iter::once(0))
-            .filter(|school| counts[*school] > 0)
-            .map(|school| {
-                UiText::with_vars(
-                    "overlay.schoolCharges",
-                    [
-                        ("school", UiText::key(KEYS[school])),
-                        ("n", UiText::raw(counts[school].to_string())),
-                    ],
-                )
-            })
-            .collect()
+        Some(
+            (0..7)
+                .filter(|school| counts[*school] > 0)
+                .map(|school| {
+                    UiText::with_vars(
+                        "overlay.schoolCharges",
+                        [
+                            ("school", UiText::key(KEYS[school])),
+                            ("n", UiText::raw(counts[school].to_string())),
+                        ],
+                    )
+                })
+                .collect(),
+        )
     }
 
     /// TS `boardVM`。
@@ -2101,6 +2105,66 @@ mod tests {
                 power(&mut p, &mut t, "@101 z=GRAVEYARD", 1);
                 expect(&t, true, false, "charge ended");
             }
+        }
+    }
+
+    #[test]
+    fn one_charge_of_unknown_school_hides_the_whole_split() {
+        let rules = || {
+            crate::rules::RuleSet::load(
+                &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+            )
+        };
+        let cards = vec![
+            card("BE_337", 1, "SPELL"),
+            CardData {
+                collectible: false,
+                ..card("BE_337e2", 2, "ENCHANTMENT")
+            },
+        ];
+        let charges = |t: &Tracker| {
+            t.effects_vm()
+                .and_then(|vm| vm.mine.into_iter().find(|e| e.card_id == "BE_337"))
+                .map(|e| e.keywords.map(|k| k.len()))
+        };
+        for chunk in [1, usize::MAX] {
+            let mut t = ready(empty(cards.clone()).with_rules(Box::new(rules())));
+            let mut p = effect_parser();
+            let known = "+100 BE_337e2\n:t=ENCHANTMENT\n:p=1\n:TAG_SCRIPT_DATA_NUM_1=2\n:z=PLAY\n\
+                +101 BE_337e2\n:t=ENCHANTMENT\n:p=1\n:TAG_SCRIPT_DATA_NUM_1=3\n:z=PLAY\n@1 TURN=3";
+            power(&mut p, &mut t, known, chunk);
+            assert_eq!(charges(&t), Some(Some(2)), "chunk {chunk}");
+            let unknown = "+102 BE_337e2\n:t=ENCHANTMENT\n:p=1\n:z=PLAY\n@1 TURN=3";
+            power(&mut p, &mut t, unknown, chunk);
+            assert_eq!(charges(&t), Some(None), "chunk {chunk}");
+            power(&mut p, &mut t, "@102 TAG_SCRIPT_DATA_NUM_1=5", chunk);
+            assert_eq!(charges(&t), Some(Some(3)), "chunk {chunk}");
+        }
+    }
+
+    #[test]
+    fn quest_progress_waits_for_its_goal() {
+        let quest = CardData {
+            mechanics: Some(vec!["QUEST".into()]),
+            ..card("Q1", 9, "SPELL")
+        };
+        let progress = |t: &Tracker| {
+            t.effects_vm()
+                .and_then(|vm| vm.mine.into_iter().find(|e| e.card_id == "Q1"))
+                .map(|e| (e.progress, e.total))
+        };
+        for chunk in [1, usize::MAX] {
+            let mut t = ready(empty(vec![quest.clone()]));
+            let mut p = effect_parser();
+            power(
+                &mut p,
+                &mut t,
+                "+100 Q1\n:p=1\n:t=S\n:z=SECRET\n:QUEST_PROGRESS=2\n@1 TURN=3",
+                chunk,
+            );
+            assert_eq!(progress(&t), Some((None, None)), "chunk {chunk}");
+            power(&mut p, &mut t, "@100 QUEST_PROGRESS_TOTAL=6", chunk);
+            assert_eq!(progress(&t), Some((Some(2), Some(6))), "chunk {chunk}");
         }
     }
 

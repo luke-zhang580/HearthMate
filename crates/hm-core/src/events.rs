@@ -70,6 +70,10 @@ pub enum PowerEvent {
         card_id: String,
         controller: i64,
         block_seq: i64,
+        /// 触发所在根块（栈底帧）的序号，与 `ActionCheckpoint.block_seq` 同一编号；
+        /// 触发块本身在根级时等于 `block_seq`。漏 `BLOCK_END` 的损坏日志挤掉过栈底时，
+        /// 这里是仍在栈里的最老一帧。
+        root_block_seq: i64,
     },
 
     /// 调度窗口开/关（STEP=BEGIN_MULLIGAN）。
@@ -919,6 +923,7 @@ mod tests {
                 card_id: "EX1_287".into(),
                 controller: 1,
                 block_seq: 1,
+                root_block_seq: 1,
             },
         ];
         assert_eq!(

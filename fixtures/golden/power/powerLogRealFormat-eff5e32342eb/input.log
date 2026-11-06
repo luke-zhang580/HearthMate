@@ -15,6 +15,7 @@ D 03:14:16.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 03:14:16.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=INVALID
 D 03:14:16.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=23 zone=HAND zonePos=2 cardId= player=1] CardID=CS2_029
 D 03:14:16.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL
+D 03:14:16.0000000 GameState.DebugPrintPower() -     tag=COST value=4
 D 03:14:17.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=1
 D 03:14:17.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=PLAY Entity=[entityName=火球术 id=23 zone=HAND zonePos=2 cardId=CS2_029 player=1] EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=[entityName=Rival id=3 zone=PLAY zonePos=0 cardId= player=2] SubOption=-1
 D 03:14:17.0000000 GameState.DebugPrintPower() -     TAG_CHANGE Entity=[entityName=火球术 id=23 zone=HAND zonePos=2 cardId=CS2_029 player=1] tag=ZONE value=PLAY

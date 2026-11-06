@@ -1,6 +1,9 @@
 D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME
 D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CONTROLLER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
 D 10:00:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=91 CardID=CS2_120
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
@@ -8,6 +11,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=92 CardID=CS2_121
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=HEALTH value=3
@@ -16,6 +20,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=DIVINE_SHIELD value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=92 tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=10 CardID=HERO_08
@@ -24,5 +29,5 @@ D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=5
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY
-D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=10 tag=CURRENT_SPELLPOWER value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=CURRENT_SPELLPOWER_BASE value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=91 tag=STEALTH value=1

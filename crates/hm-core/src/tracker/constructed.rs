@@ -20,7 +20,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::card_id::{is_the_coin, strip_set_prefix};
 use crate::cards_db::CardPoolFormat;
-use crate::events::{PlayTargetObservation, PowerEvent, ZoneBlockCtx};
+use crate::events::{PlayResolution, PlayTargetObservation, PowerEvent, ZoneBlockCtx};
 use crate::types::{
     DeckKnownSource, DeckPosition, EffectKind, GraveKind, MatchSide, MatchTimelinePlay,
     OppHandOrigin,
@@ -232,6 +232,7 @@ impl Tracker {
                 card_id,
                 controller,
                 block_seq,
+                root_block_seq,
                 ..
             } => {
                 if *controller > 0 && self.cs.secret_trigger_blocks.insert(*block_seq) {
@@ -244,7 +245,7 @@ impl Tracker {
                         .or_default();
                     *count = count.saturating_add(1);
                     if *controller != self.cs.my_player_id {
-                        self.drop_responded_secret_elims();
+                        self.answer_opp_secret_trigger(*root_block_seq);
                     }
                 }
             }
@@ -296,12 +297,20 @@ impl Tracker {
                     known.move_index(index, target);
                 }
             }
-            PowerEvent::ActionCheckpoint { block_seq, .. } => {
+            PowerEvent::ActionCheckpoint {
+                entity_id,
+                block_seq,
+            } => {
                 self.settle_play_secret_elims();
+                self.root_play_seq = Some(*block_seq);
                 self.checkpoint_action(*block_seq);
+                self.note_origin_play_opened(*entity_id);
             }
-            PowerEvent::ActionRollback { block_seq } => self.restore_action(*block_seq),
-            PowerEvent::Rewind { .. } => {}
+            PowerEvent::ActionRollback { block_seq } => {
+                self.restore_action(*block_seq);
+                self.note_origin_rollback();
+            }
+            PowerEvent::Rewind { source } => self.note_origin_rewind(source),
             // 以下由 tracker 主体消费，不进构筑会话块
             PowerEvent::GameStart { .. }
             | PowerEvent::GameMeta { .. }
@@ -328,10 +337,10 @@ impl Tracker {
             self.forget_transformed_entity(ev.entity_id, Some(from_mine), ev.from == "DECK");
         }
         if ev.synthesized_snapshot == Some(true) && ev.from == "CREATED" {
-            self.forget_snapshot_redefined_state(ev.entity_id);
+            self.forget_snapshot_redefined_state(ev.entity_id, &ev.card_id);
         }
         if !matches!(ev.to.as_str(), "HAND" | "PLAY") {
-            self.cs.entity_keywords.shift_remove(&ev.entity_id);
+            self.cs.forget_keywords(ev.entity_id);
         }
         if ev.to != "HAND" {
             self.cs.hand_attack.shift_remove(&ev.entity_id);
@@ -488,7 +497,7 @@ impl Tracker {
         in_deck: bool,
     ) {
         self.cs.entity_drawers.shift_remove(&entity_id);
-        self.cs.entity_keywords.shift_remove(&entity_id);
+        self.cs.forget_keywords(entity_id);
         self.cs.entity_cost.shift_remove(&entity_id);
         self.cs.hand_attack.shift_remove(&entity_id);
         self.cs.assembled.shift_remove(&entity_id);
@@ -511,13 +520,25 @@ impl Tracker {
     }
 
     /// 重连快照重新定义实体时不打印值为 0 的标签：断线期间失去的关键词与手牌攻击只能整体作废，
-    /// 由区移动之后补发的标签重建。
-    fn forget_snapshot_redefined_state(&mut self, entity_id: i64) {
-        self.cs.entity_keywords.shift_remove(&entity_id);
+    /// 由区移动之后补发的标签重建。公开实体没给的关键词是未知的，也不回落到牌面；
+    /// 未公开实体（无 cardId）的标签本就不可见，缺席不说明什么。
+    fn forget_snapshot_redefined_state(&mut self, entity_id: i64, card_id: &str) {
         self.cs.hand_attack.shift_remove(&entity_id);
         if let Some(board) = self.cs.board.get_mut(&entity_id) {
             board.flags = BoardFlags::default();
         }
+        if self.bg.bg_mode || card_id.is_empty() {
+            self.cs.forget_keywords(entity_id);
+            return;
+        }
+        let unlisted = crate::markers::TRACKED_MECHANICS
+            .iter()
+            .map(|m| m.as_str())
+            .chain(["FROZEN", "SILENCED"])
+            .map(|tag| (tag.to_owned(), false))
+            .collect();
+        self.cs.entity_keywords.insert(entity_id, unlisted);
+        self.cs.partial_keywords.insert(entity_id);
     }
 
     /// 缺失动作检查点的旧输入只对明确的 GAME_RESET 区移动做有限回退。
@@ -1034,6 +1055,9 @@ impl Tracker {
         };
         let (entity_id, from_controller, to_controller) =
             (*entity_id, *from_controller, *to_controller);
+        for controller in [from_controller, to_controller] {
+            self.note_origin_controller(entity_id, controller);
+        }
         let to_me = to_controller == self.cs.my_player_id;
         let from_me = from_controller == self.cs.my_player_id;
         match zone.as_str() {
@@ -1358,7 +1382,7 @@ impl Tracker {
         }
         if ev.tag == "EXHAUSTED" {
             // D5 的「本回合已用」镜像（`bgHeroPowerByPid[].exhausted`）只喂战斗模拟，
-            // 随模拟一起不移植（规格 §0.1 / `crate::bg` 模块文档的「被砍掉的模拟相关成员」）。
+            // 随模拟一起不移植（见 `crate::bg` 模块文档的「被砍掉的模拟相关成员」）。
             // 这一支仍要 `return`：EXHAUSTED 不进后面的标签流水线（与 TS 同）。
             return;
         }
@@ -2735,11 +2759,15 @@ impl Tracker {
                 // 不再按「已打出 / 已施放」排除其它奥秘（CR-46）。
                 // 奥秘在其控制者（对手）回合不触发：打出类排除只在「我方发起且我方回合」生效（B2-01）
                 if ev.secret_triggered_in_play != Some(true) && self.cs.game.my_turn {
+                    let play = ev
+                        .block_ctx
+                        .as_ref()
+                        .map(|c| (observation.clone(), c.block_seq));
                     self.fire_secret_trigger_for_play(
                         SecretTrigger::CardPlayed,
                         Some(&extra),
                         None,
-                        (spell && ev.block_ctx.is_some()).then(|| observation.clone()),
+                        play.clone().filter(|_| spell),
                     );
                     // 休眠入场不触发点名系奥秘
                     if card_type.as_deref() == Some("MINION") && ev.dormant != Some(true) {
@@ -2752,7 +2780,7 @@ impl Tracker {
                             SecretTrigger::SpellPlayed,
                             None,
                             None,
-                            ev.block_ctx.as_ref().map(|_| observation.clone()),
+                            play,
                         );
                     }
                 }
@@ -3227,13 +3255,15 @@ impl Tracker {
     #[must_use]
     pub fn secret_ctx(&self) -> SecretTriggerCtx {
         let mut owner = 0;
-        let mut actor = 0;
+        let mut actor = Some(0);
         for (eid, m) in &self.cs.minions_in_play {
             if m.controller == self.cs.my_player_id {
                 // 动作方随从里剔除濒死（DAMAGE ≥ HEALTH，DEATHS 块在 PLAY 块之后才结算）与休眠的：
                 // 它们都不是奥秘的合法目标，算进去会把「需要我方有随从」的奥秘误排除（B2-17）
-                if !self.board_minion_is_dying_or_dormant(*eid) {
-                    actor += 1;
+                match self.board_minion_is_dying_or_dormant(*eid) {
+                    Some(false) => actor = actor.map(|n| n + 1),
+                    Some(true) => {}
+                    None => actor = None,
                 }
             } else {
                 owner += 1;
@@ -3255,7 +3285,7 @@ impl Tracker {
         SecretTriggerCtx {
             owner_minions_in_play: Some(owner),
             owner_board_occupancy: Some(owner_occupancy),
-            actor_minions_in_play: Some(actor),
+            actor_minions_in_play: actor,
             owner_hand_size: Some(self.cs.counts.opp_hand),
             actor_cards_played_this_turn: Some(self.cs.my_cards_played_this_turn),
             actor_cards_drawn_this_turn: Some(self.cs.my_cards_drawn_this_turn),
@@ -3265,13 +3295,16 @@ impl Tracker {
         }
     }
 
-    /// 场上随从已濒死（DAMAGE ≥ HEALTH）或休眠（B2-17）。血量未知时不下结论（按存活算）。
-    fn board_minion_is_dying_or_dormant(&self, entity_id: i64) -> bool {
-        let Some(b) = self.cs.board.get(&entity_id) else {
-            return false;
-        };
-        let dying = matches!((b.health, b.damage), (Some(h), Some(d)) if h > 0 && d >= h);
-        dying || b.flags.dormant
+    /// 场上随从已濒死（DAMAGE ≥ HEALTH）或休眠（B2-17）。血量未知时不下结论（按存活算）；
+    /// 重连快照没列出 DORMANT 的随从是否休眠未知（`None`）。
+    fn board_minion_is_dying_or_dormant(&self, entity_id: i64) -> Option<bool> {
+        let b = self.cs.board.get(&entity_id);
+        let dying = b
+            .is_some_and(|b| matches!((b.health, b.damage), (Some(h), Some(d)) if h > 0 && d >= h));
+        if dying || b.is_some_and(|b| b.flags.dormant) {
+            return Some(true);
+        }
+        (!self.cs.keywords_unlisted(entity_id)).then_some(false)
     }
 
     /// 新动作边界：把上一动作缓冲的排除落账（TS `beginSecretAction`）。
@@ -3281,12 +3314,12 @@ impl Tracker {
         }
         let pending = std::mem::take(&mut self.cs.pending_secret_elims);
         for p in pending {
-            if p.play.is_some() {
+            match p.play.as_ref().map(PlayTargetObservation::resolution) {
+                None => self.apply_secret_elimination(p),
+                Some(PlayResolution::Abandoned) => {}
                 // Nested actions are not the end of the owning spell's response
                 // window, even if an entire input batch already sealed it.
-                self.cs.pending_secret_elims.push(p);
-            } else {
-                self.apply_secret_elimination(p);
+                Some(_) => self.cs.pending_secret_elims.push(p),
             }
         }
     }
@@ -3296,25 +3329,55 @@ impl Tracker {
     /// consumed. Play inferences are only made on my turn, so on the opponent's
     /// turn a PLAY that is still unsealed never will be.
     pub(crate) fn settle_play_secret_elims(&mut self) {
+        self.settle_play_secret_elims_if(|_| true);
+    }
+
+    /// Batch completion is not an action boundary: a sealed PLAY nested in a
+    /// root action that is still open may yet be answered within that root.
+    /// Only the root PLAY itself is known to have ended once sealed.
+    pub(crate) fn settle_root_play_secret_elims(&mut self) {
+        let root = self.root_play_seq;
+        self.settle_play_secret_elims_if(|seq| seq.is_none() || seq == root);
+    }
+
+    fn settle_play_secret_elims_if(&mut self, root_ended: impl Fn(Option<i64>) -> bool) {
         let window_lost = !self.cs.game.my_turn;
         for p in std::mem::take(&mut self.cs.pending_secret_elims) {
-            match p.play.as_ref() {
-                Some(play) if play.get().is_some() => {
-                    if !play.countered() {
-                        self.apply_secret_elimination(p);
-                    }
-                }
-                Some(_) if window_lost => {}
+            let ended = root_ended(p.play_block_seq);
+            match p.play.as_ref().map(PlayTargetObservation::resolution) {
+                Some(PlayResolution::Sealed {
+                    countered: false, ..
+                }) if ended => self.apply_secret_elimination(p),
+                Some(PlayResolution::Sealed { .. }) if ended => {}
+                Some(PlayResolution::Abandoned) => {}
+                Some(PlayResolution::Pending) if window_lost => {}
                 _ => self.cs.pending_secret_elims.push(p),
             }
         }
     }
 
-    /// An opponent secret responded within the current root action. Earlier
-    /// root actions were settled at their boundaries, so everything still
-    /// pending belongs to the action the secret answered.
+    /// An opponent secret left play without a SecretTriggered event to place it.
     fn drop_responded_secret_elims(&mut self) {
         self.cs.pending_secret_elims.clear();
+    }
+
+    /// An opponent secret triggered in root action `root_block_seq`. A sealed
+    /// PLAY whose root action already ended was not answered by it and settles
+    /// first; everything else may have been answered and is dropped.
+    fn answer_opp_secret_trigger(&mut self, root_block_seq: i64) {
+        for p in std::mem::take(&mut self.cs.pending_secret_elims) {
+            let earlier_root = p.play_block_seq.is_some_and(|seq| root_block_seq > seq);
+            let sealed = matches!(
+                p.play.as_ref().map(PlayTargetObservation::resolution),
+                Some(PlayResolution::Sealed {
+                    countered: false,
+                    ..
+                })
+            );
+            if earlier_root && sealed {
+                self.apply_secret_elimination(p);
+            }
+        }
     }
 
     /// The parser restarts at a reconnect snapshot: a PLAY it had not sealed
@@ -3324,7 +3387,7 @@ impl Tracker {
         self.settle_spell_casts();
         if !self.cs.pending_spell_casts.is_empty() {
             self.cs.pending_spell_casts.clear();
-            self.cs.play_timeline.mark_cast_history_incomplete();
+            self.cs.play_timeline.mark_history_gap();
         }
         self.settle_play_secret_elims();
         self.cs.pending_secret_elims.clear();
@@ -3365,7 +3428,7 @@ impl Tracker {
         trigger: SecretTrigger,
         extra: Option<&SecretTriggerCtx>,
         require_in_play_entity_id: Option<i64>,
-        play: Option<PlayTargetObservation>,
+        play: Option<(PlayTargetObservation, Option<i64>)>,
     ) {
         if self.cs.active_secrets.is_empty() {
             return;
@@ -3409,11 +3472,13 @@ impl Tracker {
         if self.cs.pending_secret_elims.len() >= MAX_PENDING_CASTS {
             return;
         }
+        let (play, play_block_seq) = play.unzip();
         self.cs.pending_secret_elims.push(PendingSecretElim {
             ids: eliminated,
             targets,
             require_in_play_entity_id,
             play,
+            play_block_seq: play_block_seq.flatten(),
         });
     }
 
@@ -3908,7 +3973,7 @@ impl Tracker {
             // Missing BLOCK_END must not become a successful cast merely to
             // enforce the bound. Its unconfirmed aggregate remains excluded.
             self.cs.pending_spell_casts.remove(0);
-            self.cs.play_timeline.mark_cast_history_incomplete();
+            self.cs.play_timeline.mark_history_gap();
         }
         self.cs.pending_spell_casts.push(PendingSpellCast {
             card_id: ev.card_id.clone(),
@@ -3925,15 +3990,19 @@ impl Tracker {
     /// history, deck/hand movements and unrelated effects are never rolled back.
     pub(crate) fn settle_spell_casts(&mut self) {
         for play in std::mem::take(&mut self.cs.pending_spell_casts) {
-            if play.observation.get().is_none() {
-                if play.turn == self.cs.game.turn {
+            match play.observation.resolution() {
+                PlayResolution::Sealed { .. } => {}
+                // A PLAY never outlives its turn.
+                PlayResolution::Pending if play.turn == self.cs.game.turn => {
                     self.cs.pending_spell_casts.push(play);
-                } else {
-                    // A PLAY never outlives its turn: the outcome is lost and the
-                    // cast stays in the unconfirmed aggregate as unknown.
-                    self.cs.play_timeline.mark_cast_history_incomplete();
+                    continue;
                 }
-                continue;
+                // The outcome is lost: the cast stays in the unconfirmed
+                // aggregate as unknown.
+                PlayResolution::Pending | PlayResolution::Abandoned => {
+                    self.cs.play_timeline.mark_history_gap();
+                    continue;
+                }
             }
             let unconfirmed = if play.mine {
                 &mut self.cs.my_unconfirmed_spells
@@ -4388,9 +4457,8 @@ impl Tracker {
 }
 
 /// 实际 Power 输入必须有本实体 PLAY；从手牌被效果挂出的奥秘也不能算手动施放。
-/// 旧 JSON 事件没有块上下文，保留其 HAND→SECRET 兼容口径。
-fn is_play_move(ev: &ZoneEv) -> bool {
-    ev.from == "HAND" && (ev.being_played || (ev.to == "SECRET" && ev.block_ctx.is_none()))
+pub(super) fn is_play_move(ev: &ZoneEv) -> bool {
+    ev.from == "HAND" && ev.being_played
 }
 
 /// TS `GraveKind` 的字面量（墓地键 `${cardId}\0${kind}` 用）。
@@ -4479,6 +4547,20 @@ mod tests {
 :p=1
 :z=HAND";
 
+    /// 客户端内重连重打的 CREATE_GAME（第 3 回合我方回合），后接全量实体快照。
+    const RECREATE: &str = "CREATE_GAME
+    GameEntity EntityID=1
+        tag=CARDTYPE value=GAME
+        tag=TURN value=3
+        tag=STEP value=MAIN_ACTION
+    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+        tag=CONTROLLER value=1
+        tag=CARDTYPE value=PLAYER
+        tag=CURRENT_PLAYER value=1
+    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+        tag=CONTROLLER value=2
+        tag=CARDTYPE value=PLAYER";
+
     /// 施放 100 至公开法术区移动（尚无 BLOCK_END）。
     const CAST_OPEN: &str = ">PLAY 100 0\n@100 z=PLAY\n@100 z=GRAVEYARD";
 
@@ -4554,6 +4636,60 @@ mod tests {
         assert!(!batch.contains("EX1_287"), "{batch:?}");
     }
 
+    /// 对手奥秘触发：直接成块，或嵌在我方随从的触发块里。
+    const SECRET_TRIGGERS: [&str; 2] = [
+        "BLOCK_START BlockType=TRIGGER Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=1 cardId= player=2] EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 TriggerKeyword=SECRET
+    SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=1 cardId= player=2] CardID=EX1_295
+        tag=CONTROLLER value=2
+        tag=CARDTYPE value=SPELL
+        tag=ZONE value=SECRET
+    TAG_CHANGE Entity=[entityName=Ice Block id=50 zone=SECRET zonePos=1 cardId=EX1_295 player=2] tag=ZONE value=GRAVEYARD
+BLOCK_END",
+        "BLOCK_START BlockType=TRIGGER Entity=[entityName=M1 id=60 zone=PLAY zonePos=1 cardId=M1 player=1] EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 TriggerKeyword=TRIGGER_VISUAL
+    BLOCK_START BlockType=TRIGGER Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=1 cardId= player=2] EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 TriggerKeyword=SECRET
+        SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=50 zone=SECRET zonePos=1 cardId= player=2] CardID=EX1_295
+            tag=CONTROLLER value=2
+            tag=CARDTYPE value=SPELL
+            tag=ZONE value=SECRET
+        TAG_CHANGE Entity=[entityName=Ice Block id=50 zone=SECRET zonePos=1 cardId=EX1_295 player=2] tag=ZONE value=GRAVEYARD
+    BLOCK_END
+BLOCK_END",
+    ];
+
+    /// 同一段触发放在法术自己的 PLAY 块里是回应，放在 PLAY 封口之后的根块里不是。
+    #[test]
+    fn secret_trigger_root_decides_the_spell_inference() {
+        for trigger in SECRET_TRIGGERS {
+            for (log, answered) in [
+                (format!("{CAST_OPEN}\n{trigger}\n."), true),
+                (format!("{CAST_OPEN}\n.\n{trigger}"), false),
+            ] {
+                let [line, batch] = BOTH.map(|chunk| {
+                    let t = table(&log, chunk);
+                    (elims(&t, 51), t.cs.secret_triggers.get(&2).map(|s| s.len()))
+                });
+                assert_eq!(line, batch, "{log}");
+                let (elims, triggers) = batch;
+                assert_eq!(triggers, Some(1), "{log}");
+                assert_eq!(elims.contains("EX1_287"), !answered, "{log}\n{elims:?}");
+            }
+        }
+    }
+
+    /// 根动作里嵌套的施放，已封口而根动作未结束：同一根动作里的奥秘触发仍可能是在回应它；
+    /// 根动作结束后没有触发，就在下一个动作边界落定。
+    #[test]
+    fn nested_cast_waits_for_its_root_action() {
+        let nested = ">POWER 60 0\n>PLAY 100 0\n@100 z=PLAY\n@100 z=GRAVEYARD\n.";
+        let answered = format!("{nested}\n>TRIGGER 50 0 SECRET\n~50 KAR_004\n:z=GRAVEYARD\n.\n.");
+        let unanswered = format!("{nested}\n.\n>ATTACK 60 11\n.");
+        for (log, inferred) in [(answered, false), (unanswered, true)] {
+            let [line, batch] = BOTH.map(|chunk| elims(&table(&log, chunk), 51));
+            assert_eq!(line, batch, "{log}");
+            assert_eq!(batch.contains("EX1_287"), inferred, "{log}\n{batch:?}");
+        }
+    }
+
     #[test]
     fn unsealed_play_is_unknown_after_reconnect() {
         let reconnect = E::GameStart {
@@ -4591,6 +4727,97 @@ mod tests {
     }
 
     #[test]
+    fn unsealed_play_is_unknown_after_leaving_and_reconnecting() {
+        let [line, batch] = BOTH.map(|chunk| {
+            let mut t = table(CAST_OPEN, chunk);
+            t.on_scene(Some("GAMEPLAY".into()));
+            t.on_scene(Some("HUB".into()));
+            t.feed_power_events(
+                &[
+                    E::GameStart {
+                        synthesized: None,
+                        reconnect: Some(true),
+                        log_time: None,
+                    },
+                    E::LocalPlayer {
+                        player_id: 1,
+                        name: Some("Alice#111".into()),
+                    },
+                    E::Turn {
+                        turn: 3,
+                        current_player_id: 1,
+                    },
+                ],
+                false,
+                true,
+            );
+            (
+                t.cs.pending_spell_casts.len(),
+                t.cs.my_unconfirmed_spells.clone(),
+                t.spell_results_lost(true),
+            )
+        });
+        assert_eq!(line, batch);
+        let (pending, unconfirmed, lost) = batch;
+        assert_eq!(pending, 0);
+        assert_eq!(unconfirmed.get("FB"), Some(&1), "结果未知");
+        assert!(lost);
+    }
+
+    /// 手里有持有期 oracle 101 时施放 100，再嵌套到解析器块栈上限（64 层）：PLAY 被驱逐，再也封不了口。
+    fn abandoned_cast(chunk: usize) -> Tracker {
+        let log = format!(
+            "+101 TSC_087\n:t=M\n:p=1\n:z=HAND\n{CAST_OPEN}\n{}",
+            ">POWER 1 0\n".repeat(64)
+        );
+        table(&log, chunk)
+    }
+
+    #[test]
+    fn abandoned_cast_moves_to_the_unknown_bucket() {
+        let [line, batch] = BOTH.map(|chunk| {
+            let t = abandoned_cast(chunk);
+            (
+                t.cs.pending_spell_casts.len(),
+                t.cs.my_unconfirmed_spells.clone(),
+                t.spell_results_lost(true),
+                t.cs.play_timeline.has_gap(),
+            )
+        });
+        assert_eq!(line, batch);
+        let (pending, unconfirmed, lost, gap) = batch;
+        assert_eq!(pending, 0, "不等回合结束");
+        assert_eq!(unconfirmed.get("FB"), Some(&1));
+        assert!(lost && gap);
+    }
+
+    #[test]
+    fn abandoned_cast_voids_its_secret_inference() {
+        let [line, batch] = BOTH.map(|chunk| {
+            let t = abandoned_cast(chunk);
+            (
+                t.cs.pending_secret_elims.iter().any(|p| p.play.is_some()),
+                elims(&t, 51),
+            )
+        });
+        assert_eq!(line, batch);
+        assert!(!batch.0, "推断不滞留");
+        assert!(!batch.1.contains("EX1_287"), "{:?}", batch.1);
+    }
+
+    #[test]
+    fn abandoned_cast_leaves_held_history_incomplete() {
+        let [line, batch] = BOTH.map(|chunk| {
+            let t = abandoned_cast(chunk);
+            t.cs.held_spell_casts
+                .get(&101)
+                .map(|r| (r.spells.clone(), r.pending.len(), r.incomplete))
+        });
+        assert_eq!(line, batch);
+        assert_eq!(batch, Some((Vec::new(), 0, true)));
+    }
+
+    #[test]
     fn unsealed_play_is_unknown_once_its_turn_ends() {
         let log = format!("{CAST_OPEN}\n@1 TURN=4\n@3 CURRENT_PLAYER=1");
         let [line, batch] = BOTH.map(|chunk| {
@@ -4599,14 +4826,17 @@ mod tests {
                 t.cs.pending_spell_casts.len(),
                 t.cs.pending_secret_elims.iter().any(|p| p.play.is_some()),
                 t.cs.my_unconfirmed_spells.clone(),
-                t.cs.play_timeline.casts_truncated(),
+                (
+                    t.cs.play_timeline.complete(true),
+                    t.cs.play_timeline.has_gap(),
+                ),
             )
         });
         assert_eq!(line, batch);
         assert_eq!(batch.0, 0);
         assert!(!batch.1, "施法的推断不滞留");
         assert_eq!(batch.2.get("FB"), Some(&1), "结果未知");
-        assert!(batch.3);
+        assert_eq!(batch.3, (false, true), "施放历史有缺口");
     }
 
     #[test]
@@ -4658,18 +4888,8 @@ mod tests {
         power(
             &mut p,
             &mut t,
-            "CREATE_GAME
-    GameEntity EntityID=1
-        tag=CARDTYPE value=GAME
-        tag=TURN value=3
-        tag=STEP value=MAIN_ACTION
-    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
-        tag=CONTROLLER value=1
-        tag=CARDTYPE value=PLAYER
-        tag=CURRENT_PLAYER value=1
-    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
-        tag=CONTROLLER value=2
-        tag=CARDTYPE value=PLAYER
+            &format!(
+                "{RECREATE}
 +10 HERO_01
 :t=H
 :p=1
@@ -4684,11 +4904,12 @@ mod tests {
 :t=M
 :p=1
 :z=HAND
-@1 STEP=MAIN_ACTION",
+@1 STEP=MAIN_ACTION"
+            ),
             usize::MAX,
         );
         let keywords = t.cs.entity_keywords.get(&60).cloned().unwrap_or_default();
-        assert_eq!(keywords.get("DIVINE_SHIELD"), None, "{keywords:?}");
+        assert_ne!(keywords.get("DIVINE_SHIELD"), Some(&true), "{keywords:?}");
         assert_eq!(keywords.get("TAUNT"), Some(&true));
         let board = t.board_vm().expect("场上有随从");
         let minion = board
@@ -4729,5 +4950,229 @@ mod tests {
         t.feed_power_events(&[drawn], false, true);
         assert_eq!(t.cs.entity_cost.get(&70), None);
         assert!(t.cs.my_deck_model_tainted, "牌库里的牌变形了");
+    }
+
+    #[test]
+    fn turn_end_lands_a_finished_spell_inference() {
+        let log = format!(
+            "{CAST_OPEN}\n.\n@1 TURN=4\n@3 CURRENT_PLAYER=1\n>TRIGGER 50 0 SECRET\n~50 EX1_611\n:z=GRAVEYARD\n."
+        );
+        let [line, batch] = BOTH.map(|chunk| elims(&table(&log, chunk), 51));
+        assert_eq!(line, batch);
+        assert!(batch.contains("EX1_287"), "施法无响应：{batch:?}");
+    }
+
+    /// 圣盾随从 60 → 客户端内重连 → 快照只列 TAUNT：圣盾是未知，不是“没有”，也不回落到牌面。
+    #[test]
+    fn reconnect_snapshot_leaves_unlisted_keywords_unknown() {
+        let before = "@1 STEP=MAIN_READY
+@1 TURN=3
+@2 CURRENT_PLAYER=1
++60 K1
+:t=M
+:p=1
+:z=PLAY
+:TAUNT=1
+:DIVINE_SHIELD=1
++80 K1
+:t=M
+:p=1
+:z=HAND
+:TAUNT=1
+:DIVINE_SHIELD=1
++90
+:t=M
+:p=2
+:z=HAND
+@1 STEP=MAIN_ACTION";
+        let after = format!(
+            "{RECREATE}
++60 K1
+:t=M
+:p=1
+:z=PLAY
+:TAUNT=1
++80 K1
+:t=M
+:p=1
+:z=HAND
++90
+:t=M
+:p=2
+:z=HAND
+@1 STEP=MAIN_ACTION"
+        );
+        let read = |t: &Tracker| {
+            let hand = t
+                .deck_vm()
+                .and_then(|d| d.hand)
+                .and_then(|h| h.into_iter().find(|c| c.entity_id == Some(80)))
+                .map(|c| c.keywords);
+            let board = t
+                .board_vm()
+                .and_then(|b| b.mine.into_iter().find(|m| m.entity_id == Some(60)))
+                .map(|m| (m.keywords, m.divine_shield, m.taunt));
+            (
+                t.cs.keywords_unlisted(60),
+                hand,
+                board,
+                t.secret_ctx().actor_minions_in_play,
+                t.cs.entity_keywords.get(&90).cloned(),
+            )
+        };
+        let [line, batch] = BOTH.map(|chunk| {
+            let mut t = ready(Tracker::new(Box::new(MapCardsDb::from_cards([CardData {
+                mechanics: Some(vec!["TAUNT".into(), "DIVINE_SHIELD".into()]),
+                ..card("K1", 2, "MINION")
+            }]))));
+            let mut p = P::new();
+            t.feed_power_events(&header(&mut p), false, true);
+            t.feed_power_events(
+                &[E::LocalPlayer {
+                    player_id: 1,
+                    name: Some("Alice#111".into()),
+                }],
+                false,
+                true,
+            );
+            power(&mut p, &mut t, before, chunk);
+            let live = read(&t);
+            power(&mut p, &mut t, &after, chunk);
+            let redefined = read(&t);
+            power(&mut p, &mut t, "@80 TAUNT=1", chunk);
+            (live, redefined, read(&t).1)
+        });
+        assert_eq!(line, batch);
+        let (live, redefined, retagged) = batch;
+        let both = vec![
+            crate::types::UiText::key("marker.TAUNT"),
+            crate::types::UiText::key("marker.DIVINE_SHIELD"),
+        ];
+        assert_eq!(
+            live,
+            (
+                false,
+                Some(Some(both.clone())),
+                Some((Some(both), Some(true), Some(true))),
+                Some(1),
+                None
+            ),
+            "现场看到的完整定义照常"
+        );
+        let (unlisted, hand, board, actor, hidden) = redefined;
+        assert!(unlisted);
+        assert_eq!(hand, Some(None), "快照重新定义的公开手牌关键词未知");
+        assert_eq!(retagged, Some(None), "补发的 TAUNT 只是其中一部分");
+        assert_eq!(
+            board,
+            Some((None, None, Some(true))),
+            "关键词列表只知道一部分就不给；圣盾不显示"
+        );
+        assert_eq!(actor, None, "休眠与否未知，我方可作目标的随从数不出");
+        assert_eq!(hidden, None, "未公开的手牌不是完整定义");
+    }
+
+    /// 场上随从 60（嘲讽 + 圣盾）与手牌 80（嘲讽），之后取一个动作检查点（块序 7），
+    /// 再由快照重放把两者重新定义一次。
+    fn snapshot_redefined_after_checkpoint(chunk: usize) -> Tracker {
+        let mut t = ready(Tracker::new(Box::new(MapCardsDb::from_cards([card(
+            "K1", 2, "MINION",
+        )]))));
+        let mut p = P::new();
+        t.feed_power_events(&header(&mut p), false, true);
+        t.feed_power_events(
+            &[E::LocalPlayer {
+                player_id: 1,
+                name: Some("Alice#111".into()),
+            }],
+            false,
+            true,
+        );
+        power(
+            &mut p,
+            &mut t,
+            "@1 STEP=MAIN_READY
+@1 TURN=3
+@2 CURRENT_PLAYER=1
++60 K1
+:t=M
+:p=1
+:z=PLAY
+:TAUNT=1
+:DIVINE_SHIELD=1
++80 K1
+:t=M
+:p=1
+:z=HAND
+:TAUNT=1
+@1 STEP=MAIN_ACTION",
+            chunk,
+        );
+        let checkpoint = E::ActionCheckpoint {
+            entity_id: 80,
+            block_seq: 7,
+        };
+        let redefined = [(60, "PLAY"), (80, "HAND")].map(|(id, to)| {
+            let mut ev = zone(id, "K1", 1, "CREATED", to);
+            if let E::Zone {
+                synthesized_snapshot,
+                ..
+            } = &mut ev
+            {
+                *synthesized_snapshot = Some(true);
+            }
+            ev
+        });
+        t.feed_power_events(&[checkpoint], false, true);
+        t.feed_power_events(&redefined, false, true);
+        t
+    }
+
+    #[test]
+    fn rollback_restores_partial_keywords_with_the_keyword_table() {
+        let [line, batch] = BOTH.map(|chunk| {
+            let mut t = snapshot_redefined_after_checkpoint(chunk);
+            let redefined = (t.cs.keywords_unlisted(60), t.cs.keywords_unlisted(80));
+            t.feed_power_events(&[E::ActionRollback { block_seq: 7 }], false, true);
+            (
+                redefined,
+                t.cs.keywords_unlisted(60),
+                t.cs.entity_keywords.get(&60).cloned(),
+            )
+        });
+        assert_eq!(line, batch);
+        let (redefined, unlisted, keywords) = batch;
+        assert_eq!(redefined, (true, true));
+        assert!(!unlisted, "回到快照之前");
+        let keywords = keywords.unwrap_or_default();
+        assert_eq!(
+            (keywords.get("TAUNT"), keywords.get("DIVINE_SHIELD")),
+            (Some(&true), Some(&true))
+        );
+    }
+
+    #[test]
+    fn leaving_or_transforming_forgets_partial_keywords_with_the_keyword_table() {
+        let [line, batch] = BOTH.map(|chunk| {
+            let mut t = snapshot_redefined_after_checkpoint(chunk);
+            assert!(t.cs.keywords_unlisted(60) && t.cs.keywords_unlisted(80));
+            let mut transformed = zone(80, "K2", 1, "HAND", "HAND");
+            if let E::Zone {
+                identity_changed, ..
+            } = &mut transformed
+            {
+                *identity_changed = Some(true);
+            }
+            let died = zone(60, "K1", 1, "PLAY", "GRAVEYARD");
+            t.feed_power_events(&[died, transformed], false, true);
+            [60, 80].map(|id| {
+                (
+                    t.cs.keywords_unlisted(id),
+                    t.cs.entity_keywords.contains_key(&id),
+                )
+            })
+        });
+        assert_eq!(line, batch);
+        assert_eq!(batch, [(false, false); 2]);
     }
 }

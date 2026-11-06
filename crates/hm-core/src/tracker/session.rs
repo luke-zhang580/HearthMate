@@ -25,7 +25,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::events::{DiscoverChoice, PlayTargetObservation};
+use crate::events::{DiscoverChoice, PlayResolution, PlayTargetObservation};
 use crate::types::{DeckKnownSource, DeckPosition, GameVM, OppHandOrigin};
 
 use super::model::{DeckEntry, EffectEntry, GraveEntry, PlayTimeline};
@@ -98,14 +98,21 @@ impl Clone for HeldSpellCast {
 impl HeldSpellCasts {
     pub(crate) fn settle(&mut self, cap: Option<usize>) {
         // Preserve cast order even when a nested PLAY finishes before its parent.
-        while self
-            .pending
-            .first()
-            .is_some_and(|p| p.observation.get().is_some())
-        {
-            let play = self.pending.remove(0);
-            if !play.observation.countered() && !cap.is_some_and(|c| self.spells.len() >= c) {
-                self.spells.push(play.card_id);
+        while let Some(play) = self.pending.first() {
+            match play.observation.resolution() {
+                PlayResolution::Pending => break,
+                // Whether it succeeded is never known, and later casts cannot be
+                // ordered after an unknown one.
+                PlayResolution::Abandoned => {
+                    self.pending.clear();
+                    self.incomplete = true;
+                }
+                PlayResolution::Sealed { countered, .. } => {
+                    let play = self.pending.remove(0);
+                    if !countered && !cap.is_some_and(|c| self.spells.len() >= c) {
+                        self.spells.push(play.card_id);
+                    }
+                }
             }
         }
         if cap.is_some_and(|c| self.spells.len() >= c) {
@@ -250,6 +257,9 @@ pub struct PendingSecretElim {
     pub targets: Vec<i64>,
     pub require_in_play_entity_id: Option<i64>,
     pub(crate) play: Option<PlayTargetObservation>,
+    /// 打出这次移动所在的最内层块。块序号单调递增：奥秘触发的根块序号比它大，说明打出所在的
+    /// 根动作已经结束；不大于它则仍在同一根动作里。`None` = 不知道，任何对手奥秘触发都作废。
+    pub(crate) play_block_seq: Option<i64>,
 }
 
 impl Clone for PendingSecretElim {
@@ -259,6 +269,7 @@ impl Clone for PendingSecretElim {
             targets: self.targets.clone(),
             require_in_play_entity_id: self.require_in_play_entity_id,
             play: self.play.as_ref().map(PlayTargetObservation::detached),
+            play_block_seq: self.play_block_seq,
         }
     }
 }
@@ -405,8 +416,14 @@ pub struct ConstructedSession {
     pub my_hand_gained: IndexMap<i64, HandGained>,
     pub my_hand: IndexMap<i64, String>,
     /// Explicit HAND/PLAY keyword values, including removals; cleared when the entity leaves
-    /// HAND/PLAY or changes identity.
+    /// HAND/PLAY or changes identity. A reconnect snapshot that redefines a known entity
+    /// replaces them with its tags and enters [`Self::partial_keywords`]. Only remove entries
+    /// through [`Self::forget_keywords`].
     pub entity_keywords: IndexMap<i64, IndexMap<String, bool>>,
+    /// 由重连快照重新定义的公开实体。快照不打印值为 0 的标签：`entity_keywords` 里预置的 `false`
+    /// 只挡住牌面回落，不代表“没有”；能确定的只有之后补发的 `true` 和沉默。与 `entity_keywords`
+    /// 的条目同生同灭。
+    pub partial_keywords: IndexSet<i64>,
     pub held_spell_casts: IndexMap<i64, HeldSpellCasts>,
     pub reconnect_held_replay: IndexSet<i64>,
     /// 合成重连时对手手牌来源快照。
@@ -627,8 +644,10 @@ pub struct ConstructedSession {
     /// 由它们派生的「本局施放法术」类计数（法术总数 / 神圣 / 奥秘）扣掉这部分（B2-15）。
     pub my_countered_played: IndexMap<String, i64>,
     pub opp_countered_played: IndexMap<String, i64>,
-    /// Accepted spells whose PLAY outcome is not yet known. They are still
-    /// played cards, but neither successful casts nor confirmed countered casts.
+    /// Accepted spells whose PLAY outcome is not known: still in flight, or abandoned
+    /// because the outcome can never be observed (turn ended or parser restarted before
+    /// the PLAY closed). They are still played cards, but neither successful casts nor
+    /// confirmed countered casts.
     pub(crate) my_unconfirmed_spells: IndexMap<String, i64>,
     pub(crate) opp_unconfirmed_spells: IndexMap<String, i64>,
     pub(crate) pending_spell_casts: Vec<PendingSpellCast>,
@@ -696,12 +715,27 @@ impl KindredLog {
 // | --- | --- | --- | --- |
 // | `bg_seen_races` / `bg_available_races` | `IndexSet<String>` | `BTreeSet<String>` | 进 `BgVM.seenRaces` 时 TS 侧要排序，码点序直接由容器给出 |
 // | 阶段（B3-03） | 无 | `bg_in_combat` 按 GameEntity `TURN` 奇偶切换 | 不再依赖「我方回合开始 / 结束」，tracker 的 `game.my_turn` 与战棋阶段互不牵连 |
-// | `bg_sim_result` / `bg_sim_unsupported_reason` / `bg_sim_unknown_inputs` / `bg_sim_tiers` / `bg_duo_data_ready` / `bg_global_counts`、`BgHeroPower.exhausted` | 有 | 无 | 战斗模拟不移植（规格 §0.1），这些字段本就没有读点 |
+// | `bg_sim_result` / `bg_sim_unsupported_reason` / `bg_sim_unknown_inputs` / `bg_sim_tiers` / `bg_duo_data_ready` / `bg_global_counts`、`BgHeroPower.exhausted` | 有 | 无 | 战斗模拟不移植，这些字段本就没有读点 |
 pub use crate::bg::session::{BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession};
 
 impl ConstructedSession {
-    /// Printed abilities are not evidence of an active board/hero effect.
+    /// 实体的关键词是否只有一部分已知（见 [`Self::partial_keywords`]）。
+    #[must_use]
+    pub fn keywords_unlisted(&self, entity: i64) -> bool {
+        self.partial_keywords.contains(&entity)
+    }
+
+    pub(super) fn forget_keywords(&mut self, entity: i64) {
+        self.entity_keywords.shift_remove(&entity);
+        self.partial_keywords.shift_remove(&entity);
+    }
+
+    /// Printed abilities are not evidence of an active board/hero effect. A partly known
+    /// set gives `None`: listing only the known keywords would read as the whole set.
     pub fn current_keywords(&self, entity: i64) -> Option<Vec<crate::types::UiText>> {
+        if self.keywords_unlisted(entity) {
+            return None;
+        }
         let values = self.entity_keywords.get(&entity)?;
         let mut marks = Vec::new();
         crate::markers::apply_keyword_overrides(&mut marks, Some(values));

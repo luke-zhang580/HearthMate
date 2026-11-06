@@ -4,6 +4,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::cards_db::{CardData, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
+use crate::events::PlayResolution;
 use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectRule};
 use crate::types::{
     DeckKnownCardVM, DeckPosition, DeckPositionNamed, EffectKind, EffectVM, GameVM, GraveKind,
@@ -103,7 +104,8 @@ impl PlayTimeline {
         truncated
     }
 
-    /// 缺口之后的记录（缺口前的记录不能确定「最后一张」）。
+    /// 缺口之后的记录（缺口前的记录不能确定「最后一张」）。目标为 `None` 的施放结果未知：
+    /// 可能成功也可能被反制，不是成功施放的凭据。
     pub(super) fn records(
         &self,
         casts: bool,
@@ -111,8 +113,14 @@ impl PlayTimeline {
         self.casts
             .iter()
             .skip(self.cast_floor)
-            .filter(move |entry| casts && !entry.target.countered())
-            .map(|entry| (&entry.play, entry.target.get()))
+            .filter(move |_| casts)
+            .filter_map(|entry| match entry.target.resolution() {
+                PlayResolution::Sealed {
+                    countered: true, ..
+                } => None,
+                PlayResolution::Sealed { target, .. } => Some((&entry.play, Some(target))),
+                PlayResolution::Pending | PlayResolution::Abandoned => Some((&entry.play, None)),
+            })
             .chain(
                 self.played
                     .iter()
@@ -122,9 +130,18 @@ impl PlayTimeline {
             )
     }
 
-    /// 自开局以来的记录齐全：没有溢出丢弃，也没有缺口。
+    /// 自开局以来的记录齐全：没有溢出丢弃，也没有缺口；施放历史里也没有再也封不了口的 PLAY。
     pub(super) fn complete(&self, casts: bool) -> bool {
-        self.dropped_turn(casts).is_none() && self.gap == HistoryGap::None
+        self.dropped_turn(casts).is_none()
+            && self.gap == HistoryGap::None
+            && !(casts && self.abandoned_cast(None))
+    }
+
+    fn abandoned_cast(&self, turn: Option<i64>) -> bool {
+        self.casts.iter().skip(self.cast_floor).any(|entry| {
+            turn.is_none_or(|turn| entry.play.turn == turn)
+                && entry.target.resolution() == PlayResolution::Abandoned
+        })
     }
 
     /// 回合 `turn` 的全部记录都在：溢出丢弃与缺口都止于更早的回合。
@@ -137,17 +154,12 @@ impl PlayTimeline {
         self.dropped_turn(casts)
             .max(gap)
             .is_none_or(|floor| turn > floor)
+            && !(casts && self.abandoned_cast(Some(turn)))
     }
 
     /// 本局历史有缺口：缺口期间的打出 / 施放不在任何聚合计数里。
     pub(super) fn has_gap(&self) -> bool {
         self.gap != HistoryGap::None
-    }
-
-    /// 施放历史不完整（溢出丢弃或缺口），即 `!complete(true)`。
-    #[cfg(test)]
-    pub(super) fn casts_truncated(&self) -> bool {
-        !self.complete(true)
     }
 
     fn dropped_turn(&self, casts: bool) -> Option<i64> {
@@ -158,10 +170,10 @@ impl PlayTimeline {
         }
     }
 
-    /// 标记打出与施放历史的缺口（三条重连路径；待定施法溢出时同样调用，
+    /// 标记打出与施放历史的缺口（三条重连路径；施放结果丢失或待定施法溢出时同样调用，
     /// 那时打出记录本身并未缺失，按缺口处理只会更保守）。缺口回合由之后
     /// 观测到的第一个回合号确定（[`PlayTimeline::observe_turn`]）。
-    pub(super) fn mark_cast_history_incomplete(&mut self) {
+    pub(super) fn mark_history_gap(&mut self) {
         self.played_floor = self.played.len();
         self.cast_floor = self.casts.len();
         self.gap = HistoryGap::Pending;
@@ -311,21 +323,6 @@ pub fn unsupported_game_mode(game_type: Option<&str>) -> Option<UnsupportedMode>
         return Some(UnsupportedMode::Duos);
     }
     is_mercenaries_type(game_type).then_some(UnsupportedMode::Mercenaries)
-}
-
-/// 战棋英雄有效生命（TS `bgTagEffectiveHealth`）。
-#[must_use]
-pub fn bg_tag_effective_health(
-    health: i64,
-    damage: i64,
-    armor: i64,
-    health_known: bool,
-) -> Option<i64> {
-    if !health_known || health <= 0 {
-        return None;
-    }
-    let effective = health - damage + armor;
-    (effective > 0).then_some(effective)
 }
 
 /// 战绩是否落库（TS `shouldPersistMatch`）。
@@ -479,11 +476,6 @@ impl DeckIndex {
 
     pub fn get_mut(&mut self, dbf: i64) -> Option<&mut DeckEntry> {
         self.map.get_mut(&dbf)
-    }
-
-    #[must_use]
-    pub fn has(&self, dbf: i64) -> bool {
-        self.map.contains_key(&dbf)
     }
 
     pub fn values(&self) -> impl Iterator<Item = &DeckEntry> {
@@ -640,9 +632,9 @@ pub fn known_at_deck_edge(
 #[cfg(test)]
 mod tests {
     use super::{
-        bg_tag_effective_health, effect_kind_order, grave_kind_order, is_unrecorded_game_type,
-        replay_deck_history, schools_to_list, should_persist_match, sideboard_remaining,
-        unsupported_game_mode, GraveEntry, PlayTimeline, ReplayPath,
+        effect_kind_order, grave_kind_order, is_unrecorded_game_type, replay_deck_history,
+        schools_to_list, should_persist_match, sideboard_remaining, unsupported_game_mode,
+        GraveEntry, PlayTimeline, ReplayPath,
     };
     use crate::events::PlayTargetObservation;
     use crate::types::{EffectKind, GraveKind, MatchSide, MatchTimelinePlay, UnsupportedMode};
@@ -667,7 +659,7 @@ mod tests {
         assert!(!t.complete(false) && !t.has_gap());
         assert!(!t.turn_complete(false, 1) && t.turn_complete(false, 2));
 
-        t.mark_cast_history_incomplete();
+        t.mark_history_gap();
         assert!(t.has_gap() && !t.turn_complete(true, 9), "缺口回合未观测");
         assert_eq!(
             t.records(false).count(),
@@ -682,12 +674,38 @@ mod tests {
         assert_eq!(t.records(true).count(), 1);
         assert!(!t.complete(true), "有过缺口的历史不再齐全");
 
-        t.mark_cast_history_incomplete();
+        t.mark_history_gap();
         record(&mut t, 8, false);
         assert!(
             !t.turn_complete(false, 8) && t.turn_complete(false, 9),
             "缺口后的第一条记录给出缺口回合的上界"
         );
+    }
+
+    #[test]
+    fn abandoned_cast_is_unknown_and_leaves_its_turn_incomplete() {
+        let mut t = PlayTimeline::default();
+        record(&mut t, 4, true);
+        let abandoned = PlayTargetObservation::pending(crate::events::PlayTarget::NoTarget);
+        let play = MatchTimelinePlay {
+            turn: 5,
+            side: MatchSide::Me,
+            card_id: "Y".into(),
+            name: "Y".into(),
+        };
+        t.record(play, true, abandoned.clone(), 9);
+        abandoned.abandon();
+        let targets: Vec<_> = t
+            .records(true)
+            .map(|(p, target)| (p.turn, target))
+            .collect();
+        assert_eq!(
+            targets,
+            [(4, Some(crate::events::PlayTarget::Unknown)), (5, None)]
+        );
+        assert!(!t.complete(true) && t.complete(false));
+        assert!(t.turn_complete(true, 4) && !t.turn_complete(true, 5));
+        assert!(!t.has_gap(), "打出记录本身没有缺失");
     }
 
     #[test]
@@ -714,14 +732,6 @@ mod tests {
             Some(UnsupportedMode::Duos)
         );
         assert_eq!(unsupported_game_mode(Some("GT_BATTLEGROUNDS_DUO")), None);
-    }
-
-    #[test]
-    fn bg_effective_health_hides_unknown_and_dead() {
-        assert_eq!(bg_tag_effective_health(30, 5, 2, true), Some(27));
-        assert_eq!(bg_tag_effective_health(30, 40, 0, true), None);
-        assert_eq!(bg_tag_effective_health(30, 0, 0, false), None);
-        assert_eq!(bg_tag_effective_health(0, 0, 5, true), None);
     }
 
     #[test]

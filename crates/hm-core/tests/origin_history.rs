@@ -12,10 +12,12 @@
 use std::path::PathBuf;
 
 use hm_core::cards_db::CardData;
+use hm_core::deckstring::{encode_deckstring, DeckDefinition};
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario;
+use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 
 fn rules() -> RuleSet {
@@ -67,12 +69,24 @@ fn local() -> PowerEvent {
 }
 
 fn start() -> (Tracker, PowerLogParser) {
-    let mut t = scenario::ready(scenario::empty(cards()).with_rules(Box::new(rules())));
+    let mut t = scenario::ready(
+        scenario::empty(cards())
+            .with_rules(Box::new(rules()))
+            .with_deckstring(Box::new(HmDeckstring)),
+    );
     let mut p = PowerLogParser::new();
     let head = scenario::header(&mut p);
     t.feed_power_events(&head, false, true);
     t.feed_power_events(&[local()], false, true);
     (t, p)
+}
+
+fn pool_ids(t: &Tracker, query: &str) -> Option<Vec<String>> {
+    scenario::pool_cards(t, query).map(|cards| {
+        let mut ids: Vec<String> = cards.into_iter().map(|c| c.card_id).collect();
+        ids.sort();
+        ids
+    })
 }
 
 /// 依次喂入各段脚本，每段之后核对该段的期望。期望里空串是「确定没有候选」，
@@ -83,11 +97,7 @@ fn check(steps: &[(&str, &[(&str, &str)])]) {
         for (n, (script, wants)) in steps.iter().enumerate() {
             scenario::power(&mut p, &mut t, script, chunk);
             for (query, want) in *wants {
-                let got = scenario::pool_cards(&t, query).map(|cards| {
-                    let mut ids: Vec<String> = cards.into_iter().map(|c| c.card_id).collect();
-                    ids.sort();
-                    ids
-                });
+                let got = pool_ids(&t, query);
                 let want = (*want != "?").then(|| {
                     let mut ids: Vec<String> = want.split_whitespace().map(str::to_owned).collect();
                     ids.sort();
@@ -138,6 +148,11 @@ fn summon(id: i64) -> String {
     format!(">PLAY {id} 0\n@{id} z=PLAY\n.\n")
 }
 
+/// 打出后在块内被反制（CANT_PLAY 别名），进坟场。
+fn countered(id: i64) -> String {
+    format!(">PLAY {id} 0\n@{id} z=PLAY\n@{id} CANT_PLAY=1\n@{id} z=GRAVEYARD\n.\n")
+}
+
 /// 对手打出隐藏手牌：PLAY 块内 SHOW_ENTITY 带 ZONE=PLAY 揭示身份，`tags` 是揭示时的附加标签。
 fn opp_play(id: i64, card_id: &str, card_type: &str, tags: &str) -> String {
     let leave = if card_type == "S" {
@@ -176,10 +191,9 @@ fn second_player_coin_joins_the_spell_history() {
 #[test]
 fn coin_kept_in_hand_or_countered_is_not_history() {
     let kept = opening(1, "") + SOURCES + &generate(80, 1, &[(90, "S_GEN", "S")]) + &cast(90);
-    let countered = ">PLAY 70 0\n@70 z=PLAY\n@70 CANT_PLAY=1\n@70 z=GRAVEYARD\n.\n";
     check(&[
         (&kept, &[("RLK_803", "S_GEN")]),
-        (countered, &[("RLK_803", "S_GEN")]),
+        (&countered(70), &[("RLK_803", "S_GEN")]),
     ]);
 }
 
@@ -243,7 +257,7 @@ fn copies_and_returned_entities_are_judged_per_entity() {
 
 #[test]
 fn stolen_or_returned_starting_cards_stay_unknown() {
-    // Q13.1 待裁定：我方偷来对手的起始手牌并打出。
+    // `card-support-questions.md` Q13.1 待核实：我方偷来对手的起始手牌并打出。
     let stolen = opening(1, "") + "@20 CONTROLLER=1\n~20 M_OPP\n:t=M\n" + &summon(20);
     check(&[(&stolen, &[("TTN_481", "?"), ("^TTN_481", "")])]);
     // 对手偷走我方起始手牌并打出，控制权回到我方后回手再打：两侧都未知。
@@ -253,6 +267,53 @@ fn stolen_or_returned_starting_cards_stay_unknown() {
         + "@5 CONTROLLER=1\n@5 z=HAND\n"
         + &summon(5);
     check(&[(&returned, &[("TTN_481", "?"), ("^TTN_481", "?")])]);
+}
+
+#[test]
+fn control_round_trips_without_a_zone_move_stay_unknown() {
+    // 场上的起始恶魔被借走又还回，回手后原主再打出；手里的起始法术被偷走又还回，偷的一方没打出。
+    let borrowed = opening(1, "~6 D_INIT\n:t=M\n:z=HAND\n")
+        + &summon(6)
+        + "@6 CONTROLLER=2\n@6 CONTROLLER=1\n@6 z=HAND\n"
+        + &summon(6);
+    check(&[(
+        &borrowed,
+        &[("TTN_481", "?"), ("GDB_128", "?"), ("RLK_803", "")],
+    )]);
+    let returned = opening(1, "") + "@4 CONTROLLER=2\n@4 CONTROLLER=1\n" + &cast(4);
+    check(&[(
+        &returned,
+        &[("RLK_803", "?"), ("TTN_481", ""), ("GDB_128", "")],
+    )]);
+}
+
+#[test]
+fn unsealed_minion_play_keeps_the_pool_unknown_until_block_end() {
+    let open = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "M_GEN", "M")])
+        + ">PLAY 90 0\n@90 z=PLAY\n";
+    check(&[
+        (&open, &[("TTN_481", "?"), ("RLK_803", "?")]),
+        (".\n", &[("TTN_481", "M_GEN"), ("RLK_803", "")]),
+    ]);
+}
+
+#[test]
+fn a_minion_play_missing_its_block_end_stays_unknown() {
+    let base =
+        opening(1, "") + SOURCES + &generate(80, 1, &[(90, "M_GEN", "M"), (91, "S_GEN", "S")]);
+    // 外层漏块尾：之后的动作都是内层
+    let unclosed = base.clone() + ">PLAY 90 0\n@90 z=PLAY\n" + &cast(91);
+    check(&[(&unclosed, &[("TTN_481", "?"), ("RLK_803", "?")])]);
+    // 外层帧被 64 层挤掉：解析器趁帧还在时发出挂起的入场，句柄按未知封口。这次打出记在历史里、
+    // 结果未知，随从族查不出；之后顶层施放的法术历史仍完整
+    let evicted = base
+        + ">PLAY 90 0\n@90 z=PLAY\n"
+        + &">POWER 80 0\n".repeat(64)
+        + &".\n".repeat(64)
+        + &cast(91);
+    check(&[(&evicted, &[("TTN_481", "?"), ("RLK_803", "S_GEN")])]);
 }
 
 #[test]
@@ -276,7 +337,7 @@ fn countered_plays_are_not_successful_history() {
     let script = opening(1, "")
         + SOURCES
         + &generate(80, 1, &[(90, "S_GEN", "S"), (91, "S_ALT", "S")])
-        + ">PLAY 90 0\n@90 z=PLAY\n@90 CANT_PLAY=1\n@90 z=GRAVEYARD\n.\n"
+        + &countered(90)
         + ">PLAY 91 0\n@91 z=PLAY\n>TRIGGER 81 0\n@91 231=1\n.\n@91 z=GRAVEYARD\n.\n"
         + &cast(70);
     check(&[(&script, &[("RLK_803", "GAME_005")])]);
@@ -439,4 +500,173 @@ fn each_family_applies_its_own_type_race_and_self_rule() {
             ("RLK_803", "S_GEN"),
         ],
     )]);
+}
+
+#[test]
+fn a_countered_replay_keeps_the_earlier_success() {
+    // 设计 7-9：同一实体先成功打出、回手后再次打出被反制，第一次仍是成功历史。
+    let script = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "M_GEN", "M"), (91, "S_GEN", "S")])
+        + &summon(90)
+        + "@90 z=HAND\n"
+        + &countered(90)
+        + &cast(91)
+        + "@91 z=HAND\n"
+        + &countered(91);
+    check(&[(&script, &[("TTN_481", "M_GEN"), ("RLK_803", "S_GEN")])]);
+}
+
+#[test]
+fn a_late_creator_does_not_rewrite_an_unknown_play() {
+    // 设计 7-9：生成时没有 CREATOR 的牌打出记为来源未知；之后补上 CREATOR 只影响以后的打出，
+    // 旧记录仍未知。
+    let made = opening(1, "") + SOURCES + ">POWER 80 0\n+90 M_GEN\n:p=1\n:t=M\n:z=HAND\n.\n";
+    check(&[
+        (&(made.clone() + &summon(90)), &[("TTN_481", "?")]),
+        ("@90 CREATOR=80\n@90 z=HAND\n", &[("TTN_481", "?")]),
+        (&summon(90), &[("TTN_481", "?"), ("RLK_803", "")]),
+    ]);
+    // 对照：CREATOR 先于第一次打出到达，这次打出就是生成牌。
+    check(&[(
+        &(made + "@90 CREATOR=80\n" + &summon(90)),
+        &[("TTN_481", "M_GEN")],
+    )]);
+}
+
+#[test]
+fn rewind_restores_origin_facts_and_skips_reverse_moves() {
+    // 设计 7-11 / 清单 C-7：被撤销的动作里手牌 90 变形并洗回牌库；回溯后来源事实随动作一起还原，
+    // GAME_RESET 内的反向区移动不留记录，再打出 90 仍是生成牌。
+    let script = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "M_GEN", "M"), (91, "S_GEN", "S")])
+        + ">PLAY 91 0\n@91 z=PLAY\n>POWER 91 0\n!90 D_GEN\n:t=M\n@90 z=DECK\n.\n@91 z=GRAVEYARD\n.\n";
+    let reset = ">GAME_RESET 91 0\n@90 z=HAND\n@91 z=HAND\n.\n";
+    check(&[
+        (&script, &[("RLK_803", "S_GEN"), ("TTN_481", "")]),
+        (reset, &[("RLK_803", ""), ("TTN_481", "")]),
+        (&summon(90), &[("TTN_481", "M_GEN"), ("GDB_128", "")]),
+    ]);
+    // 对照：不回溯时变形过的 90 再抽回打出，来源未知。
+    let kept = script + "~90 D_GEN\n:t=M\n:z=HAND\n" + &summon(90);
+    check(&[(&kept, &[("TTN_481", "?"), ("GDB_128", "?")])]);
+}
+
+#[test]
+fn effect_moves_out_of_hand_are_not_plays() {
+    // 设计 7-10：效果把手牌拉上场、把手牌挂成奥秘，都不是成功打出。
+    let script = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "M_GEN", "M"), (91, "S_GEN", "S")])
+        + ">POWER 80 0\n@90 z=PLAY\n@91 z=SECRET\n.\n";
+    check(&[(&script, &[("TTN_481", ""), ("RLK_803", "")])]);
+}
+
+#[test]
+fn initial_controller_and_landing_side() {
+    // 设计 7-3：起始牌的控制者只认定义收尾时的值；定义时为 0、之后才变正值的牌来源未知。
+    for (tags, want) in [(":p=0\n:p=1\n", ""), (":p=0\n@23 CONTROLLER=1\n", "?")] {
+        let deck = format!("+23\n:z=DECK\n{tags}>TRIGGER");
+        let script = opening(1, "").replacen(">TRIGGER", &deck, 1)
+            + "~23 M_INIT\n:t=M\n:z=HAND\n"
+            + &summon(23);
+        check(&[(&script, &[("TTN_481", want)])]);
+    }
+    // 打到对方场上的随从仍记在打出方名下。
+    let across = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "M_GEN", "M")])
+        + ">PLAY 90 0\n@90 CONTROLLER=2\n@90 z=PLAY\n.\n"
+        + ">PLAY 5 0\n@5 CONTROLLER=2\n@5 z=PLAY\n.\n";
+    check(&[(&across, &[("TTN_481", "M_GEN"), ("^TTN_481", "")])]);
+}
+
+#[test]
+fn opponent_copies_are_judged_apart_from_the_starting_card() {
+    // 设计 7-1 对手侧：对手起始牌 20 与对手生成的同名复制 90 各按实体判定。
+    let starting = opening(1, "") + SOURCES + &opp_play(20, "M_OPP", "M", "");
+    let copy = generate(81, 2, &[(90, "", "")]) + &opp_play(90, "M_OPP", "M", ":CREATOR=81\n");
+    check(&[
+        (&starting, &[("^TTN_481", "")]),
+        (&copy, &[("^TTN_481", "M_OPP"), ("TTN_481", "")]),
+    ]);
+}
+
+#[test]
+fn setaside_round_trips_keep_the_birth() {
+    // 设计 7-5：起始手牌、生成手牌、起始牌库牌经 SETASIDE 往返后仍按原出身判定。
+    let script = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "M_GEN", "M")])
+        + "@5 z=SETASIDE\n@5 z=HAND\n"
+        + &summon(5)
+        + "@90 z=SETASIDE\n@90 z=HAND\n"
+        + &summon(90)
+        + "@6 z=SETASIDE\n@6 z=DECK\n~6 D_INIT\n:t=M\n:z=HAND\n"
+        + &summon(6);
+    check(&[(&script, &[("TTN_481", "M_GEN"), ("GDB_128", "")])]);
+}
+
+#[test]
+fn switching_the_selected_deck_leaves_history_alone() {
+    // 设计 7-12：来源历史只看本局日志；局中选中、清除一副列有生成牌的卡组都不改变候选。
+    let deck = DeckDefinition {
+        format: 2,
+        heroes: vec![637],
+        cards: vec![(9102, 1), (9202, 1)],
+        sideboards: Vec::new(),
+    };
+    let code = encode_deckstring(&deck).expect("编码卡组码");
+    let script = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "S_GEN", "S"), (91, "M_GEN", "M")])
+        + &cast(90)
+        + &summon(91);
+    let want = |id: &str| Some(vec![id.to_owned()]);
+    for chunk in [1, usize::MAX] {
+        let (mut t, mut p) = start();
+        scenario::power(&mut p, &mut t, &script, chunk);
+        let pools = |t: &Tracker| [pool_ids(t, "RLK_803"), pool_ids(t, "TTN_481")];
+        assert_eq!(pools(&t), [want("S_GEN"), want("M_GEN")], "chunk {chunk}");
+        t.set_active_deck(&code).expect("导入卡组码");
+        assert_eq!(pools(&t), [want("S_GEN"), want("M_GEN")], "chunk {chunk}");
+        t.clear_manual_deck();
+        assert_eq!(pools(&t), [want("S_GEN"), want("M_GEN")], "chunk {chunk}");
+    }
+}
+
+#[test]
+fn enchantments_do_not_fill_the_entity_ledger() {
+    // 实体台账只收可能留在手牌里的实体：附魔与英雄技能再多也不让历史变得不完整。
+    let made = |from: i64, count: i64, card_type: &str| {
+        (from..from + count)
+            .map(|id| format!("+{id}\n:t={card_type}\n:p=1\n:z=PLAY\n"))
+            .collect::<String>()
+    };
+    let script = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "S_GEN", "S")])
+        + &cast(90)
+        + &made(100, 3100, "ENCHANTMENT")
+        + &made(3200, 20, "P")
+        + "@1 TURN=4\n";
+    check(&[(&script, &[("RLK_803", "S_GEN")])]);
+}
+
+#[test]
+fn a_play_missing_its_block_end_stays_unknown() {
+    // 设计 7-8 / 清单 C-6：外层 PLAY 漏了 BLOCK_END，之后的动作都成了它的内层；再叠 64 层不收尾的块，
+    // 解析器丢掉最老的帧并放弃它的结论。这次打出始终未知，不会被当成成功或被静默丢掉。
+    let open = opening(1, "")
+        + SOURCES
+        + &generate(80, 1, &[(90, "S_GEN", "S"), (91, "S_ALT", "S")])
+        + ">PLAY 90 0\n@90 z=PLAY\n@90 z=GRAVEYARD\n"
+        + &cast(91);
+    let flood = ">POWER 80 0\n".repeat(64) + &".\n".repeat(64);
+    check(&[
+        (&open, &[("RLK_803", "?"), ("TTN_481", "")]),
+        (&flood, &[("RLK_803", "?")]),
+        (&cast(70), &[("RLK_803", "?"), ("TTN_481", "")]),
+    ]);
 }

@@ -4,3 +4,4 @@
 {"cardId":"EX1_001","cardType":"MINION","controller":2,"entityId":99,"tag":"ATK","type":"entityTag","value":3,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"EX1_001","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":99,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
 {"deck":{},"hand":{},"type":"counts"}
+{"cardId":"EX1_001","cardType":"MINION","controller":2,"entityId":99,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}

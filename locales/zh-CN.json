@@ -802,7 +802,6 @@
   "overlay.temporaryEffect": "临时效果",
   "overlay.ongoingSpell": "持续法术",
   "overlay.schoolCharges": "{school} ×{n}",
-  "overlay.unknownSpellSchool": "未知学派",
   "pop.pool_oldGodFallback": "无法抽取时随机获得",
   "pop.pool_summonAttack0": "召唤0攻随从",
   "pop.pool_summonAttack1": "召唤1攻随从",

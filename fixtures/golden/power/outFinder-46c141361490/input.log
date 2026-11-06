@@ -30,9 +30,13 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=40 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=圣骑士2攻 id=40 zone=PLAY zonePos=1 cardId=PAL_ATK2 player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=44 CardID=CS2_121
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=霜狼步兵 id=44 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD 

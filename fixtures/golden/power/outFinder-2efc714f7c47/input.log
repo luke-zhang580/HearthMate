@@ -30,30 +30,41 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=40 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=中立野兽 id=40 zone=PLAY zonePos=1 cardId=BEAST_N player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=41 CardID=UNDEAD_A
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=亡灵随从 id=41 zone=PLAY zonePos=1 cardId=UNDEAD_A player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=42 CardID=CS2_121
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=霜狼步兵 id=42 zone=PLAY zonePos=1 cardId=CS2_121 player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=43 CardID=LOOT_383
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=4
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=4
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=退环境嘲讽 id=43 zone=PLAY zonePos=1 cardId=LOOT_383 player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=44 CardID=EX1_390
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=牛头人战士 id=44 zone=PLAY zonePos=1 cardId=EX1_390 player=1] tag=ZONE value=GRAVEYARD 
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=45 CardID=UNG_072
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=3
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=Stonehill Defender id=45 zone=PLAY zonePos=1 cardId=UNG_072 player=1] tag=ZONE value=GRAVEYARD 

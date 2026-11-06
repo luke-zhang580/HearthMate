@@ -24,7 +24,7 @@ fn own_source() -> String {
     String::from_utf8(src).unwrap().replace('\r', "")
 }
 
-/// Self-imposed budget: 128 KiB (D-3), bytes without `\r`.
+/// Self-imposed budget: 128 KiB (`card-support-questions.md` Q15, ROADMAP §3.14), bytes without `\r`.
 #[test]
 fn size_budget() {
     let len = own_source().len();
@@ -32,7 +32,7 @@ fn size_budget() {
 }
 
 /// `min-tests` counts `#[test]` functions, not matrix rows: each `table!` keeps
-/// at least the rows it had when the floor was last raised (DOC-04).
+/// at least the rows it had when the floor was last raised.
 #[test]
 fn matrix_case_floor() {
     let src = own_source();
@@ -987,18 +987,18 @@ fn school_effects() {
     let read = |t: &Tracker, side| {
         let e = one_effect(t, side);
         eq!((e.card_id.as_str(), e.kind, e.stacks) => ("BE_337", EffectKind::Conditional, None));
-        e.keywords
-            .as_ref()
-            .unwrap()
-            .iter()
-            .map(|v| {
-                eq!(v.key.as_deref() => Some("overlay.schoolCharges"));
-                let v = v.vars.as_ref().unwrap();
-                let (_, school) = v["school"].key.as_ref().unwrap().rsplit_once('.').unwrap();
-                format!("{school}:{}", v["n"].raw.as_ref().unwrap())
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+        e.keywords.as_ref().map(|keywords| {
+            keywords
+                .iter()
+                .map(|v| {
+                    eq!(v.key.as_deref() => Some("overlay.schoolCharges"));
+                    let v = v.vars.as_ref().unwrap();
+                    let (_, school) = v["school"].key.as_ref().unwrap().rsplit_once('.').unwrap();
+                    format!("{school}:{}", v["n"].raw.as_ref().unwrap())
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
     };
     let all = "ARCANE:1 FIRE:1 FROST:1 NATURE:1 HOLY:1 SHADOW:1 FEL:1";
     for side in [1, 2] {
@@ -1008,7 +1008,7 @@ fn school_effects() {
             let id = 100 + n;
             run!(p,t,1; = "+{id} BE_337e2\n:t=ENCHANTMENT\n:p={side}\n:TAG_SCRIPT_DATA_NUM_1={n}\n:z=PLAY\n@1 TURN=3");
         }
-        eq!(read(&t,side) => all);
+        eq!(read(&t,side).as_deref() => Some(all));
         send!(t; &[E::ActionCheckpoint { entity_id: 90, block_seq: 9 }]);
         for (n, want) in [
             (6, "ARCANE:1 FIRE:1 FROST:1 NATURE:1 HOLY:1 FEL:1"),
@@ -1016,17 +1016,22 @@ fn school_effects() {
         ] {
             let id = 100 + n;
             run!(p,t,1; = "@{id} z=GRAVEYARD");
-            eq!(read(&t,side) => want);
+            eq!(read(&t,side).as_deref() => Some(want));
         }
         send!(t; &[E::ActionRollback { block_seq: 9 }]);
-        eq!(read(&t,side) => all);
+        eq!(read(&t,side).as_deref() => Some(all));
         for (id, n) in [(11, 2), (12, 0), (13, -1), (14, 99)] {
             run!(p,t,1; = "+{id}\n:t=ENCHANTMENT\n:p={side}\n:z=PLAY\n:TAG_SCRIPT_DATA_NUM_1={n}\n~{id} BE_337e2");
         }
         run!(p,t,1; = "+15 BE_337e2\n:p={side}\n:z=PLAY\n@1 TURN=3");
-        eq!(read(&t,side) => "ARCANE:1 FIRE:2 FROST:1 NATURE:1 HOLY:1 SHADOW:1 FEL:1 unknownSpellSchool:4");
+        // One charge of unknown school leaves the split unknown, not a partial list.
+        eq!(read(&t,side) => None);
         run!(p,t,1; "@15 TAG_SCRIPT_DATA_NUM_1=5");
-        assert!(read(&t, side).ends_with("HOLY:2 SHADOW:1 FEL:1 unknownSpellSchool:3"));
+        eq!(read(&t,side) => None);
+        for id in 12..=14 {
+            run!(p,t,1; = "@{id} z=GRAVEYARD");
+        }
+        eq!(read(&t,side).as_deref() => Some("ARCANE:1 FIRE:2 FROST:1 NATURE:1 HOLY:2 SHADOW:1 FEL:1"));
         let history = rec::capture_reconnect_history(&t.cs);
         for id in (101..=107).chain(11..=15) {
             send!(t; &[zone(id,"BE_337e2",side,"PLAY","GRAVEYARD")]);
@@ -1239,8 +1244,8 @@ META_DATA - Meta=DAMAGE Data=2 InfoCount=1
 >TRIGGER 93 0 SECRET
 .";
         let events = run!(p, t, chunk; body);
-        eq!(events.iter().filter_map(|e| match e { E::Damage {amount,..} => Some(*amount), _=>None }).collect::<Vec<_>>() => [3,7,5,2,2]);
-        eq!(t.cs.my_damage_on_turn => 17);
+        eq!(events.iter().filter_map(|e| match e { E::Damage {amount,..} => Some(*amount), _=>None }).collect::<Vec<_>>() => [3,7,5,2]);
+        eq!(t.cs.my_damage_on_turn => 15);
         eq!(events.iter().filter_map(|e| match e { E::SecretTriggered { card_id, controller, .. } => { eq!(*controller => 1); Some(card_id.as_str()) }, _=>None }).collect::<Vec<_>>().join(" ") => "EX1_287 EX1_287 EX1_611  EX1_610");
         send!(t; &events
         .iter()

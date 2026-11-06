@@ -9,6 +9,16 @@
 {"deck":{"1":4,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
 {"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":24,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"DECK","type":"zone"}
 {"deck":{"1":5,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"playerId":1,"tag":"RESOURCES","type":"playerTag","value":0}
+{"playerId":1,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
+{"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":0}
+{"playerId":1,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
+{"playerId":1,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":2,"tag":"RESOURCES","type":"playerTag","value":0}
+{"playerId":2,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
+{"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":0}
+{"playerId":2,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
+{"playerId":2,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
 {"gameType":"GT_UNDERGROUND_ARENA","type":"gameMeta"}
 {"name":"Me#123","playerId":1,"type":"playerName"}
 {"name":"Me#123","playerId":1,"type":"localPlayer"}
@@ -20,3 +30,5 @@
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"beingPlayed":false,"cardId":"STOLE1","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":60,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":5,"2":1},"hand":{"1":1,"2":0},"type":"counts"}
+{"cardId":"STOLE1","cardType":"MINION","controller":1,"entityId":60,"tag":"COST","type":"entityTag","value":1,"zone":"HAND"}
+{"cardId":"STOLE1","cardType":"MINION","controller":1,"entityId":60,"tag":"ATK","type":"entityTag","value":0,"zone":"HAND"}

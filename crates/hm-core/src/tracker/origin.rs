@@ -9,11 +9,11 @@ use crate::card_id::{is_the_coin, strip_set_prefix};
 use crate::cards_db::pool_filter::{GenPoolFilter, GenPoolSource};
 use crate::cards_db::CardData;
 use crate::events::{
-    EntityOriginObservation, OriginCreator, OriginDefinition, PlayTargetObservation,
+    EntityOriginObservation, OriginCreator, OriginDefinition, PlayResolution, PlayTargetObservation,
 };
 use crate::types::MatchSide;
 
-use super::constructed::{ZoneEv, MAX_PLAY_TIMELINE};
+use super::constructed::{is_play_move, ZoneEv, MAX_PLAY_TIMELINE};
 use super::related::sort_gen_pool;
 use super::Tracker;
 
@@ -44,6 +44,7 @@ struct EntityOriginFact {
     identity_uncertain: bool,
     conflicted: bool,
     foreign_control: bool,
+    in_hand: bool,
 }
 
 impl EntityOriginFact {
@@ -116,7 +117,8 @@ impl EntityOriginFact {
             BirthOrigin::Created => PlayOrigin::NonInitial,
             BirthOrigin::OpeningHand if is_the_coin(card_id) => PlayOrigin::NonInitial,
             // Stolen or returned starting cards and other opening cards have no
-            // common proven eligibility rule in the reviewed consumers (Q13.1).
+            // common proven eligibility rule in the reviewed consumers
+            // (`card-support-questions.md` Q13.1).
             BirthOrigin::Initial(_) | BirthOrigin::OpeningHand | BirthOrigin::Unknown => {
                 PlayOrigin::Unknown
             }
@@ -159,6 +161,15 @@ fn reliable_creator(entity_id: i64, source: &OriginCreator) -> bool {
             strip_set_prefix(&source.card_id),
             "CS2_053" | "BOT_914" | "BOT_914h" | "TOY_700" | "VAC_444" | "VAC_958"
         )
+}
+
+/// Entities that are never held in a hand cannot become a recorded play. An
+/// unknown type (hidden card) may still be one.
+fn may_be_hand_card(card_type: Option<&str>) -> bool {
+    !matches!(
+        card_type,
+        Some("ENCHANTMENT" | "HERO_POWER" | "PLAYER" | "GAME")
+    )
 }
 
 /// Snapshots and rewinds re-create entities without dealing new cards.
@@ -206,6 +217,9 @@ pub(crate) struct OriginHistory {
     plays: VecDeque<OriginPlay>,
     complete: bool,
     observed_raw: bool,
+    /// Hand card of the current root PLAY whose play Zone has not arrived yet.
+    open_play: Option<i64>,
+    rolled_back: bool,
 }
 
 impl OriginHistory {
@@ -220,20 +234,54 @@ impl OriginHistory {
         self.complete = false;
     }
 
-    fn observe(&mut self, entity_id: i64, observed: &EntityOriginObservation, opening_hand: bool) {
+    /// An entity already in the ledger keeps being observed whatever its type
+    /// becomes; `hand_card` only decides whether a new entity takes a slot.
+    fn observe(
+        &mut self,
+        entity_id: i64,
+        observed: &EntityOriginObservation,
+        opening_hand: bool,
+        hand_card: bool,
+    ) {
         self.observed_raw = true;
         if entity_id <= 0 {
             self.mark_incomplete();
             return;
         }
-        if self.entities.len() >= MAX_ORIGIN_ENTITIES && !self.entities.contains_key(&entity_id) {
-            self.mark_incomplete();
-            return;
+        if !self.entities.contains_key(&entity_id) {
+            if !hand_card {
+                return;
+            }
+            if self.entities.len() >= MAX_ORIGIN_ENTITIES {
+                self.mark_incomplete();
+                return;
+            }
         }
         self.entities
             .entry(entity_id)
             .or_default()
             .observe(entity_id, observed, opening_hand);
+    }
+
+    fn note_zone(&mut self, entity_id: i64, zone: &str) {
+        if let Some(fact) = self.entities.get_mut(&entity_id) {
+            fact.in_hand = zone == "HAND";
+        }
+    }
+
+    fn open_play(&mut self, entity_id: i64) {
+        // A new root action starts only after the previous PLAY block ended,
+        // so a play Zone still missing now was lost (D4).
+        if self.open_play.take().is_some() {
+            self.mark_incomplete();
+        }
+        if self
+            .entities
+            .get(&entity_id)
+            .is_some_and(|fact| fact.in_hand)
+        {
+            self.open_play = Some(entity_id);
+        }
     }
 
     fn note_controller(&mut self, entity_id: i64, controller: i64) {
@@ -243,6 +291,9 @@ impl OriginHistory {
     }
 
     fn record(&mut self, play: OriginPlay) {
+        if play.completion.is_some() && self.open_play == Some(play.entity_id) {
+            self.open_play = None;
+        }
         if self.plays.len() >= MAX_PLAY_TIMELINE {
             self.plays.pop_front();
             self.mark_incomplete();
@@ -260,13 +311,16 @@ impl Tracker {
         }
         let observed = ev.block_ctx.as_ref().and_then(|ctx| ctx.origin.as_ref());
         if let Some(observed) = observed {
-            self.cs
-                .origin_history
-                .observe(ev.entity_id, observed, opening_hand_creation(ev));
+            let hand_card = may_be_hand_card(self.origin_card_type(ev).as_deref());
+            self.cs.origin_history.observe(
+                ev.entity_id,
+                observed,
+                opening_hand_creation(ev),
+                hand_card,
+            );
         }
-        // Legacy HAND->SECRET is still accepted by existing counters, but its
-        // provenance and PLAY completion must remain unknown in this ledger.
-        if ev.from == "HAND" && (ev.being_played || (ev.to == "SECRET" && ev.block_ctx.is_none())) {
+        self.cs.origin_history.note_zone(ev.entity_id, &ev.to);
+        if is_play_move(ev) {
             self.record_origin_play(ev);
         }
         // A play landing on the other side is judged for its actor above.
@@ -279,13 +333,50 @@ impl Tracker {
     }
 
     /// Also the entry for a standalone ControlChange: a starting card held by
-    /// anyone but its owner stays unproven after it is returned (Q13.1).
+    /// anyone but its owner stays unproven after it is returned
+    /// (`card-support-questions.md` Q13.1).
     pub(super) fn note_origin_controller(&mut self, entity_id: i64, controller: i64) {
         if !self.bg.bg_mode {
             self.cs
                 .origin_history
                 .note_controller(entity_id, controller);
         }
+    }
+
+    /// Entry for the parser's root PLAY checkpoint, after the action snapshot
+    /// is taken. A played minion's Zone is deferred to BLOCK_END; until it
+    /// arrives the history lacks this action (design §5-2).
+    pub(super) fn note_origin_play_opened(&mut self, entity_id: i64) {
+        if !self.bg.bg_mode {
+            self.cs.origin_history.open_play(entity_id);
+        }
+    }
+
+    /// Entry for ActionRollback, after the action snapshot is restored. The
+    /// parser emits it right before the Rewind of the same GAME_RESET block.
+    pub(super) fn note_origin_rollback(&mut self) {
+        self.cs.origin_history.rolled_back = true;
+    }
+
+    /// A GAME_RESET the parser could not match to the last action undoes a
+    /// branch whose plays stay recorded, while its inverse Zone moves are
+    /// skipped above.
+    pub(super) fn note_origin_rewind(&mut self, source: &str) {
+        let rolled_back = std::mem::take(&mut self.cs.origin_history.rolled_back);
+        if source == "GAME_RESET" && !rolled_back {
+            self.cs.origin_history.mark_incomplete();
+        }
+    }
+
+    fn origin_card_type(&self, ev: &ZoneEv) -> Option<String> {
+        ev.card_type
+            .clone()
+            .filter(|ty| !ty.is_empty() && ty != "INVALID")
+            .or_else(|| {
+                self.cards
+                    .get_by_alias(&ev.card_id)
+                    .and_then(|card| card.card_type.clone())
+            })
     }
 
     fn record_origin_play(&mut self, ev: &ZoneEv) {
@@ -299,11 +390,7 @@ impl Tracker {
                 fact.relative_to(actor, &ev.card_id)
             });
         let card = self.cards.get_by_alias(&ev.card_id);
-        let card_type = ev
-            .card_type
-            .clone()
-            .filter(|ty| !ty.is_empty() && ty != "INVALID")
-            .or_else(|| card.and_then(|card| card.card_type.clone()));
+        let card_type = self.origin_card_type(ev);
         let demon = card
             .filter(|card| card.card_type.as_deref() == Some("MINION"))
             .map(|card| card.has_race("DEMON"));
@@ -332,7 +419,11 @@ impl Tracker {
         filter: &GenPoolFilter,
     ) -> Option<Vec<CardData>> {
         let history = &self.cs.origin_history;
-        if self.bg.bg_mode || !history.complete || !history.observed_raw {
+        if self.bg.bg_mode
+            || !history.complete
+            || !history.observed_raw
+            || history.open_play.is_some()
+        {
             return None;
         }
         let casts = match filter.source? {
@@ -371,11 +462,18 @@ impl Tracker {
             if play.actor > 0 && play.actor != actor {
                 continue;
             }
+            let resolution = play
+                .completion
+                .as_ref()
+                .map(PlayTargetObservation::resolution);
             if play.origin == PlayOrigin::Initial
-                || play
-                    .completion
-                    .as_ref()
-                    .is_some_and(PlayTargetObservation::countered)
+                || matches!(
+                    resolution,
+                    Some(PlayResolution::Sealed {
+                        countered: true,
+                        ..
+                    })
+                )
             {
                 continue;
             }
@@ -394,11 +492,8 @@ impl Tracker {
                 || play.origin != PlayOrigin::NonInitial
                 || (wanted_type.is_some() && play.card_type.is_none())
                 || (filter.race.is_some() && play.demon.is_none())
-                || play
-                    .completion
-                    .as_ref()
-                    .and_then(PlayTargetObservation::get)
-                    .is_none()
+                // Pending may still be countered; Abandoned never resolves.
+                || !matches!(resolution, Some(PlayResolution::Sealed { .. }))
                 || play.card_id.is_empty()
             {
                 return None;
@@ -626,17 +721,18 @@ mod tests {
             "a default ledger never covers a whole match"
         );
         history.begin_game();
-        history.observe(0, &deck(1), false);
+        history.observe(0, &deck(1), false, true);
         assert!(!history.complete && history.observed_raw);
 
         history.begin_game();
         let cap = i64::try_from(MAX_ORIGIN_ENTITIES).unwrap();
         for id in 1..=cap {
-            history.observe(id, &deck(1), false);
+            history.observe(id, &deck(1), false, true);
         }
-        history.observe(cap, &deck(1), false);
+        history.observe(cap, &deck(1), false, true);
+        history.observe(cap + 1, &deck(1), false, false);
         assert!(history.complete);
-        history.observe(cap + 1, &deck(1), false);
+        history.observe(cap + 1, &deck(1), false, true);
         assert!(!history.complete);
         assert_eq!(history.entities.len(), MAX_ORIGIN_ENTITIES);
 
@@ -666,10 +762,45 @@ mod tests {
                 .plays
                 .front()
                 .and_then(|p| p.completion.as_ref())
-                .map(|c| (c.get().is_some(), c.countered()))
+                .map(PlayTargetObservation::resolution)
         };
-        assert_eq!(state(&history), Some((true, true)));
-        assert_eq!(state(&snapshot), Some((false, false)));
+        assert_eq!(
+            state(&history),
+            Some(PlayResolution::Sealed {
+                target: PlayTarget::Unknown,
+                countered: true
+            })
+        );
+        assert_eq!(state(&snapshot), Some(PlayResolution::Abandoned));
+    }
+
+    #[test]
+    fn only_entities_a_hand_can_hold_take_a_ledger_slot() {
+        let mut history = OriginHistory::default();
+        history.begin_game();
+        history.observe(5, &deck(1), false, false);
+        assert!(history.entities.is_empty() && history.observed_raw);
+        history.observe(5, &deck(1), false, true);
+        // A later non-hand type keeps the facts already proven for the entity.
+        history.observe(5, &live(source(30, "C", "MINION", "PLAY")), false, false);
+        let fact = history
+            .entities
+            .get(&5)
+            .map(|fact| fact.relative_to(1, "X"));
+        assert_eq!(fact, Some(PlayOrigin::Unknown), "conflicting births");
+        assert!(history.complete);
+        for (card_type, kept) in [
+            (Some("ENCHANTMENT"), false),
+            (Some("HERO_POWER"), false),
+            (Some("PLAYER"), false),
+            (Some("GAME"), false),
+            (None, true),
+            (Some("MINION"), true),
+            (Some("HERO"), true),
+            (Some("LOCATION"), true),
+        ] {
+            assert_eq!(may_be_hand_card(card_type), kept, "{card_type:?}");
+        }
     }
 
     fn ra_den() -> GenPoolFilter {
@@ -762,6 +893,83 @@ mod tests {
             },
         ] {
             assert_eq!(ask(filter.clone()), None, "{filter:?}");
+        }
+    }
+
+    #[test]
+    fn open_plays_keep_the_pool_unknown_until_their_zone_arrives() {
+        let (mut t, mut p) = game();
+        let ask = |t: &Tracker| {
+            t.origin_history_cards(MatchSide::Me, "TTN_481", &ra_den())
+                .map(|cards| cards.len())
+        };
+        scenario::power(
+            &mut p,
+            &mut t,
+            ">POWER 80 0\n+82 M_GEN\n:t=M\n:p=1\n:z=HAND\n:CREATOR=80\n.",
+            usize::MAX,
+        );
+        // Hero powers and locations act from PLAY: no play Zone is awaited.
+        scenario::power(&mut p, &mut t, ">PLAY 80 0\n.", usize::MAX);
+        assert_eq!(ask(&t), Some(1));
+        scenario::power(&mut p, &mut t, ">PLAY 82 0\n@82 z=PLAY", usize::MAX);
+        assert_eq!(ask(&t), None, "the minion Zone waits for BLOCK_END");
+        scenario::power(&mut p, &mut t, ".", usize::MAX);
+        assert_eq!(ask(&t), Some(1));
+        assert!(t.cs.origin_history.complete);
+        // The next root action proves that the open play's Zone was lost.
+        t.note_origin_play_opened(4);
+        assert_eq!(ask(&t), None);
+        t.note_origin_play_opened(80);
+        assert_eq!(ask(&t), None);
+        assert!(!t.cs.origin_history.complete);
+    }
+
+    #[test]
+    fn only_a_game_reset_matched_to_the_last_action_keeps_the_history() {
+        let played = ">POWER 80 0\n+82 M_GEN\n:t=M\n:p=1\n:z=HAND\n:CREATOR=80\n.\n\
+                      >PLAY 82 0\n@82 z=PLAY\n.\n";
+        for chunk in [1, usize::MAX] {
+            for (actor, kept) in [(82, true), (99, false)] {
+                let (mut t, mut p) = game();
+                scenario::power(&mut p, &mut t, played, chunk);
+                scenario::power(
+                    &mut p,
+                    &mut t,
+                    &format!(">GAME_RESET {actor} 0\n.\n"),
+                    chunk,
+                );
+                let got = t
+                    .origin_history_cards(MatchSide::Me, "TTN_481", &ra_den())
+                    .map(|cards| cards.len());
+                assert_eq!(
+                    (t.cs.origin_history.complete, got.is_some()),
+                    (kept, kept),
+                    "actor {actor}, chunk {chunk}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unresolved_plays_keep_the_pool_unknown() {
+        let pending = PlayTargetObservation::pending(PlayTarget::NoTarget);
+        let abandoned = PlayTargetObservation::pending(PlayTarget::NoTarget);
+        abandoned.abandon();
+        let countered = PlayTargetObservation::completed(true);
+        for (completion, want) in [
+            (Some(pending), None),
+            (Some(abandoned), None),
+            (None, None),
+            (Some(countered), Some(1)),
+        ] {
+            let (mut t, _) = game();
+            t.cs.origin_history.record(play(82, completion));
+            assert_eq!(
+                t.origin_history_cards(MatchSide::Me, "TTN_481", &ra_den())
+                    .map(|cards| cards.len()),
+                want
+            );
         }
     }
 }

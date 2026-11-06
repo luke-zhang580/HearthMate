@@ -7,7 +7,7 @@ D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Me#123
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=RESOURCES value=7
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=RESOURCES_USED value=2
-D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=CURRENT_SPELLPOWER value=1
+D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=CURRENT_SPELLPOWER_BASE value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=BACON_NUM_GOLD_NEXT_TURN value=8
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=80 CardID=EX1_009e
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY

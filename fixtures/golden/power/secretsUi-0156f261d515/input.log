@@ -47,6 +47,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=40 Ca
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=COST value=2
+D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ATK value=2
 D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=50 CardID=
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=SECRET
 D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2
@@ -55,6 +57,8 @@ D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity ta
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=UNKNOWN HUMAN PLAYER tag=CURRENT_PLAYER value=1
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2] SubOption=-1
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=PROPOSED_DEFENDER value=11
+D 10:00:00.0000000 GameState.DebugPrintPower() - META_DATA - Meta=DAMAGE Data=5 InfoCount=1
+D 10:00:00.0000000 GameState.DebugPrintPower() -             Info[0] = [entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2]
 D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=11 tag=DAMAGE value=5
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_END
 D 10:00:00.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=ATTACK Entity=[entityName=狼 id=40 zone=PLAY zonePos=1 cardId=CS2_120 player=1] EffectCardId= EffectIndex=-1 Target=[entityName=对方英雄 id=11 zone=PLAY zonePos=0 cardId=HERO_08 player=2] SubOption=-1
