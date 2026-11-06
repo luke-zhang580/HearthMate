@@ -175,7 +175,8 @@ impl MulliganCapture {
         self.frozen = true;
     }
 
-    /// 是否已冻结。
+    /// 是否已冻结。只给测试读（重连与金标用例经 `test-support` 用到），生产只管 [`Self::freeze`]。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn is_frozen(&self) -> bool {
         self.frozen
