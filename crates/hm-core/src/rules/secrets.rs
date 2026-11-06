@@ -39,95 +39,96 @@ use crate::card_id::strip_set_prefix;
 use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleTable};
 
-/// 会检验奥秘的我方动作。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum SecretTrigger {
-    /// 我方打出随从。
-    #[serde(rename = "MINION_PLAYED")]
-    MinionPlayed,
-    /// 我方使用法术。
-    #[serde(rename = "SPELL_PLAYED")]
-    SpellPlayed,
-    /// 我方攻击对方英雄（任意单位）。
-    #[serde(rename = "ATTACK_HERO")]
-    AttackHero,
-    /// 我方随从攻击对方英雄。
-    #[serde(rename = "ATTACK_HERO_BY_MINION")]
-    AttackHeroByMinion,
-    /// 我方攻击对方随从。
-    #[serde(rename = "ATTACK_MINION")]
-    AttackMinion,
-    /// 我方随从发起攻击（任意目标）。
-    #[serde(rename = "ATTACK_BY_MINION")]
-    AttackByMinion,
-    /// 我方发起任意攻击。
-    #[serde(rename = "ATTACK_ANY")]
-    AttackAny,
-    /// 对方随从死亡。
-    #[serde(rename = "OPP_MINION_DIED")]
-    OppMinionDied,
-    /// 我方回合结束。
-    #[serde(rename = "END_MY_TURN")]
-    EndMyTurn,
-    /// 我方从牌库抽牌（Shenanigans 第二张）。
-    #[serde(rename = "CARD_DRAWN")]
-    CardDrawn,
-    /// 我方打出任意牌（Azerite Vein：本回合入手）。
-    #[serde(rename = "CARD_PLAYED")]
-    CardPlayed,
-    /// 我方随从单次造成伤害（powerLog damage 事件；清算 CS3_016 用）。
-    #[serde(rename = "MINION_DEALT_DAMAGE")]
-    MinionDealtDamage,
+/// 由同一张变体表生成枚举（serde 名即表里的名字）、全集常量与 `as_str` / `from_name`，
+/// 加一项只在调用处加一行。
+macro_rules! dsl_names {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident {
+            $($(#[$variant_meta:meta])* $variant:ident = $wire:literal,)+
+        }
+        $(#[$all_meta:meta])*
+        pub const $all:ident;
+    ) => {
+        $(#[$meta])*
+        pub enum $name {
+            $($(#[$variant_meta])* #[serde(rename = $wire)] $variant,)+
+        }
+
+        $(#[$all_meta])*
+        pub const $all: [$name; [$($wire),+].len()] = [$($name::$variant),+];
+
+        impl $name {
+            /// 规则 JSON 里的名字。
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $($name::$variant => $wire,)+
+                }
+            }
+
+            /// 反查；未知名字返回 `None`。
+            #[must_use]
+            pub fn from_name(name: &str) -> Option<Self> {
+                $all.into_iter().find(|v| v.as_str() == name)
+            }
+        }
+    };
 }
 
-/// 与 TS `SECRET_TRIGGER_NAMES` 同集；未知触发名一律丢弃。
-pub const SECRET_TRIGGERS_ALL: [SecretTrigger; 12] = {
-    use SecretTrigger as T;
-    [
-        T::MinionPlayed,
-        T::SpellPlayed,
-        T::AttackHero,
-        T::AttackHeroByMinion,
-        T::AttackMinion,
-        T::AttackByMinion,
-        T::AttackAny,
-        T::OppMinionDied,
-        T::EndMyTurn,
-        T::CardDrawn,
-        T::CardPlayed,
-        T::MinionDealtDamage,
-    ]
-};
-
-impl SecretTrigger {
-    /// 日志 / JSON 里的触发名（全大写下划线）。
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        use SecretTrigger as T;
-        match self {
-            T::MinionPlayed => "MINION_PLAYED",
-            T::SpellPlayed => "SPELL_PLAYED",
-            T::AttackHero => "ATTACK_HERO",
-            T::AttackHeroByMinion => "ATTACK_HERO_BY_MINION",
-            T::AttackMinion => "ATTACK_MINION",
-            T::AttackByMinion => "ATTACK_BY_MINION",
-            T::AttackAny => "ATTACK_ANY",
-            T::OppMinionDied => "OPP_MINION_DIED",
-            T::EndMyTurn => "END_MY_TURN",
-            T::CardDrawn => "CARD_DRAWN",
-            T::CardPlayed => "CARD_PLAYED",
-            T::MinionDealtDamage => "MINION_DEALT_DAMAGE",
-        }
+dsl_names! {
+    /// 会检验奥秘的我方动作。
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+    pub enum SecretTrigger {
+        /// 我方打出随从。
+        MinionPlayed = "MINION_PLAYED",
+        /// 我方使用法术。
+        SpellPlayed = "SPELL_PLAYED",
+        /// 我方攻击对方英雄（任意单位）。
+        AttackHero = "ATTACK_HERO",
+        /// 我方随从攻击对方英雄。
+        AttackHeroByMinion = "ATTACK_HERO_BY_MINION",
+        /// 我方攻击对方随从。
+        AttackMinion = "ATTACK_MINION",
+        /// 我方随从发起攻击（任意目标）。
+        AttackByMinion = "ATTACK_BY_MINION",
+        /// 我方发起任意攻击。
+        AttackAny = "ATTACK_ANY",
+        /// 对方随从死亡。
+        OppMinionDied = "OPP_MINION_DIED",
+        /// 我方回合结束。
+        EndMyTurn = "END_MY_TURN",
+        /// 我方从牌库抽牌（Shenanigans 第二张）。
+        CardDrawn = "CARD_DRAWN",
+        /// 我方打出任意牌（Azerite Vein：本回合入手）。
+        CardPlayed = "CARD_PLAYED",
+        /// 我方随从单次造成伤害（powerLog damage 事件；清算 CS3_016 用）。
+        MinionDealtDamage = "MINION_DEALT_DAMAGE",
     }
+    /// 全部触发；触发表里不认识的名字装表时丢弃并留痕（表脏了就少排除几张，绝不按不认识的名字误排除）。
+    pub const SECRET_TRIGGERS_ALL;
+}
 
-    /// 反查；未知触发名返回 `None`（表脏了就少排除几张，绝不按不认识的名字误排除）。
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        SECRET_TRIGGERS_ALL
-            .iter()
-            .copied()
-            .find(|t| t.as_str() == name)
+dsl_names! {
+    /// 条件子句的算子；各自的判定见 [`eval_secret_clause`]。
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum SecretConditionOp {
+        BoardFree = "boardFree",
+        HandLt = "handLt",
+        MinionsAtLeast = "minionsAtLeast",
+        MinionsExactly = "minionsExactly",
+        BoardFullyKnown = "boardFullyKnown",
+        ActorPlayedAtLeast = "actorPlayedAtLeast",
+        ActorDrawnAtLeast = "actorDrawnAtLeast",
+        AttackerIsMinion = "attackerIsMinion",
+        TargetNoDivineShield = "targetNoDivineShield",
+        DiedNoDeathrattle = "diedNoDeathrattle",
+        ActorTurn = "actorTurn",
+        PlayedEnteredHandThisTurn = "playedEnteredHandThisTurn",
+        MinionDamageAtLeast = "minionDamageAtLeast",
     }
+    /// 全部算子；条件里写了别的名字，装表时整条按结构非法处理。
+    pub const SECRET_CONDITION_OPS;
 }
 
 /// 触发条件上下文：由 tracker 在触发时刻采集。
@@ -182,41 +183,35 @@ pub struct SecretTriggerCtx {
     pub minion_damage_dealt: Option<i64>,
 }
 
-/// 条件子句。算子作用于奥秘方（`owner`）还是触发动作方（`actor`）由 `side` 决定。
-///
-/// `side` 存成 `Option<String>` 而不是枚举：TS 里未知字面量既不等于 `'owner'`
-/// 也不等于 `'actor'`，各算子对它的处置不同（`boardFree` 判否、`minionsAtLeast` 退回
-/// owner 口径），枚举化会抹掉这层差别。
+/// 子句的算子作用于哪一方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SecretSide {
+    /// 奥秘方（对手）。
+    Owner,
+    /// 触发动作方（我方）。
+    Actor,
+}
+
+/// 条件子句。`side` 缺省为奥秘方；仍存成 `Option`：写明的 `"owner"` 与缺省要各自原样写回
+///（金标逐条对拍规则本身）。
 ///
 /// 拒未知键（IR-A-07）：`"vaule": 3` 这类拼错会让算子缺值而永远判否，装表时就要留痕。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretConditionClause {
-    pub op: String,
+    pub op: SecretConditionOp,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub side: Option<String>,
+    pub side: Option<SecretSide>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<i64>,
 }
 
-impl SecretConditionClause {
-    fn side_or_owner(&self) -> &str {
-        self.side.as_deref().unwrap_or("owner")
-    }
-}
-
-/// 一条条件型奥秘的声明式规则。
-///
-/// 每条是 `{ all: [子句…] }`，子句只有 13 种算子。
-/// 遗留的 `{ "impl": "code" }` 没有实现，继续按「永不排除」处理。
+/// 一条条件型奥秘的声明式规则：`{ all: [子句…] }`，子句全部成立才可排除；没有子句时永不自动排除。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretConditionRule {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub all: Option<Vec<SecretConditionClause>>,
-    /// 遗留实现标记；没有声明式条件时不自动排除。
-    #[serde(rename = "impl", skip_serializing_if = "Option::is_none")]
-    pub impl_kind: Option<String>,
+    pub all: Vec<SecretConditionClause>,
 }
 
 /// 奥秘助手 UI 用：某候选会被哪类动作检验、是否仅手动、是否条件型。
@@ -248,10 +243,11 @@ pub struct SecretTables {
     aliases: IndexMap<String, String>,
     by_trigger: IndexMap<SecretTrigger, Vec<String>>,
     src: String,
-    verified: String,
+    /// 文件没装上时为 `None`：表不登记。
+    verified: Option<String>,
 }
 
-const FILE: &str = "secrets.json";
+pub(super) const FILE: &str = "secrets.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.secrets/1";
 
@@ -311,8 +307,8 @@ impl SecretTables {
             manual_only,
             aliases,
             by_trigger,
-            src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
-            verified: verified.unwrap_or_else(|| "2026-09-09".to_owned()),
+            src: src.unwrap_or_default(),
+            verified: raw.map(|_| verified.unwrap_or_default()),
         }
     }
 
@@ -357,22 +353,14 @@ impl SecretTables {
 
     /// 把一条 DSL 规则编译成判定函数（TS `compileSecretCondition`）。
     ///
-    /// 遗留 `impl: "code"` 与空规则均不自动排除。判定时直接遍历子句，不创建临时列表。
+    /// 空规则不自动排除。判定时直接遍历子句，不创建临时列表。
     pub fn compile_secret_condition<'a>(
         &'a self,
         _card_id: &str,
         rule: &'a SecretConditionRule,
     ) -> impl Fn(&SecretTriggerCtx) -> bool + 'a {
-        let clauses = rule.all.as_deref().unwrap_or_default();
-        let enabled =
-            rule.impl_kind.as_deref() != Some("code") && clauses.iter().any(|c| !c.op.is_empty());
-        move |ctx| {
-            enabled
-                && clauses
-                    .iter()
-                    .filter(|c| !c.op.is_empty())
-                    .all(|c| eval_secret_clause(c, ctx))
-        }
+        let clauses = rule.all.as_slice();
+        move |ctx| !clauses.is_empty() && clauses.iter().all(|c| eval_secret_clause(c, ctx))
     }
 
     /// 该 id 是否登记了条件（含仅手动派生的常量 false）。
@@ -510,10 +498,13 @@ impl SecretTables {
         &self,
         game_build: &str,
     ) -> Vec<Result<RuleTable, super::meta::RuleMetaError>> {
+        let Some(verified) = self.verified.as_deref() else {
+            return Vec::new();
+        };
         vec![rule_table(
             "SECRET_TRIGGERS",
             &self.src,
-            &self.verified,
+            verified,
             self.triggers.keys().cloned(),
             Some(RuleExpect {
                 types: Some(vec!["SPELL".to_owned()]),
@@ -528,10 +519,9 @@ impl SecretTables {
 
 /// 装 `conditions` 段（IR-A-07）。
 ///
-/// * 算子 / `side` / `impl` 不认识：照常登记（求值时整条判否 = 永不排除），但留痕；
-/// * 条目结构非法（值不是对象、字段类型错、键名拼错）：**不能丢条目**——丢了等于「无条件」，
-///   该奥秘会被每一次触发动作排除（fail-open）。改登记一条空规则（求值恒 false = 永不自动排除）
-///   并留痕。
+/// 条目结构非法（值不是对象、字段类型错、键名拼错、算子或 `side` 不认识）时**不能丢条目**——
+/// 丢了等于「无条件」，该奥秘会被每一次触发动作排除（fail-open）。改登记一条空规则
+///（求值恒 false = 永不自动排除）并留痕。
 fn load_conditions(
     loader: &mut RuleLoader,
     section: Option<&Value>,
@@ -548,31 +538,9 @@ fn load_conditions(
                     FILE,
                     format!("条件 {id} 结构非法（{err}），按永不自动排除登记"),
                 );
-                out.insert(id.clone(), SecretConditionRule::default());
-                continue;
+                SecretConditionRule::default()
             }
         };
-        for clause in rule.all.as_deref().unwrap_or_default() {
-            if !SECRET_DSL_OPS.contains(&clause.op.as_str()) {
-                loader.note(
-                    FILE,
-                    format!("条件 {id} 的算子 {} 未知（该奥秘永不自动排除）", clause.op),
-                );
-            }
-            if let Some(side) = clause.side.as_deref() {
-                if side != "owner" && side != "actor" {
-                    loader.note(FILE, format!("条件 {id} 的 side {side} 未知"));
-                }
-            }
-        }
-        if let Some(kind) = rule.impl_kind.as_deref() {
-            if kind != "code" {
-                loader.note(
-                    FILE,
-                    format!("条件 {id} 的 impl {kind} 未知（该奥秘永不自动排除）"),
-                );
-            }
-        }
         out.insert(id.clone(), rule);
     }
     out
@@ -595,142 +563,129 @@ fn owner_board_free(c: &SecretTriggerCtx) -> bool {
     n.is_some_and(|n| n < 7)
 }
 
-fn minions_of(c: &SecretTriggerCtx, side: &str) -> Option<i64> {
-    if side == "actor" {
-        c.actor_minions_in_play
-    } else {
-        c.owner_minions_in_play
+fn minions_of(c: &SecretTriggerCtx, side: SecretSide) -> Option<i64> {
+    match side {
+        SecretSide::Owner => c.owner_minions_in_play,
+        SecretSide::Actor => c.actor_minions_in_play,
     }
 }
 
 /// 单条子句求值；所需 ctx 字段缺省一律 `false`（= 无法确认 = 不排除）。
-///
-/// 13 个算子与 TS `evalSecretClause` 的 `switch` 一一对应；未知算子整条判否，
-/// 绝不当成「条件已满足」。
 #[must_use]
 pub fn eval_secret_clause(clause: &SecretConditionClause, c: &SecretTriggerCtx) -> bool {
-    let side = clause.side_or_owner();
+    use SecretConditionOp as Op;
+    let side = clause.side.unwrap_or(SecretSide::Owner);
+    let owner = side == SecretSide::Owner;
     let value = clause.value;
-    match clause.op.as_str() {
-        "boardFree" => side == "owner" && owner_board_free(c),
-        "handLt" => {
-            let size = if side == "owner" {
-                c.owner_hand_size
-            } else {
-                None
-            };
+    match clause.op {
+        Op::BoardFree => owner && owner_board_free(c),
+        Op::HandLt => {
+            let size = if owner { c.owner_hand_size } else { None };
             matches!((value, size), (Some(v), Some(s)) if s < v)
         }
-        "minionsAtLeast" => {
+        Op::MinionsAtLeast => {
             let n = minions_of(c, side);
             matches!((value, n), (Some(v), Some(n)) if n >= v)
         }
-        "minionsExactly" => {
+        Op::MinionsExactly => {
             let n = minions_of(c, side);
             matches!((value, n), (Some(v), Some(n)) if n == v)
         }
-        "boardFullyKnown" => side == "owner" && c.owner_has_unknown_in_play != Some(true),
-        "actorPlayedAtLeast" => {
+        Op::BoardFullyKnown => owner && c.owner_has_unknown_in_play != Some(true),
+        Op::ActorPlayedAtLeast => {
             matches!((value, c.actor_cards_played_this_turn), (Some(v), Some(n)) if n >= v)
         }
-        "actorDrawnAtLeast" => {
+        Op::ActorDrawnAtLeast => {
             matches!((value, c.actor_cards_drawn_this_turn), (Some(v), Some(n)) if n >= v)
         }
-        "attackerIsMinion" => c.attacker_is_hero == Some(false),
-        "targetNoDivineShield" => c.target_has_divine_shield == Some(false),
-        "diedNoDeathrattle" => c.died_has_deathrattle == Some(false),
-        "actorTurn" => c.is_actor_turn == Some(true),
-        "playedEnteredHandThisTurn" => c.played_entered_hand_this_turn == Some(true),
-        "minionDamageAtLeast" => {
+        Op::AttackerIsMinion => c.attacker_is_hero == Some(false),
+        Op::TargetNoDivineShield => c.target_has_divine_shield == Some(false),
+        Op::DiedNoDeathrattle => c.died_has_deathrattle == Some(false),
+        Op::ActorTurn => c.is_actor_turn == Some(true),
+        Op::PlayedEnteredHandThisTurn => c.played_entered_hand_this_turn == Some(true),
+        Op::MinionDamageAtLeast => {
             matches!((value, c.minion_damage_dealt), (Some(v), Some(n)) if n >= v)
         }
-        // 不认识的算子：整条判否，绝不当成「条件已满足」。
-        _ => false,
     }
 }
-
-/// DSL 里出现过的 13 个算子名（供自检与文档；未知算子照旧判否）。
-pub const SECRET_DSL_OPS: [&str; 13] = [
-    "boardFree",
-    "handLt",
-    "minionsAtLeast",
-    "minionsExactly",
-    "boardFullyKnown",
-    "actorPlayedAtLeast",
-    "actorDrawnAtLeast",
-    "attackerIsMinion",
-    "targetNoDivineShield",
-    "diedNoDeathrattle",
-    "actorTurn",
-    "playedEnteredHandThisTurn",
-    "minionDamageAtLeast",
-];
 
 #[cfg(test)]
 mod tests {
     use super::{
-        eval_secret_clause, SecretConditionClause, SecretTrigger, SecretTriggerCtx, SECRET_DSL_OPS,
-        SECRET_TRIGGERS_ALL,
+        eval_secret_clause, SecretConditionClause, SecretConditionOp as Op, SecretSide,
+        SecretTrigger, SecretTriggerCtx, SECRET_CONDITION_OPS, SECRET_TRIGGERS_ALL,
     };
 
-    fn clause(op: &str, side: Option<&str>, value: Option<i64>) -> SecretConditionClause {
-        SecretConditionClause {
-            op: op.to_owned(),
-            side: side.map(str::to_owned),
-            value,
+    fn clause(op: Op, side: Option<SecretSide>, value: Option<i64>) -> SecretConditionClause {
+        SecretConditionClause { op, side, value }
+    }
+
+    #[test]
+    fn names_round_trip_through_serde() {
+        for t in SECRET_TRIGGERS_ALL {
+            assert_eq!(SecretTrigger::from_name(t.as_str()), Some(t));
+            assert_eq!(serde_json::to_value(t).ok(), Some(t.as_str().into()));
+        }
+        assert_eq!(SecretTrigger::from_name("NOPE"), None);
+        for op in SECRET_CONDITION_OPS {
+            assert_eq!(Op::from_name(op.as_str()), Some(op));
+            assert_eq!(serde_json::to_value(op).ok(), Some(op.as_str().into()));
         }
     }
 
     #[test]
-    fn trigger_names_round_trip() {
-        for t in SECRET_TRIGGERS_ALL {
-            assert_eq!(SecretTrigger::from_name(t.as_str()), Some(t));
+    fn unknown_op_and_side_names_do_not_deserialize() {
+        for bad in [
+            serde_json::json!({ "op": "nope" }),
+            serde_json::json!({ "op": "" }),
+            serde_json::json!({ "op": "boardFree", "side": "enemy" }),
+        ] {
+            assert!(
+                serde_json::from_value::<SecretConditionClause>(bad.clone()).is_err(),
+                "{bad}"
+            );
         }
-        assert_eq!(SecretTrigger::from_name("NOPE"), None);
     }
 
     #[test]
     fn missing_ctx_fields_are_never_satisfied() {
         let empty = SecretTriggerCtx::default();
-        for op in SECRET_DSL_OPS {
+        for op in SECRET_CONDITION_OPS {
             // boardFullyKnown 是唯一的例外：TS 写的是 `ownerHasUnknownInPlay !== true`，
             // 字段缺省即视为「没有未知实体」。它从不单独成条，总与计数类子句并列，
             // 那些子句在空 ctx 上判否，整条仍然不排除。
-            if op == "boardFullyKnown" {
+            if op == Op::BoardFullyKnown {
                 continue;
             }
             assert!(
                 !eval_secret_clause(&clause(op, None, Some(1)), &empty),
-                "{op} 在空 ctx 上不得判真"
+                "{} 在空 ctx 上不得判真",
+                op.as_str()
             );
         }
-        assert!(!eval_secret_clause(
-            &clause("unknownOp", None, None),
-            &empty
-        ));
     }
 
     #[test]
-    fn board_free_prefers_occupancy_and_rejects_unknown_side() {
+    fn board_free_prefers_occupancy_and_is_owner_only() {
         let ctx = SecretTriggerCtx {
             owner_minions_in_play: Some(5),
             owner_board_occupancy: Some(7),
             ..SecretTriggerCtx::default()
         };
         assert!(!eval_secret_clause(
-            &clause("boardFree", Some("owner"), None),
-            &ctx
-        ));
-        // side 是未知字面量时 boardFree 判否（既不是 owner 也不走 actor 口径）。
-        assert!(!eval_secret_clause(
-            &clause("boardFree", Some("x"), None),
+            &clause(Op::BoardFree, Some(SecretSide::Owner), None),
             &ctx
         ));
         let ctx = SecretTriggerCtx {
             owner_minions_in_play: Some(3),
+            actor_minions_in_play: Some(3),
             ..SecretTriggerCtx::default()
         };
-        assert!(eval_secret_clause(&clause("boardFree", None, None), &ctx));
+        assert!(eval_secret_clause(&clause(Op::BoardFree, None, None), &ctx));
+        assert!(!eval_secret_clause(
+            &clause(Op::BoardFree, Some(SecretSide::Actor), None),
+            &ctx
+        ));
     }
 
     #[test]
@@ -741,15 +696,15 @@ mod tests {
             ..SecretTriggerCtx::default()
         };
         assert!(eval_secret_clause(
-            &clause("minionsAtLeast", Some("actor"), Some(4)),
+            &clause(Op::MinionsAtLeast, Some(SecretSide::Actor), Some(4)),
             &ctx
         ));
         assert!(!eval_secret_clause(
-            &clause("minionsAtLeast", Some("owner"), Some(4)),
+            &clause(Op::MinionsAtLeast, Some(SecretSide::Owner), Some(4)),
             &ctx
         ));
         assert!(eval_secret_clause(
-            &clause("minionsExactly", Some("actor"), Some(4)),
+            &clause(Op::MinionsExactly, Some(SecretSide::Actor), Some(4)),
             &ctx
         ));
     }
@@ -759,18 +714,31 @@ mod tests {
         let mut ctx = SecretTriggerCtx::default();
         // ownerHasUnknownInPlay 缺省时 TS 也判真（`!== true`）。
         assert!(eval_secret_clause(
-            &clause("boardFullyKnown", None, None),
+            &clause(Op::BoardFullyKnown, None, None),
             &ctx
         ));
         ctx.owner_has_unknown_in_play = Some(true);
         assert!(!eval_secret_clause(
-            &clause("boardFullyKnown", None, None),
+            &clause(Op::BoardFullyKnown, None, None),
             &ctx
         ));
         ctx.owner_has_unknown_in_play = Some(false);
         assert!(eval_secret_clause(
-            &clause("boardFullyKnown", None, None),
+            &clause(Op::BoardFullyKnown, None, None),
             &ctx
         ));
+    }
+
+    /// 写出的 `"owner"` 与缺省各自原样写回（金标逐条对拍规则本身）。
+    #[test]
+    fn rule_round_trips_explicit_and_default_side() {
+        let doc = serde_json::json!({ "all": [
+            { "op": "boardFree", "side": "owner" },
+            { "op": "handLt", "value": 10 },
+            { "op": "minionsAtLeast", "side": "actor", "value": 1 },
+        ] });
+        let rule: super::SecretConditionRule =
+            serde_json::from_value(doc.clone()).expect("合法规则");
+        assert_eq!(serde_json::to_value(&rule).ok(), Some(doc));
     }
 }

@@ -116,7 +116,7 @@ impl PlayerCounterTagKind {
     }
 }
 
-const FILE: &str = "specialCounters.json";
+pub(super) const FILE: &str = "specialCounters.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.specialCounters/1";
 
@@ -125,7 +125,8 @@ pub const SCHEMA: &str = "hearthmate.rules.specialCounters/1";
 pub struct SpecialCounterTables {
     tables: IndexMap<String, IndexSet<String>>,
     player_counter_tags: IndexMap<String, PlayerCounterTagKind>,
-    verified: String,
+    /// 文件没装上时为 `None`：表不登记。
+    verified: Option<String>,
 }
 
 fn empty_set() -> &'static IndexSet<String> {
@@ -185,7 +186,7 @@ impl SpecialCounterTables {
         Self {
             tables,
             player_counter_tags,
-            verified: verified.unwrap_or_else(|| "2026-09-09".to_owned()),
+            verified: raw.map(|_| verified.unwrap_or_default()),
         }
     }
 
@@ -214,7 +215,9 @@ impl SpecialCounterTables {
         const HSJSON: &str = "HSJSON enUS cards.json";
         const FS: &str = "Firestone 18.13.9 counters/impl + HSJSON enUS cards.json";
         const HDT_HSJSON: &str = "HDT CounterSystem (2026-09) + HSJSON enUS cards.json";
-        let v = self.verified.as_str();
+        let Some(v) = self.verified.as_deref() else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         // 闭包借走 `out`，登记完白名单后出作用域再追加两张代码常量表。
         {

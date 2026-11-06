@@ -23,7 +23,7 @@ use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 use crate::card_id::strip_set_prefix;
 
-const FILE: &str = "deckModel.json";
+pub(super) const FILE: &str = "deckModel.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.deckModel/1";
 
@@ -106,7 +106,8 @@ pub struct DeckModelTables {
     /// 开局即把自己拆掉的卡（基础 id → 说明）。
     consumed_at_start: IndexMap<String, String>,
     src: String,
-    verified: String,
+    /// 文件没装上时为 `None`：表不登记。
+    verified: Option<String>,
 }
 
 impl DeckModelTables {
@@ -153,8 +154,8 @@ impl DeckModelTables {
             sideboards_by_dbf,
             taint_on_play,
             consumed_at_start,
-            src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
-            verified: verified.unwrap_or_else(|| "2026-09-23".to_owned()),
+            src: src.unwrap_or_default(),
+            verified: raw.map(|_| verified.unwrap_or_default()),
         }
     }
 
@@ -214,11 +215,14 @@ impl DeckModelTables {
 
     /// 规则表登记（C-12）：三段各一张表，卡牌 id 的存在性与类型由规则表校验逐表核对。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some(verified) = self.verified.as_deref() else {
+            return Vec::new();
+        };
         vec![
             rule_table(
                 "DECK_MODEL_SIDEBOARD_OWNERS",
                 &self.src,
-                &self.verified,
+                verified,
                 self.sideboards.keys().cloned(),
                 Some(RuleExpect::types(&["MINION"])),
                 None,
@@ -227,7 +231,7 @@ impl DeckModelTables {
             rule_table(
                 "DECK_MODEL_TAINT_ON_PLAY",
                 &self.src,
-                &self.verified,
+                verified,
                 self.taint_on_play.keys().cloned(),
                 Some(RuleExpect::types(&[
                     "MINION", "SPELL", "WEAPON", "HERO", "LOCATION",
@@ -238,7 +242,7 @@ impl DeckModelTables {
             rule_table(
                 "DECK_MODEL_CONSUMED_AT_START",
                 &self.src,
-                &self.verified,
+                verified,
                 self.consumed_at_start.keys().cloned(),
                 Some(RuleExpect::types(&[
                     "MINION", "SPELL", "WEAPON", "HERO", "LOCATION",

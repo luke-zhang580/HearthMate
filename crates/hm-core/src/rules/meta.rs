@@ -2,7 +2,7 @@
 //!
 //! 每张硬编码卡牌 id 表都登记为一条 [`RuleTable`]，带 `src`（数据来源）与 `verified`
 //!（最近一次逐 id 核对日期）。`crates/hm-golden/tests/rule_tables.rs` 用
-//! `fixtures/rules/rule-cards.json`（HearthstoneJSON enUS 子集，`node scripts/build-rule-fixture.mjs`
+//! `fixtures/rules/rule-cards.json`（HearthstoneJSON enUS 子集，`cargo xtask build-rule-fixture`
 //! 生成）逐表校验「id 存在」与「类型 / 机制 / 系列 / 名称 / 卡文符合表语义」，并核对标准 /
 //! 竞技场卡池里每张奥秘都有触发规则（B2-10；TS 侧 `ruleTables.test` 随归档删除后在 Rust 侧重建）。
 //!

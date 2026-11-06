@@ -315,7 +315,7 @@ pub fn card_matches_gen_pool(
     card_matches_gen_pool_shape(card, filter) && card_matches_gen_pool_class(card, filter, klass)
 }
 
-const FILE: &str = "genPool.json";
+pub(super) const FILE: &str = "genPool.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.genPool/1";
 
@@ -326,9 +326,10 @@ pub struct GenPoolTables {
     manual: IndexMap<String, GenPoolFilter>,
     rules: IndexMap<String, GenPoolFilter>,
     generated_src: String,
-    generated_verified: String,
+    /// 两段的 `verified` 在文件没装上时都为 `None`：表不登记。
+    generated_verified: Option<String>,
     manual_src: String,
-    manual_verified: String,
+    manual_verified: Option<String>,
 }
 
 /// 来源卡与过滤器显式引用的卡都属于规则表；递归覆盖 OR 子池和互斥分支。
@@ -384,18 +385,14 @@ impl GenPoolTables {
             generated,
             manual,
             rules,
-            generated_src: generated_src.unwrap_or_else(|| {
-                "HSJSON enUS cards.collectible.json via scripts/build-genpool.mjs".to_owned()
-            }),
-            generated_verified: generated_verified
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "2026-09-09".to_owned()),
-            manual_src: manual_src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
-            manual_verified: manual_verified.unwrap_or_else(|| "2026-09-09".to_owned()),
+            generated_src: generated_src.unwrap_or_default(),
+            generated_verified: raw.map(|_| generated_verified.unwrap_or_default()),
+            manual_src: manual_src.unwrap_or_default(),
+            manual_verified: raw.map(|_| manual_verified.unwrap_or_default()),
         }
     }
 
-    /// 由 `scripts/build-genpool.mjs` 从 HSJSON 扫出的声明式生成 / 发现池。
+    /// 由 `cargo xtask build-genpool` 从 HSJSON 扫出的声明式生成 / 发现池。
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn generated(&self) -> &IndexMap<String, GenPoolFilter> {
@@ -427,13 +424,19 @@ impl GenPoolTables {
             .or_else(|| self.rules.get(strip_set_prefix(card_id)))
     }
 
-    /// 规则表登记（C-12）：生成表的核对日期由 `build-genpool.mjs` 写入。
+    /// 规则表登记（C-12）：生成表的核对日期由 `cargo xtask build-genpool` 写入。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let (Some(generated_verified), Some(manual_verified)) = (
+            self.generated_verified.as_deref(),
+            self.manual_verified.as_deref(),
+        ) else {
+            return Vec::new();
+        };
         vec![
             rule_table(
                 "GENERATED_GENPOOL",
                 &self.generated_src,
-                &self.generated_verified,
+                generated_verified,
                 rule_card_ids(&self.generated),
                 None,
                 None,
@@ -442,7 +445,7 @@ impl GenPoolTables {
             rule_table(
                 "MANUAL_GENPOOL",
                 &self.manual_src,
-                &self.manual_verified,
+                manual_verified,
                 rule_card_ids(&self.manual),
                 None,
                 None,
@@ -559,8 +562,8 @@ mod tests {
         let tables = GenPoolTables {
             generated: rules.clone(),
             manual: rules,
-            generated_verified: "2026-10-18".to_owned(),
-            manual_verified: "2026-10-18".to_owned(),
+            generated_verified: Some("2026-10-18".to_owned()),
+            manual_verified: Some("2026-10-18".to_owned()),
             ..GenPoolTables::default()
         };
         for table in tables.rule_tables("244584") {

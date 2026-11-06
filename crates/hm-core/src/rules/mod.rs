@@ -56,7 +56,7 @@ use data::{RuleDataIssue, RuleLoader};
 use deck_affect::{DeckAffectRule, DeckAffectTables};
 use deck_model::{DeckModelTables, SideboardKind};
 use gen_pool::{GenPoolFilter, GenPoolTables};
-use meta::RuleTable;
+use meta::{RuleMetaError, RuleTable};
 use oracles::{OracleKind, OracleTables};
 use pools::{DrawPoolFilter, PoolKind, PoolTables};
 use secrets::{SecretTables, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
@@ -64,21 +64,30 @@ use special_counters::SpecialCounterTables;
 
 use crate::card_id::strip_set_prefix;
 
-/// 规则文件的载入顺序（`gameBuild` 取第一份带非空值的文件）。
-pub const RULE_FILES: [(&str, &str); 8] = [
-    ("secrets.json", secrets::SCHEMA),
-    ("poolRules.json", pools::SCHEMA),
-    ("genPool.json", gen_pool::SCHEMA),
-    ("specialCounters.json", special_counters::SCHEMA),
-    ("oracles.json", oracles::SCHEMA),
-    ("deckAffect.json", deck_affect::SCHEMA),
-    ("deckModel.json", deck_model::SCHEMA),
-    ("assemble.json", assemble::SCHEMA),
+/// 一份规则文件登记出的表（第二个参数是该表应写的 `gameBuild`）。
+type RuleTableRows = fn(&RuleSet, &str) -> Vec<Result<RuleTable, RuleMetaError>>;
+
+/// 每份规则文件与它登记的表；数组顺序就是 [`RuleSet::rule_tables`] 的登记顺序。
+///
+/// 写成字面量的三个文件名必须与 `pools` / `deck_affect` / `assemble` 模块私有的 `FILE` 相同。
+const RULE_FILES: [(&str, RuleTableRows); 8] = [
+    ("poolRules.json", |s, build| s.pools.rule_tables(build)),
+    (gen_pool::FILE, |s, build| s.gen_pool.rule_tables(build)),
+    (oracles::FILE, |s, build| s.oracles.rule_tables(build)),
+    ("deckAffect.json", |s, build| {
+        s.deck_affect.rule_tables(build)
+    }),
+    (secrets::FILE, |s, build| s.secrets.rule_tables(build)),
+    (special_counters::FILE, |s, build| {
+        s.special_counters.rule_tables(build)
+    }),
+    (deck_model::FILE, |s, build| s.deck_model.rule_tables(build)),
+    ("assemble.json", |s, build| s.assemble.rule_tables(build)),
 ];
 
 /// 全部外置规则表的装载结果。
 ///
-/// 一次 [`RuleSet::load`] 读齐 [`RULE_FILES`]；此后只读，可跨线程共享（`Send + Sync`）。
+/// 一次 [`RuleSet::load`] 读齐全部规则文件；此后只读，可跨线程共享（`Send + Sync`）。
 #[derive(Debug, Clone, Default)]
 pub struct RuleSet {
     secrets: SecretTables,
@@ -113,7 +122,7 @@ impl RuleSet {
 
     /// 不碰磁盘的版本：直接给出每份文件的文本（测试与嵌入式场景用）。
     ///
-    /// `texts` 的键是文件名（见 [`RULE_FILES`]），缺哪份哪份按空表降级。
+    /// `texts` 的键是文件名（如 `secrets.json`），缺哪份哪份按空表降级。
     #[must_use]
     pub fn from_texts(texts: &indexmap::IndexMap<String, String>) -> Self {
         let mut loader = RuleLoader::from_texts(texts.clone());
@@ -121,7 +130,7 @@ impl RuleSet {
     }
 
     fn from_loader(loader: &mut RuleLoader) -> Self {
-        // 顺序即 RULE_FILES：gameBuild 取第一份带非空值的文件。
+        // 载入顺序决定全局 gameBuild：取第一份带非空值的文件。
         let secrets = SecretTables::load(loader);
         let pools = PoolTables::load(loader);
         let gen_pool = GenPoolTables::load(loader);
@@ -322,7 +331,7 @@ impl RuleSet {
 
     /// TS `ruleTables.ALL_RULE_TABLES`：全部登记在案的规则表，顺序与 TS 一致
     ///（poolRules → genPool → oracles → deckAffect → secrets → specialCounters），
-    /// Rust 新增的 deckModel 排在最后。
+    /// Rust 新增的 deckModel、assemble 排在最后。
     ///
     /// `verified` 格式非法的表会被跳过（原因已在 [`RuleSet::rule_data_issues`] 里）。
     #[must_use]
@@ -333,7 +342,7 @@ impl RuleSet {
     /// 同上，另返回登记失败的表（TS 侧这类错误会在模块加载时抛出；Rust 侧装表时已记进
     /// [`RuleSet::rule_data_issues`]）。
     #[must_use]
-    pub fn rule_tables_checked(&self) -> (Vec<RuleTable>, Vec<meta::RuleMetaError>) {
+    pub fn rule_tables_checked(&self) -> (Vec<RuleTable>, Vec<RuleMetaError>) {
         let mut ok = Vec::new();
         let mut bad = Vec::new();
         for (_, row) in self.rule_table_rows() {
@@ -362,46 +371,15 @@ impl RuleSet {
     /// 逐份文件登记的表，带文件名（装表留痕要知道是哪份文件）。
     ///
     /// 每张表的 `gameBuild` 取**它自己文件头**的值（IR-A2-08）；文件头没写时才退到全局值。
-    fn rule_table_rows(&self) -> Vec<(&'static str, Result<RuleTable, meta::RuleMetaError>)> {
-        let build = |file: &'static str| self.table_game_build(file);
-        let mut rows = Vec::new();
-        let mut push = |file: &'static str, list: Vec<Result<RuleTable, meta::RuleMetaError>>| {
-            rows.extend(list.into_iter().map(|row| (file, row)));
-        };
-        push(
-            "poolRules.json",
-            self.pools.rule_tables(build("poolRules.json")),
-        );
-        push(
-            "genPool.json",
-            self.gen_pool.rule_tables(build("genPool.json")),
-        );
-        push(
-            "oracles.json",
-            self.oracles.rule_tables(build("oracles.json")),
-        );
-        push(
-            "deckAffect.json",
-            self.deck_affect.rule_tables(build("deckAffect.json")),
-        );
-        push(
-            "secrets.json",
-            self.secrets.rule_tables(build("secrets.json")),
-        );
-        push(
-            "specialCounters.json",
-            self.special_counters
-                .rule_tables(build("specialCounters.json")),
-        );
-        push(
-            "deckModel.json",
-            self.deck_model.rule_tables(build("deckModel.json")),
-        );
-        push(
-            "assemble.json",
-            self.assemble.rule_tables(build("assemble.json")),
-        );
-        rows
+    fn rule_table_rows(&self) -> Vec<(&'static str, Result<RuleTable, RuleMetaError>)> {
+        RULE_FILES
+            .into_iter()
+            .flat_map(|(file, tables)| {
+                tables(self, self.table_game_build(file))
+                    .into_iter()
+                    .map(move |row| (file, row))
+            })
+            .collect()
     }
 }
 
@@ -592,6 +570,105 @@ mod tests {
                 .contains(&"Y".to_owned()),
             "条件读不懂的奥秘不得被自动排除"
         );
+    }
+
+    /// 算子与 `side` 在装表时就解析成枚举：拼错的名字整条按结构非法登记成空规则（永不自动排除）
+    /// 并留痕，不以字符串留在表里等求值时才判否。
+    #[test]
+    fn unknown_condition_op_or_side_fails_at_load() {
+        let (rules, issues) = load_one(
+            "secrets.json",
+            &serde_json::json!({
+                "schema": super::secrets::SCHEMA,
+                "triggers": { "X": ["MINION_PLAYED"], "Y": ["MINION_PLAYED"] },
+                "conditions": {
+                    "X": { "all": [{ "op": "boardfree" }, { "op": "handLt", "value": 3 }] },
+                    "Y": { "all": [{ "op": "minionsAtLeast", "side": "enemy", "value": 1 }] },
+                },
+            }),
+        );
+        for id in ["X", "Y"] {
+            assert!(has(&issues, &format!("条件 {id} 结构非法")), "{issues:?}");
+            assert_eq!(
+                rules.secrets().conditions().get(id),
+                Some(&super::secrets::SecretConditionRule::default()),
+                "{id}"
+            );
+        }
+        assert!(has(&issues, "boardfree"), "{issues:?}");
+        assert!(has(&issues, "enemy"), "{issues:?}");
+    }
+
+    /// U-5 D5-10：`{ "impl": "code" }` 没有任何实现，与其他写错的条件一样走结构非法路径。
+    #[test]
+    fn impl_condition_is_rejected_at_load() {
+        use super::secrets::{SecretTrigger, SecretTriggerCtx};
+        let (rules, issues) = load_one(
+            "secrets.json",
+            &serde_json::json!({
+                "schema": super::secrets::SCHEMA,
+                "triggers": { "X": ["MINION_PLAYED"] },
+                "conditions": { "X": { "impl": "code" } },
+            }),
+        );
+        assert!(has(&issues, "条件 X 结构非法"), "{issues:?}");
+        assert!(rules
+            .secrets_eliminated_by(
+                SecretTrigger::MinionPlayed,
+                Some(&SecretTriggerCtx::default())
+            )
+            .is_empty());
+    }
+
+    /// U-5 D5-11：缺 `verified` 不再套旧日期，登记失败留痕；文件没装上时这些表不登记，只留读不到那一条。
+    #[test]
+    fn missing_verified_is_recorded_not_defaulted() {
+        let gen_pool = serde_json::json!({
+            "schema": super::gen_pool::SCHEMA,
+            "generated": { "src": "test", "verified": "", "rules": {} },
+            "manual": { "src": "test", "rules": {} },
+        });
+        let cases = [
+            (
+                "secrets.json",
+                serde_json::json!({ "schema": super::secrets::SCHEMA, "src": "test" }),
+                "SECRET_TRIGGERS",
+            ),
+            (
+                "oracles.json",
+                serde_json::json!({ "schema": super::oracles::SCHEMA, "src": "test" }),
+                "ORACLE_RULES",
+            ),
+            (
+                "deckModel.json",
+                serde_json::json!({ "schema": super::deck_model::SCHEMA, "src": "test" }),
+                "DECK_MODEL_SIDEBOARD_OWNERS",
+            ),
+            (
+                "specialCounters.json",
+                serde_json::json!({ "schema": super::special_counters::SCHEMA }),
+                "DRAGON_COUNTER_CARDS",
+            ),
+            ("genPool.json", gen_pool.clone(), "GENERATED_GENPOOL"),
+            ("genPool.json", gen_pool, "MANUAL_GENPOOL"),
+        ];
+        for (file, doc, table) in &cases {
+            let (_rules, issues) = load_one(file, doc);
+            assert!(
+                has(&issues, &format!("ruleTable {table}: verified")),
+                "{file}：{issues:?}"
+            );
+        }
+        let missing = RuleSet::load(&PathBuf::from("/nonexistent-hm-rules"));
+        for (file, _, _) in &cases {
+            let reasons: Vec<&str> = missing
+                .rule_data_issues()
+                .iter()
+                .filter(|i| i.file == *file)
+                .map(|i| i.reason.as_str())
+                .collect();
+            assert_eq!(reasons, ["ENOENT"], "{file}");
+        }
     }
 
     #[test]

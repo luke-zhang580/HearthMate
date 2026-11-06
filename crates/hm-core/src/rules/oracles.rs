@@ -41,7 +41,7 @@ pub fn oracle_base_id(card_id: &str) -> &str {
     strip_set_prefix(card_id)
 }
 
-const FILE: &str = "oracles.json";
+pub(super) const FILE: &str = "oracles.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.oracles/1";
 
@@ -51,7 +51,8 @@ pub struct OracleTables {
     rules: IndexMap<String, OracleKind>,
     held_cap: IndexMap<String, i64>,
     src: String,
-    verified: String,
+    /// 文件没装上时为 `None`：表不登记。
+    verified: Option<String>,
 }
 
 impl OracleTables {
@@ -91,8 +92,8 @@ impl OracleTables {
         Self {
             rules,
             held_cap,
-            src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
-            verified: verified.unwrap_or_else(|| "2026-09-09".to_owned()),
+            src: src.unwrap_or_default(),
+            verified: raw.map(|_| verified.unwrap_or_default()),
         }
     }
 
@@ -116,10 +117,13 @@ impl OracleTables {
 
     /// 规则表登记（C-12）。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some(verified) = self.verified.as_deref() else {
+            return Vec::new();
+        };
         vec![rule_table(
             "ORACLE_RULES",
             &self.src,
-            &self.verified,
+            verified,
             self.rules.keys().cloned(),
             Some(RuleExpect::types(&["MINION", "SPELL"])),
             None,
