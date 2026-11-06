@@ -1047,10 +1047,10 @@ pub fn overlay_hotkey_accel(raw: Option<&str>) -> &str {
     raw.unwrap_or("").trim()
 }
 
-/// 加速键归一（IR2-C-02：Electron 的 `Return` → `global-hotkey 0.8` 认的 `Enter`；去首尾空白，空白串 = 未配置）。
+/// 加速键归一：去首尾空白，空白串 = 未配置。
 ///
 /// 口径单源在 [`hm_core::hotkey::normalize_accel`]（M-08 ②，WASM 批 3 下沉到 `hm-contract`）：设置页捕获器
-/// （`hm-ui`）、设置净化（落盘值迁移）与注册前（`hotkeys::parse_accelerator`）共用这一份。
+/// （`hm-ui`）、设置净化与注册前（`hotkeys::parse_accelerator`）共用这一份。
 #[must_use]
 pub fn normalize_hotkey_accel(raw: &str) -> String {
     hm_core::hotkey::normalize_accel(raw)

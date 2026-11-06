@@ -2,7 +2,7 @@
 //!
 //! 原在渲染层 `src/renderer/src/appSettings.ts` 的热键捕获段（`mainKeyOf` / `HOTKEY_NAMED_KEYS` / `accelFromEvent`、
 //! 捕获框 keydown 的 Escape / Backspace / Delete 分支、本应用内重复判定 `normAccel` / `hotkeyClashLabel`）与宿主
-//! `hm-app::policy` 的加速键归一（`normalize_hotkey_accel`，IR2-C-02 的 `Return` → `Enter`）。
+//! `hm-app::policy` 的加速键归一（`normalize_hotkey_accel`）。
 //!
 //! 放在 `hm-contract`：设置页（`hm-ui`，wasm32）直接调，宿主经 `hm_core::hotkey` 调同一份——
 //!
@@ -13,8 +13,8 @@
 //! - 「是不是同一个组合」（[`parse_accel`] / [`same_accel`] / [`hotkey_clash`]）：照 `global-hotkey` 的
 //!   `parse_hotkey` / `parse_key`（非 macOS 分支：`CommandOrControl` = Ctrl）解析成「修饰键集合 + 键码名」比较，与宿主
 //!   注册前的去重（`hotkey_plan` 按 `Shortcut::id()`，IR2-J-12）同一口径——宿主用例逐项对拍两边的解析结论。
-//!   旧渲染层按「小写 + 修饰键排序」的文本比较（`normAccel`）把 `Ctrl+Return` / `Ctrl+Enter`、`Control+H` / `Ctrl+H`
-//!   当成不同组合，宿主却当成同一个、注册时报 `duplicate`；解析不了的串才退回那套文本比较。
+//!   旧渲染层按「小写 + 修饰键排序」的文本比较（`normAccel`）把 `Control+H` / `Ctrl+H` 当成不同组合，宿主却当成
+//!   同一个、注册时报 `duplicate`；解析不了的串才退回那套文本比较。
 //!
 //! 本模块不依赖 serde（也不需要）：入参是渲染层从 `KeyboardEvent` 取出的几个字段，结论是普通 Rust 值。
 //!
@@ -25,7 +25,7 @@
 //! | `HOTKEY_NAMED_KEYS` + `mainKeyOf` 的字母 / 数字 / 小键盘 / F 键分支 | [`CAPTURE_KEYS`] / [`main_key_of`] |
 //! | `accelFromEvent` | [`accel_from_event`] |
 //! | 捕获框 keydown（Escape 退出 / Backspace·Delete 清空 / 组合键写入） | [`capture_keydown`]，结论 [`HotkeyCapture`] |
-//! | 宿主 `policy::normalize_hotkey_accel`（`ACCEL_KEY_ALIASES`） | [`normalize_accel`] |
+//! | 宿主 `policy::normalize_hotkey_accel` | [`normalize_accel`] |
 //! | `normAccel` + `hotkeyClashLabel` 的比较 | [`same_accel`] / [`hotkey_clash`]（解析口径，见上） |
 //! | `global-hotkey` 的 `parse_hotkey` / `parse_key` | [`parse_accel`]，结论 [`ParsedAccel`] |
 
@@ -213,31 +213,12 @@ pub fn capture_keydown(ev: &HotkeyKeydown<'_>) -> HotkeyCapture {
 
 /* ───────────────────────────── 归一与解析（global-hotkey 0.8 口径） ───────────────────────────── */
 
-/// Electron `globalShortcut` 认、`global-hotkey 0.8` 不认的主键名 → 它认的写法（IR2-C-02）。设置页旧捕获器按
-/// Electron 语法把 Enter 记成 `Return`：`parse_key` 只收 `ENTER`，`Ctrl+Return` 永远注册失败，还被状态页误报成
-/// 「可能被其它程序占用」。
-const ACCEL_KEY_ALIASES: [(&str, &str); 1] = [("Return", "Enter")];
-
-/// 加速键归一：去首尾空白，逐段把 [`ACCEL_KEY_ALIASES`] 里的旧键名（ASCII 大小写不敏感，段内首尾空白不计）换成
-/// `global-hotkey` 认的写法，其余段原样保留（含大小写与段内空白）。空白串回空串（= 未配置）。
+/// 加速键归一：去首尾空白，段的写法原样保留（含大小写与段内空白）。空白串回空串（= 未配置）。
 ///
-/// 宿主设置净化（落盘值迁移）与注册前（`hotkeys::parse_accelerator`）共用这一份（经 `policy::normalize_hotkey_accel`）。
+/// 宿主设置净化与注册前（`hotkeys::parse_accelerator`）共用这一份（经 `policy::normalize_hotkey_accel`）。
 #[must_use]
 pub fn normalize_accel(raw: &str) -> String {
-    let accel = raw.trim();
-    if accel.is_empty() {
-        return String::new();
-    }
-    accel
-        .split('+')
-        .map(|token| {
-            ACCEL_KEY_ALIASES
-                .iter()
-                .find(|(from, _)| from.eq_ignore_ascii_case(token.trim()))
-                .map_or(token, |(_, to)| *to)
-        })
-        .collect::<Vec<&str>>()
-        .join("+")
+    raw.trim().to_owned()
 }
 
 /// 解析后的加速键：修饰键集合 + 主键的键码名（= `keyboard_types::Code` 的 `Display`，如 `KeyA` / `Enter` / `Numpad0` /
@@ -623,21 +604,16 @@ mod tests {
         );
     }
 
-    /// 宿主 `hotkeys::tests::electron_return_is_enter` 的归一断言（`normalize_hotkey_accel` 搬到这里）。
+    /// 归一只去首尾空白：`Return` 不改写成 `Enter`，段的写法原样保留（大小写、段内空白）；空白串 = 未配置。
     #[test]
-    fn normalize_rewrites_return_only() {
-        assert_eq!(normalize_accel("  Ctrl+Return "), "Ctrl+Enter");
-        assert_eq!(normalize_accel("Alt+return"), "Alt+Enter");
-        assert_eq!(normalize_accel("Shift+RETURN"), "Shift+Enter");
-        assert_eq!(
-            normalize_accel("Alt+h"),
-            "Alt+h",
-            "非回车段原样保留（含大小写）"
-        );
+    fn normalize_only_trims() {
+        assert_eq!(normalize_accel("  Ctrl+Return "), "Ctrl+Return");
+        assert_eq!(normalize_accel("Shift+RETURN"), "Shift+RETURN");
+        assert_eq!(normalize_accel("Alt+h"), "Alt+h");
         assert_eq!(normalize_accel("   "), "");
         assert_eq!(
-            normalize_accel("Ctrl + Return"),
-            "Ctrl +Enter",
+            normalize_accel(" Ctrl + Enter "),
+            "Ctrl + Enter",
             "段内空白只在比较时不计"
         );
     }
@@ -656,7 +632,6 @@ mod tests {
             "非 macOS：CommandOrControl = Ctrl"
         );
         assert_eq!(p(" Shift + Ctrl + H "), Some(h), "修饰键顺序与段内空白不计");
-        assert_eq!(p("Ctrl+Return"), p("Ctrl+Enter"));
         assert_eq!(p("Ctrl+Enter").map(|a| a.code), Some("Enter"));
         assert_eq!(p("Alt+num0").map(|a| a.code), Some("Numpad0"));
         assert_eq!(p("Alt+Numpad9").map(|a| a.code), Some("Numpad9"));
@@ -686,6 +661,8 @@ mod tests {
             "Ctrl+F25",
             "Ctrl+F01",
             "Ctrl+Hyper",
+            "Ctrl+Return",
+            "Return",
             "NotAKey+++",
             "💥",
         ] {
@@ -701,8 +678,12 @@ mod tests {
             "TS normAccel 也认的同一组合"
         );
         assert!(
-            same_accel("Ctrl+Return", "Ctrl+Enter"),
+            same_accel("Control+Enter", "Ctrl+Enter"),
             "宿主按同一个键去重"
+        );
+        assert!(
+            !same_accel("Ctrl+Return", "Ctrl+Enter"),
+            "Return 不是 Enter 的别名"
         );
         assert!(same_accel("Control+H", "Ctrl+H"));
         assert!(!same_accel("Ctrl+H", "Ctrl+Shift+H"));
@@ -718,7 +699,11 @@ mod tests {
             ("hotkeyNextDeck", "Ctrl+Enter"),
         ];
         assert_eq!(hotkey_clash("alt+h", &others), Some("hotkeyToggleOverlay"));
-        assert_eq!(hotkey_clash("Ctrl+Return", &others), Some("hotkeyNextDeck"));
+        assert_eq!(
+            hotkey_clash("Control+Enter", &others),
+            Some("hotkeyNextDeck")
+        );
+        assert_eq!(hotkey_clash("Ctrl+Return", &others), None);
         assert_eq!(hotkey_clash("Ctrl+L", &others), None);
     }
 }

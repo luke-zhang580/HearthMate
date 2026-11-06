@@ -33,12 +33,10 @@
 //!
 //! # 加速键语法
 //!
-//! Electron 的 `globalShortcut` 用 `Alt+H` / `CommandOrControl+Shift+O`；
-//! Tauri 的 `tauri-plugin-global-shortcut`（解析器是 `global-hotkey 0.8` 的 `Shortcut: FromStr`）
-//! 基本是同一套，**唯一例外是回车**：Electron 认 `Return`，global-hotkey 只认 `Enter`
-//! （IR2-C-02）。所以注册前与设置净化都先过 [`crate::policy::normalize_hotkey_accel`]：
-//! 既有 settings.json 里的 `…+Return` 读盘即改写成 `…+Enter`。解析不了的串按「未配置」处理
-//! （[`parse_accelerator`]），不让一个手改坏的设置值把整组热键带崩。
+//! 设置值用 `tauri-plugin-global-shortcut` 的写法（解析器是 `global-hotkey 0.8` 的 `Shortcut: FromStr`，如
+//! `Alt+H` / `CommandOrControl+Shift+O`；回车只认 `Enter`，不认 `Return`）。注册前与设置净化都先过
+//! [`crate::policy::normalize_hotkey_accel`]（去首尾空白）。解析不了的串（[`parse_accelerator`] 回 `None`）不去
+//! 注册、记成这一行的注册失败（[`hotkey_plan`]），不让一个手改坏的设置值把整组热键带崩。
 //!
 //! 归一与「是不是同一个组合」的口径单源在 `hm_core::hotkey`（= `hm_contract::hotkey`，M-08 ②，WASM 批 3）：设置页
 //! 捕获器（`hm-ui`）产出的加速键、本应用内重复的就地提示（IR2-G-22）与这里注册前的去重（[`hotkey_plan`]，IR2-J-12）
@@ -448,17 +446,6 @@ mod tests {
         assert!(parse_accelerator("   ").is_none());
     }
 
-    /// settings.json 里的既有加速键串不用迁移：Tauri 与 Electron 用同一套语法。
-    #[test]
-    fn electron_style_accelerators_parse() {
-        for accel in ["Alt+H", "Control+Shift+O", "CommandOrControl+Alt+L", "F8"] {
-            assert!(
-                parse_accelerator(accel).is_some(),
-                "{accel} 解析不了，老用户的热键会失效"
-            );
-        }
-    }
-
     /// IR2-C-02：设置页热键捕获（`appSettings.ts` 的 `mainKeyOf`）能产出的全部主键名。
     /// `src/test/hotkeyCapture.test.ts` 读这张表，断言捕获器的每个产出都在表里；
     /// 这里断言表里每一项配上修饰键都能被 global-hotkey 解析。
@@ -484,26 +471,25 @@ mod tests {
         }
     }
 
-    /// IR2-C-02 红测：旧捕获器写下的 `Return`（Electron 语法）也要能注册，且与 `Enter` 是同一个键。
+    /// `…+Return` 不再归一成 `…+Enter`：解析不了，注册清单里记成失败（设置行与状态页报「注册失败」，重绑即可）。
     #[test]
-    fn electron_return_is_enter() {
-        for (old, new) in [
-            ("Ctrl+Return", "Ctrl+Enter"),
-            ("Alt+return", "Alt+Enter"),
-            ("Shift+RETURN", "Shift+Enter"),
-        ] {
-            let parsed = parse_accelerator(old);
-            assert!(parsed.is_some(), "{old} 解析不了：含回车的热键永远注册失败");
-            assert_eq!(
-                parsed,
-                parse_accelerator(new),
-                "{old} 应与 {new} 是同一个键"
-            );
+    fn return_is_not_an_enter_alias() {
+        use hm_core::types::HotkeyRegisterFailure;
+        for accel in ["Ctrl+Return", "Alt+return", "Shift+RETURN"] {
+            assert!(parse_accelerator(accel).is_none(), "{accel}");
         }
-        assert_eq!(normalize_hotkey_accel("  Ctrl+Return "), "Ctrl+Enter");
-        // 不是回车的段原样保留（含大小写），空白串仍是「未配置」
+        assert!(parse_accelerator("Ctrl+Enter").is_some());
+        assert_eq!(normalize_hotkey_accel("  Ctrl+Return "), "Ctrl+Return");
         assert_eq!(normalize_hotkey_accel("Alt+h"), "Alt+h");
         assert_eq!(normalize_hotkey_accel("   "), "");
+        assert_eq!(
+            super::hotkey_plan(vec![("hotkeyNextDeck", "Ctrl+Return".to_string(), None)]),
+            vec![super::PlannedHotkey::Unparsable(HotkeyRegisterFailure {
+                key: "hotkeyNextDeck".to_string(),
+                accel: "Ctrl+Return".to_string(),
+                ..HotkeyRegisterFailure::default()
+            })]
+        );
     }
 
     #[test]

@@ -682,8 +682,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         .and_then(|s| list.iter().find(|v| **v == s))
                         .map(|s| Value::from(*s))
                 } else if SETTINGS_HOTKEY_KEYS.contains(&key.as_str()) {
-                    // IR2-C-02：旧捕获器按 Electron 语法写下的 `…+Return` 读盘 / 写入即改写成
-                    // global-hotkey 认的 `…+Enter`（落盘值迁移，与注册前的归一同一处）
+                    // 与注册前同一道归一（去首尾空白）
                     value
                         .as_str()
                         .filter(|s| s.len() <= MAX_SETTING_STR_LEN)
@@ -1335,20 +1334,19 @@ mod tests {
         sanitize_settings_patch(&v)
     }
 
-    /// IR2-C-02：旧热键捕获按 Electron 语法写下的 `…+Return`，global-hotkey 不认；写入与读盘都迁移成
-    /// `…+Enter`，其余热键串原样保留。
+    /// 热键串写入与读盘只去首尾空白：`…+Return` 不改写成 `…+Enter`（原样留着，注册时按解析不了报失败）。
     #[test]
-    fn hotkey_return_is_migrated_to_enter() {
+    fn hotkey_values_are_trimmed_not_rewritten() {
         let p = patch(json!({
             "hotkeyToggleOverlay": "Ctrl+Return",
-            "hotkeyNextDeck": "Alt+H",
+            "hotkeyNextDeck": " Alt+H ",
             "hotkeyToggleLock": "",
         }));
-        assert_eq!(p.get("hotkeyToggleOverlay"), Some(&json!("Ctrl+Enter")));
+        assert_eq!(p.get("hotkeyToggleOverlay"), Some(&json!("Ctrl+Return")));
         assert_eq!(p.get("hotkeyNextDeck"), Some(&json!("Alt+H")));
         assert_eq!(p.get("hotkeyToggleLock"), Some(&json!("")));
         let stored = sanitize_stored_settings(&json!({ "hotkeyPanelDeck": "Shift+Return" }));
-        assert_eq!(stored.get("hotkeyPanelDeck"), Some(&json!("Shift+Enter")));
+        assert_eq!(stored.get("hotkeyPanelDeck"), Some(&json!("Shift+Return")));
     }
 
     #[test]

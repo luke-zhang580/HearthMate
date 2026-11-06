@@ -535,14 +535,14 @@ mod tests {
         assert_eq!(static_key("clickThrough"), "");
     }
 
-    /// 判重的「其余各行」：只取热键行、跳过本行、页面顺序；判重按 global-hotkey 解析口径（`Ctrl+Return` ≡ `Ctrl+Enter`，
-    /// IR2-J-12），点名的是第一行。
+    /// 判重的「其余各行」：只取热键行、跳过本行、页面顺序；判重按 global-hotkey 解析口径（`Control+Enter` ≡ `Ctrl+Enter`，
+    /// IR2-J-12；`Ctrl+Return` 解析不了、不算同一组合），点名的是第一行。
     #[test]
     fn clash_names_the_first_other_row_with_the_same_combo() {
         let rows = rows();
         let s = AppSettings {
             hotkey_toggle_lock: "Ctrl+Enter".to_owned(),
-            hotkey_next_deck: "Ctrl+Return".to_owned(),
+            hotkey_next_deck: "Control+Enter".to_owned(),
             ..AppSettings::default()
         };
         let wire = serde_json::to_value(s).unwrap();
@@ -556,9 +556,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            clash_of("Ctrl+Return", &others),
+            clash_of("Control+Enter", &others),
             Some(("hotkeyToggleLock", "Ctrl+Enter"))
         );
+        assert_eq!(clash_of("Ctrl+Return", &others), None);
         assert_eq!(clash_of("alt+h", &others), Some((TOGGLE_OVERLAY, "Alt+H")));
         assert_eq!(clash_of("Ctrl+Alt+H", &others), None);
         // 空值的行不算占用
