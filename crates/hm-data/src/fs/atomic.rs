@@ -10,11 +10,21 @@
 //!
 //! 1. `mkdir -p <dir>`；
 //! 2. 全量写入临时文件；
-//! 3. `fsync(tmp)`（仅 `fsync` 档，见 [`AtomicWriteOptions`]）；
+//! 3. 用写临时文件的同一个句柄刷盘（仅 `fsync` 档，见 [`AtomicWriteOptions`]）；
 //! 4. `rename(tmp, 目标)`——同一文件系统上是原子操作，进程在任何一点崩溃，
 //!    目标要么是旧的完整内容，要么是新的完整内容，**绝不会是半截 JSON**；
-//! 5. `fsync(目标)` 与 `fsync(目录)`，两者都是 best-effort：rename 已经是提交点，
-//!    之后失败不得把「已提交」误报成失败。
+//! 5. 让这次改名落盘（仅 `fsync` 档，按平台见下）。
+//!
+//! # 耐久性（`fsync` 档，按平台）
+//!
+//! - 两个平台：第 3 步失败即整次写入失败、保留旧目标——只有「这个文件不支持刷盘」（[`fsync_unsupported`]，
+//!   按平台各一份错误码）当作成功，真正的 IO 错误（Unix 的 EIO / ENOSPC 等）照常上报。
+//! - Unix：文件内容在改名前已刷到同一个 inode，第 5 步刷父目录，让新的目录项落盘。
+//! - Windows：目录打不开、刷不了；第 5 步以**写**权限重开目标再 `FlushFileBuffers`（只读句柄必然失败，
+//!   `ERROR_ACCESS_DENIED`），把改名后的文件元数据刷下去。没刷成时 NTFS 日志仍保证崩溃后是旧或新的完整内容，
+//!   只是这次改名可能回退。
+//! - 第 5 步在 rename 之后：rename 已经是提交点，这一步失败只记日志，不得把「已提交」误报成失败
+//!   （调用方会据此把内存回滚到旧值）。
 //!
 //! Windows 边缘：目标被杀毒 / 句柄短暂占用时 rename 会抛
 //! `ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION / ERROR_ALREADY_EXISTS`，
@@ -107,7 +117,7 @@ pub const STALE_TEMP_MAX_AGE_MS: i64 = 60 * 60 * 1000;
 
 /// 原子写的耐久性档位（TS `AtomicWriteOptions`，规格 M6）。
 ///
-/// `fsync: false` 只省掉三次 fsync（tmp / 目标 / 目录），**rename 仍然是原子的**——
+/// `fsync: false` 只省掉改名前后的刷盘（见模块头「耐久性」），**rename 仍然是原子的**——
 /// 崩溃时最坏是回到上一份完整内容。设置这类「丢最后一次改动无所谓、但每次拖动面板
 /// 都要写一遍」的存储用它；战绩 / 竞技场这类不可再生的记录保持默认 fsync。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +133,7 @@ impl Default for AtomicWriteOptions {
 }
 
 impl AtomicWriteOptions {
-    /// 默认档：tmp / 目标 / 目录三次 fsync。
+    /// 默认档：改名前刷临时文件，改名后让改名落盘（见模块头「耐久性」）。
     #[must_use]
     pub const fn durable() -> Self {
         Self { fsync: true }
@@ -222,23 +232,44 @@ fn retryable_read_error(error: &io::Error) -> bool {
         || error.kind() == io::ErrorKind::PermissionDenied
 }
 
-/// fsync 的 best-effort 包装（TS `fsyncBestEffort`）。
-///
-/// Windows 对只读句柄 / 临时目录 fsync 可能 EPERM；内容已落盘，不把整次原子写打成失败。
-fn fsync_best_effort(file: &fs::File) -> Result<(), io::Error> {
-    match file.sync_all() {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let tolerated = matches!(e.kind(), io::ErrorKind::PermissionDenied)
-                || e.raw_os_error()
-                    .is_some_and(|c| c == 1 || c == 9 || c == 13 || c == 5);
-            if tolerated {
-                Ok(())
-            } else {
-                Err(e)
-            }
-        }
+/// 刷盘失败里「这个文件 / 目录不支持刷盘」的那几种：内容照常写下，只是做不到刷盘，不算写失败。
+/// 其余错误是真正的 IO 错误。
+fn fsync_unsupported(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED：设备或网络重定向器不实现 FlushFileBuffers
+        matches!(error.raw_os_error(), Some(1 | 50))
     }
+    #[cfg(not(windows))]
+    {
+        // EINVAL / EROFS：句柄指向不支持同步的特殊文件；ENOSYS
+        matches!(
+            error.kind(),
+            io::ErrorKind::InvalidInput
+                | io::ErrorKind::ReadOnlyFilesystem
+                | io::ErrorKind::Unsupported
+        )
+    }
+}
+
+/// 刷盘；「不支持刷盘」当成功（见 [`fsync_unsupported`]），其余错误原样返回。
+fn sync(handle: &fs::File) -> io::Result<()> {
+    match handle.sync_all() {
+        Err(e) if fsync_unsupported(&e) => Ok(()),
+        other => other,
+    }
+}
+
+/// 第 5 步：让改名落盘（见模块头「耐久性」）。
+#[cfg(windows)]
+fn sync_rename(file: &Path) -> io::Result<()> {
+    sync(&fs::OpenOptions::new().write(true).open(file)?)
+}
+
+/// 第 5 步：让改名落盘（见模块头「耐久性」）。
+#[cfg(not(windows))]
+fn sync_rename(file: &Path) -> io::Result<()> {
+    sync(&fs::File::open(parent_dir(file))?)
 }
 
 /// 原子写文件（TS `writeFileAtomic`）。失败时保留旧目标，绝不 copy 覆盖出半文件。
@@ -272,19 +303,13 @@ fn write_file_atomic_inner(
             .write_all(data)
             .map_err(|e| FsError::io("write", tmp, e))?;
         if opts.fsync {
-            fsync_best_effort(&handle).map_err(|e| FsError::io("fsync", tmp, e))?;
+            sync(&handle).map_err(|e| FsError::io("fsync", tmp, e))?;
         }
     }
     rename_with_retry(tmp, file).map_err(|e| FsError::io("rename", file, e))?;
     if opts.fsync {
-        // rename 已是提交点；之后的耐久性增强一律 best-effort，
-        // 不能把已成功提交误报失败（调用方不得据此回滚内存到旧值）。
-        if let Ok(handle) = fs::File::open(file) {
-            let _ = fsync_best_effort(&handle);
-        }
-        // Windows 可能不允许打开目录句柄；文件本身已 fsync。
-        if let Ok(handle) = fs::File::open(parent_dir(file)) {
-            let _ = fsync_best_effort(&handle);
+        if let Err(e) = sync_rename(file) {
+            tracing::warn!("[atomic] 改名后刷盘失败（{}）：{e}", file.display());
         }
     }
     Ok(())
@@ -564,6 +589,53 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "残留临时文件：{leftovers:?}");
+    }
+
+    /// TD-E-130：「不支持刷盘」的错误码按平台各一份；真正的 IO 错误（含拒绝访问）不当成功。
+    #[test]
+    fn only_unsupported_fsync_errors_are_tolerated() {
+        let code = io::Error::from_raw_os_error;
+        #[cfg(windows)]
+        {
+            assert!(fsync_unsupported(&code(1)), "ERROR_INVALID_FUNCTION");
+            assert!(fsync_unsupported(&code(50)), "ERROR_NOT_SUPPORTED");
+            assert!(!fsync_unsupported(&code(5)), "ERROR_ACCESS_DENIED");
+            assert!(!fsync_unsupported(&code(112)), "ERROR_DISK_FULL");
+        }
+        #[cfg(unix)]
+        {
+            assert!(fsync_unsupported(&code(22)), "EINVAL");
+            assert!(!fsync_unsupported(&code(5)), "EIO");
+            assert!(!fsync_unsupported(&code(13)), "EACCES");
+            assert!(!fsync_unsupported(&code(28)), "ENOSPC");
+        }
+    }
+
+    /// TD-E-130：FlushFileBuffers 要写权限——只读句柄必然失败（`ERROR_ACCESS_DENIED`，以前被当成功吞掉，
+    /// 改名后的刷盘从没生效）；改名后的刷盘用写句柄，确实成功。
+    #[cfg(windows)]
+    #[test]
+    fn rename_sync_needs_a_write_handle_on_windows() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("a.json");
+        write_file_atomic(&file, b"x", AtomicWriteOptions::durable()).expect("写");
+        let denied = fs::File::open(&file)
+            .expect("只读打开")
+            .sync_all()
+            .expect_err("只读句柄刷不了");
+        assert_eq!(denied.raw_os_error(), Some(5));
+        assert!(!fsync_unsupported(&denied));
+        sync_rename(&file).expect("写句柄刷得了");
+    }
+
+    /// TD-E-130：Unix 上改名后刷父目录。
+    #[cfg(unix)]
+    #[test]
+    fn rename_sync_flushes_the_parent_dir_on_unix() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("a.json");
+        write_file_atomic(&file, b"x", AtomicWriteOptions::durable()).expect("写");
+        sync_rename(&file).expect("目录可刷");
     }
 
     #[test]
