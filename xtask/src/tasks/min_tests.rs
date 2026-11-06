@@ -23,12 +23,13 @@
 //!   cargo xtask min-tests --suite <名> --log <文件>     # 判一份已有的 cargo test 输出（stdout）
 //!
 //! `--run` 会编译并跑整套测试，属重型任务：共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，每套 cargo test
-//! 各自经它排一次锁；或整条命令经它跑。
+//! 各自经它排一次锁；或整条命令经它跑。Windows 上 `--run` 先把正在运行的 `<target>/<profile>/xtask.exe`
+//! 改名挪开（见 [`move_exe_aside`]），否则 workspace 套重新链接 xtask 时覆盖不了它。
 //!
 //! 退出码：0 = 达标；1 = 有问题（逐条打印）；2 = 参数错。
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::LazyLock;
 
@@ -316,6 +317,55 @@ fn run_suite(root: &Path, suite: &Suite) -> crate::Result<(String, Option<i32>)>
     Ok((captured, status.code()))
 }
 
+/// 挪到旁边的那份运行中的 xtask：`exe` 是原位置，`aside` 是挪去的位置。
+struct MovedAside {
+    exe: PathBuf,
+    aside: PathBuf,
+}
+
+/// Windows 不许删除正在运行的 exe，但允许改名。workspace 套的 `--all-features` 让 hm-data 按
+/// `test-support` / `reqwest-client` 编译，xtask 跟着重新链接，cargo 要覆盖 `<target>/<profile>/xtask.exe`——
+/// 经 `cargo xtask` 跑时那正是本进程（与调起它的 pre-push）的映像，覆盖不了就 os error 5、整套零匹配。
+/// 所以跑之前先把它改名挪开。只挪 cargo 产出目录（旁边有 `.fingerprint/`）里的那份；拷到别处跑的
+/// runner 不会被 cargo 覆盖，不动。上一轮挪开、已无进程占用的旧份顺手删掉。
+fn move_exe_aside(exe: &Path, pid: u32) -> crate::Result<Option<MovedAside>> {
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str())) else {
+        return Ok(None);
+    };
+    if !dir.join(".fingerprint").is_dir() {
+        return Ok(None);
+    }
+    let prefix = format!("{name}.");
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let file = entry.file_name();
+        let file = file.to_string_lossy();
+        if file.starts_with(&prefix) && file.ends_with(".old") {
+            // 还有进程在跑的旧份删不掉，留给下一轮
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let aside = dir.join(format!("{name}.{pid}.old"));
+    std::fs::rename(exe, &aside).map_err(|err| {
+        format!(
+            "把运行中的 {} 改名为 {} 失败：{err}",
+            exe.display(),
+            aside.display()
+        )
+    })?;
+    Ok(Some(MovedAside {
+        exe: exe.to_path_buf(),
+        aside,
+    }))
+}
+
+/// cargo 没在原位置重新产出（编译失败等）就挪回去，免得下一次 `cargo xtask` 找不到。
+fn restore_if_missing(moved: &MovedAside) -> crate::Result<()> {
+    if !moved.exe.exists() {
+        std::fs::rename(&moved.aside, &moved.exe)?;
+    }
+    Ok(())
+}
+
 fn summary_line(suite: &Suite, t: &Tally) -> String {
     format!(
         "[min-tests] {}：测试二进制 {} / 下限 {}，通过 {} / 下限 {}（另 {} 个 ignored；实测基准 {}）",
@@ -327,6 +377,39 @@ fn summary_line(suite: &Suite, t: &Tally) -> String {
         t.ignored,
         suite.measured_at
     )
+}
+
+/// 逐套跑（或读 `log`）并判，问题追加进 `problems`。
+fn judge_suites(
+    root: &Path,
+    picked: &[&Suite],
+    log: Option<&str>,
+    problems: &mut Vec<String>,
+) -> crate::Result<()> {
+    for suite in picked {
+        let (output, code) = match log {
+            Some(file) => (util::read_text(&util::resolve_path(file)?)?, Some(0)),
+            None => run_suite(root, suite)?,
+        };
+        let t = tally(&output);
+        println!("{}", summary_line(suite, &t));
+        if code != Some(0) {
+            problems.push(format!(
+                "{}：cargo {} 退出码 {}",
+                suite.name,
+                suite.cargo.join(" "),
+                code.map_or_else(|| "（被信号终止）".to_string(), |c| c.to_string())
+            ));
+        }
+        problems.extend(violations(suite, &t));
+        for note in stale_notes(suite, &t) {
+            println!("[min-tests] 预警：{note}");
+            if std::env::var_os("GITHUB_ACTIONS").is_some() {
+                println!("::warning::min-tests {note}");
+            }
+        }
+    }
+    Ok(())
 }
 
 struct Args {
@@ -424,29 +507,16 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         }
         return Ok(ExitCode::FAILURE);
     }
-    for suite in picked {
-        let (output, code) = match &args.log {
-            Some(file) => (util::read_text(&util::resolve_path(file)?)?, Some(0)),
-            None => run_suite(&root, suite)?,
-        };
-        let t = tally(&output);
-        println!("{}", summary_line(suite, &t));
-        if code != Some(0) {
-            problems.push(format!(
-                "{}：cargo {} 退出码 {}",
-                suite.name,
-                suite.cargo.join(" "),
-                code.map_or_else(|| "（被信号终止）".to_string(), |c| c.to_string())
-            ));
-        }
-        problems.extend(violations(suite, &t));
-        for note in stale_notes(suite, &t) {
-            println!("[min-tests] 预警：{note}");
-            if std::env::var_os("GITHUB_ACTIONS").is_some() {
-                println!("::warning::min-tests {note}");
-            }
-        }
+    let moved = if args.log.is_none() && cfg!(windows) {
+        move_exe_aside(&std::env::current_exe()?, std::process::id())?
+    } else {
+        None
+    };
+    let judged = judge_suites(&root, &picked, args.log.as_deref(), &mut problems);
+    if let Some(moved) = &moved {
+        restore_if_missing(moved)?;
     }
+    judged?;
     if problems.is_empty() {
         println!("[min-tests] ok");
         return Ok(ExitCode::SUCCESS);
@@ -623,6 +693,53 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         );
         assert!(parse_args(&s(&["--bogus"])).is_err());
         assert!(parse_args(&s(&["--suite"])).is_err());
+    }
+
+    /// 只挪 cargo 产出目录里的那份：改名到 `<名>.<pid>.old`、删掉上一轮留下的旧份、别的文件不动；
+    /// cargo 没重新产出时挪回；拷到产出目录之外的 runner 不动。
+    #[test]
+    fn running_exe_is_moved_aside_only_in_cargo_output_dirs() {
+        let base = std::env::temp_dir().join(format!("hm-min-tests-aside-{}", std::process::id()));
+        let profile = base.join("debug");
+        std::fs::create_dir_all(profile.join(".fingerprint")).unwrap();
+        let exe = profile.join("xtask.exe");
+        for f in [
+            "xtask.exe",
+            "xtask.exe.1.old",
+            "xtask.pdb",
+            "other.exe.1.old",
+        ] {
+            std::fs::write(profile.join(f), f).unwrap();
+        }
+        let moved = move_exe_aside(&exe, 42).unwrap().unwrap();
+        assert_eq!(moved.aside, profile.join("xtask.exe.42.old"));
+        assert!(!exe.exists() && moved.aside.exists());
+        assert!(
+            !profile.join("xtask.exe.1.old").exists(),
+            "上一轮的旧份删掉"
+        );
+        assert!(profile.join("xtask.pdb").exists() && profile.join("other.exe.1.old").exists());
+        restore_if_missing(&moved).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&exe).unwrap(),
+            "xtask.exe",
+            "没重新产出就挪回"
+        );
+
+        let moved = move_exe_aside(&exe, 43).unwrap().unwrap();
+        std::fs::write(&exe, "relinked").unwrap();
+        restore_if_missing(&moved).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&exe).unwrap(),
+            "relinked",
+            "重新产出的不覆盖"
+        );
+
+        let runner = base.join("xtask-5cd97574.exe");
+        std::fs::write(&runner, "runner").unwrap();
+        assert!(move_exe_aside(&runner, 44).unwrap().is_none());
+        assert!(runner.exists());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// 仓库里的下限文件合法：两套（根工作区 / hm-ui 原生）都登记了，口径自洽。
