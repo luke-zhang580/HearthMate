@@ -1,7 +1,5 @@
 //! `archive/electron-ts:src/main/trackerDeck.ts` 的机械翻译：卡组绑定 / 备牌区 / 品质 / `deckVM`。
 
-use indexmap::IndexMap;
-
 use crate::collate::compare_card_name;
 use crate::rules::deck_model::SideboardKind;
 use crate::types::{
@@ -12,23 +10,9 @@ use crate::types::{
 use super::model::{deck_known_vms, known_at_deck_edge, replay_deck_history, sideboard_remaining};
 use super::{hand_age_rounds, DeckCandidate, Tracker};
 
-/// 卡组码解码结果（TS `deckstring.decodeDeckstring` 的返回）。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct DecodedDeck {
-    pub heroes: Vec<i64>,
-    /// `(dbfId, count)`，保序。
-    pub cards: Vec<(i64, i64)>,
-    pub sideboards: Vec<SideboardCard>,
-    pub format: i64,
-}
-
-/// 备牌区一条（TS `{ card, owner, count }`）。
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct SideboardCard {
-    pub card: i64,
-    pub owner: i64,
-    pub count: i64,
-}
+/// 卡组码解码结果（TS `deckstring.decodeDeckstring` 的返回）与其中的备牌区条目，
+/// 直接用编解码层的类型，tracker 侧不另抄一份。
+pub use crate::deckstring::{DeckDefinition as DecodedDeck, SideboardCard};
 
 /// 卡组码编解码（`archive/electron-ts:src/main/deckstring.ts` 被 tracker 用到的那一面）。
 ///
@@ -108,31 +92,21 @@ impl Tracker {
                 source = DeckSource::Auto;
             }
         }
-        self.active_code = code.clone();
-        self.active_name = name.clone();
-        self.active_source = source;
-        self.active_hero_dbf = None;
-        self.deck.clear();
-        self.sideboards.clear();
-        self.sideboard_joined.clear();
+        self.unbind_active_deck();
+        self.active_name = name;
         let Some(code) = code else {
-            self.active_quality_key = String::new();
             return;
         };
+        self.active_code = Some(code.clone());
+        self.active_source = source;
         self.active_quality_key = match (source, auto.as_ref().and_then(|a| a.deck_id.clone())) {
             (DeckSource::Auto, Some(deck_id)) => format!("id:{deck_id}"),
             _ => format!("code:{code}"),
         };
         let decoded = self.deckstring.decode(&code);
         let Ok(def) = decoded else {
-            // 解码失败不再静默（T-18）：坏码直接解绑
-            self.active_code = None;
-            self.active_source = DeckSource::None;
-            self.active_quality_key = String::new();
-            self.active_hero_dbf = None;
-            self.deck.clear();
-            self.sideboards.clear();
-            self.sideboard_joined.clear();
+            // 坏码直接解绑，不留着上一份牌表
+            self.unbind_active_deck();
             return;
         };
         // 英雄 dbf 只在这里解码一次（T-07）
@@ -230,8 +204,13 @@ impl Tracker {
         if auto.seq > self.used_queue_seq {
             return;
         }
-        self.active_code = None;
         self.active_name = String::new();
+        self.unbind_active_deck();
+    }
+
+    /// 解绑当前卡组：卡组码、来源、品质键与解出的牌表 / 备牌区一并清空（名字由调用方处理）。
+    fn unbind_active_deck(&mut self) {
+        self.active_code = None;
         self.active_source = DeckSource::None;
         self.active_quality_key = String::new();
         self.active_hero_dbf = None;
@@ -658,12 +637,6 @@ impl Tracker {
             }
         }
         (self.cs.counts.my_deck - known).max(0)
-    }
-
-    /// 只读遍历视图（TS `get entries()`）。
-    #[must_use]
-    pub fn entries(&self) -> &IndexMap<i64, super::model::DeckEntry> {
-        self.deck.entries()
     }
 }
 
