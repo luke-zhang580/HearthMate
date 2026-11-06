@@ -231,19 +231,43 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
     }
 
     // 5. 本局 Power.log 片段（WP-4E / F1-10）：新文件 `<userData>/replays/`，同键已存在（追赶重放）
-    //    不重写；写盘失败只记日志，不影响战绩与广播
+    //    不重写；写盘失败不影响战绩与广播，记进失败计数，日志断点据此停在原地，重启后重放补写（STO-5）
     if !drain.snippets.is_empty() {
-        let dir = hm_data::matches::snippet::snippet_dir(&stores.paths().user_data);
+        let user_data = &stores.paths().user_data;
+        let dir = hm_data::matches::snippet::snippet_dir(user_data);
         for snippet in &drain.snippets {
             if !stores.replay_capture_enabled() {
                 break;
             }
             if let Err(e) = hm_data::matches::snippet::save_snippet(&dir, snippet) {
                 tracing::warn!("[replay] 片段写盘失败（{}）：{e}", snippet.source_key);
+                note_snippet_write_failure(user_data);
             }
         }
     }
     changed
+}
+
+/// 片段写盘失败的进程内累计，按数据目录分账（测试各用各的临时目录，互不串扰）。
+static SNIPPET_WRITE_FAILURES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, u64>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn note_snippet_write_failure(user_data: &std::path::Path) {
+    let mut failures = SNIPPET_WRITE_FAILURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *failures.entry(user_data.to_path_buf()).or_default() += 1;
+}
+
+/// 本进程往 `user_data` 写片段失败的累计次数。只增不减；日志断点只看上次成功保存之后的增量（STO-5）。
+pub(crate) fn snippet_write_failures(user_data: &std::path::Path) -> u64 {
+    SNIPPET_WRITE_FAILURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(user_data)
+        .copied()
+        .unwrap_or(0)
 }
 
 /// 今日战绩切片回喂引擎（TS `sessionRecapFrom(appCtx.matches.list(), now)` 的入参那一半）。

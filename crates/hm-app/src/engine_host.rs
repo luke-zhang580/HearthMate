@@ -5,7 +5,7 @@
 use crate::engine::{CheckpointGame, Engine, EngineDrain, SessionRow, TruncationResets};
 use crate::lock_order::{LockRank, OrderedRwLock};
 use hm_core::types::{
-    AppSettings, AppState, ArenaMode, CatchupVM, DeckVM, DynamicRelatedVM, IngestIssue, MemReaderVM,
+    AppSettings, AppState, ArenaMode, CatchupVM, DeckVM, IngestIssue, MemReaderVM,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -233,7 +233,6 @@ enum Command {
     Import(String, bool),
     Clear(bool),
     Secret(String),
-    DynamicRelated(String),
     CardRelated(String, Option<hm_core::types::CardQueryContext>),
     SessionPins(hm_core::bg::panel::BgPins),
     Tick(i64),
@@ -261,8 +260,7 @@ enum Reply {
     NextDeck(Result<bool, String>),
     Offset(hm_core::log::time::LocalOffset),
     Poison(Option<crate::line_guard::LineSource>),
-    Related(Option<DynamicRelatedVM>),
-    CardRelated(hm_core::tracker::card_details::CardRelatedContext),
+    CardRelated(Box<hm_core::tracker::card_details::CardRelatedContext>),
     Drains(Vec<EngineDrain>),
     PersistFallback(Vec<EngineDrain>, crate::engine_persist::PersistJob),
     #[cfg(test)]
@@ -379,13 +377,11 @@ impl EngineHost {
     pub fn revision(&self) -> u64 {
         self.facts().revision
     }
-    #[must_use]
-    pub fn is_installed(&self) -> bool {
-        self.facts().installed
-    }
     pub fn publish_frame(&self, frame: GameFrame) {
         self.hub.frame.store(frame);
     }
+    /// 生产没有读者；测试据此核对 seq 与引擎修订号的发布顺序（S5）。
+    #[cfg(test)]
     #[must_use]
     pub fn last_frame(&self) -> Arc<GameFrame> {
         self.hub.frame.load()
@@ -501,18 +497,6 @@ impl EngineHost {
     pub fn set_session_pins(&self, pins: hm_core::bg::panel::BgPins) {
         let _ = self.call(Command::SessionPins(pins));
     }
-    pub fn dynamic_related(&self, id: String) -> Option<DynamicRelatedVM> {
-        match self.call(Command::DynamicRelated(id)) {
-            Some(Reply::Related(related)) => related,
-            _ => None,
-        }
-    }
-    pub async fn dynamic_related_async(&self, id: String) -> Option<DynamicRelatedVM> {
-        match self.request(Command::DynamicRelated(id)).await {
-            Some(Reply::Related(related)) => related,
-            _ => None,
-        }
-    }
     pub async fn card_related_async(
         &self,
         id: String,
@@ -524,7 +508,7 @@ impl EngineHost {
             ..Default::default()
         };
         match self.request(Command::CardRelated(id, query)).await {
-            Some(Reply::CardRelated(related)) => related,
+            Some(Reply::CardRelated(related)) => *related,
             _ => fallback,
         }
     }
@@ -561,6 +545,8 @@ impl EngineHost {
     pub fn toggle_secret(&self, id: &str) {
         let _ = self.call(Command::Secret(id.to_string()));
     }
+    /// 从外部驱动一拍定时器；生产的节拍在引擎线程内直接执行同一条命令（`start_runtime`）。
+    #[cfg(test)]
     pub fn tick(&self, now: i64) -> bool {
         matches!(self.call(Command::Tick(now)), Some(Reply::Changed(true)))
     }
@@ -1012,13 +998,10 @@ impl Actor {
                 engine.toggle_secret(&id);
                 Reply::Unit
             }
-            Command::DynamicRelated(id) => {
-                return Reply::Related(engine.tracker().dynamic_related(&id))
-            }
             Command::CardRelated(id, query) => {
-                return Reply::CardRelated(
+                return Reply::CardRelated(Box::new(
                     engine.tracker().card_related_context(&id, query.as_ref()),
-                )
+                ))
             }
             Command::SessionPins(pins) => {
                 force = true;
@@ -1261,11 +1244,11 @@ mod tests {
     #[test]
     fn facts_follow_every_write() {
         let host = EngineHost::new();
-        assert!(!host.is_installed());
+        assert!(!host.facts().installed);
         assert!(host.with(|_| ()).is_none(), "未装配：不调闭包");
         host.install(crate::test_support::test_engine());
         let r0 = host.revision();
-        assert!(host.is_installed());
+        assert!(host.facts().installed);
         assert!(!host.facts().in_game);
         host.with(|e| e.feed_power(&crate::test_support::real_arena_log_head(400), false))
             .expect("已装配");

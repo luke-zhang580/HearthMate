@@ -1262,6 +1262,7 @@ pub fn compose_frame(
         bg_pool: pool_vm,
         bg_session_pins,
         cards,
+        spell_results_lost,
         ..
     } = engine;
     // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
@@ -1303,7 +1304,7 @@ pub fn compose_frame(
     // WASM 批 4 O-04：留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
     attach_mulligan_stage(&mut snapshot, data);
     // WASM 批 4（O-03）：悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
-    attach_counter_badges(&mut snapshot, &shell.settings.1);
+    attach_counter_badges(&mut snapshot, &shell.settings.1, spell_results_lost);
     // WASM 批 5（O-06）：竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
     attach_arena_draft(&mut snapshot, &shell.settings.1);
     // WASM 批 4（O-02）：原型云端胜率（`opp.archetype.cloudWr`）与对手面板 VM——读脱敏之后的对手名、本帧
@@ -1602,12 +1603,19 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
 
 /// 悬浮层计数徽章（WASM 批 4，O-03；[`hm_core::counters::badges`]）：`AppState.counterBadges`，宿主每帧恒给
 /// （计数器模块关着 / 本帧没有 `counters` 时为空表）。纯计算，读本帧已叠好的 `counters` / `game` / `opp` / `deck`
-/// 与下发给渲染层的那份脱敏设置分片（`showCounters` / `counterModes` / `clickThroughLocked` 都不是密钥）；
+/// 与下发给渲染层的那份脱敏设置分片（`showCounters` / `counterModes` / `clickThroughLocked` 都不是密钥），
+/// 以及引擎锁内带出的两侧「施放结果丢失」（快照里没有）；
 /// 不读时钟，内容不变时热帧去重照常生效。渲染层的「+N」展开态是窗口里的会话记忆，不进宿主。
-fn attach_counter_badges(snapshot: &mut hm_core::types::AppState, settings: &Value) {
+fn attach_counter_badges(
+    snapshot: &mut hm_core::types::AppState,
+    settings: &Value,
+    (mine_lost, opp_lost): (bool, bool),
+) {
     use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
     let settings = BadgeSettings::from_settings_json(settings);
-    let badges = counter_badges(&BadgeInput::from_state(snapshot, &settings));
+    let badges = counter_badges(
+        &BadgeInput::from_state(snapshot, &settings).with_spell_results_lost(mine_lost, opp_lost),
+    );
     snapshot.counter_badges = Some(badges);
 }
 
@@ -5049,6 +5057,80 @@ mod tests {
         assert_eq!(hidden["counterBadges"], serde_json::json!([]));
     }
 
+    /// TRK-02：引擎锁内带出的「施放结果丢失」进帧装配——丢失那一侧只数成功施放的徽章（连 Always 也）不出，
+    /// 另一侧与不靠施放结果的计数照常。
+    #[test]
+    fn lost_spell_results_hide_that_sides_cast_badges_in_the_frame() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane::default();
+        let mut patch = serde_json::Map::new();
+        patch.insert("showCounters".to_string(), serde_json::json!(true));
+        patch.insert(
+            "counterModes".to_string(),
+            serde_json::json!({
+                "spellsPlayed": { "mine": "always", "opp": "always" },
+                "played": { "mine": "always", "opp": "always" },
+            }),
+        );
+        c.settings.set(&patch).expect("写盘");
+        let engine = |spell_results_lost| super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game: true,
+                    game_type: Some("GT_RANKED".to_string()),
+                    my_class: Some("MAGE".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                opp: hm_core::types::OppVM {
+                    klass: Some("WARRIOR".to_string()),
+                    deck_count: 30,
+                    ..hm_core::types::OppVM::default()
+                },
+                counters: Some(hm_core::types::CountersVM::default()),
+                ..hm_core::types::AppState::default()
+            },
+            spell_results_lost,
+            ..super::EngineFrameInput::default()
+        };
+        let mut seq = 0;
+        let mut badges = |lost| {
+            seq += 1;
+            let frame = build_frame_with(&mut c, engine(lost), seq, &data).hot_map();
+            let mut out: Vec<String> = frame["counterBadges"]
+                .as_array()
+                .expect("徽章表")
+                .iter()
+                .map(|b| {
+                    format!(
+                        "{}/{}",
+                        b["id"].as_str().unwrap_or("?"),
+                        b["side"].as_str().unwrap_or("?")
+                    )
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        let all = [
+            "played/mine",
+            "played/opp",
+            "spellsPlayed/mine",
+            "spellsPlayed/opp",
+        ];
+        assert_eq!(badges((false, false)), all, "都没丢：四枚");
+        assert_eq!(
+            badges((true, false)),
+            ["played/mine", "played/opp", "spellsPlayed/opp"],
+            "我方丢了施放结果"
+        );
+        assert_eq!(
+            badges((false, true)),
+            ["played/mine", "played/opp", "spellsPlayed/mine"],
+            "对手丢了施放结果"
+        );
+    }
+
     /// WASM 批 5（O-06）：`arenaDraft` 只在选秀界面帧里有值（SetDraftMode 允许选秀、场景 DRAFT、不在对局——与
     /// `overlay.panels.arenaStage` 同一判定），内容读本帧 `hs.arenaOffer` 与设置分片里的内存读取 / 云统计开关；
     /// 悬浮层类帧收整份、主窗帧整键不带；进了对局整键缺省。
@@ -5303,10 +5385,7 @@ mod tests {
         assert_eq!(cards[1]["linked"], json!(true), "对手生成牌的可能牌含它");
         assert_eq!(
             cards[1]["meta"]["line"],
-            json!({ "parts": [
-                { "key": "meta.wr", "vars": { "wr": { "raw": "48.3" } } },
-                { "key": "state.lowSample" },
-            ], "sep": " · " })
+            json!({ "key": "meta.wr", "vars": { "wr": { "raw": "48.3" } } })
         );
         assert_eq!(
             cards[2]["depleted"],

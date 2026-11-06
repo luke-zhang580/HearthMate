@@ -595,6 +595,7 @@ mod tests {
         let saved = SavedReceipt {
             deliver_panics: 1,
             lost_matches: 2,
+            snippet_failures: 0,
         };
         let report = |deliver_panics| {
             Some(FlushReport {
@@ -1066,5 +1067,116 @@ mod tests {
         let (_app, watcher, count) = restart();
         assert_eq!(watcher.replay_floor, Some(game_start), "清除战绩后断点作废");
         assert_eq!(count, 0, "被清除的对局不会回来");
+    }
+
+    /// WCH-03（遗留）：投递 panic 丢局的累计是全进程的。日志线程 panic 重建（全新 watcher、同一进程）
+    /// 后回放从头重投：回放期间又丢局照样拦住断点；回放干净就推进，不被重建前的旧累计永远卡住。
+    #[test]
+    fn a_rebuilt_watcher_is_not_stuck_on_old_losses_but_still_stops_at_new_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("hs");
+        let session = install.join("Logs").join("Hearthstone_2026_09_10_21_30_00");
+        std::fs::create_dir_all(&session).unwrap();
+        let user = root.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(session.join("Power.log"), joined(&real_arena_lines())).unwrap();
+        let cache = user.join(FILE_NAME);
+        let app = app_at(&user, &install);
+        let stores = app.state::<AppContext>().stores();
+        let poison = Arc::new(AtomicBool::new(true));
+        let persister = {
+            let (deliver_stores, health_stores) = (Arc::clone(&stores), Arc::clone(&stores));
+            let poison = Arc::clone(&poison);
+            DrainPersister::spawn(
+                move |drain| {
+                    assert!(
+                        drain.matches.is_empty() || !poison.load(Ordering::SeqCst),
+                        "注入：带战绩的投递 panic"
+                    );
+                    crate::drain::deliver_drain(&deliver_stores, drain)
+                },
+                |_| {},
+                move |event| {
+                    if let PersistEvent::Panicked { matches, .. } = event {
+                        health_stores.note_lost_matches(matches, 1);
+                    }
+                },
+            )
+            .unwrap()
+        };
+        app.manage(persister.clone());
+        // 每一轮都是一只全新的 watcher（基线归零），引擎与持久化线程沿用。
+        // 投递在持久化线程上异步执行：先等它投完，否则闸门只会因队列未空而推迟
+        let rebuilt_run = || {
+            let mut watcher = LogWatcher::new();
+            catch_up(&mut watcher, app.handle());
+            assert!(persister.flush(Duration::from_secs(5)), "排空");
+            save_now(&mut watcher, app.handle(), true);
+            (
+                cache.exists(),
+                stores.match_snapshot().matches.len(),
+                stores.lost_matches_vm().map_or(0, |l| l.count),
+            )
+        };
+
+        assert_eq!(rebuilt_run(), (false, 0, 1), "丢局：断点不推进");
+        assert_eq!(rebuilt_run(), (false, 0, 2), "回放期间的新丢局照样拦住");
+        poison.store(false, Ordering::SeqCst);
+        assert_eq!(
+            rebuilt_run(),
+            (true, 1, 2),
+            "重放补回后断点推进，不被旧累计卡住"
+        );
+    }
+
+    /// STO-5（片段）：片段写盘失败时战绩照常落库，但断点不越过这一局；修好目录后重启，
+    /// 重放把缺的片段补写上，断点随之推进。
+    #[test]
+    fn snippet_write_failure_holds_the_checkpoint_until_a_replay_rewrites_it() {
+        use hm_data::matches::snippet::{existing_snippet_stems, snippet_dir};
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("hs");
+        let session = install.join("Logs").join("Hearthstone_2026_09_10_21_30_00");
+        std::fs::create_dir_all(&session).unwrap();
+        let user = root.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(session.join("Power.log"), joined(&real_arena_lines())).unwrap();
+        let replays = snippet_dir(&user);
+        std::fs::write(&replays, b"not a directory").unwrap();
+        let cache = user.join(FILE_NAME);
+
+        let app = app_at(&user, &install);
+        let mut watcher = LogWatcher::new();
+        catch_up(&mut watcher, app.handle());
+        let stores = app.state::<AppContext>().stores();
+        assert_eq!(stores.match_snapshot().matches.len(), 1, "战绩照常落库");
+        assert!(
+            crate::drain::snippet_write_failures(&user) > 0,
+            "片段写失败计数"
+        );
+        save_now(&mut watcher, app.handle(), true);
+        assert!(!cache.exists(), "片段没写上：断点不越过这一局");
+        drop(stores);
+        drop(watcher);
+        drop(app);
+
+        std::fs::remove_file(&replays).unwrap();
+        let app = app_at(&user, &install);
+        let mut watcher = LogWatcher::new();
+        catch_up(&mut watcher, app.handle());
+        assert_eq!(existing_snippet_stems(&replays).len(), 1, "重放补写片段");
+        assert_eq!(
+            app.state::<AppContext>()
+                .stores()
+                .match_snapshot()
+                .matches
+                .len(),
+            1,
+            "战绩不重复"
+        );
+        save_now(&mut watcher, app.handle(), true);
+        let saved = watcher.checkpoint.as_ref().expect("断点推进");
+        assert_eq!(saved.replay_start, saved.consumed);
+        assert!(cache.exists());
     }
 }

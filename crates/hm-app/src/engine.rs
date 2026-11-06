@@ -66,7 +66,7 @@
 //! | 本模块产出 | 消费点 |
 //! | --- | --- |
 //! | [`Engine::take_matches`] → `Vec<(MatchRecord, bool)>` | `Stores::on_match(&to_value(rec), catchup)`（重试队列 / spill 在那边） |
-//! | [`Engine::take_arena_events`] → `Vec<(ArenaEvent, bool)>` | `Stores::on_arena_event(&ev, catchup)` |
+//! | [`Engine::take_arena_chunk`] → `Vec<(ArenaEvent, bool)>` | `Stores::on_arena_event(&ev, catchup)` |
 //! | [`Engine::take_deck_blocks`] → `Vec<DeckBlock>` | `Stores::bind_arena_queue_deck`（只认 `queue_kind == Arena`；绑定后按战绩回填模式） |
 //! | [`Engine::take_memory_arena_deck`] → `ArenaDraft` | `crate::arena_mem_deck::apply_memory_arena_deck` → `ArenaService::apply_memory_draft` |
 //! | [`Engine::arena_has_draft_choices`] | `crate::overlay::overlay_should_show` 的 `arena_drafting` |
@@ -432,8 +432,6 @@ pub struct Engine {
     ingest_published: Option<String>,
     /// Decks.log 解析出的卡组块，等 [`crate::drain::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
-    /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
-    arena_draft_mode: Option<String>,
     /// 当前会话目录（`log_session_key`）下 `Power.log` 的 mtime，锁外读好。
     log_anchor_ms: Arc<Mutex<i64>>,
     /// 当日战绩行（`session` 的输入）。数据面每次战绩变动时写。
@@ -624,7 +622,6 @@ impl Engine {
             power_silence: tail::PowerSilenceMonitor::default(),
             ingest_published: None,
             deck_blocks: Vec::new(),
-            arena_draft_mode: None,
             log_anchor_ms: anchor,
             session_rows: Arc::default(),
             post_game_due: None,
@@ -986,16 +983,13 @@ impl Engine {
     }
 
     /// Arena.log：解析出的事件攒着，[`crate::drain::drain_engine`] 每拍
-    /// [`Engine::take_arena_events`] 取走投给 `Stores::on_arena_event`。
+    /// [`Engine::take_arena_chunk`] 分块取走投给 `Stores::on_arena_event`。
     pub fn feed_arena(&mut self, lines: &[String], catchup: bool, now_ms: i64) {
         for line in lines {
             if !self.line_guard.enter(LineSource::Arena, line) {
                 continue;
             }
             for ev in self.arena.handle_line(line, catchup, now_ms) {
-                if let ArenaEvent::Mode { mode, .. } = &ev {
-                    self.arena_draft_mode = Some(mode.clone());
-                }
                 let dropped = push_arena_event_bounded(
                     &mut self.arena_events,
                     (ev, catchup),
@@ -1028,7 +1022,6 @@ impl Engine {
         self.reset_catchup_scenes();
         self.power_silence = tail::PowerSilenceMonitor::default();
         self.arena.reset_with_anchor(Some(arena_anchor));
-        self.arena_draft_mode = None;
         self.snippets.reset();
         self.game_ended = false;
         self.last_recorded_key = None;
@@ -1075,7 +1068,6 @@ impl Engine {
         }
         if resets.arena {
             self.arena.reset();
-            self.arena_draft_mode = None;
         }
         self.arm_timers();
     }
@@ -1161,11 +1153,6 @@ impl Engine {
     /// 取走待落库的战绩（→ `Stores::on_match`）。
     pub fn take_matches(&mut self) -> Vec<(MatchRecord, bool)> {
         std::mem::take(&mut *lock_keep(&self.signals.matches, "待落库战绩队列"))
-    }
-
-    /// 取走**全部**待消费的竞技场事件与各自的 `catchup` 旗标（→ `Stores::on_arena_event`）。
-    pub fn take_arena_events(&mut self) -> Vec<(ArenaEvent, bool)> {
-        std::mem::take(&mut self.arena_events).into()
     }
 
     /// 取走最旧的至多 [`ARENA_DRAIN_CHUNK`] 条竞技场事件（[`Engine::drain`] 与追赶期分块投递用）。
@@ -1304,12 +1291,6 @@ impl Engine {
 
     /// `hs.logIngestError`（watcher 降级文案 + 本局解析异常摘要 + GAMEPLAY 无事件 + 竞技场积压）。
     #[must_use]
-    pub fn log_ingest_error(&self) -> Option<String> {
-        self.log_ingest_error_at(hm_data::clock::system_now_ms())
-    }
-
-    /// [`Engine::log_ingest_error`] 的可测版本（`now` 由调用方给）。
-    #[must_use]
     pub fn log_ingest_error_at(&self, now: i64) -> Option<String> {
         let report = lock_power(&self.power).parse_error_report();
         let mut text = tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref());
@@ -1339,13 +1320,7 @@ impl Engine {
         Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")))
     }
 
-    /// `hs.logIngestIssues`：与 [`Engine::log_ingest_error`] 同一组问题的结构化形态（IR-E-05）。
-    #[must_use]
-    pub fn log_ingest_issues(&self) -> Vec<hm_core::types::IngestIssue> {
-        self.log_ingest_issues_at(hm_data::clock::system_now_ms())
-    }
-
-    /// [`Engine::log_ingest_issues`] 的可测版本（`now` 由调用方给）。
+    /// `hs.logIngestIssues`：与 [`Engine::log_ingest_error_at`] 同一组问题的结构化形态（IR-E-05）。
     ///
     /// 宿主不再拼句子：渲染层按 `kind` 取 i18n 模板、代入 `n` / `file`，`detail` 只进悬停提示。
     /// 旧实现把 watcher 的英文串、解析器的英文串与竞技场积压的中文串（全角分号）拼成一句，
@@ -1458,18 +1433,6 @@ impl Engine {
         if self.tracker.clear_live_assembly() {
             self.signals.changed.store(true, Ordering::Release);
         }
-    }
-
-    /// `hs.arenaDraftMode`。
-    #[must_use]
-    pub fn arena_draft_mode(&self) -> Option<&str> {
-        self.arena_draft_mode.as_deref()
-    }
-
-    /// 本局（或刚结束的那局）是不是战棋：独立面板窗按模式分窗显隐（IR-F-02）。
-    #[must_use]
-    pub fn is_battlegrounds_game(&self) -> bool {
-        hm_core::game_type::is_battlegrounds_type(self.tracker.cs.game.game_type.as_deref())
     }
 
     /// 悬浮层显隐要的「竞技场三选一进行中」（`overlayPolicy.arenaHasDraftChoices`）。
@@ -2820,7 +2783,8 @@ mod tests {
             .collect();
         e.feed_power(&renamed, false);
         let _ = e.take_changed(); // 场景变化那一下
-        assert!(e.log_ingest_error().is_none(), "未满 60 s 不报");
+        let alert = |e: &Engine| e.log_ingest_error_at(hm_data::clock::system_now_ms());
+        assert!(alert(&e).is_none(), "未满 60 s 不报");
         assert!(!e.take_changed(), "未到点：没有新变化");
 
         // 时钟推到进入 GAMEPLAY 之后 61 s：监视器起点往回挪，行数 / 事件数照旧
@@ -2829,7 +2793,7 @@ mod tests {
         monitor.on_scene(Some("GAMEPLAY"), now - POWER_SILENCE_ALERT_MS - 1_000);
         monitor.on_power(renamed.len(), 0);
         e.power_silence = monitor;
-        assert!(e.log_ingest_error().is_some(), "夹具：告警已成立");
+        assert!(alert(&e).is_some(), "夹具：告警已成立");
         assert!(e.take_changed(), "告警成立 → 驱动方要广播");
         assert!(!e.take_changed(), "同一条告警只报一次");
 
@@ -2838,7 +2802,7 @@ mod tests {
             "D 10:05:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=HUB"
                 .to_string(),
         ]);
-        assert!(e.log_ingest_error().is_none());
+        assert!(alert(&e).is_none());
         assert!(e.take_changed());
     }
 

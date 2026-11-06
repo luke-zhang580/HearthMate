@@ -33,7 +33,9 @@ pub fn spawn_engine_timers(app: &tauri::AppHandle) {
         });
 }
 
-/// 现有接线回归使用注入时钟驱动一拍；生产由引擎线程的 250 ms 节拍执行。
+/// 测试用注入时钟驱动一拍：与生产节拍执行同一条 `Tick` 命令再排空产出。生产节拍跑在引擎线程内部，
+/// 不能经命令通道回调自身，故不复用本函数。
+#[cfg(test)]
 pub fn engine_timers_step<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     ctx: &crate::context::AppContext,

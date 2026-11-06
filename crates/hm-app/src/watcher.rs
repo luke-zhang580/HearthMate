@@ -181,12 +181,6 @@ impl TailState {
         self.grew
     }
 
-    /// 本次 [`TailState::read_new`] 有没有检测到截断（炉石重开了同名文件）。
-    #[must_use]
-    pub fn truncated(&self) -> bool {
-        self.truncated
-    }
-
     #[must_use]
     pub fn failures(&self) -> u32 {
         self.failures
@@ -528,11 +522,13 @@ impl Delivery {
     }
 }
 
-/// 上次成功保存断点时的持久化收据与丢局累计（WCH-03）。两者都是进程内累计值，只看增量。
+/// 上次成功保存断点时的持久化收据、丢局累计（WCH-03）与片段写盘失败累计（STO-5）。
+/// 都是进程内累计值，只看增量。
 #[derive(Debug, Clone, Copy, Default)]
 struct SavedReceipt {
     deliver_panics: u64,
     lost_matches: i64,
+    snippet_failures: u64,
 }
 
 /// 本次保存走到哪一步停下（[`LogWatcher::save_checkpoint`]）。
@@ -549,6 +545,7 @@ enum SaveGate {
 struct SavedReceiptUpdate {
     flush: Option<crate::engine_persist::FlushReport>,
     lost_matches: i64,
+    snippet_failures: u64,
 }
 
 /// 断点暂停推进与保存失败的告警节流（WCH-03 / WCH-06）：同一原因首条立刻记，之后每
@@ -676,19 +673,6 @@ impl LogWatcher {
         }
     }
 
-    /// 注入本地偏移（测试用；生产在 `init_session` 里从引擎取同一份，A1-06 / B1-14）。
-    #[must_use]
-    pub fn with_tz(mut self, tz: LocalOffset) -> Self {
-        self.tz = tz;
-        self
-    }
-
-    /// 当前会话目录（状态页的 `hs.logsDir` 来源）。
-    #[must_use]
-    pub fn session_dir(&self) -> Option<&Path> {
-        self.session_dir.as_deref()
-    }
-
     /// 下一拍的间隔（TS `desiredPollMs`）。
     #[must_use]
     pub fn poll_interval_ms(&self, hs_running: bool, now: i64) -> u64 {
@@ -766,12 +750,6 @@ impl LogWatcher {
             }
         }
         out
-    }
-
-    /// 追赶进度（`hs.catchup`）。
-    #[must_use]
-    pub fn progress(&self) -> Option<&CatchupVM> {
-        self.progress.as_ref()
     }
 
     fn begin_phase(&mut self, phase: CatchupPhase, total: u64) {
@@ -1375,9 +1353,11 @@ impl LogWatcher {
     ) -> Result<u64, CatchupError> {
         // IR2-H-07：盘上已有片段的旧局追赶时不开流式压缩（目录列一次，引擎锁外）
         if let Some(ctx) = app.try_state::<AppContext>() {
-            let dir = hm_data::matches::snippet::snippet_dir(&ctx.paths().user_data);
-            let stems = hm_data::matches::snippet::existing_snippet_stems(&dir);
+            let stems = hm_data::matches::snippet::existing_snippet_stems(
+                &hm_data::matches::snippet::snippet_dir(&ctx.stores().paths().user_data),
+            );
             self.feed(app, LogInput::SnippetSkips(stems));
+            self.rebase_saved_receipt(app, &ctx);
         }
         let mut decks: Vec<String> = std::mem::take(&mut self.pending_decks);
         // 场景行借出来（回调要可变借 self 报进度）；失败重试还要用，回放完原样放回
@@ -1589,6 +1569,7 @@ impl LogWatcher {
                         .flush
                         .map_or(self.saved_receipt.deliver_panics, |r| r.deliver_panics),
                     lost_matches: receipt.lost_matches,
+                    snippet_failures: receipt.snippet_failures,
                 };
                 self.save_log.saved(now);
             }
@@ -1642,6 +1623,10 @@ impl LogWatcher {
         // 屏障之后再读存储状态：屏障前那一件若 panic，丢局已由健康回调记账
         let stores = ctx.stores();
         let lost = stores.lost_matches_vm().map_or(0, |l| l.count);
+        let snippet_failures = crate::drain::snippet_write_failures(&stores.paths().user_data);
+        if snippet_failures > self.saved_receipt.snippet_failures {
+            return SaveGate::Blocked("对局片段写盘失败，断点停在原地，重启后重放补写");
+        }
         match unsaved_matches(
             receipt,
             self.saved_receipt,
@@ -1652,8 +1637,27 @@ impl LogWatcher {
             None => SaveGate::Ready(SavedReceiptUpdate {
                 flush: receipt,
                 lost_matches: lost,
+                snippet_failures,
             }),
         }
+    }
+
+    /// 回放从恢复起点重来：此前丢掉的对局与片段都会重投 / 补写，闸门只看这次回放开始之后的增量
+    /// （WCH-03 / STO-5）。日志线程 panic 重建后基线归零，不重设就会被进程内的旧累计永远拦住。
+    /// 屏障取不到收据时投递 panic 的基线不动：宁可多停，不放过回放期间新的丢局。
+    fn rebase_saved_receipt<R: Runtime>(&mut self, app: &AppHandle<R>, ctx: &AppContext) {
+        if let Some(persister) = app.try_state::<crate::drain::DrainPersister>() {
+            match persister.flush_report(CHECKPOINT_BARRIER_WAIT) {
+                Ok(report) => self.saved_receipt.deliver_panics = report.deliver_panics,
+                Err(error) => tracing::warn!(
+                    "[watcher] 回放前未取得持久化屏障收据（{error:?}），断点闸门沿用旧基线"
+                ),
+            }
+        }
+        let stores = ctx.stores();
+        self.saved_receipt.lost_matches = stores.lost_matches_vm().map_or(0, |l| l.count);
+        self.saved_receipt.snippet_failures =
+            crate::drain::snippet_write_failures(&stores.paths().user_data);
     }
 
     /// 捕获并原子写入断点：带上恢复起点那一局的身份（WCH-01）与战绩存储里最近一局的来源键（STO-5）。
@@ -2564,13 +2568,13 @@ mod tests {
         std::fs::write(&path, "one\ntwo\nthree\n").expect("写夹具");
         let mut tail = TailState::new(path.clone());
         assert_eq!(tail.read_new().len(), 3);
-        assert!(!tail.truncated(), "首读不是截断");
+        assert!(!tail.truncated, "首读不是截断");
         std::fs::write(&path, "fresh\n").expect("重写");
         assert_eq!(tail.read_new(), vec!["fresh"]);
-        assert!(tail.truncated(), "截断后读到新内容也要置位");
+        assert!(tail.truncated, "截断后读到新内容也要置位");
         // 下一次读开头清零
         assert!(tail.read_new().is_empty());
-        assert!(!tail.truncated(), "标志只活一次读");
+        assert!(!tail.truncated, "标志只活一次读");
     }
 
     #[test]
@@ -3841,7 +3845,7 @@ mod tests {
         let mut w = LogWatcher::new();
         tauri::async_runtime::block_on(w.tick(app.handle()));
         assert_eq!(
-            w.session_dir(),
+            w.session_dir.as_deref(),
             Some(session.as_path()),
             "第一拍换到这个会话"
         );

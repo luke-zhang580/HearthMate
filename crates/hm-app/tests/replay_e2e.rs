@@ -243,13 +243,22 @@ fn real_arena_game_replays_into_app_state() {
     assert_eq!(state.opp.deck_count, 20, "vm.json 的 opp.deckCount");
     assert!(state.counters.is_some(), "计数器 VM 该有");
 
-    // ── 交给数据面的接口：竞技场事件确实产出了 ──
-    let arena = engine.take_arena_events();
+    // ── 交给数据面的接口：竞技场事件确实产出了（与生产投递同样分块取走）──
+    let mut arena = Vec::new();
+    loop {
+        let chunk = engine.take_arena_chunk();
+        if chunk.is_empty() {
+            break;
+        }
+        assert!(chunk.len() <= hm_app::engine::ARENA_DRAIN_CHUNK);
+        arena.extend(chunk);
+    }
     assert!(
         !arena.is_empty(),
         "arena.log 该解析出事件交给数据面的 ArenaStore"
     );
-    assert!(engine.take_arena_events().is_empty(), "take 之后队列清空");
+    assert_eq!(engine.arena_backlog(), 0, "分块取完之后队列清空");
+    assert!(engine.take_arena_chunk().is_empty());
 
     // ── 交给数据面的接口：战绩投递 ──
     let matches = engine.take_matches();

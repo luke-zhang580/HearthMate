@@ -32,7 +32,7 @@ impl EngineHsInput {
 
 /// 帧的引擎侧输入：由 actor 一次采齐，不借用壳层状态。
 ///
-/// 字段全公开：测试可以直接构造任意对局快照喂给 [`crate::app::build_frame_with`]。
+/// 字段全公开：测试可以直接构造任意对局快照喂给 [`crate::app::compose_frame`]。
 #[derive(Debug, Clone, Default)]
 pub struct EngineFrameInput {
     /// 对局态快照（`Engine::state_snapshot`；`bgPool` 已取走、换成下面的分片）
@@ -51,6 +51,9 @@ pub struct EngineFrameInput {
     pub bg_pool: Option<std::sync::Arc<hm_core::types::BgPoolVM>>,
     /// 宿主内存里的本局置顶（战棋会话 `BgSession.bg_session_pins`；`bg-pin` 写，战棋面板读，WASM 批 5 O-05）
     pub bg_session_pins: hm_core::bg::panel::BgPins,
+    /// （我方, 对手）有法术的施放结果再也观测不到（`Tracker::spell_results_lost`，TRK-02）：
+    /// 快照里不带，计数徽章据此不出只数成功施放的那几项
+    pub spell_results_lost: (bool, bool),
 }
 
 impl EngineFrameInput {
@@ -73,6 +76,10 @@ impl EngineFrameInput {
             bg_pool_shard,
             bg_pool,
             bg_session_pins: e.tracker().bg.bg_session_pins.clone(),
+            spell_results_lost: (
+                e.tracker().spell_results_lost(true),
+                e.tracker().spell_results_lost(false),
+            ),
             revision,
         }
     }

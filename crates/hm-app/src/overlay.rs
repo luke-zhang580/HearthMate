@@ -75,7 +75,7 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
             facts.arena_has_draft_choices,
             draft_mode.as_deref(),
         );
-        // 战棋判定同读发布事实（与 `Engine::is_battlegrounds_game` 同口径，不在 Ctx 锁内取引擎）
+        // 战棋判定读发布事实里的本局 `game_type`，不在 Ctx 锁内取引擎
         let battlegrounds = hm_core::game_type::is_battlegrounds_type(facts.game_type.as_deref());
         let show = policy::overlay_should_show(&policy::OverlayShowInput {
             overlay_enabled: settings.overlay_enabled,
