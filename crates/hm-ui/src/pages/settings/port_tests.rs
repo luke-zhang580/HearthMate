@@ -29,31 +29,26 @@ fn number_box_parses_like_parse_int() {
     assert_eq!(parse_int_prefix(""), None, "清空不写 NaN，回落出厂值");
 }
 
-/// rendererSettingsSnapshot「IR-E-02：两个恢复入口按快照的 kind 各读各的」里系统组「恢复上次设置」的可用态，用该用例
-/// 原样的**旧格式**槽位（`{"__kind": …}`；本页既有用例只测了 IR2-G-25 的 `{"__v":2,…}` 新格式）：槽位是皮肤快照时禁用，
-/// 是模式快照时可点；IR-E-02 之前的无标记快照当空。
+/// 系统组「恢复上次设置」的可用态：旧格式槽位（`{"__kind": …}`）与无标记快照认不出、当空，按钮保持禁用（不论记的是
+/// 哪一类）；`{"__v":2,…}` 槽位里有模式快照才可点。
 #[test]
-fn mode_restore_reads_only_mode_snapshots_in_the_legacy_slot() {
+fn mode_restore_ignores_legacy_kind_slots() {
     let Value::Object(mut settings) =
         json!({ "uiMode": "expert", "showBgPanel": true, "skinAccent": "#000000" })
     else {
         unreachable!()
     };
-    assert!(
-        !with_slot(
-            &mut settings,
-            r##"{"__kind":"skin","skinAccent":"#112233"}"##
-        ),
-        "槽位是 skin 快照，系统组恢复按钮应保持禁用"
-    );
-    assert!(
-        with_slot(&mut settings, r#"{"__kind":"mode","showBgPanel":false}"#),
-        "槽位是 mode 快照，系统组恢复按钮应可点"
-    );
-    assert!(
-        !with_slot(&mut settings, r#"{"showBgPanel":false}"#),
-        "IR-E-02 之前的无标记快照当空"
-    );
+    for legacy in [
+        r##"{"__kind":"skin","skinAccent":"#112233"}"##,
+        r#"{"__kind":"mode","showBgPanel":false}"#,
+        r#"{"showBgPanel":false}"#,
+    ] {
+        assert!(!with_slot(&mut settings, legacy), "{legacy}");
+    }
+    assert!(with_slot(
+        &mut settings,
+        r#"{"__v":2,"mode":{"showBgPanel":false}}"#
+    ));
 }
 
 /// 换上一份快照槽位后，系统组「恢复上次设置」可不可点。

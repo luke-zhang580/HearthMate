@@ -974,8 +974,8 @@ mod tests {
         );
     }
 
-    /// `composeSnapshot`（IR2-G-25）：换 `mode` 一类、`skin` 一类保留（含旧格式 `__kind`）；合起来超限先舍掉 `skin`；
-    /// `mode` 自己都放不下回 None（调用方回 `snapshotSkipped`）。
+    /// `composeSnapshot`（IR2-G-25）：换 `mode` 一类、`skin` 一类保留；旧格式 `__kind` 槽位当空、整份覆盖；合起来超限先舍掉
+    /// `skin`；`mode` 自己都放不下回 None（调用方回 `snapshotSkipped`）。
     #[test]
     fn mode_snapshot_keeps_skin_and_respects_the_byte_limit() {
         let body = |v: serde_json::Value| v.as_object().expect("对象").clone();
@@ -989,13 +989,14 @@ mod tests {
             v,
             json!({ "__v": 2, "mode": { "uiMode": "normal" }, "skin": { "skinBase": "dark" } })
         );
-        let legacy = compose_mode_snapshot(
-            r#"{"__kind":"skin","skinBase":"light"}"#,
-            body(json!({ "a": 1 })),
-        )
-        .expect("放得下");
-        let v: serde_json::Value = serde_json::from_str(&legacy).expect("JSON");
-        assert_eq!(v["skin"], json!({ "skinBase": "light" }));
+        assert_eq!(
+            compose_mode_snapshot(
+                r#"{"__kind":"skin","skinBase":"light"}"#,
+                body(json!({ "a": 1 }))
+            )
+            .as_deref(),
+            Some(r#"{"__v":2,"mode":{"a":1}}"#)
+        );
         assert_eq!(
             compose_mode_snapshot("not json", body(json!({ "a": 1 }))).as_deref(),
             Some(r#"{"__v":2,"mode":{"a":1}}"#)

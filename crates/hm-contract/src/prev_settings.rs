@@ -10,7 +10,7 @@
 //! 同一个设置键 `prevSettingsSnapshot`（≤ 16 KiB 的 JSON 对象文本，宿主净化只看体积不解释内容）里按类分键：
 //! `{"__v":2,"mode":{…},"skin":{…}}`。外观预设 / 「全部重置外观」写 `skin`，引导选档 / 专家开关写 `mode`；皮肤画廊的
 //! 「恢复上一个」与系统组的「恢复上次设置」各读各的、恢复时只清自己那一类（IR2-G-25：此前单槽，选一次皮肤预设就把
-//! 模式快照冲掉）。旧格式 `{"__kind":"mode",…}` 照常读成对应那一类（R2）；IR-E-02 之前的无标记快照当空。两类都空写 `{}`。
+//! 模式快照冲掉）。不是 `__v: 2` 的槽位一律当空（两个恢复入口都不可用，下次写快照时整份覆盖）。两类都空写 `{}`。
 //!
 //! # 谁调
 //!
@@ -61,32 +61,21 @@ impl SettingsSnapshotKind {
 /// 解析后的槽位：类名 → 那一类的快照对象（只收对象）。
 type Slot = Map<String, Value>;
 
-/// `parseSnapshotSlot`：新格式（`__v: 2`）按类取；旧格式按 `__kind` 归到那一类；认不出（含 IR-E-02 之前的无标记快照、
-/// 非 JSON、非对象）当空。空串按 `{}` 读。
+/// `parseSnapshotSlot`：`__v: 2` 的槽位按类取；认不出的（非 JSON、非对象、没有 `__v: 2`）当空。空串按 `{}` 读。
 fn parse_slot(raw: &str) -> Slot {
     let text = if raw.is_empty() { "{}" } else { raw };
-    let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(text) else {
-        return Slot::new();
-    };
     let mut slot = Slot::new();
-    if parsed.get("__v").and_then(Value::as_f64) == Some(2.0) {
-        for kind in SettingsSnapshotKind::ALL {
-            if let Some(part) = parsed.get(kind.as_str()).filter(|p| p.is_object()) {
-                slot.insert(kind.as_str().to_string(), part.clone());
-            }
-        }
+    let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(text) else {
+        return slot;
+    };
+    if parsed.get("__v").and_then(Value::as_f64) != Some(2.0) {
         return slot;
     }
-    let Some(kind) = parsed.get("__kind").and_then(Value::as_str).and_then(|k| {
-        SettingsSnapshotKind::ALL
-            .into_iter()
-            .find(|x| x.as_str() == k)
-    }) else {
-        return slot;
-    };
-    let mut rest = parsed;
-    rest.remove("__kind");
-    slot.insert(kind.as_str().to_string(), Value::Object(rest));
+    for kind in SettingsSnapshotKind::ALL {
+        if let Some(part) = parsed.get(kind.as_str()).filter(|p| p.is_object()) {
+            slot.insert(kind.as_str().to_string(), part.clone());
+        }
+    }
     slot
 }
 
@@ -112,7 +101,7 @@ fn serialize_slot(slot: &Slot) -> String {
     }
 }
 
-/// 按类取快照（TS `readSnapshot`）：槽位里没有这一类（或是另一侧写的旧格式）一律当空，不越界读。
+/// 按类取快照（TS `readSnapshot`）：槽位里没有这一类一律当空，不越界读。
 #[must_use]
 pub fn read_snapshot(raw: &str, kind: SettingsSnapshotKind) -> Map<String, Value> {
     match parse_slot(raw).remove(kind.as_str()) {
@@ -244,8 +233,8 @@ mod tests {
     /// 按钮禁用、不发补丁；kind 匹配时只写回自己那一类的键，并清空槽位。
     #[test]
     fn each_restore_entry_reads_only_its_own_kind() {
-        let mode_slot = json!({ "__kind": "mode", "showBgPanel": false }).to_string();
-        let skin_slot = json!({ "__kind": "skin", "skinAccent": "#112233" }).to_string();
+        let mode_slot = json!({ "__v": 2, "mode": { "showBgPanel": false } }).to_string();
+        let skin_slot = json!({ "__v": 2, "skin": { "skinAccent": "#112233" } }).to_string();
         // 皮肤画廊对 mode 快照形同空
         assert!(!has_snapshot(
             &mode_slot,
@@ -285,11 +274,11 @@ mod tests {
         assert!(!patch.contains_key("skinAccent"));
     }
 
-    /// r7UiBMainDom「IR2-G-25：选皮肤预设不冲掉模式快照；两个恢复入口各恢复各的」：写 skin 时保留旧格式的 mode；
+    /// r7UiBMainDom「IR2-G-25：选皮肤预设不冲掉模式快照；两个恢复入口各恢复各的」：写 skin 时保留已有的 mode；
     /// 恢复 mode 后只清 mode、skin 留着。
     #[test]
     fn skin_snapshot_keeps_mode_and_restore_clears_only_its_kind() {
-        let legacy_mode = json!({ "__kind": "mode", "showBgPanel": false }).to_string();
+        let mode_only = json!({ "__v": 2, "mode": { "showBgPanel": false } }).to_string();
         let current =
             obj(json!({ "skinPreset": "dark", "skinAccent": "#000000", "uiMode": "expert" }));
         let body = snapshot_body(
@@ -301,7 +290,7 @@ mod tests {
             obj(json!({ "skinPreset": "dark", "skinAccent": "#000000" }))
         );
         let slot = compose_snapshot(
-            &legacy_mode,
+            &mode_only,
             SettingsSnapshotKind::Skin,
             body,
             PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
@@ -330,6 +319,30 @@ mod tests {
         assert_eq!(
             read_snapshot(&slot, SettingsSnapshotKind::Skin),
             obj(json!({ "skinPreset": "dark", "skinAccent": "#000000" }))
+        );
+    }
+
+    /// 旧格式槽位（`{"__kind": …}`，没有 `__v: 2`）认不出、当空：两个恢复入口都不可用、不发补丁；下次写快照整份覆盖。
+    #[test]
+    fn legacy_kind_slot_reads_as_empty() {
+        let legacy_skin = json!({ "__kind": "skin", "skinAccent": "#112233" }).to_string();
+        let legacy_mode = json!({ "__kind": "mode", "showBgPanel": false }).to_string();
+        for slot in [&legacy_skin, &legacy_mode] {
+            for kind in SettingsSnapshotKind::ALL {
+                assert!(!has_snapshot(slot, kind, is_key), "{slot} {kind:?}");
+                assert_eq!(read_snapshot(slot, kind), Map::new(), "{slot} {kind:?}");
+                assert_eq!(restore_patch(slot, kind, is_key), None, "{slot} {kind:?}");
+            }
+        }
+        assert_eq!(
+            compose_snapshot(
+                &legacy_skin,
+                SettingsSnapshotKind::Mode,
+                obj(json!({ "uiMode": "expert" })),
+                PREV_SETTINGS_SNAPSHOT_MAX_BYTES
+            )
+            .as_deref(),
+            Some(r#"{"__v":2,"mode":{"uiMode":"expert"}}"#)
         );
     }
 
