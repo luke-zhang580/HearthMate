@@ -3,7 +3,7 @@
 //!
 //! | 子模块 | 管什么 |
 //! | --- | --- |
-//! | [`events`] | 输入事件契约（`Arena.log` / `Decks.log` 解析结果的形状） |
+//! | [`events`] | 输入事件契约（`Arena.log` 解析结果的形状） |
 //! | [`store`] | [`ArenaStore`]：轮次状态机、快照合并、拒写闸门、`arena.json` 读写 |
 //! | [`deck_sync`] | 开局码 / 侧车 slots → 权威牌集；选牌的张数与传说团队预览规范化 |
 //! | [`runs`] | 轮次排序、对局归属（指纹优先 / 时间窗兜底）、W/L 按模式分账 |
@@ -45,7 +45,7 @@ pub use deck_sync::{
 };
 pub use events::{
     arena_draft_mode_ends_run, arena_offer_ui_drafting, arena_should_flush_contains_on_event,
-    ArenaEvent, DeckBlock, DeckQueueKind, DeckTrigger, ARENA_CONTAINS_SETTLE_MS,
+    ArenaEvent, ARENA_CONTAINS_SETTLE_MS,
 };
 pub use packages::{
     arena_package_book_file, arena_package_hints, learn_arena_package_groups, ArenaPackageBook,
