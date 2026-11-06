@@ -6,8 +6,12 @@
 //! # 候选池（B2-03 / B2-05）
 //!
 //! * **按每个奥秘自己的职业取池**：解析器在奥秘入 SECRET 区时转发实体的 `CLASS`
-//!   （HDT `Secret.cs` 同口径）；拿不到时退回对手英雄职业（旧口径）。多个奥秘职业不同时
-//!   候选取各池的并集，一张候选「可能」= 至少一个职业池里有它、且那个奥秘没排除它。
+//!   （HDT `Secret.cs` 同口径）。普通来源拿不到时退回对手英雄职业；固定职业的来源（声明式
+//!   生成池的 `poolClasses`）取来源职业与实体 `CLASS` 的交集，过去来源（`source: past`）只按
+//!   实体 `CLASS` 过滤，二者都不退回英雄职业。多个奥秘职业不同时候选取各池的并集，一张候选
+//!   「可能」= 至少一个池里有它、且那个奥秘没排除它。
+//! * **池算不出来**（卡库给不出过去来源的池）：只有这个奥秘未解析，它只知道排除过什么、可能是
+//!   任何一张；候选仍由已解析的池组成，「可能 x/y」不给。
 //! * **格式**：竞技场 / 地下竞技场的卡组奥秘用本赛季竞技场池，有来源的生成奥秘放宽到狂野
 //!   （生成池是否也受竞技场池限制未证）；经典只取 `VANILLA`；乱斗与幻变按狂野。
 //! * **无面谜团（TIME_860）**：我方打出时，对手那个奥秘就是我看到的两张里「没选的那张」；
@@ -123,7 +127,7 @@ impl Tracker {
         rec.mine.clone().map(|m| (Vec::new(), vec![m]))
     }
 
-    /// 一个未知奥秘的候选池与排除集（B2-03 / B2-05 / 无面谜团）。
+    /// 一个未知奥秘的候选池与排除集（B2-03 / B2-05 / 无面谜团）；卡库给不出过去来源的池时为 `None`。
     fn secret_slot(
         &self,
         entity_id: i64,
@@ -288,17 +292,20 @@ impl Tracker {
         // 身份已知的奥秘（被偷走的我方奥秘 / 以明牌入区的对手奥秘）不参与候选推断。
         // 候选 = 各奥秘池的并集，按首次出现的池序（同职业同格式时与旧口径逐张一致）。
         let mut cards: IndexMap<String, CardData> = IndexMap::new();
-        let slots: Option<Vec<SecretSlot>> = self
+        let mut slots: Vec<SecretSlot> = Vec::new();
+        // 池算不出来的奥秘只知道排除过什么，可能是任何一张
+        let mut unresolved: Vec<IndexSet<String>> = Vec::new();
+        for (eid, elim) in self
             .cs
             .active_secrets
             .iter()
             .filter(|(eid, _)| !self.cs.opp_known_secrets.contains_key(*eid))
-            .map(|(eid, elim)| {
-                self.secret_slot(*eid, elim, hero_class.as_deref(), &known_ids, &mut cards)
-            })
-            .collect();
-        let resolved = slots.is_some();
-        let slots = slots.unwrap_or_default();
+        {
+            match self.secret_slot(*eid, elim, hero_class.as_deref(), &known_ids, &mut cards) {
+                Some(slot) => slots.push(slot),
+                None => unresolved.push(elim.iter().chain(&known_ids).cloned().collect()),
+            }
+        }
         // 全部活跃奥秘身份已知时无候选可猜
         let mut candidates: Vec<SecretCardVM> = if slots.is_empty() {
             Vec::new()
@@ -309,7 +316,8 @@ impl Tracker {
                     let nid = self.rules.normalize_secret_id(&c.id);
                     let possible_somewhere = slots
                         .iter()
-                        .any(|s| s.pool.contains(&nid) && !s.elim.contains(&nid));
+                        .any(|s| s.pool.contains(&nid) && !s.elim.contains(&nid))
+                        || unresolved.iter().any(|elim| !elim.contains(&nid));
                     let manual = self.cs.secret_manual_excluded.contains(&nid);
                     let info = self.rules.secret_trigger_info(&nid);
                     SecretCardVM {
@@ -351,7 +359,9 @@ impl Tracker {
         crate::game_view::sort_secret_candidates(&mut candidates);
         Some(SecretVM {
             count: self.cs.active_secrets.len() as i64,
-            possible_count: resolved.then(|| crate::game_view::secret_possible_count(&candidates)),
+            possible_count: unresolved
+                .is_empty()
+                .then(|| crate::game_view::secret_possible_count(&candidates)),
             candidates,
             known: (!known.is_empty()).then_some(known),
         })
@@ -472,5 +482,56 @@ impl Tracker {
                 rec.opp_secrets.push(ev.entity_id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use indexmap::IndexSet;
+
+    use crate::cards_db::CardData;
+    use crate::test_support::scenario::{card, ready};
+    use crate::test_support::{MapCardsDb, SecretPoolRule};
+    use crate::tracker::Tracker;
+
+    fn secret(id: &str, dbf_id: i64, class: &str) -> CardData {
+        CardData {
+            mechanics: Some(vec!["SECRET".into()]),
+            card_class: Some(class.into()),
+            set: Some("CORE".into()),
+            ..card(id, dbf_id, "SPELL")
+        }
+    }
+
+    #[test]
+    fn unresolved_past_pool_keeps_the_other_secret_candidates() {
+        let rules = crate::rules::RuleSet::load(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+        );
+        let db = MapCardsDb {
+            secrets_by_mechanic: SecretPoolRule::ByClassAndFormat {
+                standard_sets: vec!["CORE".into()],
+                arena_sets: vec!["CORE".into()],
+            },
+            ..MapCardsDb::from_cards([
+                secret("EX1_287", 1, "MAGE"),
+                secret("EX1_289", 2, "MAGE"),
+                secret("EX1_610", 3, "HUNTER"),
+            ])
+        };
+        let mut t = ready(Tracker::new(Box::new(db)).with_rules(Box::new(rules)));
+        let ice_barrier = IndexSet::from(["EX1_289".to_string()]);
+        t.cs.active_secrets.insert(50, ice_barrier.clone());
+        t.cs.secret_creators.insert(50, "WON_040".into());
+        t.cs.active_secrets.insert(51, ice_barrier);
+        t.cs.secret_classes.insert(51, "MAGE".into());
+        let vm = t.secrets_vm().expect("有在场奥秘");
+        let candidates: Vec<_> = vm
+            .candidates
+            .iter()
+            .map(|c| (c.card_id.as_str(), c.possible))
+            .collect();
+        assert_eq!(candidates, [("EX1_287", true), ("EX1_289", false)]);
+        assert_eq!(vm.possible_count, None);
     }
 }

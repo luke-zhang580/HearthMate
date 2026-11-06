@@ -479,12 +479,13 @@ impl SpecialCounterTables {
                 HSJSON,
                 RuleExpect::name("(?i)^timethief rafaam$"),
             );
-            // F1-01：克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」（hsdata `OLD_GOD_CTHUN_TOOLTIP`）
+            // Sayge / Product 9 / Starstrung Bow（HSJSON 256589：DMF_109 / MIS_914 / TTN_088）
             push(
                 "SECRETS_TRIGGERED_COUNTER_CARDS",
                 HDT_HSJSON,
                 RuleExpect::text("(?i)secret.*trigger"),
             );
+            // F1-01：克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」（hsdata `OLD_GOD_CTHUN_TOOLTIP`）
             push(
                 "CTHUN_ABILITY_COUNTER_CARDS",
                 HSJSON,

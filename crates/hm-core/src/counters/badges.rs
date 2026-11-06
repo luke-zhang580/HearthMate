@@ -440,7 +440,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_secrets_synergy, c.opp_secrets_synergy),
             plain,
         ),
-        // :1109
+        // TS 无此计数器（激活牌 DMF_109 / MIS_914 / TTN_088，HSJSON 256589）
         C::SecretsTriggered => card_counter(
             x,
             s.n(
@@ -453,6 +453,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             ),
             plain,
         ),
+        // :1109
         C::Holy => card_counter(
             x,
             s.n(c.my_holy, c.opp_holy),
