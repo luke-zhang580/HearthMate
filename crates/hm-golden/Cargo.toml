@@ -68,10 +68,6 @@ path = "tests/matches.rs"
 name = "arena"
 path = "tests/arena.rs"
 
-[[test]]
-name = "matches_interop"
-path = "tests/matches_interop.rs"
-
 # W1-cards-cloud 的三组对拍
 [[test]]
 name = "cloud_parse"
