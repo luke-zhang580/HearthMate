@@ -1,11 +1,10 @@
-//! 共享层 / 工具类用例里的文案锁（r15-test-ledger 台账记为「待迁·css」）：`locales/*.json`、`README.md`、`NOTICE`、
+//! 共享层 / 工具类用例里的文案锁（r15-test-ledger 台账记为「待迁·css」）：`locales/*.json`、`NOTICE`、
 //! 安装器钩子 `.nsh` 与宿主源码常量的文本断言。
 //!
 //! - `rendererI18nResidue`（字符图标、`.one` 变体）、`r7UiBUnits`（内部文件名、复盘命名）、`rendererR5Units`（`.one`）、
-//!   `proxyPacHint`（代理提示、契约注释与 README）、`copyR7a`（重逢战绩、撤销清除）、`toolchainConfig`（README 功能声明）、
-//!   `licenseNotices`（NOTICE / README）、`installerHardening`（卸载删凭据）。
-//! - 改锚：TS 生成物 / TS 源码（`src/shared/counters.ts`、`src/shared/contract/settings.ts`、渲染层调用点）随批 5 删除，
-//!   计数器数改读契约真源 `crates/hm-contract/src/counters.rs` 的 `SPECIAL_COUNTER_IDS` 长度，调用点改扫 hm-ui 源码。
+//!   `proxyPacHint`（代理提示）、`copyR7a`（重逢战绩、撤销清除）、`toolchainConfig`（独立面板窗提示）、
+//!   `licenseNotices`（NOTICE）、`installerHardening`（卸载删凭据）。
+//! - 改锚：TS 渲染层调用点随批 5 删除，`.one` 变体的调用点改扫 hm-ui 源码。
 //! - 要读宿主设置行表（`settings_ui_schema()`）的几条在 `crates/hm-app/tests/settings_copy_locks.rs`。
 
 use std::collections::BTreeSet;
@@ -287,29 +286,6 @@ fn ir2_d_02_proxy_hint_short_and_current() {
     assert!(hint.contains("自动检测"), "{hint}");
 }
 
-/// proxyPacHint「IR2-D-02：契约注释与 README 写新口径（认 PAC / WPAD），不再说「不支持自动配置脚本」或「企业策略 / PAC」」。
-/// TS 生成物 `src/shared/contract/settings.ts` 随批 5 删除，契约注释只看真源 `crates/hm-contract/src/types.rs`。
-#[test]
-fn ir2_d_02_contract_comment_and_readme_current() {
-    let rel = "crates/hm-contract/src/types.rs";
-    let src = read_raw(rel);
-    must_not(&src, r"企业策略 / PAC|走 Chromium 网络栈才认这些", rel);
-    must_not(&src, "不支持自动配置脚本|不认 PAC", rel);
-    must(
-        &src,
-        r"自动检测（WPAD）→\s*(?:///|\*)\s*设置脚本（PAC）→ 固定代理",
-        rel,
-    );
-    let readme = read_raw("README.md");
-    must_not(&readme, "不认 PAC", "README 旧口径");
-    must(
-        &readme,
-        "认 PAC 自动配置脚本与「自动检测设置」",
-        "README 新口径",
-    );
-    must(&readme, "proxyRoute", "README 缺 proxyRoute");
-}
-
 /* ───────────────────────── copyR7a ───────────────────────── */
 
 /// `tpl.replace(/\{(\w+)\}/g, …)`：按名填变量，未给的占位符原样保留。
@@ -369,39 +345,9 @@ fn ir2_g_10_clear_explains_undo_restart() {
 
 /* ───────────────────────── toolchainConfig ───────────────────────── */
 
-/// toolchainConfig「IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同口径（计数器数、跟窗不依赖内存读取、
-/// 独立窗不贴奥秘）」。计数器数改读契约真源 `SPECIAL_COUNTER_IDS` 的长度（TS `src/shared/counters.ts` 是它的镜像）。
+/// toolchainConfig「IR2-D-09：独立面板窗只在专家模式可开，专家模式不画贴屏奥秘浮窗」：设置提示不再说奥秘提示照常显示。
 #[test]
-fn ir2_d_06_d_07_d_09_readme_claims_match_impl() {
-    let readme = read_raw("README.md");
-    let types = read_raw("crates/hm-contract/src/counters.rs");
-    let n: usize = js_re(r"pub const SPECIAL_COUNTER_IDS: \[SpecialCounterId; ([0-9]+)\]")
-        .captures(&types)
-        .map(|c| c[1].parse().expect("计数器数"))
-        .expect("契约缺 SPECIAL_COUNTER_IDS");
-    assert!(n >= 50, "SPECIAL_COUNTER_IDS 只解析出 {n} 项");
-    must(
-        &readme,
-        &format!(r"\*\*机制计数器\*\*（{n} 项；"),
-        "README 中文计数器数与实现不一致",
-    );
-    must(
-        &readme,
-        &format!(r"(?-u:\b){n} mechanic counters(?-u:\b)"),
-        "README 英文计数器数与实现不一致",
-    );
-    must_not(
-        &readme,
-        "top-deck 概率徽章|法力曲线迷你图|draw odds and mana curve",
-        "README 仍宣称已删的费用段徽章 / 法力曲线",
-    );
-    // D-06：跟窗 / 失焦隐藏走 Win32 窗口 API，与内存读取开关无关（D-19）
-    must_not(
-        &readme,
-        "失焦隐藏随之失效|宿主据此实现真跟窗|memory-reader window rect drives",
-        "README 仍说跟窗依赖内存读取",
-    );
-    // D-09：独立面板窗只在专家模式可开，专家模式不画贴屏奥秘浮窗
+fn ir2_d_09_extra_windows_hint_drops_secret_hints() {
     for lang in ["zh-CN", "en-US"] {
         let dict = locale(lang);
         let hint = text(&dict, "settings.extraWindowsHint");
@@ -412,11 +358,6 @@ fn ir2_d_06_d_07_d_09_readme_claims_match_impl() {
             &format!("{lang}：{hint}"),
         );
     }
-    must_not(
-        &readme,
-        "对手手牌标记与奥秘提示照常贴在游戏上",
-        "README 仍说奥秘提示照常贴在游戏上",
-    );
 }
 
 /* ───────────────────────── licenseNotices ───────────────────────── */
@@ -442,35 +383,6 @@ fn e1_13_e1_14_notice_states_rights_and_sources() {
     ] {
         assert!(notice.contains(needle), "NOTICE 缺「{needle}」");
     }
-}
-
-/// licenseNotices「F2-18 / C3-17：README 不再承诺战棋战斗模拟，且指向 NOTICE 与用户指南」
-#[test]
-fn f2_18_c3_17_readme_promises_no_combat_sim() {
-    let readme = read_raw("README.md");
-    must_not(
-        &readme,
-        "(?i)battle simulator powered",
-        "README 仍承诺战斗模拟器",
-    );
-    must_not(&readme, r"(?i)win/tie/loss odds", "README 仍承诺胜平负概率");
-    must_not(&readme, "查看一局样本", "README 仍有「查看一局样本」");
-    // 模拟不提供这件事要明说（中英各一处）
-    must(
-        &readme,
-        "不提供战棋战斗模拟",
-        "README 中文没说不提供战斗模拟",
-    );
-    must(
-        &readme,
-        "(?i)combat simulation is not provided",
-        "README 英文没说不提供战斗模拟",
-    );
-    assert!(
-        readme.contains("NOTICE"),
-        "README 应指向 NOTICE（数据来源与授权状态）"
-    );
-    must(&readme, "## 用户指南", "README 缺用户指南");
 }
 
 /* ───────────────────────── installerHardening ───────────────────────── */

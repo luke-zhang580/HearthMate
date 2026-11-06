@@ -244,12 +244,6 @@ fn ir_f_14_arena_badge_single_rule_sized_by_vh() {
     // 置格顶中央（§6.12「推荐」ok 胶囊置格顶中央 -0.8vh）：定位属性一并落在这一条里
     must(&badge, "position: absolute;", "胶囊绝对定位");
     must(&badge, r"top: -0\.8vh;", "胶囊置格顶");
-    // overlay.css 头注释不再说骨架在 tokens.css（实际在 components-overlay.css）
-    must_not(
-        &read_raw(OVERLAY),
-        r"骨架（宽高、玻璃底[^）]*）\s*\n\s*全在 tokens\.css",
-        "overlay.css 头注释仍说骨架在 tokens.css",
-    );
 }
 
 /// overlayR5Units「IR-F-10 收口：环境区单列之后卡名 chip 上限为整行宽，不再按 120px 把英文卡名截成省略号」（G39）

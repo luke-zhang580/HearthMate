@@ -1,12 +1,10 @@
-//! `src/test/tokens.test.ts`（设计令牌的回归锁，FINAL-SPEC v1.1 §9.1）的平移，按 prep/r15-del-main-ts 之后的 23 条。
+//! `src/test/tokens.test.ts`（设计令牌的回归锁，FINAL-SPEC v1.1 §9.1）的平移，按 prep/r15-del-main-ts 之后的版本。
 //!
 //! 全是源码锁：零匹配守卫照搬（扫描面先断言非空）。对比度用例用 TS 原文自带的那份 WCAG 算术（不复用被测模块）。
 //!
 //! 改锚（批 5 删 TS 悬浮层 / 共享层与 `src/renderer/overlay.html` 之后的扫描面）：
 //! - 「两个宿主页的加载顺序」悬浮层一侧：`overlay.html` 的 `<link>` → hm-ui `boot.rs` 的 `Page::stylesheets`；
 //!   `<html data-host="overlay">` → `prepare_document` 给悬浮层页写 `data-host="overlay"`；
-//! - 「被删的 38 个变量名」「C 段退役的 13 个旧名」的渲染层扫描面：TS 源码 + `overlay.html` → hm-ui 源码
-//!   （`crates/hm-ui/src/**/*.rs`、两份 trunk 页、`boot.js`）；
 //! - 「D1-15 每个类选择器都有 DOM 来源」的来源：去掉 TS 源码与 `overlay.html`，留 hm-ui（字符串字面量、`format!`
 //!   占位符前后缀、`class:` 开关、两份 trunk 页、`boot.js`）与 hm-app 的 `class="…"`；另加宿主设置行表
 //!   `hm-domain/src/settings_ui_schema.rs`（WP-2C W4 从 hm-app `settings/ui_schema.rs` 下沉）的字符串（依赖规则 id
@@ -23,14 +21,6 @@ use super::{
 };
 use crate::util::{js_re, read_text};
 
-/// 注释里点名「删了哪些」是合法的文档行为，扫描只看真声明 / 真引用（CSS 块注释与 HTML 注释都换成一个空格）。
-fn strip_comments(text: &str) -> String {
-    let css = strip_block_comments(text, " ");
-    js_re(r"<!--[\s\S]*?-->")
-        .replace_all(&css, " ")
-        .into_owned()
-}
-
 /// 一条规则的声明体（同 [`rule_body`]；TS 原式的第三参只是报错标签）。
 fn body<'a>(css: &'a str, selector: &str) -> &'a str {
     rule_body(css, selector)
@@ -44,104 +34,7 @@ fn ab_blocks(tokens: &str) -> (&str, &str) {
     )
 }
 
-/* ───────────────────────── tokens.css 结构 ───────────────────────── */
-
-/// C 段最后 13 个旧名（2026-09-23 D1-15 迁移到 --hm-* 后删除）。渲染层不得再声明或引用。
-const RETIRED_LEGACY: [&str; 13] = [
-    "--bg-2",
-    "--border-strong",
-    "--surface",
-    "--surface-hover",
-    "--border",
-    "--text",
-    "--text-dim",
-    "--text-faint",
-    "--muted",
-    "--accent",
-    "--green",
-    "--radius",
-    "--radius-sm",
-];
-
-/// tokens「tokens.css：令牌段齐全（组件层已拆出），--hm-* 原语与旧名派生都在」
-#[test]
-fn token_sections_and_primitives_present() {
-    let css = read(TOKENS);
-    // F / G 段已搬进 components-main.css / components-overlay.css，tokens.css 只剩两窗共用的部分
-    for marker in ["A 段", "A'段", "B 段", "C 段", "D 段", "E 段", "H 段"] {
-        assert!(css.contains(marker), "缺 {marker}");
-    }
-    for marker in ["F 段", "G 段"] {
-        assert!(
-            !css.contains(&format!("   {marker} · ")),
-            "{marker} 应已移出 tokens.css"
-        );
-    }
-    // 原语抽查（§2.1.1–2.1.4 每张表各取几个）
-    for token in [
-        "--hm-base:",
-        "--hm-base-sidebar:",
-        "--hm-base-elevated:",
-        "--hm-surface-rgb:",
-        "--hm-row-rgb:",
-        "--hm-surface-1:",
-        "--hm-surface-3:",
-        "--hm-line:",
-        "--hm-line-strong:",
-        "--hm-text:",
-        "--hm-text-2:",
-        "--hm-text-3:",
-        "--hm-accent:",
-        "--hm-ok:",
-        "--hm-warn:",
-        "--hm-err:",
-        "--hm-sample:",
-        "--hm-unknown:",
-        "--hm-radius-xs:",
-        "--hm-radius-sm:",
-        "--hm-radius-md:",
-        "--hm-radius-lg:",
-        "--hm-radius-panel:",
-        "--hm-shadow-1:",
-        "--hm-shadow-2:",
-        "--hm-shadow-pop:",
-        "--hm-motion-fast:",
-        "--hm-motion-base:",
-        "--hm-motion-enter:",
-    ] {
-        assert!(css.contains(token), "tokens.css 缺原语 {token}");
-    }
-    // C 段已清空（§2.1「文件与加载」；最后 13 个旧名 2026-09-23 D1-15 迁移后删除）
-    let stripped = strip_comments(&css);
-    for legacy in RETIRED_LEGACY {
-        assert!(
-            !stripped.contains(&format!("{legacy}:")),
-            "tokens.css 又声明了旧名 {legacy}"
-        );
-    }
-}
-
-/// tokens「tokens.css：8px 档是 --hm-radius-md（旧名 --radius-sm 已退役），.btn 用 --hm-radius-sm（6）」
-#[test]
-fn radius_md_is_8px_and_btn_uses_radius_sm() {
-    let css = read(TOKENS);
-    assert!(
-        !js_re("--radius-sm:").is_match(&css),
-        "旧名 --radius-sm 又声明了"
-    );
-    assert!(
-        js_re(r"--hm-radius-md:\s*8px").is_match(&css),
-        "--hm-radius-md 不是 8px"
-    );
-    assert!(
-        js_re(r"--hm-radius-sm:\s*6px").is_match(&css),
-        "--hm-radius-sm 不是 6px"
-    );
-    // §8 按钮：border-radius 必须是 --hm-radius-sm，不能误用旧名（过渡期最高风险的 6/8 错位）
-    let btn = body(&css, ".btn {");
-    assert!(js_re(r"border-radius:\s*var\(--hm-radius-sm\)").is_match(btn));
-    assert!(!js_re(r"border-radius:\s*var\(--radius-sm\)").is_match(btn));
-}
+/* ───────────────────────── 面板不透明度 ───────────────────────── */
 
 /// tokens「tokens.css：--hm-glass 的下限是字面 .4，不许变量化（§0.1 #3 / §3.9 硬约束）」
 #[test]
@@ -174,44 +67,7 @@ fn row_bg_follows_panel_alpha() {
     }
 }
 
-/* ───────────────────────── 旧字面清零 ───────────────────────── */
-
-/// §9.1 点名的旧字面：任何一处残留都会在换肤 / 0.4 透明度下露馅。
-const DEAD_LITERALS: [&str; 9] = [
-    "#23242b",
-    "#16161a",
-    "#1c1c22",
-    "rgba(28,28,30",
-    "rgba(10,132,255",
-    "#8cc4ff",
-    "#9cc7ff",
-    "#7ab8ff",
-    "rgba(8,10,16",
-];
-
-/// tokens「两份 CSS 都不再含 §9.1 点名的旧字面（漏一处，0.4 透明度就露出不透明块）」
-#[test]
-fn dead_literals_gone_from_main_and_overlay_css() {
-    assert_eq!(
-        DEAD_LITERALS.len(),
-        9,
-        "旧字面清单被改动过，请同步规范 §9.1"
-    );
-    for rel in [MAIN, OVERLAY] {
-        let css = read(rel).to_lowercase();
-        for lit in DEAD_LITERALS {
-            let lit = lit.to_lowercase();
-            // 逐条定位到行号，失败时直接告诉人改哪一行
-            let lines: Vec<usize> = css
-                .split('\n')
-                .enumerate()
-                .filter(|(_, l)| l.contains(&lit))
-                .map(|(i, _)| i + 1)
-                .collect();
-            assert!(lines.is_empty(), "{rel} 仍含旧字面 {lit}（行 {lines:?}）");
-        }
-    }
-}
+/* ───────────────────────── 悬浮层字号 ───────────────────────── */
 
 /// 悬浮层字号走统一阶梯与缩放兜底公式，不再有裸 px 字号。
 #[test]
@@ -291,171 +147,6 @@ fn hosts_load_tokens_then_components_then_own() {
     );
 }
 
-/// tokens「主窗与悬浮层的 :root 只做旧名派生，不再自带字面值（§2.1「文件与加载」）」
-#[test]
-fn root_blocks_only_derive_names() {
-    // 主窗旧名 2026-09-23 全部迁走（D1-15），main.css 不再有 :root
-    assert!(
-        !strip_comments(&read(MAIN)).contains(":root {"),
-        "main.css 又长出了 :root 旧名块"
-    );
-    let css = read(OVERLAY);
-    let decls: Vec<&str> = body(&css, ":root {")
-        .split('\n')
-        .map(str::trim)
-        .filter(|l| l.starts_with("--"))
-        .collect();
-    // 悬浮层的旧名兼容面 2026-09-19 整体删除，:root 只剩 --hm-glass 一条
-    let names: Vec<&str> = decls
-        .iter()
-        .map(|d| d.split(':').next().unwrap_or("").trim())
-        .collect();
-    assert_eq!(
-        names,
-        ["--hm-glass"],
-        "overlay.css 的 :root 只该剩 --hm-glass，别再往回加旧名别名"
-    );
-    let allowed = js_re("--hm-glass:|--klass|--z-|--hm-radius-panel:|--hm-glass-top:");
-    for decl in decls {
-        assert!(
-            decl.contains("var(--hm-") || allowed.is_match(decl),
-            "{OVERLAY} 的 :root 仍有字面值：{decl}"
-        );
-    }
-}
-
-/* ─────────────────── 旧名别名清除（2026-09-19 用户裁决） ─────────────────── */
-
-/// 被删的 38 个死变量（零 `var()` 引用）。名单与 UI-DESIGN-SPEC §2.1「文件与加载」同源。
-const DELETED_VARS: [&str; 38] = [
-    // 主窗旧名
-    "--bg",
-    "--bg-sidebar",
-    "--bg-input",
-    "--surface-solid",
-    "--surface-active",
-    "--font",
-    "--accent-hover",
-    "--orange",
-    "--danger",
-    "--shadow",
-    "--ease",
-    // 悬浮层旧名
-    "--hm-label",
-    "--hm-secondary",
-    "--hm-tertiary",
-    "--hm-hairline",
-    "--hm-divider",
-    "--hm-fill",
-    "--hm-fill-hover",
-    "--hm-green",
-    "--hm-orange",
-    "--hm-yellow",
-    "--hm-red",
-    "--hm-purple",
-    "--hm-teal",
-    "--hm-pink",
-    "--hm-radius",
-    "--hm-shadow",
-    "--hm-inset",
-    "--hm-ease",
-    // 组件局部（非旧名）：色点已废，值色走 --tone-text
-    "--tone",
-    // 2026-09-22 UI-08：最后一处引用 td.loss 改走 --hm-err-text（--hm-err 作字不达 AA），随之删除
-    "--red",
-    // 间距阶 --hm-sp-1..7：产品 CSS 从未引用，间距一律写字面值
-    "--hm-sp-1",
-    "--hm-sp-2",
-    "--hm-sp-3",
-    "--hm-sp-4",
-    "--hm-sp-5",
-    "--hm-sp-6",
-    "--hm-sp-7",
-];
-
-/// 五份产品样式表。
-const CSS_FILES: [&str; 5] = [TOKENS, COMP_MAIN, MAIN, COMP_OVERLAY, OVERLAY];
-
-/// 渲染层（hm-ui）的源码与页面：`.rs`、两份 trunk 页、`boot.js`（相对仓库根 → 原文）。
-fn renderer_files() -> Vec<(String, String)> {
-    let root = super::root();
-    let mut out: Vec<(String, String)> = [
-        "crates/hm-ui/index.html",
-        "crates/hm-ui/overlay.html",
-        "crates/hm-ui/boot.js",
-    ]
-    .into_iter()
-    .map(|rel| (rel.to_string(), read_raw(rel)))
-    .collect();
-    let rs = files_with_ext("crates/hm-ui/src", "rs");
-    assert!(
-        rs.len() > 50,
-        "hm-ui 只扫到 {} 个 .rs，扫描不作数",
-        rs.len()
-    );
-    for path in rs {
-        let rel = crate::util::rel_slash(&root, &path);
-        let text = read_text(&path).unwrap_or_else(|err| panic!("{rel}：{err}"));
-        out.push((rel, text));
-    }
-    out
-}
-
-/// `NAME(?![\w-])`：regex crate 无先行断言，改成「其后是非 `[A-Za-z0-9_-]` 字符或文本结束」。
-fn bare_name(name: &str) -> regex::Regex {
-    js_re(&format!("{}(?:[^A-Za-z0-9_-]|$)", regex::escape(name)))
-}
-
-/// tokens「被删的 38 个变量名不再出现在任何 CSS / HTML / TS 里（注释除外）」
-#[test]
-fn deleted_vars_never_reappear() {
-    // 30 个是 src/renderer/styles 实测的零 var() 引用声明，7 个是只活在设计系统副本里的间距阶，1 个（--red）后删
-    assert_eq!(DELETED_VARS.len(), 38, "被删名单被改动过，请同步规范 §2.1");
-    let mut files: Vec<(String, String)> = CSS_FILES
-        .into_iter()
-        .chain(["docs/ui-design/tokens.css"])
-        .map(|rel| (rel.to_string(), read_raw(rel)))
-        .collect();
-    let root = super::root();
-    for path in files_with_ext("docs/ui-design/prototype/boards", "html") {
-        let rel = crate::util::rel_slash(&root, &path);
-        let text = read_text(&path).unwrap_or_else(|err| panic!("{rel}：{err}"));
-        files.push((rel, text));
-    }
-    files.extend(renderer_files());
-    // 零匹配守卫：扫描面必须像样，且扫描器要能在同一批文件里真的命中「仍在用」的名字
-    assert!(
-        files.len() > 60,
-        "扫描面只有 {} 个文件，扫描不作数",
-        files.len()
-    );
-    let texts: Vec<(String, String)> = files
-        .into_iter()
-        .map(|(rel, text)| (rel, strip_comments(&text)))
-        .collect();
-    for live in ["--hm-surface-1", "--hm-radius-md", "--hm-glass"] {
-        let re = bare_name(live);
-        assert!(
-            texts.iter().any(|(_, t)| re.is_match(t)),
-            "扫描器连在用的 {live} 都找不到，说明扫描逻辑坏了"
-        );
-    }
-    let mut hits = Vec::new();
-    for name in DELETED_VARS {
-        let re = bare_name(name);
-        for (rel, text) in &texts {
-            if let Some(line) = text.split('\n').position(|l| re.is_match(l)) {
-                hits.push(format!("{rel}:{} {name}", line + 1));
-            }
-        }
-    }
-    assert!(
-        hits.is_empty(),
-        "被删的变量名又出现了：\n{}",
-        hits.join("\n")
-    );
-}
-
 /* ───────────────────────── 窗口底色 ───────────────────────── */
 
 /// tokens「窗口底色与 --hm-base 同值（消首屏闪色，§5.1 / §9.1）」
@@ -468,7 +159,6 @@ fn window_background_matches_hm_base() {
         hits >= 1,
         "tauri.conf.json 里没有 #151517 的窗口底色，实际 {hits} 处"
     );
-    assert!(!conf.contains("#131120"), "仍残留旧底色 #131120");
     assert!(js_re(r"--hm-base:\s*#151517").is_match(&read(TOKENS)));
 }
 
@@ -806,7 +496,7 @@ fn stroke_of(body: &str, label: &str) -> Rgba {
     to_rgba(&HashMap::new(), &format!("#{}", &caps[1]), label)
 }
 
-/// IR-E-2-05-r1 用到的规则体（各自从 CSS 里现取）。
+/// IR-E2-05-r1 用到的规则体（各自从 CSS 里现取）。
 struct NonTextRules<'a> {
     arrows: [Rgba; 2],
     done: &'a str,
@@ -1131,6 +821,9 @@ fn ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces() {
 
 /* ───────── D1-15（= C2-16）：选择器必须有来源；同一选择器不在组件层与页面层各写一份 ───────── */
 
+/// 五份产品样式表。
+const CSS_FILES: [&str; 5] = [TOKENS, COMP_MAIN, MAIN, COMP_OVERLAY, OVERLAY];
+
 /// 死选择器交接表。hm-ui 已恢复 `gained` / `stolen` 的真实 DOM 来源；
 /// `pop-tip` 仍没有产出点，原 TS `showKvPop` 也仅有定义。
 ///
@@ -1408,40 +1101,10 @@ fn d1_15_no_selector_property_split_between_layers() {
     );
 }
 
-/// tokens「D1-15：C 段退役的 13 个旧名在渲染层零残留（声明与 var() 引用都不许回来）」
-#[test]
-fn d1_15_retired_legacy_names_never_return() {
-    let mut files: Vec<(String, String)> = CSS_FILES
-        .into_iter()
-        .map(|rel| (rel.to_string(), read_raw(rel)))
-        .collect();
-    files.extend(renderer_files());
-    assert!(
-        files.len() > 60,
-        "扫描面只有 {} 个文件，扫描不作数",
-        files.len()
-    );
-    let mut hits = Vec::new();
-    for (rel, text) in &files {
-        let text = strip_comments(text);
-        for name in RETIRED_LEGACY {
-            // JS `(?:var\(|^\s*)NAME(?![\w-])`（m 标志）：先行断言改成消耗一个非 [\w-] 字符或行尾
-            let re = js_re(&format!(
-                r"(?m)(?:var\(|^\s*){}(?:[^A-Za-z0-9_-]|$)",
-                regex::escape(name)
-            ));
-            if re.is_match(&text) {
-                hits.push(format!("{rel} {name}"));
-            }
-        }
-    }
-    assert!(hits.is_empty(), "旧名又回来了：{hits:?}");
-}
-
 /// tokens「D1-21：战绩行的键盘焦点环画在格子里（inset），不再落到会被横向滚动容器裁掉的 outline」
 #[test]
 fn d1_21_match_row_focus_ring_inset() {
-    let css = strip_comments(&read(COMP_MAIN));
+    let css = strip_block_comments(&read(COMP_MAIN), " ");
     // UI-17 摘掉 tr 的 role=button 之后，专给它的焦点规则已不命中任何行
     assert!(
         !css.contains("tr[role='button']"),

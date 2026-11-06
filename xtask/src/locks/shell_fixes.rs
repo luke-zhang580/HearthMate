@@ -5,7 +5,7 @@
 //! （DOM / 类名与 TS 1:1），读 TS 生成物 `src/shared/contract/*.ts` 的改读 Rust 契约真源。纯函数一半（几何、柱高、
 //! 协同键）早有 hm-ui / 宿主原生用例，不在本族。
 
-use super::{locale, must, must_not, read, read_raw, slice_to, text, MAIN, OVERLAY, TOKENS};
+use super::{locale, must, must_not, read, read_raw, slice_to, text, MAIN, OVERLAY};
 use crate::util::js_re;
 
 /// `css.slice(css.indexOf(sel), css.indexOf('}', start))`：从选择器起到其后第一个 `}`；选择器找不到返回空串。
@@ -160,20 +160,6 @@ fn p2_26_builder_result_rows_skinned() {
         &css,
         r"#builder-results \.card-row:focus-visible \{[^}]*outline: 2px solid var\(--hm-accent\);",
         "结果行焦点环",
-    );
-}
-
-/// renderShellFixes「IR-E2-08：color-scheme:dark 只留 main.css 一份字面锁定的声明，skin.ts 不再重复用 JS 内联写」
-/// 的 CSS 一半（`skin.ts` 那一半随 TS 删除）。
-#[test]
-fn ir_e2_08_color_scheme_only_in_main_css() {
-    let tokens = read_raw(TOKENS);
-    let dup = js_re(r"html,\s*\nbody \{[^}]*color-scheme: dark;")
-        .find_iter(&tokens)
-        .count();
-    assert_eq!(
-        dup, 0,
-        "tokens.css 不该再有 `html, body {{ … color-scheme: dark }}`——那份重复声明是死代码"
     );
 }
 

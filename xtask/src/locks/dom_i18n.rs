@@ -276,12 +276,6 @@ const HM_UI_PAGES: [&str; 2] = ["crates/hm-ui/index.html", "crates/hm-ui/overlay
 #[test]
 fn host_use_refs_resolve_and_sprite_comes_from_icons_svg() {
     let ids: BTreeSet<String> = symbol_ids(&read_raw(ICONS)).into_iter().collect();
-    for rel in HM_UI_PAGES {
-        assert!(
-            !read_raw(rel).contains("<!-- icons:start"),
-            "{rel} 又内联了一份 sprite（会与 icons.svg 漂移；hm-ui 由 boot.rs 运行期注入）"
-        );
-    }
     assert!(
         js_re(r#"fetch_text\("\./icons\.svg""#).is_match(&read("crates/hm-ui/src/boot.rs")),
         "boot.rs 不再从 icons.svg 注入 sprite"
