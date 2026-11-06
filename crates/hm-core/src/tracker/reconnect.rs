@@ -89,6 +89,7 @@ pub struct ReconnectSnapshot {
 pub struct ReconnectHistory {
     // ── 整局历史：非起始卡组来源账（R20）、奥秘触发次数、备牌区的候选与已取出实体 ──
     pub(crate) origin_history: super::origin::OriginHistory,
+    pub(crate) once_per_game: super::once_per_game::OncePerGameLedger,
     pub secret_triggers: IndexMap<i64, IndexMap<String, i64>>,
     pub sideboard_offers: IndexMap<i64, (i64, i64)>,
     pub sideboard_taken: IndexMap<i64, (i64, i64)>,
@@ -238,6 +239,7 @@ pub struct ReconnectDeckState {
 pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
     ReconnectHistory {
         origin_history: cs.origin_history.clone(),
+        once_per_game: cs.once_per_game.clone(),
         secret_triggers: cs.secret_triggers.clone(),
         sideboard_offers: cs.sideboard_offers.clone(),
         sideboard_taken: cs.sideboard_taken.clone(),
@@ -330,6 +332,7 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
 /// TS `restoreReconnectHistory`。
 pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHistory) {
     cs.origin_history = h.origin_history.clone();
+    cs.once_per_game = h.once_per_game.clone();
     cs.secret_triggers = h.secret_triggers.clone();
     cs.sideboard_offers = h.sideboard_offers.clone();
     cs.sideboard_taken = h.sideboard_taken.clone();
@@ -632,7 +635,7 @@ mod tests {
         let ConstructedSession {
             // ── history 组（`restore_reconnect_history` 无条件恢复）──
             // 来源账、奥秘触发次数、备牌区的候选与已取出实体：整局历史，不能由重连时的当前区域反推
-            origin_history: _, secret_triggers: _, sideboard_offers: _, sideboard_taken: _,
+            origin_history: _, once_per_game: _, secret_triggers: _, sideboard_offers: _, sideboard_taken: _,
             death_seq: _, my_minions_died: _, opp_minions_died: _, my_cards_drawn: _,
             opp_cards_drawn: _, my_dragons_played: _, opp_dragons_played: _, my_class_played: _,
             opp_class_played: _, my_hero_attacks: _, opp_hero_attacks: _, my_damage_on_turn: _,

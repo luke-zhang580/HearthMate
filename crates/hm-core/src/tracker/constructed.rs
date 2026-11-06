@@ -2848,6 +2848,7 @@ impl Tracker {
                 self.note_dragon_played(&ev.card_id, true);
                 if !countered && !spell {
                     self.note_elemental_play(card.as_ref(), card_type.as_deref(), true);
+                    self.note_once_per_game_play(MatchSide::Me, &ev.card_id);
                 }
                 self.note_class_played(&ev.card_id, true);
                 self.begin_secret_action();
@@ -3015,6 +3016,7 @@ impl Tracker {
                 self.note_dragon_played(&ev.card_id, false);
                 if !countered && !spell {
                     self.note_elemental_play(card.as_ref(), card_type.as_deref(), false);
+                    self.note_once_per_game_play(MatchSide::Opp, &ev.card_id);
                 }
                 self.note_class_played(&ev.card_id, false);
             }
@@ -4178,6 +4180,12 @@ impl Tracker {
                 *count = count.saturating_add(1);
                 continue;
             }
+            let side = if play.mine {
+                MatchSide::Me
+            } else {
+                MatchSide::Opp
+            };
+            self.note_once_per_game_cast(side, &play.card_id);
             if let Some(spent) = play.mana {
                 let total = if play.mine {
                     &mut self.cs.my_spell_mana

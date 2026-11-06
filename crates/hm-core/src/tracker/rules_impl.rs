@@ -183,6 +183,13 @@ impl RulesProvider for RuleSet {
         Some(RuleSet::assemble(self))
     }
 
+    fn once_per_game_of(
+        &self,
+        card_id: &str,
+    ) -> Option<crate::rules::once_per_game::OncePerGameRule> {
+        RuleSet::once_per_game_of(self, card_id)
+    }
+
     fn oracle_base_id(&self, card_id: &str) -> String {
         crate::rules::oracles::oracle_base_id(card_id).to_owned()
     }

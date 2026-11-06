@@ -106,6 +106,10 @@ impl Tracker {
         side: MatchSide,
         entity_id: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
+        // 每局一次的牌这一方确定用掉之后，后来的同名牌不再触发：候选与关联不出（U-8）
+        if self.once_per_game_used(side, card_id) {
+            return None;
+        }
         let card = self.cards.get_by_alias(card_id);
         if let Some(card) = card {
             if side == MatchSide::Opp

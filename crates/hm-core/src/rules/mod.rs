@@ -22,6 +22,7 @@
 //! | [`oracles`] | `hs/oracles.ts` |
 //! | [`deck_affect`] | `hs/deckAffect.ts` |
 //! | [`deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
+//! | [`once_per_game`] | （Rust 新增，U-8）每局一次 |
 //! | [`meta`] | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
 //!
 //! # 查询函数的落点
@@ -45,6 +46,7 @@ pub mod fabled;
 pub mod gen_pool;
 pub mod hand_pools;
 pub mod meta;
+pub mod once_per_game;
 pub mod oracles;
 pub mod pools;
 pub mod secrets;
@@ -57,6 +59,7 @@ use deck_affect::{DeckAffectRule, DeckAffectTables};
 use deck_model::{DeckModelTables, SideboardKind};
 use gen_pool::{GenPoolFilter, GenPoolTables};
 use meta::{RuleMetaError, RuleTable};
+use once_per_game::{OncePerGameRule, OncePerGameTables};
 use oracles::{OracleKind, OracleTables};
 use pools::{DrawPoolFilter, PoolKind, PoolTables};
 use secrets::{SecretTables, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
@@ -70,7 +73,7 @@ type RuleTableRows = fn(&RuleSet, &str) -> Vec<Result<RuleTable, RuleMetaError>>
 /// 每份规则文件与它登记的表；数组顺序就是 [`RuleSet::rule_tables`] 的登记顺序。
 ///
 /// 写成字面量的三个文件名必须与 `pools` / `deck_affect` / `assemble` 模块私有的 `FILE` 相同。
-const RULE_FILES: [(&str, RuleTableRows); 8] = [
+const RULE_FILES: [(&str, RuleTableRows); 9] = [
     ("poolRules.json", |s, build| s.pools.rule_tables(build)),
     (gen_pool::FILE, |s, build| s.gen_pool.rule_tables(build)),
     (oracles::FILE, |s, build| s.oracles.rule_tables(build)),
@@ -83,6 +86,9 @@ const RULE_FILES: [(&str, RuleTableRows); 8] = [
     }),
     (deck_model::FILE, |s, build| s.deck_model.rule_tables(build)),
     ("assemble.json", |s, build| s.assemble.rule_tables(build)),
+    (once_per_game::FILE, |s, build| {
+        s.once_per_game.rule_tables(build)
+    }),
 ];
 
 /// 全部外置规则表的装载结果。
@@ -98,6 +104,7 @@ pub struct RuleSet {
     deck_affect: DeckAffectTables,
     deck_model: DeckModelTables,
     assemble: assemble::AssembleTables,
+    once_per_game: OncePerGameTables,
     game_build: String,
     /// 各份文件头自己的 `gameBuild`（IR-A2-08：逐表登记取各自文件头）。
     file_builds: indexmap::IndexMap<String, String>,
@@ -139,6 +146,7 @@ impl RuleSet {
         let deck_affect = DeckAffectTables::load(loader);
         let deck_model = DeckModelTables::load(loader);
         let assemble = assemble::AssembleTables::load(loader);
+        let once_per_game = OncePerGameTables::load(loader);
         let mut set = Self {
             secrets,
             pools,
@@ -148,6 +156,7 @@ impl RuleSet {
             deck_affect,
             deck_model,
             assemble,
+            once_per_game,
             game_build: loader.rule_game_build().to_owned(),
             file_builds: loader.file_game_builds().clone(),
             issues: loader.issues().to_vec(),
@@ -223,6 +232,12 @@ impl RuleSet {
     #[must_use]
     pub fn oracles(&self) -> &OracleTables {
         &self.oracles
+    }
+
+    /// 每局一次表（U-8）。
+    #[must_use]
+    pub fn once_per_game(&self) -> &OncePerGameTables {
+        &self.once_per_game
     }
 
     /// 牌库 / 手牌联动表。
@@ -319,6 +334,12 @@ impl RuleSet {
     #[must_use]
     pub fn held_oracle_cap(&self, card_id: &str) -> Option<i64> {
         self.oracles.held_oracle_cap(card_id)
+    }
+
+    /// 查询卡 → 每局一次规则（U-8；id 归一化）。
+    #[must_use]
+    pub fn once_per_game_of(&self, card_id: &str) -> Option<OncePerGameRule> {
+        self.once_per_game.once_per_game_of(card_id)
     }
 
     /// TS `deckAffect.deckAffectOf`。
@@ -472,6 +493,8 @@ mod tests {
         // `card-support-questions.md` Q19 登山地图 `TLC_464` 的“没打出过的类型”池（→ 490）。
         assert_eq!(rules.gen_pool().manual().len(), 490);
         assert_eq!(rules.oracles().rules().len(), 10);
+        // U-8：HSJSON 256589 卡文带“每局一次”的 7 张
+        assert_eq!(rules.once_per_game().rules().len(), 7);
         // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）；
         // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）；
         // `card-support-questions.md` Q16 不分减费 / 加成的“受影响的牌”3 条（→ 31）；`card-support-questions.md` Q14 给牌库里“其他”牌加成的 3 条（→ 34）

@@ -1,0 +1,16 @@
+{
+  "schema": "hearthmate.rules.oncePerGame/1",
+  "gameBuild": "256589",
+  "generatedAt": "2026-11-06",
+  "src": "HSJSON 256589 enUS '(Once per game)' / zhCN '（每局对战限一次）'; U-8 (ROADMAP §4 D16)",
+  "verified": "2026-11-06",
+  "rules": {
+    "BE_009": { "trigger": "battlecry", "certain": "onTrigger" },
+    "ETC_113": { "trigger": "battlecry", "certain": "onTrigger" },
+    "ETC_113t": { "trigger": "cast", "certain": "onTrigger" },
+    "GIFT_01": { "trigger": "battlecry", "certain": "onTrigger" },
+    "RLK_803": { "trigger": "battlecry", "certain": "onTrigger" },
+    "TOY_385": { "trigger": "battlecry", "certain": "onCondition", "condition": { "otherDragonsPlayed": 8 } },
+    "UNG_028t": { "trigger": "cast", "certain": "onTrigger" }
+  }
+}

@@ -1011,8 +1011,15 @@ impl Tracker {
         let opp_cards = self.opp_known_cards();
         let ids =
             |cards: &[SynergyCard]| -> Vec<String> { cards.iter().map(|c| c.id.clone()).collect() };
-        let my_ids = ids(&my_cards);
-        let opp_ids = ids(&opp_cards);
+        // 每局一次的牌用掉之后不再算协同（U-8：扎里米用过后不再拉起龙的计数器）
+        let unused = |cards: &[SynergyCard], side| -> Vec<String> {
+            ids(cards)
+                .into_iter()
+                .filter(|id| !self.once_per_game_used(side, id))
+                .collect()
+        };
+        let my_ids = unused(&my_cards, crate::types::MatchSide::Me);
+        let opp_ids = unused(&opp_cards, crate::types::MatchSide::Opp);
         // TS 的 `mySynergies()` / `oppSynergies()` 给每个协同位都赋一个**布尔**
         // （`touches` / `mech` / `race` / `school` 的返回类型就是 `boolean`），
         // `JSON.stringify` 因此把 `false` 也写进 `vm.json`。`CountersVM` 上这些字段

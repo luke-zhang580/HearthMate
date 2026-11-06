@@ -15702,6 +15702,20 @@
       "text": "Summon two random 2-Cost minions. Refresh 2 Mana Crystals."
     },
     {
+      "id": "GIFT_01",
+      "name": "Harth Stonebrew",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Battlecry: Replace your hand with an iconic one from Hearthstone's past. (Once per game)"
+    },
+    {
       "id": "GIL_116",
       "name": "Arcane Keysmith",
       "type": "MINION",
@@ -29167,6 +29181,16 @@
       "set": "UNGORO",
       "collectible": true,
       "text": "Secret: When your opponent casts a spell, add a copy to your hand that costs (0)."
+    },
+    {
+      "id": "UNG_028t",
+      "name": "Time Warp",
+      "type": "SPELL",
+      "cost": 5,
+      "cardClass": "MAGE",
+      "spellSchool": "ARCANE",
+      "set": "UNGORO",
+      "text": "Take an extra turn. (Once per game)"
     },
     {
       "id": "UNG_029",

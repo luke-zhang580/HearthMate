@@ -561,6 +561,15 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
+    /// 每局一次（U-8）：查询卡的规则。默认实现返回 `None` = 「没有这张表」。
+    fn once_per_game_of(
+        &self,
+        card_id: &str,
+    ) -> Option<crate::rules::once_per_game::OncePerGameRule> {
+        let _ = card_id;
+        None
+    }
+
     /// TS `deckAffect.deckAffectOf`。
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         let _ = card_id;

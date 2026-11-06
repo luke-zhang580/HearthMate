@@ -592,6 +592,9 @@ pub struct ConstructedSession {
     pub golakka_buff: IndexMap<i64, i64>,
     /// 基尔加丹的传送门（`GDB_145e`）的 `TAG_SCRIPT_DATA_NUM_2`，按控制者记最近一次的值（`card-support-questions.md` Q17）。
     pub kiljaeden_buff: IndexMap<i64, i64>,
+    /// 每局一次账本（U-8）：只在确定用掉时置位，按打出 / 施放的那一方与同名族记；新局清空，随动作检查点回滚，
+    /// 重连时随快照恢复。
+    pub(crate) once_per_game: super::once_per_game::OncePerGameLedger,
     pub imbue: IndexMap<i64, i64>,
     pub starship_discount: IndexMap<i64, i64>,
     pub titan_used1: IndexMap<i64, i64>,
