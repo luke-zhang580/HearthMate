@@ -210,15 +210,16 @@ impl Tr {
             .collect()
     }
 
+    /// 拼装牌两半文案连成一句：中文直接相接，英文以空格分开；缺一半时不留多余空白。
     #[inline(never)]
     pub fn assemble_text(self, text: &hm_contract::types::AssembleComponentVM) -> String {
         self.0.with(|d| {
-            let halves = if d.lang.starts_with("zh") {
-                &text.zh
+            let (halves, sep) = if d.lang.starts_with("zh") {
+                (&text.zh, "")
             } else {
-                &text.en
+                (&text.en, " ")
             };
-            halves.join(" ").trim().to_owned()
+            halves.join(sep).trim().to_owned()
         })
     }
 
@@ -375,6 +376,29 @@ mod tests {
             en.format_plural("c", 1200, &[("n", "1,200")]),
             "1,200 games"
         );
+    }
+
+    /// 拼装文案：中文两半直接相接、英文空格相接，缺一半时不留首尾空白。
+    #[test]
+    fn assemble_text_joins_halves_per_language() {
+        use hm_contract::types::AssembleComponentVM;
+        let text = |en: [&str; 2], zh: [&str; 2]| AssembleComponentVM {
+            en: en.map(str::to_owned),
+            zh: zh.map(str::to_owned),
+        };
+        let both = text(
+            ["Deal 3 damage.", "Draw a card."],
+            ["造成3点伤害。", "抽一张牌。"],
+        );
+        let tr = Tr::default();
+        tr.set(dict("zh-CN", &[]));
+        assert_eq!(tr.assemble_text(&both), "造成3点伤害。抽一张牌。");
+        tr.set(dict("en-US", &[]));
+        assert_eq!(tr.assemble_text(&both), "Deal 3 damage. Draw a card.");
+        let half = text(["", "Draw a card."], ["造成3点伤害。", ""]);
+        assert_eq!(tr.assemble_text(&half), "Draw a card.");
+        tr.set(dict("zh-CN", &[]));
+        assert_eq!(tr.assemble_text(&half), "造成3点伤害。");
     }
 
     #[test]

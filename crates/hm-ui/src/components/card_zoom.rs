@@ -294,16 +294,19 @@ fn oracle_pop_keys(kind: Option<OracleKind>) -> OracleKeys {
 }
 
 /// 动态关联区块标题键（TS `dynamicSection` 的 title 三目链；生成池的标题由浏览器自己拼）。
+/// 加成类按取材区分手牌与牌库：宿主给了 `poolSource: hand` 的写「会加成的手牌」，其余仍是牌库口径。
 fn dynamic_title_key(
     kind: DynamicRelatedKind,
     affect: Option<AffectKind>,
     oracle: Option<OracleKind>,
+    source: Option<PoolSource>,
 ) -> &'static str {
     if kind == DynamicRelatedKind::Sideboard {
         return "pop.sideboard";
     }
     match (affect, kind) {
         (Some(AffectKind::CostReduce), _) => "pop.costReduce",
+        (Some(AffectKind::Buff), _) if source == Some(PoolSource::Hand) => "pop.handBuff",
         (Some(AffectKind::Buff), _) => "pop.deckBuff",
         (None, DynamicRelatedKind::Drawpool) => "pop.drawPool",
         (None, DynamicRelatedKind::Genpool) => "pop.genPool",
@@ -464,7 +467,7 @@ fn pool_stat_chips(
     Some((compact, distinct.iter().any(|n| *n >= 6)))
 }
 
-/// 机制 chip：按出现次数降序（同数保持首次出现顺序），最多 8 个（TS `mechCount` 段）。
+/// 机制 chip 的候选：按出现次数降序（同数保持首次出现顺序）（TS `mechCount` 段；出几个由 [`filter_chips`] 按有无文案定）。
 fn pool_mech_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for mech in cards.iter().filter_map(|c| c.mechanics.as_ref()).flatten() {
@@ -483,8 +486,18 @@ fn pool_mech_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
             j -= 1;
         }
     }
-    counts.truncate(8);
     counts
+}
+
+/// 机制 chip 的文案：关键词取 `marker.*`，三种生成池专用机制取各自的键；字典里没有的机制不出 chip（不把内部键给用户看）。
+fn mech_label(tr: Tr, mech: &str) -> Option<String> {
+    let key = match mech {
+        "OBJECTIVE" => "overlay.ongoingSpell".to_owned(),
+        "PALADIN_AURA" => "pop.paladinAura".to_owned(),
+        "OLD_GOD" => "pop.oldGod".to_owned(),
+        _ => format!("marker.{mech}"),
+    };
+    Some(tr.get_or(&key, String::new())).filter(|label| !label.is_empty())
 }
 
 /// 前 `n` 张。
@@ -597,6 +610,9 @@ struct Session {
     show_seq: u64,
     details_source: Option<(String, u64)>,
     details_pin_after: bool,
+    /// 最近一次写进 `detail` 的回包原树：同一张牌刷新回来的内容没变就不再写（写了侧栏整块重建，生成池浏览器的分支 /
+    /// 筛选 / 页码 / 搜索词随之回到初值）
+    details_tree: Option<serde_json::Value>,
     pointer_focus: bool,
     /// 上次落位写进弹层的 (left, top)（数值，[`place_pop`] 同值不写用）；会话清空（收起 / 文字浮窗接管）时作废
     placed: Option<(f64, f64)>,
@@ -1254,14 +1270,23 @@ struct CardDetailsArgs {
 
 /// `get-card-details`（悬浮层的内存读卡悬停也经它取详情，`overlay::zoom`）。
 pub(crate) async fn fetch_details(card_id: String, premium: u8) -> Option<CardDetailVM> {
-    fetch_details_context(card_id, premium, None).await
+    fetch_details_context(card_id, premium, None)
+        .await
+        .map(|(det, _)| det)
+}
+
+/// 详情连同回包原树（[`Session::details_tree`] 按原树比较内容）。
+fn detail_with_tree(
+    v: &serde_json::Value,
+) -> Result<Option<(CardDetailVM, serde_json::Value)>, serde_json::Error> {
+    Ok(crate::tree_de::card_detail(v)?.map(|det| (det, v.clone())))
 }
 
 async fn fetch_details_context(
     card_id: String,
     premium: u8,
     context: Option<CardQueryContext>,
-) -> Option<CardDetailVM> {
+) -> Option<(CardDetailVM, serde_json::Value)> {
     let args = CardDetailsArgs {
         card_id,
         premium,
@@ -1271,7 +1296,7 @@ async fn fetch_details_context(
     // 一并按失败处理（大图只留卡图）；真正的形状不符由桥按命令名落宿主日志（NEW-hmui-b1-05）。
     // `cmd_reply` 而不是把 `IpcReply` 当 `cmd` 的回包类型（r15 s3-size）：后者经 `IpcReply` 手写的 `Deserialize`，卡面详情整棵
     // 类型多编一份 `serde_json` `&Value` 后端；两路成败 / 变体 / 报错文本相同（`bridge::ipc_reply_from_tree` 单测）
-    match crate::bridge::cmd_reply_with(DETAILS_CMD, &args, crate::tree_de::card_detail).await {
+    match crate::bridge::cmd_reply_with(DETAILS_CMD, &args, detail_with_tree).await {
         Ok(IpcReply::Data(det)) => det,
         Ok(IpcReply::Failed(_)) | Err(_) => None,
     }
@@ -1296,9 +1321,7 @@ async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin
         zoom_hide();
         return;
     }
-    let details = fetch_details_context(card_id.clone(), premium, query.clone())
-        .await
-        .map(Arc::new);
+    let fetched = fetch_details_context(card_id.clone(), premium, query.clone()).await;
     let source = detail_source(st);
     let current = with_session(|s| {
         query_current(st, query.as_ref())
@@ -1309,16 +1332,30 @@ async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin
             && s.details_source == source
     });
     if current {
+        let (details, tree) = match fetched {
+            Some((det, tree)) => (Some(Arc::new(det)), Some(tree)),
+            None => (None, None),
+        };
         let ovl = overlay();
         // 悬浮层：协同高亮记键集合、meta 行（TS onDetails / buildMetaLine）
         if let (Some(o), Some(det)) = (ovl, details.as_deref()) {
             (o.ops.after_details)(&o, &card_id, det);
         }
         let ready = details.is_some();
-        st.detail.set(match details {
-            Some(det) => Detail::Ready(det),
-            None => Detail::Failed,
-        });
+        // 对局帧触发的同卡刷新：内容与在显示的相同就不写，侧栏不重建
+        let unchanged = ready
+            && st
+                .detail
+                .try_with_untracked(|d| matches!(d, Detail::Ready(_)))
+                .unwrap_or(false)
+            && with_session(|s| s.details_tree == tree);
+        if !unchanged {
+            with_session(|s| s.details_tree = tree);
+            st.detail.set(match details {
+                Some(det) => Detail::Ready(det),
+                None => Detail::Failed,
+            });
+        }
         // 主窗 hideWhenDetailAnchorLost=false：锚点丢了也按旧矩形定位，不收起；
         // 悬浮层为 true：等详情期间列表重建、锚点已脱离 DOM 时收起，免得大图按旧矩形跳位
         if ready && ovl.is_some() && anchor_lost() {
@@ -1687,9 +1724,10 @@ fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<A
     )
 }
 
-/// 对局动态关联区块（TS `dynamicSection`）：备牌区 / 受影响的牌 / 抽牌池 / 预言 / 生成池。
-/// `search`：生成池浏览器带不带搜索框（TS `genPoolSearch`：主窗恒带；全屏悬浮层 focusable:false 拿不到键盘，
-/// 只在独立面板窗带，P2-24）。
+/// 对局动态关联区块（TS `dynamicSection`）：备牌区 / 受影响的牌 / 抽牌池 / 预言 / 生成池。拼装牌（`dynamicParts`）
+/// 按半段各出一块（半段文案在前），「对手视角」说明只在最前面出一次。只有带对局上下文的请求宿主才给动态关联
+/// （主窗的请求目前不带上下文）。`search`：生成池浏览器带不带搜索框（TS `genPoolSearch`：主窗恒带；全屏悬浮层
+/// focusable:false 拿不到键盘，只在独立面板窗带，P2-24）。
 #[inline(never)]
 fn dynamic_section(
     det: &Arc<CardDetailVM>,
@@ -1698,21 +1736,56 @@ fn dynamic_section(
     search: bool,
 ) -> Option<AnyView> {
     if let Some(parts) = &det.dynamic_parts {
-        let blocks: Vec<_> = parts.iter().enumerate().filter_map(|(index, part)| {
-            let data = PoolData { detail: Arc::clone(det), part: Some(index) };
-            let body = dynamic_pool_section(&data, det.query_side, tr, locale, search)?;
+        let mut blocks: Vec<AnyView> = Vec::new();
+        if let Some(note) = perspective_note(det.query_side, tr) {
+            blocks.push(note);
+        }
+        let lead = blocks.len();
+        for (index, part) in parts.iter().enumerate() {
+            let data = PoolData {
+                detail: Arc::clone(det),
+                part: Some(index),
+            };
+            let Some(body) = dynamic_pool_section(&data, None, tr, locale, search) else {
+                continue;
+            };
             let label = detail_note(part.label[usize::from(locale.starts_with("zh"))].clone());
             let source = part.source.card_id.clone();
             let half = part.half;
-            Some(view! { <div data-assemble-half=half data-pool-source-card=source>{label}{body}</div> }.into_any())
-        }).collect();
-        return (!blocks.is_empty()).then(|| blocks.into_any());
+            blocks.push(view! { <div data-assemble-half=half data-pool-source-card=source>{label}{body}</div> }.into_any());
+        }
+        return (blocks.len() > lead).then(|| blocks.into_any());
     }
     let data = PoolData {
         detail: Arc::clone(det),
         part: None,
     };
     dynamic_pool_section(&data, det.query_side, tr, locale, search)
+}
+
+/// 「对手视角」说明（查询方是对手时出）。
+fn perspective_note(side: Option<MatchSide>, tr: Tr) -> Option<AnyView> {
+    (side == Some(MatchSide::Opp)).then(|| detail_note(tr.get("pop.opponentPerspective")))
+}
+
+/// 「未知」行的文案键。多分支时宿主给的 `unknownCount` 是各分支合并后的张数，不能记到当前分支名下，改用不归属分支的说法。
+fn unknown_key(dy: &DynamicRelatedVM, branches: usize) -> &'static str {
+    if dy.kind == DynamicRelatedKind::Oracle {
+        oracle_pop_keys(dy.oracle_kind).unknown
+    } else if branches > 1 {
+        "pop.poolUnknownBranches"
+    } else if dy.pool_source == Some(PoolSource::SecretsTriggered) {
+        "pop.genPoolSecretsTriggeredUnknown"
+    } else if dy.kind == DynamicRelatedKind::Drawpool
+        || matches!(
+            dy.pool_source,
+            Some(PoolSource::Hand | PoolSource::Deck | PoolSource::OppDeck)
+        )
+    {
+        "pop.poolUnknown"
+    } else {
+        "pop.affectedUnknown"
+    }
 }
 
 #[inline(never)]
@@ -1727,17 +1800,14 @@ fn dynamic_pool_section(
     if !dynamic_visible(dy) {
         return None;
     }
-    let perspective =
-        (side == Some(MatchSide::Opp)).then(|| detail_note(tr.get("pop.opponentPerspective")));
+    let perspective = perspective_note(side, tr);
     let genpool = dy.kind == DynamicRelatedKind::Genpool;
-    let is_oracle = dy.kind == DynamicRelatedKind::Oracle;
-    let keys = oracle_pop_keys(dy.oracle_kind);
     let unknown = dy.unknown_count.filter(|n| *n > 0);
     let body = if genpool {
         gen_pool_browser(data, dy, tr, locale, search).into_any()
     } else if !dy.cards.is_empty() {
         let title = tr.fmt(
-            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind),
+            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind, dy.pool_source),
             &[],
         );
         pop_rel_group(title, head(&dy.cards, POP_REL_MAX).iter().collect(), locale).into_any()
@@ -1746,13 +1816,13 @@ fn dynamic_pool_section(
         DynamicRelatedKind::Drawpool | DynamicRelatedKind::Oracle
     ) {
         let title = tr.fmt(
-            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind),
+            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind, dy.pool_source),
             &[],
         );
         // 已观测但全部无法识别时只显示 unknown 行，避免与绝对空态并列
         let empty = unknown.is_none().then(|| {
-            let key = if is_oracle {
-                keys.empty
+            let key = if dy.kind == DynamicRelatedKind::Oracle {
+                oracle_pop_keys(dy.oracle_kind).empty
             } else {
                 "pop.drawPoolEmpty"
             };
@@ -1763,20 +1833,7 @@ fn dynamic_pool_section(
         ().into_any()
     };
     let unknown_line = unknown.map(|n| {
-        let key = if is_oracle {
-            keys.unknown
-        } else if dy.pool_source == Some(PoolSource::SecretsTriggered) {
-            "pop.genPoolSecretsTriggeredUnknown"
-        } else if dy.kind == DynamicRelatedKind::Drawpool
-            || matches!(
-                dy.pool_source,
-                Some(PoolSource::Hand | PoolSource::Deck | PoolSource::OppDeck)
-            )
-        {
-            "pop.poolUnknown"
-        } else {
-            "pop.affectedUnknown"
-        };
+        let key = unknown_key(dy, data.branches().len());
         let n = n.to_string();
         view! { <div class="pop-rel-more">{tr.fmt(key, &[("n", n.as_str())])}</div> }
     });
@@ -2012,13 +2069,16 @@ fn filter_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
         tr,
         |f, v| f.hp = v,
     );
+    // 有文案的机制按次数取前 8 个（TS 上限）
+    let mut mech_shown = 0;
     for (mech, n) in pool_mech_chips(cards) {
-        let name = match mech.as_str() {
-            "OBJECTIVE" => tr.get("overlay.ongoingSpell"),
-            "PALADIN_AURA" => tr.get("pop.paladinAura"),
-            "OLD_GOD" => tr.get("pop.oldGod"),
-            _ => mech.clone(),
+        if mech_shown == 8 {
+            break;
+        }
+        let Some(name) = mech_label(tr, &mech) else {
+            continue;
         };
+        mech_shown += 1;
         let label = format!("{name}×{n}");
         out.push(
             pool_chip(label, mech, f.mech.clone(), move |next| {
@@ -2142,7 +2202,7 @@ fn gen_pool_browser(
     search: bool,
 ) -> AnyView {
     let notice = dy.assemble.as_ref().map(|info| {
-        let text = tr.fmt(&info.notice, &[]);
+        let text = tr.fmt("pop.assembleRange", &[]);
         let build = tr.fmt("pop.assembleBuild", &[("build", &info.game_build)]);
         view! { <div class="pop-meta">{text}</div><div class="pop-rel-more">{build}</div> }
             .into_any()
@@ -2715,23 +2775,148 @@ mod tests {
     fn dynamic_title_key_follows_ts_chain() {
         use DynamicRelatedKind as K;
         assert_eq!(
-            dynamic_title_key(K::Sideboard, Some(AffectKind::Buff), None),
+            dynamic_title_key(K::Sideboard, Some(AffectKind::Buff), None, None),
             "pop.sideboard"
         );
         assert_eq!(
-            dynamic_title_key(K::Affected, Some(AffectKind::CostReduce), None),
+            dynamic_title_key(K::Affected, Some(AffectKind::CostReduce), None, None),
             "pop.costReduce"
         );
         assert_eq!(
-            dynamic_title_key(K::Affected, Some(AffectKind::Buff), None),
+            dynamic_title_key(
+                K::Affected,
+                Some(AffectKind::CostReduce),
+                None,
+                Some(PoolSource::Hand)
+            ),
+            "pop.costReduce",
+            "减费标题本来就不分手牌 / 牌库"
+        );
+        assert_eq!(
+            dynamic_title_key(K::Affected, Some(AffectKind::Buff), None, None),
             "pop.deckBuff"
         );
-        assert_eq!(dynamic_title_key(K::Drawpool, None, None), "pop.drawPool");
         assert_eq!(
-            dynamic_title_key(K::Oracle, None, Some(OracleKind::Macaw)),
+            dynamic_title_key(
+                K::Affected,
+                Some(AffectKind::Buff),
+                None,
+                Some(PoolSource::Hand)
+            ),
+            "pop.handBuff",
+            "手牌加成（如拼装半段的手牌池）不写成牌库牌"
+        );
+        assert_eq!(
+            dynamic_title_key(
+                K::Affected,
+                Some(AffectKind::Buff),
+                None,
+                Some(PoolSource::Deck)
+            ),
+            "pop.deckBuff"
+        );
+        assert_eq!(
+            dynamic_title_key(K::Drawpool, None, None, None),
+            "pop.drawPool"
+        );
+        assert_eq!(
+            dynamic_title_key(K::Oracle, None, Some(OracleKind::Macaw), None),
             "pop.oracleMacaw"
         );
-        assert_eq!(dynamic_title_key(K::Affected, None, None), "pop.affected");
+        assert_eq!(
+            dynamic_title_key(K::Affected, None, None, None),
+            "pop.affected"
+        );
+    }
+
+    /// 多分支时 `unknownCount` 是各分支合并的张数：「未知」行改用不归属分支的文案；单分支与无分支照旧按来源选键。
+    #[test]
+    fn unknown_line_key_is_neutral_across_branches() {
+        let genpool = |source| DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            pool_source: source,
+            unknown_count: Some(3),
+            ..DynamicRelatedVM::default()
+        };
+        assert_eq!(
+            unknown_key(&genpool(Some(PoolSource::Hand)), 0),
+            "pop.poolUnknown"
+        );
+        assert_eq!(
+            unknown_key(&genpool(Some(PoolSource::Hand)), 1),
+            "pop.poolUnknown"
+        );
+        assert_eq!(
+            unknown_key(&genpool(Some(PoolSource::Hand)), 2),
+            "pop.poolUnknownBranches"
+        );
+        assert_eq!(
+            unknown_key(&genpool(Some(PoolSource::SecretsTriggered)), 2),
+            "pop.poolUnknownBranches",
+            "根上的来源只是第一支的，不能代表合并的张数"
+        );
+        assert_eq!(
+            unknown_key(&genpool(Some(PoolSource::SecretsTriggered)), 1),
+            "pop.genPoolSecretsTriggeredUnknown"
+        );
+        assert_eq!(
+            unknown_key(&genpool(Some(PoolSource::Played)), 1),
+            "pop.affectedUnknown"
+        );
+        let drawpool = DynamicRelatedVM {
+            kind: DynamicRelatedKind::Drawpool,
+            ..DynamicRelatedVM::default()
+        };
+        assert_eq!(unknown_key(&drawpool, 0), "pop.poolUnknown");
+        let oracle = DynamicRelatedVM {
+            kind: DynamicRelatedKind::Oracle,
+            oracle_kind: Some(OracleKind::Mixtape),
+            ..DynamicRelatedVM::default()
+        };
+        assert_eq!(unknown_key(&oracle, 0), "pop.oracleMixtapeUnknown");
+    }
+
+    /// 机制筛选 chip：有 `marker.*` 文案的显示文案，三种生成池专用机制走各自的键，字典里没有的机制不出 chip。
+    #[test]
+    fn mech_chip_labels_never_show_raw_keys() {
+        let tr = Tr::default();
+        tr.set(crate::i18n::I18n::new(
+            "zh-CN".to_owned(),
+            [
+                ("marker.TAUNT", "嘲讽"),
+                ("overlay.ongoingSpell", "持续法术"),
+                ("pop.paladinAura", "圣骑士光环"),
+                ("pop.oldGod", "古神"),
+            ]
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        ));
+        assert_eq!(mech_label(tr, "TAUNT").as_deref(), Some("嘲讽"));
+        assert_eq!(mech_label(tr, "OBJECTIVE").as_deref(), Some("持续法术"));
+        assert_eq!(
+            mech_label(tr, "PALADIN_AURA").as_deref(),
+            Some("圣骑士光环")
+        );
+        assert_eq!(mech_label(tr, "OLD_GOD").as_deref(), Some("古神"));
+        assert_eq!(mech_label(tr, "AURA"), None, "未映射的机制不出");
+        assert_eq!(mech_label(tr, ""), None);
+    }
+
+    /// 详情回包连同原树一起交回（同卡刷新按原树判断内容有没有变）；`null` 回包没有详情也没有树。
+    #[test]
+    fn detail_reply_keeps_the_wire_tree() {
+        let wire = serde_json::json!({
+            "card": {"cardId": "A", "name": "A", "cost": 1}, "parents": [], "related": [],
+            "dynamic": {"kind": "genpool", "cards": [], "unknownCount": 2}
+        });
+        let (det, tree) = detail_with_tree(&wire).expect("合法详情").expect("有详情");
+        assert_eq!(tree, wire);
+        assert_eq!(det.dynamic.and_then(|d| d.unknown_count), Some(2));
+        assert!(detail_with_tree(&serde_json::Value::Null)
+            .expect("null 合法")
+            .is_none());
+        assert!(detail_with_tree(&serde_json::json!({"ok": false})).is_err());
     }
 
     #[test]
@@ -2797,7 +2982,7 @@ mod tests {
     }
 
     /// r15 s3-size：`pool_types`（二分有序插入）与 `pool_mech_chips`（手写稳定插入排序）同改前的
-    /// `BTreeSet` 收集 / `sort_by_key(Reverse)` 逐项相同（含空串、重复、非 ASCII、同数并列、超过 8 种截断）。
+    /// `BTreeSet` 收集 / `sort_by_key(Reverse)` 逐项相同（含空串、重复、非 ASCII、同数并列、超过 8 种不截断）。
     #[test]
     fn pool_types_and_mech_chips_match_btreeset_and_stable_sort() {
         fn old_types(cards: &[CardLiteVM]) -> Vec<String> {
@@ -2817,7 +3002,6 @@ mod tests {
                 }
             }
             counts.sort_by_key(|a| std::cmp::Reverse(a.1));
-            counts.truncate(8);
             counts
         }
         let types = [

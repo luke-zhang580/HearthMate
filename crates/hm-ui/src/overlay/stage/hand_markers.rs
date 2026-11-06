@@ -752,6 +752,7 @@ fn chip_row(
     let drop = slot.drop.map(|(d, _)| d);
     let (pool, pool_ids, pool_json) = card.map_or((false, None, None), possible_pool);
     let (tip_kv, tip_title, title) = card.map_or((None, None, None), |c| chip_tip(tr, c, chip));
+    let opening_coin = card.is_some_and(|c| c.opening_coin == Some(true));
     ChipRow {
         class: chip_class(
             chip.cost.is_some(),
@@ -765,15 +766,15 @@ fn chip_row(
         drop: drop.map(|d| d.to_string()),
         card_id: card.and_then(pop_anchor_id),
         entity_id: card.and_then(|c| c.entity_id).map(|id| id.to_string()),
-        opening_coin: card.is_some_and(|c| c.opening_coin == Some(true)),
+        opening_coin,
         possible_pool: pool,
         possible_ids: pool_ids,
         possible_json: pool_json,
         tip_kv,
         tip_title,
         title,
-        // 幸运币保留卡名，省去额外的赠币标签；量宽与实际节点共用此结果。
-        turn: if chip.turn.key.as_deref() == Some("overlay.oppHandCoin") {
+        // 幸运币只留卡名，不出回合标签（宿主也不给）；量宽与实际节点共用此结果
+        turn: if opening_coin {
             String::new()
         } else {
             ui_text::render(tr, &chip.turn, lang)
@@ -1238,6 +1239,59 @@ mod tests {
             ..entered(6)
         };
         assert_eq!(chip_tip_rows(tr, &c, &renamed)[1].1, "回合 6");
+    }
+
+    /// 后手幸运币：按 `openingCoin` 不出回合标签（宿主给空文案；即使带了文案也不画），`data-opening-coin`、卡名与宝石照常，
+    /// 提示的来源行写系统发放、没有「入手回合」；量宽用的胶囊（不带手牌）与实际胶囊同样没有回合标签。
+    #[test]
+    fn opening_coin_chip_shows_no_turn_label() {
+        let tr = tr_zh();
+        tr.set_dict(
+            [
+                ("overlay.oppHandSource", "来源"),
+                ("overlay.oppHandCoinSource", "系统发放（后手幸运币）"),
+                ("overlay.oppHandMarkTurn", "T{n}"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        let mut coin = card(3, OppHandOrigin::Created);
+        coin.opening_coin = Some(true);
+        coin.card_id = Some("GAME_005".to_owned());
+        coin.name = Some("幸运币".to_owned());
+        coin.cost = Some(0);
+        let host = OppHandMarkerChipVM {
+            cost: Some(0),
+            name: Some("幸运币".to_owned()),
+            ..OppHandMarkerChipVM::default()
+        };
+        let slot = Slot {
+            ix: 0,
+            n: 1,
+            drop: None,
+        };
+        let row = chip_row(tr, "zh-CN", slot, &host, Some(&coin));
+        assert_eq!(row.turn, "");
+        assert!(row.opening_coin);
+        assert_eq!(
+            (row.gem.as_deref(), row.name.as_deref(), row.badge),
+            (Some("0"), Some("幸运币"), None)
+        );
+        assert_eq!(
+            row.tip_kv.as_deref(),
+            Some(r#"[["来源","系统发放（后手幸运币）"]]"#)
+        );
+        let labelled = OppHandMarkerChipVM {
+            turn: UiText::with_vars("overlay.oppHandMarkTurn", [("n", UiText::raw("2"))]),
+            ..host.clone()
+        };
+        assert_eq!(
+            chip_row(tr, "zh-CN", slot, &labelled, Some(&coin)).turn,
+            "",
+            "回合标签按 openingCoin 判断，不看文案键"
+        );
+        assert_eq!(chip_row(tr, "zh-CN", slot, &host, None).turn, "");
     }
 
     /// §8 R9（A10：原源码锁改行为）：错排重量只跟字号倍率 / 悬浮层大小两项设置（[`chip_sizing`]）——拖拽回显、预览、锁定、

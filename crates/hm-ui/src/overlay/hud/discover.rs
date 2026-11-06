@@ -53,19 +53,19 @@ pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
     }
     bits.retain(|s| !s.is_empty());
     let right = bits.join(" ");
-    let tip = c
-        .assemble
-        .as_ref()
-        .map(|text| tr.assemble_text(text))
-        .or_else(|| {
-            wr.as_deref().map(|n| match c.wr_n.filter(|s| *s != 0) {
-                Some(s) => {
-                    let s = s.to_string();
-                    tr.fmt("overlay.discoverWrSample", &[("n", n), ("s", s.as_str())])
-                }
-                None => wr_text.clone().unwrap_or_default(),
-            })
-        });
+    let assemble = c.assemble.as_ref().map(|text| tr.assemble_text(text));
+    let sample = wr.as_deref().map(|n| match c.wr_n.filter(|s| *s != 0) {
+        Some(s) => {
+            let s = s.to_string();
+            tr.fmt("overlay.discoverWrSample", &[("n", n), ("s", s.as_str())])
+        }
+        None => wr_text.clone().unwrap_or_default(),
+    });
+    // 拼装文案与胜率样本都有时两句都留
+    let tip = match (assemble, sample) {
+        (Some(text), Some(sample)) => Some(format!("{text} · {sample}")),
+        (text, sample) => text.or(sample),
+    };
     let extra: &[&str] = if in_pool { &["arena-offer-best"] } else { &[] };
     HudRowData {
         entity_id: c.entity_id,
@@ -207,5 +207,40 @@ mod tests {
             ..card("D")
         };
         assert_eq!(discover_row(tr, &nan).right, "");
+    }
+
+    /// 拼装候选：拼装文案与胜率样本都有时以「 · 」连接，只有一样时只出那一样。
+    #[test]
+    fn assemble_text_keeps_the_winrate_sample() {
+        let tr = zh();
+        let text = hm_contract::types::AssembleComponentVM {
+            en: ["Top".to_owned(), "Bottom".to_owned()],
+            zh: ["上半。".to_owned(), "下半。".to_owned()],
+        };
+        let sample = tr.fmt("overlay.discoverWrSample", &[("n", "55"), ("s", "1200")]);
+        let both = DiscoverCardVM {
+            assemble: Some(text.clone()),
+            wr: Some(54.5),
+            wr_n: Some(1200),
+            ..card("E")
+        };
+        assert_eq!(
+            discover_row(tr, &both).tip,
+            Some(format!("{} · {sample}", tr.assemble_text(&text)))
+        );
+        let assemble_only = DiscoverCardVM {
+            assemble: Some(text.clone()),
+            ..card("F")
+        };
+        assert_eq!(
+            discover_row(tr, &assemble_only).tip,
+            Some(tr.assemble_text(&text))
+        );
+        let wr_only = DiscoverCardVM {
+            wr: Some(54.5),
+            wr_n: Some(1200),
+            ..card("G")
+        };
+        assert_eq!(discover_row(tr, &wr_only).tip, Some(sample));
     }
 }

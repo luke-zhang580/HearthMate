@@ -10,6 +10,8 @@ use serde_json::{Error, Value};
 use crate::overlay::{OvlBoard, OvlBoardMinion};
 use crate::value_de::{seq_with, Fields};
 
+use super::cards::card_head;
+
 pub(super) fn counter_badges(v: &Value) -> Result<Vec<CounterBadgeVM>, Error> {
     seq_with(v, counter_badge)
 }
@@ -43,15 +45,21 @@ fn discover_cards(v: &Value) -> Result<Vec<DiscoverCardVM>, Error> {
 
 fn discover_card(v: &Value) -> Result<DiscoverCardVM, Error> {
     let f = Fields::of(v, "DiscoverCardVM")?;
+    let entity_id = f.opt("entityId")?;
+    let assemble_half = f.opt("assembleHalf")?;
+    let assemble_selected = f.opt("assembleSelected")?;
+    let assemble_hovered = f.opt("assembleHovered")?;
+    let assemble = f.opt_with("assemble", super::cards::assemble_component)?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(DiscoverCardVM {
-        entity_id: f.opt("entityId")?,
-        assemble_half: f.opt("assembleHalf")?,
-        assemble_selected: f.opt("assembleSelected")?,
-        assemble_hovered: f.opt("assembleHovered")?,
-        assemble: f.opt_with("assemble", super::cards::assemble_component)?,
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        entity_id,
+        assemble_half,
+        assemble_selected,
+        assemble_hovered,
+        assemble,
+        card_id,
+        name,
+        cost,
         in_arena_pool: f.opt("inArenaPool")?,
         wr: f.opt("wr")?,
         wr_n: f.opt("wrN")?,
@@ -72,12 +80,15 @@ fn board_minions(v: &Value) -> Result<Vec<OvlBoardMinion>, Error> {
 
 fn board_minion(v: &Value) -> Result<OvlBoardMinion, Error> {
     let f = Fields::of(v, "OvlBoardMinion")?;
+    let entity_id = f.opt("entityId")?;
+    let assemble = f.opt_with("assemble", super::cards::assemble_component)?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(OvlBoardMinion {
-        entity_id: f.opt("entityId")?,
-        assemble: f.opt_with("assemble", super::cards::assemble_component)?,
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        entity_id,
+        assemble,
+        card_id,
+        name,
+        cost,
         play_index: f.req("playIndex")?,
         titan_used: f.opt("titanUsed")?,
         titan_max: f.opt("titanMax")?,
@@ -103,10 +114,11 @@ fn secret_cards(v: &Value) -> Result<Vec<SecretCardVM>, Error> {
 
 fn secret_card(v: &Value) -> Result<SecretCardVM, Error> {
     let f = Fields::of(v, "SecretCardVM")?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(SecretCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        card_id,
+        name,
+        cost,
         possible: f.req("possible")?,
         triggers: f.opt("triggers")?,
         manual_only: f.opt("manualOnly")?,
@@ -133,10 +145,11 @@ fn grave_cards(v: &Value) -> Result<Vec<GraveCardVM>, Error> {
 
 fn grave_card(v: &Value) -> Result<GraveCardVM, Error> {
     let f = Fields::of(v, "GraveCardVM")?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(GraveCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        card_id,
+        name,
+        cost,
         count: f.req("count")?,
         kind: f.req("kind")?,
         pool_marks: f.opt("poolMarks")?,
@@ -168,10 +181,11 @@ fn grave_pool_cards(v: &Value) -> Result<Vec<GravePoolCardVM>, Error> {
 
 fn grave_pool_card(v: &Value) -> Result<GravePoolCardVM, Error> {
     let f = Fields::of(v, "GravePoolCardVM")?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(GravePoolCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        card_id,
+        name,
+        cost,
         count: f.req("count")?,
     })
 }
@@ -190,12 +204,15 @@ fn effect_rows(v: &Value) -> Result<Vec<EffectVM>, Error> {
 
 fn effect(v: &Value) -> Result<EffectVM, Error> {
     let f = Fields::of(v, "EffectVM")?;
+    let entity_id = f.opt("entityId")?;
+    let assemble = f.opt_with("assemble", super::cards::assemble_component)?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(EffectVM {
-        entity_id: f.opt("entityId")?,
-        assemble: f.opt_with("assemble", super::cards::assemble_component)?,
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        entity_id,
+        assemble,
+        card_id,
+        name,
+        cost,
         kind: f.req("kind")?,
         stacks: f.opt("stacks")?,
         progress: f.opt("progress")?,
@@ -221,7 +238,9 @@ mod tests {
     fn discover_tree_keeps_source_pool_and_winrate_sample() {
         check(
             json!({"sourceName":"发现来源", "cards":[
-                {"cardId":"A","name":"候选甲","cost":2,"inArenaPool":true,"wr":57.5,"wrN":400},
+                {"entityId":41,"assembleHalf":1,"assembleSelected":true,"assembleHovered":false,
+                    "assemble":{"en":["Top","Bottom"],"zh":["上半","下半"]},
+                    "cardId":"A","name":"候选甲","cost":2,"inArenaPool":true,"wr":57.5,"wrN":400},
                 {"cardId":"B","name":"候选乙","cost":3,"inArenaPool":false,"wr":null,"wrN":null}
             ]}),
             discover,
@@ -230,7 +249,8 @@ mod tests {
 
     #[test]
     fn board_tree_keeps_play_order_keywords_and_titan_uses() {
-        let minion = json!({"cardId":"A", "name":"随从", "cost":4, "playIndex":i64::MAX,
+        let minion = json!({"entityId":12, "assemble":{"en":["Top","Bottom"],"zh":["上半","下半"]},
+            "cardId":"A", "name":"随从", "cost":4, "playIndex":i64::MAX,
             "titanUsed":2, "titanMax":4, "atkHp":"4/5", "keywords":[{"key":"marker.ELUSIVE"}],
             "marks":["taunt","shield","poison","reborn","windfury","stealth",
                 "frozen","dormant","lifesteal","silence","immune","cantAttack"]});
@@ -270,8 +290,18 @@ mod tests {
 
     #[test]
     fn effects_tree_preserves_contract_at_every_depth() {
-        for kind in ["weapon", "quest", "location", "permanent"] {
-            let row = json!({"cardId":"B", "name":"持续效果", "cost":3, "kind":kind,
+        let kinds = [
+            "weapon",
+            "quest",
+            "location",
+            "permanent",
+            "conditional",
+            "temporary",
+            "objective",
+        ];
+        for kind in kinds {
+            let row = json!({"entityId":7, "assemble":{"en":["Top","Bottom"],"zh":["上半","下半"]},
+                "cardId":"B", "name":"持续效果", "cost":3, "kind":kind,
                 "stacks":2, "progress":1, "total":3, "durability":2, "damage":1,
                 "atk":3, "cooldown":1, "uses":2, "done":true, "keywords":[{"key":"marker.LIFESTEAL"}],
                 "atkDurability":{"key":"overlay.weaponDurability", "vars":{"n":{"num":2}}}});

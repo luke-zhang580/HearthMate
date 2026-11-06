@@ -3,6 +3,7 @@
 //!
 //! 有效字段与 derive 同值，缺失或错误字段立即拒收；多处出错按字段声明顺序报告。
 
+use hm_contract::types::{DeckRecord, HotkeyRegisterFailure, LostMatchesVM};
 use serde_json::{Error, Value};
 
 use crate::app::{
@@ -48,9 +49,19 @@ fn deck(v: &Value) -> Result<MainDeck, Error> {
         created_cards: f.req_with("createdCards", super::cards::created_cards)?,
         unknown_count: f.req("unknownCount")?,
         sideboards: f.req_with("sideboards", |v| seq_with(v, main_sideboard))?,
-        record: f.opt("record")?,
+        record: f.opt_with("record", deck_record)?,
     };
     Ok(out)
+}
+
+fn deck_record(v: &Value) -> Result<DeckRecord, Error> {
+    let f = Fields::of(v, "DeckRecord")?;
+    Ok(DeckRecord {
+        w: f.req("w")?,
+        l: f.req("l")?,
+        rate: f.req("rate")?,
+        rate_tone: f.opt("rateTone")?,
+    })
 }
 
 fn main_cards(v: &Value) -> Result<Vec<MainCard>, Error> {
@@ -138,12 +149,31 @@ fn main_hs(v: &Value) -> Result<MainHs, Error> {
         arena_offer: f.opt_with("arenaOffer", super::cards::arena_offer)?,
         card_sets_degraded: f.opt("cardSetsDegraded")?,
         arena_redraft: f.opt_with("arenaRedraft", super::arena::redraft)?,
-        hotkey_register_failures: f.opt("hotkeyRegisterFailures")?,
-        lost_matches: f.opt("lostMatches")?,
+        hotkey_register_failures: f
+            .opt_with("hotkeyRegisterFailures", |v| seq_with(v, hotkey_failure))?,
+        lost_matches: f.opt_with("lostMatches", lost_matches)?,
         obs_secret_issue: f.opt("obsSecretIssue")?,
         twitch_secret_issue: f.opt("twitchSecretIssue")?,
     };
     Ok(out)
+}
+
+fn hotkey_failure(v: &Value) -> Result<HotkeyRegisterFailure, Error> {
+    let f = Fields::of(v, "HotkeyRegisterFailure")?;
+    Ok(HotkeyRegisterFailure {
+        key: f.req("key")?,
+        accel: f.req("accel")?,
+        reason: f.opt("reason")?,
+        conflicts_with: f.opt("conflictsWith")?,
+    })
+}
+
+fn lost_matches(v: &Value) -> Result<LostMatchesVM, Error> {
+    let f = Fields::of(v, "LostMatchesVM")?;
+    Ok(LostMatchesVM {
+        count: f.req("count")?,
+        last_at: f.req("lastAt")?,
+    })
 }
 
 /// 主窗精简 `cardsDb`（同 `MainCardsDb` 的 derive）。
@@ -410,6 +440,16 @@ mod tests {
         let frame = main_frame_sample();
         check_keys(&frame, main_state, true, "主窗整帧");
         check_keys(&frame["hs"], main_hs, true, "hs");
+        check_keys(&frame["hs"]["lostMatches"], lost_matches, true, "丢失对局");
+        for failure in [0, 1] {
+            check_keys(
+                &frame["hs"]["hotkeyRegisterFailures"][failure],
+                hotkey_failure,
+                true,
+                "热键注册失败",
+            );
+        }
+        check_keys(&frame["deck"]["record"], deck_record, true, "卡组战绩");
         check_keys(&frame["cardsDb"], main_cards_db, true, "cardsDb");
         check_keys(&frame["opp"], main_opp, true, "opp");
         check_keys(&frame["game"], main_game, true, "game");
@@ -466,7 +506,8 @@ mod tests {
             "attack": 2, "health": 4, "mechanics": ["TAUNT"], "pos": 1
         });
         check_keys(&lite, crate::tree_de::card_lite, true, "详情卡牌");
-        let branch = json!({"label": "Deck", "cards": [lite], "poolSource": "deck"});
+        let branch = json!({"label": "Deck", "cards": [lite], "poolSource": "deck",
+            "preview": "pop.poolPreview.board"});
         check_keys(
             &branch,
             super::super::cards::related_branch,
@@ -475,7 +516,8 @@ mod tests {
         );
         let dynamic = json!({
             "kind": "genpool", "oracleKind": "tess", "affectKind": "buff", "cards": [lite],
-            "unknownCount": 2, "poolSource": "collectible", "branches": [branch],
+            "unknownCount": 2, "poolSource": "collectible", "preview": "pop.poolPreview.hand",
+            "branches": [branch],
             "assemble": {"gameBuild": "36.6", "notice": "Known components", "components": {
                 "CARD": {"en": ["One", "Two"], "zh": ["甲", "乙"]}
             }}
@@ -486,11 +528,21 @@ mod tests {
             true,
             "动态详情",
         );
+        let assemble = json!({"en": ["One", "Two"], "zh": ["甲", "乙"]});
+        let part = json!({"source": lite, "half": 2, "label": ["Two", "乙"], "dynamic": dynamic});
         let detail = json!({
+            "querySide": "opp", "assemble": assemble, "dynamicParts": [part],
             "card": lite, "parents": [lite], "related": [lite], "goldImage": "gold.png",
             "premiumImage": "premium.png", "dynamic": dynamic
         });
         check_keys(&detail, crate::tree_de::card_detail, true, "卡牌详情");
+        let mut empty_parts = detail.clone();
+        empty_parts["dynamicParts"] = json!([]);
+        same(
+            &empty_parts,
+            crate::tree_de::card_detail,
+            "拼装半段显式空数组",
+        );
         for value in [
             detail,
             Value::Null,
@@ -515,6 +567,7 @@ mod tests {
         let sideboard = json!({"ownerCardId": "OWNER", "ownerName": "Owner", "cards": [card]});
         check_keys(&sideboard, super::super::cards::sideboard, true, "备选牌组");
         let own_hand = json!({
+            "entityId": 31, "assemble": assemble,
             "cardId": "CARD", "name": "Card", "cost": 2, "pos": 1, "turn": 4,
             "baseCost": 3, "gained": true, "creatorCardId": "CREATOR", "creatorName": "Creator",
             "turnsInHand": 2, "forged": true, "stolen": false, "sourceKind": "created",
@@ -523,6 +576,7 @@ mod tests {
         });
         check_keys(&own_hand, super::super::cards::own_hand, true, "我方手牌");
         let opp_hand = json!({
+            "assemble": assemble, "entityId": 32, "openingCoin": false,
             "turn": 4, "origin": "created", "pos": 1, "cardId": "CARD", "name": "Card", "cost": 3,
             "creatorCardId": "CREATOR", "creatorName": "Creator", "drawerCardId": "DRAWER",
             "drawerName": "Drawer", "turnsInHand": 2, "forged": true, "stolen": true,

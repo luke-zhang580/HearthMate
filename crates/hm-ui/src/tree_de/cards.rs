@@ -33,6 +33,30 @@ fn assemble_pool(v: &Value) -> Result<AssemblePoolVM, Error> {
     })
 }
 
+/// `cardId` / `name` / `cost`：悬浮层的卡牌结构都按这个顺序连着声明，读取器共用这一份，不在每个结构里各展开三次。
+/// 主窗也解的结构（`CardLiteVM` / `CreatedCardVM` / `ArenaOfferCard`）照旧逐字段读：主窗里共用反而更大。
+#[inline(never)]
+pub(super) fn card_head(f: &Fields<'_>) -> Result<(String, String, i64), Error> {
+    Ok((f.req("cardId")?, f.req("name")?, f.req("cost")?))
+}
+
+/// 悬浮层 `DeckKnownCardVM` / `OppGuessCardVM` 开头的九个字段（同 `CardLiteVM`）。
+#[inline(never)]
+fn lite_fields(f: &Fields<'_>) -> Result<CardLiteVM, Error> {
+    let (card_id, name, cost) = card_head(f)?;
+    Ok(CardLiteVM {
+        card_id,
+        name,
+        cost,
+        card_type: f.opt("type")?,
+        rarity: f.opt("rarity")?,
+        attack: f.opt("attack")?,
+        health: f.opt("health")?,
+        mechanics: f.opt("mechanics")?,
+        pos: f.opt("pos")?,
+    })
+}
+
 pub(crate) fn card_lite(v: &Value) -> Result<CardLiteVM, Error> {
     let f = Fields::of(v, "CardLiteVM")?;
     Ok(CardLiteVM {
@@ -71,16 +95,17 @@ pub(super) fn deck_known_cards(v: &Value) -> Result<Vec<DeckKnownCardVM>, Error>
 
 pub(super) fn deck_known_card(v: &Value) -> Result<DeckKnownCardVM, Error> {
     let f = Fields::of(v, "DeckKnownCardVM")?;
+    let lite = lite_fields(&f)?;
     Ok(DeckKnownCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
-        card_type: f.opt("type")?,
-        rarity: f.opt("rarity")?,
-        attack: f.opt("attack")?,
-        health: f.opt("health")?,
-        mechanics: f.opt("mechanics")?,
-        pos: f.opt("pos")?,
+        card_id: lite.card_id,
+        name: lite.name,
+        cost: lite.cost,
+        card_type: lite.card_type,
+        rarity: lite.rarity,
+        attack: lite.attack,
+        health: lite.health,
+        mechanics: lite.mechanics,
+        pos: lite.pos,
         source: f.req("source")?,
         position: f.opt_with("position", deck_position)?,
         source_text: f.opt("sourceText")?,
@@ -234,12 +259,15 @@ pub(super) fn cards(v: &Value) -> Result<Vec<CardVM>, Error> {
 
 pub(super) fn own_hand(v: &Value) -> Result<OwnHandCardVM, Error> {
     let f = Fields::of(v, "OwnHandCardVM")?;
+    let entity_id = f.opt("entityId")?;
+    let assemble = f.opt_with("assemble", assemble_component)?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(OwnHandCardVM {
-        entity_id: f.opt("entityId")?,
-        assemble: f.opt_with("assemble", assemble_component)?,
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        entity_id,
+        assemble,
+        card_id,
+        name,
+        cost,
         pos: f.opt("pos")?,
         turn: f.opt("turn")?,
         base_cost: f.opt("baseCost")?,
@@ -298,10 +326,11 @@ pub(super) fn opp_hands(v: &Value) -> Result<Vec<OppHandCardVM>, Error> {
 
 pub(super) fn summoned(v: &Value) -> Result<OppSummonedVM, Error> {
     let f = Fields::of(v, "OppSummonedVM")?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(OppSummonedVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        card_id,
+        name,
+        cost,
         count: f.req("count")?,
         creator_card_id: f.opt("creatorCardId")?,
         creator_name: f.opt("creatorName")?,
@@ -317,10 +346,11 @@ pub(super) fn summoned_cards(v: &Value) -> Result<Vec<OppSummonedVM>, Error> {
 
 pub(super) fn played(v: &Value) -> Result<OppCardVM, Error> {
     let f = Fields::of(v, "OppCardVM")?;
+    let (card_id, name, cost) = card_head(&f)?;
     Ok(OppCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        card_id,
+        name,
+        cost,
         count: f.req("count")?,
         premium: f.opt("premium")?,
     })
@@ -332,16 +362,17 @@ pub(super) fn played_cards(v: &Value) -> Result<Vec<OppCardVM>, Error> {
 
 pub(super) fn guess(v: &Value) -> Result<OppGuessCardVM, Error> {
     let f = Fields::of(v, "OppGuessCardVM")?;
+    let lite = lite_fields(&f)?;
     Ok(OppGuessCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
-        card_type: f.opt("type")?,
-        rarity: f.opt("rarity")?,
-        attack: f.opt("attack")?,
-        health: f.opt("health")?,
-        mechanics: f.opt("mechanics")?,
-        pos: f.opt("pos")?,
+        card_id: lite.card_id,
+        name: lite.name,
+        cost: lite.cost,
+        card_type: lite.card_type,
+        rarity: lite.rarity,
+        attack: lite.attack,
+        health: lite.health,
+        mechanics: lite.mechanics,
+        pos: lite.pos,
         seen: f.req("seen")?,
         fabled: f.opt("fabled")?,
         prob: f.opt("prob")?,
@@ -356,11 +387,11 @@ pub(super) fn guess_cards(v: &Value) -> Result<Vec<OppGuessCardVM>, Error> {
 }
 
 pub(super) fn possible(v: &Value) -> Result<PossibleCardVM, Error> {
-    let f = Fields::of(v, "PossibleCardVM")?;
+    let (card_id, name, cost) = card_head(&Fields::of(v, "PossibleCardVM")?)?;
     Ok(PossibleCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
+        card_id,
+        name,
+        cost,
     })
 }
 

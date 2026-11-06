@@ -235,4 +235,84 @@ mod tests {
         };
         assert_eq!(effect_row(tr, "zh-CN", &permanent).right, "永久 ×2");
     }
+
+    /// 条件 / 临时玩家效果与持续法术：右端各用自己的文案，玩家效果叠层带「×N」；都不挂任务达成态。
+    #[test]
+    fn conditional_temporary_and_objective_rows() {
+        let tr = zh();
+        let row = |kind, stacks| {
+            effect_row(
+                tr,
+                "zh-CN",
+                &EffectVM {
+                    stacks,
+                    ..effect("X", kind)
+                },
+            )
+        };
+        let conditional = tr.get("overlay.remainingEffect");
+        let temporary = tr.get("overlay.temporaryEffect");
+        assert_eq!(row(EffectKind::Conditional, None).right, conditional);
+        assert_eq!(
+            row(EffectKind::Conditional, Some(3)).right,
+            format!("{conditional} ×3")
+        );
+        assert_eq!(row(EffectKind::Temporary, None).right, temporary);
+        assert_eq!(
+            row(EffectKind::Temporary, Some(2)).right,
+            format!("{temporary} ×2")
+        );
+        let objective = row(EffectKind::Objective, Some(2));
+        assert_eq!(
+            objective.right,
+            tr.get("overlay.ongoingSpell"),
+            "持续法术不写叠层"
+        );
+        assert!(!objective.quest_done && !objective.cnt_best);
+        assert_eq!(objective.marks, RowMarks::None);
+    }
+
+    /// 关键词压缩：右端只留前两个（「 · 」连接，多的写「+N」），全部关键词与拼装文案进行说明。
+    #[test]
+    fn keywords_compact_on_the_right_and_stay_whole_in_the_tip() {
+        let tr = zh();
+        let keys = ["marker.LIFESTEAL", "marker.TAUNT", "marker.RUSH"];
+        let labels: Vec<String> = keys.iter().map(|k| tr.get(k)).collect();
+        let keyworded = EffectVM {
+            keywords: Some(
+                keys.iter()
+                    .map(|k| hm_contract::types::UiText::key(*k))
+                    .collect(),
+            ),
+            ..effect("P1", EffectKind::Permanent)
+        };
+        let row = effect_row(tr, "zh-CN", &keyworded);
+        assert_eq!(
+            row.right,
+            format!(
+                "{} {} · {} +1",
+                tr.get("overlay.permanentEffect"),
+                labels[0],
+                labels[1]
+            )
+        );
+        assert_eq!(row.tip, Some(labels.join(" · ")));
+        let text = hm_contract::types::AssembleComponentVM {
+            en: ["Top".to_owned(), "Bottom".to_owned()],
+            zh: ["上半。".to_owned(), "下半。".to_owned()],
+        };
+        let assembled = EffectVM {
+            keywords: Some(vec![hm_contract::types::UiText::key("marker.TAUNT")]),
+            assemble: Some(text.clone()),
+            ..effect("L3", EffectKind::Location)
+        };
+        let row = effect_row(tr, "zh-CN", &assembled);
+        assert_eq!(row.right, labels[1], "地标没有次数时右端只剩关键词");
+        assert_eq!(
+            row.tip,
+            Some(format!("{} · {}", labels[1], tr.assemble_text(&text)))
+        );
+        let bare = effect_row(tr, "zh-CN", &effect("W3", EffectKind::Weapon));
+        assert_eq!(bare.tip, None, "没有关键词与拼装文案不挂说明");
+    }
 }

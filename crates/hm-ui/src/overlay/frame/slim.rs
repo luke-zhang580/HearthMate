@@ -163,7 +163,7 @@ pub struct OvlMemReader {
 #[serde(rename_all = "camelCase")]
 pub struct OvlHsWindow {}
 
-/// `game` 的悬浮层精简结构（契约 `GameVM` 31 个字段里的 23 个）。
+/// `game` 的悬浮层精简结构（契约 `GameVM` 35 个字段里的 28 个）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
@@ -186,7 +186,7 @@ pub struct OvlGame {
     pub turn_started_at: Option<i64>,
     /// 先后手：`deck/header`
     pub coin_play: Option<CoinPlay>,
-    /// 血量胶囊：`hud/hp`（以下 14 项同）
+    /// 血量胶囊：`hud/hp`（以下 16 项同）
     pub my_hero_hp: Option<i64>,
     pub my_hero_max_hp: Option<i64>,
     pub my_hero_armor: Option<i64>,
@@ -203,7 +203,7 @@ pub struct OvlGame {
     pub opp_hero_atk: Option<i64>,
     pub my_spell_power: Option<i64>,
     pub opp_spell_power: Option<i64>,
-    /// 回合秒表：`deck/turn`；热键：`hotkey`
+    /// 回合秒表：`deck/turn`；热键：`hotkey`；卡牌详情的查询上下文：`zoom`
     pub match_started_at: Option<i64>,
     /// 竞技场局：`deck/header`
     pub is_arena: Option<bool>,

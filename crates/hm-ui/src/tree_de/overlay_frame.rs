@@ -5,11 +5,14 @@ use hm_contract::arena_draft::{ArenaDraftListVM, ArenaDraftStageVM, ArenaDraftVM
 use hm_contract::bg_panel::BgPanelVM;
 use hm_contract::deck_panel::DeckPanelVM;
 use hm_contract::opp_panel::OppPanelVM;
-use hm_contract::overlay::OverlayVM;
+use hm_contract::overlay::{OverlayPanelsVM, OverlaySoloVM, OverlayVM};
+use hm_contract::overlay_stage::{
+    MulliganStageCardVM, MulliganStageVM, OppHandMarkerChipVM, OppHandMarkersVM,
+};
 use serde_json::{Error, Value};
 
 use crate::overlay::{OverlayState, OvlDeck, OvlGame, OvlOpp, OvlSettings};
-use crate::value_de::Fields;
+use crate::value_de::{seq_with, Fields};
 
 pub(crate) fn overlay_state(v: &Value) -> Result<OverlayState, Error> {
     let f = Fields::of(v, "OverlayState")?;
@@ -206,13 +209,86 @@ fn overlay_vm(v: &Value) -> Result<OverlayVM, Error> {
         match_key: f.req("matchKey")?,
         settling: f.req("settling")?,
         phase: f.opt("phase")?,
-        panels: f.req("panels")?,
-        solo: f.req("solo")?,
+        panels: f.req_with("panels", overlay_panels)?,
+        solo: f.req_with("solo", overlay_solo)?,
         auto_expand: f.req("autoExpand")?,
-        mulligan: f.opt("mulligan")?,
-        hand_markers: f.opt("handMarkers")?,
+        mulligan: f.opt_with("mulligan", mulligan_stage)?,
+        hand_markers: f.opt_with("handMarkers", hand_markers)?,
     };
     Ok(out)
+}
+
+fn overlay_panels(v: &Value) -> Result<OverlayPanelsVM, Error> {
+    let f = Fields::of(v, "OverlayPanelsVM")?;
+    Ok(OverlayPanelsVM {
+        deck: f.req("deck")?,
+        opp: f.req("opp")?,
+        bg: f.req("bg")?,
+        arena_stage: f.req("arenaStage")?,
+        secret_cands: f.req("secretCands")?,
+        mulligan_stage: f.req("mulliganStage")?,
+        opp_hand_markers: f.req("oppHandMarkers")?,
+        secrets_in_deck: f.req("secretsInDeck")?,
+    })
+}
+
+fn overlay_solo(v: &Value) -> Result<OverlaySoloVM, Error> {
+    let f = Fields::of(v, "OverlaySoloVM")?;
+    Ok(OverlaySoloVM {
+        deck_phase: f.opt("deckPhase")?,
+        bg: f.req("bg")?,
+        arena: f.req("arena")?,
+    })
+}
+
+fn mulligan_stage(v: &Value) -> Result<MulliganStageVM, Error> {
+    let f = Fields::of(v, "MulliganStageVM")?;
+    Ok(MulliganStageVM {
+        cards: f.req_with("cards", |v| seq_with(v, mulligan_card))?,
+        with_head: f.req("withHead")?,
+        miss: f.opt("miss")?,
+    })
+}
+
+fn mulligan_card(v: &Value) -> Result<MulliganStageCardVM, Error> {
+    let f = Fields::of(v, "MulliganStageCardVM")?;
+    Ok(MulliganStageCardVM {
+        card_id: f.req("cardId")?,
+        name: f.req("name")?,
+        pos: f.opt("pos")?,
+        keep_pct: f.opt("keepPct")?,
+        keep_wr: f.opt("keepWr")?,
+        trusted: f.req("trusted")?,
+        tone: f.opt("tone")?,
+        low_sample: f.req("lowSample")?,
+        advice: f.req("advice")?,
+        keep_text: f.req("keepText")?,
+        wr_text: f.req("wrText")?,
+        sample: f.opt("sample")?,
+        tip: f.opt("tip")?,
+    })
+}
+
+fn hand_markers(v: &Value) -> Result<OppHandMarkersVM, Error> {
+    let f = Fields::of(v, "OppHandMarkersVM")?;
+    Ok(OppHandMarkersVM {
+        compact: f.req("compact")?,
+        chips: f.req_with("chips", |v| seq_with(v, marker_chip))?,
+    })
+}
+
+fn marker_chip(v: &Value) -> Result<OppHandMarkerChipVM, Error> {
+    let f = Fields::of(v, "OppHandMarkerChipVM")?;
+    Ok(OppHandMarkerChipVM {
+        turn: f.req("turn")?,
+        badge: f.opt("badge")?,
+        prepared: f.opt("prepared")?,
+        cost: f.opt("cost")?,
+        name: f.opt("name")?,
+        buffs: f.opt("buffs")?,
+        aged: f.opt("aged")?,
+        round: f.opt("round")?,
+    })
 }
 
 fn arena_draft(v: &Value) -> Result<ArenaDraftVM, Error> {
@@ -248,4 +324,36 @@ fn arena_list(v: &Value) -> Result<ArenaDraftListVM, Error> {
         redraft: f.opt("redraft")?,
     };
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value_de::parity::check_tree_with;
+    use serde_json::json;
+
+    /// 阶段机的四个子树（面板显隐、独立窗口径、留牌舞台、手牌标记）逐层删键 / 换类型与 derive 同成败、同值。
+    #[test]
+    fn overlay_vm_subtrees_decode_like_the_derive() {
+        let text = json!({"key": "overlay.oppHandMarkTurn", "vars": {"n": {"raw": "3"}}});
+        let cell = json!({"cardId": "CS2_029", "name": "火球术", "pos": 2, "keepPct": 61.5,
+            "keepWr": 52.25, "trusted": true, "tone": "keep", "lowSample": false,
+            "advice": {"key": "overlay.mullAdvKeep"}, "keepText": {"raw": "61.5%"},
+            "wrText": {"raw": "52.3%"}, "sample": {"raw": "1.2k"}, "tip": {"raw": "火球术"}});
+        let chip = json!({"turn": text, "badge": "stolen", "prepared": true, "cost": 3,
+            "name": "火球", "buffs": 2, "aged": true, "round": 3});
+        check_tree_with(
+            json!({"scene": "mull", "matchKey": "1|true", "settling": false, "phase": "nodeck",
+                "panels": {"deck": true, "opp": true, "bg": false, "arenaStage": false,
+                    "secretCands": true, "mulliganStage": true, "oppHandMarkers": true,
+                    "secretsInDeck": false},
+                "solo": {"deckPhase": "waiting", "bg": false, "arena": true},
+                "autoExpand": ["secrets", "myHand"],
+                "mulligan": {"cards": [cell, {"cardId": "X", "name": "X", "trusted": false,
+                    "lowSample": true, "advice": {"raw": "—"}, "keepText": {"raw": "—"},
+                    "wrText": {"raw": "—"}}], "withHead": true, "miss": {"key": "overlay.mullMiss"}},
+                "handMarkers": {"compact": true, "chips": [chip, {"turn": {}}]}}),
+            overlay_vm,
+        );
+    }
 }

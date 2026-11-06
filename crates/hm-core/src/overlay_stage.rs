@@ -453,10 +453,10 @@ fn marker_badge(c: &OppHandCardVM) -> Option<OppHandMarkerBadge> {
 }
 
 /// 左端入手回合（TS `oppHandMarkerTurn`）：起手与回合标签还没落的牌（`turn <= 0`）归调度期，写「回合 0」是假精度；
-/// 其余写游戏回合（TURN 是半回合，过 [`game_round`]）。
+/// 其余写游戏回合（TURN 是半回合，过 [`game_round`]）。后手幸运币不写回合（空文案）：胶囊只留卡名，来源在悬停提示里。
 fn marker_turn(c: &OppHandCardVM) -> UiText {
     if c.opening_coin == Some(true) {
-        return UiText::key("overlay.oppHandCoin");
+        return UiText::default();
     }
     match marker_round(c) {
         None => UiText::key("overlay.oppHandMarkMull"),
@@ -875,6 +875,28 @@ mod tests {
         // 混排：两个汉字（2）+ 四个字母（2）正好用满
         assert_eq!(marker_name("火球Bolt"), "火球Bolt");
         assert_eq!(marker_name("火球Bolts"), "火球Bolt…");
+    }
+
+    /// 后手幸运币的胶囊：不出回合标签（空文案）、不出入手回合与「生成」角标，身份已知照常给宝石与卡名。
+    #[test]
+    fn opening_coin_chip_has_no_turn_label() {
+        let mut coin = known(opp_card(3, OppHandOrigin::Created), "GAME_005", "幸运币", 0);
+        coin.opening_coin = Some(true);
+        assert_eq!(marker_turn(&coin), UiText::default());
+        let vm = opp_hand_markers_vm(&[coin.clone(), opp_card(5, OppHandOrigin::Drawn)]);
+        let chip = &vm.chips[0];
+        assert_eq!(chip.turn, UiText::default());
+        assert_eq!(
+            serde_json::to_value(&chip.turn).expect("胶囊文案"),
+            serde_json::json!({}),
+            "线上是空对象，界面渲染成空串"
+        );
+        assert_eq!((chip.round, chip.badge), (None, None));
+        assert_eq!((chip.cost, chip.name.as_deref()), (Some(0), Some("幸运币")));
+        assert_eq!(vm.chips[1].turn, turn_text("3"), "其余胶囊照常写回合");
+        // 同一张币在调度期（回合标签未落）也一样
+        coin.turn = 0;
+        assert_eq!(marker_turn(&coin), UiText::default());
     }
 
     /// r14 `OppHandMarkerChipVM.round`：TS `oppHandMarkers.ts` `chipTipRows` 72–75（`turn.kind === 'turn'` 才出「入手

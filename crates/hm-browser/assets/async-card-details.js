@@ -81,6 +81,30 @@
   }
   check('sequence-only frames do not refetch unchanged card details', calls('get_card_details').length === beforeHot && marker('R25_CURRENT_SOURCE'), { before: beforeHot, after: calls('get_card_details').length });
 
+  // Game fields that neither window projects (think timers) leave the projected frame unchanged.
+  const beforeHidden = calls('get_card_details').length;
+  for (let frame = 0; frame < 3; frame++) {
+    const state = mock.getState();
+    mock.patchState({ game: { ...state.game, myThinkSec: (state.game.myThinkSec || 0) + 1 } });
+    await flush();
+  }
+  check('unprojected game fields do not refetch card details', calls('get_card_details').length === beforeHidden && marker('R25_CURRENT_SOURCE'), { before: beforeHidden, after: calls('get_card_details').length });
+
+  // A new turn is a gameplay change: the overlay refetches the shown card once (the main window shows no live pools),
+  // and an identical reply must not rebuild the rendered details.
+  const beforeTurn = calls('get_card_details').length;
+  queue('get_card_details', [{ reply: reply('R25_CURRENT_SOURCE').reply }]);
+  pop().querySelector('[data-card-name="R25_CURRENT_SOURCE"]').dataset.probe = 'kept';
+  {
+    const state = mock.getState();
+    mock.patchState({ game: { ...state.game, turn: (state.game.turn || 0) + 1 } });
+  }
+  if (overlay) await until(() => calls('get_card_details').length > beforeTurn);
+  await flush(); await flush();
+  const turnCalls = calls('get_card_details').length - beforeTurn;
+  check('a new turn refetches the shown card in the overlay only', turnCalls === (overlay ? 1 : 0) && marker('R25_CURRENT_SOURCE'), { overlay, calls: turnCalls });
+  check('an identical refetch keeps the rendered details', !!pop().querySelector('[data-probe="kept"]'));
+
   n = queue('get_card_details', [reply('R25_AFTER_CLOSE')]);
   revision(); await held(n);
   pop().querySelector('.pop-pin-hint').click(); await flush();

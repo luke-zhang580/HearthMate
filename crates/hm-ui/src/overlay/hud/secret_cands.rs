@@ -109,7 +109,7 @@ pub(crate) fn SecretCandsFloat() -> impl IntoView {
         &[],
     );
     view! {
-        <div id="secret-cands" class="secret-cands" class:hidden=move || !shown.get()>
+        <div id="secret-cands" class="secret-cands" data-card-side="opp" class:hidden=move || !shown.get()>
             {body}
         </div>
     }
