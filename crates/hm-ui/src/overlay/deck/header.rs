@@ -25,7 +25,7 @@ use super::super::tools::PanelTools;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
 use crate::overlay::frame::{OvlDeck as DeckVM, OvlGame as GameVM};
-use crate::pages::t_or;
+use crate::pages::{display_deck_name, t_or};
 
 thread_local! {
     /// `#deck-sub` 的实际宽度（取整 px，[`observe_sub_width`] 的 ResizeObserver 写入）。同对手副标题（44217760）：只跟
@@ -116,20 +116,6 @@ fn chip_key(c: &SubChip) -> (u8, String) {
 fn refit_then(refit: impl FnOnce(), measure: impl FnOnce()) {
     refit();
     measure();
-}
-
-/// 卡组名展示（TS `displayDeckName(deck?.name, game.gameType, t('overlay.myDeck'))`）：有字用原名（去首尾空白）；
-/// 竞技场局（宿主 `GameVM.isArena`）无名时用模式名 `gt.<gameType>`（缺译回原文）；否则「我的卡组」。
-/// 主窗 `pages::deck` 有同口径的一份私有函数，悬浮层包不链主窗页面，故在此另写（报告已列）。
-fn display_deck_name(tr: Tr, name: &str, game_type: Option<&str>, is_arena: bool) -> String {
-    let trimmed = name.trim();
-    if !trimmed.is_empty() {
-        return trimmed.to_owned();
-    }
-    let arena = is_arena
-        .then(|| tr.enum_or_empty("gt", game_type))
-        .filter(|label| !label.is_empty());
-    arena.unwrap_or_else(|| tr.get("overlay.myDeck"))
 }
 
 /// JS `String(n)`（W-7：不链 Rust 浮点格式化）：整数直接按整数写；非整数交给 JS `Number#toString`（全 crate 同一份

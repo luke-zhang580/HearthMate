@@ -22,8 +22,8 @@ use serde::Serialize;
 
 use super::analysis_cache::{self, PanelState, Part, StatsView};
 use super::{
-    chip, db_gen_of, icon, js_num, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs,
-    NoArgs, NoteTone,
+    chip, db_gen_of, display_deck_name, icon, js_num, klass_tile, note, scroll_into_view, t_enum,
+    tip_kv_attrs, NoArgs, NoteTone,
 };
 use crate::app::{
     use_app, MainCard as CardVM, MainDeck as DeckVM, MainDeckAnalysis as DeckAnalysis,
@@ -175,19 +175,6 @@ fn source_label(tr: Tr, source: DeckSource) -> String {
 /// 卡组初始总张数（`deckInitialTotal`）。
 fn initial_total(cards: &[CardVM]) -> i64 {
     cards.iter().map(|c| c.initial).sum()
-}
-
-/// 卡组名展示（`displayDeckName`）：有字用原名；竞技场局（宿主 `isArena`）无名时用模式名 `gt.<gameType>`
-/// （缺译回原文）；否则「我的卡组」。
-fn display_deck_name(tr: Tr, name: &str, game_type: Option<&str>, is_arena: bool) -> String {
-    let trimmed = name.trim();
-    if !trimmed.is_empty() {
-        return trimmed.to_owned();
-    }
-    let arena = is_arena
-        .then(|| tr.enum_or_empty("gt", game_type))
-        .filter(|label| !label.is_empty());
-    arena.unwrap_or_else(|| tr.t("overlay.myDeck")())
 }
 
 /// DK 三系符文 chip（`mkRuneChips`）：`(系类名, 文案)` 逐枚 + 整组悬停说明；无符文需求返回 `None`。
@@ -1244,31 +1231,6 @@ mod tests {
         );
         state.cards_db.revision = 1;
         assert_ne!(f.analysis_key(), DeckFrame::of(Some(&state)).analysis_key());
-    }
-
-    #[test]
-    fn display_name_falls_back_to_arena_mode_then_my_deck() {
-        let tr = tr_with(&[("gt.GT_ARENA", "竞技场"), ("overlay.myDeck", "我的卡组")]);
-        assert_eq!(display_deck_name(tr, "  快攻  ", None, false), "快攻");
-        assert_eq!(
-            display_deck_name(tr, "", Some("GT_ARENA"), true),
-            "竞技场",
-            "竞技场局判定读宿主 isArena"
-        );
-        assert_eq!(
-            display_deck_name(tr, "", Some("GT_UNDERGROUND_ARENA"), true),
-            "GT_UNDERGROUND_ARENA",
-            "缺译回原文"
-        );
-        assert_eq!(
-            display_deck_name(tr, " ", Some("GT_RANKED"), false),
-            "我的卡组"
-        );
-        assert_eq!(
-            display_deck_name(tr, "", None, true),
-            "我的卡组",
-            "没有模式名时退回「我的卡组」"
-        );
     }
 
     #[test]

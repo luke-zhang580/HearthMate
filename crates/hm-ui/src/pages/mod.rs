@@ -224,6 +224,33 @@ pub(crate) fn t_or(tr: Tr, key: &str, fallback: String) -> String {
     tr.get_or(key, fallback)
 }
 
+/// 卡组名展示（TS `displayDeckName`）：按 [`deck_name_or_mode`] 取名，取不到时「我的卡组」。卡组页与悬浮层卡组面板的
+/// 标题共用。
+pub(crate) fn display_deck_name(
+    tr: Tr,
+    name: &str,
+    game_type: Option<&str>,
+    is_arena: bool,
+) -> String {
+    deck_name_or_mode(tr, name, game_type, is_arena).unwrap_or_else(|| tr.get("overlay.myDeck"))
+}
+
+/// 有字用原名（去首尾空白）；竞技场局无名时用模式名 `gt.<gameType>`（缺译回原文）；否则 `None`。
+pub(crate) fn deck_name_or_mode(
+    tr: Tr,
+    name: &str,
+    game_type: Option<&str>,
+    is_arena: bool,
+) -> Option<String> {
+    let trimmed = name.trim();
+    if !trimmed.is_empty() {
+        return Some(trimmed.to_owned());
+    }
+    is_arena
+        .then(|| tr.enum_or_empty("gt", game_type))
+        .filter(|label| !label.is_empty())
+}
+
 /// `fmtPlural(key, n)`，n 可以是小数（赛季场均胜场）：整数走 `Tr::fmt_plural`（en 的 1 取 `.one`）；
 /// 小数在 zh / en 都是 `other` 档（`Intl.PluralRules('en').select(2.7) === 'other'`），`{n}` 按 `String(n)` 写。
 pub(crate) fn fmt_plural_num(tr: Tr, key: &str, n: f64, vars: &[(&str, &str)]) -> String {
@@ -631,6 +658,43 @@ mod tests {
         assert_eq!(parse_float_prefix("3E+1vh"), Some(30.0));
         assert_eq!(parse_float_prefix("1e999"), Some(f64::INFINITY));
         assert_eq!(parse_float_prefix("e5"), None);
+    }
+
+    #[test]
+    fn display_deck_name_falls_back_to_arena_mode_then_my_deck() {
+        let tr = Tr::default();
+        tr.set(crate::i18n::I18n::new(
+            "zh-CN".to_owned(),
+            [("gt.GT_ARENA", "竞技场"), ("overlay.myDeck", "我的卡组")]
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        ));
+        assert_eq!(display_deck_name(tr, "  快攻  ", None, false), "快攻");
+        assert_eq!(
+            display_deck_name(tr, "", Some("GT_ARENA"), true),
+            "竞技场",
+            "竞技场局判定读宿主 isArena"
+        );
+        assert_eq!(
+            display_deck_name(tr, "", Some("GT_UNDERGROUND_ARENA"), true),
+            "GT_UNDERGROUND_ARENA",
+            "缺译回原文"
+        );
+        assert_eq!(
+            display_deck_name(tr, " ", Some("GT_RANKED"), false),
+            "我的卡组"
+        );
+        assert_eq!(
+            display_deck_name(tr, "", None, true),
+            "我的卡组",
+            "没有模式名时退回「我的卡组」"
+        );
+        assert_eq!(deck_name_or_mode(tr, " ", Some("GT_ARENA"), false), None);
+        assert_eq!(
+            deck_name_or_mode(tr, "", Some("GT_ARENA"), true).as_deref(),
+            Some("竞技场")
+        );
     }
 
     /// 卡库代次按状态的线上字面量拼（不是 `Debug`），与 `analysis_cache::db_gen` 同口径。

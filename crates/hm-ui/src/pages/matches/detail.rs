@@ -24,7 +24,7 @@ use crate::app::is_arena_game_type;
 use crate::bridge;
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
-use crate::pages::{icon, t_enum, t_or};
+use crate::pages::{deck_name_or_mode, icon, t_enum, t_or};
 
 /// 保存成功提示自动收起（ms）。
 const NOTE_OK_HIDE_MS: u64 = 1600;
@@ -55,15 +55,10 @@ pub(super) fn note_text(key: &str, row: &MatchDetailReply) -> String {
         .unwrap_or_else(|| row.note.clone().unwrap_or_default())
 }
 
-/// 卡组名（`displayDeckName`）：有字用原名；竞技场空名用模式名；否则不占行。
+/// 卡组行：同卡组页标题的取名，但没有「我的卡组」兜底——无名、非竞技场局时不占行。竞技场局按行上的模式判。
 fn deck_label(tr: Tr, m: &MatchDetailReply, gt: Option<&str>) -> Option<String> {
-    let name = m.deck_name.as_deref().unwrap_or_default().trim();
-    if !name.is_empty() {
-        return Some(name.to_owned());
-    }
-    is_arena_game_type(gt)
-        .then(|| tr.enum_or_empty("gt", gt))
-        .filter(|label| !label.is_empty())
+    let name = m.deck_name.as_deref().unwrap_or_default();
+    deck_name_or_mode(tr, name, gt, is_arena_game_type(gt))
 }
 
 /// 「标签：值」一行（`matches.detailField`，UI-16：英文半角冒号 + 空格）。
