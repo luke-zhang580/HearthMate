@@ -565,9 +565,10 @@ impl PowerEvent {
         map.get(&player_id.to_string()).copied()
     }
 
-    /// 判别值（= TS 里的 `type` 字面量）。对拍与日志里按类型分桶时用。
+    /// 判别值（= TS 里的 `type` 字面量）。
     #[must_use]
-    pub fn kind(&self) -> &'static str {
+    #[cfg(test)]
+    fn kind(&self) -> &'static str {
         match self {
             PowerEvent::GameStart { .. } => "gameStart",
             PowerEvent::GameMeta { .. } => "gameMeta",
@@ -601,48 +602,42 @@ impl PowerEvent {
     }
 }
 
-/// 全部事件 `type` 字面量，按声明序。
-///
-/// 解析器新增事件时这里必须同步——`powerLog.ts` 改了而这里没改，
-/// 下面的用例会红。
-pub const POWER_EVENT_KINDS: [&str; 28] = [
-    "gameStart",
-    "gameMeta",
-    "localPlayer",
-    "turn",
-    "mulligan",
-    "zone",
-    "controlChange",
-    "creatorUpdate",
-    "reveal",
-    "joust",
-    "deckShuffled",
-    "deckEdge",
-    "counts",
-    "hero",
-    "attack",
-    "damage",
-    "fatigue",
-    "discover",
-    "discoverEnd",
-    "playerTag",
-    "entityTag",
-    "playerTeam",
-    "playerName",
-    "gameOver",
-    "rewind",
-    "actionCheckpoint",
-    "actionRollback",
-    "secretTriggered",
-];
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        DiscoverChoice, PlayResolution, PlayTarget, PlayTargetObservation, PowerEvent,
-        POWER_EVENT_KINDS,
-    };
+    use super::{DiscoverChoice, PlayResolution, PlayTarget, PlayTargetObservation, PowerEvent};
     use indexmap::IndexMap;
+
+    /// 全部事件 `type` 字面量，与 `kinds_table_matches_variants` 的样例逐条对应。
+    const POWER_EVENT_KINDS: &[&str] = &[
+        "gameStart",
+        "gameMeta",
+        "localPlayer",
+        "turn",
+        "mulligan",
+        "zone",
+        "controlChange",
+        "creatorUpdate",
+        "reveal",
+        "joust",
+        "deckShuffled",
+        "deckEdge",
+        "counts",
+        "hero",
+        "attack",
+        "damage",
+        "fatigue",
+        "discover",
+        "discoverEnd",
+        "playerTag",
+        "entityTag",
+        "playerTeam",
+        "playerName",
+        "gameOver",
+        "rewind",
+        "actionCheckpoint",
+        "actionRollback",
+        "secretTriggered",
+    ];
 
     /// TRK-02：放弃的 PLAY 是终态（之后的写入与封口都无效），读者看到的是「结果未知」而不是「进行中」；
     /// 脱离解析器的副本永远封不了口，同样算放弃；共享的缺省观测不受任何写入影响。
@@ -944,7 +939,7 @@ mod tests {
             POWER_EVENT_KINDS.len(),
             "变体数与字面量表不一致"
         );
-        for (ev, kind) in samples.iter().zip(POWER_EVENT_KINDS) {
+        for (ev, &kind) in samples.iter().zip(POWER_EVENT_KINDS) {
             assert_eq!(ev.kind(), kind);
             // 序列化出来的 type 必须就是那个字面量
             let v = serde_json::to_value(ev).expect("序列化失败");

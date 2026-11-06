@@ -21,7 +21,7 @@ pub(super) struct ActionCheckpoint {
     hero_emitted: IndexSet<i64>,
     current_player_id: i64,
     terminal_since: IndexMap<i64, i64>,
-    last_counts: Option<(IndexMap<String, i64>, IndexMap<String, i64>)>,
+    last_counts: Option<(IndexMap<i64, i64>, IndexMap<i64, i64>)>,
     pending_discover: Option<PendingDiscover>,
     chosen_deck_top: bool,
 }

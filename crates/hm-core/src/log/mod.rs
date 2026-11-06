@@ -16,16 +16,15 @@
 //! # 取舍
 //!
 //! - **事件出口**：TS 的 `PowerLogParser.onEvent` 是回调，Rust 改成
-//!   [`power::PowerLogParser::handle_line`] 返回 `Vec<PowerEvent>`。
+//!   [`power::PowerLogParser::handle_line_into`] 把一行的事件追加进调用方给的 `Vec<PowerEvent>`。
 //!   理由：回调要么是 `Box<dyn FnMut>`（每次派发一次动态分发，且与 `&mut self`
 //!   同时可变借用解析器内部状态，需要把整棵状态机拆成 `RefCell`），要么是泛型参数
-//!   （`PowerLogParser<S>` 会污染 tracker / hm-app 的全部签名）。返回向量没有这两笔开销，
+//!   （`PowerLogParser<S>` 会污染 tracker / hm-app 的全部签名）。追加进向量没有这两笔开销，
 //!   且同一行内的事件顺序（TS 靠同步回调保证）天然由 `Vec` 保序。
-//!   下游需要流式时自行 `for ev in parser.handle_line(line)`。
 //! - **派发隔离**：TS 的 `dispatch()` 为每个事件包 `try/catch`（`dispatchErrorCount`），
 //!   是因为下游消费者（tracker）在回调里抛错会中断整行派发。Rust 没有回调，
-//!   下游异常不可能回流进解析器，该计数器保留但恒为 0，见
-//!   [`power::PowerLogParser::parse_error_report`]。
+//!   下游异常不可能回流进解析器，不设这项计数；
+//!   [`power::PowerLogParser::parse_error_report`] 只报无法识别的行。
 //! - **IO 分离**：[`tail`] 全部以 `&[u8]` 或 `impl Read + Seek` 为入参，无 `std::fs` 依赖；
 //!   轮询、目录扫描、fd 生命周期留在 `hm-app::watcher`（规格 §3）。
 //!
