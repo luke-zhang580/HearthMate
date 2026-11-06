@@ -2,7 +2,7 @@
 # ignored），此前 CI 里一份都不跑，热路径修好或被改坏都给不出数字。这里手动触发或每周跑一次，
 # 只打印数字（看 Actions 日志）；门槛在各基准自己的 release 断言里（先宽后收）。
 #
-# 不在 push / PR 上触发，所以**不进** release.yml 的 ci-gate 必需项（ci-gate 只认 ci.yml / rust.yml）。
+# 不在 push / PR 上触发，所以**不进** release.yml 的 ci-gate 必需项（ci-gate 只认 rust.yml / cascade-smoke-rs.yml）。
 # 只编 hm-data / hm-golden（不编 hm-app，不需要前端产物与 Tauri 的 Linux 依赖）。
 #
 # E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号）。

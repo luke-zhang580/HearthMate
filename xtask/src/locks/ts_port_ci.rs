@@ -6,9 +6,9 @@
 //! - **工作流锁**按文本切块（同 TS：xtask 不依赖 YAML 解析器）：作业 = `jobs:` 之后两格缩进的 `<id>:` 行起的块，
 //!   步骤 = 六格缩进的 `- ` 行起的块；只锁关键行。
 //! - 原按「去 npm 之后」仍成立来写；2026-10-10 r15 ci-denpm 去 npm 落地后按现状收紧：构建链只认 `cargo xtask`
-//!   （含别名）写法，`build-ui` 与 `stage-tauri` 写在同一步的 `&&` 链里（与 tauri.conf.json 的 before*Command 同链）
+//!   写法，`build-ui` 与 `stage-tauri` 写在同一步的 `&&` 链里（与 tauri.conf.json 的 before*Command 同链）
 //!   也算先出 hm-ui；体积门禁步骤名只认去掉「(xtask)」后的「hm-ui size budget」；作业数是「必含这些作业」的名单，
-//!   不锁总数；ci.yml（check 作业：文案键审计 + debug 档构建链）保留，按必有处理。
+//!   不锁总数。
 //! - 读的是工作流 / TOML / JSON；只有密钥占位符一条读 `.rs` 的常量行（跨 crate 的副本，xtask 调不到生产入口）。
 
 use std::collections::BTreeSet;
@@ -21,14 +21,13 @@ use crate::util::{js_re, read_text};
 const RUST_YML: &str = ".github/workflows/rust.yml";
 const RELEASE_YML: &str = ".github/workflows/release.yml";
 const SMOKE_RS_YML: &str = ".github/workflows/cascade-smoke-rs.yml";
-const CI_YML: &str = ".github/workflows/ci.yml";
 
-/// ci-gate 必需项来自这几份工作流的全部作业（NEW-GW-01：2026-10-10 用户裁定 Rust 版真层叠冒烟转必过，
-/// 连同同文件的 hm-browser 门禁一起进清单）。去 npm 后 ci.yml 只剩 check 一个作业，三份都必须在。
-const CI_GATE_WORKFLOWS: [&str; 3] = [CI_YML, RUST_YML, SMOKE_RS_YML];
+/// ci-gate 必需项来自这两份工作流的全部作业（NEW-GW-01：2026-10-10 用户裁定 Rust 版真层叠冒烟转必过，
+/// 连同同文件的 hm-browser 门禁一起进清单）。
+const CI_GATE_WORKFLOWS: [&str; 2] = [RUST_YML, SMOKE_RS_YML];
 
 /// `.github/workflows/*.yml` / `*.yaml`（相对仓库根，排序）。
-fn workflow_files() -> Vec<String> {
+pub(super) fn workflow_files() -> Vec<String> {
     let dir = root().join(".github/workflows");
     let mut out: Vec<String> = std::fs::read_dir(&dir)
         .unwrap_or_else(|err| panic!("{}：{err}", dir.display()))
@@ -47,7 +46,7 @@ fn workflow_files() -> Vec<String> {
 }
 
 /// 作业块（同 TS `jobBlocks`）：`jobs:` 之后按两格缩进的 `<id>:` 行切，返回（id, 块原文）。
-fn job_blocks(text: &str) -> Vec<(String, String)> {
+pub(super) fn job_blocks(text: &str) -> Vec<(String, String)> {
     let at = text.find("\njobs:\n").expect("工作流没有顶层 jobs:");
     let head = js_re(r"^ {2}([A-Za-z0-9_-]+):\s*$");
     let mut jobs: Vec<(String, Vec<&str>)> = Vec::new();
@@ -65,7 +64,7 @@ fn job_blocks(text: &str) -> Vec<(String, String)> {
 }
 
 /// [`job_blocks`] 结果里的某个作业块；找不到就 panic（列出现有作业）。
-fn block_of<'a>(jobs: &'a [(String, String)], rel: &str, id: &str) -> &'a str {
+pub(super) fn block_of<'a>(jobs: &'a [(String, String)], rel: &str, id: &str) -> &'a str {
     if let Some((_, block)) = jobs.iter().find(|(i, _)| i == id) {
         return block;
     }
@@ -78,10 +77,10 @@ fn job(rel: &str, id: &str) -> String {
     block_of(&job_blocks(&read_raw(rel)), rel, id).to_string()
 }
 
-/// 步骤块（同 TS `stepBlocks`）：按六格缩进的 `- ` 行切；第 0 块是作业头（runs-on / permissions 等）。
-fn step_blocks(job: &str) -> Vec<String> {
+/// 步骤块（同 TS `stepBlocks`）：按六格缩进的 `- ` 行切；第 0 块是文件 / 作业头（runs-on / permissions 等）。
+pub(super) fn step_blocks(text: &str) -> Vec<String> {
     let mut out: Vec<Vec<&str>> = vec![Vec::new()];
-    for line in job.split('\n') {
+    for line in text.split('\n') {
         if line.starts_with("      - ") {
             out.push(Vec::new());
         }
@@ -93,14 +92,14 @@ fn step_blocks(job: &str) -> Vec<String> {
 }
 
 /// 作业的 check-run 名：作业级 `name:`（四格缩进），没有就是作业 id。
-fn check_run_name(id: &str, job: &str) -> String {
+pub(super) fn check_run_name(id: &str, job: &str) -> String {
     js_re(r"(?m)^ {4}name:[ \t]*(.+?)[ \t]*$")
         .captures(job)
         .map_or_else(|| id.to_string(), |c| c[1].to_string())
 }
 
 /// 去掉整行注释（`^\s*#`）后的正文。
-fn uncommented(text: &str) -> String {
+pub(super) fn uncommented(text: &str) -> String {
     text.split('\n')
         .filter(|line| !line.trim_start().starts_with('#'))
         .collect::<Vec<_>>()
@@ -119,8 +118,8 @@ fn must_include(found: &BTreeSet<String>, want: &[(&str, &[&str])], what: &str) 
 
 /// ciWorkflows「跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（windows-verify 原先靠 rustup 自动安装）」。
 /// a559ba34 之后作业数 11 → 13（rust.yml 的 package：外审 C1 出包从 windows 拆出；cascade-smoke-rs.yml 的
-/// hm-browser：外审 R3）。总数改成「必含」名单；去 npm（r15 ci-denpm）后 ci.yml check、windows-verify test、
-/// release.yml golden-audit 都改跑 cargo / xtask，一并点名（JS 版 cascade-smoke 已整份删除）。
+/// hm-browser：外审 R3）。总数改成「必含」名单；windows-verify 的两个作业（侧车产物、依赖审计）与 release.yml
+/// golden-audit 跑的也是 cargo / xtask，一并点名（JS 版 cascade-smoke 已整份删除）。
 #[test]
 fn cargo_jobs_install_pinned_toolchain_first() {
     // 去 npm 后构建链只剩 `cargo xtask …` 写法，本身带 `cargo `
@@ -161,10 +160,9 @@ fn cargo_jobs_install_pinned_toolchain_first() {
                 ][..],
             ),
             (RELEASE_YML, &["golden-audit", "build"][..]),
-            (CI_YML, &["check"][..]),
             (
                 ".github/workflows/windows-verify.yml",
-                &["test", "deps-audit"][..],
+                &["sidecar", "deps-audit"][..],
             ),
             (".github/workflows/bench.yml", &["bench"][..]),
             (SMOKE_RS_YML, &["hm-browser", "cascade-smoke-rs"][..]),
@@ -175,7 +173,7 @@ fn cargo_jobs_install_pinned_toolchain_first() {
 
 /// ciWorkflows「r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物」。
 /// a559ba34 之后作业数 8 → 9（rust.yml 的 package）。总数改成「必含」名单；去 npm（r15 ci-denpm）后只认
-/// `cargo xtask`（含别名）写法，ci.yml check 与 windows-verify test 一并点名（JS 版 cascade-smoke 已整份删除）。
+/// `cargo xtask` 写法（JS 版 cascade-smoke 已整份删除）。
 /// 构建链与 tauri.conf.json 的 before*Command 同链写在一步里（`build-ui && stage-tauri && verify-bundle`）时，
 /// 同一行里 build-ui 排在 stage-tauri 之前也算「装配之前先出 hm-ui」。
 /// tauri.conf.json 的 beforeBuildCommand 由 `repo_locks::bundling_stages_the_frontend` 锁，这里不重复。
@@ -187,12 +185,12 @@ fn ui_assembling_jobs_install_wasm32_and_pinned_trunk_first() {
         .map(|c| c[1].to_string())
         .expect("crates/hm-ui/Trunk.toml 缺 trunk-version");
     let install_trunk = format!("cargo install trunk --version {pinned} --locked");
-    let needs_ui = js_re(r"run:[^\n]*(stage[:-]tauri|cargo tauri build)");
+    let needs_ui = js_re(r"run:[^\n]*(stage-tauri|cargo tauri build)");
     let action = js_re(r"uses:\s*dtolnay/rust-toolchain@");
     let wasm = js_re(r"targets:[^\n]*wasm32-unknown-unknown");
-    let build_ui = js_re(r"run:[^\n]*cargo xtask build[-:]ui(?-u:\b)");
-    let build_ui_cmd = js_re(r"cargo xtask build[-:]ui(?-u:\b)");
-    let stage_cmd = js_re(r"stage[:-]tauri");
+    let build_ui = js_re(r"run:[^\n]*cargo xtask build-ui(?-u:\b)");
+    let build_ui_cmd = js_re(r"cargo xtask build-ui(?-u:\b)");
+    let stage_cmd = js_re(r"stage-tauri");
     let mut found = BTreeSet::new();
     for rel in workflow_files() {
         for (id, job) in job_blocks(&read_raw(&rel)) {
@@ -240,8 +238,6 @@ fn ui_assembling_jobs_install_wasm32_and_pinned_trunk_first() {
                 &["linux", "windows-clippy", "windows", "package"][..],
             ),
             (RELEASE_YML, &["build"][..]),
-            (CI_YML, &["check"][..]),
-            (".github/workflows/windows-verify.yml", &["test"][..]),
             (SMOKE_RS_YML, &["cascade-smoke-rs"][..]),
         ],
         "先装配 dist/tauri 的作业",
@@ -252,7 +248,7 @@ fn ui_assembling_jobs_install_wasm32_and_pinned_trunk_first() {
 /// 并存期名字带「(xtask)」，r15 ci-denpm 删 JS 那步后改回「hm-ui size budget」，只认这个名字，且必须跑 `cargo xtask ui-size`。
 fn xtask_size_gate(steps: &[String]) -> usize {
     let named = js_re(r"(?m)^ {6}- name: hm-ui size budget$");
-    let xtask = js_re(r"cargo xtask (check-)?ui-size(?-u:\b)");
+    let xtask = js_re(r"cargo xtask ui-size(?-u:\b)");
     let hits: Vec<usize> = steps
         .iter()
         .enumerate()
@@ -274,7 +270,7 @@ fn xtask_size_gate(steps: &[String]) -> usize {
 fn package_job_size_gate_runs_after_release_build_ui() {
     let steps = step_blocks(&job(RUST_YML, "package"));
     // release 档：`cargo xtask build-ui` 不带 `--dev`（debug 档不代表体积）
-    let build_re = js_re(r"\n\s+run: cargo xtask build[-:]ui([^\n]*)");
+    let build_re = js_re(r"\n\s+run: cargo xtask build-ui([^\n]*)");
     let build = steps.iter().position(|b| {
         build_re
             .captures(b)
@@ -346,7 +342,7 @@ fn package_job_size_gate_compares_with_previous_release_head() {
     must(sz, r#"args=\(--base "\$SIZE_BASE"\)"#, "带 --base");
     must(
         sz,
-        r#"cargo xtask (check-)?ui-size "\$\{args\[@\]\}""#,
+        r#"cargo xtask ui-size "\$\{args\[@\]\}""#,
         "参数传给 xtask ui-size",
     );
     // 预警（含「基线无预算文件、--base 没有生效」）进注解；退出码照 xtask 的
@@ -364,7 +360,7 @@ fn package_job_size_gate_compares_with_previous_release_head() {
 
 /// ciWorkflows「E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml / cascade-smoke-rs.yml 全部作业已绿，清单与作业名同步」。
 /// a559ba34 之后：清单加 cascade-smoke-rs.yml 两个作业（NEW-GW-01），两个 check-run 名写死，必需作业不许
-/// continue-on-error、名字不带 optional。去 npm（r15 ci-denpm）后 ci.yml 保留 check 作业，清单不变。
+/// continue-on-error、名字不带 optional。清单现在是 `CI_GATE_WORKFLOWS` 两份工作流的全部作业。
 #[test]
 fn release_ci_gate_lists_every_gate_workflow_job() {
     let release = read_raw(RELEASE_YML);
@@ -378,7 +374,7 @@ fn release_ci_gate_lists_every_gate_workflow_job() {
     );
     must_not(
         gate,
-        r"actions/checkout@|npm |cargo ",
+        r"actions/checkout@|cargo ",
         "ci-gate 只读 API，不跑门禁",
     );
     must(
@@ -448,7 +444,8 @@ fn release_ci_gate_lists_every_gate_workflow_job() {
     }
 }
 
-/// 文档提交也必须有补验入口，每个必需作业的检出都绑定 GitHub 记检查结果的提交。
+/// 文档提交也必须有补验入口，每个必需作业的检出都绑定 GitHub 记检查结果的提交；候选身份脚本的回归用例本身也在
+/// 必需检查里。
 #[test]
 fn candidate_validation_reaches_all_required_gates_and_checks_checkout_identity() {
     for rel in CI_GATE_WORKFLOWS {
@@ -474,6 +471,14 @@ fn candidate_validation_reaches_all_required_gates_and_checks_checkout_identity(
             assert_eq!(guard, checkout + 1, "{rel} {id} 必须在检出后立即核验 SHA");
         }
     }
+    // 候选身份脚本自己的回归用例也要是必需检查：脚本坏了，上面每个作业的身份核验都不作数
+    let regression = "run: bash scripts/check-candidate.Tests.sh\n";
+    assert!(
+        CI_GATE_WORKFLOWS
+            .iter()
+            .any(|rel| uncommented(&read_raw(rel)).contains(regression)),
+        "ci-gate 必需的工作流里没有跑 scripts/check-candidate.Tests.sh"
+    );
     let audit = read_raw(".github/workflows/windows-verify.yml");
     must(
         &audit,

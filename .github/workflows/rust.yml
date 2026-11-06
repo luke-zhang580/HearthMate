@@ -1,7 +1,6 @@
-# Rust 工作区门禁（docs/rust/00-架构与阶段.md §5.2）。
+# Rust 工作区门禁（docs/rust/00-架构与阶段.md §5.2）：crates/** 的门禁、前端构建链、文案键审计与出包（触发面见 on:）。
 #
-# 与 ci.yml 分开：ci.yml 只跑前端构建链（debug 档）与文案键审计，这里跑 crates/** 的门禁与出包（触发面见 on:）。
-# 成本控制与 ci.yml 同口径：ubuntu 作业 1x 计费、同分支旧运行自动取消、硬超时。
+# 成本控制：ubuntu 作业 1x 计费、同分支旧运行自动取消、硬超时。
 # windows（测试）与 package（出包，r15 外审 C1 从 windows 拆出）两个作业是 2x 计费，但 Tauri 的 Windows 产物（WebView2 / NSIS / MSI）只有真机能出，
 # 且这是本项目唯一的分发目标，值这个钱。
 #
@@ -25,7 +24,8 @@ on:
         type: string
   # EN-03：原来的 paths 白名单漏掉金标、data/rules、卡库快照、locales、src/**（Rust 测试读 TS 源码做
   # 跨语言自锁）与前端构建链，跨语言锁在 CI 形同虚设、纯前端改动也不重出安装包。改成反向排除：
-  # 只有纯文档 / 归档 / 另两份工作流的改动不触发，其余一律跑。
+  # 只有纯文档与 windows-verify.yml 的改动不触发，其余一律跑（文案键审计读的 locales/** 与 crates/**、
+  # 候选身份脚本 scripts/check-candidate*.sh 都在触发面里）。
   push:
     branches: ['**']
     # 标签 push 不受 paths-ignore 限制，可补验纯文档候选，也无需工作流先进入默认分支。
@@ -33,23 +33,19 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
-      - 'archive/**'
-      - '.github/workflows/ci.yml'
       - '.github/workflows/windows-verify.yml'
   pull_request:
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
-      - 'archive/**'
-      - '.github/workflows/ci.yml'
       - '.github/workflows/windows-verify.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  # IR-G2-03：与 ci.yml 同一毛病——head_ref（PR，裸分支名）与 github.ref（push，带
-  # refs/heads/ 前缀）算出的组名对不上，开着 PR 的分支每推一次 windows 作业跑两遍。
+  # IR-G2-03：head_ref（PR，裸分支名）与 github.ref（push，带 refs/heads/ 前缀）算出的组名
+  # 对不上，开着 PR 的分支每推一次 windows 作业跑两遍。
   # 用 github.ref_name（push 时同样是裸分支名）。
   group: rust-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
@@ -65,8 +61,10 @@ jobs:
   # 同提交改 fixtures/golden/BLESS.allow，且它的每一处金标变动都要被**它自己的**清单覆盖——R7 每轮
   # 覆盖重写清单，原先拿最新一轮的清单审整段 base..HEAD，跨多轮 bless 的推送必红（62bf5df 那次 14 处）。
   # 清单引入之前的提交按历史 bless 跳过；合并提交只审解决冲突时新产生的改动（规则见 fixtures/golden/README.md）。
-  # 只要 git 历史加审计任务本身，ubuntu 1x 计费。装钉版 Rust 工具链 + 编 xtask（rust-cache 命中后约半分钟，
-  # 冷编 1–2 分钟）；超时只是止损上限
+  # 只要 git 历史加审计任务本身，ubuntu 1x 计费。装钉版 Rust 工具链 + 编 xtask（rust-cache 命中后约半分钟；冷编约
+  # 86 个 crate，xtask 带着 hm-data 整棵依赖树）；超时只是止损上限。
+  # 文案键审计与候选身份脚本的回归用例也跑在本作业：它们只要 xtask / bash，不编 hm-app、不要前端产物，
+  # 不值得另开作业把 xtask 再编一遍。
   golden-audit:
     name: golden bless audit
     runs-on: ubuntu-24.04
@@ -79,6 +77,9 @@ jobs:
       - name: Verify candidate identity
         shell: bash
         run: bash scripts/check-candidate.sh
+      - name: Candidate identity regression checks
+        shell: bash
+        run: bash scripts/check-candidate.Tests.sh
       # 工具链按 rust-toolchain.toml 装（不要 wasm32 / 额外组件）；rust-cache 只缓存 xtask 及其依赖。
       - name: Read pinned toolchain
         id: toolchain
@@ -92,6 +93,7 @@ jobs:
           workspaces: '. -> target'
           cache-on-failure: true
       - name: Build xtask
+        id: xtask
         run: cargo build --locked -p xtask
       # 范围由 xtask 按事件推（golden_diff.rs 的 resolve_audit_excludes）：PR 排除 base 分支的提交
       # （快速反馈）；push（含首推）审**全部历史**（IR2-B-01）——原先排除远端其它分支已有的提交，
@@ -105,6 +107,11 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           BRANCH: ${{ github.ref_name }}
         run: cargo xtask golden-diff --audit --pr-base "$PR_BASE" --push-before "$PUSH_BEFORE" --branch "$BRANCH"
+      # EN-09：文案键审计（缺键 / 孤儿键 / 占位符不一致）；本地 pre-push 的 i18n-audit 步骤同一条命令。
+      # 与金标审计互不依赖：金标审计红了照跑，一次看全两项结论
+      - name: i18n-audit
+        if: ${{ !cancelled() && steps.xtask.outcome == 'success' }}
+        run: cargo xtask i18n-audit --check
 
   linux:
     name: fmt + clippy + test (ubuntu)
@@ -262,9 +269,6 @@ jobs:
           overwrite: true
       # 测试不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
       # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
-      # r15 删 TS 后 src/shared/ 整个没了，契约 TS 生成物不再入库（hm-app 的 ts_contract 只在内存里渲染、不读写文件，
-      # HM_TS_BLESS 写回随之删除）。旧的对照件目录 src/shared/generated/ 仍被 .gitignore 遮住、porcelain 看不见，
-      # 保留单独断言它不存在（IR-G-13），防旧检出残留或有测试又往那里写。
       - name: Working tree must stay clean
         shell: bash
         run: |
@@ -272,11 +276,6 @@ jobs:
           if [ -n "$dirty" ]; then
             echo "::error::测试 / 构建让工作区变脏（含未跟踪文件）："
             echo "$dirty"
-            exit 1
-          fi
-          if [ -e src/shared/generated ]; then
-            echo "::error::src/shared/generated/ 出现了：有测试又往旧的对照件目录写东西（被 .gitignore 遮住，porcelain 看不见）"
-            ls -la src/shared/generated
             exit 1
           fi
 

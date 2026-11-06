@@ -8,23 +8,23 @@
 #（electron-builder 打包、NSIS 静默装卸、便携版与 asar 内 require(esm) 的 smoke）整体删除——
 # 出包与装卸现在是 Tauri 的事，由 .github/workflows/rust.yml 的 package 作业（tauri build + installer smoke (windows)，
 # r15 外审 C1 从 windows 测试作业拆出）出 msi + nsis。
-# 这里只剩下 rust.yml 覆盖不到的那一段：Windows 上跑一遍前端构建链（debug 档），外加侧车
-#（crates/hm-memory）按发布口径的 msvc 产物与清单；以及依赖审计（deps-audit 作业，cargo deny，r15 U6）。
+# Windows 上的前端构建链与全量 cargo test（含侧车 crates/hm-memory 的 Win32 分支）由 rust.yml 的 windows 作业每次推送都跑。
+# 这里只剩 rust.yml 不出的那份产物：侧车按发布口径的 msvc 产物 HmReader 与清单（sidecar 作业）；以及依赖审计
+#（deps-audit 作业，cargo deny，r15 U6）。
 #
 # 成本约束（仓库保持私有）：私有仓库的 Actions 分钟按套餐扣，且 **windows runner 按 2 倍计费**。
-# 因此本工作流**不在每次 push 上跑**，只在下面三种情况触发：
-#   · workflow_dispatch —— 需要证据时手动跑（改了侧车 / 前端加载路径后）
+# 因此 sidecar 作业**不在每次 push 上跑**，只在下面三种情况触发：
+#   · workflow_dispatch —— 需要证据时手动跑（改了侧车后）
 #   · schedule —— 每周一次，保证 §8 的证据不会长期过期
 #   · push tags v* —— 发版前必须绿
-# 单次约 15–25 分钟真实时长（×2 计费），每周一次约合 120–200 分钟/月，在 2000 分钟额度内。
+# 单次只冷编 xtask 与侧车（不装 trunk、不构建前端、不跑测试）。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
 # 例外（外部审阅 R10，R25-02 扩面）：push / PR 到 feat/rust-rewrite 或 master，以及 candidate/<SHA> 标签也触发，但只跑 ubuntu 上的 deps-audit
-#（cargo deny，1x 计费、约 1–2 分钟）；Windows 的 test 作业用作业级 if 只认上面三种事件，分支 push / PR 时跳过、
+#（cargo deny，1x 计费、约 1–2 分钟）；Windows 的 sidecar 作业用作业级 if 只认上面三种事件，分支 push / PR 时跳过、
 # 不花 2 倍计费。定时任务只跑默认分支（master），分支和候选验证由 push / PR 补齐。
 #
 # 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：r15-ci-steps 并存期的 JS 工具链安装、JS 依赖审计（U6 已由 deps-audit
-# 作业接替）、TS 单测与每个「(xtask)」步骤正上方的 JS 步骤一并删除，xtask 步骤留下、步骤名去掉「(xtask)」；test 作业
-# 的名字去掉 TS 单测。这里是 xtask 唯一在 Windows 上真跑前端构建链的地方（路径分隔符、Git Bash 之外的 pwsh 环境）。
+# 作业接替）、TS 单测与每个「(xtask)」步骤正上方的 JS 步骤一并删除。
 # 并存期原文见 `git show d207e510:.github/workflows/windows-verify.yml`。
 #
 # E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
@@ -50,20 +50,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Windows 前端构建、侧车单测与产物
+  sidecar:
+    name: Windows 侧车产物（HmReader）
     # R10 起分支 push / PR 也触发本工作流（只为 deps-audit）；本作业仍只在手动 / 每周 / v* tag 上跑（windows 2 倍计费）
     if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
-    # r13 w3-switch：装配 frontendDist 要 hm-ui 产物，多了源码装 trunk（rust-cache 命中后跳过）与 hm-ui debug 构建——30 → 60
-    timeout-minutes: 60
+    # 只冷编 xtask 与侧车（不装 trunk、不构建前端、不跑测试）；超时只是止损上限
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # 工具链与 rust.yml 同一种装法（A3 未覆盖提示）：EN-10 起版本只在 rust-toolchain.toml 写一处，原先这里
       # 只 `rustup target add`，工具链本身靠 rustup 对 toolchain 文件的自动安装，行为随 runner 镜像的 rustup
       # 版本而定（1.28.0 关掉过自动安装）。现在读出版本显式装上；host 即 msvc，targets 写明，不回落 gnu。
-      # r13 w3-switch：主窗是 WASM，stage-tauri / verify-bundle 要 hm-ui 产物，所以工具链放在构建链前面并加
-      # wasm32 目标（原先只在侧车两步前装）。
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
@@ -71,35 +69,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-09-12
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-          targets: x86_64-pc-windows-msvc, wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # 只缓存 hm-ui（独立工作区）与 trunk：侧车两步照旧冷编（体量小）
-          workspaces: 'crates/hm-ui -> target'
-          # trunk 的工具缓存（%LOCALAPPDATA%\trunkrs\trunk\cache）：wasm-bindgen-cli 0.2.128 / binaryen version_123
-          cache-directories: ~/AppData/Local/trunkrs/trunk/cache
-          cache-on-failure: true
-      # trunk 钉 0.21.14（Trunk.toml 的 trunk-version >=0.21.14 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存
-      - name: Install trunk
-        shell: bash
-        run: |
-          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
-            echo "trunk 0.21.14 已在缓存里"
-          else
-            cargo install trunk --version 0.21.14 --locked
-          fi
-      # 本工作流只核前端构建与装配自检，hm-ui 用 trunk 的 debug 档（--dev）；release 档在 rust.yml 的 package 出包作业。
-      # 构建链与 tauri.conf.json 的 beforeDevCommand 逐字相同（build-ui --dev → stage-tauri → verify-bundle，与 rust.yml
-      # 各作业同形）。先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。本作业的 rust-cache 只缓存 hm-ui，xtask
-      # 每次冷编（只有 regex / serde_json 两个依赖，约 1–2 分钟）；每周一次，不为它加缓存。
+          targets: x86_64-pc-windows-msvc
+      # 不读写缓存：每周一次，xtask（带着 hm-data 整棵依赖树，冷编约 86 个 crate）与侧车每次冷编。
+      # 先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。
       - name: Build xtask
         run: cargo build --locked -p xtask
-      - name: Build hm-ui + stage + verify frontendDist (trunk debug)
-        run: cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle
-      # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里单独跑它的单测，并按 msvc 目标
-      # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。
-      - name: Sidecar unit tests
-        run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
+      # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里按 msvc 目标出外部工具用的 HmReader.exe。
       # 产物名按二进制哈希取，旧件被本步清掉，只上传本次的产物与 current.json。
       - name: Build sidecar
         run: cargo xtask build-sidecar --out-dir build/sidecar-dist

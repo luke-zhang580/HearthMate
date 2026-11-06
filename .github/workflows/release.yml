@@ -7,11 +7,11 @@
 #   draft 不算 latest，所以流水线跑完不会立刻把用户推到新版本；
 # - 签名维持非目标（ROADMAP §5）：安装包未签名，SmartScreen 会提示，发布说明里写明；
 # - 门禁不在这里重跑（金标审计除外，见 golden-audit 作业，IR2-B-01）：tag 指向的提交在推分支时
-#   已由 rust.yml（含 Windows 装包 smoke）、ci.yml 与 cascade-smoke-rs.yml（hm-browser 门禁 + Rust 版真层叠冒烟，
+#   已由 rust.yml（含 Windows 装包 smoke 与文案键审计）与 cascade-smoke-rs.yml（hm-browser 门禁 + Rust 版真层叠冒烟，
 #   2026-10-10 用户裁定转必过）判过。E1-04 起不再靠人工「确认那几条是绿的」：第一个作业 ci-gate 用 check-runs API
-#   断言这个提交上这三份工作流的每个作业最新一次都是 success，才放行 build（ubuntu 1x、
+#   断言这个提交上这两份工作流的每个作业最新一次都是 success，才放行 build（ubuntu 1x、
 #   几秒钟，不重跑任何门禁）。所以要**先推分支、等 CI 全绿，再打 tag**；rust.yml 对纯文档提交不触发、
-#   cascade-smoke-rs.yml 只按路径触发，缺检查时先推 candidate/<完整 SHA> 标签补验同一提交；三组工作流
+#   cascade-smoke-rs.yml 只按路径触发，缺检查时先推 candidate/<完整 SHA> 标签补验同一提交；两份工作流
 #   都支持这一入口，不受文档路径过滤影响，也不触发本发布工作流。v* tag 要打在跑过它们的提交上（发版提交改了版本号——含
 #   crates/hm-app/tauri.conf.json，在两者的触发范围里——自然会触发）。CI 没跑完就打了 tag：等它绿了
 #   在 Actions 页面 Re-run 本工作流即可。windows-verify.yml 也在 v* tag 上触发，与发版并行，不在断言里。
@@ -47,7 +47,7 @@ env:
 
 jobs:
   # E1-04：发版前断言 CI 结论。只读 check-runs，不检出、不跑任何构建代码。
-  # 必需项 = ci.yml、rust.yml 与 cascade-smoke-rs.yml 的全部作业（check-run 名就是作业的 name:，没写 name 时是
+  # 必需项 = rust.yml 与 cascade-smoke-rs.yml 的全部作业（check-run 名就是作业的 name:，没写 name 时是
   # 作业 id）；cascade-smoke-rs.yml 两项（hm-browser 门禁与 Rust 版冒烟）2026-10-10 起进清单（用户裁定冒烟转必过）。
   # 每项取这个提交上最新的一次（id 最大，re-run 会产生新的一次），必须 completed + success。
   # 作业改名 / 增删时同步下面的清单（xtask 用例 ts_port_ci::release_ci_gate_lists_every_gate_workflow_job 会拦；
@@ -61,7 +61,7 @@ jobs:
       contents: read
       checks: read
     steps:
-      - name: Assert check runs (ci.yml + rust.yml + cascade-smoke-rs.yml) succeeded
+      - name: Assert check runs (rust.yml + cascade-smoke-rs.yml) succeeded
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -89,7 +89,6 @@ jobs:
               bad=1
             fi
           done <<'EOF'
-          check
           golden bless audit
           fmt + clippy + test (ubuntu)
           clippy (x86_64-pc-windows-gnu, cross)
@@ -106,8 +105,8 @@ jobs:
   # IR2-B-01：发版前自己把金标审计按**全部历史**跑一遍，与分支拓扑、「哪次推送的检查最新」无关。
   # ci-gate 只认 tag 提交上每个检查名最新的一次：越界 bless 若在别的分支推送时红过、又经合并推送
   # 在另一次检查里判绿（IR-G2-02 之后 push 口径排除远端其它分支，合并即可洗绿），ci-gate 看到的是
-  # 绿的那次。这里不看任何历史检查结论，直接逐提交重审；只装钉版 Rust 工具链 + 编 xtask（只 regex / serde_json 两个
-  # 依赖），不跑构建、不读写缓存（同 build 作业的 E1-01 口径，冷编 1–2 分钟）——10 → 15，超时只是止损上限。
+  # 绿的那次。这里不看任何历史检查结论，直接逐提交重审；只装钉版 Rust 工具链 + 编 xtask，不跑构建、不读写缓存
+  # （同 build 作业的 E1-01 口径；xtask 带着 hm-data 整棵依赖树，冷编约 86 个 crate）——10 → 15，超时只是止损上限。
   # 已推送的越界提交只能在 fixtures/golden/AUDIT.waive 登记豁免（见 xtask/src/tasks/golden_diff.rs）。
   golden-audit:
     name: golden bless audit (full history)
@@ -159,8 +158,8 @@ jobs:
           # hm-ui 主窗包（r13 w3-switch）
           targets: wasm32-unknown-unknown
       # 最先断言：版本不一致（含 MSI 不收的预发行号，E1-03）时不值得花二十分钟编译。紧跟工具链之后、在源码装
-      # trunk / tauri-cli 之前，是作业里第一个跑的检查。xtask 冷编（本作业不读写缓存，E1-01）在 2 核 Windows 上约
-      # 1–2 分钟，只有 regex / serde_json 两个依赖；先按 --locked 编（cargo xtask 别名不带 --locked）。tag 名只经 env 传。
+      # trunk / tauri-cli 之前，是作业里第一个跑的检查。xtask 冷编（本作业不读写缓存，E1-01）约 86 个 crate（带着
+      # hm-data 整棵依赖树），仍远小于后面的出包；先按 --locked 编（cargo xtask 别名不带 --locked）。tag 名只经 env 传。
       - name: Build xtask
         run: cargo build --locked -p xtask
       - name: Verify tag == Cargo == tauri.conf
