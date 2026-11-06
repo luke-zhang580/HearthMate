@@ -1378,7 +1378,7 @@ tr.match-detail-row td {
 .decklib-record {
   flex: none;
   margin-left: auto;
-  /* 「50%●」与「○样本 24」两个形状字形此前紧贴重叠（D2-13） */
+  /* W-L 胶囊、胜率与形状字形、胜率条之间留同一档间距（形状字形此前紧贴重叠，D2-13） */
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1386,10 +1386,12 @@ tr.match-detail-row td {
   font: 500 var(--hm-fs-13)/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
-/* 样本标记是注脚，不该比胜率数字还醒目 */
-.decklib-record .shape.sample {
-  font: 400 var(--hm-fs-11)/1 var(--hm-font);
-  color: var(--hm-text-3);
+/* 迷你曲线紧挨战绩格：曲线接过「推到行尾」的 margin，战绩格跟在它后面 */
+.decklib-head .mini-curve {
+  margin-left: auto;
+}
+.decklib-head .mini-curve + .decklib-record {
+  margin-left: 0;
 }
 
 /* D2-30 #2：标签 / 备注不再单独占行——appDeckLib 把它们折进 .decklib-name 的 tip

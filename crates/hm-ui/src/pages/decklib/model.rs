@@ -145,12 +145,15 @@ pub(super) enum RecordBody {
     Loading,
     /// 「暂无战绩」
     Empty,
-    /// W-L 胶囊 + 胜率形状；悬停键值表
+    /// W-L 胶囊 + 胜率形状 + 胜率条；悬停键值表
     Stats {
         kv: Vec<(String, String)>,
         wl: String,
         rate_class: String,
         rate_text: String,
+        /// 胜率条：填充百分比（宿主 `rate`，夹在 0–100）与色档类（`wr-high` 等）
+        rate: i64,
+        tone: &'static str,
     },
 }
 
@@ -216,6 +219,8 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
             wl: tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())]),
             rate_class: record_rate_class(stats),
             rate_text: tr.fmt("cloud.wr", &[("n", rate.as_str())]),
+            rate: stats.rate.clamp(0, 100),
+            tone: stats.rate_tone.unwrap_or_default().as_str(),
         },
     }
 }
@@ -778,6 +783,8 @@ mod tests {
             wl,
             rate_class,
             rate_text,
+            rate,
+            tone,
         } = m.body
         else {
             panic!("有数应当是胶囊");
@@ -785,6 +792,7 @@ mod tests {
         assert_eq!(wl, "7-3");
         assert_eq!(rate_text, "70%");
         assert_eq!(rate_class, "shape good wr-high");
+        assert_eq!((rate, tone), (70, "wr-high"), "胜率条按宿主胜率与色档");
         assert_eq!(
             kv,
             vec![

@@ -1190,6 +1190,34 @@ tr.match-row:focus-visible > td:last-child {
   background: var(--hm-wr-mid);
   transform-origin: left;
 }
+/* ---- 胜率条 .wr-bar：底槽 + 按胜率填充（填充复用 .bar-fill 与色档类） ---- */
+.wr-bar {
+  display: inline-block;
+  flex: none;
+  width: 48px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hm-line);
+  overflow: hidden;
+}
+.wr-bar > .bar-fill {
+  display: block;
+}
+/* ---- 迷你费用曲线 .mini-curve：8 根柱（0–6 费与 7+），柱高由行内 height 给 ---- */
+.mini-curve {
+  display: inline-flex;
+  align-items: flex-end;
+  flex: none;
+  gap: 1px;
+  width: 40px;
+  height: 16px;
+}
+.mini-curve > i {
+  flex: 1;
+  min-height: 1px;
+  border-radius: 1px 1px 0 0;
+  background: var(--hm-text-3);
+}
 .chart {
   position: relative;
 }

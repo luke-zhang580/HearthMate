@@ -653,6 +653,15 @@ pub fn DeckLibPage() -> impl IntoView {
             ensure_all_stats(rev);
         }
     });
+    // 行内迷你曲线：列表或卡库代次变了，给每套补取一次分析
+    Effect::new(move |_| {
+        ticks.list.track();
+        let gen = card_gen.get();
+        let codes = with_lib(|m| m.decks.iter().map(|d| d.code.clone()).collect::<Vec<_>>());
+        for code in codes {
+            row::prefetch_analysis(model::analysis_key(&gen, &code), code);
+        }
+    });
 
     // 侧栏 / 深链落到 `Tab::Builder` 时先切到组卡器页签，锚点滚动随后才找得到可见的区块；从组卡器入口点回
     // 「卡组库」入口时回到我的卡组

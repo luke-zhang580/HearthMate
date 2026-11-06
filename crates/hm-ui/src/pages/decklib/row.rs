@@ -85,6 +85,31 @@ fn ensure_analysis(tr: Tr, key: String, code: String) {
     });
 }
 
+/// 迷你曲线用的后台补取：和「分析」面板共用分析账（已缓存 / 在途的不重发），失败不提示、不记成空结果，
+/// 展开面板时还能重试。
+pub(super) fn prefetch_analysis(key: String, code: String) {
+    if !analysis_cache::with_cache_mut(|c| c.analysis.claim(&key)) {
+        return;
+    }
+    analysis_cache::touch(Part::Analysis);
+    spawn_local(async move {
+        let _rejected = analysis_cache::fetch_analysis(key, code, false).await;
+    });
+}
+
+/// 迷你费用曲线：0–6 费与 7+ 共 8 根柱，高度按本套最多的那一桶归一；全空时不画。
+fn mini_curve(buckets: &[i64]) -> Option<impl IntoView> {
+    let max = buckets.iter().copied().max().filter(|m| *m > 0)?;
+    let bars = buckets
+        .iter()
+        .map(|n| {
+            let h = (*n).clamp(0, max) * 100 / max;
+            view! { <i style:height=format!("{h}%")></i> }
+        })
+        .collect_view();
+    Some(view! { <span class="mini-curve" aria-hidden="true">{bars}</span> })
+}
+
 /// 「编辑」展开 / 收起（草稿规则见 [`super::model::LibMemory::toggle_edit`]）。
 fn toggle_edit(id: &str) {
     with_lib_mut(|m| m.toggle_edit(id));
@@ -232,10 +257,15 @@ fn record_view(env: Env, model: RecordModel, key: String) -> AnyView {
             wl,
             rate_class,
             rate_text,
+            rate,
+            tone,
             ..
         } => view! {
             <span class="pill">{wl}</span>
             <span class=rate_class>{rate_text}</span>
+            <span class="wr-bar" aria-hidden="true">
+                <i class=format!("bar-fill {tone}") style:width=format!("{rate}%")></i>
+            </span>
         }
         .into_any(),
     };
@@ -585,6 +615,16 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
         requested.set(key);
     });
     let panel = move || analysis_view(env, source.get(), requested.get());
+    let curve_code = row.code.clone();
+    let curve = move || {
+        analysis_cache::track(Part::Analysis);
+        let key = analysis_key(&env.card_gen.get(), &curve_code);
+        analysis_cache::with_cache(|c| match c.analysis.panel(&key) {
+            PanelState::Ready(a) => Some(a.curve),
+            _ => None,
+        })
+        .and_then(|buckets| mini_curve(&buckets))
+    };
     let actions = actions_view(env, &row, expanded, editing);
     let form = move || editing.get().then(|| edit_form(env, row.clone()));
     view! {
@@ -597,6 +637,7 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
                         {name}
                     </div>
                     <div class="decklib-klass">{klass_label}</div>
+                    {curve}
                     {record_cell}
                     {actions}
                 </div>
