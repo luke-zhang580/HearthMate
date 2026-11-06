@@ -504,6 +504,9 @@ struct PendingPlayZone {
     secret_triggered_in_play: bool,
     /// 同一定义块揭示了身份：Reveal 跟在这次 Zone 之后发出，tracker 先见入场再见身份。
     reveal: bool,
+    /// 移区那一刻的块上下文与来源观测，与不推迟时发出的同一次移区一致；块内后来的 CREATOR /
+    /// 控制者等变化不回写。`play_target` 是共享句柄，块尾封口后读者照样看到结果。
+    block_ctx: ZoneBlockCtx,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -613,6 +616,8 @@ pub struct PowerLogParser {
     pending_play_zones: Vec<PendingPlayZone>,
     /// 下一次 `emit_zone_change` 带上 `secret_triggered_in_play`（只由挂起打出区移动置位，发完即清）
     emit_secret_triggered_in_play: bool,
+    /// 下一次 `emit_zone_change` 改用这份块上下文（只由挂起打出区移动置位，发完即清）
+    emit_block_ctx: Option<ZoneBlockCtx>,
     /// 发起方自己的 PLAY 块里被压住的手牌换控（B2-01）：随后的 ZONE=PLAY 带发起方发出；
     /// 块结束时仍没移区才补发。键是被打出的实体。
     suppressed_play_ctrl: IndexMap<i64, PendingCtrl>,
@@ -3026,6 +3031,7 @@ impl PowerLogParser {
                 .play_actor_controller(id)
                 .unwrap_or_else(|| self.tag_int(id, "CONTROLLER"));
             self.suppressed_play_ctrl.shift_remove(&id);
+            let block_ctx = self.zone_block_ctx(id);
             self.pending_play_zones.push(PendingPlayZone {
                 entity_id: id,
                 block_seq,
@@ -3040,6 +3046,7 @@ impl PowerLogParser {
                     .filter(|n| *n >= 0),
                 secret_triggered_in_play: false,
                 reveal,
+                block_ctx,
             });
             return true;
         }
@@ -3431,7 +3438,10 @@ impl PowerLogParser {
                 .play_stack
                 .iter()
                 .any(|b| b.block_type == "TRIGGER" && b.entity_id == id);
-        let block_ctx = self.zone_block_ctx(id);
+        let block_ctx = self
+            .emit_block_ctx
+            .take()
+            .unwrap_or_else(|| self.zone_block_ctx(id));
         let ev = PowerEvent::Zone {
             entity_id: id,
             card_id: self.card_id_of(id),
@@ -3888,6 +3898,7 @@ impl PowerLogParser {
         if let Some(cost) = pending.cost {
             self.emit_entity_tag(pending.entity_id, "COST", &cost.to_string());
         }
+        self.emit_block_ctx = Some(pending.block_ctx);
         self.emit_zone_change(
             pending.entity_id,
             &pending.from,
@@ -5431,6 +5442,77 @@ mod tests {
         );
     }
 
+    /// D6：推迟到块尾发出的打出带的是移区那一刻的块上下文与来源观测，块内后来改的 CREATOR
+    /// 不回写；目标句柄照旧在块尾封口。
+    #[test]
+    fn deferred_play_keeps_the_context_seen_when_it_entered_play() {
+        use crate::events::{PlayResolution, PlayTarget};
+        use crate::test_support::scenario;
+        const SCRIPT: &str = "@1 STEP=MAIN_READY
++41 CARD_A
+:t=M
+:p=1
+:z=PLAY
++43 CARD_B
+:t=M
+:p=2
+:z=PLAY
++30 CS2_029
+:t=S
+:p=1
+:z=HAND
+:CREATOR=41
+>PLAY 30 43
+@30 CARD_TARGET=43
+@30 z=PLAY
+@30 CREATOR=43
+.";
+        for chunk in [1, usize::MAX] {
+            let mut p = scenario::effect_parser();
+            let lines: Vec<String> = SCRIPT.lines().map(scenario::expand).collect();
+            let mut events = Vec::new();
+            for batch in lines.chunks(chunk) {
+                for line in batch {
+                    scenario::parse(&mut p, &mut events, "Power", line);
+                }
+                p.end_batch_into(&mut events);
+            }
+            let ctx = events
+                .iter()
+                .find_map(|e| match e {
+                    PowerEvent::Zone {
+                        entity_id: 30,
+                        to,
+                        block_ctx: Some(ctx),
+                        ..
+                    } if to == "PLAY" => Some(ctx),
+                    _ => None,
+                })
+                .expect("打出的 Zone");
+            let creator = ctx
+                .origin
+                .as_ref()
+                .and_then(|o| o.creator.as_ref())
+                .map(|c| (c.entity_id, c.controller));
+            assert_eq!(
+                (creator, ctx.creator_controller),
+                (Some((41, 1)), 1),
+                "chunk {chunk}"
+            );
+            assert_eq!(
+                ctx.play_target.resolution(),
+                PlayResolution::Sealed {
+                    target: PlayTarget::Character {
+                        controller: 2,
+                        minion: true
+                    },
+                    countered: false
+                },
+                "chunk {chunk}"
+            );
+        }
+    }
+
     /// R21c：打出目标是角色时区分随从与英雄（真实日志片段，见 `tests/armor_absorbed.rs` 的模块文档）。
     #[test]
     fn play_target_tells_minions_from_heroes() {
@@ -5950,6 +6032,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             cost: None,
             secret_triggered_in_play: false,
             reveal: false,
+            block_ctx: Default::default(),
         };
         p.pending_play_zones = (0..MAX_PLAY_STACK)
             .map(|i| PendingPlayZone {
