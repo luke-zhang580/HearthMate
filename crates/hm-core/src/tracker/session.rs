@@ -514,6 +514,9 @@ pub struct ConstructedSession {
     /// 本局英雄攻击次数。
     pub my_hero_attacks: i64,
     pub opp_hero_attacks: i64,
+    /// 本局友方角色（英雄与随从）的攻击次数，每个攻击块一次（穆拉丁的奋战，`card-support-questions.md` Q17）。
+    pub my_friendly_attacks: i64,
+    pub opp_friendly_attacks: i64,
     /// 本局在己方回合内英雄受到的伤害合计。
     pub my_damage_on_turn: i64,
     pub opp_damage_on_turn: i64,
@@ -535,6 +538,9 @@ pub struct ConstructedSession {
     pub opp_dragons_summoned: i64,
     pub my_pirates_summoned: i64,
     pub opp_pirates_summoned: i64,
+    /// 本局进场的野兽数，含召唤（`card-support-questions.md` Q17）。
+    pub my_beasts_summoned: i64,
+    pub opp_beasts_summoned: i64,
     pub my_treants: i64,
     pub opp_treants: i64,
     pub my_earthen_golems: i64,
@@ -579,6 +585,13 @@ pub struct ConstructedSession {
     /// 深渊诅咒（`card-support-questions.md` Q20，HDT `AbyssalCurseCounter`）：控制者 → 他的诅咒最近一次的伤害值
     /// （`TAG_SCRIPT_DATA_NUM_1`），诅咒离手后不清。
     pub abyssal_curse_latest: IndexMap<i64, i64>,
+    /// 奥卓克希昂的减费附魔（`CATA_497e`）：实体 → （控制者，`TAG_SCRIPT_DATA_NUM_1`）。每张记的就是那一次减的费，
+    /// 死亡之翼减费 = 本侧之和（`card-support-questions.md` Q17）。
+    pub deathwing_discounts: IndexMap<i64, (i64, i64)>,
+    /// 潜入葛拉卡（`TLC_426`）的 `TAG_SCRIPT_DATA_NUM_1`，按控制者记最近一次的值（`card-support-questions.md` Q17）。
+    pub golakka_buff: IndexMap<i64, i64>,
+    /// 基尔加丹的传送门（`GDB_145e`）的 `TAG_SCRIPT_DATA_NUM_2`，按控制者记最近一次的值（`card-support-questions.md` Q17）。
+    pub kiljaeden_buff: IndexMap<i64, i64>,
     pub imbue: IndexMap<i64, i64>,
     pub starship_discount: IndexMap<i64, i64>,
     pub titan_used1: IndexMap<i64, i64>,

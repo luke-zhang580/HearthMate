@@ -115,7 +115,9 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::DamageOnTurn
         | C::NotInDeck
         | C::DiedAll
-        | C::BigSpells => S::Match,
+        | C::BigSpells
+        | C::FriendlyAttacks
+        | C::TargetSpells => S::Match,
         C::Fatigue
         | C::Corpses
         | C::CorpsesSpent
@@ -133,7 +135,8 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::TreantsDead
         | C::EarthenGolem
         | C::DragonsInHand
-        | C::Kindred => S::Tribe,
+        | C::Kindred
+        | C::BeastsSummoned => S::Tribe,
         C::Excavate
         | C::Cthun
         | C::Jade
@@ -161,7 +164,10 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::VoidSoul
         | C::Archmage
         | C::Ysondre
-        | C::Colossus => S::Card,
+        | C::Colossus
+        | C::Deathwing
+        | C::Golakka
+        | C::Kiljaeden => S::Card,
     }
 }
 
@@ -557,9 +563,9 @@ mod tests {
         let totals: Vec<usize> = table.sections.iter().map(|s| s.total).collect();
         assert_eq!(
             totals,
-            // F1-01：克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；Q17：全场阵亡、大法术归对局节，
-            // 鲜血符文、虚空灵魂、被绑的大法师、伊森德雷、巨像归卡牌节。
-            vec![3, 19, 7, 11, 28],
+            // F1-01：克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；Q17：全场阵亡、大法术、友方攻击、对角色施法归对局节，
+            // 野兽进场归部落节，鲜血符文、虚空灵魂、被绑的大法师、伊森德雷、巨像、死亡之翼减费、葛拉卡、基尔加丹归卡牌节。
+            vec![3, 21, 7, 12, 31],
             "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
         );
         // 节内行序 = SPECIAL_COUNTER_IDS 的顺序（TS 逐个 append 进所属小节）
@@ -618,14 +624,14 @@ mod tests {
                 "settings.counterTone.summary",
                 [
                     ("tone", UiText::key("settings.counterTone.match")),
-                    ("total", UiText::raw("19")),
+                    ("total", UiText::raw("21")),
                 ],
             )
         );
         assert_eq!(table.changed, 2);
         assert_eq!(
             table.note,
-            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("66"))])
+            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("72"))])
         );
     }
 

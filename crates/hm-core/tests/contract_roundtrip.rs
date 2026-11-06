@@ -73,12 +73,12 @@ fn appstate_sample_roundtrips_field_for_field() {
     assert!(diffs.is_empty(), "往返不一致：\n{}", diffs.join("\n"));
 }
 
-/// 饱和样本必须真的把 `CountersVM` 的 254 个字段都铺满——否则上面那条断言是空转。
+/// 饱和样本必须真的把 `CountersVM` 的 278 个字段都铺满——否则上面那条断言是空转。
 #[test]
 fn counters_sample_is_saturated() {
     let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
     let counters = original["counters"].as_object().expect("counters 段缺失");
-    assert_eq!(counters.len(), 254, "CountersVM 字段数变了，重新生成夹具");
+    assert_eq!(counters.len(), 278, "CountersVM 字段数变了，重新生成夹具");
 }
 
 /// 可选字段缺省时不得出现在输出里（TS 的 `JSON.stringify` 会省略 undefined）。
@@ -215,14 +215,14 @@ fn deck_position_union_roundtrips() {
     }
 }
 
-/// `CounterModes` 是 `Record<SpecialCounterId, …>`：68 项、键是 camelCase 字面量、保序。
+/// `CounterModes` 是 `Record<SpecialCounterId, …>`：74 项、键是 camelCase 字面量、保序。
 #[test]
 fn counter_modes_cover_all_ids_in_order() {
     let modes = default_counter_modes();
-    assert_eq!(modes.len(), 68);
+    assert_eq!(modes.len(), 74);
     let json = serde_json::to_value(&modes).expect("序列化");
     let obj = json.as_object().expect("对象");
-    assert_eq!(obj.len(), 68);
+    assert_eq!(obj.len(), 74);
     let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
     assert_eq!(keys[0], "fatigue");
     assert_eq!(keys[7], "corpsesSpent");
@@ -245,7 +245,13 @@ fn counter_modes_cover_all_ids_in_order() {
             "archmage",
             "ysondre",
             "bigSpells",
-            "colossus"
+            "colossus",
+            "deathwing",
+            "friendlyAttacks",
+            "beastsSummoned",
+            "golakka",
+            "kiljaeden",
+            "targetSpells"
         ]
     );
     assert_eq!(

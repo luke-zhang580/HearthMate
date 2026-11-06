@@ -7,7 +7,7 @@
 
 use indexmap::IndexMap;
 
-use crate::cards_db::{matches_minion_race, CardData, CardsDb};
+use crate::cards_db::{matches_minion_race, CardData, CardsDb, MechanicFacts};
 use crate::types::CountersVM;
 
 use super::model::schools_to_list;
@@ -146,6 +146,40 @@ fn count_played_with_mechanic(
         })
         .map(|(_, n)| *n)
         .sum()
+}
+
+/// 已打出的连击牌张数；打出过补充事实未知、卡面又没有连击的牌时不出数（CDB-2：它可能另带连击）。
+fn count_played_combo(played: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Option<i64> {
+    let mut n: i64 = 0;
+    for (id, count) in played {
+        let Some(card) = cards.get_by_alias(id) else {
+            continue;
+        };
+        if card
+            .mechanics
+            .as_ref()
+            .is_some_and(|m| m.iter().any(|x| x.eq_ignore_ascii_case("COMBO")))
+        {
+            n = n.saturating_add(*count);
+        } else if *count > 0 && cards.mechanic_facts(&card.id) == MechanicFacts::Unknown {
+            return None;
+        }
+    }
+    Some(n)
+}
+
+/// 本侧本局成功对角色施放的法术数（`card-support-questions.md` Q17，HDT `SpellsPlayedInCharactersCounter`）：PLAY 封口时的目标是角色
+/// （随从或英雄，不分敌我）；被反制的、还没封口的、目标未知的不算，与其他施放计数一样只数确定成功的。
+fn spells_cast_on_characters(
+    timeline: &super::model::PlayTimeline,
+    side: crate::types::MatchSide,
+) -> i64 {
+    timeline
+        .records(true)
+        .filter(|(play, target)| {
+            play.side == side && matches!(target, Some(crate::events::PlayTarget::Character { .. }))
+        })
+        .count() as i64
 }
 
 /// TS `countPlayedSpellSchool`。
@@ -660,8 +694,8 @@ impl Tracker {
                 &cs.opp_unconfirmed_spells,
                 |m| count_played_with_type(m, "SPELL", cards, &self.played_card_types),
             ),
-            my_combo: count_played_with_mechanic(&cs.my_played, "COMBO", cards),
-            opp_combo: count_played_with_mechanic(&cs.opp_played, "COMBO", cards),
+            my_combo: count_played_combo(&cs.my_played, cards),
+            opp_combo: count_played_combo(&cs.opp_played, cards),
             my_other_class: count_played_other_class(
                 &cs.my_played,
                 self.class_of_player(me).as_deref(),
@@ -781,8 +815,47 @@ impl Tracker {
                 &cs.opp_unconfirmed_spells,
                 |m| r.count_played_against(m, T::ProtossSpellIds),
             )),
+            my_deathwing: non_zero(self.deathwing_discount(true)),
+            opp_deathwing: non_zero(self.deathwing_discount(false)),
+            my_friendly_attacks: non_zero(cs.my_friendly_attacks),
+            opp_friendly_attacks: non_zero(cs.opp_friendly_attacks),
+            my_beasts_summoned: non_zero(cs.my_beasts_summoned),
+            opp_beasts_summoned: non_zero(cs.opp_beasts_summoned),
+            my_golakka: non_zero(self.latest_of_side(&cs.golakka_buff, true)),
+            opp_golakka: non_zero(self.latest_of_side(&cs.golakka_buff, false)),
+            my_kiljaeden: non_zero(self.latest_of_side(&cs.kiljaeden_buff, true)),
+            opp_kiljaeden: non_zero(self.latest_of_side(&cs.kiljaeden_buff, false)),
+            my_target_spells: non_zero(spells_cast_on_characters(
+                &cs.play_timeline,
+                crate::types::MatchSide::Me,
+            )),
+            opp_target_spells: non_zero(spells_cast_on_characters(
+                &cs.play_timeline,
+                crate::types::MatchSide::Opp,
+            )),
             ..CountersVM::default()
         }
+    }
+
+    /// 死亡之翼减费（`card-support-questions.md` Q17，HDT `DeathwingDiscount`）：本侧奥卓克希昂附魔记的减费之和。
+    fn deathwing_discount(&self, mine: bool) -> i64 {
+        let me = self.cs.my_player_id;
+        self.cs
+            .deathwing_discounts
+            .values()
+            .filter(|(controller, _)| (*controller == me) == mine)
+            .fold(0_i64, |sum, (_, value)| sum.saturating_add(*value))
+    }
+
+    /// 按控制者记的最近一次值，取本侧的（`card-support-questions.md` Q17：葛拉卡、基尔加丹）。
+    fn latest_of_side(&self, values: &IndexMap<i64, i64>, mine: bool) -> i64 {
+        let me = self.cs.my_player_id;
+        values
+            .iter()
+            .filter(|(controller, _)| (**controller == me) == mine)
+            .map(|(_, value)| *value)
+            .next_back()
+            .unwrap_or(0)
     }
 
     /// 表内**不同**的牌打出过几张（时空大盗拉法姆：9 个拉法姆各算一次，B2-21）。
@@ -1127,6 +1200,21 @@ impl Tracker {
         vm.opp_big_spells_synergy = only_true(touches(&opp_ids, T::BigSpellsCounterCards));
         vm.my_colossus_synergy = only_true(touches(&my_ids, T::ColossusCounterCards));
         vm.opp_colossus_synergy = only_true(touches(&opp_ids, T::ColossusCounterCards));
+        vm.my_deathwing_synergy = only_true(touches(&my_ids, T::DeathwingCounterCards));
+        vm.opp_deathwing_synergy = only_true(touches(&opp_ids, T::DeathwingCounterCards));
+        vm.my_friendly_attacks_synergy =
+            only_true(touches(&my_ids, T::FriendlyAttacksCounterCards));
+        vm.opp_friendly_attacks_synergy =
+            only_true(touches(&opp_ids, T::FriendlyAttacksCounterCards));
+        vm.my_beasts_summoned_synergy = only_true(touches(&my_ids, T::BeastsSummonedCounterCards));
+        vm.opp_beasts_summoned_synergy =
+            only_true(touches(&opp_ids, T::BeastsSummonedCounterCards));
+        vm.my_golakka_synergy = only_true(touches(&my_ids, T::GolakkaIds));
+        vm.opp_golakka_synergy = only_true(touches(&opp_ids, T::GolakkaIds));
+        vm.my_kiljaeden_synergy = only_true(touches(&my_ids, T::KiljaedenIds));
+        vm.opp_kiljaeden_synergy = only_true(touches(&opp_ids, T::KiljaedenIds));
+        vm.my_target_spells_synergy = only_true(touches(&my_ids, T::TargetSpellsCounterCards));
+        vm.opp_target_spells_synergy = only_true(touches(&opp_ids, T::TargetSpellsCounterCards));
 
         (my_ceaseless, opp_ceaseless)
     }
@@ -1165,9 +1253,10 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        blood_runes_played, ceaseless_events, count_played_other_class,
+        blood_runes_played, ceaseless_events, count_played_combo, count_played_other_class,
         count_played_spells_costing_at_least, cthun_pieces_count, elemental_streak_display,
-        open_minion_types, roll_turn_counters, sum_counts, unique_minion_races,
+        open_minion_types, roll_turn_counters, spells_cast_on_characters, sum_counts,
+        unique_minion_races,
     };
     use crate::tracker::session::ConstructedSession;
     use crate::tracker::Side;
@@ -1291,6 +1380,73 @@ mod tests {
             count_played_spells_costing_at_least(&played, 5, &cards, &observed),
             2
         );
+    }
+
+    /// CDB-2：打出过补充事实未知、卡面又没有连击的牌，连击计数不出数；卡面上已有连击的未知牌照常算。
+    #[test]
+    fn combo_is_unknown_after_a_card_with_unknown_facts() {
+        let card = |id: &str, mechanics: &[&str]| crate::cards_db::CardData {
+            id: id.into(),
+            mechanics: Some(mechanics.iter().map(|m| (*m).to_owned()).collect()),
+            ..Default::default()
+        };
+        let mut cards =
+            crate::test_support::MapCardsDb::from_cards([card("C1", &["COMBO"]), card("N1", &[])]);
+        let played: IndexMap<String, i64> = [("C1", 2), ("N1", 1), ("GONE", 1)]
+            .iter()
+            .map(|(id, n)| ((*id).to_owned(), *n))
+            .collect();
+        assert_eq!(count_played_combo(&played, &cards), Some(2));
+        cards.unknown_facts = vec!["N1".into()];
+        assert_eq!(count_played_combo(&played, &cards), None);
+        cards.unknown_facts = vec!["C1".into()];
+        assert_eq!(
+            count_played_combo(&played, &cards),
+            Some(2),
+            "卡面上已有连击"
+        );
+    }
+
+    /// `card-support-questions.md` Q17：对角色施法只数 PLAY 封口、未被反制、目标是角色的施放，不分敌我；还没封口的不算。
+    #[test]
+    fn spells_on_characters_count_sealed_character_targets() {
+        use crate::events::{PlayTarget, PlayTargetObservation};
+        use crate::types::{MatchSide, MatchTimelinePlay};
+        let mut timeline = crate::tracker::model::PlayTimeline::default();
+        let mut cast = |side: MatchSide, target: PlayTarget, countered: Option<bool>| {
+            let observation = PlayTargetObservation::pending(target);
+            if let Some(countered) = countered {
+                observation.seal(countered);
+            }
+            let play = MatchTimelinePlay {
+                turn: 3,
+                side,
+                card_id: "S".into(),
+                name: "S".into(),
+            };
+            timeline.record(play, true, observation, 400);
+        };
+        let enemy_minion = PlayTarget::Character {
+            controller: 2,
+            minion: true,
+        };
+        let own_hero = PlayTarget::Character {
+            controller: 1,
+            minion: false,
+        };
+        cast(MatchSide::Me, enemy_minion, Some(false));
+        cast(MatchSide::Me, own_hero, Some(false));
+        cast(MatchSide::Me, PlayTarget::NoTarget, Some(false));
+        cast(
+            MatchSide::Me,
+            PlayTarget::NonCharacter { controller: 2 },
+            Some(false),
+        );
+        cast(MatchSide::Me, enemy_minion, Some(true));
+        cast(MatchSide::Me, enemy_minion, None);
+        cast(MatchSide::Opp, own_hero, Some(false));
+        assert_eq!(spells_cast_on_characters(&timeline, MatchSide::Me), 2);
+        assert_eq!(spells_cast_on_characters(&timeline, MatchSide::Opp), 1);
     }
 
     #[test]

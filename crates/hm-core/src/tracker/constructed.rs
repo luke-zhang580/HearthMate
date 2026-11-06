@@ -1490,6 +1490,7 @@ impl Tracker {
                 self.cs.script_data_num1.shift_remove(&ev.entity_id);
             }
             self.note_abyssal_curse_value(&ev);
+            self.note_script_data_counters(&ev);
         }
         if ev.tag == "TAG_SCRIPT_DATA_NUM_2" {
             if ev.value > 0 {
@@ -1497,6 +1498,7 @@ impl Tracker {
             } else {
                 self.cs.script_data_num2.shift_remove(&ev.entity_id);
             }
+            self.note_script_data_counters(&ev);
         }
         if ev.tag == "TITAN_ABILITY_USED_1" {
             self.cs.titan_used1.insert(ev.entity_id, ev.value);
@@ -1760,6 +1762,14 @@ impl Tracker {
                 self.cs.opp_hero_attacks += 1;
             }
         }
+        // 本局友方角色攻击次数（`card-support-questions.md` Q17，穆拉丁的奋战；每个攻击块一次，战棋战斗不计）
+        if !self.bg.bg_mode && attacker_controller > 0 {
+            if attacker_controller == self.cs.my_player_id {
+                self.cs.my_friendly_attacks += 1;
+            } else {
+                self.cs.opp_friendly_attacks += 1;
+            }
+        }
         // An attack starts a new root action. A spell's own inference only
         // exists once its PLAY publishes the spell's zone, after any attack
         // that the spell itself forces.
@@ -1891,6 +1901,39 @@ impl Tracker {
             )
         {
             self.cs.abyssal_curse_latest.insert(ev.controller, ev.value);
+        }
+    }
+
+    /// 计数器里按 `TAG_SCRIPT_DATA_NUM_1` / `NUM_2` 记的卡（`card-support-questions.md` Q17）：死亡之翼减费按附魔实体记、取本侧之和，
+    /// 潜入葛拉卡与基尔加丹的传送门按控制者记最近一次的值。事件上没有身份时取已知身份。
+    fn note_script_data_counters(&mut self, ev: &TagEv) {
+        use super::rules_api::CounterTable as T;
+        if self.bg.bg_mode || ev.controller <= 0 || ev.value < 0 {
+            return;
+        }
+        let card_id = if ev.card_id.is_empty() {
+            self.known_card_id_of_entity(ev.entity_id)
+        } else {
+            ev.card_id.clone()
+        };
+        if card_id.is_empty() {
+            return;
+        }
+        let has = |table| self.rules.counter_table_contains(table, &card_id);
+        if ev.tag == "TAG_SCRIPT_DATA_NUM_1" {
+            let (deathwing, golakka) = (has(T::DeathwingDiscountEnchantments), has(T::GolakkaIds));
+            if deathwing && ev.value > 0 {
+                self.cs
+                    .deathwing_discounts
+                    .insert(ev.entity_id, (ev.controller, ev.value));
+            } else if deathwing {
+                self.cs.deathwing_discounts.shift_remove(&ev.entity_id);
+            }
+            if golakka {
+                self.cs.golakka_buff.insert(ev.controller, ev.value);
+            }
+        } else if has(T::KiljaedenPortalIds) {
+            self.cs.kiljaeden_buff.insert(ev.controller, ev.value);
         }
     }
 
@@ -3909,6 +3952,13 @@ impl Tracker {
                 self.cs.my_pirates_summoned += 1;
             } else {
                 self.cs.opp_pirates_summoned += 1;
+            }
+        }
+        if card.is_some_and(|c| c.has_race("BEAST")) {
+            if mine {
+                self.cs.my_beasts_summoned += 1;
+            } else {
+                self.cs.opp_beasts_summoned += 1;
             }
         }
         let base = strip_set_prefix(card_id);

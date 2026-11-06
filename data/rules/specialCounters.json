@@ -2,7 +2,7 @@
   "schema": "hearthmate.rules.specialCounters/1",
   "gameBuild": "256589",
   "generatedAt": "2026-10-18",
-  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; Q17 diedAll / bloodRunes: HDT@2698623dc0e91491671a614ae176f9db68831aa7 MinionsDiedThisTurnCounter / MinionsDiedThisGameCounter / BloodRunesPlayedCounter, HSJSON 256589 (2026-11-07); Q17 batch 2 voidSoul / archmage / ysondre / bigSpells / colossus: HDT@2698623dc0e91491671a614ae176f9db68831aa7 VoidSoulCounter / CapturedArchmageCounter / YsondreCounter / ExpensiveSpellsPlayedCounter / ColossusCounter, PROTOSS spells = hsdata CardDefs 256589 tag PROTOSS, HSJSON 256589 (2026-11-07)",
+  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; Q17 diedAll / bloodRunes: HDT@2698623dc0e91491671a614ae176f9db68831aa7 MinionsDiedThisTurnCounter / MinionsDiedThisGameCounter / BloodRunesPlayedCounter, HSJSON 256589 (2026-11-07); Q17 batch 2 voidSoul / archmage / ysondre / bigSpells / colossus: HDT@2698623dc0e91491671a614ae176f9db68831aa7 VoidSoulCounter / CapturedArchmageCounter / YsondreCounter / ExpensiveSpellsPlayedCounter / ColossusCounter, PROTOSS spells = hsdata CardDefs 256589 tag PROTOSS, HSJSON 256589 (2026-11-07); Q17 batch 3 deathwing / friendlyAttacks / beastsSummoned / golakka / kiljaeden / targetSpells: HDT@2698623dc0e91491671a614ae176f9db68831aa7 DeathwingDiscount / FriendlyAttacksThisGameCounter / BeastsSummonedThisGameCounter / DiveTheGolakkaDepthsBuffCounter / KiljaedenCounter / SpellsPlayedInCharactersCounter, HSJSON 256589; CATA_497e sums and CATA_568 costs checked against local Power.log (2026-11-07)",
   "verified": "2026-11-07",
   "tables": {
     "SECRETS_TRIGGERED_COUNTER_CARDS": ["DMF_109", "MIS_914", "TTN_088"],
@@ -23,6 +23,14 @@
       "SC_761"
     ],
     "COLOSSUS_COUNTER_CARDS": ["SC_758"],
+    "DEATHWING_DISCOUNT_ENCHANTMENTS": ["CATA_497e"],
+    "DEATHWING_COUNTER_CARDS": ["CATA_190h", "CATA_497"],
+    "FRIENDLY_ATTACKS_COUNTER_CARDS": ["CATA_568"],
+    "BEASTS_SUMMONED_COUNTER_CARDS": ["AT_041", "WON_003", "AV_291"],
+    "GOLAKKA_IDS": ["TLC_426"],
+    "KILJAEDEN_PORTAL_IDS": ["GDB_145e"],
+    "KILJAEDEN_IDS": ["GDB_145"],
+    "TARGET_SPELLS_COUNTER_CARDS": ["VAC_558"],
     "ABYSSAL_COUNTER_CARDS": [
       "TSC_924",
       "TSC_955",

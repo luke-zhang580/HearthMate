@@ -291,6 +291,30 @@
       "colossus": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "deathwing": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "friendlyAttacks": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "beastsSummoned": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "golakka": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "kiljaeden": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "targetSpells": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -2182,7 +2206,31 @@
     "myColossus": 243,
     "oppColossus": 244,
     "myColossusSynergy": false,
-    "oppColossusSynergy": true
+    "oppColossusSynergy": true,
+    "myDeathwing": 247,
+    "oppDeathwing": 248,
+    "myDeathwingSynergy": false,
+    "oppDeathwingSynergy": true,
+    "myFriendlyAttacks": 251,
+    "oppFriendlyAttacks": 252,
+    "myFriendlyAttacksSynergy": false,
+    "oppFriendlyAttacksSynergy": true,
+    "myBeastsSummoned": 255,
+    "oppBeastsSummoned": 256,
+    "myBeastsSummonedSynergy": false,
+    "oppBeastsSummonedSynergy": true,
+    "myGolakka": 259,
+    "oppGolakka": 260,
+    "myGolakkaSynergy": false,
+    "oppGolakkaSynergy": true,
+    "myKiljaeden": 263,
+    "oppKiljaeden": 264,
+    "myKiljaedenSynergy": false,
+    "oppKiljaedenSynergy": true,
+    "myTargetSpells": 267,
+    "oppTargetSpells": 268,
+    "myTargetSpellsSynergy": false,
+    "oppTargetSpellsSynergy": true
   },
   "effects": {
     "mine": [

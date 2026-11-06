@@ -109,7 +109,7 @@ mod tests {
         for id in SPECIAL_COUNTER_IDS {
             assert_eq!(SpecialCounterId::from_key(id.as_str()), Some(id));
         }
-        assert_eq!(SPECIAL_COUNTER_IDS.len(), 68);
+        assert_eq!(SPECIAL_COUNTER_IDS.len(), 74);
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
@@ -154,7 +154,7 @@ mod tests {
         }
         let out = sanitize_counter_modes(Some(&serde_json::Value::Object(old)))
             .expect("对象应产出模式表");
-        assert_eq!(out.len(), 68);
+        assert_eq!(out.len(), 74);
         let libram = out
             .get(&SpecialCounterId::LibramReduction)
             .expect("老键仍在");
@@ -176,6 +176,12 @@ mod tests {
             SpecialCounterId::Ysondre,
             SpecialCounterId::BigSpells,
             SpecialCounterId::Colossus,
+            SpecialCounterId::Deathwing,
+            SpecialCounterId::FriendlyAttacks,
+            SpecialCounterId::BeastsSummoned,
+            SpecialCounterId::Golakka,
+            SpecialCounterId::Kiljaeden,
+            SpecialCounterId::TargetSpells,
         ] {
             let row = out.get(&id).expect("新键已补齐");
             assert_eq!((row.mine, row.opp), (CounterVis::Auto, CounterVis::Auto));
@@ -228,7 +234,7 @@ mod tests {
                 .iter()
                 .filter(|id| counter_side_available(**id, CounterSide::Opp))
                 .count(),
-            65
+            71
         );
     }
 
@@ -237,7 +243,7 @@ mod tests {
     #[test]
     fn counter_tone_matches_special_counter_tone() {
         use super::{counter_tone, CounterBadgeTone as T};
-        let want: [(&str, T); 68] = [
+        let want: [(&str, T); 74] = [
             ("fatigue", T::Resource),
             ("died", T::Match),
             ("drawn", T::Match),
@@ -306,6 +312,12 @@ mod tests {
             ("ysondre", T::Card),
             ("bigSpells", T::Match),
             ("colossus", T::Card),
+            ("deathwing", T::Card),
+            ("friendlyAttacks", T::Match),
+            ("beastsSummoned", T::Tribe),
+            ("golakka", T::Card),
+            ("kiljaeden", T::Card),
+            ("targetSpells", T::Match),
         ];
         let got: Vec<(&str, T)> = SPECIAL_COUNTER_IDS
             .iter()
@@ -351,7 +363,7 @@ mod tests {
             "dragons": { "mine": "always", "opp": "bogus" }
         })))
         .expect("对象应产出模式表");
-        assert_eq!(out.len(), 68);
+        assert_eq!(out.len(), 74);
         let row = out
             .get(&SpecialCounterId::Dragons)
             .expect("dragons 必在表内");

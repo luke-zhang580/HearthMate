@@ -94,6 +94,12 @@ impl SpecialCounterId {
             C::Ysondre => "ysondre",
             C::BigSpells => "bigSpells",
             C::Colossus => "colossus",
+            C::Deathwing => "deathwing",
+            C::FriendlyAttacks => "friendlyAttacks",
+            C::BeastsSummoned => "beastsSummoned",
+            C::Golakka => "golakka",
+            C::Kiljaeden => "kiljaeden",
+            C::TargetSpells => "targetSpells",
         }
     }
 

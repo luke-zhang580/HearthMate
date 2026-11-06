@@ -128,10 +128,22 @@ pub enum SpecialCounterId {
     BigSpells,
     /// 本局施放的星灵法术数（HDT `ColossusCounter`，`card-support-questions.md` Q17）
     Colossus,
+    /// 死亡之翼减费：本侧奥卓克希昂附魔记的减费之和（HDT `DeathwingDiscount`，`card-support-questions.md` Q17）
+    Deathwing,
+    /// 本局友方角色攻击次数（HDT `FriendlyAttacksThisGameCounter`，`card-support-questions.md` Q17）
+    FriendlyAttacks,
+    /// 本局召唤的野兽数（HDT `BeastsSummonedThisGameCounter`，`card-support-questions.md` Q17）
+    BeastsSummoned,
+    /// 潜入葛拉卡的奖励增益（HDT `DiveTheGolakkaDepthsBuffCounter`，`card-support-questions.md` Q17）
+    Golakka,
+    /// 基尔加丹的传送门里恶魔累计获得的增益（HDT `KiljaedenCounter`，`card-support-questions.md` Q17）
+    Kiljaeden,
+    /// 本局对角色施放的法术数（HDT `SpellsPlayedInCharactersCounter`，`card-support-questions.md` Q17）
+    TargetSpells,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 68] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 74] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -202,6 +214,12 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 68] = {
         C::Ysondre,
         C::BigSpells,
         C::Colossus,
+        C::Deathwing,
+        C::FriendlyAttacks,
+        C::BeastsSummoned,
+        C::Golakka,
+        C::Kiljaeden,
+        C::TargetSpells,
     ]
 };
 

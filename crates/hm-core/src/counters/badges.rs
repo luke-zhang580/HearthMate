@@ -505,7 +505,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
         // :1128
         C::Combo => synergy_counter(
             x,
-            s.n(c.my_combo, c.opp_combo),
+            s.pick(c.my_combo, c.opp_combo)?,
             s.on(c.my_combo_synergy, c.opp_combo_synergy),
             plain,
         ),
@@ -775,6 +775,51 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             x,
             s.n_opt(c.my_colossus, c.opp_colossus),
             s.on(c.my_colossus_synergy, c.opp_colossus_synergy),
+            plain,
+        ),
+        // `card-support-questions.md` Q17：死亡之翼累计减了几费
+        C::Deathwing => card_counter(
+            x,
+            s.n_opt(c.my_deathwing, c.opp_deathwing),
+            s.on(c.my_deathwing_synergy, c.opp_deathwing_synergy),
+            |v| format!("-{v}"),
+        ),
+        // `card-support-questions.md` Q17：只在本侧有穆拉丁的奋战时自动显示
+        C::FriendlyAttacks => synergy_counter(
+            x,
+            s.n_opt(c.my_friendly_attacks, c.opp_friendly_attacks),
+            s.on(
+                c.my_friendly_attacks_synergy,
+                c.opp_friendly_attacks_synergy,
+            ),
+            plain,
+        ),
+        // `card-support-questions.md` Q17：只在本侧有荒野骑士 / 霜刃豹头领时自动显示
+        C::BeastsSummoned => synergy_counter(
+            x,
+            s.n_opt(c.my_beasts_summoned, c.opp_beasts_summoned),
+            s.on(c.my_beasts_summoned_synergy, c.opp_beasts_summoned_synergy),
+            plain,
+        ),
+        // `card-support-questions.md` Q17：此后召唤的鱼人获得 +n/+n
+        C::Golakka => card_counter(
+            x,
+            s.n_opt(c.my_golakka, c.opp_golakka),
+            s.on(c.my_golakka_synergy, c.opp_golakka_synergy),
+            |v| format!("+{v}/+{v}"),
+        ),
+        // `card-support-questions.md` Q17：传送门里的恶魔已累计获得 +n/+n
+        C::Kiljaeden => card_counter(
+            x,
+            s.n_opt(c.my_kiljaeden, c.opp_kiljaeden),
+            s.on(c.my_kiljaeden_synergy, c.opp_kiljaeden_synergy),
+            |v| format!("+{v}/+{v}"),
+        ),
+        // `card-support-questions.md` Q17：只在本侧有海上船歌时自动显示
+        C::TargetSpells => synergy_counter(
+            x,
+            s.n_opt(c.my_target_spells, c.opp_target_spells),
+            s.on(c.my_target_spells_synergy, c.opp_target_spells_synergy),
             plain,
         ),
     }
@@ -1449,13 +1494,15 @@ mod tests {
 
     /* ───────────── sharedModules.test.ts「IR-G3-02」 ───────────── */
 
-    /// IR-G3-02 ②：每个计数器恰好登记一条规格——全 Always、深渊诅咒有标签时，我方 57 枚按 id 表顺序一枚不缺，
+    /// IR-G3-02 ②：每个计数器恰好登记一条规格——全 Always、深渊诅咒有标签、连击有数时，我方 57 枚按 id 表顺序一枚不缺，
     /// 对手侧 54 枚（去掉单例与对手不可得的三项）。
     #[test]
     fn every_counter_id_has_exactly_one_badge_under_always() {
         let mut fx = Fx::new().all_always();
         fx.counters.my_abyssal_curse = Some(1);
         fx.counters.opp_abyssal_curse = Some(1);
+        fx.counters.my_combo = Some(0);
+        fx.counters.opp_combo = Some(0);
         let b = fx.badges();
         assert_eq!(ids(&b, MINE), SPECIAL_COUNTER_IDS);
         let want_opp: Vec<SpecialCounterId> = SPECIAL_COUNTER_IDS
@@ -1534,6 +1581,7 @@ mod tests {
         fx.counters.my_galakrond = 3;
         fx.counters.my_galakrond_synergy = Some(true);
         fx.counters.my_combo_synergy = Some(true);
+        fx.counters.my_combo = Some(0);
         fx.counters.my_board_atk = 5;
         fx.counters.my_max_resources = 4;
         fx.counters.my_class_played = 2;
@@ -1796,6 +1844,37 @@ mod tests {
         assert_eq!(mine_text(&b, C::BigSpells), "4");
     }
 
+    /// `card-support-questions.md` Q17 第 3 批：死亡之翼减费写“-n”，葛拉卡与基尔加丹写“+n/+n”；友方攻击、野兽进场、对角色施法只在本侧有对应卡时
+    /// 自动显示。连击在补充事实拿不准（缺省）时不显示（CDB-2）。
+    #[test]
+    fn q17_batch_three_badges() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new();
+        fx.counters.my_deathwing = Some(7);
+        fx.counters.opp_golakka = Some(2);
+        fx.counters.my_kiljaeden = Some(4);
+        fx.counters.my_friendly_attacks = Some(5);
+        fx.counters.my_beasts_summoned = Some(1);
+        fx.counters.my_target_spells = Some(3);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Deathwing), "-7");
+        let opp = find(&b, C::Golakka, OPP).expect("对手葛拉卡有增益");
+        assert_eq!(render(&opp.text, &[]), "+2/+2");
+        assert_eq!(mine_text(&b, C::Kiljaeden), "+4/+4");
+        for id in [C::FriendlyAttacks, C::BeastsSummoned, C::TargetSpells] {
+            assert!(find(&b, id, MINE).is_none(), "{id:?} 没有对应卡不自动显示");
+        }
+        fx.counters.my_friendly_attacks_synergy = Some(true);
+        fx.counters.my_combo = Some(2);
+        fx.counters.my_combo_synergy = Some(true);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::FriendlyAttacks), "5");
+        assert_eq!(mine_text(&b, C::Combo), "2");
+        fx.counters.my_combo = None;
+        let b = fx.badges();
+        assert!(find(&b, C::Combo, MINE).is_none(), "连击拿不准时不显示");
+    }
+
     /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
     /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
     #[test]
@@ -1896,7 +1975,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 68);
+        assert_eq!(s.counter_modes.len(), 74);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

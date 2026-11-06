@@ -1,11 +1,22 @@
-# 本轮：U-7 批——宿主侧 game_view / markers / opp_panel / overlay_stage / overlay_vm / replay / tracker opp / relative_pools、
-# 竞技场选秀视图与 Firestone 牌表，帧装配带 client_table（恒为 Unknown）。
-# 82 份 vm.json 只动两处：身材只知一侧时的写法（78 份）、对手手牌第 0 回合入手的标签（44 份），两者重叠 40 份。
-# 预览、候选、留牌格、标记、竞技场 stage、复盘报告、原型闸门、「下回合打不出」、样本不足标记：金标不变。
-# ── vm.json ──
-# U-7 3.5：随从攻 / 血只知一侧时只写知道的那侧（`5/`、`/2`），不再补 `?`
-changed:board.mine[*].atkHp
-changed:board.opp[*].atkHp
-# U7-C-04：对手手牌第 0 回合入手的牌统一成起手（`{kind: turn, round: 0}` → `{kind: start}`）
-changed:opp.hand[*].turnLabel.kind
-removed:opp.hand[*].turnLabel.round
+# 本轮：Q17 第 3 批——计数器 id 表追加 deathwing、friendlyAttacks、beastsSummoned、golakka、kiljaeden、targetSpells；
+# 连击计数遇到卡库事实未知的牌改为不出。CDB-2b（相对池回落卡面判休眠 / 免疫）不动金标。
+# counters/vectors.json 只在出厂与净化后的模式表里各多出这 6 键（按 auto 补齐）。
+# power 下 31 份 vm.json 只多出三类非 0 计数：myFriendlyAttacks 18 份、oppFriendlyAttacks 3 份、myBeastsSummoned 10 份、
+# oppBeastsSummoned 5 份、myTargetSpells 1 份；金标里没有对应的协同牌，徽章不变。
+counters added:defaultCounterModes.deathwing
+counters added:defaultCounterModes.friendlyAttacks
+counters added:defaultCounterModes.beastsSummoned
+counters added:defaultCounterModes.golakka
+counters added:defaultCounterModes.kiljaeden
+counters added:defaultCounterModes.targetSpells
+counters added:sanitizeCounterModes[*].out.deathwing
+counters added:sanitizeCounterModes[*].out.friendlyAttacks
+counters added:sanitizeCounterModes[*].out.beastsSummoned
+counters added:sanitizeCounterModes[*].out.golakka
+counters added:sanitizeCounterModes[*].out.kiljaeden
+counters added:sanitizeCounterModes[*].out.targetSpells
+added:counters.myFriendlyAttacks
+added:counters.oppFriendlyAttacks
+added:counters.myBeastsSummoned
+added:counters.oppBeastsSummoned
+added:counters.myTargetSpells

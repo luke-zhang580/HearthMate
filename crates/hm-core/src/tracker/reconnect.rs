@@ -104,6 +104,8 @@ pub struct ReconnectHistory {
     pub opp_class_played: i64,
     pub my_hero_attacks: i64,
     pub opp_hero_attacks: i64,
+    pub my_friendly_attacks: i64,
+    pub opp_friendly_attacks: i64,
     pub my_damage_on_turn: i64,
     pub opp_damage_on_turn: i64,
     pub my_shuffled: i64,
@@ -117,6 +119,8 @@ pub struct ReconnectHistory {
     pub opp_dragons_summoned: i64,
     pub my_pirates_summoned: i64,
     pub opp_pirates_summoned: i64,
+    pub my_beasts_summoned: i64,
+    pub opp_beasts_summoned: i64,
     pub my_treants: i64,
     pub opp_treants: i64,
     pub my_earthen_golems: i64,
@@ -248,6 +252,8 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         opp_class_played: cs.opp_class_played,
         my_hero_attacks: cs.my_hero_attacks,
         opp_hero_attacks: cs.opp_hero_attacks,
+        my_friendly_attacks: cs.my_friendly_attacks,
+        opp_friendly_attacks: cs.opp_friendly_attacks,
         my_damage_on_turn: cs.my_damage_on_turn,
         opp_damage_on_turn: cs.opp_damage_on_turn,
         my_shuffled: cs.my_shuffled,
@@ -261,6 +267,8 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         opp_dragons_summoned: cs.opp_dragons_summoned,
         my_pirates_summoned: cs.my_pirates_summoned,
         opp_pirates_summoned: cs.opp_pirates_summoned,
+        my_beasts_summoned: cs.my_beasts_summoned,
+        opp_beasts_summoned: cs.opp_beasts_summoned,
         my_treants: cs.my_treants,
         opp_treants: cs.opp_treants,
         my_earthen_golems: cs.my_earthen_golems,
@@ -336,6 +344,8 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.opp_class_played = h.opp_class_played;
     cs.my_hero_attacks = h.my_hero_attacks;
     cs.opp_hero_attacks = h.opp_hero_attacks;
+    cs.my_friendly_attacks = h.my_friendly_attacks;
+    cs.opp_friendly_attacks = h.opp_friendly_attacks;
     cs.my_damage_on_turn = h.my_damage_on_turn;
     cs.opp_damage_on_turn = h.opp_damage_on_turn;
     cs.my_shuffled = h.my_shuffled;
@@ -349,6 +359,8 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.opp_dragons_summoned = h.opp_dragons_summoned;
     cs.my_pirates_summoned = h.my_pirates_summoned;
     cs.opp_pirates_summoned = h.opp_pirates_summoned;
+    cs.my_beasts_summoned = h.my_beasts_summoned;
+    cs.opp_beasts_summoned = h.opp_beasts_summoned;
     cs.my_treants = h.my_treants;
     cs.opp_treants = h.opp_treants;
     cs.my_earthen_golems = h.my_earthen_golems;
@@ -628,6 +640,7 @@ mod tests {
             opp_locations_used: _, my_discovers: _, my_elemental_streak: _,
             opp_elemental_streak: _, my_dragons_summoned: _, opp_dragons_summoned: _,
             my_pirates_summoned: _, opp_pirates_summoned: _, my_treants: _, opp_treants: _,
+            my_friendly_attacks: _, opp_friendly_attacks: _, my_beasts_summoned: _, opp_beasts_summoned: _,
             my_earthen_golems: _, opp_earthen_golems: _, my_spell_mana: _, opp_spell_mana: _,
             my_watch_posts_summoned: _, opp_watch_posts_summoned: _,
             my_deathrattle_summons: _, opp_deathrattle_summons: _, my_minion_mana: _, opp_minion_mana: _,
@@ -668,7 +681,8 @@ mod tests {
             corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
             cthun_body: _, cthun_maw: _, cthun_heart: _, script_data_num1: _,
-            script_data_num2: _, abyssal_curse_latest: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
+            script_data_num2: _, abyssal_curse_latest: _, deathwing_discounts: _, golakka_buff: _,
+            kiljaeden_buff: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
             titan_used3: _, titan_used4: _, herald: _, cthun_abilities: _, assembled: _, forged_entities: _, turns_in_hand: _, ench_parent: _,
             ench_cards: _, effects: _, quest_tag_cache: _, secret_classes: _, secret_locked: _,
             fatigue: _,

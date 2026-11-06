@@ -80,8 +80,8 @@ fn factory_values_keep_the_product_decisions() {
     assert_eq!(rs["showDiscover"], Value::from(false));
     assert_eq!(
         rs["counterModes"].as_object().expect("对象").len(),
-        68,
-        "机制计数器 68 项（含奥秘触发、克苏恩技能、亡语召唤、随从耗蓝与 Q17 前两批的 7 项）"
+        74,
+        "机制计数器 74 项（含奥秘触发、克苏恩技能、亡语召唤、随从耗蓝与 Q17 前三批的 13 项）"
     );
     assert!(
         rs["counterModes"]

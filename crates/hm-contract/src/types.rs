@@ -1194,9 +1194,11 @@ contract! {
         pub my_spells_played_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_spells_played_synergy: Option<bool>,
-        /// 本局连击牌
-        pub my_combo: i64,
-        pub opp_combo: i64,
+        /// 本局连击牌（打出过补充事实未知、卡面又没有连击的牌时缺省：它可能另带连击，CDB-2）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_combo: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_combo: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub my_combo_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1539,6 +1541,60 @@ contract! {
         pub my_colossus_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_colossus_synergy: Option<bool>,
+        /// 死亡之翼减费：本侧奥卓克希昂附魔 `CATA_497e` 记的减费之和（没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_deathwing: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_deathwing: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_deathwing_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_deathwing_synergy: Option<bool>,
+        /// 本局友方角色（英雄与随从）的攻击次数（穆拉丁的奋战；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_friendly_attacks: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_friendly_attacks: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_friendly_attacks_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_friendly_attacks_synergy: Option<bool>,
+        /// 本局进场的野兽数，含召唤（荒野骑士 / 霜刃豹头领；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_beasts_summoned: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_beasts_summoned: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_beasts_summoned_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_beasts_summoned_synergy: Option<bool>,
+        /// 潜入葛拉卡的奖励：此后召唤的鱼人获得的攻击力与生命值（没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_golakka: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_golakka: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_golakka_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_golakka_synergy: Option<bool>,
+        /// 基尔加丹的传送门：恶魔已累计获得的攻击力与生命值（没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_kiljaeden: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_kiljaeden: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_kiljaeden_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_kiljaeden_synergy: Option<bool>,
+        /// 本局成功对角色施放的法术数（海上船歌；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_target_spells: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_target_spells: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_target_spells_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_target_spells_synergy: Option<bool>,
     }
 }
 

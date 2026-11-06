@@ -526,6 +526,47 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::text("(?i)protoss spells you cast"),
             );
+            // `card-support-questions.md` Q17 第 3 批：死亡之翼减费 / 友方攻击 / 野兽进场 / 葛拉卡 / 基尔加丹 / 对角色施法（HDT 同名计数器）
+            push(
+                "DEATHWING_DISCOUNT_ENCHANTMENTS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^ultraxion heralded$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "DEATHWING_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::name_or_text("(?i)deathwing"),
+            );
+            push(
+                "FRIENDLY_ATTACKS_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)each time a friendly character attacked"),
+            );
+            push(
+                "BEASTS_SUMMONED_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text(r"(?i)each beast you.ve\s+summoned"),
+            );
+            push(
+                "GOLAKKA_IDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^dive the golakka depths$").with_types(&["SPELL"]),
+            );
+            push(
+                "KILJAEDEN_PORTAL_IDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^kil.jaeden.s portal$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "KILJAEDEN_IDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^kil.jaeden$").with_types(&["MINION"]),
+            );
+            push(
+                "TARGET_SPELLS_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)spell you.ve cast on characters"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -572,7 +613,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 61] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 69] = [$($key,)*];
     };
 }
 
@@ -702,6 +743,22 @@ counter_tables! {
     protoss_spell_ids => "PROTOSS_SPELL_IDS",
     /// 星灵法术计数的激活牌：巨像。（`card-support-questions.md` Q17）
     colossus_counter_cards => "COLOSSUS_COUNTER_CARDS",
+    /// 奥卓克希昂的减费附魔（每张记的就是那一次减的费）。（`card-support-questions.md` Q17）
+    deathwing_discount_enchantments => "DEATHWING_DISCOUNT_ENCHANTMENTS",
+    /// 死亡之翼减费的激活牌：灭世者死亡之翼与奥卓克希昂。（`card-support-questions.md` Q17）
+    deathwing_counter_cards => "DEATHWING_COUNTER_CARDS",
+    /// 友方攻击计数的激活牌：穆拉丁的奋战。（`card-support-questions.md` Q17）
+    friendly_attacks_counter_cards => "FRIENDLY_ATTACKS_COUNTER_CARDS",
+    /// 野兽进场计数的激活牌：两张荒野骑士与霜刃豹头领。（`card-support-questions.md` Q17）
+    beasts_summoned_counter_cards => "BEASTS_SUMMONED_COUNTER_CARDS",
+    /// 潜入葛拉卡（任务实体本身记增益，自身即协同）。（`card-support-questions.md` Q17）
+    golakka_ids => "GOLAKKA_IDS",
+    /// 基尔加丹的传送门附魔（记恶魔累计获得的增益）。（`card-support-questions.md` Q17）
+    kiljaeden_portal_ids => "KILJAEDEN_PORTAL_IDS",
+    /// 基尔加丹（传送门计数的激活牌）。（`card-support-questions.md` Q17）
+    kiljaeden_ids => "KILJAEDEN_IDS",
+    /// 对角色施法计数的激活牌：海上船歌。（`card-support-questions.md` Q17）
+    target_spells_counter_cards => "TARGET_SPELLS_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

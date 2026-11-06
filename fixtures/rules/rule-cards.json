@@ -96,6 +96,17 @@
       "text": "Get 3 random cards (from your opponent's class) ."
     },
     {
+      "id": "AT_041",
+      "name": "Knight of the Wild",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "DRUID",
+      "rarity": "RARE",
+      "set": "TGT",
+      "collectible": true,
+      "text": "Costs (1) less for each Beast you've summoned this game."
+    },
+    {
       "id": "AT_044",
       "name": "Mulch",
       "type": "SPELL",
@@ -589,6 +600,23 @@
       "set": "ALTERAC_VALLEY",
       "collectible": true,
       "text": "At the end of your turn, cast another spell from your deck. Lasts 3 turns."
+    },
+    {
+      "id": "AV_291",
+      "name": "Frostsaber Matriarch",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "DRUID",
+      "mechanics": [
+        "TAUNT"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "rarity": "EPIC",
+      "set": "ALTERAC_VALLEY",
+      "collectible": true,
+      "text": "Taunt . Costs (1) less for each Beast you've summoned this game."
     },
     {
       "id": "AV_309",
@@ -4995,6 +5023,15 @@
       "text": "Battlecry: Herald {0}. Reduce Deathwing's Cost by ({1}). ( Herald to improve!)"
     },
     {
+      "id": "CATA_497e",
+      "name": "Ultraxion Heralded",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "set": "CATACLYSM",
+      "text": "Reduced Cost."
+    },
+    {
       "id": "CATA_499",
       "name": "Disposable Acolytes",
       "type": "SPELL",
@@ -5161,6 +5198,18 @@
       "set": "CATACLYSM",
       "collectible": true,
       "text": "Taunt Battlecry: Herald {0}."
+    },
+    {
+      "id": "CATA_568",
+      "name": "Muradin's Last Stand",
+      "type": "SPELL",
+      "cost": 9,
+      "cardClass": "SHAMAN",
+      "spellSchool": "NATURE",
+      "rarity": "RARE",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Draw 2 cards. Costs (1) less for each time a friendly character attacked this game."
     },
     {
       "id": "CATA_569",
@@ -14776,6 +14825,32 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Costs (1) less for each time a card was drawn, played, or destroyed. Battlecry: Destroy all other minions."
+    },
+    {
+      "id": "GDB_145",
+      "name": "Kil'jaeden",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "DEMON"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Replace your deck with an endless portal of Demons. Each turn, they gain an additional +2/+2."
+    },
+    {
+      "id": "GDB_145e",
+      "name": "Kil'jaeden's Portal",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "set": "SPACE",
+      "text": "Your deck is replaced with an endless portal of Demons. Each turn they gain and additional +2/+2."
     },
     {
       "id": "GDB_227",
@@ -24917,6 +24992,21 @@
       "text": "Rush Kindred: Costs (2) less."
     },
     {
+      "id": "TLC_426",
+      "name": "Dive the Golakka Depths",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "QUEST",
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "THE_LOST_CITY",
+      "collectible": true,
+      "text": "Repeatable Quest: Summon 6 Murlocs. Reward: Murlocs you summon gain +1/+1."
+    },
+    {
       "id": "TLC_427",
       "name": "Rockskipper",
       "type": "MINION",
@@ -29995,6 +30085,17 @@
       "text": "Summon a 0/4 Entrée for your opponent. When it dies, summon a minion from your deck."
     },
     {
+      "id": "VAC_558",
+      "name": "Sea Shanty",
+      "type": "SPELL",
+      "cost": 10,
+      "cardClass": "PALADIN",
+      "rarity": "EPIC",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Summon three 5/5 Pirates. Costs (1) less for each spell you've cast on characters this game."
+    },
+    {
       "id": "VAC_700",
       "name": "Snatch and Grab",
       "type": "SPELL",
@@ -30542,6 +30643,17 @@
       "set": "THE_BARRENS",
       "collectible": true,
       "text": "Battlecry: Draw a spell. If it's a Frost spell, summon two 1/1 Elementals that Freeze ."
+    },
+    {
+      "id": "WON_003",
+      "name": "Knight of the Wild",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "DRUID",
+      "rarity": "RARE",
+      "set": "WONDERS",
+      "collectible": true,
+      "text": "Costs (1) less for each Beast you've summoned this game."
     },
     {
       "id": "WON_010",

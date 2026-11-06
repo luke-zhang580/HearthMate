@@ -282,6 +282,30 @@
     "colossus": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "deathwing": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "friendlyAttacks": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "beastsSummoned": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "golakka": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "kiljaeden": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "targetSpells": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,

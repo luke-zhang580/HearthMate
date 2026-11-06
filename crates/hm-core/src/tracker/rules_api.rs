@@ -311,6 +311,14 @@ pub enum CounterTable {
     BigSpellsCounterCards,
     ProtossSpellIds,
     ColossusCounterCards,
+    DeathwingDiscountEnchantments,
+    DeathwingCounterCards,
+    FriendlyAttacksCounterCards,
+    BeastsSummonedCounterCards,
+    GolakkaIds,
+    KiljaedenPortalIds,
+    KiljaedenIds,
+    TargetSpellsCounterCards,
 }
 
 impl CounterTable {
@@ -383,12 +391,20 @@ impl CounterTable {
             T::BigSpellsCounterCards => "BIG_SPELLS_COUNTER_CARDS",
             T::ProtossSpellIds => "PROTOSS_SPELL_IDS",
             T::ColossusCounterCards => "COLOSSUS_COUNTER_CARDS",
+            T::DeathwingDiscountEnchantments => "DEATHWING_DISCOUNT_ENCHANTMENTS",
+            T::DeathwingCounterCards => "DEATHWING_COUNTER_CARDS",
+            T::FriendlyAttacksCounterCards => "FRIENDLY_ATTACKS_COUNTER_CARDS",
+            T::BeastsSummonedCounterCards => "BEASTS_SUMMONED_COUNTER_CARDS",
+            T::GolakkaIds => "GOLAKKA_IDS",
+            T::KiljaedenPortalIds => "KILJAEDEN_PORTAL_IDS",
+            T::KiljaedenIds => "KILJAEDEN_IDS",
+            T::TargetSpellsCounterCards => "TARGET_SPELLS_COUNTER_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 61] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 69] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -452,6 +468,14 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 61] = {
         T::BigSpellsCounterCards,
         T::ProtossSpellIds,
         T::ColossusCounterCards,
+        T::DeathwingDiscountEnchantments,
+        T::DeathwingCounterCards,
+        T::FriendlyAttacksCounterCards,
+        T::BeastsSummonedCounterCards,
+        T::GolakkaIds,
+        T::KiljaedenPortalIds,
+        T::KiljaedenIds,
+        T::TargetSpellsCounterCards,
     ]
 };
 
