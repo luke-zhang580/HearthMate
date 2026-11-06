@@ -318,9 +318,14 @@ mod tests {
     }
 
     impl HttpClient for InspectingHttp<'_> {
-        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        fn fetch_response_limited_with_progress(
+            &self,
+            req: &HttpRequest,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<HttpResponse, HttpError> {
             lock(&self.frames).push(self.service.frame_view());
-            self.inner.fetch_bytes_limited(req)
+            self.inner
+                .fetch_response_limited_with_progress(req, progress)
         }
     }
 
@@ -417,15 +422,16 @@ mod tests {
     }
 
     impl HttpClient for PanicsMidBody<'_> {
-        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
-            self.inner.fetch_bytes_limited(req)
-        }
-
         fn fetch_response_limited_with_progress(
             &self,
-            _req: &HttpRequest,
+            req: &HttpRequest,
             progress: &mut dyn FnMut(u64, Option<u64>),
         ) -> Result<HttpResponse, HttpError> {
+            if req.url == snapshot::HSJSON_LATEST_INDEX_URL {
+                return self
+                    .inner
+                    .fetch_response_limited_with_progress(req, progress);
+            }
             progress(512, Some(4096));
             self.service.take_progress_dirty();
             panic!("传输层缺陷");

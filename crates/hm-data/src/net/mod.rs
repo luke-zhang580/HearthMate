@@ -6,7 +6,8 @@
 //! 代理规则全是可单测的纯函数；取数失败的类型 [`HttpError`] 也定义在那里。
 //!
 //! [`http_client`]（`HttpClient` trait 与 reqwest 实现）
-//! 提供 `fetch_bytes_limited(req) -> Result<Vec<u8>, HttpError>`，
+//! 提供 `fetch_bytes_limited(req) -> Result<Vec<u8>, HttpError>` 等取数方法（实现方只实现带进度、
+//! 保留 304 的 `fetch_response_limited_with_progress`，其余方法默认转调它），
 //! 含 `StubHttpClient` / `OfflineHttpClient`，真实传输在 `reqwest-client` feature 后。
 //!
 //! **两者的分工（集成时定案）**：[`policy`] 是唯一的策略来源，[`http_client`] 只管传输。

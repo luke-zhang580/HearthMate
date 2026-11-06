@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::clock::Clock;
-use crate::net::http_client::{HttpClient, HttpError, HttpRequest};
+use crate::net::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use crate::sync::lock;
 
 /// 一次请求的观测结果。
@@ -359,31 +359,11 @@ impl HttpClient for HealthTrackingHttpClient {
         &self,
         req: &HttpRequest,
         progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<super::http_client::HttpResponse, HttpError> {
+    ) -> Result<HttpResponse, HttpError> {
         let planned = self.health.planned(req);
         let out = self
             .inner
             .fetch_response_limited_with_progress(&planned, progress);
-        self.health.record(NetSample::of_result(&out));
-        out
-    }
-
-    fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
-        let planned = self.health.planned(req);
-        let out = self.inner.fetch_bytes_limited(&planned);
-        self.health.record(NetSample::of_result(&out));
-        out
-    }
-
-    fn fetch_bytes_limited_with_progress(
-        &self,
-        req: &HttpRequest,
-        progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<Vec<u8>, HttpError> {
-        let planned = self.health.planned(req);
-        let out = self
-            .inner
-            .fetch_bytes_limited_with_progress(&planned, progress);
         self.health.record(NetSample::of_result(&out));
         out
     }
@@ -568,13 +548,18 @@ mod tests {
     }
 
     impl HttpClient for Scripted {
-        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        fn fetch_response_limited_with_progress(
+            &self,
+            req: &HttpRequest,
+            _progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<HttpResponse, HttpError> {
             self.seen.lock().expect("锁").push(req.clone());
             self.results
                 .lock()
                 .expect("锁")
                 .pop_front()
                 .unwrap_or(Err(HttpError::Status(404)))
+                .map(HttpResponse::ok)
         }
     }
 

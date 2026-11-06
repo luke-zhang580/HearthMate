@@ -175,35 +175,39 @@ impl HttpRequest {
 /// 受限取数。全部实现都必须遵守 `max_bytes` 与 `redirect` 口径。
 ///
 /// 阻塞调用：见模块头「为什么是阻塞接口」。
+///
+/// 只有 [`HttpClient::fetch_response_limited_with_progress`] 必须实现，其余方法都默认转调它：包一层的实现
+/// 只覆盖这一个，条件请求的 304 与 validator、读体进度就都原样传下去。
 pub trait HttpClient: Send + Sync + std::fmt::Debug {
-    /// 取原始字节（TS 的 `fetchBytesLimited`）。
+    /// 取数并报告读体进度；条件请求的 304 连同 validator 原样返回，不当失败。
     ///
     /// # Errors
     /// 见 [`HttpError`]。重试已在实现内部按 `max_attempts` 完成，返回的是最后一次失败。
-    fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError>;
+    fn fetch_response_limited_with_progress(
+        &self,
+        req: &HttpRequest,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<HttpResponse, HttpError>;
 
-    /// 取原始字节并报告读体进度。默认实现对测试桩/离线实现保持兼容，只在完成时报告一次；
-    /// 生产 reqwest 实现会按流式分块报告。
+    /// 取原始字节并报告读体进度；304 等非 2xx 一律按 [`HttpError::Status`] 失败。
+    ///
+    /// # Errors
+    /// 同 [`HttpClient::fetch_response_limited_with_progress`]，另加非 2xx 状态。
     fn fetch_bytes_limited_with_progress(
         &self,
         req: &HttpRequest,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Vec<u8>, HttpError> {
-        progress(0, None);
-        let bytes = self.fetch_bytes_limited(req)?;
-        let len = bytes.len() as u64;
-        progress(len, Some(len));
-        Ok(bytes)
+        self.fetch_response_limited_with_progress(req, progress)
+            .and_then(HttpResponse::into_bytes)
     }
 
-    /// 条件取数保留响应状态与 validator；普通字节调用仍把 304 视为无正文错误。
-    fn fetch_response_limited_with_progress(
-        &self,
-        req: &HttpRequest,
-        progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<HttpResponse, HttpError> {
-        self.fetch_bytes_limited_with_progress(req, progress)
-            .map(HttpResponse::ok)
+    /// 取原始字节（TS 的 `fetchBytesLimited`）。
+    ///
+    /// # Errors
+    /// 同 [`HttpClient::fetch_bytes_limited_with_progress`]。
+    fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        self.fetch_bytes_limited_with_progress(req, &mut |_, _| {})
     }
 
     /// 取 JSON（TS 的 `fetchJsonLimited`）。默认实现 = 取字节 + `serde_json` 解析。
@@ -236,7 +240,6 @@ impl HttpResponse {
         }
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "reqwest-client"))]
     fn into_bytes(self) -> Result<Vec<u8>, HttpError> {
         if (200..300).contains(&self.status) {
             Ok(self.body)
@@ -341,11 +344,6 @@ impl StubHttpClient {
 
 #[cfg(any(test, feature = "test-support"))]
 impl HttpClient for StubHttpClient {
-    fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
-        self.fetch_response_limited_with_progress(req, &mut |_, _| {})
-            .and_then(HttpResponse::into_bytes)
-    }
-
     fn fetch_response_limited_with_progress(
         &self,
         req: &HttpRequest,
@@ -384,7 +382,11 @@ impl HttpClient for StubHttpClient {
 pub struct OfflineHttpClient;
 
 impl HttpClient for OfflineHttpClient {
-    fn fetch_bytes_limited(&self, _req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+    fn fetch_response_limited_with_progress(
+        &self,
+        _req: &HttpRequest,
+        _progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<HttpResponse, HttpError> {
         Err(HttpError::Network("offline".into()))
     }
 }
@@ -626,19 +628,6 @@ mod reqwest_client {
     }
 
     impl HttpClient for ReqwestHttpClient {
-        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
-            self.fetch_bytes_limited_with_progress(req, &mut |_, _| {})
-        }
-
-        fn fetch_bytes_limited_with_progress(
-            &self,
-            req: &HttpRequest,
-            progress: &mut dyn FnMut(u64, Option<u64>),
-        ) -> Result<Vec<u8>, HttpError> {
-            self.fetch_response_limited_with_progress(req, progress)
-                .and_then(HttpResponse::into_bytes)
-        }
-
         fn fetch_response_limited_with_progress(
             &self,
             req: &HttpRequest,
@@ -974,6 +963,72 @@ mod tests {
             stub.fetch_bytes_limited(&req),
             Err(HttpError::Status(404))
         ));
+    }
+
+    /// 只实现必选方法的装饰器。
+    #[derive(Debug)]
+    struct Passthrough<'a>(&'a dyn HttpClient);
+
+    impl HttpClient for Passthrough<'_> {
+        fn fetch_response_limited_with_progress(
+            &self,
+            req: &HttpRequest,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<HttpResponse, HttpError> {
+            self.0.fetch_response_limited_with_progress(req, progress)
+        }
+    }
+
+    /// 装饰器只实现必选方法：条件头传到里层，304 与 validator 原样回来；里层报的读体进度原样到达；
+    /// 简单方法经默认实现同样走装饰器。
+    #[test]
+    fn decorator_with_only_the_required_method_keeps_conditional_replies_and_progress() {
+        let stub = StubHttpClient::new();
+        stub.route_response(
+            "https://x/cards",
+            HttpResponse {
+                status: 304,
+                body: Vec::new(),
+                etag: Some("\"v2\"".into()),
+                last_modified: Some("Sat, 07 Nov 2026 00:00:00 GMT".into()),
+            },
+        );
+        stub.route_bytes("https://x/body", vec![7; 5]);
+        let decorated = Passthrough(&stub);
+        let conditional = HttpRequest::new("https://x/cards", 16, Duration::from_secs(1))
+            .with_header("If-None-Match", "\"v1\"");
+
+        let reply = decorated
+            .fetch_response_limited_with_progress(&conditional, &mut |_, _| {})
+            .expect("304 不算失败");
+        assert_eq!(reply.status, 304);
+        assert_eq!(reply.etag.as_deref(), Some("\"v2\""));
+        assert_eq!(
+            reply.last_modified.as_deref(),
+            Some("Sat, 07 Nov 2026 00:00:00 GMT")
+        );
+        assert_eq!(
+            stub.last_request("https://x/cards")
+                .expect("到了里层")
+                .headers,
+            conditional.headers
+        );
+
+        let mut seen = Vec::new();
+        let body = decorated
+            .fetch_bytes_limited_with_progress(
+                &HttpRequest::new("https://x/body", 16, Duration::from_secs(1)),
+                &mut |received, total| seen.push((received, total)),
+            )
+            .expect("正文");
+        assert_eq!(body, vec![7; 5]);
+        assert_eq!(seen, [(5, Some(5))], "进度是里层报的");
+
+        assert!(matches!(
+            decorated.fetch_bytes_limited(&conditional),
+            Err(HttpError::Status(304))
+        ));
+        assert_eq!(stub.call_count("https://x/cards"), 2);
     }
 
     #[test]

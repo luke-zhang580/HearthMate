@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use hm_data::cards::related::fetch_related_from_blizzard;
-use hm_data::net::http_client::{HttpClient, HttpError, HttpRequest};
+use hm_data::net::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use hm_data::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE;
 
 use crate::jscompat::node;
@@ -16,7 +16,11 @@ use crate::jscompat::node;
 struct SavedPages(PathBuf);
 
 impl HttpClient for SavedPages {
-    fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+    fn fetch_response_limited_with_progress(
+        &self,
+        req: &HttpRequest,
+        _progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<HttpResponse, HttpError> {
         let page = req
             .url
             .rsplit_once("&page=")
@@ -34,10 +38,12 @@ impl HttpClient for SavedPages {
             });
         }
         // PowerShell 保存的 UTF-8 响应可能带 BOM。
-        Ok(bytes
-            .strip_prefix(&[0xef, 0xbb, 0xbf])
-            .unwrap_or(&bytes)
-            .to_vec())
+        Ok(HttpResponse::ok(
+            bytes
+                .strip_prefix(&[0xef, 0xbb, 0xbf])
+                .unwrap_or(&bytes)
+                .to_vec(),
+        ))
     }
 }
 

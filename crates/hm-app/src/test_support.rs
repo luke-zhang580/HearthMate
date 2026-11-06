@@ -106,7 +106,7 @@ mod gated {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc, Condvar, Mutex};
 
-    use hm_data::net::http_client::{HttpClient, HttpError, HttpRequest};
+    use hm_data::net::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 
     type Responder = Box<dyn Fn(&HttpRequest) -> Result<Vec<u8>, HttpError> + Send + Sync>;
 
@@ -167,7 +167,11 @@ mod gated {
     }
 
     impl HttpClient for GatedHttp {
-        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        fn fetch_response_limited_with_progress(
+            &self,
+            req: &HttpRequest,
+            _progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<HttpResponse, HttpError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_in_flight.fetch_max(now, Ordering::SeqCst);
@@ -185,7 +189,7 @@ mod gated {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
             drop(open);
-            let out = (self.respond)(req);
+            let out = (self.respond)(req).map(HttpResponse::ok);
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
             out
         }

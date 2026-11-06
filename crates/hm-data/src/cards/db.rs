@@ -4341,7 +4341,11 @@ mod tests {
     }
 
     impl HttpClient for SequencedIndex {
-        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        fn fetch_response_limited_with_progress(
+            &self,
+            req: &HttpRequest,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<crate::net::http_client::HttpResponse, HttpError> {
             if req.url == snapshot::HSJSON_LATEST_INDEX_URL {
                 let mut bodies = self.bodies.lock().expect("lock");
                 let body = if bodies.len() > 1 {
@@ -4349,9 +4353,12 @@ mod tests {
                 } else {
                     bodies.front().cloned()
                 };
-                return body.map(String::into_bytes).ok_or(HttpError::Status(404));
+                return body
+                    .map(|b| crate::net::http_client::HttpResponse::ok(b.into_bytes()))
+                    .ok_or(HttpError::Status(404));
             }
-            self.stub.fetch_bytes_limited(req)
+            self.stub
+                .fetch_response_limited_with_progress(req, progress)
         }
     }
 
@@ -4407,7 +4414,11 @@ mod tests {
     }
 
     impl HttpClient for DeadNet {
-        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+        fn fetch_response_limited_with_progress(
+            &self,
+            req: &HttpRequest,
+            _progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<crate::net::http_client::HttpResponse, HttpError> {
             self.seen.lock().expect("lock").push(req.clone());
             Err(HttpError::Network(
                 "error sending request for url (https://api.hearthstonejson.com/v1/latest/)".into(),
@@ -4764,10 +4775,6 @@ mod tests {
     struct Conditional(StubHttpClient);
 
     impl HttpClient for Conditional {
-        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
-            self.0.fetch_bytes_limited(req)
-        }
-
         fn fetch_response_limited_with_progress(
             &self,
             req: &HttpRequest,

@@ -10,7 +10,7 @@ use hm_data::cards::cn_official::{
     cn_cards_search_body, parse_cn_cards_page, CnCardsFallback, CN_CARDS_PAGE_SIZE,
     CN_CARD_IMAGE_HOSTS,
 };
-use hm_data::net::http_client::{HttpClient, HttpError, HttpMethod, HttpRequest};
+use hm_data::net::http_client::{HttpClient, HttpError, HttpMethod, HttpRequest, HttpResponse};
 use hm_data::net::sources::DataSourceBases;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -31,11 +31,16 @@ impl Routes {
 }
 
 impl HttpClient for Routes {
-    fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+    fn fetch_response_limited_with_progress(
+        &self,
+        req: &HttpRequest,
+        _progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<HttpResponse, HttpError> {
         self.seen.lock().expect("请求记录").push(req.clone());
         self.bodies
             .get(&req.url)
             .cloned()
+            .map(HttpResponse::ok)
             .ok_or(HttpError::Status(404))
     }
 }
