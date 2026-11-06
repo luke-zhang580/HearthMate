@@ -254,6 +254,45 @@ fn unregistered_sideboard_owner_lists_nothing() {
     assert!(t.dynamic_related("M_2").is_none());
 }
 
+/// Q16：范达尔·鹿盔只说牌库里的抉择牌受影响，不是减费也不是加成（界面标题“受影响的牌”）。
+#[test]
+fn fandral_lists_choose_one_cards_in_the_deck_as_affected() {
+    let mut cards = deck_cards();
+    cards.push(with_mechanic(
+        card("CO_1", 970, "抉择牌", 2, "SPELL"),
+        "CHOOSE_ONE",
+    ));
+    let mut t = Tracker::new(Box::new(tiny_db(cards)))
+        .with_rules(Box::new(repo_rules()))
+        .with_deckstring(Box::new(HmDeckstring))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    start(&mut t);
+    import_deck(&mut t, &[(970, 2), (101, 2)]);
+    let vm = t.dynamic_related("OG_044").expect("应出受影响的牌");
+    assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+    assert_eq!(vm.affect_kind, None);
+    assert_eq!(names(&vm), vec!["CO_1"]);
+}
+
+/// Q16：蒸汽清洁器摧毁牌库里不在起始套牌的牌。列出已知的洗入牌；身份隐藏的洗入牌确定也在其中，
+/// 按背面朝上计数。
+#[test]
+fn steamcleaner_lists_shuffled_in_cards_and_counts_hidden_ones() {
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(101, 2)]);
+    t.cs.created.insert("S_2".into(), 1);
+    let vm = t.dynamic_related("REV_946").expect("应出受影响的牌");
+    assert_eq!(vm.affect_kind, None);
+    assert_eq!(names(&vm), vec!["S_2"]);
+    assert_eq!(vm.unknown_count, None);
+    t.cs.created.insert("?".into(), 1);
+    let vm = t
+        .dynamic_related("REV_946")
+        .expect("隐藏的洗入牌确定受影响");
+    assert_eq!(vm.unknown_count, Some(1));
+}
+
 /// U-7：菲兹尔打出前的快照预览，手牌里有身份为空的实体时整块不出，不把少掉的列表当成完整快照。
 #[test]
 fn fizzle_preview_hides_while_a_hand_card_is_unknown() {

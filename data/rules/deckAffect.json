@@ -114,7 +114,10 @@
     "ETC_417": {"affect": "buff", "source": "deck", "type": "MINION"},
     "ETC_085t4": {"affect": "buff", "source": "deck", "type": "MINION"},
     "GDB_852": {"affect": "costReduce", "source": "deck", "type": "SPELL"},
-    "EDR_844": {"affect": "costReduce", "source": "deck", "type": "MINION", "race": "DRAGON"}
+    "EDR_844": {"affect": "costReduce", "source": "deck", "type": "MINION", "race": "DRAGON"},
+    "OG_044": {"source": "deck", "mechanic": "CHOOSE_ONE"},
+    "TOY_809": {"source": "deck", "ids": ["BE_146", "CATA_480", "END_011", "GDB_140", "JAIL_327", "LEG_TTN_908", "TIME_700", "TOY_808", "TTN_851", "TTN_854", "TTN_908", "VAC_922", "WW_341"]},
+    "REV_946": {"source": "deck", "notInInitialDeck": true}
   },
   "playerEffects": {
     "AT_086e": {

@@ -375,10 +375,10 @@ pub fn resolve_deck_affect_related(
         if !cards.is_empty() {
             return Some(Some(DeckAffectRelated {
                 kind: DynamicRelatedKind::Affected,
-                affect_kind: Some(rule.affect),
+                affect_kind: rule.affect,
                 cards,
                 unknown_count: None,
-                pool_source: hand_affect_pool_source(rule.affect),
+                pool_source: rule.affect.and_then(hand_affect_pool_source),
             }));
         }
         if let Some(draw) = draw_filter.filter(|_| has_imported_deck) {
@@ -398,7 +398,7 @@ pub fn resolve_deck_affect_related(
         }
         return Some(Some(DeckAffectRelated {
             kind: DynamicRelatedKind::Drawpool,
-            affect_kind: affect.map(|a| a.affect),
+            affect_kind: affect.and_then(|a| a.affect),
             cards: remaining_draw(draw),
             unknown_count: None,
             pool_source: None,
@@ -414,7 +414,7 @@ pub fn resolve_deck_affect_related(
         }
         return Some(Some(DeckAffectRelated {
             kind: DynamicRelatedKind::Affected,
-            affect_kind: Some(rule.affect),
+            affect_kind: rule.affect,
             cards,
             unknown_count: None,
             pool_source: None,

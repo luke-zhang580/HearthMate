@@ -491,8 +491,9 @@ mod tests {
         assert_eq!(rules.gen_pool().manual().len(), 464);
         assert_eq!(rules.oracles().rules().len(), 10);
         // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）；
-        // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）
-        assert_eq!(rules.deck_affect().rules().len(), 28);
+        // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）；
+        // Q16 不分减费 / 加成的“受影响的牌”3 条（→ 31）
+        assert_eq!(rules.deck_affect().rules().len(), 31);
         // IR-A2-06-r1 / r2：「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
         assert_eq!(
             rules.deck_affect().copied_from_opponent_creators().len(),

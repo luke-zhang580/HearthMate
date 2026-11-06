@@ -409,10 +409,12 @@ impl Tracker {
             if !cards.is_empty() {
                 return Some(Some(DeckAffectRelated {
                     kind: DynamicRelatedKind::Affected,
-                    affect_kind: Some(hand.affect),
+                    affect_kind: hand.affect,
                     cards,
                     unknown_count: None,
-                    pool_source: super::related::hand_affect_pool_source(hand.affect),
+                    pool_source: hand
+                        .affect
+                        .and_then(super::related::hand_affect_pool_source),
                 }));
             }
             if draw.is_none() {
@@ -444,7 +446,7 @@ impl Tracker {
             },
             affect_kind: rule
                 .filter(|r| r.source == DeckAffectSource::Deck)
-                .map(|r| r.affect),
+                .and_then(|r| r.affect),
             cards,
             unknown_count: None,
             pool_source: None,
@@ -512,25 +514,25 @@ impl Tracker {
             return hit;
         }
         let hidden = self.cs.created.get("?").copied().unwrap_or(0);
-        let created_only = draw.is_some_and(|f| {
-            f.not_in_initial_deck == Some(true)
-                && DrawPoolFilter {
-                    not_in_initial_deck: None,
-                    ..f.clone()
-                } == DrawPoolFilter::default()
-        });
-        let deck_rule = rule.is_some_and(|r| r.source == DeckAffectSource::Deck);
+        let deck_rule = rule.filter(|r| r.source == DeckAffectSource::Deck);
+        let created_only = draw
+            .or_else(|| deck_rule.map(|r| &r.filter))
+            .is_some_and(|f| {
+                f.not_in_initial_deck == Some(true)
+                    && DrawPoolFilter {
+                        not_in_initial_deck: None,
+                        ..f.clone()
+                    } == DrawPoolFilter::default()
+            });
         hit.map(|r| {
             r.and_then(|mut r| {
-                if r.kind != DynamicRelatedKind::Drawpool && !deck_rule {
+                if r.kind != DynamicRelatedKind::Drawpool && deck_rule.is_none() {
                     return Some(r);
                 }
-                (r.kind == DynamicRelatedKind::Drawpool && created_only && unknown == hidden).then(
-                    || {
-                        r.unknown_count = Some(hidden);
-                        r
-                    },
-                )
+                (created_only && unknown == hidden).then(|| {
+                    r.unknown_count = Some(hidden);
+                    r
+                })
             })
         })
     }

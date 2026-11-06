@@ -19502,6 +19502,19 @@
       "text": "At the end of your turn, put a minion from your deck into the battlefield."
     },
     {
+      "id": "OG_044",
+      "name": "Fandral Staghelm",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DRUID",
+      "mechanics": ["AURA"],
+      "referencedTags": ["CHOOSE_ONE"],
+      "rarity": "LEGENDARY",
+      "set": "OG",
+      "collectible": true,
+      "text": "Your Choose One cards and powers have both effects combined."
+    },
+    {
       "id": "OG_045",
       "name": "Infest",
       "type": "SPELL",
@@ -20737,6 +20750,19 @@
       "set": "REVENDRETH",
       "collectible": true,
       "text": "Battlecry: Discover a Secret from another class."
+    },
+    {
+      "id": "REV_946",
+      "name": "Steamcleaner",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["MECHANICAL"],
+      "rarity": "RARE",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Battlecry: Destroy ALL cards in both players' decks that didn't start there."
     },
     {
       "id": "REV_947",
@@ -26374,6 +26400,18 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "At the end of your turn, summon a random 6-Cost minion. Lasts 3 turns."
+    },
+    {
+      "id": "TOY_809",
+      "name": "Cardboard Golem",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Battlecry: Increase the duration of Auras in your hand, deck, and battlefield by 1."
     },
     {
       "id": "TOY_812",

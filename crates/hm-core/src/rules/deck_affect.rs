@@ -77,7 +77,9 @@ pub enum DeckAffectSource {
 /// 两头都错。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeckAffectRule {
-    pub affect: AffectKind,
+    /// 缺省 = 只说这些牌受影响，不是减费也不是加成（如范达尔·鹿盔、纸板魔像、蒸汽清洁器）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affect: Option<AffectKind>,
     pub source: DeckAffectSource,
     /// 非本人牌库起始牌：发现 / 生成 / 偷取 / 复制。
     /// 例：`LOOT_537` 魔网操控者「如果你的手牌中有你的套牌之外的牌，则这些牌的
@@ -383,7 +385,9 @@ impl DeckAffectTables {
                 // 卡文必须真在改费用 / 加身材（IR-A2-03：`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
                 // 这类 TS 继承的错条目只查类型照样过）；`double` 对应「属性值翻倍」（`DEEP_036`）
                 Some(RuleExpect {
-                    text_pattern: Some(r"(?i)cost|\+\d+/\+\d+|give|double".to_owned()),
+                    text_pattern: Some(
+                        r"(?i)cost|\+\d+/\+\d+|give|double|both effects|duration|destroy".to_owned(),
+                    ),
                     ..RuleExpect::types(&["MINION", "SPELL", "WEAPON"])
                 }),
                 None,
@@ -573,7 +577,7 @@ mod tests {
             "race": "DRAGON"
         }))
         .expect("应能反序列化");
-        assert_eq!(rule.affect, AffectKind::CostReduce);
+        assert_eq!(rule.affect, Some(AffectKind::CostReduce));
         assert_eq!(rule.source, DeckAffectSource::Deck);
         assert_eq!(rule.filter.card_type.as_deref(), Some("MINION"));
         assert_eq!(rule.filter.race.as_deref(), Some("DRAGON"));
