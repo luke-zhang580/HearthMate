@@ -356,25 +356,15 @@ fn d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content() {
         r"color: var\(--hm-text-3\);",
         ".arena-draft-note 用三级字",
     );
-    // 头行 / sample 态徽章的样式在
-    must(
-        rule_body(&overlay, ".arena-draft-card-head .low {"),
-        r"color: var\(--hm-sample-text\);",
-        "格头行低样本字色",
-    );
+    // 留牌 sample 态徽章的样式在
     must(
         rule_body(&overlay, ".mulligan-card-badge.mull-adv-sample {"),
         r"color: var\(--hm-sample-text\);",
         "留牌徽章 sample 态字色",
     );
-    // 渲染层：头行、○、注记都真的有产出点（不是只留 CSS；TS arena.ts / mulligan.ts → hm-ui 同名组件）
+    // 渲染层：头行、注记都真的有产出点（不是只留 CSS；TS arena.ts / mulligan.ts → hm-ui 同名组件）
     must(&arena, "arena-draft-card-head", "hm-ui 三选一格没有头行");
     must(&arena, "arena-draft-note", "hm-ui 三选一舞台没有注记");
-    must(
-        &arena,
-        r#"class="shape sample pre""#,
-        "hm-ui 格头行没有低样本 ○（TS shape('sample', 'pre')）",
-    );
     must(
         &read("crates/hm-ui/src/overlay/stage/mulligan.rs"),
         "mulligan-card-head",

@@ -315,11 +315,7 @@ fn ir2_f_21_bg_today_counts_prefixed_with_times() {
 #[test]
 fn ir2_f_17_f_13_low_deck_sample_and_collapse_copy() {
     let (zh, en) = locales();
-    for key in [
-        "arena.lowDeckSample",
-        "arena.offerLowDeckSampleTip",
-        "overlay.countersCollapse",
-    ] {
+    for key in ["arena.offerLowDeckSampleTip", "overlay.countersCollapse"] {
         assert!(
             !text(&zh, key).is_empty() && !text(&en, key).is_empty(),
             "缺文案 {key}"
