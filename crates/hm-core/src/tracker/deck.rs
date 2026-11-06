@@ -341,20 +341,21 @@ impl Tracker {
         let sideboards: Vec<SideboardGroupVM> = self
             .sideboards
             .iter()
-            // 并入牌库的备牌区（Beatrix）已在主列表里按条目记账，不再单列一组（B2-02）
+            // 并入牌库的备牌区（Beatrix）已在主列表里按条目记账，不再单列一组（B2-02）；
+            // 未登记的主人不知道备牌怎样离开备牌区，剩余拿不准，不出分组（U-7）
             .filter(|(owner_dbf, _)| {
-                !matches!(
+                matches!(
                     self.sideboard_kind_of(**owner_dbf),
-                    Some(SideboardKind::Merge { .. })
+                    Some(SideboardKind::Separate | SideboardKind::Attached)
                 )
             })
             .map(|(owner_dbf, card_map)| {
                 let owner = self.cards.get_by_dbf(*owner_dbf);
+                let kind = self.sideboard_kind_of(*owner_dbf);
                 // 模块是主人一部分（Zilliax）：剩余跟随主人在牌库里的剩余，不等「单独打出」（B2-18）
-                let follow_owner = (self.sideboard_kind_of(*owner_dbf)
-                    == Some(SideboardKind::Attached))
-                .then(|| self.deck.get(*owner_dbf).map(|e| e.remaining))
-                .flatten();
+                let follow_owner = (kind == Some(SideboardKind::Attached))
+                    .then(|| self.deck.get(*owner_dbf).map(|e| e.remaining))
+                    .flatten();
                 let mut sb_cards: Vec<CardVM> = card_map
                     .iter()
                     .map(|(dbf, count)| {
@@ -651,5 +652,82 @@ impl Tracker {
     #[must_use]
     pub fn entries(&self) -> &IndexMap<i64, super::model::DeckEntry> {
         self.deck.entries()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DeckstringCodec, DecodedDeck, SideboardCard};
+    use crate::test_support::scenario::{card, empty, played, ready};
+
+    struct FakeCodec(DecodedDeck);
+
+    impl DeckstringCodec for FakeCodec {
+        fn extract(&self, text: &str) -> Option<String> {
+            Some(text.to_owned())
+        }
+        fn decode(&self, _code: &str) -> Result<DecodedDeck, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn rules() -> crate::rules::RuleSet {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            "deckModel.json".to_owned(),
+            serde_json::json!({
+                "schema": crate::rules::deck_model::SCHEMA,
+                "sideboards": { "ETC_080": { "kind": "separate", "dbfId": 90749 } }
+            })
+            .to_string(),
+        );
+        crate::rules::RuleSet::from_texts(&texts)
+    }
+
+    fn groups(t: &crate::tracker::Tracker) -> Vec<(String, Vec<i64>)> {
+        t.deck_vm()
+            .expect("deck VM")
+            .sideboards
+            .iter()
+            .map(|g| {
+                (
+                    g.owner_card_id.clone(),
+                    g.cards.iter().map(|c| c.remaining).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn unregistered_sideboard_owner_has_no_group() {
+        let sideboard = |owner| SideboardCard {
+            card: 315,
+            owner,
+            count: 1,
+        };
+        let mut t = empty(vec![
+            card("A", 11, "MINION"),
+            card("ETC_080", 90749, "MINION"),
+            card("NEW_OWNER", 500, "MINION"),
+            card("CS2_029", 315, "SPELL"),
+        ])
+        .with_rules(Box::new(rules()));
+        t.deckstring = Box::new(FakeCodec(DecodedDeck {
+            heroes: vec![7],
+            cards: vec![(11, 27), (90749, 1), (500, 1), (315, 1)],
+            sideboards: vec![sideboard(90749), sideboard(500)],
+            format: 2,
+        }));
+        t.set_active_deck("code").expect("bind");
+        let mut t = ready(t);
+        let expected = vec![("ETC_080".to_owned(), vec![1])];
+        assert_eq!(groups(&t), expected);
+
+        t.feed_power_events(&[played(40, "CS2_029", 1, "PLAY")], false, true);
+        assert_eq!(
+            groups(&t),
+            expected,
+            "main-deck copy played: separate group untouched, unregistered owner still hidden"
+        );
     }
 }
