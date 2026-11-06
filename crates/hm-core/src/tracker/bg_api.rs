@@ -12,20 +12,19 @@
 //! | [`BgOps::track_bg_env_zone`] | `:1581 trackBgEnvZone` | `trackerCs.ts:260`（`bgEnvOpen()`：`bgMode` 或 GameType 未知） |
 //! | [`BgOps::apply_bg_tag`] | `:1669 applyBgTag` | `trackerCs.ts:566`（`bgMode` 时） |
 //! | [`BgOps::note_bg_dark_gift`] | `:1614 noteBgDarkGift` | `trackerCs.ts:742`（`onReveal`，**无闸门**） |
-//! | [`BgOps::begin_bg_board_snap`] | `:326 beginBgBoardSnap` | `tracker.ts:795`（我方回合结束）、`tracker.ts:955`（测试入口） |
-//! | [`BgOps::commit_bg_board_snap`] | `:553 commitBgBoardSnap` | `tracker.ts:799`、`tracker.ts:959`、`trackerCs.ts:652`（首攻冻结） |
 //! | [`BgOps::attach_bg_board_live`] | `:564 attachBgBoardLive` | `trackerCs.ts:411,431,496,842` |
 //! | [`BgOps::snapshot_my_combat_board`] | `:484 snapshotMyCombatBoard` | `tracker.ts:951`、`trackerCs.ts:435,651` |
 //! | [`BgOps::complete_frozen_duo_team_boards`] | `:766 completeFrozenDuoTeamBoards` | `tracker.ts:704`（TEAM_ID 晚到） |
 //! | [`BgOps::make_bg_board_card`] | `:366 makeBgBoardCard` | `trackerCs.ts:388,424,835,849` |
-//! | [`BgOps::looks_like_bg_hero`] | `:218 looksLikeBgHero` | `trackerCs.ts:822` |
-//! | [`BgOps::ensure_bg_hero`] | `:229 ensureBgHero` | `trackerCs.ts:823` |
 //! | [`BgOps::refresh_bg_triples_near`] | `:183 refreshBgTriplesNear` | `tracker.ts:800`、`trackerCs.ts:437,858` |
 //! | [`BgOps::note_bg_hp_curve`] | `:1428 noteBgHpCurve` | `tracker.ts:802` |
 //! | [`BgOps::is_bg_teammate`] | `:2062 isBgTeammate` | `tracker.ts:1053`（`resolveOppPid`） |
 //! | [`BgOps::bg_vm`] | `:1827 bgVM` | `tracker.ts:929`、`trackerMatch.ts:373` |
 //! | [`BgOps::bg_pool_vm`] | `:2012 bgPoolVM` | `tracker.ts:942` |
 //! | [`BgOps::on_bg_discover`] / [`BgOps::on_bg_discover_end`] | （Rust 新增，WP-4C） | `constructed.rs` 的 `on_discover` / `on_discover_end`（`bgMode` 时） |
+//!
+//! TS 里由构筑侧直接调的 `beginBgBoardSnap` / `commitBgBoardSnap` / `looksLikeBgHero` / `ensureBgHero`
+//! 在 Rust 侧由战棋包自己在回合、攻击与区移动的分支里调用（见 [`crate::bg::ops::BgOps`]），不进接缝。
 //!
 //! TS 的 `refreshBgSim` / `bgLiveSimBlockReason` / `bgManualSimExtras` 只服务战斗模拟，模拟**已定案不移植**
 //! （规格 §0.1 / ROADMAP R1）；D-5（2026-09-23）连同 `BgVM.sim*` 契约一并删除，trait 里不再有模拟入口。
@@ -91,8 +90,6 @@ impl std::fmt::Debug for BgCtx<'_> {
     }
 }
 
-impl<'a> BgCtx<'a> {}
-
 impl std::fmt::Debug for dyn BgOps {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("dyn BgOps")
@@ -140,24 +137,22 @@ pub trait BgOps: Send + Sync {
     /// `discoverEnd` 事件的战棋分支：选择窗口关闭（WP-4C）。缺省空操作。
     fn on_bg_discover_end(&mut self, _ctx: &mut BgCtx<'_>, _choice_id: Option<i64>) {}
 
-    /* ── 阵容快照生命周期 ── */
+    /* ── 阵容快照 ── */
 
-    fn begin_bg_board_snap(&mut self, ctx: &mut BgCtx<'_>);
-    fn commit_bg_board_snap(&mut self, ctx: &mut BgCtx<'_>);
     /// 收集中即时更新对手盘（模拟走防抖）。
     fn attach_bg_board_live(&mut self, ctx: &mut BgCtx<'_>);
     fn snapshot_my_combat_board(&mut self, ctx: &mut BgCtx<'_>);
     /// TEAM_ID 晚于首攻冻结盘时补齐 Duo 四盘。
     fn complete_frozen_duo_team_boards(&mut self, ctx: &mut BgCtx<'_>);
 
-    /* ── 卡面构造 / 英雄登记 ── */
+    /* ── 卡面构造 ── */
 
     /// 盘面卡组装（TS `makeBgBoardCard`）。
     ///
     /// **契约变更**：由 `&self` + [`BgReadCtx`] 改为 `&mut self` +
     /// [`BgCtx`]。实现方要读 `bg.bg_minion_combat` 里的战斗属性，并维护附魔反向索引
     /// （`ATTACHED` 表单局单调膨胀，每张卡全表扫是 O(n·m)）——前者要会话、后者要写缓存，
-    /// `&self` 两样都给不了。三处调用点（`trackerCs` 的换控 / 揭示 / Duo 补盘）
+    /// `&self` 两样都给不了。调用点（`trackerCs` 的换控 / 揭示 / Duo 补盘）
     /// 随之改走 `Tracker::with_bg_ctx`。
     fn make_bg_board_card(
         &mut self,
@@ -167,22 +162,6 @@ pub trait BgOps: Send + Sync {
         name: &str,
         cost: i64,
     ) -> BgBoardCardVM;
-
-    /// 纯字符串启发（TS 里不读任何会话状态）。
-    fn looks_like_bg_hero(&self, card_id: &str) -> bool;
-
-    /// 取（必要时新建）英雄条目。
-    ///
-    /// TS 返回 `BgHeroEntry | null` 并让调用方**写回** `hero.heroCardId`；
-    /// Rust 不能跨调用返回 `&mut`，改返回该条目在 `bg.heroes_bg` 里的键
-    /// （= entityId），调用方自行 `get_mut`。
-    fn ensure_bg_hero(
-        &mut self,
-        ctx: &mut BgCtx<'_>,
-        entity_id: i64,
-        card_id: &str,
-        player_id: i64,
-    ) -> Option<i64>;
 
     /* ── 派生状态 ── */
 
@@ -227,8 +206,6 @@ impl BgOps for NoBg {
     fn on_bg_reveal(&mut self, _ctx: &mut BgCtx<'_>, _ev: &PowerEvent) {}
     fn on_bg_player_tag(&mut self, _ctx: &mut BgCtx<'_>, _player_id: i64, _tag: &str, _value: i64) {
     }
-    fn begin_bg_board_snap(&mut self, _ctx: &mut BgCtx<'_>) {}
-    fn commit_bg_board_snap(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn attach_bg_board_live(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn snapshot_my_combat_board(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn complete_frozen_duo_team_boards(&mut self, _ctx: &mut BgCtx<'_>) {}
@@ -246,18 +223,6 @@ impl BgOps for NoBg {
             cost,
             ..BgBoardCardVM::default()
         }
-    }
-    fn looks_like_bg_hero(&self, _card_id: &str) -> bool {
-        false
-    }
-    fn ensure_bg_hero(
-        &mut self,
-        _ctx: &mut BgCtx<'_>,
-        _entity_id: i64,
-        _card_id: &str,
-        _player_id: i64,
-    ) -> Option<i64> {
-        None
     }
     fn refresh_bg_triples_near(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn note_bg_hp_curve(&mut self, _ctx: &mut BgCtx<'_>) {}

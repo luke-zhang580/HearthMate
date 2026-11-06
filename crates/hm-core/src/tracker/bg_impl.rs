@@ -27,7 +27,7 @@
 //! 规格 §0.1：不移植战斗模拟，也不引 JS 运行时。D-5（2026-09-23）起 trait 里不再有
 //! `refresh_bg_sim` / `bg_live_sim_block_reason`，`BgVM` 也不再有 `sim*` 字段。
 //!
-//! # 方法表（24 项）
+//! # 方法表
 //!
 //! | `bg_api::BgOps` | `bg::BgOps` | 备注 |
 //! | --- | --- | --- |
@@ -40,22 +40,20 @@
 //! | `on_bg_reveal` | [`BgOps::apply_bg_reveal`] | 借会话；tracker 不再自抄一份揭示分支 |
 //! | `on_bg_player_tag` | `BgOps::on_player_tag` | 借会话；B3-16 金币 / 下回合金币 / 血宝石 |
 //! | `on_bg_discover` / `on_bg_discover_end` | [`BgOps::note_bg_offer`] / [`BgOps::note_bg_offer_end`] | 借会话；WP-4C 饰品 / 黑暗赠礼选择 |
-//! | `begin_bg_board_snap` | [`BgOps::begin_bg_board_snap`] | 借会话 |
-//! | `commit_bg_board_snap` | [`BgOps::commit_bg_board_snap`] | 借会话 |
 //! | `attach_bg_board_live` | [`BgOps::attach_bg_board_live`] | 借会话 |
 //! | `snapshot_my_combat_board` | [`BgOps::snapshot_my_combat_board`] | 借会话 |
 //! | `complete_frozen_duo_team_boards` | [`BgOps::complete_frozen_duo_team_boards`] | 借会话 |
 //! | `make_bg_board_card` | [`BgOps::make_bg_board_card`] | 借会话（trait 已改 `&mut self`） |
-//! | `looks_like_bg_hero` | [`BgOps::looks_like_bg_hero`] | 纯字符串启发，不读会话 |
-//! | `ensure_bg_hero` | [`BgOps::ensure_bg_hero`] | 借会话；返回 `heroes_bg` 的键 |
 //! | `refresh_bg_triples_near` | [`BgOps::refresh_bg_triples_near`] | 借会话 |
+//! | `refresh_bg_pool_holding` | [`BgOps::rebuild_bg_pool_holding`] | 借会话；战斗阶段不重算 |
 //! | `note_bg_hp_curve` | [`BgOps::note_bg_hp_curve`] | 借会话 |
 //! | `is_bg_teammate` | [`is_bg_teammate_of`] | `&self`：直接读 `ctx.bg` |
 //! | `bg_vm` | [`BgOps::bg_vm`] | 借会话 |
 //! | `bg_pool_vm` | [`BgOps::bg_pool_vm`] | 借会话（池 VM 缓存归实现方） |
+//! | `bg_pool_identity` | [`BgOps::pool_vm_identity`] | 不借会话：身份记在实现方的池缓存上 |
 //! | `reset` | [`BgOps::reset_after_game`] | `Tracker::reset_bg` 换掉会话后调；这里连缓存一起作废 |
 //!
-//! `BgCtx::settings` 本 `impl` 不读：它在 `trackerBg.ts` 里也只被模拟分支用。
+//! `BgCtx` 的 `settings` 与 `catchup` 本 `impl` 都不读：`trackerBg.ts` 里只有模拟分支用它们，模拟不移植。
 
 use super::bg_api::{BgCtx, BgOps as TrackerBgOps, BgReadCtx};
 use super::session::ConstructedSession;
@@ -66,15 +64,8 @@ use crate::types::{BgBoardCardVM, BgPoolVM, BgVM};
 use crate::bg::ops::{is_bg_teammate_of, BgContext, BgOps};
 use crate::bg::session::BgSession;
 
-/// 构筑会话 + 卡库 → 战棋包的 [`BgContext`]。
-///
-/// 字段逐一对应 `BgContext` 文档表里的 `cs.*`；`catchup` 由调用方透传
-///（本包没有读它的地方，见 `BgContext::catchup` 的注释）。
-fn bg_context<'a>(
-    cs: &'a ConstructedSession,
-    cards: &'a dyn CardsDb,
-    catchup: bool,
-) -> BgContext<'a> {
+/// 构筑会话 + 卡库 → 战棋包的 [`BgContext`]（字段逐一对应 `BgContext` 文档表里的 `cs.*`）。
+fn bg_context<'a>(cs: &'a ConstructedSession, cards: &'a dyn CardsDb) -> BgContext<'a> {
     BgContext {
         cards,
         my_player_id: cs.my_player_id,
@@ -87,7 +78,6 @@ fn bg_context<'a>(
         ench_cards: &cs.ench_cards,
         script_data_num1: &cs.script_data_num1,
         script_data_num2: &cs.script_data_num2,
-        catchup,
     }
 }
 
@@ -95,13 +85,13 @@ fn bg_context<'a>(
 ///
 /// 两者是 [`BgCtx`] 的不同字段，借用检查器按字段区分，互不冲突。
 fn split<'a>(ctx: &'a mut BgCtx<'_>) -> (&'a mut BgSession, BgContext<'a>) {
-    let inner = bg_context(ctx.cs, ctx.cards, ctx.catchup);
+    let inner = bg_context(ctx.cs, ctx.cards);
     (ctx.bg, inner)
 }
 
 /// 只读接缝上下文 → 只读构筑上下文。
 fn read_context<'a>(ctx: &BgReadCtx<'a>) -> BgContext<'a> {
-    bg_context(ctx.cs, ctx.cards, false)
+    bg_context(ctx.cs, ctx.cards)
 }
 
 impl TrackerBgOps for BgOps {
@@ -184,17 +174,7 @@ impl TrackerBgOps for BgOps {
         self.with_session(session, |ops| BgOps::note_bg_offer_end(ops, choice_id));
     }
 
-    /* ── 阵容快照生命周期 ── */
-
-    fn begin_bg_board_snap(&mut self, ctx: &mut BgCtx<'_>) {
-        let (session, inner) = split(ctx);
-        self.with_session(session, |ops| BgOps::begin_bg_board_snap(ops, &inner));
-    }
-
-    fn commit_bg_board_snap(&mut self, ctx: &mut BgCtx<'_>) {
-        let (session, inner) = split(ctx);
-        self.with_session(session, |ops| BgOps::commit_bg_board_snap(ops, &inner));
-    }
+    /* ── 阵容快照 ── */
 
     fn attach_bg_board_live(&mut self, ctx: &mut BgCtx<'_>) {
         let (session, inner) = split(ctx);
@@ -213,7 +193,7 @@ impl TrackerBgOps for BgOps {
         });
     }
 
-    /* ── 卡面构造 / 英雄登记 ── */
+    /* ── 卡面构造 ── */
 
     fn make_bg_board_card(
         &mut self,
@@ -226,23 +206,6 @@ impl TrackerBgOps for BgOps {
         let (session, inner) = split(ctx);
         self.with_session(session, |ops| {
             BgOps::make_bg_board_card(ops, entity_id, card_id, name, cost, &inner)
-        })
-    }
-
-    fn looks_like_bg_hero(&self, card_id: &str) -> bool {
-        BgOps::looks_like_bg_hero(self, card_id)
-    }
-
-    fn ensure_bg_hero(
-        &mut self,
-        ctx: &mut BgCtx<'_>,
-        entity_id: i64,
-        card_id: &str,
-        player_id: i64,
-    ) -> Option<i64> {
-        let (session, inner) = split(ctx);
-        self.with_session(session, |ops| {
-            BgOps::ensure_bg_hero(ops, entity_id, card_id, player_id, &inner)
         })
     }
 

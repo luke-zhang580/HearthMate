@@ -213,24 +213,8 @@ pub struct EffectEntry {
     pub cooldown: Option<i64>,
 }
 
-// ───────────────────────── 战棋模型（已收口） ─────────────────────────
-//
-// 迁移时两个包并行，`trackerModel.ts` 的四个战棋结构在
-// `tracker::model` 与 [`crate::bg::session`] 里各翻译了一遍：字段同名，但
-// tracker 包把 `taunt` / `healthKnown` / `isNextOpponent` 这些 TS 侧的
-// `boolean | undefined` 写成了 `Option<bool>`，战棋包写成 `bool`（TS 的
-// `!!x` 读法，`undefined` 与 `false` 在全部读点同义）。两份定义会让
-// `BgSession` 变成两个互不兼容的类型，战棋实现因此接不上追踪器。
-//
-// 已统一到战棋包那份（它是 2.6k 行状态机的自用类型，且已由
-// `bg_vm` 金标 107/107 锁住），本模块只保留**再导出**。`BgHeroTrinket` 在
-// 战棋包叫 `BgTrinketRef`，这里保留旧名以免动 `tracker` 侧调用点。
-pub use crate::bg::session::{
-    BgBoardSnap, BgHeroEntry, BgMinionCombat, BgTrinketRef as BgHeroTrinket,
-};
-
-/// TS `BG_BOARDS_MAX`。
-pub const BG_BOARDS_MAX: usize = 6;
+// `trackerModel.ts` 的战棋结构（`BgHeroEntry` / `BgBoardSnap` / `BgMinionCombat` / `BG_BOARDS_MAX` 等）
+// 在 [`crate::bg::session`]，不在本模块。
 
 /// TS `MAX_PENDING`：localPlayer 未解析时的事件环形缓冲上限。
 pub const MAX_PENDING: usize = 4000;

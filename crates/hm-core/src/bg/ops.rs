@@ -75,11 +75,6 @@ pub struct BgContext<'a> {
     pub ench_cards: &'a IndexMap<i64, String>,
     pub script_data_num1: &'a IndexMap<i64, i64>,
     pub script_data_num2: &'a IndexMap<i64, i64>,
-    /// 冷启动追赶重放中。
-    ///
-    /// TS 侧唯一的消费者是 `refreshBgSim`（追赶期把模拟压成一次防抖），模拟不移植（D-5 已删）后
-    /// 本包没有读它的地方；字段保留给日后「追赶期跳过高开销组装」当现成的开关。
-    pub catchup: bool,
 }
 
 impl fmt::Debug for BgContext<'_> {
@@ -91,7 +86,6 @@ impl fmt::Debug for BgContext<'_> {
             .field("in_game", &self.in_game)
             .field("my_hand", &self.my_hand.len())
             .field("ench_parent", &self.ench_parent.len())
-            .field("catchup", &self.catchup)
             .finish_non_exhaustive()
     }
 }
@@ -782,15 +776,6 @@ impl BgOps {
                 cost: card.map_or(0, |c| c.cost),
             },
         );
-    }
-
-    /// cardId 是否像战棋英雄（TS `BgOps.looksLikeBgHero`，被 `trackerCs` 直接调用）。
-    ///
-    /// 判定本身无状态，实现在 [`crate::bg::session::looks_like_bg_hero`]；这里保留实例方法，
-    /// 好让 `impl BgOps for …`（`tracker::bg_impl`）与 TS 的公开面逐条对上。
-    #[must_use]
-    pub fn looks_like_bg_hero(&self, card_id: &str) -> bool {
-        looks_like_bg_hero(card_id)
     }
 
     /// 该 pid 是不是酒馆座位（Bob 的控制者）。
@@ -2261,15 +2246,6 @@ impl BgOps {
         snapshot_bg_hp(&mut self.session.bg_hp_curve, point, BG_HP_CURVE_MAX);
     }
 
-    /// pid 是否与我同队（TS `isBgTeammate`）。
-    ///
-    /// 本体是自由函数 [`is_bg_teammate_of`]：`tracker::bg_impl` 在 `&self`
-    /// 路径（`Tracker::resolve_opp_pid`）上拿不到出借中的会话，必须按 `&BgSession` 调。
-    #[must_use]
-    pub fn is_bg_teammate(&self, pid: i64, ctx: &BgContext<'_>) -> bool {
-        is_bg_teammate_of(&self.session, pid, ctx)
-    }
-
     /* ═════════════════════ VM ═════════════════════ */
 
     /// 战棋面板 VM（TS `bgVM`）；非战棋局 `None`。
@@ -2762,7 +2738,6 @@ mod tests {
                 ench_cards: &self.ench_cards,
                 script_data_num1: &self.empty_i64,
                 script_data_num2: &self.empty_i64,
-                catchup: false,
             }
         }
     }
