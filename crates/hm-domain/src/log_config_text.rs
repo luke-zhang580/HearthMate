@@ -5,6 +5,8 @@
 //! `%LOCALAPPDATA%` 与会话日志目录的探测、落进 `Ctx` 的那一半留在 hm-app。`hm_app::log_config::…`
 //! 原路径经 `pub use` 不变；TS 对位表见 hm-app `log_config.rs` 头注释。
 
+use hm_core::jsfmt::{js_trim, js_trim_start};
+
 /// 炉石日志大小上限键（`[Log]` 节）。用户裁定上限 1 G；单位按 KB 写，1 G = 1048576。
 ///
 /// 注意：键名 `FileSizeLimit.Int` 与单位（KB）来自社区通行写法，仓库内无确证（全仓此前无此键），
@@ -75,18 +77,6 @@ pub const LOG_CONFIG_NO_LOCALAPPDATA: &str = "LOCALAPPDATA unavailable";
 #[must_use]
 pub fn clip_log_config_error(message: &str, max: usize) -> String {
     message.chars().take(max).collect()
-}
-
-/// JS `String.prototype.trim`：比 Rust `str::trim` 多剥 U+FEFF（B1-12）。
-///
-/// 带 BOM 的文件首行是 `\u{feff}[Power]`：Rust 的 `trim` 不剥 BOM，section 头认不出，
-/// 文件尾就会再追加一份同名 section（TS 那边 `trim()` 剥掉了，不会重复）。
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-}
-
-fn js_trim_start(s: &str) -> &str {
-    s.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 
 /// `log.config` 读进来时的编码（B1-12）：写回保持原样，改动只落在我们补的 ASCII 行上。
@@ -200,6 +190,8 @@ pub fn edit_log_config_text(text: &str) -> (String, bool) {
     let mut lines: Vec<ConfigLine> = Vec::with_capacity(raw_lines.len());
     let mut section: Option<String> = None;
     for raw in raw_lines {
+        // 不能用 `str::trim`：它不剥 U+FEFF，带 BOM 的首行 `\u{feff}[Power]` 认不出 section 头，
+        // 文件尾会再补一份同名 section
         let s = js_trim(raw);
         if let Some(name) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
             if !name.is_empty() {
@@ -646,6 +638,17 @@ mod tests {
             verbose > power_start && verbose < decks_start,
             "Verbose 必须插在 Power 段内"
         );
+    }
+
+    /// 行首尾空白按 JS `trim`（TS `line.trim()`）：U+FEFF 照剥，BOM 打头的 `[Power]` 仍是 section 头；U+0085 不是 JS
+    /// 空白，`\u{85}[Power]` 不算 section 头，同 TS 在文件尾另补一段 `[Power]`。
+    #[test]
+    fn section_headers_trim_like_js() {
+        let power = "LogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n";
+        let (out, _) = edit_log_config_text(&format!("\u{feff}[Power]\n{power}"));
+        assert_eq!(out.matches("[Power]").count(), 1, "{out}");
+        let (out, _) = edit_log_config_text(&format!("\u{85}[Power]\n{power}"));
+        assert_eq!(out.matches("[Power]").count(), 2, "{out}");
     }
 
     #[test]

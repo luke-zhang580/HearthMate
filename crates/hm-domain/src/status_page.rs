@@ -27,6 +27,7 @@
 use std::sync::LazyLock;
 
 use hm_core::jsfmt::js_to_fixed;
+pub use hm_core::jsfmt::js_trim;
 use hm_core::types::{
     CardsDbRelatedError, CardsDbStatus, CardsDbVM, CatchupPhase, GameVM, HotkeyFailureReason,
     HotkeyRegisterFailure, HsVM, HsWindowMode, IngestIssue, IngestIssueKind, MemReaderVM,
@@ -305,11 +306,6 @@ fn diagnostics_act() -> StatusActionVM {
 
 fn local_time(ms: i64) -> UiText {
     UiText::localized(UiTextFormat::LocalTime, ms as f64)
-}
-
-/// JS `String.prototype.trim`（多认一个 U+FEFF，`char::is_whitespace` 不含它）。
-pub fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 
 /// TS `tipRaw(sel, raw)` 的「原文」半边（`app.ts`）：去掉首尾空白，空串不补。是否已含在 `.v` 文案里
@@ -3252,6 +3248,26 @@ mod tests {
         assert_eq!(r("  HTTP 503  "), "HTTP 503");
         assert_eq!(r("宿主已本地化的原因"), "宿主已本地化的原因");
         assert_eq!(r("   "), "");
+    }
+
+    /// 宿主错误原文去首尾空白按 JS `trim`（TS `raw.trim()`）：U+FEFF 照剥；U+0085 不是 JS 空白，留在短因与悬停原文里，
+    /// 只有它的串也算有值。
+    #[test]
+    fn raw_error_text_trims_like_js() {
+        let r = |raw: &str| render(&user_err(raw));
+        assert_eq!(
+            r("\u{feff} 宿主已本地化的原因 \u{3000}"),
+            "宿主已本地化的原因"
+        );
+        assert_eq!(
+            r("\u{85}宿主已本地化的原因\u{85}"),
+            "\u{85}宿主已本地化的原因\u{85}"
+        );
+        assert_eq!(tip_of(Some("\u{85}")), Some(UiText::raw("\u{85}")));
+        assert_eq!(
+            shown_err(Some("\u{85}")).as_ref().map(render).as_deref(),
+            Some("\u{85}")
+        );
     }
 
     /// U12：`user_err_toast` 只把兜底的「（悬停查看详情）」换成 toast 口径的 `err.kind.otherToast`，短因 / 原样分支同 `user_err`。

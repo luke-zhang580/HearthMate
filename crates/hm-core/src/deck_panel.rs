@@ -47,7 +47,7 @@ use serde_json::Value;
 use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
 use crate::game_turn::game_round;
 use crate::game_type::is_battlegrounds_duo;
-use crate::jsfmt::js_to_fixed;
+use crate::jsfmt::{format_mm_ss, js_number_to_string, js_round, js_to_fixed};
 use crate::types::{
     AppState, CardVM, CloudConstructedVM, CloudSource, CoinPlay, DeckKnownCardVM, DeckKnownSource,
     DeckPosition, DeckPositionNamed, DeckVM, GameVM, HsVM, MetaStatEntry, MetaStatSource,
@@ -452,7 +452,7 @@ pub(crate) fn note_kind(
 
 /// TS `overlayMetaNum`：整数原样，否则四舍五入到一位小数（JS `String(n)` 的最短写法）。
 fn meta_num(n: f64) -> String {
-    ((n * 10.0).round() / 10.0).to_string()
+    js_number_to_string(js_round(n * 10.0) / 10.0)
 }
 
 /// 云统计来源句（TS `metaSampleSuffix` 的云统计段）：命中单一原型且不是聚合表时说原型与命中张数，否则说切片。
@@ -898,17 +898,6 @@ fn turn_no(game: &GameVM) -> Option<UiText> {
     let has_result = game.result.as_deref().is_some_and(|r| !r.is_empty());
     (!has_result && game.in_game && game.turn > 0)
         .then(|| UiText::with_vars("overlay.turn", [("n", num(game_round(game.turn)))]))
-}
-
-/// TS `formatMmSs`：`m:ss`，满小时 `h:mm:ss`；负数按 0。
-fn format_mm_ss(total_sec: f64) -> String {
-    let sec = total_sec.floor().max(0.0) as i64;
-    let (h, m, s) = (sec / 3600, (sec % 3600) / 60, sec % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
 }
 
 /// 计数变量（宿主已定稿的整数，原样插值）。
@@ -1811,14 +1800,10 @@ mod tests {
         assert_eq!(session_bg_bucket(None, None), None);
     }
 
-    /// overlayCounters「formatMmSs」与「thinkLineShouldShow」：开了计时、有对局或结算、且不是局外双 0。
+    /// overlayCounters「thinkLineShouldShow」：开了计时、有对局或结算、且不是局外双 0。「formatMmSs」的逐值用例在
+    /// hm-contract `jsfmt::tests`。
     #[test]
     fn think_line_gate_and_mm_ss() {
-        assert_eq!(format_mm_ss(0.0), "0:00");
-        assert_eq!(format_mm_ss(65.0), "1:05");
-        assert_eq!(format_mm_ss(-3.0), "0:00");
-        assert_eq!(format_mm_ss(3600.0), "1:00:00");
-        assert_eq!(format_mm_ss(3661.0), "1:01:01");
         let game = |in_game: bool, result: Option<&str>, my: f64| GameVM {
             in_game,
             result: result.map(str::to_string),
@@ -1836,6 +1821,11 @@ mod tests {
         assert_eq!(
             think(&game(false, Some("LOST"), 30.0), true).as_deref(),
             Some("思考 0:30 / 0:00")
+        );
+        assert_eq!(
+            think(&game(true, None, f64::INFINITY), true).as_deref(),
+            Some("思考 0:00 / 0:00"),
+            "非有限秒数按 0"
         );
     }
 
@@ -1897,6 +1887,8 @@ mod tests {
         assert_eq!(meta_num(12.0), "12");
         assert_eq!(meta_num(12.34), "12.3");
         assert_eq!(meta_num(48.25), "48.3");
+        // `Math.round` 半数朝 +∞，`String(-0)` 写 0，≥ 1e21 写指数
+        assert_eq!([-0.25, -0.04, 1e21].map(meta_num), ["-0.2", "0", "1e+21"]);
         assert_eq!(
             format_draw_pct(0.0625),
             "6.3%",
