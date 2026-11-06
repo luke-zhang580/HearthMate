@@ -213,7 +213,8 @@ pub fn setting_kind(key: &str) -> Option<SettingKind> {
 /// 越界的**有限数** clamp 进范围而非拒绝：拒绝会静默回退默认值、丢掉用户 / 磁盘意图；
 /// NaN / Infinity / 非数值仍整体丢弃（类型错误没有可挽救的意图）。
 pub const SETTING_NUM_RANGES: &[(&str, f64, f64, bool)] = &[
-    ("overlayScale", 0.7, 1.6, false),
+    // 上限 1.4：再大两侧面板合计遮住 1080p 客户区四成以上
+    ("overlayScale", 0.7, 1.4, false),
     ("overlayOpacity", 0.4, 1.0, false),
     ("overlayFontScale", 0.85, 1.3, false),
     // 上下限与 hm-ui 悬浮层提示音夹取同源（hm-contract 常量）
@@ -1407,6 +1408,15 @@ mod tests {
         // 非有限数整体丢弃
         assert!(clamp_setting_num("overlayScale", &json!("x")).is_none());
         assert!(patch(json!({"overlayScale": null})).is_empty());
+        // 旧上限 1.6 存下的值读盘、写入时都钳到 1.4
+        assert_eq!(
+            sanitize_stored_settings(&json!({"overlayScale": 1.6}))["overlayScale"],
+            json!(1.4)
+        );
+        assert_eq!(
+            patch(json!({"overlayScale": 1.5}))["overlayScale"],
+            json!(1.4)
+        );
     }
 
     /// 回合提示音量的上下限单一来源在 hm-contract（hm-ui 悬浮层提示音夹取引用同一对常量）；值本身不变（0.1 / 1）。

@@ -234,7 +234,8 @@ fn numeric_controls_take_ranges_from_setting_num_ranges() {
         ("skinBgMask", 0.3, 0.9, 0.05),
         ("skinBgBlur", 0.0, 20.0, 1.0),
         ("overlayOpacity", 0.4, 1.0, 0.02),
-        ("overlayScale", 0.7, 1.6, 0.05),
+        // 用户 2026-11-06 裁定：上限 1.6 → 1.4，不再与 TS 原值一致
+        ("overlayScale", 0.7, 1.4, 0.05),
         ("overlayFontScale", 0.85, 1.3, 0.05),
         ("turnSoundVolume", 0.1, 1.0, 0.05),
         ("httpOverlayPort", 1024.0, 65535.0, 1.0),
