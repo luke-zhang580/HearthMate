@@ -378,16 +378,27 @@ fn write_diagnostics_payload(
     state: &Value,
 ) -> std::io::Result<Vec<String>> {
     let mut files = Vec::new();
+    // 收不进来的日志列在 environment.txt 末尾：拿到诊断包的人知道缺了哪份、为什么缺
+    let mut missing = Vec::new();
     for (source, name) in logs {
         // B4-13：按字节读、有损解码——日志尾行被截在多字节字符中间（进程被杀 / 正在写）时，
         // 旧实现 `read_to_string` 整份跳过，诊断包里偏偏缺了出事那份日志（TS 是二进制复制）
-        let Ok(bytes) = std::fs::read(source) else {
-            continue;
+        let bytes = match std::fs::read(source) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                tracing::warn!("[diag] 日志 {name} 读不出，诊断包里缺这一份：{e}");
+                missing.push(format!("{name}（读取失败：{e}）"));
+                continue;
+            }
         };
         let text = String::from_utf8_lossy(&bytes);
         let safe = crate::logging::redact_log_text(&text);
-        if std::fs::write(out_dir.join(name), safe).is_ok() {
-            files.push(name.clone());
+        match std::fs::write(out_dir.join(name), safe) {
+            Ok(()) => files.push(name.clone()),
+            Err(e) => {
+                tracing::warn!("[diag] 日志 {name} 写不进诊断包：{e}");
+                missing.push(format!("{name}（写入失败：{e}）"));
+            }
         }
     }
 
@@ -397,10 +408,17 @@ fn write_diagnostics_payload(
     std::fs::write(out_dir.join("settings.redacted.json"), safe)?;
     files.push("settings.redacted.json".to_string());
 
+    let mut environment = environment.to_string();
+    if !missing.is_empty() && !environment.ends_with('\n') {
+        environment.push('\n');
+    }
+    for item in &missing {
+        environment.push_str(&format!("{:<14} {item}\n", "missingFile"));
+    }
     // EN-12：userData / logsDir 等路径里的主目录前缀换成 `<HOME>`
     std::fs::write(
         out_dir.join("environment.txt"),
-        crate::logging::redact_log_text(environment),
+        crate::logging::redact_log_text(&environment),
     )?;
     files.push("environment.txt".to_string());
 
@@ -622,6 +640,37 @@ mod tests {
         assert!(files.contains(&"hearthmate.log".to_string()), "{files:?}");
         let log = std::fs::read_to_string(out.join("hearthmate.log")).expect("读导出日志");
         assert!(log.contains("第二行"));
+    }
+
+    /// TD-E-09：读不出的日志不阻断整包，但要在 environment.txt 末尾写明缺了哪一份。
+    #[test]
+    fn payload_lists_logs_it_could_not_copy() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let present = dir.path().join("present.log");
+        std::fs::write(&present, "[info] ok").expect("写日志夹具");
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).expect("建输出目录");
+        let files = write_diagnostics_payload(
+            &out,
+            &[
+                (dir.path().join("gone.log"), "hearthmate.1.log".to_string()),
+                (present, "hearthmate.log".to_string()),
+            ],
+            &serde_json::json!({}),
+            "environment",
+            &serde_json::Value::Null,
+        )
+        .expect("写诊断包");
+        assert!(files.contains(&"hearthmate.log".to_string()), "{files:?}");
+        assert!(
+            !files.contains(&"hearthmate.1.log".to_string()),
+            "{files:?}"
+        );
+        let text = std::fs::read_to_string(out.join("environment.txt")).expect("读环境");
+        assert!(
+            text.starts_with("environment\nmissingFile    hearthmate.1.log（读取失败："),
+            "{text}"
+        );
     }
 
     /// EN-12：environment.txt 与设置里的主目录前缀换成 `<HOME>`（REVIEW §4.5 #7「脱敏后无绝对路径」）。

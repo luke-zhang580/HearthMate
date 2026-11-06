@@ -23,7 +23,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, MutexGuard, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -67,10 +67,10 @@ use hm_data::net::policy::resolve_proxy_config;
 // WP-4F / F1-08：数据源镜像、离线快照模式、国服官网卡库兜底
 use hm_data::cards::cn_official::CnCardsFallback;
 use hm_data::net::health::{HealthTrackingHttpClient, NetHealthTracker};
-use hm_data::net::sources::{DataSourceBases, DataSourcesLoadResult};
+use hm_data::net::sources::DataSourceBases;
 use hm_data::quality::QualityStore;
 
-use crate::lock_order::{LockRank, OrderedMutex, OrderedRwLock, Ranked};
+use crate::lock_order::{LockRank, OrderedMutex, OrderedRwLock};
 
 /// 竞技场某职业的逐卡云统计表（普通 / 地下各一份；clippy::type_complexity）。
 type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
@@ -195,18 +195,15 @@ impl SettingsSnapshot {
                 .unwrap_or(base.bg_mmr_slice),
             bg_time_slice: s::parse_bg_time_slice(Some(&self.bg_time_slice))
                 .unwrap_or(base.bg_time_slice),
-            arena_time_slice: Some(
-                s::parse_arena_time_slice(Some(&self.arena_time_slice))
-                    .or(base.arena_time_slice)
-                    .unwrap_or_else(|| s::ARENA_TIME_SLICE.to_string()),
-            ),
+            arena_time_slice: s::parse_arena_time_slice(Some(&self.arena_time_slice))
+                .or(base.arena_time_slice),
         }
     }
 }
 
 /* ───────────────────────────── 云内存态 ───────────────────────────── */
 
-/// [`Stores::meta_shard`] 的竞技场叠加入参（C2-04，TS `buildMetaStats(game)`）：
+/// `metaStats` 分片（`Stores::meta_shard_at`）的竞技场叠加入参（C2-04，TS `buildMetaStats(game)`）：
 /// 竞技场对局里把当前模式 + 职业的竞技场卡牌胜率叠进 `metaStats`（只覆盖 wr / wrN / wrReliable）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArenaMetaInput {
@@ -218,7 +215,7 @@ pub struct ArenaMetaInput {
     pub cloud_enabled: bool,
 }
 
-/// [`Stores::cloud_shard`] 的入参（TS `buildCloudState` 读的那几项设置）。
+/// `cloud` 分片（`Stores::cloud_shard_at`）的入参（TS `buildCloudState` 读的那几项设置）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CloudShardInput {
     /// `cloudStatsEnabled`
@@ -578,23 +575,11 @@ pub struct Stores {
     save_replay_snippets: AtomicBool,
 }
 
-/// 读锁（带秩记账，见模块头锁序表）；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
-fn read_or_recover<T>(lock: &OrderedRwLock<T>) -> Ranked<RwLockReadGuard<'_, T>> {
-    lock.read()
-}
-
-fn write_or_recover<T>(lock: &OrderedRwLock<T>) -> Ranked<RwLockWriteGuard<'_, T>> {
-    lock.write()
-}
-
-pub(crate) fn lock_or_recover<T>(lock: &OrderedMutex<T>) -> Ranked<MutexGuard<'_, T>> {
-    lock.lock()
-}
-
 /// 用户可编辑 / 可被截断的文本文件：字节读 + 退避重试 + 有损解码（B4-13）。
 ///
 /// 旧实现 `read_to_string`：记事本改完另存 ANSI（GBK）即整份读不出，用户覆盖静默失效、
-/// 回落内置——TS 是有损解码。非 UTF-8 记一条 warn（进诊断包）。
+/// 回落内置——TS 是有损解码。非 UTF-8 记一条 warn（进诊断包）；文件不存在按缺失处理，
+/// 别的读失败（被占用、无权限、是目录）也按缺失处理，但记一条 warn。
 pub(crate) fn read_text_lossy(path: &Path) -> Option<String> {
     read_text_lossy_flagged(path).map(|(text, _)| text)
 }
@@ -611,8 +596,28 @@ fn read_text_lossy_flagged(path: &Path) -> Option<(String, bool)> {
             }
             Some((read.text, read.lossy))
         }
-        Err(_) => None,
+        Err(e) if hm_data::fs::is_not_found_error(&e) => None,
+        Err(e) => {
+            tracing::warn!("[stores] {} 读取失败，按缺失处理：{e}", path.display());
+            None
+        }
     }
+}
+
+/// 读一个 JSON 文件（读法同 [`read_text_lossy`]）；不是合法 JSON（手改写坏了）时记一条 warn，按缺失处理。
+/// 第二个值是有没有按有损解码读入，与 JSON 是否合法无关（IR-C-06）。
+pub(crate) fn read_json_flagged(path: &Path) -> (Option<Value>, bool) {
+    let Some((text, lossy)) = read_text_lossy_flagged(path) else {
+        return (None, false);
+    };
+    let json = match serde_json::from_str::<Value>(&text) {
+        Ok(json) => Some(json),
+        Err(e) => {
+            tracing::warn!("[stores] {} 不是合法 JSON，已忽略：{e}", path.display());
+            None
+        }
+    };
+    (json, lossy)
 }
 
 /// 用户目录优先、随包快照兜底地读一个 JSON（TS `userThenBundledJson`）。
@@ -626,12 +631,11 @@ fn user_then_bundled(paths: &StorePaths, file_name: &str) -> (Vec<(String, Value
     ]
     .into_iter()
     .filter_map(|(p, is_user)| {
-        let (text, lossy) = read_text_lossy_flagged(&p)?;
+        let (json, lossy) = read_json_flagged(&p);
         if is_user && lossy {
             user_lossy = true;
         }
-        let json = serde_json::from_str::<Value>(&text).ok()?;
-        Some((p.to_string_lossy().to_string(), json))
+        Some((p.to_string_lossy().to_string(), json?))
     })
     .collect();
     (rows, user_lossy)
@@ -662,21 +666,9 @@ fn related_candidates(paths: &StorePaths) -> Vec<(Value, i64)> {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .unwrap_or(0);
-        let text = read_text_lossy(&p)?;
-        let json = serde_json::from_str::<Value>(&text).ok()?;
-        Some((json, mtime))
+        Some((read_json_flagged(&p).0?, mtime))
     })
     .collect()
-}
-
-/// 数据源基址（WP-4F / F1-08）：与云统计端点共用覆盖文件 `cloud-endpoints.json`，
-/// 缺失 / 损坏 / 非法项回落缺省（R2）。
-fn load_data_sources(paths: &StorePaths) -> DataSourcesLoadResult {
-    let file = paths
-        .user_data
-        .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE);
-    let raw = read_text_lossy(&file).and_then(|t| serde_json::from_str::<Value>(&t).ok());
-    hm_data::net::sources::load_data_source_bases(raw.as_ref())
 }
 
 /// 生产客户端外面套记账装饰器（WP-4F / F1-08）：离线快照模式下收紧超时、取消重试，结果记回 `health`。
@@ -715,10 +707,7 @@ fn firestone_pack_candidates(paths: &StorePaths) -> Vec<Value> {
         paths.bundled_data.join("firestone-pack.json"),
     ]
     .into_iter()
-    .filter_map(|path| {
-        let text = read_text_lossy(&path)?;
-        serde_json::from_str(&text).ok()
-    })
+    .filter_map(|path| read_json_flagged(&path).0)
     .collect()
 }
 
@@ -871,7 +860,15 @@ impl Stores {
         // WP-4F / F1-08：出站请求一律记账（离线快照模式判定）
         let net_health = Arc::new(NetHealthTracker::default());
         let http: Arc<dyn HttpClient> = tracked(build_http_client(settings), &net_health);
-        let data_sources = load_data_sources(&paths);
+        // 数据源镜像（WP-4F / F1-08）与云统计端点（第 9 步）共用覆盖文件 `cloud-endpoints.json`：只读一次，
+        // 缺失 / 损坏 / 非法项回落缺省（R2）
+        let (endpoints_override, endpoints_lossy) = read_json_flagged(
+            &paths
+                .user_data
+                .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE),
+        );
+        let data_sources =
+            hm_data::net::sources::load_data_source_bases(endpoints_override.as_ref());
         if !data_sources.overridden.is_empty() || !data_sources.rejected.is_empty() {
             tracing::warn!(
                 "[net] 数据源镜像覆盖：生效 {:?}，拒收 {:?}",
@@ -940,12 +937,9 @@ impl Stores {
             Some(settings.meta_demo_mode),
         );
 
-        // 8. 对手原型库（WP-4A：来源标注 + 应用内刷新生成的旧文件不遮住更新的内置库）
-        let archetypes = archetype_ops::load_archetype_db(&paths);
-        // IR-C-06：用户目录的 archetypes.json 有损读（非 UTF-8）挂一条 store issue；
-        // 装配走 4A 的来源排序，这里只探用户文件的编码
-        let archetypes_lossy = read_text_lossy_flagged(&paths.user_data.join("archetypes.json"))
-            .is_some_and(|(_, lossy)| lossy);
+        // 8. 对手原型库（WP-4A：来源标注 + 应用内刷新生成的旧文件不遮住更新的内置库）；
+        // IR-C-06：用户目录的 archetypes.json 有损读（非 UTF-8）挂一条 store issue
+        let (archetypes, archetypes_lossy) = archetype_ops::load_archetype_db(&paths);
         issue_board.note_config_read("archetypes.json", archetypes_lossy);
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
@@ -959,17 +953,14 @@ impl Stores {
             &applied,
             base.as_deref(),
         );
-        let override_file = paths
-            .user_data
-            .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE);
-        let override_text = read_text_lossy_flagged(&override_file);
         issue_board.note_config_read(
             hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE,
-            override_text.as_ref().is_some_and(|(_, lossy)| *lossy),
+            endpoints_lossy,
         );
-        let override_json = override_text.and_then(|(t, _)| serde_json::from_str::<Value>(&t).ok());
-        let load =
-            hm_data::cloud::endpoints::load_cloud_endpoints_config(override_json.as_ref(), &merged);
+        let load = hm_data::cloud::endpoints::load_cloud_endpoints_config(
+            endpoints_override.as_ref(),
+            &merged,
+        );
         if !load.overridden.is_empty() || !load.rejected.is_empty() {
             tracing::warn!(
                 "[cloud] 端点覆盖：生效 {:?}，拒收 {:?}",
@@ -1065,10 +1056,6 @@ impl Stores {
         self.cards.has_cache(locale)
     }
 
-    pub fn card_sets_degraded(&self) -> bool {
-        self.cards.arena_sets_degraded()
-    }
-
     pub fn refresh_standard_sets(&self, http: &dyn HttpClient, force: bool) -> bool {
         self.cards.refresh_standard_sets(http, force)
     }
@@ -1122,6 +1109,7 @@ impl Stores {
     }
 
     /// 平台无关的候选根入口，供合成安装目录测试。
+    #[cfg(test)]
     pub fn refresh_firestone_pack_from_roots(&self, roots: &[PathBuf]) -> FirestoneRefreshOutcome {
         match hm_data::cards::firestone::discover_firestone_in_roots(roots) {
             Ok(install) => self.apply_firestone_install(&install),
@@ -1224,12 +1212,12 @@ impl Stores {
 
     /// 需要完整卡组正文的 IPC 查询；帧查询只读独立的轻量发布面。
     pub fn with_deck_lib<R>(&self, f: impl FnOnce(&DeckLibrary) -> R) -> R {
-        f(&lock_or_recover(&self.deck_lib))
+        f(&self.deck_lib.lock())
     }
 
     /// 写入由卡组库发布对应的轻量读快照；帧读取无需等待这把写锁及其 WAL / fsync。
     pub fn with_deck_lib_mut<R>(&self, f: impl FnOnce(&mut DeckLibrary) -> R) -> R {
-        f(&mut lock_or_recover(&self.deck_lib))
+        f(&mut self.deck_lib.lock())
     }
 
     /// 落库线程在每份片段写入前读最新开关，已排队的旧 drain 也服从关闭操作。
@@ -1242,7 +1230,7 @@ impl Stores {
     }
 
     pub fn with_quality<R>(&self, f: impl FnOnce(&mut QualityStore) -> R) -> R {
-        f(&mut lock_or_recover(&self.quality))
+        f(&mut self.quality.lock())
     }
 
     #[cfg(test)]
@@ -1251,7 +1239,7 @@ impl Stores {
     }
 
     pub fn with_archetypes<R>(&self, f: impl FnOnce(&ArchetypeDb) -> R) -> R {
-        f(&read_or_recover(&self.archetypes))
+        f(&self.archetypes.read())
     }
 
     pub(crate) fn cloud(&self) -> &CloudService {
@@ -1292,7 +1280,7 @@ impl Stores {
     /// 单测用：换取数客户端（生产路径经 [`Stores::apply_proxy`]）。
     #[cfg(test)]
     pub fn set_http_for_test(&self, http: Arc<dyn HttpClient>) {
-        let mut slot = write_or_recover(&self.http);
+        let mut slot = self.http.write();
         slot.client = http;
         slot.system_sig = None;
     }
@@ -1300,13 +1288,13 @@ impl Stores {
     /// 单测用：换系统代理签名的探针（生产读注册表 / 环境变量）并按「跟随系统代理」重建。
     #[cfg(test)]
     pub fn set_system_proxy_probe_for_test(&self, probe: Arc<dyn Fn() -> String + Send + Sync>) {
-        let mut slot = write_or_recover(&self.http);
+        let mut slot = self.http.write();
         slot.system_sig = Some(probe());
         slot.probe = probe;
     }
 
     pub fn with_art<R>(&self, f: impl FnOnce(&mut CardArtCache) -> R) -> R {
-        f(&mut lock_or_recover(&self.art))
+        f(&mut self.art.lock())
     }
 
     /// 卡图缓存根目录（不可变，无锁）。
@@ -1322,6 +1310,7 @@ impl Stores {
     }
 
     /// 排一次卡图回源（同键在途去重）；返回是否真的排上了。
+    #[cfg(test)]
     pub fn request_card_art(self: &Arc<Self>, art: hm_data::art::url::NormalizedCardArt) -> bool {
         self.art_fetch.request(self, art)
     }
@@ -1329,7 +1318,7 @@ impl Stores {
     /// 官网卡图缓存。**闭包里不得出网**（外审 A15）：只做 `lookup` / `commit`，检索本身在锁外
     /// `OfficialFetch::run`（见 [`Stores::official_images`]）。
     pub fn with_official<R>(&self, f: impl FnOnce(&mut OfficialImagesCache) -> R) -> R {
-        f(&mut lock_or_recover(&self.official))
+        f(&mut self.official.lock())
     }
 
     /// 品质回源所需的官网地址：短持缓存锁查 / 写，检索出网在锁外。
@@ -1363,7 +1352,7 @@ impl Stores {
     #[must_use]
     pub fn http(&self) -> Arc<dyn HttpClient> {
         let (client, sig, probe) = {
-            let slot = read_or_recover(&self.http);
+            let slot = self.http.read();
             (
                 Arc::clone(&slot.client),
                 slot.system_sig.clone(),
@@ -1383,7 +1372,7 @@ impl Stores {
         if current == sig {
             return client;
         }
-        let mut slot = write_or_recover(&self.http);
+        let mut slot = self.http.write();
         if slot.system_sig.as_deref() != Some(sig.as_str()) {
             // 别的线程已经重建过
             return Arc::clone(&slot.client);
@@ -1414,7 +1403,7 @@ impl Stores {
         let (client, applied) = build_http_client_checked(settings);
         let next = tracked(client, &self.net_health);
         {
-            let mut slot = write_or_recover(&self.http);
+            let mut slot = self.http.write();
             let probe = Arc::clone(&slot.probe);
             *slot = HttpSlot::new(next, settings);
             slot.probe = Arc::clone(&probe);
@@ -1443,6 +1432,7 @@ impl Stores {
     }
 
     /// 出站请求记账（离线快照模式）。
+    #[cfg(test)]
     #[must_use]
     pub fn net_health(&self) -> &Arc<NetHealthTracker> {
         &self.net_health
@@ -1510,6 +1500,7 @@ impl Stores {
         self.arena.revision()
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn meta_revision(&self) -> i64 {
         self.cloud.snapshot().meta_revision
@@ -1529,14 +1520,15 @@ impl Stores {
     /* ─────────────────── 存档问题 ─────────────────── */
 
     /// 四个存储的存档问题（TS `storeIssuesOf`；设置那一份由 `app.rs` 自己加）。
-    #[must_use]
     ///
-    /// 战绩那一份读发布快照（B4-02）：每帧调用，不能排在一次数秒的分页后面。
+    /// 战绩那一份读发布快照（B4-02）：每帧调用，不能排在一次数秒的分页后面；快照在取存档问题板之前
+    /// 取好——问题板是叶子锁，持着它不碰 MatchService 的发布槽。
+    #[must_use]
     pub fn store_issues(&self) -> Vec<StoreIssue> {
-        let (mut out, restore, config) = {
-            let board = lock_or_recover(&self.issue_board);
+        let mut out = self.matches.snapshot().issues.as_ref().clone();
+        let (restore, config) = {
+            let board = self.issue_board.lock();
             (
-                self.matches.snapshot().issues.as_ref().clone(),
                 board.restore.as_ref().and_then(RestoreNotice::issue),
                 board.config.values().cloned().collect::<Vec<_>>(),
             )
@@ -1551,13 +1543,14 @@ impl Stores {
 
     /// 记下本次启动的「从备份恢复」换入结论（`app::boot` 在打开存储后调一次，B4-08）。
     pub fn set_restore_notice(&self, notice: RestoreNotice) {
-        lock_or_recover(&self.issue_board).restore = Some(notice);
+        self.issue_board.lock().restore = Some(notice);
     }
 
     /// `hs.restoreNotice`。
     #[must_use]
     pub fn restore_notice_vm(&self) -> Option<hm_core::types::RestoreNoticeVM> {
-        lock_or_recover(&self.issue_board)
+        self.issue_board
+            .lock()
             .restore
             .as_ref()
             .map(RestoreNotice::to_vm)
@@ -1649,14 +1642,8 @@ impl Stores {
     pub(crate) fn arena_deck_model(&self) -> &hm_core::rules::deck_model::DeckModelTables {
         self.arena.deck_model()
     }
-    pub fn flush_arena_queue_codes(&self) -> bool {
-        self.arena.flush_queue_codes(&self.cards_snapshot())
-    }
     pub fn retry_pending_arena_decks(&self) -> bool {
         self.arena.cards_ready(self.cards_snapshot())
-    }
-    pub fn apply_memory_arena_deck(&self, ids: &[String], run_id: Option<&str>) -> bool {
-        self.arena.apply_memory_ids(ids, run_id)
     }
     pub fn arena_deck_frame_stats(
         &self,
@@ -1709,7 +1696,9 @@ impl Stores {
     /// 要退回纯本地先调 `MetaStatsDb::clear_external`。
     pub fn reload_local_meta(&self) {
         let (rows, lossy) = user_then_bundled(&self.paths, "meta-stats.json");
-        lock_or_recover(&self.issue_board).note_config_read("meta-stats.json", lossy);
+        self.issue_board
+            .lock()
+            .note_config_read("meta-stats.json", lossy);
         let sources: Vec<MetaStatsSource> = rows
             .into_iter()
             .map(|(label, json)| MetaStatsSource { label, json })
@@ -1743,7 +1732,7 @@ impl Stores {
             match_snapshot.revision, cloud.meta_revision, cloud.revision, library.revision,
         );
         let prev = {
-            let memo = lock_or_recover(&self.memo);
+            let memo = self.memo.lock();
             if let Some((cached, value)) = memo.lookups.as_ref() {
                 if cached == &key {
                     return Arc::clone(value);
@@ -1794,7 +1783,7 @@ impl Stores {
             bg_offer_mine,
             deck_lib,
         });
-        let mut memo = lock_or_recover(&self.memo);
+        let mut memo = self.memo.lock();
         memo.lookups = Some((key, Arc::clone(&out)));
         out
     }
@@ -1807,11 +1796,6 @@ impl Stores {
 
     pub fn note_game_build(&self, build: Option<i64>) {
         self.cards.note_game_build(build);
-    }
-
-    #[must_use]
-    pub fn cards_behind_game(&self) -> Option<i64> {
-        self.cards.behind_game()
     }
 
     pub fn claim_cards_catchup(&self, now: i64) -> bool {
@@ -1827,25 +1811,28 @@ impl Stores {
         self.cards.frame_view()
     }
 
-    /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里 `wr` 一列
-    /// 换成当前模式 + 职业的竞技场卡牌胜率（C2-04），竞技场表外 / 样本不足的牌不再保留构筑 `wr`
-    /// （IR-C-14 用户拍板，见 [`hm_data::arena_pick_score::merge_arena_meta_exclusive`]）。
-    ///
-    /// 记忆化键 = `metaStatsRevision`，竞技场对局另加（模式、职业、`arenaRevision`、竞技场云表指纹）。
-    /// **先比键再构建**（AR-06）：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
+    /// 测试用：在当前云快照上算 [`Stores::meta_shard_at`]。
+    #[cfg(test)]
     #[must_use]
     pub fn meta_shard(&self, arena: Option<&ArenaMetaInput>) -> crate::state::ShardValue {
         let cloud = self.cloud.snapshot();
         self.meta_shard_at(&cloud, arena)
     }
 
+    /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里 `wr` 一列
+    /// 换成当前模式 + 职业的竞技场卡牌胜率（C2-04），竞技场表外 / 样本不足的牌不再保留构筑 `wr`
+    /// （IR-C-14 用户拍板，见 [`hm_data::arena_pick_score::merge_arena_meta_exclusive`]）。
+    /// 云快照由帧装配与其它数据面共用一份（[`crate::app::DataPlane::collect`]）。
+    ///
+    /// 记忆化键 = `metaStatsRevision`，竞技场对局另加（模式、职业、`arenaRevision`、竞技场云表指纹）。
+    /// **先比键再构建**（AR-06）：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
     pub(crate) fn meta_shard_at(
         &self,
         cloud: &CloudSnapshot,
         arena: Option<&ArenaMetaInput>,
     ) -> crate::state::ShardValue {
         let key = self.meta_shard_key(cloud, arena);
-        if let Some(hit) = lock_or_recover(&self.memo).meta.hit(&key) {
+        if let Some(hit) = self.memo.lock().meta.hit(&key) {
             return hit;
         }
         let base = {
@@ -1868,18 +1855,20 @@ impl Stores {
             Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
             None => Value::Null,
         };
-        lock_or_recover(&self.memo).meta.store(&key, value)
+        self.memo.lock().meta.store(&key, value)
     }
 
-    /// `AppState.metaStatsSources`（同上）。竞技场对局里换上竞技场胜率的牌 `wr` 来源记为 `local`：
-    /// 数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记（C2-04）；
-    /// 表外 / 样本不足的牌 `wr` 已清空，来源一并撤掉——同样不挂构筑注记（IR-C-14）。
+    /// 测试用：在当前云快照上算 [`Stores::meta_sources_shard_at`]。
+    #[cfg(test)]
     #[must_use]
     pub fn meta_sources_shard(&self, arena: Option<&ArenaMetaInput>) -> crate::state::ShardValue {
         let cloud = self.cloud.snapshot();
         self.meta_sources_shard_at(&cloud, arena)
     }
 
+    /// `AppState.metaStatsSources`（同 [`Stores::meta_shard_at`]）。竞技场对局里换上竞技场胜率的牌 `wr` 来源记为
+    /// `local`：数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记（C2-04）；
+    /// 表外 / 样本不足的牌 `wr` 已清空，来源一并撤掉——同样不挂构筑注记（IR-C-14）。
     pub(crate) fn meta_sources_shard_at(
         &self,
         cloud: &CloudSnapshot,
@@ -1887,7 +1876,7 @@ impl Stores {
     ) -> crate::state::ShardValue {
         use hm_data::arena_pick_score::{arena_stats_as_meta, arena_wr_covered};
         let key = self.meta_shard_key(cloud, arena);
-        if let Some(hit) = lock_or_recover(&self.memo).meta_sources.hit(&key) {
+        if let Some(hit) = self.memo.lock().meta_sources.hit(&key) {
             return hit;
         }
         let mut map = {
@@ -1915,7 +1904,7 @@ impl Stores {
             Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
             None => Value::Null,
         };
-        lock_or_recover(&self.memo).meta_sources.store(&key, value)
+        self.memo.lock().meta_sources.store(&key, value)
     }
 
     /// meta 两片的记忆化键（TS `memoKey(metaStatsRevision, mode, myClass, arenaRevision)`，
@@ -1958,14 +1947,6 @@ impl Stores {
             .or(global.as_deref())
     }
 
-    /// `AppState.metaStatsSample`。
-    #[must_use]
-    pub fn meta_sample(&self) -> bool {
-        let cloud = self.cloud.snapshot();
-        let meta = &cloud.meta;
-        hm_data::meta::meta_stats_sample_flag(meta.is_empty(), meta.is_sample())
-    }
-
     /// 调度建议快照（WP-4B，F1-02）：按此刻的 meta 给战绩的起手逐张写「建议留 / 换 / 中性」
     /// （`MatchRecord.mulligan.initial[*].advice`）。口径同悬浮层留牌徽章：数据不可信不给建议。
     ///
@@ -1981,7 +1962,9 @@ impl Stores {
         let context_matches = self
             .constructed_input_for_record(record)
             .is_some_and(|input| cloud.constructed_context_matches(&input));
-        let mulligan = record.mulligan.as_mut().expect("已检查调度记录");
+        let Some(mulligan) = record.mulligan.as_mut() else {
+            return;
+        };
         // 没匹配到原型时云端构筑是跨原型聚合（`cloud.constructed.aggregate`）
         let cloud_aggregate = !matches!(
             cloud.state.constructed_selection,
@@ -2078,22 +2061,24 @@ impl Stores {
         })
     }
 
-    /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
-    ///
-    /// **先比键再构建**（AR-06）：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
-    ///
-    /// 发布快照无需借领域锁；本机原型库与分片 memo 按宿主锁序访问。
+    /// 测试用：在当前云快照上算 [`Stores::cloud_shard_at`]。
+    #[cfg(test)]
     #[must_use]
     pub fn cloud_shard(&self, input: &CloudShardInput) -> crate::state::ShardValue {
         self.cloud_shard_at(&self.cloud.snapshot(), input)
     }
 
+    /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
+    ///
+    /// **先比键再构建**（AR-06）：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
+    ///
+    /// 发布快照无需借领域锁；本机原型库与分片 memo 按宿主锁序访问。
     pub(crate) fn cloud_shard_at(
         &self,
         cloud: &CloudSnapshot,
         input: &CloudShardInput,
     ) -> crate::state::ShardValue {
-        let archetypes = read_or_recover(&self.archetypes);
+        let archetypes = self.archetypes.read();
         let key = format!(
             "{}|{}|{}|{}|{}",
             cloud.revision,
@@ -2102,12 +2087,12 @@ impl Stores {
             input.constructed_rank,
             input.constructed_time
         );
-        if let Some(hit) = lock_or_recover(&self.memo).cloud.hit(&key) {
+        if let Some(hit) = self.memo.lock().cloud.hit(&key) {
             return hit;
         }
         let built = build_cloud_value(&cloud.state, input, &archetypes);
         drop(archetypes);
-        lock_or_recover(&self.memo).cloud.store(&key, built)
+        self.memo.lock().cloud.store(&key, built)
     }
 
     /// 单测用：只给开关（段位 / 时间切片留空）。
@@ -2133,20 +2118,18 @@ impl Stores {
         self.arena_runs_view(cloud_enabled).payload()
     }
 
-    /// `hs.arenaSeason` / `hs.arenaRunsTotal`（与 [`Stores::arena_runs_payload`] 同一份记忆化）。
+    /// `hs.arenaSeason` / `hs.arenaRunsTotal`（与 [`Stores::arena_runs_payload`]、帧装配同一份记忆化）。
     ///
-    /// 每帧都调（[`crate::app::DataPlane::collect`]）：命中时只克隆赛季摘要这一个小对象、
-    /// 读一次行数，不碰轮次行（C1-04）。
+    /// 命中时只克隆赛季摘要这一个小对象、读一次行数，不碰轮次行（C1-04）。帧装配
+    /// （[`crate::app::DataPlane::collect`]）在同一份云 / 战绩快照上直接取视图，不走这里。
     #[must_use]
     pub fn arena_season(&self, cloud_enabled: bool) -> (hm_core::types::ArenaSeasonVM, i64) {
         let view = self.arena_runs_view(cloud_enabled);
         (view.season_vm.clone(), view.rows.len() as i64)
     }
 
-    /// `hs.arenaRedraft`（WP-4D，F1-06 b）：进行中轮次处于重抽时的整副排序。
-    ///
-    /// 每帧都调：不在重抽中时只取一次竞技场锁就返回（绝大多数帧），在重抽中时与
-    /// [`Stores::arena_season`] 共用同一份记忆化（命中即克隆这一小份）。
+    /// `hs.arenaRedraft`（WP-4D，F1-06 b）：进行中轮次处于重抽时的整副排序（测试用；帧装配同口径就地取）。
+    #[cfg(test)]
     #[must_use]
     pub fn arena_redraft(&self, cloud_enabled: bool) -> Option<hm_core::types::ArenaRedraftVM> {
         self.arena
@@ -2288,7 +2271,9 @@ impl Stores {
     /// 先冲刷跨领域存储；战绩包复制与清空由服务在同一事务内完成。
     #[must_use]
     pub fn clear_matches(&self) -> hm_data::matches::clear::ClearMatchesResult {
-        let _ = self.flush_quality();
+        if !self.flush_quality().0 && !self.with_quality(|q| q.write_blocked()) {
+            tracing::warn!("[matches] 清除前品质档案落盘失败，备份保留盘上版本");
+        }
         if !self.flush_arena() && !self.arena.write_blocked() {
             tracing::warn!("[matches] 清除前竞技场落盘失败，备份保留盘上版本");
         }
@@ -2400,7 +2385,7 @@ impl Stores {
         }
         copied.extend(match_files);
         {
-            let _decks = lock_or_recover(&self.deck_lib);
+            let _decks = self.deck_lib.lock();
             for name in DECKS_GROUP {
                 copy_one(name, &mut copied, after_file)?;
             }
@@ -2456,7 +2441,7 @@ impl Stores {
     /// 学品质 / 读品质都要等这把锁（`Ctx` → `quality` 嵌套，学到品质后 250 ms 内再学一张即中招）。
     fn flush_quality(&self) -> (bool, u32) {
         use hm_data::quality::QualityFlushStep;
-        let _io = lock_or_recover(&self.quality_io);
+        let _io = self.quality_io.lock();
         let job = match self.with_quality(QualityStore::begin_flush) {
             QualityFlushStep::Clean => return (true, self.with_quality(|q| q.persist_retries())),
             QualityFlushStep::Blocked => {
@@ -3094,10 +3079,10 @@ mod tests {
             stores.apply_proxy(&settings),
             Err(super::ProxyApplyError::InvalidManualUrl)
         ));
-        assert!(super::read_or_recover(&stores.http).system_sig.is_some());
+        assert!(stores.http.read().system_sig.is_some());
         settings.proxy_url = "http://127.0.0.1:8080".to_string();
         assert!(stores.apply_proxy(&settings).is_ok());
-        assert!(super::read_or_recover(&stores.http).system_sig.is_none());
+        assert!(stores.http.read().system_sig.is_none());
     }
     use serde_json::json;
     use std::sync::Arc;
@@ -7114,7 +7099,7 @@ exports.RELATED_CARDS_DATA = {
         );
         // 写库可能正在 fsync；帧的存档问题与未命中的查表面只读发布槽，不再取写锁。
         s.with_deck_lib(|_| {
-            super::lock_or_recover(&s.memo).lookups = None;
+            s.memo.lock().lookups = None;
             assert_eq!(s.state_lookups().deck_lib.len(), 1);
             let _ = s.store_issues();
         });

@@ -443,6 +443,12 @@ fn boot_runtime_background(app: &AppHandle, smoke: bool) {
     let now = crate::logging::now_ms();
     if let Some(ctx) = app.try_state::<AppContext>() {
         ctx.with(|c| crate::context::apply_hs_log_config(c, log_config, now));
+        // 删预设时没删掉的 `.delete-*` 目录：持设置串行闸，与 skin-preset-delete 互斥
+        let _serial = ctx.settings_serial();
+        let swept = crate::skin_presets::sweep_deleted(&ctx.paths().user_data);
+        if swept > 0 {
+            tracing::info!("[skin] 清掉删预设残留目录 {swept} 个");
+        }
     }
     if let Err(e) = crate::integrations::host::sync(app) {
         tracing::warn!("[boot] 集成同步：{e}");
@@ -1076,6 +1082,7 @@ fn apply_windows_auto_launch(
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     const APPROVED_ENABLED: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let value_name = AUTOSTART_ENTRY_NAME;
+    let not_found = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let current_value = hkcu
         .open_subkey_with_flags(RUN_KEY, KEY_READ)
@@ -1110,20 +1117,32 @@ fn apply_windows_auto_launch(
                 // 启动期对账：任务管理器里的「已禁用」是用户的选择，不改（IR2-J-06）
                 return Ok(());
             }
-            // 用户主动打开：任务管理器里禁用过就置回启用（键可能不存在，不存在就不建）
-            if let Ok(approved) = hkcu.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
-                let _ = approved.set_raw_value(
-                    value_name,
-                    &RegValue {
-                        vtype: REG_BINARY,
-                        bytes: APPROVED_ENABLED.to_vec(),
-                    },
-                );
+            // 用户主动打开：任务管理器里禁用过就置回启用（键可能不存在，不存在就不建）。原本禁用着却
+            // 写不进去时 Run 值虽在、登录时也不会启动，按失败报出（进 autoLaunchError）
+            let reenabled = hkcu
+                .open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE)
+                .and_then(|approved| {
+                    approved.set_raw_value(
+                        value_name,
+                        &RegValue {
+                            vtype: REG_BINARY,
+                            bytes: APPROVED_ENABLED.to_vec(),
+                        },
+                    )
+                });
+            match reenabled {
+                Ok(()) => {}
+                Err(e) if not_found(&e) => {}
+                Err(e) if task_manager_disabled => {
+                    return Err(format!("任务管理器的启用标记写入失败：{e}"));
+                }
+                Err(e) => {
+                    tracing::warn!("[autostart] 任务管理器的启用标记写入失败（原本未禁用）：{e}")
+                }
             }
             Ok(())
         }
         WindowsAutostartPlan::Delete => {
-            let not_found = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
             match hkcu.open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE) {
                 Ok(key) => match key.delete_value(value_name) {
                     Ok(()) => {}
@@ -1133,8 +1152,14 @@ fn apply_windows_auto_launch(
                 Err(e) if not_found(&e) => {}
                 Err(e) => return Err(e.to_string()),
             }
-            if let Ok(approved) = hkcu.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
-                let _ = approved.delete_value(value_name);
+            // StartupApproved 残留删不掉不影响关闭自启（Run 值已删），记 warn
+            match hkcu
+                .open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE)
+                .and_then(|approved| approved.delete_value(value_name))
+            {
+                Ok(()) => {}
+                Err(e) if not_found(&e) => {}
+                Err(e) => tracing::warn!("[autostart] 任务管理器的启用标记清理失败：{e}"),
             }
             Ok(())
         }
@@ -1148,6 +1173,7 @@ fn apply_windows_auto_launch(
 
 /// 用给定的引擎侧输入装一帧（`Ctx` 锁内调；引擎侧须在锁外先取好，见 [`EngineFrameInput::collect`]）。
 /// 测试直接构造任意对局快照喂进来，不必再写假的 `TrackerLike`。
+#[cfg(test)]
 #[must_use]
 pub fn build_frame_with(
     c: &ShellState,
@@ -1217,7 +1243,7 @@ pub(crate) use crate::settings_state::overlay_flags_of;
 /// 都不再每帧克隆 + 序列化取指纹。热帧里不再夹着分片，广播时不必再拆一次。
 ///
 /// 热帧**只序列化一次**（C1-08）：数据面按字段叠进同一份类型化 `AppState`，
-/// 由 [`crate::state::hot_frame_json`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
+/// 由 [`crate::state::hot_frame_body`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
 /// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回（r10-gaps-b 按窗口裁剪）：
 /// `hot_json` 是全量，`views` 是各受众收的裁剪版（悬浮层 / 面板、没声明受众的主窗，以及声明了主窗投影的 hm-ui 主窗——
 /// 后者只收 `hm_core::ipc::MAIN_PROJECTION_KEYS`，分片同样只收表里的，见 [`crate::state`] 模块头「订阅时声明受众」）。
@@ -1302,14 +1328,14 @@ pub fn compose_frame(
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
         crate::state::HotBody::empty()
     });
-    let (hot_json, views) = crate::state::assemble_scoped(&body, &scoped);
+    let hot = crate::state::assemble_scoped(&body, &scoped);
     let (settings_rev, settings) = shell.settings;
     // WASM 批 3（M-08）：皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）；
     // P3-4：设置分片没换（同修订号、同一个 Arc）时连指纹都不算
     let skin_shard = crate::skin_vm::skin_shard(settings_rev, &settings);
-    let mut frame = crate::state::StateFrame::new(
+    crate::state::StateFrame::new(
         seq,
-        hot_json,
+        hot,
         snapshot.lang,
         vec![
             ("settings", ShardValue::versioned(settings_rev, settings)),
@@ -1326,9 +1352,7 @@ pub fn compose_frame(
             ("bgPool", bg_pool_shard),
             ("skin", skin_shard),
         ],
-    );
-    frame.views = views;
-    frame
+    )
 }
 
 /// 一个受众字段的值 JSON（序列化失败按 `null` 下发并告警，同热帧的兜底口径）。
@@ -1747,7 +1771,7 @@ pub struct DataPlane {
     pub matches_revision: i64,
     pub arena_revision: i64,
     /// `hs.arenaSeason`
-    pub arena_season: Option<hm_core::types::ArenaSeasonVM>,
+    pub arena_season: hm_core::types::ArenaSeasonVM,
     /// `hs.arenaRunsTotal`（全量轮次数，不限赛季窗口）
     pub arena_runs_total: i64,
     /// `hs.pendingMatchWrites`
@@ -1772,7 +1796,7 @@ pub struct DataPlane {
     /// 四个存储的存档问题（设置那一份由 [`build_hs_vm_with`] 自己加）
     pub store_issues: Vec<hm_core::types::StoreIssue>,
     /// `hs.loopHealth`（AR-05；住在 `AppContext` 上而不在 `Ctx` 里，所以随数据面带进锁内）
-    pub loop_health: Option<hm_core::types::LoopHealthVM>,
+    pub loop_health: hm_core::types::LoopHealthVM,
     /// 壳层状态：三个集成的状态 + 独立卡组面板存活（C1-01 / C2-02）
     pub shell: crate::context::ShellPlane,
     /// `hs.restoreNotice`：本次启动「从备份恢复」的换入结论（B4-08，首帧 toast）
@@ -1831,7 +1855,7 @@ impl DataPlane {
             ),
             matches_revision: matches.revision as i64,
             arena_revision: stores.arena_revision(),
-            arena_season: Some(arena_view.season_vm.clone()),
+            arena_season: arena_view.season_vm.clone(),
             arena_runs_total: arena_view.rows.len() as i64,
             pending_match_writes: stores.pending_match_writes_vm(),
             lost_matches: stores.lost_matches_vm(),
@@ -1849,7 +1873,7 @@ impl DataPlane {
             card_sets_degraded: cards.arena_sets_status().degraded,
             update_source_configured: crate::update::update_source_configured(ctx.update_repo()),
             store_issues: stores.store_issues(),
-            loop_health: Some(ctx.supervisor().vm()),
+            loop_health: ctx.supervisor().vm(),
             shell: ctx.shell_plane(),
             restore_notice: stores.restore_notice_vm(),
             lookups: stores.state_lookups_at(&cloud, &matches),
@@ -1917,7 +1941,7 @@ pub fn build_hs_vm_with(
             .clone()
             .or_else(|| c.log_ingest_error.clone()),
         // 常驻循环健康度（AR-05）：状态页据 restarts 露出「追踪线程已重启 N 次」
-        loop_health: data.loop_health.clone(),
+        loop_health: Some(data.loop_health.clone()),
         update_available: c.update_available.clone(),
         update_check_error: c.update_check_error.clone(),
         update_source_configured: data.update_source_configured,
@@ -1947,7 +1971,7 @@ pub fn build_hs_vm_with(
             .map(|m| with_arena_deck_frame_stats(m, data.arena_deck_frame_stats.clone())),
         hs_window: c.hs_window_vm.clone(),
         arena_runs_total: (data.arena_runs_total > 0).then_some(data.arena_runs_total),
-        arena_season: data.arena_season.clone(),
+        arena_season: Some(data.arena_season.clone()),
         arena_offer: data.arena_offer.clone(),
         arena_draft_mode: data.arena_draft_mode.clone(),
         card_sets_degraded: data.card_sets_degraded.then_some(true),
@@ -3366,7 +3390,7 @@ mod tests {
         );
         c.tracker.install(engine);
         let data = DataPlane {
-            arena_season: Some(season_fixture()),
+            arena_season: season_fixture(),
             arena_runs_total: 4,
             arena_draft_mode: Some("DRAFTING".to_string()),
             arena_offer: Some(hm_core::types::ArenaOfferVM::default()),
@@ -3382,7 +3406,7 @@ mod tests {
             card_sets_degraded: true,
             update_source_configured: true,
             store_issues: vec![hm_core::types::StoreIssue::default()],
-            loop_health: Some(hm_core::types::LoopHealthVM::default()),
+            loop_health: hm_core::types::LoopHealthVM::default(),
             restore_notice: Some(hm_core::types::RestoreNoticeVM::default()),
             // WP-4D（F1-06 b）
             arena_redraft: Some(hm_core::types::ArenaRedraftVM::default()),
@@ -4548,16 +4572,16 @@ mod tests {
         assert!(full.get("overlay").is_some(), "全量带悬浮层阶段机");
         let view = |audience: crate::state::FrameAudience| -> Obj {
             let json = frame
-                .views
+                .views()
                 .iter()
                 .find(|(a, _)| *a == audience)
                 .map(|(_, json)| json.to_string())
                 .expect("该受众有裁剪版");
-            assert!(json.len() < frame.hot_json.len(), "{audience:?} 比全量小");
+            assert!(json.len() < frame.hot_json().len(), "{audience:?} 比全量小");
             serde_json::from_str(&json).expect("合法 JSON")
         };
         assert_eq!(
-            frame.views.len(),
+            frame.views().len(),
             3,
             "三个受众各一份裁剪版（含声明了主窗投影的 hm-ui 主窗）"
         );
@@ -4655,7 +4679,7 @@ mod tests {
         let full = frame.hot_map();
         let view = |audience: FrameAudience| -> Obj {
             let json = frame
-                .views
+                .views()
                 .iter()
                 .find(|(a, _)| *a == audience)
                 .map(|(_, json)| json.to_string())
@@ -5095,7 +5119,7 @@ mod tests {
         );
         let view = |audience: crate::state::FrameAudience| -> Obj {
             let json = frame
-                .views
+                .views()
                 .iter()
                 .find(|(a, _)| *a == audience)
                 .map(|(_, json)| json.to_string())
@@ -5186,7 +5210,7 @@ mod tests {
         assert_eq!(panel["sections"]["grave"], json!(true));
         assert_eq!(panel["sections"]["secrets"], json!(false));
         let main_json = frame
-            .views
+            .views()
             .iter()
             .find(|(a, _)| *a == crate::state::FrameAudience::Main)
             .map(|(_, json)| json.to_string())
@@ -5345,7 +5369,7 @@ mod tests {
         );
         let view = |audience: FrameAudience| -> Obj {
             frame
-                .views
+                .views()
                 .iter()
                 .find(|(a, _)| *a == audience)
                 .map(|(_, json)| serde_json::from_str(json).expect("合法 JSON"))
@@ -5395,14 +5419,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let c = ctx(dir.path());
         let bare = hs_json(&c, &DataPlane::default());
-        assert!(bare.get("arenaSeason").is_none());
+        assert!(bare.get("arenaSeason").is_some(), "赛季摘要每帧都有");
         assert!(bare.get("arenaRunsTotal").is_none());
         assert!(bare.get("pendingMatchWrites").is_none());
         assert!(bare.get("cloudStatsFetchedAt").is_none());
         assert!(bare.get("cardSetsDegraded").is_none());
 
         let data = DataPlane {
-            arena_season: Some(season_fixture()),
+            arena_season: season_fixture(),
             arena_runs_total: 4,
             arena_draft_mode: Some("DRAFTING".to_string()),
             pending_match_writes: Some(hm_core::types::PendingMatchWritesVM {

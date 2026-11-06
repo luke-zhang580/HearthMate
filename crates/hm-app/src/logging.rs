@@ -498,6 +498,7 @@ pub struct RollingFileLogger {
     /// 不套 `BufWriter`：每条仍是一次落到内核的 write，崩溃不丢已写的行。
     out: Option<fs::File>,
     /// 打开日志文件的次数（IR2-H-15 回归：连续写不应反复打开）
+    #[cfg(test)]
     opens: u64,
 }
 
@@ -532,6 +533,7 @@ impl RollingFileLogger {
             clock: now_ms,
             repeats: Vec::new(),
             out: None,
+            #[cfg(test)]
             opens: 0,
         }
     }
@@ -681,7 +683,10 @@ impl RollingFileLogger {
                 .create(true)
                 .append(true)
                 .open(self.file())?;
-            self.opens += 1;
+            #[cfg(test)]
+            {
+                self.opens += 1;
+            }
             self.out = Some(f);
         }
         let result = match self.out.as_mut() {
@@ -695,6 +700,7 @@ impl RollingFileLogger {
     }
 
     /// 打开过几次日志文件（IR2-H-15：常驻句柄只在首次 / 轮转后 / 写失败后重开）。
+    #[cfg(test)]
     #[must_use]
     pub fn opens(&self) -> u64 {
         self.opens
@@ -706,11 +712,29 @@ impl RollingFileLogger {
         let plan = rotation_plan(&self.file_name, self.keep);
         // 删不掉就让它被后续 rename 覆盖
         let _ = fs::remove_file(self.dir.join(&plan.drop));
+        let mut failed = Vec::new();
         for (from, to) in &plan.renames {
-            // 缺文件是正常的（还没轮转够份数）
-            let _ = fs::rename(self.dir.join(from), self.dir.join(to));
+            match fs::rename(self.dir.join(from), self.dir.join(to)) {
+                // 缺文件是正常的（还没轮转够份数）
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    failed.push(format!("{from} → {to}：{e}"));
+                }
+                _ => {}
+            }
         }
+        // 改名失败（文件被别的进程占着）同样从 0 计：再写满一份上限才重试，期间当前文件最多长到两倍上限
         self.size = 0;
+        if !failed.is_empty() {
+            // 直接写进文件：调用方正持着本 appender 的锁，经 tracing 记会递归进同一把锁
+            let body = format!(
+                "[log] 日志轮转时改名失败，继续写当前文件：{}",
+                failed.join("；")
+            );
+            let line = format_log_line(LogLevel::Warn, &iso_ms((self.clock)()), &body);
+            if self.try_append(line.as_bytes()).is_ok() {
+                self.size = line.len() as u64;
+            }
+        }
     }
 
     /// 关闭（此后 [`Self::write`] 静默丢弃）。折叠中的计数先结算落盘。
@@ -1250,6 +1274,26 @@ mod tests {
         }
         assert!(lg.last_error().is_none());
         assert!(!lg.stopped());
+    }
+
+    /// TD-E-09：轮转时当前文件改不了名（目标位置被占着），照常写当前文件，并在文件里留一条 warn。
+    #[test]
+    fn failed_rotation_rename_is_logged_into_the_current_file() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let blocker = dir.path().join("t.1.log");
+        std::fs::create_dir(&blocker).expect("占位目录");
+        std::fs::write(blocker.join("x"), "x").expect("占位");
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 1024, 1);
+        for i in 0..40 {
+            lg.write(LogLevel::Info, &format!("line {i} {}", "y".repeat(40)));
+        }
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(
+            text.contains("[WARN] [log] 日志轮转时改名失败，继续写当前文件：t.log → t.1.log"),
+            "{text}"
+        );
+        assert!(text.contains("line 39"), "改名失败后照常写：{text}");
+        assert!(lg.last_error().is_none());
     }
 
     /// EN-15：同一条日志在折叠窗口内重复只落首条（穿透失败每 16 ms 一条 warn 曾在半小时内刷满 10 MB）。

@@ -1,7 +1,7 @@
 //! WP-4A（F1-03 / F1-09，PR-01 / 02 / 05）：原型库装配、历史战绩回填、本机历史索引、
 //! 对阵矩阵与应用内刷新。
 //!
-//! 是 `stores` 的子模块（直接用 [`Stores`] 的私有字段与锁工具）。锁序照 `stores.rs` 模块头 §3，
+//! 是 `stores` 的子模块（直接用 [`Stores`] 的私有字段与锁）。锁序照 `stores.rs` 模块头，
 //! 本模块**不新增任何嵌套取锁**——每个操作都是「取一把 → 放 → 再取下一把」：
 //!
 //! | 操作 | 取锁顺序 |
@@ -36,9 +36,7 @@ use hm_data::archetypes::refresh::{core_card_candidates, CoreCardCandidate};
 use hm_data::fs::{write_json_atomic, AtomicWriteOptions};
 use hm_data::matches::filter::MatchFilter;
 
-use super::{
-    lock_or_recover, read_or_recover, read_text_lossy, write_or_recover, StorePaths, Stores,
-};
+use super::{read_json_flagged, read_text_lossy, StorePaths, Stores};
 
 /// 刷新草稿里每个云端原型最多取几张核心卡候选（与旧 `npm run refresh-archetypes` 相同）。
 const DRAFT_CORE_LIMIT: usize = 8;
@@ -48,15 +46,19 @@ const DRAFT_CORE_MIN_PER_GAME: f64 = 0.5;
 /* ───────────────────────── 装配 ───────────────────────── */
 
 fn read_json(path: &Path) -> Option<Value> {
-    read_text_lossy(path).and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    read_json_flagged(path).0
 }
 
 /// 候选原型库文件（用户目录 → 随包；应用内刷新生成的旧文件不遮住更新的内置库）。
 fn archetype_sources(paths: &StorePaths) -> Vec<(ArchetypeOrigin, Value)> {
-    order_archetype_sources(
-        read_json(&paths.user_data.join(LIBRARY_FILE)),
-        read_json(&paths.bundled_data.join(LIBRARY_FILE)),
-    )
+    archetype_sources_flagged(paths).0
+}
+
+/// 同 [`archetype_sources`]，另返回用户目录那一份是否有损读入（IR-C-06）。
+fn archetype_sources_flagged(paths: &StorePaths) -> (Vec<(ArchetypeOrigin, Value)>, bool) {
+    let (user, user_lossy) = read_json_flagged(&paths.user_data.join(LIBRARY_FILE));
+    let sources = order_archetype_sources(user, read_json(&paths.bundled_data.join(LIBRARY_FILE)));
+    (sources, user_lossy)
 }
 
 /// 把候选装进一个原型库并标注来源；返回生效的那份原文（刷新以它为底）。
@@ -69,11 +71,12 @@ fn load_sources_into(db: &mut ArchetypeDb, sources: &[(ArchetypeOrigin, Value)])
     picked.map(|(_, v)| v.clone())
 }
 
-/// `Stores::open` 第 8 步：装配原型库（读盘在这里，进锁之前）。
-pub(super) fn load_archetype_db(paths: &StorePaths) -> ArchetypeDb {
+/// `Stores::open` 第 8 步：装配原型库（读盘在这里，进锁之前）；另返回用户目录那一份是否有损读入。
+pub(super) fn load_archetype_db(paths: &StorePaths) -> (ArchetypeDb, bool) {
+    let (sources, user_lossy) = archetype_sources_flagged(paths);
     let mut db = ArchetypeDb::new();
-    let _ = load_sources_into(&mut db, &archetype_sources(paths));
-    db
+    let _ = load_sources_into(&mut db, &sources);
+    (db, user_lossy)
 }
 
 /// 当前生效的原型库原文（刷新草稿的底稿）；一个可用的都没有时 `None`。
@@ -113,7 +116,7 @@ impl Stores {
     pub fn reload_archetypes(&self) {
         let sources = archetype_sources(&self.paths);
         {
-            let mut db = write_or_recover(&self.archetypes);
+            let mut db = self.archetypes.write();
             let _ = load_sources_into(&mut db, &sources);
         }
         // 云分片的「原型库待更新」读的是库的补丁号：抬代际让分片记忆化失效
@@ -124,7 +127,7 @@ impl Stores {
     ///
     /// 启动后在后台跑一次，原型库换新后再跑一次。失败只记日志：下次再跑时从头补（已补的不会重复处理）。
     pub fn backfill_opp_archetypes(&self) -> usize {
-        let db = ArchetypeDb::clone(&read_or_recover(&self.archetypes));
+        let db = ArchetypeDb::clone(&self.archetypes.read());
         if db.is_empty() {
             return 0;
         }
@@ -149,7 +152,7 @@ impl Stores {
     pub fn refresh_archetype_history(&self) -> bool {
         let snapshot = self.match_snapshot();
         let revision = snapshot.revision as i64;
-        let mut db = write_or_recover(&self.archetypes);
+        let mut db = self.archetypes.write();
         if db
             .history_revision()
             .is_some_and(|current| current >= revision)
@@ -178,7 +181,7 @@ impl Stores {
             filter.cache_key(),
         );
         let cached = {
-            let memo = lock_or_recover(&self.memo);
+            let memo = self.memo.lock();
             memo.archetype_matrix
                 .as_ref()
                 .filter(|(k, _)| *k == key)
@@ -188,7 +191,7 @@ impl Stores {
             return hit;
         }
         let (labels, library) = {
-            let db = read_or_recover(&self.archetypes);
+            let db = self.archetypes.read();
             let labels: HashMap<String, ArchetypeLabel> = db
                 .all()
                 .iter()
@@ -205,7 +208,7 @@ impl Stores {
             .matches()
             .archetype_matrix(filter, include_archived, &labels);
         out.library = Some(library);
-        let mut memo = lock_or_recover(&self.memo);
+        let mut memo = self.memo.lock();
         memo.archetype_matrix = Some((key, out.clone()));
         memo.archetype_matrix_builds += 1;
         out
@@ -214,7 +217,7 @@ impl Stores {
     /// 对阵矩阵真正重算的次数（IR2-H-05 回归）。
     #[cfg(test)]
     pub(crate) fn archetype_matrix_builds(&self) -> u64 {
-        lock_or_recover(&self.memo).archetype_matrix_builds
+        self.memo.lock().archetype_matrix_builds
     }
 }
 
@@ -409,8 +412,7 @@ pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefres
 /// `refresh-archetypes { action: "apply", draftId }`：用户确认后把草稿里的候选库写成用户原型库。
 ///
 /// `draftId` 必须与草稿文件、以及草稿里候选库重新算出的摘要都一致（界面看到的就是要写入的）。
-/// 旧用户库的备份口径：手工放的库备份成 `.bak`（撤销时还原它）；已是刷新生成的就保留更早那份备份；
-/// 原本没有用户库时清掉陈旧的 `.bak`（撤销 = 回到随包库）。
+/// 旧用户库的备份口径见 `back_up_user_library`；留底失败一律不写入。
 pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefreshReply {
     let dir = &stores.paths.user_data;
     let draft_path = dir.join(DRAFT_FILE);
@@ -435,22 +437,9 @@ pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefre
     }
     let lib_path = dir.join(LIBRARY_FILE);
     let bak_path = dir.join(LIBRARY_BACKUP_FILE);
-    match read_json(&lib_path) {
-        Some(current) if !is_refresh_generated(&current) => {
-            if let Err(e) = std::fs::copy(&lib_path, &bak_path) {
-                tracing::warn!("[archetypes] 备份用户原型库失败，放弃写入：{e}");
-                return fail("writeFailed");
-            }
-        }
-        Some(_) => {}
-        None => {
-            if lib_path.exists() {
-                // 读不出来的用户文件：先留底再覆盖
-                let _ = std::fs::copy(&lib_path, &bak_path);
-            } else {
-                let _ = std::fs::remove_file(&bak_path);
-            }
-        }
+    if let Err(e) = back_up_user_library(&lib_path, &bak_path) {
+        tracing::warn!("[archetypes] 旧用户原型库留底失败，放弃写入：{e}");
+        return fail("writeFailed");
     }
     if let Err(e) = write_json_atomic(
         &lib_path,
@@ -468,6 +457,25 @@ pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefre
         added: draft.additions.len() as i64,
         count: probe.len() as i64,
     })
+}
+
+/// 确认刷新前给旧用户库留底（[`apply_archetypes_draft`]）；返回 `Err` 时不得覆盖用户库。
+///
+/// 手工放的库、读不出来的用户文件（手改写坏了）都复制成 `.bak`（撤销时还原它）；已是刷新生成的就保留
+/// 更早那份备份；原本没有用户库时清掉陈旧的 `.bak`，否则撤销会还原它，而不是回到随包库。
+fn back_up_user_library(lib_path: &Path, bak_path: &Path) -> std::io::Result<()> {
+    match read_json(lib_path) {
+        Some(current) if is_refresh_generated(&current) => return Ok(()),
+        Some(_) => {}
+        None if lib_path.try_exists()? => {}
+        None => {
+            return match std::fs::remove_file(bak_path) {
+                Err(e) if !hm_data::fs::is_not_found_error(&e) => Err(e),
+                _ => Ok(()),
+            };
+        }
+    }
+    std::fs::copy(lib_path, bak_path).map(|_| ())
 }
 
 /// `refresh-archetypes { action: "revert" }`：撤销应用内刷新（只动带刷新标记的用户库）。
@@ -490,7 +498,7 @@ pub fn revert_archetypes(stores: &Stores) -> ArchetypeRefreshReply {
         return fail("writeFailed");
     }
     stores.reload_archetypes();
-    let origin = read_or_recover(&stores.archetypes).origin();
+    let origin = stores.archetypes.read().origin();
     ArchetypeRefreshReply::Reverted(ArchetypeRefreshReverted { ok: true, origin })
 }
 
@@ -618,6 +626,98 @@ mod tests {
         assert_eq!(stores.archetype_matrix_builds(), 4);
     }
 
+    /// 一份刷新草稿：在 `base` 末尾追加一个云端原型，带刷新标记。
+    fn refresh_draft(base: &Value, local_count: i64) -> ArchetypeRefreshDraft {
+        let mut library = base.clone();
+        library["_source"] = json!(REFRESH_SOURCE_MARK);
+        if let Some(list) = library["archetypes"].as_array_mut() {
+            list.push(json!({
+                "id": "new-cloud9",
+                "klass": "HUNTER",
+                "name": { "zh": "New", "en": "New" },
+                "cloudId": 9,
+                "coreCards": ["TIME_600", "TIME_601"],
+                "minMatches": 2
+            }));
+        }
+        ArchetypeRefreshDraft {
+            draft: true,
+            comment: String::new(),
+            draft_id: library_digest(&library),
+            generated_at: 1,
+            source: "Firestone".into(),
+            slice: DraftSlice::default(),
+            base_patch: None,
+            upstream_patch: None,
+            local_count,
+            cloud_count: 1,
+            report: Default::default(),
+            additions: Vec::new(),
+            skipped: Vec::new(),
+            detail_failures: Vec::new(),
+            library,
+        }
+    }
+
+    fn write_draft(user_data: &Path, draft: &ArchetypeRefreshDraft) -> std::path::PathBuf {
+        let path = user_data.join(DRAFT_FILE);
+        write_json_atomic(&path, draft, Some(2), AtomicWriteOptions::durable()).expect("写草稿");
+        path
+    }
+
+    /// TD-E-06：用户原型库读不出来（手改写坏了）时同样先留底；留底失败就放弃写入，原文件原样留着。
+    #[test]
+    fn apply_keeps_an_unreadable_user_library_when_its_backup_fails() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        let draft = refresh_draft(&effective_library(&stores.paths).expect("随包库"), 0);
+        let draft_path = write_draft(dir.path(), &draft);
+        let lib_path = dir.path().join(LIBRARY_FILE);
+        let bak_path = dir.path().join(LIBRARY_BACKUP_FILE);
+        std::fs::write(&lib_path, "{ 写坏了").expect("写坏用户库");
+        // `.bak` 的位置被目录占着：复制必失败
+        std::fs::create_dir(&bak_path).expect("占位目录");
+
+        let out = wire(apply_archetypes_draft(&stores, &draft.draft_id));
+        assert_eq!(out["error"], json!("writeFailed"), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(&lib_path).expect("读用户库"),
+            "{ 写坏了",
+            "留底失败不覆盖"
+        );
+        assert!(draft_path.exists(), "草稿留着，挪开占位后还能再确认");
+
+        std::fs::remove_dir(&bak_path).expect("挪开占位");
+        let out = wire(apply_archetypes_draft(&stores, &draft.draft_id));
+        assert_eq!(out["ok"], json!(true), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(&bak_path).expect("读备份"),
+            "{ 写坏了",
+            "先留底再覆盖"
+        );
+    }
+
+    /// TD-E-06：原本没有用户库时要清掉陈旧的 `.bak`（否则撤销会还原它）；清不掉就放弃写入。
+    #[test]
+    fn apply_gives_up_when_a_stale_backup_cannot_be_removed() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        let draft = refresh_draft(&effective_library(&stores.paths).expect("随包库"), 0);
+        let draft_path = write_draft(dir.path(), &draft);
+        let bak_path = dir.path().join(LIBRARY_BACKUP_FILE);
+        std::fs::create_dir(&bak_path).expect("删不掉的 .bak");
+        std::fs::write(bak_path.join("x"), "x").expect("占位");
+
+        let out = wire(apply_archetypes_draft(&stores, &draft.draft_id));
+        assert_eq!(out["error"], json!("writeFailed"), "{out}");
+        assert!(!dir.path().join(LIBRARY_FILE).exists(), "没写用户库");
+        assert!(draft_path.exists());
+        assert_eq!(
+            stores.with_archetypes(ArchetypeDb::origin),
+            ArchetypeOrigin::Bundled
+        );
+    }
+
     /// 草稿文件 → 确认 → 撤销的整条文件路径（云端那一段在 hm-data 单测里用桩测）。
     #[test]
     fn apply_and_revert_round_trip() {
@@ -637,39 +737,8 @@ mod tests {
             ArchetypeOrigin::User
         );
 
-        // 造一份草稿：在当前库末尾追加一个原型
-        let mut library = manual.clone();
-        library["_source"] = json!(REFRESH_SOURCE_MARK);
-        if let Some(list) = library["archetypes"].as_array_mut() {
-            list.push(json!({
-                "id": "new-cloud9",
-                "klass": "HUNTER",
-                "name": { "zh": "New", "en": "New" },
-                "cloudId": 9,
-                "coreCards": ["TIME_600", "TIME_601"],
-                "minMatches": 2
-            }));
-        }
-        let draft = ArchetypeRefreshDraft {
-            draft: true,
-            comment: String::new(),
-            draft_id: library_digest(&library),
-            generated_at: 1,
-            source: "Firestone".into(),
-            slice: DraftSlice::default(),
-            base_patch: None,
-            upstream_patch: None,
-            local_count: before as i64,
-            cloud_count: 1,
-            report: Default::default(),
-            additions: Vec::new(),
-            skipped: Vec::new(),
-            detail_failures: Vec::new(),
-            library,
-        };
-        let draft_path = dir.path().join(DRAFT_FILE);
-        write_json_atomic(&draft_path, &draft, Some(2), AtomicWriteOptions::durable())
-            .expect("写草稿");
+        let draft = refresh_draft(&manual, before as i64);
+        let draft_path = write_draft(dir.path(), &draft);
 
         // 摘要对不上：拒绝，什么都不写
         assert_eq!(

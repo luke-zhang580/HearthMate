@@ -5,7 +5,7 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | `stateShards.STATE_SHARD_KEYS` | [`STATE_SHARD_KEYS`]（直接引 `hm_core::types` 的那份，单源） |
-//! | `stateShards.splitStateShards` | [`split_state_shards`] |
+//! | `stateShards.splitStateShards` | 生产不再拆：[`crate::app::compose_frame`] 分开写热帧与分片；`split_state_shards` 只留给测试 |
 //! | `stateShards.stateShardDelta` | [`Broadcaster::flush`] 里按 revision 求增量（见下「AR-06」） |
 //! | `stateShards.mergeStateShards` | 不移植：只在渲染层（前端 shim）合并 |
 //! | `overlayPolicy.stateContentKey` | [`StateFrame::hot_key`] |
@@ -67,9 +67,9 @@
 //! 的顶层字段（[`ScopedField`]）先从 `AppState` 上摘下、单独序列化，其余字段照旧只序列化一次，再由
 //! [`assemble_scoped`] 按受众（[`FrameAudience`]：主窗 / 悬浮层与独立面板）拼回：
 //!
-//! - [`StateFrame::hot_json`] 是**全量**（各受众字段的并集）：没声明受众的 `get-state`、事件回落（没订阅 Channel 的窗口，
+//! - [`StateFrame`] 的 `hot_json` 是**全量**（各受众字段的并集）：没声明受众的 `get-state`、事件回落（没订阅 Channel 的窗口，
 //!   tauri 的全局 emit 没法按窗口给不同载荷）、去重指纹都用它——任一受众的内容变了，全量必然变；
-//! - [`StateFrame::views`] 是与全量不同的受众裁剪版；广播器把它们挂在热帧那条 [`Emit::views`] 上，
+//! - [`StateFrame`] 的 `views` 是与全量不同的受众裁剪版；广播器把它们挂在热帧那条 [`Emit::views`] 上，
 //!   [`FrameChannels::deliver`] 按订阅窗口的受众挑字节（没列出的受众收全量）；
 //! - 字典不裁剪；热帧照旧每次广播都发给每扇窗（渲染层靠热帧确认挂起的分片 / 字典，不能按受众跳过）；分片只对
 //!   「只收部分顶层键」的受众裁（见下「订阅时声明受众」），其余受众收全量。
@@ -102,7 +102,7 @@
 //!
 //! # 成本口径（AR-06）
 //!
-//! - 热帧**只序列化一次**（不含 `seq`）：由类型化 `AppState` 经 [`hot_frame_json`] 直接写成
+//! - 热帧**只序列化一次**（不含 `seq`）：由类型化 `AppState` 经 [`hot_frame_body`] 直接写成
 //!   JSON 串（C1-08，不再经 `Value` 树），这串字节的 hash 就是去重指纹；下发载荷在它前面
 //!   拼上 `"seq":N`，Tauri 侧走 `emit_str` 不再二次序列化；
 //! - 分片带 revision（[`ShardValue::rev`]）：metaStats / cloud 用存储层记忆化的版本号，
@@ -134,9 +134,10 @@ pub const I18N_CHANNEL: &str = "i18n";
 /// 一份分片集合：键取自 [`STATE_SHARD_KEYS`]。
 pub type StateShards = Map<String, Value>;
 
-/// 把整份 state 拆成「热帧」与「分片」（TS `splitStateShards`）。
+/// 把整份 state 拆成「热帧」与「分片」（TS `splitStateShards`；只剩测试用）。
 ///
-/// 热帧是原对象去掉分片键后的浅拷贝；分片值本身不复制。
+/// 先整份克隆（`Map` 的克隆连值树一起复制），再把分片键从克隆里挪进分片表。
+#[cfg(test)]
 #[must_use]
 pub fn split_state_shards(state: &Map<String, Value>) -> (Map<String, Value>, StateShards) {
     let mut hot = state.clone();
@@ -223,7 +224,7 @@ impl ShardValue {
 
 /// 从一份引擎快照提取构筑云统计上下文，组帧前据此安排刷新。
 ///
-/// 从 `engine.rs` 搬来（WP-2C W1 / P1-3，切法 B6）：帧层不再反向依赖引擎，engine.rs 暂留 `pub use`。
+/// 从 `engine.rs` 搬来（WP-2C W1 / P1-3，切法 B6）：帧层不再反向依赖引擎。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ConstructedCloudKeys {
     /// 当前卡组的 `(cardId, initial)`。
@@ -278,47 +279,61 @@ impl ConstructedCloudKeys {
 
 /// 一帧待广播的状态：热帧（不含 `seq`、不含分片）+ 分片。
 ///
-/// 热帧只以 JSON 串的形态存在（C1-08）：生产由 [`hot_frame_json`] 从类型化 `AppState`
-/// 一次写成，指纹随即算好；广播器只拼 `seq`，不再二次序列化。
+/// 热帧只以 JSON 串的形态存在（C1-08）：生产由 [`hot_frame_body`] 从类型化 `AppState` 一次写成、
+/// [`assemble_scoped`] 按受众拼好后交给 [`StateFrame::new`]，指纹随即算好；广播器只拼 `seq`，不再二次序列化。
+/// 热帧与裁剪版只在构造时写入、不对外开放写：换了热帧却没重算 `hot_key`，去重就失效了。
 #[derive(Debug, Clone)]
 pub struct StateFrame {
     pub seq: i64,
     /// 热帧 JSON：`AppState` 去掉 `seq` / `i18n` / 分片键
-    pub hot_json: Arc<str>,
+    hot_json: Arc<str>,
     /// `hot_json` 的内容指纹（TS `overlayPolicy.stateContentKey`；不含 `seq`）
     pub hot_key: u64,
     /// 本帧语言（`i18n` 事件的判变依据）
     pub lang: String,
     /// 分片，键取自 [`STATE_SHARD_KEYS`]
     pub shards: Vec<(&'static str, ShardValue)>,
-    /// 按受众裁剪过的热帧 JSON（不含 `seq`；见模块头「按窗口裁剪」）：只列与 [`Self::hot_json`] 不同的受众，
-    /// 经每窗 Channel 投给该受众的窗口时代替全量。由 [`assemble_scoped`] 算出，其余构造路径为空。
-    pub views: Vec<(FrameAudience, Arc<str>)>,
+    /// 按受众裁剪过的热帧 JSON（不含 `seq`；见模块头「按窗口裁剪」）：只列与全量热帧不同的受众，
+    /// 经每窗 Channel 投给该受众的窗口时代替全量。
+    views: Vec<(FrameAudience, Arc<str>)>,
 }
 
 impl StateFrame {
-    /// 由已写好的热帧 JSON 装一帧（指纹在这里算一次）。
+    /// 由拼好的热帧装一帧：`hot` 是 [`assemble_scoped`] 的出口（全量 + 各受众裁剪版），指纹在这里算一次。
     #[must_use]
     pub fn new(
         seq: i64,
-        hot_json: String,
+        hot: (String, Vec<(FrameAudience, Arc<str>)>),
         lang: String,
         shards: Vec<(&'static str, ShardValue)>,
     ) -> Self {
+        let (hot_json, views) = hot;
         StateFrame {
             seq,
             hot_key: content_hash(&hot_json),
             hot_json: Arc::from(hot_json),
             lang,
             shards,
-            views: Vec::new(),
+            views,
         }
     }
 
-    /// 从一份完整 state 拆出帧（`seq` 取自 state；分片一律按内容取指纹）。
+    /// 全量热帧 JSON（不含 `seq`）。
+    #[cfg(test)]
+    pub(crate) fn hot_json(&self) -> &str {
+        &self.hot_json
+    }
+
+    /// 各受众的裁剪版（见字段文档）。
+    #[cfg(test)]
+    pub(crate) fn views(&self) -> &[(FrameAudience, Arc<str>)] {
+        &self.views
+    }
+
+    /// 从一份完整 state 拆出帧（`seq` 取自 state；分片一律按内容取指纹；没有裁剪版）。
     ///
-    /// 测试与「只有 `Map` 在手」的路径用；生产广播由 [`crate::app::compose_frame`] 直接构造，
-    /// 大分片的版本号来自存储层。
+    /// 只给测试用；生产广播由 [`crate::app::compose_frame`] 直接构造，大分片的版本号来自存储层。
+    #[cfg(test)]
     #[must_use]
     pub fn from_state_map(state: &Map<String, Value>) -> Self {
         let (mut hot, shards) = split_state_shards(state);
@@ -338,13 +353,26 @@ impl StateFrame {
             })
             .collect();
         let hot_json = serde_json::to_string(&hot).unwrap_or_else(|_| "{}".to_string());
-        StateFrame::new(seq, hot_json, lang, shards)
+        StateFrame::new(seq, (hot_json, Vec::new()), lang, shards)
     }
 
     /// 热帧解析回 `Map`（`get-state` / `--replay` / 测试用；广播路径不走这里）。
     #[must_use]
     pub fn hot_map(&self) -> Map<String, Value> {
-        serde_json::from_str(&self.hot_json).unwrap_or_default()
+        self.parse_hot(&self.hot_json, None)
+    }
+
+    /// 把一份热帧解析回 `Map`。热帧来自类型化 `AppState` 的直出，解析不了说明拼装出口坏了：记 error
+    /// （带帧序号与受众），这一帧按空热帧合回，分片与 `seq` 照给。
+    fn parse_hot(&self, json: &str, audience: Option<FrameAudience>) -> Map<String, Value> {
+        serde_json::from_str(json).unwrap_or_else(|e| {
+            tracing::error!(
+                seq = self.seq,
+                bytes = json.len(),
+                "[broadcast] 热帧（受众 {audience:?}）解析回对象失败，按空热帧合回：{e}"
+            );
+            Map::new()
+        })
     }
 
     /// 合回完整 `AppState`（`get-state` / `--replay` 用）。
@@ -365,8 +393,8 @@ impl StateFrame {
     ///
     /// - 不按键裁的受众（[`FrameAudience::keeps`] 为 `None`：没声明的主窗、悬浮层类）就是 [`Self::to_state_map`]：热帧取
     ///   **全量**，与改造前逐字节相同。`get-state` 从来不按 label 裁 `status.page` 和悬浮层类字段，这里也不裁。
-    /// - 只收部分顶层键的受众（[`FrameAudience::MainProjection`]）：热帧取它经 Channel 收的那份裁剪版（[`Self::views`]），
-    ///   分片只留它收的，同一张键表。没算裁剪版的帧（[`Self::new`] / [`Self::from_state_map`]）按全量取，再按键裁。
+    /// - 只收部分顶层键的受众（[`FrameAudience::MainProjection`]）：热帧取它经 Channel 收的那份裁剪版，
+    ///   分片只留它收的，同一张键表。没有它那份裁剪版的帧按全量取，再按键裁。
     ///   键集与值都同它经 Channel 收到的 `renderer-ready` 整份补发。
     #[must_use]
     pub fn to_state_map_for(&self, audience: FrameAudience) -> Map<String, Value> {
@@ -378,7 +406,7 @@ impl StateFrame {
             .iter()
             .find(|(a, _)| *a == audience)
             .map_or(&*self.hot_json, |(_, json)| &**json);
-        let hot: Map<String, Value> = serde_json::from_str(hot_json).unwrap_or_default();
+        let hot = self.parse_hot(hot_json, Some(audience));
         let mut out = Map::new();
         out.insert("seq".to_string(), Value::from(self.seq));
         for (k, v) in hot {
@@ -542,14 +570,14 @@ fn append_fields(body: &str, fields: &[(&str, &str)]) -> String {
 /// 区间让「只收部分顶层键」的受众（[`FrameAudience::keeps`]）按键挑字段拼出自己的那份，不必再序列化一遍。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotBody {
-    /// 热帧 JSON（`{…}`，与 [`hot_frame_json`] 逐字节相同）
+    /// 热帧 JSON（`{…}`）
     pub json: String,
     /// 顶层字段：（线上键名，`json` 里 `"键":值` 的字节区间）
     fields: Vec<(&'static str, std::ops::Range<usize>)>,
 }
 
 impl HotBody {
-    /// 空热帧 `{}`（序列化失败时的兜底，同 [`hot_frame_json`] 调用方的口径）。
+    /// 空热帧 `{}`（序列化失败时的兜底，[`crate::app::compose_frame`]）。
     #[must_use]
     pub fn empty() -> Self {
         HotBody {
@@ -645,31 +673,29 @@ pub fn is_hot_skipped(key: &str) -> bool {
     key == "seq" || key == "i18n" || STATE_SHARD_KEYS.contains(&key)
 }
 
-/// 把类型化的整帧 `AppState` **直接**写成热帧 JSON（C1-08）。
-///
-/// 顶层结构体的字段逐个写，[`is_hot_skipped`] 的键整键跳过；字段序 = 结构体声明序，
-/// 与旧路径（`to_value` → 保序 `Map` 摘键 → `to_string`）逐字节相同
-/// （`hot_frame_json_matches_the_value_tree_path` 对拍）。旧路径每帧两遍序列化外加一棵
-/// `Value` 树，全在 `Ctx` 锁内。
+/// [`hot_frame_body`] 只取 JSON 那一半（测试对拍用）。
 ///
 /// # Errors
 ///
-/// `state` 不是结构体（热帧只接受顶层结构体）或字段序列化失败。
+/// 同 [`hot_frame_body`]。
+#[cfg(test)]
 pub fn hot_frame_json<T: serde::Serialize + ?Sized>(
     state: &T,
 ) -> Result<String, serde_json::Error> {
     hot_frame_body(state).map(|body| body.json)
 }
 
-/// [`hot_frame_json`]，外加每个顶层字段的字节区间（[`HotBody`]；r14-frame-keys）：只收部分顶层键的受众按区间挑字段，
-/// 热帧仍只序列化一次。
+/// 把类型化的整帧 `AppState` **直接**写成热帧 JSON（C1-08），外加每个顶层字段的字节区间
+/// （[`HotBody`]；r14-frame-keys）：只收部分顶层键的受众按区间挑字段，热帧仍只序列化一次。
 ///
-/// 顶层对象由这里逐字段写（`{` · `"键":值` · `,` · … · `}`），键经 `serde_json` 转义、值经 `serde_json` 紧凑格式写出——
-/// 与 `serde_json` 序列化一个映射逐字节相同（`hot_frame_json_matches_the_value_tree_path` 对拍）。
+/// 顶层结构体的字段逐个写，[`is_hot_skipped`] 的键整键跳过；字段序 = 结构体声明序，与旧路径（`to_value` →
+/// 保序 `Map` 摘键 → `to_string`）逐字节相同（`hot_frame_json_matches_the_value_tree_path` 对拍）。旧路径每帧
+/// 两遍序列化外加一棵 `Value` 树，全在 `Ctx` 锁内。顶层对象由这里逐字段写（`{` · `"键":值` · `,` · … · `}`），
+/// 键经 `serde_json` 转义、值经 `serde_json` 紧凑格式写出——与 `serde_json` 序列化一个映射逐字节相同。
 ///
 /// # Errors
 ///
-/// 同 [`hot_frame_json`]。
+/// `state` 不是结构体（热帧只接受顶层结构体）或字段序列化失败。
 pub fn hot_frame_body<T: serde::Serialize + ?Sized>(
     state: &T,
 ) -> Result<HotBody, serde_json::Error> {
@@ -908,6 +934,7 @@ impl Emit {
     }
 
     /// 载荷解析回 `Value`（测试断言用）。
+    #[cfg(test)]
     #[must_use]
     pub fn payload_value(&self) -> Value {
         serde_json::from_str(&self.payload).unwrap_or(Value::Null)
@@ -1461,7 +1488,7 @@ impl std::fmt::Debug for ChannelDelivery {
     }
 }
 
-/// 渲染层一次确认（`state-stream-ack`）的结论（[`FrameChannels::ack`]）。
+/// 渲染层一次确认（`state-stream-ack`）的结论（[`FrameChannels::ack_with`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamAck {
     /// 接受；`resync` 为真时调用方在订阅表锁外给这扇窗定向整份重发（`app::push_renderer_ready`）
@@ -1547,6 +1574,7 @@ impl FrameChannels {
     }
 
     /// `label` 这扇窗当前订阅的代次。
+    #[cfg(test)]
     #[must_use]
     pub fn sub_of(&self, label: &str) -> Option<u64> {
         self.subs.iter().find(|s| s.label == label).map(|s| s.sub)
@@ -1562,7 +1590,8 @@ impl FrameChannels {
             .or_else(|| self.retired_progress.get(label).copied())
     }
 
-    /// `label` 这扇窗是否停写中（诊断 / 测试）。
+    /// `label` 这扇窗是否停写中（测试断言用）。
+    #[cfg(test)]
     #[must_use]
     pub fn is_stalled(&self, label: &str) -> bool {
         self.subs.iter().any(|s| s.label == label && s.stalled)
@@ -1577,6 +1606,7 @@ impl FrameChannels {
     }
 
     /// 渲染层的一次确认（`state-stream-ack`，审阅 A08），不带 resync 请求：见 [`Self::ack_with`]。
+    #[cfg(test)]
     pub fn ack(&mut self, label: &str, sub: u64, received: u64) -> StreamAck {
         self.ack_with(label, sub, received, false, Instant::now())
     }
@@ -2417,13 +2447,12 @@ mod tests {
             views: vec![(FrameAudience::Overlay, Some(r#"{"health":1}"#.to_string()))],
         };
         let overlay = ScopedField::overlay_only("overlay", Some(r#"{"phase":"game"}"#.to_string()));
-        let (full, views) = assemble_scoped(&body, &[status, overlay]);
+        let hot = assemble_scoped(&body, &[status, overlay]);
         let shards = STATE_SHARD_KEYS
             .iter()
             .map(|key| (*key, ShardValue::by_content(json!({ "shard": key }))))
             .collect();
-        let mut frame = StateFrame::new(9, full, "zh-CN".to_string(), shards);
-        frame.views = views;
+        let frame = StateFrame::new(9, hot, "zh-CN".to_string(), shards);
 
         // 没声明 / 悬浮层类：与改造前同一条路径、同一串字节
         let whole = frame.to_state_map();
@@ -2732,10 +2761,9 @@ mod channel_tests {
             ..hm_core::types::AppState::default()
         };
         let body = super::hot_frame_body(&st).expect("直出");
-        let (hot_json, views) = super::assemble_scoped(&body, &[]);
-        let mut f = StateFrame::new(
+        let f = StateFrame::new(
             3,
-            hot_json,
+            super::assemble_scoped(&body, &[]),
             "zh-CN".to_string(),
             vec![
                 ("settings", ShardValue::by_content(json!({ "a": 1 }))),
@@ -2746,7 +2774,6 @@ mod channel_tests {
                 ("bgPool", ShardValue::by_content(Value::Null)),
             ],
         );
-        f.views = views;
         let mut b = Broadcaster::new();
         let emits = b.flush(&f, &dict());
         assert_eq!(emits.len(), 3);

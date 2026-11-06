@@ -8,7 +8,6 @@
 //! | `mainWindows.syncExtraWindows` / `destroyExtraWindows` | [`sync_extra_windows`] / [`destroy_extra_windows`] |
 //! | `mainWindows.refitExtraWindowsToDisplays` | [`refit_extra_windows_to_displays`] |
 //! | `mainShell.showMainWindow` | [`show_main_window`] |
-//! | `mainWindows.liveAppWindows` | [`live_labels`] |
 //! | `windowBounds.fitBoundsToWorkArea` / `resolveExtraPanelBounds` / … | 本模块同名 snake_case 纯函数 |
 //! | `hardenWindow`（拒新窗 / 拒导航 / 拒 webview） | **不需要**：Tauri 的 webview 没有 `window.open` 到新 `BrowserWindow` 的路径，导航由 CSP + `app.security` 管 |
 //!
@@ -669,12 +668,6 @@ pub fn primary_work_area(app: &AppHandle) -> DipRect {
         Ok(Some(m)) => monitor_area(&m).work,
         _ => fallback,
     }
-}
-
-/// 当前存活的窗口 label（广播收件人）。
-#[must_use]
-pub fn live_labels(app: &AppHandle) -> Vec<String> {
-    app.webview_windows().keys().cloned().collect()
 }
 
 /// 开始或停止主窗任务栏闪烁。非 Windows 是安全 no-op，不因占位实现 panic。
@@ -2080,8 +2073,12 @@ pub fn place_main_window(app: &AppHandle) {
     apply_main_min_size(&win, placement.min());
     match placement {
         MainPlacement::Center { width, height, .. } => {
-            let _ = win.set_size(LogicalSize::new(width, height));
-            let _ = win.center();
+            if let Err(e) = win.set_size(LogicalSize::new(width, height)) {
+                tracing::warn!("[windows] 主窗按工作区设尺寸失败：{e}");
+            }
+            if let Err(e) = win.center() {
+                tracing::warn!("[windows] 主窗居中失败：{e}");
+            }
         }
         MainPlacement::At {
             anchor,
@@ -2090,8 +2087,12 @@ pub fn place_main_window(app: &AppHandle) {
             ..
         } => {
             // 先按物理像素摆到原屏，再按逻辑尺寸设（换屏后按新屏缩放，同面板 IR2-J-05）
-            let _ = win.set_position(PhysicalPosition::new(anchor.x, anchor.y));
-            let _ = win.set_size(LogicalSize::new(width, height));
+            if let Err(e) = win.set_position(PhysicalPosition::new(anchor.x, anchor.y)) {
+                tracing::warn!("[windows] 主窗复位到上次位置失败：{e}");
+            }
+            if let Err(e) = win.set_size(LogicalSize::new(width, height)) {
+                tracing::warn!("[windows] 主窗复位到上次尺寸失败：{e}");
+            }
         }
     }
 }

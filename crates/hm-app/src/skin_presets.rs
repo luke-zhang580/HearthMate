@@ -576,14 +576,137 @@ pub fn delete(user_data: &Path, id: &str, now: i64) -> SkinResult<()> {
         return Err(error);
     }
     if moved {
-        let _ = std::fs::remove_dir_all(tomb);
+        if let Err(e) = std::fs::remove_dir_all(&tomb) {
+            // 索引已提交：预设已删，只是目录还在，留给下次启动的 `sweep_deleted`
+            tracing::warn!(
+                "[skin] 删除预设后清理目录失败（残留 {}，下次启动再清）：{e}",
+                tomb.display()
+            );
+        }
     }
     Ok(())
 }
 
+/// 清扫 [`delete`] 没删掉的 `.delete-*` 目录，返回清掉了几个。
+///
+/// 启动时在阻塞线程里调一次。调用方须持设置串行闸（`AppContext::settings_serial`）：与 `skin-preset-delete`
+/// 互斥，不会扫到正在删、写索引失败时还要挪回去的那一份。
+///
+/// 索引仍列着的预设说明那次删除没有提交（改名之后、写索引之前退出）：目录挪回原位，不当残留删。
+/// 索引在但读不出时分不清哪些删除已提交，整轮不清扫。
+pub fn sweep_deleted(user_data: &Path) -> usize {
+    let entries = match std::fs::read_dir(root(user_data)) {
+        Ok(entries) => entries,
+        Err(e) if hm_data::fs::is_not_found_error(&e) => return 0,
+        Err(e) => {
+            tracing::warn!("[skin] 清扫删预设残留时列不出 skins 目录：{e}");
+            return 0;
+        }
+    };
+    let listed: Vec<String> = if index_path(user_data).exists() {
+        match load_index(user_data) {
+            Ok(index) => index.presets.into_iter().map(|p| p.id).collect(),
+            Err(e) => {
+                tracing::warn!("[skin] 读不出预设索引，本次不清扫删预设残留：{e}");
+                return 0;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    let mut swept = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(".delete-")) else {
+            continue;
+        };
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        // 墓碑名是 `.delete-{id}-{时刻 hex}`，id 本身可以含 `-`
+        let id = rest.rsplit_once('-').map_or(rest, |(id, _)| id);
+        if listed.iter().any(|listed| listed == id) {
+            restore_uncommitted_delete(user_data, id, &entry.path());
+            continue;
+        }
+        match std::fs::remove_dir_all(entry.path()) {
+            Ok(()) => swept += 1,
+            Err(e) => tracing::warn!(
+                "[skin] 清扫删预设残留目录失败（{}）：{e}",
+                entry.path().display()
+            ),
+        }
+    }
+    swept
+}
+
+fn restore_uncommitted_delete(user_data: &Path, id: &str, tomb: &Path) {
+    match slot(user_data, id) {
+        Ok(dir) if !dir.exists() => match std::fs::rename(tomb, &dir) {
+            Ok(()) => {
+                tracing::warn!("[skin] 预设 {id} 的删除没有提交（索引仍列着它），目录已挪回");
+            }
+            Err(e) => tracing::warn!(
+                "[skin] 预设 {id} 的删除没有提交，挪回目录失败（残留 {}）：{e}",
+                tomb.display()
+            ),
+        },
+        _ => tracing::warn!(
+            "[skin] 索引仍列着预设 {id}，残留目录 {} 保留不删",
+            tomb.display()
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{delete, ensure_index, file_url, load_index, read, rename, save};
+    use super::{delete, ensure_index, file_url, load_index, read, rename, save, sweep_deleted};
+
+    /// TD-E-09：启动清扫只删 `.delete-*` 目录，预设槽与同名前缀的普通文件不动；没有 skins 目录时什么也不做。
+    #[test]
+    fn sweep_removes_only_leftover_delete_dirs() {
+        let user = tempfile::tempdir().expect("临时目录");
+        assert_eq!(sweep_deleted(user.path()), 0, "还没有 skins 目录");
+        let skins = user.path().join("skins");
+        let tomb = skins.join(".delete-mine-18f");
+        std::fs::create_dir_all(&tomb).expect("残留目录");
+        std::fs::write(tomb.join("skin.json"), "{}").expect("残留文件");
+        std::fs::create_dir_all(skins.join("mine")).expect("预设槽");
+        std::fs::write(skins.join(".delete-note"), "x").expect("同前缀的普通文件");
+        assert_eq!(sweep_deleted(user.path()), 1);
+        assert!(!tomb.exists());
+        assert!(skins.join("mine").is_dir());
+        assert!(skins.join(".delete-note").is_file());
+    }
+
+    /// 改名到 `.delete-*` 之后、写索引之前退出：索引仍列着这个预设，清扫把目录挪回，不当残留删。
+    #[test]
+    fn sweep_restores_a_delete_the_index_never_committed() {
+        let user = temp("sweep-uncommitted");
+        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        let saved = save(&user, None, "One", r#"{"name":"One"}"#, "", 2).expect("save");
+        let dir = user.join("skins").join(&saved.preset.id);
+        let tomb = user
+            .join("skins")
+            .join(format!(".delete-{}-{:x}", saved.preset.id, 3));
+        std::fs::rename(&dir, &tomb).expect("模拟删到一半");
+        assert_eq!(sweep_deleted(&user), 0);
+        assert!(dir.join("skin.json").is_file(), "目录挪回原位");
+        assert!(!tomb.exists());
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    /// 索引读不出时分不清哪些删除已提交：整轮不清扫。
+    #[test]
+    fn sweep_leaves_everything_when_the_index_is_unreadable() {
+        let user = temp("sweep-bad-index");
+        let tomb = user.join("skins").join(".delete-mine-18f");
+        std::fs::create_dir_all(&tomb).expect("残留目录");
+        std::fs::write(user.join("skins").join("index.json"), "{").expect("坏索引");
+        assert_eq!(sweep_deleted(&user), 0);
+        assert!(tomb.is_dir());
+        let _ = std::fs::remove_dir_all(user);
+    }
 
     fn temp(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
