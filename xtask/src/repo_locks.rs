@@ -1,7 +1,7 @@
 //! 测试专用（r15-xtask-finish）：从 `src/test/*.test.ts` 迁来的 8 条与 TS 无关的仓库锁。
 //!
 //! 它们读的是 Rust 源码、`Cargo.toml` 与配置，只是用例当初写在 TS 里；删 `src/test` 之前必须先迁到
-//! cargo 这一侧，否则就是静默丢锁（`docs/rust/ts-test-ledger.md` §6.2-1）。逐条对应：
+//! cargo 这一侧，否则就是静默丢锁（`docs/archive/rust-ts-test-ledger.md` §6.2-1）。逐条对应：
 //!
 //! | 用例 | 原 TS 用例 |
 //! | --- | --- |

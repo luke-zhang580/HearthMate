@@ -1,5 +1,7 @@
 # 悬浮层 / 共享 TS 用例 → Rust 落点台账
 
+> **归档，只读。** 原 `docs/rust/ts-test-ledger.md`（r15 删除 TS 用例时的“TS 用例 → Rust 落点”台账），2026-11 文档清理（P8）时整份移到这里，正文未改（相对链接按新位置调整），G 编号与章节号不变，代码注释照旧按它们引用。台账停在 r15 收尾时的状态，文中“待迁 / 未做”的条目以 [ROADMAP.md](../ROADMAP.md) §3 为准：“登记 r16”的 7 项里 6 项已于 2026-11-06 并入 ROADMAP §3；C-46 余项已由 `6baee4d4` 修好；提示音音量下限自抄常量已由 `93beb9a1` 修好。
+
 > r15-test-ledger（2026-10-08），供 r15-del-ovl-ts（S2：删悬浮层 TS + 共享 TS）与 r15-de-npm 删 `src/test/**` 时逐条核对。
 > 依据：`impl/r15/IMPL-BRIEF-r15.md` §2.2–§2.5、§7（用户裁定 U1–U7）；r14 各包报告的「TS 用例 → Rust 落点」表；
 > r13 `w3-test-port.md`（体例）；`r15-del-main-ts.md` §4（主窗那一半的台账）。

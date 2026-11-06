@@ -1,6 +1,6 @@
 //! 删 TS 后补锁（r15 tsport-c）：TS 用例在 `69dee951` 整体删除时，`ciWorkflows`（8 条）、`toolchainConfig`
 //! （Q1 / IR-G2-03 / Q2）、`installerHardening`（E1-11 183 / IR2-J-16 240）这 13 条工作流 / 配置锁在 xtask 里没有
-//! 落点（台账 `docs/rust/ts-test-ledger.md` §0.4，原标「待迁·xtask」）。断言按 `a559ba34` 的 TS 原文逐条移植，每条
+//! 落点（台账 `docs/archive/rust-ts-test-ledger.md` §0.4，原标「待迁·xtask」）。断言按 `a559ba34` 的 TS 原文逐条移植，每条
 //! 用例的文档注释写原 TS 用例名与行号；逐条去向见 `review-archive/hearthmate-2026-09-23/impl/r15/reports/tsport.md`
 //! 的「tsport-c」节。
 //!

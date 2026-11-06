@@ -2067,7 +2067,7 @@ mod tests {
         assert_eq!(once, twice);
     }
 
-    /* ── r15-test-ledger：删悬浮层 TS 前补齐（docs/rust/ts-test-ledger.md G14 ③ / G17） ── */
+    /* ── r15-test-ledger：删悬浮层 TS 前补齐（docs/archive/rust-ts-test-ledger.md G14 ③ / G17） ── */
 
     /// 胜率样本标不可信（`wrReliable: false`）的牌与可信的写法一样：只写胜率，样本数照带。
     #[test]

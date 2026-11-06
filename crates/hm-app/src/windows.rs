@@ -62,13 +62,13 @@ use crate::window_handles::{main_window, overlay_window, raise_main_window};
 /// 前端产物布局（`scripts/stage-tauri-frontend.mjs` / `xtask stage-tauri`）：hm-ui（WASM）的主窗页 `index.html` 与
 /// 悬浮层页 `overlay.html` 都装配在 `dist/tauri` 根（悬浮层包 `hm-ui-overlay.js` / `_bg.wasm` 同在根下，悬浮层页过
 /// `stageHtml` / `stage_html`、CSP 与 `tauri.conf.json` 逐字相同）。主窗页由 `tauri.conf.json` 的 `app.windows[0].url`
-/// 决定（只能是 `index.html`；r15 删掉 TS 主窗，回退需 revert 删除提交，见 `docs/rust/main-window-switch.md`），本模块
+/// 决定（只能是 `index.html`；r15 删掉 TS 主窗，回退需 revert 删除提交，见 `docs/rust/02-装配现状与出包.md` §7.3），本模块
 /// 不写主窗 URL——托盘 / 单实例 / 深链 / 渲染进程崩溃后的 `reload()` 都按 label [`MAIN_LABEL`] 找窗、不导航。
 /// 悬浮层与独立面板是运行期建的窗口，路径只能写在这里（建窗 URL 由私有函数 `overlay_window_path` 拼）——改前端布局要跟着改这一行。
 ///
 /// r15（U1 一步到位）：悬浮层与 4 扇独立面板恒载 hm-ui 悬浮层页。r14 的悬浮层引擎试用开关（隐藏设置键、
 /// 选页函数与资源表探测）连同 TS 悬浮层 `renderer/overlay.html` 一并删除，运行期没有回退——回退 = 装回删除前的
-/// 安装包，或逆序 revert 删除提交（`docs/rust/main-window-switch.md`）。
+/// 安装包，或逆序 revert 删除提交（`docs/rust/02-装配现状与出包.md` §7.3）。
 pub const OVERLAY_PAGE: &str = "overlay.html";
 
 /// 悬浮层 / 面板窗的建窗 URL（相对 frontendDist）：全屏悬浮层（`panel = None`）载 [`OVERLAY_PAGE`]，面板再拼
@@ -2515,7 +2515,7 @@ mod tests {
     use serde_json::json;
 
     /// r13 w3-switch 切到 WASM 主窗，r15 删掉 TS 主窗（`scripts/lib/mainWindow.mjs`，回退见
-    /// `docs/rust/main-window-switch.md` §4）。配置里只有主窗一扇窗、label 仍是 [`super::MAIN_LABEL`]（帧裁剪 / 托盘 /
+    /// `docs/rust/02-装配现状与出包.md` §7.3）。配置里只有主窗一扇窗、label 仍是 [`super::MAIN_LABEL`]（帧裁剪 / 托盘 /
     /// 单实例 / 深链 / reload 都按 label，不看 URL），url 只能是 WASM 主窗 `index.html`——与 `build.rs` 的
     /// `MAIN_ENTRY` 同一页；悬浮层 / 面板窗运行期建、恒载 hm-ui 悬浮层页（见下面的接线守卫）。
     /// 宿主 CSP 只在 script-src 多 `'wasm-unsafe-eval'`，任何指令都不放行 `'unsafe-eval'` / `'unsafe-inline'`。

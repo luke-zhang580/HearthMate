@@ -20,7 +20,7 @@ include!("src/ipc/commands.rs");
 ///
 /// r13 w3-switch 时这里跟 `tauri.conf.json` 主窗 `url` 走，还认回退值 `renderer/index.html`（TS 主窗）；r15 删掉
 /// TS 主窗后主窗只有这一种，`url` 写别的由构建脚本（`scripts/lib/mainWindow.mjs` 的 `assertMainPage`）与
-/// `windows.rs` 的 `tauri_conf_main_window_is_the_wasm_page` 拦下。回退需 revert 删除提交（docs/rust/main-window-switch.md §4）。
+/// `windows.rs` 的 `tauri_conf_main_window_is_the_wasm_page` 拦下。回退需 revert 删除提交（docs/rust/02-装配现状与出包.md §7.3）。
 const MAIN_ENTRY: &str = "index.html";
 
 /// 前端产物缺失时给出可读报错（EN-16）。

@@ -5,7 +5,7 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 （WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
 分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗、r15 起悬浮层与独立面板都由本 crate 出货**，TS 主窗与 TS 悬浮层已在 r15 删除。
 
-**已接入构建、发布与 CI**（r13 w3-switch，[docs/rust/main-window-switch.md](../../docs/rust/main-window-switch.md)）：`tauri.conf.json`
+**已接入构建、发布与 CI**（r13 w3-switch；现行的装配、CSP、回退与 CI 见 [docs/rust/02-装配现状与出包.md](../../docs/rust/02-装配现状与出包.md) §7 / §8）：`tauri.conf.json`
 主窗 url 是 `index.html`，`beforeBuildCommand` / `beforeDevCommand` 是 `cargo xtask build-ui [--dev]`（调 trunk）→ `cargo xtask stage-tauri` →
 `cargo xtask verify-bundle`，stage 把主窗包与悬浮层包装进 `dist/tauri` 根；7 个 CI 作业装 wasm32 + trunk 0.21.14 并先出本 crate 的产物，`rust.yml` 的 `package` 出包作业
 （r15 从 windows 测试作业拆出）另跑两包体积门禁。r13 时「主窗 url 改回 `renderer/index.html` 即回退」（R13-X1）随 r15 删 TS 主窗取消，没有运行期回退。本 crate 仍被根

@@ -1,5 +1,7 @@
 # 主窗切换到 WASM（hm-ui）
 
+> **归档，只读。** 原 `docs/rust/main-window-switch.md`（r13 / r15c 主窗从 TS 切到 WASM 的记录），2026-11 文档清理（P8）时整份移到这里，正文未改（相对链接按新位置调整），章节编号不变。现行的装配口径（原 §2.1）、CSP（原 §3）、回退（原 §4）与 CI（原 §5）已并入 [rust/02-装配现状与出包.md](../rust/02-装配现状与出包.md) §7 / §8，以那里为准。其余内容（切换对照、cascade-smoke、真机核对清单、r13 门禁数字）是当时的记录，个别说法已过时，例如 §6 的 `summary.json` `main` 字段已删、§8 的 cross_win 提示已改（`7a9e9522`）、§9 的体积上限是当时的数字（现上限见 `crates/hm-ui/size-budget.json`）。
+
 r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从 TS 渲染层（`src/renderer/index.html`）换成 hm-ui
 的主窗包（Leptos CSR → wasm，`crates/hm-ui`）。r14 起 hm-ui 另有悬浮层页 `overlay.html`（当时只经隐藏设置键试用）。
 
@@ -13,7 +15,7 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
 - **没有运行期回退**：r13 的「改主窗 url 一行回退」与 r14 的悬浮层试用开关都已取消，回退需 revert 删除提交或装回删除前的
   安装包（§4）。
 
-删除的逐用例去向见 [ts-test-ledger.md](ts-test-ledger.md)（删除清单的原始报告在维护者本机的审阅归档里，仓库外，不需要读）。下文按 r15c 后的现状写；r13 / r14 时的口径只在标明「历史」处保留作对照。
+删除的逐用例去向见 [ts-test-ledger.md](rust-ts-test-ledger.md)（删除清单的原始报告在维护者本机的审阅归档里，仓库外，不需要读）。下文按 r15c 后的现状写；r13 / r14 时的口径只在标明「历史」处保留作对照。
 
 ## 1. 切换了什么
 
@@ -95,7 +97,7 @@ debug 档重出一遍 hm-ui）。
   只落在 hm-ui 页。r15c 删 TS 后两扇窗都是 hm-ui 页，悬浮层页源码 CSP 与主窗页逐字相同。
 - 构建期锁：`cargo xtask verify-production-build`（源码 CSP 带 `'wasm-unsafe-eval'`、宿主 CSP 与装配结果同源）、
   `cargo xtask stage-tauri`（装配后逐字相同）、`windows.rs` 单测 `tauri_conf_main_window_is_the_wasm_page`；TS 期还有
-  `src/test/tauriBridge.test.ts` 的 D1-19，随 TS 删除（去向见 [ts-test-ledger.md](ts-test-ledger.md)）。
+  `src/test/tauriBridge.test.ts` 的 D1-19，随 TS 删除（去向见 [ts-test-ledger.md](rust-ts-test-ledger.md)）。
 
 ## 4. 回退
 

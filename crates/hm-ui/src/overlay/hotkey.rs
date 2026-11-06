@@ -238,7 +238,7 @@ mod tests {
     /// overlayPanelsIrDom「IR-F-06：锁定翻转（托盘 / 主窗 / 热键任一来源）收起已固定的卡图大图、图例与工具弹层」
     /// （r15-test-ledger G25）的热键那一路：按翻转前的锁定值当场收（解锁方向改亮工具条）。托盘 / 主窗 / 工具条锁定经
     /// 设置回推、壳在「刚锁上」那一帧收，判定见 `phase::tests::lock_flip_ignores_first_frame`；DOM 层面的「三者真的
-    /// hidden」交 D2 探针（ts-test-ledger.md §3.3）。
+    /// hidden」交 D2 探针（docs/archive/rust-ts-test-ledger.md §3.3）。
     #[test]
     fn toggle_lock_reacts_by_flip_direction() {
         assert_eq!(

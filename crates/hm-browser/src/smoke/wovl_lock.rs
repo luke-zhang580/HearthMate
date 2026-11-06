@@ -1,7 +1,7 @@
 //! A10-W-21 ~ 24（hb-lock-l5）：TS 悬浮层删除前补的真 DOM 覆盖，都在 hm-ui 悬浮层页（`overlay.html`）上跑，起页、推帧
 //! 与稳定助手沿用 [`super::wovl`]。
 //!
-//! - W-21：G26 锁定角标的 DOM 半边（台账 `docs/rust/ts-test-ledger.md` G26：原生只锁取词键，DOM 终态无人管）。
+//! - W-21：G26 锁定角标的 DOM 半边（台账 `docs/archive/rust-ts-test-ledger.md` G26：原生只锁取词键，DOM 终态无人管）。
 //! - W-22：L5 对手面板切语言重渲染（A10 L5 删了 `lists_are_keyed_and_track_the_dictionary`，没有替代）。
 //! - W-23：区块折叠 / 展开的 DOM 状态、尺寸与焦点（Windows 真机清单 O21）。
 //! - W-24：工具条弹层的开 / 关（O12、PD · IR-F-06）。

@@ -21,10 +21,8 @@
 | [侧车协议v2.md](侧车协议v2.md) | 规格 | `HmReader` / 进程内内存读取的 JSON 协议（握手、帧、`diag`、`hsWindow`、`assemble`） | 协议字段变化时同步，并在 `crates/hm-memory` 升 `schema` |
 | [rust/00-架构与阶段.md](rust/00-架构与阶段.md) | 规格 | 已定取舍、crate 划分与依赖方向、契约、事件与命令、金标口径、模块映射 | 架构变化时更新；增删事件时同步 §2.2 |
 | [rust/01-前端桥.md](rust/01-前端桥.md) | 规格 / 记录 | 宿主桥职责、Tauri 与 Electron 差异、状态流 Channel、装配与 CSP | r15 后实现在 hm-ui，文首注明仍适用的章节 |
-| [rust/02-装配现状与出包.md](rust/02-装配现状与出包.md) | 规格 | 命令落地表、Windows 出包、候选补验、用户升级说明、与 Electron 版的差异 | 增删命令时同步 §2 |
+| [rust/02-装配现状与出包.md](rust/02-装配现状与出包.md) | 规格 | 命令落地表、Windows 出包、候选补验、用户升级说明、与 Electron 版的差异、主窗装配 / CSP / 回退（§7）、CI 里的前端构建（§8） | 增删命令时同步 §2 |
 | [rust/03-补丁日与规则维护.md](rust/03-补丁日与规则维护.md) | SOP | 录真实日志、上线当天检查清单、要更新的文件与验证、金标扩样、回退 | 每次补丁维护后补充 |
-| [rust/main-window-switch.md](rust/main-window-switch.md) | 记录 | 主窗切到 WASM、装配口径、CSP、回退方式（§4）与真机核对清单 | 冻结；代码注释引用 §4 |
-| [rust/ts-test-ledger.md](rust/ts-test-ledger.md) | 记录 | TS 用例 → Rust 落点台账（TS 已在 r15 删除） | 冻结；代码注释引用其 G 编号与章节 |
 | [ui-design/](ui-design/README.md) | 规格 | UI-DESIGN-SPEC v2.0、SCREENS、令牌与图标参考、v1 画板与截图、v3 原型与设计说明（2026-11-06 批准，待实施） | 视觉规范变化时更新 |
 | [archive/](#归档) | 归档 | 已结案的审阅快照与执行流水 | 只读 |
 
@@ -39,6 +37,8 @@
 | [2026-11-全卡支持证据索引.md](archive/2026-11-全卡支持证据索引.md) | 全卡支持的来源数据摘要、各批冻结候选与主收据的 SHA-256、关键计数（证据原件在本机 `target/`） |
 | [review-remediation-2026-11-03.md](archive/review-remediation-2026-11-03.md) | 2026-11-03 非 UI 审阅整改清单 R01–R19、U01 与集中验证记录 |
 | [dev-session-exit-2026-11-03.md](archive/dev-session-exit-2026-11-03.md) | 开发会话以退出码 101 结束的原因与修复（`Cargo.lock` 未同步 + Tauri CLI 的失败分类） |
+| [rust-main-window-switch.md](archive/rust-main-window-switch.md) | 2026-10 主窗从 TS 切到 WASM 的记录（r13 / r15c，原 `docs/rust/main-window-switch.md`）：切换内容、构建与装配、cascade-smoke、真机核对清单、r13 门禁数字；现行的装配、CSP、回退与 CI 已并入 `rust/02` §7 / §8 |
+| [rust-ts-test-ledger.md](archive/rust-ts-test-ledger.md) | r15 删除 TS 用例时的“TS 用例 → Rust 落点”台账（原 `docs/rust/ts-test-ledger.md`），G 编号与章节号不变、代码注释照旧引用；未落地项已并入 ROADMAP §3 |
 | [review-implementation-2026-10-15.md](archive/review-implementation-2026-10-15.md) | 2026-10-15 Rust 重写分支审阅与实施方案（RR-01～RR-07） |
 | [对抗性审阅-2026-10-11.md](archive/对抗性审阅-2026-10-11.md) | 2026-10-11 首个完整 Rust 版本的对抗性审阅（A01～A11、W01～W10） |
 | [ui-design-REVIEW-CRITIC-2026-09-12.md](archive/ui-design-REVIEW-CRITIC-2026-09-12.md) | 对 FINAL-SPEC v1.0 的独立评审（规范已由 v2.0 取代） |
@@ -52,6 +52,6 @@
 - **卡牌支持问题清单的写法。** `card-support-questions.md` 每题固定五栏：问题 / 已证实事实 / 当前口径 / 未决及所需证据 / 关联 B 编号。状态词只用五个：**已验收**（已实现且验收，没有未决项）、**部分验收**（已修，但仍有待确认项）、**待核实**（没有实现，只缺证据）、**待用户裁定**（需要用户拍板）、**已裁定**（用户已拍板口径，待实现或验收；验收后改为已验收）。文首状态索引与各题状态保持一致；批次流水移到归档执行记录。
 - **逐批流水不进现行文档。** 每批的命令输出、失败重试与收据清单写进提交说明，必要时整份放进 `archive/`；ROADMAP 只保留结论、关键数字、剩余项和主收据路径。
 - **证据留在本机忽略目录。** 日志与收据放 `target/`（如 `target/project-review-20261025/`、`target/card-support-20261103/`），不随仓库分发；文档只引用路径与 SHA-256。
-- **不要改名或移动被代码引用的文档与章节。** 代码注释和配置直接引用（xtask 测试自 2026-11-06 起已不读文档）：`rust/00` §0.1 / §1 / §2.3 / §3 / §5.2、`rust/01` 文首、`rust/03` §3、`rust/main-window-switch.md` §4、`rust/ts-test-ledger.md` 的 G 编号、§0.4 / §3.3 / §6.2 / §8（按节名“CSS / 文案锁（r15-css-locks）”引用）与 hmUiBootRules 行、`侧车协议v2.md`、`Windows真机验收计划-2026-10-11.md` §4、`ROADMAP.md` §3.8 / §5 / §6 与 §4 的裁决编号（如 D3、D18、U2、R1、R7）、`card-support-questions.md` Q4 / Q13 / Q14 / Q16、`ui-design/UI-DESIGN-SPEC.md` §3.3.1、`ui-design/PROTOTYPE-v3.md` §5；仓库根的 `README.md` 被多处注释按小节引用，`fixtures/golden/README.md` 的路径被 `cargo xtask golden-diff` 用到，“已消除的非确定性”一节被注释引用。
+- **不要改名或移动被代码引用的文档与章节。** 代码注释和配置直接引用（xtask 测试自 2026-11-06 起已不读文档）：`rust/00` §0.1 / §1 / §2.3 / §3 / §5.2、`rust/01` 文首、`rust/03` §3、`rust/02` §7.3、`archive/rust-ts-test-ledger.md` 的 G 编号、§0.4 / §3.3 / §6.2 / §8（按节名“CSS / 文案锁（r15-css-locks）”引用）与 hmUiBootRules 行、`侧车协议v2.md`、`Windows真机验收计划-2026-10-11.md` §4、`ROADMAP.md` §3.8 / §5 / §6 与 §4 的裁决编号（如 D3、D18、U2、R1、R7）、`card-support-questions.md` Q4 / Q13 / Q14 / Q16、`ui-design/UI-DESIGN-SPEC.md` §3.3.1、`ui-design/PROTOTYPE-v3.md` §5；仓库根的 `README.md` 被多处注释按小节引用，`fixtures/golden/README.md` 的路径被 `cargo xtask golden-diff` 用到，“已消除的非确定性”一节被注释引用。
 - **改动后自检。** xtask 测试不读文档，文档改动不会让测试变红，纯文档改动也不触发 `rust.yml`。改名、移动文档或改章节号之前，先按上一条清单并全仓搜索核对代码注释里的引用，再检查相对链接。
 - **表格不做空格对齐。** 单元格前后各留一个空格、分隔行写 `| --- |`；对齐填充会让长表格的体积成倍增加。

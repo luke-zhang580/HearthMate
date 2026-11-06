@@ -674,7 +674,7 @@ mod tests {
 
     /// cardRowTipDom「卡名 tip：没截断不出，截断了才出完整卡名」（r15-test-ledger G27）的两处判定：
     /// `data-tip-overflow` 只在内容真被截断时放行；移开时暂存的原生 `title` 只在锚点此刻没有 `title` 时装回。
-    /// 量宽与悬停是 DOM 行为，长名 / 短名两行的实测交 D2 探针（ts-test-ledger.md §3.3）。
+    /// 量宽与悬停是 DOM 行为，长名 / 短名两行的实测交 D2 探针（docs/archive/rust-ts-test-ledger.md §3.3）。
     #[test]
     fn name_tip_only_when_truncated_and_title_is_restored() {
         assert!(truncation_hides(true, 80, 80), "没截断：不出");

@@ -660,7 +660,7 @@ mod tests {
         assert_eq!(plan.expand, [OverlayFoldKey::Secrets], "手牌豁免");
     }
 
-    /* ── r15-test-ledger：删悬浮层 TS 前补齐（docs/rust/ts-test-ledger.md G11 / G12） ── */
+    /* ── r15-test-ledger：删悬浮层 TS 前补齐（docs/archive/rust-ts-test-ledger.md G11 / G12） ── */
 
     /// overlayPanelsIrDom「UI-07：面板实际不透明度低于 .7 时窗壳打 data-halo，浅色预设按钳制后的值判」（G11）：
     /// 钳制本身由 hm-contract `tests/skin.rs` 的 `panel_alpha_clamp_and_literal_css_floor` /

@@ -10,7 +10,7 @@
 //!   逐处在用例里写明；CSS（`src/renderer/styles/*.css`）、`locales/*.json`、`icons.svg` 在批 5 之后原样保留。
 //! - 要用皮肤令牌派生（`hm_contract::skin`）算对比度的几条不在这里：它们在 `crates/hm-contract/tests/css_locks.rs`
 //!   （xtask 不为它们新增依赖）。依赖浏览器 / happy-dom 层叠求值的用例不迁，由 D2 承接。
-//! - TS 用例名 → 本模块用例名的对照表：`docs/rust/ts-test-ledger.md`「CSS / 文案锁（r15-css-locks）」。
+//! - TS 用例名 → 本模块用例名的对照表：`docs/archive/rust-ts-test-ledger.md`「CSS / 文案锁（r15-css-locks）」。
 
 use std::path::{Path, PathBuf};
 

@@ -9,7 +9,7 @@
 //! - 第 2 档悬浮层宿主节点 → hm-ui 悬浮层组件源码；EN-17 CSP → hm-ui 两份 trunk 页的 CSP meta；
 //! - 战棋种族白名单 `shared/bgTribes.ts` → 宿主真源 `crates/hm-core/src/bg/tribes.rs` 的 `BG_TRIBE_RACES`。
 //!
-//! 不迁的两条见 `docs/rust/ts-test-ledger.md`：`[data-i18n]` 节点无子元素（hm-ui 不按 `data-i18n` 回写 textContent，
+//! 不迁的两条见 `docs/archive/rust-ts-test-ledger.md`：`[data-i18n]` 节点无子元素（hm-ui 不按 `data-i18n` 回写 textContent，
 //! 机制随 TS 退场）、`data-i18n*` 引用的键存在（hm-ui 已有 `source_gate_tests.rs` 的同口径门禁）。
 
 use std::collections::BTreeSet;
