@@ -172,9 +172,9 @@ pub struct ArtFetchPool {
     tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ArtJob>>>,
 }
 
-/// 卡图回源的宿主口子（WP-2C W1 / P1-4，切法 B5）：回源池与协议体只经它拿缓存根、取数客户端、落盘与记错，
-/// **不再引用 `crate::stores` / `crate::context`**。生产实现是 `Stores`（stores.rs，逐个转调原来的方法，
-/// 取锁与搬迁前逐处相同：回源在锁外，只有落盘 / 记错取 `art` 锁）；单测可换假 sink。
+/// 卡图回源的宿主口子：回源池与协议体只经它拿缓存根、取数客户端与落盘，
+/// **不引用 `crate::stores` / `crate::context`**。生产实现是 `Stores`（stores.rs：回源在锁外，
+/// 只有落盘取 `art` 锁）；单测可换假 sink。
 ///
 /// `Send + Sync`：任务带着 `Arc<dyn ArtSink>` 进回源工作线程。
 pub trait ArtSink: Send + Sync {
@@ -186,10 +186,8 @@ pub trait ArtSink: Send + Sync {
     fn http(&self) -> std::sync::Arc<dyn hm_data::net::HttpClient>;
     /// 单次回源超时与数据源基址（WP-4F / F1-08：卡图镜像），一次取 `art` 锁读出。
     fn art_fetch_config(&self) -> (std::time::Duration, hm_data::net::DataSourceBases);
-    /// 锁外回源拿到的字节落盘（[`hm_data::art::cache::CardArtCache::store_fetched`]）。
+    /// 锁外回源拿到的字节落盘（[`hm_data::art::cache::CardArtCache::store_fetched`]，写失败由它记日志）。
     fn store_fetched_art(&self, file: &std::path::Path, bytes: &[u8]);
-    /// 回源全失败：记一笔原因（[`hm_data::art::cache::CardArtCache::note_fetch_error`]）。
-    fn note_art_fetch_error(&self, err: String);
     /// CDN 缺品质图时按卡库身份查询官网并下载对应品质，不能返回普通图。
     fn official_premium_art(
         &self,
@@ -521,10 +519,11 @@ fn run_art_job(job: &ArtJob) -> bool {
                     err.as_deref().unwrap_or("无，均为非图片响应")
                 );
             } else {
-                tracing::debug!("[card-art] 回源未命中：{}", job.art.card_id);
-            }
-            if let Some(err) = err {
-                sink.note_art_fetch_error(err);
+                tracing::debug!(
+                    "[card-art] 回源未命中：{}（末次错误：{}）",
+                    job.art.card_id,
+                    err.as_deref().unwrap_or("无，均为非图片响应")
+                );
             }
             false
         }
@@ -716,14 +715,13 @@ mod tests {
         }
     }
 
-    /// 假宿主：拉到的字节、记下的错误都收在内存里，不落盘（WP-2C B5：回源池只认 [`super::ArtSink`]）。
+    /// 假宿主：拉到的字节收在内存里，不落盘（回源池只认 [`super::ArtSink`]）。
     #[derive(Default)]
     struct FakeSink {
         pool: super::ArtFetchPool,
         root: std::path::PathBuf,
         http: std::sync::Arc<hm_data::net::http_client::StubHttpClient>,
         stored: std::sync::Mutex<Vec<(std::path::PathBuf, Vec<u8>)>>,
-        errors: std::sync::Mutex<Vec<String>>,
     }
 
     impl super::ArtSink for FakeSink {
@@ -748,9 +746,6 @@ mod tests {
                 .expect("假 sink 的锁")
                 .push((file.to_path_buf(), bytes.to_vec()));
         }
-        fn note_art_fetch_error(&self, err: String) {
-            self.errors.lock().expect("假 sink 的锁").push(err);
-        }
         fn official_premium_art(
             &self,
             _http: &dyn hm_data::net::HttpClient,
@@ -771,9 +766,9 @@ mod tests {
         }
     }
 
-    /// WP-2C B5：`ArtFetchPool` 依赖 [`super::ArtSink`] 而不是 `Stores`——换成假 sink，回源拿到的字节经
+    /// `ArtFetchPool` 依赖 [`super::ArtSink`] 而不是 `Stores`——换成假 sink，回源拿到的字节经
     /// `store_fetched_art` 写进 sink（按 sink 的缓存根算路径），收尾回到 sink 的池（在途清零）；上游全失败
-    /// 不落盘、经 `note_art_fetch_error` 记进 sink 并进负缓存。
+    /// 不落盘、进负缓存。
     #[test]
     fn fetched_art_is_written_into_the_sink() {
         use std::sync::Arc;
@@ -799,15 +794,10 @@ mod tests {
             "拉到的字节写进 sink"
         );
         assert_eq!(sink.pool.inflight(), 0, "收尾回到 sink 的池");
-        assert!(sink.errors.lock().expect("锁").is_empty());
 
-        // 上游全失败（桩上没登记这张图 = 404）：不写 sink、记错误、进负缓存
+        // 上游全失败（桩上没登记这张图 = 404）：不写 sink、进负缓存
         assert!(!sink.pool.request_and_wait(&sink, tile("GONE_001"), wait));
         assert_eq!(sink.stored.lock().expect("锁").len(), 1, "失败不落盘");
-        assert!(
-            !sink.errors.lock().expect("锁").is_empty(),
-            "失败原因记进 sink"
-        );
         assert!(sink.pool.recently_failed("tile/GONE_001"));
         assert_eq!(sink.pool.inflight(), 0);
     }

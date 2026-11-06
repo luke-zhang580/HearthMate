@@ -1,7 +1,7 @@
 //! 卡图地址与磁盘缓存键的**唯一纯函数实现**（`src/shared/cardArt.ts`）。
 //!
 //! 主进程协议处理与渲染层共用：渲染层拿 `card-art://<key>.png`，主进程按键落盘到
-//! `<userData>/cards/art`，未命中时按 [`card_art_upstream_urls`] 依次回源。
+//! `<userData>/cards/art`，未命中时按 [`card_art_upstream_urls_with`] 依次回源。
 //!
 //! # 协议路径形态
 //!
@@ -212,17 +212,11 @@ pub fn is_battlegrounds_art_id(card_id: &str) -> bool {
     card_id.starts_with("BG") || card_id.starts_with("TB_Bacon")
 }
 
-/// 回源候选（按优先级），走内置基址。
+/// 回源候选（按优先级）；基址取自覆盖文件（卡图镜像），缺省即内置基址。
 ///
 /// 品质键只回源同品质的 Firestone 渲染图；普图由独立的普通键负责，避免污染品质缓存。
 /// 战棋卡在最后补 HearthstoneJSON 的 `bgs` 渲染档（真机缺陷 #15：阿塔尼斯的英雄技能 / 衍生随从
 /// `render` 档 404，大图整格落成「费用 卡名」）；`render` 档仍在前，已能出图的卡不受影响。
-#[must_use]
-pub fn card_art_upstream_urls(art: &NormalizedCardArt) -> Vec<String> {
-    card_art_upstream_urls_with(art, &DataSourceBases::default())
-}
-
-/// 同 [`card_art_upstream_urls`]，但基址取自覆盖文件（F1-08 / WP-4F：卡图镜像）。
 #[must_use]
 pub fn card_art_upstream_urls_with(
     art: &NormalizedCardArt,
@@ -268,6 +262,11 @@ pub fn card_art_original_fallback_url(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 内置基址下的回源候选。
+    fn card_art_upstream_urls(art: &NormalizedCardArt) -> Vec<String> {
+        card_art_upstream_urls_with(art, &DataSourceBases::default())
+    }
 
     fn render(card_id: &str, premium: i64, locale: &str, size: i64) -> NormalizedCardArt {
         normalize_card_art(
@@ -502,7 +501,7 @@ mod tests {
         );
     }
 
-    /// F1-08 / WP-4F：镜像基址只换根地址，文件名与目录层级照旧；缺省基址与改造前逐字相同。
+    /// 镜像基址只换根地址，文件名与目录层级照旧。
     #[test]
     fn upstream_urls_follow_mirror_bases() {
         let bases = DataSourceBases {
@@ -528,12 +527,6 @@ mod tests {
             card_art_upstream_urls_with(&render("CS2_029", 0, "zhCN", 256), &bases),
             vec!["https://art.mirror.cn/hsjson/v1/render/latest/zhCN/256x/CS2_029.png".to_string()]
         );
-        for art in [tile, golden, render("EX1_001", 0, "enUS", 512)] {
-            assert_eq!(
-                card_art_upstream_urls_with(&art, &DataSourceBases::default()),
-                card_art_upstream_urls(&art)
-            );
-        }
     }
 
     /// 渲染层 `shared/cardArt.ts` 拼的 `card-art://<key>.png` 必须能被协议处理器解回同一张图。

@@ -5,7 +5,7 @@
 //! `register_uri_scheme_protocol` 注册留在 hm-app（只做最小接线，见 [`super::url`] 模块头）。
 //!
 //! 语义：命中磁盘直接回本地文件（离线也有图）；未命中才按
-//! [`super::url::card_art_upstream_urls`] 依次回源，第一张拿到的就落盘。
+//! [`super::url::card_art_upstream_urls_with`] 依次回源，第一张拿到的就落盘。
 //! **回源全失败不写任何占位文件**——下次还要重试，不能把一次断网变成永久空图。
 //!
 //! # 磁盘格式
@@ -94,21 +94,6 @@ pub fn card_art_file_path(root: &Path, art: &NormalizedCardArt) -> Option<PathBu
     (normalized == file && file.starts_with(root)).then_some(file)
 }
 
-/// 超出上限时该删哪些文件（按 mtime 最旧优先）。
-#[must_use]
-pub fn card_art_evictions(entries: &[(String, f64)], max: usize) -> Vec<String> {
-    if entries.len() <= max {
-        return Vec::new();
-    }
-    let mut sorted: Vec<&(String, f64)> = entries.iter().collect();
-    sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-    sorted
-        .into_iter()
-        .take(entries.len() - max)
-        .map(|(name, _)| name.clone())
-        .collect()
-}
-
 /// 超出文件数或总字节上限时该删哪些文件（按 mtime 最旧优先，B4-16）。
 ///
 /// `entries` 是 `(文件名, mtime, 字节数)`。
@@ -150,7 +135,7 @@ pub fn looks_like_image(bytes: &[u8]) -> bool {
 }
 
 /// 回源一张卡图（**不碰缓存状态**，可在任何锁外调用）：按
-/// [`super::url::card_art_upstream_urls`] 依次尝试，第一张像图片的即返回；基址取自覆盖文件
+/// [`super::url::card_art_upstream_urls_with`] 依次尝试，第一张像图片的即返回；基址取自覆盖文件
 /// （F1-08 / WP-4F：卡图镜像，缺省即内置基址）。原先另有一个固定走内置基址的
 /// `fetch_card_art_upstream`，生产零调用，IR2-B-09 删除。
 ///
@@ -199,8 +184,8 @@ pub struct CardArtCache {
     max_files: usize,
     max_bytes: u64,
     writes: u64,
-    /// 最近一次回源失败原因（状态页 / 排障）。
-    pub last_error: Option<String>,
+    /// 连续写盘失败的次数：只在由好转坏时记一条 warn，恢复时记一条汇总。
+    write_failures: u64,
 }
 
 impl CardArtCache {
@@ -214,22 +199,8 @@ impl CardArtCache {
             max_files: CARD_ART_MAX_FILES,
             max_bytes: CARD_ART_MAX_TOTAL_BYTES,
             writes: 0,
-            last_error: None,
+            write_failures: 0,
         }
-    }
-
-    /// 覆盖文件数上限（测试用）。
-    #[must_use]
-    pub fn with_max_files(mut self, max_files: usize) -> Self {
-        self.max_files = max_files;
-        self
-    }
-
-    /// 覆盖总字节上限（测试用）。
-    #[must_use]
-    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
-        self.max_bytes = max_bytes;
-        self
     }
 
     /// 换回源基址（镜像，F1-08 / WP-4F）。
@@ -274,13 +245,8 @@ impl CardArtCache {
                     bytes,
                 })
             }
-            Err(err) => {
-                // 全部候选失败：不写占位文件，下次仍会重试
-                if let Some(err) = err {
-                    self.last_error = Some(err);
-                }
-                None
-            }
+            // 全部候选失败：不写占位文件，下次仍会重试
+            Err(_) => None,
         }
     }
 
@@ -290,25 +256,25 @@ impl CardArtCache {
         self.fetch_timeout
     }
 
-    /// 锁外回源成功后的落盘段（原子写 + 按概率淘汰）；写失败只记 `last_error`。
+    /// 锁外回源成功后的落盘段（原子写 + 定期淘汰）；写失败记日志。
     pub fn store_fetched(&mut self, file: &Path, bytes: &[u8]) {
-        self.last_error = None;
-        self.store(file, bytes);
-    }
-
-    /// 锁外回源全失败时记一笔原因（状态页 / 排障）。
-    pub fn note_fetch_error(&mut self, err: String) {
-        self.last_error = Some(err);
-    }
-
-    fn store(&mut self, file: &Path, bytes: &[u8]) {
         // 缓存可再生，只需原子替换；直接依赖 fs，保持原来的省 fsync 档。
         if let Err(err) =
             crate::fs::write_file_atomic(file, bytes, crate::fs::AtomicWriteOptions::fast())
         {
-            // 写盘失败不影响本次显示（字节已在内存里返回给渲染层）
-            self.last_error = Some(err.to_string());
+            // 没落盘的图下次还要回源；磁盘满、目录无权限时每张都会失败，连续失败只记第一条
+            if self.write_failures == 0 {
+                tracing::warn!("[card-art] 卡图写盘失败（恢复前不再逐张记录）：{err}");
+            }
+            self.write_failures += 1;
             return;
+        }
+        if self.write_failures > 0 {
+            tracing::info!(
+                "[card-art] 卡图写盘恢复（此前连续失败 {} 次）",
+                self.write_failures
+            );
+            self.write_failures = 0;
         }
         self.writes += 1;
         if self.writes.is_multiple_of(CARD_ART_SWEEP_EVERY) {
@@ -365,7 +331,7 @@ impl CardArtCache {
 
 #[cfg(test)]
 mod tests {
-    use super::super::url::{card_art_upstream_urls, normalize_card_art, CardArtKind};
+    use super::super::url::{normalize_card_art, CardArtKind};
     use super::*;
     use crate::net::http_client::StubHttpClient;
 
@@ -403,7 +369,7 @@ mod tests {
         let file = card_art_file_path(cache.dir(), &art).unwrap();
         std::fs::create_dir_all(cache.dir()).unwrap();
         let http = StubHttpClient::new();
-        let upstream = card_art_upstream_urls(&art)[0].clone();
+        let upstream = card_art_upstream_urls_with(&art, &DataSourceBases::default())[0].clone();
         http.route_bytes(&upstream, PNG);
         for corrupt in [
             b"<html>bad gateway</html>".to_vec(),
@@ -444,13 +410,13 @@ mod tests {
     #[test]
     fn evictions_take_oldest_first() {
         let entries = vec![
-            ("c.png".to_string(), 30.0),
-            ("a.png".to_string(), 10.0),
-            ("b.png".to_string(), 20.0),
+            ("c.png".to_string(), 30.0, 1),
+            ("a.png".to_string(), 10.0, 1),
+            ("b.png".to_string(), 20.0, 1),
         ];
-        assert_eq!(card_art_evictions(&entries, 3), Vec::<String>::new());
+        assert!(card_art_evictions_by_size(&entries, 3, u64::MAX).is_empty());
         assert_eq!(
-            card_art_evictions(&entries, 1),
+            card_art_evictions_by_size(&entries, 1, u64::MAX),
             vec!["a.png".to_string(), "b.png".to_string()]
         );
     }
@@ -498,7 +464,6 @@ mod tests {
                     .ends_with(".tmp")),
             "原子写不留临时文件"
         );
-        assert!(cache.last_error.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -515,12 +480,11 @@ mod tests {
         )
         .expect("normalize");
         let stub = StubHttpClient::new();
-        let urls = card_art_upstream_urls(&art);
+        let urls = card_art_upstream_urls_with(&art, &DataSourceBases::default());
         stub.route_status(&urls[0], 404);
         stub.route_bytes(&urls[1], PNG.to_vec());
         let hit = cache.get(&stub, &art).expect("hit");
         assert_eq!(hit.bytes, PNG);
-        assert!(cache.last_error.is_none(), "最终成功要清掉错误");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -570,17 +534,37 @@ mod tests {
         let art = tile("CS2_029");
         let stub = StubHttpClient::new();
         assert!(cache.get(&stub, &art).is_none());
-        assert!(cache.last_error.is_some());
         let file = card_art_file_path(cache.dir(), &art).expect("path");
         assert!(!file.exists(), "一次断网不得变成永久空图");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 写盘失败不算一次落盘；连续失败只计数（日志只记第一条），写成功后清零。
+    #[test]
+    fn write_failures_are_counted_until_a_write_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cache = CardArtCache::new(dir.path());
+        let file = card_art_file_path(cache.dir(), &tile("CS2_029")).unwrap();
+        // 缓存目录的位置被一个普通文件占着：原子写建不了目录
+        std::fs::create_dir_all(cache.dir().parent().unwrap()).unwrap();
+        std::fs::write(cache.dir(), b"x").unwrap();
+        cache.store_fetched(&file, &PNG);
+        cache.store_fetched(&file, &PNG);
+        assert_eq!((cache.write_failures, cache.writes), (2, 0));
+        std::fs::remove_file(cache.dir()).unwrap();
+        cache.store_fetched(&file, &PNG);
+        assert_eq!((cache.write_failures, cache.writes), (0, 1));
+        assert_eq!(std::fs::read(&file).unwrap(), PNG);
     }
 
     /// B4-16：只按文件数封顶时整卡图最坏约 500 MB；总字节超限同样按 mtime 最旧淘汰。
     #[test]
     fn sweep_evicts_by_total_bytes() {
         let dir = tmp_dir("sweep-bytes");
-        let cache = CardArtCache::new(&dir).with_max_bytes(2_500);
+        let cache = CardArtCache {
+            max_bytes: 2_500,
+            ..CardArtCache::new(&dir)
+        };
         std::fs::create_dir_all(cache.dir()).expect("mkdir");
         for name in ["a.png", "b.png", "c.png"] {
             std::fs::write(cache.dir().join(name), vec![0u8; 1_000]).expect("write");
@@ -597,7 +581,10 @@ mod tests {
     #[test]
     fn hits_refresh_recency_so_sweep_is_lru() {
         let dir = tmp_dir("lru");
-        let mut cache = CardArtCache::new(&dir).with_max_files(2);
+        let mut cache = CardArtCache {
+            max_files: 2,
+            ..CardArtCache::new(&dir)
+        };
         std::fs::create_dir_all(cache.dir()).expect("mkdir");
         let arts = [tile("AAA_001"), tile("BBB_002"), tile("CCC_003")];
         let now = std::time::SystemTime::now();
@@ -664,7 +651,10 @@ mod tests {
     #[test]
     fn sweep_evicts_over_limit() {
         let dir = tmp_dir("sweep");
-        let cache = CardArtCache::new(&dir).with_max_files(1);
+        let cache = CardArtCache {
+            max_files: 1,
+            ..CardArtCache::new(&dir)
+        };
         std::fs::create_dir_all(cache.dir()).expect("mkdir");
         std::fs::write(cache.dir().join("a.png"), PNG).expect("write");
         std::thread::sleep(std::time::Duration::from_millis(5));

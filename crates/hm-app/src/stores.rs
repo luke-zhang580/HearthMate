@@ -780,10 +780,6 @@ impl crate::card_art::ArtSink for Stores {
         self.with_art(|cache| cache.store_fetched(file, bytes));
     }
 
-    fn note_art_fetch_error(&self, err: String) {
-        self.with_art(|cache| cache.note_fetch_error(err));
-    }
-
     fn official_premium_art(
         &self,
         http: &dyn HttpClient,
@@ -810,7 +806,7 @@ impl crate::card_art::ArtSink for Stores {
         match http.fetch_bytes_limited(&request) {
             Ok(bytes) => hm_data::art::cache::looks_like_image(&bytes).then_some(bytes),
             Err(err) => {
-                self.with_art(|cache| cache.note_fetch_error(err.to_string()));
+                tracing::debug!("[card-art] 官网品质图下载失败：{err}");
                 None
             }
         }
