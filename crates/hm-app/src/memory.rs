@@ -608,6 +608,12 @@ fn memory_reader_tick(
     // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
     let assembly_identity = ctx.engine().facts();
     let frame = reader.capture(now);
+    // 附着那条由下面的内存日志经 `attach_info` 记，这里只补扫表一类当拍才知道的诊断
+    for d in reader.diagnostics() {
+        if !matches!(d, hm_memory::runner::Diagnostic::Attached { .. }) {
+            tracing::warn!("[memory] {d}");
+        }
+    }
     // IR-D-02：疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
     let suspect = reader.offsets_suspect();
     // IR-B-10-r1：疑点期的侧车牌集不交给引擎（不写 ArenaStore）

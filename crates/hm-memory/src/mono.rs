@@ -65,6 +65,7 @@ impl ClassInfo {
 pub struct Classes {
     pub by_name: HashMap<String, Rc<ClassInfo>>,
     built: RefCell<HashMap<u64, Rc<ClassInfo>>>,
+    chain_overflow: bool,
 }
 
 const MAX_BUILT_CLASSES: usize = 4096;
@@ -74,11 +75,17 @@ impl Classes {
         Classes {
             by_name,
             built: RefCell::new(HashMap::new()),
+            chain_overflow: false,
         }
     }
 
     pub fn get(&self, name: &str) -> Option<Rc<ClassInfo>> {
         self.by_name.get(name).cloned()
+    }
+
+    /// 扫表时跳过过超长或成环的桶链（[`load_classes`] 自己不报，由调用方决定写 stderr 还是记日志）。
+    pub fn chain_overflow(&self) -> bool {
+        self.chain_overflow
     }
 
     /// 类表条目数（帧里的 `classCount`）。
@@ -209,7 +216,7 @@ pub fn load_classes<M: Mem>(mem: &M, image: u64, off: &MonoOffsets) -> Classes {
         return Classes::new(by_name);
     }
 
-    let mut chain_warned = false;
+    let mut chain_overflow = false;
     let mut seen: HashSet<u64> = HashSet::new();
     for i in 0..cache_size as u64 {
         let Some(mut def) = mem.read_ptr(table.wrapping_add(i * PTR_SIZE)) else {
@@ -219,10 +226,7 @@ pub fn load_classes<M: Mem>(mem: &M, image: u64, off: &MonoOffsets) -> Classes {
         let mut hops = 0;
         while def != 0 {
             if hops >= MAX_NODES_PER_BUCKET || !seen.insert(def) {
-                if !chain_warned {
-                    chain_warned = true;
-                    eprintln!("HmReader: class-cache chain overflow, skip bucket");
-                }
+                chain_overflow = true;
                 break;
             }
             hops += 1;
@@ -246,7 +250,10 @@ pub fn load_classes<M: Mem>(mem: &M, image: u64, off: &MonoOffsets) -> Classes {
             def = next;
         }
     }
-    Classes::new(by_name)
+    Classes {
+        chain_overflow,
+        ..Classes::new(by_name)
+    }
 }
 
 /// 候选 field_count / fields 偏移（不同 Unity/Mono 布局），与 v1 的两处试探数组逐值一致。
@@ -1204,13 +1211,9 @@ mod tests {
                 is_static: false,
             }],
         );
-        // bucket0: SceneMgr -> NetCache -> 自环（必须中断而不是死循环）
+        // bucket0: SceneMgr -> NetCache
         h.mem.put_u64(
             scene_klass + OFF.type_definition_next_class_cache as u64,
-            net_klass,
-        );
-        h.mem.put_u64(
-            net_klass + OFF.type_definition_next_class_cache as u64,
             net_klass,
         );
 
@@ -1226,13 +1229,23 @@ mod tests {
             image + (OFF.image_class_cache + OFF.hash_table_table) as u64,
             table,
         );
+        assert!(
+            !load_classes(&h.mem, image, &OFF).chain_overflow(),
+            "链正常走到头不算溢出"
+        );
 
+        // NetCache 再指回自己：自环必须中断而不是死循环
+        h.mem.put_u64(
+            net_klass + OFF.type_definition_next_class_cache as u64,
+            net_klass,
+        );
         let classes = load_classes(&h.mem, image, &OFF);
         assert!(classes.get("SceneMgr").is_some());
         assert!(classes.get("NetCache").is_some());
         // 非白名单类不进表（v1 WantFields 过滤）
         assert!(classes.get("SomeRandomClass").is_none());
         assert_eq!(classes.len(), 2);
+        assert!(classes.chain_overflow(), "跳过了桶要让调用方知道");
     }
 
     #[test]

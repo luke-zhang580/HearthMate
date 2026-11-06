@@ -1,4 +1,4 @@
-//! HmReader 侧车的主循环：命令行、stdout 输出与 stdin 收尾（宿主进程内不走这里）。
+//! HmReader 侧车的主循环：命令行、stdout / stderr 输出与 stdin 收尾（宿主进程内不走这里）。
 //!
 //! stdout 逐行 JSON：首行握手，之后是快照帧；stdin 收到 `exit` 或 EOF 即退出。
 //! 可执行入口在 `src/bin/HmReader.rs`，只调用本模块的 [`main`]。
@@ -127,6 +127,9 @@ pub fn main() -> i32 {
         let plan = sched.plan(now, attached);
         if plan.full {
             let mut frame = app.capture(now);
+            for d in app.diagnostics() {
+                eprintln!("HmReader: {d}");
+            }
             let facts = app.sample_facts(&frame);
             // 附着时顺带采一次窗口，心跳帧也带上 hsWindow
             if let Some(pid) = app.attached_pid() {

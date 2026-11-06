@@ -1,12 +1,14 @@
 //! 附着状态机与排程事实，HmReader 侧车与 hm-app 的进程内读取线程共用。
 //!
 //! [`App`] 管附着 / 类表缓存 / 退避，[`SampleFacts`] 是排下一帧用的事实；侧车的主循环、命令行与
-//! stdout 输出在 [`sidecar`]，宿主不写 stdout。
+//! stdout / stderr 输出在 [`sidecar`]。宿主不写 stdout / stderr，附着与扫表的诊断经
+//! [`App::diagnostics`] 交给调用方。
 //!
 //! v1 字段的输出与迁入前逐字节一致。之后的增量：对局中的拼装界面（帧的 `assemble` /
 //! `assembleMiss`，界面开着时同样进 200 ms 热态），以及对局中缺 `AssembleUIManager` 时按 30 s
 //! 退避重扫类表。
 
+use std::fmt;
 use std::rc::Rc;
 
 use crate::mono::Classes;
@@ -26,24 +28,36 @@ const DRAFT_RESCAN_MAX: u32 = 12;
 
 /// 附着后的每进程缓存（v1 Snapshot 的一组 static：句柄、mono 模块、根域、image、偏移方案）。
 pub struct Session {
+    rt: Runtime,
+    cache: ClassCache,
+    draft_rescan: Backoff,
+    /// 上一次采样读到的场景：对局中缺 `AssembleUIManager` 时类表不复用（MEM-1）
+    last_scene: Option<i32>,
+}
+
+/// 进程句柄，以及按进程只解析一次的根域、Assembly-CSharp image 与偏移方案。
+struct Runtime {
     attached: Attached,
     root_fn: u64,
     domain: u64,
     image: u64,
     used: MonoOffsets,
     candidates: Vec<MonoOffsets>,
-    /// 选表结果（命中的版本前缀 / fallback），只用于 stderr 诊断
+    /// 选表结果（命中的版本前缀 / fallback），只用于附着诊断
     offsets_label: String,
     assemblies: i32,
     found_asm: bool,
+}
+
+/// 类表缓存与它的重扫退避。和 [`Runtime`] 分开放：[`ClassCache::ensure`] 借出的类表要和进程句柄
+/// 一起交给 `hs::Reader`。
+struct ClassCache {
     classes: Option<Classes>,
-    class_cache_image: u64,
-    class_rescan: Backoff,
+    /// 类表扫自哪个 image
+    image: u64,
+    rescan: Backoff,
     service_manager: Option<Rc<mono::ClassInfo>>,
     service_rescan: Backoff,
-    draft_rescan: Backoff,
-    /// 上一次采样读到的场景：对局中缺 `AssembleUIManager` 时类表不复用（MEM-1）
-    last_scene: Option<i32>,
 }
 
 impl Session {
@@ -54,23 +68,27 @@ impl Session {
             offsets::embedded_table().entries[0].offsets
         });
         Session {
-            attached,
-            root_fn: 0,
-            domain: 0,
-            image: 0,
-            used,
-            offsets_label: sel
-                .matched_prefix
-                .clone()
-                .unwrap_or_else(|| format!("fallback×{}", sel.candidates.len())),
-            candidates: sel.candidates,
-            assemblies: 0,
-            found_asm: false,
-            classes: None,
-            class_cache_image: 0,
-            class_rescan: Backoff::new(CLASS_CACHE_RESCAN_MS, 0),
-            service_manager: None,
-            service_rescan: Backoff::new(CLASS_CACHE_RESCAN_MS, 0),
+            rt: Runtime {
+                attached,
+                root_fn: 0,
+                domain: 0,
+                image: 0,
+                used,
+                offsets_label: sel
+                    .matched_prefix
+                    .clone()
+                    .unwrap_or_else(|| format!("fallback×{}", sel.candidates.len())),
+                candidates: sel.candidates,
+                assemblies: 0,
+                found_asm: false,
+            },
+            cache: ClassCache {
+                classes: None,
+                image: 0,
+                rescan: Backoff::new(CLASS_CACHE_RESCAN_MS, 0),
+                service_manager: None,
+                service_rescan: Backoff::new(CLASS_CACHE_RESCAN_MS, 0),
+            },
             draft_rescan: Backoff::new(DRAFT_RESCAN_MS, DRAFT_RESCAN_MAX),
             last_scene: None,
         }
@@ -82,6 +100,106 @@ impl Session {
             || classes.get("ArenaDraftManager").is_some()
     }
 
+    /// 场景 / 段位 / 战棋分 / 竞技场 / 悬停 / 拼装 / 商店 / 部落。
+    fn read_game_data(&mut self, frame: &mut Frame, mono_now: u64, notes: &mut Vec<Diagnostic>) {
+        let rt = &self.rt;
+        let in_gameplay = self.last_scene == Some(hs::SCENE_GAMEPLAY);
+        let mut classes = self.cache.ensure(rt, in_gameplay, mono_now, notes);
+
+        // 第一遍：场景 / 段位 / 战棋分 + 竞技场候选与牌集
+        frame.class_count = Some(classes.len());
+        let (mut choices, mut decks, budget) = {
+            let reader = hs::Reader::new(&rt.attached.mem, classes, rt.used);
+            frame.scene = reader.read_scene();
+            let net = reader.read_net_cache_full();
+            frame.rank = net.rank;
+            frame.bg_rating = net.bg_rating;
+            frame.bg_duos_rating = net.bg_duos_rating;
+            frame.net_miss = net.miss;
+            (
+                reader.read_arena_choices(),
+                reader.read_draft_decks(),
+                reader.budget(),
+            )
+        };
+        let in_draft = frame.scene == Some(hs::SCENE_DRAFT);
+
+        // 选秀中读空时重扫类表（补上晚加载的 DraftDisplay）——A-03：独立退避 ≥5 s、每次附着 ≤12 次
+        self.last_scene = frame.scene;
+        if choices.is_hit() || decks.is_hit() {
+            self.draft_rescan.clear_count();
+        }
+        let need = (!choices.is_hit() || !decks.is_hit()) && in_draft;
+        if need && self.draft_rescan.allow(mono_now) {
+            classes = self.cache.rescan(rt, notes);
+            let reader =
+                hs::Reader::with_budget(&rt.attached.mem, classes, rt.used, budget.clone());
+            if !choices.is_hit() {
+                choices = reader.read_arena_choices();
+            }
+            if !decks.is_hit() {
+                decks = reader.read_draft_decks();
+            }
+        }
+
+        // 第二遍：竞技场落帧 + 悬停 / 拼装 / 商店 / 部落（复用同一份类表）
+        let reader = hs::Reader::with_budget(&rt.attached.mem, classes, rt.used, budget);
+        finish_game_data(frame, &reader, &choices, &decks, in_draft);
+    }
+}
+
+impl Runtime {
+    /// 解析根域函数 / 根域 / Assembly-CSharp image（按进程只解析一次）。
+    fn resolve(&mut self) -> bool {
+        if self.root_fn == 0 {
+            match pe::find_export(
+                &self.attached.mem,
+                self.attached.mono.base,
+                self.attached.mono.size,
+                "mono_get_root_domain",
+            ) {
+                Some(fnptr) => self.root_fn = fnptr,
+                None => return false,
+            }
+        }
+        if self.domain == 0 {
+            match mono::root_domain(&self.attached.mem, self.root_fn) {
+                Some(d) => self.domain = d,
+                None => return false,
+            }
+        }
+        if !self.found_asm {
+            // 版本探测命中时只有一套候选；否则按表序依次试（v1：先 2021/2022 再 2019/2020）
+            for off in self.candidates.clone() {
+                let Some(scan) = mono::find_assembly_image(
+                    &self.attached.mem,
+                    self.domain,
+                    &off,
+                    "Assembly-CSharp",
+                ) else {
+                    continue;
+                };
+                self.assemblies = scan.assembly_count;
+                if scan.found {
+                    self.image = scan.image;
+                    self.found_asm = true;
+                    self.used = off;
+                    break;
+                }
+            }
+        }
+        true
+    }
+
+    /// 全量扫一张类表；跳过了超长或成环的桶链就记一条诊断。
+    fn load_classes(&self, image: u64, notes: &mut Vec<Diagnostic>) -> Classes {
+        let classes = mono::load_classes(&self.attached.mem, image, &self.used);
+        if classes.chain_overflow() {
+            notes.push(Diagnostic::ClassCacheChainOverflow);
+        }
+        classes
+    }
+
     fn refresh_arena_vtables(&self, classes: &Classes) {
         for name in ["DraftDisplay", "DraftManager", "ArenaDraftManager"] {
             if let Some(ci) = classes.get(name) {
@@ -89,72 +207,64 @@ impl Session {
             }
         }
     }
+}
 
+impl ClassCache {
     /// 类表缓存：不缺类（见 [`class_table_reusable`]）就地补 VTable 复用；否则按 30 s 退避全量重扫。
-    fn ensure_classes(&mut self, now: u64) {
+    fn ensure(
+        &mut self,
+        rt: &Runtime,
+        in_gameplay: bool,
+        now: u64,
+        notes: &mut Vec<Diagnostic>,
+    ) -> &Classes {
         // 只定位 NetCache.Get() 实际使用的程序集；类/程序集晚加载时按既有 30s 节奏补查。
         // 缓存元数据而非服务实例，登出/重登录替换 locator 后仍读取当前服务。
         if self.service_manager.is_none() && self.service_rescan.allow(now) {
             self.service_manager = mono::find_assembly_image(
-                &self.attached.mem,
-                self.domain,
-                &self.used,
+                &rt.attached.mem,
+                rt.domain,
+                &rt.used,
                 "Blizzard.T5.ServiceLocator",
             )
             .filter(|scan| scan.found)
             .and_then(|scan| {
-                mono::load_classes(&self.attached.mem, scan.image, &self.used)
+                rt.load_classes(scan.image, notes)
                     .get("Blizzard.T5.Services.ServiceManager")
             });
         }
-        let same_image = self.class_cache_image == self.image;
-        let in_gameplay = self.last_scene == Some(hs::SCENE_GAMEPLAY);
-        let reusable = self.classes.as_ref().is_some_and(|c| {
-            class_table_reusable(c, same_image, in_gameplay, || self.class_rescan.allow(now))
-        });
-        if !reusable {
-            self.classes = Some(mono::load_classes(
-                &self.attached.mem,
-                self.image,
-                &self.used,
-            ));
-            self.class_cache_image = self.image;
-        }
-        self.attach_service_manager();
-        if let Some(c) = self.classes.as_ref() {
-            self.refresh_arena_vtables(c);
-        }
+        let same_image = self.image == rt.image;
+        let classes = self
+            .classes
+            .take()
+            .filter(|c| class_table_reusable(c, same_image, in_gameplay, || self.rescan.allow(now)))
+            .unwrap_or_else(|| {
+                self.image = rt.image;
+                rt.load_classes(rt.image, notes)
+            });
+        self.install(classes, rt)
     }
 
     /// 选秀期读空时丢掉类表重扫（补上晚加载的 DraftDisplay）。
-    fn rescan_classes(&mut self) {
+    fn rescan(&mut self, rt: &Runtime, notes: &mut Vec<Diagnostic>) -> &Classes {
         self.classes = None;
-        self.class_cache_image = 0;
-        self.classes = Some(mono::load_classes(
-            &self.attached.mem,
-            self.image,
-            &self.used,
-        ));
-        self.class_cache_image = self.image;
-        self.attach_service_manager();
-        if let Some(c) = self.classes.as_ref() {
-            self.refresh_arena_vtables(c);
-        }
+        self.image = rt.image;
+        let classes = rt.load_classes(rt.image, notes);
+        self.install(classes, rt)
     }
 
-    fn attach_service_manager(&mut self) {
-        if let (Some(classes), Some(manager)) = (&mut self.classes, &self.service_manager) {
+    /// 装上本次采样用的类表：并进 `ServiceManager`、补竞技场三个类的 VTable。
+    fn install(&mut self, classes: Classes, rt: &Runtime) -> &Classes {
+        let classes = self.classes.insert(classes);
+        if let Some(manager) = &self.service_manager {
             if !classes.by_name.contains_key(&manager.full_name) {
                 classes
                     .by_name
                     .insert(manager.full_name.clone(), manager.clone());
             }
         }
-    }
-
-    /// 已加载的类表（ensure_classes 之后必有）。
-    fn classes(&self) -> Option<&Classes> {
-        self.classes.as_ref()
+        rt.refresh_arena_vtables(classes);
+        classes
     }
 }
 
@@ -221,6 +331,38 @@ fn frame_is_hot(frame: &Frame) -> bool {
                 .is_some_and(hs::assemble_miss_while_shown))
 }
 
+/// 一次采样里的附着 / 扫表诊断。不进帧：侧车逐条写 stderr，宿主自行决定记不记。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Diagnostic {
+    /// 刚附着上炉石进程；`offsets` 是选表结果（命中的版本前缀 / fallback）
+    Attached {
+        pid: u32,
+        unity: Option<String>,
+        offsets: String,
+    },
+    /// 扫类表时有桶链超长或成环，跳过了该桶（每次扫表最多一条）
+    ClassCacheChainOverflow,
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Diagnostic::Attached {
+                pid,
+                unity,
+                offsets,
+            } => write!(
+                f,
+                "attached pid={pid} unity={} offsets={offsets}",
+                unity.as_deref().unwrap_or("?")
+            ),
+            Diagnostic::ClassCacheChainOverflow => {
+                f.write_str("class-cache chain overflow, skip bucket")
+            }
+        }
+    }
+}
+
 /// 侧车与宿主共用的运行时：附着状态机 + 诊断。
 ///
 /// 不派生 `Debug`：内部持有进程句柄与整张 Mono 类表，打印它没有意义也很贵。
@@ -228,6 +370,8 @@ pub struct App {
     table: OffsetsTable,
     session: Option<Session>,
     diag: DiagState,
+    /// 最近一次 [`App::capture`] 的诊断，每次采样开头清空
+    diagnostics: Vec<Diagnostic>,
 }
 
 impl App {
@@ -236,11 +380,12 @@ impl App {
             table,
             session: None,
             diag: DiagState::default(),
+            diagnostics: Vec::new(),
         }
     }
 
     pub fn attached_pid(&self) -> Option<u32> {
-        self.session.as_ref().map(|s| s.attached.pid)
+        self.session.as_ref().map(|s| s.rt.attached.pid)
     }
 
     /// 偏移失配的**锁存**判定（`DiagState::suspect`）：连续空读到阈值起为真，直到任一关键读取恢复
@@ -259,18 +404,19 @@ impl App {
     pub fn attach_info(&self) -> Option<(u32, String, String)> {
         self.session.as_ref().map(|s| {
             (
-                s.attached.pid,
-                s.attached
+                s.rt.attached.pid,
+                s.rt.attached
                     .unity_version
                     .clone()
                     .unwrap_or_else(|| "?".to_string()),
-                s.offsets_label.clone(),
+                s.rt.offsets_label.clone(),
             )
         })
     }
 
-    fn detach(&mut self) {
-        self.session = None;
+    /// 最近一次 [`App::capture`] 产生的诊断，按发生顺序。
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
     }
 
     /// 一次完整采样（对应 v1 `Snapshot.Capture`）。
@@ -279,24 +425,24 @@ impl App {
     }
 
     fn capture_with_finder(&mut self, mono_now: u64, find: impl FnOnce() -> FindOutcome) -> Frame {
+        self.diagnostics.clear();
         // A-08：附着后按 pid 缓存进程句柄与 mono 模块，不再每帧枚举进程 / 枚举全部模块
         let alive = self
             .session
-            .as_ref()
-            .is_some_and(|s| proc::process_alive(&s.attached.mem));
-        if !alive {
-            self.detach();
-            match find() {
+            .take()
+            .filter(|s| proc::process_alive(&s.rt.attached.mem));
+        let session = match alive {
+            Some(s) => s,
+            None => match find() {
                 FindOutcome::Attached(a) => {
                     let s = Session::new(*a, &self.table);
-                    // 附着时把选表结果留在 stderr：Node 端会保留 stderr 尾部，真机排查偏移问题要用
-                    eprintln!(
-                        "HmReader: attached pid={} unity={} offsets={}",
-                        s.attached.pid,
-                        s.attached.unity_version.as_deref().unwrap_or("?"),
-                        s.offsets_label
-                    );
-                    self.session = Some(s);
+                    // 选表结果交给调用方：侧车写进 stderr，真机排查偏移问题要用
+                    self.diagnostics.push(Diagnostic::Attached {
+                        pid: s.rt.attached.pid,
+                        unity: s.rt.attached.unity_version.clone(),
+                        offsets: s.rt.offsets_label.clone(),
+                    });
+                    s
                 }
                 FindOutcome::ProcessOnly(pid) => {
                     // 未连接：不属于偏移问题，复位诊断（下次连接重新观察）
@@ -314,22 +460,17 @@ impl App {
                     self.diag.reset();
                     return Frame::detached(None);
                 }
-            }
-        }
-
-        let pid = self.attached_pid().unwrap_or(0);
-        let mut frame = Frame::attached(pid);
+            },
+        };
+        let s = self.session.insert(session);
+        let mut frame = Frame::attached(s.rt.attached.pid);
 
         // 以下每一步失败都按 v1 原样降级：只少字段，不改 ok/attached 语义
-        if self.resolve_runtime() {
-            let (assemblies, found_asm, image) = {
-                let s = self.session.as_ref().expect("session");
-                (s.assemblies, s.found_asm, s.image)
-            };
-            frame.assemblies = Some(assemblies);
-            frame.assembly_csharp = Some(found_asm);
-            if found_asm && image != 0 {
-                self.read_game_data(&mut frame, mono_now);
+        if s.rt.resolve() {
+            frame.assemblies = Some(s.rt.assemblies);
+            frame.assembly_csharp = Some(s.rt.found_asm);
+            if s.rt.found_asm && s.rt.image != 0 {
+                s.read_game_data(&mut frame, mono_now, &mut self.diagnostics);
             }
         } else {
             frame.assemblies = Some(0);
@@ -340,128 +481,6 @@ impl App {
             frame.diag = Some(protocol::DIAG_OFFSETS_SUSPECT);
         }
         frame
-    }
-
-    /// 解析根域函数 / 根域 / Assembly-CSharp image（按进程只解析一次）。
-    fn resolve_runtime(&mut self) -> bool {
-        let Some(s) = self.session.as_mut() else {
-            return false;
-        };
-        if s.root_fn == 0 {
-            match pe::find_export(
-                &s.attached.mem,
-                s.attached.mono.base,
-                s.attached.mono.size,
-                "mono_get_root_domain",
-            ) {
-                Some(fnptr) => s.root_fn = fnptr,
-                None => return false,
-            }
-        }
-        if s.domain == 0 {
-            match mono::root_domain(&s.attached.mem, s.root_fn) {
-                Some(d) => s.domain = d,
-                None => return false,
-            }
-        }
-        if !s.found_asm {
-            // 版本探测命中时只有一套候选；否则按表序依次试（v1：先 2021/2022 再 2019/2020）
-            for off in s.candidates.clone() {
-                let Some(scan) =
-                    mono::find_assembly_image(&s.attached.mem, s.domain, &off, "Assembly-CSharp")
-                else {
-                    continue;
-                };
-                s.assemblies = scan.assembly_count;
-                if scan.found {
-                    s.image = scan.image;
-                    s.found_asm = true;
-                    s.used = off;
-                    break;
-                }
-            }
-        }
-        true
-    }
-
-    /// 场景 / 段位 / 战棋分 / 竞技场 / 悬停 / 拼装 / 商店 / 部落。
-    fn read_game_data(&mut self, frame: &mut Frame, mono_now: u64) {
-        {
-            let Some(s) = self.session.as_mut() else {
-                return;
-            };
-            s.ensure_classes(mono_now);
-        }
-        let off = match self.session.as_ref() {
-            Some(s) => s.used,
-            None => return,
-        };
-
-        // 第一遍：场景 / 段位 / 战棋分 + 竞技场候选与牌集
-        let (mut choices, mut decks, in_draft, budget) = {
-            let Some(s) = self.session.as_ref() else {
-                return;
-            };
-            let Some(classes) = s.classes() else {
-                return;
-            };
-            frame.class_count = Some(classes.len());
-            let reader = hs::Reader::new(&s.attached.mem, classes, off);
-            frame.scene = reader.read_scene();
-            let net = reader.read_net_cache_full();
-            frame.rank = net.rank;
-            frame.bg_rating = net.bg_rating;
-            frame.bg_duos_rating = net.bg_duos_rating;
-            frame.net_miss = net.miss;
-            let in_draft = frame.scene == Some(hs::SCENE_DRAFT);
-            (
-                reader.read_arena_choices(),
-                reader.read_draft_decks(),
-                in_draft,
-                reader.budget(),
-            )
-        };
-
-        // 选秀中读空时重扫类表（补上晚加载的 DraftDisplay）——A-03：独立退避 ≥5 s、每次附着 ≤12 次
-        let rescan = {
-            let Some(s) = self.session.as_mut() else {
-                return;
-            };
-            s.last_scene = frame.scene;
-            if choices.is_hit() || decks.is_hit() {
-                s.draft_rescan.clear_count();
-            }
-            let need = (!choices.is_hit() || !decks.is_hit()) && in_draft;
-            need && s.draft_rescan.allow(mono_now)
-        };
-        if rescan {
-            if let Some(s) = self.session.as_mut() {
-                s.rescan_classes();
-            }
-            let Some(s) = self.session.as_ref() else {
-                return;
-            };
-            let Some(classes) = s.classes() else {
-                return;
-            };
-            let reader = hs::Reader::with_budget(&s.attached.mem, classes, off, budget.clone());
-            if !choices.is_hit() {
-                choices = reader.read_arena_choices();
-            }
-            if !decks.is_hit() {
-                decks = reader.read_draft_decks();
-            }
-        }
-
-        // 第二遍：竞技场落帧 + 悬停 / 拼装 / 商店 / 部落（复用同一份类表）
-        let Some(s) = self.session.as_ref() else {
-            return;
-        };
-        let Some(classes) = s.classes() else {
-            return;
-        };
-        let reader = hs::Reader::with_budget(&s.attached.mem, classes, off, budget);
-        finish_game_data(frame, &reader, &choices, &decks, in_draft);
     }
 }
 
@@ -562,6 +581,37 @@ mod tests {
             );
         }
         assert!(app.attached_pid().is_none());
+    }
+
+    /// 附着与扫表诊断不进帧，文字就是侧车 stderr 那两行去掉 `HmReader: ` 前缀。
+    #[test]
+    fn diagnostics_render_the_sidecar_stderr_text() {
+        let attached = |unity: Option<&str>, offsets: &str| Diagnostic::Attached {
+            pid: 42,
+            unity: unity.map(str::to_owned),
+            offsets: offsets.to_owned(),
+        };
+        assert_eq!(
+            attached(None, "fallback×5").to_string(),
+            "attached pid=42 unity=? offsets=fallback×5"
+        );
+        assert_eq!(
+            attached(Some("6000.3.11"), "6000.3").to_string(),
+            "attached pid=42 unity=6000.3.11 offsets=6000.3"
+        );
+        assert_eq!(
+            Diagnostic::ClassCacheChainOverflow.to_string(),
+            "class-cache chain overflow, skip bucket"
+        );
+    }
+
+    /// 诊断每次采样开头清空、只留最近一次的：调用方不取也不会越攒越多。
+    #[test]
+    fn diagnostics_cover_only_the_latest_capture() {
+        let mut app = App::new(offsets::embedded_table());
+        app.diagnostics.push(Diagnostic::ClassCacheChainOverflow);
+        let _ = app.capture_with_finder(0, || FindOutcome::NotRunning);
+        assert!(app.diagnostics().is_empty());
     }
 
     /// IR-D-04（F2-10）：选秀中读不到三张候选、牌集还没选满 30 张 → 必须产出 `arenaMiss`。
