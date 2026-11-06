@@ -183,7 +183,7 @@
 1. **全屏三选一贴牌舞台 `#arena-draft-stage` (`ArenaDraftStageKind`)**：
    - **`Offer` 态**：在 `#arena-draft-options` 下渲染 3 个 `<section class="arena-draft-card-widget [arena-offer-best] [arena-offer-low-data]">`：
      - **推荐胶囊 `.arena-draft-card-badge`**：最优项顶部居中展示 `推荐 ▲`。
-     - **样本头 `.arena-draft-card-head`**：左侧 `<span class="sample">样本 3.8k</span>`，低样本右侧追加 `<span class="low"><span class="shape sample pre">○</span>入组样本少</span>`（不重复写卡名，避免挤占格宽）。
+     - **样本头 `.arena-draft-card-head`**：左侧 `<span class="sample">样本 3.8k</span>`，不重复写卡名，避免挤占格宽。2026-11-06 起按 ROADMAP §4 D18 的 R4 不再追加“入组样本少”标记（原为 `<span class="low"><span class="shape sample pre">○</span>入组样本少</span>`），样本量照常显示。
      - **固定 4 项核心指标 `.arena-draft-stat`**（严格按源码顺序）：
        1. `抽到影响`（`arena.offerDrawnImpactLabel`）：如 `+2.15 ▲`
        2. `对套牌影响`（`arena.offerDeckImpactLabel`）：如 `+1.40 ▲` / `-0.20 ▼`
