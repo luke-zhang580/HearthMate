@@ -113,8 +113,9 @@ pub const ART_TIMEOUT_NEGATIVE_TTL: std::time::Duration = std::time::Duration::f
 const ART_NEGATIVE_MAX: usize = 2048;
 /// 战棋整卡图的原画代图（真机缺陷 #15）在内存里留多久：与 [`ART_NEGATIVE_TTL`] 同为 5 分钟——期间同键
 /// 直接回它、不再回源；到期后下一次请求从 `render` 档重新试起，上游补了整卡图即按 `render` 键落盘。
+/// 写盘失败的回源结果同样留这么久，到期后重新回源、再试落盘。
 pub const ART_FALLBACK_TTL: std::time::Duration = ART_NEGATIVE_TTL;
-/// 原画代图条数上限（一局战棋至多十来位英雄；单张约 50 KB）。
+/// 内存里的图条数上限（原画代图一局战棋至多十来位英雄、单张约 50 KB；写盘失败的回源结果同表）。
 const ART_FALLBACK_MAX: usize = 64;
 
 /// 一次回源的结果槽：工作线程填 `Some(成功与否)` 后唤醒所有等它的协议请求。
@@ -167,7 +168,8 @@ pub struct ArtFetchPool {
     inflight: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ArtWaiter>>>,
     /// 负缓存：键 → **到期时刻**（IR-C-13 起两种时长共用一张表）。
     failed: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
-    /// 原画代图（真机缺陷 #15）：键 → (到期时刻, 字节)。只在内存里、不落盘，见 [`ART_FALLBACK_TTL`]。
+    /// 只在内存里的图：键 → (到期时刻, 字节)。原画代图（真机缺陷 #15）与写盘失败的回源结果，
+    /// 见 [`ART_FALLBACK_TTL`]。
     held: std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<u8>)>>,
     tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ArtJob>>>,
 }
@@ -186,8 +188,9 @@ pub trait ArtSink: Send + Sync {
     fn http(&self) -> std::sync::Arc<dyn hm_data::net::HttpClient>;
     /// 单次回源超时与数据源基址（WP-4F / F1-08：卡图镜像），一次取 `art` 锁读出。
     fn art_fetch_config(&self) -> (std::time::Duration, hm_data::net::DataSourceBases);
-    /// 锁外回源拿到的字节落盘（[`hm_data::art::cache::CardArtCache::store_fetched`]，写失败由它记日志）。
-    fn store_fetched_art(&self, file: &std::path::Path, bytes: &[u8]);
+    /// 锁外回源拿到的字节落盘（[`hm_data::art::cache::CardArtCache::store_fetched`]，写失败由它记日志），
+    /// 返回是否写成。
+    fn store_fetched_art(&self, file: &std::path::Path, bytes: &[u8]) -> bool;
     /// CDN 缺品质图时按卡库身份查询官网并下载对应品质，不能返回普通图。
     fn official_premium_art(
         &self,
@@ -328,7 +331,7 @@ impl ArtFetchPool {
         Some((waiter, true))
     }
 
-    /// 内存里还没到期的原画代图（真机缺陷 #15）。
+    /// 内存里还没到期的图（原画代图，或写盘失败的回源结果）。
     #[must_use]
     pub fn held_fallback(&self, key: &str) -> Option<Vec<u8>> {
         self.peek_held(key, <[u8]>::to_vec)
@@ -344,7 +347,7 @@ impl ArtFetchPool {
             .map(|(_, bytes)| f(bytes))
     }
 
-    /// 记一张原画代图，[`ART_FALLBACK_TTL`] 后作废；到上限时先剔过期的，仍满则剔最早到期的一张。
+    /// 记一张只在内存里的图，[`ART_FALLBACK_TTL`] 后作废；到上限时先剔过期的，仍满则剔最早到期的一张。
     fn hold_fallback(&self, key: &str, bytes: Vec<u8>) {
         let mut held = self
             .held
@@ -453,7 +456,8 @@ fn art_worker(rx: &std::sync::Mutex<std::sync::mpsc::Receiver<ArtJob>>) {
     }
 }
 
-/// 一次回源：锁外下载，只有落盘取 `art` 锁。返回之后磁盘上（或内存原画代图里，真机缺陷 #15）有没有这张图。
+/// 一次回源：锁外下载，只有落盘取 `art` 锁。返回之后磁盘上或内存里（原画代图，真机缺陷 #15；写盘失败的
+/// 回源结果）有没有这张图。
 fn run_art_job(job: &ArtJob) -> bool {
     let sink = job.sink.as_ref();
     let Some(file) = hm_data::art::cache::card_art_file_path(sink.card_art_root(), &job.art) else {
@@ -473,17 +477,17 @@ fn run_art_job(job: &ArtJob) -> bool {
         timeout,
     ) {
         Ok(bytes) => {
-            sink.store_fetched_art(&file, &bytes);
+            persist_or_hold(job, &file, bytes);
             true
         }
         Err(err) => {
             if let Some(bytes) = sink.official_premium_art(http.as_ref(), &job.art, timeout) {
-                sink.store_fetched_art(&file, &bytes);
+                persist_or_hold(job, &file, bytes);
                 return true;
             }
             // WP-4F / F1-08：国服官网卡库兜底（设置开启、中文整卡图）
             if let Some(bytes) = sink.cn_fallback_art(http.as_ref(), &job.art) {
-                sink.store_fetched_art(&file, &bytes);
+                persist_or_hold(job, &file, bytes);
                 return true;
             }
             // 真机缺陷 #15：新战棋英雄本体 render / bgs 两档都没有整卡图，只有原画——当次回原画、只在内存里
@@ -530,12 +534,20 @@ fn run_art_job(job: &ArtJob) -> bool {
     }
 }
 
+/// 回源拿到的字节落盘；写盘失败（磁盘满、缓存目录无权限）时同原画代图一样只留在内存里 [`ART_FALLBACK_TTL`]，
+/// 这次请求照样回图，期间同键不再回源。
+fn persist_or_hold(job: &ArtJob, file: &std::path::Path, bytes: Vec<u8>) {
+    if !job.sink.store_fetched_art(file, &bytes) {
+        job.sink.art_fetch().hold_fallback(&job.key, bytes);
+    }
+}
+
 /// 协议的业务体（无 Tauri，便于测试）。
 ///
 /// 磁盘命中即返回字节；普通图未命中最多等 [`ART_WAIT_TIMEOUT`]，品质预加载等 [`ART_PREMIUM_WAIT_TIMEOUT`]。
 /// UI 并行展示普通图，品质请求晚到时由 `onload` 升级；不因 5 秒预算提前丢掉升级机会。
-/// 落盘了就当次回图，否则 404（B4-06，TS `cardArtCache` 同口径——旧实现当次回 404、只在后台
-/// 排回源，而列表行 tile 是 CSS 背景图，没有 error 事件也没有回退链，要等容器重建才补上）。
+/// 回源拿到了就当次回图（写盘失败时回内存里那份），否则 404（B4-06，TS `cardArtCache` 同口径——旧实现
+/// 当次回 404、只在后台排回源，而列表行 tile 是 CSS 背景图，没有 error 事件也没有回退链，要等容器重建才补上）。
 /// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，等满超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]
 /// （IR-C-13），期间同一张图直接 404。
 /// 本函数跑在阻塞线程池里（协议处理器 `ipc::cards::card_art_protocol`），等待不占 webview / tokio 工作线程。
@@ -740,11 +752,12 @@ mod tests {
                 hm_data::net::DataSourceBases::default(),
             )
         }
-        fn store_fetched_art(&self, file: &std::path::Path, bytes: &[u8]) {
+        fn store_fetched_art(&self, file: &std::path::Path, bytes: &[u8]) -> bool {
             self.stored
                 .lock()
                 .expect("假 sink 的锁")
                 .push((file.to_path_buf(), bytes.to_vec()));
+            true
         }
         fn official_premium_art(
             &self,
@@ -945,6 +958,38 @@ mod tests {
         }
         assert_eq!(stub.call_count(url), first, "负缓存期内不再回源");
         assert!(stores.art_fetch().recently_failed("tile/GONE_001"));
+    }
+
+    /// 卡图写盘失败（磁盘满、缓存目录无权限）：这次请求照样回拿到的图，之后同一张图也不逐次回源。
+    /// 旧实现回源算成功、不记负缓存，协议层重读磁盘回 404——此后每次请求都重新回源、每次都 404。
+    #[test]
+    fn art_write_failure_serves_fetched_bytes_without_refetching() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        // 缓存目录的位置被一个普通文件占着：原子写建不了目录
+        let root = stores.card_art_root().to_path_buf();
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.parent().expect("父目录")).expect("建目录");
+        std::fs::write(&root, b"x").expect("占住缓存目录");
+        let url = "https://art.hearthstonejson.com/v1/tiles/EX1_001.png";
+        let stub = std::sync::Arc::new(StubHttpClient::new());
+        stub.route_bytes(url, PNG.to_vec());
+        stores.set_http_for_test(stub.clone());
+        for round in 0..3 {
+            let res = super::respond(Some(&stores), "/tile/EX1_001.png");
+            assert_eq!(res.status(), tauri::http::StatusCode::OK, "第 {round} 次");
+            assert_eq!(res.body(), &PNG.to_vec(), "第 {round} 次");
+            assert_eq!(
+                res.headers()
+                    .get("Cache-Control")
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-store"),
+                "没落盘的图不让 WebView 长缓存"
+            );
+        }
+        assert_eq!(stub.call_count(url), 1, "写盘失败后不逐次回源");
+        assert!(!stores.art_fetch().recently_failed("tile/EX1_001"));
     }
 
     /// IR-C-13：上游「超时型」不可达（回源卡住）时，等满超时的协议请求记短负缓存——同一张图再请求

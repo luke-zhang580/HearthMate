@@ -36,7 +36,7 @@ const CARD_ART_TOUCH_MIN_AGE: Duration = Duration::from_secs(3600);
 ///
 /// 淘汰按 mtime 最旧优先，而命中读取以前不刷新 mtime——实为按写入时刻的 FIFO，不是 LRU：
 /// 最早缓存下来的常用卡组、悬浮层常驻卡的图最先被删，下次显示要等回源。刷新有节流
-/// （[`CARD_ART_TOUCH_MIN_AGE`]），不是每次命中都写。协议处理器与 [`CardArtCache::get`] 共用。
+/// （[`CARD_ART_TOUCH_MIN_AGE`]），不是每次命中都写。hm-app 的协议处理器读盘走这里。
 #[must_use]
 pub fn read_cached_card_art(file: &Path) -> Option<Vec<u8>> {
     use std::io::Read as _;
@@ -164,6 +164,7 @@ pub fn fetch_card_art_upstream_from(
 }
 
 /// 一次命中。
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardArtHit {
     pub file: PathBuf,
@@ -223,6 +224,7 @@ impl CardArtCache {
     }
 
     /// 取一张图：先读磁盘，未命中才回源。
+    #[cfg(test)]
     pub fn get(&mut self, http: &dyn HttpClient, art: &NormalizedCardArt) -> Option<CardArtHit> {
         let file = card_art_file_path(&self.root, art)?;
         if let Some(bytes) = read_cached_card_art(&file) {
@@ -231,6 +233,7 @@ impl CardArtCache {
         self.fetch_and_store(http, art, &file)
     }
 
+    #[cfg(test)]
     fn fetch_and_store(
         &mut self,
         http: &dyn HttpClient,
@@ -256,8 +259,8 @@ impl CardArtCache {
         self.fetch_timeout
     }
 
-    /// 锁外回源成功后的落盘段（原子写 + 定期淘汰）；写失败记日志。
-    pub fn store_fetched(&mut self, file: &Path, bytes: &[u8]) {
+    /// 锁外回源成功后的落盘段（原子写 + 定期淘汰），返回是否写成；写失败记日志。
+    pub fn store_fetched(&mut self, file: &Path, bytes: &[u8]) -> bool {
         // 缓存可再生，只需原子替换；直接依赖 fs，保持原来的省 fsync 档。
         if let Err(err) =
             crate::fs::write_file_atomic(file, bytes, crate::fs::AtomicWriteOptions::fast())
@@ -267,7 +270,7 @@ impl CardArtCache {
                 tracing::warn!("[card-art] 卡图写盘失败（恢复前不再逐张记录）：{err}");
             }
             self.write_failures += 1;
-            return;
+            return false;
         }
         if self.write_failures > 0 {
             tracing::info!(
@@ -280,6 +283,7 @@ impl CardArtCache {
         if self.writes.is_multiple_of(CARD_ART_SWEEP_EVERY) {
             self.sweep();
         }
+        true
     }
 
     /// 启动时的一次整理（B4-16）：按上限淘汰 + 清掉崩溃留下的超龄临时图。
@@ -539,7 +543,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 写盘失败不算一次落盘；连续失败只计数（日志只记第一条），写成功后清零。
+    /// 写盘失败不算一次落盘、回 false；连续失败只计数（日志只记第一条），写成功后清零。
     #[test]
     fn write_failures_are_counted_until_a_write_succeeds() {
         let dir = tempfile::tempdir().unwrap();
@@ -548,11 +552,11 @@ mod tests {
         // 缓存目录的位置被一个普通文件占着：原子写建不了目录
         std::fs::create_dir_all(cache.dir().parent().unwrap()).unwrap();
         std::fs::write(cache.dir(), b"x").unwrap();
-        cache.store_fetched(&file, &PNG);
-        cache.store_fetched(&file, &PNG);
+        assert!(!cache.store_fetched(&file, &PNG));
+        assert!(!cache.store_fetched(&file, &PNG));
         assert_eq!((cache.write_failures, cache.writes), (2, 0));
         std::fs::remove_file(cache.dir()).unwrap();
-        cache.store_fetched(&file, &PNG);
+        assert!(cache.store_fetched(&file, &PNG));
         assert_eq!((cache.write_failures, cache.writes), (0, 1));
         assert_eq!(std::fs::read(&file).unwrap(), PNG);
     }

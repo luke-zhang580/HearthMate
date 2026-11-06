@@ -776,8 +776,8 @@ impl crate::card_art::ArtSink for Stores {
         self.with_art(|cache| (cache.fetch_timeout(), cache.bases().clone()))
     }
 
-    fn store_fetched_art(&self, file: &Path, bytes: &[u8]) {
-        self.with_art(|cache| cache.store_fetched(file, bytes));
+    fn store_fetched_art(&self, file: &Path, bytes: &[u8]) -> bool {
+        self.with_art(|cache| cache.store_fetched(file, bytes))
     }
 
     fn official_premium_art(
