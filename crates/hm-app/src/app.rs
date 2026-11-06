@@ -1289,7 +1289,7 @@ pub fn compose_frame(
     let (settings_rev, settings) = shell.settings;
     // WASM 批 3（M-08）：皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）；
     // P3-4：设置分片没换（同修订号、同一个 Arc）时连指纹都不算
-    let skin_shard = crate::skin_vm::skin_shard(settings_rev, &settings);
+    let skin_shard = data.skin.shard(settings_rev, &settings);
     crate::state::StateFrame::new(
         seq,
         hot,
@@ -1780,6 +1780,8 @@ pub struct DataPlane {
     pub arena_packages: std::sync::Arc<hm_data::arena::packages::ArenaPackageIndex>,
     /// `hs.netHealth`（WP-4F / F1-08：离线快照模式 / 国服官网卡库兜底不可用）
     pub net_health: Option<hm_core::types::NetHealthVM>,
+    /// 皮肤分片的记忆化（[`AppContext::skin_shards`]）：[`compose_frame`] 按本帧的设置分片取 `skin` 分片
+    pub skin: std::sync::Arc<crate::skin_vm::SkinShardCache>,
 }
 
 impl DataPlane {
@@ -1850,6 +1852,7 @@ impl DataPlane {
                 .flatten(),
             arena_packages: stores.arena_package_index(),
             net_health: stores.net_health_vm(),
+            skin: std::sync::Arc::clone(ctx.skin_shards()),
         }
     }
 }
@@ -2008,7 +2011,7 @@ fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
 /// 3. 以同一引擎输入在锁内采数据面（`Ctx` 锁之外；第 0 步之后只剩记忆化命中。极少数「预热之后、取锁之前版本号又跳了」
 ///    的帧在锁内补建一次，换来的是 C1-13 的「新 seq 不带旧数据面」）；
 /// 4. 依次采设置与壳层字段（[`ShellFrameInput::collect`]），采齐后由广播器生成全局 `seq`；
-/// 5. 两把锁外叠查表、脱敏、序列化（[`compose_frame`]），并把这一帧发布进 FrameHub。
+/// 5. 两把锁外叠查表、脱敏、序列化（[`compose_frame`]）。
 ///
 /// S5 之前第 3～5 步整段在 `Ctx` 锁内（p95 约 4 ms），16 ms 的穿透轮询与跟窗都排在它后面。
 /// 引擎发布槽与 `Ctx` 是依次取的、不嵌套；两步都在广播锁内，所以 seq 的先后 = 采快照的先后 =
@@ -2038,18 +2041,16 @@ pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
     let dict = settings.dict.take();
     let shell = ctx.with(|c| ShellFrameInput::collect(c, settings, &engine.hs, &data));
     let seq = broadcaster.next_seq();
-    // 「最近一帧」（S5 的 FrameHub）：HTTP 覆盖页 / Twitch `!deck` 读这一份，不取任何锁
-    ctx.engine().publish_frame(crate::engine_host::GameFrame {
-        seq,
-        engine_revision: engine.revision,
-        deck: engine.snapshot.deck.clone(),
-    });
+    #[cfg(test)]
+    let engine_revision = engine.revision;
     let frame = compose_frame(engine, shell, seq, &data);
     SerialFrame {
         broadcaster,
         frame,
         i18n,
         dict,
+        #[cfg(test)]
+        engine_revision,
     }
 }
 

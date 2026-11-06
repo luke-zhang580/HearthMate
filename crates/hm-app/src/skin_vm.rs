@@ -3,7 +3,7 @@
 //! 皮肤引擎本体在 `hm_core::skin`（定义在 `hm-contract`，编辑器通过只读草稿 IPC 使用）。这里只做宿主侧的
 //! 三件事：
 //!
-//! 1. **`AppState.skin` 分片**（[`skin_shard`]）：从设置分片（脱敏副本，皮肤键不受脱敏影响）抄出 12 个
+//! 1. **`AppState.skin` 分片**（[`SkinShardCache::shard`]）：从设置分片（脱敏副本，皮肤键不受脱敏影响）抄出 12 个
 //!    `skin*` 键 + `overlayOpacity`，算一份 `SkinFrameVM`（主窗 / 悬浮层各一套令牌表与宿主属性；基底
 //!    「跟随系统」时另带系统浅色那两套）。两级记忆化（P3-4）：设置分片没换（同修订号、同一个 `Arc`）
 //!    直接复用，连指纹都不算；设置改过才算**皮肤输入指纹**——改的不是皮肤键就复用、不重发。指纹即分片
@@ -21,10 +21,11 @@
 //!
 //! # 记忆化的锁
 //!
-//! [`SKIN_SHARD_MEMO`] 是进程级叶子锁（不进锁秩系统，同 `stores.rs` 模块头「其余小锁」）：持锁只读 / 换
-//! 一份 [`SkinShardMemo`]，不取任何锁，指纹与派生都在锁外做。快路径的键是「设置修订号 + 设置分片的 `Arc` 身份」：
-//! 修订号各 `AppContext` 独立计数，单看它并行的多个测试上下文会串值；`Arc` 身份全局唯一（备忘录自己持有一份
-//! 克隆，地址不会被复用），两者都对上才说明是同一份设置。慢路径的键仍是内容指纹，同样不串值。
+//! [`SkinShardCache`] 每个 `AppContext` 一份（帧装配经 `DataPlane` 拿到同一份，主窗标题栏经 `AppContext` 拿），
+//! 里面是一把叶子锁（不进锁秩系统，同 `stores.rs` 模块头「其余小锁」）：持锁只读 / 换一份 [`SkinShardMemo`]，
+//! 不取任何锁，指纹与派生都在锁外做。快路径的键是「设置修订号 + 设置分片的 `Arc` 身份」：修订号只在一份设置存储里
+//! 递增，同一份备忘录喂进别的设置来源（测试里共用一份数据面）时单看它会串值；`Arc` 身份全局唯一（备忘录自己持有
+//! 一份克隆，地址不会被复用），两者都对上才说明是同一份设置。慢路径的键仍是内容指纹，同样不串值。
 
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -62,9 +63,12 @@ pub const SKIN_FP_KEYS: [&str; 13] = [
 const ADVANCED_JSON_KEY: &str = "skinAdvancedJson";
 
 /// 最近一次算出的皮肤分片（叶子锁，见模块头）。
-static SKIN_SHARD_MEMO: Mutex<Option<SkinShardMemo>> = Mutex::new(None);
+#[derive(Debug, Default)]
+pub struct SkinShardCache {
+    memo: Mutex<Option<SkinShardMemo>>,
+}
 
-/// [`SKIN_SHARD_MEMO`] 里的一份：上一帧的设置分片（修订号 + 同一个 `Arc`）与它对应的皮肤分片。
+/// [`SkinShardCache`] 里的一份：上一帧的设置分片（修订号 + 同一个 `Arc`）与它对应的皮肤分片。
 #[derive(Debug)]
 struct SkinShardMemo {
     /// 设置分片的修订号（`SettingsStore` 每写一次加一）
@@ -97,13 +101,6 @@ impl SkinShardMemo {
         self.settings_rev = settings_rev;
         self.settings = Arc::clone(settings);
         Some(self.shard.clone())
-    }
-}
-
-fn memo_lock() -> MutexGuard<'static, Option<SkinShardMemo>> {
-    match SKIN_SHARD_MEMO.lock() {
-        Ok(g) => g,
-        Err(poisoned) => poisoned.into_inner(),
     }
 }
 
@@ -189,42 +186,53 @@ pub fn skin_inputs(settings: &Value) -> (SkinSettings, f64) {
     (s, opacity)
 }
 
-/// `AppState.skin` 分片（帧装配在两把锁外调，[`crate::app::compose_frame`]；入参就是同一帧的 `settings` 分片）。
-///
-/// 版本号 = 皮肤输入指纹：皮肤键没变就是同一个 `Arc`、同一个版本，广播器不重发。P3-4：设置分片没换（同修订号、
-/// 同一个 `Arc`）时连指纹都不算——此前每帧对 13 个键（含最长 64 KB 的高级层文本）算一次哈希。
-#[must_use]
-pub fn skin_shard(settings_rev: u64, settings: &Arc<Value>) -> ShardValue {
-    if let Some(hit) = memo_lock()
-        .as_ref()
-        .and_then(|m| m.same_settings(settings_rev, settings))
-    {
-        return hit;
+impl SkinShardCache {
+    fn lock(&self) -> MutexGuard<'_, Option<SkinShardMemo>> {
+        match self.memo.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        }
     }
-    let fp = skin_fingerprint(settings);
-    if let Some(hit) = memo_lock()
-        .as_mut()
-        .and_then(|m| m.same_skin(fp, settings_rev, settings))
-    {
-        return hit;
+
+    /// `AppState.skin` 分片（帧装配在两把锁外调，[`crate::app::compose_frame`]；入参就是同一帧的 `settings` 分片）。
+    ///
+    /// 版本号 = 皮肤输入指纹：皮肤键没变就是同一个 `Arc`、同一个版本，广播器不重发。P3-4：设置分片没换（同修订号、
+    /// 同一个 `Arc`）时连指纹都不算——此前每帧对 13 个键（含最长 64 KB 的高级层文本）算一次哈希。
+    #[must_use]
+    pub fn shard(&self, settings_rev: u64, settings: &Arc<Value>) -> ShardValue {
+        if let Some(hit) = self
+            .lock()
+            .as_ref()
+            .and_then(|m| m.same_settings(settings_rev, settings))
+        {
+            return hit;
+        }
+        let fp = skin_fingerprint(settings);
+        if let Some(hit) = self
+            .lock()
+            .as_mut()
+            .and_then(|m| m.same_skin(fp, settings_rev, settings))
+        {
+            return hit;
+        }
+        let (inputs, opacity) = skin_inputs(settings);
+        let vm = skin_frame_vm(&inputs, opacity);
+        let value = serde_json::to_value(vm).unwrap_or_else(|e| {
+            tracing::warn!("[skin] SkinFrameVM 序列化失败：{e}");
+            Value::Null
+        });
+        let shard = ShardValue::versioned(fp, Arc::new(value));
+        *self.lock() = Some(SkinShardMemo {
+            settings_rev,
+            settings: Arc::clone(settings),
+            fp,
+            shard: shard.clone(),
+        });
+        shard
     }
-    let (inputs, opacity) = skin_inputs(settings);
-    let vm = skin_frame_vm(&inputs, opacity);
-    let value = serde_json::to_value(vm).unwrap_or_else(|e| {
-        tracing::warn!("[skin] SkinFrameVM 序列化失败：{e}");
-        Value::Null
-    });
-    let shard = ShardValue::versioned(fp, Arc::new(value));
-    *memo_lock() = Some(SkinShardMemo {
-        settings_rev,
-        settings: Arc::clone(settings),
-        fp,
-        shard: shard.clone(),
-    });
-    shard
 }
 
-/// 主窗原生标题栏该用的明暗（UI5）：入参是 [`skin_shard`] 的值（`SkinFrameVM` 的 JSON），按**有效基底**判。
+/// 主窗原生标题栏该用的明暗（UI5）：入参是 [`SkinShardCache::shard`] 的值（`SkinFrameVM` 的 JSON），按**有效基底**判。
 ///
 /// - 基底「跟随系统」（分片带 `autoLight`）→ `None`，标题栏跟系统走。不能按其中一套的明暗钉死：Windows 上
 ///   `set_theme` 会连 WebView2 的 `prefers-color-scheme` 一起改，钉死后渲染层按系统偏好挑 `main` / `autoLight`
@@ -282,9 +290,9 @@ mod tests {
         v
     }
 
-    /// 一帧的设置分片（修订号 + 新的 `Arc`）→ 皮肤分片。
+    /// 一帧的设置分片（修订号 + 新的 `Arc`）→ 皮肤分片（每次一份新的备忘录）。
     fn shard_of(rev: u64, patch: Value) -> ShardValue {
-        skin_shard(rev, &Arc::new(settings(patch)))
+        SkinShardCache::default().shard(rev, &Arc::new(settings(patch)))
     }
 
     /// 出厂设置的皮肤分片：主窗 / 悬浮层两套齐全，悬浮层带 `panelAlpha`，非 auto 基底不带 `autoLight`。
@@ -403,7 +411,7 @@ mod tests {
         assert!(v["autoLight"]["overlay"]["panelAlpha"].is_number());
     }
 
-    /// P3-4：快路径只认「同修订号 + 同一个 `Arc`」——修订号相同但不是同一份设置（并行的测试上下文各自计数）不命中；
+    /// P3-4：快路径只认「同修订号 + 同一个 `Arc`」——修订号相同但不是同一份设置（另一份设置存储各自计数）不命中；
     /// 设置换了、皮肤输入没变走慢路径命中，换上新设置、下一帧回到快路径；皮肤输入变了两路都不命中（调用方重算）。
     #[test]
     fn memo_fast_path_needs_the_same_settings_shard() {
@@ -451,8 +459,13 @@ mod tests {
         let s = Arc::new(settings(
             json!({ "skinPreset": "ivory", "skinBase": "light" }),
         ));
-        let first = skin_shard(4242, &s);
-        let again = skin_shard(4242, &s);
+        let cache = SkinShardCache::default();
+        let first = cache.shard(4242, &s);
+        let again = cache.shard(4242, &s);
+        assert!(
+            Arc::ptr_eq(&first.value, &again.value),
+            "快路径复用同一个分片"
+        );
         assert_eq!(first.rev, again.rev);
         assert_eq!(first.rev, skin_fingerprint(&s));
         assert_eq!(*first.value, *again.value);

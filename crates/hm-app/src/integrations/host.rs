@@ -8,7 +8,7 @@
 //!
 //! | 方法 | TS 出处 | 这里 |
 //! | --- | --- | --- |
-//! | `deck_vm` | `ctx.tracker?.deckVM()` | 最近一帧的 `deck`（S5 的 FrameHub，[`crate::engine_host::EngineHost::latest_deck_vm`]：不取锁） |
+//! | `deck_vm` | `ctx.tracker?.deckVM()` | 引擎最近发布的快照里的 `deck`（S5 的 FrameHub，[`crate::engine_host::EngineHost::latest_deck_vm`]：不取锁） |
 //! | `winrate_summary` | `todayRecordFrom(ctx.matches.list())` | `MatchStore::list` + `today_record_from` |
 //! | `in_game` | `gameIsInProgress(ctx.tracker?.gameVM())` | 引擎发布的事实 `in_game`（S5：不取锁） |
 //! | `game_has_result` | `gameHasResult(game)` | 引擎发布的事实 `game_has_result`（S5：不取锁） |
@@ -125,7 +125,7 @@ impl AppHost {
     }
 }
 
-/// 覆盖页 / Twitch `!deck` 的卡组：读最近一帧（S5 的 FrameHub）——**不取 `Ctx` 锁、不等引擎锁**。
+/// 覆盖页 / Twitch `!deck` 的卡组：读引擎最近发布的快照（S5 的 FrameHub）——**不取 `Ctx` 锁、不等引擎锁**。
 ///
 /// C1-05 起不再为一个字段装整份快照；S5 起连引擎锁都不取（覆盖页每客户端 2 s 一次，
 /// 旧实现每次都在 `Ctx` 内排在喂行后面）。

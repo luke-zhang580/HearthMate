@@ -473,6 +473,9 @@ pub struct AppContext {
     overlay_ignore_apply: Mutex<()>,
     /// 渲染层日志限流闸（C1-10，原 `ipc::renderer_log` 的进程级 `static GATE`）。**叶子锁**。
     renderer_log_gate: Mutex<crate::renderer_log_gate::RendererLogGate>,
+    /// 皮肤分片的记忆化（原 `skin_vm` 的进程级 static）：帧装配经 [`crate::app::DataPlane`] 带同一份进
+    /// [`crate::app::compose_frame`]，主窗标题栏（[`crate::windows::sync_main_title_theme`]）直接取。
+    skin: Arc<crate::skin_vm::SkinShardCache>,
     /// WP-3A（D-12）：锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
     /// 60 fps 穿透轮询写，`overlay-set-ignore` 命令线程读（见 [`AppContext::overlay_peek`]）。
     overlay_peek: AtomicBool,
@@ -563,6 +566,7 @@ impl AppContext {
             shell: Mutex::new(ShellPlane::default()),
             overlay_ignore_apply: Mutex::new(()),
             renderer_log_gate: Mutex::new(crate::renderer_log_gate::RendererLogGate::default()),
+            skin: Arc::default(),
             overlay_peek: AtomicBool::new(false),
             replay_gate: crate::replay_gate::MatchReplayGate::new(
                 crate::replay_gate::REPLAY_MAX_CONCURRENT,
@@ -879,6 +883,12 @@ impl AppContext {
         f: impl FnOnce(&mut crate::renderer_log_gate::RendererLogGate) -> T,
     ) -> T {
         f(&mut lock_recover(&self.renderer_log_gate).0)
+    }
+
+    /// 皮肤分片的记忆化（见字段文档）。
+    #[must_use]
+    pub fn skin_shards(&self) -> &Arc<crate::skin_vm::SkinShardCache> {
+        &self.skin
     }
 }
 

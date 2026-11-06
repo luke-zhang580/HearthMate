@@ -435,7 +435,7 @@ fn settings_filter_note_keys_exist_and_retired_advanced_key_is_gone() {
 /// -- --ignored export_settings_ui_schema_for_smoke`。
 ///
 /// 同目录顺带写 [`SMOKE_SKIN_VM_FILE`]（wp17 W-O6）：象牙预设 + 深色基底时宿主下发的 `AppState.skin`（与
-/// `skin_vm::skin_shard` 同一份引擎）。悬浮层 / 独立面板窗的皮肤只认宿主下发的 VM、不按设置现算，冒烟光改帧里的
+/// `skin_vm::SkinShardCache::shard` 同一份引擎）。悬浮层 / 独立面板窗的皮肤只认宿主下发的 VM、不按设置现算，冒烟光改帧里的
 /// `skinPreset` / `skinBase` 量到的仍是夹具那套；hm-browser 按 `HM_SMOKE_SETTINGS_SCHEMA` 同目录找这份。
 #[test]
 #[ignore = "冒烟夹具导出，门禁按需跑"]

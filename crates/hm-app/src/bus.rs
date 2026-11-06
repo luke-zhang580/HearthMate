@@ -79,6 +79,9 @@ pub struct SerialFrame<'a> {
     pub i18n: std::sync::Arc<str>,
     /// 整本字典（只有 `get-state` 要，`want_dict = true` 时才克隆）
     pub dict: Option<Value>,
+    /// 这一帧采的引擎快照的修订号（测试核对 seq 与引擎修订号同序）
+    #[cfg(test)]
+    pub engine_revision: u64,
 }
 
 /* ─────────────────────────────── 投递 ─────────────────────────────── */

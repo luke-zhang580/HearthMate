@@ -44,7 +44,7 @@ pub struct EngineFrameInput {
     pub hs: EngineHsInput,
     /// 引擎手上的不可变卡库快照（WP-4D：对手传说组提示在锁外查卡面；未装配时 `None`）
     pub cards: Option<std::sync::Arc<hm_data::cards::CardsDb>>,
-    /// 采集这一刻之后的引擎修订号（[`crate::engine_host::GameFrame::engine_revision`]）
+    /// 采集这一刻之后的引擎修订号（与 [`crate::engine_host::EngineFacts::revision`] 同一计数）
     pub revision: u64,
     /// 本帧的随从池（与 `bg_pool_shard` 同一份，`Arc` 共享不复制）：帧装配算战棋面板的随从池派生用（WASM 批 5 O-05）；
     /// 非战棋局 / 直接构造的输入为 `None`（后者退回 `snapshot.bg_pool`）

@@ -773,7 +773,7 @@ pub fn sync_main_title_theme(app: &AppHandle, ctx: &AppContext) {
         return;
     };
     let (rev, settings) = ctx.settings_shard();
-    let wanted = crate::skin_vm::title_bar_theme(&crate::skin_vm::skin_shard(rev, &settings).value);
+    let wanted = crate::skin_vm::title_bar_theme(&ctx.skin_shards().shard(rev, &settings).value);
     let mut gate = crate::supervise::lock_recover(&MAIN_TITLE_THEME).0;
     if !gate.admit(rev, wanted) {
         return;

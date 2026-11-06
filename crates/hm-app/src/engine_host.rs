@@ -122,22 +122,10 @@ impl EngineFacts {
     }
 }
 
-/// 每次帧装配发布的一份（S5：「最近一帧」）。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct GameFrame {
-    /// 这一帧的 `AppState.seq`；0 = 还没有装配过任何一帧
-    pub seq: i64,
-    /// 装配时的引擎修订号（seq 更大的帧不会更小）
-    pub engine_revision: u64,
-    /// 叠查表（`record`）与脱敏之前的 `deck`：与 [`Engine::deck_vm`] 同一份（C1-05）
-    pub deck: Option<DeckVM>,
-}
-
-/// 最近一次发布的引擎事实与帧（S5 / D-3 的 FrameHub）。
+/// 最近一次发布的引擎事实与完整快照（S5 / D-3 的 FrameHub）。
 #[derive(Debug, Default)]
 pub struct FrameHub {
     facts: Published<EngineFacts>,
-    frame: Published<GameFrame>,
     snapshot: Published<EngineFrameInput>,
 }
 
@@ -371,15 +359,6 @@ impl EngineHost {
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.facts().revision
-    }
-    pub fn publish_frame(&self, frame: GameFrame) {
-        self.hub.frame.store(frame);
-    }
-    /// 生产没有读者；测试据此核对 seq 与引擎修订号的发布顺序（S5）。
-    #[cfg(test)]
-    #[must_use]
-    pub fn last_frame(&self) -> Arc<GameFrame> {
-        self.hub.frame.load()
     }
     #[must_use]
     pub fn latest_deck_vm(&self) -> Option<DeckVM> {
@@ -1461,19 +1440,18 @@ mod tests {
                     .expect("补丁")
                     .clone();
                 ctx.write_settings(&patch).expect("设置写盘");
-                let state = crate::app::serial_frame(&ctx, false).frame.to_state_map();
-                (
-                    ctx.engine().facts().installed,
-                    ctx.engine().last_frame().engine_revision,
-                    state,
-                )
+                let (frame_revision, state) = {
+                    let sf = crate::app::serial_frame(&ctx, false);
+                    (sf.engine_revision, sf.frame.to_state_map())
+                };
+                (ctx.engine().facts().installed, frame_revision, state)
             })
         };
         release.send(()).expect("放行");
         holder.join().expect("工作线程");
-        let ((installed, published_revision, state), _) = reader.expect("设置与广播被引擎挡住");
+        let ((installed, frame_revision, state), _) = reader.expect("设置与广播被引擎挡住");
         assert!(installed);
-        assert_eq!(published_revision, revision);
+        assert_eq!(frame_revision, revision);
         assert!(state["seq"].as_i64().expect("seq") > before);
         assert_eq!(state["settings"]["overlayEnabled"], false);
     }
