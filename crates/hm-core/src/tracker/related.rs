@@ -115,6 +115,7 @@ pub(super) fn hand_pool_filter(filter: &DrawPoolFilter) -> GenPoolFilter {
         has_race: filter.has_race,
         spell_school: filter.spell_school.clone(),
         ids: filter.ids.clone(),
+        rarity: filter.rarity.clone(),
         any: filter
             .any
             .as_ref()

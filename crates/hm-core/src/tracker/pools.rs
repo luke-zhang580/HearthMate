@@ -35,7 +35,9 @@ use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::gen_pool::{
     gen_pool_needs_klass, GenPoolCostState, GenPoolFilter, GenPoolSource,
 };
-use crate::rules::pools::{card_matches_draw_pool, draw_pool_card_of, DrawPoolFilter};
+use crate::rules::pools::{
+    card_matches_draw_pool, draw_pool_card_of, select_draw_pool, DrawPoolFilter,
+};
 use crate::types::{
     AssemblePoolVM, CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind,
     DynamicRelatedVM, GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
@@ -423,10 +425,10 @@ impl Tracker {
         let Some(cards) = self.related_deck_cards(MatchSide::Opp) else {
             return Some(None);
         };
-        let cards: Vec<_> = cards
-            .into_iter()
-            .filter(|c| card_matches_draw_pool(&draw_pool_card_of(c), filter))
-            .collect();
+        // 对手没有逐张的洗入来源账：要求「不在起始套牌」的分支保持未知。
+        let Some(cards) = select_draw_pool(card_id, filter, &cards, None) else {
+            return Some(None);
+        };
         let unknown = self.related_deck_unknown(MatchSide::Opp);
         if draw.is_none() && cards.is_empty() && unknown == 0 {
             return Some(None);
@@ -487,17 +489,56 @@ impl Tracker {
             .filter(|r| r.source == DeckAffectSource::Hand)
             .map(|_| self.hand_affect_entities())
             .unwrap_or_default();
+        let draw = self.rules.draw_pool_of(card_id);
         // 卡组模型不可靠时牌库侧（抽牌池 / 牌库加成）不展开，手牌侧照常。
-        resolve_deck_affect_related(
+        let hit = resolve_deck_affect_related(
             rule,
-            self.rules.draw_pool_of(card_id),
+            draw,
             self.my_related_deck_reliable(),
-            &|f| self.remaining_draw_pool(f),
+            &|f| self.query_draw_pool(card_id, f),
             &|rule| hand_affect_cards(entities.iter(), &*self.cards, rule),
             &|rule| {
                 (rule.include_deck == Some(true)).then(|| self.related_deck_unknown(MatchSide::Me))
             },
-        )
+        );
+        // 只取洗入牌的池：身份未揭示的洗入牌只有在池子不再附加别的条件时才确定在池里，
+        // 此时按背面朝上计数；还有别的条件就拿不准，整块不出（U-7）。
+        let hidden = self.cs.created.get("?").copied().unwrap_or(0);
+        let Some(created_only) = draw.filter(|f| f.not_in_initial_deck == Some(true) && hidden > 0)
+        else {
+            return hit;
+        };
+        let nothing_else = DrawPoolFilter {
+            not_in_initial_deck: None,
+            ..created_only.clone()
+        } == DrawPoolFilter::default();
+        hit.map(|r| {
+            r.and_then(|mut r| {
+                if r.kind != DynamicRelatedKind::Drawpool {
+                    return Some(r);
+                }
+                nothing_else.then(|| {
+                    r.unknown_count = Some(hidden);
+                    r
+                })
+            })
+        })
+    }
+
+    /// 抽牌池 / 牌库联动的候选：卡组剩余与已知洗入牌分开交给 [`select_draw_pool`]，
+    /// 「不在起始套牌」「排除自身」「费用最高 / 最低」这类条件只能对集合判定。
+    fn query_draw_pool(&self, card_id: &str, filter: &DrawPoolFilter) -> Vec<CardData> {
+        let all = DrawPoolFilter::default();
+        let initial = remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, &all);
+        let created: Vec<CardData> = self
+            .cs
+            .created
+            .iter()
+            .filter(|(id, n)| **n > 0 && id.as_str() != "?")
+            .filter_map(|(id, _)| self.cards.get_by_alias(id).cloned())
+            .collect();
+        let cards = select_draw_pool(card_id, filter, &initial, Some(&created)).unwrap_or_default();
+        sort_gen_pool(cards)
     }
 
     /// 手牌 + 「获得账」的实体级上下文（来源谓词 `gained` / `copiedFromOpponent` / `otherClass` 的输入）。

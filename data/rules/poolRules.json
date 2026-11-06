@@ -1024,7 +1024,17 @@
       "GDB_302": {"any": [{"type": "SPELL", "spellSchool": "FIRE"}, {"type": "MINION", "race": "ELEMENTAL"}]},
       "TIME_619": {"ids": ["TIME_619t"]},
       "GDB_117": {"ids": ["GDB_471t", "GDB_471t2", "GDB_471t3", "GDB_471t4", "GDB_471t5", "GDB_471t6", "GDB_471t7", "GDB_471t8"]},
-      "TOY_916": {"type": "SPELL", "spellSchool": "SHADOW"}
+      "TOY_916": {"type": "SPELL", "spellSchool": "SHADOW"},
+      "BE_801": {"type": "SPELL", "excludeSelf": true},
+      "JAIL_380": {"type": "SPELL", "notInInitialDeck": true},
+      "BAR_042": {"type": "SPELL", "highestCost": true},
+      "TTN_712": {"notInInitialDeck": true},
+      "CS3_024": {"type": "MINION", "highestCost": true},
+      "EDR_256": {"notInInitialDeck": true},
+      "VAC_917": {"any": [{"lowestCost": true}, {"highestCost": true}]},
+      "TOY_387": {"type": "MINION", "race": "DRAGON", "any": [{"lowestCost": true}, {"highestCost": true}]},
+      "TLC_513hp": {"notInInitialDeck": true},
+      "ETC_085t2": {"type": "MINION", "highestCost": true}
     }
   }
 }

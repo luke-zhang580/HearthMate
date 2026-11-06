@@ -117,13 +117,27 @@ pub struct DrawPoolFilter {
     /// 稀有度精确匹配（如 The Kingslayers 抽传说牌）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<String>,
+    /// `true`：剔除与查询卡同一身份（剥前缀后）的牌，用于「抽一张不同的 / 另一张」。
+    /// 缺省不剔除。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_self: Option<bool>,
+    /// 牌库中「不在起始套牌里」的牌：`true` 只取已知洗入牌，`false` 只取卡组剩余。
+    /// 只能由 [`select_draw_pool`] 按来源集合判定，单卡匹配不看它。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_in_initial_deck: Option<bool>,
+    /// 只留当前匹配集合中费用最高的牌（并列都留），如「抽你费用最高的随从」。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highest_cost: Option<bool>,
+    /// 只留当前匹配集合中费用最低的牌（并列都留）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lowest_cost: Option<bool>,
 }
 
 /// [`DrawPoolFilter`] 在 JSON 里的全部键名（与结构体同集，单测锁住）。
 ///
 /// `deckAffect.json` 用 `#[serde(flatten)]` 把过滤器平铺进联动规则，serde 的
 /// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查（IR-A-07）。
-pub const DRAW_POOL_FILTER_KEYS: [&str; 13] = [
+pub const DRAW_POOL_FILTER_KEYS: [&str; 17] = [
     "type",
     "mechanic",
     "race",
@@ -137,7 +151,21 @@ pub const DRAW_POOL_FILTER_KEYS: [&str; 13] = [
     "ids",
     "any",
     "rarity",
+    "excludeSelf",
+    "notInInitialDeck",
+    "highestCost",
+    "lowestCost",
 ];
+
+/// 只能对整个候选集合判定的键（单卡匹配看不到）。手牌来源的联动规则没有这些集合，装表时拒收。
+#[must_use]
+pub fn uses_set_keys(filter: &DrawPoolFilter) -> bool {
+    filter.exclude_self.is_some()
+        || filter.not_in_initial_deck.is_some()
+        || filter.highest_cost.is_some()
+        || filter.lowest_cost.is_some()
+        || filter.any.iter().flatten().any(uses_set_keys)
+}
 
 impl DrawPoolFilter {
     /// 复刻 TS 的 `{ ...filter, any: undefined, ...sub }`：父过滤器去掉 `any` 后，
@@ -162,6 +190,10 @@ impl DrawPoolFilter {
             // 父的 `any` 被显式清掉；子若自带 `any` 则带上（递归再展开）。
             any: sub.any.clone(),
             rarity: sub.rarity.clone().or_else(|| self.rarity.clone()),
+            exclude_self: sub.exclude_self.or(self.exclude_self),
+            not_in_initial_deck: sub.not_in_initial_deck.or(self.not_in_initial_deck),
+            highest_cost: sub.highest_cost.or(self.highest_cost),
+            lowest_cost: sub.lowest_cost.or(self.lowest_cost),
         }
     }
 }
@@ -207,6 +239,57 @@ pub fn draw_pool_card_of(c: &crate::cards_db::CardData) -> DrawPoolCard {
         name: Some(c.name.clone()),
         rarity: c.rarity.clone(),
     }
+}
+
+/// 按查询卡从候选集合里选抽牌池：单卡条件之外，再处理只能对集合判定的键。
+///
+/// `initial` 是卡组剩余（起始套牌内），`created` 是已知身份的洗入牌；`created` 为 `None`
+/// 表示这一侧没有可靠的来源账，任何分支要求 `notInInitialDeck` 时返回 `None`（未知，不猜）。
+/// 费用最高 / 最低按 `any` 的每个分支在各自的匹配集合上求，再取并集。
+#[must_use]
+pub fn select_draw_pool(
+    query_card_id: &str,
+    filter: &DrawPoolFilter,
+    initial: &[crate::cards_db::CardData],
+    created: Option<&[crate::cards_db::CardData]>,
+) -> Option<Vec<crate::cards_db::CardData>> {
+    let branches: Vec<DrawPoolFilter> = match filter.any.as_deref().filter(|a| !a.is_empty()) {
+        Some(any) => any.iter().map(|sub| filter.merged_with(sub)).collect(),
+        None => vec![filter.clone()],
+    };
+    let query = strip_set_prefix(query_card_id);
+    let mut keep: Vec<&str> = Vec::new();
+    for branch in &branches {
+        let pools: [Option<&[crate::cards_db::CardData]>; 2] = match branch.not_in_initial_deck {
+            Some(true) => [Some(created?), None],
+            Some(false) => [Some(initial), None],
+            None => [Some(initial), created],
+        };
+        let matched: Vec<&crate::cards_db::CardData> = pools
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|c| branch.exclude_self != Some(true) || strip_set_prefix(&c.id) != query)
+            .filter(|c| card_matches_draw_pool(&draw_pool_card_of(c), branch))
+            .collect();
+        let bound = match (branch.highest_cost, branch.lowest_cost) {
+            (Some(true), _) => matched.iter().map(|c| c.cost).max(),
+            (_, Some(true)) => matched.iter().map(|c| c.cost).min(),
+            _ => None,
+        };
+        for c in matched {
+            if bound.is_none_or(|b| c.cost == b) && !keep.contains(&c.id.as_str()) {
+                keep.push(c.id.as_str());
+            }
+        }
+    }
+    let mut out: Vec<crate::cards_db::CardData> = Vec::new();
+    for c in initial.iter().chain(created.unwrap_or_default()) {
+        if keep.contains(&c.id.as_str()) && !out.iter().any(|x| x.id == c.id) {
+            out.push(c.clone());
+        }
+    }
+    Some(out)
 }
 
 /// 卡是否落在抽牌池过滤器里。
@@ -410,7 +493,12 @@ impl PoolTables {
                 &self.draw_verified,
                 self.draw_pool_rules.keys().cloned(),
                 Some(RuleExpect::types(&[
-                    "MINION", "SPELL", "WEAPON", "HERO", "LOCATION",
+                    "MINION",
+                    "SPELL",
+                    "WEAPON",
+                    "HERO",
+                    "LOCATION",
+                    "HERO_POWER",
                 ])),
                 None,
                 game_build,
@@ -505,6 +593,10 @@ mod tests {
             ids: Some(vec!["X".to_owned()]),
             any: Some(Vec::new()),
             rarity: Some("LEGENDARY".to_owned()),
+            exclude_self: Some(true),
+            not_in_initial_deck: Some(true),
+            highest_cost: Some(true),
+            lowest_cost: Some(true),
         };
         let value = serde_json::to_value(&full).expect("序列化不应失败");
         let mut got: Vec<&str> = value
@@ -517,6 +609,60 @@ mod tests {
         let mut want = super::DRAW_POOL_FILTER_KEYS.to_vec();
         want.sort_unstable();
         assert_eq!(got, want);
+    }
+
+    fn card(id: &str, card_type: &str, cost: i64) -> crate::cards_db::CardData {
+        crate::cards_db::CardData {
+            id: id.to_owned(),
+            card_type: Some(card_type.to_owned()),
+            cost,
+            ..crate::cards_db::CardData::default()
+        }
+    }
+
+    fn ids(cards: &[crate::cards_db::CardData]) -> Vec<&str> {
+        cards.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    /// 集合键：最高 / 最低费按分支各自求（并列都留），排除自身按剥前缀身份，
+    /// 来源账缺失时要求「不在起始套牌」的查询返回未知。
+    #[test]
+    fn select_draw_pool_applies_set_keys_per_branch() {
+        use super::select_draw_pool;
+        let initial = vec![
+            card("M1", "MINION", 1),
+            card("M5", "MINION", 5),
+            card("M5B", "MINION", 5),
+            card("S9", "SPELL", 9),
+            card("QUERY", "SPELL", 2),
+        ];
+        let created = vec![card("C3", "SPELL", 3)];
+        let parse = |v: serde_json::Value| -> DrawPoolFilter {
+            serde_json::from_value(v).expect("过滤器应能反序列化")
+        };
+        let highest_minion = parse(serde_json::json!({ "type": "MINION", "highestCost": true }));
+        let got = select_draw_pool("QUERY", &highest_minion, &initial, Some(&created));
+        assert_eq!(got.as_deref().map(ids), Some(vec!["M5", "M5B"]));
+        let both_ends =
+            parse(serde_json::json!({ "any": [{ "lowestCost": true }, { "highestCost": true }] }));
+        let got = select_draw_pool("QUERY", &both_ends, &initial, Some(&created));
+        assert_eq!(got.as_deref().map(ids), Some(vec!["M1", "S9"]));
+        let other_spell = parse(serde_json::json!({ "type": "SPELL", "excludeSelf": true }));
+        let got = select_draw_pool("CORE_QUERY", &other_spell, &initial, Some(&created));
+        assert_eq!(got.as_deref().map(ids), Some(vec!["S9", "C3"]));
+        let created_only = parse(serde_json::json!({ "notInInitialDeck": true }));
+        let got = select_draw_pool("QUERY", &created_only, &initial, Some(&created));
+        assert_eq!(got.as_deref().map(ids), Some(vec!["C3"]));
+        assert_eq!(
+            select_draw_pool("QUERY", &created_only, &initial, None),
+            None
+        );
+        let started = parse(serde_json::json!({ "type": "SPELL", "notInInitialDeck": false }));
+        let got = select_draw_pool("QUERY", &started, &initial, None);
+        assert_eq!(got.as_deref().map(ids), Some(vec!["S9", "QUERY"]));
+        let empty: Vec<crate::cards_db::CardData> = Vec::new();
+        let got = select_draw_pool("QUERY", &highest_minion, &empty, Some(&empty));
+        assert_eq!(got.as_deref().map(ids), Some(Vec::new()));
     }
 
     #[test]

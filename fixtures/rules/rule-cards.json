@@ -784,6 +784,19 @@
       "text": "After a friendly Beast attacks, summon a Beast from your deck that costs (1) less."
     },
     {
+      "id": "BAR_042",
+      "name": "Primordial Protector",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL"],
+      "rarity": "EPIC",
+      "set": "THE_BARRENS",
+      "collectible": true,
+      "text": "Battlecry: Draw your highest Cost spell. Summon a random minion with the same Cost."
+    },
+    {
       "id": "BAR_043",
       "name": "Tinyfin's Caravan",
       "type": "MINION",
@@ -2585,6 +2598,18 @@
       "set": "BE",
       "collectible": true,
       "text": "Taunt . Battlecry: Summon a 0, 1, and 2-Attack minion from your deck. Gain their stats."
+    },
+    {
+      "id": "BE_801",
+      "name": "Efflorescence",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DRUID",
+      "spellSchool": "NATURE",
+      "rarity": "COMMON",
+      "set": "BE",
+      "collectible": true,
+      "text": "Draw a different spell. If it's a Nature spell, it casts twice."
     },
     {
       "id": "BE_851",
@@ -10455,6 +10480,19 @@
       "text": "After your hero attacks,& draw a card."
     },
     {
+      "id": "EDR_256",
+      "name": "Dreamwarden",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY", "TAUNT"],
+      "races": ["DRAGON"],
+      "rarity": "EPIC",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Taunt . Battlecry: If there is a card in your deck that didn't start there, draw it and gain +2/+2."
+    },
+    {
       "id": "EDR_259",
       "name": "Ursol",
       "type": "MINION",
@@ -11977,6 +12015,15 @@
       "set": "BATTLE_OF_THE_BANDS",
       "collectible": true,
       "text": "Discover 2 Demons. Finale: Give them +1/+2."
+    },
+    {
+      "id": "ETC_085t2",
+      "name": "Movement of Pride",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "set": "BATTLE_OF_THE_BANDS",
+      "text": "Draw your highest Cost minion. Reduce its Cost by (6)."
     },
     {
       "id": "ETC_085t4",
@@ -24408,6 +24455,15 @@
       "text": "Battlecry: Summon two 2/1 Sizzling Cinders. Kindred: Trigger your Sizzling Cinders' Deathrattles."
     },
     {
+      "id": "TLC_513hp",
+      "name": "Way of the Shell",
+      "type": "HERO_POWER",
+      "cost": 1,
+      "cardClass": "ROGUE",
+      "set": "THE_LOST_CITY",
+      "text": "Draw 2 cards that didn't start in your deck."
+    },
+    {
       "id": "TLC_514",
       "name": "Merchant of Legend",
       "type": "MINION",
@@ -25084,6 +25140,17 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Battlecry: Once per game, if you've played 8 other Dragons, take an extra turn.@ ({0} left!) @ (Ready!)"
+    },
+    {
+      "id": "TOY_387",
+      "name": "Scale Replica",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "PRIEST",
+      "rarity": "RARE",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Draw your lowest and highest Cost Dragon."
     },
     {
       "id": "TOY_388",
@@ -26878,6 +26945,19 @@
       "set": "TITANS",
       "collectible": true,
       "text": "Magnetic Deathrattle: Summon a random 8-Cost minion."
+    },
+    {
+      "id": "TTN_712",
+      "name": "Sharp-Eyed Seeker",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["BEAST"],
+      "rarity": "COMMON",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Battlecry: If there is a card in your deck that didn't start there, draw it."
     },
     {
       "id": "TTN_714",
@@ -28812,6 +28892,18 @@
       ],
       "set": "ISLAND_VACATION",
       "text": "Discover a Legendary minion. Summon two copies of it."
+    },
+    {
+      "id": "VAC_917",
+      "name": "Grillmaster",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY", "DEATHRATTLE"],
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Battlecry: Draw your lowest Cost card. Deathrattle: Draw your highest Cost card."
     },
     {
       "id": "VAC_919",
