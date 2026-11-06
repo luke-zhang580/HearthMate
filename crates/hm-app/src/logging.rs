@@ -538,7 +538,8 @@ impl RollingFileLogger {
         }
     }
 
-    /// 换时钟（测试用：驱动折叠窗口而不真等 30 秒）。
+    /// 换时钟（驱动折叠窗口而不真等 30 秒）。
+    #[cfg(test)]
     #[must_use]
     pub fn with_clock(mut self, clock: fn() -> i64) -> Self {
         self.clock = clock;

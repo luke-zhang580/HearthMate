@@ -313,12 +313,6 @@ fn compose_mode_snapshot(prev_raw: &str, body: Map<String, Value>) -> Option<Str
 
 /* ───────────────────────────── set-ui-mode 的补丁 ───────────────────────────── */
 
-/// `set-ui-mode` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
-#[must_use]
-pub fn parse_set_ui_mode(payload: Option<&Value>) -> Option<SetUiModeRequest> {
-    serde_json::from_value(payload?.clone()).ok()
-}
-
 /// [`ui_mode_plan`] 的结论：要写的补丁（未净化）与「快照放不下、这次没存」。
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiModePlan {
@@ -1008,19 +1002,5 @@ mod tests {
         assert_eq!(json, r#"{"__v":2,"mode":{"a":1}}"#);
         let huge = body(json!({ "x": "中".repeat(6_000) }));
         assert_eq!(compose_mode_snapshot("", huge), None);
-    }
-
-    /// 入参：严格按契约读，形状不对回 None（命令体回 invalid）。
-    #[test]
-    fn parse_set_ui_mode_rejects_bad_shapes() {
-        assert!(parse_set_ui_mode(None).is_none());
-        assert!(parse_set_ui_mode(Some(&json!("expert"))).is_none());
-        assert!(parse_set_ui_mode(Some(&json!({ "mode": "expert" }))).is_none());
-        let ok = parse_set_ui_mode(Some(&json!({ "mode": "expert", "source": "onboarding" })))
-            .expect("合法");
-        assert_eq!(
-            (ok.mode, ok.source),
-            (UiMode::Expert, UiModeSource::Onboarding)
-        );
     }
 }

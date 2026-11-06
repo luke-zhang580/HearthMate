@@ -48,7 +48,7 @@ fn admit(label: &str, payload: Option<&Value>) -> Result<TwitchAuthAction, IpcRe
 
 /// `twitch-auth` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
 fn parse_twitch_auth(payload: Option<&Value>) -> Option<TwitchAuthRequest> {
-    serde_json::from_value(payload?.clone()).ok()
+    crate::ipc::validate::parse_payload("twitch-auth", payload)
 }
 
 /// 按动作派发到宿主流程（[`crate::integrations::twitch_auth`]）。

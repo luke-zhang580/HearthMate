@@ -1,6 +1,6 @@
 //! 状态流的每窗 Channel 订阅（WASM 批 0 ②，w0-channel）：`subscribe-state-stream`。
 //!
-//! 渲染层（TS 桥 `tauri/api.ts` / 将来的 hm-ui）建一条 `window.__TAURI__.core.Channel`，经本命令交给宿主；
+//! 渲染层（hm-ui 的 `bridge`）建一条 `window.__TAURI__.core.Channel`，经本命令交给宿主；
 //! 之后 `i18n` / `state-shard` / `state` 三条流与 `renderer-ready` 的整份补发都写进这条 Channel
 //! （帧格式见 `hm_core::ipc::STATE_STREAM_FORMAT`：1 字节流标签 + 与事件载荷逐字节相同的 JSON），
 //! 这扇窗不再挂事件监听、不再 eval 事件载荷。投递与清理见 [`crate::state`] 模块头「每窗 Channel」。
@@ -9,9 +9,9 @@
 //! 之前拒掉（渲染层据此退回事件路径，不需要我们的错误码）。回包是契约类型
 //! `IpcReply<StateStreamSubscribed>`：成功 `{ ok: true, format }`，未登记窗口 `forbidden`。
 //!
-//! 可选入参 `audience`（r14-frame-keys，照惯例是 `Option<Value>`，形状不对不拒、按没声明处理）：hm-ui 主窗包声明
+//! 可选入参 `audience`（照惯例是 `Option<Value>`，形状不对不拒、按没声明处理）：hm-ui 主窗包声明
 //! `hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN`，这条订阅只收主窗投影的顶层键（[`crate::state::FrameAudience::of_subscription`]）；
-//! TS 桥恒不传，受众照旧按窗口 label 定，帧与改造前逐字节相同。
+//! 悬浮层包（独立面板同包）不传，受众按窗口 label 定。
 
 #![expect(
     clippy::result_unit_err,

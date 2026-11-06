@@ -56,7 +56,7 @@
 //! | [`ipc::shell::get_http_overlay_url`] / [`ipc::shell::rotate_http_overlay_token`] | [`integrations::host`] |
 //! | [`ipc::core::SideEffect`] 的六条 | [`integrations::host::sync`] / [`stores`] |
 //! | [`ipc::cards::card_art_protocol`] | 异步协议：磁盘命中即字节，未命中排后台回源（单飞 + 有界线程）并回 404 |
-//! | [`update::UnavailableFetcher`] | [`update::NetFetcher`]（`hm_data::net` 受限 fetch） |
+//! | [`update::JsonFetcher`] | [`update::NetFetcher`]（`hm_data::net` 受限 fetch） |
 //! | [`overlay::overlay_should_show`] 的 `arena_drafting` | [`engine::Engine::arena_has_draft_choices`] |
 //! | 引擎 → 存储的落库链 | [`drain::drain_engine`]：战绩 / 竞技场事件 / 开局码 / 内存牌集 / 今日战绩切片 |
 //! | `Tracker::rules` / `bg_ops` / `decks` / `deckstring` / `on_power_reset` / `archetypes` | 真实现，逐项见 [`engine`] 模块头「注入件装配」 |

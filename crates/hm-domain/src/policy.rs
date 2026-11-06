@@ -20,8 +20,8 @@
 //! | `hsWindowToVM` | `hm_app::policy::hs_window_to_vm`（留 hm-app） |
 //! | `hsWindowFresh` / `HS_WINDOW_STALE_MS` | [`hs_window_fresh`] / [`HS_WINDOW_STALE_MS`] |
 //! | `overlayTargetBounds` | [`overlay_target_bounds`] |
-//! | `overlayClickThroughIgnore` | `overlay_click_through_ignore`（只在测试里编） |
-//! | `overlayIgnoringForceRefreshSeed` | [`overlay_ignoring_force_refresh_seed`] |
+//! | `overlayClickThroughIgnore` | [`click_through_should_ignore`]（锁定态、Alt 临时交互与矩形命中一并判） |
+//! | `overlayIgnoringForceRefreshSeed` | 调用处直接写 `!locked` |
 //! | `windowVisibilityAction` | [`WindowVisibilityAction`] / [`window_visibility_action`] |
 //! | `mainWindowCloseShouldHide` | [`main_window_close_should_hide`] |
 //! | `shouldFlashTurn` | [`should_flash_turn`] |
@@ -164,18 +164,6 @@ impl Platform {
     #[must_use]
     pub const fn current() -> Self {
         if cfg!(windows) {
-            Platform::Windows
-        } else {
-            Platform::Other
-        }
-    }
-
-    /// 由 `std::env::consts::OS` 的取值得出（只认 Rust 的 `"windows"`）。只给对位用例用（WP-2C W1：下沉后生产零调用、进 dead-pub-fns
-    /// 计数，故只在测试里编；同 [`overlay_click_through_ignore`]）。
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn from_os(os: &str) -> Self {
-        if os == "windows" {
             Platform::Windows
         } else {
             Platform::Other
@@ -350,20 +338,6 @@ pub fn overlay_placement_matches(geom: &OverlayGeom, placement: &OverlayPlacemen
 }
 
 /* ───────────────────────────── 穿透 ───────────────────────────── */
-
-/// 锁定穿透时永远忽略鼠标；否则跟 hover 请求走（TS `overlayClickThroughIgnore`）。生产路径在 hm-app 的穿透轮询里
-/// 直接算，这里只留给对位用例（WP-2C W1：下沉后进 dead-pub-fns 计数，故只在测试里编）。
-#[cfg(test)]
-#[must_use]
-pub(crate) fn overlay_click_through_ignore(locked: bool, ignore: bool) -> bool {
-    locked || ignore
-}
-
-/// 强制刷新穿透：先写成与锁定态相反，后续 `apply` 才会真正下发（TS `overlayIgnoringForceRefreshSeed`）。
-#[must_use]
-pub fn overlay_ignoring_force_refresh_seed(locked: bool) -> bool {
-    !locked
-}
 
 /// 前端上报的可交互矩形（`overlay-set-ignore` 的新入参，见 hm-app `ipc` 模块头注释）。
 ///
@@ -737,10 +711,10 @@ pub fn second_instance_plan(is_quitting: bool, smoke: bool) -> SecondInstancePla
     }
 }
 
-/// 关掉「常驻托盘图标」（托盘被拆）时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`；r15 U3 前挂在「最小化到托盘」上）。
+/// 关掉「常驻托盘图标」（托盘被拆）时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`）：主窗藏着且不是冒烟。
 #[must_use]
-pub fn tray_disabled_should_reveal_main(window_open: bool, visible: bool, smoke: bool) -> bool {
-    window_open && !visible && !smoke
+pub fn tray_disabled_should_reveal_main(visible: bool, smoke: bool) -> bool {
+    !visible && !smoke
 }
 
 /// 「我方回合」提醒闪哪扇窗的任务栏按钮（IR2-D-03）。
@@ -792,11 +766,10 @@ pub fn clipboard_poll_interval_ms(hidden_to_tray: bool, hs_running: bool) -> u64
     }
 }
 
-/// TS `clipboardHiddenToTray`。首参是「托盘此刻在」（r15 U3：托盘建拆改看 `trayResident`，
-/// 主窗藏着且托盘在才算藏进托盘）。
+/// TS `clipboardHiddenToTray`：托盘此刻在、主窗藏着才算藏进托盘。
 #[must_use]
-pub fn clipboard_hidden_to_tray(tray_present: bool, window_open: bool, visible: bool) -> bool {
-    tray_present && window_open && !visible
+pub fn clipboard_hidden_to_tray(tray_present: bool, visible: bool) -> bool {
+    tray_present && !visible
 }
 
 /// C8：「刚才那局战绩没能保存」系统通知的节流窗：同一次运行里 10 分钟最多一条。
@@ -1041,13 +1014,7 @@ pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkeyPayload); 6] = [
     ),
 ];
 
-/// 热键加速键：空白视为未配置（TS `overlayHotkeyAccel`）。
-#[must_use]
-pub fn overlay_hotkey_accel(raw: Option<&str>) -> &str {
-    raw.unwrap_or("").trim()
-}
-
-/// 加速键归一：去首尾空白，空白串 = 未配置。
+/// 加速键归一：去首尾空白，空白串 = 未配置（TS `overlayHotkeyAccel`）。
 ///
 /// 口径单源在 [`hm_core::hotkey::normalize_accel`]（M-08 ②，WASM 批 3 下沉到 `hm-contract`）：设置页捕获器
 /// （`hm-ui`）、设置净化与注册前（`hotkeys::parse_accelerator`）共用这一份。
@@ -1551,11 +1518,11 @@ mod tests {
     use super::{
         click_through_should_ignore, clipboard_poll_interval_ms, display_matching,
         exit_request_plan, lost_window_rebuild_allowed, main_window_close_should_hide,
-        next_deck_code, overlay_click_through_ignore, overlay_scene_flags, overlay_should_show,
-        overlay_target_bounds, window_visibility_action, DisplaySig, DisplayWatch,
-        ExitRequestInput, ExitRequestPlan, ExtraPanel, InteractiveRect, LostWindowRebuildGate,
-        OverlayHotkeyAction, OverlayHotkeyPayload, OverlayShowInput, RebuildDecision,
-        WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
+        next_deck_code, overlay_scene_flags, overlay_should_show, overlay_target_bounds,
+        window_visibility_action, DisplaySig, DisplayWatch, ExitRequestInput, ExitRequestPlan,
+        ExtraPanel, InteractiveRect, LostWindowRebuildGate, OverlayHotkeyAction,
+        OverlayHotkeyPayload, OverlayShowInput, RebuildDecision, WindowVisibilityAction,
+        EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
     };
     use hm_core::types::{DipRect, HsWindowVM};
 
@@ -1632,9 +1599,8 @@ mod tests {
     #[test]
     fn hs_exited_hides_overlay_on_the_real_windows_platform() {
         use super::{hide_overlay_when_hs_exited, Platform};
-        let windows_os = "windows";
         assert!(
-            hide_overlay_when_hs_exited(Platform::from_os(windows_os), false),
+            hide_overlay_when_hs_exited(Platform::Windows, false),
             "Windows 上炉石退出必须隐藏悬浮层"
         );
         assert!(!hide_overlay_when_hs_exited(Platform::Windows, true));
@@ -1642,10 +1608,9 @@ mod tests {
             !hide_overlay_when_hs_exited(Platform::Other, false),
             "其它平台不跟进程走"
         );
-        assert_eq!(Platform::from_os("linux"), Platform::Other);
         assert_eq!(
-            Platform::current(),
-            Platform::from_os(std::env::consts::OS),
+            Platform::current().is_windows(),
+            std::env::consts::OS == "windows",
             "cfg!(windows) 与 consts::OS 必须同口径"
         );
     }
@@ -1995,9 +1960,6 @@ mod tests {
             &rects,
             Some((150.0, 5.0))
         ));
-        // 与 TS 的 overlayClickThroughIgnore 同语义
-        assert!(overlay_click_through_ignore(true, false));
-        assert!(!overlay_click_through_ignore(false, false));
     }
 
     /// IR-G-04（A3-07 的兄弟路径）：「下一套卡组」热键按**牌表指纹**认当前卡组，不按码文本。

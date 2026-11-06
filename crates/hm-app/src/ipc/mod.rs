@@ -70,6 +70,7 @@ pub mod cards;
 pub mod core;
 pub mod data;
 pub mod deck;
+pub(crate) mod dialog;
 pub mod renderer_log;
 pub mod replay;
 pub mod reply;
@@ -130,10 +131,8 @@ pub struct ChannelPolicy {
     pub channel: &'static str,
     /// 允许调用的窗口角色白名单
     pub roles: &'static [IpcRole],
-    /// 入参名（camelCase，供前端 shim 与文档使用）；空 = 无入参
+    /// 入参名（camelCase，与 `#[tauri::command]` 的形参逐条一致）；空 = 无入参
     pub args: &'static [&'static str],
-    /// 校验器名（对应 [`validate`] 里的函数，供文档与审阅对照）
-    pub validators: &'static [&'static str],
 }
 
 impl ChannelPolicy {
@@ -149,13 +148,12 @@ impl ChannelPolicy {
 /// 新增通道必须先在此登记，否则 `tests::command_list_matches_policy` 会红。
 /// 顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`，便于逐行对照审阅。
 pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
-    // r14-getstate-audience 追加可选的 `audience`：取值与归一同 `subscribe-state-stream`，在命令体里就地归一，
-    // 不认识的值按没声明处理，不拒。TS 桥恒不传
+    // 可选的 `audience`：取值与归一同 `subscribe-state-stream`，在命令体里就地归一，不认识的值按没声明处理，
+    // 不拒。悬浮层与独立面板不传
     ChannelPolicy {
         channel: "get-state",
         roles: ALL_WINDOWS,
         args: &["audience"],
-        validators: &[],
     },
     // 渲染层就绪信号。TS 里是 `ipcMain.on`（无返回值）；Tauri 没有 on/handle 之分，
     // 这里是一条返回 null 的命令，且**常规运行下也有副作用**：补发该窗口的完整快照
@@ -164,129 +162,108 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "renderer-ready",
         roles: ALL_WINDOWS,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "set-lang",
         roles: MAIN_ONLY,
         args: &["lang"],
-        validators: &["normalize_lang"],
     },
     ChannelPolicy {
         channel: "set-setting",
         roles: ALL_WINDOWS,
         args: &["patch"],
-        validators: &["sanitize_settings_patch"],
     },
     // 跨包（WP-G 悬浮层内切换卡组）：对悬浮层开放。入参仍过 parse_deck_text
     ChannelPolicy {
         channel: "import-deck",
         roles: ALL_WINDOWS,
         args: &["text"],
-        validators: &["parse_deck_text"],
     },
     ChannelPolicy {
         channel: "clear-deck",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "import-opp-deck",
         roles: MAIN_ONLY,
         args: &["text"],
-        validators: &["parse_deck_text"],
     },
     ChannelPolicy {
         channel: "clear-opp-deck",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "refresh-cards",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "get-match-page",
         roles: MAIN_ONLY,
         args: &["query"],
-        validators: &["parse_match_page_query"],
     },
     ChannelPolicy {
         channel: "get-match-detail",
         roles: MAIN_ONLY,
         args: &["key"],
-        validators: &["parse_match_key"],
     },
     ChannelPolicy {
         channel: "get-match-summary",
         roles: MAIN_ONLY,
         args: &["query"],
-        validators: &["parse_match_filter"],
     },
     ChannelPolicy {
         channel: "get-archive-summary",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "get-arena-runs",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "set-arena-mode",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_arena_mode_payload"],
     },
     ChannelPolicy {
         channel: "set-match-note",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_match_note_payload"],
     },
     // 跨包（WP-G）：悬浮层要列出卡组库才能「切到下一套」；只读，无副作用
     ChannelPolicy {
         channel: "deck-lib-list",
         roles: ALL_WINDOWS,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "analyze-deck",
         roles: MAIN_ONLY,
         args: &["code"],
-        validators: &["parse_deck_text"],
     },
     ChannelPolicy {
         channel: "deck-lib-save",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_deck_lib_save"],
     },
     ChannelPolicy {
         channel: "deck-lib-update",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_deck_lib_update"],
     },
     ChannelPolicy {
         channel: "deck-lib-delete",
         roles: MAIN_ONLY,
         args: &["id"],
-        validators: &["parse_card_id"],
     },
     ChannelPolicy {
         channel: "deck-lib-save-current",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     // 入参形状已变（见模块头注释）：一个对象 { ignore, rects? }，按登记面叫 payload。
     // 只放行全屏悬浮层（IR-G-15）：命令体覆写全局可交互矩形并作用到悬浮层，主窗从不调用，
@@ -295,266 +272,223 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "overlay-set-ignore",
         roles: OVERLAY_ONLY,
         args: &["payload"],
-        validators: &["parse_overlay_ignore", "parse_overlay_rects"],
     },
     ChannelPolicy {
         channel: "open-logs-dir",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "open-backups-dir",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     // 引导第 2 步「我已重启」：炉石退出时会重写 log.config，结论必须重算
     ChannelPolicy {
         channel: "recheck-log-config",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "get-card-details",
         roles: ALL_WINDOWS,
         args: &["cardId", "premium", "context"],
-        validators: &["parse_card_id", "parse_premium", "parse_card_query_context"],
     },
     ChannelPolicy {
         channel: "toggle-secret",
         roles: OVERLAY_WINDOWS,
         args: &["cardId"],
-        validators: &["parse_card_id"],
     },
     ChannelPolicy {
         channel: "get-http-overlay-url",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "rotate-http-overlay-token",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "export-matches-csv",
         roles: MAIN_ONLY,
         args: &["opts"],
-        validators: &["parse_csv_export_opts"],
     },
     ChannelPolicy {
         channel: "backup-data",
         roles: MAIN_ONLY,
         args: &["includeReplays"],
-        validators: &["parse_backup_include_replays"],
     },
     ChannelPolicy {
         channel: "export-diagnostics",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "restore-data",
         roles: MAIN_ONLY,
         args: &["opts"],
-        validators: &["parse_restore_opts"],
     },
     ChannelPolicy {
         channel: "clear-matches",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "save-share-image",
         roles: MAIN_ONLY,
         args: &["dataUrl"],
-        validators: &["parse_share_image_data_url"],
     },
     ChannelPolicy {
         channel: "encode-deck",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_encode_deck"],
     },
     ChannelPolicy {
         channel: "decode-deck",
         roles: MAIN_ONLY,
         args: &["text"],
-        validators: &["parse_deck_text"],
     },
     ChannelPolicy {
         channel: "import-opp-from-match",
         roles: MAIN_ONLY,
         args: &["key"],
-        validators: &["parse_match_key"],
     },
     ChannelPolicy {
         channel: "export-match-replay",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_replay_export_opts"],
     },
     ChannelPolicy {
         channel: "search-cards",
         roles: MAIN_ONLY,
         args: &["query"],
-        validators: &["parse_card_search"],
     },
     ChannelPolicy {
         channel: "hero-dbf-for-class",
         roles: MAIN_ONLY,
         args: &["cardClass"],
-        validators: &["parse_hero_class"],
     },
     ChannelPolicy {
         channel: "get-deck-stats",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_deck_stats_query"],
     },
     ChannelPolicy {
         channel: "get-deck-stats-batch",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_deck_stats_batch_query"],
     },
     ChannelPolicy {
         channel: "skin-evaluate-draft",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "skin-pick-image",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "skin-remove-image",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "skin-export",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_skin_export_payload"],
     },
     ChannelPolicy {
         channel: "skin-import",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "skin-preset-list",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "skin-preset-save",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_user_skin_save_payload"],
     },
     ChannelPolicy {
         channel: "skin-preset-rename",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_user_skin_rename_payload"],
     },
     ChannelPolicy {
         channel: "skin-preset-delete",
         roles: MAIN_ONLY,
         args: &["id"],
-        validators: &["parse_user_skin_id"],
     },
     ChannelPolicy {
         channel: "skin-preset-select",
         roles: MAIN_ONLY,
         args: &["id"],
-        validators: &["parse_user_skin_id"],
     },
     ChannelPolicy {
         channel: "focus-main",
         roles: OVERLAY_WINDOWS,
         args: &["target"],
-        validators: &["parse_focus_main_target"],
     },
     // 悬浮层**不直写** overlayHintsSeen（不在写入白名单里），只发这条无参命令
     ChannelPolicy {
         channel: "overlay-hint-shown",
         roles: OVERLAY_WINDOWS,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "overlay-notify",
         roles: OVERLAY_WINDOWS,
         args: &["notice"],
-        validators: &["parse_overlay_notice"],
     },
     // EN-07：渲染层异常落主进程日志。所有窗口可用，进程内按条数 / 秒限流（见 renderer_log 模块）
     ChannelPolicy {
         channel: "renderer-log",
         roles: ALL_WINDOWS,
         args: &["payload"],
-        validators: &["parse_renderer_log"],
     },
     ChannelPolicy {
         channel: "pick-hs-install-dir",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "get-about-info",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "open-app-dir",
         roles: MAIN_ONLY,
         args: &["kind"],
-        validators: &[],
     },
     // WP-4A（PR-02）：「对手原型 × 我的卡组」对阵矩阵；入参同 get-match-summary
     ChannelPolicy {
         channel: "get-archetype-matrix",
         roles: MAIN_ONLY,
         args: &["query"],
-        validators: &["parse_match_filter"],
     },
     // WP-4A（PR-01）：应用内刷新原型库——草稿 + 差异报告 → 用户确认才写入 → 可撤销
     ChannelPolicy {
         channel: "refresh-archetypes",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_refresh_archetypes_payload"],
     },
     // WP-4E / F1-10：战绩页逐回合回放（读 `<userData>/replays/` 的本机片段，只读）
     ChannelPolicy {
         channel: "get-match-replay",
         roles: MAIN_ONLY,
         args: &["key"],
-        validators: &["parse_match_key"],
     },
     // WP-4E / PR-09：环境卡组榜（Firestone 公开统计；云统计关闭即回 disabled、不出网，D-11）
     ChannelPolicy {
         channel: "get-meta-decks",
         roles: MAIN_ONLY,
         args: &["query"],
-        validators: &["parse_meta_decks_query"],
     },
     // IR2-C-06：悬浮层 / 独立面板工具条的「下一套卡组」——与热键同走 `deck_switch::switch_to_next_deck`，
     // 渲染层不再自己在卡组库里定位。主窗没有这个入口
@@ -562,7 +496,6 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "deck-lib-next",
         roles: OVERLAY_WINDOWS,
         args: &[],
-        validators: &[],
     },
     // WASM 批 0 ②（w0-channel）：三条状态流改走每窗 `tauri::ipc::Channel`。每扇窗都要收状态流，
     // 所以三档角色都放行；入参是 tauri 的 Channel（不经本模块的校验器）。r14-frame-keys 追加可选的 `audience`
@@ -571,7 +504,6 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "subscribe-state-stream",
         roles: ALL_WINDOWS,
         args: &["onFrame", "audience"],
-        validators: &[],
     },
     // WASM 批 2（w2-host-status，M-02）：普通 / 专家模式的宿主原子写（首启第 5 步与设置页模式开关）。
     // 只有主窗有这两处入口；入参按契约 `SetUiModeRequest` 严格反序列化，形状不对回 invalid
@@ -579,7 +511,6 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "set-ui-mode",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_set_ui_mode"],
     },
     // WASM 批 3（w3-host-counters，M-08 ③）：皮肤画廊「恢复上一个」/ 系统组「恢复上次设置」的宿主原子写。
     // 两个入口都在主窗设置页；入参按契约 `RestorePrevSettingsRequest` 严格反序列化，形状不对回 invalid
@@ -587,14 +518,12 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "restore-prev-settings",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_restore_prev_settings"],
     },
     // WASM 批 3（w3-host-schema，M-08）：设置页宿主元数据（静态，打开设置页时取一次）。只有主窗有设置页；无入参
     ChannelPolicy {
         channel: "get-settings-ui-schema",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     // WASM 批 5（w5-host-bg，O-05）：战棋随从 / 种族置顶与「记住置顶」的宿主写入（本局置顶在宿主内存）。置顶入口只在
     // 悬浮层与独立战棋窗的随从池里；入参按契约 `BgPinRequest` 严格反序列化，形状不对回 invalid
@@ -602,7 +531,6 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "bg-pin",
         roles: OVERLAY_WINDOWS,
         args: &["payload"],
-        validators: &["parse_bg_pin"],
     },
     // r15 外部审阅 U6：Twitch Device Code 授权。入口只在主窗设置页（主播组「Twitch 账号」一行）；入参按契约
     // `TwitchAuthRequest` 严格反序列化，形状不对回 invalid
@@ -610,7 +538,6 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "twitch-auth",
         roles: MAIN_ONLY,
         args: &["payload"],
-        validators: &["parse_twitch_auth"],
     },
     // 审阅 A08（r16 缓解）：状态流的消费者确认。每扇收状态流的窗都要发，三档角色都放行；身份取调用窗口 label。
     // 入参 `sub` / `received` 是非负整数，在命令体里就地取（形状不对回 invalid）；可选 `resync`（A08 复核）：
@@ -619,7 +546,6 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "state-stream-ack",
         roles: ALL_WINDOWS,
         args: &["sub", "received", "resync"],
-        validators: &[],
     },
     // 用户 2026-10-11 裁定（备份占用上限）：查占用与包清单（无入参）、删用户勾选的备份包（入参 `names`：字符串数组，
     // 形状不对回 invalid；包名合法性 / 路径穿越由 hm-data 拒绝后回 write）。只限主窗
@@ -627,13 +553,11 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         channel: "get-backup-usage",
         roles: MAIN_ONLY,
         args: &[],
-        validators: &[],
     },
     ChannelPolicy {
         channel: "delete-backups",
         roles: MAIN_ONLY,
         args: &["names"],
-        validators: &["parse_backup_names"],
     },
 ];
 
@@ -658,11 +582,11 @@ pub fn channel_allows(channel: &str, role: Option<IpcRole>) -> bool {
 /// 写设置 / 凭据、读写存储——主线程一卡，窗口消息与 `card-art:` 协议全停。
 /// 现在每条命令都是 `async fn`，阻塞部分经这里进 `spawn_blocking`。
 ///
-/// 返回 `Err(())` 只在阻塞体 panic 时出现（渲染层拿到被拒的 promise），正常失败一律走
-/// 回包里的 `{ ok: false, error }` 形状。
+/// 返回 `Err(())` 只在阻塞体 panic 或任务被取消时出现（渲染层拿到被拒的 promise），正常失败一律走
+/// 回包里的 `{ ok: false, error }` 形状。panic / 取消的日志与命令体里别处的阻塞调用同一口径
+/// （[`crate::supervise::blocking_logged`]）。
 ///
-/// 命令体的返回类型 `T` 就是命令的回包类型（WASM 批 0 ①起泛型：类型化的命令回 `hm_core::ipc` 的契约
-/// 类型，如 `IpcReply<AboutInfo>` / `IpcApplied`；尚未类型化的仍回 `serde_json::Value`，调用处不用改）。
+/// 命令体的返回类型 `T` 就是命令的回包类型（`hm_core::ipc` 的契约类型，如 `IpcReply<AboutInfo>` / `IpcApplied`）。
 ///
 /// # 顺序语义
 ///
@@ -674,9 +598,9 @@ pub(crate) async fn blocking<T: Send + 'static>(
     app: tauri::AppHandle,
     body: impl FnOnce(tauri::AppHandle) -> T + Send + 'static,
 ) -> Result<T, ()> {
-    tauri::async_runtime::spawn_blocking(move || body(app))
+    crate::supervise::blocking_logged("[ipc] 命令体", move || body(app))
         .await
-        .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
+        .ok_or(())
 }
 
 /// 命令体内的 ACL 自查：不放行时返回 `{ ok: false, error: "forbidden" }` 信封，由调用方包进
@@ -974,14 +898,6 @@ mod tests {
                     p.channel
                 );
             }
-            // 有校验器就必须有参数（无参通道不该登记校验器）。
-            // **不**要求「校验器数 ≤ 参数数」：`overlay-set-ignore` 只有一个 `payload`
-            // 对象，里面的 `ignore` / `rects` 两个字段各过一个校验器。
-            assert!(
-                p.validators.is_empty() || !p.args.is_empty(),
-                "{}: 登记了校验器却没有入参",
-                p.channel
-            );
         }
     }
 
@@ -1312,13 +1228,9 @@ mod tests {
         &["core:event:allow-listen", "core:event:allow-unlisten"];
 
     #[test]
-    fn policy_lookup_reports_args_and_validators() {
+    fn policy_lookup_reports_args() {
         let p = policy_of("get-card-details").expect("已登记");
         assert_eq!(p.args, &["cardId", "premium", "context"]);
-        assert_eq!(
-            p.validators,
-            &["parse_card_id", "parse_premium", "parse_card_query_context"]
-        );
         assert_eq!(p.command(), "get_card_details");
         assert!(policy_of("nope").is_none());
     }

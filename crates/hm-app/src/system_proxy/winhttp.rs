@@ -1,4 +1,4 @@
-//! WinHTTP 边界（IR2-D-02，`cfg(all(windows, feature = "reqwest-net"))`）：读当前用户的 IE 代理设置、按 PAC / WPAD 为一个地址解析代理。
+//! WinHTTP 边界（`cfg(windows)`）：读当前用户的 IE 代理设置、按 PAC / WPAD 为一个地址解析代理。
 //!
 //! 只做 FFI 与内存搬运；怎么用答复（挑哪一项、绕过、优先级、回落）全在
 //! [`hm_data::net::system_proxy`] 的纯函数里。调用都是同步的，只在解析线程（`hm-proxy-resolve`）里跑。

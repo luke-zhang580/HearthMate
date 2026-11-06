@@ -16,7 +16,7 @@
 //!   [`classify_token_reply`] / [`classify_refresh_reply`]）、`slow_down` 加 5 s（[`slowed_interval`]）、续期判定
 //!   （[`needs_refresh`] / [`refresh_plan`]）、授权页白名单（[`verification_uri_is_trusted`]）、令牌指纹（[`access_fp`]，自写 FNV-1a：
 //!   `DefaultHasher` 跨 Rust 版本不稳定）、成功后的设置补丁（[`grant_patch`]）与回包（[`reply_of`]）；
-//! - 传输经 [`TokenHttp`]：生产是 [`ReqwestTokenHttp`]（`reqwest-net` 特性；代理口径与取数客户端一致，见
+//! - 传输经 [`TokenHttp`]：生产是 [`ReqwestTokenHttp`]（代理口径与取数客户端一致，见
 //!   [`crate::stores::build_raw_http_client`]；与 `hm_data::net::HttpClient` 不同，**4xx 的响应体也读回来**——Twitch 的
 //!   「等待授权 / 过期 / 拒绝」都是 400 + JSON 体）；单测用脚本桩；
 //! - 宿主读写经 [`AuthStore`]：生产是 [`AppAuthStore`]（设置写走 [`crate::context::write_host_settings`]，续期记录走集成密钥库）。
@@ -1238,13 +1238,11 @@ impl AuthStore for AppAuthStore {
 }
 
 /// 生产传输：reqwest 阻塞客户端（代理口径同取数客户端、不跟随重定向），每请求 15 s 超时、体上限 64 KB。
-#[cfg(feature = "reqwest-net")]
 #[derive(Debug)]
 pub struct ReqwestTokenHttp {
     client: reqwest::blocking::Client,
 }
 
-#[cfg(feature = "reqwest-net")]
 impl TokenHttp for ReqwestTokenHttp {
     fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<(u16, String), &'static str> {
         let sent = self
@@ -1277,7 +1275,6 @@ impl TokenHttp for ReqwestTokenHttp {
 }
 
 /// 读状态码与至多 64 KB 的体（**不论状态码**）。
-#[cfg(feature = "reqwest-net")]
 fn read_capped(
     sent: reqwest::Result<reqwest::blocking::Response>,
 ) -> Result<(u16, String), &'static str> {
@@ -1291,15 +1288,17 @@ fn read_capped(
     response
         .take((BODY_LIMIT + 1) as u64)
         .read_to_end(&mut body)
-        .map_err(|_| ERR_NETWORK)?;
+        .map_err(|e| {
+            tracing::warn!("[twitch-auth] 读响应体失败（HTTP {status}）：{e}");
+            ERR_NETWORK
+        })?;
     if body.len() > BODY_LIMIT {
         return Err(ERR_BAD_REPLY);
     }
     Ok((status, String::from_utf8_lossy(&body).into_owned()))
 }
 
-/// 按当前代理设置建传输；建不起来 / 本构建没开网络特性回 `None`。
-#[cfg(feature = "reqwest-net")]
+/// 按当前代理设置建传输；建不起来回 `None`。
 #[must_use]
 pub fn production_http(app: &AppHandle) -> Option<Arc<dyn TokenHttp>> {
     let snapshot = app
@@ -1313,13 +1312,6 @@ pub fn production_http(app: &AppHandle) -> Option<Arc<dyn TokenHttp>> {
             None
         }
     }
-}
-
-/// 按当前代理设置建传输；本构建没开网络特性，恒 `None`。
-#[cfg(not(feature = "reqwest-net"))]
-#[must_use]
-pub fn production_http(_app: &AppHandle) -> Option<Arc<dyn TokenHttp>> {
-    None
 }
 
 /// `twitch-auth start`：没配应用 ID 直接拒（不发请求）；否则申请设备码、起轮询线程，回等待中的进度。

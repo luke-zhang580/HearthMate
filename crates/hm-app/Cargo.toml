@@ -27,13 +27,6 @@ path = "src/lib.rs"
 name = "hearthmate"
 path = "src/main.rs"
 
-[features]
-# 生产网络实现（`hm_data::net::http_client::ReqwestHttpClient`）。默认开：
-# W2-data 的卡库下载 / 云统计 / 卡图回源 / 更新检查都要真取数；关掉则整条出网降级成
-# `OfflineHttpClient`（本地缓存照常可用），便于无网 CI 只跑纯逻辑。
-default = ["reqwest-net"]
-reqwest-net = ["hm-data/reqwest-client", "dep:reqwest"]
-
 [build-dependencies]
 tauri-build = { workspace = true, features = [] }
 
@@ -41,9 +34,11 @@ tauri-build = { workspace = true, features = [] }
 hm-core = { path = "../hm-core" }
 # 下沉出去的纯业务规则（WP-2C）：搬走的模块在本 crate 原位留垫片 `pub use hm_domain::X::*;`
 hm-domain = { path = "../hm-domain" }
-hm-data = { path = "../hm-data" }
+# `reqwest-client`：生产网络实现（`hm_data::net::http_client::ReqwestHttpClient`），卡库下载 / 云统计 / 卡图回源 /
+# 更新检查都走它。
+hm-data = { path = "../hm-data", features = ["reqwest-client"] }
 # 手动代理需要直接构造 reqwest client（阻塞档，与 hm-data 的 HttpClient 同一棵树）
-reqwest = { workspace = true, optional = true }
+reqwest.workspace = true
 hm-memory = { path = "../hm-memory" }
 # tray-icon：托盘由本 crate 自己建（mainShell.createTray 对位）。
 # protocol-asset：`app.security.assetProtocol` 打开后 tauri-build 会校验这个 feature

@@ -134,7 +134,7 @@ fn open_logs_dir_blocking(app: AppHandle) -> IpcOpenResult {
                 .to_string()
         });
         // 非阻塞：blocking_show 会把命令线程钉住
-        crate::ipc::data::message_dialog(&app, msg).show(|_| {});
+        crate::ipc::dialog::message_dialog(&app, msg).show(|_| {});
         return reply::open_dir_result(false, None);
     }
     let opened = app.opener().open_path(&dir, None::<&str>);
@@ -262,7 +262,7 @@ pub async fn pick_hs_install_dir(
             (!dir.is_empty()).then(|| std::path::PathBuf::from(dir))
         })
     };
-    let picked = crate::ipc::data::pick_folder_from(&app, start.as_deref()).await;
+    let picked = crate::ipc::dialog::pick_folder_from(&app, start.as_deref()).await;
     let Some(picked) = picked else {
         return Ok(PickHsInstallDirReply::failed("cancel", None));
     };
@@ -466,13 +466,9 @@ pub async fn skin_pick_image(
     let image_filter = app
         .state::<AppContext>()
         .read_settings(|c| skin_image_filter_name(&c.i18n));
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    crate::ipc::data::file_dialog(&app)
-        .add_filter(image_filter, &["png", "jpg", "jpeg", "webp"])
-        .pick_file(move |p| {
-            let _ = tx.send(p);
-        });
-    let Some(picked) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
+    let Some(picked) =
+        crate::ipc::dialog::pick_open_file(&app, image_filter, &SKIN_IMAGE_EXTS).await
+    else {
         return Ok(IpcReply::failed("cancel"));
     };
     // AR-01：复制底图（≤8 MB）+ 写设置 + 回收旧图都在阻塞线程池里，且与其它设置命令串行
@@ -486,7 +482,14 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
     let Some(ext) = skin_image_ext(picked) else {
         return IpcReply::failed("badExt");
     };
-    let size = std::fs::metadata(picked).map(|m| m.len()).unwrap_or(0);
+    // 读不到大小（无权限 / 文件刚被删）也回 `empty`：界面按这个码出提示，原因只进日志
+    let size = std::fs::metadata(picked).map_or_else(
+        |e| {
+            tracing::warn!("[skin] 读取底图大小失败：{e}");
+            0
+        },
+        |m| m.len(),
+    );
     if size == 0 {
         return IpcReply::failed("empty");
     }
@@ -494,17 +497,23 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
         return IpcReply::failed("tooBig");
     }
     let current_dir = crate::paths::skins_dir(&ctx.paths().user_data).join("current");
-    if std::fs::create_dir_all(&current_dir).is_err() {
+    if let Err(e) = std::fs::create_dir_all(&current_dir) {
+        tracing::warn!("[skin] 创建底图目录失败：{e}");
         return IpcReply::failed("write");
     }
     // 底图**一律复制**进 userData：设置里永远不存用户原路径
     let dest = current_dir.join(format!("bg-{:x}.{ext}", crate::logging::now_ms()));
-    let Ok(bytes) = std::fs::read(picked) else {
-        return IpcReply::failed("write");
+    let bytes = match std::fs::read(picked) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            tracing::warn!("[skin] 读取底图失败：{e}");
+            return IpcReply::failed("write");
+        }
     };
-    if hm_data::fs::write_file_atomic(&dest, &bytes, hm_data::fs::AtomicWriteOptions::fast())
-        .is_err()
+    if let Err(e) =
+        hm_data::fs::write_file_atomic(&dest, &bytes, hm_data::fs::AtomicWriteOptions::fast())
     {
+        tracing::warn!("[skin] 复制底图失败：{e}");
         return IpcReply::failed("write");
     }
     // C3-15：唯一的 file_url 实现（Windows 盘符带第三个斜杠：file:///C:/…）
@@ -512,7 +521,8 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(url.clone()));
     patch.insert("skinBgMode".to_string(), Value::from("image"));
-    if ctx.write_settings(&patch).is_err() {
+    if let Err(e) = ctx.write_settings(&patch) {
+        tracing::warn!("[skin] 底图设置写入失败：{e}");
         // 设置没写成就把新文件收回去，免得目录里留一张没人引用的图
         let _ = std::fs::remove_file(&dest);
         return IpcReply::failed("write");
@@ -575,7 +585,8 @@ fn skin_remove_image_blocking(
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(""));
     patch.insert("skinBgMode".to_string(), Value::from("color"));
-    if ctx.write_settings_ordered(&mut patch, seq, false).is_err() {
+    if let Err(e) = ctx.write_settings_ordered(&mut patch, seq, false) {
+        tracing::warn!("[skin] 移除底图的设置写入失败：{e}");
         return IpcResult::failure("write");
     }
     // 底图键已被更晚到达的写覆盖（例如随后又选了一张图）：那张图的文件归那次写，不能回收
@@ -608,7 +619,8 @@ pub async fn skin_export(
     } else {
         format!("{name}.json")
     };
-    let Some(path) = super::data::pick_save_file(&app, &default_name, "JSON", &["json"]).await
+    let Some(path) =
+        crate::ipc::dialog::pick_save_file(&app, &default_name, "JSON", &["json"]).await
     else {
         return Ok(saved_path_failed(IpcResult::failure("cancel")));
     };
@@ -666,13 +678,7 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<IpcReply<Skin
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-import") {
         return Ok(IpcReply::Failed(denied));
     }
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    crate::ipc::data::file_dialog(&app)
-        .add_filter("JSON", &["json"])
-        .pick_file(move |p| {
-            let _ = tx.send(p);
-        });
-    let Some(path) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
+    let Some(path) = crate::ipc::dialog::pick_open_file(&app, "JSON", &["json"]).await else {
         return Ok(IpcReply::failed("cancel"));
     };
     crate::ipc::blocking(app, move |_app| skin_read_import(&path)).await
@@ -736,7 +742,9 @@ pub async fn skin_evaluate_draft(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-evaluate-draft") {
         return IpcReply::Failed(denied);
     }
-    let Some(input) = payload.and_then(|v| serde_json::from_value::<SkinDraftInput>(v).ok()) else {
+    let Some(input) =
+        validate::parse_payload::<SkinDraftInput>("skin-evaluate-draft", payload.as_ref())
+    else {
         return IpcReply::failed("invalid");
     };
     IpcReply::Data(crate::skin_vm::evaluate_draft(input))
@@ -766,7 +774,10 @@ fn select_preset_settings(
     // `Ok(false)`：这些键都已被更晚到达的写覆盖——用户最后一次点击为准，不算失败
     ctx.write_settings_ordered(&mut patch, seq, false)
         .map(|_| ())
-        .map_err(|_| IpcResult::failure("write"))
+        .map_err(|e| {
+            tracing::warn!("[skin] 选择预设的设置写入失败：{e}");
+            IpcResult::failure("write")
+        })
 }
 
 /// 选中预设要写的四个设置键（`skinPreset = custom:<id>` / `skinAdvancedJson` / `skinBgImage` / `skinBgMode`）。
@@ -1014,7 +1025,8 @@ fn skin_preset_delete_blocking(
             ("skinBgImage".to_string(), Value::from("")),
             ("skinBgMode".to_string(), Value::from("color")),
         ]);
-        if ctx.write_settings_ordered(&mut patch, seq, false).is_err() {
+        if let Err(e) = ctx.write_settings_ordered(&mut patch, seq, false) {
+            tracing::warn!("[skin] 删除预设前复位皮肤设置失败：{e}");
             return IpcResult::failure("write");
         }
     }
@@ -1028,8 +1040,8 @@ fn skin_preset_delete_blocking(
                     .into_iter()
                     .map(|(k, v)| (k.to_string(), Value::from(v))),
             );
-            if ctx.write_settings_ordered(&mut patch, seq, false).is_err() {
-                tracing::warn!("[skin] 删除失败后的设置回滚也失败");
+            if let Err(rollback) = ctx.write_settings_ordered(&mut patch, seq, false) {
+                tracing::warn!("[skin] 删除失败后的设置回滚也失败：{rollback}");
             }
         }
         return skin_error_reply("删除预设", &e);

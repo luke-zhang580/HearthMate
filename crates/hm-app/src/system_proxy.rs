@@ -22,12 +22,12 @@
 
 use std::sync::{Mutex, PoisonError};
 
-#[cfg(all(feature = "reqwest-net", any(windows, test)))]
+#[cfg(any(windows, test))]
 mod resolver;
-#[cfg(all(windows, feature = "reqwest-net"))]
+#[cfg(windows)]
 mod winhttp;
 
-#[cfg(all(feature = "reqwest-net", any(windows, test)))]
+#[cfg(any(windows, test))]
 pub use resolver::{AutoProxyBackend, AutoProxyFailure, SystemProxyResolver};
 
 /// 诊断摘要（最近一次建取数客户端或「跟随系统」路由变化时写）。
@@ -54,7 +54,7 @@ pub fn set_proxy_route_report(text: String) {
 /// 把解析器接成 reqwest 的逐地址代理回调（reqwest 只给回调 `scheme://host[:port]`）。
 ///
 /// 注意：自定义代理会关掉 reqwest 的系统代理匹配器（`ClientBuilder::proxy`），解析器要自己管全部来源。
-#[cfg(all(feature = "reqwest-net", any(windows, test)))]
+#[cfg(any(windows, test))]
 #[must_use]
 pub fn reqwest_proxy(resolver: std::sync::Arc<SystemProxyResolver>) -> reqwest::Proxy {
     reqwest::Proxy::custom(move |url| {
@@ -63,7 +63,7 @@ pub fn reqwest_proxy(resolver: std::sync::Arc<SystemProxyResolver>) -> reqwest::
 }
 
 /// 「跟随系统」时给取数客户端的代理；`None` = 沿用 reqwest 的系统代理匹配器。见[模块头](self)的表。
-#[cfg(all(windows, feature = "reqwest-net"))]
+#[cfg(windows)]
 #[must_use]
 pub fn system_mode_proxy() -> Option<reqwest::Proxy> {
     use hm_data::net::system_proxy::env_proxy_configured;
@@ -93,7 +93,7 @@ pub fn system_mode_proxy() -> Option<reqwest::Proxy> {
 }
 
 /// 「跟随系统」时给取数客户端的代理。非 Windows：一律沿用 reqwest（环境变量），行为不变。
-#[cfg(all(not(windows), feature = "reqwest-net"))]
+#[cfg(not(windows))]
 #[must_use]
 pub fn system_mode_proxy() -> Option<reqwest::Proxy> {
     set_proxy_route_report("system route=env (reqwest)".to_string());
@@ -102,20 +102,13 @@ pub fn system_mode_proxy() -> Option<reqwest::Proxy> {
 
 /// 当前用户勾了「自动检测设置」（系统代理签名用：这一项不在 `Internet Settings` 的几个字符串值里，
 /// 存在 `Connections\DefaultConnectionSettings` 的二进制块中，经 WinHTTP 读）。
-#[cfg(all(windows, feature = "reqwest-net"))]
+#[cfg(windows)]
 #[must_use]
 pub fn ie_auto_detect() -> bool {
     winhttp::read_ie_proxy_config().is_some_and(|config| config.auto_detect)
 }
 
-/// 同上；没有出网实现时不必感知（取数客户端恒离线）。
-#[cfg(all(windows, not(feature = "reqwest-net")))]
-#[must_use]
-pub fn ie_auto_detect() -> bool {
-    false
-}
-
-#[cfg(all(test, feature = "reqwest-net"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use hm_data::net::system_proxy::{

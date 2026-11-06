@@ -23,8 +23,7 @@
 //! `restore-data` / `export-diagnostics` 回 `RestoreDataReply` / `DiagnosticsExportReply`。全部是契约类型
 //! （`hm_core::ipc`，WASM 批 0 ①，IR2-A-04），线上字节与原手拼相同（本模块用例对拍）。
 //!
-//! 带文件对话框的几条统一走 `pick_save_file` / `pick_folder`（本模块私有），
-//! 取消一律 `{ ok: false, error: "cancel" }`。
+//! 带文件对话框的几条统一走 [`crate::ipc::dialog`]，取消一律 `{ ok: false, error: "cancel" }`。
 
 // Tauri 的**异步**命令一旦带上 `State<'_, _>` 这样的生命周期参数，返回类型就必须是
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
@@ -43,7 +42,6 @@ use hm_core::ipc::{
 use hm_core::types::MatchSummary;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _, State, Window};
-use tauri_plugin_dialog::DialogExt as _;
 
 use hm_data::matches::filter::MatchFilter;
 
@@ -51,6 +49,7 @@ use crate::context::{AppContext, RestoreState};
 
 #[cfg(windows)]
 mod share_clipboard;
+use crate::ipc::dialog::{pick_folder, pick_folder_from, pick_save_file};
 use crate::ipc::validate;
 use crate::stores::backup_quota::{backup_quota_cap_bytes, enforce_backup_quota_logged};
 
@@ -84,7 +83,8 @@ pub(crate) fn filter_of(query: &Value) -> MatchFilter {
 /// 回落到硬编码的「对手」，英文界面的战绩列表于是显示中文。
 fn mask_label(ctx: &AppContext) -> Option<String> {
     ctx.read_settings(|c| {
-        crate::integrations::streamer::streamer_should_mask_state(c.settings.flag("streamerMode"))
+        c.settings
+            .flag("streamerMode")
             .then(|| c.i18n.t("mask.opponent", "对手").to_string())
     })
 }
@@ -482,80 +482,6 @@ fn arena_mode_reply(result: hm_data::arena::store::SetRunModeResult) -> ArenaMod
     }
 }
 
-/* ─────────────────────────── 文件对话框 ─────────────────────────── */
-
-/// 原生对话框的父窗（UI6）：主窗在、可见且没最小化时返回主窗。
-///
-/// 挂了父窗，对话框才会压在主窗之上、模态挡住主窗，不会掉到主窗背后让人以为程序卡住。
-/// 主窗藏在托盘或最小化时不挂：挂到看不见的窗口上，对话框可能跟着看不见。
-/// 取窗与两个取值都不碰 `Ctx` 锁，调用方也都不在锁内。
-fn dialog_parent(app: &AppHandle) -> Option<tauri::WebviewWindow> {
-    crate::window_handles::main_window(app)
-        .filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
-}
-
-/// 文件对话框的唯一构造入口：主窗可见时设为父窗（UI6）。
-pub(crate) fn file_dialog(app: &AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
-    let dialog = app.dialog().file();
-    match dialog_parent(app) {
-        Some(main) => dialog.set_parent(&main),
-        None => dialog,
-    }
-}
-
-/// 消息框的唯一构造入口：主窗可见时设为父窗（UI6）。
-pub(crate) fn message_dialog(
-    app: &AppHandle,
-    message: impl Into<String>,
-) -> tauri_plugin_dialog::MessageDialogBuilder<tauri::Wry> {
-    let dialog = app.dialog().message(message);
-    match dialog_parent(app) {
-        Some(main) => dialog.parent(&main),
-        None => dialog,
-    }
-}
-
-/// 保存对话框；取消返回 `None`。
-///
-/// 用异步回调 + oneshot 而不是 `blocking_*`：`blocking_save_file` 在主线程上调用会死锁，
-/// 而 Tauri 命令跑在哪个线程不由我们决定。
-pub(crate) async fn pick_save_file(
-    app: &AppHandle,
-    default_name: &str,
-    filter_name: &str,
-    extensions: &[&str],
-) -> Option<std::path::PathBuf> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    file_dialog(app)
-        .set_file_name(default_name)
-        .add_filter(filter_name, extensions)
-        .save_file(move |p| {
-            let _ = tx.send(p);
-        });
-    rx.await.ok().flatten().and_then(|p| p.into_path().ok())
-}
-
-/// 选目录；取消返回 `None`。
-pub(crate) async fn pick_folder(app: &AppHandle) -> Option<std::path::PathBuf> {
-    pick_folder_from(app, None).await
-}
-
-/// 选目录并可指定起始位置；取消返回 `None`。
-pub(crate) async fn pick_folder_from(
-    app: &AppHandle,
-    start: Option<&std::path::Path>,
-) -> Option<std::path::PathBuf> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = file_dialog(app);
-    if let Some(dir) = start {
-        dialog = dialog.set_directory(dir);
-    }
-    dialog.pick_folder(move |p| {
-        let _ = tx.send(p);
-    });
-    rx.await.ok().flatten().and_then(|p| p.into_path().ok())
-}
-
 /// 通道 `export-matches-csv`：主播模式默认脱敏，只有显式勾选才保留真实名称。
 #[tauri::command]
 pub async fn export_matches_csv(
@@ -659,7 +585,7 @@ pub async fn export_match_replay(
     }
     // AR-01：查战绩在阻塞线程池里（`Ctx` 锁 + matches 锁）
     let lookup_key = key.clone();
-    let found = tauri::async_runtime::spawn_blocking({
+    let found = crate::supervise::blocking_logged("[export] 查找待导出的对局", {
         let app = app.clone();
         move || {
             let ctx = app.state::<AppContext>();
@@ -669,10 +595,7 @@ pub async fn export_match_replay(
         }
     })
     .await
-    .unwrap_or_else(|e| {
-        tracing::error!("[export] 查找待导出的对局异常退出：{e}");
-        None
-    });
+    .flatten();
     let Some((mut record, export_mask)) = found else {
         return Ok(IpcSavedPath::failure("notfound"));
     };
@@ -909,7 +832,8 @@ pub(crate) fn backup_stores_reply(
         tracing::warn!("[backup] 冲刷失败，放弃备份：{e}");
         return BackupDataReply::failed("write");
     }
-    if std::fs::create_dir_all(parent).is_err() {
+    if let Err(e) = std::fs::create_dir_all(parent) {
+        tracing::warn!("[backup] 创建备份目录失败，放弃备份：{e}");
         return BackupDataReply::failed("write");
     }
     let user_data = stores.paths().user_data.clone();
@@ -1143,14 +1067,11 @@ pub async fn restore_data(
                     "cancel"
                 }));
             };
-            let prepared = tauri::async_runtime::spawn_blocking(move || {
+            let prepared = crate::supervise::blocking_logged("[restore] 准备预览", move || {
                 prepare_restore_blocking(&dir, &user_data)
             })
             .await
-            .unwrap_or_else(|e| {
-                tracing::error!("[restore] 准备预览异常退出：{e}");
-                Err(Box::new(RestoreDataReply::failed("write")))
-            });
+            .unwrap_or_else(|| Err(Box::new(RestoreDataReply::failed("write"))));
             match prepared {
                 Ok(prepared) => {
                     let reply = RestoreDataReply::prepared(prepared.preview().clone());
@@ -1167,31 +1088,26 @@ pub async fn restore_data(
             let Some(prepared) = pending else {
                 return Ok(RestoreDataReply::failed("notprepared"));
             };
-            let reply =
-                tauri::async_runtime::spawn_blocking(move || confirm_restore_blocking(*prepared))
-                    .await
-                    .unwrap_or_else(|e| {
-                        tracing::error!("[restore] 暂存备份异常退出：{e}");
-                        RestoreDataReply::failed("write")
-                    });
+            let reply = crate::supervise::blocking_logged("[restore] 暂存备份", move || {
+                confirm_restore_blocking(*prepared)
+            })
+            .await
+            .unwrap_or_else(|| RestoreDataReply::failed("write"));
             if !reply.ok {
                 ctx.with_restore(|state| *state = RestoreState::Idle);
             }
             reply
         }
         RestoreDataAction::Cancel => {
-            let result = tauri::async_runtime::spawn_blocking(move || {
+            let result = crate::supervise::blocking_logged("[restore] 丢弃预览", move || {
                 pending.map_or(Ok(()), |prepared| prepared.cancel())
             })
             .await;
             ctx.with_restore(|state| *state = RestoreState::Idle);
             match result {
-                Ok(Ok(())) => RestoreDataReply::cancelled(),
-                Ok(Err(error)) => restore_write_failed(&error),
-                Err(e) => {
-                    tracing::error!("[restore] 丢弃预览异常退出：{e}");
-                    RestoreDataReply::failed("write")
-                }
+                Some(Ok(())) => RestoreDataReply::cancelled(),
+                Some(Err(error)) => restore_write_failed(&error),
+                None => RestoreDataReply::failed("write"),
             }
         }
     };
@@ -1312,13 +1228,13 @@ pub async fn clear_matches(
     let out = crate::drain::clear_matches(&app).await;
     if out.undo_backup.is_some() {
         // 用户 2026-10-11 裁定（备份占用上限）：清除前备份发布后清理较旧的自动备份（每类留最新一份，刚发布的这份不动）
-        if let Err(e) = tauri::async_runtime::spawn_blocking(move || {
-            enforce_backup_quota_logged(&user_data, cap, "clear");
-        })
-        .await
-        {
-            tracing::error!("[backup-quota] clear：清理较旧的自动备份异常退出：{e}");
-        }
+        crate::supervise::blocking_logged(
+            "[backup-quota] clear：清理较旧的自动备份",
+            move || {
+                enforce_backup_quota_logged(&user_data, cap, "clear");
+            },
+        )
+        .await;
     }
     Ok(IpcReply::Data(clear_matches_reply(out)))
 }

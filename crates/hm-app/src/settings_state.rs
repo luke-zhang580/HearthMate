@@ -486,13 +486,12 @@ pub struct FrameSettings {
 impl FrameSettings {
     pub(crate) fn of(settings: &mut SettingsStore, i18n: &I18n, want_dict: bool) -> Self {
         Self {
-            mask: hm_domain::streamer::streamer_should_mask_state(settings.flag("streamerMode"))
-                .then(|| {
-                    (
-                        i18n.t("mask.opponent", "对手").to_string(),
-                        i18n.t("mask.opponentN", "对手 {n}").to_string(),
-                    )
-                }),
+            mask: settings.flag("streamerMode").then(|| {
+                (
+                    i18n.t("mask.opponent", "对手").to_string(),
+                    i18n.t("mask.opponentN", "对手 {n}").to_string(),
+                )
+            }),
             lang: i18n.lang().to_string(),
             shard: settings.redacted_shard(),
             status_flags: crate::status::StatusFlags::from_settings(settings),

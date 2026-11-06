@@ -162,7 +162,7 @@ fn stress(
     final_counts
 }
 
-/// C1 §3.9 的压测改成回归：A 循环 `cloud_shard`，B 循环「抬竞技场版本号 + `arena_season`」
+/// 压测改成的回归：A 循环 `cloud_shard`，B 循环「抬竞技场版本号 + 取轮次视图」
 /// （每次都未命中 → 重建轮次行），C 循环写 cloud_state。旧实现在 A + B + C 下几秒内三方停住。
 #[test]
 fn cloud_shard_arena_rebuild_and_cloud_writer_keep_progressing() {
@@ -205,10 +205,10 @@ fn cloud_shard_arena_rebuild_and_cloud_writer_keep_progressing() {
                 }),
             ),
             (
-                "arena_season 重建",
+                "竞技场轮次视图重建",
                 Box::new(move || {
                     b.bump_arena_revision();
-                    let _ = b.arena_season(true);
+                    let _ = b.arena_runs_view(true);
                 }),
             ),
             (
@@ -369,8 +369,8 @@ fn satisfied_arena_class_claim_is_deduplicated_with_a_retained_snapshot() {
 fn store_entry_points_follow_the_lock_order() {
     let (_dir, stores) = stores_with_run();
     let _ = stores.arena_runs_payload(true);
-    let _ = stores.arena_season(true);
-    let _ = stores.arena_season(false);
+    let _ = stores.arena_runs_view(true);
+    let _ = stores.arena_runs_view(false);
     let _ = stores.cloud_shard_enabled(true);
     let _ = stores.meta_shard(None);
     let _ = stores.meta_sources_shard(None);
@@ -405,8 +405,8 @@ fn store_entry_points_follow_the_lock_order() {
     stores.flush_dirty();
 }
 
-/// C1-04：每帧的 `arena_season`（`DataPlane::collect`）与竞技场页共用一份 `Arc` 视图——
-/// 键没变的连续两帧既不重建、也不深拷贝轮次行；键一变才重建一次。
+/// 每帧的赛季摘要（`DataPlane::collect`）与竞技场页共用一份 `Arc` 视图——
+/// 键没变的连续多帧既不重建、也不深拷贝轮次行；键一变才重建一次。
 #[test]
 fn arena_view_is_shared_across_frames_without_rebuild_or_copy() {
     let (_dir, stores) = stores_with_run();
@@ -416,10 +416,7 @@ fn arena_view_is_shared_across_frames_without_rebuild_or_copy() {
         Arc::ptr_eq(&first, &second),
         "键没变：同一份视图（旧实现每帧深拷贝两遍，500 轮 +73 ms / 帧）"
     );
-    let (season, total) = stores.arena_season(true);
-    let _ = stores.arena_season(true);
-    assert_eq!(total, first.rows.len() as i64);
-    assert_eq!(season, first.season_vm);
+    let _ = stores.arena_runs_payload(true);
     assert_eq!(stores.arena_runs_builds(), 1, "连续多帧只建一次");
     // 竞技场数据变了（新一抓 / 新一局）：重建一次，之后又是同一份
     stores.bump_arena_revision();
@@ -533,7 +530,6 @@ fn store_flush_tick_catches_up_latest_cloud_identity_after_blocked_round() {
     }
     struct Host {
         stores: Arc<Stores>,
-        settings: super::SettingsSnapshot,
         spawned: AtomicU64,
         done: mpsc::Sender<bool>,
     }
@@ -543,13 +539,9 @@ fn store_flush_tick_catches_up_latest_cloud_identity_after_blocked_round() {
         }
         fn spawn_constructed_cloud_refresh(&self) {
             self.spawned.fetch_add(1, Ordering::SeqCst);
-            let (stores, settings, done) = (
-                Arc::clone(&self.stores),
-                self.settings.clone(),
-                self.done.clone(),
-            );
+            let (stores, done) = (Arc::clone(&self.stores), self.done.clone());
             std::thread::spawn(move || {
-                let committed = super::refresh_cloud_stats_blocking(&stores, &settings);
+                let committed = super::refresh_cloud_stats_blocking(&stores);
                 let _ = done.send(committed);
             });
         }
@@ -603,7 +595,6 @@ fn store_flush_tick_catches_up_latest_cloud_identity_after_blocked_round() {
     let (done, finished) = mpsc::channel();
     let host = Host {
         stores: Arc::clone(&stores),
-        settings,
         spawned: AtomicU64::new(0),
         done,
     };

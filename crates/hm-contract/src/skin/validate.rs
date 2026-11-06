@@ -29,12 +29,6 @@ pub struct SkinValidation {
     pub unknown_keys: usize,
 }
 
-/// UTF-8 字节数（TS `utf8Bytes`：渲染层没有 `Buffer`，逐码点累计；Rust 字符串本身就是 UTF-8）。
-#[must_use]
-pub fn utf8_bytes(s: &str) -> usize {
-    s.len()
-}
-
 /// 底图来源：`asset:` 随包只读图（TS `IMAGE_SRC_ASSET = /^asset:[A-Za-z0-9._-]{1,64}\.(?:png|jpg|jpeg|webp)$/`）。
 fn is_asset_src(src: &str) -> bool {
     let Some(name) = src.strip_prefix("asset:") else {
@@ -149,7 +143,7 @@ impl Checked {
             let src = js_trim(src);
             let ok = is_asset_src(src)
                 || (src.starts_with("file://") && src.contains("/skins/") && !src.contains(".."))
-                || (src.starts_with("data:image/") && utf8_bytes(src) <= MAX_DATA_URI_BYTES);
+                || (src.starts_with("data:image/") && src.len() <= MAX_DATA_URI_BYTES);
             if ok {
                 out.src = src.to_string();
             } else {
@@ -449,7 +443,7 @@ fn default_skin_tree() -> &'static Value {
 
 /// 文本入口的前两道闸：体积（UTF-8 字节）→ JSON 解析（首尾空白剥掉，空串当 `{}`）。
 fn parse_text(input: &str) -> Result<Value, SkinIssue> {
-    if utf8_bytes(input) > MAX_SKIN_JSON_BYTES {
+    if input.len() > MAX_SKIN_JSON_BYTES {
         return Err(SkinIssue::num(
             Code::TooLarge,
             "kb",

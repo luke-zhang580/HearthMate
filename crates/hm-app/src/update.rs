@@ -186,16 +186,6 @@ impl JsonFetcher for NetFetcher {
     }
 }
 
-/// 未接网时的占位（`reqwest-net` 关掉、或上下文取不到存储）：直接报「不可用」。
-#[derive(Debug, Default)]
-pub struct UnavailableFetcher;
-
-impl JsonFetcher for UnavailableFetcher {
-    fn fetch_json(&self, _url: &str) -> Result<Value, (u16, String)> {
-        Err((0, "update fetch not wired".to_string()))
-    }
-}
-
 /// 拉取 GitHub latest 并比较本地版本（TS `runGithubUpdateCheck`）。失败只回 `error`，不 panic。
 pub fn run_update_check(
     url: &str,
@@ -278,8 +268,7 @@ mod tests {
     use super::{
         github_release_tag_name, github_releases_latest_url, newer_release_tag,
         resolve_update_repo, run_update_check, update_check_error_message,
-        update_source_configured, JsonFetcher, UnavailableFetcher, UpdateCheckResult,
-        BUNDLED_UPDATE_REPO,
+        update_source_configured, JsonFetcher, UpdateCheckResult, BUNDLED_UPDATE_REPO,
     };
     use serde_json::{json, Value};
 
@@ -451,10 +440,10 @@ mod tests {
         let ok = run_update_check("u", "0.9.0", &Fake(Ok(json!({ "tag_name": "v0.9.5" }))));
         assert_eq!(ok.available.as_deref(), Some("v0.9.5"));
         assert!(ok.error.is_none());
-        // 占位 fetcher 恒失败但不 panic
-        let stub = run_update_check("u", "0.9.0", &UnavailableFetcher);
-        assert!(stub.error.is_some());
-        assert!(stub.available.is_none());
+        // 传输层失败（状态码 0）照常回 error，不 panic
+        let down = run_update_check("u", "0.9.0", &Fake(Err((0, "timed out".to_string()))));
+        assert_eq!(down.error.as_deref(), Some("timed out"));
+        assert!(down.available.is_none());
     }
 
     #[test]

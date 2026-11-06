@@ -386,16 +386,6 @@ fn color_parse_expands_short_hex_and_normalizes_alpha() {
     assert_eq!(json!(21).as_str().and_then(parse_rgb_triple), None);
 }
 
-/// utf8Bytes 与 Buffer.byteLength 同口径（shared 层不能用 Buffer）
-#[test]
-fn utf8_bytes_matches_byte_length() {
-    for s in ["", "abc", "中文汉字", "🎴🃏", "mixed 混合 🎴"] {
-        assert_eq!(utf8_bytes(s), s.len(), "{s:?}");
-    }
-    assert_eq!(utf8_bytes("中文汉字"), 12);
-    assert_eq!(utf8_bytes("🎴🃏"), 8);
-}
-
 /* ───────────────────────── validateSkin 基本契约 ───────────────────────── */
 
 /// validateSkin：`{}` 合法，且逐字回默认皮肤

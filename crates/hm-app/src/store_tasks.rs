@@ -6,7 +6,6 @@
 //! [`current_arena_hero_class`]）与出网装配（`build_http_client`）仍在 stores.rs。
 //! 搬迁不改锁、本模块不持新锁（方案 §5「锁序」）：取锁口径与原位置逐处相同，锁序见 stores.rs 模块头。
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager as _};
@@ -36,8 +35,8 @@ fn stores_of(app: &AppHandle) -> Option<Arc<Stores>> {
 /// 把 `Stores` 当前的只读卡库快照挂进对局引擎。
 ///
 /// `Arc` 身份没变就什么也不做——`Tracker` 的 `refresh_names` 与 `BgOps` 的池缓存
-/// 都按这个身份判失效，白推一次等于白丢一次缓存。
-pub fn sync_engine_cards(app: &AppHandle, _locale: &str) {
+/// 都按这个身份判失效，白推一次等于白丢一次缓存。语言取快照自己的（工作库加载时已按当时的设置语言选定）。
+pub fn sync_engine_cards(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
@@ -59,12 +58,12 @@ fn apply_arena_discover(engine: &mut crate::engine::Engine, ids: Option<&[String
 }
 
 /// 将卡库服务已发布的快照同步给竞技场与对局引擎。
-pub fn push_cards_snapshot(app: &AppHandle, locale: &str) {
+pub fn push_cards_snapshot(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    ctx.stores().refresh_cards_snapshot(locale);
-    sync_engine_cards(app, locale);
+    ctx.stores().refresh_cards_snapshot();
+    sync_engine_cards(app);
     let stores = ctx.stores();
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -239,26 +238,25 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         });
         return;
     }
-    if stores.cards_loading.swap(true, Ordering::AcqRel) {
+    let Some(claim) = stores.claim_cards_load() else {
         return;
-    }
+    };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
-        let loc = locale.clone();
         let replaced = crate::supervise::blocking_logged("[cards] 启动加载卡库", move || {
             let http = stores_bg.http();
-            let cards_changed = stores_bg.load_cards(http.as_ref(), &loc, false);
+            let cards_changed = stores_bg.load_cards(http.as_ref(), &locale, false);
             // L5：标准系列从官网卡牌库派生；失败保留内置常量
             let sets_changed = stores_bg.refresh_standard_sets(http.as_ref(), false);
             cards_changed || sets_changed
         })
         .await
         .unwrap_or(false);
-        stores.cards_loading.store(false, Ordering::Release);
+        drop(claim);
         // 卡库整份换新 → 只读快照换新 → 推给 Tracker（卡名 / 池子随之刷新）
         if replaced {
-            push_cards_snapshot(&handle, &locale);
+            push_cards_snapshot(&handle);
         }
         // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
         stores.retry_pending_arena_decks();
@@ -288,9 +286,9 @@ pub fn ensure_cards_current(app: &AppHandle) {
     if !stores.claim_cards_catchup(Clock::System.now_ms()) {
         return;
     }
-    if stores.cards_loading.swap(true, Ordering::AcqRel) {
+    let Some(claim) = stores.claim_cards_load() else {
         return;
-    }
+    };
     let locale = CardsDb::locale_of(&settings_snapshot(app).lang).to_string();
     tracing::info!(
         "[cards] 游戏 build {:?} 高于卡库 build，后台刷新卡库",
@@ -299,23 +297,48 @@ pub fn ensure_cards_current(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
-        let loc = locale.clone();
         let replaced =
             crate::supervise::blocking_logged("[cards] 补丁日刷新卡库", move || {
                 let http = stores_bg.http();
-                stores_bg.load_cards(http.as_ref(), &loc, false)
+                stores_bg.load_cards(http.as_ref(), &locale, false)
             })
             .await
             // 任务 panic / 被取消：按「换过」处理（照旧换快照），不因为少推一次而让引擎停在旧库
             .unwrap_or(true);
-        stores.cards_loading.store(false, Ordering::Release);
+        drop(claim);
         // IR-C-09：线上 build 没变 / 暂时连不上 / 新卡表被拒收时卡表原样——不换只读快照、不重推引擎
         // （旧实现每 30 min 换一次快照，引擎池缓存全作废）；状态帧照常广播（latestBuild / 下次重试时刻）
         if replaced {
-            push_cards_snapshot(&handle, &locale);
+            push_cards_snapshot(&handle);
             // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10，卡库刷新入口之一）
             stores.retry_pending_arena_decks();
         }
+        crate::bus::broadcast(&handle);
+    });
+}
+
+/// 切语言后按新语言重载卡库（TS `applyLanguageToCards`）：出网的那一半放后台，拉完推一份新快照给引擎
+/// （卡名随语言变），再试一轮待绑定的竞技场开局码。
+///
+/// 加载闸里按 [`Stores::set_cards_locale`] 记下的语言加载，已在排队的旧请求轮到时同样按新语言加载。
+/// 已有一轮加载在跑时不领取标记、照样排队：那一轮开始时选定的可能还是旧语言。
+pub fn reload_cards_for_language(app: &AppHandle, lang: &str) {
+    let Some(stores) = stores_of(app) else { return };
+    let locale = CardsDb::locale_of(lang).to_string();
+    stores.set_cards_locale(&locale);
+    let claim = stores.claim_cards_load();
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let stores_bg = Arc::clone(&stores);
+        crate::supervise::blocking_logged("[cards] 切换语言后重载卡库", move || {
+            let http = stores_bg.http();
+            stores_bg.load_cards(http.as_ref(), &locale, false);
+        })
+        .await;
+        drop(claim);
+        push_cards_snapshot(&handle);
+        // 竞技场：挂起的开局码重投 + 稀有度折叠补做
+        stores.retry_pending_arena_decks();
         crate::bus::broadcast(&handle);
     });
 }
@@ -341,8 +364,7 @@ pub fn run_deferred_store_boot(app: &AppHandle) {
                 tracing::info!(
                     "[firestone] local pack {version} applied: related={related_sources}, groups={groups}"
                 );
-                let locale = CardsDb::locale_of(&settings_snapshot(&handle).lang);
-                sync_engine_cards(&handle, locale);
+                sync_engine_cards(&handle);
             }
             FirestoneRefreshOutcome::Skipped(diagnostic) => {
                 tracing::debug!("[firestone] refresh skipped: {diagnostic}");
@@ -441,13 +463,12 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
 pub async fn refresh_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let stores_bg = Arc::clone(&stores);
-    let settings = settings_snapshot(app);
     crate::supervise::blocking_logged("[cloud] 云统计刷新", move || {
-        refresh_cloud_stats_blocking(&stores_bg, &settings);
+        refresh_cloud_stats_blocking(&stores_bg);
     })
     .await;
     // 全局发现池不受云统计切片代际约束：统计结果过期时，已发布卡池仍需同步给引擎。
-    sync_engine_cards(app, CardsDb::locale_of(&settings_snapshot(app).lang));
+    sync_engine_cards(app);
     let discover = stores.arena_discover_ids();
     if let Some(ctx) = app.try_state::<AppContext>() {
         ctx.engine().set_discover(discover);

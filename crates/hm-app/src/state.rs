@@ -963,10 +963,6 @@ impl Broadcaster {
         self.seq += 1;
         self.seq
     }
-    #[must_use]
-    pub fn seq(&self) -> i64 {
-        self.seq
-    }
 
     #[must_use]
     pub fn new() -> Self {

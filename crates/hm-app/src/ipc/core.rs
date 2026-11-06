@@ -27,11 +27,11 @@ use crate::settings::{self, SettingsError};
 
 /// 通道 `get-state`：完整快照（含 i18n 字典），渲染层首帧用。
 ///
-/// 可选入参 `audience`（r14-getstate-audience）：照本模块惯例是 `Option<Value>`，形状不对不拒，按没声明处理。取值与归一同
+/// 可选入参 `audience`：照本模块惯例是 `Option<Value>`，形状不对不拒，按没声明处理。取值与归一同
 /// `subscribe-state-stream`（[`crate::state::FrameAudience::of_subscription`]）：
 ///
 /// - hm-ui 主窗包声明主窗投影时，回包只带 `MAIN_PROJECTION_KEYS` 里的顶层键与字典；
-/// - TS 桥与悬浮层包不传，回包与改造前逐字节相同。
+/// - 悬浮层包（独立面板同包）不传，回包是按窗口 label 定受众的完整快照。
 #[tauri::command]
 pub async fn get_state(
     app: AppHandle,
@@ -274,7 +274,7 @@ fn set_ui_mode_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "set-ui-mode") {
         return IpcReply::Failed(denied);
     }
-    let Some(req) = crate::onboarding::parse_set_ui_mode(payload.as_ref()) else {
+    let Some(req) = parse_set_ui_mode(payload.as_ref()) else {
         return IpcReply::failed("invalid");
     };
     // AR-01：取串行闸 → 读当前值拼补丁 → 按到达序写，守卫持到副作用跑完（见 `write_ui_mode`）
@@ -306,6 +306,11 @@ fn set_ui_mode_blocking(
         snapshot_skipped,
         apply_errors: (!errors.is_empty()).then_some(errors),
     })
+}
+
+/// `set-ui-mode` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
+fn parse_set_ui_mode(payload: Option<&Value>) -> Option<hm_core::ipc::SetUiModeRequest> {
+    crate::ipc::validate::parse_payload("set-ui-mode", payload)
 }
 
 /// [`write_ui_mode`] 的结论（同 [`PatchWrite`] 口径）。
@@ -428,7 +433,7 @@ fn restore_prev_settings_blocking(
 
 /// `restore-prev-settings` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
 fn parse_restore_prev_settings(payload: Option<&Value>) -> Option<RestorePrevSettingsRequest> {
-    serde_json::from_value(payload?.clone()).ok()
+    crate::ipc::validate::parse_payload("restore-prev-settings", payload)
 }
 
 /// [`write_restore_prev`] 的结论（同 [`UiModeWrite`] 口径）。
@@ -561,7 +566,7 @@ fn bg_pin_blocking(
 
 /// `bg-pin` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
 fn parse_bg_pin(payload: Option<&Value>) -> Option<BgPinRequest> {
-    serde_json::from_value(payload?.clone()).ok()
+    crate::ipc::validate::parse_payload("bg-pin", payload)
 }
 
 /// [`write_bg_pin`] 的结论（同 [`UiModeWrite`] 口径）。
@@ -996,34 +1001,14 @@ fn run_one(app: &AppHandle, ctx: &AppContext, step: &SideEffect) -> Result<(), S
             // 独立面板窗的标题只在建窗时取一次：任务栏 / Alt+Tab 跟着换语言（IR2-J-15）
             crate::windows::retitle_extra_panels(app);
             crate::bus::broadcast(app);
-            // 卡库按新语言重载（TS `applyLanguageToCards`）：出网的那一半放后台，
-            // 拉完推一份新快照给 Tracker（卡名随语言变）并再试一轮待绑定的竞技场开局码。
-            let locale = hm_data::cards::CardsDb::locale_of(lang).to_string();
-            let stores = ctx.stores();
-            // IR-C-08：先记下目标语言，已在排队的旧请求轮到时也按它加载
-            stores.set_cards_locale(&locale);
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                let stores_bg = std::sync::Arc::clone(&stores);
-                let loc = locale.clone();
-                if let Err(e) = tauri::async_runtime::spawn_blocking(move || {
-                    let http = stores_bg.http();
-                    stores_bg.load_cards(http.as_ref(), &loc, false);
-                })
-                .await
-                {
-                    tracing::error!("[cards] 切换语言后重载卡库异常退出：{e}");
-                }
-                crate::store_tasks::push_cards_snapshot(&handle, &locale);
-                // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
-                stores.retry_pending_arena_decks();
-                crate::bus::broadcast(&handle);
-            });
+            // 卡名随语言变：卡库按新语言重载
+            crate::store_tasks::reload_cards_for_language(app, lang);
             Ok(())
         }
         SideEffect::ClickThroughLocked(locked) => {
             ctx.with(|c| {
-                c.overlay_ignoring = crate::policy::overlay_ignoring_force_refresh_seed(*locked);
+                // 先写成与锁定态相反，随后的 apply 才会真正下发
+                c.overlay_ignoring = !*locked;
             });
             crate::overlay::apply_overlay_ignore(app, true);
             Ok(())
@@ -1638,6 +1623,21 @@ mod set_ui_mode_tests {
             .expect("set-ui-mode 已登记");
         assert_eq!(policy.args, &["payload"]);
         assert_eq!(policy.roles, crate::ipc::MAIN_ONLY);
+    }
+
+    /// 入参：严格按契约读，缺参、不是对象、缺字段都回 None（命令体回 invalid）。
+    #[test]
+    fn parse_set_ui_mode_rejects_bad_shapes() {
+        use super::parse_set_ui_mode;
+        assert!(parse_set_ui_mode(None).is_none());
+        assert!(parse_set_ui_mode(Some(&json!("expert"))).is_none());
+        assert!(parse_set_ui_mode(Some(&json!({ "mode": "expert" }))).is_none());
+        let ok = parse_set_ui_mode(Some(&json!({ "mode": "expert", "source": "onboarding" })))
+            .expect("合法");
+        assert_eq!(
+            (ok.mode, ok.source),
+            (UiMode::Expert, UiModeSource::Onboarding)
+        );
     }
 
     /// 端到端：设置页切专家 → 12 个模块全开、计数器抬成 always、`mode` 快照含旧值；再从首启切回普通（引导未完成）→

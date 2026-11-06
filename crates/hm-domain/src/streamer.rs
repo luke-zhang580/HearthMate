@@ -28,12 +28,6 @@ use hm_core::types::{AppState, MatchRecord};
 
 /* ═══════════════════════════ 对手名脱敏（streamerMode.ts） ═══════════════════════════ */
 
-/// `streamerMode.ts:streamerShouldMaskState`。
-#[must_use]
-pub fn streamer_should_mask_state(enabled: bool) -> bool {
-    enabled
-}
-
 /// BattleTag 形态（如 `Player#1234`）才视为玩家名。
 ///
 /// 战棋面板 `heroes[].name` 正常是英雄卡名（不含 `#`），保留即符合规格的
@@ -136,24 +130,13 @@ pub fn mask_match_opponent_names(list: &mut [MatchRecord], label: &str) {
     }
 }
 
-/// `streamerMode.ts:visibleMatchRecords`：关主播模式时原样返回。
-pub fn visible_match_records(
-    records: &mut [MatchRecord],
-    streamer_mode: bool,
-    opponent_label: &str,
-) {
-    if streamer_mode {
-        mask_match_opponent_names(records, opponent_label);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use hm_core::types::{AppState, BgHeroVM, BgOppMmrVM, BgVM, MatchRecord};
 
     use super::{
         format_mask_opponent_n, looks_like_battle_tag, mask_match_opponent_names,
-        mask_opponent_names, streamer_should_mask_state, visible_match_records, MaskLabels,
+        mask_opponent_names, MaskLabels,
     };
 
     fn labels() -> MaskLabels {
@@ -186,8 +169,6 @@ mod tests {
         // 底层数据（只读借用的那份）不被修改
         assert_eq!(source.opp.name.as_deref(), Some("Rival#31337"));
         assert!(out.bg.is_none());
-        assert!(streamer_should_mask_state(true));
-        assert!(!streamer_should_mask_state(false));
     }
 
     /// `streamerMode.test.ts:41` —— 对手名缺省时不动 opp 分支。
@@ -336,21 +317,6 @@ mod tests {
         assert_eq!(list[1].opp_name, None);
         assert_eq!(list[2].opp_name.as_deref(), Some("对手"));
         assert_eq!(source[0].opp_name.as_deref(), Some("Foe#1234"));
-    }
-
-    /// `streamerMode.test.ts:115` —— 关主播模式原样返回。
-    #[test]
-    fn visible_match_records_respects_switch() {
-        let mut off = vec![MatchRecord {
-            opp_name: Some("Foe#1".to_owned()),
-            ..MatchRecord::default()
-        }];
-        visible_match_records(&mut off, false, "对手");
-        assert_eq!(off[0].opp_name.as_deref(), Some("Foe#1"));
-
-        let mut on = off.clone();
-        visible_match_records(&mut on, true, "对手");
-        assert_eq!(on[0].opp_name.as_deref(), Some("对手"));
     }
 
     /// `streamerMode.test.ts:121` —— BattleTag 形态识别与昵称截取。

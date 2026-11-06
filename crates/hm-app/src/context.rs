@@ -630,12 +630,6 @@ impl AppContext {
         self.broadcaster().next_seq()
     }
 
-    /// 当前序号（不自增）。
-    #[must_use]
-    pub fn seq(&self) -> i64 {
-        self.broadcaster().seq()
-    }
-
     /// 广播水位 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
     /// IR2-A-08：带秩——持着任何存储锁 / 引擎 / `Ctx` 时取它，debug 构建当场 panic。
     pub fn broadcaster(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Broadcaster>> {
@@ -1080,10 +1074,8 @@ mod tests {
     fn seq_is_monotonic_and_starts_at_one() {
         let dir = tempfile::tempdir().expect("临时目录");
         let c = ctx(dir.path());
-        assert_eq!(c.seq(), 0);
         assert_eq!(c.next_seq(), 1);
         assert_eq!(c.next_seq(), 2);
-        assert_eq!(c.seq(), 2);
     }
 
     #[test]

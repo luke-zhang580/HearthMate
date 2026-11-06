@@ -1,7 +1,7 @@
 //! 「跟随系统」代理的逐地址解析器：结果缓存 + 专用解析线程 + 自动来源退避（IR2-D-02）。
 //!
 //! 与平台无关（自动来源的解析后端是 trait）：生产后端是 WinHTTP（子模块 `winhttp`，`cfg(windows)`），
-//! 单测用脚本化替身，所以本模块在 Linux 上也编、也测（`cfg(all(feature = "reqwest-net", any(windows, test)))`）。
+//! 单测用脚本化替身，所以本模块在 Linux 上也编、也测（`cfg(any(windows, test))`）。
 //!
 //! # 回调里不做长阻塞
 //!

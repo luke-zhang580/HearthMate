@@ -444,7 +444,10 @@ fn replayed_game_lands_in_the_stores() {
 
     // ── 竞技场 ──
     assert!(stores.arena_revision() >= 1, "arenaRevision 该被抬起来");
-    assert!(stores.arena_season(false).1 > 0, "Arena.log 该建出轮次");
+    assert!(
+        stores.arena().current().is_some(),
+        "Arena.log 该建出进行中的轮次"
+    );
 
     // ── 幂等：同一批再投一次不重复落库（sourceKey 去重）──
     let before = rows.len();
@@ -484,7 +487,7 @@ fn replayed_game_lands_in_the_stores() {
     );
     // 竞技场轮次是整份快照，退出即落盘
     assert!(
-        again.arena_season(false).1 > 0,
+        again.arena().current().is_some(),
         "arena.json 该落盘并读得回来"
     );
 

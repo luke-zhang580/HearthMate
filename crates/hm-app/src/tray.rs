@@ -415,7 +415,7 @@ impl TrayToggleEffects for TauriTrayToggle<'_> {
     fn apply_click_through(&self, locked: bool) {
         // 与 set-setting 同口径：先把 ignoring 置成与目标相反，apply 才会真的下发
         self.ctx.with(|c| {
-            c.overlay_ignoring = crate::policy::overlay_ignoring_force_refresh_seed(locked);
+            c.overlay_ignoring = !locked;
         });
         crate::overlay::apply_overlay_ignore(self.app, true);
     }
@@ -486,7 +486,7 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
     let smoke = ctx.smoke();
     if let Some(w) = crate::window_handles::main_window(app) {
         let visible = w.is_visible().unwrap_or(false);
-        if crate::policy::tray_disabled_should_reveal_main(true, visible, smoke) {
+        if crate::policy::tray_disabled_should_reveal_main(visible, smoke) {
             let _ = w.show();
         }
     }

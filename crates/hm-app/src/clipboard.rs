@@ -178,7 +178,7 @@ pub(crate) fn hidden_deck_notice(
     tray_present: bool,
     main_visible: bool,
 ) -> Option<(String, String)> {
-    if !crate::policy::clipboard_hidden_to_tray(tray_present, true, main_visible) {
+    if !crate::policy::clipboard_hidden_to_tray(tray_present, main_visible) {
         return None;
     }
     Some((
@@ -349,7 +349,7 @@ pub fn sync_clipboard_watch(app: &AppHandle) {
             c.clipboard_watch.stop();
             return None;
         }
-        let hidden_to_tray = crate::policy::clipboard_hidden_to_tray(c.tray_present, true, visible);
+        let hidden_to_tray = crate::policy::clipboard_hidden_to_tray(c.tray_present, visible);
         let want = crate::policy::clipboard_poll_interval_ms(hidden_to_tray, c.hs_process_running);
         c.clipboard_watch
             .retune(want)

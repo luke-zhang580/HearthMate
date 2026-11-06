@@ -62,20 +62,19 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     let cards_changed = stores.load_cards(http.as_ref(), &locale, true);
     // 卡库整份换新 → 只读快照换新 → 推给 Tracker
     if cards_changed {
-        crate::store_tasks::push_cards_snapshot(&app, &locale);
+        crate::store_tasks::push_cards_snapshot(&app);
     }
 
     // 2. 衍生卡关系：不阻塞本条命令；卡库加载完才派出，不与它抢 `cards_load_gate`（真机验收 H-2）
     let related_stores = std::sync::Arc::clone(&stores);
     let related_app = app.clone();
     let related_file = crate::stores::user_related_file(stores.paths());
-    let related_locale = locale.clone();
     tauri::async_runtime::spawn(async move {
         crate::supervise::blocking_logged("[cards] 刷新衍生卡关系", move || {
             let http = related_stores.http();
             let changed = related_stores.refresh_related(http.as_ref(), &related_file);
             if changed {
-                crate::store_tasks::push_cards_snapshot(&related_app, &related_locale);
+                crate::store_tasks::push_cards_snapshot(&related_app);
             }
             crate::bus::broadcast(&related_app);
         })

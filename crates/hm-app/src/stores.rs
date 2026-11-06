@@ -553,8 +553,8 @@ pub struct Stores {
     issue_board: OrderedMutex<IssueBoard>,
     memo: OrderedMutex<StateMemo>,
     pub(crate) revisions: Revisions,
-    /// 卡库下载 / 云刷新是否已经在跑（避免叠任务）。
-    pub(crate) cards_loading: AtomicBool,
+    /// 后台卡库加载是否已经在跑（避免叠任务）；只经 [`Stores::claim_cards_load`] 领取与复位。
+    cards_loading: AtomicBool,
     /// 品质写盘失败后的退避；竞技场退避由 ArenaService 管理。
     flush_backoff: FlushBackoff,
     /* ── WP-4F / F1-08：国服网络 ── */
@@ -745,6 +745,17 @@ impl FirestoneRefreshOutcome {
     #[must_use]
     pub fn updated(&self) -> bool {
         matches!(self, Self::Updated { .. })
+    }
+}
+
+/// 后台卡库加载的领取凭证（[`Stores::claim_cards_load`]）：drop 时复位「加载中」标记。加载任务 panic、
+/// 任务被取消时凭证随之析构，标记照样复位，后续的加载不会被永远挡在门外。
+#[derive(Debug)]
+pub(crate) struct CardsLoadClaim(Arc<Stores>);
+
+impl Drop for CardsLoadClaim {
+    fn drop(&mut self) {
+        self.0.cards_loading.store(false, Ordering::Release);
     }
 }
 
@@ -1075,18 +1086,12 @@ impl Stores {
 
     pub fn load_cards_offline(&self, locale: &str) -> Arc<CardsDb> {
         let _ = self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
-        self.refresh_cards_snapshot(locale)
+        self.refresh_cards_snapshot()
     }
 
-    /// 内容提交已由服务发布；宿主只把同一修订送给依赖卡库的领域服务。
-    pub fn refresh_cards_snapshot(&self, locale: &str) -> Arc<CardsDb> {
+    /// 内容提交已由服务发布；宿主只把同一修订送给依赖卡库的领域服务。快照的语言恒是工作库当下的语言。
+    pub fn refresh_cards_snapshot(&self) -> Arc<CardsDb> {
         let (revision, db) = self.cards.snapshot();
-        if db.locale != locale {
-            tracing::debug!(
-                "[cards] 只读快照跟随工作库语言 {}（调用方期望 {locale}）",
-                db.locale
-            );
-        }
         self.arena.publish_cards(revision, Arc::clone(&db));
         db
     }
@@ -1173,8 +1178,7 @@ impl Stores {
         }
 
         self.cards.apply_firestone_pack(&extracted);
-        let locale = self.cards_snapshot().locale.clone();
-        self.refresh_cards_snapshot(&locale);
+        self.refresh_cards_snapshot();
         FirestoneRefreshOutcome::Updated {
             version: extracted.version,
             related_sources: extracted.related.len(),
@@ -1790,6 +1794,11 @@ impl Stores {
         self.cards.claim_catchup(now)
     }
 
+    /// 领取后台卡库加载；已有一轮在跑时回 `None`。
+    pub(crate) fn claim_cards_load(self: &Arc<Self>) -> Option<CardsLoadClaim> {
+        (!self.cards_loading.swap(true, Ordering::AcqRel)).then(|| CardsLoadClaim(Arc::clone(self)))
+    }
+
     #[must_use]
     pub fn cards_db_vm(&self) -> hm_core::types::CardsDbVM {
         self.cards.view()
@@ -2098,22 +2107,12 @@ impl Stores {
     ///
     /// 每行：`ArenaRun` 的全部字段 + `heroName` / `picks`（**每抓评分**）/ `wins` / `losses` /
     /// `score` / `statsMode` / `statsContext` / `refCards`（**参考榜**，只给进行中的轮次）。
-    /// 与 `hs.arenaSeason` 共用同一次计算（[`Stores::arena_season`]）。
+    /// 与帧装配的 `hs.arenaSeason` / `hs.arenaRunsTotal` 共用同一份记忆化视图（[`Stores::arena_runs_view_at`]）。
     ///
     /// 载荷要交给渲染层，这里是唯一一处复制轮次行：先按引用筛赛季、排倒序，再只克隆可见的那些。
     #[must_use]
     pub fn arena_runs_payload(&self, cloud_enabled: bool) -> Vec<ArenaRunRow> {
         self.arena_runs_view(cloud_enabled).payload()
-    }
-
-    /// `hs.arenaSeason` / `hs.arenaRunsTotal`（与 [`Stores::arena_runs_payload`]、帧装配同一份记忆化）。
-    ///
-    /// 命中时只克隆赛季摘要这一个小对象、读一次行数，不碰轮次行（C1-04）。帧装配
-    /// （[`crate::app::DataPlane::collect`]）在同一份云 / 战绩快照上直接取视图，不走这里。
-    #[must_use]
-    pub fn arena_season(&self, cloud_enabled: bool) -> (hm_core::types::ArenaSeasonVM, i64) {
-        let view = self.arena_runs_view(cloud_enabled);
-        (view.season_vm.clone(), view.rows.len() as i64)
     }
 
     /// `hs.arenaRedraft`（WP-4D，F1-06 b）：进行中轮次处于重抽时的整副排序（测试用；帧装配同口径就地取）。
@@ -2852,7 +2851,6 @@ fn build_http_client_checked(
     } else {
         Ok(())
     };
-    #[cfg(feature = "reqwest-net")]
     let applied = match &config.proxy_rules {
         Some(rules) => reqwest::Proxy::all(hm_data::net::policy::reqwest_proxy_url(rules))
             .map(|_| ())
@@ -2877,7 +2875,6 @@ fn build_http_client_checked(
 ///
 /// 给要自己读 4xx 响应体的调用方用（Twitch 授权，[`crate::integrations::twitch_auth`]）；
 /// 取数一律走 [`build_http_client`]。建不起来把 reqwest 的错误原样交回，由调用方决定怎么降级。
-#[cfg(feature = "reqwest-net")]
 pub fn build_raw_http_client(
     settings: &SettingsSnapshot,
 ) -> Result<reqwest::blocking::Client, reqwest::Error> {
@@ -2888,12 +2885,10 @@ pub fn build_raw_http_client(
 /// 建连（TCP + 代理隧道 + TLS 握手）的超时上限（真机验收 H-2）。此前只有每次请求的总超时：代理指向不应答的
 /// 地址 / 连接被阻断时，每次尝试都要等满总超时（卡表正文 15 s × 3 次），「刷新卡牌数据」半分钟以上没有结论。
 /// 取 8 s：与 build 探测的总超时同值，慢链路上正常的握手远不到这个数。
-#[cfg(feature = "reqwest-net")]
 pub(crate) const HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// 按代理口径配好 reqwest 构建器（不跟随重定向、建连超时 [`HTTP_CONNECT_TIMEOUT`]）。`report` 为真时手动 / 直连
 /// 两路改写诊断摘要 [`crate::system_proxy::proxy_route_report`]（取数客户端报；旁路客户端不覆盖它）。
-#[cfg(feature = "reqwest-net")]
 fn reqwest_builder_from(
     config: &hm_data::net::policy::ProxyConfig,
     report: bool,
@@ -2935,7 +2930,6 @@ fn reqwest_builder_from(
     builder
 }
 
-#[cfg(feature = "reqwest-net")]
 fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn HttpClient> {
     use hm_data::net::http_client::ReqwestHttpClient;
     match reqwest_builder_from(config, true).build() {
@@ -2945,11 +2939,6 @@ fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn
             Arc::new(hm_data::net::http_client::OfflineHttpClient)
         }
     }
-}
-
-#[cfg(not(feature = "reqwest-net"))]
-fn build_http_client_from(_config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn HttpClient> {
-    Arc::new(hm_data::net::http_client::OfflineHttpClient)
 }
 
 /* ═════════════════════════ 后台任务（Tauri 侧） ═════════════════════════ */
@@ -2973,13 +2962,13 @@ pub fn current_arena_hero_class(stores: &Stores) -> Option<String> {
 }
 
 /// 跨领域派生在 CloudService 完成提交后执行，不持云领域锁。
-pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot) -> bool {
+pub fn refresh_cloud_stats_blocking(stores: &Stores) -> bool {
     let effects = stores
         .cloud
         .refresh(stores.http().as_ref(), Clock::System.now_ms());
     if let Some(ids) = stores.cloud.snapshot().state.arena_discover_ids.as_deref() {
         if stores.apply_arena_discover_pool(ids) {
-            stores.refresh_cards_snapshot(CardsDb::locale_of(&settings.lang));
+            stores.refresh_cards_snapshot();
             stores.bump_arena_revision();
         }
     }
@@ -3051,8 +3040,7 @@ pub fn test_load_cards(stores: &Stores, wire: &Value) {
     let rows: Vec<hm_data::cards::CardDataWire> =
         serde_json::from_value(wire.clone()).expect("卡库夹具");
     stores.with_cards_mut(|db| db.load_from_array(rows));
-    let locale = stores.cards_snapshot().locale.clone();
-    stores.refresh_cards_snapshot(&locale);
+    stores.refresh_cards_snapshot();
 }
 
 /// 锁序回归（A2-04 = C1-02）：死锁判定一律限时，修复回退时超时变红而不是把 CI 挂死。
@@ -3313,8 +3301,7 @@ mod tests {
         stores.apply_cloud_settings(&on);
         let round = {
             let stores = std::sync::Arc::clone(&stores);
-            let on = on.clone();
-            std::thread::spawn(move || super::refresh_cloud_stats_blocking(&stores, &on))
+            std::thread::spawn(move || super::refresh_cloud_stats_blocking(&stores))
         };
         entered
             .recv_timeout(Duration::from_secs(10))
@@ -3333,7 +3320,7 @@ mod tests {
             0,
             "作废的一轮把退避写进了新状态"
         );
-        // 阻塞池排队时携带的旧设置快照不能覆盖真正开工时的配置代际。
+        // 刷新按开工时生效的云设置取切片。
         let latest = SettingsSnapshot {
             cloud_stats_enabled: true,
             constructed_rank: "legend".into(),
@@ -3347,10 +3334,10 @@ mod tests {
         std::fs::write(stores.paths.cloud_cache.join(format!("{}.json", keys[10])),
             json!({ "fetchedAt": hm_data::clock::system_now_ms(), "data": { "stats": { "QUEUED_CARD": { "wr": 60.0, "wrN": 500, "wrReliable": true } } } }).to_string())
             .expect("写当前切片缓存");
-        assert!(super::refresh_cloud_stats_blocking(&stores, &on));
+        assert!(super::refresh_cloud_stats_blocking(&stores));
         assert!(
             stores.with_cloud_state(|state| state.constructed_loaded),
-            "旧快照不能让当前代际抓回旧切片"
+            "当前代际抓的是当前切片"
         );
         assert!(stores
             .cloud()
@@ -3405,8 +3392,8 @@ mod tests {
         let (http, entered) = GatedHttp::failing();
         s.set_http_for_test(http.clone());
         let round = {
-            let (s, on) = (Arc::clone(&s), on.clone());
-            std::thread::spawn(move || super::refresh_cloud_stats_blocking(&s, &on))
+            let s = Arc::clone(&s);
+            std::thread::spawn(move || super::refresh_cloud_stats_blocking(&s))
         };
         entered
             .recv_timeout(std::time::Duration::from_secs(10))
@@ -3431,7 +3418,7 @@ mod tests {
         assert!(s.finish_arena_class_fetch(new_class, (Some(table()), Some(table())), 3_000));
         assert!(!s.with_meta(hm_data::meta::MetaStatsDb::has_external));
         assert!(s.constructed_refresh_due(2_500), "新输入的补刷仍在");
-        assert!(super::refresh_cloud_stats_blocking(&s, &on));
+        assert!(super::refresh_cloud_stats_blocking(&s));
         assert!(
             s.with_cloud_state(|state| state.constructed_loaded),
             "当前请求的回落结果仍可用"
@@ -3507,7 +3494,7 @@ mod tests {
             .to_string(),
         )
         .expect("写缓存");
-        assert!(super::refresh_cloud_stats_blocking(&stores, &on));
+        assert!(super::refresh_cloud_stats_blocking(&stores));
         let now = hm_data::clock::system_now_ms() as f64;
         let stale = stores
             .with_cloud_state(|s| s.stats_stale_at)
@@ -3555,7 +3542,7 @@ mod tests {
             0,
             "内存没有数据时，不能因为磁盘缓存还有约 12 小时有效期就推迟首次装载"
         );
-        assert!(super::refresh_cloud_stats_blocking(&stores, &on));
+        assert!(super::refresh_cloud_stats_blocking(&stores));
         let loaded = stores.cloud_snapshot();
         assert!(loaded
             .state
@@ -3609,7 +3596,7 @@ mod tests {
             .to_string(),
         )
         .expect("写缓存");
-        let _ = super::refresh_cloud_stats_blocking(&stores, &on);
+        let _ = super::refresh_cloud_stats_blocking(&stores);
         let mut engine = crate::engine::Engine::new(
             stores.cards_snapshot(),
             "zhCN",
@@ -3629,7 +3616,6 @@ mod tests {
     }
 
     /// CR-37：手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。
-    #[cfg(feature = "reqwest-net")]
     #[test]
     fn manual_socks5_proxy_speaks_socks() {
         use std::io::Read as _;
@@ -3671,7 +3657,6 @@ mod tests {
     /// 真机验收 H-2（M26）：代理收下连接却一直不应答（死代理 / 连接被阻断）时，到建连超时
     /// [`super::HTTP_CONNECT_TIMEOUT`] 即失败、不等满请求的总超时；错误按「连不上」归类（状态行 / toast 的短因是
     /// 「网络不可达」，不是「请求超时」）。
-    #[cfg(feature = "reqwest-net")]
     #[test]
     fn dead_proxy_fails_at_the_connect_timeout() {
         use std::time::{Duration, Instant};
@@ -3736,7 +3721,7 @@ mod tests {
         let (http, _requests) = crate::test_support::GatedHttp::failing();
         http.open();
         stores.set_http_for_test(http);
-        assert!(super::refresh_cloud_stats_blocking(&stores, &settings));
+        assert!(super::refresh_cloud_stats_blocking(&stores));
         assert!(stores.cloud_snapshot().revision > before);
         assert!(
             stores.revisions.cloud_loop_current(epoch),
@@ -3946,7 +3931,7 @@ exports.RELATED_CARDS_DATA = {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         s.load_cards(&hm_data::net::http_client::OfflineHttpClient, "zhCN", false);
-        let old = s.refresh_cards_snapshot("zhCN");
+        let old = s.refresh_cards_snapshot();
         let revision = s.cards_snapshot_with_revision().0;
         let build = old.build.expect("随包快照有 build");
         s.note_game_build(Some(build + 1));
@@ -3960,7 +3945,7 @@ exports.RELATED_CARDS_DATA = {
             format!("<a href=\"/v1/{build}/\">").into_bytes(),
         );
         s.load_cards(&stub, "zhCN", false);
-        let new = s.refresh_cards_snapshot("zhCN");
+        let new = s.refresh_cards_snapshot();
         assert!(
             new.shares_index_with(&old),
             "线上 build 没变：索引与快照不换"
@@ -3983,7 +3968,7 @@ exports.RELATED_CARDS_DATA = {
             s.load_cards(&OfflineHttpClient, "zhCN", false),
             "冷启动装上随包卡表"
         );
-        let old = s.refresh_cards_snapshot("zhCN");
+        let old = s.refresh_cards_snapshot();
         let build = old.build.expect("随包快照有 build");
         s.note_game_build(Some(build + 1));
         let t0 = 1_800_000_000_000;
@@ -4076,7 +4061,7 @@ exports.RELATED_CARDS_DATA = {
             s.with_cards_mut(|db| db.persist_error.is_some()),
             "夹具：落盘失败"
         );
-        let snap = s.refresh_cards_snapshot("zhCN");
+        let snap = s.refresh_cards_snapshot();
         assert!(
             snap.get("BRAND_NEW_001").is_some(),
             "快照要看得见刚下载的新卡"
@@ -4104,26 +4089,34 @@ exports.RELATED_CARDS_DATA = {
         );
         let offline = hm_data::net::http_client::OfflineHttpClient;
         s.load_cards(&offline, "enUS", false);
-        s.refresh_cards_snapshot("enUS");
+        s.refresh_cards_snapshot();
         // 排队更早、语言在排队前就定成中文的请求现在才轮到
         s.load_cards(&offline, "zhCN", false);
-        s.refresh_cards_snapshot("zhCN");
+        assert_eq!(s.refresh_cards_snapshot().locale, "enUS");
         assert_eq!(s.cards_snapshot().locale, "enUS");
         // 切语言（set_cards_locale 先于重载）：同样以新设置为准
         s.set_cards_locale("zhCN");
         s.load_cards(&offline, "enUS", false);
-        assert_eq!(s.refresh_cards_snapshot("enUS").locale, "zhCN");
+        assert_eq!(s.refresh_cards_snapshot().locale, "zhCN");
     }
 
+    /// 后台卡库加载的「加载中」标记：在跑时不叠任务；持有凭证的任务 panic 时随展开复位，之后照常领得到。
     #[test]
-    fn snapshot_locale_follows_the_working_db() {
+    fn cards_load_claim_is_released_when_its_holder_panics() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
-        s.load_cards(&hm_data::net::http_client::OfflineHttpClient, "enUS", false);
-        // 一个过期的调用方（它开始时设置还是中文）现在才来推快照
-        let snap = s.refresh_cards_snapshot("zhCN");
-        assert_eq!(snap.locale, "enUS");
-        assert_eq!(s.cards_snapshot().locale, "enUS");
+        let claim = s.claim_cards_load().expect("空闲时领得到");
+        assert!(s.claim_cards_load().is_none(), "在跑时不叠任务");
+        let joined = std::thread::spawn(move || {
+            let _claim = claim;
+            panic!("注入：加载任务 panic");
+        })
+        .join();
+        assert!(joined.is_err(), "夹具：持有凭证的线程 panic 了");
+        let again = s.claim_cards_load();
+        assert!(again.is_some(), "panic 展开时复位");
+        drop(again);
+        assert!(s.claim_cards_load().is_some(), "正常放掉也复位");
     }
 
     /// B4-07：「跟随系统代理」时出网前比对系统代理签名，变了就重建客户端——旧实现只在建客户端
@@ -6442,7 +6435,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(refreshed.rows[0].picks[0].rarity.as_deref(), Some("RARE"));
         let arena_revision = s.arena_revision();
         s.arena.publish_cards(revision, captured);
-        let published = s.refresh_cards_snapshot(&current.locale);
+        let published = s.refresh_cards_snapshot();
         assert!(Arc::ptr_eq(&published, &current));
         assert_eq!(
             s.cards_snapshot_with_revision().0,

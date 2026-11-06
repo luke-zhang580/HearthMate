@@ -31,7 +31,7 @@
 //! | `SkinSettings` / `SKIN_SETTING_DEFAULTS` | [`SkinSettings`]（`Default` 即出厂值） |
 //! | `deriveSimple` | [`derive_simple`] |
 //! | `isFactoryBgColor` / `presetBgColor` / `baseSwitchPatch` | [`is_factory_bg_color`] / [`preset_bg_color`] / [`base_switch_patch`] |
-//! | `utf8Bytes` | [`utf8_bytes`] |
+//! | `utf8Bytes` | `str::len`（Rust 字符串本身就是 UTF-8） |
 //! | `resolveColor` | [`resolve_color`] |
 //! | `validateSkin(string \| object, fallback)` | [`validate_skin_str`] / [`validate_skin_value`] |
 //! | `resolvedSurfaceTone` / `tileSurfaceTone` | [`resolved_surface_tone`] / [`tile_surface_tone`] |
@@ -197,8 +197,8 @@ pub use simple::{
     BaseSwitchPatch, SkinSettings,
 };
 pub use validate::{
-    advanced_json_accepted, advanced_json_issues, utf8_bytes, validate_skin_str,
-    validate_skin_value, SkinValidation,
+    advanced_json_accepted, advanced_json_issues, validate_skin_str, validate_skin_value,
+    SkinValidation,
 };
 pub use vars::{
     resolved_surface_tone, skin_to_css_vars, tile_surface_tone, FILL_MIN_CONTRAST,

@@ -61,7 +61,7 @@ const TOGGLE_OVERLAY_KEY: &str = "hotkeyToggleOverlay";
 /// 解析加速键；空白与非法串都回 `None`（TS `overlayHotkeyAccel` + 注册失败兜底）。
 #[must_use]
 pub fn parse_accelerator(raw: &str) -> Option<Shortcut> {
-    let accel = policy::normalize_hotkey_accel(policy::overlay_hotkey_accel(Some(raw)));
+    let accel = policy::normalize_hotkey_accel(raw);
     if accel.is_empty() {
         return None;
     }
@@ -98,7 +98,7 @@ pub(crate) fn hotkey_plan(wanted: Vec<WantedHotkey>) -> Vec<PlannedHotkey> {
     wanted
         .into_iter()
         .filter_map(|(key, raw, payload)| {
-            let accel = policy::overlay_hotkey_accel(Some(&raw)).to_string();
+            let accel = policy::normalize_hotkey_accel(&raw);
             if accel.is_empty() {
                 return None;
             }
@@ -436,12 +436,11 @@ pub(crate) fn note_hotkey_register_failures(
 #[cfg(test)]
 mod tests {
     use super::parse_accelerator;
-    use crate::policy::{normalize_hotkey_accel, overlay_hotkey_accel, OVERLAY_HOTKEY_BINDINGS};
+    use crate::policy::{normalize_hotkey_accel, OVERLAY_HOTKEY_BINDINGS};
 
     #[test]
     fn blank_accelerators_are_unconfigured() {
-        assert_eq!(overlay_hotkey_accel(Some("   ")), "");
-        assert_eq!(overlay_hotkey_accel(None), "");
+        assert_eq!(normalize_hotkey_accel("   "), "");
         assert!(parse_accelerator("").is_none());
         assert!(parse_accelerator("   ").is_none());
     }
