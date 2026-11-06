@@ -1,6 +1,6 @@
 //! 悬浮层拖拽 / 拉伸 / 待回显（WASM 批 4，w4-frame）：TS `overlayFrame.ts` 104–175（`isPointerHeld` /
 //! `resolvePendingPos` / 待回显记忆）、409–606（`startDrag` / `bindDrag` / `bindResize` / `commitDrag` /
-//! `commitResize` / `migrateLegacyPositions` / `commitPointerOps`）与 630–699 的指针收尾（`bindOverlayPointerChrome`；
+//! `commitResize` / `commitPointerOps`）与 630–699 的指针收尾（`bindOverlayPointerChrome`；
 //! 其中穿透 / Alt 窥视两条分支调 `hit.rs`）。
 //!
 //! - **面板**（[`super::layout::bind_panel`] 登记）：标题栏（`.panel-header`，没有就整块）拖动位置、直属
@@ -29,8 +29,7 @@ use web_sys::{Element, Event, EventTarget, HtmlElement, MouseEvent, Node, Pointe
 
 use super::ctx::{use_overlay, PanelName};
 use super::geometry::{
-    migrate_overlay_pixel_pos, overlay_anchor_from_pixel, overlay_drag_pos, overlay_resize_width,
-    AnchorMode, Xy,
+    overlay_anchor_from_pixel, overlay_drag_pos, overlay_resize_width, AnchorMode, Xy,
 };
 use super::layout::{self, Prop, VIEW_MARGIN};
 
@@ -129,14 +128,14 @@ pub(super) fn pending_pixel_untracked(el: &Element, saved: OverlayPixelPos) -> O
 
 /// 一次拖拽落在谁身上：决定写哪个设置键、记哪种锚点 / 量纲。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Target {
+enum Target {
     Panel(PanelName),
     Stage(StageKey),
 }
 
 impl Target {
     /// 提交时写的位置设置键（TS `DragPosKey`）。
-    pub(super) const fn setting_key(self) -> &'static str {
+    const fn setting_key(self) -> &'static str {
         match self {
             Self::Panel(PanelName::Deck) => "overlayPosDeck",
             Self::Panel(PanelName::Opp) => "overlayPosOpp",
@@ -248,8 +247,6 @@ struct DragState {
     resize: Option<ResizeOp>,
     pending_pos: Vec<PendingPos>,
     pending_size: Vec<PendingSize>,
-    /// 本会话已迁移（或已被用户拖过）的像素位置键（TS `migratedPosKeys`，D-7）
-    migrated: Vec<&'static str>,
     stages: [Option<StageSlot>; STAGE_COUNT],
     /// 待回显超时定时器已挂
     expiry_armed: bool,
@@ -285,11 +282,7 @@ pub(super) fn held_untracked(el: &Element) -> bool {
     })
 }
 
-fn has_pending_pos(el: &Element) -> bool {
-    DRAG.with_borrow(|d| d.pending_pos.iter().any(|p| p.el == *el))
-}
-
-/// 已登记的舞台节点（留牌期让位、旧位置迁移用）。
+/// 已登记的舞台节点（留牌期让位用）。
 pub(super) fn stage_el(key: StageKey) -> Option<HtmlElement> {
     DRAG.with_borrow(|d| d.stages[stage_index(key)].as_ref().map(|s| s.el.clone()))
 }
@@ -352,14 +345,6 @@ fn remember_size(el: &Element, key: &'static str, w: f64, h: f64, now: f64) {
             h,
             at: now,
         });
-    });
-}
-
-fn mark_migrated(key: &'static str) {
-    DRAG.with_borrow_mut(|d| {
-        if !d.migrated.contains(&key) {
-            d.migrated.push(key);
-        }
     });
 }
 
@@ -432,55 +417,13 @@ fn committed_height(h_touched: bool, offset_h: f64, prev_h: Option<f64>) -> f64 
     }
 }
 
-/// 元素此刻位置的「像素 + 锚点」（TS `anchoredPos`，D-7）：像素照写给旧构建（R2 双向），锚点给本版落位。
+/// 元素此刻位置的「像素 + 锚点」（TS `anchoredPos`，D-7）：落位按锚点，`x` / `y` 一并写入。
 fn anchored(px: Xy, width: f64, vw: f64, vh: f64, mode: AnchorMode) -> OverlayPixelPos {
     OverlayPixelPos {
         x: px.x,
         y: px.y,
         anchor: Some(overlay_anchor_from_pixel(px, width, vw, vh, mode)),
     }
-}
-
-/// 一条旧像素位置迁移任务（TS `LegacyPosJob`）：键、它落位的元素（没登记 = 本窗口没有这个宿主，不迁）、屏上实际宽、锚点口径。
-pub(super) struct LegacyJob<'a> {
-    pub(super) target: Target,
-    pub(super) el: Option<HtmlElement>,
-    pub(super) pos: &'a OverlayPixelPos,
-    pub(super) width: f64,
-    pub(super) mode: AnchorMode,
-}
-
-/// [`legacy_patch`] 的一项：`busy` = 正被拖着 / 刚提交还没回显（那一帧的设置还是旧的）。
-struct LegacyView<'a> {
-    key: &'static str,
-    pos: &'a OverlayPixelPos,
-    width: f64,
-    mode: AnchorMode,
-    busy: bool,
-}
-
-/// 旧版绝对像素 → 锚边 + 比例的一次性迁移（TS `migrateLegacyPositions` 的判定；单键判定在 `migrate_overlay_pixel_pos`）：
-/// 每键每会话至多一次；回写的对象里原 `x` / `y` 照留。
-fn legacy_patch(
-    jobs: &[LegacyView<'_>],
-    migrated: &mut Vec<&'static str>,
-    vw: f64,
-    vh: f64,
-) -> Vec<(&'static str, OverlayPixelPos)> {
-    let mut out = Vec::new();
-    for job in jobs {
-        if migrated.contains(&job.key) || job.busy {
-            continue;
-        }
-        let Some(next) =
-            migrate_overlay_pixel_pos(Some(job.pos), job.width, vw, vh, job.mode, VIEW_MARGIN)
-        else {
-            continue;
-        };
-        migrated.push(job.key);
-        out.push((job.key, next));
-    }
-    out
 }
 
 /* ───────────────────────── 设置写回 ───────────────────────── */
@@ -537,32 +480,6 @@ fn send_patch(patch: Map<String, Value>) {
         arm_expiry();
         touch_epoch();
     });
-}
-
-/// 旧位置迁移（落位引擎在客户区可信时每轮调一次）。
-pub(super) fn migrate_legacy(jobs: &[LegacyJob<'_>], vw: f64, vh: f64) {
-    let views: Vec<LegacyView<'_>> = jobs
-        .iter()
-        .filter_map(|j| {
-            let el: &Element = j.el.as_ref()?.as_ref();
-            Some(LegacyView {
-                key: j.target.setting_key(),
-                pos: j.pos,
-                width: j.width,
-                mode: j.mode,
-                busy: held_untracked(el) || has_pending_pos(el),
-            })
-        })
-        .collect();
-    let next = DRAG.with_borrow_mut(|d| legacy_patch(&views, &mut d.migrated, vw, vh));
-    if next.is_empty() {
-        return;
-    }
-    let mut patch = Map::new();
-    for (key, pos) in &next {
-        patch_insert(&mut patch, key, pos);
-    }
-    send_patch(patch);
 }
 
 /* ───────────────────────── 绑定 ───────────────────────── */
@@ -936,7 +853,7 @@ fn commit_drag() {
         );
         patch_insert(&mut patch, key, &ratio);
     } else {
-        // 像素位置键：像素 + 锚边比例一起写（D-7）；拖过的键不再参与旧像素迁移
+        // 像素位置键：像素 + 锚边比例一起写（D-7）
         let px = Xy {
             x: f64::from(op.el.offset_left()),
             y: f64::from(op.el.offset_top()),
@@ -950,7 +867,6 @@ fn commit_drag() {
             ow * layout::panel_scale()
         };
         let pos = anchored(px, width, vw, vh, mode);
-        mark_migrated(key);
         remember_pos(node, key, pos.clone(), now);
         patch_insert(&mut patch, key, &pos);
     }
@@ -985,7 +901,6 @@ fn commit_resize() {
     };
     let pos = anchored(px, w * layout::panel_scale(), vw, vh, AnchorMode::Edge);
     let node: &Element = op.el.as_ref();
-    mark_migrated(pos_key);
     remember_size(node, size_key, w, h, now);
     remember_pos(node, pos_key, pos.clone(), now);
     let mut patch = Map::new();
@@ -1079,65 +994,6 @@ mod tests {
                 }),
             }
         );
-    }
-
-    /// overlayFrameDom「D-7：旧像素位置迁移一次」：只有旧像素那一项要写；哨兵与已有锚点的不动；每键每会话至多一次。
-    #[test]
-    fn legacy_positions_migrate_once_per_key() {
-        let deck = OverlayPixelPos {
-            x: 1600.0,
-            y: 120.0,
-            anchor: None,
-        };
-        let opp = OverlayPixelPos {
-            x: -1.0,
-            y: -1.0,
-            anchor: None,
-        };
-        let bg = OverlayPixelPos {
-            x: 30.0,
-            y: 100.0,
-            anchor: Some(OverlayAnchor {
-                h: OverlayAnchorEdge::Left,
-                x: 0.01563,
-                y: 0.09259,
-            }),
-        };
-        let view = |key, pos, busy| LegacyView {
-            key,
-            pos,
-            width: 280.0,
-            mode: AnchorMode::Edge,
-            busy,
-        };
-        let jobs = [
-            view("overlayPosDeck", &deck, false),
-            view("overlayPosOpp", &opp, false),
-            view("overlayPosBg", &bg, false),
-        ];
-        let mut migrated = Vec::new();
-        let out = legacy_patch(&jobs, &mut migrated, 1920.0, 1080.0);
-        assert_eq!(
-            out,
-            vec![(
-                "overlayPosDeck",
-                OverlayPixelPos {
-                    x: 1600.0,
-                    y: 120.0,
-                    anchor: Some(OverlayAnchor {
-                        h: OverlayAnchorEdge::Right,
-                        x: 0.02083,
-                        y: 0.11111,
-                    }),
-                }
-            )]
-        );
-        assert!(legacy_patch(&jobs, &mut migrated, 1920.0, 1080.0).is_empty());
-        // 正被拖着 / 待回显的不迁，也不记账（下一轮还能迁）
-        let mut fresh = Vec::new();
-        let busy = [view("overlayPosDeck", &deck, true)];
-        assert!(legacy_patch(&busy, &mut fresh, 1920.0, 1080.0).is_empty());
-        assert!(fresh.is_empty());
     }
 
     #[test]

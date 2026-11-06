@@ -1,8 +1,8 @@
-//! 悬浮层面板落位引擎（WASM 批 4 O-00，w4-frame）：落位 / 缩放 / 自动高 / 正文 zoom 适配 / 旧位置迁移 /
-//! 留牌期让位 / 奥秘浮窗与卡组面板互避。
+//! 悬浮层面板落位引擎（WASM 批 4 O-00，w4-frame）：落位 / 缩放 / 自动高 / 正文 zoom 适配 / 留牌期让位 /
+//! 奥秘浮窗与卡组面板互避。
 //!
-//! TS 来源：`overlay.ts` 504–657（`yieldToMulligan` / `layoutPanels` / `placeSecretCands` / `positionsTrusted` /
-//! `legacyPosJobs`）、`applyFrameChrome` 里写面板根字号的四行（400–405），以及 `overlayFrame.ts` 172–373
+//! TS 来源：`overlay.ts` 504–657（`yieldToMulligan` / `layoutPanels` / `placeSecretCands`）、
+//! `applyFrameChrome` 里写面板根字号的四行（400–405），以及 `overlayFrame.ts` 172–373
 //! （`positionPanel` / `applySize` / `applyAutoMaxHeight` / `measureContentH` / `fitBodiesZoom` / `enqueueZoom` /
 //! `bindBodyLoadRefit`）。几何全部走 `overlay/geometry.rs`（w4-geom 平移的 `shared/overlay/geometry.ts`）。
 //!
@@ -29,14 +29,14 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, Event, HtmlElement};
 
 use super::ctx::{use_overlay, OverlayCtx, PanelName};
-use super::drag::{self, LegacyJob, StageKey, Target};
+use super::drag::{self, StageKey};
 use super::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, body_zoom_fit, body_zoom_needs_fix,
-    body_zoom_refit, clamp_overlay_panel_pos, counter_host_needs_refit, hand_markers_stage_rect,
-    measure_visible_span, mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale,
+    body_zoom_refit, clamp_overlay_panel_pos, counter_host_needs_refit, measure_visible_span,
+    mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale,
     overlay_panel_auto_max_height, overlay_panel_fixed_height, overlay_panel_top_avoiding,
     overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale, resolve_overlay_panel_pos,
-    secret_cands_placement, AnchorMode, MulliganRectsInput, PanelSide, Rect, SecretCandsInput, Xy,
+    secret_cands_placement, MulliganRectsInput, PanelSide, Rect, SecretCandsInput, Xy,
     ZoomKeyInput,
 };
 
@@ -46,7 +46,7 @@ use super::geometry::{
 const PANEL_W: f64 = 280.0;
 /// 面板最小高（TS `overlayPanelFixedHeight` / `overlayPanelAutoMaxHeight` 的 `minH`）。
 const PANEL_MIN_H: f64 = 160.0;
-/// 夹进视口留的可抓边（TS `clampOverlayPanelPos` / `arenaDraftStagePos` / `migrateOverlayPixelPos` 的 `margin`）。
+/// 夹进视口留的可抓边（TS `clampOverlayPanelPos` / `arenaDraftStagePos` 的 `margin`）。
 pub(super) const VIEW_MARGIN: f64 = 60.0;
 /// 面板上缘让位留的间距（TS `overlayPanelTopAvoiding` 的 `gap`）。
 const AVOID_GAP: f64 = 6.0;
@@ -493,13 +493,11 @@ fn hotkey_hidden(ctx: OverlayCtx, p: PanelName) -> bool {
 struct Geo {
     user_scale: f64,
     font_scale: f64,
-    preview: bool,
     pos_deck: OverlayPixelPos,
     pos_opp: OverlayPixelPos,
     pos_bg: OverlayPixelPos,
     pos_arena: OverlayPixelPos,
     pos_mulligan: OverlayPixelPos,
-    pos_ohm: OverlayPixelPos,
     size_deck: OverlaySize,
     size_opp: OverlaySize,
 }
@@ -509,13 +507,11 @@ impl Geo {
         Self {
             user_scale: s.overlay_scale,
             font_scale: s.overlay_font_scale,
-            preview: s.overlay_preview,
             pos_deck: s.overlay_pos_deck.clone(),
             pos_opp: s.overlay_pos_opp.clone(),
             pos_bg: s.overlay_pos_bg.clone(),
             pos_arena: s.overlay_pos_arena.clone(),
             pos_mulligan: s.overlay_pos_mulligan.clone(),
-            pos_ohm: s.overlay_pos_opp_hand_markers.clone(),
             size_deck: s.overlay_size_deck.clone(),
             size_opp: s.overlay_size_opp.clone(),
         }
@@ -586,11 +582,6 @@ fn height_rule(h: f64, top: f64, vh: f64, scale: f64) -> HeightRule {
     } else {
         HeightRule::Auto(overlay_panel_auto_max_height(top, vh, scale, PANEL_MIN_H))
     }
-}
-
-/// 客户区可信（D-7 迁移的前提，TS `positionsTrusted`）：对局中或预览中，且尺寸像样。
-fn positions_trusted(in_game: bool, preview: bool, vw: f64, vh: f64) -> bool {
-    (in_game || preview) && vw >= 400.0 && vh >= 300.0
 }
 
 /// 独立卡组 / 对手窗、或面板被拖成固定高度时才测正文缩放（TS `scheduleFitFromLoad` 的 explicitH 判定）。
@@ -702,7 +693,7 @@ fn layout_solo(solo: PanelName) {
     put(solo, Prop::Position, "static");
 }
 
-/// 全屏层（TS `layoutPanels` 的非 solo 分支 + 旧位置迁移 + `placeSecretCands`）。
+/// 全屏层（TS `layoutPanels` 的非 solo 分支 + `placeSecretCands`）。
 fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
     // UI-06：屏上实际宽 = 设置宽 × 实际缩放；带锚点的位置按它折算（D-7）
     let deck_w = overlay_panel_width(g.size_deck.w, PANEL_W) * env.scale;
@@ -738,14 +729,6 @@ fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
     apply_size(PanelName::Opp, &g.size_opp, opp.map(|o| o.y), env);
     put(PanelName::Deck, Prop::Transform, &transform);
     put(PanelName::Opp, Prop::Transform, &transform);
-    let in_game = ctx
-        .frame
-        .game
-        .try_with_untracked(|g| g.as_ref().is_some_and(|g| g.in_game))
-        .unwrap_or(false);
-    if positions_trusted(in_game, g.preview, env.vw, env.vh) {
-        migrate_legacy(g, env, [deck_w, opp_w, list_w]);
-    }
     place_secret_cands(ctx, g, env, deck);
 }
 
@@ -865,59 +848,6 @@ fn mulligan_avoid_rects(ctx: OverlayCtx, g: &Geo, env: &Env) -> Vec<Rect> {
         count,
         scale: overlay_stage_scale(g.font_scale, g.user_scale),
     })
-}
-
-/// 六个像素位置键各自的迁移口径（TS `legacyPosJobs`）：列表面板贴边、三类舞台相对居中缺省；本窗口没有这个宿主
-/// （面板 / 舞台没登记）的键不迁——落位与迁移必须是同一个元素。
-fn migrate_legacy(g: &Geo, env: &Env, [deck_w, opp_w, list_w]: [f64; 3]) {
-    let stage_w = arena_draft_stage_rect(env.vw, env.vh).width;
-    let ohm_w = hand_markers_stage_rect(env.vw, env.vh).width;
-    let jobs = [
-        LegacyJob {
-            target: Target::Panel(PanelName::Deck),
-            el: panel_el(PanelName::Deck),
-            pos: &g.pos_deck,
-            width: deck_w,
-            mode: AnchorMode::Edge,
-        },
-        LegacyJob {
-            target: Target::Panel(PanelName::Opp),
-            el: panel_el(PanelName::Opp),
-            pos: &g.pos_opp,
-            width: opp_w,
-            mode: AnchorMode::Edge,
-        },
-        LegacyJob {
-            target: Target::Panel(PanelName::Bg),
-            el: panel_el(PanelName::Bg),
-            pos: &g.pos_bg,
-            width: list_w,
-            mode: AnchorMode::Edge,
-        },
-        // 全屏层里 overlayPosArena 落的是三选一舞台（列表面板只在独立窗出现，独立窗不迁移）
-        LegacyJob {
-            target: Target::Stage(StageKey::Arena),
-            el: drag::stage_el(StageKey::Arena),
-            pos: &g.pos_arena,
-            width: stage_w,
-            mode: AnchorMode::Center,
-        },
-        LegacyJob {
-            target: Target::Stage(StageKey::Mulligan),
-            el: drag::stage_el(StageKey::Mulligan),
-            pos: &g.pos_mulligan,
-            width: stage_w,
-            mode: AnchorMode::Center,
-        },
-        LegacyJob {
-            target: Target::Stage(StageKey::OppHandMarkers),
-            el: drag::stage_el(StageKey::OppHandMarkers),
-            pos: &g.pos_ohm,
-            width: ohm_w,
-            mode: AnchorMode::Center,
-        },
-    ];
-    drag::migrate_legacy(&jobs, env.vw, env.vh);
 }
 
 /// 奥秘候选浮窗与我方面板互避（TS `placeSecretCands`，IR2-F-03）：浮窗在显示时按 `secret_cands_placement` 写
@@ -1304,10 +1234,6 @@ mod tests {
         // 1280×720（自动基准 0.8 → 屏上宽 224）：仍贴右、离右缘约 19px，上缘按比例 73px
         let p = place_xy(&input(&saved, origin, 224.0, 1280.0, 720.0));
         assert_eq!((p.x, p.y), (1037.0, 73.0));
-        // 对照：同一个旧像素值在 1280 宽上被夹到 1220
-        let legacy = pos(1612.0, 110.0);
-        let p = place_xy(&input(&legacy, origin, 224.0, 1280.0, 720.0));
-        assert_eq!(p.x, 1220.0);
     }
 
     /// overlayFrameDom「IR2-F-14」前半：没拖过的面板（{-1,-1}）落在缺省位置。
@@ -1326,7 +1252,15 @@ mod tests {
         ));
         assert_eq!((p.x, p.y), (1634.0, 108.0));
         // 拖动 / 回显后的设置值照常生效（overlayFrameDom 首条末尾）
-        let saved = pos(50.0, 60.0);
+        let saved = OverlayPixelPos {
+            x: 50.0,
+            y: 60.0,
+            anchor: Some(OverlayAnchor {
+                h: OverlayAnchorEdge::Left,
+                x: 50.0 / 1920.0,
+                y: 60.0 / 1080.0,
+            }),
+        };
         let p = place_xy(&input(&saved, Xy { x: 0.0, y: 0.0 }, 280.0, 1920.0, 1080.0));
         assert_eq!((p.x, p.y), (50.0, 60.0));
     }
@@ -1381,18 +1315,16 @@ mod tests {
             w: 200.0,
             h: 100.0,
         }];
-        let manual = [
-            pos(100.0, 100.0),
-            OverlayPixelPos {
-                x: -1.0,
-                y: -1.0,
-                anchor: Some(OverlayAnchor {
-                    h: OverlayAnchorEdge::Left,
-                    x: 100.0 / 1920.0,
-                    y: 100.0 / 1080.0,
-                }),
-            },
-        ];
+        let anchor = OverlayAnchor {
+            h: OverlayAnchorEdge::Left,
+            x: 100.0 / 1920.0,
+            y: 100.0 / 1080.0,
+        };
+        let manual = [(100.0, 100.0), (-1.0, -1.0)].map(|(x, y)| OverlayPixelPos {
+            x,
+            y,
+            anchor: Some(anchor.clone()),
+        });
         for saved in manual {
             let mut i = input(&saved, Xy::default(), 280.0, 1920.0, 1080.0);
             i.avoid = &rects;
@@ -1487,15 +1419,6 @@ mod tests {
             height_rule(0.0, 900.0, 1080.0, 1.0),
             HeightRule::Auto(174.0)
         );
-    }
-
-    #[test]
-    fn trusted_client_area_for_migration() {
-        assert!(positions_trusted(true, false, 1920.0, 1080.0));
-        assert!(positions_trusted(false, true, 400.0, 300.0));
-        assert!(!positions_trusted(false, false, 1920.0, 1080.0));
-        assert!(!positions_trusted(true, false, 399.0, 1080.0));
-        assert!(!positions_trusted(true, false, 1920.0, 299.0));
     }
 
     #[test]

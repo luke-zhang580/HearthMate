@@ -67,7 +67,7 @@ pub enum SettingKind {
     Bool,
     Num,
     Str,
-    /// 像素坐标（任意有限数）
+    /// 悬浮层像素位置：带合法 `anchor`，或两轴都是 −1 的哨兵
     PosPx,
     /// 屏幕比例：只接受 0≤x,y≤1 或哨兵 (-1,-1)
     PosRatio,
@@ -286,10 +286,8 @@ fn finite_num(v: Option<&Value>) -> Option<f64> {
     (n.is_finite() && n.abs() <= MAX_SETTING_NUM).then_some(n)
 }
 
-/// 像素位置（`OverlayPixelPos`）的净化：`x` / `y` 任意有限数（含哨兵 −1）。
-///
-/// 可选的 `anchor`（WP-3A · D-7，锚边 + 比例）合法才保留；非法只丢 `anchor`、不丢整项——
-/// 同一对象里的像素 `x` / `y` 仍是旧构建读得懂的位置，渲染层没有锚点时照旧按像素落位（R2）。
+/// 像素位置（`OverlayPixelPos`）的净化：`x` / `y` 须是有限数，且带合法的 `anchor`（WP-3A · D-7，锚边 + 比例），
+/// 或两轴都是 −1 的哨兵（用缺省落位）；不满足的整项非法。
 fn sanitize_pixel_pos(value: &Value) -> Option<Value> {
     let x = finite_num(value.get("x"))?;
     let y = finite_num(value.get("y"))?;
@@ -297,8 +295,10 @@ fn sanitize_pixel_pos(value: &Value) -> Option<Value> {
         "x": setting_num_value(x),
         "y": setting_num_value(y),
     });
-    if let Some(anchor) = value.get("anchor").and_then(sanitize_overlay_anchor) {
-        out["anchor"] = anchor;
+    match value.get("anchor").and_then(sanitize_overlay_anchor) {
+        Some(anchor) => out["anchor"] = anchor,
+        None if x == -1.0 && y == -1.0 => {}
+        None => return None,
     }
     Some(out)
 }
@@ -1237,7 +1237,7 @@ mod tests {
     #[test]
     fn geometry_components_persist_as_integers() {
         let patch = super::sanitize_settings_patch(&serde_json::json!({
-            "overlayPosDeck": { "x": 12.0, "y": 340.0 },
+            "overlayPosDeck": { "x": 12.0, "y": 340.0, "anchor": { "h": "left", "x": 0.0, "y": 0.31481 } },
             "overlaySizeDeck": { "w": 1280.0, "h": 800.0 },
             "extraWinDeckBounds": { "x": 1.0, "y": 2.0, "w": 300.0, "h": 400.0 },
             "overlayPosStreamerMask": { "x": -1.0, "y": -1.0 },
@@ -1246,6 +1246,7 @@ mod tests {
             serde_json::to_string(&serde_json::Value::Object(patch.clone())).expect("序列化");
         assert!(!text.contains(".0"), "几何分量不许出现浮点尾巴：{text}");
         assert!(patch["overlayPosDeck"]["x"].is_i64(), "{patch:?}");
+        assert!(patch["overlayPosDeck"]["anchor"]["x"].is_i64(), "{patch:?}");
         assert!(patch["overlaySizeDeck"]["w"].is_i64(), "{patch:?}");
         assert!(patch["extraWinDeckBounds"]["h"].is_i64(), "{patch:?}");
         assert_eq!(
@@ -1265,48 +1266,74 @@ mod tests {
         assert_eq!(edge["y"], serde_json::json!(1));
     }
 
-    /// WP-3A（D-7）：像素位置上的 `anchor`（锚边 + 比例）合法才保留，非法只丢它不丢整项。
+    /// WP-3A（D-7）：带合法 `anchor`（锚边 + 比例）的像素位置原样留下；两轴 −1 的哨兵照收。
     #[test]
-    fn pixel_pos_keeps_a_valid_anchor_and_drops_a_bad_one() {
+    fn pixel_pos_keeps_a_valid_anchor_or_the_sentinel() {
         let clean = super::sanitize_settings_patch(&serde_json::json!({
             "overlayPosDeck": { "x": 1612.0, "y": 110, "anchor": { "h": "right", "x": 0.01458, "y": 0.10185 } },
-            "overlayPosOpp": { "x": 28, "y": 110, "anchor": { "h": "left", "x": 1.5, "y": 0.1 } },
             "overlayPosMulligan": { "x": 300, "y": 40, "anchor": { "h": "center", "x": -0.25, "y": 0.0 } },
-            "overlayPosBg": { "x": 28, "y": 110, "anchor": { "h": "top", "x": 0.1, "y": 0.1 } },
-            "overlayPosArena": { "x": 5, "y": 6, "anchor": "right" },
-            "overlayPosOppHandMarkers": { "x": 5, "y": 6, "anchor": { "h": "center", "x": 3, "y": 0 } },
+            "overlayPosOpp": { "x": -1, "y": -1, "anchor": { "h": "left", "x": 0.05, "y": 0.1 } },
+            "overlayPosBg": { "x": -1.0, "y": -1.0 },
+            "overlayPosArena": { "x": -1, "y": -1, "anchor": { "h": "top", "x": 0.1, "y": 0.1 } },
         }));
         assert_eq!(
             clean["overlayPosDeck"],
             serde_json::json!({ "x": 1612, "y": 110, "anchor": { "h": "right", "x": 0.01458, "y": 0.10185 } })
         );
-        // 越界 / 未知锚边 / 形状不对：丢 anchor，像素位置原样保留（旧构建与迁移都靠它）
-        for key in [
-            "overlayPosOpp",
-            "overlayPosBg",
-            "overlayPosArena",
-            "overlayPosOppHandMarkers",
-        ] {
-            assert!(
-                clean[key].get("anchor").is_none(),
-                "{key} 的非法 anchor 没被丢掉"
-            );
-            assert!(clean[key]["x"].is_i64(), "{key} 的像素位置丢了");
-        }
         // center 允许负偏移；整值落成整数
         assert_eq!(
             clean["overlayPosMulligan"]["anchor"],
             serde_json::json!({ "h": "center", "x": -0.25, "y": 0 })
         );
         assert!(clean["overlayPosMulligan"]["anchor"]["y"].is_i64());
-        // 没有 anchor 的旧形状照旧通过（R2：读老文件）
-        let legacy = super::sanitize_stored_settings(&serde_json::json!({
-            "overlayPosDeck": { "x": 900, "y": 120 },
-        }));
+        // 锚点合法时 x / y 是不是哨兵都照留
         assert_eq!(
-            legacy["overlayPosDeck"],
-            serde_json::json!({ "x": 900, "y": 120 })
+            clean["overlayPosOpp"],
+            serde_json::json!({ "x": -1, "y": -1, "anchor": { "h": "left", "x": 0.05, "y": 0.1 } })
         );
+        // 两轴哨兵（复位 / 出厂值）照收，附带的坏锚点丢掉
+        for key in ["overlayPosBg", "overlayPosArena"] {
+            assert_eq!(clean[key], serde_json::json!({ "x": -1, "y": -1 }), "{key}");
+        }
+    }
+
+    /// E-Q6：没有合法锚点的像素位置（D-7 之前只存像素、锚点越界 / 未知锚边 / 形状不对、单轴哨兵）整项非法——
+    /// 读盘时丢掉该键、回落出厂哨兵（落位用缺省），IPC 写入时不落。
+    #[test]
+    fn pixel_pos_without_a_valid_anchor_falls_back_to_the_sentinel() {
+        let bad = serde_json::json!({
+            "overlayPosDeck": { "x": 900, "y": 120 },
+            "overlayPosOpp": { "x": 28, "y": 110, "anchor": { "h": "left", "x": 1.5, "y": 0.1 } },
+            "overlayPosBg": { "x": 28, "y": 110, "anchor": { "h": "top", "x": 0.1, "y": 0.1 } },
+            "overlayPosArena": { "x": 5, "y": 6, "anchor": "right" },
+            "overlayPosOppHandMarkers": { "x": 5, "y": 6, "anchor": { "h": "center", "x": 3, "y": 0 } },
+            "overlayPosMulligan": { "x": -1, "y": 40 },
+        });
+        let stored = super::sanitize_stored_settings(&bad);
+        assert!(stored.is_empty(), "{stored:?}");
+        let patch = super::sanitize_settings_patch(&bad);
+        assert!(patch.is_empty(), "{patch:?}");
+        let mut merged = super::default_settings_map();
+        merged.extend(stored);
+        for key in bad.as_object().expect("夹具").keys() {
+            let pos = &merged[key.as_str()];
+            assert_eq!(
+                (pos["x"].as_f64(), pos["y"].as_f64()),
+                (Some(-1.0), Some(-1.0)),
+                "{key} 没回落出厂哨兵：{pos}"
+            );
+            assert!(pos.get("anchor").is_none(), "{key}：{pos}");
+            assert_eq!(
+                super::sanitize_pixel_pos(pos).as_ref(),
+                Some(&serde_json::json!({ "x": -1, "y": -1 })),
+                "{key} 的出厂值本身要合法"
+            );
+        }
+        // 锚点合法但缺 x / y：同样非法
+        let no_xy = super::sanitize_settings_patch(&serde_json::json!({
+            "overlayPosDeck": { "anchor": { "h": "right", "x": 0.01458, "y": 0.10185 } },
+        }));
+        assert!(no_xy.is_empty(), "{no_xy:?}");
     }
 
     fn patch(v: Value) -> Map<String, Value> {
@@ -1437,8 +1464,13 @@ mod tests {
 
     #[test]
     fn positions_and_bounds_keep_only_expected_fields() {
-        let p = patch(json!({"overlayPosDeck": {"x": 5, "y": 6, "evil": 7}}));
-        assert_eq!(p["overlayPosDeck"], json!({"x": 5, "y": 6}));
+        let p = patch(json!({"overlayPosDeck": {
+            "x": 5, "y": 6, "evil": 7, "anchor": {"h": "left", "x": 0, "y": 0, "evil": 8}
+        }}));
+        assert_eq!(
+            p["overlayPosDeck"],
+            json!({"x": 5, "y": 6, "anchor": {"h": "left", "x": 0, "y": 0}})
+        );
         let b = patch(json!({"extraWinBgBounds": {"x":1,"y":2,"w":3,"h":4}}));
         assert_eq!(b["extraWinBgBounds"], json!({"x":1,"y":2,"w":3,"h":4}));
         // 缺一个字段就整体丢弃
@@ -1755,14 +1787,15 @@ mod tests {
 
     #[test]
     fn geometry_only_detection() {
+        let pos = json!({"x":1,"y":2,"anchor":{"h":"left","x":0,"y":0}});
         assert!(settings_patch_is_geometry_only(&patch(
-            json!({"overlayPosDeck":{"x":1,"y":2}})
+            json!({"overlayPosDeck": pos})
         )));
         assert!(settings_patch_is_geometry_only(&patch(json!({
             "overlaySizeDeck":{"w":1,"h":2}, "extraWinArenaBounds":{"x":0,"y":0,"w":1,"h":1}
         }))));
         assert!(!settings_patch_is_geometry_only(&patch(json!({
-            "overlayPosDeck":{"x":1,"y":2}, "lang":"en-US"
+            "overlayPosDeck": pos, "lang":"en-US"
         }))));
         assert!(
             !settings_patch_is_geometry_only(&Map::new()),

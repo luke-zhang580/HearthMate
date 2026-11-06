@@ -1178,6 +1178,11 @@ mod tests {
         sanitize_settings_patch(&v)
     }
 
+    /// 当前格式的像素位置：拖动 / 拉伸提交写的「像素 + 锚点」。
+    fn anchored_pos(x: i64, y: i64) -> Value {
+        json!({ "x": x, "y": y, "anchor": { "h": "left", "x": 0.25, "y": 0.5 } })
+    }
+
     /// A10 白名单：凭据只有一个构造点（安全不变量，按整个 crate 扫描、不写死文件名；§3.1 建议日后挪 xtask / clippy `disallowed-methods`）。
     /// IR2-J-17：`keyring::Entry` 在 hm-app 里只有一个构造点（`secrets::KeyringStore`），
     /// 设置那一侧委托过去；两侧服务名同源。（原「Target Name 注释写对形态」的注释文本锁 A10 已删。）
@@ -1219,9 +1224,9 @@ mod tests {
     }
 
     /// WP-3A（D-7）：带锚点的位置经 IPC 写入 → 落盘 → 重启读回，`typed()` 拿得到同一个锚点；
-    /// 老文件（只有像素）读回 `anchor: None`，落盘体不凭空多出 `anchor`。
+    /// E-Q6：只有像素、没有锚点的位置读盘时整项非法，回落出厂哨兵，下次落盘写的也是哨兵。
     #[test]
-    fn anchored_pos_survives_restart_and_legacy_pos_stays_pixel_only() {
+    fn anchored_pos_survives_restart_and_pixel_only_pos_falls_back_to_sentinel() {
         use hm_core::types::{OverlayAnchor, OverlayAnchorEdge};
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("settings.json");
@@ -1244,14 +1249,13 @@ mod tests {
         };
         let mut store = load();
         let typed = store.typed();
-        assert_eq!(
-            (typed.overlay_pos_deck.x, typed.overlay_pos_deck.y),
-            (1500.0, 200.0)
-        );
-        assert_eq!(
-            typed.overlay_pos_deck.anchor, None,
-            "老文件只有像素：读回不带锚点"
-        );
+        for pos in [&typed.overlay_pos_deck, &typed.overlay_pos_opp] {
+            assert_eq!(
+                (pos.x, pos.y, pos.anchor.as_ref()),
+                (-1.0, -1.0, None),
+                "只有像素：回落出厂哨兵"
+            );
+        }
         let patch = super::sanitize_settings_patch(&serde_json::json!({
             "overlayPosDeck": { "x": 1500, "y": 200, "anchor": { "h": "right", "x": 0.0729, "y": 0.18519 } },
         }));
@@ -1273,13 +1277,11 @@ mod tests {
         let on_disk: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&file).expect("读回"))
                 .expect("合法 JSON");
-        assert!(
-            on_disk["overlayPosOpp"].get("anchor").is_none(),
-            "没迁移的键不凭空多出 anchor"
-        );
+        let opp = &on_disk["overlayPosOpp"];
         assert_eq!(
-            on_disk["overlayPosOpp"],
-            serde_json::json!({ "x": 40, "y": 90 })
+            (opp["x"].as_f64(), opp["y"].as_f64(), opp.get("anchor")),
+            (Some(-1.0), Some(-1.0), None),
+            "只有像素的旧值不再写回：{opp}"
         );
     }
 
@@ -2153,8 +2155,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut s = store_in(dir.path());
         let before = std::fs::read_to_string(dir.path().join("settings.json")).expect("读");
-        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 3, "y": 4}})));
-        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 9, "y": 9}})));
+        s.set_deferred(&patch(json!({"overlayPosDeck": anchored_pos(3, 4)})));
+        s.set_deferred(&patch(json!({"overlayPosDeck": anchored_pos(9, 9)})));
         assert!(s.deferred_pending());
         assert_eq!(
             std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
@@ -2168,16 +2170,16 @@ mod tests {
         )
         .expect("合法 JSON");
         // 整值落成整数（与 TS 的 settings.json 逐字节兼容）
-        assert_eq!(v["overlayPosDeck"], json!({"x": 9, "y": 9}));
+        assert_eq!(v["overlayPosDeck"], anchored_pos(9, 9));
         // 显式 set 会先把待写的合并进去：拖完面板立刻改语言，两个都要在
-        s.set_deferred(&patch(json!({"overlayPosOpp": {"x": 1, "y": 1}})));
+        s.set_deferred(&patch(json!({"overlayPosOpp": anchored_pos(1, 1)})));
         s.set(&patch(json!({"lang": "en-US"}))).expect("写盘");
         let v: Value = serde_json::from_str(
             &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
         )
         .expect("合法 JSON");
         assert_eq!(v["lang"], json!("en-US"));
-        assert_eq!(v["overlayPosOpp"], json!({"x": 1, "y": 1}));
+        assert_eq!(v["overlayPosOpp"], anchored_pos(1, 1));
     }
 
     /// B4-17：几何合并写失败要记时刻（状态页不再显示 ts=0），下一次成功要清掉错误——
@@ -2189,7 +2191,7 @@ mod tests {
         let file = dir.path().join("settings.json");
         std::fs::remove_file(&file).expect("删");
         std::fs::create_dir(&file).expect("占位目录：rename 必失败");
-        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 3, "y": 4}})));
+        s.set_deferred(&patch(json!({"overlayPosDeck": anchored_pos(3, 4)})));
         s.flush_at(42);
         let issue = s
             .issues()
@@ -2198,7 +2200,7 @@ mod tests {
             .expect("记落盘失败");
         assert_eq!(issue.ts, 42);
         std::fs::remove_dir(&file).expect("移除占位");
-        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 5, "y": 6}})));
+        s.set_deferred(&patch(json!({"overlayPosDeck": anchored_pos(5, 6)})));
         s.flush_at(43);
         assert!(
             s.issues().iter().all(|i| i.kind != "persist-failed"),
@@ -2214,7 +2216,7 @@ mod tests {
         let file = dir.path().join("settings.json");
         std::fs::remove_file(&file).expect("移除旧文件");
         std::fs::create_dir(&file).expect("占位目录使原子替换失败");
-        let geometry = json!({"x": 31, "y": 47});
+        let geometry = anchored_pos(31, 47);
         s.set_deferred(&patch(json!({"overlayPosDeck": geometry})));
         s.flush_at(42);
         assert!(s.deferred_pending(), "失败的几何仍须由下一次 Flush 重试");
@@ -2360,7 +2362,7 @@ mod tests {
         s.set(&patch(json!({"showGrave": false}))).expect("写盘");
         assert_eq!(writes.load(SeqCst), 0, "非密钥补丁重写了凭据");
         // 几何合并写的 flush 同理
-        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 3, "y": 4}})));
+        s.set_deferred(&patch(json!({"overlayPosDeck": anchored_pos(3, 4)})));
         s.flush();
         assert_eq!(writes.load(SeqCst), 0, "几何 flush 重写了凭据");
 

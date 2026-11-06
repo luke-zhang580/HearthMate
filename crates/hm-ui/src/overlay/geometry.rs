@@ -189,7 +189,7 @@ pub(crate) fn overlay_pixel_from_anchor(
 }
 
 /// 面板本帧的落位输入（D-7）：有合法锚点就折算成像素（不小于 0——负数在 [`clamp_overlay_panel_pos`] 里
-/// 是「用缺省」的哨兵），否则原样交回旧像素 / 哨兵。
+/// 是「用缺省」的哨兵），否则原样交回 `x` / `y`——宿主只放行带合法锚点的位置或两轴 −1 的哨兵。
 pub(crate) fn resolve_overlay_panel_pos(
     pos: &OverlayPixelPos,
     width: f64,
@@ -206,38 +206,6 @@ pub(crate) fn resolve_overlay_panel_pos(
             }
         }
     }
-}
-
-/// 旧版绝对像素位置的迁移（D-7）：返回要回写的值（原 `x` / `y` 原样留给旧构建 + 算出的锚点），不需要迁移时 `None`。
-///
-/// - 已有合法锚点、两轴都是哨兵（用缺省）、只有一轴是哨兵 → `None`；
-/// - 旧值按**当前客户区**解读，先按渲染口径夹进视口（留 `margin` 可抓）再记锚点——迁移前后不跳。
-pub(crate) fn migrate_overlay_pixel_pos(
-    pos: Option<&OverlayPixelPos>,
-    width: f64,
-    inner_w: f64,
-    inner_h: f64,
-    mode: AnchorMode,
-    margin: f64,
-) -> Option<OverlayPixelPos> {
-    let pos = pos?;
-    if valid_anchor_of(pos).is_some() {
-        return None;
-    }
-    if !pos.x.is_finite() || !pos.y.is_finite() || pos.x < 0.0 || pos.y < 0.0 {
-        return None;
-    }
-    let shown = Xy {
-        x: clamp_range(pos.x, 0.0, mx(0.0, inner_w - margin)),
-        y: clamp_range(pos.y, 0.0, mx(0.0, inner_h - margin)),
-    };
-    Some(OverlayPixelPos {
-        x: pos.x,
-        y: pos.y,
-        anchor: Some(overlay_anchor_from_pixel(
-            shown, width, inner_w, inner_h, mode,
-        )),
-    })
 }
 
 /* ───────────────────────── UI-02 / UX-1：默认落位与避让带 ───────────────────────── */
@@ -625,7 +593,8 @@ pub(crate) fn arena_draft_stage_rect(inner_w: f64, inner_h: f64) -> StageRect {
 }
 
 /// 评分舞台落位（P2-30 / D-7）：带合法锚点按锚点折算（舞台类是 `Center`），夹进视口内至少留 `margin` 可抓；
-/// 否则坐标 < 0 的哨兵走 `rect` 的居中默认值，用户拖过则夹进视口。三类舞台（三选一 / 留牌 / 对手手牌标记）共用。
+/// 否则按 `x` / `y`：坐标 < 0 的哨兵走 `rect` 的居中默认值，其余夹进视口——宿主只放行带合法锚点的位置或两轴 −1
+/// 的哨兵。三类舞台（三选一 / 留牌 / 对手手牌标记）共用。
 pub(crate) fn arena_draft_stage_pos(
     pos: Option<&OverlayPixelPos>,
     rect: &StageRect,
@@ -1262,27 +1231,22 @@ mod tests {
             assert!(!valid_overlay_anchor(&bad), "{bad:?}");
         }
         assert!(valid_overlay_anchor(&anchor(Center, -0.5, 0.2)));
-        // 没有锚点：旧像素 / 哨兵原样交回
+        // 没有锚点（哨兵）原样交回，由 clamp_overlay_panel_pos 换成缺省落位
         near_xy(
             resolve_overlay_panel_pos(&pos(-1.0, -1.0), 280.0, 1920.0, 1080.0),
             -1.0,
             -1.0,
         );
-        near_xy(
-            resolve_overlay_panel_pos(&pos(40.0, 50.0), 280.0, 1920.0, 1080.0),
-            40.0,
-            50.0,
-        );
         // 坏锚点同没有锚点
         let bad_pos = OverlayPixelPos {
-            x: 7.0,
-            y: 8.0,
+            x: -1.0,
+            y: -1.0,
             anchor: Some(anchor(Left, 1.2, 0.1)),
         };
         near_xy(
             resolve_overlay_panel_pos(&bad_pos, 280.0, 1920.0, 1080.0),
-            7.0,
-            8.0,
+            -1.0,
+            -1.0,
         );
         // 面板比贴右的空间还宽：折算出负数也夹到 0，不落回缺省位置
         let too_wide = OverlayPixelPos {
@@ -1295,89 +1259,6 @@ mod tests {
             0.0,
             80.0,
         );
-    }
-
-    // D-7 迁移：旧像素按当前客户区解读、先夹进视口再记锚点，原 x / y 照留给旧构建
-    #[test]
-    fn d7_migrate_pixel_pos() {
-        use OverlayAnchorEdge::{Center, Left, Right};
-        let m = migrate_overlay_pixel_pos(
-            Some(&pos(1600.0, 120.0)),
-            280.0,
-            1920.0,
-            1080.0,
-            AnchorMode::Edge,
-            60.0,
-        )
-        .expect("迁移");
-        near(m.x, 1600.0);
-        near(m.y, 120.0);
-        near_anchor(m.anchor.as_ref().expect("锚点"), Right, 0.02083, 0.11111);
-        // 在更大的屏上存的、现在已跑出右下角：按此刻看到的（夹过的）位置记锚点
-        let off = migrate_overlay_pixel_pos(
-            Some(&pos(2400.0, 1300.0)),
-            280.0,
-            1920.0,
-            1080.0,
-            AnchorMode::Edge,
-            60.0,
-        )
-        .expect("迁移");
-        near(off.x, 2400.0);
-        let a = off.anchor.expect("锚点");
-        near_anchor(&a, Right, 0.0, 0.94444);
-        near_xy(
-            overlay_pixel_from_anchor(&a, 280.0, 1920.0, 1080.0),
-            1640.0,
-            1020.0,
-        );
-        // 不需要迁移：没有值 / 两轴哨兵 / 一轴哨兵 / 已有锚点
-        assert_eq!(
-            migrate_overlay_pixel_pos(None, 280.0, 1920.0, 1080.0, AnchorMode::Edge, 60.0),
-            None
-        );
-        assert_eq!(
-            migrate_overlay_pixel_pos(
-                Some(&pos(-1.0, -1.0)),
-                280.0,
-                1920.0,
-                1080.0,
-                AnchorMode::Edge,
-                60.0
-            ),
-            None
-        );
-        assert_eq!(
-            migrate_overlay_pixel_pos(
-                Some(&pos(300.0, -1.0)),
-                280.0,
-                1920.0,
-                1080.0,
-                AnchorMode::Edge,
-                60.0
-            ),
-            None
-        );
-        let has = OverlayPixelPos {
-            x: 300.0,
-            y: 40.0,
-            anchor: Some(anchor(Left, 0.15625, 0.03704)),
-        };
-        assert_eq!(
-            migrate_overlay_pixel_pos(Some(&has), 280.0, 1920.0, 1080.0, AnchorMode::Edge, 60.0),
-            None
-        );
-        // 舞台类按 center 口径迁移
-        let stage = migrate_overlay_pixel_pos(
-            Some(&pos(300.0, 0.0)),
-            1512.0,
-            1920.0,
-            1080.0,
-            AnchorMode::Center,
-            60.0,
-        )
-        .expect("迁移");
-        near_anchor(stage.anchor.as_ref().expect("锚点"), Center, 0.08889, 0.0);
     }
 
     // UX-1：避让区按 4:3 牌桌区与客户区高取，五块、落在客户区内
@@ -1804,7 +1685,7 @@ mod tests {
                 default_y: 0.0
             }
         );
-        // 哨兵走默认；拖过的夹进视口留 60px
+        // 没有锚点：哨兵走默认，其余按 x / y 夹进视口留 60px
         near_xy(
             arena_draft_stage_pos(None, &r, 1920.0, 1080.0, 60.0),
             204.0,
