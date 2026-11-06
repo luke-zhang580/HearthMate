@@ -236,8 +236,13 @@ impl Tracker {
                 }
             }
         }
-        // WP-4A（F1-03）：结算写入对手原型——只对构筑 PvP，判定与历史离线回填同一个纯函数
-        if !self.bg.bg_mode && crate::game_type::is_archetype_eligible(rec.game_type.as_deref()) {
+        // WP-4A（F1-03）：结算写入对手原型——只对标准赛制的构筑 PvP，与悬浮层实时显示同一个判定
+        if !self.bg.bg_mode
+            && crate::game_type::archetype_names_apply(
+                rec.game_type.as_deref(),
+                rec.format_type.as_deref(),
+            )
+        {
             if let Some(db) = self.archetypes.as_ref() {
                 let played: Vec<String> = self.cs.opp_played.keys().cloned().collect();
                 rec.opp_archetype = db.classify_for_record(rec.opp_class.as_deref(), &played);
@@ -334,6 +339,7 @@ mod archetype_record_tests {
         let calls = Arc::clone(&db.calls);
         let mut t = Tracker::new(Box::new(MapCardsDb::default())).with_archetypes(Box::new(db));
         t.cs.meta.game_type = Some(game_type.into());
+        t.cs.meta.format_type = Some("FT_STANDARD".into());
         for id in played {
             t.cs.opp_played.insert((*id).to_string(), 1);
         }
@@ -385,6 +391,24 @@ mod archetype_record_tests {
             assert!(
                 calls.lock().map(|c| c.is_empty()).unwrap_or(false),
                 "{gt} 不进判定"
+            );
+        }
+    }
+
+    #[test]
+    fn non_standard_formats_are_not_classified() {
+        for ft in [Some("FT_WILD"), Some("FT_TWIST"), None] {
+            let (mut t, calls) = tracker("GT_RANKED", &["A", "B"]);
+            t.cs.meta.format_type = ft.map(str::to_owned);
+            assert_eq!(
+                t.build_match_record("WON", 9, Some(1), Some(60))
+                    .opp_archetype,
+                None,
+                "{ft:?}"
+            );
+            assert!(
+                calls.lock().map(|c| c.is_empty()).unwrap_or(false),
+                "{ft:?} 不进判定"
             );
         }
     }

@@ -25,14 +25,18 @@ fn db() -> ArchetypeDb {
             "name": { "zh": "快攻猎", "en": "Face Hunter" },
             "cloudId": 815,
             "coreCards": ["A", "B", "C", "D"],
-            "minMatches": 2
+            "minMatches": 2,
+            "evidencePatch": "36.6",
+            "signatureCards": ["A", "B", "C", "D"]
         },
         {
             "id": "mage-x",
             "klass": "MAGE",
             "name": { "zh": "法", "en": "Mage" },
             "coreCards": ["M1", "M2", "M3"],
-            "minMatches": 2
+            "minMatches": 2,
+            "evidencePatch": "36.6",
+            "signatureCards": ["M1", "M2", "M3"]
         }
     ] })]);
     db

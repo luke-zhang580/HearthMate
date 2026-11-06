@@ -125,7 +125,8 @@ impl Stores {
 
     /// 历史战绩离线回填对手原型（**只补缺**，见 `MatchStore::backfill_opp_archetypes`）；返回补了几条。
     ///
-    /// 启动后在后台跑一次，原型库换新后再跑一次。失败只记日志：下次再跑时从头补（已补的不会重复处理）。
+    /// 不在启动时自动跑：战绩里没有补丁号，旧对局拿当前原型库去判可能叫错名字。
+    /// 失败只记日志：下次再跑时从头补（已补的不会重复处理）。
     pub fn backfill_opp_archetypes(&self) -> usize {
         let db = ArchetypeDb::clone(&self.archetypes.read());
         if db.is_empty() {
@@ -235,9 +236,17 @@ pub fn archetype_lang(lang: &str) -> &'static str {
 pub fn spawn_archetype_backfill(stores: Arc<Stores>) {
     tauri::async_runtime::spawn_blocking(move || {
         let _ = stores.backfill_match_classes();
-        let _ = stores.backfill_opp_archetypes();
         let _ = stores.refresh_archetype_history();
     });
+}
+
+/// 当前构筑补丁（云统计拉到的上游版本串）；没有时原型判定一律不叫名字。
+fn current_patch(stores: &Stores) -> Option<String> {
+    stores
+        .cloud_snapshot()
+        .state
+        .upstream_constructed_patch
+        .clone()
 }
 
 /* ───────────────────────── Tracker 桥用的判定 ───────────────────────── */
@@ -248,9 +257,8 @@ pub(super) fn classify_for_record(
     klass: Option<&str>,
     played: &[String],
 ) -> Option<hm_core::types::MatchOppArchetype> {
-    stores
-        .with_archetypes(|db| classify_opp_archetype(db, klass, played))
-        .into_record()
+    let patch = current_patch(stores);
+    stores.with_archetypes(|db| classify_opp_archetype(db, klass, played, patch.as_deref()))
 }
 
 /// 实时匹配 + 逐张推测（[`super::ArchetypeBridge`] 的 `match_archetype`）。
@@ -260,8 +268,9 @@ pub(super) fn match_with_guess(
     played: &[String],
     lang: &str,
 ) -> Option<hm_core::tracker::ArchetypeHit> {
+    let patch = current_patch(stores);
     let (hit, prediction) = stores.with_archetypes(|db| {
-        let hit = db.match_archetype(klass, played, lang)?;
+        let hit = db.match_archetype(klass, played, lang, patch.as_deref())?;
         let prediction = db.predict_cards(&hit.id, played);
         Some((hit, prediction))
     })?;
@@ -279,13 +288,12 @@ pub(super) fn match_with_guess(
             i64::from(p.history_games),
         )
     });
-    // hm-data 的 `confidence` 是必给的 `f64`，hm-core 侧是 `Option<f64>`
-    // （TS `oppVM` 里 `confidence` 缺省即不上屏）；`core` 同理由 `Option<Vec<_>>` 摊平成 `Vec<_>`。
+    // 叫得出名字就是确定结论：不给置信、不标存疑（缺省即不上屏）
     Some(hm_core::tracker::ArchetypeHit {
         name: hit.name,
         matched_count: hit.matched_count,
-        confidence: Some(hit.confidence),
-        ambiguous: hit.ambiguous,
+        confidence: None,
+        ambiguous: false,
         core: hit
             .core
             .unwrap_or_default()
@@ -355,26 +363,27 @@ pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefres
     let exists = |id: &str| cards.get(id).is_some();
     let class_of = |id: &str| cards.get(id).and_then(|c| c.card_class.clone());
     let name_of = |id: &str| cards.get(id).map(|c| c.name.clone());
-    let cloud_cores: IndexMap<i64, Vec<CoreCardCandidate>> = inputs
-        .details
-        .iter()
-        .map(|(id, rows)| {
-            let games = inputs
-                .top
-                .iter()
-                .find(|a| a.id == *id)
-                .map_or(0.0, |a| a.total_games);
-            (
-                *id,
-                core_card_candidates(
-                    rows,
-                    games,
-                    exists,
-                    DRAFT_CORE_LIMIT,
-                    DRAFT_CORE_MIN_PER_GAME,
-                ),
-            )
-        })
+    let candidates = |limit: usize| -> IndexMap<i64, Vec<CoreCardCandidate>> {
+        inputs
+            .details
+            .iter()
+            .map(|(id, rows)| {
+                let games = inputs
+                    .top
+                    .iter()
+                    .find(|a| a.id == *id)
+                    .map_or(0.0, |a| a.total_games);
+                (
+                    *id,
+                    core_card_candidates(rows, games, exists, limit, DRAFT_CORE_MIN_PER_GAME),
+                )
+            })
+            .collect()
+    };
+    let cloud_cores = candidates(DRAFT_CORE_LIMIT);
+    let cloud_lists: IndexMap<i64, Vec<String>> = candidates(usize::MAX)
+        .into_iter()
+        .map(|(id, cards)| (id, cards.into_iter().map(|c| c.id).collect()))
         .collect();
     let local = effective_library(&stores.paths).unwrap_or(Value::Null);
     let upstream = query.upstream_patch;
@@ -389,6 +398,7 @@ pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefres
             local_json: &local,
             cloud_top: &inputs.top,
             cloud_cores: &cloud_cores,
+            cloud_lists: &cloud_lists,
             detail_failures: &inputs.failed,
             slice: &slice,
             upstream_patch: upstream.as_deref(),
@@ -529,8 +539,9 @@ mod tests {
         })
     }
 
-    /// 内置库（仓库 `data/archetypes.json`）里攻击德的两张招牌卡。
-    const DRUID_CORE: [&str; 3] = ["CATA_131", "JAIL_200", "JAIL_202"];
+    /// 内置库（仓库 `data/archetypes.json`）里恩佐斯亡语德的两张招牌卡加一张普通核心牌。
+    const DRUID_CORE: [&str; 3] = ["BE_017", "BE_852", "BE_861"];
+    const DRUID_ID: &str = "druid-deathrattle-2610";
 
     #[test]
     fn boot_loads_bundled_library_and_marks_origin() {
@@ -556,30 +567,43 @@ mod tests {
         stores.with_matches(|m| {
             for r in m.records() {
                 let a = r.opp_archetype.as_ref().expect("已回填");
-                assert_eq!(a.id, "druid-attack-2609");
+                assert_eq!(a.id, DRUID_ID);
                 assert_eq!(a.backfilled, Some(true));
+                assert_eq!(a.confidence, None);
             }
         });
         assert_eq!(stores.backfill_opp_archetypes(), 0, "只补缺：重跑无事可做");
         assert!(stores.refresh_archetype_history());
         assert!(!stores.refresh_archetype_history(), "版本号没动不重建");
-        let games =
-            stores.with_archetypes(|db| db.history_of("druid-attack-2609").map(|h| h.games));
+        let games = stores.with_archetypes(|db| db.history_of(DRUID_ID).map(|h| h.games));
         assert_eq!(games, Some(3));
-        // 实时匹配带上逐张推测
+        // 实时匹配带上逐张推测；当前补丁不知道时不叫名字
         let played: Vec<String> = DRUID_CORE[..2].iter().map(|s| (*s).to_string()).collect();
-        let hit = match_with_guess(&stores, Some("DRUID"), &played, "zh").expect("命中攻击德");
-        assert_eq!(hit.id, "druid-attack-2609");
+        assert!(match_with_guess(&stores, Some("DRUID"), &played, "zh").is_none());
+        stores.with_cloud_state_mut_for_test(|st| {
+            st.upstream_constructed_patch = Some("37.2".to_string());
+        });
+        let hit = match_with_guess(&stores, Some("DRUID"), &played, "zh").expect("命中亡语德");
+        assert_eq!(hit.id, DRUID_ID);
+        assert_eq!(hit.confidence, None, "确定结论不带置信");
+        assert!(!hit.ambiguous);
         assert_eq!(hit.history_games, 3);
-        let jail_202 = hit
+        let be_861 = hit
             .guess
             .iter()
-            .find(|g| g.card_id == "JAIL_202")
+            .find(|g| g.card_id == "BE_861")
             .expect("本机 3 局都出的核心牌");
-        assert!(!jail_202.seen);
+        assert!(!be_861.seen);
         // (3 + 3 × 0.7) / (3 + 3) = 0.85：先验 0.7 被本机「每局都出」拉高
-        assert_eq!(jail_202.prob, 0.85);
-        assert!(hit.guess.iter().any(|g| g.seen && g.card_id == "CATA_131"));
+        assert_eq!(be_861.prob, 0.85);
+        assert!(hit.guess.iter().any(|g| g.seen && g.card_id == "BE_017"));
+        assert_eq!(
+            classify_for_record(&stores, Some("DRUID"), &played)
+                .map(|a| a.id)
+                .as_deref(),
+            Some(DRUID_ID),
+            "结算判定与实时同口径"
+        );
     }
 
     #[test]
@@ -592,14 +616,14 @@ mod tests {
         let zh = stores.archetype_matrix(&MatchFilter::default(), false, "zh-CN");
         assert_eq!(zh.total, 2);
         assert_eq!(zh.identified, 1);
-        assert_eq!(zh.rows[0].id, "druid-attack-2609");
+        assert_eq!(zh.rows[0].id, DRUID_ID);
         assert!(zh.rows[0].name.contains('德'), "{}", zh.rows[0].name);
         assert_eq!(zh.rows[1].id, "", "未识别");
         let library = zh.library.expect("库信息");
         assert_eq!(library.origin, ArchetypeOrigin::Bundled);
         assert!(library.count >= 12);
         let en = stores.archetype_matrix(&MatchFilter::default(), false, "en-US");
-        assert_eq!(en.rows[0].name, "Attack Druid");
+        assert_eq!(en.rows[0].name, "N'Zoth Deathrattle Druid");
     }
 
     /// IR2-H-05 ④：对阵矩阵按（战绩修订号、原型库代际、筛选、范围、语言）记忆化——连续两次同参不重算；

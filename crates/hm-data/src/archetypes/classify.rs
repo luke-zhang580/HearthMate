@@ -1,73 +1,27 @@
 //! 对手原型判定（WP-4A / F1-03）：结算写入战绩与历史离线回填**共用**的纯函数。
 //!
-//! 输入只有三样：对手职业、对手已打出的牌、原型表（[`ArchetypeDb`]）。评分沿用原型库的
-//! v3 口径（`super::db` 模块头），在它之上只多做两条入库判断：
-//!
-//! | 情形 | 结论 | 入库 |
-//! | --- | --- | --- |
-//! | 没职业 / 没打牌 / 牌太少（没过 `minMatches`、单卡权重或置信门槛） | [`ArchetypeVerdict::Unknown`] | 不写（战绩页记作「未识别」） |
-//! | 榜首与次名**分数与置信都相同** | [`ArchetypeVerdict::Tied`] | 不写：按数据文件顺序挑一个等于掷硬币，会把对阵矩阵带偏 |
-//! | 榜首领先但分差小于 `AMBIGUOUS_SCORE_MARGIN` | [`ArchetypeVerdict::Matched`]，`ambiguous = true` | 写，带存疑标记 |
-//! | 其余 | [`ArchetypeVerdict::Matched`] | 写 |
-//!
-//! 悬浮层的实时「疑似」提示仍走 `ArchetypeDb::match_archetype`（并列时照样给首名并标存疑）；
-//! 两边用同一套评分，只是入库更保守。
+//! 和悬浮层实时显示是同一个判定（[`ArchetypeDb::match_archetype`]，口径见 `super::db` 模块头
+//! 「叫名字」）：局末叫得出名字才写进战绩；叫不出、或中途撤下过，就不写（战绩页记作「未识别」）。
 
 use hm_core::game_type::is_archetype_eligible;
 use hm_core::types::{MatchOppArchetype, MatchRecord};
 
-use super::db::{ArchetypeDb, AMBIGUOUS_SCORE_MARGIN};
+use super::db::ArchetypeDb;
 
-/// 判定结论。
-#[derive(Debug, Clone, PartialEq)]
-pub enum ArchetypeVerdict {
-    /// 证据不足（见模块头表格第一行）。
-    Unknown,
-    /// 并列第一的原型 id（按数据文件顺序）。
-    Tied(Vec<String>),
-    /// 命中。
-    Matched(MatchOppArchetype),
-}
-
-impl ArchetypeVerdict {
-    /// 能写进战绩的那份；未知 / 并列为 `None`。
-    #[must_use]
-    pub fn into_record(self) -> Option<MatchOppArchetype> {
-        match self {
-            Self::Matched(hit) => Some(hit),
-            Self::Unknown | Self::Tied(_) => None,
-        }
-    }
-}
-
-/// 判定（纯函数）。`played` 是对手本局打出的牌（原始 id，内部按 `CORE_` / `VAN_` 归一）。
+/// 判定（纯函数）。`played` 是对手本局打出的牌，按出牌顺序（原始 id，内部按 `CORE_` / `VAN_` 归一）；
+/// `current_patch` 是当前构筑补丁的版本串，不知道时传 `None`（一律不写）。
 #[must_use]
 pub fn classify_opp_archetype(
     db: &ArchetypeDb,
     klass: Option<&str>,
     played: &[String],
-) -> ArchetypeVerdict {
-    let picks = db.ranked_picks(klass, played);
-    let Some(best) = picks.first() else {
-        return ArchetypeVerdict::Unknown;
-    };
-    let tied: Vec<String> = picks
-        .iter()
-        .take_while(|p| p.score == best.score && p.confidence == best.confidence)
-        .map(|p| p.id.clone())
-        .collect();
-    if tied.len() > 1 {
-        return ArchetypeVerdict::Tied(tied);
-    }
-    let ambiguous = picks
-        .get(1)
-        .is_some_and(|runner| best.score - runner.score < AMBIGUOUS_SCORE_MARGIN);
-    ArchetypeVerdict::Matched(MatchOppArchetype {
-        id: best.id.clone(),
-        cloud_id: best.cloud_id,
-        confidence: Some(best.confidence),
-        ambiguous: ambiguous.then_some(true),
-        backfilled: None,
+    current_patch: Option<&str>,
+) -> Option<MatchOppArchetype> {
+    let hit = db.match_archetype(klass, played, "en", current_patch)?;
+    Some(MatchOppArchetype {
+        id: hit.id,
+        cloud_id: hit.cloud_id,
+        ..MatchOppArchetype::default()
     })
 }
 
@@ -87,13 +41,15 @@ pub fn record_classify_input(rec: &MatchRecord) -> Option<(Option<&str>, Vec<Str
 }
 
 /// 离线回填一条（**只补缺**）：已有 `oppArchetype` / 不适用 / 判不出 → `None`；判出的标 `backfilled`。
+///
+/// 记录里没有补丁号，这里当它就是原型库标注的补丁来判；旧对局可能是别的补丁打的，所以不在启动时自动跑。
 #[must_use]
 pub fn backfill_opp_archetype(db: &ArchetypeDb, rec: &MatchRecord) -> Option<MatchOppArchetype> {
     if rec.opp_archetype.is_some() {
         return None;
     }
     let (klass, played) = record_classify_input(rec)?;
-    let mut hit = classify_opp_archetype(db, klass, &played).into_record()?;
+    let mut hit = classify_opp_archetype(db, klass, &played, db.patch_tag())?;
     hit.backfilled = Some(true);
     Some(hit)
 }
@@ -104,13 +60,24 @@ mod tests {
     use hm_core::types::MatchPlayedCard;
     use serde_json::{json, Value};
 
+    const PATCH: Option<&str> = Some("36.6");
+
     fn arch(id: &str, klass: &str, cards: Value, min_matches: i64) -> Value {
+        let signature: Vec<Value> = cards
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.as_str().or_else(|| c["id"].as_str()))
+            .map(Value::from)
+            .collect();
         json!({
             "id": id,
             "klass": klass,
             "name": { "zh": format!("中-{id}"), "en": format!("en-{id}") },
             "coreCards": cards,
-            "minMatches": min_matches
+            "minMatches": min_matches,
+            "evidencePatch": "36.6",
+            "signatureCards": signature
         })
     }
 
@@ -142,88 +109,78 @@ mod tests {
     #[test]
     fn too_few_cards_is_unknown() {
         let db = sample_db();
+        let classify = |klass: Option<&str>, played: &[&str]| {
+            classify_opp_archetype(&db, klass, &ids(played), PATCH)
+        };
+        assert_eq!(classify(Some("HUNTER"), &[]), None, "一张没打");
         assert_eq!(
-            classify_opp_archetype(&db, Some("HUNTER"), &[]),
-            ArchetypeVerdict::Unknown,
-            "一张没打"
-        );
-        assert_eq!(
-            classify_opp_archetype(&db, Some("HUNTER"), &ids(&["A"])),
-            ArchetypeVerdict::Unknown,
+            classify(Some("HUNTER"), &["A"]),
+            None,
             "只见一张普通核心卡：没过 minMatches / 单卡权重"
         );
         assert_eq!(
-            classify_opp_archetype(&db, Some("HUNTER"), &ids(&["X", "Y", "Z"])),
-            ArchetypeVerdict::Unknown,
+            classify(Some("HUNTER"), &["X", "Y", "Z"]),
+            None,
             "打了牌但一张核心卡都没中"
         );
+        assert_eq!(classify(None, &["A", "B"]), None, "没有职业");
         assert_eq!(
-            classify_opp_archetype(&db, None, &ids(&["A", "B"])),
-            ArchetypeVerdict::Unknown,
-            "没有职业"
-        );
-        assert_eq!(
-            classify_opp_archetype(&db, Some("PRIEST"), &ids(&["A", "B"])),
-            ArchetypeVerdict::Unknown,
+            classify(Some("PRIEST"), &["A", "B"]),
+            None,
             "职业里没有原型"
         );
     }
 
     #[test]
-    fn clear_hit_is_matched_with_id_and_cloud_id() {
+    fn clear_hit_is_recorded_with_id_and_cloud_id_only() {
         let db = sample_db();
-        let v = classify_opp_archetype(&db, Some("HUNTER"), &ids(&["QUEST"]));
-        let ArchetypeVerdict::Matched(hit) = v else {
-            panic!("任务卡单卡应判定：{v:?}");
-        };
+        let hit = classify_opp_archetype(&db, Some("HUNTER"), &ids(&["QUEST"]), PATCH)
+            .expect("任务卡单卡应判定");
         assert_eq!(hit.id, "hunter-quest");
         assert_eq!(hit.cloud_id, Some(733));
-        assert!(hit.confidence.is_some_and(|c| c > 0.0 && c <= 1.0));
-        assert_eq!(hit.ambiguous, None);
+        assert_eq!(hit.confidence, None, "不写置信");
+        assert_eq!(hit.ambiguous, None, "不再有存疑");
         assert_eq!(hit.backfilled, None, "结算判定不带回填标记");
 
-        let v = classify_opp_archetype(&db, Some("HUNTER"), &ids(&["A", "B", "C"]));
-        assert!(matches!(&v, ArchetypeVerdict::Matched(h) if h.id == "hunter-face"));
-        let v = classify_opp_archetype(&db, Some("HUNTER"), &ids(&["CORE_A", "VAN_B"]));
-        assert!(
-            matches!(&v, ArchetypeVerdict::Matched(h) if h.id == "hunter-face"),
-            "CORE_/VAN_ 归一后同样命中：{v:?}"
-        );
-    }
-
-    #[test]
-    fn exact_tie_is_not_recorded() {
-        let db = db_with(vec![
-            arch("a", "MAGE", json!(["X", "Y"]), 2),
-            arch("b", "MAGE", json!(["X", "Y"]), 2),
-        ]);
-        let v = classify_opp_archetype(&db, Some("MAGE"), &ids(&["X", "Y"]));
+        let hit = classify_opp_archetype(&db, Some("HUNTER"), &ids(&["CORE_A", "VAN_B"]), PATCH);
         assert_eq!(
-            v,
-            ArchetypeVerdict::Tied(ids(&["a", "b"])),
-            "分数与置信都相同：并列，不按文件顺序硬挑"
+            hit.map(|h| h.id).as_deref(),
+            Some("hunter-face"),
+            "CORE_/VAN_ 归一后同样命中"
         );
-        assert_eq!(v.into_record(), None);
-        // 实时提示照旧给首名（只是标存疑）
-        let live = db
-            .match_archetype(Some("MAGE"), &ids(&["X", "Y"]), "zh")
-            .expect("实时提示仍给首名");
-        assert!(live.ambiguous);
     }
 
     #[test]
-    fn near_tie_is_recorded_as_ambiguous() {
-        // a：命中 X+Y（分 2，覆盖 2/2）；b：命中 X+Y（分 2，覆盖 2/3）——同分不同置信
+    fn competing_or_withdrawn_names_are_not_recorded() {
         let db = db_with(vec![
             arch("a", "MAGE", json!(["X", "Y"]), 2),
             arch("b", "MAGE", json!(["X", "Y", "Z"]), 2),
         ]);
-        let v = classify_opp_archetype(&db, Some("MAGE"), &ids(&["X", "Y"]));
-        let ArchetypeVerdict::Matched(hit) = v else {
-            panic!("置信不同就不算并列：{v:?}");
-        };
-        assert_eq!(hit.id, "a", "覆盖率高的置信更高");
-        assert_eq!(hit.ambiguous, Some(true), "分差 < 1 标存疑");
+        assert_eq!(
+            classify_opp_archetype(&db, Some("MAGE"), &ids(&["X", "Y"]), PATCH),
+            None,
+            "两个原型同时过门槛：不写"
+        );
+        let db = sample_db();
+        assert_eq!(
+            classify_opp_archetype(&db, Some("HUNTER"), &ids(&["A", "B", "QUEST"]), PATCH),
+            None,
+            "局中叫过 hunter-face、后来出了任务卡：撤下过就不写"
+        );
+    }
+
+    #[test]
+    fn unknown_or_other_patch_is_not_recorded() {
+        let db = sample_db();
+        let played = ids(&["A", "B", "C"]);
+        assert_eq!(
+            classify_opp_archetype(&db, Some("HUNTER"), &played, None),
+            None
+        );
+        assert_eq!(
+            classify_opp_archetype(&db, Some("HUNTER"), &played, Some("37.0")),
+            None
+        );
     }
 
     fn record(game_type: &str, opp_class: &str, played: &[&str]) -> MatchRecord {
@@ -273,18 +230,15 @@ mod tests {
         assert_eq!(record_classify_input(&no_played), None);
     }
 
-    /// 结算与回填是同一个判定：同样的输入给出同一个 id / 置信。
+    /// 结算与回填是同一个判定：同样的输入给出同一个 id。
     #[test]
     fn settlement_and_backfill_agree() {
         let db = sample_db();
         let rec = record("GT_CASUAL", "HUNTER", &["A", "B", "D"]);
         let (klass, played) = record_classify_input(&rec).expect("输入");
-        let live = classify_opp_archetype(&db, klass, &played)
-            .into_record()
-            .expect("结算判定");
+        let live = classify_opp_archetype(&db, klass, &played, PATCH).expect("结算判定");
         let back = backfill_opp_archetype(&db, &rec).expect("回填");
         assert_eq!(live.id, back.id);
-        assert_eq!(live.confidence, back.confidence);
-        assert_eq!(live.ambiguous, back.ambiguous);
+        assert_eq!(live.cloud_id, back.cloud_id);
     }
 }

@@ -4,9 +4,10 @@
 //!
 //! `data/archetypes.json` 与 `<userData>/archetypes.json`：
 //! `{ version?, patch?: "36.2", archetypes: Archetype[] }`。
-//! `coreCards` 兼容 v2（纯字符串）与 v3（`{ id, weight? }`）两种形态。与 TS 逐字节兼容。
+//! `coreCards` 兼容 v2（纯字符串）与 v3（`{ id, weight? }`）两种形态。
+//! `evidencePatch` / `signatureCards` 是刷新原型库时按当前云端热门牌表算好的字段，运行时不重算。
 //!
-//! # 评分口径（v3）
+//! # 过门槛（v3 打分）
 //!
 //! 逐原型（仅同职业）：
 //! - `matchedCount` = 命中核心卡张数（归一化后交集），**不受负信号惩罚**；
@@ -15,6 +16,17 @@
 //! - 硬门槛：`matchedCount ≥ minMatches`；单卡命中时该卡权重须 ≥ [`SINGLE_HIT_MIN_WEIGHT`]；
 //!   `confidence ≥ ` [`ARCHETYPE_CONFIDENCE_GATE`]；
 //! - `confidence = evidence × (0.6 + 0.4 × coverage) × (0.8 + 0.2 × sample)`。
+//!
+//! # 叫名字（只给确定结论）
+//!
+//! 原型库的主版本号要等于当前补丁的主版本号，否则整库不叫名字；当前补丁不知道时也不叫。
+//! 只有 `evidencePatch` 与原型库同一主版本的原型参与，其余条目既不叫名字也不算竞争者。
+//! 某一时刻能叫出原型 X，当且仅当：
+//! - 同职业参与的原型里只有 X 过门槛（命中了权重 ≥ [`SINGLE_HIT_MIN_WEIGHT`] 决定性信号的
+//!   原型压过没命中的）；
+//! - 打出过 X 的至少一张特征牌，且没打出过 X 的排除牌。
+//!
+//! 按出牌顺序逐张判：叫出过 X 之后，任何一刻结论不再是 X，本局就不再叫任何名字（不改口）。
 
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
@@ -37,10 +49,8 @@ pub const EXCLUDE_SCORE_PENALTY: f64 = 0.25;
 pub const EVIDENCE_FULL_SCORE: f64 = 4.0;
 /// 对手打出（归一去重后）达到此张数即视为「观测充分」。
 pub const SAMPLE_FULL_PLAYED: f64 = 4.0;
-/// 置信门槛：低于该值返回 `None`（fail-close）。
+/// 置信门槛：低于该值不算过门槛。
 pub const ARCHETYPE_CONFIDENCE_GATE: f64 = 0.3;
-/// 歧义判定：榜首与次名带权分差小于该值时置 `ambiguous`。
-pub const AMBIGUOUS_SCORE_MARGIN: f64 = 1.0;
 
 /// 核心卡条目（v2 字符串 / v3 对象）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +127,20 @@ pub struct Archetype {
         skip_serializing_if = "Option::is_none"
     )]
     pub cloud_name: Option<String>,
+    /// 这个原型出现在哪个补丁的云端热门原型里（如 `37.0`）；缺省 = 没有当前证据，不参与判定。
+    #[serde(
+        rename = "evidencePatch",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub evidence_patch: Option<String>,
+    /// 特征牌：在自己的当前热门牌表里、又不在同职业其他原型的热门牌表里的核心牌。
+    #[serde(
+        rename = "signatureCards",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub signature_cards: Vec<String>,
 }
 
 /// `cloudName` 的宽松反序列化：字符串（去首尾空白、≤ 200 个 UTF-16 码元）取值，其余一律 `None`。
@@ -175,7 +199,7 @@ pub fn cloud_id_of(v: &Value) -> Option<i64> {
         .map(|n| n as i64)
 }
 
-/// `match` 的返回值。
+/// [`ArchetypeDb::match_archetype`] 的返回值。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchetypeMatch {
@@ -189,12 +213,6 @@ pub struct ArchetypeMatch {
     pub cloud_key: Option<String>,
     pub name: String,
     pub matched_count: i64,
-    /// 带权命中分（负信号惩罚后），保留 3 位小数。
-    pub score: f64,
-    /// 0–1 归一置信度，保留 3 位小数。
-    pub confidence: f64,
-    /// 榜首与次名分差过小、判定存疑。
-    pub ambiguous: bool,
     /// 核心签名卡：已打出 / 未见。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub core: Option<Vec<ArchetypeCoreCard>>,
@@ -305,12 +323,32 @@ pub fn is_valid_archetype(v: &Value) -> bool {
         return false;
     };
     let _ = min_matches;
-    match a.get("excludeCards") {
+    let exclude_ok = match a.get("excludeCards") {
         None | Some(Value::Null) => true,
         Some(ex) => ex
             .as_array()
             .is_some_and(|l| l.len() <= MAX_CORE_CARDS && l.iter().all(is_valid_card_id)),
-    }
+    };
+    let evidence_ok = match a.get("evidencePatch") {
+        None | Some(Value::Null) => true,
+        Some(p) => archetype_patch_number(p.as_str()).is_some(),
+    };
+    // 特征牌必须是自己的核心牌（归一后比较）
+    let signature_ok = a.get("signatureCards").is_none_or(|sig| {
+        let core_norm: Vec<&str> = core
+            .iter()
+            .filter_map(|e| e.as_str().or_else(|| e.get("id").and_then(Value::as_str)))
+            .map(super::normalize_card_id)
+            .collect();
+        sig.as_array().is_some_and(|l| {
+            l.iter().all(|s| {
+                is_valid_card_id(s)
+                    && s.as_str()
+                        .is_some_and(|id| core_norm.contains(&super::normalize_card_id(id)))
+            })
+        })
+    });
+    exclude_ok && evidence_ok && signature_ok
 }
 
 /// 加载期预归一的原型（D-19）：`match()` 不再对每张核心卡逐次归一。
@@ -321,6 +359,9 @@ struct CompiledArchetype {
     weights: Vec<f64>,
     total_weight: f64,
     exclude_norm: Vec<String>,
+    /// `evidencePatch` 的主版本号；没有当前证据为 `None`。
+    evidence_major: Option<i64>,
+    signature_norm: Vec<String>,
 }
 
 fn compile_archetype(arch: Archetype) -> CompiledArchetype {
@@ -340,18 +381,22 @@ fn compile_archetype(arch: Archetype) -> CompiledArchetype {
         .iter()
         .map(|id| super::normalize_card_id(id).to_string())
         .collect();
+    let evidence_major = archetype_patch_number(arch.evidence_patch.as_deref()).map(|p| p / 100);
+    let signature_norm = arch
+        .signature_cards
+        .iter()
+        .map(|id| super::normalize_card_id(id).to_string())
+        .filter(|id| core_norm.contains(id))
+        .collect();
     CompiledArchetype {
         arch,
         core_norm,
         weights,
         total_weight,
         exclude_norm,
+        evidence_major,
+        signature_norm,
     }
-}
-
-/// 输出用：分数 / 置信度保留 3 位小数，保证 VM 序列化指纹稳定。
-fn round3(v: f64) -> f64 {
-    (v * 1000.0).round() / 1000.0
 }
 
 /// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。IPC 契约
@@ -365,23 +410,64 @@ pub struct ArchetypeLabel {
     pub klass: String,
 }
 
-/// 判定候选（WP-4A：[`ArchetypeDb::ranked_picks`] 的元素；分数 / 置信保留 3 位小数）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct ArchetypePick {
-    pub id: String,
-    pub cloud_id: Option<i64>,
-    pub matched_count: i64,
-    pub score: f64,
-    pub confidence: f64,
+/// 过门槛时返回是否命中了决定性信号；没过为 `None`（口径见模块头「过门槛」）。
+fn passes_gate(c: &CompiledArchetype, played: &IndexSet<&str>) -> Option<bool> {
+    let mut matched_count = 0i64;
+    let mut raw_score = 0.0;
+    let mut max_hit_weight = 0.0f64;
+    for (i, norm) in c.core_norm.iter().enumerate() {
+        if !played.contains(norm.as_str()) {
+            continue;
+        }
+        let w = c.weights[i];
+        matched_count += 1;
+        raw_score += w;
+        max_hit_weight = max_hit_weight.max(w);
+    }
+    if matched_count < c.arch.min_matches {
+        return None;
+    }
+    if matched_count == 1 && max_hit_weight < SINGLE_HIT_MIN_WEIGHT {
+        return None;
+    }
+    // 负信号：只降 score，coverage 用原始命中
+    let mut score = raw_score;
+    for id in &c.exclude_norm {
+        if played.contains(id.as_str()) {
+            score *= EXCLUDE_SCORE_PENALTY;
+        }
+    }
+    let evidence = (score / EVIDENCE_FULL_SCORE).min(1.0);
+    let coverage = if c.total_weight > 0.0 {
+        raw_score / c.total_weight
+    } else {
+        0.0
+    };
+    let sample = (played.len() as f64 / SAMPLE_FULL_PLAYED).min(1.0);
+    let confidence = evidence * (0.6 + 0.4 * coverage) * (0.8 + 0.2 * sample);
+    (confidence >= ARCHETYPE_CONFIDENCE_GATE).then_some(max_hit_weight >= SINGLE_HIT_MIN_WEIGHT)
 }
 
-/// 过了全部门槛的一个候选（内部排序用，未取整）。
-#[derive(Debug, Clone, Copy)]
-struct RankedCandidate {
-    idx: usize,
-    matched_count: i64,
-    score: f64,
-    confidence: f64,
+/// 此刻能叫出的原型（见模块头「叫名字」）。
+fn name_at<'c>(
+    pool: &[&'c CompiledArchetype],
+    played: &IndexSet<&str>,
+) -> Option<&'c CompiledArchetype> {
+    let passing: Vec<(&CompiledArchetype, bool)> = pool
+        .iter()
+        .filter_map(|c| passes_gate(c, played).map(|decisive| (*c, decisive)))
+        .collect();
+    let any_decisive = passing.iter().any(|(_, decisive)| *decisive);
+    let mut contenders = passing
+        .iter()
+        .filter(|(_, decisive)| *decisive || !any_decisive)
+        .map(|(c, _)| *c);
+    let only = contenders.next()?;
+    if contenders.next().is_some() {
+        return None;
+    }
+    let seen = |ids: &[String]| ids.iter().any(|id| played.contains(id.as_str()));
+    (!seen(&only.exclude_norm) && seen(&only.signature_norm)).then_some(only)
 }
 
 /// 对手原型库。
@@ -489,28 +575,58 @@ impl ArchetypeDb {
         self.set_list(valid, None);
     }
 
-    /// 在已打牌中匹配原型（v3 带权评分 + 置信门槛）。见模块头的评分口径。
+    /// 能不能叫出对手原型的名字（口径见模块头「叫名字」）。
+    ///
+    /// `played_card_ids` 按对手出牌顺序排列（重复的只看第一次）；`current_patch` 是当前构筑补丁的
+    /// 版本串（如 `37.0`），不知道时传 `None`。
     #[must_use]
     pub fn match_archetype(
         &self,
         klass: Option<&str>,
         played_card_ids: &[String],
         lang: &str,
+        current_patch: Option<&str>,
     ) -> Option<ArchetypeMatch> {
-        let (played, candidates) = self.rank(klass, played_card_ids)?;
-        let best_c = candidates[0];
-        let ambiguous = candidates
-            .get(1)
-            .is_some_and(|runner| best_c.score - runner.score < AMBIGUOUS_SCORE_MARGIN);
-        let best = &self.compiled[best_c.idx];
+        let klass = klass.filter(|k| !k.is_empty())?;
+        let major = archetype_patch_number(self.patch.as_deref())? / 100;
+        if archetype_patch_number(current_patch)? / 100 != major {
+            return None;
+        }
+        let pool: Vec<&CompiledArchetype> = self
+            .compiled
+            .iter()
+            .filter(|c| c.arch.klass == klass && c.evidence_major == Some(major))
+            .collect();
+        if pool.is_empty() {
+            return None;
+        }
+        let mut played: IndexSet<&str> = IndexSet::new();
+        let mut named: Option<&CompiledArchetype> = None;
+        for id in played_card_ids {
+            if !played.insert(super::normalize_card_id(id)) {
+                continue;
+            }
+            let now = name_at(&pool, &played);
+            match (named, now) {
+                (None, now) => named = now,
+                (Some(was), Some(now)) if std::ptr::eq(was, now) => {}
+                (Some(_), _) => return None,
+            }
+        }
+        let best = named?;
+        let mut matched_count = 0;
         let core = best
             .arch
             .core_cards
             .iter()
             .enumerate()
-            .map(|(i, entry)| ArchetypeCoreCard {
-                card_id: archetype_card_id(entry).to_string(),
-                seen: played.contains(best.core_norm[i].as_str()),
+            .map(|(i, entry)| {
+                let seen = played.contains(best.core_norm[i].as_str());
+                matched_count += i64::from(seen);
+                ArchetypeCoreCard {
+                    card_id: archetype_card_id(entry).to_string(),
+                    seen,
+                }
             })
             .collect();
         Some(ArchetypeMatch {
@@ -522,120 +638,9 @@ impl ArchetypeDb {
             } else {
                 best.arch.name.en.clone()
             },
-            matched_count: best_c.matched_count,
-            score: round3(best_c.score),
-            confidence: round3(best_c.confidence),
-            ambiguous,
+            matched_count,
             core: Some(core),
         })
-    }
-
-    /// 同职业里过了全部门槛的候选，按（分数，置信）降序（WP-4A：判定纯函数用它看并列）。
-    ///
-    /// 分数 / 置信保留 3 位小数；排序稳定（同分同置信保持数据文件顺序）。没有候选时为空。
-    #[must_use]
-    pub fn ranked_picks(
-        &self,
-        klass: Option<&str>,
-        played_card_ids: &[String],
-    ) -> Vec<ArchetypePick> {
-        let Some((_, candidates)) = self.rank(klass, played_card_ids) else {
-            return Vec::new();
-        };
-        candidates
-            .into_iter()
-            .map(|c| {
-                let arch = &self.compiled[c.idx].arch;
-                ArchetypePick {
-                    id: arch.id.clone(),
-                    cloud_id: arch.cloud_id,
-                    matched_count: c.matched_count,
-                    score: round3(c.score),
-                    confidence: round3(c.confidence),
-                }
-            })
-            .collect()
-    }
-
-    /// 评分（见模块头口径）：返回归一后的已打牌集合与排好序的候选；无职业 / 空库 / 无候选为 `None`。
-    fn rank<'a>(
-        &self,
-        klass: Option<&str>,
-        played_card_ids: &'a [String],
-    ) -> Option<(IndexSet<&'a str>, Vec<RankedCandidate>)> {
-        let klass = klass.filter(|k| !k.is_empty())?;
-        if self.list.is_empty() {
-            return None;
-        }
-        let played: IndexSet<&str> = played_card_ids
-            .iter()
-            .map(|id| super::normalize_card_id(id))
-            .collect();
-        let mut candidates: Vec<RankedCandidate> = Vec::new();
-        for (idx, c) in self.compiled.iter().enumerate() {
-            if c.arch.klass != klass {
-                continue;
-            }
-            let mut matched_count = 0i64;
-            let mut raw_score = 0.0;
-            let mut max_hit_weight = 0.0f64;
-            for (i, norm) in c.core_norm.iter().enumerate() {
-                if !played.contains(norm.as_str()) {
-                    continue;
-                }
-                let w = c.weights[i];
-                matched_count += 1;
-                raw_score += w;
-                if w > max_hit_weight {
-                    max_hit_weight = w;
-                }
-            }
-            if matched_count < c.arch.min_matches {
-                continue;
-            }
-            if matched_count == 1 && max_hit_weight < SINGLE_HIT_MIN_WEIGHT {
-                continue;
-            }
-            // 负信号：只降 score，coverage 用原始命中
-            let mut score = raw_score;
-            for id in &c.exclude_norm {
-                if played.contains(id.as_str()) {
-                    score *= EXCLUDE_SCORE_PENALTY;
-                }
-            }
-            let evidence = (score / EVIDENCE_FULL_SCORE).min(1.0);
-            let coverage = if c.total_weight > 0.0 {
-                raw_score / c.total_weight
-            } else {
-                0.0
-            };
-            let sample = (played.len() as f64 / SAMPLE_FULL_PLAYED).min(1.0);
-            let confidence = evidence * (0.6 + 0.4 * coverage) * (0.8 + 0.2 * sample);
-            if confidence < ARCHETYPE_CONFIDENCE_GATE {
-                continue;
-            }
-            candidates.push(RankedCandidate {
-                idx,
-                matched_count,
-                score,
-                confidence,
-            });
-        }
-        if candidates.is_empty() {
-            return None;
-        }
-        // 稳定排序：同分同置信时保持数据文件顺序
-        candidates.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then(
-                    b.confidence
-                        .partial_cmp(&a.confidence)
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                )
-        });
-        Some((played, candidates))
     }
 
     /* ─────────────── WP-4A：来源、显示信息、本机历史与逐张推测 ─────────────── */
@@ -731,13 +736,23 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// 有当前证据、全部核心牌都是特征牌的原型（打分类用例只关心门槛）。
     fn arch(id: &str, klass: &str, cards: Value, min_matches: i64) -> Value {
+        let signature: Vec<Value> = cards
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.as_str().or_else(|| c["id"].as_str()))
+            .map(Value::from)
+            .collect();
         json!({
             "id": id,
             "klass": klass,
             "name": { "zh": format!("中-{id}"), "en": format!("en-{id}") },
             "coreCards": cards,
-            "minMatches": min_matches
+            "minMatches": min_matches,
+            "evidencePatch": "36.2",
+            "signatureCards": signature
         })
     }
 
@@ -745,6 +760,16 @@ mod tests {
         let mut db = ArchetypeDb::new();
         db.load_from_values(&[json!({ "patch": "36.2", "archetypes": list })]);
         db
+    }
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// 当前补丁与原型库同为 36.x 时叫出的原型 id。
+    fn named(db: &ArchetypeDb, klass: &str, played: &[&str]) -> Option<String> {
+        db.match_archetype(Some(klass), &ids(played), "zh", Some("36.6"))
+            .map(|m| m.id)
     }
 
     /// IR-G3-01：命中结果带云端胜率表的键，与界面语言无关——标了 `cloudName` 用它、空串 = 云端没有对应、
@@ -761,7 +786,7 @@ mod tests {
         let db = db_with(vec![a, b, c, d]);
         assert_eq!(db.len(), 4, "cloudName 不是字符串也不丢整条");
         let hit = |klass: &str, cards: [&str; 2]| {
-            db.match_archetype(Some(klass), &cards.map(String::from), "zh")
+            db.match_archetype(Some(klass), &cards.map(String::from), "zh", Some("36.2"))
                 .expect("命中")
         };
         let mage = hit("MAGE", ["A1", "A2"]);
@@ -781,7 +806,7 @@ mod tests {
             Some("en-d")
         );
 
-        let named = |en: &str, cloud: Option<&str>| Archetype {
+        let entry = |en: &str, cloud: Option<&str>| Archetype {
             id: "x".into(),
             klass: "MAGE".into(),
             name: ArchetypeName {
@@ -793,13 +818,15 @@ mod tests {
             exclude_cards: None,
             cloud_id: None,
             cloud_name: cloud.map(str::to_owned),
+            evidence_patch: None,
+            signature_cards: Vec::new(),
         };
         assert_eq!(
-            archetype_cloud_key(&named("Quest  Hunter", None)).as_deref(),
+            archetype_cloud_key(&entry("Quest  Hunter", None)).as_deref(),
             Some("quest-hunter"),
             "空白折叠成一个连字符"
         );
-        assert_eq!(archetype_cloud_key(&named("Quest Hunter", Some(""))), None);
+        assert_eq!(archetype_cloud_key(&entry("Quest Hunter", Some(""))), None);
     }
 
     #[test]
@@ -896,16 +923,15 @@ mod tests {
     #[test]
     fn single_regular_card_does_not_conclude() {
         let db = db_with(vec![arch("face", "HUNTER", json!(["A", "B", "C"]), 1)]);
-        assert!(
-            db.match_archetype(Some("HUNTER"), &["A".into()], "zh")
-                .is_none(),
+        assert_eq!(
+            named(&db, "HUNTER", &["A"]),
+            None,
             "P1-10：单张普通核心卡不得下结论"
         );
         let two = db
-            .match_archetype(Some("HUNTER"), &["A".into(), "B".into()], "zh")
+            .match_archetype(Some("HUNTER"), &ids(&["A", "B"]), "zh", Some("36.2"))
             .expect("两张应命中");
         assert_eq!(two.matched_count, 2);
-        assert!(two.confidence >= ARCHETYPE_CONFIDENCE_GATE);
     }
 
     #[test]
@@ -916,15 +942,16 @@ mod tests {
             json!([{ "id": "QUEST", "weight": 3 }]),
             1,
         )]);
-        let hit = db
-            .match_archetype(Some("HUNTER"), &["QUEST".into()], "zh")
-            .expect("任务卡单卡应立即判定");
-        assert_eq!(hit.matched_count, 1);
-        assert!(hit.confidence >= ARCHETYPE_CONFIDENCE_GATE);
+        assert_eq!(
+            named(&db, "HUNTER", &["QUEST"]).as_deref(),
+            Some("quest"),
+            "任务卡单卡应立即判定"
+        );
     }
 
+    /// 打出排除牌：已叫出的名字撤下且不改口；先见到任务卡时，伙伴原型带着负信号过不了门槛。
     #[test]
-    fn exclude_cards_suppress_sibling_archetype() {
+    fn exclude_card_withdraws_the_name_without_switching() {
         let mut face = arch("face", "HUNTER", json!(["A", "B", "C"]), 2);
         face["excludeCards"] = json!(["QUEST"]);
         let quest = arch(
@@ -934,19 +961,27 @@ mod tests {
             1,
         );
         let db = db_with(vec![face, quest]);
-        let played = vec!["A".to_string(), "B".into(), "C".into(), "QUEST".into()];
-        let hit = db
-            .match_archetype(Some("HUNTER"), &played, "zh")
-            .expect("应命中");
-        assert_eq!(hit.name, "中-quest", "负信号把兄弟原型压到门槛之下");
-        assert!(!hit.ambiguous);
+        assert_eq!(
+            named(&db, "HUNTER", &["A", "B", "C"]).as_deref(),
+            Some("face")
+        );
+        assert_eq!(
+            named(&db, "HUNTER", &["A", "B", "C", "QUEST"]),
+            None,
+            "叫过 face 再出任务卡：撤下，不改叫 quest"
+        );
+        assert_eq!(
+            named(&db, "HUNTER", &["QUEST", "A", "B", "C"]).as_deref(),
+            Some("quest"),
+            "负信号把兄弟原型压到门槛之下"
+        );
     }
 
     #[test]
     fn core_prefix_normalization_applies_both_ways() {
         let db = db_with(vec![arch("core", "HUNTER", json!(["CORE_A", "B"]), 2)]);
         let hit = db
-            .match_archetype(Some("HUNTER"), &["A".into(), "CORE_B".into()], "en")
+            .match_archetype(Some("HUNTER"), &ids(&["A", "CORE_B"]), "en", Some("36.2"))
             .expect("CORE_ 归一后应命中");
         assert_eq!(hit.name, "en-core");
         assert_eq!(hit.matched_count, 2);
@@ -954,52 +989,161 @@ mod tests {
     }
 
     #[test]
-    fn ambiguity_flag_when_scores_are_close() {
+    fn two_passing_archetypes_name_neither() {
         let db = db_with(vec![
             arch("a", "MAGE", json!(["X", "Y"]), 2),
             arch("b", "MAGE", json!(["X", "Y", "Z"]), 2),
         ]);
-        let hit = db
-            .match_archetype(Some("MAGE"), &["X".into(), "Y".into()], "zh")
-            .expect("应命中");
-        assert!(hit.ambiguous, "同分必须标歧义");
-        assert_eq!(hit.name, "中-a", "同分保持数据文件顺序");
+        assert_eq!(named(&db, "MAGE", &["X", "Y"]), None);
+    }
+
+    #[test]
+    fn a_second_passing_archetype_withdraws_the_name_for_good() {
+        let db = db_with(vec![
+            arch("a", "MAGE", json!(["A1", "A2", "A3"]), 2),
+            arch("b", "MAGE", json!(["B1", "B2"]), 2),
+        ]);
+        assert_eq!(
+            named(&db, "MAGE", &["B1", "A1", "A2"]).as_deref(),
+            Some("a"),
+            "b 只中一张普通牌，不算过门槛"
+        );
+        assert_eq!(named(&db, "MAGE", &["B1", "A1", "A2", "B2"]), None);
+        assert_eq!(
+            named(&db, "MAGE", &["B1", "A1", "A2", "B2", "A3"]),
+            None,
+            "撤下后 a 再多中也不再叫"
+        );
+    }
+
+    #[test]
+    fn a_decisive_card_outranks_other_candidates_until_a_name_was_given() {
+        let mut a = arch("a", "WARRIOR", json!(["A1", "A2", "AS"]), 2);
+        a["signatureCards"] = json!(["AS"]);
+        let quest = arch("quest", "WARRIOR", json!([{ "id": "Q", "weight": 3 }]), 1);
+        let db = db_with(vec![a, quest]);
+        assert_eq!(
+            named(&db, "WARRIOR", &["A1", "A2", "Q"]).as_deref(),
+            Some("quest"),
+            "a 过了门槛但还没打出特征牌、没叫过名字：任务卡压过它"
+        );
+        assert_eq!(
+            named(&db, "WARRIOR", &["A1", "A2", "AS", "Q"]),
+            None,
+            "已经叫过 a：任务卡出现后撤下，不改口"
+        );
+    }
+
+    #[test]
+    fn a_signature_card_must_be_seen() {
+        let mut a = arch("a", "PRIEST", json!(["A", "B", "C"]), 2);
+        a["signatureCards"] = json!(["C"]);
+        let db = db_with(vec![a]);
+        assert_eq!(
+            named(&db, "PRIEST", &["A", "B"]),
+            None,
+            "过了门槛但没见特征牌"
+        );
+        assert_eq!(named(&db, "PRIEST", &["A", "B", "C"]).as_deref(), Some("a"));
+        assert_eq!(
+            named(&db, "PRIEST", &["C", "A"]).as_deref(),
+            Some("a"),
+            "特征牌先出、后来才过门槛也算"
+        );
+        assert_eq!(
+            named(&db, "PRIEST", &["A", "A", "C"]).as_deref(),
+            Some("a"),
+            "重复的牌只看第一次"
+        );
+    }
+
+    #[test]
+    fn archetypes_without_current_evidence_neither_name_nor_compete() {
+        let a = arch("a", "MAGE", json!(["X", "Y"]), 2);
+        let mut old = arch("old", "MAGE", json!(["X", "Y"]), 2);
+        old.as_object_mut().expect("obj").remove("evidencePatch");
+        let mut previous = arch("previous", "MAGE", json!(["P1", "P2"]), 2);
+        previous["evidencePatch"] = json!("35.4");
+        let db = db_with(vec![a, old, previous]);
+        assert_eq!(
+            named(&db, "MAGE", &["X", "Y"]).as_deref(),
+            Some("a"),
+            "没有当前证据的条目不算竞争者"
+        );
+        assert_eq!(
+            named(&db, "MAGE", &["P1", "P2"]),
+            None,
+            "证据属于别的主版本"
+        );
+    }
+
+    #[test]
+    fn the_library_must_belong_to_the_current_patch() {
+        let db = db_with(vec![arch("a", "MAGE", json!(["X", "Y"]), 2)]);
+        let at = |patch: Option<&str>| {
+            db.match_archetype(Some("MAGE"), &ids(&["X", "Y"]), "zh", patch)
+                .map(|m| m.id)
+        };
+        assert_eq!(
+            at(Some("36.6")).as_deref(),
+            Some("a"),
+            "同一主版本的小补丁照常"
+        );
+        assert_eq!(at(Some("37.0")), None, "主版本翻篇：整库不叫名字");
+        assert_eq!(at(None), None, "当前补丁不知道：不叫名字");
+        assert_eq!(at(Some("251952")), None, "构建号不是版本串");
+        let mut untagged = ArchetypeDb::new();
+        untagged.load_from_values(&[
+            json!({ "archetypes": [arch("a", "MAGE", json!(["X", "Y"]), 2)] }),
+        ]);
+        assert!(
+            untagged
+                .match_archetype(Some("MAGE"), &ids(&["X", "Y"]), "zh", Some("36.2"))
+                .is_none(),
+            "原型库没标补丁号"
+        );
     }
 
     #[test]
     fn no_class_or_empty_db_returns_none() {
         let db = db_with(vec![arch("a", "MAGE", json!(["X", "Y"]), 2)]);
-        assert!(db
-            .match_archetype(None, &["X".into(), "Y".into()], "zh")
-            .is_none());
-        assert!(db.match_archetype(Some(""), &["X".into()], "zh").is_none());
-        assert!(db
-            .match_archetype(Some("PRIEST"), &["X".into(), "Y".into()], "zh")
-            .is_none());
+        let at =
+            |klass: Option<&str>| db.match_archetype(klass, &ids(&["X", "Y"]), "zh", Some("36.2"));
+        assert!(at(None).is_none());
+        assert!(at(Some("")).is_none());
+        assert!(at(Some("PRIEST")).is_none());
         assert!(ArchetypeDb::new()
-            .match_archetype(Some("MAGE"), &["X".into()], "zh")
+            .match_archetype(Some("MAGE"), &ids(&["X", "Y"]), "zh", Some("36.2"))
             .is_none());
     }
 
     #[test]
-    fn scores_are_rounded_to_three_decimals() {
-        let db = db_with(vec![arch(
-            "r",
-            "MAGE",
-            json!(["A", "B", "C", "D", "E", "F", "G"]),
-            2,
-        )]);
-        let hit = db
-            .match_archetype(Some("MAGE"), &["A".into(), "B".into(), "C".into()], "zh")
-            .expect("应命中");
-        assert_eq!(hit.score, round3(hit.score));
-        assert_eq!(hit.confidence, round3(hit.confidence));
+    fn evidence_fields_are_validated() {
+        let mut bad_patch = arch("a", "MAGE", json!(["X", "Y"]), 2);
+        bad_patch["evidencePatch"] = json!("current");
+        assert!(
+            !is_valid_archetype(&bad_patch),
+            "evidencePatch 必须是版本串"
+        );
+        let mut stranger = arch("a", "MAGE", json!(["X", "Y"]), 2);
+        stranger["signatureCards"] = json!(["Z"]);
+        assert!(!is_valid_archetype(&stranger), "特征牌必须是自己的核心牌");
+        let mut not_list = arch("a", "MAGE", json!(["X", "Y"]), 2);
+        not_list["signatureCards"] = json!("X");
+        assert!(!is_valid_archetype(&not_list));
+        let mut prefixed = arch("a", "MAGE", json!(["CORE_X", "Y"]), 2);
+        prefixed["signatureCards"] = json!(["X"]);
+        assert!(is_valid_archetype(&prefixed), "按归一后的 id 比");
     }
 
     #[test]
     fn disk_shape_round_trips() {
         let text = r#"{"id":"a","klass":"MAGE","name":{"zh":"中","en":"en"},"coreCards":["A",{"id":"B","weight":3.0}],"minMatches":2,"excludeCards":["X"]}"#;
         let a: Archetype = serde_json::from_str(text).expect("parse");
+        assert_eq!(serde_json::to_string(&a).expect("serialize"), text);
+        let text = r#"{"id":"a","klass":"MAGE","name":{"zh":"中","en":"en"},"coreCards":["A","B"],"minMatches":2,"evidencePatch":"37.0","signatureCards":["B"]}"#;
+        let a: Archetype = serde_json::from_str(text).expect("parse");
+        assert_eq!(a.evidence_patch.as_deref(), Some("37.0"));
         assert_eq!(serde_json::to_string(&a).expect("serialize"), text);
     }
 
@@ -1035,7 +1179,7 @@ mod tests {
         a["cloudId"] = json!(7);
         let db = db_with(vec![a]);
         let hit = db
-            .match_archetype(Some("MAGE"), &["A".into(), "B".into()], "zh")
+            .match_archetype(Some("MAGE"), &ids(&["A", "B"]), "zh", Some("36.2"))
             .expect("应命中");
         assert_eq!(hit.id, "mage-x");
         assert_eq!(hit.cloud_id, Some(7));
@@ -1043,30 +1187,6 @@ mod tests {
         assert_eq!(label.name, "en-mage-x");
         assert_eq!(label.klass, "MAGE");
         assert!(db.label_of("nope", "zh").is_none());
-    }
-
-    /// WP-4A：候选排名与 `match_archetype` 同口径（榜首一致、同分保持文件顺序）。
-    #[test]
-    fn ranked_picks_agree_with_match() {
-        let db = db_with(vec![
-            arch("a", "MAGE", json!(["X", "Y"]), 2),
-            arch("b", "MAGE", json!(["X", "Y", "Z"]), 2),
-            arch("c", "PRIEST", json!(["X", "Y"]), 2),
-        ]);
-        let played = vec!["X".to_string(), "Y".into()];
-        let picks = db.ranked_picks(Some("MAGE"), &played);
-        assert_eq!(
-            picks.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-            vec!["a", "b"],
-            "只收同职业；同分按文件顺序"
-        );
-        let hit = db
-            .match_archetype(Some("MAGE"), &played, "zh")
-            .expect("hit");
-        assert_eq!(hit.id, picks[0].id);
-        assert_eq!(hit.score, picks[0].score);
-        assert!(db.ranked_picks(None, &played).is_empty());
-        assert!(db.ranked_picks(Some("MAGE"), &[]).is_empty());
     }
 
     /// WP-4A：换库不丢本机历史；返回生效候选的下标。

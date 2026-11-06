@@ -14,10 +14,13 @@
 //! | 「CORE_ 前缀归一化对真实数据生效」 | [`core_prefix_normalization_on_real_data`] |
 //! | 「同职业各原型 coreCards 互不相交（归一化后）」 | [`same_class_core_cards_are_disjoint`] |
 //! | 「D12 内置带机读补丁号，与散文注释一致」 | [`builtin_patch_tag_matches_comment`] |
+//!
+//! 打分类断言（前四条）只看门槛：给每个条目临时补上当前证据、全部核心牌当特征牌再判。
+//! 叫名字的口径由后几条锁住：证据字段能由云端证据文件重算出来、热门卡组任何时刻都不叫错名字。
 
 use hm_data::archetypes::db::{
     archetype_card_id, archetype_card_weight, archetype_patch_number, is_valid_archetype,
-    Archetype, ArchetypeDb, ARCHETYPE_CONFIDENCE_GATE, SINGLE_HIT_MIN_WEIGHT,
+    Archetype, ArchetypeDb, SINGLE_HIT_MIN_WEIGHT,
 };
 use hm_data::archetypes::normalize_card_id;
 use indexmap::{IndexMap, IndexSet};
@@ -69,6 +72,33 @@ fn builtin_archetypes() -> (Vec<Archetype>, Value) {
 
 fn loaded_db() -> ArchetypeDb {
     let raw = raw_file();
+    let mut db = ArchetypeDb::new();
+    db.load_from_values(std::slice::from_ref(&raw));
+    db
+}
+
+/// 原型库标注的补丁号（当作当前补丁）。
+fn library_patch() -> String {
+    raw_file()["patch"]
+        .as_str()
+        .expect("patch 必须是字符串")
+        .to_owned()
+}
+
+/// 每个条目都当作有当前证据、全部核心牌都是特征牌：只测打分门槛。
+fn all_current_db() -> ArchetypeDb {
+    let mut raw = raw_file();
+    let patch = raw["patch"].clone();
+    for a in raw["archetypes"].as_array_mut().expect("archetypes") {
+        let core: Vec<Value> = a["coreCards"]
+            .as_array()
+            .expect("coreCards")
+            .iter()
+            .map(|c| c.as_str().map_or_else(|| c["id"].clone(), Value::from))
+            .collect();
+        a["evidencePatch"] = patch.clone();
+        a["signatureCards"] = Value::Array(core);
+    }
     let mut db = ArchetypeDb::new();
     db.load_from_values(std::slice::from_ref(&raw));
     db
@@ -176,32 +206,27 @@ fn builtin_has_no_classic_cards() {
 #[test]
 fn every_archetype_matches_its_own_core_cards() {
     let (list, _) = builtin_archetypes();
-    let db = loaded_db();
+    let db = all_current_db();
+    let patch = library_patch();
     for a in &list {
         let played = core_ids(a);
         let hit = db
-            .match_archetype(Some(&a.klass), &played, "zh")
-            .unwrap_or_else(|| panic!("{}: 打出全部核心卡应命中", a.id));
+            .match_archetype(Some(&a.klass), &played, "zh", Some(&patch))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}: 打出全部核心卡应命中（同职业核心卡互不相交，不会有第二个原型过门槛）",
+                    a.id
+                )
+            });
         assert_eq!(
             hit.name, a.name.zh,
             "{}: 应命中自身而非同职业其他原型",
             a.id
         );
         assert_eq!(hit.matched_count, a.core_cards.len() as i64, "{}", a.id);
-        assert!(
-            hit.confidence >= ARCHETYPE_CONFIDENCE_GATE,
-            "{}: 全核心命中应过门槛（{}）",
-            a.id,
-            hit.confidence
-        );
-        assert!(
-            !hit.ambiguous,
-            "{}: 全核心命中不应歧义（同职业核心卡互不相交）",
-            a.id
-        );
         // 英文名同样可取
         let en = db
-            .match_archetype(Some(&a.klass), &played, "en")
+            .match_archetype(Some(&a.klass), &played, "en", Some(&patch))
             .unwrap_or_else(|| panic!("{}: en 分支应命中", a.id));
         assert_eq!(en.name, a.name.en);
         // core 明细里每一张都应标 seen
@@ -216,7 +241,8 @@ fn every_archetype_matches_its_own_core_cards() {
 #[test]
 fn single_card_only_concludes_for_quest_archetypes() {
     let (list, _) = builtin_archetypes();
-    let db = loaded_db();
+    let db = all_current_db();
+    let patch = library_patch();
     for a in &list {
         let first = archetype_card_id(&a.core_cards[0]).to_string();
         if a.min_matches == 1 {
@@ -233,14 +259,14 @@ fn single_card_only_concludes_for_quest_archetypes() {
                 a.id
             );
             let hit = db
-                .match_archetype(Some(&a.klass), &[first], "zh")
+                .match_archetype(Some(&a.klass), &[first], "zh", Some(&patch))
                 .unwrap_or_else(|| panic!("{}: 任务卡单卡应立即判定", a.id));
             assert_eq!(hit.name, a.name.zh);
-            assert!(hit.confidence >= ARCHETYPE_CONFIDENCE_GATE);
         } else {
             // P1-10 的核心诉求回归锁：常规原型打出 1 张核心卡不得出结论
             assert!(
-                db.match_archetype(Some(&a.klass), &[first], "zh").is_none(),
+                db.match_archetype(Some(&a.klass), &[first], "zh", Some(&patch))
+                    .is_none(),
                 "{}: 单张核心卡不应触发原型判定",
                 a.id
             );
@@ -251,7 +277,8 @@ fn single_card_only_concludes_for_quest_archetypes() {
 #[test]
 fn quest_exclude_card_suppresses_sibling() {
     let (list, _) = builtin_archetypes();
-    let db = loaded_db();
+    let db = all_current_db();
+    let patch = library_patch();
     let face = list
         .iter()
         .find(|a| a.id.starts_with("hunter-companion"))
@@ -266,20 +293,25 @@ fn quest_exclude_card_suppresses_sibling() {
         Some([quest_card.clone()].as_slice()),
         "伙伴猎的负信号应正好是任务猎的信号卡"
     );
-    // 伙伴猎全核心 + 任务卡：负信号把伙伴猎压到门槛之下，任务猎无歧义胜出
-    let mut played = core_ids(face);
-    played.push(quest_card);
+    // 先出任务卡、再出伙伴猎全核心：负信号把伙伴猎压到门槛之下，任务猎胜出
+    let mut played = vec![quest_card.clone()];
+    played.extend(core_ids(face));
     let hit = db
-        .match_archetype(Some("HUNTER"), &played, "zh")
+        .match_archetype(Some("HUNTER"), &played, "zh", Some(&patch))
         .expect("应命中");
     assert_eq!(hit.name, quest.name.zh);
-    assert!(!hit.ambiguous);
+    // 先叫出了伙伴猎、后出任务卡：撤下，不改叫任务猎
+    let mut played = core_ids(face);
+    played.push(quest_card);
+    assert!(db
+        .match_archetype(Some("HUNTER"), &played, "zh", Some(&patch))
+        .is_none());
 }
 
 #[test]
 fn core_prefix_normalization_on_real_data() {
     let (list, _) = builtin_archetypes();
-    let db = loaded_db();
+    let db = all_current_db();
     let face = list
         .iter()
         .find(|a| a.id.starts_with("hunter-companion"))
@@ -293,7 +325,7 @@ fn core_prefix_normalization_on_real_data() {
         })
         .collect();
     let hit = db
-        .match_archetype(Some(&face.klass), &flipped, "en")
+        .match_archetype(Some(&face.klass), &flipped, "en", Some(&library_patch()))
         .expect("CORE_ 翻转后仍应命中");
     assert_eq!(hit.name, face.name.en);
 }
@@ -524,38 +556,148 @@ fn current_cloud_leaders_are_covered_and_new_signatures_have_source_evidence() {
     }
 }
 
-#[test]
-fn new_cthun_and_handbuff_signatures_override_shared_legacy_shells() {
-    let evidence: Value = serde_json::from_str(include_str!(
+fn cloud_evidence() -> Value {
+    serde_json::from_str(include_str!(
         "../../../fixtures/cloud/archetypes-37.0-overview.json"
     ))
-    .expect("cloud evidence");
+    .expect("cloud evidence")
+}
+
+fn card_list(row: &Value) -> Vec<String> {
+    row["coreCards"]
+        .as_array()
+        .expect("coreCards")
+        .iter()
+        .map(|c| c.as_str().expect("card id").to_owned())
+        .collect()
+}
+
+/// 随包库的 `evidencePatch` / `signatureCards` 不是手填的：拿云端证据文件走一遍应用内刷新的重算，
+/// 结果必须与随包库逐条相同。
+#[test]
+fn evidence_fields_are_reproducible_from_the_stored_cloud_evidence() {
+    use hm_data::archetypes::draft::{build_refresh_draft, CardLookup, DraftSlice, RefreshInput};
+    use hm_data::archetypes::refresh::CloudArchetypeRow;
+    let evidence = cloud_evidence();
+    let raw = raw_file();
+    let rows = evidence["archetypes"].as_array().expect("rows");
+    let top: Vec<CloudArchetypeRow> = rows
+        .iter()
+        .map(|r| CloudArchetypeRow {
+            id: r["cloudId"].as_i64().expect("cloudId"),
+            name: r["cloudName"].as_str().expect("cloudName").to_owned(),
+            total_games: r["totalGames"].as_f64().expect("totalGames"),
+            winrate: None,
+        })
+        .collect();
+    let lists: IndexMap<i64, Vec<String>> = rows
+        .iter()
+        .map(|r| (r["cloudId"].as_i64().expect("cloudId"), card_list(r)))
+        .collect();
+    let exists = |_: &str| true;
+    let class_of = |_: &str| None;
+    let name_of = |_: &str| None;
+    let draft = build_refresh_draft(
+        &RefreshInput {
+            local_json: &raw,
+            cloud_top: &top,
+            cloud_cores: &IndexMap::new(),
+            cloud_lists: &lists,
+            detail_failures: &[],
+            slice: &DraftSlice::default(),
+            upstream_patch: raw["patch"].as_str(),
+            generated_at: 0,
+            generated_label: "",
+        },
+        &CardLookup {
+            exists: &exists,
+            class_of: &class_of,
+            name_of: &name_of,
+        },
+    );
+    assert!(draft.additions.is_empty(), "热门原型都已收录");
+    let restamped = draft.library["archetypes"].as_array().expect("archetypes");
+    let shipped = raw["archetypes"].as_array().expect("archetypes");
+    assert_eq!(restamped.len(), shipped.len());
+    let mut current = 0;
+    for (a, b) in shipped.iter().zip(restamped) {
+        for key in ["evidencePatch", "signatureCards"] {
+            assert_eq!(a.get(key), b.get(key), "{}：{key}", a["id"]);
+        }
+        current += usize::from(a.get("evidencePatch").is_some());
+    }
+    assert_eq!(current, 19, "37.0 热门前 24 对应的本地原型数");
+}
+
+/// 37.0 热门卡组（代表牌表按原顺序、倒序逐张打出）：任何时刻要么不叫名字，要么叫对；
+/// 云端「龙战」整副牌表叫龙战，不再被叫成龙海盗战。
+#[test]
+fn current_decks_are_named_correctly_or_not_at_all() {
     let db = loaded_db();
-    for row in evidence["archetypes"]
+    let patch = library_patch();
+    let mut unnamed: Vec<String> = Vec::new();
+    for row in cloud_evidence()["archetypes"].as_array().expect("rows") {
+        let name = row["cloudName"].as_str().expect("cloudName");
+        let expected = row["expectedArchetype"].as_str().expect("target");
+        let klass = row["klass"].as_str();
+        let forward = card_list(row);
+        let backward: Vec<String> = forward.iter().rev().cloned().collect();
+        for order in [&forward, &backward] {
+            for k in 1..=order.len() {
+                if let Some(hit) = db.match_archetype(klass, &order[..k], "en", Some(&patch)) {
+                    assert_eq!(hit.id, expected, "{name}：打出前 {k} 张时叫错");
+                }
+            }
+        }
+        if db
+            .match_archetype(klass, &forward, "en", Some(&patch))
+            .is_none()
+        {
+            unnamed.push(name.to_owned());
+        }
+    }
+    assert_eq!(
+        unnamed,
+        [
+            "cthun-warlock",
+            "pure-paladin",
+            "harold-cthun-warlock",
+            "holy-paladin",
+            "xl-rafaamlock",
+        ],
+        "这几副和同职业另一个热门原型共用核心牌（颅骨术的核心牌全在克苏恩术牌表里，纯正骑与神圣骑互相共用），\
+         或自己没有特征牌：宁可不叫"
+    );
+    let dragon = cloud_evidence()["archetypes"]
         .as_array()
         .expect("rows")
         .iter()
-        .filter(|r| {
-            r["expectedArchetype"]
-                .as_str()
-                .is_some_and(|id| id.ends_with("-2610"))
-        })
-    {
-        let played: Vec<String> = row["coreCards"]
-            .as_array()
-            .expect("coreCards")
-            .iter()
-            .map(|c| c.as_str().expect("card id").to_owned())
-            .collect();
-        let hit = db
-            .match_archetype(row["klass"].as_str(), &played, "en")
-            .unwrap_or_else(|| panic!("{} 无法识别", row["cloudName"]));
-        assert_eq!(
-            hit.id,
-            row["expectedArchetype"].as_str().expect("target"),
+        .find(|r| r["cloudName"] == "dragon-warrior")
+        .map(card_list)
+        .expect("龙战");
+    assert_eq!(
+        db.match_archetype(Some("WARRIOR"), &dragon, "zh", Some(&patch))
+            .map(|m| m.name)
+            .as_deref(),
+        Some("龙战")
+    );
+}
+
+/// 没有当前证据的旧条目：打满全部核心牌也不叫名字。
+#[test]
+fn entries_without_current_evidence_never_name() {
+    let (list, _) = builtin_archetypes();
+    let db = loaded_db();
+    let patch = library_patch();
+    let mut old = 0;
+    for a in list.iter().filter(|a| a.evidence_patch.is_none()) {
+        old += 1;
+        assert!(
+            db.match_archetype(Some(&a.klass), &core_ids(a), "zh", Some(&patch))
+                .is_none(),
             "{}",
-            row["cloudName"]
+            a.id
         );
-        assert!(!hit.ambiguous, "{} 不应与旧共享框架并列", row["cloudName"]);
     }
+    assert_eq!(old, 21);
 }

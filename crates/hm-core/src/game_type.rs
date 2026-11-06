@@ -153,11 +153,17 @@ pub fn is_archetype_eligible(game_type: Option<&str>) -> bool {
     )
 }
 
+/// 能叫出对手原型名字的对局：上面的构筑 PvP，且是标准赛制（原型库只覆盖标准环境）。
+#[must_use]
+pub fn archetype_names_apply(game_type: Option<&str>, format_type: Option<&str>) -> bool {
+    is_archetype_eligible(game_type) && format_type == Some("FT_STANDARD")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        is_archetype_eligible, is_arena_type, is_battlegrounds_duo, is_battlegrounds_type,
-        is_deckless_type, is_mercenaries_type, GameType,
+        archetype_names_apply, is_archetype_eligible, is_arena_type, is_battlegrounds_duo,
+        is_battlegrounds_type, is_deckless_type, is_mercenaries_type, GameType,
     };
 
     /// IR2-I-01：只有战棋与佣兵算「不用构筑卡组」；竞技场 / 乱斗 / 构筑 / 缺类型的旧记录都不算。
@@ -207,6 +213,26 @@ mod tests {
             assert!(!is_archetype_eligible(Some(gt)), "{gt}");
         }
         assert!(!is_archetype_eligible(None), "缺 gameType 的旧记录不判");
+    }
+
+    #[test]
+    fn archetype_names_need_standard_constructed_pvp() {
+        assert!(archetype_names_apply(
+            Some("GT_RANKED"),
+            Some("FT_STANDARD")
+        ));
+        assert!(archetype_names_apply(
+            Some("GT_VS_FRIEND"),
+            Some("FT_STANDARD")
+        ));
+        for ft in [Some("FT_WILD"), Some("FT_CLASSIC"), Some("FT_TWIST"), None] {
+            assert!(!archetype_names_apply(Some("GT_RANKED"), ft), "{ft:?}");
+        }
+        assert!(!archetype_names_apply(
+            Some("GT_ARENA"),
+            Some("FT_STANDARD")
+        ));
+        assert!(!archetype_names_apply(None, Some("FT_STANDARD")));
     }
 
     #[test]

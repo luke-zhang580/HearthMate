@@ -1,8 +1,8 @@
 {
   "version": 3,
   "patch": "37.0",
-  "_comment": "2026-10-30（圣甲虫年，黑暗帝国的统治，标注补丁 37.0）标准环境原型库。数据来源：Firestone 公开统计 standard / legend-diamond / last-patch，源更新时间 2026-10-30T08:59:58Z；热门前 24 个原型的脱敏公开证据保存在 fixtures/cloud/archetypes-37.0-overview.json。保留 28 个历史原型，新增 12 个当前体系，同核变体通过 cloudIds 合并；核心卡经 HearthstoneJSON build 255790 校验存在，且与云端原型核心相符，同职业归一化核心互不相交。权重 2 只用于注释指出的体系信号，不新增单卡判定。旧原型注释中的 36.6 样本量是历史维护依据，不代表当前胜率。维护时应核对核心卡、负信号、中文名和 cloudId/cloudName，禁止只提高 patch 消除过期提示。Firestone 数据未获授权、仅供个人使用。",
-  "_comment_v3": "v3 格式（向后兼容 v2）：coreCards 条目可为纯字符串（权重默认 1）或 { id, weight }。权重语义：1=普通签名卡；2=明确招牌卡（原型名片级）；3=独占决定性信号（如任务卡）——只有 weight≥3 的卡允许单卡判定，minMatches:1 但全为默认权重的原型不再单卡命中（防误标）。可选 excludeCards：对手打出其中任意一张即强降权本原型（用于任务卡 / 海盗龙包这类构筑互斥信号；只降权不否决，防随机生成卡误杀）。权重与负信号标注宁少勿滥：只标 _comment 里点得出名字的招牌卡，拿不准的保持默认。",
+  "_comment": "2026-10-30（圣甲虫年，黑暗帝国的统治，标注补丁 37.0）标准环境原型库。数据来源：Firestone 公开统计 standard / legend-diamond / last-patch，源更新时间 2026-10-30T08:59:58Z；热门前 24 个原型的脱敏公开证据保存在 fixtures/cloud/archetypes-37.0-overview.json。保留 28 个历史原型，新增 12 个当前体系，同核变体通过 cloudIds 合并；核心卡经 HearthstoneJSON build 255790 校验存在，且与云端原型核心相符，同职业归一化核心互不相交。权重 2 只用于注释指出的体系信号，不新增单卡判定。旧原型注释中的 36.6 样本量是历史维护依据，不代表当前胜率。维护时应核对核心卡、负信号、中文名和 cloudId/cloudName，禁止只提高 patch 消除过期提示。Firestone 数据未获授权、仅供个人使用。 evidencePatch / signatureCards 按 fixtures/cloud/archetypes-37.0-overview.json 算出：19 个原型有当前证据，其余条目只留作战绩里旧 id 的显示名，不参与判定。",
+  "_comment_v3": "v3 格式（向后兼容 v2）：coreCards 条目可为纯字符串（权重默认 1）或 { id, weight }。权重语义：1=普通签名卡；2=明确招牌卡（原型名片级）；3=独占决定性信号（如任务卡）——只有 weight≥3 的卡允许单卡判定，minMatches:1 但全为默认权重的原型不再单卡命中（防误标）。可选 excludeCards：对手打出其中任意一张即强降权本原型（用于任务卡 / 海盗龙包这类构筑互斥信号；只降权不否决，防随机生成卡误杀）。权重与负信号标注宁少勿滥：只标 _comment 里点得出名字的招牌卡，拿不准的保持默认。 evidencePatch：这个原型出现在哪个补丁的云端热门原型里，缺省即没有当前证据、不参与判定；signatureCards：在自己的热门牌表里、又不在同职业别家热门牌表里的核心牌。两者都在刷新原型库时重算，不手工改。叫名字要求同职业只有一个原型过门槛、打出过它的特征牌且没打出它的排除牌；叫过之后结论一变，本局就不再叫任何名字。",
   "archetypes": [
     {
       "id": "druid-attack-2609",
@@ -189,6 +189,12 @@
       "excludeCards": [
         "TLC_817",
         "BE_013"
+      ],
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "JAIL_430",
+        "JAIL_432",
+        "JAIL_433"
       ]
     },
     {
@@ -295,6 +301,12 @@
       "minMatches": 2,
       "excludeCards": [
         "CAP_004"
+      ],
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "JAIL_503",
+        "CATA_EVENT_402",
+        "CATA_203"
       ]
     },
     {
@@ -343,7 +355,15 @@
         "TIME_215",
         "CORE_GIL_836"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "JAIL_801",
+        "JAIL_803",
+        "JAIL_805",
+        "TIME_215",
+        "CORE_GIL_836"
+      ]
     },
     {
       "id": "shaman-harold-2609",
@@ -391,7 +411,13 @@
         "CATA_475",
         "TIME_700"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "JAIL_035",
+        "CORE_ICC_038",
+        "CATA_479"
+      ]
     },
     {
       "id": "warrior-dragon-2608",
@@ -402,7 +428,7 @@
       },
       "cloudId": 984,
       "cloudName": "dragon-warrior",
-      "_comment": "乘风浮龙+黑暗的龙骑士+先觉蜿变幼龙+载蛋雏龙/龙巢守护者的龙包（云端 20 万局、胜率 60%）；权重：乘风浮龙（TLC_600）为原型名片 ×2；影焰晕染/烈火炙烤全体战士共用，不入核心；负信号：打出钩手拖曳/火炮长者按龙海盗战归类",
+      "_comment": "乘风浮龙+黑暗的龙骑士+先觉蜿变幼龙+载蛋雏龙/龙巢守护者的龙包（云端 20 万局、胜率 60%）；权重：乘风浮龙（TLC_600）为原型名片 ×2；影焰晕染/烈火炙烤全体战士共用，不入核心；37.0 云端龙战牌表本身带钩手拖曳/火炮长（龙海盗战没有当前证据），这两张不再作负信号",
       "coreCards": [
         {
           "id": "TLC_600",
@@ -414,9 +440,13 @@
         "EDR_457"
       ],
       "minMatches": 2,
-      "excludeCards": [
-        "CAP_105",
-        "CAP_107"
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "TLC_600",
+        "EDR_456",
+        "END_033",
+        "CATA_556",
+        "EDR_457"
       ]
     },
     {
@@ -487,7 +517,12 @@
         "TIME_873",
         "CATA_581"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "TIME_715",
+        "CATA_581"
+      ]
     },
     {
       "id": "warrior-harold-2609",
@@ -547,7 +582,8 @@
       "excludeCards": [
         "BE_013",
         "BE_086"
-      ]
+      ],
+      "evidencePatch": "37.0"
     },
     {
       "id": "warlock-divergence-2609",
@@ -724,7 +760,16 @@
         "JAIL_940",
         "TLC_816"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "CAP_801",
+        "DINO_410",
+        "DINO_411",
+        "JAIL_913",
+        "JAIL_940",
+        "TLC_816"
+      ]
     },
     {
       "id": "warlock-zoo-2610",
@@ -756,6 +801,15 @@
       "minMatches": 2,
       "excludeCards": [
         "BE_013"
+      ],
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_086",
+        "BE_094",
+        "BE_729",
+        "TIME_025",
+        "TIME_026",
+        "TIME_029"
       ]
     },
     {
@@ -787,6 +841,14 @@
       "minMatches": 2,
       "cloudIds": [
         42711
+      ],
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_013",
+        "BE_014",
+        "BE_204",
+        "BE_771",
+        "BE_566"
       ]
     },
     {
@@ -815,6 +877,14 @@
       "minMatches": 2,
       "cloudIds": [
         42713
+      ],
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_207",
+        "BE_571",
+        "CATA_161",
+        "CATA_464",
+        "CATA_469"
       ]
     },
     {
@@ -843,6 +913,14 @@
       "minMatches": 2,
       "cloudIds": [
         41863
+      ],
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_283",
+        "BE_287",
+        "BE_285",
+        "BE_298",
+        "CORE_RLK_066"
       ]
     },
     {
@@ -872,7 +950,15 @@
         "BE_870",
         "BE_207"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_013",
+        "BE_014",
+        "BE_204",
+        "BE_870",
+        "BE_207"
+      ]
     },
     {
       "id": "warlock-cthun-2610",
@@ -903,6 +989,12 @@
       "minMatches": 2,
       "cloudIds": [
         42712
+      ],
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_013",
+        "BE_204",
+        "BE_005"
       ]
     },
     {
@@ -928,7 +1020,15 @@
         "EDR_523",
         "BE_861"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "CAP_004",
+        "CORE_DMF_067",
+        "EDR_522",
+        "EDR_523",
+        "BE_861"
+      ]
     },
     {
       "id": "druid-deathrattle-2610",
@@ -957,6 +1057,15 @@
       "minMatches": 2,
       "cloudIds": [
         42634
+      ],
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_017",
+        "BE_852",
+        "BE_861",
+        "CORE_RLK_657",
+        "DINO_421",
+        "BE_802"
       ]
     },
     {
@@ -982,7 +1091,12 @@
         "BE_154",
         "BE_183"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_143",
+        "BE_146"
+      ]
     },
     {
       "id": "priest-cthun-2610",
@@ -1011,7 +1125,16 @@
         "BE_220",
         "BE_223"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_013",
+        "BE_014",
+        "BE_012",
+        "BE_204",
+        "BE_220",
+        "BE_223"
+      ]
     },
     {
       "id": "mage-summoner-2610",
@@ -1037,7 +1160,16 @@
         "BE_258",
         "BE_270"
       ],
-      "minMatches": 2
+      "minMatches": 2,
+      "evidencePatch": "37.0",
+      "signatureCards": [
+        "BE_252",
+        "BE_257",
+        "BE_201",
+        "BE_251",
+        "BE_258",
+        "BE_270"
+      ]
     }
   ]
 }

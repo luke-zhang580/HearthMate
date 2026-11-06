@@ -2,7 +2,8 @@
 //!
 //! 原则沿用 [`super::refresh`]：云端数据只产草稿，绝不直接覆盖人工策展的内容。落地方式：
 //!
-//! 1. 生成：把当前生效的原型库原样保留（权重、`excludeCards`、中文名、注释一个字节都不动），
+//! 1. 生成：把当前生效的原型库原样保留（权重、`excludeCards`、中文名、注释一个字节都不动，
+//!    只按这次的云端 top 重算 `evidencePatch` / `signatureCards` 两个计算字段），
 //!    只追加「云端 top 里本地没有」的原型草稿，得到一份候选库；同时给出差异报告
 //!    （疑似过期 / 候选新增 / 核心卡查不到）。候选库连同报告写成 `<userData>/archetypes.draft.json`
 //!    ——应用**不读**这份文件当原型库用。
@@ -23,7 +24,7 @@ use serde_json::{json, Map, Value};
 
 use super::db::{archetype_patch_number, is_valid_archetype, ArchetypeOrigin};
 use super::refresh::{
-    diff_archetypes, draft_archetype, local_archetypes_lite, ArchetypeDiffReport,
+    diff_archetypes, draft_archetype, local_archetypes_lite, majority_class, ArchetypeDiffReport,
     CloudArchetypeRow, CoreCardCandidate,
 };
 
@@ -89,6 +90,8 @@ pub struct RefreshInput<'a> {
     pub cloud_top: &'a [CloudArchetypeRow],
     /// 云端原型 id → 核心卡候选（明细拉到的才有）。
     pub cloud_cores: &'a IndexMap<i64, Vec<CoreCardCandidate>>,
+    /// 云端原型 id → 代表牌表（与核心卡候选同一携带门槛、不限张数；明细拉到的才有），算特征牌用。
+    pub cloud_lists: &'a IndexMap<i64, Vec<String>>,
     /// 明细没拉到的云端原型 id。
     pub detail_failures: &'a [i64],
     pub slice: &'a DraftSlice,
@@ -336,7 +339,13 @@ pub fn build_refresh_draft(
         .get("patch")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let library = merged_library(input, &entries, additions.len(), local.len());
+    let library = merged_library(
+        input,
+        &entries,
+        additions.len(),
+        local.len(),
+        cards.class_of,
+    );
     ArchetypeRefreshDraft {
         draft: true,
         comment: "由应用内「刷新原型库」生成的草稿，供确认前核对；应用不把本文件当原型库读取。library = 确认后写入 archetypes.json 的完整内容。".to_string(),
@@ -356,8 +365,14 @@ pub fn build_refresh_draft(
     }
 }
 
-/// 候选库：原库的每个键与每个条目原样保留，只追加新条目并打上刷新标记。
-fn merged_library(input: &RefreshInput<'_>, entries: &[Value], added: usize, kept: usize) -> Value {
+/// 候选库：原库的每个键与每个条目原样保留（两个计算字段重算），追加新条目并打上刷新标记。
+fn merged_library(
+    input: &RefreshInput<'_>,
+    entries: &[Value],
+    added: usize,
+    kept: usize,
+    class_of: &dyn Fn(&str) -> Option<String>,
+) -> Value {
     let mut obj: Map<String, Value> = input.local_json.as_object().cloned().unwrap_or_default();
     let mut list: Vec<Value> = obj
         .get("archetypes")
@@ -365,6 +380,7 @@ fn merged_library(input: &RefreshInput<'_>, entries: &[Value], added: usize, kep
         .cloned()
         .unwrap_or_default();
     list.extend(entries.iter().cloned());
+    let current = restamp_evidence(&mut list, input, class_of);
     obj.entry("version").or_insert(json!(3));
     if let Some(p) = input
         .upstream_patch
@@ -379,7 +395,7 @@ fn merged_library(input: &RefreshInput<'_>, entries: &[Value], added: usize, kep
     obj.insert(
         "_comment_refresh".to_string(),
         json!(format!(
-            "由应用内「刷新原型库」于 {} 确认写入：保留原有 {kept} 个原型（人工权重 / 负信号 / 中文名不动），新增 {added} 个云端原型草稿。数据来源：{} 公开统计（{} / {} / {}），未获授权、仅供个人使用。战绩页「恢复原型库」可撤销。",
+            "由应用内「刷新原型库」于 {} 确认写入：保留原有 {kept} 个原型（人工权重 / 负信号 / 中文名不动），新增 {added} 个云端原型草稿；按本次热门原型重算当前证据与特征牌，有当前证据的 {current} 个。数据来源：{} 公开统计（{} / {} / {}），未获授权、仅供个人使用。战绩页「恢复原型库」可撤销。",
             input.generated_label,
             REFRESH_SOURCE_NAME,
             input.slice.format,
@@ -389,6 +405,133 @@ fn merged_library(input: &RefreshInput<'_>, entries: &[Value], added: usize, kep
     );
     obj.insert("archetypes".to_string(), Value::Array(list));
     Value::Object(obj)
+}
+
+/// 条目自己声明的云端原型 id（`cloudId` 与同核变体 `cloudIds`）。
+fn entry_cloud_ids(entry: &Value) -> Vec<i64> {
+    let mut ids: Vec<i64> = entry
+        .get("cloudId")
+        .and_then(Value::as_i64)
+        .into_iter()
+        .collect();
+    if let Some(more) = entry.get("cloudIds").and_then(Value::as_array) {
+        ids.extend(more.iter().filter_map(Value::as_i64));
+    }
+    ids
+}
+
+/// 按这次的云端 top 重算每个条目的 `evidencePatch` / `signatureCards`（口径见 `super::db` 模块头）；
+/// 返回有当前证据的条目数。
+///
+/// 只按 `cloudId` / `cloudIds` 认对应关系。上游补丁号不可用时一律清掉；牌表没拉全的职业不给特征牌
+/// （核对不了「只有自己带」）。热门原型的职业：对应到本地条目就用条目的，否则按牌表多数票，推不出来的
+/// 算作和每个职业都同职业。
+fn restamp_evidence(
+    list: &mut [Value],
+    input: &RefreshInput<'_>,
+    class_of: &dyn Fn(&str) -> Option<String>,
+) -> usize {
+    let patch = input
+        .upstream_patch
+        .filter(|p| archetype_patch_number(Some(*p)).is_some());
+    let mut owner: IndexMap<i64, usize> = IndexMap::new();
+    for (i, entry) in list.iter().enumerate() {
+        for id in entry_cloud_ids(entry) {
+            owner.entry(id).or_insert(i);
+        }
+    }
+    struct Row {
+        owner: Option<usize>,
+        klass: Option<String>,
+        cards: Option<IndexSet<String>>,
+    }
+    let rows: Vec<Row> = input
+        .cloud_top
+        .iter()
+        .map(|row| {
+            let owner = owner.get(&row.id).copied();
+            let list_ids = input.cloud_lists.get(&row.id);
+            let klass = owner
+                .and_then(|i| list[i].get("klass").and_then(Value::as_str))
+                .map(str::to_owned)
+                .or_else(|| list_ids.and_then(|ids| majority_class(ids, class_of)));
+            let cards = list_ids.map(|ids| {
+                ids.iter()
+                    .map(|id| super::normalize_card_id(id).to_string())
+                    .collect()
+            });
+            Row {
+                owner,
+                klass,
+                cards,
+            }
+        })
+        .collect();
+    let stamps: Vec<Option<Vec<String>>> = list
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let own: Vec<&Row> = rows.iter().filter(|r| r.owner == Some(i)).collect();
+            if patch.is_none() || own.is_empty() {
+                return None;
+            }
+            let klass = entry.get("klass").and_then(Value::as_str);
+            let others: Vec<&Row> = rows
+                .iter()
+                .filter(|r| {
+                    r.owner != Some(i) && r.klass.as_deref().is_none_or(|k| Some(k) == klass)
+                })
+                .collect();
+            let (Some(own_cards), Some(other_cards)) = (
+                own.iter()
+                    .map(|r| r.cards.as_ref())
+                    .collect::<Option<Vec<_>>>(),
+                others
+                    .iter()
+                    .map(|r| r.cards.as_ref())
+                    .collect::<Option<Vec<_>>>(),
+            ) else {
+                return Some(Vec::new());
+            };
+            let core = entry
+                .get("coreCards")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c.as_str().or_else(|| c.get("id").and_then(Value::as_str)));
+            Some(
+                core.filter(|id| {
+                    let norm = super::normalize_card_id(id);
+                    own_cards.iter().any(|s| s.contains(norm))
+                        && !other_cards.iter().any(|s| s.contains(norm))
+                })
+                .map(str::to_owned)
+                .collect(),
+            )
+        })
+        .collect();
+    let mut current = 0;
+    for (entry, stamp) in list.iter_mut().zip(stamps) {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        match (patch, stamp) {
+            (Some(patch), Some(signature)) => {
+                obj.insert("evidencePatch".to_string(), json!(patch));
+                if signature.is_empty() {
+                    obj.remove("signatureCards");
+                } else {
+                    obj.insert("signatureCards".to_string(), json!(signature));
+                }
+                current += 1;
+            }
+            _ => {
+                obj.remove("evidencePatch");
+                obj.remove("signatureCards");
+            }
+        }
+    }
+    current
 }
 
 #[cfg(test)]
@@ -465,6 +608,21 @@ mod tests {
         cores: &IndexMap<i64, Vec<CoreCardCandidate>>,
         failures: &[i64],
     ) -> ArchetypeRefreshDraft {
+        let lists: IndexMap<i64, Vec<String>> = cores
+            .iter()
+            .map(|(id, c)| (*id, c.iter().map(|c| c.id.clone()).collect()))
+            .collect();
+        build_with_lists(local, top, cores, &lists, failures, Some("36.8"))
+    }
+
+    fn build_with_lists(
+        local: &Value,
+        top: &[CloudArchetypeRow],
+        cores: &IndexMap<i64, Vec<CoreCardCandidate>>,
+        lists: &IndexMap<i64, Vec<String>>,
+        failures: &[i64],
+        upstream: Option<&str>,
+    ) -> ArchetypeRefreshDraft {
         let exists = |id: &str| id != "GHOST";
         let class = |id: &str| class_of(id);
         let name = |id: &str| Some(format!("name-{id}"));
@@ -474,9 +632,10 @@ mod tests {
                 local_json: local,
                 cloud_top: top,
                 cloud_cores: cores,
+                cloud_lists: lists,
                 detail_failures: failures,
                 slice: &s,
-                upstream_patch: Some("36.8"),
+                upstream_patch: upstream,
                 generated_at: 1_790_000_000_000,
                 generated_label: "2026-09-23",
             },
@@ -525,17 +684,28 @@ mod tests {
         assert_eq!(d.skipped[0].cloud_id, 3);
         assert_eq!(d.skipped[0].reason, DraftSkipReason::Class);
 
-        // 候选库：原条目逐字节保留、只追加
+        // 候选库：原条目除两个计算字段外逐字节保留、只追加
         let list = d.library["archetypes"].as_array().expect("archetypes");
         assert_eq!(list.len(), 3);
+        let mut curated = list[0].clone();
         assert_eq!(
-            list[0], local["archetypes"][0],
+            curated["evidencePatch"],
+            json!("36.8"),
+            "在云端 top 里：有当前证据"
+        );
+        assert_eq!(curated["signatureCards"], json!(["D1", "D2", "D3"]));
+        for key in ["evidencePatch", "signatureCards"] {
+            curated.as_object_mut().expect("obj").remove(key);
+        }
+        assert_eq!(
+            curated, local["archetypes"][0],
             "人工条目原样保留（含权重 / 注释）"
         );
         assert_eq!(
             list[1], local["archetypes"][1],
-            "疑似过期的也不删，只在报告里提示"
+            "疑似过期的也不删，只在报告里提示；没有当前证据就不打这两个字段"
         );
+        assert_eq!(list[2]["evidencePatch"], json!("36.8"));
         assert_eq!(list[2]["cloudId"], json!(2));
         assert_eq!(
             list[2]["cloudName"],
@@ -555,11 +725,105 @@ mod tests {
         db.load_from_values(std::slice::from_ref(&d.library));
         assert_eq!(db.len(), 3);
         let hit = db
-            .match_archetype(Some("HUNTER"), &["H1".into(), "H2".into()], "en")
+            .match_archetype(
+                Some("HUNTER"),
+                &["H1".into(), "H2".into()],
+                "en",
+                Some("36.8"),
+            )
             .expect("新原型可命中");
         assert_eq!(hit.id, "face-hunter-cloud2");
         assert_eq!(hit.cloud_id, Some(2));
         assert_eq!(hit.cloud_key.as_deref(), Some("face-hunter"));
+    }
+
+    #[test]
+    fn refresh_restamps_evidence_and_signature_cards() {
+        let local = json!({
+            "version": 3,
+            "patch": "36.6",
+            "archetypes": [
+                {
+                    "id": "druid-a", "klass": "DRUID", "name": { "zh": "甲", "en": "A" },
+                    "cloudId": 1, "coreCards": ["D1", "D2", "N1"], "minMatches": 2
+                },
+                {
+                    "id": "druid-b", "klass": "DRUID", "name": { "zh": "乙", "en": "B" },
+                    "cloudId": 2, "coreCards": ["D5", "D6"], "minMatches": 2,
+                    "evidencePatch": "36.0", "signatureCards": ["D5"]
+                },
+                {
+                    "id": "mage-c", "klass": "MAGE", "name": { "zh": "丙", "en": "C" },
+                    "cloudId": 30, "cloudIds": [3], "coreCards": ["M1", "M2"], "minMatches": 2
+                },
+                {
+                    "id": "priest-old", "klass": "PRIEST", "name": { "zh": "丁", "en": "D" },
+                    "cloudId": 9, "coreCards": ["P1", "P2"], "minMatches": 2,
+                    "evidencePatch": "36.6", "signatureCards": ["P1"]
+                }
+            ]
+        });
+        let top = vec![
+            cloud(1, "druid-a", 900.0),
+            cloud(2, "druid-b", 800.0),
+            cloud(3, "mage-c", 700.0),
+        ];
+        let no_cores = IndexMap::new();
+        let ids = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        let lists = IndexMap::from([
+            (1, ids(&["D1", "D2", "N1", "D5"])),
+            (2, ids(&["D5", "D6"])),
+            (3, ids(&["M1", "M2", "N1"])),
+        ]);
+        let stamp = |d: &ArchetypeRefreshDraft, i: usize| {
+            let e = &d.library["archetypes"][i];
+            (
+                e.get("evidencePatch").cloned(),
+                e.get("signatureCards").cloned(),
+            )
+        };
+        let d = build_with_lists(&local, &top, &no_cores, &lists, &[], Some("36.8"));
+        assert_eq!(
+            stamp(&d, 0),
+            (Some(json!("36.8")), Some(json!(["D1", "D2", "N1"]))),
+            "别的职业也带的中立牌不影响"
+        );
+        assert_eq!(
+            stamp(&d, 1),
+            (Some(json!("36.8")), Some(json!(["D6"]))),
+            "同职业别家牌表里也有的 D5 不算特征牌"
+        );
+        assert_eq!(
+            stamp(&d, 2),
+            (Some(json!("36.8")), Some(json!(["M1", "M2"]))),
+            "同核变体的云端 id 也认"
+        );
+        assert_eq!(stamp(&d, 3), (None, None), "不在这次 top 里：清掉旧证据");
+        assert!(d.library["_comment_refresh"]
+            .as_str()
+            .is_some_and(|s| s.contains("有当前证据的 3 个")));
+
+        let partial = IndexMap::from([(1, ids(&["D1", "D2", "N1"])), (3, ids(&["M1", "M2"]))]);
+        let d = build_with_lists(&local, &top, &no_cores, &partial, &[2], Some("36.8"));
+        assert_eq!(
+            stamp(&d, 0),
+            (Some(json!("36.8")), None),
+            "同职业有一份牌表没拉到：核对不了，不给特征牌"
+        );
+        assert_eq!(stamp(&d, 1), (Some(json!("36.8")), None));
+        assert_eq!(
+            stamp(&d, 2),
+            (Some(json!("36.8")), Some(json!(["M1", "M2"])))
+        );
+
+        let d = build_with_lists(&local, &top, &no_cores, &lists, &[], None);
+        for i in 0..4 {
+            assert_eq!(
+                stamp(&d, i),
+                (None, None),
+                "上游补丁号不可用：一律不算当前证据"
+            );
+        }
     }
 
     #[test]
