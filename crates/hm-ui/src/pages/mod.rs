@@ -198,11 +198,6 @@ pub(crate) fn sort_pairs_by_key<T>(v: &mut [(i64, T)]) {
 
 /* ───────────────────────── 宿主字段的线上形状 ───────────────────────── */
 
-/// 一个契约值的线上 JSON（设置页把皮肤枚举写回补丁时用）：枚举按 serde 字面量写出。
-pub(crate) fn wire<T: Serialize>(value: &T) -> serde_json::Value {
-    serde_json::to_value(value).unwrap_or(serde_json::Value::Null)
-}
-
 /// 卡库代次（[`analysis_cache::db_gen`]）：卡组页与卡组库共用分析缓存，代次同一口径。
 pub(crate) fn db_gen_of(db: &MainCardsDb) -> String {
     analysis_cache::db_gen(
@@ -636,16 +631,6 @@ mod tests {
         assert_eq!(parse_float_prefix("3E+1vh"), Some(30.0));
         assert_eq!(parse_float_prefix("1e999"), Some(f64::INFINITY));
         assert_eq!(parse_float_prefix("e5"), None);
-    }
-
-    #[test]
-    fn wire_writes_the_serde_literal() {
-        assert_eq!(wire(&Some(3_i64)).as_i64(), Some(3));
-        assert_eq!(wire(&None::<String>), serde_json::Value::Null);
-        assert_eq!(
-            wire(&hm_contract::types::WrTone::High),
-            serde_json::json!("wr-high")
-        );
     }
 
     /// 卡库代次按状态的线上字面量拼（不是 `Debug`），与 `analysis_cache::db_gen` 同口径。

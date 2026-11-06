@@ -63,8 +63,8 @@ use crate::app::{MainSettings, MainState};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
+use crate::pages::js_num;
 use crate::pages::status_page::report_refused;
-use crate::pages::{js_num, wire};
 
 /* ───────────────────────── 组件 ───────────────────────── */
 
@@ -296,16 +296,22 @@ fn skin_settings_map(ss: &SkinSettings) -> Map<String, Value> {
         m.insert(key.to_owned(), value);
     };
     put("skinPreset", Value::from(ss.skin_preset.as_str()));
-    put("skinBase", wire(&ss.skin_base));
-    put("skinBgMode", wire(&ss.skin_bg_mode));
+    put("skinBase", Value::from(ss.skin_base.as_str()));
+    put("skinBgMode", Value::from(ss.skin_bg_mode.as_str()));
     put("skinBgColor", Value::from(ss.skin_bg_color.as_str()));
     put("skinBgImage", Value::from(ss.skin_bg_image.as_str()));
     put("skinBgMask", Value::from(ss.skin_bg_mask));
     put("skinBgBlur", Value::from(ss.skin_bg_blur));
-    put("skinBgFit", wire(&ss.skin_bg_fit));
+    put("skinBgFit", Value::from(ss.skin_bg_fit.as_str()));
     put("skinAccent", Value::from(ss.skin_accent.as_str()));
-    put("skinClassScheme", wire(&ss.skin_class_scheme));
-    put("skinSemanticScheme", wire(&ss.skin_semantic_scheme));
+    put(
+        "skinClassScheme",
+        Value::from(ss.skin_class_scheme.as_str()),
+    );
+    put(
+        "skinSemanticScheme",
+        Value::from(ss.skin_semantic_scheme.as_str()),
+    );
     put(
         "skinAdvancedJson",
         Value::from(ss.skin_advanced_json.as_str()),

@@ -118,6 +118,65 @@ pub enum SkinSemanticScheme {
     HighContrast,
 }
 
+impl SkinBase {
+    /// 线上名（= serde 名，设置补丁里写出的字面量）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SkinBase::Dark => "dark",
+            SkinBase::Light => "light",
+            SkinBase::Auto => "auto",
+        }
+    }
+}
+
+impl SkinBgMode {
+    /// 线上名（= serde 名）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SkinBgMode::Color => "color",
+            SkinBgMode::Image => "image",
+        }
+    }
+}
+
+impl SkinBgFit {
+    /// 线上名（= serde 名）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SkinBgFit::Cover => "cover",
+            SkinBgFit::Contain => "contain",
+            SkinBgFit::Tile => "tile",
+        }
+    }
+}
+
+impl SkinClassScheme {
+    /// 线上名（= serde 名）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SkinClassScheme::Wow => "wow",
+            SkinClassScheme::Frame => "frame",
+        }
+    }
+}
+
+impl SkinSemanticScheme {
+    /// 线上名（= serde 名）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SkinSemanticScheme::Default => "default",
+            SkinSemanticScheme::Deuteranopia => "deuteranopia",
+            SkinSemanticScheme::Tritanopia => "tritanopia",
+            SkinSemanticScheme::HighContrast => "high-contrast",
+        }
+    }
+}
+
 mod color;
 mod presets;
 mod simple;
@@ -614,3 +673,41 @@ pub(crate) fn tone_of(value: &str) -> Option<SkinTone> {
 
 /// 宿主只读草稿求值与预设展示数据。渲染端仅消费 IPC DTO。
 pub mod draft;
+
+#[cfg(test)]
+mod tests {
+    use super::{SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme, SkinSemanticScheme};
+
+    fn assert_serde_name<T: serde::Serialize>(value: T, name: &str) {
+        assert_eq!(
+            serde_json::to_value(value).expect("序列化"),
+            serde_json::json!(name),
+            "{name}：as_str 与 serde 名不一致"
+        );
+    }
+
+    /// 设置页写回补丁用的 `as_str` 逐变体等于 serde 序列化结果。
+    #[test]
+    fn setting_enums_as_str_is_the_serde_name() {
+        for v in [SkinBase::Dark, SkinBase::Light, SkinBase::Auto] {
+            assert_serde_name(v, v.as_str());
+        }
+        for v in [SkinBgMode::Color, SkinBgMode::Image] {
+            assert_serde_name(v, v.as_str());
+        }
+        for v in [SkinBgFit::Cover, SkinBgFit::Contain, SkinBgFit::Tile] {
+            assert_serde_name(v, v.as_str());
+        }
+        for v in [SkinClassScheme::Wow, SkinClassScheme::Frame] {
+            assert_serde_name(v, v.as_str());
+        }
+        for v in [
+            SkinSemanticScheme::Default,
+            SkinSemanticScheme::Deuteranopia,
+            SkinSemanticScheme::Tritanopia,
+            SkinSemanticScheme::HighContrast,
+        ] {
+            assert_serde_name(v, v.as_str());
+        }
+    }
+}
