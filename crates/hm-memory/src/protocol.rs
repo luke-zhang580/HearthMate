@@ -354,15 +354,6 @@ impl Frame {
         }
     }
 
-    /// 关键读取是否有值——v1 `hasCriticalData` 的等价判定，用于协议向量自检。
-    #[cfg(test)]
-    pub fn has_critical_data(&self) -> bool {
-        self.scene.is_some()
-            || self.rank.is_some()
-            || self.bg_rating.is_some()
-            || self.arena_draft.as_ref().is_some_and(|a| !a.is_empty())
-    }
-
     pub fn to_line(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|e| err_line(&e.to_string()))
     }
@@ -386,6 +377,13 @@ pub fn err_line(msg: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 关键读取的判定只有排程事实那一份（`offsets-suspect` 计数同一口径）。
+    fn has_critical(f: &Frame) -> bool {
+        crate::runner::App::new(crate::offsets::embedded_table())
+            .sample_facts(f)
+            .has_critical
+    }
 
     /// 协议向量全部抄自 archive/electron-ts:src/main/test/memoryReader.test.ts，确保 Rust 输出能被现有 Node 解析器吃下。
     #[test]
@@ -436,7 +434,7 @@ mod tests {
             f.to_line(),
             "{\"ok\":true,\"attached\":true,\"pid\":1,\"module\":\"mono-2.0-bdwgc.dll found\",\"assemblies\":42,\"assemblyCSharp\":true,\"classCount\":12,\"scene\":2,\"rank\":{\"standard\":{\"league\":5,\"stars\":3,\"legend\":0},\"wild\":{\"league\":null,\"stars\":null,\"legend\":null}},\"bgRating\":4000}"
         );
-        assert!(f.has_critical_data());
+        assert!(has_critical(&f));
     }
 
     #[test]
@@ -466,7 +464,7 @@ mod tests {
         assert!(line.contains("\"decks\":{\"draft\":{\"slots\":[{\"cardId\":\"CS2_029\",\"count\":2}]},\"undergroundDraft\":{\"slots\":[]}}"));
         // 未读到的 deck 整键省略，Node 端才不会拿空数组覆盖权威牌集
         assert!(!line.contains("undergroundRedraft"));
-        assert!(f.has_critical_data());
+        assert!(has_critical(&f));
     }
 
     #[test]
