@@ -87,9 +87,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use hm_core::bg::BgOps;
-use hm_core::cards_db::{
-    BgCard, BgMinionPool, CardData, CardPoolFormat, MechanicFacts, RelatedGroups,
-};
+use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, MechanicFacts, RelatedGroups};
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::decks::{DeckBlock, DecksLogParser};
 use hm_core::log::loading::LoadingScreenParser;
@@ -263,12 +261,6 @@ impl hm_core::CardsDb for SharedCards {
     }
     fn name_of(&self, card_id: &str) -> String {
         hm_core::CardsDb::name_of(&*self.0, card_id)
-    }
-    fn bg_card(&self, card_id: &str) -> Option<BgCard> {
-        hm_core::CardsDb::bg_card(&*self.0, card_id)
-    }
-    fn bg_card_by_alias(&self, card_id: &str) -> Option<BgCard> {
-        hm_core::CardsDb::bg_card_by_alias(&*self.0, card_id)
     }
     fn bg_minions_by_tier(&self) -> BgMinionPool {
         hm_core::CardsDb::bg_minions_by_tier(&*self.0)
