@@ -10,8 +10,8 @@ use tauri::Manager as _;
 
 // 落库编排（WP-2C 切法 B1 / P2-2，从 `app.rs` 搬来）：取走 + 入队（[`drain_engine`]）、投递本体（[`deliver_drain`]）、
 // 排空等待（[`flush_drains`]）、今日战绩回喂（[`sync_session_rows`]）。与上面的持久化线程是同一条落库链的两半，
-// 只向下依赖 context / engine / stores / arena_mem_deck。持久化线程的装配（`spawn_drain_persister`）与 C8 的系统通知
-// 要碰窗口与通知（L3 服务），属启动装配，留在 app。app.rs 暂留 `pub use`，调用点在 W3 / P3-2 改。
+// 只向下依赖 context / engine / engine_persist / stores / arena_mem_deck / bus / supervise。持久化线程的装配
+// （`spawn_drain_persister`）与 C8 的系统通知要碰窗口与通知（L3 服务），属启动装配，留在 app。
 
 /// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
 /// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
@@ -38,22 +38,11 @@ pub fn drain_engine<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return false;
     };
-    let Some(persister) = app.try_state::<DrainPersister>() else {
-        return drain_engine_inline(&ctx);
-    };
-    drain_engine_into(&ctx, &persister)
-}
-
-/// [`drain_engine`] 的主体：每一份都在同一个 actor 命令内取走并入队（AR-08）。
-fn drain_engine_into(ctx: &AppContext, persister: &DrainPersister) -> bool {
+    // 每一份都在同一个 actor 命令内取走并入队（AR-08）；持久化线程不在（测试 / 启动失败）时
+    // 取走与同步投递同样在这一个命令内完成
+    let persister = app.try_state::<DrainPersister>().map(|p| p.inner().clone());
     let _serial = ctx.persist_fallback();
-    deliver_fallback(ctx, ctx.engine().drain_to(Some(persister.clone())))
-}
-
-/// 测试 / 启动失败的同步退路：取走与目标队列投递仍在 actor 同一个命令内完成。
-fn drain_engine_inline(ctx: &AppContext) -> bool {
-    let _serial = ctx.persist_fallback();
-    deliver_fallback(ctx, ctx.engine().drain_to(None))
+    deliver_fallback(&ctx, ctx.engine().drain_to(persister))
 }
 
 /// 清除等写作业与 actor 既有产出共享 FIFO。调用方在阻塞线程执行；正常队列只等入队。
@@ -97,7 +86,7 @@ pub(crate) async fn clear_matches<R: tauri::Runtime>(
     });
     let target = app.try_state::<DrainPersister>().map(|p| p.inner().clone());
     let handle = app.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    crate::supervise::blocking_logged("[matches] 清除战绩", move || {
         if let Some(ctx) = handle.try_state::<AppContext>() {
             persist_after_drain(&ctx, target, job);
         }

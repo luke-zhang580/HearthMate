@@ -55,6 +55,50 @@ pub fn guard_main<R>(what: &str, f: impl FnOnce() -> R) -> Option<R> {
     }
 }
 
+/// 在阻塞池跑 `f` 并等它返回（TD-E-01）。闭包 panic 时在调用方续抛（`resume_unwind` 不再走 panic hook，hook
+/// 已在阻塞线程上落过盘），由外层的 [`Supervisor::tick_async`] 记重启、退避；任务被取消（运行时关停）时记 warn、
+/// 返回 `None`。`what` 是日志里的任务名（带模块前缀）。
+///
+/// 只给常驻循环的拍体用。外层没有隔离层的地方续抛只会让 tokio 静默收掉整个任务，用 [`blocking_logged`]。
+pub async fn blocking<R: Send + 'static>(
+    what: &str,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Option<R> {
+    join_blocking(what, f)
+        .await
+        .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+}
+
+/// 同 [`blocking`]，但闭包 panic 时记一条 error、返回 `None`：给一次性任务与不受监督的循环用
+/// （续抛会让 tokio 收掉整个任务，复位标记、广播这些收尾都不再跑，后续轮次也没了）。
+pub async fn blocking_logged<R: Send + 'static>(
+    what: &str,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Option<R> {
+    join_blocking(what, f).await.unwrap_or_else(|payload| {
+        tracing::error!(
+            "{what}：阻塞任务 panic：{}",
+            crate::logging::panic_payload_text(payload.as_ref()),
+        );
+        None
+    })
+}
+
+/// [`blocking`] / [`blocking_logged`] 的共同部分：`Err` 是闭包 panic 的载荷。
+async fn join_blocking<R: Send + 'static>(
+    what: &str,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> std::thread::Result<Option<R>> {
+    match tauri::async_runtime::spawn_blocking(f).await {
+        Ok(r) => Ok(Some(r)),
+        Err(tauri::Error::JoinError(e)) if e.is_panic() => Err(e.into_panic()),
+        Err(e) => {
+            tracing::warn!("{what}：阻塞任务未完成：{e}");
+            Ok(None)
+        }
+    }
+}
+
 /// 取一把跨拍共享的 `std::sync::Mutex`，毒化时恢复（IR2-J-09）：取回内部数据并**清掉毒化标记**，
 /// 第二个返回值表示这一次是不是从毒化里恢复的（调用方据此重置可能停在半途的状态）。
 ///
@@ -496,6 +540,50 @@ mod tests {
         assert_eq!(ok, 3);
         assert_eq!(sup.restarts(LoopId::LogWatcher), 1);
         assert_eq!(sup.last_tick_at(LoopId::LogWatcher), 10);
+    }
+
+    /// TD-E-01：拍体里阻塞闭包 panic，这一拍按 panic 记账、退避，`loopHealth.storeFlush` 不记成功。
+    /// 旧写法 `let _ = spawn_blocking(..).await` 丢掉 JoinError，外层 future 正常结束，`note_ok` 照记。
+    #[test]
+    fn a_panicking_blocking_closure_is_not_recorded_as_a_healthy_tick() {
+        let sup = Supervisor::new();
+        let tick =
+            tauri::async_runtime::block_on(sup.tick_async(LoopId::StoreFlush, || 10_000, async {
+                super::blocking("[test] 注入", || panic!("注入：阻塞闭包 panic")).await;
+            }));
+        assert_eq!(tick, Tick::<()>::Panicked { backoff_ms: 250 });
+        assert_eq!(sup.restarts(LoopId::StoreFlush), 1);
+        let vm = serde_json::to_value(sup.vm()).expect("序列化");
+        let row = vm["loops"]
+            .as_array()
+            .and_then(|l| l.iter().find(|r| r["name"] == "storeFlush"))
+            .cloned()
+            .expect("flush 循环有自己的一行");
+        assert_eq!(row["restarts"], serde_json::json!(1));
+        assert!(
+            row.get("lastTickAt").is_none(),
+            "panic 的那一拍不刷新时间戳"
+        );
+
+        let ok = tauri::async_runtime::block_on(sup.tick_async(
+            LoopId::StoreFlush,
+            || 20_000,
+            super::blocking("[test] 正常", || 7),
+        ));
+        assert_eq!(ok, Tick::Ok(Some(7)));
+        assert_eq!(sup.last_tick_at(LoopId::StoreFlush), 20_000);
+    }
+
+    /// 一次性任务的变体：闭包 panic 记 error、按「没有结果」交回，外层照常往下走（不续抛）。
+    #[test]
+    fn blocking_logged_hands_back_none_after_a_panic() {
+        let out =
+            tauri::async_runtime::block_on(super::blocking_logged("[test] 注入", || -> u8 {
+                panic!("注入：阻塞闭包 panic")
+            }));
+        assert_eq!(out, None);
+        let out = tauri::async_runtime::block_on(super::blocking_logged("[test] 正常", || 3_u8));
+        assert_eq!(out, Some(3));
     }
 
     /// A2-05：持久化线程「丢一份、接着跑」同样计进重启数（状态页据此露出「追踪线程已重启」），

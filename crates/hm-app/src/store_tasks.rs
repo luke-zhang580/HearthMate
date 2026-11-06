@@ -1,7 +1,7 @@
 //! 存储层的 `AppHandle` 编排段（WP-2C W2 / P2-4，切法 B5；L3 服务）：常驻后台任务（flush 循环、卡库加载 /
 //! 补丁日追更、开窗后的一次性修复、云统计循环、竞技场职业分表按需拉、战棋榜循环）与引擎卡库同步。
 //!
-//! 原样搬自 `src/stores.rs`（原「后台任务（Tauri 侧）」一节）；stores.rs 暂留 `pub use`，调用方不改。
+//! 原样搬自 `src/stores.rs`（原「后台任务（Tauri 侧）」一节）。
 //! 存储侧的阻塞体（[`refresh_cloud_stats_blocking`]、`refresh_leaderboard_blocking`、
 //! [`current_arena_hero_class`]）与出网装配（`build_http_client`）仍在 stores.rs。
 //! 搬迁不改锁、本模块不持新锁（方案 §5「锁序」）：取锁口径与原位置逐处相同，锁序见 stores.rs 模块头。
@@ -191,14 +191,16 @@ pub(crate) async fn store_flush_tick(
     // 离线快照模式 / 国服兜底可用性翻转：推一帧，状态页「网络」行跟上（WP-4F）
     let net_changed = stores.take_net_health_dirty();
     let stores_bg = Arc::clone(stores);
-    let _ = tauri::async_runtime::spawn_blocking(move || stores_bg.flush_dirty()).await;
+    crate::supervise::blocking("[stores] 脏数据落盘", move || stores_bg.flush_dirty()).await;
     *since_retry += 1;
     // 每 ~30 s 试一次重投（磁盘恢复后队列要能自己走完）
     if *since_retry >= 120 {
         *since_retry = 0;
         let stores_bg = Arc::clone(stores);
-        let _ =
-            tauri::async_runtime::spawn_blocking(move || stores_bg.retry_pending_matches()).await;
+        crate::supervise::blocking("[matches] 待写战绩重投", move || {
+            stores_bg.retry_pending_matches()
+        })
+        .await;
     }
     if flushed || cards_progress || net_changed {
         host.broadcast();
@@ -246,7 +248,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
         let loc = locale.clone();
-        let replaced = tauri::async_runtime::spawn_blocking(move || {
+        let replaced = crate::supervise::blocking_logged("[cards] 启动加载卡库", move || {
             let http = stores_bg.http();
             let cards_changed = stores_bg.load_cards(http.as_ref(), &loc, false);
             // L5：标准系列从官网卡牌库派生；失败保留内置常量
@@ -300,13 +302,14 @@ pub fn ensure_cards_current(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
         let loc = locale.clone();
-        let replaced = tauri::async_runtime::spawn_blocking(move || {
-            let http = stores_bg.http();
-            stores_bg.load_cards(http.as_ref(), &loc, false)
-        })
-        .await
-        // 任务 panic：按「换过」处理（照旧换快照），不因为少推一次而让引擎停在旧库
-        .unwrap_or(true);
+        let replaced =
+            crate::supervise::blocking_logged("[cards] 补丁日刷新卡库", move || {
+                let http = stores_bg.http();
+                stores_bg.load_cards(http.as_ref(), &loc, false)
+            })
+            .await
+            // 任务 panic / 被取消：按「换过」处理（照旧换快照），不因为少推一次而让引擎停在旧库
+            .unwrap_or(true);
         stores.cards_loading.store(false, Ordering::Release);
         // IR-C-09：线上 build 没变 / 暂时连不上 / 新卡表被拒收时卡表原样——不换只读快照、不重推引擎
         // （旧实现每 30 min 换一次快照，引擎池缓存全作废）；状态帧照常广播（latestBuild / 下次重试时刻）
@@ -382,11 +385,12 @@ pub fn run_deferred_store_boot(app: &AppHandle) {
             tokio::time::sleep(std::time::Duration::from_millis(ARENA_REPAIR_ROOT_RETRY_MS)).await;
         };
         let stores_bg = Arc::clone(&stores);
-        let repaired = tauri::async_runtime::spawn_blocking(move || {
-            repair_arena_once(&stores_bg, &logs_root.to_string_lossy())
-        })
-        .await
-        .unwrap_or(false);
+        let repaired =
+            crate::supervise::blocking_logged("[arena] 一次性历史修复", move || {
+                repair_arena_once(&stores_bg, &logs_root.to_string_lossy())
+            })
+            .await
+            .unwrap_or(false);
         if repaired {
             stores.bump_arena_revision();
             crate::bus::broadcast(&handle);
@@ -482,11 +486,10 @@ pub fn sync_cloud_stats(app: &AppHandle) {
             return;
         };
         let stores_bg = Arc::clone(&stores);
-        let age = tauri::async_runtime::spawn_blocking(move || {
+        let age = crate::supervise::blocking_logged("[cloud] 预读统计缓存", move || {
             stores_bg.cloud().prepare_cache(Clock::System.now_ms())
         })
         .await
-        .ok()
         .flatten();
         let delay = startup_delay_ms(age).max(0) as u64;
         tracing::info!(delay_ms = delay, "[cloud] 启动统计加载调度");
@@ -527,15 +530,16 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
-        let changed = tauri::async_runtime::spawn_blocking(move || {
-            stores_bg.cloud().refresh_arena_class(
-                fetch,
-                stores_bg.http().as_ref(),
-                Clock::System.now_ms(),
-            )
-        })
-        .await
-        .unwrap_or(false);
+        let changed =
+            crate::supervise::blocking_logged("[cloud] 竞技场职业分表", move || {
+                stores_bg.cloud().refresh_arena_class(
+                    fetch,
+                    stores_bg.http().as_ref(),
+                    Clock::System.now_ms(),
+                )
+            })
+            .await
+            .unwrap_or(false);
         if changed {
             stores.bump_arena_revision();
             crate::bus::broadcast(&handle);
@@ -548,8 +552,8 @@ pub async fn refresh_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let stores_bg = Arc::clone(&stores);
     let settings = settings_snapshot(app);
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        refresh_cloud_stats_blocking(&stores_bg, &settings)
+    crate::supervise::blocking_logged("[cloud] 云统计刷新", move || {
+        refresh_cloud_stats_blocking(&stores_bg, &settings);
     })
     .await;
     // 全局发现池不受云统计切片代际约束：统计结果过期时，已发布卡池仍需同步给引擎。
@@ -594,7 +598,7 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
                 continue;
             }
             let stores_bg = Arc::clone(&stores);
-            let ok = tauri::async_runtime::spawn_blocking(move || {
+            let ok = crate::supervise::blocking_logged("[cloud] 战棋榜刷新", move || {
                 refresh_leaderboard_blocking(&stores_bg, now, duo)
             })
             .await
