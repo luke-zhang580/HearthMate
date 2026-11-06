@@ -992,6 +992,9 @@ contract! {
         /// 减费 / 牌库加成：有值时弹层用专用标题
         #[serde(skip_serializing_if = "Option::is_none")]
         pub affect_kind: Option<AffectKind>,
+        /// 弹层标题的本地化键（Q16）；缺省时界面按 `kind` 等用通用标题
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub title_key: Option<String>,
         pub cards: Vec<CardLiteVM>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub unknown_count: Option<i64>,
@@ -2324,9 +2327,13 @@ contract! {
         /// OBS 地址为非本机且未 opt-in 远程连接而被拒连。i18n: status.obsRemoteBlocked
         #[serde(skip_serializing_if = "Option::is_none")]
         pub obs_remote_blocked: Option<bool>,
-        /// OBS 浏览器源 HTTP 服务是否已就绪：缺省=功能关闭 / false=启动失败 / true=已监听
+        /// OBS 浏览器源 HTTP 服务是否已就绪：缺省=功能关闭 / false=启动中或启动失败（看
+        /// [`HsVM::http_overlay_error`]）/ true=已监听
         #[serde(skip_serializing_if = "Option::is_none")]
         pub http_overlay_ready: Option<bool>,
+        /// OBS 浏览器源 HTTP 服务启动失败（端口被占用等）的错误原文；功能关闭、启动中、已监听时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub http_overlay_error: Option<String>,
         /// http-overlay.token 曾持久化但本机解不开而被重新生成。i18n: status.httpOverlay.tokenReset
         #[serde(skip_serializing_if = "Option::is_none")]
         pub http_overlay_token_reset: Option<bool>,
@@ -3085,7 +3092,7 @@ impl Default for AppSettings {
                 anchor: None,
             },
             overlay_size_deck: OverlaySize { w: 280.0, h: -1.0 },
-            overlay_size_opp: OverlaySize { w: 280.0, h: -1.0 },
+            overlay_size_opp: OverlaySize { w: -1.0, h: -1.0 },
             overlay_hide_when_unfocused: true,
             notify_turn_flash: true,
             // 读老文件缺键时回落的冻结出厂值；全新安装由 hm-app `first_run_overrides` 置空（IR2-J-12：

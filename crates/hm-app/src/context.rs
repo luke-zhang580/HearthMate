@@ -336,6 +336,8 @@ pub struct IntegrationsFrame {
     /// Twitch 登录失败原文（截断 200 字符）
     pub twitch_auth_error: Option<String>,
     pub http_overlay_ready: bool,
+    /// 覆盖页启动失败的错误原文；`None` 且未就绪 = 启动中
+    pub http_overlay_error: Option<String>,
     pub http_overlay_token_reset: bool,
 }
 
@@ -604,7 +606,7 @@ impl AppContext {
 
     /// 对局引擎的宿主（S5）。**在 [`AppContext::with`] 的闭包之外**用：写入走
     /// 具体的有界消息入口，读者走发布快照
-    /// （[`crate::engine_host::EngineHost::facts`] / [`crate::engine_host::EngineHost::last_frame`]，不取锁）。
+    /// （[`crate::engine_host::EngineHost::facts`] / [`crate::engine_host::EngineHost::snapshot`]，不取锁）。
     #[must_use]
     pub fn engine(&self) -> &crate::engine_host::EngineHost {
         &self.engine

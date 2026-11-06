@@ -151,6 +151,7 @@ pub(super) fn dynamic_related(v: &Value) -> Result<DynamicRelatedVM, Error> {
         kind: f.req("kind")?,
         oracle_kind: f.opt("oracleKind")?,
         affect_kind: f.opt("affectKind")?,
+        title_key: f.opt("titleKey")?,
         cards: f.req_with("cards", card_lites)?,
         unknown_count: f.opt("unknownCount")?,
         pool_source: f.opt("poolSource")?,

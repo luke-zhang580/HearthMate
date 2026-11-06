@@ -122,6 +122,53 @@ fn appstate_nullable_fields_serialize_as_null() {
     }
 }
 
+/// 7.5：`hs.httpOverlayError` 是纯增量的可选字段——饱和样本带着它往返（上面那条），缺省时不写出、
+/// 旧帧没有这个键照样读得回。
+#[test]
+fn http_overlay_error_is_an_optional_hs_field() {
+    let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
+    assert!(
+        original["hs"]["httpOverlayError"].is_string(),
+        "饱和样本要带上它"
+    );
+    assert!(serde_field_names::<HsVM>().contains(&"httpOverlayError"));
+    let absent = serde_json::to_value(HsVM::default()).expect("序列化");
+    assert!(absent.get("httpOverlayError").is_none(), "缺省不写出");
+    let hs: HsVM = serde_json::from_value(serde_json::json!({
+        "processRunning": false,
+        "updateSourceConfigured": false,
+        "httpOverlayReady": false,
+    }))
+    .expect("没有新键的 hs 照样读得回");
+    assert_eq!(hs.http_overlay_error, None);
+}
+
+/// Q16：`DynamicRelatedVM.titleKey`（弹层标题的本地化键）可选、驼峰键名；铺满可选字段往返逐字段相等。
+#[test]
+fn dynamic_related_title_key_roundtrips() {
+    assert!(serde_field_names::<DynamicRelatedVM>().contains(&"titleKey"));
+    let saturated = serde_json::json!({
+        "kind": "genpool",
+        "oracleKind": "tess",
+        "affectKind": "buff",
+        "titleKey": "pop.genPool.title",
+        "cards": [],
+        "unknownCount": 2,
+        "poolSource": "collectible",
+        "preview": "pop.preview",
+        "branches": [],
+        "assemble": serde_json::to_value(AssemblePoolVM::default()).expect("序列化"),
+    });
+    let vm: DynamicRelatedVM = serde_json::from_value(saturated.clone()).expect("反序列化");
+    assert_eq!(vm.title_key.as_deref(), Some("pop.genPool.title"));
+    let back = serde_json::to_value(&vm).expect("序列化");
+    let mut diffs = Vec::new();
+    json_eq(&saturated, &back, "$", &mut diffs);
+    assert!(diffs.is_empty(), "往返不一致：\n{}", diffs.join("\n"));
+    let bare = serde_json::to_value(DynamicRelatedVM::default()).expect("序列化");
+    assert!(bare.get("titleKey").is_none(), "缺省不写出");
+}
+
 /// WASM 批 5（w5-host-bg，O-05）：战棋面板与 `bg-pin` 的结构体默认值往返（类型在 `hm_contract::bg_panel`，不在
 /// `types` 的全量导入里，单列一条）；可选字段缺省不写出。
 #[test]

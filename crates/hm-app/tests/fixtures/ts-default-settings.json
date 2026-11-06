@@ -297,7 +297,7 @@
     "h": -1
   },
   "overlaySizeOpp": {
-    "w": 280,
+    "w": -1,
     "h": -1
   },
   "overlayHideWhenUnfocused": true,

@@ -377,7 +377,8 @@ impl ArtFetchPool {
         held.insert(key.to_string(), (now + ART_FALLBACK_TTL, bytes));
     }
 
-    /// 在途键数（测试 / 诊断用）。
+    /// 在途键数。
+    #[cfg(test)]
     #[must_use]
     pub fn inflight(&self) -> usize {
         self.inflight
@@ -607,7 +608,7 @@ fn respond_with_wait<S: ArtSink + 'static>(
         .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR))
 }
 
-fn error_response(status: StatusCode) -> Response<Vec<u8>> {
+pub(crate) fn error_response(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .body(Vec::new())
@@ -634,6 +635,9 @@ mod tests {
     use super::{cache_key_from_path, content_type_for, CardArtLimiter};
     use crate::renderer_log_gate::RateLimiter;
     use hm_domain::ipc_validate::{CARD_DETAILS_FETCH_MAX, CARD_DETAILS_FETCH_WINDOW_MS};
+
+    /// 闸门放行前被锁挡住的线程永远拿不到结果，所以门限只需吸收多路构建同跑时的调度延迟。
+    const UNBLOCKED_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
     #[test]
     fn rate_limiter_slides_and_does_not_self_extend() {
@@ -682,12 +686,12 @@ mod tests {
         entered
             .recv_timeout(Duration::from_secs(10))
             .expect("检索没发出去");
-        let probed = within(Duration::from_millis(100), {
+        let probed = within(UNBLOCKED_WITHIN, {
             let stores = Arc::clone(&stores);
             move || stores.with_official(|c| c.len())
         });
         http.open();
-        let (len, _) = probed.expect("官网检索在途时 official 锁被挡住（>100 ms）");
+        let (len, _) = probed.expect("官网检索在途时 official 锁被挡住");
         assert_eq!(len, 0, "在途时还没写回");
         let images = miss.join().expect("检索线程").expect("命中");
         assert_eq!(images.image_gold.as_deref(), Some(GOLD));
@@ -826,11 +830,14 @@ mod tests {
         let stores = crate::stores::test_stores(dir.path());
         let (http, _entered) = GatedHttp::new(|_| Ok(PNG.to_vec()));
         stores.set_http_for_test(http.clone());
-        for _ in 0..5 {
-            stores.request_card_art(tile("EX1_001"));
-        }
+        let pool = stores.art_fetch();
+        let queued =
+            (0..5).filter(|_| matches!(pool.enqueue(&stores, tile("EX1_001")), Some((_, true))));
+        assert_eq!(queued.count(), 1, "同键只排一次");
         for i in 0..8 {
-            stores.request_card_art(tile(&format!("CS2_{i:03}")));
+            assert!(pool
+                .enqueue(&stores, tile(&format!("CS2_{i:03}")))
+                .is_some());
         }
         // 闸门关着：给工作线程时间把能拿的任务都拿起来
         wait_until("工作线程拿起任务", || {
@@ -878,12 +885,12 @@ mod tests {
         entered
             .recv_timeout(Duration::from_secs(10))
             .expect("回源没发出去");
-        let served = within(Duration::from_millis(100), {
+        let served = within(UNBLOCKED_WITHIN, {
             let stores = std::sync::Arc::clone(&stores);
             move || super::respond(Some(&stores), "/tile/CACHED_1.png").status()
         });
         http.open();
-        let (status, _) = served.expect("回源在途时已缓存的卡图被挡住（>100 ms）");
+        let (status, _) = served.expect("回源在途时已缓存的卡图被挡住");
         assert_eq!(status, tauri::http::StatusCode::OK);
         assert_eq!(
             miss.join().expect("未命中请求"),

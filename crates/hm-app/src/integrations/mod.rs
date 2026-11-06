@@ -7,7 +7,7 @@
 //!
 //! | TS 符号（文件:导出） | Rust 对应 | 备注 |
 //! | --- | --- | --- |
-//! | `obs.ts:obsAuthString` | [`obs::obs_auth_string`] | 官方向量见 `obs` 的单测；生产路径由 `obws` 内部做同一计算 |
+//! | `obs.ts:obsAuthString` | `obws` 内部的 Identify 鉴权 | 本端不再自算 |
 //! | `obs.ts:obsCloseIsFatalAuth` / `OBS_CLOSE_*` | [`obs::obs_close_is_fatal_auth`] | 4007 / 4008 / 4009 熔断 |
 //! | `obs.ts:applyReconnectJitter` | [`obs::apply_reconnect_jitter`] | ±15% |
 //! | `obs.ts:isLoopbackObsUrl` | [`obs::is_loopback_obs_url`] | ws/wss + 127.0.0.0/8 / localhost / ::1 |
@@ -340,7 +340,9 @@ impl IntegrationsStatus {
             twitch_connected: self.twitch.connected,
             twitch_auth_error: self.twitch.auth_error.clone(),
             // TS `httpOverlayListenReady(failed, url)`：没失败且已有地址
-            http_overlay_ready: !self.http_overlay.failed && self.http_overlay.url.is_some(),
+            http_overlay_ready: self.http_overlay.error.is_none()
+                && self.http_overlay.url.is_some(),
+            http_overlay_error: self.http_overlay.error.clone(),
             http_overlay_token_reset: self.http_overlay.token_reset,
         }
     }
@@ -368,6 +370,7 @@ pub struct IntegrationsHsFields {
     pub twitch_connected: Option<bool>,
     pub twitch_auth_error: Option<String>,
     pub http_overlay_ready: Option<bool>,
+    pub http_overlay_error: Option<String>,
     pub http_overlay_token_reset: Option<bool>,
 }
 
@@ -386,6 +389,11 @@ impl IntegrationsFrame {
             twitch_connected: enabled.twitch.then_some(self.twitch_connected),
             twitch_auth_error: self.twitch_auth_error.clone().filter(|_| enabled.twitch),
             http_overlay_ready: enabled.http_overlay.then_some(self.http_overlay_ready),
+            // 7.5：启动失败的原文（开关开着才下发）；没有它而 `ready = false` 即「启动中」
+            http_overlay_error: self
+                .http_overlay_error
+                .clone()
+                .filter(|_| enabled.http_overlay),
             // TS `whenEnabled(httpOverlayEnabled && httpOverlayTokenReset, true)`
             http_overlay_token_reset: (enabled.http_overlay && self.http_overlay_token_reset)
                 .then_some(true),
@@ -640,11 +648,45 @@ mod tests {
             !format!("{frame:?}").contains("secret"),
             "带 token 的地址不得进帧"
         );
-        st.http_overlay.failed = true;
-        assert!(!st.frame().http_overlay_ready, "监听失败不算就绪");
-        st.http_overlay.failed = false;
+        assert_eq!(frame.http_overlay_error, None);
+        st.http_overlay.error = Some("端口被占用".to_owned());
+        let failed = st.frame();
+        assert!(!failed.http_overlay_ready, "监听失败不算就绪");
+        assert_eq!(failed.http_overlay_error.as_deref(), Some("端口被占用"));
+        st.http_overlay.error = None;
         st.http_overlay.url = None;
-        assert!(!st.frame().http_overlay_ready, "还没有地址不算就绪");
+        let starting = st.frame();
+        assert!(!starting.http_overlay_ready, "还没有地址不算就绪");
+        assert_eq!(starting.http_overlay_error, None, "启动中不是失败");
+    }
+
+    /// 7.5：`hs.httpOverlayError` 只在开关开着且启动失败时下发，原文照搬；启动中（未就绪、无错误）不下发。
+    #[test]
+    fn http_overlay_error_follows_the_switch() {
+        let on = super::IntegrationsEnabled {
+            http_overlay: true,
+            ..super::IntegrationsEnabled::default()
+        };
+        let failed = super::IntegrationsFrame {
+            http_overlay_error: Some("HTTP 覆盖页监听 127.0.0.1:9666 失败：拒绝访问".to_owned()),
+            ..super::IntegrationsFrame::default()
+        };
+        let hs = failed.hs_fields(on);
+        assert_eq!(hs.http_overlay_ready, Some(false));
+        assert_eq!(
+            hs.http_overlay_error.as_deref(),
+            Some("HTTP 覆盖页监听 127.0.0.1:9666 失败：拒绝访问")
+        );
+        let off = failed.hs_fields(super::IntegrationsEnabled::default());
+        assert_eq!(
+            (off.http_overlay_ready, off.http_overlay_error),
+            (None, None)
+        );
+        let starting = super::IntegrationsFrame::default().hs_fields(on);
+        assert_eq!(
+            (starting.http_overlay_ready, starting.http_overlay_error),
+            (Some(false), None)
+        );
     }
 
     /// 数 `status_changed` 调用次数的宿主桩。
@@ -855,7 +897,13 @@ mod tests {
             Some(IntegrationError::HttpOverlayListen { .. })
         ));
         assert!(report.failure(IntegrationKind::HttpOverlay).is_none());
-        assert!(integrations.status().http_overlay.failed, "经 hs 字段呈现");
+        let error = integrations.status().http_overlay.error;
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|e| e.contains(&port.to_string())),
+            "经 hs 字段呈现原文：{error:?}"
+        );
         integrations.stop_all();
     }
 

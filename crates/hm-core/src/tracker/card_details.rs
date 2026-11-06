@@ -10,6 +10,10 @@ use super::Tracker;
 pub struct CardRelatedContext {
     /// None means that even static relations would describe an unconfirmed effect.
     pub effect_id: Option<String>,
+    /// Side of the query the tracker accepted (current game, matching entity);
+    /// None when there was no query or it was rejected. Accepted queries keep
+    /// it even when the card has no match-bound result.
+    pub query_side: Option<MatchSide>,
     pub assemble: Option<AssembleComponentVM>,
     pub dynamic: Option<DynamicRelatedVM>,
     pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
@@ -38,10 +42,14 @@ impl Tracker {
         {
             return result;
         }
+        if query
+            .entity_id
+            .is_some_and(|entity| !self.detail_entity_matches(entity, card_id, query.side))
+        {
+            return result;
+        }
+        result.query_side = Some(query.side);
         if let Some(entity) = query.entity_id {
-            if !self.detail_entity_matches(entity, card_id, query.side) {
-                return result;
-            }
             let choice = self.live_assemble_choice(entity).is_some()
                 || self
                     .cs
@@ -158,7 +166,7 @@ mod tests {
     use crate::rules::RuleSet;
     use crate::test_support::scenario::{card, ctx, empty, ready};
     use crate::tracker::Tracker;
-    use crate::types::MatchSide::Me;
+    use crate::types::MatchSide::{Me, Opp};
     use crate::types::{CardQueryContext, DynamicRelatedKind};
 
     /// TIME_037 owns a registered sideboard of CS2_029, so its printed pool is
@@ -210,6 +218,7 @@ mod tests {
             Some(DynamicRelatedKind::Sideboard),
             "fixture: the accepted context has a match-bound pool"
         );
+        assert_eq!(accepted.query_side, Some(Me));
         let stale = CardQueryContext {
             match_started_at: 1,
             ..ctx(Me, None)
@@ -236,7 +245,23 @@ mod tests {
                 r.assemble.is_none() && r.dynamic.is_none() && r.dynamic_parts.is_none(),
                 "{why}"
             );
+            assert_eq!(r.query_side, None, "{why}");
         }
+        let no_query = tracker(IndexMap::new()).card_related_context("TIME_037", None);
+        assert_eq!(no_query.query_side, None);
+    }
+
+    /// UI-1: acceptance is reported on its own, so an accepted query for a card
+    /// without any match-bound result is still told apart from a rejected one.
+    #[test]
+    fn accepted_queries_report_their_side_without_a_result() {
+        let t = tracker(IndexMap::new());
+        let r = t.card_related_context("CS2_029", Some(&ctx(Opp, None)));
+        assert!(
+            r.assemble.is_none() && r.dynamic.is_none() && r.dynamic_parts.is_none(),
+            "fixture: the spell has nothing match-bound"
+        );
+        assert_eq!(r.query_side, Some(Opp));
     }
 
     /// ASM-1: a stale review stamp turns the per-half override off for the

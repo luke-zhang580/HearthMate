@@ -317,7 +317,11 @@ pub fn overlay_url(app: &AppHandle) -> Option<String> {
     let enabled = ctx.read_settings(|c| c.settings.flag("httpOverlayEnabled"));
     let state = app.try_state::<IntegrationsState>()?;
     let status = state.with(|i| i.http_overlay.status());
-    super::http_overlay::http_overlay_url_if_ready(enabled, status.failed, status.url.as_deref())
+    super::http_overlay::http_overlay_url_if_ready(
+        enabled,
+        status.error.is_some(),
+        status.url.as_deref(),
+    )
 }
 
 /// `rotate-http-overlay-token` 的存储侧：换 token → 落密钥库 → 回新地址。

@@ -205,15 +205,16 @@ fn overlay_layout_keys_match_the_ts_fixture_with_factory_values() {
         extra.is_empty(),
         "TS 夹具的布局键 SETTING_SCHEMA 里没有：{extra:?}"
     );
-    // hm-ui 复位补丁的两个复位值：位置键一律 {-1,-1}，尺寸键 {w:280,h:-1}
+    // hm-ui 复位补丁的复位值：位置键一律 {-1,-1}；卡组面板尺寸 {w:280,h:-1}，对手面板宽「自动」{w:-1,h:-1}
     let pos = json!({ "x": -1, "y": -1 });
     let size = json!({ "w": 280, "h": -1 });
+    let auto_size = json!({ "w": -1, "h": -1 });
     let defaults = default_settings_map();
     for key in &layout {
-        let want = if key.starts_with("overlaySize") {
-            &size
-        } else {
-            &pos
+        let want = match *key {
+            "overlaySizeOpp" => &auto_size,
+            k if k.starts_with("overlaySize") => &size,
+            _ => &pos,
         };
         let host = defaults.get(*key).expect("宿主默认值缺键");
         assert!(

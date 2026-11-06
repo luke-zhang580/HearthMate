@@ -21,7 +21,7 @@ use hm_core::ipc::{
     DeckStatsBatchReply, DeckStatsReply, HeroDbfReply, IpcReply, SearchCardRow, SearchCardsReply,
 };
 use hm_core::tracker::card_details::CardRelatedContext;
-use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM, MatchSide};
+use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 
@@ -70,13 +70,16 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     let related_app = app.clone();
     let related_file = crate::stores::user_related_file(stores.paths());
     let related_locale = locale.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let http = related_stores.http();
-        let changed = related_stores.refresh_related(http.as_ref(), &related_file);
-        if changed {
-            crate::store_tasks::push_cards_snapshot(&related_app, &related_locale);
-        }
-        crate::bus::broadcast(&related_app);
+    tauri::async_runtime::spawn(async move {
+        crate::supervise::blocking_logged("[cards] 刷新衍生卡关系", move || {
+            let http = related_stores.http();
+            let changed = related_stores.refresh_related(http.as_ref(), &related_file);
+            if changed {
+                crate::store_tasks::push_cards_snapshot(&related_app, &related_locale);
+            }
+            crate::bus::broadcast(&related_app);
+        })
+        .await;
     });
 
     // 3. 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
@@ -106,7 +109,8 @@ fn refresh_failed_reply(error: Option<&str>) -> IpcReply<()> {
 ///
 /// 回包是契约 `CardDetailVM`，线上键序 `{ querySide?, assemble?, dynamicParts?, card, parents, related, dynamic }`：
 /// `card` / `dynamic` 查不到时为 `null`（恒写出）；`parents` / `related` 是静态母卡 / 衍生物（[`static_relations`]）；
-/// `querySide` 是解析出的查询阵营，`assemble` / `dynamicParts` 来自引擎按 `context` 的解析，缺省不占位。
+/// `querySide` 是 tracker 接受的查询阵营（上下文格式不对或被拒时缺省；接受了但这张牌没有对局结果也照样给），
+/// `assemble` / `dynamicParts` 来自引擎按 `context` 的解析，缺省不占位。
 /// 卡 id 为空时整条回 `null`。
 #[tauri::command]
 pub async fn get_card_details(
@@ -125,13 +129,11 @@ pub async fn get_card_details(
         return Ok(IpcReply::Data(None));
     }
     let ctx = app.state::<AppContext>();
-    let (resolved, side) = resolve_card_context(ctx.engine(), &id, context.as_ref()).await;
+    let resolved = resolve_card_context(ctx.engine(), &id, context.as_ref()).await;
     // 卡库关系投影仍在阻塞池；等待引擎队列只占一个挂起的 async future。
     crate::ipc::blocking_reply(app, move |app| {
         let stores = app.state::<AppContext>().stores();
-        IpcReply::Data(Some(
-            stores.with_cards(|db| card_detail(db, &id, resolved, side)),
-        ))
+        IpcReply::Data(Some(stores.with_cards(|db| card_detail(db, &id, resolved))))
     })
     .await
 }
@@ -141,28 +143,23 @@ async fn resolve_card_context(
     engine: &crate::engine_host::EngineHost,
     id: &str,
     context: Option<&Value>,
-) -> (CardRelatedContext, Option<MatchSide>) {
+) -> CardRelatedContext {
     let context = validate::parse_card_query_context(context);
-    let side = context.as_ref().map(|q| q.side);
-    (
-        engine.card_related_async(id.to_owned(), context).await,
-        side,
-    )
+    engine.card_related_async(id.to_owned(), context).await
 }
 
-/// 组装卡面详情：卡面与静态关系取本地卡库，对局相关的几项照搬引擎的解析结果。
+/// 组装卡面详情：卡面与静态关系取本地卡库，对局相关的几项（含 tracker 接受的查询阵营）照搬引擎的解析结果。
 fn card_detail(
     db: &hm_data::cards::CardsDb,
     id: &str,
     resolved: CardRelatedContext,
-    side: Option<MatchSide>,
 ) -> CardDetailVM {
     let (parents, related) = static_relations(db, id, &resolved);
     let card = db.get(id).map(|c| c.to_lite());
     let mut detail = details_payload(card, parents, related, None, None, resolved.dynamic);
     detail.assemble = resolved.assemble;
     detail.dynamic_parts = resolved.dynamic_parts;
-    detail.query_side = side;
+    detail.query_side = resolved.query_side;
     detail
 }
 
@@ -479,9 +476,24 @@ pub fn card_art_protocol<R: tauri::Runtime>(
         .try_state::<AppContext>()
         .map(|c| c.stores());
     let path = request.uri().path().to_string();
-    tauri::async_runtime::spawn_blocking(move || {
-        responder.respond(crate::card_art::respond(stores.as_ref(), &path));
-    });
+    tauri::async_runtime::spawn(respond_after_blocking(
+        move || crate::card_art::respond(stores.as_ref(), &path),
+        move |response| responder.respond(response),
+    ));
+}
+
+/// 在阻塞池算出协议回包再交给 `respond`；`compute` panic 或任务被取消时回 500——响应器不能被丢下，
+/// 否则 webview 里这次请求永远没有回包。
+async fn respond_after_blocking(
+    compute: impl FnOnce() -> tauri::http::Response<Vec<u8>> + Send + 'static,
+    respond: impl FnOnce(tauri::http::Response<Vec<u8>>),
+) {
+    let response = crate::supervise::blocking_logged("[card-art] 协议请求", compute)
+        .await
+        .unwrap_or_else(|| {
+            crate::card_art::error_response(tauri::http::StatusCode::INTERNAL_SERVER_ERROR)
+        });
+    respond(response);
 }
 
 #[cfg(test)]
@@ -880,9 +892,8 @@ mod tests {
             ),
             ("静态半段未确认", None, true, vec![]),
         ] {
-            let detail = s.with_cards(|db| {
-                super::card_detail(db, "TST_700", resolved(effect_id, assembled), None)
-            });
+            let detail = s
+                .with_cards(|db| super::card_detail(db, "TST_700", resolved(effect_id, assembled)));
             assert_eq!(
                 detail.card.as_ref().map(|c| c.card_id.as_str()),
                 Some("TST_700"),
@@ -898,7 +909,7 @@ mod tests {
         );
     }
 
-    /// 引擎解析出的对局部分原样进回包：`dynamic` / `assemble` / `dynamicParts` 照搬，`querySide` 回显解析出的阵营。
+    /// 引擎解析出的对局部分原样进回包：`dynamic` / `assemble` / `dynamicParts` / `querySide` 照搬。
     #[test]
     fn card_detail_carries_the_engine_resolution() {
         use hm_core::types::{AssembleComponentVM, CardDynamicPartVM};
@@ -915,10 +926,10 @@ mod tests {
                 ..DynamicRelatedVM::default()
             }),
             dynamic_parts: Some(vec![part.clone()]),
+            query_side: Some(MatchSide::Opp),
             ..CardRelatedContext::default()
         };
-        let detail =
-            s.with_cards(|db| super::card_detail(db, "TST_700", resolved, Some(MatchSide::Opp)));
+        let detail = s.with_cards(|db| super::card_detail(db, "TST_700", resolved));
         assert_eq!(detail.query_side, Some(MatchSide::Opp));
         assert_eq!(detail.assemble, Some(AssembleComponentVM::default()));
         assert_eq!(detail.dynamic_parts, Some(vec![part]));
@@ -926,9 +937,8 @@ mod tests {
             detail.dynamic.map(|d| d.kind),
             Some(DynamicRelatedKind::Sideboard)
         );
-        let bare = s.with_cards(|db| {
-            super::card_detail(db, "TST_700", CardRelatedContext::default(), None)
-        });
+        let bare =
+            s.with_cards(|db| super::card_detail(db, "TST_700", CardRelatedContext::default()));
         let body = wire(&IpcReply::Data(Some(bare)));
         let keys: Vec<&str> = body
             .as_object()
@@ -939,9 +949,42 @@ mod tests {
         assert_eq!(keys, ["card", "parents", "related", "dynamic"], "{body}");
     }
 
+    /// UI-1：`querySide` 只看 tracker 的接受标记，不按有没有对局结果推断——被拒不回显；接受了，有没有对局结果都回显。
+    #[test]
+    fn query_side_follows_the_tracker_acceptance() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = related_stores(dir.path());
+        let side_of = |resolved: CardRelatedContext| {
+            s.with_cards(|db| super::card_detail(db, "TST_700", resolved))
+                .query_side
+        };
+        let printed = || CardRelatedContext {
+            effect_id: Some("TST_700".to_owned()),
+            ..CardRelatedContext::default()
+        };
+        assert_eq!(side_of(printed()), None, "被拒");
+        assert_eq!(
+            side_of(CardRelatedContext {
+                query_side: Some(MatchSide::Opp),
+                dynamic: Some(DynamicRelatedVM::default()),
+                ..printed()
+            }),
+            Some(MatchSide::Opp),
+            "已接受、有对局结果"
+        );
+        assert_eq!(
+            side_of(CardRelatedContext {
+                query_side: Some(MatchSide::Opp),
+                ..printed()
+            }),
+            Some(MatchSide::Opp),
+            "已接受、没有对局结果"
+        );
+    }
+
     /// APP-3 / APP-4 宿主端到端：原样的 IPC 上下文经解析交给真引擎宿主，再投影成回包。引擎没装配、装配了但不在
-    /// 对局中、对局中但上下文过期（`matchStartedAt` 不符）或实体对不上，动态部分都为空，静态母卡 / 衍生物照给；
-    /// 格式不对的上下文不进引擎，也不回显阵营；对得上的上下文回显阵营。
+    /// 对局中、对局中但上下文过期（`matchStartedAt` 不符）或实体对不上，动态部分都为空，静态母卡 / 衍生物照给，
+    /// 也不回显阵营（UI-1）；格式不对的上下文不进引擎，也不回显阵营；对得上的上下文即使这张牌没有对局结果也回显阵营。
     #[test]
     fn card_details_survive_missing_engine_and_stale_context() {
         use crate::engine_host::EngineHost;
@@ -949,12 +992,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = related_stores(dir.path());
         let ask = |host: &EngineHost, context: serde_json::Value| {
-            let (resolved, side) = tauri::async_runtime::block_on(super::resolve_card_context(
+            let resolved = tauri::async_runtime::block_on(super::resolve_card_context(
                 host,
                 "TST_700",
                 Some(&context),
             ));
-            s.with_cards(|db| super::card_detail(db, "TST_700", resolved, side))
+            s.with_cards(|db| super::card_detail(db, "TST_700", resolved))
         };
         let static_kept = |detail: &CardDetailVM, case: &str| {
             assert_eq!(ids(&detail.parents), ["TST_710"], "{case}");
@@ -965,6 +1008,7 @@ mod tests {
             assert!(detail.dynamic.is_none(), "{case}");
             assert!(detail.assemble.is_none(), "{case}");
             assert!(detail.dynamic_parts.is_none(), "{case}");
+            assert_eq!(detail.query_side, None, "{case}：被拒的上下文不回显阵营");
         };
 
         let bare = EngineHost::new();
@@ -1011,6 +1055,28 @@ mod tests {
         assert_eq!(malformed.query_side, None, "格式不对的上下文不回显阵营");
         let accepted = ask(&host, json!({ "side": "opp", "matchStartedAt": started }));
         static_kept(&accepted, "上下文对得上");
+        assert!(accepted.dynamic.is_none(), "夹具：这张牌没有对局结果");
         assert_eq!(accepted.query_side, Some(MatchSide::Opp));
+    }
+
+    /// APP-9：`card-art:` 回包在阻塞池里算；算的时候 panic 也要回 500，不能把响应器丢下；正常算完原样转交。
+    #[test]
+    fn card_art_responder_is_answered_even_if_compute_panics() {
+        use tauri::http::{Response, StatusCode};
+        let answer = |compute: fn() -> Response<Vec<u8>>| {
+            let mut got = None;
+            tauri::async_runtime::block_on(super::respond_after_blocking(compute, |r| {
+                got = Some(r.status());
+            }));
+            got
+        };
+        assert_eq!(
+            answer(|| panic!("故意 panic")),
+            Some(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+        assert_eq!(
+            answer(|| crate::card_art::error_response(StatusCode::NOT_FOUND)),
+            Some(StatusCode::NOT_FOUND)
+        );
     }
 }

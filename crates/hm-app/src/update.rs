@@ -2,8 +2,7 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `isNewerVersion` | [`is_newer_version`] |
-//! | `newerReleaseTag` | [`newer_release_tag`] |
+//! | `isNewerVersion` / `newerReleaseTag` | [`newer_release_tag`] |
 //! | `githubReleasesLatestUrl` | [`github_releases_latest_url`] |
 //! | `githubReleaseTagName` | [`github_release_tag_name`] |
 //! | `updateCheckAllowed` / `githubReleaseShouldNotify` | 内联在 [`schedule_update_check`] / [`run_update_check`] |
@@ -52,20 +51,10 @@ fn parse_version(v: &str) -> Option<semver::Version> {
     semver::Version::parse(s.strip_prefix(['v', 'V']).unwrap_or(s)).ok()
 }
 
-/// 发行版本比较（TS `isNewerVersion`）。
-///
-/// 按 SemVer 比较（预发布数字按数值排序、构建元数据不影响优先级），允许 `v` / `V` 前缀；解析失败视为**不更新**
-/// ——拿不准的时候不该骚扰用户。
-#[must_use]
-pub fn is_newer_version(remote: &str, local: &str) -> bool {
-    let (Some(r), Some(l)) = (parse_version(remote), parse_version(local)) else {
-        return false;
-    };
-    r.cmp_precedence(&l).is_gt()
-}
-
 /// GitHub latest tag：比本地新则返回规范化 `vX.Y.Z`；否则 `None`（TS `newerReleaseTag`）。
 ///
+/// 按 SemVer 比较（预发布数字按数值排序、构建元数据不影响优先级），任一侧解析失败视为**不更新**
+/// ——拿不准的时候不该骚扰用户。
 /// 前缀只认一个 `v` / `V`（`vv1.2.3` 非法）；返回的标签由解析出的版本重新拼出，不回显原串。
 #[must_use]
 pub fn newer_release_tag(tag_name: Option<&Value>, local_version: &str) -> Option<String> {
@@ -287,12 +276,16 @@ pub fn schedule_update_check(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        github_release_tag_name, github_releases_latest_url, is_newer_version, newer_release_tag,
+        github_release_tag_name, github_releases_latest_url, newer_release_tag,
         resolve_update_repo, run_update_check, update_check_error_message,
         update_source_configured, JsonFetcher, UnavailableFetcher, UpdateCheckResult,
         BUNDLED_UPDATE_REPO,
     };
     use serde_json::{json, Value};
+
+    fn is_newer_version(remote: &str, local: &str) -> bool {
+        newer_release_tag(Some(&json!(remote)), local).is_some()
+    }
 
     #[test]
     fn version_comparison_matches_ts() {

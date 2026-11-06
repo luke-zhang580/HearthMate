@@ -29,7 +29,7 @@
 use std::{
     net::{Ipv4Addr, SocketAddr},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -70,6 +70,8 @@ pub const MAX_CONNECTIONS: usize = 32;
 /// accept 持续失败（句柄耗尽等）时的退避下限与上限：从下限起每次翻倍，到上限为止。
 const ACCEPT_BACKOFF_MIN: Duration = Duration::from_millis(100);
 const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
+/// accept 连续失败时日志的节流窗口：首条照记，之后每个窗口最多一条摘要。
+const ACCEPT_ERROR_LOG_WINDOW: Duration = Duration::from_secs(60);
 // 覆盖页 token 的四个函数与长度常量已下沉（WP-2C W3 / P3-4），让 L1 的 `crate::secrets` 不再引用本模块：
 // 纯判据（长度常量、形状校验、是否需要写回）进 `hm_domain::text`，要随机数的两个（生成、归一）进
 // `crate::secrets`（覆盖页 token 的读取 / 轮换本就在那里）。这里留 `pub use`，老路径照常解析。
@@ -570,8 +572,8 @@ impl HttpOverlayConfig {
 pub struct HttpOverlayStatus {
     /// `hs.httpOverlayReady`
     pub ready: bool,
-    /// 监听失败（端口被占用等）
-    pub failed: bool,
+    /// 上一次启动失败（端口被占用等）的错误原文；启动成功、停机或还没启动过时为 `None`
+    pub error: Option<String>,
     /// 带 token 的完整地址；未就绪时 `None`。**不进广播**，只给
     /// `get-http-overlay-url` 命令与设置页（后者由渲染层 `shared/settingsMeta.ts:maskedHttpOverlayUrl` 掩码）
     pub url: Option<String>,
@@ -742,7 +744,7 @@ impl HttpOverlayIntegration {
     ///
     /// # Errors
     ///
-    /// 端口被占用等监听失败返回 [`IntegrationError::HttpOverlayListen`]，同时置 `failed`。
+    /// 端口被占用等监听失败返回 [`IntegrationError::HttpOverlayListen`]，同时把错误原文记进 `error`。
     ///
     /// 任意线程都可调用（A2-01）：监听套接字在 [`super::runtime_handle`] 的上下文里注册进
     /// reactor，服务任务投递到同一个运行时——启动第二阶段在事件循环主线程（无 Tokio 上下文）
@@ -789,24 +791,10 @@ impl HttpOverlayIntegration {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, cfg.port));
         let listener = match std::net::TcpListener::bind(addr) {
             Ok(l) => l,
-            Err(source) => {
-                tracing::warn!(port = cfg.port, error = %source, "HTTP 覆盖页监听失败");
-                self.idle = HttpOverlayStatus {
-                    failed: true,
-                    token_reset,
-                    ..HttpOverlayStatus::default()
-                };
-                return Err(IntegrationError::HttpOverlayListen {
-                    port: cfg.port,
-                    source,
-                });
-            }
+            Err(source) => return self.listen_failed(cfg.port, token_reset, source),
         };
         if let Err(source) = listener.set_nonblocking(true) {
-            return Err(IntegrationError::HttpOverlayListen {
-                port: cfg.port,
-                source,
-            });
+            return self.listen_failed(cfg.port, token_reset, source);
         }
         // 配置里写 0 时由内核选端口；URL 必须给真实值，否则 OBS 浏览器源填的地址是错的
         let bound_port = listener.local_addr().map_or(cfg.port, |a| a.port());
@@ -819,12 +807,7 @@ impl HttpOverlayIntegration {
         };
         let listener = match registered {
             Ok(l) => l,
-            Err(source) => {
-                return Err(IntegrationError::HttpOverlayListen {
-                    port: cfg.port,
-                    source,
-                })
-            }
+            Err(source) => return self.listen_failed(cfg.port, token_reset, source),
         };
 
         let token = Arc::new(std::sync::RwLock::new(cfg.token.clone()));
@@ -837,7 +820,7 @@ impl HttpOverlayIntegration {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (status_tx, _status_rx) = watch::channel(HttpOverlayStatus {
             ready: true,
-            failed: false,
+            error: None,
             url: Some(deck_url(bound_port, &cfg.token)),
             token_reset,
             bound_port: Some(bound_port),
@@ -856,6 +839,24 @@ impl HttpOverlayIntegration {
             task,
         });
         Ok(())
+    }
+
+    /// 绑定 / 注册监听失败：错误原文记进 `idle`（状态页据此显示「启动失败：原因」，与「启动中」区分），
+    /// 「旧地址已失效」提示位照旧保留。
+    fn listen_failed(
+        &mut self,
+        port: u16,
+        token_reset: bool,
+        source: std::io::Error,
+    ) -> Result<(), IntegrationError> {
+        let err = IntegrationError::HttpOverlayListen { port, source };
+        tracing::warn!(error = %err, "HTTP 覆盖页监听失败");
+        self.idle = HttpOverlayStatus {
+            error: Some(err.to_string()),
+            token_reset,
+            ..HttpOverlayStatus::default()
+        };
+        Err(err)
     }
 
     /// 停机（关监听、停止接受新连接）。「旧地址已失效」提示位跨停机保留（IR-D-11）。
@@ -937,10 +938,65 @@ fn accept_backoff(kind: std::io::ErrorKind, previous: Option<Duration>) -> Optio
     }))
 }
 
+/// 这一次 accept 失败要不要落日志（[`AcceptErrorLog::note_error`]）。
+#[derive(Debug, PartialEq, Eq)]
+enum AcceptLog {
+    /// 本轮连续失败的第一条：照原样记。
+    First,
+    /// 距上次落日志满一个窗口：记一条摘要，带本轮累计次数与上次落日志以来的次数（含这一次）。
+    Summary { total: u64, since_last: u64 },
+    /// 窗口内：不记。
+    Quiet,
+}
+
+/// accept 连续失败的日志节流（APP-9）：持续出错（句柄耗尽等）时退避循环每秒失败一次，逐条记会刷屏。
+/// 首条照记，之后每 [`ACCEPT_ERROR_LOG_WINDOW`] 最多一条摘要；接成功一次后从头算。
+#[derive(Debug, Default)]
+struct AcceptErrorLog {
+    /// 本轮最近一次落日志的时刻；`None` = 本轮还没失败过。
+    last_logged: Option<Instant>,
+    total: u64,
+    /// 上次落日志之后被压下的次数。
+    suppressed: u64,
+}
+
+impl AcceptErrorLog {
+    fn note_error(&mut self, now: Instant) -> AcceptLog {
+        self.total += 1;
+        match self.last_logged {
+            Some(at) if now.saturating_duration_since(at) < ACCEPT_ERROR_LOG_WINDOW => {
+                self.suppressed += 1;
+                AcceptLog::Quiet
+            }
+            Some(_) => {
+                let since_last = self.suppressed + 1;
+                self.suppressed = 0;
+                self.last_logged = Some(now);
+                AcceptLog::Summary {
+                    total: self.total,
+                    since_last,
+                }
+            }
+            None => {
+                self.last_logged = Some(now);
+                AcceptLog::First
+            }
+        }
+    }
+
+    /// 接成功：清零。本轮有被压下没记的失败时返回本轮累计次数，供记一条恢复日志。
+    fn note_ok(&mut self) -> Option<u64> {
+        let unlogged = (self.suppressed > 0).then_some(self.total);
+        *self = Self::default();
+        unlogged
+    }
+}
+
 /// 接受循环：每连接一条 hyper HTTP/1 连接，带头部读取超时与并发上限。
 async fn serve(listener: TcpListener, router: Router, mut shutdown: watch::Receiver<bool>) {
     let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut backoff = None;
+    let mut errors = AcceptErrorLog::default();
     loop {
         let accepted = tokio::select! {
             r = listener.accept() => r,
@@ -949,10 +1005,22 @@ async fn serve(listener: TcpListener, router: Router, mut shutdown: watch::Recei
         let (stream, _peer) = match accepted {
             Ok(v) => {
                 backoff = None;
+                if let Some(total) = errors.note_ok() {
+                    tracing::info!(total, "HTTP 覆盖页 accept 恢复");
+                }
                 v
             }
             Err(e) => {
-                tracing::warn!(error = %e, "HTTP 覆盖页 accept 失败");
+                match errors.note_error(Instant::now()) {
+                    AcceptLog::First => tracing::warn!(error = %e, "HTTP 覆盖页 accept 失败"),
+                    AcceptLog::Summary { total, since_last } => tracing::warn!(
+                        error = %e,
+                        total,
+                        since_last,
+                        "HTTP 覆盖页 accept 持续失败（摘要）"
+                    ),
+                    AcceptLog::Quiet => {}
+                }
                 backoff = accept_backoff(e.kind(), backoff);
                 if let Some(wait) = backoff {
                     tokio::select! {
@@ -1001,9 +1069,10 @@ mod tests {
         accept_backoff, build_deck_html, build_router, deck_url, escape_html,
         http_overlay_listen_port, http_overlay_token_needs_persist, http_overlay_url_if_ready,
         is_allowed_host_header, new_token, normalize_or_new_token, token_is_well_formed,
-        token_matches, HttpOverlayConfig, HttpOverlayIntegration, HttpOverlayStatus, Ipv4Addr,
-        OverlayDeckCardJson, OverlayDeckJson, OverlaySideboardCardJson, OverlaySideboardJson,
-        OverlayState, DEFAULT_HTTP_OVERLAY_PORT, HTTP_OVERLAY_READY_POLL_MS,
+        token_matches, AcceptErrorLog, AcceptLog, HttpOverlayConfig, HttpOverlayIntegration,
+        HttpOverlayStatus, Ipv4Addr, OverlayDeckCardJson, OverlayDeckJson,
+        OverlaySideboardCardJson, OverlaySideboardJson, OverlayState, DEFAULT_HTTP_OVERLAY_PORT,
+        HTTP_OVERLAY_READY_POLL_MS,
     };
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -1098,6 +1167,57 @@ mod tests {
             let want = [100, 200, 400, 800, 1000, 1000].map(|ms| Some(Duration::from_millis(ms)));
             assert_eq!(waits, want, "{kind:?}");
         }
+    }
+
+    /// APP-9：accept 持续失败时首条照记，之后满 60 s 才记一条摘要（带本轮累计与窗口内次数），窗口内不记。
+    #[test]
+    fn accept_error_log_is_throttled_per_window() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let mut log = AcceptErrorLog::default();
+        assert_eq!(log.note_error(at(0)), AcceptLog::First);
+        for s in 1..60 {
+            assert_eq!(log.note_error(at(s)), AcceptLog::Quiet, "第 {s} 秒");
+        }
+        assert_eq!(
+            log.note_error(at(60)),
+            AcceptLog::Summary {
+                total: 61,
+                since_last: 60
+            }
+        );
+        assert_eq!(log.note_error(at(61)), AcceptLog::Quiet);
+        assert_eq!(log.note_error(at(119)), AcceptLog::Quiet);
+        assert_eq!(
+            log.note_error(at(120)),
+            AcceptLog::Summary {
+                total: 64,
+                since_last: 3
+            }
+        );
+    }
+
+    /// APP-9：接成功一次后节流从头算——下一次失败又是首条；有被压下的失败时返回本轮累计次数供记恢复日志。
+    #[test]
+    fn accept_error_log_resets_after_success() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut log = AcceptErrorLog::default();
+        assert_eq!(log.note_ok(), None, "没失败过");
+        assert_eq!(log.note_error(t0), AcceptLog::First);
+        assert_eq!(log.note_ok(), None, "唯一的失败已记过");
+        assert_eq!(log.note_error(t0), AcceptLog::First, "成功后重新计");
+        assert_eq!(
+            log.note_error(t0 + Duration::from_secs(1)),
+            AcceptLog::Quiet
+        );
+        assert_eq!(log.note_ok(), Some(2), "有压下的失败");
+        assert_eq!(
+            log.note_error(t0 + Duration::from_secs(2)),
+            AcceptLog::First,
+            "窗口没满，但成功过就重新计"
+        );
     }
 
     /// 同一条路由也接受 `x-overlay-token` 请求头。
@@ -1399,7 +1519,7 @@ mod tests {
         };
         svc.start(&cfg, &host).expect("监听");
         let st = svc.status();
-        assert!(st.ready && !st.failed);
+        assert!(st.ready && st.error.is_none());
         let port = st.bound_port.expect("真实端口");
         assert_ne!(port, 0);
         assert_eq!(st.url.as_deref(), Some(deck_url(port, TOKEN).as_str()));
@@ -1443,7 +1563,7 @@ mod tests {
         assert_eq!(svc.status(), HttpOverlayStatus::default());
     }
 
-    /// 关掉开关 → 不监听；端口被占用 → `failed` 且报错。
+    /// 关掉开关 → 不监听；端口被占用 → `error` 记下错误原文且报错；腾出端口重启后错误清掉。
     #[tokio::test]
     async fn disabled_and_port_conflict() {
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
@@ -1479,7 +1599,20 @@ mod tests {
             IntegrationError::HttpOverlayListen { port, .. } if port == busy
         ));
         let st = svc.status();
-        assert!(st.failed && !st.ready && st.url.is_none());
+        assert!(!st.ready && st.url.is_none());
+        assert_eq!(st.error, Some(err.to_string()), "带上确切的错误原文");
+        assert!(st
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains(&busy.to_string())));
+
+        // 端口腾出来后重启成功：错误清掉；停机后也不留错误（与「启动失败」区分）
+        drop(squatter);
+        svc.start(&cfg, &host).expect("端口已腾出");
+        let st = svc.status();
+        assert!(st.ready && st.error.is_none());
+        svc.stop();
+        assert_eq!(svc.status().error, None);
     }
 
     /// 同一份配置重复 `start` 不重启服务（TS `configure` 的 `changed` 判断）。

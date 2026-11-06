@@ -86,7 +86,7 @@ fn warn_oversized_json_settings(raw: &Value) {
 /// 老文件的 `safeStorage:v1:` 密文**解不开**（DPAPI 密文能解，但那是 Electron 的封装格式，
 /// 没有公开的解封装契约）。取舍：把它当作「密钥已丢失」，读成空串并在状态页提示用户重填；
 /// **不删掉原值**——`persistedSecrets` 会把原始磁盘形态留着，用户没改动时原样写回，
-/// 万一回退到 Electron 版还能用。见 [`SettingsStore::secret_migration_pending`]。
+/// 万一回退到 Electron 版还能用。见 [`SettingsStore::secret_issue`]。
 ///
 /// Linux 上没有凭据管理器依赖（不引 libsecret），走 [`FileSecretStore`] 文件回落，
 /// 并在诊断里标注 `secrets=file-fallback`。**Linux 只是开发宿主，此路径不作生产承诺。**
@@ -490,8 +490,6 @@ pub struct SettingsStore {
     corrupt_detail: Option<&'static str>,
     initial_save_error: Option<String>,
     initial_save_error_at: Option<i64>,
-    /// 盘上还留着 Electron safeStorage 密文（本实现解不开）
-    secret_migration_pending: bool,
     /// 逐键的密钥缺失原因（IR-D-06）：`SECRET_KEYS` 里查得到值但用不了的才登记；
     /// 用户重填成功（[`SettingsStore::commit_written`]）即清掉。
     secret_issues: BTreeMap<String, SecretIssueKind>,
@@ -552,7 +550,6 @@ impl SettingsStore {
             corrupt_detail: None,
             initial_save_error: None,
             initial_save_error_at: None,
-            secret_migration_pending: false,
             secret_issues: BTreeMap::new(),
             deferred_pending: false,
             revision: 1,
@@ -616,7 +613,6 @@ impl SettingsStore {
                 }
             } else if value.starts_with(ENCRYPTED_SECRET_PREFIX) {
                 // Electron safeStorage 密文：本实现解不开，按「已丢失」处理（不删原值）
-                store.secret_migration_pending = true;
                 store
                     .secret_issues
                     .insert(key.to_string(), SecretIssueKind::ElectronCiphertext);
@@ -828,18 +824,6 @@ impl SettingsStore {
         self.load_failed
     }
 
-    /// 构造期回写失败的原因；成功 / 未发生回写时 `None`（P2-18）。
-    #[must_use]
-    pub fn persist_error(&self) -> Option<&str> {
-        self.initial_save_error.as_deref()
-    }
-
-    /// 盘上仍有 Electron safeStorage 密文（本实现解不开，需用户重填）。
-    #[must_use]
-    pub fn secret_migration_pending(&self) -> bool {
-        self.secret_migration_pending
-    }
-
     /// `key`（`SECRET_KEYS` 之一）当前的缺失原因（IR-D-06）；密钥本来就没填过（或已可用）
     /// 时缺省。用户经 [`SettingsStore::set`] 成功重填后清除。
     #[must_use]
@@ -961,6 +945,7 @@ impl SettingsStore {
     }
 
     /// 有没有待写的合并结果。
+    #[cfg(test)]
     #[must_use]
     pub fn deferred_pending(&self) -> bool {
         self.deferred_pending
@@ -1527,7 +1512,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = store_in(dir.path());
         assert!(!s.read_failed());
-        assert!(s.persist_error().is_none());
+        assert!(s.issues().is_empty());
         let text = std::fs::read_to_string(dir.path().join("settings.json")).expect("已落盘");
         let v: Value = serde_json::from_str(&text).expect("合法 JSON");
         assert_eq!(v["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
@@ -1971,7 +1956,6 @@ mod tests {
         )
         .expect("写夹具");
         let mut s = store_in(dir.path());
-        assert!(s.secret_migration_pending());
         assert_eq!(s.text("obsPassword"), "", "解不开就按丢失处理");
         // IR-D-06：不能只有一个笼统的全局标志位——界面得知道具体是哪个键、为什么不可用
         assert_eq!(

@@ -31,13 +31,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use base64::Engine as _;
 use obws::{
     client::{ConnectConfig, DangerousConnectConfig},
     responses::WebSocketCloseCode,
     Client,
 };
-use sha2::{Digest, Sha256};
 use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
@@ -113,30 +111,6 @@ pub const OBS_CLOSE_ALREADY_IDENTIFIED: u16 = 4008;
 pub const OBS_CLOSE_AUTHENTICATION_FAILED: u16 = 4009;
 
 /* ═══════════════════════════════════ 纯函数 ═══════════════════════════════════ */
-
-/// 按 obs-websocket v5 计算 `Identify.authentication` 字符串（`obs.ts:16 obsAuthString`）。
-///
-/// ```text
-/// secret         = base64(sha256(password + salt))
-/// authentication = base64(sha256(secret + challenge))
-/// ```
-///
-/// sha256 输出为原始二进制再 Base64；`password` / `salt` / `challenge` 按 UTF-8 拼接。
-///
-/// 生产路径上这一步由 `obws` 的 `create_auth_response` 做（算法同上）。本函数保留
-/// 是因为它是**协议一致性的可执行规格**：`obsAuth.test.ts:41-66` 的三组官方向量
-/// 在本文件 `tests` 模块里逐字照抄，`obws` 换实现或升级导致口径漂移时这里先红。
-#[must_use]
-pub fn obs_auth_string(password: &str, salt: &str, challenge: &str) -> String {
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let mut hasher = Sha256::new();
-    hasher.update(password.as_bytes());
-    hasher.update(salt.as_bytes());
-    let secret = b64.encode(hasher.finalize_reset());
-    hasher.update(secret.as_bytes());
-    hasher.update(challenge.as_bytes());
-    b64.encode(hasher.finalize())
-}
 
 /// 认证类关闭码不可重连；1006 等异常断开仍可重连（`obs.ts:42 obsCloseIsFatalAuth`）。
 #[must_use]
@@ -1190,8 +1164,8 @@ mod tests {
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
         apply_reconnect_jitter, classify_auth_error, connect_obs, connect_or_shutdown, error_chain,
-        is_loopback_obs_url, obs_auth_string, obs_awaiting_fresh_after_probe,
-        obs_close_is_fatal_auth, obs_connect_config, obs_effective_in_game, obs_escalate_on_latch,
+        is_loopback_obs_url, obs_awaiting_fresh_after_probe, obs_close_is_fatal_auth,
+        obs_connect_config, obs_effective_in_game, obs_escalate_on_latch,
         obs_process_allows_recording, obs_record_transition, obs_should_clear_awaiting_fresh,
         obs_task, obs_tick_action, obws_close_code_matches_ts, parse_obs_endpoint,
         reconcile_after_reconnect, settle_awaiting_fresh, tls_failure, ConnectOutcome, ObsCmd,
@@ -1201,37 +1175,6 @@ mod tests {
         OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS, OBS_RECONNECT_MIN_MS,
         OBS_REQUEST_TIMEOUT_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
     };
-
-    /// `obsAuth.test.ts:41` —— 简单向量（期望值由 node:crypto 预计算）。
-    #[test]
-    fn auth_vector_simple() {
-        assert_eq!(
-            obs_auth_string("test", "salt", "challenge"),
-            "e8+6Scly80/OsQGEYK6+RY6JrukPbvA3qve+QIjpdno="
-        );
-    }
-
-    /// `obsAuth.test.ts:52` —— obs-websocket 协议文档示例盐 / 挑战。
-    #[test]
-    fn auth_vector_protocol_doc() {
-        assert_eq!(
-            obs_auth_string(
-                "supersecretpassword",
-                "lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI=",
-                "+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeYcTNS3PDaeY=",
-            ),
-            "1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4="
-        );
-    }
-
-    /// `obsAuth.test.ts:62` —— 空密码仍按规范哈希。
-    #[test]
-    fn auth_vector_empty_password() {
-        assert_eq!(
-            obs_auth_string("", "s", "c"),
-            "kmEaZ9AUg7cRF07bRxvHT8JbwCU8B7877A/FP6woVNY="
-        );
-    }
 
     /// `obsAuth.test.ts:68` —— 抖动在 ±15% 范围内。
     #[test]

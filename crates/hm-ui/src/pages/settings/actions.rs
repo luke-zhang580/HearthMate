@@ -1090,9 +1090,11 @@ pub(super) fn confirm_spec(tr: Tr, id: &str, danger: bool) -> ConfirmSpec {
 }
 
 /// 「复位悬浮层布局」一次写回的补丁（TS `OVERLAY_LAYOUT_RESET_PATCH`，D1-03：全部位置键回 `{-1,-1}`、两个面板尺寸回出厂值）。
+/// 对手面板的出厂宽是「自动」（`w = -1`，悬浮层按客户区宽高比取缺省宽）。
 fn layout_reset_patch() -> Value {
     let anchor = json!({ "x": -1, "y": -1 });
     let size = json!({ "w": 280, "h": -1 });
+    let auto_size = json!({ "w": -1, "h": -1 });
     let mut patch = Map::new();
     for key in [
         "overlayPosDeck",
@@ -1106,8 +1108,8 @@ fn layout_reset_patch() -> Value {
     ] {
         patch.insert(key.to_owned(), anchor.clone());
     }
-    patch.insert("overlaySizeDeck".to_owned(), size.clone());
-    patch.insert("overlaySizeOpp".to_owned(), size);
+    patch.insert("overlaySizeDeck".to_owned(), size);
+    patch.insert("overlaySizeOpp".to_owned(), auto_size);
     Value::Object(patch)
 }
 

@@ -11,17 +11,13 @@
 //! | `ipcOk()` | [`ok`] |
 //! | `ipcOkApplied(failed)` | [`ok_applied`] |
 //! | `ipcErr(code)` | [`err`] |
-//! | `ipcInvalid()` / `ipcNotFound()` / `ipcUnavailable()` / `ipcWrite()` / `ipcBadCode()` / `ipcNoDeck()` / `ipcBadData()` | [`invalid`] / [`not_found`] / [`unavailable`] / [`fn@write`] / [`bad_code`] / [`no_deck`] / [`bad_data`] |
+//! | `ipcInvalid()` / `ipcNotFound()` / `ipcUnavailable()` / `ipcWrite()` / `ipcNoDeck()` | [`invalid`] / [`not_found`] / [`unavailable`] / [`fn@write`] / [`no_deck`] |
 //! | `ipcForbidden()` | [`forbidden`] |
-//! | `ipcCanceled()` | [`canceled`] |
-//! | `ipcSavedPath(p)` | [`saved_path`] |
-//! | `ipcOkFlag(b)` | [`ok_flag`] |
-//! | `ipcOkOrNotFound(x)` | [`ok_or_not_found`] |
-//! | `ipcImportResult(err)` | [`import_result`] |
+//! | `ipcBadData()` / `ipcCanceled()` / `ipcSavedPath(p)` / `ipcOkFlag(b)` | 生产直接回契约类型；`bad_data` / `canceled` / `saved_path` / `ok_flag` 只在测试里作线上字节的比对基准 |
 //! | `ipcOpenDirResult(found, err)` | [`open_dir_result`] |
 //! | `ipcErrorCode(err)` / `ipcCaughtError(err)` | [`caught_error`] |
 
-use hm_core::ipc::{IpcApplied, IpcOpenResult, IpcResult, IpcSavedPath};
+use hm_core::ipc::{IpcApplied, IpcOpenResult, IpcResult};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -80,19 +76,8 @@ pub fn write() -> Value {
 }
 
 #[must_use]
-pub fn bad_code() -> Value {
-    err("badcode")
-}
-
-#[must_use]
 pub fn no_deck() -> Value {
     err("nodeck")
-}
-
-/// `{ ok: false, error: 'baddata' }`
-#[must_use]
-pub fn bad_data() -> Value {
-    err("baddata")
 }
 
 /// 未授权 sender 的统一错误（fail-close）。
@@ -101,16 +86,25 @@ pub fn forbidden() -> Value {
     err("forbidden")
 }
 
+/// `{ ok: false, error: 'baddata' }`
+#[cfg(test)]
+#[must_use]
+pub fn bad_data() -> Value {
+    err("baddata")
+}
+
 /// `{ ok: false, error: 'cancel' }`（用户在文件对话框点了取消）
+#[cfg(test)]
 #[must_use]
 pub fn canceled() -> Value {
     err("cancel")
 }
 
 /// `{ ok: true, path: <file> }`
+#[cfg(test)]
 #[must_use]
 pub fn saved_path(file: &str) -> Value {
-    to_json(&IpcSavedPath {
+    to_json(&hm_core::ipc::IpcSavedPath {
         ok: true,
         path: Some(file.to_string()),
         error: None,
@@ -118,27 +112,10 @@ pub fn saved_path(file: &str) -> Value {
 }
 
 /// `{ ok: <flag>, error: null }`
+#[cfg(test)]
 #[must_use]
 pub fn ok_flag(flag: bool) -> Value {
     to_json(&IpcResult::flag(flag))
-}
-
-#[must_use]
-pub fn ok_or_not_found(updated: bool) -> Value {
-    if updated {
-        ok()
-    } else {
-        not_found()
-    }
-}
-
-/// 导入类 IPC：有错误串则失败，否则成功（`error` 字段原样回传）。
-#[must_use]
-pub fn import_result(error: Option<&str>) -> Value {
-    match error {
-        Some(e) => err(e),
-        None => ok(),
-    }
 }
 
 /// `open-logs-dir` 的三态（TS `ipcOpenDirResult`）：找到即 `{ok:true}`，
@@ -209,9 +186,8 @@ pub fn caught_error(e: &std::io::Error, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        bad_code, bad_data, canceled, caught_error, err, forbidden, import_result, invalid,
-        looks_like_error_code, no_deck, not_found, ok, ok_applied, ok_flag, ok_or_not_found,
-        open_dir_result, saved_path, unavailable, write,
+        bad_data, canceled, caught_error, err, forbidden, invalid, looks_like_error_code, no_deck,
+        not_found, ok, ok_applied, ok_flag, open_dir_result, saved_path, unavailable, write,
     };
     use serde_json::json;
 
@@ -224,7 +200,6 @@ mod tests {
         assert_eq!(not_found(), json!({"ok": false, "error": "notfound"}));
         assert_eq!(unavailable(), json!({"ok": false, "error": "unavailable"}));
         assert_eq!(write(), json!({"ok": false, "error": "write"}));
-        assert_eq!(bad_code(), json!({"ok": false, "error": "badcode"}));
         assert_eq!(no_deck(), json!({"ok": false, "error": "nodeck"}));
         assert_eq!(bad_data(), json!({"ok": false, "error": "baddata"}));
         assert_eq!(forbidden(), json!({"ok": false, "error": "forbidden"}));
@@ -234,8 +209,6 @@ mod tests {
             json!({"ok": true, "path": "/tmp/a.csv"})
         );
         assert_eq!(ok_flag(false), json!({"ok": false, "error": null}));
-        assert_eq!(ok_or_not_found(false), not_found());
-        assert_eq!(ok_or_not_found(true), ok());
     }
 
     #[test]
@@ -248,15 +221,6 @@ mod tests {
         assert_eq!(
             wire(&ok_applied(&["syncTray".to_string()])),
             r#"{"ok":true,"error":null,"applyErrors":["syncTray"]}"#
-        );
-    }
-
-    #[test]
-    fn import_result_passes_error_through() {
-        assert_eq!(import_result(None), json!({"ok": true, "error": null}));
-        assert_eq!(
-            import_result(Some("badcode")),
-            json!({"ok": false, "error": "badcode"})
         );
     }
 

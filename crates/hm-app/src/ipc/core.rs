@@ -2060,8 +2060,8 @@ mod bg_pin_tests {
     /// 放闸后照常写完；纯几何补丁（拖动路径）不排闸。驱动的是命令体抽出来的写段本身（命令体绑死 `AppHandle<Wry>`）。
     /// 宿主自发的设置写（Twitch 落令牌，WP-2C W4 / P4-3 搬到 context）同样排闸。
     ///
-    /// NEW-a10L-04：等写完的两段墙钟按 `HM_TEST_TIME_SCALE` 放大（口径同 `stores_lock_tests::time_scale`），
-    /// 机器负载高时「纯几何补丁 200 ms 内写完」不误红。
+    /// NEW-a10L-04：两段墙钟按 `HM_TEST_TIME_SCALE` 放大（口径同 `stores_lock_tests::time_scale`）；
+    /// 纯几何补丁在闸还占着时按 `done_wait` 等，机器负载高时不误红。
     #[test]
     fn settings_writers_wait_on_the_serial_gate_and_geometry_does_not() {
         use std::sync::mpsc;
@@ -2085,8 +2085,8 @@ mod bg_pin_tests {
                     write();
                     let _ = done.send(());
                 });
-                let early = finished.recv_timeout(early_wait);
                 if gated {
+                    let early = finished.recv_timeout(early_wait);
                     assert!(early.is_err(), "{what}：设置串行闸被占时不得写完");
                     drop(gate);
                     assert!(
@@ -2094,6 +2094,8 @@ mod bg_pin_tests {
                         "{what}：放闸后要写完"
                     );
                 } else {
+                    // 闸还占着：排了闸的写在放闸前永远等不到，长门限只吸收调度延迟。
+                    let early = finished.recv_timeout(done_wait);
                     drop(gate);
                     assert!(early.is_ok(), "{what}：纯几何补丁不该排设置串行闸");
                 }
