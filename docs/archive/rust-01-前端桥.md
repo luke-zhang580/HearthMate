@@ -1,5 +1,7 @@
 # W1-frontend：前端 Tauri 桥、资产装配与协议 / CSP
 
+> **归档，只读。** 原 `docs/rust/01-前端桥.md`（波次 1 W1-frontend 的 TS 宿主桥交付说明），2026-11 文档清理（P8）时整份移到这里，正文未改（相对链接按新位置调整），章节编号不变。TS 桥已随 r15 删除；仍现行的口径已写进 [rust/00](../rust/00-架构与阶段.md) §2.2（命令登记面、每窗 Channel、合帧语义）与 §2.4（可交互矩形、卡图协议、皮肤底图），CSP 见 [rust/02](../rust/02-装配现状与出包.md) §7.2，以那里为准。
+
 > **r15 现状（2026-10-10）**：本文记录的 TS 桥已随 TS 主窗 / TS 悬浮层一并删除——下表五个文件、`src/test/tauriBridge.test.ts`、
 > TS 登记面 `IPC_ARG_NAMES` 都不在主线了。现在主窗与悬浮层 / 独立面板窗都是 hm-ui（Rust → WASM）：宿主桥在
 > `crates/hm-ui/src/bridge.rs`（仍经 `window.__TAURI__.core.invoke` / `core.Channel` / `event.listen`，合帧在 `state.rs` 的
@@ -209,7 +211,7 @@ dist/tauri/{index.html, overlay.html, boot.js, hm-ui-*.js, hm-ui-*_bg.wasm, styl
 
 （上面是 r13 主窗切到 WASM、r15 删掉 TS 两窗之后的现状：`build-ui` 出 hm-ui 主窗与悬浮层两个包，`stage-tauri` 装到
 `dist/tauri` 根，`verify-bundle` 即 `verify-production-build`。主窗 `url` 只能是 `index.html`；r13 的「一行把 url 改回
-TS 主窗页」随 r15 删除，回退需 revert 删除提交，见 [02-装配现状与出包.md](02-装配现状与出包.md) §7.3。）
+TS 主窗页」随 r15 删除，回退需 revert 删除提交，见 [02-装配现状与出包.md](../rust/02-装配现状与出包.md) §7.3。）
 
 `beforeDevCommand` 必须用**对象形式 + `wait: true`**：`tauri dev` 默认不等 before 命令跑完就启动
 cargo（`BeforeDevCommand::ScriptWithOptions.wait` 默认 false，tauri-utils 2.9.3 `config.rs:3286-3298`），

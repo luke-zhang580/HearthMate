@@ -19,7 +19,7 @@
 //! 一律 camelCase（Tauri 命令参数的默认 `rename_all`；注意它只作用于**参数名**，
 //! 命令名恒等于函数名）。
 //!
-//! **唯一登记面是 [`IPC_CHANNEL_POLICY`] 的 [`ChannelPolicy::args`]**（见 `docs/rust/01-前端桥.md` 文首的 r15 现状）：
+//! **唯一登记面是 [`IPC_CHANNEL_POLICY`] 的 [`ChannelPolicy::args`]**（见 `docs/rust/00-架构与阶段.md` §2.2）：
 //! `#[tauri::command]` 的形参名（换算成 camelCase）必须与它逐条一致，由本模块的
 //! `tests::command_args_match_real_signatures` 读源码锁死。名字对不上 Tauri **不报错**——形参是 `Option<Value>`，
 //! 直接收到 `None`，于是命令静默按「没传参」跑（`overlay-set-ignore` 会变成整层死穿透、
