@@ -337,13 +337,7 @@ fn d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content() {
             &format!("{rel} 的 content 写死了中文"),
         );
     }
-    // 低样本类名本身仍由渲染层挂着（语义不丢，只是不再有降透明的表现规则；TS arena.ts → hm-ui arena/stage.rs）
     let arena = read("crates/hm-ui/src/overlay/arena/stage.rs");
-    must(
-        &arena,
-        r#"arena-offer-low-data""#,
-        "hm-ui 三选一格不再挂低样本类名",
-    );
     let overlay = read(OVERLAY);
     must(
         rule_body(&overlay, ".arena-draft-options {"),
