@@ -2,7 +2,8 @@
 //!
 //! HearthMate 的**渲染契约**：宿主（`hm-app`）与渲染层之间跨 IPC 的全部形状——`state` 帧
 //! `AppState` 及其子 VM、设置 `AppSettings`、战绩 / 竞技场 / 卡组库记录、卡面详情（[`types`]），
-//! 以及宿主自己拼的 IPC 回包（[`ipc`]）。TS 由它经 ts-rs 生成（`src/shared/contract/`，D-1）。
+//! 以及宿主自己拼的 IPC 回包（[`ipc`]）。ts-rs 派生只在 `ts-export` feature 下给 hm-app `tests/ts_contract.rs` 的
+//! 内存渲染用例用，仓库里不再有生成的 TS。
 //!
 //! 2026-09-24 从 `hm-core` 抽出（WASM 重写批 0，台账 `ir2/raw/C.md` §4.4 / §5.1）：将来的
 //! `hm-ui`（Leptos → wasm32）只依赖本 crate，与宿主共用同一份 Rust 类型。所以这里只放**纯类型**：
@@ -22,6 +23,8 @@
 //!   `skin-import` 的校验共用这一份；不带 regex，TS 正则的口径手写等价扫描。宿主经 `hm_core::skin` 重导出。
 //! - [`bg_panel`]（WASM 批 5，O-05）的两条随从池筛选规则（生效种族 / 种族比对）：筛选的选中值是视图状态、留在
 //!   `hm-ui`，判定口径放这里与契约同处。
+//! - [`settings_guard`]：设置写入两侧共用的判定（密钥占位、悬浮层可写键白名单、`OverlayAnchor::is_valid`、安装目录
+//!   形状）与代理地址形状的共享测试向量，宿主入口校验与界面即时校验调同一份。
 //!
 //! 旧路径不变：`hm-core` 在原位置全量重导出，`hm_core::types::X` / `hm_core::ipc::X` 照旧可用。
 //! 契约的翻译口径（camelCase、`Option` + `skip_serializing_if`、字面量枚举 rename、`IndexMap` 保序）
@@ -47,7 +50,7 @@ pub mod counters;
 /// 渲染契约的顶层聚合与旧类型路径的兼容入口。
 pub mod types;
 
-/// IPC 返回形状（契约的一部分，生成到 `src/shared/contract/ipc.ts`；D-1 / S7）。
+/// IPC 返回形状（契约的一部分；D-1 / S7）。
 pub mod ipc;
 
 /// 契约枚举的线上字面量往返（`as_str` / `from_key`）：孤儿规则要求 inherent impl 与类型同 crate。
@@ -109,10 +112,15 @@ pub mod deck_panel;
 /// 纯规则；宿主经 `hm_core::bg::panel` 判定并重导出。
 pub mod bg_panel;
 
-/// JS 数字串口径的纯函数（r13，NEW-r10-panels-03）：`Number.prototype.toFixed` 一份实现，宿主（经 `hm_core::jsfmt`
-/// 重导出）与 `hm-ui` 共用，取代此前散在五个模块里的七份手写副本。
+/// JS 内建语义口径的纯函数（r13，NEW-r10-panels-03 起）：`toFixed`、`Math.round`、`String(number)`、`trim` 的空白集、
+/// `decodeURIComponent` 等各一份实现；宿主经 `hm_core::jsfmt` 重导出，`hm-ui` 的 wasm 目标只调不走 Rust 浮点格式化的
+/// 那几个（W-7）。
 pub mod jsfmt;
 
 /// cardId 集合前缀归一与多键互查（D-17 唯一实现，r15 从 `hm_core::card_id` 移来）：宿主经 `hm_core::card_id` 重导出，
 /// `hm-ui` 卡牌大图 meta 行直接调，取代它此前逐行平移的副本。
 pub mod card_id;
+
+/// 设置写入两侧共用的判定与代理地址形状的共享测试向量：宿主入口校验（hm-domain `settings_rules`）与界面即时校验
+/// （hm-ui 设置页、悬浮层）调同一份。
+pub mod settings_guard;
