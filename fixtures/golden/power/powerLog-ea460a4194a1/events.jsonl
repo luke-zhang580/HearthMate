@@ -29,8 +29,8 @@
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"attackerController":1,"attackerIsHero":false,"targetController":2,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
-{"amount":4,"attackerController":1,"attackerEntityId":40,"attackerIsMinion":true,"cardId":"CS2_121","controller":2,"entityId":60,"isHero":false,"type":"damage"}
+{"amount":4,"armorAbsorbed":0,"attackerController":1,"attackerEntityId":40,"attackerIsMinion":true,"cardId":"CS2_121","controller":2,"entityId":60,"isHero":false,"type":"damage"}
 {"cardId":"CS2_121","cardType":"MINION","controller":2,"entityId":60,"tag":"DAMAGE","type":"entityTag","value":4,"zone":"PLAY"}
 {"attackerController":1,"attackerIsHero":true,"targetController":2,"targetHasDivineShield":false,"targetIsHero":false,"type":"attack"}
-{"amount":3,"attackerController":1,"attackerEntityId":10,"attackerIsMinion":false,"cardId":"CS2_121","controller":2,"entityId":60,"isHero":false,"type":"damage"}
+{"amount":3,"armorAbsorbed":0,"attackerController":1,"attackerEntityId":10,"attackerIsMinion":false,"cardId":"CS2_121","controller":2,"entityId":60,"isHero":false,"type":"damage"}
 {"cardId":"CS2_121","cardType":"MINION","controller":2,"entityId":60,"tag":"DAMAGE","type":"entityTag","value":7,"zone":"PLAY"}

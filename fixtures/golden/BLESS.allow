@@ -1,8 +1,22 @@
-# 本轮：Q20 深渊诅咒按 HDT（AbyssalCurseCounter）——我方徽章 = 我给对手的诅咒，即对手控制的深渊诅咒最近一次的伤害值，
-# 对手徽章反之；取最近一次、不相加，诅咒离手后仍保留，没见过为 0。只有两份合成 case 变：
-# counters-487c42552b45（旧口径“手牌诅咒缺 TAG_SCRIPT_DATA_NUM_1 时整侧隐藏”）：myAbyssalCurse 0 → 2，oppAbyssalCurse 由缺省变 0；
-# counters-cf47f490f2cd：myAbyssalCurse 0 → 2，oppAbyssalCurse 5 → 0。
-# counterBadges 按下标比：我方多出一格深渊诅咒徽章（2），cf47 的对手深渊诅咒徽章（5）没了，其后各格整体错位。
-changed:counters.myAbyssalCurse
-added+changed:counters.oppAbyssalCurse
-added+changed+removed:counterBadges[*]
+# 本轮：A1-5——LOG-11（PowerEvent::Damage 加 armorAbsorbed：Meta=DAMAGE 的伤害量里被护甲吸收的部分）、
+# R21c（PlayTarget::Character 加 minion，进程内字段不序列化，金标不变）。vm.json / records.json / input.log /
+# meta.json 不变。
+
+# ── events.jsonl（13 份）──
+# LOG-11：每条 damage 事件只增 armorAbsorbed 一个字段，其余字段、事件条数与顺序都不变。这 13 份里受伤的
+# 都是随从或护甲已知为 0 的英雄，取值全是 0。armorAbsorbed 缺省（不写）的情形：护甲未知的英雄（重连快照、
+# 中途接入等不补 0 的局）、一个 Meta=DAMAGE 包列了多个目标、护甲为正但紧接着的不是该英雄的 ARMOR 降值
+# 或降量不在 1..=amount；本批金标里没有这几种情形。
+raw power/counters-9855b4ba9cb4/events.jsonl
+raw power/powerLog-2efe577e73b0/events.jsonl
+raw power/powerLog-5be732e817d9/events.jsonl
+raw power/powerLog-8114799d137e/events.jsonl
+raw power/powerLog-ea460a4194a1/events.jsonl
+raw power/real-arena-underground-2026-09-10/events.jsonl
+raw power/secretPools-e7323bf32b40/events.jsonl
+raw power/secretsUi-0156f261d515/events.jsonl
+raw power/secretsUi-34a667fd58a6/events.jsonl
+raw power/secretsUi-7bb2e30172c8/events.jsonl
+raw power/secretsUi-7ed26e90939b/events.jsonl
+raw power/secretsUi-b95b58e9de96/events.jsonl
+raw power/secretsUi-dcc5ff83c990/events.jsonl

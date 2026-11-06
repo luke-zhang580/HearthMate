@@ -229,19 +229,26 @@ pub enum PowerEvent {
         target_has_divine_shield: Option<bool>,
     },
 
-    /// 实体受到伤害：TAG_CHANGE DAMAGE 累计标签的正增量。
+    /// 实体受到伤害：`Meta=DAMAGE` 元数据包列出的受击者。
     ///
-    /// 仅构筑发出；定义块（FULL_ENTITY/SHOW 等，含重连/合成快照）内的 DAMAGE 走静默
-    /// 通道不发，防止快照差值伪造成伤害。护甲吸收不产生 DAMAGE 增量，故 `amount` 只会低估。
+    /// 仅构筑发出：英雄只认当前在场英雄，随从只认 ATTACK 块的被攻击者。生命 `DAMAGE` 标签的增量
+    /// 不算受伤（护甲换血、设定生命值也会推高它）。
     Damage {
         entity_id: i64,
         controller: i64,
         card_id: String,
         is_hero: bool,
-        /// 本次伤害量（DAMAGE 标签单次增量，恒 >0）
+        /// 本次伤害量（`Meta=DAMAGE` 的量，含被护甲吸收的部分，恒 >0）
         amount: i64,
-        /// 攻击归因：伤害发生在 ATTACK 块自身层级、受击者是该块当前目标、
-        /// 且 LAST_AFFECTED_BY 不矛盾时才给出。
+        /// `amount` 里被护甲吸收的部分：
+        /// - 随从，或护甲已知为 0 的英雄：`Some(0)`；
+        /// - 护甲为正的英雄：客户端紧接着这条元数据写该英雄的 ARMOR 新值，降量落在 `1..=amount`
+        ///   时给 `Some(降量)`（部分吸收小于 `amount`，全吸收等于 `amount`）；
+        /// - 护甲未知（重连快照、中途接入等不补 0 的情形）、一个元数据包列了多个目标、紧接着的
+        ///   不是该英雄的 ARMOR 降值：缺省，不猜。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        armor_absorbed: Option<i64>,
+        /// 攻击归因：栈顶是 ATTACK 块本身、受击者是该块当前目标时才给出。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacker_entity_id: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -405,6 +412,8 @@ pub enum PlayTarget {
     },
     Character {
         controller: i64,
+        /// `CARDTYPE` 是 `MINION`；`false` 是英雄
+        minion: bool,
     },
 }
 
@@ -639,7 +648,10 @@ mod tests {
     /// 脱离解析器的副本永远封不了口，同样算放弃；共享的缺省观测不受任何写入影响。
     #[test]
     fn play_observation_resolutions() {
-        let target = PlayTarget::Character { controller: 2 };
+        let target = PlayTarget::Character {
+            controller: 2,
+            minion: true,
+        };
         let open = PlayTargetObservation::pending(target);
         assert_eq!(open.resolution(), PlayResolution::Pending);
         assert_eq!(open.detached().resolution(), PlayResolution::Abandoned);
@@ -863,6 +875,7 @@ mod tests {
                 card_id: String::new(),
                 is_hero: true,
                 amount: 3,
+                armor_absorbed: None,
                 attacker_entity_id: None,
                 attacker_controller: None,
                 attacker_is_minion: None,

@@ -30,5 +30,5 @@
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"cardId":"HERO_01","cardType":"HERO","controller":2,"entityId":11,"tag":"DAMAGE","type":"entityTag","value":10,"zone":"PLAY"}
 {"cardId":"HERO_01","cardType":"HERO","controller":2,"entityId":11,"tag":"ARMOR","type":"entityTag","value":0,"zone":"PLAY"}
-{"amount":3,"cardId":"HERO_01","controller":2,"entityId":11,"isHero":true,"type":"damage"}
+{"amount":3,"armorAbsorbed":0,"cardId":"HERO_01","controller":2,"entityId":11,"isHero":true,"type":"damage"}
 {"cardId":"HERO_01","cardType":"HERO","controller":2,"entityId":11,"tag":"DAMAGE","type":"entityTag","value":13,"zone":"PLAY"}

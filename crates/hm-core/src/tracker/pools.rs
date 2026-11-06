@@ -1547,7 +1547,7 @@ impl Tracker {
                     {
                         continue
                     }
-                    PlayTarget::Character { controller } if owner > 0 => {
+                    PlayTarget::Character { controller, .. } if owner > 0 => {
                         if controller != owner {
                             continue;
                         }

@@ -393,6 +393,7 @@ fn b1_09_damage_on_turn_saturates() {
         card_id: "HERO_08".into(),
         is_hero: true,
         amount: i64::MAX,
+        armor_absorbed: None,
         attacker_entity_id: None,
         attacker_controller: None,
         attacker_is_minion: None,

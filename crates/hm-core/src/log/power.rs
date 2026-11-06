@@ -691,8 +691,11 @@ pub struct PowerLogParser {
     pending_create_game: Option<PendingCreateGame>,
     /// 待接收的 `META_DATA Meta=JOUST` 的 Info 条数（有界，防畸形日志无限吸收）。
     pending_joust_infos: i64,
-    /// DAMAGE 元数据的实际伤害量和后续目标数；跨轮询批次保留。
-    pending_damage_meta: Option<(i64, i64)>,
+    /// DAMAGE 元数据的实际伤害量、后续目标数、整包是否只列了一个目标；跨轮询批次保留。
+    pending_damage_meta: Option<(i64, i64, bool)>,
+    /// 等下一条 Power 行配对护甲降量的伤害事件与受击前护甲（见 `settle_armor_damage`）；
+    /// 跨轮询批次保留。
+    armor_damage: Option<(PowerEvent, i64)>,
     /// 当前元数据包已计过伤害的目标，同一目标重复列出只计一次。
     damage_meta_targets: IndexSet<i64>,
     /// 战棋：各玩家最近一次 `NEXT_OPPONENT_PLAYER_ID`（玩家实体或其英雄上都有）。
@@ -1261,6 +1264,18 @@ impl PowerLogParser {
     }
 
     /// 实体引用可能是：数字 id、`[entityName=… id=… cardId=… player=…]`、`GameEntity`、玩家名。
+    /// 只读实体引用里的实体 id（数字或 `[… id=N …]`），不像 [`Self::resolve_ref`] 那样回写。
+    fn ref_entity_id(reference: &str) -> Option<i64> {
+        let r = reference.trim();
+        if RE_ALL_DIGITS.is_match(r) {
+            return js_parse_int(r);
+        }
+        r.starts_with('[')
+            .then(|| RE_REF_BRACKET_ID.captures(r))
+            .flatten()
+            .and_then(|m| js_parse_int(&m[1]))
+    }
+
     fn resolve_ref(&mut self, reference: &str) -> Option<i64> {
         let r = reference.trim();
         if RE_ALL_DIGITS.is_match(r) {
@@ -1614,6 +1629,7 @@ impl PowerLogParser {
         if t.is_empty() {
             return;
         }
+        self.settle_armor_damage(t);
         let log_time_owned = || log_time.filter(|s| !s.is_empty()).map(str::to_owned);
 
         if t == "CREATE_GAME" {
@@ -2086,16 +2102,17 @@ impl PowerLogParser {
             self.pending_damage_meta = (&meta[1] == "DAMAGE" && count > 0 && !self.is_bg())
                 .then(|| strict_int(&meta[2]))
                 .flatten()
-                .map(|amount| (amount, count));
+                .map(|amount| (amount, count, count == 1));
             self.pending_joust_infos = if &meta[1] == "JOUST" { count } else { 0 };
             return true;
         }
-        if let Some((amount, remaining)) = self.pending_damage_meta {
+        if let Some((amount, remaining, single)) = self.pending_damage_meta {
             if let Some(info) = RE_META_INFO.captures(t) {
-                self.pending_damage_meta = (remaining > 1).then_some((amount, remaining - 1));
+                self.pending_damage_meta =
+                    (remaining > 1).then_some((amount, remaining - 1, single));
                 if let Some(id) = self.resolve_ref(&info[1]) {
                     if self.damage_meta_targets.insert(id) {
-                        self.emit_damage_taken(id, amount);
+                        self.emit_damage_taken(id, amount, single);
                     }
                 }
                 return true;
@@ -3210,9 +3227,10 @@ impl PowerLogParser {
 
     /// `Meta=DAMAGE` 给出的「实体受到 X 点伤害」语义事件（构筑奥秘助手的伤害维度）。
     ///
-    /// 元数据的量已经扣过护甲吸收，后续生命标签不得重复计数。
+    /// 元数据的量含护甲吸收的部分，后续生命标签不得重复计数。
     /// 归因：栈顶必须是 ATTACK 块本身，受击者必须是该块当前目标。
-    fn emit_damage_taken(&mut self, id: i64, amount: i64) {
+    /// `single`：元数据包只列了这一个目标，紧接着的护甲新值才能归给它。
+    fn emit_damage_taken(&mut self, id: i64, amount: i64, single: bool) {
         if amount <= 0
             || self.is_bg()
             || self.play_stack.iter().any(|b| b.block_type == "GAME_RESET")
@@ -3245,16 +3263,49 @@ impl PowerLogParser {
             ),
             None => (None, None, None),
         };
+        let armor = if is_hero {
+            self.tag_of(id, "ARMOR").and_then(strict_int)
+        } else {
+            Some(0)
+        };
         let ev = PowerEvent::Damage {
             entity_id: id,
             controller: self.tag_int(id, "CONTROLLER"),
             card_id: self.card_id_of(id),
             is_hero,
             amount,
+            armor_absorbed: armor.filter(|a| *a == 0),
             attacker_entity_id,
             attacker_controller,
             attacker_is_minion,
         };
+        match armor {
+            Some(before) if before > 0 && single => self.armor_damage = Some((ev, before)),
+            _ => self.emit(ev),
+        }
+    }
+
+    /// 护甲为正的英雄受伤后，客户端紧接着 `Meta=DAMAGE` 写该英雄的 ARMOR 新值。下一条 Power 行
+    /// 正是它、且降量不超过伤害量时才算这次的吸收量；否则吸收量不明。事件在这一行的其他事件之前
+    /// 发出，顺序与不等配对时相同。
+    fn settle_armor_damage(&mut self, line: &str) {
+        let Some((mut ev, before)) = self.armor_damage.take() else {
+            return;
+        };
+        if let PowerEvent::Damage {
+            entity_id,
+            amount,
+            armor_absorbed,
+            ..
+        } = &mut ev
+        {
+            *armor_absorbed = RE_TAG_CHANGE
+                .captures(line)
+                .filter(|m| &m[2] == "ARMOR" && Self::ref_entity_id(&m[1]) == Some(*entity_id))
+                .and_then(|m| strict_int(&m[3]))
+                .map(|after| before - after)
+                .filter(|absorbed| (1..=*amount).contains(absorbed));
+        }
         self.emit(ev);
     }
 
@@ -3545,9 +3596,12 @@ impl PowerLogParser {
             return PlayTarget::NoTarget;
         }
         match self.tag_of(id, "CARDTYPE") {
-            Some("HERO" | "MINION") if self.controller_of(id) > 0 => PlayTarget::Character {
-                controller: self.controller_of(id),
-            },
+            Some(card_type @ ("HERO" | "MINION")) if self.controller_of(id) > 0 => {
+                PlayTarget::Character {
+                    controller: self.controller_of(id),
+                    minion: card_type == "MINION",
+                }
+            }
             Some(
                 "SPELL" | "WEAPON" | "LOCATION" | "HERO_POWER" | "ENCHANTMENT" | "GAME" | "PLAYER",
             ) => PlayTarget::NonCharacter {
@@ -4300,6 +4354,7 @@ impl PowerLogParser {
         self.pending_joust_infos = 0;
         self.pending_damage_meta = None;
         self.damage_meta_targets.clear();
+        self.armor_damage = None;
         self.pending_discover = None;
         self.bg_next_opp_by_pid.clear();
         self.chosen_deck_top = false;
@@ -5283,6 +5338,144 @@ mod tests {
         let origin = &p.entities[&60].origin;
         assert_eq!(origin.forged, Some(true));
         assert_eq!(origin.creator.as_ref().map(|c| c.entity_id), Some(7));
+    }
+
+    /// LOG-11：护甲为正的英雄受伤，只认紧接着元数据的那条 ARMOR 降值；配不上就不猜。
+    #[test]
+    fn armor_absorption_pairs_only_the_armor_line_right_after_the_damage() {
+        use crate::test_support::scenario;
+        const HERO: &str = "@1 STEP=MAIN_READY
++64 HERO_01
+:t=H
+:p=1
+:z=PLAY
+:ARMOR=5
+@2 HERO_ENTITY=64";
+        let hit = |amount: i64| {
+            format!("META_DATA - Meta=DAMAGE Data={amount} InfoCount=1\nInfo[0] = 64")
+        };
+        let absorbed = |script: &str| -> Vec<Option<i64>> {
+            let mut p = scenario::effect_parser();
+            run_lines(&mut p, &format!("{HERO}\n{script}\n@1 TURN=4"))
+                .iter()
+                .filter_map(|e| match e {
+                    PowerEvent::Damage { armor_absorbed, .. } => Some(*armor_absorbed),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            absorbed(&format!("{}\n@64 ARMOR=2", hit(3))),
+            [Some(3)],
+            "全吸收"
+        );
+        assert_eq!(
+            absorbed(&format!("{}\n@64 ARMOR=0", hit(7))),
+            [Some(5)],
+            "部分吸收"
+        );
+        assert_eq!(
+            absorbed(&format!("{}\n@64 ARMOR=4\n{}\n@64 ARMOR=0", hit(1), hit(6))),
+            [Some(1), Some(4)],
+            "同一目标连挨两下，各自紧跟一条护甲"
+        );
+        assert_eq!(
+            absorbed(&format!("@64 ARMOR=0\n{}\n@64 DAMAGE=2", hit(2))),
+            [Some(0)],
+            "护甲已知为 0"
+        );
+        assert_eq!(
+            absorbed(&format!("{}\n@64 DAMAGE=1\n@64 ARMOR=2", hit(3))),
+            [None],
+            "护甲新值没有紧跟"
+        );
+        assert_eq!(
+            absorbed(&format!("{}\n@64 ARMOR=0", hit(2))),
+            [None],
+            "降量超过伤害"
+        );
+        assert_eq!(
+            absorbed(&format!("{}\n@64 ARMOR=6", hit(2))),
+            [None],
+            "护甲反增"
+        );
+        assert_eq!(
+            absorbed(&format!("{}\n@65 ARMOR=2", hit(3))),
+            [None],
+            "别的实体"
+        );
+        assert_eq!(
+            absorbed(
+                "META_DATA - Meta=DAMAGE Data=3 InfoCount=2\nInfo[0] = 64\nInfo[1] = 3\n@64 ARMOR=2"
+            ),
+            [None],
+            "一包多个目标"
+        );
+
+        let mut p = scenario::effect_parser();
+        let held = run_lines(&mut p, &format!("{HERO}\n{}", hit(3)));
+        assert!(
+            !held.iter().any(|e| matches!(e, PowerEvent::Damage { .. })),
+            "批次结束不是配对边界"
+        );
+        let settled = run_lines(&mut p, "@64 ARMOR=2");
+        assert!(
+            matches!(
+                settled.first(),
+                Some(PowerEvent::Damage {
+                    armor_absorbed: Some(3),
+                    ..
+                })
+            ),
+            "{settled:?}"
+        );
+    }
+
+    /// R21c：打出目标是角色时区分随从与英雄（真实日志片段，见 `tests/armor_absorbed.rs` 的模块文档）。
+    #[test]
+    fn play_target_tells_minions_from_heroes() {
+        use crate::events::PlayTarget;
+        let target_of = |text: &str, chunk: usize, played: i64| {
+            let lines: Vec<&str> = text.lines().collect();
+            let mut p = PowerLogParser::new();
+            let mut events = Vec::new();
+            for batch in lines.chunks(chunk) {
+                for line in batch {
+                    p.handle_line_into(line, &mut events);
+                }
+                p.end_batch_into(&mut events);
+            }
+            events.iter().find_map(|e| match e {
+                PowerEvent::Zone {
+                    entity_id,
+                    to,
+                    block_ctx: Some(ctx),
+                    ..
+                } if *entity_id == played && to == "PLAY" => ctx.play_target.get(),
+                _ => None,
+            })
+        };
+        let absorb = include_str!("../../tests/fixtures/power-log/armor-absorb-2026-11-01.log");
+        let reconnect =
+            include_str!("../../tests/fixtures/power-log/armor-reconnect-2026-11-01.log");
+        for chunk in [1, usize::MAX] {
+            assert_eq!(
+                target_of(absorb, chunk, 15),
+                Some(PlayTarget::Character {
+                    controller: 1,
+                    minion: true
+                }),
+                "致聋术指向本方随从（实体 137），chunk {chunk}"
+            );
+            assert_eq!(
+                target_of(reconnect, chunk, 375),
+                Some(PlayTarget::Character {
+                    controller: 1,
+                    minion: false
+                }),
+                "闪电箭指向对手英雄（实体 76），chunk {chunk}"
+            );
+        }
     }
 
     /// LOG-04：严格数值解析不吃前缀、空白与 `+`；冻结费用、补发的站位、DAMAGE 元数据遇到畸形值都不当 0。

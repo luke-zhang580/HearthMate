@@ -8,6 +8,8 @@
 | `power-log/spellpower-double-2026-11-05.log`  | 真实 Power.log 片段：`SPELLPOWER_DOUBLE` 1 → 0                                        | `tests/spell_power_base.rs`                                     | 见下文「power-log 片段」                                                                         |
 | `power-log/damage-gauntlet-2026-11-05.log`    | 真实 Power.log 片段：英雄受击带 `Meta=DAMAGE`，随后护甲触发推高 `DAMAGE` 而没有元数据 | `tests/damage_meta_only.rs`                                     | 见下文「power-log 片段」                                                                         |
 | `power-log/damage-alexstrasza-2026-11-01.log` | 真实 Power.log 片段：阿莱克丝塔萨把英雄生命设为 15，没有元数据                        | `tests/damage_meta_only.rs`                                     | 见下文「power-log 片段」                                                                         |
+| `power-log/armor-absorb-2026-11-01.log`       | 真实 Power.log 片段：英雄护甲全吸收、部分吸收，随从受击；法术指向随从                 | `tests/armor_absorbed.rs`、`src/log/power.rs` 单测              | 见下文「power-log 片段」                                                                         |
+| `power-log/armor-reconnect-2026-11-01.log`    | 真实 Power.log 片段：重连快照里护甲未知的英雄受伤；法术指向英雄                       | `tests/armor_absorbed.rs`、`src/log/power.rs` 单测              | 见下文「power-log 片段」                                                                         |
 
 ## reference-data-race.json
 
@@ -56,7 +58,9 @@ cargo test -p hm-core --test bg_tribes_reference   # 不带变量整跑一遍
 **怎么截取**：
 
 1. 只留 `GameState.DebugPrintPower()` 与 `GameState.DebugPrintGame()` 两种行（PowerTaskList 等其他行解析器不读）；
-2. 开局整段保留：本局 `CREATE_GAME` 到 `PlayerName` 两行为止（现场开局补 0 依赖它）；
+2. 开局整段保留：本局 `CREATE_GAME` 到 `PlayerName` 两行为止（现场开局补 0 依赖它）。客户端内重连的快照
+   开局（GameEntity 的 `STEP` 已在对局中）不补 0，可以只留 GameEntity、两名玩家与用到的实体定义（整段
+   `FULL_ENTITY` 带它的 `tag=` 行），其余实体定义删去，`DebugPrintGame` 行照留；删了哪些写在测试的模块文档里；
 3. 其余只取包含关键事件的顶层块，从顶层 `BLOCK_START` 到配对的顶层 `BLOCK_END`，块内不删行；
 4. 除下面的脱敏外，行内容与时间戳原样保留，行尾统一为 LF。
 
