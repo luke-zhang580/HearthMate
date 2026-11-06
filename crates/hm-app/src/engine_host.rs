@@ -4,9 +4,7 @@
 
 use crate::engine::{CheckpointGame, Engine, EngineDrain, SessionRow, TruncationResets};
 use crate::lock_order::{LockRank, OrderedRwLock};
-use hm_core::types::{
-    AppSettings, AppState, ArenaMode, CatchupVM, DeckVM, IngestIssue, MemReaderVM,
-};
+use hm_core::types::{AppSettings, ArenaMode, CatchupVM, DeckVM, IngestIssue, MemReaderVM};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -53,7 +51,7 @@ impl<T: Default> Default for Published<T> {
 
 /* ─────────────────────────── 引擎事实 ─────────────────────────── */
 
-/// 引擎每次写完发布的一份小快照（S5）。读者要的都是这几项，不值得为它们取引擎锁。
+/// 引擎每次写完发布的一份小快照。读者要的都是这几项，读它们不必排引擎线程的队。
 ///
 /// 实时输入写完后与引擎一致；历史追赶期间，对局字段保持最后的稳定值，
 /// 实时场景与内存侧车字段继续更新，避免历史局触发窗口 / OBS 等副作用。
@@ -82,8 +80,6 @@ pub struct EngineFacts {
     pub game_type: Option<String>,
     /// 当前卡组码（热键「下一套」、剪贴板监听）
     pub deck_code: Option<String>,
-    /// 本地玩家 BattleTag
-    pub local_player_name: Option<String>,
     /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠竞技场胜率的键（C2-04）
     pub arena_meta_keys: Option<(ArenaMode, Option<String>)>,
     /// 内存侧车那一帧的三选一候选 / 礼包子卡 / 礼包弹层（`hs.arenaOffer` 的入参）
@@ -111,7 +107,6 @@ impl EngineFacts {
             bg_mode,
             game_type,
             deck_code: engine.deck_code(),
-            local_player_name: engine.local_player_name(),
             arena_meta_keys: engine.arena_meta_keys(),
             arena_choices: mem.and_then(|m| m.arena_choices.clone()),
             arena_packages: mem.and_then(|m| m.arena_packages.clone()),
@@ -391,24 +386,8 @@ impl EngineHost {
         self.snapshot().snapshot.deck.clone()
     }
     #[must_use]
-    pub fn state_snapshot(&self) -> AppState {
-        self.snapshot().snapshot.clone()
-    }
-    #[must_use]
-    pub fn scene(&self) -> Option<String> {
-        self.facts().scene.clone()
-    }
-    #[must_use]
-    pub fn in_game(&self) -> bool {
-        self.facts().in_game
-    }
-    #[must_use]
     pub fn deck_code(&self) -> Option<String> {
         self.facts().deck_code.clone()
-    }
-    #[must_use]
-    pub fn local_player_name(&self) -> Option<String> {
-        self.facts().local_player_name.clone()
     }
     /// 执行一次日志动作。断点事实取自引擎线程（历史追赶期公开 facts 刻意不发布旧对局状态）。
     pub fn ingest(&self, input: LogInput) -> Ingested {
@@ -524,26 +503,12 @@ impl EngineHost {
     pub async fn toggle_secret_async(&self, id: String) {
         let _ = self.request(Command::Secret(id)).await;
     }
-    pub fn import_deck(&self, text: &str) -> Option<String> {
-        self.import(text, false)
-    }
+    /// 阻塞池里的同步入口（按战绩导入对手卡组）；异步任务用 [`EngineHost::import_deck_async`]。
     pub fn import_opponent_deck(&self, text: &str) -> Option<String> {
-        self.import(text, true)
-    }
-    fn import(&self, text: &str, opponent: bool) -> Option<String> {
-        match self.call(Command::Import(text.to_string(), opponent)) {
+        match self.call(Command::Import(text.to_string(), true)) {
             Some(Reply::Error(error)) => error,
             _ => Some("unavailable".into()),
         }
-    }
-    pub fn clear_manual_deck(&self) {
-        let _ = self.call(Command::Clear(false));
-    }
-    pub fn clear_opponent_deck(&self) {
-        let _ = self.call(Command::Clear(true));
-    }
-    pub fn toggle_secret(&self, id: &str) {
-        let _ = self.call(Command::Secret(id.to_string()));
     }
     /// 从外部驱动一拍定时器；生产的节拍在引擎线程内直接执行同一条命令（`start_runtime`）。
     #[cfg(test)]
@@ -1345,7 +1310,11 @@ mod tests {
             sideboards: Vec::new(),
         })
         .unwrap();
-        assert_eq!(host.import_deck(&code), None, "追赶中导入卡组");
+        assert_eq!(
+            tauri::async_runtime::block_on(host.import_deck_async(code.clone(), false)),
+            None,
+            "追赶中导入卡组"
+        );
         host.set_session_rows(
             1,
             Arc::new(vec![crate::engine::SessionRow {
@@ -1460,7 +1429,7 @@ mod tests {
             .iter()
             .any(|drain| drain.mem.as_ref().is_some_and(|mem| mem.attached)));
         assert_eq!(
-            host.import_deck("AAEC"),
+            tauri::async_runtime::block_on(host.import_deck_async("AAEC".into(), false)),
             Some("unavailable".into()),
             "关闭后拒绝新命令"
         );

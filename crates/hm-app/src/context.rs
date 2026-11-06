@@ -1111,13 +1111,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let c = ctx(dir.path());
         assert_eq!(
-            c.engine().import_deck("AAEC"),
+            tauri::async_runtime::block_on(c.engine().import_deck_async("AAEC".into(), false)),
             Some("unavailable".to_string()),
             "装配前一律 unavailable"
         );
-        assert!(!c.engine().in_game());
-        c.engine().clear_manual_deck();
-        c.engine().toggle_secret("EX1_001");
+        assert!(!c.engine().facts().in_game);
+        tauri::async_runtime::block_on(c.engine().clear_deck_async(false));
+        tauri::async_runtime::block_on(c.engine().toggle_secret_async("EX1_001".into()));
     }
 
     /// 壳层被长时间占着时，引擎喂行与设置读写仍能完成，发布事实也照样读得到。

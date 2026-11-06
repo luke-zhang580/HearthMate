@@ -386,9 +386,11 @@ mod tests {
         // 释放生产者之后，后台检查点仍可排空；再次等候不需要跳过原串行边界。
         super::checkpoint_data(app.handle(), Duration::from_secs(2));
         assert_eq!(
-            app.state::<crate::context::AppContext>()
-                .engine()
-                .import_deck("AAEC"),
+            tauri::async_runtime::block_on(
+                app.state::<crate::context::AppContext>()
+                    .engine()
+                    .import_deck_async("AAEC".into(), false)
+            ),
             Some("unavailable".into())
         );
     }
