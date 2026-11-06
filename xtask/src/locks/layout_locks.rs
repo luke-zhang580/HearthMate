@@ -6,8 +6,8 @@
 //! `locales/zh-CN.json` 的文本断言。
 
 use super::{
-    forced_colors_block, locale, must, must_not, read_min, slice_to, strip_block_comments, text,
-    COMP_MAIN, MAIN, TOKENS,
+    flat_rules, forced_colors_block, locale, must, must_not, read_min, slice_to,
+    strip_block_comments, text, COMP_MAIN, MAIN, TOKENS,
 };
 use crate::util::js_re;
 
@@ -53,6 +53,21 @@ fn rule_with(css: &str, decls: &[&str]) -> Option<Vec<String>> {
     )
 }
 
+/// 选择器列表里含 `sel`（逗号拆开、逐字相等）且声明了 `prop` 的规则里，最后一条的值（同特异性后写的胜出；先剥注释）。
+fn last_decl(css: &str, sel: &str, prop: &str) -> Option<String> {
+    let head = format!("{prop}:");
+    flat_rules(&strip_block_comments(css, ""))
+        .into_iter()
+        .filter(|(sels, _)| sels.split(',').any(|s| s.trim() == sel))
+        .filter_map(|(_, body)| {
+            body.split(';')
+                .filter_map(|d| d.trim().strip_prefix(head.as_str()))
+                .next_back()
+                .map(|v| v.trim().to_string())
+        })
+        .next_back()
+}
+
 /// 取 main.css 里某条容器查询的块体（从行首的 at-rule 到块尾的顶格 `}`）。按行首匹配而不是 indexOf：注释里提到
 /// 断点时（「见 @container (max-width: …)」）不能被当成规则本身。找不到返回空串。
 fn container_block<'a>(css: &'a str, query: &str) -> &'a str {
@@ -88,10 +103,11 @@ fn decklib_item_grows_with_content_when_expanded() {
     );
 }
 
-/// layoutLocks「浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏」
+/// layoutLocks「浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏」。主窗卡牌行（`.hm-cardrow`）浅色下改走正文
+/// 深字 + 面板色光晕、不再垫底片，这一类改锁 main.css 的那套配方。
 #[test]
 fn light_skin_tile_rows_all_have_name_backing() {
-    // 卡牌行基组两窗共用；主窗 deck-row 同时挂 hm-cardrow，共享它的底片规则。
+    // 卡牌行基组两窗共用；主窗 deck-row 同时挂 hm-cardrow。
     let tokens = read(TOKENS);
     // 卡牌行基组：全表唯一同时写这两条的块
     let base = rule_with(
@@ -107,20 +123,74 @@ fn light_skin_tile_rows_all_have_name_backing() {
         "基组只有 {} 个选择器，扫描不作数",
         base.len()
     );
+    assert!(
+        base.iter().any(|k| k == ".hm-cardrow"),
+        "基组里没有 .hm-cardrow，主窗卡牌行那一半扫空了：{base:?}"
+    );
     let light =
         rule_with(&tokens, &["background: var(--hm-tile-text-bg)"]).expect("找不到浅色底片规则");
-    // 按实际基础类校验；主窗底色与独立面板的面色都可能为浅色，两种入口均需覆盖。
+    // 悬浮层的白字行按实际基础类校验；主窗底色与独立面板的面色都可能为浅色，两种入口均需覆盖。
     let missing: Vec<String> = base
         .iter()
-        .flat_map(|k| {
-            ["data-base", "data-tile-tone"]
-                .map(|attr| format!("html[{attr}='light'] {k} .name > span"))
+        .filter(|k| *k != ".hm-cardrow")
+        .flat_map(|k| ["data-base", "data-tile-tone"].map(|attr| (attr, k)))
+        .filter(|(attr, k)| !light.contains(&format!("html[{attr}='light'] {k} .name > span")))
+        .map(|(attr, k)| {
+            format!("入口 html[{attr}='light'] · 类 {k}：tokens.css 缺 .name > span 底片")
         })
-        .filter(|selector| !light.contains(selector))
         .collect();
     assert!(
         missing.is_empty(),
         "这些卡图行在浅色皮肤下是白字无底片，卡名会看不见：{missing:?}"
+    );
+    // 主窗卡牌行：main.css 只在主窗加载、排在 tokens.css 之后；入口只认 data-base（主窗的 data-tile-tone 恒等于基底）。
+    let main = read(MAIN);
+    let entry = "html[data-base='light']";
+    let mut wrong = Vec::new();
+    let on_tile = last_decl(&main, &format!("{entry} .hm-cardrow"), "--hm-text-on-tile");
+    if on_tile.as_deref() != Some("var(--hm-text)") {
+        wrong.push(format!(
+            "入口 {entry} · 类 .hm-cardrow：缺行上的 --hm-text-on-tile: var(--hm-text)（现为 {on_tile:?}），卡名仍是白字"
+        ));
+    }
+    // 字色只许在行上重定义：写在带入口的 .name（特异性高过行态字色规则）或 span（盖过继承）上都会压掉行态字色
+    for part in [".name", ".name > span"] {
+        if let Some(color) = last_decl(&main, &format!("{entry} .hm-cardrow {part}"), "color") {
+            wrong.push(format!(
+                "入口 {entry} · 类 .hm-cardrow {part}：不得直接写 color（现为 {color}），行态字色会被压掉"
+            ));
+        }
+    }
+    let halo = last_decl(&main, &format!("{entry} .hm-cardrow .name"), "text-shadow");
+    let surface_halo = js_re(r"rgba\(var\(--hm-surface-rgb\) / [\d.]+\)");
+    if !halo.as_deref().is_some_and(|v| surface_halo.is_match(v)) {
+        wrong.push(format!(
+            "入口 {entry} · 类 .hm-cardrow .name：text-shadow 缺 --hm-surface-rgb 面板色光晕（现为 {halo:?}），卡名伸进卡图读不出"
+        ));
+    }
+    // tokens.css 给主窗卡牌行垫的每张浅色底片（共享白字底片 + 行态面板色底片）都要去掉
+    let backed_re = js_re(r"^html\[data-base='light'\] (\.hm-cardrow(?:\.[\w-]+)*) \.name > span$");
+    let backed: Vec<String> = flat_rules(&strip_block_comments(&tokens, ""))
+        .iter()
+        .filter(|(_, body)| body.contains("background:"))
+        .flat_map(|(sels, _)| sels.split(','))
+        .filter_map(|s| backed_re.captures(s.trim()).map(|c| c[1].to_string()))
+        .collect();
+    assert!(
+        backed.iter().any(|k| k == ".hm-cardrow"),
+        "tokens.css 不再给主窗卡牌行垫浅色底片，主窗那一半扫空了：{backed:?}"
+    );
+    for k in &backed {
+        let bg = last_decl(&main, &format!("{entry} {k} .name > span"), "background");
+        if bg.as_deref() != Some("none") {
+            wrong.push(format!(
+                "入口 {entry} · 类 {k}：main.css 没去掉 .name > span 底片（background 现为 {bg:?}）"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "主窗卡牌行浅色下改走正文深字 + 面板色光晕，main.css 的配方不全：{wrong:?}"
     );
 }
 

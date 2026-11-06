@@ -427,6 +427,34 @@ h2 {
   color: var(--hm-text);
 }
 
+/* 主窗浅色：卡牌行与正文同风格——深字，左侧垫面板面色、卡图从右侧淡入，不再垫深色底片。
+   字色改走行上的 --hm-text-on-tile（行态字色规则特异性更高，照旧生效）；卡名压到卡图过渡区时靠面板色光晕保对比。
+   悬浮层的 .row 恒为深色，不走这里。 */
+html[data-base='light'] .hm-cardrow {
+  --hm-text-on-tile: var(--hm-text);
+}
+html[data-base='light'] .hm-cardrow .shade {
+  background: linear-gradient(
+    to left,
+    rgba(var(--hm-surface-rgb) / 0) 0,
+    rgba(var(--hm-surface-rgb) / 0.14) calc(var(--art-w) * 0.36),
+    rgba(var(--hm-surface-rgb) / 0.68) calc(var(--art-w) * 0.56),
+    rgba(var(--hm-surface-rgb) / 0.96) calc(var(--art-w) * 0.72),
+    rgba(var(--hm-surface-rgb) / 0.96) 100%
+  );
+}
+html[data-base='light'] .hm-cardrow .name {
+  text-shadow:
+    0 0 2px rgba(var(--hm-surface-rgb) / 0.95),
+    0 0 4px rgba(var(--hm-surface-rgb) / 0.95);
+}
+html[data-base='light'] .hm-cardrow .name > span,
+html[data-base='light'] .hm-cardrow.unknown .name > span,
+html[data-base='light'] .hm-cardrow.depleted .name > span {
+  background: none;
+  padding: 0;
+}
+
 /* ---------- 表单（外观全在 tokens.css） ---------- */
 /* [LOCK] renderShellFixes P2-25：选择器组与换行逐字锁定（组卡器搜索框吃到深色输入样式）。
    尺寸 / 底色 / 边框 / 圆角 / 聚焦环都在 tokens.css，这里只留主窗表单的竖向节奏。 */

@@ -994,6 +994,24 @@ fn underlays(vars: &SkinVars) -> Vec<(String, Rgb)> {
     out
 }
 
+/// 主窗浅色卡名下面的合成底（不垫底片）：名牌区 = 面板面色 shade .96，卡图区 = 面板色光晕 .95（不计 shade），
+/// 卡图像素取黑白两端。
+fn main_underlays(vars: &SkinVars) -> Vec<(String, Rgb)> {
+    let surface = triple(var(vars, "--hm-surface-rgb"));
+    let mut out = Vec::new();
+    for px in [0.0, 255.0] {
+        out.push((
+            format!("名牌区/卡图{px}"),
+            over(surface.with_alpha(0.96), gray(px)),
+        ));
+        out.push((
+            format!("卡图区/卡图{px}"),
+            over(surface.with_alpha(0.95), gray(px)),
+        ));
+    }
+    out
+}
+
 /// 每个预设在浅色基底下的皮肤令牌（底色取该预设的浅色底，避免 deriveSimple 按底色翻回深色）。
 fn light_vars(host: SkinHost) -> Vec<(&'static str, SkinVars)> {
     PRESET_IDS
@@ -1009,12 +1027,14 @@ fn light_vars(host: SkinHost) -> Vec<(&'static str, SkinVars)> {
         .collect()
 }
 
-/// 行态 →（宿主, 行态类, 基类）。
-const ROW_STATES: [(&str, &str, &str); 7] = [
+/// 行态 →（宿主, 行态类, 基类）。主窗普通行浅色下也不垫底片，一并核算。
+const ROW_STATES: [(&str, &str, &str); 9] = [
     ("overlay", ".row.linked", ".row"),
     ("overlay", ".row.known", ".row"),
     ("overlay", ".row.unknown", ".row"),
     ("overlay", ".row.depleted", ".row"),
+    ("main", ".deck-row", ".hm-cardrow"),
+    ("main", ".hm-cardrow", ".hm-cardrow"),
     ("main", ".deck-row.unknown", ".hm-cardrow"),
     ("main", ".deck-row.depleted", ".hm-cardrow"),
     ("main", ".hm-cardrow.depleted", ".hm-cardrow"),
@@ -1030,7 +1050,8 @@ fn gem_tiers(row: &str) -> Vec<String> {
     ]
 }
 
-/// 一个宿主下全部预设的卡名 / 宝石核算：低于 4.5 的写进 `bad`，返回核算组数。
+/// 一个宿主下全部预设的卡名 / 宝石核算：低于 4.5 的写进 `bad`，返回核算组数。悬浮层卡名压在底片上；主窗浅色不垫
+/// 底片，底取 [`main_underlays`]。
 fn light_tile_failures(
     host: &str,
     rules: &[(Vec<String>, String)],
@@ -1044,7 +1065,11 @@ fn light_tile_failures(
     };
     let mut checked = 0;
     for (preset, vars) in light_vars(skin_host) {
-        let unders = underlays(&vars);
+        let unders = if host == "overlay" {
+            underlays(&vars)
+        } else {
+            main_underlays(&vars)
+        };
         for (_, cls, base) in ROW_STATES.iter().filter(|(h, _, _)| *h == host) {
             // 主窗实际根节点同时挂 deck-row 与 hm-cardrow；变体规则之后回落到共享状态规则。
             let shared_cls = cls.replace(".deck-row", ".hm-cardrow");
@@ -1060,21 +1085,39 @@ fn light_tile_failures(
             ];
             let color = cascade_text(rules, &color_tiers, "color")
                 .unwrap_or_else(|| panic!("{host}：取不到 {cls} 的卡名字色，扫描不作数"));
-            let backing_tiers = [
-                format!("{LIGHT} {cls} .name > span"),
-                format!("{LIGHT} {shared_cls} .name > span"),
-                format!("{LIGHT} {base} .name > span"),
-            ];
-            let backing = cascade_text(rules, &backing_tiers, "background")
-                .unwrap_or_else(|| panic!("{host}：取不到 {cls} 卡名的浅色底片，扫描不作数"));
-            let fg = resolve_css_color(&color, &vars);
-            let bg = resolve_css_color(&backing, &vars);
+            let (fg, bg, pair) = if host == "overlay" {
+                let backing_tiers = [
+                    format!("{LIGHT} {cls} .name > span"),
+                    format!("{LIGHT} {shared_cls} .name > span"),
+                    format!("{LIGHT} {base} .name > span"),
+                ];
+                let backing = cascade_text(rules, &backing_tiers, "background")
+                    .unwrap_or_else(|| panic!("{host}：取不到 {cls} 卡名的浅色底片，扫描不作数"));
+                let bg = resolve_css_color(&backing, &vars);
+                let pair = format!("字 {color} · 底 {backing}");
+                (resolve_css_color(&color, &vars), Some(bg), pair)
+            } else {
+                // 行上重定义的自定义属性盖过 <html> 注入值，卡名继承它（行态字色规则照旧胜出）
+                let row_tiers = [
+                    format!("{LIGHT} {cls}"),
+                    format!("{LIGHT} {shared_cls}"),
+                    format!("{LIGHT} {base}"),
+                ];
+                let on_tile = cascade_text(rules, &row_tiers, "--hm-text-on-tile");
+                let mut row_vars = vars.clone();
+                if let Some(v) = &on_tile {
+                    row_vars.insert("--hm-text-on-tile".to_string(), v.clone());
+                }
+                let on_tile = on_tile.as_deref().unwrap_or("未重定义");
+                let pair = format!("字 {color}（行上 --hm-text-on-tile: {on_tile}）· 无底片");
+                (resolve_css_color(&color, &row_vars), None, pair)
+            };
             for (label, under) in &unders {
                 checked += 1;
-                let ratio = contrast(fg, over(bg, *under));
+                let ratio = contrast(fg, bg.map_or(*under, |bg| over(bg, *under)));
                 if ratio < 4.5 {
                     bad.push(format!(
-                        "{host}/{preset} {cls}（字 {color} · 底 {backing}）{label}：{ratio:.2}:1"
+                        "{host}/{preset} {cls}（{pair}）{label}：{ratio:.2}:1"
                     ));
                 }
             }
@@ -1097,7 +1140,8 @@ fn light_tile_failures(
 
 /// lightTileRowStates「IR-H2-02：浅色皮肤下卡图行三种行态的卡名、未知宝石「?」对比度 ≥4.5（全部预设 × 两个宿主）」。
 /// 这条用的是 TS 用例自带的「按写明的选择器档位取值」文本层叠（不是 happy-dom），整条迁；悬浮层样式表顺序改读
-/// hm-ui `boot.rs`，主窗读 `crates/hm-ui/index.html`（同 prep）。
+/// hm-ui `boot.rs`，主窗读 `crates/hm-ui/index.html`（同 prep）。主窗浅色卡牌行改走正文深字 + 面板色光晕、不再垫底片，
+/// 主窗一半按 main.css 的这套配方核算（普通行一并算）。
 #[test]
 fn ir_h2_02_light_tile_row_states_reach_4_5() {
     let tokens = read(TOKENS);
@@ -1114,6 +1158,25 @@ fn ir_h2_02_light_tile_row_states_reach_4_5() {
         .collect();
     let overlay_rules = plain_rules(&overlay_sheets());
     let main_rules = plain_rules(&index_sheets());
+    // 主窗浅色的合成前提（main.css 的主窗浅色卡牌行规则；改了这里要同步改 main_underlays）：
+    // 名牌区 shade 是面板面色 .96，卡名光晕是面板面色 .95
+    let main_light = |part: &str, prop: &str| {
+        let tiers = [
+            format!("{LIGHT} .hm-cardrow {part}"),
+            format!(".hm-cardrow {part}"),
+        ];
+        cascade_text(&main_rules, &tiers, prop).unwrap_or_else(|| "无".to_string())
+    };
+    let shade = main_light(".shade", "background");
+    assert!(
+        shade.contains("rgba(var(--hm-surface-rgb) / 0.96) 100%"),
+        "主窗浅色名牌区 shade 不再是面板面色 .96，模型前提变了（{shade}）"
+    );
+    let halo = main_light(".name", "text-shadow");
+    assert!(
+        halo.contains("rgba(var(--hm-surface-rgb) / 0.95)"),
+        "主窗浅色卡名光晕不再是面板面色 .95，模型前提变了（text-shadow: {halo}）"
+    );
     let mut bad = Vec::new();
     let mut checked = 0;
     checked += light_tile_failures("overlay", &overlay_rules, &gem_stops, &mut bad);
@@ -1142,5 +1205,28 @@ fn ir_h2_02_counter_proof_black_backing_unreadable() {
             over(black, name_area),
         );
         assert!(ratio < 3.0, "{key} 压黑底片 {ratio:.2}:1——反证不成立");
+    }
+}
+
+/// lightTileRowStates「IR-H2-02：反证——主窗浅色卡名去掉面板色光晕、正文深字直接压卡图黑端时读不出（算术锁不是空转）」
+#[test]
+fn ir_h2_02_counter_proof_main_dark_text_needs_halo() {
+    let rules = plain_rules(&index_sheets());
+    let on_tile = cascade_text(
+        &rules,
+        &[format!("{LIGHT} .hm-cardrow")],
+        "--hm-text-on-tile",
+    );
+    assert_eq!(
+        on_tile.as_deref(),
+        Some("var(--hm-text)"),
+        "主窗浅色卡牌行的卡名不再是正文深字，反证前提变了"
+    );
+    for (preset, vars) in light_vars(SkinHost::Main) {
+        let ratio = contrast(resolve_css_color("var(--hm-text)", &vars), gray(0.0));
+        assert!(
+            ratio < 3.0,
+            "{preset}：--hm-text 直接压卡图黑端 {ratio:.2}:1——反证不成立"
+        );
     }
 }
