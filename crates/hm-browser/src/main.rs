@@ -1,7 +1,7 @@
 //! hm-browser：无头 Chrome（CDP，chromiumoxide）驱动的浏览器工具（r15，用户 10-08 裁定 U3）。
 //!
 //! ```text
-//! hm-browser cascade-smoke [--repo <仓库根>] [--dist <frontendDist>] [--out <输出目录>] [--main wasm]
+//! hm-browser cascade-smoke [--repo <仓库根>] [--dist <frontendDist>] [--out <输出目录>]
 //!     WASM 主窗 / 悬浮层真层叠冒烟，20 项断言（替代 scripts/cascade-smoke/run.mjs）+ A10 W 类接线场景与删 TS 前补锁场景；<out>/summary.json
 //! hm-browser cascade-smoke summarize [--out <输出目录>]
 //!     summary.json → 作业摘要（$GITHUB_STEP_SUMMARY）+ ::error / ::warning 注解（替代 summarize.mjs）
@@ -45,7 +45,7 @@ fn find_repo() -> PathBuf {
 fn usage() -> i32 {
     eprintln!(
         "用法：hm-browser cascade-smoke [summarize | probe … | dump-scenario … | serve …] [--repo <dir>] [--dist <dir>] \
-         [--out <dir>] [--main wasm]\n      hm-browser measure [--dist <dir>] [--pages …] [--modes …] [--frames N] …"
+         [--out <dir>]\n      hm-browser measure [--dist <dir>] [--pages …] [--modes …] [--frames N] …"
     );
     2
 }
@@ -55,7 +55,6 @@ fn parse_smoke_args(argv: &[String]) -> Result<smoke::Args, String> {
         repo: PathBuf::new(),
         dist: None,
         out: None,
-        main: None,
         rest: Vec::new(),
     };
     let mut repo = None;
@@ -66,8 +65,6 @@ fn parse_smoke_args(argv: &[String]) -> Result<smoke::Args, String> {
             "--repo" => repo = Some(PathBuf::from(value("--repo")?)),
             "--dist" => args.dist = Some(PathBuf::from(value("--dist")?)),
             "--out" => args.out = Some(PathBuf::from(value("--out")?)),
-            "--main" => args.main = Some(value("--main")?),
-            s if s.starts_with("--main=") => args.main = Some(s["--main=".len()..].to_owned()),
             _ => args.rest.push(a.clone()),
         }
     }

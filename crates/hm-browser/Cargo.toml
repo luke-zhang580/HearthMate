@@ -11,6 +11,8 @@ name = "hm-browser"
 description = "HearthMate 浏览器工具：cascade-smoke（WASM 主窗 / 悬浮层冒烟）与 measure（帧耗时 / DOM 变更数测量），无头 Chrome 经 CDP 驱动"
 version = "0.0.0"
 edition = "2021"
+# 与根工作区、hm-ui 的 MSRV 声明对齐；实际编译用仓库根 rust-toolchain.toml 钉的版本。
+rust-version = "1.89"
 publish = false
 license = "MIT"
 
@@ -26,7 +28,7 @@ tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros", "time", 
 
 # 独立工作区的根（同 hm-ui）：lint 口径抄根工作区 [workspace.lints.clippy]（两边改动要同步），本包以
 # `[lints] workspace = true` 继承——根仓库 xtask 用例 `repo_locks::workspace_allow_lints_are_on_and_inherited`
-# 与 npm IR-G2-04-r1 要求 crates/*/Cargo.toml 都这么写。
+# 要求 crates/*/Cargo.toml 都这么写。
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

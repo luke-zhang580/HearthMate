@@ -120,7 +120,6 @@ pub fn summarize(
         .collect();
     let skipped: Vec<&J> = results.iter().filter(|r| r.get("skip").truthy()).collect();
     let ran = results.len() - skipped.len();
-    let main = results.iter().map(|r| r.get("main")).find(|m| m.truthy());
     let skip_reason = |r: &J| {
         let reason = r.at(&["detail", "reason"]);
         if reason.truthy() {
@@ -129,16 +128,6 @@ pub fn summarize(
             "未写原因".to_owned()
         }
     };
-    lines.push(format!(
-        "主窗：{}{}",
-        main.map_or_else(|| "未知".to_owned(), cell),
-        if skipped.is_empty() {
-            String::new()
-        } else {
-            format!("；{} 条 SKIP（见表）", skipped.len())
-        }
-    ));
-    lines.push(String::new());
     let gap = coverage_gap(results, expected_ids);
     if let Some(gap) = &gap {
         lines.push(format!(
@@ -315,12 +304,12 @@ mod tests {
     #[test]
     fn skips_warn_and_list_separately_fail_errors() {
         let results = vec![
-            jobj! { "id" => "A", "title" => "a|b", "main" => "wasm", "pass" => true, "detail" => J::Arr(vec![]), "expect" => "x" },
+            jobj! { "id" => "A", "title" => "a|b", "pass" => true, "detail" => J::Arr(vec![]), "expect" => "x" },
             jobj! {
-                "id" => "B", "title" => "b", "main" => "wasm", "pass" => false, "skip" => true,
+                "id" => "B", "title" => "b", "pass" => false, "skip" => true,
                 "detail" => jobj! { "reason" => "no schema" }, "expect" => "（未跑）",
             },
-            jobj! { "id" => "C", "title" => "c\nd", "main" => "wasm", "pass" => false, "detail" => jobj! { "n" => 1 }, "expect" => "50%" },
+            jobj! { "id" => "C", "title" => "c\nd", "pass" => false, "detail" => jobj! { "n" => 1 }, "expect" => "50%" },
         ];
         let s = summarize(
             Some(&results),
@@ -330,7 +319,9 @@ mod tests {
             "success",
         );
         assert_eq!(s.failed, 1);
-        assert!(s.md.contains("主窗：wasm；1 条 SKIP（见表）"));
+        assert!(s.md.contains(
+            "**1 条 SKIP（没跑，不算失败；这几条本次没有真层叠覆盖）**：B——原因见下方「SKIP」一节"
+        ));
         assert!(s
             .md
             .contains("**1 / 2 条 FAIL**（「Run cascade smoke」步骤结论：success）"));
@@ -348,7 +339,7 @@ mod tests {
     }
 
     fn row(id: &str) -> J {
-        jobj! { "id" => id, "title" => id, "main" => "wasm", "pass" => true, "detail" => J::Arr(vec![]), "expect" => "x" }
+        jobj! { "id" => id, "title" => id, "pass" => true, "detail" => J::Arr(vec![]), "expect" => "x" }
     }
 
     #[test]

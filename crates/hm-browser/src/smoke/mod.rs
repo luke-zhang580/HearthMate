@@ -3,12 +3,12 @@
 //! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`crates/hm-browser/assets/tauri-mock.js`，
 //! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗与悬浮层几何（起于 JS 版的主窗 15 + 悬浮层 5 条），条数以 [`checks::CHECKS`] 为准、不在注释里写死；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`] 及其子模块）、W-main / W-main2 的主窗设置页接线场景（[`wmain`]）与删 TS 前补锁场景（[`tsport_b`]）。
 //!
-//! 主窗（r13 w3-switch；r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`；
-//! r13 的 `--main ts`（`HM_SMOKE_MAIN=ts`）对照随 TS 主窗删除（同 harness.mjs）。悬浮层几何五条开 hm-ui 悬浮层页
-//! `overlay.html`（r15 起唯一的悬浮层，TS 的 `renderer/overlay.html` 已删；DOM / 类名与 TS 1:1，选择器不变）。
+//! 主窗（r13 w3-switch；r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`。
+//! 悬浮层几何五条开 hm-ui 悬浮层页 `overlay.html`（r15 起唯一的悬浮层，TS 的 `renderer/overlay.html` 已删；
+//! DOM / 类名与 TS 1:1，选择器不变）。
 //! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页 11 条（IR2-E 4 条 + A10-W-04 ~ 06、11 ~ 13、31）要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的
 //! JSON>`，没给时记 SKIP（`skip: true`，不算失败；汇总时每条发 `::warning`）。
-//! 输出：`<out>/summary.json`（与 JS 版同构，键序相同）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
+//! 输出：`<out>/summary.json`（每条 `{id, title, pass, skip?, detail, expect?}`）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
 //! 产物缺页 → 2。`summarize` 子命令把 summary.json 写成作业摘要 + 注解（同 summarize.mjs）。
 
 pub mod async_ui;
@@ -37,8 +37,6 @@ const MOCK_JS: &str = include_str!("../../assets/tauri-mock.js");
 
 /// 主窗页（相对 frontendDist；`scripts/lib/mainWindow.mjs` 的 `MAIN_PAGE`）：WASM 主窗。
 const MAIN_PAGE: &str = "index.html";
-/// r15 已删除的 TS 主窗页（`REMOVED_TS_MAIN_PAGE`）：只用来把 r13 的「一行回退」写法报成可读的错。
-const REMOVED_TS_MAIN_PAGE: &str = "renderer/index.html";
 /// 悬浮层 / 独立面板页（相对 frontendDist 根；`scripts/lib/mainWindow.mjs` 的 `OVERLAY_PAGE`）：hm-ui 悬浮层页。
 /// r15 起是唯一的悬浮层页（TS 的 `renderer/overlay.html` 已删）。
 pub const OVERLAY_PAGE: &str = "overlay.html";
@@ -65,32 +63,9 @@ fn conf_main_page(repo: &Path) -> R<&'static str> {
     if clean == MAIN_PAGE {
         return Ok(MAIN_PAGE);
     }
-    if clean == REMOVED_TS_MAIN_PAGE {
-        return Err(format!(
-            "{TAURI_CONF} 的主窗 url「{url}」是 r15 已删除的 TS 主窗页——一行回退已不可用，\
-             回退需 revert 删除 TS 主窗的提交（docs/rust/main-window-switch.md §4）"
-        ));
-    }
     Err(format!(
         "{TAURI_CONF} 的主窗 url「{url}」不是 WASM 主窗（{MAIN_PAGE}）"
     ))
-}
-
-/// summary.json 每条的 `main` 字段（summarize 读来写进作业摘要）：r15 起主窗只有 WASM 一种，恒为 `wasm`。
-/// 先按 tauri.conf.json 核主窗页；`--main` / `HM_SMOKE_MAIN` 只认 `wasm`（r13 的 `ts` 对照随 TS 主窗删除）。
-pub fn main_build(flag: Option<&str>, repo: &Path) -> R<&'static str> {
-    let env = std::env::var("HM_SMOKE_MAIN")
-        .ok()
-        .filter(|s| !s.is_empty());
-    if let Some(want) = flag.map(str::to_owned).or(env) {
-        if want != "wasm" {
-            return Err(format!(
-                "cascade-smoke 的主窗只认 wasm（实得「{want}」；r15 起 TS 主窗已删）"
-            ));
-        }
-    }
-    conf_main_page(repo)?;
-    Ok("wasm")
 }
 
 /// 开页参数（run.mjs `withPage` 的 opts）。
@@ -122,7 +97,6 @@ pub struct Smoke {
     repo: PathBuf,
     origin: String,
     session: Session,
-    main_build: &'static str,
     main_page: &'static str,
     schema: Option<J>,
 }
@@ -198,7 +172,6 @@ pub struct Args {
     pub repo: PathBuf,
     pub dist: Option<PathBuf>,
     pub out: Option<PathBuf>,
-    pub main: Option<String>,
     pub rest: Vec<String>,
 }
 
@@ -276,13 +249,12 @@ pub async fn run(args: &Args) -> R<i32> {
         }
     };
     let dist = args.dist();
-    let build = main_build(args.main.as_deref(), &args.repo)?;
-    let main_page = MAIN_PAGE;
+    let main_page = conf_main_page(&args.repo)?;
     for page in [main_page, OVERLAY_PAGE] {
         if !dist.join(page).is_file() {
             eprintln!(
-                "[cascade-smoke] {} 不存在——先构建前端产物（`cargo xtask build-ui && cargo xtask stage-tauri`，\
-                 或 `cargo xtask build-ui && cargo xtask stage-tauri`）；或用 --dist 指向已装配的 frontendDist",
+                "[cascade-smoke] {} 不存在——先构建前端产物（`cargo xtask build-ui && cargo xtask stage-tauri`），\
+                 或用 --dist 指向已装配的 frontendDist",
                 dist.join(page).display()
             );
             return Ok(2);
@@ -299,11 +271,10 @@ pub async fn run(args: &Args) -> R<i32> {
         repo: args.repo.clone(),
         origin: server.origin.clone(),
         session,
-        main_build: build,
         main_page,
         schema,
     };
-    println!("[cascade-smoke] 主窗：{build}（{main_page}），悬浮层：{OVERLAY_PAGE}");
+    println!("[cascade-smoke] 主窗：{main_page}，悬浮层：{OVERLAY_PAGE}");
     if !only.is_empty() {
         println!("[cascade-smoke] HM_SMOKE_ONLY：只跑 {}", only.join(", "));
     }
@@ -316,7 +287,6 @@ pub async fn run(args: &Args) -> R<i32> {
             results.push(jobj! {
                 "id" => check.id,
                 "title" => check.title,
-                "main" => smoke.main_build,
                 "pass" => false,
                 "skip" => true,
                 "detail" => jobj! {
@@ -327,7 +297,7 @@ pub async fn run(args: &Args) -> R<i32> {
             });
             continue;
         }
-        let head = jobj! { "id" => check.id, "title" => check.title, "main" => smoke.main_build };
+        let head = jobj! { "id" => check.id, "title" => check.title };
         let row = match smoke.run_check(check.run).await {
             Ok(o) => {
                 head.spread(jobj! { "pass" => o.pass, "detail" => o.detail, "expect" => o.expect })
@@ -379,7 +349,7 @@ pub async fn run(args: &Args) -> R<i32> {
     }
     let ran = results.len() - skipped;
     println!(
-        "\ncascade-smoke（主窗 {build}）: {}/{ran} passed{}",
+        "\ncascade-smoke: {}/{ran} passed{}",
         ran - bad,
         if skipped > 0 {
             format!("，{skipped} 条 SKIP")
@@ -413,15 +383,13 @@ pub async fn probe(args: &Args) -> R<i32> {
     let (w, h) = (num(2, 1280), num(3, 800));
     let light = a.get(4).map(String::as_str) == Some("light");
     let actions = a.get(6).cloned().unwrap_or_default();
-    let build = main_build(args.main.as_deref(), &args.repo)?;
-    let main_page = MAIN_PAGE;
-    let server = crate::server::start(&args.dist(), 0, MAIN_PAGE, false).await?;
+    let main_page = conf_main_page(&args.repo)?;
+    let server = crate::server::start(&args.dist(), 0, main_page, false).await?;
     let session = Session::launch().await?;
     let smoke = Smoke {
         repo: args.repo.clone(),
         origin: server.origin.clone(),
         session,
-        main_build: build,
         main_page,
         schema: None,
     };
@@ -488,8 +456,7 @@ pub async fn serve(args: &Args) -> R<i32> {
             other => return Err(format!("未知参数 {other}")),
         }
     }
-    main_build(args.main.as_deref(), &args.repo)?;
-    let index = MAIN_PAGE;
+    let index = conf_main_page(&args.repo)?;
     let server = crate::server::start(&root, port, index, false).await?;
     println!(
         "cascade-smoke static server: {} (root {})",

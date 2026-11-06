@@ -1,8 +1,10 @@
 //! 本地静态服务（替代 `scripts/cascade-smoke/server.mjs` 与 `crates/hm-ui/tools/measure.mjs` 的 `startServer`）。
 //!
-//! 只服务已构建的产物目录：URL 路径与目录下的文件路径逐段相同（不做任何改写），`/` 给 `index`；
+//! 服务已构建的产物目录：URL 路径与目录下的文件路径逐段相同（不做任何改写），`/` 给 `index`；
 //! `.wasm` 按 `application/wasm` 发（否则胶水 JS 的 `instantiateStreaming` 失败、退回整包读入并打一条 console 警告）。
-//! 越出根目录 → 403，读不到（含目录）→ 404 `not found: <rel>`。HTTP/1.1 keep-alive，只认 GET / HEAD 的请求头（无请求体）。
+//! 越出根目录 → 403，读不到（含目录）→ 404 `not found: <rel>`。皮肤草稿的两个替身端点复用 `hm_contract::skin::draft`：
+//! `/__mock/skin-catalog` 回内置皮肤目录；`POST /__mock/skin-evaluate` 按 `content-length`（≤ 512 KiB，缺省或超限即断开）
+//! 读 JSON 正文求值，解析失败回 400。HTTP/1.1 keep-alive；只有这个 POST 读请求体，其余请求一律按 GET 处理（HEAD 不发正文）。
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
