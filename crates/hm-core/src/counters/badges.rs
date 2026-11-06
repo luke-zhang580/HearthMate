@@ -371,7 +371,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
         C::Menagerie => {
             let tribes = s.pick(&c.my_tribes, &c.opp_tribes);
             shown(
-                enum_list("race", tribes),
+                spaced(tribes.iter().filter_map(|t| tribe_text(t)).collect()),
                 menagerie_auto_visible(tribes.len()),
             )
         }
@@ -811,9 +811,16 @@ fn enum_text(prefix: &str, raw: &str) -> Option<UiText> {
     (!raw.is_empty()).then(|| UiText::key(format!("{prefix}.{raw}")).or_missing(UiText::raw(raw)))
 }
 
-/// 枚举列表以空格连接（`values.map(tEnum).join(' ')`；空表是空串）。
-fn enum_list(prefix: &str, values: &[String]) -> UiText {
-    spaced(values.iter().filter_map(|v| enum_text(prefix, v)).collect())
+/// 万灵节的一项：一种类型，或一张多类型随从还能算作的几种类型（`DRAGON/MECHANICAL`，以“/”连接）。
+fn tribe_text(raw: &str) -> Option<UiText> {
+    if !raw.contains('/') {
+        return enum_text("race", raw);
+    }
+    let parts: Vec<UiText> = raw
+        .split('/')
+        .filter_map(|t| enum_text("race", t))
+        .collect();
+    (!parts.is_empty()).then(|| UiText::join(parts, "/"))
 }
 
 /// 以空格连接；没有项是空串。
@@ -1665,6 +1672,26 @@ mod tests {
         assert_eq!(empty.zero, None);
         let kindred = find(&b, C::Kindred, OPP).expect("对手延系");
         assert_eq!(render(&kindred.text, &dict), "火焰");
+    }
+
+    /// `card-support-questions.md` Q19：还能让出来的类型写成那张随从的类型集合，以“/”连接。
+    #[test]
+    fn menagerie_renders_flexible_types() {
+        let dict = [
+            ("race.DRAGON", "龙"),
+            ("race.BEAST", "野兽"),
+            ("race.MURLOC", "鱼人"),
+            ("race.ALL", "全部"),
+        ];
+        let mut fx = Fx::new().all_always();
+        fx.counters.my_tribes = vec![
+            "DRAGON".to_string(),
+            "BEAST/MURLOC".to_string(),
+            "ALL".to_string(),
+        ];
+        let b = fx.badges();
+        let menagerie = find(&b, C::Menagerie, MINE).expect("万灵节");
+        assert_eq!(render(&menagerie.text, &dict), "龙 野兽/鱼人 全部");
     }
 
     /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`

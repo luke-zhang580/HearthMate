@@ -229,10 +229,34 @@ fn count_hand_with_race(hand: &IndexMap<i64, String>, race: &str, cards: &dyn Ca
         .count() as i64
 }
 
-/// TS `uniqueMinionRaces`（`ALL` 不计入；按码点序）。
-fn unique_minion_races(ids: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Vec<String> {
-    let mut set: Vec<String> = Vec::new();
-    for id in ids.keys() {
+/// 计入“不同类型”的 12 种随从类型（HDT `MinionTypesPlayedThisGameCounter.MinionTypes`）。
+const MINION_TYPES: [&str; 12] = [
+    "BEAST",
+    "DEMON",
+    "DRAENEI",
+    "DRAGON",
+    "ELEMENTAL",
+    "MECHANICAL",
+    "MURLOC",
+    "NAGA",
+    "PIRATE",
+    "QUILBOAR",
+    "TOTEM",
+    "UNDEAD",
+];
+
+/// 本局打出过的不同随从类型（`card-support-questions.md` Q19，按 HDT 口径）：每张打出的随从只算它的一种
+/// 类型，`ALL` 可当任一种，取随从与类型的最大匹配；被反制的那次打出不算。
+///
+/// 每一项对应匹配里的一种类型：怎么分配都占着的类型写类型名；还能让出来的写占着它的那张随从的类型集合
+/// （`DRAGON/MECHANICAL`，12 种都可以的写 `ALL`）。确定的在前、可让的在后，各自按码点序。
+fn unique_minion_races(
+    played: &IndexMap<String, i64>,
+    countered: &IndexMap<String, i64>,
+    cards: &dyn CardsDb,
+) -> Vec<String> {
+    let mut minions: Vec<Vec<usize>> = Vec::new();
+    for (id, count) in played {
         let Some(card) = cards.get_by_alias(id) else {
             continue;
         };
@@ -243,17 +267,85 @@ fn unique_minion_races(ids: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Vec<
         {
             continue;
         }
-        for race in card.races.as_deref().unwrap_or(&[]) {
-            let key = race.to_uppercase();
-            if key.is_empty() || key == "ALL" || set.contains(&key) {
-                continue;
-            }
-            set.push(key);
+        let races: Vec<String> = card
+            .races
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|r| r.to_uppercase())
+            .collect();
+        let types: Vec<usize> = if races.iter().any(|r| r == "ALL") {
+            (0..MINION_TYPES.len()).collect()
+        } else {
+            races
+                .iter()
+                .filter_map(|r| MINION_TYPES.iter().position(|t| t == r))
+                .collect()
+        };
+        if types.is_empty() {
+            continue;
+        }
+        // 同一张牌打出 12 次以上不会再多出类型
+        let times = count.saturating_sub(countered.get(id).copied().unwrap_or(0));
+        for _ in 0..times.clamp(0, MINION_TYPES.len() as i64) {
+            minions.push(types.clone());
         }
     }
-    // TS 的 `[...set].sort()` 是默认的 UTF-16 码元序
-    set.sort();
-    set
+    let mut held = [None; MINION_TYPES.len()];
+    for minion in 0..minions.len() {
+        augment(
+            &minions,
+            minion,
+            &mut [false; MINION_TYPES.len()],
+            &mut held,
+        );
+    }
+    let mut definite = Vec::new();
+    let mut flexible = Vec::new();
+    for (ty, holder) in held.iter().enumerate() {
+        let Some(holder) = *holder else {
+            continue;
+        };
+        let mut seen = [false; MINION_TYPES.len()];
+        seen[ty] = true;
+        if augment(&minions, holder, &mut seen, &mut held.clone()) {
+            let types = &minions[holder];
+            flexible.push(if types.len() == MINION_TYPES.len() {
+                "ALL".to_owned()
+            } else {
+                types
+                    .iter()
+                    .map(|t| MINION_TYPES[*t])
+                    .collect::<Vec<_>>()
+                    .join("/")
+            });
+        } else {
+            definite.push(MINION_TYPES[ty].to_owned());
+        }
+    }
+    definite.sort();
+    flexible.sort();
+    definite.extend(flexible);
+    definite
+}
+
+/// 匈牙利算法的增广：给 `minion` 找一种没被占的类型，或让占着的随从改用别的类型。
+fn augment(
+    minions: &[Vec<usize>],
+    minion: usize,
+    seen: &mut [bool; MINION_TYPES.len()],
+    held: &mut [Option<usize>; MINION_TYPES.len()],
+) -> bool {
+    for &ty in &minions[minion] {
+        if std::mem::replace(&mut seen[ty], true) {
+            continue;
+        }
+        if held[ty].is_none_or(|other| augment(minions, other, seen, held)) {
+            held[ty] = Some(minion);
+            return true;
+        }
+    }
+    false
 }
 
 /// 协同判定要看的卡面子集（TS `SynergyCard`）。
@@ -400,8 +492,8 @@ impl Tracker {
             opp_elementals_last_turn: cs.opp_elementals_last_turn,
             my_hero_power: my_of(&cs.hero_power_used),
             opp_hero_power: opp_of(&cs.hero_power_used),
-            my_tribes: unique_minion_races(&cs.my_played, cards),
-            opp_tribes: unique_minion_races(&cs.opp_played, cards),
+            my_tribes: unique_minion_races(&cs.my_played, &cs.my_countered_played, cards),
+            opp_tribes: unique_minion_races(&cs.opp_played, &cs.opp_countered_played, cards),
             my_cthun_atk: my_of(&cs.cthun_atk_buff),
             my_cthun_hp: my_of(&cs.cthun_hp_buff),
             opp_cthun_atk: opp_of(&cs.cthun_atk_buff),
@@ -952,7 +1044,7 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
 mod tests {
     use super::{
         ceaseless_events, count_played_other_class, cthun_pieces_count, elemental_streak_display,
-        roll_turn_counters, sum_counts,
+        roll_turn_counters, sum_counts, unique_minion_races,
     };
     use crate::tracker::session::ConstructedSession;
     use crate::tracker::Side;
@@ -972,6 +1064,44 @@ mod tests {
         let played = IndexMap::from([("MAGE_CARD".into(), 2)]);
         assert_eq!(count_played_other_class(&played, Some(""), &cards), 0);
         assert_eq!(count_played_other_class(&played, Some("ROGUE"), &cards), 2);
+    }
+
+    /// `card-support-questions.md` Q19：每张随从只算一种类型，`ALL` 可当任一种，取最大匹配；12 种以外的类型
+    /// 与被反制的那次打出都不算。
+    #[test]
+    fn minion_types_follow_maximum_matching() {
+        let minion = |id: &str, races: &[&str]| crate::cards_db::CardData {
+            id: id.into(),
+            card_type: Some("MINION".into()),
+            races: Some(races.iter().map(|r| (*r).to_owned()).collect()),
+            ..Default::default()
+        };
+        let cards = crate::test_support::MapCardsDb::from_cards([
+            minion("DM", &["DRAGON", "MECHANICAL"]),
+            minion("D", &["DRAGON"]),
+            minion("AMALGAM", &["ALL"]),
+            minion("ABER", &["ABERRATION"]),
+        ]);
+        let played = |ids: &[(&str, i64)]| -> IndexMap<String, i64> {
+            ids.iter().map(|(id, n)| ((*id).to_owned(), *n)).collect()
+        };
+        let none = IndexMap::new();
+        for (ids, want) in [
+            // 双类型随从单独打出只算 1 种，这一种还能让出来
+            (&[("DM", 1)][..], &["DRAGON/MECHANICAL"][..]),
+            // 再打一张纯龙：双类型随从改算机械，两种都确定；第三张龙不再多算
+            (&[("DM", 1), ("D", 1)], &["DRAGON", "MECHANICAL"]),
+            (&[("DM", 1), ("D", 2)], &["DRAGON", "MECHANICAL"]),
+            (&[("AMALGAM", 1), ("ABER", 1)], &["ALL"]),
+            (&[("AMALGAM", 1), ("D", 1)], &["DRAGON", "ALL"]),
+        ] {
+            assert_eq!(
+                unique_minion_races(&played(ids), &none, &cards),
+                want,
+                "{ids:?}"
+            );
+        }
+        assert!(unique_minion_races(&played(&[("D", 1)]), &played(&[("D", 1)]), &cards).is_empty());
     }
 
     #[test]

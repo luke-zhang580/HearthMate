@@ -1,4 +1,5 @@
-# 本轮：Q14 第五轮乙批——抽牌池 NX2_026 / VAC_431 / WW_425 / AV_290 加 excludeSelf（卡面写“不同的 / 另一”，排除同名复制）。
-# rules/pools.json 只在这四张牌的探针行 drawPool（含 AV_290 的 CORE_ / VAN_ 两行，查到同一条规则）与矩阵行 filter 多出 excludeSelf；单卡匹配矩阵与其余各行不变。
-rules added:poolKinds[*].drawPool.excludeSelf
-rules added:drawPoolMatches[*].filter.excludeSelf
+# 本轮：Q19 种族计数按 HDT 最大匹配（每张随从只算一种类型，ALL 可当任一种，HDT 那 12 种以外的类型不计）。
+# 只有两份战棋实录 real-bg-139963 / real-bg-36393 的 counters.myTribes 与万灵节徽章的文字 / 提示随之变化；其余 case 不变。
+added+changed:counters.myTribes
+added+changed:counterBadges[*].text.parts
+added+changed:counterBadges[*].tip.parts[*].parts[*].parts
