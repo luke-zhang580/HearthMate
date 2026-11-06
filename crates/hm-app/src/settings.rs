@@ -584,6 +584,15 @@ impl SettingsStore {
                 .persisted_secrets
                 .insert(key.to_string(), value.clone());
             if let Some(id) = value.strip_prefix(KEYRING_SECRET_PREFIX) {
+                if id != key {
+                    // 占位指向别的条目（设置或备份被改过）：照读的话，下次保存会把那条凭据写进本键、覆盖真值
+                    tracing::warn!("[settings] 凭据占位与键名不符，按缺失处理：{key}");
+                    store
+                        .secret_issues
+                        .insert(key.to_string(), SecretIssueKind::Missing);
+                    clean.insert(key.to_string(), Value::from(""));
+                    continue;
+                }
                 match store.secrets.get(id) {
                     Ok(Some(plain)) if !plain.is_empty() => {
                         store.synced_secrets.insert(key.to_string(), plain.clone());
@@ -2043,6 +2052,100 @@ mod tests {
             Some(SecretIssueKind::BackendError),
             "后端本身查不动，不能当「用户没填过」处理"
         );
+    }
+
+    /// 设置侧后端：共享一份 [`crate::secrets::MemoryStore`]，并记下读过哪些条目。
+    #[derive(Debug, Clone, Default)]
+    struct SharedMemorySecrets {
+        inner: std::sync::Arc<crate::secrets::MemoryStore>,
+        reads: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl super::SecretStore for SharedMemorySecrets {
+        fn backend(&self) -> &'static str {
+            "memory"
+        }
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
+            use crate::secrets::SecretStore as _;
+            self.reads.lock().expect("未中毒").push(key.to_string());
+            self.inner.get(key).map_err(|e| e.to_string())
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            use crate::secrets::SecretStore as _;
+            if value.is_empty() {
+                self.inner.delete(key)
+            } else {
+                self.inner.set(key, value)
+            }
+            .map_err(|e| e.to_string())
+        }
+    }
+
+    /// SEC-1：`obsPassword` 的占位被改成 `keyring:v1:twitchOauth`（恢复了一份被改过的备份）。只认 id 等于本键名的
+    /// 占位：交叉占位登记缺失、不去读那条凭据，保存后两条凭据都不变。旧实现读到 Twitch 令牌，保存时写进
+    /// `obsPassword`，真实的 OBS 密码被永久覆盖。
+    #[test]
+    fn cross_key_keyring_placeholder_is_missing_and_never_copied() {
+        use crate::secrets::SecretStore as _;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let secrets = SharedMemorySecrets::default();
+        secrets.inner.set("obsPassword", "obs-real").expect("预置");
+        secrets
+            .inner
+            .set("twitchOauth", "oauth:twitch-real")
+            .expect("预置");
+        let backend = |key: &str| secrets.inner.get(key).expect("内存后端");
+        for twitch_on_disk in [None, Some("keyring:v1:twitchOauth")] {
+            let mut body = json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "obsPassword": "keyring:v1:twitchOauth",
+            });
+            if let Some(placeholder) = twitch_on_disk {
+                body["twitchOauth"] = json!(placeholder);
+            }
+            std::fs::write(&file, body.to_string()).expect("写夹具");
+            secrets.reads.lock().expect("未中毒").clear();
+            let mut s =
+                SettingsStore::load(file.clone(), Box::new(secrets.clone()), 1_700_000_000_000);
+            assert_eq!(s.text("obsPassword"), "", "{twitch_on_disk:?}");
+            assert_eq!(
+                s.secret_issue("obsPassword"),
+                Some(SecretIssueKind::Missing),
+                "{twitch_on_disk:?}"
+            );
+            let reads = secrets.reads.lock().expect("未中毒").clone();
+            let own: Vec<String> = twitch_on_disk
+                .map(|_| "twitchOauth".into())
+                .into_iter()
+                .collect();
+            assert_eq!(reads, own, "只按本键自己的占位读凭据");
+            if twitch_on_disk.is_some() {
+                assert_eq!(s.text("twitchOauth"), "oauth:twitch-real");
+                assert_eq!(s.secret_issue("twitchOauth"), None);
+            }
+            s.save().expect("写盘");
+            assert_eq!(backend("obsPassword").as_deref(), Some("obs-real"));
+            assert_eq!(backend("twitchOauth").as_deref(), Some("oauth:twitch-real"));
+            let v: Value =
+                serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json");
+            assert_eq!(
+                v["obsPassword"],
+                json!("keyring:v1:twitchOauth"),
+                "用户没碰这一项，磁盘形态原样保留"
+            );
+
+            // 用户重填：写本键、换成本键的占位、清掉缺失提示，另一条凭据不动
+            s.set(&patch(json!({"obsPassword": "obs-new"})))
+                .expect("写盘");
+            assert_eq!(backend("obsPassword").as_deref(), Some("obs-new"));
+            assert_eq!(backend("twitchOauth").as_deref(), Some("oauth:twitch-real"));
+            assert_eq!(s.secret_issue("obsPassword"), None);
+            let v: Value =
+                serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json");
+            assert_eq!(v["obsPassword"], json!("keyring:v1:obsPassword"));
+            secrets.inner.set("obsPassword", "obs-real").expect("复原");
+        }
     }
 
     #[test]

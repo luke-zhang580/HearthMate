@@ -728,10 +728,10 @@ pub fn parse_overlay_notice(raw: Option<&Value>) -> Option<Value> {
 mod tests {
     use super::{
         bounded_string, parse_arena_mode_payload, parse_backup_include_replays, parse_card_id,
-        parse_card_search, parse_csv_export_opts, parse_deck_lib_save, parse_deck_lib_update,
-        parse_deck_stats_query, parse_deck_text, parse_encode_deck, parse_focus_main_target,
-        parse_hero_class, parse_include_archived, parse_match_filter, parse_match_key,
-        parse_match_note_payload, parse_match_page_query, parse_overlay_ignore,
+        parse_card_query_context, parse_card_search, parse_csv_export_opts, parse_deck_lib_save,
+        parse_deck_lib_update, parse_deck_stats_query, parse_deck_text, parse_encode_deck,
+        parse_focus_main_target, parse_hero_class, parse_include_archived, parse_match_filter,
+        parse_match_key, parse_match_note_payload, parse_match_page_query, parse_overlay_ignore,
         parse_overlay_notice, parse_overlay_rects, parse_premium, parse_replay_export_opts,
         parse_share_image_data_url, parse_skin_export_payload, share_image_size_ok,
         share_png_default_name, MAX_OVERLAY_RECTS, SHARE_PNG_PREFIX,
@@ -934,6 +934,102 @@ mod tests {
         assert_eq!(parse_premium(Some(&json!(4))), None);
         assert_eq!(parse_premium(Some(&json!("1"))), None);
         assert_eq!(parse_deck_text(Some(&json!("AAECAQ=="))), "AAECAQ==");
+    }
+
+    /// APP-4：对局查询上下文按契约严格解析。阵营只认 `MatchSide` 序列化出的小写 `me` / `opp`；实体与开局时刻
+    /// 只认 1..=2^53−1 的整数。任一字段不合格整条作废——不回落成我方，也不丢掉实体变成更宽的查询。
+    #[test]
+    fn card_query_context_is_strict() {
+        use hm_contract::types::{CardQueryContext, MatchSide};
+        const MAX_SAFE: i64 = 9_007_199_254_740_991;
+        let parse = |v: &serde_json::Value| parse_card_query_context(Some(v));
+        let want = |side, entity_id, match_started_at| {
+            Some(CardQueryContext {
+                side,
+                entity_id,
+                match_started_at,
+            })
+        };
+        for side in [MatchSide::Me, MatchSide::Opp] {
+            let sent = want(side, Some(42), 1_700_000_000_000);
+            let wire = serde_json::to_value(&sent).expect("序列化");
+            assert_eq!(parse(&wire), sent, "渲染层按契约发出的形状原样可读");
+        }
+
+        for side in [
+            json!("Me"),
+            json!("ME"),
+            json!("OPP"),
+            json!(" me"),
+            json!(""),
+            json!(1),
+            json!(true),
+            json!(null),
+            json!(["me"]),
+        ] {
+            let raw = json!({ "side": side, "matchStartedAt": 5 });
+            assert_eq!(parse(&raw), None, "{raw}");
+        }
+        assert_eq!(parse(&json!({ "matchStartedAt": 5 })), None, "缺阵营");
+
+        assert_eq!(
+            parse(&json!({ "side": "opp", "matchStartedAt": 5 })),
+            want(MatchSide::Opp, None, 5),
+            "缺实体 = 不限实体"
+        );
+        assert_eq!(
+            parse(&json!({ "side": "opp", "entityId": null, "matchStartedAt": 5 })),
+            want(MatchSide::Opp, None, 5)
+        );
+        for entity in [1, MAX_SAFE] {
+            let raw = json!({ "side": "me", "entityId": entity, "matchStartedAt": 5 });
+            assert_eq!(parse(&raw), want(MatchSide::Me, Some(entity), 5), "{raw}");
+        }
+        for entity in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(2.0),
+            json!("7"),
+            json!(MAX_SAFE + 1),
+            json!(u64::MAX),
+            json!(true),
+            json!({}),
+        ] {
+            let raw = json!({ "side": "me", "entityId": entity, "matchStartedAt": 5 });
+            assert_eq!(parse(&raw), None, "{raw}");
+        }
+
+        assert_eq!(
+            parse(&json!({ "side": "me", "matchStartedAt": MAX_SAFE })),
+            want(MatchSide::Me, None, MAX_SAFE)
+        );
+        for started in [
+            json!(null),
+            json!(0),
+            json!(-5),
+            json!(1.5),
+            json!("5"),
+            json!(MAX_SAFE + 1),
+        ] {
+            let raw = json!({ "side": "me", "matchStartedAt": started });
+            assert_eq!(parse(&raw), None, "{raw}");
+        }
+        assert_eq!(
+            parse(&json!({ "side": "me", "entityId": 3 })),
+            None,
+            "缺 matchStartedAt"
+        );
+
+        for raw in [
+            json!(null),
+            json!("me"),
+            json!(5),
+            json!([{ "side": "me", "matchStartedAt": 5 }]),
+        ] {
+            assert_eq!(parse(&raw), None, "非对象：{raw}");
+        }
+        assert_eq!(parse_card_query_context(None), None);
     }
 
     #[test]

@@ -65,24 +65,16 @@ pub fn is_newer_version(remote: &str, local: &str) -> bool {
 }
 
 /// GitHub latest tag：比本地新则返回规范化 `vX.Y.Z`；否则 `None`（TS `newerReleaseTag`）。
+///
+/// 前缀只认一个 `v` / `V`（`vv1.2.3` 非法）；返回的标签由解析出的版本重新拼出，不回显原串。
 #[must_use]
 pub fn newer_release_tag(tag_name: Option<&Value>, local_version: &str) -> Option<String> {
-    let tag = tag_name?.as_str()?.trim();
-    if tag.is_empty() {
-        return None;
-    }
-    let remote = tag
-        .strip_prefix('v')
-        .or_else(|| tag.strip_prefix('V'))
-        .unwrap_or(tag);
-    let local = local_version
-        .strip_prefix('v')
-        .or_else(|| local_version.strip_prefix('V'))
-        .unwrap_or(local_version);
-    if remote.is_empty() || !is_newer_version(remote, local) {
-        return None;
-    }
-    Some(format!("v{remote}"))
+    let remote = parse_version(tag_name?.as_str()?)?;
+    let local = parse_version(local_version)?;
+    remote
+        .cmp_precedence(&local)
+        .is_gt()
+        .then(|| format!("v{remote}"))
 }
 
 /// GitHub latest 发行接口；仅放行 `owner/repo`，空串与脏路径不发网。
@@ -362,6 +354,23 @@ mod tests {
         assert!(newer_release_tag(Some(&json!("")), "0.9.0").is_none());
         assert!(newer_release_tag(Some(&json!(7)), "0.9.0").is_none());
         assert!(newer_release_tag(None, "0.9.0").is_none());
+    }
+
+    /// APP-6：前缀只剥一次，标签按解析出的版本重新拼。
+    #[test]
+    fn release_tag_prefix_is_stripped_once() {
+        let tag = |remote: &str, local: &str| newer_release_tag(Some(&json!(remote)), local);
+        for doubled in ["vv1.2.3", "vV1.2.3", "Vv1.2.3", "VV1.2.3", "v v1.2.3", "v"] {
+            assert_eq!(tag(doubled, "1.0.0"), None, "{doubled}");
+            assert!(!is_newer_version(doubled, "1.0.0"), "{doubled}");
+        }
+        assert_eq!(tag("1.2.3", "vv1.0.0"), None, "本地版本同口径");
+        assert_eq!(tag("V1.2.3", "1.0.0").as_deref(), Some("v1.2.3"));
+        assert_eq!(tag(" v1.2.3 ", "v1.0.0").as_deref(), Some("v1.2.3"));
+        assert_eq!(
+            tag("v1.2.3-rc.1+build.7", "1.2.2").as_deref(),
+            Some("v1.2.3-rc.1+build.7")
+        );
     }
 
     #[test]

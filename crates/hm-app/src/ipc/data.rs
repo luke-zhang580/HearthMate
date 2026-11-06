@@ -669,8 +669,10 @@ pub async fn export_match_replay(
         }
     })
     .await
-    .ok()
-    .flatten();
+    .unwrap_or_else(|e| {
+        tracing::error!("[export] 查找待导出的对局异常退出：{e}");
+        None
+    });
     let Some((mut record, export_mask)) = found else {
         return Ok(IpcSavedPath::failure("notfound"));
     };
@@ -1145,7 +1147,10 @@ pub async fn restore_data(
                 prepare_restore_blocking(&dir, &user_data)
             })
             .await
-            .unwrap_or_else(|_| Err(Box::new(RestoreDataReply::failed("write"))));
+            .unwrap_or_else(|e| {
+                tracing::error!("[restore] 准备预览异常退出：{e}");
+                Err(Box::new(RestoreDataReply::failed("write")))
+            });
             match prepared {
                 Ok(prepared) => {
                     let reply = RestoreDataReply::prepared(prepared.preview().clone());
@@ -1165,7 +1170,10 @@ pub async fn restore_data(
             let reply =
                 tauri::async_runtime::spawn_blocking(move || confirm_restore_blocking(*prepared))
                     .await
-                    .unwrap_or_else(|_| RestoreDataReply::failed("write"));
+                    .unwrap_or_else(|e| {
+                        tracing::error!("[restore] 暂存备份异常退出：{e}");
+                        RestoreDataReply::failed("write")
+                    });
             if !reply.ok {
                 ctx.with_restore(|state| *state = RestoreState::Idle);
             }
@@ -1180,7 +1188,10 @@ pub async fn restore_data(
             match result {
                 Ok(Ok(())) => RestoreDataReply::cancelled(),
                 Ok(Err(error)) => restore_write_failed(&error),
-                Err(_) => RestoreDataReply::failed("write"),
+                Err(e) => {
+                    tracing::error!("[restore] 丢弃预览异常退出：{e}");
+                    RestoreDataReply::failed("write")
+                }
             }
         }
     };
@@ -1301,10 +1312,13 @@ pub async fn clear_matches(
     let out = crate::drain::clear_matches(&app).await;
     if out.undo_backup.is_some() {
         // 用户 2026-10-11 裁定（备份占用上限）：清除前备份发布后清理较旧的自动备份（每类留最新一份，刚发布的这份不动）
-        let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = tauri::async_runtime::spawn_blocking(move || {
             enforce_backup_quota_logged(&user_data, cap, "clear");
         })
-        .await;
+        .await
+        {
+            tracing::error!("[backup-quota] clear：清理较旧的自动备份异常退出：{e}");
+        }
     }
     Ok(IpcReply::Data(clear_matches_reply(out)))
 }

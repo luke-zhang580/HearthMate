@@ -67,6 +67,9 @@ pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
 /// 并发连接上限（Node 的 `server.maxConnections`）。
 pub const MAX_CONNECTIONS: usize = 32;
+/// accept 持续失败（句柄耗尽等）时的退避下限与上限：从下限起每次翻倍，到上限为止。
+const ACCEPT_BACKOFF_MIN: Duration = Duration::from_millis(100);
+const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
 // 覆盖页 token 的四个函数与长度常量已下沉（WP-2C W3 / P3-4），让 L1 的 `crate::secrets` 不再引用本模块：
 // 纯判据（长度常量、形状校验、是否需要写回）进 `hm_domain::text`，要随机数的两个（生成、归一）进
 // `crate::secrets`（覆盖页 token 的读取 / 轮换本就在那里）。这里留 `pub use`，老路径照常解析。
@@ -918,18 +921,45 @@ pub fn deck_url(port: u16, token: &str) -> String {
     format!("http://127.0.0.1:{port}/deck?token={token}")
 }
 
+/// accept 失败后等多久再接：对端在握手途中断开这类连接级错误只影响那一条，立即重试（`None`）；其他错误
+/// （句柄耗尽等）多半会持续，立即重试就是空转，从 [`ACCEPT_BACKOFF_MIN`] 起翻倍退避到 [`ACCEPT_BACKOFF_MAX`]。
+/// `previous` 是上一次失败后的等待（之后接成功过则为 `None`）。
+fn accept_backoff(kind: std::io::ErrorKind, previous: Option<Duration>) -> Option<Duration> {
+    use std::io::ErrorKind;
+    if matches!(
+        kind,
+        ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset | ErrorKind::ConnectionRefused
+    ) {
+        return None;
+    }
+    Some(previous.map_or(ACCEPT_BACKOFF_MIN, |d| {
+        d.saturating_mul(2).min(ACCEPT_BACKOFF_MAX)
+    }))
+}
+
 /// 接受循环：每连接一条 hyper HTTP/1 连接，带头部读取超时与并发上限。
 async fn serve(listener: TcpListener, router: Router, mut shutdown: watch::Receiver<bool>) {
     let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let mut backoff = None;
     loop {
         let accepted = tokio::select! {
             r = listener.accept() => r,
             _ = shutdown.changed() => return,
         };
         let (stream, _peer) = match accepted {
-            Ok(v) => v,
+            Ok(v) => {
+                backoff = None;
+                v
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "HTTP 覆盖页 accept 失败");
+                backoff = accept_backoff(e.kind(), backoff);
+                if let Some(wait) = backoff {
+                    tokio::select! {
+                        () = tokio::time::sleep(wait) => {}
+                        _ = shutdown.changed() => return,
+                    }
+                }
                 continue;
             }
         };
@@ -968,12 +998,12 @@ mod tests {
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
-        build_deck_html, build_router, deck_url, escape_html, http_overlay_listen_port,
-        http_overlay_token_needs_persist, http_overlay_url_if_ready, is_allowed_host_header,
-        new_token, normalize_or_new_token, token_is_well_formed, token_matches, HttpOverlayConfig,
-        HttpOverlayIntegration, HttpOverlayStatus, Ipv4Addr, OverlayDeckCardJson, OverlayDeckJson,
-        OverlaySideboardCardJson, OverlaySideboardJson, OverlayState, DEFAULT_HTTP_OVERLAY_PORT,
-        HTTP_OVERLAY_READY_POLL_MS,
+        accept_backoff, build_deck_html, build_router, deck_url, escape_html,
+        http_overlay_listen_port, http_overlay_token_needs_persist, http_overlay_url_if_ready,
+        is_allowed_host_header, new_token, normalize_or_new_token, token_is_well_formed,
+        token_matches, HttpOverlayConfig, HttpOverlayIntegration, HttpOverlayStatus, Ipv4Addr,
+        OverlayDeckCardJson, OverlayDeckJson, OverlaySideboardCardJson, OverlaySideboardJson,
+        OverlayState, DEFAULT_HTTP_OVERLAY_PORT, HTTP_OVERLAY_READY_POLL_MS,
     };
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -1034,6 +1064,40 @@ mod tests {
                 count: 1,
             }
         );
+    }
+
+    /// SEC-3：accept 的连接级错误立即重试；其他错误（句柄耗尽等）从 100 ms 翻倍退避到 1 s，接成功一次后从头算。
+    #[test]
+    fn accept_errors_back_off_unless_connection_level() {
+        use std::io::ErrorKind;
+        use std::time::Duration;
+        for kind in [
+            ErrorKind::ConnectionAborted,
+            ErrorKind::ConnectionReset,
+            ErrorKind::ConnectionRefused,
+        ] {
+            assert_eq!(accept_backoff(kind, None), None, "{kind:?}");
+            assert_eq!(
+                accept_backoff(kind, Some(Duration::from_secs(1))),
+                None,
+                "{kind:?}"
+            );
+        }
+        for kind in [
+            ErrorKind::Other,
+            ErrorKind::OutOfMemory,
+            ErrorKind::PermissionDenied,
+        ] {
+            let mut wait = None;
+            let waits: Vec<_> = (0..6)
+                .map(|_| {
+                    wait = accept_backoff(kind, wait);
+                    wait
+                })
+                .collect();
+            let want = [100, 200, 400, 800, 1000, 1000].map(|ms| Some(Duration::from_millis(ms)));
+            assert_eq!(waits, want, "{kind:?}");
+        }
     }
 
     /// 同一条路由也接受 `x-overlay-token` 请求头。

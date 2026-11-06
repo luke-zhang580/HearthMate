@@ -1,8 +1,8 @@
 //! 卡库相关命令（TS `mainIpcHandlers.registerCardIpc`）。
 //!
 //! 卡库本体是 [`crate::stores::Stores::cards`]（`hm_data::cards::CardsDb`）。
-//! 走网的两条（`refresh-cards` 的下载、`get-card-details` 的官网品质图）都在
-//! `spawn_blocking` 里跑——`HttpClient` 是阻塞接口，占着 tokio 工作线程会把 IPC 卡住。
+//! `refresh-cards` 的下载在 `spawn_blocking` 里跑——`HttpClient` 是阻塞接口，占着 tokio 工作线程会把 IPC 卡住；
+//! `get-card-details` 只读本地卡库与引擎，卡图（含品质图）由 `card-art:` 协议另行回源。
 //!
 //! 回包全部是契约类型（WASM 批 0 ①，IR2-A-04）：`refresh-cards` / `toggle-secret` 是 `IpcReply<()>`（`null`），
 //! `get-card-details` 是 `IpcReply<Option<CardDetailVM>>`（空卡 id 为 `null`），`search-cards` 是
@@ -20,7 +20,8 @@
 use hm_core::ipc::{
     DeckStatsBatchReply, DeckStatsReply, HeroDbfReply, IpcReply, SearchCardRow, SearchCardsReply,
 };
-use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
+use hm_core::tracker::card_details::CardRelatedContext;
+use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM, MatchSide};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 
@@ -101,11 +102,12 @@ fn refresh_failed_reply(error: Option<&str>) -> IpcReply<()> {
     }
 }
 
-/// 通道 `get-card-details`：本地卡面详情；图片由 `card-art` 独立回源。
+/// 通道 `get-card-details`：本地卡面详情；图片由 `card-art` 独立回源（`premium` 只校验，回包不带品质图 URL）。
 ///
-/// 返回形状与 TS `cardDetailsPayload` 逐字段对齐（契约 `CardDetailVM`）：
-/// `{ card, parents, related, goldImage?, premiumImage?, dynamic }`；
-/// `card` / `dynamic` 查不到时为 `null`（恒写出），两张品质图缺省不占位；卡 id 为空时整条回 `null`。
+/// 回包是契约 `CardDetailVM`，线上键序 `{ querySide?, assemble?, dynamicParts?, card, parents, related, dynamic }`：
+/// `card` / `dynamic` 查不到时为 `null`（恒写出）；`parents` / `related` 是静态母卡 / 衍生物（[`static_relations`]）；
+/// `querySide` 是解析出的查询阵营，`assemble` / `dynamicParts` 来自引擎按 `context` 的解析，缺省不占位。
+/// 卡 id 为空时整条回 `null`。
 #[tauri::command]
 pub async fn get_card_details(
     app: AppHandle,
@@ -123,27 +125,68 @@ pub async fn get_card_details(
         return Ok(IpcReply::Data(None));
     }
     let ctx = app.state::<AppContext>();
-    let context = validate::parse_card_query_context(context.as_ref());
-    let side = context.as_ref().map(|q| q.side);
-    let resolved = ctx.engine().card_related_async(id.clone(), context).await;
+    let (resolved, side) = resolve_card_context(ctx.engine(), &id, context.as_ref()).await;
     // 卡库关系投影仍在阻塞池；等待引擎队列只占一个挂起的 async future。
     crate::ipc::blocking_reply(app, move |app| {
         let stores = app.state::<AppContext>().stores();
-        let (card, parents, related) = stores.with_cards(|db| {
-            let groups = db.related_groups(resolved.effect_id.as_deref().unwrap_or(""));
-            (
-                db.get(&id).map(|c| c.to_lite()),
-                lite_list(&groups.parents),
-                lite_list(&groups.tokens),
-            )
-        });
-        let mut detail = details_payload(card, parents, related, None, None, resolved.dynamic);
-        detail.assemble = resolved.assemble;
-        detail.dynamic_parts = resolved.dynamic_parts;
-        detail.query_side = side;
-        IpcReply::Data(Some(detail))
+        IpcReply::Data(Some(
+            stores.with_cards(|db| card_detail(db, &id, resolved, side)),
+        ))
     })
     .await
+}
+
+/// 解析查询上下文、交给引擎解析对局关联（与命令分开，便于用真引擎宿主测试）。
+async fn resolve_card_context(
+    engine: &crate::engine_host::EngineHost,
+    id: &str,
+    context: Option<&Value>,
+) -> (CardRelatedContext, Option<MatchSide>) {
+    let context = validate::parse_card_query_context(context);
+    let side = context.as_ref().map(|q| q.side);
+    (
+        engine.card_related_async(id.to_owned(), context).await,
+        side,
+    )
+}
+
+/// 组装卡面详情：卡面与静态关系取本地卡库，对局相关的几项照搬引擎的解析结果。
+fn card_detail(
+    db: &hm_data::cards::CardsDb,
+    id: &str,
+    resolved: CardRelatedContext,
+    side: Option<MatchSide>,
+) -> CardDetailVM {
+    let (parents, related) = static_relations(db, id, &resolved);
+    let card = db.get(id).map(|c| c.to_lite());
+    let mut detail = details_payload(card, parents, related, None, None, resolved.dynamic);
+    detail.assemble = resolved.assemble;
+    detail.dynamic_parts = resolved.dynamic_parts;
+    detail.query_side = side;
+    detail
+}
+
+/// 静态母卡 / 衍生物（APP-3）。母卡恒按所查的卡 `id` 取；衍生物也按 `id`，例外两种：引擎确认的效果来源
+/// `effect_id` 是另一张卡（拼装牌的静态半段）时换成那张卡的；拼装牌的静态半段未确认（`effect_id` 为 `None`
+/// 且带分半结果）时留空，印刷卡的衍生物说明不了它的效果。其余 `effect_id` 为 `None` 的情形（引擎不可用、
+/// 上下文被拒）只是没有对局信息，照印刷卡给。
+fn static_relations(
+    db: &hm_data::cards::CardsDb,
+    id: &str,
+    resolved: &CardRelatedContext,
+) -> (Vec<CardLiteVM>, Vec<CardLiteVM>) {
+    let groups = db.related_groups(id);
+    let tokens = match resolved.effect_id.as_deref() {
+        Some(effect) if effect != id => db
+            .related_groups(effect)
+            .tokens
+            .into_iter()
+            .filter(|t| groups.parents.iter().all(|p| p.id != t.id))
+            .collect(),
+        None if resolved.dynamic_parts.is_some() => Vec::new(),
+        _ => groups.tokens,
+    };
+    (lite_list(&groups.parents), lite_list(&tokens))
 }
 
 fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<CardLiteVM> {
@@ -153,8 +196,9 @@ fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<CardLiteVM> {
         .collect()
 }
 
-/// TS `cardDetailsPayload`（契约 `CardDetailVM`，字段序即原手拼 Map 的键序）。`dynamic` 来自对局态
-/// （`Tracker::dynamic_related`）；`card` / `dynamic` 为 `None` 时写出 `null`，两张品质图为 `None` 时不写。
+/// TS `cardDetailsPayload`（契约 `CardDetailVM`）：填卡面、静态关系、品质图与 `dynamic`，`querySide` / `assemble` /
+/// `dynamicParts` 由调用方补。`dynamic` 来自对局态（`Tracker::card_related_context`）；`card` / `dynamic` 为 `None`
+/// 时写出 `null`，其余可选字段为 `None` 时不写。
 fn details_payload(
     card: Option<CardLiteVM>,
     parents: Vec<CardLiteVM>,
@@ -446,7 +490,10 @@ mod tests {
     use crate::ipc::validate;
     use crate::stores::{test_load_cards, test_stores, Stores};
     use hm_core::ipc::{IpcReply, SearchCardsReply};
-    use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM};
+    use hm_core::tracker::card_details::CardRelatedContext;
+    use hm_core::types::{
+        CardDetailVM, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
+    };
     use serde_json::json;
 
     /// 回包的线上形状（命令经 Tauri 序列化出去的就是它）。
@@ -771,5 +818,199 @@ mod tests {
             }
             IpcReply::Data(()) => panic!("有错误原文应回失败信封"),
         }
+    }
+
+    /// 静态关系夹具：`TST_700` 由 `TST_710` 生成（官网 `childIds`），自己按命名约定生成 `TST_700t`；
+    /// `TST_720` 生成 `TST_720t`，也生成 `TST_710`。
+    fn related_stores(dir: &std::path::Path) -> std::sync::Arc<Stores> {
+        let s = test_stores(dir);
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "TST_700", "dbfId": 990_700, "name": "母卡", "cost": 3, "type": "MINION",
+                  "set": "CORE", "collectible": true },
+                { "id": "TST_700t", "dbfId": 990_701, "name": "衍生物", "cost": 1, "type": "MINION",
+                  "set": "CORE" },
+                { "id": "TST_710", "dbfId": 990_710, "name": "生成者", "cost": 5, "type": "SPELL",
+                  "set": "CORE", "collectible": true },
+                { "id": "TST_720", "dbfId": 990_720, "name": "半段来源", "cost": 2, "type": "MINION",
+                  "set": "CORE", "collectible": true },
+                { "id": "TST_720t", "dbfId": 990_721, "name": "半段衍生物", "cost": 1,
+                  "type": "MINION", "set": "CORE" }
+            ]),
+        );
+        s.with_cards_mut(|db| {
+            db.set_related(hm_data::cards::related::RelatedData {
+                children: indexmap::IndexMap::from([
+                    ("990710".to_string(), vec![990_700]),
+                    ("990720".to_string(), vec![990_710]),
+                ]),
+                parents: indexmap::IndexMap::from([("990700".to_string(), 990_710)]),
+                construction: None,
+            });
+        });
+        s
+    }
+
+    fn ids(cards: &[CardLiteVM]) -> Vec<&str> {
+        cards.iter().map(|c| c.card_id.as_str()).collect()
+    }
+
+    /// APP-3：静态母卡 / 衍生物恒按所查的卡取，引擎的解析结果只能换掉衍生物（换进来的不与本卡的母卡重复）。
+    /// `effect_id` 为 `None` 而没有分半结果（引擎不可用、上下文被拒）照印刷卡给，不再拿空串去查而把两组都清空；
+    /// 拼装牌静态半段未确认时衍生物留空（未知），母卡照给。
+    #[test]
+    fn static_relations_follow_the_printed_card() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = related_stores(dir.path());
+        let resolved = |effect_id: Option<&str>, assembled: bool| CardRelatedContext {
+            effect_id: effect_id.map(str::to_owned),
+            dynamic_parts: assembled.then(Vec::new),
+            ..CardRelatedContext::default()
+        };
+        for (case, effect_id, assembled, related) in [
+            ("引擎无信息", None, false, vec!["TST_700t"]),
+            ("效果即本卡", Some("TST_700"), false, vec!["TST_700t"]),
+            ("印刷的拼装组件", Some("TST_700"), true, vec!["TST_700t"]),
+            (
+                "静态半段是另一张卡",
+                Some("TST_720"),
+                true,
+                vec!["TST_720t"],
+            ),
+            ("静态半段未确认", None, true, vec![]),
+        ] {
+            let detail = s.with_cards(|db| {
+                super::card_detail(db, "TST_700", resolved(effect_id, assembled), None)
+            });
+            assert_eq!(
+                detail.card.as_ref().map(|c| c.card_id.as_str()),
+                Some("TST_700"),
+                "{case}"
+            );
+            assert_eq!(ids(&detail.parents), ["TST_710"], "{case}");
+            assert_eq!(ids(&detail.related), related, "{case}");
+        }
+        let half = s.with_cards(|db| db.related_groups("TST_720"));
+        assert_eq!(
+            ids(&super::lite_list(&half.tokens)),
+            ["TST_720t", "TST_710"]
+        );
+    }
+
+    /// 引擎解析出的对局部分原样进回包：`dynamic` / `assemble` / `dynamicParts` 照搬，`querySide` 回显解析出的阵营。
+    #[test]
+    fn card_detail_carries_the_engine_resolution() {
+        use hm_core::types::{AssembleComponentVM, CardDynamicPartVM};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = related_stores(dir.path());
+        let part = CardDynamicPartVM {
+            half: 2,
+            ..CardDynamicPartVM::default()
+        };
+        let resolved = CardRelatedContext {
+            assemble: Some(AssembleComponentVM::default()),
+            dynamic: Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Sideboard,
+                ..DynamicRelatedVM::default()
+            }),
+            dynamic_parts: Some(vec![part.clone()]),
+            ..CardRelatedContext::default()
+        };
+        let detail =
+            s.with_cards(|db| super::card_detail(db, "TST_700", resolved, Some(MatchSide::Opp)));
+        assert_eq!(detail.query_side, Some(MatchSide::Opp));
+        assert_eq!(detail.assemble, Some(AssembleComponentVM::default()));
+        assert_eq!(detail.dynamic_parts, Some(vec![part]));
+        assert_eq!(
+            detail.dynamic.map(|d| d.kind),
+            Some(DynamicRelatedKind::Sideboard)
+        );
+        let bare = s.with_cards(|db| {
+            super::card_detail(db, "TST_700", CardRelatedContext::default(), None)
+        });
+        let body = wire(&IpcReply::Data(Some(bare)));
+        let keys: Vec<&str> = body
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["card", "parents", "related", "dynamic"], "{body}");
+    }
+
+    /// APP-3 / APP-4 宿主端到端：原样的 IPC 上下文经解析交给真引擎宿主，再投影成回包。引擎没装配、装配了但不在
+    /// 对局中、对局中但上下文过期（`matchStartedAt` 不符）或实体对不上，动态部分都为空，静态母卡 / 衍生物照给；
+    /// 格式不对的上下文不进引擎，也不回显阵营；对得上的上下文回显阵营。
+    #[test]
+    fn card_details_survive_missing_engine_and_stale_context() {
+        use crate::engine_host::EngineHost;
+        use crate::test_support::{real_arena_log_head, test_engine};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = related_stores(dir.path());
+        let ask = |host: &EngineHost, context: serde_json::Value| {
+            let (resolved, side) = tauri::async_runtime::block_on(super::resolve_card_context(
+                host,
+                "TST_700",
+                Some(&context),
+            ));
+            s.with_cards(|db| super::card_detail(db, "TST_700", resolved, side))
+        };
+        let static_kept = |detail: &CardDetailVM, case: &str| {
+            assert_eq!(ids(&detail.parents), ["TST_710"], "{case}");
+            assert_eq!(ids(&detail.related), ["TST_700t"], "{case}");
+        };
+        let stale_only = |detail: &CardDetailVM, case: &str| {
+            static_kept(detail, case);
+            assert!(detail.dynamic.is_none(), "{case}");
+            assert!(detail.assemble.is_none(), "{case}");
+            assert!(detail.dynamic_parts.is_none(), "{case}");
+        };
+
+        let bare = EngineHost::new();
+        stale_only(
+            &ask(
+                &bare,
+                json!({ "side": "me", "matchStartedAt": 1_700_000_000_000_i64 }),
+            ),
+            "引擎未装配",
+        );
+
+        let host = EngineHost::new();
+        host.install(test_engine());
+        stale_only(
+            &ask(
+                &host,
+                json!({ "side": "me", "matchStartedAt": 1_700_000_000_000_i64 }),
+            ),
+            "不在对局中",
+        );
+        host.with(|e| e.feed_power(&real_arena_log_head(400), false))
+            .expect("已装配");
+        let started = host
+            .read(|e| e.tracker().game_vm().match_started_at)
+            .expect("已装配")
+            .expect("对局有开局时刻");
+        stale_only(
+            &ask(
+                &host,
+                json!({ "side": "me", "matchStartedAt": started + 1 }),
+            ),
+            "开局时刻不符",
+        );
+        stale_only(
+            &ask(
+                &host,
+                json!({ "side": "me", "entityId": 9_999_999, "matchStartedAt": started }),
+            ),
+            "实体对不上",
+        );
+
+        let malformed = ask(&host, json!({ "side": "ME", "matchStartedAt": started }));
+        static_kept(&malformed, "阵营大小写不对");
+        assert_eq!(malformed.query_side, None, "格式不对的上下文不回显阵营");
+        let accepted = ask(&host, json!({ "side": "opp", "matchStartedAt": started }));
+        static_kept(&accepted, "上下文对得上");
+        assert_eq!(accepted.query_side, Some(MatchSide::Opp));
     }
 }

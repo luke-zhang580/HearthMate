@@ -1006,11 +1006,14 @@ fn run_one(app: &AppHandle, ctx: &AppContext, step: &SideEffect) -> Result<(), S
             tauri::async_runtime::spawn(async move {
                 let stores_bg = std::sync::Arc::clone(&stores);
                 let loc = locale.clone();
-                let _ = tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = tauri::async_runtime::spawn_blocking(move || {
                     let http = stores_bg.http();
                     stores_bg.load_cards(http.as_ref(), &loc, false);
                 })
-                .await;
+                .await
+                {
+                    tracing::error!("[cards] 切换语言后重载卡库异常退出：{e}");
+                }
                 crate::store_tasks::push_cards_snapshot(&handle, &locale);
                 // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
                 stores.retry_pending_arena_decks();

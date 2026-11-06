@@ -29,14 +29,20 @@ pub const SCHEME: &str = "card-art";
 #[must_use]
 pub fn cache_key_from_path(path: &str) -> String {
     let trimmed = path.trim_start_matches('/');
-    if trimmed.is_empty() {
+    let Some(key) = percent_decode(trimmed) else {
+        return String::new();
+    };
+    // 缓存键会被 hm-data 拼进文件路径：路径穿越按解码后的键查（`%2e%2e%2f`、`%5c`）。解码出来的 `/`（`%2f`）
+    // 与空段同样不认，键的层级只能来自原样的 `/`
+    let encoded_slash = key.matches('/').count() != trimmed.matches('/').count();
+    if encoded_slash
+        || key.contains("..")
+        || key.contains('\\')
+        || key.split('/').any(str::is_empty)
+    {
         return String::new();
     }
-    // 路径穿越一律拒绝：缓存键会被 hm-data 拼进文件路径
-    if trimmed.contains("..") || trimmed.contains('\\') {
-        return String::new();
-    }
-    percent_decode(trimmed).unwrap_or_default()
+    key
 }
 
 /// 最小 `decodeURIComponent`（非法 `%` 序列 → `None`）。
@@ -1371,6 +1377,44 @@ mod tests {
         assert_eq!(cache_key_from_path("/../../etc/passwd"), "");
         assert_eq!(cache_key_from_path("/tile/..%2fsecret"), "");
         assert_eq!(cache_key_from_path("/tile\\evil.png"), "");
+    }
+
+    /// SEC-4：穿越检查按解码后的键做。编码过的 `..`、`\`、`/` 都不能绕过；空段同样拒绝。
+    #[test]
+    fn traversal_is_checked_after_percent_decoding() {
+        for path in [
+            "/tile/%2e%2e%2fsecret.png",
+            "/%2e%2e%2f%2e%2e%2fetc/passwd",
+            "/tile/%2E%2E/x.png",
+            "/tile/.%2e/x.png",
+            "/tile/%5cevil.png",
+            "/tile/%5C..%5Cevil.png",
+            "/tile%2fEX1_001.png",
+            "/%2ftile/EX1_001.png",
+            "/tile//EX1_001.png",
+            "/tile/EX1_001.png/",
+        ] {
+            assert_eq!(cache_key_from_path(path), "", "{path}");
+        }
+        assert_eq!(cache_key_from_path("/tile/EX1_001.png"), "tile/EX1_001.png");
+        assert_eq!(
+            cache_key_from_path("/render/zhCN/256/EX1_001%5Fgolden.png"),
+            "render/zhCN/256/EX1_001_golden.png",
+            "与穿越无关的编码照常解码"
+        );
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        for path in [
+            "/tile/%2e%2e%2fsecret.png",
+            "/tile/%5cevil.png",
+            "/tile%2fEX1_001.png",
+        ] {
+            assert_eq!(
+                super::respond(Some(&stores), path).status(),
+                tauri::http::StatusCode::BAD_REQUEST,
+                "{path}"
+            );
+        }
     }
 
     #[test]
