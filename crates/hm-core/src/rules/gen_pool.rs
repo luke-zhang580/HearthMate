@@ -396,12 +396,14 @@ impl GenPoolTables {
     }
 
     /// 由 `scripts/build-genpool.mjs` 从 HSJSON 扫出的声明式生成 / 发现池。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn generated(&self) -> &IndexMap<String, GenPoolFilter> {
         &self.generated
     }
 
     /// 手写补充规则（对局内集合 / token 固定集）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn manual(&self) -> &IndexMap<String, GenPoolFilter> {
         &self.manual

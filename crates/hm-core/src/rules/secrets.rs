@@ -323,6 +323,7 @@ impl SecretTables {
     }
 
     /// 条件型奥秘的 DSL 规则表。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn conditions(&self) -> &IndexMap<String, SecretConditionRule> {
         &self.conditions
@@ -338,6 +339,7 @@ impl SecretTables {
     }
 
     /// 核心系列 / 复刻卡的 id 别名（如 Caverns of Time 狙击复刻 `WON_018` → `EX1_609`）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn aliases(&self) -> &IndexMap<String, String> {
         &self.aliases

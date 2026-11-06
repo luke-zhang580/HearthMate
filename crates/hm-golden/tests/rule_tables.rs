@@ -404,7 +404,7 @@ fn grave_pool_kinds_come_only_from_the_table() {
         .into_iter()
         .find(|t| t.name == "DRAW_POOL_RULES")
         .map(|t| t.ids)
-        .unwrap_or_default();
+        .expect("DRAW_POOL_RULES 表");
     for id in set.gen_pool().rules().keys().chain(draw_pool_ids.iter()) {
         if !pools.pool_rules().contains_key(id) {
             assert_eq!(set.pool_kind_of(id), None, "{id}");

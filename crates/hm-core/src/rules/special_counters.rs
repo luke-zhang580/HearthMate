@@ -125,7 +125,6 @@ pub const SCHEMA: &str = "hearthmate.rules.specialCounters/1";
 pub struct SpecialCounterTables {
     tables: IndexMap<String, IndexSet<String>>,
     player_counter_tags: IndexMap<String, PlayerCounterTagKind>,
-    src: String,
     verified: String,
 }
 
@@ -182,11 +181,10 @@ impl SpecialCounterTables {
                 }
             }
         }
-        let (src, verified) = super::data::src_and_verified(raw);
+        let (_, verified) = super::data::src_and_verified(raw);
         Self {
             tables,
             player_counter_tags,
-            src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
             verified: verified.unwrap_or_else(|| "2026-09-09".to_owned()),
         }
     }
@@ -198,25 +196,10 @@ impl SpecialCounterTables {
     }
 
     /// 全部白名单（键序 = JSON 键序）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn tables(&self) -> &IndexMap<String, IndexSet<String>> {
         &self.tables
-    }
-
-    /// 文件头登记的数据来源。
-    ///
-    /// 注意 [`SpecialCounterTables::rule_tables`] **不**用它：TS 侧这批表的 `src` 写死成
-    /// `HSJSON enUS cards.json` / `Firestone 18.13.9 counters/impl + …` 两个常量
-    ///（id 与卡文都以 HSJSON 为核对源），只有 `verified` 取自文件头。
-    #[must_use]
-    pub fn src(&self) -> &str {
-        &self.src
-    }
-
-    /// 文件头登记的逐 id 核对日期。
-    #[must_use]
-    pub fn verified(&self) -> &str {
-        &self.verified
     }
 
     /// 玩家实体标签 → 计数器种类（未知 kind 已丢弃）。

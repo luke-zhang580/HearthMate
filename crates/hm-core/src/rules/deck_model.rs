@@ -159,24 +159,28 @@ impl DeckModelTables {
     }
 
     /// 备牌区主人表（基础 id → 类型）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn sideboards(&self) -> &IndexMap<String, SideboardKind> {
         &self.sideboards
     }
 
     /// 备牌区主人表（dbfId → 类型；规则表里写了 `dbfId` 的条目）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn sideboards_by_dbf(&self) -> &IndexMap<i64, SideboardKind> {
         &self.sideboards_by_dbf
     }
 
     /// 打出后污染我方卡组模型的卡。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn taint_on_play(&self) -> &IndexMap<String, String> {
         &self.taint_on_play
     }
 
     /// 开局即把自己拆掉的卡。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn consumed_at_start(&self) -> &IndexMap<String, String> {
         &self.consumed_at_start

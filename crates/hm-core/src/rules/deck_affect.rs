@@ -377,10 +377,13 @@ impl DeckAffectTables {
                 &self.verified,
                 self.rules.keys().cloned(),
                 // 卡文必须真在改费用 / 加身材（IR-A2-03：`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
-                // 这类 TS 继承的错条目只查类型照样过）；`double` 对应「属性值翻倍」（`DEEP_036`）
+                // 这类 TS 继承的错条目只查类型照样过）；`double` 对应「属性值翻倍」（`DEEP_036`）。
+                // 不分减费 / 加成的三张各按专有措辞放行：范达尔·鹿盔（抉择两个效果都有）、
+                // 纸板魔像（光环持续时间）、蒸汽清洁器（摧毁不在起始套牌的牌）
                 Some(RuleExpect {
                     text_pattern: Some(
-                        r"(?i)cost|\+\d+/\+\d+|give|double|both effects|duration|destroy".to_owned(),
+                        r"(?i)cost|\+\d+/\+\d+|give|double|both effects combined|duration of auras|didn.t start there"
+                            .to_owned(),
                     ),
                     ..RuleExpect::types(&["MINION", "SPELL", "WEAPON"])
                 }),
