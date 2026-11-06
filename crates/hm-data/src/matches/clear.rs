@@ -5,7 +5,7 @@
 //! `backups/hearthmate-backup-<stamp>-pre-clear/`（[`ClearMatchesResult::undo_backup`]），
 //! 「从备份恢复」与清除成功 toast 的「撤销」都用它；它是唯一的用户可见备份。
 //!
-//! 与 [`super::store::MatchStore::clear_all`] 的分工：这里管「UI 层的顺序与结果形态」，
+//! 与 [`super::store::MatchStore::clear_all_with`] 的分工：这里管「UI 层的顺序与结果形态」，
 //! 那里管「磁盘上的事务」。两层都各自先备份——外层备份给用户看（`pre-clear` 包），
 //! 内层备份给回滚用（`clear-restore`，成功后删掉）。
 //!
@@ -13,15 +13,12 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `MATCHES_FILE_NAME` | [`MATCHES_FILE_NAME`] |
 //! | `runClearMatches` | [`run_clear_matches`] |
 //! | `attachClearDiagnostics` | [`ClearMatchesResult::with_diagnostics`] |
 //! | `ClearMatchesResult` | [`ClearMatchesResult`] |
 
 use std::path::{Path, PathBuf};
 
-/// 战绩快照文件名（TS `MATCHES_FILE_NAME`）。
-pub const MATCHES_FILE_NAME: &str = "matches.json";
 /// 战绩 WAL 的文件名后缀：快照路径后面直接接上它。
 pub(crate) const MATCHES_WAL_SUFFIX: &str = ".wal";
 
@@ -133,7 +130,7 @@ mod tests {
     #[test]
     fn clear_never_writes_legacy_root_copies() {
         let dir = tempfile::tempdir().expect("临时目录");
-        std::fs::write(dir.path().join(MATCHES_FILE_NAME), b"[]").expect("写");
+        std::fs::write(dir.path().join("matches.json"), b"[]").expect("写");
         std::fs::write(dir.path().join("matches.json.wal"), b"").expect("写");
         let package = package(dir.path());
         let out = run_clear_matches(&package, || Ok(4));

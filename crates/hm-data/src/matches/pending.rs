@@ -15,10 +15,8 @@
 //! 可选 `catchupClearedMatches` 保存实际清除的活动 / 归档 / 待重试记录的紧凑身份，
 //! 由既有清除事务与 pending 一起提交 / 回滚，备份恢复也随同一文件换代。
 //! 新清除不按墙钟排除未知对局，避免时钟回拨误丢新局；身份兼容重算日期与来源碰撞。
-//! `catchupClearedThrough` 为旧构建兼容保留；没有身份集合时仍按旧时间边界读取。
-//! 升级时无法反推出旧清除的身份，所以把原时间限制迁入集合，之后不再扩大它。
-//! 两字段都缺的旧文件沿用全部追赶；存在但非法时拒写，保留原件。
-//! 旧构建会丢弃身份集合，降级运行后只能保留该旧构建原有的清除保证。
+//! 旧构建写的时间边界 `catchupClearedThrough` 不再读写，与身份集合同在时忽略。
+//! 两个键都缺的文件沿用全部追赶；身份集合存在但非法，或只有时间边界（无从知道清过哪些局）时拒写，保留原件。
 //!
 //! # 只有 `invalid` 是真的永久失败（IR-C-01）
 //!
@@ -241,8 +239,6 @@ pub struct PendingMatchSpill {
     clock: Clock,
     /// 读盘未确认磁盘内容安全：本实例此后拒写。
     load_failed: bool,
-    /// 兼容旧构建的时间边界；有身份集合时只使用集合内保留的旧版限制。
-    catchup_cleared_through: Option<i64>,
     catchup_cleared_matches: Option<CatchupClearBoundary>,
 }
 
@@ -304,21 +300,10 @@ struct PendingMatchFile<'a> {
     pending: &'a [PendingMatchWrite],
     failed: Vec<&'a FailedMatchWrite>,
     #[serde(
-        rename = "catchupClearedThrough",
-        skip_serializing_if = "Option::is_none"
-    )]
-    catchup_cleared_through: Option<i64>,
-    #[serde(
         rename = "catchupClearedMatches",
         skip_serializing_if = "Option::is_none"
     )]
     catchup_cleared_matches: Option<&'a CatchupClearBoundary>,
-}
-
-#[derive(Debug, Default)]
-struct PendingClearMetadata {
-    through: Option<i64>,
-    identities: Option<CatchupClearBoundary>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -332,16 +317,7 @@ enum PendingMetadataError {
 /// 读取与恢复预览共用；消费身份 JSON，避免再次克隆整个清除历史。
 fn read_clear_metadata(
     map: &mut Map<String, Value>,
-) -> Result<PendingClearMetadata, PendingMetadataError> {
-    let through = match map.get("catchupClearedThrough") {
-        None => None,
-        Some(value) => Some(
-            value
-                .as_i64()
-                .filter(|n| *n >= 0)
-                .ok_or(PendingMetadataError::Time)?,
-        ),
-    };
+) -> Result<Option<CatchupClearBoundary>, PendingMetadataError> {
     let identities = match map.remove("catchupClearedMatches") {
         None => None,
         Some(value) => Some(
@@ -351,10 +327,10 @@ fn read_clear_metadata(
                 .ok_or(PendingMetadataError::Identities)?,
         ),
     };
-    Ok(PendingClearMetadata {
-        through,
-        identities,
-    })
+    if identities.is_none() && map.contains_key("catchupClearedThrough") {
+        return Err(PendingMetadataError::Time);
+    }
+    Ok(identities)
 }
 
 fn has_spill_queue(map: &Map<String, Value>) -> bool {
@@ -378,7 +354,6 @@ impl PendingMatchSpill {
             file: file.to_path_buf(),
             clock,
             load_failed: false,
-            catchup_cleared_through: None,
             catchup_cleared_matches: None,
         }
     }
@@ -399,30 +374,21 @@ impl PendingMatchSpill {
         self.load_failed = true;
     }
 
-    pub(crate) fn catchup_cleared_through(&self) -> Option<i64> {
-        self.catchup_cleared_through
-    }
-
     /// 仅在包含 pending 文件的清除事务提交成功后更新内存镜像。
-    pub(crate) fn set_clear_boundary(&mut self, through: i64, boundary: CatchupClearBoundary) {
-        self.catchup_cleared_through = Some(through);
+    pub(crate) fn set_clear_boundary(&mut self, boundary: CatchupClearBoundary) {
         self.catchup_cleared_matches = Some(boundary);
     }
 
     pub(crate) fn next_clear_boundary(&self) -> CatchupClearBoundary {
         self.catchup_cleared_matches
             .clone()
-            .unwrap_or_else(|| CatchupClearBoundary::new(self.catchup_cleared_through))
+            .unwrap_or_else(CatchupClearBoundary::new)
     }
 
     pub(crate) fn was_cleared(&self, record: &MatchRecord) -> bool {
-        self.catchup_cleared_matches.as_ref().map_or_else(
-            || {
-                self.catchup_cleared_through
-                    .is_some_and(|through| record.ts <= through)
-            },
-            |boundary| boundary.contains(record),
-        )
+        self.catchup_cleared_matches
+            .as_ref()
+            .is_some_and(|boundary| boundary.contains(record))
     }
 
     /// 读队列（TS `read`）。任何「没能确认磁盘内容已被安全保留」的情形都置位拒写。
@@ -453,16 +419,14 @@ impl PendingMatchSpill {
             }
         }
         let mut map = raw.value;
-        let metadata = match read_clear_metadata(&mut map) {
-            Ok(metadata) => metadata,
+        self.catchup_cleared_matches = match read_clear_metadata(&mut map) {
+            Ok(identities) => identities,
             Err(invalid) => {
                 self.load_failed = true;
                 error = Some(invalid.to_string());
-                PendingClearMetadata::default()
+                None
             }
         };
-        self.catchup_cleared_through = metadata.through;
-        self.catchup_cleared_matches = metadata.identities;
         let pending_arr = map.get("pending").and_then(Value::as_array);
         let failed_arr = map.get("failed").and_then(Value::as_array);
         // 根是合法对象但两个队列都不在：内容无法识别且没被备份过，同样不得覆盖。
@@ -496,7 +460,6 @@ impl PendingMatchSpill {
             v: 1,
             pending,
             failed: cap_failed(failed),
-            catchup_cleared_through: self.catchup_cleared_through,
             catchup_cleared_matches: self.catchup_cleared_matches.as_ref(),
         };
         write_json_atomic(&self.file, &body, None, AtomicWriteOptions::durable())

@@ -14,7 +14,7 @@ use super::record::{collision_family_prefix, match_record_key};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CatchupClearBoundary {
     v: u8,
-    /// 旧构建只有时间边界，无法反推出已删除的来源；迁移时原样保留该限制。
+    /// 旧构建从时间边界迁来的下限。本构建恒写 `null`、只收 `null`：非 null 的集合判非法，读取方拒写并保留原件。
     legacy_through: Option<i64>,
     matches: BTreeMap<String, Vec<ClearedIdentity>>,
 }
@@ -114,10 +114,10 @@ fn is_hash(text: &str, len: usize) -> bool {
 }
 
 impl CatchupClearBoundary {
-    pub(crate) fn new(legacy_through: Option<i64>) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             v: 1,
-            legacy_through,
+            legacy_through: None,
             matches: BTreeMap::new(),
         }
     }
@@ -131,12 +131,6 @@ impl CatchupClearBoundary {
     }
 
     pub(crate) fn contains(&self, record: &MatchRecord) -> bool {
-        if self
-            .legacy_through
-            .is_some_and(|through| record.ts <= through)
-        {
-            return true;
-        }
         let incoming = ClearedIdentity::from_record(record);
         self.matches
             .get(&incoming.family())
@@ -145,7 +139,7 @@ impl CatchupClearBoundary {
 
     pub(crate) fn valid(&self) -> bool {
         self.v == 1
-            && self.legacy_through.is_none_or(|n| n >= 0)
+            && self.legacy_through.is_none()
             && self.matches.iter().all(|(family, rows)| {
                 !rows.is_empty()
                     && rows

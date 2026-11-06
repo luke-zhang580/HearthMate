@@ -32,7 +32,7 @@ mod tests {
         use crate::matches::{
             pending::PendingMatchSpill, sanitize_match_record, CatchupClearBoundary,
         };
-        let mut boundary = CatchupClearBoundary::new(None);
+        let mut boundary = CatchupClearBoundary::new();
         boundary.remember(
             &sanitize_match_record(&json!({
                 "ts": -1, "sourceKey":"known", "result":"WON", "oppName":"甲"
@@ -40,6 +40,8 @@ mod tests {
             .expect("合法记录"),
         );
         let current = json!({"v":1,"pending":[],"failed":[],"catchupClearedMatches":boundary});
+        let mut with_time = current.clone();
+        with_time["catchupClearedThrough"] = json!(100);
         let mut wrong_family = current.clone();
         let families = wrong_family["catchupClearedMatches"]["matches"]
             .as_object_mut()
@@ -61,14 +63,22 @@ mod tests {
                 json!({"pending":[{"unknown":"legacy tolerated row"}]}),
                 true,
             ),
-            (json!({"pending":[],"catchupClearedThrough":i64::MAX}), true),
             (current, true),
+            (with_time, true),
             (json!({}), false),
             (json!({"pending":null,"failed":{}}), false),
+            (
+                json!({"pending":[],"catchupClearedThrough":i64::MAX}),
+                false,
+            ),
             (json!({"pending":[],"catchupClearedThrough":null}), false),
             (json!({"pending":[],"catchupClearedThrough":1.5}), false),
             (
                 json!({"pending":[],"catchupClearedMatches":{"v":2,"legacyThrough":null,"matches":{}}}),
+                false,
+            ),
+            (
+                json!({"pending":[],"catchupClearedMatches":{"v":1,"legacyThrough":100,"matches":{}}}),
                 false,
             ),
             (wrong_family, false),

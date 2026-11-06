@@ -357,12 +357,6 @@ impl DeckLibrary {
         });
     }
 
-    /// 是否已进入拒写模式。
-    #[must_use]
-    pub fn load_failed(&self) -> bool {
-        self.load_failed
-    }
-
     /// 快照拷贝（TS `list()`）：调用方改动不会污染内部状态。
     #[must_use]
     pub fn list(&self) -> Vec<SavedDeck> {
@@ -789,7 +783,7 @@ mod tests {
         body.extend_from_slice(&"速".as_bytes()[..2]); // 半个汉字，进程在这里被杀
         fs::write(&wal, &body).expect("写 WAL");
         let mut lib = DeckLibrary::open(&file, clock());
-        assert!(!lib.load_failed(), "坏尾巴只算坏行");
+        assert!(!lib.load_failed, "坏尾巴只算坏行");
         assert_eq!(lib.len(), 1);
         assert_eq!(lib.list()[0].name, "速攻");
         lib.save(&patch("新", "AAEC")).expect("仍可写");
@@ -807,7 +801,7 @@ mod tests {
         body.extend_from_slice(br#"","code":"AAEB"}]"#);
         fs::write(&file, &body).expect("写");
         let mut lib = DeckLibrary::open(&file, clock());
-        assert!(!lib.load_failed(), "有备份即可正常运行");
+        assert!(!lib.load_failed, "有备份即可正常运行");
         assert_eq!(lib.len(), 1);
         assert!(lib.list()[0].name.contains('\u{fffd}'));
         let backup = dir.path().join("decks.json.corrupt-1768478400000");
@@ -833,7 +827,7 @@ mod tests {
         // 占住备份名，让复制备份失败
         fs::create_dir(dir.path().join("decks.json.corrupt-1768478400000")).expect("占位");
         let mut lib = DeckLibrary::open(&file, clock());
-        assert!(lib.load_failed(), "没备份成功必须拒写");
+        assert!(lib.load_failed, "没备份成功必须拒写");
         let err = lib.save(&patch("x", "AAEB")).expect_err("必须拒绝");
         assert_eq!(err.to_string(), "deck-library-load-failed");
         assert_eq!(

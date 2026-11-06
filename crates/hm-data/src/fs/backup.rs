@@ -55,15 +55,24 @@ use super::FsError;
 
 /// 用户目录里可进备份包的文件名（[`USER_DATA_FILES`] 的名字，顺序同表）；缺文件跳过，不造空档。
 /// manifest 的 `files` 按这个顺序排。
-pub const BACKUP_USER_DATA_FILES: [&str; USER_DATA_FILES.len()] = file_names(false);
+pub const BACKUP_USER_DATA_FILES: [&str; USER_DATA_FILES.len()] = file_names(Pick::All);
 
-/// 用户数据文件表（TD-E-192）：备份白名单、清除前备份、恢复前正文校验都从这里派生，文件名只在这里写一遍。
+/// 用户数据文件表（TD-E-192）：备份白名单、清除前备份、战绩备份、恢复前正文校验都从这里派生，文件名只在这里写一遍。
 pub const USER_DATA_FILES: [UserDataFile; 14] = [
-    UserDataFile::json("matches.json", JsonRoot::Array).pre_clear(),
-    UserDataFile::lines("matches.json.wal").pre_clear(),
+    UserDataFile::json("matches.json", JsonRoot::Array)
+        .match_store()
+        .pre_clear(),
+    UserDataFile::lines("matches.json.wal")
+        .match_store()
+        .pre_clear(),
     // 只追加的战绩归档与退出时 spill 的待重投队列：不备份等于备份包缺一段历史
-    UserDataFile::lines("matches.archive.jsonl").pre_clear(),
-    UserDataFile::json("pending-matches.json", JsonRoot::Object).pre_clear(),
+    UserDataFile::lines("matches.archive.jsonl")
+        .match_store()
+        .append_only()
+        .pre_clear(),
+    UserDataFile::json("pending-matches.json", JsonRoot::Object)
+        .match_store()
+        .pre_clear(),
     UserDataFile::json("decks.json", JsonRoot::Array),
     // 卡组库的增量 WAL（D-22）：不备份等于丢掉最近几次保存 / 删除
     UserDataFile::lines("decks.json.wal"),
@@ -88,6 +97,10 @@ pub struct UserDataFile {
     pub body: UserDataBody,
     /// 清除战绩前的备份带不带它（[`PRE_CLEAR_BACKUP_FILES`]）。
     pub pre_clear: bool,
+    /// 由战绩存储持有（[`MATCH_STORE_FILES`]）：备份时在战绩的写事务内复制。
+    pub match_store: bool,
+    /// 只追加、清除时整份原子换档：备份时写事务内只捕获读句柄与长度，锁外复制前缀（[`MATCH_STORE_ARCHIVE`]）。
+    pub append_only: bool,
 }
 
 impl UserDataFile {
@@ -96,6 +109,8 @@ impl UserDataFile {
             name,
             body: UserDataBody::Json(root),
             pre_clear: false,
+            match_store: false,
+            append_only: false,
         }
     }
 
@@ -104,12 +119,28 @@ impl UserDataFile {
             name,
             body: UserDataBody::Lines,
             pre_clear: false,
+            match_store: false,
+            append_only: false,
         }
     }
 
     const fn pre_clear(self) -> Self {
         Self {
             pre_clear: true,
+            ..self
+        }
+    }
+
+    const fn match_store(self) -> Self {
+        Self {
+            match_store: true,
+            ..self
+        }
+    }
+
+    const fn append_only(self) -> Self {
+        Self {
+            append_only: true,
             ..self
         }
     }
@@ -144,12 +175,34 @@ pub fn user_data_body(name: &str) -> Option<UserDataBody> {
         .map(|file| file.body)
 }
 
-/// 表里的文件个数（`pre_clear_only` 时只数清除前备份带的）。
-const fn file_count(pre_clear_only: bool) -> usize {
+/// 从表里派生清单时挑哪些文件（const fn 里调不了闭包，按口径分支）。
+#[derive(Clone, Copy)]
+enum Pick {
+    All,
+    PreClear,
+    MatchStore,
+    MatchStoreActive,
+    MatchStoreArchive,
+}
+
+impl Pick {
+    const fn takes(self, file: &UserDataFile) -> bool {
+        match self {
+            Self::All => true,
+            Self::PreClear => file.pre_clear,
+            Self::MatchStore => file.match_store,
+            Self::MatchStoreActive => file.match_store && !file.append_only,
+            Self::MatchStoreArchive => file.match_store && file.append_only,
+        }
+    }
+}
+
+/// 表里按 `pick` 挑出的文件个数。
+const fn file_count(pick: Pick) -> usize {
     let mut count = 0;
     let mut i = 0;
     while i < USER_DATA_FILES.len() {
-        if !pre_clear_only || USER_DATA_FILES[i].pre_clear {
+        if pick.takes(&USER_DATA_FILES[i]) {
             count += 1;
         }
         i += 1;
@@ -157,13 +210,13 @@ const fn file_count(pre_clear_only: bool) -> usize {
     count
 }
 
-/// 表里的文件名（`pre_clear_only` 时只取清除前备份带的），顺序同表；`N` 必须等于 [`file_count`]。
-const fn file_names<const N: usize>(pre_clear_only: bool) -> [&'static str; N] {
+/// 表里按 `pick` 挑出的文件名，顺序同表；`N` 必须等于 [`file_count`]。
+const fn file_names<const N: usize>(pick: Pick) -> [&'static str; N] {
     let mut out = [""; N];
     let mut n = 0;
     let mut i = 0;
     while i < USER_DATA_FILES.len() {
-        if !pre_clear_only || USER_DATA_FILES[i].pre_clear {
+        if pick.takes(&USER_DATA_FILES[i]) {
             out[n] = USER_DATA_FILES[i].name;
             n += 1;
         }
@@ -172,6 +225,16 @@ const fn file_names<const N: usize>(pre_clear_only: bool) -> [&'static str; N] {
     assert!(n == N, "数组长度与 USER_DATA_FILES 不符");
     out
 }
+
+/// 战绩存储持有的文件（快照、WAL、归档、待重投队列），顺序同表。
+pub const MATCH_STORE_FILES: [&str; file_count(Pick::MatchStore)] = file_names(Pick::MatchStore);
+
+/// [`MATCH_STORE_FILES`] 里要在写事务内整份复制的：除归档以外的几份。
+pub const MATCH_STORE_ACTIVE_FILES: [&str; file_count(Pick::MatchStoreActive)] =
+    file_names(Pick::MatchStoreActive);
+
+/// 战绩归档：[`MATCH_STORE_FILES`] 里唯一只追加的一份。
+pub const MATCH_STORE_ARCHIVE: &str = file_names::<1>(Pick::MatchStoreArchive)[0];
 
 /// 需要整树复制的用户资源；相对 userData 的单层目录名。
 ///
@@ -589,7 +652,7 @@ pub const PRE_CLEAR_BACKUP_SUFFIX: &str = "-pre-clear";
 /// `arena.json`（IR2-I-05，用户裁决）：清除全部战绩时竞技场轮次的胜负固化快照（`ArenaRun.tally`）一并清零，
 /// 撤销清除要一并恢复——撤销换回的就是这份清除前的轮次档（同一时刻的战绩与轮次，口径一致）。
 /// 代价：清除与撤销之间新记下的轮次改动随之回到清除前（冷启动追赶会从 Arena.log 补回当前会话的选牌）。
-pub const PRE_CLEAR_BACKUP_FILES: [&str; file_count(true)] = file_names(true);
+pub const PRE_CLEAR_BACKUP_FILES: [&str; file_count(Pick::PreClear)] = file_names(Pick::PreClear);
 
 /// 清除前备份包最多留几份（IR-C-17：每次清除一份整库归档，永不修剪时漫游配置越滚越大）。
 pub const PRE_CLEAR_BACKUP_KEEP: usize = 3;
@@ -1111,7 +1174,8 @@ mod tests {
     }
 
     /// TD-E-192：各份清单都从用户数据文件表派生——备份白名单即全表（顺序同表），清除前备份只带战绩四件与
-    /// 竞技场轮次档；正文口径：战绩 / 卡组库快照是数组、竞技场是 `{runs}`、WAL 与归档按行、其余是对象。
+    /// 竞技场轮次档，战绩备份在写事务内整份复制快照 / WAL / 待重投、归档单独按句柄复制；正文口径：
+    /// 战绩 / 卡组库快照是数组、竞技场是 `{runs}`、WAL 与归档按行、其余是对象。
     #[test]
     fn derived_lists_follow_the_user_data_table() {
         assert_eq!(
@@ -1143,6 +1207,20 @@ mod tests {
                 "arena.json",
             ]
         );
+        assert_eq!(
+            MATCH_STORE_FILES,
+            [
+                "matches.json",
+                "matches.json.wal",
+                "matches.archive.jsonl",
+                "pending-matches.json",
+            ]
+        );
+        assert_eq!(
+            MATCH_STORE_ACTIVE_FILES,
+            ["matches.json", "matches.json.wal", "pending-matches.json"]
+        );
+        assert_eq!(MATCH_STORE_ARCHIVE, "matches.archive.jsonl");
         let unique: std::collections::HashSet<&str> = BACKUP_USER_DATA_FILES.into_iter().collect();
         assert_eq!(unique.len(), USER_DATA_FILES.len(), "文件名不重复");
         for name in BACKUP_USER_DATA_FILES {

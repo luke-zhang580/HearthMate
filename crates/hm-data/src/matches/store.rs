@@ -42,7 +42,7 @@
 //!   → `compact()` 直接返回（只追加 WAL），绝不用不完整内存覆盖磁盘历史、
 //!   也不清空尚未重放的 WAL。
 //! - `snapshot_unprotected`：磁盘可能还有内存里没有、**也没有备份**的历史
-//!   → `clear_all()` 直接拒绝执行。
+//!   → `clear_all_with()` 直接拒绝执行。
 //!
 //! # TS → Rust 对应表
 //!
@@ -54,7 +54,7 @@
 //! | `summary(filter, opts)` / `deckStats(code, name)` | [`MatchStore::summary`] / [`MatchStore::deck_stats`] |
 //! | `append` / `appendUnique` | [`MatchStore::append`] / [`MatchStore::append_unique`] |
 //! | `setNote` / `patchMissingSidecar` | [`MatchStore::set_note`] / [`MatchStore::patch_missing_sidecar`] |
-//! | `clearAll` | [`MatchStore::clear_all`] |
+//! | `clearAll` | [`MatchStore::clear_all_with`] |
 //! | `issues()` | [`MatchStore::issues`] |
 //! | `archiveIndex` / `archivedCount` / `archiveMonths` | 同名 snake_case |
 //! | `MATCH_STORE_UNPROTECTED` | [`MatchStoreError::Unprotected`] |
@@ -158,7 +158,7 @@ pub enum MatchStoreError {
 
 /// 导出用的活动集快照 + 归档读取范围（IR2-H-11，[`MatchStore::export_snapshot`]）。
 ///
-/// 不借用存储：调用方在 matches 锁内取到它就放锁，[`Self::into_records`] 在锁外读归档、
+/// 不借用存储：调用方在 matches 锁内取到它就放锁，[`Self::into_csv_records`] 在锁外读归档、
 /// 反序列化、去重。
 #[derive(Debug)]
 pub struct MatchExportSnapshot {
@@ -172,6 +172,7 @@ impl MatchExportSnapshot {
     /// 锁外拼出全量记录（去重口径同 [`MatchStore::page`]：归档同键留最后一条、活动集里有的以
     /// 活动集为准；合并后按时刻与原始身份键稳定排序）。归档读失败时只给活动集，并把错误交回调用方
     /// （回到锁内经 [`MatchStore::note_export_archive_read`] 记 issue）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn into_records(self) -> (Vec<MatchRecord>, Option<std::io::Error>) {
         self.into_projected_records(std::convert::identity)
@@ -275,9 +276,7 @@ pub struct ArchetypeRejudge {
 /// [`MatchStore::clear_all_with`] 的选项：与清除同事务写进待重投队列的清除边界。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClearOptions<'a> {
-    /// 兼容旧构建的时间边界；与身份集合一起提交 / 回滚，新构建优先使用身份。
-    pub catchup_cleared_through: Option<i64>,
-    /// 已删除对局的身份，与时间兼容字段同事务提交。
+    /// 已删除对局的身份。
     pub catchup_cleared_matches: Option<&'a super::CatchupClearBoundary>,
 }
 
@@ -1169,18 +1168,6 @@ impl MatchStore {
         self.records.is_empty()
     }
 
-    /// 本次启动是否进入了「拒绝覆盖磁盘」模式（TS `snapshotLoadFailed`）。
-    #[must_use]
-    pub fn snapshot_load_failed(&self) -> bool {
-        self.snapshot_load_failed
-    }
-
-    /// 磁盘上是否可能有内存里没有、也没有备份的历史（TS `snapshotUnprotected`）。
-    #[must_use]
-    pub fn snapshot_unprotected(&self) -> bool {
-        self.snapshot_unprotected
-    }
-
     fn bump_revision(&mut self, keys: Option<Vec<String>>) {
         self.revision += 1;
         if let Some(keys) = keys.filter(|keys| keys.len() <= MATCH_DELTA_KEYS_MAX) {
@@ -1690,7 +1677,9 @@ impl MatchStore {
     /// 调用方持着 matches 锁时整段都在锁内——导出这类重活改走 [`MatchStore::export_snapshot`]
     /// （IR2-H-11：锁内只克隆活动集，归档读取 / 反序列化 / 去重在锁外）。
     pub fn all_records(&mut self, include_archived: bool) -> Vec<MatchRecord> {
-        let (records, archive_error) = self.export_snapshot(include_archived).into_records();
+        let (records, archive_error) = self
+            .export_snapshot(include_archived)
+            .into_projected_records(std::convert::identity);
         if include_archived {
             self.note_export_archive_read(archive_error.as_ref());
         }
@@ -1701,8 +1690,7 @@ impl MatchStore {
     ///
     /// 旧实现 CSV 导出（含归档）整段在 matches 锁内：整读归档（1 万条约 60 MB）→ 逐行反序列化 →
     /// 去重 → 生成 CSV，期间落库、局末查表、分页 / 汇总全部排队。快照是独立的值（不借用存储），
-    /// 取完即可放锁，[`MatchExportSnapshot::into_records`] / [`MatchExportSnapshot::into_csv_records`]
-    /// 在锁外完成其余部分；读归档的结果再经
+    /// 取完即可放锁，[`MatchExportSnapshot::into_csv_records`] 在锁外完成其余部分；读归档的结果再经
     /// [`MatchStore::note_export_archive_read`] 回到锁内记 / 清 issue。
     #[must_use]
     pub fn export_snapshot(&self, include_archived: bool) -> MatchExportSnapshot {
@@ -2370,12 +2358,6 @@ impl MatchStore {
         }
         self.deck_stats_index = Some(index);
         self.deck_stats_index_builds += 1;
-    }
-
-    /// 卡组战绩投影真正建过几次（IR2-H-02：一次修订内不论查多少套卡组都只建一次）。
-    #[must_use]
-    pub fn deck_stats_index_builds(&self) -> u64 {
-        self.deck_stats_index_builds
     }
 
     /* ─────────────────────────── 写 ─────────────────────────── */
@@ -3439,27 +3421,26 @@ impl MatchStore {
         Ok(())
     }
 
-    /// 清空全部对局记录（含 WAL 与归档），返回删除条数（TS `clearAll`）。
+    /// 不带清除边界的 [`MatchStore::clear_all_with`]。
+    #[cfg(test)]
+    pub fn clear_all(&mut self) -> Result<i64, MatchStoreError> {
+        self.clear_all_with(ClearOptions::default())
+    }
+
+    /// 清空全部对局记录（含 WAL 与归档），连同待重投队列里的清除边界一起提交（见 [`ClearOptions`]），
+    /// 返回删除条数（TS `clearAll`）。
     ///
     /// 顺序按「保护先于破坏」（规格 §3.1 / M-01）：
     /// 恢复副本 → journal → 归档清空 → 快照写空 → WAL 写空 → 改内存。
     /// 副本失败即放弃（此时磁盘一字未动），之后任一步失败按 journal 回滚，内存不变。
     /// 用户可见的备份由调用方事先写成标准备份包（[`super::service::MatchService::clear`]）。
     ///
-    /// # Errors
-    /// [`MatchStoreError::Unprotected`]（磁盘可能还有没备份的历史）或任一步落盘失败。
-    pub fn clear_all(&mut self) -> Result<i64, MatchStoreError> {
-        self.clear_all_with(ClearOptions::default())
-    }
-
-    /// [`MatchStore::clear_all`]，连同待重投队列里的清除边界一起提交（见 [`ClearOptions`]）。
-    ///
     /// 诊断（`last_clear_*`）先清空再过闸门：闸门拒绝（[`MatchStoreError::RecoveryPending`] /
     /// [`MatchStoreError::AmbiguousWal`] / [`MatchStoreError::Unprotected`]）时 `last_clear_error` 记下本次原因，
     /// 回包不会带着上一次清除的步骤（DATA-01）。
     ///
     /// # Errors
-    /// 同 [`MatchStore::clear_all`]。
+    /// [`MatchStoreError::Unprotected`]（磁盘可能还有没备份的历史）或任一步落盘失败。
     pub fn clear_all_with(&mut self, opts: ClearOptions<'_>) -> Result<i64, MatchStoreError> {
         self.last_clear_steps = Vec::new();
         self.last_clear_error = None;
@@ -3598,9 +3579,6 @@ impl MatchStore {
         if let Some(pending) = self.pending_file.clone() {
             if pending.exists() {
                 let mut empty = json!({ "v": 1, "pending": [], "failed": [] });
-                if let Some(through) = opts.catchup_cleared_through {
-                    empty["catchupClearedThrough"] = json!(through);
-                }
                 if let Some(boundary) = opts.catchup_cleared_matches {
                     empty["catchupClearedMatches"] = json!(boundary);
                 }
@@ -3982,7 +3960,7 @@ mod tests {
             r["result"] = json!(if i % 3 == 0 { "LOST" } else { "WON" });
             store.append(&r).expect("落库");
         }
-        let builds = store.deck_stats_index_builds();
+        let builds = store.deck_stats_index_builds;
         let decks: Vec<_> = (0..200)
             .map(|d| (format!("CODE{d}"), format!("卡组{d}")))
             .collect();
@@ -4004,7 +3982,7 @@ mod tests {
         );
         assert_eq!(all.len(), 200);
         assert_eq!(
-            store.deck_stats_index_builds(),
+            store.deck_stats_index_builds,
             builds + 1,
             "200 套只建一次投影"
         );
@@ -4059,13 +4037,13 @@ mod tests {
             serde_json::to_value(store.deck_stats("CODE1", Some("卡组1"))).unwrap()
         );
         assert_eq!(
-            store.deck_stats_index_builds(),
+            store.deck_stats_index_builds,
             builds + 2,
             "落库一局重建一次"
         );
         let _ = store.deck_stats("CODE2", Some("卡组2"));
         assert_eq!(
-            store.deck_stats_index_builds(),
+            store.deck_stats_index_builds,
             builds + 2,
             "同一修订内不再重建"
         );
@@ -4916,7 +4894,7 @@ mod tests {
         let body: String = lines.iter().map(|l| format!("\n{l}\n")).collect();
         fs::write(&wal, body).expect("写 WAL");
         let store = MatchStore::open(&file, opts());
-        assert!(!store.ambiguous_wal && !store.snapshot_load_failed());
+        assert!(!store.ambiguous_wal && !store.snapshot_load_failed);
         assert!(store.issues().is_empty(), "{:?}", store.issues());
         assert_eq!(store.len(), 2);
         assert_eq!(store.records[0].note, None, "旧笔记行不再生效");
@@ -4967,7 +4945,7 @@ mod tests {
         body.extend_from_slice(&"法".as_bytes()[..1]);
         fs::write(&wal, &body).expect("写 WAL");
         let store = MatchStore::open(&file, opts());
-        assert!(!store.snapshot_load_failed(), "坏尾巴不等于读失败");
+        assert!(!store.snapshot_load_failed, "坏尾巴不等于读失败");
         assert_eq!(store.len(), 1);
         assert!(
             store
@@ -4992,7 +4970,7 @@ mod tests {
         body.extend_from_slice(tail.as_bytes());
         fs::write(&file, &body).expect("写");
         let store = MatchStore::open(&file, opts());
-        assert!(!store.snapshot_load_failed(), "已留底即可正常压缩");
+        assert!(!store.snapshot_load_failed, "已留底即可正常压缩");
         assert_eq!(store.len(), 1);
         let issue = store
             .issues()
@@ -5285,9 +5263,9 @@ mod tests {
                 &[sanitize_match_record(&rec_json(0)).expect("记录")],
             )
             .expect("原归档");
-            let mut old_boundary = super::super::CatchupClearBoundary::new(None);
+            let mut old_boundary = super::super::CatchupClearBoundary::new();
             old_boundary.remember(&sanitize_match_record(&rec_json(8)).expect("已清除旧记录"));
-            let pending_before = json!({"v":1,"pending":[{"record":rec_json(7)}],"failed":[],"catchupClearedThrough":10,"catchupClearedMatches":old_boundary});
+            let pending_before = json!({"v":1,"pending":[{"record":rec_json(7)}],"failed":[],"catchupClearedMatches":old_boundary});
             fs::write(&pending, pending_before.to_string()).expect("原 pending");
             let options = MatchStoreOptions {
                 pending_file: Some(pending.clone()),
@@ -5308,7 +5286,6 @@ mod tests {
             assert!(
                 store
                     .clear_all_with(ClearOptions {
-                        catchup_cleared_through: Some(20),
                         catchup_cleared_matches: Some(&new_boundary),
                     })
                     .is_err(),

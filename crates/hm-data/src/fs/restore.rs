@@ -2295,7 +2295,7 @@ mod tests {
 
     #[test]
     fn a01_pending_clear_time_metadata_is_rejected_before_restore() {
-        for boundary in [json!(null), json!("100"), json!(-1), json!(1.5)] {
+        for boundary in [json!(100), json!(null), json!("100"), json!(-1), json!(1.5)] {
             let (root, ud, src) = a01_fixture();
             write(
                 &src,
@@ -2322,6 +2322,7 @@ mod tests {
             json!([]),
             json!({"v":2,"legacyThrough":null,"matches":{}}),
             json!({"v":1,"legacyThrough":-1,"matches":{}}),
+            json!({"v":1,"legacyThrough":100,"matches":{}}),
             json!({"v":1,"legacyThrough":null,"matches":{"legacy:0":[]}}),
             json!({"v":1,"legacyThrough":null,"matches":{},"futureRule":true}),
         ] {
@@ -2382,8 +2383,8 @@ mod tests {
     }
 
     #[test]
-    fn a01_pending_legacy_and_current_metadata_roundtrip() {
-        let mut boundary = crate::matches::CatchupClearBoundary::new(Some(100));
+    fn a01_pending_current_metadata_roundtrip() {
+        let mut boundary = crate::matches::CatchupClearBoundary::new();
         boundary.remember(
             &crate::matches::sanitize_match_record(&json!({
                 "sourceKey":"restore-clear", "ts":-1, "result":"WON"
@@ -2393,7 +2394,7 @@ mod tests {
         for body in [
             json!({"pending":[]}),
             json!({"failed":[],"pending":null}),
-            json!({"v":1,"pending":[],"failed":[],"catchupClearedThrough":100}),
+            json!({"v":1,"pending":[],"failed":[],"catchupClearedThrough":100,"catchupClearedMatches":boundary}),
             json!({"v":1,"pending":[],"failed":[],"catchupClearedMatches":boundary,"futureRoot":{"preserve":true}}),
         ] {
             let (root, ud, src) = a01_fixture();

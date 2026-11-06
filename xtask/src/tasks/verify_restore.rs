@@ -22,7 +22,7 @@ enum Kind {
     Journal,
 }
 
-/// 名字、类型、是否必需（JS 版 `EXPECTED`）。真源是 hm-data 的用户目录文件名（`MATCHES_FILE_NAME` + `.wal`、
+/// 名字、类型、是否必需（JS 版 `EXPECTED`）。真源是 hm-data 的用户目录文件名（`USER_DATA_FILES` 的 `matches.json` + `.wal`、
 /// `match_archive_path`、`PENDING_MATCHES_FILE`、`match_clear_journal_path`；全景见 `crates/hm-data/src/lib.rs` 头注释），
 /// 前四个也在备份白名单 `BACKUP_USER_DATA_FILES` 里；单测 `expected_matches_hm_data_sources` 逐项对源码锁住。
 const EXPECTED: [(&str, Kind, bool); 5] = [
@@ -287,8 +287,8 @@ mod tests {
             assert!(src(rel).contains(needle), "{rel} 里找不到 {needle}");
         };
         has(
-            "crates/hm-data/src/matches/clear.rs",
-            "pub const MATCHES_FILE_NAME: &str = \"matches.json\";",
+            "crates/hm-data/src/fs/backup.rs",
+            "UserDataFile::json(\"matches.json\", JsonRoot::Array)",
         );
         has(
             "crates/hm-data/src/matches/clear.rs",

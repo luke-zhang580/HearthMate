@@ -339,23 +339,63 @@ fn flush_before_startup_replay_preserves_loaded_pending_matches() {
     assert!(again.find_record("source:startup-pending").is_some());
 }
 
+/// 只有时间边界、没有身份集合：无从知道清过哪些局，拒写并保留原件，追赶局排队且不计次。
 #[test]
-fn unreadable_clear_boundary_preserves_file_and_queues_catchup_without_counting_attempts() {
+fn time_boundary_without_identities_preserves_file_and_queues_catchup_without_counting_attempts() {
+    for through in [json!(100), json!("unknown")] {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let pending = dir.path().join(PENDING_MATCHES_FILE);
+        let original =
+            json!({"v":1,"pending":[],"failed":[],"catchupClearedThrough":through}).to_string();
+        std::fs::write(&pending, &original).expect("只有时间边界");
+        let service = open(dir.path());
+        assert!(
+            service
+                .on_match(&record("old-log", "GT_ARENA", None, 1), true)
+                .queued,
+            "{original}"
+        );
+        assert_eq!(service.retry_pending_matches().appended, 0);
+        assert!(service.snapshot().matches.is_empty());
+        assert_eq!(lock(&service.queue).pending[0].attempts, 0);
+        assert!(service.flush().is_err());
+        assert!(!service.clear(100, "2026-10-27T00:05:00.000Z", "test").ok);
+        assert_eq!(std::fs::read_to_string(&pending).expect("原件"), original);
+    }
+}
+
+/// 清除只写身份集合，不再写时间边界；两个键都在的文件只认身份集合。
+#[test]
+fn clear_writes_identities_only_and_ignores_a_time_boundary_beside_them() {
     let dir = tempfile::tempdir().expect("临时目录");
     let pending = dir.path().join(PENDING_MATCHES_FILE);
-    let original = r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":"unknown"}"#;
-    std::fs::write(&pending, original).expect("损坏边界");
+    let deleted = record("deleted", "GT_ARENA", None, 200);
     let service = open(dir.path());
-    assert!(
-        service
-            .on_match(&record("old-log", "GT_ARENA", None, 1), true)
-            .queued
+    assert!(service.on_match(&deleted, true).appended);
+    assert!(service.clear(300, "2026-10-27T00:04:00.000Z", "test").ok);
+    drop(service);
+    let mut written: Value =
+        serde_json::from_str(&std::fs::read_to_string(&pending).expect("清除后的 pending"))
+            .expect("JSON");
+    assert_eq!(written.get("catchupClearedThrough"), None, "{written}");
+    assert_eq!(
+        written["catchupClearedMatches"].get("legacyThrough"),
+        Some(&Value::Null),
+        "{written}"
     );
-    assert_eq!(service.retry_pending_matches().appended, 0);
-    assert!(service.snapshot().matches.is_empty());
-    assert_eq!(lock(&service.queue).pending[0].attempts, 0);
-    assert!(service.flush().is_err());
-    assert_eq!(std::fs::read_to_string(pending).expect("原件"), original);
+    written["catchupClearedThrough"] = json!(1_000);
+    std::fs::write(&pending, written.to_string()).expect("补上时间边界");
+    let reopened = open(dir.path());
+    assert!(
+        !reopened.on_match(&deleted, true).appended,
+        "身份集合照常生效"
+    );
+    assert!(
+        reopened
+            .on_match(&record("unseen", "GT_ARENA", None, 250), true)
+            .appended,
+        "时间边界不挡没见过的对局"
+    );
 }
 
 #[test]
@@ -524,39 +564,12 @@ fn clear_identity_matches_keyless_records_by_exact_key_only() {
 }
 
 #[test]
-fn clear_identity_migration_retains_only_the_preexisting_legacy_time_floor() {
-    let dir = tempfile::tempdir().expect("临时目录");
-    std::fs::write(
-        dir.path().join(PENDING_MATCHES_FILE),
-        r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":100}"#,
-    )
-    .expect("旧时间边界");
-    let service = open(dir.path());
-    let deleted = record("migration", "GT_ARENA", None, 200);
-    assert!(service.on_match(&deleted, true).appended);
-    assert!(service.clear(300, "2026-10-27T00:04:00.000Z", "test").ok);
-    drop(service);
-    let reopened = open(dir.path());
-    assert!(
-        !reopened
-            .on_match(&record("legacy-unknown", "GT_ARENA", None, 100), true)
-            .appended
-    );
-    assert!(!reopened.on_match(&deleted, true).appended);
-    assert!(
-        reopened
-            .on_match(&record("unseen", "GT_ARENA", None, 150), true)
-            .appended,
-        "新清除不能继续扩大迁移来的旧时间限制"
-    );
-}
-
-#[test]
 fn clear_identity_malformed_metadata_is_preserved_and_blocks_unsafe_catchup() {
     for metadata in [
         json!(null),
         json!({"v":2,"legacyThrough":null,"matches":{}}),
         json!({"v":1,"legacyThrough":-1,"matches":{}}),
+        json!({"v":1,"legacyThrough":100,"matches":{}}),
         json!({"v":1,"legacyThrough":null,"matches":{"legacy":[{"key":"legacy:broken"}]}}),
     ] {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -586,11 +599,16 @@ fn unresolved_clear_rollback_does_not_accept_the_uncommitted_catchup_boundary() 
     let dir = tempfile::tempdir().expect("临时目录");
     let pending = dir.path().join(PENDING_MATCHES_FILE);
     let restore = dir.path().join("pending-matches.json.clear-restore-1");
-    std::fs::write(
-        &pending,
-        r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":1000}"#,
-    )
-    .expect("清除中的新边界");
+    let cleared = |rows: &[&Value]| {
+        let mut boundary = crate::matches::CatchupClearBoundary::new();
+        for row in rows {
+            boundary.remember(&sanitize_match_record(row).expect("完整记录"));
+        }
+        json!({"v":1,"pending":[],"failed":[],"catchupClearedMatches":boundary}).to_string()
+    };
+    let row = record("rollback-catchup", "GT_ARENA", None, 200);
+    let older = record("older", "GT_ARENA", None, 100);
+    std::fs::write(&pending, cleared(&[&older, &row])).expect("清除中的新边界");
     std::fs::create_dir(&restore).expect("回滚副本暂不可读");
     std::fs::write(
         dir.path().join("matches.clear-journal.json"),
@@ -601,7 +619,6 @@ fn unresolved_clear_rollback_does_not_accept_the_uncommitted_catchup_boundary() 
     )
     .expect("未提交事务");
     let service = open(dir.path());
-    let row = record("rollback-catchup", "GT_ARENA", None, 200);
     let landed = service.on_match(&row, true);
     assert!(
         landed.queued && !landed.appended,
@@ -610,19 +627,11 @@ fn unresolved_clear_rollback_does_not_accept_the_uncommitted_catchup_boundary() 
     assert!(service.flush().is_err(), "不能覆盖待还原文件");
     drop(service);
     std::fs::remove_dir(&restore).expect("解除回滚故障");
-    std::fs::write(
-        &restore,
-        r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":100}"#,
-    )
-    .expect("旧代次副本恢复可读");
+    std::fs::write(&restore, cleared(&[&older])).expect("旧代次副本恢复可读");
     let reopened = open(dir.path());
     assert!(
         reopened.on_match(&row, true).appended,
         "重启恢复旧边界后应允许该局"
     );
-    assert!(
-        !reopened
-            .on_match(&record("older", "GT_ARENA", None, 100), true)
-            .appended
-    );
+    assert!(!reopened.on_match(&older, true).appended);
 }

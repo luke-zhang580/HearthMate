@@ -24,13 +24,8 @@ use std::sync::{Arc, Mutex};
 
 /// 重判对手原型前自动写的标准备份包，目录名后缀（「从备份恢复」认得出；按手动备份对待，不自动删）。
 const REJUDGE_BACKUP_SUFFIX: &str = "-pre-archetype-rejudge";
-/// 重判前备份的文件：战绩快照、WAL、归档、待重投队列。
-const REJUDGE_BACKUP_FILES: [&str; 4] = [
-    "matches.json",
-    "matches.json.wal",
-    "matches.archive.jsonl",
-    "pending-matches.json",
-];
+/// 重判前备份的文件：战绩存储的全部文件（快照、WAL、归档、待重投队列）。
+const REJUDGE_BACKUP_FILES: &[&str] = &crate::fs::backup::MATCH_STORE_FILES;
 
 #[derive(Debug, Default)]
 struct PendingQueue {
@@ -741,7 +736,7 @@ impl MatchService {
             &[],
             |staging| {
                 let _store = lock(&self.store);
-                bk::backup_copy_user_data_files(&REJUDGE_BACKUP_FILES, &self.user_data, staging)
+                bk::backup_copy_user_data_files(REJUDGE_BACKUP_FILES, &self.user_data, staging)
             },
         )?;
         let done = self.with_store(|m| m.rejudge_opp_archetypes(&rejudge, false))?;
@@ -784,7 +779,7 @@ impl MatchService {
     pub fn copy_backup_group(&self, dest: &Path) -> Result<Vec<String>, crate::fs::FsError> {
         use crate::fs::{backup, FsError};
         use std::io::Read;
-        const ARCHIVE: &str = "matches.archive.jsonl";
+        const ARCHIVE: &str = backup::MATCH_STORE_ARCHIVE;
         let source = backup::backup_join(&self.user_data, ARCHIVE)?;
         let (mut copied, archive) = {
             let _transaction = lock(&self.transaction);
@@ -798,7 +793,7 @@ impl MatchService {
             }
             let _store = lock(&self.store);
             let copied = backup::backup_copy_user_data_files(
-                &["matches.json", "matches.json.wal", "pending-matches.json"],
+                &backup::MATCH_STORE_ACTIVE_FILES,
                 &self.user_data,
                 dest,
             )?;
@@ -850,7 +845,6 @@ impl MatchService {
         use super::clear::{ClearMatchesError, ClearMatchesResult};
         use crate::fs::backup as bk;
         let transaction = lock(&self.transaction);
-        let through = now.max(lock(&self.spill).catchup_cleared_through().unwrap_or(0));
         self.persist_queue();
         if let Some(error) = lock(&self.queue).spill_error.clone() {
             let mut result = ClearMatchesResult::failed(ClearMatchesError::Flush);
@@ -913,11 +907,10 @@ impl MatchService {
         let mut out = super::clear::run_clear_matches(&undo, || {
             self.with_store(|m| {
                 let result = m.clear_all_with(super::ClearOptions {
-                    catchup_cleared_through: Some(through),
                     catchup_cleared_matches: Some(&boundary),
                 });
                 if result.is_ok() {
-                    lock(&self.spill).set_clear_boundary(through, boundary);
+                    lock(&self.spill).set_clear_boundary(boundary);
                     self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
                     {
                         let mut queue = lock(&self.queue);
