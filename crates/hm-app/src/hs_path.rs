@@ -536,7 +536,11 @@ pub fn resolve_hs_logs_dir(
     if hs.is_empty() {
         return String::new();
     }
-    let candidate = format!("{}\\Logs", hs.trim_end_matches('\\'));
+    // 日志线程要真的去列这个目录：按本机路径拼，不用本模块其余部分的 `\` 语义
+    let candidate = std::path::Path::new(hs)
+        .join("Logs")
+        .to_string_lossy()
+        .into_owned();
     if exists(&candidate) {
         candidate
     } else {
@@ -994,6 +998,13 @@ G:/HearthstoneBeta\x00" as &[u8];
         );
         assert_eq!(
             resolve_hs_logs_dir(None, r"C:\HS", |p| p.ends_with("Logs")),
+            std::path::Path::new(r"C:\HS")
+                .join("Logs")
+                .to_string_lossy()
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            resolve_hs_logs_dir(None, r" C:\HS\ ", |p| p.ends_with("Logs")),
             r"C:\HS\Logs"
         );
         assert_eq!(resolve_hs_logs_dir(None, r"C:\HS", |_| false), "");

@@ -34,6 +34,7 @@
 
 use crate::engine::CheckpointGame;
 use crate::engine_host::{Ingested, LogInput};
+use crate::hs_path::{arena_session_anchor, find_newest_session_dir, mtime_ms, sibling_log};
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -89,36 +90,17 @@ pub const WATCHED_FILES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.l
 /// LoadingScreen 的场景切换行（`hm_core::log::loading` 只认这一种），追赶期留给观战兜底（IR-A-02-r1）。
 const SCENE_LINE_MARK: &str = "LoadingScreen.OnSceneLoaded()";
 
-/// 四个文件在 `LogWatcher::tails` 里的下标（顺序 = TS `initSession` 的建表顺序）。
+/// 四个文件在 [`WATCHED_FILES`]、`LogWatcher` 的 tail 与追赶槽里的下标（顺序 = TS `initSession` 的建表顺序）。
 const POWER: usize = 0;
 const LOADING: usize = 1;
 const DECKS: usize = 2;
 const ARENA: usize = 3;
-const TAIL_NAMES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.log", "Arena.log"];
-
-// 会话目录的枚举与挑选已搬到 `crate::hs_path`（WP-2C B7）；旧路径保留，调用方后续改调 hs_path。
-use crate::hs_path::find_newest_session_dir;
 
 /// 文件是否被截断（TS `logWatcher` 的同名判定）：当前长度 < 已读偏移。
 #[must_use]
 pub fn is_truncated(size: u64, offset: u64) -> bool {
     size < offset
 }
-
-/// 轮询节拍：炉石在跑时 400 ms，否则 1800 ms。
-#[must_use]
-pub fn poll_interval_ms(hs_running: bool) -> u64 {
-    if hs_running {
-        POLL_ACTIVE_MS
-    } else {
-        POLL_IDLE_MS
-    }
-}
-
-// 文件 mtime / 伴随日志 / Arena 会话锚已搬到 `crate::hs_path`（WP-2C W4 / P4-3）；`mtime_ms` 与
-// `arena_session_anchor` 在这里重导出，旧路径照旧可用。
-use crate::hs_path::sibling_log;
-pub use crate::hs_path::{arena_session_anchor, mtime_ms};
 
 /* ─────────────────────────────── Tail ─────────────────────────────── */
 
@@ -448,9 +430,8 @@ pub fn truncation_resets(truncated: [bool; 4]) -> crate::engine::TruncationReset
 /* ─────────────────────────── 追赶槽 ─────────────────────────── */
 
 /// 一个文件的冷启动追赶状态（TS `CatchupSlot`）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct Slot {
-    name: &'static str,
     pending: bool,
     failures: u32,
     first_failure_at: i64,
@@ -459,17 +440,6 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(name: &'static str) -> Self {
-        Slot {
-            name,
-            pending: false,
-            failures: 0,
-            first_failure_at: 0,
-            last_error: None,
-            degraded: false,
-        }
-    }
-
     fn reset(&mut self) {
         self.pending = true;
         self.failures = 0;
@@ -599,8 +569,10 @@ impl SaveLog {
 pub struct LogWatcher {
     logs_dir: Option<PathBuf>,
     session_dir: Option<PathBuf>,
-    tails: Vec<TailState>,
-    slots: Vec<Slot>,
+    /// 当前会话的四个 tail，下标同 [`WATCHED_FILES`]；没有会话时为 `None`。
+    tails: Option<[TailState; 4]>,
+    /// 四个文件的冷启动追赶槽，下标同 [`WATCHED_FILES`]。
+    slots: [Slot; 4],
     /// 追赶期先读进来、等和 Power 行交错发出的 Decks 行。
     pending_decks: Vec<String>,
     pending_decks_anchor: i64,
@@ -648,8 +620,8 @@ impl LogWatcher {
         LogWatcher {
             logs_dir: None,
             session_dir: None,
-            tails: Vec::new(),
-            slots: TAIL_NAMES.iter().map(|n| Slot::new(n)).collect(),
+            tails: None,
+            slots: Default::default(),
             pending_decks: Vec::new(),
             pending_decks_anchor: 0,
             pending_scenes: Vec::new(),
@@ -685,7 +657,7 @@ impl LogWatcher {
         }
         // P2-14：增量读正在失败时 grew 恒 false，按原逻辑会降到 IDLE 轮询——
         // 表现得像「炉石没在跑」。读失败期间保持高频，恢复后第一时间跟上。
-        if self.tails.iter().any(|t| t.failures > 0) {
+        if self.tails.iter().flatten().any(|t| t.failures > 0) {
             return POLL_ACTIVE_MS;
         }
         if self.last_growth_at > 0 && now - self.last_growth_at >= IDLE_AFTER_MS {
@@ -704,18 +676,17 @@ impl LogWatcher {
     #[must_use]
     pub fn ingest_error(&self) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
-        for s in &self.slots {
+        for (name, s) in WATCHED_FILES.iter().zip(&self.slots) {
             if s.degraded {
                 let e = s.last_error.as_deref().unwrap_or("read failed");
-                parts.push(format!("{}: {e} ×{}, catchup skipped", s.name, s.failures));
+                parts.push(format!("{name}: {e} ×{}, catchup skipped", s.failures));
             }
         }
-        for (i, t) in self.tails.iter().enumerate() {
+        for (name, t) in WATCHED_FILES.iter().zip(self.tails.iter().flatten()) {
             if t.failures >= INCREMENTAL_READ_ALERT_FAILURES {
                 let e = t.last_error.as_deref().unwrap_or("read failed");
                 parts.push(format!(
-                    "{}: {e} ×{}, incremental read failing",
-                    TAIL_NAMES.get(i).copied().unwrap_or("?"),
+                    "{name}: {e} ×{}, incremental read failing",
                     t.failures
                 ));
             }
@@ -729,22 +700,22 @@ impl LogWatcher {
     pub fn ingest_issues(&self) -> Vec<hm_core::types::IngestIssue> {
         use hm_core::types::{IngestIssue, IngestIssueKind};
         let mut out = Vec::new();
-        for s in &self.slots {
+        for (name, s) in WATCHED_FILES.iter().zip(&self.slots) {
             if s.degraded {
                 out.push(IngestIssue {
                     kind: IngestIssueKind::CatchupSkipped,
                     n: i64::from(s.failures),
-                    file: Some(s.name.to_string()),
+                    file: Some((*name).to_string()),
                     detail: s.last_error.clone(),
                 });
             }
         }
-        for (i, t) in self.tails.iter().enumerate() {
+        for (name, t) in WATCHED_FILES.iter().zip(self.tails.iter().flatten()) {
             if t.failures >= INCREMENTAL_READ_ALERT_FAILURES {
                 out.push(IngestIssue {
                     kind: IngestIssueKind::ReadFailing,
                     n: i64::from(t.failures),
-                    file: TAIL_NAMES.get(i).map(|n| (*n).to_string()),
+                    file: Some((*name).to_string()),
                     detail: t.last_error.clone(),
                 });
             }
@@ -780,8 +751,14 @@ impl LogWatcher {
         crate::bus::broadcast(app);
     }
 
+    /// 当前会话里下标为 `idx`（同 [`WATCHED_FILES`]）的 tail；只在建立会话之后调用。
     fn tail(&mut self, idx: usize) -> &mut TailState {
-        &mut self.tails[idx]
+        &mut self.tails.as_mut().expect("会话已建立")[idx]
+    }
+
+    /// 当前会话的 Power.log tail；没有会话时为 `None`。
+    fn power_tail(&self) -> Option<&TailState> {
+        self.tails.as_ref().map(|tails| &tails[POWER])
     }
 
     /// 投一次日志动作，返回是否需要广播；投递结果记进断点账（WCH-04）。
@@ -817,7 +794,7 @@ impl LogWatcher {
         if self.session_dir.take().is_none() {
             return;
         }
-        self.tails.clear();
+        self.tails = None;
         for s in &mut self.slots {
             s.pending = false;
         }
@@ -830,10 +807,7 @@ impl LogWatcher {
     fn init_session<R: Runtime>(&mut self, app: &AppHandle<R>, dir: &Path) {
         tracing::info!("[watcher] 切换会话目录：{}", dir.display());
         self.session_dir = Some(dir.to_path_buf());
-        self.tails = WATCHED_FILES
-            .iter()
-            .map(|n| TailState::new(dir.join(n)))
-            .collect();
+        self.tails = Some(WATCHED_FILES.map(|n| TailState::new(dir.join(n))));
         // 上一会话的追赶必须先作废，否则旧 fd 的分块还会往新会话里喷行
         self.cancel_catchup(app);
         for s in &mut self.slots {
@@ -910,20 +884,26 @@ impl LogWatcher {
 
     /// 增量读（TS `tickInner` 的后半段）。
     fn incremental<R: Runtime>(&mut self, app: &AppHandle<R>) {
-        if self.tails.len() < 4 {
-            return;
-        }
         let was_ended = self.game.ended;
-        let decks_fresh = self.tail(DECKS).read_new();
-        let loading_fresh = self.tail(LOADING).read_new();
-        let arena_lines = self.tail(ARENA).read_new();
-        let power_fresh = self.tail(POWER).read_new();
+        let Some(tails) = self.tails.as_mut() else {
+            return;
+        };
+        let decks_fresh = tails[DECKS].read_new();
+        let loading_fresh = tails[LOADING].read_new();
+        let arena_lines = tails[ARENA].read_new();
+        let power_fresh = tails[POWER].read_new();
         let resets = truncation_resets([
-            self.tails[POWER].truncated,
-            self.tails[LOADING].truncated,
-            self.tails[DECKS].truncated,
-            self.tails[ARENA].truncated,
+            tails[POWER].truncated,
+            tails[LOADING].truncated,
+            tails[DECKS].truncated,
+            tails[ARENA].truncated,
         ]);
+        // 归并只在「同一拍都读成功」时成立；有文件读失败就先暂存其余两路
+        let any_failed = [POWER, LOADING, DECKS]
+            .iter()
+            .any(|&i| tails[i].read_failed);
+        let grew = tails.iter().any(TailState::grew);
+        let [pa, la, da] = [POWER, LOADING, DECKS].map(|i| tails[i].anchor_ms);
         let truncated = resets.any();
         if resets.power {
             // 重开的 Power.log 从头读：旧内容的断点、未投递记账与存储确认一并作废
@@ -934,18 +914,13 @@ impl LogWatcher {
             self.verified_store_key = None;
         }
         let now = crate::logging::now_ms();
-        // B1-15：归并只在「同一拍都读成功」时成立；有文件读失败就先暂存其余两路
-        let any_failed = [POWER, LOADING, DECKS]
-            .iter()
-            .any(|&i| self.tails[i].read_failed);
         let [power_lines, loading_lines, decks_lines] = self.held.take_or_hold(
             any_failed,
             now,
             [power_fresh, loading_fresh, decks_fresh],
             [resets.power, resets.loading, resets.decks],
         );
-        let pa = self.tails[POWER].anchor_ms;
-        if self.tails.iter().any(TailState::grew) {
+        if grew {
             self.last_growth_at = crate::logging::now_ms();
         }
         let watcher_error = self.ingest_error();
@@ -959,11 +934,7 @@ impl LogWatcher {
                 loading: &loading_lines,
                 decks: &decks_lines,
             },
-            [
-                pa,
-                self.tails[LOADING].anchor_ms,
-                self.tails[DECKS].anchor_ms,
-            ],
+            [pa, la, da],
         );
         if batches.is_empty() && arena_lines.is_empty() && !truncated {
             // 无新行：仅在 `hs.logIngestError` 变化时才广播（IR-D-01：与上次交给驱动方的值比，
@@ -1021,7 +992,7 @@ impl LogWatcher {
             match self.read_whole(DECKS) {
                 Ok(lines) => {
                     self.pending_decks = lines;
-                    self.pending_decks_anchor = self.tails[DECKS].anchor_ms;
+                    self.pending_decks_anchor = self.tail(DECKS).anchor_ms;
                     self.slots[DECKS].pending = false;
                 }
                 Err(e) => {
@@ -1045,7 +1016,7 @@ impl LogWatcher {
                         .into_iter()
                         .filter(|l| l.contains(SCENE_LINE_MARK))
                         .collect();
-                    self.pending_scenes_anchor = self.tails[LOADING].anchor_ms;
+                    self.pending_scenes_anchor = self.tail(LOADING).anchor_ms;
                     self.slots[LOADING].pending = false;
                 }
                 Err(e) => {
@@ -1090,7 +1061,7 @@ impl LogWatcher {
 
     /// 整读一个小文件（TS `readCatchupWholeFile`）：超 8 MiB 只取尾部。
     fn read_whole(&mut self, idx: usize) -> Result<Vec<String>, CatchupError> {
-        let path = self.tails[idx].path.clone();
+        let path = self.tail(idx).path.clone();
         let meta = match std::fs::metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1099,7 +1070,7 @@ impl LogWatcher {
             }
             Err(e) => return Err(CatchupError::Read(e)),
         };
-        self.tails[idx].anchor_ms = mtime_ms(&meta);
+        self.tail(idx).anchor_ms = mtime_ms(&meta);
         let size = meta.len();
         let mut file = File::open(&path).map_err(CatchupError::Read)?;
         let hinted = tail::whole_catchup_start(size, MAX_WHOLE_CATCHUP_BYTES);
@@ -1122,7 +1093,7 @@ impl LogWatcher {
 
     /// TS `catchupPowerLog`：定位回放起点，再分块回放。
     async fn catchup_power<R: Runtime>(&mut self, app: &AppHandle<R>) -> Result<(), CatchupError> {
-        let path = self.tails[POWER].path.clone();
+        let path = self.tail(POWER).path.clone();
         let meta = match std::fs::metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1133,7 +1104,7 @@ impl LogWatcher {
         };
         let size = meta.len();
         let power_anchor = mtime_ms(&meta);
-        self.tails[POWER].anchor_ms = power_anchor;
+        self.tail(POWER).anchor_ms = power_anchor;
         let mut file = File::open(&path).map_err(CatchupError::Read)?;
         let mut cancellation =
             SessionCancellation::new(self.logs_dir.clone(), self.session_dir.clone());
@@ -1351,7 +1322,7 @@ impl LogWatcher {
         power_anchor: i64,
         scene_boundary: Option<&str>,
     ) -> Result<u64, CatchupError> {
-        // IR2-H-07：盘上已有片段的旧局追赶时不开流式压缩（目录列一次，引擎锁外）
+        // 盘上已有片段的旧局追赶时不开流式压缩（目录在日志线程上列一次，引擎线程不做 IO）
         if let Some(ctx) = app.try_state::<AppContext>() {
             let stems = hm_data::matches::snippet::existing_snippet_stems(
                 &hm_data::matches::snippet::snippet_dir(&ctx.stores().paths().user_data),
@@ -1479,7 +1450,7 @@ impl LogWatcher {
     fn finish_catchup<R: Runtime>(&mut self, app: &AppHandle<R>) {
         tracing::info!(
             "[watcher] 追赶收口，Power.log 续读偏移 {}",
-            self.tails.get(POWER).map_or(0, TailState::offset)
+            self.power_tail().map_or(0, TailState::offset)
         );
         self.slots[POWER].pending = false;
         let guard = std::mem::replace(&mut self.spectate_guard, false);
@@ -1586,7 +1557,7 @@ impl LogWatcher {
         !self.catchup_pending()
             && !self.undelivered
             && !self.slots[POWER].degraded
-            && !self.tails.get(POWER).is_some_and(TailState::read_failed)
+            && !self.power_tail().is_some_and(TailState::read_failed)
             && !self.held.is_holding()
     }
 
@@ -1594,7 +1565,7 @@ impl LogWatcher {
     fn unsaved_boundary(&self) -> Option<u64> {
         self.replay_floor?;
         self.session_dir.as_ref()?;
-        let consumed = self.tails.get(POWER)?.splitter.line_boundary();
+        let consumed = self.power_tail()?.splitter.line_boundary();
         let current = self.checkpoint.as_ref().is_some_and(|p| {
             p.consumed == consumed && (!self.game.ended || p.replay_start == consumed)
         });
@@ -1670,7 +1641,7 @@ impl LogWatcher {
         let (Some(floor), Some(session), Some(power)) = (
             self.replay_floor,
             self.session_dir.as_deref(),
-            self.tails.get(POWER),
+            self.power_tail(),
         ) else {
             return Err(std::io::Error::other("no Power.log session"));
         };
@@ -2228,11 +2199,9 @@ pub fn resolve_logs_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     }
     let ctx = app.try_state::<AppContext>()?;
     let install = ctx.with(|c| c.hs_install_dir.clone());
-    if install.trim().is_empty() {
-        return None;
-    }
-    let p = Path::new(install.trim()).join("Logs");
-    p.is_dir().then_some(p)
+    // 会话目录由本线程定位：这里只要安装目录下的 `Logs` 根，不传已定位的会话目录
+    let logs = crate::hs_path::resolve_hs_logs_dir(None, &install, |p| Path::new(p).is_dir());
+    (!logs.is_empty()).then(|| PathBuf::from(logs))
 }
 
 /* ─────────────────────── --replay（开发自检） ─────────────────────── */
@@ -2407,8 +2376,7 @@ fn run_log_watcher(
 #[cfg(test)]
 mod tests {
     use super::{
-        error_label, find_newest_session_dir, is_truncated, poll_interval_ms, LogWatcher,
-        TailState, WATCHED_FILES,
+        error_label, find_newest_session_dir, is_truncated, LogWatcher, TailState, WATCHED_FILES,
     };
     use crate::hs_path::newest_session_dir;
     use std::io::Write as _;
@@ -2593,8 +2561,6 @@ mod tests {
 
     #[test]
     fn poll_cadence_follows_hs_process_and_growth() {
-        assert_eq!(poll_interval_ms(true), 400);
-        assert_eq!(poll_interval_ms(false), 1800);
         let mut w = LogWatcher::new();
         // 从未增长过 → 高频
         assert_eq!(w.poll_interval_ms(true, 10_000), 400);
@@ -2622,10 +2588,10 @@ mod tests {
         assert!(text.contains("Power.log"), "{text}");
         assert!(text.contains("catchup skipped"), "{text}");
         // 增量读连续失败也要出现
-        let mut t = TailState::new(dir.path().join("Power.log"));
-        t.failures = 3;
-        t.last_error = Some("os error 5".to_string());
-        w.tails = vec![t];
+        let mut tails = WATCHED_FILES.map(|n| TailState::new(dir.path().join(n)));
+        tails[super::POWER].failures = 3;
+        tails[super::POWER].last_error = Some("os error 5".to_string());
+        w.tails = Some(tails);
         let text = w.ingest_error().expect("有文案");
         assert!(text.contains("incremental read failing"), "{text}");
         assert!(text.contains("; "), "两段用分号连接：{text}");
@@ -2644,7 +2610,7 @@ mod tests {
 
     #[test]
     fn catchup_slot_budget_degrades_after_five_failures() {
-        let mut s = super::Slot::new("Power.log");
+        let mut s = super::Slot::default();
         s.reset();
         for i in 1..5 {
             assert!(
@@ -2664,7 +2630,7 @@ mod tests {
         );
         assert!(s.degraded && !s.pending);
         // 时间预算：一次失败但超过 8 s 也降级
-        let mut s2 = super::Slot::new("Decks.log");
+        let mut s2 = super::Slot::default();
         s2.reset();
         assert!(!s2.note_failure(
             super::CatchupError::Read(std::io::Error::other("boom")),
@@ -2685,13 +2651,10 @@ mod tests {
             std::fs::write(s1.join(name), "D 10:00:00.0 header\n").expect("写夹具");
         }
         let mut w = LogWatcher::new();
-        w.tails = WATCHED_FILES
-            .iter()
-            .map(|n| TailState::new(s1.join(n)))
-            .collect();
+        w.tails = Some(WATCHED_FILES.map(|n| TailState::new(s1.join(n))));
         let lines = w.read_whole(super::DECKS).expect("整读");
         assert_eq!(lines, vec!["D 10:00:00.0 header"]);
-        assert_eq!(w.tails[super::DECKS].offset(), 20);
+        assert_eq!(w.tail(super::DECKS).offset(), 20);
     }
 
     /// 第 `fail_on` 次（从 0 数）起读就报错的读者（模拟追赶中途被杀软锁文件 / 句柄失效）。

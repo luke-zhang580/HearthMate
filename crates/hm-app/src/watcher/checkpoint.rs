@@ -413,13 +413,15 @@ mod tests {
             .unwrap();
     }
 
-    /// 只跟 `Power.log` 的 watcher：追赶已收口、已从头读过一遍（这些行没有交给引擎）。
+    /// 只读 `Power.log` 的 watcher：追赶已收口、已从头读过一遍（这些行没有交给引擎）。
     fn power_watcher(session: &Path, log: &Path) -> LogWatcher {
         let mut watcher = LogWatcher::new();
         watcher.session_dir = Some(session.to_owned());
         watcher.replay_floor = Some(0);
-        watcher.tails = vec![TailState::new(log.to_owned())];
-        watcher.tails[POWER].read_new();
+        let mut tails = WATCHED_FILES.map(|n| TailState::new(session.join(n)));
+        tails[POWER] = TailState::new(log.to_owned());
+        watcher.tails = Some(tails);
+        watcher.tail(POWER).read_new();
         watcher
     }
 
@@ -575,7 +577,7 @@ mod tests {
         assert_eq!(completed.replay_start, completed.consumed);
         let original = std::fs::read(&cache).unwrap();
         append(&log, &game("11:00:00.0000000"));
-        watcher.tails[POWER].read_new();
+        watcher.tail(POWER).read_new();
         watcher.logs_dir = Some(dir.path().to_owned());
         std::fs::create_dir(dir.path().join("Hearthstone_2026_11_03_23_00_00")).unwrap();
         save_now(&mut watcher, app.handle(), true);
@@ -695,7 +697,7 @@ mod tests {
         assert!(persister.flush(Duration::from_secs(5)));
         assert!(stores.lost_matches_vm().is_none(), "内存帧里没有战绩");
         append(&log, &game("11:00:00.0000000"));
-        watcher.tails[POWER].read_new();
+        watcher.tail(POWER).read_new();
         save_now(&mut watcher, app.handle(), true);
         let advanced = std::fs::read(&cache).unwrap();
         assert_ne!(
@@ -718,7 +720,7 @@ mod tests {
         assert!(stores.lost_matches_vm().is_some());
         for at in ["12:00:00.0000000", "13:00:00.0000000"] {
             append(&log, &game(at));
-            watcher.tails[POWER].read_new();
+            watcher.tail(POWER).read_new();
             save_now(&mut watcher, app.handle(), true);
             assert_eq!(
                 std::fs::read(&cache).unwrap(),
@@ -749,11 +751,11 @@ mod tests {
         // 换会话 / Power.log 截断时重新记账
         watcher.undelivered = false;
         append(&log, &game("11:00:00.0000000"));
-        watcher.tails[POWER].read_new();
+        watcher.tail(POWER).read_new();
         watcher.save_on_exit(app.handle());
         let saved = std::fs::read(&cache).expect("退出时引擎还在：最后保存一次");
         append(&log, &game("12:00:00.0000000"));
-        watcher.tails[POWER].read_new();
+        watcher.tail(POWER).read_new();
         assert!(ctx.engine().stop(Duration::from_secs(5)).is_some());
         assert!(ctx.engine().is_stopped());
         watcher.save_on_exit(app.handle());
@@ -800,10 +802,7 @@ mod tests {
         let mut watcher = LogWatcher::new();
         watcher.session_dir = Some(session.clone());
         watcher.replay_floor = Some(0);
-        watcher.tails = WATCHED_FILES
-            .iter()
-            .map(|n| TailState::new(session.join(n)))
-            .collect();
+        watcher.tails = Some(WATCHED_FILES.map(|n| TailState::new(session.join(n))));
         let cache = ctx.paths().user_data.join(FILE_NAME);
         let persister = DrainPersister::spawn(|_| false, |_| {}, |_| {}).unwrap();
         let release = blocking_job(&persister);
@@ -835,9 +834,18 @@ mod tests {
             &log,
             "D 21:42:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY\n",
         );
-        watcher.checkpoint_attempt_at = 0;
-        watcher.incremental(app.handle());
-        let later = watcher.checkpoint.clone().unwrap();
+        // 读到新行那一拍刚把产出交给持久化队列，屏障没过时保存会推迟：排空后再来一拍，最多等 5 秒
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let later = loop {
+            let _ = persister.flush(Duration::from_secs(1));
+            watcher.checkpoint_retry_at = 0;
+            watcher.checkpoint_attempt_at = 0;
+            watcher.incremental(app.handle());
+            let later = watcher.checkpoint.clone().unwrap();
+            if later.consumed > saved.consumed || std::time::Instant::now() >= deadline {
+                break later;
+            }
+        };
         assert!(later.consumed > saved.consumed);
         assert_eq!(
             later.replay_start, later.consumed,
