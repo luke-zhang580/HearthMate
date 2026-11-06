@@ -1234,7 +1234,7 @@ impl Smoke {
  const panel=document.querySelector('.skin-preview-panel'),preview=document.getElementById('skin-preview');
  const alpha=()=>Number(panel.style.getPropertyValue('--panel-alpha'));
  const font=()=>parseFloat(getComputedStyle(panel).fontSize);
- check('linked preview uses the overlay palette and readable sample cards',panel.dataset.tileTone==='dark'&&document.documentElement.dataset.base==='light'&&panel.textContent.includes('寒冰箭')&&panel.textContent.includes('样本较少')&&preview.textContent.includes('牌桌示意'),{tone:panel.dataset.tileTone,text:panel.textContent});
+ check('linked preview uses the overlay palette and readable sample cards',panel.dataset.tileTone==='dark'&&document.documentElement.dataset.base==='light'&&panel.textContent.includes('寒冰箭')&&panel.textContent.includes('已识别卡组')&&preview.textContent.includes('牌桌示意'),{tone:panel.dataset.tileTone,text:panel.textContent});
  const savedAlpha=alpha();n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
  input('set-opacity','0.4');await flush();
  check('opacity follows the slider before commit',alpha()===0.4,{alpha:alpha()});

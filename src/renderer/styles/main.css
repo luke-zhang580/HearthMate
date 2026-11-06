@@ -601,16 +601,11 @@ select:focus {
   cursor: default;
 }
 
-/* 留牌统计（F1-02，WP-4B）：分出胜负的局数不到样本下限的行，卡名后跟 ○「样本不足」（形状通道，§3.8），数值不变灰。 */
+/* 留牌统计（F1-02，WP-4B）：卡名列过长省略 */
 .mulligan-stats-table td:first-child {
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mulligan-low-sample {
-  font: 400 var(--hm-fs-11)/1 var(--hm-font);
-  color: var(--hm-text-3);
   white-space: nowrap;
 }
 
@@ -2634,9 +2629,7 @@ tr.match-detail-row td {
 .skin-preview-row.drawn .skin-preview-name { text-decoration: line-through; }
 .skin-preview-states { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: max(var(--hm-fs-11), calc(var(--hm-fs-11) * var(--preview-font-scale, 1))); }
 .skin-preview-ready { color: var(--hm-ok); }
-.skin-preview-warning { color: var(--hm-warn); }
 .skin-preview-ready::before { content: '✓ '; }
-.skin-preview-warning::before { content: '△ '; }
 .skin-preview-halo { text-shadow: 0 1px 2px rgb(var(--hm-surface-rgb) / .9); }
 .skin-preview-caption { margin: 0; padding: 10px 12px; color: var(--hm-text-2); font: 400 var(--hm-fs-12)/1.5 var(--hm-font); }
 

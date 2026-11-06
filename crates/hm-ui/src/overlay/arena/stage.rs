@@ -46,10 +46,8 @@ pub(super) struct StatCell {
 /// 格头行（`.arena-draft-card-head`，§6.12 / D1-13）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct CardHead {
-    /// 左「样本 2.4k」；本张没有样本量时为空串（节点照留，三格行高一致）
+    /// 「样本 2.4k」；本张没有样本量时为空串（节点照留，三格行高一致）
     pub sample: String,
-    /// 右「○ 入组样本少」的文字；不是低样本时缺省
-    pub low: Option<String>,
 }
 
 /// 一张父卡（`.arena-draft-card-widget`）。
@@ -135,7 +133,6 @@ fn widget(tr: Tr, lang: &str, w: &ArenaDraftWidgetVM, with_head: bool) -> Widget
                 .as_ref()
                 .map(|s| text(tr, lang, s))
                 .unwrap_or_default(),
-            low: w.low_data.then(|| tr.get("arena.lowDeckSample")),
         }),
         stats: w.stats.iter().map(|s| stat_cell(tr, lang, s)).collect(),
         package: w
@@ -257,19 +254,10 @@ fn widget_view(w: Widget) -> impl IntoView {
     let title = tip.clone();
     let badge = badge.map(|b| view! { <div class="arena-draft-card-badge">{b}<span class="shape good" aria-hidden="true"></span></div> });
     let head = head.map(|h| {
-        let low = h.low.map(|t| {
-            view! {
-                <span class="low">
-                    <span class="shape sample pre" aria-hidden="true"></span>
-                    {t}
-                </span>
-            }
-        });
         view! {
             <div class="arena-draft-card-head">
                 // 没有样本量时不留空文本节点（审计 C-49：TS `span.sample` 无子节点）
                 <span class="sample">{sample_text(h.sample)}</span>
-                {low}
             </div>
         }
     });
@@ -461,7 +449,6 @@ mod tests {
 
     const ZH: &[(&str, &str)] = &[
         ("arena.offerRecommended", "推荐"),
-        ("arena.lowDeckSample", "入组样本少"),
         ("arena.packageCellLabel", "整组"),
         ("arena.offerDrawnImpactLabel", "抽到影响"),
         ("arena.offerDeckImpactLabel", "对套牌影响"),
@@ -627,8 +614,8 @@ mod tests {
         assert!(line.contains("可考虑替换"), "措辞必须是建议：{line}");
     }
 
-    /// overlayR7Dom IR2-F-17：低样本格的格头行右侧写「入组样本少」、整块挂低样本类；三格里有一格要头行就三格都出，
-    /// 没有样本量的那张左侧留空串。不出头行时一格都不出。
+    /// overlayR7Dom IR2-F-17：三格里有一格要头行就三格都出，没有样本量的那张留空串；低样本的格照常只写样本量、
+    /// 不挂标记或修饰类。不出头行时一格都不出。
     #[test]
     fn low_sample_head_rows() {
         let tr = tr_with(ZH);
@@ -654,15 +641,12 @@ mod tests {
             [
                 Some(CardHead {
                     sample: "样本 2.4k".to_owned(),
-                    low: None
                 }),
                 Some(CardHead {
                     sample: String::new(),
-                    low: None
                 }),
                 Some(CardHead {
                     sample: "样本 5.9k".to_owned(),
-                    low: Some("入组样本少".to_owned())
                 }),
             ]
         );

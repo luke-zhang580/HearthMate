@@ -2147,7 +2147,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 }
 
 /* ---- 舞台低样本（§4.2 / §6.12，D1-13）：数值不变灰、不降透明 ----
-   样本量与「○ 样本少」直接写进格子头行（舞台 pointer-events:none，tip 永远弹不出来）；
+   样本量直接写进格子头行（舞台 pointer-events:none，tip 永远弹不出来）；
    影响值带 ▲▼ 形状通道；舞台下方 .arena-draft-note 写统计模式与样本口径。 */
 .arena-draft-card-head,
 .mulligan-card-head {
@@ -2173,14 +2173,6 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 .mulligan-card-head:empty::before {
   content: '\00a0';
 }
-.arena-draft-card-head .low {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2em;
-  font-weight: 600;
-  color: var(--hm-sample-text);
-}
-.arena-draft-card-head .shape.pre::before,
 .mulligan-card-badge .shape.pre::before {
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
   width: auto;

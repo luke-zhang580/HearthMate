@@ -119,7 +119,6 @@ pub(super) fn SkinPreview() -> AnyView {
                         {sample("7", "skin.preview.flamestrike", "×0", true)}
                         <div class="skin-preview-states">
                             <span class="skin-preview-ready">{move || tr.get("skin.preview.ready")}</span>
-                            <span class="skin-preview-warning">{move || tr.get("skin.preview.lowSample")}</span>
                         </div>
                     </div>
                 </div>

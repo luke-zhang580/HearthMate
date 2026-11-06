@@ -1,8 +1,8 @@
 //! 留牌统计卡 `#matches-mulligan`（F1-02，M-06；对照 `src/renderer/src/appMatches/mulligan.ts` 的**摘要级**部分：
-//! `renderMulliganStats` / `renderSelected` / `renderGroupLine` / `renderGroupTable` / `lowSampleMark`）。
+//! `renderMulliganStats` / `renderSelected` / `renderGroupLine` / `renderGroupTable`）。
 //!
 //! 读 `MatchesCtx.summary.mulligan`（宿主全量口径，与其余汇总同一遍筛选）：按「卡组 × 对阵职业」选一组，逐张列
-//! 起手次数、留牌率、留下 / 换掉时胜率、与云端建议一致（没有数值的格子留空）；`reliable = false` 的行写「样本不足」。摘要没有
+//! 起手次数、留牌率、留下 / 换掉时胜率、与云端建议一致（没有数值的格子留空，样本少照常显示）。摘要没有
 //! `mulligan`（范围里没有带调度记录的对局）或摘要缺席时整卡隐藏。百分比读宿主的 `winRate` / `adviceRate` /
 //! `keepRate` / `keptWr` / `replacedWr`（r10 补缺，TS `pctOrNull`），前端只拼 `n%` 与 `a/b` 比值说明。
 //!
@@ -50,12 +50,7 @@ fn opp_label(tr: Tr, g: &MulliganGroupStat) -> String {
     }
 }
 
-/// `pctText`：宿主给了百分比（分母 > 0）写 `n%`，否则「—」（只剩组摘要行在用，表格单元见 [`pct_cell`]）。
-fn pct_text(rate: Option<i64>) -> String {
-    rate.map_or_else(|| "—".to_owned(), |rate| format!("{rate}%"))
-}
-
-/// 表格单元的百分比：宿主给了（分母 > 0）写 `n%`，否则留空。
+/// 百分比：宿主给了（分母 > 0）写 `n%`，否则留空。
 fn pct_cell(rate: Option<i64>) -> String {
     rate.map(|rate| format!("{rate}%")).unwrap_or_default()
 }
@@ -95,16 +90,23 @@ fn group_options(tr: Tr, m: &MulliganSummary) -> Vec<GroupOption> {
         .collect()
 }
 
-/// 组摘要行（`renderGroupLine`）：「n 局 · 胜率 x% · 与云端建议一致 y%（a/b 次决策）」。
+/// 组摘要行（`renderGroupLine`）：「n 局 · 胜率 x% · 与云端建议一致 y%（a/b 次决策）」；没有分出胜负（宿主不给胜率）时
+/// 只写「n 局」。
 fn group_line(tr: Tr, g: &MulliganGroupStat) -> String {
-    let (games, rate) = (g.games.to_string(), pct_text(g.win_rate));
-    let first = tr.fmt(
-        "matches.mulligan.groupLine",
-        &[("games", games.as_str()), ("rate", rate.as_str())],
-    );
+    let games = g.games.to_string();
+    let first = match g.win_rate {
+        Some(rate) => tr.fmt(
+            "matches.mulligan.groupLine",
+            &[
+                ("games", games.as_str()),
+                ("rate", pct_cell(Some(rate)).as_str()),
+            ],
+        ),
+        None => tr.fmt("matches.mulligan.groupGames", &[("games", games.as_str())]),
+    };
     let advice = if g.advice_n > 0 {
         let (rate, agree, n) = (
-            pct_text(g.advice_rate),
+            pct_cell(g.advice_rate),
             g.advice_agree.to_string(),
             g.advice_n.to_string(),
         );
@@ -127,7 +129,6 @@ fn group_line(tr: Tr, g: &MulliganGroupStat) -> String {
 struct CardRowModel {
     card_id: String,
     name: String,
-    reliable: bool,
     /// 起手次数 / 留牌率 / 留下时胜率 / 换掉时胜率 / 与建议一致：（文本, 悬停说明）
     nums: [(String, Option<String>); 5],
 }
@@ -143,7 +144,6 @@ fn card_row(c: &MulliganCardStat) -> CardRowModel {
     CardRowModel {
         card_id: c.card_id.clone(),
         name,
-        reliable: c.reliable,
         nums: [
             (c.offered.to_string(), None),
             (pct_cell(c.keep_rate), ratio(c.kept, c.offered)),
@@ -164,8 +164,6 @@ struct MulliganModel {
     /// 实际显示的组键（选中键不在数据里时是第一组）
     selected: String,
     line: String,
-    reliable: bool,
-    min_sample: i64,
     rows: Vec<CardRowModel>,
 }
 
@@ -175,25 +173,11 @@ fn mulligan_model(tr: Tr, m: &MulliganSummary, selected: &str) -> Option<Mulliga
         options: group_options(tr, m),
         selected: group_key(g),
         line: group_line(tr, g),
-        reliable: g.reliable,
-        min_sample: m.min_sample,
         rows: g.cards.iter().map(card_row).collect(),
     })
 }
 
-/// 「样本不足」标记：○ + 文字（形状通道，§3.8），悬停写样本下限。
-fn low_sample_mark(tr: Tr, min_sample: i64) -> impl IntoView {
-    let n = min_sample.to_string();
-    let tip = tr.fmt("matches.mulligan.lowSampleTip", &[("n", n.as_str())]);
-    view! {
-        <span class="shape pre sample mulligan-low-sample" data-tip=tip.clone() title=tip>
-            {tr.t("matches.mulligan.lowSample")}
-        </span>
-    }
-}
-
-fn row_view(tr: Tr, row: CardRowModel, min_sample: i64) -> impl IntoView {
-    let mark = (!row.reliable).then(|| view! { " " {low_sample_mark(tr, min_sample)} });
+fn row_view(row: CardRowModel) -> impl IntoView {
     // `setTip(nameTd, c.name || c.cardId)`：两者都空时不挂说明
     let name_tip = (!row.name.is_empty()).then(|| row.name.clone());
     let nums = row
@@ -212,7 +196,6 @@ fn row_view(tr: Tr, row: CardRowModel, min_sample: i64) -> impl IntoView {
         <tr data-card-id=row.card_id>
             <td data-tip=name_tip.clone() title=name_tip>
                 <span>{row.name}</span>
-                {mark}
             </td>
             {nums}
         </tr>
@@ -262,23 +245,12 @@ pub(crate) fn MulliganStatsCard() -> AnyView {
             })
         })
     };
-    let line = move || {
-        model.with(|m| {
-            m.as_ref().map(|m| {
-                let mark = (!m.reliable).then(|| view! { " " {low_sample_mark(tr, m.min_sample)} });
-                view! {
-                    <span>{m.line.clone()}</span>
-                    {mark}
-                }
-            })
-        })
-    };
+    let line = move || model.with(|m| m.as_ref().map(|m| view! { <span>{m.line.clone()}</span> }));
     let rows = move || {
         model.get().map(|m| {
-            let min = m.min_sample;
             m.rows
                 .into_iter()
-                .map(|r| row_view(tr, r, min))
+                .map(row_view)
                 .map(IntoAny::into_any)
                 .collect_view()
         })
@@ -403,6 +375,7 @@ mod tests {
     fn group_line_and_rows_match_ts_percentages() {
         let tr = tr_with(&[
             ("matches.mulligan.groupLine", "{games} 局 · 胜率 {rate}"),
+            ("matches.mulligan.groupGames", "{games} 局"),
             (
                 "matches.mulligan.adviceLine",
                 "与云端建议一致 {rate}（{agree}/{n} 次决策）",
@@ -423,9 +396,10 @@ mod tests {
             "8 局 · 胜率 63% · 与云端建议一致 67%（2/3 次决策）"
         );
         g.win_rate = None;
-        assert!(
-            group_line(tr, &g).starts_with("8 局 · 胜率 —"),
-            "宿主没给胜率（没有分出胜负）：写「—」"
+        assert_eq!(
+            group_line(tr, &g),
+            "8 局 · 与云端建议一致 67%（2/3 次决策）",
+            "宿主没给胜率（没有分出胜负）：只写局数"
         );
         let row = card_row(&MulliganCardStat {
             card_id: "CS2_029".to_owned(),

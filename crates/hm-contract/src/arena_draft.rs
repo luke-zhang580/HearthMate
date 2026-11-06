@@ -22,8 +22,8 @@
 //! - 舞台几何（1.4H × H、默认居中、拖拽落位 `overlayPosArena`）与格内字号（`overlayStageScale`）：归 `hm-ui::geometry`；
 //! - 舞台 / 列表面板整块显不显：`AppState.overlay` 的 `panels.arenaStage` / `solo.arena`（w4-host-overlay）；
 //! - 固定标签（列表标题 `overlay.arenaDraft`、礼包标记 `arena.offerPackage`、整组分提示 `arena.packageTip`、
-//!   重抽分节标题 `arena.redraftTitle` 与其提示 `arena.redraftTip`、推荐胶囊 `arena.offerRecommended`、
-//!   格头「入组样本少」`arena.lowDeckSample`）：不随数据变，渲染层直接取词。
+//!   重抽分节标题 `arena.redraftTitle` 与其提示 `arena.redraftTip`、推荐胶囊 `arena.offerRecommended`）：
+//!   不随数据变，渲染层直接取词。
 //!
 //! 只放纯类型（本 crate 的规矩见 `lib.rs` 模块头）。
 
@@ -111,7 +111,7 @@ arena_draft_contract! {
         pub card_id: String,
         /// 推荐：`.arena-offer-best` + 「推荐」胶囊
         pub recommended: bool,
-        /// 入组样本少：`.arena-offer-low-data`；有格头行时右侧写 `arena.lowDeckSample`（○ 形状在前）
+        /// 入组样本少（数据层判定；界面照常显示数值，不据此加标记）
         pub low_data: bool,
         /// 整块的悬停提示：名字 · 胜率口径 · 胜率 · 样本 · 打出胜率 · 高胜选率差 · 选后卡组 · 评分 · 卡组修正 · 同族 · 样本少说明 · 整组分
         pub tip: UiText,

@@ -419,7 +419,7 @@ struct TwoLineRow {
     pct: Option<(String, String)>,
     card_id: String,
     rarity: Option<String>,
-    /// 行级语义类（`arena-offer-best` / `arena-offer-low-data` / `arena-offer-package` / `arena-redraft-replace`）
+    /// 行级语义类（`arena-offer-best` / `arena-offer-package` / `arena-redraft-replace`）
     classes: Vec<&'static str>,
     /// 重抽参考行（`data-redraft-card="1"`）
     redraft: bool,
@@ -457,15 +457,11 @@ fn package_score_text(tr: Tr, p: &ArenaOfferCard) -> String {
 /// 三选一候选的一行（TS `mkArenaOfferPanel` 循环体）。
 fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
     let recommended = p.recommended.unwrap_or(false);
-    let low_data = p.low_data.unwrap_or(false);
     let package_card = p.is_package_card.unwrap_or(false);
     let name = display_name(&p.name, &p.card_id);
     let mut classes = Vec::new();
     if recommended {
         classes.push("arena-offer-best");
-    }
-    if low_data {
-        classes.push("arena-offer-low-data");
     }
     if package_card {
         classes.push("arena-offer-package");
@@ -476,13 +472,6 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
         line1.push(Line1::Badge {
             text: tr.t("arena.offerRecommended")(),
             tone: "ok",
-        });
-    }
-    // 低样本（§4.2）：○ +「样本少」，数值不变灰
-    if low_data {
-        line1.push(Line1::Badge {
-            text: tr.t("state.lowSample")(),
-            tone: "sample",
         });
     }
     // 协同取首个，其余折成 +N（U9）
@@ -598,9 +587,6 @@ fn offer_kv(tr: Tr, p: &ArenaOfferCard) -> Vec<(String, String)> {
     if let Some(syn) = p.synergies.as_deref().filter(|s| !s.is_empty()) {
         kv.push((tr.t("arena.synergyLabel")(), synergy_list(tr, syn)));
     }
-    if p.low_data.unwrap_or(false) {
-        kv.push((tr.t("state.lowSample")(), tr.t("arena.offerLowData")()));
-    }
     if let Some(v) = p.package_avg {
         kv.push((tr.t("arena.packageAvgLabel")(), to_fixed(v, 1)));
     }
@@ -659,7 +645,6 @@ fn offer_context_tip(tr: Tr, offer: &ArenaOfferVM) -> String {
 /// 重抽参考的一行（TS `mkArenaRedraftPanel` 循环体）。
 fn redraft_row(tr: Tr, c: &ArenaRedraftCardVM) -> TwoLineRow {
     let replace = c.replace_count.unwrap_or(0);
-    let low_data = c.low_data.unwrap_or(false);
     let mut line1 = Vec::new();
     if replace > 0 {
         let n = replace.to_string();
@@ -672,21 +657,16 @@ fn redraft_row(tr: Tr, c: &ArenaRedraftCardVM) -> TwoLineRow {
             tone: "warn",
         });
     }
-    if low_data {
-        line1.push(Line1::Badge {
-            text: tr.t("state.lowSample")(),
-            tone: "sample",
-        });
-    }
-    let mut stats = vec![OfferStat {
-        sample: sample_tail(tr, c.n),
-        ..OfferStat::plain(
-            tr.t("arena.scoreLabel")(),
-            c.score
-                .filter(|s| s.is_finite())
-                .map_or_else(|| tr.t("arena.redraftNoScore")(), |s| to_fixed(s, 1)),
-        )
-    }];
+    // 没有分数时不出评分格（不写「无数据」占位）
+    let mut stats: Vec<OfferStat> = c
+        .score
+        .filter(|s| s.is_finite())
+        .map(|s| OfferStat {
+            sample: sample_tail(tr, c.n),
+            ..OfferStat::plain(tr.t("arena.scoreLabel")(), to_fixed(s, 1))
+        })
+        .into_iter()
+        .collect();
     if let Some(v) = c.deck_impact.filter(|v| v.is_finite()) {
         stats.push(impact_stat(tr, v));
     }
@@ -696,9 +676,6 @@ fn redraft_row(tr: Tr, c: &ArenaRedraftCardVM) -> TwoLineRow {
     }
     if let Some(n) = c.n {
         kv.push((tr.t("arena.sampleLabel")(), n.to_string()));
-    }
-    if low_data {
-        kv.push((tr.t("state.lowSample")(), tr.t("arena.offerLowData")()));
     }
     if replace > 0 {
         kv.push((tr.t("arena.redraftReplace")(), tr.t("arena.redraftTip")()));
@@ -2272,7 +2249,6 @@ pub fn ArenaPage() -> impl IntoView {
                 {legend_chip("good", tr.t("arena.legend.high"))}
                 {legend_chip("neutral", tr.t("arena.legend.mid"))}
                 {legend_chip("bad", tr.t("arena.legend.low"))}
-                {legend_chip("sample", tr.t("arena.legend.lowSample"))}
             </div>
             <div class="card-grid col-8" id="arena-main">
                 <div id="arena-list">{list}</div>
@@ -2544,10 +2520,7 @@ mod tests {
             ..offer_card()
         };
         let row = offer_row(tr, &card);
-        assert_eq!(
-            row.classes,
-            vec!["arena-offer-best", "arena-offer-low-data"]
-        );
+        assert_eq!(row.classes, vec!["arena-offer-best"], "低样本不挂修饰类");
         assert_eq!(
             row.line1[0],
             Line1::Badge {
@@ -2555,12 +2528,11 @@ mod tests {
                 tone: "ok"
             }
         );
-        assert_eq!(
-            row.line1[1],
-            Line1::Badge {
-                text: "state.lowSample".to_owned(),
-                tone: "sample"
-            }
+        assert!(
+            !row.line1
+                .iter()
+                .any(|l| matches!(l, Line1::Badge { tone: "sample", .. })),
+            "低样本不挂「样本少」徽章"
         );
     }
 
@@ -2698,10 +2670,7 @@ mod tests {
                 ..ArenaRedraftCardVM::default()
             },
         );
-        assert!(
-            texts(&no_data.stats)[0].contains("arena.redraftNoScore"),
-            "无数据不下伪分"
-        );
+        assert!(no_data.stats.is_empty(), "没有分数不出评分格");
     }
 
     /// r7UiBArena「IR2-G-24：模式未定显示『自动（首局后确定）』」：占位项先插入、预选且禁用。
