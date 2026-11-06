@@ -489,6 +489,43 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::text("(?i)blood runes you.ve played"),
             );
+            // `card-support-questions.md` Q17 第 2 批：虚空灵魂 / 被绑的大法师 / 伊森德雷 / 奥兰纳 / 巨像（HDT 同名计数器）
+            push(
+                "VOID_SOUL_IDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^void soul$").with_types(&["SPELL"]),
+            );
+            push(
+                "VOID_SOUL_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::name_or_text("(?i)void soul"),
+            );
+            push(
+                "CAPTURED_ARCHMAGE_IDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^captured archmage$").with_types(&["MINION"]),
+            );
+            push(
+                "YSONDRE_IDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^ysondre$").with_types(&["MINION"]),
+            );
+            push(
+                "BIG_SPELLS_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text(r"(?i)spell you cast this game that costs \(5\) or more"),
+            );
+            // PROTOSS 是 CardDefs 标签，HSJSON 没有，只能按系列 + 类型核对
+            push(
+                "PROTOSS_SPELL_IDS",
+                HDT_HSJSON,
+                RuleExpect::set("SPACE").with_types(&["SPELL"]),
+            );
+            push(
+                "COLOSSUS_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)protoss spells you cast"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -535,7 +572,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 54] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 61] = [$($key,)*];
     };
 }
 
@@ -651,6 +688,20 @@ counter_tables! {
     died_all_counter_cards => "DIED_ALL_COUNTER_CARDS",
     /// 鲜血符文计数的激活牌（`card-support-questions.md` Q17）：戈霍恩。
     blood_runes_counter_cards => "BLOOD_RUNES_COUNTER_CARDS",
+    /// 虚空灵魂本体（打出即提升此后的虚空灵魂）。（`card-support-questions.md` Q17）
+    void_soul_ids => "VOID_SOUL_IDS",
+    /// 虚空灵魂计数的激活牌：本体与三张获取虚空灵魂的牌。（`card-support-questions.md` Q17）
+    void_soul_counter_cards => "VOID_SOUL_COUNTER_CARDS",
+    /// 被绑的大法师（自身即协同：另外 4 个阵亡后亡语施放火球术）。（`card-support-questions.md` Q17）
+    captured_archmage_ids => "CAPTURED_ARCHMAGE_IDS",
+    /// 伊森德雷（自身即协同：亡语按本局死亡次数召唤龙）。（`card-support-questions.md` Q17）
+    ysondre_ids => "YSONDRE_IDS",
+    /// 大法术计数的激活牌：巨龙召唤者奥兰纳。（`card-support-questions.md` Q17）
+    big_spells_counter_cards => "BIG_SPELLS_COUNTER_CARDS",
+    /// 星灵法术：hsdata CardDefs 256589 带 PROTOSS 标签的 7 张法术（HSJSON 不带这个标签）。（`card-support-questions.md` Q17）
+    protoss_spell_ids => "PROTOSS_SPELL_IDS",
+    /// 星灵法术计数的激活牌：巨像。（`card-support-questions.md` Q17）
+    colossus_counter_cards => "COLOSSUS_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

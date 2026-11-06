@@ -482,7 +482,7 @@ mod tests {
             assert_eq!(table.sections[i].section, section);
             counts.push(ids.len());
         }
-        assert_eq!(counts, [3, 18, 7, 11, 24]);
+        assert_eq!(counts, [3, 19, 7, 11, 28]);
     }
 
     /// 搜索掩码按节：每节的位恰是本节行序 0..n，单节不过 64 行（见 [`SearchMasks`]），各节合起来是全部计数器。

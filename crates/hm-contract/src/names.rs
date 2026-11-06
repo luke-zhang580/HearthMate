@@ -89,6 +89,11 @@ impl SpecialCounterId {
             C::MinionMana => "minionMana",
             C::DiedAll => "diedAll",
             C::BloodRunes => "bloodRunes",
+            C::VoidSoul => "voidSoul",
+            C::Archmage => "archmage",
+            C::Ysondre => "ysondre",
+            C::BigSpells => "bigSpells",
+            C::Colossus => "colossus",
         }
     }
 

@@ -262,6 +262,26 @@
     "bloodRunes": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "voidSoul": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "archmage": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "ysondre": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "bigSpells": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "colossus": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,

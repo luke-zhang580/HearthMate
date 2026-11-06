@@ -1494,6 +1494,51 @@ contract! {
         pub my_blood_runes_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_blood_runes_synergy: Option<bool>,
+        /// 本局成功施放的虚空灵魂数（徽章显示下一只恶魔的费用 = 数 + 1；没施放过时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_void_soul: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_void_soul: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_void_soul_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_void_soul_synergy: Option<bool>,
+        /// 本局阵亡的被绑的大法师数（没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_archmage: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_archmage: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_archmage_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_archmage_synergy: Option<bool>,
+        /// 本局伊森德雷的死亡次数（徽章显示下次亡语召唤的龙数 = 次数 + 1；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_ysondre: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_ysondre: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_ysondre_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_ysondre_synergy: Option<bool>,
+        /// 本局成功施放的、卡面法力值消耗不低于 5 的法术数（奥兰纳召唤的龙数；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_big_spells: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_big_spells: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_big_spells_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_big_spells_synergy: Option<bool>,
+        /// 本局成功施放的星灵法术数（巨像的提升进度；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_colossus: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_colossus: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_colossus_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_colossus_synergy: Option<bool>,
     }
 }
 

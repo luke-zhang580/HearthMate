@@ -118,10 +118,20 @@ pub enum SpecialCounterId {
     DiedAll,
     /// 本局用过的鲜血符文（HDT `BloodRunesPlayedCounter`，`card-support-questions.md` Q17）
     BloodRunes,
+    /// 虚空灵魂：下一只召唤的恶魔的费用（HDT `VoidSoulCounter`，`card-support-questions.md` Q17）
+    VoidSoul,
+    /// 被绑的大法师本局阵亡数（HDT `CapturedArchmageCounter`，`card-support-questions.md` Q17）
+    Archmage,
+    /// 伊森德雷：下次亡语召唤的龙数（HDT `YsondreCounter`，`card-support-questions.md` Q17）
+    Ysondre,
+    /// 本局施放的法力值消耗不低于 5 的法术数（HDT `ExpensiveSpellsPlayedCounter`，`card-support-questions.md` Q17）
+    BigSpells,
+    /// 本局施放的星灵法术数（HDT `ColossusCounter`，`card-support-questions.md` Q17）
+    Colossus,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 63] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 68] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -187,6 +197,11 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 63] = {
         C::SecretsTriggered,
         C::DiedAll,
         C::BloodRunes,
+        C::VoidSoul,
+        C::Archmage,
+        C::Ysondre,
+        C::BigSpells,
+        C::Colossus,
     ]
 };
 

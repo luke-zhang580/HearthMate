@@ -109,7 +109,7 @@ mod tests {
         for id in SPECIAL_COUNTER_IDS {
             assert_eq!(SpecialCounterId::from_key(id.as_str()), Some(id));
         }
-        assert_eq!(SPECIAL_COUNTER_IDS.len(), 63);
+        assert_eq!(SPECIAL_COUNTER_IDS.len(), 68);
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
@@ -154,7 +154,7 @@ mod tests {
         }
         let out = sanitize_counter_modes(Some(&serde_json::Value::Object(old)))
             .expect("对象应产出模式表");
-        assert_eq!(out.len(), 63);
+        assert_eq!(out.len(), 68);
         let libram = out
             .get(&SpecialCounterId::LibramReduction)
             .expect("老键仍在");
@@ -171,6 +171,11 @@ mod tests {
             SpecialCounterId::MinionMana,
             SpecialCounterId::DiedAll,
             SpecialCounterId::BloodRunes,
+            SpecialCounterId::VoidSoul,
+            SpecialCounterId::Archmage,
+            SpecialCounterId::Ysondre,
+            SpecialCounterId::BigSpells,
+            SpecialCounterId::Colossus,
         ] {
             let row = out.get(&id).expect("新键已补齐");
             assert_eq!((row.mine, row.opp), (CounterVis::Auto, CounterVis::Auto));
@@ -223,7 +228,7 @@ mod tests {
                 .iter()
                 .filter(|id| counter_side_available(**id, CounterSide::Opp))
                 .count(),
-            60
+            65
         );
     }
 
@@ -232,7 +237,7 @@ mod tests {
     #[test]
     fn counter_tone_matches_special_counter_tone() {
         use super::{counter_tone, CounterBadgeTone as T};
-        let want: [(&str, T); 63] = [
+        let want: [(&str, T); 68] = [
             ("fatigue", T::Resource),
             ("died", T::Match),
             ("drawn", T::Match),
@@ -296,6 +301,11 @@ mod tests {
             ("secretsTriggered", T::Match),
             ("diedAll", T::Match),
             ("bloodRunes", T::Card),
+            ("voidSoul", T::Card),
+            ("archmage", T::Card),
+            ("ysondre", T::Card),
+            ("bigSpells", T::Match),
+            ("colossus", T::Card),
         ];
         let got: Vec<(&str, T)> = SPECIAL_COUNTER_IDS
             .iter()
@@ -341,7 +351,7 @@ mod tests {
             "dragons": { "mine": "always", "opp": "bogus" }
         })))
         .expect("对象应产出模式表");
-        assert_eq!(out.len(), 63);
+        assert_eq!(out.len(), 68);
         let row = out
             .get(&SpecialCounterId::Dragons)
             .expect("dragons 必在表内");

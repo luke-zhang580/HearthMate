@@ -742,6 +742,41 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_blood_runes_synergy, c.opp_blood_runes_synergy),
             plain,
         ),
+        // `card-support-questions.md` Q17：显示下一只恶魔的费用（1 + 本局成功施放的虚空灵魂数）
+        C::VoidSoul => card_counter(
+            x,
+            s.n_opt(c.my_void_soul, c.opp_void_soul),
+            s.on(c.my_void_soul_synergy, c.opp_void_soul_synergy),
+            |v| v.saturating_add(1).to_string(),
+        ),
+        // `card-support-questions.md` Q17：亡语要另外 4 个被绑的大法师死亡
+        C::Archmage => card_counter(
+            x,
+            s.n_opt(c.my_archmage, c.opp_archmage),
+            s.on(c.my_archmage_synergy, c.opp_archmage_synergy),
+            |v| format!("{v}/4"),
+        ),
+        // `card-support-questions.md` Q17：显示下次亡语召唤的龙数（本局死亡次数 + 1）
+        C::Ysondre => card_counter(
+            x,
+            s.n_opt(c.my_ysondre, c.opp_ysondre),
+            s.on(c.my_ysondre_synergy, c.opp_ysondre_synergy),
+            |v| v.saturating_add(1).to_string(),
+        ),
+        // `card-support-questions.md` Q17：只在本侧有巨龙召唤者奥兰纳时自动显示
+        C::BigSpells => synergy_counter(
+            x,
+            s.n_opt(c.my_big_spells, c.opp_big_spells),
+            s.on(c.my_big_spells_synergy, c.opp_big_spells_synergy),
+            plain,
+        ),
+        // `card-support-questions.md` Q17：本局成功施放的星灵法术数（巨像的提升进度）
+        C::Colossus => card_counter(
+            x,
+            s.n_opt(c.my_colossus, c.opp_colossus),
+            s.on(c.my_colossus_synergy, c.opp_colossus_synergy),
+            plain,
+        ),
     }
 }
 
@@ -1734,6 +1769,33 @@ mod tests {
         assert!(find(&b, C::BloodRunes, OPP).is_none());
     }
 
+    /// `card-support-questions.md` Q17 第 2 批：虚空灵魂、伊森德雷显示下一次的值（次数 + 1），被绑的大法师写 n/4；有次数或本侧有协同牌
+    /// 时自动显示，大法术只在本侧有奥兰纳时自动显示。
+    #[test]
+    fn q17_batch_two_badges_show_next_values() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new();
+        fx.counters.my_void_soul = Some(2);
+        fx.counters.opp_archmage = Some(3);
+        fx.counters.my_big_spells = Some(4);
+        fx.counters.my_colossus = Some(1);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::VoidSoul), "3");
+        let opp = find(&b, C::Archmage, OPP).expect("对手已有大法师阵亡");
+        assert_eq!(render(&opp.text, &[]), "3/4");
+        assert!(find(&b, C::Ysondre, MINE).is_none());
+        assert!(
+            find(&b, C::BigSpells, MINE).is_none(),
+            "没有奥兰纳不自动显示"
+        );
+        assert_eq!(mine_text(&b, C::Colossus), "1");
+        fx.counters.my_ysondre_synergy = Some(true);
+        fx.counters.my_big_spells_synergy = Some(true);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Ysondre), "1");
+        assert_eq!(mine_text(&b, C::BigSpells), "4");
+    }
+
     /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
     /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
     #[test]
@@ -1834,7 +1896,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 63);
+        assert_eq!(s.counter_modes.len(), 68);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

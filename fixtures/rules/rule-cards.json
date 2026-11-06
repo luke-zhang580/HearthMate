@@ -17641,6 +17641,18 @@
       "text": "At the end of each turn,& gain Reborn ."
     },
     {
+      "id": "JAIL_891",
+      "name": "Void Blast",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEMONHUNTER",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Deal $3 damage to a minion. If it dies, get a Void Soul."
+    },
+    {
       "id": "JAIL_892",
       "name": "Cosmic Manifestations",
       "type": "SPELL",
@@ -17701,6 +17713,20 @@
       "set": "ESCAPEFROM_VIOLET_HOLD",
       "collectible": true,
       "text": "Trigger the Deathrattle of a random friendly minion that died this game."
+    },
+    {
+      "id": "JAIL_974",
+      "name": "Captured Archmage",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "DEATHRATTLE"
+      ],
+      "rarity": "EPIC",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Deathrattle: If you had 4 other Captured Archmages die this game, cast 'Fireball' at a random enemy.@ (@/4)"
     },
     {
       "id": "JAIL_987",
@@ -18787,6 +18813,20 @@
       "rarity": "RARE",
       "set": "LOOTAPALOOZA",
       "text": "Resurrect 4 different friendly minions."
+    },
+    {
+      "id": "LOOT_535",
+      "name": "Dragoncaller Alanna",
+      "type": "MINION",
+      "cost": 9,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "LOOTAPALOOZA",
+      "collectible": true,
+      "text": "Battlecry: Summon a 5/5 Dragon for each spell you cast this game that costs (5) or more."
     },
     {
       "id": "LOOT_537",

@@ -2,12 +2,27 @@
   "schema": "hearthmate.rules.specialCounters/1",
   "gameBuild": "256589",
   "generatedAt": "2026-10-18",
-  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; Q17 diedAll / bloodRunes: HDT@2698623dc0e91491671a614ae176f9db68831aa7 MinionsDiedThisTurnCounter / MinionsDiedThisGameCounter / BloodRunesPlayedCounter, HSJSON 256589 (2026-11-07)",
+  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; Q17 diedAll / bloodRunes: HDT@2698623dc0e91491671a614ae176f9db68831aa7 MinionsDiedThisTurnCounter / MinionsDiedThisGameCounter / BloodRunesPlayedCounter, HSJSON 256589 (2026-11-07); Q17 batch 2 voidSoul / archmage / ysondre / bigSpells / colossus: HDT@2698623dc0e91491671a614ae176f9db68831aa7 VoidSoulCounter / CapturedArchmageCounter / YsondreCounter / ExpensiveSpellsPlayedCounter / ColossusCounter, PROTOSS spells = hsdata CardDefs 256589 tag PROTOSS, HSJSON 256589 (2026-11-07)",
   "verified": "2026-11-07",
   "tables": {
     "SECRETS_TRIGGERED_COUNTER_CARDS": ["DMF_109", "MIS_914", "TTN_088"],
     "DIED_ALL_COUNTER_CARDS": ["END_004", "BRM_009", "WW_373"],
     "BLOOD_RUNES_COUNTER_CARDS": ["BE_287"],
+    "VOID_SOUL_IDS": ["JAIL_732"],
+    "VOID_SOUL_COUNTER_CARDS": ["JAIL_732", "JAIL_891", "JAIL_733", "JAIL_730"],
+    "CAPTURED_ARCHMAGE_IDS": ["JAIL_974"],
+    "YSONDRE_IDS": ["EDR_465"],
+    "BIG_SPELLS_COUNTER_CARDS": ["LOOT_535"],
+    "PROTOSS_SPELL_IDS": [
+      "SC_750",
+      "SC_753",
+      "SC_755",
+      "SC_757",
+      "SC_759",
+      "SC_760",
+      "SC_761"
+    ],
+    "COLOSSUS_COUNTER_CARDS": ["SC_758"],
     "ABYSSAL_COUNTER_CARDS": [
       "TSC_924",
       "TSC_955",

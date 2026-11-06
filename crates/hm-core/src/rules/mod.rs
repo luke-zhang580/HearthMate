@@ -483,8 +483,8 @@ mod tests {
             .find(|t| t.name == "COPIED_FROM_OPPONENT_CREATORS")
             .map(|t| t.ids.len());
         assert_eq!(creators, Some(50));
-        // `card-support-questions.md` Q17 第 1 批：全场阵亡、鲜血符文两张激活牌表（52 → 54）
-        assert_eq!(rules.special_counters().tables().len(), 54);
+        // `card-support-questions.md` Q17：第 1 批全场阵亡、鲜血符文两张激活牌表（52 → 54），第 2 批 7 张（54 → 61）
+        assert_eq!(rules.special_counters().tables().len(), 61);
         assert_eq!(rules.special_counters().player_counter_tags().len(), 23);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 6);

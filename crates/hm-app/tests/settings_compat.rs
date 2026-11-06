@@ -125,8 +125,8 @@ fn factory_values_match_ts_default_settings() {
     assert_eq!(rs["showDiscover"], Value::from(false));
     assert_eq!(
         rs["counterModes"].as_object().expect("对象").len(),
-        63,
-        "机制计数器 63 项（含奥秘触发、克苏恩技能、亡语召唤、随从耗蓝、全场阵亡与鲜血符文）"
+        68,
+        "机制计数器 68 项（含奥秘触发、克苏恩技能、亡语召唤、随从耗蓝与 Q17 前两批的 7 项）"
     );
     assert!(
         rs["counterModes"]

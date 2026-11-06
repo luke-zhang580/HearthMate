@@ -271,6 +271,26 @@
       "bloodRunes": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "voidSoul": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "archmage": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "ysondre": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "bigSpells": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "colossus": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -2142,7 +2162,27 @@
     "myBloodRunes": 223,
     "oppBloodRunes": 224,
     "myBloodRunesSynergy": false,
-    "oppBloodRunesSynergy": true
+    "oppBloodRunesSynergy": true,
+    "myVoidSoul": 227,
+    "oppVoidSoul": 228,
+    "myVoidSoulSynergy": false,
+    "oppVoidSoulSynergy": true,
+    "myArchmage": 231,
+    "oppArchmage": 232,
+    "myArchmageSynergy": false,
+    "oppArchmageSynergy": true,
+    "myYsondre": 235,
+    "oppYsondre": 236,
+    "myYsondreSynergy": false,
+    "oppYsondreSynergy": true,
+    "myBigSpells": 239,
+    "oppBigSpells": 240,
+    "myBigSpellsSynergy": false,
+    "oppBigSpellsSynergy": true,
+    "myColossus": 243,
+    "oppColossus": 244,
+    "myColossusSynergy": false,
+    "oppColossusSynergy": true
   },
   "effects": {
     "mine": [

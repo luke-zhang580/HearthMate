@@ -242,6 +242,30 @@ fn blood_runes_played(played: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Op
     non_zero(total)
 }
 
+/// 已打出牌里卡面法力值消耗不低于 `min_cost` 的法术张数（`card-support-questions.md` Q17，HDT `ExpensiveSpellsPlayedCounter`）；
+/// 卡库查不到的牌不算。
+fn count_played_spells_costing_at_least(
+    played: &IndexMap<String, i64>,
+    min_cost: i64,
+    cards: &dyn CardsDb,
+    observed_types: &IndexMap<String, String>,
+) -> i64 {
+    played
+        .iter()
+        .filter(|(id, _)| {
+            cards.get_by_alias(id).is_some_and(|card| {
+                card.cost >= min_cost
+                    && observed_types
+                        .get(*id)
+                        .map(String::as_str)
+                        .or(card.card_type.as_deref())
+                        .is_some_and(|t| t.eq_ignore_ascii_case("SPELL"))
+            })
+        })
+        .map(|(_, n)| *n)
+        .sum()
+}
+
 /// 计入“不同类型”的 12 种随从类型（HDT `MinionTypesPlayedThisGameCounter.MinionTypes`）。
 const MINION_TYPES: [&str; 12] = [
     "BEAST",
@@ -717,6 +741,46 @@ impl Tracker {
             opp_rafaam: non_zero(self.distinct_played(&cs.opp_played, T::RafaamTokenIds)),
             my_blood_runes: blood_runes_played(&cs.my_played, cards),
             opp_blood_runes: blood_runes_played(&cs.opp_played, cards),
+            my_void_soul: non_zero(cast_count(
+                &cs.my_played,
+                &cs.my_countered_played,
+                &cs.my_unconfirmed_spells,
+                |m| r.count_played_against(m, T::VoidSoulIds),
+            )),
+            opp_void_soul: non_zero(cast_count(
+                &cs.opp_played,
+                &cs.opp_countered_played,
+                &cs.opp_unconfirmed_spells,
+                |m| r.count_played_against(m, T::VoidSoulIds),
+            )),
+            my_archmage: non_zero(r.count_died_against(&cs.my_grave, T::CapturedArchmageIds)),
+            opp_archmage: non_zero(r.count_died_against(&cs.opp_grave, T::CapturedArchmageIds)),
+            my_ysondre: non_zero(r.count_died_against(&cs.my_grave, T::YsondreIds)),
+            opp_ysondre: non_zero(r.count_died_against(&cs.opp_grave, T::YsondreIds)),
+            my_big_spells: non_zero(cast_count(
+                &cs.my_played,
+                &cs.my_countered_played,
+                &cs.my_unconfirmed_spells,
+                |m| count_played_spells_costing_at_least(m, 5, cards, &self.played_card_types),
+            )),
+            opp_big_spells: non_zero(cast_count(
+                &cs.opp_played,
+                &cs.opp_countered_played,
+                &cs.opp_unconfirmed_spells,
+                |m| count_played_spells_costing_at_least(m, 5, cards, &self.played_card_types),
+            )),
+            my_colossus: non_zero(cast_count(
+                &cs.my_played,
+                &cs.my_countered_played,
+                &cs.my_unconfirmed_spells,
+                |m| r.count_played_against(m, T::ProtossSpellIds),
+            )),
+            opp_colossus: non_zero(cast_count(
+                &cs.opp_played,
+                &cs.opp_countered_played,
+                &cs.opp_unconfirmed_spells,
+                |m| r.count_played_against(m, T::ProtossSpellIds),
+            )),
             ..CountersVM::default()
         }
     }
@@ -1079,6 +1143,16 @@ impl Tracker {
         vm.opp_died_all_synergy = only_true(touches(&opp_ids, T::DiedAllCounterCards));
         vm.my_blood_runes_synergy = only_true(touches(&my_ids, T::BloodRunesCounterCards));
         vm.opp_blood_runes_synergy = only_true(touches(&opp_ids, T::BloodRunesCounterCards));
+        vm.my_void_soul_synergy = only_true(touches(&my_ids, T::VoidSoulCounterCards));
+        vm.opp_void_soul_synergy = only_true(touches(&opp_ids, T::VoidSoulCounterCards));
+        vm.my_archmage_synergy = only_true(touches(&my_ids, T::CapturedArchmageIds));
+        vm.opp_archmage_synergy = only_true(touches(&opp_ids, T::CapturedArchmageIds));
+        vm.my_ysondre_synergy = only_true(touches(&my_ids, T::YsondreIds));
+        vm.opp_ysondre_synergy = only_true(touches(&opp_ids, T::YsondreIds));
+        vm.my_big_spells_synergy = only_true(touches(&my_ids, T::BigSpellsCounterCards));
+        vm.opp_big_spells_synergy = only_true(touches(&opp_ids, T::BigSpellsCounterCards));
+        vm.my_colossus_synergy = only_true(touches(&my_ids, T::ColossusCounterCards));
+        vm.opp_colossus_synergy = only_true(touches(&opp_ids, T::ColossusCounterCards));
 
         (my_ceaseless, opp_ceaseless)
     }
@@ -1117,9 +1191,9 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        blood_runes_played, ceaseless_events, count_played_other_class, cthun_pieces_count,
-        elemental_streak_display, open_minion_types, roll_turn_counters, sum_counts,
-        unique_minion_races,
+        blood_runes_played, ceaseless_events, count_played_other_class,
+        count_played_spells_costing_at_least, cthun_pieces_count, elemental_streak_display,
+        open_minion_types, roll_turn_counters, sum_counts, unique_minion_races,
     };
     use crate::tracker::session::ConstructedSession;
     use crate::tracker::Side;
@@ -1208,6 +1282,41 @@ mod tests {
             Some(5)
         );
         assert_eq!(blood_runes_played(&played(&[("F0", 1)]), &cards), None);
+    }
+
+    /// `card-support-questions.md` Q17：大法术按卡面费用（不低于 5）数已打出的法术，打出几次算几次；随从与卡库查不到的牌不算，
+    /// 日志观测到的类型优先于卡库。
+    #[test]
+    fn big_spells_count_spells_costing_five_or_more() {
+        let card = |id: &str, card_type: &str, cost: i64| crate::cards_db::CardData {
+            id: id.into(),
+            card_type: Some(card_type.into()),
+            cost,
+            ..Default::default()
+        };
+        let cards = crate::test_support::MapCardsDb::from_cards([
+            card("S5", "SPELL", 5),
+            card("S10", "SPELL", 10),
+            card("S4", "SPELL", 4),
+            card("M7", "MINION", 7),
+        ]);
+        let played: IndexMap<String, i64> =
+            [("S5", 2), ("S10", 1), ("S4", 3), ("M7", 1), ("NOPE", 1)]
+                .iter()
+                .map(|(id, n)| ((*id).to_owned(), *n))
+                .collect();
+        let none = IndexMap::new();
+        assert_eq!(
+            count_played_spells_costing_at_least(&played, 5, &cards, &none),
+            3
+        );
+        let observed: IndexMap<String, String> = [("S10".to_owned(), "MINION".to_owned())]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            count_played_spells_costing_at_least(&played, 5, &cards, &observed),
+            2
+        );
     }
 
     #[test]
