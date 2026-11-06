@@ -40,9 +40,12 @@ contract! {
 ///
 /// TS 侧由 `as const` 数组推导联合类型；Rust 侧写成枚举，[`SPECIAL_COUNTER_IDS`]
 /// 保持与 TS 同序，`counters.test` 的「键集 = 数组」在 Rust 侧由本模块的用例对应。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+///
+/// serde 不用派生，按 `names.rs` 的名字表手写：派生会在两个 wasm 包里各生成逐变体的分派 / 比较链与变体名表，
+/// 每加一个计数器两包都跟着涨。线上名 = `as_str` = 原派生的 camelCase 名（设置 `counterModes` 的键），不可改。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts-export", ts(rename_all = "camelCase"))]
 pub enum SpecialCounterId {
     Fatigue,
     Died,

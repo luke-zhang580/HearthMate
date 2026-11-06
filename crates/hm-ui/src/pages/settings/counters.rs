@@ -76,30 +76,32 @@ fn section_ids(section: CounterSection) -> impl Iterator<Item = SpecialCounterId
         .filter(move |&id| counter_section(id) == section)
 }
 
-/// 一行在搜索掩码里的位（`SPECIAL_COUNTER_IDS` 的下标；58 < 64）。
-fn row_bit(id: SpecialCounterId) -> u64 {
-    SPECIAL_COUNTER_IDS
-        .iter()
-        .position(|&c| c == id)
-        .map_or(0, |i| 1u64 << i)
-}
+/// 搜索掩码按节分（下标同 `COUNTER_SECTIONS`）：bit j = 本节第 j 行（`(节序, 行序)` 的行序）。按节而不用跨全表的
+/// 宽整数，是为了行与小节的闭包只捕获本节一个 `u64` 信号（主窗包体积）。总数不受 64 限，单节不能过 64 行——超了
+/// `1 << j` 回绕到低位、搜索藏错行，由用例 `each_section_fits_its_mask` 拦。
+type SearchMasks = [u64; COUNTER_SECTIONS.len()];
 
 /// 一节全部行的位。
 fn section_bits(section: CounterSection) -> u64 {
-    section_ids(section).fold(0, |m, id| m | row_bit(id))
+    section_ids(section)
+        .enumerate()
+        .fold(0, |m, (j, _)| m | (1 << j))
 }
 
-/// 搜索要藏起的行（TS `applyCounterSearch`：`!!q && !name.includes(q) && !id.includes(q)`）。`name_of` 给按界面语言
-/// 取好的计数器名；空查询（去首尾空白后）一行都不藏。
-fn search_mask(query: &str, name_of: impl Fn(SpecialCounterId) -> String) -> u64 {
+/// 搜索要藏起的行，按节给（TS `applyCounterSearch`：`!!q && !name.includes(q) && !id.includes(q)`）。`name_of` 给按
+/// 界面语言取好的计数器名；空查询（去首尾空白后）一行都不藏。
+fn search_masks(query: &str, name_of: impl Fn(SpecialCounterId) -> String) -> SearchMasks {
+    let mut masks = [0; COUNTER_SECTIONS.len()];
     if query.trim().is_empty() {
-        return 0;
+        return masks;
     }
-    SPECIAL_COUNTER_IDS
-        .into_iter()
-        .enumerate()
-        .filter(|&(_, id)| !counter_row_matches(id, &name_of(id), query))
-        .fold(0, |m, (i, _)| m | (1u64 << i))
+    for (mask, &section) in masks.iter_mut().zip(&COUNTER_SECTIONS) {
+        *mask = section_ids(section)
+            .enumerate()
+            .filter(|&(_, id)| !counter_row_matches(id, &name_of(id), query))
+            .fold(0, |m, (j, _)| m | (1 << j));
+    }
+    masks
 }
 
 /// 小节整节收起：本节的行全被搜索藏掉（TS `fold.classList.toggle('hidden', !!q && !any)`；空查询掩码为 0）。
@@ -108,11 +110,12 @@ fn fold_hidden(mask: u64, bits: u64) -> bool {
 }
 
 /// 搜索期间还有命中行的小节（TS `if (q && any) fold.open = true`）。
-fn folds_with_hits(mask: u64) -> u64 {
+fn folds_with_hits(masks: &SearchMasks) -> u64 {
     COUNTER_SECTIONS
         .iter()
+        .zip(masks)
         .enumerate()
-        .filter(|&(_, &s)| (section_bits(s) & !mask) != 0)
+        .filter(|&(_, (&s, &mask))| (section_bits(s) & !mask) != 0)
         .fold(0, |m, (i, _)| m | (1u64 << i))
 }
 
@@ -215,7 +218,7 @@ fn row_view(
     at: (usize, usize),
 ) -> impl IntoView {
     let key = id.as_str();
-    let bit = row_bit(id);
+    let bit = 1u64 << at.1;
     let off = move || (masked.get() & bit) != 0;
     let name = move || tr.get(&counter_label_key(id));
     view! {
@@ -323,8 +326,8 @@ pub(crate) fn CountersSection() -> impl IntoView {
     let env = super::use_settings();
     // 待确认层写入后的页内修订号（层本身不带响应式）
     let rev = RwSignal::new(0u64);
-    // 搜索藏起的行（bit = `SPECIAL_COUNTER_IDS` 下标）；只在搜索框输入时改写（TS 换语言不重放搜索）
-    let masked = RwSignal::new(0u64);
+    // 每节搜索藏起的行（[`SearchMasks`]）；只在搜索框输入时改写（TS 换语言不重放搜索）
+    let masked = COUNTER_SECTIONS.map(|_| RwSignal::new(0u64));
 
     // 整张表：先按帧里的落盘值撤掉已追平的格，再派生（TS 同一轮 `syncCounterModesUi` 里先撤层再 `syncToneFolds`）。
     // 只随落盘设置（`env.frame` 按值去重）与待确认层修订号重算——LOG-r12 §6.2 P4：此前订阅整帧，每个热帧都重建 57 行
@@ -406,17 +409,19 @@ pub(crate) fn CountersSection() -> impl IntoView {
     let on_search = move |ev: web_sys::Event| {
         let query = event_target_value(&ev);
         let dict = tr.now();
-        let mask = search_mask(&query, |id| dict.text(&counter_label_key(id)));
+        let masks = search_masks(&query, |id| dict.text(&counter_label_key(id)));
         if !query.trim().is_empty() {
-            set_folds(folds() | folds_with_hits(mask));
+            set_folds(folds() | folds_with_hits(&masks));
         }
-        masked.set(mask);
+        for (sig, mask) in masked.into_iter().zip(masks) {
+            sig.set(mask);
+        }
     };
 
     let folds_view = COUNTER_SECTIONS
         .iter()
         .enumerate()
-        .map(|(i, &section)| fold_view(tr, table, masked, i, section).into_any())
+        .map(|(i, &section)| fold_view(tr, table, masked[i], i, section).into_any())
         .collect_view();
 
     view! {
@@ -480,18 +485,33 @@ mod tests {
         assert_eq!(counts, [3, 17, 7, 11, 23]);
     }
 
-    /// 搜索掩码：五节的位互不相交、合起来覆盖全部计数器。
+    /// 搜索掩码按节：每节的位恰是本节行序 0..n，单节不过 64 行（见 [`SearchMasks`]），各节合起来是全部计数器。
     #[test]
-    fn section_bits_partition_the_rows() {
-        let mut all = 0u64;
+    fn each_section_fits_its_mask() {
+        let mut total = 0;
         for &section in &COUNTER_SECTIONS {
+            let n = section_ids(section).count();
+            assert!(
+                n <= u64::BITS as usize,
+                "{section:?} 有 {n} 行，超过一节掩码的位数"
+            );
             let bits = section_bits(section);
-            assert_eq!(all & bits, 0, "{section:?} 与前面的节重叠");
-            all |= bits;
+            assert_eq!(
+                (bits.trailing_ones() as usize, bits.count_ones() as usize),
+                (n, n)
+            );
+            total += n;
         }
-        assert_eq!(all, (1u64 << SPECIAL_COUNTER_IDS.len()) - 1);
-        assert_eq!(row_bit(SpecialCounterId::Fatigue), 1);
-        assert_eq!(row_bit(SpecialCounterId::Died), 2);
+        assert_eq!(total, SPECIAL_COUNTER_IDS.len());
+    }
+
+    /// 一行有没有被搜索藏起（按 `(节序, 行序)` 查本节掩码）。
+    fn hidden(masks: &SearchMasks, id: SpecialCounterId) -> bool {
+        COUNTER_SECTIONS.iter().zip(masks).any(|(&s, &mask)| {
+            section_ids(s)
+                .position(|c| c == id)
+                .is_some_and(|j| mask & (1 << j) != 0)
+        })
     }
 
     /// TS `applyCounterSearch`：名字或 id 命中即露；空白查询全露；命中的小节展开、整节无命中的收起。
@@ -503,12 +523,12 @@ mod tests {
             SpecialCounterId::DragonsInHand => "手牌龙".to_owned(),
             other => other.as_str().to_owned(),
         };
-        assert_eq!(search_mask("   ", zh), 0);
-        let mask = search_mask(" 龙 ", zh);
+        assert_eq!(search_masks("   ", zh), [0; 5]);
+        let masks = search_masks(" 龙 ", zh);
         let tribe = section_bits(CounterSection::Tribe);
         let visible: Vec<SpecialCounterId> = SPECIAL_COUNTER_IDS
             .into_iter()
-            .filter(|&id| (mask & row_bit(id)) == 0)
+            .filter(|&id| !hidden(&masks, id))
             .collect();
         assert_eq!(
             visible,
@@ -518,15 +538,15 @@ mod tests {
                 SpecialCounterId::DragonsInHand
             ]
         );
-        assert!(!fold_hidden(mask, tribe));
-        assert!(fold_hidden(mask, section_bits(CounterSection::Turn)));
-        assert_eq!(folds_with_hits(mask), 1 << 3, "只有部落一节有命中");
+        assert!(!fold_hidden(masks[3], tribe));
+        assert!(fold_hidden(masks[0], section_bits(CounterSection::Turn)));
+        assert_eq!(folds_with_hits(&masks), 1 << 3, "只有部落一节有命中");
         // id 也算（英文 id 小写包含）
-        let by_id = search_mask("CORPSES", |_| String::new());
-        assert_eq!(by_id & row_bit(SpecialCounterId::Corpses), 0);
-        assert_eq!(by_id & row_bit(SpecialCounterId::CorpsesSpent), 0);
-        assert_ne!(by_id & row_bit(SpecialCounterId::Fatigue), 0);
-        assert_eq!(folds_with_hits(0), 0b1_1111, "空查询五节都算有行");
+        let by_id = search_masks("CORPSES", |_| String::new());
+        assert!(!hidden(&by_id, SpecialCounterId::Corpses));
+        assert!(!hidden(&by_id, SpecialCounterId::CorpsesSpent));
+        assert!(hidden(&by_id, SpecialCounterId::Fatigue));
+        assert_eq!(folds_with_hits(&[0; 5]), 0b1_1111, "空查询五节都算有行");
     }
 
     /// 首帧展开态只看含已改动的节；之后手动开合按位改（TS `toneFoldsInitialized`）。

@@ -6,7 +6,14 @@
 //! 调用方写法不变（`id.as_str()` / `SpecialCounterId::from_key(..)`）。`TrackedMechanic::as_str` 与变体、
 //! `TRACKED_MECHANICS` 出自同一张表（`types.rs` 的 `tracked_mechanics!`），不在这里。
 //!
-//! 每个 `as_str` 与该枚举的 `#[serde(rename…)]` 逐项一致，由本模块的用例锁住。
+//! 每个 `as_str` 与该枚举的 `#[serde(rename…)]` 逐项一致，由本模块的用例锁住。`SpecialCounterId` 反过来：
+//! 它的 serde 按这里的 `as_str` / `from_key` 手写（为 wasm 体积不用派生），这张名字表就是线上名的唯一来源，
+//! 用例锁住它等于原派生的 camelCase 名。
+
+use std::fmt;
+
+use serde::de::{self, Unexpected, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::types::{
     AffectKind, CardsDbStatus, CounterVis, OracleKind, SpecialCounterId, ORACLE_KINDS,
@@ -93,6 +100,31 @@ impl SpecialCounterId {
     }
 }
 
+// 线上名就是 `as_str`（为 wasm 体积手写，见枚举文档）。反序列化只收字符串，值与 map 键（设置 `counterModes`）
+// 同一条路；未知名字报 invalid value——派生报的 unknown variant 要附全部变体名，得在包里多存一张名字表。
+impl Serialize for SpecialCounterId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for SpecialCounterId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct IdVisitor;
+        impl Visitor<'_> for IdVisitor {
+            type Value = SpecialCounterId;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a special counter id")
+            }
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                SpecialCounterId::from_key(value)
+                    .ok_or_else(|| E::invalid_value(Unexpected::Str(value), &self))
+            }
+        }
+        deserializer.deserialize_str(IdVisitor)
+    }
+}
+
 impl CounterVis {
     /// 序列化名。
     #[must_use]
@@ -152,10 +184,11 @@ impl CardsDbStatus {
 #[cfg(test)]
 mod tests {
     use serde::Serialize;
+    use serde_json::json;
 
     use crate::types::{
-        AffectKind, CardsDbStatus, CounterVis, OracleKind, SpecialCounterId, ORACLE_KINDS,
-        SPECIAL_COUNTER_IDS, TRACKED_MECHANICS,
+        default_counter_modes, AffectKind, CardsDbStatus, CounterModes, CounterVis, OracleKind,
+        SpecialCounterId, ORACLE_KINDS, SPECIAL_COUNTER_IDS, TRACKED_MECHANICS,
     };
 
     /// `as_str` 恰好是 serde 名（设置 / 契约里写出的那个字面量）。
@@ -204,5 +237,90 @@ mod tests {
             assert_eq!(OracleKind::from_key(k.as_str()), Some(k));
         }
         assert_eq!(OracleKind::from_key("nope"), None);
+    }
+
+    /// `SpecialCounterId` 的手写 serde 与原派生逐字节相同：线上名 = 变体名首字母小写（serde `rename_all = "camelCase"`
+    /// 对变体名的规则）= `as_str`；值与 map 键（设置 `counterModes`）两种位置、`Value` 与文本两种后端都往返。
+    #[test]
+    fn special_counter_serde_keeps_the_derived_names() {
+        for id in SPECIAL_COUNTER_IDS {
+            let variant = format!("{id:?}");
+            let camel = format!("{}{}", variant[..1].to_ascii_lowercase(), &variant[1..]);
+            assert_eq!(id.as_str(), camel, "{variant} 的线上名变了");
+            let text = serde_json::to_string(&id).expect("序列化");
+            assert_eq!(text, format!("\"{camel}\""));
+            assert_eq!(
+                serde_json::from_str::<SpecialCounterId>(&text).expect("文本"),
+                id
+            );
+            let value = serde_json::to_value(id).expect("序列化");
+            assert_eq!(
+                serde_json::from_value::<SpecialCounterId>(value).expect("值"),
+                id
+            );
+        }
+        let modes = default_counter_modes();
+        let value = serde_json::to_value(&modes).expect("序列化");
+        let keys: Vec<&str> = value
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let names: Vec<&str> = SPECIAL_COUNTER_IDS.iter().map(|id| id.as_str()).collect();
+        assert_eq!(keys, names);
+        let text = serde_json::to_string(&modes).expect("序列化");
+        assert_eq!(text, value.to_string());
+        assert_eq!(
+            serde_json::from_str::<CounterModes>(&text).expect("文本"),
+            modes
+        );
+        assert_eq!(
+            serde_json::from_value::<CounterModes>(value).expect("值"),
+            modes
+        );
+    }
+
+    /// 反例：只收认得的字符串——未知名字（含大小写、空白不同）与非字符串都报错，map 键同样。
+    #[test]
+    fn special_counter_rejects_unknown_names() {
+        for bad in [
+            json!("nope"),
+            json!("Fatigue"),
+            json!(" fatigue"),
+            json!(""),
+            json!(0),
+            json!(null),
+            json!(["fatigue"]),
+            json!({ "fatigue": null }),
+        ] {
+            assert!(
+                serde_json::from_value::<SpecialCounterId>(bad.clone()).is_err(),
+                "{bad}"
+            );
+            assert!(
+                serde_json::from_str::<SpecialCounterId>(&bad.to_string()).is_err(),
+                "{bad}"
+            );
+        }
+        let err = serde_json::from_value::<SpecialCounterId>(json!("nope")).expect_err("未知名字");
+        assert!(err.to_string().contains("\"nope\""), "{err}");
+        let row = json!({ "mine": "auto", "opp": "auto" });
+        let modes = json!({ "fatigue": row, "nope": row });
+        assert!(serde_json::from_value::<CounterModes>(modes.clone()).is_err());
+        assert!(serde_json::from_str::<CounterModes>(&modes.to_string()).is_err());
+    }
+
+    /// `ts-export` 下 ts-rs 渲染的联合类型恰是这些线上名（ts-rs 不看手写 serde，改名规则在 `ts(rename_all)` 里）。
+    #[cfg(feature = "ts-export")]
+    #[test]
+    fn special_counter_ts_union_is_the_wire_names() {
+        use ts_rs::TS;
+        let decl = SpecialCounterId::decl();
+        let mut literals: Vec<&str> = decl.split('"').skip(1).step_by(2).collect();
+        let mut names: Vec<&str> = SPECIAL_COUNTER_IDS.iter().map(|id| id.as_str()).collect();
+        literals.sort_unstable();
+        names.sort_unstable();
+        assert_eq!(literals, names, "{decl}");
     }
 }
