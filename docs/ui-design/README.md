@@ -24,9 +24,7 @@
 | [`tokens.css`](./tokens.css) / [`icons.svg`](./icons.svg) | 设计令牌与线性图标的参考副本 | 参考；被 xtask 锁扫描，不要删除 |
 | [`PROTOTYPE-v3.md`](./PROTOTYPE-v3.md) | 2026-11-06 的 v3 改版设计说明 | 已批准（2026-11-06），待实施；裁决见 ROADMAP §4 D12 |
 | [`prototype/v3.html`](./prototype/v3.html) | v3 单文件交互原型（浏览器直接打开；令牌与配色取自现行皮肤预设） | 已批准（2026-11-06），待实施 |
-| [`prototype/boards/`](./prototype/boards/) | 2026-09 v1 原型的 12 块画板（HTML 片段，依赖本目录 `tokens.css`），说明见 [`prototype/README.md`](./prototype/README.md) | 历史参考；被 xtask 锁扫描，不要删除 |
+| [`prototype/boards/`](./prototype/boards/) | 2026-09 v1 原型的 12 块画板（HTML 片段，依赖本目录 `tokens.css`），说明见 [`prototype/README.md`](./prototype/README.md) | 历史参考 |
 | [`preview/`](./preview/) | v1 画板截图（2026-09-19） | 历史参考 |
-
-`xtask/src/locks/tokens.rs` 的 `deleted_vars_never_reappear` 会扫描 `tokens.css` 与全部画板，确认被删的 CSS 变量不再出现；被删变量名单以该文件的 `DELETED_VARS` 为准。代码注释和该断言里写的「规范 §2.1『文件与加载』」是 v1.x 规范的章节，v2.0 已无此节。
 
 单文件交互原型 `prototype/prototype.html` 原由 npm 装配脚本拼接画板生成（`.gitignore` 忽略），r15 去 npm 后已没有生成入口；v2.0（风格 C / E）的单文件原型没有入库。对 FINAL-SPEC v1.0 的独立评审已移至 [`archive/ui-design-REVIEW-CRITIC-2026-09-12.md`](../archive/ui-design-REVIEW-CRITIC-2026-09-12.md)。

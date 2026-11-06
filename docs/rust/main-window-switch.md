@@ -125,12 +125,10 @@ build-ui / stage / verify / `build.rs` / cascade-smoke 里的这些分支随 r15
 
 | 作业 | hm-ui 档位 | 说明 |
 | --- | --- | --- |
-| `ci.yml` check | `--dev` | xtask 的 verify / stage 要产物 |
-| `rust.yml` linux / windows-clippy | `--dev` | `generate_context!` 编译期内嵌 frontendDist |
+| `rust.yml` linux / windows-clippy | `--dev` | `generate_context!` 编译期内嵌 frontendDist；原 `ci.yml` check 的 verify / stage 由 linux 作业承担（2026-11-06 合并） |
 | `rust.yml` windows | `--dev` | 只跑测试（`cargo test`）；出包 r15b 起拆到 `package` 作业 |
 | `rust.yml` package | release | 出包（`needs: windows`）；体积门禁紧跟 release 档 build-ui，`cargo tauri build` 的 beforeBuildCommand 再跑一遍（增量） |
 | `release.yml` build | release | 由 beforeBuildCommand 构建；不读写缓存（E1-01） |
-| `windows-verify.yml` test | `--dev` | `cargo xtask build-ui --dev` 后 verify / stage |
 | `cascade-smoke-rs.yml` | release | 冒烟开 WASM 主窗与 hm-ui 悬浮层页，与出货同口径；2026-10-10 起必过、进 ci-gate |
 
 - release 档 hm-ui 带 `--remap-path-prefix`（经 `CARGO_ENCODED_RUSTFLAGS` 进 cargo 指纹）：`rust.yml` package 与

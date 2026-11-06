@@ -361,7 +361,7 @@ xtask 侧只有纯函数单测、没有端到端用例的地方，原来靠 `scr
 | 141 | docs/12 §5：no-unused-vars 等升 error | 随删 | eslint |
 | 162 | E-09：三个根 tsconfig 开 noUnusedLocals / Parameters | 随删 | tsconfig ×6 在 de-npm ① 删除 |
 | 170 | E-09：test 变体靠 extends 继承 | 随删 | 同上 |
-| 188 | Q1：pre-push 与 CI 的门禁口径逐条一致 | 已有 | `xtask/src/tasks/pre_push.rs` `ci_gates_are_covered`（r15-xtask-finish）：rust.yml / ci.yml 的每条 cargo fmt / clippy / test 与本地一步逐字相同或登记 CI 专属；CI 的 i18n / 金标 / 声明审计本地都有 |
+| 188 | Q1：pre-push 与 CI 的门禁口径逐条一致 | 已有 | `xtask/src/tasks/pre_push.rs` `ci_gates_are_covered`（r15-xtask-finish）：rust.yml / ci.yml（2026-11-06 起 `ci.yml` 已并入 `rust.yml`）的每条 cargo fmt / clippy / test 与本地一步逐字相同或登记 CI 专属；CI 的 i18n / 金标 / 声明审计本地都有 |
 | 206 | Q1：CI 在所有分支 push 上触发，push 与 PR 归并到同一 concurrency 组 | 已有 | `xtask/src/locks/ts_port_wf.rs:583 q1_ci_runs_on_every_branch_push_and_pull_request`（tsport-c `7594620a`） |
 | 221 | IR-G2-03：rust.yml 的 concurrency 组用 github.ref_name 兜底 | 已有 | `ts_port_wf.rs:616 ir_g2_03_push_and_pr_runs_share_one_concurrency_group`（另按触发器扫全部工作流） |
 | 230 | Q2：CI 与仓库里不再有任何 Electron 面 | 已有 | `ts_port_wf.rs:662 q2_no_electron_surface_in_ci_or_repo`、`:716 q2_ci_dependency_resolution_stays_locked` |
@@ -515,7 +515,7 @@ hm-app `windows.rs:65` 的 `OVERLAY_PAGE = "overlay.html"`，三条开关用例�
 | `i18nAudit` | 30 | ①：Rust 注释与 #[cfg(test)] 剥掉 | 已有 | `i18n_audit.rs:793 rust_production_text_strips_comments_and_cfg_test` |
 | | 49 | ⑥：同键占位符集合对拍 | 已有 | `:815 placeholder_sets_are_compared` |
 | | 60 | ④：值域对拍 | 已有 | `:827 family_domain_checks` |
-| | 75 | 本仓库门禁零问题、族按代码值域登记 | 运行期 | `cargo xtask i18n-audit --check`（ci.yml，CI 步骤 1）；族的证据改指 hm-ui / 宿主（r15-xtask-finish） |
+| | 75 | 本仓库门禁零问题、族按代码值域登记 | 运行期 | `cargo xtask i18n-audit --check`（原 ci.yml 步骤 1，2026-11-06 起在 rust.yml 的 golden-audit 作业）；族的证据改指 hm-ui / 宿主（r15-xtask-finish） |
 | | 97 | IR2-D-15：没有两边都不引用的文案键 | 运行期 | 同上 |
 | | 107 | IR-G1c-12：`#[path]` 挂进来的测试文件判为测试 | 已有 | `:848 test_file_rules` |
 | `rustLintAttrs` | 35 | IR-G2-04-r1：工作区开着两条 allow lint，成员 crate 全继承 | 已有 | `repo_locks.rs` `workspace_allow_lints_are_on_and_inherited`（另锁 hm-ui 的 lint 表与根逐条相同）；Cargo.toml 注释出处已改 |
@@ -1071,16 +1071,16 @@ TS 原用例保留到 r15-del-ovl-ts 统一删除，两边并存期间同口径�
 
 | TS 用例 | Rust 用例 | 处置 |
 | --- | --- | --- |
-| tokens.css：令牌段齐全（组件层已拆出），--hm-* 原语与旧名派生都在 | `token_sections_and_primitives_present` | 等价 |
-| tokens.css：8px 档是 --hm-radius-md（旧名 --radius-sm 已退役），.btn 用 --hm-radius-sm（6） | `radius_md_is_8px_and_btn_uses_radius_sm` | 等价 |
+| tokens.css：令牌段齐全（组件层已拆出），--hm-* 原语与旧名派生都在 | `token_sections_and_primitives_present` | 等价；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
+| tokens.css：8px 档是 --hm-radius-md（旧名 --radius-sm 已退役），.btn 用 --hm-radius-sm（6） | `radius_md_is_8px_and_btn_uses_radius_sm` | 等价；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
 | tokens.css：--hm-glass 的下限是字面 .4，不许变量化 | `glass_floor_is_literal_04` | 等价 |
 | tokens.css：行底随 --panel-alpha 联动 | `row_bg_follows_panel_alpha` | 等价 |
-| 两份 CSS 都不再含 §9.1 点名的旧字面 | `dead_literals_gone_from_main_and_overlay_css` | 等价 |
+| 两份 CSS 都不再含 §9.1 点名的旧字面 | `dead_literals_gone_from_main_and_overlay_css` | 等价；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
 | 悬浮层两份 CSS：字号一律 em + 兜底公式，不再有裸 px 字号 | `overlay_css_has_no_bare_px_font_size` | 等价 |
 | overlay.css：兜底公式确实用上了（0.7 缩放下不得低于 9px） | `overlay_css_uses_9px_floor_formula` | 等价 |
 | 两个宿主页各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主 | `hosts_load_tokens_then_components_then_own` | 改锚：悬浮层一侧看 hm-ui `boot.rs`（`Page::stylesheets`，以及给悬浮层页写 `data-host="overlay"`）；主窗一侧同 prep |
-| 主窗与悬浮层的 :root 只做旧名派生，不再自带字面值 | `root_blocks_only_derive_names` | 等价 |
-| 被删的 38 个变量名不再出现在任何 CSS / HTML / TS 里（注释除外） | `deleted_vars_never_reappear` | 改锚：渲染层扫描面从 TS 源码 + `overlay.html` 换成 hm-ui 源码、两份 trunk 页、`boot.js` |
+| 主窗与悬浮层的 :root 只做旧名派生，不再自带字面值 | `root_blocks_only_derive_names` | 等价；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
+| 被删的 38 个变量名不再出现在任何 CSS / HTML / TS 里（注释除外） | `deleted_vars_never_reappear` | 改锚：渲染层扫描面从 TS 源码 + `overlay.html` 换成 hm-ui 源码、两份 trunk 页、`boot.js`；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
 | 窗口底色与 --hm-base 同值 | `window_background_matches_hm_base` | 等价 |
 | UI-08：primary 实底三档与 err 文字在两种基底上都达 AA 4.5:1 | `ui_08_accent_fills_and_err_text_reach_aa` | 等价 |
 | UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha | `ui_09_thin_overlays_white_on_dark_black_on_light` | 等价 |
@@ -1091,7 +1091,7 @@ TS 原用例保留到 r15-del-ovl-ts 统一删除，两边并存期间同口径�
 | IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text… | `ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces` | 等价 |
 | D1-15：五份 CSS 的每个类选择器都有 DOM 来源 | `d1_15_every_class_selector_has_a_dom_source` | 改锚，见下方说明 |
 | D1-15：同一选择器不在组件层与页面层各写一份同名属性 | `d1_15_no_selector_property_split_between_layers` | 等价 |
-| D1-15：C 段退役的 13 个旧名在渲染层零残留 | `d1_15_retired_legacy_names_never_return` | 改锚：扫描面换成 hm-ui，同上 |
+| D1-15：C 段退役的 13 个旧名在渲染层零残留 | `d1_15_retired_legacy_names_never_return` | 改锚：扫描面换成 hm-ui，同上；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
 | D1-21：战绩行的键盘焦点环画在格子里（inset） | `d1_21_match_row_focus_ring_inset` | 等价 |
 | D2-05：舞台容器把文字 / 语义色重映射到 --hm-stage-*… | `d2_05_stage_remaps_to_stage_tokens` | 等价 |
 
@@ -1143,7 +1143,7 @@ NEW-overlay-03 两条，锁的是 happy-dom 层叠夹具自身的缓存语义，
 | X-07：组卡器标准过滤过期提示的文案 | `x_07_standard_sets_stale_copy` | 等价 |
 | N02：卡组统计失败的两条文案齐备 | `n02_record_failed_copy` | 等价 |
 | P2-26：组卡器结果行（<button>）拿到深色皮肤 | `p2_26_builder_result_rows_skinned` | 等价 |
-| IR-E2-08：color-scheme:dark 只留 main.css 一份… | `ir_e2_08_color_scheme_only_in_main_css` | 部分：只迁 CSS 一半，`skin.ts` 一半随 TS 删 |
+| IR-E2-08：color-scheme:dark 只留 main.css 一份… | `ir_e2_08_color_scheme_only_in_main_css` | 部分：只迁 CSS 一半，`skin.ts` 一半随 TS 删；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
 | IR-H2-01：组卡器搜索结果行没有卡图贴底，卡名不得沿用「压卡图白字」色阶 | `ir_h2_01_builder_result_names_use_plain_text` | 等价 |
 | P2-27：名次分布柱按像素算高 | `p2_27_place_wall_fits_full_bar` | 部分：只迁 CSS 一半，柱高算法在 hm-ui `bg_stats.rs` |
 | P2-28：.panel-title 补 min-width:0，ellipsis 真正生效 | `p2_28_panel_title_can_shrink` | 等价 |
@@ -1167,13 +1167,13 @@ NEW-overlay-03 两条，锁的是 happy-dom 层叠夹具自身的缓存语义，
 | rendererR5Units「IR-H2-10：三个键补 .one…」 | `xtask locks::copy::ir_h2_10_one_variants_present` | 部分：迁文案一半，调用点随删 |
 | proxyPacHint「IR2-D-02 / IR2-G-20：代理行内提示 ≤60 字…」 | `xtask locks::copy::ir2_d_02_proxy_hint_short_and_current` | 等价 |
 | proxyPacHint「IR2-D-02：「更多说明」两语种都在…」 | `hm-app tests/settings_copy_locks.rs::ir2_d_02_proxy_hint_more_explains_order` | 改锚：读宿主行表 |
-| proxyPacHint「IR2-D-02：契约注释与 README 写新口径…」 | `xtask locks::copy::ir2_d_02_contract_comment_and_readme_current` | 部分：TS 生成物 `settings.ts` 随删，只看真源 `types.rs` 与 README |
+| proxyPacHint「IR2-D-02：契约注释与 README 写新口径…」 | `xtask locks::copy::ir2_d_02_contract_comment_and_readme_current` | 部分：TS 生成物 `settings.ts` 随删，只看真源 `types.rs` 与 README；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
 | copyR7a「IR2-D-11：对手面板「重逢战绩」主语是我方…」 | `xtask locks::copy::ir2_d_11_rematch_subject_is_me` | 等价 |
 | copyR7a「IR2-D-12：「战棋时间窗」行的说明是时间窗自己的…」 | `hm-app tests/settings_copy_locks.rs::ir2_d_12_bg_time_slice_hint_is_its_own` | 改锚：读宿主行表 |
 | copyR7a「IR2-G-10：清除确认说明可撤销且撤销会重启…」 | `xtask locks::copy::ir2_g_10_undo_clear_has_own_copy` | 等价 |
-| toolchainConfig「IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同口径…」 | `xtask locks::copy::ir2_d_06_d_07_d_09_readme_claims_match_impl` | 改锚：计数器数从 TS `counters.ts` 改读契约 `SPECIAL_COUNTER_IDS` 的长度 |
+| toolchainConfig「IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同口径…」 | `xtask locks::copy::ir2_d_09_extra_windows_hint_drops_secret_hints` | 改锚：计数器数从 TS `counters.ts` 改读契约 `SPECIAL_COUNTER_IDS` 的长度；2026-11-06 E-5 删去 README 声明部分（原 `ir2_d_06_d_07_d_09_readme_claims_match_impl`），设置提示的 i18n 断言拆成此用例保留 |
 | licenseNotices「E1-13 / E1-14（D-11）：NOTICE 写明暴雪版权…」 | `xtask locks::copy::e1_13_e1_14_notice_states_rights_and_sources` | 等价 |
-| licenseNotices「F2-18 / C3-17：README 不再承诺战棋战斗模拟…」 | `xtask locks::copy::f2_18_c3_17_readme_promises_no_combat_sim` | 等价 |
+| licenseNotices「F2-18 / C3-17：README 不再承诺战棋战斗模拟…」 | `xtask locks::copy::f2_18_c3_17_readme_promises_no_combat_sim` | 等价；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
 | installerHardening「IR-D-24：勾「删除应用程序数据」时一并删凭据管理器里的 HearthMate 凭据…」 | `xtask locks::copy::ir_d_24_uninstall_deletes_credentials` | 等价 |
 | rendererReviewUi「战棋环境信息：每个环境项是 bg-chip，生命曲线独立于两行网格」 | — | 不迁：整条是 DOM 行为，没有文本层断言。hm-ui `env.rs` 的 `shop_chip_classes_follow_ts_order` 已覆盖 |
 
@@ -1240,7 +1240,7 @@ NEW-overlay-03 两条，锁的是 happy-dom 层叠夹具自身的缓存语义，
 | `tauriBridge` | 装配：publishStage 覆盖入口并清理残骸… / r13 w3-switch：根 index.html… | 夹具改用根 `overlay.html` | TS 侧断言不减；Rust 侧 `xtask/src/tasks/stage_tauri.rs:560 publish_overwrites_hosts_last_and_cleans_leftovers` |
 | | D1-19：两份 HTML 零内联 style=""… | 收窄：TS 宿主页只剩 index.html | 「两个宿主同一份 CSP」改核 hm-ui 悬浮层页 = hm-ui 主窗页：`xtask/src/tasks/stage_tauri.rs:537 overlay_page_csp_matches_host_and_only_adds_wasm_unsafe_eval` |
 | `tokens` | 两份 HTML 各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主 | 收窄、改名「TS 主窗页按…」（r15b 合并后为「hm-ui 主窗页按…」） | 悬浮层一侧（含 `html[data-host="overlay"]`）→ `xtask/src/locks/tokens.rs:249 hosts_load_tokens_then_components_then_own`（改锚 `boot.rs`） |
-| | 被删的 38 个变量名… / D1-15：C 段退役的 13 个旧名… | 收窄：扫描面去掉 overlay.html | xtask `locks::tokens`（`xtask/src/locks/tokens.rs`，扫描面 hm-ui 源码 + 两份 trunk 页） |
+| | 被删的 38 个变量名… / D1-15：C 段退役的 13 个旧名… | 收窄：扫描面去掉 overlay.html | xtask `locks::tokens`（`xtask/src/locks/tokens.rs`，扫描面 hm-ui 源码 + 两份 trunk 页）；**2026-11-06 已删**（E-5 `317944e5`，只锁写法，TD-E-161） |
 | | D1-15：五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列） | 删（连同 `classProducers`） | `xtask/src/locks/tokens.rs:1272 d1_15_every_class_selector_has_a_dom_source` |
 | `uiMode` | 关键牌（gameChangers）已彻底移除 | 扫描面 overlay.html → `crates/hm-ui/overlay.html` | `crates/hm-contract/tests/port_settings.rs:112 retired_features_stay_retired` |
 | | 战场部件的宿主节点都在，且初始 hidden | 删 | 随删，D2（§4.3 uiMode 146） |
@@ -1284,7 +1284,7 @@ prep `9a94b879` 在 TS 侧把 ciWorkflows 的 R12-X1 / R13-X7 / E1-04 改回 win
 | 2 | c | ciWorkflows · r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物 | `…::ui_assembling_jobs_install_wasm32_and_pinned_trunk_first` | `xtask/src/locks/ts_port_ci.rs:176` | build:ui / stage:tauri 认 npm 与 `cargo xtask` 两种写法 |
 | 3 | c | ciWorkflows · R12-X1：rust.yml 的 package 作业在 release 档 build:ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip） | `…::package_job_size_gate_runs_after_release_build_ui` | `xtask/src/locks/ts_port_ci.rs:254` | 只锁 xtask 那一步体积门禁；JS 那步（`check-ui-size.mjs` / `npm run build:ui`）随 de-npm 删，不移植 |
 | 4 | c | ciWorkflows · R13-X7：package 作业的体积门禁带 --base <上一放行头> | `…::package_job_size_gate_compares_with_previous_release_head` | `xtask/src/locks/ts_port_ci.rs:279` | sizebase 步骤断言照搬 |
-| 5 | c | ciWorkflows · E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml / cascade-smoke-rs.yml 全部作业已绿，清单与作业名同步 | `…::release_ci_gate_lists_every_gate_workflow_job` | `xtask/src/locks/ts_port_ci.rs:353` | ci.yml 不存在就跳过 |
+| 5 | c | ciWorkflows · E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml / cascade-smoke-rs.yml 全部作业已绿，清单与作业名同步 | `…::release_ci_gate_lists_every_gate_workflow_job` | `xtask/src/locks/ts_port_ci.rs:353` | ci.yml 不存在就跳过（2026-11-06 起 `ci.yml` 已并入 `rust.yml`，清单剩七项） |
 | 6 | c | ciWorkflows · NEW-GW-01：Rust 版真层叠冒烟必过——钉 Chrome for Testing（sha256 校验），红了照样出摘要与 artifact | `…::rust_cascade_smoke_pins_chrome_for_testing` | `xtask/src/locks/ts_port_ci.rs:443` | 逐条照搬 |
 | 7 | c | uiSizeBudget · R12-X1：仓库里的预算文件合法；两包 / 量法 / 阈值口径；写回格式与提交的字节一致（warnRatio 0.9 → 0.5 那一句） | `…::ui_size_budget_warns_below_half_margin` | `xtask/src/locks/ts_port_ci.rs:518` | 其余断言已有：`xtask/src/tasks/ui_size.rs:1831 repo_budget_is_valid_and_round_trips` |
 | 8 | b | uiSizeBudget · R12-X1 向量：超上限红、余量 < warnRatio × margin 预警、较 last 涨超步长预警、低于上限超过步长提示下调 | `ui_size::tests::vectors_evaluate_and_lower` | `xtask/src/tasks/ui_size.rs:1655` | 只改标题，断言体不变、向量共用 |

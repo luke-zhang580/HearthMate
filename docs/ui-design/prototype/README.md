@@ -9,7 +9,6 @@
 
 - 单文件原型 `prototype.html` 原由 npm 装配脚本拼接画板生成，路径已被 `.gitignore` 忽略；r15 去 npm 后没有生成入口，新原型不要用这个文件名。
 - v2.0（风格 C / E 双核素雅主题）的单文件原型没有入库。现行设计以 [`../UI-DESIGN-SPEC.md`](../UI-DESIGN-SPEC.md)（FINAL-SPEC v2.0）和 [`crates/hm-ui/src/`](../../../crates/hm-ui/src/lib.rs) 源码为准。
-- `boards/` 被 `xtask/src/locks/tokens.rs` 扫描（被删的 CSS 变量不得复现），不要删除或改名，新原型也不要放进这个目录。`v3.html` 不在扫描范围内。
 - 不要新增独立的 `.js` / `.ts` / `.mjs` / `package*.json` 文件：`cargo xtask de-npm-check` 按扩展名统计，HTML 内联脚本不计入。
 
 v1 画板清单：
