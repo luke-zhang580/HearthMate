@@ -602,7 +602,7 @@ fn skin_control(ev: &web_sys::Event) -> Option<(String, Value)> {
         .ok()?
         .as_string()?;
     let value = if el.get_attribute("type").as_deref() == Some("range") {
-        raw.trim().parse::<f64>().map_or(Value::Null, Value::from)
+        super::dom::parse_float_strict(raw.trim()).map_or(Value::Null, Value::from)
     } else {
         Value::String(raw)
     };

@@ -319,6 +319,73 @@ pub(super) fn scroll_row_into_view(anchor: &str) {
     }
 }
 
+/* ───────────────────────── 数值 ───────────────────────── */
+
+/// 设置页从 DOM 读到的数字串（输入框 / 滑杆的 `value`、计算样式）→ 数，口径同 Rust `str::parse::<f64>`：整串须是十进制数
+/// （可带一个正负号，小数点前后至少一边有数字，可带 `e` / `E` 指数）或 `inf` / `infinity` / `nan`（不分大小写）；不去空白，
+/// 不收 `0x` / `_` / 尾随单位。不是数为 `None`。
+///
+/// 主窗包受 W-7 约束，不得链入 Rust 的浮点解析（core dec2flt）：语法在这里逐字节判，十进制数的取值交给 JS `parseFloat`
+/// （整串已是十进制字面量，它读完整串，舍入同 Rust）；原生单测里 JS 不在，退回 Rust 自己的解析。
+pub(super) fn parse_float_strict(s: &str) -> Option<f64> {
+    let (negative, body) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    let special = if body.eq_ignore_ascii_case("inf") || body.eq_ignore_ascii_case("infinity") {
+        f64::INFINITY
+    } else if body.eq_ignore_ascii_case("nan") {
+        f64::NAN
+    } else {
+        return is_decimal(body.as_bytes()).then(|| decimal_value(s));
+    };
+    Some(if negative { -special } else { special })
+}
+
+/// [`parse_float_strict`] 去掉符号后的十进制字面量：数字、可选的小数点与小数位（两边合计至少一位数字），再可选 `e` / `E`、
+/// 可选符号与至少一位数字的指数，读完整串才算。
+fn is_decimal(b: &[u8]) -> bool {
+    let digits = |from: usize| {
+        b.get(from..).map_or(0, |rest| {
+            rest.iter().take_while(|c| c.is_ascii_digit()).count()
+        })
+    };
+    let int = digits(0);
+    let mut end = int;
+    let mut frac = 0;
+    if b.get(end) == Some(&b'.') {
+        frac = digits(end + 1);
+        end += 1 + frac;
+    }
+    if int + frac == 0 {
+        return false;
+    }
+    if matches!(b.get(end), Some(b'e' | b'E')) {
+        end += 1;
+        if matches!(b.get(end), Some(b'+' | b'-')) {
+            end += 1;
+        }
+        let exp = digits(end);
+        if exp == 0 {
+            return false;
+        }
+        end += exp;
+    }
+    end == b.len()
+}
+
+/// [`parse_float_strict`] 的十进制取值（wasm）：JS `parseFloat`。
+#[cfg(target_arch = "wasm32")]
+fn decimal_value(literal: &str) -> f64 {
+    js_sys::parse_float(literal)
+}
+
+/// [`parse_float_strict`] 的十进制取值（原生单测）：JS 不在，用 Rust 自己的解析（只编进原生目标）。
+#[cfg(not(target_arch = "wasm32"))]
+fn decimal_value(literal: &str) -> f64 {
+    literal.parse().unwrap_or(f64::NAN)
+}
+
 /* ───────────────────────── 导航 ───────────────────────── */
 
 /// 页头吸顶时的避让量（TS `pageStickyOffsetPx('tab-settings')`，IR-E2-10）：取不到为 72；页头不 sticky 只留 16；
@@ -342,10 +409,7 @@ fn sticky_offset(doc: &web_sys::Document, win: &web_sys::Window) -> f64 {
         return 16.0;
     }
     let px = |raw: String, fallback: f64| {
-        raw.trim()
-            .trim_end_matches("px")
-            .parse::<f64>()
-            .ok()
+        parse_float_strict(raw.trim().trim_end_matches("px"))
             .filter(|v| *v != 0.0)
             .unwrap_or(fallback)
     };
@@ -802,5 +866,69 @@ mod tests {
             "再进页按底账回填"
         );
         again.cleanup();
+    }
+
+    /// W-7：设置页的数字解析与原先的 `str::parse::<f64>` 逐条同口径——收与拒一致，值按位相同（含 `-0` 与 NaN 的符号）。
+    /// 两组里都有 JS 直接解析会给出别的结果的输入：`Number` 把空串当 0、收 `0x10` / `0b1` / `0o7`、不认 `inf` / `infinity`，
+    /// 去空白还多认 U+FEFF；`parseFloat` 取数字前缀（`56px` → 56、`1e` → 1）。
+    #[test]
+    fn parse_float_strict_matches_rust_parse() {
+        // 收：十进制数（符号、缺一边的小数点、指数、溢出 / 下溢、前导零）与 inf / infinity / nan（不分大小写、可带符号）
+        let accepted = [
+            "0", "-0", "+0", "1.5", "-1.5", "+1.5", "1.", ".5", "-.5", "007", "00.5", "1e3", "1E3",
+            "1e+3", "1e-3", "2.5e-3", "1.e3", ".5e1", "1e400", "-1e400", "1e-400", "0e99999",
+            "0.1", "0.94", "1.15", "inf", "INF", "Infinity", "+Inf", "iNfInItY", "nan", "NaN",
+            "-NaN", "NAN",
+        ];
+        // 收：舍入难例、超长的指数与尾数、带符号的长写法
+        let accepted_long = [
+            "1e0000000000000000000005",
+            "1.7976931348623157e308",
+            "4.9e-324",
+            "2.2250738585072011e-308",
+            "9007199254740993",
+            "12345678901234567890123456789",
+            "-infinity",
+        ];
+        // 拒：空白（调用方先 trim）、只有符号 / 小数点、残缺的指数、进制前缀 / 分隔符 / 单位、全角数字、U+FEFF
+        let rejected = [
+            "", " ", " 1", "1 ", ".", "-.", "+", "-", "--1", "+-1", "e3", ".e3", "1e", "1e+",
+            "1e3.5", "infinit", "in", "0x10", "0b1", "0o7", "1_000", "1,5", "56px", "1 2",
+            "\u{ff11}",
+        ];
+        let rejected_long = ["infinityy", "Infinityx", "\u{feff}1"];
+        let all = accepted
+            .iter()
+            .chain(&accepted_long)
+            .chain(&rejected)
+            .chain(&rejected_long);
+        for s in all {
+            assert_eq!(
+                parse_float_strict(s).map(f64::to_bits),
+                s.parse::<f64>().ok().map(f64::to_bits),
+                "{s:?}"
+            );
+        }
+        assert!(accepted
+            .iter()
+            .chain(&accepted_long)
+            .all(|s| parse_float_strict(s).is_some()));
+        assert!(rejected
+            .iter()
+            .chain(&rejected_long)
+            .all(|s| parse_float_strict(s).is_none()));
+        // 舍入难例与边界值
+        assert_eq!(parse_float_strict("0.94"), Some(0.94));
+        assert_eq!(
+            parse_float_strict("9007199254740993"),
+            Some(9_007_199_254_740_992.0)
+        );
+        assert_eq!(
+            parse_float_strict("2.2250738585072011e-308").map(f64::to_bits),
+            Some(0x000f_ffff_ffff_ffff)
+        );
+        assert_eq!(parse_float_strict("4.9e-324").map(f64::to_bits), Some(1));
+        assert_eq!(parse_float_strict("-1e400"), Some(f64::NEG_INFINITY));
+        assert!(parse_float_strict("-0").is_some_and(f64::is_sign_negative));
     }
 }

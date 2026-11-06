@@ -660,7 +660,7 @@ fn arm_range_commit(env: SettingsCtx, key: String, value: f64) {
 }
 
 fn parse_f64(raw: &str) -> f64 {
-    raw.trim().parse().unwrap_or(f64::NAN)
+    dom::parse_float_strict(raw.trim()).unwrap_or(f64::NAN)
 }
 
 /// 数字框写回值：整数步长照 TS `parseInt`（端口）；小数步长（备份占用上限 0.5 GB）按小数解析——

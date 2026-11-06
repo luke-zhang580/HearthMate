@@ -24,6 +24,7 @@ use std::cell::{Cell, RefCell};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::pages::js_num;
 use crate::tip_observer::{title_to_restore, TipObserver, TIP_ATTRS};
 
 const SHOW_DELAY_MS: u32 = 350;
@@ -302,7 +303,8 @@ fn viewport() -> (f64, f64) {
     (w, h)
 }
 
-/// 贴着锚点定位（先临时显形量自身尺寸；left / top 走 CSSOM，CSP 安全）。
+/// 贴着锚点定位（先临时显形量自身尺寸；left / top 走 CSSOM，CSP 安全）。像素值经 [`js_num`] 写：主窗包受 W-7 约束，
+/// 不链 Rust 浮点格式化。
 fn place(el: &web_sys::HtmlElement, target: &web_sys::Element) {
     let style = el.style();
     let _l = style.set_property("left", "0px");
@@ -315,8 +317,8 @@ fn place(el: &web_sys::HtmlElement, target: &web_sys::Element) {
         (b.width(), b.height()),
         viewport(),
     );
-    let _l = style.set_property("left", &format!("{left}px"));
-    let _t = style.set_property("top", &format!("{top}px"));
+    let _l = style.set_property("left", &format!("{}px", js_num(left)));
+    let _t = style.set_property("top", &format!("{}px", js_num(top)));
 }
 
 /// `data-tip-overflow`：内容没被截断时不出 tip（D2-28）。
@@ -759,5 +761,24 @@ mod tests {
         // 翻到下方仍越过底边：top 夹到 800 − 30 − 8
         let (_, top) = place_tip((100.0, 5.0, 40.0, 790.0), (60.0, 30.0), (1000.0, 800.0));
         assert_eq!(top, 762.0);
+    }
+
+    /// W-7：落位已取整且不小于 8，经 `js_num` 写出的像素串与原先 f64 `Display` 的写法逐字相同。
+    #[test]
+    fn tip_px_text_matches_display_for_rounded_positions() {
+        let placed = [
+            place_tip((100.0, 200.0, 40.0, 20.0), (60.0, 30.0), (1000.0, 800.0)),
+            place_tip((0.0, 400.0, 4.0, 10.0), (60.0, 30.0), (1000.0, 800.0)),
+            place_tip((133.7, 12.25, 41.5, 19.6), (61.3, 29.9), (1000.0, 800.0)),
+            place_tip(
+                (3790.4, 2100.6, 33.3, 18.8),
+                (240.5, 64.4),
+                (3840.0, 2160.0),
+            ),
+        ];
+        for (left, top) in placed {
+            assert_eq!(format!("{}px", js_num(left)), format!("{left}px"));
+            assert_eq!(format!("{}px", js_num(top)), format!("{top}px"));
+        }
     }
 }
