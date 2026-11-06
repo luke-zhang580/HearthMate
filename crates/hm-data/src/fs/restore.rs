@@ -67,6 +67,7 @@ use super::backup::{
 };
 use super::backup_verify::{verify_staged_backup, BodyCheckers};
 use super::FsError;
+pub(crate) use crate::clock::iso_utc;
 
 /// 暂存目录（相对 userData）。
 pub const RESTORE_STAGING_DIR: &str = ".restore-staging";
@@ -633,15 +634,6 @@ fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsEr
         }
     }
     Ok(moved)
-}
-
-/// UTC ISO 8601（毫秒；与 hm-app `logging::iso_ms` 同形）：备份包目录名与 manifest 的 `createdAt`。
-pub(crate) fn iso_utc(epoch_ms: i64) -> String {
-    let c = crate::clock::civil_from_ms(epoch_ms, 0);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        c.year, c.month, c.day, c.hour, c.minute, c.second, c.millis
-    )
 }
 
 /// 目录里的文件名（单层；备份白名单顺序在前，其余按名字）。读不了目录当空；链接跳过并记日志（NET-04）。

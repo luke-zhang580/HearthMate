@@ -24,7 +24,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+pub use hm_data::clock::{iso_utc as iso_ms, system_now_ms as now_ms};
 
 /// userData 下的日志子目录（TS `LOG_DIR_NAME`）。
 pub const LOG_DIR_NAME: &str = "logs";
@@ -427,33 +428,6 @@ pub fn format_log_line(level: LogLevel, ts_iso: &str, body: &str) -> String {
     format!("{ts_iso} [{}] {body}\n", level.as_upper())
 }
 
-/// epoch 毫秒 → `2026-09-19T08:07:06.005Z`（与 TS `new Date(ms).toISOString()` 逐字符一致）。
-///
-/// 自己算而不是引第三方时间库：日志时间戳只要 UTC 这一种格式，
-/// Howard Hinnant 的 `civil_from_days` 就够，还能直接单测。
-#[must_use]
-pub fn iso_ms(epoch_ms: i64) -> String {
-    let days = epoch_ms.div_euclid(86_400_000);
-    let rem = epoch_ms.rem_euclid(86_400_000);
-    let (y, m, d) = hm_core::util::civil_from_days(days);
-    let ms = rem % 1000;
-    let secs = rem / 1000;
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{ms:03}Z",
-        secs / 3600,
-        (secs / 60) % 60,
-        secs % 60
-    )
-}
-
-/// 当前 epoch 毫秒。系统时钟早于 1970 时返回 0（不 panic）。
-#[must_use]
-pub fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
 /// 折叠中的一条消息。
 #[derive(Debug)]
 struct RepeatSlot {
@@ -490,7 +464,7 @@ pub struct RollingFileLogger {
     write_errors: u32,
     closed: bool,
     last_error: Option<String>,
-    /// 时钟（测试注入；生产是 [`now_ms`]）
+    /// 时钟（测试注入；生产是 [`hm_data::clock::system_now_ms`]）
     clock: fn() -> i64,
     /// 折叠中的消息（按首条时刻从旧到新）
     repeats: Vec<RepeatSlot>,
@@ -530,7 +504,7 @@ impl RollingFileLogger {
             write_errors: 0,
             closed: false,
             last_error: None,
-            clock: now_ms,
+            clock: hm_data::clock::system_now_ms,
             repeats: Vec::new(),
             out: None,
             #[cfg(test)]
@@ -583,7 +557,7 @@ impl RollingFileLogger {
         if !self.admit(&key, now) {
             return;
         }
-        let line = format_log_line(level, &iso_ms(now), &body);
+        let line = format_log_line(level, &hm_data::clock::iso_utc(now), &body);
         self.append(line.as_bytes());
     }
 
@@ -651,7 +625,7 @@ impl RollingFileLogger {
             "[log] 上一条重复 {} 次（{secs} 秒内已折叠）：{preview}",
             slot.suppressed
         );
-        let line = format_log_line(LogLevel::Info, &iso_ms(now), &body);
+        let line = format_log_line(LogLevel::Info, &hm_data::clock::iso_utc(now), &body);
         self.append(line.as_bytes());
     }
 
@@ -731,7 +705,11 @@ impl RollingFileLogger {
                 "[log] 日志轮转时改名失败，继续写当前文件：{}",
                 failed.join("；")
             );
-            let line = format_log_line(LogLevel::Warn, &iso_ms((self.clock)()), &body);
+            let line = format_log_line(
+                LogLevel::Warn,
+                &hm_data::clock::iso_utc((self.clock)()),
+                &body,
+            );
             if self.try_append(line.as_bytes()).is_ok() {
                 self.size = line.len() as u64;
             }
