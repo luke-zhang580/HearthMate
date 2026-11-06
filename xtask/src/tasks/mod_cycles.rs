@@ -11,7 +11,9 @@
 //!     一类平台模块；`lib.rs` 里的内联模块（`pub mod types { … }`）按花括号范围归属；
 //!   - 文件归属按 `src/` 下第一级：`src/x.rs` 与 `src/x/**` 都算模块 `x`；`main.rs`、`src/bin/**` 是另一个
 //!     crate 的根，不扫；`lib.rs` 自身的顶层代码（根）只有出边、成不了环，不计；
-//!   - 生产代码 = `mask_rust_source` 掩掉注释与字符串、`cfg_test_line_mask` 去掉 `#[cfg(test)]` 条目所在行；
+//!   - 生产代码 = `mask_rust_source` 掩掉注释与字符串、`cfg_test_line_mask` 去掉测试 cfg 条目所在行（`#[cfg(test)]`
+//!     与只由 `test-support` 特性门控的条目，同 dead-pub-fns；该特性只在 dev-dependencies 里打开，由
+//!     `repo_locks::test_support_feature_stays_in_dev_dependencies` 守住）；
 //!     `dead_pub_fns::is_test_file` 认定的整份测试文件（`*_tests.rs`、`test_support.rs`、`tests/` …）跳过；
 //!   - 边 = `crate::x…` 与 `use crate::{a, b::…}` 的顶层名（只认节点里有的名字、去掉自环）；`pub(in crate::x)`
 //!     是可见性不是依赖，不算。`super::` 相对路径、经 `lib.rs` 的 `pub use` 转出的名字不解析（只会少报）；

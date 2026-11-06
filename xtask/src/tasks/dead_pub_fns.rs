@@ -5,7 +5,8 @@
 //! **全工作区生产代码**里另有几处出现；0 处即「生产不可达」，再按测试代码里有没有出现分成
 //! 「仅测试引用」与「零引用」。口径（词法级、只会少报）见 JS 版头注释，这里逐项照抄：
 //!   - 生产代码 = 去掉注释 / 字符串、测试 cfg 条目后的源码；包括只由 test 或约定的
-//!     `test-support` feature 启用的条目，其他 feature / 生产分支不排除；
+//!     `test-support` feature 启用的条目，其他 feature / 生产分支不排除（`test-support` 只在 dev-dependencies
+//!     里打开、不进 default，由 `repo_locks::test_support_feature_stays_in_dev_dependencies` 守住）；
 //!     `tests/`、`benches/`、`*_tests.rs`、`test_support.rs`、`hm-golden` 整个 crate 算测试；
 //!   - 引用 = 名字作为小写标识符出现（一行记一次；定义那一行扣掉）；`new` / `default` / `fmt` / `from` 跳过；
 //!   - serde 属性里按字符串写的函数路径（`serialize_with = "…"` 等）算生产引用。

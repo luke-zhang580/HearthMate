@@ -1,9 +1,11 @@
 # cargo-about 配置（E1-12）：生成随安装包分发的 THIRD-PARTY-NOTICES.txt。
-# 用法：npm run notices:third-party（需 `cargo install cargo-about --locked --features cli`）。
+# 用法：cargo xtask notices（xtask/src/tasks/notices.rs）；需 cargo-about 0.9.3：
+# `cargo install cargo-about --version 0.9.3 --locked --features cli`。版本钉在 notices.rs 的
+# CARGO_ABOUT_VERSION，不符时不生成——不同版本扫出的许可证文件不同；升级时连同本注释一起改并重新生成。
 #
 # 口径：安装包里真正链接进 hearthmate.exe 的 crate——hm-app 在 Windows msvc 目标下的
 # 运行期依赖；构建期依赖（build.rs）与开发依赖不进二进制，不列（proc-macro 虽不链进二进制，
-# cargo-about 按 normal 依赖照列，多列无害）。gen-third-party-notices.mjs 的 runtimeClosure
+# cargo-about 按 normal 依赖照列，多列无害）。notices.rs 的 runtime_closure
 # 用同一口径从 `cargo metadata` 重推这份清单，生成时两者必须逐个相等（IR-G3-05）。
 # 本仓库自己的 crate（publish = false）由根目录 LICENSE 覆盖，不重复列出。
 targets = ["x86_64-pc-windows-msvc"]
@@ -46,7 +48,7 @@ accepted = [
 # `.cargo_vcs_info.json` 定位提交，从 raw.githubusercontent.com 取，所以重新生成需要联网）；
 # `start` / `end` 截取文件中的一段（含两端子串）；`checksum` 是截出来那段文本的 SHA-256。
 # 校验和对不上（crate 升版换了文件）或取不到 git 原文时，cargo-about 只打一条 warn 就回退到
-# 模板——gen-third-party-notices.mjs 写盘前的占位检查会拦下，届时按新版本的原文重算校验和：
+# 模板——cargo xtask notices 写盘前的占位检查会拦下，届时按新版本的原文重算校验和：
 #   python3 -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" <文件>
 # （带 start / end 的，对截出来的那段算）。
 # ---------------------------------------------------------------------------------------------

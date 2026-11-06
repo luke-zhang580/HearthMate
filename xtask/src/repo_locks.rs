@@ -26,6 +26,9 @@
 //! hm-ui 依赖链里没有 hm-domain（`hm_ui_never_depends_on_hm_domain`）、hm-domain 的 clippy.toml 带齐根目录配置
 //! （`hm_domain_clippy_toml_carries_the_root_config`）。只读 Cargo.toml / clippy.toml，不读 `.rs`。
 //!
+//! 再往后是 BLD-9 的 `test_support_feature_stays_in_dev_dependencies`：`test-support` 特性只在 dev-dependencies
+//! 里打开（dead-pub-fns / mod-cycles 把它门控的条目当测试代码的前提）。同样只读 Cargo.toml。
+//!
 //! 新文件放在 `xtask/src/` 下而不是 `xtask/tests/`：后者是 r15-css-locks 的领地；锁只读仓库文本，不需要集成测试的形态。
 
 use std::cmp::Ordering;
@@ -555,7 +558,8 @@ fn toml_string_array(toml: &str, name: &str) -> Vec<String> {
 
 /// r15 U6：cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同（两处一起改），范围限出货平台；
 /// 外部审阅 R10 起四项全审（advisories / licenses / bans / sources，后两项只认 crates.io、通配版本红），
-/// CI 的 deps-audit 作业对根工作区、hm-ui、hm-browser 三份 lock 各跑一遍，push / PR 到 feat/rust-rewrite 也跑。
+/// CI 的 deps-audit 作业对根工作区、hm-ui、hm-browser 三份 lock 各跑一遍，push / PR 到 feat/rust-rewrite 也跑；
+/// CI 钉死的 cargo-deny 版本与 deny.toml 头注释里的本地安装命令一致（BLD-11）。
 #[test]
 fn deny_toml_follows_the_license_policy() {
     let deny = read("deny.toml");
@@ -602,7 +606,16 @@ fn deny_toml_follows_the_license_policy() {
             "deps-audit 缺 {krate}"
         );
     }
-    assert!(workflow.contains("tool: cargo-deny@0.20.2"));
+    // CI 装钉死版本的 cargo-deny；deny.toml 头注释里的本地安装命令与它同一版本（BLD-11）
+    let pinned = re(r"tool: cargo-deny@(\d+\.\d+\.\d+)\b")
+        .captures(&workflow)
+        .expect("deps-audit 要用 tool: cargo-deny@<x.y.z> 钉死版本")[1]
+        .to_string();
+    let install = format!("cargo install cargo-deny --version {pinned} --locked");
+    assert!(
+        deny.contains(&install),
+        "deny.toml 的本地安装命令要与 CI 同一版本：{install}"
+    );
     assert!(workflow.contains("branches: ['feat/rust-rewrite', 'master']"));
 }
 
@@ -2291,4 +2304,145 @@ fn hm_domain_clippy_toml_carries_the_root_config() {
             "crates/hm-domain/clippy.toml 没禁 {path}"
         );
     }
+}
+
+// ── BLD-9：`test-support` 特性只在测试构建里打开（只读 Cargo.toml，不读 `.rs`，不算源码锁）─────────────────
+//
+// dead-pub-fns 与 mod-cycles 的 `cfg_test_line_mask` 把 `#[cfg(feature = "test-support")]` 门控的条目当测试代码。
+// 这个口径成立的前提：该特性只在 dev-dependencies 里打开，不进 default、不被别的特性转开；根工作区 resolver ≥ 2
+// （resolver 1 会把 dev-dependencies 打开的特性并进普通构建）。
+
+/// Cargo.toml 里提到 `test-support` 的每一行：`(表头, 所属顶层键, 行号)`。表头取方括号里的原文（`[[test]]`
+/// 记作 `test`）；跨行的数组 / 内联表归到起头那一行的键；行尾 `#` 注释先去掉。
+fn test_support_mentions(cargo_toml: &str) -> Vec<(String, String, usize)> {
+    let header = re(r"^\[\[?\s*([^\[\]]+?)\s*\]\]?$");
+    let key = re(r#"^"?([\w.-]+)"?\s*="#);
+    let mut out = Vec::new();
+    let (mut table, mut current, mut depth) = (String::new(), String::new(), 0_i64);
+    for (i, raw) in cargo_toml.lines().enumerate() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if depth == 0 {
+            if let Some(c) = header.captures(line) {
+                table = c[1].to_string();
+                current.clear();
+                continue;
+            }
+            if let Some(c) = key.captures(line) {
+                current = c[1].to_string();
+            }
+        }
+        depth += line.matches(['[', '{']).count() as i64 - line.matches([']', '}']).count() as i64;
+        if line.contains("test-support") {
+            out.push((table.clone(), current.clone(), i + 1));
+        }
+    }
+    out
+}
+
+/// 一处 `test-support` 越界的原因，放行时为 None。dev-dependencies（含 target 限定表与子表写法）里打开、本包
+/// `[features]` 里的定义（`test-support = [...]`，可再转开依赖的同名特性）放行；`[features]` 里别的特性（含
+/// default）、普通 / 构建 / `[workspace.dependencies]` 依赖表里打开都算越界；其余表（`[package]`、`[[test]]` 的
+/// required-features 等）不打开特性，不管。
+fn test_support_violation(table: &str, key: &str) -> Option<&'static str> {
+    if table == "features" {
+        return match key {
+            "test-support" => None,
+            "default" => Some("进了 default，生产构建默认带上"),
+            _ => Some("被别的特性转开，打开那个特性的构建也带上"),
+        };
+    }
+    let deps = re(r"(?:^|\.)(?:(dev|build)-)?dependencies(?:\.[\w-]+)?$").captures(table)?;
+    match deps.get(1).map(|m| m.as_str()) {
+        Some("dev") => None,
+        _ => Some("在非 dev 依赖表里打开，生产构建也带上"),
+    }
+}
+
+/// BLD-9：`test-support` 只在 dev-dependencies（含 target 限定表）里打开、只在本包 `[features]` 里定义，
+/// 根工作区 resolver ≥ 2。扫根目录、xtask 与 `crates/*` 的全部 Cargo.toml（含独立工作区 hm-ui / hm-browser）。
+#[test]
+fn test_support_feature_stays_in_dev_dependencies() {
+    let resolver: u32 = re(r#"(?m)^resolver\s*=\s*"(\d+)""#)
+        .captures(&read("Cargo.toml"))
+        .expect("根 Cargo.toml 的 [workspace] 缺 resolver")[1]
+        .parse()
+        .unwrap();
+    assert!(
+        resolver >= 2,
+        "根工作区 resolver = {resolver}：resolver 1 会把 dev-dependencies 打开的特性并进生产构建"
+    );
+    let mut manifests = vec!["Cargo.toml".to_string(), "xtask/Cargo.toml".to_string()];
+    let mut members: Vec<String> = fs::read_dir(root().join("crates"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.join("Cargo.toml").is_file())
+        .map(|p| {
+            format!(
+                "crates/{}/Cargo.toml",
+                p.file_name().unwrap().to_string_lossy()
+            )
+        })
+        .collect();
+    members.sort();
+    manifests.extend(members);
+    let (mut allowed, mut bad) = (Vec::new(), Vec::new());
+    for rel in &manifests {
+        for (table, key, line) in test_support_mentions(&read(rel)) {
+            match test_support_violation(&table, &key) {
+                Some(why) => bad.push(format!("{rel}:{line} [{table}] {key}：{why}")),
+                None => allowed.push((rel.clone(), table, key)),
+            }
+        }
+    }
+    // 解析器自检：hm-core 的特性定义与 hm-golden 的 dev 依赖必须认得出，否则下面那条可能是假绿
+    for (rel, table, key) in [
+        ("crates/hm-core/Cargo.toml", "features", "test-support"),
+        ("crates/hm-golden/Cargo.toml", "dev-dependencies", "hm-core"),
+    ] {
+        assert!(
+            allowed
+                .iter()
+                .any(|(r, t, k)| r == rel && t == table && k == key),
+            "没认出 {rel} [{table}] {key}：{allowed:?}"
+        );
+    }
+    assert!(
+        bad.is_empty(),
+        "test-support 只许在 dev-dependencies（含 target 限定表）里打开、在本包 [features] 里定义：\n{}",
+        bad.join("\n")
+    );
+
+    // 解析口径自检：跨行数组与内联表、子表、target 表、workspace 依赖、[[test]] 的 required-features、注释与说明文字
+    let sample = "[package]\nname = \"x\"\ndescription = \"test-support 只是说明\"\n\n\
+                  [features]\ndefault = [\n  \"test-support\",\n]\ntest-support = [\"hm-core/test-support\"]\n\
+                  fixtures = [\"test-support\"]\n\n\
+                  [dependencies]\nhm-core = { path = \"../hm-core\", features = [\"test-support\"] } # 注释\n\n\
+                  [dependencies.hm-data]\npath = \"../hm-data\"\nfeatures = [\"test-support\"]\n\n\
+                  [target.'cfg(windows)'.dev-dependencies]\nhm-memory = { path = \"../hm-memory\", features = [\n  \
+                  \"test-support\",\n] }\n\n\
+                  [workspace.dependencies]\nhm-x = { path = \"x\", features = [\"test-support\"] }\n\n\
+                  [[test]]\nname = \"t\"\nrequired-features = [\"test-support\"]\n\n\
+                  [dev-dependencies]\n# hm-core = { features = [\"test-support\"] }\n\
+                  hm-y = { path = \"y\", features = [\"test-support\"] }\n";
+    let verdicts: Vec<(String, String, bool)> = test_support_mentions(sample)
+        .into_iter()
+        .map(|(table, key, _)| {
+            let violated = test_support_violation(&table, &key).is_some();
+            (table, key, violated)
+        })
+        .collect();
+    let expected = [
+        ("package", "description", false),
+        ("features", "default", true),
+        ("features", "test-support", false),
+        ("features", "fixtures", true),
+        ("dependencies", "hm-core", true),
+        ("dependencies.hm-data", "features", true),
+        ("target.'cfg(windows)'.dev-dependencies", "hm-memory", false),
+        ("workspace.dependencies", "hm-x", true),
+        ("test", "required-features", false),
+        ("dev-dependencies", "hm-y", false),
+    ]
+    .map(|(t, k, v)| (t.to_string(), k.to_string(), v));
+    assert_eq!(verdicts, expected);
 }

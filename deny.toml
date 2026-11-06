@@ -3,7 +3,8 @@
 # 四项检查全开：`cargo deny check advisories licenses bans sources`（外部审阅 R10 补上 bans / sources）。跑在
 # .github/workflows/windows-verify.yml 的 deps-audit 作业：每周 / 发版 tag / 手动之外，push 与 PR 到 feat/rust-rewrite、
 # master，以及 candidate/<SHA> tag 也跑（R10、R25-02）。根工作区、crates/hm-ui、crates/hm-browser 三份 Cargo.lock 各跑一遍，后两份用
-# `--config deny.toml` 指回本文件。本地：`cargo install cargo-deny --locked` 后同样三条命令。
+# `--config deny.toml` 指回本文件。本地：`cargo install cargo-deny --version 0.20.2 --locked` 后同样三条命令（版本与
+# CI 的 `tool: cargo-deny@…` 一致，xtask 用例 repo_locks::deny_toml_follows_the_license_policy 锁住）。
 # cargo-deny 是 CI 里装的工具，不是 crate 依赖，不进任何 Cargo.lock。
 
 [graph]
