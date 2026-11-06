@@ -89,7 +89,7 @@ pub(crate) fn hs_path_rejected(hs: &HsVM) -> bool {
 /// 存档，其余按页面顺序。
 const ERR_PRIORITY: [&str; 4] = ["st-hspath", "st-hswindow", "st-logconfig", "st-store"];
 
-/// `pickFirstErr`（`app.ts:596-602`）：`ids` 是页面顺序的 err 行 id。
+/// `pickFirstErr`（`app.ts`）：`ids` 是页面顺序的 err 行 id。
 pub(crate) fn pick_first_err<'a>(ids: &[&'a str]) -> Option<&'a str> {
     ERR_PRIORITY
         .iter()

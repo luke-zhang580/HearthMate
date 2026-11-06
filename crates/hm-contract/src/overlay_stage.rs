@@ -63,7 +63,7 @@ stage_contract! {
         /// 格子头行的样本量（样本 1.2k）；没有样本量缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sample: Option<UiText>,
-        /// 格的整段悬停提示（r14，TS `mulligan.ts` 182：`[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`），
+        /// 格的整段悬停提示（r14，TS `mulligan.ts`：`[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`），
         /// 渲染层原样写进 `data-tip` / `title`。卡名（空时用 cardId）之后，有留牌率时再接 ` · ` 与「留牌一句」
         ///（`mulliganAdvice` 99–112 的 `keepTitle`）：`meta.keep`（留牌率 / 留牌胜率）+ 来源注记（换行接示例数据或云统计
         /// 来源句；留牌率与留牌胜率有一项从非切片总表补回时不带切片）+ ` · ` 样本 N（原值，不压缩）。卡名、cardId 与

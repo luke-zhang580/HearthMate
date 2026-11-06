@@ -5,7 +5,7 @@
 //! TS 主窗的状态页（`app.ts` 的 `renderStatus` 与它调用的 `ui/statusRows.ts` / `ui/cardsStatus.ts` /
 //! `ui/hostIssues.ts` / `ui/sessionStrip.ts` / `ui/rankText.ts` / `ui/errText.ts`）每一行「说哪一句、什么色档、
 //! 显不显、给什么修复动作、悬停补什么原文」都是渲染层现算。批 2 起由这里逐行判定：每个 `*_line` 函数的文档
-//! 写明 TS 出处（`app.ts` 行号以 cc01af80 为准），文案一律是 [`UiText`]（键 + 变量），渲染层只取词插值。
+//! 写明 TS 出处（文件与函数名），文案一律是 [`UiText`]（键 + 变量），渲染层只取词插值。
 //!
 //! 结论条（`renderStatusHero` / `layoutHeroActions` / `heroErrText` / `heroPendingText`）、组标题计数文案
 //! （`groupAttentionText`）、会话条（`renderSessionStrip`）、预览按钮态、页脚提示与「从备份恢复」toast 也在这里。
@@ -298,7 +298,7 @@ fn go(label_key: &str, anchor: &str) -> StatusActionVM {
     }
 }
 
-/// 「反复出现请导出诊断包反馈」一类行的动作（`app.ts:2392-2395` 的 `DIAGNOSTICS_ACT`）。
+/// 「反复出现请导出诊断包反馈」一类行的动作（`app.ts` 的 `DIAGNOSTICS_ACT`）。
 fn diagnostics_act() -> StatusActionVM {
     act(StatusActionKind::ExportDiagnostics, "btn.exportDiagnostics")
 }
@@ -312,13 +312,13 @@ pub fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 
-/// TS `tipRaw(sel, raw)` 的「原文」半边（`app.ts:153-160`）：去掉首尾空白，空串不补。是否已含在 `.v` 文案里
+/// TS `tipRaw(sel, raw)` 的「原文」半边（`app.ts`）：去掉首尾空白，空串不补。是否已含在 `.v` 文案里
 /// 由渲染层在取词后判断（`StatusPageRowVM.tipRaw` 的口径）。
 fn tip_of(raw: Option<&str>) -> Option<UiText> {
     raw.map(js_trim).filter(|t| !t.is_empty()).map(UiText::raw)
 }
 
-/// 字节 → MB（一位小数，`app.ts:1417-1419` 的 `mbText`）。
+/// 字节 → MB（一位小数，`app.ts` 的 `mbText`）。
 fn mb_text(bytes: i64) -> String {
     js_to_fixed(bytes.max(0) as f64 / (1024.0 * 1024.0), 1)
 }
@@ -329,7 +329,7 @@ fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).expect("状态页短因正则（编译期常量）")
 }
 
-/// `ERR_KINDS`（`errText.ts:19-42`）：按顺序匹配，超时排在网络之前。JS 的 `\b` 是 ASCII 词界，这里写 `(?-u:\b)`。
+/// `ERR_KINDS`（`errText.ts`）：按顺序匹配，超时排在网络之前。JS 的 `\b` 是 ASCII 词界，这里写 `(?-u:\b)`。
 static ERR_KINDS: LazyLock<[(Regex, &'static str); 6]> = LazyLock::new(|| {
     [
         (
@@ -369,11 +369,11 @@ static ERR_KINDS: LazyLock<[(Regex, &'static str); 6]> = LazyLock::new(|| {
     ]
 });
 
-/// `SYSTEM_ERROR_SHAPE`（`errText.ts:45`）：`EXXXX:` 错误码，或带 Windows 路径（盘符 / UNC）。区分大小写。
+/// `SYSTEM_ERROR_SHAPE`（`errText.ts`）：`EXXXX:` 错误码，或带 Windows 路径（盘符 / UNC）。区分大小写。
 static SYSTEM_ERROR_SHAPE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(?-u:\b)E[A-Z]{3,}(?-u:\b):|(?-u:\b)[A-Za-z]:\\|\\\\"));
 
-/// `CN_FALLBACK_KINDS`（`errText.ts:66-70`）。
+/// `CN_FALLBACK_KINDS`（`errText.ts`）。
 static CN_FALLBACK_KINDS: LazyLock<[(Regex, &'static str); 3]> = LazyLock::new(|| {
     [
         (
@@ -390,12 +390,12 @@ static CN_FALLBACK_KINDS: LazyLock<[(Regex, &'static str); 3]> = LazyLock::new(|
 
 static CN_PREFIX: LazyLock<Regex> = LazyLock::new(|| compile(r"(?i)^cn cards request failed:\s*"));
 
-/// `HTTP_SHORT_CODE`（`errText.ts:73`；JS 的 `\d` 只认 ASCII 数字）。
+/// `HTTP_SHORT_CODE`（`errText.ts`；JS 的 `\d` 只认 ASCII 数字）。
 static HTTP_SHORT_CODE: LazyLock<Regex> = LazyLock::new(|| compile(r"^HTTP [0-9]{3}$"));
 
 static ASCII_PRINTABLE: LazyLock<Regex> = LazyLock::new(|| compile(r"^[\x20-\x7E]+$"));
 
-/// `userErrText`（`errText.ts:57-63`）：认得出的换成短因键，认不出但像系统错误串的换成 `err.kind.other`，
+/// `userErrText`（`errText.ts`）：认得出的换成短因键，认不出但像系统错误串的换成 `err.kind.other`，
 /// 其余原样（去首尾空白）。
 pub fn user_err(raw: &str) -> UiText {
     user_err_or(raw, "err.kind.other")
@@ -423,12 +423,12 @@ fn user_err_or(raw: &str, other: &str) -> UiText {
     }
 }
 
-/// 宿主错误串「有值」时的短因（TS 先换短因再判真值：只剩空白即视为没有，`app.ts:1611`）。
+/// 宿主错误串「有值」时的短因（TS 先换短因再判真值：只剩空白即视为没有，`app.ts`）。
 fn shown_err(raw: Option<&str>) -> Option<UiText> {
     raw.filter(|e| !js_trim(e).is_empty()).map(user_err)
 }
 
-/// `cnFallbackErrText`（`errText.ts:84-93`）：国服兜底失败的宿主英文 Display → 短因。
+/// `cnFallbackErrText`（`errText.ts`）：国服兜底失败的宿主英文 Display → 短因。
 pub(crate) fn cn_fallback_err(raw: &str) -> UiText {
     let text = js_trim(raw);
     if text.is_empty() {
@@ -454,7 +454,7 @@ pub(crate) fn cn_fallback_err(raw: &str) -> UiText {
 
 /* ───────────────────────────── 游戏组 ───────────────────────────── */
 
-/// `#st-hspath`（`app.ts:1585-1591`）：`hs.hsPath ?? hsPathMissingText()`，有值 ok、否则 err + `hsPathAct()`。
+/// `#st-hspath`（`app.ts`）：`hs.hsPath ?? hsPathMissingText()`，有值 ok、否则 err + `hsPathAct()`。
 ///
 /// IR-D-07（真机验收 H-1）：手填目录被拒、自动探测另找到了炉石时，行上照写回落到的目录，但改 warn 并说明
 /// 手填值没生效（被拒原因复述手填路径 +「已改用自动探测到的目录」），给「重新选择」——此前照常绿勾，
@@ -488,7 +488,7 @@ fn hs_path_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
     line
 }
 
-/// `hsPathRejectedCode`（`app.ts:211-214`）：只在确实没找到炉石时算数。
+/// `hsPathRejectedCode`（`app.ts`）：只在确实没找到炉石时算数。
 fn hs_path_rejected_code(hs: &HsVM) -> Option<&str> {
     if text_on(hs.hs_path.as_deref()) {
         return None;
@@ -496,7 +496,7 @@ fn hs_path_rejected_code(hs: &HsVM) -> Option<&str> {
     hs.hs_path_rejected.as_deref().filter(|c| !c.is_empty())
 }
 
-/// `hsPathMissingText` + `hsPathRejectedText`（`app.ts:217-231`）：被拒说原因并复述设置里那条路径，否则「未找到」。
+/// `hsPathMissingText` + `hsPathRejectedText`（`app.ts`）：被拒说原因并复述设置里那条路径，否则「未找到」。
 pub(crate) fn hs_path_missing_text(hs: &HsVM, s: &StatusPageSettings) -> UiText {
     match hs_path_rejected_code(hs) {
         None => k("status.notFound"),
@@ -514,7 +514,7 @@ fn hs_path_reject_text(code: &str, s: &StatusPageSettings) -> UiText {
     UiText::with_vars(key, [("path", UiText::raw(s.hs_path.as_str()))])
 }
 
-/// `hsPathAct`（`app.ts:234-238`）：被拒 →「重新选择」；未指定 →「手动指定」（深链设置页安装目录行）。
+/// `hsPathAct`（`app.ts`）：被拒 →「重新选择」；未指定 →「手动指定」（深链设置页安装目录行）。
 pub(crate) fn hs_path_act(hs: &HsVM) -> StatusActionVM {
     if hs_path_rejected_code(hs).is_some() {
         act(StatusActionKind::RepickHsPath, "act.repick")
@@ -523,7 +523,7 @@ pub(crate) fn hs_path_act(hs: &HsVM) -> StatusActionVM {
     }
 }
 
-/// `#st-logsdir`（`app.ts:1592`）。
+/// `#st-logsdir`（`app.ts`）。
 fn logs_dir_line(hs: &HsVM) -> Line {
     match hs.logs_dir.as_deref() {
         Some(dir) => Line::new(
@@ -538,7 +538,7 @@ fn logs_dir_line(hs: &HsVM) -> Line {
     }
 }
 
-/// `#st-process`（`app.ts:1593-1602` + `shared/overlay/panel.ts:337-340` 的 `statusProcessKind`）。
+/// `#st-process`（`app.ts` + `shared/overlay/panel.ts` 的 `statusProcessKind`）。
 fn process_line(hs: &HsVM) -> Line {
     if flag_on(hs.process_detection_error) && !hs.process_running {
         Line::new(StatusTone::Err, k("status.processError"))
@@ -549,7 +549,7 @@ fn process_line(hs: &HsVM) -> Line {
     }
 }
 
-/// `sceneLabel`（`app.ts:163-167` + `panel.ts:71-73` 的 `sceneI18nKey`）：字典里没有 `scene.<raw>` 时回退
+/// `sceneLabel`（`app.ts` + `panel.ts` 的 `sceneI18nKey`）：字典里没有 `scene.<raw>` 时回退
 /// 「场景 {raw}」（`scene.unknown`）。
 fn scene_label(raw: &str) -> UiText {
     k(&format!("scene.{raw}")).or_missing(UiText::with_vars(
@@ -558,7 +558,7 @@ fn scene_label(raw: &str) -> UiText {
     ))
 }
 
-/// 日志配置行（`app.ts:1288-1311` 的 `renderLogConfigRow`，F2-01）。
+/// 日志配置行（`app.ts` 的 `renderLogConfigRow`，F2-01）。
 fn log_config_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
     if let Some(err) = hs.log_config_error.as_deref().filter(|e| !e.is_empty()) {
         return Line::new(
@@ -584,7 +584,7 @@ fn log_config_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
     Line::new(StatusTone::Ok, k("logConfig.ok"))
 }
 
-/// 悬浮层开关 / 锁定行（`app.ts:1334-1354` 的 `renderOverlaySwitchRow`，F2-02）。
+/// 悬浮层开关 / 锁定行（`app.ts` 的 `renderOverlaySwitchRow`，F2-02）。
 fn overlay_switch_line(f: StatusFlags) -> Option<Line> {
     if f.overlay_enabled && !f.click_through_locked {
         return None;
@@ -600,7 +600,7 @@ fn overlay_switch_line(f: StatusFlags) -> Option<Line> {
 
 /* ───────────────────────────── 数据组 ───────────────────────────── */
 
-/// `#st-cards`（`app.ts:1607-1630`）：就绪走 [`cards_ready_row`]，下载中 info，失败 err +「重试」，未开始 info。
+/// `#st-cards`（`app.ts`）：就绪走 [`cards_ready_row`]，下载中 info，失败 err +「重试」，未开始 info。
 fn cards_line(db: &CardsDbVM) -> Line {
     match db.status {
         CardsDbStatus::Ready => {
@@ -631,8 +631,8 @@ pub(crate) fn cards_error_text(error: Option<&str>, short: fn(&str) -> UiText) -
     }
 }
 
-/// 卡库就绪时的状态行（`ui/cardsStatus.ts:189-233` 的 `cardsReadyRow`，IR-C-09 ③ / IR-E-13 / IR2-E-18）：
-/// 文案、档位、要不要「立即刷新」。原因先换成短因（`app.ts:1611`）。落后于游戏时写「游戏 N / 卡库 M」，卡库 build
+/// 卡库就绪时的状态行（`ui/cardsStatus.ts` 的 `cardsReadyRow`，IR-C-09 ③ / IR-E-13 / IR2-E-18）：
+/// 文案、档位、要不要「立即刷新」。原因先换成短因（`app.ts`）。落后于游戏时写「游戏 N / 卡库 M」，卡库 build
 /// 不知道时只写游戏 build。
 fn cards_ready_row(db: &CardsDbVM) -> (UiText, StatusTone, bool) {
     let err = shown_err(db.error.as_deref());
@@ -715,7 +715,7 @@ fn cards_ready_row(db: &CardsDbVM) -> (UiText, StatusTone, bool) {
     )
 }
 
-/// 卡库下载在途（`ui/cardsStatus.ts:143-162` 的 `cardsDownloadingText`）：真实字节 + 可算时的百分比。
+/// 卡库下载在途（`ui/cardsStatus.ts` 的 `cardsDownloadingText`）：真实字节 + 可算时的百分比。
 pub(crate) fn cards_downloading_text(db: &CardsDbVM) -> UiText {
     let Some(received) = db.downloaded_bytes else {
         return k("cards.downloading");
@@ -742,7 +742,7 @@ pub(crate) fn cards_downloading_text(db: &CardsDbVM) -> UiText {
     }
 }
 
-/// `#st-update`（`app.ts:1746-1754`）：有新版本才露出，info。
+/// `#st-update`（`app.ts`）：有新版本才露出，info。
 fn update_line(hs: &HsVM) -> Option<Line> {
     hs.update_available
         .as_deref()
@@ -755,7 +755,7 @@ fn update_line(hs: &HsVM) -> Option<Line> {
         })
 }
 
-/// `#st-store`（`app.ts:1856-1873`）：各条按 `list.sepClause` 连起来，err +「打开备份目录」；原文进悬停。
+/// `#st-store`（`app.ts`）：各条按 `list.sepClause` 连起来，err +「打开备份目录」；原文进悬停。
 fn store_line(hs: &HsVM) -> Option<Line> {
     let issues = hs.store_issues.as_deref().filter(|v| !v.is_empty())?;
     let details: Vec<&str> = issues
@@ -790,7 +790,7 @@ fn store_kind_name(store: StoreKind) -> &'static str {
     }
 }
 
-/// `storeIssueText`（`app.ts:1450-1476`）。
+/// `storeIssueText`（`app.ts`）。
 fn store_issue_text(issue: &StoreIssue) -> UiText {
     let detail = issue.detail.as_deref().unwrap_or("");
     let mut vars = vec![
@@ -828,7 +828,7 @@ fn store_issue_text(issue: &StoreIssue) -> UiText {
     UiText::with_vars(key, vars)
 }
 
-/// `#st-pending-matches`（`app.ts:1832-1853`，T-02）：有挂起才露出；永久失败 / spill 异常 err，其余 warn。
+/// `#st-pending-matches`（`app.ts`，T-02）：有挂起才露出；永久失败 / spill 异常 err，其余 warn。
 ///
 /// C8：本次运行有对局没能保存（`hs.lostMatches`）时同一行也露出（err），句末接「本次运行有 N 局没能保存」；
 /// 只有这一句（重试队列空着，丢在投递 panic 上）时动作是导出诊断包（详情在日志里），同追踪线程行。
@@ -888,7 +888,7 @@ fn pending_matches_line(hs: &HsVM) -> Option<Line> {
     )
 }
 
-/// `#st-loops`（`ui/statusRows.ts:112-127` 的 `renderLoopHealthRow`，AR-05；动作 `app.ts:1815-1820`）。
+/// `#st-loops`（`ui/statusRows.ts` 的 `renderLoopHealthRow`，AR-05；动作 `app.ts`）。
 fn loops_line(hs: &HsVM) -> Option<Line> {
     let restarts = hs.loop_health.as_ref().map_or(0, |l| l.restarts);
     (restarts > 0).then(|| {
@@ -900,7 +900,7 @@ fn loops_line(hs: &HsVM) -> Option<Line> {
     })
 }
 
-/// 衍生关系失败的诊断串（`app.ts:1381-1387`）：原文 + 有页码时的尾注。
+/// 衍生关系失败的诊断串（`app.ts`）：原文 + 有页码时的尾注。
 fn related_error_text(e: &CardsDbRelatedError) -> UiText {
     match e.page {
         Some(page) => UiText::join(
@@ -920,7 +920,7 @@ fn related_error_text(e: &CardsDbRelatedError) -> UiText {
     }
 }
 
-/// 网络行（`app.ts:1376-1414` 的 `renderNetRow` + `ui/statusRows.ts:154-188` 的 `renderNetHealthRow`，IR2-G-02）：
+/// 网络行（`app.ts` 的 `renderNetRow` + `ui/statusRows.ts` 的 `renderNetHealthRow`，IR2-G-02）：
 /// 离线快照 / 国服兜底不可用 / 衍生关系 · 云统计 · 更新检查失败合成一行，一律 warn；宿主原文只进悬停。
 fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     let hs = input.hs;
@@ -934,7 +934,7 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
         .related_error
         .as_ref()
         .filter(|e| !e.message.is_empty() || e.page.is_some());
-    // `cloudStatusDegraded(enabled, cloud?.degraded)`（`panel.ts:342-344`）
+    // `cloudStatusDegraded(enabled, cloud?.degraded)`（`panel.ts`）
     let cloud = input.flags.cloud_stats_enabled && input.cloud_degraded;
     let update_err = hs.update_check_error.as_deref().filter(|e| !e.is_empty());
     let mut items = Vec::new();
@@ -996,7 +996,7 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     Some(line.tip((!tips.is_empty()).then(|| UiText::join(tips, "\n"))))
 }
 
-/// 冷启动追赶进度（`app.ts:1426-1447` 的 `renderCatchupRow`，C2-08）：过程提示，info。
+/// 冷启动追赶进度（`app.ts` 的 `renderCatchupRow`，C2-08）：过程提示，info。
 fn catchup_line(hs: &HsVM) -> Option<Line> {
     let c = hs.catchup.as_ref()?;
     let total = c.bytes_total.max(0);
@@ -1025,7 +1025,7 @@ fn catchup_line(hs: &HsVM) -> Option<Line> {
     ))
 }
 
-/// 一条日志摄入故障（`ui/hostIssues.ts:247-262` 的 `ingestIssueText`）：六句都带计数，走复数。
+/// 一条日志摄入故障（`ui/hostIssues.ts` 的 `ingestIssueText`）：六句都带计数，走复数。
 /// 每个分支都以字面键调 `UiText::plural`：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）。
 fn ingest_issue_text(issue: &IngestIssue) -> UiText {
     let n = issue.n;
@@ -1040,7 +1040,7 @@ fn ingest_issue_text(issue: &IngestIssue) -> UiText {
     }
 }
 
-/// 日志摄入行（`app.ts:1803-1811` + `ui/hostIssues.ts:268-284` 的 `ingestText` / `ingestTip`，IR-E-05）。
+/// 日志摄入行（`app.ts` + `ui/hostIssues.ts` 的 `ingestText` / `ingestTip`，IR-E-05）。
 fn ingest_line(hs: &HsVM) -> Option<Line> {
     let issues = hs.log_ingest_issues.as_deref().unwrap_or(&[]);
     let raw = hs.log_ingest_error.as_deref().unwrap_or("");
@@ -1076,7 +1076,7 @@ fn ingest_line(hs: &HsVM) -> Option<Line> {
     )
 }
 
-/// 本地玩家未识别（`app.ts:1669-1680`，L-23）：unknown +「了解原因」。
+/// 本地玩家未识别（`app.ts`，L-23）：unknown +「了解原因」。
 fn local_unresolved_line(game: &GameVM) -> Option<Line> {
     flag_on(game.local_unresolved).then(|| {
         Line::new(StatusTone::Unknown, k("overlay.localUnresolved")).act(StatusActionVM {
@@ -1088,7 +1088,7 @@ fn local_unresolved_line(game: &GameVM) -> Option<Line> {
     })
 }
 
-/// 「从备份恢复」结论行（`ui/statusRows.ts:203-223` 的 `renderRestoreRow`，IR2-E-09；动作 `app.ts:1823-1826`）：
+/// 「从备份恢复」结论行（`ui/statusRows.ts` 的 `renderRestoreRow`，IR2-E-09；动作 `app.ts`）：
 /// 延期 / 丢弃 warn、失败 err；成功只 toast 不占行。行上的 `{error}` 是原文（与 TS 同，toast 才换短因）。
 fn restore_line(hs: &HsVM) -> Option<Line> {
     let notice = hs
@@ -1112,7 +1112,7 @@ fn restore_line(hs: &HsVM) -> Option<Line> {
     )
 }
 
-/// 原型库行（`ui/statusRows.ts:87-106` 的 `renderArchetypesRow`，D12；动作 `app.ts:1892-1901`）：过期才露出，
+/// 原型库行（`ui/statusRows.ts` 的 `renderArchetypesRow`，D12；动作 `app.ts`）：过期才露出，
 /// 补丁号不知道时不写补丁号那半句。
 fn archetypes_line(input: &StatusInput<'_>) -> Option<Line> {
     input.archetypes_stale.then(|| {
@@ -1159,7 +1159,7 @@ fn secret_issue_text(issue: SecretIssueKind, owner: SecretOwner) -> UiText {
     })
 }
 
-/// OBS 行（`app.ts:1632-1666`；动作 `obsRowAct` :1361-1369，IR-D-06 / IR2-G-14）。
+/// OBS 行（`app.ts`；动作 `obsRowAct`，IR-D-06 / IR2-G-14）。
 fn obs_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     if !f.obs_enabled {
         return None;
@@ -1202,7 +1202,7 @@ fn obs_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     })
 }
 
-/// Twitch 行（`app.ts:1699-1725`，IR-D-06 / IR2-G-14）。
+/// Twitch 行（`app.ts`，IR-D-06 / IR2-G-14）。
 fn twitch_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     if !f.twitch_enabled {
         return None;
@@ -1233,7 +1233,7 @@ fn twitch_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     })
 }
 
-/// 浏览器源行（`app.ts:1727-1744`）：启动失败 err（多半端口被占，去端口那一行）；就绪时地址由渲染层拉取，
+/// 浏览器源行（`app.ts`）：启动失败 err（多半端口被占，去端口那一行）；就绪时地址由渲染层拉取，
 /// 宿主给拉取中的占位（info +「—」，见模块头）。
 fn http_overlay_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     if !f.http_overlay_enabled {
@@ -1247,7 +1247,7 @@ fn http_overlay_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     })
 }
 
-/// 浏览器源 token 重生成（`app.ts:1787-1797`，M-28）。
+/// 浏览器源 token 重生成（`app.ts`，M-28）。
 fn http_token_line(hs: &HsVM) -> Option<Line> {
     flag_on(hs.http_overlay_token_reset).then(|| {
         Line::new(StatusTone::Err, k("status.httpOverlay.tokenReset"))
@@ -1255,7 +1255,7 @@ fn http_token_line(hs: &HsVM) -> Option<Line> {
     })
 }
 
-/// 云端数据行（`app.ts:1875-1889` + `ui/statusRows.ts:57-81` 的 `renderCloudStatsRow`，D-04 / IR2-G-02）：
+/// 云端数据行（`app.ts` + `ui/statusRows.ts` 的 `renderCloudStatsRow`，D-04 / IR2-G-02）：
 /// 降级 info → 只有过期缓存 warn → 有时钟 ok → 拉取中 warn；关闭收起。
 fn cloud_line(input: &StatusInput<'_>) -> Option<Line> {
     if !input.flags.cloud_stats_enabled {
@@ -1271,7 +1271,7 @@ fn cloud_line(input: &StatusInput<'_>) -> Option<Line> {
             UiText::with_vars("status.cloudStats.stale", [("t", local_time(stale))]),
         ));
     }
-    // `cloudStatusClock`（`panel.ts:347-355`）：源自报 > 0 优先，否则本地抓取 > 0
+    // `cloudStatusClock`（`panel.ts`）：源自报 > 0 优先，否则本地抓取 > 0
     let clock = hs
         .cloud_stats_updated_at
         .filter(|t| *t > 0)
@@ -1285,7 +1285,7 @@ fn cloud_line(input: &StatusInput<'_>) -> Option<Line> {
     })
 }
 
-/// 侧车读到的 SceneMgr.Mode 编号 → `scene.*` 后缀（`app.ts:173-190` 的 `MEM_SCENE_NAMES`）；认不出的不上屏。
+/// 侧车读到的 SceneMgr.Mode 编号 → `scene.*` 后缀（`app.ts` 的 `MEM_SCENE_NAMES`）；认不出的不上屏。
 fn mem_scene_name(scene: Option<i64>) -> Option<&'static str> {
     Some(match scene? {
         1 => "STARTUP",
@@ -1313,7 +1313,7 @@ fn rank_tier_key(tier: RankTier) -> &'static str {
     }
 }
 
-/// 单个段位（`ui/rankText.ts:355-360` 的 `rankText`）：`钻石 5` / `传说 #1234`；可读段位口径复用
+/// 单个段位（`ui/rankText.ts` 的 `rankText`）：`钻石 5` / `传说 #1234`；可读段位口径复用
 /// w2-host-matches 的 [`hm_core::rank::rank_label`]（= TS `rankMedalParts`，IR2-C-01；WP-2C W3 从 hm-data 下沉）。
 fn rank_text(medal: &RankMedal) -> Option<UiText> {
     let label = hm_core::rank::rank_label(medal)?;
@@ -1329,7 +1329,7 @@ fn rank_text(medal: &RankMedal) -> Option<UiText> {
     }
 }
 
-/// 标准 / 狂野两档（`ui/rankText.ts:363-374` 的 `rankDetailText`）：`标准 钻石 5 / 狂野 传说 #1234`。
+/// 标准 / 狂野两档（`ui/rankText.ts` 的 `rankDetailText`）：`标准 钻石 5 / 狂野 传说 #1234`。
 fn rank_detail_text(detail: Option<&RankDetail>) -> Option<UiText> {
     let detail = detail?;
     let parts: Vec<UiText> = [
@@ -1342,7 +1342,7 @@ fn rank_detail_text(detail: Option<&RankDetail>) -> Option<UiText> {
     (!parts.is_empty()).then(|| UiText::join(parts, " / "))
 }
 
-/// 内存行里的战棋分（`ui/sessionStrip.ts:121-133` 的 `memBgRatingText`，IR-B-06）：Duo 局读 Duo 分，其余读单人分。
+/// 内存行里的战棋分（`ui/sessionStrip.ts` 的 `memBgRatingText`，IR-B-06）：Duo 局读 Duo 分，其余读单人分。
 fn mem_bg_rating_text(mr: &MemReaderVM, game_type: Option<&str>) -> Option<UiText> {
     if hm_core::game_type::is_battlegrounds_duo(game_type) {
         mr.bg_duos_rating
@@ -1353,7 +1353,7 @@ fn mem_bg_rating_text(mr: &MemReaderVM, game_type: Option<&str>) -> Option<UiTex
     }
 }
 
-/// 内存侧车行（`app.ts:1903-1972`；IR-H-10 / F2-10 / IR-H2-07 / IR2-G-02 / IR2-G-21）：未读到 / 出错 / 权限被拒 /
+/// 内存侧车行（`app.ts`；IR-H-10 / F2-10 / IR-H2-07 / IR2-G-02 / IR2-G-21）：未读到 / 出错 / 权限被拒 /
 /// 未附加 warn +「重试」；附加正常时告警短因排在段位之前，偏移可疑给「关于」。
 fn mem_line(input: &StatusInput<'_>) -> Option<Line> {
     if !input.flags.memory_reader_enabled {
@@ -1440,7 +1440,7 @@ fn mem_attached_line(hs: &HsVM, mr: &MemReaderVM, game: &GameVM) -> Line {
     line.tip((!diag.is_empty()).then(|| UiText::join(diag, "\n")))
 }
 
-/// 窗口模式 → （文案键, 悬停里的线上原值）（`app.ts:193-205` 的 `hsWindowModeKey`）；模式不知道时 `None`。
+/// 窗口模式 → （文案键, 悬停里的线上原值）（`app.ts` 的 `hsWindowModeKey`）；模式不知道时 `None`。
 fn hs_window_mode(mode: Option<HsWindowMode>) -> Option<(&'static str, &'static str)> {
     match mode? {
         HsWindowMode::Windowed => Some(("status.hsWindow.mode.windowed", "windowed")),
@@ -1450,7 +1450,7 @@ fn hs_window_mode(mode: Option<HsWindowMode>) -> Option<(&'static str, &'static 
     }
 }
 
-/// 跟窗行（`app.ts:1974-1998`，M2 / O4 / IR-H2-07）。
+/// 跟窗行（`app.ts`，M2 / O4 / IR-H2-07）。
 fn hs_window_line(input: &StatusInput<'_>) -> Option<Line> {
     let f = input.flags;
     let win = input.hs.hs_window.as_ref();
@@ -1487,7 +1487,7 @@ fn hs_window_line(input: &StatusInput<'_>) -> Option<Line> {
     })
 }
 
-/// 侧车牌集帧计数（`app.ts:2005-2018` + `arenaDeckFrameStatsText` :2037-2043，IR2-G-21）：只在专家模式、
+/// 侧车牌集帧计数（`app.ts` + `arenaDeckFrameStatsText`，IR2-G-21）：只在专家模式、
 /// 侧车开着且有数据时露出；帧数降序（稳定）、`键×帧数` 以 ` · ` 连接，info。
 fn mem_arena_line(input: &StatusInput<'_>, s: &StatusPageSettings) -> Option<Line> {
     if !(input.flags.memory_reader_enabled && s.ui_mode == UiMode::Expert) {
@@ -1511,7 +1511,7 @@ fn mem_arena_line(input: &StatusInput<'_>, s: &StatusPageSettings) -> Option<Lin
 
 /* ───────────────────────────── 系统组 ───────────────────────────── */
 
-/// 热键设置键 → 设置页那一行的控件 id（`ui/hostIssues.ts:68-70` 的 `hotkeyRowId`：`SETTING_ROWS.find(key)?.id`）。
+/// 热键设置键 → 设置页那一行的控件 id（`ui/hostIssues.ts` 的 `hotkeyRowId`：`SETTING_ROWS.find(key)?.id`）。
 /// 直接查同 crate 的设置页行表 `settings_ui_schema::row_id_of_key`（与 `SETTING_SCHEMA` 同源、表驱动测试对拍 TS，
 /// NEW-w2-status-04：设置行改 id 时深链跟着走、不再静默漂移）；登记面外的键回落到「显示 / 隐藏悬浮层」。
 /// WP-2C W4 / P4-1：设置页元数据下沉后删掉了 W3 / P3-1 留下的过渡表 `HOTKEY_ROW_IDS`。
@@ -1520,7 +1520,7 @@ pub fn hotkey_row_id(key: &str) -> &'static str {
     crate::settings_ui_schema::row_id_of_key(key).unwrap_or("set-hotkey")
 }
 
-/// 热键行正文（`ui/hostIssues.ts:320-329` 的 `hotkeyStatusText`，IR2-J-12）：系统拒绝的与本应用内重复的分开说。
+/// 热键行正文（`ui/hostIssues.ts` 的 `hotkeyStatusText`，IR2-J-12）：系统拒绝的与本应用内重复的分开说。
 fn hotkey_status_text(failures: &[HotkeyRegisterFailure]) -> UiText {
     let accels = |list: Vec<&HotkeyRegisterFailure>| {
         UiText::join_key(
@@ -1547,7 +1547,7 @@ fn hotkey_status_text(failures: &[HotkeyRegisterFailure]) -> UiText {
     UiText::join_key(parts, "list.sepClause")
 }
 
-/// 热键行（`app.ts:1756-1774`，D4 / IR-E-08）：宿主的注册失败清单（`ui/hostIssues.ts:290-298` 的 `hotkeyFailuresOf`）
+/// 热键行（`app.ts`，D4 / IR-E-08）：宿主的注册失败清单（`ui/hostIssues.ts` 的 `hotkeyFailuresOf`）
 /// 非空才露出，err +「去设置」深链到第一个失败的那一行。
 fn hotkey_line(hs: &HsVM) -> Option<Line> {
     let failures = hs.hotkey_register_failures.as_deref()?;
@@ -1555,7 +1555,7 @@ fn hotkey_line(hs: &HsVM) -> Option<Line> {
     Some(Line::new(StatusTone::Err, hotkey_status_text(failures)).act(go("act.goSettings", anchor)))
 }
 
-/// 开机自启行（`app.ts:1775-1785`）。
+/// 开机自启行（`app.ts`）。
 fn autolaunch_line(hs: &HsVM) -> Option<Line> {
     hs.auto_launch_error
         .as_deref()
@@ -1568,7 +1568,7 @@ fn autolaunch_line(hs: &HsVM) -> Option<Line> {
 
 /* ───────────────────────────── 结论条 / 组标题 / 会话条 ───────────────────────────── */
 
-/// 组标题计数（`app.ts:608-614` 的 `groupAttentionText`，IR2-E-18）：错误与待处理分开说。
+/// 组标题计数（`app.ts` 的 `groupAttentionText`，IR2-E-18）：错误与待处理分开说。
 fn group_text(err: i64, pending: i64) -> UiText {
     if err == 0 && pending == 0 {
         return k("status.normal");
@@ -1586,10 +1586,10 @@ fn group_text(err: i64, pending: i64) -> UiText {
     UiText::join(parts, " · ")
 }
 
-/// 首启旅程卡第 1–3 步逐条列出的状态行（`app.ts:709`）。
+/// 首启旅程卡第 1–3 步逐条列出的状态行（`app.ts`）。
 const JOURNEY_ROW_IDS: [&str; 3] = ["st-hspath", "st-logconfig", "st-cards"];
 
-/// err 行 → 「去设置」落到哪一行（`app.ts:765-775` 的 `ERR_SETTING_ANCHOR`，IR2-E-27）。
+/// err 行 → 「去设置」落到哪一行（`app.ts` 的 `ERR_SETTING_ANCHOR`，IR2-E-27）。
 const ERR_SETTING_ANCHOR: [(&str, &str); 8] = [
     ("st-hspath", "set-hspath"),
     ("st-hotkey", "set-hotkey"),
@@ -1601,9 +1601,9 @@ const ERR_SETTING_ANCHOR: [(&str, &str); 8] = [
     ("st-autolaunch", "set-autolaunch"),
 ];
 
-/// 结论条复述 err 行时的修复动作（`app.ts:792-809` 的 `layoutHeroActions` 前半）：行上的动作 + 登记了设置行时补
+/// 结论条复述 err 行时的修复动作（`app.ts` 的 `layoutHeroActions` 前半）：行上的动作 + 登记了设置行时补
 /// 「去设置」。去重口径照 TS（IR2-E-16）：行上已有文案是「去设置」的动作，或带同一锚点的动作——TS 只在
-/// 「手动指定」（`hsPathAct`，`app.ts:237`）上写 `anchor`，所以「同锚点」只认它。
+/// 「手动指定」（`hsPathAct`，`app.ts`）上写 `anchor`，所以「同锚点」只认它。
 fn hero_fixes(slot: &RowSlot) -> Vec<StatusActionVM> {
     let mut acts = slot
         .line
@@ -1639,7 +1639,7 @@ fn row_vars(slot: &RowSlot) -> [(&'static str, UiText); 2] {
     ]
 }
 
-/// err 态的结论条文案（`app.ts:675-683` 的 `heroErrText`，F2-03 / IR-H2-08）。
+/// err 态的结论条文案（`app.ts` 的 `heroErrText`，F2-03 / IR-H2-08）。
 fn hero_err_text(health: &StatusHealthVM, first: Option<&RowSlot>, hs: &HsVM) -> UiText {
     let Some(slot) =
         first.filter(|slot| slot.id != "st-hspath" || crate::status_input::hs_path_rejected(hs))
@@ -1653,7 +1653,7 @@ fn hero_err_text(health: &StatusHealthVM, first: Option<&RowSlot>, hs: &HsVM) ->
     }
 }
 
-/// 没有 err 时的结论条文案（`app.ts:689-695` 的 `heroPendingText`，IR2-E-18）：复述首条 warn（其次 unknown）。
+/// 没有 err 时的结论条文案（`app.ts` 的 `heroPendingText`，IR2-E-18）：复述首条 warn（其次 unknown）。
 fn hero_pending_text(health: &StatusHealthVM, slots: &[RowSlot]) -> UiText {
     let id = health
         .first_warn
@@ -1670,7 +1670,7 @@ fn hero_pending_text(health: &StatusHealthVM, slots: &[RowSlot]) -> UiText {
     }
 }
 
-/// 健康总览结论条（`app.ts:724-746` 的 `renderStatusHero`，IR2-E-16）：首启旅程卡展开时，安装目录 / 日志配置 /
+/// 健康总览结论条（`app.ts` 的 `renderStatusHero`，IR2-E-16）：首启旅程卡展开时，安装目录 / 日志配置 /
 /// 卡牌数据三行的错误已在旅程卡上，结论条不再复述；错误全在旅程卡上时只说「就绪 n / 5」、不挂修复按钮。
 fn hero(
     health: &StatusHealthVM,
@@ -1706,7 +1706,7 @@ fn hero(
     }
 }
 
-/// 今日会话看哪个战棋桶（`ui/sessionStrip.ts:50-60` 的 `sessionBgBucket`，IR-B-06）：与悬浮层卡组面板「今日」胶囊
+/// 今日会话看哪个战棋桶（`ui/sessionStrip.ts` 的 `sessionBgBucket`，IR-B-06）：与悬浮层卡组面板「今日」胶囊
 /// 同一份口径（`hm_core::deck_panel::session_bg_bucket`，WASM 批 4 O-01 起单源）。
 fn session_bg_bucket(
     session: Option<&SessionRecapVM>,
@@ -1723,7 +1723,7 @@ fn metric(metric: &str, label_key: &str, value: Option<String>) -> StatusSession
     }
 }
 
-/// 三格 mini 指标（`ui/sessionStrip.ts:101-114`）：场均（一位小数）/ 前四率（Duo 前二）/ 第一率。
+/// 三格 mini 指标（`ui/sessionStrip.ts`）：场均（一位小数）/ 前四率（Duo 前二）/ 第一率。
 fn session_metrics(s: &SessionRecapVM, bucket: SessionBgBucket) -> Vec<StatusSessionMetricVM> {
     let duo = bucket == SessionBgBucket::Duo;
     let games = if duo {
@@ -1771,7 +1771,7 @@ fn session_metrics(s: &SessionRecapVM, bucket: SessionBgBucket) -> Vec<StatusSes
     ]
 }
 
-/// 今日会话指标条（`ui/sessionStrip.ts:68-115` 的 `renderSessionStrip` + `app.ts:836-845`，IR-E-12 / IR-H2-04）。
+/// 今日会话指标条（`ui/sessionStrip.ts` 的 `renderSessionStrip` + `app.ts`，IR-E-12 / IR-H2-04）。
 fn session_vm(
     session: Option<&SessionRecapVM>,
     game_type: Option<&str>,
@@ -1822,7 +1822,7 @@ fn session_vm(
     }
 }
 
-/// 结论条「预览」按钮（`app.ts:1682-1697`，IR2-G-12）：总开关关着时写「启用并预览」。
+/// 结论条「预览」按钮（`app.ts`，IR2-G-12）：总开关关着时写「启用并预览」。
 fn preview_vm(f: StatusFlags, s: &StatusPageSettings) -> StatusPreviewVM {
     let disabled = !f.overlay_enabled;
     let on = s.overlay_preview && !disabled;
@@ -1839,12 +1839,12 @@ fn preview_vm(f: StatusFlags, s: &StatusPageSettings) -> StatusPreviewVM {
     }
 }
 
-/// 页脚「独占全屏下悬浮层无法显示」（`app.ts:1999-2004`，IR2-G-21）：确认是独占全屏才露出，窗口模式不知道时不提示。
+/// 页脚「独占全屏下悬浮层无法显示」（`app.ts`，IR2-G-21）：确认是独占全屏才露出，窗口模式不知道时不提示。
 fn footer_tip(hs: &HsVM) -> bool {
     hs.hs_window.as_ref().and_then(|w| w.mode) == Some(HsWindowMode::Fullscreen)
 }
 
-/// 「从备份恢复」结论 toast（`app.ts:1483-1505` 的 `maybeToastRestoreNotice`，B4-08 / IR2-E-09）：成功 ok、
+/// 「从备份恢复」结论 toast（`app.ts` 的 `maybeToastRestoreNotice`，B4-08 / IR2-E-09）：成功 ok、
 /// 延期 / 丢弃 warn 常驻、失败 err；按 `ts` 去重由渲染层做。
 fn restore_toast(hs: &HsVM) -> Option<StatusToastVM> {
     let notice = hs.restore_notice.as_ref()?;
@@ -2301,7 +2301,7 @@ mod tests {
     }
 
     /// rendererStatusRows「国服官网卡库不可用如实露出原因、按 warn 计；与离线快照模式同时成立时两句都写」；
-    /// 只有国服兜底不可用时去兜底开关（`app.ts:1392-1399`）。
+    /// 只有国服兜底不可用时去兜底开关（`app.ts`）。
     #[test]
     fn net_row_cn_fallback_and_slow() {
         let mut fx = Fx::healthy();
@@ -3296,7 +3296,7 @@ mod tests {
         assert_eq!(r("国服接口说了中文"), "国服接口说了中文");
     }
 
-    /// `storeIssueText`（`app.ts:1450-1476`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 恢复失败；
+    /// `storeIssueText`（`app.ts`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 恢复失败；
     /// 存档行 err +「打开备份目录」，原文进悬停。
     #[test]
     fn store_issue_texts() {

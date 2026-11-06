@@ -38,7 +38,7 @@ pub const NORMAL_MODULE_OFF: [&str; 4] = [
 /// 普通模式一律不碰的键（`NORMAL_UNTOUCHED`）：`showSession` 同时管状态页「今日会话」。
 const NORMAL_UNTOUCHED: [&str; 1] = ["showSession"];
 
-/// 模式 → `show*` 补丁（`uiModeShowPatch`，`uiMode.ts:68-77`）：专家 12 键全开；普通四项关、其余七项开、
+/// 模式 → `show*` 补丁（`uiModeShowPatch`，`uiMode.ts`）：专家 12 键全开；普通四项关、其余七项开、
 /// `showSession` 不在补丁里。顺序同 [`UI_MODE_SHOW_KEYS`]。
 #[must_use]
 pub fn ui_mode_show_patch(mode: UiMode) -> Vec<(&'static str, bool)> {

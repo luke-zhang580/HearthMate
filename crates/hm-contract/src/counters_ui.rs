@@ -184,7 +184,7 @@ pub fn counter_vis_select_value(value: &str) -> CounterVis {
     }
 }
 
-/// 模式 → `counterModes` 全表（TS `uiModeCounterModes`，`uiMode.ts:87-103`）：普通一律 `auto`；专家把 `auto`
+/// 模式 → `counterModes` 全表（TS `uiMode.ts` 的 `uiModeCounterModes`）：普通一律 `auto`；专家把 `auto`
 /// 抬成 `always`、手调的 `never` 保留（IR2-G-03）；对手侧不可得的恒 `auto`。`read` 给出「当前值」
 /// （宿主 `set-ui-mode`：落盘 ⊕ 请求带来的待确认层；渲染层：[`PendingCounterModes::value`]）。
 #[must_use]
