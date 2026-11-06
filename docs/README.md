@@ -52,6 +52,6 @@
 - **卡牌支持问题清单的写法。** `card-support-questions.md` 每题固定五栏：问题 / 已证实事实 / 当前口径 / 未决及所需证据 / 关联 B 编号。状态词只用五个：**已验收**（已实现且验收，没有未决项）、**部分验收**（已修，但仍有待确认项）、**待核实**（没有实现，只缺证据）、**待用户裁定**（需要用户拍板）、**已裁定**（用户已拍板口径，待实现或验收；验收后改为已验收）。文首状态索引与各题状态保持一致；批次流水移到归档执行记录。
 - **逐批流水不进现行文档。** 每批的命令输出、失败重试与收据清单写进提交说明，必要时整份放进 `archive/`；ROADMAP 只保留结论、关键数字、剩余项和主收据路径。
 - **证据留在本机忽略目录。** 日志与收据放 `target/`（如 `target/project-review-20261025/`、`target/card-support-20261103/`），不随仓库分发；文档只引用路径与 SHA-256。
-- **不要改名或移动被代码引用的文档与章节。** 代码注释与 xtask 测试直接引用：`rust/00` §0.1 / §1 / §2.2 / §2.3 / §3 / §5.2、`rust/01` 文首、`rust/02` §2（xtask 校验）、`rust/03` §3、`rust/main-window-switch.md` §4、`rust/ts-test-ledger.md` 的 G 编号与 §0.4 / §6.2 / §8、`侧车协议v2.md`、`Windows真机验收计划-2026-10-11.md` §4、`ROADMAP.md` §3.8 / §5。
-- **改动后自检。** 改 `rust/00` 或 `rust/02` 后运行 `cargo test -p xtask ipc_command_count_and_event_list_match_docs`。纯文档改动不会触发 `rust.yml`，这一项只能在本地跑。
+- **不要改名或移动被代码引用的文档与章节。** 代码注释和配置直接引用（xtask 测试自 2026-11-06 起已不读文档）：`rust/00` §0.1 / §1 / §2.3 / §3 / §5.2、`rust/01` 文首、`rust/03` §3、`rust/main-window-switch.md` §4、`rust/ts-test-ledger.md` 的 G 编号与 §0.4 / §3.3 / §6.2、`侧车协议v2.md`、`Windows真机验收计划-2026-10-11.md` §4、`ROADMAP.md` §3.8 / §5、`card-support-questions.md` Q4、`ui-design/PROTOTYPE-v3.md` §5；仓库根的 `README.md` 被多处注释按小节引用，`fixtures/golden/README.md` 的路径被 `cargo xtask golden-diff` 用到。
+- **改动后自检。** xtask 测试不读文档，文档改动不会让测试变红，纯文档改动也不触发 `rust.yml`。改名、移动文档或改章节号之前，先按上一条清单并全仓搜索核对代码注释里的引用，再检查相对链接。
 - **表格不做空格对齐。** 单元格前后各留一个空格、分隔行写 `| --- |`；对齐填充会让长表格的体积成倍增加。
