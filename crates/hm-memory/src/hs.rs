@@ -2,7 +2,7 @@
 //! 以及对局中的拼装界面（`hs/assemble.rs`，v1 没有这一项）。
 //!
 //! v1 那几项与 HmReader.cs 的 `HsData` + `HsArena` 逐方法对应，字段名白名单、探针顺序、上限与
-//! 诊断串格式全部照搬——Node 端拿到的每个字段都要和 v1 一模一样。
+//! 诊断串格式全部照搬——宿主与外部消费方拿到的每个字段都要和 v1 一模一样。
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -1534,7 +1534,7 @@ mod tests {
         assert_eq!(draft.len(), 2);
         assert_eq!(draft[0].card_id, "CS2_029");
         assert_eq!(draft[0].count, 2);
-        // 未读到的 deck 保持 None，Node 端才不会用空集覆盖 ArenaStore
+        // 未读到的 deck 保持 None，宿主才不会用空集覆盖 ArenaStore
         assert!(decks.underground_draft.is_none());
 
         let arena = build_arena_draft(&choices, &decks).expect("arenaDraft");

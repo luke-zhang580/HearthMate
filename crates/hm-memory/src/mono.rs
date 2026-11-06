@@ -19,7 +19,7 @@ pub const FIELDS_WANTED: [&str; 16] = [
     "DraftDisplay",
     "DraftManager",
     "ArenaDraftManager",
-    // TryReadShop：主进程 memoryReader.bgShop → buildState 注入战棋商店
+    // TryReadShop：帧的 bgShop，宿主据此注入战棋商店
     "BaconBoard",
     "MinionShop",
     "TavernMinionBoard",

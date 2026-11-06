@@ -1,9 +1,9 @@
 //! stdout 协议（v2）。
 //!
-//! 硬约束：v1 字段的**名称、类型、语义、出现条件**与 `sidecar/HmReader.cs` 逐字一致，
-//! Node 端 `archive/electron-ts:src/main/memoryReader.ts` 不改一行也必须能解析。新增的只有握手行的 `impl` /
-//! `offsetsSource`，与帧里可选的 `bgDuosRating`、`netMiss`、`hoverMiss`、`assemble` / `assembleMiss`、
-//! `hsWindow`，老解析器会直接忽略。
+//! 硬约束：v1 字段的**名称、类型、语义、出现条件**与 `sidecar/HmReader.cs` 逐字一致，按 v1 写的
+//! 外部消费方（如旧版宿主 `archive/electron-ts:src/main/memoryReader.ts`）不改一行也必须能解析。
+//! 新增的只有握手行的 `impl` / `offsetsSource`，与帧里可选的 `bgDuosRating`、`netMiss`、`hoverMiss`、
+//! `assemble` / `assembleMiss`、`hsWindow`，老解析器会直接忽略。
 //! 序列化用 serde 的结构体字段序 = v1 的拼接顺序，因此输出与 v1 在字节层面同形。
 
 use serde::Serialize;
@@ -15,7 +15,7 @@ pub const IMPL: &str = "rust";
 /// mono 模块名，同时是 v1 `module` 字段的取值来源。
 pub const MONO_DLL: &str = "mono-2.0-bdwgc.dll";
 
-/// 能力清单：v1 七项 + v2 的 `hsWindow` 与 `assemble`。Node 端据此判断是否启用侧车跟窗。
+/// 能力清单：v1 七项 + v2 的 `hsWindow` 与 `assemble`。外部消费方据此判断是否启用侧车跟窗。
 pub const CAPABILITIES: [&str; 9] = [
     "scene",
     "rank",
@@ -28,7 +28,7 @@ pub const CAPABILITIES: [&str; 9] = [
     "assemble",
 ];
 
-/// 一次性诊断值，与 Node 端 `DIAG_OFFSETS_SUSPECT` 对齐。
+/// 一次性诊断值（与 v1 同值）；宿主与外部消费方按它识别偏移疑似失配。
 pub const DIAG_OFFSETS_SUSPECT: &str = "offsets-suspect";
 /// 炉石进程在，但打不开（权限被拒）：随每个未附着帧下发（F2-10）。
 pub const DIAG_ACCESS_DENIED: &str = "access-denied";
@@ -359,7 +359,7 @@ impl Frame {
     }
 }
 
-/// 错误行：`{"ok":false,"err":"..."}`，Node 端 `lineToMemState` 据此置 error 并 detached。
+/// 错误行：`{"ok":false,"err":"..."}`，外部消费方据此置错误并按未附着处理。
 pub fn err_line(msg: &str) -> String {
     #[derive(Serialize)]
     struct Err<'a> {
@@ -385,7 +385,7 @@ mod tests {
             .has_critical
     }
 
-    /// 协议向量全部抄自 archive/electron-ts:src/main/test/memoryReader.test.ts，确保 Rust 输出能被现有 Node 解析器吃下。
+    /// 协议向量全部抄自 archive/electron-ts:src/main/test/memoryReader.test.ts，确保输出能被按 v1 写的外部解析器吃下。
     #[test]
     fn hello_line_matches_v1_shape() {
         let line = hello_line("unity2019-22/v2", "embedded".to_string());
@@ -393,7 +393,7 @@ mod tests {
             line,
             "{\"ok\":true,\"hello\":true,\"sidecarVersion\":\"1.0.0\",\"offsetsSchema\":\"unity2019-22/v2\",\"capabilities\":[\"scene\",\"rank\",\"bgRating\",\"arenaDraft\",\"hoverCard\",\"bgShop\",\"bgRaces\",\"hsWindow\",\"assemble\"],\"impl\":\"rust\",\"offsetsSource\":\"embedded\"}"
         );
-        // 原 Node 宿主 parseSidecarHandshake 的限制（archive/electron-ts:src/main/memoryReader.ts）：
+        // 旧版宿主 parseSidecarHandshake 的限制（archive/electron-ts:src/main/memoryReader.ts）：
         // 每个 capability ≤32 字符、最多 16 项；独立侧车 exe 的握手行仍按此口径
         assert!(CAPABILITIES.len() <= 16);
         assert!(CAPABILITIES.iter().all(|c| !c.is_empty() && c.len() <= 32));
@@ -462,7 +462,7 @@ mod tests {
         assert!(line.contains("\"packagePopup\":[\"EX1_294\"]"));
         assert!(line.contains("\"undergroundActive\":true"));
         assert!(line.contains("\"decks\":{\"draft\":{\"slots\":[{\"cardId\":\"CS2_029\",\"count\":2}]},\"undergroundDraft\":{\"slots\":[]}}"));
-        // 未读到的 deck 整键省略，Node 端才不会拿空数组覆盖权威牌集
+        // 未读到的 deck 整键省略，外部消费方才不会拿空数组覆盖权威牌集
         assert!(!line.contains("undergroundRedraft"));
         assert!(has_critical(&f));
     }

@@ -21,12 +21,12 @@ fn unix_ms() -> u64 {
 }
 
 fn emit(out: &mut impl Write, line: &str) {
-    // 写失败说明 Node 端管道没了，下一轮 stdin EOF 会收尾，这里不喧哗
+    // 写失败说明外部消费方那头的管道没了，下一轮 stdin EOF 会收尾，这里不喧哗
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
 }
 
-/// 变化帧：带上一帧完整 v1 字段，Node 端整行替换状态时不会丢 scene/rank；
+/// 窗口变化帧：带上一帧完整 v1 字段，外部消费方按行整体替换状态时不会丢 scene/rank；
 /// 一次性的 diag 不重复发。
 fn window_frame(last_full: &Frame, w: HsWindow) -> Frame {
     let mut frame = last_full.clone();
@@ -72,9 +72,9 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 }
 
 /// 侧车主流程。返回进程退出码（0 正常 / 2 参数错误），由 `src/bin/HmReader.rs` 交给
-/// `std::process::exit`——放在 lib 里是为了 hm-app 将来能在进程内复用同一套状态机。
+/// `std::process::exit`。
 pub fn main() -> i32 {
-    // 崩溃也要给 Node 端留一行可解析的错误，语义同 v1 的 catch → Err(...)
+    // 崩溃也要给外部消费方留一行可解析的错误，语义同 v1 的 catch → Err(...)
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("sidecar panic: {info}");
         let mut out = std::io::stdout().lock();
@@ -167,7 +167,7 @@ pub fn main() -> i32 {
     0
 }
 
-/// stdin 收到 `exit` 或 EOF（主进程崩溃 / 管道关闭）即退出，杜绝孤儿进程（A-21）。
+/// stdin 收到 `exit` 或 EOF（父进程崩溃 / 管道关闭）即退出，杜绝孤儿进程（A-21）。
 fn spawn_stdin_watch(exit: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn window_change_frame_carries_previous_v1_fields() {
-        // 窗口变化帧复用上一完整帧：Node 端 lineToMemState 整行替换时不会丢 scene/rank
+        // 窗口变化帧复用上一完整帧：外部消费方按行整体替换状态时不会丢 scene/rank
         let mut full = Frame::attached(4242);
         full.scene = Some(1);
         full.bg_rating = Some(4500);

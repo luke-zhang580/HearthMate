@@ -6,7 +6,7 @@
 
 use crate::protocol::{HsWindow, MonitorRect, Rect, WindowMode};
 
-/// Node 端 `parseSidecarFrame` 的范围校验口径（协议 §4）；侧车先自查一遍，不把垃圾矩形发出去。
+/// 外部消费方对 `hsWindow` 的范围校验口径（协议 §4）；侧车先自查一遍，不把垃圾矩形发出去。
 pub const COORD_LIMIT: i32 = 32768;
 pub const SIZE_LIMIT: i32 = 16384;
 pub const DPI_MIN: u32 = 48;
