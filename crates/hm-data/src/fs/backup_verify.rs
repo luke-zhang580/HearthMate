@@ -26,7 +26,7 @@
 //! # 正文校验（两条路径都做）
 //!
 //! - [`BACKUP_JSON_FILES`]：与加载同口径先按有损 UTF-8 解码（非法字节加载时只记 issue）再解析，解析不了 → 拒绝；
-//!   顶层类型必须是各自读取器期望的（见 [`expected_root`]：战绩 / 卡组库是数组，竞技场是数组或带 `runs` 数组的
+//!   顶层类型必须是各自读取器期望的（见 [`expected_root`]：战绩 / 卡组库是数组，竞技场是带 `runs` 数组的
 //!   对象，其余是对象）→ 否则拒绝。有几份文件的读取器对顶层不符是「当损坏、退回默认」，这里一律拒绝：
 //!   恢复出一份会被读取器当场丢掉的正文，不算恢复成功。
 //! - `pending-matches.json`：额外用启动读取器同一解析逻辑检查队列头与清除元数据；非法时间边界、
@@ -177,18 +177,18 @@ pub enum JsonRoot {
     Array,
     /// 对象（`read_json_object_safe` 一类）。
     Object,
-    /// 竞技场：旧版裸数组，或新版 `{ runs: [...] }`（`arena::store` 的兼容读法）。
-    ArrayOrRunsObject,
+    /// 竞技场：`runs` 是数组的对象（`arena::store` 的读法）。
+    RunsObject,
 }
 
 /// 各 JSON 白名单文件的读取器期望什么顶层（对照各自读取器：`matches::store` / `decklib` 读数组，
-/// `arena::store` 读数组或 `{runs}`，设置 / 品质 / 竞技场组卡表 / 待重投队列 / 版本文件读对象，
+/// `arena::store` 读 `{runs}`，设置 / 品质 / 竞技场组卡表 / 待重投队列 / 版本文件读对象，
 /// 环境数据 / 原型库 / 云端端点按对象取字段）。
 #[must_use]
 pub fn expected_root(name: &str) -> JsonRoot {
     match name {
         "matches.json" | "decks.json" => JsonRoot::Array,
-        "arena.json" => JsonRoot::ArrayOrRunsObject,
+        "arena.json" => JsonRoot::RunsObject,
         _ => JsonRoot::Object,
     }
 }
@@ -197,9 +197,10 @@ fn root_matches(root: JsonRoot, value: &Value) -> bool {
     match root {
         JsonRoot::Array => value.is_array(),
         JsonRoot::Object => value.is_object(),
-        JsonRoot::ArrayOrRunsObject => {
-            value.is_array() || value.get("runs").is_some_and(Value::is_array)
-        }
+        JsonRoot::RunsObject => value
+            .as_object()
+            .and_then(|obj| obj.get("runs"))
+            .is_some_and(Value::is_array),
     }
 }
 
@@ -488,4 +489,55 @@ pub fn verify_staged_backup(
         created_at: manifest.as_ref().and_then(|m| m.created_at.clone()),
         app_version: manifest.as_ref().and_then(|m| m.app_version.clone()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checkers() -> BodyCheckers {
+        BodyCheckers {
+            match_wal_line: |_| true,
+            deck_wal_line: |_, _| true,
+            archive_line: |_| true,
+            pending_metadata: |_| true,
+        }
+    }
+
+    /// 备份里的 `arena.json` 必须是 `runs` 为数组的对象：裸数组等别的根形状读取器会按损坏改名，
+    /// 恢复出来也用不上，校验直接拒绝。
+    #[test]
+    fn arena_json_must_be_a_runs_object() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let backup = dir.path().join("backup");
+        let staging = dir.path().join("staging");
+        fs::create_dir_all(&backup).expect("建备份目录");
+        fs::create_dir_all(&staging).expect("建暂存目录");
+        let staged = vec!["arena.json".to_string()];
+        let verify = |body: &str| {
+            fs::write(staging.join("arena.json"), body).expect("写暂存");
+            verify_staged_backup(
+                &backup,
+                &staging,
+                &["arena.json"],
+                &staged,
+                &[],
+                &checkers(),
+            )
+        };
+        assert!(verify(r#"{"runs":[]}"#).is_ok());
+        for body in [
+            r#"[{"id":"a","startTs":1,"picks":[]}]"#,
+            r#"{"runs":{}}"#,
+            "{}",
+        ] {
+            assert!(
+                matches!(
+                    verify(body),
+                    Err(FsError::BackupInvalid(BackupDefect::Body { file, .. })) if file == "arena.json"
+                ),
+                "{body}"
+            );
+        }
+    }
 }

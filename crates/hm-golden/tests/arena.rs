@@ -21,14 +21,14 @@
 //! # 走生产链路（EN-13a）
 //!
 //! 解析器是生产的 [`hm_core::log::arena::ArenaLogParser`]（曾经是 hm-golden 自带的
-//! `MiniArenaLogParser`，生产解析器因此零金标覆盖）。事件原样交给生产的
-//! [`replay_arena_events`]——hm-data 直接消费解析器的 `ArenaEvent`（TD-02），中间不再折叠。
+//! `MiniArenaLogParser`，生产解析器因此零金标覆盖）。事件逐条原样交给生产的
+//! [`apply_arena_event`]——hm-data 直接消费解析器的 `ArenaEvent`（TD-02），中间不再折叠。
 
 use std::path::Path;
 
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser};
 use hm_core::log::time::LocalOffset;
-use hm_data::arena::{replay_arena_events, ArenaStore, ArenaStoreOptions};
+use hm_data::arena::{apply_arena_event, ArenaStore, ArenaStoreOptions};
 use hm_data::clock::Clock;
 use serde_json::{json, Map, Value};
 
@@ -110,7 +110,7 @@ fn replay_case(case: &Path) -> Value {
     replay_events(&case_events(case), GOLDEN_NOW_MS)
 }
 
-/// 事件 → store（repair 口径的 `replay_arena_events`）→ 金标形状的 JSON。
+/// 事件逐条 → store（实时口径）→ 金标形状的 JSON。
 fn replay_events(events: &[ArenaEvent], now_ms: i64) -> Value {
     let work = tempfile::tempdir().expect("建临时工作目录");
     let mut store = ArenaStore::open(
@@ -122,8 +122,12 @@ fn replay_events(events: &[ArenaEvent], now_ms: i64) -> Value {
             rarity_of: None,
         },
     );
-    // TS 的 feedArenaLog 是实时口径（begin 不 resetPicks），末尾补一次 finishContains
-    replay_arena_events(&mut store, events, false);
+    // TS 的 feedArenaLog 是实时口径（begin 不 resetPicks），末尾补一次 finishContains：
+    // flush 结算传说团队预览缓冲与未提交的牌集快照
+    for event in events {
+        apply_arena_event(&mut store, event, false);
+    }
+    assert!(store.flush(), "金标重放的落盘不应失败");
 
     let runs = store.list().to_vec();
     let ids: Vec<String> = runs.iter().map(|r| r.id.clone()).collect();
@@ -194,34 +198,42 @@ fn arena_cases_have_required_files() {
     }
 }
 
-/// 重放两遍同一份日志不得把选择叠成两份——一次性修复（`arenaRepair`）正是这么用的。
+/// 冷启动追赶每次启动都把本会话日志从头按 `catchup = true`（`reset_picks`）重放一遍：
+/// 重启两次不得多出轮次，也不得把同一次选择叠成两份。
 ///
-/// 这条不在 TS 金标里（导出器只喂一遍），但它是 `reset_picks` 存在的理由，
-/// 用真实 case 验一次比造合成数据可信。
+/// 这条不在 TS 金标里（导出器只喂一遍），用真实 case 验一次比造合成数据可信。
 #[test]
-fn repeated_repair_replay_is_idempotent() {
+fn repeated_catchup_replay_is_idempotent() {
     let case = cases_dir().join("real-fixture-arena-log");
     assert!(case.is_dir(), "金标缺 {}", case.display());
     let work = tempfile::tempdir().expect("建临时工作目录");
+    let file = work.path().join("arena.json");
     let events = case_events(&case);
-    let mut store = ArenaStore::open(
-        &work.path().join("arena.json"),
-        ArenaStoreOptions {
-            persist_debounce_ms: 0,
-            clock: Clock::Fixed(GOLDEN_NOW_MS),
-            rarity_of: None,
-        },
-    );
-    replay_arena_events(&mut store, &events, true);
-    let first: Vec<_> = store.list().to_vec();
-    replay_arena_events(&mut store, &events, true);
-    assert_eq!(store.list().len(), first.len(), "重放不得多出轮次");
+    let catch_up = || {
+        let mut store = ArenaStore::open(
+            &file,
+            ArenaStoreOptions {
+                persist_debounce_ms: 0,
+                clock: Clock::Fixed(GOLDEN_NOW_MS),
+                rarity_of: None,
+            },
+        );
+        for event in &events {
+            apply_arena_event(&mut store, event, true);
+        }
+        assert!(store.flush(), "追赶后的落盘不应失败");
+        store.list().to_vec()
+    };
+    let first = catch_up();
+    let second = catch_up();
+    assert!(!first.is_empty(), "真实 case 至少有一轮");
+    assert_eq!(second.len(), first.len(), "重放不得多出轮次");
     assert_eq!(
-        store.list()[0].picks.len(),
+        second[0].picks.len(),
         first[0].picks.len(),
         "重放不得把同一次选择叠成两份"
     );
-    assert_eq!(store.list()[0].deck, first[0].deck);
+    assert_eq!(second[0].deck, first[0].deck);
 }
 
 /// 原 `MiniArenaLogParser` 的单测挪到生产解析器上：实时锚刚过正午，23:50 的行属于前一天。

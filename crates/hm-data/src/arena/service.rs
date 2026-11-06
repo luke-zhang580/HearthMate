@@ -13,7 +13,7 @@ use hm_core::types::{ArenaMode, ArenaRun, StoreIssue};
 
 use super::memory_deck::{ArenaDeckFrameStats, ArenaMemoryDeckApply, ArenaMemoryDraft};
 use super::store::{ArenaFlushStep, ArenaStore, ArenaStoreOptions, RarityLookup, SetRunModeResult};
-use super::{repair, runs, AuthoritativeDeckOpts, PackageMembers};
+use super::{repair, runs, PackageMembers};
 use crate::cards::CardsDb;
 use crate::clock::Clock;
 
@@ -383,26 +383,6 @@ impl ArenaService {
         }
     }
 
-    pub fn apply_memory_ids(&self, ids: &[String], run_id: Option<&str>) -> bool {
-        if ids.is_empty() {
-            return false;
-        }
-        let changed = lock(&self.state).store.apply_authoritative_card_ids(
-            ids,
-            AuthoritativeDeckOpts {
-                run_id,
-                ts: None,
-                clear_redrafting: false,
-                create_run: false,
-                replace: true,
-            },
-        );
-        if changed {
-            self.invalidate();
-        }
-        changed
-    }
-
     pub fn apply_memory_draft(
         &self,
         draft: &ArenaMemoryDraft,
@@ -436,21 +416,6 @@ impl ArenaService {
         let mut state = lock(&self.state);
         state.store.note_recent_packages(choices, packages);
         state.store.learn_packages(choices, packages)
-    }
-
-    pub fn replay_session(&self, events: &[ArenaEvent], decks: Option<&str>) -> usize {
-        let mut state = lock(&self.state);
-        repair::replay_arena_events(&mut state.store, events, true);
-        state.store.end_replay_session();
-        decks.map_or(0, |text| {
-            repair::replay_decks_log_text(&mut state.store, text)
-        })
-    }
-    pub fn replay_decks(&self, text: &str) -> usize {
-        repair::replay_decks_log_text(&mut lock(&self.state).store, text)
-    }
-    pub fn normalize_picks(&self) -> bool {
-        lock(&self.state).store.normalize_all_picks()
     }
 
     pub fn tally_snapshot(&self) -> ArenaTallySnapshot {

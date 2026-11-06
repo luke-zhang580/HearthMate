@@ -141,10 +141,6 @@ impl CardsService {
         Access(self).with_db(|db| db.load_firestone_pack(Some(pack)));
     }
 
-    pub fn arena_sets_degraded(&self) -> bool {
-        lock(&self.state).arena_sets_status().degraded
-    }
-
     pub fn has_cache(&self, locale: &str) -> bool {
         self.snapshot().1.has_cache(locale)
     }

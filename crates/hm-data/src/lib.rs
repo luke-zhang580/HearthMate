@@ -21,7 +21,7 @@
 //!   backups/hearthmate-backup-<stamp>-pre-clear/  清除前标准备份包（「撤销」恢复它，保留最近 3 份）
 //!   pending-matches.json            落库失败的受控重试队列（v1）
 //!   decks.json / decks.json.wal     卡组库快照 + 增量
-//!   arena.json                      竞技场轮次（{ runs: [...] }；旧版裸数组也读）
+//!   arena.json                      竞技场轮次（{ runs: [...] }；别的根形状按损坏改名留底）
 //!   arena-packages.json             本机「传说 → 组卡」表（{ version: 1, groups: {...} }；WP-4D，缺文件即空表）
 //!   quality.json                    品质档案 v2（{ version: 2, global: { dbfId: premium } }）
 //!   store-versions.json             上面三类存储的格式版本（D-2；缺文件 = 全部 v1，见 fs::store_versions）
@@ -67,7 +67,7 @@
 //! | `<cacheDir>/cards-<locale>-v6.json` | **裸** `CardData[]`（无外层信封） | 文件名带 v6；深校验不过即删文件自愈 | [`cards::snapshot`] |
 //! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?: number, fetchedAt: number }` | `v != 1` 直接忽略 | [`cards::db`] |
 //! | `<cacheDir>/cards-<locale>-v5.json` | 旧版（缺 `attack`） | 只读兼容；v6 写盘成功后删除 | [`cards::db`] |
-//! | `<cacheDir>/card-sets-v1.json` | `{ v: 1, build?, standard?: string[], arena?: string[] }`（两表写前排序） | `v != 1` 忽略 | [`cards::sets`] |
+//! | `<cacheDir>/card-sets-v1.json` | `{ v: 1, standardBuild?, arenaBuild?, standard?: string[], arena?: string[] }`（两表写前排序） | `v != 1` 忽略 | [`cards::sets`] |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 的 `{ v, locale, build, generatedAt, cards }` | `v != 1` 忽略 | [`cards::snapshot`] |
 //! | `<userData>/cards/related-cards.json`、`data/related-cards.json` | `{ children: {dbfId: number[]}, parents: {dbfId: number} }`（键是字符串化 dbfId） | 无版本；深校验 + 条目数闸门 | [`cards::related`] |
 //! | `<userData>/firestone-pack.json`、`data/firestone-pack.json` | `{ version, extractedAt, related, groups, endpoints? }` | 按 `version` 择优 | [`cards::firestone`] |

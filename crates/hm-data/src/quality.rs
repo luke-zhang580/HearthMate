@@ -10,8 +10,8 @@
 //! quality.json   {"version":2,"global":{"<dbfId>":1|2|3}}
 //! ```
 //!
-//! **旧格式**（无 `version` 字段，`deckKey → { dbfId: premium }`）读到时迁移：
-//! 全部合并进全局档案，同 dbf 冲突宁可保守**取最高**品质，随后以 v2 重写落盘。
+//! 有内容却没有 `version` 的对象（例如按卡组分档的旧格式）按 `global` 形状损坏处理：
+//! 复制留底、记 issue，从空档案开始；留底失败拒写。
 //!
 //! v2 起主存储是全局 dbfId 档案，理由是品质属于收藏而非某套卡组：
 //! 按 deckKey 存会在「改一张卡 = 新 deckKey」时整套重学。
@@ -25,7 +25,7 @@
 //! | --- | --- |
 //! | 读盘 I/O 失败 | 内存是空档案，写回去等于抹掉用户积累 → 本生命周期拒写 |
 //! | 根形状损坏且**备份失败** | 原始坏档还在原地，不得覆盖 → 拒写 |
-//! | `global` 字段坏 / 丢条目且备份失败 | 同上（规格 P2-17：此前它坏掉既不备份也不透出，下一次 `set()` 就把清零后的档案原子写回） |
+//! | `global` 字段坏 / 丢条目 / 缺 `version`，且备份失败 | 同上（规格 P2-17：此前它坏掉既不备份也不透出，下一次 `set()` 就把清零后的档案原子写回） |
 //! | 读到**未来版本** | 降级运行时学到的品质不得用 v2 空档案覆盖新格式 → 拒写 |
 //!
 //! # 与 TS 的一处结构差异：写盘重试
@@ -113,33 +113,6 @@ fn sanitize_global_cards(raw: Option<&Value>) -> SanitizedGlobal {
         dropped,
         total: total as i64,
     }
-}
-
-/// 旧 per-deck 格式迁移（TS `migrateLegacyQualityData`）：
-/// 合并所有卡组的档案，同 dbf **取最高**品质（宁可保守多显示）。
-fn migrate_legacy_quality_data(raw: &serde_json::Map<String, Value>) -> IndexMap<String, i64> {
-    let mut out: IndexMap<String, i64> = IndexMap::new();
-    for (deck_key, cards) in raw {
-        if deck_key.is_empty() || deck_key.len() > 20_000 {
-            continue;
-        }
-        let Some(cards) = cards.as_object() else {
-            continue;
-        };
-        for (dbf_id, premium) in cards {
-            if !valid_quality_entry(dbf_id, premium) {
-                continue;
-            }
-            let value = premium.as_f64().unwrap_or(0.0) as i64;
-            if out.get(dbf_id).copied().unwrap_or(0) < value {
-                out.insert(dbf_id.clone(), value);
-            }
-        }
-    }
-    while out.len() > MAX_QUALITY_ENTRIES {
-        out.shift_remove_index(0);
-    }
-    out
 }
 
 /// [`QualityStore::begin_flush`] 的结论（C1-06：锁内序列化、锁外写）。
@@ -255,21 +228,17 @@ impl QualityStore {
             );
         }
         let raw = read.value;
-        if let Some(version) = raw.get("version").and_then(Value::as_f64) {
-            // 版本化格式：只认识 v2。未知（更新）版本从空档案开始、标 future_version，
+        match raw.get("version").and_then(Value::as_f64) {
+            // 只认识 v2。未知（更新）版本从空档案开始、标 future_version，
             // 避免降级运行时学到品质后用 v2 空档案覆盖新格式文件。
-            if (version as i64) == QUALITY_FILE_VERSION {
+            Some(version) if (version as i64) == QUALITY_FILE_VERSION => {
                 store.load_global(raw.get("global"));
-            } else {
-                store.future_version = true;
             }
-            return store;
-        }
-        // 旧格式：迁移合并进全局档案；有迁移内容时标脏，尽快以 v2 格式重写落盘
-        store.global = migrate_legacy_quality_data(&raw);
-        if !store.global.is_empty() {
-            store.dirty = true;
-            store.rev += 1;
+            Some(_) => store.future_version = true,
+            // 缺文件 / 根级损坏 / 读失败时 raw 是空对象，上面已各自处理；
+            // 有内容却没有 version：不是本版写出的形状，先留底再从空档案开始
+            None if !raw.is_empty() => store.load_global(None),
+            None => {}
         }
         store
     }
@@ -582,29 +551,71 @@ mod tests {
         assert_eq!(store.get("").map(|m| m.len()), None, "空 deckKey 返回 None");
     }
 
+    /// 没有 `version` 的档案（按卡组分档的旧格式）不迁移：按 `global` 形状损坏复制留底、记 Corrupt，
+    /// 从空档案开始；之后学到的品质照常以 v2 落盘，留底里还是原文。
     #[test]
-    fn legacy_per_deck_format_migrates_to_the_highest_premium() {
+    fn versionless_file_is_backed_up_as_corrupt() {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("quality.json");
-        std::fs::write(
-            &file,
-            json!({
-                "deckA": { "1": 1, "2": 3 },
-                "deckB": { "1": 2, "bad": 9, "3": 0 },
-            })
-            .to_string(),
-        )
-        .expect("写");
+        let original = json!({
+            "deckA": { "1": 1, "2": 3 },
+            "deckB": { "1": 2 },
+        })
+        .to_string();
+        std::fs::write(&file, &original).expect("写");
         let mut store = QualityStore::open(Some(&file), clock());
-        assert!(store.is_dirty(), "迁移出内容即标脏，尽快以 v2 重写");
-        let map = store.get("deck").expect("有档案");
-        assert_eq!(map.get("1").copied(), Some(2), "同 dbf 取最高");
-        assert_eq!(map.get("2").copied(), Some(3));
-        assert_eq!(map.get("3"), None, "0 不是合法品质");
+        assert_eq!(
+            store.get("deck"),
+            None,
+            "旧档案的内容不得被当成合法品质读进来"
+        );
+        assert!(!store.is_dirty(), "没学到新品质前不重写");
+        let issues = store.issues();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].kind, StoreIssueKind::Corrupt);
+        assert_eq!(
+            issues[0].backup.as_deref(),
+            Some("quality.json.corrupt-1768478400000")
+        );
+        let backup = dir.path().join("quality.json.corrupt-1768478400000");
+        assert_eq!(std::fs::read_to_string(&backup).expect("留底"), original);
+        assert!(!store.write_blocked(), "已留底即可写");
+        assert!(store.set("deck", 7, 2));
         assert!(store.flush());
-        assert!(std::fs::read_to_string(&file)
-            .expect("读回")
-            .starts_with(r#"{"version":2"#));
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("读回"),
+            r#"{"version":2,"global":{"7":2}}"#
+        );
+        assert_eq!(std::fs::read_to_string(&backup).expect("留底"), original);
+    }
+
+    /// 没有 `version` 的档案留底失败：本生命周期拒写，原文件一字不动。
+    #[test]
+    fn versionless_file_without_backup_blocks_writes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("quality.json");
+        let original = json!({ "deckA": { "1": 3 } }).to_string();
+        std::fs::write(&file, &original).expect("写");
+        std::fs::create_dir(dir.path().join("quality.json.corrupt-1768478400000")).expect("占位");
+        let mut store = QualityStore::open(Some(&file), clock());
+        assert!(store.write_blocked(), "留底失败即拒写");
+        assert_eq!(store.issues()[0].kind, StoreIssueKind::Corrupt);
+        assert!(store.set("deck", 5, 3));
+        assert!(!store.flush());
+        assert_eq!(std::fs::read_to_string(&file).expect("读回"), original);
+    }
+
+    /// 首次运行（没有 quality.json）不是损坏：没有 issue，学到就能写。
+    #[test]
+    fn missing_file_starts_empty_and_writable() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("quality.json");
+        let mut store = QualityStore::open(Some(&file), clock());
+        assert!(store.issues().is_empty());
+        assert!(!store.write_blocked());
+        assert!(store.set("deck", 1, 1));
+        assert!(store.flush());
+        assert!(file.exists());
     }
 
     #[test]
@@ -658,9 +669,11 @@ mod tests {
         let file = dir.path().join("quality.json");
         std::fs::write(&file, b"[1,2,3]").expect("写");
         let store = QualityStore::open(Some(&file), clock());
+        assert_eq!(store.issues().len(), 1, "根级损坏只记一条");
         assert_eq!(store.issues()[0].kind, StoreIssueKind::Corrupt);
         assert!(store.issues()[0].backup.is_some());
         assert!(!file.exists(), "根级损坏改名让位");
+        assert!(!store.write_blocked(), "已改名留底即可写");
     }
 
     #[test]

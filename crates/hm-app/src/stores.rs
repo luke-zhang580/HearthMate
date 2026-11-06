@@ -1,7 +1,7 @@
 //! 宿主持久化与数据服务的编排入口。
 //!
 //! `Stores` 独立于设置状态与窗口壳层；引擎由 `EngineHost` 专用线程拥有。
-//! 开档只装本地存储与索引，卡库下载、竞技场历史修复、云刷新由 `store_tasks` 在窗口就绪后调度。
+//! 开档只装本地存储与索引，卡库下载、Firestone 本地包刷新、云刷新由 `store_tasks` 在窗口就绪后调度。
 //! `ArenaService` / `CardsService` / `CloudService` / `MatchService` 持有领域状态与发布缓存；宿主调度任务与跨领域派生。
 //!
 //! 卡库分工作库和不可变发布快照：加载者在 `CardsService` 内串行，下载/写盘在卡库内容锁外，
@@ -32,7 +32,6 @@ use hm_core::ipc::ArenaRunRow;
 use hm_core::log::arena::ArenaEvent as CoreArenaEvent;
 use hm_core::types::StoreIssue;
 use hm_data::archetypes::db::ArchetypeDb;
-use hm_data::arena::repair::ARENA_REPAIR_FLAG;
 use hm_data::arena::service::{ArenaMatchRow, ArenaRunsRequest, ArenaService};
 pub use hm_data::arena::service::{ArenaOfferInput, ArenaRunsView, ARENA_DRAFT_FLUSH_COALESCE_MS};
 #[cfg(test)]
@@ -118,8 +117,6 @@ pub struct StorePaths {
     pub quality: PathBuf,
     /// `<userData>/skins`（`skin-pick-image` 的落地目录）
     pub skins: PathBuf,
-    /// `<userData>/arena-repaired-v3`（一次性修复标记；v2 → v3 见 A1-07）
-    pub arena_repair_flag: PathBuf,
 }
 
 impl StorePaths {
@@ -136,7 +133,6 @@ impl StorePaths {
             arena: user_data.join("arena.json"),
             quality: user_data.join("quality.json"),
             skins: crate::paths::skins_dir(user_data),
-            arena_repair_flag: user_data.join(ARENA_REPAIR_FLAG),
             user_data: user_data.to_path_buf(),
         }
     }
@@ -650,12 +646,10 @@ pub(crate) fn user_related_file(paths: &StorePaths) -> PathBuf {
     paths.cards_cache.join(RELATED_FILE)
 }
 
-/// 衍生关系候选（TS `relatedCardsJsonPaths`：用户缓存、随包快照），外加旧 Rust 版误写的
-/// `<userData>/related-cards.json`（读兼容；按 mtime 择优后自然被新缓存淘汰）。
+/// 衍生关系候选（TS `relatedCardsJsonPaths`）：用户缓存、随包快照。
 fn related_candidates(paths: &StorePaths) -> Vec<(Value, i64)> {
     [
         user_related_file(paths),
-        paths.user_data.join(RELATED_FILE),
         paths.bundled_data.join(RELATED_FILE),
     ]
     .into_iter()
@@ -2952,9 +2946,9 @@ fn build_http_client_from(_config: &hm_data::net::policy::ProxyConfig) -> Arc<dy
 /* ═════════════════════════ 后台任务（Tauri 侧） ═════════════════════════ */
 // WP-2C W2 / P2-4（切法 B5）：`AppHandle` 编排段已搬到 `src/store_tasks.rs`；W3 / P3-2b 起旧路径垫片已删，
 // 调用方一律直引 `crate::store_tasks::…`。`build_http_client` 等出网装配仍在本文件。
-// 单测经 `super::` 取的私有件（`tests` 的 Arena.log 修复用例、`lock_tests` 的 flush 一拍桩）。
+// 单测经 `super::` 取的私有件（`lock_tests` 的 flush 一拍桩）。
 #[cfg(test)]
-use crate::store_tasks::{repair_arena_once, store_flush_tick, FlushHost};
+use crate::store_tasks::{store_flush_tick, FlushHost};
 
 /* ───────────────────── 竞技场职业分表（按需拉） ───────────────────── */
 
@@ -3129,21 +3123,30 @@ mod tests {
     }
 
     /// CR-57：衍生关系在全部合法候选里按 mtime 择优（TS `loadRelated`）。旧实现「用户目录优先」：
-    /// 老用户缓存会永久遮蔽新版安装包里更新的内置快照。
+    /// 老用户缓存会永久遮蔽新版安装包里更新的内置快照。userData 根下的同名文件不是候选，再新也不读。
     #[test]
     fn related_picks_newest_candidate_over_stale_user_cache() {
         let dir = tempfile::tempdir().expect("临时目录");
         let user = dir.path().join("user");
         let bundled = dir.path().join("bundled");
-        // 旧 Rust 版写在 userData 根下的缓存（1 组，2020 年）vs 新装包的内置快照（3 组，2026 年）
-        write_related(&user.join("related-cards.json"), 1, 1_600_000_000);
+        // 较旧的用户缓存（1 组，2020 年）vs 新装包的内置快照（3 组，2026 年）
+        write_related(
+            &user.join("cards").join("related-cards.json"),
+            1,
+            1_600_000_000,
+        );
         write_related(&bundled.join("related-cards.json"), 3, 1_780_000_000);
+        write_related(&user.join("related-cards.json"), 5, 1_790_000_000);
         let db = super::new_cards_db(
             &StorePaths::new(&user, &bundled),
             &Default::default(),
             &Default::default(),
         );
-        assert_eq!(db.related_entry_count(), 6, "更新的内置快照胜出");
+        assert_eq!(
+            db.related_entry_count(),
+            6,
+            "更新的内置快照胜出，userData 根下的文件不读"
+        );
     }
 
     /// CR-57（R2）：用户侧缓存在 TS 同形路径 `<userData>/cards/related-cards.json`；
@@ -5905,65 +5908,6 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.arena_redraft(false).is_none(), "云统计关着没有分可排");
     }
 
-    /// A1-07：一次性竞技场修复在重放每个会话的 Arena.log 之后，还要读同会话的 Decks.log 把
-    /// 竞技场开局码重绑到轮次上（D3「开局码指纹优先归轮」的原料）；Arena.log 按文件尾锚定
-    /// 跨日（`scan_catchup_day_rollbacks`，TS `reset(sessionDir)` 的 P2-13）；标记升到 v3，
-    /// 已经跑过 Rust v2 的用户补跑一次。旧实现不读 Decks.log、`scan: None`，照样写 v2 标记。
-    #[test]
-    fn one_shot_repair_rebinds_deck_codes_and_anchors_multi_day_sessions() {
-        use std::time::{Duration, UNIX_EPOCH};
-        let dir = tempfile::tempdir().expect("临时目录");
-        let s = open(dir.path());
-        // 已跑过 Rust v2 修复的用户：旧标记在也要补跑
-        std::fs::write(dir.path().join("arena-repaired-v2"), "1\nfiles=1\n").expect("写旧标记");
-        let logs = dir.path().join("Logs");
-        let session = logs.join("Hearthstone_2026_09_20_10_00_00");
-        std::fs::create_dir_all(&session).expect("建会话目录");
-        let code = deck_code(vec![(315, 2)]);
-        std::fs::write(
-            session.join("Arena.log"),
-            "D 11:00:00.0000000 DraftManager.OnBegin - Draft Deck ID: 555\n\
-             D 12:00:00.0000000 Client chooses: 火球术 (CS2_029)\n",
-        )
-        .expect("写 Arena.log");
-        std::fs::write(
-            session.join("Decks.log"),
-            format!(
-                "I 12:30:00.0000000 Starting Arena Game With Deck:\n\
-                 I 12:30:00.0000000 ### 竞技场\n\
-                 I 12:30:00.0000000 # Deck ID: 555\n\
-                 I 12:30:00.0000000 {code}\n"
-            ),
-        )
-        .expect("写 Decks.log");
-        // 会话跨了两天：Arena.log 最后一次写入在 09-22 12:30（UTC 口径的 epoch）
-        let mtime = UNIX_EPOCH + Duration::from_millis(1_790_080_200_000);
-        std::fs::File::options()
-            .write(true)
-            .open(session.join("Arena.log"))
-            .and_then(|f| f.set_modified(mtime))
-            .expect("改 mtime");
-        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
-        let run = s
-            .with_arena(|a| a.list().first().cloned())
-            .expect("修出一轮");
-        assert_eq!(run.run_key.as_deref(), Some("draft:555"));
-        assert_eq!(
-            run.deck_codes,
-            Some(vec![code]),
-            "Decks.log 的开局码重绑到轮次上"
-        );
-        // 文件尾锚定：开始时刻落在最后一次写入那天（旧实现按会话目录名那天，早了两天）
-        assert!(
-            1_790_080_200_000 - run.start_ts < 24 * 3_600_000,
-            "startTs {} 没按文件尾锚定",
-            run.start_ts
-        );
-        assert!(dir.path().join("arena-repaired-v3").exists(), "标记升 v3");
-        // 幂等：标记在就不再跑
-        assert!(!super::repair_arena_once(&s, &logs.to_string_lossy()));
-    }
-
     /// C2-03：Decks.log 排队开局码「解码 → 权威牌集整表替换」（规格 D3 / N03 优先级 2）。
     /// 卡库未就绪时只记码、挂起；卡库就绪（`retry_pending_arena_decks`）后重投，轮次牌组换成
     /// 开局码的牌表——内存侧车关着时，这是漏抓 / 礼包子卡 / 重抽后牌组得到纠正的唯一来源。
@@ -6138,46 +6082,8 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(mini.cost, 2);
     }
 
-    /// C2-10：一次性修复（卡库未就绪的重放）里读不到稀有度的轮次，卡库就绪后补做传说团队
-    /// 预览折叠（A-22）。旧实现从不调 `set_rarity_of`，三张预览各记一次选牌、永不折叠。
-    #[test]
-    fn cards_ready_renormalizes_rarity_blind_replayed_runs() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let s = open(dir.path());
-        s.with_arena(|a| {
-            a.begin_replay_session();
-            a.begin_run(Some("draft:7"), Some(1), true);
-            for (i, id) in ["LEG_A", "LEG_B", "LEG_C", "COM_A"].into_iter().enumerate() {
-                a.add_pick(id, "", Some(2 + i as i64));
-            }
-            a.end_replay_session();
-        });
-        assert_eq!(
-            s.with_arena(|a| a.current().map(|r| r.picks.len())),
-            Some(4),
-            "卡库没就绪：认不出传说，照记"
-        );
-        test_load_cards(
-            &s,
-            &json!([
-                { "id": "LEG_A", "dbfId": 9001, "name": "A", "cost": 5, "rarity": "LEGENDARY" },
-                { "id": "LEG_B", "dbfId": 9002, "name": "B", "cost": 5, "rarity": "LEGENDARY" },
-                { "id": "LEG_C", "dbfId": 9003, "name": "C", "cost": 5, "rarity": "LEGENDARY" },
-                { "id": "COM_A", "dbfId": 9004, "name": "D", "cost": 1, "rarity": "COMMON" }
-            ]),
-        );
-        assert!(s.retry_pending_arena_decks());
-        let picks: Vec<String> = s
-            .with_arena(|a| a.current().map(|r| r.picks.clone()))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p.card_id)
-            .collect();
-        assert_eq!(picks, vec!["LEG_C".to_string(), "COM_A".to_string()]);
-    }
-
-    /// IR-B-05：冷启动追赶（`catchup = true`，不走一次性修复）赶在卡库就绪之前时，传说团队预览的
-    /// 多张传说同样登记，卡库就绪后补折叠。旧实现只在一次性修复的重放期登记（C2-10 只补了那条路）。
+    /// IR-B-05：冷启动追赶（`catchup = true`）赶在卡库就绪之前时，读不到稀有度的传说团队预览
+    /// 先照记、登记该轮，卡库就绪后补折叠成最后确认的那一张。
     #[test]
     fn cards_ready_renormalizes_rarity_blind_catchup_runs() {
         use hm_core::log::arena::ArenaEvent;
@@ -6222,185 +6128,6 @@ exports.RELATED_CARDS_DATA = {
             .map(|p| p.card_id)
             .collect();
         assert_eq!(picks, vec!["LEG_C".to_string(), "COM_A".to_string()]);
-    }
-
-    /// 一份跨两天的会话目录：Arena.log 只有 `OnBegin - Draft Deck ID: 555` + 一次选牌，
-    /// 最后一次写入在 09-22 12:30（与 A1-07 用例同一份口径）。
-    fn write_multi_day_arena_session(root: &std::path::Path) -> std::path::PathBuf {
-        use std::time::{Duration, UNIX_EPOCH};
-        let logs = root.join("Logs");
-        let session = logs.join("Hearthstone_2026_09_20_10_00_00");
-        std::fs::create_dir_all(&session).expect("建会话目录");
-        std::fs::write(
-            session.join("Arena.log"),
-            "D 11:00:00.0000000 DraftManager.OnBegin - Draft Deck ID: 555\n\
-             D 12:00:00.0000000 Client chooses: 火球术 (CS2_029)\n",
-        )
-        .expect("写 Arena.log");
-        let mtime = UNIX_EPOCH + Duration::from_millis(1_790_080_200_000);
-        std::fs::File::options()
-            .write(true)
-            .open(session.join("Arena.log"))
-            .and_then(|f| f.set_modified(mtime))
-            .expect("改 mtime");
-        logs
-    }
-
-    /// IR-B-02：跑过 Rust v2 的用户，v2 缺跨日锚定落下的偏早轮次在 v3 补跑时纠正到文件尾锚定那一天。
-    /// 旧实现 `begin_run` 命中已有 runKey 从不改 `start_ts`，A1-07 升 v3 只兑现了开局码重绑那一半。
-    #[test]
-    fn one_shot_repair_redates_runs_left_early_by_v2() {
-        const DAY: i64 = 24 * 3_600_000;
-        // 同一份会话在空存储上修一遍，拿到文件尾锚定的正确时刻（与跑测试的机器时区无关）
-        let fresh_dir = tempfile::tempdir().expect("临时目录");
-        let fresh = open(fresh_dir.path());
-        let fresh_logs = write_multi_day_arena_session(fresh_dir.path());
-        assert!(super::repair_arena_once(
-            &fresh,
-            &fresh_logs.to_string_lossy()
-        ));
-        let expected = fresh
-            .with_arena(|a| a.list().first().map(|r| r.start_ts))
-            .expect("修出一轮");
-
-        let dir = tempfile::tempdir().expect("临时目录");
-        let s = open(dir.path());
-        // v2 落盘的同一轮：开始时刻早了两天
-        s.with_arena(|a| {
-            a.begin_run(Some("draft:555"), Some(expected - 2 * DAY), false);
-            a.flush();
-        });
-        std::fs::write(dir.path().join("arena-repaired-v2"), "1\nfiles=1\n").expect("写旧标记");
-        let logs = write_multi_day_arena_session(dir.path());
-        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
-        let runs = s.with_arena(|a| a.list().to_vec());
-        assert_eq!(runs.len(), 1, "同键复用同一轮");
-        assert_eq!(runs[0].run_key.as_deref(), Some("draft:555"));
-        assert_eq!(
-            runs[0].start_ts, expected,
-            "偏早两天的存量轮次按文件尾锚定纠正"
-        );
-    }
-
-    /// IR-B-03：一次性修复里 Decks.log 与 Arena.log 同口径有损读——炉石正在写的会话尾部截在多字节
-    /// 字符中间，旧实现 `read_to_string` 严格 UTF-8 整份丢掉，该会话轮次拿不到开局码。
-    #[test]
-    fn one_shot_repair_reads_a_truncated_decks_log() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let s = open(dir.path());
-        let logs = dir.path().join("Logs");
-        let session = logs.join("Hearthstone_2026_09_21_10_00_00");
-        std::fs::create_dir_all(&session).expect("建会话目录");
-        std::fs::write(
-            session.join("Arena.log"),
-            "D 11:00:00.0000000 DraftManager.OnBegin - Draft Deck ID: 777\n\
-             D 12:00:00.0000000 Client chooses: 火球术 (CS2_029)\n",
-        )
-        .expect("写 Arena.log");
-        let code = deck_code(vec![(315, 2)]);
-        let mut decks = format!(
-            "I 12:30:00.0000000 Starting Arena Game With Deck:\n\
-             I 12:30:00.0000000 ### 竞技场\n\
-             I 12:30:00.0000000 # Deck ID: 777\n\
-             I 12:30:00.0000000 {code}\n\
-             I 12:40:00.0000000 Finding Game With Deck: 竞"
-        )
-        .into_bytes();
-        // 「竞」的三个字节只写进去两个：整份不再是合法 UTF-8
-        decks.truncate(decks.len() - 1);
-        assert!(String::from_utf8(decks.clone()).is_err());
-        std::fs::write(session.join("Decks.log"), &decks).expect("写 Decks.log");
-        // 落盘失败不能写「已修复」标记，否则重启后永远跳过这批历史。
-        let arena_file = &s.paths().arena;
-        let _ = std::fs::remove_file(arena_file);
-        std::fs::create_dir(arena_file).expect("占位目录");
-        assert!(!super::repair_arena_once(&s, &logs.to_string_lossy()));
-        assert!(!s.paths().arena_repair_flag.exists());
-        std::fs::remove_dir(arena_file).expect("移除占位");
-        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
-        assert!(s.paths().arena_repair_flag.exists());
-        let run = s
-            .with_arena(|a| a.list().first().cloned())
-            .expect("修出一轮");
-        assert_eq!(
-            run.deck_codes,
-            Some(vec![code]),
-            "截断的 Decks.log 照样重绑开局码"
-        );
-    }
-
-    /// 缺陷 #2（A1-07）：Logs 根在、但没有可修的会话（真机 6 个会话都没有 Arena.log）时照样写 v3 标记
-    /// （`files=0`），之后不再每次启动扫描；旧实现在这条路上同样写标记，但根拿错（会话目录）或拿空时
-    /// 直接返回——这里锁住「根在就结案」。
-    #[test]
-    fn one_shot_repair_closes_out_when_no_session_has_an_arena_log() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let s = open(dir.path());
-        let logs = dir.path().join("Logs");
-        std::fs::create_dir_all(logs.join("Hearthstone_2026_09_22_23_14_58")).expect("建会话目录");
-        assert!(
-            !super::repair_arena_once(&s, &logs.to_string_lossy()),
-            "没有可修的数据"
-        );
-        let flag = std::fs::read_to_string(dir.path().join("arena-repaired-v3")).expect("写了标记");
-        assert!(flag.contains("files=0"), "标记：{flag}");
-        // 空根同样结案
-        let empty_dir = tempfile::tempdir().expect("临时目录");
-        let empty = open(empty_dir.path());
-        let empty_logs = empty_dir.path().join("Logs");
-        std::fs::create_dir_all(&empty_logs).expect("建空 Logs");
-        assert!(!super::repair_arena_once(
-            &empty,
-            &empty_logs.to_string_lossy()
-        ));
-        assert!(empty_dir.path().join("arena-repaired-v3").exists());
-    }
-
-    /// 缺陷 #2（A1-07）：会话没有 Arena.log 也读 Decks.log——开局码按 Deck ID 只落到 `draft:<id>` 那一轮，
-    /// 对不上的不猜。旧实现缺 Arena.log 就整个会话跳过，存量轮次永远拿不到 deckCodes。
-    #[test]
-    fn one_shot_repair_binds_deck_codes_from_sessions_without_arena_log() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let s = open(dir.path());
-        s.with_arena(|a| {
-            a.begin_run(Some("draft:555"), Some(1_788_053_839_771), false);
-            a.begin_run(Some("draft:556"), Some(1_788_053_853_269), false);
-            a.flush();
-        });
-        let logs = dir.path().join("Logs");
-        let session = logs.join("Hearthstone_2026_09_22_23_14_58");
-        std::fs::create_dir_all(&session).expect("建会话目录");
-        let code = deck_code(vec![(315, 2)]);
-        let stray = deck_code(vec![(316, 2)]);
-        std::fs::write(
-            session.join("Decks.log"),
-            format!(
-                "I 12:30:00.0000000 Starting Arena Game With Deck:\n\
-                 I 12:30:00.0000000 ### 竞技场\n\
-                 I 12:30:00.0000000 # Deck ID: 555\n\
-                 I 12:30:00.0000000 {code}\n\
-                 I 13:30:00.0000000 Starting Arena Game With Deck:\n\
-                 I 13:30:00.0000000 ### 竞技场\n\
-                 I 13:30:00.0000000 # Deck ID: 999\n\
-                 I 13:30:00.0000000 {stray}\n"
-            ),
-        )
-        .expect("写 Decks.log");
-        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
-        let runs = s.with_arena(|a| a.list().to_vec());
-        let codes_of = |key: &str| {
-            runs.iter()
-                .find(|r| r.run_key.as_deref() == Some(key))
-                .and_then(|r| r.deck_codes.clone())
-        };
-        assert_eq!(
-            codes_of("draft:555"),
-            Some(vec![code]),
-            "对得上的轮次补上开局码"
-        );
-        assert_eq!(codes_of("draft:556"), None, "对不上的轮次不猜");
-        assert_eq!(runs.len(), 2, "不为对不上的码新建轮次");
-        assert!(dir.path().join("arena-repaired-v3").exists());
     }
 
     fn deck_code(cards: Vec<(i64, i64)>) -> String {

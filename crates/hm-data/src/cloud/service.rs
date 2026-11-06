@@ -20,7 +20,7 @@
 //! | `arena-discover-latest` | 竞技场发现池 |
 //! | `constructed-archetypes-<slice>` | 构筑原型概览 |
 //! | `constructed-archetype-<slice>-<id>` | 构筑原型明细 |
-//! | `constructed-cards-agg-<slice>` | 合并后的聚合件 |
+//! | `constructed-cards-agg-<slice>` | 合并后的聚合件（`data` 是 `{ stats, sourceUpdatedAt }`，不是端点原始载荷） |
 //!
 //! # 与 TS 的结构性差异
 //!
@@ -1372,20 +1372,17 @@ fn aggregate_payload(
     Value::Object(obj)
 }
 
-/// 聚合缓存正文解码：兼容旧格式（正文即卡牌表）与新格式（`{ stats, sourceUpdatedAt }`）。
+/// 聚合缓存正文解码（`{ stats, sourceUpdatedAt }`）；`stats` 缺失或不合法即「无旧聚合」。
 fn decode_constructed_aggregate(
     data: &Value,
 ) -> (
     Option<IndexMap<String, ConstructedCardCloudStat>>,
     Option<f64>,
 ) {
-    let stats_value = if parse::is_valid_constructed_card_map(data) {
-        Some(data)
-    } else {
-        data.get("stats")
-            .filter(|s| parse::is_valid_constructed_card_map(s))
-    };
-    let stats = stats_value.and_then(|v| serde_json::from_value(v.clone()).ok());
+    let stats = data
+        .get("stats")
+        .filter(|s| parse::is_valid_constructed_card_map(s))
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
     let source_updated_at = data
         .get("sourceUpdatedAt")
         .and_then(Value::as_f64)
@@ -2131,20 +2128,46 @@ mod tests {
     }
 
     #[test]
-    fn constructed_aggregate_decodes_both_formats() {
-        let legacy = json!({ "A": { "wr": 55.0, "wrN": 100, "wrReliable": true } });
-        let (stats, ts) = decode_constructed_aggregate(&legacy);
-        assert!(stats.is_some());
-        assert!(ts.is_none());
-        let modern = json!({
+    fn constructed_aggregate_decodes_only_the_stats_envelope() {
+        let current = json!({
             "stats": { "A": { "wr": 55.0, "wrN": 100, "wrReliable": true } },
             "sourceUpdatedAt": 1234.0
         });
-        let (stats, ts) = decode_constructed_aggregate(&modern);
+        let (stats, ts) = decode_constructed_aggregate(&current);
         assert_eq!(stats.expect("stats").len(), 1);
         assert_eq!(ts, Some(1234.0));
         let (none, _) = decode_constructed_aggregate(&json!({ "stats": {} }));
         assert!(none.is_none());
+        // 正文直接是卡牌表（没有 stats 外壳）：不认，当作没有旧聚合
+        let bare = json!({ "A": { "wr": 55.0, "wrN": 100, "wrReliable": true } });
+        assert_eq!(decode_constructed_aggregate(&bare), (None, None));
+    }
+
+    /// 聚合缓存的正文直接是卡牌表时按「无旧聚合」处理：缓存再新也不拿它直接返回，照常出网取概览；
+    /// 网络也取不到时没有数据可回落，不把这份正文当成合法聚合用。
+    #[test]
+    fn bare_card_map_aggregate_is_ignored_and_refetched() {
+        let dir = tmp_dir("constructed-bare-agg");
+        let clock = Arc::new(FixedClock::new(NOW));
+        let mut svc = service(&dir, clock);
+        let stub = StubHttpClient::new();
+        std::fs::write(
+            dir.join("constructed-cards-agg-legend-diamond-last-patch.json"),
+            json!({
+                "fetchedAt": NOW,
+                "data": { "A": { "wr": 55.0, "wrN": 100, "wrReliable": true } }
+            })
+            .to_string(),
+        )
+        .expect("write");
+        let out = svc.get_constructed_card_stats(&stub, &[], None, None);
+        assert!(out.stats.is_none(), "这份正文不得被当成聚合返回");
+        assert!(out.selection.is_none());
+        assert!(
+            stub.call_count(&svc.constructed_overview_url()) > 0,
+            "没有可用的旧聚合要出网"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
