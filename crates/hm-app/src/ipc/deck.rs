@@ -28,8 +28,8 @@
 //!
 //! # 卡库的取法
 //!
-//! `Stores::cards()` 是 `Arc<RwLock<CardsDb>>`（load / refresh 要 `&mut`），而
-//! `hm_core::CardsDb::get` 返回 `&CardData`，借用活不过读守卫——所以按 dbfId 反查卡牌
+//! 工作库在 `CardsService` 的 `Mutex` 里（加载者串行写，宿主不持这把锁），而
+//! `hm_core::CardsDb::get` 返回 `&CardData`，借用活不过锁守卫——所以按 dbfId 反查卡牌
 //! 的两条（`analyze-deck` / `decode-deck`）取的是
 //! [`crate::stores::Stores::cards_snapshot`] 给的**不可变快照 `Arc`**。
 

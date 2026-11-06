@@ -36,6 +36,7 @@ use crate::clock::system_now_ms;
 use crate::net::http_client::{gunzip_limited, HttpClient, HttpError, HttpRequest};
 use crate::net::policy::{DEFAULT_FETCH_TIMEOUT_MS, DEFAULT_RETRY_BASE_DELAY_MS};
 use crate::net::sources::DataSourceBases;
+use crate::sync::lock;
 use hm_core::cards_db::{BgCard, BgMinionPool, MechanicFacts, RelatedGroups};
 use hm_core::rules::gen_pool::{
     card_matches_gen_pool, gen_pool_card_of, GenPoolCard, GenPoolFilter,
@@ -316,18 +317,8 @@ pub fn arena_sets_sentinel<'a>(
     }
 }
 
-/// 卡池格式（TS 的 `CardPoolFormat`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum CardPoolFormat {
-    Standard,
-    #[default]
-    Wild,
-    Arena,
-    /// 不返回任何卡。
-    None,
-    /// 经典模式：只取 `VANILLA`（其余格式一律排除 `VANILLA`，B2-05）。
-    Classic,
-}
+/// 卡池格式（TS 的 `CardPoolFormat`）。转自 hm-core：tracker 选池与本库裁剪用同一个类型。
+pub use hm_core::cards_db::CardPoolFormat;
 
 /// 普通随机生成不出的机制（只约束普通生成；`ids` 池与指名该机制的池照常）：泰坦（官方 TITANS FAQ、26.0.4）、
 /// 古神（Black Empire 开发者答疑）、奇闻 Fabled 及其附带的 Fabled+（POOL-5，ClayByte 确认，见
@@ -346,44 +337,22 @@ pub const GENERATION_RESTRICTED_IDS: [&str; 4] = ["TOY_378", "ETC_079", "DMF_254
 /// 其余格式都不出）。夹具库（hm-golden `cards_fixture`）引用同一份。
 pub const UNGENERATABLE_SETS: [&str; 2] = ["HERO_SKINS", "CORE_HIDDEN"];
 
-impl CardPoolFormat {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Standard => "standard",
-            Self::Wild => "wild",
-            Self::Arena => "arena",
-            Self::None => "none",
-            Self::Classic => "classic",
-        }
-    }
-
-    /// 该格式下 `VANILLA`（经典模式专用系列）是否可出：经典只出它，其余格式都不出。
-    fn allows_vanilla_only(self) -> bool {
-        self == Self::Classic
-    }
-
-    /// 该系列的牌能否进本格式的生成 / 发现池与奥秘池（[`UNGENERATABLE_SETS`] + `VANILLA` 规则；
-    /// 格式合法性另由 `format_allows` 判）。
-    fn generatable_set(self, set: Option<&str>) -> bool {
-        !set.is_some_and(|s| UNGENERATABLE_SETS.contains(&s))
-            && (set == Some("VANILLA")) == self.allows_vanilla_only()
+/// 池缓存键里的格式段。
+fn pool_format_key(format: CardPoolFormat) -> &'static str {
+    match format {
+        CardPoolFormat::Standard => "standard",
+        CardPoolFormat::Wild => "wild",
+        CardPoolFormat::Arena => "arena",
+        CardPoolFormat::None => "none",
+        CardPoolFormat::Classic => "classic",
     }
 }
 
-impl From<hm_core::cards_db::CardPoolFormat> for CardPoolFormat {
-    /// hm-core 的格式档 → 本包的同名档。
-    ///
-    /// B2-05 起 hm-core 也有 `Arena` / `Classic`（tracker 按 GameType / FormatType 选池）；
-    /// 竞技场卡池的系列仍由 hm-data 按官方赛季白名单派生（[`CardsDb::arena_sets`]）。
-    fn from(value: hm_core::cards_db::CardPoolFormat) -> Self {
-        match value {
-            hm_core::cards_db::CardPoolFormat::Standard => Self::Standard,
-            hm_core::cards_db::CardPoolFormat::Wild => Self::Wild,
-            hm_core::cards_db::CardPoolFormat::None => Self::None,
-            hm_core::cards_db::CardPoolFormat::Arena => Self::Arena,
-            hm_core::cards_db::CardPoolFormat::Classic => Self::Classic,
-        }
-    }
+/// 该系列的牌能否进本格式的生成 / 发现池与奥秘池（[`UNGENERATABLE_SETS`] + `VANILLA` 规则：经典模式只出
+/// `VANILLA`，其余格式都不出；格式合法性另由 `format_allows` 判）。
+fn generatable_set(format: CardPoolFormat, set: Option<&str>) -> bool {
+    !set.is_some_and(|s| UNGENERATABLE_SETS.contains(&s))
+        && (set == Some("VANILLA")) == (format == CardPoolFormat::Classic)
 }
 
 /// 当前卡名数据的来源（D1）。
@@ -747,8 +716,8 @@ impl CardsDb {
     /// - 缓存解析 / 校验失败会删除坏文件并落入网络下载分支（自愈）；
     /// - 下载失败时：目标 locale 有可用数据（内存或磁盘）才报 `Ready`，否则 `Error`。
     ///
-    /// 这是独占借用的便捷入口；共享库（`RwLock<CardsDb>`）走 [`load_cards_phased`]，
-    /// 两者是**同一段**分段流程（AR-02），只是「锁」换成了 `&mut`。
+    /// 这是独占借用的便捷入口；共享库（[`CardsService`](crate::cards::service::CardsService) 的 `Mutex`）
+    /// 走 [`load_cards_phased`]，两者是**同一段**分段流程（AR-02），只是「锁」换成了 `&mut`。
     pub fn load(&mut self, http: &dyn HttpClient, locale: &str, force_download: bool) {
         self.load_with_progress(http, locale, force_download, |_, _| {});
     }
@@ -814,6 +783,15 @@ impl CardsDb {
         self.mark_changed();
     }
 
+    /// 加载中途 panic：停在「下载中」的状态改成错误。上一次失败的原因不属于这一次，一并清掉。
+    pub(super) fn abort_download(&mut self) {
+        if self.status == CardsDbStatus::Downloading {
+            self.status = CardsDbStatus::Error;
+            self.error = None;
+            self.mark_changed();
+        }
+    }
+
     /* ---------------- 索引 ---------------- */
 
     /// 整表重建索引：磁盘形态 [`CardDataWire`] 在这里、也只在这里转成内存形态
@@ -830,15 +808,9 @@ impl CardsDb {
     }
 
     fn clear_pool_caches(&self) {
-        if let Ok(mut m) = self.secret_pool.lock() {
-            m.clear();
-        }
-        if let Ok(mut m) = self.gen_pool_cache.lock() {
-            m.clear();
-        }
-        if let Ok(mut m) = self.bg_minions_cache.lock() {
-            *m = None;
-        }
+        lock(&self.secret_pool).clear();
+        lock(&self.gen_pool_cache).clear();
+        *lock(&self.bg_minions_cache) = None;
     }
 
     /* ---------------- 查询 ---------------- */
@@ -1009,10 +981,8 @@ impl CardsDb {
     /// [`CardsDb::index`]（卡库重载）时失效，因此同一份卡表上连续调用恒返回同一指针。
     #[must_use]
     pub fn bg_minions_by_tier(&self) -> BgMinionPool {
-        if let Ok(cache) = self.bg_minions_cache.lock() {
-            if let Some(hit) = cache.as_ref() {
-                return BgMinionPool::clone(hit);
-            }
+        if let Some(hit) = lock(&self.bg_minions_cache).as_ref() {
+            return BgMinionPool::clone(hit);
         }
         let mut idx_buckets: IndexMap<i64, Vec<usize>> = IndexMap::new();
         for (idx, c) in self.index.cards.iter().enumerate() {
@@ -1037,11 +1007,8 @@ impl CardsDb {
             );
         }
         let pool: BgMinionPool = std::sync::Arc::new(buckets);
-        if let Ok(mut cache) = self.bg_minions_cache.lock() {
-            // 竞态下另一个线程可能已经填好；沿用已存的那份，保住 `Arc` 身份的唯一性。
-            return BgMinionPool::clone(cache.get_or_insert(pool));
-        }
-        pool
+        // 竞态下另一个线程可能已经填好；沿用已存的那份，保住 `Arc` 身份的唯一性。
+        BgMinionPool::clone(lock(&self.bg_minions_cache).get_or_insert(pool))
     }
 
     /// 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列，
@@ -1055,7 +1022,7 @@ impl CardsDb {
         format: CardPoolFormat,
         known_secret: impl Fn(&str) -> bool,
     ) -> Vec<CardData> {
-        let cache_key = format!("{klass}|{}", format.key());
+        let cache_key = format!("{klass}|{}", pool_format_key(format));
         if let Some(hit) = self.cached_pool(&self.secret_pool, &cache_key) {
             return hit;
         }
@@ -1071,7 +1038,7 @@ impl CardsDb {
             {
                 continue;
             }
-            if !format.generatable_set(c.set.as_deref()) {
+            if !generatable_set(format, c.set.as_deref()) {
                 continue; // 旧核心影子版本不进池；经典模式专用系列：经典只出它，其余格式都不出
             }
             if !self.format_allows(format, c.set.as_deref()) {
@@ -1150,14 +1117,9 @@ impl CardsDb {
             "{}|{}|{past}|{}",
             serde_json::to_string(filter).unwrap_or_else(|_| "#unkeyed".to_string()),
             klass.unwrap_or(""),
-            format.key()
+            pool_format_key(format)
         );
-        if let Some(hit) = self
-            .gen_pool_cache
-            .lock()
-            .ok()
-            .and_then(|cache| cache.get(&key).cloned())
-        {
+        if let Some(hit) = lock(&self.gen_pool_cache).get(&key).cloned() {
             return hit;
         }
         if format == CardPoolFormat::None {
@@ -1168,7 +1130,7 @@ impl CardsDb {
         let mut unsure: IndexSet<String> = IndexSet::new();
         for (idx, c) in self.index.cards.iter().enumerate() {
             if !c.collectible
-                || !format.generatable_set(c.set.as_deref())
+                || !generatable_set(format, c.set.as_deref())
                 || !self.format_allows(format, c.set.as_deref())
             {
                 continue;
@@ -1212,12 +1174,11 @@ impl CardsDb {
                 .filter(|name| !by_name.contains_key(*name))
                 .count(),
         };
-        if let Ok(mut cache) = self.gen_pool_cache.lock() {
-            if cache.len() >= POOL_CACHE_MAX {
-                cache.shift_remove_index(0);
-            }
-            cache.insert(key, entry.clone());
+        let mut cache = lock(&self.gen_pool_cache);
+        if cache.len() >= POOL_CACHE_MAX {
+            cache.shift_remove_index(0);
         }
+        cache.insert(key, entry.clone());
         entry
     }
 
@@ -1290,7 +1251,7 @@ impl CardsDb {
         cache: &Mutex<IndexMap<String, Vec<String>>>,
         key: &str,
     ) -> Option<Vec<CardData>> {
-        let ids = cache.lock().ok()?.get(key).cloned()?;
+        let ids = lock(cache).get(key).cloned()?;
         Some(ids.iter().filter_map(|id| self.get(id).cloned()).collect())
     }
 
@@ -1305,13 +1266,12 @@ impl CardsDb {
             .map(|idx| self.index.cards[*idx].clone())
             .collect();
         out.sort_by(compare_by_cost_then_name);
-        if let Ok(mut map) = cache.lock() {
-            // 小型有界缓存：超过上限按插入序淘汰最旧
-            if map.len() >= POOL_CACHE_MAX {
-                map.shift_remove_index(0);
-            }
-            map.insert(key, out.iter().map(|c| c.id.clone()).collect());
+        let mut map = lock(cache);
+        // 小型有界缓存：超过上限按插入序淘汰最旧
+        if map.len() >= POOL_CACHE_MAX {
+            map.shift_remove_index(0);
         }
+        map.insert(key, out.iter().map(|c| c.id.clone()).collect());
         out
     }
 
@@ -1889,7 +1849,7 @@ impl hm_core::CardsDb for CardsDb {
         class: &str,
         format: hm_core::cards_db::CardPoolFormat,
     ) -> Vec<CardData> {
-        self.secrets_of_class_with(class, format.into(), |_| false)
+        self.secrets_of_class_with(class, format, |_| false)
     }
 
     /// 生成 / 发现池（直通 [`CardsDb::collectible_pool_filtered`]）。
@@ -1899,7 +1859,7 @@ impl hm_core::CardsDb for CardsDb {
         format: hm_core::cards_db::CardPoolFormat,
         klass: Option<&str>,
     ) -> Vec<CardData> {
-        self.collectible_pool_filtered(filter, format.into(), klass)
+        self.collectible_pool_filtered(filter, format, klass)
     }
 
     fn collectible_pool_unknown(
@@ -1908,8 +1868,7 @@ impl hm_core::CardsDb for CardsDb {
         format: hm_core::cards_db::CardPoolFormat,
         klass: Option<&str>,
     ) -> usize {
-        self.generation_pool(filter, format.into(), klass, false)
-            .unknown
+        self.generation_pool(filter, format, klass, false).unknown
     }
 
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
@@ -1969,21 +1928,11 @@ impl hm_core::CardsDb for CardsDb {
 /// 现在拆成 **plan（锁内、纯内存）→ fetch（无锁：磁盘读 / 出网 / 建索引）→ commit（锁内、字段交换）**，
 /// 每一次 [`CardsDbAccess::with_db`] 都只持锁做内存操作。
 ///
-/// 独占借用走 [`ExclusiveCardsDb`]（`CardsDb::load` 等便捷入口），共享库直接用
-/// `std::sync::RwLock<CardsDb>`（写锁、毒化继续用）。
+/// 独占借用走 [`ExclusiveCardsDb`]（`CardsDb::load` 等便捷入口），共享库走
+/// [`CardsService`](crate::cards::service::CardsService) 内部的 `Mutex`（内容有变时同一段锁内发布只读快照）。
 pub trait CardsDbAccess {
     /// 在锁内对卡库做一次**纯内存**操作。
     fn with_db<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R;
-}
-
-impl CardsDbAccess for std::sync::RwLock<CardsDb> {
-    fn with_db<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
-        let mut guard = self.write().unwrap_or_else(|p| {
-            tracing::error!("[cards] 卡库写锁曾被 panic 毒化，继续使用既有数据");
-            p.into_inner()
-        });
-        f(&mut guard)
-    }
 }
 
 /// `&mut CardsDb` 的「锁」：独占借用下分段流程与整段执行等价。
@@ -3617,7 +3566,7 @@ mod tests {
             arena.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
             vec!["CORE_1"]
         );
-        // trait 入口把 hm-core 的新档位原样映射过来
+        // trait 入口与固有方法同一套裁剪
         db.clear_pool_caches();
         let via_trait = hm_core::CardsDb::secrets_of_class(
             &db,
@@ -3974,6 +3923,61 @@ mod tests {
         assert_eq!(t1, vec!["T1_A", "T1_B"], "组内按 cost 排序");
         // 第二次走缓存，结果一致
         assert_eq!(db.bg_minions_by_tier().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn poison<T>(mutex: &Mutex<T>) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = mutex.lock();
+            panic!("持锁时 panic");
+        }));
+        assert!(mutex.is_poisoned());
+    }
+
+    /// 池缓存的锁被 panic 毒化后照常取回：照样写缓存、同一份卡表恒返回同一个战棋池 `Arc`，换卡表时照样清空。
+    #[test]
+    fn poisoned_pool_caches_still_cache_and_clear() {
+        let dir = tmp_dir("poisoned-pools");
+        let mut db = db_in(&dir);
+        let minion = |id: &str, tier: f64| CardDataWire {
+            id: id.into(),
+            dbf_id: id.len() as i64 * 3,
+            name: format!("n-{id}"),
+            cost: 1.0,
+            tech_level: Some(tier),
+            bg_pool: Some(true),
+            ..CardDataWire::default()
+        };
+        db.load_from_array(vec![minion("OLD", 1.0), card("OLD_C", 11, 2.0)]);
+        poison(&db.secret_pool);
+        poison(&db.gen_pool_cache);
+        poison(&db.bg_minions_cache);
+
+        let first = db.bg_minions_by_tier();
+        assert!(std::sync::Arc::ptr_eq(&first, &db.bg_minions_by_tier()));
+        let pool = db.collectible_pool_filtered(&any_class(), CardPoolFormat::Wild, None);
+        assert_eq!(
+            pool.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["OLD_C"]
+        );
+        assert!(db
+            .secrets_of_class_with("MAGE", CardPoolFormat::Wild, |_| false)
+            .is_empty());
+        assert_eq!(
+            (lock(&db.gen_pool_cache).len(), lock(&db.secret_pool).len()),
+            (1, 1),
+            "毒化后照常写缓存"
+        );
+
+        db.load_from_array(vec![minion("NEW", 2.0), card("NEW_C", 12, 2.0)]);
+        assert_eq!(
+            (lock(&db.gen_pool_cache).len(), lock(&db.secret_pool).len()),
+            (0, 0),
+            "换卡表清空缓存"
+        );
+        let second = db.bg_minions_by_tier();
+        assert!(!std::sync::Arc::ptr_eq(&first, &second));
+        assert_eq!(second.keys().copied().collect::<Vec<_>>(), [2]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

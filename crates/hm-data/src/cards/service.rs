@@ -62,6 +62,18 @@ impl CardsDbAccess for Access<'_> {
     }
 }
 
+// 加载中途 panic 也要复位进度、把「下载中」改成错误，否则状态页一直停在正在加载。
+struct LoadReset<'a>(&'a CardsService);
+
+impl Drop for LoadReset<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            Access(self.0).with_db(CardsDb::abort_download);
+        }
+        self.0.note_progress(None);
+    }
+}
+
 impl CardsService {
     pub fn new(db: CardsDb, locale: Option<&str>) -> Self {
         let snapshot = Arc::new(db.snapshot_copy());
@@ -98,15 +110,14 @@ impl CardsService {
 
     pub fn load(&self, http: &dyn HttpClient, locale: &str, force: bool) -> bool {
         let _load = lock(&self.load);
-        let changed = db::load_cards_phased(
+        let _reset = LoadReset(self);
+        db::load_cards_phased(
             &Access(self),
             http,
             self.target_locale(locale),
             force,
             |received, total| self.note_progress(Some((received, total))),
-        );
-        self.note_progress(None);
-        changed
+        )
     }
 
     pub fn load_cache_only(&self, locale: &str) -> bool {
@@ -283,7 +294,9 @@ mod tests {
     use super::*;
     use crate::cards::db::CardsDbOptions;
     use crate::cards::snapshot;
-    use crate::net::http_client::{HttpError, HttpRequest, OfflineHttpClient, StubHttpClient};
+    use crate::net::http_client::{
+        HttpError, HttpRequest, HttpResponse, OfflineHttpClient, StubHttpClient,
+    };
     use serde_json::json;
 
     fn seeded(dir: &Path, locale: &str, name: &str) -> CardsService {
@@ -394,6 +407,74 @@ mod tests {
                 initial_name
             );
         }
+    }
+
+    /// 目录探测照常走桩；卡表正文报过一段进度、帧循环取走进度标记之后 panic。
+    #[derive(Debug)]
+    struct PanicsMidBody<'a> {
+        service: &'a CardsService,
+        inner: StubHttpClient,
+    }
+
+    impl HttpClient for PanicsMidBody<'_> {
+        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+            self.inner.fetch_bytes_limited(req)
+        }
+
+        fn fetch_response_limited_with_progress(
+            &self,
+            _req: &HttpRequest,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<HttpResponse, HttpError> {
+            progress(512, Some(4096));
+            self.service.take_progress_dirty();
+            panic!("传输层缺陷");
+        }
+    }
+
+    #[test]
+    fn panicking_load_resets_progress_and_reports_an_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let service = CardsService::new(CardsDb::new(dir.path(), CardsDbOptions::default()), None);
+        service.load(&OfflineHttpClient, "zhCN", true);
+        assert!(service.view().error.is_some(), "先留下一次失败的原因");
+
+        let http = PanicsMidBody {
+            service: &service,
+            inner: StubHttpClient::new(),
+        };
+        http.inner.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/999999/\">".to_vec(),
+        );
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            service.load(&http, "zhCN", true)
+        }));
+        assert!(crashed.is_err());
+        let view = service.view();
+        assert_eq!(view.status, hm_core::types::CardsDbStatus::Error);
+        assert_eq!(view.error, None, "上一次的原因不挂到这次");
+        assert_eq!(
+            (
+                service.received.load(Ordering::Relaxed),
+                service.total.load(Ordering::Relaxed)
+            ),
+            (-1, -1)
+        );
+        assert!(service.take_progress_dirty(), "复位后要推一帧");
+
+        // 加载闸没被卡住：下一次照常装上
+        let ok = StubHttpClient::new();
+        ok.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/999999/\">".to_vec(),
+        );
+        ok.route_json(
+            snapshot::hsjson_cards_url("zhCN"),
+            &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4 }]),
+        );
+        assert!(service.load(&ok, "zhCN", true));
+        assert_eq!(service.view().status, hm_core::types::CardsDbStatus::Ready);
     }
 
     #[test]
