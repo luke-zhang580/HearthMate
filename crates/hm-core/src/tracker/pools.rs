@@ -279,12 +279,36 @@ impl Tracker {
                 == self.cs.counts.opp_deck
     }
 
+    /// 整副变形、挂账的匿名离库或卡库查不到的抽牌：我方卡组模型的 `remaining`
+    /// 只是上界（与 `DeckVM.model_tainted` 同一口径）。
+    fn my_deck_model_tainted(&self) -> bool {
+        self.cs.my_deck_model_tainted
+            || self.cs.pending_deck_exit.values().any(|p| p.mine)
+            || !self.cs.my_unresolved_draws.is_empty()
+    }
+
+    fn my_related_deck_reliable(&self) -> bool {
+        self.has_imported_deck() && !self.my_deck_model_tainted()
+    }
+
+    fn deck_count_observed(&self, side: MatchSide) -> bool {
+        !(self.cs.game.in_game || self.cs.game.result.is_some())
+            || match side {
+                MatchSide::Me => self.cs.counts.my_deck_known,
+                MatchSide::Opp => self.cs.counts.opp_deck_known,
+            }
+    }
+
     /// 只用导入且仍可靠的模型或日志明确揭示的在库实体，不把套牌猜测当成已知牌。
     pub(super) fn related_deck_cards(&self, side: MatchSide) -> Option<Vec<CardData>> {
         if side == MatchSide::Me {
             return self
-                .has_imported_deck()
+                .my_related_deck_reliable()
                 .then(|| self.remaining_draw_pool(&DrawPoolFilter::default()));
+        }
+        // 对手的未知张数只能由牌库张数推出；未观测时不能把已知部分当成完整池。
+        if !self.deck_count_observed(side) {
+            return None;
         }
         if self.opp_related_deck_reliable() {
             return Some(remaining_draw_pool_cards(
@@ -310,6 +334,14 @@ impl Tracker {
 
     pub(super) fn related_deck_unknown(&self, side: MatchSide) -> i64 {
         if side == MatchSide::Me {
+            // 模型被污染时整副牌库都按未知计（`any` 并集会跳过展不开的牌库子池）。
+            if self.my_deck_model_tainted() {
+                return self.cs.counts.my_deck.max(0);
+            }
+            // 张数未观测时，可靠模型里身份未知的只有记账的隐藏洗入。
+            if !self.deck_count_observed(side) {
+                return self.cs.created.get("?").copied().unwrap_or(0).max(0);
+            }
             return self.unknown_in_deck_count();
         }
         let known = if self.opp_related_deck_reliable() {
@@ -455,13 +487,16 @@ impl Tracker {
             .filter(|r| r.source == DeckAffectSource::Hand)
             .map(|_| self.hand_affect_entities())
             .unwrap_or_default();
+        // 卡组模型不可靠时牌库侧（抽牌池 / 牌库加成）不展开，手牌侧照常。
         resolve_deck_affect_related(
             rule,
             self.rules.draw_pool_of(card_id),
-            self.has_imported_deck(),
+            self.my_related_deck_reliable(),
             &|f| self.remaining_draw_pool(f),
             &|rule| hand_affect_cards(entities.iter(), &*self.cards, rule),
-            &|rule| (rule.include_deck == Some(true)).then(|| self.unknown_in_deck_count()),
+            &|rule| {
+                (rule.include_deck == Some(true)).then(|| self.related_deck_unknown(MatchSide::Me))
+            },
         )
     }
 
@@ -730,69 +765,62 @@ impl Tracker {
         query_side: MatchSide,
         entity_id: Option<i64>,
     ) -> Option<Vec<CardData>> {
+        self.resolve_gen_pool_at(card_id, filter, klass, query_side, entity_id, true)
+    }
+
+    /// `root`：不在 `any` 子池里。Discover 的来源职业回退只在根上判空
+    /// （HDT DiscoverPoolCard：整个基础池为空才回退），子池各自为空不回退。
+    fn resolve_gen_pool_at(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        query_side: MatchSide,
+        entity_id: Option<i64>,
+        root: bool,
+    ) -> Option<Vec<CardData>> {
         if let Some(relative) = &filter.relative_cost {
             let costs = self.relative_pool_costs(relative, query_side, entity_id)?;
             let mut base = filter.clone();
             base.relative_cost = None;
             let cards =
-                self.resolve_gen_pool_cards(card_id, &base, klass, query_side, entity_id)?;
+                self.resolve_gen_pool_at(card_id, &base, klass, query_side, entity_id, root)?;
             return super::relative_pools::restrict_costs(cards, costs, relative);
         }
         if let Some(state) = filter.cost_state {
             let mut resolved = filter.clone();
             resolved.cost = Some(self.gen_pool_state_cost(state, query_side, entity_id)?);
             resolved.cost_state = None;
-            return self.resolve_gen_pool_cards(card_id, &resolved, klass, query_side, entity_id);
+            return self
+                .resolve_gen_pool_at(card_id, &resolved, klass, query_side, entity_id, root);
         }
         // 分支过滤器只能由 `gen_pool_related` 展开，递归到这里说明规则表写错了
         if filter.branches.as_deref().is_some_and(|b| !b.is_empty()) {
             return None;
         }
         if filter.uncast_spell_school == Some(true) {
+            let schools = self.uncast_spell_schools(query_side)?;
             let mut base = filter.clone();
             base.uncast_spell_school = None;
             let mut cards =
-                self.resolve_gen_pool_cards(card_id, &base, klass, query_side, entity_id)?;
-            let schools = if query_side == MatchSide::Me {
-                &self.cs.my_spell_schools
-            } else {
-                &self.cs.opp_spell_schools
-            };
+                self.resolve_gen_pool_at(card_id, &base, klass, query_side, entity_id, root)?;
             // 在合法池上做上下文过滤，不把耗尽的派系展开成 any=[]（空 OR 会放宽）。
             cards.retain(|c| {
                 c.card_type.as_deref() == Some("SPELL")
-                    && c.spell_school.as_deref().is_some_and(|school| {
-                        matches!(
-                            school,
-                            "ARCANE" | "FIRE" | "FROST" | "NATURE" | "HOLY" | "SHADOW" | "FEL"
-                        ) && schools.get(school).copied().unwrap_or(0) <= 0
-                    })
+                    && c.spell_school
+                        .as_deref()
+                        .is_some_and(|school| schools.contains(&school))
             });
             return Some(cards);
         }
-        if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
-            let mut seen: IndexMap<String, CardData> = IndexMap::new();
-            let mut resolved = false;
-            for sub in any {
-                let merged = filter.merged_for_any_branch(sub);
-                let Some(part) =
-                    self.resolve_gen_pool_cards(card_id, &merged, klass, query_side, entity_id)
-                else {
-                    continue;
-                };
-                resolved = true;
-                for c in part {
-                    seen.insert(c.id.clone(), c);
+        if filter.any.as_deref().is_some_and(|a| !a.is_empty()) {
+            let cards = self.any_gen_pool(card_id, filter, klass, query_side, entity_id)?;
+            if root && cards.is_empty() && discover_class_fallback_applies(filter) {
+                if let Some(klass) = self.discover_fallback_class(card_id, klass) {
+                    return self.any_gen_pool(card_id, filter, Some(klass), query_side, entity_id);
                 }
             }
-            // 子池全部展不开（无卡组 / 职业未知）→ 隐藏，不显示空池（C-09）
-            if !resolved {
-                return None;
-            }
-            return Some(sort_gen_pool(refine_died_gen_pool(
-                seen.into_values().collect(),
-                filter,
-            )));
+            return Some(cards);
         }
         let source = filter.source.unwrap_or(GenPoolSource::Collectible);
         let source_side = relative_source_side(source, query_side);
@@ -826,7 +854,8 @@ impl Tracker {
                 Some(sort_gen_pool(refine_died_gen_pool(cards, filter)))
             }
             GenPoolSource::Hand => Some(self.hand_gen_pool(filter, klass, source_side)),
-            GenPoolSource::SecretsTriggered => Some(
+            // 缺口期间的触发 / 打出 / 施放没有记录，聚合集合不完整；时间线按缺口下限单独判定。
+            GenPoolSource::SecretsTriggered => (!self.cs.play_timeline.has_gap()).then(|| {
                 self.zone_pool_by_id(
                     self.cs
                         .secret_triggers
@@ -835,69 +864,25 @@ impl Tracker {
                         .flat_map(|cards| cards.keys().map(String::as_str)),
                     filter,
                     klass,
-                ),
-            ),
+                )
+            }),
             GenPoolSource::Played | GenPoolSource::OppPlayed => {
                 if filter.needs_play_timeline() {
                     return self.timeline_cards(source_side, card_id, filter, klass);
                 }
-                Some(self.zone_pool_by_id(
-                    played_ids(self.related_played(source_side)),
-                    filter,
-                    klass,
-                ))
+                (!self.cs.play_timeline.has_gap()).then(|| {
+                    self.zone_pool_by_id(
+                        played_ids(self.related_played(source_side)),
+                        filter,
+                        klass,
+                    )
+                })
             }
             GenPoolSource::Cast | GenPoolSource::OppCast => {
-                let mine = source_side == MatchSide::Me;
                 if filter.needs_play_timeline() {
                     return self.timeline_cards(source_side, card_id, filter, klass);
                 }
-                let (played, countered, unconfirmed) = if mine {
-                    (
-                        &self.cs.my_played,
-                        &self.cs.my_countered_played,
-                        &self.cs.my_unconfirmed_spells,
-                    )
-                } else {
-                    (
-                        &self.cs.opp_played,
-                        &self.cs.opp_countered_played,
-                        &self.cs.opp_unconfirmed_spells,
-                    )
-                };
-                let successful = |id: &str| {
-                    played
-                        .get(id)
-                        .copied()
-                        .unwrap_or(0)
-                        .saturating_sub(countered.get(id).copied().unwrap_or(0))
-                        .saturating_sub(unconfirmed.get(id).copied().unwrap_or(0))
-                };
-                // An unfinished cast can add a new identity to this set. Do not
-                // present the known subset as a complete pool; a duplicate of
-                // an already confirmed identity cannot change the candidate set.
-                if unconfirmed.iter().any(|(id, count)| {
-                    *count > 0
-                        && successful(id) <= 0
-                        && self.cards.get_by_alias(id).is_none_or(|card| {
-                            zone_matches_gen_pool(card, filter, klass)
-                                && (filter.exclude_self == Some(false)
-                                    || strip_set_prefix(&card.id) != strip_set_prefix(card_id))
-                        })
-                }) {
-                    return None;
-                }
-                let ids = played.iter().filter_map(|(id, count)| {
-                    let countered = countered.get(id).copied().unwrap_or(0);
-                    let unconfirmed = unconfirmed.get(id).copied().unwrap_or(0);
-                    (count.saturating_sub(countered).saturating_sub(unconfirmed) > 0
-                        && self
-                            .cards
-                            .get_by_alias(id)
-                            .is_some_and(|c| c.card_type.as_deref() == Some("SPELL")))
-                    .then_some(id.as_str())
-                });
-                Some(self.zone_pool_by_id(ids, filter, klass))
+                self.cast_gen_pool(card_id, filter, klass, source_side)
             }
             GenPoolSource::Died | GenPoolSource::OppDied => Some(self.grave_gen_pool(
                 self.related_grave(source_side),
@@ -914,59 +899,173 @@ impl Tracker {
                 query_side,
             )),
             GenPoolSource::OppClass | GenPoolSource::Collectible | GenPoolSource::Past => {
-                let opp_klass;
-                let pool_klass = if source == GenPoolSource::OppClass {
-                    opp_klass = self.class_of_player(self.related_player_id(source_side));
-                    // 对手职业未知：不猜 → 隐藏（C-09）
-                    opp_klass.as_deref()?
-                } else {
-                    klass.unwrap_or_default()
-                };
-                let pool_klass = (!pool_klass.is_empty()).then_some(pool_klass);
-                let get_pool = |klass| {
-                    if source == GenPoolSource::Past {
-                        self.cards.past_pool(&filter.without_source(), klass)
-                    } else {
-                        Some(self.cards.collectible_pool(
-                            &filter.without_source(),
-                            self.constructed_format(),
-                            klass,
-                        ))
-                    }
-                };
-                let mut cards = get_pool(pool_klass)?;
-                // Discover 的本职业池为空时，使用来源卡的唯一职业（HDT DiscoverPoolCard）。
-                // 不替换“对手职业”/“其他职业”、随机生成或明确职业池，也不猜中立牌的随机职业。
-                if cards.is_empty()
-                    && matches!(source, GenPoolSource::Collectible | GenPoolSource::Past)
-                    && filter.exclude_self != Some(false)
-                    && filter.any_class != Some(true)
-                    && filter.exclude_player_class != Some(true)
-                    && filter
-                        .pool_classes
-                        .as_deref()
-                        .is_none_or(|classes| classes.is_empty())
-                {
-                    let fallback = self.cards.get_by_alias(card_id).and_then(|card| {
-                        match card
-                            .classes
-                            .as_deref()
-                            .filter(|classes| !classes.is_empty())
-                        {
-                            Some([klass]) => Some(klass.as_str()),
-                            None => card.card_class.as_deref(),
-                            _ => None,
-                        }
-                    });
-                    if let Some(fallback) =
-                        fallback.filter(|c| *c != "NEUTRAL" && Some(*c) != pool_klass)
-                    {
-                        cards = get_pool(Some(fallback))?;
-                    }
-                }
-                Some(cards)
+                self.class_gen_pool(card_id, filter, klass, source_side, root)
             }
         }
+    }
+
+    /// `any` 子池的并集，相对过滤器施加在并集上。子池全部展不开（无卡组 /
+    /// 职业未知）→ 隐藏，不显示空池（C-09）。
+    fn any_gen_pool(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        query_side: MatchSide,
+        entity_id: Option<i64>,
+    ) -> Option<Vec<CardData>> {
+        let mut seen: IndexMap<String, CardData> = IndexMap::new();
+        let mut resolved = false;
+        for sub in filter.any.iter().flatten() {
+            let merged = filter.merged_for_any_branch(sub);
+            let Some(part) =
+                self.resolve_gen_pool_at(card_id, &merged, klass, query_side, entity_id, false)
+            else {
+                continue;
+            };
+            resolved = true;
+            for c in part {
+                seen.insert(c.id.clone(), c);
+            }
+        }
+        resolved.then(|| sort_gen_pool(refine_died_gen_pool(seen.into_values().collect(), filter)))
+    }
+
+    /// 收藏 / 过去系列 / 对手职业池。
+    fn class_gen_pool(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        source_side: MatchSide,
+        root: bool,
+    ) -> Option<Vec<CardData>> {
+        let source = filter.source.unwrap_or(GenPoolSource::Collectible);
+        let opp_klass;
+        let pool_klass = if source == GenPoolSource::OppClass {
+            opp_klass = self.class_of_player(self.related_player_id(source_side));
+            // 对手职业未知：不猜 → 隐藏（C-09）
+            opp_klass.as_deref()?
+        } else {
+            klass.unwrap_or_default()
+        };
+        let pool_klass = (!pool_klass.is_empty()).then_some(pool_klass);
+        let get_pool = |klass| {
+            if source == GenPoolSource::Past {
+                self.cards.past_pool(&filter.without_source(), klass)
+            } else {
+                Some(self.cards.collectible_pool(
+                    &filter.without_source(),
+                    self.constructed_format(),
+                    klass,
+                ))
+            }
+        };
+        let cards = get_pool(pool_klass)?;
+        if root && cards.is_empty() && discover_class_fallback_applies(filter) {
+            if let Some(fallback) = self.discover_fallback_class(card_id, pool_klass) {
+                return get_pool(Some(fallback));
+            }
+        }
+        Some(cards)
+    }
+
+    /// Discover 的本职业池为空时改用来源卡的唯一职业（HDT DiscoverPoolCard）；
+    /// 不猜中立牌的随机职业，与当前池职业相同时不回退。
+    fn discover_fallback_class(&self, card_id: &str, klass: Option<&str>) -> Option<&str> {
+        let card = self.cards.get_by_alias(card_id)?;
+        let fallback = match card
+            .classes
+            .as_deref()
+            .filter(|classes| !classes.is_empty())
+        {
+            Some([fallback]) => Some(fallback.as_str()),
+            None => card.card_class.as_deref(),
+            _ => None,
+        };
+        fallback.filter(|c| *c != "NEUTRAL" && Some(*c) != klass.filter(|k| !k.is_empty()))
+    }
+
+    /// 本局成功施放的法术集合（不含被反制的打出）。
+    fn cast_gen_pool(
+        &self,
+        card_id: &str,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        source_side: MatchSide,
+    ) -> Option<Vec<CardData>> {
+        if self.cs.play_timeline.has_gap() {
+            return None;
+        }
+        let (played, countered, unconfirmed) = if source_side == MatchSide::Me {
+            (
+                &self.cs.my_played,
+                &self.cs.my_countered_played,
+                &self.cs.my_unconfirmed_spells,
+            )
+        } else {
+            (
+                &self.cs.opp_played,
+                &self.cs.opp_countered_played,
+                &self.cs.opp_unconfirmed_spells,
+            )
+        };
+        let successful = |id: &str| {
+            played
+                .get(id)
+                .copied()
+                .unwrap_or(0)
+                .saturating_sub(countered.get(id).copied().unwrap_or(0))
+                .saturating_sub(unconfirmed.get(id).copied().unwrap_or(0))
+        };
+        // An unfinished cast can add a new identity to this set. Do not
+        // present the known subset as a complete pool; a duplicate of
+        // an already confirmed identity cannot change the candidate set.
+        if unconfirmed.iter().any(|(id, count)| {
+            *count > 0
+                && successful(id) <= 0
+                && self.cards.get_by_alias(id).is_none_or(|card| {
+                    zone_matches_gen_pool(card, filter, klass)
+                        && (filter.exclude_self == Some(false)
+                            || strip_set_prefix(&card.id) != strip_set_prefix(card_id))
+                })
+        }) {
+            return None;
+        }
+        let ids = played.iter().filter_map(|(id, _)| {
+            (successful(id) > 0
+                && self
+                    .cards
+                    .get_by_alias(id)
+                    .is_some_and(|c| c.card_type.as_deref() == Some("SPELL")))
+            .then_some(id.as_str())
+        });
+        Some(self.zone_pool_by_id(ids, filter, klass))
+    }
+
+    /// 本局尚未成功施放的七种派系。历史有缺口，或待结算的施法可能消耗一个
+    /// 仍未施放的派系（卡库查不到的牌派系未知）时无从判定。
+    fn uncast_spell_schools(&self, side: MatchSide) -> Option<Vec<&'static str>> {
+        if self.cs.play_timeline.has_gap() {
+            return None;
+        }
+        let (schools, unconfirmed) = match side {
+            MatchSide::Me => (&self.cs.my_spell_schools, &self.cs.my_unconfirmed_spells),
+            MatchSide::Opp => (&self.cs.opp_spell_schools, &self.cs.opp_unconfirmed_spells),
+        };
+        let uncast: Vec<&'static str> = UNCAST_SPELL_SCHOOLS
+            .into_iter()
+            .filter(|school| schools.get(*school).copied().unwrap_or(0) <= 0)
+            .collect();
+        let pending = unconfirmed.iter().any(|(id, count)| {
+            *count > 0
+                && self.cards.get_by_alias(id).is_none_or(|card| {
+                    card.spell_school
+                        .as_deref()
+                        .is_some_and(|school| uncast.contains(&school))
+                })
+        });
+        (!pending).then_some(uncast)
     }
 
     fn gen_pool_state_cost(
@@ -1324,21 +1423,12 @@ impl Tracker {
         if filter.cast_target.is_some() && !casts {
             return None;
         }
-        let truncated = if casts {
-            self.cs.play_timeline.casts_truncated()
-        } else {
-            self.cs.play_timeline_truncated
+        let timeline = &self.cs.play_timeline;
+        let complete = match (filter.played_this_turn, last_turn) {
+            (Some(true), _) => timeline.turn_complete(casts, turn),
+            (_, Some(last)) => timeline.turn_complete(casts, last),
+            _ => timeline.complete(casts),
         };
-        let first_turn = self
-            .cs
-            .play_timeline
-            .records(casts)
-            .next()
-            .map(|(p, _)| p.turn);
-        let complete = !truncated
-            || last_turn
-                .zip(first_turn)
-                .is_some_and(|(last, first)| last > first);
         let mut ordered = Vec::new();
         let mut seen = IndexMap::new();
         let mut unresolved = Vec::new();
@@ -1522,10 +1612,432 @@ fn pool_source_of(source: GenPoolSource) -> PoolSource {
     }
 }
 
+/// `uncastSpellSchool` 只看这七种派系；无派系法术不进池。
+const UNCAST_SPELL_SCHOOLS: [&str; 7] =
+    ["ARCANE", "FIRE", "FROST", "NATURE", "HOLY", "SHADOW", "FEL"];
+
+/// 只有 Discover 的「玩家职业 + 中立」池在本职业为空时回退；随机生成、对手职业、
+/// 不限职业、其他职业与固定职业池不回退。`any` 要求每个子池都符合。
+fn discover_class_fallback_applies(filter: &GenPoolFilter) -> bool {
+    matches!(
+        filter.source.unwrap_or(GenPoolSource::Collectible),
+        GenPoolSource::Collectible | GenPoolSource::Past
+    ) && filter.exclude_self != Some(false)
+        && filter.any_class != Some(true)
+        && filter.exclude_player_class != Some(true)
+        && filter
+            .pool_classes
+            .as_deref()
+            .is_none_or(|classes| classes.is_empty())
+        && filter
+            .any
+            .iter()
+            .flatten()
+            .all(|sub| discover_class_fallback_applies(&filter.merged_for_any_branch(sub)))
+}
+
 /// `myPlayed` / `oppPlayed`（`cardId → 次数`）里张数为正的那些 id。
 fn played_ids(played: &IndexMap<String, i64>) -> impl Iterator<Item = &str> {
     played
         .iter()
         .filter(|(_, n)| **n > 0)
         .map(|(id, _)| id.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use indexmap::IndexMap;
+    use serde_json::{json, Value};
+
+    use crate::cards_db::CardData;
+    use crate::events::PowerEvent as E;
+    use crate::rules::RuleSet;
+    use crate::test_support::scenario::{cast_scenario, played, power, ready, zone};
+    use crate::test_support::MapCardsDb;
+    use crate::tracker::Tracker;
+    use crate::types::{
+        CardLiteVM,
+        MatchSide::{self, Me},
+    };
+
+    fn card(id: &str, card_type: &str, class: &str) -> CardData {
+        CardData {
+            id: id.into(),
+            name: id.into(),
+            cost: 1,
+            card_type: Some(card_type.into()),
+            card_class: Some(class.into()),
+            collectible: true,
+            ..CardData::default()
+        }
+    }
+
+    fn with(mut card: CardData, edit: impl FnOnce(&mut CardData)) -> CardData {
+        edit(&mut card);
+        card
+    }
+
+    fn mechanic(id: &str, card_type: &str, class: &str, mechanic: &str) -> CardData {
+        with(card(id, card_type, class), |c| {
+            c.mechanics = Some(vec![mechanic.into()]);
+        })
+    }
+
+    fn school(id: &str, school: &str) -> CardData {
+        with(card(id, "SPELL", "MAGE"), |c| {
+            c.spell_school = Some(school.into());
+        })
+    }
+
+    fn gen_pool(rules: Value) -> (&'static str, Value) {
+        let doc = json!({ "schema": "hearthmate.rules.genPool/1", "manual": { "rules": rules } });
+        ("genPool.json", doc)
+    }
+
+    /// 我方（1）战士、对手（2）法师，第 3 回合我方行动。
+    fn tracker(cards: Vec<CardData>, files: &[(&str, Value)]) -> Tracker {
+        let mut db = MapCardsDb::from_cards(cards.into_iter().zip(1000..).map(|(mut c, dbf)| {
+            c.dbf_id = dbf;
+            c
+        }));
+        db.gen_pool = true;
+        let texts: IndexMap<String, String> = files
+            .iter()
+            .map(|(file, doc)| ((*file).to_owned(), doc.to_string()))
+            .collect();
+        let rules = Box::new(RuleSet::from_texts(&texts));
+        let mut t = ready(Tracker::new(Box::new(db)).with_rules(rules));
+        for (pid, klass) in [(1, "WARRIOR"), (2, "MAGE")] {
+            t.cs.heroes.insert(pid, format!("HERO_{pid}"));
+            t.cs.hero_classes.insert(pid, klass.into());
+        }
+        t
+    }
+
+    fn ids(cards: Vec<CardLiteVM>) -> Vec<String> {
+        let mut ids: Vec<_> = cards.into_iter().map(|c| c.card_id).collect();
+        ids.sort();
+        ids
+    }
+
+    fn pool(t: &Tracker, card_id: &str, side: MatchSide) -> Option<Vec<String>> {
+        Some(ids(t.dynamic_related_for(card_id, side, None)?.cards))
+    }
+
+    fn branch(t: &Tracker, card_id: &str, label: &str) -> Option<Vec<String>> {
+        let branches = t.dynamic_related_for(card_id, Me, None)?.branches?;
+        Some(ids(branches.into_iter().find(|b| b.label == label)?.cards))
+    }
+
+    fn want(list: &[&str]) -> Option<Vec<String>> {
+        Some(list.iter().map(|id| (*id).to_owned()).collect())
+    }
+
+    fn send(t: &mut Tracker, events: &[E]) {
+        t.feed_power_events(events, false, true);
+    }
+
+    fn turn(t: &mut Tracker, turn: i64, current_player_id: i64) {
+        send(
+            t,
+            &[E::Turn {
+                turn,
+                current_player_id,
+            }],
+        );
+    }
+
+    fn reconnect(t: &mut Tracker) {
+        send(
+            t,
+            &[E::GameStart {
+                synthesized: None,
+                reconnect: Some(true),
+                log_time: None,
+            }],
+        );
+    }
+
+    #[test]
+    fn discover_class_fallback_judges_the_whole_any_pool() {
+        let cards = vec![
+            card("BAR_030", "MINION", "HUNTER"),
+            with(card("N_BEAST", "MINION", "NEUTRAL"), |c| {
+                c.races = Some(vec!["BEAST".into()]);
+            }),
+            mechanic("H_SECRET", "SPELL", "HUNTER", "SECRET"),
+            card("W_WEAPON", "WEAPON", "WARRIOR"),
+            card("H_KODO", "MINION", "HUNTER"),
+            card("FIR_920", "SPELL", "ROGUE"),
+            mechanic("R_COMBO", "MINION", "ROGUE", "COMBO"),
+            mechanic("N_BATTLECRY", "MINION", "NEUTRAL", "BATTLECRY"),
+            card("H_DISCOVER", "SPELL", "HUNTER"),
+        ];
+        let rules = gen_pool(json!({
+            "BAR_030": { "any": [
+                { "race": "BEAST", "type": "MINION" },
+                { "mechanic": "SECRET", "type": "SPELL" },
+                { "types": ["WEAPON"] }
+            ] },
+            "H_KODO": { "any": [{ "mechanic": "SECRET", "type": "SPELL" }, { "types": ["WEAPON"] }] },
+            "FIR_920": { "type": "MINION", "any": [
+                { "mechanic": "COMBO" }, { "mechanic": "BATTLECRY" }, { "mechanic": "STEALTH" }
+            ] },
+            "H_DISCOVER": { "mechanic": "SECRET", "type": "SPELL" }
+        }));
+        let mut t = tracker(cards, &[rules]);
+        assert_eq!(pool(&t, "BAR_030", Me), want(&["N_BEAST", "W_WEAPON"]));
+        assert_eq!(pool(&t, "H_KODO", Me), want(&["W_WEAPON"]));
+        assert_eq!(
+            pool(&t, "H_DISCOVER", Me),
+            want(&["H_SECRET"]),
+            "单池为空仍回退"
+        );
+        t.cs.hero_classes.insert(1, "MAGE".into());
+        assert_eq!(pool(&t, "FIR_920", Me), want(&["N_BATTLECRY"]));
+        assert_eq!(
+            pool(&t, "H_KODO", Me),
+            want(&["H_SECRET"]),
+            "子池全空时整个 any 按来源职业重算"
+        );
+    }
+
+    fn timeline_cards() -> Vec<CardData> {
+        vec![
+            school("F1", "FIRE"),
+            school("F2", "FIRE"),
+            school("N1", "NATURE"),
+            card("M1", "MINION", "NEUTRAL"),
+            card("M2", "MINION", "NEUTRAL"),
+            card("MAGE_M", "MINION", "MAGE"),
+            mechanic("SECRET_A", "SPELL", "HUNTER", "SECRET"),
+        ]
+    }
+
+    fn timeline_tracker() -> Tracker {
+        let rules = gen_pool(json!({
+            "DAL_558": { "source": "cast", "anyClass": true, "playedThisTurn": true, "type": "SPELL" },
+            "JAIL_500": { "source": "played", "anyClass": true, "playedThisTurn": true },
+            "WW_053": { "source": "oppPlayed", "anyClass": true, "playedLastTurn": true, "excludeSelf": false },
+            "VAC_333": { "source": "played", "excludePlayerClass": true, "lastPlayed": true },
+            "CS3_005": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true, "excludeSelf": false },
+            "TTN_476": { "anyClass": true, "type": "SPELL", "uncastSpellSchool": true },
+            "TRL_065": { "source": "cast", "anyClass": true, "type": "SPELL" },
+            "OPP_PLAYED": { "source": "oppPlayed", "anyClass": true },
+            "MIS_914": { "source": "secretsTriggered", "anyClass": true, "excludeSelf": false }
+        }));
+        tracker(timeline_cards(), &[rules])
+    }
+
+    #[test]
+    fn turn_windows_reopen_after_the_gap_turn() {
+        let mut t = timeline_tracker();
+        send(&mut t, &[played(10, "F1", 1, "PLAY")]);
+        assert_eq!(pool(&t, "DAL_558", Me), want(&["F1"]));
+        reconnect(&mut t);
+        assert_eq!(pool(&t, "DAL_558", Me), None, "缺口回合尚未观测");
+        turn(&mut t, 10, 1);
+        // 回合处理把重连快照重放的回合号交给时间线（`PlayTimeline::observe_turn`）。
+        t.cs.play_timeline.observe_turn(10);
+        assert_eq!(
+            pool(&t, "DAL_558", Me),
+            None,
+            "第 10 回合断线前的部分可能有施法"
+        );
+        turn(&mut t, 11, 2);
+        send(&mut t, &[played(20, "M1", 2, "PLAY")]);
+        turn(&mut t, 12, 1);
+        assert_eq!(pool(&t, "WW_053", Me), want(&["M1"]));
+        assert_eq!(pool(&t, "DAL_558", Me), want(&[]));
+        send(&mut t, &[played(11, "F2", 1, "PLAY")]);
+        assert_eq!(pool(&t, "DAL_558", Me), want(&["F2"]));
+    }
+
+    #[test]
+    fn first_record_after_the_gap_bounds_the_gap_turn() {
+        let mut t = timeline_tracker();
+        reconnect(&mut t);
+        send(&mut t, &[played(10, "F1", 1, "PLAY")]);
+        assert_eq!(pool(&t, "DAL_558", Me), None);
+        turn(&mut t, 4, 2);
+        turn(&mut t, 5, 1);
+        assert_eq!(pool(&t, "DAL_558", Me), want(&[]));
+        send(&mut t, &[played(11, "F2", 1, "PLAY")]);
+        assert_eq!(pool(&t, "DAL_558", Me), want(&["F2"]));
+    }
+
+    #[test]
+    fn overflow_only_hides_the_dropped_turns() {
+        let mut t = timeline_tracker();
+        let limit = crate::tracker::constructed::MAX_PLAY_TIMELINE as i64;
+        let plays: Vec<_> = (0..=limit)
+            .map(|n| played(100 + n, "M1", 1, "PLAY"))
+            .collect();
+        send(&mut t, &plays);
+        assert_eq!(pool(&t, "JAIL_500", Me), None);
+        turn(&mut t, 4, 2);
+        turn(&mut t, 5, 1);
+        send(&mut t, &[played(600, "M2", 1, "PLAY")]);
+        assert_eq!(pool(&t, "JAIL_500", Me), want(&["M2"]));
+    }
+
+    #[test]
+    fn last_played_needs_a_hit_after_the_gap() {
+        let mut t = timeline_tracker();
+        send(
+            &mut t,
+            &[played(10, "MAGE_M", 1, "PLAY"), played(20, "M1", 2, "PLAY")],
+        );
+        assert_eq!(pool(&t, "VAC_333", Me), want(&["MAGE_M"]));
+        assert_eq!(pool(&t, "CS3_005", Me), want(&["M1"]));
+        reconnect(&mut t);
+        assert_eq!(pool(&t, "VAC_333", Me), None);
+        assert_eq!(pool(&t, "CS3_005", Me), None);
+        send(&mut t, &[played(21, "M2", 2, "PLAY")]);
+        assert_eq!(pool(&t, "CS3_005", Me), want(&["M2"]));
+    }
+
+    #[test]
+    fn history_gap_hides_aggregate_sets() {
+        let mut t = timeline_tracker();
+        send(
+            &mut t,
+            &[
+                played(10, "F1", 1, "PLAY"),
+                played(20, "M1", 2, "PLAY"),
+                E::SecretTriggered {
+                    entity_id: 30,
+                    card_id: "SECRET_A".into(),
+                    controller: 1,
+                    block_seq: 30,
+                },
+            ],
+        );
+        let queries = [
+            ("TTN_476", want(&["N1"])),
+            ("TRL_065", want(&["F1"])),
+            ("OPP_PLAYED", want(&["M1"])),
+            ("MIS_914", want(&["SECRET_A"])),
+        ];
+        for (query, cards) in &queries {
+            assert_eq!(&pool(&t, query, Me), cards, "{query}");
+        }
+        reconnect(&mut t);
+        for (query, _) in &queries {
+            assert_eq!(pool(&t, query, Me), None, "{query}");
+        }
+    }
+
+    #[test]
+    fn unconfirmed_casts_keep_uncast_schools_unknown() {
+        let target = ["M", "1", "90"];
+        let (mut t, mut p) = cast_scenario(timeline_tracker(), 1, "F1", &target, "", 1, false);
+        assert_eq!(pool(&t, "TTN_476", Me), None);
+        power(&mut p, &mut t, ".", 1);
+        assert_eq!(pool(&t, "TTN_476", Me), want(&["N1"]));
+        let open = |id: i64, card: &str| {
+            format!(
+                "+{id} {card}\n:t=S\n:p=1\n:z=HAND\n>PLAY {id} 0\n@{id} z=PLAY\n@{id} z=GRAVEYARD"
+            )
+        };
+        power(&mut p, &mut t, &open(101, "F2"), 1);
+        assert_eq!(
+            pool(&t, "TTN_476", Me),
+            want(&["N1"]),
+            "火焰已施放，未结算的同派系法术改变不了结果"
+        );
+        power(&mut p, &mut t, &format!(".\n{}", open(102, "NEW_SPELL")), 1);
+        assert_eq!(pool(&t, "TTN_476", Me), None, "卡库查不到的法术派系未知");
+    }
+
+    #[test]
+    fn deck_pools_need_a_counted_reliable_deck_model() {
+        let cards = vec![
+            card("CATA_820", "SPELL", "HUNTER"),
+            card("D_MIN", "MINION", "NEUTRAL"),
+            card("D_SPELL", "SPELL", "NEUTRAL"),
+            card("EDR_873", "MINION", "NEUTRAL"),
+        ];
+        let files = [
+            gen_pool(json!({
+                "CATA_820": { "branches": [
+                    { "label": "deck", "filter": { "source": "deck", "type": "MINION", "excludeSelf": false } },
+                    { "label": "hand", "filter": { "source": "hand", "type": "MINION", "excludeSelf": false } }
+                ] },
+                "MY_DECK": { "source": "deck", "anyClass": true, "excludeSelf": false },
+                "OPP_DECK": { "source": "oppDeck", "anyClass": true }
+            })),
+            (
+                "poolRules.json",
+                json!({ "schema": "hearthmate.rules.poolRules/1",
+                    "drawPool": { "rules": { "DRAW_X": { "type": "MINION" } } } }),
+            ),
+            (
+                "deckModel.json",
+                json!({ "schema": "hearthmate.rules.deckModel/1",
+                    "taintOnPlay": { "EDR_873": "整副牌库变形" } }),
+            ),
+        ];
+        let mut t = tracker(cards, &files);
+        for (id, count) in [("D_MIN", 2), ("D_SPELL", 1)] {
+            let dbf = t.cards.get(id).map(|c| c.dbf_id).expect(id);
+            t.deck.add(dbf, count);
+        }
+        t.cs.created.insert("?".into(), 1);
+        let unknown = |t: &Tracker, id: &str| {
+            let vm = t.dynamic_related_for(id, Me, None)?;
+            Some((ids(vm.cards), vm.unknown_count))
+        };
+        let deck = (vec!["D_MIN".to_owned(), "D_SPELL".to_owned()], Some(1));
+        // 我方张数未观测时，可靠模型的未知牌就是隐藏洗入；对手的未知数只能由张数推出。
+        assert_eq!(unknown(&t, "MY_DECK"), Some(deck.clone()));
+        assert_eq!(pool(&t, "OPP_DECK", Me), None);
+        let counts = |me: i64, opp: i64| -> IndexMap<String, i64> {
+            [("1".to_owned(), me), ("2".to_owned(), opp)]
+                .into_iter()
+                .collect()
+        };
+        send(
+            &mut t,
+            &[E::Counts {
+                hand: counts(0, 0),
+                deck: counts(4, 30),
+            }],
+        );
+        assert_eq!(unknown(&t, "MY_DECK"), Some(deck));
+        assert_eq!(branch(&t, "CATA_820", "deck"), want(&["D_MIN"]));
+        assert_eq!(pool(&t, "DRAW_X", Me), want(&["D_MIN"]));
+        assert_eq!(unknown(&t, "OPP_DECK"), Some((Vec::new(), Some(30))));
+        send(&mut t, &[played(30, "EDR_873", 1, "PLAY")]);
+        assert_eq!(
+            branch(&t, "CATA_820", "deck"),
+            None,
+            "整副变形后模型只是上界"
+        );
+        assert_eq!(branch(&t, "CATA_820", "hand"), want(&[]));
+        assert_eq!(pool(&t, "DRAW_X", Me), None);
+        assert_eq!(t.related_deck_unknown(Me), 4, "整副牌库都按未知计");
+    }
+
+    #[test]
+    fn calia_can_resurrect_a_dead_copy_of_herself() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/rules/genPool.json");
+        let text = std::fs::read_to_string(path).expect("genPool.json");
+        let rules: Value = serde_json::from_str(&text).expect("genPool.json");
+        let cards = vec![
+            with(card("CATA_002", "MINION", "PRIEST"), |c| c.cost = 6),
+            with(card("LOW", "MINION", "NEUTRAL"), |c| c.cost = 2),
+        ];
+        let mut t = tracker(cards, &[("genPool.json", rules)]);
+        for (eid, id) in [(40, "CATA_002"), (41, "LOW")] {
+            send(
+                &mut t,
+                &[
+                    zone(eid, id, 1, "HAND", "PLAY"),
+                    zone(eid, id, 1, "PLAY", "GRAVEYARD"),
+                ],
+            );
+        }
+        assert_eq!(pool(&t, "CATA_002", Me), want(&["CATA_002"]));
+    }
 }

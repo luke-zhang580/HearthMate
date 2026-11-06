@@ -124,8 +124,11 @@ pub(super) fn hand_pool_filter(filter: &DrawPoolFilter) -> GenPoolFilter {
     }
 }
 
+/// 状态费用 / 相对费用解析后同样按费用筛选，未解析的过滤器与解析后的判定一致。
 pub(super) fn hand_pool_needs_cost(filter: &GenPoolFilter) -> bool {
     filter.cost.is_some()
+        || filter.cost_state.is_some()
+        || filter.relative_cost.is_some()
         || filter.min_cost.is_some()
         || filter.max_cost.is_some()
         || filter.highest_cost == Some(true)
@@ -139,6 +142,7 @@ pub(super) fn hand_pool_needs_cost(filter: &GenPoolFilter) -> bool {
 pub(super) fn hand_pool_needs_attack(filter: &GenPoolFilter) -> bool {
     filter.attack.is_some()
         || filter.min_attack.is_some()
+        || filter.odd_attack == Some(true)
         || filter
             .any
             .as_ref()
@@ -636,8 +640,22 @@ pub fn mixtape_oracle_cards(
 
 #[cfg(test)]
 mod tests {
-    use super::{fizzle_hand_preview, last_played_turn_of, sort_gen_pool};
+    use super::{
+        fizzle_hand_preview, hand_pool_needs_attack, hand_pool_needs_cost, last_played_turn_of,
+        sort_gen_pool,
+    };
     use crate::cards_db::CardData;
+    use crate::rules::gen_pool::GenPoolFilter;
+
+    #[test]
+    fn hand_pool_needs_cover_resolved_costs_and_odd_attack() {
+        let filter = |json| serde_json::from_value::<GenPoolFilter>(json).unwrap();
+        let state = filter(serde_json::json!({ "costState": "remainingMana" }));
+        let relative = filter(serde_json::json!({ "relativeCost": { "source": "handCards" } }));
+        let odd = filter(serde_json::json!({ "any": [{ "oddAttack": true }] }));
+        assert!(hand_pool_needs_cost(&state) && hand_pool_needs_cost(&relative));
+        assert!(hand_pool_needs_attack(&odd) && !hand_pool_needs_attack(&state));
+    }
 
     fn card(name: &str, cost: i64) -> CardData {
         CardData {

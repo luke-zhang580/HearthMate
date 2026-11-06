@@ -285,7 +285,8 @@ pub trait CardsDb: Send + Sync {
     ///
     /// 口径（实现方必须一致，`crates/hm-golden/tests/cards_db_parity.rs` 对拍）：
     /// 可收藏、格式合法、`card_matches_gen_pool(card, filter, klass)`；普通随机生成池
-    /// 排除 TITAN、OLD_GOD 与三符文牌；显式机制池 / `ids` 按其白名单处理。
+    /// 排除 TITAN、OLD_GOD、FABLED / FABLED_PLUS（Fabled 与其附带卡）与三符文牌；
+    /// 显式机制池 / `ids` 按其白名单处理。
     /// 手牌 / 牌库 / 历史复制不经过此接口；经典格式只含 VANILLA，其余格式排除 VANILLA。
     /// **按卡名去重**，同名多版本优先保留 `CORE` 系列；结果按（费用，卡名）排序。
     fn collectible_pool(

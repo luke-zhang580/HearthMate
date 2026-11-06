@@ -335,8 +335,9 @@ pub(super) fn restrict_costs(
             } else {
                 available.get(&desired).copied()
             };
+            // 进化 / 退化落空时游戏如何取目标没有来源证据，不能静默丢掉这个目标。
             let Some(next) = result else {
-                if rule.missing_cost_unknown {
+                if rule.missing_cost_unknown || rule.evolve {
                     return None;
                 }
                 break;
@@ -347,4 +348,55 @@ pub(super) fn restrict_costs(
     }
     cards.retain(|c| wanted.contains(&c.cost));
     Some(cards)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restrict_costs;
+    use crate::cards_db::CardData;
+    use crate::rules::gen_pool::GenPoolRelativeCost;
+
+    fn costs(
+        available: &[i64],
+        inputs: &[(i64, i64)],
+        rule: &serde_json::Value,
+    ) -> Option<Vec<i64>> {
+        let cards = available
+            .iter()
+            .map(|cost| CardData {
+                id: format!("C{cost}"),
+                cost: *cost,
+                ..CardData::default()
+            })
+            .collect();
+        let rule: GenPoolRelativeCost = serde_json::from_value(rule.clone()).unwrap();
+        let cards = restrict_costs(cards, inputs.to_vec(), &rule)?;
+        Some(cards.iter().map(|c| c.cost).collect())
+    }
+
+    #[test]
+    fn evolve_without_a_target_bucket_is_unknown() {
+        let evolve =
+            serde_json::json!({ "source": "friendlyMinions", "offset": 1, "evolve": true });
+        assert_eq!(costs(&[3, 10, 12], &[(10, 1)], &evolve), Some(vec![10]));
+        assert_eq!(costs(&[3, 10, 12], &[(12, 1)], &evolve), Some(vec![12]));
+        assert_eq!(
+            costs(&[3, 10, 12], &[(11, 1)], &evolve),
+            None,
+            "超 10 费保留原费却没有该费用档"
+        );
+        let devolve = serde_json::json!({ "source": "enemyMinions", "offset": -1, "evolve": true });
+        assert_eq!(costs(&[3, 10], &[(5, -1)], &devolve), Some(vec![3]));
+        assert_eq!(
+            costs(&[3, 10], &[(3, -1)], &devolve),
+            None,
+            "更低处没有费用档"
+        );
+        let copy = serde_json::json!({ "source": "friendlyMinions", "offset": 0 });
+        assert_eq!(
+            costs(&[3], &[(5, 0)], &copy),
+            Some(vec![]),
+            "非进化规则维持原口径"
+        );
+    }
 }

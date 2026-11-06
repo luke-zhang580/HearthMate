@@ -987,7 +987,7 @@
         "mechanic": "DEATHRATTLE",
         "type": "MINION"
       },
-      "CATA_002": { "source": "died", "anyClass": true, "highestCost": true, "type": "MINION" },
+      "CATA_002": { "source": "died", "anyClass": true, "highestCost": true, "type": "MINION", "excludeSelf": false },
       "ICC_831": { "source": "died", "anyClass": true, "race": "DEMON", "type": "MINION" },
       "JAIL_940": {
         "source": "died",

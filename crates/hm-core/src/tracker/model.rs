@@ -36,10 +36,25 @@ pub struct GraveEntry {
 pub struct PlayTimeline {
     played: Vec<MatchTimelinePlay>,
     casts: Vec<RecordedCast>,
-    casts_truncated: bool,
-    /// Records before the latest reconnect gap remain evidence, but cannot
-    /// establish an exact last cast or a complete later turn.
+    /// 环形缓冲丢弃过的最晚回合；更晚的回合不受溢出影响。
+    played_dropped_turn: Option<i64>,
+    casts_dropped_turn: Option<i64>,
+    /// Records before the latest gap remain evidence, but cannot establish an
+    /// exact last play or cast.
+    played_floor: usize,
     cast_floor: usize,
+    gap: HistoryGap,
+}
+
+/// 本局打出 / 施放历史的缺口（重连期间没有记录）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum HistoryGap {
+    #[default]
+    None,
+    /// 缺口之后还没观测到回合号，任何回合窗口都不能确认完整。
+    Pending,
+    /// 缺口止于该回合：此后的回合完整，该回合及更早的可能缺记录。
+    Through(i64),
 }
 
 #[derive(Debug)]
@@ -67,12 +82,14 @@ impl PlayTimeline {
     ) -> bool {
         let truncated = self.played.len() >= limit;
         if truncated {
-            self.played.remove(0);
+            let dropped = self.played.remove(0);
+            self.played_dropped_turn = self.played_dropped_turn.max(Some(dropped.turn));
+            self.played_floor = self.played_floor.saturating_sub(1);
         }
         if cast {
             if self.casts.len() >= limit {
-                self.casts.remove(0);
-                self.casts_truncated = true;
+                let dropped = self.casts.remove(0);
+                self.casts_dropped_turn = self.casts_dropped_turn.max(Some(dropped.play.turn));
                 self.cast_floor = self.cast_floor.saturating_sub(1);
             }
             self.casts.push(RecordedCast {
@@ -80,10 +97,13 @@ impl PlayTimeline {
                 target,
             });
         }
+        // 缺口之后的第一条记录发生在缺口结束之后，它的回合是缺口回合的上界。
+        self.observe_turn(play.turn);
         self.played.push(play);
         truncated
     }
 
+    /// 缺口之后的记录（缺口前的记录不能确定「最后一张」）。
     pub(super) fn records(
         &self,
         casts: bool,
@@ -96,18 +116,63 @@ impl PlayTimeline {
             .chain(
                 self.played
                     .iter()
+                    .skip(self.played_floor)
                     .filter(move |_| !casts)
                     .map(|play| (play, Some(crate::events::PlayTarget::Unknown))),
             )
     }
 
-    pub(super) fn casts_truncated(&self) -> bool {
-        self.casts_truncated
+    /// 自开局以来的记录齐全：没有溢出丢弃，也没有缺口。
+    pub(super) fn complete(&self, casts: bool) -> bool {
+        self.dropped_turn(casts).is_none() && self.gap == HistoryGap::None
     }
 
+    /// 回合 `turn` 的全部记录都在：溢出丢弃与缺口都止于更早的回合。
+    pub(super) fn turn_complete(&self, casts: bool, turn: i64) -> bool {
+        let gap = match self.gap {
+            HistoryGap::None => None,
+            HistoryGap::Pending => return false,
+            HistoryGap::Through(through) => Some(through),
+        };
+        self.dropped_turn(casts)
+            .max(gap)
+            .is_none_or(|floor| turn > floor)
+    }
+
+    /// 本局历史有缺口：缺口期间的打出 / 施放不在任何聚合计数里。
+    pub(super) fn has_gap(&self) -> bool {
+        self.gap != HistoryGap::None
+    }
+
+    /// 施放历史不完整（溢出丢弃或缺口），即 `!complete(true)`。
+    #[cfg(test)]
+    pub(super) fn casts_truncated(&self) -> bool {
+        !self.complete(true)
+    }
+
+    fn dropped_turn(&self, casts: bool) -> Option<i64> {
+        if casts {
+            self.casts_dropped_turn
+        } else {
+            self.played_dropped_turn
+        }
+    }
+
+    /// 标记打出与施放历史的缺口（三条重连路径；待定施法溢出时同样调用，
+    /// 那时打出记录本身并未缺失，按缺口处理只会更保守）。缺口回合由之后
+    /// 观测到的第一个回合号确定（[`PlayTimeline::observe_turn`]）。
     pub(super) fn mark_cast_history_incomplete(&mut self) {
-        self.casts_truncated = true;
+        self.played_floor = self.played.len();
         self.cast_floor = self.casts.len();
+        self.gap = HistoryGap::Pending;
+    }
+
+    /// 缺口之后观测到的第一个回合号就是缺口的回合下限。重连快照先重放
+    /// GameEntity 的 TURN，标记缺口时的 `game.turn` 仍是断线前（或清零后）的值。
+    pub(super) fn observe_turn(&mut self, turn: i64) {
+        if self.gap == HistoryGap::Pending && turn > 0 {
+            self.gap = HistoryGap::Through(turn);
+        }
     }
 }
 
@@ -577,10 +642,53 @@ mod tests {
     use super::{
         bg_tag_effective_health, effect_kind_order, grave_kind_order, is_unrecorded_game_type,
         replay_deck_history, schools_to_list, should_persist_match, sideboard_remaining,
-        unsupported_game_mode, GraveEntry, ReplayPath,
+        unsupported_game_mode, GraveEntry, PlayTimeline, ReplayPath,
     };
-    use crate::types::{EffectKind, GraveKind, UnsupportedMode};
+    use crate::events::PlayTargetObservation;
+    use crate::types::{EffectKind, GraveKind, MatchSide, MatchTimelinePlay, UnsupportedMode};
     use indexmap::{IndexMap, IndexSet};
+
+    fn record(timeline: &mut PlayTimeline, turn: i64, cast: bool) {
+        let play = MatchTimelinePlay {
+            turn,
+            side: MatchSide::Me,
+            card_id: "X".into(),
+            name: "X".into(),
+        };
+        timeline.record(play, cast, PlayTargetObservation::completed(false), 2);
+    }
+
+    #[test]
+    fn timeline_floor_follows_dropped_turns_and_the_gap_turn() {
+        let mut t = PlayTimeline::default();
+        for turn in [1, 1, 2] {
+            record(&mut t, turn, true);
+        }
+        assert!(!t.complete(false) && !t.has_gap());
+        assert!(!t.turn_complete(false, 1) && t.turn_complete(false, 2));
+
+        t.mark_cast_history_incomplete();
+        assert!(t.has_gap() && !t.turn_complete(true, 9), "缺口回合未观测");
+        assert_eq!(
+            t.records(false).count(),
+            0,
+            "缺口前的记录不参与「最后一张」"
+        );
+        t.observe_turn(5);
+        t.observe_turn(7);
+        assert!(!t.turn_complete(true, 5) && t.turn_complete(true, 6));
+
+        record(&mut t, 6, true);
+        assert_eq!(t.records(true).count(), 1);
+        assert!(!t.complete(true), "有过缺口的历史不再齐全");
+
+        t.mark_cast_history_incomplete();
+        record(&mut t, 8, false);
+        assert!(
+            !t.turn_complete(false, 8) && t.turn_complete(false, 9),
+            "缺口后的第一条记录给出缺口回合的上界"
+        );
+    }
 
     #[test]
     fn game_type_predicates_match_ts() {

@@ -206,7 +206,8 @@ pub struct GenPoolFilter {
     /// 仅保留当前匹配集合里费用最高的那些（并列都留）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highest_cost: Option<bool>,
-    /// 按费用降序取前 N 张不同卡（并列按名称）。用于「三只最高费嘲讽」。
+    /// 按费用降序取前 N 张不同卡；第 N 张所在费用档的同费候选全部保留（游戏随机选，
+    /// 不按名称替它选定）。用于「三只最高费嘲讽」。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highest_distinct: Option<i64>,
     /// 仅保留匹配集合里最后阵亡的那一张（并列 `lastSeq` 都留；缺序号则排除）。
