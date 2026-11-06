@@ -7,7 +7,8 @@ Rust 测试里读 `.rs` 源码、再对源码文本做断言的用例（「源�
 
 守卫是 `xtask/src/repo_locks.rs` 的 `source_text_locks_are_allowlisted`（随 `cargo test -p xtask` 跑）：
 
-- `crates/**/*.rs` 里每一处源码文本锁所在的用例，`<文件>::<用例名>` 必须出现在本目录全部 `*.allow` 的并集里；
+- 扫描面 `crates/`、`xtask/src/locks/`、`xtask/tests/` 下全部 `.rs`：每一处源码文本锁所在的用例，`<文件>::<用例名>`
+  必须出现在本目录全部 `*.allow` 的并集里；
 - 白名单按「用例 + 站点数」登记：每条写明该用例里源码读取站点的个数，守卫按同一口径实数——
   **多于登记数红**（已登记的用例里再加一处 `include_str!("app.rs")` 也看得出），**少于登记数也红**，提示把登记数
   回写成实测（只降不升、始终等于实测，同 `min-tests` / `mod-cycles`）；
@@ -17,7 +18,7 @@ Rust 测试里读 `.rs` 源码、再对源码文本做断言的用例（「源�
 
 ## 片段文件格式
 
-每个包写自己的 `<包名>.allow`（避免合并冲突），一行一条，按路径排序：
+按 A10 的清理批次（`L3` … `R9`）或扫描面（`xtask`）各写一份 `<名>.allow`（分开写避免合并冲突），一行一条，按路径排序：
 
 ```
 <相对仓库根的 .rs 路径>::<用例名>  <站点数>  # <理由>
@@ -37,10 +38,15 @@ crates/hm-app/src/settings.rs::keyring_entries_are_built_in_one_place  1  # K：
 （`'"'`、`'{'`、`'\''`）的内容抹成空格，所以注释、字符串里写的 `include_str!` 不算。在代码视图上：
 
 1. `include_str!(…)` / `include_bytes!(…)` 的实参里有以 `.rs` 结尾的字符串字面量；
-2. `read_to_string(…)` 的实参里有以 `.rs` 结尾的字面量，或它所在的最内层函数体里有 `.rs` 结尾 / 恰为 `"rs"`
-   的字面量（路径经变量传、按扩展名扫目录）；
-3. 本文件的「读文件助手」被以 `.rs` 字面量调用：函数体里含 `read_to_string` 的 `fn`，或
-   `let 名 = (move)? |…|` 到语句末含 `read_to_string` 的闭包。
+2. 读取原语（`read_to_string(…)`，以及 xtask 的 `read_text(…)`，即 `util::read_text`）的实参里有以 `.rs` 结尾的
+   字面量，或它所在的最内层函数体里有 `.rs` 结尾 / 恰为 `"rs"` 的字面量（路径经变量传、按扩展名扫目录）；
+3. 「读文件助手」被以 `.rs` 字面量调用。读文件助手 = 函数体里调用了读取原语或别的读文件助手的 `fn`，或
+   `let 名 = (move)? |…|` 到语句末调用了它们的闭包（逐层包出来的 `read` → `read_min` → `read_raw` → `read_text`
+   都算）；父模块文件（同目录的 `mod.rs` / `lib.rs` / `main.rs`，或 `<目录>.rs`）看得见的读文件助手，子模块经
+   `use super::…` 调用时同样算，子模块自己定义的同名 `fn` 遮住它。
+
+读文件助手以路径变量调用（`for rel in [OVERLAY, …] { read(rel) }`）不算站点：读 CSS / JSON 的用例里常这样写，
+算进来就会把非源码读取记成锁。代价是表驱动读 `.rs` 的写法（`.rs` 路径放在常量表里、经助手读）看不出来。
 
 归属到哪个用例：
 
@@ -48,7 +54,9 @@ crates/hm-app/src/settings.rs::keyring_entries_are_built_in_one_place  1  # K：
 - 是内嵌在别的函数里的助手 → 按外层函数算（各用例里同名的内嵌 `fn body` 不会串到兄弟用例）；
 - 是顶层助手 → 按本文件里调用它的函数逐层上溯到用例；
 - 不在函数里（模块级 `const` / `static SRC: &str = include_str!(…)`）→ 本文件里整词引用该名的函数上溯到用例；
-- 上溯不到 → 记助手 / 常量自己的名字（同样要登记或删掉）。
+- 上溯经过的顶层助手 / 常量，再到子模块（逐层往下）里找调用它的用例（子模块同名的 `fn` / 常量遮住它），记成
+  `<子模块文件>::<用例名>`，报错时站点种类后面注明站点所在的文件；
+- 都上溯不到 → 记助手 / 常量自己的名字（同样要登记或删掉）。
 
 站点数：上面三种站点在归属用例里各算一处——同一行两处 `include_str!` 算两处；路径经变量的 `read_to_string`
 与以 `.rs` 字面量调读文件助手 / 闭包各算一处（`let read = |n| read_to_string(dir.join(n))` 再
@@ -84,6 +92,10 @@ sites = <各条目站点数之和>
 
 其余一律不登记：锁的是可观察行为 → 改行为测试（B）；锁的是「必须走某个类型 / 接口」→ 用类型签名、
 trait bound、私有构造让违规编不过（T）；锁的是写法 / 结构而没有行为风险 → 删除（D）。拿不准 K 还是 D 的按 B 做。
+
+例外：`xtask.allow` 是扫描面扩到 `xtask/src/locks/`、`xtask/tests/` 时原样登记的存量（理由写 `存量：…`），没有按上表
+分类，用例注释里也没有「A10 白名单」一句，登记只为冻结增长——那里新加的源码文本锁同样要过上表的准入、照常写这句
+注释；存量逐条改成行为测试 / crate 级 lint 或删除时同步删条目、下调基线。
 
 新的规约检查优先写成 xtask 里的 crate 级 lint（不进白名单），例如 `repo_locks.rs` 里的
 `hm_app_intervals_skip_missed_ticks_explicitly`、`hm_app_hotkey_plugin_calls_stay_in_the_plugin_backend`、

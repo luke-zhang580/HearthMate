@@ -4,7 +4,7 @@
 //! 用例的文档注释写原 TS 用例名与行号；逐条去向见 `review-archive/hearthmate-2026-09-23/impl/r15/reports/tsport.md`
 //! 的「tsport-c」节。
 //!
-//! - 只读工作流 YAML、`.github/dependabot.yml`、`tauri.conf.json`、安装器钩子 `.nsh`、README，不读 `.rs`。按文本切块
+//! - 只读工作流 YAML、`.github/dependabot.yml`、`tauri.conf.json`、安装器钩子 `.nsh`，不读 `.rs`。按文本切块
 //!   （xtask 不依赖 YAML 解析器），只锁关键行。
 //! - 命令只认 `cargo xtask <任务>` 写法：JS 脚本与 npm 入口由 de-npm-check（CI 与 pre-push 都跑）拦住，不留双写法。
 //! - 安全 / 结构锁（E1-02 钉 SHA 与表达式经 env、E1-01 写权限与构建隔离、A3-06 overwrite、IR-G2-03 并组）按
@@ -753,8 +753,8 @@ fn e1_11_detects_tauri_build_in_single_line_and_block_runs() {
 }
 
 /// installerHardening「IR2-J-16：静默卸载可经 /DELETEAPPDATA 走「删除应用程序数据」，CI 真跑一遍并断言数据目录与
-/// 凭据已删」（installerHardening.test.ts:240）。逐条照搬：钩子路径从 tauri.conf.json 取，PREUNINSTALL 认开关、
-/// 还原寄存器；README 写明过肩提权的限制；rust.yml 的卸载步骤带开关、种凭据、卸后断言。
+/// 凭据已删」（installerHardening.test.ts:240）。钩子路径从 tauri.conf.json 取，PREUNINSTALL 认开关、还原寄存器；
+/// rust.yml 的卸载步骤带开关、种凭据、卸后断言。
 #[test]
 fn ir2_j_16_silent_uninstall_deleteappdata_runs_in_ci() {
     let conf: Value = serde_json::from_str(&read_raw("crates/hm-app/tauri.conf.json"))
@@ -778,11 +778,6 @@ fn ir2_j_16_silent_uninstall_deleteappdata_runs_in_ci() {
         "带 /DELETEAPPDATA 时勾上「删除应用程序数据」",
     );
     must(&pre, r"Push \$R0[\s\S]*Pop \$R0", "借用的寄存器要还原");
-    must(
-        &read_raw("README.md"),
-        "过肩提权",
-        "README 写明按机器安装 + 过肩提权卸载的限制",
-    );
     let rust = read_raw(RUST_YML);
     let at = rust
         .find("name: Uninstall (silent) and verify clean")

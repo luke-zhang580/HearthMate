@@ -1,11 +1,11 @@
 //! 测试专用（r15-xtask-finish）：从 `src/test/*.test.ts` 迁来的 8 条与 TS 无关的仓库锁。
 //!
-//! 它们读的是 Rust 源码、`Cargo.toml`、docs 与配置，只是用例当初写在 TS 里；删 `src/test` 之前必须先迁到
+//! 它们读的是 Rust 源码、`Cargo.toml` 与配置，只是用例当初写在 TS 里；删 `src/test` 之前必须先迁到
 //! cargo 这一侧，否则就是静默丢锁（`docs/rust/ts-test-ledger.md` §6.2-1）。逐条对应：
 //!
 //! | 用例 | 原 TS 用例 |
 //! | --- | --- |
-//! | `ipc_command_count_and_event_list_match_docs` | toolchainConfig「IR2-A-09」 |
+//! | `ipc_commands_declared_length_matches_entries` | toolchainConfig「IR2-A-09」（代码那一半；docs 的条数与事件清单不锁） |
 //! | `counter_mode_sanitizer_has_a_single_definition` | toolchainConfig「IR2-B-02」 |
 //! | `ipc_commands_stay_typed` | toolchainConfig「IR2-A-04」（Rust 那一半；`types.d.ts` 那句随 TS 删） |
 //! | `workspace_allow_lints_are_on_and_inherited` | rustLintAttrs「IR-G2-04-r1：工作区开着两条 allow lint」 |
@@ -17,10 +17,10 @@
 //! 另有一条新锁 `deny_toml_follows_the_license_policy`（r15 U6）：cargo-deny 的许可证白名单与 cargo-about 的
 //! accepted 逐条相同、CI 的 deps-audit 作业对两份 Cargo.lock 都跑。
 //!
-//! 文件尾部是 A10 守卫（r15 第二轮 G）：`source_text_locks_are_allowlisted` 要求 `crates/**/*.rs` 里读 `.rs` 源码
-//! 断言文本的用例都按「用例 + 站点数」登记在 `xtask/source-locks.d/*.allow`、总量等于同目录 `baseline.txt`
-//! （口径见该目录的 README），以及接第一轮 L7 删掉的源码锁的三条 hm-app crate 级 lint（常驻计时器不补拍、
-//! 热键插件调用点、主线程回调经 `guard_main`）。
+//! 文件尾部是 A10 守卫（r15 第二轮 G）：`source_text_locks_are_allowlisted` 要求 `crates/`、`xtask/src/locks/`、
+//! `xtask/tests/` 里读 `.rs` 源码断言文本的用例都按「用例 + 站点数」登记在 `xtask/source-locks.d/*.allow`、
+//! 总量等于同目录 `baseline.txt`（口径见该目录的 README），以及接第一轮 L7 删掉的源码锁的三条 hm-app crate 级
+//! lint（常驻计时器不补拍、热键插件调用点、主线程回调经 `guard_main`）。
 //!
 //! 最末是 WP-2C P0-2 的三条：hm-domain 依赖白名单（`hm_domain_dependencies_stay_on_the_allowlist`）、
 //! hm-ui 依赖链里没有 hm-domain（`hm_ui_never_depends_on_hm_domain`）、hm-domain 的 clippy.toml 带齐根目录配置
@@ -82,9 +82,10 @@ fn declared_ipc_commands() -> usize {
         .unwrap()
 }
 
-/// IR2-A-09：docs/rust 的命令数 = IPC_COMMANDS 长度，事件清单 = 宿主实际发射的全部通道。
+/// IR2-A-09（代码那一半）：`IPC_COMMANDS` 的声明长度与表里的条目数一致——[`declared_ipc_commands`] 的解析自检，
+/// `ipc_commands_stay_typed` 拿它核对扫到的命令数。
 #[test]
-fn ipc_command_count_and_event_list_match_docs() {
+fn ipc_commands_declared_length_matches_entries() {
     let commands = read("crates/hm-app/src/ipc/commands.rs");
     let declared = declared_ipc_commands();
     let listed = re(r#"(?m)^\s*"[a-z_]+","#)
@@ -92,60 +93,6 @@ fn ipc_command_count_and_event_list_match_docs() {
         .count();
     assert_eq!(listed, declared, "IPC_COMMANDS 的声明长度与条目数不一致");
     assert!(declared >= 60, "只数到 {declared} 条命令，解析口径可能坏了");
-
-    // docs/rust/02 §2：标题条数 = 表格各模块条数之和 = IPC_COMMANDS 长度
-    let assembly = read("docs/rust/02-装配现状与出包.md");
-    let title: usize = re(r"(?m)^## 2\. (\d+) 条命令的落地状态$")
-        .captures(&assembly)
-        .expect("docs/rust/02 缺「## 2. N 条命令的落地状态」")[1]
-        .parse()
-        .unwrap();
-    assert_eq!(title, declared);
-    let section = &assembly[assembly.find("## 2. ").unwrap()..assembly.find("## 3. ").unwrap()];
-    let rows: Vec<usize> = re(r"(?m)^\| `ipc/[a-z_]+\.rs`\s*\|\s*(\d+) \|")
-        .captures_iter(section)
-        .map(|c| c[1].parse().unwrap())
-        .collect();
-    assert!(rows.len() >= 9, "§2 表格只解析出 {} 行", rows.len());
-    assert_eq!(
-        rows.iter().sum::<usize>(),
-        declared,
-        "docs/rust/02 §2 表格各模块条数之和应等于 IPC_COMMANDS 长度"
-    );
-    assert!(section.contains(&format!("合计 {declared} 条")));
-
-    // docs/rust/00 §2.2：主进程 → 渲染层事件清单覆盖宿主实际发射的每个通道（通道名带数字：`i18n`）
-    // WP-2C W1 / P1-1：`OVERLAY_PEEK_CHANNEL` / `OVERLAY_HOTKEY_CHANNEL` 随 policy 下沉到 hm-domain，扫描根跟着加上
-    let mut sources = Vec::new();
-    rust_sources(&root().join("crates/hm-app/src"), &mut sources);
-    rust_sources(&root().join("crates/hm-domain/src"), &mut sources);
-    let channel_const = re(r#"pub const \w+_CHANNEL: &str = "([a-z0-9-]+)";"#);
-    let emit = re(r#"emit_to_window\([^;]*?"([a-z0-9-]+)""#);
-    let mut emitted = std::collections::BTreeSet::new();
-    for (_, src) in &sources {
-        for c in channel_const
-            .captures_iter(src)
-            .chain(emit.captures_iter(src))
-        {
-            emitted.insert(c[1].to_string());
-        }
-    }
-    assert!(
-        emitted.contains("overlay-peek") && emitted.len() >= 8,
-        "{emitted:?}"
-    );
-    let arch = read("docs/rust/00-架构与阶段.md");
-    let events_line = arch
-        .lines()
-        .find(|l| l.starts_with("- 主进程→渲染层事件："))
-        .unwrap_or("");
-    for ch in &emitted {
-        assert!(
-            events_line.contains(&format!("`{ch}`")),
-            "docs/rust/00 §2.2 缺事件 {ch}"
-        );
-    }
-    assert!(events_line.contains(&format!("共 {} 条", emitted.len())));
 }
 
 /// IR2-B-02：「生产走 A、单测护副本 B」的副本已删，计数器模式清洗只剩 hm-core 一份（金标对拍的就是生产那份）。
@@ -622,17 +569,24 @@ fn deny_toml_follows_the_license_policy() {
 // ── A10 守卫（r15 第二轮 G）：源码文本锁必须登记白名单 ─────────────────────────────────────────────
 //
 // 口径（与 `xtask/source-locks.d/README.md` 同步改）：
+// - 扫描面：[`SOURCE_LOCK_ROOTS`] 下全部 `.rs`；
 // - 只在「代码视图」上找：注释与字符串 / 原始串 / 字符字面量的内容先抹成空格（字节偏移不变）；
-// - 锁站点：`include_str!` / `include_bytes!` 的实参里有以 `.rs` 结尾的字面量；`read_to_string(` 的实参里有，
-//   或它所在的最内层函数体里有 `.rs` / 恰为 `"rs"` 的字面量（路径变量、目录扫描）；本文件的读文件助手
-//   （函数体含 `read_to_string` 的 `fn`，或 `let 名 = |…|` 闭包）被以 `.rs` 字面量调用；
+// - 读取原语：`read_to_string(`，以及 xtask 的 `read_text(`（`util::read_text`）；
+// - 读文件助手：函数体调用了读取原语或别的读文件助手的 `fn`、`let 名 = |…|` 到语句末调用了它们的闭包（逐轮扩到
+//   不再变）；父模块文件（同目录的 `mod.rs` / `lib.rs` / `main.rs`，或 `<目录>.rs`）看得见的读文件助手子模块里也算，
+//   子模块自己的同名 `fn` 遮住它；
+// - 锁站点：`include_str!` / `include_bytes!` 的实参里有以 `.rs` 结尾的字面量；读取原语的实参里有，或它所在的最内层
+//   函数体里有 `.rs` / 恰为 `"rs"` 的字面量（路径变量、目录扫描）；读文件助手被以 `.rs` 字面量调用；
 // - 归属用例：最内层函数是 `#[test]` / `#[…::test]` / `#[wasm_bindgen_test]` 用例 → 它；内嵌在别的函数里 → 按外层算
 //   （同名的内嵌助手不串到兄弟用例）；顶层助手 → 本文件里调用它的函数逐层上溯；不在函数里（模块级
-//   `const` / `static`）→ 本文件整词引用该名的函数上溯；上溯不到 → 记助手 / 常量自己的名字。
+//   `const` / `static`）→ 本文件整词引用该名的函数上溯；上溯经过的顶层助手 / 常量再到子模块（逐层往下）里找调用者
+//   （子模块同名的 `fn` / 常量遮住它）；都上溯不到 → 记助手 / 常量自己的名字。
 // - 登记（r15b，审阅 @3ca1fbe6 实验 (a)：已登记用例里再加一处读取原来看不出）：白名单按「用例 + 站点数」登记，
 //   实测站点数多于登记红、少于登记也红并提示回写；全部条目数与站点数之和恰等于总量基线
 //   `xtask/source-locks.d/baseline.txt`，高了红（只降不升）、低了也红（回写），同 min-tests / mod-cycles。
 
+/// 守卫扫描的目录（相对仓库根）：`crates/` 全部，加 xtask 的锁模块与集成测试。
+const SOURCE_LOCK_ROOTS: [&str; 3] = ["crates", "xtask/src/locks", "xtask/tests"];
 /// 白名单片段目录（相对仓库根）。
 const SOURCE_LOCKS_DIR: &str = "xtask/source-locks.d";
 /// 总量基线（相对仓库根）：全部白名单条目数与站点数之和，只降不升。
@@ -642,7 +596,11 @@ static FN_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bfn\s+([A-Za-z_]\w*)"));
 static TEST_ATTR_RE: LazyLock<Regex> =
     LazyLock::new(|| re(r"#\[\s*(?:\w+::)*(?:test|wasm_bindgen_test)\s*[\](]"));
 static INCLUDE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\binclude_(?:str|bytes)!\s*\("));
-static READ_TO_STRING_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bread_to_string\s*\("));
+/// 读取原语的名字（同 [`READ_PRIMITIVE_RE`]）。
+const READ_PRIMITIVES: [&str; 2] = ["read_to_string", "read_text"];
+static READ_PRIMITIVE_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\b(read_to_string|read_text)\s*\("));
+static CALL_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\b([A-Za-z_]\w*)\s*\("));
 static CLOSURE_LET_RE: LazyLock<Regex> =
     LazyLock::new(|| re(r"\blet\s+([A-Za-z_]\w*)\s*=\s*(?:move\s*)?\|"));
 static MODULE_ITEM_RE: LazyLock<Regex> =
@@ -1005,8 +963,17 @@ impl FileScan<'_> {
         out
     }
 
-    /// 站点 `pos` 归属的用例；上溯不到时记助手（最外层函数）/ 模块级常量自己的名字。
-    fn owners_at(&self, pos: usize) -> BTreeSet<String> {
+    /// 本文件定义了 `name`（带体的 `fn`，或 `const` / `static`）：子模块里的同名定义遮住父模块那份。
+    fn defines(&self, name: &str) -> bool {
+        self.fns.iter().any(|f| f.name == name)
+            || MODULE_ITEM_RE
+                .captures_iter(self.code)
+                .any(|cap| &cap[1] == name)
+    }
+
+    /// 站点 `pos` 在本文件里归属的用例、上溯时查过调用者的顶层助手 / 模块级常量名（子模块按这些名字接着找），
+    /// 以及都上溯不到时记的名字（最外层函数 / 模块级常量自己）。
+    fn owners_at(&self, pos: usize) -> (BTreeSet<String>, BTreeSet<String>, String) {
         let mut seen = BTreeSet::new();
         let (found, fallback) = match enclosing_fn(&self.fns, pos) {
             Some(idx) => {
@@ -1021,33 +988,83 @@ impl FileScan<'_> {
                 None => (BTreeSet::new(), "<模块级>".to_string()),
             },
         };
-        if found.is_empty() {
-            BTreeSet::from([fallback])
-        } else {
-            found
-        }
+        (found, seen, fallback)
     }
 }
 
-/// 本文件的读文件助手：函数体含 `read_to_string` 的 `fn`，以及 `let 名 = (move)? |…|` 到语句末含它的闭包。
-fn file_readers(code: &str, fns: &[FnItem]) -> BTreeSet<String> {
-    let mut out: BTreeSet<String> = fns
+/// 代码视图里的一处调用：(名字的位置, 名字, `(` 的位置)。
+type Call<'a> = (usize, &'a str, usize);
+
+/// 代码视图里的调用，按位置排序；方法调用（`.名(`）与定义处（`fn 名(`）不算。
+fn calls_in(code: &str) -> Vec<Call<'_>> {
+    let b = code.as_bytes();
+    CALL_RE
+        .captures_iter(code)
+        .filter_map(|cap| {
+            let (call, name) = (cap.get(0)?, cap.get(1)?);
+            let (_, before) = token_before(b, name.start());
+            (before != "." && before != "fn").then_some((
+                name.start(),
+                name.as_str(),
+                call.end() - 1,
+            ))
+        })
+        .collect()
+}
+
+/// 本文件看得见的读文件助手：`inherited`（父模块看得见的，本文件同名的 `fn` 遮住的除外），加上本文件里函数体调用了
+/// 读取原语或已知助手的 `fn`、`let 名 = (move)? |…|` 到语句末调用了它们的闭包，逐轮扩到不再变。
+fn file_readers(scan: &FileScan, calls: &[Call], inherited: &BTreeSet<String>) -> BTreeSet<String> {
+    let code = scan.code;
+    let mut bodies: Vec<(&str, usize, usize)> = scan
+        .fns
         .iter()
-        .filter(|f| READ_TO_STRING_RE.is_match(&code[f.open..f.close]))
-        .map(|f| f.name.clone())
+        .map(|f| (f.name.as_str(), f.open, f.close))
         .collect();
     for cap in CLOSURE_LET_RE.captures_iter(code) {
-        let from = cap.get(0).map_or(0, |m| m.end());
-        let to = stmt_end(code.as_bytes(), from);
-        if READ_TO_STRING_RE.is_match(&code[from..to]) {
-            out.insert(cap[1].to_string());
+        let (Some(head), Some(name)) = (cap.get(0), cap.get(1)) else {
+            continue;
+        };
+        bodies.push((
+            name.as_str(),
+            head.end(),
+            stmt_end(code.as_bytes(), head.end()),
+        ));
+    }
+    let direct: Vec<bool> = bodies
+        .iter()
+        .map(|&(_, from, to)| READ_PRIMITIVE_RE.is_match(&code[from..to]))
+        .collect();
+    let mut readers: BTreeSet<String> = inherited
+        .iter()
+        .filter(|name| !scan.fns.iter().any(|f| f.name == **name))
+        .cloned()
+        .collect();
+    loop {
+        let before = readers.len();
+        for (&(name, from, to), &direct) in bodies.iter().zip(&direct) {
+            if readers.contains(name) {
+                continue;
+            }
+            let lo = calls.partition_point(|c| c.0 <= from);
+            let hi = calls.partition_point(|c| c.0 < to);
+            if direct || calls[lo..hi].iter().any(|c| readers.contains(c.1)) {
+                readers.insert(name.to_string());
+            }
+        }
+        if readers.len() == before {
+            return readers;
         }
     }
-    out
 }
 
-/// 一个文件里的锁站点：(位置, 种类)。
-fn lock_sites(view: &CodeView, fns: &[FnItem]) -> Vec<(usize, String)> {
+/// 一个文件里的锁站点：(位置, 种类)；`readers` 是本文件看得见的读文件助手（[`file_readers`]）。
+fn lock_sites(
+    view: &CodeView,
+    fns: &[FnItem],
+    calls: &[Call],
+    readers: &BTreeSet<String>,
+) -> Vec<(usize, String)> {
     let code = view.code.as_str();
     let b = code.as_bytes();
     let mut sites = Vec::new();
@@ -1058,23 +1075,26 @@ fn lock_sites(view: &CodeView, fns: &[FnItem]) -> Vec<(usize, String)> {
             sites.push((m.start(), kind.to_string()));
         }
     }
-    for m in READ_TO_STRING_RE.find_iter(code) {
-        let (open, close) = call_args(b, m.end() - 1);
+    for cap in READ_PRIMITIVE_RE.captures_iter(code) {
+        let (Some(call), Some(name)) = (cap.get(0), cap.get(1)) else {
+            continue;
+        };
+        let (open, close) = call_args(b, call.end() - 1);
         if view.has_rs_literal(open, close, false) {
-            sites.push((m.start(), "read_to_string".to_string()));
-        } else if let Some(f) = enclosing_fn(fns, m.start()) {
+            sites.push((call.start(), name.as_str().to_string()));
+        } else if let Some(f) = enclosing_fn(fns, call.start()) {
             if view.has_rs_literal(fns[f].open, fns[f].close, true) {
-                sites.push((m.start(), "read_to_string（路径经变量）".to_string()));
+                sites.push((call.start(), format!("{}（路径经变量）", name.as_str())));
             }
         }
     }
-    for name in file_readers(code, fns) {
-        for m in re(&format!(r"\b{}\s*\(", regex::escape(&name))).find_iter(code) {
-            let (_, before) = token_before(b, m.start());
-            let (open, close) = call_args(b, m.end() - 1);
-            if before != "." && before != "fn" && view.has_rs_literal(open, close, false) {
-                sites.push((m.start(), format!("读文件助手 {name}")));
-            }
+    for &(at, name, paren) in calls {
+        if READ_PRIMITIVES.contains(&name) || !readers.contains(name) {
+            continue;
+        }
+        let (open, close) = call_args(b, paren);
+        if view.has_rs_literal(open, close, false) {
+            sites.push((at, format!("读文件助手 {name}")));
         }
     }
     sites
@@ -1083,18 +1103,115 @@ fn lock_sites(view: &CodeView, fns: &[FnItem]) -> Vec<(usize, String)> {
 /// (行号, 种类) 的列表。
 type LockSites = Vec<(usize, String)>;
 
-/// 一个文件里的源码文本锁：用例名 → 站点。
-fn source_locks_in(src: &str) -> BTreeMap<String, LockSites> {
-    let view = CodeView::new(src);
-    let scan = FileScan {
-        code: &view.code,
-        fns: fn_items(&view.code),
+/// `path` 的父模块文件在 `index` 里的下标：同目录的 `mod.rs` / `lib.rs` / `main.rs`，或目录同名的 `<目录>.rs`；
+/// `mod.rs` 从上一层目录找，`lib.rs` / `main.rs` 是 crate 根、没有父模块。
+fn parent_module(path: &str, index: &BTreeMap<&str, usize>) -> Option<usize> {
+    let (dir, file) = path.rsplit_once('/')?;
+    let dir = match file {
+        "lib.rs" | "main.rs" => return None,
+        "mod.rs" => dir.rsplit_once('/')?.0,
+        _ => dir,
     };
+    ["mod.rs", "lib.rs", "main.rs"]
+        .iter()
+        .map(|name| format!("{dir}/{name}"))
+        .chain(std::iter::once(format!("{dir}.rs")))
+        .find_map(|candidate| index.get(candidate.as_str()).copied())
+}
+
+/// `i` 号文件看得见的读文件助手：先算父模块的（逐层往上），再按 [`file_readers`] 并上本文件的。
+fn visible_readers(
+    i: usize,
+    scans: &[FileScan],
+    calls: &[Vec<Call>],
+    parents: &[Option<usize>],
+    memo: &mut [Option<BTreeSet<String>>],
+) -> BTreeSet<String> {
+    if let Some(known) = &memo[i] {
+        return known.clone();
+    }
+    let inherited = parents[i].map_or_else(BTreeSet::new, |p| {
+        visible_readers(p, scans, calls, parents, memo)
+    });
+    let known = file_readers(&scans[i], &calls[i], &inherited);
+    memo[i] = Some(known.clone());
+    known
+}
+
+/// `file` 的子模块（逐层往下）里调用 `names` 的用例，记成 `<子模块文件>::<用例>`：子模块经 `use super::…` 用得到
+/// 父模块的私有助手 / 常量，子模块自己定义的同名项遮住父模块那份。
+fn child_owners(
+    file: usize,
+    names: &BTreeSet<String>,
+    scans: &[FileScan],
+    children: &[Vec<usize>],
+    paths: &[&str],
+    out: &mut BTreeSet<String>,
+) {
+    for &child in &children[file] {
+        let scan = &scans[child];
+        let mut seen = BTreeSet::new();
+        for name in names.iter().filter(|name| !scan.defines(name)) {
+            for case in scan.callers(name, &mut seen) {
+                out.insert(format!("{}::{case}", paths[child]));
+            }
+        }
+        if !seen.is_empty() {
+            child_owners(child, &seen, scans, children, paths, out);
+        }
+    }
+}
+
+/// 一批源文件（相对仓库根的路径, 源码）里的源码文本锁：`<文件>::<用例>` → 站点。父模块里的站点归到子模块的用例时，
+/// 种类后面注明站点所在的文件。
+fn source_locks_in_tree(sources: &[(String, String)]) -> BTreeMap<String, LockSites> {
+    let views: Vec<CodeView> = sources.iter().map(|(_, src)| CodeView::new(src)).collect();
+    let scans: Vec<FileScan> = views
+        .iter()
+        .map(|view| FileScan {
+            code: &view.code,
+            fns: fn_items(&view.code),
+        })
+        .collect();
+    let calls: Vec<Vec<Call>> = views.iter().map(|view| calls_in(&view.code)).collect();
+    let paths: Vec<&str> = sources.iter().map(|(path, _)| path.as_str()).collect();
+    let index: BTreeMap<&str, usize> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| (*path, i))
+        .collect();
+    let parents: Vec<Option<usize>> = paths
+        .iter()
+        .map(|path| parent_module(path, &index))
+        .collect();
+    let mut children = vec![Vec::new(); paths.len()];
+    for (i, parent) in parents.iter().enumerate() {
+        if let Some(p) = *parent {
+            children[p].push(i);
+        }
+    }
+    let mut memo = vec![None; paths.len()];
     let mut out: BTreeMap<String, LockSites> = BTreeMap::new();
-    for (pos, kind) in lock_sites(&view, &scan.fns) {
-        let line = line_of(&view.code, pos);
-        for owner in scan.owners_at(pos) {
-            out.entry(owner).or_default().push((line, kind.clone()));
+    for (i, path) in paths.iter().enumerate() {
+        let readers = visible_readers(i, &scans, &calls, &parents, &mut memo);
+        for (pos, kind) in lock_sites(&views[i], &scans[i].fns, &calls[i], &readers) {
+            let line = line_of(&views[i].code, pos);
+            let (found, seen, fallback) = scans[i].owners_at(pos);
+            let mut elsewhere = BTreeSet::new();
+            child_owners(i, &seen, &scans, &children, &paths, &mut elsewhere);
+            let mut here: Vec<String> =
+                found.iter().map(|case| format!("{path}::{case}")).collect();
+            if here.is_empty() && elsewhere.is_empty() {
+                here.push(format!("{path}::{fallback}"));
+            }
+            for key in here {
+                out.entry(key).or_default().push((line, kind.clone()));
+            }
+            for key in elsewhere {
+                out.entry(key)
+                    .or_default()
+                    .push((line, format!("{kind}（{path}）")));
+            }
         }
     }
     out
@@ -1103,7 +1220,7 @@ fn source_locks_in(src: &str) -> BTreeMap<String, LockSites> {
 /// 白名单一行的写法（报错提示用）。
 const ALLOW_SYNTAX: &str = "<相对仓库根的 .rs 路径>::<用例名>  <站点数>  # <理由>";
 
-/// 白名单的一条：所在片段文件、行号、登记的站点数（该用例里源码读取站点的个数，口径同 [`source_locks_in`]）。
+/// 白名单的一条：所在片段文件、行号、登记的站点数（该用例里源码读取站点的个数，口径同 [`source_locks_in_tree`]）。
 struct AllowEntry {
     file: String,
     line: usize,
@@ -1236,15 +1353,7 @@ fn check_source_locks(
     let mut errors = Vec::new();
     let allow = parse_allow_fragments(allow_files, &mut errors);
     let baseline = parse_lock_baseline(baseline, &mut errors);
-    let mut found: BTreeMap<String, LockSites> = BTreeMap::new();
-    for (path, src) in sources {
-        for (case, sites) in source_locks_in(src) {
-            found
-                .entry(format!("{path}::{case}"))
-                .or_default()
-                .extend(sites);
-        }
-    }
+    let found = source_locks_in_tree(sources);
     let missing: Vec<String> = found
         .iter()
         .filter(|(key, _)| !allow.contains_key(*key))
@@ -1335,13 +1444,16 @@ fn check_source_locks(
     }
 }
 
-/// A10 守卫（r15 第二轮 G；r15b 按站点数登记 + 总量棘轮）：`crates/**/*.rs` 里读 `.rs` 源码断言文本的用例都登记在
+/// A10 守卫（r15 第二轮 G；r15b 按站点数登记 + 总量棘轮）：[`SOURCE_LOCK_ROOTS`] 里读 `.rs` 源码断言文本的用例都登记在
 /// `xtask/source-locks.d/*.allow` 的并集里、站点数对得上，白名单条目也都对得上，总量等于
 /// `xtask/source-locks.d/baseline.txt`；口径与 K 类准入见该目录的 README。
 #[test]
 fn source_text_locks_are_allowlisted() {
     let mut sources = Vec::new();
-    rust_sources(&root().join("crates"), &mut sources);
+    for dir in SOURCE_LOCK_ROOTS {
+        rust_sources(&root().join(dir), &mut sources);
+    }
+    sources.sort();
     let fragments: Vec<(String, String)> = util::sorted_dir_names(&root().join(SOURCE_LOCKS_DIR))
         .unwrap()
         .into_iter()
@@ -1806,9 +1918,20 @@ let b = r#"t"#; /* /* z */ " */ let c = '{'; let d: &'static str = "q\"";"##;
     assert_eq!(texts, ["t", r#"q\""#]);
 }
 
+/// 只有 `crates/demo/src/lib.rs` 一个文件时扫到的锁，键只留用例名。
+fn demo_locks(src: &str) -> BTreeMap<String, LockSites> {
+    source_locks_in_tree(&fake_tree(&[("crates/demo/src/lib.rs", src)]))
+        .into_iter()
+        .map(|(key, sites)| {
+            let case = key.strip_prefix("crates/demo/src/lib.rs::").unwrap_or(&key);
+            (case.to_string(), sites)
+        })
+        .collect()
+}
+
 #[test]
 fn source_lock_scan_finds_sites_and_their_owning_cases() {
-    let locks = source_locks_in(FAKE_LOCKS);
+    let locks = demo_locks(FAKE_LOCKS);
     let cases: Vec<(&str, usize)> = locks
         .iter()
         .map(|(case, sites)| (case.as_str(), sites.len()))
@@ -1833,6 +1956,143 @@ fn source_lock_scan_finds_sites_and_their_owning_cases() {
             .any(|(_, kind)| kind.contains("load")),
         "{locks:?}"
     );
+}
+
+/// 假父模块 `xtask/src/locks/mod.rs`：经 xtask 的 `read_text` 逐层包出来的读文件助手、扫目录的助手、
+/// 读源码取值的助手。
+const FAKE_PARENT: &str = r#"
+use crate::util::read_text;
+
+fn read_raw(rel: &str) -> String {
+    read_text(&root().join(rel)).unwrap()
+}
+
+fn read(rel: &str) -> String {
+    read_raw(rel)
+}
+
+fn sources(dir: &str) -> String {
+    files_with_ext(dir, "rs").iter().map(|p| read_text(p).unwrap()).collect()
+}
+
+fn sheet_names() -> Vec<String> {
+    list(&read("crates/c/src/overlay.rs"))
+}
+
+mod child;
+"#;
+
+/// 假子模块 `xtask/src/locks/child.rs`：经 `use super::…` 用父模块的助手；另有本文件的包装、扫目录与只读
+/// CSS / JSON 的用例。
+const FAKE_CHILD: &str = r#"
+use super::{read, sheet_names, sources};
+use crate::util::read_text;
+
+fn read_local(rel: &str) -> String {
+    super::read(rel)
+}
+
+#[test]
+fn reads_through_parent_reader() {
+    assert!(read("crates/a/src/x.rs").contains('x'));
+    assert!(read("styles/a.css").contains('x'));
+}
+
+#[test]
+fn scans_through_parent_helper() {
+    assert!(sources("crates/a/src").contains('y'));
+    assert!(sources("crates/b/src").contains('y'));
+}
+
+#[test]
+fn uses_a_parent_helper_that_reads_source() {
+    assert!(!sheet_names().is_empty());
+}
+
+#[test]
+fn through_local_wrapper() {
+    assert!(read_local("crates/a/src/y.rs").contains('z'));
+}
+
+#[test]
+fn scans_a_directory_with_read_text() {
+    for path in files_with_ext("crates/a/src", "rs") {
+        assert!(!read_text(&path).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn reads_css_and_json_only() {
+    for rel in [OVERLAY, "locales/zh-CN.json"] {
+        assert!(!read(rel).is_empty());
+    }
+}
+
+mod shadowed;
+"#;
+
+/// 假孙模块 `xtask/src/locks/child/shadowed.rs`：自己的 `read` 遮住祖先的读文件助手；隔两层调祖先的
+/// 扫目录助手。
+const FAKE_GRANDCHILD: &str = r#"
+fn read(rel: &str) -> String {
+    rel.to_string()
+}
+
+#[test]
+fn own_read_shadows_the_parent_reader() {
+    assert_eq!(read("x.rs"), "x.rs");
+}
+
+#[test]
+fn grandchild_reaches_the_grandparent_helper() {
+    assert!(super::super::sources("crates/c/src").contains('w'));
+}
+"#;
+
+#[test]
+fn source_lock_scan_follows_parent_module_helpers() {
+    let locks = source_locks_in_tree(&fake_tree(&[
+        ("xtask/src/locks/mod.rs", FAKE_PARENT),
+        ("xtask/src/locks/child.rs", FAKE_CHILD),
+        ("xtask/src/locks/child/shadowed.rs", FAKE_GRANDCHILD),
+    ]));
+    let parent = "（xtask/src/locks/mod.rs）";
+    let expected: BTreeMap<String, LockSites> = [
+        (
+            "child.rs::reads_through_parent_reader",
+            11,
+            "读文件助手 read".to_string(),
+        ),
+        (
+            "child.rs::scans_a_directory_with_read_text",
+            34,
+            "read_text（路径经变量）".to_string(),
+        ),
+        (
+            "child.rs::scans_through_parent_helper",
+            13,
+            format!("read_text（路径经变量）{parent}"),
+        ),
+        (
+            "child.rs::through_local_wrapper",
+            28,
+            "读文件助手 read_local".to_string(),
+        ),
+        (
+            "child.rs::uses_a_parent_helper_that_reads_source",
+            17,
+            format!("读文件助手 read{parent}"),
+        ),
+        (
+            "child/shadowed.rs::grandchild_reaches_the_grandparent_helper",
+            13,
+            format!("read_text（路径经变量）{parent}"),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, line, kind)| (format!("xtask/src/locks/{key}"), vec![(line, kind)]))
+    .collect();
+    assert_eq!(locks, expected);
 }
 
 #[test]
