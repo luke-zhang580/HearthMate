@@ -72,6 +72,19 @@
       "text": "Battlecry and Inspire: Summon a random Legendary minion."
     },
     {
+      "id": "AT_021",
+      "name": "Tiny Knight of Evil",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["DEMON"],
+      "rarity": "RARE",
+      "set": "TGT",
+      "collectible": true,
+      "text": "Whenever you discard a card, gain +2/+1."
+    },
+    {
       "id": "AT_033",
       "name": "Burgle",
       "type": "SPELL",
@@ -576,6 +589,37 @@
       "set": "ALTERAC_VALLEY",
       "collectible": true,
       "text": "At the end of your turn, cast another spell from your deck. Lasts 3 turns."
+    },
+    {
+      "id": "AV_309",
+      "name": "Piggyback Imp",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["DEATHRATTLE"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "ALTERAC_VALLEY",
+      "collectible": true,
+      "text": "Deathrattle: Summon a 4/1 Imp."
+    },
+    {
+      "id": "AV_309t",
+      "name": "Backpiggy Imp",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "races": ["DEMON"],
+      "set": "ALTERAC_VALLEY"
+    },
+    {
+      "id": "AV_316t",
+      "name": "Dread Imp",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "ALTERAC_VALLEY"
     },
     {
       "id": "AV_317",
@@ -1253,6 +1297,15 @@
       "text": "At the start of your turn, summon a 1-Cost minion from your deck."
     },
     {
+      "id": "BAR_914t3",
+      "name": "Imp Familiar",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "THE_BARRENS"
+    },
+    {
       "id": "BE_004",
       "name": "Rajh",
       "type": "MINION",
@@ -1404,6 +1457,16 @@
       ],
       "set": "BE",
       "text": "Discover a Deathrattle minion that costs (5) or more to summon."
+    },
+    {
+      "id": "BE_017t5",
+      "name": "Army of N'Zoth",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "referencedTags": ["DEATHRATTLE"],
+      "set": "BE",
+      "text": "Resurrect 4 different Deathrattle minions."
     },
     {
       "id": "BE_044",
@@ -2963,6 +3026,19 @@
       "text": "Add 2 random minions to your hand."
     },
     {
+      "id": "BOT_224",
+      "name": "Doubling Imp",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "BOOMSDAY",
+      "collectible": true,
+      "text": "Battlecry: Summon a copy of this minion."
+    },
+    {
       "id": "BOT_242",
       "name": "Myra's Unstable Element",
       "type": "SPELL",
@@ -3348,6 +3424,28 @@
       "text": "Resurrect 3 friendly Mechs. They keep any Magnetic upgrades."
     },
     {
+      "id": "BRM_006",
+      "name": "Imp Gang Boss",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "BRM",
+      "collectible": true,
+      "text": "Whenever this minion takes damage, summon a 1/1 Imp."
+    },
+    {
+      "id": "BRM_006t",
+      "name": "Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "BRM"
+    },
+    {
       "id": "BRM_017",
       "name": "Resurrect",
       "type": "SPELL",
@@ -3358,6 +3456,19 @@
       "set": "BRM",
       "collectible": true,
       "text": "Summon a random friendly minion that died this game."
+    },
+    {
+      "id": "BRM_026",
+      "name": "Hungry Dragon",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DRAGON"],
+      "rarity": "COMMON",
+      "set": "BRM",
+      "collectible": true,
+      "text": "Battlecry: Summon a random 1-Cost minion for your opponent."
     },
     {
       "id": "BRM_028",
@@ -3416,6 +3527,29 @@
       "set": "BLACK_TEMPLE",
       "collectible": true,
       "text": "Secret: After your opponent casts a spell, summon a random 4-Cost minion."
+    },
+    {
+      "id": "BT_006",
+      "name": "Evocation",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "MAGE",
+      "spellSchool": "ARCANE",
+      "rarity": "LEGENDARY",
+      "set": "BLACK_TEMPLE",
+      "collectible": true,
+      "text": "Fill your hand with random Mage spells. They are Temporary ."
+    },
+    {
+      "id": "BT_008t",
+      "name": "Impcaster",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["SPELLPOWER"],
+      "races": ["DEMON"],
+      "set": "BLACK_TEMPLE",
+      "text": "Spell Damage +1"
     },
     {
       "id": "BT_011",
@@ -3650,6 +3784,15 @@
       "text": "Rush After this attacks, add a random 8-Cost minion to your hand."
     },
     {
+      "id": "BT_160t",
+      "name": "Rusted Devil",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "races": ["DEMON"],
+      "set": "BLACK_TEMPLE"
+    },
+    {
       "id": "BT_188",
       "name": "Shadowjeweler Hanar",
       "type": "MINION",
@@ -3739,6 +3882,19 @@
       "text": "After you cast a spell on a minion, add a Priest spell to your hand."
     },
     {
+      "id": "BT_258",
+      "name": "Imprisoned Homunculus",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "mechanics": ["TAUNT"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "BLACK_TEMPLE",
+      "collectible": true,
+      "text": "Dormant for 2 turns. Taunt"
+    },
+    {
       "id": "BT_291",
       "name": "Apexis Blast",
       "type": "SPELL",
@@ -3748,6 +3904,18 @@
       "set": "BLACK_TEMPLE",
       "collectible": true,
       "text": "Deal $5 damage. If your deck has no minions, summon a random 5-Cost minion."
+    },
+    {
+      "id": "BT_305",
+      "name": "Imprisoned Scrap Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "races": ["MECHANICAL", "DEMON"],
+      "rarity": "RARE",
+      "set": "BLACK_TEMPLE",
+      "collectible": true,
+      "text": "Dormant for 2 turns. When this awakens, give all minions in your hand +2/+2."
     },
     {
       "id": "BT_309t",
@@ -4044,6 +4212,17 @@
       "set": "ESCAPEFROM_VIOLET_HOLD",
       "collectible": true,
       "text": "Discover a Pirate. Summon two 1/1 Cannoneers."
+    },
+    {
+      "id": "CAP_400t2t",
+      "name": "Imp-formant",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": ["LIFESTEAL"],
+      "races": ["DEMON"],
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "text": "Lifesteal Summoned When Drawn (for your opponent)"
     },
     {
       "id": "CAP_405t6",
@@ -5027,6 +5206,20 @@
       "text": "Give a minion \" Deathrattle: Summon a random minion from your hand.\""
     },
     {
+      "id": "CATA_612",
+      "name": "Frostbitten Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "referencedTags": ["FREEZE"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Battlecry: Freeze this."
+    },
+    {
       "id": "CATA_614",
       "name": "Shadowed Informant",
       "type": "MINION",
@@ -5230,6 +5423,19 @@
       "set": "GANGS",
       "collectible": true,
       "text": "Secret: After your opponent plays a minion, give a random minion in your hand +2/+2."
+    },
+    {
+      "id": "CFM_039",
+      "name": "Street Trickster",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["SPELLPOWER"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "GANGS",
+      "collectible": true,
+      "text": "Spell Damage +2"
     },
     {
       "id": "CFM_312",
@@ -5637,6 +5843,19 @@
       "set": "GANGS",
       "collectible": true,
       "text": "Battlecry: Discover a Druid, Rogue, or Shaman card."
+    },
+    {
+      "id": "CFM_900",
+      "name": "Unlicensed Apothecary",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["DEMON"],
+      "rarity": "EPIC",
+      "set": "GANGS",
+      "collectible": true,
+      "text": "After you summon a minion, deal 5 damage to your hero."
     },
     {
       "id": "CFM_902",
@@ -6360,6 +6579,19 @@
       "set": "CORE",
       "collectible": true,
       "text": "Secret: When an enemy minion attacks, return it to its owner's hand. It costs (2) more."
+    },
+    {
+      "id": "CORE_FIX_SW_084",
+      "name": "Bloodbound Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Whenever this attacks, deal 2 damage to your hero."
     },
     {
       "id": "CORE_FP1_020",
@@ -7226,6 +7458,29 @@
       "text": "Put a copy of a random card in your opponent's hand into your hand."
     },
     {
+      "id": "CS2_059",
+      "name": "Blood Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": ["STEALTH", "TRIGGER_VISUAL"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "EXPERT1",
+      "collectible": true,
+      "text": "Stealth . At the end of your turn, give another random friendly minion +1 Health."
+    },
+    {
+      "id": "CS2_200",
+      "name": "Boulderfist Ogre",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "rarity": "FREE",
+      "set": "LEGACY",
+      "collectible": true
+    },
+    {
       "id": "CS3_005",
       "name": "Vanessa VanCleef",
       "type": "MINION",
@@ -7654,6 +7909,18 @@
       "text": "At the end of your turn, cast a spell you've cast this turn (targets are random) ."
     },
     {
+      "id": "DAL_561",
+      "name": "Jumbo Imp",
+      "type": "MINION",
+      "cost": 10,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "rarity": "EPIC",
+      "set": "DALARAN",
+      "collectible": true,
+      "text": "Costs (1) less whenever a friendly Demon dies while this is in your hand."
+    },
+    {
       "id": "DAL_570",
       "name": "Never Surrender!",
       "type": "SPELL",
@@ -7826,6 +8093,15 @@
       "set": "DALARAN",
       "collectible": true,
       "text": "Battlecry: Discover 5 cards. Replace your deck with 2 copies of each."
+    },
+    {
+      "id": "DAL_751t",
+      "name": "Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "races": ["DEMON"],
+      "set": "DALARAN"
     },
     {
       "id": "DAL_752",
@@ -8848,6 +9124,19 @@
       "text": "Battlecry: Summon a minion from your deck. It attacks the enemy hero, then dies."
     },
     {
+      "id": "DMF_105",
+      "name": "Ring Toss",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "MAGE",
+      "mechanics": ["CORRUPT", "DISCOVER"],
+      "referencedTags": ["SECRET"],
+      "rarity": "RARE",
+      "set": "DARKMOON_FAIRE",
+      "collectible": true,
+      "text": "Discover a Secret and cast it. Corrupt: Discover 2 instead."
+    },
+    {
       "id": "DMF_107",
       "name": "Rigged Faire Game",
       "type": "SPELL",
@@ -9203,6 +9492,28 @@
       "text": "Draw a Rush minion. Corrupt: Give it +2/+1."
     },
     {
+      "id": "DMF_533",
+      "name": "Ring Matron",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "mechanics": ["DEATHRATTLE", "TAUNT"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "DARKMOON_FAIRE",
+      "collectible": true,
+      "text": "Taunt Deathrattle: Summon two 3/2 Imps."
+    },
+    {
+      "id": "DMF_533t",
+      "name": "Fiery Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "DARKMOON_FAIRE"
+    },
+    {
       "id": "DMF_704",
       "name": "Cagematch Custodian",
       "type": "MINION",
@@ -9493,6 +9804,18 @@
       "text": "Battlecry: Transform all Neutral cards in your deck into random cards from your class."
     },
     {
+      "id": "DRG_064",
+      "name": "Zul'Drak Ritualist",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY", "TAUNT"],
+      "rarity": "RARE",
+      "set": "DRAGONS",
+      "collectible": true,
+      "text": "Taunt Battlecry: Summon three random 1-Cost minions for your opponent."
+    },
+    {
       "id": "DRG_072",
       "name": "Skyfin",
       "type": "MINION",
@@ -9571,6 +9894,19 @@
       "set": "DRAGONS",
       "collectible": true,
       "text": "Battlecry: Secretly Discover a Dragon to hatch into. Deathrattle: Hatch!"
+    },
+    {
+      "id": "DRG_089",
+      "name": "Dragonqueen Alexstrasza",
+      "type": "MINION",
+      "cost": 9,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DRAGON"],
+      "rarity": "LEGENDARY",
+      "set": "DRAGONS",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, add 2 other random Dragons to your hand. They cost (0)."
     },
     {
       "id": "DRG_092",
@@ -9742,6 +10078,15 @@
       "set": "DRAGONS",
       "collectible": true,
       "text": "Battlecry: If your deck has no Neutral cards, add 5 random Paladin cards to your hand."
+    },
+    {
+      "id": "DRG_238t12t2",
+      "name": "Draconic Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "DRAGONS"
     },
     {
       "id": "DRG_242",
@@ -11927,6 +12272,41 @@
       "text": "Battlecry: If you control no other minions, Discover and cast a Secret ."
     },
     {
+      "id": "ETC_034",
+      "name": "Opera Soloist",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Battlecry: If you control no other minions, deal 3 damage to all enemy minions."
+    },
+    {
+      "id": "ETC_068",
+      "name": "Baritone Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Battlecry: Take Fatigue damage. Gain that much Attack and Health."
+    },
+    {
+      "id": "ETC_070t",
+      "name": "Orchestral Imp",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "BATTLE_OF_THE_BANDS"
+    },
+    {
       "id": "ETC_073",
       "name": "Rhyme Spinner",
       "type": "MINION",
@@ -12993,6 +13373,16 @@
       "text": "Draw 2 Demons from your deck."
     },
     {
+      "id": "EX1_317t",
+      "name": "Worthless Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "EXPERT1",
+      "text": "You are out of demons! At least there are always imps..."
+    },
+    {
       "id": "EX1_319",
       "name": "Flame Imp",
       "type": "MINION",
@@ -13158,6 +13548,15 @@
       "set": "EXPERT1",
       "collectible": true,
       "text": "Secret: When a minion attacks your hero, destroy it."
+    },
+    {
+      "id": "EX1_598",
+      "name": "Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "races": ["DEMON"],
+      "set": "EXPERT1"
     },
     {
       "id": "EX1_609",
@@ -14229,6 +14628,19 @@
       "text": "The next Draenei you play refreshes Mana equal to its Attack."
     },
     {
+      "id": "GDB_136",
+      "name": "Exarch Hataaru",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY", "DISCOVER"],
+      "races": ["DRAENEI"],
+      "rarity": "LEGENDARY",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Discover a spell and reduce its Cost by (1). If you play it this turn, repeat this effect."
+    },
+    {
       "id": "GDB_137",
       "name": "Libram of Clarity",
       "type": "SPELL",
@@ -15168,6 +15580,15 @@
       "text": "Battlecry: Discover a Secret . Put it into the battlefield."
     },
     {
+      "id": "GIL_191t",
+      "name": "Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "GILNEAS"
+    },
+    {
       "id": "GIL_198",
       "name": "Azalina Soulthief",
       "type": "MINION",
@@ -15405,6 +15826,19 @@
       "set": "GILNEAS",
       "collectible": true,
       "text": "Battlecry: Replay every card from another class you've played this game (targets chosen randomly) ."
+    },
+    {
+      "id": "GIL_608",
+      "name": "Witchwood Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": ["DEATHRATTLE", "STEALTH"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "Stealth Deathrattle: Give a random friendly minion +2 Health."
     },
     {
       "id": "GIL_634",
@@ -15699,6 +16133,15 @@
       "set": "GVG",
       "collectible": true,
       "text": "Battlecry: Add 4 random Murlocs to your hand. Overload: (3)"
+    },
+    {
+      "id": "GVG_045t",
+      "name": "Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "GVG"
     },
     {
       "id": "GVG_059",
@@ -16455,6 +16898,44 @@
       "set": "ESCAPEFROM_VIOLET_HOLD",
       "collectible": true,
       "text": "Taunt While building your deck, pick a 2-Cost minion. Ten copies join your deck!"
+    },
+    {
+      "id": "JAIL_398",
+      "name": "IMPFERNAL!",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["DEATHRATTLE", "InvisibleDeathrattle"],
+      "races": ["DEMON"],
+      "rarity": "EPIC",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Deathrattle: Deal 3 damage to all other characters. (Also triggers in hand or deck.)"
+    },
+    {
+      "id": "JAIL_399",
+      "name": "Imp Gang Stooge",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": ["DEATHRATTLE", "TAUNT"],
+      "referencedTags": ["LIFESTEAL"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Taunt . Deathrattle: Put two 8/8 Demons with Taunt and Lifesteal on the bottom of your deck."
+    },
+    {
+      "id": "JAIL_399t1",
+      "name": "Grandmother Imp",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "WARLOCK",
+      "mechanics": ["LIFESTEAL", "TAUNT"],
+      "races": ["DEMON"],
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "text": "Taunt Lifesteal"
     },
     {
       "id": "JAIL_407",
@@ -17480,6 +17961,19 @@
       "text": "Give a minion +2/+2. Summon a random 2-Cost minion."
     },
     {
+      "id": "KAR_089",
+      "name": "Malchezaar's Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "KARA",
+      "collectible": true,
+      "text": "Whenever you discard a card, draw a card."
+    },
+    {
       "id": "KAR_091",
       "name": "Ironforge Portal",
       "type": "SPELL",
@@ -17921,6 +18415,19 @@
       "text": "Casts When Drawn Cast a random spell."
     },
     {
+      "id": "LOOT_136",
+      "name": "Sneaky Devil",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["STEALTH"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "LOOTAPALOOZA",
+      "collectible": true,
+      "text": "Stealth Your other minions have +1 Attack."
+    },
+    {
       "id": "LOOT_154",
       "name": "Gravelsnout Knight",
       "type": "MINION",
@@ -18064,6 +18571,18 @@
       "set": "LOOTAPALOOZA",
       "collectible": true,
       "text": "Taunt Deathrattle: & Summon three 1/3 Demons with Taunt ."
+    },
+    {
+      "id": "LOOT_383",
+      "name": "Hungry Ettin",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY", "TAUNT"],
+      "rarity": "RARE",
+      "set": "LOOTAPALOOZA",
+      "collectible": true,
+      "text": "Taunt Battlecry: Summon a random 2-Cost minion for your opponent."
     },
     {
       "id": "LOOT_394",
@@ -18231,6 +18750,19 @@
       "set": "LETTUCE"
     },
     {
+      "id": "MAW_000",
+      "name": "Imp-oster",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Battlecry: Choose a friendly Imp. Transform into a copy of it."
+    },
+    {
       "id": "MAW_002",
       "name": "Habeas Corpses",
       "type": "SPELL",
@@ -18278,6 +18810,16 @@
       "set": "REVENDRETH",
       "collectible": true,
       "text": "Secret: After your opponent plays three cards in a turn, deal $6 damage to the enemy hero."
+    },
+    {
+      "id": "MAW_010t",
+      "name": "Improved Motion Denied",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "HUNTER",
+      "mechanics": ["SECRET"],
+      "set": "REVENDRETH",
+      "text": "Secret: After your opponent plays three cards in a turn, deal $9 damage to the enemy hero."
     },
     {
       "id": "MAW_011",
@@ -18775,6 +19317,16 @@
       "text": "Secret: After your opponent plays a minion, summon four 1/1 Zombees to attack it."
     },
     {
+      "id": "NX2_013t2",
+      "name": "Improved ZOMBEEEES!!!",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "HUNTER",
+      "mechanics": ["SECRET"],
+      "set": "RETURN_OF_THE_LICH_KING",
+      "text": "Secret: After your opponent plays a minion, summon four 2/2 Zombees to attack it."
+    },
+    {
       "id": "NX2_014",
       "name": "Trinket Tracker",
       "type": "MINION",
@@ -18805,6 +19357,15 @@
       "set": "RETURN_OF_THE_LICH_KING",
       "collectible": true,
       "text": "Discover a Beast from your deck and summon it. Manathirst (10): Also summon a copy of it."
+    },
+    {
+      "id": "NX2_016t",
+      "name": "Imploc",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON", "MURLOC"],
+      "set": "RETURN_OF_THE_LICH_KING"
     },
     {
       "id": "NX2_023",
@@ -19648,6 +20209,31 @@
       "text": "Battlecry: Solve 3 Clues about your opponent's cards to get copies of them."
     },
     {
+      "id": "REV_244",
+      "name": "Mischievous Imp",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY", "INFUSE"],
+      "races": ["DEMON"],
+      "rarity": "RARE",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Battlecry: Summon a copy of this. Infuse (3): Summon two copies instead."
+    },
+    {
+      "id": "REV_244t",
+      "name": "Mischievous Imp",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DEMON"],
+      "rarity": "RARE",
+      "set": "REVENDRETH",
+      "text": "Infused Battlecry: Summon two copies of this."
+    },
+    {
       "id": "REV_246",
       "name": "Mysterious Visitor",
       "type": "MINION",
@@ -19997,6 +20583,29 @@
       "set": "REVENDRETH",
       "collectible": true,
       "text": "Deal $1 damage to a random enemy minion, twice. Improve your future Relics."
+    },
+    {
+      "id": "REV_835",
+      "name": "Imp King Rafaam",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY", "INFUSE"],
+      "rarity": "LEGENDARY",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Battlecry: Resurrect four friendly Imps. Infuse (5): Give your Imps +2/+2."
+    },
+    {
+      "id": "REV_835t",
+      "name": "Imp King Rafaam",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "REVENDRETH",
+      "text": "Infused. Battlecry: Summon four friendly Imps that died this game. Give your Imps +2/+2."
     },
     {
       "id": "REV_840",
@@ -20877,6 +21486,17 @@
       "set": "SCHOLOMANCE",
       "collectible": true,
       "text": "Spellburst : Cast a spell from your deck (targets this if possible) ."
+    },
+    {
+      "id": "SCH_145",
+      "name": "Desk Imp",
+      "type": "MINION",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "SCHOLOMANCE",
+      "collectible": true
     },
     {
       "id": "SCH_158",
@@ -21817,6 +22437,29 @@
       "text": "Your next Protoss minion costs (3) less."
     },
     {
+      "id": "SC_752",
+      "name": "Dark Templar",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "ROGUE",
+      "mechanics": ["BATTLECRY", "STEALTH", "TRIGGER_VISUAL"],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Stealth . Battlecry: Destroy an enemy minion. Play another Templar to merge into an Archon!"
+    },
+    {
+      "id": "SC_753",
+      "name": "Photon Cannon",
+      "type": "SPELL",
+      "cost": 2,
+      "classes": ["DRUID", "MAGE", "PRIEST", "ROGUE"],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Deal $3 damage. If this kills a minion, your Protoss minions cost (1) less this game."
+    },
+    {
       "id": "SC_755",
       "name": "Construct Pylons",
       "type": "SPELL",
@@ -21840,6 +22483,43 @@
       "text": "Your next Protoss card this turn costs (2) less."
     },
     {
+      "id": "SC_756",
+      "name": "Carrier",
+      "type": "MINION",
+      "cost": 12,
+      "cardClass": "DRUID",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["MECHANICAL"],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "At the end of your turn, summon four 4/1 Interceptors that attack random enemies."
+    },
+    {
+      "id": "SC_757",
+      "name": "Hallucination",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Summon a copy of a friendly Protoss minion. It takes double damage."
+    },
+    {
+      "id": "SC_758",
+      "name": "Colossus",
+      "type": "MINION",
+      "cost": 12,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY"],
+      "races": ["MECHANICAL"],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Deal 1 damage to all enemies, twice. (Improved by Protoss spells you cast this game!)"
+    },
+    {
       "id": "SC_759",
       "name": "Shield Battery",
       "type": "SPELL",
@@ -21860,6 +22540,17 @@
       "text": "Your next Protoss spell costs (2) less."
     },
     {
+      "id": "SC_760",
+      "name": "Resonance Coil",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "MAGE",
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Deal $5 damage to a minion. Get a random Protoss spell."
+    },
+    {
       "id": "SC_761",
       "name": "Blink",
       "type": "SPELL",
@@ -21870,6 +22561,70 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Draw a Protoss minion. Combo: It costs (2) less."
+    },
+    {
+      "id": "SC_762",
+      "name": "Mothership",
+      "type": "MINION",
+      "cost": 12,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY", "DEATHRATTLE", "TAUNT"],
+      "races": ["MECHANICAL"],
+      "rarity": "EPIC",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Taunt Battlecry and Deathrattle: Get two random Protoss minions."
+    },
+    {
+      "id": "SC_763",
+      "name": "Immortal",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "DRUID",
+      "mechanics": ["BATTLECRY", "DIVINE_SHIELD", "TAUNT"],
+      "races": ["MECHANICAL"],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Taunt , Divine Shield Battlecry: Spend 4 Mana to double this minion's stats."
+    },
+    {
+      "id": "SC_764",
+      "name": "Sentry",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "PRIEST",
+      "mechanics": ["DEATHRATTLE", "LIFESTEAL"],
+      "races": ["MECHANICAL"],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Lifesteal . Deathrattle: Your Protoss minions cost (1) less this game."
+    },
+    {
+      "id": "SC_765",
+      "name": "High Templar",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "ROGUE",
+      "mechanics": ["BATTLECRY", "TRIGGER_VISUAL"],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Deal 2 damage to all enemies. Play another Templar to merge into an Archon!"
+    },
+    {
+      "id": "SC_783",
+      "name": "Void Ray",
+      "type": "MINION",
+      "cost": 3,
+      "classes": ["DRUID", "MAGE", "PRIEST", "ROGUE"],
+      "mechanics": ["BATTLECRY", "DIVINE_SHIELD", "RUSH"],
+      "races": ["MECHANICAL"],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Rush , Divine Shield Battlecry: If this costs (0), gain +2/+2."
     },
     {
       "id": "SW_006",
@@ -22120,6 +22875,30 @@
       "set": "STORMWIND",
       "collectible": true,
       "text": "Battlecry: Draw a Rush minion to gain Rush . Repeat for Taunt and Divine Shield ."
+    },
+    {
+      "id": "SW_084",
+      "name": "Bloodbound Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "Whenever this attacks, deal 2 damage to your hero."
+    },
+    {
+      "id": "SW_085t",
+      "name": "Fiend",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TAUNT"],
+      "races": ["DEMON"],
+      "set": "STORMWIND",
+      "text": "Taunt"
     },
     {
       "id": "SW_095",
@@ -22942,6 +23721,19 @@
       "text": "After this survives damage, transform into a random 7-Cost minion."
     },
     {
+      "id": "TIME_058",
+      "name": "Paltry Flutterwing",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["DEATHRATTLE"],
+      "races": ["BEAST"],
+      "rarity": "RARE",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Deathrattle: Summon a random 2-Cost minion that is Dormant for 2 turns."
+    },
+    {
       "id": "TIME_059",
       "name": "Living Paradox",
       "type": "MINION",
@@ -23051,6 +23843,19 @@
       "set": "TIME_TRAVEL",
       "collectible": true,
       "text": "Battlecry: If you've cast a Nature spell while holding this,& gain +1/+1 and draw a card."
+    },
+    {
+      "id": "TIME_217",
+      "name": "Stormrook",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "SHAMAN",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["ELEMENTAL", "BEAST"],
+      "rarity": "EPIC",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Whenever you would damage this with a Nature spell, summon a random 5-Cost minion instead."
     },
     {
       "id": "TIME_428",
@@ -23407,6 +24212,15 @@
       ],
       "set": "TIME_TRAVEL",
       "text": "Elusive Deathrattle: Summon a Blood Fighter from your hand. Give it +5/+5 and Elusive ."
+    },
+    {
+      "id": "TIME_852t3",
+      "name": "Azure Oathstone",
+      "type": "SPELL",
+      "cost": 8,
+      "cardClass": "MAGE",
+      "set": "TIME_TRAVEL",
+      "text": "Summon your Dragons that died this game."
     },
     {
       "id": "TIME_859",
@@ -25701,6 +26515,19 @@
       "text": "Resurrect your last Demon that died."
     },
     {
+      "id": "TOY_914",
+      "name": "Wretched Queen",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "WARLOCK",
+      "mechanics": ["DEATHRATTLE", "TAUNT"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Taunt Deathrattle: Summon two 4/6 Knights with Taunt ."
+    },
+    {
       "id": "TOY_916",
       "name": "Sketch Artist",
       "type": "MINION",
@@ -26502,6 +27329,16 @@
       "set": "THE_SUNKEN_CITY",
       "collectible": true,
       "text": "Secret: When a friendly minion dies, summon a copy of it. It's Dormant for 1 turn."
+    },
+    {
+      "id": "TSC_929t",
+      "name": "Improved Emergency Maneuvers",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "HUNTER",
+      "mechanics": ["SECRET"],
+      "set": "THE_SUNKEN_CITY",
+      "text": "Secret: When a friendly minion dies, summon two copies of it. They're Dormant for 1 turn."
     },
     {
       "id": "TSC_934",
@@ -27523,6 +28360,28 @@
       "text": "Give your minions +2/+2. Costs (1) less for each Treant you've summoned this game."
     },
     {
+      "id": "TTN_955",
+      "name": "Lifebinder's Gift",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DRUID",
+      "mechanics": ["CHOOSE_ONE"],
+      "spellSchool": "NATURE",
+      "rarity": "COMMON",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Choose One - Get 2 random Nature spells; or Reduce the Cost of spells in your hand by (1)."
+    },
+    {
+      "id": "TTN_960t6",
+      "name": "Felblaze Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "TITANS"
+    },
+    {
       "id": "ULD_133",
       "name": "Crystal Merchant",
       "type": "MINION",
@@ -27806,6 +28665,15 @@
       "set": "ULDUM",
       "collectible": true,
       "text": "Battlecry : Discover a card. Reduce its Cost by (1)."
+    },
+    {
+      "id": "ULD_324t",
+      "name": "Worthless Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "ULDUM"
     },
     {
       "id": "ULD_327",
@@ -28119,6 +28987,15 @@
       "set": "UNGORO",
       "collectible": true,
       "text": "Battlecry: If you played an Elemental last turn, Discover an Elemental."
+    },
+    {
+      "id": "UNG_829t3",
+      "name": "Nether Imp",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "races": ["DEMON"],
+      "set": "UNGORO"
     },
     {
       "id": "UNG_830",
@@ -28964,6 +29841,31 @@
       "text": "Summon 2 minions from your deck and give them Rush . They go back at the end of your turn."
     },
     {
+      "id": "VAC_943",
+      "name": "Sacrificial Imp",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": ["DEATHRATTLE"],
+      "referencedTags": ["TAUNT"],
+      "races": ["DEMON"],
+      "rarity": "RARE",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Deathrattle: If it's your turn, summon a 6/6 Imp with Taunt ."
+    },
+    {
+      "id": "VAC_943t",
+      "name": "Monstrous Imp",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TAUNT"],
+      "races": ["DEMON"],
+      "set": "ISLAND_VACATION",
+      "text": "Taunt"
+    },
+    {
       "id": "VAC_945",
       "name": "Party Planner Vona",
       "type": "MINION",
@@ -29515,6 +30417,18 @@
       "text": "Spell Damage +1 Battlecry: If you control another Mech, get a random Fire spell."
     },
     {
+      "id": "WON_036",
+      "name": "Servant of Yogg-Saron",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "RARE",
+      "set": "WONDERS",
+      "collectible": true,
+      "text": "Battlecry: Cast a random spell that costs (5) or MORE (targets chosen randomly) ."
+    },
+    {
       "id": "WON_037",
       "name": "Cabalist's Tome",
       "type": "SPELL",
@@ -29811,6 +30725,19 @@
       "set": "WONDERS",
       "collectible": true,
       "text": "Battlecry: & Discover a 1-Cost card."
+    },
+    {
+      "id": "WON_099",
+      "name": "Tiny Knight of Evil",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "races": ["DEMON"],
+      "rarity": "RARE",
+      "set": "WONDERS",
+      "collectible": true,
+      "text": "Whenever you discard a card, gain +2/+1."
     },
     {
       "id": "WON_105",
@@ -30345,6 +31272,19 @@
       "text": "Discover a Taunt minion. Give it +1/+2."
     },
     {
+      "id": "WON_365",
+      "name": "Street Trickster",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["SPELLPOWER"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "WONDERS",
+      "collectible": true,
+      "text": "Spell Damage +2"
+    },
+    {
       "id": "WORK_001",
       "name": "Trust Fall",
       "type": "SPELL",
@@ -30357,6 +31297,20 @@
       "set": "ISLAND_VACATION",
       "collectible": true,
       "text": "Discover two minions that cost (5) or less. They gain each other's Attack and Health."
+    },
+    {
+      "id": "WORK_009",
+      "name": "Imployee of the Month",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "referencedTags": ["LIFESTEAL"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Battlecry: Give a friendly minion Lifesteal ."
     },
     {
       "id": "WORK_010",
@@ -30559,6 +31513,19 @@
       "rarity": "LEGENDARY",
       "set": "WILD_WEST",
       "text": "Battlecry: Get a random Titan . It costs (1)."
+    },
+    {
+      "id": "WW_001t26",
+      "name": "The Azerite Rat",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": ["BATTLECRY"],
+      "referencedTags": ["LIFESTEAL", "REBORN"],
+      "races": ["ELEMENTAL", "BEAST"],
+      "rarity": "LEGENDARY",
+      "set": "WILD_WEST",
+      "text": "Battlecry: Resurrect your highest Cost minion. Give it +2/+2, Reborn , and Lifesteal ."
     },
     {
       "id": "WW_001t27",
@@ -31357,6 +32324,56 @@
       "set": "WILD_WEST",
       "collectible": true,
       "text": "Battlecry, Quickdraw, and Deathrattle: Excavate a treasure."
+    },
+    {
+      "id": "WW_418",
+      "name": "Ogre-Gang Outlaw",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["FORGETFUL", "RUSH"],
+      "rarity": "COMMON",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "Rush 50% chance to attack the wrong enemy."
+    },
+    {
+      "id": "WW_419",
+      "name": "Ogre-Gang Rider",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["FORGETFUL", "RUSH"],
+      "rarity": "RARE",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "Rush 50% chance to give your hero +3 Attack this turn instead of attacking."
+    },
+    {
+      "id": "WW_420",
+      "name": "Ogre-Gang Ace",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["FORGETFUL", "RUSH"],
+      "referencedTags": ["DIVINE_SHIELD", "LIFESTEAL"],
+      "rarity": "EPIC",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "Rush Whenever this attacks, gain Divine Shield . (50% chance to gain Lifesteal instead.)"
+    },
+    {
+      "id": "WW_421",
+      "name": "Kingpin Pud",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "referencedTags": ["WINDFURY"],
+      "rarity": "LEGENDARY",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "Battlecry: Resurrect your Ogre-Gang. Give them Windfury ."
     },
     {
       "id": "WW_422",
@@ -32175,6 +33192,19 @@
       ],
       "set": "DARKMOON_FAIRE",
       "text": "Your next Outcast card costs (1) less."
+    },
+    {
+      "id": "YOP_004",
+      "name": "Envoy Rustwix",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "WARLOCK",
+      "mechanics": ["DEATHRATTLE"],
+      "races": ["DEMON"],
+      "rarity": "LEGENDARY",
+      "set": "DARKMOON_FAIRE",
+      "collectible": true,
+      "text": "Deathrattle: Shuffle 3 random Prime Legendary minions into your deck."
     },
     {
       "id": "YOP_007",

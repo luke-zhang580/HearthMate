@@ -486,8 +486,9 @@ mod tests {
         // 2026-11-03～04 全卡首批：复制 / 回手、腐蚀分支、未施放学派等（145 → 167）；
         // 256589：DINO_434 双生成池、JAIL_379 牌库法术池（167 → 169）。
         // 2026-11-05：候选池遗漏与古神 +172（→ 341）、运行时费用池 +63（→ 404）、过去系列 +23（→ 427）、
-        // 变体候选 R18 +10（→ 437）、施放历史 R19 +4（→ 441）、来源历史 R20 +3（→ 444）。
-        assert_eq!(rules.gen_pool().manual().len(), 444);
+        // 变体候选 R18 +10（→ 437）、施放历史 R19 +4（→ 441）、来源历史 R20 +3（→ 444）；
+        // 2026-11-06：R22a 生成器与普德的食人魔帮众 +20（→ 464）。
+        assert_eq!(rules.gen_pool().manual().len(), 464);
         assert_eq!(rules.oracles().rules().len(), 10);
         // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）；
         // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）
@@ -836,6 +837,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// 普德的食人魔帮众包括石拳食人魔；Tavish 的强化奥秘池是 256589 里全部 9 张。
+    #[test]
+    fn r22a_pools_follow_the_rulings() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        let ids = |id: &str| {
+            rules
+                .gen_pool_of(id)
+                .and_then(|f| f.ids.clone())
+                .unwrap_or_default()
+        };
+        assert!(ids("WW_421").iter().any(|i| i == "CS2_200"));
+        assert_eq!(ids("AV_113").len(), 9);
     }
 
     /// 墓地池只认显式登记：恩佐斯一族按各自卡效分流。
