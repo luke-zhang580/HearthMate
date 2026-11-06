@@ -266,19 +266,11 @@ cargo xtask cross-win                   # Linux/macOS 上交叉编译 Windows ex
 cargo xtask build-sidecar               # 构建外部工具用的 HmReader.exe 并发布不可变产物（HmReader.<hash>.exe + current.json，应用本体不消费）
 cargo xtask notices                     # 依赖变了之后重新生成 THIRD-PARTY-NOTICES.txt（需 cargo install cargo-about --version 0.9.3 --locked --features cli）
 cargo xtask verify-restore "%APPDATA%\HearthMate"   # 核对用户数据目录的 JSON / JSONL 能解析、清除日志不处于中断态
+cargo xtask build-cards-snapshot --input <cards.json> --locale <zhCN|enUS> --build <n>   # 用本地 HSJSON 生成随包卡库快照（可加 --out <文件>）
+cargo xtask build-related-snapshot --pages <目录>   # 用官网卡牌库分页 page-1.json … page-N.json 离线生成随包关系快照
 ```
 
-归档前由主进程承担、现已迁到 Rust 侧的几件维护工具（原脚本在 `archive/electron-ts` 上可查）：
-
-| 归档前                                                               | 现在                                                                                                                                                                               |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dump-golden`（`src/main/tools/dumpGolden.ts`）              | 金标是 Rust 回归快照：`HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写 + `cargo xtask golden-diff` 核对（ROADMAP R7，见 `fixtures/golden/README.md`） |
-| `npm run replay`（`src/main/tools/replay.ts`）                       | `crates/hm-app/tests/replay_e2e.rs` 与 `hm-golden` 的回放                                                                                                                          |
-| `npm run build:cards-snapshot` | `cargo xtask build-cards-snapshot --input <cards.json> --locale <locale> --build <n> [--out <文件>]`；locale 为 zhCN 或 enUS，读取本地 HSJSON，复用 `hm-data::cards::snapshot` 校验与编码 |
-| `npm run rule-diff` / `build-rule-fixture`                           | `hm-core::rules::RuleSet::all_rule_card_ids`                                                                                                                                       |
-| `npm run fetch-related` | `cargo xtask build-related-snapshot --pages <目录> [--out <文件>]` 可离线生成随包关系快照；目录包含 `page-1.json` 至 `page-N.json`，N 取首页 `pageCount`。独立在线抓取 CLI 待补 |
-| `npm run refresh-archetypes` / `extract-firestone` | 独立维护 CLI 待补；运行期数据加载及 Firestone 本地安装包提取在 `crates/hm-data` |
-| `npm run perf-baseline`                                              | 待在 Rust 侧重做（战绩存储在 `crates/hm-data`）                                                                                                                                    |
+金标的写回与核对流程见 [fixtures/golden/README.md](fixtures/golden/README.md)。
 
 新扩展 / 大补丁上线时要更新哪些数据、怎么录真实日志和验证，见 [docs/rust/03-补丁日与规则维护.md](docs/rust/03-补丁日与规则维护.md)。
 

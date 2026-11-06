@@ -137,6 +137,7 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | TD-13 | P3 | 超大文件 / 超长函数：云与战绩服务迁出并补齐回归后 `hm-app/src/stores.rs` 为 6 958 行（含测试）；`hm-contract/src/types.rs`、`hm-core/src/tracker/constructed.rs` 及 `apply_tag` / `handle_power` 等仍需按职责拆分。领域归属已收口，继续按职责核查核心解析与状态更新，避免仅把长文件切片而保留原有耦合。 | 部分 |
 | IR-E2-07 | P3 | 卡牌行同时挂两套类：hm-ui `components/card_row.rs` 输出 `class="deck-row hm-cardrow"`，`src/renderer/styles/main.css` 的 `.deck-row*` 与 `tokens.css` 的 `.hm-cardrow*` 对同一批元素叠写约 70 个属性，8 处冲突靠加载顺序决定；死类门禁放过了 `.input`、`.bar-stats .text/.track`。并成一套类族或把冲突写成显式覆盖，用 hm-browser 截图矩阵前后对比 | 部分 |
 | IR-E2-12 | P3 | `src/renderer/styles/main.css` 里约 48 处「在 tokens.css」之类的位置断言注释，只改过 4 处明显反事实的，其余 20 多处没核；另有注释仍引用已删的 TS 文件（如 `cardRow.ts`）。逐条核对后改写或删除 | 部分 |
+| 维护 CLI 缺口 | P3 | 归档前的几件维护工具还没有 Rust 版：官网衍生关系的在线抓取（离线的 `cargo xtask build-related-snapshot` 已有）；原型库刷新与 Firestone 本地安装包提取的独立 CLI（应用内刷新原型库已有，运行期加载与提取在 `crates/hm-data`）；战绩存储的性能基线（原 `npm run perf-baseline`）。2026-11-06 随根 README 的旧对照表删除移到这里 | 未做 |
 
 ### 3.7 界面、可访问性与美观
 
@@ -199,7 +200,7 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 
 ### 3.12 Rust 实现审阅修复（2026-10-15，RR-01～RR-07）
 
-RR-01～RR-05（WAL 检查点、组卡器异步一致性、卡组编辑无损往返、编码与合法性分离、外观预览回滚归属）已实现，并通过宿主回归与浏览器流程；各自保留的设计边界（例如歧义 v2 存档不做未经证明的自动重放、未知格式或规则只提示待游戏确认）见处理表。RR-06（真实 UI 与对局复验）并入 §3.11 与真机计划，RR-07（合并候选与 CI）并入 R25-01 / R25-02。审阅原文见 [archive/review-implementation-2026-10-15.md](archive/review-implementation-2026-10-15.md)，处理表与 10-15 本机验证记录见 [执行记录归档](archive/2026-10-整体审阅执行记录.md)。
+RR-01～RR-05 已实现并通过宿主回归与浏览器流程，RR-06 并入 §3.11 与真机计划，RR-07 并入 R25-01 / R25-02。审阅原文见 [archive/review-implementation-2026-10-15.md](archive/review-implementation-2026-10-15.md)，处理表与 10-15 本机验证记录见 [执行记录归档](archive/2026-10-整体审阅执行记录.md)。
 
 ### 3.13 整体审阅与改进计划（2026-10-25，R25）
 
