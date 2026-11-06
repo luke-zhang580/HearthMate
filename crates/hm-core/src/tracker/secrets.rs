@@ -140,9 +140,20 @@ impl Tracker {
         let entity_class = self.cs.secret_classes.get(&entity_id).map(String::as_str);
         let klass = entity_class.or(hero_class);
         let format = self.secret_pool_format(creator.is_some());
+        let explicit_ids = creator
+            .and_then(|id| self.rules.gen_pool_of(id))
+            .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)))
+            .and_then(|f| f.ids.as_deref())
+            .filter(|ids| !ids.is_empty());
         let mut pool_cards =
             if let Some(filter) = self.past_secret_filter(creator.map(String::as_str)) {
                 self.past_secret_pool(filter, entity_class)?
+            } else if let Some(ids) = explicit_ids {
+                // 来源列出了确切的奥秘（如 Beaststalker Tavish 的 9 张强化奥秘，都不可收藏）：候选就是这几张。
+                // 按职业取可收藏奥秘的话，会被下面的形态过滤全部排除。
+                ids.iter()
+                    .filter_map(|id| self.cards.get_by_alias(id).cloned())
+                    .collect()
             } else if let Some(classes) = creator
                 .and_then(|id| self.rules.gen_pool_of(id))
                 .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)))
@@ -194,13 +205,16 @@ impl Tracker {
         }
         let pool_ids: Vec<String> = pool_cards.iter().map(|c| c.id.clone()).collect();
         if let Some(creator) = creator {
-            let related = self.cards.related_groups_of(creator);
-            let allowed = self.rules.secret_ids_from_related_cards(&related.tokens);
-            for id in self
-                .rules
-                .secret_source_eliminations(&pool_ids, allowed.as_deref())
-            {
-                elim.insert(id);
+            // 列出的确切 id 以生成池为准（Tavish 的 RELATED 只有 7 张），不再按 RELATED 收窄。
+            if explicit_ids.is_none() {
+                let related = self.cards.related_groups_of(creator);
+                let allowed = self.rules.secret_ids_from_related_cards(&related.tokens);
+                for id in self
+                    .rules
+                    .secret_source_eliminations(&pool_ids, allowed.as_deref())
+                {
+                    elim.insert(id);
+                }
             }
             // 没有固定 RELATED tokens 的随机生成器，也可由声明式生成池约束学派/形态。
             // 对局内复制/复活池会受当时状态影响，不能用当前状态倒推。
@@ -533,5 +547,55 @@ mod tests {
             .collect();
         assert_eq!(candidates, [("EX1_287", true), ("EX1_289", false)]);
         assert_eq!(vm.possible_count, None);
+    }
+
+    /// 来源生成池列了确切 id（Beaststalker Tavish 的 9 张强化奥秘，`card-support-questions.md` 本轮已自行确定）：
+    /// 候选就是这几张，可收藏的猎人奥秘不进候选。
+    #[test]
+    fn explicit_creator_ids_are_the_secret_pool() {
+        let rules = crate::rules::RuleSet::load(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+        );
+        let improved = [
+            "AV_113t1",
+            "AV_113t2",
+            "AV_113t3",
+            "AV_113t7",
+            "AV_113t8",
+            "AV_113t9",
+            "MAW_010t",
+            "NX2_013t2",
+            "TSC_929t",
+        ];
+        let mut cards: Vec<CardData> = improved
+            .iter()
+            .zip(100..)
+            .map(|(id, dbf)| CardData {
+                set: Some("ALTERAC_VALLEY".into()),
+                ..secret(id, dbf, "HUNTER")
+            })
+            .collect();
+        cards.push(secret("EX1_610", 3, "HUNTER"));
+        let db = MapCardsDb {
+            secrets_by_mechanic: SecretPoolRule::ByClassAndFormat {
+                standard_sets: vec!["CORE".into()],
+                arena_sets: vec!["CORE".into()],
+            },
+            ..MapCardsDb::from_cards(cards)
+        };
+        let mut t = ready(Tracker::new(Box::new(db)).with_rules(Box::new(rules)));
+        t.cs.active_secrets.insert(60, IndexSet::new());
+        t.cs.secret_creators.insert(60, "AV_113".into());
+        t.cs.secret_classes.insert(60, "HUNTER".into());
+        let vm = t.secrets_vm().expect("有在场奥秘");
+        let mut possible: Vec<&str> = vm
+            .candidates
+            .iter()
+            .filter(|c| c.possible)
+            .map(|c| c.card_id.as_str())
+            .collect();
+        possible.sort_unstable();
+        assert_eq!(possible, improved);
+        assert!(vm.candidates.iter().all(|c| c.card_id != "EX1_610"));
     }
 }
