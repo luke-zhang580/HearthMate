@@ -105,7 +105,7 @@ impl EngineFacts {
             in_game: engine.in_game(),
             my_turn: engine.my_turn(),
             game_has_result: engine.game_has_result(),
-            assembly_match_started_at: engine.tracker().game_vm().match_started_at,
+            assembly_match_started_at: engine.tracker().match_started_at(),
             assembly_generation: engine.tracker().assembly_generation(),
             arena_has_draft_choices: engine.arena_has_draft_choices(),
             bg_mode,
@@ -228,6 +228,7 @@ enum Command {
     NoteLinePanic,
     Memory(Box<(Option<MemReaderVM>, Option<hm_memory::protocol::ArenaDraft>)>),
     Assembly(Option<Box<hm_core::tracker::live_assemble::LiveAssembly>>),
+    ClearAssembly,
     NextDeck(Vec<String>),
     Import(String, bool),
     Clear(bool),
@@ -457,6 +458,13 @@ impl EngineHost {
     ) -> bool {
         matches!(
             self.call(Command::Assembly(state.map(Box::new))),
+            Some(Reply::Changed(true))
+        )
+    }
+    /// 撤掉内存拼装快照、不标隐藏（[`crate::engine::Engine::clear_live_assembly`]）。
+    pub fn clear_assembly(&self) -> bool {
+        matches!(
+            self.call(Command::ClearAssembly),
             Some(Reply::Changed(true))
         )
     }
@@ -967,6 +975,10 @@ impl Actor {
             }
             Command::Assembly(state) => {
                 engine.set_live_assembly(state.map(|s| *s));
+                Reply::Changed(engine.take_changed())
+            }
+            Command::ClearAssembly => {
+                engine.clear_live_assembly();
                 Reply::Changed(engine.take_changed())
             }
             Command::NextDeck(codes) => {

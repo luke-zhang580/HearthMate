@@ -67,8 +67,8 @@
 //! | --- | --- |
 //! | [`Engine::take_matches`] → `Vec<(MatchRecord, bool)>` | `Stores::on_match(&to_value(rec), catchup)`（重试队列 / spill 在那边） |
 //! | [`Engine::take_arena_events`] → `Vec<(ArenaEvent, bool)>` | `Stores::on_arena_event(&ev, catchup)` |
-//! | [`Engine::take_deck_blocks`] → `Vec<DeckBlock>` | `Stores::bind_arena_queue_deck` + `flush_arena_queue_codes`（只认 `queue_kind == Arena`） |
-//! | [`Engine::take_memory_arena_deck`] → `ArenaDraft` | `crate::arena_mem_deck::apply_memory_arena_deck` → `Stores::apply_memory_arena_deck` |
+//! | [`Engine::take_deck_blocks`] → `Vec<DeckBlock>` | `Stores::bind_arena_queue_deck`（只认 `queue_kind == Arena`；绑定后按战绩回填模式） |
+//! | [`Engine::take_memory_arena_deck`] → `ArenaDraft` | `crate::arena_mem_deck::apply_memory_arena_deck` → `ArenaService::apply_memory_draft` |
 //! | [`Engine::arena_has_draft_choices`] | `crate::overlay::overlay_should_show` 的 `arena_drafting` |
 //! | [`Engine::mem_reader`] 的三选一候选 | `Stores::build_arena_offer`（`hs.arenaOffer` / `get-arena-runs` 的 `offer`） |
 //! | [`crate::watcher`] 换会话目录时 | `Stores::cancel_arena_contains()` |
@@ -1432,7 +1432,7 @@ impl Engine {
             .as_ref()
             .is_none_or(|v| !v.attached || v.offsets_suspect == Some(true))
         {
-            self.set_live_assembly(None);
+            self.clear_live_assembly();
         }
         if arena_deck.is_some() {
             self.mem_arena_deck = arena_deck;
@@ -1448,6 +1448,14 @@ impl Engine {
         state: Option<hm_core::tracker::live_assemble::LiveAssembly>,
     ) {
         if self.tracker.set_live_assembly(state) {
+            self.signals.changed.store(true, Ordering::Release);
+        }
+    }
+
+    /// 内存读取不再能为拼装界面作证（禁用 / 断开 / 偏移存疑 / 读取线程重启）：撤掉内存快照，
+    /// 不把日志侧的选择标成隐藏（区别于 [`Self::set_live_assembly`]`(None)`）。
+    pub fn clear_live_assembly(&mut self) {
+        if self.tracker.clear_live_assembly() {
             self.signals.changed.store(true, Ordering::Release);
         }
     }

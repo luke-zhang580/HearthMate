@@ -877,6 +877,9 @@ impl MatchService {
                 return result;
             }
         };
+        // 存储层的错误保留类型（DATA-01）：闸门拒绝（RecoveryPending / AmbiguousWal / Unprotected）与写盘失败
+        // 都进日志；原因随回包的 `detail` 返回（存储层已先清掉上一次清除的诊断）。
+        let mut store_error = None;
         let mut out = super::clear::run_clear_matches(
             &self.file,
             now,
@@ -901,18 +904,26 @@ impl MatchService {
                     }
                     result
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|error| {
+                    let text = error.to_string();
+                    store_error = Some(error);
+                    text
+                })
             },
             || {},
         );
         if out.ok {
             out.undo_backup = Some(undo);
         }
+        if let Some(error) = &store_error {
+            tracing::warn!("[matches] 清除战绩失败：{error}");
+        }
+        let fallback = store_error.as_ref().map(ToString::to_string);
         let out = self.with_store(|m| {
             out.with_diagnostics(
                 &m.last_clear_steps,
                 &m.last_clear_backups,
-                m.last_clear_error.as_deref(),
+                m.last_clear_error.as_deref().or(fallback.as_deref()),
             )
         });
         drop(transaction);
@@ -1050,6 +1061,35 @@ mod tests {
         s.note_lost_matches(2, 1_700_000_000_000);
         let vm = s.lost_matches_vm().expect("仍在");
         assert_eq!((vm.count, vm.last_at), (3, 1_700_000_000_000));
+    }
+    /// DATA-01：闸门拒绝清除时，回包带本次原因，不带上一次清除的步骤与备份路径。
+    #[test]
+    fn clear_rejected_by_a_gate_reports_its_reason_not_stale_diagnostics() {
+        use crate::matches::clear::ClearMatchesError;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let service = open(dir.path());
+        let record =
+            |ts: i64| serde_json::json!({"ts": ts, "result": "WON", "sourceKey": format!("k{ts}")});
+        assert!(service.on_match(&record(1), true).appended);
+        let first = service.clear(100, "2026-11-06T00:00:00.000Z", "test");
+        assert!(first.ok && first.steps.is_some(), "{first:?}");
+        assert!(service.on_match(&record(200), true).appended);
+        service.test_with_store(MatchStore::mark_snapshot_unprotected_for_test);
+        let out = service.clear(300, "2026-11-06T00:00:01.000Z", "test");
+        assert!(!out.ok);
+        assert_eq!(out.error, Some(ClearMatchesError::Write));
+        assert!(
+            out.detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("match-store-unprotected")),
+            "{out:?}"
+        );
+        assert_eq!(out.steps, None, "不带上一次清除的步骤：{out:?}");
+        assert_eq!(out.backups.map(|b| b.len()), Some(1), "只有本次的撤销包");
+        assert!(
+            service.find_record("source:k200").is_some(),
+            "拒绝时不动数据"
+        );
     }
     #[test]
     fn persist_queue_last_writer_has_latest_snapshot() {

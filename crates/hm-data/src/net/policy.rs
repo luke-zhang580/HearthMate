@@ -14,7 +14,7 @@
 //!
 //! # 什么值得重试
 //!
-//! 确定性失败不重试：4xx（**除 408 / 429**）、外部取消。
+//! 确定性失败不重试：4xx（**除 408 / 429**）、外部取消、重定向目标被拒、体积超限。
 //! 其余（网络错误、超时、5xx、3xx 异常）按 500ms → 1s → 2s … 封顶 30s 指数退避。
 
 use std::time::Duration;
@@ -44,7 +44,7 @@ pub const RETRYABLE_CLIENT_STATUSES: [u16; 2] = [408, 429];
 pub struct FetchPolicy {
     /// 单次尝试的超时（每次重试独立计时）；`None` = 不限时。
     pub timeout: Option<Duration>,
-    /// 允许跟随重定向到的**额外**主机名（小写）。缺省只跟随同主机 https 重定向。
+    /// 允许跟随重定向到的**额外**主机名（小写）。缺省只跟随回初始主机的 https 重定向。
     pub redirect_hosts: Vec<String>,
     /// `User-Agent` 请求头。
     pub user_agent: Option<String>,
@@ -160,17 +160,17 @@ impl NetError {
     }
 }
 
-/// 确定性失败不重试（TS `retryable`）：4xx（除 408 / 429）、外部取消。
+/// 确定性失败不重试（TS `retryable`）：4xx（除 408 / 429）、外部取消、重定向目标被拒、体积超限。
 #[must_use]
 pub fn retryable(error: &NetError) -> bool {
     match error {
-        NetError::Aborted => false,
+        // 重定向被拒 / 体积超限是配置或数据问题（NET-09）：重试只会得到同样的结果，
+        // 流式读体超限时还会把最多 `max_bytes` 的正文再下载一遍
+        NetError::Aborted | NetError::RedirectRejected(_) | NetError::TooLarge { .. } => false,
         NetError::HttpStatus(status) => {
             *status < 400 || *status >= 500 || RETRYABLE_CLIENT_STATUSES.contains(status)
         }
-        // 重定向被拒 / 体积超限是配置或数据问题，重试只会重复同样的结果——
-        // 但 TS 侧把它们当普通异常照样重试，这里保持一致，不擅自收紧。
-        _ => true,
+        NetError::Timeout | NetError::Transport(_) | NetError::Json(_) => true,
     }
 }
 
@@ -180,12 +180,12 @@ pub fn is_redirect_status(status: u16) -> bool {
     REDIRECT_STATUSES.contains(&status)
 }
 
-/// 重定向目标校验（TS `redirectTarget`）：https、同主机或白名单主机。
+/// 重定向目标校验（TS `redirectTarget`）：https、`from` 的主机或白名单主机、不带 userinfo。
 ///
-/// `location` 可以是相对路径，按 `from` 解析。
+/// `location` 可以是相对路径，按 `from` 解析。多跳跟随走 `redirect_target_from_origin`，主机基准固定为初始 URL。
 ///
 /// # Errors
-/// URL 非法、协议不是 https、或主机不在允许集合里。
+/// URL 非法、协议不是 https、主机不在允许集合里，或带 userinfo。
 pub fn redirect_target(
     from: &str,
     location: &str,
@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_matrix_matches_ts() {
+    fn retry_matrix_skips_deterministic_failures() {
         assert!(!retryable(&NetError::HttpStatus(404)));
         assert!(!retryable(&NetError::HttpStatus(403)));
         assert!(retryable(&NetError::HttpStatus(408)));
@@ -431,6 +431,11 @@ mod tests {
         assert!(retryable(&NetError::Timeout));
         assert!(retryable(&NetError::Transport("boom".into())));
         assert!(!retryable(&NetError::Aborted));
+        // NET-09：配置 / 数据问题，重试结果不变
+        assert!(!retryable(&NetError::RedirectRejected(
+            "evil.example".into()
+        )));
+        assert!(!retryable(&NetError::TooLarge { got: 2, max: 1 }));
     }
 
     #[test]

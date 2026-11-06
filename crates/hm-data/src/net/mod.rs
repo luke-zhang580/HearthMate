@@ -20,10 +20,12 @@
 //! ```text
 //! 每次尝试：
 //!   headers = policy.merged_headers()          ← UA 与显式头的合并口径
-//!   发请求（redirect: manual、timeout = policy.timeout、体积上限 policy.max_bytes）
+//!   发请求（redirect: manual、体积上限 policy.max_bytes；这次尝试的所有跳共用 policy.timeout）
 //!   is_redirect_status(status) →
-//!       redirect_target(当前 url, Location, policy)?   ← https + 同主机/白名单校验
-//!       跳数 > MAX_REDIRECTS 就按原状态码报 NetError::HttpStatus
+//!       redirect_target_from_origin(初始 url, 当前 url, Location, policy)?
+//!           ← https；主机只认初始主机 + policy.redirect_hosts 显式白名单（不随跳转漂移）；
+//!             相对地址按当前 url 解析；带 userinfo 的目标一律拒绝
+//!       跳数用完报 HttpStatus(310)
 //!   非 2xx → NetError::HttpStatus(status)
 //! 失败后：
 //!   retryable(&err) && 次数 < policy.attempts() → 等 policy.backoff(attempt) 再来

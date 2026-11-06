@@ -1,7 +1,10 @@
 //! Extract missing keywords from exact CardDefs tags and narrowly scoped English ability text.
 //! This is an offline data build step, not runtime text inference or a union of referencedTags.
+//!
+//! Consistency gates (CDB-5): every fact's (id, dbfId) must exist in the same build's HearthstoneJSON
+//! `cards.json`, and an existing build entry is only replaced with identical content unless `force`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -47,9 +50,11 @@ fn attr(e: &BytesStart<'_>, key: &str) -> crate::Result<Option<String>> {
 
 pub(super) fn write(
     xml: &str,
+    hsjson: &str,
     expected_build: i64,
     source: &str,
     path: &Path,
+    force: bool,
 ) -> crate::Result<()> {
     let markup = regex::Regex::new(r"<[^>]+>")?;
     // Exact imperative forms, not Imbued/Invoked synergy text or Silver Hand Recruit nouns.
@@ -140,6 +145,25 @@ pub(super) fn write(
         )
         .into());
     }
+    let identities: HashMap<String, i64> =
+        hm_data::cards::snapshot::map_hsjson_cards(&serde_json::from_str(hsjson)?)?
+            .into_iter()
+            .map(|card| (card.id, card.dbf_id))
+            .collect();
+    let mismatched: Vec<&str> = cards
+        .iter()
+        .filter(|(id, fact)| identities.get(id.as_str()).copied() != fact["dbfId"].as_i64())
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if !mismatched.is_empty() {
+        return Err(format!(
+            "{} facts do not match the HearthstoneJSON identities (id + dbfId) of build {expected_build}, e.g. {}; \
+             pass that build's cards.json as --input",
+            mismatched.len(),
+            mismatched[..mismatched.len().min(5)].join(", ")
+        )
+        .into());
+    }
     let mut doc: Value = if path.exists() {
         serde_json::from_slice(&fs::read(path)?)?
     } else {
@@ -149,9 +173,22 @@ pub(super) fn write(
         return Err("invalid card mechanics supplement format".into());
     }
     let count = cards.len();
-    doc["builds"][expected_build.to_string()] = json!({
+    let key = expected_build.to_string();
+    let entry = json!({
         "source": source, "cardDefsSha256": sha256::hex(xml.as_bytes()), "cards": cards,
     });
+    if !force
+        && doc["builds"]
+            .get(&key)
+            .is_some_and(|existing| *existing != entry)
+    {
+        return Err(format!(
+            "{} already has different facts for build {expected_build}; pass --force to replace them",
+            path.display()
+        )
+        .into());
+    }
+    doc["builds"][key] = entry;
     let mut text = serde_json::to_string_pretty(&doc)?;
     text.push('\n');
     fs::write(path, text)?;
@@ -160,4 +197,60 @@ pub(super) fn write(
         path.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const XML: &str = r#"<CardDefs build="256589"><Entity CardID="TIME_211" ID="119928"><Tag enumID="1" name="FABLED" type="Int" value="1"/></Entity></CardDefs>"#;
+    const HSJSON: &str = r#"[{"id":"TIME_211","dbfId":119928,"name":"Fabled","cost":5}]"#;
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "hm-xtask-mechanics-{name}-{}.json",
+            std::process::id()
+        ))
+    }
+
+    fn facts(path: &Path) -> Value {
+        serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["builds"]["256589"]
+            ["cards"]["TIME_211"]
+            .clone()
+    }
+
+    /// CDB-5：事实的 (id, dbfId) 必须出现在同一 build 的 HSJSON 里，对不上整份拒绝、不写盘。
+    #[test]
+    fn facts_must_match_the_same_build_hsjson() {
+        let path = temp("identity");
+        let _ = fs::remove_file(&path);
+        let other_dbf = r#"[{"id":"TIME_211","dbfId":1,"name":"Fabled","cost":5}]"#;
+        let err = write(XML, other_dbf, 256_589, "src", &path, false).expect_err("dbfId 不符");
+        assert!(err.to_string().contains("TIME_211"), "{err}");
+        let missing = r#"[{"id":"CS2_029","dbfId":315,"name":"Fireball","cost":4}]"#;
+        assert!(write(XML, missing, 256_589, "src", &path, false).is_err());
+        assert!(!path.exists());
+        write(XML, HSJSON, 256_589, "src", &path, false).expect("同 build 一致");
+        assert_eq!(
+            facts(&path),
+            json!({"dbfId": 119_928, "mechanics": ["FABLED"]})
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    /// CDB-5：已有 build 条目只允许同内容重写；内容不同要 `--force`。
+    #[test]
+    fn existing_build_entry_is_not_silently_replaced() {
+        let path = temp("overwrite");
+        let _ = fs::remove_file(&path);
+        write(XML, HSJSON, 256_589, "src", &path, false).expect("首次");
+        write(XML, HSJSON, 256_589, "src", &path, false).expect("同内容重跑");
+        let changed = XML.replace("FABLED", "FABLED_PLUS");
+        let err = write(&changed, HSJSON, 256_589, "src", &path, false).expect_err("内容不同");
+        assert!(err.to_string().contains("--force"), "{err}");
+        assert_eq!(facts(&path)["mechanics"], json!(["FABLED"]));
+        write(&changed, HSJSON, 256_589, "src", &path, true).expect("--force 覆盖");
+        assert_eq!(facts(&path)["mechanics"], json!(["FABLED_PLUS"]));
+        let _ = fs::remove_file(&path);
+    }
 }

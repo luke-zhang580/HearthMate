@@ -271,7 +271,7 @@ pub trait CardsDb: Send + Sync {
     /// 该卡的衍生关系组（母卡 ↔ 衍生物）。
     fn related_groups_of(&self, card_id: &str) -> RelatedGroups;
 
-    /// 某职业的全部可收藏奥秘（奥秘助手候选池）。
+    /// 某职业的全部可收藏奥秘（奥秘助手候选池）；与生成池一样排除不可生成系列。
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData>;
 
     /// 生成 / 发现池（TS `CardsDb.collectiblePool(filter, format, klass?)`）。
@@ -286,7 +286,8 @@ pub trait CardsDb: Send + Sync {
     /// 口径（实现方必须一致，`crates/hm-golden/tests/cards_db_parity.rs` 对拍）：
     /// 可收藏、格式合法、`card_matches_gen_pool(card, filter, klass)`；普通随机生成池
     /// 排除 TITAN、OLD_GOD、FABLED / FABLED_PLUS（Fabled 与其附带卡）与三符文牌；
-    /// 显式机制池 / `ids` 按其白名单处理。
+    /// 显式机制池 / `ids` 按其白名单处理。不可生成系列（`HERO_SKINS`、`CORE_HIDDEN`，即
+    /// hm-data 的 `UNGENERATABLE_SETS`）在任何格式下都不进池。
     /// 手牌 / 牌库 / 历史复制不经过此接口；经典格式只含 VANILLA，其余格式排除 VANILLA。
     /// **按卡名去重**，同名多版本优先保留 `CORE` 系列；结果按（费用，卡名）排序。
     fn collectible_pool(

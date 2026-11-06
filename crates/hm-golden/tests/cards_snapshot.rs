@@ -1,21 +1,25 @@
-//! 内置卡库快照对拍（自建夹具）。
+//! 卡库快照对拍（自建夹具）。
 //!
 //! 归档前的 TS 导出器没有导出卡库域（它只在 `MANIFEST.json` 里记了快照的 build
 //! 与卡数），所以这一组夹具由本包现场产生：
 //!
 //! ```text
-//! node -e "…"   # 从 data/cards-snapshot-zhCN.json.gz 抽 50 张卡，按 canonical JSON 落盘
+//! node -e "…"   # 从当时的随包 data/cards-snapshot-zhCN.json.gz（build 255026）抽 50 张卡，按 canonical JSON 落盘
 //!   → fixtures/golden/cards/snapshot-zhCN-sample.json
 //! ```
 //!
-//! 抽样口径是**确定性**的（按 `sha256(id)` 升序取前 50），同一份快照重跑得到同一批卡；
-//! 再生命令写在夹具的 `_comment` 里。
+//! 那份快照已逐字节固定为金标重放输入 `fixtures/golden/cards/cards-snapshot-255026.json.gz`
+//! （[`hm_golden::replay_snapshot`]），随包卡库此后照常随补丁更新。抽样口径是**确定性**的
+//! （按 `sha256(id)` 升序取前 50），同一份快照重跑得到同一批卡；再生命令写在夹具的 `_comment` 里。
 //!
 //! 对拍内容：
-//! 1. `decodeCardsSnapshot` 的外层字段（`v` / `locale` / `build` / `generatedAt` / 卡数）；
-//! 2. 抽样 50 张卡的**裁剪口径**——Rust 的 `CardDataWire`（磁盘形态）序列化产物必须与 TS 写进快照的
-//!    那条记录逐字段相等（含「缺省即不写」）；
-//! 3. 用这份快照建 `CardsDb`，验证双索引、别名查找与 `hm_core::CardsDb` 实现可用。
+//! 1. 固定历史快照：`decodeCardsSnapshot` 的外层字段（`v` / `locale` / `build` / `generatedAt` /
+//!    卡数），以及 `MANIFEST.cardsSnapshot` 钉的 build / 卡数 / locale / SHA-256；
+//! 2. 固定历史快照里抽样 50 张卡的**裁剪口径**——Rust 的 `CardDataWire`（磁盘形态）序列化产物
+//!    必须与 TS 写进快照的那条记录逐字段相等（含「缺省即不写」）；
+//! 3. 用固定历史快照建 `CardsDb`，验证双索引、别名查找与 `hm_core::CardsDb` 实现可用；
+//! 4. 随包快照：全量深校验、encode / decode 往返与战棋金卡归一。新随包 build 与补丁事实
+//!    在 `tests/card_support.rs` 核对，补丁日两者都要跑。
 
 use hm_data::cards::db::{CardsDb, CardsDbOptions};
 use hm_data::cards::{snapshot, CardDataWire};
@@ -71,7 +75,9 @@ fn replay_snapshot_header_matches_fixture() {
     );
 }
 
-/// 历史输入保持 MANIFEST 记录的版本，不随产品补丁覆盖。
+/// 历史输入保持 MANIFEST 记录的版本，不随产品补丁覆盖：build / 卡数 / locale 之外再钉文件的
+/// SHA-256（TST-3）——`.gz` 在 `BLESS.allow` 里只能整份 `raw` 放行，字段级审计管不到它，
+/// 改动任一字节都要在这里红。
 #[test]
 fn replay_snapshot_build_matches_manifest() {
     let snap = read_snapshot(hm_golden::replay_snapshot());
@@ -89,6 +95,12 @@ fn replay_snapshot_build_matches_manifest() {
     assert_eq!(
         snap.locale,
         cards_snapshot["locale"].as_str().expect("locale")
+    );
+    let bytes = std::fs::read(hm_golden::replay_snapshot()).expect("读固定历史快照失败");
+    assert_eq!(
+        hm_core::util::sha256_hex(&bytes),
+        cards_snapshot["sha256"].as_str().expect("sha256"),
+        "固定历史快照与 MANIFEST.cardsSnapshot.sha256 不符：金标重放输入被改动"
     );
 }
 
@@ -187,7 +199,7 @@ fn snapshot_round_trips_through_rust() {
     assert_eq!(back.cards, snap.cards);
 }
 
-/// CR-15：随包快照（build 251952）没有 `battlegroundsNormalDbfId`，池内随从的金卡
+/// CR-15：随包快照（当时 build 251952）的裁剪不保留 `battlegroundsNormalDbfId`，池内随从的金卡
 /// `TB_BaconUps_*` 靠「同名 + 同 techLevel 的池卡」归一；实查 15 只全部命中、且只有这 15 只。
 #[test]
 fn bacon_ups_goldens_normalize_to_pool_cards_in_snapshot() {

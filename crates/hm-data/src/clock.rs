@@ -311,9 +311,11 @@ pub fn parse_iso8601_ms(text: &str) -> Option<i64> {
     ))
 }
 
-/// 该时刻所在**本地**自然日的 00:00（epoch 毫秒）。
+/// 该时刻所在**本地**自然日的起点（epoch 毫秒）：墙钟 00:00。夏令时恰在午夜起跳的那天（智利等西半球时区）
+/// 墙钟 00:00 不存在，起点是当天第一个存在的时刻（新偏移下的 01:00），不会落到前一天的 23:00。
 ///
-/// 对应 TS `todayRecordFrom` 里的 `start.setHours(0,0,0,0)`。
+/// 对应 TS `todayRecordFrom` 里的 `start.setHours(0,0,0,0)`（JS 对不存在的本地时刻同样顺延）。
+/// 换算在 [`hm_core::log::time::LocalOffset::local_day_start_ms`]。
 #[must_use]
 pub fn local_day_start_ms(ts_ms: i64, tz: LocalTz) -> i64 {
     tz.local_offset().local_day_start_ms(ts_ms)

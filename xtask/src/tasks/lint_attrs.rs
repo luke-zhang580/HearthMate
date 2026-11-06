@@ -21,7 +21,7 @@ use crate::util;
 /// 全工作区 `clippy::cognitive_complexity` 豁免站点的上限（与 JS 版 `COGNITIVE_COMPLEXITY_SITE_CAP`、
 /// Cargo.toml 注释、`hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently`
 /// 的上限一起改）。
-const COGNITIVE_COMPLEXITY_SITE_CAP: usize = 2;
+const COGNITIVE_COMPLEXITY_SITE_CAP: usize = 0;
 
 /// lint 属性守卫扫的目录（相对仓库根，与 JS 版 `LINT_SCAN_DIRS` 同值）：r13-xtask ② 把工作区成员
 /// `xtask/` 纳入。[`list_rust_files`]（dead-pub-fns 也用）仍只扫 `crates/`。

@@ -254,8 +254,6 @@ pub use hm_memory::proc::find_hearthstone_pid as hearthstone_pid;
 
 /* ─────────────────────── 内存读取线程 ─────────────────────── */
 
-/// 竞技场选秀场景（`hm_memory::hs::SCENE_DRAFT`）。
-const SCENE_DRAFT: i32 = 10;
 /// 关掉时的空转节拍：线程常驻，用户在设置页来回扳开关不会反复起线程。
 const DISABLED_IDLE_MS: u64 = 500;
 
@@ -263,8 +261,8 @@ const DISABLED_IDLE_MS: u64 = 500;
 ///
 /// 线程内先 `App::new(embedded_table())`，之后按 [`ReaderCadence`] 到期 `capture()` 一帧。
 /// 节奏按 v1：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
-/// （[`hm_memory::sched::full_interval_ms`]，与侧车逐值一致，IR-D-03）；两次采样之间按
-/// ≤500 ms 的切片睡眠，只为及时响应退出与开关。
+/// （[`hm_memory::sched::full_interval_ms`]，排程事实取侧车同一份 [`hm_memory::runner::SampleFacts`]，
+/// IR-D-03 / MEM-7）；两次采样之间按 ≤500 ms 的切片睡眠，只为及时响应退出与开关。
 ///
 /// **Linux**：`hm_memory::proc::find_hearthstone()` 恒 `NotRunning`，`capture()` 每帧
 /// 返回 `{ok:true, attached:false}`，本线程因此只会往 `hs.memReader` 写一次
@@ -322,39 +320,14 @@ fn memory_reader_loop(app: &AppHandle) {
                 reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
                 cadence = ReaderCadence::new();
                 st.log = MemLog::default();
-                ctx.engine().set_assembly(None);
+                // 读取线程出错不等于游戏关了拼装界面：撤掉内存那一份拼装快照，但不标「隐藏」，
+                // 日志侧的发现选择照常显示
+                ctx.engine().clear_assembly();
                 crate::bus::broadcast(app);
                 backoff_ms
             }
         };
         std::thread::sleep(std::time::Duration::from_millis(wait));
-    }
-}
-
-/// 一帧采样的排程输入（[`hm_memory::sched::full_interval_ms`] 的四个参数）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SampleFacts {
-    pub attached: bool,
-    pub has_critical: bool,
-    pub hot: bool,
-    pub suspect: bool,
-}
-
-impl SampleFacts {
-    /// 从一帧算出；`suspect` 由调用方给。
-    pub(crate) fn of(frame: &hm_memory::Frame, suspect: bool) -> Self {
-        SampleFacts {
-            attached: frame.attached,
-            has_critical: frame.scene.is_some()
-                || frame.rank.is_some()
-                || frame.bg_rating.is_some()
-                || frame.arena_draft.is_some(),
-            hot: frame.scene == Some(SCENE_DRAFT)
-                || frame.arena_draft.is_some()
-                || frame.hover_card.is_some()
-                || frame.assemble.is_some(),
-            suspect,
-        }
     }
 }
 
@@ -433,7 +406,7 @@ impl ReaderCadence {
     }
 
     /// 采样一帧之后排下一次采样（侧车 `Scheduler::note_full` 同一口径）。
-    pub(crate) fn note_sample(&mut self, now: u64, facts: SampleFacts) {
+    pub(crate) fn note_sample(&mut self, now: u64, facts: hm_memory::runner::SampleFacts) {
         self.sched.note_full(
             now,
             facts.attached,
@@ -459,7 +432,8 @@ struct TickState {
 
 /// 悬停卡有无翻转每次附着最多记几行（对局里悬停翻转很频繁，只留开头几次够判断「读没读到」）。
 const HOVER_FLIP_LOG_MAX: u32 = 12;
-/// `netMiss` / `hoverMiss` 诊断串变化每次附着最多记几行（读错步长时串可能抖动）。
+/// `netMiss` / `hoverMiss` 诊断串变化每次附着最多记几行（读错步长时串可能抖动）；`assembleMiss`
+/// 另有一份同样大小的额度——拼装界面一动就可能读中变化，不能挤掉段位 / 悬停的诊断（APP-5）。
 const MISS_LOG_MAX: u32 = 8;
 
 /// 诊断日志比对的帧字段：（场景, 段位串, 战棋分, Duo 分）。
@@ -479,8 +453,10 @@ pub(crate) struct MemLog {
     hover_flips: u32,
     net_miss: Option<String>,
     hover_miss: Option<String>,
+    /// 上次记下的拼装未命中，读中变化类已归并（[`hm_memory::hs::assemble_miss_kind`]）
     assemble_miss: Option<String>,
     miss_lines: u32,
+    assemble_lines: u32,
 }
 
 /// 「有 / 无」与原值：`Some(v)` → `v`，`None` → `无`。
@@ -560,11 +536,6 @@ impl MemLog {
             }
         }
         for (label, now, last) in [
-            (
-                "拼装界面读取未命中",
-                &frame.assemble_miss,
-                &mut self.assemble_miss,
-            ),
             ("段位 / 战棋分未读全", &frame.net_miss, &mut self.net_miss),
             (
                 "对局中悬停卡读取未命中",
@@ -578,6 +549,20 @@ impl MemLog {
                     self.miss_lines += 1;
                     out.push(format!("[memory] {label}：{}", or_none(now.as_deref())));
                 }
+            }
+        }
+        let assemble = frame
+            .assemble_miss
+            .as_deref()
+            .map(hm_memory::hs::assemble_miss_kind);
+        if assemble.is_some() && assemble != self.assemble_miss.as_deref() {
+            self.assemble_miss = assemble.map(str::to_owned);
+            if self.assemble_lines < MISS_LOG_MAX {
+                self.assemble_lines += 1;
+                out.push(format!(
+                    "[memory] 拼装界面读取未命中：{}",
+                    or_none(assemble)
+                ));
             }
         }
         out
@@ -627,29 +612,62 @@ fn memory_reader_tick(
     let suspect = reader.offsets_suspect();
     // IR-B-10-r1：疑点期的侧车牌集不交给引擎（不写 ArenaStore）
     let (vm, arena_deck) = mem_reader_inputs(&frame, suspect, schema, source);
-    let facts = SampleFacts::of(&frame, suspect);
+    let facts = reader.sample_facts(&frame);
     for line in st.log.note(&frame, &vm, reader.attach_info(), suspect) {
         tracing::info!("{line}");
     }
 
     // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
-    let assembly = (frame.ok && frame.attached && vm.offsets_suspect != Some(true))
-        .then(|| {
-            live_assembly_input(
-                &frame,
-                assembly_identity.assembly_match_started_at,
-                assembly_identity.assembly_generation,
-            )
-        })
-        .flatten();
-    let changed =
-        ctx.engine().set_assembly(assembly) | ctx.engine().set_memory(Some(vm), arena_deck);
+    let assembly = assembly_update(
+        &frame,
+        vm.offsets_suspect != Some(true),
+        assembly_identity.assembly_match_started_at,
+        assembly_identity.assembly_generation,
+    );
+    let assembly_changed = match assembly {
+        AssemblyUpdate::Shown(state) => ctx.engine().set_assembly(Some(state)),
+        AssemblyUpdate::Hidden => ctx.engine().set_assembly(None),
+        AssemblyUpdate::Unknown => false,
+    };
+    let changed = assembly_changed | ctx.engine().set_memory(Some(vm), arena_deck);
     if changed {
         crate::bus::broadcast(app);
     }
 
     cadence.note_sample(now, facts);
     cadence.sleep_ms(now)
+}
+
+/// 一帧对拼装界面说了什么（APP-2）。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AssemblyUpdate {
+    /// 读到可见、未遮蔽的我方拼装界面
+    Shown(hm_core::tracker::live_assemble::LiveAssembly),
+    /// 对局中读成功、界面不可见（关闭 / 遮蔽 / 对方的）：引擎把这次选择记为隐藏
+    Hidden,
+    /// 没读、读失败、帧不可信或绑不上当前局：不碰引擎，上一份快照按 1.5 s 过期。未附着与偏移
+    /// 疑点由引擎的 `set_mem_reader` 另行撤销
+    Unknown,
+}
+
+/// 一帧 → 拼装输入。`trusted` = 帧可采信（偏移疑点以外）；局时间与代次取自采样**之前**的引擎事实。
+pub(crate) fn assembly_update(
+    frame: &hm_memory::Frame,
+    trusted: bool,
+    match_started_at: Option<i64>,
+    generation: u64,
+) -> AssemblyUpdate {
+    if !(frame.ok && frame.attached && trusted) {
+        return AssemblyUpdate::Unknown;
+    }
+    match (&frame.assemble, &frame.assemble_miss) {
+        (Some(_), _) => live_assembly_input(frame, match_started_at, generation)
+            .map_or(AssemblyUpdate::Unknown, AssemblyUpdate::Shown),
+        (None, None) if frame.scene == Some(hm_memory::hs::SCENE_GAMEPLAY) => {
+            AssemblyUpdate::Hidden
+        }
+        _ => AssemblyUpdate::Unknown,
+    }
 }
 
 fn live_assembly_input(
@@ -750,7 +768,8 @@ mod tests {
     /// （侧车 5 s 一次）。REVIEW §4.1 第 9 条从「待真机」改成代码门禁。
     #[test]
     fn reader_cadence_matches_the_sidecar_intervals() {
-        use super::{ReaderCadence, SampleFacts, DISABLED_IDLE_MS};
+        use super::{ReaderCadence, DISABLED_IDLE_MS};
+        use hm_memory::runner::SampleFacts;
         let facts = |attached, has_critical, hot, suspect| SampleFacts {
             attached,
             has_critical,
@@ -790,6 +809,290 @@ mod tests {
             }
             assert!(now < T0 + period + DISABLED_IDLE_MS, "{f:?}：不睡过头");
         }
+    }
+
+    /// MEM-7 / APP-2：排程事实取侧车同一份判定。对局中只有 `assembleMiss` 的帧（界面开着、这一帧
+    /// 没读成）仍按 200 ms 采下一帧，1.5 s 的拼装快照不会在两次采样之间过期；悬停卡算关键数据。
+    #[test]
+    fn an_assembly_miss_keeps_the_hot_cadence() {
+        use super::ReaderCadence;
+        const T0: u64 = 10_000;
+        let reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
+        let next_due = |frame: &hm_memory::Frame| {
+            let mut c = ReaderCadence::new();
+            c.note_sample(T0, reader.sample_facts(frame));
+            (T0..).find(|now| c.due(*now)).map(|now| now - T0)
+        };
+        let mut miss = hm_memory::Frame::attached(1);
+        miss.scene = Some(hm_memory::hs::SCENE_GAMEPLAY);
+        miss.assemble_miss = Some("assemble:choicesChanged".into());
+        assert_eq!(next_due(&miss), Some(hm_memory::sched::HOT_MS));
+        miss.assemble_miss = Some("assemble:class".into());
+        assert_eq!(
+            next_due(&miss),
+            Some(hm_memory::sched::CRITICAL_MS),
+            "读取器缺类不是界面开着"
+        );
+        let mut hover = hm_memory::Frame::attached(1);
+        hover.hover_card = Some("CS2_029".into());
+        assert!(reader.sample_facts(&hover).has_critical);
+    }
+
+    const AT: i64 = 36_000_000;
+
+    fn assemble_state() -> hm_memory::protocol::AssembleState {
+        use hm_memory::protocol::{AssembleEntity, AssembleState};
+        let entity = |entity_id, halves, target_id| AssembleEntity {
+            entity_id,
+            controller: 1,
+            card_id: "TIME_037".into(),
+            halves,
+            target_id,
+        };
+        AssembleState {
+            choice_id: 7,
+            source_entity_id: 70,
+            target: entity(70, [0, 0], 0),
+            choices: vec![entity(91, [1, 0], 70), entity(90, [0, 1], 70)],
+            selected_entity_id: None,
+            hovered: None,
+        }
+    }
+
+    fn gameplay_frame(
+        assemble: Option<hm_memory::protocol::AssembleState>,
+        miss: Option<&str>,
+    ) -> hm_memory::Frame {
+        hm_memory::Frame {
+            scene: Some(hm_memory::hs::SCENE_GAMEPLAY),
+            assemble,
+            assemble_miss: miss.map(str::to_owned),
+            ..hm_memory::Frame::attached(1)
+        }
+    }
+
+    /// APP-2：读成功且界面不可见才是「隐藏」；读失败、没读、帧不可信或绑不上当前局都是「不知道」，
+    /// 不碰引擎里的拼装状态。
+    #[test]
+    fn assembly_update_separates_hidden_from_unknown() {
+        use super::{assembly_update, AssemblyUpdate};
+        let update = |f: &hm_memory::Frame| assembly_update(f, true, Some(AT), 3);
+        match update(&gameplay_frame(Some(assemble_state()), None)) {
+            AssemblyUpdate::Shown(s) => {
+                assert_eq!((s.match_started_at, s.generation, s.choice_id), (AT, 3, 7));
+                assert_eq!(s.choices.len(), 2);
+            }
+            other => panic!("读到界面：{other:?}"),
+        }
+        assert!(
+            matches!(
+                update(&gameplay_frame(
+                    Some(assemble_state()),
+                    Some("assemble:hover:state")
+                )),
+                AssemblyUpdate::Shown(_)
+            ),
+            "悬停链路断了，候选照用"
+        );
+        assert_eq!(
+            update(&gameplay_frame(None, Some("assemble:choicesChanged"))),
+            AssemblyUpdate::Unknown,
+            "读失败不是隐藏"
+        );
+        assert_eq!(update(&gameplay_frame(None, None)), AssemblyUpdate::Hidden);
+        let unread = hm_memory::Frame {
+            scene: None,
+            ..gameplay_frame(None, None)
+        };
+        assert_eq!(
+            update(&unread),
+            AssemblyUpdate::Unknown,
+            "场景没读到就没读拼装"
+        );
+        assert_eq!(
+            update(&hm_memory::Frame::detached(Some(1))),
+            AssemblyUpdate::Unknown
+        );
+        for frame in [
+            gameplay_frame(Some(assemble_state()), None),
+            gameplay_frame(None, None),
+        ] {
+            assert_eq!(
+                assembly_update(&frame, false, Some(AT), 3),
+                AssemblyUpdate::Unknown,
+                "偏移疑点期的帧不可信"
+            );
+        }
+        assert_eq!(
+            assembly_update(&gameplay_frame(Some(assemble_state()), None), true, None, 3),
+            AssemblyUpdate::Unknown,
+            "绑不上当前局"
+        );
+    }
+
+    /// APP-2：「读到 → 读失败 → 读到」三帧经引擎，日志侧发现面板一直在、一直是拼装视图；读成功且
+    /// 界面不可见才把这次选择藏起来。
+    #[test]
+    fn a_failed_read_between_two_reads_keeps_the_assembly_panel() {
+        use super::{assembly_update, AssemblyUpdate};
+        let mut engine = assembly_choice_engine();
+        let feed = |engine: &mut crate::engine::Engine, frame: &hm_memory::Frame| {
+            let t = engine.tracker();
+            match assembly_update(frame, true, t.match_started_at(), t.assembly_generation()) {
+                AssemblyUpdate::Shown(state) => engine.set_live_assembly(Some(state)),
+                AssemblyUpdate::Hidden => engine.set_live_assembly(None),
+                AssemblyUpdate::Unknown => {}
+            }
+            assembly_view(engine)
+        };
+        let read = gameplay_frame(Some(assemble_state()), None);
+        let failed = gameplay_frame(None, Some("assemble:choicesChanged"));
+        for (step, frame) in [("读到", &read), ("读失败", &failed), ("再读到", &read)] {
+            assert_eq!(feed(&mut engine, frame), Some(true), "{step}");
+        }
+        assert_eq!(
+            feed(&mut engine, &gameplay_frame(None, None)),
+            None,
+            "读成功、界面已关：这次选择藏起来"
+        );
+    }
+
+    /// APP-2：读取被禁用 / 断开 / 偏移存疑时撤掉内存拼装快照，但不把这次选择藏起来——发现面板
+    /// 退回日志侧视图；之前因界面关闭藏起来的选择同样恢复成日志侧视图。
+    #[test]
+    fn losing_the_reader_falls_back_to_the_log_side_discover_view() {
+        use super::{assembly_update, AssemblyUpdate};
+        let mut engine = assembly_choice_engine();
+        let shown = |engine: &mut crate::engine::Engine| {
+            let t = engine.tracker();
+            let AssemblyUpdate::Shown(state) = assembly_update(
+                &gameplay_frame(Some(assemble_state()), None),
+                true,
+                t.match_started_at(),
+                t.assembly_generation(),
+            ) else {
+                panic!("读到拼装");
+            };
+            engine.set_live_assembly(Some(state));
+            assert_eq!(assembly_view(engine), Some(true), "拼装视图");
+            let _ = engine.take_changed();
+        };
+        shown(&mut engine);
+        engine.set_mem_reader(None, None);
+        assert_eq!(assembly_view(&engine), Some(false), "读取停用：日志侧视图");
+        assert!(engine.take_changed(), "视图变了要广播");
+
+        shown(&mut engine);
+        engine.set_mem_reader(
+            Some(hm_core::types::MemReaderVM {
+                attached: true,
+                offsets_suspect: Some(true),
+                ..hm_core::types::MemReaderVM::default()
+            }),
+            None,
+        );
+        assert_eq!(assembly_view(&engine), Some(false), "偏移存疑：日志侧视图");
+
+        shown(&mut engine);
+        engine.set_live_assembly(None);
+        assert_eq!(assembly_view(&engine), None, "界面关了：藏起来");
+        engine.set_mem_reader(None, None);
+        assert_eq!(
+            assembly_view(&engine),
+            Some(false),
+            "读取停用后不再认「界面关了」"
+        );
+    }
+
+    /// 发现面板是否在、是否每张都是拼装视图。
+    fn assembly_view(engine: &crate::engine::Engine) -> Option<bool> {
+        engine
+            .tracker()
+            .discover_vm()
+            .map(|d| d.cards.iter().all(|c| c.assemble_half.is_some()))
+    }
+
+    /// 本方第 3 回合、日志侧正在进行一次拼装发现（choice 7）的引擎。
+    fn assembly_choice_engine() -> crate::engine::Engine {
+        use hm_core::events::{DiscoverChoice, PowerEvent as E};
+        let mut engine = crate::test_support::test_engine();
+        let t = engine.tracker_mut();
+        t.now = Box::new(|| AT);
+        let start: Vec<E> = serde_json::from_str(
+            r#"[{"type":"gameStart"},{"type":"localPlayer","playerId":1,"name":"A#1"},
+                {"type":"turn","turn":3,"currentPlayerId":1}]"#,
+        )
+        .expect("开局事件");
+        t.feed_power_events(&start, false, true);
+        let choices = assemble_state()
+            .choices
+            .into_iter()
+            .map(|c| DiscoverChoice {
+                entity_id: i64::from(c.entity_id),
+                card_id: c.card_id,
+            })
+            .collect();
+        t.feed_power_events(
+            &[E::Discover {
+                choice_id: 7,
+                player_id: Some(1),
+                source_card_id: Some("TIME_037".into()),
+                source_entity_id: Some(70),
+                cards: choices,
+            }],
+            false,
+            true,
+        );
+        engine
+    }
+
+    /// APP-5：拼装未命中单独限量，读中变化类归并成一种——界面动画期间交替出现的
+    /// `assemble:changed` / `assemble:choicesChanged` 只记一行，也挤不掉段位 / 悬停的诊断。
+    #[test]
+    fn assembly_misses_have_their_own_log_budget() {
+        use hm_core::types::MemReaderVM;
+        use hm_memory::Frame;
+        let mut log = super::MemLog::default();
+        let attach = || Some((42u32, "6000.3.11".to_string(), "6000.3".to_string()));
+        let vm = MemReaderVM {
+            attached: true,
+            ..MemReaderVM::default()
+        };
+        let frame = |assemble: &str, net: Option<&str>| Frame {
+            assemble_miss: Some(assemble.to_string()),
+            net_miss: net.map(str::to_owned),
+            ..Frame::attached(42)
+        };
+        let _ = log.note(&Frame::attached(42), &vm, attach(), false);
+        let raced: Vec<String> = [
+            "assemble:changed",
+            "assemble:choicesChanged",
+            "assemble:hover:changed",
+            "assemble:changed",
+        ]
+        .iter()
+        .flat_map(|m| log.note(&frame(m, None), &vm, attach(), false))
+        .collect();
+        assert_eq!(
+            raced,
+            vec!["[memory] 拼装界面读取未命中：assemble:changed".to_string()]
+        );
+        let mut assembly_lines = raced.len();
+        for i in 0..20 {
+            let code = ["assemble:identity", "assemble:budget"][i % 2];
+            assembly_lines += log.note(&frame(code, None), &vm, attach(), false).len();
+        }
+        assert_eq!(assembly_lines, super::MISS_LOG_MAX as usize, "拼装单独限量");
+        assert_eq!(
+            log.note(
+                &frame("assemble:budget", Some("valueSlots:n=3")),
+                &vm,
+                attach(),
+                false
+            ),
+            vec!["[memory] 段位 / 战棋分未读全：valueSlots:n=3".to_string()],
+            "段位诊断的额度没被拼装用掉"
+        );
     }
 
     /// IR-D-02（F2-10）：偏移失配提示从首次成立起保持（侧车 `DiagState` 的锁存值），直到读到关键数据

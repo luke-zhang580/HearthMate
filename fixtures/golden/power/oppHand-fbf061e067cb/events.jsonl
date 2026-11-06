@@ -36,6 +36,6 @@
 {"beingPlayed":false,"cardId":"EX1_012","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":40,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":1},"hand":{"1":0,"2":4},"type":"counts"}
 {"blockSeq":1,"entityId":30,"type":"actionCheckpoint"}
-{"cardId":"CS2_030","controller":2,"entityId":30,"premium":0,"type":"reveal","zone":"PLAY"}
 {"beingPlayed":true,"cardId":"CS2_030","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":30,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":1},"hand":{"1":0,"2":3},"type":"counts"}
+{"cardId":"CS2_030","controller":2,"entityId":30,"premium":0,"type":"reveal","zone":"PLAY"}

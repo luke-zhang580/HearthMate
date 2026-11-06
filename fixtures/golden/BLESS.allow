@@ -1,176 +1,112 @@
-# R25-07：五份真实战棋输入独立逐实体统计，新增 real_bg 语义回归。
-# 139963 / combat / shop、36393、Duo 的 RESOURCES-USED+TEMP 为 0/0/0/1/1。
-changed:bg.gold
-changed:bgPanel.goldTip.parts[*].vars.n.raw
-changed:bgPanel.sub[*].text.vars.n.raw
-# 当前卡库缺失的旧随从仍有显式 MINION；死亡计数包含 CHANGE_ENTITY 后的身份。
-# 新增死亡：139963 己/敌 18/18，shop 2/1，36393 9/2，Duo 1/3；combat 0/0。
-changed:counters.ceaseless
-changed:counters.myMinionsDied
-changed:counters.myMinionsDiedThisTurn
-changed:counters.oppMinionsDied
-changed:counters.oppMinionsDiedThisTurn
-# ALL 卡：GIL_681 / BG_GIL_681_G / BGDUO_115；龙打出 139963=5、36393=1，后者手中=1。
-changed:counters.myDragonsPlayed
-changed:counters.myDragonsInHand
-# Duo 第 17897/46700 行的 BG28_810/BG28_168：显式 SPELL，TAVERN 学派。
-changed:counters.mySpellsPlayed
-added:counters.mySpellSchools[*]
-# 上述事实的墓地、鱼人池与徽章投影；逐 cardId 核验，已有记录只补 ALL 的鱼人标记。
-added+removed+changed:grave.mine
-added+removed+changed:grave.opp
-changed:grave.mineTotal
-changed:grave.oppTotal
-added+removed+changed:grave.pools.murloc
-added+removed+changed:grave.oppPools.murloc
-added:grave.pools.badges[*]
-added+removed+changed:counterBadges
-# 输入、原始事件和 records.json 全部不变；其它 VM 树强相等。
+# 本轮：LOG-01、TST-3、meta.cardsSnapshotBuild 改正（TST-1 按轮重写，只含本轮规则）。
+# 所有 vm.json / records.json 与其它可比对 JSON 均不变；没有字段级规则。
 
-# 37.0 牌库顺序修复：原输入的两条 SHUFFLE_DECK（PlayerID=1 / 2）新增 deckShuffled。
-# 移除这两条后，与旧快照的 965 条事件逐条一致；输入、VM 与战绩不变。
+# LOG-01：对手打出隐藏手牌时 Reveal 不再先于该牌 HAND->PLAY 的 Zone，改到 Zone（及随附 counts）之后。
+# 18 份 events.jsonl 共 28 条 reveal 后移；去掉 reveal 后其余事件逐条相同，reveal 的多重集合不变；
+# 输入、VM 与战绩不变。real-arena 单列：它是真实日志，10 条 reveal 后移，其余同上。
 raw power/real-arena-underground-2026-09-10/events.jsonl
-
-# 英雄生命上限显示：仅从已有 HEALTH 标签新增双方上限字段，其余 VM 与战绩逐字段不变。
-added:game.myHeroMaxHp
-added:game.oppHeroMaxHp
-
-# B2-06 真实回溯：顶层 PLAY 新增有界动作检查点，GAME_RESET 精确撤销。
-# 78 个输入的 185 条 actionCheckpoint 已逐项核对；移除新增事件后原事件逐条完全相同。
-# 未修改输入、VM 或战绩；详见 target/card-support-20261103/event-diff-audit.json。
-raw power/controlFlow-a8987f1d1820/events.jsonl
+# 其余 17 份是合成用例，共 18 条 reveal 后移。
 raw power/counters-012148828ed8/events.jsonl
-raw power/counters-1486e07e4f84/events.jsonl
 raw power/counters-21819a0faf16/events.jsonl
-raw power/counters-67a9c053dd42/events.jsonl
-raw power/counters-6f295c61d8df/events.jsonl
-raw power/counters-7ee50ac27b52/events.jsonl
-raw power/counters-890dadc5a7dd/events.jsonl
-raw power/counters-c1fd10dd2933/events.jsonl
-raw power/counters-c67396b02a5e/events.jsonl
-raw power/counters-c72d21e3315a/events.jsonl
-raw power/counters-cb0604dc4987/events.jsonl
-raw power/counters-cf47f490f2cd/events.jsonl
-raw power/counters-d6ac5a3fd5c4/events.jsonl
-raw power/counters-d804f70f837e/events.jsonl
 raw power/counters-df184436da22/events.jsonl
-raw power/counters-f11405815efe/events.jsonl
-raw power/counters-fa7dd7ba9288/events.jsonl
 raw power/counters-fbc2e8a520bd/events.jsonl
-raw power/deckExtras-177d624c90c7/events.jsonl
-raw power/deckExtras-bcb04a12fb6b/events.jsonl
-raw power/effects-432044372b2d/events.jsonl
-raw power/effects-56360218fab6/events.jsonl
-raw power/effects-567d79daf45f/events.jsonl
-raw power/effects-5940e302a936/events.jsonl
-raw power/effects-9c785aaa31b4/events.jsonl
-raw power/effects-ad85e19db884/events.jsonl
 raw power/matchDetail-a8f515fe9d20/events.jsonl
 raw power/oppDeck-060da46d54d1/events.jsonl
-raw power/oppDeck-11dbc2eb26ed/events.jsonl
 raw power/oppDeck-da83da60afcb/events.jsonl
 raw power/oppDeck-e325b00af7bd/events.jsonl
 raw power/oppHand-cdce3e8e2392/events.jsonl
 raw power/oppHand-fbf061e067cb/events.jsonl
 raw power/oppSummoned-5b2b9487fb95/events.jsonl
-raw power/oracles-09a8bec362a4/events.jsonl
-raw power/oracles-0dd7099bc94b/events.jsonl
-raw power/oracles-154157eaf420/events.jsonl
-raw power/oracles-21ca53f4fb4e/events.jsonl
-raw power/oracles-2d6d5b15d9c5/events.jsonl
-raw power/oracles-30612f324c7b/events.jsonl
-raw power/oracles-3948c888ccdb/events.jsonl
-raw power/oracles-397ff8519901/events.jsonl
-raw power/oracles-47b6a5da7718/events.jsonl
-raw power/oracles-5f0a21644c34/events.jsonl
-raw power/oracles-61a2c6340c20/events.jsonl
-raw power/oracles-8372d4664b80/events.jsonl
-raw power/oracles-aea6da1ac944/events.jsonl
-raw power/oracles-ebd480ca965c/events.jsonl
-raw power/oracles-fff99aa2c081/events.jsonl
-raw power/outFinder-13f073a31954/events.jsonl
-raw power/outFinder-22cd62f4686b/events.jsonl
-raw power/outFinder-b8c659e386db/events.jsonl
-raw power/outFinder-be02379de6a3/events.jsonl
-raw power/outFinder-c61b037d3cca/events.jsonl
-raw power/outFinder-dbcefa38b695/events.jsonl
-raw power/outFinder-f6981b3d7e18/events.jsonl
-raw power/powerLog-22e8bb7ce028/events.jsonl
 raw power/powerLog-25cad712b0f8/events.jsonl
 raw power/powerLog-28b895d4609d/events.jsonl
 raw power/powerLog-92d65f2e2c7c/events.jsonl
 raw power/powerLog-95d736cdd5d1/events.jsonl
 raw power/powerLog-964f6ac82ecd/events.jsonl
 raw power/powerLog-cf01169e1cab/events.jsonl
-raw power/powerLogRealFormat-eff5e32342eb/events.jsonl
-raw power/reconnectHistory-100cf63545cd/events.jsonl
-raw power/reviewFixes12-6563cacfd88d/events.jsonl
-raw power/secretsUi-0b3d90a9272c/events.jsonl
-raw power/secretsUi-290faf6a230a/events.jsonl
-raw power/secretsUi-3d2aa1d7326f/events.jsonl
-raw power/secretsUi-61bd32f51a53/events.jsonl
-raw power/secretsUi-64ca8872bcab/events.jsonl
-raw power/secretsUi-6adc64fe6e7f/events.jsonl
-raw power/secretsUi-a22f0693d62c/events.jsonl
-raw power/secretsUi-aa0e2a388972/events.jsonl
-raw power/secretsUi-c2f24e3a22ca/events.jsonl
-raw power/secretsUi-e6b4300aacd3/events.jsonl
 
-# 2026-11-04 explicit hand keywords; source proof: target/card-support-20261103/marker-event-source-proof.json
-raw power/powerLog-e5bb52b72b03/events.jsonl
+# TST-3：MANIFEST.cardsSnapshot 只新增 sha256（固定历史快照的摘要），build / 卡数 / locale 与快照本身不变。
+raw MANIFEST.json
 
-# 2026-11-04 entity keywords: audited source tags and printed card mechanics; only new VM fields.
-added:deck.hand[*].keywords
-added:board.mine[*].keywords
-raw power/powerLog-a5c853c08171/events.jsonl
-raw power/powerLog-abb574700249/events.jsonl
-raw power/secretsUi-25b940f436d3/events.jsonl
-
-# Current hand ATK is now forwarded for entity-aware recruit filters.
-raw power/counters-a199960cf6eb/events.jsonl
-
-# Pin the byte-identical 255026 input before updating the live bundle to 256589.
-raw cards/cards-snapshot-255026.json.gz
-
-# Triggered-secret counter defaults: only add secretsTriggered auto/auto to
-# defaultCounterModes and the three object-valued sanitize outputs; inputs and
-# all previous values unchanged (secrets-defaults-diff.json).
-counters added:defaultCounterModes.secretsTriggered
-counters added:sanitizeCounterModes[2].out.secretsTriggered
-counters added:sanitizeCounterModes[3].out.secretsTriggered
-counters added:sanitizeCounterModes[4].out.secretsTriggered
-
-# SHOW HAND->PLAY now shares pending-play settlement; 17 event-only permutations,
-# plus 10 source-proven COST entries and 5 deduplicated intermediate counts in
-# real-arena-underground-2026-09-10 (show-counter-golden-audit.json).
-# That case's MEND_504 / MEND_500 were actually free, not printed 2 / 4:
-# only counters.oppSpellMana changes from 19 to 13; every other VM field is equal.
-changed:counters.oppSpellMana
-
-# Exact live entity IDs for validated card-detail queries; 169 VMs / 453 additions,
-# no existing value changed (context-golden-audit-r2.json).
-added:deck.hand[*].entityId
-added:board.mine[*].entityId
-added:board.opp[*].entityId
-added:effects.mine[*].entityId
-added:effects.opp[*].entityId
-added:discover.cards[*].entityId
-
-# Runtime costs: 68 inserted actual COST/ZONE_POSITION observations (raw entity/value verified).
-# Six VM files only remove seven fabricated zero armor fields; all other VM values equal.
-# runtime-golden-review.json records each delta and before/after digest.
-raw power/counters-fbc2e8a520bd/events.jsonl
-removed:game.myHeroArmor
-removed:game.oppHeroArmor
-# LOOT_539 keeps its static spell filter and gains the two explicit detail branches.
-rules changed:poolKinds[184].genPool
-
-# CATA_820 exposes both drawn deck minions and buffed hand minions; reviewed in variant-pools-golden-review.json.
-rules changed:poolKinds[35].genPool
-rules changed:poolKinds[73].genPool
-rules changed:poolKinds[309].genPool
-
-# U-7（E-9，B 清单 1.11 / 4.4）：选英雄没有云端场均时数据栏为空，real-bg-139963-pick 的 4 个候选 stat 由 bg.heroPickNoData 变为空对象。
-removed:bgPanel.heroPicks[*].stat.key
-# U-7（E-9，U7-A-10）：不支持的模式与牌库模型污染告警的色调由 unknown 改为 warn（counters-4b9d4739dc42、powerLog-33d3be0967f0、secretsUi-7ed26e90939b、zonePipeline-bef64ec1a0a9）。
-changed:deckPanel.alerts[*].tone
+# 81 个 cardsDb=snapshot 用例的 meta.cardsSnapshotBuild 由 251952 改为重放实际使用的 255026；
+# meta.json 只改这一字段，没有代码读取它，输入摘要与 VM 不变。
+raw power/battlegrounds-1d90f4068efc/meta.json
+raw power/battlegrounds-2912598121b5/meta.json
+raw power/battlegrounds-60bc4a827375/meta.json
+raw power/deckSync-1ad074c39607/meta.json
+raw power/deckSync-6f769987e984/meta.json
+raw power/discover-6a4084868063/meta.json
+raw power/discover-728b049756ba/meta.json
+raw power/discover-fa2ae1869878/meta.json
+raw power/logWatcher-082e2052f157/meta.json
+raw power/logWatcher-43cf6517189b/meta.json
+raw power/logWatcher-79265a7303dd/meta.json
+raw power/logWatcher-f18b09743e8f/meta.json
+raw power/powerLog-05d22de494d4/meta.json
+raw power/powerLog-0bba3233703e/meta.json
+raw power/powerLog-15e82123d27f/meta.json
+raw power/powerLog-16d0b1e01370/meta.json
+raw power/powerLog-18ee3b836547/meta.json
+raw power/powerLog-20e5e9ff3d84/meta.json
+raw power/powerLog-22e8bb7ce028/meta.json
+raw power/powerLog-259de9f5bf17/meta.json
+raw power/powerLog-25cad712b0f8/meta.json
+raw power/powerLog-28b895d4609d/meta.json
+raw power/powerLog-2e18647e532c/meta.json
+raw power/powerLog-2efe577e73b0/meta.json
+raw power/powerLog-33d3be0967f0/meta.json
+raw power/powerLog-39d4bcba470e/meta.json
+raw power/powerLog-39d4cbe7a826/meta.json
+raw power/powerLog-43288a12c551/meta.json
+raw power/powerLog-53ffa9e293c4/meta.json
+raw power/powerLog-5be732e817d9/meta.json
+raw power/powerLog-5df79ef64a70/meta.json
+raw power/powerLog-6d898b3673d5/meta.json
+raw power/powerLog-6fb6d3cf298a/meta.json
+raw power/powerLog-76a682affa45/meta.json
+raw power/powerLog-7741d17b44a4/meta.json
+raw power/powerLog-79553b671d06/meta.json
+raw power/powerLog-7d8718a96bc2/meta.json
+raw power/powerLog-8114799d137e/meta.json
+raw power/powerLog-81d53ee78ee7/meta.json
+raw power/powerLog-82150f2b7c2f/meta.json
+raw power/powerLog-8dc33ab3df0e/meta.json
+raw power/powerLog-92d65f2e2c7c/meta.json
+raw power/powerLog-93d08564d639/meta.json
+raw power/powerLog-95d736cdd5d1/meta.json
+raw power/powerLog-964f6ac82ecd/meta.json
+raw power/powerLog-9d1850affa57/meta.json
+raw power/powerLog-a39895892cd3/meta.json
+raw power/powerLog-a4c9a1ca78a8/meta.json
+raw power/powerLog-a5ab34cae2ce/meta.json
+raw power/powerLog-a5c853c08171/meta.json
+raw power/powerLog-abb574700249/meta.json
+raw power/powerLog-ac08f8ac9d3e/meta.json
+raw power/powerLog-b4fd682741b7/meta.json
+raw power/powerLog-b7313afc5ead/meta.json
+raw power/powerLog-b7ddff71f647/meta.json
+raw power/powerLog-c14939002c5e/meta.json
+raw power/powerLog-c17651effe71/meta.json
+raw power/powerLog-c17cb9b56f9a/meta.json
+raw power/powerLog-c1e54aad6885/meta.json
+raw power/powerLog-cd1dcd40bba6/meta.json
+raw power/powerLog-cf01169e1cab/meta.json
+raw power/powerLog-d028b1984eee/meta.json
+raw power/powerLog-d1c45080215d/meta.json
+raw power/powerLog-e5bb52b72b03/meta.json
+raw power/powerLog-e9ae33fd67ec/meta.json
+raw power/powerLog-ea0e2510110e/meta.json
+raw power/powerLog-ea460a4194a1/meta.json
+raw power/powerLog-f93e8e255985/meta.json
+raw power/powerLogRealFormat-60cdee9181c7/meta.json
+raw power/powerLogRealFormat-eff5e32342eb/meta.json
+raw power/real-arena-underground-2026-09-10/meta.json
+raw power/real-bg-139963/meta.json
+raw power/real-bg-139963-combat/meta.json
+raw power/real-bg-139963-pick/meta.json
+raw power/real-bg-139963-shop/meta.json
+raw power/real-bg-36393/meta.json
+raw power/real-bg-duo-206605/meta.json
+raw power/reviewFixes12-3886cf896c82/meta.json
+raw power/reviewFixes12-6563cacfd88d/meta.json
+raw power/reviewFixes12-cc244f32d987/meta.json
+raw power/sessionMemory-425637c46b3a/meta.json

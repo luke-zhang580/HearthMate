@@ -90,6 +90,11 @@ path = "tests/archetypes.rs"
 name = "cards_db_parity"
 path = "tests/cards_db_parity.rs"
 
+# 全卡支持的集中行为回归（单文件；自设体积上限由该文件的 size_budget 用例核对）
+[[test]]
+name = "card_support"
+path = "tests/card_support.rs"
+
 # B1-13：「无法识别行」计数在全部金标输入上为 0（防误报）
 [[test]]
 name = "parse_errors"

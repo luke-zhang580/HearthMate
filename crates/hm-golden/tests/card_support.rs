@@ -19,6 +19,40 @@ macro_rules! eq {
 
 macro_rules! rows { ($($row:expr);* $(;)?) => { [$($row),*] }; }
 
+fn own_source() -> String {
+    let src = std::fs::read(repo_root().join(file!())).unwrap();
+    String::from_utf8(src).unwrap().replace('\r', "")
+}
+
+/// Self-imposed budget: 128 KiB (D-3), bytes without `\r`.
+#[test]
+fn size_budget() {
+    let len = own_source().len();
+    assert!(len <= 131_072, "{len} B (without CR) > 131072 B");
+}
+
+/// `min-tests` counts `#[test]` functions, not matrix rows: each `table!` keeps
+/// at least the rows it had when the floor was last raised (DOC-04).
+#[test]
+fn matrix_case_floor() {
+    let src = own_source();
+    let rows: Vec<usize> = src
+        .split("table!(\n")
+        .skip(1)
+        .map(|t| t[..t.find("\"\n    );").unwrap()].lines().count())
+        .collect();
+    assert!(
+        rows.len() == 4 && rows.iter().zip(FLOOR).all(|(n, f)| *n >= f),
+        "{rows:?} < {FLOOR:?}"
+    );
+}
+const FLOOR: [usize; 4] = [140, 16, 134, 4];
+
+fn prod() -> Tracker {
+    let db = hm_golden::cards_fixture::bundled_production_db();
+    ready(Tracker::new(Box::new(db)).with_rules(rules()))
+}
+
 #[rustfmt::skip]
 fn pool(t: &Tracker, query: &str, want: &str) {
     let (want, samples) = want.split_once('~').unwrap_or((want, ""));
@@ -84,7 +118,7 @@ fn nested_case(actor: i64, moves: bool, side: i64, cost: i64, mode: i64) {
         ev.extend(run!(p, t, 1; "@42 z=PLAY\n@42 z=GRAVEYARD"));
     }
     ev.extend(run!(p, t, 1; "."));
-    eq!(!ev .iter() .any(|e| matches!(e, E::Zone { entity_id: 40, to, .. } if to == "PLAY" )) => true);
+    eq!(!ev.iter().any(|e| matches!(e, E::Zone { entity_id: 40, to, .. } if to == "PLAY" )) => true);
     ev.extend(run!(p, t, 1; ">TRIGGER 41 0"));
     if mode >= 3 {
         let tag = if mode == 3 { "CANT_PLAY" } else { "231" };
@@ -99,7 +133,6 @@ fn nested_case(actor: i64, moves: bool, side: i64, cost: i64, mode: i64) {
 
 #[test]
 fn choices() {
-    eq!(std::fs::metadata(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/card_support.rs")).expect("io").len() <= 65536 => true);
     for (player, want) in rows![
         ("A S#111", Some(1));
         ("A S", Some(1));
@@ -166,13 +199,7 @@ fn moves() {
 #[test]
 fn pools() {
     let ids = "DRG_008 DRG_051 DRG_251 DRG_255 DRG_258 DRG_317 DRG_323 DRG_324 TLC_EVENT_400";
-    let cache = tempfile::tempdir().unwrap();
-    let db = hm_golden::cards_fixture::production_snapshot_db(
-        &repo_root().join("data/cards-snapshot-zhCN.json.gz"),
-        cache.path(),
-    )
-    .unwrap();
-    let mut t = ready(Tracker::new(Box::new(db)).with_rules(rules()));
+    let mut t = prod();
     let mut p = effect_parser();
     for player in [1, 2] {
         for (n, id) in ids.split_whitespace().enumerate() {
@@ -184,7 +211,8 @@ fn pools() {
     }
     eq!(t.cs.effects.len() => ids.split_whitespace().count() * 2);
     assert!(t.cs.active_secrets.is_empty());
-    for row in "D1|CATA_820t DMF_054 DMF_054t EDR_843b CATA_820@deck|EX1_298 CS2_029|EX1_298
+    let cases = table!(
+        "D1|CATA_820t DMF_054 DMF_054t EDR_843b CATA_820@deck|EX1_298 CS2_029|EX1_298
 D1|TOY_801 TOY_801t TOY_801a EDR_843a|EX1_298 CS2_029|CS2_029
 D1|BAR_536 BAR_536t BAR_536t2|CS2_172 EX1_008 CS2_029|CS2_172
 D1|EDR_843 EDR_843t1|EX1_298 CS2_029 CS2_106|EX1_298 CS2_029
@@ -324,14 +352,14 @@ H1|WW_814#100|WW_814:4:6|$4|@100 ATK=oops;@100 ATK=4
 H1|WW_374||?|@2 CORPSES=3junk
 H1|OG_101#100|OG_101:0|?|@2 RESOURCES=10;@2 TEMP_RESOURCES=0;@2 RESOURCES_USED=oops
 H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
-        .lines()
-    {
+    );
+    check_table(cases, |row| {
         let f: Vec<_> = row.split('|').collect();
-        t = prepare_pool(t, f[0], f[2], f.get(4).copied());
+        prepare_pool(&mut t, f[0], f[2], f.get(4).copied());
         for query in f[1].split_whitespace() {
             pool(&t, query, f[3]);
         }
-    }
+    });
     for id in "TSC_087 VAC_304 TSC_658 DEEP_004".split_whitespace() {
         t = ready(t);
         send!(t; &[zone(90, id, 1, "DECK", "HAND"), played(95, "CS2_029", 1, "PLAY"), zone(91, id, 1, "DECK", "HAND")]);
@@ -347,8 +375,6 @@ H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
         }
         pool(&t, &format!("^{id}#90"), "?");
     }
-    t = cast_history(t);
-    t = assembled_matrix(t);
     t.cs.heroes.clear();
     assert!(t.dynamic_related("VAC_333").is_none());
     t = ready(t);
@@ -364,32 +390,28 @@ H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
     let pool = t.dynamic_related("VAC_948").unwrap().cards;
     eq!(pool.len() => 4);
     assert!(pool.iter().all(|c| c.cost == 8));
-    use hm_core::{cards_db::CardPoolFormat, rules::gen_pool::GenPoolFilter};
+    use hm_core::{cards_db::CardPoolFormat::Wild, rules::gen_pool::GenPoolFilter};
     let mut filter: GenPoolFilter = json::from_str(r#"{"anyClass":true}"#).unwrap();
     let banned = [
         "TTN_960", "YOG_516", "RLK_063", "ETC_210", "BE_009", "BE_013", "BE_017", "BE_784",
     ];
     for explicit in [false, true, false] {
         filter.ids = explicit.then(|| banned.iter().map(|id| (*id).into()).collect());
-        let pool = t
-            .cards
-            .collectible_pool(&filter, CardPoolFormat::Wild, None);
+        let pool = t.cards.collectible_pool(&filter, Wild, None);
         for id in banned {
-            eq!(pool.iter() .any(|c| hm_core::card_id::strip_set_prefix(&c.id) == id) => explicit, "{id}");
+            eq!(pool.iter().any(|c| hm_core::card_id::strip_set_prefix(&c.id) == id) => explicit, "{id}");
         }
         if !explicit {
             assert!(pool.iter().any(|c| c.id == "RLK_025"));
         }
     }
-    assembly_boundaries(school_effects(objective_effects(player_effects(
-        generated_pools(t),
-    ))));
 }
 
-fn cast_history(mut t: Tracker) -> Tracker {
-    for (side, prefix) in [(1, ""), (2, "^")] {
-        for chunk in [1, usize::MAX] {
-            for row in "M|1|90||CS2_061|
+#[test]
+fn cast_history() {
+    let mut t = prod();
+    let cases = table!(
+        "M|1|90||CS2_061|
 H|1|90|@90 p=2;@100 267=90|CS2_061|
 M|2|0|@100 CARD_TARGET=90||CS2_061
 M|1|90|@90 z=GRAVEYARD|CS2_061|
@@ -405,34 +427,28 @@ M|1|90|@100 231=1||
 M|1|90|@100 340=1||
 M|1|90|@100 COUNTER=1||
 M|1|90|@100 231=1;@100 COUNTER=0|CS2_061|"
-                .lines()
-            {
-                let f: Vec<_> = row.split('|').collect();
+    );
+    check_table(cases, |row| {
+        let f: Vec<_> = row.split('|').collect();
+        for (side, prefix) in [(1, ""), (2, "^")] {
+            for chunk in [1, usize::MAX] {
                 let target = rows![f[0]; f[1]; f[2]; "+80 TSC_087\n:t=M\n:p=1\n:z=HAND"];
-                let (next, mut p) = cast_scenario(t, side, "CS2_061", &target, f[3], chunk, true);
-                t = next;
+                let mut p = stage_cast(&mut t, side, "CS2_061", &target, f[3], chunk, true);
+                // Not a no-op: RecordedCast::clone detaches the live target handle.
                 t.cs.play_timeline = t.cs.play_timeline.clone();
                 for (id, want) in [("BT_334", f[4]), ("CORE_BT_334", f[4]), ("VAC_407", f[5])] {
                     pool(&t, &format!("{prefix}{id}"), want);
                 }
                 let n = i64::from(!f[3].ends_with("=1"));
+                let cast = |hit: bool| if hit { "CS2_061" } else { "" };
                 eq!(cast_stats(&t,side) => (n,3*n,n));
-                pool(
-                    &t,
-                    "TSC_087#80",
-                    if side == 1 && n == 1 { "CS2_061" } else { "" },
-                );
-                pool(
-                    &t,
-                    &format!("{prefix}ETC_532"),
-                    if n == 1 { "CS2_061" } else { "" },
-                );
+                pool(&t, "TSC_087#80", cast(side == 1 && n == 1));
+                pool(&t, &format!("{prefix}ETC_532"), cast(n == 1));
                 run!(p,t,chunk; = "@1 TURN=4\n@{} CURRENT_PLAYER=1", side+1);
-                let want = if f[3].ends_with("=1") { "" } else { "CS2_061" };
-                pool(&t, &format!("{prefix}TRL_345"), want);
+                pool(&t, &format!("{prefix}TRL_345"), cast(n == 1));
             }
         }
-    }
+    });
     let mut p = effect_parser();
     seed_pool(&mut t, &mut p, "S", 1, 200, "EX1_622");
     pool(&t, "REV_373", "EX1_622");
@@ -441,8 +457,7 @@ M|1|90|@100 231=1;@100 COUNTER=0|CS2_061|"
     seed_pool(&mut t, &mut p, "S", 1, 201, "EX1_302");
     pool(&t, "REV_373", "EX1_302");
     pool(&t, "BT_334", "?");
-    let (next, mut p) = cast_scenario(t, 1, "EX1_302", &["M", "1", "90"], "", 1, false);
-    t = next;
+    let mut p = stage_cast(&mut t, 1, "EX1_302", &["M", "1", "90"], "", 1, false);
     pool(&t, "REV_373", "?");
     eq!(t.counters_vm().unwrap().my_spells_played => 0);
     let pending = t.cs.clone();
@@ -464,17 +479,17 @@ M|1|90|@100 231=1;@100 COUNTER=0|CS2_061|"
         }
         pool(&t, "TRL_345", if turn == 6 { "EX1_622" } else { "?" });
     }
-    t
 }
 
-fn generated_pools(mut t: Tracker) -> Tracker {
-    t = ready(t);
+#[test]
+fn generated_pools() {
+    let mut t = prod();
     t.cs.heroes.insert(2, "HERO_01".into());
     t.deck.clear();
     t.deck.add(t.cards.get("CS2_172").unwrap().dbf_id, 1);
     let samples: Vec<_> = "CS2_172 CS2_029 CS2_150 CS2_182 CS2_117 EX1_008 EX1_096 RLK_024 RLK_015 BE_571 RLK_063 CS2_032 BAR_328 AV_209 CS2_106 BT_732 CFM_651 CATA_151 TSC_029 GIL_681 CS2_120 AT_037 CS2_200 AT_058 EX1_610 EX1_287 AV_244 AT_003 CS2_025 BAR_854 CS2_062 AT_063 TSC_639 EX1_298 AT_094 SCH_427 TTN_908 BE_005 EX1_621 AT_016 CS2_013 AT_051 AT_123 AV_133 EX1_402 EX1_410 CS2_024 TTN_429 EX1_562 WW_824 CATA_139 TIME_003 CS2_065 CS2_186 CS2_171 CS2_108 CS1_130 CS2_125 EX1_189 EX1_283 EX1_016 EX1_160 CS2_009 BT_035 EX1_561 EX1_613 EX1_559 CS2_173 EX1_116 EX1_543 EX1_082 CS2_008 BOT_544 EX1_017 BT_715 AV_133 AT_120 AT_017 NEW1_030 CS2_005 GIL_549 ICC_910 UNG_208 TSC_937 BOT_906 CS2_097 EX1_350 ICC_834 CS2_045 HERO_04ay DRG_660 EX1_130 MIS_006".split_whitespace().collect();
-    let mut failures = Vec::new();
-    for row in "TTN_039 TTN_039t|38|1
+    let cases = table!(
+        "TTN_039 TTN_039t|38|1
 TTN_076 TTN_076t|1|38
 TOY_307 TOY_307t|8 46|1
 DAL_141 DAL_141ts|91|25
@@ -608,20 +623,16 @@ TIME_711|5|6|P
 VAC_336|87|89 90|P
 TIME_013|88|1|P
 MIS_701|80|51|P"
-        .lines()
-    {
+    );
+    check_table(cases, |row| {
         let f: Vec<_> = row.split('|').collect();
-        t.cs.heroes.insert(
-            1,
-            if f.get(3) == Some(&"D") {
-                "HERO_06"
-            } else if f.get(3) == Some(&"K") {
-                "HERO_11"
-            } else {
-                "HERO_08"
-            }
-            .into(),
-        );
+        let hero = match f.get(3) {
+            Some(&"D") => "HERO_06",
+            Some(&"K") => "HERO_11",
+            _ => "HERO_08",
+        };
+        t.cs.heroes.insert(1, hero.into());
+        let mut failures = Vec::new();
         for query in f[0].split_whitespace() {
             let (id, branch) = query
                 .split_once('@')
@@ -629,9 +640,10 @@ MIS_701|80|51|P"
             let vm = t.dynamic_related(id).expect(query);
             if f.get(3) == Some(&"P") {
                 t.cs.game.format_type = Some("FT_STANDARD".into());
-                eq!(t.dynamic_related(id).as_ref() => Some(&vm));
-                eq!(vm.cards.iter().all(|c| !matches!( t.cards.get(&c.card_id).unwrap().set.as_deref(), Some("CORE" | "CORE_HIDDEN" | "VANILLA" | "HERO_SKINS") )) => true);
+                let standard = t.dynamic_related(id);
                 t.cs.game.format_type = None;
+                eq!(standard.as_ref() => Some(&vm));
+                eq!(vm.cards.iter().all(|c| !matches!( t.cards.get(&c.card_id).unwrap().set.as_deref(), Some("CORE" | "CORE_HIDDEN" | "VANILLA" | "HERO_SKINS") )) => true);
             }
             let cards = match branch {
                 Some(label) => {
@@ -655,8 +667,8 @@ MIS_701|80|51|P"
                 }
             }
         }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("; "));
+        assert!(failures.is_empty(), "{}", failures.join("; "));
+    });
     t.cs.game.format_type = Some("FT_STANDARD".into());
     t.cs.active_secrets.insert(99, Default::default());
     for source in
@@ -666,7 +678,7 @@ MIS_701|80|51|P"
         t.cs.secret_classes.insert(99, "MAGE".into());
         let vm = t.secrets_vm().unwrap();
         assert!(vm.candidates.iter().any(|c| c.card_id == "EX1_287"));
-        eq!(vm.candidates.iter().all(|c| t .cards .get(&c.card_id) .unwrap() .card_class .as_deref() == Some("MAGE")) => true);
+        eq!(vm.candidates.iter().all(|c| t.cards.get(&c.card_id).unwrap().card_class.as_deref() == Some("MAGE")) => true);
     }
     t.cs.game.format_type = None;
     for source in ["DAL_141", "DAL_141ts"] {
@@ -684,13 +696,13 @@ MIS_701|80|51|P"
                 let vm = t.secrets_vm().unwrap();
                 eq!(vm.count => 1);
                 assert!(!vm.candidates.is_empty());
-                eq!(vm.candidates.iter().all(|c| t .cards .get(&c.card_id) .unwrap() .card_class .as_deref() == Some("PALADIN")) => true);
+                eq!(vm.candidates.iter().all(|c| t.cards.get(&c.card_id).unwrap().card_class.as_deref() == Some("PALADIN")) => true);
             }
         }
     }
     t.cs.secret_classes.clear();
     t.cs.secret_creators.insert(99, "WON_040".into());
-    eq!(t .secrets_vm() .unwrap() .candidates .iter() .any(|c| c.card_id == "EX1_610") => true);
+    eq!(t.secrets_vm().unwrap().candidates.iter().any(|c| c.card_id == "EX1_610") => true);
     t.cs.active_secrets.clear();
     t.cs.game.format_type = None;
     let mut u = started(vec![]).with_rules(rules());
@@ -702,7 +714,52 @@ MIS_701|80|51|P"
     eq!((vm.count,vm.known.unwrap().len(),vm.possible_count,vm.candidates.len()) => (2,1,None,0));
     t.cs.heroes.clear();
     assert!(t.dynamic_related("CFM_313").is_none());
-    t
+}
+
+/// R20 on the production DB from raw lines: one row per family. The full matrix
+/// (coin, counters, rewind, reconnect, transforms) is `hm-core/tests/origin_history.rs`.
+#[test]
+fn origin_history() {
+    let mut log = String::new();
+    for (id, owner) in [(4, 1), (5, 1), (6, 1), (20, 2), (21, 2), (22, 2)] {
+        log += &format!("+{id}\n:z=DECK\n:p={owner}\n");
+    }
+    log += ">TRIGGER 1 0\n~4 CS2_024\n:t=S\n:z=HAND\n~5 EX1_008\n:t=M\n:z=HAND\n~6 CS2_065\n:t=M\n:z=HAND\n@20 z=HAND\n+70\n:p=2\n:z=HAND\n.\n";
+    log += "@1 STEP=BEGIN_MULLIGAN\n@1 STEP=MAIN_READY\n+80 CS2_172\n:t=M\n:p=1\n:z=PLAY\n>POWER 80 0\n";
+    for (id, card, ty) in [
+        (90, "CS2_029", "S"),
+        (91, "CS2_172", "M"),
+        (92, "CS2_065", "M"),
+        (93, "TTN_481", "M"),
+    ] {
+        log += &format!("+{id} {card}\n:p=1\n:t={ty}\n:z=HAND\n:CREATOR=80\n");
+    }
+    log += ".\n";
+    for id in [4, 90, 5, 91, 92, 93, 6] {
+        let spent = if id == 4 || id == 90 {
+            format!("@{id} z=GRAVEYARD\n")
+        } else {
+            String::new()
+        };
+        log += &format!(">PLAY {id} 0\n@{id} z=PLAY\n{spent}.\n");
+    }
+    let cases = table!(
+        "RLK_803|CS2_029
+TTN_481|CS2_065 CS2_172
+GDB_128|CS2_065
+^TTN_481|"
+    );
+    for chunk in [1, usize::MAX] {
+        let mut t = prod();
+        let mut p = P::new();
+        send!(t; &header(&mut p));
+        send!(t; &[E::LocalPlayer { player_id: 1, name: Some("Alice#111".into()) }]);
+        run!(p, t, chunk; &log);
+        check_table(cases, |row| {
+            let (query, want) = row.split_once('|').unwrap();
+            pool(&t, query, want);
+        });
+    }
 }
 
 fn one_effect(t: &Tracker, side: i64) -> hm_core::types::EffectVM {
@@ -712,8 +769,10 @@ fn one_effect(t: &Tracker, side: i64) -> hm_core::types::EffectVM {
     rows.remove(0)
 }
 
-fn objective_effects(mut t: Tracker) -> Tracker {
-    let facts: json::Value = fixture_json("data/card-mechanics.json");
+#[test]
+fn objective_effects() {
+    let mut t = prod();
+    let facts: json::Value = fixture_json("crates/hm-data/data/card-mechanics.json");
     let mut identities: Vec<_> = facts["builds"]["256589"]["cards"]
         .as_object()
         .unwrap()
@@ -722,8 +781,7 @@ fn objective_effects(mut t: Tracker) -> Tracker {
             c["mechanics"]
                 .as_array()
                 .unwrap()
-                .iter()
-                .any(|m| m == "OBJECTIVE")
+                .contains(&"OBJECTIVE".into())
         })
         .map(|(id, c)| {
             let dbf = c["dbfId"].as_i64().unwrap();
@@ -733,14 +791,9 @@ fn objective_effects(mut t: Tracker) -> Tracker {
             format!("{id}|{dbf}")
         })
         .collect();
-    identities.sort_by(|a, b| {
-        a.split_once('|')
-            .unwrap()
-            .0
-            .cmp(b.split_once('|').unwrap().0)
-    });
+    identities.sort_by_key(|s| s[..s.find('|').unwrap()].to_owned());
     eq!(identities.len() => 76);
-    // CardDefs 256589 OBJECTIVE=1, all modes.
+    // Inventory lock on this DB's own supplement, not independent; the IDs below are hand-written.
     eq!(hm_core::util::sha256_hex(format!("{}\n",identities.join("\n")).as_bytes()) => "d6462726794e02ac2faaa9489da619adfaec4a024e72537e2a3d2b579e0d6387");
     for id in "AV_147 AV_268 AV_290 AV_344 AV_360 AV_400 AV_657 AV_660 AV_661 AV_664 BE_005 BE_085 BE_090t1 BE_090t2 BE_090t3 BE_146 BE_726 CAP_405tb2 CAP_405tb3 CAP_405tb3b CATA_480 DINO_405 EDR_259e1 END_011 ETC_335 GDB_124t GDB_140 JAIL_327 LEG_TTN_908 SC_011 TIME_009t1 TIME_009t2 TIME_700 TLC_232 TLC_466 TOY_808 TTN_851 TTN_854 TTN_908 VAC_519t3 VAC_922 WW_341 ETC_387t".split_whitespace() {
         for owner in [1,2] {
@@ -838,10 +891,11 @@ fn objective_effects(mut t: Tracker) -> Tracker {
         run!(p,t,1; "!100 CS2_029\n@1 TURN=3");
         assert!(t.effects_vm().is_none());
     }
-    t
 }
 
-fn player_effects(mut t: Tracker) -> Tracker {
+#[test]
+fn player_effects() {
+    let mut t = prod();
     let data: json::Value = fixture_json("data/rules/deckAffect.json");
     let rules = data["playerEffects"].as_object().unwrap();
     let field = |v: &json::Value, key, default| v[key].as_str().unwrap_or(default).to_owned();
@@ -855,8 +909,12 @@ fn player_effects(mut t: Tracker) -> Tracker {
         ],
     );
     eq!(rows.len() => 156);
-    // Fixed HDT inventory, sorted rows + LF.
+    // Inventory lock (HDT list, sorted rows + LF). The lifecycle takes mode / target from this
+    // data, so two rows are pinned to card text: Loatheb (enemy), King Tide (both players).
     eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "f80056d08661c6023b69a8ba4ffdab1a0a64e560a27fd8d91593f31eb996a29c");
+    for (id, want) in rows![("FP1_030e", "temporary enemy"); ("VAC_524e", "temporary both")] {
+        eq!(format!("{} {}", field(&rules[id], "mode", ""), field(&rules[id], "target", "")) => want, "{id}");
+    }
     for (id, rule) in rules {
         let input = match id.as_str() {
             "CATA_001e" => "CORE_CATA_001e",
@@ -897,7 +955,9 @@ fn player_effects(mut t: Tracker) -> Tracker {
                 (format!("+101\n:p={owner}\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3"),1,0);
                 (format!("~101 {input}\n@1 TURN=3"),2,0);
                 (format!("~101 {input}\n@1 TURN=3"),2,0);
-                (format!("+102 {input}\n:p={other}\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3"),2,1)
+                (format!("+102 {input}\n:p={other}\n:t=ENCHANTMENT\n:z=PLAY\n@1 TURN=3"),2,1);
+                (format!("@101 p={other}\n@1 TURN=3"),1,2);
+                (format!("@101 p={owner}\n@1 TURN=3"),2,1)
             ] {
                 run!(p,t,1; &log);
                 check(&t, counts(a, b));
@@ -915,10 +975,11 @@ fn player_effects(mut t: Tracker) -> Tracker {
             assert!(t.effects_vm().is_none(), "unknown local player: {id}");
         }
     }
-    t
 }
 
-fn school_effects(mut t: Tracker) -> Tracker {
+#[test]
+fn school_effects() {
+    let mut t = prod();
     let read = |t: &Tracker, side| {
         let e = one_effect(t, side);
         eq!((e.card_id.as_str(), e.kind, e.stacks) => ("BE_337", EffectKind::Conditional, None));
@@ -970,10 +1031,11 @@ fn school_effects(mut t: Tracker) -> Tracker {
         rec::restore_reconnect_history(&mut t.cs, &history);
         assert!(t.effects_vm().is_none(), "stale");
     }
-    t
 }
 
-fn assembled_matrix(mut t: Tracker) -> Tracker {
+#[test]
+fn assembled_matrix() {
+    let mut t = prod();
     let rules = rules();
     let parts = &rules.assemble().components;
     eq!(parts["EX1_131"].en[0] => "Combo:");
@@ -1034,7 +1096,8 @@ fn assembled_matrix(mut t: Tracker) -> Tracker {
             for (side, at) in [(if side == Me { Opp } else { Me }, 36000000), (side, 2)] {
                 let mut bad = ctx(side, Some(eid));
                 bad.match_started_at = at;
-                eq!(t.card_related_context("AV_337", Some(&bad)).effect_id => None);
+                let r = t.card_related_context("AV_337", Some(&bad));
+                eq!((r.effect_id.as_deref(), r.assemble, r.dynamic_parts) => (Some("AV_337"), None, None));
             }
         }
         eq!(t.effects_vm().unwrap().opp[0].assemble.is_some() => first == a && second == b);
@@ -1042,7 +1105,6 @@ fn assembled_matrix(mut t: Tracker) -> Tracker {
         assert!(!t.cs.assembled.contains_key(&90));
     }
     }
-    t
 }
 
 #[test]
@@ -1262,7 +1324,7 @@ RESET_GAME
     }
     reset.extend(log!("."));
     eq!(t.cs.leyline_effect_increase.get(&player) => Some(&3));
-    eq!(reset .iter() .filter(|e| matches!(e, E::ActionRollback { .. })) .count() => 1);
+    eq!(reset.iter().filter(|e| matches!(e, E::ActionRollback { .. })).count() => 1);
     log!(
         "{play}
 @{pid} RESOURCES_USED=3
@@ -1515,7 +1577,8 @@ FULL_ENTITY - Updating Entity=90 CardID=B
     }
 }
 
-fn assembly_boundaries(mut t: Tracker) {
+#[test]
+fn assembly_boundaries() {
     use hm_core::tracker::live_assemble::{LiveAssembleEntity, LiveAssembly};
     let detail = |t: &Tracker| t.card_related_context("FIR_952", Some(&ctx(Me, Some(90))));
     let memory = memory_assembly();
@@ -1526,7 +1589,7 @@ fn assembly_boundaries(mut t: Tracker) {
         halves: c.halves.map(i64::from),
         target_id: c.target_id.into(),
     };
-    t = ready(t);
+    let mut t = prod();
     macro_rules! live {
         ($v:expr) => {
             t.set_live_assembly($v)
@@ -1573,7 +1636,8 @@ fn assembly_boundaries(mut t: Tracker) {
             _ => t.now = Box::new(|| 36002000),
         }
         assert!(t.discover_vm().is_none());
-        assert!(detail(&t).effect_id.is_none());
+        let r = detail(&t);
+        eq!((r.effect_id.as_deref(), r.assemble, r.dynamic_parts) => (Some("FIR_952"), None, None));
         t.catchup = false;
         t.now = Box::new(|| 36000000);
     }
@@ -1649,8 +1713,8 @@ fn assembly_boundaries(mut t: Tracker) {
     for (part, ty, known) in
         rows![(&parts[0], "MINION", "EX1_008"); (&parts[1], "SPELL", "CS2_005")]
     {
-        eq!(part .dynamic .cards .iter() .any(|c| hm_core::card_id::strip_set_prefix(&c.card_id) == known) => true);
-        eq!(part .dynamic .cards .iter() .all(|c| c.cost == 1 && c.card_type.as_deref() == Some(ty)) => true);
+        eq!(part.dynamic.cards.iter().any(|c| hm_core::card_id::strip_set_prefix(&c.card_id) == known) => true);
+        eq!(part.dynamic.cards.iter().all(|c| c.cost == 1 && c.card_type.as_deref() == Some(ty)) => true);
     }
     let original: json::Value = fixture_json("data/rules/assemble.json");
     for mode in 0..6 {

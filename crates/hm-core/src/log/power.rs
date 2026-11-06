@@ -38,6 +38,16 @@ pub fn js_parse_int(s: &str) -> Option<i64> {
     digits.parse::<i64>().ok().map(|v| if neg { -v } else { v })
 }
 
+/// 严格整数：整个值必须是可选负号加十进制数字（不吃前缀、空白与 `+`），溢出同样失配。
+/// 失配返回 `None`，由调用方决定未知的表达，不能当 0。
+fn strict_int(s: &str) -> Option<i64> {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
 /// `parseInt(x, 10) || 0`（`NaN` 与 `0` 同样落 0）。
 fn int_or_zero(s: &str) -> i64 {
     js_parse_int(s).unwrap_or(0)
@@ -148,11 +158,12 @@ const QUEST_TAG_ALIASES: [&str; 7] = [
 /// WP-1C 新转发标签的规范名（名字或数值写法 → 名字）；不认领的返回 `None`。
 ///
 /// `IMBUES_THIS_GAME` 的名字写法走原有分支，这里只认领它的数值写法 `3527`。
+/// 构筑的 `CANT_PLAY`（231）已在 `apply_tag` 入口规范成 `COUNTER`；战棋不认领它。
 fn wp1c_tag_name(tag: &str) -> Option<&'static str> {
     Some(match tag {
         "CLASS" | "199" => "CLASS",
         "SECRET_LOCKED" | "2676" => "SECRET_LOCKED",
-        "CANT_PLAY" | "231" | "COUNTER" | "340" => "COUNTER",
+        "COUNTER" | "340" => "COUNTER",
         "PREPARE" | "4354" => "PREPARE",
         "PREPARE_REVEALED" | "4459" => "PREPARE_REVEALED",
         "HERALD_COLOSSAL_AMOUNT" | "4327" => "HERALD_COLOSSAL_AMOUNT",
@@ -236,8 +247,12 @@ static DEFERRED_COMBAT_TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
     .collect()
 });
 
-/// 实体只以 ZONE 变化入场时，
-/// 需用缓存值初始化场攻 / 血 / 关键词。顺序即 TS 数组顺序（事件顺序可见）。
+/// 只在构筑转发的战斗关键词：战棋事件流不含它们（战棋包不消费）。
+const CONSTRUCTED_KEYWORD_TAGS: [&str; 4] = ["RUSH", "CHARGE", "ELUSIVE", "IMMUNE_WHILE_ATTACKING"];
+
+/// 构筑随从入场后（独立 ZONE 变化、推迟到块尾的打出、定义块入场或在场揭示）按此顺序补发缓存的
+/// 战斗标签（事件顺序可见）。其中的关键词不在这里发，统一由 `emit_cached_keywords` 在其后补发。
+/// 前 17 项是 TS 数组顺序，`RUSH` 起为 Rust 新增。
 const CONSTRUCTED_PLAY_COMBAT_TAGS: [&str; 21] = [
     "ATK",
     "HEALTH",
@@ -299,7 +314,7 @@ fn power_payload(rest: &str) -> Option<&str> {
 re!(RE_GAME_INFO, r"^GameState\.DebugPrintGame\(\)\s+-\s+(.*)$");
 re!(
     RE_CHOICES_HEAD,
-    r"^GameState\.DebugPrintEntityChoices\(\)\s+-\s+id=([0-9]+)\s+Player=(\[[^\]]*\]|.+?)\s+(?:[A-Za-z][A-Za-z0-9_]*=\S+\s+)*ChoiceType=([0-9A-Za-z_]+)"
+    r"^GameState\.DebugPrintEntityChoices\(\)\s+-\s+id=([0-9]+)\s+Player=(\[[^\]]*\]|.+?)\s+(?:[A-Za-z][A-Za-z0-9_]*=\S*\s+)*ChoiceType=([0-9A-Za-z_]+)"
 );
 re!(
     RE_CHOICES_SOURCE,
@@ -452,6 +467,8 @@ struct PendingPlayZone {
     cost: Option<i64>,
     /// 挂起期间块内嵌套了奥秘的 TRIGGER（如法术反制）：这次打出已被奥秘响应（CR-46）
     secret_triggered_in_play: bool,
+    /// 同一定义块揭示了身份：Reveal 跟在这次 Zone 之后发出，tracker 先见入场再见身份。
+    reveal: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1532,10 +1549,6 @@ impl PowerLogParser {
 /* ------------------------------------------------------------ Power 行状态机 */
 
 impl PowerLogParser {
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "复杂度门禁基线（C3-10，2026-09-23 为 43/40）：TS handlePower 的逐分支翻译，拆分时删掉本属性"
-    )]
     fn handle_power(&mut self, payload: &str, log_time: Option<&str>) {
         let t = payload.trim();
         if t.is_empty() {
@@ -1681,40 +1694,10 @@ impl PowerLogParser {
                 .or_else(|| RE_CHANGE.captures(t))
                 .or_else(|| RE_TRANSFORM.captures(t));
             if let Some(m) = caps {
-                self.close_pending();
                 let reference = RE_ENTITY_PREFIX.replace(&m[1], "").into_owned();
-                let new_card = m[2].to_owned();
-                let Some(id) = self.resolve_ref(&reference) else {
-                    return;
-                };
-                let revealed = !new_card.is_empty() && self.card_id_of(id) != new_card;
-                if t.starts_with("CHANGE_ENTITY") || t.starts_with("TRANSFORMING_ENTITY") {
-                    if let Some(entity) = self.entities.get_mut(&id) {
-                        entity.origin.identity_changed = true;
-                    }
-                }
-                if revealed {
-                    if let Some(e) = self.entities.get_mut(&id) {
-                        e.card_id = new_card;
-                        if t.starts_with("CHANGE_ENTITY") || t.starts_with("TRANSFORMING_ENTITY") {
-                            for tag in [
-                                "CRAFTABLE_FIRST_HALF_DBID",
-                                "CRAFTABLE_SECOND_HALF_DBID",
-                                "4572",
-                                "4573",
-                            ] {
-                                e.tags.shift_remove(tag);
-                            }
-                        }
-                    }
-                }
-                self.pending_entity = Some(PendingEntityDefinition {
-                    id,
-                    revealed,
-                    identity_changed: revealed
-                        && (t.starts_with("CHANGE_ENTITY") || t.starts_with("TRANSFORMING_ENTITY")),
-                    ..Default::default()
-                });
+                let changes_identity =
+                    t.starts_with("CHANGE_ENTITY") || t.starts_with("TRANSFORMING_ENTITY");
+                self.open_entity_update(&reference, &m[2], changes_identity);
                 return;
             }
         } else if t.starts_with("HIDE_ENTITY") {
@@ -1744,210 +1727,271 @@ impl PowerLogParser {
             }
         } else if t.starts_with("BLOCK_START") {
             if let Some(m) = RE_BLOCK_START.captures(t) {
-                self.close_pending();
-                self.pending_damage_meta = None;
-                self.damage_meta_targets.clear();
-                self.synthesized_snapshot_active = false;
-                let block_type = m[1].to_owned();
                 let actor_ref = RE_ENTITY_PREFIX.replace(&m[2], "").into_owned();
-                let actor = self.resolve_ref(&actor_ref);
-                // 深度上限：损坏日志漏 BLOCK_END 时丢最老的帧，栈不得无界增长
-                if self.play_stack.len() >= MAX_PLAY_STACK {
-                    self.play_stack.remove(0);
-                }
-                self.block_seq += 1;
-                if self.play_stack.is_empty() && !self.is_bg() {
-                    if let Some(actor) = actor.filter(|id| *id > 0) {
-                        match block_type.as_str() {
-                            "PLAY" => self.checkpoint_action(actor, self.block_seq),
-                            "GAME_RESET" => self.restore_action(actor),
-                            _ => {}
-                        }
-                    }
-                }
-                let actor_controller = actor.map_or(0, |id| self.controller_of(id));
-                let play_target_id = (block_type == "PLAY")
-                    .then(|| RE_BLOCK_TARGET.captures(t))
-                    .flatten()
-                    .and_then(|m| {
-                        if m[1].trim() == "0" {
-                            Some(0)
-                        } else {
-                            self.resolve_ref(&m[1])
-                        }
-                    });
-                let play_target = play_target_id
-                    .map(|id| self.observe_play_target(id))
-                    .unwrap_or_default();
-                let secret_trigger = (block_type == "TRIGGER"
-                    && t.split_ascii_whitespace()
-                        .any(|s| s == "TriggerKeyword=SECRET")
-                    && !self.is_bg()
-                    && !self.play_stack.iter().any(|f| f.block_type == "GAME_RESET")
-                    && actor.is_some_and(|id| {
-                        id > 0
-                            && !self.is_quest_entity(id)
-                            && self.tag_of(id, "CARDTYPE") != Some("ENCHANTMENT")
-                    }))
-                .then(|| self.card_id_of(actor.unwrap_or(0)));
-                self.play_stack.push(PlayFrame {
-                    block_type: block_type.clone(),
-                    entity_id: actor.unwrap_or(0),
-                    target_entity_id: play_target_id,
-                    play_target: crate::events::PlayTargetObservation::pending(play_target),
-                    play_target_conflicted: false,
-                    seq: self.block_seq,
-                    actor_controller,
-                    payment: None,
-                    secret_trigger,
-                    secret_identity_changed: false,
-                });
-                self.emit_secret_trigger(false);
-                // 回溯的整局重置块（B2-06）：边界事件先发，块内的逆向区移动带 in_game_reset
-                if block_type == "GAME_RESET" {
-                    self.emit(PowerEvent::Rewind {
-                        source: "GAME_RESET".to_owned(),
-                    });
-                }
-                // 我方打出的 ZONE=PLAY 延迟到 BLOCK_END 才发；块内嵌套的奥秘 TRIGGER 先到
-                // （法术反制等）→ 给栈上挂起的打出打标记，tracker 据此不按「已施放」排除其它奥秘（CR-46）。
-                // 只认「打出方的对手」的奥秘（A1-05）：任务 / 支线任务 / 任务线也住在 SECRET 区，
-                // 打出方自己的任务在自己的 PLAY 块里推进不是「奥秘响应了这次打出」。
-                if let Some(trigger_id) = actor.filter(|id| {
-                    block_type == "TRIGGER"
-                        && self.tag_str(*id, "ZONE") == "SECRET"
-                        && !self.is_quest_entity(*id)
-                }) {
-                    let trigger_ctrl = self.tag_int(trigger_id, "CONTROLLER");
-                    let play_ctrls: Vec<i64> = self
-                        .pending_play_zones
-                        .iter()
-                        .map(|pz| {
-                            pz.from_controller
-                                .unwrap_or_else(|| self.tag_int(pz.entity_id, "CONTROLLER"))
-                        })
-                        .collect();
-                    for (pz, play_ctrl) in self.pending_play_zones.iter_mut().zip(play_ctrls) {
-                        // 控制者未知（0）时按旧口径保守打标记：少排除不会错排
-                        if trigger_ctrl == 0 || play_ctrl == 0 || trigger_ctrl != play_ctrl {
-                            pz.secret_triggered_in_play = true;
-                        }
-                    }
-                }
-                if block_type == "ATTACK" {
-                    if let Some(actor_id) = actor {
-                        let target_ref = RE_BLOCK_TARGET
-                            .captures(t)
-                            .map(|c| c[1].to_owned())
-                            .filter(|s| s != "0");
-                        let target = target_ref.and_then(|r| self.resolve_ref(&r));
-                        if target.is_none() && self.is_bg() {
-                            // 战棋的攻击块恒 `Target=0`（真实日志 2019 / 2022 / 2024 全部如此）：
-                            // 只发攻击者，供战斗阶段首攻冻结阵容（B3-03）
-                            let attacker_tags = self
-                                .entities
-                                .get(&actor_id)
-                                .map(|e| e.tags.clone())
-                                .unwrap_or_default();
-                            let ev = PowerEvent::Attack {
-                                attacker_controller: self.tag_int(actor_id, "CONTROLLER"),
-                                attacker_is_hero: entity_is_hero(
-                                    &self.card_id_of(actor_id),
-                                    &attacker_tags,
-                                ),
-                                target_controller: 0,
-                                target_is_hero: false,
-                                target_has_divine_shield: None,
-                            };
-                            self.emit(ev);
-                        }
-                        if let Some(target_id) = target {
-                            if let Some(frame) = self.play_stack.last_mut() {
-                                frame.target_entity_id = Some(target_id);
-                            }
-                            let attacker_tags = self
-                                .entities
-                                .get(&actor_id)
-                                .map(|e| e.tags.clone())
-                                .unwrap_or_default();
-                            let target_tags = self
-                                .entities
-                                .get(&target_id)
-                                .map(|e| e.tags.clone())
-                                .unwrap_or_default();
-                            let ev = PowerEvent::Attack {
-                                attacker_controller: self.tag_int(actor_id, "CONTROLLER"),
-                                attacker_is_hero: entity_is_hero(
-                                    &self.card_id_of(actor_id),
-                                    &attacker_tags,
-                                ),
-                                target_controller: self.tag_int(target_id, "CONTROLLER"),
-                                target_is_hero: entity_is_hero(
-                                    &self.card_id_of(target_id),
-                                    &target_tags,
-                                ),
-                                // 仅当目标经过完整定义（有 CARDTYPE 标签）才下结论：
-                                // bracket 引用会补写 CONTROLLER/ZONE，tags 非空不能证明信息完整
-                                target_has_divine_shield: if target_tags.contains_key("CARDTYPE") {
-                                    Some(
-                                        target_tags.get("DIVINE_SHIELD").map(String::as_str)
-                                            == Some("1"),
-                                    )
-                                } else {
-                                    None
-                                },
-                            };
-                            self.emit(ev);
-                        }
-                    }
-                }
+                self.handle_block_start(t, &m[1], &actor_ref);
                 return;
             }
         } else if t == "BLOCK_END" {
-            self.close_pending();
-            self.emit_secret_trigger(true);
-            self.pending_damage_meta = None;
-            self.damage_meta_targets.clear();
-            let ending_is_play = self
-                .play_stack
-                .last()
-                .is_some_and(|f| f.block_type == "PLAY");
-            if ending_is_play {
-                if let Some(frame) = self.play_stack.last() {
-                    frame
-                        .play_target
-                        .seal(self.tag_int(frame.entity_id, "COUNTER") != 0);
-                }
-                self.flush_pending_play_zone();
-                self.release_suppressed_play_ctrl();
-            }
-            if let Some(frame) = self.play_stack.pop() {
-                if let Some((player_id, spent)) = frame.payment {
-                    if self.tag_of(frame.entity_id, "CARDTYPE") == Some("MINION") {
-                        self.emit(PowerEvent::PlayerTag {
-                            player_id,
-                            tag: crate::events::MINION_MANA_SPENT_TAG.to_owned(),
-                            value: spent,
-                        });
-                    }
-                }
-            }
-            if self.play_stack.is_empty() {
-                self.recycle_terminal_entities();
-            }
+            self.handle_block_end();
+            return;
+        }
+        if self.handle_meta_line(t) {
             return;
         }
 
-        // META_DATA Meta=JOUST：双方各亮一张牌库牌（L3 的一条身份来源）。
-        // 头行给出 InfoCount，随后的 Info[i] 才带实体引用，用一个有界计数器接住。
+        // 结构性前缀命中、内层正则却失配（上面各分支都没 return）：Rust 口径的「无法识别行」（B1-13）
+        if STRUCTURAL_POWER_PREFIXES.iter().any(|p| t.starts_with(p)) {
+            self.note_malformed("unrecognized power line", t);
+        }
+        // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
+        self.close_pending();
+        // RESET_GAME（PowerType 10）：只发回溯标记（B2-06，⏳ 真实日志）；撤销状态只认带动作来源的
+        // GAME_RESET 块（`restore_action`）
+        if t == "RESET_GAME" || t.starts_with("RESET_GAME ") {
+            self.emit(PowerEvent::Rewind {
+                source: "RESET_GAME".to_owned(),
+            });
+        }
+    }
+
+    /// `FULL_ENTITY - Updating` / `SHOW_ENTITY` / `CHANGE_ENTITY` / `TRANSFORMING_ENTITY` 的头行：
+    /// 按新 cardId 改写身份并开一个定义块。
+    fn open_entity_update(&mut self, reference: &str, new_card: &str, changes_identity: bool) {
+        self.close_pending();
+        let Some(id) = self.resolve_ref(reference) else {
+            return;
+        };
+        let revealed = !new_card.is_empty() && self.card_id_of(id) != new_card;
+        if revealed && !self.is_bg() {
+            // 本实体挂起的打出以旧身份入场：Zone 与旧身份的揭示必须先于新身份发出
+            self.flush_pending_play_zone_for(id);
+        }
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.origin.identity_changed |= changes_identity;
+            if revealed {
+                e.card_id = new_card.to_owned();
+                if changes_identity {
+                    for tag in [
+                        "CRAFTABLE_FIRST_HALF_DBID",
+                        "CRAFTABLE_SECOND_HALF_DBID",
+                        "4572",
+                        "4573",
+                    ] {
+                        e.tags.shift_remove(tag);
+                    }
+                }
+            }
+        }
+        self.pending_entity = Some(PendingEntityDefinition {
+            id,
+            revealed,
+            identity_changed: revealed && changes_identity,
+            ..Default::default()
+        });
+    }
+
+    /// `BLOCK_START`：入栈；顶层动作的检查点 / 回溯恢复、PLAY 目标、奥秘触发与攻击事件。
+    fn handle_block_start(&mut self, t: &str, block_type: &str, actor_ref: &str) {
+        self.close_pending();
+        self.pending_damage_meta = None;
+        self.damage_meta_targets.clear();
+        self.synthesized_snapshot_active = false;
+        let actor = self.resolve_ref(actor_ref);
+        // 深度上限：损坏日志漏 BLOCK_END 时丢最老的帧，栈不得无界增长；被丢的 PLAY 再也封不了口
+        if self.play_stack.len() >= MAX_PLAY_STACK {
+            self.play_stack.remove(0).play_target.abandon();
+        }
+        self.block_seq += 1;
+        if self.play_stack.is_empty() && !self.is_bg() {
+            if let Some(actor) = actor.filter(|id| *id > 0) {
+                match block_type {
+                    "PLAY" => self.checkpoint_action(actor, self.block_seq),
+                    "GAME_RESET" => self.restore_action(actor),
+                    _ => {}
+                }
+            }
+        }
+        let actor_controller = actor.map_or(0, |id| self.controller_of(id));
+        let play_target_id = (block_type == "PLAY")
+            .then(|| RE_BLOCK_TARGET.captures(t))
+            .flatten()
+            .and_then(|m| {
+                if m[1].trim() == "0" {
+                    Some(0)
+                } else {
+                    self.resolve_ref(&m[1])
+                }
+            });
+        let play_target = play_target_id
+            .map(|id| self.observe_play_target(id))
+            .unwrap_or_default();
+        let secret_trigger = self.secret_trigger_card(t, block_type, actor);
+        self.play_stack.push(PlayFrame {
+            block_type: block_type.to_owned(),
+            entity_id: actor.unwrap_or(0),
+            target_entity_id: play_target_id,
+            play_target: crate::events::PlayTargetObservation::pending(play_target),
+            play_target_conflicted: false,
+            seq: self.block_seq,
+            actor_controller,
+            payment: None,
+            secret_trigger,
+            secret_identity_changed: false,
+        });
+        self.emit_secret_trigger(false);
+        // 回溯撤销最近一个动作的块（B2-06）：边界事件先发，块内的逆向区移动带 in_game_reset
+        if block_type == "GAME_RESET" {
+            self.emit(PowerEvent::Rewind {
+                source: "GAME_RESET".to_owned(),
+            });
+        }
+        if let Some(trigger_id) = actor.filter(|id| {
+            block_type == "TRIGGER"
+                && self.tag_str(*id, "ZONE") == "SECRET"
+                && !self.is_quest_entity(*id)
+        }) {
+            self.mark_plays_answered_by_secret(trigger_id);
+        }
+        if let Some(actor_id) = actor.filter(|_| block_type == "ATTACK") {
+            self.emit_attack(t, actor_id);
+        }
+    }
+
+    /// 明确的奥秘 TRIGGER（`TriggerKeyword=SECRET`，构筑、非回溯块）的奥秘卡号；身份未公开时为空串。
+    fn secret_trigger_card(&self, t: &str, block_type: &str, actor: Option<i64>) -> Option<String> {
+        let actor = actor.filter(|id| {
+            *id > 0
+                && !self.is_quest_entity(*id)
+                && self.tag_of(*id, "CARDTYPE") != Some("ENCHANTMENT")
+        })?;
+        (block_type == "TRIGGER"
+            && t.split_ascii_whitespace()
+                .any(|s| s == "TriggerKeyword=SECRET")
+            && !self.is_bg()
+            && !self.play_stack.iter().any(|f| f.block_type == "GAME_RESET"))
+        .then(|| self.card_id_of(actor))
+    }
+
+    /// 挂起到 BLOCK_END 的打出区移动遇到块内嵌套的奥秘 TRIGGER（法术反制等）：给挂起的打出打标记，
+    /// tracker 据此不按「已施放」排除其它奥秘（CR-46）。只认「打出方的对手」的奥秘（A1-05）：
+    /// 任务 / 支线任务 / 任务线也住在 SECRET 区，打出方自己的任务在自己的 PLAY 块里推进不是「奥秘响应了这次打出」。
+    fn mark_plays_answered_by_secret(&mut self, trigger_id: i64) {
+        let trigger_ctrl = self.tag_int(trigger_id, "CONTROLLER");
+        let play_ctrls: Vec<i64> = self
+            .pending_play_zones
+            .iter()
+            .map(|pz| {
+                pz.from_controller
+                    .unwrap_or_else(|| self.tag_int(pz.entity_id, "CONTROLLER"))
+            })
+            .collect();
+        for (pz, play_ctrl) in self.pending_play_zones.iter_mut().zip(play_ctrls) {
+            // 控制者未知（0）时按旧口径保守打标记：少排除不会错排
+            if trigger_ctrl == 0 || play_ctrl == 0 || trigger_ctrl != play_ctrl {
+                pz.secret_triggered_in_play = true;
+            }
+        }
+    }
+
+    /// ATTACK 块：记下伤害目标并发出攻击事件。
+    fn emit_attack(&mut self, t: &str, actor_id: i64) {
+        let target_ref = RE_BLOCK_TARGET
+            .captures(t)
+            .map(|c| c[1].to_owned())
+            .filter(|s| s != "0");
+        let target = target_ref.and_then(|r| self.resolve_ref(&r));
+        let attacker_controller = self.tag_int(actor_id, "CONTROLLER");
+        let attacker_is_hero = self
+            .entities
+            .get(&actor_id)
+            .is_some_and(|e| entity_is_hero(&e.card_id, &e.tags));
+        let Some(target_id) = target else {
+            // 战棋的攻击块恒 `Target=0`（真实日志 2019 / 2022 / 2024 全部如此）：
+            // 只发攻击者，供战斗阶段首攻冻结阵容（B3-03）
+            if self.is_bg() {
+                self.emit(PowerEvent::Attack {
+                    attacker_controller,
+                    attacker_is_hero,
+                    target_controller: 0,
+                    target_is_hero: false,
+                    target_has_divine_shield: None,
+                });
+            }
+            return;
+        };
+        if let Some(frame) = self.play_stack.last_mut() {
+            frame.target_entity_id = Some(target_id);
+        }
+        let (target_is_hero, target_has_divine_shield) =
+            self.entities.get(&target_id).map_or((false, None), |e| {
+                (
+                    entity_is_hero(&e.card_id, &e.tags),
+                    // 仅当目标经过完整定义（有 CARDTYPE 标签）才下结论：
+                    // bracket 引用会补写 CONTROLLER/ZONE，tags 非空不能证明信息完整
+                    e.tags
+                        .contains_key("CARDTYPE")
+                        .then(|| e.tags.get("DIVINE_SHIELD").map(String::as_str) == Some("1")),
+                )
+            });
+        self.emit(PowerEvent::Attack {
+            attacker_controller,
+            attacker_is_hero,
+            target_controller: self.tag_int(target_id, "CONTROLLER"),
+            target_is_hero,
+            target_has_divine_shield,
+        });
+    }
+
+    /// `BLOCK_END`：PLAY 封口目标观测（含是否被反制）、发出本块挂起的打出区移动，再出栈。
+    fn handle_block_end(&mut self) {
+        self.close_pending();
+        self.emit_secret_trigger(true);
+        self.pending_damage_meta = None;
+        self.damage_meta_targets.clear();
+        let ending_is_play = self
+            .play_stack
+            .last()
+            .is_some_and(|f| f.block_type == "PLAY");
+        if ending_is_play {
+            if let Some(frame) = self.play_stack.last() {
+                frame
+                    .play_target
+                    .seal(self.tag_int(frame.entity_id, "COUNTER") != 0);
+            }
+            self.flush_pending_play_zone();
+            self.release_suppressed_play_ctrl();
+        }
+        if let Some(frame) = self.play_stack.pop() {
+            if let Some((player_id, spent)) = frame.payment {
+                if self.tag_of(frame.entity_id, "CARDTYPE") == Some("MINION") {
+                    self.emit(PowerEvent::PlayerTag {
+                        player_id,
+                        tag: crate::events::MINION_MANA_SPENT_TAG.to_owned(),
+                        value: spent,
+                    });
+                }
+            }
+        }
+        if self.play_stack.is_empty() {
+            self.recycle_terminal_entities();
+        }
+    }
+
+    /// `META_DATA` 头行与随后的 `Info[i]` 行（头行给出 InfoCount，用有界计数器接住）：
+    /// 构筑 DAMAGE 的实际伤害量（已含护甲吸收）与受击目标；JOUST 双方各亮一张牌库牌（L3 的一条身份来源）。
+    /// 认领了这一行返回 `true`。
+    fn handle_meta_line(&mut self, t: &str) -> bool {
         if let Some(meta) = RE_META_DATA.captures(t) {
             self.close_pending();
             self.damage_meta_targets.clear();
             let count = js_parse_int(&meta[3]).unwrap_or(0).clamp(0, 16);
-            self.pending_damage_meta =
-                (&meta[1] == "DAMAGE" && count > 0).then(|| (int_or_zero(&meta[2]), count));
+            // 伤害量畸形时不当 0：按没有元数据处理，退回生命 DAMAGE 增量
+            self.pending_damage_meta = (&meta[1] == "DAMAGE" && count > 0 && !self.is_bg())
+                .then(|| strict_int(&meta[2]))
+                .flatten()
+                .map(|amount| (amount, count));
             self.pending_joust_infos = if &meta[1] == "JOUST" { count } else { 0 };
-            return;
+            return true;
         }
         if let Some((amount, remaining)) = self.pending_damage_meta {
             if let Some(info) = RE_META_INFO.captures(t) {
@@ -1957,52 +2001,40 @@ impl PowerLogParser {
                         self.emit_damage_taken(id, amount, true);
                     }
                 }
-                return;
+                return true;
             }
             self.pending_damage_meta = None;
         }
         if self.pending_joust_infos > 0 {
             if let Some(info) = RE_META_INFO.captures(t) {
                 self.pending_joust_infos -= 1;
-                let raw_ref = info[1].to_owned();
-                let entity = self.resolve_ref(&raw_ref);
-                let card_id = RE_REF_CARDID
-                    .captures(&raw_ref)
-                    .map(|c| c[1].to_owned())
-                    .filter(|c| !c.is_empty())
-                    .or_else(|| {
-                        entity
-                            .map(|id| self.card_id_of(id))
-                            .filter(|c| !c.is_empty())
-                    })
-                    .unwrap_or_default();
-                if let Some(id) = entity {
-                    if !card_id.is_empty() {
-                        let ev = PowerEvent::Joust {
-                            entity_id: id,
-                            card_id,
-                            controller: self.tag_int(id, "CONTROLLER"),
-                            zone: self.tag_str(id, "ZONE"),
-                        };
-                        self.emit(ev);
-                    }
-                }
-                return;
+                self.emit_joust(&info[1]);
+                return true;
             }
             self.pending_joust_infos = 0;
         }
+        false
+    }
 
-        // 结构性前缀命中、内层正则却失配（上面各分支都没 return）：Rust 口径的「无法识别行」（B1-13）
-        if STRUCTURAL_POWER_PREFIXES.iter().any(|p| t.starts_with(p)) {
-            self.note_malformed("unrecognized power line", t);
-        }
-        // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
-        self.close_pending();
-        // RESET_GAME（PowerType 10）：回溯边界的另一种形态（B2-06，⏳ 真实日志）
-        if t == "RESET_GAME" || t.starts_with("RESET_GAME ") {
-            self.emit(PowerEvent::Rewind {
-                source: "RESET_GAME".to_owned(),
+    fn emit_joust(&mut self, raw_ref: &str) {
+        let entity = self.resolve_ref(raw_ref);
+        let card_id = RE_REF_CARDID
+            .captures(raw_ref)
+            .map(|c| c[1].to_owned())
+            .filter(|c| !c.is_empty())
+            .or_else(|| {
+                entity
+                    .map(|id| self.card_id_of(id))
+                    .filter(|c| !c.is_empty())
             });
+        if let (Some(id), Some(card_id)) = (entity, card_id) {
+            let ev = PowerEvent::Joust {
+                entity_id: id,
+                card_id,
+                controller: self.tag_int(id, "CONTROLLER"),
+                zone: self.tag_str(id, "ZONE"),
+            };
+            self.emit(ev);
         }
     }
 
@@ -2321,10 +2353,6 @@ impl PowerLogParser {
 /* ------------------------------------------------------------ 标签应用 */
 
 impl PowerLogParser {
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "复杂度门禁基线（C3-10）：批 1 合入 1B / 1C 的新标签分支后为 42/40，拆分时删掉本属性"
-    )]
     fn apply_tag(
         &mut self,
         id: i64,
@@ -2335,7 +2363,8 @@ impl PowerLogParser {
     ) {
         let raw_tag = tag;
         let tag = match tag {
-            "CANT_PLAY" | "231" | "340" => "COUNTER",
+            "CANT_PLAY" | "231" if !self.is_bg() => "COUNTER",
+            "340" => "COUNTER",
             "267" => "CARD_TARGET",
             "1524" => "CORRUPT",
             "1551" => "CORRUPTED_CARD",
@@ -2352,6 +2381,9 @@ impl PowerLogParser {
         let old: Option<String> = self.tag_of(id, tag).map(str::to_owned);
         let count_changed = self.set_tag_tracked(id, tag, value);
         self.note_origin_tag(id, tag, value);
+        if self.is_bg() && CONSTRUCTED_KEYWORD_TAGS.contains(&tag) {
+            return;
+        }
 
         // 定义块内先缓存最终值，避免 GameTag 数值序导致身份未知时漏发；
         // 同时不在块内即时发出，防止收尾重放产生重复副作用。
@@ -2382,7 +2414,7 @@ impl PowerLogParser {
         match tag {
             "CARD_TARGET" => self.note_play_target(id, value),
             "LEYLINE_EFFECT_INCREASE" => {
-                if let Some(value) = value.parse::<i64>().ok().filter(|v| *v > 0) {
+                if let Some(value) = strict_int(value).filter(|v| *v > 0) {
                     if let Some(definition) = self.pending_entity.as_mut().filter(|d| d.id == id) {
                         definition.leyline_effect_increase = Some(value);
                     } else {
@@ -2408,99 +2440,14 @@ impl PowerLogParser {
             "CREATOR" | "CREATOR_DBID" => {
                 // 创建者标签在实体入区之后才补到（如对手手牌的衍生牌）：
                 // 定义块内的由 zone/reveal 事件自带，这里只处理块外的独立 TAG_CHANGE
-                if silent_zone || self.is_entity_definition(id) || old.as_deref() == Some(value) {
-                    return;
-                }
-                let creator_card_id = if tag == "CREATOR" {
-                    self.creator_card_id_of(id)
-                } else {
-                    None
-                };
-                let creator_dbf_id = if tag == "CREATOR_DBID" {
-                    int_or_none(value)
-                } else {
-                    None
-                };
-                if creator_card_id.is_some() || creator_dbf_id.is_some() {
-                    let ev = PowerEvent::CreatorUpdate {
-                        entity_id: id,
-                        controller: self.tag_int(id, "CONTROLLER"),
-                        zone: self.tag_str(id, "ZONE"),
-                        creator_card_id,
-                        creator_dbf_id,
-                    };
-                    self.emit(ev);
+                if !silent_zone && !self.is_entity_definition(id) && old.as_deref() != Some(value) {
+                    self.emit_creator_update(id, tag, value);
                 }
             }
             "CONTROLLER" => {
                 // 控制权变更（精神控制 / 偷手牌 / 换库等）。创建块（silentZone）与初始赋值不算
-                let Some(old) = old else { return };
-                if silent_zone || old == value {
-                    return;
-                }
-                let from_c = int_or_zero(&old);
-                let to_c = int_or_zero(value);
-                if from_c == 0 || to_c == 0 || from_c == to_c {
-                    return;
-                }
-                let suppress_hand_control = self.pending_entity.as_ref().is_some_and(|d| {
-                    d.id == id && d.zone.is_none() && d.ctrl.is_none()
-                })
-                    && self.tag_of(id, "ZONE") == Some("HAND")
-                    && self.play_actor_controller(id) == Some(from_c);
-                if let Some(definition) = self.pending_entity.as_mut().filter(|d| d.id == id) {
-                    if suppress_hand_control {
-                        // 发起方 PLAY 块里的揭示定义块（对手打出的牌先 SHOW_ENTITY 再移区）同样可能带
-                        // 手牌换控：对手的伪装随从打到我方一侧。与块外「CONTROLLER 先于 ZONE」同口径压住，
-                        // 随后的 ZONE=PLAY 带着发起方发出；块尾仍在手里才补发换控（IR-A-04，B2-01 未覆盖的
-                        // 行序）。定义块内 ZONE 已先变时换控照旧并进那条 zone 事件
-                        self.suppressed_play_ctrl.insert(
-                            id,
-                            PendingCtrl {
-                                from: from_c,
-                                to: to_c,
-                            },
-                        );
-                        definition.count_dirty = true;
-                    } else {
-                        match definition.ctrl.as_mut() {
-                            Some(c) => c.to = to_c,
-                            None => {
-                                definition.ctrl = Some(PendingCtrl {
-                                    from: from_c,
-                                    to: to_c,
-                                });
-                            }
-                        }
-                    }
-                } else if self.pending_play_zones.iter().any(|p| p.entity_id == id) {
-                    // 打出的区移动已挂起（ZONE 先于 CONTROLLER）：换控并进那条 zone 事件
-                    // （controller = 新控制者、from_controller = 发起方），不另发「换控」（B2-01）
-                    self.emit_counts();
-                } else if self.tag_of(id, "ZONE") == Some("HAND")
-                    && self.play_actor_controller(id) == Some(from_c)
-                {
-                    // 发起方自己的 PLAY 块里手牌换控（伪装随从打到另一侧，CONTROLLER 先于 ZONE）：
-                    // 这是打出的一部分，不是「偷牌」。先压住，随后的 ZONE=PLAY 带着发起方发出；
-                    // 块结束时仍在手里（没有移区）才补发这条换控（B2-01）
-                    self.suppressed_play_ctrl.insert(
-                        id,
-                        PendingCtrl {
-                            from: from_c,
-                            to: to_c,
-                        },
-                    );
-                    self.emit_counts();
-                } else {
-                    let ev = PowerEvent::ControlChange {
-                        entity_id: id,
-                        card_id: self.card_id_of(id),
-                        from_controller: from_c,
-                        to_controller: to_c,
-                        zone: self.tag_str(id, "ZONE"),
-                    };
-                    self.emit(ev);
-                    self.emit_counts();
+                if let Some(old) = old.filter(|old| !silent_zone && old != value) {
+                    self.apply_controller_change(id, int_or_zero(&old), int_or_zero(value));
                 }
             }
             "TURN" => {
@@ -2521,94 +2468,26 @@ impl PowerLogParser {
             "PROPOSED_DEFENDER" => {
                 // 攻击目标被改写（误导 / 崇高牺牲等重定向）：伤害归因必须跟随真实防御者。
                 // 该标签挂在 GameEntity 上；更新最近一层 ATTACK 块的目标
-                if id == self.game_entity_id {
-                    let tid = js_parse_int(value).unwrap_or(0);
+                let tid = js_parse_int(value).unwrap_or(0);
+                if id == self.game_entity_id && tid > 0 {
                     if let Some(frame) = self
                         .play_stack
                         .iter_mut()
                         .rev()
                         .find(|b| b.block_type == "ATTACK")
                     {
-                        if tid > 0 {
-                            frame.target_entity_id = Some(tid);
-                        }
+                        frame.target_entity_id = Some(tid);
                     }
                 }
             }
-            "STEP" => {
-                if value == "BEGIN_MULLIGAN" {
-                    self.setup_phase = false;
-                    // 开局阶段结束仍没等到能确认本地的名字：按弱启发发出（先于调度事件）
-                    self.flush_deferred_local();
-                }
-                if id == self.game_entity_id {
-                    if value == "BEGIN_MULLIGAN" && !self.mulligan_phase {
-                        self.mulligan_phase = true;
-                        self.emit(PowerEvent::Mulligan { active: true });
-                    } else if self.mulligan_phase && value != "BEGIN_MULLIGAN" {
-                        self.mulligan_phase = false;
-                        self.emit(PowerEvent::Mulligan { active: false });
-                    }
-                }
-                if self.setup_phase && (value == "MAIN_READY" || value == "MAIN_ACTION") {
-                    self.setup_phase = false;
-                    self.flush_deferred_local();
-                }
-                // 额外回合：TURN 递增后 CURRENT_PLAYER 不变。MAIN_START_TRIGGERS 在正常切回合时
-                // 晚于 CURRENT_PLAYER 切换；tracker 对无翻边的 turn 事件不切思考墙钟，
-                // 因此这里每回合多发一次是安全的。
-                if id == self.game_entity_id && value == "MAIN_START_TRIGGERS" {
-                    self.emit_turn();
-                }
-            }
+            "STEP" => self.apply_step_tag(id, value),
             "STATE" => {
                 if value == "COMPLETE" && id == self.game_entity_id {
                     self.emit_game_over(log_time);
                 }
             }
-            "HERO_ENTITY" => {
-                let pid = self.player_id_of_entity(id);
-                if pid != 0 {
-                    let hero_eid = js_parse_int(value).unwrap_or(0);
-                    if hero_eid != 0 {
-                        self.hero_wanted.insert(hero_eid, pid);
-                        self.current_hero_by_pid.insert(pid, hero_eid);
-                    } else {
-                        self.current_hero_by_pid.shift_remove(&pid);
-                    }
-                    let card = self.card_id_of(hero_eid);
-                    if !card.is_empty() {
-                        self.emit_hero(pid, hero_eid, &card);
-                    }
-                }
-            }
-            "PLAYER_ID" => {
-                let pid = js_parse_int(value).unwrap_or(0);
-                // B3-01：只有 Player 实体上的 PLAYER_ID 定义玩家槽。战棋英雄实体也带它（大厅身份），
-                // 以前一律改写玩家槽：本地玩家的槽被指到英雄实体，7 名对手各生出一个假玩家槽。
-                // 非 Player 实体的改发 entityTag，由战棋包按大厅身份建档
-                let is_player_entity = self.tag_of(id, "CARDTYPE") == Some("PLAYER")
-                    || self.player_id_of_entity(id) != 0;
-                if !is_player_entity {
-                    self.emit_entity_tag(id, tag, value);
-                    return;
-                }
-                if pid != 0 {
-                    match self.players.get_mut(&pid) {
-                        Some(slot) => slot.entity_id = id,
-                        None => {
-                            self.players.insert(
-                                pid,
-                                PlayerSlot {
-                                    player_id: pid,
-                                    entity_id: id,
-                                    name: None,
-                                },
-                            );
-                        }
-                    }
-                }
-            }
+            "HERO_ENTITY" => self.apply_hero_entity_tag(id, value),
+            "PLAYER_ID" => self.apply_player_id_tag(id, tag, value),
             "TEAM_ID" => {
                 // 战棋 Duo：玩家实体携带 TEAM_ID（同队同值）。仅对玩家实体发出，
                 // 供 tracker 识别队友（队友随从 / 计数不得混入「对手」侧）
@@ -2666,7 +2545,7 @@ impl PowerLogParser {
                         player_id: pid,
                         tag: tag.to_owned(),
                         value: if observed_state {
-                            value.parse::<i64>().unwrap_or(-1)
+                            strict_int(value).unwrap_or(-1)
                         } else {
                             int_or_zero(value)
                         },
@@ -2716,26 +2595,7 @@ impl PowerLogParser {
             | "NUM_TURNS_IN_HAND"
             | "ATTACHED"
             | "TAG_SCRIPT_DATA_NUM_1"
-            | "TAG_SCRIPT_DATA_NUM_2" => {
-                let parsed = if !self.is_bg()
-                    && matches!(tag, "ZONE_POSITION" | "TAG_SCRIPT_DATA_NUM_1")
-                {
-                    value.parse::<i64>().unwrap_or(-1)
-                } else {
-                    int_or_zero(value)
-                };
-                let ev = PowerEvent::EntityTag {
-                    entity_id: id,
-                    controller: self.tag_int(id, "CONTROLLER"),
-                    card_id: self.card_id_of(id),
-                    tag: tag.to_owned(),
-                    value: parsed,
-                    card_type: self.tag_opt(id, "CARDTYPE"),
-                    // 牌库知识模型要按区分流（L3/L4）：库内位置与手牌站位语义完全不同
-                    zone: self.tag_opt(id, "ZONE"),
-                };
-                self.emit(ev);
-            }
+            | "TAG_SCRIPT_DATA_NUM_2" => self.emit_entity_tag(id, tag, value),
             "COST" => {
                 if self.is_entity_definition(id) {
                     return;
@@ -2822,6 +2682,160 @@ impl PowerLogParser {
         }
     }
 
+    /// 块外独立到达的 CREATOR / CREATOR_DBID（实体入区之后才补到）。
+    fn emit_creator_update(&mut self, id: i64, tag: &str, value: &str) {
+        let creator_card_id = if tag == "CREATOR" {
+            self.creator_card_id_of(id)
+        } else {
+            None
+        };
+        let creator_dbf_id = if tag == "CREATOR_DBID" {
+            int_or_none(value)
+        } else {
+            None
+        };
+        if creator_card_id.is_some() || creator_dbf_id.is_some() {
+            let ev = PowerEvent::CreatorUpdate {
+                entity_id: id,
+                controller: self.tag_int(id, "CONTROLLER"),
+                zone: self.tag_str(id, "ZONE"),
+                creator_card_id,
+                creator_dbf_id,
+            };
+            self.emit(ev);
+        }
+    }
+
+    /// `applyTag` 的 `case 'CONTROLLER'`：已有控制者之后的换控。
+    fn apply_controller_change(&mut self, id: i64, from_c: i64, to_c: i64) {
+        if from_c == 0 || to_c == 0 || from_c == to_c {
+            return;
+        }
+        let suppress_hand_control = self
+            .pending_entity
+            .as_ref()
+            .is_some_and(|d| d.id == id && d.zone.is_none() && d.ctrl.is_none())
+            && self.tag_of(id, "ZONE") == Some("HAND")
+            && self.play_actor_controller(id) == Some(from_c);
+        let suppressed = PendingCtrl {
+            from: from_c,
+            to: to_c,
+        };
+        if let Some(definition) = self.pending_entity.as_mut().filter(|d| d.id == id) {
+            if suppress_hand_control {
+                // 发起方 PLAY 块里的揭示定义块（对手打出的牌先 SHOW_ENTITY 再移区）同样可能带
+                // 手牌换控：对手的伪装随从打到我方一侧。与块外「CONTROLLER 先于 ZONE」同口径压住，
+                // 随后的 ZONE=PLAY 带着发起方发出；块尾仍在手里才补发换控（IR-A-04，B2-01 未覆盖的
+                // 行序）。定义块内 ZONE 已先变时换控照旧并进那条 zone 事件
+                self.suppressed_play_ctrl.insert(id, suppressed);
+                definition.count_dirty = true;
+            } else {
+                match definition.ctrl.as_mut() {
+                    Some(c) => c.to = to_c,
+                    None => definition.ctrl = Some(suppressed),
+                }
+            }
+        } else if self.pending_play_zones.iter().any(|p| p.entity_id == id) {
+            // 打出的区移动已挂起（ZONE 先于 CONTROLLER）：换控并进那条 zone 事件
+            // （controller = 新控制者、from_controller = 发起方），不另发「换控」（B2-01）
+            self.emit_counts();
+        } else if self.tag_of(id, "ZONE") == Some("HAND")
+            && self.play_actor_controller(id) == Some(from_c)
+        {
+            // 发起方自己的 PLAY 块里手牌换控（伪装随从打到另一侧，CONTROLLER 先于 ZONE）：
+            // 这是打出的一部分，不是「偷牌」。先压住，随后的 ZONE=PLAY 带着发起方发出；
+            // 块结束时仍在手里（没有移区）才补发这条换控（B2-01）
+            self.suppressed_play_ctrl.insert(id, suppressed);
+            self.emit_counts();
+        } else {
+            let ev = PowerEvent::ControlChange {
+                entity_id: id,
+                card_id: self.card_id_of(id),
+                from_controller: from_c,
+                to_controller: to_c,
+                zone: self.tag_str(id, "ZONE"),
+            };
+            self.emit(ev);
+            self.emit_counts();
+        }
+    }
+
+    /// 玩家实体的 `HERO_ENTITY`：当前英雄换成新实体（旧英雄仍留在 `hero_wanted` 以免被回收）。
+    fn apply_hero_entity_tag(&mut self, id: i64, value: &str) {
+        let pid = self.player_id_of_entity(id);
+        if pid == 0 {
+            return;
+        }
+        let hero_eid = js_parse_int(value).unwrap_or(0);
+        if hero_eid != 0 {
+            self.hero_wanted.insert(hero_eid, pid);
+            self.current_hero_by_pid.insert(pid, hero_eid);
+        } else {
+            self.current_hero_by_pid.shift_remove(&pid);
+        }
+        let card = self.card_id_of(hero_eid);
+        if !card.is_empty() {
+            self.emit_hero(pid, hero_eid, &card);
+        }
+    }
+
+    /// B3-01：只有 Player 实体上的 `PLAYER_ID` 定义玩家槽。战棋英雄实体也带它（大厅身份），
+    /// 以前一律改写玩家槽：本地玩家的槽被指到英雄实体，7 名对手各生出一个假玩家槽。
+    /// 非 Player 实体的改发 entityTag，由战棋包按大厅身份建档。
+    fn apply_player_id_tag(&mut self, id: i64, tag: &str, value: &str) {
+        let is_player_entity =
+            self.tag_of(id, "CARDTYPE") == Some("PLAYER") || self.player_id_of_entity(id) != 0;
+        if !is_player_entity {
+            self.emit_entity_tag(id, tag, value);
+            return;
+        }
+        let pid = js_parse_int(value).unwrap_or(0);
+        if pid == 0 {
+            return;
+        }
+        match self.players.get_mut(&pid) {
+            Some(slot) => slot.entity_id = id,
+            None => {
+                self.players.insert(
+                    pid,
+                    PlayerSlot {
+                        player_id: pid,
+                        entity_id: id,
+                        name: None,
+                    },
+                );
+            }
+        }
+    }
+
+    /// `applyTag` 的 `case 'STEP'`：开局 / 调度阶段边界与额外回合。
+    fn apply_step_tag(&mut self, id: i64, value: &str) {
+        if value == "BEGIN_MULLIGAN" {
+            self.setup_phase = false;
+            // 开局阶段结束仍没等到能确认本地的名字：按弱启发发出（先于调度事件）
+            self.flush_deferred_local();
+        }
+        if id == self.game_entity_id {
+            if value == "BEGIN_MULLIGAN" && !self.mulligan_phase {
+                self.mulligan_phase = true;
+                self.emit(PowerEvent::Mulligan { active: true });
+            } else if self.mulligan_phase && value != "BEGIN_MULLIGAN" {
+                self.mulligan_phase = false;
+                self.emit(PowerEvent::Mulligan { active: false });
+            }
+        }
+        if self.setup_phase && (value == "MAIN_READY" || value == "MAIN_ACTION") {
+            self.setup_phase = false;
+            self.flush_deferred_local();
+        }
+        // 额外回合：TURN 递增后 CURRENT_PLAYER 不变。MAIN_START_TRIGGERS 在正常切回合时
+        // 晚于 CURRENT_PLAYER 切换；tracker 对无翻边的 turn 事件不切思考墙钟，
+        // 因此这里每回合多发一次是安全的。
+        if id == self.game_entity_id && value == "MAIN_START_TRIGGERS" {
+            self.emit_turn();
+        }
+    }
+
     /// `applyTag` 的 `case 'ZONE'` 分支（单独抽出，正文过长）。
     fn apply_zone_tag(&mut self, id: i64, value: &str, silent_zone: bool, old: Option<&str>) {
         if silent_zone || old == Some(value) {
@@ -2858,7 +2872,7 @@ impl PowerLogParser {
             return;
         }
         self.flush_pending_play_zone_for(id);
-        if self.defer_play_zone(id, &from_zone, value, None) {
+        if self.defer_play_zone(id, &from_zone, value, false) {
             return;
         }
         // PLAY 块里被压住的手牌换控（B2-01）：这次移区不是挂起的那条打出，换控随它一起发出
@@ -2876,7 +2890,8 @@ impl PowerLogParser {
     }
 
     /// 定义块与独立 ZONE 变更共用结算边界，后到的反制标签先于打出消费。
-    fn defer_play_zone(&mut self, id: i64, from: &str, to: &str, cost: Option<i64>) -> bool {
+    /// `reveal`：定义块同时揭示了身份，Reveal 随这次 Zone 一起推迟。
+    fn defer_play_zone(&mut self, id: i64, from: &str, to: &str, reveal: bool) -> bool {
         let play_seq = self
             .play_stack
             .iter()
@@ -2901,14 +2916,12 @@ impl PowerLogParser {
                 from_controller: if fc != 0 { Some(fc) } else { None },
                 // Live PLAY costs can change before this deferred play is consumed.
                 // Preserve the observed entry cost separately for spell accounting.
-                cost: cost.or_else(|| {
-                    (!self.is_bg())
-                        .then(|| self.tag_of(id, "COST"))
-                        .flatten()
-                        .and_then(|v| v.parse().ok())
-                        .filter(|n| *n >= 0)
-                }),
+                cost: (!self.is_bg())
+                    .then(|| self.tag_of(id, "COST").and_then(strict_int))
+                    .flatten()
+                    .filter(|n| *n >= 0),
                 secret_triggered_in_play: false,
+                reveal,
             });
             return true;
         }
@@ -2925,16 +2938,27 @@ impl PowerLogParser {
             controller: self.tag_int(id, "CONTROLLER"),
             card_id: self.card_id_of(id),
             tag: tag.to_owned(),
-            // -1 invalidates an observed value; malformed input is not a real zero.
-            value: if tag == "COST" || (!self.is_bg() && matches!(tag, "ARMOR" | "ATK")) {
-                value.parse::<i64>().unwrap_or(-1)
-            } else {
-                int_or_zero(value)
-            },
+            value: self.entity_tag_value(tag, value),
             card_type: self.tag_opt(id, "CARDTYPE"),
+            // 牌库知识模型要按区分流（L3/L4）：库内位置与手牌站位语义完全不同
             zone: self.tag_opt(id, "ZONE"),
         };
         self.emit(ev);
+    }
+
+    /// 构筑里这几项的观测值参与费用 / 血甲 / 站位 / 计数判断：畸形值记 -1 作废观测，不能当 0。
+    /// 战棋保持 `parseInt || 0`。
+    fn entity_tag_value(&self, tag: &str, value: &str) -> i64 {
+        if !self.is_bg()
+            && matches!(
+                tag,
+                "COST" | "ARMOR" | "ATK" | "ZONE_POSITION" | "TAG_SCRIPT_DATA_NUM_1"
+            )
+        {
+            strict_int(value).unwrap_or(-1)
+        } else {
+            int_or_zero(value)
+        }
     }
 
     /// 构筑当前英雄：有 `HERO_ENTITY` 时只认该实体；尚未绑定时只认 PLAY 区，
@@ -3083,8 +3107,9 @@ impl PowerLogParser {
         self.emit(ev);
     }
 
-    /// 构筑手牌中的战斗标签会被有意过滤；实体之后只以 ZONE 变化入场时，
-    /// 需用缓存值初始化场攻 / 血 / 关键词。`skip` 为本块已发出的标签。
+    /// 构筑实体入场或在场换身份后，用缓存值初始化场上状态：先补发费用与站位，再按卡牌类型补发
+    /// 随从攻 / 血 / 伤害（`skip` 为本块已发出的随从标签）或武器 / 地标的耐久与冷却（不看 `skip`），
+    /// 最后补发关键词。手牌只转发攻击力与关键词，血量 / 伤害等在入场前 tracker 拿不到。
     fn emit_cached_constructed_play_combat(&mut self, id: i64, skip: &[String]) {
         if self.is_bg() {
             return;
@@ -3253,11 +3278,23 @@ impl PowerLogParser {
         }
     }
 
-    /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06）：最内层块的序号与发起方、CREATOR 的控制者、
-    /// 是否在 GAME_RESET 块内。
+    /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06 / R20）：最内层块的序号与发起方、CREATOR 的控制者、
+    /// 是否在 GAME_RESET 块内、抽牌来源；构筑另带本实体 PLAY 的目标观测与来源事实。
     fn zone_block_ctx(&self, id: i64) -> ZoneBlockCtx {
         let top = self.play_stack.last();
         let creator_eid = self.tag_int(id, "CREATOR");
+        let (play_target, origin) = if self.is_bg() {
+            (crate::events::PlayTargetObservation::default(), None)
+        } else {
+            (
+                self.play_stack
+                    .iter()
+                    .rfind(|b| b.block_type == "PLAY" && b.entity_id == id)
+                    .map(|b| b.play_target.clone())
+                    .unwrap_or_default(),
+                self.origin_observation(id).map(Box::new),
+            )
+        };
         ZoneBlockCtx {
             block_seq: top.map(|b| b.seq),
             block_controller: top.map_or(0, |b| b.actor_controller),
@@ -3267,13 +3304,8 @@ impl PowerLogParser {
                 0
             },
             in_game_reset: self.play_stack.iter().any(|b| b.block_type == "GAME_RESET"),
-            play_target: self
-                .play_stack
-                .iter()
-                .rfind(|b| b.block_type == "PLAY" && b.entity_id == id)
-                .map(|b| b.play_target.clone())
-                .unwrap_or_default(),
-            origin: self.origin_observation(id),
+            play_target,
+            origin,
             draw_source_card_id: self
                 .play_stack
                 .iter()
@@ -3291,13 +3323,14 @@ impl PowerLogParser {
 
     /// Keep provenance-only aliases separate from the existing serialized
     /// creator events. Alias changes and explicit zeroes replace the same fact.
+    /// `initial_controller` is written only when the definition closes.
     fn note_origin_tag(&mut self, id: i64, tag: &str, value: &str) {
-        use crate::events::{OriginCreator, OriginDefinition};
+        use crate::events::OriginCreator;
         let Some(entity) = self.entities.get_mut(&id) else {
             return;
         };
         let origin = &mut entity.origin;
-        let value = int_or_none(value);
+        let value = js_parse_int(value);
         match tag {
             "CREATOR" | "313" => {
                 origin.creator = value.map(|entity_id| OriginCreator {
@@ -3322,11 +3355,6 @@ impl PowerLogParser {
                     _ => None,
                 };
             }
-            "CONTROLLER" if origin.definition != OriginDefinition::Unknown => {
-                if origin.initial_controller.is_none() {
-                    origin.initial_controller = value.filter(|v| *v > 0);
-                }
-            }
             _ => {}
         }
     }
@@ -3341,10 +3369,16 @@ impl PowerLogParser {
     }
 
     fn origin_creator(&self, entity_id: i64) -> crate::events::OriginCreator {
+        if entity_id <= 0 {
+            return crate::events::OriginCreator {
+                entity_id,
+                ..Default::default()
+            };
+        }
         crate::events::OriginCreator {
             entity_id,
             card_id: self.card_id_of(entity_id),
-            card_type: if entity_id > 0 && entity_id == self.game_entity_id {
+            card_type: if entity_id == self.game_entity_id {
                 Some("GAME".into())
             } else {
                 self.tag_opt(entity_id, "CARDTYPE")
@@ -3373,7 +3407,7 @@ impl PowerLogParser {
     }
 
     fn note_play_target(&mut self, source: i64, value: &str) {
-        let target = value.parse::<i64>().ok().filter(|id| *id >= 0);
+        let target = strict_int(value).filter(|id| *id >= 0);
         let observed = target
             .map(|id| self.observe_play_target(id))
             .unwrap_or_default();
@@ -3564,7 +3598,7 @@ impl PowerLogParser {
     /// | --- | --- | --- |
     /// | `CLASS`（199） | SECRET 区实体的块外变更（入区时另由 [`Self::emit_secret_entry_tags`] 发） | 奥秘按职业取池（B2-03） |
     /// | `SECRET_LOCKED`（2676） | 块外变更 | 锁定期间不排除（B2-04） |
-    /// | `CANT_PLAY`（231）；兼容旧输入 `COUNTER`（340） | 块外变更，规范为 COUNTER | 被反制的法术不计法术类计数（B2-15） |
+    /// | `CANT_PLAY`（231，仅构筑）；兼容旧输入 `COUNTER`（340） | 块外变更，规范为 COUNTER | 被反制的法术不计法术类计数（B2-15） |
     /// | `PREPARE` / `PREPARE_REVEALED`（4354 / 4459） | 手牌实体的块外变更 | 对手手牌「已预备」（B2-20） |
     /// | `HERALD_COLOSSAL_AMOUNT`（4327） | 玩家计数（`PlayerTag`，CONTROLLER 兜底） | 兆示层数（B2-21） |
     /// | `3527` | 同 `IMBUES_THIS_GAME`（HDT 按数值读灌注计数） | 灌注计数的数值写法 |
@@ -3607,21 +3641,24 @@ impl PowerLogParser {
         true
     }
 
-    /// `BLOCK_END`：只发出属于当前结束块的区移动。没有挂起移动的嵌套 PLAY
+    /// `BLOCK_END`：构筑只发出属于当前结束块的区移动。没有挂起移动的嵌套 PLAY
     /// （或已因再次移区提前发出的内层）不能消费外层尚待奥秘结算的移动。
+    /// 战棋保持按栈弹出最近一条：真实战棋日志会漏掉外层 PLAY 的 `BLOCK_END`（139963）。
     fn flush_pending_play_zone(&mut self) {
-        let Some(seq) = self.play_stack.last().map(|b| b.seq) else {
-            return;
+        let at = if self.is_bg() {
+            self.pending_play_zones.len().checked_sub(1)
+        } else {
+            let Some(seq) = self.play_stack.last().map(|b| b.seq) else {
+                return;
+            };
+            self.pending_play_zones
+                .iter()
+                .position(|p| p.block_seq == seq)
         };
-        let Some(at) = self
-            .pending_play_zones
-            .iter()
-            .position(|p| p.block_seq == seq)
-        else {
-            return;
-        };
-        let pending = self.pending_play_zones.remove(at);
-        self.emit_pending_play_zone(Some(pending));
+        if let Some(at) = at {
+            let pending = self.pending_play_zones.remove(at);
+            self.emit_pending_play_zone(Some(pending));
+        }
     }
 
     /// 同一实体再次移区前先把它自己的挂起发掉，不动栈里别人的（L10）。
@@ -3654,12 +3691,30 @@ impl PowerLogParser {
             false,
             false,
         );
+        if pending.reveal {
+            self.emit_reveal(pending.entity_id, &pending.to, false);
+        }
         if pending.to == "PLAY" {
             self.emit_cached_constructed_play_combat(pending.entity_id, &[]);
         }
         if pending.to == "HAND" {
             self.emit_cached_hand_state(pending.entity_id);
         }
+    }
+
+    /// 以实体当前身份发出揭示；`zone` 是揭示时所在的区（推迟的打出可能已经再次移区）。
+    fn emit_reveal(&mut self, id: i64, zone: &str, identity_changed: bool) {
+        let ev = PowerEvent::Reveal {
+            entity_id: id,
+            card_id: self.card_id_of(id),
+            controller: self.tag_int(id, "CONTROLLER"),
+            zone: zone.to_owned(),
+            premium: self.tag_of(id, "PREMIUM").map_or(0, int_or_zero),
+            identity_changed: if identity_changed { Some(true) } else { None },
+            creator_dbf_id: self.tag_of(id, "CREATOR_DBID").and_then(int_or_none),
+            creator_card_id: self.creator_card_id_of(id),
+        };
+        self.emit(ev);
     }
 
     /* -------------------------------------------------- 定义块收尾 */
@@ -3752,15 +3807,7 @@ impl PowerLogParser {
             && !identity_changed
             && !self.play_stack.iter().any(|b| b.block_type == "GAME_RESET")
             && zone.as_ref().is_some_and(|z| {
-                z.from == "HAND"
-                    && self.defer_play_zone(
-                        id,
-                        &z.from,
-                        &z.to,
-                        self.tag_of(id, "COST")
-                            .and_then(js_parse_int)
-                            .filter(|n| *n >= 0),
-                    )
+                z.from == "HAND" && self.defer_play_zone(id, &z.from, &z.to, revealed)
             });
 
         // CARDTYPE/ZONE/CONTROLLER 已齐。战斗 tag 必须在 zone 之前发出：
@@ -3837,18 +3884,11 @@ impl PowerLogParser {
             // 本地玩家判定兜底（弱启发）与双名局交叉校验：调度阶段只有「我」的手牌会被揭示。
             // 观战时被揭示的是「被观战者」，故弱启发解析的 local 不可用于战绩
             self.note_setup_reveal(id, controller, &zone);
-            let ev = PowerEvent::Reveal {
-                entity_id: id,
-                card_id: self.card_id_of(id),
-                controller,
-                zone,
-                premium: self.tag_of(id, "PREMIUM").map_or(0, int_or_zero),
-                identity_changed: if identity_changed { Some(true) } else { None },
-                creator_dbf_id: self.tag_of(id, "CREATOR_DBID").and_then(int_or_none),
-                creator_card_id: self.creator_card_id_of(id),
-            };
-            self.emit(ev);
-            self.emit_deck_effect_edge(id);
+            // 推迟的打出：揭示必须晚于它的 Zone（tracker 按首次入场计召唤类计数），随挂起一起发
+            if !deferred_play {
+                self.emit_reveal(id, &zone, identity_changed);
+                self.emit_deck_effect_edge(id);
+            }
         }
         // 英雄实体揭示
         let hero_pid = self.hero_wanted.get(&id).copied().unwrap_or(0);
@@ -4081,7 +4121,10 @@ impl PowerLogParser {
         self.setup_phase = true;
         self.last_turn = 0;
         self.current_player_id = 0;
-        self.play_stack.clear();
+        // 没等到 BLOCK_END 的 PLAY 再也封不了口：结果按未知封口，tracker 不再等它
+        for frame in self.play_stack.drain(..) {
+            frame.play_target.abandon();
+        }
         self.results_by_pid.clear();
         self.meta = GameMetaState::default();
         self.game_over_emitted = false;
@@ -4124,10 +4167,10 @@ mod tests {
     /// A10 白名单：K2 crate 级 lint：`clippy::cognitive_complexity` 豁免站点数只降不升（IR-G2-04）。
     ///
     /// IR-G2-04：`#[expect(clippy::cognitive_complexity)]` 站点数只登记「降」不登记「升」——
-    /// `Cargo.toml` 的 `[workspace.lints.clippy]` 注释里手写了「目前是 2」，本用例把它变成会
-    /// 红的机械断言。新增第 3 处超标函数时，这条用例会先红，逼着一并去改 `Cargo.toml` 那段
-    /// 注释里的数字（而不是悄悄多加一个 `#[expect]` 就当没这回事）。降到 1 或 0 时把上限一起
-    /// 调低（不强制，但建议顺手做，避免复杂度门禁名存实亡）。
+    /// `Cargo.toml` 的 `[workspace.lints.clippy]` 注释里手写了站点数，本用例把它变成会
+    /// 红的机械断言。LOG-06 拆分 `handle_power`（31/40）与 `apply_tag`（38/40）后本文件已无豁免站点：
+    /// 新增超标函数时这条用例会先红，逼着一并去改 `Cargo.toml` 那段注释里的数字
+    /// （而不是悄悄加一个 `#[expect]` 就当没这回事）。
     #[test]
     fn cognitive_complexity_expect_sites_do_not_grow_silently() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/log/power.rs");
@@ -4141,8 +4184,8 @@ mod tests {
             .map_or(src.as_str(), |(head, _)| head);
         let count = production.matches("::cognitive_complexity").count();
         assert!(
-            count <= 2,
-            "power.rs 里 `clippy::cognitive_complexity` 的豁免站点从 2 涨到了 {count}——\
+            count == 0,
+            "power.rs 里 `clippy::cognitive_complexity` 的豁免站点从 0 涨到了 {count}——\
              这不是不能做，但要同时更新 Cargo.toml 里 [workspace.lints.clippy] 的注释与本用例的上限，\
              不能让复杂度门禁的基线只涨不跌、没人看见"
         );
@@ -4791,5 +4834,524 @@ mod tests {
         );
         let _ = parser.parse_error_report();
         let _ = parser.malformed_lines_total();
+    }
+
+    /// 场景 DSL（`test_support::scenario::expand`）写的 Power 行，整段作一批喂入。
+    fn run_lines(p: &mut PowerLogParser, text: &str) -> Vec<PowerEvent> {
+        use crate::test_support::scenario;
+        let mut events = Vec::new();
+        for line in text.lines() {
+            scenario::parse(p, &mut events, "Power", &scenario::expand(line));
+        }
+        p.end_batch_into(&mut events);
+        events
+    }
+
+    fn zone_at(events: &[PowerEvent], id: i64, from_zone: &str, to_zone: &str) -> Option<usize> {
+        events.iter().position(|e| {
+            matches!(e, PowerEvent::Zone { entity_id, from, to, .. }
+                if *entity_id == id && from == from_zone && to == to_zone)
+        })
+    }
+
+    fn reveal_at(events: &[PowerEvent], id: i64, card: &str) -> Option<usize> {
+        events.iter().position(|e| {
+            matches!(e, PowerEvent::Reveal { entity_id, card_id, .. }
+                if *entity_id == id && card_id == card)
+        })
+    }
+
+    fn minion(
+        id: &str,
+        dbf_id: i64,
+        races: &[&str],
+        mechanics: &[&str],
+    ) -> crate::cards_db::CardData {
+        let list =
+            |v: &[&str]| (!v.is_empty()).then(|| v.iter().map(|s| (*s).to_owned()).collect());
+        crate::cards_db::CardData {
+            races: list(races),
+            mechanics: list(mechanics),
+            ..crate::test_support::scenario::card(id, dbf_id, "MINION")
+        }
+    }
+
+    /// LOG-01：对手隐藏手牌经 PLAY 块 + SHOW_ENTITY(ZONE=PLAY) 打出，移区推迟到块尾；揭示必须跟在
+    /// 这条 Zone 之后，tracker 才按首次入场计入龙与亡语召唤（揭示先到会把随从先登记进场，Zone 被当成重复进场）。
+    #[test]
+    fn opponent_play_reveal_follows_its_deferred_zone() {
+        use crate::test_support::scenario::{self, run};
+        let mut p = scenario::effect_parser();
+        let mut t = scenario::started(vec![
+            minion("DRAKE", 9001, &["DRAGON"], &[]),
+            minion("GHOUL", 9002, &[], &["DEATHRATTLE"]),
+        ]);
+        let events = run!(p, t, 1; "@1 STEP=MAIN_READY
++40
+:p=2
+:z=HAND
++41
+:p=2
+:z=HAND
+>PLAY 40 0
+~40 DRAKE
+:t=M
+:p=2
+:z=PLAY
+>POWER 40 0
+.
+.
+>PLAY 41 0
+~41 GHOUL
+:t=M
+:p=2
+:z=PLAY
+.");
+        for (id, card) in [(40, "DRAKE"), (41, "GHOUL")] {
+            let zone = zone_at(&events, id, "HAND", "PLAY");
+            assert!(
+                zone.is_some() && zone < reveal_at(&events, id, card),
+                "{id}: {events:?}"
+            );
+        }
+        assert_eq!(t.cs.opp_dragons_summoned, 1);
+        assert_eq!(t.cs.opp_deathrattle_summons, 1);
+    }
+
+    /// LOG-01：PLAY 块内嵌套的揭示照常即时发出；内层打出在内层块尾、外层在外层块尾，各自 Zone 在前、揭示在后。
+    #[test]
+    fn nested_reveals_inside_a_play_keep_their_own_order() {
+        use crate::test_support::scenario;
+        let mut p = scenario::effect_parser();
+        let events = run_lines(
+            &mut p,
+            "@1 STEP=MAIN_READY
++40
+:p=2
+:z=HAND
++42
+:p=2
+:z=HAND
++43
+:p=2
+:z=HAND
+>PLAY 40 0
+~40 DRAKE
+:t=M
+:p=2
+:z=PLAY
+>POWER 40 0
+~42 GHOUL
+:t=M
+:p=2
+:z=HAND
+>PLAY 43 0
+~43 BOLT
+:t=S
+:p=2
+:z=PLAY
+.
+@43 z=GRAVEYARD
+.
+.",
+        );
+        let order = [
+            reveal_at(&events, 42, "GHOUL"),
+            zone_at(&events, 43, "HAND", "PLAY"),
+            reveal_at(&events, 43, "BOLT"),
+            zone_at(&events, 43, "PLAY", "GRAVEYARD"),
+            zone_at(&events, 40, "HAND", "PLAY"),
+            reveal_at(&events, 40, "DRAKE"),
+        ];
+        assert!(order.iter().all(Option::is_some), "{events:?}");
+        assert!(
+            order.windows(2).all(|w| w[0] < w[1]),
+            "{order:?}: {events:?}"
+        );
+    }
+
+    /// LOG-01：我方奥秘在对手的 PLAY 块内反制了对手的隐藏法术：Zone 带「已被奥秘响应」、揭示紧随其后，
+    /// 块尾封口时按被反制结算。
+    #[test]
+    fn countered_opponent_spell_reveals_after_its_zone() {
+        use crate::test_support::scenario::{self, run};
+        let mut p = scenario::effect_parser();
+        let mut t = scenario::started(vec![
+            scenario::card("BOLT", 9003, "SPELL"),
+            scenario::card("EX1_287", 113, "SPELL"),
+        ]);
+        let events = run!(p, t, 1; "@1 STEP=MAIN_READY
++50 EX1_287
+:t=S
+:p=1
+:z=SECRET
++44
+:p=2
+:z=HAND
+>PLAY 44 0
+~44 BOLT
+:t=S
+:p=2
+:z=PLAY
+>TRIGGER 50 0 SECRET
+@44 CANT_PLAY=1
+@50 z=GRAVEYARD
+.
+@44 z=GRAVEYARD
+.");
+        let zone = zone_at(&events, 44, "HAND", "PLAY");
+        assert!(matches!(
+            zone.map(|i| &events[i]),
+            Some(PowerEvent::Zone {
+                secret_triggered_in_play: Some(true),
+                ..
+            })
+        ));
+        let reveal = reveal_at(&events, 44, "BOLT");
+        assert!(
+            zone < reveal && reveal < zone_at(&events, 44, "PLAY", "GRAVEYARD"),
+            "{events:?}"
+        );
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, PowerEvent::SecretTriggered { entity_id: 50, .. })));
+        assert_eq!(t.cs.opp_countered_played.get("BOLT"), Some(&1));
+        assert!(t.cs.opp_unconfirmed_spells.is_empty());
+    }
+
+    /// LOG-01：对手打出隐藏武器：Zone 先登记持续物，揭示不重建它，随后补发的攻击与耐久落在这条持续物上。
+    #[test]
+    fn opponent_weapon_takes_its_cached_stats_after_the_reveal() {
+        use crate::test_support::scenario::{self, run};
+        let mut p = scenario::effect_parser();
+        let mut t = scenario::started(vec![scenario::card("AXE", 9004, "WEAPON")]);
+        let events = run!(p, t, 1; "@1 STEP=MAIN_READY
++45
+:p=2
+:z=HAND
+>PLAY 45 0
+~45 AXE
+:t=W
+:p=2
+:ATK=3
+:DURABILITY=2
+:z=PLAY
+.");
+        let reveal = reveal_at(&events, 45, "AXE");
+        let durability = events.iter().rposition(|e| {
+            matches!(e, PowerEvent::EntityTag { entity_id: 45, tag, value: 2, .. } if tag == "DURABILITY")
+        });
+        assert!(zone_at(&events, 45, "HAND", "PLAY") < reveal, "{events:?}");
+        assert!(reveal.is_some() && reveal < durability, "{events:?}");
+        let effect = t.cs.effects.get(&45).expect("武器登记为持续物");
+        assert_eq!((effect.atk, effect.durability), (Some(3), Some(2)));
+    }
+
+    /// LOG-01：打出中途改写身份（抉择随从等 CHANGE_ENTITY）：挂起的 Zone 与原身份的揭示先发，再发新身份。
+    #[test]
+    fn transformed_play_publishes_the_original_entry_first() {
+        use crate::test_support::scenario;
+        let mut p = scenario::effect_parser();
+        let events = run_lines(
+            &mut p,
+            "@1 STEP=MAIN_READY
++40
+:p=2
+:z=HAND
+>PLAY 40 0 1
+~40 DRUID
+:t=M
+:p=2
+:z=PLAY
+!40 DRUID_BEAR
+:t=M
+.",
+        );
+        let zone = zone_at(&events, 40, "HAND", "PLAY");
+        assert!(
+            matches!(zone.map(|i| &events[i]), Some(PowerEvent::Zone { card_id, .. }) if card_id == "DRUID")
+        );
+        let changed = events.iter().position(|e| {
+            matches!(e, PowerEvent::Reveal { entity_id: 40, card_id, identity_changed: Some(true), .. }
+                if card_id == "DRUID_BEAR")
+        });
+        assert!(
+            zone.is_some() && zone < reveal_at(&events, 40, "DRUID"),
+            "{events:?}"
+        );
+        assert!(reveal_at(&events, 40, "DRUID") < changed, "{events:?}");
+    }
+
+    /// GATE-3 / LOG-05：显式 0 与缺失不同；`initial_controller` 只在定义收尾时写入，之后的换控不补写。
+    #[test]
+    fn origin_keeps_explicit_zero_and_freezes_the_initial_controller() {
+        use crate::events::OriginCreator;
+        use crate::test_support::scenario;
+        let mut p = scenario::effect_parser();
+        let events = run_lines(
+            &mut p,
+            "@1 STEP=MAIN_READY
++60 CS2_029
+:t=S
+:z=SETASIDE
+:CREATOR=0
+:DISPLAYED_CREATOR=0
+:FORGED=0
+@60 p=2",
+        );
+        let zero = Some(OriginCreator {
+            entity_id: 0,
+            ..Default::default()
+        });
+        let origin = &p.entities[&60].origin;
+        assert_eq!(origin.creator, zero);
+        assert_eq!(origin.displayed_creator, zero);
+        assert_eq!(origin.forged, Some(false));
+        assert_eq!(
+            origin.initial_controller, None,
+            "定义收尾时没有控制者，之后的换控不是初始控制者"
+        );
+        let observed = events.iter().find_map(|e| match e {
+            PowerEvent::Zone {
+                entity_id: 60,
+                block_ctx: Some(ctx),
+                ..
+            } => ctx.origin.clone(),
+            _ => None,
+        });
+        assert_eq!(observed.and_then(|o| o.creator), zero);
+        run_lines(&mut p, "@60 FORGED=1\n@60 CREATOR=7");
+        let origin = &p.entities[&60].origin;
+        assert_eq!(origin.forged, Some(true));
+        assert_eq!(origin.creator.as_ref().map(|c| c.entity_id), Some(7));
+    }
+
+    /// LOG-04：严格数值解析不吃前缀、空白与 `+`；冻结费用、补发的站位、DAMAGE 元数据遇到畸形值都不当 0。
+    #[test]
+    fn malformed_numbers_never_become_observed_values() {
+        use super::strict_int;
+        use crate::test_support::scenario;
+        assert_eq!(strict_int("12"), Some(12));
+        assert_eq!(strict_int("-3"), Some(-3));
+        for bad in [
+            "",
+            "-",
+            "+1",
+            "1a",
+            " 1",
+            "1 ",
+            "--1",
+            "99999999999999999999",
+        ] {
+            assert_eq!(strict_int(bad), None, "{bad:?}");
+        }
+        let mut p = scenario::effect_parser();
+        let events = run_lines(
+            &mut p,
+            "@1 STEP=MAIN_READY
++30 CS2_029
+:t=M
+:p=1
+:z=HAND
+:COST=2a
+:ZONE_POSITION=3x
+>PLAY 30 0
+@30 z=PLAY
+.
++64 HERO_01
+:t=H
+:p=1
+:z=PLAY
+@2 HERO_ENTITY=64
+META_DATA - Meta=DAMAGE Data=abc InfoCount=1
+Info[0] = 64
+@64 DAMAGE=2",
+        );
+        let values = |name: &str| -> Vec<i64> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    PowerEvent::EntityTag {
+                        entity_id: 30,
+                        tag,
+                        value,
+                        ..
+                    } if tag == name => Some(*value),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(
+            !values("COST").is_empty() && values("COST").iter().all(|v| *v == -1),
+            "{events:?}"
+        );
+        assert!(
+            !values("ZONE_POSITION").is_empty() && values("ZONE_POSITION").iter().all(|v| *v == -1),
+            "{events:?}"
+        );
+        let damage: Vec<i64> = events
+            .iter()
+            .filter_map(|e| match e {
+                PowerEvent::Damage {
+                    entity_id: 64,
+                    amount,
+                    ..
+                } => Some(*amount),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            damage,
+            vec![2],
+            "畸形元数据按没有元数据处理，退回生命 DAMAGE 增量"
+        );
+    }
+
+    /// LOG-03 / PERF-2：战棋事件流保持原样——构筑新增的关键词、CANT_PLAY 归一、COST 严格解析、DAMAGE
+    /// 元数据引用都不进战棋；嵌套 PLAY 的挂起移区按栈弹出；Zone 不带来源事实与打出目标观测。
+    #[test]
+    fn battlegrounds_event_stream_keeps_its_original_shape() {
+        use crate::events::{PlayResolution, PlayTarget};
+        use crate::test_support::scenario;
+        let mut p = PowerLogParser::new();
+        let mut events = scenario::header(&mut p);
+        scenario::parse(&mut p, &mut events, "Game", "GameType=GT_BATTLEGROUNDS");
+        events.extend(run_lines(
+            &mut p,
+            "@1 STEP=MAIN_READY
++70 BG_MINION
+:t=M
+:p=1
+:z=PLAY
+:RUSH=1
+@70 CHARGE=1
+@70 CANT_PLAY=1
++71 BG_SPELL
+:t=S
+:p=1
+:z=HAND
+@71 COST=3x
+META_DATA - Meta=DAMAGE Data=3 InfoCount=1
+Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
++72 BG_PLAYED
+:t=M
+:p=1
+:z=HAND
++73 BG_INNER
+:t=S
+:p=1
+:z=HAND
+>PLAY 72 0
+@72 z=PLAY
+>PLAY 73 0
+.",
+        ));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, PowerEvent::EntityTag { tag, .. }
+                if matches!(tag.as_str(), "RUSH" | "CHARGE" | "COUNTER"))),
+            "{events:?}"
+        );
+        assert!(events.iter().any(|e| matches!(e,
+            PowerEvent::EntityTag { entity_id: 71, tag, value: 3, .. } if tag == "COST")));
+        assert!(
+            !p.entities.contains_key(&77),
+            "战棋不解析 DAMAGE 元数据的实体引用"
+        );
+        let played =
+            zone_at(&events, 72, "HAND", "PLAY").expect("内层 BLOCK_END 按栈弹出外层的挂起");
+        let PowerEvent::Zone {
+            block_ctx: Some(ctx),
+            ..
+        } = &events[played]
+        else {
+            panic!("Zone 带块上下文");
+        };
+        assert!(ctx.origin.is_none());
+        assert_eq!(
+            ctx.play_target.resolution(),
+            PlayResolution::Sealed {
+                target: PlayTarget::Unknown,
+                countered: false
+            }
+        );
+    }
+
+    /// LOG-08：`TaskList=` 这类空值键不能被吞进玩家名。
+    #[test]
+    fn choices_head_allows_empty_key_values() {
+        use crate::test_support::scenario;
+        let mut p = scenario::effect_parser();
+        for (id, head) in [
+            (
+                7,
+                "id=7 Player=Alice#111 TaskList= ChoiceType=GENERAL CountMin=1 CountMax=1",
+            ),
+            (
+                8,
+                "id=8 Player=Alice#111 TaskList=12 ChoiceType=GENERAL CountMin=1 CountMax=1",
+            ),
+        ] {
+            let mut events = Vec::new();
+            scenario::parse(&mut p, &mut events, "EntityChoices", head);
+            scenario::parse(
+                &mut p,
+                &mut events,
+                "EntityChoices",
+                "Entities[0]=[entityName=Fireball id=41 zone=SETASIDE zonePos=0 cardId=CS2_029 player=1]",
+            );
+            assert!(
+                events.iter().any(|e| matches!(e,
+                    PowerEvent::Discover { choice_id, player_id: Some(1), .. } if *choice_id == id)),
+                "{head}: {events:?}"
+            );
+        }
+    }
+
+    /// TRK-02：没等到 BLOCK_END 的 PLAY（重置对局、块栈溢出驱逐）以「未知」封口，与「仍在进行」可区分。
+    #[test]
+    fn unsealed_plays_are_abandoned_on_reset_and_eviction() {
+        use crate::events::{PlayResolution, PlayTargetObservation};
+        use crate::test_support::scenario;
+        fn open_play(p: &mut PowerLogParser) -> PlayTargetObservation {
+            let events = run_lines(
+                p,
+                "@1 STEP=MAIN_READY
++30 CS2_029
+:t=S
+:p=1
+:z=HAND
+>PLAY 30 0
+@30 z=PLAY
+@30 z=GRAVEYARD",
+            );
+            let at = zone_at(&events, 30, "HAND", "PLAY").expect("打出的 Zone");
+            let PowerEvent::Zone {
+                block_ctx: Some(ctx),
+                ..
+            } = &events[at]
+            else {
+                panic!("Zone 带块上下文");
+            };
+            assert_eq!(ctx.play_target.resolution(), PlayResolution::Pending);
+            ctx.play_target.clone()
+        }
+        let mut p = scenario::effect_parser();
+        let observation = open_play(&mut p);
+        p.reset();
+        assert_eq!(observation.resolution(), PlayResolution::Abandoned);
+        assert_eq!((observation.get(), observation.countered()), (None, false));
+
+        let mut p = scenario::effect_parser();
+        let observation = open_play(&mut p);
+        run_lines(&mut p, &">POWER 1 0\n".repeat(super::MAX_PLAY_STACK - 1));
+        assert_eq!(
+            observation.resolution(),
+            PlayResolution::Pending,
+            "栈未满不驱逐"
+        );
+        run_lines(&mut p, ">POWER 1 0");
+        assert_eq!(observation.resolution(), PlayResolution::Abandoned);
     }
 }

@@ -1,22 +1,45 @@
 //! `dead-pub-fns`（JS 版已随 de-npm 删除）：生产不可达的 `pub fn` 棘轮（IR2-B-09）与 `Result<_, String>`
 //! 棘轮（IR2-B-04）。
 //!
-//! 扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` 生产代码里定义的 `pub fn` / `pub(crate) fn`，统计名字在
-//! **全工作区生产代码**里另有几处出现；0 处即「生产不可达」，再按测试代码里有没有出现分成
-//! 「仅测试引用」与「零引用」。口径（词法级、只会少报）见 JS 版头注释，这里逐项照抄：
+//! 扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` / `hm-app` 生产代码里定义的 `pub fn` / `pub(crate) fn`
+//! （含 `impl` 块里缩进的方法），统计名字在**全工作区生产代码**（`crates/` 与 `xtask/`）里另有几处出现；0 处即
+//! 「生产不可达」，再按测试代码里有没有出现分成「仅测试引用」与「零引用」。口径（词法级）：
 //!   - 生产代码 = 去掉注释 / 字符串、测试 cfg 条目后的源码；包括只由 test 或约定的
 //!     `test-support` feature 启用的条目，其他 feature / 生产分支不排除（`test-support` 只在 dev-dependencies
 //!     里打开、不进 default，由 `repo_locks::test_support_feature_stays_in_dev_dependencies` 守住）；
 //!     `tests/`、`benches/`、`*_tests.rs`、`test_support.rs`、`hm-golden` 整个 crate 算测试；
-//!   - 引用 = 名字作为小写标识符出现（一行记一次；定义那一行扣掉）；`new` / `default` / `fmt` / `from` 跳过；
+//!   - `xtask/` 只当引用来源（`build-cards-snapshot` 调 `covers_build` 这类），不当定义方；
+//!   - 引用 = 名字作为小写标识符出现（一行记一次）；`new` / `default` / `fmt` / `from` 跳过；不算引用的（BLD-13）：
+//!     - 定义自己的签名与函数体里（递归）；已判生产不可达的 `pub fn` 函数体里（传递不可达，反复迭代到不动点）；
+//!     - 所在 crate 按 manifest 的 `hm-*` 依赖（传递闭包）够不着定义方 crate 的（hm-domain 调不到 hm-app）；
+//!     - 别的文件里的裸名字 / `self.名字` / `Self::名字`，而那个文件自己也定义了同名 `fn`（任意可见性）——
+//!       `engine_host.rs` 的 `self.request(…)` 调的是它自己的私有 `fn request`；带别的接收者或路径的
+//!       （`loader.x()`、`a::x`）、`use` 语句里的、同名**方法**函数体里的裸调用 `x(…)`（方法不能裸调，
+//!       只能是 glob 导入的自由函数）照算；
+//!     - 第一个参数是 `self` 的方法：只认 `.名字(` / `.名字::<` / `路径::名字`，同名字段（`timings.request`）、
+//!       变量与参数（`let request`）不算；
 //!   - serde 属性里按字符串写的函数路径（`serialize_with = "…"` 等）算生产引用。
+//!
+//! 限制（没有类型信息，做不到精确）：
+//!   - 漏报：不同类型的同名方法互相续命——`x.request(…)` 出现在够得着的 crate 里，就给每个叫 `request` 的
+//!     定义各记一次；同一文件里两个同名 `pub fn` 也互相续命；普通函数的同名变量 / 字段照算引用。
+//!   - 误报：文件里自己定义了 `fn x`，又裸调 / `self.x()` 调了别处的 `x`（trait 默认方法经 `self.x()` 调到
+//!     别的文件里的 `pub fn` 一类）时，这次调用被记给本文件的 `x`；宏展开出的调用看不见。误判一个，它函数体里
+//!     调用的 `pub fn` 也会跟着传递判成不可达——带「生产调用方都已不可达」的条目，先确认上游那个是真死代码。
+//!   - 函数体按花括号配对、签名里的 `;` / `{` 按圆括号与方括号外的第一个算，`fn f() -> Foo<{ N }>` 一类
+//!     签名会提前截断（只会少报）。
 //!
 //! 另有两道自检（r15d d-npm 从 JS 版用例 `src/test/deadPubFns.test.ts` 移植）：扫到的定义数不超过 [`MIN_DEFS`]
 //! 说明扫描坏了（棘轮会空转变绿），以及 IR2-B-09 清掉的 11 个名字（[`GONE_PUB_FNS`]）不许重新落进生产不可达。
 //! 「serde 字符串引用确实被认作生产引用」的实仓断言在单测里（`real_repo_scan_is_sane`）。
 //!
 //! 用法：`cargo xtask dead-pub-fns`，逐条打印；任一棘轮超上限、自检不过或有回流，退出码 1。参数一律忽略（同 JS 版）。
-//! 两个上限常量与 JS 版同值、同时回写（编排者合并后统一改）。
+//! 上限常量由编排者合并后统一改，只降不升。
+//!
+//! BLD-13（2026-11-07）是测量口径更正，不是放宽：补上漏扫（`xtask/` 作引用来源、hm-app 作定义方），并且
+//! 同名字段 / 变量、够不着的 crate、递归、传递不可达都不再给 `pub fn` 续命。旧上限 45 是漏数的结果；
+//! [`DEAD_PUB_FN_MAX`] 按新口径落地时的实测值重定，新识别的条目见 `target/A-tools/dead-code-bld13.md`，
+//! 之后随死代码删除逐批下调。
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -28,9 +51,10 @@ use regex::Regex;
 use super::lint_attrs::{list_rust_files, mask_cfg_test_source, mask_rust_source};
 use crate::util;
 
-/// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45）。只许下调。JS 版已随 de-npm 删除，
-/// 只剩这一处。
-const DEAD_PUB_FN_MAX: usize = 45;
+/// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45；BLD-13 新口径落地实测 94，
+/// 另留 2 个给 `Tracker::spell_results_lost` 与 `BadgeInput::with_spell_results_lost`——接进帧装配
+/// 之前它们只有测试调用；见头注释）。只许下调。JS 版已随 de-npm 删除，只剩这一处。
+const DEAD_PUB_FN_MAX: usize = 96;
 
 /// `Result<_, String>` 的棘轮上限（2026-10-18 卡库与战绩持久化保留 FsError 后实测 49）。只许减少。
 const STRING_ERROR_RESULT_MAX: usize = 49;
@@ -75,11 +99,13 @@ static SERDE_REF_RE: LazyLock<Regex> = LazyLock::new(|| {
 static DEF_RE: LazyLock<Regex> = LazyLock::new(|| {
     util::js_re(r"^<ws>*pub(?:\(crate\))?<ws>+(?:const<ws>+)?fn<ws>+([a-z_0-9]+)")
 });
+/// 任意可见性的 `fn 名字`（掩码后的整份源码上找，用来定函数体范围与「本文件自己定义了同名 fn」）。
+static FN_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)fn<ws>+([a-z_][a-z_0-9]*)"));
 static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)Result<"));
 
-/// 定义方：这四个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。
-/// hm-domain（WP-2C P0-2）：从 hm-app 下沉的 `pub fn` 一出 hm-app 就没有 rustc 死代码告警兜着，不登记就静默漏数。
-const DEF_CRATES: [&str; 4] = ["hm-core", "hm-data", "hm-memory", "hm-domain"];
+/// 定义方：这五个 crate 的生产 `pub fn`。hm-domain（WP-2C P0-2）：从 hm-app 下沉的 `pub fn` 不登记就静默漏数。
+/// hm-app（BLD-13）：它是 `[lib]` + 薄 `main.rs`，模块全是 `pub mod`，rustc 不对 `pub` 条目报死代码。
+const DEF_CRATES: [&str; 5] = ["hm-core", "hm-data", "hm-memory", "hm-domain", "hm-app"];
 /// 不计引用的通用方法名。
 const SKIP_NAMES: [&str; 4] = ["new", "default", "fmt", "from"];
 /// 字符串错误棘轮统计的 crate。hm-domain（WP-2C P0-2）：hm-app 的
@@ -100,7 +126,30 @@ fn is_string_error_crate(name: &str) -> bool {
 
 /// 不在根工作区里的 crate（根 Cargo.toml `exclude`）：既不定义也不引用生产 `pub fn`。
 fn is_outside_workspace(rel: &str) -> bool {
-    rel.starts_with("crates/hm-ui/")
+    rel.starts_with("crates/hm-ui/") || rel.starts_with("crates/hm-browser/")
+}
+
+/// `xtask/` 下全部 `.rs`（跳过 `target` 与点目录）：只当引用来源。
+fn list_xtask_rust_files(root: &Path) -> crate::Result<Vec<String>> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> crate::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                if name != "target" && !name.starts_with('.') {
+                    walk(root, &entry.path(), out)?;
+                }
+            } else if file_type.is_file() && name.ends_with(".rs") {
+                out.push(util::rel_slash(root, &entry.path()));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, &root.join("xtask"), &mut out)?;
+    out.sort();
+    Ok(out)
 }
 
 /// 整份文件都算测试的路径（相对仓库根，`/` 分隔）。
@@ -179,55 +228,357 @@ fn serde_string_refs(line: &str) -> Vec<&str> {
         .collect()
 }
 
+/// 掩码源码里 `fn` 名字之后（字节下标）起函数体的终点：圆括号 / 方括号外的第一个 `{` 到配对的 `}`；
+/// 先遇到 `;`（没有函数体的声明）就停在那儿。
+fn fn_body_end(b: &[u8], from: usize) -> usize {
+    let mut nest = 0i64;
+    let mut j = from;
+    while j < b.len() {
+        match b[j] {
+            b'(' | b'[' => nest += 1,
+            b')' | b']' => nest -= 1,
+            b';' if nest == 0 => return j,
+            b'{' if nest == 0 => return cfg_item_end(b, j),
+            _ => {}
+        }
+        j += 1;
+    }
+    j
+}
+
+/// 各行起点的字节下标（配合 [`line_index`] 二分查行号，免得每个 `fn` 都从头数换行）。
+fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect()
+}
+
+/// 字节下标所在的行（0 起）。
+fn line_index(starts: &[usize], idx: usize) -> usize {
+    starts.partition_point(|&s| s <= idx).saturating_sub(1)
+}
+
 struct Def {
     name: String,
     file: String,
+    /// [`Counts::files`] 里的下标。
+    file_id: usize,
+    krate: String,
+    /// 第一个参数是 `self`（`&self` / `self: &Arc<Self>` 等）：只能以 `.名字(` / `路径::名字` 调用。
+    method: bool,
     line: usize,
+    /// 函数体最后一行（1 起；没有函数体就是定义行）。
+    end: usize,
+    /// 不动点迭代第二轮起才判进来的：生产里的调用方都已是生产不可达的 `pub fn`。
+    transitive: bool,
 }
+
+/// 一行生产代码对某个名字的引用（一行记一次，下面四个标记按这一行的各处出现取并）。
+///
+/// 「强」= 带别的接收者或路径（`x.name`、`a::name`，`self.` / `Self::` 除外）：本文件自己有同名 `fn` 也照算；
+/// 「弱」= 裸名字、`self.name`、`Self::name`：本文件自己有同名 `fn` 时记给本文件的。
+/// 「调用形」= `.name(` / `.name::<` 或任何 `路径::name`（含当函数指针传的 `Self::name`）。
+#[derive(Clone, Copy, Default)]
+struct Ref {
+    file: usize,
+    line: usize,
+    strong: bool,
+    weak: bool,
+    strong_call: bool,
+    weak_call: bool,
+    /// 有一处是裸调用 `name(`：在本文件同名**方法**的函数体里时只可能是别处的自由函数（方法不能裸调）。
+    bare_call: bool,
+    /// 只靠 serde 字符串引用记上的（同一行另有同名标识符的不算）。
+    serde: bool,
+}
+
+/// 行范围 `(首行, 末行)`，1 起、含两端。
+type Span = (usize, usize);
 
 #[derive(Default)]
 struct Counts {
-    prod: HashMap<String, usize>,
+    files: Vec<String>,
+    /// 与 `files` 同下标：所属 crate（`crates/<名>/…` 的目录名；`xtask/…` 记 `xtask`）。
+    file_crates: Vec<String>,
+    prod: HashMap<String, Vec<Ref>>,
     test: HashMap<String, usize>,
-    /// `prod` 里有几行只靠 serde 字符串引用才计上（同一行另有同名标识符的不算）。
-    serde: HashMap<String, usize>,
+    /// 名字 → 文件下标 → 该文件生产代码里同名 `fn`（任意可见性）的 `(行范围, 是方法)`。
+    local_fns: HashMap<String, HashMap<usize, Vec<(Span, bool)>>>,
+    /// crate → 它能引用到的 crate（自己 + manifest 里 `hm-*` 依赖的传递闭包）。`None` 或查不到 = 不过滤。
+    reach: Option<HashMap<String, HashSet<String>>>,
+}
+
+impl Counts {
+    /// 第 `file` 个文件所属的 crate 能不能引用到 `krate` 里的条目。
+    fn can_reach(&self, file: usize, krate: &str) -> bool {
+        let from = self.file_crates.get(file).map_or("", String::as_str);
+        self.reach
+            .as_ref()
+            .and_then(|r| r.get(from))
+            .is_none_or(|set| set.contains(krate))
+    }
+}
+
+/// 文件所属的 crate：`crates/<名>/…` 取目录名，其余（`xtask/…`）取第一段。
+fn crate_of(rel: &str) -> &str {
+    let mut parts = rel.split('/');
+    match parts.next() {
+        Some("crates") => parts.next().unwrap_or(""),
+        first => first.unwrap_or(""),
+    }
+}
+
+/// manifest 里出现的 `hm-*` 依赖名（`hm-x = …`、`hm-x.workspace = true`、`[….dependencies.hm-x]`；
+/// dev-dependencies 也算——多算只会少报）。
+fn manifest_deps(toml: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for line in toml.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let key = match line.strip_prefix('[') {
+            Some(header) => header
+                .trim_end_matches(']')
+                .rsplit_once("dependencies.")
+                .map_or("", |(_, name)| name),
+            None => line,
+        };
+        let name: String = key
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let rest = key[name.len()..].trim_start();
+        let is_key = line.starts_with('[') || rest.starts_with('=') || rest.starts_with('.');
+        if name.starts_with("hm-") && is_key {
+            out.insert(name);
+        }
+    }
+    out
+}
+
+/// 各 crate 能引用到的 crate（依赖的传递闭包，含自己）。manifest 读不到的 crate 不登记（不过滤）。
+fn crate_reach(root: &Path, crates: &HashSet<String>) -> HashMap<String, HashSet<String>> {
+    let direct: HashMap<&str, HashSet<String>> = crates
+        .iter()
+        .filter_map(|c| {
+            let manifest = if c == "xtask" {
+                root.join("xtask/Cargo.toml")
+            } else {
+                root.join("crates").join(c).join("Cargo.toml")
+            };
+            let toml = std::fs::read_to_string(manifest).ok()?;
+            Some((c.as_str(), manifest_deps(&toml)))
+        })
+        .collect();
+    let mut reach = HashMap::new();
+    for &c in direct.keys() {
+        let mut seen: HashSet<String> = HashSet::from([c.to_string()]);
+        let mut stack = vec![c.to_string()];
+        while let Some(cur) = stack.pop() {
+            for dep in direct.get(cur.as_str()).into_iter().flatten() {
+                if seen.insert(dep.clone()) {
+                    stack.push(dep.clone());
+                }
+            }
+        }
+        reach.insert(c.to_string(), seen);
+    }
+    reach
+}
+
+/// `p` 以独立的单词 `word` 结尾（`self.` 前面不是 `myself` 这种）。
+fn ends_with_word(p: &str, word: &str) -> bool {
+    p.strip_suffix(word).is_some_and(|head| {
+        !head
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+/// 一处出现的 `(强, 调用形)`（含义见 [`Ref`]）。
+fn classify_occurrence(before: &str, after: &str) -> (bool, bool) {
+    if let Some(p) = before.strip_suffix("::") {
+        (!ends_with_word(p, "Self"), true)
+    } else if let Some(p) = before.strip_suffix('.') {
+        let call = after.starts_with('(') || after.starts_with("::");
+        (!ends_with_word(p, "self"), call)
+    } else {
+        (false, false)
+    }
+}
+
+static USE_RE: LazyLock<Regex> =
+    LazyLock::new(|| util::js_re(r"^<ws>*(?:pub(?:\([a-z:<ws>]+\))?<ws>+)?use<ws>"));
+static SELF_PARAM_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::js_re(r"^<ws>*(?:&<ws>*(?:'[a-z_0-9]+<ws>+)?)?(?:mut<ws>+)?self(?:$|[^A-Za-z0-9_])")
+});
+
+/// 掩码源码里 `fn` 名字之后（字节下标）的第一个参数是不是 `self`：跳过泛型参数表（`->` 不算闭合），
+/// 取 `(` 之后到第一个 `,` / `)` 的那段。
+fn has_self_receiver(text: &str, from: usize) -> bool {
+    let b = text.as_bytes();
+    let mut j = from;
+    let mut angle = 0i64;
+    while j < b.len() {
+        match b[j] {
+            b'-' if b.get(j + 1) == Some(&b'>') => j += 1,
+            b'<' => angle += 1,
+            b'>' => angle -= 1,
+            b'(' if angle == 0 => break,
+            b'{' | b';' if angle == 0 => return false,
+            _ => {}
+        }
+        j += 1;
+    }
+    let rest = text.get(j + 1..).unwrap_or("");
+    let first = rest.split([',', ')']).next().unwrap_or("");
+    SELF_PARAM_RE.is_match(first)
 }
 
 fn scan_file(rel: &str, src: &str, counts: &mut Counts, defs: &mut Vec<Def>) {
     let masked = mask_rust_source(src);
     let mask = cfg_test_line_mask(src);
     let test_file = is_test_file(rel);
+    let is_test_line = |i: usize| test_file || mask.get(i).copied().unwrap_or(false);
     let raw_lines: Vec<&str> = src.split('\n').collect();
-    let crate_name = rel.split('/').nth(1).unwrap_or("");
+    let crate_name = crate_of(rel);
+    let file = counts.files.len();
+    counts.files.push(rel.to_string());
+    counts.file_crates.push(crate_name.to_string());
+    let starts = line_starts(&masked);
+    // (名字, 定义行) → (函数体末行, 第一个参数是 self)
+    let mut fns: HashMap<(&str, usize), (usize, bool)> = HashMap::new();
+    for c in FN_RE.captures_iter(&masked) {
+        let (Some(all), Some(name)) = (c.get(0), c.get(1)) else {
+            continue;
+        };
+        let line = line_index(&starts, all.start());
+        if is_test_line(line) {
+            continue;
+        }
+        let end = line_index(&starts, fn_body_end(masked.as_bytes(), name.end())) + 1;
+        let method = has_self_receiver(&masked, name.end());
+        fns.insert((name.as_str(), line + 1), (end, method));
+        counts
+            .local_fns
+            .entry(name.as_str().to_string())
+            .or_default()
+            .entry(file)
+            .or_default()
+            .push(((line + 1, end), method));
+    }
+    let mut in_use = false;
     for (i, line) in masked.split('\n').enumerate() {
-        let is_test = test_file || mask.get(i).copied().unwrap_or(false);
-        let mut words: HashSet<&str> = WORD_RE.find_iter(line).map(|m| m.as_str()).collect();
-        if !is_test {
-            for r in serde_string_refs(raw_lines.get(i).copied().unwrap_or("")) {
-                if words.insert(r) {
-                    *counts.serde.entry(r.to_string()).or_default() += 1;
-                }
+        if is_test_line(i) {
+            let words: HashSet<&str> = WORD_RE.find_iter(line).map(|m| m.as_str()).collect();
+            for w in words {
+                *counts.test.entry(w.to_string()).or_default() += 1;
+            }
+            continue;
+        }
+        // `use` 语句（可跨行）里的名字是路径导入：`use m::{x, y};` 的 `x` 前面没有 `::` 也算强引用
+        in_use |= USE_RE.is_match(line);
+        let mut words: HashMap<&str, Ref> = HashMap::new();
+        for m in WORD_RE.find_iter(line) {
+            let (before, after) = (&line[..m.start()], &line[m.end()..]);
+            let (strong, call) = if in_use {
+                (true, true)
+            } else {
+                classify_occurrence(before, after)
+            };
+            let r = words.entry(m.as_str()).or_default();
+            if strong {
+                r.strong = true;
+                r.strong_call |= call;
+            } else {
+                r.weak = true;
+                r.weak_call |= call;
+                r.bare_call |=
+                    !before.ends_with('.') && !before.ends_with("::") && after.starts_with('(');
             }
         }
-        let map = if is_test {
-            &mut counts.test
-        } else {
-            &mut counts.prod
-        };
-        for w in words {
-            *map.entry(w.to_string()).or_default() += 1;
+        if line.contains(';') {
+            in_use = false;
         }
-        if is_test || !is_def_crate(crate_name) {
+        for name in serde_string_refs(raw_lines.get(i).copied().unwrap_or("")) {
+            words.entry(name).or_insert(Ref {
+                strong: true,
+                strong_call: true,
+                serde: true,
+                ..Ref::default()
+            });
+        }
+        for (w, r) in words {
+            counts.prod.entry(w.to_string()).or_default().push(Ref {
+                file,
+                line: i + 1,
+                ..r
+            });
+        }
+        if !is_def_crate(crate_name) {
             continue;
         }
         if let Some(name) = DEF_RE.captures(line).and_then(|c| c.get(1)) {
+            let name = name.as_str();
+            let (end, method) = fns.get(&(name, i + 1)).copied().unwrap_or((i + 1, false));
             defs.push(Def {
-                name: name.as_str().to_string(),
+                name: name.to_string(),
                 file: rel.to_string(),
+                file_id: file,
+                krate: crate_name.to_string(),
+                method,
                 line: i + 1,
+                end,
+                transitive: false,
             });
         }
     }
+}
+
+fn in_spans(spans: Option<&Vec<Span>>, line: usize) -> bool {
+    spans.is_some_and(|s| {
+        s.iter()
+            .any(|&(first, last)| (first..=last).contains(&line))
+    })
+}
+
+/// `d` 在生产代码里有没有一处算数的引用（口径见头注释）。`dead_bodies`：文件下标 → 已判生产不可达的
+/// `pub fn` 的行范围；`with_serde = false` 时不算 serde 字符串引用。
+fn has_live_ref(
+    counts: &Counts,
+    d: &Def,
+    dead_bodies: &HashMap<usize, Vec<Span>>,
+    with_serde: bool,
+) -> bool {
+    let Some(refs) = counts.prod.get(&d.name) else {
+        return false;
+    };
+    let locals = counts.local_fns.get(&d.name);
+    refs.iter().any(|r| {
+        let (strong, weak) = if d.method {
+            (r.strong_call, r.weak_call)
+        } else {
+            (r.strong, r.weak)
+        };
+        if !(strong || weak) || (r.serde && !with_serde) || !counts.can_reach(r.file, &d.krate) {
+            return false;
+        }
+        if r.file == d.file_id {
+            if (d.line..=d.end).contains(&r.line) {
+                return false;
+            }
+        } else if !strong {
+            if let Some(spans) = locals.and_then(|m| m.get(&r.file)) {
+                let free_fn_call_in_method = r.bare_call
+                    && spans
+                        .iter()
+                        .any(|&((first, last), method)| method && r.line > first && r.line <= last);
+                if !free_fn_call_in_method {
+                    return false;
+                }
+            }
+        }
+        !in_spans(dead_bodies.get(&r.file), r.line)
+    })
 }
 
 struct DeadScan {
@@ -241,32 +592,56 @@ struct DeadScan {
 fn scan_dead_pub_fns(root: &Path) -> crate::Result<DeadScan> {
     let mut counts = Counts::default();
     let mut defs = Vec::new();
-    for rel in list_rust_files(root)? {
-        // hm-ui（WASM，根工作区 exclude）里的同名标识符不算本工作区的生产引用（R7-X3）
+    for rel in list_rust_files(root)?
+        .into_iter()
+        .chain(list_xtask_rust_files(root)?)
+    {
+        // hm-ui / hm-browser（根工作区 exclude）里的同名标识符不算本工作区的生产引用（R7-X3）
         if is_outside_workspace(&rel) {
             continue;
         }
         let src = util::read_text(&root.join(&rel))?;
         scan_file(&rel, &src, &mut counts, &mut defs);
     }
+    let crates: HashSet<String> = counts.file_crates.iter().cloned().collect();
+    counts.reach = Some(crate_reach(root, &crates));
     Ok(tally(&counts, defs))
 }
 
-/// 按引用计数把定义分成零引用 / 仅测试引用（另记只靠 serde 字符串引用才可达的）。
+/// 按引用把定义分成零引用 / 仅测试引用（另记只靠 serde 字符串引用才可达的）。生产不可达的函数体里的
+/// 引用不算，判出新的就再扫一轮，直到不动点。
 fn tally(counts: &Counts, defs: Vec<Def>) -> DeadScan {
     let total = defs.len();
+    let mut defs: Vec<Def> = defs
+        .into_iter()
+        .filter(|d| !is_skip_name(&d.name))
+        .collect();
+    let mut unreachable = vec![false; defs.len()];
+    let mut dead_bodies: HashMap<usize, Vec<Span>> = HashMap::new();
+    let mut round = 0;
+    loop {
+        let newly: Vec<usize> = (0..defs.len())
+            .filter(|&i| !unreachable[i] && !has_live_ref(counts, &defs[i], &dead_bodies, true))
+            .collect();
+        if newly.is_empty() {
+            break;
+        }
+        for i in newly {
+            unreachable[i] = true;
+            defs[i].transitive = round > 0;
+            dead_bodies
+                .entry(defs[i].file_id)
+                .or_default()
+                .push((defs[i].line, defs[i].end));
+        }
+        round += 1;
+    }
     let mut dead = Vec::new();
     let mut test_only = Vec::new();
     let mut serde_only = Vec::new();
-    for d in defs {
-        if is_skip_name(&d.name) {
-            continue;
-        }
-        // 定义那一行自己算一次：生产里另有出现（≥ 2）即可达
-        let prod = counts.prod.get(&d.name).copied().unwrap_or(0);
-        if prod > 1 {
-            let serde = counts.serde.get(&d.name).copied().unwrap_or(0);
-            if prod.saturating_sub(serde) <= 1 {
+    for (d, unreachable) in defs.into_iter().zip(unreachable) {
+        if !unreachable {
+            if !has_live_ref(counts, &d, &dead_bodies, false) {
                 serde_only.push(d);
             }
             continue;
@@ -363,11 +738,18 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     let root = util::repo_root()?;
     let scan = scan_dead_pub_fns(&root)?;
     let mut failed = false;
+    let via = |d: &Def| {
+        if d.transitive {
+            "（生产调用方都已不可达）"
+        } else {
+            ""
+        }
+    };
     for d in &scan.dead {
-        println!("零引用     {}:{} {}", d.file, d.line, d.name);
+        println!("零引用     {}:{} {}{}", d.file, d.line, d.name, via(d));
     }
     for d in &scan.test_only {
-        println!("仅测试引用 {}:{} {}", d.file, d.line, d.name);
+        println!("仅测试引用 {}:{} {}{}", d.file, d.line, d.name, via(d));
     }
     let total = scan.dead.len() + scan.test_only.len();
     println!(
@@ -550,7 +932,17 @@ mod tests {
     }
 
     fn scan_sources(files: &[(&str, &str)]) -> DeadScan {
-        let mut counts = Counts::default();
+        scan_sources_with(files, None)
+    }
+
+    fn scan_sources_with(
+        files: &[(&str, &str)],
+        reach: Option<HashMap<String, HashSet<String>>>,
+    ) -> DeadScan {
+        let mut counts = Counts {
+            reach,
+            ..Counts::default()
+        };
         let mut defs = Vec::new();
         for (rel, src) in files {
             scan_file(rel, src, &mut counts, &mut defs);
@@ -595,12 +987,188 @@ mod tests {
             "pub fn apply_bacon_subset_tag() {}\n",
         )]);
         assert_eq!(reflowed(&scan).len(), 1);
-        // 定义方之外（hm-app）的同名定义不进清单，自然也不回流
-        let scan = scan_sources(&[(
-            "crates/hm-app/src/ipc/data.rs",
-            "pub fn restore_user_data_files() {}\n",
-        )]);
+        // 定义方之外（hm-contract、xtask）的同名定义不进清单，自然也不回流
+        let scan = scan_sources(&[
+            (
+                "crates/hm-contract/src/data.rs",
+                "pub fn restore_user_data_files() {}\n",
+            ),
+            (
+                "xtask/src/tasks/restore.rs",
+                "pub fn restore_user_data_files() {}\n",
+            ),
+        ]);
         assert!(reflowed(&scan).is_empty());
+        assert_eq!(scan.defs, 0);
+    }
+
+    /// BLD-13 ①：xtask 里的调用算生产引用（`build-cards-snapshot` 调 `covers_build`），但 xtask 自己的
+    /// `pub fn` 不进清单；xtask 的测试模块照旧算测试。
+    #[test]
+    fn xtask_is_a_reference_source_only() {
+        let scan = scan_sources(&[
+            (
+                "crates/hm-data/src/cards/mechanics.rs",
+                "pub fn covers_build(build: i64) -> bool { build > 0 }\n\
+                 pub fn only_xtask_tests() {}\n\
+                 #[cfg(test)]\n\
+                 mod tests { fn t() { covers_build(1); } }\n",
+            ),
+            (
+                "xtask/src/tasks/build_cards_snapshot.rs",
+                "pub fn run() { if !hm_data::cards::mechanics::covers_build(1) {} }\n\
+                 pub fn unused_xtask_helper() {}\n\
+                 #[cfg(test)]\n\
+                 mod tests { fn t() { only_xtask_tests(); } }\n",
+            ),
+        ]);
+        assert_eq!(scan.defs, 2);
+        assert_eq!(names(&scan.test_only), ["only_xtask_tests"]);
+        assert!(scan.dead.is_empty());
+    }
+
+    /// BLD-13 ②：hm-app 的方法也是定义方（`ArtFetchPool::request` 只剩 `#[cfg(test)]` 的
+    /// `Stores::request_card_art` 调它）。不给它续命的：别的文件调自己同名私有 `fn` 的 `self.request(…)`、
+    /// 同名字段 `t.request` 与变量、够不着 hm-app 的 hm-domain 里的 `g.request(…)`。只被生产不可达的
+    /// `pub fn` 调用的传递判成不可达；带别的接收者 / 路径的调用（`self.inner.snapshot()`、
+    /// `Gate::inner_snapshot(g)`）照算引用。
+    #[test]
+    fn hm_app_methods_and_shadowed_names() {
+        let files = [
+            (
+                "crates/hm-app/src/stores.rs",
+                "impl Stores {\n\
+                 \x20   #[cfg(test)]\n\
+                 \x20   pub fn request_card_art(self: &Arc<Self>, art: Art) -> bool {\n\
+                 \x20       self.art_fetch.request(self, art)\n\
+                 \x20   }\n\
+                 \x20   pub fn warm(&self, art: Art) -> bool {\n\
+                 \x20       self.art_fetch.prefetch(art)\n\
+                 \x20   }\n\
+                 \x20   pub fn snapshot(&self) -> Snap {\n\
+                 \x20       self.inner.snapshot()\n\
+                 \x20   }\n\
+                 \x20   fn wire(&self) { self.snapshot(); }\n\
+                 }\n",
+            ),
+            (
+                "crates/hm-app/src/card_art.rs",
+                "impl ArtFetchPool {\n\
+                 \x20   pub fn request<S: ArtSink + 'static>(\n\
+                 \x20       &self,\n\
+                 \x20       art: Art,\n\
+                 \x20   ) -> bool {\n\
+                 \x20       self.request(art)\n\
+                 \x20   }\n\
+                 \x20   pub fn prefetch(&self, art: Art) -> bool { true }\n\
+                 }\n",
+            ),
+            (
+                "crates/hm-app/src/integrations/obs.rs",
+                "struct Timings { request: Duration }\n\
+                 fn run(t: &Timings, request: Request) { sleep(t.request); request.uri(); }\n",
+            ),
+            (
+                "crates/hm-app/src/engine_host.rs",
+                "impl Host {\n\
+                 \x20   async fn request(&self, c: Command) -> Option<Reply> { None }\n\
+                 \x20   async fn stop(&self) { let _ = self.request(Command::Stop).await; }\n\
+                 }\n\
+                 fn inner_snapshot() {}\n\
+                 fn wire(g: &Gate) { Gate::inner_snapshot(g); inner_snapshot(); }\n",
+            ),
+            (
+                "crates/hm-domain/src/policy.rs",
+                "impl Gate {\n\
+                 \x20   pub fn request(&mut self, now: i64) -> u8 { 0 }\n\
+                 \x20   pub fn inner_snapshot(&self) {}\n\
+                 }\n\
+                 fn plan(g: &mut Gate) { g.request(1); }\n",
+            ),
+            (
+                "crates/hm-app/src/inner.rs",
+                "impl Inner {\n\
+                 \x20   pub fn snapshot(&self) -> Snap { Snap }\n\
+                 }\n",
+            ),
+            (
+                "crates/hm-app/tests/art.rs",
+                "fn t(p: &ArtFetchPool) { p.request(art()); p.prefetch(art()); }\n",
+            ),
+        ];
+        let reach = HashMap::from([
+            (
+                "hm-app".to_string(),
+                HashSet::from(["hm-app".to_string(), "hm-domain".to_string()]),
+            ),
+            (
+                "hm-domain".to_string(),
+                HashSet::from(["hm-domain".to_string()]),
+            ),
+        ]);
+        let scan = scan_sources_with(&files, Some(reach));
+        // request_card_art 在 #[cfg(test)] 里，不是定义；Gate::request（同文件的 plan 调用）、两个 snapshot
+        // （wire 调 Stores::snapshot，它再转发 Inner::snapshot）、Gate::inner_snapshot 都可达
+        assert_eq!(scan.defs, 7);
+        assert_eq!(names(&scan.dead), ["warm"]);
+        assert_eq!(names(&scan.test_only), ["request", "prefetch"]);
+        assert!(scan.test_only[0].file.ends_with("card_art.rs"));
+        assert!(!scan.test_only[0].transitive && scan.test_only[1].transitive);
+        // 不知道 crate 依赖时 hm-domain 的 g.request(1) 也算，ArtFetchPool::request 就被续上了
+        let scan = scan_sources(&files);
+        assert_eq!(names(&scan.test_only), ["prefetch"]);
+    }
+
+    /// 同名包装里的真调用不被「本文件自己定义了同名 fn」吞掉：跨行 `use` 分组导入的名字、同名方法体里
+    /// 对 glob 导入的自由函数的裸调用都算；同名自由函数体里的裸调用是递归，不算。
+    #[test]
+    fn same_name_wrappers_keep_imports_and_glob_calls() {
+        let scan = scan_sources(&[
+            (
+                "crates/hm-data/src/fs/restore.rs",
+                "pub fn apply_pending_restore(p: &Path) {}\n",
+            ),
+            (
+                "crates/hm-data/src/matches/pending.rs",
+                "pub fn revive_parked_matches(q: &mut Vec<u8>) {}\npub fn shadowed_only() {}\n",
+            ),
+            (
+                "crates/hm-app/src/app.rs",
+                "fn apply_pending_restore(p: &Path) {\n\
+                 \x20   use hm_data::fs::restore::{\n\
+                 \x20       apply_pending_restore, RestoreOutcome,\n\
+                 \x20   };\n\
+                 \x20   apply_pending_restore(p);\n\
+                 }\n\
+                 fn shadowed_only() { shadowed_only(); }\n",
+            ),
+            (
+                "crates/hm-data/src/matches/service.rs",
+                "use super::pending::*;\n\
+                 impl Service {\n\
+                 \x20   fn revive_parked_matches(&self) {\n\
+                 \x20       let _ = revive_parked_matches(&mut self.q);\n\
+                 \x20   }\n\
+                 }\n",
+            ),
+        ]);
+        assert_eq!(scan.defs, 3);
+        assert_eq!(names(&scan.dead), ["shadowed_only"]);
+        assert!(scan.test_only.is_empty());
+    }
+
+    #[test]
+    fn manifest_deps_and_crate_of() {
+        let toml = "[package]\nname = \"hm-app\"\n\
+                    [dependencies]\nhm-core = { path = \"../hm-core\" } # hm-fake = 1\n\
+                    hm-data.workspace = true\nserde = \"1\"\n\
+                    [target.'cfg(windows)'.dependencies.hm-memory]\npath = \"../hm-memory\"\n\
+                    [features]\ntest-support = [\"hm-core/test-support\"]\n";
+        let mut deps: Vec<String> = manifest_deps(toml).into_iter().collect();
+        deps.sort();
+        assert_eq!(deps, ["hm-core", "hm-data", "hm-memory"]);
+        assert_eq!(crate_of("crates/hm-app/src/lib.rs"), "hm-app");
+        assert_eq!(crate_of("xtask/src/main.rs"), "xtask");
     }
 
     /// serde 属性里按字符串写的路径算生产引用并单独记账；`#[cfg(test)]` 里的不算。
@@ -659,6 +1227,8 @@ mod tests {
             .chain(names(&scan.test_only))
             .collect();
         assert!(!unreachable.contains(&"serialize_opt_f64_compact"));
+        // 唯一的生产调用在 xtask/src/tasks/build_cards_snapshot.rs（BLD-13）
+        assert!(!unreachable.contains(&"covers_build"));
         let back: Vec<String> = reflowed(&scan)
             .iter()
             .map(|d| format!("{}:{} {}", d.file, d.line, d.name))

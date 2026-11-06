@@ -122,7 +122,9 @@ cargo xtask golden-diff --audit --pr-base <PR base> --push-before <push before> 
 ```
 fixtures/golden/
   MANIFEST.json                 可核对的计数（power / 目录型域的 case 数、真实日志数）、墙钟 / 时区 / gzip 阈值
-                                与卡库快照 build 号（tests/golden.rs::manifest_counts_match_tree 核对，IR2-B-06）
+                                （tests/golden.rs::manifest_counts_match_tree 核对，IR2-B-06）；cardsSnapshot 钉
+                                固定历史快照的 build / 卡数 / locale / SHA-256
+                                （tests/cards_snapshot.rs::replay_snapshot_build_matches_manifest 核对）
   BLESS.allow                   本轮金标变动的允许清单（CI 审计用，见上）
   power/<case>/input.log        输入行（CRLF；按 meta.chunks 切回 feedPower 的批次）
   power/<case>/events.jsonl     PowerLogParser 逐事件输出（每行一条 canonical JSON）
@@ -133,7 +135,10 @@ fixtures/golden/
                                 该 case 还喂了这两份日志时才有（见 meta.inputs）
   power/<case>/records.json     meta.records = true 时才有：on_match 投出的战绩（真实战棋局，B3-18）
   power/<case>/*.gz             单个文件超过 MANIFEST.gzipThresholdBytes（1 MiB，IR2-B-05）时改存 gzip（MTIME 0）
-  cards/snapshot-zhCN-sample.json  随包卡库快照的 50 张确定性抽样（按 sha256(id) 升序）
+  cards/cards-snapshot-255026.json.gz
+                                snapshot case 重放用的固定历史卡库快照（zhCN，build 255026；与当时的随包快照
+                                逐字节相同，不随补丁更新）
+  cards/snapshot-zhCN-sample.json  上面那份快照的 50 张确定性抽样（按 sha256(id) 升序）
   deckstring/{vectors,random-valid,invalid}.json
   rules/secrets.json            每条 DSL 条件 × ctx 矩阵的判定表 + 触发表派生查询
   rules/pools.json              poolRules / drawPool / genPool / specialCounters 判定
@@ -351,8 +356,11 @@ TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts
 ## 卡库
 
 - `meta.cardsDb = "fake"`：该用例注入过假卡表，重放用它（`cards.json` 就是种子操作序列）；
-- `meta.cardsDb = "snapshot"`：该用例没注入卡库，重放用随包 `data/cards-snapshot-zhCN.json.gz`
-  （不联网），build 号记在 `meta.cardsSnapshotBuild` 与 `MANIFEST.json`；
+- `meta.cardsDb = "snapshot"`：该用例没注入卡库，重放用固定历史快照
+  `cards/cards-snapshot-255026.json.gz`（`hm_golden::replay_snapshot()`，不联网、不随随包卡库更新），
+  建库时叠加 `hm-data` 机制补充表里该 build 的条目；现行 build / 卡数 / SHA-256 以 `MANIFEST.cardsSnapshot`
+  为准。`meta.cardsSnapshotBuild` 记重放实际用的 build（255026；初版导出时误记为 251952，
+  2026-11-06 改正），没有代码读取，与 `MANIFEST.cardsSnapshot.build` 一致；
 - `meta.cardsDb = "unavailable"`：注入依赖磁盘 / 网络、无法序列化 —— 只出 `events.jsonl`，
   不出 `vm.json`（`meta.hasVm = false`）。
 

@@ -1,10 +1,12 @@
 //! 侧车进程的附着状态机与主循环（原 `sidecar-rs/src/main.rs`）。
 //!
 //! stdout 逐行 JSON：首行握手，之后是快照帧；stdin 收到 `exit` 或 EOF 即退出。
-//! 可执行入口在 `src/bin/HmReader.rs`，只调用本模块的 [`main`]。
+//! 可执行入口在 `src/bin/HmReader.rs`，只调用本模块的 [`main`]。hm-app 的进程内读取线程复用
+//! 同一个 [`App`]（附着 / 类表缓存 / 退避）与 [`SampleFacts`]（排程事实），只是不写 stdout。
 //!
-//! 逻辑与协议输出与迁入前逐字节一致；改动仅限「`mod` 改成 `use crate::`」与
-//! 「`fn main()` 改成返回退出码的 `pub fn main() -> i32`」。
+//! v1 字段的输出与迁入前逐字节一致。之后的增量：对局中的拼装界面（帧的 `assemble` /
+//! `assembleMiss`，界面开着时同样进 200 ms 热态），以及对局中缺 `AssembleUIManager` 时按 30 s
+//! 退避重扫类表。
 
 use std::io::{BufRead, Write};
 use std::rc::Rc;
@@ -50,6 +52,8 @@ pub struct Session {
     service_manager: Option<Rc<mono::ClassInfo>>,
     service_rescan: Backoff,
     draft_rescan: Backoff,
+    /// 上一次采样读到的场景：对局中缺 `AssembleUIManager` 时类表不复用（MEM-1）
+    last_scene: Option<i32>,
 }
 
 impl Session {
@@ -78,6 +82,7 @@ impl Session {
             service_manager: None,
             service_rescan: Backoff::new(CLASS_CACHE_RESCAN_MS, 0),
             draft_rescan: Backoff::new(DRAFT_RESCAN_MS, DRAFT_RESCAN_MAX),
+            last_scene: None,
         }
     }
 
@@ -95,7 +100,7 @@ impl Session {
         }
     }
 
-    /// 类表缓存：有竞技场类就地补 VTable 复用；否则按 30 s 退避全量重扫。
+    /// 类表缓存：不缺类（见 [`class_table_reusable`]）就地补 VTable 复用；否则按 30 s 退避全量重扫。
     fn ensure_classes(&mut self, now: u64) {
         // 只定位 NetCache.Get() 实际使用的程序集；类/程序集晚加载时按既有 30s 节奏补查。
         // 缓存元数据而非服务实例，登出/重登录替换 locator 后仍读取当前服务。
@@ -112,14 +117,11 @@ impl Session {
                     .get("Blizzard.T5.Services.ServiceManager")
             });
         }
-        let reusable = match self.classes.as_ref() {
-            Some(c) => {
-                self.class_cache_image == self.image
-                    && c.get("SceneMgr").is_some()
-                    && (Self::has_arena_class(c) || !self.class_rescan.allow(now))
-            }
-            None => false,
-        };
+        let same_image = self.class_cache_image == self.image;
+        let in_gameplay = self.last_scene == Some(hs::SCENE_GAMEPLAY);
+        let reusable = self.classes.as_ref().is_some_and(|c| {
+            class_table_reusable(c, same_image, in_gameplay, || self.class_rescan.allow(now))
+        });
         if !reusable {
             self.classes = Some(mono::load_classes(
                 &self.attached.mem,
@@ -166,6 +168,69 @@ impl Session {
     }
 }
 
+/// 类表能否原样复用（MEM-1）。换了 image 或还没有 `SceneMgr` 必须重扫；晚加载的类（竞技场三个类、
+/// 对局中的 `AssembleUIManager`）缺失时才问 `rescan_allowed`（30 s 退避）——旧判定只要有竞技场类
+/// 就永久复用，晚于首次扫表才加载的 `AssembleUIManager` 永远读不到。
+fn class_table_reusable(
+    classes: &Classes,
+    same_image: bool,
+    in_gameplay: bool,
+    rescan_allowed: impl FnOnce() -> bool,
+) -> bool {
+    let complete = Session::has_arena_class(classes)
+        && (!in_gameplay || classes.get("AssembleUIManager").is_some());
+    same_image && classes.get("SceneMgr").is_some() && (complete || !rescan_allowed())
+}
+
+/// 一帧完整采样之后排下一帧的四个事实（[`crate::sched::full_interval_ms`] 的参数）。
+///
+/// 侧车主循环与 hm-app 的进程内读取线程共用这一份判定（MEM-7）：宿主此前另抄了一份，漏算悬停卡。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SampleFacts {
+    pub attached: bool,
+    /// 场景 / 段位 / 战棋分 / 竞技场 / 悬停卡任一读到（`offsets-suspect` 计数同一口径）
+    pub has_critical: bool,
+    /// 选秀、悬停、拼装界面：200 ms 热态
+    pub hot: bool,
+    /// 偏移疑点的锁存值（IR-D-02）
+    pub suspect: bool,
+}
+
+impl SampleFacts {
+    fn of(frame: &Frame, suspect: bool) -> Self {
+        SampleFacts {
+            attached: frame.attached,
+            has_critical: frame_has_critical(frame),
+            hot: frame_is_hot(frame),
+            suspect,
+        }
+    }
+}
+
+/// 关键读取是否有值：连续全空到阈值即疑偏移失配（`DiagState`），有值时完整帧放慢到 1 s。
+fn frame_has_critical(frame: &Frame) -> bool {
+    frame.scene.is_some()
+        || frame.rank.is_some()
+        || frame.bg_rating.is_some()
+        || frame.arena_draft.is_some()
+        || frame.hover_card.is_some()
+}
+
+/// 选秀 / 悬停 / 拼装界面需要 200 ms 周期的热态（v1 LastHot）。对局中拼装界面读失败同样算热：
+/// 界面多半还开着，退到 1 s 的话 1.5 s 的拼装快照会在两次采样之间过期（APP-2）。没过可见性关口的
+/// 未命中（类缺失、字段改名）不算，否则整局都是 200 ms。
+fn frame_is_hot(frame: &Frame) -> bool {
+    frame.scene == Some(hs::SCENE_DRAFT)
+        || frame.arena_draft.is_some()
+        || frame.hover_card.is_some()
+        || frame.assemble.is_some()
+        || (frame.scene == Some(hs::SCENE_GAMEPLAY)
+            && frame
+                .assemble_miss
+                .as_deref()
+                .is_some_and(hs::assemble_miss_while_shown))
+}
+
 /// 侧车运行时：附着状态机 + 诊断 + 上一帧完整 v1 字段。
 ///
 /// 不派生 `Debug`：内部持有进程句柄与整张 Mono 类表，打印它没有意义也很贵。
@@ -175,8 +240,6 @@ pub struct App {
     diag: DiagState,
     /// 上一帧完整 v1 字段：窗口变化帧原样带上，Node 端每行整体替换状态时才不会丢 scene/rank。
     last_full: Frame,
-    hot: bool,
-    has_critical: bool,
 }
 
 impl App {
@@ -186,8 +249,6 @@ impl App {
             session: None,
             diag: DiagState::default(),
             last_full: Frame::detached(None),
-            hot: false,
-            has_critical: false,
         }
     }
 
@@ -200,6 +261,11 @@ impl App {
     /// 推导会只亮一帧（IR-D-02）；侧车自己的排程用的也是这一值。
     pub fn offsets_suspect(&self) -> bool {
         self.diag.suspect()
+    }
+
+    /// 刚由 [`App::capture`] 采到的 `frame` 之后排下一帧用的事实；疑点取锁存值（IR-D-02）。
+    pub fn sample_facts(&self, frame: &Frame) -> SampleFacts {
+        SampleFacts::of(frame, self.diag.suspect())
     }
 
     /// 附着诊断（宿主日志用，进程内读取没有 stderr 那一行）：`(pid, unity 版本, 选表结果)`。
@@ -226,7 +292,6 @@ impl App {
     }
 
     fn capture_with_finder(&mut self, mono_now: u64, find: impl FnOnce() -> FindOutcome) -> Frame {
-        self.hot = false;
         // A-08：附着后按 pid 缓存进程句柄与 mono 模块，不再每帧枚举进程 / 枚举全部模块
         let alive = self
             .session
@@ -249,20 +314,17 @@ impl App {
                 FindOutcome::ProcessOnly(pid) => {
                     // 未连接：不属于偏移问题，复位诊断（下次连接重新观察）
                     self.diag.reset();
-                    self.has_critical = false;
                     return Frame::detached(Some(pid));
                 }
                 FindOutcome::Denied(pid) => {
                     // 权限被拒：同样是未附着，但要让宿主说出原因（F2-10）
                     self.diag.reset();
-                    self.has_critical = false;
                     let mut frame = Frame::detached(Some(pid));
                     frame.diag = Some(protocol::DIAG_ACCESS_DENIED);
                     return frame;
                 }
                 FindOutcome::NotRunning => {
                     self.diag.reset();
-                    self.has_critical = false;
                     return Frame::detached(None);
                 }
             }
@@ -270,7 +332,6 @@ impl App {
 
         let pid = self.attached_pid().unwrap_or(0);
         let mut frame = Frame::attached(pid);
-        let mut has_critical = false;
 
         // 以下每一步失败都按 v1 原样降级：只少字段，不改 ok/attached 语义
         if self.resolve_runtime() {
@@ -281,17 +342,16 @@ impl App {
             frame.assemblies = Some(assemblies);
             frame.assembly_csharp = Some(found_asm);
             if found_asm && image != 0 {
-                has_critical = self.read_game_data(&mut frame, mono_now);
+                self.read_game_data(&mut frame, mono_now);
             }
         } else {
             frame.assemblies = Some(0);
             frame.assembly_csharp = Some(false);
         }
 
-        if self.diag.note(has_critical) {
+        if self.diag.note(frame_has_critical(&frame)) {
             frame.diag = Some(protocol::DIAG_OFFSETS_SUSPECT);
         }
-        self.has_critical = has_critical;
         frame
     }
 
@@ -337,26 +397,26 @@ impl App {
         true
     }
 
-    /// 场景 / 段位 / 战棋分 / 竞技场 / 悬停 / 商店 / 部落；返回本帧是否读到关键数据。
-    fn read_game_data(&mut self, frame: &mut Frame, mono_now: u64) -> bool {
+    /// 场景 / 段位 / 战棋分 / 竞技场 / 悬停 / 拼装 / 商店 / 部落。
+    fn read_game_data(&mut self, frame: &mut Frame, mono_now: u64) {
         {
             let Some(s) = self.session.as_mut() else {
-                return false;
+                return;
             };
             s.ensure_classes(mono_now);
         }
         let off = match self.session.as_ref() {
             Some(s) => s.used,
-            None => return false,
+            None => return,
         };
 
         // 第一遍：场景 / 段位 / 战棋分 + 竞技场候选与牌集
         let (mut choices, mut decks, in_draft, budget) = {
             let Some(s) = self.session.as_ref() else {
-                return false;
+                return;
             };
             let Some(classes) = s.classes() else {
-                return false;
+                return;
             };
             frame.class_count = Some(classes.len());
             let reader = hs::Reader::new(&s.attached.mem, classes, off);
@@ -374,14 +434,13 @@ impl App {
                 reader.budget(),
             )
         };
-        let mut has_critical =
-            frame.scene.is_some() || frame.rank.is_some() || frame.bg_rating.is_some();
 
         // 选秀中读空时重扫类表（补上晚加载的 DraftDisplay）——A-03：独立退避 ≥5 s、每次附着 ≤12 次
         let rescan = {
             let Some(s) = self.session.as_mut() else {
-                return has_critical;
+                return;
             };
+            s.last_scene = frame.scene;
             if choices.is_hit() || decks.is_hit() {
                 s.draft_rescan.clear_count();
             }
@@ -393,10 +452,10 @@ impl App {
                 s.rescan_classes();
             }
             let Some(s) = self.session.as_ref() else {
-                return has_critical;
+                return;
             };
             let Some(classes) = s.classes() else {
-                return has_critical;
+                return;
             };
             let reader = hs::Reader::with_budget(&s.attached.mem, classes, off, budget.clone());
             if !choices.is_hit() {
@@ -407,31 +466,15 @@ impl App {
             }
         }
 
-        // 第二遍：竞技场落帧 + 悬停 / 商店 / 部落（复用同一份类表）
+        // 第二遍：竞技场落帧 + 悬停 / 拼装 / 商店 / 部落（复用同一份类表）
         let Some(s) = self.session.as_ref() else {
-            return has_critical;
+            return;
         };
         let Some(classes) = s.classes() else {
-            return has_critical;
+            return;
         };
         let reader = hs::Reader::with_budget(&s.attached.mem, classes, off, budget);
-        finish_game_data(
-            frame,
-            &reader,
-            &choices,
-            &decks,
-            in_draft,
-            &mut has_critical,
-        );
-        has_critical
-    }
-
-    /// 选秀 / 悬停等需要 200 ms 周期的热态（v1 LastHot）。
-    pub fn compute_hot(&mut self, frame: &Frame) {
-        self.hot = frame.scene == Some(hs::SCENE_DRAFT)
-            || frame.arena_draft.is_some()
-            || frame.hover_card.is_some()
-            || frame.assemble.is_some();
+        finish_game_data(frame, &reader, &choices, &decks, in_draft);
     }
 }
 
@@ -456,14 +499,13 @@ fn draft_deck_complete(decks: &hs::DraftDecks) -> bool {
     active.is_some_and(|n| n >= DRAFT_DECK_SIZE)
 }
 
-/// 竞技场落帧 + 悬停 / 商店 / 部落 + 场景诊断（与 v1 Capture 后半段同序）。
+/// 竞技场落帧 + 悬停 / 拼装 / 商店 / 部落 + 场景诊断（v1 那几项与 v1 Capture 后半段同序）。
 fn finish_game_data<M: mem::Mem>(
     frame: &mut Frame,
     reader: &hs::Reader<'_, M>,
     choices: &hs::ArenaChoices,
     decks: &hs::DraftDecks,
     in_draft: bool,
-    has_critical: &mut bool,
 ) {
     // IR-D-04：只看候选。选秀一开始 `DraftManager.m_draftDeck` 就在（`m_slots` 为空也算读到），
     // 旧条件「候选与牌集都读不到」让这一支基本不可达；牌集选满 30 张时候选本来就没有，不报
@@ -482,23 +524,19 @@ fn finish_game_data<M: mem::Mem>(
         }
         frame.arena_miss = Some(miss);
     }
-    if let Some(arena) = hs::build_arena_draft(choices, decks) {
-        *has_critical = true;
-        frame.arena_draft = Some(arena);
-    }
+    frame.arena_draft = hs::build_arena_draft(choices, decks);
     let hover = reader.read_hover_full();
     if let Some(card) = hover.card {
-        *has_critical = true;
         frame.hover_card = Some(card);
     } else if frame.scene == Some(hs::SCENE_GAMEPLAY) {
         // 只在对局中报：别的场景没有输入单例是常态（真机缺陷 #10）
         frame.hover_miss = hover.miss;
     }
     if frame.scene == Some(hs::SCENE_GAMEPLAY) {
-        match reader.read_assemble() {
-            Ok(state) => frame.assemble = state,
-            Err(miss) => frame.assemble_miss = Some(miss.to_owned()),
-        }
+        // 只有 `assembleMiss` = 没读成，不等于界面已关：宿主据此不撤销上一份拼装快照
+        let assemble = reader.read_assemble_full();
+        frame.assemble = assemble.state;
+        frame.assemble_miss = assemble.miss.map(str::to_owned);
     }
     if let Some(shop) = reader.read_shop().filter(|s| !s.is_empty()) {
         frame.bg_shop = Some(shop);
@@ -608,7 +646,7 @@ pub fn main() -> i32 {
         let plan = sched.plan(now, attached);
         if plan.full {
             let mut frame = app.capture(now);
-            app.compute_hot(&frame);
+            let facts = app.sample_facts(&frame);
             // 附着时顺带采一次窗口，心跳帧也带上 hsWindow
             if let Some(pid) = app.attached_pid() {
                 let w = window::sample(pid, unix_ms());
@@ -621,10 +659,10 @@ pub fn main() -> i32 {
             emit(&mut out, &frame.to_line());
             sched.note_full(
                 now,
-                app.attached_pid().is_some(),
-                app.has_critical,
-                app.hot,
-                app.diag.suspect(),
+                facts.attached,
+                facts.has_critical,
+                facts.hot,
+                facts.suspect,
             );
             if args.once {
                 break;
@@ -695,8 +733,16 @@ mod tests {
                 "{\"ok\":true,\"attached\":false,\"pid\":null,\"module\":null}"
             );
             assert!(f.diag.is_none(), "未附着不该报 offsets-suspect");
+            assert_eq!(
+                app.sample_facts(&f),
+                SampleFacts {
+                    attached: false,
+                    has_critical: false,
+                    hot: false,
+                    suspect: false,
+                }
+            );
         }
-        assert!(!app.has_critical);
         assert!(app.attached_pid().is_none());
     }
 
@@ -735,15 +781,7 @@ mod tests {
         let run = |decks: &hs::DraftDecks, in_draft: bool| {
             let mut frame = Frame::attached(1);
             frame.scene = Some(if in_draft { hs::SCENE_DRAFT } else { 2 });
-            let mut critical = true;
-            finish_game_data(
-                &mut frame,
-                &reader,
-                &choices,
-                decks,
-                in_draft,
-                &mut critical,
-            );
+            finish_game_data(&mut frame, &reader, &choices, decks, in_draft);
             frame.arena_miss
         };
         let deck = |count: i32| hs::DraftDecks {
@@ -776,8 +814,7 @@ mod tests {
         };
         let mut frame = Frame::attached(1);
         frame.scene = Some(hs::SCENE_DRAFT);
-        let mut critical = false;
-        finish_game_data(&mut frame, &reader, &hit, &deck(3), true, &mut critical);
+        finish_game_data(&mut frame, &reader, &hit, &deck(3), true);
         assert_eq!(frame.arena_miss, None);
     }
 
@@ -807,50 +844,147 @@ mod tests {
         assert!(!app.offsets_suspect(), "脱离进程即清");
     }
 
+    /// MEM-7 / APP-2：排程事实只有这一份。悬停卡算关键数据；拼装界面开着、或对局中过了可见性关口
+    /// 却没读成，都留在 200 ms 热态（否则 1.5 s 的拼装快照会在两次采样之间过期）。
     #[test]
-    fn hot_state_follows_draft_and_hover() {
-        let mut app = App::new(offsets::embedded_table());
-        let mut f = Frame::attached(1);
-        app.compute_hot(&f);
-        assert!(!app.hot);
-        f.scene = Some(hs::SCENE_DRAFT);
-        app.compute_hot(&f);
-        assert!(app.hot);
-        let mut g = Frame::attached(1);
-        g.hover_card = Some("CS2_029".into());
-        app.compute_hot(&g);
-        assert!(app.hot);
+    fn sample_facts_follow_draft_hover_and_assembly() {
+        let app = App::new(offsets::embedded_table());
+        let facts = |edit: &dyn Fn(&mut Frame)| {
+            let mut f = Frame::attached(1);
+            edit(&mut f);
+            app.sample_facts(&f)
+        };
+        let interval = |f: SampleFacts| {
+            crate::sched::full_interval_ms(f.attached, f.has_critical, f.hot, f.suspect)
+        };
+        let idle = facts(&|_| {});
+        assert!(!idle.hot && !idle.has_critical && idle.attached);
+        assert!(facts(&|f| f.scene = Some(hs::SCENE_DRAFT)).hot);
+        let hover = facts(&|f| f.hover_card = Some("CS2_029".into()));
+        assert!(hover.hot && hover.has_critical, "悬停卡同时是关键数据");
         // 8 是 FRIENDLY，不是选秀，不得进 200 ms 热态
-        let mut h = Frame::attached(1);
-        h.scene = Some(8);
-        app.compute_hot(&h);
-        assert!(!app.hot);
+        assert!(!facts(&|f| f.scene = Some(8)).hot);
+
+        let in_game = |miss: Option<&'static str>| {
+            facts(&|f| {
+                f.scene = Some(hs::SCENE_GAMEPLAY);
+                f.assemble_miss = miss.map(str::to_owned);
+            })
+        };
+        assert_eq!(interval(in_game(None)), crate::sched::CRITICAL_MS);
+        for miss in [
+            "assemble:changed",
+            "assemble:choicesChanged",
+            "assemble:budget",
+        ] {
+            assert_eq!(
+                interval(in_game(Some(miss))),
+                crate::sched::HOT_MS,
+                "只有 {miss} 的帧"
+            );
+        }
+        for miss in [
+            "assemble:class",
+            "assemble:instanceField",
+            "assemble:visibility",
+        ] {
+            assert_eq!(
+                interval(in_game(Some(miss))),
+                crate::sched::CRITICAL_MS,
+                "{miss} 是读取器的结构问题，不是界面开着"
+            );
+        }
+        let shown = facts(&|f| {
+            f.scene = Some(hs::SCENE_GAMEPLAY);
+            f.assemble = Some(protocol::AssembleState {
+                choice_id: 7,
+                source_entity_id: 70,
+                target: protocol::AssembleEntity {
+                    entity_id: 70,
+                    controller: 1,
+                    card_id: "TIME_037".into(),
+                    halves: [0, 0],
+                    target_id: 0,
+                },
+                choices: Vec::new(),
+                selected_entity_id: None,
+                hovered: None,
+            });
+            f.assemble_miss = Some("assemble:hover:state".into());
+        });
+        assert_eq!(interval(shown), crate::sched::HOT_MS);
+        let outside = facts(&|f| {
+            f.scene = Some(3);
+            f.assemble_miss = Some("assemble:changed".into());
+        });
+        assert!(!outside.hot, "对局外不读拼装");
     }
 
     /// 真机缺陷 #10：`hoverMiss` 只在对局场景报——别的场景没有输入单例是常态，报了只是噪声。
+    /// 拼装界面同样只在对局中读；类表里没有 `AssembleUIManager` 是读取器的问题，报 `assembleMiss`。
     #[test]
-    fn hover_miss_is_reported_only_in_gameplay() {
+    fn hover_and_assembly_misses_are_reported_only_in_gameplay() {
         let mem = mem::FakeMem::new();
         let classes = Classes::empty();
         let reader = hs::Reader::new(&mem, &classes, mono::fixture::OFF);
         let run = |scene: i32| {
             let mut frame = Frame::attached(1);
             frame.scene = Some(scene);
-            let mut critical = true;
             finish_game_data(
                 &mut frame,
                 &reader,
                 &hs::ArenaChoices::default(),
                 &hs::DraftDecks::default(),
                 false,
-                &mut critical,
             );
-            frame.hover_miss
+            frame
         };
-        assert_eq!(
-            run(hs::SCENE_GAMEPLAY).as_deref(),
-            Some("InputManager:absent")
+        let gameplay = run(hs::SCENE_GAMEPLAY);
+        assert_eq!(gameplay.hover_miss.as_deref(), Some("InputManager:absent"));
+        assert_eq!(gameplay.assemble, None);
+        assert_eq!(gameplay.assemble_miss.as_deref(), Some("assemble:class"));
+        let hub = run(3);
+        assert_eq!(hub.hover_miss, None, "主界面不报");
+        assert_eq!(hub.assemble_miss, None);
+    }
+
+    /// MEM-1：晚于首次扫表才加载的类缺失时，类表不再被永久复用；缺不缺类由纯函数判定，
+    /// 30 s 退避只在缺类时才被问到（不缺类时不消耗它的计时）。
+    #[test]
+    fn class_table_reuse_waits_for_late_classes() {
+        let table = |names: &[&str]| {
+            Classes::new(
+                names
+                    .iter()
+                    .map(|n| ((*n).to_string(), Rc::new(mono::ClassInfo::default())))
+                    .collect(),
+            )
+        };
+        let asked = std::cell::Cell::new(0);
+        let reuse = |classes: &Classes, same_image: bool, in_gameplay: bool, allow: bool| {
+            class_table_reusable(classes, same_image, in_gameplay, || {
+                asked.set(asked.get() + 1);
+                allow
+            })
+        };
+        let complete = table(&["SceneMgr", "DraftManager", "AssembleUIManager"]);
+        let no_assemble = table(&["SceneMgr", "DraftManager"]);
+        let no_arena = table(&["SceneMgr", "AssembleUIManager"]);
+        assert!(reuse(&complete, true, true, true));
+        assert!(reuse(&no_assemble, true, false, true), "对局外不需要拼装类");
+        assert_eq!(asked.get(), 0, "不缺类不问退避");
+        assert!(
+            !reuse(&no_assemble, true, true, true),
+            "对局中缺拼装类：退避允许就重扫"
         );
-        assert_eq!(run(3), None, "主界面不报");
+        assert!(reuse(&no_assemble, true, true, false), "退避期内照旧复用");
+        assert!(!reuse(&no_arena, true, false, true));
+        assert!(reuse(&no_arena, true, false, false));
+        assert_eq!(asked.get(), 4);
+        assert!(!reuse(&complete, false, true, false), "换了 image 必须重扫");
+        assert!(
+            !reuse(&table(&["DraftManager"]), true, false, false),
+            "没有 SceneMgr 必须重扫"
+        );
     }
 }

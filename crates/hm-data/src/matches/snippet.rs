@@ -18,7 +18,8 @@
 //!    没人来取，会被环挤掉。
 //!
 //! 单段上限：原文 [`SNIPPET_RAW_MAX_BYTES`]、压缩后 [`SNIPPET_GZ_MAX_BYTES`]；超了就停写并标
-//! `truncated`（战棋整局实测 12–33 MB 原文，压缩后约 1.3 MB）。
+//! `truncated`（战棋整局实测 12–33 MB 原文，压缩后约 1.3 MB）。压缩上限按编码器已吐出的字节估算，
+//! 收尾会略超，读取按 [`SNIPPET_GZ_READ_MAX_BYTES`] 放宽。
 //!
 //! # 文件格式（`<userData>/replays/<键>.log.gz`）
 //!
@@ -69,6 +70,9 @@ pub const SNIPPET_TOTAL_MAX_BYTES: u64 = 256 * 1024 * 1024;
 pub const SNIPPET_RAW_MAX_BYTES: u64 = 96 * 1024 * 1024;
 /// 单段压缩后上限（字节，按编码器已吐出的字节估算）。
 pub const SNIPPET_GZ_MAX_BYTES: u64 = 24 * 1024 * 1024;
+/// 读片段时压缩字节的上限（NET-03）：停写时编码器里还压着未吐出的数据，收尾冲出的缓冲区与头部成员会让
+/// 文件略超 [`SNIPPET_GZ_MAX_BYTES`]；多留 1 MiB，自己写出的截断片段不会被判超限。
+pub const SNIPPET_GZ_READ_MAX_BYTES: u64 = SNIPPET_GZ_MAX_BYTES + 1024 * 1024;
 /// 读片段时解压后的上限（字节）：防解压炸弹，略大于原文上限加头部。
 pub const SNIPPET_READ_MAX_BYTES: u64 = SNIPPET_RAW_MAX_BYTES + 1024 * 1024;
 /// 已收尾、等待认领的片段最多留几段。
@@ -586,7 +590,7 @@ pub fn prune_snippets(dir: &Path, max_files: usize, max_bytes: u64) -> Vec<Strin
 /// # Errors
 /// 不是完整有效的片段时返回 [`SnippetError::Corrupt`]。
 pub fn decode_snippet(bytes: impl AsRef<[u8]>) -> Result<SnippetText, SnippetError> {
-    if bytes.as_ref().len() as u64 > SNIPPET_GZ_MAX_BYTES {
+    if bytes.as_ref().len() as u64 > SNIPPET_GZ_READ_MAX_BYTES {
         return Err(SnippetError::Corrupt("压缩片段超过上限".to_string()));
     }
     let inflated = inflate_snippet(bytes.as_ref());
@@ -699,12 +703,12 @@ pub fn read_snippet(dir: &Path, source_key: &str) -> Result<SnippetText, Snippet
         return Err(SnippetError::NotFound);
     }
     let path = snippet_path(dir, source_key);
-    let bytes = match crate::fs::atomic::read_bytes_limited_with_retry(&path, SNIPPET_GZ_MAX_BYTES)
-    {
-        Ok(b) => b,
-        Err(e) if crate::fs::is_not_found_error(&e) => return Err(SnippetError::NotFound),
-        Err(e) => return Err(SnippetError::Io(e.to_string())),
-    };
+    let bytes =
+        match crate::fs::atomic::read_bytes_limited_with_retry(&path, SNIPPET_GZ_READ_MAX_BYTES) {
+            Ok(b) => b,
+            Err(e) if crate::fs::is_not_found_error(&e) => return Err(SnippetError::NotFound),
+            Err(e) => return Err(SnippetError::Io(e.to_string())),
+        };
     // 压缩字节按值交给解码：解压完即放（审阅 A07），校验头部 / 数行时不再与正文同在
     let text = decode_snippet(bytes)?;
     if text.meta.source_key != source_key {
@@ -733,15 +737,87 @@ mod tests {
         let source = "oversized-replay";
         let path = snippet_path(dir.path(), source);
         let file = std::fs::File::create(&path).unwrap();
-        file.set_len(super::SNIPPET_GZ_MAX_BYTES + 1).unwrap();
+        file.set_len(super::SNIPPET_GZ_READ_MAX_BYTES + 1).unwrap();
         drop(file);
         assert!(
             matches!(read_snippet(dir.path(), source), Err(SnippetError::Corrupt(detail)) if detail.contains("压缩片段超过上限"))
         );
         assert_eq!(
             std::fs::metadata(path).unwrap().len(),
-            super::SNIPPET_GZ_MAX_BYTES + 1
+            super::SNIPPET_GZ_READ_MAX_BYTES + 1
         );
+    }
+
+    /// NET-03：比写入上限大、读取上限以内的有效片段能解码、能从盘上读回（以前读写共用一个上限）。
+    #[test]
+    fn snippet_between_write_and_read_caps_is_readable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = snippet_dir(tmp.path());
+        let mut snip = snippet("10:00:00.0");
+        // 空正文的 gzip 成员带近 64 KiB 附加字段：只占字节，不改解压结果
+        let pad = flate2::GzBuilder::new()
+            .extra(vec![0u8; 65_000])
+            .write(Vec::new(), flate2::Compression::fast())
+            .finish()
+            .unwrap();
+        while snip.gz.len() as u64 <= super::SNIPPET_GZ_MAX_BYTES {
+            snip.gz.extend_from_slice(&pad);
+        }
+        assert!(snip.gz.len() as u64 <= super::SNIPPET_GZ_READ_MAX_BYTES);
+        assert_eq!(decode_snippet(&snip.gz).expect("可解码").meta, snip.meta);
+        save_snippet(&dir, &snip).unwrap();
+        assert_eq!(
+            read_snippet(&dir, &snip.source_key).expect("可读回").meta,
+            snip.meta
+        );
+    }
+
+    /// NET-03：压缩上限按编码器已吐出的字节截断，收尾后整个文件会超出写入上限，但超出量在读取余量之内。
+    #[test]
+    fn truncated_snippet_overshoots_the_write_cap_within_the_read_margin() {
+        const GZ_MAX: u64 = 64 * 1024;
+        let mut cap = SnippetCapture::with_limits(super::SNIPPET_RAW_MAX_BYTES, GZ_MAX);
+        let t = "10:00:00.0";
+        let mut steps = vec![
+            (power(t, "CREATE_GAME"), vec![]),
+            (power(t, "    GameEntity EntityID=1"), vec![]),
+            (
+                power(t, "    Player EntityID=2 PlayerID=1"),
+                vec![start(t, false)],
+            ),
+        ];
+        // xorshift 十六进制正文：几乎压不动，很快顶到压缩上限
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        for _ in 0..4000 {
+            let payload: String = (0..16)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    format!("{x:016x}")
+                })
+                .collect();
+            steps.push((
+                power(t, &format!("TAG_CHANGE Entity=2 tag=X value={payload}")),
+                vec![],
+            ));
+        }
+        steps.push((
+            power(t, "TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE"),
+            vec![over()],
+        ));
+        for (line, events) in &steps {
+            cap.observe_line(line, events, SESSION);
+        }
+        let snip = cap.claim(&key(t)).expect("截断也留片段");
+        assert!(snip.meta.truncated);
+        let len = snip.gz.len() as u64;
+        assert!(len > GZ_MAX, "{len}");
+        assert!(
+            len - GZ_MAX < super::SNIPPET_GZ_READ_MAX_BYTES - super::SNIPPET_GZ_MAX_BYTES,
+            "{len}"
+        );
+        assert_eq!(decode_snippet(&snip.gz).expect("可解码").meta, snip.meta);
     }
 
     fn power(t: &str, payload: &str) -> String {

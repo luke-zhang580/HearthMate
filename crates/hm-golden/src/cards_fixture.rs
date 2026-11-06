@@ -28,12 +28,16 @@ use hm_core::cards_db::{
 use hm_core::collate::compare_card_name;
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
-// 标准 / 竞技场白名单直接引用 `hm_data` 的兜底常量（原先手抄一份 `STANDARD_SETS`，
-// 两份之间没有同步测试，SOP §3 第 2 行缺口；2026-10 起只维护 `hm_data` 一处）。
-use hm_data::cards::db::{ARENA_SETS_37_0, PAST_SETS_256589, STANDARD_SETS};
+// 标准 / 竞技场白名单、不可生成系列与普通生成限制都直接引用 `hm_data` 的常量（原先手抄一份
+// `STANDARD_SETS`，两份之间没有同步测试，SOP §3 第 2 行缺口；2026-10 起只维护 `hm_data` 一处）。
+use hm_data::cards::db::{
+    ARENA_SETS_37_0, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_256589, STANDARD_SETS,
+    UNGENERATABLE_SETS,
+};
 use indexmap::IndexMap;
 
-/// 格式裁剪（口径同 `hm_data::cards::db::CardsDb::format_allows` + `VANILLA` 规则，B2-05）：
+/// 系列裁剪：先排除不可生成系列（[`UNGENERATABLE_SETS`]，RPL-3），再按格式（口径同
+/// `hm_data::cards::db::CardsDb::format_allows` + `VANILLA` 规则，B2-05）：
 /// 经典只出 `VANILLA`，其余格式都不出；标准按 [`STANDARD_SETS`]；竞技场按
 /// `hm_data` 的赛季白名单回落值 [`ARENA_SETS_37_0`]（夹具库没有派生来源）。
 fn fixture_format_allows(
@@ -41,7 +45,9 @@ fn fixture_format_allows(
     set: &str,
     is_standard_set: impl Fn(&str) -> bool,
 ) -> bool {
-    if (set == "VANILLA") != (format == CardPoolFormat::Classic) {
+    if UNGENERATABLE_SETS.contains(&set)
+        || (set == "VANILLA") != (format == CardPoolFormat::Classic)
+    {
         return false;
     }
     match format {
@@ -132,7 +138,8 @@ impl FixtureCardsDb {
         Ok(db)
     }
 
-    /// 从随包 zhCN 快照建库（`meta.cardsDb == "snapshot"`）。
+    /// 从 zhCN 快照文件建库，并叠加 `hm_data` 机制补充表里该 build 的条目。金标
+    /// `meta.cardsDb == "snapshot"` 用固定历史快照（[`crate::replay_snapshot`]），对拍也读随包快照。
     pub fn from_snapshot(path: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut gz = flate2::read::GzDecoder::new(&bytes[..]);
@@ -327,6 +334,79 @@ pub fn production_snapshot_db(
     Ok(db)
 }
 
+/// 随包 zhCN 快照（`data/cards-snapshot-zhCN.json.gz`）建的生产卡库，进程内只建一次，
+/// 各用例拿到的是同一份 `Arc`。缓存目录取一个不存在的临时路径（只读，回落内置系列白名单）。
+///
+/// # Panics
+/// 随包快照缺失或解码失败时 panic（随仓库入库，缺失不能当作通过）。
+#[must_use]
+pub fn bundled_production_db() -> SharedProdDb {
+    static CELL: OnceLock<Arc<hm_data::cards::CardsDb>> = OnceLock::new();
+    let db = CELL.get_or_init(|| {
+        let snapshot = crate::repo_root().join("data/cards-snapshot-zhCN.json.gz");
+        crate::require_file(&snapshot);
+        let cache = std::env::temp_dir().join(format!("hm-golden-db-{}", std::process::id()));
+        Arc::new(
+            production_snapshot_db(&snapshot, &cache)
+                .unwrap_or_else(|e| panic!("生产卡库读随包快照失败：{e}")),
+        )
+    });
+    SharedProdDb(Arc::clone(db))
+}
+
+/// 生产卡库的 `Arc` 包装：`Tracker` 要 `Box<dyn CardsDb>`，一份卡库在多个用例间共享。
+/// 一律按 trait 路径转发（`hm_data` 的同名固有方法签名不同）。
+#[derive(Debug, Clone)]
+pub struct SharedProdDb(pub Arc<hm_data::cards::CardsDb>);
+
+impl CardsDb for SharedProdDb {
+    fn get(&self, card_id: &str) -> Option<&CardData> {
+        CardsDb::get(&*self.0, card_id)
+    }
+    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+        CardsDb::get_by_alias(&*self.0, card_id)
+    }
+    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+        CardsDb::get_by_dbf(&*self.0, dbf_id)
+    }
+    fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
+        CardsDb::related_groups_of(&*self.0, card_id)
+    }
+    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
+        CardsDb::secrets_of_class(&*self.0, class, format)
+    }
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        CardsDb::collectible_pool(&*self.0, filter, format, klass)
+    }
+    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+        CardsDb::past_pool(&*self.0, filter, klass)
+    }
+    fn class_of(&self, card_id: &str) -> Option<String> {
+        CardsDb::class_of(&*self.0, card_id)
+    }
+    fn is_dark_gift(&self, card_id: &str) -> bool {
+        CardsDb::is_dark_gift(&*self.0, card_id)
+    }
+    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
+        CardsDb::pool_looks_like_dark_gifts(&*self.0, ids)
+    }
+    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
+        CardsDb::special_pool_key(&*self.0, ids)
+    }
+    fn is_standard_set(&self, set: &str) -> bool {
+        CardsDb::is_standard_set(&*self.0, set)
+    }
+    /// 必须转发：随从池的 `Arc` 身份就是 `BgOps::bg_pool_vm` 的缓存判定依据。
+    fn bg_minions_by_tier(&self) -> BgMinionPool {
+        CardsDb::bg_minions_by_tier(&*self.0)
+    }
+}
+
 /// Read a bounded snapshot for tests without adding or changing card facts.
 pub fn read_snapshot(
     snapshot_path: &Path,
@@ -342,6 +422,7 @@ pub fn read_snapshot(
 }
 
 /// Prepare ordinary disk cache files; loading and assertions remain with the test.
+/// The meta records the body's SHA-256: only then is `build` the facts version (CDB-4).
 pub fn prepare_cards_cache(
     dir: &Path,
     locale: &str,
@@ -349,11 +430,12 @@ pub fn prepare_cards_cache(
     build: i64,
 ) -> Result<hm_data::cards::CardsDb, String> {
     let bytes = serde_json::to_vec(cards).map_err(|e| e.to_string())?;
+    let sha = hm_core::util::sha256_hex(&bytes);
     std::fs::write(dir.join(format!("cards-{locale}-v6.json")), bytes)
         .map_err(|e| e.to_string())?;
     std::fs::write(
         dir.join(format!("cards-{locale}-v6.meta.json")),
-        format!(r#"{{"v":1,"build":{build}}}"#),
+        format!(r#"{{"v":1,"build":{build},"bodySha256":"{sha}"}}"#),
     )
     .map_err(|e| e.to_string())?;
     Ok(hm_data::cards::CardsDb::new(dir, Default::default()))
@@ -481,7 +563,6 @@ impl FixtureCardsDb {
         let mut by_name: IndexMap<String, CardData> = IndexMap::new();
         for c in self.by_id.values() {
             if !c.collectible
-                || c.set.as_deref() == Some("HERO_SKINS")
                 || (past
                     && !c
                         .set
@@ -497,7 +578,7 @@ impl FixtureCardsDb {
                 continue;
             }
             if filter.ids.as_deref().is_none_or(|ids| ids.is_empty()) {
-                let restricted = ["TITAN", "OLD_GOD"]
+                let restricted = GENERATION_RESTRICTED_MECHANICS
                     .into_iter()
                     .any(|tag| c.has_mechanic(tag) && filter.mechanic.as_deref() != Some(tag));
                 let three_runes = c
@@ -671,7 +752,9 @@ impl CardsDb for FixtureCardsDb {
     /// TS `collectiblePool(filter, format, klass?)`。
     ///
     /// 口径与 `hm_data::cards::db::CardsDb::collectible_pool_filtered` 同：
-    /// 可收藏、非 `VANILLA`、格式合法、`card_matches_gen_pool` 命中；按卡名去重，
+    /// 可收藏、系列可生成且格式合法（[`fixture_format_allows`]）、`card_matches_gen_pool` 命中；
+    /// 普通生成（没有 `ids`）再排除 [`GENERATION_RESTRICTED_MECHANICS`]（泰坦 / 古神 / 奇闻
+    /// `FABLED` 与 `FABLED_PLUS`，POOL-5）与三符文牌，过滤器明确指定的同名机制豁免；按卡名去重，
     /// 同名多版本优先保留 `CORE`；按（费用，卡名）排序。**不带缓存**——
     /// 夹具库每个 case 新建一份，缓存只会让「同一实例先后查不同过滤器」的用例更难读。
     fn collectible_pool(

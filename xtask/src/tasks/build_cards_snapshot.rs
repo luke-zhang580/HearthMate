@@ -10,8 +10,12 @@
 //! `--out <file>`（默认 `data/cards-snapshot-<locale>.json.gz`）、`--date YYYY-MM-DD`（默认今天，UTC）。
 //! 产品快照更新不覆盖金标的历史输入：MANIFEST.cardsSnapshot 固定回放版本，
 //! `hm-golden::replay_snapshot` 加载其独立副本；当前 build 由 card_support 矩阵核对。
-//! 先用 `--card-defs <CardDefs.xml> --source <pinned URL>` 只生成版本化机制补充表
-//! （可选 `--mechanics-out`）；随后重新运行常规生成命令，编入新事实后再构建快照。
+//!
+//! 机制补充事实（`crates/hm-data/data/card-mechanics.json`）是唯一事实源：快照只存 HSJSON 原样的
+//! `mechanics`，补充事实由运行期按 build 叠加（CDB-3）。新 build 先用 `--card-defs <CardDefs.xml>
+//! --source <pinned URL>` 只生成补充表（`--input` 必须是同一 build 的 HSJSON，逐条核对 (id, dbfId)；
+//! 可选 `--mechanics-out`；该 build 已有不同条目时拒绝覆盖，确认要换加 `--force`）；补充表没有该 build
+//! 时拒绝生成快照（CDB-5）。
 
 use std::fs;
 use std::io::Write as _;
@@ -48,6 +52,9 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         eprintln!(
             "用法：cargo xtask build-cards-snapshot --input <HSJSON cards.json> --locale zhCN|enUS --build <n> [--out <file.json.gz>] [--date YYYY-MM-DD]"
         );
+        eprintln!(
+            "补充表：cargo xtask build-cards-snapshot --input <同 build 的 HSJSON cards.json> --locale enUS --build <n> --card-defs <CardDefs.xml> --source <pinned URL> [--mechanics-out <file>] [--force]"
+        );
         return Ok(ExitCode::from(2));
     };
     if !LOCALES.contains(&locale.as_str()) {
@@ -70,10 +77,18 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         let source =
             node::arg(args, "--source").ok_or("--card-defs requires --source <pinned URL>")?;
         let facts_out = node::arg(args, "--mechanics-out").map_or_else(
-            || node::repo_root().map(|r| r.join("data/card-mechanics.json")),
+            || node::repo_root().map(|r| r.join("crates/hm-data/data/card-mechanics.json")),
             |p| Ok(PathBuf::from(p)),
         )?;
-        mechanics::write(&fs::read_to_string(xml)?, build, &source, &facts_out)?;
+        let force = args.iter().any(|a| a == "--force");
+        mechanics::write(
+            &fs::read_to_string(xml)?,
+            &text,
+            build,
+            &source,
+            &facts_out,
+            force,
+        )?;
         return Ok(ExitCode::SUCCESS);
     }
     let built = build_snapshot(&text, &locale, build, &date, &out)?;
@@ -89,6 +104,9 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 }
 
 /// HSJSON `cards.json` 正文 → 裁剪 → 编码 → 回读校验 → gzip 写到 `out`。
+///
+/// 不叠补充事实（CDB-3，运行期按 build 叠加）；但补充表必须已有这个 build，否则随包快照在运行期没有事实可叠
+/// （CDB-5）。
 pub(crate) fn build_snapshot(
     cards_json: &str,
     locale: &str,
@@ -97,8 +115,13 @@ pub(crate) fn build_snapshot(
     out: &Path,
 ) -> crate::Result<Built> {
     let value: serde_json::Value = serde_json::from_str(cards_json)?;
-    let mut cards = map_hsjson_cards(&value)?;
-    hm_data::cards::mechanics::supplement(&mut cards, Some(build));
+    let cards = map_hsjson_cards(&value)?;
+    if !hm_data::cards::mechanics::covers_build(build) {
+        return Err(format!(
+            "card-mechanics.json 没有 build {build} 的补充事实：先用 --card-defs 为这个 build 生成"
+        )
+        .into());
+    }
     let collectible = cards.iter().filter(|c| c.collectible == Some(true)).count();
     let snapshot = CardsSnapshot {
         v: CARDS_SNAPSHOT_VERSION,
@@ -192,6 +215,52 @@ mod tests {
         )
         .expect_err("缺 dbfId 应拒绝");
         assert!(err.to_string().contains("invalid card identity"), "{err}");
+        assert!(!out.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// CDB-3：快照只存 HSJSON 原样的 `mechanics`，补充事实（TIME_211 的 FABLED）不编进快照——单一事实源在补充表。
+    #[test]
+    fn build_snapshot_keeps_hsjson_mechanics_only() {
+        let sample = r#"[
+          {"id":"TIME_211","dbfId":119928,"name":"Fabled","cost":5,"type":"MINION","set":"TIME_TRAVEL","collectible":true},
+          {"id":"CS2_029","dbfId":315,"name":"Fireball","cost":4,"type":"SPELL","set":"LEGACY","collectible":true,"mechanics":["SPELLPOWER"]}
+        ]"#;
+        let dir =
+            std::env::temp_dir().join(format!("hm-xtask-snapshot-facts-{}", std::process::id()));
+        let out = dir.join("cards-snapshot-enUS.json.gz");
+        build_snapshot(sample, "enUS", 256_589, "2026-11-06", &out).expect("生成");
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(&fs::read(&out).expect("读回")[..])
+            .read_to_string(&mut text)
+            .expect("gunzip");
+        let snap = decode_cards_snapshot(&text).expect("解码");
+        let mechanics = |id: &str| {
+            snap.cards
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.mechanics.clone())
+        };
+        assert_eq!(mechanics("TIME_211"), None);
+        assert_eq!(mechanics("CS2_029"), Some(vec!["SPELLPOWER".to_owned()]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// CDB-5：补充表没有这个 build 时不生成快照（运行期没有事实可叠）。
+    #[test]
+    fn build_snapshot_rejects_a_build_without_facts() {
+        let dir =
+            std::env::temp_dir().join(format!("hm-xtask-snapshot-nofacts-{}", std::process::id()));
+        let out = dir.join("cards-snapshot-enUS.json.gz");
+        let err = build_snapshot(
+            r#"[{"id":"CS2_029","dbfId":315,"name":"Fireball","cost":4}]"#,
+            "enUS",
+            999_999,
+            "2026-11-06",
+            &out,
+        )
+        .expect_err("没有补充事实的 build");
+        assert!(err.to_string().contains("999999"), "{err}");
         assert!(!out.exists());
         let _ = fs::remove_dir_all(&dir);
     }

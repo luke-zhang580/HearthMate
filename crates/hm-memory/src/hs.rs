@@ -1,6 +1,7 @@
-//! 炉石数据读取：场景 / 段位 / 战棋分 / 竞技场候选与权威牌集 / 悬停卡 / 商店 / 部落。
+//! 炉石数据读取：场景 / 段位 / 战棋分 / 竞技场候选与权威牌集 / 悬停卡 / 商店 / 部落，
+//! 以及对局中的拼装界面（`hs/assemble.rs`，v1 没有这一项）。
 //!
-//! 与 HmReader.cs 的 `HsData` + `HsArena` 逐方法对应，字段名白名单、探针顺序、上限与
+//! v1 那几项与 HmReader.cs 的 `HsData` + `HsArena` 逐方法对应，字段名白名单、探针顺序、上限与
 //! 诊断串格式全部照搬——Node 端拿到的每个字段都要和 v1 一模一样。
 
 use std::cell::Cell;
@@ -13,6 +14,8 @@ use crate::offsets::MonoOffsets;
 use crate::protocol::{ArenaDecks, ArenaDraft, DeckSlot, DeckSlots, Rank, RankMedal};
 
 mod assemble;
+
+pub use assemble::{assemble_miss_kind, assemble_miss_while_shown, AssembleRead};
 
 /// SceneMgr.Mode.DRAFT（HDT/Firestone 枚举；8 是 FRIENDLY，不能拿来判选秀）。
 pub const SCENE_DRAFT: i32 = 10;

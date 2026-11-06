@@ -1,7 +1,8 @@
 # HmReader（Rust 内存侧车）
 
 HearthMate 的只读内存读取库 + 侧车二进制。读的是日志拿不到的信息：当前场景、天梯段位、战棋分、
-竞技场三选一与权威牌集、悬停卡、战棋商店、可用部落，以及炉石窗口矩形 / DPI / 前台状态。
+竞技场三选一与权威牌集、悬停卡、对局中的拼装界面候选、战棋商店、可用部落，以及炉石窗口矩形 / DPI /
+前台状态。
 
 **两种用法**（REVIEW §3.1）：
 
@@ -25,18 +26,20 @@ version 的读类符号，没有 `WriteProcessMemory` / `VirtualAllocEx` / `Crea
 
 ## 架构
 
-| 模块          | 职责                                                                                           |
-| ------------- | ---------------------------------------------------------------------------------------------- |
-| `mem.rs`      | `Mem` trait（读满才算成功）+ 测试用 `FakeMem`；上层全部泛型于它，因此可在 Linux 上跑用例       |
-| `proc.rs`     | 进程定位（Toolhelp 快照 + 8 s 存活 + 有顶层窗口）、模块枚举、RPM 封装、Unity 版本探测          |
-| `pe.rs`       | PE32+ 导出表解析，定位 `mono_get_root_domain`（纯读，不调用）                                  |
-| `mono.rs`     | 根域、程序集链、`class_cache` 扫描、字段偏移试探、静态区、MonoString / List / 泛型定义         |
-| `hs.rs`       | 炉石语义层：SceneMgr、NetCache（段位 / 战棋分）、DraftDisplay / DraftManager、悬停、商店、部落 |
-| `window.rs`   | 协议 §3 的 `hsWindow`：矩形、显示器、DPI、前台、最小化、mode 判定                              |
-| `offsets.rs`  | 偏移表加载（内嵌 / `--offsets`）与按 Unity 版本选表                                            |
-| `protocol.rs` | hello 与 frame 的 serde 结构；字段名、顺序、出现条件与 v1 逐字一致                             |
-| `sched.rs`    | 采样节奏、变化检测、`offsets-suspect` 计数、退避                                               |
-| `main.rs`     | 附着状态机（对应 v1 `Snapshot.Capture`）、主循环、stdin 收尾                                   |
+| 模块              | 职责                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `mem.rs`          | `Mem` trait（读满才算成功）+ 测试用 `FakeMem`；上层全部泛型于它，因此可在 Linux 上跑用例                 |
+| `proc.rs`         | 进程定位（Toolhelp 快照 + 8 s 存活 + 有顶层窗口）、模块枚举、RPM 封装、Unity 版本探测                    |
+| `pe.rs`           | PE32+ 导出表解析，定位 `mono_get_root_domain`（纯读，不调用）                                            |
+| `mono.rs`         | 根域、程序集链、`class_cache` 扫描、字段偏移试探、静态区、MonoString / List / 泛型定义                   |
+| `hs.rs`           | 炉石语义层：SceneMgr、NetCache（段位 / 战棋分）、DraftDisplay / DraftManager、悬停、商店、部落           |
+| `hs/assemble.rs`  | 对局中的拼装界面：`AssembleUIManager` → `ChoiceState` 候选实体与标签、已选、指向的半卡；整组前后复核     |
+| `window.rs`       | 协议 §3 的 `hsWindow`：矩形、显示器、DPI、前台、最小化、mode 判定                                        |
+| `offsets.rs`      | 偏移表加载（内嵌 / `--offsets`）与按 Unity 版本选表                                                      |
+| `protocol.rs`     | hello 与 frame 的 serde 结构；v1 字段的名称、顺序、出现条件与 v1 逐字一致                                |
+| `sched.rs`        | 采样节奏、变化检测、`offsets-suspect` 计数、退避                                                         |
+| `runner.rs`       | 附着状态机（对应 v1 `Snapshot.Capture`）、排程事实 `SampleFacts`、主循环、stdin 收尾；hm-app 复用前两样 |
+| `bin/HmReader.rs` | 可执行入口，只调用 `runner::main`                                                                        |
 
 Win32 调用只存在于 `proc.rs` 与 `window.rs` 的 `#[cfg(windows)]` 分支；非 Windows 有占位实现，
 `cargo test` / `cargo build` 在开发机上可跑，侧车会稳定输出未附着帧。
@@ -57,7 +60,7 @@ cargo build -p hm-memory --release --target x86_64-pc-windows-gnu
 cargo test -p hm-memory
 ```
 
-`cargo xtask build-sidecar`（`xtask/src/tasks/build_sidecar.rs`，别名 `sidecar`；JS 版 `scripts/build-sidecar.mjs` 已随 de-npm 删除，
+`cargo xtask build-sidecar`（`xtask/src/tasks/build_sidecar.rs`；JS 版 `scripts/build-sidecar.mjs` 已随 de-npm 删除，
 参数与指纹算法照旧：`--out-dir` 缺省 `build/sidecar-dist`，`--target <triple>` 可指定目标；Windows 优先 msvc、缺工具链回落 gnu）发布不可变产物 `HmReader.<sha256 前 16 位>.exe` 与 `current.json`
 （`file` / `sourceHash` / `buildHash` / `binaryHash`），供外部工具与 `windows-verify.yml` 的证据产物使用；
 `current.json` 在仓库内没有消费者（归档分支上的 `resolveSidecarManifest` 曾对产物名与哈希前缀做硬校验，
@@ -78,14 +81,19 @@ stdin 收到 `exit` 或 EOF 即退出——父进程崩溃时不会留下孤儿�
 完整规格见 `docs/侧车协议v2.md`。要点：
 
 - 首行握手：`{"ok":true,"hello":true,"sidecarVersion":…,"offsetsSchema":"unity2019-22/v2",
-"capabilities":[…,"hsWindow"],"impl":"rust","offsetsSource":"embedded|file:<path>"}`。
+"capabilities":[…,"hsWindow","assemble"],"impl":"rust","offsetsSource":"embedded|file:<path>"}`。
   消费方应要求 `offsetsSchema` 以 `unity2019-22/` 开头（归档的 Node 端即如此，不符则判协议不兼容并杀掉侧车）。
 - 帧：v1 字段（`ok/attached/pid/module/assemblies/assemblyCSharp/classCount/scene/rank/
 bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、类型、出现条件不变；
-  新增可选 `hsWindow`。
-- 节奏：完整帧按 v1——疑点 5 s＞选秀 / 悬停热态 200 ms＞附着且有关键数据 1 s＞默认 2 s
-  （默认周期即协议要求的 2 s 心跳）；`hsWindow` 每 150 ms 采样，只在
-  `present/frame/client/foreground/minimized/mode` 任一变化时发帧。
+  新增可选 `bgDuosRating`、诊断串 `netMiss` / `hoverMiss`、拼装界面 `assemble` / `assembleMiss` 与 `hsWindow`。
+- 拼装界面只在对局场景（`scene=4`）读。`assemble` = 可见、未遮蔽的我方界面，整组候选前后复核一致；
+  两者都没有 = 界面没开 / 被遮蔽 / 是对方的；只有 `assembleMiss` = 没读成（类或字段缺失、读中变化
+  `assemble:changed` / `assemble:choicesChanged`、探针预算耗尽 `assemble:budget` 等），不能当成界面已关。
+  悬停链路断了只丢 `hovered`，候选照发，同帧带 `assembleMiss: "assemble:hover:<步骤>"`。
+- 节奏：完整帧按 v1——疑点 5 s＞选秀 / 悬停 / 拼装界面热态 200 ms＞附着且有关键数据 1 s＞默认 2 s
+  （默认周期即协议要求的 2 s 心跳）。拼装界面开着，或对局中过了可见性关口却没读成，都算热态；
+  `assemble:class` / `assemble:instanceField` / `assemble:visibility` 这类读取器自身的缺失不算。
+  `hsWindow` 每 150 ms 采样，只在 `present/frame/client/foreground/minimized/mode` 任一变化时发帧。
 - **窗口变化帧会带上最近一次完整帧的 v1 字段**。归档的 Node 端 `lineToMemState` 是「整行替换状态」，
   只发 `hsWindow` 的稀疏帧会把 `scene`/`rank` 抹掉；重复已知值对这类消费方是幂等的。
 - 诊断：连续 10 次「已附着但关键读取全空」时在该帧附 `"diag":"offsets-suspect"`，只发一次，
@@ -128,8 +136,9 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
 
 `cargo test` 全部在 host 上跑（无 Win32）：协议向量（抄自 `archive/electron-ts:src/main/test/memoryReader.test.ts`）、
 偏移表加载与选表、PE 导出表（合成 PE 夹具）、rip 相对地址解码、Mono 对象图（合成堆：类表、
-静态区、MonoString、List、NetCache 字典、竞技场三选一与牌集、悬停 / 商店 / 部落）、
-`hsWindow` 的 mode 判定与矩形范围校验、采样节奏与变化检测（时间注入）。
+静态区、MonoString、List、NetCache 字典、竞技场三选一与牌集、悬停 / 商店 / 部落、拼装界面的候选、
+按钮映射、读中变化与预算耗尽）、`hsWindow` 的 mode 判定与矩形范围校验、采样节奏（含拼装热态）、
+类表复用判定与变化检测（时间注入）。
 
 ## 待真机复验（Windows + 炉石）
 
@@ -143,8 +152,11 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
    实际布局一致；`classCount` 非 0 且 `SceneMgr` 在表内。
 4. **逐项读取**：`scene`（各场景枚举值）、`rank`（标准 / 狂野、传奇名次）、`bgRating`、
    `arenaDraft.choices` / `packages` / `packagePopup` / `undergroundActive` / `decks`（普通与地下）、
-   `hoverCard`、`bgShop`、`bgRaces` —— 与 v1 的 C# 侧车输出逐字段对拍。
-5. **诊断**：偏移不匹配时 10 轮后出现一次 `offsets-suspect`；`arenaMiss` / `l3note` / `netMiss` / `hoverMiss` 串可读。
+   `hoverCard`、`bgShop`、`bgRaces` —— 与 v1 的 C# 侧车输出逐字段对拍；`assemble`（v1 没有）对照游戏内
+   拼装界面：候选顺序、已选、指向的半卡（前半 / 后半按钮），遮蔽与对方界面不出候选，首次拼装时
+   `AssembleUIManager` 晚加载也能在 30 s 内读到。
+5. **诊断**：偏移不匹配时 10 轮后出现一次 `offsets-suspect`；`arenaMiss` / `l3note` / `netMiss` / `hoverMiss` /
+   `assembleMiss` 串可读。
 6. **窗口跟踪**：`hsWindow.frame` / `client` 与实际窗口一致（物理像素）；移动 / 缩放 / 换显示器时
    150 ms 内出帧且静止时不刷帧。
 7. **DPI**：125% / 150% / 多显示器混合缩放下 `dpi` 与 `client` 均为物理像素；`hm-app` 的状态页按炉石

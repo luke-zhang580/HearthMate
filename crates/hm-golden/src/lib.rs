@@ -2,7 +2,7 @@
 //!
 //! 金标对拍（**dev-only**，`publish = false`）：读 `fixtures/golden/**`，跑 hm-core / hm-data，
 //! 与快照逐字段比对。初版快照由已归档的 TS 导出器产出；TS 主进程归档后它们是 **Rust 自己的
-//! 回归快照**，重写走 `HM_GOLDEN_BLESS=1` + `scripts/golden-diff-check.mjs`（ROADMAP R7，
+//! 回归快照**，重写走 `HM_GOLDEN_BLESS=1` + `cargo xtask golden-diff`（ROADMAP R7，
 //! 见 `fixtures/golden/README.md`）。
 //!
 //! 规格见 `docs/rust/00-架构与阶段.md` §2.3。本 crate 只提供比对工具，
@@ -63,7 +63,9 @@ pub fn golden_root() -> PathBuf {
         .join("golden")
 }
 
-/// Historical replay input pinned to MANIFEST.cardsSnapshot; independent of live bundles.
+/// 金标重放用的固定历史卡库快照（build 255026）：build / 卡数 / locale / SHA-256 钉在
+/// `MANIFEST.cardsSnapshot`（`tests/cards_snapshot.rs::replay_snapshot_build_matches_manifest`），
+/// 不随随包卡库更新；但建库时仍叠加 `hm_data` 机制补充表里该 build 的条目，补充表改了也会动金标。
 #[must_use]
 pub fn replay_snapshot() -> PathBuf {
     golden_root().join("cards/cards-snapshot-255026.json.gz")

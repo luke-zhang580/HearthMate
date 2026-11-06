@@ -134,7 +134,8 @@ fn oversize_golden_files_are_gzipped() {
 /// 旧 MANIFEST 停在 2026-09-19（power 421 例 / 真实 1 例，实际 336 / 7），没有任何代码读取或核对，
 /// 改夹具不会让它变红。现在只保留能核对的字段——power 的 case 数与真实日志数、以目录为单位的
 /// 三个域（arena / cloud / matches）的 case 数、墙钟 / 时区 / gzip 阈值——并在这里逐项核对；
-/// `cardsSnapshot` 由 `tests/cards_snapshot.rs::bundled_snapshot_build_matches_manifest` 核对。
+/// `cardsSnapshot`（固定历史快照的 build / 卡数 / locale / SHA-256）由
+/// `tests/cards_snapshot.rs::replay_snapshot_build_matches_manifest` 核对。
 /// 增删 case 时同提交改 MANIFEST（`raw MANIFEST.json`）。
 #[test]
 fn manifest_counts_match_tree() {

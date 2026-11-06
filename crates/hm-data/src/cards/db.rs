@@ -8,7 +8,7 @@
 //! | 路径 | 内容 | 兼容点 |
 //! | --- | --- | --- |
 //! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardData[]` | 无信封，字段 camelCase |
-//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt }` | `v` 不等于 1 即忽略 |
+//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?, bodySha256? }` | `v` 不等于 1 即忽略；`bodySha256` 只在卡表确定就是 `build` 时写，读回一致才拿 `build` 当补充事实的版本（CDB-4） |
 //! | `<cacheDir>/cards-<locale>-v5.json` | 旧版（缺 `attack`） | 只读兼容；v6 写盘成功后删除 |
 //! | `<cacheDir>/card-sets-v1.json` | 见 [`crate::cards::sets`] | |
 //! | `<bundledDir>/cards-snapshot-<locale>.json.gz` | 见 [`crate::cards::snapshot`] | |
@@ -328,6 +328,17 @@ pub enum CardPoolFormat {
     Classic,
 }
 
+/// 普通随机生成不出的机制（只约束普通生成；`ids` 池与指名该机制的池照常）：泰坦（官方 TITANS FAQ、26.0.4）、
+/// 古神（Black Empire 开发者答疑）、奇闻 Fabled 及其附带的 Fabled+（POOL-5，ClayByte 确认，见
+/// `docs/card-support-questions.md` Q4）。夹具库（hm-golden `cards_fixture`）引用同一份。
+pub const GENERATION_RESTRICTED_MECHANICS: [&str; 4] =
+    ["TITAN", "OLD_GOD", "FABLED", "FABLED_PLUS"];
+
+/// 不进生成 / 发现池与奥秘池的系列（RPL-3）：英雄皮肤，以及旧核心影子版本——卡面停在旧数值（如灵魂掠夺者 6 费、
+/// 集体诉讼律师缺德莱尼），狂野池按卡名去重时会留下影子版本、丢掉现行卡面。`VANILLA` 另按格式判（经典只出它，
+/// 其余格式都不出）。夹具库（hm-golden `cards_fixture`）引用同一份。
+pub const UNGENERATABLE_SETS: [&str; 2] = ["HERO_SKINS", "CORE_HIDDEN"];
+
 impl CardPoolFormat {
     fn key(self) -> &'static str {
         match self {
@@ -342,6 +353,13 @@ impl CardPoolFormat {
     /// 该格式下 `VANILLA`（经典模式专用系列）是否可出：经典只出它，其余格式都不出。
     fn allows_vanilla_only(self) -> bool {
         self == Self::Classic
+    }
+
+    /// 该系列的牌能否进本格式的生成 / 发现池与奥秘池（[`UNGENERATABLE_SETS`] + `VANILLA` 规则；
+    /// 格式合法性另由 `format_allows` 判）。
+    fn generatable_set(self, set: Option<&str>) -> bool {
+        !set.is_some_and(|s| UNGENERATABLE_SETS.contains(&s))
+            && (set == Some("VANILLA")) == self.allows_vanilla_only()
     }
 }
 
@@ -1014,7 +1032,8 @@ impl CardsDb {
         pool
     }
 
-    /// 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列。
+    /// 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列，
+    /// 不可生成系列（[`UNGENERATABLE_SETS`]，RPL-3）与生成池同口径排除。
     ///
     /// `known_secret` 对应 TS 的 `SECRET_TRIGGERS[normalizeSecretId(id)]`（规则表在 `hm_core::rules`）：
     /// 同名多版本时优先保留触发规则表覆盖的版本。传 `|_| false` 即退化为「先到先得」。
@@ -1040,8 +1059,8 @@ impl CardsDb {
             {
                 continue;
             }
-            if (c.set.as_deref() == Some("VANILLA")) != format.allows_vanilla_only() {
-                continue; // 经典模式专用系列：经典只出它，其余格式都不出
+            if !format.generatable_set(c.set.as_deref()) {
+                continue; // 旧核心影子版本不进池；经典模式专用系列：经典只出它，其余格式都不出
             }
             if !self.format_allows(format, c.set.as_deref()) {
                 continue;
@@ -1062,8 +1081,8 @@ impl CardsDb {
         self.finish_pool(&self.secret_pool, cache_key, by_name)
     }
 
-    /// 生成 / 发现池：可收藏、非 VANILLA、格式合法、符合 `matches` 过滤；按卡名去重。
-    /// 标准模式同名优先保留 CORE 系列。
+    /// 生成 / 发现池：可收藏、可生成系列（[`UNGENERATABLE_SETS`] 之外，经典只出 VANILLA、其余格式不出）、
+    /// 格式合法、符合 `matches` 过滤；按卡名去重。标准模式同名优先保留 CORE 系列。
     ///
     /// `matches` 对应 TS 的 `cardMatchesGenPool(c, filter, klass)`（`hs/outFinder`，在 `hm_core::rules::gen_pool`）。
     /// `cache_key` 由调用方给出（TS 用 `JSON.stringify(filter)`），确保不同过滤条件不串缓存。
@@ -1082,10 +1101,7 @@ impl CardsDb {
         }
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
         for (idx, c) in self.index.cards.iter().enumerate() {
-            if !c.collectible
-                || c.set.as_deref() == Some("HERO_SKINS")
-                || (c.set.as_deref() == Some("VANILLA")) != format.allows_vanilla_only()
-            {
+            if !c.collectible || !format.generatable_set(c.set.as_deref()) {
                 continue;
             }
             if !self.format_allows(format, c.set.as_deref()) {
@@ -1133,7 +1149,8 @@ impl CardsDb {
 
     /// [`CardsDb::collectible_pool_with`] 接 `hm_core::rules`：按
     /// [`GenPoolFilter`] 裁剪生成 / 发现池（TS `collectiblePool(filter, format, klass?)`）。
-    /// 普通生成排除泰坦、古神与三符文牌；明确的机制池和 `ids` 保留自身规则。
+    /// 普通生成排除泰坦、古神、奇闻（Fabled 与 Fabled+）与三符文牌（[`GENERATION_RESTRICTED_MECHANICS`]）；
+    /// 明确的机制池和 `ids` 保留自身规则。
     ///
     /// 缓存键 = `JSON.stringify(filter) | klass | format`（TS 是
     /// `${JSON.stringify(filter)}|${format}|${klass ?? ''}`；字段顺序不同但同样唯一，
@@ -1171,10 +1188,9 @@ impl CardsDb {
             {
                 return false;
             }
-            // 官方 TITANS FAQ / 26.0.4 / Black Empire 开发者答疑；仅约束普通随机生成，
-            // 不修改基础收藏池、组牌查询或对局内复制来源。
+            // 仅约束普通随机生成，不修改基础收藏池、组牌查询或对局内复制来源。
             (explicit_pool
-                || (["TITAN", "OLD_GOD"]
+                || (GENERATION_RESTRICTED_MECHANICS
                     .into_iter()
                     .all(|tag| !c.has_mechanic(tag) || filter.mechanic.as_deref() == Some(tag))
                     && c.rune_cost.is_none_or(|r| {
@@ -1959,6 +1975,8 @@ struct CardsLoadPlan {
 struct LocalCardsRead {
     source: CardsDbSource,
     build: Option<i64>,
+    /// 补充事实的版本（CDB-4）：随包快照就是它的 build；缓存要 meta 记了一致的正文摘要；v5 旧缓存未知。
+    facts_build: Option<i64>,
     /// v5 旧缓存缺 attack：无论 build 如何都要升级到 v6。
     upgradable: bool,
     /// 随包快照顶替了 build 更旧的用户缓存（B4-09）：装上后立即落成用户缓存。
@@ -1984,26 +2002,27 @@ pub const CARDS_DOWNLOAD_MIN_RATIO: f64 = 0.9;
 impl CardsLoadPlan {
     /// 读本地数据（**无锁**）：损坏的缓存文件就地删除（自愈），与旧 `load_local_data` 同序。
     fn read_local(&self) -> Option<LocalCardsRead> {
-        let meta = read_cache_meta_at(&self.meta);
-        let mut validator = meta.as_ref().and_then(|m| m.validator.clone());
-        if let Some(cards) = read_cards_cache_with_validator(&self.cache, &mut validator) {
-            let build = meta.as_ref().and_then(|m| m.build);
+        if let Some(cached) = read_cached_cards(&self.cache, read_cache_meta_at(&self.meta), |b| {
+            self.sources.hsjson_build_cards_url(b, &self.locale)
+        }) {
+            let build = cached.build;
             // B4-09：随包快照比缓存新（较久没联网后升级了 HearthMate，而启动探测 / 下载又失败）
             // 就改用随包——旧实现有缓存就不看随包，离线时旧缓存永远压过更新的随包快照
-            if let Some(cached) = build {
+            if let Some(cached_build) = build {
                 let bundled =
                     peek_bundled_snapshot_build(self.bundled_dir.as_deref(), &self.locale);
-                if bundled.is_some_and(|b| b > cached) {
+                if bundled.is_some_and(|b| b > cached_build) {
                     if let Some(snapshot) =
                         load_bundled_snapshot_at(self.bundled_dir.as_deref(), &self.locale)
                     {
                         tracing::info!(
-                            "[cards] 随包卡库 build {} 新于缓存 {cached}，改用随包",
+                            "[cards] 随包卡库 build {} 新于缓存 {cached_build}，改用随包",
                             snapshot.build
                         );
                         return Some(LocalCardsRead {
                             source: CardsDbSource::Bundled,
                             build: Some(snapshot.build),
+                            facts_build: Some(snapshot.build),
                             upgradable: false,
                             supersedes_cache: true,
                             cards: snapshot.cards,
@@ -2013,17 +2032,20 @@ impl CardsLoadPlan {
                 }
             }
             if build.is_none() {
-                if let Some(bundled) = self.bundled_over_unstamped(cards.len(), false) {
+                if let Some(bundled) = self.bundled_over_unstamped(cached.cards.len(), false) {
                     return Some(bundled);
                 }
             }
             return Some(LocalCardsRead {
                 source: CardsDbSource::Cache,
                 build,
+                facts_build: cached.facts_build,
                 upgradable: false,
                 supersedes_cache: false,
-                cards,
-                validator: validator.filter(|v| v.locale == self.locale && v.build == build),
+                cards: cached.cards,
+                validator: cached
+                    .validator
+                    .filter(|v| v.locale == self.locale && v.build == build),
             });
         }
         // v5 缺 attack：一律当过期，在线时升到 v6；离线仍保留这份可用索引。
@@ -2034,6 +2056,7 @@ impl CardsLoadPlan {
             return Some(LocalCardsRead {
                 source: CardsDbSource::Cache,
                 build: None,
+                facts_build: None,
                 upgradable: true,
                 supersedes_cache: false,
                 cards,
@@ -2044,6 +2067,7 @@ impl CardsLoadPlan {
         Some(LocalCardsRead {
             source: CardsDbSource::Bundled,
             build: Some(snapshot.build),
+            facts_build: Some(snapshot.build),
             upgradable: false,
             supersedes_cache: false,
             cards: snapshot.cards,
@@ -2067,6 +2091,7 @@ impl CardsLoadPlan {
         Some(LocalCardsRead {
             source: CardsDbSource::Bundled,
             build: Some(snapshot.build),
+            facts_build: Some(snapshot.build),
             upgradable: false,
             supersedes_cache: true,
             cards: snapshot.cards,
@@ -2206,23 +2231,28 @@ impl CardsLoadPlan {
     }
 
     /// 落盘卡表 + build 元数据（**无锁**）；成功后清掉同语言 v5 遗留（P2-21b）。
+    ///
+    /// `exact`：卡表确定就是 `build`（按 build 目录下载 / 随包快照）。只有这时 meta 才记正文摘要，
+    /// 读回时据此把 `build` 当补充事实的版本（CDB-4）；按 `latest/` 别名下载的只盖比新旧用的 build。
     fn persist(
         &self,
         raw: &[CardDataWire],
         build: Option<i64>,
+        exact: bool,
         validator: &mut Option<CardsValidator>,
     ) -> Result<(), crate::fs::FsError> {
         // 先写正文，失败时旧 meta 不动；只有对应正文已经落盘才提交 validator。
         let bytes = crate::fs::to_json_bytes(&raw, None)?;
+        let hash = hm_core::util::sha256_hex(&bytes);
         if let Some(v) = validator {
-            v.cache_hash = hm_core::util::sha256_hex(&bytes);
+            v.cache_hash.clone_from(&hash);
         }
         crate::fs::write_file_atomic(
             &self.cache,
             &bytes,
             crate::fs::AtomicWriteOptions::durable(),
         )?;
-        self.persist_meta(build, validator.clone())?;
+        self.persist_meta(build, validator.clone(), exact.then_some(hash))?;
         let _ = std::fs::remove_file(&self.legacy);
         Ok(())
     }
@@ -2231,12 +2261,14 @@ impl CardsLoadPlan {
         &self,
         build: Option<i64>,
         validator: Option<CardsValidator>,
+        body_sha256: Option<String>,
     ) -> Result<(), crate::fs::FsError> {
         let meta = CardsCacheMeta {
             v: CARDS_META_VERSION,
             build,
             fetched_at: Some(now_ms()),
             validator,
+            body_sha256,
         };
         super::write_json_atomic(&self.meta, &meta)
     }
@@ -2247,13 +2279,53 @@ impl CardsLoadPlan {
 /// B4-12：**读失败（I/O）不删**——杀软 / 共享冲突占用一次就删掉 6.5 MB 缓存、整份重下，
 /// 旧实现把读失败与内容损坏混为一谈。读按字节 + 退避重试，有损解码。
 fn read_cards_cache_file(cache: &Path) -> Option<Vec<CardDataWire>> {
-    read_cards_cache_with_validator(cache, &mut None)
+    read_cards_cache_body(cache, false).map(|(cards, _)| cards)
 }
 
-fn read_cards_cache_with_validator(
+/// 缓存卡表连同它的 meta（[`read_cards_cache_file`] 的口径）。
+#[derive(Debug)]
+struct CachedCards {
+    cards: Vec<CardDataWire>,
+    build: Option<i64>,
+    /// 补充事实的版本（CDB-4）：meta 记了正文摘要且与正文一致才是 `build`，否则未知。
+    facts_build: Option<i64>,
+    validator: Option<CardsValidator>,
+}
+
+/// meta 与正文分别原子写：正文提交后 meta 写入失败时，旧 meta 的 validator 与 build 都不能套在新正文上，
+/// 所以两者都按正文摘要核对。validator 对不上就作废；`build` 照旧用于比新旧，但只有证明卡表就是这个 build
+/// 才当补充事实的版本：meta 记的正文摘要一致，或摘要一致的 validator 来自这个 build 的目录（`build_url`）。
+fn read_cached_cards(
     cache: &Path,
-    validator: &mut Option<CardsValidator>,
-) -> Option<Vec<CardDataWire>> {
+    meta: Option<CardsCacheMeta>,
+    build_url: impl Fn(i64) -> String,
+) -> Option<CachedCards> {
+    let wants_hash = meta
+        .as_ref()
+        .is_some_and(|m| m.validator.is_some() || m.body_sha256.is_some());
+    let (cards, hash) = read_cards_cache_body(cache, wants_hash)?;
+    let (build, validator, body_sha256) = meta.map_or((None, None, None), |m| {
+        (m.build, m.validator, m.body_sha256)
+    });
+    let validator = validator.filter(|v| hash.as_deref() == Some(v.cache_hash.as_str()));
+    let exact = (body_sha256.is_some() && body_sha256 == hash)
+        || validator
+            .as_ref()
+            .zip(build)
+            .is_some_and(|(v, b)| v.build == Some(b) && v.url == build_url(b));
+    Some(CachedCards {
+        cards,
+        build,
+        facts_build: build.filter(|_| exact),
+        validator,
+    })
+}
+
+/// 读缓存正文；`with_hash` 时一并算出正文的 SHA-256（与 [`CardsLoadPlan::persist`] 记下的同口径）。
+fn read_cards_cache_body(
+    cache: &Path,
+    with_hash: bool,
+) -> Option<(Vec<CardDataWire>, Option<String>)> {
     if !cache.exists() {
         return None;
     }
@@ -2267,17 +2339,11 @@ fn read_cards_cache_with_validator(
             return None;
         }
     };
-    // meta 与正文分别原子写；若正文提交后 meta 写入失败，旧 validator 不能套在新正文上。
-    if validator
-        .as_ref()
-        .is_some_and(|v| v.cache_hash != hm_core::util::sha256_hex(text.as_bytes()))
-    {
-        *validator = None;
-    }
+    let hash = with_hash.then(|| hm_core::util::sha256_hex(text.as_bytes()));
     // 直接反序列化成类型化结构（IR2-H-10）：旧实现先整棵 `serde_json::Value` 校验、再 `from_value`
     // 二次反序列化，读盘瞬时文本 + Value 树 + 类型化三份并存（卡库常驻数十 MB 的量级）
     match serde_json::from_str::<Vec<CardDataWire>>(&text) {
-        Ok(cards) if super::valid_wire_cards(&cards) => Some(cards),
+        Ok(cards) if super::valid_wire_cards(&cards) => Some((cards, hash)),
         _ => {
             let _ = std::fs::remove_file(cache);
             None
@@ -2304,6 +2370,10 @@ fn read_cache_meta_at(meta_path: &Path) -> Option<CardsCacheMeta> {
         validator: o
             .get("validator")
             .and_then(|v| serde_json::from_value::<CardsValidator>(v.clone()).ok()),
+        body_sha256: o
+            .get("bodySha256")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -2562,7 +2632,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     if let Some(local) = local {
         plan.validator = local.validator.clone();
         let bundled_cards = (local.source == CardsDbSource::Bundled).then(|| local.cards.clone());
-        let index = CardIndex::build(local.cards, local.build);
+        let index = CardIndex::build(local.cards, local.facts_build);
         db.with_db(|d| {
             d.install_index(index, locale);
             d.mark_loaded(local.source, local.build);
@@ -2571,7 +2641,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         // B4-09：随包顶替了更旧的缓存——立刻落成用户缓存，离线也不再回到旧缓存
         if local.supersedes_cache {
             if let Some(cards) = bundled_cards.as_ref() {
-                let result = plan.persist(cards, local.build, &mut None);
+                let result = plan.persist(cards, local.build, true, &mut None);
                 db.with_db(|d| d.note_persist(result));
             }
         }
@@ -2597,7 +2667,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         if current {
             // 随包快照不低于线上 build：落成用户缓存，之后启动不必再解压一遍。
             if let Some(cards) = bundled_cards {
-                let result = plan.persist(&cards, local.build, &mut None);
+                let result = plan.persist(&cards, local.build, true, &mut None);
                 db.with_db(|d| d.note_persist(result));
             }
             return true;
@@ -2655,7 +2725,11 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         });
     match downloaded {
         Ok(CardsDownload::NotModified(validator)) => {
-            let result = plan.persist_meta(validator.build, Some(validator.clone()));
+            // 正文没变：上一份 meta 记的正文摘要仍属于它（同一 build 才有 304，validator 按 build 匹配）
+            let body_sha256 = read_cache_meta_at(&plan.meta)
+                .filter(|m| m.build == validator.build)
+                .and_then(|m| m.body_sha256);
+            let result = plan.persist_meta(validator.build, Some(validator.clone()), body_sha256);
             db.with_db(|d| {
                 if result.is_ok() {
                     d.card_validator = Some(validator);
@@ -2690,7 +2764,8 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                     after.or(before).or_else(|| db.with_db(|d| d.latest_build))
                 }
             };
-            let index = CardIndex::build(raw.clone(), build);
+            // 补充事实只认按 build 目录取到的卡表（CDB-4）：别名卡表盖的 build 只是保守估计，事实未知
+            let index = CardIndex::build(raw.clone(), stamp);
             // D-03：先入内存再 best-effort 落盘。
             db.with_db(|d| {
                 d.install_index(index, locale);
@@ -2700,7 +2775,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             if let Some(v) = &mut validator {
                 v.build = build;
             }
-            let result = plan.persist(&raw, build, &mut validator);
+            let result = plan.persist(&raw, build, stamp.is_some(), &mut validator);
             db.with_db(|d| {
                 if result.is_ok() {
                     d.card_validator = validator;
@@ -2726,15 +2801,18 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             if kept {
                 return !skip_local;
             }
-            let fallback = read_cards_cache_file(&plan.cache);
-            let build = fallback
-                .as_ref()
-                .and_then(|_| read_cache_meta_at(&plan.meta))
-                .and_then(|m| m.build);
-            let fallback = fallback.map(|raw| CardIndex::build(raw, build));
+            let fallback = read_cached_cards(&plan.cache, read_cache_meta_at(&plan.meta), |b| {
+                plan.sources.hsjson_build_cards_url(b, &plan.locale)
+            })
+            .map(|cached| {
+                (
+                    CardIndex::build(cached.cards, cached.facts_build),
+                    cached.build,
+                )
+            });
             db.with_db(|d| {
                 match fallback {
-                    Some(index) => {
+                    Some((index, build)) => {
                         d.install_index(index, locale);
                         d.source = Some(CardsDbSource::Cache);
                         d.build = build;
@@ -2752,15 +2830,17 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
 /// [`CardsDb::load_cache_only`] 的分段版：读文件与建索引都在锁外（AR-02）。
 pub fn load_cards_cache_only_phased<A: CardsDbAccess + ?Sized>(db: &A, locale: &str) -> bool {
     let plan = db.with_db(|d| d.begin_load(locale));
-    let loaded = read_cards_cache_file(&plan.cache)
-        .map(|raw| {
-            let build = read_cache_meta_at(&plan.meta).and_then(|m| m.build);
-            (CardIndex::build(raw, build), build)
-        })
-        // v6 元信息不能给回退的 v5 卡表盖版本戳。
-        .or_else(|| {
-            read_cards_cache_file(&plan.legacy).map(|raw| (CardIndex::build(raw, None), None))
-        });
+    let loaded = read_cached_cards(&plan.cache, read_cache_meta_at(&plan.meta), |b| {
+        plan.sources.hsjson_build_cards_url(b, &plan.locale)
+    })
+    .map(|cached| {
+        (
+            CardIndex::build(cached.cards, cached.facts_build),
+            cached.build,
+        )
+    })
+    // v6 元信息不能给回退的 v5 卡表盖版本戳。
+    .or_else(|| read_cards_cache_file(&plan.legacy).map(|raw| (CardIndex::build(raw, None), None)));
     let Some((index, build)) = loaded else {
         return false;
     };
@@ -2894,6 +2974,14 @@ struct CardsCacheMeta {
     fetched_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     validator: Option<CardsValidator>,
+    /// 卡表确定就是 `build`（按 build 目录下载 / 随包快照）时记下的正文 SHA-256；读回一致才把 `build`
+    /// 当补充事实的版本（CDB-4）。
+    #[serde(
+        rename = "bodySha256",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    body_sha256: Option<String>,
 }
 
 /// validator 只能用于产生当前卡体的同一 URL / locale / build。
@@ -3386,6 +3474,92 @@ mod tests {
         let pool = db.collectible_pool_with("#all", CardPoolFormat::Wild, |_| true);
         assert_eq!(pool.len(), 1);
         assert_eq!(pool[0].id, "CORE_NEW", "标准同名优先 CORE");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// RPL-3：旧核心影子版本（CORE_HIDDEN）不进狂野生成池与奥秘池——以前同名去重先到先得，
+    /// 留下的是影子版的过期卡面（6 费）而不是现行的 5 费版本。
+    #[test]
+    fn core_hidden_shadows_stay_out_of_generation_and_secret_pools() {
+        let dir = tmp_dir("core-hidden");
+        let mut db = db_in(&dir);
+        let mk = |id: &str, dbf: i64, set: &str, name: &str, cost: f64, spell: bool| CardDataWire {
+            id: id.into(),
+            dbf_id: dbf,
+            name: name.into(),
+            cost,
+            card_type: Some(if spell { "SPELL" } else { "MINION" }.into()),
+            card_class: Some("ROGUE".into()),
+            set: Some(set.into()),
+            collectible: Some(true),
+            mechanics: spell.then(|| vec!["SECRET".to_owned()]),
+            ..CardDataWire::default()
+        };
+        db.load_from_array(vec![
+            mk("CORE_ICC_910", 1, "CORE_HIDDEN", "Pillager", 6.0, false),
+            mk("ICC_910", 2, "ICECROWN", "Pillager", 5.0, false),
+            mk("CORE_SEC_1", 3, "CORE_HIDDEN", "Shadow Secret", 2.0, true),
+            mk("SEC_1", 4, "LEGACY", "Shadow Secret", 2.0, true),
+        ]);
+        let wild = db.collectible_pool_with("#all", CardPoolFormat::Wild, |_| true);
+        let ids: Vec<(&str, i64)> = wild.iter().map(|c| (c.id.as_str(), c.cost)).collect();
+        assert_eq!(ids, [("SEC_1", 2), ("ICC_910", 5)]);
+        let secrets = db.secrets_of_class_with("ROGUE", CardPoolFormat::Wild, |_| false);
+        assert_eq!(
+            secrets.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["SEC_1"]
+        );
+        assert!(UNGENERATABLE_SETS.contains(&"HERO_SKINS"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// POOL-5：普通生成池比照泰坦排除奇闻（FABLED / FABLED_PLUS）；`ids` 池与指名该机制的池照常。
+    #[test]
+    fn fabled_cards_stay_out_of_ordinary_generation_pools() {
+        let dir = tmp_dir("fabled");
+        let mut db = db_in(&dir);
+        let mk = |id: &str, dbf: i64, mechanic: Option<&str>| CardDataWire {
+            id: id.into(),
+            dbf_id: dbf,
+            name: format!("name-{id}"),
+            cost: 5.0,
+            card_type: Some("MINION".into()),
+            set: Some("TIME_TRAVEL".into()),
+            collectible: Some(true),
+            mechanics: mechanic.map(|m| vec![m.to_owned()]),
+            ..CardDataWire::default()
+        };
+        db.load_from_array(vec![
+            mk("TIME_211", 1, Some("FABLED")),
+            mk("TIME_005", 2, Some("FABLED_PLUS")),
+            mk("TTN_1", 3, Some("TITAN")),
+            mk("PLAIN", 4, None),
+        ]);
+        let ids = |filter: GenPoolFilter| -> Vec<String> {
+            db.collectible_pool_filtered(&filter, CardPoolFormat::Wild, None)
+                .into_iter()
+                .map(|c| c.id)
+                .collect()
+        };
+        let any = GenPoolFilter {
+            any_class: Some(true),
+            ..GenPoolFilter::default()
+        };
+        assert_eq!(ids(any.clone()), ["PLAIN"]);
+        assert_eq!(
+            ids(GenPoolFilter {
+                mechanic: Some("FABLED".into()),
+                ..any.clone()
+            }),
+            ["TIME_211"]
+        );
+        assert_eq!(
+            ids(GenPoolFilter {
+                ids: Some(vec!["TIME_211".into(), "TIME_005".into()]),
+                ..any
+            }),
+            ["TIME_005", "TIME_211"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4159,6 +4333,90 @@ mod tests {
         assert_eq!(db.latest_build, Some(251_952));
         assert_eq!(cached_build(&dir), Some(251_951));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CDB-4：缓存 meta 的 build 只有证明卡表就是它时才当补充事实的版本——meta 记的正文摘要一致，
+    /// 或摘要一致的 validator 来自这个 build 的目录；否则事实未知（TIME_211 不带 FABLED）。
+    #[test]
+    fn cached_build_is_a_facts_version_only_when_the_body_is_proven() {
+        let dir = tmp_dir("facts-proof");
+        let body = json!([{ "id": "TIME_211", "dbfId": 119_928, "name": "Fabled", "cost": 5 }])
+            .to_string();
+        let hash = hm_core::util::sha256_hex(body.as_bytes());
+        let fabled = |meta: Value| {
+            std::fs::write(dir.join("cards-zhCN-v6.json"), &body).expect("写缓存");
+            std::fs::write(dir.join("cards-zhCN-v6.meta.json"), meta.to_string()).expect("写 meta");
+            let mut db = db_in(&dir);
+            assert!(db.load_cache_only("zhCN"));
+            assert_eq!(db.build, Some(256_589), "比新旧用的 build 照旧");
+            db.get("TIME_211").expect("卡").has_mechanic("FABLED")
+        };
+        let validator = |url: String| {
+            json!({
+                "url": url, "locale": "zhCN", "build": 256_589,
+                "etag": "\"e\"", "lastModified": null, "cacheHash": hash
+            })
+        };
+        assert!(!fabled(json!({ "v": 1, "build": 256_589 })), "没有证明");
+        assert!(fabled(
+            json!({ "v": 1, "build": 256_589, "bodySha256": hash })
+        ));
+        assert!(
+            !fabled(json!({ "v": 1, "build": 256_589, "bodySha256": "0".repeat(64) })),
+            "meta 之后正文换过"
+        );
+        let build_dir = DataSourceBases::default().hsjson_build_cards_url(256_589, "zhCN");
+        assert!(fabled(
+            json!({ "v": 1, "build": 256_589, "validator": validator(build_dir) })
+        ));
+        assert!(
+            !fabled(json!({
+                "v": 1, "build": 256_589,
+                "validator": validator(snapshot::hsjson_cards_url("zhCN"))
+            })),
+            "别名下载的卡表"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CDB-4：按 build 目录下载的卡表带补充事实、meta 记正文摘要；回落到别名的只盖保守的 build，
+    /// 事实未知、不记摘要。重开读缓存与下载时同口径。
+    #[test]
+    fn only_build_directory_downloads_carry_facts() {
+        let cards = json!([{ "id": "TIME_211", "dbfId": 119_928, "name": "Fabled", "cost": 5 }]);
+        let sources = DataSourceBases::default();
+        for exact in [true, false] {
+            let dir = tmp_dir(if exact { "facts-dir" } else { "facts-alias" });
+            let stub = StubHttpClient::new();
+            stub.route_bytes(
+                snapshot::HSJSON_LATEST_INDEX_URL,
+                snapshot::hsjson_fixture::latest_index(256_589),
+            );
+            if exact {
+                stub.route_json(sources.hsjson_build_cards_url(256_589, "zhCN"), &cards);
+            } else {
+                stub.route_json(snapshot::hsjson_cards_url("zhCN"), &cards);
+            }
+            let mut db = db_in(&dir);
+            db.load(&stub, "zhCN", true);
+            assert_eq!(db.build, Some(256_589), "exact={exact}");
+            assert_eq!(
+                db.get("TIME_211").expect("卡").has_mechanic("FABLED"),
+                exact
+            );
+            let meta: Value = serde_json::from_str(
+                &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+            )
+            .expect("json");
+            assert_eq!(meta.get("bodySha256").is_some(), exact, "{meta}");
+            let mut reopened = db_in(&dir);
+            assert!(reopened.load_cache_only("zhCN"));
+            assert_eq!(
+                reopened.get("TIME_211").expect("卡").has_mechanic("FABLED"),
+                exact
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

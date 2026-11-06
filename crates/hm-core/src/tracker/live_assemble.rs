@@ -1,8 +1,19 @@
 //! Ephemeral assembly UI input. Never part of a log checkpoint, reconnect state
 //! or match history; every lookup rechecks the current match and controller.
+//!
+//! A capture (`set_live_assembly(Some)`) drives the views for at most
+//! [`LIVE_ASSEMBLY_TTL_MS`]. A successful read that found the UI closed or
+//! concealed (`set_live_assembly(None)`), like a capture the log anchor
+//! rejects, also hides the log-side choice the previous capture belonged to.
+//! A reader that can no longer vouch for the UI calls
+//! [`Tracker::clear_live_assembly`], and a failed read sends nothing; both fall
+//! back to the log-side choice and never hide it.
 
 use super::Tracker;
 use crate::types::{DiscoverCardVM, DiscoverVM, MatchSide};
+
+/// How long one capture stays usable without a fresh read.
+const LIVE_ASSEMBLY_TTL_MS: i64 = 1500;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveAssembleEntity {
@@ -37,10 +48,21 @@ impl Tracker {
         self.assembly_generation
     }
 
+    /// `game_vm().match_started_at` without building the whole view: the
+    /// identity every live capture and detail query is checked against.
+    pub fn match_started_at(&self) -> Option<i64> {
+        if !self.cs.game.in_game {
+            return None;
+        }
+        match self.game_start_log_ts {
+            Some(ts) if ts <= self.now_ms() + 5000 => Some(ts),
+            _ => (self.game_start_wall > 0).then_some(self.game_start_wall),
+        }
+    }
+
     pub(super) fn invalidate_live_assembly(&mut self) {
         self.assembly_generation = self.assembly_generation.wrapping_add(1);
-        self.live_assembly = None;
-        self.hidden_assembly_choice = None;
+        self.clear_live_assembly();
         self.closed_assembly_choice = None;
     }
 
@@ -49,13 +71,15 @@ impl Tracker {
             return;
         };
         if choice.is_none_or(|id| id == current) {
-            self.closed_assembly_choice = self.game_vm().match_started_at.map(|at| (at, current));
+            self.closed_assembly_choice = self.match_started_at().map(|at| (at, current));
             self.set_live_assembly(None);
         }
     }
 
     /// The host obtains match_started_at and generation BEFORE RPM begins.
     /// A pre-reset capture cannot reopen a reused choice or hide a newer one.
+    /// `None` means the game closed or concealed the UI. Returns whether the
+    /// discover or detail views may have changed.
     pub fn set_live_assembly(&mut self, state: Option<LiveAssembly>) -> bool {
         if state
             .as_ref()
@@ -63,18 +87,42 @@ impl Tracker {
         {
             return false;
         }
-        let state = state.filter(|s| self.live_assembly_valid(s));
-        let changed = self.live_assembly.as_ref().map(|s| &s.state) != state.as_ref();
-        if state.is_some() {
-            self.hidden_assembly_choice = None;
-        } else if let Some(old) = &self.live_assembly {
-            self.hidden_assembly_choice = Some((old.state.match_started_at, old.state.choice_id));
+        let before = self.live_assembly_effect();
+        match state.filter(|s| self.live_assembly_valid(s)) {
+            Some(state) => {
+                self.hidden_assembly_choice = None;
+                self.live_assembly = Some(LiveAssemblyCapture {
+                    state,
+                    expires_at: self.now_ms().saturating_add(LIVE_ASSEMBLY_TTL_MS),
+                });
+            }
+            None => {
+                if let Some(old) = self.live_assembly.take() {
+                    self.hidden_assembly_choice =
+                        Some((old.state.match_started_at, old.state.choice_id));
+                }
+            }
         }
-        self.live_assembly = state.map(|state| LiveAssemblyCapture {
-            state,
-            expires_at: (self.now)().saturating_add(1500),
-        });
-        changed
+        before != self.live_assembly_effect()
+    }
+
+    /// The reader can no longer vouch for the UI (disabled, detached, offsets
+    /// suspect, restarted). Unlike `set_live_assembly(None)` this never hides
+    /// the log-side choice. Returns whether the views may have changed.
+    pub fn clear_live_assembly(&mut self) -> bool {
+        let before = self.live_assembly_effect();
+        self.live_assembly = None;
+        self.hidden_assembly_choice = None;
+        before != self.live_assembly_effect()
+    }
+
+    /// What the discover and detail views currently take from live input; an
+    /// expired capture compares as absent.
+    fn live_assembly_effect(&self) -> (Option<LiveAssembly>, bool) {
+        (
+            self.active_live_assembly().cloned(),
+            self.assembly_choice_hidden(),
+        )
     }
 
     fn live_assembly_valid(&self, s: &LiveAssembly) -> bool {
@@ -85,7 +133,7 @@ impl Tracker {
             || s.match_started_at <= 0
             || s.generation != self.assembly_generation
             || self.closed_assembly_choice == Some((s.match_started_at, s.choice_id))
-            || self.game_vm().match_started_at != Some(s.match_started_at)
+            || self.match_started_at() != Some(s.match_started_at)
             || self.cs.my_player_id <= 0
             || s.target.controller != self.cs.my_player_id
             || s.choice_id <= 0
@@ -144,19 +192,15 @@ impl Tracker {
 
     pub(super) fn active_live_assembly(&self) -> Option<&LiveAssembly> {
         let capture = self.live_assembly.as_ref()?;
-        ((self.now)() <= capture.expires_at && self.live_assembly_valid(&capture.state))
+        (self.now_ms() <= capture.expires_at && self.live_assembly_valid(&capture.state))
             .then_some(&capture.state)
     }
 
+    /// Only a read that found the UI closed or concealed hides the log-side
+    /// choice; an expired or unconfirmed capture falls back to it.
     pub(super) fn assembly_choice_hidden(&self) -> bool {
-        let old = self.hidden_assembly_choice.or_else(|| {
-            self.live_assembly
-                .as_ref()
-                .filter(|_| self.active_live_assembly().is_none())
-                .map(|s| (s.state.match_started_at, s.state.choice_id))
-        });
-        old.is_some_and(|(at, choice)| {
-            self.game_vm().match_started_at == Some(at)
+        self.hidden_assembly_choice.is_some_and(|(at, choice)| {
+            self.match_started_at() == Some(at)
                 && self
                     .cs
                     .discover
@@ -223,7 +267,7 @@ impl Tracker {
                             .hovered
                             .is_some_and(|(eid, _)| eid == c.entity_id)
                             .then_some(true),
-                        assemble: self.assemble_choice_text(c.entity_id, &c.card_id),
+                        assemble: self.offered_half_text(c.halves, &c.card_id),
                         card_id: c.card_id.clone(),
                         name: card.map_or_else(|| c.card_id.clone(), |c| c.name.clone()),
                         cost: card.map_or(0, |c| c.cost),
@@ -235,11 +279,149 @@ impl Tracker {
     }
 }
 
-fn offered_half(halves: [i64; 2]) -> Option<u8> {
+/// The half a choice entity offers: the other half carries the sentinel 1.
+pub(super) fn offered_half(halves: [i64; 2]) -> Option<u8> {
     match halves {
         [1, 1] => None,
         [_, 1] => Some(1),
         [1, _] => Some(2),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{DiscoverChoice, PowerEvent as E};
+    use crate::test_support::scenario::{card, started};
+
+    const AT: i64 = 36_000_000;
+
+    fn entity(entity_id: i64, halves: [i64; 2], target_id: i64) -> LiveAssembleEntity {
+        LiveAssembleEntity {
+            entity_id,
+            controller: 1,
+            card_id: "TIME_037".into(),
+            halves,
+            target_id,
+        }
+    }
+
+    /// In a game with the log-side assembly choice 7 open, plus the capture
+    /// the reader sends for it.
+    fn choosing() -> (Tracker, LiveAssembly) {
+        let mut t = started(vec![card("TIME_037", 1001, "MINION")]);
+        let state = LiveAssembly {
+            match_started_at: AT,
+            generation: t.assembly_generation(),
+            choice_id: 7,
+            source_entity_id: 70,
+            target: entity(70, [0, 0], 0),
+            choices: vec![entity(91, [1, 0], 70), entity(90, [0, 1], 70)],
+            selected_entity_id: Some(90),
+            hovered: None,
+        };
+        let discover = E::Discover {
+            choice_id: 7,
+            player_id: Some(1),
+            source_card_id: Some("TIME_037".into()),
+            source_entity_id: Some(70),
+            cards: state
+                .choices
+                .iter()
+                .map(|c| DiscoverChoice {
+                    entity_id: c.entity_id,
+                    card_id: c.card_id.clone(),
+                })
+                .collect(),
+        };
+        t.feed_power_events(&[discover], false, true);
+        (t, state)
+    }
+
+    /// `Some(true)` live view, `Some(false)` log-side fallback, `None` hidden.
+    fn view(t: &Tracker) -> Option<bool> {
+        t.discover_vm()
+            .map(|d| d.cards.iter().all(|c| c.assemble_half.is_some()))
+    }
+
+    fn at(t: &mut Tracker, now: i64) {
+        t.now = Box::new(move || now);
+    }
+
+    /// APP-2: a failed read sends nothing. Read, fail, read at the hot 200 ms
+    /// cadence keeps the live view; only expiry falls back to the log view.
+    #[test]
+    fn failed_reads_keep_the_choice_until_the_capture_expires() {
+        let (mut t, state) = choosing();
+        assert_eq!(view(&t), Some(false), "log view before any capture");
+        assert!(t.set_live_assembly(Some(state.clone())));
+        assert_eq!(view(&t), Some(true));
+        at(&mut t, AT + 200);
+        assert_eq!(view(&t), Some(true), "failed read: nothing sent");
+        at(&mut t, AT + 400);
+        assert!(!t.set_live_assembly(Some(state.clone())), "same content");
+        assert_eq!(view(&t), Some(true));
+        at(&mut t, AT + 400 + LIVE_ASSEMBLY_TTL_MS + 1);
+        assert_eq!(
+            view(&t),
+            Some(false),
+            "an expired capture is not a hidden choice"
+        );
+    }
+
+    /// ASM-3: after an interruption the same content is a change again.
+    #[test]
+    fn a_recovery_frame_with_the_same_content_is_a_change() {
+        let (mut t, state) = choosing();
+        assert!(t.set_live_assembly(Some(state.clone())));
+        at(&mut t, AT + LIVE_ASSEMBLY_TTL_MS + 1);
+        assert!(t.set_live_assembly(Some(state)));
+        assert_eq!(view(&t), Some(true));
+    }
+
+    /// Only a read that found the UI closed hides the log choice; a reader
+    /// that cannot vouch for the UI any more falls back to it.
+    #[test]
+    fn closing_hides_but_clearing_falls_back() {
+        let (mut t, state) = choosing();
+        assert!(t.set_live_assembly(Some(state.clone())));
+        assert!(t.set_live_assembly(None));
+        assert_eq!(view(&t), None, "concealed choice");
+        assert!(t.clear_live_assembly(), "hidden → log view");
+        assert_eq!(view(&t), Some(false));
+        assert!(!t.clear_live_assembly(), "nothing left to clear");
+
+        assert!(t.set_live_assembly(Some(state.clone())));
+        assert!(t.clear_live_assembly(), "live → log view");
+        assert_eq!(view(&t), Some(false));
+
+        // A capture the log anchor rejects hides the choice like a closed UI.
+        assert!(t.set_live_assembly(Some(state.clone())));
+        let mut other_choice = state;
+        other_choice.choice_id = 8;
+        assert!(t.set_live_assembly(Some(other_choice)));
+        assert_eq!(view(&t), None);
+    }
+
+    /// ASM-5: the cheap accessor agrees with the full view.
+    #[test]
+    fn match_started_at_agrees_with_game_vm() {
+        let both = |t: &Tracker| {
+            let cheap = t.match_started_at();
+            assert_eq!(cheap, t.game_vm().match_started_at);
+            cheap
+        };
+        let mut t = started(Vec::new());
+        assert_eq!(both(&t), Some(AT));
+        t.game_start_log_ts = Some(AT - 30_000);
+        assert_eq!(both(&t), Some(AT - 30_000), "log time wins");
+        t.game_start_log_ts = Some(AT + 60_000);
+        assert_eq!(both(&t), Some(AT), "future log time ignored");
+        t.game_start_wall = 0;
+        assert_eq!(both(&t), None);
+        let mut idle = Tracker::new(Box::new(crate::test_support::MapCardsDb::default()));
+        idle.game_start_wall = AT;
+        assert_eq!(both(&idle), None, "not in game");
     }
 }

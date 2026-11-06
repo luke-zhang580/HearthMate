@@ -16,6 +16,8 @@
 //!
 //! 事件流本身由 [`crate::log::power`] 产出；本模块只定义形状。
 
+use std::sync::{Arc, LazyLock, Mutex};
+
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -121,7 +123,8 @@ pub enum PowerEvent {
         /// 打出已被奥秘响应，不按「已施放 / 已打出」排除其它奥秘（CR-46）。只写 `Some(true)`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         secret_triggered_in_play: Option<bool>,
-        /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者，B2-07 / CR-50 / B2-06）。
+        /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者 / 抽牌来源 / 打出目标 / 来源事实，
+        /// B2-07 / CR-50 / B2-06 / R20）。
         /// **只在进程内流转**：不序列化、不进 `events.jsonl` 金标；从 JSON 读回恒为 `None`，
         /// tracker 按「块信息未知」退回旧口径。
         #[serde(skip)]
@@ -329,7 +332,11 @@ pub enum PowerEvent {
 ///
 /// 「同一次效果」在日志里就是同一个块：一次「洗入 3 张」是一个块里的 3 次 CREATED→DECK，
 /// 游戏按「次」计（B2-07）；谁的效果把牌洗进了谁的牌库，看块的发起方（CR-50）。
-/// 回溯（Rewind）的整局重置发生在 GAME_RESET 块内（B2-06，⏳ 真实日志）。
+/// 回溯（Rewind）撤销最近一个动作时，逆向区移动发生在 GAME_RESET 块内；撤销本身以
+/// [`PowerEvent::ActionRollback`] 为准（B2-06）。
+///
+/// 战棋局只填块序号、发起方、CREATOR 控制者与抽牌来源：`play_target` 恒为已封口的未知目标，
+/// `origin` 恒为 `None`（tracker 在战棋里不消费这两项）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ZoneBlockCtx {
     /// 最内层块的序号：解析器进程内单调递增，跨局不归零（客户端内重连时 tracker 的去重表不清）。
@@ -346,7 +353,8 @@ pub struct ZoneBlockCtx {
     /// 此实体的 PLAY 目标，在观察时冻结；未知或矛盾的目标不推断归属。
     pub play_target: PlayTargetObservation,
     /// 本次移动时的来源事实；只在原始日志路径流转，不写入事件 JSON。
-    pub origin: Option<EntityOriginObservation>,
+    /// 装箱：内联会让每个 `PowerEvent` 都按它的尺寸复制（clippy `large_enum_variant`）。
+    pub origin: Option<Box<EntityOriginObservation>>,
 }
 
 /// Birth observations are evidence, not a verdict about starting-deck eligibility.
@@ -398,65 +406,122 @@ pub enum PlayTarget {
 
 /// A PLAY may publish its first Zone before CARD_TARGET arrives. The parser owns
 /// writes until BLOCK_END; readers see Unknown until the observation is sealed.
+/// A PLAY that can no longer reach BLOCK_END (game reset, block-stack eviction)
+/// is abandoned instead of sealed, so readers can tell "result unknown" apart
+/// from "still in progress" (see [`PlayResolution`]).
 /// This handle is never serialized. Session snapshots detach it at capture time.
 #[derive(Debug, Clone)]
-pub struct PlayTargetObservation(std::sync::Arc<std::sync::Mutex<(PlayTarget, bool, bool)>>);
+pub struct PlayTargetObservation(Arc<Mutex<PlayState>>);
+
+#[derive(Debug, Clone, Copy)]
+enum PlayState {
+    Open(PlayTarget),
+    Sealed { target: PlayTarget, countered: bool },
+    Abandoned,
+}
+
+/// What readers may know about a PLAY. The target of an open PLAY stays hidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayResolution {
+    /// The parser may still record a target or seal the PLAY.
+    Pending,
+    Sealed {
+        target: PlayTarget,
+        countered: bool,
+    },
+    /// The PLAY never reached BLOCK_END: target and countered state stay unknown
+    /// for good, and nothing will seal it later.
+    Abandoned,
+}
+
+/// Moves outside any PLAY share this observation; it is sealed, so every write is a no-op.
+static COMPLETED_UNKNOWN: LazyLock<PlayTargetObservation> = LazyLock::new(|| {
+    PlayTargetObservation::with(PlayState::Sealed {
+        target: PlayTarget::Unknown,
+        countered: false,
+    })
+});
 
 impl Default for PlayTargetObservation {
     fn default() -> Self {
-        Self(std::sync::Arc::new(std::sync::Mutex::new((
-            PlayTarget::Unknown,
-            true,
-            false,
-        ))))
+        COMPLETED_UNKNOWN.clone()
     }
 }
 
 impl PlayTargetObservation {
+    fn with(state: PlayState) -> Self {
+        Self(Arc::new(Mutex::new(state)))
+    }
+
     pub(crate) fn completed(countered: bool) -> Self {
-        let observation = Self::pending(PlayTarget::Unknown);
-        observation.seal(countered);
-        observation
+        Self::with(PlayState::Sealed {
+            target: PlayTarget::Unknown,
+            countered,
+        })
     }
 
     pub(crate) fn pending(target: PlayTarget) -> Self {
-        Self(std::sync::Arc::new(std::sync::Mutex::new((
-            target, false, false,
-        ))))
+        Self::with(PlayState::Open(target))
     }
 
     pub(crate) fn set(&self, target: PlayTarget) {
         if let Ok(mut state) = self.0.lock() {
-            if !state.1 {
-                state.0 = target;
+            if let PlayState::Open(open) = &mut *state {
+                *open = target;
             }
         }
     }
 
     pub(crate) fn seal(&self, countered: bool) {
         if let Ok(mut state) = self.0.lock() {
-            if !state.1 {
-                state.1 = true;
-                state.2 = countered;
+            if let PlayState::Open(target) = *state {
+                *state = PlayState::Sealed { target, countered };
             }
         }
     }
 
+    pub(crate) fn abandon(&self) {
+        if let Ok(mut state) = self.0.lock() {
+            if matches!(*state, PlayState::Open(_)) {
+                *state = PlayState::Abandoned;
+            }
+        }
+    }
+
+    pub(crate) fn resolution(&self) -> PlayResolution {
+        match self.0.lock().map(|state| *state) {
+            Ok(PlayState::Open(_)) => PlayResolution::Pending,
+            Ok(PlayState::Sealed { target, countered }) => {
+                PlayResolution::Sealed { target, countered }
+            }
+            Ok(PlayState::Abandoned) | Err(_) => PlayResolution::Abandoned,
+        }
+    }
+
     pub(crate) fn get(&self) -> Option<PlayTarget> {
-        self.0.lock().ok().filter(|s| s.1).map(|s| s.0)
+        match self.resolution() {
+            PlayResolution::Sealed { target, .. } => Some(target),
+            PlayResolution::Pending | PlayResolution::Abandoned => None,
+        }
     }
 
     pub(crate) fn countered(&self) -> bool {
-        self.0.lock().is_ok_and(|s| s.1 && s.2)
+        matches!(
+            self.resolution(),
+            PlayResolution::Sealed {
+                countered: true,
+                ..
+            }
+        )
     }
 
+    /// The copy is no longer reachable by the parser: an open PLAY can never be
+    /// sealed through it, so it is abandoned.
     pub(crate) fn detached(&self) -> Self {
-        let state = self
-            .0
-            .lock()
-            .map(|s| *s)
-            .unwrap_or((PlayTarget::Unknown, false, false));
-        Self(std::sync::Arc::new(std::sync::Mutex::new(state)))
+        Self::with(match self.resolution() {
+            PlayResolution::Sealed { target, countered } => PlayState::Sealed { target, countered },
+            PlayResolution::Pending | PlayResolution::Abandoned => PlayState::Abandoned,
+        })
     }
 }
 
@@ -560,8 +625,49 @@ pub const POWER_EVENT_KINDS: [&str; 28] = [
 
 #[cfg(test)]
 mod tests {
-    use super::{DiscoverChoice, PowerEvent, POWER_EVENT_KINDS};
+    use super::{
+        DiscoverChoice, PlayResolution, PlayTarget, PlayTargetObservation, PowerEvent,
+        POWER_EVENT_KINDS,
+    };
     use indexmap::IndexMap;
+
+    /// TRK-02：放弃的 PLAY 是终态（之后的写入与封口都无效），读者看到的是「结果未知」而不是「进行中」；
+    /// 脱离解析器的副本永远封不了口，同样算放弃；共享的缺省观测不受任何写入影响。
+    #[test]
+    fn play_observation_resolutions() {
+        let target = PlayTarget::Character { controller: 2 };
+        let open = PlayTargetObservation::pending(target);
+        assert_eq!(open.resolution(), PlayResolution::Pending);
+        assert_eq!(open.detached().resolution(), PlayResolution::Abandoned);
+        open.abandon();
+        open.set(PlayTarget::NoTarget);
+        open.seal(true);
+        assert_eq!(open.resolution(), PlayResolution::Abandoned);
+        assert_eq!((open.get(), open.countered()), (None, false));
+
+        let sealed = PlayTargetObservation::pending(target);
+        sealed.seal(true);
+        sealed.abandon();
+        let want = PlayResolution::Sealed {
+            target,
+            countered: true,
+        };
+        assert_eq!(sealed.resolution(), want);
+        assert_eq!(sealed.detached().resolution(), want);
+        assert_eq!((sealed.get(), sealed.countered()), (Some(target), true));
+
+        let shared = PlayTargetObservation::default();
+        shared.set(target);
+        shared.seal(true);
+        shared.abandon();
+        assert_eq!(
+            PlayTargetObservation::default().resolution(),
+            PlayResolution::Sealed {
+                target: PlayTarget::Unknown,
+                countered: false
+            }
+        );
+    }
 
     fn roundtrip(json: &str) -> serde_json::Value {
         let ev: PowerEvent = serde_json::from_str(json).expect("反序列化失败");

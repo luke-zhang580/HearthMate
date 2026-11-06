@@ -2,7 +2,8 @@
 //!
 //! 硬约束：v1 字段的**名称、类型、语义、出现条件**与 `sidecar/HmReader.cs` 逐字一致，
 //! Node 端 `archive/electron-ts:src/main/memoryReader.ts` 不改一行也必须能解析。新增的只有握手行的 `impl` /
-//! `offsetsSource` 与帧里的 `hsWindow`、`assemble` / `assembleMiss`，老解析器会直接忽略。
+//! `offsetsSource`，与帧里可选的 `bgDuosRating`、`netMiss`、`hoverMiss`、`assemble` / `assembleMiss`、
+//! `hsWindow`，老解析器会直接忽略。
 //! 序列化用 serde 的结构体字段序 = v1 的拼接顺序，因此输出与 v1 在字节层面同形。
 
 use serde::Serialize;
@@ -481,6 +482,62 @@ mod tests {
         assert!(line.contains("\"bgRaces\":[20,14]"));
         // diag 永远在行尾，与 v1 的 FinishAttached 追加顺序一致
         assert!(line.ends_with("\"diag\":\"offsets-suspect\"}"));
+    }
+
+    /// 拼装结构的键全是 camelCase、可选键缺省不占位；在帧里排在 `hoverMiss` 之后、`bgShop` 之前，
+    /// 悬停链路断了时 `assembleMiss` 与 `assemble` 同帧出现。
+    #[test]
+    fn assemble_frame_is_camel_case() {
+        let entity = |entity_id, halves| AssembleEntity {
+            entity_id,
+            controller: 1,
+            card_id: "TIME_037".into(),
+            halves,
+            target_id: 70,
+        };
+        let mut state = AssembleState {
+            choice_id: 7,
+            source_entity_id: 70,
+            target: AssembleEntity {
+                target_id: 0,
+                ..entity(70, [0, 0])
+            },
+            choices: vec![entity(91, [0, 1]), entity(92, [1, 0])],
+            selected_entity_id: Some(92),
+            hovered: Some(AssembleHover {
+                entity_id: 91,
+                half: 1,
+            }),
+        };
+        let mut f = Frame::attached(1);
+        f.hover_miss = Some("InputManager:absent".into());
+        f.assemble = Some(state.clone());
+        f.assemble_miss = Some("assemble:hover:state".into());
+        f.bg_shop = Some(vec!["BGS_123".into()]);
+        let line = f.to_line();
+        assert!(
+            line.contains(concat!(
+                r#""hoverMiss":"InputManager:absent","assemble":{"choiceId":7,"sourceEntityId":70,"#,
+                r#""target":{"entityId":70,"controller":1,"cardId":"TIME_037","halves":[0,0],"targetId":0},"#,
+                r#""choices":[{"entityId":91,"controller":1,"cardId":"TIME_037","halves":[0,1],"targetId":70},"#,
+                r#"{"entityId":92,"controller":1,"cardId":"TIME_037","halves":[1,0],"targetId":70}],"#,
+                r#""selectedEntityId":92,"hovered":{"entityId":91,"half":1}},"#,
+                r#""assembleMiss":"assemble:hover:state","bgShop":["BGS_123"]"#,
+            )),
+            "{line}"
+        );
+        state.selected_entity_id = None;
+        state.hovered = None;
+        let bare = serde_json::to_string(&state).expect("serialize");
+        assert!(
+            !bare.contains("selectedEntityId") && !bare.contains("hovered"),
+            "{bare}"
+        );
+        let mut miss_only = Frame::attached(1);
+        miss_only.assemble_miss = Some("assemble:changed".into());
+        assert!(miss_only.to_line().ends_with(
+            r#""module":"mono-2.0-bdwgc.dll found","assembleMiss":"assemble:changed"}"#
+        ));
     }
 
     #[test]

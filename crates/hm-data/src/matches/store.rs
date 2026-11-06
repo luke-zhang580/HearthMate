@@ -3419,6 +3419,11 @@ impl MatchStore {
         self.recovery_blocked.is_some()
     }
 
+    #[cfg(test)]
+    pub(super) fn mark_snapshot_unprotected_for_test(&mut self) {
+        self.snapshot_unprotected = true;
+    }
+
     fn reopen_options(&self) -> MatchStoreOptions {
         MatchStoreOptions {
             pending_file: self.pending_file.clone(),
@@ -3468,20 +3473,28 @@ impl MatchStore {
     /// [`MatchStore::clear_all`]，可选跳过用户可见的旧式归档 / 待重投副本（见 [`ClearOptions`]）。
     /// 回滚用的 `.clear-restore-*` 副本照写（事务要用）。
     ///
+    /// 诊断（`last_clear_*`）先清空再过闸门：闸门拒绝（[`MatchStoreError::RecoveryPending`] /
+    /// [`MatchStoreError::AmbiguousWal`] / [`MatchStoreError::Unprotected`]）时 `last_clear_error` 记下本次原因，
+    /// 回包不会带着上一次清除的步骤与备份路径（DATA-01）。
+    ///
     /// # Errors
     /// 同 [`MatchStore::clear_all`]。
     pub fn clear_all_with(&mut self, opts: ClearOptions<'_>) -> Result<i64, MatchStoreError> {
-        self.ensure_writable()?;
-        if self.snapshot_unprotected {
-            return Err(MatchStoreError::Unprotected);
-        }
-        let prev = self.records.clone();
-        let n = prev.len() as i64;
-        let ts = self.clock.now_ms();
         self.last_clear_archive_backup = None;
         self.last_clear_steps = Vec::new();
         self.last_clear_backups = Vec::new();
         self.last_clear_error = None;
+        let gate = match self.ensure_writable() {
+            Ok(()) if self.snapshot_unprotected => Err(MatchStoreError::Unprotected),
+            other => other,
+        };
+        if let Err(error) = gate {
+            self.last_clear_error = Some(error.to_string());
+            return Err(error);
+        }
+        let prev = self.records.clone();
+        let n = prev.len() as i64;
+        let ts = self.clock.now_ms();
         let journal_file = match_clear_journal_path(&self.file);
         let mut journal = ClearJournal {
             v: 1,
@@ -5039,6 +5052,48 @@ mod tests {
         assert!(store.last_clear_steps.contains(&"wal".to_string()));
         assert_eq!(fs::read_to_string(&file).expect("读快照"), "[]");
         assert!(!match_clear_journal_path(&file).exists(), "事务日志须清掉");
+    }
+
+    /// DATA-01：闸门拒绝清除时 `last_clear_error` 记下本次原因，上一次清除的步骤与备份路径不再残留。
+    #[test]
+    fn clear_gate_failures_replace_the_previous_diagnostics() {
+        type Gate = (fn(&mut MatchStore), &'static str);
+        let gates: [Gate; 3] = [
+            (|s| s.snapshot_unprotected = true, "match-store-unprotected"),
+            (
+                |s| {
+                    s.recovery_blocked = Some("archive: busy".into());
+                    s.recovery_retry_at = Some(std::time::Instant::now());
+                },
+                "clear-recovery pending: archive: busy",
+            ),
+            (|s| s.ambiguous_wal = true, "wal-recovery required"),
+        ];
+        for (block, reason) in gates {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let file = dir.path().join("matches.json");
+            let mut store = MatchStore::open(&file, opts());
+            store.append(&rec_json(1)).expect("写入");
+            append_match_archive(
+                &match_archive_path(&file),
+                &[sanitize_match_record(&rec_json(0)).expect("清洗")],
+            )
+            .expect("归档");
+            store.clear_all().expect("第一次清空");
+            assert!(!store.last_clear_steps.is_empty() && !store.last_clear_backups.is_empty());
+            store.append(&rec_json(2)).expect("再写入");
+            block(&mut store);
+            let error = store.clear_all().expect_err(reason);
+            assert!(error.to_string().starts_with(reason), "{error}");
+            assert_eq!(
+                store.last_clear_error.as_deref(),
+                Some(error.to_string().as_str())
+            );
+            assert!(store.last_clear_steps.is_empty(), "{reason}");
+            assert!(store.last_clear_backups.is_empty(), "{reason}");
+            assert!(store.last_clear_archive_backup.is_none(), "{reason}");
+            assert_eq!(store.len(), 1, "拒绝时不动数据");
+        }
     }
 
     /// IR-E-09：「含归档」范围里的归档行按键取得到整条记录（导入对手卡组 / 导出回放只读这一条；

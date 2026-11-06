@@ -14,6 +14,6 @@
 {"beingPlayed":false,"cardId":"","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":60,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":1},"type":"counts"}
 {"blockSeq":1,"entityId":60,"type":"actionCheckpoint"}
-{"cardId":"MIN1","controller":2,"entityId":60,"premium":0,"type":"reveal","zone":"PLAY"}
 {"beingPlayed":true,"cardId":"MIN1","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":60,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
+{"cardId":"MIN1","controller":2,"entityId":60,"premium":0,"type":"reveal","zone":"PLAY"}

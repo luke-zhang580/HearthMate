@@ -16,6 +16,8 @@ pub struct CardRelatedContext {
 }
 
 impl Tracker {
+    /// A rejected context only drops what depends on the match; the printed
+    /// card keeps its static relations.
     #[must_use]
     pub fn card_related_context(
         &self,
@@ -32,13 +34,13 @@ impl Tracker {
             || self.catchup
             || self.catchup_active
             || query.match_started_at <= 0
-            || self.game_vm().match_started_at != Some(query.match_started_at)
+            || self.match_started_at() != Some(query.match_started_at)
         {
-            return CardRelatedContext::default();
+            return result;
         }
         if let Some(entity) = query.entity_id {
             if !self.detail_entity_matches(entity, card_id, query.side) {
-                return CardRelatedContext::default();
+                return result;
             }
             let choice = self.live_assemble_choice(entity).is_some()
                 || self
@@ -59,9 +61,11 @@ impl Tracker {
                 return result;
             }
         }
+        // Unreviewed overrides fall through to the printed card's own pools.
         if self
             .rules
             .assemble()
+            .filter(|r| r.relations_reviewed(card_id))
             .and_then(|r| r.relation_override(card_id))
             .is_some_and(|r| r.halves.iter().any(|half| !half.is_empty()))
         {
@@ -144,5 +148,124 @@ impl Tracker {
                     .iter()
                     .any(|c| c.entity_id == entity && c.card_id == id)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use indexmap::IndexMap;
+
+    use crate::rules::RuleSet;
+    use crate::test_support::scenario::{card, ctx, empty, ready};
+    use crate::tracker::Tracker;
+    use crate::types::MatchSide::Me;
+    use crate::types::{CardQueryContext, DynamicRelatedKind};
+
+    /// TIME_037 owns a registered sideboard of CS2_029, so its printed pool is
+    /// never empty for our side.
+    fn tracker(mut texts: IndexMap<String, String>) -> Tracker {
+        let deck_model = serde_json::json!({
+            "schema": "hearthmate.rules.deckModel/1",
+            "sideboards": {"TIME_037": {"kind": "separate", "dbfId": 1001}}
+        });
+        texts.insert("deckModel.json".to_owned(), deck_model.to_string());
+        let mut t = ready(
+            empty(vec![
+                card("TIME_037", 1001, "MINION"),
+                card("CS2_029", 315, "SPELL"),
+            ])
+            .with_rules(Box::new(RuleSet::from_texts(&texts))),
+        );
+        t.sideboards.insert(1001, [(315, 1)].into_iter().collect());
+        t
+    }
+
+    /// Reviewed against the component source unless `relations_build` differs.
+    fn assemble_rules(relations_build: &str) -> IndexMap<String, String> {
+        let text = serde_json::json!({
+            "schema": "hearthmate.rules.assemble/1",
+            "gameBuild": "256589",
+            "sourceSha256": "abc",
+            "relationsGameBuild": relations_build,
+            "relationsSourceSha256": "abc",
+            "components": {
+                "TIME_037": {
+                    "en": ["Battlecry: Draw a minion.", "Give minions in your hand +2 Health."],
+                    "zh": ["战吼：抽一张随从牌。", "使你手牌中的随从牌获得+2生命值。"]
+                }
+            },
+            "relationOverrides": {"TIME_037": {"halves": [[{"kind": "printed"}], []]}}
+        });
+        [("assemble.json".to_owned(), text.to_string())].into()
+    }
+
+    /// APP-3: every rejected context still names the printed card, so the host
+    /// keeps its parents and tokens; only match-bound results are dropped.
+    #[test]
+    fn rejected_contexts_keep_the_static_effect() {
+        let accepted =
+            tracker(IndexMap::new()).card_related_context("TIME_037", Some(&ctx(Me, None)));
+        assert_eq!(
+            accepted.dynamic.map(|d| d.kind),
+            Some(DynamicRelatedKind::Sideboard),
+            "fixture: the accepted context has a match-bound pool"
+        );
+        let stale = CardQueryContext {
+            match_started_at: 1,
+            ..ctx(Me, None)
+        };
+        type Rejection = (&'static str, fn(&mut Tracker), CardQueryContext);
+        let rejected: [Rejection; 6] = [
+            ("stale match", |_| {}, stale),
+            ("unknown entity", |_| {}, ctx(Me, Some(999))),
+            ("not in game", |t| t.cs.game.in_game = false, ctx(Me, None)),
+            ("battlegrounds", |t| t.bg.bg_mode = true, ctx(Me, None)),
+            ("catch-up", |t| t.catchup = true, ctx(Me, None)),
+            (
+                "catch-up active",
+                |t| t.catchup_active = true,
+                ctx(Me, None),
+            ),
+        ];
+        for (why, edit, query) in rejected {
+            let mut t = tracker(IndexMap::new());
+            edit(&mut t);
+            let r = t.card_related_context("TIME_037", Some(&query));
+            assert_eq!(r.effect_id.as_deref(), Some("TIME_037"), "{why}");
+            assert!(
+                r.assemble.is_none() && r.dynamic.is_none() && r.dynamic_parts.is_none(),
+                "{why}"
+            );
+        }
+    }
+
+    /// ASM-1: a stale review stamp turns the per-half override off for the
+    /// printed card, which falls back to its ordinary pool instead of an
+    /// explicitly empty part list; an assembled entity still gets `Some([])`.
+    #[test]
+    fn unreviewed_overrides_fall_back_to_the_printed_pool() {
+        let reviewed = tracker(assemble_rules("256589"));
+        let r = reviewed.card_related_context("TIME_037", Some(&ctx(Me, None)));
+        assert_eq!(r.dynamic_parts.as_ref().map(Vec::len), Some(1));
+        assert!(r.dynamic.is_none());
+
+        let mut stale = tracker(assemble_rules("old"));
+        let r = stale.card_related_context("TIME_037", Some(&ctx(Me, None)));
+        assert!(r.dynamic_parts.is_none());
+        assert_eq!(
+            r.dynamic.map(|d| d.kind),
+            Some(DynamicRelatedKind::Sideboard)
+        );
+        assert_eq!(r.effect_id.as_deref(), Some("TIME_037"));
+
+        stale.cs.my_hand.insert(90, "TIME_037".into());
+        stale.cs.assembled.insert(90, [315, 1001]);
+        let r = stale.card_related_context("TIME_037", Some(&ctx(Me, Some(90))));
+        assert_eq!(
+            r.dynamic_parts.map(|p| p.len()),
+            Some(0),
+            "assembled entity"
+        );
+        assert!(r.dynamic.is_none());
     }
 }

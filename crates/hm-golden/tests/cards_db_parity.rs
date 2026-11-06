@@ -8,20 +8,19 @@
 //! | `hm_data::cards::CardsDb` | hm-data | 生产卡库，hm-app 真正用的那个 |
 //!
 //! 金标对拍跑的是夹具库，于是「夹具库过了金标」并不等于「生产库过了金标」——
-//! 夹具是照着 `archive/electron-ts:src/main/cards.ts` 手抄的子集，抄漏一条没人会发现。本文件把两者喂同一份
-//! `data/cards-snapshot-zhCN.json.gz`，再逐项比：
+//! 夹具是照着 `archive/electron-ts:src/main/cards.ts` 手抄的子集，抄漏一条没人会发现。本文件逐项比：
 //!
-//! 1. **战棋随从池**：`bg_minions_by_tier()` 全量逐桶逐卡相等（这是 `bgPool` VM 的全部输入）；
-//! 2. **战棋 VM**：抽 20 个 `bg != null` 的快照 case，用**生产库**重放，与金标
-//!    `vm.json` 的 `bg` / `bgPool` 比对（走生产 Tracker，整棵比对）；
-//! 3. **构筑 VM**：抽 20 个快照 case，两个库各重放一遍，11 个 VM 的 JSON 必须逐字节相等。
-//!    这里比的是 Rust↔Rust：夹具↔TS 的那一档已由 `tests/tracker_vm.rs` 锁住（413/413）。
+//! 1. **战棋随从池**：两库都读随包 `data/cards-snapshot-zhCN.json.gz`，`bg_minions_by_tier()`
+//!    全量逐桶逐卡相等（这是 `bgPool` VM 的全部输入）；
+//! 2. **战棋 VM**：抽 20 个 `bg != null` 的快照 case，**生产库**读与金标同源的固定历史快照
+//!    （[`hm_golden::replay_snapshot`]）重放，与金标 `vm.json` 的 `bg` / `bgPool` 比对（走生产 Tracker，整棵比对）；
+//! 3. **构筑 VM**：抽 20 个快照 case，两个库都读随包快照各重放一遍，11 个 VM 的 JSON 必须逐字节相等。
+//!    这里比的是 Rust↔Rust：夹具↔金标的那一档由 `tests/tracker_vm.rs` 锁住（全部 power case 的 `vm.json`）。
 //!
 //! 抽样是**确定性**的：case 目录名排序后按固定步长取，不用随机数。
 //!
-//! `collectible_pool` 的签名已收口成 `(filter, format, klass) -> Vec<CardData>`，
-//! 两边实现口径相同（可收藏 / 非 VANILLA / 格式合法 / `card_matches_gen_pool` 命中，
-//! 按卡名去重且 CORE 优先），本文件末尾单列一组对拍。
+//! 4. **生成池**：`collectible_pool` / `past_pool` 两边实现口径相同（见夹具库 `collectible_pool`
+//!    的注释：不可生成系列、普通生成限制、按卡名去重且 CORE 优先），本文件末尾单列两组对拍。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,7 +29,9 @@ use hm_core::bg::BgOps;
 use hm_core::events::PowerEvent;
 use hm_core::tracker::Tracker;
 use hm_core::CardsDb as CardsDbTrait;
-use hm_golden::cards_fixture::{production_snapshot_db, FixtureCardsDb, SharedCardsDb};
+use hm_golden::cards_fixture::{
+    bundled_production_db, production_snapshot_db, FixtureCardsDb, SharedCardsDb, SharedProdDb,
+};
 use hm_golden::{golden_root, json_eq_canonical, repo_root, require_file, require_golden};
 use serde_json::{json, Value};
 
@@ -45,11 +46,6 @@ fn power_root() -> PathBuf {
     golden_root().join("power")
 }
 
-/// 本测试的临时缓存目录（生产库构造时会去读 `card-sets-v1.json`；空目录即回落内置白名单）。
-fn cache_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("hm-golden-cardsdb-parity-{}", std::process::id()))
-}
-
 fn fixture_db() -> Arc<FixtureCardsDb> {
     use std::sync::OnceLock;
     static CELL: OnceLock<Arc<FixtureCardsDb>> = OnceLock::new();
@@ -60,74 +56,7 @@ fn fixture_db() -> Arc<FixtureCardsDb> {
 }
 
 fn prod_db() -> Arc<hm_data::cards::CardsDb> {
-    use std::sync::OnceLock;
-    static CELL: OnceLock<Arc<hm_data::cards::CardsDb>> = OnceLock::new();
-    CELL.get_or_init(|| {
-        let dir = cache_dir();
-        std::fs::create_dir_all(&dir).expect("建临时缓存目录");
-        Arc::new(production_snapshot_db(&snapshot_file(), &dir).expect("生产库读 zhCN 快照"))
-    })
-    .clone()
-}
-
-/// `Arc<hm_data::cards::CardsDb>` 的 trait 转发（`Tracker` 要 `Box<dyn CardsDb>`）。
-#[derive(Debug, Clone)]
-struct SharedProdDb(Arc<hm_data::cards::CardsDb>);
-
-impl CardsDbTrait for SharedProdDb {
-    fn get(&self, card_id: &str) -> Option<&hm_core::cards_db::CardData> {
-        CardsDbTrait::get(&*self.0, card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&hm_core::cards_db::CardData> {
-        CardsDbTrait::get_by_alias(&*self.0, card_id)
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&hm_core::cards_db::CardData> {
-        CardsDbTrait::get_by_dbf(&*self.0, dbf_id)
-    }
-    fn related_groups_of(&self, card_id: &str) -> hm_core::cards_db::RelatedGroups {
-        CardsDbTrait::related_groups_of(&*self.0, card_id)
-    }
-    fn secrets_of_class(
-        &self,
-        class: &str,
-        format: hm_core::cards_db::CardPoolFormat,
-    ) -> Vec<hm_core::cards_db::CardData> {
-        CardsDbTrait::secrets_of_class(&*self.0, class, format)
-    }
-    fn collectible_pool(
-        &self,
-        filter: &hm_core::rules::gen_pool::GenPoolFilter,
-        format: hm_core::cards_db::CardPoolFormat,
-        klass: Option<&str>,
-    ) -> Vec<hm_core::cards_db::CardData> {
-        CardsDbTrait::collectible_pool(&*self.0, filter, format, klass)
-    }
-    fn past_pool(
-        &self,
-        filter: &hm_core::rules::gen_pool::GenPoolFilter,
-        klass: Option<&str>,
-    ) -> Option<Vec<hm_core::cards_db::CardData>> {
-        CardsDbTrait::past_pool(&*self.0, filter, klass)
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        CardsDbTrait::class_of(&*self.0, card_id)
-    }
-    fn is_dark_gift(&self, card_id: &str) -> bool {
-        CardsDbTrait::is_dark_gift(&*self.0, card_id)
-    }
-    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
-        CardsDbTrait::pool_looks_like_dark_gifts(&*self.0, ids)
-    }
-    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
-        CardsDbTrait::special_pool_key(&*self.0, ids)
-    }
-    fn is_standard_set(&self, set: &str) -> bool {
-        CardsDbTrait::is_standard_set(&*self.0, set)
-    }
-    /// 必须转发：随从池的 `Arc` 身份就是 `BgOps::bg_pool_vm` 的缓存判定依据。
-    fn bg_minions_by_tier(&self) -> hm_core::cards_db::BgMinionPool {
-        CardsDbTrait::bg_minions_by_tier(&*self.0)
-    }
+    bundled_production_db().0
 }
 
 fn read_meta(dir: &Path) -> Option<(String, bool)> {
@@ -292,8 +221,11 @@ fn production_and_fixture_agree_on_tracker_vm() {
 /// 等距抽 40 条，每条在两个库上各跑一次，返回的卡（id 序列，含顺序）必须逐个相等。
 /// 覆盖面比手写几个过滤器大得多——递归 `any`、`ids`、职业限定、费用区间都在真表里。
 ///
-/// 只比 `Wild`：`Standard` 的合法系列在生产库来自 `card-sets-v1.json`（可被运行期刷新），
-/// 在夹具库是 `archive/electron-ts:src/main/cards.ts` 的硬编码常量，两者本就不保证同步，比了是假红。
+/// 只比 `Wild`：`Standard` 的合法系列在生产库可被运行期 `card-sets-v1.json` 刷新，夹具库只认
+/// 内置 [`hm_data::cards::db::STANDARD_SETS`]；本测试的空缓存下两边恰好相同，不代表产品口径。
+///
+/// `Past` 来源的过滤器另走 `past_pool` 全量对拍，并要求至少比过一条、两边都是 `Some`——
+/// 随包 build 不再是过去系列表覆盖的那一版时两边都回 `None`，对拍会静默空转（TST-7）。
 #[test]
 fn collectible_pool_agrees_between_the_two_dbs() {
     require_file(&snapshot_file());
@@ -319,16 +251,23 @@ fn collectible_pool_agrees_between_the_two_dbs() {
 
     let fixture = fixture_db();
     let prod = prod_db();
+    let mut past = 0usize;
     for (id, filter) in &all {
         if filter.source == Some(hm_core::rules::gen_pool::GenPoolSource::Past) {
             let f = filter.without_source();
-            assert_eq!(
-                fixture.past_pool(&f, Some("MAGE")),
-                prod.past_pool(&f, Some("MAGE")),
-                "{id}"
+            let want = prod.past_pool(&f, Some("MAGE"));
+            assert!(
+                want.is_some(),
+                "{id}：生产库的过去系列池为 None（随包 build 不在过去系列表的覆盖范围内？）"
             );
+            assert_eq!(fixture.past_pool(&f, Some("MAGE")), want, "{id}");
+            past += 1;
         }
     }
+    assert!(
+        past > 0,
+        "genPool 里没有 Past 来源的过滤器，past_pool 对拍空转"
+    );
     let mut checked = 0usize;
     for (id, filter) in &picked {
         for klass in [None, Some("MAGE")] {
@@ -353,7 +292,104 @@ fn collectible_pool_agrees_between_the_two_dbs() {
     }
     assert!(checked >= 40, "抽样面塌了：只比了 {checked} 次");
     println!(
-        "collectible_pool 两库一致：{checked} 组（抽样自 {} 条规则）",
+        "collectible_pool 两库一致：{checked} 组（抽样自 {} 条规则），past_pool {past} 条",
         all.len()
     );
+}
+
+/// 普通生成限制两库同口径，并核对边界样例：奇闻（POOL-5，`FABLED` / `FABLED_PLUS` 比照
+/// 泰坦，明确的同名机制池与 `ids` 豁免）与不可生成系列（RPL-3：旧核心影子 `CORE_HIDDEN`
+/// 的过期费用 / 种族不顶替原卡）。
+#[test]
+fn generation_limits_agree_between_the_two_dbs() {
+    use hm_core::cards_db::CardPoolFormat::{Standard, Wild};
+    require_file(&snapshot_file());
+    let fixture = fixture_db();
+    let prod = prod_db();
+    for (raw, format, klass, has, lacks) in [
+        (
+            r#"{"type":"MINION","cost":5,"anyClass":true}"#,
+            Standard,
+            None,
+            "",
+            "TIME_211",
+        ),
+        (
+            r#"{"type":"MINION","cost":5,"anyClass":true,"mechanic":"FABLED"}"#,
+            Standard,
+            None,
+            "TIME_211",
+            "",
+        ),
+        (
+            r#"{"type":"MINION","cost":10}"#,
+            Wild,
+            Some("WARLOCK"),
+            "",
+            "TIME_005",
+        ),
+        (
+            r#"{"cost":10,"mechanic":"FABLED_PLUS"}"#,
+            Wild,
+            Some("WARLOCK"),
+            "TIME_005",
+            "",
+        ),
+        (
+            r#"{"anyClass":true,"ids":["TIME_211","TIME_005"]}"#,
+            Wild,
+            None,
+            "TIME_211 TIME_005",
+            "",
+        ),
+        (
+            r#"{"type":"MINION","cost":6,"anyClass":true}"#,
+            Wild,
+            None,
+            "",
+            "CORE_ICC_910",
+        ),
+        (
+            r#"{"type":"MINION","cost":5,"anyClass":true}"#,
+            Wild,
+            None,
+            "ICC_910",
+            "TIME_211",
+        ),
+        (
+            r#"{"type":"MINION","cost":2,"anyClass":true}"#,
+            Wild,
+            None,
+            "MAW_017",
+            "CORE_MAW_017",
+        ),
+        (
+            r#"{"type":"MINION","race":"DRAENEI","anyClass":true}"#,
+            Wild,
+            None,
+            "MAW_017",
+            "",
+        ),
+    ] {
+        let filter: hm_core::rules::gen_pool::GenPoolFilter =
+            serde_json::from_str(raw).expect("过滤器 JSON");
+        let ids = |db: &dyn CardsDbTrait| -> Vec<String> {
+            db.collectible_pool(&filter, format, klass)
+                .into_iter()
+                .map(|c| c.id)
+                .collect()
+        };
+        let got = ids(fixture.as_ref());
+        assert_eq!(
+            got,
+            ids(prod.as_ref()),
+            "{raw}（{format:?}，{klass:?}）：两库的生成池不一致"
+        );
+        for id in has.split_whitespace() {
+            assert!(got.iter().any(|c| c == id), "{raw}：应含 {id}");
+        }
+        for id in lacks.split_whitespace() {
+            assert!(!got.iter().any(|c| c == id), "{raw}：不应含 {id}");
+        }
+    }
 }

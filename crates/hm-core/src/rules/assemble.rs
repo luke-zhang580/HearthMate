@@ -89,6 +89,18 @@ impl AssembleTables {
         if !relations_valid {
             loader.note(FILE, "拼装关联映射无效，已停用半段关联查询".to_owned());
         }
+        // Updating CardDefs invalidates the review of the default lower-half routing.
+        let stamps_current = !text("sourceSha256").is_empty()
+            && text("gameBuild") == text("relationsGameBuild")
+            && text("sourceSha256") == text("relationsSourceSha256");
+        if relations_valid && !stamps_current {
+            loader.note(
+                FILE,
+                "拼装关联的审阅戳与组件来源不一致，已停用半段关联查询（复审 relationOverrides 后更新 \
+                 relationsGameBuild / relationsSourceSha256）"
+                    .to_owned(),
+            );
+        }
         Self {
             components,
             rules: loader.typed_record(FILE, "rules", value.and_then(|v| v.get("rules"))),
@@ -97,11 +109,7 @@ impl AssembleTables {
             rules_src: text("rulesSource"),
             verified: Some(text("verified")),
             relation_overrides,
-            // Updating CardDefs invalidates the review of the default lower-half routing.
-            relations_reviewed: relations_valid
-                && !text("sourceSha256").is_empty()
-                && text("gameBuild") == text("relationsGameBuild")
-                && text("sourceSha256") == text("relationsSourceSha256"),
+            relations_reviewed: relations_valid && stamps_current,
         }
     }
 
@@ -143,5 +151,48 @@ impl AssembleTables {
                 game_build,
             ),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FILE, SCHEMA};
+    use crate::rules::RuleSet;
+
+    fn load(relations_build: &str) -> RuleSet {
+        let text = serde_json::json!({
+            "schema": SCHEMA,
+            "gameBuild": "256589",
+            "verified": "2026-11-04",
+            "sourceSha256": "abc",
+            "relationsGameBuild": relations_build,
+            "relationsSourceSha256": "abc",
+            "components": {"TIME_037": {"en": ["a", "b"], "zh": ["甲", "乙"]}},
+            "relationOverrides": {"TIME_037": {"halves": [[{"kind": "printed"}], []]}}
+        });
+        RuleSet::from_texts(&[(FILE.to_owned(), text.to_string())].into())
+    }
+
+    fn notes(rules: &RuleSet) -> Vec<&str> {
+        rules
+            .rule_data_issues()
+            .iter()
+            .filter(|i| i.file == FILE)
+            .map(|i| i.reason.as_str())
+            .collect()
+    }
+
+    /// ASM-1: a refreshed component source without a re-review switches the
+    /// per-half relations off and says so, instead of silently dropping pools.
+    #[test]
+    fn stale_review_stamps_are_noted() {
+        let current = load("256589");
+        assert!(current.assemble().relations_reviewed("TIME_037"));
+        assert!(notes(&current).is_empty(), "{:?}", notes(&current));
+        let stale = load("256000");
+        assert!(!stale.assemble().relations_reviewed("TIME_037"));
+        let noted = notes(&stale);
+        assert_eq!(noted.len(), 1, "{noted:?}");
+        assert!(noted[0].contains("审阅戳"), "{noted:?}");
     }
 }

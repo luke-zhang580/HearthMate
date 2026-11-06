@@ -91,7 +91,7 @@
 
 - HDT 的 [Bootstrap 依赖声明](https://github.com/HearthSim/Hearthstone-Deck-Tracker/blob/2698623dc0e91491671a614ae176f9db68831aa7/Bootstrap/Bootstrap.csproj) 中 HearthMirror 下载地址可变；2026-11-04 所取包 SHA-256 为 `bb851c37659b7ce95d2c01fd186786f997eb3324c3329ac7305877bf9c65d953`，DLL 版本 32.4.2.0、SHA-256 `5daceb8cb7f53d0ef70125a097aa6fb2156722f76b8aaf1c74c393671fd68777`。只解析元数据和 IL，未执行 DLL，不能证明该包就是固定 HDT 提交当时所用版本。静态证据给出的读取路径为：
 
-- `AssembleUIManager.m_instance` → `m_isShowingAssembleUI` / `m_choicesConcealed`；隐藏、遮蔽与读失败应清掉旧选项。
+- `AssembleUIManager.m_instance` → `m_isShowingAssembleUI` / `m_choicesConcealed`；读取成功且界面关闭或遮蔽时才清掉旧选项。读取失败只说明这一帧没读到，不清旧选项（2026-11-06 A6 更正）。
 - `m_assembleTarget` / `m_currentAssembleChoice` 是实体；候选来自 `m_cachedChoiceState.m_cards` 中的 `Card.m_entity`，以实体 `m_tags.m_values` 的 tag 53 读取 ID，并保留原顺序及重复身份。
 - `m_assembleCardProperties` 是 MonoArray，各项的两半按钮交互状态 2/3 表示悬浮；与普通 Discover 的 `ChoiceCardMgr` 及竞技场三选是不同入口。
 
@@ -860,7 +860,7 @@
 
 - `WORK_050t` 达拉然宣传单：HDT 高亮的是随从，但当前卡文是“抽两张法术牌”，按卡文处理。另一面 `WORK_050` 才是抽随从。
 - `WW_402` 盲眼神射手：中文卡文同时写出两面（抽法术 / 抽纳迦），抽牌池取两者并集。
-- 星灵、异虫、消耗残骸的牌：使用 CardDefs 256589 的精确标签成员（PROTOSS 3469、ZERG 3457、CORPSE_SPENDER 4058）列出 ID，不加入机制补充事实。这样候选池筛选按钮不会出现新的原始键名，`data/card-mechanics.json` 也不用改。
+- 星灵、异虫、消耗残骸的牌：使用 CardDefs 256589 的精确标签成员（PROTOSS 3469、ZERG 3457、CORPSE_SPENDER 4058）列出 ID，不加入机制补充事实。这样候选池筛选按钮不会出现新的原始键名，机制补充文件（现已迁到 `crates/hm-data/data/card-mechanics.json`）也不用改。
 - 法瑞克只有 `CORE_EDR_003` 这一个身份，抽牌池需要先按精确 ID 查表。
 - 寒冰屏障 `EX1_295` 的触发条件（受到致命伤害）没有可观测的反证，维持“仅手动排除”。
 - 狙击 `WON_018` 早已通过别名归到 `EX1_609`，能自动排除。此前把它算作缺规则，是统计脚本漏查了别名。

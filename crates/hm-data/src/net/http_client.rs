@@ -451,7 +451,7 @@ mod reqwest_client {
     //! | --- | --- |
     //! | 请求头合并（UA + 显式头） | [`FetchPolicy::merged_headers`] |
     //! | 这是不是重定向 | [`policy::is_redirect_status`] |
-    //! | 能不能跟这一跳 | [`policy::redirect_target`]（https + 同主机/白名单） |
+    //! | 能不能跟这一跳 | [`policy::redirect_target_from_origin`]（https；初始主机 + 显式白名单；相对地址按当前 URL 解析；拒绝 userinfo） |
     //! | 还要不要重试 | [`policy::retryable`] |
     //! | 等多久再来 | [`FetchPolicy::backoff`] |
     //! | 总共试几次 | [`FetchPolicy::attempts`] |
@@ -497,100 +497,144 @@ mod reqwest_client {
             policy: &FetchPolicy,
             progress: &mut dyn FnMut(u64, Option<u64>),
         ) -> Result<HttpResponse, HttpError> {
-            use std::io::Read as _;
             let started = std::time::Instant::now();
-            let mut current = req.url.clone();
-            for _ in 0..=req.redirect.hops().min(MAX_REDIRECTS) {
-                let mut builder = match req.method {
-                    HttpMethod::Get => self.inner.get(&current),
-                    HttpMethod::Post => self.inner.post(&current),
-                };
-                if let Some(t) = attempt_timeout(req.timeout, started.elapsed())? {
-                    builder = builder.timeout(t);
-                }
-                for (name, value) in policy.merged_headers() {
-                    builder = builder.header(name.as_str(), value.as_str());
-                }
-                if let Some(body) = &req.body {
-                    builder = builder.body(body.clone());
-                }
-                let res = builder.send().map_err(map_reqwest_err)?;
-                let status = res.status().as_u16();
-                if policy::is_redirect_status(status) {
-                    // POST 不跟随重定向（见 `HttpMethod::Post`）
-                    if req.method == HttpMethod::Post {
-                        return Err(HttpError::Status(status));
-                    }
-                    let location = res
-                        .headers()
-                        .get(reqwest::header::LOCATION)
-                        .and_then(|v| v.to_str().ok())
-                        .map(str::to_owned)
-                        .ok_or(HttpError::Status(status))?;
-                    // https + 同主机/白名单 + 相对地址解析，一律交给 policy。
-                    current =
-                        policy::redirect_target_from_origin(&req.url, &current, &location, policy)?;
-                    continue;
-                }
-                let etag = res
+            follow_redirects(
+                req,
+                policy,
+                &mut || started.elapsed(),
+                &mut |url, timeout| self.send_once(req, policy, url, timeout, &mut *progress),
+            )
+        }
+
+        /// 发一跳：重定向状态回 Location（缺 Location 按原状态码失败），否则读完正文。
+        fn send_once(
+            &self,
+            req: &HttpRequest,
+            policy: &FetchPolicy,
+            url: &str,
+            timeout: Option<Duration>,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<Hop, HttpError> {
+            use std::io::Read as _;
+            let mut builder = match req.method {
+                HttpMethod::Get => self.inner.get(url),
+                HttpMethod::Post => self.inner.post(url),
+            };
+            if let Some(t) = timeout {
+                builder = builder.timeout(t);
+            }
+            for (name, value) in policy.merged_headers() {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
+            if let Some(body) = &req.body {
+                builder = builder.body(body.clone());
+            }
+            let res = builder.send().map_err(map_reqwest_err)?;
+            let status = res.status().as_u16();
+            if policy::is_redirect_status(status) {
+                let location = res
                     .headers()
-                    .get(reqwest::header::ETAG)
+                    .get(reqwest::header::LOCATION)
                     .and_then(|v| v.to_str().ok())
-                    .map(str::to_owned);
-                let last_modified = res
-                    .headers()
-                    .get(reqwest::header::LAST_MODIFIED)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_owned);
-                if status == 304 && req.method == HttpMethod::Get {
-                    return Ok(HttpResponse {
-                        status,
-                        body: Vec::new(),
-                        etag,
-                        last_modified,
-                    });
-                }
-                if !(200..300).contains(&status) {
-                    return Err(HttpError::Status(status));
-                }
-                // 声明长度先判（TS：`content-length > maxBytes` 直接拒）
-                let declared = res.content_length();
-                if let Some(declared) = declared {
-                    if declared > req.max_bytes {
-                        return Err(HttpError::TooLarge {
-                            actual: declared,
-                            limit: req.max_bytes,
-                        });
-                    }
-                }
-                progress(0, declared);
-                let mut out = Vec::new();
-                let mut reader = res.take(req.max_bytes.saturating_add(1));
-                let mut chunk = [0_u8; 64 * 1024];
-                loop {
-                    let n = reader.read(&mut chunk).map_err(map_body_err)?;
-                    if n == 0 {
-                        break;
-                    }
-                    out.extend_from_slice(&chunk[..n]);
-                    progress(out.len() as u64, declared);
-                }
-                if out.len() as u64 > req.max_bytes {
+                    .map(str::to_owned)
+                    .ok_or(HttpError::Status(status))?;
+                return Ok(Hop::Redirect { status, location });
+            }
+            let etag = res
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let last_modified = res
+                .headers()
+                .get(reqwest::header::LAST_MODIFIED)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            if status == 304 && req.method == HttpMethod::Get {
+                return Ok(Hop::Done(HttpResponse {
+                    status,
+                    body: Vec::new(),
+                    etag,
+                    last_modified,
+                }));
+            }
+            if !(200..300).contains(&status) {
+                return Err(HttpError::Status(status));
+            }
+            // 声明长度先判（TS：`content-length > maxBytes` 直接拒）
+            let declared = res.content_length();
+            if let Some(declared) = declared {
+                if declared > req.max_bytes {
                     return Err(HttpError::TooLarge {
-                        actual: out.len() as u64,
+                        actual: declared,
                         limit: req.max_bytes,
                     });
                 }
-                return Ok(HttpResponse {
-                    status,
-                    body: out,
-                    etag,
-                    last_modified,
+            }
+            progress(0, declared);
+            let mut out = Vec::new();
+            let mut reader = res.take(req.max_bytes.saturating_add(1));
+            let mut chunk = [0_u8; 64 * 1024];
+            loop {
+                let n = reader.read(&mut chunk).map_err(map_body_err)?;
+                if n == 0 {
+                    break;
+                }
+                out.extend_from_slice(&chunk[..n]);
+                progress(out.len() as u64, declared);
+            }
+            if out.len() as u64 > req.max_bytes {
+                return Err(HttpError::TooLarge {
+                    actual: out.len() as u64,
+                    limit: req.max_bytes,
                 });
             }
-            // 跳数耗尽：TS 按最后一次的重定向状态码报错，这里统一用 310（Too many redirects）。
-            Err(HttpError::Status(310))
+            Ok(Hop::Done(HttpResponse {
+                status,
+                body: out,
+                etag,
+                last_modified,
+            }))
         }
+    }
+
+    /// 一跳的结果。
+    enum Hop {
+        /// 重定向状态码与原样的 Location（可能是相对地址）。
+        Redirect { status: u16, location: String },
+        /// 终点响应（正文已读完）。
+        Done(HttpResponse),
+    }
+
+    /// 发一跳：这一跳的 URL 与剩余超时 → 重定向或终点响应。
+    type SendHop<'a> = dyn FnMut(&str, Option<Duration>) -> Result<Hop, HttpError> + 'a;
+
+    /// 一次尝试里跟随重定向：所有跳共享 `req.timeout` 的预算，`elapsed` 报这次尝试已用的时长（生产是
+    /// `Instant`，测试注入假时钟）；每跳的目标交给 policy 校验，跳数用完报 310。
+    fn follow_redirects(
+        req: &HttpRequest,
+        policy: &FetchPolicy,
+        elapsed: &mut dyn FnMut() -> Duration,
+        send: &mut SendHop<'_>,
+    ) -> Result<HttpResponse, HttpError> {
+        let mut current = req.url.clone();
+        for _ in 0..=req.redirect.hops().min(MAX_REDIRECTS) {
+            let timeout = attempt_timeout(req.timeout, elapsed())?;
+            match send(&current, timeout)? {
+                Hop::Done(response) => return Ok(response),
+                // POST 不跟随重定向（见 `HttpMethod::Post`）
+                Hop::Redirect { status, .. } if req.method == HttpMethod::Post => {
+                    return Err(HttpError::Status(status));
+                }
+                Hop::Redirect { location, .. } => {
+                    // https + 初始主机/白名单 + 相对地址按当前 URL 解析，一律交给 policy。
+                    current =
+                        policy::redirect_target_from_origin(&req.url, &current, &location, policy)?;
+                }
+            }
+        }
+        // 跳数耗尽：TS 按最后一次的重定向状态码报错，这里统一用 310（Too many redirects）。
+        Err(HttpError::Status(310))
     }
 
     /// 一次尝试的所有重定向共享预算，重试从新的 Instant 开始。
@@ -694,6 +738,149 @@ mod reqwest_client {
             assert_eq!(attempt_timeout(None, Duration::MAX).unwrap(), None);
         }
 
+        /// 假时钟：每读一次往前走 `step`。
+        fn ticking(step: Duration) -> impl FnMut() -> Duration {
+            let mut now = Duration::ZERO;
+            move || {
+                let at = now;
+                now += step;
+                at
+            }
+        }
+
+        /// R02：多跳共享一次尝试的超时预算——每跳拿到剩余时长；相对 Location 按当前 URL 解析。
+        #[test]
+        fn redirect_hops_share_one_timeout_budget() {
+            let req = HttpRequest::new("https://a.example/start", 16, Duration::from_secs(10));
+            let policy = req.fetch_policy();
+            let mut seen = Vec::new();
+            let result = follow_redirects(
+                &req,
+                &policy,
+                &mut ticking(Duration::from_secs(3)),
+                &mut |url, timeout| {
+                    seen.push((url.to_owned(), timeout));
+                    Ok(match seen.len() {
+                        1 => Hop::Redirect {
+                            status: 302,
+                            location: "/second".into(),
+                        },
+                        2 => Hop::Redirect {
+                            status: 301,
+                            location: "third".into(),
+                        },
+                        _ => Hop::Done(HttpResponse::ok(b"ok".to_vec())),
+                    })
+                },
+            );
+            assert_eq!(result.unwrap().body, b"ok");
+            let secs = |n| Some(Duration::from_secs(n));
+            assert_eq!(
+                seen,
+                [
+                    ("https://a.example/start".to_owned(), secs(10)),
+                    ("https://a.example/second".to_owned(), secs(7)),
+                    ("https://a.example/third".to_owned(), secs(4)),
+                ]
+            );
+        }
+
+        /// R02：预算在跳转途中用完即超时，不再发下一跳。
+        #[test]
+        fn redirect_chain_times_out_when_the_budget_runs_out() {
+            let req = HttpRequest::new("https://a.example/", 16, Duration::from_secs(10));
+            let policy = req.fetch_policy();
+            let mut sent = 0;
+            let result = follow_redirects(
+                &req,
+                &policy,
+                &mut ticking(Duration::from_secs(6)),
+                &mut |_, _| {
+                    sent += 1;
+                    Ok(Hop::Redirect {
+                        status: 302,
+                        location: "/again".into(),
+                    })
+                },
+            );
+            assert!(matches!(result, Err(HttpError::Timeout)), "{result:?}");
+            assert_eq!(sent, 2);
+        }
+
+        /// 白名单基准始终是初始主机：跳到白名单 CDN 后，CDN 再跳去第三方主机仍被拒；
+        /// 跳数用完报 310；POST 不跟随。
+        #[test]
+        fn redirect_targets_are_checked_against_the_initial_host() {
+            let mut req = HttpRequest::new("https://a.example/", 16, Duration::from_secs(10));
+            req.redirect.extra_hosts = vec!["cdn.example".into()];
+            let policy = req.fetch_policy();
+            let mut seen = Vec::new();
+            let result = follow_redirects(
+                &req,
+                &policy,
+                &mut ticking(Duration::ZERO),
+                &mut |url, _| {
+                    seen.push(url.to_owned());
+                    Ok(Hop::Redirect {
+                        status: 302,
+                        location: match seen.len() {
+                            1 => "https://cdn.example/x".into(),
+                            2 => "/y".into(),
+                            _ => "https://b.example/z".into(),
+                        },
+                    })
+                },
+            );
+            assert!(
+                matches!(result, Err(HttpError::RedirectRejected(host)) if host == "b.example")
+            );
+            assert_eq!(
+                seen,
+                [
+                    "https://a.example/",
+                    "https://cdn.example/x",
+                    "https://cdn.example/y"
+                ]
+            );
+
+            req.redirect.max_hops = Some(1);
+            let mut sent = 0;
+            let result =
+                follow_redirects(&req, &policy, &mut ticking(Duration::ZERO), &mut |_, _| {
+                    sent += 1;
+                    Ok(Hop::Redirect {
+                        status: 302,
+                        location: "/loop".into(),
+                    })
+                });
+            assert!(matches!(result, Err(HttpError::Status(310))), "{result:?}");
+            assert_eq!(sent, 2);
+
+            let post = HttpRequest::post_json(
+                "https://a.example/api",
+                16,
+                Duration::from_secs(1),
+                &serde_json::json!({}),
+            );
+            let mut sent = 0;
+            let result = follow_redirects(
+                &post,
+                &post.fetch_policy(),
+                &mut ticking(Duration::ZERO),
+                &mut |_, _| {
+                    sent += 1;
+                    Ok(Hop::Redirect {
+                        status: 307,
+                        location: "/elsewhere".into(),
+                    })
+                },
+            );
+            assert!(matches!(result, Err(HttpError::Status(307))), "{result:?}");
+            assert_eq!(sent, 1);
+        }
+
+        /// R02：读体阶段超时报 Timeout。服务端先写出部分正文再通知；客户端已读到这部分（进度回调为证），
+        /// 说明超时确实发生在读体阶段，而不是收响应头之前。
         #[test]
         fn body_timeout_is_reported_as_timeout() {
             use std::io::{Read, Write};
@@ -701,6 +888,7 @@ mod reqwest_client {
             listener.set_nonblocking(true).unwrap();
             let address = listener.local_addr().unwrap();
             let (release, wait) = std::sync::mpsc::channel::<()>();
+            let (written_tx, written) = std::sync::mpsc::channel::<()>();
             let server = std::thread::spawn(move || {
                 let start = std::time::Instant::now();
                 let mut socket = loop {
@@ -724,6 +912,8 @@ mod reqwest_client {
                 socket
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nx")
                     .unwrap();
+                socket.flush().unwrap();
+                written_tx.send(()).unwrap();
                 let _ = wait.recv_timeout(Duration::from_secs(5));
             });
             let client = ReqwestHttpClient::with_client(
@@ -732,13 +922,16 @@ mod reqwest_client {
                     .build()
                     .unwrap(),
             );
-            let result = client.fetch_bytes_limited(&HttpRequest::new(
-                format!("http://{address}/"),
-                16,
-                Duration::from_millis(250),
-            ));
+            let mut read = 0;
+            let result = client.fetch_bytes_limited_with_progress(
+                &HttpRequest::new(format!("http://{address}/"), 16, Duration::from_secs(1)),
+                &mut |bytes, _| read = read.max(bytes),
+            );
+            let partial_written = written.try_recv().is_ok();
             let _ = release.send(());
             server.join().unwrap();
+            assert!(partial_written, "服务端已写出部分正文");
+            assert_eq!(read, 1, "超时前已读到部分正文");
             assert!(matches!(result, Err(HttpError::Timeout)), "{result:?}");
         }
     }

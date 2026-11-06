@@ -118,6 +118,24 @@ fn components(xml: &str) -> crate::Result<(String, BTreeMap<String, Value>)> {
     Ok((build, out))
 }
 
+/// relationOverrides 是对着某一版组件来源人工复审的。来源换了而审阅戳没跟上时，规则加载会停用
+/// 半段关联查询并留痕；这里在生成时就提醒复审，不悄悄沿用旧戳。
+fn stale_relations_review(doc: &Value) -> Option<String> {
+    let field = |key: &str| doc.get(key).and_then(Value::as_str).unwrap_or_default();
+    (field("relationsGameBuild") != field("gameBuild")
+        || field("relationsSourceSha256") != field("sourceSha256"))
+    .then(|| {
+        format!(
+            "relationOverrides 的审阅戳（build {}，sha256 {}）与新组件来源（build {}，sha256 {}）不一致，\
+             半段关联查询会停用：复审 relationOverrides 后把 relationsGameBuild / relationsSourceSha256 改成新值",
+            field("relationsGameBuild"),
+            field("relationsSourceSha256"),
+            field("gameBuild"),
+            field("sourceSha256"),
+        )
+    })
+}
+
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let (Some(input), Some(source)) = (node::arg(args, "--card-defs"), node::arg(args, "--source"))
     else {
@@ -141,5 +159,31 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     text.push('\n');
     fs::write(&out, text)?;
     println!("已写入 {}：{} 个拼装组件", out.display(), cards.len());
+    if let Some(note) = stale_relations_review(&doc) {
+        eprintln!("注意：{note}");
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stale_relations_review;
+    use serde_json::json;
+
+    #[test]
+    fn a_new_component_source_asks_for_a_relations_review() {
+        let doc = |build: &str, sha: &str| {
+            json!({
+                "gameBuild": build,
+                "sourceSha256": sha,
+                "relationsGameBuild": "256589",
+                "relationsSourceSha256": "abc",
+            })
+        };
+        assert_eq!(stale_relations_review(&doc("256589", "abc")), None);
+        for stale in [doc("257000", "abc"), doc("256589", "def")] {
+            let note = stale_relations_review(&stale).expect("stale stamps");
+            assert!(note.contains("relationsGameBuild"), "{note}");
+        }
+    }
 }

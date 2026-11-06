@@ -4,6 +4,7 @@
 use crate::card_id::strip_set_prefix;
 use crate::types::AssembleComponentVM;
 
+use super::live_assemble::offered_half;
 use super::Tracker;
 
 impl Tracker {
@@ -18,17 +19,15 @@ impl Tracker {
         (!halves.contains(&1) && halves.iter().any(|n| *n > 1)).then_some(halves)
     }
 
-    pub(super) fn assemble_choice_half(&self, entity: i64) -> Option<u8> {
-        let halves = self
-            .live_assemble_choice(entity)
+    /// Halves of an offered choice: the live capture first, then the log.
+    fn choice_halves(&self, entity: i64) -> Option<[i64; 2]> {
+        self.live_assemble_choice(entity)
             .map(|c| c.halves)
-            .or_else(|| self.cs.assembled.get(&entity).copied())?;
-        match halves {
-            [1, 1] => None,
-            [_, 1] => Some(1),
-            [1, _] => Some(2),
-            _ => None,
-        }
+            .or_else(|| self.cs.assembled.get(&entity).copied())
+    }
+
+    pub(super) fn assemble_choice_half(&self, entity: i64) -> Option<u8> {
+        offered_half(self.choice_halves(entity)?)
     }
 
     fn assemble_component(&self, id: &str) -> Option<&AssembleComponentVM> {
@@ -43,13 +42,18 @@ impl Tracker {
         entity: i64,
         id: &str,
     ) -> Option<AssembleComponentVM> {
-        let half = usize::from(self.assemble_choice_half(entity)? - 1);
-        let raw = self
-            .live_assemble_choice(entity)
-            .map(|c| c.halves)
-            .or_else(|| self.cs.assembled.get(&entity).copied())?;
-        let source = if raw[half] > 1 {
-            self.cards.get_by_dbf(raw[half])?.id.as_str()
+        self.offered_half_text(self.choice_halves(entity)?, id)
+    }
+
+    /// Text of the half offered by a choice with these halves.
+    pub(super) fn offered_half_text(
+        &self,
+        halves: [i64; 2],
+        id: &str,
+    ) -> Option<AssembleComponentVM> {
+        let half = usize::from(offered_half(halves)? - 1);
+        let source = if halves[half] > 1 {
+            self.cards.get_by_dbf(halves[half])?.id.as_str()
         } else {
             id
         };

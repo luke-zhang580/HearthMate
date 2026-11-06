@@ -11,11 +11,19 @@
 //!   …
 //!   skins/…                ← BACKUP_USER_DATA_TREES 整树复制（皮肤底图与命名预设）
 //!   replays/…              ← 同上（逐回合回放片段 `<键>.log.gz`，审阅 A03）
-//!   manifest.json          ← { format, version, createdAt, files, entries?, note }
+//!   manifest.json          ← { format, version, createdAt, files, entries?, skippedLinks?, note }
 //! ```
 //!
 //! 写入过程先落在 `.hearthmate-backup-<pid>-<nowMs>.tmp` 暂存目录，成功后整体改名——
 //! 与单文件原子写同一思路（中途失败不会留下半个备份包）。
+//!
+//! # 链接（NET-04）
+//!
+//! 符号链接与 junction 一律不跟随（既可越出用户目录，也可形成无限递归）。整树里遇到的链接跳过、
+//! 记日志，发布备份时写进清单的 `skippedLinks`；回放体积统计（[`replays_dir_bytes`]）同口径不计入；
+//! 恢复前安置旧文件（`restore` 的内部目录落包）也走同一套复制，链接不会再让落包失败。
+//! 白名单单文件本身是链接时仍整包拒绝（[`FsError::EscapesUserData`]）：这些文件由应用原子写出，
+//! 是链接说明被人为替换过，宁可失败也不发布缺核心存储的包。
 //!
 //! # TS → Rust 对应表
 //!
@@ -277,7 +285,7 @@ pub fn backup_join(root: &Path, name: &str) -> Result<PathBuf, FsError> {
 /// 缺文件跳过（不造空档），任一复制失败即整体返回错误（调用方据此放弃并清暂存目录）。
 ///
 /// # Errors
-/// 名称越界或复制失败。
+/// 名称越界、文件本身是链接（见模块头「链接」）或复制失败。
 pub fn backup_copy_user_data_files(
     names: &[&str],
     user_data: &Path,
@@ -306,7 +314,8 @@ pub fn backup_copy_user_data_files(
     Ok(copied)
 }
 
-/// 复制 userData 下的一棵目录树（TS `backupCopyUserDataTree`）；返回 POSIX 相对路径。缺目录跳过。
+/// 复制 userData 下的一棵目录树（TS `backupCopyUserDataTree`）；返回 POSIX 相对路径。缺目录跳过，
+/// 链接跳过并记日志（NET-04）。
 ///
 /// # Errors
 /// 路径越界或复制失败。
@@ -315,31 +324,35 @@ pub fn backup_copy_user_data_tree(
     user_data: &Path,
     dest_dir: &Path,
 ) -> Result<Vec<String>, FsError> {
-    let mut copied = Vec::new();
-    walk_tree(
-        &rel_dir.replace('\\', "/"),
-        user_data,
-        dest_dir,
-        &mut copied,
-    )?;
-    Ok(copied)
+    Ok(copy_tree(rel_dir, user_data, dest_dir)?.copied)
 }
 
+/// 一棵整树的复制结果（POSIX 相对路径）。
+#[derive(Debug, Default)]
+struct TreeCopy {
+    copied: Vec<String>,
+    /// 没跟随的链接（NET-04），发布时写进清单的 `skippedLinks`。
+    skipped_links: Vec<String>,
+}
+
+fn copy_tree(rel_dir: &str, user_data: &Path, dest_dir: &Path) -> Result<TreeCopy, FsError> {
+    let mut out = TreeCopy::default();
+    walk_tree(&rel_dir.replace('\\', "/"), user_data, dest_dir, &mut out)?;
+    Ok(out)
+}
+
+/// 符号链接与 junction（NET-01）。只看 `is_symlink()`：std 在 Windows 上要求重解析标签带名称代理位，
+/// OneDrive 云文件占位符、重复数据删除文件等其他重解析点是普通文件 / 目录——以前另查
+/// `FILE_ATTRIBUTE_REPARSE_POINT`，把它们当链接，云同步目录里的备份恢复不了、清除前备份也失败。
 fn is_link(meta: &fs::Metadata) -> bool {
-    let linked = meta.file_type().is_symlink();
-    #[cfg(windows)]
-    let linked = {
-        use std::os::windows::fs::MetadataExt as _;
-        linked || meta.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
-    };
-    linked
+    meta.file_type().is_symlink()
 }
 
 fn walk_tree(
     rel: &str,
     user_data: &Path,
     dest_dir: &Path,
-    copied: &mut Vec<String>,
+    out: &mut TreeCopy,
 ) -> Result<(), FsError> {
     let src = user_data_rel(user_data, rel)?;
     let metadata = fs::symlink_metadata(&src);
@@ -350,11 +363,14 @@ fn walk_tree(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(FsError::io("metadata", &src, error)),
     };
-    // 链接和 Windows junction 不能跟随：既可越出用户目录，也可形成无限递归。
+    // 链接和 Windows junction 不能跟随：既可越出用户目录，也可形成无限递归。跳过并记下（NET-04）。
     if is_link(&meta) {
-        return Err(FsError::EscapesUserData {
-            rel: rel.to_string(),
-        });
+        tracing::warn!(
+            "[backup] 跳过链接 {}（不跟随符号链接 / junction）",
+            src.display()
+        );
+        out.skipped_links.push(rel.to_string());
+        return Ok(());
     }
     if meta.is_dir() {
         let dest = user_data_rel(dest_dir, rel)?;
@@ -375,7 +391,7 @@ fn walk_tree(
         }
         names.sort();
         for name in names {
-            walk_tree(&format!("{rel}/{name}"), user_data, dest_dir, copied)?;
+            walk_tree(&format!("{rel}/{name}"), user_data, dest_dir, out)?;
         }
         return Ok(());
     }
@@ -406,7 +422,7 @@ fn walk_tree(
             .and_then(|file| file.set_times(fs::FileTimes::new().set_modified(modified)))
             .map_err(|e| FsError::io("set-mtime", &dest, e))?;
     }
-    copied.push(rel.to_string());
+    out.copied.push(rel.to_string());
     Ok(())
 }
 
@@ -434,6 +450,9 @@ struct BackupManifest<'a> {
     files: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     entries: Option<&'a [BackupManifestEntry]>,
+    /// 整树里没跟随的链接（NET-04）；没有时不写。
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    skipped_links: &'a [String],
     note: &'static str,
 }
 
@@ -446,6 +465,7 @@ pub fn backup_manifest_json(
     created_at: &str,
     files: &[String],
     entries: Option<&[BackupManifestEntry]>,
+    skipped_links: &[String],
 ) -> Result<String, FsError> {
     let manifest = BackupManifest {
         format: BACKUP_MANIFEST_FORMAT,
@@ -453,6 +473,7 @@ pub fn backup_manifest_json(
         created_at,
         files,
         entries,
+        skipped_links,
         note: BACKUP_MANIFEST_NOTE,
     };
     let bytes = super::atomic::to_json_bytes(&manifest, Some(2))?;
@@ -529,8 +550,8 @@ pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {
 ///
 /// 暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp` → `copy_files` 复制白名单文件 →
 /// `trees` 里的整树复制（空切片 = 不带整树；只认 [`BACKUP_USER_DATA_TREES`] 里的名字——恢复也只认这些，
-/// 审阅 A03）→ 逐文件 sha256 写 manifest → 整体改名为 `hearthmate-backup-<stamp><dir_suffix>`。
-/// 任一步失败清掉暂存目录、返回错误。
+/// 审阅 A03；树里的链接跳过并记进清单 `skippedLinks`，NET-04）→ 逐文件 sha256 写 manifest →
+/// 整体改名为 `hearthmate-backup-<stamp><dir_suffix>`。任一步失败清掉暂存目录、返回错误。
 ///
 /// 返回 `(备份包目录, 复制了哪些文件)`。
 ///
@@ -561,9 +582,12 @@ pub fn publish_backup(
     fs::create_dir(&staging).map_err(|e| FsError::io("mkdir", &staging, e))?;
     let result = (|| -> Result<Vec<String>, FsError> {
         let mut copied = copy_files(&staging)?;
+        let mut skipped_links = Vec::new();
         for &tree in trees {
             if BACKUP_USER_DATA_TREES.contains(&tree) {
-                copied.extend(backup_copy_user_data_tree(tree, user_data, &staging)?);
+                let tree = copy_tree(tree, user_data, &staging)?;
+                copied.extend(tree.copied);
+                skipped_links.extend(tree.skipped_links);
             }
         }
         // A01：读不回刚复制的文件就让整次发布失败——静默漏项会写出一份「缺摘要」的清单，
@@ -580,7 +604,13 @@ pub fn publish_backup(
                 })
             })
             .collect::<Result<Vec<BackupManifestEntry>, FsError>>()?;
-        let manifest = backup_manifest_json(version, created_at_iso, &copied, Some(&entries))?;
+        let manifest = backup_manifest_json(
+            version,
+            created_at_iso,
+            &copied,
+            Some(&entries),
+            &skipped_links,
+        )?;
         super::atomic::write_file_atomic(
             &staging.join("manifest.json"),
             manifest.as_bytes(),
@@ -712,25 +742,17 @@ mod tests {
         );
     }
 
+    /// 目录链接：Unix 符号链接，Windows junction（不需要提权）。
     #[cfg(any(windows, unix))]
-    #[test]
-    fn backup_tree_rejects_links_outside_user_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let user = dir.path().join("user");
-        let outside = dir.path().join("outside");
-        let dest = dir.path().join("backup");
-        fs::create_dir_all(&user).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("private.txt"), b"not user data").unwrap();
-        let link = user.join("skins");
+    fn dir_link(target: &Path, link: &Path) {
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
         #[cfg(windows)]
         {
             let result = std::process::Command::new("cmd")
                 .args(["/C", "mklink", "/J"])
-                .arg(&link)
-                .arg(&outside)
+                .arg(link)
+                .arg(target)
                 .output()
                 .unwrap();
             assert!(
@@ -739,7 +761,29 @@ mod tests {
                 String::from_utf8_lossy(&result.stderr)
             );
         }
-        assert!(backup_copy_user_data_tree("skins", &user, &dest).is_err());
+    }
+
+    /// 链接（Windows 上是 junction）不跟随：整树复制跳过并记下（NET-04，以前整包失败），白名单单文件
+    /// 本身是链接仍拒绝；体积统计同口径不计入。junction 仍被认作链接（NET-01 去掉重解析属性判断后）。
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn backup_tree_never_follows_links_outside_user_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user");
+        let outside = dir.path().join("outside");
+        let dest = dir.path().join("backup");
+        fs::create_dir_all(&user).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("private.txt"), b"not user data").unwrap();
+        let link = user.join("skins");
+        dir_link(&outside, &link);
+        assert!(is_link(&fs::symlink_metadata(&link).unwrap()));
+        let tree = copy_tree("skins", &user, &dest).unwrap();
+        assert!(tree.copied.is_empty(), "{:?}", tree.copied);
+        assert_eq!(tree.skipped_links, ["skins"]);
+        assert!(backup_copy_user_data_tree("skins", &user, &dest)
+            .unwrap()
+            .is_empty());
         assert!(backup_copy_user_data_files(&["skins"], &user, &dest).is_err());
         assert!(!dest.join("skins/private.txt").exists());
         assert!(outside.join("private.txt").exists());
@@ -754,6 +798,93 @@ mod tests {
         assert_eq!(replays_dir_bytes(&user), 3, "子目录链接不计入体积");
         #[cfg(windows)]
         fs::remove_dir(&nested).unwrap();
+    }
+
+    /// NET-04：备份照常发布，树里的链接不进包、写进清单 `skippedLinks`；没有链接时清单不出现这个键。
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn publish_backup_skips_tree_links_and_notes_them_in_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("userData");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(user.join("replays")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("private.log.gz"), b"elsewhere").unwrap();
+        fs::write(user.join("matches.json"), b"[]").unwrap();
+        fs::write(user.join("replays").join("a.log.gz"), b"gz-a").unwrap();
+        let nested = user.join("replays").join("external");
+        dir_link(&outside, &nested);
+        let parent = backups_dir(&user);
+        let (out, copied) = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-11-06T00:00:00.000Z",
+            1,
+            "",
+            backup_trees(true),
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &user, staging),
+        )
+        .expect("链接不再让整包失败");
+        assert_eq!(copied, ["matches.json", "replays/a.log.gz"]);
+        assert!(!out.join("replays/external").exists());
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["skippedLinks"],
+            serde_json::json!(["replays/external"])
+        );
+        #[cfg(windows)]
+        fs::remove_dir(&nested).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(&nested).unwrap();
+        let (plain, _) = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-11-06T00:00:01.000Z",
+            2,
+            "",
+            backup_trees(true),
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &user, staging),
+        )
+        .unwrap();
+        let text = fs::read_to_string(plain.join("manifest.json")).unwrap();
+        assert!(!text.contains("skippedLinks"), "{text}");
+    }
+
+    /// std 在 Windows 上判 `is_symlink()` 的规则（[`is_link`] 只依赖它）：带重解析点属性、且重解析标签
+    /// 带名称代理位 0x2000_0000。
+    fn reparse_point_is_link(attributes: u32, reparse_tag: u32) -> bool {
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        const NAME_SURROGATE: u32 = 0x2000_0000;
+        attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && reparse_tag & NAME_SURROGATE != 0
+    }
+
+    /// NET-01：符号链接与 junction 是链接；OneDrive 云文件与重复数据删除文件只是带重解析点的普通文件。
+    #[test]
+    fn only_name_surrogate_reparse_points_count_as_links() {
+        const REPARSE_POINT: u32 = 0x400;
+        const ARCHIVE: u32 = 0x20;
+        for tag in [
+            0xA000_000C, /* SYMLINK */
+            0xA000_0003, /* MOUNT_POINT */
+        ] {
+            assert!(
+                reparse_point_is_link(REPARSE_POINT | ARCHIVE, tag),
+                "{tag:#x}"
+            );
+        }
+        for tag in [0x9000_301A /* CLOUD_3 */, 0x8000_0013 /* DEDUP */] {
+            assert!(
+                !reparse_point_is_link(REPARSE_POINT | ARCHIVE, tag),
+                "{tag:#x}"
+            );
+        }
+        assert!(
+            !reparse_point_is_link(ARCHIVE, 0xA000_000C),
+            "没有重解析点属性"
+        );
     }
 
     #[test]
@@ -787,8 +918,8 @@ mod tests {
     #[test]
     fn manifest_matches_ts_shape() {
         let files = vec!["matches.json".to_string()];
-        let text =
-            backup_manifest_json("0.9.0", "2026-09-19T12:00:00.000Z", &files, None).expect("清单");
+        let text = backup_manifest_json("0.9.0", "2026-09-19T12:00:00.000Z", &files, None, &[])
+            .expect("清单");
         assert!(text.ends_with("}\n"));
         assert!(text.contains("\"format\": 2"));
         assert!(text.contains("\"createdAt\": \"2026-09-19T12:00:00.000Z\""));

@@ -10,7 +10,7 @@
 //! | [`dbf_lookup`](MapCardsDb::dbf_lookup) | 开：按 `dbf_id` 线性查 | 关：`get_by_dbf` 恒 `None` |
 //! | [`class_lookup`](MapCardsDb::class_lookup) | 关：`class_of` 恒 `None` | 取 `get_by_alias(id).card_class` |
 //! | [`secrets_by_mechanic`](MapCardsDb::secrets_by_mechanic) | [`SecretPoolRule::Empty`]：奥秘池为空 | [`SecretPoolRule::AllMechanic`]：卡库里全部带 `SECRET` 机制的牌，不分职业；[`SecretPoolRule::ByClassAndFormat`]：按职业匹配 + 赛制过滤（IR-G2-05：从布尔开关扩成三态，收编 `secrets_counters.rs` 手抄的 `TinyDb`） |
-//! | [`gen_pool`](MapCardsDb::gen_pool) | 关：生成池为空 | 可收藏 + [`card_matches_gen_pool`]，按（费用，卡名）排序 |
+//! | [`gen_pool`](MapCardsDb::gen_pool) | 关：生成池为空 | 可收藏 + [`card_matches_gen_pool`]，按（费用，卡名字节序）排序；不做格式白名单、去重与生成限制（见该方法注释） |
 //! | [`dark_gifts`](MapCardsDb::dark_gifts) | 空 | `is_dark_gift` 命中列表里的 id |
 //! | [`standard_sets`](MapCardsDb::standard_sets) | `true` | `is_standard_set` 的恒定答案 |
 //! | [`bg_pool`](MapCardsDb::bg_pool) | [`BgPoolRule::Empty`] | 战棋随从池按 `techLevel` 分桶的口径 |
@@ -167,7 +167,12 @@ impl CardsDb for MapCardsDb {
         }
     }
 
-    /// 口径同 `hm_data` / 夹具库：可收藏、格式合法、过滤器命中，按（费用，卡名）排序。
+    /// 只做可收藏 + 过滤器命中，按（费用，卡名字节序）排序；`CardPoolFormat::None` 为空池。
+    ///
+    /// 与 `hm_data` / hm-golden 夹具库**不同口径**：不按格式裁剪系列、不按卡名去重（也就没有
+    /// CORE 优先），不排除不可生成系列（`HERO_SKINS` / `CORE_HIDDEN` / 经典之外的 `VANILLA`），
+    /// 也不做普通生成限制（泰坦 / 古神 / 奇闻 / 三符文），卡名不走拼音整理。依赖这些口径的
+    /// 断言要用夹具库或生产卡库。
     fn collectible_pool(
         &self,
         filter: &GenPoolFilter,
@@ -273,6 +278,53 @@ mod tests {
         db.class_lookup = true;
         assert_eq!(db.class_of("EX1_001").as_deref(), Some("MAGE"));
     }
+
+    #[test]
+    fn pool_query_reads_every_suffix() {
+        let (id, branch, half, ctx) = scenario::pool_query("^X@deck/2#7");
+        assert_eq!((id, branch, half), ("X", Some("deck"), Some(2)));
+        assert_eq!(ctx.side, crate::types::MatchSide::Opp);
+        assert_eq!(ctx.entity_id, Some(7));
+        let (id, branch, half, ctx) = scenario::pool_query("X");
+        assert_eq!((id, branch, half, ctx.entity_id), ("X", None, None, None));
+        assert_eq!(ctx.side, crate::types::MatchSide::Me);
+    }
+
+    #[test]
+    #[should_panic(expected = "is not a number")]
+    fn pool_query_rejects_a_suffix_after_the_entity() {
+        let _ = scenario::pool_query("X#1@deck");
+    }
+
+    #[test]
+    #[should_panic(expected = "is not a number")]
+    fn pool_query_rejects_a_malformed_half() {
+        let _ = scenario::pool_query("X/1@deck");
+    }
+
+    #[test]
+    fn table_tags_the_line_of_its_first_row() {
+        let first = line!() + 2;
+        let (file, line, rows) = scenario::table!(
+            "a
+b"
+        );
+        assert_eq!((file, line, rows), (file!(), first, "a\nb"));
+    }
+
+    #[test]
+    #[should_panic(expected = "failing rows:\n  t.rs:11: b\n  t.rs:13: d")]
+    fn check_table_runs_every_row_and_names_the_failing_ones() {
+        let rows = ("t.rs", 10, "a\nb\nc\nd");
+        scenario::check_table(rows, |row| assert!(matches!(row, "a" | "c")));
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown cast mode")]
+    fn seed_pool_rejects_an_unknown_cast_mode() {
+        let mut t = scenario::started(vec![scenario::card("X", 1, "SPELL")]);
+        scenario::seed_pool(&mut t, &mut scenario::effect_parser(), "S", 1, 100, "X:Z");
+    }
 }
 
 /// Shared raw-log preparation for scenario tests; contains no card behavior expectations.
@@ -294,7 +346,16 @@ pub mod scenario {
     ($p:expr, $t:expr, $c:expr; = $($f:tt)*) => { $crate::test_support::scenario::power(&mut $p, &mut $t, &format!($($f)*), $c) };
     ($p:expr, $t:expr, $c:expr; $text:expr) => { $crate::test_support::scenario::power(&mut $p, &mut $t, $text, $c) };
 }
-    pub use crate::{scenario_run as run, scenario_send as send};
+    /// Tags a multi-row literal for `check_table` with the file and line of its
+    /// first row: rustfmt always moves a multi-line literal argument to the line
+    /// after `table!(`.
+    #[macro_export]
+    macro_rules! scenario_table {
+        ($rows:literal) => {
+            (file!(), line!() + 1, $rows)
+        };
+    }
+    pub use crate::{scenario_run as run, scenario_send as send, scenario_table as table};
     const HEAD: &str = "CREATE_GAME
 GameEntity EntityID=1
     tag=CARDTYPE value=GAME
@@ -411,6 +472,20 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         }
     }
 
+    /// Runs `check` on every row of a `table!` literal, then fails once naming
+    /// each failing row with its `file:line`.
+    #[track_caller]
+    pub fn check_table((file, line, rows): (&str, u32, &str), mut check: impl FnMut(&str)) {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let mut bad = String::new();
+        for (n, row) in (line..).zip(rows.lines()) {
+            if catch_unwind(AssertUnwindSafe(|| check(row))).is_err() {
+                bad += &format!("\n  {file}:{n}: {row}");
+            }
+        }
+        assert!(bad.is_empty(), "failing rows:{bad}");
+    }
+
     pub fn power(p: &mut P, t: &mut Tracker, text: &str, chunk: usize) -> Vec<E> {
         let lines: Vec<_> = text.lines().collect();
         let mut all = Vec::new();
@@ -435,6 +510,12 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
     }
 
     pub fn ready(mut t: Tracker) -> Tracker {
+        reset(&mut t);
+        t
+    }
+
+    /// [`ready`] in place: a new game with player 1 local on turn 3.
+    pub fn reset(t: &mut Tracker) {
         t.now = Box::new(|| 36000000);
         send!(t; &json::from_str::<Vec<E>>(
         r#"[
@@ -444,7 +525,6 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
 ]"#,
     )
     .expect("start"));
-        t
     }
 
     pub fn zone(eid: i64, card: &str, controller: i64, from: &str, to: &str) -> E {
@@ -464,30 +544,37 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         ev
     }
 
+    /// `[^]id[@branch][/half][#entity]`; a malformed number panics instead of
+    /// silently querying the whole card or no entity.
     pub fn pool_query(
-        query: &str,
+        raw: &str,
     ) -> (
         &str,
         Option<&str>,
         Option<u8>,
         crate::types::CardQueryContext,
     ) {
-        let side = if query.starts_with('^') {
+        let side = if raw.starts_with('^') {
             crate::types::MatchSide::Opp
         } else {
             crate::types::MatchSide::Me
         };
-        let query = query.trim_start_matches('^');
+        let query = raw.trim_start_matches('^');
         let (query, eid) = query
             .split_once('#')
-            .map_or((query, None), |(q, e)| (q, e.parse().ok()));
+            .map_or((query, None), |(q, e)| (q, Some(number(raw, e))));
         let (query, half) = query
             .split_once('/')
-            .map_or((query, None), |(q, h)| (q, h.parse::<u8>().ok()));
+            .map_or((query, None), |(q, h)| (q, Some(number(raw, h))));
         let (query, branch) = query
             .split_once('@')
             .map_or((query, None), |(q, b)| (q, Some(b)));
         (query, branch, half, ctx(side, eid))
+    }
+
+    fn number<T: std::str::FromStr>(query: &str, part: &str) -> T {
+        part.parse()
+            .unwrap_or_else(|_| panic!("pool query {query:?}: {part:?} is not a number"))
     }
 
     /// Select actual card-detail results. Expectations stay in scenario tests.
@@ -534,8 +621,8 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         })
     }
 
-    pub fn prepare_pool(mut t: Tracker, mode: &str, inputs: &str, log: Option<&str>) -> Tracker {
-        t = ready(t);
+    pub fn prepare_pool(t: &mut Tracker, mode: &str, inputs: &str, log: Option<&str>) {
+        reset(t);
         t.deck.clear();
         let mut p = P::new();
         send!(t; &header(&mut p));
@@ -547,16 +634,15 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             t.cs.heroes.clear();
         }
         if mode.starts_with('S') {
-            run!(p,t,1; = "@1 TURN=3\n@{} CURRENT_PLAYER=1", side.max(1)+1);
+            run!(p,*t,1; = "@1 TURN=3\n@{} CURRENT_PLAYER=1", side.max(1)+1);
         }
         for (n, input) in inputs.split_whitespace().enumerate() {
-            seed_pool(&mut t, &mut p, &mode[..1], side, 100 + n as i64, input);
+            seed_pool(t, &mut p, &mode[..1], side, 100 + n as i64, input);
         }
         if let Some(log) = log {
-            run!(p,t,1; &log.replace(';', "\n"));
+            run!(p,*t,1; &log.replace(';', "\n"));
         }
-        run!(p, t, 1; "@1 TURN=3");
-        t
+        run!(p, *t, 1; "@1 TURN=3");
     }
 
     /// A raw PLAY fixture. All identities, target facts and subsequent tag
@@ -570,6 +656,20 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         chunk: usize,
         close: bool,
     ) -> (Tracker, P) {
+        let p = stage_cast(&mut t, side, spell, target, body, chunk, close);
+        (t, p)
+    }
+
+    /// [`cast_scenario`] on a borrowed tracker.
+    pub fn stage_cast(
+        t: &mut Tracker,
+        side: i64,
+        spell: &str,
+        target: &[&str],
+        body: &str,
+        chunk: usize,
+        close: bool,
+    ) -> P {
         let (target_type, relative_owner, initial) = (
             target[0],
             target[1].parse::<i64>().expect("target owner"),
@@ -582,15 +682,15 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         } else {
             3 - relative_owner
         };
-        t = ready(t);
+        reset(t);
         let mut p = P::new();
         send!(t; &header(&mut p));
         send!(t; &[E::LocalPlayer { player_id: 1, name: Some("Alice#111".into()) }]);
         let pid = side + 1;
         let ending = if close { "\n." } else { "" };
         let setup = target.get(3).copied().unwrap_or_default();
-        run!(p,t,chunk; = "@1 STEP=MAIN_READY\n@1 TURN=3\n@{pid} CURRENT_PLAYER=1\n{setup}\n+90\n:t={target_type}\n:p={owner}\n:z=PLAY\n+100 {spell}\n:t=S\n:p={side}\n:z=HAND\n>PLAY 100 {initial}\n@100 z=PLAY\n@100 z=GRAVEYARD\n{}{ending}", body.replace(';', "\n"));
-        (t, p)
+        run!(p,*t,chunk; = "@1 STEP=MAIN_READY\n@1 TURN=3\n@{pid} CURRENT_PLAYER=1\n{setup}\n+90\n:t={target_type}\n:p={owner}\n:z=PLAY\n+100 {spell}\n:t=S\n:p={side}\n:z=HAND\n>PLAY 100 {initial}\n@100 z=PLAY\n@100 z=GRAVEYARD\n{}{ending}", body.replace(';', "\n"));
+        p
     }
 
     pub fn seed_pool(t: &mut Tracker, p: &mut P, kind: &str, side: i64, eid: i64, input: &str) {
@@ -606,6 +706,10 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             "X" => send!(t; &[zone(eid, id, side, "HAND", "GRAVEYARD")]),
             "S" => {
                 let mode = parts.get(1).copied().unwrap_or("");
+                assert!(
+                    matches!(mode, "" | "O" | "G" | "E" | "Q" | "C"),
+                    "unknown cast mode in {input:?}"
+                );
                 let owner = if mode == "O" { 2 } else { side };
                 if mode == "G" {
                     send!(t; &[zone(eid, id, owner, "SETASIDE", "HAND")]);

@@ -32,6 +32,6 @@
 {"attackerController":2,"attackerIsHero":true,"targetController":1,"targetHasDivineShield":false,"targetIsHero":true,"type":"attack"}
 {"attackerController":2,"attackerIsHero":true,"targetController":1,"targetHasDivineShield":false,"targetIsHero":false,"type":"attack"}
 {"blockSeq":5,"entityId":30,"type":"actionCheckpoint"}
-{"cardId":"RLK_825","controller":2,"entityId":30,"premium":0,"type":"reveal","zone":"PLAY"}
 {"beingPlayed":true,"cardId":"RLK_825","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":30,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":1,"2":0},"hand":{"1":1,"2":0},"type":"counts"}
+{"cardId":"RLK_825","controller":2,"entityId":30,"premium":0,"type":"reveal","zone":"PLAY"}

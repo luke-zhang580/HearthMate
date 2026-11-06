@@ -26,6 +26,9 @@
 //!   （IR-C-02：「从备份恢复」列得出、不会被下一次恢复删掉）。换入延期（B4-08）的那次会话照常在
 //!   旧数据上读写，这些改动下次换入时就进这个包，而不是只留在 `.restore-previous/`（只留一代，下一次
 //!   恢复先删）。发布失败才退回旧口径 `.restore-previous/`；旧口径目录被替换前同样先尝试落包。
+//! - 安置原文件绝不靠删除了事（NET-02 / NET-08）：上一次没安置完的 `.restore-rollback/` 落包失败时改名成
+//!   `.restore-rollback-<ms>` 留在 userData，连改名也失败就延期换入；已落包、只是删不掉的目录在同级留
+//!   `<目录>.published` 标记，每次启动先重试删除，不会再发布成一份重复的包。落包时链接一律跳过（NET-04）。
 //!
 //! # 伴生文件
 //!
@@ -649,14 +652,21 @@ pub(crate) fn iso_utc(epoch_ms: i64) -> String {
     )
 }
 
-/// 目录里的文件名（单层；备份白名单顺序在前，其余按名字）。读不了目录当空。
+/// 目录里的文件名（单层；备份白名单顺序在前，其余按名字）。读不了目录当空；链接跳过并记日志（NET-04）。
 fn files_in(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut names: Vec<String> = entries
         .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| match e.file_type() {
+            Ok(kind) if kind.is_symlink() => {
+                tracing::warn!("[restore] 跳过链接 {}（不跟随）", e.path().display());
+                false
+            }
+            Ok(kind) => kind.is_file(),
+            Err(_) => false,
+        })
         .filter_map(|e| e.file_name().to_str().map(str::to_string))
         .collect();
     names.sort_by_key(|n| {
@@ -700,26 +710,114 @@ fn publish_dir_as_backup(
     Ok(Some(pkg))
 }
 
-/// 目录先落成备份包再删（IR-C-02）；落包失败只记日志，调用方决定目录去留。返回是否已删。
-fn salvage_then_remove(user_data: &Path, dir: &Path, suffix: &str, now_ms: i64) -> bool {
-    if !dir.exists() {
-        return true;
+/// 目录内容已另存为备份包、只差删除的标记：与目录同级的 `<目录名>.published`（NET-08）。
+fn published_tag(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_os_string();
+    name.push(".published");
+    PathBuf::from(name)
+}
+
+/// 删除内容已落包的目录。删不掉时留下 [`published_tag`] 并记日志（NET-08）：下次启动只删、不再落包——
+/// 以前删除失败被吞，下次恢复会把同一批文件再发布成一份重复的包。
+fn remove_published(dir: &Path) -> Result<(), FsError> {
+    let tag = published_tag(dir);
+    if let Err(e) = remove_dir_if_present(dir) {
+        tracing::warn!(
+            "[restore] {} 已落成备份包，删除失败，下次启动重试：{e}",
+            dir.display()
+        );
+        if let Err(tag_error) = fs::write(&tag, b"") {
+            tracing::warn!("[restore] 写待删标记失败（{}）：{tag_error}", tag.display());
+        }
+        return Err(e);
     }
-    match publish_dir_as_backup(user_data, dir, suffix, now_ms) {
-        Ok(pkg) => {
-            if let Some(pkg) = pkg {
-                tracing::warn!(
-                    "[restore] {} 里的原文件已另存为备份包 {}",
-                    dir.display(),
-                    pkg.display()
-                );
+    remove_file_if_present(&tag)
+}
+
+/// 每次启动先重试删除上次已落包、只差删除的目录（NET-08）。
+fn retry_published_cleanup(user_data: &Path) {
+    for dir in [
+        rollback_dir(user_data),
+        user_data.join(RESTORE_PREVIOUS_DIR),
+    ] {
+        if published_tag(&dir).exists() {
+            let _ = remove_published(&dir);
+        }
+    }
+}
+
+/// [`salvage_then_remove`] 没能腾掉目录。
+enum SalvageError {
+    /// 落包失败（已记日志）：目录里的文件没有别的副本，必须原样保留（NET-02）。
+    Unpublished,
+    /// 已落包、只是删不掉（或清不掉旧标记）：已留下 [`published_tag`]。
+    Undeleted(FsError),
+}
+
+/// 目录先落成备份包再删（IR-C-02）；已有 [`published_tag`] 时只删、不再落包（NET-08）。
+fn salvage_then_remove(
+    user_data: &Path,
+    dir: &Path,
+    suffix: &str,
+    now_ms: i64,
+) -> Result<(), SalvageError> {
+    let tag = published_tag(dir);
+    if !dir.exists() {
+        return remove_file_if_present(&tag).map_err(SalvageError::Undeleted);
+    }
+    if !tag.exists() {
+        match publish_dir_as_backup(user_data, dir, suffix, now_ms) {
+            Ok(Some(pkg)) => tracing::warn!(
+                "[restore] {} 里的原文件已另存为备份包 {}",
+                dir.display(),
+                pkg.display()
+            ),
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!("[restore] {} 落成备份包失败：{e}", dir.display());
+                return Err(SalvageError::Unpublished);
             }
-            remove_dir_if_present(dir).is_ok()
         }
-        Err(e) => {
-            tracing::warn!("[restore] {} 落成备份包失败：{e}", dir.display());
-            false
+    }
+    remove_published(dir).map_err(SalvageError::Undeleted)
+}
+
+/// 落包失败的原文件目录改名留在 userData（NET-02）：`<目录名>-<ms>`，重名时再加序号。返回新位置。
+fn set_aside(dir: &Path, now_ms: i64) -> Result<PathBuf, FsError> {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    for n in 0..100u32 {
+        let candidate = dir.with_file_name(if n == 0 {
+            format!("{name}-{now_ms}")
+        } else {
+            format!("{name}-{now_ms}-{n}")
+        });
+        if fs::symlink_metadata(&candidate).is_err() {
+            rename(dir, &candidate)?;
+            return Ok(candidate);
         }
+    }
+    Err(FsError::io(
+        "rename",
+        dir,
+        std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+    ))
+}
+
+/// 换入前腾空 `.restore-rollback/`（NET-02）。里面若有上一次没安置完的原文件：先落包再删；落包失败绝不删除，
+/// 改名留底。返回错误（连改名也失败，或已落包的目录删不掉）时调用方延期换入。
+fn settle_rollback(user_data: &Path, now_ms: i64) -> Result<(), FsError> {
+    let rollback = rollback_dir(user_data);
+    match salvage_then_remove(user_data, &rollback, RESTORE_ROLLBACK_BACKUP_SUFFIX, now_ms) {
+        Ok(()) => Ok(()),
+        Err(SalvageError::Unpublished) => {
+            let aside = set_aside(&rollback, now_ms)?;
+            tracing::warn!("[restore] 上次换入前的原文件改留在 {}", aside.display());
+            Ok(())
+        }
+        Err(SalvageError::Undeleted(e)) => Err(e),
     }
 }
 
@@ -728,28 +826,48 @@ fn salvage_then_remove(user_data: &Path, dir: &Path, suffix: &str, now_ms: i64) 
 fn keep_pre_restore_files(user_data: &Path, rollback: &Path, now_ms: i64) -> PathBuf {
     let previous = user_data.join(RESTORE_PREVIOUS_DIR);
     // 上一代 `.restore-previous`（旧构建 / 上次落包失败留下的）：先落包再腾位，落不成就留着
-    if previous.exists() {
-        salvage_then_remove(user_data, &previous, RESTORE_PREVIOUS_BACKUP_SUFFIX, now_ms);
-    }
+    let _ = salvage_then_remove(user_data, &previous, RESTORE_PREVIOUS_BACKUP_SUFFIX, now_ms);
     match publish_dir_as_backup(user_data, rollback, PRE_RESTORE_BACKUP_SUFFIX, now_ms) {
         Ok(Some(pkg)) => {
-            let _ = remove_dir_if_present(rollback);
+            let _ = remove_published(rollback);
             pkg
         }
         Ok(None) => {
             // 没有被替换的原文件（userData 里原本没有这些文件）
-            let _ = remove_dir_if_present(rollback);
+            let _ = remove_published(rollback);
             backups_dir(user_data)
         }
         Err(e) => {
             tracing::warn!("[restore] 换入前的原文件落成备份包失败，退回 .restore-previous：{e}");
-            if !previous.exists() && fs::rename(rollback, &previous).is_ok() {
+            // 残留的待删标记属于已删掉的上一代：不清掉它，下次启动会把新挪进去的原文件当成已落包删掉
+            let vacant =
+                !previous.exists() && remove_file_if_present(&published_tag(&previous)).is_ok();
+            if vacant && fs::rename(rollback, &previous).is_ok() {
                 previous
             } else {
                 rollback.to_path_buf()
             }
         }
     }
+}
+
+/// 这一次换入没做成、userData 仍是换入前的样子：记下次数与原因，下次启动再试；到上限才放弃（B4-08）。
+fn defer(user_data: &Path, marker: RestoreMarker, error: String) -> RestoreOutcome {
+    let attempts = marker.attempts + 1;
+    if attempts >= RESTORE_MAX_ATTEMPTS {
+        discard(user_data);
+        return RestoreOutcome::GaveUp { error };
+    }
+    let retry = RestoreMarker {
+        phase: RestorePhase::Staged,
+        attempts,
+        last_error: Some(error.clone()),
+        ..marker
+    };
+    if let Err(write_error) = write_marker(user_data, &retry) {
+        tracing::warn!("[restore] 记录换入失败次数失败：{write_error}");
+    }
+    RestoreOutcome::Deferred { attempts, error }
 }
 
 /// 丢弃待换入的恢复（标记 + 暂存）；userData 不动。
@@ -763,13 +881,16 @@ fn discard(user_data: &Path) {
 ///
 /// 没有标记 → [`RestoreOutcome::Nothing`]；标记读不懂 → 丢弃并 [`RestoreOutcome::Discarded`]。
 ///
-/// 换入失败但撤销成功：[`RestoreOutcome::Deferred`]（标记与暂存保留，下次启动再试），
-/// 到 [`RESTORE_MAX_ATTEMPTS`] 次时 [`RestoreOutcome::GaveUp`]（丢弃）。
+/// 换入失败但撤销成功，或腾不出回滚目录（NET-02）：[`RestoreOutcome::Deferred`]（标记与暂存保留，
+/// 下次启动再试），到 [`RESTORE_MAX_ATTEMPTS`] 次时 [`RestoreOutcome::GaveUp`]（丢弃）。
+///
+/// 每次启动都先重试删除上次已落包、只差删除的目录（NET-08），与有没有待换入的恢复无关。
 ///
 /// # Errors
 /// 撤销本身也失败（错误里带换入那一步的原因），残留文件留在 `.restore-rollback/`、标记停在
 /// `swapping`，下次启动先按同一套规则撤销；或读标记 / 写标记失败。
 pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError> {
+    retry_published_cleanup(user_data);
     let marker_file = marker_path(user_data);
     let bytes = match fs::read(&marker_file) {
         Ok(b) => b,
@@ -795,11 +916,11 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
     if marker.phase == RestorePhase::Swapping {
         // 上次换入被中断：先回到换入前，再从头换
         undo_swap(user_data, &marker)?;
-    } else {
-        // 上一次成功换入后没安置完的原文件（崩溃 / 落包与改名都失败）：清掉前先落包（IR-C-02）
-        salvage_then_remove(user_data, &rollback, RESTORE_ROLLBACK_BACKUP_SUFFIX, now_ms);
     }
-    remove_dir_if_present(&rollback)?;
+    // 撤销后回滚目录只剩空壳；否则可能是上一次成功换入后没安置完的原文件（崩溃 / 落包与改名都失败）
+    if let Err(e) = settle_rollback(user_data, now_ms) {
+        return Ok(defer(user_data, marker, e.to_string()));
+    }
     // 先落进 swapping 标记再动文件：中断后下次启动按同一份清单撤销（IR-G-10 的动态残留也在内）
     let swapping = RestoreMarker {
         phase: RestorePhase::Swapping,
@@ -814,23 +935,9 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
                 // 撤销没做完：标记停在 swapping，下次启动先撤销再换
                 return Err(e);
             }
-            let _ = remove_dir_if_present(&rollback);
-            let attempts = marker.attempts + 1;
-            let error = e.to_string();
-            if attempts >= RESTORE_MAX_ATTEMPTS {
-                discard(user_data);
-                return Ok(RestoreOutcome::GaveUp { error });
-            }
-            let retry = RestoreMarker {
-                phase: RestorePhase::Staged,
-                attempts,
-                last_error: Some(error.clone()),
-                ..marker
-            };
-            if let Err(write_error) = write_marker(user_data, &retry) {
-                tracing::warn!("[restore] 记录换入失败次数失败：{write_error}");
-            }
-            return Ok(RestoreOutcome::Deferred { attempts, error });
+            // 撤销后只剩空目录；只删空目录，万一还有东西就留给下次换入前落包
+            let _ = fs::remove_dir(&rollback);
+            return Ok(defer(user_data, marker, e.to_string()));
         }
     };
     // 标记先删：此后再中断也只是原文件还在回滚目录里（下次换入前先落包），数据已经是恢复后的样子
@@ -1240,6 +1347,176 @@ mod tests {
                 .iter()
                 .any(|dir| read(dir, "matches.json").as_deref() == Some("legacy-previous")),
             "旧的 .restore-previous 落成了备份包"
+        );
+    }
+
+    /// 目录链接：Unix 符号链接，Windows junction（不需要提权）。
+    #[cfg(any(windows, unix))]
+    fn dir_link(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).expect("symlink");
+        #[cfg(windows)]
+        {
+            let out = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .expect("mklink");
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    fn package_with(ud: &Path, name: &str, text: &str) -> Vec<PathBuf> {
+        discover_backup_dirs(ud)
+            .into_iter()
+            .filter(|dir| read(dir, name).as_deref() == Some(text))
+            .collect()
+    }
+
+    /// NET-02：上一次没安置完的 `.restore-rollback`（原 `matches.json` + 指向外部的链接）与含链接的
+    /// `.restore-previous`，换入后原文件都还能在备份包里找到。以前链接让落包失败，回滚目录随后被无条件删除。
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn stale_rollback_and_previous_with_links_are_published_not_deleted() {
+        let (root, ud, bk) = fixture();
+        let outside = root.path().join("outside");
+        write(&outside, "private.png", "elsewhere");
+        for (dir, text) in [
+            (RESTORE_ROLLBACK_DIR, "rollback-matches"),
+            (RESTORE_PREVIOUS_DIR, "previous-matches"),
+        ] {
+            write(&ud.join(dir), "matches.json", text);
+            fs::create_dir_all(ud.join(dir).join("skins")).expect("mkdir");
+            dir_link(&outside, &ud.join(dir).join("skins").join("external"));
+        }
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        for text in ["rollback-matches", "previous-matches", "old-matches"] {
+            assert_eq!(package_with(&ud, "matches.json", text).len(), 1, "{text}");
+        }
+        assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
+        assert!(!ud.join(RESTORE_PREVIOUS_DIR).exists());
+        assert_eq!(read(&outside, "private.png").as_deref(), Some("elsewhere"));
+    }
+
+    /// NET-02：上一次的回滚目录落不成包时不删，改名成 `.restore-rollback-<ms>` 留底，换入照常进行；
+    /// 这次替换下来的原文件落包也失败，退回 `.restore-previous`。
+    #[test]
+    fn stale_rollback_is_set_aside_when_it_cannot_be_published() {
+        let (_root, ud, bk) = fixture();
+        write(
+            &ud.join(RESTORE_ROLLBACK_DIR),
+            "matches.json",
+            "rollback-matches",
+        );
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
+        // backups 被同名文件占住：落包必失败
+        fs::write(backups_dir(&ud), b"not a directory").expect("占位");
+        let RestoreOutcome::Applied { previous_dir, .. } =
+            apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        let aside: Vec<PathBuf> = fs::read_dir(&ud)
+            .expect("读目录")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(".restore-rollback-"))
+            })
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(
+            read(&aside[0], "matches.json").as_deref(),
+            Some("rollback-matches")
+        );
+        assert_eq!(previous_dir, ud.join(RESTORE_PREVIOUS_DIR));
+        assert_eq!(
+            read(&previous_dir, "matches.json").as_deref(),
+            Some("old-matches")
+        );
+    }
+
+    /// NET-08：已落包的回滚目录删不掉时留下待删标记、换入延期；下次启动只删不再落包，
+    /// 同一批原文件只有一份备份包（以前删除失败被吞，下次恢复再发布一份重复的包）。
+    #[cfg(windows)]
+    #[test]
+    fn undeletable_published_rollback_is_retried_without_a_duplicate_package() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_SHARE_READ: u32 = 1;
+        let (_root, ud, bk) = fixture();
+        let rollback = ud.join(RESTORE_ROLLBACK_DIR);
+        write(&rollback, "matches.json", "rollback-matches");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
+        // 只放行读：能复制进备份包，删不掉
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(rollback.join("matches.json"))
+            .expect("占住文件");
+        let RestoreOutcome::Deferred { attempts, .. } = apply_pending_restore(&ud).expect("延期")
+        else {
+            panic!("回滚目录腾不出来时应延期");
+        };
+        assert_eq!(attempts, 1);
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
+        assert!(published_tag(&rollback).is_file(), "留下待删标记");
+        assert_eq!(
+            package_with(&ud, "matches.json", "rollback-matches").len(),
+            1
+        );
+        drop(held);
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("重试"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        assert_eq!(
+            package_with(&ud, "matches.json", "rollback-matches").len(),
+            1,
+            "不再重复落包"
+        );
+        assert!(!published_tag(&rollback).exists());
+        assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
+    }
+
+    /// NET-08：只差删除的目录在没有待换入恢复的启动里也会被清掉。
+    #[test]
+    fn published_tag_is_cleaned_up_on_a_plain_start() {
+        let (_root, ud, _bk) = fixture();
+        let rollback = ud.join(RESTORE_ROLLBACK_DIR);
+        write(&rollback, "matches.json", "already-published");
+        fs::write(published_tag(&rollback), b"").expect("标记");
+        assert_eq!(
+            apply_pending_restore(&ud).expect("启动"),
+            RestoreOutcome::Nothing
+        );
+        assert!(!rollback.exists());
+        assert!(!published_tag(&rollback).exists());
+        assert!(
+            package_with(&ud, "matches.json", "already-published").is_empty(),
+            "已落过包的不再落包"
         );
     }
 

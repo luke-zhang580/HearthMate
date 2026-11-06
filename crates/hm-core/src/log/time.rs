@@ -134,9 +134,17 @@ impl LocalOffset {
     /// 该时刻所在**本地**自然日 00:00 的 epoch。
     ///
     /// 午夜偏移与输入时刻可能不同（夏令时切换日），按午夜的墙钟时间换回 epoch。
+    /// 午夜恰逢春跳（智利等西半球时区 00:00 直接跳到 01:00）时本地没有 00:00：
+    /// 当天从跳变那一刻开始，即按跳变前的偏移读到午夜的时刻。
     #[must_use]
     pub fn local_day_start_ms(&self, epoch_ms: i64) -> i64 {
-        self.from_wall(day_start_ms(self.to_wall(epoch_ms)))
+        let midnight = day_start_ms(self.to_wall(epoch_ms));
+        let start = self.from_wall(midnight);
+        if self.to_wall(start) < midnight {
+            midnight - self.offset_ms(start)
+        } else {
+            start
+        }
     }
 }
 
@@ -787,6 +795,38 @@ mod tests {
         assert_eq!(
             anchored_log_time_ms(23 * HOUR, fall + DAY_MS + 5 * HOUR, &ny),
             Some(fall + 28 * HOUR)
+        );
+    }
+
+    /// NET-05：西半球午夜春跳（智利 2026-09-06 00:00 直接跳到 01:00）当天本地没有 00:00，
+    /// 本地日从跳变那一刻开始，不是前一天 23:00；午夜回拨日照常按回拨后的偏移。
+    #[test]
+    fn midnight_spring_forward_day_starts_at_the_jump() {
+        const HOUR: i64 = 3_600_000;
+        let spring = civil_day_start_ms(2026, 9, 6);
+        let fall = civil_day_start_ms(2026, 4, 5);
+        let jump = spring + 4 * HOUR;
+        let back = fall + 3 * HOUR;
+        let santiago = LocalOffset::from_fn(move |ms| {
+            if (back..jump).contains(&ms) {
+                -240
+            } else {
+                -180
+            }
+        });
+        assert_eq!(santiago.local_day_start_ms(jump + 8 * HOUR), jump);
+        assert_eq!(santiago.local_day_start_ms(jump), jump);
+        assert_eq!(
+            santiago.local_day_start_ms(jump - 1),
+            spring - DAY_MS + 4 * HOUR
+        );
+        assert_eq!(
+            santiago.local_day_start_ms(back + 6 * HOUR),
+            fall + 4 * HOUR
+        );
+        assert_eq!(
+            santiago.local_day_start_ms(back - 1),
+            fall - DAY_MS + 3 * HOUR
         );
     }
 

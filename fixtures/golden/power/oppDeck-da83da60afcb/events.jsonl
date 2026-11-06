@@ -23,7 +23,7 @@
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"currentPlayerId":1,"turn":1,"type":"turn"}
 {"blockSeq":1,"entityId":30,"type":"actionCheckpoint"}
-{"cardId":"CS2_030","controller":2,"entityId":30,"premium":0,"type":"reveal","zone":"PLAY"}
 {"beingPlayed":true,"cardId":"CS2_030","cardType":"INVALID","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":30,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":0,"2":2},"hand":{"1":0,"2":0},"type":"counts"}
+{"cardId":"CS2_030","controller":2,"entityId":30,"premium":0,"type":"reveal","zone":"PLAY"}
 {"logTime":"10:00:00.0000000","type":"gameStart"}

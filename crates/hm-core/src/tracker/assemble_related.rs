@@ -42,6 +42,9 @@ impl Tracker {
             else {
                 continue;
             };
+            let Some(component) = table.components.get(&source.id) else {
+                continue;
+            };
             let rule = table.relation_override(&source.id);
             let static_half = rule.map_or(Some(2), |r| r.static_half);
             if static_half == Some((half + 1) as u8) {
@@ -73,10 +76,7 @@ impl Tracker {
                     parts.push(CardDynamicPartVM {
                         source: source.to_lite(),
                         half: (half + 1) as u8,
-                        label: [
-                            table.components[&source.id].en[half].clone(),
-                            table.components[&source.id].zh[half].clone(),
-                        ],
+                        label: [component.en[half].clone(), component.zh[half].clone()],
                         dynamic,
                     });
                 }
