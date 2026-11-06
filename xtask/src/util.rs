@@ -223,10 +223,8 @@ pub fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_space)
 }
 
-/// 正则片段：JS 的 `\s`。
-const JS_WS: &str = r"[\t\n\x{0B}\x{0C}\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
-/// 正则片段：JS 的 `\S`。
-const JS_NOT_WS: &str = r"[^\t\n\x{0B}\x{0C}\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
+/// 正则片段：JS 的 `\s` 字符集合（与 [`is_js_space`] 同一组字符），写成字符类内部的形态。
+pub const JS_WS_CLASS: &str = r"\t\n\x{0B}\x{0C}\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
 /// 正则片段：JS（不带 `s` 标志）的 `.`。
 pub const JS_DOT: &str = r"[^\n\r\x{2028}\x{2029}]";
 
@@ -235,8 +233,8 @@ pub const JS_DOT: &str = r"[^\n\r\x{2028}\x{2029}]";
 /// 只用于源码里写死的模式（模式写错在首次使用时 panic，消息带模式原文）。
 pub fn js_re(pattern: &str) -> Regex {
     let expanded = pattern
-        .replace("<nws>", JS_NOT_WS)
-        .replace("<ws>", JS_WS)
+        .replace("<nws>", &format!("[^{JS_WS_CLASS}]"))
+        .replace("<ws>", &format!("[{JS_WS_CLASS}]"))
         .replace("<dot>", JS_DOT);
     Regex::new(&expanded).unwrap_or_else(|err| panic!("xtask 内置正则无效 {pattern}：{err}"))
 }

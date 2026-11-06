@@ -10,7 +10,7 @@ use hm_data::cards::related::fetch_related_from_blizzard;
 use hm_data::net::http_client::{HttpClient, HttpError, HttpRequest};
 use hm_data::net::sources::DEFAULT_OFFICIAL_CARDS_API_BASE;
 
-use super::build_genpool::node;
+use crate::jscompat::node;
 
 #[derive(Debug)]
 struct SavedPages(PathBuf);

@@ -6509,6 +6509,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "regex",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

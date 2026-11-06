@@ -1348,7 +1348,7 @@ fn write_update(
     let date = opts
         .date
         .clone()
-        .unwrap_or_else(super::build_genpool::node::today_iso);
+        .unwrap_or_else(crate::jscompat::node::today_iso);
     let commit = opts.commit.clone().unwrap_or_else(|| head_commit(root));
     let (next, changes) = apply_update(budget, measured, &date, &commit);
     let bad = validate_budget(&next);

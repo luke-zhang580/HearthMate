@@ -17,9 +17,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 
-use super::build_genpool::json::{self, truthy, JsValue};
-use super::build_genpool::jsre::{self, js_trim, js_trim_end, split_crlf};
-use super::build_genpool::{node, sha256};
+use crate::jscompat::json::{self, truthy, JsValue};
+use crate::jscompat::jsre::{self, js_trim, js_trim_end, split_crlf};
+use crate::jscompat::node;
 
 /// 仓库根下的声明文件名（也是安装包资源目录里的文件名）。
 pub(crate) const THIRD_PARTY_NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
@@ -147,7 +147,7 @@ fn lock_hash(text: &str) -> String {
         ));
     }
     lines.sort_by(|a, b| node::js_cmp(a, b));
-    sha256::hex(lines.join("\n").as_bytes())
+    node::sha256_hex(lines.join("\n").as_bytes())
 }
 
 fn trim_start_js(s: &str) -> &str {
@@ -706,7 +706,7 @@ fn non_crate_notices(root: &Path) -> crate::Result<String> {
     let file = format!("Microsoft.Web.WebView2-{WEBVIEW2_SDK_VERSION}-LICENSE.txt");
     let license =
         node::read_text(&root.join("scripts").join("licenses").join(&file))?.replace("\r\n", "\n");
-    let digest = sha256::hex(license.as_bytes());
+    let digest = node::sha256_hex(license.as_bytes());
     if digest != WEBVIEW2_LICENSE_SHA256 {
         return Err(format!(
             "{file} 的 SHA-256 是 {digest}，不是 NuGet 包原文的 {WEBVIEW2_LICENSE_SHA256}\
@@ -962,12 +962,12 @@ Components not pulled in as crates / 非 crate 形式引入的组件
 
 #[cfg(test)]
 mod tests {
-    use super::super::build_genpool::json;
     use super::{
         cargo_about_version_problem, cfg_tokens, crate_entry, license_group_head, listed_crates,
         lock_hash, runtime_closure, target_cfg_matches, trim_source_header_licenses, Checks,
         CARGO_ABOUT_VERSION,
     };
+    use crate::jscompat::json;
 
     #[test]
     fn lock_hash_only_counts_external_packages() {

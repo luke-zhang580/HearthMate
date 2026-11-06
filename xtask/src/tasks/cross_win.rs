@@ -11,8 +11,8 @@
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
-use super::build_genpool::json::{self, JsValue};
-use super::build_genpool::node;
+use crate::jscompat::json::{self, JsValue};
+use crate::jscompat::node;
 
 const MSVC: &str = "x86_64-pc-windows-msvc";
 const GNU: &str = "x86_64-pc-windows-gnu";

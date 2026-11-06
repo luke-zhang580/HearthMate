@@ -27,7 +27,7 @@ use hm_data::cards::snapshot::{
     CardsSnapshot, CARDS_SNAPSHOT_VERSION,
 };
 
-use super::build_genpool::node;
+use crate::jscompat::node;
 
 mod mechanics;
 

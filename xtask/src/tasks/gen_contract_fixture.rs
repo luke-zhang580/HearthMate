@@ -26,8 +26,8 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::build_genpool::json::{self, js_str, obj, JsObject, JsValue};
-use super::build_genpool::node;
+use crate::jscompat::json::{self, js_str, obj, JsObject, JsValue};
+use crate::jscompat::node;
 
 /// Rust 契约源码（相对仓库根）：`AppSettings` / `CountersVM` 都定义在这里。
 const CONTRACT_SOURCE: &str = "crates/hm-contract/src/types.rs";
@@ -4400,12 +4400,12 @@ const STATE_TEMPLATE: &str = r##"{
 
 #[cfg(test)]
 mod tests {
-    use super::super::build_genpool::json::{self, stringify, JsValue};
-    use super::super::build_genpool::node;
     use super::{
         camel_case, contract_source, pixel_pos_keys, rust_struct_fields, saturated_counters_from,
         with_anchors, STATE_TEMPLATE,
     };
+    use crate::jscompat::json::{self, stringify, JsValue};
+    use crate::jscompat::node;
 
     #[test]
     fn template_round_trips_through_js_stringify() {

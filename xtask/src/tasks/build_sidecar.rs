@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::build_genpool::json::{self, js_str, obj, JsValue};
-use super::build_genpool::jsre::js_trim;
-use super::build_genpool::{node, sha256};
+use sha2::{Digest, Sha256};
+
+use crate::jscompat::json::{self, js_str, obj, JsValue};
+use crate::jscompat::jsre::js_trim;
+use crate::jscompat::node;
 
 fn fail(message: &str) -> ExitCode {
     eprintln!("[build-sidecar] {message}");
@@ -127,7 +129,7 @@ fn source_hash(crate_dir: &Path) -> crate::Result<String> {
         .map(|f| (f.to_string_lossy().into_owned(), f))
         .collect();
     keyed.sort_by(|a, b| node::js_cmp(&a.0, &b.0));
-    let mut hash = sha256::Sha256::new();
+    let mut hash = Sha256::new();
     for (_, file) in &keyed {
         let rel = file
             .strip_prefix(crate_dir)
@@ -139,7 +141,7 @@ fn source_hash(crate_dir: &Path) -> crate::Result<String> {
         hash.update(&fs::read(file)?);
         hash.update(b"\0");
     }
-    Ok(hash.finish_hex())
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 /// 产物所在的目标目录：直接问 cargo（工作区根的 target/，或 CARGO_TARGET_DIR）。
@@ -256,7 +258,7 @@ fn publish(
 ) -> crate::Result<Published> {
     fs::create_dir_all(out_dir)?;
     let bytes = fs::read(exe_path)?;
-    let binary_hash = sha256::hex(&bytes);
+    let binary_hash = node::sha256_hex(&bytes);
     let name = format!("HmReader.{}.exe", &binary_hash[..16]);
     // 产物名必须同时被打包 glob（HmReader.*.exe）与主进程 manifest 校验接受
     if !is_artifact_name(&name) {
@@ -266,7 +268,7 @@ fn publish(
     }
     let artifact = node::normalize(&out_dir.join(&name));
     if artifact.exists() {
-        if sha256::hex(&fs::read(&artifact)?) != binary_hash {
+        if node::sha256_hex(&fs::read(&artifact)?) != binary_hash {
             return Ok(Err(fail(&format!(
                 "sidecar artifact hash-prefix collision: {}",
                 artifact.display()
@@ -354,7 +356,8 @@ pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
     }
 
     // 构建配方指纹：源码 + 工具链 + 目标 + profile，任一变化都应重新发布（前缀保持 sidecar-rs-v1）
-    let build_hash = sha256::hex(format!("sidecar-rs-v1|{src}|{cargo}|{built}|release").as_bytes());
+    let build_hash =
+        node::sha256_hex(format!("sidecar-rs-v1|{src}|{cargo}|{built}|release").as_bytes());
     let (artifact, binary_hash) = match publish(&out_dir, &exe_path, &src, &build_hash)? {
         Ok(done) => done,
         Err(code) => return Ok(code),

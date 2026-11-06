@@ -15,8 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::build_genpool::json::{self, is_str, js_str, obj, truthy, JsValue, OrderedMap};
-use super::build_genpool::{clean_card_text, node, prettier};
+use super::build_genpool::clean_card_text;
+use crate::jscompat::json::{self, is_str, js_str, obj, truthy, JsValue, OrderedMap};
+use crate::jscompat::{node, prettier};
 
 const URL: &str = "https://api.hearthstonejson.com/v1/latest/enUS/cards.json";
 
@@ -227,8 +228,8 @@ fn dump_ids_with_cargo(root: &Path) -> crate::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::build_genpool::json::{self, stringify};
     use super::row;
+    use crate::jscompat::json::{self, stringify};
 
     #[test]
     fn row_keeps_js_key_order_and_drops_undefined() {

@@ -10,7 +10,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use serde_json::{json, Value};
 
-use super::build_genpool::{node, sha256};
+use crate::jscompat::node;
 
 fn attr(event: &BytesStart<'_>, key: &str) -> crate::Result<Option<String>> {
     for value in event.attributes() {
@@ -151,7 +151,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     doc["gameBuild"] = build.into();
     doc["verified"] = node::today_iso().into();
     doc["src"] = source.into();
-    doc["sourceSha256"] = sha256::hex(&bytes).into();
+    doc["sourceSha256"] = node::sha256_hex(&bytes).into();
     doc["components"] = serde_json::to_value(&cards)?;
     let out = node::arg(args, "--out")
         .map_or_else(|| root.join("data/rules/assemble.json"), PathBuf::from);

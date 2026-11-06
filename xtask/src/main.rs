@@ -5,6 +5,7 @@
 //! 这里是唯一实现。列表末尾几项（min-tests、mod-cycles 等）是去 npm 时新加的，本来就没有 JS 版。
 
 mod bundle_guard;
+mod jscompat;
 #[cfg(test)]
 mod locks;
 mod main_window;

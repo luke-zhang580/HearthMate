@@ -9,9 +9,9 @@
 use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR};
 use std::process::ExitCode;
 
-use super::build_genpool::json::{self, JsValue};
-use super::build_genpool::jsre::{js_trim, split_crlf};
-use super::build_genpool::{node, sha256};
+use crate::jscompat::json::{self, JsValue};
+use crate::jscompat::jsre::{js_trim, split_crlf};
+use crate::jscompat::node;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -237,7 +237,7 @@ fn check_manifest(root: &Path) -> crate::Result<u64> {
         }
         // 目标是目录时 JS 版 readFileSync 抛错退出，这里同样以错误返回
         let bytes = std::fs::read(target)?;
-        let sha = sha256::hex(&bytes);
+        let sha = node::sha256_hex(&bytes);
         let size_ok =
             matches!(entry.get("bytes"), Some(JsValue::Number(n)) if *n == bytes.len() as f64);
         if !size_ok || !json::is_str(entry.get("sha256"), &sha) {

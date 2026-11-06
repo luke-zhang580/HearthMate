@@ -12,7 +12,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use serde_json::{json, Value};
 
-use super::super::build_genpool::sha256;
+use crate::jscompat::node;
 
 const TAGS: &[&str] = &[
     "REWIND",
@@ -175,7 +175,7 @@ pub(super) fn write(
     let count = cards.len();
     let key = expected_build.to_string();
     let entry = json!({
-        "source": source, "cardDefsSha256": sha256::hex(xml.as_bytes()), "cards": cards,
+        "source": source, "cardDefsSha256": node::sha256_hex(xml.as_bytes()), "cards": cards,
     });
     if !force
         && doc["builds"]
