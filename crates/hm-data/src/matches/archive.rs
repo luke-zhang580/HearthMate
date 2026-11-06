@@ -13,8 +13,8 @@
 //!
 //! `total` 是全部归档局数（含战棋，界面「已归档 N 局」）；`months` 只算**非战棋**局
 //! （IR-H2-04③，与战绩汇总的 `months` 同口径：战棋「前四记 WON」不算胜），所以
-//! `months` 各桶 `total` 之和可以小于 `total`。旧口径（months 含战棋）的盘上索引由存储层按标记
-//! 重建一次（`store.rs` 的 `ARCHIVE_INDEX_MONTHS_FLAG`）。
+//! `months` 各桶 `total` 之和可以小于 `total`。盘上索引缺存储层的口径标记就重建一次
+//! （`store.rs` 的 `ARCHIVE_INDEX_ONLY_FLAG`）。
 //!
 //! **`size` 就是指纹**：归档是 append-only 的，字节数不变即内容不变，索引可直接复用，
 //! 不必为了一个「共几局」把整份 JSONL 重读一遍。`clearAll` 把归档截成 0 字节，
@@ -26,7 +26,6 @@
 //! | --- | --- |
 //! | `matches.json` | `matches.archive.jsonl` |
 //! | `matches.archive.jsonl` | `matches.archive.index.json` |
-//! | `matches.archive.jsonl` + ts | `matches.archive.pre-clear-<ts>.jsonl` |
 
 use std::fs;
 use std::io::Write;
@@ -66,30 +65,6 @@ pub fn match_archive_path(file: &Path) -> PathBuf {
 pub fn match_archive_index_path(archive_file: &Path) -> PathBuf {
     let text = archive_file.to_string_lossy();
     PathBuf::from(format!("{}.index.json", strip_ext_ci(&text, ".jsonl")))
-}
-
-/// 归档的清除前备份（TS `matchArchivePreClearPath`，规格 P2-19）。
-#[must_use]
-pub fn match_archive_pre_clear_path(archive_file: &Path, now_ms: i64) -> PathBuf {
-    let text = archive_file.to_string_lossy();
-    PathBuf::from(format!(
-        "{}.pre-clear-{now_ms}.jsonl",
-        strip_ext_ci(&text, ".jsonl")
-    ))
-}
-
-/// `pending-matches.json` → `pending-matches.pre-clear-<ts>.json`（TS `matchPendingPreClearPath`）。
-#[must_use]
-pub fn match_pending_pre_clear_path(pending_file: &Path, now_ms: i64) -> PathBuf {
-    let dir = crate::fs::atomic::parent_dir(pending_file);
-    let base = pending_file
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    dir.join(format!(
-        "{}.pre-clear-{now_ms}.json",
-        strip_ext_ci(&base, ".json")
-    ))
 }
 
 /// 归档按月聚合索引（TS `MatchArchiveIndex`，规格 D4）。
@@ -256,7 +231,7 @@ pub fn append_match_archive(
     records: &[MatchRecord],
 ) -> Result<ArchiveAppend, FsError> {
     if records.is_empty() {
-        let size = archive_size(file);
+        let size = archive_size(file).map_err(|e| FsError::io("stat", file, e))?;
         return Ok(ArchiveAppend {
             start_size: size,
             end_size: size,
@@ -427,10 +402,16 @@ pub fn parse_match_archive_bytes(bytes: &[u8]) -> Vec<MatchRecord> {
         .collect()
 }
 
-/// 归档文件的字节数；读不到（尚不存在）返回 0（TS `archiveSize`）。
-#[must_use]
-pub fn archive_size(file: &Path) -> u64 {
-    fs::metadata(file).map_or(0, |m| m.len())
+/// 归档文件的字节数（TS `archiveSize`）：不存在算 0。
+///
+/// # Errors
+/// stat 失败（权限 / 占用 / 路径非法）——那不是「没有归档」（TD-E-132）。
+pub fn archive_size(file: &Path) -> Result<u64, std::io::Error> {
+    match fs::metadata(file) {
+        Ok(meta) => Ok(meta.len()),
+        Err(error) if crate::fs::is_not_found_error(&error) => Ok(0),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
@@ -455,14 +436,6 @@ mod tests {
         assert_eq!(
             match_archive_index_path(Path::new("/u/matches.archive.jsonl")),
             Path::new("/u/matches.archive.index.json")
-        );
-        assert_eq!(
-            match_archive_pre_clear_path(Path::new("/u/matches.archive.jsonl"), 7),
-            Path::new("/u/matches.archive.pre-clear-7.jsonl")
-        );
-        assert_eq!(
-            match_pending_pre_clear_path(Path::new("/u/pending-matches.json"), 7),
-            Path::new("/u/pending-matches.pre-clear-7.json")
         );
     }
 

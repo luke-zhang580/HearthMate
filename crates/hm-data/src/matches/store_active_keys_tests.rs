@@ -2,8 +2,8 @@
 //!
 //! - ① 新旧算法对同一组记录逐条相等（表驱动）：无 `sourceKey` / 空 `sourceKey` 的旧记录、活动集与归档同键、
 //!   归档内同键多行、活动集内同键两条、同刻多条的 `ts:` 游标、空活动集 / 空归档；
-//! - ② 增量维护 = 全量重算（固定脚本 + 伪随机操作序列）：落库（最新 / 晚到插中间 / 旧记录）、滚动归档、
-//!   重放合并、旧记录被带 `sourceKey` 的新记录顶替并挪位、改笔记、补侧车分数、离线回填原型；
+//! - ② 增量维护 = 全量重算（固定脚本 + 伪随机操作序列）：落库（最新 / 晚到插中间 / 旧记录 / 旧记录那一局
+//!   带 `sourceKey` 另记一条）、滚动归档、重放合并、改笔记、补侧车分数、离线回填原型；
 //! - ③ 失效条件逐条：开档 / 重放、漏同步的写入点、只推代次、条数对不上、写失败、清除被拒 / 中途失败 / 成功；
 //! - ④ 旧记录路径：落库、改笔记、换筛选、分页、对阵矩阵、归档行查找之后都不再整份重建。
 //!
@@ -400,7 +400,7 @@ fn replay_of(record: &MatchRecord, n: usize) -> Value {
     v
 }
 
-/// 顶替第 `index` 条旧记录的新记录：同一局（±30 s、同结果同回合），带上 sourceKey。
+/// 第 `index` 条旧记录那一局带上 sourceKey 再来一次（±30 s、同结果同回合）：另记一条，不顶替旧记录。
 fn upgrade_of(record: &MatchRecord, n: usize, shift_ms: i64) -> Value {
     let mut v = serde_json::to_value(record).expect("序列化");
     v["sourceKey"] = json!(format!("up-{n}"));
@@ -453,19 +453,25 @@ fn active_key_memo_follows_every_write_site_without_rebuild() {
     store.append(&late).expect("晚到");
     assert_memo_matches_recompute(&store, "晚到插中间");
 
-    // 旧记录被带 sourceKey 的新记录顶替，时刻 +20 s 越过刚插进来的那条：下标后移、键从 legacy: 变 source:
+    // 旧记录那一局带 sourceKey 再来（+20 s，越过刚插进来的那条）：另记一条插在中间（随即滚掉一条），
+    // 旧记录原样留着
     let index = legacy_indices(&store)[0];
     let record = store.records[index].clone();
     assert!(store
         .append_unique(&upgrade_of(&record, 1, 20_000))
-        .expect("顶替"));
-    let moved_to = store
+        .expect("另记一条"));
+    let at = store
         .records
         .iter()
         .position(|r| r.source_key.as_deref() == Some("up-1"))
-        .expect("顶替后的记录");
-    assert_eq!(moved_to, index + 1, "时刻越过晚到的那条，挪后一位");
-    assert_memo_matches_recompute(&store, "旧记录顶替挪位");
+        .expect("新记录");
+    assert_eq!(
+        store.records[at - 1].source_key.as_deref(),
+        Some("late-1"),
+        "插在晚到的那条之后"
+    );
+    assert_eq!(store.records[at - 2], record, "旧记录原样留着");
+    assert_memo_matches_recompute(&store, "旧记录那一局另记一条");
 
     // 重放合并（同 sourceKey、指纹变）：整条换掉、下标不变
     let index = store
@@ -556,7 +562,7 @@ fn active_key_memo_equals_full_recompute_under_random_operations() {
                     let shift = [-20_000, 0, 20_000][rng.below(3)];
                     store
                         .append_unique(&upgrade_of(&record, n, shift))
-                        .expect("顶替");
+                        .expect("另记一条");
                 }
             }
             5 => {
@@ -601,7 +607,7 @@ fn active_key_memo_equals_full_recompute_under_random_operations() {
             .collect::<Vec<_>>();
         let expected = archive_index_from_iter(
             archived.iter().map(|slot| store.slot_record(*slot)),
-            archive_size(&store.archive_file),
+            archive_size(&store.archive_file).expect("stat"),
             store.tz,
         );
         assert_eq!(store.archive_index(), expected, "{label}：归档聚合");
@@ -682,14 +688,8 @@ fn active_key_memo_invalidation_conditions() {
     assert_memo_matches_recompute(&store, "清除被拒");
     assert_eq!(store.active_keys_builds, 5);
 
-    // 清除成功：随活动集一起清空，下次现建（空表）。时钟是定值，上面失败那次已留下同名的
-    // `.pre-clear-<ts>` 归档备份，这里按「已先写好备份包」走（不再另存那份）
-    store
-        .clear_all_with(ClearOptions {
-            packaged: true,
-            ..ClearOptions::default()
-        })
-        .expect("清除");
+    // 清除成功：随活动集一起清空，下次现建（空表）
+    store.clear_all().expect("清除");
     assert!(store.active_keys.is_none(), "清除成功：作废");
     assert!(store.scope(true).is_empty());
     assert_eq!(

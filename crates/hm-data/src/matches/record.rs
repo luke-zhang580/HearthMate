@@ -9,9 +9,9 @@
 //! | [`match_record_key`] | `source:<sourceKey>` 或 `legacy:<sha256(身份载荷)>` | WAL 的 note / sidecar / trim 行、归档去重 |
 //! | `matchUiRecordKey` | `source:<sourceKey>` 或 `ts:<ts>` | 渲染层行键（**不是**上面那个，两者不要合并） |
 //!
-//! `legacy:` 的 sha256 会写进 WAL 并被 TS 版读回，因此
-//! [`match_identity_payload`] 必须与 TS 的 `JSON.stringify([...])` **逐字节相同**：
-//! 字段顺序、`undefined → null`、整数不带小数点，一处都不能改。
+//! `legacy:` 的 sha256 已写进现有 WAL 的 note / sidecar / trim 行与 pending 的清除身份
+//! （`catchupClearedMatches`），因此 [`match_identity_payload`] 的字节一处都不能改（字段顺序、
+//! `undefined → null`、整数不带小数点），否则这些行对不上原记录。
 //!
 //! # 字符串截断口径
 //!
@@ -31,7 +31,6 @@
 //! | `matchIdentityPayload` | [`match_identity_payload`] |
 //! | `sameMatchFingerprint` | [`same_match_fingerprint`] |
 //! | `sameStableSourceMatch` | [`same_stable_source_match`] |
-//! | `likelySameLegacyMatch` | [`likely_same_legacy_match`] |
 //! | `collisionFamilyPrefix` / `collisionSourceKey` | [`collision_family_prefix`] / [`collision_source_key`] |
 //! | `stableStringify` / `recordsSnapshotHash` | [`stable_stringify`] / [`records_snapshot_hash`] |
 //! | `matchMonthKey` / `matchDurationBucket` | [`match_month_key`] / [`match_duration_bucket`] |
@@ -497,16 +496,19 @@ fn sanitize_bg_offer_picks(raw: Option<&Value>) -> Option<Vec<MatchBgOfferPick>>
     (!out.is_empty()).then_some(out)
 }
 
+/// `ts` 的上下界（JS `Date` 能表示的范围，±1e8 天）；超出的整条丢弃（TD-E-139）。
+const MATCH_TS_ABS_MAX: f64 = 8.64e15;
+
 /// 一条战绩的清洗（TS `sanitizeMatchRecord`）。返回 `None` = 该条整体丢弃。
 ///
-/// 硬性必填只有两项：有限数 `ts` 与 `result ∈ {WON, LOST, TIED}`。
+/// 硬性必填只有两项：`|ts| ≤ 8.64e15` 的有限数与 `result ∈ {WON, LOST, TIED}`。
 ///
 /// 本构建不认识的字段原样收进 `extra`（IR-C-04）：快照压缩 / WAL / 归档回写时照写，
 /// 新构建写的字段在旧构建下不再被剥掉。
 #[must_use]
 pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
     let v = raw.as_object()?;
-    let ts = finite_opt(v.get("ts"))? as i64;
+    let ts = finite_opt(v.get("ts")).filter(|n| n.abs() <= MATCH_TS_ABS_MAX)? as i64;
     // result 必须先是字符串（TS 的早退），再落到三个字面量之一
     let result = match v.get("result")?.as_str()? {
         r @ ("WON" | "LOST" | "TIED") => r.to_string(),
@@ -648,7 +650,7 @@ fn compatible<T: PartialEq>(left: Option<&T>, right: Option<&T>) -> bool {
 }
 
 /// 同一局判定的时刻容差（TS `sameStableSourceMatch` 的 30 s）。
-const SAME_MATCH_TS_TOLERANCE_MS: i64 = 30_000;
+const SAME_MATCH_TS_TOLERANCE_MS: u64 = 30_000;
 
 /// 两条记录的 `ts` 是否可视为同一局。
 ///
@@ -659,7 +661,7 @@ const SAME_MATCH_TS_TOLERANCE_MS: i64 = 30_000;
 /// 这些都曾让同一局走碰撞键多记一条；A1-01 ③ 原先只容忍 24 h 整数倍（±30 s），钳位与按当天折日接不住。
 /// 合并时时刻以先落库的那条为准（`merge_replay_into`）。
 fn same_match_ts(left: &MatchRecord, right: &MatchRecord) -> bool {
-    if (left.ts - right.ts).abs() <= SAME_MATCH_TS_TOLERANCE_MS {
+    if left.ts.abs_diff(right.ts) <= SAME_MATCH_TS_TOLERANCE_MS {
         return true;
     }
     matches!(
@@ -684,22 +686,6 @@ pub fn same_stable_source_match(left: &MatchRecord, right: &MatchRecord) -> bool
         && compatible(left.opp_class.as_ref(), right.opp_class.as_ref())
         && compatible(left.opp_name.as_ref(), right.opp_name.as_ref())
         && compatible(left.deck_code.as_ref(), right.deck_code.as_ref())
-}
-
-/// 无 sourceKey 的旧记录与新记录是否同一局（TS `likelySameLegacyMatch`）。
-#[must_use]
-pub fn likely_same_legacy_match(legacy: &MatchRecord, incoming: &MatchRecord) -> bool {
-    legacy.source_key.as_ref().is_none_or(String::is_empty)
-        && incoming.source_key.as_ref().is_some_and(|k| !k.is_empty())
-        && (legacy.ts - incoming.ts).abs() <= 30_000
-        && legacy.result == incoming.result
-        && legacy.turns == incoming.turns
-        && compatible(legacy.game_type.as_ref(), incoming.game_type.as_ref())
-        && compatible(legacy.format_type.as_ref(), incoming.format_type.as_ref())
-        && compatible(legacy.deck_code.as_ref(), incoming.deck_code.as_ref())
-        && compatible(legacy.opp_name.as_ref(), incoming.opp_name.as_ref())
-        && compatible(legacy.my_class.as_ref(), incoming.my_class.as_ref())
-        && compatible(legacy.opp_class.as_ref(), incoming.opp_class.as_ref())
 }
 
 /// 碰撞族前缀（TS `collisionFamilyPrefix`）：`collision:v2:<sha256(sourceKey)[0..16]>:`。
@@ -746,7 +732,7 @@ pub fn stable_stringify(value: &Value) -> String {
     }
 }
 
-/// v1 检查点的全量快照哈希（TS `recordsSnapshotHash`）。只在读到旧 WAL 时才付这个代价。
+/// WAL 检查点的全量快照哈希（TS `recordsSnapshotHash`）：每次压缩写一个，开档重放遇到检查点时算一次对照。
 #[must_use]
 pub fn records_snapshot_hash(records: &[MatchRecord]) -> String {
     let value = serde_json::to_value(records).unwrap_or(Value::Null);
@@ -1271,6 +1257,31 @@ mod tests {
                 star_scale: None,
             })
         );
+    }
+
+    /// TD-E-139：`ts` 只收 JS `Date` 能表示的 ±8.64e15 ms（含端点），超出的整条丢弃；时刻差不溢出。
+    #[test]
+    fn ts_outside_the_js_date_range_is_rejected_and_distances_never_overflow() {
+        for ts in [8.64e15, -8.64e15] {
+            assert!(
+                sanitize_match_record(&json!({ "ts": ts, "result": "WON" })).is_some(),
+                "{ts}"
+            );
+        }
+        for ts in [8.64e15 + 1.0, -8.64e15 - 1.0, 9.2e18, 1e300] {
+            assert!(
+                sanitize_match_record(&json!({ "ts": ts, "result": "WON" })).is_none(),
+                "{ts}"
+            );
+        }
+        let at = |ts: i64| MatchRecord {
+            ts,
+            source_key: None,
+            ..rec(0)
+        };
+        assert!(!same_match_ts(&at(i64::MAX), &at(i64::MIN)));
+        assert!(!same_stable_source_match(&at(i64::MIN), &at(i64::MAX)));
+        assert!(same_match_ts(&at(30_000), &at(0)));
     }
 
     /// IR2-C-01：`stars` 是 StarLevel（1 = 青铜 10 … 50 = 钻石 1），落库保留 1–50；旧口径夹到 0–10，

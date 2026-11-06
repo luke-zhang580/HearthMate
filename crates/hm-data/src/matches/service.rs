@@ -81,7 +81,6 @@ pub struct MatchService {
     matches_clear_epoch: AtomicU64,
     lost_matches: LostMatches,
     published: Mutex<Arc<MatchSnapshot>>,
-    file: PathBuf,
     user_data: PathBuf,
 }
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -117,7 +116,6 @@ impl MatchService {
             matches_clear_epoch: AtomicU64::new(0),
             lost_matches: LostMatches::default(),
             published: Mutex::new(Arc::new(MatchSnapshot::default())),
-            file: file.to_owned(),
             user_data: crate::fs::atomic::parent_dir(file).to_owned(),
         };
         service.publish(&lock(&service.store), true);
@@ -916,38 +914,31 @@ impl MatchService {
         // 存储层的错误保留类型（DATA-01）：闸门拒绝（RecoveryPending / AmbiguousWal / Unprotected）与写盘失败
         // 都进日志；原因随回包的 `detail` 返回（存储层已先清掉上一次清除的诊断）。
         let mut store_error = None;
-        let mut out = super::clear::run_clear_matches(
-            &self.file,
-            now,
-            Some(&undo),
-            || {
-                self.with_store(|m| {
-                    let result = m.clear_all_with(super::ClearOptions {
-                        packaged: true,
-                        catchup_cleared_through: Some(through),
-                        catchup_cleared_matches: Some(&boundary),
-                    });
-                    if result.is_ok() {
-                        lock(&self.spill).set_clear_boundary(through, boundary);
-                        self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
-                        {
-                            let mut queue = lock(&self.queue);
-                            queue.pending.clear();
-                            queue.failed.clear();
-                        }
-                        lock(&self.sidecar_enrich).clear();
-                        self.persist_queue();
+        let mut out = super::clear::run_clear_matches(&undo, || {
+            self.with_store(|m| {
+                let result = m.clear_all_with(super::ClearOptions {
+                    catchup_cleared_through: Some(through),
+                    catchup_cleared_matches: Some(&boundary),
+                });
+                if result.is_ok() {
+                    lock(&self.spill).set_clear_boundary(through, boundary);
+                    self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
+                    {
+                        let mut queue = lock(&self.queue);
+                        queue.pending.clear();
+                        queue.failed.clear();
                     }
-                    result
-                })
-                .map_err(|error| {
-                    let text = error.to_string();
-                    store_error = Some(error);
-                    text
-                })
-            },
-            || {},
-        );
+                    lock(&self.sidecar_enrich).clear();
+                    self.persist_queue();
+                }
+                result
+            })
+            .map_err(|error| {
+                let text = error.to_string();
+                store_error = Some(error);
+                text
+            })
+        });
         if out.ok {
             out.undo_backup = Some(undo);
         }
@@ -958,7 +949,6 @@ impl MatchService {
         let out = self.with_store(|m| {
             out.with_diagnostics(
                 &m.last_clear_steps,
-                &m.last_clear_backups,
                 m.last_clear_error.as_deref().or(fallback.as_deref()),
             )
         });

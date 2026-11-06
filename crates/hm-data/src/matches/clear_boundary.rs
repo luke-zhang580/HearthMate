@@ -70,20 +70,18 @@ impl ClearedIdentity {
     }
 
     fn matches(&self, incoming: &Self) -> bool {
-        let legacy = self.key.starts_with("legacy:");
-        if legacy && self.key == incoming.key {
-            return true;
+        // 没有来源键的身份只认同一个 `legacy:` 键：时刻相近、字段相容不足以把别的记录认作已清除。
+        if self.key.starts_with("legacy:") || incoming.key.starts_with("legacy:") {
+            return self.key == incoming.key;
         }
-        if incoming.key.starts_with("legacy:") {
-            return false;
-        }
-        // 同一完整来源键允许日志重新锚定日期；碰撞族 / legacy 升级仍须 ±30 秒。
+        // 同一完整来源键允许日志重新锚定日期；碰撞族仍须 ±30 秒。
         if self.key != incoming.key && self.ts.abs_diff(incoming.ts) > 30_000 {
             return false;
         }
         self.result == incoming.result
             && self.turns == incoming.turns
-            && self.fields[..if legacy { 6 } else { 7 }]
+            && self
+                .fields
                 .iter()
                 .zip(&incoming.fields)
                 .all(|(a, b)| match (a, b) {
@@ -140,15 +138,9 @@ impl CatchupClearBoundary {
             return true;
         }
         let incoming = ClearedIdentity::from_record(record);
-        let family = incoming.family();
         self.matches
-            .get(&family)
+            .get(&incoming.family())
             .is_some_and(|rows| rows.iter().any(|r| r.matches(&incoming)))
-            // legacy 升级最多检查 ±30 秒覆盖的三个桶，不扫描所有历史身份。
-            || (incoming.key.starts_with("source:") && (-1..=1).any(|offset| {
-                self.matches.get(&format!("legacy:{}", record.ts.div_euclid(30_000) + offset))
-                    .is_some_and(|rows| rows.iter().any(|r| r.matches(&incoming)))
-            }))
     }
 
     pub(crate) fn valid(&self) -> bool {

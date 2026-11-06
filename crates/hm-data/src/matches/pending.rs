@@ -571,7 +571,7 @@ pub fn partition_sidecar_enrichment(
     for item in queue {
         let fresh = item
             .enqueued_at
-            .is_some_and(|at| at <= now_ms && now_ms - at < max_age_ms);
+            .is_some_and(|at| at <= now_ms && now_ms.saturating_sub(at) < max_age_ms);
         if fresh {
             live.push(item.clone());
         } else {
@@ -590,7 +590,7 @@ pub fn should_enqueue_sidecar_enrichment(
     bg_rating: Option<i64>,
     rank: Option<&hm_core::types::RankMedal>,
 ) -> bool {
-    let age = now_ms - ended_at;
+    let age = now_ms.saturating_sub(ended_at);
     if !(0..SIDECAR_ENRICH_MAX_AGE_MS).contains(&age) {
         return false;
     }
@@ -684,7 +684,7 @@ pub fn rank_for_format(
 /// 会让错值逐次漂移。窗口与补录队列同口径。
 #[must_use]
 pub fn sidecar_enrich_allowed(ended_at: i64, now_ms: i64, catchup: bool) -> bool {
-    !catchup || (0..SIDECAR_ENRICH_MAX_AGE_MS).contains(&(now_ms - ended_at))
+    !catchup || (0..SIDECAR_ENRICH_MAX_AGE_MS).contains(&now_ms.saturating_sub(ended_at))
 }
 
 /// 按对局模式取内存帧里的战棋分（B3-11，HDT 口径 `IsBattlegroundsDuosMatch ? DuosRating : Rating`）。
@@ -1120,6 +1120,27 @@ mod tests {
             sidecar_enrich_kind_for(Some("GT_BATTLEGROUNDS_DUO"), None),
             Some(SidecarEnrichKind::Bgduo)
         );
+    }
+
+    /// TD-E-139：补录窗口的时刻差不溢出（宿主传进来的是 tracker 的原始时刻，没经过落库清洗）。
+    #[test]
+    fn enrich_windows_never_overflow_on_extreme_timestamps() {
+        let now = 1_700_000_000_000_i64;
+        for ts in [i64::MIN, i64::MAX] {
+            assert!(!sidecar_enrich_allowed(ts, now, true), "{ts}");
+            assert!(
+                !should_enqueue_sidecar_enrichment(ts, now, SidecarEnrichKind::Bg, None, None),
+                "{ts}"
+            );
+        }
+        let queue = vec![PendingSidecarEnrichment {
+            key: "k".to_string(),
+            kind: SidecarEnrichKind::Bg,
+            format_type: None,
+            enqueued_at: Some(i64::MIN),
+        }];
+        let (live, expired) = partition_sidecar_enrichment(&queue, now, SIDECAR_ENRICH_MAX_AGE_MS);
+        assert!(live.is_empty() && expired.len() == 1);
     }
 
     /// 追赶重放只对补录窗口内的对局叠当前帧；实时局一律叠。

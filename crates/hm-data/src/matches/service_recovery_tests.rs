@@ -492,8 +492,10 @@ fn clear_identity_covers_archive_pending_parked_and_source_collisions() {
     );
 }
 
+/// CR-08（C-Q6 甲）：清除过的无 `sourceKey` 旧记录按 `legacy:` 键精确比对——同一份旧记录重放仍被挡住；
+/// 带 `sourceKey` 的同一局不再按 ±30 s「同局升级」认作已清除，照常落库。清除身份不留明细原文。
 #[test]
-fn clear_identity_upgrades_legacy_replay_without_erasing_distinct_matches() {
+fn clear_identity_matches_keyless_records_by_exact_key_only() {
     let dir = tempfile::tempdir().expect("临时目录");
     let service = open(dir.path());
     let mut old = record("", "GT_ARENA", None, 50_000);
@@ -511,28 +513,14 @@ fn clear_identity_upgrades_legacy_replay_without_erasing_distinct_matches() {
         );
     }
     let reopened = open(dir.path());
-    assert!(!reopened.on_match(&old, true).appended);
-    let mut upgraded = old;
-    upgraded["sourceKey"] = json!("restored-source");
-    upgraded["ts"] = json!(51_000);
-    upgraded["myPlayed"] = json!([]);
+    assert!(!reopened.on_match(&old, true).appended, "同一份旧记录");
+    let mut sourced = old;
+    sourced["sourceKey"] = json!("restored-source");
+    sourced["ts"] = json!(51_000);
     assert!(
-        !reopened.on_match(&upgraded, true).appended,
-        "legacy 升级来源时沿用兼容判定"
+        reopened.on_match(&sourced, true).appended,
+        "带 sourceKey 的同一局不再算已清除"
     );
-    upgraded["ts"] = json!(80_000);
-    assert!(
-        !reopened.on_match(&upgraded, true).appended,
-        "跨时间桶的 30 秒边界仍匹配"
-    );
-    upgraded["ts"] = json!(80_001);
-    assert!(
-        reopened.on_match(&upgraded, true).appended,
-        "超出 legacy 容差不能误删新局"
-    );
-    upgraded["ts"] = json!(51_000);
-    upgraded["oppName"] = json!("不同对手");
-    assert!(reopened.on_match(&upgraded, true).appended);
 }
 
 #[test]
