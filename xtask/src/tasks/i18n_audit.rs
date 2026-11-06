@@ -51,13 +51,6 @@ const fn fam(prefix: &'static str, sources: &'static [&'static str]) -> Family {
 
 const FAMILIES: &[Family] = &[
     fam("arena.synergy.", &["crates/hm-ui/src/pages/arena.rs"]),
-    Family {
-        domain: Some(bg_pool_remaining_doubt_domain),
-        ..fam(
-            "bg.poolRemainingDoubt.",
-            &["crates/hm-ui/src/overlay/bg/pool.rs"],
-        )
-    },
     fam("class.", &["crates/hm-ui/src/pages/builder.rs"]),
     fam(
         "counter.",
@@ -185,11 +178,6 @@ fn skin_issue_domain(root: &Path) -> crate::Result<Vec<String>> {
 /// `tracked_mechanics!` 调用处同一张表，这里读那张表的 rename 值）
 fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/types.rs", "TrackedMechanic")
-}
-
-/// bg.poolRemainingDoubt.<v>：hm-contract 里 `enum BgPoolRemainingDoubt` 的 serde rename 值域。
-fn bg_pool_remaining_doubt_domain(root: &Path) -> crate::Result<Vec<String>> {
-    serde_enum_renames(root, "crates/hm-contract/src/bg.rs", "BgPoolRemainingDoubt")
 }
 
 /// 整份文件都算测试代码的路径（相对仓库根，`/` 分隔）。
@@ -1096,7 +1084,6 @@ mod tests {
         let markers = marker_domain(&root).unwrap();
         assert_eq!(markers.len(), 69);
         assert_eq!(markers.first().map(String::as_str), Some("TAUNT"));
-        assert_eq!(bg_pool_remaining_doubt_domain(&root).unwrap(), ["duo"]);
     }
 
     /// 复数变体按基键算（值域对拍里用）；原与 TS 动态前缀用例同一条，r15 起 TS 扫描删除后单列。

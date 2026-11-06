@@ -646,7 +646,6 @@ fn literal_enums_roundtrip_every_value() {
             "discarded",
         ],
     );
-    check(&[BgPoolRemainingDoubt::Duo], &["duo"]);
     check(&[CoinPlay::Coin, CoinPlay::Play], &["coin", "play"]);
     check(
         &[UnsupportedMode::Mercenaries, UnsupportedMode::Duos],

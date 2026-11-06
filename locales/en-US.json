@@ -1125,7 +1125,6 @@
   "overlay.titanAbilities": "Abilities {n}/{max}",
   "overlay.bgPoolLeft": "{k} total · {seen} yours",
   "overlay.bgPoolBasis": "Total = copies of each minion at this tier; Yours = what you currently hold (board + hand; a golden counts as 3).",
-  "bg.poolRemainingDoubt.duo": "Duos uses the same copies per tier as solo; “left” only subtracts your own copies — other players’ (including your teammate’s) are not visible",
   "overlay.gift": "Gift",
   "pool.CONCOCTIONS": "Mix",
   "pool.DARK_GIFTS": "Gift",

@@ -169,15 +169,12 @@ contract! {
 }
 
 contract! {
-    /// 官方榜命中的对手 MMR（`BgVM.oppMmr`）。
+    /// 官方榜命中的对手 MMR（`BgVM.oppMmr`）：只收昵称在榜单与本局都唯一的对手。
     pub struct BgOppMmrVM {
         pub name: String,
         pub rating: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub rank: Option<i64>,
-        /// B9：只按 `#` 前昵称匹配上，UI 必须标「疑似」
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub approx: Option<bool>,
     }
 }
 
@@ -274,7 +271,7 @@ contract! {
         /// B1：**我方当前占用**的份数（金卡算 3），不是「本局见过的份数」
         #[serde(skip_serializing_if = "Option::is_none")]
         pub seen: Option<i64>,
-        /// 份数表未知（表外等级）或口径不可信（见 remainingDoubt）时缺省
+        /// 份数表未知（表外等级）时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub remaining: Option<i64>,
     }
@@ -288,21 +285,10 @@ contract! {
     }
 }
 
-/// `BgPoolVM.remainingDoubt`：「余 n」口径不可信的原因。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgPoolRemainingDoubt {
-    /// 保留值（R2）：旧口径认为 Duos 份数表不同；D-16 核对后两者相同，当前不再产生
-    #[serde(rename = "duo")]
-    Duo,
-}
-
 contract! {
     /// 战棋随从池浏览器；非战棋对局为 null。
     pub struct BgPoolVM {
         pub tiers: Vec<BgPoolTierVM>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub remaining_doubt: Option<BgPoolRemainingDoubt>,
     }
 }
 

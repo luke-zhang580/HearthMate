@@ -2973,7 +2973,7 @@ mod tests {
         );
     }
 
-    /// 按可用部落过滤 + Duo 的「余 n」不可信标记。
+    /// 按可用部落过滤；Duo 的「余 n」照常给出。
     #[test]
     fn pool_vm_filters_races_and_flags_duo_doubt() {
         let db = fake_db()
@@ -2984,7 +2984,6 @@ mod tests {
         // 部落未知 → 不过滤
         let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("战棋局必有池");
         assert_eq!(vm.tiers[0].minions.len(), 3);
-        assert_eq!(vm.remaining_doubt, None);
         assert_eq!(vm.tiers[0].minions[0].remaining, Some(15), "T1 共 15 份");
 
         h.ops
@@ -3007,7 +3006,6 @@ mod tests {
         // D-16：Duo 份数表与单人相同，「余 n」照常给出
         let mut duo = Harness::new("GT_BATTLEGROUNDS_DUO");
         let vm = duo.ops.bg_pool_vm(&duo.cs.ctx(&db)).expect("池");
-        assert_eq!(vm.remaining_doubt, None);
         assert_eq!(vm.tiers[0].minions[0].remaining, Some(15));
     }
 

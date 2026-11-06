@@ -29,7 +29,7 @@ use crate::types::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
 /// 1→15、2→15、3→13、4→11、5→9、6→7、7→5。
 /// `@firestone-hs/reference-data` 与 `simulate-bgs-battle` 均未收录每等级份数常量，
 /// 无法交叉核对；本表为单一来源，改版后需重新核对。
-/// 单人与 Duo 同表（wiki.gg 2026-09 核对，Q8 / D-16 结案）。
+/// 单人与 Duo 同表（wiki.gg 2026-09 核对，ROADMAP §4 Q8 / D-16 结案）。
 pub const BG_POOL_COPIES_BY_TIER: [(i64, i64); 7] =
     [(1, 15), (2, 15), (3, 13), (4, 11), (5, 9), (6, 7), (7, 5)];
 
@@ -203,11 +203,7 @@ pub fn build_bg_pool_vm(
         }
         tiers.push(BgPoolTierVM { tier, minions });
     }
-    let vm = BgPoolVM {
-        tiers,
-        // Duo 与单人同一份份数表、同一个上界口径（只扣我方占用），「余 n」没有存疑的情形
-        remaining_doubt: None,
-    };
+    let vm = BgPoolVM { tiers };
     *cache = Some(BgPoolCache {
         by_tier: Arc::clone(by_tier),
         seen_rev,
@@ -291,7 +287,7 @@ mod tests {
         assert_ne!(cache.as_ref().map(BgPoolCache::id), before);
     }
 
-    /// Duo 与单人同一份份数表：Duo 局的「余 n」照常给出、不打存疑标记。
+    /// Duo 与单人同一份份数表：Duo 局的「余 n」照常给出。
     #[test]
     fn duo_pool_keeps_remaining_counts() {
         let minion = BgCard {
@@ -302,7 +298,6 @@ mod tests {
         };
         let by_tier: BgMinionPool = Arc::new([(3, vec![minion])].into_iter().collect());
         let vm = build_bg_pool_vm(&BgSession::default(), &by_tier, 0, true, &mut None);
-        assert_eq!(vm.remaining_doubt, None);
         assert_eq!(vm.tiers[0].minions[0].remaining, Some(13));
     }
 

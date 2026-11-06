@@ -829,10 +829,6 @@ body[data-phase='nodeck'] #deck-counters {
   font-weight: 600;
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
-.bg-unsupported-why {
-  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
-  color: var(--hm-unknown);
-}
 .bg-combat-cols .row {
   --row-h: 26px;
 }

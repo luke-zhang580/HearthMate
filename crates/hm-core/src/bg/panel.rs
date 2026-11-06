@@ -956,7 +956,6 @@ fn offer_vm(offer: Option<&BgOfferVM>, s: &BgPanelSettings) -> Option<BgOfferPan
             label: offer_label(c, dark_gift),
             cloud: offer_cloud_text(offer_cloud_view(c, s.cloud_on).as_ref()),
             mine: offer_mine_text(offer_mine_view(c).as_ref()),
-            mine_low: false,
         })
         .collect();
     Some(BgOfferPanelVM {

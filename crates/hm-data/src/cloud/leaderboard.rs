@@ -5,14 +5,14 @@
 //! `accountid` 是 BattleTag 的昵称部分，**不含** `#discriminator`；每页 25 行，无分页元数据。
 //!
 //! Power.log 里的玩家名是完整 BattleTag（`Foo#1234`），因此匹配按 `#` 前昵称归一（B-03）；
-//! 代价（跨区重名）必须上屏：只按昵称匹配上的结果标为 `approx`（UI 显示「疑似」，B9）。
+//! 代价：昵称跨区 / 同区都可能重名，重名时认不出是谁，不给分数（[`lookup_opp_mmr`]）。
 
 use crate::net::http_client::{HttpClient, HttpRequest};
 // 纯逻辑（解析 / 归一 / 索引 / 批量查分）单源在 `hm_core::bg::leaderboard`；本模块只负责出网。
 pub use hm_core::bg::leaderboard::{
     bg_leaderboard_url, bg_leaderboard_url_for, leaderboard_name_key, lookup_opp_mmr,
-    merge_bg_leaderboard_rows, parse_bg_leaderboard_rows, BgLeaderboardMatch,
-    BgLeaderboardMatchKind, BgLeaderboardRow, LeaderboardIndex,
+    merge_bg_leaderboard_rows, parse_bg_leaderboard_rows, BgLeaderboardMatch, BgLeaderboardRow,
+    LeaderboardIndex,
 };
 use std::time::Duration;
 

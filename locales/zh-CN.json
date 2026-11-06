@@ -1125,7 +1125,6 @@
   "overlay.titanAbilities": "技能 {n}/{max}",
   "overlay.bgPoolLeft": "共{k} · 我方{seen}",
   "overlay.bgPoolBasis": "共 k = 该等级每张随从的总份数；我方 m = 我方当前占用（场上 + 手牌，金卡算 3 份）。",
-  "bg.poolRemainingDoubt.duo": "双人模式份数表与单人相同；「余 n」只扣掉我方的占用，其他玩家（含队友）的消耗看不到",
   "overlay.gift": "礼品",
   "pool.CONCOCTIONS": "药剂",
   "pool.DARK_GIFTS": "礼品",

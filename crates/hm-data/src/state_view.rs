@@ -207,8 +207,8 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
 
 /// WP-4C（F1-07）：给饰品 / 黑暗赠礼候选叠统计（纯查表）。
 ///
-/// - 云端只有饰品（Firestone 没有公开的黑暗赠礼统计）；查不到就不写，界面写「无云端数据」；
-/// - 本机统计出现过就写出现 / 选取次数（0 次选取也写，界面据此如实标「样本不足」）。
+/// - 云端只有饰品（Firestone 没有公开的黑暗赠礼统计）；查不到就不写，界面那一栏为空；
+/// - 本机统计出现过就写出现 / 选取次数（0 次选取也写，界面照常给选取率与次数）。
 fn attach_bg_offer_stats(
     offer: &mut hm_core::types::BgOfferVM,
     cloud: &indexmap::IndexMap<String, crate::cloud::bg_trinkets::BgTrinketCloudStat>,

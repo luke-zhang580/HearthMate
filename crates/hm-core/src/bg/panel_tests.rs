@@ -139,7 +139,6 @@ fn pins_pool() -> BgPoolVM {
                 pool_minion("BG_MECH", "MECHANICAL"),
             ],
         }],
-        remaining_doubt: None,
     }
 }
 
@@ -302,7 +301,6 @@ fn pool_race_index_and_pinned_group_order() {
                 minions: vec![pool_minion("BG_B", "BEAST")],
             },
         ],
-        remaining_doubt: None,
     };
     // 商店 VM 不带种族：金卡按根 id 从池里查到 MURLOC；池里没有的只看随从本身
     let bg = BgVM {
@@ -610,7 +608,7 @@ fn offer_bg(kind: BgOfferKind, candidates: Vec<BgOfferCandidateVM>) -> BgVM {
 }
 
 /// bgOfferDom「F1-07：饰品候选同时列 Firestone 与本机统计」：没有数值的那一栏为空（线上是空 `UiText`），本机选得少也照常
-/// 给选取率与次数，不挂 `.low`。
+/// 给选取率与次数。
 #[test]
 fn trinket_offer_rows_render_cloud_and_mine() {
     let bg = offer_bg(
@@ -672,7 +670,6 @@ fn trinket_offer_rows_render_cloud_and_mine() {
         serde_json::to_value(&offer.rows[2].mine).expect("序列化"),
         json!({})
     );
-    assert!(offer.rows.iter().all(|r| !r.mine_low));
 }
 
 /// bgOfferDom「F1-07：云统计关闭时云端一栏为空，标题提示换成只看本机」。
@@ -1453,7 +1450,6 @@ fn pool_race_chips_list_this_game_only() {
                 .map(|(i, r)| pool_minion(&format!("BG_{r}_{i}"), r))
                 .collect(),
         }],
-        remaining_doubt: None,
     };
     let chips = pool_vm(&pool(&["MURLOC"][..]), &BgPins::default()).races;
     assert_eq!(

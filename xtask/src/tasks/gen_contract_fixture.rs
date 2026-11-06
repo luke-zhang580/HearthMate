@@ -379,6 +379,7 @@ const STATE_TEMPLATE: &str = r##"{
     "twitchSecretIssue": "electron-ciphertext",
     "obsRemoteBlocked": true,
     "httpOverlayReady": true,
+    "httpOverlayError": "HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use",
     "httpOverlayTokenReset": false,
     "cloudStatsUpdatedAt": 1758268800000,
     "cloudStatsFetchedAt": 1758268800100,
@@ -2078,8 +2079,7 @@ const STATE_TEMPLATE: &str = r##"{
       {
         "name": "Foo",
         "rating": 9000,
-        "rank": 12,
-        "approx": true
+        "rank": 12
       }
     ],
     "heroPicks": [
@@ -2127,8 +2127,7 @@ const STATE_TEMPLATE: &str = r##"{
           }
         ]
       }
-    ],
-    "remainingDoubt": "duo"
+    ]
   },
   "metaStats": {
     "CS2_029": {
@@ -4058,8 +4057,7 @@ const STATE_TEMPLATE: &str = r##"{
             "sep": " · ",
             "format": "clock",
             "num": 1.5
-          },
-          "mineLow": true
+          }
         }
       ]
     },

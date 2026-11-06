@@ -34,20 +34,10 @@ pub struct BgLeaderboardRow {
     pub rank: Option<i64>,
 }
 
-/// 匹配确定性（B9）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BgLeaderboardMatchKind {
-    /// 榜单行名与 Power.log 的完整 BattleTag（含 `#discriminator`）逐字符相同
-    Exact,
-    /// 只按 `#` 前的昵称匹配上。实测公开榜的 `accountid` 本就不带 `#`，现实中几乎全是它
-    Approx,
-}
-
 /// 一次命中。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BgLeaderboardMatch {
     pub row: BgLeaderboardRow,
-    pub kind: BgLeaderboardMatchKind,
     /// 同一归一昵称在榜单里的行数；>1 说明重名（跨区或同区）
     pub dupes: usize,
 }
@@ -169,15 +159,8 @@ impl LeaderboardIndex {
             return None;
         }
         let (row, dupes) = self.entries.get(&want)?;
-        let full = raw_name.trim().to_lowercase();
-        let exact = *dupes == 1 && full.contains('#') && row.name.trim().to_lowercase() == full;
         Some(BgLeaderboardMatch {
             row: row.clone(),
-            kind: if exact {
-                BgLeaderboardMatchKind::Exact
-            } else {
-                BgLeaderboardMatchKind::Approx
-            },
             dupes: *dupes,
         })
     }
@@ -213,7 +196,6 @@ pub fn lookup_opp_mmr(rows: &[BgLeaderboardRow], names: &[Option<String>]) -> Ve
             name: hit.row.name,
             rating: hit.row.rating,
             rank: hit.row.rank,
-            approx: None,
         })
         .collect()
 }
@@ -271,31 +253,6 @@ mod tests {
         assert_eq!(leaderboard_name_key(""), "");
     }
 
-    /// B9：完整 BattleTag 逐字符相同且不重名才算 exact，其余都是只按昵称命中。
-    #[test]
-    fn exact_requires_full_battletag_and_no_dupes() {
-        let index = LeaderboardIndex::build(&rows());
-        let hit = index.match_name("Alpha#1234").expect("命中");
-        assert_eq!(hit.dupes, 2, "alpha / Alpha 归一后重名");
-        assert_eq!(hit.kind, BgLeaderboardMatchKind::Approx);
-
-        let single = vec![BgLeaderboardRow {
-            name: "Gamma#9".into(),
-            rating: 9000,
-            rank: Some(4),
-        }];
-        let index = LeaderboardIndex::build(&single);
-        assert_eq!(
-            index.match_name("Gamma#9").expect("命中").kind,
-            BgLeaderboardMatchKind::Exact
-        );
-        // 不带 # 的查询即便逐字符相同也只算按昵称命中
-        assert_eq!(
-            index.match_name("Gamma").expect("命中").kind,
-            BgLeaderboardMatchKind::Approx
-        );
-    }
-
     /// 自 hm-data 侧重复实现并入（TD-01）：单次响应最多留 200 行；同名取榜单顺序第一条。
     #[test]
     fn parse_caps_each_response_at_two_hundred_rows() {
@@ -313,6 +270,7 @@ mod tests {
         let index = LeaderboardIndex::build(&rows());
         let hit = index.match_name("alpha").expect("命中");
         assert_eq!(hit.row.rating, 16000, "同名取榜单顺序第一条");
+        assert_eq!(hit.dupes, 2, "alpha / Alpha 归一后重名");
         assert!(index.match_name("Nobody").is_none());
         assert!(index.match_name("").is_none());
     }
@@ -329,7 +287,7 @@ mod tests {
         list.iter().map(|n| Some((*n).to_string())).collect()
     }
 
-    /// 昵称两头都唯一才给分数，也不标 `approx`：榜单重名（alpha / Alpha）不给；本局两名玩家同昵称不给；
+    /// 昵称两头都唯一才给分数：榜单重名（alpha / Alpha）不给；本局两名玩家同昵称不给；
     /// 同一个完整名重复出现算同一人。
     #[test]
     fn lookup_gives_scores_only_for_unique_nicknames() {
@@ -343,7 +301,6 @@ mod tests {
         assert_eq!(out.len(), 1, "alpha 在榜单里有两行，认不出是谁");
         assert_eq!(out[0].name, "Beta");
         assert_eq!(out[0].rating, 15500);
-        assert_eq!(out[0].approx, None);
 
         let board = vec![row("Gamma", 9000), row("Delta", 8000)];
         let out = lookup_opp_mmr(&board, &names(&["Gamma#1", "gamma#2", "Delta#7"]));

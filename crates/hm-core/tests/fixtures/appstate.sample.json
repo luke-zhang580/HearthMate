@@ -2517,8 +2517,7 @@
       {
         "name": "Foo",
         "rating": 9000,
-        "rank": 12,
-        "approx": true
+        "rank": 12
       }
     ],
     "heroPicks": [
@@ -2566,8 +2565,7 @@
           }
         ]
       }
-    ],
-    "remainingDoubt": "duo"
+    ]
   },
   "metaStats": {
     "CS2_029": {
@@ -4497,8 +4495,7 @@
             "sep": " · ",
             "format": "clock",
             "num": 1.5
-          },
-          "mineLow": true
+          }
         }
       ]
     },

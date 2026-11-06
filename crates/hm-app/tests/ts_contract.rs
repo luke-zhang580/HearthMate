@@ -227,7 +227,6 @@ fn modules() -> Vec<Module> {
                 BgVM,
                 BgPoolMinionVM,
                 BgPoolTierVM,
-                BgPoolRemainingDoubt,
                 BgPoolVM,
                 // WASM 批 5（w5-host-bg，O-05）：战棋面板 AppState.bgPanel 与 bg-pin 的入参 / 回包（类型在 hm-contract::bg_panel）
                 BgPinKind,

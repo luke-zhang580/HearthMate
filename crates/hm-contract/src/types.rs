@@ -49,8 +49,8 @@ use serde::{Deserialize, Serialize};
 pub use crate::bg::{
     BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroPickVM, BgHeroVM,
     BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind, BgOfferVM, BgOppMmrVM, BgPoolMinionVM,
-    BgPoolRemainingDoubt, BgPoolTierVM, BgPoolVM, BgTierUpVM, MatchBgCombat, MatchBgCombatMinion,
-    MatchBgOfferPick, SessionBgBucket,
+    BgPoolTierVM, BgPoolVM, BgTierUpVM, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick,
+    SessionBgBucket,
 };
 pub use crate::counters::{
     default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,

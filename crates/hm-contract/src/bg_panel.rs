@@ -2,7 +2,7 @@
 //! `bg-pin` 的入参 / 回包。
 //!
 //! 此前战棋面板「环境行出不出、商店哪几张补三连 / 命中置顶、英雄血量与云端场均怎么写、对手那一列取谁的盘面、随从池
-//! 种族 chips 怎么排、今日战棋看哪个桶、名次分布怎么摘要、饰品 / 黑暗赠礼候选够不够样本（本机 3 次 / 云端 100 样本）」
+//! 种族 chips 怎么排、今日战棋看哪个桶、名次分布怎么摘要、饰品 / 黑暗赠礼候选的云端与本机两栏怎么写」
 //! 全在渲染层（`src/renderer/src/overlayBg.ts` + `overlayBg/*.ts`、`src/shared/overlay/bg.ts`、`src/shared/bgTribes.ts`），
 //! 本局置顶还存在渲染层的模块内存里（全屏层与独立战棋窗各一份）。批 5 起由宿主（`hm_core::bg::panel`）按同一口径判定、
 //! 随帧下发 [`BgPanelVM`]（只发悬浮层类窗口）；本局置顶挪进宿主（战棋会话），读写经类型化命令 `bg-pin`
@@ -252,8 +252,6 @@ bg_panel_contract! {
         pub cloud: UiText,
         /// 本机一栏（`本机 · 场均 · 选取率 · 次数`）；没出现过也没选过时为空
         pub mine: UiText,
-        /// 宿主恒给 false（样本少不再标记，ROADMAP D18 R4）
-        pub mine_low: bool,
     }
 }
 

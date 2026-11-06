@@ -13,7 +13,7 @@
 use hm_contract::bg_panel::{
     bg_pool_effective_race, bg_pool_race_matches, BgPoolPanelVM, BgPoolPinnedVM, BgRaceChipVM,
 };
-use hm_contract::types::{BgPoolRemainingDoubt, BgPoolVM};
+use hm_contract::types::BgPoolVM;
 use leptos::prelude::*;
 
 use super::{opt, pins, pressed, tiles, toggle_head, ui, BgView};
@@ -94,13 +94,6 @@ const fn chip_class(active: bool, pinned: bool) -> &'static str {
     }
 }
 
-/// 「余 n」不可信的原因（TS `bg.poolRemainingDoubt.${remainingDoubt}`）。
-const fn doubt_key(d: BgPoolRemainingDoubt) -> &'static str {
-    match d {
-        BgPoolRemainingDoubt::Duo => "bg.poolRemainingDoubt.duo",
-    }
-}
-
 fn pool_block(ctx: OverlayCtx, st: BgView) -> impl IntoView {
     let tr = ctx.tr;
     let races = pool_memo(ctx, |p| p.races.clone());
@@ -132,7 +125,7 @@ fn pool_block(ctx: OverlayCtx, st: BgView) -> impl IntoView {
     }
 }
 
-/// 展开后的区块：口径说明 → 种族 chips → 置顶操作条 → 「已置顶」分组 → 等级手风琴。
+/// 展开后的区块：种族 chips → 置顶操作条 → 「已置顶」分组 → 等级手风琴。
 fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> impl IntoView {
     let tr = ctx.tr;
     let effective = Memo::new(move |_| {
@@ -140,11 +133,6 @@ fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> imp
             st.race
                 .with(|sel| bg_pool_effective_race(sel.as_deref(), r).map(str::to_owned))
         })
-    });
-    let doubt = Memo::new(move |_| {
-        ctx.frame
-            .bg_pool
-            .with(|p| p.as_ref().and_then(|p| p.remaining_doubt))
     });
     let pinned = pool_memo(ctx, |p| p.pinned.clone());
     let tiers = Memo::new(move |_| {
@@ -157,8 +145,6 @@ fn pool_body(ctx: OverlayCtx, st: BgView, races: Memo<Vec<BgRaceChipVM>>) -> imp
         })
     });
     view! {
-        // B1：口径不可信时数字会被隐藏，说明原因（复用「不支持说明」样式）
-        {move || doubt.get().map(|d| view! { <div class="bg-unsupported-why">{tr.get(doubt_key(d))}</div> })}
         <div class="bg-pool-chips">
             <button
                 type="button"
@@ -458,7 +444,6 @@ mod tests {
                     minions: vec![minion("BG_BEAST", &["BEAST"], None)],
                 },
             ],
-            remaining_doubt: None,
         }
     }
 
@@ -518,10 +503,6 @@ mod tests {
         assert_eq!(pin_class(true), "bg-pin on");
         assert_eq!(chip_class(true, true), "bg-pool-chip active pinned");
         assert_eq!(chip_class(false, false), "bg-pool-chip");
-        assert_eq!(
-            doubt_key(BgPoolRemainingDoubt::Duo),
-            "bg.poolRemainingDoubt.duo"
-        );
         let p = pool();
         let m = find_minion(Some(&p), 1, "BG_MECH").expect("一本档里有机械");
         assert_eq!(m.remaining, Some(15));

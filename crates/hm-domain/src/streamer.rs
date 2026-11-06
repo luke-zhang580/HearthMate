@@ -254,7 +254,6 @@ mod tests {
                     name: "Sniper#2002".to_owned(),
                     rating: 9000,
                     rank: Some(12),
-                    approx: None,
                 }]),
                 ..BgVM::default()
             }),

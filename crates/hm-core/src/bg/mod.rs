@@ -27,7 +27,7 @@
 //! | `bgHpCurve.ts` 的 `snapshotBgHp` | [`hp_curve::snapshot_bg_hp`] |
 //! | `bgLeaderboard.ts`（去 fetch） | [`leaderboard`] |
 //! | `shared/bgTribes.ts` | [`tribes`] |
-//! | `shared/bgView.ts` 的 `bgMinionInAvailableRaces` / `bgPoolRemainingDoubt` | [`view`] |
+//! | `shared/bgView.ts` 的 `bgMinionInAvailableRaces` | [`view`] |
 //! | （Rust 新增，WP-4C）饰品 / 黑暗赠礼选择与本机统计 | [`offers`] |
 //! | （WASM 批 5 O-05）`overlayBg.ts` + `overlayBg/*.ts`、`shared/overlay/bg.ts`、`shared/bgTribes.ts` 的面板口径与置顶 | [`panel`]（`AppState.bgPanel`、`bg-pin` 的决策） |
 //!
