@@ -551,6 +551,9 @@ impl ArenaService {
                 state.store.begin_flush_packages(),
             )
         };
+        if runs.settled {
+            self.invalidate();
+        }
         let packages_ok = match packages {
             ArenaPackageFlushStep::Clean => true,
             ArenaPackageFlushStep::Blocked => false,
@@ -562,7 +565,7 @@ impl ArenaService {
                 lock(&self.state).store.finish_flush_packages(rev, result)
             }
         };
-        let runs_ok = match runs {
+        let runs_ok = match runs.step {
             ArenaFlushStep::Clean => true,
             ArenaFlushStep::Blocked => false,
             ArenaFlushStep::Write(job) => {
@@ -598,5 +601,91 @@ pub mod io_probe {
                 f(service.state.try_lock().is_ok());
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arena::view::ArenaViewBuilder;
+    use crate::arena_pick_score::ArenaStatBundle;
+    use crate::cards::db::CardsDbOptions;
+
+    const NOW: i64 = 1_789_819_200_000;
+
+    fn open(dir: &Path, cards: &Arc<CardsDb>) -> ArenaService {
+        ArenaService::open(
+            &dir.join("arena.json"),
+            dir.join("deck-model.json"),
+            Clock::Fixed(NOW),
+            Arc::clone(cards),
+            0,
+            &[],
+        )
+    }
+
+    /// 轮次列表（行数）与赛季摘要（轮次数）；键没变时拿到的是缓存。
+    fn view(service: &ArenaService, cards: &CardsDb) -> (usize, i64) {
+        let view = match service.begin_runs_view(0, 0, "", None, NOW) {
+            ArenaRunsRequest::Cached(view) => view,
+            ArenaRunsRequest::Build(work) => {
+                let none = || ArenaStatBundle {
+                    global: None,
+                    by_class: None,
+                };
+                let builder = ArenaViewBuilder {
+                    cards,
+                    normal: none(),
+                    underground: none(),
+                    classes_normal: None,
+                    classes_underground: None,
+                };
+                service.finish_runs_view(work, &[], &builder, false)
+            }
+        };
+        (view.payload().len(), view.season.games)
+    }
+
+    /// UI-ARENA-1：落盘前结算的牌集快照新建了轮次，写盘被拒（拒写模式 / 写失败）也要让展示失效，
+    /// 列表与摘要一起看到新轮次；结算没有改动时版本号不动。
+    #[test]
+    fn flush_settlement_invalidates_even_when_the_write_is_refused() {
+        for blocked in [true, false] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let cards = Arc::new(CardsDb::new(
+                dir.path().join("cards"),
+                CardsDbOptions::default(),
+            ));
+            // 目录占住 arena.json：先占是读盘失败进入拒写，后占是写盘失败
+            if blocked {
+                std::fs::create_dir(dir.path().join("arena.json")).expect("占位目录");
+            }
+            let service = open(dir.path(), &cards);
+            if !blocked {
+                std::fs::create_dir(dir.path().join("arena.json")).expect("占位目录");
+            }
+            assert_eq!(service.write_blocked(), blocked);
+            assert_eq!(view(&service, &cards), (0, 0), "blocked={blocked}");
+            service.with_store_for_test(|store| {
+                store.begin_contains(None, None, Some(NOW - 1_000));
+                store.add_contains("CS2_029");
+            });
+            let before = service.revision();
+            assert!(!service.flush(), "blocked={blocked}：写盘被拒");
+            assert!(
+                service.revision() > before,
+                "blocked={blocked}：结算改动了轮次"
+            );
+            assert_eq!(service.with_store_for_test(|store| store.list().len()), 1);
+            assert_eq!(view(&service, &cards), (1, 1), "blocked={blocked}");
+
+            let settled = service.revision();
+            assert!(!service.flush(), "blocked={blocked}：仍是脏数据、仍写不进");
+            assert_eq!(
+                service.revision(),
+                settled,
+                "blocked={blocked}：没有结算就不失效"
+            );
+        }
     }
 }

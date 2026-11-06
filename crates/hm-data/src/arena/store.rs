@@ -180,6 +180,14 @@ pub enum ArenaFlushStep {
     Write(ArenaFlushJob),
 }
 
+/// [`ArenaStore::begin_flush`] 的结果。
+#[derive(Debug)]
+pub struct ArenaFlushBegin {
+    pub step: ArenaFlushStep,
+    /// 结算缓冲（传说团队预览、牌集快照）改动了内存轮次：不论这次写没写成，展示都要失效
+    pub settled: bool,
+}
+
 /// 一次 `arena.json` 落盘作业：锁内取的轮次快照 + 目标路径 + 这份快照对应的修订号。
 ///
 /// 旧实现在 `arena` 锁内整档缩进序列化 + durable 写（500 轮约 2 MB、三次 fsync），选秀期每 250 ms
@@ -1862,20 +1870,23 @@ impl ArenaStore {
     /// [`ArenaStore::finish_flush`]。「传说 → 组卡」表另走 [`ArenaStore::begin_flush_packages`]。
     ///
     /// 快照是整份克隆（500 轮量级是一次内存拷贝，远小于缩进序列化 + 三次 fsync）。
-    pub fn begin_flush(&mut self) -> ArenaFlushStep {
+    pub fn begin_flush(&mut self) -> ArenaFlushBegin {
+        let before = self.rev;
         self.commit_legendary_browse();
         self.finish_contains();
-        if !self.dirty {
-            return ArenaFlushStep::Clean;
-        }
-        if self.load_failed || self.snapshot_unprotected {
-            return ArenaFlushStep::Blocked;
-        }
-        ArenaFlushStep::Write(ArenaFlushJob {
-            file: self.file.clone(),
-            runs: self.runs.clone(),
-            rev: self.rev,
-        })
+        let settled = self.rev != before;
+        let step = if !self.dirty {
+            ArenaFlushStep::Clean
+        } else if self.load_failed || self.snapshot_unprotected {
+            ArenaFlushStep::Blocked
+        } else {
+            ArenaFlushStep::Write(ArenaFlushJob {
+                file: self.file.clone(),
+                runs: self.runs.clone(),
+                rev: self.rev,
+            })
+        };
+        ArenaFlushBegin { step, settled }
     }
 
     /// 锁内记账（IR2-H-03）：`rev` 是作业写的那一版。成功时只有「写的就是当前这一版」才清脏标记
@@ -2856,7 +2867,7 @@ mod tests {
         );
         store.begin_run(Some("draft:1"), Some(1), false);
         store.add_pick("AAA_1", "AAA_1", None);
-        let ArenaFlushStep::Write(job) = store.begin_flush() else {
+        let ArenaFlushStep::Write(job) = store.begin_flush().step else {
             panic!("有脏数据就要出落盘作业");
         };
         // 「锁外」写盘期间又选了一张
@@ -2868,7 +2879,7 @@ mod tests {
         assert!(text.contains("AAA_1") && !text.contains("BBB_2"), "{text}");
         assert!(store.flush());
         assert!(!store.is_dirty());
-        assert!(matches!(store.begin_flush(), ArenaFlushStep::Clean));
+        assert!(matches!(store.begin_flush().step, ArenaFlushStep::Clean));
         let text = std::fs::read_to_string(&file).expect("读回");
         assert!(text.contains("BBB_2"), "{text}");
     }
