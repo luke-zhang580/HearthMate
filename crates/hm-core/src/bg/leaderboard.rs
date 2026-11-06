@@ -4,7 +4,7 @@
 //! `{ seasonId, leaderboard: { rows: [{ rank, accountid, rating }, …] }, regions, region }`。
 //! `accountid` 是 BattleTag 的昵称部分，**不含** `#discriminator`；每页 25 行，无分页元数据。
 //! Power.log 里的玩家名是完整 BattleTag（`Foo#1234`），因此匹配按 `#` 前昵称归一（B-03）。
-//! 代价：昵称跨区不唯一，同名玩家取榜单顺序里的第一条；只按昵称命中的标 `approx`（B9）。
+//! 代价：昵称跨区 / 同区都可能重名；重名时认不出是谁，不给分数（[`lookup_opp_mmr`]）。
 //!
 //! **未移植**：`fetchBgLeaderboardRegion`（含 HTTP 取页，属 IO，归 hm-app）。
 //! 它的循环口径（逐页抓、某页失败或不足一页即停、至少一页成功才算成功）在
@@ -48,7 +48,7 @@ pub enum BgLeaderboardMatchKind {
 pub struct BgLeaderboardMatch {
     pub row: BgLeaderboardRow,
     pub kind: BgLeaderboardMatchKind,
-    /// 同一归一昵称在榜单里的行数；>1 说明跨区重名
+    /// 同一归一昵称在榜单里的行数；>1 说明重名（跨区或同区）
     pub dupes: usize,
 }
 
@@ -183,48 +183,50 @@ impl LeaderboardIndex {
     }
 }
 
-/// 一组玩家名 → `BgVM.oppMmr`；按归一昵称去重（先到先得），`approx` 上屏标「疑似」。
+/// 一组玩家名 → `BgVM.oppMmr`，按玩家首次出现的顺序。昵称只有在两头都唯一时才给分数：榜单里这个昵称只有一行，
+/// 本局也只有一名玩家用这个昵称（同一个完整名重复出现算同一人）；否则认不出是谁，不给。
 #[must_use]
 pub fn lookup_opp_mmr(rows: &[BgLeaderboardRow], names: &[Option<String>]) -> Vec<BgOppMmrVM> {
     let index = LeaderboardIndex::build(rows);
-    let mut out = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    for name in names {
-        let Some(name) = name else { continue };
-        let Some(hit) = index.match_name(name) else {
-            continue;
-        };
-        let key = leaderboard_name_key(&hit.row.name);
-        if seen.contains(&key) {
+    // 归一昵称 → (本局第一次出现的原始名, 本局有不止一名玩家用它)
+    let mut lobby: indexmap::IndexMap<String, (&str, bool)> = indexmap::IndexMap::new();
+    for name in names.iter().flatten() {
+        let key = leaderboard_name_key(name);
+        if key.is_empty() {
             continue;
         }
-        seen.push(key);
-        out.push(BgOppMmrVM {
+        match lobby.get_mut(&key) {
+            Some((first, shared)) => {
+                *shared |= first.trim().to_lowercase() != name.trim().to_lowercase();
+            }
+            None => {
+                lobby.insert(key, (name.as_str(), false));
+            }
+        }
+    }
+    lobby
+        .into_values()
+        .filter(|(_, shared)| !shared)
+        .filter_map(|(name, _)| index.match_name(name))
+        .filter(|hit| hit.dupes == 1)
+        .map(|hit| BgOppMmrVM {
             name: hit.row.name,
             rating: hit.row.rating,
             rank: hit.row.rank,
-            approx: (hit.kind == BgLeaderboardMatchKind::Approx).then_some(true),
-        });
-    }
-    out
+            approx: None,
+        })
+        .collect()
 }
 
-/// 合并多区多页：按归一键去重（先到先得）。
+/// 合并多区多页：按出现顺序保留每一行（丢掉昵称为空的）。重名行不去重，[`LeaderboardIndex`] 靠它们数出重名。
 #[must_use]
 pub fn merge_bg_leaderboard_rows(pages: &[Vec<BgLeaderboardRow>]) -> Vec<BgLeaderboardRow> {
-    let mut merged = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    for page in pages {
-        for row in page {
-            let key = leaderboard_name_key(&row.name);
-            if key.is_empty() || seen.contains(&key) {
-                continue;
-            }
-            seen.push(key);
-            merged.push(row.clone());
-        }
-    }
-    merged
+    pages
+        .iter()
+        .flatten()
+        .filter(|row| !leaderboard_name_key(&row.name).is_empty())
+        .cloned()
+        .collect()
 }
 
 /// JS `Math.round`：`.5` 一律向 +∞（与 Rust 的 `round()` 在负半轴不同）。
@@ -269,7 +271,7 @@ mod tests {
         assert_eq!(leaderboard_name_key(""), "");
     }
 
-    /// B9：跨区重名只能算「疑似」；完整 BattleTag 逐字符相同且不重名才算 exact。
+    /// B9：完整 BattleTag 逐字符相同且不重名才算 exact，其余都是只按昵称命中。
     #[test]
     fn exact_requires_full_battletag_and_no_dupes() {
         let index = LeaderboardIndex::build(&rows());
@@ -287,7 +289,7 @@ mod tests {
             index.match_name("Gamma#9").expect("命中").kind,
             BgLeaderboardMatchKind::Exact
         );
-        // 不带 # 的查询即便逐字符相同也只能是疑似
+        // 不带 # 的查询即便逐字符相同也只算按昵称命中
         assert_eq!(
             index.match_name("Gamma").expect("命中").kind,
             BgLeaderboardMatchKind::Approx
@@ -315,48 +317,65 @@ mod tests {
         assert!(index.match_name("").is_none());
     }
 
-    #[test]
-    fn lookup_dedupes_and_marks_approx() {
-        let out = lookup_opp_mmr(
-            &rows(),
-            &[
-                Some("Alpha#1".into()),
-                Some("alpha#2".into()),
-                Some("Beta".into()),
-                None,
-                Some("Nobody".into()),
-            ],
-        );
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].name, "Alpha");
-        assert_eq!(out[0].approx, Some(true));
-        assert_eq!(out[0].rank, Some(1));
-        assert_eq!(out[1].name, "Beta");
+    fn row(name: &str, rating: i64) -> BgLeaderboardRow {
+        BgLeaderboardRow {
+            name: name.into(),
+            rating,
+            rank: None,
+        }
     }
 
+    fn names(list: &[&str]) -> Vec<Option<String>> {
+        list.iter().map(|n| Some((*n).to_string())).collect()
+    }
+
+    /// 昵称两头都唯一才给分数，也不标 `approx`：榜单重名（alpha / Alpha）不给；本局两名玩家同昵称不给；
+    /// 同一个完整名重复出现算同一人。
     #[test]
-    fn merge_keeps_first_of_each_name() {
-        let a = vec![BgLeaderboardRow {
-            name: "Dup".into(),
-            rating: 100,
-            rank: Some(1),
-        }];
-        let b = vec![
-            BgLeaderboardRow {
-                name: "dup".into(),
-                rating: 200,
-                rank: Some(2),
-            },
-            BgLeaderboardRow {
-                name: "Other".into(),
-                rating: 300,
-                rank: None,
-            },
+    fn lookup_gives_scores_only_for_unique_nicknames() {
+        let list = vec![
+            Some("Alpha#1".to_string()),
+            None,
+            Some("Beta".to_string()),
+            Some("Nobody".to_string()),
         ];
-        let merged = merge_bg_leaderboard_rows(&[a, b]);
-        assert_eq!(merged.len(), 2);
-        assert_eq!(merged[0].rating, 100);
-        assert_eq!(merged[1].name, "Other");
+        let out = lookup_opp_mmr(&rows(), &list);
+        assert_eq!(out.len(), 1, "alpha 在榜单里有两行，认不出是谁");
+        assert_eq!(out[0].name, "Beta");
+        assert_eq!(out[0].rating, 15500);
+        assert_eq!(out[0].approx, None);
+
+        let board = vec![row("Gamma", 9000), row("Delta", 8000)];
+        let out = lookup_opp_mmr(&board, &names(&["Gamma#1", "gamma#2", "Delta#7"]));
+        let got: Vec<&str> = out.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(got, ["Delta"], "本局两名 gamma：榜单那一行对不上人");
+
+        let out = lookup_opp_mmr(&board, &names(&["Gamma#1", " gamma#1 ", "Delta#7"]));
+        let got: Vec<(&str, i64)> = out.iter().map(|m| (m.name.as_str(), m.rating)).collect();
+        assert_eq!(
+            got,
+            [("Gamma", 9000), ("Delta", 8000)],
+            "同一人重复出现只给一次"
+        );
+    }
+
+    /// 合并不去重：跨页 / 跨区的重名行都留着，索引据此数出重名，查分时不给。
+    #[test]
+    fn merge_keeps_every_row_so_cross_region_dupes_are_counted() {
+        let us = vec![row("Dup", 100)];
+        let eu = vec![row("dup", 200), row("Other", 300), row("  ", 50)];
+        let merged = merge_bg_leaderboard_rows(&[us, eu]);
+        let got: Vec<(&str, i64)> = merged.iter().map(|r| (r.name.as_str(), r.rating)).collect();
+        assert_eq!(
+            got,
+            [("Dup", 100), ("dup", 200), ("Other", 300)],
+            "空昵称丢掉"
+        );
+        let index = LeaderboardIndex::build(&merged);
+        assert_eq!(index.match_name("Dup#1").expect("命中").dupes, 2);
+        let out = lookup_opp_mmr(&merged, &names(&["Dup#1", "Other#2"]));
+        let got: Vec<&str> = out.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(got, ["Other"]);
     }
 
     #[test]

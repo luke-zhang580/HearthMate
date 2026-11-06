@@ -169,3 +169,8 @@ rules changed:poolKinds[184].genPool
 rules changed:poolKinds[35].genPool
 rules changed:poolKinds[73].genPool
 rules changed:poolKinds[309].genPool
+
+# U-7（E-9，B 清单 1.11 / 4.4）：选英雄没有云端场均时数据栏为空，real-bg-139963-pick 的 4 个候选 stat 由 bg.heroPickNoData 变为空对象。
+removed:bgPanel.heroPicks[*].stat.key
+# U-7（E-9，U7-A-10）：不支持的模式与牌库模型污染告警的色调由 unknown 改为 warn（counters-4b9d4739dc42、powerLog-33d3be0967f0、secretsUi-7ed26e90939b、zonePipeline-bef64ec1a0a9）。
+changed:deckPanel.alerts[*].tone

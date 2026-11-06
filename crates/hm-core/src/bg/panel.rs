@@ -53,12 +53,6 @@ use crate::types::{
 /// 每类置顶上限（TS `BG_PINS_MAX`；与宿主设置净化的 `MAX_SETTING_ID_LIST` 同值）。
 pub const BG_PINS_MAX: usize = 64;
 
-/// 本机统计至少选过这么多次才给场均与选取率，不足时只报次数并标「样本不足」（TS `BG_OFFER_MIN_PICKS`）。
-pub const BG_OFFER_MIN_PICKS: i64 = 3;
-
-/// Firestone 样本少于这个数标「样本少」，数值照常显示（TS `BG_OFFER_CLOUD_MIN_N`）。
-pub const BG_OFFER_CLOUD_MIN_N: i64 = 100;
-
 /// 英雄有效生命（生命 + 护甲）低于它时血量挂 `.low`。
 const HP_LOW: i64 = 15;
 
@@ -696,27 +690,19 @@ fn shop_chips(bg: &BgVM, pool: Option<&BgPoolVM>, pins: &BgPins) -> Vec<BgShopCh
         .collect()
 }
 
-/// 对手 MMR 一行（B9：公开榜只返回昵称、跨区重名取首条 → 只按昵称匹配上的标「疑似」）。
+/// 对手 MMR 一行：宿主只给昵称唯一匹配上的分数（[`crate::bg::leaderboard::lookup_opp_mmr`]），这里逐个列出。
 fn opp_mmr_text(bg: &BgVM) -> Option<UiText> {
     let list = bg.opp_mmr.as_ref().filter(|l| !l.is_empty())?;
     let parts = list
         .iter()
         .map(|m| {
-            let text = UiText::with_vars(
+            UiText::with_vars(
                 "bg.oppMmr",
                 [
                     ("name", UiText::raw(m.name.as_str())),
                     ("n", n_text(m.rating)),
                 ],
-            );
-            if m.approx.unwrap_or(false) {
-                UiText::with_vars(
-                    "misc.withNote",
-                    [("text", text), ("note", UiText::key("bg.oppMmrApprox"))],
-                )
-            } else {
-                text
-            }
+            )
         })
         .collect();
     Some(UiText::join(parts, " · "))
@@ -812,7 +798,7 @@ fn hp_curve_vm(curve: &[BgHpCurvePointVM]) -> Option<BgHpCurveVM> {
 
 /* ═════════════════════════ 候选 ═════════════════════════ */
 
-/// 选人阶段的候选表（TS `renderBgHeroPicks`）：「场均 · 前四 · 冠军 · 样本」，云端没有场均时明写「无云端数据」。
+/// 选人阶段的候选表（TS `renderBgHeroPicks`）：「场均 · 前四 · 冠军 · 样本」；云端没有场均时这一栏为空，只留英雄名。
 fn hero_pick_rows(bg: &BgVM) -> Option<Vec<BgHeroPickRowVM>> {
     let picks = bg.hero_picks.as_ref().filter(|p| !p.is_empty())?;
     Some(
@@ -821,86 +807,62 @@ fn hero_pick_rows(bg: &BgVM) -> Option<Vec<BgHeroPickRowVM>> {
             .map(|p| BgHeroPickRowVM {
                 hero_card_id: p.hero_card_id.clone(),
                 name: p.name.clone(),
-                stat: match finite(p.avg_place) {
-                    Some(avg) => {
-                        let mut bits = vec![avg_place_text(avg)];
-                        bits.extend(cloud_detail_parts(p.top4_pct, p.top1_pct, p.cloud_n));
-                        UiText::join(bits, " · ")
-                    }
-                    None => UiText::key("bg.heroPickNoData"),
-                },
+                stat: finite(p.avg_place).map_or_else(UiText::default, |avg| {
+                    let mut bits = vec![avg_place_text(avg)];
+                    bits.extend(cloud_detail_parts(p.top4_pct, p.top1_pct, p.cloud_n));
+                    UiText::join(bits, " · ")
+                }),
             })
             .collect(),
     )
 }
 
-/// 候选的云端一栏（TS `bgOfferCloudView`）：云统计关闭 / 没数据（含黑暗赠礼：Firestone 无公开统计）/ 有数据。
+/// 候选的云端一栏（TS `bgOfferCloudView`）：云统计开着且 Firestone 有场均时才有（黑暗赠礼没有公开统计）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum OfferCloudView {
-    Off,
-    NoData,
-    Ok {
-        /// 平均名次，两位小数
-        avg: String,
-        /// 选取率百分比，整数
-        pick: Option<String>,
-        n: Option<i64>,
-        low: bool,
-    },
+struct OfferCloudView {
+    /// 平均名次，两位小数
+    avg: String,
+    /// 选取率百分比，整数
+    pick: Option<String>,
+    n: Option<i64>,
 }
 
-/// 候选的本机一栏（TS `bgOfferMineView`）：没见过 / 样本不足（只报次数）/ 够样本。
+/// 候选的本机一栏（TS `bgOfferMineView`）：出现过或选过才有。
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum OfferMineView {
-    NoData,
-    Low {
-        picked: i64,
-        offered: i64,
-    },
-    Ok {
-        /// 选了它的局都没名次时缺省
-        avg: Option<String>,
-        pick: String,
-        picked: i64,
-        offered: i64,
-    },
+struct OfferMineView {
+    /// 选了它的局都没名次时缺省
+    avg: Option<String>,
+    pick: String,
+    picked: i64,
+    offered: i64,
 }
 
-fn offer_cloud_view(c: &BgOfferCandidateVM, cloud_on: bool) -> OfferCloudView {
+fn offer_cloud_view(c: &BgOfferCandidateVM, cloud_on: bool) -> Option<OfferCloudView> {
     if !cloud_on {
-        return OfferCloudView::Off;
+        return None;
     }
-    let Some(avg) = finite(c.cloud_avg_place) else {
-        return OfferCloudView::NoData;
-    };
-    OfferCloudView::Ok {
+    let avg = finite(c.cloud_avg_place)?;
+    Some(OfferCloudView {
         avg: js_to_fixed(avg, 2),
         pick: finite(c.cloud_pick_pct).map(|p| js_to_fixed(p, 0)),
         n: c.cloud_n,
-        low: c.cloud_n.is_none_or(|n| n < BG_OFFER_CLOUD_MIN_N),
-    }
+    })
 }
 
-fn offer_mine_view(c: &BgOfferCandidateVM) -> OfferMineView {
+fn offer_mine_view(c: &BgOfferCandidateVM) -> Option<OfferMineView> {
     let offered = c.my_offered.unwrap_or(0).max(0);
     let picked = c.my_picked.unwrap_or(0).max(0);
     if offered <= 0 && picked <= 0 {
-        return OfferMineView::NoData;
+        return None;
     }
     // 选中次数比出现次数多（手改过的战绩）按选中次数封顶，选取率不超过 100%
     let seen = offered.max(picked);
-    if picked < BG_OFFER_MIN_PICKS {
-        return OfferMineView::Low {
-            picked,
-            offered: seen,
-        };
-    }
-    OfferMineView::Ok {
+    Some(OfferMineView {
         avg: finite(c.my_avg_place).map(|a| js_to_fixed(a, 2)),
         pick: js_to_fixed(picked as f64 / seen as f64 * 100.0, 0),
         picked,
         offered: seen,
-    }
+    })
 }
 
 /// `bg.offer.picks{picked, offered}`。
@@ -911,83 +873,64 @@ fn picks_text(picked: i64, offered: i64) -> UiText {
     )
 }
 
-/// 云端一栏文案（TS `bgOfferCloudText`）。
-fn offer_cloud_text(view: &OfferCloudView) -> UiText {
-    match view {
-        OfferCloudView::Off => UiText::key("bg.offer.cloudOff"),
-        OfferCloudView::NoData => UiText::key("bg.heroPickNoData"),
-        OfferCloudView::Ok { avg, pick, n, low } => {
-            let mut bits = vec![
-                UiText::raw("Firestone"),
-                UiText::with_vars("cloud.avgPlace", [("n", UiText::raw(avg.as_str()))]),
-            ];
-            if let Some(pick) = pick {
-                bits.push(UiText::with_vars(
-                    "bg.offer.pickRate",
-                    [("n", UiText::raw(pick.as_str()))],
-                ));
-            }
-            if let Some(n) = n {
-                bits.push(sample_n(*n));
-            }
-            if *low {
-                bits.push(UiText::key("bg.offer.lowSample"));
-            }
-            UiText::join(bits, " · ")
-        }
+/// 云端一栏文案（TS `bgOfferCloudText`）；没有数值时为空。
+fn offer_cloud_text(view: Option<&OfferCloudView>) -> UiText {
+    let Some(OfferCloudView { avg, pick, n }) = view else {
+        return UiText::default();
+    };
+    let mut bits = vec![
+        UiText::raw("Firestone"),
+        UiText::with_vars("cloud.avgPlace", [("n", UiText::raw(avg.as_str()))]),
+    ];
+    if let Some(pick) = pick {
+        bits.push(UiText::with_vars(
+            "bg.offer.pickRate",
+            [("n", UiText::raw(pick.as_str()))],
+        ));
     }
+    if let Some(n) = n {
+        bits.push(sample_n(*n));
+    }
+    UiText::join(bits, " · ")
 }
 
-/// 本机一栏文案与「样本不足」标记（TS `bgOfferMineText`）。
-fn offer_mine_text(view: &OfferMineView) -> (UiText, bool) {
-    match view {
-        OfferMineView::NoData => (UiText::key("bg.offer.mineNone"), true),
-        OfferMineView::Low { picked, offered } => (
-            UiText::join(
-                vec![
-                    UiText::key("bg.offer.mine"),
-                    picks_text(*picked, *offered),
-                    UiText::key("bg.offer.lowSample"),
-                ],
-                " · ",
-            ),
-            true,
-        ),
-        OfferMineView::Ok {
-            avg,
-            pick,
-            picked,
-            offered,
-        } => {
-            let mut bits = vec![UiText::key("bg.offer.mine")];
-            if let Some(avg) = avg {
-                bits.push(UiText::with_vars(
-                    "cloud.avgPlace",
-                    [("n", UiText::raw(avg.as_str()))],
-                ));
-            }
-            bits.push(UiText::with_vars(
-                "bg.offer.pickRate",
-                [("n", UiText::raw(pick.as_str()))],
-            ));
-            bits.push(picks_text(*picked, *offered));
-            (UiText::join(bits, " · "), false)
-        }
+/// 本机一栏文案（TS `bgOfferMineText`）；没有数值时为空。
+fn offer_mine_text(view: Option<&OfferMineView>) -> UiText {
+    let Some(OfferMineView {
+        avg,
+        pick,
+        picked,
+        offered,
+    }) = view
+    else {
+        return UiText::default();
+    };
+    let mut bits = vec![UiText::key("bg.offer.mine")];
+    if let Some(avg) = avg {
+        bits.push(UiText::with_vars(
+            "cloud.avgPlace",
+            [("n", UiText::raw(avg.as_str()))],
+        ));
     }
+    bits.push(UiText::with_vars(
+        "bg.offer.pickRate",
+        [("n", UiText::raw(pick.as_str()))],
+    ));
+    bits.push(picks_text(*picked, *offered));
+    UiText::join(bits, " · ")
 }
 
-/// 候选的名字（黑暗赠礼接礼品名，认不出写 `bg.offer.giftUnknown`；礼品名是空串时只写名字，同 TS 的真值判断）。
+/// 候选的名字（黑暗赠礼接礼品名；礼品名缺省或是空串时只写名字，同 TS 的真值判断）。
 fn offer_label(c: &BgOfferCandidateVM, dark_gift: bool) -> UiText {
     let name = UiText::raw(c.name.as_str());
-    if !dark_gift {
-        return name;
+    let gift = c
+        .gift_name
+        .as_deref()
+        .filter(|g| dark_gift && !g.is_empty());
+    match gift {
+        Some(gift) => UiText::join(vec![name, UiText::raw(gift)], " · "),
+        None => name,
     }
-    let gift = match c.gift_name.as_deref() {
-        Some("") => return name,
-        Some(g) => UiText::raw(g),
-        None => UiText::key("bg.offer.giftUnknown"),
-    };
-    UiText::join(vec![name, gift], " · ")
 }
 
 /// 饰品 / 黑暗赠礼选择块（TS `renderBgOffer`）：选择窗口关着（没有候选）时缺省；数据来源写进标题提示（D-11）。
@@ -1008,15 +951,12 @@ fn offer_vm(offer: Option<&BgOfferVM>, s: &BgPanelSettings) -> Option<BgOfferPan
     let rows = offer
         .candidates
         .iter()
-        .map(|c| {
-            let (mine, mine_low) = offer_mine_text(&offer_mine_view(c));
-            BgOfferRowVM {
-                card_id: c.card_id.clone(),
-                label: offer_label(c, dark_gift),
-                cloud: offer_cloud_text(&offer_cloud_view(c, s.cloud_on)),
-                mine,
-                mine_low,
-            }
+        .map(|c| BgOfferRowVM {
+            card_id: c.card_id.clone(),
+            label: offer_label(c, dark_gift),
+            cloud: offer_cloud_text(offer_cloud_view(c, s.cloud_on).as_ref()),
+            mine: offer_mine_text(offer_mine_view(c).as_ref()),
+            mine_low: false,
         })
         .collect();
     Some(BgOfferPanelVM {
@@ -1156,9 +1096,11 @@ fn combat_column(
     }
 }
 
-/// Duo 队友列标题里的英雄名（缺省写 `misc.unknown`）。
-fn hero_name_or_unknown(name: Option<&str>) -> UiText {
-    name.map_or_else(|| UiText::key("misc.unknown"), UiText::raw)
+/// Duo 队友列标题：列名后接英雄名，没有英雄名只写列名。
+fn teammate_title(key: &str, hero_name: Option<&str>) -> Vec<UiText> {
+    std::iter::once(UiText::key(key))
+        .chain(hero_name.filter(|n| !n.is_empty()).map(UiText::raw))
+        .collect()
 }
 
 /// 「上次战斗」区块（TS `renderBgLastCombatSection` / `buildCombatColumns`）：我方与对手都没有盘面时缺省。
@@ -1177,10 +1119,7 @@ fn last_combat_vm(bg: &BgVM) -> Option<BgLastCombatVM> {
     if let Some(mate) = duo.and_then(|d| d.my_teammate.as_ref()) {
         columns.push(combat_column(
             BgCombatSide::MyTeammate,
-            vec![
-                UiText::key("bg.myTeammateBoard"),
-                hero_name_or_unknown(mate.hero_name.as_deref()),
-            ],
+            teammate_title("bg.myTeammateBoard", mate.hero_name.as_deref()),
             Some(mate.board.turn),
         ));
     }
@@ -1199,10 +1138,7 @@ fn last_combat_vm(bg: &BgVM) -> Option<BgLastCombatVM> {
     if let Some(mate) = duo.and_then(|d| d.opp_teammate.as_ref()) {
         columns.push(combat_column(
             BgCombatSide::OppTeammate,
-            vec![
-                UiText::key("bg.oppTeammateBoard"),
-                hero_name_or_unknown(mate.hero_name.as_deref()),
-            ],
+            teammate_title("bg.oppTeammateBoard", mate.hero_name.as_deref()),
             Some(mate.board.turn),
         ));
     }

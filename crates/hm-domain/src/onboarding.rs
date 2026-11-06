@@ -38,7 +38,8 @@ use serde_json::{Map, Value};
 
 use crate::status_input::{flag_on, text_on, StatusInput};
 use crate::status_page::{
-    cards_downloading_text, hs_path_act, hs_path_missing_text, user_err_toast, StatusPageSettings,
+    cards_downloading_text, cards_error_text, hs_path_act, hs_path_missing_text, user_err_toast,
+    StatusPageSettings,
 };
 use crate::ui_mode::{ui_mode_counter_modes, ui_mode_show_patch};
 
@@ -177,10 +178,7 @@ fn cards_step(input: &StatusInput<'_>) -> OnboardStepVM {
             ],
         ),
         CardsDbStatus::Downloading => cards_downloading_text(db),
-        CardsDbStatus::Error => UiText::with_vars(
-            "cards.error",
-            [("err", user_err_toast(db.error.as_deref().unwrap_or("?")))],
-        ),
+        CardsDbStatus::Error => cards_error_text(db.error.as_deref(), user_err_toast),
         // 尚未开始：说这一步会做什么，不复述下方状态行的「尚未加载」
         CardsDbStatus::Idle => UiText::key("onboard.hint.cards"),
     };
@@ -842,7 +840,11 @@ mod tests {
             ..CardsDbVM::default()
         });
         assert!(failed.err);
-        assert_eq!(render(&failed.text), "cards.error|err=?");
+        assert_eq!(
+            render(&failed.text),
+            "cards.errorNoDetail",
+            "没有原因就只说失败"
+        );
         // U12：引导步骤没有悬停，认不出的系统错误串落 toast 口径「详情已记入日志」，不出现「（悬停查看详情）」
         let weird = step3(CardsDbVM {
             status: CardsDbStatus::Error,

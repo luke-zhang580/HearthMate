@@ -46,7 +46,7 @@ use serde_json::Value;
 
 use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
 use crate::game_turn::game_round;
-use crate::game_type::{is_arena_type, is_battlegrounds_duo};
+use crate::game_type::is_battlegrounds_duo;
 use crate::jsfmt::js_to_fixed;
 use crate::types::{
     AppState, CardVM, CloudConstructedVM, CloudSource, CoinPlay, DeckKnownCardVM, DeckKnownSource,
@@ -105,9 +105,8 @@ pub struct MetaTables<'a> {
 /// 读本帧已叠好的 `game` / `hs` / `deck` / `opp` / `session`；纯函数（不读时钟），同一帧重复调结果不变。
 pub fn attach_deck_panel(state: &mut AppState, settings: DeckPanelSettings, meta: &MetaTables<'_>) {
     let opp_keys = opp_created_link_keys(&state.opp);
-    let arena = is_arena_type(state.game.game_type.as_deref());
     if let Some(deck) = state.deck.as_mut() {
-        decorate_deck(deck, settings, meta, arena, &opp_keys);
+        decorate_deck(deck, settings, meta, &opp_keys);
     }
     decorate_opp(&mut state.opp, settings);
     let game_type = state.game.game_type.as_deref();
@@ -149,7 +148,6 @@ fn decorate_deck(
     deck: &mut DeckVM,
     settings: DeckPanelSettings,
     meta: &MetaTables<'_>,
-    arena: bool,
     opp_keys: &HashSet<String>,
 ) {
     let tainted = deck.model_tainted == Some(true);
@@ -171,7 +169,7 @@ fn decorate_deck(
         c.linked = (c.remaining > 0 && linked_to(&c.card_id, opp_keys)).then_some(true);
         if shown && odds_on {
             c.draw_odds = draw_odds_vm(c.remaining, deck_left);
-            c.meta = card_meta(&c.card_id, meta, arena, constructed.is_some());
+            c.meta = card_meta(&c.card_id, meta, constructed.is_some());
         } else {
             c.draw_odds = None;
             c.meta = None;
@@ -414,42 +412,20 @@ fn lookup_entry<'v>(table: Option<&'v Value>, card_id: &str, skip_null: bool) ->
     })
 }
 
-/// 一行的胜率（TS `deckRowPct` 的胜率段）：有胜率写 `meta.wr`（样本不可信挂「样本少」、带来源注记与样本数）；竞技场对局里
-/// 宿主清掉了胜率并标样本不可信时写「胜率 —（竞技场样本不足）」，不挂构筑注记；其余不给。
-fn card_meta(
-    card_id: &str,
-    meta: &MetaTables<'_>,
-    arena: bool,
-    cloud_present: bool,
-) -> Option<CardMetaVM> {
+/// 一行的胜率（TS `deckRowPct` 的胜率段）：有胜率写 `meta.wr`（带来源注记与样本数，样本多少都照常写）；没有胜率不给。
+fn card_meta(card_id: &str, meta: &MetaTables<'_>, cloud_present: bool) -> Option<CardMetaVM> {
     let entry: MetaStatEntry =
         serde_json::from_value(lookup_entry(meta.stats, card_id, false)?.clone()).ok()?;
-    // TS `meta.wrN ? … : ''`：0 不写
-    let sample_n = entry.wr_n.filter(|n| *n != 0);
-    if let Some(wr) = entry.wr {
-        let head = UiText::with_vars("meta.wr", [("wr", UiText::raw(meta_num(wr)))]);
-        let line = if entry.wr_reliable == Some(false) {
-            UiText::join(vec![head, UiText::key("state.lowSample")], " · ")
-        } else {
-            head
-        };
-        let source = lookup_entry(meta.sources, card_id, true)
-            .and_then(|v| serde_json::from_value::<MetaStatSourceEntry>(v.clone()).ok())
-            .and_then(|s| s.wr);
-        return Some(CardMetaVM {
-            line,
-            note: note_kind(source, entry.wr_sliced, meta.sample, cloud_present),
-            sample_n,
-        });
-    }
-    if entry.wr_reliable == Some(false) && arena {
-        return Some(CardMetaVM {
-            line: UiText::key("meta.wrArenaLowSample"),
-            note: None,
-            sample_n,
-        });
-    }
-    None
+    let wr = entry.wr?;
+    let source = lookup_entry(meta.sources, card_id, true)
+        .and_then(|v| serde_json::from_value::<MetaStatSourceEntry>(v.clone()).ok())
+        .and_then(|s| s.wr);
+    Some(CardMetaVM {
+        line: UiText::with_vars("meta.wr", [("wr", UiText::raw(meta_num(wr)))]),
+        note: note_kind(source, entry.wr_sliced, meta.sample, cloud_present),
+        // TS `meta.wrN ? … : ''`：0 不写
+        sample_n: entry.wr_n.filter(|n| *n != 0),
+    })
 }
 
 /// TS `metaSampleSuffix` 的分支：来源标着示例（或来源缺省而整表是示例数据）→ 示例注记；来源是云统计且有构筑摘要 →
@@ -481,14 +457,8 @@ fn meta_num(n: f64) -> String {
 
 /// 云统计来源句（TS `metaSampleSuffix` 的云统计段）：命中单一原型且不是聚合表时说原型与命中张数，否则说切片。
 pub(crate) fn cloud_source_text(src: &CloudConstructedVM, sliced: bool) -> UiText {
-    let updated = match src.updated_at {
-        Some(ts) if ts != 0 => UiText::localized(UiTextFormat::LocalTime, ts as f64),
-        _ => UiText::key("meta.sourceTimeUnknown"),
-    };
-    let fetched = match src.fetched_at {
-        Some(ts) if ts != 0 => UiText::localized(UiTextFormat::LocalTime, ts as f64),
-        _ => UiText::raw("—"),
-    };
+    let updated = source_time_part("meta.sourceUpdated", src.updated_at);
+    let fetched = source_time_part("meta.sourceFetched", src.fetched_at);
     let slice = if sliced {
         constructed_slice_suffix(src)
     } else {
@@ -531,6 +501,23 @@ pub(crate) fn cloud_source_text(src: &CloudConstructedVM, sliced: bool) -> UiTex
                 ("fetched", fetched),
             ],
         ),
+    }
+}
+
+/// 来源句末尾的一段时间（` · 源更新 …` / ` · 抓取 …`）；时间缺省或为 0 时整段不写。
+fn source_time_part(key: &str, ts: Option<i64>) -> UiText {
+    match ts.filter(|t| *t != 0) {
+        Some(ts) => UiText::join(
+            vec![
+                UiText::raw(""),
+                UiText::with_vars(
+                    key,
+                    [("t", UiText::localized(UiTextFormat::LocalTime, ts as f64))],
+                ),
+            ],
+            " · ",
+        ),
+        None => UiText::raw(""),
     }
 }
 
@@ -667,14 +654,14 @@ fn deck_alerts(game: &GameVM, hs: &HsVM, deck: Option<&DeckVM>) -> Vec<PanelAler
             UnsupportedMode::Mercenaries => "overlay.unsupported.mercenaries",
             UnsupportedMode::Duos => "overlay.unsupported.duos",
         };
-        alerts.push(alert(StatusTone::Unknown, key));
+        alerts.push(alert(StatusTone::Warn, key));
     }
     alerts.extend(IngestAlertFlags::of(game, hs).alerts());
     if game.in_game && game.play_timeline_truncated == Some(true) {
-        alerts.push(alert(StatusTone::Unknown, "overlay.playTimelineTruncated"));
+        alerts.push(alert(StatusTone::Info, "overlay.playTimelineTruncated"));
     }
     if deck.and_then(|d| d.model_tainted) == Some(true) {
-        alerts.push(alert(StatusTone::Unknown, "overlay.deckModelTainted"));
+        alerts.push(alert(StatusTone::Warn, "overlay.deckModelTainted"));
     }
     sort_alerts(&mut alerts);
     alerts
@@ -757,7 +744,7 @@ fn session_pill(session: &SessionRecapVM, game_type: Option<&str>) -> SessionPil
 }
 
 /// TS `sessionPillFace` + `sessionPillText`：今日有非战棋局（或一局没打）写 W-L；当天只打了战棋写该桶的场均名次 +
-/// 前四率（Duo 前二率），缺数写「—」。
+/// 前四率（Duo 前二率），缺哪项就不写哪项。
 fn session_face(s: &SessionRecapVM, game_type: Option<&str>) -> UiText {
     let decided = s.wins + s.losses + s.tied;
     let bucket = if decided > 0 {
@@ -778,19 +765,24 @@ fn session_face(s: &SessionRecapVM, game_type: Option<&str>) -> UiText {
     } else {
         (s.bg_games, s.bg_top4, s.bg_avg_place)
     };
-    let avg = avg.map_or_else(|| "—".to_string(), |a| js_to_fixed(a, 1));
-    let rate = top.filter(|_| games > 0).map_or_else(
-        || "—".to_string(),
-        |top| format!("{}%", rate_pct(top, games)),
-    );
-    UiText::with_vars(
-        if duo {
-            "session.todayDuo"
-        } else {
-            "session.todayBg"
-        },
-        [("avg", UiText::raw(avg)), ("rate", UiText::raw(rate))],
-    )
+    let avg = avg.map(|a| ("avg", UiText::raw(js_to_fixed(a, 1))));
+    let rate = top
+        .filter(|_| games > 0)
+        .map(|top| ("rate", UiText::raw(format!("{}%", rate_pct(top, games)))));
+    let key = match (duo, avg.is_some(), rate.is_some()) {
+        (false, true, true) => "session.todayBg",
+        (false, true, false) => "session.todayBgAvg",
+        (false, false, true) => "session.todayBgRate",
+        (false, false, false) => "session.todayBgLabel",
+        (true, true, true) => "session.todayDuo",
+        (true, true, false) => "session.todayDuoAvg",
+        (true, false, true) => "session.todayDuoRate",
+        (true, false, false) => "session.todayDuoLabel",
+    };
+    if avg.is_none() && rate.is_none() {
+        return UiText::key(key);
+    }
+    UiText::with_vars(key, avg.into_iter().chain(rate))
 }
 
 /// 一个战棋桶在键值表里的五个键（场均 / 第一 / 前四或前二 / 前四率或前二率 / 段位差）。
@@ -938,21 +930,20 @@ mod tests {
 
     const ZH: &[(&str, &str)] = &[
         ("meta.wr", "胜率 {wr}%"),
-        ("state.lowSample", "样本少"),
         ("meta.sampleTag", "示例数据（非实时统计）"),
-        ("meta.wrArenaLowSample", "胜率 —（竞技场样本不足）"),
         (
             "meta.cloudSource",
-            "{source} · {format} · {rank} · {time}{slice} · 源更新 {updated} · 抓取 {fetched}",
+            "{source} · {format} · {rank} · {time}{slice}{updated}{fetched}",
         ),
         (
             "meta.cloudSourceArchetype",
-            "{source} · {archetype}（命中 {matched} 张）{slice} · {format} · {rank} · {time} · 源更新 {updated} · 抓取 {fetched}",
+            "{source} · {archetype}（命中 {matched} 张）{slice} · {format} · {rank} · {time}{updated}{fetched}",
         ),
         ("meta.cloudSlicePlay", "先手"),
         ("meta.cloudSliceCoin", "后手"),
         ("meta.cloudSliceVs", "vs {class}"),
-        ("meta.sourceTimeUnknown", "来源未提供"),
+        ("meta.sourceUpdated", "源更新 {t}"),
+        ("meta.sourceFetched", "抓取 {t}"),
         ("class.MAGE", "法师"),
         ("ft.FT_STANDARD", "标准"),
         ("slice.legend-diamond", "传说-钻石"),
@@ -968,6 +959,10 @@ mod tests {
         ("session.today", "今日 {w}-{l}"),
         ("session.todayBg", "今日战棋 {avg} · 前四 {rate}"),
         ("session.todayDuo", "今日 Duo {avg} · 前二 {rate}"),
+        ("session.todayBgAvg", "今日战棋 {avg}"),
+        ("session.todayBgRate", "今日战棋 · 前四 {rate}"),
+        ("session.todayBgLabel", "今日战棋"),
+        ("session.todayDuoAvg", "今日 Duo {avg}"),
         ("counter.think", "思考 {my} / {opp}"),
     ];
 
@@ -1203,7 +1198,7 @@ mod tests {
         assert_eq!(
             panel.alerts,
             vec![PanelAlertVM {
-                tone: StatusTone::Unknown,
+                tone: StatusTone::Warn,
                 text: UiText::key("overlay.deckModelTainted"),
             }]
         );
@@ -1380,10 +1375,10 @@ mod tests {
             .map(|m| (render(&m.line), m.note, m.sample_n))
     }
 
-    /// overlayDeckArenaWrDom「竞技场对局：表外 / 样本不足的牌写『胜率 —（竞技场样本不足）』，不挂构筑注记；构筑对局不写」，
-    /// 外加 `metaOf` 的多键回查（`CORE_CS2_029` 命中表里的 `CS2_029`）。
+    /// 没有胜率的牌（竞技场表外 / 样本不足）不写胜率行，竞技场与构筑对局一样；外加 `metaOf` 的多键回查
+    ///（`CORE_CS2_029` 命中表里的 `CS2_029`）。
     #[test]
-    fn meta_rows_use_multi_key_lookup_and_arena_low_sample() {
+    fn meta_rows_use_multi_key_lookup_and_skip_cards_without_wr() {
         let (stats, sources) = arena_meta();
         let meta = MetaTables {
             stats: Some(&stats),
@@ -1404,21 +1399,13 @@ mod tests {
             line_of(&arena, 0),
             Some(("胜率 58%".to_string(), None, Some(5000)))
         );
-        assert_eq!(
-            line_of(&arena, 1),
-            Some(("胜率 —（竞技场样本不足）".to_string(), None, Some(40))),
-            "有竞技场样本数就带上"
-        );
-        assert_eq!(
-            line_of(&arena, 2),
-            Some(("胜率 —（竞技场样本不足）".to_string(), None, None)),
-            "表外没有样本数"
-        );
+        assert_eq!(line_of(&arena, 1), None, "样本不足、没有胜率");
+        assert_eq!(line_of(&arena, 2), None, "表外");
         assert_eq!(deck(&arena).meta_notes, None, "local 来源不挂注记");
 
         let mut ranked = state_with(cards());
         attach_deck_panel(&mut ranked, odds_on(), &meta);
-        assert_eq!(line_of(&ranked, 1), None, "构筑对局不写竞技场样本不足");
+        assert_eq!(line_of(&ranked, 1), None);
         assert_eq!(line_of(&ranked, 2), None);
 
         // 概率列关着：胜率行没有出口（悬停挂在 pct 格上），不下发
@@ -1497,11 +1484,11 @@ mod tests {
         assert_eq!(notes.sample, None);
         assert_eq!(
             notes.cloud.as_ref().map(render).as_deref(),
-            Some("Firestone · 标准 · 传说-钻石 · 过去 7 天 · 后手 · vs 法师 · 源更新 <time:1700000000000> · 抓取 —")
+            Some("Firestone · 标准 · 传说-钻石 · 过去 7 天 · 后手 · vs 法师 · 源更新 <time:1700000000000>")
         );
         assert_eq!(
             notes.cloud_unsliced.as_ref().map(render).as_deref(),
-            Some("Firestone · 标准 · 传说-钻石 · 过去 7 天 · 源更新 <time:1700000000000> · 抓取 —")
+            Some("Firestone · 标准 · 传说-钻石 · 过去 7 天 · 源更新 <time:1700000000000>")
         );
 
         // 云统计来源但云统计关着（没有构筑摘要）：不挂注记
@@ -1516,7 +1503,7 @@ mod tests {
     }
 
     /// 命中单一原型（非聚合表）时来源句说原型与命中张数（`fmtPlural('meta.cloudSourceArchetype', matched, …)`）；
-    /// 时间缺省写「来源未提供」/「—」，格式 / 切片表外原样。
+    /// 源更新 / 抓取时间各自缺省（或为 0）时整段不写，格式 / 切片表外原样。
     #[test]
     fn cloud_source_text_names_the_archetype() {
         let src: CloudConstructedVM =
@@ -1527,8 +1514,20 @@ mod tests {
         assert_eq!(text.plural, Some(12));
         assert_eq!(
             render(&text),
-            "Firestone · Tempo Mage（命中 12 张） · 后手 · vs 法师 · 标准 · 传说-钻石 · 过去 7 天 · 源更新 <time:1700000000000> · 抓取 —"
+            "Firestone · Tempo Mage（命中 12 张） · 后手 · vs 法师 · 标准 · 传说-钻石 · 过去 7 天 · 源更新 <time:1700000000000>"
         );
+        let fetched = CloudConstructedVM {
+            fetched_at: Some(1_700_000_600_000),
+            ..src.clone()
+        };
+        assert!(render(&cloud_source_text(&fetched, true))
+            .ends_with("过去 7 天 · 源更新 <time:1700000000000> · 抓取 <time:1700000600000>"));
+        let fetched_only = CloudConstructedVM {
+            updated_at: Some(0),
+            ..fetched
+        };
+        assert!(render(&cloud_source_text(&fetched_only, true))
+            .ends_with("过去 7 天 · 抓取 <time:1700000600000>"));
         let bare = CloudConstructedVM {
             format: "brawl".to_string(),
             rank: String::new(),
@@ -1538,7 +1537,7 @@ mod tests {
         };
         assert_eq!(
             render(&cloud_source_text(&bare, true)),
-            "Firestone · brawl ·  · past-1 · 源更新 来源未提供 · 抓取 —"
+            "Firestone · brawl ·  · past-1"
         );
     }
 
@@ -1679,6 +1678,29 @@ mod tests {
         });
         assert_eq!(render(&pill.face), "今日 Duo 2.5 · 前二 50%");
         assert!(rows(&pill).contains(&("session.metric.duoTop2", false, "50%")));
+        // 缺哪项就不写哪项
+        let pill = pill_of(SessionRecapVM {
+            bg_top4: None,
+            ..bg_only()
+        });
+        assert_eq!(render(&pill.face), "今日战棋 3.3");
+        let pill = pill_of(SessionRecapVM {
+            bg_avg_place: None,
+            ..bg_only()
+        });
+        assert_eq!(render(&pill.face), "今日战棋 · 前四 67%");
+        let pill = pill_of(SessionRecapVM {
+            bg_avg_place: None,
+            bg_top4: None,
+            ..bg_only()
+        });
+        assert_eq!(render(&pill.face), "今日战棋");
+        let pill = pill_of(SessionRecapVM {
+            bg_duo_games: Some(2),
+            bg_duo_avg_place: Some(2.5),
+            ..SessionRecapVM::default()
+        });
+        assert_eq!(render(&pill.face), "今日 Duo 2.5");
         // ④ 一局没打：照旧「今日 0-0」，键值表为空
         let pill = pill_of(SessionRecapVM::default());
         assert_eq!(render(&pill.face), "今日 0-0");
@@ -1817,10 +1839,10 @@ mod tests {
         );
     }
 
-    /// rendererShared「L-23」+ overlayIngestAlertDom：告警按 err > warn > unknown 排（同档保持出处顺序）；追赶丢事件 /
+    /// rendererShared「L-23」+ overlayIngestAlertDom：告警按 err > warn > info 排（同档保持出处顺序）；追赶丢事件 /
     /// 打出序列截断只在对局中出；未置位的不出。
     #[test]
-    fn alerts_rank_err_over_warn_over_unknown() {
+    fn alerts_rank_err_over_warn_over_info() {
         let mut d = deck_of(vec![card("A", 1)]);
         d.model_tainted = Some(true);
         let mut state = state_with(d);
@@ -1842,16 +1864,16 @@ mod tests {
             vec![
                 (StatusTone::Err, "overlay.localUnresolved".to_string()),
                 (StatusTone::Err, "overlay.logIngest".to_string()),
-                (StatusTone::Warn, "overlay.pendingOverflow".to_string()),
                 (
-                    StatusTone::Unknown,
+                    StatusTone::Warn,
                     "overlay.unsupported.mercenaries".to_string()
                 ),
+                (StatusTone::Warn, "overlay.pendingOverflow".to_string()),
+                (StatusTone::Warn, "overlay.deckModelTainted".to_string()),
                 (
-                    StatusTone::Unknown,
+                    StatusTone::Info,
                     "overlay.playTimelineTruncated".to_string()
                 ),
-                (StatusTone::Unknown, "overlay.deckModelTainted".to_string()),
             ]
         );
         let mut idle = state_with(deck_of(vec![card("A", 1)]));
@@ -2047,10 +2069,9 @@ mod tests {
 
     /* ── r15-test-ledger：删悬浮层 TS 前补齐（docs/rust/ts-test-ledger.md G14 ③ / G17） ── */
 
-    /// overlayR5Dom「IR-G1c-04」③：构筑卡组的胜率样本不可信（`wrReliable: false`）时，胜率行接「样本少」，样本数照带
-    /// （`meta_notes_cover_sample_and_cloud_slices` 锁了 ① ② 两支、`overlay_stage` 锁了 ④ 留牌格，这一支此前没有用例）。
+    /// 胜率样本标不可信（`wrReliable: false`）的牌与可信的写法一样：只写胜率，样本数照带。
     #[test]
-    fn unreliable_wr_line_marks_low_sample() {
+    fn unreliable_wr_line_reads_like_any_other() {
         let stats = json!({
             "A": { "wr": 60, "wrN": 12, "wrReliable": false },
             "B": { "wr": 55.5, "wrN": 1200, "wrReliable": true },
@@ -2063,12 +2084,11 @@ mod tests {
         attach_deck_panel(&mut s, odds_on(), &meta);
         assert_eq!(
             line_of(&s, 0),
-            Some(("胜率 60% · 样本少".to_string(), None, Some(12)))
+            Some(("胜率 60%".to_string(), None, Some(12)))
         );
         assert_eq!(
             line_of(&s, 1),
-            Some(("胜率 55.5%".to_string(), None, Some(1200))),
-            "可信样本不挂「样本少」"
+            Some(("胜率 55.5%".to_string(), None, Some(1200)))
         );
     }
 

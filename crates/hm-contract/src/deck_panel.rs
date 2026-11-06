@@ -75,13 +75,13 @@ deck_panel_contract! {
     /// 一行的 meta 胜率（`CardVM.meta`）：宿主按 `cardIdLookupKeys` 多键回查 `metaStats` / `metaStatsSources` 的结论
     ///（TS `overlayMath.ts` 的 `metaOf` / `metaSourceOf` + `deck.ts` 的 `deckRowPct` 胜率段）。
     ///
-    /// 悬停挂在 pct 格上，所以只在概率列开着时给（列不在时 TS 也看不到这一行）。渲染：`line`，`note` 有值时换行接
-    /// `DeckVM.metaNotes` 里的那条，`sampleN` 有值时再接 ` · ` + `meta.sampleN`（`{n}` = 样本数）；整行接在概率行之后。
+    /// 悬停挂在 pct 格上，所以只在概率列开着、且这张牌有胜率时给（列不在时 TS 也看不到这一行；竞技场表外 / 样本不足
+    /// 的牌没有胜率）。渲染：`line`，`note` 有值时换行接 `DeckVM.metaNotes` 里的那条，`sampleN` 有值时再接 ` · ` +
+    /// `meta.sampleN`（`{n}` = 样本数）；整行接在概率行之后。
     pub struct CardMetaVM {
-        /// 正文：`meta.wr`（`{wr}` 整数原样、否则一位小数），宿主判样本不可信时后接 ` · ` + `state.lowSample`；
-        /// 竞技场对局里表外 / 样本不足（宿主清掉了构筑胜率）时是 `meta.wrArenaLowSample`
+        /// 正文：`meta.wr`（`{wr}` 整数原样、否则一位小数）
         pub line: UiText,
-        /// 来源注记（竞技场样本不足行不挂）
+        /// 来源注记
         #[serde(skip_serializing_if = "Option::is_none")]
         pub note: Option<MetaNoteKind>,
         /// 样本数（> 0 才给）
@@ -167,7 +167,8 @@ deck_panel_contract! {
     /// 底栏「今日」胶囊（`DeckPanelVM.session`，TS `overlayHud.ts` 的 `sessionFootPill`，IR-H2-04 / IR-F-13）。
     pub struct SessionPillVM {
         /// 面文案：有非战棋局（或一局没打）写 `session.today`（W-L 只数非战棋）；当天只打了战棋写
-        /// `session.todayBg` / `session.todayDuo`（场均一位小数、前四 / 前二率整数百分比，缺数写「—」）
+        /// `session.todayBg` / `session.todayDuo`（场均一位小数、前四 / 前二率整数百分比）；缺哪项就换成不带它的
+        /// `…Avg`（只有场均）/ `…Rate`（只有比率）/ `…Label`（都缺）
         pub face: UiText,
         /// 悬停键值表（标题即面文案）；空表 = 不挂键值表
         pub rows: Vec<SessionPillRowVM>,

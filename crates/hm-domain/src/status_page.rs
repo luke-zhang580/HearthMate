@@ -169,10 +169,10 @@ pub(crate) fn row_slots(input: &StatusInput<'_>, s: &StatusPageSettings) -> Vec<
             "st-scene",
             Game,
             "status.scene",
-            Some(Line::new(
-                StatusTone::Info,
-                scene_label(hs.scene.as_deref()),
-            )),
+            hs.scene
+                .as_deref()
+                .filter(|r| !r.is_empty())
+                .map(|raw| Line::new(StatusTone::Info, scene_label(raw))),
         ),
         slot(
             "st-logconfig",
@@ -549,16 +549,13 @@ fn process_line(hs: &HsVM) -> Line {
     }
 }
 
-/// `sceneLabel`（`app.ts:163-167` + `panel.ts:71-73` 的 `sceneI18nKey`）：缺省 `misc.unknown`；字典里没有
-/// `scene.<raw>` 时回退「未知场景（{raw}）」。
-fn scene_label(raw: Option<&str>) -> UiText {
-    match raw.filter(|r| !r.is_empty()) {
-        None => k("misc.unknown"),
-        Some(raw) => k(&format!("scene.{raw}")).or_missing(UiText::with_vars(
-            "scene.unknown",
-            [("raw", UiText::raw(raw))],
-        )),
-    }
+/// `sceneLabel`（`app.ts:163-167` + `panel.ts:71-73` 的 `sceneI18nKey`）：字典里没有 `scene.<raw>` 时回退
+/// 「场景 {raw}」（`scene.unknown`）。
+fn scene_label(raw: &str) -> UiText {
+    k(&format!("scene.{raw}")).or_missing(UiText::with_vars(
+        "scene.unknown",
+        [("raw", UiText::raw(raw))],
+    ))
 }
 
 /// 日志配置行（`app.ts:1288-1311` 的 `renderLogConfigRow`，F2-01）。
@@ -618,10 +615,7 @@ fn cards_line(db: &CardsDbVM) -> Line {
         CardsDbStatus::Downloading => Line::new(StatusTone::Info, cards_downloading_text(db)),
         CardsDbStatus::Error => Line::new(
             StatusTone::Err,
-            UiText::with_vars(
-                "cards.error",
-                [("err", user_err(db.error.as_deref().unwrap_or("?")))],
-            ),
+            cards_error_text(db.error.as_deref(), user_err),
         )
         .act(act(StatusActionKind::RefreshCards, "act.retry"))
         .tip(tip_of(db.error.as_deref())),
@@ -629,8 +623,17 @@ fn cards_line(db: &CardsDbVM) -> Line {
     }
 }
 
+/// 卡库加载失败的一句：宿主给了原因就接短因（`short` 选状态行 / 引导步骤的短因口径），原因为空只说失败。
+pub(crate) fn cards_error_text(error: Option<&str>, short: fn(&str) -> UiText) -> UiText {
+    match error.filter(|e| !js_trim(e).is_empty()) {
+        Some(err) => UiText::with_vars("cards.error", [("err", short(err))]),
+        None => k("cards.errorNoDetail"),
+    }
+}
+
 /// 卡库就绪时的状态行（`ui/cardsStatus.ts:189-233` 的 `cardsReadyRow`，IR-C-09 ③ / IR-E-13 / IR2-E-18）：
-/// 文案、档位、要不要「立即刷新」。原因先换成短因（`app.ts:1611`）。
+/// 文案、档位、要不要「立即刷新」。原因先换成短因（`app.ts:1611`）。落后于游戏时写「游戏 N / 卡库 M」，卡库 build
+/// 不知道时只写游戏 build。
 fn cards_ready_row(db: &CardsDbVM) -> (UiText, StatusTone, bool) {
     let err = shown_err(db.error.as_deref());
     let next = db.catchup_next_at.filter(|t| *t != 0).map(|t| {
@@ -644,12 +647,13 @@ fn cards_ready_row(db: &CardsDbVM) -> (UiText, StatusTone, bool) {
         None => main,
     };
     if let Some(game) = db.game_build.filter(|b| *b != 0) {
+        let mut builds = vec![UiText::with_vars("cards.buildGame", [("n", num(game))])];
+        if let Some(build) = db.build {
+            builds.push(UiText::with_vars("cards.buildCards", [("n", num(build))]));
+        }
+        let builds = UiText::join(builds, " / ");
         let vars = |err: Option<UiText>| {
-            let mut vars = vec![
-                ("count", num(db.count)),
-                ("game", num(game)),
-                ("cards", db.build.map_or_else(|| UiText::raw("?"), num)),
-            ];
+            let mut vars = vec![("count", num(db.count)), ("builds", builds.clone())];
             if let Some(err) = err {
                 vars.push(("err", err));
             }
@@ -1109,17 +1113,21 @@ fn restore_line(hs: &HsVM) -> Option<Line> {
 }
 
 /// 原型库行（`ui/statusRows.ts:87-106` 的 `renderArchetypesRow`，D12；动作 `app.ts:1892-1901`）：过期才露出，
-/// 补丁号缺省写「—」。
+/// 补丁号不知道时不写补丁号那半句。
 fn archetypes_line(input: &StatusInput<'_>) -> Option<Line> {
     input.archetypes_stale.then(|| {
-        Line::new(
-            StatusTone::Warn,
-            UiText::with_vars(
-                "status.archetypes.stale",
-                [("p", UiText::raw(input.archetypes_patch.unwrap_or("—")))],
-            ),
-        )
-        .act(act(StatusActionKind::OpenArchetypes, "act.archetypes"))
+        let patch = input
+            .archetypes_patch
+            .map(js_trim)
+            .filter(|p| !p.is_empty());
+        let text = match patch {
+            Some(patch) => {
+                UiText::with_vars("status.archetypes.stale", [("p", UiText::raw(patch))])
+            }
+            None => k("status.archetypes.staleNoPatch"),
+        };
+        Line::new(StatusTone::Warn, text)
+            .act(act(StatusActionKind::OpenArchetypes, "act.archetypes"))
     })
 }
 
@@ -1367,9 +1375,21 @@ fn mem_line(input: &StatusInput<'_>) -> Option<Line> {
         return Some(Line::new(StatusTone::Warn, k("status.memReader.accessDenied")).act(retry()));
     }
     if !mr.attached {
-        return Some(Line::new(StatusTone::Warn, k("status.memReader.detached")).act(retry()));
+        return Some(Line::new(StatusTone::Warn, k(mem_detached_key(input.hs))).act(retry()));
     }
     Some(mem_attached_line(input.hs, mr, input.game))
+}
+
+/// 侧车未附加的说法看炉石进程（与 `#st-process` 同一份事实）：在跑 = 等它加载完，确认没在跑 = 炉石未运行；
+/// 进程探测失败时不知道在不在跑，只说未附加。
+fn mem_detached_key(hs: &HsVM) -> &'static str {
+    if hs.process_running {
+        "status.memReader.detachedLoading"
+    } else if flag_on(hs.process_detection_error) {
+        "status.memReader.detached"
+    } else {
+        "status.memReader.detachedNoGame"
+    }
 }
 
 fn mem_attached_line(hs: &HsVM, mr: &MemReaderVM, game: &GameVM) -> Line {
@@ -1408,7 +1428,7 @@ fn mem_attached_line(hs: &HsVM, mr: &MemReaderVM, game: &GameVM) -> Line {
     {
         diag.push(UiText::with_vars(
             "status.memReader.scene",
-            [("scene", scene_label(Some(name)))],
+            [("scene", scene_label(name))],
         ));
     }
     if let Some(scene) = mr.scene {
@@ -1420,24 +1440,13 @@ fn mem_attached_line(hs: &HsVM, mr: &MemReaderVM, game: &GameVM) -> Line {
     line.tip((!diag.is_empty()).then(|| UiText::join(diag, "\n")))
 }
 
-/// 窗口模式 → 文案键（`app.ts:193-205` 的 `hsWindowModeKey`）。
-fn hs_window_mode_key(mode: Option<HsWindowMode>) -> &'static str {
-    match mode {
-        Some(HsWindowMode::Windowed) => "status.hsWindow.mode.windowed",
-        Some(HsWindowMode::Borderless) => "status.hsWindow.mode.borderless",
-        Some(HsWindowMode::Fullscreen) => "status.hsWindow.mode.fullscreen",
-        Some(HsWindowMode::Unknown) | None => "status.hsWindow.mode.unknown",
-    }
-}
-
-/// 窗口模式的线上原值（悬停 `mode=…`，缺省 `?`）。
-fn hs_window_mode_name(mode: Option<HsWindowMode>) -> &'static str {
-    match mode {
-        Some(HsWindowMode::Windowed) => "windowed",
-        Some(HsWindowMode::Borderless) => "borderless",
-        Some(HsWindowMode::Fullscreen) => "fullscreen",
-        Some(HsWindowMode::Unknown) => "unknown",
-        None => "?",
+/// 窗口模式 → （文案键, 悬停里的线上原值）（`app.ts:193-205` 的 `hsWindowModeKey`）；模式不知道时 `None`。
+fn hs_window_mode(mode: Option<HsWindowMode>) -> Option<(&'static str, &'static str)> {
+    match mode? {
+        HsWindowMode::Windowed => Some(("status.hsWindow.mode.windowed", "windowed")),
+        HsWindowMode::Borderless => Some(("status.hsWindow.mode.borderless", "borderless")),
+        HsWindowMode::Fullscreen => Some(("status.hsWindow.mode.fullscreen", "fullscreen")),
+        HsWindowMode::Unknown => None,
     }
 }
 
@@ -1460,20 +1469,22 @@ fn hs_window_line(input: &StatusInput<'_>) -> Option<Line> {
     if win.foreground == Some(false) {
         return Some(Line::new(StatusTone::Warn, k("status.hsWindow.background")));
     }
-    let text = UiText::with_vars(
-        "status.hsWindow.tracking",
-        [
-            ("mode", k(hs_window_mode_key(win.mode))),
-            ("w", UiText::raw(win.client.width.to_string())),
-            ("h", UiText::raw(win.client.height.to_string())),
-        ],
-    );
-    Some(
-        Line::new(StatusTone::Ok, text).tip(Some(UiText::raw(format!(
-            "mode={}",
-            hs_window_mode_name(win.mode)
-        )))),
-    )
+    let w = UiText::raw(win.client.width.to_string());
+    let h = UiText::raw(win.client.height.to_string());
+    Some(match hs_window_mode(win.mode) {
+        Some((key, name)) => Line::new(
+            StatusTone::Ok,
+            UiText::with_vars(
+                "status.hsWindow.tracking",
+                [("mode", k(key)), ("w", w), ("h", h)],
+            ),
+        )
+        .tip(Some(UiText::raw(format!("mode={name}")))),
+        None => Line::new(
+            StatusTone::Ok,
+            UiText::with_vars("status.hsWindow.trackingNoMode", [("w", w), ("h", h)]),
+        ),
+    })
 }
 
 /// 侧车牌集帧计数（`app.ts:2005-2018` + `arenaDeckFrameStatsText` :2037-2043，IR2-G-21）：只在专家模式、
@@ -1828,12 +1839,9 @@ fn preview_vm(f: StatusFlags, s: &StatusPageSettings) -> StatusPreviewVM {
     }
 }
 
-/// 页脚「独占全屏下悬浮层无法显示」（`app.ts:1999-2004`，IR2-G-21）：窗口模式未知或确为独占全屏才露出。
+/// 页脚「独占全屏下悬浮层无法显示」（`app.ts:1999-2004`，IR2-G-21）：确认是独占全屏才露出，窗口模式不知道时不提示。
 fn footer_tip(hs: &HsVM) -> bool {
-    !matches!(
-        hs.hs_window.as_ref().and_then(|w| w.mode),
-        Some(HsWindowMode::Windowed | HsWindowMode::Borderless)
-    )
+    hs.hs_window.as_ref().and_then(|w| w.mode) == Some(HsWindowMode::Fullscreen)
 }
 
 /// 「从备份恢复」结论 toast（`app.ts:1483-1505` 的 `maybeToastRestoreNotice`，B4-08 / IR2-E-09）：成功 ok、
@@ -2211,9 +2219,9 @@ mod tests {
         assert!(fx.row("st-cloud").is_none());
     }
 
-    /// rendererStatusRows「原型库：过期才露出该行，文案带标注补丁号」+「补丁号缺失也要露出警告，只是填破折号」。
+    /// rendererStatusRows「原型库：过期才露出该行，文案带标注补丁号」+「补丁号缺失也要露出警告，只是不写补丁号」。
     #[test]
-    fn archetypes_row_only_when_stale_with_patch_or_dash() {
+    fn archetypes_row_only_when_stale_with_or_without_patch() {
         let mut fx = Fx::healthy();
         assert!(fx.row("st-archetypes").is_none(), "不过期时收起");
         fx.archetypes_stale = true;
@@ -2225,8 +2233,13 @@ mod tests {
             labels(&row.actions),
             vec![(StatusActionKind::OpenArchetypes, "act.archetypes", None)]
         );
-        fx.archetypes_patch = None;
-        assert_eq!(fx.text("st-archetypes"), "status.archetypes.stale|p=—");
+        for patch in [None, Some(" ".to_string())] {
+            fx.archetypes_patch = patch;
+            let row = fx.row("st-archetypes").expect("过期露出");
+            assert_eq!(render(&row.text), "status.archetypes.staleNoPatch");
+            assert_eq!(row.tone, StatusTone::Warn);
+            assert_eq!(row.actions.len(), 1);
+        }
     }
 
     /// rendererStatusRows「追踪线程（AR-05）：重启过才露出『已重启 N 次』」；动作是导出诊断包（IR2-G-14）。
@@ -2447,6 +2460,9 @@ mod tests {
 
     const NEXT_AT: i64 = 1_790_253_000_000;
 
+    /// `ready_db` 落后于游戏 build 101 时的「游戏 / 卡库」两段。
+    const BUILDS: &str = "builds=cards.buildGame|n=101 / cards.buildCards|n=100";
+
     /// rendererCardsStatus「落后于游戏：等待数据源是 info、连不上是 warn，都给下次时刻与立即刷新」。
     #[test]
     fn cards_behind_game_tiers() {
@@ -2460,7 +2476,7 @@ mod tests {
         assert_eq!(tone, StatusTone::Info, "等待数据源不是需要用户处理的问题");
         assert_eq!(
             render(&text),
-            format!("cards.behindGameWaiting|count=1000,game=101,cards=100cards.nextCheck|time=C{NEXT_AT}")
+            format!("cards.behindGameWaiting|count=1000,{BUILDS}cards.nextCheck|time=C{NEXT_AT}")
         );
         assert!(refresh);
         let offline = CardsDbVM {
@@ -2471,7 +2487,7 @@ mod tests {
         assert_eq!(tone, StatusTone::Warn, "IR2-E-18：落后且连不上是数据降级");
         assert_eq!(
             render(&text),
-            "cards.behindGameOffline|count=1000,game=101,cards=100"
+            format!("cards.behindGameOffline|count=1000,{BUILDS}")
         );
         assert!(refresh && !render(&text).contains("cards.nextCheck"));
         let updating = CardsDbVM {
@@ -2482,9 +2498,18 @@ mod tests {
         let (text, tone, refresh) = cards_ready_row(&updating);
         assert_eq!(
             render(&text),
-            "cards.behindGame|count=1000,game=101,cards=100"
+            format!("cards.behindGame|count=1000,{BUILDS}")
         );
         assert_eq!((tone, refresh), (StatusTone::Info, false));
+        // 卡库 build 不知道：只写游戏 build，不写「/ 卡库 ?」
+        let unknown_build = CardsDbVM {
+            build: None,
+            ..updating
+        };
+        assert_eq!(
+            render(&cards_ready_row(&unknown_build).0),
+            "cards.behindGame|count=1000,builds=cards.buildGame|n=101"
+        );
     }
 
     /// rendererCardsStatus「上次更新失败：ready 下也把原因上屏，warn + 立即刷新」；带计数的 readyWithError 走复数。
@@ -2501,7 +2526,7 @@ mod tests {
         assert_eq!(
             render(&text),
             format!(
-                "cards.behindGameFailed|count=1000,game=101,cards=100,err=card table: entry count collapsed\
+                "cards.behindGameFailed|count=1000,{BUILDS},err=card table: entry count collapsed\
                  cards.nextCheck|time=C{NEXT_AT}"
             )
         );
@@ -2544,6 +2569,14 @@ mod tests {
             vec![(StatusActionKind::RefreshCards, "act.retry", None)]
         );
         assert!(tip(&row).starts_with("EPERM: operation not permitted"));
+        // 宿主没给原因（缺省或只剩空白）：只说加载失败，不补占位，也没有悬停
+        for error in [None, Some("  ".to_string())] {
+            fx.db.error = error;
+            let row = fx.row("st-cards").expect("卡库行恒在");
+            assert_eq!(render(&row.text), "cards.errorNoDetail");
+            assert_eq!(row.tone, StatusTone::Err);
+            assert!(row.tip_raw.is_none());
+        }
         fx.db = CardsDbVM {
             status: CardsDbStatus::Downloading,
             downloaded_bytes: Some(512),
@@ -2696,6 +2729,18 @@ mod tests {
             "status.hsWindow.tracking|mode=status.hsWindow.mode.borderless,w=1920,h=1080"
         );
         assert_eq!(tip_of_row(&row), "mode=borderless");
+        // 模式不知道（侧车报 unknown 或没报）：不写模式段，也不挂 `mode=…` 悬停
+        for mode in [Some(HsWindowMode::Unknown), None] {
+            let mut fx = Fx::healthy();
+            fx.hs.hs_window.as_mut().expect("基态有窗口").mode = mode;
+            let row = fx.row("st-hswindow").expect("跟窗");
+            assert_eq!(
+                render(&row.text),
+                "status.hsWindow.trackingNoMode|w=1920,h=1080"
+            );
+            assert_eq!(row.tone, StatusTone::Ok);
+            assert!(row.tip_raw.is_none(), "{mode:?}");
+        }
     }
 
     fn tip_of_row(row: &StatusPageRowVM) -> String {
@@ -2912,16 +2957,19 @@ mod tests {
         let row = fx.row("st-mem").expect("侧车开着");
         assert!(!render(&row.text).contains("99"));
         assert_eq!(tip(&row), "scene=99");
-        // 场景行：字典里没有 `scene.<raw>` 时回退「未知场景（{raw}）」
+        // 场景行：字典里没有 `scene.<raw>` 时回退「场景 {raw}」
         fx.hs.scene = Some("WEIRD".into());
-        let scene = fx.row("st-scene").expect("恒在");
+        let scene = fx.row("st-scene").expect("有场景");
         assert_eq!(render(&scene.text), "scene.WEIRD");
         assert_eq!(
             render_with(&scene.text, &["scene.WEIRD"]),
             "scene.unknown|raw=WEIRD"
         );
+        // 没有场景：不出这一行
         fx.hs.scene = None;
-        assert_eq!(fx.text("st-scene"), "misc.unknown");
+        assert!(fx.row("st-scene").is_none());
+        fx.hs.scene = Some(String::new());
+        assert!(fx.row("st-scene").is_none());
     }
 
     /// statusHostIssuesDom「IR-E-05：日志摄入按结构化问题逐条本地化」：各条以 `list.sepClause` 连接，诊断串进悬停。
@@ -3563,7 +3611,7 @@ mod tests {
         assert_eq!(row.tone, StatusTone::Info);
     }
 
-    /// 页脚提示（IR2-G-21）：窗口模式未知 / 独占全屏 / 没有窗口时露出，有边框 / 无边框窗口时收起。
+    /// 页脚提示（IR2-G-21）：确认是独占全屏才露出；有边框 / 无边框窗口、模式不知道、没有窗口时都收起。
     #[test]
     fn footer_tip_follows_window_mode() {
         let mut fx = Fx::healthy();
@@ -3571,8 +3619,32 @@ mod tests {
         fx.hs.hs_window.as_mut().expect("基态有窗口").mode = Some(HsWindowMode::Windowed);
         assert!(!fx.page().footer_tip);
         fx.hs.hs_window.as_mut().expect("基态有窗口").mode = Some(HsWindowMode::Unknown);
+        assert!(!fx.page().footer_tip);
+        fx.hs.hs_window.as_mut().expect("基态有窗口").mode = None;
+        assert!(!fx.page().footer_tip);
+        fx.hs.hs_window.as_mut().expect("基态有窗口").mode = Some(HsWindowMode::Fullscreen);
         assert!(fx.page().footer_tip);
         fx.hs.hs_window = None;
-        assert!(fx.page().footer_tip);
+        assert!(!fx.page().footer_tip);
+    }
+
+    /// 侧车未附加：按炉石进程是否在跑分开说（与进程行同一份事实）；进程探测失败、不知道在不在跑时只说未附加。
+    #[test]
+    fn detached_reader_says_whether_hearthstone_runs() {
+        let mut fx = Fx::healthy();
+        fx.hs.mem_reader = Some(MemReaderVM::default());
+        let row = fx.row("st-mem").expect("侧车开着");
+        assert_eq!(render(&row.text), "status.memReader.detachedLoading");
+        assert_eq!(row.tone, StatusTone::Warn);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::RetryMemoryReader, "act.retry", None)]
+        );
+        fx.hs.process_running = false;
+        assert_eq!(fx.text("st-process"), "status.notRunning");
+        assert_eq!(fx.text("st-mem"), "status.memReader.detachedNoGame");
+        fx.hs.process_detection_error = Some(true);
+        assert_eq!(fx.text("st-process"), "status.processError");
+        assert_eq!(fx.text("st-mem"), "status.memReader.detached");
     }
 }

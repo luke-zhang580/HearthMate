@@ -206,7 +206,7 @@ bg_panel_contract! {
         pub tribes: Option<BgTribesVM>,
         /// 商店 chips；空 = 商店行不出
         pub shop: Vec<BgShopChipVM>,
-        /// 对手 MMR 一行（`bg.oppMmr`，只按昵称匹配上的套 `misc.withNote` 标疑似），` · ` 连接；无数据时缺省
+        /// 对手 MMR 一行（`bg.oppMmr`，只列昵称唯一匹配上的对手），` · ` 连接；无数据时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_mmr: Option<UiText>,
     }
@@ -237,7 +237,7 @@ bg_panel_contract! {
     pub struct BgHeroPickRowVM {
         pub hero_card_id: String,
         pub name: String,
-        /// 「场均 · 前四 · 冠军 · 样本」；没有云端场均时写 `bg.heroPickNoData`
+        /// 「场均 · 前四 · 冠军 · 样本」；没有云端场均时为空
         pub stat: UiText,
     }
 }
@@ -246,13 +246,13 @@ bg_panel_contract! {
     /// 饰品 / 黑暗赠礼候选的一行（TS `renderBgOffer`；与 `bg.offer.candidates` 逐下标对齐）。
     pub struct BgOfferRowVM {
         pub card_id: String,
-        /// 名字，同时是悬停全文（黑暗赠礼：`名字 · 礼品名`，礼品认不出写 `bg.offer.giftUnknown`）
+        /// 名字，同时是悬停全文（黑暗赠礼：`名字 · 礼品名`，没有礼品名时只写名字）
         pub label: UiText,
-        /// 云端一栏（关 / 无数据 / `Firestone · 场均 · 选取率 · 样本 · 样本少`）
+        /// 云端一栏（`Firestone · 场均 · 选取率 · 样本`）；云统计关着或没有场均时为空
         pub cloud: UiText,
-        /// 本机一栏（没见过 / 不足 3 次只报次数 / `本机 · 场均 · 选取率 · 次数`）
+        /// 本机一栏（`本机 · 场均 · 选取率 · 次数`）；没出现过也没选过时为空
         pub mine: UiText,
-        /// 本机一栏没见过或不足 3 次（挂 `.low`）
+        /// 宿主恒给 false（样本少不再标记，ROADMAP D18 R4）
         pub mine_low: bool,
     }
 }

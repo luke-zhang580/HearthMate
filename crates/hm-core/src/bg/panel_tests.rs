@@ -23,7 +23,6 @@ const ZH: &[(&str, &str)] = &[
     ("bg.turnLabel", "第 {n} 回合"),
     ("bg.subTavern", "酒馆 {n}"),
     ("bg.tier", "{n} 本"),
-    ("bg.heroPickNoData", "无云端数据"),
     ("cloud.avgPlace", "场均 {n}"),
     ("cloud.top4", "前四 {n}%"),
     ("cloud.top1", "冠军 {n}%"),
@@ -36,13 +35,7 @@ const ZH: &[(&str, &str)] = &[
     ("bg.offer.pickRate", "选取 {n}%"),
     ("bg.offer.picks", "选 {picked}/{offered}"),
     ("bg.offer.mine", "本机"),
-    ("bg.offer.mineNone", "本机无记录"),
-    ("bg.offer.lowSample", "样本不足"),
-    ("bg.offer.cloudOff", "云统计已关闭"),
-    ("bg.offer.giftUnknown", "礼品未识别"),
     ("bg.oppMmr", "{name} {n}"),
-    ("bg.oppMmrApprox", "疑似"),
-    ("misc.withNote", "{text}（{note}）"),
     ("bg.shopTriple", "可三连"),
     ("bg.pin.shopMinion", "已置顶的随从"),
     ("bg.pin.shopRace", "已置顶的种族"),
@@ -542,10 +535,10 @@ fn settings_parse_with_ts_defaults() {
 
 /* ───────────────────────── 候选（bgOfferDom / bgOverlayDom） ───────────────────────── */
 
-/// bgOfferDom「F1-07 纯函数：本机统计选够 3 次才给场均 / 选取率；云端样本少标出来但照常显示」。
+/// bgOfferDom「F1-07 纯函数」：本机出现过或选过就给场均（有名次时）/ 选取率 / 次数，不设样本门槛；云端开着且有场均才给，
+/// 样本数有就带上、多少都不标记。
 #[test]
-fn offer_views_follow_sample_thresholds() {
-    assert_eq!(BG_OFFER_MIN_PICKS, 3);
+fn offer_views_carry_values_without_sample_thresholds() {
     let mine = |offered: Option<i64>, picked: Option<i64>, avg: Option<f64>| {
         offer_mine_view(&BgOfferCandidateVM {
             my_offered: offered,
@@ -554,34 +547,27 @@ fn offer_views_follow_sample_thresholds() {
             ..BgOfferCandidateVM::default()
         })
     };
-    assert_eq!(mine(None, None, None), OfferMineView::NoData);
-    assert_eq!(mine(Some(0), Some(0), None), OfferMineView::NoData);
+    let mine_ok = |avg: Option<&str>, pick: &str, picked: i64, offered: i64| {
+        Some(OfferMineView {
+            avg: avg.map(str::to_string),
+            pick: pick.to_string(),
+            picked,
+            offered,
+        })
+    };
+    assert_eq!(mine(None, None, None), None);
+    assert_eq!(mine(Some(0), Some(0), None), None);
     assert_eq!(
         mine(Some(5), Some(2), Some(1.0)),
-        OfferMineView::Low {
-            picked: 2,
-            offered: 5
-        }
+        mine_ok(Some("1.00"), "40", 2, 5)
     );
     assert_eq!(
         mine(Some(4), Some(3), Some(2.3333)),
-        OfferMineView::Ok {
-            avg: Some("2.33".to_string()),
-            pick: "75".to_string(),
-            picked: 3,
-            offered: 4,
-        }
+        mine_ok(Some("2.33"), "75", 3, 4)
     );
+    assert_eq!(mine(Some(3), Some(0), None), mine_ok(None, "0", 0, 3));
     // 选中次数比出现次数多（手改过的战绩）按选中次数封顶，选取率不超过 100%
-    assert_eq!(
-        mine(Some(2), Some(3), None),
-        OfferMineView::Ok {
-            avg: None,
-            pick: "100".to_string(),
-            picked: 3,
-            offered: 3,
-        }
-    );
+    assert_eq!(mine(Some(2), Some(3), None), mine_ok(None, "100", 3, 3));
 
     let cloud = |avg: Option<f64>, pick: Option<f64>, n: Option<i64>, on: bool| {
         offer_cloud_view(
@@ -594,29 +580,24 @@ fn offer_views_follow_sample_thresholds() {
             on,
         )
     };
-    assert_eq!(cloud(Some(3.0), None, None, false), OfferCloudView::Off);
-    assert_eq!(cloud(None, None, None, true), OfferCloudView::NoData);
+    assert_eq!(cloud(Some(3.0), None, None, false), None);
+    assert_eq!(cloud(None, None, None, true), None);
+    assert_eq!(cloud(Some(f64::NAN), None, None, true), None);
     assert_eq!(
-        cloud(Some(f64::NAN), None, None, true),
-        OfferCloudView::NoData
-    );
-    assert_eq!(
-        cloud(Some(4.0), None, Some(BG_OFFER_CLOUD_MIN_N - 1), true),
-        OfferCloudView::Ok {
+        cloud(Some(4.0), None, Some(99), true),
+        Some(OfferCloudView {
             avg: "4.00".to_string(),
             pick: None,
             n: Some(99),
-            low: true,
-        }
+        })
     );
     assert_eq!(
         cloud(Some(3.456), Some(12.4), Some(5000), true),
-        OfferCloudView::Ok {
+        Some(OfferCloudView {
             avg: "3.46".to_string(),
             pick: Some("12".to_string()),
             n: Some(5000),
-            low: false,
-        }
+        })
     );
 }
 
@@ -628,7 +609,8 @@ fn offer_bg(kind: BgOfferKind, candidates: Vec<BgOfferCandidateVM>) -> BgVM {
     }
 }
 
-/// bgOfferDom「F1-07：饰品候选同时列 Firestone 与本机统计；缺数据如实写，本机样本不足只报次数」。
+/// bgOfferDom「F1-07：饰品候选同时列 Firestone 与本机统计」：没有数值的那一栏为空（线上是空 `UiText`），本机选得少也照常
+/// 给选取率与次数，不挂 `.low`。
 #[test]
 fn trinket_offer_rows_render_cloud_and_mine() {
     let bg = offer_bg(
@@ -682,21 +664,20 @@ fn trinket_offer_rows_render_cloud_and_mine() {
         zh(&offer.rows[0].mine),
         "本机 · 场均 3.25 · 选取 67% · 选 4/6"
     );
-    assert!(!offer.rows[0].mine_low);
+    assert_eq!(zh(&offer.rows[1].cloud), "", "云端没有数值就不写");
+    assert_eq!(zh(&offer.rows[1].mine), "本机 · 选取 50% · 选 1/2");
+    assert_eq!(zh(&offer.rows[2].cloud), "");
+    assert_eq!(zh(&offer.rows[2].mine), "");
     assert_eq!(
-        zh(&offer.rows[1].cloud),
-        "无云端数据",
-        "云端没有就写明，不留空"
+        serde_json::to_value(&offer.rows[2].mine).expect("序列化"),
+        json!({})
     );
-    assert_eq!(zh(&offer.rows[1].mine), "本机 · 选 1/2 · 样本不足");
-    assert!(offer.rows[1].mine_low);
-    assert_eq!(zh(&offer.rows[2].mine), "本机无记录");
-    assert!(offer.rows[2].mine_low);
+    assert!(offer.rows.iter().all(|r| !r.mine_low));
 }
 
-/// bgOfferDom「F1-07：云统计关闭时云端一栏写『已关闭』，标题提示换成只看本机」。
+/// bgOfferDom「F1-07：云统计关闭时云端一栏为空，标题提示换成只看本机」。
 #[test]
-fn offer_with_cloud_off_says_so() {
+fn offer_with_cloud_off_leaves_the_cloud_column_empty() {
     let bg = offer_bg(
         BgOfferKind::Trinket,
         vec![BgOfferCandidateVM {
@@ -711,11 +692,11 @@ fn offer_with_cloud_off_says_so() {
     let offer = panel(&bg, None, &BgPins::default(), &s)
         .offer
         .expect("有候选");
-    assert_eq!(zh(&offer.rows[0].cloud), "云统计已关闭");
+    assert_eq!(zh(&offer.rows[0].cloud), "");
     assert_eq!(zh(&offer.hint), "云统计已关闭：只看本机");
 }
 
-/// bgOfferDom「F1-07：黑暗赠礼候选带礼品名（认不出写『礼品未识别』），没有选择窗口时不出块」。
+/// bgOfferDom「F1-07：黑暗赠礼候选带礼品名（认不出时只写随从名），没有选择窗口时不出块」。
 #[test]
 fn dark_gift_rows_carry_gift_names() {
     let bg = offer_bg(
@@ -741,12 +722,8 @@ fn dark_gift_rows_carry_gift_names() {
     assert_eq!(offer.kind, BgOfferKind::DarkGift);
     assert_eq!(zh(&offer.title), "黑暗赠礼");
     assert_eq!(zh(&offer.rows[0].label), "随从甲 · 镀金");
-    assert_eq!(zh(&offer.rows[1].label), "随从乙 · 礼品未识别");
-    assert_eq!(
-        zh(&offer.rows[0].cloud),
-        "无云端数据",
-        "黑暗赠礼没有公开统计"
-    );
+    assert_eq!(zh(&offer.rows[1].label), "随从乙");
+    assert_eq!(zh(&offer.rows[0].cloud), "", "黑暗赠礼没有公开统计");
     let none = panel(
         &BgVM {
             heroes: vec![hero("H")],
@@ -763,9 +740,9 @@ fn dark_gift_rows_carry_gift_names() {
         .is_none());
 }
 
-/// bgOverlayDom「悬浮层战棋主区：选人阶段渲染候选表，缺云端数据时明写『无云端数据』」。
+/// bgOverlayDom「悬浮层战棋主区：选人阶段渲染候选表」：缺云端数据时数据栏为空，只留英雄名。
 #[test]
-fn hero_picks_render_cloud_or_no_data() {
+fn hero_picks_render_cloud_or_leave_the_stat_empty() {
     let bg = BgVM {
         heroes: vec![hero("TB_BaconShop_HERO_01")],
         hero_picks: Some(vec![
@@ -791,11 +768,8 @@ fn hero_picks_render_cloud_or_no_data() {
     assert_eq!(picks.len(), 2, "两个候选各一行");
     assert_eq!(picks[0].name, "甲");
     assert_eq!(zh(&picks[0].stat), "场均 4.12 · 前四 52.3% · 样本 1200");
-    assert_eq!(
-        zh(&picks[1].stat),
-        "无云端数据",
-        "缺数据要写明，不能留空让人以为是 0"
-    );
+    assert_eq!(picks[1].name, "乙");
+    assert_eq!(picks[1].stat, UiText::default(), "没有数值就不写");
     let none = BgVM {
         hero_picks: Some(Vec::new()),
         ..BgVM::default()
@@ -826,7 +800,6 @@ fn env_has_mmr_and_shop_while_gold_lives_in_the_header() {
             BgOppMmrVM {
                 name: "LongNicknamePlayer".to_string(),
                 rating: 6500,
-                approx: Some(true),
                 ..BgOppMmrVM::default()
             },
             BgOppMmrVM {
@@ -850,8 +823,8 @@ fn env_has_mmr_and_shop_while_gold_lives_in_the_header() {
     let env = vm.env.expect("环境区");
     assert_eq!(
         env.opp_mmr.as_ref().map(zh).as_deref(),
-        Some("LongNicknamePlayer 6500（疑似） · 另一个对手 7200"),
-        "只按昵称匹配上的标疑似"
+        Some("LongNicknamePlayer 6500 · 另一个对手 7200"),
+        "宿主给的分数逐个列出，不加后缀"
     );
     assert_eq!(env.shop.len(), 2);
     assert!(env.shop.iter().all(|c| !c.want && c.pin.is_none()));
@@ -1200,7 +1173,7 @@ fn last_combat_columns_and_opponent_pick() {
         ]
     );
 
-    // Duo：我方队友 / 对方队友列只在有冻结盘面时出；英雄名缺省写「未知」，回合 0 不写回合
+    // Duo：我方队友 / 对方队友列只在有冻结盘面时出；没有英雄名只写列名，回合 0 不写回合
     bg.duo_boards = Some(BgDuoBoardsVM {
         my_teammate: Some(BgDuoBoardVM {
             hero_card_id: None,
@@ -1233,7 +1206,7 @@ fn last_combat_columns_and_opponent_pick() {
     );
     assert_eq!(
         zh(&combat.columns[3].title),
-        "bg.oppTeammateBoard · 未知",
+        "bg.oppTeammateBoard",
         "字典缺键按键名写"
     );
 
