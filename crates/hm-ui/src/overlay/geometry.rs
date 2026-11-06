@@ -306,6 +306,19 @@ pub(crate) fn overlay_edge_gap(inner_h: f64) -> f64 {
 /// 我方面板贴边后压住结束回合按钮估算区的比例达到这一档，默认上缘就改到按钮下方（IR2-F-05）。
 const END_TURN_YIELD_RATIO: f64 = 0.25;
 
+/// 左侧面板（对手 / 战棋）在 16:9 及更宽客户区上的缺省设计宽：280 会压住出牌历史栏约三分之二，262 压不过半。
+/// 16:10、4:3 下历史栏贴着屏幕左边，收到可读宽度也让不开，维持缺省宽。
+const LEFT_PANEL_W_WIDE: f64 = 262.0;
+
+/// 左侧面板缺省设计宽：客户区宽高比 ≥ 16:9 时取 [`LEFT_PANEL_W_WIDE`]，否则 `fallback`。
+pub(crate) fn overlay_left_panel_width(inner_w: f64, inner_h: f64, fallback: f64) -> f64 {
+    if inner_w * 9.0 >= inner_h * 16.0 {
+        LEFT_PANEL_W_WIDE
+    } else {
+        fallback
+    }
+}
+
 /// 面板默认落位（UI-02 / IR2-F-05）：按客户区比例贴紧屏边，我方面板必要时整块让到结束回合按钮下方。
 /// 我方（`Right`）贴右、对手 / 战棋 / 竞技场（`Left`）贴左；上缘 10% 客户区高。
 pub(crate) fn overlay_default_panel_pos(
@@ -1296,6 +1309,47 @@ mod tests {
                 );
                 assert!(z.y >= 0.0 && z.y + z.h <= h, "{w}x{h} {:?} 纵向越界", z.id);
             }
+        }
+    }
+
+    /// 16:9 及更宽时左侧面板缺省收窄到 262，压住出牌历史栏不过半；16:10 / 4:3 维持 280。客户区高低于 864 时
+    /// 自动缩放停在下限 0.8，屏上宽收不下去：1366×768 仍压住约八成。
+    #[test]
+    fn left_panel_narrows_on_wide_screens() {
+        let covered = |w: f64, h: f64| {
+            let pw = overlay_left_panel_width(w, h, 280.0) * overlay_effective_scale(1.0, h);
+            let opp = overlay_default_panel_pos(PanelSide::Left, pw, w, h);
+            let history = zone(&overlay_avoid_zones(w, h), AvoidZoneId::History);
+            (overlap_x(opp.x, pw, &history), history.w)
+        };
+        for (w, h) in [
+            (1920.0, 1080.0),
+            (1600.0, 900.0),
+            (2560.0, 1440.0),
+            (2560.0, 1080.0),
+        ] {
+            assert_eq!(overlay_left_panel_width(w, h, 280.0), 262.0, "{w}x{h}");
+            let (c, zone_w) = covered(w, h);
+            assert!(c <= 0.5 * zone_w, "{w}x{h}：{c} / {zone_w}");
+        }
+        assert_eq!(overlay_left_panel_width(1366.0, 768.0, 280.0), 262.0);
+        let (c, zone_w) = covered(1366.0, 768.0);
+        assert!((c - 58.6).abs() < 0.01 && zone_w == 73.0, "{c} / {zone_w}");
+        near(
+            overlap_x(
+                6.0,
+                262.0,
+                &zone(&overlay_avoid_zones(1920.0, 1080.0), AvoidZoneId::History),
+            ),
+            50.0,
+        );
+        for (w, h) in [
+            (1280.0, 800.0),
+            (1680.0, 1050.0),
+            (1024.0, 768.0),
+            (1280.0, 1024.0),
+        ] {
+            assert_eq!(overlay_left_panel_width(w, h, 280.0), 280.0, "{w}x{h}");
         }
     }
 

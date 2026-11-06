@@ -34,15 +34,16 @@ use super::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, body_zoom_fit, body_zoom_needs_fix,
     body_zoom_refit, clamp_overlay_panel_pos, counter_host_needs_refit, measure_visible_span,
     mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale,
-    overlay_panel_auto_max_height, overlay_panel_fixed_height, overlay_panel_top_avoiding,
-    overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale, resolve_overlay_panel_pos,
-    secret_cands_placement, MulliganRectsInput, PanelSide, Rect, SecretCandsInput, Xy,
-    ZoomKeyInput,
+    overlay_left_panel_width, overlay_panel_auto_max_height, overlay_panel_fixed_height,
+    overlay_panel_top_avoiding, overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale,
+    resolve_overlay_panel_pos, secret_cands_placement, MulliganRectsInput, PanelSide, Rect,
+    SecretCandsInput, Xy, ZoomKeyInput,
 };
 
 /* ───────────────────────── 常量（TS 缺省实参） ───────────────────────── */
 
-/// 面板缺省宽 / 列表面板（战棋 / 竞技场）定宽（TS `overlayPanelWidth` 的 fallback、`'280px'`）。
+/// 面板缺省宽 / 竞技场列表面板定宽（TS `overlayPanelWidth` 的 fallback、`'280px'`）；左侧面板在宽屏上另见
+/// [`overlay_left_panel_width`]。
 const PANEL_W: f64 = 280.0;
 /// 面板最小高（TS `overlayPanelFixedHeight` / `overlayPanelAutoMaxHeight` 的 `minH`）。
 const PANEL_MIN_H: f64 = 160.0;
@@ -548,7 +549,8 @@ fn place_xy(i: &PlaceInput<'_>) -> Xy {
     // 拉伸刚提交：按提交的宽折算锚点（D-7）——贴右的面板这几帧不整块错开 Δw
     let w = i
         .pending_w
-        .map_or(i.width, |pw| overlay_panel_width(pw, PANEL_W) * i.scale);
+        .filter(|pw| *pw > 0.0)
+        .map_or(i.width, |pw| pw * i.scale);
     let px = resolve_overlay_panel_pos(i.saved, w, i.vw, i.vh);
     let pos = clamp_overlay_panel_pos(px, i.def.x, i.def.y, i.vw, i.vh, VIEW_MARGIN);
     if i.avoid.is_empty() || (px.x >= 0.0 && px.y >= 0.0) {
@@ -696,8 +698,9 @@ fn layout_solo(solo: PanelName) {
 /// 全屏层（TS `layoutPanels` 的非 solo 分支 + `placeSecretCands`）。
 fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
     // UI-06：屏上实际宽 = 设置宽 × 实际缩放；带锚点的位置按它折算（D-7）
+    let left_w = overlay_left_panel_width(env.vw, env.vh, PANEL_W);
     let deck_w = overlay_panel_width(g.size_deck.w, PANEL_W) * env.scale;
-    let opp_w = overlay_panel_width(g.size_opp.w, PANEL_W) * env.scale;
+    let opp_w = overlay_panel_width(g.size_opp.w, left_w) * env.scale;
     let list_w = PANEL_W * env.scale;
     let avoid = mulligan_avoid_rects(ctx, g, env);
     let deck_def = overlay_default_panel_pos(PanelSide::Right, deck_w, env.vw, env.vh);
@@ -706,9 +709,10 @@ fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
     let opp = place(PanelName::Opp, &g.pos_opp, opp_def, opp_w, env, &avoid);
     let transform = format!("scale({})", css_num(env.scale));
     if let Some(bg_el) = panel_el(PanelName::Bg) {
-        let bg_def = overlay_default_panel_pos(PanelSide::Left, list_w, env.vw, env.vh);
-        let bg = place(PanelName::Bg, &g.pos_bg, bg_def, list_w, env, &avoid);
-        put(PanelName::Bg, Prop::Width, "280px");
+        let bg_w = left_w * env.scale;
+        let bg_def = overlay_default_panel_pos(PanelSide::Left, bg_w, env.vw, env.vh);
+        let bg = place(PanelName::Bg, &g.pos_bg, bg_def, bg_w, env, &avoid);
+        put(PanelName::Bg, Prop::Width, &px(left_w));
         put(PanelName::Bg, Prop::Transform, &transform);
         // 战棋面板只有自动高度：上限按上缘与缩放折算，拖低 / 放大后底部不掉出屏外（IR-F-08）
         let top = bg.map_or_else(|| f64::from(bg_el.offset_top()), |b| b.y);
@@ -725,8 +729,14 @@ fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
         put(PanelName::Arena, Prop::Width, "280px");
         put(PanelName::Arena, Prop::Transform, &transform);
     }
-    apply_size(PanelName::Deck, &g.size_deck, deck.map(|d| d.y), env);
-    apply_size(PanelName::Opp, &g.size_opp, opp.map(|o| o.y), env);
+    apply_size(
+        PanelName::Deck,
+        &g.size_deck,
+        deck.map(|d| d.y),
+        PANEL_W,
+        env,
+    );
+    apply_size(PanelName::Opp, &g.size_opp, opp.map(|o| o.y), left_w, env);
     put(PanelName::Deck, Prop::Transform, &transform);
     put(PanelName::Opp, Prop::Transform, &transform);
     place_secret_cands(ctx, g, env, deck);
@@ -763,8 +773,8 @@ fn place(
     Some(pos)
 }
 
-/// TS `applySize`：宽默认 280；固定高夹进视口；自动高按上缘与缩放写上限。拉伸中不碰。
-fn apply_size(p: PanelName, saved: &OverlaySize, top: Option<f64>, env: &Env) {
+/// TS `applySize`：没存宽时用 `default_w`；固定高夹进视口；自动高按上缘与缩放写上限。拉伸中不碰。
+fn apply_size(p: PanelName, saved: &OverlaySize, top: Option<f64>, default_w: f64, env: &Env) {
     let Some(el) = panel_el(p) else {
         return;
     };
@@ -773,7 +783,7 @@ fn apply_size(p: PanelName, saved: &OverlaySize, top: Option<f64>, env: &Env) {
         return;
     }
     let (w, h) = drag::resolve_pending_size(node, saved);
-    put(p, Prop::Width, &px(overlay_panel_width(w, PANEL_W)));
+    put(p, Prop::Width, &px(overlay_panel_width(w, default_w)));
     let top = top.unwrap_or_else(|| f64::from(el.offset_top()));
     match height_rule(h, top, env.vh, env.scale) {
         HeightRule::Fixed(fixed) => {
