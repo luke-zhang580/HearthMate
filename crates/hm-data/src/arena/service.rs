@@ -13,7 +13,7 @@ use hm_core::types::{ArenaMode, ArenaRun, StoreIssue};
 
 use super::memory_deck::{ArenaDeckFrameStats, ArenaMemoryDeckApply, ArenaMemoryDraft};
 use super::store::{ArenaFlushStep, ArenaStore, ArenaStoreOptions, RarityLookup, SetRunModeResult};
-use super::{repair, runs, PackageMembers};
+use super::{runs, wiring, PackageMembers};
 use crate::cards::CardsDb;
 use crate::clock::Clock;
 
@@ -275,7 +275,7 @@ impl ArenaService {
                 state.store.finish_contains();
             }
             state.store.set_catching_up(catchup);
-            repair::apply_arena_event(&mut state.store, event, catchup);
+            wiring::apply_arena_event(&mut state.store, event, catchup);
             state.store.set_catching_up(false);
             match event {
                 ArenaEvent::ContainsBegin { .. } | ArenaEvent::Contains { .. } => {

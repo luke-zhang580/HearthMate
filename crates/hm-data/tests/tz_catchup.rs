@@ -217,7 +217,7 @@ fn utc8_live_then_catchup_dedupes_to_one_record() {
 
 /// 把 hm-core 的竞技场事件接到 store：直接走生产接线（TD-02 后两边同一个类型）。
 fn apply(store: &mut ArenaStore, ev: &ArenaEvent) {
-    hm_data::arena::repair::apply_arena_event(store, ev, false);
+    hm_data::arena::apply_arena_event(store, ev, false);
 }
 
 fn arena_store(dir: &Path, now: i64) -> ArenaStore {

@@ -12,7 +12,7 @@
 //! | [`service`] | 具体服务：持有状态/IO/修订号/静默窗/缓存，锁序在领域内部闭合 |
 //! | [`memory_deck`] | 侧车牌表选择与去重，主牌规范化、低频帧统计 |
 //! | [`live`] | 直播选秀态（进行中轮次、已入组牌、三选一取用优先级） |
-//! | [`repair`] | 日志事件 → 存储的接线（[`apply_arena_event`]，实时与冷启动追赶共用） |
+//! | [`wiring`] | 日志事件 → 存储的接线（[`apply_arena_event`]，实时与冷启动追赶共用） |
 //! | [`packages`] | 本机「传说 → 组卡」表（`arena-packages.json`）与对手传说组提示判定（WP-4D，F1-06 c） |
 //! | [`draft_view`] | 竞技场选秀悬浮层的展示投影 `AppState.arenaDraft`（WASM 批 5 O-06：舞台评分格 / 原因胶囊 / 列表行文案） |
 //!
@@ -28,12 +28,12 @@ pub mod events;
 pub mod live;
 pub mod memory_deck;
 pub mod packages;
-pub mod repair;
 pub mod runs;
 pub mod season;
 pub mod service;
 pub mod store;
 pub mod view;
+pub mod wiring;
 
 pub use service::ArenaService;
 
@@ -51,7 +51,6 @@ pub use packages::{
     arena_package_book_file, arena_package_hints, learn_arena_package_groups, ArenaPackageBook,
     ArenaPackageGroup, ArenaPackageIndex, ARENA_PACKAGE_BOOK_FILE,
 };
-pub use repair::apply_arena_event;
 pub use runs::{
     arena_mode_from_game_type, arena_run_record_from_matches, group_arena_matches_by_run,
     is_arena_match_game_type, sort_arena_runs_chronologically, ArenaMatchRef, ArenaRunRecord,
@@ -66,3 +65,4 @@ pub use store::{
     AuthoritativeDeckOpts, PackageMembers, RarityLookup, SetRunModeResult,
     DEFAULT_PERSIST_DEBOUNCE_MS,
 };
+pub use wiring::apply_arena_event;

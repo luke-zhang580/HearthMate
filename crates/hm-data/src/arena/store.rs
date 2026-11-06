@@ -63,7 +63,6 @@
 //! | `clearCompletedRuns` / `flush` / `dispose` | 同名 snake_case |
 //! | `setRarityOf` / `setPackageMembersOf` / `clampAllPicks` | 同名 snake_case |
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -82,9 +81,7 @@ use super::deck_sync::{
 use super::packages::{arena_package_book_file, ArenaPackageBook, ArenaPackageIndex};
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
-use crate::fs::{
-    cleanup_stale_temp_files, prune_corrupt_backups, write_json_atomic, AtomicWriteOptions,
-};
+use crate::fs::{cleanup_stale_temp_files, write_json_atomic, AtomicWriteOptions};
 
 /// 挂起中的开局码上限：轮次还没建起来时先攒着，超出丢最旧（TS `MAX_PENDING_QUEUED_CODES`）。
 const MAX_PENDING_QUEUED_CODES: usize = 16;
@@ -630,29 +627,12 @@ impl ArenaStore {
 
     /// 根级损坏（形状不认识 / JSON 解析失败）：先改名备份让位，备份失败即进入拒写模式。
     fn on_root_corrupt(&mut self) {
-        let backup = self.backup_corrupt();
+        let backup = crate::fs::backup_corrupt(&self.file, &self.clock);
         if backup.is_none() {
             self.snapshot_unprotected = true;
         }
         let name = backup.as_deref().map(base_name);
         self.note_issue(StoreIssueKind::Corrupt, name, None, None, None);
-    }
-
-    fn corrupt_dest(&self) -> PathBuf {
-        let mut name = self.file.as_os_str().to_os_string();
-        name.push(format!(".corrupt-{}", self.clock.now_ms()));
-        PathBuf::from(name)
-    }
-
-    /// 损坏档案改名备份（不阻断启动）；成功返回备份路径。
-    fn backup_corrupt(&self) -> Option<PathBuf> {
-        if !self.file.exists() {
-            return None;
-        }
-        let dest = self.corrupt_dest();
-        fs::rename(&self.file, &dest).ok()?;
-        let _ = prune_corrupt_backups(&self.file, crate::fs::CORRUPT_BACKUP_KEEP);
-        Some(dest)
     }
 
     /// 部分记录损坏 / 有损读时先复制备份；原文件保留到净化后的原子写成功。
@@ -1973,7 +1953,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
         store.begin_run(Some("draft:1"), Some(100), false);
-        crate::arena::repair::apply_arena_event(
+        crate::arena::wiring::apply_arena_event(
             &mut store,
             &ArenaEvent::Mode {
                 mode: "REDRAFTING".into(),
