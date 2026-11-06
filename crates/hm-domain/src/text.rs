@@ -1,7 +1,7 @@
 //! 小型纯文本工具函数（WP-2C W2 / P2-1）。
 //!
-//! - `has_windows_drive_prefix`、`decode_file_url`：自 hm-app `skin_presets.rs` 下沉（设置层升级旧
-//!   `file://C:/…`、皮肤预设与 IPC 校验的 `file://` 形状关共用）；
+//! - `has_windows_drive_prefix`、`decode_file_url`：自 hm-app `skin_presets.rs` 下沉（皮肤预设与 IPC 校验的
+//!   `file://` 形状关共用）；
 //! - `url_userinfo_at` 及其两个私有判据：自 hm-app `logging.rs` 下沉（写入剥离、诊断包打码、日志脱敏
 //!   三道共用）；
 //! - HTTP 覆盖页 token 的纯判据 `TOKEN_HEX_LEN`、`token_is_well_formed`、
@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-/// `C:/…` 形式的盘符前缀（设置层升级旧 `file://C:/…` 也用它）。
+/// `C:/…` 形式的盘符前缀。
 #[must_use]
 pub fn has_windows_drive_prefix(s: &str) -> bool {
     let b = s.as_bytes();
@@ -23,20 +23,13 @@ pub fn has_windows_drive_prefix(s: &str) -> bool {
 
 /// 本机 `file://` URL → 绝对路径（E1-08 的形状关）。**不碰文件系统。**
 ///
-/// 收：`file:///C:/…`、Rust 版 C3-15 之前写出的 `file://C:/…`（少一个斜杠）、Unix 的
-/// `file:///abs/…`。拒：主机形式（`file://host/…`，UNC）、解码后以 `//` / `\\` 开头的
+/// 收：`file:///C:/…`、Unix 的 `file:///abs/…`。拒：主机形式（`file://host/…`，UNC；少一个斜杠的
+/// `file://C:/…` 同样落在这里）、解码后以 `//` / `\\` 开头的
 /// （`file:////host`、`%2F%2F`、`\\?\` 设备路径——对它们调 `exists()` 就会发起 SMB，外泄 NTLM 哈希）、
 /// 非法百分号序列、`..` 路径段、本平台上不是绝对路径的。
 #[must_use]
 pub fn decode_file_url(url: &str) -> Option<PathBuf> {
     let raw = url.strip_prefix("file://")?;
-    let legacy;
-    let raw = if has_windows_drive_prefix(raw) {
-        legacy = format!("/{raw}");
-        legacy.as_str()
-    } else {
-        raw
-    };
     if !raw.starts_with('/') {
         return None;
     }
@@ -170,4 +163,21 @@ pub fn token_is_well_formed(token: &str) -> bool {
 #[must_use]
 pub fn http_overlay_token_needs_persist(has_store: bool, persisted: &str, current: &str) -> bool {
     has_store && persisted != current
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_file_url;
+
+    /// `file://C:/…`（少一个斜杠，盘符落在主机位）与别的主机形式一样不收；`file:///C:/…` 照常解出盘符路径。
+    #[test]
+    fn two_slash_drive_url_is_rejected() {
+        assert_eq!(decode_file_url("file://C:/x.png"), None);
+        assert_eq!(decode_file_url("file://c:/u/skins/current/a.png"), None);
+        let ok = decode_file_url("file:///C:/x.png").expect("三斜杠盘符路径");
+        #[cfg(windows)]
+        assert_eq!(ok, std::path::PathBuf::from("C:/x.png"));
+        #[cfg(not(windows))]
+        assert_eq!(ok, std::path::PathBuf::from("/C:/x.png"));
+    }
 }

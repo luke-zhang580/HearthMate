@@ -500,12 +500,7 @@ fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
         return Some(Value::from(trimmed));
     }
     let rest = trimmed.strip_prefix("file://")?;
-    // C3-15 / R2：Rust 版旧 `file_url` 在 Windows 上写出 `file://C:/…`（少一个斜杠，盘符被当主机名），
-    // 读回时升级成 `file:///C:/…`；否则会被下面的 UNC 判定丢掉，重启后底图消失
-    let upgraded = crate::text::has_windows_drive_prefix(rest).then(|| format!("file:///{rest}"));
-    let url = upgraded.as_deref().unwrap_or(trimmed);
-    let rest = &url["file://".len()..];
-    let decoded = percent_decode(url)?;
+    let decoded = percent_decode(trimmed)?;
     // 路径穿越与 UNC（file://host/share、file:////host、%2F%2Fhost）一律拒绝
     let path_part = &decoded["file://".len()..];
     if decoded.contains("..")
@@ -514,7 +509,7 @@ fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
     {
         return None;
     }
-    decoded.contains("/skins/").then(|| Value::from(url))
+    decoded.contains("/skins/").then(|| Value::from(trimmed))
 }
 
 /// `decodeURIComponent` 的等价（非法 `%` 序列返回 `None`，与 TS 的 throw 对应）。
@@ -1541,20 +1536,7 @@ mod tests {
             json!("file:///c:/u/skins/current/a.png")
         );
         assert!(patch(json!({"skinBgImage":"file:///c:/skins/../..%2fetc/x.png"})).is_empty());
-        // C3-15 / R2：Rust 版此前「选底图」在 Windows 上写出的 `file://C:/…`（盘符被当主机名）
-        // 读回时升级成 `file:///C:/…`，不再因「不以 / 开头」被当 UNC 丢掉（重启后底图消失）
-        assert_eq!(
-            patch(json!({"skinBgImage":"file://C:/u/skins/current/a.png"}))["skinBgImage"],
-            json!("file:///C:/u/skins/current/a.png")
-        );
-        let stored = sanitize_stored_settings(&json!({
-            "skinBgImage": "file://C:/Users/%E8%93%9D/skins/current/bg-1.png"
-        }));
-        assert_eq!(
-            stored["skinBgImage"],
-            json!("file:///C:/Users/%E8%93%9D/skins/current/bg-1.png")
-        );
-        // 真正的 UNC 仍拒
+        // UNC 拒
         assert!(patch(json!({"skinBgImage":"file://host/skins/current/a.png"})).is_empty());
         assert!(patch(json!({"skinBgImage":"file:////host/skins/current/a.png"})).is_empty());
         assert_eq!(
@@ -1566,6 +1548,28 @@ mod tests {
             "顶层必须是对象"
         );
         assert!(patch(json!({"skinAdvancedJson":"{"})).is_empty());
+    }
+
+    /// `file://C:/…`（少一个斜杠）不以 `/` 开头，与 UNC 同样非法：写入不落，读盘丢键、回落出厂空串（不显示底图）。
+    /// `file:///C:/…` 照常。
+    #[test]
+    fn two_slash_drive_bg_image_falls_back_to_empty() {
+        for bad in [
+            "file://C:/u/skins/current/a.png",
+            "file://C:/Users/%E8%93%9D/skins/current/bg-1.png",
+        ] {
+            assert!(patch(json!({ "skinBgImage": bad })).is_empty(), "{bad}");
+            let stored = sanitize_stored_settings(&json!({ "skinBgImage": bad }));
+            assert!(!stored.contains_key("skinBgImage"), "{bad}");
+            let mut merged = default_settings_map();
+            merged.extend(stored);
+            assert_eq!(merged["skinBgImage"], json!(""), "{bad}");
+        }
+        let good = "file:///C:/Users/%E8%93%9D/skins/current/bg-1.png";
+        assert_eq!(
+            sanitize_stored_settings(&json!({ "skinBgImage": good }))["skinBgImage"],
+            json!(good)
+        );
     }
 
     #[test]

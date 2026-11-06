@@ -750,8 +750,6 @@ mod tests {
             json!(""),
             json!("asset:wood.png"),
             json!("file:///C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1.png"),
-            // Rust 版 C3-15 之前写进设置的旧形状（少一个斜杠），仍要能存
-            json!("file://C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1.png"),
         ] {
             assert!(with(ok.clone()).is_some(), "{ok}");
         }
@@ -767,6 +765,8 @@ mod tests {
         for bad in [
             json!("file:////attacker/share/x.png"),
             json!("file://attacker/share/x.png"),
+            // 少一个斜杠：盘符落在主机位
+            json!("file://C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1.png"),
             json!("file:///%2F%2Fattacker/share/x.png"),
             json!("file:///%5C%5Cattacker/share/x.png"),
             json!("file:///C:/x/../../Windows/x.png"),

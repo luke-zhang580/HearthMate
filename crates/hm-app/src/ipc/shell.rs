@@ -826,20 +826,7 @@ fn skin_preset_list_blocking(
     }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
-    let (preset, json, image) = ctx.read_settings(|c| {
-        (
-            c.settings.text("skinPreset").to_string(),
-            c.settings.text("skinAdvancedJson").to_string(),
-            c.settings.text("skinBgImage").to_string(),
-        )
-    });
-    match crate::skin_presets::ensure_index(
-        &ctx.paths().user_data,
-        &preset,
-        &json,
-        &image,
-        crate::logging::now_ms(),
-    ) {
+    match crate::skin_presets::ensure_index(&ctx.paths().user_data) {
         Ok(index) => IpcReply::Data(preset_list_reply(index)),
         Err(e) => IpcReply::Failed(skin_error_reply("读取预设", &e)),
     }

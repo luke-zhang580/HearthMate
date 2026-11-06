@@ -1,7 +1,6 @@
 //! 命名用户皮肤预设：与 Electron `archive/electron-ts:src/main/skinFiles.ts` 共用磁盘口径。
 //!
 //! `userData/skins/index.json` 只放摘要；每槽 `<id>/skin.json + background-*`。
-//! 旧 `custom:` / `current` 迁移只复制不删除，索引最后原子提交。
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -145,8 +144,8 @@ fn image_ext(path: &Path) -> Option<String> {
         .then_some(ext)
 }
 
-/// `has_windows_drive_prefix` / `decode_file_url` 已下沉 `hm_domain::text`（WP-2C W2 / P2-1）。
-pub use hm_domain::text::{decode_file_url, has_windows_drive_prefix};
+/// `decode_file_url` 已下沉 `hm_domain::text`（WP-2C W2 / P2-1）。
+pub use hm_domain::text::decode_file_url;
 
 /// 路径逐段落在 `root` 之下（不碰文件系统；Windows 上不分大小写）。
 fn lexically_under(path: &Path, root: &Path) -> bool {
@@ -283,32 +282,6 @@ fn first_image(dir: &Path) -> Option<PathBuf> {
         })
 }
 
-fn legacy_id(preset: &str) -> String {
-    let source = preset.strip_prefix("custom:").unwrap_or("migrated");
-    let mut out = String::new();
-    let mut dash = false;
-    for c in source.to_ascii_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-            dash = false;
-        } else if !dash && !out.is_empty() {
-            out.push('-');
-            dash = true;
-        }
-        if out.len() >= 48 {
-            break;
-        }
-    }
-    while out.ends_with('-') {
-        out.pop();
-    }
-    if valid_id(&out) {
-        out
-    } else {
-        "migrated".to_string()
-    }
-}
-
 fn unused_id(user_data: &Path, preferred: &str, salt: u64) -> SkinResult<String> {
     if !slot(user_data, preferred)?.exists() {
         return Ok(preferred.to_string());
@@ -322,7 +295,7 @@ fn unused_id(user_data: &Path, preferred: &str, salt: u64) -> SkinResult<String>
         let keep = 48_usize.saturating_sub(suffix.len()).max(1);
         let base = preferred
             .get(..preferred.len().min(keep))
-            .unwrap_or("migrated")
+            .unwrap_or("user")
             .trim_end_matches('-');
         let candidate = format!("{base}{suffix}");
         if valid_id(&candidate) && !slot(user_data, &candidate)?.exists() {
@@ -332,79 +305,17 @@ fn unused_id(user_data: &Path, preferred: &str, salt: u64) -> SkinResult<String>
     Err(SkinPresetError::IdExhausted)
 }
 
-/// 首次读时迁移旧数据。失败前不会生成索引，且不会删除 `skins/current`。
-pub fn ensure_index(
-    user_data: &Path,
-    legacy_preset: &str,
-    legacy_json: &str,
-    legacy_image: &str,
-    now: i64,
-) -> SkinResult<UserSkinIndex> {
+/// 读预设索引；还没有时建一份空索引落盘。
+pub fn ensure_index(user_data: &Path) -> SkinResult<UserSkinIndex> {
     if index_path(user_data).exists() {
         return load_index(user_data);
     }
-    let mut index = UserSkinIndex {
+    let index = UserSkinIndex {
         schema_version: INDEX_VERSION,
         presets: Vec::new(),
     };
-    let old_image = decode_file_url(legacy_image);
-    let current = root(user_data).join("current");
-    let should_migrate = legacy_preset.starts_with("custom:")
-        || old_image
-            .as_ref()
-            .is_some_and(|p| lexically_under(p, &current));
-    // 迁移只复制 skins 树里的图（E1-08 同一道关）；设置里指到别处的旧值不复制、也不让迁移失败
-    let old_image = preset_image_source(user_data, legacy_image).ok().flatten();
-    let mut created: Option<PathBuf> = None;
-    let result = (|| {
-        if should_migrate {
-            // index 缺失时可能残留上次提交前创建的完整槽；冲突时另开槽，
-            // 避免覆盖并在失败回滚时误删用户已有目录。
-            let id = unused_id(user_data, &legacy_id(legacy_preset), now.unsigned_abs())?;
-            let dir = slot(user_data, &id)?;
-            created = Some(dir.clone());
-            std::fs::create_dir_all(&dir)?;
-            let json = clean_json(if legacy_json.trim().is_empty() {
-                "{}"
-            } else {
-                legacy_json
-            })?;
-            let parsed: Value = serde_json::from_str(&json)?;
-            let name = parsed
-                .get("name")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .map_or_else(|| id.clone(), str::to_string);
-            let mut image_url = String::new();
-            if let Some(source) = old_image {
-                if let Some(ext) = image_ext(&source) {
-                    let dest = dir.join(format!("background.{ext}"));
-                    std::fs::copy(source, &dest)?;
-                    image_url = file_url(&dest);
-                }
-            }
-            let body = rewrite_image(&json, &image_url)?;
-            hm_data::fs::write_file_atomic(
-                &dir.join("skin.json"),
-                body.as_bytes(),
-                hm_data::fs::AtomicWriteOptions::fast(),
-            )?;
-            index.presets.push(UserSkinPreset {
-                id,
-                name: clean_name(&name)?,
-                created_at: now,
-                updated_at: now,
-            });
-        }
-        write_index(user_data, &index)?;
-        Ok(index)
-    })();
-    if result.is_err() {
-        if let Some(dir) = created {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-    result
+    write_index(user_data, &index)?;
+    Ok(index)
 }
 
 pub fn read(user_data: &Path, id: &str) -> SkinResult<UserSkinSelection> {
@@ -683,7 +594,7 @@ mod tests {
     #[test]
     fn sweep_restores_a_delete_the_index_never_committed() {
         let user = temp("sweep-uncommitted");
-        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        ensure_index(&user).expect("index");
         let saved = save(&user, None, "One", r#"{"name":"One"}"#, "", 2).expect("save");
         let dir = user.join("skins").join(&saved.preset.id);
         let tomb = user
@@ -732,41 +643,29 @@ mod tests {
         );
     }
 
+    /// 索引缺失时只建空索引：`skins/current` 里的底图与没进索引的槽目录原样留着，不自动成槽。
     #[test]
-    fn migrates_legacy_without_removing_current() {
-        let user = temp("migration");
+    fn missing_index_starts_empty_and_leaves_current_alone() {
+        let user = temp("no-index");
         let current = user.join("skins/current");
         std::fs::create_dir_all(&current).expect("current");
         let image = current.join("bg.png");
         std::fs::write(&image, b"png").expect("image");
-        let json =
-            r#"{"name":"Legacy","surface":{"image":{"src":""}},"overlay":{"image":{"src":""}}}"#;
-        let index = ensure_index(&user, "custom:legacy", json, &super::file_url(&image), 10)
-            .expect("migrate");
-        assert_eq!(index.presets.len(), 1);
-        assert!(image.exists(), "旧 current 数据必须保留");
-        assert!(user.join("skins/legacy/skin.json").exists());
-        let _ = std::fs::remove_dir_all(user);
-    }
-
-    #[test]
-    fn migration_does_not_overwrite_or_remove_an_unindexed_slot() {
-        let user = temp("migration-collision");
         let orphan = user.join("skins/legacy");
-        std::fs::create_dir_all(&orphan).expect("orphan slot");
-        let marker = orphan.join("keep.txt");
-        std::fs::write(&marker, b"keep").expect("marker");
-
-        let index =
-            ensure_index(&user, "custom:legacy", r#"{"name":"Copy"}"#, "", 10).expect("migrate");
-        assert_eq!(std::fs::read(&marker).expect("marker retained"), b"keep");
-        assert_eq!(index.presets.len(), 1);
-        assert_ne!(index.presets[0].id, "legacy");
-        assert!(user
-            .join("skins")
-            .join(&index.presets[0].id)
-            .join("skin.json")
-            .exists());
+        std::fs::create_dir_all(&orphan).expect("没进索引的槽");
+        std::fs::write(orphan.join("skin.json"), "{}").expect("槽文件");
+        let index = ensure_index(&user).expect("index");
+        assert!(index.presets.is_empty(), "{:?}", index.presets);
+        assert!(load_index(&user).expect("索引已落盘").presets.is_empty());
+        assert!(image.is_file());
+        assert_eq!(
+            std::fs::read_dir(user.join("skins"))
+                .expect("skins")
+                .flatten()
+                .count(),
+            3,
+            "只多出 index.json"
+        );
         let _ = std::fs::remove_dir_all(user);
     }
 
@@ -774,7 +673,7 @@ mod tests {
     fn read_returns_the_image_recorded_in_skin_json() {
         // CR-42：槽里残留多张图（上次保存中途崩溃）时，取 skin.json 记录的那张，而不是目录里第一张
         let user = temp("read-recorded");
-        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        ensure_index(&user).expect("index");
         // 来源须在 skins/current 或预设槽里（E1-08）：与「选底图」先复制进 current 的真实流程一致
         std::fs::create_dir_all(user.join("skins/current")).expect("current");
         let src = user.join("skins/current/pick.png");
@@ -811,7 +710,7 @@ mod tests {
     #[test]
     fn read_tolerates_non_utf8_skin_json() {
         let user = temp("read-gbk");
-        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        ensure_index(&user).expect("index");
         let saved = save(&user, None, "One", r#"{"name":"One"}"#, "", 2).expect("save");
         let file = user.join("skins").join(&saved.preset.id).join("skin.json");
         let mut body = br#"{"name":""#.to_vec();
@@ -832,7 +731,7 @@ mod tests {
     #[test]
     fn save_rejects_images_outside_the_skins_tree() {
         let user = temp("outside");
-        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        ensure_index(&user).expect("index");
         let outside = user.join("Pictures");
         std::fs::create_dir_all(&outside).expect("dir");
         let src = outside.join("a.png");
@@ -852,7 +751,7 @@ mod tests {
     #[test]
     fn save_rejects_unc_relative_and_traversal_forms() {
         let user = temp("unc");
-        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        ensure_index(&user).expect("index");
         for bad in [
             "file:////attacker/share/x.png".to_string(),
             "file://attacker/share/x.png".to_string(),
@@ -872,7 +771,7 @@ mod tests {
     #[test]
     fn save_rejects_oversized_images() {
         let user = temp("big");
-        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        ensure_index(&user).expect("index");
         std::fs::create_dir_all(user.join("skins/current")).expect("current");
         let src = user.join("skins/current/huge.png");
         let f = std::fs::File::create(&src).expect("源图");
@@ -890,7 +789,7 @@ mod tests {
     #[test]
     fn save_keeps_legacy_behavior_for_assets_missing_files_and_slot_images() {
         let user = temp("compat");
-        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        ensure_index(&user).expect("index");
         std::fs::create_dir_all(user.join("skins/current")).expect("current");
         let pick = user.join("skins/current/pick.png");
         std::fs::write(&pick, b"png").expect("源图");
@@ -915,7 +814,7 @@ mod tests {
     #[test]
     fn rename_and_delete_keep_index_consistent() {
         let user = temp("crud");
-        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        ensure_index(&user).expect("index");
         let saved = save(&user, None, "One", r#"{"name":"One"}"#, "", 2).expect("save");
         rename(&user, &saved.preset.id, "Two", 3).expect("rename");
         assert_eq!(load_index(&user).expect("index").presets[0].name, "Two");
