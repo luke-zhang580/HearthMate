@@ -242,20 +242,19 @@ pub fn update_overlay_visibility(app: &AppHandle) {
             crate::windows::apply_window_visibility(&w, visible);
         }
     }
-    let overlay_show = policy::fullscreen_overlay_should_show(false, false, show);
     let Some(win) = crate::window_handles::overlay_window(app) else {
-        if overlay_show {
-            request_overlay_rebuild(app, overlay_show);
+        if show {
+            request_overlay_rebuild(app, show);
         }
         return;
     };
     // 先贴窗再显隐：show 之前就位，避免用户看到一帧旧位置
-    if overlay_show {
+    if show {
         apply_overlay_geometry(app);
     }
-    crate::windows::apply_window_visibility(&win, overlay_show);
+    crate::windows::apply_window_visibility(&win, show);
     // show 之后窗口才 realize，此刻才能安全地下发穿透态（见 apply_overlay_ignore 的注释）
-    if overlay_show {
+    if show {
         sync_overlay_ignore_after_show(app);
     }
 }

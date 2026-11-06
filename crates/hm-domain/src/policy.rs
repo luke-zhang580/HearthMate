@@ -35,7 +35,6 @@
 //! | `updateCheckShouldSchedule` | [`update_check_should_schedule`] |
 //! | `stateContentKey` | `hm_app::state::StateFrame::hot_key` |
 //! | `rendererWebPreferences` | **不移植**：Tauri 的 webview 没有 preload / sandbox 那套开关 |
-//! | `fullscreenOverlayShouldShow` | [`fullscreen_overlay_should_show`]（TS 已退化为恒等，保留以锁语义） |
 
 use hm_core::types::{DipRect, HsWindowVM};
 use serde::{Deserialize, Serialize};
@@ -180,16 +179,6 @@ impl Platform {
 #[must_use]
 pub fn hide_overlay_when_hs_exited(platform: Platform, hs_process_running: bool) -> bool {
     platform.is_windows() && !hs_process_running
-}
-
-/// TS `fullscreenOverlayShouldShow`：独立面板与全屏层**可并存**，全屏层只按 `overlayShouldShow` 走。
-#[must_use]
-pub fn fullscreen_overlay_should_show(
-    _extra_windows: bool,
-    _streamer_mode: bool,
-    overlay_should_show: bool,
-) -> bool {
-    overlay_should_show
 }
 
 /// 窗口显隐动作（TS `windowVisibilityAction`）：避免无变化时反复调用 show/hide。
