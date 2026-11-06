@@ -60,7 +60,7 @@
 //! | `applyAuthoritativeCardIds` / `applyAuthoritativeSlots` | 同名 snake_case |
 //! | `noteQueuedArenaDeckCode` / `applyQueuedArenaDeck` / `flushPendingQueuedDecks` | 同名 snake_case |
 //! | `setRunMode` / `setCurrentMode` / `runForMatchTs` | 同名 snake_case |
-//! | `clearCompletedRuns` / `flush` / `dispose` | 同名 snake_case |
+//! | `flush` / `dispose` | 同名 snake_case |
 //! | `setRarityOf` / `setPackageMembersOf` / `clampAllPicks` | 同名 snake_case |
 
 use std::path::{Path, PathBuf};
@@ -143,21 +143,10 @@ pub enum SetRunModeResult {
 pub struct ArenaStoreOptions {
     /// 0 = 立即写（TS 的 `persistDebounceMs: 0`）；非 0 = 只置脏，等 [`ArenaStore::flush`]。
     pub persist_debounce_ms: u64,
-    /// 墙钟（issue 的 ts、`.corrupt-<ts>` / `.pre-clear-<ts>` 文件名）。
+    /// 墙钟（issue 的 ts、`.corrupt-<ts>` 文件名）。
     pub clock: Clock,
     /// 稀有度查询。
     pub rarity_of: Option<Arc<dyn RarityLookup>>,
-}
-
-/// `clearCompletedRuns` 的备份文件名：`<arena.json 去掉扩展名>.pre-clear-<ts>.json`
-/// （TS `arenaPreClearBackupFile`）。
-#[must_use]
-pub fn arena_pre_clear_backup_file(file: &Path, ts: i64) -> PathBuf {
-    let text = file.to_string_lossy();
-    let base = text
-        .strip_suffix(".json")
-        .map_or_else(|| text.to_string(), str::to_string);
-    PathBuf::from(format!("{base}.pre-clear-{ts}.json"))
 }
 
 /// 磁盘根形状。
@@ -463,8 +452,6 @@ pub struct ArenaStore {
     /// 本机「传说 → 组卡」表（WP-4D，F1-06 c）：`arena-packages.json`，与 `arena.json` 分开落盘。
     packages: ArenaPackageBook,
     id_seq: u64,
-    /// 最近一次 `clear_completed_runs` 的备份失败原因（TS `lastClearError`）。
-    pub last_clear_error: Option<String>,
 }
 
 impl ArenaStore {
@@ -506,7 +493,6 @@ impl ArenaStore {
                 opts.persist_debounce_ms,
             ),
             id_seq: 0,
-            last_clear_error: None,
         };
         // 与 MatchStore 同口径：清掉上次崩溃遗留的原子写临时文件
         let base = file
@@ -1758,38 +1744,6 @@ impl ArenaStore {
 
     /* ─────────────────────── 清理 / 落盘 ─────────────────────── */
 
-    /// 移除已结束轮次的历史记录（保留进行中）；返回删除条数（TS `clearCompletedRuns`）。
-    ///
-    /// 破坏性操作：先把当前全量写到 `<file>.pre-clear-<ts>.json`，
-    /// **备份失败即放弃**（返回 0，`last_clear_error` 透出原因），
-    /// 绝不在无备份的情况下删数据（规格 §3.1）。
-    pub fn clear_completed_runs(&mut self) -> usize {
-        self.last_clear_error = None;
-        let doomed = self.runs.iter().filter(|r| r.done == Some(true)).count();
-        if doomed == 0 {
-            return 0;
-        }
-        let backup_file = arena_pre_clear_backup_file(&self.file, self.clock.now_ms());
-        if let Err(error) = write_json_atomic(
-            &backup_file,
-            &ArenaFile { runs: &self.runs },
-            Some(1),
-            AtomicWriteOptions::durable(),
-        ) {
-            let text = error.to_string();
-            tracing::warn!("[arena] clearCompletedRuns: backup failed, nothing removed: {text}");
-            self.last_clear_error = Some(text);
-            return 0;
-        }
-        let before = self.runs.len();
-        self.runs.retain(|r| r.done != Some(true));
-        let removed = before - self.runs.len();
-        if removed > 0 {
-            self.persist();
-        }
-        removed
-    }
-
     /// 立即同步写盘并结算所有缓冲（TS `flush`）；「传说 → 组卡」表一并落盘（WP-4D）。
     pub fn flush(&mut self) -> bool {
         self.commit_legendary_browse();
@@ -2760,19 +2714,6 @@ mod tests {
                 .and_then(|r| r.done),
             Some(true)
         );
-    }
-
-    #[test]
-    fn clear_completed_runs_backs_up_first() {
-        let dir = tempfile::tempdir().expect("临时目录");
-        let file = dir.path().join("arena.json");
-        let mut store = ArenaStore::open(&file, opts());
-        store.begin_run(Some("draft:1"), Some(100), false);
-        store.begin_run(Some("draft:2"), Some(200), false);
-        assert_eq!(store.clear_completed_runs(), 1);
-        assert_eq!(store.list().len(), 1);
-        assert!(arena_pre_clear_backup_file(&file, 1_789_819_200_000).exists());
-        assert!(store.last_clear_error.is_none());
     }
 
     /// WP-4D（F1-06 c）：「传说 → 组卡」表单独成文件，学到之后 `arena.json` 字节不动；

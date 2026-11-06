@@ -61,8 +61,7 @@ pub use season::{
     ArenaSeasonRow, ARENA_CLASS_CONTEXTS,
 };
 pub use store::{
-    arena_pre_clear_backup_file, merge_arena_snapshot_counts, ArenaStore, ArenaStoreOptions,
-    AuthoritativeDeckOpts, PackageMembers, RarityLookup, SetRunModeResult,
-    DEFAULT_PERSIST_DEBOUNCE_MS,
+    merge_arena_snapshot_counts, ArenaStore, ArenaStoreOptions, AuthoritativeDeckOpts,
+    PackageMembers, RarityLookup, SetRunModeResult, DEFAULT_PERSIST_DEBOUNCE_MS,
 };
 pub use wiring::apply_arena_event;
