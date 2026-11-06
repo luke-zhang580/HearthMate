@@ -9,9 +9,7 @@
 //! | --- | --- |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 后的 [`CardsSnapshot`]（`{v,locale,build,generatedAt,cards}`） |
 //! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardDataWire[]`（**没有**外层信封） |
-//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?: {url,locale,build,etag,lastModified} }` |
-//!
-//! 三者都必须与 TS 逐字节兼容：老用户升级后直接读现有文件，零迁移。
+//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?: {url,locale,build,etag,lastModified,cacheHash}, bodySha256? }` |
 
 use super::CardDataWire;
 use serde::{Deserialize, Serialize};
@@ -141,7 +139,7 @@ pub fn is_valid_card_data(v: &Value) -> bool {
             return false;
         }
     }
-    for key in ["mechanics", "entourage", "races", "classes"] {
+    for key in ["mechanics", "races", "classes"] {
         if let Some(value) = o.get(key) {
             if as_string_array(value).is_none() {
                 return false;
@@ -163,13 +161,6 @@ pub fn is_valid_card_data(v: &Value) -> bool {
     if let Some(rc) = o.get("runeCost") {
         if !is_valid_rune_cost(rc) {
             return false;
-        }
-    }
-    for key in ["counterpartDbfId", "deckDuplicateDbfId"] {
-        if let Some(value) = o.get(key) {
-            if !is_safe_positive_int(value) {
-                return false;
-            }
         }
     }
     true
@@ -235,7 +226,7 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
     for key in ["type", "rarity", "cardClass", "set", "spellSchool", "race"] {
         require_string_field(c, key)?;
     }
-    for key in ["mechanics", "entourage", "races", "classes"] {
+    for key in ["mechanics", "races", "classes"] {
         if let Some(v) = c.get(key) {
             if !v.is_null() && as_string_array(v).is_none() {
                 return Err(CardsPayloadError::InvalidField(key.to_string()));
@@ -295,7 +286,6 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
                 .unwrap_or(false),
         ),
         mechanics: c.get("mechanics").and_then(as_string_array),
-        entourage: c.get("entourage").and_then(as_string_array),
         spell_school: c
             .get("spellSchool")
             .and_then(Value::as_str)
@@ -324,20 +314,6 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
     }
     if let Some(h) = c.get("health").and_then(Value::as_f64) {
         mapped.health = Some(h);
-    }
-    if let Some(first) = c
-        .get("counterpartCards")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-    {
-        if is_safe_positive_int(first) {
-            mapped.counterpart_dbf_id = first.as_i64();
-        }
-    }
-    if let Some(dup) = c.get("deckDuplicateDbfId") {
-        if is_safe_positive_int(dup) {
-            mapped.deck_duplicate_dbf_id = dup.as_i64();
-        }
     }
     Ok(mapped)
 }
@@ -518,8 +494,6 @@ mod tests {
             "techLevel": 5,
             "isBattlegroundsPoolMinion": true,
             "runeCost": { "blood": 2 },
-            "counterpartCards": [999, 1000],
-            "deckDuplicateDbfId": 1001,
             "flavor": "丢弃的字段"
         });
         let card = map_hsjson_card(&raw).expect("map");
@@ -528,8 +502,6 @@ mod tests {
             card.races.as_deref(),
             Some(["DRAGON".to_string()].as_slice())
         );
-        assert_eq!(card.counterpart_dbf_id, Some(999));
-        assert_eq!(card.deck_duplicate_dbf_id, Some(1001));
         assert_eq!(card.bg_pool, Some(true));
         let rc = card.rune_cost.expect("runeCost");
         assert_eq!(

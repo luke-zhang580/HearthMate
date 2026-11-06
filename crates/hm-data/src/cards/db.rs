@@ -841,21 +841,6 @@ impl CardsDb {
             .map(|idx| &self.index.cards[*idx])
     }
 
-    /// Firestone `AllCardsService.getRootCardId`：
-    /// `counterpartCards[0] ?? deckDuplicateDbfId ?? dbfId` → 该 dbf 的 cardId。
-    #[must_use]
-    pub fn get_root_card_id(&self, card_id: &str) -> String {
-        let Some(card) = self.get(card_id) else {
-            return card_id.to_string();
-        };
-        let dbf = card
-            .counterpart_dbf_id
-            .or(card.deck_duplicate_dbf_id)
-            .unwrap_or(card.dbf_id);
-        self.get_by_dbf(dbf)
-            .map_or_else(|| card_id.to_string(), |c| c.id.clone())
-    }
-
     /// 卡名（查不到时原样返回 cardId）。
     #[must_use]
     pub fn name_of(&self, card_id: &str) -> String {
@@ -1677,8 +1662,7 @@ impl CardsDb {
         by_name.into_values().collect()
     }
 
-    /// 衍生物集合：官方 `childIds` + Firestone `RELATED_CARDS_DATA` + `entourage` +
-    /// token 命名约定兜底。
+    /// 衍生物集合：官方 `childIds` + Firestone `RELATED_CARDS_DATA` + token 命名约定兜底。
     fn related_tokens_of(&self, card_id: &str, base: Option<&CardData>) -> Vec<usize> {
         let mut out: IndexMap<String, usize> = IndexMap::new();
         let add =
@@ -1712,15 +1696,6 @@ impl CardsDb {
                 .find_map(|k| self.index.by_id.get(k).copied());
             if let Some(idx) = idx {
                 add(idx, false, false, &mut out);
-            }
-        }
-        // entourage（历史数据）：既不过滤魔法效果也不排除自身，保持既有口径
-        for eid in base.and_then(|b| b.entourage.as_deref()).unwrap_or(&[]) {
-            let idx = card_id_lookup_keys(eid)
-                .iter()
-                .find_map(|k| self.index.by_id.get(k).copied());
-            if let Some(idx) = idx {
-                add(idx, true, true, &mut out);
             }
         }
         // token 命名约定兜底：索引在构建期已排除魔法效果，这里只需跳过自身
@@ -3145,27 +3120,6 @@ mod tests {
     }
 
     #[test]
-    fn root_card_id_prefers_counterpart_then_duplicate() {
-        let dir = tmp_dir("root");
-        let mut db = db_in(&dir);
-        let mut skin = card("SKIN_1", 100, 3.0);
-        skin.counterpart_dbf_id = Some(200);
-        let mut dup = card("DUP_1", 101, 3.0);
-        dup.deck_duplicate_dbf_id = Some(201);
-        db.load_from_array(vec![
-            skin,
-            dup,
-            card("ROOT_1", 200, 3.0),
-            card("ROOT_2", 201, 3.0),
-        ]);
-        assert_eq!(db.get_root_card_id("SKIN_1"), "ROOT_1");
-        assert_eq!(db.get_root_card_id("DUP_1"), "ROOT_2");
-        assert_eq!(db.get_root_card_id("ROOT_1"), "ROOT_1");
-        assert_eq!(db.get_root_card_id("MISSING"), "MISSING");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn token_index_matches_startswith_semantics() {
         let dir = tmp_dir("token");
         let mut db = db_in(&dir);
@@ -3186,15 +3140,12 @@ mod tests {
     }
 
     #[test]
-    fn related_groups_merge_children_entourage_and_firestone() {
+    fn related_groups_merge_children_and_firestone() {
         let dir = tmp_dir("related");
         let mut db = db_in(&dir);
-        let mut parent = card("P_1", 10, 3.0);
-        parent.entourage = Some(vec!["E_1".into()]);
         db.load_from_array(vec![
-            parent,
+            card("P_1", 10, 3.0),
             card("C_1", 11, 1.0),
-            card("E_1", 12, 2.0),
             card("F_1", 13, 4.0),
         ]);
         db.set_related(RelatedData {
@@ -3208,7 +3159,7 @@ mod tests {
         db.load_firestone_pack(Some(&pack));
         let groups = db.related_groups("P_1");
         let token_ids: Vec<&str> = groups.tokens.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(token_ids, vec!["C_1", "E_1", "F_1"], "按 cost→name 排序");
+        assert_eq!(token_ids, vec!["C_1", "F_1"], "按 cost→name 排序");
         // 反向：C_1 的母卡是 P_1
         let child = db.related_groups("C_1");
         assert_eq!(
@@ -3228,7 +3179,7 @@ mod tests {
                 .iter()
                 .map(|c| c.id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["C_1", "E_1", "F_1"]
+            vec!["C_1", "F_1"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4635,14 +4586,14 @@ mod tests {
     }
 
     /// IR2-H-10：缓存直接反序列化成类型化卡表（不再先建整棵 `Value` 树再二次反序列化）；
-    /// 类型表达不了的几条（空数组、空 id / name、非正 dbfId / 衍生 dbfId）与字段类型不符照旧判坏、删除自愈。
+    /// 类型表达不了的几条（空数组、空 id / name、非正 dbfId）与字段类型不符照旧判坏、删除自愈。
     #[test]
     fn cache_reads_typed_in_one_pass_and_rejects_bad_rows() {
         let dir = tmp_dir("typed-cache");
         let path = dir.join("cards-zhCN-v6.json");
         std::fs::write(
             &path,
-            r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"mechanics":["TAUNT"],"counterpartDbfId":2}]"#,
+            r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"mechanics":["TAUNT"]}]"#,
         )
         .expect("write");
         let (cards, _) = read_cards_cache_body(&path, false).expect("合法缓存");
@@ -4651,7 +4602,6 @@ mod tests {
             cards[0].mechanics.as_deref(),
             Some(&["TAUNT".to_string()][..])
         );
-        assert_eq!(cards[0].counterpart_dbf_id, Some(2));
         for bad in [
             r#"[]"#,
             r#"[{"id":"A","dbfId":0,"name":"甲","cost":1}]"#,
@@ -4659,7 +4609,6 @@ mod tests {
             r#"[{"id":"A","dbfId":1,"name":"","cost":1}]"#,
             r#"[{"id":"A","dbfId":1,"name":"甲","cost":"1"}]"#,
             r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"mechanics":"TAUNT"}]"#,
-            r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"counterpartDbfId":-3}]"#,
             r#"{"id":"A"}"#,
         ] {
             std::fs::write(&path, bad).expect("write");

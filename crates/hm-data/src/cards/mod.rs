@@ -29,7 +29,7 @@
 //! | 类型 | 职责 | serde |
 //! | --- | --- | --- |
 //! | [`CardData`]（hm-core） | 内存索引与全部查询的返回类型；`cost` 等为 `i64`，`collectible` / `bgPool` 为 `bool` | 无 |
-//! | [`CardDataWire`] | 磁盘 / 网络形态（v6 缓存、随包快照、HSJSON 裁剪产物） | 有，逐字节对齐 TS |
+//! | [`CardDataWire`] | 磁盘 / 网络形态（v6 缓存、随包快照、HSJSON 裁剪产物） | 有 |
 //!
 //! 转换只发生在**建索引那一刻**（消费 [`CardDataWire`] 的字段），落盘走的一直是
 //! [`CardDataWire`]，因此 `bgPool` 这类「HSJSON 没给就不写」的字段不会因为内存里
@@ -59,8 +59,7 @@ use std::cmp::Ordering;
 
 /// 卡牌库条目的**磁盘 / 网络形态**（`archive/electron-ts:src/main/cards.ts` 的 `CardData`）。
 ///
-/// **磁盘格式**：`cards-<locale>-v6.json` 就是这个结构的数组；字段名与 TS 完全一致
-/// （camelCase），可选字段缺省即不写。老缓存能被本结构直接读回来。
+/// **磁盘格式**：`cards-<locale>-v6.json` 就是这个结构的数组；字段名 camelCase，可选字段缺省即不写。
 ///
 /// 内存索引用的是 [`CardData`]（hm-core 的那个），两者的分工见模块头。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -86,8 +85,6 @@ pub struct CardDataWire {
     pub collectible: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mechanics: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub entourage: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_school: Option<String>,
     /// 死亡骑士符文消耗（HearthstoneJSON `runeCost`）。
@@ -115,11 +112,6 @@ pub struct CardDataWire {
     /// 是否当前随从池成员（HearthstoneJSON `isBattlegroundsPoolMinion`）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bg_pool: Option<bool>,
-    /// `counterpartCards[0]`：同卡另一套的 dbfId（Firestone `getRootCardId`）。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub counterpart_dbf_id: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub deck_duplicate_dbf_id: Option<i64>,
 }
 
 impl CardDataWire {
@@ -155,7 +147,6 @@ impl From<CardDataWire> for CardData {
             set: wire.set,
             collectible: wire.collectible.unwrap_or(false),
             mechanics: wire.mechanics,
-            entourage: wire.entourage,
             spell_school: wire.spell_school,
             rune_cost: wire.rune_cost.map(|rc| RuneCost {
                 blood: rc.blood.unwrap_or(0.0) as i64,
@@ -167,8 +158,6 @@ impl From<CardDataWire> for CardData {
             attack: wire.attack.map(|v| v as i64),
             health: wire.health.map(|v| v as i64),
             bg_pool: wire.bg_pool.unwrap_or(false),
-            counterpart_dbf_id: wire.counterpart_dbf_id,
-            deck_duplicate_dbf_id: wire.deck_duplicate_dbf_id,
         }
     }
 }
@@ -183,8 +172,6 @@ pub(crate) fn valid_wire_cards(cards: &[CardDataWire]) -> bool {
                 && !c.name.is_empty()
                 && safe_positive(c.dbf_id)
                 && c.cost.is_finite()
-                && c.counterpart_dbf_id.is_none_or(safe_positive)
-                && c.deck_duplicate_dbf_id.is_none_or(safe_positive)
                 && [c.tech_level, c.attack, c.health]
                     .into_iter()
                     .flatten()
@@ -208,9 +195,9 @@ impl From<&CardData> for CardDataWire {
     /// 内存形态 → 磁盘形态。
     ///
     /// **只用于测试与工具**：正常落盘路径写的一直是下载 / 快照解出来的原始
-    /// [`CardDataWire`]，不经过这一步。原因是 `bgPool` / `collectible` 在 TS 侧是
+    /// [`CardDataWire`]，不经过这一步。原因是 `bgPool` / `collectible` 是
     /// 「HSJSON 给了才写」的可选字段，而内存形态已经摊平成 `bool`，反向转换只能
-    /// 无条件写出来——那会让 `cards-*-v6.json` 比 TS 版多出字段。
+    /// 无条件写出来——那会让 `cards-*-v6.json` 多出 HSJSON 没给的字段。
     fn from(core: &CardData) -> Self {
         Self {
             id: core.id.clone(),
@@ -224,7 +211,6 @@ impl From<&CardData> for CardDataWire {
             set: core.set.clone(),
             collectible: Some(core.collectible),
             mechanics: core.mechanics.clone(),
-            entourage: core.entourage.clone(),
             spell_school: core.spell_school.clone(),
             rune_cost: core.rune_cost.map(|rc| RuneCostWire {
                 blood: Some(rc.blood as f64),
@@ -236,8 +222,6 @@ impl From<&CardData> for CardDataWire {
             attack: core.attack.map(|v| v as f64),
             health: core.health.map(|v| v as f64),
             bg_pool: Some(core.bg_pool),
-            counterpart_dbf_id: core.counterpart_dbf_id,
-            deck_duplicate_dbf_id: core.deck_duplicate_dbf_id,
         }
     }
 }
@@ -275,9 +259,8 @@ pub struct RuneCostWire {
 
 /// 把整值 `f64` 写成 JSON 整数（`4` 而不是 `4.0`）。
 ///
-/// **磁盘逐字节兼容所需**：TS 侧 `JSON.stringify(4)` 出的是 `4`，Rust 默认 `f64`
-/// 序列化出 `4.0`。两者语义相同，但 `cards-*-v6.json` / 云信封这些文件是要和 TS 版
-/// 互读的，字节形态保持一致更省心（降级回 TS 版时也不会出现「多了个 .0」的 diff）。
+/// 整数形态是当前格式的字节：Rust 默认 `f64` 序列化出 `4.0`，而随包快照、金标快照、
+/// `cards-*-v6.json` 与云信封都写成 `4`（与 HSJSON 原文一致），换写法会改动这些文件的字节。
 pub(crate) fn serialize_f64_compact<S: serde::Serializer>(
     value: &f64,
     serializer: S,
@@ -346,7 +329,7 @@ mod tests {
 
     #[test]
     fn card_data_round_trips_v6_cache_shape() {
-        // 逐字节兼容锁：TS 写出来的 cards-*-v6.json 条目必须能原样读回、原样写回。
+        // 格式锁：cards-*-v6.json 的条目必须能原样读回、原样写回。
         let text = r#"{"id":"CS2_029","dbfId":315,"name":"火球术","cost":4,"type":"SPELL","rarity":"FREE","cardClass":"MAGE","set":"CORE","collectible":true,"mechanics":["SECRET"],"attack":0}"#;
         let card: CardDataWire = serde_json::from_str(text).expect("parse");
         assert_eq!(card.id, "CS2_029");

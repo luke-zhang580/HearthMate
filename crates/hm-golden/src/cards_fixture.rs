@@ -529,7 +529,6 @@ fn card_from_json(v: &serde_json::Value) -> CardData {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
         mechanics: v.get("mechanics").map(string_list),
-        entourage: v.get("entourage").map(string_list),
         spell_school: str_field(v, "spellSchool"),
         rune_cost: v.get("runeCost").map(|rc| RuneCost {
             blood: i64_field(rc, "blood").unwrap_or(0),
@@ -544,8 +543,6 @@ fn card_from_json(v: &serde_json::Value) -> CardData {
             .get("bgPool")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
-        counterpart_dbf_id: i64_field(v, "counterpartDbfId"),
-        deck_duplicate_dbf_id: i64_field(v, "deckDuplicateDbfId"),
     }
 }
 
@@ -695,10 +692,6 @@ impl CardsDb for FixtureCardsDb {
         }
         for id in self.firestone_related_ids(card_id) {
             add(self.get_by_alias(&id), false, false);
-        }
-        // entourage：既不过滤魔法效果也不排除自身
-        for eid in base.and_then(|b| b.entourage.clone()).unwrap_or_default() {
-            add(self.get_by_alias(&eid), true, true);
         }
         // token 命名约定兜底
         let stripped = strip_set_prefix(card_id);

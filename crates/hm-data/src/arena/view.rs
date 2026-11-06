@@ -92,7 +92,6 @@ impl ArenaViewBuilder<'_> {
             None,
             class_wr,
             &|id| arena_lookup_card(cards, id),
-            Some(&|id| Some(cards.get_root_card_id(id))),
             Some(&|id| cards.firestone_related_ids(id).to_vec()),
         );
         let deck_score = season::arena_run_score_avg(
@@ -209,7 +208,6 @@ impl ArenaViewBuilder<'_> {
             global_stats,
             class_winrate: class_wr,
             lookup: &|id| arena_lookup_card(self.cards, id),
-            root_of: Some(&|id| Some(self.cards.get_root_card_id(id))),
             replace_n: score::ARENA_REDRAFT_REPLACE_N,
         });
         (!cards.is_empty()).then(|| ArenaRedraftVM {
@@ -387,7 +385,6 @@ impl ArenaViewBuilder<'_> {
                 global_stats,
                 class_winrate: class_wr,
                 lookup: &|id: &str| arena_lookup_card(cards, id),
-                root_of: Some(&|id: &str| Some(cards.get_root_card_id(id))),
                 related_ids_of: Some(&|id: &str| cards.firestone_related_ids(id).to_vec()),
             })
         };

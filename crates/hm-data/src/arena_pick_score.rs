@@ -31,8 +31,6 @@ use hm_core::types::{ArenaOfferCard, ArenaRedraftCardVM, ArenaWrKind};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
-/// `cardsDb.getRootCardId` 注入点（Firestone 同卡另一套的归一）。
-pub type RootIdFn<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// `cardsDb.firestoneRelatedIds` 注入点。
 pub type RelatedIdsFn<'a> = &'a dyn Fn(&str) -> Vec<String>;
 /// 卡面查询注入点（`cardsDb.get` 的 lite 投影）。
@@ -208,25 +206,15 @@ pub fn arena_stat_id_keys(card_id: &str) -> Vec<String> {
     keys
 }
 
-/// 在一张云表里查一张卡（含 root id 回退）。
+/// 在一张云表里查一张卡（[`arena_stat_id_keys`] 的多键口径）。
 #[must_use]
 pub fn lookup_arena_stat<'a>(
     stats: &'a IndexMap<String, ArenaCardCloudStat>,
     card_id: &str,
-    root_id: Option<&str>,
 ) -> Option<&'a ArenaCardCloudStat> {
-    let mut ids: Vec<&str> = vec![card_id];
-    if let Some(root) = root_id.filter(|r| *r != card_id) {
-        ids.push(root);
-    }
-    for id in ids {
-        for key in arena_stat_id_keys(id) {
-            if let Some(row) = stats.get(&key) {
-                return Some(row);
-            }
-        }
-    }
-    None
+    arena_stat_id_keys(card_id)
+        .iter()
+        .find_map(|key| stats.get(key))
 }
 
 /// 直播三选一查表：职业分表有这条就用，缺卡才回退 global。
@@ -235,13 +223,12 @@ pub fn lookup_arena_stat_for_offer<'a>(
     card_id: &str,
     stats: &'a IndexMap<String, ArenaCardCloudStat>,
     global_stats: Option<&'a IndexMap<String, ArenaCardCloudStat>>,
-    root_id: Option<&str>,
 ) -> (Option<&'a ArenaCardCloudStat>, bool) {
-    if let Some(local) = lookup_arena_stat(stats, card_id, root_id) {
+    if let Some(local) = lookup_arena_stat(stats, card_id) {
         return (Some(local), false);
     }
     if let Some(global) = global_stats {
-        if let Some(fallback) = lookup_arena_stat(global, card_id, root_id) {
+        if let Some(fallback) = lookup_arena_stat(global, card_id) {
             return (Some(fallback), true);
         }
     }
@@ -295,7 +282,7 @@ pub fn arena_wr_covered(
     stats: Option<&IndexMap<String, ArenaCardCloudStat>>,
     card_id: &str,
 ) -> bool {
-    let hit = stats.and_then(|s| lookup_arena_stat(s, card_id, None));
+    let hit = stats.and_then(|s| lookup_arena_stat(s, card_id));
     wr_row(hit, ARENA_MIN_WR_SAMPLE).is_some()
 }
 
@@ -321,7 +308,7 @@ pub fn merge_arena_meta_exclusive(
     }
     let mut out = base.cloned().unwrap_or_default();
     for (id, entry) in &mut out {
-        let hit = arena.and_then(|stats| lookup_arena_stat(stats, id, None));
+        let hit = arena.and_then(|stats| lookup_arena_stat(stats, id));
         entry.wr_sliced = None;
         if let Some((wr, _kind, n)) = wr_row(hit, ARENA_MIN_WR_SAMPLE) {
             entry.wr = Some(wr);
@@ -509,7 +496,6 @@ pub struct ScoreArenaOfferInput<'a> {
     /// 职业平均入组胜率 0–100。
     pub class_winrate: Option<f64>,
     pub lookup: ArenaLookupFn<'a>,
-    pub root_of: Option<RootIdFn<'a>>,
     pub related_ids_of: Option<RelatedIdsFn<'a>>,
 }
 
@@ -527,16 +513,10 @@ impl std::fmt::Debug for ScoreArenaOfferInput<'_> {
 #[must_use]
 pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard> {
     let class_wr = input.class_winrate.filter(|w| w.is_finite());
-    let root_of = |id: &str| input.root_of.and_then(|f| f(id));
     let mut existing_impacts: Vec<f64> = Vec::new();
     if let Some(class_wr) = class_wr {
         for id in input.picked_card_ids {
-            let (stat, _) = lookup_arena_stat_for_offer(
-                id,
-                input.stats,
-                input.global_stats,
-                root_of(id).as_deref(),
-            );
+            let (stat, _) = lookup_arena_stat_for_offer(id, input.stats, input.global_stats);
             if let Some(wr) = included_deck_wr(stat) {
                 existing_impacts.push(wr - class_wr);
             }
@@ -546,12 +526,7 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
     let mut cards: Vec<ArenaOfferCard> = Vec::with_capacity(input.card_ids.len());
     for card_id in input.card_ids {
         let info = (input.lookup)(card_id);
-        let (st, _) = lookup_arena_stat_for_offer(
-            card_id,
-            input.stats,
-            input.global_stats,
-            root_of(card_id).as_deref(),
-        );
+        let (st, _) = lookup_arena_stat_for_offer(card_id, input.stats, input.global_stats);
         let mut row = ArenaOfferCard {
             card_id: card_id.clone(),
             name: info
@@ -721,7 +696,6 @@ pub fn score_arena_picks_sequential(
     global_stats: Option<&IndexMap<String, ArenaCardCloudStat>>,
     class_winrate: Option<f64>,
     lookup: ArenaLookupFn<'_>,
-    root_of: Option<RootIdFn<'_>>,
     related_ids_of: Option<RelatedIdsFn<'_>>,
 ) -> Vec<ArenaOfferCard> {
     let mut seen: Vec<String> = Vec::new();
@@ -735,7 +709,6 @@ pub fn score_arena_picks_sequential(
             global_stats,
             class_winrate,
             lookup,
-            root_of,
             related_ids_of,
         });
         let mut card = scored.into_iter().next().unwrap_or(ArenaOfferCard {
@@ -849,7 +822,6 @@ pub struct ArenaRedraftInput<'a> {
     /// 职业平均入组胜率 0–100。
     pub class_winrate: Option<f64>,
     pub lookup: ArenaLookupFn<'a>,
-    pub root_of: Option<RootIdFn<'a>>,
     /// 最多标几张「可考虑替换」（通常是 [`ARENA_REDRAFT_REPLACE_N`]）。
     pub replace_n: usize,
 }
@@ -916,7 +888,6 @@ pub fn rank_arena_redraft(input: &ArenaRedraftInput<'_>) -> Vec<ArenaRedraftCard
                 global_stats: input.global_stats,
                 class_winrate: input.class_winrate,
                 lookup: input.lookup,
-                root_of: input.root_of,
                 related_ids_of: None,
             })
             .into_iter()
@@ -1351,7 +1322,6 @@ mod tests {
             global_stats: None,
             class_winrate: None,
             lookup: &lookup_none,
-            root_of: None,
             related_ids_of: None,
         });
         assert_eq!(cards.len(), 3);
@@ -1382,7 +1352,6 @@ mod tests {
             global_stats: None,
             class_winrate: Some(50.0),
             lookup: &lookup_none,
-            root_of: None,
             related_ids_of: None,
         });
         let card = &cards[0];
@@ -1407,7 +1376,6 @@ mod tests {
             global_stats: None,
             class_winrate: None,
             lookup: &lookup_none,
-            root_of: None,
             related_ids_of: None,
         });
         assert_eq!(cards[0].low_data, Some(true));
@@ -1424,7 +1392,6 @@ mod tests {
             global_stats: None,
             class_winrate: Some(50.0),
             lookup: &lookup_none,
-            root_of: None,
             related_ids_of: None,
         });
         assert_eq!(cards[0].name, "MISSING", "缺卡面用 id");
@@ -1463,7 +1430,6 @@ mod tests {
             global_stats: None,
             class_winrate: None,
             lookup: &lookup,
-            root_of: None,
             related_ids_of: None,
         });
         let rarities: Vec<Option<&str>> = cards.iter().map(|c| c.rarity.as_deref()).collect();
@@ -1486,7 +1452,7 @@ mod tests {
         );
         let picks: Vec<(String, Option<String>)> =
             vec![("EPI".to_string(), None), ("LEG".to_string(), None)];
-        let rows = score_arena_picks_sequential(&picks, &stats, None, None, &lookup, None, None);
+        let rows = score_arena_picks_sequential(&picks, &stats, None, None, &lookup, None);
         assert_eq!(
             rows[0].rarity.as_deref(),
             Some("EPIC"),
@@ -1502,8 +1468,7 @@ mod tests {
             ("A".to_string(), Some("卡 A".to_string())),
             ("A".to_string(), None),
         ];
-        let out =
-            score_arena_picks_sequential(&picks, &stats, None, None, &lookup_none, None, None);
+        let out = score_arena_picks_sequential(&picks, &stats, None, None, &lookup_none, None);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].name, "卡 A");
         assert!(out.iter().all(|c| c.recommended == Some(false)));
@@ -1726,7 +1691,6 @@ mod tests {
             global_stats: None,
             class_winrate: None,
             lookup: &lookup_none,
-            root_of: None,
             related_ids_of: Some(&related),
         });
         assert!(cards[0]
@@ -1748,7 +1712,6 @@ mod tests {
             global_stats: None,
             class_winrate: None,
             lookup: &lookup_none,
-            root_of: None,
             related_ids_of: None,
         })
     }
@@ -1897,7 +1860,6 @@ mod tests {
             global_stats: None,
             class_winrate,
             lookup: &lookup_none,
-            root_of: None,
             replace_n,
         })
     }

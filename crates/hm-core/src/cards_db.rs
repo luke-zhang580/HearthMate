@@ -71,7 +71,6 @@ pub struct CardData {
     pub set: Option<String>,
     pub collectible: bool,
     pub mechanics: Option<Vec<String>>,
-    pub entourage: Option<Vec<String>>,
     pub spell_school: Option<String>,
     pub rune_cost: Option<RuneCost>,
     /// 酒馆战棋：酒馆等级。
@@ -81,8 +80,6 @@ pub struct CardData {
     pub health: Option<i64>,
     /// 是否当前随从池成员。
     pub bg_pool: bool,
-    pub counterpart_dbf_id: Option<i64>,
-    pub deck_duplicate_dbf_id: Option<i64>,
 }
 
 impl CardData {
@@ -228,7 +225,7 @@ const CARD_CLASSES: [(i64, &str); 12] = [
 /// 战棋追踪读到的卡面（[`CardData`] 的战棋子集）。
 ///
 /// 战棋侧只用得到 `races` / `tech_level` / 攻血这几项，且随从池要按等级分桶后整桶
-/// 长期持有（[`BgMinionPool`]）；存整张 [`CardData`] 会把 `entourage` / `mechanics`
+/// 长期持有（[`BgMinionPool`]）；存整张 [`CardData`] 会把 `mechanics`
 /// 等构筑字段一起拖进池里。保留这个投影结构，由 [`CardData::to_bg_card`] 产出。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgCard {

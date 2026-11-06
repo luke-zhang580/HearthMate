@@ -1,6 +1,3 @@
-# 本轮：Q17 第 1 批——计数器 id 表追加 diedAll（全场阵亡）、bloodRunes（鲜血符文）。
-# counters/vectors.json 只在出厂模式表与净化后的模式表里各多出这两键（按 auto 补齐）；其余向量与各 vm.json 不变。
-counters added:defaultCounterModes.diedAll
-counters added:defaultCounterModes.bloodRunes
-counters added:sanitizeCounterModes[*].out.diedAll
-counters added:sanitizeCounterModes[*].out.bloodRunes
+# 本轮：U-5 D5-06——两个 secretPools 合成种子卡上的 entourage 改为一条 loadFirestonePack（卡牌死字段删除）；期望输出一字节不变，其余 case 不变。
+raw power/secretPools-00f00df832be/cards.json
+raw power/secretPools-c5c1ff170cf1/cards.json
