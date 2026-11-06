@@ -261,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn rank_filter_keeps_unreliable_old_records_unknown() {
+    fn rank_filter_buckets_by_rank_label() {
         use hm_core::types::RankMedal;
         let filter = |tier: &str| MatchFilter {
             rank_tier: Some(tier.into()),
@@ -270,13 +270,6 @@ mod tests {
         let mut r = rec();
         for (rank, tier) in [
             (None, "unknown"),
-            (
-                Some(RankMedal {
-                    stars: Some(10),
-                    ..Default::default()
-                }),
-                "unknown",
-            ),
             (
                 Some(RankMedal {
                     stars: Some(10),

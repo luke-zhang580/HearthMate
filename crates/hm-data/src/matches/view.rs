@@ -879,7 +879,7 @@ mod tests {
         }
     }
 
-    /// 无量程标记的徽章（旧记录 / 用例里的 `{ league, stars }`）。
+    /// 无量程标记的徽章（只在用例里直接构造；读盘时这种徽章整枚当缺省）。
     fn stars(league: i64, level: i64) -> RankMedal {
         RankMedal {
             league: Some(league),
@@ -1080,19 +1080,23 @@ mod tests {
         assert_eq!(series.format, "FT_WILD");
     }
 
-    /// IR2-C-01 验收 ④：两局 StarLevel 26 / 46 → 折线上升、末点「钻石 5」；旧记录（无量程标记的 10）不进折线。
+    /// IR2-C-01 验收 ④：两局 StarLevel 26 / 46 → 折线上升、末点「钻石 5」；没有段位的记录（含读盘时丢掉了
+    /// 段位的旧记录）不进折线。
     #[test]
-    fn rank_series_uses_star_level_and_skips_unreliable_legacy_points() {
+    fn rank_series_uses_star_level_and_skips_records_without_rank() {
         let std = Some("FT_STANDARD");
         let recs = [
             ranked(at(0), std, scaled(5, 26)),
-            ranked(at(1), std, stars(5, 10)),
+            MatchRecord {
+                rank: None,
+                ..ranked(at(1), std, scaled(5, 10))
+            },
             ranked(at(2), std, scaled(5, 46)),
         ];
         let series = match_rank_series(&refs(&recs));
         assert_eq!(scores(&series), [26, 46]);
         assert_eq!(series.last, tier_label(RankTier::Diamond, 5));
-        assert_eq!(series.other_formats, 0, "打不出分的旧记录不算点");
+        assert_eq!(series.other_formats, 0, "没有段位的记录不算点");
     }
 
     /// 点数上限：只下发最近 [`SERIES_MAX_POINTS`] 个，更早的只报数。
