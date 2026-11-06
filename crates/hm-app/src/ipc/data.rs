@@ -1199,7 +1199,6 @@ fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> Restore
         BackupDefect::Missing { file } => with_file("restore.defect.missing", file),
         BackupDefect::Mismatch { file, .. } => with_file("restore.defect.mismatch", file),
         BackupDefect::Body { file, .. } => with_file("restore.defect.body", file),
-        BackupDefect::Future { .. } => UiText::key("restore.defect.future"),
     };
     RestoreDataReply::failed("invalid").with_reason(reason)
 }
@@ -2886,7 +2885,7 @@ mod tests {
         );
     }
 
-    /// 五类缺陷各有各的短因键；带得出文件名的（缺失 / 不配套 / 正文损坏）都带 `{file}`。
+    /// 四类缺陷各有各的短因键；带得出文件名的（缺失 / 不配套 / 正文损坏）都带 `{file}`。
     #[test]
     fn restore_invalid_reason_names_the_defect_and_the_file() {
         use hm_data::fs::backup_verify::BackupDefect;
@@ -2917,15 +2916,6 @@ mod tests {
                 detail: "顶层不是数组".into()
             }),
             file("restore.defect.body", "arena.json")
-        );
-        assert_eq!(
-            reason(BackupDefect::Future {
-                file: "store-versions.json".into(),
-                store: "matches".into(),
-                recorded: 9,
-                supported: 2
-            }),
-            json!({ "key": "restore.defect.future" })
         );
         assert_eq!(
             wire(&super::restore_invalid(&BackupDefect::Manifest {

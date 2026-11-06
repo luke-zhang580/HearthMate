@@ -30,7 +30,6 @@
 //!   对顶层不符是「当损坏、退回默认」，这里一律拒绝：恢复出一份会被读取器当场丢掉的正文，不算恢复成功。
 //! - `pending-matches.json`：额外用启动读取器同一解析逻辑检查队列头与清除元数据：不支持的身份版本 /
 //!   损坏身份拒绝，只有时间边界、没有身份集合也拒绝。条目本身保留既有逐条容错口径，不在此另造一套清洗规则。
-//! - `store-versions.json`：任一 [`VERSIONED_STORES`] 记的版本高于本构建支持的版本 → 拒绝（来自更新版本）。
 //! - WAL（`matches.json.wal` / `decks.json.wal`）与归档 `matches.archive.jsonl`：沿用读取器的逐行容错口径——
 //!   `replay_wal` / `parse_match_archive_lines` 跳过**任何**坏行（不只是尾部半行），校验同样只数不拒，跳过的
 //!   坏行数记进 [`BackupVerdict::skipped_lines`]（`stage_restore` 写 warn 日志）；判定用的是读取器自己的解析器
@@ -57,7 +56,6 @@ use super::backup::{
     backup_join, user_data_body, BackupManifestEntry, JsonRoot, UserDataBody,
     BACKUP_MANIFEST_FORMAT, BACKUP_USER_DATA_TREES,
 };
-use super::store_versions::{recorded_version, STORE_VERSIONS_FILE, VERSIONED_STORES};
 use super::FsError;
 
 /// 备份包里的清单文件名。
@@ -112,18 +110,6 @@ pub enum BackupDefect {
         file: String,
         /// 具体原因（只进日志）。
         detail: String,
-    },
-    /// `store-versions.json` 记的存储版本高于本构建支持的版本（来自更新版本的 HearthMate）。
-    #[error("{file} 记 {store} 为 v{recorded}，本构建只支持到 v{supported}（来自更新版本）")]
-    Future {
-        /// 备份包内的相对名（恒 `store-versions.json`）。
-        file: String,
-        /// 存储键（`matches` / `arena` / `decklib`）。
-        store: String,
-        /// 备份里记的版本。
-        recorded: u32,
-        /// 本构建支持的版本。
-        supported: u32,
     },
 }
 
@@ -290,25 +276,6 @@ fn check_listing<'m>(
         .collect()
 }
 
-/// `store-versions.json`：任一存储记的版本高于本构建支持的版本即拒绝（顶层已核过是对象）。
-fn check_store_versions(file: &str, value: &Value) -> Result<(), FsError> {
-    let Some(map) = value.as_object() else {
-        return Ok(());
-    };
-    for spec in VERSIONED_STORES {
-        let recorded = recorded_version(map, spec.key);
-        if recorded > spec.current {
-            return Err(invalid(BackupDefect::Future {
-                file: file.to_string(),
-                store: spec.key.to_string(),
-                recorded,
-                supported: spec.current,
-            }));
-        }
-    }
-    Ok(())
-}
-
 /// 按读取器口径数一份日志 / 归档：`(合法行, 坏行)`。空白行两边都不算（读取器同样略过）。
 fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usize) {
     let (mut good, mut bad) = (0usize, 0usize);
@@ -398,9 +365,6 @@ pub fn verify_staged_backup(
                     .map_err(|e| body_defect(name, format!("JSON 解析失败：{e}")))?;
                 if !root_matches(root, &value) {
                     return Err(body_defect(name, format!("顶层应是 {root:?}")));
-                }
-                if name == STORE_VERSIONS_FILE {
-                    check_store_versions(name, &value)?;
                 }
                 if name == "pending-matches.json" && !(checkers.pending_metadata)(value) {
                     return Err(body_defect(

@@ -1,6 +1,6 @@
 //! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单（TS `archive/electron-ts:src/main/fsSafe.ts`）。
 //!
-//! 七个子模块各管一段：
+//! 六个子模块各管一段：
 //!
 //! | 子模块 | 管什么 | TS 对应 |
 //! | --- | --- | --- |
@@ -10,7 +10,6 @@
 //! | [`backup_quota`] | 备份包清点、占用上限自动清理、按名删除（用户 10-11 裁定：默认 2 GB、手动包不自动删） | — |
 //! | [`backup_verify`] | 恢复前校验备份包：清单摘要 + 正文（审阅 A01） | —（Electron 版不校验） |
 //! | [`restore`] | 恢复备份的两段式换入：暂存 + 标记，下次启动 store 打开前原子换入（CR-44） | —（Electron 版直接覆盖） |
-//! | [`store_versions`] | 旁路版本文件 `store-versions.json` 与带版本的向前迁移（D-2） | —（Electron 版无版本） |
 
 pub mod atomic;
 pub mod backup;
@@ -18,7 +17,6 @@ pub mod backup_quota;
 pub mod backup_verify;
 pub mod restore;
 pub mod safe_json;
-pub mod store_versions;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -64,7 +62,7 @@ pub enum FsError {
         /// 出问题的路径。
         path: PathBuf,
     },
-    /// 备份包没通过恢复前校验（审阅 A01）：损坏 / 不完整 / 与清单不配套 / 来自更新版本。
+    /// 备份包没通过恢复前校验（审阅 A01）：损坏 / 不完整 / 与清单不配套。
     /// 只防损坏与不配套，不是来源认证（见 [`backup_verify`] 模块头）。
     #[error("备份校验未通过：{0}")]
     BackupInvalid(backup_verify::BackupDefect),

@@ -2390,9 +2390,7 @@ mod tests {
             ] {
                 assert!(text(key).contains("{file}"), "{key}");
             }
-            for key in ["restore.defect.manifest", "restore.defect.future"] {
-                assert!(!text(key).is_empty(), "{key}");
-            }
+            assert!(!text("restore.defect.manifest").is_empty());
         }
     }
 }

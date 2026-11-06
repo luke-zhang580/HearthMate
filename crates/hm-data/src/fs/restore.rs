@@ -118,12 +118,7 @@ const MATCH_CLEAR_JOURNAL_FILE: &str = "matches.clear-journal.json";
 const CLEAR_RESTORE_TAG: &str = ".clear-restore-";
 
 /// 这次恢复要挪走哪些现存文件（标记里记「可能存在」的全部，换入时按现状挪）。
-///
-/// D-2：恢复了带版本的存储、备份里却没有版本文件（D-2 之前的备份）时，现存的
-/// `store-versions.json` 描述的是**当前**正文的版本——留着它，恢复出来的旧正文就会顶着新版本号
-/// 被跳过迁移。一并挪走，启动时按「缺文件即 v1」重新核对。
 fn displaced_for(files: &[String]) -> Vec<String> {
-    use super::store_versions::{STORE_VERSIONS_FILE, VERSIONED_STORES};
     let has = |name: &str| files.iter().any(|f| f == name);
     let mut out: Vec<String> = WAL_COMPANIONS
         .iter()
@@ -136,12 +131,6 @@ fn displaced_for(files: &[String]) -> Vec<String> {
     // IR-G-10：换入的是另一代战绩，上一代没做完的清空事务不能再拿来回滚
     if has("matches.json") {
         out.push(MATCH_CLEAR_JOURNAL_FILE.to_string());
-    }
-    let restores_versioned_store = VERSIONED_STORES
-        .iter()
-        .any(|spec| spec.files.iter().any(|f| has(f)));
-    if restores_versioned_store && !has(STORE_VERSIONS_FILE) {
-        out.push(STORE_VERSIONS_FILE.to_string());
     }
     out
 }
@@ -1734,54 +1723,6 @@ mod tests {
         assert_ne!(mode & 0o200, 0, "换入后属主可写（mode {mode:o}）");
     }
 
-    /// D-2：恢复一份 D-2 之前（不带 `store-versions.json`）的备份时，现存的版本文件属于当前正文，
-    /// 必须一并挪走——否则旧正文顶着新版本号跳过迁移。备份带着版本文件时照常换入。
-    #[test]
-    fn restoring_an_unversioned_backup_displaces_the_versions_file() {
-        let (_root, ud, bk) = fixture();
-        write(&ud, "store-versions.json", r#"{"matches":2}"#);
-        let names = [
-            "matches.json",
-            "matches.json.wal",
-            "decks.json",
-            "settings.json",
-            "store-versions.json",
-        ];
-        stage_restore(&names, &bk, &ud, &checkers()).expect("暂存");
-        let RestoreOutcome::Applied {
-            displaced,
-            previous_dir,
-            ..
-        } = apply_pending_restore(&ud).expect("换入")
-        else {
-            panic!("应已换入");
-        };
-        assert!(
-            displaced.iter().any(|d| d == "store-versions.json"),
-            "现存版本文件要挪走：{displaced:?}"
-        );
-        assert!(read(&ud, "store-versions.json").is_none());
-        // 换入前的原文件发布成 `-pre-restore` 备份包（IR-C-02），挪走的版本文件跟着进包
-        assert_eq!(
-            read(&previous_dir, "store-versions.json").as_deref(),
-            Some(r#"{"matches":2}"#),
-            "挪走的留在换入前的备份包：{}",
-            previous_dir.display()
-        );
-
-        // 备份自带版本文件：随正文一起换入，不挪走
-        let (_root2, ud2, bk2) = fixture();
-        write(&ud2, "store-versions.json", r#"{"matches":2}"#);
-        write(&bk2, "store-versions.json", r#"{"matches":1}"#);
-        seal(&bk2);
-        stage_restore(&names, &bk2, &ud2, &checkers()).expect("暂存");
-        apply_pending_restore(&ud2).expect("换入");
-        assert_eq!(
-            read(&ud2, "store-versions.json").as_deref(),
-            Some(r#"{"matches":1}"#)
-        );
-    }
-
     /// IR-G-10：清空中断、还原没做完（journal 停在 mutating）时「从备份恢复」——换入战绩快照要把
     /// journal 与它的 `.clear-restore-*` 副本一并挪走。旧实现两者都不在换入清单里，开档时按 journal
     /// 回滚，用清空前的副本（m-1）覆盖刚换入的备份（m-9）。
@@ -2211,7 +2152,6 @@ mod tests {
             "{\"op\":\"remove\",\"id\":\"d1\"}\n{\"op\":\"rem",
         );
         write(&src, "arena.json", r#"{"runs":[]}"#);
-        write(&src, "store-versions.json", r#"{"matches":1}"#);
         write(&src.join("skins").join("a"), "bg.png", "png-bytes");
         (root, ud, src)
     }
@@ -2545,24 +2485,6 @@ mod tests {
         );
     }
 
-    /// `store-versions.json` 记的版本高于本构建 → 拒绝（来自更新版本）。
-    #[test]
-    fn a01_store_versions_from_newer_build_is_rejected() {
-        let (root, ud, src) = a01_fixture();
-        let spec = &super::super::store_versions::VERSIONED_STORES[0];
-        write(
-            &src,
-            "store-versions.json",
-            &format!(r#"{{"{}":{}}}"#, spec.key, spec.current + 1),
-        );
-        let bk = published(root.path(), &src);
-        let defect = assert_rejected(&bk, &ud);
-        assert!(
-            matches!(&defect, BackupDefect::Future { store, .. } if store == spec.key),
-            "{defect:?}"
-        );
-    }
-
     /// 读 / 写备份包的 `manifest.json`（测试里改清单用）。
     fn manifest_of(bk: &Path) -> serde_json::Value {
         serde_json::from_slice(&fs::read(bk.join("manifest.json")).expect("读清单"))
@@ -2694,6 +2616,55 @@ mod tests {
         assert!(!ud.join(TOKEN_FILE).exists());
     }
 
+    /// 旧构建写的 `store-versions.json` 不在白名单里：备份不带它；旧包里带着（清单也列着，版本号再大也一样）时
+    /// 恢复不核对、不暂存、不换入；userData 里现存的那份也不挪走，原样留着。
+    #[test]
+    fn store_versions_file_is_neither_backed_up_nor_restored() {
+        const VERSIONS_FILE: &str = "store-versions.json";
+        let (root, ud, src) = a01_fixture();
+        write(&src, VERSIONS_FILE, r#"{"matches":1}"#);
+        let bk = published(root.path(), &src);
+        assert!(!bk.join(VERSIONS_FILE).exists(), "备份不带版本文件");
+        write(&bk, VERSIONS_FILE, r#"{"matches":99}"#);
+        seal(&bk);
+        assert!(manifest_of(&bk)["files"]
+            .as_array()
+            .expect("files 是数组")
+            .iter()
+            .any(|f| f.as_str() == Some(VERSIONS_FILE)));
+        write(&ud, VERSIONS_FILE, r#"{"matches":1}"#);
+        let prepared = prepare_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers())
+            .expect("校验")
+            .expect("有内容");
+        let preview = prepared.preview();
+        assert!(
+            preview
+                .entries
+                .iter()
+                .all(|entry| entry.name != VERSIONS_FILE),
+            "{:?}",
+            preview.entries
+        );
+        assert!(
+            preview.displaced.iter().all(|name| name != VERSIONS_FILE),
+            "{:?}",
+            preview.displaced
+        );
+        super::stage_restore(prepared).expect("确认");
+        let RestoreOutcome::Applied { displaced, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(
+            displaced.iter().all(|name| name != VERSIONS_FILE),
+            "{displaced:?}"
+        );
+        assert_eq!(
+            read(&ud, VERSIONS_FILE).as_deref(),
+            Some(r#"{"matches":1}"#)
+        );
+    }
+
     /// 启动时补扫（NET-10）：备份目录下不属于本进程、已超龄的暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，
     /// 以及两处的删除残留 `.hm-deleting-*`；本进程的与未超龄的暂存目录不动。
     #[test]
@@ -2752,15 +2723,9 @@ mod tests {
         let (root, ud, src) = a01_fixture();
         write(&src.join("replays"), "a.log.gz", "gz-a");
         let bk = published(root.path(), &src);
-        let files: Vec<String> = [
-            "matches.json",
-            "decks.json",
-            "decks.json.wal",
-            "arena.json",
-            "store-versions.json",
-        ]
-        .map(str::to_string)
-        .to_vec();
+        let files: Vec<String> = ["matches.json", "decks.json", "decks.json.wal", "arena.json"]
+            .map(str::to_string)
+            .to_vec();
         let trees: Vec<String> = ["replays/a.log.gz", "skins/a/bg.png"]
             .map(str::to_string)
             .to_vec();

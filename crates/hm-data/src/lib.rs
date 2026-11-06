@@ -24,7 +24,6 @@
 //!   arena.json                      竞技场轮次（{ runs: [...] }；别的根形状按损坏改名留底）
 //!   arena-packages.json             本机「传说 → 组卡」表（{ version: 1, groups: {...} }；WP-4D，缺文件即空表）
 //!   quality.json                    品质档案 v2（{ version: 2, global: { dbfId: premium } }）
-//!   store-versions.json             上面三类存储的格式版本（D-2；缺文件 = 全部 v1，见 fs::store_versions）
 //!   replays/<sourceKey>.log.gz      每局 Power.log 片段（WP-4E，新文件；缺失即「无回放」，见 matches::snippet）
 //!   <任意上述文件>.corrupt-<ts>     损坏备份（最多保留 5 份）
 //!   .<文件名>.<pid>.<hex8>.tmp      原子写临时文件（启动期清理超龄的）

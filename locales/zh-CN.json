@@ -2171,7 +2171,6 @@
   "restore.defect.missing": "缺少清单所列文件 {file}",
   "restore.defect.mismatch": "{file} 与清单不符",
   "restore.defect.body": "{file} 内容已损坏",
-  "restore.defect.future": "备份来自更新版本，请先升级 HearthMate",
   "settings.schemaFailed": "设置项加载失败，请重试；若持续出现，请查看日志目录",
   "settings.schemaLoading": "正在加载设置…",
   "fatal.stalled": "界面已停止响应，请重新载入。",

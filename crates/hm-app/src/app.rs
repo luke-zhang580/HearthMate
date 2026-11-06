@@ -201,10 +201,6 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     //     结果随首帧上屏（B4-08：以前只写日志，失败时用户以为已恢复）
     let restore_notice = apply_pending_restore(&paths.user_data);
 
-    // 1.6 存储格式版本（D-2）：换入恢复之后、任何存储打开之前核对 `store-versions.json`，
-    //     低于本构建的按版本向前迁移（先备份）；结论只进日志，失败照旧启动
-    migrate_store_versions(&paths.user_data);
-
     // 2. 设置
     let secrets = crate::settings::default_secret_store(&paths.user_data);
     let mut settings = SettingsStore::load(
@@ -706,46 +702,6 @@ fn notify_lost_matches(
         });
         crate::clipboard::show_notice(&app, &title, &body);
     });
-}
-
-/// 核对并迁移带版本的存储（[`hm_data::fs::store_versions::migrate_user_data`]，D-2）；不阻塞启动。
-fn migrate_store_versions(user_data: &std::path::Path) {
-    use hm_data::fs::store_versions::{migrate_user_data, StoreVersionStatus};
-    let report = migrate_user_data(user_data, &hm_data::clock::Clock::System);
-    if let Some(e) = &report.read_error {
-        tracing::warn!("[store-versions] 版本文件读不动，本次不核对：{e}");
-    }
-    if let Some(backup) = &report.corrupt_backup {
-        tracing::warn!(
-            "[store-versions] 版本文件损坏，已备份到 {}，按 v1 重写",
-            backup.display()
-        );
-    }
-    if let Some(e) = &report.write_error {
-        tracing::warn!("[store-versions] 写版本文件失败：{e}");
-    }
-    for (store, status) in &report.stores {
-        match status {
-            StoreVersionStatus::Current { .. } => {}
-            StoreVersionStatus::Migrated { from, to, backups } => tracing::info!(
-                "[store-versions] {store} v{from} → v{to}（迁移前备份 {} 份）",
-                backups.len()
-            ),
-            StoreVersionStatus::Future {
-                recorded,
-                supported,
-            } => tracing::warn!(
-                "[store-versions] {store} 记录为 v{recorded}，本构建只认 v{supported}：按旧格式读、不降版本号"
-            ),
-            StoreVersionStatus::Failed {
-                from,
-                reached,
-                error,
-            } => tracing::error!(
-                "[store-versions] {store} 从 v{from} 迁移中途失败，停在 v{reached}：{error}"
-            ),
-        }
-    }
 }
 
 /// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；不阻塞启动。

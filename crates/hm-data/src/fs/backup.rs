@@ -58,7 +58,7 @@ use super::FsError;
 pub const BACKUP_USER_DATA_FILES: [&str; USER_DATA_FILES.len()] = file_names(Pick::All);
 
 /// 用户数据文件表（TD-E-192）：备份白名单、清除前备份、战绩备份、恢复前正文校验都从这里派生，文件名只在这里写一遍。
-pub const USER_DATA_FILES: [UserDataFile; 14] = [
+pub const USER_DATA_FILES: [UserDataFile; 13] = [
     UserDataFile::json("matches.json", JsonRoot::Array)
         .match_store()
         .pre_clear(),
@@ -84,8 +84,6 @@ pub const USER_DATA_FILES: [UserDataFile; 14] = [
     UserDataFile::json("meta-stats.json", JsonRoot::Object),
     UserDataFile::json("archetypes.json", JsonRoot::Object),
     UserDataFile::json("cloud-endpoints.json", JsonRoot::Object),
-    // D-2：存储格式版本随正文一起备份——恢复时正文与版本号必须配套（见 restore::displaced_for）
-    UserDataFile::json("store-versions.json", JsonRoot::Object),
 ];
 
 /// [`USER_DATA_FILES`] 的一行：一个可进备份包的用户数据文件。
@@ -1194,7 +1192,6 @@ mod tests {
                 "meta-stats.json",
                 "archetypes.json",
                 "cloud-endpoints.json",
-                "store-versions.json",
             ]
         );
         assert_eq!(
@@ -1249,6 +1246,7 @@ mod tests {
         assert_eq!(user_data_body("settings.json"), json(JsonRoot::Object));
         assert_eq!(user_data_body("replays/a.log.gz"), None);
         assert_eq!(user_data_body("http-overlay.token"), None);
+        assert_eq!(user_data_body("store-versions.json"), None);
     }
 
     /// NET-10：改名再删的目录不留原名，也不留 `.hm-deleting-*`；目录不存在报 `NotFound`；占着这个名字的
