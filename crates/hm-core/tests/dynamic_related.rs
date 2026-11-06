@@ -682,6 +682,51 @@ fn gen_pool_branches_carry_their_pool_source() {
     assert!(t.cs.created.is_empty(), "预览候选不制造实际洗入牌");
 }
 
+/// R22b 幼虫三张：11 张职业幼虫去掉玩家当前职业那张；职业未识别时整块不出（U-7）。
+#[test]
+fn larvae_pools_exclude_the_player_class() {
+    let classes = [
+        "PRIEST",
+        "SHAMAN",
+        "ROGUE",
+        "PALADIN",
+        "HUNTER",
+        "DRUID",
+        "WARLOCK",
+        "MAGE",
+        "WARRIOR",
+        "DEMONHUNTER",
+        "DEATHKNIGHT",
+    ];
+    let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
+    for (i, class) in classes.iter().enumerate() {
+        let id = format!("BE_720t{}", i + 1);
+        cards.push(with_class(
+            card(&id, 40_000 + i as i64, &id, 1, "MINION"),
+            class,
+        ));
+    }
+    let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
+    start(&mut t);
+    assert!(t.dynamic_related("BE_720").is_none(), "职业未识别时不出");
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+            card_class: None,
+        }],
+        false,
+        true,
+    );
+    for id in ["BE_720", "BE_722", "BE_724"] {
+        let vm = t.dynamic_related(id).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
+        let ids: Vec<&str> = vm.cards.iter().map(|c| c.card_id.as_str()).collect();
+        assert_eq!(ids.len(), 10, "{id}");
+        assert!(!ids.contains(&"BE_720t8"), "{id} 不列法师幼虫");
+    }
+}
+
 /// 拼装组件范围遵循主卡条件、费用窗口与职业；专用池名单未定或职业未识别时整块不出（U-7）。
 #[test]
 fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {

@@ -33,7 +33,8 @@ use indexmap::IndexMap;
 use crate::cards_db::{CardData, MechanicFacts};
 use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::gen_pool::{
-    gen_pool_needs_klass, GenPoolCostState, GenPoolFilter, GenPoolSource,
+    card_matches_gen_pool_class, gen_pool_card_of, gen_pool_needs_klass, GenPoolCostState,
+    GenPoolFilter, GenPoolSource,
 };
 use crate::rules::pools::{
     card_matches_draw_pool, draw_pool_card_of, draw_pool_depends_on_facts, is_supplement_mechanic,
@@ -951,9 +952,20 @@ impl Tracker {
         // 精确 id 集（含不可收藏 token）：走 `get`，不走卡池与格式裁剪
         if let Some(ids) = filter.ids.as_deref().filter(|i| !i.is_empty()) {
             if source == GenPoolSource::Collectible {
+                // 写了职业条件（幼虫“另一职业”）才逐张按职业筛，否则整集照列
+                let class_bound = filter.exclude_player_class == Some(true)
+                    || filter.class_only == Some(true)
+                    || filter
+                        .pool_classes
+                        .as_deref()
+                        .is_some_and(|c| !c.is_empty());
                 let cards = ids
                     .iter()
                     .filter_map(|id| self.cards.get(id).cloned())
+                    .filter(|c| {
+                        !class_bound
+                            || card_matches_gen_pool_class(&gen_pool_card_of(c), filter, klass)
+                    })
                     .collect();
                 return Some(sort_gen_pool(cards));
             }

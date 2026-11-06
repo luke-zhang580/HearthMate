@@ -2348,6 +2348,214 @@
       "text": "Deathrattle: Draw an Old God . If you can't, get a random Old God ."
     },
     {
+      "id": "BE_720",
+      "name": "Broodchamber Tunneler",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "referencedTags": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "rarity": "COMMON",
+      "set": "BE",
+      "collectible": true,
+      "text": "Battlecry: Get a 1-Cost Larva with a Combo that triggers a Hero Power from another class."
+    },
+    {
+      "id": "BE_720t1",
+      "name": "Pale Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo: Restore #2 Health."
+    },
+    {
+      "id": "BE_720t10",
+      "name": "Neon Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo : Give your hero +1 Attack this turn."
+    },
+    {
+      "id": "BE_720t11",
+      "name": "Dark Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "COMBO"
+      ],
+      "referencedTags": [
+        "CHARGE"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo: Summon a 1/1 Ghoul with Charge . It dies at end of turn."
+    },
+    {
+      "id": "BE_720t2",
+      "name": "Blue Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "SHAMAN",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo: Summon a random basic Totem."
+    },
+    {
+      "id": "BE_720t3",
+      "name": "Black Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo : Equip a 1/2 Dagger."
+    },
+    {
+      "id": "BE_720t4",
+      "name": "Yellow Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo: Summon a 1/1 Silver Hand Recruit."
+    },
+    {
+      "id": "BE_720t5",
+      "name": "Green Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "HUNTER",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo: Deal 2 damage to the enemy hero."
+    },
+    {
+      "id": "BE_720t6",
+      "name": "Brown Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "DRUID",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo: Give your hero +1 Attack this turn. Gain 1 Armor."
+    },
+    {
+      "id": "BE_720t7",
+      "name": "Purple Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo : Draw a card and deal 2 damage to your hero."
+    },
+    {
+      "id": "BE_720t8",
+      "name": "Cyan Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo: Deal 1 damage."
+    },
+    {
+      "id": "BE_720t9",
+      "name": "Red Larva",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARRIOR",
+      "mechanics": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "set": "BE",
+      "text": "Combo: Gain 2 Armor."
+    },
+    {
+      "id": "BE_722",
+      "name": "Aqir Swarmer",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "DEATHRATTLE"
+      ],
+      "referencedTags": [
+        "COMBO"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "rarity": "COMMON",
+      "set": "BE",
+      "collectible": true,
+      "text": "Deathrattle: Get two Larvae with Combo s that trigger a Hero Power from another class. They cost (0)."
+    },
+    {
       "id": "BE_723",
       "name": "Wandering Seeker",
       "type": "MINION",
@@ -2363,6 +2571,21 @@
       "set": "BE",
       "collectible": true,
       "text": "After you play a Combo card,& deal 3 damage to a random enemy."
+    },
+    {
+      "id": "BE_724",
+      "name": "Incubate",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "ROGUE",
+      "referencedTags": [
+        "COMBO"
+      ],
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "BE",
+      "collectible": true,
+      "text": "Get three 1-Cost Larvae with Combo s that trigger a Hero Power from another class."
     },
     {
       "id": "BE_726",

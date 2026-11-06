@@ -95,7 +95,7 @@ pub fn gen_pool_needs_klass(filter: &GenPoolFilter) -> bool {
             .any(|sub| gen_pool_needs_klass(&filter.merged_with(sub)));
     }
     if filter.ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
-        return false;
+        return filter.exclude_player_class == Some(true) || filter.class_only == Some(true);
     }
     if filter.exclude_player_class == Some(true) || filter.class_only == Some(true) {
         return true;
@@ -245,7 +245,7 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
 ///（`classOnly` 不含中立）。
 ///
 /// 多职业卡只属于 `classes` 明列职业；即使兼容字段写成 `NEUTRAL` 也不能泄漏给其它职业。
-fn card_matches_gen_pool_class(
+pub(crate) fn card_matches_gen_pool_class(
     card: &GenPoolCard,
     filter: &GenPoolFilter,
     klass: Option<&str>,
@@ -530,6 +530,12 @@ mod tests {
         }));
         assert!(!gen_pool_needs_klass(&GenPoolFilter {
             ids: Some(vec!["EX1_001".to_owned()]),
+            ..GenPoolFilter::default()
+        }));
+        // 幼虫：精确 id 集去掉玩家职业那张，职业未知不能整集照列
+        assert!(gen_pool_needs_klass(&GenPoolFilter {
+            ids: Some(vec!["EX1_001".to_owned()]),
+            exclude_player_class: Some(true),
             ..GenPoolFilter::default()
         }));
     }
