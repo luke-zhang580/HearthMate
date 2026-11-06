@@ -51,10 +51,9 @@ use regex::Regex;
 use super::lint_attrs::{list_rust_files, mask_cfg_test_source, mask_rust_source};
 use crate::util;
 
-/// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45；BLD-13 新口径落地实测 94，
-/// 另留 2 个给 `Tracker::spell_results_lost` 与 `BadgeInput::with_spell_results_lost`——接进帧装配
-/// 之前它们只有测试调用；见头注释）。只许下调。JS 版已随 de-npm 删除，只剩这一处。
-const DEAD_PUB_FN_MAX: usize = 96;
+/// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45；BLD-13 新口径落地实测 94；
+/// A7 那批落地后实测 72；见头注释）。只许下调。JS 版已随 de-npm 删除，只剩这一处。
+const DEAD_PUB_FN_MAX: usize = 72;
 
 /// `Result<_, String>` 的棘轮上限（2026-10-18 卡库与战绩持久化保留 FsError 后实测 49）。只许减少。
 const STRING_ERROR_RESULT_MAX: usize = 49;
