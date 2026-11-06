@@ -1,15 +1,16 @@
 //! 契约枚举的线上字面量往返：`as_str`（= serde 名）与 `from_key`（反查）。
 //!
-//! 这些 inherent impl 原本散在 `hm-core` 各模块（`counters` / `markers` / `rules::deck_affect` /
-//! `rules::oracles`）。类型迁到本 crate 后，孤儿规则不允许别的 crate 再给它们写 inherent impl，
+//! 这些 inherent impl 原本散在 `hm-core` 各模块（`counters` / `rules::deck_affect` / `rules::oracles`）。
+//! 类型迁到本 crate 后，孤儿规则不允许别的 crate 再给它们写 inherent impl，
 //! 所以随类型一起搬来（2026-09-24，WASM 重写批 0）。它们只是 serde 名的手写镜像、不含业务计算，
-//! 调用方写法不变（`id.as_str()` / `SpecialCounterId::from_key(..)`）。
+//! 调用方写法不变（`id.as_str()` / `SpecialCounterId::from_key(..)`）。`TrackedMechanic::as_str` 与变体、
+//! `TRACKED_MECHANICS` 出自同一张表（`types.rs` 的 `tracked_mechanics!`），不在这里。
 //!
 //! 每个 `as_str` 与该枚举的 `#[serde(rename…)]` 逐项一致，由本模块的用例锁住。
 
 use crate::types::{
-    AffectKind, CardsDbStatus, CounterVis, OracleKind, SpecialCounterId, TrackedMechanic,
-    ORACLE_KINDS, SPECIAL_COUNTER_IDS,
+    AffectKind, CardsDbStatus, CounterVis, OracleKind, SpecialCounterId, ORACLE_KINDS,
+    SPECIAL_COUNTER_IDS,
 };
 
 impl SpecialCounterId {
@@ -100,85 +101,6 @@ impl CounterVis {
             CounterVis::Auto => "auto",
             CounterVis::Always => "always",
             CounterVis::Never => "never",
-        }
-    }
-}
-
-impl TrackedMechanic {
-    /// 与卡库一致的机制名称。
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        use TrackedMechanic as M;
-        match self {
-            M::Taunt => "TAUNT",
-            M::Deathrattle => "DEATHRATTLE",
-            M::DivineShield => "DIVINE_SHIELD",
-            M::Poisonous => "POISONOUS",
-            M::Lifesteal => "LIFESTEAL",
-            M::Rush => "RUSH",
-            M::Charge => "CHARGE",
-            M::Stealth => "STEALTH",
-            M::Secret => "SECRET",
-            M::Reborn => "REBORN",
-            M::Windfury => "WINDFURY",
-            M::Discover => "DISCOVER",
-            M::Overload => "OVERLOAD",
-            M::Combo => "COMBO",
-            M::Outcast => "OUTCAST",
-            M::Forge => "FORGE",
-            M::Tradeable => "TRADEABLE",
-            M::Titan => "TITAN",
-            M::Battlecry => "BATTLECRY",
-            M::ChooseOne => "CHOOSE_ONE",
-            M::Inspire => "INSPIRE",
-            M::Overheal => "OVERHEAL",
-            M::SpellDamage => "SPELLPOWER",
-            M::CantAttack => "CANT_ATTACK",
-            M::HonorableKill => "HONORABLE_KILL",
-            M::Frenzy => "FRENZY",
-            M::Elusive => "ELUSIVE",
-            M::Magnetic => "MAGNETIC",
-            M::Echo => "ECHO",
-            M::Freeze => "FREEZE",
-            M::Colossal => "COLOSSAL",
-            M::Enrage => "ENRAGED",
-            M::StartOfGame => "START_OF_GAME_KEYWORD",
-            M::Infuse => "INFUSE",
-            M::Twinspell => "TWINSPELL",
-            M::Excavate => "EXCAVATE",
-            M::Quickdraw => "QUICKDRAW",
-            M::Corrupt => "CORRUPT",
-            M::Corrupted => "CORRUPTED_CARD",
-            M::SideQuest => "SIDE_QUEST",
-            M::Quest => "QUEST",
-            M::Silence => "SILENCE",
-            M::StarshipPiece => "STARSHIP_PIECE",
-            M::Spellburst => "SPELLBURST",
-            M::Gigantify => "GIGANTIFY",
-            M::Miniaturize => "MINIATURIZE",
-            M::Manathirst => "MANATHIRST",
-            M::Dredge => "DREDGE",
-            M::Overkill => "OVERKILL",
-            M::MegaWindfury => "MEGA_WINDFURY",
-            M::Rewind => "REWIND",
-            M::Kindred => "KINDRED",
-            M::Herald => "HERALD",
-            M::Finale => "FINALE",
-            M::Questline => "QUESTLINE",
-            M::Fabled => "FABLED",
-            M::FabledPlus => "FABLED_PLUS",
-            M::Prepare => "PREPARE",
-            M::Tourist => "TOURIST",
-            M::Shatter => "SHATTER",
-            M::WhenDrawn => "CASTS_WHEN_DRAWN",
-            M::Dormant => "DORMANT",
-            M::Immune => "IMMUNE",
-            M::ImmuneWhileAttacking => "IMMUNE_WHILE_ATTACKING",
-            M::Adapt => "ADAPT",
-            M::Recruit => "RECRUIT",
-            M::Imbue => "IMBUE",
-            M::Assemble => "ASSEMBLE",
-            M::Invoke => "INVOKE",
         }
     }
 }

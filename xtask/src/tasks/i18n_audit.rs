@@ -181,7 +181,8 @@ fn skin_issue_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/skin.rs", "SkinIssueCode")
 }
 
-/// marker.<mechanic>：hm-contract `TrackedMechanic`（IR-G1c-12；`TRACKED_MECHANICS` 与它同序同集）
+/// marker.<mechanic>：hm-contract `TrackedMechanic`（IR-G1c-12；变体、`TRACKED_MECHANICS` 与 `as_str` 出自
+/// `tracked_mechanics!` 调用处同一张表，这里读那张表的 rename 值）
 fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/types.rs", "TrackedMechanic")
 }

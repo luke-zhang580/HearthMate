@@ -828,7 +828,7 @@ contract! {
         /// 身材「攻/血」，缺一项写 `?`；两项都没有时缺省（WASM 批 4 O-02）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub atk_hp: Option<String>,
-        /// Complete current keyword/state labels; supersedes legacy compact marks when present.
+        /// Complete current keyword/state labels; supersedes the compact `marks` when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub keywords: Option<Vec<UiText>>,
     }
@@ -2277,7 +2277,8 @@ contract! {
         pub update_check_error: Option<String>,
         /// 更新源（UPDATE_REPO）是否已配置；false 时更新检查为禁用态
         pub update_source_configured: bool,
-        /// 全局热键注册失败的加速键串。i18n: status.hotkeyRegisterFailed
+        /// 第一个注册失败的全局热键加速键串（同 [`HsVM::hotkey_register_failures`] 第一项的 `accel`）；
+        /// 状态页与设置页都只读 `hotkeyRegisterFailures`
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hotkey_register_error: Option<String>,
         /// 开机自启设置写入失败信息。i18n: status.autoLaunchFailed
@@ -3360,8 +3361,7 @@ contract! {
         pub place_sum: i64,
         pub top4: i64,
         pub top1: i64,
-        /// 名次墙（索引 0..7 = 第 1..8 名的场次），服务端全量口径；
-        /// 缺省时渲染层退回本地已加载记录并在提示里标明样本范围（R-18）
+        /// 名次墙（索引 0..7 = 第 1..8 名的场次；Duo 桶 4 档），服务端全量口径（R-18）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub places: Option<Vec<i64>>,
         pub heroes: IndexMap<String, MatchSummaryBgHero>,
@@ -4009,225 +4009,180 @@ pub const MAX_ARENA_RUNS: usize = 500;
 
 /* ═════════════════════════ 卡牌机制标记 ═════════════════════════ */
 
-/// 手牌与衍生牌的机制；值域覆盖当前构筑关键词，内部动画 / 触发标签不属于显示机制。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum TrackedMechanic {
-    #[serde(rename = "TAUNT")]
-    Taunt,
-    #[serde(rename = "DEATHRATTLE")]
-    Deathrattle,
-    #[serde(rename = "DIVINE_SHIELD")]
-    DivineShield,
-    #[serde(rename = "POISONOUS")]
-    Poisonous,
-    #[serde(rename = "LIFESTEAL")]
-    Lifesteal,
-    #[serde(rename = "RUSH")]
-    Rush,
-    #[serde(rename = "CHARGE")]
-    Charge,
-    #[serde(rename = "STEALTH")]
-    Stealth,
-    #[serde(rename = "SECRET")]
-    Secret,
-    #[serde(rename = "REBORN")]
-    Reborn,
-    #[serde(rename = "WINDFURY")]
-    Windfury,
-    #[serde(rename = "DISCOVER")]
-    Discover,
-    #[serde(rename = "OVERLOAD")]
-    Overload,
-    #[serde(rename = "COMBO")]
-    Combo,
-    #[serde(rename = "OUTCAST")]
-    Outcast,
-    #[serde(rename = "FORGE")]
-    Forge,
-    #[serde(rename = "TRADEABLE")]
-    Tradeable,
-    #[serde(rename = "TITAN")]
-    Titan,
-    #[serde(rename = "BATTLECRY")]
-    Battlecry,
-    #[serde(rename = "CHOOSE_ONE")]
-    ChooseOne,
-    #[serde(rename = "INSPIRE")]
-    Inspire,
-    #[serde(rename = "OVERHEAL")]
-    Overheal,
-    #[serde(rename = "SPELLPOWER")]
-    SpellDamage,
-    #[serde(rename = "CANT_ATTACK")]
-    CantAttack,
-    #[serde(rename = "HONORABLE_KILL")]
-    HonorableKill,
-    #[serde(rename = "FRENZY")]
-    Frenzy,
-    #[serde(rename = "ELUSIVE")]
-    Elusive,
-    #[serde(rename = "MAGNETIC")]
-    Magnetic,
-    #[serde(rename = "ECHO")]
-    Echo,
-    #[serde(rename = "FREEZE")]
-    Freeze,
-    #[serde(rename = "COLOSSAL")]
-    Colossal,
-    #[serde(rename = "ENRAGED")]
-    Enrage,
-    #[serde(rename = "START_OF_GAME_KEYWORD")]
-    StartOfGame,
-    #[serde(rename = "INFUSE")]
-    Infuse,
-    #[serde(rename = "TWINSPELL")]
-    Twinspell,
-    #[serde(rename = "EXCAVATE")]
-    Excavate,
-    #[serde(rename = "QUICKDRAW")]
-    Quickdraw,
-    #[serde(rename = "CORRUPT")]
-    Corrupt,
-    #[serde(rename = "CORRUPTED_CARD")]
-    Corrupted,
-    #[serde(rename = "SIDE_QUEST")]
-    SideQuest,
-    #[serde(rename = "QUEST")]
-    Quest,
-    #[serde(rename = "SILENCE")]
-    Silence,
-    #[serde(rename = "STARSHIP_PIECE")]
-    StarshipPiece,
-    #[serde(rename = "SPELLBURST")]
-    Spellburst,
-    #[serde(rename = "GIGANTIFY")]
-    Gigantify,
-    #[serde(rename = "MINIATURIZE")]
-    Miniaturize,
-    #[serde(rename = "MANATHIRST")]
-    Manathirst,
-    #[serde(rename = "DREDGE")]
-    Dredge,
-    #[serde(rename = "OVERKILL")]
-    Overkill,
-    #[serde(rename = "MEGA_WINDFURY")]
-    MegaWindfury,
-    #[serde(rename = "REWIND")]
-    Rewind,
-    #[serde(rename = "KINDRED")]
-    Kindred,
-    #[serde(rename = "HERALD")]
-    Herald,
-    #[serde(rename = "FINALE")]
-    Finale,
-    #[serde(rename = "QUESTLINE")]
-    Questline,
-    #[serde(rename = "FABLED")]
-    Fabled,
-    #[serde(rename = "FABLED_PLUS")]
-    FabledPlus,
-    #[serde(rename = "PREPARE")]
-    Prepare,
-    #[serde(rename = "TOURIST")]
-    Tourist,
-    #[serde(rename = "SHATTER")]
-    Shatter,
-    #[serde(rename = "CASTS_WHEN_DRAWN")]
-    WhenDrawn,
-    #[serde(rename = "DORMANT")]
-    Dormant,
-    #[serde(rename = "IMMUNE")]
-    Immune,
-    #[serde(rename = "IMMUNE_WHILE_ATTACKING")]
-    ImmuneWhileAttacking,
-    #[serde(rename = "ADAPT")]
-    Adapt,
-    #[serde(rename = "RECRUIT")]
-    Recruit,
-    #[serde(rename = "IMBUE")]
-    Imbue,
-    #[serde(rename = "ASSEMBLE")]
-    Assemble,
-    #[serde(rename = "INVOKE")]
-    Invoke,
+/// 由同一张变体表生成 [`TrackedMechanic`]、[`TRACKED_MECHANICS`]（展示序即变体序）与 `as_str`，新增变体只改调用处一处。
+macro_rules! tracked_mechanics {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident {
+            $(#[serde(rename = $wire:tt)] $variant:ident,)+
+        }
+    ) => {
+        $(#[$meta])*
+        pub enum $name {
+            $(#[serde(rename = $wire)] $variant,)+
+        }
+
+        /// 标记展示的稳定顺序；完整列表进入契约，紧凑布局由渲染层处理。
+        pub const TRACKED_MECHANICS: [$name; [$($wire),+].len()] = [$($name::$variant),+];
+
+        impl $name {
+            /// 与卡库一致的机制名称（= serde 名）。
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $($name::$variant => $wire,)+
+                }
+            }
+        }
+    };
 }
 
-/// 标记展示的稳定顺序；完整列表进入契约，紧凑布局由渲染层处理。
-pub const TRACKED_MECHANICS: [TrackedMechanic; 69] = {
-    use TrackedMechanic as M;
-    [
-        M::Taunt,
-        M::Deathrattle,
-        M::DivineShield,
-        M::Poisonous,
-        M::Lifesteal,
-        M::Rush,
-        M::Charge,
-        M::Stealth,
-        M::Secret,
-        M::Reborn,
-        M::Windfury,
-        M::Discover,
-        M::Overload,
-        M::Combo,
-        M::Outcast,
-        M::Forge,
-        M::Tradeable,
-        M::Titan,
-        M::Battlecry,
-        M::ChooseOne,
-        M::Inspire,
-        M::Overheal,
-        M::SpellDamage,
-        M::CantAttack,
-        M::HonorableKill,
-        M::Frenzy,
-        M::Elusive,
-        M::Magnetic,
-        M::Echo,
-        M::Freeze,
-        M::Colossal,
-        M::Enrage,
-        M::StartOfGame,
-        M::Infuse,
-        M::Twinspell,
-        M::Excavate,
-        M::Quickdraw,
-        M::Corrupt,
-        M::Corrupted,
-        M::SideQuest,
-        M::Quest,
-        M::Silence,
-        M::StarshipPiece,
-        M::Spellburst,
-        M::Gigantify,
-        M::Miniaturize,
-        M::Manathirst,
-        M::Dredge,
-        M::Overkill,
-        M::MegaWindfury,
-        M::Rewind,
-        M::Kindred,
-        M::Herald,
-        M::Finale,
-        M::Questline,
-        M::Fabled,
-        M::FabledPlus,
-        M::Prepare,
-        M::Tourist,
-        M::Shatter,
-        M::WhenDrawn,
-        M::Dormant,
-        M::Immune,
-        M::ImmuneWhileAttacking,
-        M::Adapt,
-        M::Recruit,
-        M::Imbue,
-        M::Assemble,
-        M::Invoke,
-    ]
-};
+// xtask i18n-audit 按源码文本从下面逐行的 serde rename 读 `marker.*` 文案键的值域，调用处保持这种写法。
+tracked_mechanics! {
+    /// 手牌与衍生牌的机制；值域覆盖当前构筑关键词，内部动画 / 触发标签不属于显示机制。
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+    #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+    pub enum TrackedMechanic {
+        #[serde(rename = "TAUNT")]
+        Taunt,
+        #[serde(rename = "DEATHRATTLE")]
+        Deathrattle,
+        #[serde(rename = "DIVINE_SHIELD")]
+        DivineShield,
+        #[serde(rename = "POISONOUS")]
+        Poisonous,
+        #[serde(rename = "LIFESTEAL")]
+        Lifesteal,
+        #[serde(rename = "RUSH")]
+        Rush,
+        #[serde(rename = "CHARGE")]
+        Charge,
+        #[serde(rename = "STEALTH")]
+        Stealth,
+        #[serde(rename = "SECRET")]
+        Secret,
+        #[serde(rename = "REBORN")]
+        Reborn,
+        #[serde(rename = "WINDFURY")]
+        Windfury,
+        #[serde(rename = "DISCOVER")]
+        Discover,
+        #[serde(rename = "OVERLOAD")]
+        Overload,
+        #[serde(rename = "COMBO")]
+        Combo,
+        #[serde(rename = "OUTCAST")]
+        Outcast,
+        #[serde(rename = "FORGE")]
+        Forge,
+        #[serde(rename = "TRADEABLE")]
+        Tradeable,
+        #[serde(rename = "TITAN")]
+        Titan,
+        #[serde(rename = "BATTLECRY")]
+        Battlecry,
+        #[serde(rename = "CHOOSE_ONE")]
+        ChooseOne,
+        #[serde(rename = "INSPIRE")]
+        Inspire,
+        #[serde(rename = "OVERHEAL")]
+        Overheal,
+        #[serde(rename = "SPELLPOWER")]
+        SpellDamage,
+        #[serde(rename = "CANT_ATTACK")]
+        CantAttack,
+        #[serde(rename = "HONORABLE_KILL")]
+        HonorableKill,
+        #[serde(rename = "FRENZY")]
+        Frenzy,
+        #[serde(rename = "ELUSIVE")]
+        Elusive,
+        #[serde(rename = "MAGNETIC")]
+        Magnetic,
+        #[serde(rename = "ECHO")]
+        Echo,
+        #[serde(rename = "FREEZE")]
+        Freeze,
+        #[serde(rename = "COLOSSAL")]
+        Colossal,
+        #[serde(rename = "ENRAGED")]
+        Enrage,
+        #[serde(rename = "START_OF_GAME_KEYWORD")]
+        StartOfGame,
+        #[serde(rename = "INFUSE")]
+        Infuse,
+        #[serde(rename = "TWINSPELL")]
+        Twinspell,
+        #[serde(rename = "EXCAVATE")]
+        Excavate,
+        #[serde(rename = "QUICKDRAW")]
+        Quickdraw,
+        #[serde(rename = "CORRUPT")]
+        Corrupt,
+        #[serde(rename = "CORRUPTED_CARD")]
+        Corrupted,
+        #[serde(rename = "SIDE_QUEST")]
+        SideQuest,
+        #[serde(rename = "QUEST")]
+        Quest,
+        #[serde(rename = "SILENCE")]
+        Silence,
+        #[serde(rename = "STARSHIP_PIECE")]
+        StarshipPiece,
+        #[serde(rename = "SPELLBURST")]
+        Spellburst,
+        #[serde(rename = "GIGANTIFY")]
+        Gigantify,
+        #[serde(rename = "MINIATURIZE")]
+        Miniaturize,
+        #[serde(rename = "MANATHIRST")]
+        Manathirst,
+        #[serde(rename = "DREDGE")]
+        Dredge,
+        #[serde(rename = "OVERKILL")]
+        Overkill,
+        #[serde(rename = "MEGA_WINDFURY")]
+        MegaWindfury,
+        #[serde(rename = "REWIND")]
+        Rewind,
+        #[serde(rename = "KINDRED")]
+        Kindred,
+        #[serde(rename = "HERALD")]
+        Herald,
+        #[serde(rename = "FINALE")]
+        Finale,
+        #[serde(rename = "QUESTLINE")]
+        Questline,
+        #[serde(rename = "FABLED")]
+        Fabled,
+        #[serde(rename = "FABLED_PLUS")]
+        FabledPlus,
+        #[serde(rename = "PREPARE")]
+        Prepare,
+        #[serde(rename = "TOURIST")]
+        Tourist,
+        #[serde(rename = "SHATTER")]
+        Shatter,
+        #[serde(rename = "CASTS_WHEN_DRAWN")]
+        WhenDrawn,
+        #[serde(rename = "DORMANT")]
+        Dormant,
+        #[serde(rename = "IMMUNE")]
+        Immune,
+        #[serde(rename = "IMMUNE_WHILE_ATTACKING")]
+        ImmuneWhileAttacking,
+        #[serde(rename = "ADAPT")]
+        Adapt,
+        #[serde(rename = "RECRUIT")]
+        Recruit,
+        #[serde(rename = "IMBUE")]
+        Imbue,
+        #[serde(rename = "ASSEMBLE")]
+        Assemble,
+        #[serde(rename = "INVOKE")]
+        Invoke,
+    }
+}
 
 // 同一份值域用于字符串解码，避免为每个枚举分支生成重复的 WASM 错误路径。
 impl<'de> Deserialize<'de> for TrackedMechanic {
