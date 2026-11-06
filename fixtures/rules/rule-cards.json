@@ -7642,6 +7642,18 @@
       "text": "After you play a Murloc, add a random Murloc to your hand."
     },
     {
+      "id": "DAL_052",
+      "name": "Muckmorpher",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "SHAMAN",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "DALARAN",
+      "collectible": true,
+      "text": "Battlecry: Transform into a 4/4 copy of a different minion in your deck."
+    },
+    {
       "id": "DAL_058",
       "name": "Hecklebot",
       "type": "MINION",
@@ -20205,6 +20217,18 @@
       "text": "Battlecry: Discover a weapon. If your opponent guesses your choice, they get a copy."
     },
     {
+      "id": "REV_015",
+      "name": "Masked Reveler",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["DEATHRATTLE", "RUSH"],
+      "rarity": "COMMON",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Rush Deathrattle: Summon a 2/2 copy of another minion in your deck."
+    },
+    {
       "id": "REV_022",
       "name": "Murloc Holmes",
       "type": "MINION",
@@ -20986,6 +21010,19 @@
       "text": "Battlecry: Add a random Outcast card to the left and right sides of your hand. They cost (2) less."
     },
     {
+      "id": "RLK_217",
+      "name": "Scourge Illusionist",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "ROGUE",
+      "mechanics": ["DEATHRATTLE"],
+      "races": ["UNDEAD"],
+      "rarity": "EPIC",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Deathrattle: Add a 4/4 copy of another Deathrattle minion in your deck to your hand. It costs (4) less."
+    },
+    {
       "id": "RLK_221",
       "name": "Crystal Broker",
       "type": "MINION",
@@ -21407,6 +21444,19 @@
       "set": "RETURN_OF_THE_LICH_KING",
       "collectible": true,
       "text": "Battlecry: Deal 1 damage. (Improved by your hero attacks this game!)"
+    },
+    {
+      "id": "RLK_830",
+      "name": "Flesh Behemoth",
+      "type": "MINION",
+      "cost": 9,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["DEATHRATTLE", "TAUNT"],
+      "races": ["UNDEAD"],
+      "rarity": "RARE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Taunt Deathrattle: Draw another Undead and summon a copy of it."
     },
     {
       "id": "RLK_832",
@@ -25703,6 +25753,19 @@
       "text": "Stealth After this attacks,& deal 2 damage to the enemy hero."
     },
     {
+      "id": "TLC_888",
+      "name": "Cloud Serpent",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL", "DRAGON"],
+      "rarity": "RARE",
+      "set": "THE_LOST_CITY",
+      "collectible": true,
+      "text": "Battlecry: Get a copy of another Elemental or Dragon in your hand."
+    },
+    {
       "id": "TLC_900",
       "name": "Hive Map",
       "type": "SPELL",
@@ -29724,6 +29787,18 @@
       "text": "Discover a Taunt minion. After you gain Armor, reopen this."
     },
     {
+      "id": "VAC_518",
+      "name": "Tortollan Traveler",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DRUID",
+      "mechanics": ["DEATHRATTLE", "TAUNT"],
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Taunt Deathrattle: Draw another Taunt minion. Reduce its Cost by (2)."
+    },
+    {
       "id": "VAC_522",
       "name": "Tide Pools",
       "type": "LOCATION",
@@ -32994,6 +33069,19 @@
       "set": "TITANS",
       "collectible": true,
       "text": "Discover a spell. If you have enough Mana to play it, cast a copy of it at a random enemy."
+    },
+    {
+      "id": "YOG_510",
+      "name": "Alarmed Securitybot",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "mechanics": ["DEATHRATTLE"],
+      "races": ["MECHANICAL"],
+      "rarity": "RARE",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Deathrattle: Draw another minion. Set its Attack, Health, and Cost to 5."
     },
     {
       "id": "YOG_511",

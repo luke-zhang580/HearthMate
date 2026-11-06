@@ -1036,7 +1036,10 @@
       "VAC_917": {"any": [{"lowestCost": true}, {"highestCost": true}]},
       "TOY_387": {"type": "MINION", "race": "DRAGON", "any": [{"lowestCost": true}, {"highestCost": true}]},
       "TLC_513hp": {"notInInitialDeck": true},
-      "ETC_085t2": {"type": "MINION", "highestCost": true}
+      "ETC_085t2": {"type": "MINION", "highestCost": true},
+      "VAC_518": {"type": "MINION", "mechanic": "TAUNT", "excludeSelf": true},
+      "YOG_510": {"type": "MINION", "excludeSelf": true},
+      "RLK_830": {"type": "MINION", "race": "UNDEAD", "excludeSelf": true}
     }
   }
 }

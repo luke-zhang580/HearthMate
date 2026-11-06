@@ -293,6 +293,45 @@ fn steamcleaner_lists_shuffled_in_cards_and_counts_hidden_ones() {
     assert_eq!(vm.unknown_count, Some(1));
 }
 
+fn tracker_with(extra: Vec<CardData>) -> Tracker {
+    let mut cards = deck_cards();
+    cards.extend(extra);
+    Tracker::new(Box::new(tiny_db(cards)))
+        .with_rules(Box::new(repo_rules()))
+        .with_deckstring(Box::new(HmDeckstring))
+        .with_now(Box::new(|| 1_789_819_200_000))
+}
+
+/// Q14：始祖龟旅行者“抽一张其他嘲讽随从牌”，牌库里另一张始祖龟旅行者不算候选。
+#[test]
+fn tortollan_traveler_skips_its_own_copies() {
+    let mut t = tracker_with(vec![
+        with_mechanic(card("VAC_518", 971, "始祖龟旅行者", 3, "MINION"), "TAUNT"),
+        with_mechanic(card("TAUNT_1", 972, "嘲讽随从", 2, "MINION"), "TAUNT"),
+    ]);
+    start(&mut t);
+    import_deck(&mut t, &[(971, 2), (972, 1), (101, 1)]);
+    let vm = t.dynamic_related("VAC_518").expect("应出抽牌池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
+    assert_eq!(names(&vm), vec!["TAUNT_1"]);
+}
+
+/// Q14：追踪术“从你的牌库中发现一张牌”没有限定词，牌库里的另一张追踪术照常算候选。
+#[test]
+fn tracking_can_find_its_own_copy() {
+    let mut t = tracker_with(vec![with_class(
+        card("DS1_184", 973, "追踪术", 1, "SPELL"),
+        "HUNTER",
+    )]);
+    start(&mut t);
+    import_deck(&mut t, &[(973, 2), (101, 1)]);
+    let vm = t.dynamic_related("DS1_184").expect("应出牌库发现池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
+    let got = names(&vm);
+    assert!(got.contains(&"DS1_184"), "{got:?}");
+    assert!(got.contains(&"M_1"), "{got:?}");
+}
+
 /// U-7：菲兹尔打出前的快照预览，手牌里有身份为空的实体时整块不出，不把少掉的列表当成完整快照。
 #[test]
 fn fizzle_preview_hides_while_a_hand_card_is_unknown() {
