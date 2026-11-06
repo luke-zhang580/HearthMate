@@ -7,9 +7,8 @@
 //! | --- | --- |
 //! | `PoolKind` | [`PoolKind`] |
 //! | `POOL_RULES` | [`PoolTables::pool_rules`] |
-//! | `DRAW_POOL_RULES` | [`PoolTables::draw_pool_rules`] |
 //! | `DrawPoolFilter` / `DrawPoolCard` | [`DrawPoolFilter`] / [`DrawPoolCard`] |
-//! | `drawPoolOf` | [`PoolTables::draw_pool_of`] |
+//! | `DRAW_POOL_RULES` / `drawPoolOf` | [`PoolTables::draw_pool_of`] |
 //! | `hasDeclaredPoolRule` | [`super::RuleSet::has_declared_pool_rule`]（需并查生成池） |
 //! | `poolKindOf` | [`super::RuleSet::pool_kind_of`]（同上） |
 //! | `cardMatchesDrawPool` | [`card_matches_draw_pool`] |
@@ -406,12 +405,6 @@ impl PoolTables {
     #[must_use]
     pub fn pool_rules(&self) -> &IndexMap<String, PoolKind> {
         &self.pool_rules
-    }
-
-    /// 抽牌 / 牌库检索查询卡 → 声明式过滤器。
-    #[must_use]
-    pub fn draw_pool_rules(&self) -> &IndexMap<String, DrawPoolFilter> {
-        &self.draw_pool_rules
     }
 
     /// 查询卡 → 抽牌池过滤器：先查精确 id，再查剥前缀后的 id。

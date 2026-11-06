@@ -496,10 +496,12 @@ mod tests {
         // Q16 不分减费 / 加成的“受影响的牌”3 条（→ 31）
         assert_eq!(rules.deck_affect().rules().len(), 31);
         // IR-A2-06-r1 / r2：「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
-        assert_eq!(
-            rules.deck_affect().copied_from_opponent_creators().len(),
-            50
-        );
+        let creators = rules
+            .rule_tables()
+            .into_iter()
+            .find(|t| t.name == "COPIED_FROM_OPPONENT_CREATORS")
+            .map(|t| t.ids.len());
+        assert_eq!(creators, Some(50));
         assert_eq!(rules.special_counters().tables().len(), 52);
         assert_eq!(rules.special_counters().player_counter_tags().len(), 23);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
@@ -610,8 +612,8 @@ mod tests {
         assert!(rules.pools().pool_rules().contains_key("B"));
         assert!(!rules.pools().pool_rules().contains_key("A"));
         // 拼错的键不是丢约束（过滤器静默放宽成「牌库里所有随从」），而是整条不用
-        assert!(!rules.pools().draw_pool_rules().contains_key("C"));
-        assert!(rules.pools().draw_pool_rules().contains_key("D"));
+        assert!(rules.draw_pool_of("C").is_none());
+        assert!(rules.draw_pool_of("D").is_some());
     }
 
     #[test]

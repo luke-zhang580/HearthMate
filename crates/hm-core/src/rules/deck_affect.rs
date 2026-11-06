@@ -341,12 +341,6 @@ impl DeckAffectTables {
         self.player_effects.get(strip_set_prefix(enchantment_id))
     }
 
-    /// 「复制对手牌」的生成者表（去系列前缀的 id → 说明）。
-    #[must_use]
-    pub fn copied_from_opponent_creators(&self) -> &IndexMap<String, String> {
-        &self.copied_from_opponent_creators
-    }
-
     /// CREATOR 是这张卡的实体是不是来源确定的敌方复制（id 归一化，IR-A2-06-r1 / r2）。
     #[must_use]
     pub fn copies_from_opponent(&self, creator_card_id: &str) -> bool {
@@ -614,19 +608,26 @@ mod tests {
         assert!(t.copies_from_opponent("REV_253"), "登记时同样剥前缀");
         assert!(!t.copies_from_opponent("LOOT_537"));
         assert!(!t.copies_from_opponent("BAD_1"), "说明非法的条目不进表");
-        assert_eq!(t.copied_from_opponent_creators().len(), 2);
         let issues: Vec<String> = loader.issues().iter().map(ToString::to_string).collect();
         assert_eq!(issues.len(), 2, "{issues:?}");
         assert!(
             issues.iter().all(|i| i.contains(super::COPY_CREATORS_KEY)),
             "{issues:?}"
         );
-        let names: Vec<String> = t
+        let tables: Vec<_> = t
             .rule_tables("251952")
             .into_iter()
             .filter_map(Result::ok)
-            .map(|table| table.name)
             .collect();
+        let creators = tables
+            .iter()
+            .find(|table| table.name == "COPIED_FROM_OPPONENT_CREATORS")
+            .map(|table| table.ids.clone());
+        assert_eq!(
+            creators,
+            Some(vec!["EX1_339".to_owned(), "REV_253".to_owned()])
+        );
+        let names: Vec<&str> = tables.iter().map(|table| table.name.as_str()).collect();
         assert_eq!(
             names,
             vec![
