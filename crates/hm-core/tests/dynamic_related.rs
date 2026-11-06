@@ -259,6 +259,41 @@ fn green_rafaam_lists_other_rafaams_in_hand() {
     assert_eq!(got, vec!["TIME_005", "TIME_005t9t"]);
 }
 
+/// `card-support-questions.md` Q19：登山地图发现“本局没打出过的类型”的随从，与万灵节计数同一套最大匹配，
+/// `ALL` 恒入池；打出的牌卡库查不到时整块不出。
+#[test]
+fn mountain_map_offers_minions_with_unplayed_types() {
+    let typed = |id: &str, dbf: i64, races: &[&str]| CardData {
+        races: Some(races.iter().map(|r| (*r).to_owned()).collect()),
+        ..card(id, dbf, id, 3, "MINION")
+    };
+    let mut t = tracker_with(vec![
+        typed("DM_1", 990, &["DRAGON", "MECHANICAL"]),
+        typed("DR_1", 991, &["DRAGON"]),
+        typed("BM_1", 992, &["BEAST", "MECHANICAL"]),
+        typed("AL_1", 993, &["ALL"]),
+    ]);
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+            card_class: Some("MAGE".into()),
+        }],
+        false,
+        true,
+    );
+    t.cs.my_played.insert("DM_1".into(), 1);
+    t.cs.my_played.insert("DR_1".into(), 1);
+    let vm = t.dynamic_related("TLC_464").expect("应出候选池");
+    let mut got = names(&vm);
+    got.sort_unstable();
+    // 龙、机械都已确定：纯龙与龙机械不进池；野兽机械还差野兽，全类型恒入池，鱼人照常
+    assert_eq!(got, vec!["AL_1", "BM_1", "MUR_1", "MUR_2"]);
+    t.cs.my_played.insert("NOPE".into(), 1);
+    assert!(t.dynamic_related("TLC_464").is_none());
+}
+
 /// TRK-08（U-7）：备牌区主人的类型没在 deckModel 里登记时，不知道备牌怎么取用，
 /// 和卡组面板一样不列出。
 #[test]

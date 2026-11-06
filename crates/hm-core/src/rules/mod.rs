@@ -467,8 +467,9 @@ mod tests {
         // 变体候选 R18 +10（→ 437）、施放历史 R19 +4（→ 441）、来源历史 R20 +3（→ 444）；
         // 2026-11-06：R22a 生成器与普德的食人魔帮众 +20（→ 464）；`card-support-questions.md` Q14 卡面无限定词的生成段 19 条
         // 改手写覆盖（不排除同名）、新登记“其他 / 另一 / 不同”5 张（→ 488）；
-        // 2026-11-07：`card-support-questions.md` Q8 小朋友 `JAIL_458t4` 的任意职业战吼随从池（→ 489）。
-        assert_eq!(rules.gen_pool().manual().len(), 489);
+        // 2026-11-07：`card-support-questions.md` Q8 小朋友 `JAIL_458t4` 的任意职业战吼随从池（→ 489）；
+        // `card-support-questions.md` Q19 登山地图 `TLC_464` 的“没打出过的类型”池（→ 490）。
+        assert_eq!(rules.gen_pool().manual().len(), 490);
         assert_eq!(rules.oracles().rules().len(), 10);
         // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）；
         // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）；

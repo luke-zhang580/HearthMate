@@ -245,8 +245,90 @@ const MINION_TYPES: [&str; 12] = [
     "UNDEAD",
 ];
 
-/// 本局打出过的不同随从类型（`card-support-questions.md` Q19，按 HDT 口径）：每张打出的随从只算它的一种
-/// 类型，`ALL` 可当任一种，取随从与类型的最大匹配；被反制的那次打出不算。
+/// 本局打出的随从与 12 种类型的最大匹配（`card-support-questions.md` Q19，按 HDT 口径）：每张打出的随从
+/// 只算它的一种类型，`ALL` 可当任一种；被反制的那次打出不算。
+struct TypeMatching {
+    minions: Vec<Vec<usize>>,
+    held: [Option<usize>; MINION_TYPES.len()],
+    /// 有打出的牌卡库查不到：它是不是随从、什么类型都不知道。
+    unknown: bool,
+}
+
+impl TypeMatching {
+    fn new(
+        played: &IndexMap<String, i64>,
+        countered: &IndexMap<String, i64>,
+        cards: &dyn CardsDb,
+    ) -> Self {
+        let mut minions: Vec<Vec<usize>> = Vec::new();
+        let mut unknown = false;
+        for (id, count) in played {
+            let times = count.saturating_sub(countered.get(id).copied().unwrap_or(0));
+            if times <= 0 {
+                continue;
+            }
+            let Some(card) = cards.get_by_alias(id) else {
+                unknown = true;
+                continue;
+            };
+            if card
+                .card_type
+                .as_deref()
+                .is_some_and(|t| !t.eq_ignore_ascii_case("MINION"))
+            {
+                continue;
+            }
+            let races: Vec<String> = card
+                .races
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(|r| r.to_uppercase())
+                .collect();
+            let types: Vec<usize> = if races.iter().any(|r| r == "ALL") {
+                (0..MINION_TYPES.len()).collect()
+            } else {
+                races
+                    .iter()
+                    .filter_map(|r| MINION_TYPES.iter().position(|t| t == r))
+                    .collect()
+            };
+            if types.is_empty() {
+                continue;
+            }
+            // 同一张牌打出 12 次以上不会再多出类型
+            for _ in 0..times.min(MINION_TYPES.len() as i64) {
+                minions.push(types.clone());
+            }
+        }
+        let mut held = [None; MINION_TYPES.len()];
+        for minion in 0..minions.len() {
+            augment(
+                &minions,
+                minion,
+                &mut [false; MINION_TYPES.len()],
+                &mut held,
+            );
+        }
+        Self {
+            minions,
+            held,
+            unknown,
+        }
+    }
+
+    /// 再打出一张这种类型的随从能让计数增加：没被占，或占着它的随从还能改用别的类型。
+    fn is_open(&self, ty: usize) -> bool {
+        let Some(holder) = self.held[ty] else {
+            return true;
+        };
+        let mut seen = [false; MINION_TYPES.len()];
+        seen[ty] = true;
+        augment(&self.minions, holder, &mut seen, &mut self.held.clone())
+    }
+}
+
+/// 本局打出过的不同随从类型（`card-support-questions.md` Q19）。
 ///
 /// 每一项对应匹配里的一种类型：怎么分配都占着的类型写类型名；还能让出来的写占着它的那张随从的类型集合
 /// （`DRAGON/MECHANICAL`，12 种都可以的写 `ALL`）。确定的在前、可让的在后，各自按码点序。
@@ -255,61 +337,15 @@ fn unique_minion_races(
     countered: &IndexMap<String, i64>,
     cards: &dyn CardsDb,
 ) -> Vec<String> {
-    let mut minions: Vec<Vec<usize>> = Vec::new();
-    for (id, count) in played {
-        let Some(card) = cards.get_by_alias(id) else {
-            continue;
-        };
-        if card
-            .card_type
-            .as_deref()
-            .is_some_and(|t| !t.eq_ignore_ascii_case("MINION"))
-        {
-            continue;
-        }
-        let races: Vec<String> = card
-            .races
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .map(|r| r.to_uppercase())
-            .collect();
-        let types: Vec<usize> = if races.iter().any(|r| r == "ALL") {
-            (0..MINION_TYPES.len()).collect()
-        } else {
-            races
-                .iter()
-                .filter_map(|r| MINION_TYPES.iter().position(|t| t == r))
-                .collect()
-        };
-        if types.is_empty() {
-            continue;
-        }
-        // 同一张牌打出 12 次以上不会再多出类型
-        let times = count.saturating_sub(countered.get(id).copied().unwrap_or(0));
-        for _ in 0..times.clamp(0, MINION_TYPES.len() as i64) {
-            minions.push(types.clone());
-        }
-    }
-    let mut held = [None; MINION_TYPES.len()];
-    for minion in 0..minions.len() {
-        augment(
-            &minions,
-            minion,
-            &mut [false; MINION_TYPES.len()],
-            &mut held,
-        );
-    }
+    let matching = TypeMatching::new(played, countered, cards);
     let mut definite = Vec::new();
     let mut flexible = Vec::new();
-    for (ty, holder) in held.iter().enumerate() {
+    for (ty, holder) in matching.held.iter().enumerate() {
         let Some(holder) = *holder else {
             continue;
         };
-        let mut seen = [false; MINION_TYPES.len()];
-        seen[ty] = true;
-        if augment(&minions, holder, &mut seen, &mut held.clone()) {
-            let types = &minions[holder];
+        if matching.is_open(ty) {
+            let types = &matching.minions[holder];
             flexible.push(if types.len() == MINION_TYPES.len() {
                 "ALL".to_owned()
             } else {
@@ -327,6 +363,25 @@ fn unique_minion_races(
     flexible.sort();
     definite.extend(flexible);
     definite
+}
+
+/// 登山地图 `TLC_464` 的“没打出过的类型”：再打出一张就能让 [`unique_minion_races`] 多一项的类型
+/// （HDT `MinionTypesPlayedThisGameCounter.GetUnplayedTypes`）。有打出的牌卡库查不到时无从判定。
+pub(super) fn open_minion_types(
+    played: &IndexMap<String, i64>,
+    countered: &IndexMap<String, i64>,
+    cards: &dyn CardsDb,
+) -> Option<Vec<&'static str>> {
+    let matching = TypeMatching::new(played, countered, cards);
+    if matching.unknown {
+        return None;
+    }
+    Some(
+        (0..MINION_TYPES.len())
+            .filter(|ty| matching.is_open(*ty))
+            .map(|ty| MINION_TYPES[ty])
+            .collect(),
+    )
 }
 
 /// 匈牙利算法的增广：给 `minion` 找一种没被占的类型，或让占着的随从改用别的类型。
@@ -1044,7 +1099,7 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
 mod tests {
     use super::{
         ceaseless_events, count_played_other_class, cthun_pieces_count, elemental_streak_display,
-        roll_turn_counters, sum_counts, unique_minion_races,
+        open_minion_types, roll_turn_counters, sum_counts, unique_minion_races,
     };
     use crate::tracker::session::ConstructedSession;
     use crate::tracker::Side;
@@ -1102,6 +1157,13 @@ mod tests {
             );
         }
         assert!(unique_minion_races(&played(&[("D", 1)]), &played(&[("D", 1)]), &cards).is_empty());
+        // 登山地图：还能让计数增加的类型；双类型随从单独打出时两种都还能增加
+        let open = |ids: &[(&str, i64)]| open_minion_types(&played(ids), &none, &cards);
+        assert_eq!(open(&[("DM", 1)]).map(|types| types.len()), Some(12));
+        let after = open(&[("DM", 1), ("D", 1)]).expect("打出的牌都查得到");
+        assert_eq!(after.len(), 10);
+        assert!(!after.contains(&"DRAGON") && !after.contains(&"MECHANICAL"));
+        assert_eq!(open(&[("NOPE", 1)]), None);
     }
 
     #[test]

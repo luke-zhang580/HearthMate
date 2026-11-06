@@ -866,6 +866,22 @@ impl Tracker {
             });
             return Some(cards);
         }
+        if filter.unplayed_minion_type == Some(true) {
+            let open = self.unplayed_minion_types(query_side)?;
+            let mut base = filter.clone();
+            base.unplayed_minion_type = None;
+            let mut cards =
+                self.resolve_gen_pool_at(card_id, &base, klass, query_side, entity_id, root)?;
+            // ALL 类型恒入池；单 / 双类型随从有一种类型还能让计数增加就入池（HDT `MountainMap`）
+            cards.retain(|c| {
+                c.card_type.as_deref() == Some("MINION")
+                    && c.races.as_deref().unwrap_or(&[]).iter().any(|race| {
+                        let race = race.to_uppercase();
+                        race == "ALL" || open.contains(&race.as_str())
+                    })
+            });
+            return Some(cards);
+        }
         if filter.any.as_deref().is_some_and(|a| !a.is_empty()) {
             let cards = self.any_gen_pool(card_id, filter, klass, query_side, entity_id)?;
             if root && cards.is_empty() && discover_class_fallback_applies(filter) {
@@ -1119,6 +1135,19 @@ impl Tracker {
                 })
         });
         (!pending).then_some(uncast)
+    }
+
+    /// 本局还能让“不同随从类型”数增加的类型（`card-support-questions.md` Q19，与万灵节计数同一套最大匹配）。
+    /// 打出历史有缺口、或有打出的牌卡库查不到时无从判定。
+    fn unplayed_minion_types(&self, side: MatchSide) -> Option<Vec<&'static str>> {
+        if self.cs.play_timeline.has_gap() {
+            return None;
+        }
+        let (played, countered) = match side {
+            MatchSide::Me => (&self.cs.my_played, &self.cs.my_countered_played),
+            MatchSide::Opp => (&self.cs.opp_played, &self.cs.opp_countered_played),
+        };
+        super::counters::open_minion_types(played, countered, self.cards.as_ref())
     }
 
     fn gen_pool_state_cost(

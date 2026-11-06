@@ -142,6 +142,10 @@ pub struct GenPoolFilter {
     /// 获得法术不消耗派系；无派系法术不进池，全部施放过时返回空池。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uncast_spell_school: Option<bool>,
+    /// 仅还有本局没打出过的类型的随从（`ALL` 恒算）；由 Tracker 按与万灵节计数同一套最大匹配过滤
+    /// （`card-support-questions.md` Q19，登山地图 `TLC_464`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unplayed_minion_type: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -265,6 +269,7 @@ impl GenPoolFilter {
                 .or_else(|| self.spell_school.clone()),
             rune: sub.rune.clone().or_else(|| self.rune.clone()),
             uncast_spell_school: sub.uncast_spell_school.or(self.uncast_spell_school),
+            unplayed_minion_type: sub.unplayed_minion_type.or(self.unplayed_minion_type),
             rarity: sub.rarity.clone().or_else(|| self.rarity.clone()),
             cost: sub.cost.or(self.cost),
             cost_state: sub.cost_state.or(self.cost_state),

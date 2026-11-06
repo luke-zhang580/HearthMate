@@ -25272,6 +25272,20 @@
       "text": "Battlecry: Discard a random card from your hand. Kindred: Your opponent's hand instead."
     },
     {
+      "id": "TLC_464",
+      "name": "Mountain Map",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "SHAMAN",
+      "mechanics": [
+        "DISCOVER"
+      ],
+      "rarity": "RARE",
+      "set": "THE_LOST_CITY",
+      "collectible": true,
+      "text": "Discover a minion with a type you haven't played. If you play it this turn, also pick one of the others."
+    },
+    {
       "id": "TLC_467",
       "name": "Whispering Stone",
       "type": "MINION",
