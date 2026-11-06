@@ -1,11 +1,8 @@
-# 本轮：R21c——奥秘方回合开始（OWNER_TURN_START：四张“当你的回合开始时”的奥秘改挂它，我方额外回合不再误排）、
-# 毒镖陷阱（HERO_POWER_USED）、非公平游戏（END_MY_TURN + ownerHeroUndamagedThisTurn）、Tavish 的 9 张强化奥秘镜像基础版。
-# 只有 rules/secrets.json 变：ctx 矩阵加两行、all-fields-permissive 补新字段；条件、触发表、触发倒排随规则表重算，
-# 新触发的两行接在原有各行之后；END_MY_TURN 的倒排里四张“当你的回合开始时”奥秘移走（removed）；
-# triggerInfo / normalizeSecretId 探针各加 5 张。power 金标不变。
-rules added+changed:ctxMatrix
-rules added+changed:conditions
-rules added+changed+removed:eliminations
-rules added+changed:triggerTable
-rules added+changed:triggerInfo
-rules added:normalizeSecretId
+# 本轮：Q20 深渊诅咒按 HDT（AbyssalCurseCounter）——我方徽章 = 我给对手的诅咒，即对手控制的深渊诅咒最近一次的伤害值，
+# 对手徽章反之；取最近一次、不相加，诅咒离手后仍保留，没见过为 0。只有两份合成 case 变：
+# counters-487c42552b45（旧口径“手牌诅咒缺 TAG_SCRIPT_DATA_NUM_1 时整侧隐藏”）：myAbyssalCurse 0 → 2，oppAbyssalCurse 由缺省变 0；
+# counters-cf47f490f2cd：myAbyssalCurse 0 → 2，oppAbyssalCurse 5 → 0。
+# counterBadges 按下标比：我方多出一格深渊诅咒徽章（2），cf47 的对手深渊诅咒徽章（5）没了，其后各格整体错位。
+changed:counters.myAbyssalCurse
+added+changed:counters.oppAbyssalCurse
+added+changed+removed:counterBadges[*]

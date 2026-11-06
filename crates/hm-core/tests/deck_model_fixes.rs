@@ -457,10 +457,22 @@ fn ir_a_08_spell_mana_saturates() {
     assert_eq!(t.cs.opp_spell_mana, i64::MAX, "对手法术法力饱和");
 }
 
-/// IR-A-08：深渊诅咒 `total += n` 裸加，`n` 取自手牌诅咒的 `TAG_SCRIPT_DATA_NUM_1`。
+/// `card-support-questions.md` Q20（按 HDT `AbyssalCurseCounter`）：我方徽章是我给对手的诅咒、对手徽章是对手给我的，各取最近一次的
+/// 伤害值，不相加（原 IR-A-08 相加溢出的问题随之没有了）；诅咒离手后值仍保留。
 #[test]
-fn ir_a_08_abyssal_curse_total_saturates() {
+fn q20_abyssal_curse_keeps_the_latest_value_given_to_the_other_side() {
     let mut t = tracker(vec![card("TSC_955t", 70, "SPELL")]).with_rules(Box::new(repo_rules()));
+    let curse = |eid: i64, controller: i64, value: i64| {
+        tag_in(
+            eid,
+            controller,
+            "TSC_955t",
+            "SPELL",
+            "HAND",
+            "TAG_SCRIPT_DATA_NUM_1",
+            value,
+        )
+    };
     feed(
         &mut t,
         &[
@@ -478,30 +490,24 @@ fn ir_a_08_abyssal_curse_total_saturates() {
                 current_player_id: 1,
             },
             zone(60, "TSC_955t", 1, "SETASIDE", "HAND"),
+            curse(60, 1, i64::MAX),
             zone(61, "TSC_955t", 1, "SETASIDE", "HAND"),
-            tag_in(
-                60,
-                1,
-                "TSC_955t",
-                "SPELL",
-                "HAND",
-                "TAG_SCRIPT_DATA_NUM_1",
-                i64::MAX,
-            ),
-            tag_in(
-                61,
-                1,
-                "TSC_955t",
-                "SPELL",
-                "HAND",
-                "TAG_SCRIPT_DATA_NUM_1",
-                i64::MAX,
-            ),
+            curse(61, 1, i64::MAX),
+            zone(70, "TSC_955t", 2, "SETASIDE", "HAND"),
+            curse(70, 2, 3),
+            curse(70, 2, 4),
         ],
     );
-    assert_eq!(t.cs.my_hand.len(), 2, "前置：两张诅咒在手");
     let vm = t.counters_vm().expect("对局中");
-    assert_eq!(vm.my_abyssal_curse, Some(i64::MAX));
+    assert_eq!(vm.my_abyssal_curse, Some(4), "我给对手的诅咒，取最近一次");
+    assert_eq!(
+        vm.opp_abyssal_curse,
+        Some(i64::MAX),
+        "对手给我的诅咒，不相加"
+    );
+    feed(&mut t, &[zone(70, "TSC_955t", 2, "HAND", "GRAVEYARD")]);
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_abyssal_curse, Some(4), "诅咒离手后值仍保留");
 }
 
 /* ─────────────── B1-03（= CR-08）：断线后先离开对局场景再重连 ─────────────── */

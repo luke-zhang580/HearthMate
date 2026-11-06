@@ -614,8 +614,8 @@ impl Tracker {
             opp_libram: r.count_played_against(&cs.opp_played, T::LibramCards),
             my_relic: r.count_played_against(&cs.my_played, T::RelicCards),
             opp_relic: r.count_played_against(&cs.opp_played, T::RelicCards),
-            my_abyssal_curse: self.abyssal_curse_in_hand(true),
-            opp_abyssal_curse: self.abyssal_curse_in_hand(false),
+            my_abyssal_curse: self.abyssal_curse_given(true),
+            opp_abyssal_curse: self.abyssal_curse_given(false),
             my_imbue: my_of(&cs.imbue),
             opp_imbue: opp_of(&cs.imbue),
             my_starship: my_of(&cs.starship_discount),
@@ -854,44 +854,18 @@ impl Tracker {
             .count() as i64
     }
 
-    /// TS `abyssalCurseInHand`。
-    fn abyssal_curse_in_hand(&self, mine: bool) -> Option<i64> {
-        let mut total = 0;
-        let mut any = false;
-        let mut missing = false;
-        let mut add = |eid: i64, card_id: Option<&str>| {
-            let Some(card_id) = card_id.filter(|c| !c.is_empty()) else {
-                return;
-            };
-            if !self
-                .rules
-                .ids_touch_counter(&[card_id], T::AbyssalCurseTokens)
-            {
-                return;
-            }
-            any = true;
-            match self.cs.script_data_num1.get(&eid) {
-                // 层数取自日志 TAG_SCRIPT_DATA_NUM_1：畸形值下裸加会回绕（IR-A-08）
-                Some(n) => total = i64::saturating_add(total, *n),
-                None => missing = true,
-            }
-        };
-        if mine {
-            for (eid, card_id) in &self.cs.my_hand {
-                add(*eid, Some(card_id));
-            }
-        } else {
-            for (eid, h) in &self.cs.opp_hand {
-                add(*eid, h.card_id.as_deref());
-            }
-        }
-        if !any {
-            return Some(0);
-        }
-        if missing {
-            return None;
-        }
-        Some(total)
+    /// 深渊诅咒（`card-support-questions.md` Q20，按 HDT `AbyssalCurseCounter`）：本侧给对方的诅咒，即对方控制的诅咒最近一次的
+    /// 伤害值；没见过时为 0。
+    fn abyssal_curse_given(&self, mine: bool) -> Option<i64> {
+        let me = self.cs.my_player_id;
+        let latest = self
+            .cs
+            .abyssal_curse_latest
+            .iter()
+            .filter(|(controller, _)| (**controller == me) != mine)
+            .map(|(_, value)| *value)
+            .next_back();
+        Some(latest.unwrap_or(0))
     }
 
     /// 我方已知协同牌：初始牌表 / 备牌区，以及本局进手或已打出的牌。

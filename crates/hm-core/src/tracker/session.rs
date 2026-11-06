@@ -573,6 +573,9 @@ pub struct ConstructedSession {
     pub cthun_heart: IndexMap<i64, i64>,
     pub script_data_num1: IndexMap<i64, i64>,
     pub script_data_num2: IndexMap<i64, i64>,
+    /// 深渊诅咒（`card-support-questions.md` Q20，HDT `AbyssalCurseCounter`）：控制者 → 他的诅咒最近一次的伤害值
+    /// （`TAG_SCRIPT_DATA_NUM_1`），诅咒离手后不清。
+    pub abyssal_curse_latest: IndexMap<i64, i64>,
     pub imbue: IndexMap<i64, i64>,
     pub starship_discount: IndexMap<i64, i64>,
     pub titan_used1: IndexMap<i64, i64>,

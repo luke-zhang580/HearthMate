@@ -1489,6 +1489,7 @@ impl Tracker {
             } else {
                 self.cs.script_data_num1.shift_remove(&ev.entity_id);
             }
+            self.note_abyssal_curse_value(&ev);
         }
         if ev.tag == "TAG_SCRIPT_DATA_NUM_2" {
             if ev.value > 0 {
@@ -1863,6 +1864,27 @@ impl Tracker {
         if value > prev.unwrap_or(0) {
             self.begin_secret_action();
             self.fire_secret_trigger(SecretTrigger::HeroPowerUsed, None, None);
+        }
+    }
+
+    /// 深渊诅咒（`card-support-questions.md` Q20，按 HDT `AbyssalCurseCounter`）：记下每个控制者的诅咒最近一次的伤害值，
+    /// 诅咒离手后不清；事件上没有身份时取已知身份。
+    fn note_abyssal_curse_value(&mut self, ev: &TagEv) {
+        if self.bg.bg_mode || ev.controller <= 0 {
+            return;
+        }
+        let card_id = if ev.card_id.is_empty() {
+            self.known_card_id_of_entity(ev.entity_id)
+        } else {
+            ev.card_id.clone()
+        };
+        if !card_id.is_empty()
+            && self.rules.counter_table_contains(
+                super::rules_api::CounterTable::AbyssalCurseTokens,
+                &card_id,
+            )
+        {
+            self.cs.abyssal_curse_latest.insert(ev.controller, ev.value);
         }
     }
 

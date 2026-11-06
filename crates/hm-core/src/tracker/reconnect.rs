@@ -668,7 +668,7 @@ mod tests {
             corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
             cthun_body: _, cthun_maw: _, cthun_heart: _, script_data_num1: _,
-            script_data_num2: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
+            script_data_num2: _, abyssal_curse_latest: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
             titan_used3: _, titan_used4: _, herald: _, cthun_abilities: _, assembled: _, forged_entities: _, turns_in_hand: _, ench_parent: _,
             ench_cards: _, effects: _, quest_tag_cache: _, secret_classes: _, secret_locked: _,
             fatigue: _,
