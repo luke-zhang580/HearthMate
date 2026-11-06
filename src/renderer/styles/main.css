@@ -3038,3 +3038,62 @@ tr.match-detail-row td {
 }
 .skin-more-presets .skin-card,
 .skin-more-presets .thumb { width: 100%; }
+
+/* =====================================================================
+   v3 主窗 A 类版式（docs/ui-design/PROTOTYPE-v3.md §5，只改 CSS、不动 DOM）
+   ===================================================================== */
+
+/* 卡组库行内「使用」降为次级按钮（§5.4）：原先每行一枚主色按钮，五行就是五个主按钮。
+   有悬停能力的设备上，本行未悬停、键盘焦点不在本行时淡出；仍可点击、可聚焦，触屏照常显示。 */
+.decklib-actions > .btn.primary {
+  background: var(--hm-surface-1);
+  color: var(--hm-text);
+  border-color: var(--hm-line-strong);
+  transition: opacity var(--hm-motion-fast) ease;
+}
+
+.decklib-actions > .btn.primary:hover {
+  background: var(--hm-surface-hover);
+}
+
+@media (hover: hover) {
+  .decklib-item:not(:hover):not(:focus-within) .decklib-actions > .btn.primary {
+    opacity: 0;
+  }
+}
+
+/* 竞技场赛季摘要两两并排（§5.6）：每组 4 张指标卡原先在 235px 的侧栏里逐张竖排，两组合计约 730px 高。
+   改成 2×2 后约减半。横排到列表上方需要调整 DOM，留到结构改版。 */
+#arena-season-host .arena-season.metric-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+#arena-season-host .metric.mini {
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+/* 卡组页右栏先放「本套对阵」（§5.3）：卡组多为对局中自动检测，手动导入是次要动作 */
+#tab-deck > aside > #deck-matchup-card {
+  order: -1;
+}
+
+/* 战绩页的长说明收成一行（§5.5）：鼠标移上去展开全文；样式只截显示，读屏仍读全文 */
+#matches-scope > span,
+.matches-filters + .hint,
+#matches-archetype-matrix > .card-tools + .hint {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+}
+
+#matches-scope:hover > span,
+.matches-filters + .hint:hover,
+#matches-archetype-matrix > .card-tools + .hint:hover {
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+}
