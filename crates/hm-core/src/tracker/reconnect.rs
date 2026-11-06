@@ -8,16 +8,18 @@
 //!
 //! | 组 | 键 | 策略 |
 //! | --- | --- | --- |
-//! | history | 53 项（标量 / Map / Set / 深拷贝；IR-A-03 补收 11 项） | 合成局无条件恢复 |
-//! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId`（Rust 另加调度记录 `mulligan_capture`，WP-4B） | 无条件恢复 |
-//! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit`（Rust 另加牌库实体的创建者 `my_deck_creator`，IR-A2-06-r1） | 仅当 `activeCode` 与快照一致 |
+//! | history | 83 项：标量 41 / Map 6 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04）、来源账 / 奥秘触发次数 / 备牌区 4 | 合成局与离场后重连无条件恢复（其中 5 项走重放命中，见下） |
+//! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId`（Rust 另加调度记录 `mulligan_capture`，WP-4B），共 7 项 | 无条件恢复 |
+//! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit`（Rust 另加牌库实体的创建者 `my_deck_creator`，IR-A2-06-r1），共 6 项 | 仅当 `activeCode` 与快照一致 |
 //!
 //! `oppHand` / `myHandGained` **不整表还原**（断线期间离手的牌不会再有 `from:'HAND'` 事件，
 //! 整表还原会留幽灵条目）：改放 `reconnect_*_replay`，由合成重放逐张命中时恢复。
 //! 对手奥秘的自动排除集 / 来源 / 已知身份（IR2-I2-04）同理：全量实体快照只能重建「对手有几个
 //! 奥秘在场」，重建不了「哪些已被排除」，放进 `reconnect_board_replay`，重放命中的奥秘才回填。
-//! 顶层另收两位：断线时是否轮到我方（`my_turn`，IR2-I2-01）与我方在手实体（`my_hand_entities`，
-//! 断线期间抽牌的补扣基线，IR2-I2-02）。
+//! 顶层另收：断线时是否轮到我方（`my_turn`，IR2-I2-01）、我方在手实体（`my_hand_entities`，
+//! 断线期间抽牌的补扣基线，IR2-I2-02），以及 Tracker 补填的本局身份（来源键 / 开局时刻，B1-03）。
+//! 日志断点从同一局重打的 `CREATE_GAME` 起回放时，宿主经 [`Tracker::seed_reconnect_identity`]
+//! 种一份只含身份的快照，让重启后的回放沿用断线前的来源键（WCH-01）。
 //!
 //! **新增 `ConstructedSession` 字段必须同步本文件**（IR-A-03）：测试
 //! `tests::every_session_field_is_classified_for_reconnect` 对 `ConstructedSession` 做穷尽解构，
@@ -27,6 +29,7 @@
 use indexmap::{IndexMap, IndexSet};
 
 use super::session::{BgSession, ConstructedSession};
+use super::Tracker;
 
 /// 重连快照的会话 / 时间印记（T-03）。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -80,14 +83,16 @@ pub struct ReconnectSnapshot {
     pub bg: Option<BgSession>,
 }
 
-/// history 组（TS `RECONNECT_HISTORY_*_KEYS` 四张表合起来的 41 个字段，外加 IR-A-03 补收的批 1 字段）。
+/// history 组，共 83 项：标量 41 / Map 6 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS`
+/// 四张表的后继）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04），另加来源账、奥秘触发次数与备牌区 4 项。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectHistory {
+    // ── 整局历史：非起始卡组来源账（R20）、奥秘触发次数、备牌区的候选与已取出实体 ──
     pub(crate) origin_history: super::origin::OriginHistory,
     pub secret_triggers: IndexMap<i64, IndexMap<String, i64>>,
     pub sideboard_offers: IndexMap<i64, (i64, i64)>,
     pub sideboard_taken: IndexMap<i64, (i64, i64)>,
-    // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS`，37 项）──
+    // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS` 的后继，41 项）──
     pub death_seq: i64,
     pub my_minions_died: i64,
     pub opp_minions_died: i64,
@@ -515,6 +520,56 @@ pub fn restore_reconnect_snapshot(
     deck_restore
 }
 
+/// 日志断点要带过重启的本局身份（WCH-01）：战绩来源键与开局时刻。
+///
+/// 客户端内重连在同一局重打 `CREATE_GAME`，断点的恢复起点可能正落在这一行；重启后的新进程没有
+/// 断线前的内存状态，按重打行的时刻会算出另一个来源键。宿主把这份身份写进断点，回放前经
+/// [`Tracker::seed_reconnect_identity`] 交回，走与「离场后重连」（B1-03）同一条继承路径。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GameIdentity {
+    pub match_source_key: Option<String>,
+    pub game_start_log_ts: Option<i64>,
+    pub game_start_wall: i64,
+}
+
+impl Tracker {
+    /// 本局身份：在局内取当前局；断线离场后取重连快照里存的那一份；都没有为 `None`。
+    #[must_use]
+    pub fn game_identity(&self) -> Option<GameIdentity> {
+        if self.cs.game.in_game {
+            return Some(GameIdentity {
+                match_source_key: self.cs.match_source_key.clone(),
+                game_start_log_ts: self.game_start_log_ts,
+                game_start_wall: self.game_start_wall,
+            });
+        }
+        self.reconnect_snapshot.as_ref().map(|s| GameIdentity {
+            match_source_key: s.match_source_key.clone(),
+            game_start_log_ts: s.game_start_log_ts,
+            game_start_wall: s.game_start_wall,
+        })
+    }
+
+    /// 日志断点从同一局重打的 `CREATE_GAME` 起回放之前调用（WCH-01）：种一份只含身份、印记为此刻的
+    /// 重连快照。回放出的重连开局（解析器按 STEP 标 `reconnect`，Tracker 此时不在局内）按「离场后重连」
+    /// 消费它，沿用断线前的来源键与开局时刻；回放起点若是真实开局，`on_game_start` 照常把它作废。
+    ///
+    /// 快照的历史组与卡组组都是空的：回放起点之前的历史本来不可知。消费它与客户端内重连同口径——
+    /// 施法 / 来源历史标为不完整，调度记录冻结（重打的快照不是起手）。
+    pub fn seed_reconnect_identity(&mut self, identity: GameIdentity) {
+        self.reconnect_snapshot = Some(ReconnectSnapshot {
+            stamp: ReconnectStamp {
+                log_session_key: self.log_session_key.clone(),
+                wall: self.now_ms(),
+            },
+            match_source_key: identity.match_source_key,
+            game_start_log_ts: identity.game_start_log_ts,
+            game_start_wall: identity.game_start_wall,
+            ..ReconnectSnapshot::default()
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -564,7 +619,8 @@ mod tests {
         #[rustfmt::skip]
         let ConstructedSession {
             // ── history 组（`restore_reconnect_history` 无条件恢复）──
-            origin_history: _,
+            // 来源账、奥秘触发次数、备牌区的候选与已取出实体：整局历史，不能由重连时的当前区域反推
+            origin_history: _, secret_triggers: _, sideboard_offers: _, sideboard_taken: _,
             death_seq: _, my_minions_died: _, opp_minions_died: _, my_cards_drawn: _,
             opp_cards_drawn: _, my_dragons_played: _, opp_dragons_played: _, my_class_played: _,
             opp_class_played: _, my_hero_attacks: _, opp_hero_attacks: _, my_damage_on_turn: _,
@@ -624,14 +680,12 @@ mod tests {
             opp_elementals_last_turn: _, my_minions_died_this_turn: _,
             opp_minions_died_this_turn: _, extra_turn_candidate: _, current_player_at_turn: _,
             turn_start_wall: _, turn_played: _, turn_drawn: _, turn_graved: _,
-            // ── 不进快照：按实体 / 按块的去重表（对应的打出、洗入已记进上面的历史账）──
-            countered: _, shuffle_blocks: _, play_seq: _,
+            // ── 不进快照：按实体 / 按块的去重表（对应的打出、洗入、奥秘触发已记进上面的历史账）──
+            countered: _, shuffle_blocks: _, play_seq: _, secret_trigger_blocks: _,
             // ── 不进快照：流水线与会话基础设施（来源键由 Tracker 另存进快照）──
             pending: _, pending_head: _, pending_drop_warned: _, pending_overflowed: _,
             local_heuristic: _, local_heuristic_conflict: _, recent_discovers: _, discover: _,
             pending_secret_elims: _, match_source_key: _,
-            // 备牌来源和已消费身份属于 history，不能由重连当前区域反推。
-            sideboard_offers: _, sideboard_taken: _, secret_triggers: _, secret_trigger_blocks: _,
         } = &cs;
     }
 
@@ -682,6 +736,126 @@ mod tests {
         assert_eq!((fresh.my_think_ms, fresh.opp_think_ms), (12_000, 34_000));
         assert_eq!(fresh.my_watch_posts_summoned, 3);
         assert_eq!(fresh.opp_watch_posts_summoned, 2);
+    }
+
+    /// TRK-09：来源账（R20）、奥秘触发次数、备牌区、未确认与待定施法随快照往返。待定施法的
+    /// 打出观测在采集时脱钩：恢复的是断线那一刻的结论，之后解析器再封口也不会改到快照里那一份。
+    #[test]
+    fn origin_triggers_sideboards_and_pending_casts_survive_reconnect_snapshot() {
+        use crate::events::{PlayTarget, PlayTargetObservation};
+        use crate::tracker::session::PendingSpellCast;
+        let mut cs = ConstructedSession::default();
+        cs.origin_history.begin_game();
+        cs.secret_triggers
+            .insert(40, IndexMap::from([("EX1_610".to_owned(), 2)]));
+        cs.sideboard_offers.insert(70, (102_983, 60_123));
+        cs.sideboard_taken.insert(71, (102_983, 60_124));
+        cs.my_unconfirmed_spells.insert("CS2_029".into(), 1);
+        cs.opp_unconfirmed_spells.insert("EX1_277".into(), 2);
+        let observation = PlayTargetObservation::pending(PlayTarget::NoTarget);
+        cs.pending_spell_casts.push(PendingSpellCast {
+            card_id: "CS2_029".into(),
+            mine: true,
+            turn: 5,
+            mana: Some(4),
+            school: Some("FIRE".into()),
+            observation: observation.clone(),
+        });
+        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+        observation.seal(true);
+
+        let mut fresh = ConstructedSession::default();
+        let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
+        assert_eq!(
+            format!("{:?}", fresh.origin_history),
+            format!("{:?}", cs.origin_history),
+            "来源账连同「本局历史完整」一起恢复"
+        );
+        assert_ne!(
+            format!("{:?}", fresh.origin_history),
+            format!("{:?}", ConstructedSession::default().origin_history),
+            "用例前提：开局后的来源账与缺省值可区分"
+        );
+        assert_eq!(fresh.secret_triggers, cs.secret_triggers);
+        assert_eq!(fresh.sideboard_offers, cs.sideboard_offers);
+        assert_eq!(fresh.sideboard_taken, cs.sideboard_taken);
+        assert_eq!(fresh.my_unconfirmed_spells, cs.my_unconfirmed_spells);
+        assert_eq!(fresh.opp_unconfirmed_spells, cs.opp_unconfirmed_spells);
+        let [cast] = fresh.pending_spell_casts.as_slice() else {
+            panic!("待定施法应原样恢复一条：{:?}", fresh.pending_spell_casts);
+        };
+        assert_eq!(
+            (
+                cast.card_id.as_str(),
+                cast.mine,
+                cast.turn,
+                cast.mana,
+                cast.school.as_deref()
+            ),
+            ("CS2_029", true, 5, Some(4), Some("FIRE"))
+        );
+        assert_eq!(
+            cast.observation.get(),
+            None,
+            "断线时尚未封口，恢复后仍未封口"
+        );
+        assert!(!cast.observation.countered(), "解析器后来的封口不写进快照");
+        assert_eq!(observation.get(), Some(PlayTarget::NoTarget));
+    }
+
+    /// WCH-01：日志断点从同一局重打的 `CREATE_GAME` 起回放时，种入的身份让回放出的重连开局沿用
+    /// 断线前的来源键与开局时刻；不种时按重打行的时刻算出另一个键（重启后重复战绩的成因）。
+    /// 回放起点是真实开局时种子作废，此后的重连开局不得误继承。
+    #[test]
+    fn seeded_identity_is_inherited_only_by_the_replayed_reconnect() {
+        use super::GameIdentity;
+        use crate::test_support::MapCardsDb;
+        use crate::tracker::Tracker;
+        const SESSION: &str = r"C:\Logs\Hearthstone_2026_11_06_20_00_00";
+        let start = |reconnect: Option<bool>, at: &str| PowerEvent::GameStart {
+            synthesized: None,
+            reconnect,
+            log_time: Some(at.to_owned()),
+        };
+        let tracker = || {
+            let mut t = Tracker::new(Box::new(MapCardsDb::default()));
+            t.reset_session(SESSION);
+            t
+        };
+        let original =
+            crate::tracker::match_::match_source_key_for_session(SESSION, "20:10:00.0000000");
+        let identity = GameIdentity {
+            match_source_key: original.clone(),
+            game_start_log_ts: Some(1_000),
+            game_start_wall: 2_000,
+        };
+
+        let mut plain = tracker();
+        plain.on_power(&start(Some(true), "20:30:00.0000000"));
+        assert!(plain.cs.match_source_key.is_some());
+        assert_ne!(
+            plain.cs.match_source_key, original,
+            "不种身份：重打行算出新键"
+        );
+
+        let mut seeded = tracker();
+        assert_eq!(seeded.game_identity(), None, "开局前没有身份");
+        seeded.seed_reconnect_identity(identity.clone());
+        seeded.on_power(&start(Some(true), "20:30:00.0000000"));
+        assert_eq!(seeded.game_identity(), Some(identity.clone()));
+        assert!(seeded.reconnect_snapshot.is_none(), "种子已消费");
+        assert!(seeded.cs.mulligan_capture.is_frozen(), "重打的快照不是起手");
+
+        let mut real_start = tracker();
+        real_start.seed_reconnect_identity(identity);
+        real_start.on_power(&start(None, "20:40:00.0000000"));
+        assert!(real_start.reconnect_snapshot.is_none(), "真实开局作废种子");
+        let own = real_start.cs.match_source_key.clone();
+        assert!(own.is_some() && own != original);
+        assert_eq!(
+            real_start.game_identity().map(|i| i.match_source_key),
+            Some(own)
+        );
     }
 
     /// IR-A2-06-r1：牌库实体的创建者跟着卡组组走——卡组码一致才恢复；换了卡组不恢复

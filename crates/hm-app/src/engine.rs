@@ -186,6 +186,19 @@ pub fn push_match_deduped(
     queue.push((record, catchup));
 }
 
+/// 一串待落库战绩里最后一局要落库的来源键（STO-5；好友局在「记录好友对战」关着时不落库，不算）。
+fn persisted_key<'a>(
+    records: impl DoubleEndedIterator<Item = &'a (MatchRecord, bool)>,
+    record_friendly: bool,
+) -> Option<String> {
+    records
+        .rev()
+        .filter(|(r, _)| {
+            hm_core::tracker::model::should_persist_match(r.game_type.as_deref(), record_friendly)
+        })
+        .find_map(|(r, _)| r.source_key.clone().filter(|k| !k.is_empty()))
+}
+
 /// 奥秘候选池预热的职业表（[`Engine::preheat_secret_pools`]）。
 ///
 /// 十一个可选职业各一遍；中立没有奥秘，不进表。多出来的职业（真有奥秘的只有四五个）
@@ -439,6 +452,25 @@ pub struct Engine {
     /// 毒行跳过（外审 C5）：四个逐行入口经它记在途行、跳过毒行；日志循环 panic 后经
     /// [`Engine::note_line_panic`] 记账。不随 `reset_session` 清（毒行与计数保留到进程退出）。
     line_guard: LineGuard,
+    /// 最近一局已出 GameOver（WCH-02）：离场与结算清场会清掉结果，日志断点仍要知道旧局已结束。
+    /// 下一个非重连开局才清；换会话、Power.log 截断、追赶重放时作废。
+    game_ended: bool,
+    /// 本会话最近一局要落库的战绩来源键（STO-5）：日志断点据此确认存储没有被恢复 / 清除换掉。
+    last_recorded_key: Option<String>,
+    /// 日志断点交回的断线前本局身份（WCH-01），等回放出的第一个开局：是重连开局才交给 Tracker，
+    /// 真实开局即作废；本轮追赶结束、重放或换会话时丢弃，不会留到别的会话里。
+    resume_identity: Option<hm_core::tracker::reconnect::GameIdentity>,
+}
+
+/// 日志断点要的引擎事实（WCH-01 / WCH-02 / STO-5），随每次日志动作的回包交给 watcher。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckpointGame {
+    /// 最近一局已经结束：清场后仍为真，直到下一个非重连开局（[`Engine::checkpoint_game`]）。
+    pub ended: bool,
+    /// 未结束那一局的身份；断点恢复起点落在同一局重打的 `CREATE_GAME` 时要交回 Tracker。
+    pub identity: Option<hm_core::tracker::reconnect::GameIdentity>,
+    /// 本会话最近一局要落库的战绩来源键。
+    pub recorded_key: Option<String>,
 }
 
 /// 截断重置动作（[`Engine::apply_truncation`]；`watcher::truncation_resets` 由各 tail 的截断标志得出）。
@@ -601,6 +633,9 @@ impl Engine {
             snippets: hm_data::matches::snippet::SnippetCapture::new(),
             streamer_mask: hm_core::overlay_stage::StreamerMaskClock::default(),
             line_guard: LineGuard::default(),
+            game_ended: false,
+            last_recorded_key: None,
+            resume_identity: None,
         };
         engine.preheat_secret_pools();
         engine
@@ -814,6 +849,8 @@ impl Engine {
             (p.take_unrecorded_notes(), p.take_diag_notes())
         };
         self.power_silence.on_power(lines.len(), events.len());
+        self.note_game_boundaries(&events);
+        self.seed_resumed_game(&events);
         self.tracker.feed_power_events(&events, catchup, false);
         // 解析器侧（本地玩家 / 观战 / 合成局…）与 Tracker 侧（模式 / 追赶 sourceKey）互斥，每局至多一行
         for note in unrecorded
@@ -826,6 +863,36 @@ impl Engine {
             tracing::warn!("[power] {note}");
         }
         self.arm_timers();
+    }
+
+    /// 日志断点的「最近一局已结束」（WCH-02）：按事件顺序，GameOver 置位、非重连开局清除。
+    /// 重连开局（含 STEP 已到 `FINAL_*` 的重打快照）仍是同一局，不清。
+    fn note_game_boundaries(&mut self, events: &[hm_core::events::PowerEvent]) {
+        use hm_core::events::PowerEvent;
+        for ev in events {
+            match ev {
+                PowerEvent::GameStart { reconnect, .. } if *reconnect != Some(true) => {
+                    self.game_ended = false;
+                }
+                PowerEvent::GameOver { .. } => self.game_ended = true,
+                _ => {}
+            }
+        }
+    }
+
+    /// 断点交回的本局身份只给回放出的第一个开局（WCH-01）：重连开局（同一局重打的 CREATE_GAME）
+    /// 在它之前种进 Tracker，真实开局则作废。
+    fn seed_resumed_game(&mut self, events: &[hm_core::events::PowerEvent]) {
+        use hm_core::events::PowerEvent;
+        let Some(reconnect) = events.iter().find_map(|ev| match ev {
+            PowerEvent::GameStart { reconnect, .. } => Some(*reconnect == Some(true)),
+            _ => None,
+        }) else {
+            return;
+        };
+        if let Some(identity) = self.resume_identity.take().filter(|_| reconnect) {
+            self.tracker.seed_reconnect_identity(identity);
+        }
     }
 
     /// watcher 预扫回放区间得出的追赶起始日（B1-08 / A1-01 ②）；在首批追赶行之前调。
@@ -844,6 +911,7 @@ impl Engine {
         // 追赶收口：实时对局照常截取片段（IR2-H-07）
         self.snippets
             .set_existing_stems(std::collections::HashSet::new());
+        self.resume_identity = None;
         // IR-A-02：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记一律算旧的
         // （追赶窗口内的场景切换已按时间插进回放喂过兜底，IR-A-02-r1）
         lock_power(&self.power).settle_spectate_marks();
@@ -962,6 +1030,9 @@ impl Engine {
         self.arena.reset_with_anchor(Some(arena_anchor));
         self.arena_draft_mode = None;
         self.snippets.reset();
+        self.game_ended = false;
+        self.last_recorded_key = None;
+        self.resume_identity = None;
         self.tracker.reset_session(key);
     }
 
@@ -975,6 +1046,8 @@ impl Engine {
         lock_decks(&self.decks).reset();
         self.reset_catchup_scenes();
         self.snippets.reset();
+        self.game_ended = false;
+        self.resume_identity = None;
         self.tracker.restart_power_catchup();
         self.arm_timers();
     }
@@ -988,6 +1061,9 @@ impl Engine {
         if resets.power {
             lock_power(&self.power).reset();
             self.snippets.reset();
+            self.game_ended = false;
+            self.last_recorded_key = None;
+            self.resume_identity = None;
             let key = self.tracker.log_session_key.clone();
             self.tracker.reset_session(&key);
         }
@@ -1128,6 +1204,35 @@ impl Engine {
             .is_some_and(|r| !r.is_empty())
     }
 
+    /// 日志断点要的引擎事实（WCH-01 / WCH-02 / STO-5）。
+    ///
+    /// 「已结束」只在没有进行中的对局时成立：GameOver 之后又进了一局（包括 Tracker 把重连开局当作
+    /// 新局接管的情形）就必须保留这一局的恢复上下文。
+    #[must_use]
+    pub fn checkpoint_game(&self) -> CheckpointGame {
+        let ended = !self.tracker.cs.game.in_game && (self.game_ended || self.game_has_result());
+        // 刚记下、还没被 drain 取走的战绩也算：watcher 每次投递之后紧接着就 drain
+        let queued = persisted_key(
+            lock_keep(&self.signals.matches, "待落库战绩队列").iter(),
+            self.tracker.settings.record_friendly_matches,
+        );
+        CheckpointGame {
+            ended,
+            identity: if ended {
+                None
+            } else {
+                self.tracker.game_identity()
+            },
+            recorded_key: queued.or_else(|| self.last_recorded_key.clone()),
+        }
+    }
+
+    /// 日志断点从同一局重打的 `CREATE_GAME` 起回放之前，交回断线前的本局身份（WCH-01）。
+    /// 等回放出的第一个开局再决定交不交给 Tracker（见 `seed_resumed_game`）。
+    pub fn resume_game_identity(&mut self, identity: hm_core::tracker::reconnect::GameIdentity) {
+        self.resume_identity = Some(identity);
+    }
+
     /// 战棋榜循环的两个判据（C1-05）：是否战棋局（= 快照的 `bg` 非空：战棋 VM 只在
     /// `bg_mode` 时给出）与 `game.gameType`。
     #[must_use]
@@ -1162,6 +1267,9 @@ impl Engine {
     pub fn drain(&mut self) -> EngineDrain {
         let matches = self.take_matches();
         let record_friendly = self.tracker.settings.record_friendly_matches;
+        if let Some(key) = persisted_key(matches.iter(), record_friendly) {
+            self.last_recorded_key = Some(key);
+        }
         // 片段只跟着要落库的战绩走（好友局关了记录就不留片段，WP-4E）
         let snippets = matches
             .iter()
@@ -1379,23 +1487,7 @@ impl Engine {
     /// `lang` 同理。
     #[must_use]
     pub fn state_snapshot(&mut self) -> AppState {
-        let rows: Vec<SessionMatchRow<'_>> = self
-            .session_rows
-            .iter()
-            .map(|r| SessionMatchRow {
-                ts: r.ts,
-                result: &r.result,
-                bg_place: r.bg_place,
-                bg_rating: r.bg_rating,
-                duo: r.duo,
-                battlegrounds: r.battlegrounds,
-            })
-            .collect();
-        let session = self
-            .tracker
-            .settings
-            .show_session
-            .then(|| self.tracker.session_vm(&rows));
+        let session = self.session_recap();
 
         // B3-07：本局可用种族只有内存给得出（日志里的 BACON_SUBSET_* 挂在随从上），写进战棋会话，
         // 随从池按它过滤、BgVM.availableRaces 同一份
@@ -1455,6 +1547,28 @@ impl Engine {
         }
     }
 
+    /// 今日战绩（`session`；设置关掉时为 `None`）。输入是存储回喂的当日战绩行，不随历史回放变化，
+    /// 追赶期间照常发布（WCH-07）。
+    #[must_use]
+    pub fn session_recap(&self) -> Option<hm_core::types::SessionRecapVM> {
+        let rows: Vec<SessionMatchRow<'_>> = self
+            .session_rows
+            .iter()
+            .map(|r| SessionMatchRow {
+                ts: r.ts,
+                result: &r.result,
+                bg_place: r.bg_place,
+                bg_rating: r.bg_rating,
+                duo: r.duo,
+                battlegrounds: r.battlegrounds,
+            })
+            .collect();
+        self.tracker
+            .settings
+            .show_session
+            .then(|| self.tracker.session_vm(&rows))
+    }
+
     /// `bgPool` 分片（C1-08）：`pool` 是本帧 [`Engine::state_snapshot`] 取出的随从池。
     ///
     /// 版本号用引擎的池身份（`Tracker::bg_pool_identity`）：池没变时直接复用上次的分片
@@ -1485,7 +1599,7 @@ impl Engine {
     }
 
     /// `AppState.cardsDb`（本包只给 status / locale / count 三项）。
-    fn cards_db_vm(&self) -> CardsDbVM {
+    pub(crate) fn cards_db_vm(&self) -> CardsDbVM {
         let count = self.cards.count();
         CardsDbVM {
             status: if count > 0 {
@@ -1866,6 +1980,55 @@ mod tests {
         let mut e = engine();
         e.feed_power(&real_log_head(400), false);
         assert!(e.state_snapshot().game.in_game);
+    }
+
+    /// WCH-02：「最近一局已结束」是粘性的——结算清场清掉结果之后断点仍跳过旧局，下一个非重连开局才清。
+    /// WCH-01：断点交回的本局身份只给回放出的第一个开局，且只在它是重连开局时使用。
+    #[test]
+    fn checkpoint_game_end_is_sticky_and_resumed_identity_only_feeds_a_reconnect() {
+        use hm_core::tracker::reconnect::GameIdentity;
+        let seed = || GameIdentity {
+            match_source_key: Some("seed".into()),
+            game_start_log_ts: Some(1),
+            game_start_wall: 2,
+        };
+        let mut e = engine();
+        e.feed_power(&real_log_head(usize::MAX), false);
+        assert!(e.game_has_result());
+        assert!(e.checkpoint_game().ended);
+        assert!(
+            e.checkpoint_game().identity.is_none(),
+            "已结束的局不需要恢复上下文"
+        );
+        assert!(
+            e.tick_timers(hm_data::clock::system_now_ms() + 60_000),
+            "结算清场"
+        );
+        assert!(!e.game_has_result());
+        assert!(e.checkpoint_game().ended, "清场之后断点仍知道旧局已结束");
+
+        let reconnect = [
+            "CREATE_GAME",
+            "    GameEntity EntityID=1",
+            "        tag=STEP value=MAIN_ACTION",
+            "    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=1001]",
+        ]
+        .map(|l| format!("D 21:45:00.0000000 GameState.DebugPrintPower() - {l}"));
+        e.resume_game_identity(seed());
+        e.feed_power(&reconnect, false);
+        let resumed = e.checkpoint_game();
+        assert!(!resumed.ended, "重连接管的对局还没结束");
+        assert_eq!(resumed.identity, Some(seed()), "重连开局沿用断点交回的身份");
+
+        e.resume_game_identity(seed());
+        e.feed_power(&real_log_head(400), false);
+        let fresh = e.checkpoint_game();
+        assert!(!fresh.ended, "真实开局清掉粘性信号");
+        assert_ne!(
+            fresh.identity.and_then(|i| i.match_source_key),
+            Some("seed".into()),
+            "真实开局不继承断点身份"
+        );
     }
 
     /// O-07g（TS `noteStreamerGameFlow` + `streamerMaskWithinWindow`）：主播遮罩主贴片的窗口进 `GameVM`。

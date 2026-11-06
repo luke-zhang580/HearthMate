@@ -2,7 +2,7 @@
 //! 引擎修订号由本线程生成；全局状态 seq 仍在 Broadcaster 采齐各数据面后生成。
 //! 生产入口均为具体命令，窗口、网络、设置持久化不借用引擎。
 
-use crate::engine::{Engine, EngineDrain, SessionRow, TruncationResets};
+use crate::engine::{CheckpointGame, Engine, EngineDrain, SessionRow, TruncationResets};
 use crate::lock_order::{LockRank, OrderedRwLock};
 use hm_core::types::{
     AppSettings, AppState, ArenaMode, CatchupVM, DeckVM, DynamicRelatedVM, IngestIssue, MemReaderVM,
@@ -184,6 +184,8 @@ pub enum LogInput {
     },
     DayHint(Option<hm_core::log::time::CatchupDayHint>),
     SnippetSkips(std::collections::HashSet<String>),
+    /// 日志断点的恢复起点之前交回断线前的本局身份（WCH-01）。
+    ResumeGame(hm_core::tracker::reconnect::GameIdentity),
     RestartCatchup,
     FinishCatchup {
         rest: Vec<String>,
@@ -191,6 +193,17 @@ pub enum LogInput {
         error: Option<String>,
         issues: Vec<IngestIssue>,
     },
+}
+
+/// 一次日志动作的投递结果（WCH-04）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ingested {
+    /// 引擎执行了这次输入。未装配、已停止时为 `false`：这批行没有进解析器，日志断点不能越过它们。
+    pub delivered: bool,
+    /// 需要广播（`Poll` / `IngestStatus` 的变化判定；其余输入恒为 `false`）。
+    pub changed: bool,
+    /// 执行之后的日志断点事实。
+    pub game: CheckpointGame,
 }
 
 /// 常驻服务只提供时钟、通知与已有持久化队列；引擎线程不执行 IO。
@@ -212,7 +225,6 @@ impl std::fmt::Debug for RuntimeHooks {
 enum Command {
     Install(Box<Engine>),
     Log(LogInput),
-    GameResultForCheckpoint,
     NoteLinePanic,
     Memory(Box<(Option<MemReaderVM>, Option<hm_memory::protocol::ArenaDraft>)>),
     Assembly(Option<Box<hm_core::tracker::live_assemble::LiveAssembly>>),
@@ -242,7 +254,7 @@ enum Command {
 
 enum Reply {
     Unit,
-    GameResult(bool),
+    Logged(Ingested),
     Changed(bool),
     Error(Option<String>),
     NextDeck(Result<bool, String>),
@@ -357,12 +369,10 @@ impl EngineHost {
     pub fn facts(&self) -> Arc<EngineFacts> {
         self.hub.facts.load()
     }
-    /// 断点读解析中的实际结果；历史追赶期公开 facts 故意不发布旧对局状态。
-    pub fn game_has_result_for_checkpoint(&self) -> bool {
-        matches!(
-            self.call(Command::GameResultForCheckpoint),
-            Some(Reply::GameResult(true))
-        )
+    /// 引擎线程已不再接收输入（退出时 [`EngineHost::stop`] 之后，或线程已退出）。
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.tx.is_closed()
     }
     #[must_use]
     pub fn revision(&self) -> u64 {
@@ -403,8 +413,12 @@ impl EngineHost {
     pub fn local_player_name(&self) -> Option<String> {
         self.facts().local_player_name.clone()
     }
-    pub fn ingest(&self, input: LogInput) -> bool {
-        matches!(self.call(Command::Log(input)), Some(Reply::Changed(true)))
+    /// 执行一次日志动作。断点事实取自引擎线程（历史追赶期公开 facts 刻意不发布旧对局状态）。
+    pub fn ingest(&self, input: LogInput) -> Ingested {
+        match self.call(Command::Log(input)) {
+            Some(Reply::Logged(ingested)) => ingested,
+            _ => Ingested::default(),
+        }
     }
     pub fn reset_session(
         &self,
@@ -496,9 +510,14 @@ impl EngineHost {
         id: String,
         query: Option<hm_core::types::CardQueryContext>,
     ) -> hm_core::tracker::card_details::CardRelatedContext {
+        // 引擎不可用时没有对局上下文可用，但本卡的静态母卡 / 衍生物照样成立（APP-3）
+        let fallback = hm_core::tracker::card_details::CardRelatedContext {
+            effect_id: Some(id.clone()),
+            ..Default::default()
+        };
         match self.request(Command::CardRelated(id, query)).await {
             Some(Reply::CardRelated(related)) => related,
-            _ => hm_core::tracker::card_details::CardRelatedContext::default(),
+            _ => fallback,
         }
     }
     pub async fn import_deck_async(&self, text: String, opponent: bool) -> Option<String> {
@@ -683,11 +702,13 @@ impl Actor {
         if let Some(engine) = &self.engine {
             let mut facts = EngineFacts::of(engine, self.revision);
             if engine.catchup().is_some() {
-                // 历史回放只推进解析器；窗口显隐、热键等不能把旧局当成当前局。
+                // 历史回放只推进解析器；窗口显隐、热键等不能把旧局当成当前局。卡组码与卡组面板
+                // 同口径照常发布：追赶期间导入 / 清除卡组要立即可见（WCH-07）。
                 let mut stable = (*self.hub.facts.load()).clone();
                 stable.installed = facts.installed;
                 stable.revision = self.revision;
                 stable.scene = facts.scene;
+                stable.deck_code = facts.deck_code;
                 stable.arena_has_draft_choices = facts.arena_has_draft_choices;
                 stable.arena_choices = facts.arena_choices;
                 stable.arena_packages = facts.arena_packages;
@@ -704,11 +725,15 @@ impl Actor {
         let now = self.now();
         if let Some(engine) = &mut self.engine {
             let frame = if engine.catchup().is_some() {
-                // 保持最后一份稳定对局；追赶进度与实时内存诊断仍可持续更新。
+                // 只冻结对局字段（WCH-07）：卡组面板、今日战绩与卡库状态不属于旧局，用户导入卡组、
+                // 存储回喂的当日战绩照常发布；追赶进度与实时内存诊断同样持续更新。
                 let mut stable = (*self.hub.snapshot.load()).clone();
                 stable.hs = EngineHsInput::of(engine, now);
                 stable.cards = Some(engine.cards());
                 stable.revision = self.revision;
+                stable.snapshot.deck = engine.deck_vm();
+                stable.snapshot.session = engine.session_recap();
+                stable.snapshot.cards_db = engine.cards_db_vm();
                 stable
             } else {
                 EngineFrameInput::of(engine, self.revision, now)
@@ -927,9 +952,13 @@ impl Actor {
             return Reply::Error(Some("unavailable".into()));
         };
         let mut force = false;
+        let mut unchanged = false;
         let reply = match command {
-            Command::Log(input) => apply_log(engine, input),
-            Command::GameResultForCheckpoint => return Reply::GameResult(engine.game_has_result()),
+            Command::Log(input) => {
+                let (reply, quiet) = log_reply(engine, input);
+                unchanged = quiet;
+                reply
+            }
             Command::NoteLinePanic => return Reply::Poison(engine.note_line_panic()),
             Command::Memory(update) => {
                 let (vm, deck) = *update;
@@ -995,7 +1024,7 @@ impl Actor {
             }
             _ => return Reply::Unit,
         };
-        if !matches!(reply, Reply::Changed(false)) {
+        if !unchanged && !matches!(reply, Reply::Changed(false)) {
             self.mark_changed();
         }
         if force {
@@ -1003,6 +1032,22 @@ impl Actor {
         }
         reply
     }
+}
+
+/// 日志动作的回包：`Reset` 交回本地偏移，其余带上投递结果与执行后的断点事实。
+/// 第二项为真表示 `Poll` / `IngestStatus` 判定本次没有变化，不推进修订号。
+fn log_reply(engine: &mut Engine, input: LogInput) -> (Reply, bool) {
+    let (changed, quiet) = match apply_log(engine, input) {
+        Reply::Changed(changed) => (changed, !changed),
+        Reply::Unit => (false, false),
+        other => return (other, false),
+    };
+    let ingested = Ingested {
+        delivered: true,
+        changed,
+        game: engine.checkpoint_game(),
+    };
+    (Reply::Logged(ingested), quiet)
 }
 
 fn apply_log(engine: &mut Engine, input: LogInput) -> Reply {
@@ -1063,6 +1108,7 @@ fn apply_log(engine: &mut Engine, input: LogInput) -> Reply {
         }
         LogInput::DayHint(hint) => engine.set_catchup_day_hint(hint),
         LogInput::SnippetSkips(stems) => engine.set_catchup_snippet_skips(stems),
+        LogInput::ResumeGame(identity) => engine.resume_game_identity(identity),
         LogInput::RestartCatchup => engine.restart_power_catchup(),
         LogInput::FinishCatchup {
             rest,
@@ -1278,6 +1324,73 @@ mod tests {
             host.with(|engine| serde_json::to_value(engine.state_snapshot()).unwrap())
                 .unwrap()
         );
+    }
+
+    /// WCH-07：追赶期间只冻结对局字段。导入卡组照常进卡组面板与卡组码事实，存储回喂的今日战绩照常
+    /// 发布；回放中的旧局仍不进对局字段。
+    #[test]
+    fn catchup_freezes_only_game_fields_and_deck_imports_stay_visible() {
+        use hm_core::deckstring::{encode_deckstring, DeckDefinition};
+        let host = EngineHost::new();
+        host.install(crate::test_support::test_engine());
+        let game_before = serde_json::to_value(&host.snapshot().snapshot.game).unwrap();
+        let session_before = serde_json::to_value(&host.snapshot().snapshot.session).unwrap();
+        host.with(|engine| {
+            engine.set_catchup(Some(hm_core::types::CatchupVM {
+                phase: hm_core::types::CatchupPhase::Replay,
+                bytes_done: 64,
+                bytes_total: 1024,
+            }));
+            engine.feed_power(&crate::test_support::real_arena_log_head(400), true);
+        });
+        let code = encode_deckstring(&DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards: vec![(101, 2), (102, 1)],
+            sideboards: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(host.import_deck(&code), None, "追赶中导入卡组");
+        host.set_session_rows(
+            1,
+            Arc::new(vec![crate::engine::SessionRow {
+                ts: hm_data::clock::system_now_ms(),
+                result: "WON".into(),
+                bg_place: None,
+                bg_rating: None,
+                duo: false,
+                battlegrounds: false,
+            }]),
+        );
+        host.publish_pending();
+        let frame = host.snapshot();
+        assert_eq!(
+            frame.snapshot.deck.as_ref().and_then(|d| d.code.as_deref()),
+            Some(code.as_str()),
+            "卡组面板照常从引擎取"
+        );
+        assert_eq!(host.facts().deck_code.as_deref(), Some(code.as_str()));
+        assert_ne!(
+            serde_json::to_value(&frame.snapshot.session).unwrap(),
+            session_before,
+            "今日战绩照常发布"
+        );
+        assert_eq!(
+            serde_json::to_value(&frame.snapshot.game).unwrap(),
+            game_before,
+            "回放中的旧局不进对局字段"
+        );
+        assert!(!host.facts().in_game);
+    }
+
+    /// APP-3：引擎不可用时没有对局上下文，但本卡的静态母卡 / 衍生物照样按本卡取。
+    #[test]
+    fn card_related_falls_back_to_the_card_itself_without_an_engine() {
+        let host = EngineHost::new();
+        let related =
+            tauri::async_runtime::block_on(host.card_related_async("CS2_029".into(), None));
+        assert_eq!(related.effect_id.as_deref(), Some("CS2_029"));
+        assert!(related.dynamic.is_none() && related.assemble.is_none());
     }
 
     #[test]
