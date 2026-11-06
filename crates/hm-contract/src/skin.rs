@@ -172,15 +172,6 @@ pub enum SkinTone {
 }
 
 impl SkinTone {
-    /// 另一档。
-    #[must_use]
-    pub const fn opposite(self) -> SkinTone {
-        match self {
-            SkinTone::Dark => SkinTone::Light,
-            SkinTone::Light => SkinTone::Dark,
-        }
-    }
-
     /// 相对亮度 < .5 记深（TS 全文件同一口径）。
     #[must_use]
     pub fn of_rgb(c: Rgb) -> SkinTone {
