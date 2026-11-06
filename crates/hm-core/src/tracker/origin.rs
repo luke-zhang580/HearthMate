@@ -1,12 +1,16 @@
 //! Per-occurrence provenance for non-initial-deck history. This ledger is
 //! independent of the selected deck and of the mutable hand/deck debit model.
 
+use std::collections::VecDeque;
+
 use indexmap::IndexMap;
 
-use crate::card_id::strip_set_prefix;
+use crate::card_id::{is_the_coin, strip_set_prefix};
 use crate::cards_db::pool_filter::{GenPoolFilter, GenPoolSource};
 use crate::cards_db::CardData;
-use crate::events::{EntityOriginObservation, OriginCreator, OriginDefinition, PlayTargetObservation};
+use crate::events::{
+    EntityOriginObservation, OriginCreator, OriginDefinition, PlayTargetObservation,
+};
 use crate::types::MatchSide;
 
 use super::constructed::{ZoneEv, MAX_PLAY_TIMELINE};
@@ -21,6 +25,10 @@ enum BirthOrigin {
     Unknown,
     Initial(i64),
     Created,
+    /// Dealt straight into a hand by the game while the match was set up. The
+    /// identity may stay hidden until it is played; only the coin has a
+    /// settled eligibility rule.
+    OpeningHand,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,18 +43,28 @@ struct EntityOriginFact {
     birth: BirthOrigin,
     identity_uncertain: bool,
     conflicted: bool,
+    foreign_control: bool,
 }
 
 impl EntityOriginFact {
-    fn observe(&mut self, entity_id: i64, observed: &EntityOriginObservation) {
+    fn observe(&mut self, entity_id: i64, observed: &EntityOriginObservation, opening_hand: bool) {
         // FORGED=true cannot prove that every earlier identity change was
         // forging. Preserve the ambiguity of a cumulative transform chain.
-        self.identity_uncertain |= observed.identity_changed
-            || observed.transformed_from_card.is_some_and(|id| id > 0);
+        self.identity_uncertain |=
+            observed.identity_changed || observed.transformed_from_card.is_some_and(|id| id > 0);
+        let by_game = created_by_game(observed);
         let candidate = match observed.definition {
+            // The parser leaves opening creations unclassified; the zone move is
+            // the evidence, and nothing but the game may have created the card.
+            _ if opening_hand => {
+                if by_game {
+                    BirthOrigin::OpeningHand
+                } else {
+                    BirthOrigin::Unknown
+                }
+            }
             OriginDefinition::InitialDeckObserved
-                if !has_creator(&observed.creator)
-                    && !has_creator(&observed.displayed_creator) =>
+                if !has_creator(&observed.creator) && !has_creator(&observed.displayed_creator) =>
             {
                 observed
                     .initial_controller
@@ -73,26 +91,52 @@ impl EntityOriginFact {
                 self.conflicted = true;
             }
         }
+        // A hidden opening card reveals its creator only later.
+        if self.birth == BirthOrigin::OpeningHand && !by_game {
+            self.conflicted = true;
+        }
         // A cleared creator or a reconnect snapshot with Unknown birth does
         // not erase an earlier positive observation of this physical entity.
     }
 
-    fn relative_to(&self, actor: i64) -> PlayOrigin {
+    fn note_controller(&mut self, controller: i64) {
+        if let BirthOrigin::Initial(owner) = self.birth {
+            self.foreign_control |= controller > 0 && controller != owner;
+        }
+    }
+
+    fn relative_to(&self, actor: i64, card_id: &str) -> PlayOrigin {
         if actor <= 0 || self.identity_uncertain || self.conflicted {
             return PlayOrigin::Unknown;
         }
         match self.birth {
-            BirthOrigin::Initial(owner) if owner == actor => PlayOrigin::Initial,
+            BirthOrigin::Initial(owner) if owner == actor && !self.foreign_control => {
+                PlayOrigin::Initial
+            }
             BirthOrigin::Created => PlayOrigin::NonInitial,
-            // Stolen starting cards have no common proven eligibility rule in
-            // the reviewed consumers. Keep the ownership fact without guessing.
-            BirthOrigin::Initial(_) | BirthOrigin::Unknown => PlayOrigin::Unknown,
+            BirthOrigin::OpeningHand if is_the_coin(card_id) => PlayOrigin::NonInitial,
+            // Stolen or returned starting cards and other opening cards have no
+            // common proven eligibility rule in the reviewed consumers (Q13.1).
+            BirthOrigin::Initial(_) | BirthOrigin::OpeningHand | BirthOrigin::Unknown => {
+                PlayOrigin::Unknown
+            }
         }
     }
 }
 
 fn has_creator(source: &Option<OriginCreator>) -> bool {
     source.as_ref().is_some_and(|source| source.entity_id != 0)
+}
+
+/// An unresolved creator reference cannot be told apart from a card.
+fn created_by_game(observed: &EntityOriginObservation) -> bool {
+    [&observed.creator, &observed.displayed_creator]
+        .into_iter()
+        .all(|source| {
+            source.as_ref().is_none_or(|source| {
+                source.entity_id == 0 || source.card_type.as_deref() == Some("GAME")
+            })
+        })
 }
 
 fn reliable_creator(entity_id: i64, source: &OriginCreator) -> bool {
@@ -107,12 +151,23 @@ fn reliable_creator(entity_id: i64, source: &OriginCreator) -> bool {
         && source.zone != "SETASIDE"
         && matches!(
             source.card_type.as_deref(),
-            Some("MINION" | "SPELL" | "WEAPON" | "HERO" | "HERO_POWER" | "LOCATION" | "ENCHANTMENT")
+            Some(
+                "MINION" | "SPELL" | "WEAPON" | "HERO" | "HERO_POWER" | "LOCATION" | "ENCHANTMENT"
+            )
         )
         && !matches!(
             strip_set_prefix(&source.card_id),
             "CS2_053" | "BOT_914" | "BOT_914h" | "TOY_700" | "VAC_444" | "VAC_958"
         )
+}
+
+/// Snapshots and rewinds re-create entities without dealing new cards.
+fn opening_hand_creation(ev: &ZoneEv) -> bool {
+    ev.from == "CREATED"
+        && ev.to == "HAND"
+        && (ev.setup_phase || ev.during_mulligan)
+        && ev.synthesized_snapshot != Some(true)
+        && ev.identity_changed != Some(true)
 }
 
 #[derive(Debug)]
@@ -135,7 +190,10 @@ impl Clone for OriginPlay {
             card_type: self.card_type.clone(),
             demon: self.demon,
             origin: self.origin,
-            completion: self.completion.as_ref().map(PlayTargetObservation::detached),
+            completion: self
+                .completion
+                .as_ref()
+                .map(PlayTargetObservation::detached),
         }
     }
 }
@@ -145,7 +203,7 @@ impl Clone for OriginPlay {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OriginHistory {
     entities: IndexMap<i64, EntityOriginFact>,
-    plays: Vec<OriginPlay>,
+    plays: VecDeque<OriginPlay>,
     complete: bool,
     observed_raw: bool,
 }
@@ -162,7 +220,7 @@ impl OriginHistory {
         self.complete = false;
     }
 
-    fn observe(&mut self, entity_id: i64, observed: &EntityOriginObservation) {
+    fn observe(&mut self, entity_id: i64, observed: &EntityOriginObservation, opening_hand: bool) {
         self.observed_raw = true;
         if entity_id <= 0 {
             self.mark_incomplete();
@@ -172,15 +230,24 @@ impl OriginHistory {
             self.mark_incomplete();
             return;
         }
-        self.entities.entry(entity_id).or_default().observe(entity_id, observed);
+        self.entities
+            .entry(entity_id)
+            .or_default()
+            .observe(entity_id, observed, opening_hand);
+    }
+
+    fn note_controller(&mut self, entity_id: i64, controller: i64) {
+        if let Some(fact) = self.entities.get_mut(&entity_id) {
+            fact.note_controller(controller);
+        }
     }
 
     fn record(&mut self, play: OriginPlay) {
         if self.plays.len() >= MAX_PLAY_TIMELINE {
-            self.plays.remove(0);
+            self.plays.pop_front();
             self.mark_incomplete();
         }
-        self.plays.push(play);
+        self.plays.push_back(play);
     }
 }
 
@@ -193,26 +260,57 @@ impl Tracker {
         }
         let observed = ev.block_ctx.as_ref().and_then(|ctx| ctx.origin.as_ref());
         if let Some(observed) = observed {
-            self.cs.origin_history.observe(ev.entity_id, observed);
+            self.cs
+                .origin_history
+                .observe(ev.entity_id, observed, opening_hand_creation(ev));
         }
         // Legacy HAND->SECRET is still accepted by existing counters, but its
         // provenance and PLAY completion must remain unknown in this ledger.
-        if ev.from != "HAND"
-            || !(ev.being_played || (ev.to == "SECRET" && ev.block_ctx.is_none()))
-        {
-            return;
+        if ev.from == "HAND" && (ev.being_played || (ev.to == "SECRET" && ev.block_ctx.is_none())) {
+            self.record_origin_play(ev);
         }
+        // A play landing on the other side is judged for its actor above.
+        for controller in [Some(ev.controller), ev.from_controller]
+            .into_iter()
+            .flatten()
+        {
+            self.note_origin_controller(ev.entity_id, controller);
+        }
+    }
+
+    /// Also the entry for a standalone ControlChange: a starting card held by
+    /// anyone but its owner stays unproven after it is returned (Q13.1).
+    pub(super) fn note_origin_controller(&mut self, entity_id: i64, controller: i64) {
+        if !self.bg.bg_mode {
+            self.cs
+                .origin_history
+                .note_controller(entity_id, controller);
+        }
+    }
+
+    fn record_origin_play(&mut self, ev: &ZoneEv) {
         let actor = ev.from_controller.unwrap_or(ev.controller);
-        let origin = self.cs.origin_history.entities.get(&ev.entity_id).map_or(
-            PlayOrigin::Unknown,
-            |fact| fact.relative_to(actor),
-        );
+        let origin = self
+            .cs
+            .origin_history
+            .entities
+            .get(&ev.entity_id)
+            .map_or(PlayOrigin::Unknown, |fact| {
+                fact.relative_to(actor, &ev.card_id)
+            });
         let card = self.cards.get_by_alias(&ev.card_id);
-        let card_type = ev.card_type.clone().filter(|ty| !ty.is_empty() && ty != "INVALID")
+        let card_type = ev
+            .card_type
+            .clone()
+            .filter(|ty| !ty.is_empty() && ty != "INVALID")
             .or_else(|| card.and_then(|card| card.card_type.clone()));
-        let demon = card.filter(|card| card.card_type.as_deref() == Some("MINION"))
+        let demon = card
+            .filter(|card| card.card_type.as_deref() == Some("MINION"))
             .map(|card| card.has_race("DEMON"));
-        let completion = ev.block_ctx.as_ref().filter(|_| ev.being_played)
+        let completion = ev
+            .block_ctx
+            .as_ref()
+            .filter(|_| ev.being_played)
             .map(|ctx| ctx.play_target.clone());
         self.cs.origin_history.record(OriginPlay {
             entity_id: ev.entity_id,
@@ -260,7 +358,11 @@ impl Tracker {
         if actor <= 0 {
             return None;
         }
-        let wanted_type = if casts { Some("SPELL") } else { filter.card_type.as_deref() };
+        let wanted_type = if casts {
+            Some("SPELL")
+        } else {
+            filter.card_type.as_deref()
+        };
         if casts && filter.card_type.as_deref().is_some_and(|ty| ty != "SPELL") {
             return Some(Vec::new());
         }
@@ -270,21 +372,33 @@ impl Tracker {
                 continue;
             }
             if play.origin == PlayOrigin::Initial
-                || play.completion.as_ref().is_some_and(PlayTargetObservation::countered)
+                || play
+                    .completion
+                    .as_ref()
+                    .is_some_and(PlayTargetObservation::countered)
             {
                 continue;
             }
-            if wanted_type.zip(play.card_type.as_deref()).is_some_and(|(wanted, actual)| wanted != actual)
+            if wanted_type
+                .zip(play.card_type.as_deref())
+                .is_some_and(|(wanted, actual)| wanted != actual)
                 || (filter.race.is_some() && play.demon == Some(false))
-                || (filter.exclude_self != Some(false) && !play.card_id.is_empty()
+                || (filter.exclude_self != Some(false)
+                    && !play.card_id.is_empty()
                     && strip_set_prefix(&play.card_id) == strip_set_prefix(query_card))
             {
                 continue;
             }
-            if play.entity_id <= 0 || play.actor <= 0 || play.origin != PlayOrigin::NonInitial
+            if play.entity_id <= 0
+                || play.actor <= 0
+                || play.origin != PlayOrigin::NonInitial
                 || (wanted_type.is_some() && play.card_type.is_none())
                 || (filter.race.is_some() && play.demon.is_none())
-                || play.completion.as_ref().and_then(PlayTargetObservation::get).is_none()
+                || play
+                    .completion
+                    .as_ref()
+                    .and_then(PlayTargetObservation::get)
+                    .is_none()
                 || play.card_id.is_empty()
             {
                 return None;
@@ -293,5 +407,361 @@ impl Tracker {
             seen.insert(card.id.clone(), card.clone());
         }
         Some(sort_gen_pool(seen.into_values().collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{PlayTarget, PowerEvent};
+    use crate::log::power::PowerLogParser;
+    use crate::test_support::scenario;
+
+    fn source(entity_id: i64, card_id: &str, card_type: &str, zone: &str) -> Option<OriginCreator> {
+        Some(OriginCreator {
+            entity_id,
+            card_id: card_id.into(),
+            card_type: Some(card_type.into()),
+            zone: zone.into(),
+            controller: 1,
+        })
+    }
+
+    fn deck(owner: i64) -> EntityOriginObservation {
+        EntityOriginObservation {
+            definition: OriginDefinition::InitialDeckObserved,
+            initial_controller: Some(owner),
+            ..EntityOriginObservation::default()
+        }
+    }
+
+    fn live(creator: Option<OriginCreator>) -> EntityOriginObservation {
+        EntityOriginObservation {
+            definition: OriginDefinition::LiveCreationObserved,
+            initial_controller: Some(1),
+            creator,
+            ..EntityOriginObservation::default()
+        }
+    }
+
+    fn unclassified(creator: Option<OriginCreator>) -> EntityOriginObservation {
+        EntityOriginObservation {
+            creator,
+            ..EntityOriginObservation::default()
+        }
+    }
+
+    fn fact(steps: &[(EntityOriginObservation, bool)]) -> EntityOriginFact {
+        let mut fact = EntityOriginFact::default();
+        for (observed, opening_hand) in steps {
+            fact.observe(10, observed, *opening_hand);
+        }
+        fact
+    }
+
+    fn play(entity_id: i64, completion: Option<PlayTargetObservation>) -> OriginPlay {
+        OriginPlay {
+            entity_id,
+            actor: 1,
+            card_id: "M_GEN".into(),
+            card_type: Some("MINION".into()),
+            demon: Some(false),
+            origin: PlayOrigin::NonInitial,
+            completion,
+        }
+    }
+
+    #[test]
+    fn starting_cards_are_initial_only_while_the_owner_keeps_them() {
+        let mut owned = fact(&[(deck(1), false)]);
+        assert_eq!(owned.relative_to(1, "X"), PlayOrigin::Initial);
+        assert_eq!(owned.relative_to(2, "X"), PlayOrigin::Unknown, "stolen");
+        owned.note_controller(1);
+        owned.note_controller(0);
+        assert_eq!(owned.relative_to(1, "X"), PlayOrigin::Initial);
+        owned.note_controller(2);
+        assert_eq!(owned.relative_to(1, "X"), PlayOrigin::Unknown, "returned");
+        let with_creator = EntityOriginObservation {
+            creator: source(30, "C", "MINION", "PLAY"),
+            ..deck(1)
+        };
+        let ownerless = EntityOriginObservation {
+            initial_controller: None,
+            ..deck(1)
+        };
+        for observed in [with_creator, ownerless] {
+            assert_eq!(
+                fact(&[(observed, false)]).relative_to(1, "X"),
+                PlayOrigin::Unknown
+            );
+        }
+    }
+
+    #[test]
+    fn creation_needs_a_reliable_live_creator() {
+        let minion = source(30, "C", "MINION", "PLAY");
+        let created = fact(&[(live(minion.clone()), false)]);
+        assert_eq!(created.relative_to(1, "X"), PlayOrigin::NonInitial);
+        assert_eq!(created.relative_to(2, "X"), PlayOrigin::NonInitial);
+        assert_eq!(created.relative_to(0, "X"), PlayOrigin::Unknown);
+        let mut moved = created.clone();
+        moved.note_controller(2);
+        assert_eq!(moved.relative_to(1, "X"), PlayOrigin::NonInitial);
+        for creator in [
+            None,
+            source(0, "", "", ""),
+            source(1, "", "GAME", "PLAY"),
+            source(10, "C", "MINION", "PLAY"),
+            source(30, "C", "MINION", "SETASIDE"),
+            source(30, "C", "PLAYER", "PLAY"),
+            source(30, "", "MINION", "PLAY"),
+            source(30, "CORE_CS2_053", "SPELL", "PLAY"),
+            source(30, "VAC_958", "MINION", "PLAY"),
+        ] {
+            let birth = fact(&[(live(creator.clone()), false)]);
+            assert_eq!(
+                birth.relative_to(1, "X"),
+                PlayOrigin::Unknown,
+                "{creator:?}"
+            );
+        }
+        let far_sight = EntityOriginObservation {
+            displayed_creator: source(31, "CS2_053", "SPELL", "PLAY"),
+            ..live(minion.clone())
+        };
+        let cleared = EntityOriginObservation {
+            displayed_creator: source(0, "", "", ""),
+            ..live(minion)
+        };
+        assert_eq!(
+            fact(&[(far_sight, false)]).relative_to(1, "X"),
+            PlayOrigin::Unknown
+        );
+        assert_eq!(
+            fact(&[(cleared, false)]).relative_to(1, "X"),
+            PlayOrigin::NonInitial
+        );
+    }
+
+    #[test]
+    fn the_opening_deal_proves_only_the_coin() {
+        let game = source(1, "", "GAME", "PLAY");
+        for dealt in [None, game.clone(), source(0, "", "", "")] {
+            let coin = fact(&[(unclassified(dealt), true)]);
+            for id in ["GAME_005", "CORE_GAME_005", "TLC_COIN2", "JAIL_EVENT_COIN"] {
+                assert_eq!(coin.relative_to(1, id), PlayOrigin::NonInitial, "{id}");
+                assert_eq!(coin.relative_to(2, id), PlayOrigin::NonInitial, "{id}");
+            }
+            for id in ["", "GAME_005e", "CS2_029"] {
+                assert_eq!(coin.relative_to(1, id), PlayOrigin::Unknown, "{id}");
+            }
+        }
+        // A hidden coin shows its creator only when it is played.
+        let revealed = fact(&[
+            (unclassified(None), true),
+            (unclassified(game.clone()), false),
+        ]);
+        assert_eq!(revealed.relative_to(2, "TLC_COIN2"), PlayOrigin::NonInitial);
+        let card = source(30, "C", "MINION", "PLAY");
+        let unresolved = Some(OriginCreator {
+            entity_id: 99,
+            ..OriginCreator::default()
+        });
+        for steps in [
+            vec![(unclassified(card.clone()), true)],
+            vec![(unclassified(unresolved), true)],
+            vec![(unclassified(None), true), (unclassified(card), false)],
+            vec![(live(game.clone()), false)],
+            vec![(unclassified(game.clone()), false)],
+            vec![(unclassified(game), true), (deck(1), false)],
+        ] {
+            assert_eq!(
+                fact(&steps).relative_to(1, "GAME_005"),
+                PlayOrigin::Unknown,
+                "{steps:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn identity_changes_and_conflicting_births_stay_unknown() {
+        let minion = source(30, "C", "MINION", "PLAY");
+        let changed = EntityOriginObservation {
+            identity_changed: true,
+            ..EntityOriginObservation::default()
+        };
+        let forged = EntityOriginObservation {
+            transformed_from_card: Some(7),
+            forged: Some(true),
+            ..deck(1)
+        };
+        let reverted = EntityOriginObservation {
+            transformed_from_card: None,
+            forged: Some(false),
+            ..deck(1)
+        };
+        for steps in [
+            vec![(deck(1), false), (changed.clone(), false)],
+            vec![(live(minion.clone()), false), (changed, false)],
+            vec![(forged, false), (reverted, false)],
+            vec![(deck(1), false), (live(minion.clone()), false)],
+            vec![(deck(1), false), (deck(2), false)],
+        ] {
+            assert_eq!(
+                fact(&steps).relative_to(1, "X"),
+                PlayOrigin::Unknown,
+                "{steps:?}"
+            );
+        }
+        // Later evidence-free observations keep the first positive birth.
+        let kept = fact(&[(live(minion), false), (unclassified(None), false)]);
+        assert_eq!(kept.relative_to(1, "X"), PlayOrigin::NonInitial);
+    }
+
+    #[test]
+    fn ledger_bounds_mark_the_history_incomplete() {
+        let mut history = OriginHistory::default();
+        assert!(
+            !history.complete,
+            "a default ledger never covers a whole match"
+        );
+        history.begin_game();
+        history.observe(0, &deck(1), false);
+        assert!(!history.complete && history.observed_raw);
+
+        history.begin_game();
+        let cap = i64::try_from(MAX_ORIGIN_ENTITIES).unwrap();
+        for id in 1..=cap {
+            history.observe(id, &deck(1), false);
+        }
+        history.observe(cap, &deck(1), false);
+        assert!(history.complete);
+        history.observe(cap + 1, &deck(1), false);
+        assert!(!history.complete);
+        assert_eq!(history.entities.len(), MAX_ORIGIN_ENTITIES);
+
+        history.begin_game();
+        let last = i64::try_from(MAX_PLAY_TIMELINE).unwrap();
+        for id in 1..=last {
+            history.record(play(id, None));
+        }
+        assert!(history.complete);
+        history.record(play(last + 1, None));
+        assert!(!history.complete);
+        assert_eq!(history.plays.len(), MAX_PLAY_TIMELINE);
+        assert_eq!(history.plays.front().map(|p| p.entity_id), Some(2));
+        assert_eq!(history.plays.back().map(|p| p.entity_id), Some(last + 1));
+    }
+
+    #[test]
+    fn snapshots_detach_play_completion() {
+        let mut history = OriginHistory::default();
+        history.begin_game();
+        let completion = PlayTargetObservation::pending(PlayTarget::Unknown);
+        history.record(play(5, Some(completion.clone())));
+        let snapshot = history.clone();
+        completion.seal(true);
+        let state = |history: &OriginHistory| {
+            history
+                .plays
+                .front()
+                .and_then(|p| p.completion.as_ref())
+                .map(|c| (c.get().is_some(), c.countered()))
+        };
+        assert_eq!(state(&history), Some((true, true)));
+        assert_eq!(state(&snapshot), Some((false, false)));
+    }
+
+    fn ra_den() -> GenPoolFilter {
+        GenPoolFilter {
+            source: Some(GenPoolSource::Played),
+            card_type: Some("MINION".into()),
+            not_in_initial_deck: Some(true),
+            any_class: Some(true),
+            exclude_self: Some(true),
+            ..GenPoolFilter::default()
+        }
+    }
+
+    /// Opening deal of starting minion 4, then generated minion 81 played.
+    fn game() -> (Tracker, PowerLogParser) {
+        let cards = [("M_INIT", 1), ("M_GEN", 2), ("GEN_SRC", 3)]
+            .map(|(id, dbf)| scenario::card(id, dbf, "MINION"));
+        let mut t = scenario::ready(scenario::empty(cards.into()));
+        let mut p = PowerLogParser::new();
+        let head = scenario::header(&mut p);
+        t.feed_power_events(&head, false, true);
+        let local = PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: None,
+        };
+        t.feed_power_events(&[local], false, true);
+        scenario::power(
+            &mut p,
+            &mut t,
+            "+4\n:z=DECK\n:p=1\n~4 M_INIT\n:t=M\n:z=HAND\n@1 STEP=BEGIN_MULLIGAN\n\
+             @1 STEP=MAIN_READY\n+80 GEN_SRC\n:t=M\n:p=1\n:z=PLAY\n>POWER 80 0\n\
+             +81 M_GEN\n:t=M\n:p=1\n:z=HAND\n:CREATOR=80\n.\n>PLAY 81 0\n@81 z=PLAY\n.",
+            usize::MAX,
+        );
+        (t, p)
+    }
+
+    #[test]
+    fn standalone_control_changes_hide_a_returned_starting_card() {
+        for round_trip in [false, true] {
+            let (mut t, mut p) = game();
+            if round_trip {
+                t.note_origin_controller(4, 2);
+                t.note_origin_controller(4, 1);
+            }
+            scenario::power(&mut p, &mut t, ">PLAY 4 0\n@4 z=PLAY\n.", usize::MAX);
+            let got = t.origin_history_cards(MatchSide::Me, "TTN_481", &ra_den());
+            let want = (!round_trip).then(|| vec!["M_GEN".to_owned()]);
+            assert_eq!(
+                got.map(|cards| cards.into_iter().map(|c| c.id).collect()),
+                want
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_reviewed_filter_shape_is_answered() {
+        let (t, _) = game();
+        let ask = |filter: GenPoolFilter| {
+            t.origin_history_cards(MatchSide::Me, "TTN_481", &filter)
+                .map(|cards| cards.len())
+        };
+        assert_eq!(ask(ra_den()), Some(1));
+        let demons = GenPoolFilter {
+            race: Some("DEMON".into()),
+            ..ra_den()
+        };
+        assert_eq!(ask(demons), Some(0));
+        let mismatched_cast = GenPoolFilter {
+            source: Some(GenPoolSource::Cast),
+            ..ra_den()
+        };
+        assert_eq!(ask(mismatched_cast), Some(0));
+        for filter in [
+            GenPoolFilter {
+                race: Some("BEAST".into()),
+                ..ra_den()
+            },
+            GenPoolFilter {
+                cost: Some(3),
+                ..ra_den()
+            },
+            GenPoolFilter {
+                source: Some(GenPoolSource::Collectible),
+                ..ra_den()
+            },
+            GenPoolFilter {
+                source: None,
+                ..ra_den()
+            },
+        ] {
+            assert_eq!(ask(filter.clone()), None, "{filter:?}");
+        }
     }
 }
