@@ -141,7 +141,7 @@ impl RankToken {
                 let names: Vec<&str> = held.iter().map(|r| r.field()).collect();
                 drop(held);
                 panic!(
-                    "[lock-order] 反序取锁：持着 {names:?} 时再取 `{}`（锁序见 stores.rs 模块头 §3；A2-04 / C1-02）",
+                    "[lock-order] 反序取锁：持着 {names:?} 时再取 `{}`（锁序即 `LockRank` 的声明顺序；A2-04 / C1-02）",
                     rank.field()
                 );
             }
@@ -193,7 +193,8 @@ impl<G: DerefMut> DerefMut for Ranked<G> {
     }
 }
 
-/// 带秩的互斥锁。毒化时继续用既有数据（与 [`crate::context::AppContext::with`] 同口径）。
+/// 带秩的互斥锁。毒化时继续用既有数据（与 [`crate::context::AppContext::with`] 同口径），
+/// 同时清掉毒化标记：同一次毒化只记一条 error。
 pub struct OrderedMutex<T> {
     rank: LockRank,
     inner: Mutex<T>,
@@ -217,10 +218,8 @@ impl<T> OrderedMutex<T> {
     pub fn lock(&self) -> Ranked<MutexGuard<'_, T>> {
         let token = RankToken::acquire(self.rank);
         let guard = self.inner.lock().unwrap_or_else(|p| {
-            tracing::error!(
-                "[stores] 互斥锁 {} 曾被 panic 毒化，继续使用既有数据",
-                self.rank.field()
-            );
+            self.inner.clear_poison();
+            note_poison_recovered(self.rank, "互斥锁");
             p.into_inner()
         });
         Ranked {
@@ -239,7 +238,7 @@ impl<T: fmt::Debug> fmt::Debug for OrderedMutex<T> {
     }
 }
 
-/// 带秩的读写锁。毒化时继续用既有数据。
+/// 带秩的读写锁。毒化时继续用既有数据并清掉毒化标记（同 [`OrderedMutex`]）。
 pub struct OrderedRwLock<T> {
     rank: LockRank,
     inner: RwLock<T>,
@@ -276,10 +275,8 @@ impl<T: fmt::Debug> fmt::Debug for OrderedRwLock<T> {
 fn read_ranked<T>(lock: &RwLock<T>, rank: LockRank) -> Ranked<RwLockReadGuard<'_, T>> {
     let token = RankToken::acquire(rank);
     let guard = lock.read().unwrap_or_else(|p| {
-        tracing::error!(
-            "[stores] 读锁 {} 曾被 panic 毒化，继续使用既有数据",
-            rank.field()
-        );
+        lock.clear_poison();
+        note_poison_recovered(rank, "读写锁");
         p.into_inner()
     });
     Ranked {
@@ -292,16 +289,22 @@ fn read_ranked<T>(lock: &RwLock<T>, rank: LockRank) -> Ranked<RwLockReadGuard<'_
 fn write_ranked<T>(lock: &RwLock<T>, rank: LockRank) -> Ranked<RwLockWriteGuard<'_, T>> {
     let token = RankToken::acquire(rank);
     let guard = lock.write().unwrap_or_else(|p| {
-        tracing::error!(
-            "[stores] 写锁 {} 曾被 panic 毒化，继续使用既有数据",
-            rank.field()
-        );
+        lock.clear_poison();
+        note_poison_recovered(rank, "读写锁");
         p.into_inner()
     });
     Ranked {
         guard,
         _token: token,
     }
+}
+
+/// 从毒化里恢复的那一次（调用方已清掉标记，之后再取就是正常的锁）：前缀用锁名，带秩锁不只在存储层。
+fn note_poison_recovered(rank: LockRank, kind: &str) {
+    tracing::error!(
+        "[{}] {kind}曾被 panic 毒化：已清除毒化标记，继续使用既有数据",
+        rank.field()
+    );
 }
 
 #[cfg(test)]
@@ -334,6 +337,31 @@ mod tests {
         // 全放完之后从头再来
         let _ga = a.lock();
         let _gb = b.write();
+    }
+
+    /// TD-E-05：毒化之后第一次取锁就清掉标记，数据照用；之后再取是正常的锁，不再每次都记 error。
+    #[test]
+    fn poisoned_locks_recover_once_and_clear_the_flag() {
+        use std::sync::Arc;
+        let m = Arc::new(OrderedMutex::new(LockRank::Memo, 1_u32));
+        let rw = Arc::new(OrderedRwLock::new(LockRank::Archetypes, 1_u32));
+        let (m2, rw2) = (Arc::clone(&m), Arc::clone(&rw));
+        let joined = std::thread::spawn(move || {
+            let _w = rw2.write();
+            let _g = m2.lock();
+            panic!("持锁期间 panic");
+        })
+        .join();
+        assert!(joined.is_err());
+        assert!(
+            m.inner.is_poisoned() && rw.inner.is_poisoned(),
+            "夹具：两把锁都已毒化"
+        );
+        *m.lock() += 1;
+        assert_eq!(*rw.read(), 1);
+        assert!(!m.inner.is_poisoned(), "互斥锁恢复时清掉标记");
+        assert!(!rw.inner.is_poisoned(), "读写锁恢复时清掉标记");
+        assert_eq!(*m.lock(), 2, "数据照用");
     }
 
     /// 以下三条只在 debug 构建里成立（release 构建记账编译掉）。

@@ -15,7 +15,7 @@
 //! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
 //! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
 //! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
-//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 74 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
+//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 全部命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
 //! | `stateShards.ts` | [`state`] | 分片与广播 |
 //! | `settings*.ts` + `shared/settingsMeta.ts` | [`settings`] | schema / 迁移 / 密钥 / 合并写 |
 //! | `logFile.ts` | [`logging`] + [`diagnostics`] | 滚动日志 + 诊断包 |
@@ -125,7 +125,7 @@ pub mod integration_error;
 pub mod ipc;
 /// 毒行跳过（外审 C5）：同一行让解析器连续 panic 3 次即跳过，不再无限次整段重放。
 pub mod line_guard;
-/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 25 把锁 + `AppContext` 上五把（设置串行闸 / 广播锁 / 引擎槽 / `Ctx` / FrameHub，IR2-A-08）各有一个秩，反序取锁在 debug 构建里直接 panic。
+/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 的锁与 `AppContext` / 引擎宿主上的设置闸、广播锁、订阅表、`Ctx`、FrameHub（IR2-A-08）各有一个秩（逐一见 [`lock_order::LockRank`]），反序取锁在 debug 构建里直接 panic。
 pub mod lock_order;
 pub mod log_config;
 pub mod logging;

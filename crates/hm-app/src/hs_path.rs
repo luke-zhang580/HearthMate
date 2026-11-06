@@ -322,6 +322,7 @@ impl DriveMask {
     }
 
     /// 只放行给定盘符（单测用；大小写不敏感，非字母忽略）。
+    #[cfg(test)]
     #[must_use]
     pub fn from_letters(letters: &[char]) -> Self {
         DriveMask(

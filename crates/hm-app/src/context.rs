@@ -30,6 +30,7 @@ use crate::logging::LogHandle;
 use crate::policy::InteractiveRect;
 use crate::settings::SettingsStore;
 use crate::state::Broadcaster;
+use crate::supervise::lock_recover;
 
 /* ─────────────────────────────── 路径 ─────────────────────────────── */
 
@@ -376,7 +377,7 @@ impl ClipboardWatch {
 
 /* ───────────────────────────── 设置到达序 ───────────────────────────── */
 
-/// 可注入的墙钟（C1-09）。生产恒为系统时钟；测试经 [`AppContext::set_clock`] 钉到固定时刻。
+/// 可注入的墙钟（C1-09）。生产恒为系统时钟；测试经 `AppContext::set_clock` 钉到固定时刻。
 ///
 /// 全原子、锁外：编排层每拍都要问一次「现在」，不值得为它加锁。
 #[derive(Debug, Default)]
@@ -394,6 +395,7 @@ impl ClockCell {
         }
     }
 
+    #[cfg(test)]
     fn set(&self, clock: hm_data::clock::Clock) {
         match clock {
             hm_data::clock::Clock::System => self.pinned.store(false, Ordering::Release),
@@ -569,15 +571,10 @@ impl AppContext {
     }
 
     pub(crate) fn with_restore<R>(&self, f: impl FnOnce(&mut RestoreState) -> R) -> R {
-        f(&mut self
-            .restore
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()))
+        f(&mut lock_recover(&self.restore).0)
     }
     pub(crate) fn persist_fallback(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.persist_fallback
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_recover(&self.persist_fallback).0
     }
 
     /// 锁定态 Alt 临时交互是否生效中（D-12，WP-3A）。
@@ -613,13 +610,14 @@ impl AppContext {
         &self.engine
     }
 
-    /// 编排层的「现在」（epoch ms，C1-09：生产是系统时钟，测试可经 [`AppContext::set_clock`] 钉住）。
+    /// 编排层的「现在」（epoch ms，C1-09：生产是系统时钟，测试可经 `AppContext::set_clock` 钉住）。
     #[must_use]
     pub fn now_ms(&self) -> i64 {
         self.clock.now_ms()
     }
 
     /// 换时钟源（测试钉固定时刻；`Clock::System` 复原）。
+    #[cfg(test)]
     pub fn set_clock(&self, clock: hm_data::clock::Clock) {
         self.clock.set(clock);
     }
@@ -665,25 +663,17 @@ impl AppContext {
     /// 悬浮层几何缓存（AR-09）；没有悬浮层时 `None`。
     #[must_use]
     pub fn overlay_geom(&self) -> Option<crate::policy::OverlayGeom> {
-        *self
-            .overlay_geom
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        *lock_recover(&self.overlay_geom).0
     }
 
     /// 补建闸门（AR-10）。只在算结论时短暂持锁，建窗在锁外。
     pub fn recovery(&self) -> MutexGuard<'_, crate::policy::WindowRecovery> {
-        self.recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_recover(&self.recovery).0
     }
 
     /// 登记 / 注销一扇悬浮层或面板的原生句柄（UI-01）。`hwnd = None` 即注销。
     pub fn set_own_overlay_hwnd(&self, label: &str, hwnd: Option<isize>) {
-        let mut v = self
-            .own_overlay_hwnds
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut v = lock_recover(&self.own_overlay_hwnds).0;
         v.retain(|(l, _)| l != label);
         if let Some(h) = hwnd {
             v.push((label.to_string(), h));
@@ -693,9 +683,8 @@ impl AppContext {
     /// 已登记的悬浮层 / 面板句柄。
     #[must_use]
     pub fn own_overlay_hwnds(&self) -> Vec<isize> {
-        self.own_overlay_hwnds
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_recover(&self.own_overlay_hwnds)
+            .0
             .iter()
             .map(|(_, h)| *h)
             .collect()
@@ -703,11 +692,7 @@ impl AppContext {
 
     /// 改写几何缓存（建窗 / 设几何 / 显隐 / 窗口事件）。
     pub fn update_overlay_geom(&self, f: impl FnOnce(&mut Option<crate::policy::OverlayGeom>)) {
-        let mut g = self
-            .overlay_geom
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(&mut g);
+        f(&mut lock_recover(&self.overlay_geom).0);
     }
 
     #[must_use]
@@ -758,26 +743,18 @@ impl AppContext {
     /// 悬浮层穿透上报（`overlay-set-ignore`）的串行闸（AR-01）：矩形与穿透请求要按上报顺序生效，
     /// 不能与设置命令共用一把（后者可能跑几秒的副作用，悬浮层 hover 不该排在它后面）。
     pub fn overlay_serial(&self) -> MutexGuard<'_, ()> {
-        self.overlay_serial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_recover(&self.overlay_serial).0
     }
 
     /// 壳层状态的当前快照（C1-01；帧装配在 `Ctx` 锁外取）。
     #[must_use]
     pub fn shell_plane(&self) -> ShellPlane {
-        self.shell
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        lock_recover(&self.shell).0.clone()
     }
 
     /// 改写壳层状态；返回值是否真的变了（变了由调用方 `broadcast()`）。
     pub fn update_shell_plane(&self, f: impl FnOnce(&mut ShellPlane)) -> bool {
-        let mut guard = self
-            .shell
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock_recover(&self.shell).0;
         let before = guard.clone();
         f(&mut guard);
         *guard != before
@@ -877,10 +854,7 @@ impl AppContext {
         &self,
         send: impl FnOnce(bool) -> Result<(), E>,
     ) -> Option<Result<bool, E>> {
-        let _apply = self
-            .overlay_ignore_apply
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _apply = lock_recover(&self.overlay_ignore_apply).0;
         let next = self.with(|c| {
             (c.overlay_ignoring_applied != Some(c.overlay_ignoring)).then_some(c.overlay_ignoring)
         })?;
@@ -908,11 +882,7 @@ impl AppContext {
         &self,
         f: impl FnOnce(&mut crate::renderer_log_gate::RendererLogGate) -> T,
     ) -> T {
-        let mut gate = self
-            .renderer_log_gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(&mut gate)
+        f(&mut lock_recover(&self.renderer_log_gate).0)
     }
 }
 

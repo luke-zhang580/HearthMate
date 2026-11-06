@@ -318,22 +318,13 @@ impl DrainPersister {
     ///
     /// 线程已退出时把原份退回（`Err`），调用方改为同步投递。
     pub fn send(&self, drain: EngineDrain) -> Result<(), Box<EngineDrain>> {
-        self.tx
-            .send(DrainMsg::Deliver(Box::new(drain)))
-            .map_err(|e| match e.0 {
-                DrainMsg::Deliver(d) => d,
-                DrainMsg::Flush(_) | DrainMsg::Job(_) => Box::default(),
-            })
+        self.tx.send_drain(Box::new(drain))
     }
 
     /// 把一件杂务排进持久化线程（与投递同一条 FIFO；IR2-H-09：启动时的待写队列重投不在
     /// 事件循环主线程上逐条 fsync）。线程已退出时把原件退回（`Err`），调用方自己找地方跑。
     pub fn run_job(&self, job: PersistJob) -> Result<(), PersistJob> {
-        self.tx.send(DrainMsg::Job(job)).map_err(|e| match e.0 {
-            DrainMsg::Job(job) => job,
-            // 送进去的就是 Job，退回来的也只会是它
-            DrainMsg::Deliver(_) | DrainMsg::Flush(_) => Box::new(|| false),
-        })
+        self.tx.send_job(job)
     }
 
     /// 观测积压与背压；只读计数，不等待落盘或引擎线程。
@@ -342,8 +333,8 @@ impl DrainPersister {
         self.tx.stats()
     }
 
-    /// 等此刻之前入队的全部执行完（含 `after` 尝试）；仅表示屏障已到达。
-    /// 需要判定投递或后处理是否失败的生产调用方应读取 [`Self::flush_report`]。
+    /// 等此刻之前入队的全部执行完（含 `after` 尝试）；仅表示屏障已到达（测试用，生产读 [`Self::flush_report`]）。
+    #[cfg(test)]
     pub fn flush(&self, timeout: Duration) -> bool {
         self.flush_report(timeout).is_ok()
     }

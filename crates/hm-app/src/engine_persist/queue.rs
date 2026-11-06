@@ -6,7 +6,8 @@
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{DrainMsg, FlushError, FlushReport};
+use super::{DrainMsg, FlushError, FlushReport, PersistJob};
+use crate::engine::EngineDrain;
 
 // 两个 64 件消费批次的突发余量；再多的产出由专用生产线程等待，不转移到第二条积压队列。
 pub(super) const CAPACITY: usize = 128;
@@ -180,6 +181,22 @@ impl Sender {
             shared: Arc::clone(&self.shared),
             bytes,
             admitted: Instant::now(),
+        })
+    }
+
+    /// 入队一份投递；消费线程已退出时把这份原样退回。
+    pub(super) fn send_drain(&self, drain: Box<EngineDrain>) -> Result<(), Box<EngineDrain>> {
+        self.send(DrainMsg::Deliver(drain)).map_err(|e| match e.0 {
+            DrainMsg::Deliver(drain) => drain,
+            DrainMsg::Flush(_) | DrainMsg::Job(_) => unreachable!("退回的就是送进去的那份投递"),
+        })
+    }
+
+    /// 入队一件杂务；消费线程已退出时把这件原样退回。
+    pub(super) fn send_job(&self, job: PersistJob) -> Result<(), PersistJob> {
+        self.send(DrainMsg::Job(job)).map_err(|e| match e.0 {
+            DrainMsg::Job(job) => job,
+            DrainMsg::Deliver(_) | DrainMsg::Flush(_) => unreachable!("退回的就是送进去的那件杂务"),
         })
     }
 

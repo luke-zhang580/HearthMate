@@ -26,8 +26,6 @@
 //! [`broadcast`]：`claim_broadcast` 占槽，已有一拍在排队就直接返回（合并）；80 ms 后**先** `release_broadcast`
 //! 放槽，**再**进阻塞池做 [`flush_now`]（含 `after_flush`）→ `after_broadcast`。放槽在建帧之前，flush 期间的新变化
 //! 能占到下一拍，不会被吞。回归测试见本模块 `tests`。
-//!
-//! app.rs 暂留 `pub use`，调用点在 W3 / P3-2 改成 `crate::bus::…`。
 
 use std::sync::OnceLock;
 
