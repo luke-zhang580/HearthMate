@@ -18,8 +18,8 @@
  *        arenaRuns, aboutInfo, exportPath, settingsUiSchema, fail: {cmd: 'reject'|value},
  *        script: {cmd: [{ms, hold, fail, reply}, …]} }（script 见 invoke 前的「按调用排队的脚本」）
  * r13 w3-switch：同一份替身也驱动 WASM 主窗（hm-ui 的 bridge.rs 同一套命令名 / 具名参数；没有 core.Channel 时
- * 回落三个事件）。hm-ui 按契约类型严格解码回包，所以回包要合契约形状（如 coinPlay 只认 coin / play），
- * 战绩摘要另附宿主派生的 barRows / bgStats（见 summary()）。
+ * 回落三个事件）。hm-ui 按契约类型严格解码回包，所以回包要合契约形状（如 coinPlay 只认 coin / play）；
+ * 宿主恒给的字段这里也要给（hm-ui 不再替缺字段兜底），战绩摘要连同宿主附上的各项展示投影见 summary()。
  * 实现 hm-ui `bridge.rs` 用到的最小面（原 TS 渲染层 api.ts 已随 r15 删除）：
  *   window.__TAURI__.core.invoke / convertFileSrc、event.listen、webviewWindow.getCurrentWebviewWindow
  *   window.__TAURI_INTERNALS__.metadata.currentWebview.label
@@ -100,7 +100,7 @@
     getState: () => state,
   };
 
-  /* ───────── 战绩：分页 + 摘要（口径近似 Rust hm-data MatchStore） ───────── */
+  /* ───────── 战绩：分页 + 摘要（口径近似 Rust hm-data MatchStore；摘要同 `summary_reply`） ───────── */
   const monthKey = (ts) => {
     const d = new Date(ts);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -117,7 +117,8 @@
     const act = SC.matches || [];
     return includeArchived ? act.concat(SC.archived || []) : act.slice();
   }
-  function filterRecords(q = {}) {
+  /* `byResult = false`：除「结果」外的同一筛选（连胜用，同宿主 `MatchFilter::without_result`）。 */
+  function filterRecords(q = {}, byResult = true) {
     const recs = allRecords(!!q.includeArchived);
     const oppQ = (q.oppName || '').toLowerCase();
     const noteQ = (q.note || '').toLowerCase();
@@ -125,7 +126,7 @@
       .filter((m) => {
         if (q.gameType && m.gameType !== q.gameType) return false;
         if (q.myClass && m.myClass !== q.myClass) return false;
-        if (q.result && m.result !== q.result) return false;
+        if (byResult && q.result && m.result !== q.result) return false;
         if (q.formatType && m.formatType !== q.formatType) return false;
         if (q.month && monthKey(m.ts) !== q.month) return false;
         if (q.oppClass && m.oppClass !== q.oppClass) return false;
@@ -143,44 +144,69 @@
     b.total += 1;
     if (r.result === 'WON') b.w += 1;
     else if (r.result === 'LOST') b.l += 1;
-    else b.tied += 1;
+    else if (r.result === 'TIED') b.tied += 1;
   }
-  /* 战棋单人桶（口径同 hm-data MatchSummaryBg：名次 1..8 计 placeN / 前四 / 吃鸡 / 名次墙，英雄按 cardId 聚合）。
+  /* 战棋桶（口径同 hm-data `compute_summary` 的 MatchSummaryBg）：单人进 `bg`（名次墙 8 档）、Duo 进 `bgDuo`（4 档，另计
+     前二 top2）；越界名次只进 placeN / placeSum；英雄按基础英雄 id（去 `_SKIN_*`）聚合。
      IR-E2-08-r2：cascade-smoke 的 IR-E2-03 要量 #matches-bg-heroes 的表头，英雄表只在摘要有单人战棋局时出现。 */
-  const isBgSolo = (gt) =>
-    !!gt && gt.startsWith('GT_BATTLEGROUNDS') && !gt.includes('BATTLEGROUNDS_DUO');
-  function addBg(bg, r) {
-    const place = Number.isInteger(r.bgPlace) && r.bgPlace >= 1 && r.bgPlace <= 8 ? r.bgPlace : 0;
-    bg.games += 1;
-    const hero = r.bgHeroCardId
-      ? (bg.heroes[r.bgHeroCardId] ||= {
-          name: r.bgHeroName || r.bgHeroCardId,
-          games: 0,
-          placeN: 0,
-          placeSum: 0,
-          top4: 0,
-          top1: 0,
-        })
-      : null;
-    if (hero) hero.games += 1;
-    if (!place) return;
-    bg.places[place - 1] += 1;
-    for (const b of hero ? [bg, hero] : [bg]) {
-      b.placeN += 1;
-      b.placeSum += place;
-      if (place <= 4) b.top4 += 1;
-      if (place === 1) b.top1 += 1;
-    }
+  const isBg = (gt) => !!gt && gt.startsWith('GT_BATTLEGROUNDS');
+  const isBgDuo = (gt) => !!gt && gt.includes('BATTLEGROUNDS_DUO');
+  const heroBaseId = (id) => {
+    const at = id.indexOf('_SKIN_');
+    return at > 0 ? id.slice(0, at) : id;
+  };
+  const bgBucket = (slots, duo) => ({
+    games: 0,
+    placeN: 0,
+    placeSum: 0,
+    top4: 0,
+    top1: 0,
+    places: new Array(slots).fill(0),
+    heroes: {},
+    ...(duo ? { top2: 0 } : {}),
+  });
+  function addPlace(b, place, slots) {
+    b.placeN += 1;
+    b.placeSum += place;
+    if (place <= 4) b.top4 += 1;
+    if (place <= 2 && b.top2 !== undefined) b.top2 += 1;
+    if (place === 1) b.top1 += 1;
+    if (place >= 1 && place <= slots) b.places[place - 1] += 1;
   }
-  /* r13 w3-switch：WASM 主窗的战绩页只读宿主派生好的展示行（`MatchSummary.barRows` / `bgStats`，hm-data
-     `matches::panels` 的 match_bar_rows / match_bg_stats；TS 主窗不读这两个字段）。口径照抄宿主：胜率
+  function addBg(s, r) {
+    const duo = isBgDuo(r.gameType);
+    const b = duo ? (s.bgDuo ||= bgBucket(4, true)) : s.bg;
+    const place = Number.isInteger(r.bgPlace) ? r.bgPlace : null;
+    b.games += 1;
+    if (place !== null) addPlace(b, place, duo ? 4 : 8);
+    if (!r.bgHeroCardId) return;
+    const id = heroBaseId(r.bgHeroCardId);
+    const hero = (b.heroes[id] ||= {
+      name: r.bgHeroName || id,
+      games: 0,
+      placeN: 0,
+      placeSum: 0,
+      top4: 0,
+      top1: 0,
+      ...(duo ? { top2: 0 } : {}),
+    });
+    hero.games += 1;
+    if (place !== null) addPlace(hero, place, 0);
+  }
+  /* 以下照抄宿主的展示投影（hm-data `matches::view::attach_summary_views` 与 `matches::panels`）：胜率
      round(w / (w + l) × 100)（无胜负记 0）、色阶 ≥56 高 / ≥45 中 / 其余低、0 < 局数 < 200 记样本少；职业 / 对阵 /
-     先后手按局数降序（稳定排序），时长固定 short / mid / long 在前；战棋桶的场均 / 前四率 / 第一率与名次墙。
-     缺省字段写 undefined，经 clone（JSON）去掉，对应契约的 Option 缺省。 */
+     先后手按局数降序（稳定排序），时长固定 short / mid / long 在前；场均名次色档 ≤3.5 好 / ≥5 差 / 其余中。
+     缺省字段写 undefined，经 JSON 往返去掉，对应契约的 Option 缺省。 */
+  const SERIES_MAX_POINTS = 2000;
+  const RANK_LEGEND_MAX = 20000;
+  const RANK_LEGEND_BASE = RANK_LEGEND_MAX + 50 + 1;
+  const RANK_TIERS = ['bronze', 'silver', 'gold', 'platinum', 'diamond'];
+  const rateOf = (w, l) => (w + l > 0 ? Math.round((w / (w + l)) * 100) : 0);
+  const percentOf = (part, whole) => Math.round((part / whole) * 100);
   const wrTone = (rate) => (rate >= 56 ? 'wr-high' : rate >= 45 ? 'wr-mid' : 'wr-low');
+  const placeTone = (avg) => (avg <= 3.5 ? 'good' : avg >= 5 ? 'bad' : 'neutral');
   function barRow(key, b) {
-    const decided = b.w + b.l;
-    const rate = decided ? Math.round((b.w / decided) * 100) : 0;
+    const rate = rateOf(b.w, b.l);
     return {
       key,
       w: b.w,
@@ -210,33 +236,247 @@
       byDuration: known.concat(rest),
     };
   }
-  const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100) : undefined);
+  const pct = (part, whole) =>
+    whole > 0 && part !== undefined ? Math.round((part / whole) * 100) : undefined;
   const avgPlace = (sum, n) => (n > 0 ? sum / n : undefined);
-  function bgBucketStats(bg) {
-    const wall =
-      bg.places.length === 8 && bg.places.some((n) => n > 0)
-        ? bg.places.map((n) => Math.max(0, n))
-        : [];
-    const heroes = Object.entries(bg.heroes)
-      .sort((a, b) => b[1].games - a[1].games)
+  function placeWall(places, slots) {
+    const wall = places.length === slots ? places.map((n) => Math.max(0, n)) : [];
+    return wall.some((n) => n > 0) ? wall : [];
+  }
+  function bgBucketStats(b, duo) {
+    const heroes = Object.entries(b.heroes)
+      .sort((x, y) => y[1].games - x[1].games)
       .map(([cardId, h]) => ({
         cardId,
         name: h.name,
         games: h.games,
         avg: avgPlace(h.placeSum, h.placeN),
-        topRate: pct(h.top4, h.placeN),
+        topRate: pct(duo ? h.top2 : h.top4, h.placeN),
         top1Rate: pct(h.top1, h.placeN),
       }));
     return {
-      games: bg.games,
-      placeN: bg.placeN,
-      avg: avgPlace(bg.placeSum, bg.placeN),
-      topRate: pct(bg.top4, bg.placeN),
-      top1Rate: pct(bg.top1, bg.placeN),
-      wall,
+      games: b.games,
+      placeN: b.placeN,
+      avg: avgPlace(b.placeSum, b.placeN),
+      topRate: pct(duo ? b.top2 : b.top4, b.placeN),
+      top1Rate: pct(b.top1, b.placeN),
+      wall: placeWall(b.places, duo ? 4 : 8),
       heroes,
     };
   }
+  function bgStats(s) {
+    const out = {};
+    if (s.bg.games > 0) out.solo = bgBucketStats(s.bg, false);
+    if (s.bgDuo && s.bgDuo.games > 0) out.duo = bgBucketStats(s.bgDuo, true);
+    return out;
+  }
+  function bgHeadline(solo, duo) {
+    const b = solo.placeN > 0 ? solo : duo && duo.placeN > 0 ? duo : null;
+    if (!b) return undefined;
+    const avg = b.placeSum / b.placeN;
+    const isDuo = b !== solo;
+    return {
+      avg,
+      rate: percentOf(isDuo ? b.top2 || 0 : b.top4, b.placeN),
+      n: b.placeN,
+      duo: isDuo,
+      avgTone: placeTone(avg),
+    };
+  }
+  function shareCard(s) {
+    const solo = s.bg;
+    const duo = s.bgDuo;
+    const bgGames = solo.games + (duo ? duo.games : 0);
+    const bgOnly = s.total === 0 && bgGames > 0;
+    const head = bgHeadline(solo, duo);
+    const headDuo = !!head && head.duo;
+    let bgHeroes = [];
+    let bgPlaces = [];
+    if (bgOnly) {
+      const b = headDuo ? duo || solo : solo;
+      bgHeroes = Object.values(b.heroes)
+        .filter((h) => h.placeN > 0)
+        .sort((x, y) => y.games - x.games)
+        .slice(0, 5)
+        .map((h) => {
+          const rate = percentOf(headDuo ? h.top2 || 0 : h.top4, h.placeN);
+          return { name: h.name, games: h.games, avg: h.placeSum / h.placeN, rate, good: rate >= 50 };
+        });
+      bgPlaces = Array.from({ length: headDuo ? 4 : 8 }, (_, i) => Math.max(0, b.places[i] || 0));
+    }
+    const rate = rateOf(s.w, s.l);
+    return {
+      rate,
+      bgGames,
+      bgOnly,
+      bgHead: head,
+      classes: rowsByTotal(s.byClass).slice(0, 5),
+      months: Object.keys(s.months)
+        .sort()
+        .slice(-8)
+        .map((k) => barRow(k, s.months[k])),
+      bgHeroes,
+      bgPlaces,
+      bgWinCut: headDuo ? 2 : 4,
+      rateTone: wrTone(rate),
+      lowSample: s.total > 0 && s.w + s.l < 200,
+    };
+  }
+  function bgBestPlace(b) {
+    if (b.places.length) {
+      const at = b.places.findIndex((n) => n > 0);
+      return at >= 0 ? at + 1 : undefined;
+    }
+    return b.top1 > 0 ? 1 : undefined;
+  }
+  function bgOnlyMetrics(solo, duoBucket) {
+    const duo = solo.games <= 0;
+    const b = duo ? duoBucket : solo;
+    if (!b || b.games <= 0) return undefined;
+    const n = b.placeN;
+    const avg = n > 0 ? b.placeSum / n : undefined;
+    return {
+      duo,
+      games: b.games,
+      duoExtra: duo ? 0 : duoBucket ? duoBucket.games : 0,
+      placeN: n,
+      avg,
+      rate: n > 0 ? percentOf(duo ? b.top2 || 0 : b.top4, n) : undefined,
+      best: bgBestPlace(b),
+      avgTone: avg === undefined ? undefined : placeTone(avg),
+    };
+  }
+  function rankLabel(rank) {
+    if (rank.legend > 0) return { legend: rank.legend };
+    const level = rank.stars;
+    if (level === 10 && rank.starScale !== 50) return undefined;
+    if (!Number.isInteger(level) || level < 1 || level > 50) return undefined;
+    return { tier: RANK_TIERS[Math.floor((level - 1) / 10)], n: 10 - ((level - 1) % 10) };
+  }
+  function rankScore(rank) {
+    if (rank.legend > 0) return RANK_LEGEND_BASE - Math.min(rank.legend, RANK_LEGEND_MAX);
+    return rankLabel(rank) ? rank.stars : undefined;
+  }
+  /* 段位折线（宿主 `match_rank_series`）：只取天梯标准 / 狂野局与缺赛制的记录，只画最近一局所在赛制；它不足 2 点时
+     改画最近一局最晚、且点数够的那个赛制。 */
+  function rankSeries(recs) {
+    const all = recs
+      .filter(
+        (r) =>
+          r.rank &&
+          r.gameType === 'GT_RANKED' &&
+          (r.formatType == null || r.formatType === 'FT_STANDARD' || r.formatType === 'FT_WILD'),
+      )
+      .sort((a, b) => a.ts - b.ts)
+      .map((r) => ({ ts: r.ts, score: rankScore(r.rank), rank: r.rank, format: r.formatType || '' }))
+      .filter((p) => p.score !== undefined);
+    const latest = all.length ? all[all.length - 1].format : '';
+    const byFormat = new Map();
+    for (const p of all) {
+      if (!byFormat.has(p.format)) byFormat.set(p.format, []);
+      byFormat.get(p.format).push(p);
+    }
+    let format = latest;
+    if ((byFormat.get(latest) || []).length < 2) {
+      const candidates = [...byFormat]
+        .filter(([, list]) => list.length >= 2)
+        .map(([key, list]) => [key, list[list.length - 1].ts])
+        .sort((a, b) => b[1] - a[1]);
+      if (candidates.length) format = candidates[0][0];
+    }
+    const chosen = byFormat.get(format) || [];
+    const omitted = Math.max(0, chosen.length - SERIES_MAX_POINTS);
+    const shown = chosen.slice(omitted);
+    return {
+      format,
+      latestFormat: latest,
+      otherFormats: all.length - chosen.length,
+      omitted,
+      points: shown.map((p) => ({ ts: p.ts, score: p.score, label: rankLabel(p.rank) })),
+      last: shown.length ? rankLabel(shown[shown.length - 1].rank) : undefined,
+    };
+  }
+  function ratingCurve(points) {
+    points.sort((a, b) => a.ts - b.ts);
+    const omitted = Math.max(0, points.length - SERIES_MAX_POINTS);
+    const shown = points.slice(omitted);
+    const ratings = shown.map((p) => p.rating);
+    const stats = ratings.length
+      ? {
+          first: ratings[0],
+          last: ratings[ratings.length - 1],
+          delta: ratings[ratings.length - 1] - ratings[0],
+          min: Math.min(...ratings),
+          max: Math.max(...ratings),
+        }
+      : undefined;
+    return { omitted, points: shown, stats };
+  }
+  function bgRatingSeries(recs) {
+    const solo = [];
+    const duo = [];
+    for (const r of recs) {
+      if (!isBg(r.gameType) || !(r.bgRating > 0)) continue;
+      (isBgDuo(r.gameType) ? duo : solo).push({ ts: r.ts, rating: r.bgRating });
+    }
+    return { solo: ratingCurve(solo), duo: ratingCurve(duo) };
+  }
+  function trendTicks(maxN) {
+    const max = Math.max(1, maxN);
+    const mid = Math.round(max / 2);
+    const ticks = [{ frac: 0, value: max }];
+    if (mid > 0 && mid < max) ticks.push({ frac: 1 - mid / max, value: mid });
+    ticks.push({ frac: 1, value: 0 });
+    return ticks;
+  }
+  function monthTrend(months) {
+    const keys = Object.keys(months).sort();
+    if (!keys.length) return { max: 0, ticks: [], bars: [] };
+    const max = Math.max(1, ...keys.map((k) => months[k].total));
+    let lastYear = null;
+    const bars = keys.map((ym) => {
+      const b = months[ym];
+      const year = ym.slice(0, 4);
+      const yearMark = lastYear !== null && lastYear !== year;
+      lastYear = year;
+      return {
+        ym,
+        w: b.w,
+        l: b.l,
+        tied: b.tied,
+        total: b.total,
+        rate: rateOf(b.w, b.l),
+        heightPct: Math.max(6, percentOf(b.total, max)),
+        yearMark,
+      };
+    });
+    return { max, ticks: trendTicks(max), bars };
+  }
+  function withSelected(base, keep) {
+    const out = base.slice();
+    if (keep && !out.includes(keep)) {
+      out.push(keep);
+      out.sort();
+    }
+    return out;
+  }
+  const filterOptions = (f, q) => ({
+    gameTypes: withSelected(f.gameTypes, q.gameType),
+    myClasses: withSelected(f.myClasses, q.myClass),
+    formatTypes: withSelected(f.formatTypes, q.formatType),
+    months: withSelected(f.months, q.month),
+    oppClasses: withSelected(f.oppClasses, q.oppClass),
+  });
+  /* 连胜（宿主 `streak_of_newest_first`）：新 → 旧，首局是胜 / 负才有。 */
+  function streakOf(newest) {
+    const first = newest.length ? newest[0].result : undefined;
+    if (first !== 'WON' && first !== 'LOST') return undefined;
+    let count = 0;
+    while (count < newest.length && newest[count].result === first) count += 1;
+    return { result: first, count };
+  }
+  /* 摘要本体（hm-data `compute_summary`）+ 回包上的展示投影（`attach_summary_views`）。IR-H2-04：总胜负、月份、先后手、
+     时长、分职业 / 对阵职业与连胜只统计非战棋局，战棋只进 bg / bgDuo；facets 是统计范围的全集。 */
   function summary(q = {}) {
     const recs = filterRecords(q);
     const s = {
@@ -244,21 +484,10 @@
       byClass: {},
       vsClass: {},
       months: {},
-      byDeck: {},
       byCoin: {},
       byDuration: {},
-      byDeckList: {},
-      deckListKeys: {},
       facets: { gameTypes: [], myClasses: [], formatTypes: [], months: [], oppClasses: [] },
-      bg: {
-        games: 0,
-        placeN: 0,
-        placeSum: 0,
-        top4: 0,
-        top1: 0,
-        places: [0, 0, 0, 0, 0, 0, 0, 0],
-        heroes: {},
-      },
+      bg: bgBucket(8, false),
       scope: q.includeArchived ? 'all' : 'active',
     };
     const facet = (k, v) => {
@@ -267,31 +496,35 @@
     for (const r of allRecords(!!q.includeArchived)) {
       facet('gameTypes', r.gameType);
       facet('myClasses', r.myClass);
-      facet('formatTypes', r.formatType);
+      if (r.formatType !== 'FT_UNKNOWN') facet('formatTypes', r.formatType);
       facet('months', monthKey(r.ts));
       facet('oppClasses', r.oppClass);
     }
+    for (const k of Object.keys(s.facets)) s.facets[k].sort();
     for (const r of recs) {
+      s.firstTs = s.firstTs === undefined ? r.ts : Math.min(s.firstTs, r.ts);
+      s.lastTs = s.lastTs === undefined ? r.ts : Math.max(s.lastTs, r.ts);
+      if (isBg(r.gameType)) {
+        addBg(s, r);
+        continue;
+      }
       add(s, r);
       add((s.byClass[r.myClass || '_'] ||= bucket()), r);
       add((s.vsClass[r.oppClass || '_'] ||= bucket()), r);
-      if (r.deckCode) {
-        add((s.byDeck[r.deckCode] ||= bucket()), r);
-        s.deckListKeys[r.deckCode] = `list:${r.deckCode.slice(0, 12)}`;
-        add((s.byDeckList[s.deckListKeys[r.deckCode]] ||= bucket()), r);
-      }
       add((s.months[monthKey(r.ts)] ||= bucket()), r);
       if (r.coinPlay) add((s.byCoin[r.coinPlay] ||= bucket()), r);
       add((s.byDuration[durBucket(r.durationSec || 0)] ||= bucket()), r);
-      if (isBgSolo(r.gameType)) addBg(s.bg, r);
     }
-    for (const k of Object.keys(s.facets)) s.facets[k].sort();
-    if (recs.length) {
-      s.firstTs = recs[recs.length - 1].ts;
-      s.lastTs = recs[0].ts;
-    }
+    s.streak = streakOf(filterRecords(q, false).filter((r) => !isBg(r.gameType)));
+    const share = shareCard(s);
+    if (share.bgOnly) s.bgOnlyMetrics = bgOnlyMetrics(s.bg, s.bgDuo);
+    s.shareCard = share;
+    s.rankSeries = rankSeries(recs);
+    s.bgRatingSeries = bgRatingSeries(recs);
+    s.monthTrend = monthTrend(s.months);
+    s.filterOptions = filterOptions(s.facets, q);
     s.barRows = barRows(s);
-    s.bgStats = s.bg.games > 0 ? { solo: bgBucketStats(s.bg) } : {};
+    s.bgStats = bgStats(s);
     return s;
   }
   /* 审阅 A11：真实存储按来源键去重，记录键（recordKey）在一次分页结果里必然唯一；界面的展开 / 回放状态按键索引，
@@ -531,8 +764,8 @@
     focus_main: () => ({ ok: true }),
     overlay_hint_shown: () => ({ ok: true }),
     overlay_notify: () => ({ ok: true }),
-    // r15d d-twitch：Twitch Device Code 授权（契约 TwitchAuthReply）。clientIdConfigured 缺省 false，同出货包没配应用 ID
-    // （设置页不露「连接 Twitch」）；场景给 SC.twitchClientId = true 时按配了应用 ID 回（块露出）。不跑真流程：一律回 idle
+    // r15d d-twitch：Twitch Device Code 授权（契约 TwitchAuthReply，clientIdConfigured 必填）。场景没给 SC.twitchClientId 时回
+    // false，同出货包没配应用 ID（设置页不露「连接 Twitch」）；给 true 时按配了应用 ID 回（块露出）。不跑真流程：一律回 idle
     twitch_auth: () => ({
       ok: true,
       phase: 'idle',

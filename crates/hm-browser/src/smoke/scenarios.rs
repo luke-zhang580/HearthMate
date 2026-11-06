@@ -849,7 +849,10 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                 jobj! {
                     "logConfigChanged" => true,
                     "processDetectionError" => true,
-                    "hotkeyRegisterError" => "Control+Shift+Alt+F12",
+                    "hotkeyRegisterFailures" => J::Arr(vec![jobj! {
+                        "key" => "hotkeyToggleOverlay",
+                        "accel" => "Control+Shift+Alt+F12",
+                    }]),
                     "autoLaunchError" => "registry write denied",
                     "pendingMatchWrites" => jobj! { "retrying" => 2, "failed" => 1, "spillError" => "EACCES: permission denied" },
                     "storeIssues" => J::Arr(vec![

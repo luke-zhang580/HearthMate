@@ -24,11 +24,6 @@
     if (!window.__HM_RELEASE__(cmd, n)) throw Error('missing held export ' + cmd);
     await flush();
   };
-  // The legacy generic mock omits shareCard; supply the required host projection for this one-game fixture.
-  const summary = await window.__TAURI__.core.invoke('get_match_summary', { query: {} });
-  summary.shareCard = { rate: 100, rateTone: 'wr-high', lowSample: true, bgGames: 0, bgOnly: false,
-    classes: [], months: [], bgHeroes: [], bgPlaces: [], bgWinCut: 4 };
-  const summaryStart = queue('get_match_summary', Array.from({ length: 32 }, () => ({ reply: summary })));
   const replay = () => [...document.querySelectorAll('.match-detail-content button')].find(x => /导出回放|Export replay/i.test(x.textContent));
   const content = () => document.getElementById('content');
   const focus = () => ({ tag: document.activeElement.tagName, id: document.activeElement.id, text: document.activeElement.textContent.slice(0, 70) });
@@ -81,6 +76,5 @@
     check(`${label} late result leaves destination focus intact`, document.activeElement === active && !b.isConnected, focus());
   }
   check('all export completions avoid asynchronous runtime errors', errors.length === 0, errors);
-  check('all summaries used the required host share projection', calls('get_match_summary').length - summaryStart <= 32);
   return results;
 })()
