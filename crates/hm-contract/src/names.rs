@@ -8,8 +8,8 @@
 //! 每个 `as_str` 与该枚举的 `#[serde(rename…)]` 逐项一致，由本模块的用例锁住。
 
 use crate::types::{
-    AffectKind, CounterVis, OracleKind, SpecialCounterId, TrackedMechanic, ORACLE_KINDS,
-    SPECIAL_COUNTER_IDS,
+    AffectKind, CardsDbStatus, CounterVis, OracleKind, SpecialCounterId, TrackedMechanic,
+    ORACLE_KINDS, SPECIAL_COUNTER_IDS,
 };
 
 impl SpecialCounterId {
@@ -214,13 +214,26 @@ impl OracleKind {
     }
 }
 
+impl CardsDbStatus {
+    /// 序列化名：卡组页与卡组库的分析缓存按它拼卡库代次。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            CardsDbStatus::Idle => "idle",
+            CardsDbStatus::Downloading => "downloading",
+            CardsDbStatus::Ready => "ready",
+            CardsDbStatus::Error => "error",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde::Serialize;
 
     use crate::types::{
-        AffectKind, CounterVis, OracleKind, SpecialCounterId, ORACLE_KINDS, SPECIAL_COUNTER_IDS,
-        TRACKED_MECHANICS,
+        AffectKind, CardsDbStatus, CounterVis, OracleKind, SpecialCounterId, ORACLE_KINDS,
+        SPECIAL_COUNTER_IDS, TRACKED_MECHANICS,
     };
 
     /// `as_str` 恰好是 serde 名（设置 / 契约里写出的那个字面量）。
@@ -248,6 +261,14 @@ mod tests {
         }
         for k in ORACLE_KINDS {
             assert_serde_name(k, k.as_str());
+        }
+        for s in [
+            CardsDbStatus::Idle,
+            CardsDbStatus::Downloading,
+            CardsDbStatus::Ready,
+            CardsDbStatus::Error,
+        ] {
+            assert_serde_name(s, s.as_str());
         }
     }
 
