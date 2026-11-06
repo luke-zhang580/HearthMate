@@ -152,8 +152,6 @@ fn main_hs(v: &Value) -> Result<MainHs, Error> {
         hotkey_register_failures: f
             .opt_with("hotkeyRegisterFailures", |v| seq_with(v, hotkey_failure))?,
         lost_matches: f.opt_with("lostMatches", lost_matches)?,
-        obs_secret_issue: f.opt("obsSecretIssue")?,
-        twitch_secret_issue: f.opt("twitchSecretIssue")?,
     };
     Ok(out)
 }

@@ -1,7 +1,7 @@
 //! 小型纯文本工具函数（WP-2C W2 / P2-1）。
 //!
-//! - `has_windows_drive_prefix`、`decode_file_url`：自 hm-app `skin_presets.rs` 下沉（皮肤预设与 IPC 校验的
-//!   `file://` 形状关共用）；
+//! - `decode_file_url` 及其私有判据 `has_windows_drive_prefix`：自 hm-app `skin_presets.rs` 下沉（皮肤预设与
+//!   IPC 校验的 `file://` 形状关共用）；
 //! - `url_userinfo_at` 及其两个私有判据：自 hm-app `logging.rs` 下沉（写入剥离、诊断包打码、日志脱敏
 //!   三道共用）；
 //! - HTTP 覆盖页 token 的纯判据 `TOKEN_HEX_LEN`、`token_is_well_formed`、
@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 /// `C:/…` 形式的盘符前缀。
 #[must_use]
-pub fn has_windows_drive_prefix(s: &str) -> bool {
+fn has_windows_drive_prefix(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
 }
