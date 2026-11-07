@@ -913,10 +913,11 @@ fn player_effects() {
             ("unique", ""),
         ],
     );
-    eq!(rows.len() => 156);
-    // Inventory lock (HDT list, sorted rows + LF). The lifecycle takes mode / target from this
-    // data, so two rows are pinned to card text: Loatheb (enemy), King Tide (both players).
-    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "f80056d08661c6023b69a8ba4ffdab1a0a64e560a27fd8d91593f31eb996a29c");
+    eq!(rows.len() => 158);
+    // Inventory lock (HDT EffectSystem list plus the Aviana / Tyrande counters, sorted rows + LF).
+    // The lifecycle takes mode / target from this data, so two rows are pinned to card text:
+    // Loatheb (enemy), King Tide (both players).
+    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "9500a9360799ce2fcab79f14a3606bfa6241c78fe564bc4cf63695c95e1f4fd5");
     for (id, want) in rows![("FP1_030e", "temporary enemy"); ("VAC_524e", "temporary both")] {
         eq!(format!("{} {}", field(&rules[id], "mode", ""), field(&rules[id], "target", "")) => want, "{id}");
     }
@@ -979,6 +980,51 @@ fn player_effects() {
             t.cs.my_player_id = 0;
             assert!(t.effects_vm().is_none(), "unknown local player: {id}");
         }
+    }
+}
+
+/// `card-support-questions.md` Q17: Aviana / Tyrande counters live in the effects panel. The row's keywords
+/// carry 「进度 x/3」 (Aviana counts remaining turns down, Tyrande counts spells cast); two live copies of
+/// the same enchantment on one side give only the stack count.
+#[test]
+fn countdown_effects_show_progress() {
+    let mut t = prod();
+    let progress = |t: &Tracker, side, display: &str| {
+        let e = one_effect(t, side);
+        eq!(e.card_id.as_str() => display);
+        e.keywords.as_ref().and_then(|keywords| {
+            keywords
+                .iter()
+                .find(|v| v.key.as_deref() == Some("overlay.questProgress"))
+                .map(|v| {
+                    let v = v.vars.as_ref().unwrap();
+                    format!(
+                        "{}/{}",
+                        v["x"].raw.as_ref().unwrap(),
+                        v["y"].raw.as_ref().unwrap()
+                    )
+                })
+        })
+    };
+    for side in [1, 2] {
+        t = ready(t);
+        let mut p = effect_parser();
+        run!(p,t,1; = "+101 EDR_895t\n:t=ENCHANTMENT\n:p={side}\n:TAG_SCRIPT_DATA_NUM_1=3\n:z=PLAY\n@1 TURN=3");
+        eq!(progress(&t,side,"EDR_895").as_deref() => Some("0/3"));
+        for (n, want) in [(2, "1/3"), (1, "2/3")] {
+            run!(p,t,1; = "@101 TAG_SCRIPT_DATA_NUM_1={n}");
+            eq!(progress(&t,side,"EDR_895").as_deref() => Some(want));
+        }
+        run!(p,t,1; "@101 z=GRAVEYARD");
+        assert!(t.effects_vm().is_none());
+        // Tyrande's enchantment enters without the tag: definitions do not print zero.
+        run!(p,t,1; = "+102 EDR_464e2\n:t=ENCHANTMENT\n:p={side}\n:z=PLAY\n@1 TURN=3");
+        eq!(progress(&t,side,"EDR_464").as_deref() => Some("0/3"));
+        run!(p,t,1; "@102 TAG_SCRIPT_DATA_NUM_1=1");
+        eq!(progress(&t,side,"EDR_464").as_deref() => Some("1/3"));
+        run!(p,t,1; = "+103 EDR_464e2\n:t=ENCHANTMENT\n:p={side}\n:z=PLAY\n@1 TURN=3");
+        eq!(progress(&t,side,"EDR_464") => None);
+        eq!(one_effect(&t, side).stacks => Some(2));
     }
 }
 

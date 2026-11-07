@@ -236,6 +236,27 @@ pub struct PlayerEffectRule {
     pub mode: PlayerEffectMode,
     #[serde(default)]
     pub target: PlayerEffectTarget,
+    /// 倒计时 / 计次类效果的进度（`card-support-questions.md` Q17：艾维娜、泰兰德的计数器走持续效果面板）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<EffectProgressRule>,
+}
+
+/// 附魔实体上记进度的数值标签；`countdown` 为 `true` 时值在倒数，进度 = 总数 − 值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EffectProgressRule {
+    pub tag: ScriptDataTag,
+    pub total: i64,
+    #[serde(default)]
+    pub countdown: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScriptDataTag {
+    #[serde(rename = "TAG_SCRIPT_DATA_NUM_1")]
+    Num1,
+    #[serde(rename = "TAG_SCRIPT_DATA_NUM_2")]
+    Num2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -366,7 +387,7 @@ impl DeckAffectTables {
             // （永久、条件、临时与学派份数，见 [`PlayerEffectMode`]）。
             rule_table(
                 "PERMANENT_PLAYER_EFFECTS",
-                "HearthSim/Hearthstone-Deck-Tracker 2698623 EffectSystem (156 effects), HearthDb 47b0fa0 IDs + CardDefs 256589; BE_337e2 charges verified in local 2026-11-01 Power.log",
+                "HearthSim/Hearthstone-Deck-Tracker 2698623 EffectSystem (156 effects), HearthDb 47b0fa0 IDs + CardDefs 256589; BE_337e2 charges verified in local 2026-11-01 Power.log; HDT counters AvianaElunesChosenTurnCounter / TyrandeSpellsPlayedCounter (EDR_895t / EDR_464e2 progress) verified in local 2026-11-01 / 2026-11-05 Power.log",
                 "2026-11-05",
                 self.player_effects.keys().cloned(),
                 Some(RuleExpect::types(&["ENCHANTMENT"])),

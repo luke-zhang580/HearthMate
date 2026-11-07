@@ -299,6 +299,12 @@
       "mode": "temporary",
       "target": "both"
     },
+    "EDR_464e2": {
+      "cardId": "EDR_464",
+      "unique": false,
+      "mode": "conditional",
+      "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1", "total": 3 }
+    },
     "EDR_482e": {
       "cardId": "EDR_482",
       "unique": false,
@@ -318,6 +324,12 @@
       "cardId": "EDR_847",
       "unique": false,
       "mode": "conditional"
+    },
+    "EDR_895t": {
+      "cardId": "EDR_895",
+      "unique": false,
+      "mode": "temporary",
+      "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1", "total": 3, "countdown": true }
     },
     "ETC_106e": {
       "cardId": "ETC_106",

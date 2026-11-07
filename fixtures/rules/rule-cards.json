@@ -11559,6 +11559,15 @@
       "text": "Battlecry: & The next 3 spells you play cast twice."
     },
     {
+      "id": "EDR_464e2",
+      "name": "Pull of the Moon",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "PRIEST",
+      "set": "EMERALD_DREAM",
+      "text": "Your next 3 spells cast twice."
+    },
+    {
       "id": "EDR_465",
       "name": "Ysondre",
       "type": "MINION",
@@ -12365,6 +12374,29 @@
       "set": "EMERALD_DREAM",
       "collectible": true,
       "text": "Deathrattle: Resurrect a different friendly Deathrattle minion that costs (5) or more. Summon a copy of it."
+    },
+    {
+      "id": "EDR_895",
+      "name": "Aviana, Elune's Chosen",
+      "type": "MINION",
+      "cost": 9,
+      "cardClass": "PRIEST",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Battlecry: Start a three turn lunar cycle. When the Full Moon rises, your cards cost (1) this game."
+    },
+    {
+      "id": "EDR_895t",
+      "name": "Moon Cycle",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "PRIEST",
+      "set": "EMERALD_DREAM",
+      "text": "In 3 turns, your cards cost (1)."
     },
     {
       "id": "EDR_942",

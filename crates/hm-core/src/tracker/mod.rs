@@ -1782,6 +1782,14 @@ impl Tracker {
             if player_effect.is_some_and(|rule| rule.mode == PlayerEffectMode::SpellSchools) {
                 vm.keywords = self.spell_school_charges(e.controller, display_id);
             }
+            // Countdown-style rows show their progress in `keywords` as well.
+            if let Some(progress) = player_effect.and_then(|rule| rule.progress) {
+                if let Some(text) =
+                    self.effect_progress(e.entity_id, e.controller, &e.card_id, progress)
+                {
+                    vm.keywords = Some(vec![text]);
+                }
+            }
             // A quest's progress means nothing until its goal has been read.
             if e.kind == crate::types::EffectKind::Quest {
                 if let (Some(progress), Some(total)) = (e.progress, e.total.filter(|t| *t > 0)) {
@@ -1849,6 +1857,51 @@ impl Tracker {
         };
         (x.dbf_id != 0 && x.dbf_id == y.dbf_id)
             || (!x.name.is_empty() && x.name == y.name && x.card_type == y.card_type)
+    }
+
+    /// Progress of a countdown-style player effect (`card-support-questions.md` Q17; HDT
+    /// `AvianaElunesChosenTurnCounter` / `TyrandeSpellsPlayedCounter`). With more than one live copy
+    /// of the enchantment on that side HDT stops counting too, so none is given. A live enchantment
+    /// without the tag reads 0: definitions do not print zero values.
+    fn effect_progress(
+        &self,
+        entity_id: i64,
+        controller: i64,
+        card_id: &str,
+        rule: crate::rules::deck_affect::EffectProgressRule,
+    ) -> Option<crate::types::UiText> {
+        use crate::rules::deck_affect::ScriptDataTag;
+        use crate::types::UiText;
+        if rule.total <= 0 {
+            return None;
+        }
+        let live = self
+            .cs
+            .effects
+            .values()
+            .filter(|other| other.controller == controller && other.card_id == card_id)
+            .count();
+        if live != 1 {
+            return None;
+        }
+        let values = match rule.tag {
+            ScriptDataTag::Num1 => &self.cs.script_data_num1,
+            ScriptDataTag::Num2 => &self.cs.script_data_num2,
+        };
+        let value = values.get(&entity_id).copied().unwrap_or(0);
+        let done = if rule.countdown {
+            rule.total - value
+        } else {
+            value
+        }
+        .clamp(0, rule.total);
+        Some(UiText::with_vars(
+            "overlay.questProgress",
+            [
+                ("x", UiText::raw(done.to_string())),
+                ("y", UiText::raw(rule.total.to_string())),
+            ],
+        ))
     }
 
     /// Live enchantments are the charge ledger, including duplicate copies.
