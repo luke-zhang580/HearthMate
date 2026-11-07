@@ -170,20 +170,6 @@ fn count_played_combo(played: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Op
     Some(n)
 }
 
-/// 本侧本局成功对角色施放的法术数（`card-support-questions.md` Q17，HDT `SpellsPlayedInCharactersCounter`）：PLAY 封口时的目标是角色
-/// （随从或英雄，不分敌我）；被反制的、还没封口的、目标未知的不算，与其他施放计数一样只数确定成功的。
-fn spells_cast_on_characters(
-    timeline: &super::model::PlayTimeline,
-    side: crate::types::MatchSide,
-) -> i64 {
-    timeline
-        .records(true)
-        .filter(|(play, target)| {
-            play.side == side && matches!(target, Some(crate::events::PlayTarget::Character { .. }))
-        })
-        .count() as i64
-}
-
 /// TS `countPlayedSpellSchool`。
 fn count_played_spell_school(
     played: &IndexMap<String, i64>,
@@ -827,14 +813,16 @@ impl Tracker {
             opp_golakka: non_zero(self.latest_of_side(&cs.golakka_buff, false)),
             my_kiljaeden: non_zero(self.latest_of_side(&cs.kiljaeden_buff, true)),
             opp_kiljaeden: non_zero(self.latest_of_side(&cs.kiljaeden_buff, false)),
-            my_target_spells: non_zero(spells_cast_on_characters(
-                &cs.play_timeline,
-                crate::types::MatchSide::Me,
-            )),
-            opp_target_spells: non_zero(spells_cast_on_characters(
-                &cs.play_timeline,
-                crate::types::MatchSide::Opp,
-            )),
+            // 对角色施法（`card-support-questions.md` Q17，HDT `SpellsPlayedInCharactersCounter`）：整局确定成功的次数，
+            // 历史有缺口就不出（复审 H-39）
+            my_target_spells: cs
+                .play_timeline
+                .character_casts(crate::types::MatchSide::Me)
+                .and_then(non_zero),
+            opp_target_spells: cs
+                .play_timeline
+                .character_casts(crate::types::MatchSide::Opp)
+                .and_then(non_zero),
             ..CountersVM::default()
         }
     }
@@ -1339,8 +1327,8 @@ mod tests {
     use super::{
         blood_runes_played, ceaseless_events, count_played_combo, count_played_other_class,
         count_played_spells_costing_at_least, counters_all_zero, cthun_pieces_count,
-        elemental_streak_display, open_minion_types, roll_turn_counters, spells_cast_on_characters,
-        sum_counts, unique_minion_races,
+        elemental_streak_display, open_minion_types, roll_turn_counters, sum_counts,
+        unique_minion_races,
     };
     use crate::tracker::session::ConstructedSession;
     use crate::tracker::Side;
@@ -1529,8 +1517,53 @@ mod tests {
         cast(MatchSide::Me, enemy_minion, Some(true));
         cast(MatchSide::Me, enemy_minion, None);
         cast(MatchSide::Opp, own_hero, Some(false));
-        assert_eq!(spells_cast_on_characters(&timeline, MatchSide::Me), 2);
-        assert_eq!(spells_cast_on_characters(&timeline, MatchSide::Opp), 1);
+        assert_eq!(timeline.character_casts(MatchSide::Me), Some(2));
+        assert_eq!(timeline.character_casts(MatchSide::Opp), Some(1));
+    }
+
+    /// 复审 H-39：整局次数不受施放缓冲上限淘汰；重连等缺口之后不出数；有再也封不了口的施放时那一侧不出数。
+    #[test]
+    fn spells_on_characters_survive_eviction_and_hide_after_gaps() {
+        use crate::events::{PlayTarget, PlayTargetObservation};
+        use crate::types::{MatchSide, MatchTimelinePlay};
+        let minion = PlayTarget::Character {
+            controller: 2,
+            minion: true,
+        };
+        let play = |side: MatchSide, turn: i64| MatchTimelinePlay {
+            turn,
+            side,
+            card_id: "S".into(),
+            name: "S".into(),
+        };
+        let sealed = || {
+            let observation = PlayTargetObservation::pending(minion);
+            observation.seal(false);
+            observation
+        };
+        let mut timeline = crate::tracker::model::PlayTimeline::default();
+        for turn in 1..=5 {
+            timeline.record(play(MatchSide::Me, turn), true, sealed(), 2);
+        }
+        assert_eq!(
+            timeline.character_casts(MatchSide::Me),
+            Some(5),
+            "缓冲只留 2 条"
+        );
+
+        let abandoned = PlayTargetObservation::pending(minion);
+        abandoned.abandon();
+        timeline.record(play(MatchSide::Opp, 6), true, abandoned, 400);
+        assert_eq!(timeline.character_casts(MatchSide::Opp), None);
+        assert_eq!(timeline.character_casts(MatchSide::Me), Some(5));
+
+        timeline.mark_history_gap();
+        timeline.record(play(MatchSide::Me, 7), true, sealed(), 400);
+        assert_eq!(
+            timeline.character_casts(MatchSide::Me),
+            None,
+            "重连前的两次加重连后的一次，不能只显示 1"
+        );
     }
 
     #[test]

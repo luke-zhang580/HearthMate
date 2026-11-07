@@ -52,13 +52,13 @@ impl Tracker {
     fn once_per_game_evidence(&self, certain: OnceCertain, side: MatchSide) -> bool {
         match certain {
             OnceCertain::OnTrigger => true,
-            OnceCertain::OnCondition(OnceCondition::OtherDragonsPlayed(n)) => {
-                let played = match side {
-                    MatchSide::Me => self.cs.my_dragons_played,
-                    MatchSide::Opp => self.cs.opp_dragons_played,
+            OnceCertain::OnCondition(OnceCondition::OtherDragonsSummoned(n)) => {
+                let summoned = match side {
+                    MatchSide::Me => self.cs.my_dragons_summoned,
+                    MatchSide::Opp => self.cs.opp_dragons_summoned,
                 };
-                // `played` 已含这张本身
-                !self.cs.play_timeline.has_gap() && played > n
+                // 首次进场（打出或召唤）都算，被反制的没进场不算；离手时这张自己的入场还没计入
+                !self.cs.play_timeline.has_gap() && summoned >= n
             }
         }
     }

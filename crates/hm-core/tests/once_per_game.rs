@@ -97,19 +97,19 @@ fn same_name_family_shares_one_use_per_side() {
     assert!(!t.once_per_game_used(Me, "GIFT_01"));
 }
 
-/// 扎里米：打出前已打出 8 条其他龙才算用掉，7 条不算。
+/// 扎里米：本局已召唤过 8 条其他龙才算用掉，7 条不算；卡文是“召唤”，被拉上场的龙也算（复审 H-34）。
 #[test]
 fn zarimi_needs_eight_other_dragons() {
-    for (others, used) in [(7, false), (8, true)] {
+    for (others, played, used) in [(7, true, false), (8, true, true), (8, false, true)] {
         let mut t = tracker();
         for i in 0..others {
-            feed(&mut t, vec![from_hand(100 + i, "D1", 1, true)]);
+            feed(&mut t, vec![from_hand(100 + i, "D1", 1, played)]);
         }
         feed(&mut t, vec![from_hand(90, "TOY_385", 1, true)]);
         assert_eq!(
             t.once_per_game_used(Me, "TOY_385"),
             used,
-            "其他龙 {others} 条"
+            "其他龙 {others} 条，打出 {played}"
         );
     }
 }

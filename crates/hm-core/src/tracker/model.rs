@@ -45,6 +45,23 @@ pub struct PlayTimeline {
     played_floor: usize,
     cast_floor: usize,
     gap: HistoryGap,
+    /// 整局每次施放的一方与目标，不受缓冲上限淘汰（[`PlayTimeline::character_casts`]）。
+    cast_targets: Vec<CastTarget>,
+}
+
+#[derive(Debug)]
+struct CastTarget {
+    side: crate::types::MatchSide,
+    target: crate::events::PlayTargetObservation,
+}
+
+impl Clone for CastTarget {
+    fn clone(&self) -> Self {
+        Self {
+            side: self.side,
+            target: self.target.detached(),
+        }
+    }
 }
 
 /// 本局打出 / 施放历史的缺口（重连期间没有记录）。
@@ -93,6 +110,10 @@ impl PlayTimeline {
                 self.casts_dropped_turn = self.casts_dropped_turn.max(Some(dropped.play.turn));
                 self.cast_floor = self.cast_floor.saturating_sub(1);
             }
+            self.cast_targets.push(CastTarget {
+                side: play.side,
+                target: target.clone(),
+            });
             self.casts.push(RecordedCast {
                 play: play.clone(),
                 target,
@@ -155,6 +176,26 @@ impl PlayTimeline {
             .max(gap)
             .is_none_or(|floor| turn > floor)
             && !(casts && self.abandoned_cast(Some(turn)))
+    }
+
+    /// 这一方本局确定成功、目标是角色（不分敌我）的施放次数；还没封口的不算。历史有缺口（重连、施放结果丢失），
+    /// 或这一方有再也封不了口的施放时，整局次数无从得知，返回 `None`。
+    pub(super) fn character_casts(&self, side: crate::types::MatchSide) -> Option<i64> {
+        if self.gap != HistoryGap::None {
+            return None;
+        }
+        let mut n: i64 = 0;
+        for cast in self.cast_targets.iter().filter(|c| c.side == side) {
+            match cast.target.resolution() {
+                PlayResolution::Sealed {
+                    countered: false,
+                    target: crate::events::PlayTarget::Character { .. },
+                } => n = n.saturating_add(1),
+                PlayResolution::Abandoned => return None,
+                PlayResolution::Sealed { .. } | PlayResolution::Pending => {}
+            }
+        }
+        Some(n)
     }
 
     /// 本局历史有缺口：缺口期间的打出 / 施放不在任何聚合计数里。

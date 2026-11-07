@@ -29,8 +29,8 @@ pub enum OnceTrigger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OnceCondition {
-    /// 打出前已使用过的其他龙不少于 n 张。
-    OtherDragonsPlayed(i64),
+    /// 本局召唤过的其他龙不少于 n 条（打出与召唤都算，复审 H-34）。
+    OtherDragonsSummoned(i64),
 }
 
 /// 什么证据算“确定用掉”。效果为空也算用掉（用户 2026-11-06 第四轮）。
@@ -70,7 +70,7 @@ impl RawRule {
     fn resolve(self) -> Option<OncePerGameRule> {
         let certain = match (self.certain, self.condition) {
             (RawCertain::OnTrigger, None) => OnceCertain::OnTrigger,
-            (RawCertain::OnCondition, Some(cond @ OnceCondition::OtherDragonsPlayed(n)))
+            (RawCertain::OnCondition, Some(cond @ OnceCondition::OtherDragonsSummoned(n)))
                 if n > 0 =>
             {
                 OnceCertain::OnCondition(cond)
@@ -168,7 +168,7 @@ mod tests {
             r#"{
                 "GIFT_01": {"trigger":"battlecry","certain":"onTrigger"},
                 "ETC_113t": {"trigger":"cast","certain":"onTrigger"},
-                "TOY_385": {"trigger":"battlecry","certain":"onCondition","condition":{"otherDragonsPlayed":8}}
+                "TOY_385": {"trigger":"battlecry","certain":"onCondition","condition":{"otherDragonsSummoned":8}}
             }"#,
         );
         assert_eq!(issues, 0);
@@ -183,9 +183,9 @@ mod tests {
         );
         assert_eq!(
             t.once_per_game_of("TOY_385").map(|r| r.certain),
-            Some(OnceCertain::OnCondition(OnceCondition::OtherDragonsPlayed(
-                8
-            )))
+            Some(OnceCertain::OnCondition(
+                OnceCondition::OtherDragonsSummoned(8)
+            ))
         );
         assert_eq!(t.once_per_game_of("EX1_001"), None);
     }
@@ -195,10 +195,10 @@ mod tests {
         let (t, issues) = load(
             r#"{
                 "A": {"trigger":"battlecry","certain":"onCondition"},
-                "B": {"trigger":"battlecry","certain":"onTrigger","condition":{"otherDragonsPlayed":8}},
+                "B": {"trigger":"battlecry","certain":"onTrigger","condition":{"otherDragonsSummoned":8}},
                 "C": {"trigger":"deathrattle","certain":"onTrigger"},
                 "D": {"trigger":"cast","certain":"onTrigger","scope":"entity"},
-                "E": {"trigger":"battlecry","certain":"onCondition","condition":{"otherDragonsPlayed":0}}
+                "E": {"trigger":"battlecry","certain":"onCondition","condition":{"otherDragonsSummoned":0}}
             }"#,
         );
         assert!(t.rules().is_empty());

@@ -10,7 +10,7 @@
     "ETC_113t": { "trigger": "cast", "certain": "onTrigger" },
     "GIFT_01": { "trigger": "battlecry", "certain": "onTrigger" },
     "RLK_803": { "trigger": "battlecry", "certain": "onTrigger" },
-    "TOY_385": { "trigger": "battlecry", "certain": "onCondition", "condition": { "otherDragonsPlayed": 8 } },
+    "TOY_385": { "trigger": "battlecry", "certain": "onCondition", "condition": { "otherDragonsSummoned": 8 } },
     "UNG_028t": { "trigger": "cast", "certain": "onTrigger" }
   }
 }

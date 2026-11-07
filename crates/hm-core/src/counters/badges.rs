@@ -217,12 +217,22 @@ fn side_badges(
     }
 }
 
-/// 只数「成功施放」的计数（反制与结果未知的都不计）。
+/// 只数「成功施放」的计数（反制与结果未知的都不计）：tracker 里经 `cast_count` 或施放目标算的都在这里
+/// （复审 H-40 补了虚空之魂、大法术、巨像、对角色施法）。
 fn reads_spell_results(id: SpecialCounterId) -> bool {
     use SpecialCounterId as C;
     matches!(
         id,
-        C::Schools | C::Spells | C::Secrets | C::Holy | C::SpellsPlayed | C::SpellMana
+        C::Schools
+            | C::Spells
+            | C::Secrets
+            | C::Holy
+            | C::SpellsPlayed
+            | C::SpellMana
+            | C::VoidSoul
+            | C::BigSpells
+            | C::Colossus
+            | C::TargetSpells
     )
 }
 
@@ -1213,10 +1223,20 @@ mod tests {
             C::Holy,
             C::SpellsPlayed,
             C::SpellMana,
+            C::VoidSoul,
+            C::BigSpells,
+            C::Colossus,
+            C::TargetSpells,
         ];
         for (lost, hidden, kept) in [((true, false), MINE, OPP), ((false, true), OPP, MINE)] {
             let mut fx = Fx::new().all_always();
             fx.spell_results_lost = lost;
+            // 这四个缺省为空（没有数据连 Always 也不出），给两侧都填上才看得出隐藏的是哪一侧
+            let c = &mut fx.counters;
+            (c.my_void_soul, c.opp_void_soul) = (Some(2), Some(2));
+            (c.my_big_spells, c.opp_big_spells) = (Some(2), Some(2));
+            (c.my_colossus, c.opp_colossus) = (Some(2), Some(2));
+            (c.my_target_spells, c.opp_target_spells) = (Some(2), Some(2));
             let badges = fx.badges();
             for id in cast {
                 assert!(find(&badges, id, hidden).is_none(), "{id:?} {hidden:?}");
