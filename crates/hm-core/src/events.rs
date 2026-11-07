@@ -16,7 +16,7 @@
 //!
 //! 事件流本身由 [`crate::log::power`] 产出；本模块只定义形状。
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -466,6 +466,11 @@ impl PlayTargetObservation {
         Self(Arc::new(Mutex::new(state)))
     }
 
+    /// 持锁期间只有 `Copy` 值的匹配与赋值，不会半途 panic：锁即使中毒，里面也是完整的状态。
+    fn state(&self) -> MutexGuard<'_, PlayState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn completed(countered: bool) -> Self {
         Self::with(PlayState::Sealed {
             target: PlayTarget::Unknown,
@@ -478,39 +483,34 @@ impl PlayTargetObservation {
     }
 
     pub(crate) fn set(&self, target: PlayTarget) {
-        if let Ok(mut state) = self.0.lock() {
-            if let PlayState::Open(open) = &mut *state {
-                *open = target;
-            }
+        if let PlayState::Open(open) = &mut *self.state() {
+            *open = target;
         }
     }
 
     pub(crate) fn seal(&self, countered: bool) {
-        if let Ok(mut state) = self.0.lock() {
-            if let PlayState::Open(target) = *state {
-                *state = PlayState::Sealed { target, countered };
-            }
+        let mut state = self.state();
+        if let PlayState::Open(target) = *state {
+            *state = PlayState::Sealed { target, countered };
         }
     }
 
     pub(crate) fn abandon(&self) {
-        if let Ok(mut state) = self.0.lock() {
-            if matches!(*state, PlayState::Open(_)) {
-                *state = PlayState::Abandoned;
-            }
+        let mut state = self.state();
+        if matches!(*state, PlayState::Open(_)) {
+            *state = PlayState::Abandoned;
         }
     }
 
     pub(crate) fn resolution(&self) -> PlayResolution {
-        match self.0.lock().map(|state| *state) {
-            Ok(PlayState::Open(_)) => PlayResolution::Pending,
-            Ok(PlayState::Sealed { target, countered }) => {
-                PlayResolution::Sealed { target, countered }
-            }
-            Ok(PlayState::Abandoned) | Err(_) => PlayResolution::Abandoned,
+        match *self.state() {
+            PlayState::Open(_) => PlayResolution::Pending,
+            PlayState::Sealed { target, countered } => PlayResolution::Sealed { target, countered },
+            PlayState::Abandoned => PlayResolution::Abandoned,
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn get(&self) -> Option<PlayTarget> {
         match self.resolution() {
             PlayResolution::Sealed { target, .. } => Some(target),
@@ -538,9 +538,10 @@ impl PlayTargetObservation {
     }
 }
 
+/// 同一个句柄才相等：句柄里的状态会被解析器改写，按值比较的结论会随时间变。
 impl PartialEq for PlayTargetObservation {
     fn eq(&self, other: &Self) -> bool {
-        self.get() == other.get() && self.countered() == other.countered()
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -677,6 +678,18 @@ mod tests {
                 target: PlayTarget::Unknown,
                 countered: false
             }
+        );
+    }
+
+    /// 相等看句柄：同一句柄的克隆相等；状态相同的两个句柄不相等，共享的缺省观测彼此相等。
+    #[test]
+    fn observation_equality_is_handle_identity() {
+        let sealed = PlayTargetObservation::completed(false);
+        assert_eq!(sealed, sealed.clone());
+        assert_ne!(sealed, PlayTargetObservation::completed(false));
+        assert_eq!(
+            PlayTargetObservation::default(),
+            PlayTargetObservation::default()
         );
     }
 
