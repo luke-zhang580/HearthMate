@@ -309,6 +309,20 @@ pub fn mock_app_with_ctx(labels: &[&str]) -> (tauri::App<MockRuntime>, tempfile:
     (app, dir)
 }
 
+/// 设 / 清文件的只读（Windows 只读属性；Unix 去掉 / 还回属主写权限）。用例结束前要清掉：
+/// Windows 上删不掉只读文件，临时目录会留残。
+pub fn set_readonly(file: &std::path::Path, on: bool) {
+    let mut perms = std::fs::metadata(file).expect("读文件属性").permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        perms.set_mode(if on { 0o444 } else { 0o644 });
+    }
+    #[cfg(not(unix))]
+    perms.set_readonly(on);
+    std::fs::set_permissions(file, perms).expect("改只读");
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

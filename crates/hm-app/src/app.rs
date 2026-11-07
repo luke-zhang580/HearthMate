@@ -1157,6 +1157,8 @@ pub struct ShellFrameInput {
     status_flags: crate::status::StatusFlags,
     /// 状态页整页 / 首启引导要读的其余设置（WASM 批 2，`StatusVM.page` / `.onboarding`）
     page_settings: crate::status_page::StatusPageSettings,
+    /// 安装目录 `client.config` 读改写失败的原文（状态页「日志大小上限」一行，不进 `hs`）
+    client_config_error: Option<String>,
     /// 悬浮层阶段机要读的设置开关（WASM 批 4 O-00，`AppState.overlay`）
     overlay_flags: hm_core::overlay_vm::OverlayFlags,
 }
@@ -1177,6 +1179,7 @@ impl ShellFrameInput {
             settings: settings.shard,
             status_flags: settings.status_flags,
             page_settings: settings.page_settings,
+            client_config_error: c.onboard.client_config_error.clone(),
             overlay_flags: settings.overlay_flags,
         }
     }
@@ -1254,6 +1257,7 @@ pub fn compose_frame(
         &mut snapshot,
         shell.status_flags,
         &shell.page_settings,
+        shell.client_config_error.as_deref(),
         data,
     );
     // WASM 批 4 O-00：悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
@@ -1427,11 +1431,13 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
 ///
 /// WASM 批 2：同一次还给出状态页整页（`status.page`）与首启引导（`status.onboarding`）——额外读设置里那几项
 /// （`page_settings`，壳层段在 `Ctx` 锁内抄好）、本帧的 `session` 与云统计分片的 `archetypesPatch`。全部是本帧
-/// 已有字段的纯函数（不读时钟），内容不变时热帧去重照常生效。
+/// 已有字段的纯函数（不读时钟），内容不变时热帧去重照常生效。`client.config` 的失败原文同样由壳层段抄好，只进
+/// 状态页那一行。
 fn attach_shell_vm(
     snapshot: &mut hm_core::types::AppState,
     flags: crate::status::StatusFlags,
     page_settings: &crate::status_page::StatusPageSettings,
+    client_config_error: Option<&str>,
     data: &DataPlane,
 ) {
     let cloud: &Value = &data.cloud.value;
@@ -1452,6 +1458,7 @@ fn attach_shell_vm(
                 .matches
                 .iter()
                 .any(|m| hm_core::game_type::is_arena_type(m.game_type.as_deref())),
+            client_config_error,
         },
         &crate::status_page::StatusPageExtras {
             settings: page_settings,
@@ -2298,7 +2305,7 @@ fn hs_process_io_tick(
     )
 }
 
-/// 进程探测一拍里阻塞池那一半的四步（A10：生产接 [`TauriProcessIo`]，接线测试接记录型替身）。
+/// 进程探测一拍里阻塞池那一半的五步（A10：生产接 [`TauriProcessIo`]，接线测试接记录型替身）。
 pub(crate) trait ProcessIoEffects {
     /// 炉石刚退出：重跑 `log.config` 自检并落账，返回结论是否变了（F2-01）。
     fn rerun_log_config(&self) -> bool;
@@ -2306,6 +2313,8 @@ pub(crate) trait ProcessIoEffects {
     fn refresh_logs(&self) -> bool;
     /// 重算安装目录，返回目录或 F2-05 拒绝原因是否变了（IR-D-07）。
     fn refresh_install_dir(&self) -> bool;
+    /// 安装目录 `client.config` 的日志大小上限（[`refresh_client_config`]），返回状态页那一行是否变了。
+    fn sync_client_config(&self, force: bool) -> bool;
     /// 显示器增删 / 缩放变化时重新贴合窗口（CR-54）。
     fn refit_on_display_change(&self);
 }
@@ -2321,6 +2330,8 @@ pub(crate) fn process_io_steps(exited: bool, fx: &impl ProcessIoEffects) -> bool
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）；目录或 F2-05 拒绝原因变了要推帧
     // （IR-D-07：炉石没开时跟窗 / 内存读取 / watcher 都不广播，不在这里推就到不了设置页）
     should_broadcast |= fx.refresh_install_dir();
+    // client.config 跟着刚算出的安装目录走：目录第一次知道或换了就写；炉石刚退出时与 log.config 自检一起重做
+    should_broadcast |= fx.sync_client_config(exited);
     // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
     fx.refit_on_display_change();
     should_broadcast
@@ -2352,6 +2363,10 @@ impl ProcessIoEffects for TauriProcessIo<'_> {
 
     fn refresh_install_dir(&self) -> bool {
         refresh_hs_install_dir(self.handle)
+    }
+
+    fn sync_client_config(&self, force: bool) -> bool {
+        refresh_client_config(self.ctx, self.smoke, force)
     }
 
     fn refit_on_display_change(&self) {
@@ -2503,6 +2518,24 @@ pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
         c.onboard.hs_path_reject = reject;
         changed
     })
+}
+
+/// 安装目录 `client.config` 的日志大小上限：读改写在 `Ctx` 锁外，结论回锁落账；返回状态页那一行是否变了。
+///
+/// 不强制时只在安装目录与上次做过的不同（第一次知道、换了目录、又不知道了）时做，失败不会每拍重试；
+/// `force`（炉石刚退出、`recheck-log-config`）照做一遍，与 `log.config` 自检的重试时机一致。
+pub(crate) fn refresh_client_config(ctx: &AppContext, smoke: bool, force: bool) -> bool {
+    let (dir, done) = ctx.with(|c| {
+        (
+            c.hs_install_dir.clone(),
+            c.onboard.client_config_dir.clone(),
+        )
+    });
+    if !force && dir == done {
+        return false;
+    }
+    let run = crate::log_config::run_client_config(smoke, &dir);
+    ctx.with(|c| crate::context::apply_client_config(c, run))
 }
 
 /* ─────────────────────────────── 退出 ─────────────────────────────── */
@@ -3569,6 +3602,78 @@ mod tests {
         assert!(c.log_config_error.is_some());
         assert!(!super::note_hs_launch(&mut c, Some(7), Some(0)));
         assert!(!c.log_config_changed);
+    }
+
+    /// 安装目录（临时目录）第一次知道就写出 `client.config`，同一个目录不强制时不再碰盘；只读文件写不进去：
+    /// 不提权、记下失败（状态页那一行露出），不挂「需要重启」；去掉只读后重试写成、那一行收起。
+    #[test]
+    fn client_config_follows_the_install_dir_and_records_failures() {
+        use crate::test_support::set_readonly;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let install = dir.path().join("hs");
+        std::fs::create_dir(&install).expect("建安装目录");
+        let file = install.join("client.config");
+        let error = || ctx.with(|c| c.onboard.client_config_error.clone());
+        assert!(!super::refresh_client_config(&ctx, false, true));
+        assert_eq!(error(), None, "还不知道安装目录：不写、不报错");
+        ctx.with(|c| c.hs_install_dir = install.to_string_lossy().into_owned());
+        assert!(!super::refresh_client_config(&ctx, false, false));
+        assert_eq!(
+            std::fs::read(&file).expect("写出"),
+            b"[Log]\r\nFileSizeLimit.Int=-1\r\n"
+        );
+        std::fs::remove_file(&file).expect("删");
+        assert!(!super::refresh_client_config(&ctx, false, false));
+        assert!(!file.exists(), "同一个安装目录不强制时不重做");
+        std::fs::write(&file, b"[Log]\r\nFileSizeLimit.Int=10240\r\n").expect("写");
+        set_readonly(&file, true);
+        let flipped = super::refresh_client_config(&ctx, false, true);
+        set_readonly(&file, false);
+        assert!(flipped, "写失败：那一行露出");
+        assert!(error().is_some_and(|e| e.contains("client.config")));
+        assert_eq!(
+            std::fs::read(&file).expect("读回"),
+            b"[Log]\r\nFileSizeLimit.Int=10240\r\n"
+        );
+        assert!(!ctx.with(|c| c.log_config_changed), "不挂「需要重启」");
+        assert!(super::refresh_client_config(&ctx, false, true));
+        assert_eq!(error(), None, "重试写成：那一行收起");
+        assert_eq!(
+            std::fs::read(&file).expect("读回"),
+            b"[Log]\r\nFileSizeLimit.Int=-1\r\n"
+        );
+        ctx.with(|c| c.hs_install_dir.clear());
+        assert!(!super::refresh_client_config(&ctx, false, false));
+        assert_eq!(ctx.with(|c| c.onboard.client_config_dir.clone()), "");
+    }
+
+    /// `client.config` 写失败经壳层输入进状态页：帧里「日志大小上限」一行随失败露出、随清掉收起；`hs` 不多字段。
+    #[test]
+    fn status_page_shows_the_client_config_row_only_after_a_failed_write() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let row = |c: &mut Ctx| {
+            let hot = build_frame(c, 1, &DataPlane::default()).hot_map();
+            let found = hot["status"]["page"]["rows"]
+                .as_array()
+                .expect("状态页行")
+                .iter()
+                .find(|r| r["id"] == "st-clientconfig")
+                .cloned();
+            assert!(hot["hs"].get("clientConfigError").is_none());
+            found
+        };
+        assert_eq!(row(&mut c), None);
+        c.onboard.client_config_error = Some("rename C:\\HS\\client.config 失败".to_string());
+        let shown = row(&mut c).expect("写失败：露出");
+        assert_eq!(shown["tone"], serde_json::json!("warn"));
+        assert_eq!(
+            shown["text"]["key"],
+            serde_json::json!("clientConfig.writeFailed")
+        );
+        c.onboard.client_config_error = None;
+        assert_eq!(row(&mut c), None);
     }
 
     /// IR-D-07：重算安装目录报「目录或 F2-05 拒绝原因变了」——进程探测一拍与 set-setting 的

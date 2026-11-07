@@ -180,7 +180,8 @@ pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<IpcOpenR
 ///
 /// 炉石退出时会重写 `log.config`，所以「改过 → 提示重启」的结论在玩家真重启后必须重算，
 /// 不能只靠启动那一次。F2-01 起「需要重启」只按炉石进程创建时间与写入时间判定：这里先**当场
-/// 探一次进程**（玩家刚重启，别等下一拍 2 s），再重跑自检；文件已合规不再等于「已生效」。
+/// 探一次进程**（玩家刚重启，别等下一拍 2 s），再重跑自检（连同安装目录 `client.config` 的日志大小上限）；
+/// 文件已合规不再等于「已生效」。
 /// 返回形状是 `ipcOk()` 加 `changed`（= 仍需重启），另带 `path` / `config`（写入失败时
 /// 「复制配置」给玩家手动粘贴用）。
 #[tauri::command]
@@ -215,6 +216,8 @@ fn recheck_log_config_blocking(
         crate::context::apply_hs_log_config(c, log_config, now);
         (c.log_config_changed, c.log_config_error.clone())
     });
+    // 安装目录的 client.config 随同一次重试重做（写不进去时状态页那一行据此更新）
+    crate::app::refresh_client_config(&ctx, smoke, true);
     crate::bus::broadcast(&app);
     let path =
         crate::log_config::local_app_data().map(|local| crate::log_config::log_config_path(&local));

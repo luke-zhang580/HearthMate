@@ -469,6 +469,7 @@ mod tests {
                 archetypes_stale: false,
                 archetypes_patch: None,
                 has_arena_match: false,
+                client_config_error: None,
             },
             s,
         )

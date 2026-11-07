@@ -144,6 +144,11 @@ pub struct OnboardDiag {
     pub hs_logs_silent: bool,
     /// 设置里的自定义安装目录为什么没被采用（F2-05）；未设置或合格时为 `None`
     pub hs_path_reject: Option<crate::hs_path::HsPathReject>,
+    /// 安装目录 `client.config` 最近一次是对哪个安装目录读改写的（空 = 还没做过，或当时不知道安装目录）：
+    /// 进程探测一拍发现安装目录与它不同就再做一遍
+    pub client_config_dir: String,
+    /// 那一次读改写失败的原文（带动作与路径）；成功或没做过为 `None`。状态页据此露出「日志大小上限」一行
+    pub client_config_error: Option<String>,
 }
 
 /// 原先散在各模块里的进程级 `static`（AR-15）：收进上下文后每个 [`AppContext`] 各有一份，
@@ -913,7 +918,7 @@ pub fn apply_hs_log_config(
 
 /// 把一次 [`ensure_log_config`](crate::log_config::ensure_log_config) 的结果落进 [`ShellState`]（F2-01）。
 ///
-/// 「真的改写了」才记一笔 [`LogConfigWrite`](crate::log_config::LogConfigWrite)；文件本来就合规（含「我已重启」重跑时发现已合规）
+/// 四个日志开关真有改动才记一笔 [`LogConfigWrite`](crate::log_config::LogConfigWrite)；文件本来就合规（含「我已重启」重跑时发现已合规）
 /// **不清**那一笔——此前 `changed=false` 直接把「需要重启」清掉，玩家没重启、点一下就绿，
 /// 第一局静默不记录。「需要重启」只由
 /// [`log_config_restart_pending`](crate::log_config::log_config_restart_pending) 按进程创建时间判定。
@@ -943,6 +948,31 @@ pub fn apply_log_config_result(
             ctx.log_config_changed = false;
         }
     }
+}
+
+/// 把一次 [`run_client_config`](crate::log_config::run_client_config) 的结论写进 [`ShellState`]（纯内存，随帧进状态页）；
+/// 返回状态页「日志大小上限」那一行是否变了。
+///
+/// 不碰「需要重启」：四个日志开关不受它影响，炉石照常记录对局。
+pub fn apply_client_config(ctx: &mut ShellState, run: crate::log_config::ClientConfigRun) -> bool {
+    use crate::log_config::{clip_log_config_error, ClientConfigRun};
+    let (dir, error) = match run {
+        ClientConfigRun::Skipped => return false,
+        ClientConfigRun::NoInstallDir => (String::new(), None),
+        ClientConfigRun::Done {
+            install_dir,
+            result,
+        } => (
+            install_dir,
+            result
+                .err()
+                .map(|e| clip_log_config_error(&e.to_string(), 300)),
+        ),
+    };
+    let changed = ctx.onboard.client_config_error != error;
+    ctx.onboard.client_config_dir = dir;
+    ctx.onboard.client_config_error = error;
+    changed
 }
 
 /* ─────────── 宿主自发的设置写（从 ipc/core.rs 搬来，WP-2C W4 / P4-3：Twitch 授权落令牌不再向上引用命令面） ─────────── */

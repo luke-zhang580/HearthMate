@@ -261,10 +261,11 @@ mod tests {
             archetypes_stale: false,
             archetypes_patch: None,
             has_arena_match: false,
+            client_config_error: None,
         }
     }
 
-    /// 全部状态行的档位（页面顺序，27 行），缺省设置——批 1 的逐行用例只看档位；`st-mem-arena` 在缺省（普通模式）下
+    /// 全部状态行的档位（页面顺序，28 行），缺省设置——批 1 的逐行用例只看档位；`st-mem-arena` 在缺省（普通模式）下
     /// 恒收起，它恒 info、不计入汇总，所以汇总与按真实设置算的 [`status_vm`] 一致（NEW-w2-status-02：此前是两个无生产
     /// 调用方的 `pub fn`）。
     fn status_rows(input: &StatusInput<'_>) -> Vec<(&'static str, StatusGroup, RowState)> {

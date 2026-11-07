@@ -11,8 +11,8 @@
 //!
 //! 页面是首页：页头（标题旁写今天的日期 + 预览）→ `#onboard-card` → `.status-hero`（只在警告 / 出错时出现）→ 当前卡组 +
 //! 今日会话（`#status-session-strip`）→ 上一局 + 快捷操作 → 今日会话回顾 → 「系统状态」抬头 → 四个
-//! `.st-group`（27 行 `.kv`，DOM 顺序固定，不在 VM 里的行加 `.hidden`；正常时随抬头收起）→ `#status-tip`。
-//! 27 行走同一个行组件（[`row_view`]），卡片在 [`home`]。首帧前保持 index.html 的初值（骨架 `.skel`、初始显隐）。
+//! `.st-group`（28 行 `.kv`，DOM 顺序固定，不在 VM 里的行加 `.hidden`；正常时随抬头收起）→ `#status-tip`。
+//! 28 行走同一个行组件（[`row_view`]），卡片在 [`home`]。首帧前保持 index.html 的初值（骨架 `.skel`、初始显隐）。
 //!
 //! 对外接口：[`StatusPage`]（壳的 `Tab::Status` 路由）、[`sidebar_status`]（侧栏健康胶囊 / 就绪进度 + 状态页全局钩子）、
 //! [`open_about`]（「关于」对话框：侧栏版本号 / 更新横幅也用）；给 `pages::onboarding` 用的 [`Env`] /
@@ -74,12 +74,18 @@ const fn row(
     }
 }
 
-static GAME_ROWS: [RowSpec; 6] = [
+static GAME_ROWS: [RowSpec; 7] = [
     row(None, "st-hspath", "status.hsPath", true),
     row(None, "st-logsdir", "status.logsDir", true),
     row(None, "st-process", "status.process", true),
     row(None, "st-scene", "status.scene", true),
     row(None, "st-logconfig", "status.logConfig", true),
+    row(
+        Some("st-clientconfig-row"),
+        "st-clientconfig",
+        "status.clientConfig",
+        false,
+    ),
     row(
         Some("st-overlay-row"),
         "st-overlay",
@@ -833,7 +839,7 @@ mod tests {
     use super::*;
     use crate::test_support::tr_with;
 
-    /// 行表与宿主 `hm_domain::status_page::row_slots`（WP-2C 下沉）同序同组（27 个 `.v` id，index.html 的 DOM 顺序）
+    /// 行表与宿主 `hm_domain::status_page::row_slots`（WP-2C 下沉）同序同组（28 个 `.v` id，index.html 的 DOM 顺序）
     #[test]
     fn row_table_matches_host_slots() {
         let ids: Vec<(&str, StatusGroup)> = GROUPS
@@ -846,6 +852,7 @@ mod tests {
             ("st-process", StatusGroup::Game),
             ("st-scene", StatusGroup::Game),
             ("st-logconfig", StatusGroup::Game),
+            ("st-clientconfig", StatusGroup::Game),
             ("st-overlay", StatusGroup::Game),
             ("st-cards", StatusGroup::Data),
             ("st-update", StatusGroup::Data),

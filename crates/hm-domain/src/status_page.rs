@@ -181,6 +181,12 @@ pub(crate) fn row_slots(input: &StatusInput<'_>, s: &StatusPageSettings) -> Vec<
             "status.logConfig",
             Some(log_config_line(hs, s)),
         ),
+        slot(
+            "st-clientconfig",
+            Game,
+            "status.clientConfig",
+            client_config_line(input),
+        ),
         slot("st-overlay", Game, "status.overlay", overlay_switch_line(f)),
         // ── 数据 ──
         slot(
@@ -578,6 +584,21 @@ fn log_config_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
         return Line::new(StatusTone::Warn, k("logConfig.silent"));
     }
     Line::new(StatusTone::Ok, k("logConfig.ok"))
+}
+
+/// 日志大小上限行：安装目录的 `client.config` 写不进去才露出（warn）。行上只说观测到的事实；手动改法、不改的后果
+/// 与系统给的原文进悬停。
+fn client_config_line(input: &StatusInput<'_>) -> Option<Line> {
+    let err = input
+        .client_config_error
+        .map(js_trim)
+        .filter(|e| !e.is_empty())?;
+    Some(
+        Line::new(StatusTone::Warn, k("clientConfig.writeFailed")).tip(Some(UiText::join(
+            vec![k("clientConfig.manualFix"), UiText::raw(err)],
+            "\n",
+        ))),
+    )
 }
 
 /// 悬浮层开关 / 锁定行（`app.ts` 的 `renderOverlaySwitchRow`，F2-02）。
@@ -2007,6 +2028,7 @@ mod tests {
         cloud_degraded: bool,
         archetypes_stale: bool,
         archetypes_patch: Option<String>,
+        client_config_error: Option<String>,
         settings: StatusPageSettings,
         session: Option<SessionRecapVM>,
     }
@@ -2055,6 +2077,7 @@ mod tests {
                 cloud_degraded: false,
                 archetypes_stale: false,
                 archetypes_patch: None,
+                client_config_error: None,
                 settings: StatusPageSettings {
                     onboarding_done: true,
                     show_session: true,
@@ -2074,6 +2097,7 @@ mod tests {
                 archetypes_stale: self.archetypes_stale,
                 archetypes_patch: self.archetypes_patch.as_deref(),
                 has_arena_match: false,
+                client_config_error: self.client_config_error.as_deref(),
             }
         }
 
@@ -2908,6 +2932,32 @@ mod tests {
             render(&fx.page().groups[0].text),
             "status.health.errors|n=1 · status.health.pending|n=2"
         );
+    }
+
+    /// 安装目录的 `client.config` 写不进去才露出「日志大小上限」一行（warn，计入汇总、结论条复述）：行上只说写不进去，
+    /// 手动改法与系统原文进悬停；没失败（含原文只剩空白）整行收起。
+    #[test]
+    fn client_config_row_shows_only_when_the_write_failed() {
+        let mut fx = Fx::healthy();
+        assert!(fx.row("st-clientconfig").is_none(), "没失败：收起");
+        let raw = r"rename C:\HS\client.config 失败：拒绝访问。 (os error 5)";
+        fx.client_config_error = Some(format!(" {raw} "));
+        let row = fx.row("st-clientconfig").expect("写失败：露出");
+        assert_eq!((row.group, row.tone), (StatusGroup::Game, StatusTone::Warn));
+        assert_eq!(render(&row.text), "clientConfig.writeFailed");
+        assert_eq!(tip(&row), format!("clientConfig.manualFix\n{raw}"));
+        assert!(row.actions.is_empty());
+        let vm = fx.vm();
+        assert_eq!(vm.health.first_warn.as_deref(), Some("st-clientconfig"));
+        assert_eq!(
+            render(&vm.page.expect("整页").hero.lead),
+            "status.hero.errRow|row=status.clientConfig,reason=clientConfig.writeFailed"
+        );
+        fx.client_config_error = Some("  ".into());
+        assert!(fx.row("st-clientconfig").is_none(), "原文只剩空白按没失败");
+        fx.client_config_error = None;
+        assert!(fx.row("st-clientconfig").is_none());
+        assert!(fx.vm().health.rows.is_empty(), "收起后回到全绿");
     }
 
     /// statusHostIssuesDom「IR-H-10：侧车失败按 i18n 说，宿主英文常量只进悬停」。

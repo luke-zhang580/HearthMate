@@ -68,6 +68,8 @@ pub struct StatusInput<'a> {
     pub archetypes_patch: Option<&'a str>,
     /// 活动集战绩里有竞技场局（TS 看的是战绩页已加载的那一页缓存，宿主看整个活动集——只会更早亮起）
     pub has_arena_match: bool,
+    /// 安装目录 `client.config` 读改写失败的原文（宿主壳层的结论；只有状态页那一行读，不进 `hs`）
+    pub client_config_error: Option<&'a str>,
 }
 
 /// 字符串字段的 JS 真值：有值且非空。

@@ -1,5 +1,5 @@
-//! 炉石 `log.config` 的纯逻辑（不读写文件）：文本的最小行内修正、编码识别与按原编码回写的字节、
-//! 「需要重启炉石」与「炉石在跑却不出对局日志」的客观判定（F2-01）。
+//! 炉石配置文件的纯逻辑（不读写文件）：`log.config` 与安装目录 `client.config` 的最小行内修正、编码识别与
+//! 按原编码回写的字节、「需要重启炉石」与「炉石在跑却不出对局日志」的客观判定（F2-01）。
 //!
 //! 从 hm-app `src/log_config.rs` 搬来（WP-2C W1 / P1-2）；读盘 / 原子写（`ensure_log_config`）、
 //! `%LOCALAPPDATA%` 与会话日志目录的探测、落进 `Ctx` 的那一半留在 hm-app。`hm_app::log_config::…`
@@ -7,16 +7,19 @@
 
 use hm_core::jsfmt::{js_trim, js_trim_start};
 
-/// 炉石日志大小上限键（`[Log]` 节）。用户裁定上限 1 G；单位按 KB 写，1 G = 1048576。
-///
-/// 注意：键名 `FileSizeLimit.Int` 与单位（KB）来自社区通行写法，仓库内无确证（全仓此前无此键），
-/// **需真机核实**（见 `docs/Windows真机验收计划-2026-10-11.md` §4）。
+/// 炉石日志大小上限所在的节与键：游戏只从安装目录的 `client.config` 读它（游戏里的键名是
+/// `Log.FileSizeLimit.Int`），值以 KB 计、`-1` 为不限，不设时约 10 MB。`log.config` 里的 `[Log]` 节不起作用。
+const SIZE_LIMIT_SECTION: &str = "Log";
 const SIZE_LIMIT_KEY: &str = "FileSizeLimit.Int";
 
-/// 1 G，单位 KB。
-const SIZE_LIMIT_KB: &str = "1048576";
+/// 写进 `client.config` 的上限：不限。
+const SIZE_LIMIT_UNLIMITED: &str = "-1";
 
-/// 必须打开的四个 section 与键值，外加 `[Log]` 的大小上限（顺序即写入顺序）。
+/// 认定 `log.config` 里的 `[Log]` 节出自本程序的那个值（1048576 KB）：整节只有这一行才删，见
+/// [`remove_legacy_log_section`]。
+const LEGACY_SIZE_LIMIT_KB: &str = "1048576";
+
+/// 必须打开的四个 section 与键值（顺序即写入顺序）。
 const REQUIRED: &[(&str, &[(&str, &str)])] = &[
     (
         "Power",
@@ -58,7 +61,6 @@ const REQUIRED: &[(&str, &[(&str, &str)])] = &[
             ("Verbose", "true"),
         ],
     ),
-    ("Log", &[(SIZE_LIMIT_KEY, SIZE_LIMIT_KB)]),
 ];
 
 /// `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config`。
@@ -79,7 +81,8 @@ pub fn clip_log_config_error(message: &str, max: usize) -> String {
     message.chars().take(max).collect()
 }
 
-/// `log.config` 读进来时的编码（B1-12）：写回保持原样，改动只落在我们补的 ASCII 行上。
+/// 炉石配置文件（`log.config` / `client.config`）读进来时的编码（B1-12）：写回保持原样，改动只落在我们补的
+/// ASCII 行上。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigEncoding {
     /// UTF-8（`bom` = 文件头带 `EF BB BF`）。
@@ -162,6 +165,131 @@ struct ConfigLine {
     key: Option<String>,
 }
 
+impl ConfigLine {
+    /// 我们写的一行 `key=value`。
+    fn entry(section: &str, key: &str, value: &str) -> Self {
+        ConfigLine {
+            text: format!("{key}={value}"),
+            section: Some(section.to_string()),
+            key: Some(key.to_string()),
+        }
+    }
+}
+
+/// 按行拆开的配置文本（`log.config` 与 `client.config` 是同一种 INI 写法）。
+struct ConfigDoc {
+    lines: Vec<ConfigLine>,
+    /// 写回用的行尾：原文有 CRLF（或整份没有换行）用 CRLF，否则 LF
+    eol: &'static str,
+    /// 写回时末尾补换行：原文以换行结尾，或原文为空
+    trailing_newline: bool,
+}
+
+impl ConfigDoc {
+    fn parse(text: &str) -> Self {
+        let eol = if text.contains("\r\n") || !text.contains('\n') {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let had_trailing_newline = text.ends_with('\n');
+        let mut raw_lines: Vec<&str> = if text.is_empty() {
+            Vec::new()
+        } else {
+            text.split('\n').map(|l| l.trim_end_matches('\r')).collect()
+        };
+        if had_trailing_newline {
+            raw_lines.pop();
+        }
+        let mut lines: Vec<ConfigLine> = Vec::with_capacity(raw_lines.len());
+        let mut section: Option<String> = None;
+        for raw in raw_lines {
+            if let Some(name) = section_header(raw) {
+                section = Some(name.to_string());
+                lines.push(ConfigLine {
+                    text: raw.to_string(),
+                    section: section.clone(),
+                    key: None,
+                });
+                continue;
+            }
+            let key = section.as_ref().and_then(|_| parse_key(js_trim(raw)));
+            lines.push(ConfigLine {
+                text: raw.to_string(),
+                section: section.clone(),
+                key,
+            });
+        }
+        ConfigDoc {
+            lines,
+            eol,
+            trailing_newline: had_trailing_newline || text.is_empty(),
+        }
+    }
+
+    fn render(&self) -> String {
+        let mut out = self
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join(self.eol);
+        if self.trailing_newline {
+            out.push_str(self.eol);
+        }
+        out
+    }
+
+    /// 该 section（第一次出现）的节头行。
+    fn header_index(&self, name: &str) -> Option<usize> {
+        self.lines.iter().position(|l| {
+            l.key.is_none()
+                && l.section.as_deref() == Some(name)
+                && js_trim_start(&l.text).starts_with('[')
+        })
+    }
+
+    /// 缺整个 section：追加到文件尾（前面留一个空行分隔）。
+    fn append_section(&mut self, name: &str, keys: &[(&str, &str)]) {
+        if self
+            .lines
+            .last()
+            .is_some_and(|l| !js_trim(&l.text).is_empty())
+        {
+            self.lines.push(ConfigLine {
+                text: String::new(),
+                section: None,
+                key: None,
+            });
+        }
+        self.lines.push(ConfigLine {
+            text: format!("[{name}]"),
+            section: Some(name.to_string()),
+            key: None,
+        });
+        for (k, v) in keys {
+            self.lines.push(ConfigLine::entry(name, k, v));
+        }
+    }
+
+    /// 缺键：插到该 section（最后一次出现）最后一个键行之后；无键行则紧跟 section 头。
+    fn insert_key(&mut self, name: &str, header_idx: usize, key: &str, value: &str) {
+        let mut insert_at = None;
+        for i in (0..self.lines.len()).rev() {
+            let l = &self.lines[i];
+            if l.section.as_deref() != Some(name) {
+                continue;
+            }
+            if l.key.is_some() || js_trim_start(&l.text).starts_with('[') {
+                insert_at = Some(i + 1);
+                break;
+            }
+        }
+        let at = insert_at.unwrap_or(header_idx + 1);
+        self.lines.insert(at, ConfigLine::entry(name, key, value));
+    }
+}
+
 /// 对 `log.config` 文本做**最小行内修正**（TS `editLogConfigText`）。
 ///
 /// 行内编辑而非整档重生成（L-04）：注释、空行、未知 section / 键、文件前段的孤儿键
@@ -172,170 +300,169 @@ struct ConfigLine {
 /// 末尾换行的有无也保持原样。
 #[must_use]
 pub fn edit_log_config_text(text: &str) -> (String, bool) {
-    let eol = if text.contains("\r\n") || !text.contains('\n') {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let had_trailing_newline = text.ends_with('\n');
-    let mut raw_lines: Vec<&str> = if text.is_empty() {
-        Vec::new()
-    } else {
-        text.split('\n').map(|l| l.trim_end_matches('\r')).collect()
-    };
-    if had_trailing_newline {
-        raw_lines.pop();
-    }
-
-    let mut lines: Vec<ConfigLine> = Vec::with_capacity(raw_lines.len());
-    let mut section: Option<String> = None;
-    for raw in raw_lines {
-        // 不能用 `str::trim`：它不剥 U+FEFF，带 BOM 的首行 `\u{feff}[Power]` 认不出 section 头，
-        // 文件尾会再补一份同名 section
-        let s = js_trim(raw);
-        if let Some(name) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-            if !name.is_empty() {
-                section = Some(name.to_string());
-                lines.push(ConfigLine {
-                    text: raw.to_string(),
-                    section: section.clone(),
-                    key: None,
-                });
-                continue;
-            }
-        }
-        let key = section.as_ref().and_then(|_| parse_key(s));
-        lines.push(ConfigLine {
-            text: raw.to_string(),
-            section: section.clone(),
-            key,
-        });
-    }
-
+    let mut doc = ConfigDoc::parse(text);
     let mut changed = false;
     for (name, keys) in REQUIRED {
-        let header_idx = lines.iter().position(|l| {
-            l.key.is_none()
-                && l.section.as_deref() == Some(*name)
-                && js_trim_start(&l.text).starts_with('[')
-        });
-        let Some(header_idx) = header_idx else {
-            // 缺整个 section：追加到文件尾（前面留一个空行分隔）
-            if lines.last().is_some_and(|l| !js_trim(&l.text).is_empty()) {
-                lines.push(ConfigLine {
-                    text: String::new(),
-                    section: None,
-                    key: None,
-                });
-            }
-            lines.push(ConfigLine {
-                text: format!("[{name}]"),
-                section: Some((*name).to_string()),
-                key: None,
-            });
-            for (k, v) in *keys {
-                lines.push(ConfigLine {
-                    text: format!("{k}={v}"),
-                    section: Some((*name).to_string()),
-                    key: Some((*k).to_string()),
-                });
-            }
+        let Some(header_idx) = doc.header_index(name) else {
+            doc.append_section(name, keys);
             changed = true;
             continue;
         };
         for (k, v) in *keys {
-            let idx = lines
+            let idx = doc
+                .lines
                 .iter()
                 .position(|l| l.section.as_deref() == Some(*name) && l.key.as_deref() == Some(*k));
-            if let Some(idx) = idx {
-                let existing = parse_value(js_trim(&lines[idx].text)).unwrap_or_default();
-                // 大小写不敏感比较（true/True 均可）
-                if existing.eq_ignore_ascii_case(v) {
-                    continue;
-                }
-                if *k == SIZE_LIMIT_KEY && size_limit_is_wide_enough(&existing, v) {
-                    // 已是 -1（不限）或不小于我们要的值：只放宽不收紧，不往小改
-                    continue;
-                }
-                if *k == "LogLevel" {
-                    // 保留用户配置的更高 LogLevel；低于所需最小值（如 0=静默）或非数字时强制提升
-                    if let (Ok(level), Ok(want)) = (existing.parse::<f64>(), v.parse::<f64>()) {
-                        if level.is_finite() && level >= want {
-                            continue;
-                        }
-                    }
-                }
-                lines[idx] = ConfigLine {
-                    text: format!("{k}={v}"),
-                    section: Some((*name).to_string()),
-                    key: Some((*k).to_string()),
-                };
+            let Some(idx) = idx else {
+                doc.insert_key(name, header_idx, k, v);
                 changed = true;
                 continue;
+            };
+            let existing = parse_value(js_trim(&doc.lines[idx].text)).unwrap_or_default();
+            // 大小写不敏感比较（true/True 均可）
+            if existing.eq_ignore_ascii_case(v) {
+                continue;
             }
-            // 缺键：插到该 section（最后一次出现）最后一个键行之后；无键行则紧跟 section 头
-            let mut insert_at = None;
-            for i in (0..lines.len()).rev() {
-                let l = &lines[i];
-                if l.section.as_deref() != Some(*name) {
-                    continue;
-                }
-                if l.key.is_some() || js_trim_start(&l.text).starts_with('[') {
-                    insert_at = Some(i + 1);
-                    break;
+            if *k == "LogLevel" {
+                // 保留用户配置的更高 LogLevel；低于所需最小值（如 0=静默）或非数字时强制提升
+                if let (Ok(level), Ok(want)) = (existing.parse::<f64>(), v.parse::<f64>()) {
+                    if level.is_finite() && level >= want {
+                        continue;
+                    }
                 }
             }
-            let at = insert_at.unwrap_or(header_idx + 1);
-            lines.insert(
-                at,
-                ConfigLine {
-                    text: format!("{k}={v}"),
-                    section: Some((*name).to_string()),
-                    key: Some((*k).to_string()),
-                },
-            );
+            doc.lines[idx] = ConfigLine::entry(name, k, v);
             changed = true;
         }
     }
-
     if !changed {
         return (text.to_string(), false);
     }
-    let mut out = lines
-        .iter()
-        .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join(eol);
-    if had_trailing_newline || text.is_empty() {
-        out.push_str(eol);
-    }
-    (out, true)
+    (doc.render(), true)
 }
 
-/// 用户已有的大小上限是否不比 `want`（KB）更严：`-1`（不限）或数值 >= want 即视为足够宽松；
-/// 非数字、0 或其它负数按「太严 / 无效」处理，会被改成 `want`。
-fn size_limit_is_wide_enough(existing: &str, want: &str) -> bool {
-    let (Ok(have), Ok(want)) = (existing.trim().parse::<i64>(), want.parse::<i64>()) else {
-        return false;
-    };
-    have == -1 || have >= want
+/// 删掉 `log.config` 里出自本程序的 `[Log]` 节：大小上限只认安装目录的 `client.config`（见
+/// [`edit_client_config_text`]），这一节放在 `log.config` 里不起作用。
+///
+/// 只删整节恰好是我们写的那一行的：节头之下除空行外只有 `FileSizeLimit.Int=1048576`。改过值、加过别的键或注释的
+/// 整节原样保留。节在文件尾时连同它前面那个分隔空行（追加 section 时留的）一起删。
+#[must_use]
+pub fn remove_legacy_log_section(text: &str) -> (String, bool) {
+    let mut doc = ConfigDoc::parse(text);
+    let mut removed = false;
+    let mut i = 0;
+    while i < doc.lines.len() {
+        if section_header(&doc.lines[i].text) != Some(SIZE_LIMIT_SECTION) {
+            i += 1;
+            continue;
+        }
+        let end = doc.lines[i + 1..]
+            .iter()
+            .position(|l| section_header(&l.text).is_some())
+            .map_or(doc.lines.len(), |n| i + 1 + n);
+        let ours = {
+            let mut body = doc.lines[i + 1..end]
+                .iter()
+                .filter(|l| !js_trim(&l.text).is_empty());
+            match (body.next(), body.next()) {
+                (Some(only), None) => {
+                    only.key.as_deref() == Some(SIZE_LIMIT_KEY)
+                        && parse_value(js_trim(&only.text)).as_deref() == Some(LEGACY_SIZE_LIMIT_KB)
+                }
+                _ => false,
+            }
+        };
+        if !ours {
+            i = end;
+            continue;
+        }
+        let at_end = end == doc.lines.len();
+        doc.lines.drain(i..end);
+        if at_end && i > 0 && js_trim(&doc.lines[i - 1].text).is_empty() {
+            doc.lines.remove(i - 1);
+        }
+        removed = true;
+    }
+    if !removed {
+        return (text.to_string(), false);
+    }
+    if doc.lines.is_empty() {
+        return (String::new(), true);
+    }
+    (doc.render(), true)
+}
+
+/// 安装目录 `client.config` 的最小行内修正：`[Log]` 节的 `FileSizeLimit.Int` 设成 `-1`（不限）。
+///
+/// 已是 `-1`（空白不计）原样返回、不必写盘；是别的值（含空值）改成 `-1`；没有这个键就插到 `[Log]` 节最后一个键行
+/// 之后，没有这一节就追加到文件尾；空文本（文件不存在）得到只有这一节的新文件。其余行一字不动，行尾风格与末尾
+/// 换行同 [`edit_log_config_text`]。
+#[must_use]
+pub fn edit_client_config_text(text: &str) -> (String, bool) {
+    let mut doc = ConfigDoc::parse(text);
+    let mut found = false;
+    let mut changed = false;
+    for line in &mut doc.lines {
+        let trimmed = js_trim(&line.text);
+        if line.section.as_deref() != Some(SIZE_LIMIT_SECTION)
+            || key_name(trimmed) != Some(SIZE_LIMIT_KEY)
+        {
+            continue;
+        }
+        found = true;
+        if parse_value(trimmed).as_deref() != Some(SIZE_LIMIT_UNLIMITED) {
+            *line = ConfigLine::entry(SIZE_LIMIT_SECTION, SIZE_LIMIT_KEY, SIZE_LIMIT_UNLIMITED);
+            changed = true;
+        }
+    }
+    if !found {
+        match doc.header_index(SIZE_LIMIT_SECTION) {
+            Some(header_idx) => doc.insert_key(
+                SIZE_LIMIT_SECTION,
+                header_idx,
+                SIZE_LIMIT_KEY,
+                SIZE_LIMIT_UNLIMITED,
+            ),
+            None => doc.append_section(
+                SIZE_LIMIT_SECTION,
+                &[(SIZE_LIMIT_KEY, SIZE_LIMIT_UNLIMITED)],
+            ),
+        }
+        changed = true;
+    }
+    if !changed {
+        return (text.to_string(), false);
+    }
+    (doc.render(), true)
+}
+
+/// 节头 `[name]` 的名字（name 非空）。
+///
+/// 不能用 `str::trim`：它不剥 U+FEFF，带 BOM 的首行 `\u{feff}[Power]` 认不出 section 头，
+/// 文件尾会再补一份同名 section。
+fn section_header(raw: &str) -> Option<&str> {
+    js_trim(raw)
+        .strip_prefix('[')
+        .and_then(|r| r.strip_suffix(']'))
+        .filter(|name| !name.is_empty())
+}
+
+/// `key=value` 行的键（只许字母数字、`_`、`.`），值可以为空。
+fn key_name(s: &str) -> Option<&str> {
+    let eq = s.find('=')?;
+    let key = s[..eq].trim_end();
+    (!key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.'))
+    .then_some(key)
 }
 
 /// `^([\w.]+)\s*=\s*(.+)$` 的键部分。
 fn parse_key(s: &str) -> Option<String> {
+    let key = key_name(s)?;
     let eq = s.find('=')?;
-    let key = s[..eq].trim_end();
-    if key.is_empty()
-        || !key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
-    {
-        return None;
-    }
-    if s[eq + 1..].trim().is_empty() {
-        return None;
-    }
-    Some(key.to_string())
+    (!s[eq + 1..].trim().is_empty()).then(|| key.to_string())
 }
 
 /// 同上的值部分。
@@ -442,9 +569,10 @@ pub fn required_log_config_text() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_log_config_error, edit_log_config_text, hs_logs_silent, log_config_path,
-        log_config_restart_pending, required_log_config_text, HsLaunch, LogConfigWrite,
-        SessionLogs, HS_LOGS_SILENT_GRACE_MS,
+        clip_log_config_error, decode_log_config, edit_client_config_text, edit_log_config_text,
+        encode_log_config, hs_logs_silent, log_config_path, log_config_restart_pending,
+        remove_legacy_log_section, required_log_config_text, ConfigEncoding, HsLaunch,
+        LogConfigWrite, SessionLogs, HS_LOGS_SILENT_GRACE_MS,
     };
 
     const T: i64 = 1_758_600_000_000;
@@ -553,9 +681,13 @@ mod tests {
     #[test]
     fn required_text_has_the_four_sections_and_is_already_compliant() {
         let text = required_log_config_text();
-        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]", "[Log]"] {
+        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]"] {
             assert!(text.contains(s), "缺 {s}");
         }
+        assert!(
+            !text.contains("[Log]"),
+            "大小上限不在 log.config 里：{text}"
+        );
         assert!(!edit_log_config_text(&text).1, "复制出去的配置本身要合规");
     }
 
@@ -671,7 +803,7 @@ mod tests {
     }
 
     /// 并入自已删除的 `hm_core::log::config` 副本（TD-01）：全部达标（含大写 `True`、
-    /// 更高的 `LogLevel`、比要求更宽的 `[Log]` 大小上限）时一字不改。
+    /// 更高的 `LogLevel`、用户自己的 `[Log]` 节）时一字不改。
     #[test]
     fn fully_compliant_file_is_untouched() {
         let src = "[Power]\nLogLevel=2\nFilePrinting=True\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Decks]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=false\n[LoadingScreen]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Arena]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Log]\nFileSizeLimit.Int=2097152\n";
@@ -680,31 +812,156 @@ mod tests {
         assert_eq!(out, src);
     }
 
+    /// 大小上限只认安装目录的 `client.config`：`log.config` 不补 `[Log]` 节；用户自己的 `[Log]` 节原样留着、不补键。
     #[test]
-    fn size_limit_is_added_and_never_narrowed() {
+    fn log_config_gets_no_size_limit() {
         let (out, changed) = edit_log_config_text("");
         assert!(changed);
-        assert!(out.contains("[Log]\r\nFileSizeLimit.Int=1048576"), "{out}");
-        // 缺键：[Log] 已存在时补进去
-        let (out, _) = edit_log_config_text("[Log]\nFoo=1\n");
-        assert!(out.contains("FileSizeLimit.Int=1048576"));
-        // 已是不限 / 更大：原样保留
-        for keep in ["-1", "2097152", "1048576"] {
-            let src = format!("[Log]\nFileSizeLimit.Int={keep}\n");
-            let (out, _) = edit_log_config_text(&src);
-            assert!(
-                out.contains(&format!("FileSizeLimit.Int={keep}\n")),
-                "{keep}: {out}"
+        assert!(
+            !out.contains("[Log]") && !out.contains("FileSizeLimit"),
+            "{out}"
+        );
+        let src = "[Log]\nFoo=1\n";
+        let (out, _) = edit_log_config_text(src);
+        assert!(out.starts_with(src), "{out}");
+        assert!(!out.contains("FileSizeLimit"), "{out}");
+    }
+
+    /// `log.config` 里整节只有 `FileSizeLimit.Int=1048576` 的 `[Log]` 是我们写的：删掉。在文件尾时连同前面的
+    /// 分隔空行一起删，删完与现在新生成的配置一字不差；在中间时整节（含节内空行）删掉，下一节前的分隔空行保留。
+    #[test]
+    fn legacy_log_section_written_by_us_is_removed() {
+        let fresh = required_log_config_text();
+        let legacy = format!("{fresh}\r\n[Log]\r\nFileSizeLimit.Int=1048576\r\n");
+        assert_eq!(remove_legacy_log_section(&legacy), (fresh.clone(), true));
+        let middle =
+            "[Power]\nLogLevel=1\n\n[Log]\nFileSizeLimit.Int = 1048576\n\n[Decks]\nLogLevel=1\n";
+        assert_eq!(
+            remove_legacy_log_section(middle),
+            (
+                "[Power]\nLogLevel=1\n\n[Decks]\nLogLevel=1\n".to_string(),
+                true
+            )
+        );
+        assert_eq!(remove_legacy_log_section(&fresh), (fresh.clone(), false));
+        assert_eq!(
+            remove_legacy_log_section("[Log]\r\nFileSizeLimit.Int=1048576\r\n"),
+            (String::new(), true),
+            "整份只有这一节：删空，交给补齐重新生成"
+        );
+    }
+
+    /// 用户动过的 `[Log]` 节（改了值、加了别的键或注释，或是我们补进用户原有节里的那一行）整节保留。
+    #[test]
+    fn user_edited_log_sections_are_kept() {
+        for src in [
+            "[Power]\nLogLevel=1\n[Log]\nFileSizeLimit.Int=-1\n",
+            "[Power]\nLogLevel=1\n[Log]\nFileSizeLimit.Int=2097152\n",
+            "[Power]\nLogLevel=1\n[Log]\nFoo=1\nFileSizeLimit.Int=1048576\n",
+            "[Power]\nLogLevel=1\n[Log]\n; mine\nFileSizeLimit.Int=1048576\n",
+            "[Power]\nLogLevel=1\n[log]\nFileSizeLimit.Int=1048576\n",
+        ] {
+            assert_eq!(
+                remove_legacy_log_section(src),
+                (src.to_string(), false),
+                "{src}"
             );
-            assert_eq!(out.matches("FileSizeLimit.Int").count(), 1);
         }
-        // 更小 / 无效：提到 1 G
-        for low in ["10240", "0", "-5", "big"] {
-            let src = format!("[Log]\nFileSizeLimit.Int={low}\n");
-            let (out, changed) = edit_log_config_text(&src);
-            assert!(changed, "{low}");
-            assert!(out.contains("FileSizeLimit.Int=1048576"), "{low}: {out}");
-            assert_eq!(out.matches("FileSizeLimit.Int").count(), 1);
+    }
+
+    /// `client.config` 不存在（空文本）：新文件只有 `[Log]` 一节，CRLF；再跑一遍不改。
+    #[test]
+    fn client_config_is_created_with_an_unlimited_size() {
+        let (out, changed) = edit_client_config_text("");
+        assert!(changed);
+        assert_eq!(out, "[Log]\r\nFileSizeLimit.Int=-1\r\n");
+        assert_eq!(edit_client_config_text(&out), (out.clone(), false));
+    }
+
+    /// 没有 `[Log]` 节：追加到文件尾，原有内容一字不动。
+    #[test]
+    fn client_config_without_a_log_section_gets_one_appended() {
+        let src = "[Aurora]\r\nEnv.Override=1\r\nEnv=eu.actual.battle.net\r\n";
+        let (out, changed) = edit_client_config_text(src);
+        assert!(changed);
+        assert_eq!(out, format!("{src}\r\n[Log]\r\nFileSizeLimit.Int=-1\r\n"));
+    }
+
+    /// `[Log]` 里只有别的键：补在该节最后一个键行之后，别的键与后面的节不动。
+    #[test]
+    fn client_config_log_section_with_other_keys_gets_the_key() {
+        let (out, changed) = edit_client_config_text("[Log]\nFoo.Int=3\n\n[Aurora]\nEnv=eu\n");
+        assert!(changed);
+        assert_eq!(
+            out,
+            "[Log]\nFoo.Int=3\nFileSizeLimit.Int=-1\n\n[Aurora]\nEnv=eu\n"
+        );
+    }
+
+    /// 已是 `-1`（空白不计）：一字不改，返回不必写盘。
+    #[test]
+    fn client_config_already_unlimited_is_untouched() {
+        for src in [
+            "[Log]\r\nFileSizeLimit.Int=-1\r\n",
+            "[Aurora]\nEnv=eu\n[Log]\nFoo=1\nFileSizeLimit.Int = -1",
+        ] {
+            assert_eq!(
+                edit_client_config_text(src),
+                (src.to_string(), false),
+                "{src:?}"
+            );
         }
+    }
+
+    /// 是别的值（默认的 10 MB、更大的值、无效值、空值）：改成 `-1`，同节别的行不动。
+    #[test]
+    fn client_config_other_values_become_unlimited() {
+        for v in ["10240", "2097152", "0", "big", ""] {
+            let src = format!("[Log]\nFoo=1\nFileSizeLimit.Int={v}\n");
+            assert_eq!(
+                edit_client_config_text(&src),
+                ("[Log]\nFoo=1\nFileSizeLimit.Int=-1\n".to_string(), true),
+                "{v:?}"
+            );
+        }
+    }
+
+    /// CRLF 与 LF 各自保持，末尾换行的有无也照原文。
+    #[test]
+    fn client_config_keeps_line_endings() {
+        assert_eq!(
+            edit_client_config_text("[Aurora]\r\nEnv=eu").0,
+            "[Aurora]\r\nEnv=eu\r\n\r\n[Log]\r\nFileSizeLimit.Int=-1"
+        );
+        assert_eq!(
+            edit_client_config_text("[Aurora]\nEnv=eu\n").0,
+            "[Aurora]\nEnv=eu\n\n[Log]\nFileSizeLimit.Int=-1\n"
+        );
+    }
+
+    /// 非 UTF-8（记事本 ANSI 存的 GBK 注释）与 UTF-16：按原编码回写，补改的行之外一个字节不动。
+    #[test]
+    fn client_config_round_trips_its_encoding() {
+        // 「# 炉石日志」的 GBK 编码（不是合法 UTF-8）
+        let comment: &[u8] = &[b'#', b' ', 0xC2, 0xAF, 0xCA, 0xAF, 0xC8, 0xD5, 0xD6, 0xBE];
+        let mut gbk = comment.to_vec();
+        gbk.extend_from_slice(b"\r\n[Log]\r\nFileSizeLimit.Int=10240\r\n");
+        let (text, enc) = decode_log_config(&gbk);
+        assert_eq!(enc, ConfigEncoding::Bytes);
+        let (out, changed) = edit_client_config_text(&text);
+        assert!(changed);
+        let mut want = comment.to_vec();
+        want.extend_from_slice(b"\r\n[Log]\r\nFileSizeLimit.Int=-1\r\n");
+        assert_eq!(encode_log_config(&out, enc), want);
+        let utf16 = encode_log_config("[Aurora]\r\nEnv=eu\r\n", ConfigEncoding::Utf16Le);
+        let (text, enc) = decode_log_config(&utf16);
+        let written = encode_log_config(&edit_client_config_text(&text).0, enc);
+        assert_eq!(
+            decode_log_config(&written),
+            (
+                "[Aurora]\r\nEnv=eu\r\n\r\n[Log]\r\nFileSizeLimit.Int=-1\r\n".to_string(),
+                ConfigEncoding::Utf16Le
+            )
+        );
     }
 }

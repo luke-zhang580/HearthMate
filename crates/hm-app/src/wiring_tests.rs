@@ -537,11 +537,13 @@ fn click_through_panic_falls_back_to_force_click_through() {
     assert!(!fired.load(Ordering::SeqCst), "正常一拍不触发兜底");
 }
 
-/// 记录型 [`crate::app::ProcessIoEffects`]：按调用顺序记下每一步，`install_dir_changed` 决定重算安装目录的结论。
+/// 记录型 [`crate::app::ProcessIoEffects`]：按调用顺序记下每一步，`install_dir_changed` / `client_config_changed`
+/// 决定重算安装目录与 `client.config` 那一步的结论。
 #[derive(Default)]
 struct ProcessIoRecorder {
     calls: Mutex<Vec<&'static str>>,
     install_dir_changed: bool,
+    client_config_changed: bool,
 }
 
 impl ProcessIoRecorder {
@@ -567,6 +569,14 @@ impl crate::app::ProcessIoEffects for ProcessIoRecorder {
         self.push("install_dir");
         self.install_dir_changed
     }
+    fn sync_client_config(&self, force: bool) -> bool {
+        self.push(if force {
+            "client_config(force)"
+        } else {
+            "client_config"
+        });
+        self.client_config_changed
+    }
     fn refit_on_display_change(&self) {
         self.push("refit");
     }
@@ -574,6 +584,7 @@ impl crate::app::ProcessIoEffects for ProcessIoRecorder {
 
 /// CR-54：Tauri 没有 screen 事件，显示器增删 / 缩放变化随进程探测那一拍轮询——阻塞池那一半
 /// （[`crate::app::process_io_steps`]）每拍都查显示器；炉石刚退出时先重跑 `log.config` 自检（F2-01）。
+/// 安装目录 `client.config` 排在重算安装目录之后（用这一拍刚算出的目录），炉石刚退出时强制重做。
 /// A10：经效果替身断言调用序列，替掉钉 `hs_process_io_tick` 函数体的源码锁。
 #[test]
 fn process_check_tick_polls_display_changes() {
@@ -582,13 +593,30 @@ fn process_check_tick_polls_display_changes() {
         !crate::app::process_io_steps(false, &fx),
         "什么都没变：不广播"
     );
-    assert_eq!(fx.take(), ["logs", "install_dir", "refit"]);
+    assert_eq!(fx.take(), ["logs", "install_dir", "client_config", "refit"]);
     assert!(!crate::app::process_io_steps(true, &fx));
     assert_eq!(
         fx.take(),
-        ["log_config", "logs", "install_dir", "refit"],
-        "炉石刚退出：先重跑 log.config 自检"
+        [
+            "log_config",
+            "logs",
+            "install_dir",
+            "client_config(force)",
+            "refit"
+        ],
+        "炉石刚退出：先重跑 log.config 自检，client.config 一起重做"
     );
+}
+
+/// `client.config` 那一步的结论变了（写失败露出 / 写成收起状态页那一行）：要广播。
+#[test]
+fn process_check_tick_broadcasts_client_config_changes() {
+    let fx = ProcessIoRecorder {
+        client_config_changed: true,
+        ..ProcessIoRecorder::default()
+    };
+    assert!(crate::app::process_io_steps(false, &fx));
+    assert_eq!(fx.take(), ["logs", "install_dir", "client_config", "refit"]);
 }
 
 /// IR-D-07：进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
@@ -607,7 +635,7 @@ fn process_check_tick_broadcasts_install_dir_changes() {
     );
     assert_eq!(
         fx.take(),
-        ["logs", "install_dir", "refit"],
+        ["logs", "install_dir", "client_config", "refit"],
         "变了也照样查显示器"
     );
 }
