@@ -141,10 +141,23 @@ fn created_by_game(observed: &EntityOriginObservation) -> bool {
         })
 }
 
+/// Cards whose CREATOR / DISPLAYED_CREATOR tag on another entity does not prove a live
+/// creation (HDT `CreatorChanged` and Firestone's original-card reinsertion exceptions):
+/// Far Sight `CS2_053`, Whizbang the Wonderful `BOT_914` / `BOT_914h`, Splendiferous Whizbang
+/// `TOY_700`, Overplanner `VAC_444`, Adaptive Amalgam `VAC_958`. `docs/card-support-questions.md`
+/// Q13 only states the general origin-eligibility rule; the per-card evidence (HDT
+/// `CreatorChanged`, Firestone's original-card reinsertion exceptions) sits in the source
+/// ledger `origin-history-source-review/review.json` under `target/`, outside the repository,
+/// and enters the repository as the table's `src` when the list is registered as a rule table
+/// (D's L11). Base ids only: the lookup strips the set prefix first, so a prefixed entry would never
+/// match (`unreliable_creator_cards_are_base_ids`). Not a registered rule table: the ids are
+/// not checked against the card fixture like `data/rules` tables are (H-115).
+const UNRELIABLE_CREATOR_CARDS: [&str; 6] = [
+    "CS2_053", "BOT_914", "BOT_914h", "TOY_700", "VAC_444", "VAC_958",
+];
+
 fn reliable_creator(entity_id: i64, source: &OriginCreator) -> bool {
-    // HDT CreatorChanged and Firestone's original-card reinsertion exceptions,
-    // pinned in origin-history-source-review/review.json (H1/F5). Requiring a
-    // live physical birth in addition to this predicate is essential.
+    // Requiring a live physical birth in addition to this predicate is essential.
     source.entity_id > 0
         && source.entity_id != entity_id
         && source.controller > 0
@@ -157,10 +170,7 @@ fn reliable_creator(entity_id: i64, source: &OriginCreator) -> bool {
                 "MINION" | "SPELL" | "WEAPON" | "HERO" | "HERO_POWER" | "LOCATION" | "ENCHANTMENT"
             )
         )
-        && !matches!(
-            strip_set_prefix(&source.card_id),
-            "CS2_053" | "BOT_914" | "BOT_914h" | "TOY_700" | "VAC_444" | "VAC_958"
-        )
+        && !UNRELIABLE_CREATOR_CARDS.contains(&strip_set_prefix(&source.card_id))
 }
 
 /// Entities that are never held in a hand cannot become a recorded play. An
@@ -625,6 +635,22 @@ mod tests {
             fact(&[(cleared, false)]).relative_to(1, "X"),
             PlayOrigin::NonInitial
         );
+    }
+
+    /// H-115: the exclusion table is matched after `strip_set_prefix`, so every entry must
+    /// already be a base id (a prefixed entry would never match) and must be listed once;
+    /// every entry, prefixed or not, is then an unreliable creator.
+    #[test]
+    fn unreliable_creator_cards_are_base_ids() {
+        let mut seen = std::collections::BTreeSet::new();
+        for id in UNRELIABLE_CREATOR_CARDS {
+            assert_eq!(strip_set_prefix(id), id, "{id} is not a base id");
+            assert!(seen.insert(id), "{id} listed twice");
+            for card_id in [id.to_owned(), format!("CORE_{id}"), format!("VAN_{id}")] {
+                let creator = source(30, &card_id, "MINION", "PLAY").expect("source");
+                assert!(!reliable_creator(10, &creator), "{card_id}");
+            }
+        }
     }
 
     #[test]

@@ -358,7 +358,7 @@ impl GenPoolFilter {
         }
     }
 
-    /// 是否属于「时间线相对过滤器」（TS 里四选一即走 `timelineCards`）。
+    /// 是否属于「时间线相对过滤器」：下列条件任一成立即走出牌时间线（TS 的 `timelineCards`）。
     #[must_use]
     pub fn needs_play_timeline(&self) -> bool {
         self.last_played == Some(true)

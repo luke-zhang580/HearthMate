@@ -165,8 +165,9 @@ fn choices() {
         ("[entityName=A S#111 id=2 player=1]", Some(1));
         ("[entityName=B J#222 id=3 player=2]", Some(2));
         ("[entityName=B J#222 id=3]", Some(2));
-        ("1", Some(1));
-        ("2", Some(2));
+        ("2", Some(1));
+        ("3", Some(2));
+        ("1", None);
         ("99", None);
     ] {
         for fields in ["", "TaskList=1 ", "TaskList=1 Extra=0 "] {

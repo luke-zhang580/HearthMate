@@ -1630,7 +1630,8 @@ impl Tracker {
         if ev.tag == "ACTIVATABLE_MINION_ABILITY_USED_4" {
             self.cs.titan_used4.insert(ev.entity_id, ev.value);
         }
-        // HDT AssembledHalves: first=trigger, second=effect; 1 marks an offered half.
+        // HDT AssembledHalves: first=trigger, second=effect. A choice entity sets the half it
+        // does NOT provide to 1; the other (dbf) half is the one it offers (`offered_half`).
         if ev.tag == "CRAFTABLE_FIRST_HALF_DBID" || ev.tag == "CRAFTABLE_SECOND_HALF_DBID" {
             let half = usize::from(ev.tag == "CRAFTABLE_SECOND_HALF_DBID");
             if let Some(slot) = self
@@ -1830,7 +1831,7 @@ impl Tracker {
         let is_current = d.as_ref().map(|d| d.choice_id) == current_choice && d.is_some();
         self.finish_live_assembly(choice_id);
         if is_current || choice_id.is_none() {
-            if let Some(closed) = self.game_vm().match_started_at.zip(current_choice) {
+            if let Some(closed) = self.match_started_at().zip(current_choice) {
                 self.closed_assembly_choice = Some(closed);
             }
             self.cs.discover = None;
@@ -3131,7 +3132,7 @@ impl Tracker {
                 }
                 let mechanics = card.as_ref().and_then(|c| c.mechanics.clone());
                 if !countered && !spell {
-                    self.note_oracle_play(ev.card_id, card_type.as_deref(), mechanics.as_deref());
+                    self.note_oracle_play(ev.card_id, mechanics.as_deref());
                 }
             }
         }
@@ -4748,16 +4749,9 @@ impl Tracker {
         }
     }
 
-    /// TS `noteOraclePlay`。
-    pub fn note_oracle_play(
-        &mut self,
-        card_id: &str,
-        card_type: Option<&str>,
-        mechanics: Option<&[String]>,
-    ) {
-        if card_type == Some("SPELL") {
-            self.record_held_spell(card_id, PlayTargetObservation::completed(false));
-        }
+    /// TS `noteOraclePlay`：我方成功打出（未被反制）的非法术牌的 oracle 记账。法术不走这里——
+    /// 调用方按类型分流，持有期记录由 `record_spell_cast` 按真实封口观测记，不在这里当作已成功。
+    fn note_oracle_play(&mut self, card_id: &str, mechanics: Option<&[String]>) {
         // 31.4.2 起摄影师与快照每局仅生效一次
         if self.rules.oracle_base_id(card_id) == "ETC_113" && self.cs.fizzle_snapshot.is_none() {
             self.cs.fizzle_snapshot = Some(self.cs.my_hand.values().cloned().collect());
@@ -5226,6 +5220,21 @@ BLOCK_END",
         });
         assert_eq!(line, batch);
         assert_eq!(batch, Some((Vec::new(), 0, true)));
+    }
+
+    /// H-122：法术的持有期记录只由 `record_spell_cast` 按真实封口观测记一次——施放 FB 封口后，
+    /// 手里的持有期 oracle 101 恰好记到一条 FB，没有别处再补一条「已成功」的重复记录。
+    #[test]
+    fn a_sealed_cast_is_held_exactly_once() {
+        let log = format!("+101 TSC_087\n:t=M\n:p=1\n:z=HAND\n{CAST_OPEN}\n.");
+        let [line, batch] = BOTH.map(|chunk| {
+            let t = table(&log, chunk);
+            t.cs.held_spell_casts
+                .get(&101)
+                .map(|r| (r.spells.clone(), r.pending.len(), r.incomplete))
+        });
+        assert_eq!(line, batch);
+        assert_eq!(batch, Some((vec!["FB".to_owned()], 0, false)));
     }
 
     #[test]

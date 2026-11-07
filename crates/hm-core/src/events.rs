@@ -329,7 +329,7 @@ pub enum PowerEvent {
     /// 回溯（Rewind）日志标记。USED_REWIND 也出现在重新结算后的定义中，
     /// 单独的标记不能代表整回合都在重放；真正撤销由 ActionRollback 指定。
     /// `source` 是识别依据：`GAME_RESET`（块）/ `RESET_GAME`（行）/ `USED_REWIND`（标签）。
-    /// Rust 新增（TS 联合里没有），排在最后。
+    /// Rust 新增（TS 联合里没有）。
     Rewind { source: String },
 
     /// 顶层 PLAY 开始前的状态边界，包括尚未揭示的对手卡牌和英雄技能。

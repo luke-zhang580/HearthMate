@@ -329,32 +329,17 @@ static DEFERRED_COMBAT_TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
 /// 只在构筑转发的战斗关键词：战棋事件流不含它们（战棋包不消费）。
 const CONSTRUCTED_KEYWORD_TAGS: [&str; 4] = ["RUSH", "CHARGE", "ELUSIVE", "IMMUNE_WHILE_ATTACKING"];
 
-/// 构筑随从入场后（独立 ZONE 变化、推迟到块尾的打出、定义块入场或在场揭示）按此顺序补发缓存的
-/// 战斗标签（事件顺序可见）。其中的关键词不在这里发，统一由 `emit_cached_keywords` 在其后补发。
-/// `RUSH` 之前是 TS 数组顺序，`RUSH` 起为 Rust 新增。
-const CONSTRUCTED_PLAY_COMBAT_TAGS: [&str; 21] = [
-    "ATK",
-    "HEALTH",
-    "DAMAGE",
-    "TAUNT",
-    "DIVINE_SHIELD",
-    "POISONOUS",
-    "VENOMOUS",
-    "REBORN",
-    "WINDFURY",
-    "MEGA_WINDFURY",
-    "STEALTH",
-    "FROZEN",
-    "DORMANT",
-    "LIFESTEAL",
-    "SILENCED",
-    "IMMUNE",
-    "CANT_ATTACK",
-    "RUSH",
-    "CHARGE",
-    "ELUSIVE",
-    "IMMUNE_WHILE_ATTACKING",
-];
+/// 构筑实体入场后（独立 ZONE 变化、推迟到块尾的打出、定义块入场或在场揭示）按卡牌类型补发的
+/// 缓存数值标签，顺序即事件顺序：随从攻 / 血 / 伤害，武器另带耐久，地标带冷却。关键词不在这里——
+/// 一律由 `emit_cached_keywords` 在其后补发；TS 数组里混在后面的关键词项在这条路径上从未发出过
+/// （消费方一直跳过关键词），已删去，`constructed_play_tags_hold_no_keywords` 用例把关。
+fn constructed_play_tags(card_type: Option<&str>) -> &'static [&'static str] {
+    match card_type {
+        Some("WEAPON") => &["ATK", "HEALTH", "DURABILITY", "DAMAGE"],
+        Some("LOCATION") => &["HEALTH", "DAMAGE", "LOCATION_ACTION_COOLDOWN"],
+        _ => &["ATK", "HEALTH", "DAMAGE"],
+    }
+}
 
 /// Numeric tags a full definition leaves out when they are 0 and whose consumers
 /// tell "absent" (unknown) from 0. The entities each one covers:
@@ -1238,6 +1223,7 @@ impl PowerLogParser {
 
     /// 玩家引用 → playerId。名字匹配必须精确（L6）：子串匹配会把 `Bob#1` 的发现事件
     /// 归给 `Bob#12`。先按完整 BattleTag 全等，引用不带 `#` 时再按去掉 `#id` 的全名全等。
+    /// 数字引用：`[… player=N]` 的 `player=` 是 PlayerID，`id=N` 与裸数字是 EntityID。
     fn resolve_player_ref(&self, r: &str) -> i64 {
         let name = r.trim();
         if !name.is_empty() {
@@ -1275,12 +1261,10 @@ impl PowerLogParser {
             let eid = js_parse_int(&caps[1]).unwrap_or(0);
             return self.player_id_of_entity(eid);
         }
-        if let Ok(pid) = name.parse::<i64>() {
-            return if self.players.contains_key(&pid) {
-                pid
-            } else {
-                0
-            };
+        // 裸数字是 EntityID（与 PLAYSTATE 的 `handle_play_state`、`ref_entity_id` 同口径）：是玩家
+        // 实体就取其 PlayerID，GameEntity / 非玩家实体 / 未知 id 为 0（H-116）。
+        if RE_ALL_DIGITS.is_match(name) {
+            return js_parse_int(name).map_or(0, |eid| self.player_id_of_entity(eid));
         }
         0
     }
@@ -3581,15 +3565,11 @@ impl PowerLogParser {
         if let Some(value) = self.tag_of(id, "ZONE_POSITION").map(str::to_owned) {
             self.emit_entity_tag(id, "ZONE_POSITION", &value);
         }
-        let tags: &[&str] = match self.tag_of(id, "CARDTYPE") {
-            Some("WEAPON") => &["ATK", "HEALTH", "DURABILITY", "DAMAGE"],
-            Some("LOCATION") => &["HEALTH", "DAMAGE", "LOCATION_ACTION_COOLDOWN"],
-            _ => &CONSTRUCTED_PLAY_COMBAT_TAGS,
-        };
-        let effect = matches!(self.tag_of(id, "CARDTYPE"), Some("WEAPON" | "LOCATION"));
+        let card_type = self.tag_of(id, "CARDTYPE");
+        let tags = constructed_play_tags(card_type);
+        let effect = matches!(card_type, Some("WEAPON" | "LOCATION"));
         for tag in tags {
-            if crate::markers::is_entity_keyword(tag) || (!effect && skip.iter().any(|s| s == tag))
-            {
+            if !effect && skip.iter().any(|s| s == tag) {
                 continue;
             }
             if let Some(value) = self.tag_of(id, tag).map(str::to_owned) {
@@ -5606,6 +5586,69 @@ mod tests {
         assert_eq!((effect.atk, effect.durability), (Some(3), Some(2)));
     }
 
+    /// H-112：入场补发的数值标签表不含关键词——关键词一律由 `emit_cached_keywords` 其后补发，
+    /// 表里混进关键词只会被白白跳过。随从表就是攻 / 血 / 伤害三项，顺序固定。
+    #[test]
+    fn constructed_play_tags_hold_no_keywords() {
+        for card_type in [
+            None,
+            Some("MINION"),
+            Some("HERO"),
+            Some("WEAPON"),
+            Some("LOCATION"),
+        ] {
+            let tags = super::constructed_play_tags(card_type);
+            assert!(!tags.is_empty(), "{card_type:?}");
+            for tag in tags {
+                assert!(
+                    !crate::markers::is_entity_keyword(tag),
+                    "{card_type:?} 表里有关键词 {tag}"
+                );
+            }
+        }
+        assert_eq!(
+            super::constructed_play_tags(Some("MINION")),
+            ["ATK", "HEALTH", "DAMAGE"]
+        );
+    }
+
+    /// H-112：构筑随从独立移区入场后，补发顺序是费用、攻 / 血（缓存里有的）在前、关键词在后，
+    /// 各发一次；没缓存的伤害不补。
+    #[test]
+    fn minion_entering_play_republishes_stats_then_keywords_once() {
+        use crate::test_support::scenario;
+        let mut p = scenario::effect_parser();
+        let events = run_lines(
+            &mut p,
+            "@1 STEP=MAIN_READY
++50 M_TAUNT
+:t=M
+:p=1
+:z=HAND
+:COST=2
+:ATK=3
+:HEALTH=4
+:RUSH=1
+:TAUNT=1
+@50 z=PLAY",
+        );
+        let entered = zone_at(&events, 50, "HAND", "PLAY").expect("入场 Zone");
+        let republished: Vec<&str> = events[entered..]
+            .iter()
+            .filter_map(|e| match e {
+                PowerEvent::EntityTag {
+                    entity_id: 50, tag, ..
+                } => Some(tag.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            republished,
+            ["COST", "ATK", "HEALTH", "TAUNT", "RUSH"],
+            "{events:?}"
+        );
+    }
+
     /// LOG-01：打出中途改写身份（抉择随从等 CHANGE_ENTITY）：挂起的 Zone 与原身份的揭示先发，再发新身份。
     #[test]
     fn transformed_play_publishes_the_original_entry_first() {
@@ -6112,6 +6155,40 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
                     PowerEvent::Discover { choice_id, player_id: Some(1), .. } if *choice_id == id)),
                 "{head}: {events:?}"
             );
+        }
+    }
+
+    /// H-116：`Player=` 是裸数字时按 EntityID 解（与 PLAYSTATE 同口径）：实体 2 是 1 号玩家、
+    /// 实体 3 是 2 号玩家，GameEntity 与未知实体没有归属；不按 PlayerID 猜。
+    #[test]
+    fn numeric_choices_player_ref_is_an_entity_id() {
+        use crate::test_support::scenario;
+        for (reference, expected) in [("2", Some(1)), ("3", Some(2)), ("1", None), ("77", None)] {
+            let mut p = scenario::effect_parser();
+            let mut events = Vec::new();
+            scenario::parse(
+                &mut p,
+                &mut events,
+                "EntityChoices",
+                &format!(
+                    "id=5 Player={reference} TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1"
+                ),
+            );
+            scenario::parse(
+                &mut p,
+                &mut events,
+                "EntityChoices",
+                "Entities[0]=[entityName=Fireball id=41 zone=SETASIDE zonePos=0 cardId=CS2_029 player=1]",
+            );
+            let player = events.iter().find_map(|e| match e {
+                PowerEvent::Discover {
+                    choice_id: 5,
+                    player_id,
+                    ..
+                } => Some(*player_id),
+                _ => None,
+            });
+            assert_eq!(player, Some(expected), "Player={reference}: {events:?}");
         }
     }
 
