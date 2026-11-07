@@ -62,8 +62,8 @@
 //!
 //! | 路径 | 正文 | 版本闸门 | 详见 |
 //! | --- | --- | --- | --- |
-//! | `<cacheDir>/cards-<locale>-v6.json` | **裸** `CardData[]`（无外层信封） | 文件名带 v6；深校验不过即删文件自愈 | [`cards::snapshot`] |
-//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?: number, fetchedAt: number }` | `v != 1` 直接忽略 | [`cards::db`] |
+//! | `<cacheDir>/cards-<locale>-v7.json` | **裸** `CardData[]`（无外层信封） | 文件名带 v7；深校验不过即删文件自愈 | [`cards::snapshot`] |
+//! | `<cacheDir>/cards-<locale>-v7.meta.json` | `{ v: 1, build?: number, fetchedAt: number }` | `v != 1` 直接忽略 | [`cards::db`] |
 //! | `<cacheDir>/card-sets-v1.json` | `{ v: 1, standardBuild?, arenaBuild?, standard?: string[], arena?: string[] }`（两表写前排序） | `v != 1` 忽略 | [`cards::sets`] |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 的 `{ v, locale, build, generatedAt, cards }` | `v != 1` 忽略 | [`cards::snapshot`] |
 //! | `<userData>/cards/related-cards.json`、`data/related-cards.json` | `{ children: {dbfId: number[]}, parents: {dbfId: number} }`（键是字符串化 dbfId） | 无版本；深校验 + 条目数闸门 | [`cards::related`] |

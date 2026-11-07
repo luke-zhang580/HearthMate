@@ -4037,7 +4037,7 @@ exports.RELATED_CARDS_DATA = {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         // 缓存文件的位置被一个同名目录占住：落盘必失败
-        std::fs::create_dir_all(dir.path().join("cards").join("cards-zhCN-v6.json"))
+        std::fs::create_dir_all(dir.path().join("cards").join("cards-zhCN-v7.json"))
             .expect("占位目录");
         let stub = StubHttpClient::new();
         stub.route_bytes(

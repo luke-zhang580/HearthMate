@@ -301,7 +301,7 @@ mod tests {
 
     fn seeded(dir: &Path, locale: &str, name: &str) -> CardsService {
         std::fs::write(
-            dir.join(format!("cards-{locale}-v6.json")),
+            dir.join(format!("cards-{locale}-v7.json")),
             json!([{ "id": "CS2_029", "dbfId": 315, "name": name, "cost": 4 }]).to_string(),
         )
         .expect("seed cache");

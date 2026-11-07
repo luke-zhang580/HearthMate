@@ -452,10 +452,10 @@ pub fn prepare_cards_cache(
 ) -> Result<hm_data::cards::CardsDb, String> {
     let bytes = serde_json::to_vec(cards).map_err(|e| e.to_string())?;
     let sha = hm_core::util::sha256_hex(&bytes);
-    std::fs::write(dir.join(format!("cards-{locale}-v6.json")), bytes)
+    std::fs::write(dir.join(format!("cards-{locale}-v7.json")), bytes)
         .map_err(|e| e.to_string())?;
     std::fs::write(
-        dir.join(format!("cards-{locale}-v6.meta.json")),
+        dir.join(format!("cards-{locale}-v7.meta.json")),
         format!(r#"{{"v":1,"build":{build},"bodySha256":"{sha}"}}"#),
     )
     .map_err(|e| e.to_string())?;
@@ -550,6 +550,10 @@ fn card_from_json(v: &serde_json::Value) -> CardData {
         cost: i64_field(v, "cost").unwrap_or(0),
         card_type: str_field(v, "type"),
         rarity: str_field(v, "rarity"),
+        elite: v
+            .get("elite")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
         card_class: str_field(v, "cardClass"),
         classes: v.get("classes").map(string_list),
         set: str_field(v, "set"),

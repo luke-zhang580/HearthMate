@@ -23,13 +23,13 @@
 //! `get / get_by_alias / get_by_dbf` 返回 `Option<&CardData>`（引用，不是拷贝），
 //! 所以索引里存的必须是 hm-core 那个类型本身，不能是本包的等价物。
 //!
-//! 但磁盘契约管不了 hm-core：`cards-<locale>-v6.json` 的可选字段「缺省即不写」、
+//! 但磁盘契约管不了 hm-core：`cards-<locale>-v7.json` 的可选字段「缺省即不写」、
 //! 整值 `f64` 要写成整数，这些 serde 细节不该爬进纯逻辑层。于是拆成两个类型：
 //!
 //! | 类型 | 职责 | serde |
 //! | --- | --- | --- |
 //! | [`CardData`]（hm-core） | 内存索引与全部查询的返回类型；`cost` 等为 `i64`，`collectible` / `bgPool` 为 `bool` | 无 |
-//! | [`CardDataWire`] | 磁盘 / 网络形态（v6 缓存、随包快照、HSJSON 裁剪产物） | 有 |
+//! | [`CardDataWire`] | 磁盘 / 网络形态（v7 缓存、随包快照、HSJSON 裁剪产物） | 有 |
 //!
 //! 转换只发生在**建索引那一刻**（消费 [`CardDataWire`] 的字段），落盘走的一直是
 //! [`CardDataWire`]，因此 `bgPool` 这类「HSJSON 没给就不写」的字段不会因为内存里
@@ -60,7 +60,7 @@ use std::cmp::Ordering;
 
 /// 卡牌库条目的**磁盘 / 网络形态**（`archive/electron-ts:src/main/cards.ts` 的 `CardData`）。
 ///
-/// **磁盘格式**：`cards-<locale>-v6.json` 就是这个结构的数组；字段名 camelCase，可选字段缺省即不写。
+/// **磁盘格式**：`cards-<locale>-v7.json` 就是这个结构的数组；字段名 camelCase，可选字段缺省即不写。
 ///
 /// 内存索引用的是 [`CardData`]（hm-core 的那个），两者的分工见模块头。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -75,6 +75,9 @@ pub struct CardDataWire {
     pub card_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<String>,
+    /// HearthstoneJSON `elite`（传说边框）：只在稀有度缺失时写 `true`（`card-support-questions.md` Q21）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elite: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card_class: Option<String>,
     /// HearthstoneJSON 多职业字段；存在时优先于 `card_class` 判定可用职业。
@@ -144,6 +147,7 @@ impl From<CardDataWire> for CardData {
             cost: wire.cost as i64,
             card_type: wire.card_type,
             rarity: wire.rarity,
+            elite: wire.elite.unwrap_or(false),
             card_class: wire.card_class,
             classes: wire.classes,
             set: wire.set,
@@ -199,7 +203,7 @@ impl From<&CardData> for CardDataWire {
     /// **只用于测试与工具**：正常落盘路径写的一直是下载 / 快照解出来的原始
     /// [`CardDataWire`]，不经过这一步。原因是 `bgPool` / `collectible` 是
     /// 「HSJSON 给了才写」的可选字段，而内存形态已经摊平成 `bool`，反向转换只能
-    /// 无条件写出来——那会让 `cards-*-v6.json` 多出 HSJSON 没给的字段。
+    /// 无条件写出来——那会让 `cards-*-v7.json` 多出 HSJSON 没给的字段。
     fn from(core: &CardData) -> Self {
         Self {
             id: core.id.clone(),
@@ -208,6 +212,7 @@ impl From<&CardData> for CardDataWire {
             cost: core.cost as f64,
             card_type: core.card_type.clone(),
             rarity: core.rarity.clone(),
+            elite: core.elite.then_some(true),
             card_class: core.card_class.clone(),
             classes: core.classes.clone(),
             set: core.set.clone(),
@@ -262,7 +267,7 @@ pub struct RuneCostWire {
 /// 把整值 `f64` 写成 JSON 整数（`4` 而不是 `4.0`）。
 ///
 /// 整数形态是当前格式的字节：Rust 默认 `f64` 序列化出 `4.0`，而随包快照、金标快照、
-/// `cards-*-v6.json` 与云信封都写成 `4`（与 HSJSON 原文一致），换写法会改动这些文件的字节。
+/// `cards-*-v7.json` 与云信封都写成 `4`（与 HSJSON 原文一致），换写法会改动这些文件的字节。
 pub(crate) fn serialize_f64_compact<S: serde::Serializer>(
     value: &f64,
     serializer: S,
@@ -330,8 +335,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn card_data_round_trips_v6_cache_shape() {
-        // 格式锁：cards-*-v6.json 的条目必须能原样读回、原样写回。
+    fn card_data_round_trips_v7_cache_shape() {
+        // 格式锁：cards-*-v7.json 的条目必须能原样读回、原样写回。
         let text = r#"{"id":"CS2_029","dbfId":315,"name":"火球术","cost":4,"type":"SPELL","rarity":"FREE","cardClass":"MAGE","set":"CORE","collectible":true,"mechanics":["SECRET"],"attack":0}"#;
         let card: CardDataWire = serde_json::from_str(text).expect("parse");
         assert_eq!(card.id, "CS2_029");
@@ -351,7 +356,7 @@ mod tests {
     #[test]
     fn cards_json_atomic_write_forwards_to_shared_fs() {
         let dir = tempfile::tempdir().expect("临时目录");
-        let file = dir.path().join("sub").join("cards-zhCN-v6.json");
+        let file = dir.path().join("sub").join("cards-zhCN-v7.json");
         let value = serde_json::json!({ "a": [1, 2.5, "中"], "b": null });
         write_json_atomic(&file, &value).expect("首写");
         write_json_atomic(&file, &value).expect("覆盖写");

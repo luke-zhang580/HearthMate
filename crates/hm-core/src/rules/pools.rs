@@ -281,7 +281,7 @@ pub fn draw_pool_card_of(c: &crate::cards_db::CardData) -> DrawPoolCard {
         health: c.health,
         spell_school: c.spell_school.clone(),
         name: Some(c.name.clone()),
-        rarity: c.rarity.clone(),
+        rarity: c.rule_rarity(),
         card_class: c.card_class.clone(),
         classes: c.classes.clone(),
     }
@@ -1070,6 +1070,35 @@ mod tests {
 
     fn ids(cards: &[crate::cards_db::CardData]) -> Vec<&str> {
         cards.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    /// `card-support-questions.md` Q21：没有稀有度、带传说边框的衍生牌（如阿古斯传送门 `TIME_020t2`）按传说牌算，
+    /// 抽牌池与生成池同口径；有稀有度的只看稀有度。
+    #[test]
+    fn rarity_less_elite_cards_count_as_legendary() {
+        let legendary: DrawPoolFilter =
+            serde_json::from_value(serde_json::json!({ "rarity": "LEGENDARY" })).expect("过滤器");
+        let token = crate::cards_db::CardData {
+            elite: true,
+            ..card("TIME_020t2", "SPELL", 2)
+        };
+        let epic = crate::cards_db::CardData {
+            rarity: Some("EPIC".to_owned()),
+            elite: true,
+            ..card("E_1", "MINION", 3)
+        };
+        let plain = card("T_1", "SPELL", 1);
+        let hits = |c: &crate::cards_db::CardData| {
+            card_matches_draw_pool(&super::draw_pool_card_of(c), &legendary)
+        };
+        assert!(hits(&token));
+        assert!(!hits(&epic));
+        assert!(!hits(&plain));
+        let gen =
+            |c: &crate::cards_db::CardData| super::super::gen_pool::gen_pool_card_of(c).rarity;
+        assert_eq!(gen(&token).as_deref(), Some("LEGENDARY"));
+        assert_eq!(gen(&epic).as_deref(), Some("EPIC"));
+        assert_eq!(gen(&plain), None);
     }
 
     /// 集合键：最高 / 最低费按分支各自求（并列都留），排除自身按剥前缀身份，

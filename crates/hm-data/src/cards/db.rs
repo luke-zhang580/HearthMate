@@ -7,8 +7,8 @@
 //!
 //! | 路径 | 内容 | 说明 |
 //! | --- | --- | --- |
-//! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardData[]` | 无信封，字段 camelCase |
-//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?, bodySha256?, factsInherit? }` | `v` 不等于 1 即忽略；`bodySha256` 只在卡表确定就是 `build` 时写，读回一致才拿 `build` 当补充事实的版本（CDB-4）；`factsInherit: { from, bodySha256, changed? }` 是不是审阅过的 build 的卡表与 `from` 逐卡比对的结果（CDB-2） |
+//! | `<cacheDir>/cards-<locale>-v7.json` | 裸 `CardData[]` | 无信封，字段 camelCase |
+//! | `<cacheDir>/cards-<locale>-v7.meta.json` | `{ v: 1, build?, fetchedAt, validator?, bodySha256?, factsInherit? }` | `v` 不等于 1 即忽略；`bodySha256` 只在卡表确定就是 `build` 时写，读回一致才拿 `build` 当补充事实的版本（CDB-4）；`factsInherit: { from, bodySha256, changed? }` 是不是审阅过的 build 的卡表与 `from` 逐卡比对的结果（CDB-2） |
 //! | `<cacheDir>/card-sets-v1.json` | 见 [`crate::cards::sets`] | |
 //! | `<bundledDir>/cards-snapshot-<locale>.json.gz` | 见 [`crate::cards::snapshot`] | |
 //!
@@ -717,11 +717,11 @@ impl CardsDb {
     /* ---------------- 路径 ---------------- */
 
     fn cache_path(&self, locale: &str) -> PathBuf {
-        self.cache_dir.join(format!("cards-{locale}-v6.json"))
+        self.cache_dir.join(format!("cards-{locale}-v7.json"))
     }
 
     fn meta_path(&self, locale: &str) -> PathBuf {
-        self.cache_dir.join(format!("cards-{locale}-v6.meta.json"))
+        self.cache_dir.join(format!("cards-{locale}-v7.meta.json"))
     }
 
     fn card_sets_path(&self) -> PathBuf {
@@ -2042,7 +2042,7 @@ struct CardsLoadPlan {
     validator: Option<CardsValidator>,
 }
 
-/// 锁外读到的本地数据（v6 缓存 → 随包快照，先到先得；随包 build 更高时随包胜出）。
+/// 锁外读到的本地数据（v7 缓存 → 随包快照，先到先得；随包 build 更高时随包胜出）。
 #[derive(Debug)]
 struct LocalCardsRead {
     source: CardsDbSource,
@@ -2763,7 +2763,7 @@ fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
 /// | 段 | 持锁 | 做什么 |
 /// | --- | --- | --- |
 /// | plan | 是 | 记目标语言、取路径与超时 |
-/// | 读本地 | 否 | v6 → 随包快照；坏文件就地删 |
+/// | 读本地 | 否 | v7 → 随包快照；坏文件就地删 |
 /// | 建索引 | 否 | [`CardIndex::build`] |
 /// | commit 本地 | 是 | 换索引 + `mark_loaded` |
 /// | 探 build | 否 | 8 KB 目录索引（有本地数据时：决定要不要下载） |
@@ -3159,7 +3159,7 @@ fn fetch_official_standard_dbf_ids_with(
     Ok(ids)
 }
 
-/// `cards-<locale>-v6.meta.json` 的正文。
+/// `cards-<locale>-v7.meta.json` 的正文。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CardsCacheMeta {
     v: i64,
@@ -4282,7 +4282,7 @@ mod tests {
     }
 
     #[test]
-    fn load_uses_cache_and_writes_v6_plus_meta() {
+    fn load_uses_cache_and_writes_v7_plus_meta() {
         use crate::net::http_client::HttpResponse;
         let dir = tmp_dir("load");
         let stub = StubHttpClient::new();
@@ -4311,11 +4311,11 @@ mod tests {
         assert_eq!(db.build, Some(251_952));
         assert_eq!(db.count(), 1);
         assert!(db.persist_error.is_none(), "{:?}", db.persist_error);
-        // v6 + meta 落盘，且 meta 版本号与 TS 一致
-        let cache_text = std::fs::read_to_string(dir.join("cards-zhCN-v6.json")).expect("v6");
+        // v7 + meta 落盘，且 meta 版本号与 TS 一致
+        let cache_text = std::fs::read_to_string(dir.join("cards-zhCN-v7.json")).expect("v7");
         assert!(cache_text.starts_with('['), "裸数组，无信封：{cache_text}");
         let meta: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+            &std::fs::read_to_string(dir.join("cards-zhCN-v7.meta.json")).expect("meta"),
         )
         .expect("meta json");
         assert_eq!(meta["v"], json!(1));
@@ -4535,18 +4535,18 @@ mod tests {
         db.load(&stub, "zhCN", true);
         assert_eq!(db.build, Some(260_000), "下载成功后必须重探 build");
         let meta: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+            &std::fs::read_to_string(dir.join("cards-zhCN-v7.meta.json")).expect("meta"),
         )
         .expect("meta json");
         assert_eq!(meta["build"], json!(260_000));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 在缓存目录里放一份 v6 卡表 + meta（`build` 盖章）。
+    /// 在缓存目录里放一份 v7 卡表 + meta（`build` 盖章）。
     fn seed_cache(dir: &Path, build: i64, cards: &Value) {
-        std::fs::write(dir.join("cards-zhCN-v6.json"), cards.to_string()).expect("写缓存");
+        std::fs::write(dir.join("cards-zhCN-v7.json"), cards.to_string()).expect("写缓存");
         std::fs::write(
-            dir.join("cards-zhCN-v6.meta.json"),
+            dir.join("cards-zhCN-v7.meta.json"),
             json!({ "v": 1, "build": build, "fetchedAt": system_now_ms() }).to_string(),
         )
         .expect("写 meta");
@@ -4554,7 +4554,7 @@ mod tests {
 
     fn cached_build(dir: &Path) -> Option<i64> {
         let meta: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+            &std::fs::read_to_string(dir.join("cards-zhCN-v7.meta.json")).expect("meta"),
         )
         .expect("meta json");
         meta["build"].as_i64()
@@ -4629,7 +4629,7 @@ mod tests {
             "上游有 build 目录时不碰 latest 别名"
         );
         assert_eq!(cached_build(&dir), Some(251_952));
-        let cached = std::fs::read_to_string(dir.join("cards-zhCN-v6.json")).expect("缓存");
+        let cached = std::fs::read_to_string(dir.join("cards-zhCN-v7.json")).expect("缓存");
         assert!(cached.contains("NEW_1"), "落盘的也是 251952 的卡表");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4815,8 +4815,8 @@ mod tests {
             .to_string();
         let hash = hm_core::util::sha256_hex(body.as_bytes());
         let fabled = |meta: Value| {
-            std::fs::write(dir.join("cards-zhCN-v6.json"), &body).expect("写缓存");
-            std::fs::write(dir.join("cards-zhCN-v6.meta.json"), meta.to_string()).expect("写 meta");
+            std::fs::write(dir.join("cards-zhCN-v7.json"), &body).expect("写缓存");
+            std::fs::write(dir.join("cards-zhCN-v7.meta.json"), meta.to_string()).expect("写 meta");
             let mut db = db_in(&dir);
             assert!(db.load_cache_only("zhCN"));
             assert_eq!(db.build, Some(256_589), "比新旧用的 build 照旧");
@@ -4876,7 +4876,7 @@ mod tests {
                 exact
             );
             let meta: Value = serde_json::from_str(
-                &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+                &std::fs::read_to_string(dir.join("cards-zhCN-v7.meta.json")).expect("meta"),
             )
             .expect("json");
             assert_eq!(meta.get("bodySha256").is_some(), exact, "{meta}");
@@ -4899,7 +4899,7 @@ mod tests {
 
     fn meta_of(dir: &Path) -> Value {
         serde_json::from_str(
-            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+            &std::fs::read_to_string(dir.join("cards-zhCN-v7.meta.json")).expect("meta"),
         )
         .expect("json")
     }
@@ -4981,7 +4981,7 @@ mod tests {
         };
         check(&db);
         let meta = meta_of(&dir);
-        let body = std::fs::read(dir.join("cards-zhCN-v6.json")).expect("正文");
+        let body = std::fs::read(dir.join("cards-zhCN-v7.json")).expect("正文");
         assert_eq!(
             meta["factsInherit"],
             json!({
@@ -5095,14 +5095,14 @@ mod tests {
         let dir = tmp_dir("inherit-stale");
         let body = json!([minion("BE_013", 132_339, 10, "Old God")]).to_string();
         let hash = hm_core::util::sha256_hex(body.as_bytes());
-        std::fs::write(dir.join("cards-zhCN-v6.json"), &body).expect("写缓存");
+        std::fs::write(dir.join("cards-zhCN-v7.json"), &body).expect("写缓存");
         let open = |inherit: Value| {
             let validator = json!({
                 "url": "https://example.invalid/cards.json", "locale": "zhCN", "build": 257_000,
                 "etag": "\"e\"", "lastModified": null, "cacheHash": hash
             });
             std::fs::write(
-                dir.join("cards-zhCN-v6.meta.json"),
+                dir.join("cards-zhCN-v7.meta.json"),
                 json!({ "v": 1, "build": 257_000, "validator": validator, "factsInherit": inherit })
                     .to_string(),
             )
@@ -5181,12 +5181,12 @@ mod tests {
     fn newer_bundled_snapshot_supersedes_older_cache_offline() {
         let dir = tmp_dir("bundled-newer");
         std::fs::write(
-            dir.join("cards-zhCN-v6.json"),
+            dir.join("cards-zhCN-v7.json"),
             json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]).to_string(),
         )
         .expect("写缓存");
         std::fs::write(
-            dir.join("cards-zhCN-v6.meta.json"),
+            dir.join("cards-zhCN-v7.meta.json"),
             json!({ "v": 1, "build": 100, "fetchedAt": system_now_ms() }).to_string(),
         )
         .expect("写 meta");
@@ -5206,7 +5206,7 @@ mod tests {
         assert!(db.count() > 1000, "用的是随包卡表：{}", db.count());
         assert!(db.get("OLD_1").is_none());
         let meta: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+            &std::fs::read_to_string(dir.join("cards-zhCN-v7.meta.json")).expect("meta"),
         )
         .expect("json");
         assert_eq!(meta["build"], json!(bundled_build), "随包落成用户缓存");
@@ -5235,16 +5235,16 @@ mod tests {
             .len();
         let old = json!([{ "id": "OLD_1", "dbfId": 1, "name": "Old", "cost": 1 }]);
 
-        // v6 缓存没有 meta：说不出 build
-        let dir = tmp_dir("unstamped-v6");
-        std::fs::write(dir.join("cards-enUS-v6.json"), old.to_string()).expect("写缓存");
+        // v7 缓存没有 meta：说不出 build
+        let dir = tmp_dir("unstamped-v7");
+        std::fs::write(dir.join("cards-enUS-v7.json"), old.to_string()).expect("写缓存");
         let mut db = open(&dir);
         db.load(&StubHttpClient::new(), "enUS", false); // 全部 404 = 离线
         assert_eq!(db.build, Some(bundled_build));
         assert!(db.count() > 1000, "用的是随包卡表：{}", db.count());
         assert!(db.get("OLD_1").is_none());
         let meta: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("cards-enUS-v6.meta.json")).expect("meta"),
+            &std::fs::read_to_string(dir.join("cards-enUS-v7.meta.json")).expect("meta"),
         )
         .expect("json");
         assert_eq!(
@@ -5260,7 +5260,7 @@ mod tests {
             .map(|i| json!({ "id": format!("GEN_{i}"), "dbfId": 10_000_000 + i, "name": format!("Card {i}"), "cost": 1 }))
             .collect();
         std::fs::write(
-            dir.join("cards-enUS-v6.json"),
+            dir.join("cards-enUS-v7.json"),
             Value::Array(rows).to_string(),
         )
         .expect("写缓存");
@@ -5272,16 +5272,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `cards-<locale>-v5.json` 不是缓存：不算已有缓存、离线与只读缓存都不读它，下载落盘后也不删。
+    /// `cards-<locale>-v6.json` 不是缓存（加 `elite` 字段时升到 v7，旧缓存里没有这个字段，`card-support-questions.md` Q21）：
+    /// 不算已有缓存、离线与只读缓存都不读它，下载落盘后也不删。
     #[test]
-    fn v5_cache_file_is_neither_read_nor_deleted() {
-        let dir = tmp_dir("v5-orphan");
-        let v5 = dir.join("cards-zhCN-v5.json");
+    fn v6_cache_file_is_neither_read_nor_deleted() {
+        let dir = tmp_dir("v6-orphan");
+        let v6 = dir.join("cards-zhCN-v6.json");
         std::fs::write(
-            &v5,
+            &v6,
             json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]).to_string(),
         )
-        .expect("写 v5");
+        .expect("写 v6");
         let mut db = db_in(&dir);
         assert!(!db.has_cache("zhCN"));
         assert!(!db.load_cache_only("zhCN"));
@@ -5301,8 +5302,8 @@ mod tests {
         db.load(&stub, "zhCN", false);
         assert_eq!(db.source, Some(CardsDbSource::Network));
         assert!(db.get("NEW_1").is_some());
-        assert!(dir.join("cards-zhCN-v6.json").exists());
-        assert!(v5.exists(), "v5 文件原样留着");
+        assert!(dir.join("cards-zhCN-v7.json").exists());
+        assert!(v6.exists(), "v6 文件原样留着");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5342,7 +5343,7 @@ mod tests {
             db.error
         );
         let cached: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("cards-zhCN-v6.json")).expect("缓存"),
+            &std::fs::read_to_string(dir.join("cards-zhCN-v7.json")).expect("缓存"),
         )
         .expect("json");
         assert_eq!(cached.as_array().map(Vec::len), Some(20), "残缺卡表不落盘");
@@ -5355,7 +5356,7 @@ mod tests {
     fn unreadable_cache_is_not_deleted() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tmp_dir("unreadable");
-        let cache = dir.join("cards-zhCN-v6.json");
+        let cache = dir.join("cards-zhCN-v7.json");
         std::fs::write(
             &cache,
             json!([{ "id": "A", "dbfId": 1, "name": "甲", "cost": 1 }]).to_string(),
@@ -5379,7 +5380,7 @@ mod tests {
     #[test]
     fn cache_reads_typed_in_one_pass_and_rejects_bad_rows() {
         let dir = tmp_dir("typed-cache");
-        let path = dir.join("cards-zhCN-v6.json");
+        let path = dir.join("cards-zhCN-v7.json");
         std::fs::write(
             &path,
             r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"mechanics":["TAUNT"]}]"#,
@@ -5410,7 +5411,7 @@ mod tests {
     #[test]
     fn corrupt_cache_is_deleted_and_self_heals() {
         let dir = tmp_dir("corrupt");
-        std::fs::write(dir.join("cards-zhCN-v6.json"), "{not json").expect("write");
+        std::fs::write(dir.join("cards-zhCN-v7.json"), "{not json").expect("write");
         let stub = StubHttpClient::new();
         stub.route_json(
             snapshot::hsjson_cards_url("zhCN"),

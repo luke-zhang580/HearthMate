@@ -8,8 +8,8 @@
 //! | 文件 | 内容 |
 //! | --- | --- |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 后的 [`CardsSnapshot`]（`{v,locale,build,generatedAt,cards}`） |
-//! | `<cacheDir>/cards-<locale>-v6.json` | 裸 `CardDataWire[]`（**没有**外层信封） |
-//! | `<cacheDir>/cards-<locale>-v6.meta.json` | `{ v: 1, build?, fetchedAt, validator?: {url,locale,build,etag,lastModified,cacheHash}, bodySha256?, factsInherit?: {from,bodySha256,changed?} }` |
+//! | `<cacheDir>/cards-<locale>-v7.json` | 裸 `CardDataWire[]`（**没有**外层信封） |
+//! | `<cacheDir>/cards-<locale>-v7.meta.json` | `{ v: 1, build?, fetchedAt, validator?: {url,locale,build,etag,lastModified,cacheHash}, bodySha256?, factsInherit?: {from,bodySha256,changed?} }` |
 
 use super::CardDataWire;
 use serde::{Deserialize, Serialize};
@@ -146,7 +146,7 @@ pub fn is_valid_card_data(v: &Value) -> bool {
             }
         }
     }
-    for key in ["collectible", "bgPool"] {
+    for key in ["collectible", "bgPool", "elite"] {
         if o.get(key).is_some_and(|x| !x.is_boolean()) {
             return false;
         }
@@ -273,6 +273,10 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
         cost: c.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
         card_type: c.get("type").and_then(Value::as_str).map(str::to_owned),
         rarity: c.get("rarity").and_then(Value::as_str).map(str::to_owned),
+        // 有稀有度的牌看稀有度就够了，只给没有稀有度、带传说边框的衍生牌留标记（`card-support-questions.md` Q21）
+        elite: (c.get("rarity").is_none_or(Value::is_null)
+            && c.get("elite").and_then(Value::as_bool) == Some(true))
+        .then_some(true),
         card_class: c
             .get("cardClass")
             .and_then(Value::as_str)
@@ -511,6 +515,44 @@ mod tests {
         // 未裁剪的字段不得混进来
         let value = serde_json::to_value(&card).expect("to_value");
         assert!(value.get("flavor").is_none());
+    }
+
+    /// `card-support-questions.md` Q21：传说边框只给没有稀有度的牌留下，写出时只有 `"elite": true`。
+    #[test]
+    fn map_hsjson_card_keeps_elite_only_without_rarity() {
+        let elite = |raw: Value| map_hsjson_card(&raw).expect("map").elite;
+        assert_eq!(
+            elite(json!({ "id": "TIME_020t2", "dbfId": 1, "elite": true })),
+            Some(true)
+        );
+        assert_eq!(
+            elite(json!({ "id": "T_1", "dbfId": 2, "elite": true, "rarity": null })),
+            Some(true)
+        );
+        assert_eq!(
+            elite(json!({ "id": "L_1", "dbfId": 3, "elite": true, "rarity": "LEGENDARY" })),
+            None,
+            "有稀有度时看稀有度"
+        );
+        assert_eq!(
+            elite(json!({ "id": "E_1", "dbfId": 4, "elite": true, "rarity": "EPIC" })),
+            None
+        );
+        assert_eq!(
+            elite(json!({ "id": "N_1", "dbfId": 5, "elite": false })),
+            None
+        );
+        assert_eq!(elite(json!({ "id": "N_2", "dbfId": 6 })), None);
+        let card = map_hsjson_card(&json!({ "id": "TIME_020t2", "dbfId": 1, "elite": true }))
+            .expect("map");
+        let value = serde_json::to_value(&card).expect("to_value");
+        assert_eq!(value.get("elite"), Some(&json!(true)));
+        assert!(card.to_core().elite);
+        let plain = serde_json::to_value(
+            map_hsjson_card(&json!({ "id": "N_2", "dbfId": 6 })).expect("map"),
+        )
+        .expect("to_value");
+        assert!(plain.get("elite").is_none(), "没有标记时不写这个键");
     }
 
     #[test]

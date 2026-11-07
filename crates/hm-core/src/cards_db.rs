@@ -65,6 +65,8 @@ pub struct CardData {
     /// TS `type`
     pub card_type: Option<String>,
     pub rarity: Option<String>,
+    /// HearthstoneJSON `elite`（传说边框），只在稀有度缺失时保留。
+    pub elite: bool,
     pub card_class: Option<String>,
     /// HearthstoneJSON 多职业字段；存在时优先于 `card_class` 判定可用职业。
     pub classes: Option<Vec<String>>,
@@ -94,6 +96,16 @@ impl CardData {
                     .iter()
                     .any(|allowed| kind.eq_ignore_ascii_case(allowed))
             })
+    }
+
+    /// 规则判定看的稀有度：没有稀有度、带传说边框的衍生牌按传说牌算
+    /// （`card-support-questions.md` Q21，与 HDT 弑君者同口径）。
+    #[must_use]
+    pub fn rule_rarity(&self) -> Option<String> {
+        match (&self.rarity, self.elite) {
+            (None, true) => Some("LEGENDARY".to_owned()),
+            (rarity, _) => rarity.clone(),
+        }
     }
 
     /// 是否带某机制（TS `card.mechanics?.includes(m)`）。

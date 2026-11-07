@@ -44,7 +44,7 @@ pub fn gen_pool_card_of(c: &crate::cards_db::CardData) -> GenPoolCard {
         races: c.races.clone(),
         spell_school: c.spell_school.clone(),
         rune_cost: c.rune_cost.map(|r| [r.blood, r.frost, r.unholy]),
-        rarity: c.rarity.clone(),
+        rarity: c.rule_rarity(),
         cost: c.cost,
         attack: c.attack,
         health: c.health,
