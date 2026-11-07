@@ -159,7 +159,7 @@ fn cards_db_built_from_snapshot_serves_lookups() {
             Some(id),
             "{id} 按 dbfId 查不到"
         );
-        assert_eq!(db.name_of(id), name);
+        assert_eq!(hm_core::CardsDb::name_of(&db, id), name);
         // trait 实现走的是同一份索引，返回的是索引里那张卡的**引用**
         let via_trait =
             hm_core::CardsDb::get_by_alias(&db, id).unwrap_or_else(|| panic!("{id} 查不到"));

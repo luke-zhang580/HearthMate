@@ -903,13 +903,6 @@ impl CardsDb {
             .map(|idx| &self.index.cards[*idx])
     }
 
-    /// 卡名（查不到时原样返回 cardId）。
-    #[must_use]
-    pub fn name_of(&self, card_id: &str) -> String {
-        self.get_by_alias(card_id)
-            .map_or_else(|| card_id.to_string(), |c| c.name.clone())
-    }
-
     /// 卡牌职业（TS 的 `classOf`）。
     #[must_use]
     pub fn class_of(&self, card_id: &str) -> Option<String> {
@@ -2016,7 +2009,7 @@ impl hm_core::CardsDb for CardsDb {
         self.is_standard_set_opt(Some(set))
     }
 
-    /* `name_of` 用 trait 的默认实现：默认实现就是「查表 + 取名」，与本包的固有 `name_of` 逐字同义。 */
+    /* `name_of` 用 trait 的默认实现（别名查表取名，查不到回落 cardId）。 */
 
     fn bg_minions_by_tier(&self) -> BgMinionPool {
         self.bg_minions_by_tier()
@@ -3590,8 +3583,8 @@ mod tests {
         assert_eq!(db.get("CS2_029").map(|c| c.dbf_id), Some(315));
         assert_eq!(db.get_by_alias("CORE_CS2_029").map(|c| c.dbf_id), Some(315));
         assert_eq!(db.get_by_dbf(315).map(|c| c.id.as_str()), Some("CS2_029"));
-        assert_eq!(db.name_of("CS2_029"), "name-CS2_029");
-        assert_eq!(db.name_of("NOPE"), "NOPE");
+        assert_eq!(hm_core::CardsDb::name_of(&db, "CS2_029"), "name-CS2_029");
+        assert_eq!(hm_core::CardsDb::name_of(&db, "NOPE"), "NOPE");
         assert!(db.get_by_alias("").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
