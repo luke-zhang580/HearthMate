@@ -167,24 +167,15 @@ pub(crate) fn overlay_pixel_from_anchor(
     }
 }
 
-/// 面板本帧的落位输入（D-7）：有合法锚点就折算成像素（不小于 0——负数在 [`clamp_overlay_panel_pos`] 里
-/// 是「用缺省」的哨兵），否则原样交回 `x` / `y`——宿主只放行带合法锚点的位置或两轴 −1 的哨兵。
+/// 面板本帧的落位：带合法锚点就折算成像素（未夹进视口，调用方再过 [`clamp_overlay_panel_pos`]）；没有合法锚点得
+/// `None`，调用方用缺省落位。出厂值与复位写的 `{-1,-1}` 不带锚点，宿主也只放行带合法锚点的位置或它，`x` / `y` 不读。
 pub(crate) fn resolve_overlay_panel_pos(
     pos: &OverlayPixelPos,
     width: f64,
     inner_w: f64,
     inner_h: f64,
-) -> Xy {
-    match valid_anchor_of(pos) {
-        None => Xy { x: pos.x, y: pos.y },
-        Some(a) => {
-            let p = overlay_pixel_from_anchor(a, width, inner_w, inner_h);
-            Xy {
-                x: mx(0.0, p.x),
-                y: mx(0.0, p.y),
-            }
-        }
-    }
+) -> Option<Xy> {
+    valid_anchor_of(pos).map(|a| overlay_pixel_from_anchor(a, width, inner_w, inner_h))
 }
 
 /* ───────────────────────── UI-02 / UX-1：默认落位与避让带 ───────────────────────── */
@@ -445,24 +436,11 @@ pub(crate) fn secret_cands_placement(i: &SecretCandsInput) -> SecretCandsPlaceme
     }
 }
 
-/// overlay 面板坐标：负值走默认，夹进视口并留 `margin`（TS 缺省 60）边。
-pub(crate) fn clamp_overlay_panel_pos(
-    pos: Xy,
-    def_x: f64,
-    def_y: f64,
-    inner_w: f64,
-    inner_h: f64,
-    margin: f64,
-) -> Xy {
+/// overlay 面板坐标：夹进视口并留 `margin`（TS 缺省 60）边。
+pub(crate) fn clamp_overlay_panel_pos(pos: Xy, inner_w: f64, inner_h: f64, margin: f64) -> Xy {
     Xy {
-        x: mx(
-            0.0,
-            mn(if pos.x >= 0.0 { pos.x } else { def_x }, inner_w - margin),
-        ),
-        y: mx(
-            0.0,
-            mn(if pos.y >= 0.0 { pos.y } else { def_y }, inner_h - margin),
-        ),
+        x: mx(0.0, mn(pos.x, inner_w - margin)),
+        y: mx(0.0, mn(pos.y, inner_h - margin)),
     }
 }
 
@@ -585,8 +563,8 @@ pub(crate) fn arena_draft_stage_rect(inner_w: f64, inner_h: f64) -> StageRect {
 }
 
 /// 评分舞台落位（P2-30 / D-7）：带合法锚点按锚点折算（舞台类是 `Center`），夹进视口内至少留 `margin` 可抓；
-/// 否则按 `x` / `y`：坐标 < 0 的哨兵走 `rect` 的居中默认值，其余夹进视口——宿主只放行带合法锚点的位置或两轴 −1
-/// 的哨兵。三类舞台（三选一 / 留牌 / 对手手牌标记）共用。
+/// 没有合法锚点（首帧前，或出厂值与复位写的 `{-1,-1}`）走 `rect` 的居中默认值，`x` / `y` 不读。三类舞台（三选一 /
+/// 留牌 / 对手手牌标记）共用。
 pub(crate) fn arena_draft_stage_pos(
     pos: Option<&OverlayPixelPos>,
     rect: &StageRect,
@@ -602,14 +580,8 @@ pub(crate) fn arena_draft_stage_pos(
         };
     }
     Xy {
-        x: match pos {
-            Some(p) if p.x >= 0.0 => mx(0.0, mn(p.x, inner_w - margin)),
-            _ => rect.default_x,
-        },
-        y: match pos {
-            Some(p) if p.y >= 0.0 => mx(0.0, mn(p.y, inner_h - margin)),
-            _ => rect.default_y,
-        },
+        x: rect.default_x,
+        y: rect.default_y,
     }
 }
 
@@ -1207,39 +1179,38 @@ mod tests {
         near(q.y, 13.0);
     }
 
-    // D-7：坏锚点不用；解析出的负坐标不会被当成「用缺省」的哨兵
+    // 坏锚点不用；按锚点折算出的负坐标照常夹进视口，不落回缺省位置
     // （锚点数值域的逐例在 hm-contract `settings_guard::tests`；TS 里形状错误的坏值在 Rust 里由类型解码挡掉）
     #[test]
     fn d7_bad_anchors_and_resolve() {
         use OverlayAnchorEdge::{Left, Right};
-        // 没有锚点（哨兵）原样交回，由 clamp_overlay_panel_pos 换成缺省落位
-        near_xy(
-            resolve_overlay_panel_pos(&pos(-1.0, -1.0), 280.0, 1920.0, 1080.0),
-            -1.0,
-            -1.0,
-        );
+        // 没有锚点：出厂值 / 复位写的 {-1,-1} 与只有像素的位置一样，交给调用方用缺省落位
+        for p in [pos(-1.0, -1.0), pos(28.0, 110.0)] {
+            assert_eq!(
+                resolve_overlay_panel_pos(&p, 280.0, 1920.0, 1080.0),
+                None,
+                "{p:?}"
+            );
+        }
         // 坏锚点同没有锚点
         let bad_pos = OverlayPixelPos {
-            x: -1.0,
-            y: -1.0,
+            x: 28.0,
+            y: 110.0,
             anchor: Some(anchor(Left, 1.2, 0.1)),
         };
-        near_xy(
+        assert_eq!(
             resolve_overlay_panel_pos(&bad_pos, 280.0, 1920.0, 1080.0),
-            -1.0,
-            -1.0,
+            None
         );
-        // 面板比贴右的空间还宽：折算出负数也夹到 0，不落回缺省位置
+        // 面板比贴右的空间还宽：折算出负数，夹进视口时夹到 0
         let too_wide = OverlayPixelPos {
             x: 0.0,
             y: 0.0,
             anchor: Some(anchor(Right, 0.5, 0.1)),
         };
-        near_xy(
-            resolve_overlay_panel_pos(&too_wide, 700.0, 1000.0, 800.0),
-            0.0,
-            80.0,
-        );
+        let p = resolve_overlay_panel_pos(&too_wide, 700.0, 1000.0, 800.0).expect("合法锚点");
+        near_xy(p, -200.0, 80.0);
+        near_xy(clamp_overlay_panel_pos(p, 1000.0, 800.0, 60.0), 0.0, 80.0);
     }
 
     // UX-1：避让区按 4:3 牌桌区与客户区高取，五块、落在客户区内
@@ -1357,7 +1328,7 @@ mod tests {
             3267.0,
             216.0,
         );
-        // 面板比屏还宽：不给负坐标（负数是「用缺省」的哨兵）
+        // 面板比屏还宽：不给负坐标
         near(
             overlay_default_panel_pos(PanelSide::Right, 900.0, 800.0, 600.0).x,
             0.0,
@@ -1656,8 +1627,8 @@ mod tests {
             0.0,
         );
         near_xy(
-            clamp_overlay_panel_pos(Xy { x: -1.0, y: 5000.0 }, 40.0, 50.0, 1920.0, 1080.0, 60.0),
-            40.0,
+            clamp_overlay_panel_pos(Xy { x: -1.0, y: 5000.0 }, 1920.0, 1080.0, 60.0),
+            0.0,
             1020.0,
         );
         assert!(body_zoom_needs_fix(100.0, 110.0, 2.0));
@@ -1723,21 +1694,29 @@ mod tests {
                 default_y: 0.0
             }
         );
-        // 没有锚点：哨兵走默认，其余按 x / y 夹进视口留 60px
+        // 没有合法锚点一律走默认：首帧前、出厂值与复位写的 {-1,-1}，以及宿主不放行的单轴哨兵 / 只有像素的位置
+        for saved in [
+            None,
+            Some(pos(-1.0, -1.0)),
+            Some(pos(-1.0, 40.0)),
+            Some(pos(5000.0, 40.0)),
+        ] {
+            near_xy(
+                arena_draft_stage_pos(saved.as_ref(), &r, 1920.0, 1080.0, 60.0),
+                204.0,
+                0.0,
+            );
+        }
+        // 按锚点折算出的落位夹进视口、至少留 60px 可抓（x / y 不读）
+        let far = OverlayPixelPos {
+            x: 0.0,
+            y: 0.0,
+            anchor: Some(anchor(OverlayAnchorEdge::Center, 2.0, 0.5)),
+        };
         near_xy(
-            arena_draft_stage_pos(None, &r, 1920.0, 1080.0, 60.0),
-            204.0,
-            0.0,
-        );
-        near_xy(
-            arena_draft_stage_pos(Some(&pos(-1.0, -1.0)), &r, 1920.0, 1080.0, 60.0),
-            204.0,
-            0.0,
-        );
-        near_xy(
-            arena_draft_stage_pos(Some(&pos(5000.0, 40.0)), &r, 1920.0, 1080.0, 60.0),
+            arena_draft_stage_pos(Some(&far), &r, 1920.0, 1080.0, 60.0),
             1860.0,
-            40.0,
+            540.0,
         );
     }
 

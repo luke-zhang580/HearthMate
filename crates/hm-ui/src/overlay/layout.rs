@@ -551,9 +551,11 @@ fn place_xy(i: &PlaceInput<'_>) -> Xy {
         .pending_w
         .filter(|pw| *pw > 0.0)
         .map_or(i.width, |pw| pw * i.scale);
-    let px = resolve_overlay_panel_pos(i.saved, w, i.vw, i.vh);
-    let pos = clamp_overlay_panel_pos(px, i.def.x, i.def.y, i.vw, i.vh, VIEW_MARGIN);
-    if i.avoid.is_empty() || (px.x >= 0.0 && px.y >= 0.0) {
+    if let Some(px) = resolve_overlay_panel_pos(i.saved, w, i.vw, i.vh) {
+        return clamp_overlay_panel_pos(px, i.vw, i.vh, VIEW_MARGIN);
+    }
+    let pos = clamp_overlay_panel_pos(i.def, i.vw, i.vh, VIEW_MARGIN);
+    if i.avoid.is_empty() {
         return pos;
     }
     let y = overlay_panel_top_avoiding(
@@ -1247,20 +1249,17 @@ mod tests {
     }
 
     /// overlayFrameDom「IR2-F-14」前半：没拖过的面板（{-1,-1}）落在缺省位置。
+    /// 没有合法锚点的位置一律按缺省落位，`x` / `y` 不读（宿主也只放行带合法锚点的位置或 {-1,-1}）。
     #[test]
     fn sentinel_pos_falls_back_to_default() {
-        let saved = pos(-1.0, -1.0);
-        let p = place_xy(&input(
-            &saved,
-            Xy {
-                x: 1634.0,
-                y: 108.0,
-            },
-            280.0,
-            1920.0,
-            1080.0,
-        ));
-        assert_eq!((p.x, p.y), (1634.0, 108.0));
+        let def = Xy {
+            x: 1634.0,
+            y: 108.0,
+        };
+        for saved in [pos(-1.0, -1.0), pos(-1.0, 60.0), pos(50.0, 60.0)] {
+            let p = place_xy(&input(&saved, def, 280.0, 1920.0, 1080.0));
+            assert_eq!((p.x, p.y), (1634.0, 108.0), "{saved:?}");
+        }
         // 拖动 / 回显后的设置值照常生效（overlayFrameDom 首条末尾）
         let saved = OverlayPixelPos {
             x: 50.0,
