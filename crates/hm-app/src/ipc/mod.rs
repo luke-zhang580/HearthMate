@@ -28,8 +28,7 @@
 //! 渲染层（hm-ui）没有第二份入参名表：调用点经 `bridge::cmd` / `bridge::cmd_reply` 传 serde 请求结构体，
 //! 序列化后的键就是入参名，由各调用点的原生单测断言 JSON 形状（如 `pages/builder/model.rs` 的
 //! `ipc_args_match_ts_shapes`）；通道名字面量由 xtask 的 `hm_ui_command_literals_are_registered_ipc_commands`
-//! 锁到 `IPC_COMMANDS`。TS 期的 `api.ts` `IPC_ARG_NAMES`、对拍向量 `ipcArgNames`（`tests/ts_contract.rs` →
-//! `vectors.ts` → `tauriBridge.test.ts`）已随 r15 删 TS 一并删除。
+//! 锁到 `IPC_COMMANDS`。
 //!
 //! 所有参数都是 `Option<Value>`：缺参等于 TS 里的 `undefined`，由校验器归一化，
 //! **不**让 Tauri 的反序列化先报错——那样渲染层拿到的是 Tauri 的英文异常而不是我们的错误码。
@@ -1099,13 +1098,6 @@ mod tests {
         }
         assert_eq!(seen, IPC_COMMANDS.len(), "扫到的命令数与登记面不一致");
     }
-
-    // 历史：入参名与前端 shim 登记面（api.ts 的 `IPC_ARG_NAMES`）的逐条对拍原是这里的
-    // `arg_names_match_frontend_shim`（读 TS 源码）。r7-wasm0a（WASM 重写批 0）起 Rust 不再读 TS：
-    // `tests/ts_contract.rs` 把 `IPC_CHANNEL_POLICY` 的 (通道, 入参名) 写进对拍向量 `ipcArgNames`，
-    // `src/test/tauriBridge.test.ts` 读生成物与 `IPC_ARG_NAMES` 比对（键集相同、逐条入参名相同）。
-    // r15 删 TS 后这三样都已删除，渲染层侧入参形状改由 hm-ui 各调用点的原生单测断言（见模块文档）。
-    // 真实 `#[tauri::command]` 形参名的对拍仍是上面的 `command_args_match_real_signatures`。
 
     /// 三份 capability 与登记面逐条对齐：漏一条（命令调不通）、多一条（越权）都红。
     #[test]

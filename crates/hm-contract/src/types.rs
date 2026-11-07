@@ -4,13 +4,13 @@
 //! 领域模块直接依赖所属类型，不反向依赖应用状态聚合；每种契约仍只有一份定义。
 //!
 //! 宿主与 WASM 渲染层直接共享这些 Rust 类型。TypeScript 渲染层已归档，类型不再承担逐行
-//! 对位要求；`ts-export` 仅保留兼容性检查。更改线上形状时同步契约饱和夹具与消费者。
+//! 对位要求。更改线上形状时同步契约饱和夹具与消费者。
 //!
 //! 2026-09-24 起本文件在 `hm-contract`（原 `crates/hm-core/src/types.rs`，WASM 重写批 0）：
 //! 这里只放纯类型，`hm_core::types` 全量重导出、旧路径照旧可用。
 //!
-//! 只给 Rust 内部用、不该出现在线上的字段标 `#[serde(skip)]`（ts-rs 一并跳过，C2-09）；
-//! 序列化出 `null` 的可空字段标 `ts(optional = false)`，生成物里是 `T | null`。
+//! 只给 Rust 内部用、不该出现在线上的字段标 `#[serde(skip)]`；序列化出 `null` 的可空字段不带
+//! `skip_serializing_if`（键恒写出，值可为 `null`）。
 //!
 //! # 翻译口径
 //!
@@ -20,12 +20,8 @@
 //! | `f?: T` | `Option<T>` + `#[serde(skip_serializing_if = "Option::is_none")]`（TS 的 `JSON.stringify` 会省略 undefined，金标比对按「缺省 = 不存在」） |
 //! | `'a' \| 'b'` | `enum` + 逐个 `#[serde(rename = "…")]` |
 //! | `Record<string, T>` | [`IndexMap<String, T>`]（保序；`Map` 语义被依赖处同样用它） |
-//! | `interface X extends Y` | 把 Y 的字段**平铺**进 X（TS 的 extends 在 JSON 上就是平铺；不用 `serde(flatten)`，那样 ts-rs 导出与字段集合比对都会失真） |
+//! | `interface X extends Y` | 把 Y 的字段**平铺**进 X（TS 的 extends 在 JSON 上就是平铺；不用 `serde(flatten)`：带它的结构体报不出字段表，契约路径与字段集合的核对都看不进去） |
 //! | 内联对象字面量 | 提升为具名结构体，名字用 `<宿主><字段>`，如 [`DeckRunes`] |
-//!
-//! 唯一用到 `serde(flatten)` 的地方：落盘记录（[`MatchRecord`] / [`SavedDeck`]）末尾的 `extra`，
-//! 收存本构建不认识的字段（IR-C-04）。它不是契约字段，带 `#[cfg_attr(feature = "ts-export", ts(skip))]`，
-//! ts-rs 导出与字段集合比对都看不见它；空映射序列化后不占键，线上形状不变。
 //!
 //! # 数字类型选择
 //!
@@ -180,7 +176,6 @@ contract! {
 
 /// `DeckVM.source`：卡组从哪来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum DeckSource {
     #[serde(rename = "auto")]
     Auto,
@@ -222,7 +217,7 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub code: Option<String>,
         /// 卡组英雄 dbfId：对局外按它反查职业，取构筑云统计上下文。
-        /// **Rust 内部用，不上线**（C2-09：渲染层零读取，`#[serde(skip)]` 连带 ts-rs 一起跳过）。
+        /// **Rust 内部用，不上线**（渲染层零读取，`#[serde(skip)]`）。
         #[serde(skip)]
         pub hero_dbf: Option<i64>,
         pub total_remaining: i64,
@@ -347,7 +342,6 @@ contract! {
 
 /// `OppHandCardVM.origin`：这张手牌是怎么来的。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OppHandOrigin {
     #[default]
     #[serde(rename = "start")]
@@ -467,7 +461,6 @@ contract! {
 
 /// `DeckKnownCardVM.source`：知道这张牌在牌库里的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum DeckKnownSource {
     #[default]
     #[serde(rename = "reveal")]
@@ -487,7 +480,6 @@ pub enum DeckKnownSource {
 ///
 /// 反序列化顺序有意义：先试字面量，再退回数字——`serde(untagged)` 按变体声明序尝试。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(untagged)]
 pub enum DeckPosition {
     /// `'top'` / `'bottom'`：效果显式指定了牌库顶 / 底
@@ -498,7 +490,6 @@ pub enum DeckPosition {
 
 /// [`DeckPosition`] 的字面量分支。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum DeckPositionNamed {
     #[serde(rename = "top")]
     Top,
@@ -688,7 +679,6 @@ contract! {
 
 /// `GraveCardVM.kind`：这张牌是怎么进墓地的。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum GraveKind {
     #[default]
     #[serde(rename = "died")]
@@ -859,7 +849,6 @@ contract! {
 
 /// `DynamicRelatedVM.kind`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum DynamicRelatedKind {
     #[default]
     #[serde(rename = "sideboard")]
@@ -876,7 +865,6 @@ pub enum DynamicRelatedKind {
 
 /// `DynamicRelatedVM.oracleKind`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OracleKind {
     #[serde(rename = "tess")]
     Tess,
@@ -903,7 +891,6 @@ pub const ORACLE_KINDS: [OracleKind; 5] = [
 
 /// `DynamicRelatedVM.affectKind`：减费 / 牌库加成。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum AffectKind {
     #[serde(rename = "costReduce")]
     CostReduce,
@@ -913,7 +900,6 @@ pub enum AffectKind {
 
 /// `DynamicRelatedVM.poolSource`：生成池取自哪一侧的哪一区。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum PoolSource {
     #[serde(rename = "secretsTriggered")]
     SecretsTriggered,
@@ -1029,7 +1015,6 @@ contract! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
         /// TS：`CardLiteVM | null` ——**显式 null**（不是缺省），所以序列化时不跳过
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub card: Option<CardLiteVM>,
         /// 会产生这张牌的母卡（本卡为衍生物时）
         pub parents: Vec<CardLiteVM>,
@@ -1048,8 +1033,6 @@ contract! {
         /// 这里按单层 `Option` 处理：缺省与 null 在渲染层同义（都走「无动态关联」）。
         // 宿主恒写出（不在对局中 / 没有动态关联时是 `null`）：`get-card-details` 原先手拼 Map 时就这样写，
         // 回包类型化（WASM 批 0 ①，w0-typed-a）后照旧、线上字节不变，所以这里不带 `skip_serializing_if`。
-        // 用普通注释而非文档注释：ts-rs 会把字段文档注释写进生成物。
-        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pub dynamic: Option<DynamicRelatedVM>,
         /// `card-support-questions.md` Q16：“如果你的牌库里没有 X”的条件区块，与 `dynamic` 并存、不替换它。
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1634,7 +1617,6 @@ contract! {
 ///
 /// 玩家效果以公开附魔仍在场为准，打出来源卡本身不算生效。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum EffectKind {
     #[default]
     #[serde(rename = "weapon")]
@@ -1783,7 +1765,6 @@ contract! {
 
 /// `GameVM.coinPlay` / `MatchRecord.coinPlay`：开局先后手。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum CoinPlay {
     /// 后手（拿到硬币）
     #[serde(rename = "coin")]
@@ -1795,7 +1776,6 @@ pub enum CoinPlay {
 
 /// `GameVM.unsupportedMode`：日志无法完整跟踪的模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum UnsupportedMode {
     #[serde(rename = "mercenaries")]
     Mercenaries,
@@ -1945,7 +1925,6 @@ contract! {
 
 /// `SessionRecapVM.streak.result` / `MatchSummary.streak.result`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum StreakResult {
     #[default]
     #[serde(rename = "WON")]
@@ -1966,7 +1945,7 @@ contract! {
     /// 今日会话摘要。
     pub struct SessionRecapVM {
         // IR-H2-04：wins / losses / tied / streak 只算非战棋局（战棋前四不算胜）；战棋看 bg* / bgDuo*。
-        // 当天只打了战棋时三者全 0，界面走空态、只显示战棋指标。（行注释：doc 注释会进 ts-rs 生成物。）
+        // 当天只打了战棋时三者全 0，界面走空态、只显示战棋指标。
         pub wins: i64,
         pub losses: i64,
         pub tied: i64,
@@ -2007,7 +1986,6 @@ contract! {
 
 /// `StoreIssue.store`：哪一份存档。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum StoreKind {
     #[default]
     #[serde(rename = "matches")]
@@ -2033,7 +2011,6 @@ pub enum StoreKind {
 
 /// `StoreIssue.kind`：出了什么问题。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum StoreIssueKind {
     #[default]
     #[serde(rename = "corrupt")]
@@ -2053,7 +2030,6 @@ pub enum StoreIssueKind {
 ///   里已经没有这个条目（例如把备份恢复到另一台机器）；
 /// - `backend-error`：读凭据后端本身失败（钥匙环被锁定等），是否还在存不确定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SecretIssueKind {
     #[default]
     #[serde(rename = "missing")]
@@ -2064,7 +2040,6 @@ pub enum SecretIssueKind {
 
 /// `HsVM.restoreNotice.kind`：本次启动「从备份恢复」换入的结论（B4-08）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum RestoreNoticeKind {
     /// 已换入。
@@ -2123,7 +2098,6 @@ contract! {
 
 /// 炉石窗口显示模式（侧车尽力判定，判不出为 unknown）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum HsWindowMode {
     #[serde(rename = "windowed")]
     Windowed,
@@ -2174,7 +2148,6 @@ contract! {
         // IR2-C-01：`stars` 的量程标记。`Some(50)` = 本版起写入，`stars` 是 1–50 的 StarLevel；
         // 缺省 = 旧版本写的记录——那时落库把 `stars` 夹到 0–10，旧记录的 `stars == 10` 分不清是
         // 青铜 1 还是被夹过的更高段位，渲染层按「不可靠」处理、不编段位（R2：读时兼容，不改盘）。
-        // 用 `//` 不用 `///`：字段文档会进 ts-rs 生成物。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub star_scale: Option<i64>,
     }
@@ -2192,7 +2165,6 @@ contract! {
 
 /// 天梯五段（WASM 批 2，IR2-C-01）：StarLevel 每 10 级一段；线上字面量与 locales 的 `rank.<tier>` 同名。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum RankTier {
     #[serde(rename = "bronze")]
     Bronze,
@@ -2360,7 +2332,6 @@ contract! {
 
 /// `HsVM.catchup.phase`：冷启动日志追赶阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum CatchupPhase {
     /// 定位对局锚点
     #[default]
@@ -2535,7 +2506,6 @@ contract! {
 /// `truncated-mid-game` Power.log 在对局进行中被截断、这一局无法记录（`n` = 本会话这样丢掉的局数，
 /// 下一局开局或换会话时撤下）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum IngestIssueKind {
     #[default]
     #[serde(rename = "catchup-skipped")]
@@ -2573,7 +2543,6 @@ contract! {
 /// 或加速键解析不了）；`duplicate` = 本应用另一项热键已用了同一组合——宿主注册前按组合去重，
 /// 后出现的那一项不再去注册（此前它照样去注册、撞上自家的注册后报「可能被其它程序占用」）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum HotkeyFailureReason {
     #[default]
     #[serde(rename = "duplicate")]
@@ -2599,7 +2568,6 @@ contract! {
 
 /// `HttpOverlayErrorVM.kind`：浏览器源监听失败的分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum HttpOverlayErrorKind {
     /// 端口已被占用（`AddrInUse` / WSAEADDRINUSE）
@@ -2643,7 +2611,6 @@ contract! {
 
 /// `CardsDbVM.status`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum CardsDbStatus {
     #[default]
     #[serde(rename = "idle")]
@@ -2658,7 +2625,6 @@ pub enum CardsDbStatus {
 
 /// `CardsDbVM.source`（D1）：当前卡名数据从哪来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum CardsDbSource {
     /// 还在用随包快照、后台仍在拉最新卡库
     #[serde(rename = "bundled")]
@@ -2751,7 +2717,6 @@ contract! {
 
 /// 悬浮层位置的水平锚边（TS `OverlayAnchorEdge`，WP-3A · D-7）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OverlayAnchorEdge {
     /// 贴客户区左缘：`x` = 面板左缘距左缘 ÷ 客户区宽
     #[default]
@@ -2782,17 +2747,8 @@ contract! {
 
 /// 以**像素**记忆位置的悬浮层设置值（TS 旧稿 `OverlayPixelPos extends OverlayPos`）。
 ///
-/// TS 侧另有 `readonly __unit?: 'px'` 的**品牌字段**（O-12）：它只在编译期区分像素位与比例位，
-/// `JSON.stringify` 永远不会写出来。Rust 没有结构化子类型，两个独立结构体天然互不兼容；
-/// 生成物（D-1）靠整型覆写 `ts(type)` 把品牌带过去——覆写与 `rename_all` / `optional_fields`
-/// 不兼容，所以这两个类型不走 `contract!`（字段名 `x` / `y` / `anchor` 本就无须改名）。
-/// WP-3A（D-7）的可选 `anchor` 因此也要手写进覆写串（集成时补，bless 以 ts-rs 实际输出为准）。
+/// 像素位与比例位（[`OverlayRatioPos`]）是两个独立结构体，类型上互不兼容，不会混写进同一个设置键。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(
-    feature = "ts-export",
-    ts(type = "{ x: number, y: number, anchor?: OverlayAnchor, readonly __unit?: 'px' }")
-)]
 pub struct OverlayPixelPos {
     pub x: f64,
     pub y: f64,
@@ -2802,13 +2758,8 @@ pub struct OverlayPixelPos {
     pub anchor: Option<OverlayAnchor>,
 }
 
-/// 以 **0–1 屏幕比例**记忆位置的悬浮层设置值（主播遮罩贴片）；品牌 `__unit?: 'ratio'`，理由见 [`OverlayPixelPos`]。
+/// 以 **0–1 屏幕比例**记忆位置的悬浮层设置值（主播遮罩贴片），与 [`OverlayPixelPos`] 互不兼容。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(
-    feature = "ts-export",
-    ts(type = "{ x: number, y: number, readonly __unit?: 'ratio' }")
-)]
 pub struct OverlayRatioPos {
     pub x: f64,
     pub y: f64,
@@ -2829,7 +2780,6 @@ contract! {
 
 /// 以像素记忆位置的悬浮层设置键（TS `OverlayPixelPosKey`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OverlayPixelPosKey {
     #[serde(rename = "overlayPosDeck")]
     OverlayPosDeck,
@@ -2847,7 +2797,6 @@ pub enum OverlayPixelPosKey {
 
 /// 以 0–1 屏幕比例记忆位置的悬浮层设置键（TS `OverlayRatioPosKey`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OverlayRatioPosKey {
     #[serde(rename = "overlayPosStreamerMask")]
     OverlayPosStreamerMask,
@@ -2857,7 +2806,6 @@ pub enum OverlayRatioPosKey {
 
 /// `AppSettings.lang`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum Lang {
     #[default]
     #[serde(rename = "zh-CN")]
@@ -2868,7 +2816,6 @@ pub enum Lang {
 
 /// `AppSettings.proxyMode`（M4）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ProxyMode {
     /// 跟随系统（默认）：Windows 按 WinHTTP 逐地址解析 WPAD / PAC / 固定代理，其它平台认代理环境变量（IR2-D-02）
     #[default]
@@ -2882,7 +2829,6 @@ pub enum ProxyMode {
 
 /// `AppSettings.constructedRank`：构筑云统计段位切片（白名单）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ConstructedRankSlice {
     #[default]
     #[serde(rename = "legend-diamond")]
@@ -2893,7 +2839,6 @@ pub enum ConstructedRankSlice {
 
 /// `AppSettings.constructedTime`：构筑云统计时间窗（白名单）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ConstructedTimeSlice {
     #[default]
     #[serde(rename = "last-patch")]
@@ -2906,7 +2851,6 @@ pub enum ConstructedTimeSlice {
 
 /// `AppSettings.bgMmrSlice`：战棋英雄统计 MMR 切片（白名单，上游目前只有一档）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgMmrSlice {
     #[default]
     #[serde(rename = "mmr-100")]
@@ -2915,7 +2859,6 @@ pub enum BgMmrSlice {
 
 /// `AppSettings.bgTimeSlice`：战棋英雄统计时间窗（白名单）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgTimeSlice {
     #[default]
     #[serde(rename = "last-patch")]
@@ -2928,7 +2871,6 @@ pub enum BgTimeSlice {
 
 /// `AppSettings.arenaTimeSlice`：竞技场云统计时间窗（白名单）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ArenaTimeSlice {
     #[default]
     #[serde(rename = "last-patch")]
@@ -2945,7 +2887,6 @@ pub enum ArenaTimeSlice {
 
 /// `AppSettings.uiMode`：信息量档位（§5.2）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum UiMode {
     #[default]
     #[serde(rename = "normal")]
@@ -3397,7 +3338,6 @@ contract! {
 
 /// `MatchTimelinePlay.side`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum MatchSide {
     #[default]
     #[serde(rename = "me")]
@@ -3486,12 +3426,14 @@ contract! {
         /// WP-4C（F1-07）：战棋饰品 / 黑暗赠礼的选择记录（本机统计的来源）；旧记录与非战棋局缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_offer_picks: Option<Vec<MatchBgOfferPick>>,
-        /// 本构建不认识的字段（新构建写入的，IR-C-04）：读入时原样收下，快照压缩 / WAL / 归档回写时
-        /// 原样写出，回退旧构建不再把新字段整批剥掉。**不是契约字段**（TS 侧没有），`ts-export` 下跳过；
-        /// 空映射序列化后不占任何键。本字段须留在结构体最后。
-        #[serde(flatten)]
-        #[cfg_attr(feature = "ts-export", ts(skip))]
-        pub extra: serde_json::Map<String, serde_json::Value>,
+        /// 我方英雄的卡牌 id（日志里的英雄身份，可能是皮肤）：卡库暂缺这张英雄时 `myClass` 留空，
+        /// 卡库更新后据它补上职业。战棋局与没认出英雄时缺省。
+        /// 两个英雄字段须紧跟 `bgOfferPicks`：落盘记录里它们就在这个位置，读入再写出才逐字节不变
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_hero: Option<String>,
+        /// 对手英雄的卡牌 id（同上，补 `oppClass`）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_hero: Option<String>,
     }
 }
 
@@ -3551,7 +3493,6 @@ contract! {
 
 /// `MatchSummary.scope`（D4）：统计范围。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum MatchSummaryScope {
     /// 仅活动集
     #[serde(rename = "active")]
@@ -3778,7 +3719,6 @@ contract! {
         // ── MatchSummaryBucket ──
         // IR-H2-04：w / l / tied / total 与 months / byCoin / byDuration / byClass / vsClass / streak
         // 只统计非战棋局（战棋前四不算胜）；战棋只进 bg / bgDuo。全部局数 = total + bg.games + bgDuo.games。
-        // （用行注释而不是 `///`：doc 注释会进 ts-rs 生成物。）
         pub w: i64,
         pub l: i64,
         pub tied: i64,
@@ -3858,16 +3798,11 @@ contract! {
         pub notes: String,
         pub created_at: i64,
         pub updated_at: i64,
-        /// 本构建不认识的字段（IR-C-04，口径同 [`MatchRecord::extra`]）。不是契约字段。
-        #[serde(flatten)]
-        #[cfg_attr(feature = "ts-export", ts(skip))]
-        pub extra: serde_json::Map<String, serde_json::Value>,
     }
 }
 
 /// `ArenaOfferCard.wrKind`：胜率口径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ArenaWrKind {
     /// 入组胜率
     #[serde(rename = "deck")]
@@ -3956,7 +3891,6 @@ contract! {
 
 /// `ArenaOfferVM.source`：TS 里是**单值字面量** `'memory'`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ArenaOfferSource {
     #[default]
     #[serde(rename = "memory")]
@@ -3965,7 +3899,6 @@ pub enum ArenaOfferSource {
 
 /// `ArenaOfferVM.statsMode`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ArenaStatsMode {
     #[serde(rename = "normal")]
     Normal,
@@ -3976,7 +3909,6 @@ pub enum ArenaStatsMode {
 /// 竞技场云统计上下文（`src/shared/arena.ts` 的 `ArenaStatContext`）：
 /// global 全职业表或 Firestone 职业分表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum ArenaStatContext {
     #[default]
@@ -4094,7 +4026,6 @@ contract! {
 
 /// `ArenaRun.mode`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ArenaMode {
     #[default]
     #[serde(rename = "normal")]
@@ -4105,8 +4036,6 @@ pub enum ArenaMode {
 
 contract! {
     /// 一轮竞技场（`archive/electron-ts:src/main/arenaStore.ts` 的 `ArenaRun`；`get-arena-runs` IPC 的元素）。
-    ///
-    /// 生成物在 `src/shared/contract/records.ts`（D-1）；形状以 `arenaStore.ts` 为准。
     pub struct ArenaRun {
         pub id: String,
         /// Arena.log 中 Draft Deck ID 派生的稳定键；旧存档可缺省
@@ -4215,7 +4144,6 @@ macro_rules! tracked_mechanics {
 tracked_mechanics! {
     /// 手牌与衍生牌的机制；值域覆盖当前构筑关键词，内部动画 / 触发标签不属于显示机制。
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-    #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
     pub enum TrackedMechanic {
         #[serde(rename = "TAUNT")]
         Taunt,
@@ -4414,7 +4342,6 @@ contract! {
 
 /// 单条 meta 指标的来源（`AppState.metaStatsSources` 的字段值）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum MetaStatSource {
     /// 内置演示样本
     #[serde(rename = "sample")]
@@ -4448,7 +4375,6 @@ contract! {
 
 /// `AppState.cloud.constructed.source`：TS 里是**单值字面量** `'Firestone'`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum CloudSource {
     #[default]
     #[serde(rename = "Firestone")]
@@ -4534,7 +4460,6 @@ contract! {
 
 /// 状态页分组（`#tab-status .st-group[data-group]`，页面顺序即枚举顺序）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum StatusGroup {
     /// 游戏（安装目录 / 日志目录 / 进程 / 场景 / 日志配置 / 悬浮层开关）
     #[default]
@@ -4553,7 +4478,6 @@ pub enum StatusGroup {
 
 /// 计入健康汇总的状态行档位（六态里只有这三态计入；`ok` / `info` / `sample` 行不下发）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum StatusRowKind {
     #[default]
     #[serde(rename = "err")]
@@ -4567,7 +4491,6 @@ pub enum StatusRowKind {
 
 /// 健康汇总档位（同 `app.ts` 的 `healthKind`：有 err 即 err，有 warn / unknown 即 warn，否则 ok）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum StatusHealthKind {
     #[default]
     #[serde(rename = "ok")]
@@ -4660,8 +4583,7 @@ contract! {
     ///
     /// 可空字段（TS 写成 `X | null`）在 Rust 侧是 `Option<X>` 且**不跳过序列化**——
     /// TS 端 `JSON.stringify` 会把 `null` 写出来，渲染层也按「键存在、值为 null」读，
-    /// 跳过会让 `'settings' in src` 一类判断（preload 的分片合并）失效。这些字段逐个标
-    /// `ts(optional = false)`，生成物里是 `x: X | null` 而不是 `x?: X`（D-1）。
+    /// 跳过会让 `'settings' in src` 一类判断（preload 的分片合并）失效。
     pub struct AppState {
         /// 单调递增序号：preload/渲染端据此丢弃乱序到达的旧快照
         pub seq: i64,
@@ -4673,41 +4595,28 @@ contract! {
         pub settings: AppSettings,
         pub hs: HsVM,
         pub cards_db: CardsDbVM,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub deck: Option<DeckVM>,
         pub opp: OppVM,
         pub game: GameVM,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub secrets: Option<SecretVM>,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub grave: Option<GraveVM>,
         /// 场上随从入场序；无随从时 null
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub board: Option<BoardVM>,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub counters: Option<CountersVM>,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub effects: Option<EffectsVM>,
         /// 发现/三选；无进行中的选择时为 null
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub discover: Option<DiscoverVM>,
         /// 今日会话；无战绩时仍给出 0-0
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub session: Option<SessionRecapVM>,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub bg: Option<BgVM>,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub bg_pool: Option<BgPoolVM>,
         /// 本地 meta 卡牌表现（胜率 / 调度留牌）；无数据时为 null
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub meta_stats: Option<IndexMap<String, MetaStatEntry>>,
         /// 逐卡逐指标来源
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub meta_stats_sources: Option<IndexMap<String, MetaStatSourceEntry>>,
         /// metaStats 来自内置演示样本时为 true
         pub meta_stats_sample: bool,
         /// Firestone 公开云端统计摘要；未启用或无数据时为 null
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub cloud: Option<CloudVM>,
         /// 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -4922,7 +4831,6 @@ contract! {
 
 /// 状态行 / 引导步骤 / 结论条修复动作的种类（TS `app.ts` 各 `KvAct` 的 `run`）。渲染层按它绑定点击行为。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum StatusActionKind {
     /// 去设置页某一行：`deepLink('settings', anchor)`

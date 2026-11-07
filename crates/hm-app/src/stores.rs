@@ -5255,9 +5255,8 @@ exports.RELATED_CARDS_DATA = {
         assert!(merged_off.value["EX1_277"].get("wrReliable").is_none());
     }
 
-    /// IR-D-30 / IR-G-12：`cloud` 与 `metaStatsSources` 两片按契约类型构造——装满每个可选字段后，
-    /// 生产分片（含嵌套）的键集与契约类型的字段表（Rust 真源）逐层一致。旧实现 `cloud` 手拼 `Map`、
-    /// `metaStatsSources` 走 hm-data 的同形副本：改键名 / 大小写时 ts_contract 与 roundtrip 都绿，渲染层静默缺值。
+    /// `cloud` 与 `metaStatsSources` 两片按契约类型构造——装满每个可选字段后，生产分片（含嵌套）的键集与
+    /// 契约类型的字段表（Rust 真源）逐层一致。手拼 `Map` 或另写同形副本时，改键名 / 大小写会让渲染层静默缺值。
     #[test]
     fn production_cloud_and_meta_sources_cover_every_ts_field() {
         use hm_data::cloud::parse::{
@@ -5315,7 +5314,7 @@ exports.RELATED_CARDS_DATA = {
                 .cloned()
                 .collect()
         };
-        // 字段表取 Rust 真源（r15 起不再读 ts-rs 生成物）
+        // 字段表取 Rust 真源
         use crate::test_support::contract_fields as fields;
         use hm_core::types as contract;
         let v = &cloud.value;

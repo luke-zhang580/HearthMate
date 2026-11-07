@@ -20,8 +20,6 @@ use crate::skin::{SkinBase, SkinClassScheme, SkinSemanticScheme};
 /// 一个宿主窗口要注入的全部皮肤内容（渲染层注入器 `renderer/src/skin.ts` 的 `applySkinFromSettings`
 /// 写进 `documentElement` 的那些）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct SkinVM {
     /// `--hm-*` → 值，逐键写进 `documentElement.style`（底图 `--hm-panel-image` 的 `file://` 仍由渲染层换成资产协议地址）
@@ -41,8 +39,6 @@ pub struct SkinVM {
 
 /// 主窗与悬浮层（含独立面板窗）各一套。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct SkinHostsVM {
     pub main: SkinVM,
@@ -51,8 +47,6 @@ pub struct SkinHostsVM {
 
 /// `AppState.skin`（低频分片）：皮肤设置变化时宿主重算一份。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct SkinFrameVM {
     /// 主窗（基底 auto 时是系统深色那一套）

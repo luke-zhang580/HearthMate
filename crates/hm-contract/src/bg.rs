@@ -75,7 +75,7 @@ contract! {
     /// **线上只有身份与身材**（`cardId / name / cost / atk / health`，C2-09）：关键词与附魔
     /// 只喂 `bg::view::bg_board_minion_to_json` → `MatchRecord.bgLastCombat`（战绩落库与盘面导出），
     /// 渲染层零读取（悬浮层阵容行只画费用 / 名字 / 身材），每帧热帧里历次阵容 × 8 英雄的这些键
-    /// 白白传输。于是一律 `#[serde(skip)]`：Rust 侧照常采集、落库，ts-rs 生成物里没有它们。
+    /// 白白传输。于是一律 `#[serde(skip)]`：Rust 侧照常采集、落库，线上不带它们。
     pub struct BgBoardCardVM {
         // ── 战斗特征：Rust 内部用，不上线 ──
         #[serde(skip)]
@@ -301,7 +301,6 @@ contract! {
 
 /// `BgOfferVM.kind` / `MatchBgOfferPick.kind`：选择类型（WP-4C）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgOfferKind {
     /// 饰品四选一（第 6 回合小型 / 第 9 回合大型）
     #[default]
@@ -365,7 +364,6 @@ contract! {
 
 /// 今日会话三格看哪个战棋桶（TS `ui/sessionStrip.ts` 的 `sessionBgBucket`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SessionBgBucket {
     #[default]
     #[serde(rename = "solo")]

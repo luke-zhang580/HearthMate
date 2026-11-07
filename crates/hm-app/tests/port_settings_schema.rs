@@ -15,8 +15,7 @@ use hm_app::settings::{
     SETTING_SCHEMA,
 };
 use hm_core::settings_ui::{
-    SettingAside, SettingControl, SettingGroup, SettingRowMode, SettingRowSchema, SettingRowTag,
-    SettingsUiSchema,
+    SettingControl, SettingGroup, SettingRowMode, SettingRowSchema, SettingRowTag, SettingsUiSchema,
 };
 use hm_core::types::UiMode;
 use serde_json::{json, Map, Value};
@@ -296,20 +295,6 @@ fn settings_rows_keep_their_ts_control_shapes() {
             assert!(dots.is_empty(), "背景色行没有预设点");
         }
         other => panic!("背景色不是取色控件：{other:?}"),
-    }
-    for r in schema
-        .rows
-        .iter()
-        .filter(|r| r.group == SettingGroup::Overlay)
-    {
-        assert!(
-            !r.before
-                .iter()
-                .chain(r.after.iter())
-                .any(|a| matches!(a, SettingAside::Note { .. })),
-            "#{} 前后又夹带了说明段落（IR2-E-20 已删常驻迁移提示）",
-            r.id
-        );
     }
     for id in ["set-obs-password", "set-memory-reader"] {
         row(&schema, id);

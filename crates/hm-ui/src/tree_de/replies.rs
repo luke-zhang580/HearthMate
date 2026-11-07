@@ -14,7 +14,7 @@ pub(crate) fn saved_decks(v: &Value) -> Result<Vec<hm_contract::types::SavedDeck
 
 pub(super) fn saved_deck(v: &Value) -> Result<hm_contract::types::SavedDeck, Error> {
     let f = Fields::of(v, "SavedDeck")?;
-    let mut deck = hm_contract::types::SavedDeck {
+    Ok(hm_contract::types::SavedDeck {
         id: f.req("id")?,
         name: f.req("name")?,
         code: f.req("code")?,
@@ -23,20 +23,7 @@ pub(super) fn saved_deck(v: &Value) -> Result<hm_contract::types::SavedDeck, Err
         notes: f.req("notes")?,
         created_at: f.req("createdAt")?,
         updated_at: f.req("updatedAt")?,
-        extra: Default::default(),
-    };
-    // 对象已由 Fields 验证。未知键与 flatten 同样保留顺序和值，不再经 Content 暂存已知字段。
-    if let Some(fields) = v.as_object() {
-        for (key, value) in fields {
-            if !matches!(
-                key.as_str(),
-                "id" | "name" | "code" | "klass" | "tags" | "notes" | "createdAt" | "updatedAt"
-            ) {
-                deck.extra.insert(key.clone(), value.clone());
-            }
-        }
-    }
-    Ok(deck)
+    })
 }
 
 pub(crate) fn arena_runs(v: &Value) -> Result<Vec<MainArenaRun>, Error> {

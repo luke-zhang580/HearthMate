@@ -9,7 +9,6 @@ use crate::macros::contract;
 /// 悬浮层留牌格有留牌率就给；写进调度记录（`MatchMulliganCard.advice`）的只在数据可信时给
 /// （演示样本 / 跨原型聚合 / 未标可靠 / 无样本数 / 非切片补回都不算可信）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum MulliganAdvice {
     #[serde(rename = "keep")]
     Keep,

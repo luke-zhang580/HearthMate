@@ -4535,11 +4535,10 @@ mod tests {
         assert_eq!(issues[0]["kind"], serde_json::json!("corrupt"));
     }
 
-    /// 数据面字段与 TS `buildState` 的顶层形状对照。
+    /// 数据面字段与 `AppState` 契约的顶层形状对照。
     ///
-    /// 判据是「键集合等于 `AppState` 契约」——`hm_core::types::AppState` 是契约单源，
-    /// `src/shared/contract/state.ts` 由它生成（D-1，`tests/ts_contract.rs` 锁住未重新生成即红），
-    /// 所以这条断言等价于「build_state_map 不多不少地填满 TS 的 AppState」。
+    /// 判据是「键集合等于 `AppState` 契约」——`hm_core::types::AppState` 是契约单源，渲染层按同一份类型解码，
+    /// 所以这条断言等价于「build_state_map 不多不少地填满 `AppState`」。
     #[test]
     fn state_map_keys_match_the_app_state_contract() {
         use std::collections::BTreeSet;
@@ -5623,7 +5622,7 @@ mod tests {
 
     /// C1-01 运行期契约：**生产实际发出的** `hs`（`build_frame` 的热帧）必须覆盖
     /// 契约类型 `HsVM` 的全部字段，且不多出契约不认识的键。字段表取 Rust 真源
-    /// （`test_support::contract_fields`，r15 起不再读 ts-rs 生成物 `src/shared/contract/state.ts`）。
+    /// （`test_support::contract_fields`）。
     ///
     /// 夹具把每一个输入都填上（设置开着三个集成、引擎里有场景 / 追赶 / 内存侧车、数据面
     /// 每个字段都有值）：只要有字段在装配链上被丢掉（手拼漏键、数据面没带、集成状态拿不到），

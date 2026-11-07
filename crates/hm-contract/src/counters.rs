@@ -7,7 +7,6 @@ use crate::macros::contract;
 
 /// 计数器的一侧（设置 `counterModes[id].mine / .opp`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum CounterSide {
     #[default]
@@ -17,7 +16,6 @@ pub enum CounterSide {
 
 /// 计数器三态可见性（`src/shared/counters.ts` 的 `CounterVis`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum CounterVis {
     #[default]
     #[serde(rename = "auto")]
@@ -44,8 +42,6 @@ contract! {
 /// serde 不用派生，按 `names.rs` 的名字表手写：派生会在两个 wasm 包里各生成逐变体的分派 / 比较链与变体名表，
 /// 每加一个计数器两包都跟着涨。线上名 = `as_str` = 原派生的 camelCase 名（设置 `counterModes` 的键），不可改。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(rename_all = "camelCase"))]
 pub enum SpecialCounterId {
     Fatigue,
     Died,

@@ -25,8 +25,6 @@ macro_rules! stage_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -85,7 +83,6 @@ stage_contract! {
 
 /// 对手手牌标记胶囊的来源角标（图标与对手面板行同一套，按偷取、锻造、礼品、生成的优先级取第一条）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum OppHandMarkerBadge {
     /// 从我方偷走（`i-steal`）

@@ -11,7 +11,7 @@
 # 非成员：crates/hm-ui（出货的 WASM 渲染层，主窗与悬浮层 / 独立面板两窗；独立工作区，见下方 exclude）
 #
 # 依赖方向：hm-app → hm-data → hm-core → hm-contract；hm-app → hm-memory；hm-app → hm-domain → hm-core；
-# hm-core 不依赖任何 IO crate，hm-contract 只依赖 serde / serde_json / indexmap（ts-rs 由 feature 门控）。
+# hm-core 不依赖任何 IO crate，hm-contract 只依赖 serde / serde_json / indexmap。
 [workspace]
 resolver = "2"
 # 通配已涵盖 crates/hm-contract（2026-09-24，WASM 重写批 0）；新成员 manifest 须写 `[lints] workspace = true`
@@ -59,7 +59,6 @@ tempfile = "3"
 # `socks`（CR-37）：设置页手动代理放行 socks4 / socks5，不开这个特性 reqwest 只在连接期报错。
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking", "gzip", "http2", "system-proxy", "socks"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ts-rs = { version = "11", features = ["indexmap-impl", "no-serde-warnings"] }
 windows-sys = "0.60"
 tauri = { version = "2", features = [] }
 tauri-build = "2"

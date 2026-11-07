@@ -1,7 +1,7 @@
 //! IPC 返回形状（`archive/electron-ts:src/main/ipcSchema.ts` 的 `ipcOk` / `ipcErr` / … 一族）。
 //!
-//! D-1 / S7 起形状由契约类型定义（`hm_core::ipc::{IpcResult, IpcApplied, IpcSavedPath, IpcOpenResult}`），
-//! 这里只负责构造并序列化；TS 侧的同名类型从它们生成（`src/shared/contract/ipc.ts`）。
+//! 形状由契约类型定义（`hm_core::ipc::{IpcResult, IpcApplied, IpcSavedPath, IpcOpenResult}`），
+//! 这里只负责构造并序列化。
 //!
 //! 渲染层按 `{ ok, error }` 判定，形状**逐字段**对齐 TS——多一个字段、少一个字段
 //! 都会让既有 UI 分支走错，所以每个构造器都有用例锁死序列化结果。

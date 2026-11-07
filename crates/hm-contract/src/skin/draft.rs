@@ -44,7 +44,6 @@ ipc_contract! {
     pub struct SkinBuiltinPreset {
         pub id: String,
         pub thumb: [String; 8],
-        #[cfg_attr(feature = "ts-export", ts(type = "Record<string, unknown>"))]
         pub patch: serde_json::Map<String, serde_json::Value>,
     }
 }

@@ -679,20 +679,16 @@ impl MatchService {
                     [
                         (
                             r.my_class.as_ref().is_none_or(|c| c.trim().is_empty()),
-                            "myHero",
+                            &r.my_hero,
                         ),
                         (
                             r.opp_class.as_ref().is_none_or(|c| c.trim().is_empty()),
-                            "oppHero",
+                            &r.opp_hero,
                         ),
                     ]
                     .into_iter()
-                    .filter_map(move |(missing, key)| {
-                        missing
-                            .then(|| r.extra.get(key).and_then(Value::as_str))
-                            .flatten()
-                            .map(str::to_owned)
-                    })
+                    .filter(|(missing, _)| *missing)
+                    .filter_map(|(_, hero)| hero.clone())
                 })
                 .collect()
         })
@@ -704,14 +700,10 @@ impl MatchService {
         let _transaction = lock(&self.transaction);
         self.with_store(|m| {
             m.backfill_classes(|r| {
-                let class = |key| {
-                    r.extra
-                        .get(key)
-                        .and_then(Value::as_str)
-                        .and_then(|hero| classes.get(hero))
-                        .cloned()
+                let class = |hero: &Option<String>| {
+                    hero.as_deref().and_then(|hero| classes.get(hero)).cloned()
                 };
-                (class("myHero"), class("oppHero"))
+                (class(&r.my_hero), class(&r.opp_hero))
             })
         })
     }

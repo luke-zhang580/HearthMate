@@ -33,8 +33,6 @@ macro_rules! bg_panel_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -44,7 +42,6 @@ macro_rules! bg_panel_contract {
 
 /// 置顶的一类（TS `'minion' | 'race'`）；商店 chip 的置顶命中也用它（随从本身被置顶 / 它的种族被置顶）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgPinKind {
     #[default]
     #[serde(rename = "minion")]
@@ -55,7 +52,6 @@ pub enum BgPinKind {
 
 /// `bg-pin` 的动作：翻转一项置顶 / 开关「记住置顶」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgPinOp {
     #[default]
     #[serde(rename = "toggle")]
@@ -66,7 +62,6 @@ pub enum BgPinOp {
 
 /// 头部胶囊的种类（类名 `bg-sub-<kind>`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgSubChipKind {
     /// 回合（`game.turn` 折成游戏回合）
     #[default]
@@ -85,7 +80,6 @@ pub enum BgSubChipKind {
 
 /// 英雄名次 tile 的色档（类名 `bg-place <tone>`）：第 1 名 / 前四（Duo 前二）/ 其余。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgPlaceTone {
     #[serde(rename = "top1")]
     Top1,
@@ -99,7 +93,6 @@ pub enum BgPlaceTone {
 /// 「上次战斗」一列取谁的盘面：`mine` = `bg.myCombatBoard`，`myTeammate` / `oppTeammate` = `bg.duoBoards.*.board`，
 /// `opp` = [`BgLastCombatVM::opp_board`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgCombatSide {
     #[default]
     #[serde(rename = "mine")]
@@ -494,7 +487,6 @@ bg_panel_contract! {
 bg_panel_contract! {
     /// `bg-pin` 的成功回包；失败走信封 `{ ok: false, error }`（`invalid` 入参不对 / `write` 设置没写成 / `forbidden` 越权）。
     pub struct BgPinReply {
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
         /// 这次之后生效的置顶：宿主写完后在设置串行闸内重读的「提交时快照」，与随后那一帧的 `bgPanel.pins` 同口径（同键被更晚
         /// 到达的写覆盖时即那次写的值，r13）

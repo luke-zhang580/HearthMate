@@ -584,7 +584,7 @@ mod tests {
             &saved,
             super::super::replies::saved_deck,
             true,
-            "卡组库未知字段保留",
+            "卡组库（未知键丢弃）",
         );
         for value in [
             json!([saved]),

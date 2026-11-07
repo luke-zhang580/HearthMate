@@ -25,8 +25,6 @@ macro_rules! settings_ui_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -37,7 +35,6 @@ macro_rules! settings_ui_literal {
     ($(#[$meta:meta])* pub enum $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
         #[serde(rename_all = "camelCase")]
         pub enum $name { $($body)* }
     };
@@ -96,21 +93,11 @@ settings_ui_literal! {
 }
 
 settings_ui_literal! {
-    /// 行前后说明段落的色调（TS `SettingAside` 的 `note.tone`）。
-    pub enum SettingNoteTone {
-        #[default]
-        Info,
-        Warn,
-    }
-}
-
-settings_ui_literal! {
-    /// 行内按钮的样式档（TS 的 `btn secondary` / `btn ghost` / `btn danger`）。
+    /// 行内按钮的样式档（`btn secondary` / `btn ghost`）。
     pub enum SettingButtonVariant {
         #[default]
         Secondary,
         Ghost,
-        Danger,
     }
 }
 
@@ -169,27 +156,18 @@ settings_ui_contract! {
     }
 }
 
-/// 行前后夹带的小标题 / 说明段落（TS `SettingAside`），跟着行一起生成才不会走散。
+/// 行前后夹带的小标题 / 说明（TS `SettingAside`），跟着行一起生成才不会走散。
 ///
 /// 线上按 `kind` 内部打标；反序列化手写（见本文件 [`aside_from_value`]），线上形状与 derive 版相同。
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
 pub enum SettingAside {
-    SectionTitle {
-        label_key: String,
-    },
-    Note {
-        tone: SettingNoteTone,
-        label_key: String,
-    },
-    Hint {
-        label_key: String,
-    },
+    SectionTitle { label_key: String },
+    Hint { label_key: String },
 }
 
 settings_ui_contract! {
@@ -223,8 +201,6 @@ settings_ui_contract! {
 /// 线上按 `kind` 内部打标（序列化仍用 derive）；反序列化手写（见本文件 [`control_from_value`]），线上形状与
 /// derive 版相同。
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -379,7 +355,6 @@ settings_ui_contract! {
         /// 出厂值（宿主取 `AppSettings::default()` 里 `key` 那一格的原值）：只给按 `key` 写 `set-setting` 的控件，
         /// 分组导航据此数「已改 n」；语言、模式、图片、密钥与不写设置的控件不给
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts-export", ts(type = "unknown"))]
         pub factory: Option<serde_json::Value>,
     }
 }
@@ -420,7 +395,7 @@ settings_ui_contract! {
 //   的字段类型（`SettingOption` / `SettingButton` / `SettingColorDot` / …）因此各多编一整份 `Content` 后端；
 // - 结构体的 derive 版每个字段要编字段名识别 + 按位置读（数组形式）两套代码，`SettingRowSchema` 21 个字段一份就 9 KB。
 // 这里一律先整体读成 `Value`，按键取字段、逐个 `T::deserialize(&Value)`（hm-ui 解码全走 `&serde_json::Value`，
-// 与 `bridge::cmd` 共用一个后端）。序列化不动（derive + 原有 serde 属性），线上字节、ts-rs 生成物都不变；字段的
+// 与 `bridge::cmd` 共用一个后端）。序列化不动（derive + 原有 serde 属性），线上字节不变；字段的
 // 必填 / 缺省口径照各字段的 serde 属性（`#[serde(default)]` 与 `Option` 字段缺键取缺省，其余必填）。
 //
 // 与 derive 版的差别只在宿主不会产出的非法输入上：① 数组形式（derive 允许按位置读，如 `["range", 0, 1, 0.1]`）这里
@@ -447,7 +422,7 @@ const CONTROL_KINDS: &[&str] = &[
 ];
 
 /// `SettingAside` 的全部标签。
-const ASIDE_KINDS: &[&str] = &["sectionTitle", "note", "hint"];
+const ASIDE_KINDS: &[&str] = &["sectionTitle", "hint"];
 
 /// 内部打标对象 → (`kind`, 整张字段表)。`kind` 只认字符串（derive 版经 serde_json 读标签也只认字符串）。
 fn tagged<'a>(
@@ -671,10 +646,6 @@ fn aside_from_value(value: &Value) -> Result<SettingAside, serde_json::Error> {
     let (kind, m) = tagged(value, "internally tagged enum SettingAside")?;
     Ok(match kind {
         "sectionTitle" => SettingAside::SectionTitle {
-            label_key: req(m, "labelKey")?,
-        },
-        "note" => SettingAside::Note {
-            tone: req(m, "tone")?,
             label_key: req(m, "labelKey")?,
         },
         "hint" => SettingAside::Hint {
@@ -1129,8 +1100,7 @@ mod tests {
         use serde::{Deserialize, Serialize};
 
         use crate::settings_ui::{
-            SettingButtonVariant, SettingGroup, SettingNormalWhen, SettingNoteTone, SettingRowMode,
-            SettingRowTag,
+            SettingButtonVariant, SettingGroup, SettingNormalWhen, SettingRowMode, SettingRowTag,
         };
 
         /// 结构体的 derive 版（字段与 serde 属性照抄本模块）。
@@ -1236,16 +1206,8 @@ mod tests {
             rename_all_fields = "camelCase"
         )]
         pub(super) enum SettingAside {
-            SectionTitle {
-                label_key: String,
-            },
-            Note {
-                tone: SettingNoteTone,
-                label_key: String,
-            },
-            Hint {
-                label_key: String,
-            },
+            SectionTitle { label_key: String },
+            Hint { label_key: String },
         }
 
         #[derive(Debug, Serialize, Deserialize)]
@@ -1349,12 +1311,12 @@ mod tests {
         );
     }
 
-    /// W-9（w3-size-settings）：`SettingControl` / `SettingAside` 去掉 derive 的内部打标反序列化后，15 种控件 / 3 种夹带
-    /// 节点的完整形状、缺省字段缺键 / 为 `null`、多余字段、缺必填字段、类型不对、缺 `kind` / 未知 `kind` / 非对象输入，
-    /// 结果都与改造前相同；整行 / 整份元数据读回也不变。
+    /// `SettingControl` / `SettingAside` 的手写内部打标反序列化：15 种控件 / 2 种夹带节点的完整形状、缺省字段缺键 /
+    /// 为 `null`、多余字段、缺必填字段、类型不对、缺 `kind` / 未知 `kind`（如 `note`）/ 非对象输入，结果都与
+    /// derive 版相同；整行 / 整份元数据读回也不变。
     #[test]
     fn tagged_enums_deserialize_like_the_derived_versions() {
-        let button = r#"{"id":"b","labelKey":"k","icon":"i-x","variant":"danger"}"#;
+        let button = r#"{"id":"b","labelKey":"k","icon":"i-x","variant":"ghost"}"#;
         let controls = [
             r#"{"kind":"switch"}"#.to_string(),
             r#"{"kind":"switch","extra":1,"min":"x"}"#.to_string(),
@@ -1412,10 +1374,8 @@ mod tests {
         }
         let asides = [
             r#"{"kind":"sectionTitle","labelKey":"settings.group.guide"}"#,
+            r#"{"kind":"sectionTitle","labelKey":"k","extra":true}"#,
             r#"{"kind":"note","tone":"warn","labelKey":"k"}"#,
-            r#"{"kind":"note","tone":"info","labelKey":"k","extra":true}"#,
-            r#"{"kind":"note","labelKey":"k"}"#,
-            r#"{"kind":"note","tone":"loud","labelKey":"k"}"#,
             r#"{"kind":"hint","labelKey":"k"}"#,
             r#"{"kind":"hint"}"#,
             r#"{"kind":"hint","labelKey":null}"#,

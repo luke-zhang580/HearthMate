@@ -34,7 +34,6 @@ pub const PREV_SETTINGS_SNAPSHOT_MAX_BYTES: usize = 16 * 1024;
 
 /// 快照的两类（TS `SnapshotKind`）。顺序即序列化顺序（`mode` 在前）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsSnapshotKind {
     /// 引导选档 / 设置页模式开关写的（系统组「恢复上次设置」读）
@@ -185,8 +184,6 @@ pub fn restore_patch(
 
 /// `restore-prev-settings` 的入参（通道入参名 `payload`）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct RestorePrevSettingsRequest {
     pub kind: SettingsSnapshotKind,
@@ -195,11 +192,8 @@ pub struct RestorePrevSettingsRequest {
 /// `restore-prev-settings` 的成功回包；失败走信封 `{ ok: false, error }`（`invalid` 入参不对 / `write` 没写成 /
 /// `forbidden` 越权）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct RestorePrevSettingsReply {
-    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
     pub ok: bool,
     /// 写回了快照（渲染层据此 toast `toast.saved`）；`false` = 这一类没有可恢复的键，或整份补丁已被更晚到达的写覆盖
     pub restored: bool,

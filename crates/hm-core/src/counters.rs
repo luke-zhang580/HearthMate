@@ -116,12 +116,6 @@ mod tests {
     /// AR-13：计数器 id 表在 Rust 侧的三处登记互相一致——[`SPECIAL_COUNTER_IDS`] 不重复、
     /// [`SpecialCounterId`] 的 serde 名（设置 `counterModes` 的键）等于 `as_str`、
     /// `default_counter_modes()` 的键序等于 id 表。
-    ///
-    /// 与 TS 数组（`src/shared/counters.ts`）同序同集，原先由这里直接读 TS 源码逐项比对；
-    /// r7-wasm0a 起 Rust 测试不再读 TS 源（WASM 重写批 0，Rust 为唯一真源）：id 表经对拍向量
-    /// `specialCounterIds`（hm-app `tests/ts_contract.rs` 生成到 `src/shared/contract/vectors.ts`）
-    /// 交给 `src/test/contractVectors.test.ts` 逐项比对，TS 改了数组没跟 Rust 就在那边红；
-    /// Rust 多出的 id 由 TS 侧 `SPECIAL_COUNTER_IDS_COMPLETE` 编译期拦。
     #[test]
     fn ids_agree_with_serde_names_and_default_order() {
         let rust: Vec<&str> = SPECIAL_COUNTER_IDS.iter().map(|c| c.as_str()).collect();

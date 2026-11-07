@@ -1,5 +1,5 @@
 //! 为体积较大的整帧结构在 Value 树上按字段解码；字段值沿用 ObjDe。
-//! 战绩页使用独立薄行契约，不再加载 MatchRecord 及其 flatten 解码树。
+//! 战绩页使用独立薄行契约，不解码整条 MatchRecord。
 
 mod archetypes;
 mod arena;

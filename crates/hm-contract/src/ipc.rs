@@ -3,8 +3,7 @@
 //! 此前 58 条命令一律返回手拼的 `serde_json::Value`，渲染层 `MainApi` / `OverlayApi` 的返回类型
 //! 是另一份手写的内联字面量——两边各写各的，形状对不上也没人红（审阅 C1「手拼 JSON 契约」）。
 //! 这里把**宿主自己拼的**返回形状定义成契约类型：hm-app 的 `ipc::reply` 与各命令体按它们构造
-//! 再序列化，`tests/ts_contract.rs` 把它们生成到 `src/shared/contract/ipc.ts`，`MainApi` /
-//! `OverlayApi`（`src/renderer/src/types.d.ts`）直接引用生成物。
+//! 再序列化，渲染层（`hm-ui`）按同一份类型解码。
 //!
 //! 覆盖面（2026-09-23）：`{ ok, error }` 信封一族（约 30 条命令）、`get-match-page`、
 //! `search-cards`、`hero-dbf-for-class`。返回裸契约类型的命令（`get-state` → `AppState`、
@@ -38,8 +37,6 @@ macro_rules! ipc_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -51,7 +48,6 @@ ipc_contract! {
     /// `error` **恒写出**：渲染层按「键存在」判定，缺省与 `null` 不同义。
     pub struct IpcResult {
         pub ok: bool,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
         /// 失败短因（r13，b2-09）：宿主按错误原文判定的一句短因，与 TS `ui/errText.ts` 的 `userErrText` 同口径——认得出的
         /// 写 `err.kind.*` 键、像系统错误串的写 `err.kind.other`、其余写原文（`raw`）。只有宿主手上有原文的失败才给
@@ -110,7 +106,6 @@ ipc_contract! {
     /// 也带上它。此前多键补丁照回 `ok`、只留一条 warn 日志，用户数据被静默丢弃。
     pub struct IpcApplied {
         pub ok: bool,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub apply_errors: Option<Vec<String>>,
@@ -295,7 +290,6 @@ ipc_contract! {
     /// （`no-class` / `cards-unavailable` / `hero-missing`）。
     pub struct HeroDbfReply {
         pub ok: bool,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub dbf_id: Option<i64>,
@@ -516,7 +510,6 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for IpcReply<T> {
 
 /// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ArchetypeOrigin {
     /// 没有任何可用文件（库为空）。
@@ -610,7 +603,6 @@ ipc_contract! {
 
 /// 云端切片。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DraftSlice {
     pub format: String,
@@ -620,8 +612,6 @@ pub struct DraftSlice {
 
 /// 将新增的一个原型（已转成正式条目的形状）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct DraftAddition {
     pub id: String,
@@ -632,16 +622,13 @@ pub struct DraftAddition {
     pub total_games: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winrate: Option<f64>,
-    /// 因与同职业已有原型重叠而去掉的核心卡；没有时缺省（原为「空数组不写出」的 `Vec`，
-    /// IR2-C-05 改 `Option` 让生成物是 `droppedOverlap?: Array<string>`，线上字节不变）。
+    /// 因与同职业已有原型重叠而去掉的核心卡；没有时缺省、不写出。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped_overlap: Option<Vec<String>>,
 }
 
 /// [`DraftAddition::core_cards`] 的元素。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct DraftAdditionCard {
     pub id: String,
@@ -652,7 +639,6 @@ pub struct DraftAdditionCard {
 
 /// 云端有、本地没有、但没法直接收录的原型。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DraftSkipped {
     pub cloud_id: i64,
@@ -663,7 +649,6 @@ pub struct DraftSkipped {
 
 /// [`DraftSkipped::reason`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum DraftSkipReason {
     /// 明细没拉到（没有核心卡可用）。
@@ -678,7 +663,6 @@ pub enum DraftSkipReason {
 
 /// 对账报告。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ArchetypeDiffReport {
     /// 本地条目在云端 top 中找不到同名者——环境版本可能已翻篇。
@@ -691,8 +675,6 @@ pub struct ArchetypeDiffReport {
 
 /// [`ArchetypeDiffReport::likely_stale`] 的元素。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct StaleLocal {
     pub id: String,
@@ -702,7 +684,6 @@ pub struct StaleLocal {
 
 /// [`ArchetypeDiffReport::missing_locally`] 的元素。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MissingLocal {
     pub cloud_id: i64,
@@ -712,7 +693,6 @@ pub struct MissingLocal {
 
 /// [`ArchetypeDiffReport::unknown_core_cards`] 的元素。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct UnknownCoreCard {
     pub archetype_id: String,
@@ -722,12 +702,9 @@ pub struct UnknownCoreCard {
 /// `refresh-archetypes { action: "draft" }` 的报告：草稿（`archetypes.draft.json`）去掉候选库本体
 /// `library` 与 `_draft` / `_comment` 两个文件内标记，加 `ok: true`。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ArchetypeRefreshReport {
     /// 恒 `true`（TS 生成字面量，渲染层按 `ok` 区分成功报告与失败信封）
-    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
     pub ok: bool,
     /// 候选库内容的摘要（确认时核对：界面看到的就是要写入的）。
     pub draft_id: String,
@@ -753,11 +730,9 @@ pub struct ArchetypeRefreshReport {
 
 /// `refresh-archetypes { action: "apply" }` 成功：写入了几个新增原型、写入后的原型库条目数。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ArchetypeRefreshApplied {
     /// 恒 `true`
-    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
     pub ok: bool,
     pub added: i64,
     pub count: i64,
@@ -765,11 +740,9 @@ pub struct ArchetypeRefreshApplied {
 
 /// `refresh-archetypes { action: "revert" }` 成功：撤销后生效的原型库来源。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ArchetypeRefreshReverted {
     /// 恒 `true`
-    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
     pub ok: bool,
     pub origin: ArchetypeOrigin,
 }
@@ -781,7 +754,7 @@ pub struct ArchetypeRefreshReverted {
 #[serde(untagged)]
 #[expect(
     clippy::large_enum_variant,
-    reason = "一次性 IPC 回包，按值即发即弃；装箱会让 ts-rs 与线上字节形状之外多一层间接，收益为零"
+    reason = "一次性 IPC 回包，按值即发即弃；装箱只多一层间接，收益为零"
 )]
 pub enum ArchetypeRefreshReply {
     Report(ArchetypeRefreshReport),
@@ -808,7 +781,6 @@ impl ArchetypeRefreshReply {
 
 /// 一套卡组的战绩（TS `DeckStats`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DeckStats {
     /// 始终基于活动集（`active`），不复用战绩页当前筛选。
@@ -833,25 +805,20 @@ pub struct DeckStats {
     pub by_name_count: i64,
     /// `byOpp` 的展示行（卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶已算好。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub by_opp_rows: Option<Vec<crate::types::WlBarRowVM>>,
     /// `rate` 的色阶（r10 补缺：卡组库行战绩胶囊的形状 / 颜色通道，TS `fillDeckRecord` 的
     /// `wrShapeClass` / `wrTone`）；宿主恒给
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rate_tone: Option<crate::types::WrTone>,
 }
 
 /// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`baddata` / `forbidden`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DeckStatsReply {
     /// 恒 `true`
-    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
     pub ok: bool,
     /// 恒 `null`（恒写出：渲染层按键存在判定）
-    #[cfg_attr(feature = "ts-export", ts(type = "null"))]
     pub error: Option<String>,
     pub stats: DeckStats,
 }
@@ -870,8 +837,6 @@ impl DeckStatsReply {
 
 /// 批量卡组战绩的一项查询；回包与输入保持同序，允许同一牌表用不同名称查历史回退。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct DeckStatsBatchQuery {
     pub deck_code: String,
@@ -881,10 +846,8 @@ pub struct DeckStatsBatchQuery {
 
 /// `get-deck-stats-batch` 成功回包；`stats[i]` 对应输入的第 i 项。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DeckStatsBatchReply {
-    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
     pub ok: bool,
     pub stats: Vec<DeckStats>,
 }
@@ -900,8 +863,6 @@ impl DeckStatsBatchReply {
 
 /// 竞技场选牌参考条目（`wr` 已是 0–100；原 `hm_data::cloud::parse::ArenaRefCard`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ArenaRefCard {
     pub card_id: String,
@@ -931,8 +892,6 @@ pub struct ArenaRefCard {
 /// 卡名 / 费用 / 主人名，只列主人仍在这一轮牌表里的条目（`hm-data` 的 `ArenaViewBuilder`）。
 /// 「组卡时并入牌库」类已按份数并进同一行的 `picks`，渲染层对它只写一行出处说明、不再重复列卡。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ArenaRunSideboardRow {
     pub owner_card_id: String,
@@ -954,8 +913,6 @@ pub struct ArenaRunSideboardRow {
 ///
 /// 从领域输入直接构造本类型，宿主缓存、赛季过滤与 IPC 均使用类型化行；字段漂移由编译器检查。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ArenaRunRow {
     pub id: String,
@@ -1034,7 +991,6 @@ pub struct ArenaRunRow {
 
 /// 竞技场轮次 W-L 胶囊的判色（[`ArenaRunRow::tone`]，WASM 批 1）：线上字面量即渲染层 `.pill` 的类名。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ArenaRecordTone {
     /// 好成绩（普通满 5 胜 / 地下 ≥7 胜回本）
     #[serde(rename = "ok")]
@@ -1292,7 +1248,6 @@ ipc_contract! {
     /// `forbidden`）。原为 `{ ...ipcOk(), code }` 的手拼：`error` 在 `code` 之前、恒写出。
     pub struct EncodeDeckReply {
         pub ok: bool,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
         /// 编好的卡组码（只在成功时出现）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1379,7 +1334,6 @@ ipc_contract! {
     /// 四个数组 / 数字字段恒写出（备牌区没有时是空数组），`heroClass` 只在卡库查得到首个英雄的职业时出现。
     pub struct DecodeDeckReply {
         pub ok: bool,
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub format: Option<i64>,
@@ -1424,7 +1378,6 @@ impl From<IpcResult> for DecodeDeckReply {
 /// `set-arena-mode` 的回包（**裸字符串**三态，R-21）：`ok` 已写入 / `unchanged` 轮次在但值没变 / `notfound`
 /// 轮次不存在（渲染层据此回滚下拉）。越权是 `{ ok: false, error: "forbidden" }` 信封，走 [`IpcReply::Failed`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ArenaModeSetResult {
     /// 已写入（宿主已抬版本号并广播）。
     #[serde(rename = "ok")]
@@ -1622,7 +1575,6 @@ impl DeleteBackupsReply {
 
 /// 恢复的三步操作；旧调用缺省只进入预览，不隐式确认覆盖。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum RestoreDataAction {
     #[default]
@@ -1642,7 +1594,6 @@ ipc_contract! {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum RestoreEntryKind {
     #[default]
@@ -1855,14 +1806,11 @@ impl From<IpcResult> for DiagnosticsExportReply {
 /// `get-match-replay` 成功：`{ ok: true, error: null, replay }`（WP-4E / F1-10）。失败走 [`IpcReply::Failed`]：
 /// `notfound`（旧记录 / 没存下 / 已淘汰）、`corrupt`（片段损坏）、`io`、`forbidden`。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MatchReplayReply {
     /// 恒 `true`
-    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
     pub ok: bool,
     /// 恒 `null`（恒写出：渲染层按键存在判定）
-    #[cfg_attr(feature = "ts-export", ts(type = "null"))]
     pub error: Option<String>,
     pub replay: crate::types::MatchReplayVM,
 }
@@ -1882,14 +1830,11 @@ impl MatchReplayReply {
 /// `get-meta-decks` 成功：`{ ok: true, error: null, data }`（WP-4E / PR-09）。失败走 [`IpcReply::Failed`]：
 /// 云统计关着 `disabled`（不出网，D-11）、取不到 `unavailable`、`forbidden`。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MetaDecksReply {
     /// 恒 `true`
-    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
     pub ok: bool,
     /// 恒 `null`（恒写出：渲染层按键存在判定）
-    #[cfg_attr(feature = "ts-export", ts(type = "null"))]
     pub error: Option<String>,
     pub data: crate::types::MetaDecksVM,
 }
@@ -2230,15 +2175,12 @@ ipc_contract! {
     /// `json!`：`ok`、`error`、`changed`、`path`、`config`。失败只有越权信封（[`IpcReply::Failed`]）。
     pub struct RecheckLogConfigReply {
         /// 恒 `true`
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
         /// log.config 写入失败的原因；没有时 `null`（恒写出）
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
         /// 炉石仍需重启（进程创建早于写入）
         pub changed: bool,
         /// log.config 的路径；取不到 `%LOCALAPPDATA%` 时 `null`（恒写出）
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub path: Option<String>,
         /// 所需的最小配置全文（写入失败时「复制配置」给玩家手动粘贴）
         pub config: String,
@@ -2252,7 +2194,6 @@ ipc_contract! {
     pub struct PickHsInstallDirReply {
         pub ok: bool,
         /// 失败原因码；成功时 `null`（恒写出）
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
         /// 成功时是写进设置的目录；不合格时是选中的原始路径；其余缺省
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -2301,13 +2242,10 @@ ipc_contract! {
     /// `{ ok: false, url: None, error: Some(code) }`（不是 `Failed`）——按 `ok` 判定，结论相同。
     pub struct RotateHttpOverlayTokenReply {
         /// 恒 `true`
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
         /// 换 token 之后的完整地址；服务尚未监听时 `null`（恒写出）
-        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub url: Option<String>,
         /// 恒 `null`（恒写出）
-        #[cfg_attr(feature = "ts-export", ts(type = "null"))]
         pub error: Option<String>,
     }
 }
@@ -2330,7 +2268,6 @@ ipc_contract! {
     /// `write` / `forbidden`）走 [`IpcReply::Failed`]。
     pub struct SkinPickImageReply {
         /// 恒 `true`
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
         pub url: String,
     }
@@ -2345,10 +2282,8 @@ ipc_contract! {
     /// **照样回原文**，另带 `issues`（R10-X1：渲染层照修前把原文填进编辑框、逐条列 `skin.issue.*` 原因、不落盘）。
     pub struct SkinImportReply {
         /// 恒 `true`
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
         /// 恒 `null`（恒写出）
-        #[cfg_attr(feature = "ts-export", ts(type = "null"))]
         pub error: Option<String>,
         pub json: String,
         /// 宿主皮肤闸不收这份文本的原因（非空）；缺省 = 闸收下
@@ -2400,7 +2335,6 @@ ipc_contract! {
         pub schema_version: i64,
         pub presets: Vec<UserSkinPreset>,
         /// 恒 `true`
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
         pub builtins: Vec<SkinBuiltinPreset>,
         pub default_thumb: [String; 8],
@@ -2418,7 +2352,6 @@ ipc_contract! {
         /// 槽内底图的渲染层 URL；无底图时为空串
         pub image: String,
         /// 恒 `true`
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
     }
 }
@@ -2428,7 +2361,6 @@ ipc_contract! {
     /// [`IpcReply::Failed`]。
     pub struct SkinPresetRenameReply {
         /// 恒 `true`
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
         pub preset: UserSkinPreset,
     }
@@ -2823,7 +2755,7 @@ pub const MAIN_PROJECTION_KEYS: [&str; 14] = [
  *
  * 声明了：回包（完整快照）只带 [`MAIN_PROJECTION_KEYS`] 里的顶层键，外加字典 `i18n`（字典不按受众裁，同状态流）——热帧部分
  * 就是这扇窗经 Channel 收的那份，分片只留 `settings` / `cloud` / `skin`。不声明（悬浮层包不传、主窗状态页重探也不传）：
- * 回包是完整快照。没有新增类型，只是入参：ts-rs 生成物不变。
+ * 回包是完整快照。没有新增类型，只是入参。
  */
 
 ipc_contract! {
@@ -2993,7 +2925,6 @@ mod r14_frame_keys_tests {
 
 /// `set-ui-mode` 的调用处：两处写的键不同（TS `app.ts` 的 `applyUiMode` / `appSettings.ts` 的 `writeUiMode`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum UiModeSource {
     /// 首启第 5 步：写 `uiMode` + `onboardingStep`（点亮第 5 步那一位）；引导未完成时才连带改模块开关与计数器表
@@ -3006,7 +2937,6 @@ pub enum UiModeSource {
 /// 渲染层计数器表「待确认写入层」里的一格（IR-E-22：TS `settingsCounters.pendingCounterModes`——
 /// 用户刚改了、`set-setting` 还没回流的那几格）。宿主以「落盘值 ⊕ 这一层」为底算专家补丁。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CounterModeOverride {
     pub id: crate::types::SpecialCounterId,
@@ -3031,7 +2961,6 @@ ipc_contract! {
 ipc_contract! {
     /// `set-ui-mode` 的成功回包；失败走信封 `{ ok: false, error }`（`invalid` / `write` / `forbidden`）。
     pub struct SetUiModeReply {
-        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
         /// 「恢复上次设置」快照超过 16 KB、这次没存（渲染层据此提示 `toast.snapshotTooLarge`）
         pub snapshot_skipped: bool,
@@ -3109,7 +3038,6 @@ mod w2_host_status_tests {
 /// 授权流程本身在宿主跑（申请设备码、按 `interval` 轮询、拿到令牌后写 `twitchOauth`、过期前用 refresh token 续期）；
 /// 渲染层只发起、查进度、请宿主打开授权页（宿主只开它自己从 Twitch 拿到的地址，不接受渲染层给的 URL）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum TwitchAuthAction {
     /// 申请设备码并开始后台轮询（已有进行中的流程时作废旧的、重新开始）
@@ -3127,7 +3055,6 @@ pub enum TwitchAuthAction {
 
 /// `twitch-auth` 的进度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum TwitchAuthPhase {
     /// 没有进行中的流程

@@ -255,9 +255,8 @@ impl MetaCardStats {
     }
 }
 
-/// 单条 meta 指标的来源 / 逐指标来源（`AppState.metaStatsSources` 的值形状）：直接用契约类型
-/// （IR-G-12）。旧实现在这里另写了一份同形副本（`MetaMetricSource` / `MetaCardSources`）：
-/// `ts_contract` 护着的是 `hm_core::types` 里那份，生产下发的却是副本，改副本时所有契约门禁都绿。
+/// 单条 meta 指标的来源 / 逐指标来源（`AppState.metaStatsSources` 的值形状）：直接用契约类型，
+/// 不另写同形副本——生产下发的与契约测试守着的是同一份。
 pub use hm_core::types::{MetaStatSource, MetaStatSourceEntry};
 
 /// 空库时不下 sample 标（TS 的 `metaStatsSampleFlag`）。

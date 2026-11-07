@@ -36,8 +36,6 @@ macro_rules! arena_draft_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -45,7 +43,6 @@ macro_rules! arena_draft_contract {
 
 /// 全屏舞台画什么（TS `renderArenaDraftPanel` 全屏分支的三选一）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum ArenaDraftStageKind {
     /// 三张父卡的评分格（`renderArenaDraftUnderCards`）
@@ -59,7 +56,6 @@ pub enum ArenaDraftStageKind {
 
 /// 独立竞技场窗的列表面板画什么（TS `renderArenaDraftListPanel` 的三支）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum ArenaDraftListKind {
     /// 候选行（统计全缺时顶上一行说明；重抽中尾部再接重抽参考分节）
@@ -75,7 +71,6 @@ pub enum ArenaDraftListKind {
 ///
 /// 形状通道（§3.8）：`impact-pos` 补 ▲（`shape('good')`）、`impact-neg` 补 ▼（`shape('bad')`），其余不补。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ArenaStatTone {
     /// 影响值为正（`overlayMath.ts` 的 `arenaImpactTone`）
     #[serde(rename = "impact-pos")]

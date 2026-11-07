@@ -2,7 +2,7 @@
 //! 经 `get-settings-ui-schema` 下发给 hm-ui 设置页（通用行组件按表渲染，W-1：设置行只写一份 view）。
 //!
 //! WP-2C W4 / P4-1：整文件从 hm-app `src/settings/ui_schema.rs` 下沉到这里（测试随 `settings_ui_schema_tests.rs` 搬来）；
-//! hm-app 原位留垫片 `pub use hm_domain::settings_ui_schema::*;`，`crate::settings::ui_schema::…` 与 `ts_contract.rs` 的
+//! hm-app 原位留垫片 `pub use hm_domain::settings_ui_schema::*;`，`crate::settings::ui_schema::…` 与
 //! `hm_app::settings::ui_schema` 路径不变。原先的 `super::…`（hm-app `settings`）改指 [`crate::settings_rules`]。
 //!
 //! # TS → Rust 对应

@@ -12,11 +12,6 @@ workspace = true
 
 [features]
 default = []
-# ts-rs 导出只在 `cargo test --features ts-export` 下开启：
-# 平时编译不必把 ts-rs 拉进依赖图（它会带 syn/quote 一整套过程宏）。
-# 契约类型 2026-09-24 迁到 hm-contract（WASM 重写批 0），这里只转发给它；hm-app 的
-# dev-dependency 仍按 `hm-core/ts-export` 打开，不用改。
-ts-export = ["hm-contract/ts-export"]
 # 测试替身 `hm_core::test_support`（`MapCardsDb` / `NullCardsDb`，C3-14）：只给测试用，
 # 其它 crate 在 [dev-dependencies] 里打开；生产构建不带。
 test-support = []

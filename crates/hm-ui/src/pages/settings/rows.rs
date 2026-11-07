@@ -17,8 +17,8 @@ use std::sync::Arc;
 use hm_contract::settings_ui::{
     deps_on, detail_level_of, expert_active_anchors, SettingAside, SettingButton,
     SettingButtonVariant, SettingColorDot, SettingControl, SettingExpertActiveEntry, SettingGroup,
-    SettingNormalWhen, SettingNoteTone, SettingRowMode, SettingRowSchema, SettingRowTag,
-    SettingSlotText, SettingsUiSchema,
+    SettingNormalWhen, SettingRowMode, SettingRowSchema, SettingRowTag, SettingSlotText,
+    SettingsUiSchema,
 };
 use leptos::prelude::*;
 use serde_json::Value;
@@ -194,12 +194,11 @@ pub(super) fn fill_pct(value: f64, min: f64, max: f64) -> String {
     format!("{}%", pct as i64)
 }
 
-/// 行内按钮的类（`SettingButtonVariant` → TS 的 `btn secondary` / `btn ghost` / `btn danger`）。
+/// 行内按钮的类（`SettingButtonVariant` → `btn secondary` / `btn ghost`）。
 fn variant_class(variant: SettingButtonVariant) -> &'static str {
     match variant {
         SettingButtonVariant::Secondary => "btn secondary",
         SettingButtonVariant::Ghost => "btn ghost",
-        SettingButtonVariant::Danger => "btn danger",
     }
 }
 
@@ -469,20 +468,6 @@ fn aside_view(tr: Tr, aside: &SettingAside) -> AnyView {
             let key = label_key.clone();
             view! { <div class="section-title" data-i18n=label_key.clone()>{tr_key(tr, key)}</div> }
                 .into_any()
-        }
-        SettingAside::Note { tone, label_key } => {
-            let (class, name) = match tone {
-                SettingNoteTone::Warn => ("note warn", "i-warn-f"),
-                SettingNoteTone::Info => ("note info", "i-info-f"),
-            };
-            let key = label_key.clone();
-            view! {
-                <p class=class>
-                    {icon(name, "ic")}
-                    <span data-i18n=label_key.clone()>{tr_key(tr, key)}</span>
-                </p>
-            }
-            .into_any()
         }
         SettingAside::Hint { label_key } => {
             let key = label_key.clone();

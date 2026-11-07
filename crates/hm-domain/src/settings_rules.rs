@@ -1242,11 +1242,7 @@ mod tests {
     /// `uiModeShowPatch('normal')` 逐键一致）。TS 侧载体随 `archive/electron-ts:src/main/settings.ts` 归档
     /// （2026-09-22），改由这里锁：`show*` 键在 `NORMAL_MODULE_OFF` 里的默认 false，其余默认 true。
     ///
-    /// 模块开关表（`UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`）在渲染层 `src/shared/uiMode.ts`，此前这条
-    /// 用例直接读那份 TS 源码逐键比对；r7-wasm0a 起 Rust 测试不再读 TS 源（WASM 重写批 0，Rust 为唯一真源）：
-    /// 出厂 `show*` 值经对拍向量 `defaultShowSettings`（`tests/ts_contract.rs` 生成到
-    /// `src/shared/contract/vectors.ts`）交给 `src/test/contractVectors.test.ts` 逐键比对。这里只锁 Rust 侧：
-    /// 出厂 `uiMode` 是 normal，`show*` 模块开关都是布尔且扫描面非空（向量取的就是这些键）。
+    /// 这里锁：出厂 `uiMode` 是 normal，`show*` 模块开关都是布尔且扫描面非空。
     #[test]
     fn defaults_are_normal_ui_mode_with_boolean_show_keys() {
         let defaults = default_settings_map();

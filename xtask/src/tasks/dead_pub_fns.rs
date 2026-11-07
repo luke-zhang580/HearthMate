@@ -891,7 +891,7 @@ mod tests {
             );
             assert!(defs.iter().any(|d| d.name == "live"), "{attr}");
         }
-        assert!(is_test_file("crates/hm-app/tests/ts_contract.rs"));
+        assert!(is_test_file("crates/hm-app/tests/settings_copy_locks.rs"));
         assert!(is_test_file("crates/hm-app/src/app_drain_tests.rs"));
         assert!(is_test_file("crates/hm-core/src/test_support.rs"));
         assert!(is_test_file("crates/hm-golden/src/lib.rs"));

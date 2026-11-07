@@ -18,7 +18,7 @@
 //!   逻辑 crate」另立项，不是本 crate。
 //!
 //! 搬迁规则（方案 §2.4）：模块下沉后，`hm-app` 原文件留一行垫片 `pub use hm_domain::X::*;`，
-//! `crate::policy::…`、`ts_contract.rs` 的 `hm_app::…` 路径不变；整文件搬迁用 `git mv`，
+//! `crate::policy::…`、`hm_app::…` 路径不变；整文件搬迁用 `git mv`，
 //! 搬迁时不动 `#[serde]` 属性（契约输出须逐字节一致）。
 //!
 //! 下表各模块按方案 §3 的分波逐个从 hm-app 下沉，均已填入。来源栏写 hm-app 的文件与搬了什么，不写行号（随提交漂移）。

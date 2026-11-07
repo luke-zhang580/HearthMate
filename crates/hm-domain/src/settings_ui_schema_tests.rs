@@ -999,9 +999,9 @@ fn every_i18n_key_exists_in_both_locales() {
         }
         for a in r.before.iter().chain(r.after.iter()) {
             match a {
-                SettingAside::SectionTitle { label_key }
-                | SettingAside::Note { label_key, .. }
-                | SettingAside::Hint { label_key } => add(label_key),
+                SettingAside::SectionTitle { label_key } | SettingAside::Hint { label_key } => {
+                    add(label_key)
+                }
             }
         }
         match &r.control {

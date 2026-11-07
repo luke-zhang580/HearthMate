@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hm_core::types::{SavedDeck, StoreIssue, StoreIssueKind, StoreKind};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
@@ -141,7 +141,6 @@ pub fn sanitize_saved_deck(raw: &Value, now_ms: i64) -> Option<SavedDeck> {
             .map_or_else(String::new, |n| clip_utf16(n, 100_000)),
         created_at,
         updated_at,
-        extra: Map::new(),
     })
 }
 
@@ -176,7 +175,7 @@ impl DeckWalOp {
     }
 }
 
-/// 热帧认领卡组只需要 id 与码，不复制名称、备注或未知持久化字段。
+/// 热帧认领卡组只需要 id 与码，不复制名称、备注等其余字段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeckLibraryRow {
     pub id: String,

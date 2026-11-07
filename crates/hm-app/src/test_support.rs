@@ -217,21 +217,17 @@ mod gated {
 /// 契约类型 `T` 的**顶层**线上字段名（serde 名，即 `rename_all = "camelCase"` 之后的那一份）。
 ///
 /// 运行期契约测试（C1-01）拿它对生产实际发出的 JSON 键集：手拼 / 漏填 / `#[serde(skip)]` 错放这类
-/// 「类型对、实际发出的键不对」的问题只有对着真实帧才照得出。字段表直接从 Rust 类型反射，不读任何 TS
-/// （r15 起；此前读 ts-rs 生成物 `src/shared/contract/*.ts`，删 TS 后那条路会零匹配或整片变红）。
+/// 「类型对、实际发出的键不对」的问题只有对着真实帧才照得出。字段表直接从 Rust 类型反射。
 ///
 /// 取法与 hm-core `tests/contract_roundtrip.rs` 的 `serde_field_names` 同一机关：serde 派生的结构体
 /// 反序列化把全部字段名（`const FIELDS`）交给 `Deserializer::deserialize_struct`，[`FieldProbe`] 只认
 /// 这一个入口，记下字段名就报错收手——不构造值，所以不要样本、也不要求 `T: Default`。
 ///
-/// 与 ts-rs 生成物同一口径的前提（hm-contract `types.rs` 头注释的约定，现状零例外）：
-/// - `#[serde(skip)]` 的字段两边都没有；带 `skip_serializing_if` 的字段两边都有（TS 里是 `f?: T`）；
+/// 本表的口径（hm-contract `types.rs` 头注释的约定，现状零例外）：
+/// - `#[serde(skip)]` 的字段不在表里；带 `skip_serializing_if` 的字段在表里（调用方把可选字段装满再比）；
 /// - 不用 `flatten`、手写 `Deserialize`：那样不走 `deserialize_struct`，这里直接 panic，不会静默给空表；
 /// - 不用 `alias` / 单向 `skip_serializing` / `skip_deserializing`：那样本表与实际发出的键对不上，
 ///   调用方的严格相等断言随即变红（不会假绿）。
-///
-/// 并存期（TS 未删）曾由本文件的 `rust_field_tables_match_ts_contract` 逐类型对拍两份口径（Rust 真源 ↔ ts-rs 生成物，
-/// 11 张表全同）；r15 删 `src/shared/contract` 时连同 TS 扫描一并删除，本函数是唯一口径。
 pub fn contract_fields<T: serde::de::DeserializeOwned>() -> std::collections::BTreeSet<String> {
     let mut seen = None;
     let probe = T::deserialize(FieldProbe(&mut seen));

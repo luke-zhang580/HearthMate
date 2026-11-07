@@ -29,8 +29,6 @@ macro_rules! overlay_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -38,7 +36,6 @@ macro_rules! overlay_contract {
 
 /// 悬浮层四场景（§6.4，TS `ScenePhase`）：等待 / 调度 / 我方回合 / 对方回合。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OverlayScene {
     /// 局外
     #[default]
@@ -55,7 +52,6 @@ pub enum OverlayScene {
 
 /// 卡组面板的阶段标记（§6.13，`body[data-phase]` 的取值；`None` = 不挂标记）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OverlayPhase {
     /// 局间等待：卡组面板换成等待卡
     #[serde(rename = "waiting")]
@@ -70,7 +66,6 @@ pub enum OverlayPhase {
 /// 备牌区另有按组的动态键 `spare:<ownerCardId>`（[`spare_fold_key`]），归 [`OverlayFoldKey::Spare`] 族
 /// （[`overlay_fold_family`]）；动态键在 [`OVERLAY_FOLD_AUTO_EXEMPT`] 里，永不自动展开，所以不进本枚举。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OverlayFoldKey {
     /// 奥秘助手
     #[serde(rename = "secrets")]
@@ -224,8 +219,7 @@ overlay_contract! {
  *
  * WASM 悬浮层（`hm-ui`）与宿主共用这一份：宿主按 `OverlayHotkeyPayload` 序列化 `overlay-hotkey` 事件；`overlay-set-ignore`
  * 的入参宿主不按 `OverlayIgnoreRequest` 反序列化，由校验器（`hm_domain::ipc_validate`）逐字段取值后落成 `OverlayRectVM`，
- * 改这里的字段名或形状要同步改校验器（`hm-app` `policy.rs` 的用例锁住）。不进 TS 生成物（TS 侧已有手写类型，
- * `ts_contract.rs` 不导出）。
+ * 改这里的字段名或形状要同步改校验器（`hm-app` `policy.rs` 的用例锁住）。
  */
 
 /// 可交互矩形（`overlay-set-ignore` 入参的一项）：逻辑像素、相对悬浮层左上角（TS `OverlayRect` 同形）。

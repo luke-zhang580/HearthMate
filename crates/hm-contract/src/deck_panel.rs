@@ -22,8 +22,6 @@ macro_rules! deck_panel_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -58,7 +56,6 @@ deck_panel_contract! {
 /// 来源句对整帧都一样（只看云统计切片与「示例数据」开关），挂在每行会让三十行各带一份几百字节的同一句话，
 /// 故整帧只下发一次（`DeckVM.metaNotes`），行里只给种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum MetaNoteKind {
     /// 内置示例数据（`meta.sampleTag`）
     #[serde(rename = "sample")]
@@ -107,7 +104,6 @@ deck_panel_contract! {
 
 /// 我方手牌的来源（`OwnHandCardVM.sourceKind`，TS `ownHandSource`）：偷来的 > 有创建者的 > 非本人牌库起始牌 > 正常抽到。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OwnHandSourceKind {
     /// 正常抽到（不占标记位）
     #[default]
@@ -126,7 +122,6 @@ pub enum OwnHandSourceKind {
 
 /// 我方手牌的费用变化档（`OwnHandCardVM.costDelta`，TS `ownHandCostDelta`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum HandCostDelta {
     /// 当前费用低于卡库费用（`.cost-down`）
     #[serde(rename = "down")]

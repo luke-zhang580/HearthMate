@@ -1,6 +1,5 @@
-//! 设置页行表 × 文案的源码锁（r15-css-locks；用户 2026-10-08 拍板 U4 = A）：TS 用例读的设置行表
-//! （`CONTRACT_VECTORS.settingsUiRows`，ts_contract 生成的对拍向量，随批 5 删除）改读宿主真源
-//! [`settings_ui_schema`]，文案读 `locales/*.json`。同族其余文本锁在 `xtask/src/locks/`（`cargo test -p xtask`）。
+//! 设置页行表 × 文案的源码锁：设置行表读宿主真源 [`settings_ui_schema`]，文案读 `locales/*.json`。
+//! 同族其余文本锁在 `xtask/src/locks/`（`cargo test -p xtask`）。
 //!
 //! | TS 用例 | 本文件 |
 //! | --- | --- |

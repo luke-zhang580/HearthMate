@@ -29,8 +29,6 @@ macro_rules! opp_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -39,7 +37,6 @@ macro_rules! opp_contract {
 /// 对手手牌的来源四分类（TS `shared/overlay/panel.ts` 的 `OppHandSource`）：「从我方偷走的」比 `origin` 更有用，
 /// 优先于它。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OppHandSource {
     /// 起手牌（调度后留在手里的）
     #[default]
@@ -58,7 +55,6 @@ pub enum OppHandSource {
 
 /// [`OppHandTurnLabelVM::kind`]：起手牌不写回合（它们不是某个回合拿到的），其余写游戏回合。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OppHandTurnKind {
     #[default]
     #[serde(rename = "start")]
@@ -80,7 +76,6 @@ opp_contract! {
 
 /// 墓地机制池（TS `GRAVE_POOL_KEYS`，顺序即区头徽章的顺序）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum GravePoolKey {
     /// 可复活（全部阵亡随从）
     #[default]
@@ -97,7 +92,6 @@ pub enum GravePoolKey {
 /// 入场序行的关键词短标（TS `BoardKeywordMark`；文案键 `overlay.board<Mark>` 见 TS `BOARD_MARK_I18N`）。
 /// 列表里的先后即 TS `boardKeywordMarks` 的输出顺序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BoardKeywordMark {
     #[default]
     #[serde(rename = "taunt")]
@@ -131,7 +125,6 @@ pub enum BoardKeywordMark {
 
 /// [`OppSubChipVM::kind`]：决定样式——疑似套路是推断（`.sub-chip.sample` 形状通道），历史交手带 `i-sword` 图标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum OppSubChipKind {
     /// 职业
     #[default]

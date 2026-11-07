@@ -327,17 +327,4 @@ mod tests {
         assert!(serde_json::from_value::<CounterModes>(modes.clone()).is_err());
         assert!(serde_json::from_str::<CounterModes>(&modes.to_string()).is_err());
     }
-
-    /// `ts-export` 下 ts-rs 渲染的联合类型恰是这些线上名（ts-rs 不看手写 serde，改名规则在 `ts(rename_all)` 里）。
-    #[cfg(feature = "ts-export")]
-    #[test]
-    fn special_counter_ts_union_is_the_wire_names() {
-        use ts_rs::TS;
-        let decl = SpecialCounterId::decl();
-        let mut literals: Vec<&str> = decl.split('"').skip(1).step_by(2).collect();
-        let mut names: Vec<&str> = SPECIAL_COUNTER_IDS.iter().map(|id| id.as_str()).collect();
-        literals.sort_unstable();
-        names.sort_unstable();
-        assert_eq!(literals, names, "{decl}");
-    }
 }

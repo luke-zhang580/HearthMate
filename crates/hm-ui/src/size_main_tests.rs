@@ -190,7 +190,7 @@ fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
             "normalWhen":"expertActive","labelText":{"key":"label","fallback":"Label"},
             "hintText":{"key":"hint","fallback":"Hint"},"enabledWhen":"updateSourceConfigured",
             "hintHiddenWhen":"expertActive",
-            "before":[{"kind":"sectionTitle","labelKey":"section"},{"kind":"note","tone":"warn","labelKey":"note"}],
+            "before":[{"kind":"sectionTitle","labelKey":"section"}],
             "after":[{"kind":"hint","labelKey":"hint"}]
         }],
         "depRules":[{"id":"dep-x","key":"x","equals":"yes"}],

@@ -54,7 +54,6 @@ use serde_json::Value;
 
 /// `AppSettings.skinBase`：基底明暗。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SkinBase {
     #[default]
     #[serde(rename = "dark")]
@@ -68,7 +67,6 @@ pub enum SkinBase {
 
 /// `AppSettings.skinBgMode`：背景是纯色还是图片。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SkinBgMode {
     #[default]
     #[serde(rename = "color")]
@@ -79,7 +77,6 @@ pub enum SkinBgMode {
 
 /// `AppSettings.skinBgFit`：底图铺法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SkinBgFit {
     #[default]
     #[serde(rename = "cover")]
@@ -92,7 +89,6 @@ pub enum SkinBgFit {
 
 /// `AppSettings.skinClassScheme`：职业色表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SkinClassScheme {
     /// WoW 职业色
     #[default]
@@ -105,7 +101,6 @@ pub enum SkinClassScheme {
 
 /// `AppSettings.skinSemanticScheme`：色盲方案。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SkinSemanticScheme {
     #[default]
     #[serde(rename = "default")]
@@ -221,7 +216,6 @@ pub type SkinVars = IndexMap<String, String>;
 ///
 /// `SkinVM.base` / `SkinVM.tileTone` 的线上字面量即 `html[data-base]` / `html[data-tile-tone]` 的值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SkinTone {
     #[default]
     #[serde(rename = "dark")]
@@ -445,10 +439,8 @@ pub struct SkinJson {
 
 /// 校验 / 守卫 / 兜底产生的提示码：渲染层按 `skin.issue.<code>` 取当前语言的模板格式化。
 ///
-/// 线上字面量 = [`SkinIssueCode::as_str`]（r10-accept-fix4 起随 [`SkinIssueVM`] 进回包；TS 同名联合
-/// `shared/skin.ts` 的 `SkinIssueCode` 与生成物逐值相同，由 skin.test 的 locale 对拍与本模块测试锁）。
+/// 线上字面量 = [`SkinIssueCode::as_str`]（随 [`SkinIssueVM`] 进回包，由本模块测试锁）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SkinIssueCode {
     #[serde(rename = "imageSrc")]
     ImageSrc,
@@ -546,7 +538,6 @@ impl SkinIssueCode {
 /// 线上是裸数 / 裸串（`untagged`，TS `number | string`）。数按 serde_json 的 f64 口径写出（`64.0`），JS 读进来
 /// 就是 `64`；Rust 渲染方（hm-ui）插值时须按 JS `String(n)` 口径格式化（`64`，不是 `64.0`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(untagged)]
 pub enum SkinIssueParam {
     Num(f64),
@@ -610,8 +601,6 @@ impl SkinIssue {
 /// `set-setting` 的 `IpcApplied.skinIssues`、`restore-prev-settings` 的 `RestorePrevSettingsReply.skinIssues`。
 /// 渲染：模板键 `skin.issue.<code>`，变量即 `params`；`params.n` 为数时走复数（`fmtPlural`，英文 n = 1 取 `.one`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 pub struct SkinIssueVM {
     /// 提示码：模板键 `skin.issue.<code>`
     pub code: SkinIssueCode,

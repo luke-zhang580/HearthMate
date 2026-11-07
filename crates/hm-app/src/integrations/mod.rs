@@ -315,7 +315,7 @@ impl IntegrationsSyncReport {
 
 /// 三个集成的状态汇总，喂给 `AppState.hs` 的对应字段。
 ///
-/// 字段名与契约 `HsVM`（生成物 `src/shared/contract/state.ts`）逐条对应（见 `hm_core::types` 里
+/// 字段名与契约 `HsVM` 逐条对应（见 `hm_core::types` 里
 /// `obs_connected` / `obs_foreign_recording` / `obs_auth_error` / `obs_remote_blocked` /
 /// `twitch_connected` / `twitch_auth_error` / `http_overlay_ready` / `http_overlay_token_reset`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

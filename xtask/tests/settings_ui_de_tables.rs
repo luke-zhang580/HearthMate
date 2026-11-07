@@ -535,7 +535,7 @@ fn handwritten_tables_follow_the_serde_attributes() {
     // 解析器自己读漏（宏写法变了）时先红，不让上面空转成绿
     assert!(structs >= 10, "只读到 {structs} 个结构体");
     assert!(struct_fields >= 40, "只读到 {struct_fields} 个结构体字段");
-    assert!(variants >= 18, "只读到 {variants} 个变体");
+    assert!(variants >= 17, "只读到 {variants} 个变体");
     assert!(variant_fields >= 25, "只读到 {variant_fields} 个变体字段");
 }
 

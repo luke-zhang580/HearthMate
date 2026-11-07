@@ -257,18 +257,11 @@ fn aside(v: &Value) -> Result<SettingAside, Error> {
         "sectionTitle" => SettingAside::SectionTitle {
             label_key: f.req("labelKey")?,
         },
-        "note" => SettingAside::Note {
-            tone: f.req_with("tone", enums::setting_note_tone)?,
-            label_key: f.req("labelKey")?,
-        },
         "hint" => SettingAside::Hint {
             label_key: f.req("labelKey")?,
         },
         other => {
-            return Err(Error::unknown_variant(
-                other,
-                &["sectionTitle", "note", "hint"],
-            ));
+            return Err(Error::unknown_variant(other, &["sectionTitle", "hint"]));
         }
     })
 }

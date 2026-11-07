@@ -3,10 +3,8 @@
 //! 覆盖 `hs/specialCounters.ts` 的默认模式表与设置清洗，以及与对局状态无关的算术
 //! （克苏恩件数 / 泰坦技能 / 战棋池份数）。
 //!
-//! 计数器 **id 表**不再比冻结向量：与 `src/shared/counters.ts` 的同序同集由对拍向量 `specialCounterIds`
-//!（hm-app `tests/ts_contract.rs` 生成）在 `src/test/contractVectors.test.ts` 逐项比对（AR-13；r7-wasm0a 起
-//! Rust 不再读 TS 源码，`hm_core::counters` 的用例只锁 Rust 侧三处登记互相一致）；
-//! 三态可见性只在渲染层，不再对拍。
+//! 计数器 **id 表**不比冻结向量：`hm_core::counters` 的用例锁 Rust 侧三处登记互相一致；
+//! 三态可见性只在渲染层，不对拍。
 //! 对局内的计数值走 `power/**/vm.json`，由 `tests/tracker_vm.rs` 对拍。
 
 use hm_core::counters::{default_counter_modes, sanitize_counter_modes};

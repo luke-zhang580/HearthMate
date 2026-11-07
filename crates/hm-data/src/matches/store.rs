@@ -185,7 +185,7 @@ impl MatchExportSnapshot {
     }
 
     /// CSV 专用：只保留列、筛选与对手名脱敏需要的字段；仍按完整记录的身份去重 / 排序。
-    /// 明细与未知字段仅从此次导出的中间值移除，不改写磁盘；调用方不得将结果当完整记录使用。
+    /// 明细仅从此次导出的中间值移除，不改写磁盘；调用方不得将结果当完整记录使用。
     #[must_use]
     pub fn into_csv_records(self) -> (Vec<MatchRecord>, Option<std::io::Error>) {
         self.into_projected_records(super::csv::project_csv_record)
@@ -459,13 +459,14 @@ impl ArchiveCache {
 
 /// 轻量投影：只去掉大字段，筛选 / 汇总 / 月份 / 游标要用的列全保留。
 ///
-/// 本构建不认识的字段（`extra`，IR-C-04）也去掉：筛选 / 汇总用不到，整条记录回读时从文件取。
+/// 英雄身份（`myHero` / `oppHero`）只给活动集的职业回填用，筛选 / 汇总用不到，也去掉；整条记录回读时从文件取。
 fn lite_record(mut record: MatchRecord) -> MatchRecord {
     record.my_played = None;
     record.opp_played = None;
     record.timeline = None;
     record.bg_last_combat = None;
-    record.extra = serde_json::Map::new();
+    record.my_hero = None;
+    record.opp_hero = None;
     record
 }
 
@@ -544,7 +545,8 @@ fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static st
         ("mulligan", old.mulligan != new.mulligan),
         ("bgOfferPicks", old.bg_offer_picks != new.bg_offer_picks),
         ("note", old.note != new.note),
-        ("extra", old.extra != new.extra),
+        ("myHero", old.my_hero != new.my_hero),
+        ("oppHero", old.opp_hero != new.opp_hero),
     ] {
         if differs {
             out.push(name);
@@ -577,16 +579,6 @@ fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static st
         );
     }
     out
-}
-
-/// 重放合并 / WAL 整条覆盖时，保留旧记录里本构建不认识的字段（IR-C-04）：重放出来的记录没有它们，
-/// 整条覆盖会把新构建写的字段剥掉。重放记录自带的同名键优先。
-fn inherit_unknown_fields(target: &mut MatchRecord, existing: &MatchRecord) {
-    for (key, value) in &existing.extra {
-        if !target.extra.contains_key(key) {
-            target.extra.insert(key.clone(), value.clone());
-        }
-    }
 }
 
 /// 卡组战绩的整数化投影（IR2-H-02）：按修订号建一次（O(活动集)，每个卡组码只解一次指纹），
@@ -2836,7 +2828,13 @@ impl MatchStore {
         if existing.opp_archetype.is_some() && clean.opp_archetype.is_none() {
             merged.opp_archetype = existing.opp_archetype.clone();
         }
-        inherit_unknown_fields(&mut merged, &existing);
+        // 重放那份没认出英雄时保留已有的（职业回填靠它）
+        if clean.my_hero.is_none() {
+            merged.my_hero = existing.my_hero.clone();
+        }
+        if clean.opp_hero.is_none() {
+            merged.opp_hero = existing.opp_hero.clone();
+        }
         if existing == merged {
             return Ok(());
         }
@@ -3090,10 +3088,7 @@ impl MatchStore {
                 // IR2-I-09：与实时写入同一套就位规则，重放后的顺序与写入时一致
                 match existing {
                     Some(index) => {
-                        // IR-C-04：旧构建写的覆盖行没有新字段，照旧记录补回
-                        let mut next = clean.clone();
-                        inherit_unknown_fields(&mut next, &self.records[index]);
-                        replace_keeping_ts_order(&mut self.records, index, next);
+                        replace_keeping_ts_order(&mut self.records, index, clean.clone())
                     }
                     None => {
                         insert_by_ts(&mut self.records, clean.clone());
@@ -4606,10 +4601,7 @@ mod tests {
         assert_eq!(store.len(), 1);
         assert_eq!(store.list()[0].deck_code.as_deref(), Some(code));
         assert!(store.records()[0].mulligan.is_some());
-        assert_eq!(
-            store.records()[0].extra.get("myHero"),
-            Some(&json!("HERO_08"))
-        );
+        assert_eq!(store.records()[0].my_hero.as_deref(), Some("HERO_08"));
     }
 
     /// wp18 S-2 诊断：只差卡名（卡库语言前后不同，牌与张数相同、排序随名字变）记 `*.name`；真不同的字段记字段名。
@@ -4732,7 +4724,7 @@ mod tests {
             let mut store = MatchStore::open(&file, opts());
             let mut record = rec_json(1);
             record["note"] = json!("aaaa");
-            record["futureField"] = json!({"kept": true});
+            record["myHero"] = json!("HERO_01");
             store.append_unique(&record).expect("写入");
             store.compact().expect("旧快照");
             let old_bytes = fs::metadata(&file).expect("快照").len();
@@ -4747,10 +4739,7 @@ mod tests {
             for _ in 0..2 {
                 let restored = MatchStore::open(&file, opts());
                 assert_eq!(restored.list()[0].note.as_deref(), Some("bbbb"), "{stage}");
-                assert_eq!(
-                    serde_json::to_value(&restored.list()[0]).unwrap()["futureField"],
-                    json!({"kept": true})
-                );
+                assert_eq!(restored.list()[0].my_hero.as_deref(), Some("HERO_01"));
                 assert_eq!(restored.len(), 1);
             }
         }
@@ -5978,14 +5967,14 @@ mod tests {
         let cut = torn.find("对手").expect("有中文") + 4;
         bytes.extend_from_slice(&torn.as_bytes()[..cut]);
         bytes.extend_from_slice(b"\r\n\n");
-        // R25-08：坏行后的旧记录仍按原始字节位置回读；投影前先算完整身份键，
-        // 同键最后一行胜出，分页 / 明细不能丢掉已从轻量缓存移除的大字段与未知字段。
+        // 坏行后的旧记录仍按原始字节位置回读；投影前先算完整身份键，
+        // 同键最后一行胜出，分页 / 明细不能丢掉已从轻量缓存移除的大字段与英雄身份。
         let mut legacy = rec_json(3);
         legacy.as_object_mut().unwrap().remove("sourceKey");
         legacy["myPlayed"] = json!([{ "cardId": "CS2_029", "name": "火球术", "count": 2 }]);
         legacy["timeline"] =
             json!([{ "turn": 2, "side": "me", "cardId": "CS2_029", "name": "火球术" }]);
-        legacy["futureField"] = json!({ "text": "原文\r\n保留", "values": [1, null, true] });
+        legacy["myHero"] = json!("HERO_07");
         legacy["note"] = json!("较早版本");
         bytes.extend_from_slice(legacy.to_string().as_bytes());
         bytes.extend_from_slice(b"\r\n");
@@ -6002,7 +5991,7 @@ mod tests {
         assert_eq!(full.note.as_deref(), Some("最后版本"));
         assert_eq!(full.my_played.as_ref().unwrap()[0].count, 2);
         assert_eq!(full.timeline.as_ref().unwrap()[0].name, "火球术");
-        assert_eq!(full.extra["futureField"], legacy["futureField"]);
+        assert_eq!(full.my_hero.as_deref(), Some("HERO_07"));
         assert_eq!(
             store.find_record(&match_record_key(full), true).as_ref(),
             Some(full)
@@ -6010,30 +5999,31 @@ mod tests {
         assert_eq!(store.all_records(true), records);
     }
 
-    /// IR-C-04：新构建写入的字段（本构建不认识）在快照压缩 / WAL 重放 / 重放合并中原样保留。
-    /// 旧实现按已知字段重建记录，每 100 次写操作一次压缩就把活动集的新字段整批剥掉、不可恢复。
+    /// 英雄身份是具名字段：快照压缩 / WAL 重放照写；重放那份没认出英雄时，合并保留已有的。
+    /// 本构建不认识的键读入时丢掉，压缩后快照里不再有。
     #[test]
-    fn unknown_record_fields_survive_compaction_wal_and_replay_merge() {
+    fn match_heroes_survive_compaction_wal_and_replay_merge() {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("matches.json");
         let mut first = rec_json(1);
+        first["myHero"] = json!("HERO_01");
         first["futureField"] = json!(1);
         fs::write(&file, serde_json::to_string(&json!([first])).expect("json")).expect("写快照");
         let mut via_wal = rec_json(2);
-        via_wal["futureField"] = json!({ "nested": [1, 2] });
+        via_wal["oppHero"] = json!("HERO_02");
         fs::write(
             dir.path().join("matches.json.wal"),
             format!("\n{}\n", json!({ "op": "append", "rec": via_wal })),
         )
         .expect("写 WAL");
-        let snapshot_field = |ts: i64| -> Value {
+        let snapshot_field = |ts: i64, key: &str| -> Value {
             let rows: Value =
                 serde_json::from_str(&fs::read_to_string(&file).expect("读快照")).expect("json");
             rows.as_array()
                 .expect("数组")
                 .iter()
                 .find(|r| r["ts"] == json!(ts))
-                .map_or(Value::Null, |r| r["futureField"].clone())
+                .map_or(Value::Null, |r| r[key].clone())
         };
         for round in 0..3_i64 {
             let mut store = MatchStore::open(&file, opts());
@@ -6043,14 +6033,23 @@ mod tests {
                     .expect("写入");
             }
             drop(store);
-            assert_eq!(snapshot_field(1), json!(1), "第 {round} 轮压缩后仍在");
             assert_eq!(
-                snapshot_field(2),
-                json!({ "nested": [1, 2] }),
+                snapshot_field(1, "myHero"),
+                json!("HERO_01"),
+                "第 {round} 轮压缩后仍在"
+            );
+            assert_eq!(
+                snapshot_field(2, "oppHero"),
+                json!("HERO_02"),
                 "WAL 重放进来的也在（第 {round} 轮）"
             );
+            assert_eq!(
+                snapshot_field(1, "futureField"),
+                Value::Null,
+                "第 {round} 轮"
+            );
         }
-        // 冷启动追赶重投同一局：本构建产出的记录没有这个字段，合并时照旧记录保留
+        // 冷启动追赶重投同一局：重放那份没认出英雄，合并时照旧记录保留
         let mut store = MatchStore::open(&file, opts());
         let mut replay = rec_json(1);
         replay["oppName"] = json!("追赶补到的对手名");
@@ -6059,22 +6058,18 @@ mod tests {
         let store = MatchStore::open(&file, opts());
         let merged = store.list().into_iter().find(|r| r.ts == 1).expect("还在");
         assert_eq!(merged.opp_name.as_deref(), Some("追赶补到的对手名"));
-        assert_eq!(
-            merged.extra.get("futureField"),
-            Some(&json!(1)),
-            "重放合并保留"
-        );
+        assert_eq!(merged.my_hero.as_deref(), Some("HERO_01"), "重放合并保留");
     }
 
-    /// IR-C-04：滚动归档把挤出的记录连同新字段一起写进归档，含归档查询读得回。
+    /// 滚动归档把挤出的记录连同英雄身份一起写进归档，含归档查询读得回。
     #[test]
-    fn unknown_record_fields_survive_rolling_archive() {
+    fn match_heroes_survive_rolling_archive() {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("matches.json");
         let mut rows: Vec<Value> = (1..=MATCH_ACTIVE_RECORDS_MAX as i64 + 1)
             .map(rec_json)
             .collect();
-        rows[0]["futureField"] = json!("keep");
+        rows[0]["myHero"] = json!("keep");
         fs::write(&file, serde_json::to_string(&rows).expect("json")).expect("写快照");
         let mut store = MatchStore::open(&file, opts());
         assert_eq!(
@@ -6083,10 +6078,10 @@ mod tests {
             "超出上限的一条进归档"
         );
         let archived = fs::read_to_string(match_archive_path(&file)).expect("读归档");
-        assert!(archived.contains(r#""futureField":"keep""#), "{archived}");
+        assert!(archived.contains(r#""myHero":"keep""#), "{archived}");
         let all = store.all_records(true);
         let oldest = all.iter().find(|r| r.ts == 1).expect("在归档里");
-        assert_eq!(oldest.extra.get("futureField"), Some(&json!("keep")));
+        assert_eq!(oldest.my_hero.as_deref(), Some("keep"));
     }
 
     /// IR-C-07：「归档已写、Trim WAL 未写」崩溃之后，下次启动同一批再裁剪一次——旧实现再追加一份，
@@ -6121,7 +6116,7 @@ mod tests {
         let mut corrected = rows[0].clone();
         corrected["ts"] = json!(0);
         corrected["note"] = json!("补录后的复盘");
-        corrected["futureField"] = json!({"recovered": true});
+        corrected["myHero"] = json!("HERO_09");
         corrected["oppPlayed"] = json!([{ "cardId": "CS2_029", "name": "Fireball", "count": 1 }]);
         store.append_unique(&corrected).expect("补录归档旧局");
         store.append_unique(&corrected).expect("相同补录再次重试");

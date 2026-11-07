@@ -9,7 +9,6 @@ use crate::macros::contract;
 ///
 /// 缺省 `info`：同 TS `stateKind('')`（无状态的说明行）。只有 `err` / `warn` / `unknown` 计入健康汇总。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum StatusTone {
     #[serde(rename = "ok")]
     Ok,
@@ -26,7 +25,6 @@ pub enum StatusTone {
 
 /// [`UiText::format`]：要按界面语言本地化的数值（渲染层用 `Intl` 格式化，宿主不预先拼串）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum UiTextFormat {
     /// epoch ms → `new Date(num).toLocaleString(lang)`（TS `ui/statusRows.ts` 的 `localTime`）
     #[default]

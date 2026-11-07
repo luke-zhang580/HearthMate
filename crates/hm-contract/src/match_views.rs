@@ -36,7 +36,6 @@ contract! {
 /// 低 `bad`，即 `wrShapeClass`）。宿主由 `hm_data::matches::record::wr_tone` 算好随 VM 下发，
 /// 渲染层不再自己比阈值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum WrTone {
     #[serde(rename = "wr-high")]
     High,
@@ -74,8 +73,6 @@ macro_rules! view_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-        #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
         pub struct $name { $($body)* }
     };
@@ -86,7 +83,6 @@ macro_rules! view_contract {
 /// 线上字面量就是渲染层的形状类名（`value shape good|neutral|bad`）。宿主由
 /// `hm_data::matches::record::place_tone` 算好随 VM 下发，渲染层不再自己比 3.5 / 5。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum PlaceTone {
     #[serde(rename = "good")]
     Good,

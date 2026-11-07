@@ -11,14 +11,10 @@
 //! 模板 = JS 版产出的样本把这两处置 null（编排者合并时按此重建）。契约加了字段，在模板里
 //! 补上值再跑本任务。
 //!
-//! # 字段从哪来（r15-contract-rs）
+//! # 字段从哪来
 //!
 //! 「哪些设置键是像素位置」「`CountersVM` 有哪些字段、各是什么类型」取自 **Rust 契约源码**
-//! `crates/hm-contract/src/types.rs`（[`CONTRACT_SOURCE`]），不再读 ts-rs 生成物
-//! `src/shared/contract/{settings,constructed}.ts`——删 TS 之后本任务照样能跑。JS 版仍读生成物；
-//! 生成物的字段序就是 Rust 声明序、类型一一对应（`i64` ↔ `number`、`bool` ↔ `boolean`、
-//! `Vec<T>` ↔ `Array<T>`，`Option<T>` 只多一个 `?`），两版产出逐字节相同，由 `xtask-parity.sh` 的
-//! `contract-fixture` 一例对跑锁住。
+//! `crates/hm-contract/src/types.rs`（[`CONTRACT_SOURCE`]），按字段的声明序。
 //!
 //! 用法：无参数。
 
@@ -114,13 +110,13 @@ fn camel_case(field: &str) -> String {
     }
 }
 
-/// Rust 契约结构体 `pub struct <name> { … }` 的字段：`(线上名, Rust 类型)`，按声明序（= ts-rs 生成序）。
+/// Rust 契约结构体 `pub struct <name> { … }` 的字段：`(线上名, Rust 类型)`，按声明序。
 ///
 /// 只认契约宏（`contract!` / `contract_custom_default!`，都带 `rename_all = "camelCase"`）里的写法：
-/// 字段一行 `pub snake_name: Type,`，属性一行一条、注释整行。线上名按 camelCase 换算，紧挨着的
-/// `#[serde(rename = "…")]` 覆盖它；`#[serde(skip)]` 的字段跳过（serde 与 ts-rs 都不导出）；
+/// 字段一行 `pub snake_name: Type,`，`#[serde(…)]` 属性一行一条、注释整行。线上名按 camelCase 换算，紧挨着的
+/// `#[serde(rename = "…")]` 覆盖它；`#[serde(skip)]` 的字段不上线、跳过；
 /// `skip_serializing_if` / `default` / `*with` 不影响字段集合，照常收。`flatten`、`alias`、单向的
-/// `skip_serializing` / `skip_deserializing`、其它认不出的 serde 字段属性与认不出的行一律报错——字段集合
+/// `skip_serializing` / `skip_deserializing`、其它认不出的 serde 字段属性、serde 以外的属性与认不出的行一律报错——字段集合
 /// 不再是「一行一个、平铺、线上名可推」时，宁可失败也不铺出错的样本。
 fn rust_struct_fields(src: &str, name: &str) -> crate::Result<Vec<(String, String)>> {
     let head = format!("pub struct {name} {{");
@@ -165,10 +161,6 @@ fn rust_struct_fields(src: &str, name: &str) -> crate::Result<Vec<(String, Strin
             }
             continue;
         }
-        if line.starts_with("#[") {
-            // `cfg_attr(feature = "ts-export", ts(…))` 一类：只管 TS 可选性，不改线上名
-            continue;
-        }
         let Some((field, ty)) = line
             .strip_prefix("pub ")
             .and_then(|decl| decl.split_once(": "))
@@ -187,8 +179,8 @@ fn rust_struct_fields(src: &str, name: &str) -> crate::Result<Vec<(String, Strin
 }
 
 /// 像素位置设置（`OverlayPixelPos`）的可选 `anchor`：出厂值没有它，饱和样本补一个（已有的不动）。
-/// 键从 Rust 契约 `AppSettings` 里按类型取（必填的 `OverlayPixelPos` 字段，即生成物里 `key: OverlayPixelPos`
-/// 的那几项）——主播遮罩两项是 `OverlayRatioPos`，没有 anchor。
+/// 键从 Rust 契约 `AppSettings` 里按类型取（必填的 `OverlayPixelPos` 字段）——主播遮罩两项是
+/// `OverlayRatioPos`，没有 anchor。
 fn with_anchors(root: &Path, settings: &JsValue) -> crate::Result<JsValue> {
     let pixel_keys = pixel_pos_keys(&contract_source(root)?)?;
     let mut out = spread(settings);
@@ -213,8 +205,7 @@ fn with_anchors(root: &Path, settings: &JsValue) -> crate::Result<JsValue> {
     Ok(JsValue::Object(out))
 }
 
-/// `AppSettings` 里必填的 `OverlayPixelPos` 字段（线上名，声明序）。可选的 `Option<OverlayPixelPos>`
-/// 在生成物里写成 `key?: OverlayPixelPos`，JS 版的 `(\w+): OverlayPixelPos\b` 不认它，这里同样不收。
+/// `AppSettings` 里必填的 `OverlayPixelPos` 字段（线上名，声明序）；可选的 `Option<OverlayPixelPos>` 不在其列。
 fn pixel_pos_keys(src: &str) -> crate::Result<Vec<String>> {
     let keys: Vec<String> = rust_struct_fields(src, "AppSettings")?
         .into_iter()
@@ -228,8 +219,7 @@ fn pixel_pos_keys(src: &str) -> crate::Result<Vec<String>> {
 }
 
 /// 把契约 `CountersVM` 的字段按声明序铺满（`Option<T>` 按 `T` 铺：饱和样本里可选字段也要有值）。
-/// 数值依次给 1、2、3…，布尔按同一个计数取奇偶，字符串数组给两个部落、法术学派数组给两条——
-/// 与 JS 版按生成物（`number` / `boolean` / `Array<string>` / `Array<SpellSchoolCountVM>`）铺出的逐字节相同。
+/// 数值依次给 1、2、3…，布尔按同一个计数取奇偶，字符串数组给两个部落、法术学派数组给两条。
 fn saturated_counters_from(src: &str) -> crate::Result<JsValue> {
     let mut out = JsObject::new();
     let mut n: u64 = 1;
@@ -4420,7 +4410,7 @@ mod tests {
         assert_eq!(camel_case("_leading"), "leading");
     }
 
-    /// 契约宏写法：注释 / 属性整行跳过，`rename` 覆盖线上名，`skip` 的字段不收，按声明序。
+    /// 契约宏写法：注释整行跳过，`rename` 覆盖线上名，`skip` 的字段不收，按声明序。
     #[test]
     fn struct_fields_follow_contract_macro_layout() {
         let src = "contract! {\n    /// 文档里有 { 花括号 }\n    pub struct Demo {\n        \
@@ -4429,7 +4419,6 @@ mod tests {
                    pub opp_flag: Option<bool>,\n        // 普通注释\n\n        \
                    #[serde(skip)]\n        pub internal: String,\n        \
                    #[serde(rename = \"wire\")]\n        pub renamed_field: Vec<String>,\n        \
-                   #[cfg_attr(feature = \"ts-export\", ts(optional = false))]\n        \
                    pub last_one: Option<i64>,\n    }\n}\n\npub struct Other {\n    pub x: i64,\n}\n";
         let got = rust_struct_fields(src, "Demo").unwrap();
         let want: Vec<(String, String)> = [
@@ -4465,6 +4454,9 @@ mod tests {
             let src = format!("pub struct A {{\n    #[serde({attr})]\n    pub a: i64,\n}}\n");
             assert!(rust_struct_fields(&src, "A").is_err(), "{attr} 应报错");
         }
+        // serde 以外的属性：认不出它改不改线上形状，报错
+        let other_attr = "pub struct C {\n    #[doc(hidden)]\n    pub a: i64,\n}\n";
+        assert!(rust_struct_fields(other_attr, "C").is_err());
         // 不影响字段集合的属性照常收
         let fine =
             "pub struct B {\n    #[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    \
@@ -4477,9 +4469,9 @@ mod tests {
         assert!(saturated_counters_from(src).is_err(), "没见过的类型要报错");
     }
 
-    /// 真契约源码：像素位置键是那 6 个；按 Rust 契约铺出的 `counters` 与仓库夹具里的 `counters` 段逐字节相同
-    /// （夹具由本任务 / JS 版按生成物铺出，两边口径一致才相同）；夹具的 `settings` 段已经补齐了 anchor
-    /// （再过一遍 `with_anchors` 不变）。契约加了计数器字段却没重新生成夹具，这里红。
+    /// 真契约源码：像素位置键是那 6 个；按 Rust 契约铺出的 `counters` 与仓库夹具里的 `counters` 段逐字节相同；
+    /// 夹具的 `settings` 段已经补齐了 anchor（再过一遍 `with_anchors` 不变）。契约加了计数器字段却没重新生成夹具，
+    /// 这里红。
     #[test]
     fn real_contract_matches_the_committed_fixture() {
         let root = node::repo_root().unwrap();

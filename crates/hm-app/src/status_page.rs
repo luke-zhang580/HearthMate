@@ -1,5 +1,5 @@
 //! 状态页整页的宿主 VM（`StatusVM.page`）：本体已下沉到 [`hm_domain::status_page`]（WP-2C W3 / P3-1，外审 A1 / A2），
-//! 这里是垫片——`crate::status_page::…` 与 `ts_contract.rs` 的 `hm_app::status_page` 路径不变。
+//! 这里是垫片——`crate::status_page::…` 与 `hm_app::status_page` 路径不变。
 //! `StatusPageSettings::from_settings` 改为泛型 `S: SettingsView`，由 [`crate::settings`] 为 `SettingsStore` 实现。
 //!
 //! 留在这里的只有深链锚点用例：它要递归读 hm-ui 源码目录（A10 K2 登记在 `xtask/source-locks.d/R8.allow`），hm-domain

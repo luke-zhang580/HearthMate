@@ -1427,14 +1427,15 @@ mod tests {
             r#"{"ok":false,"error":"invalid","reason":{"key":"err.kind.other"}}"#,
             r#"{"ok":true,"pins":{}}"#,
             r#"{"ok":true,"pins":{"minions":["BG_1"]},"unknownCount":2}"#,
+            r#"[{"id":"d1","name":"Deck","code":"AAECAf0E","tags":[],"notes":"","createdAt":1,"updatedAt":2,"source":"import"}]"#,
         ] {
             same::<hm_contract::ipc::IpcApplied>(input);
             same::<hm_contract::bg_panel::BgPinReply>(input);
             same::<Option<hm_contract::types::CardDetailVM>>(input);
             same::<Vec<hm_contract::types::SavedDeck>>(input);
         }
-        // NEW-r15a-ovl-perf-2-01：两类成功形状——`get-card-details` 的 `CardDetailVM` 对象（主窗 `card_zoom` 也走这条）
-        // 与非空的 `Vec<SavedDeck>`（带 `#[serde(flatten)]` 的额外键）。由真值序列化而来，形状与宿主写出的一致
+        // 两类成功形状——`get-card-details` 的 `CardDetailVM` 对象（主窗 `card_zoom` 也走这条）
+        // 与非空的 `Vec<SavedDeck>`。由真值序列化而来，形状与宿主写出的一致
         {
             use hm_contract::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM, SavedDeck};
             let lite = |id: &str| CardLiteVM {
@@ -1460,7 +1461,7 @@ mod tests {
                 }),
                 ..CardDetailVM::default()
             };
-            let mut first = SavedDeck {
+            let first = SavedDeck {
                 id: "d1".to_owned(),
                 name: "Deck".to_owned(),
                 code: "AAECAf0E".to_owned(),
@@ -1469,11 +1470,7 @@ mod tests {
                 notes: "n".to_owned(),
                 created_at: 1,
                 updated_at: 2,
-                ..SavedDeck::default()
             };
-            first
-                .extra
-                .insert("source".to_owned(), Value::from("import"));
             let decks = vec![
                 first,
                 SavedDeck {

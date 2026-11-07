@@ -15,7 +15,6 @@ use crate::presentation::UiText;
 /// 徽章所属小节（色调点 / 分组）：与设置页「计数器」组的五个小节同一张表（TS `src/shared/counters.ts` 的
 /// `CounterTone` / `SPECIAL_COUNTER_TONE`）。悬浮层 `overlayHud.ts` 把「对局」叫 `game`，与这里的 `match` 同义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum CounterBadgeTone {
     /// 回合
@@ -36,8 +35,6 @@ pub enum CounterBadgeTone {
 /// 列表里只有「该侧可得 → 有数据 → 三态判定为显示」的徽章：我方在前、对手在后，各侧按 `SPECIAL_COUNTER_IDS`
 /// 的顺序（= TS `COUNTER_SPECS` 的顺序，即 DOM 顺序）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct CounterBadgeVM {
     /// 计数器 id（`data-counter`）

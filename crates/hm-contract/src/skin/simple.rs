@@ -29,7 +29,6 @@ pub const fn resolve_skin_base(value: SkinBase, prefers_light: bool) -> SkinTone
 ///
 /// `Default` = 出厂值（TS `SKIN_SETTING_DEFAULTS`，与 `AppSettings::default()` 的皮肤段同值）。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SkinSettings {
     pub skin_preset: String,

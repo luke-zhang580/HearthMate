@@ -9,8 +9,7 @@ use hm_contract::ipc::{
 };
 use hm_contract::match_views::PlaceTone;
 use hm_contract::settings_ui::{
-    SettingButtonVariant, SettingGroup, SettingNormalWhen, SettingNoteTone, SettingRowMode,
-    SettingRowTag,
+    SettingButtonVariant, SettingGroup, SettingNormalWhen, SettingRowMode, SettingRowTag,
 };
 use hm_contract::skin::{SkinIssueCode, SkinTone};
 use hm_contract::types::{
@@ -121,9 +120,7 @@ unit_enums! {
     }
     restore_entry_kind: RestoreEntryKind { "file" => File, "tree" => Tree }
     session_bg_bucket: SessionBgBucket { "solo" => Solo, "duo" => Duo }
-    setting_button_variant: SettingButtonVariant {
-        "secondary" => Secondary, "ghost" => Ghost, "danger" => Danger,
-    }
+    setting_button_variant: SettingButtonVariant { "secondary" => Secondary, "ghost" => Ghost }
     setting_group: SettingGroup {
         "appearance" => Appearance, "overlay" => Overlay, "modules" => Modules,
         "counters" => Counters, "system" => System, "streamer" => Streamer, "data" => Data,
@@ -131,7 +128,6 @@ unit_enums! {
     setting_normal_when: SettingNormalWhen {
         "updateSourceConfigured" => UpdateSourceConfigured, "expertActive" => ExpertActive,
     }
-    setting_note_tone: SettingNoteTone { "info" => Info, "warn" => Warn }
     setting_row_mode: SettingRowMode {
         "expertOnly" => ExpertOnly, "both" => Both, "normalOnly" => NormalOnly,
     }

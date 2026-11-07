@@ -34,7 +34,7 @@ fn row(id: usize) -> Value {
     json!({
         "ts": 1_700_000_000_000_i64 + id as i64,
         "sourceKey": format!("backup:{id}"), "result": "WON",
-        "note": "初始备注", "futureField": {"id": id}
+        "note": "初始备注", "myHero": format!("HERO_{id}")
     })
 }
 
@@ -66,7 +66,7 @@ fn assert_rows(service: &MatchService, ids: impl IntoIterator<Item = usize>, fir
             Some(format!("backup:{id}").as_str())
         );
         assert_eq!(record.ts, 1_700_000_000_000 + id as i64);
-        assert_eq!(record.extra.get("futureField"), Some(&json!({"id": id})));
+        assert_eq!(record.my_hero, Some(format!("HERO_{id}")));
         assert_eq!(
             record.note.as_deref(),
             Some(if id == 1 { first_note } else { "初始备注" })

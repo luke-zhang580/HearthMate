@@ -17,7 +17,7 @@ fn record(key: &str, game_type: &str, format: Option<&str>, ts: i64) -> Value {
     json!({
         "ts": ts, "result": "WON", "sourceKey": key,
         "gameType": game_type, "formatType": format,
-        "note": "故障前备注", "futureField": {"keep": [1, 2]}
+        "note": "故障前备注", "myHero": "HERO_07"
     })
 }
 
@@ -112,10 +112,7 @@ fn recover_and_enrich(restart: bool) {
             .find_record(&format!("source:{key}"))
             .expect("记录");
         assert_eq!(saved.note.as_deref(), Some("重投后的新备注"));
-        assert_eq!(
-            saved.extra.get("futureField"),
-            Some(&json!({"keep": [1, 2]}))
-        );
+        assert_eq!(saved.my_hero.as_deref(), Some("HERO_07"));
         match key {
             "solo" => assert_eq!(saved.bg_rating, Some(6_500)),
             "duo" => assert_eq!(saved.bg_rating, Some(7_800)),
@@ -546,7 +543,7 @@ fn clear_identity_matches_keyless_records_by_exact_key_only() {
     assert!(service.clear(10_000, "2026-10-27T00:03:00.000Z", "test").ok);
     drop(service);
     let text = std::fs::read_to_string(dir.path().join(PENDING_MATCHES_FILE)).expect("身份摘要");
-    for private_text in ["旧对手", "不得保留明细", "故障前备注", "futureField"] {
+    for private_text in ["旧对手", "不得保留明细", "故障前备注", "HERO_07"] {
         assert!(
             !text.contains(private_text),
             "清除身份不应保留 {private_text}"

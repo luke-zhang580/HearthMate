@@ -226,15 +226,15 @@ impl Tracker {
         };
         // 保留日志中真实英雄身份；新皮肤暂缺职业时，后续卡库更新可据此只补缺职业。
         if !self.bg.bg_mode {
-            for (key, player_id) in [
-                ("myHero", self.cs.my_player_id),
-                ("oppHero", self.resolve_opp_pid(None)),
-            ] {
-                if let Some(hero) = self.cs.heroes.get(&player_id).filter(|id| !id.is_empty()) {
-                    rec.extra
-                        .insert(key.into(), serde_json::Value::String(hero.clone()));
-                }
-            }
+            let hero = |player_id: i64| {
+                self.cs
+                    .heroes
+                    .get(&player_id)
+                    .filter(|id| !id.is_empty())
+                    .cloned()
+            };
+            rec.my_hero = hero(self.cs.my_player_id);
+            rec.opp_hero = hero(self.resolve_opp_pid(None));
         }
         // WP-4A（F1-03）：结算写入对手原型——只对标准赛制的构筑 PvP，与悬浮层实时显示同一个判定
         if !self.bg.bg_mode
@@ -352,8 +352,8 @@ mod archetype_record_tests {
         t.cs.heroes.insert(1, "NEW_MAGE_SKIN".into());
         t.cs.heroes.insert(2, "NEW_ROGUE_SKIN".into());
         let rec = t.build_match_record("WON", 9, Some(1), Some(60));
-        assert_eq!(rec.extra["myHero"], "NEW_MAGE_SKIN");
-        assert_eq!(rec.extra["oppHero"], "NEW_ROGUE_SKIN");
+        assert_eq!(rec.my_hero.as_deref(), Some("NEW_MAGE_SKIN"));
+        assert_eq!(rec.opp_hero.as_deref(), Some("NEW_ROGUE_SKIN"));
         let arch = rec.opp_archetype.expect("构筑局写入原型");
         assert_eq!(arch.id, "face");
         assert_eq!(arch.cloud_id, Some(815));
