@@ -11,7 +11,7 @@
   2. `O-03` 起手留牌贴牌舞台（`#mulligan-stage`，先手 3 张 / 后手 4 张）
   3. `O-06` 竞技场三选一贴牌舞台（`#arena-draft-stage`，4 项胜率影响 + 地下竞技场传说礼包整组评分 + 重抽提示）与独立选秀窗（`#arena-draft-panel`）
   4. `O-05` 酒馆战棋面板（`#bg-panel`，单列环境盒 `.bg-env`、血量双折线 `.bg-hp-curve`、8 人排行榜与悬停上次阵容 `.bg-last-board`、随从池置顶 `#bg-pool-host`）
-  5. `O-07/09` 双栏卡牌大图与生成池筛选器（`#card-pop.has-related`）+ 15 项视觉符号图例（`#card-pop.text-mode`）
+  5. `O-07/09` 双栏卡牌大图与生成池筛选器（`#card-pop.has-related`）+ 16 项视觉符号图例（`#card-pop.text-mode`）
   6. `O-04` 等待对局态（`.waiting-card`）/ 局内无卡组态（`data-phase="nodeck"`）/ 对局结算态（`.turn-result`）
 - **桌面主窗口 5 大工作区**（对应 `crates/hm-ui/src/pages/`）：`F-01` 首页、`F-02/03` 卡组 / 卡组库 / 组卡器、`F-04` 战绩（对局 / 统计 / 战棋三视图）与回合时间轴复盘、`F-05` 竞技场双赛制统计、`F-06` 外观与设置（外观组置顶）
 

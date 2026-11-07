@@ -101,16 +101,16 @@
        - `调整 (Adjust)`：无原生输入框，采用点击分段胶囊——不透明度 5 档（`.40 / .56 / .70 / .86 / 1.0`）、字号 3 档（`90% / 100% / 115%`）、`📌 固定高度`、`↺ 重置本面板位置`、`更多设置…`。
        - `区块 (Blocks)`：就地切换本面板辅助区块的折叠状态。
        - `切换卡组 (Deck)`：快速切换下一套或已保存卡组。
-       - `图例 (Legend)`：唤起 `#card-pop.text-mode` 渲染 15 项视觉符号图例（五通道色块、七枚来源标记、三种数据形状 `▲ ▼ ●`；`legend.rs`）。
+       - `图例 (Legend)`：唤起 `#card-pop.text-mode` 渲染 16 项视觉符号图例（五通道色块、八枚标记图标、三种数据形状 `▲ ▼ ●`；`legend.rs`）。
 
 ### 3.3 27px 卡牌行 `.row` 与五通道语义编码 (`components-overlay.css`)
 
-- **固定槽位**：`[.shade 卡图渐隐底] [.gem 费用宝石 20×20 圆角内嵌] [.name 卡名 flex:1] [.marks 来源单色图标 ≤2] [.cnt 数量标签：×1 紧凑无描边底片 / ≥×2 描边胶囊] [.pct 概率/胜率/推荐槽 34px]`。
+- **固定槽位**：`[.shade 卡图渐隐底] [.gem 费用宝石 20×20 圆角内嵌] [.name 卡名 flex:1] [.marks 来源 / 条件单色图标 ≤2] [.cnt 数量标签：×1 紧凑无描边底片 / ≥×2 描边胶囊] [.pct 概率/胜率/推荐槽 34px]`。
 - **覆盖窗卡名底片**：普通卡名、已知/关联、未知、已用尽分别按各自字色配底片，优先融入行色或面板色；对比不足时才使用黑/白实底。保留自定义 `text.onTile` 的 RGB，半透明字在最佳底上仍不足时仅提升不透明度并沿用皮肤修正提示。普通/已知/未知卡名要求 ≥4.5:1，保留整行淡化的已用尽卡名按既有 ≥3:1；斜体、删除线和长名省略保留。主窗卡牌配方单独验收。
 - **五通道正交语义编码**：
   1. **通道 ① 左缘 2px 竖线**：`--hm-accent` 表示关联牌 `.linked` 或已知手牌 `.ohm-chip.known`；`--hm-ok` 表示已确认明牌奥秘 `.secret-known`（唯一例外，恒带 `i-ok-f`）。
   2. **通道 ② 宝石微缩内环**：金 `.q-1` / 钻 `.q-2` / 异画 `.q-3`（收敛为 `1px` 细腻内环，不再叠加冗余右侧黄星）。
-  3. **通道 ③ 宝石数字色与角标**：减费 `▼ --hm-cost-down` / 加费 `▲ --hm-cost-up`。
+  3. **通道 ③ 费用修正色**：对手手牌的小号「−n / +n」（`#opp-panel .cost-delta.down` / `.up`），减费 `--hm-cost-down` / 加费 `--hm-cost-up`（见 §3.4 `HandSection`，第十二轮 `96227254`）；卡牌行的宝石不再用这一通道。
   4. **通道 ④ 状态降权**：已抽空及已见推算牌使用 `.depleted`，整行 .8 + 删除线；已排除奥秘 `.excluded` 同时保留灰度。三级卡名与底片配对切换：排除 / 已见在合成后按 ≥3:1；不沿用普通卡名的底片。（原「当前法力不足 `.guess-unplayable`」已随 ROADMAP §4 D19 第 5 项删除，`299a6068`。）
   5. **通道 ⑤ 1px 内嵌外框**：最优推荐 `.arena-offer-best`（`--hm-ok-line`）/ 下回合对手 `.next-opp`（`--hm-accent-line`）/ 当前回放步 `.current`。
 
@@ -143,7 +143,7 @@
   - `#deck-alert`（`.alert-line` 22px，合并最紧要一条告警 + `+n`）
   - `order: -1` `DiscoverSection`（`hud/discover.rs`，`.discover-block`：发现期间常显，展示候选卡与 `抽到 X%`）
   - `order: 1` `DeckKnown`（`deck/sections.rs`，`牌库已知 ×N`：`牌库顶` / `牌库底`）
-  - `order: 2` **主牌库列表**（`剩余 N / M` + `.draw-odds` 下抽概率条 + 按费用排序 `.row` + 耗尽置底 `.row.depleted`）
+  - `order: 2` **主牌库列表**（`剩余 N / M` + `.draw-odds` 下抽概率条 + 按费用排序 `.row` + 耗尽置底 `.row.depleted`；宿主判定手牌条件已满足的行在 `.marks` 挂一枚 `i-ok`，悬停写「条件已满足 · 原因」，第十二轮 `96227254`）
   - `order: 3` `Sideboard`（`fold: spare:<id>`，牛头人酋长 / 奇利亚斯模块备牌，默认展开，带左缩进树状引导线）
   - `order: 4` `CreatedInHand / CreatedInDeck`（局内衍生洗入，带左缩进树状引导线）
   - `order: 5` `EffectsSection`（`hud/effects.rs`，`场上持续物`：任务进度 `2/5` / 完成 `✓`、武器攻耐、地标耐久与冷却）
@@ -152,6 +152,7 @@
 - **对手面板 `#opp-body`**（按 CSS `order` 排布）：
   - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `剩余 x/y`（`.sep-count.pill`），含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
   - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，已知牌渲染 `.row.known`，身份隐藏但带候选池或具名池的渲染 `.row.unknown`（牌背 `.gem.r-unknown.back`，不写文字），带 `#i-sparkle / #i-steal / #i-forge / #i-bolt / #i-gift / #i-hourglass` 标记与 `.pool-tag` 来源池；身份未知、也没有候选池或具名池的牌合成一行压缩行 `.row.unknown.opp-pack`，排在手牌区最后：牌背宝石 +「×N」+ `.chips` 逐张胶囊（按手牌位置从左到右；入手回合「起手 / 回合 n」+ 第一枚来源图标，久持压一档字色，悬停给与整行相同的键值表）（v3 §6.2，`99415107`））
+    - 费用修正（第十二轮 `96227254`）：宿主给了改费（纯净圣母）时，行内宝石后、压缩行胶囊里多一个小号「−n / +n」（`.cost-delta.down` / `.up`，色走 §3.3 通道 ③；0 不画；宝石仍写宿主给的费用），键值表多一行「费用修正」（值如「−5（纯净圣母）」）。
   - `order: 0` `PlayedSection`（`opp/lists.rs`，`.sep.primary` `已使用的牌 ×N`）
   - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算）` + 「推测」小签 `.sample-tag`：展示原型匹配概率 `94.2%`，已打出标 `已见`；“下回合打不出”变淡已按 ROADMAP §4 D19 第 5 项去掉）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组可能还有：` + `未见`）
   - `order: 2` `SummonedSection`（`衍生 / 召唤`，含 `.row.gift` 礼物牌）
@@ -222,7 +223,7 @@
 - **单栏/双栏自适应 `#card-pop[.has-related]`**：
   - **右栏 `.pop-main`**：高清卡图 `.pop-art` + 固定提示胶囊 `.pop-pin-hint`（`已固定` + `i-pin`，说明 `Ctrl 或点击取消` 放 `.pop-meta`）+ 云端胜率/留牌率 `.pop-meta`。
   - **左栏 `.pop-side`**：展示父卡/衍生 Token 画廊网格（最多 4 列）、动态关联牌列表，或带 **费用 / 类型 / 攻血 / 机制筛选芯片与分页器** 的交互式生成池浏览器（GenPool Browser）。
-- **文字说明模式 `#card-pop.text-mode`**：承接计数器说明（`counterTip`）、回合耗时预算、以及 15 项视觉符号图例（`legend.rs`）。
+- **文字说明模式 `#card-pop.text-mode`**：承接计数器说明（`counterTip`）、回合耗时预算、以及 16 项视觉符号图例（`legend.rs`）。
 
 ---
 
