@@ -1,7 +1,7 @@
 //! A10 W-ovl：hm-ui 悬浮层（WASM，frontendDist 根下的 `overlay.html`）的 DOM 接线冒烟——替代悬浮层源码文本锁里
 //! 「W 类」（只在真 DOM 里成立、原生测试写不出行为断言的接线）。
 //!
-//! 起页：宿主替身同 [`super::MOCK_JS`]（没有 `core.Channel`，hm-ui 回落 `state` 事件），`state` = hm-ui 回放夹具
+//! 起页：宿主替身同 [`super::MOCK_JS`]（状态流同真宿主走 `core.Channel`），`state` = hm-ui 回放夹具
 //! `crates/hm-ui/fixtures/overlay-replay.ndjson` 的第 0 帧（已按宿主装饰的整帧：留牌期 4 格、我方 / 对手面板与对手手牌
 //! 标记层都开）+ 当前中文词典；页面里的 `__hmPush(edit)` 改帧后经 `state` 事件下发（seq 递增），用来模拟宿主推新帧。
 //! 鼠标走 CDP `Input.dispatchMouseEvent`（Chromium 据此派发 pointer 事件，与真拖动同一条路）。

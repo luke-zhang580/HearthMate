@@ -15,13 +15,14 @@
  * 留空即可，`search_cards` / `decode_deck` / `get_card_details` 在空表下也不会抛错。
  *
  * 前置：window.__HM_SCENARIO__ = { label, state, matches, archived, deckLib, analyses,
- *        arenaRuns, aboutInfo, exportPath, settingsUiSchema, fail: {cmd: 'reject'|value},
+ *        arenaRuns, aboutInfo, exportPath, settingsUiSchema, noChannel, fail: {cmd: 'reject'|value},
  *        script: {cmd: [{ms, hold, fail, reply}, …]} }（script 见 invoke 前的「按调用排队的脚本」）
- * r13 w3-switch：同一份替身也驱动 WASM 主窗（hm-ui 的 bridge.rs 同一套命令名 / 具名参数；没有 core.Channel 时
- * 回落三个事件）。hm-ui 按契约类型严格解码回包，所以回包要合契约形状（如 coinPlay 只认 coin / play）；
+ * r13 w3-switch：同一份替身也驱动 WASM 主窗（hm-ui 的 bridge.rs 同一套命令名 / 具名参数）。状态流同真宿主走
+ * core.Channel（subscribe_state_stream，见下方「状态流 Channel」）；场景给 noChannel: true 时不提供 Channel，
+ * hm-ui 回落三个事件。hm-ui 按契约类型严格解码回包，所以回包要合契约形状（如 coinPlay 只认 coin / play）；
  * 宿主恒给的字段这里也要给（hm-ui 不再替缺字段兜底），战绩摘要连同宿主附上的各项展示投影见 summary()。
  * 实现 hm-ui `bridge.rs` 用到的最小面（原 TS 渲染层 api.ts 已随 r15 删除）：
- *   window.__TAURI__.core.invoke / convertFileSrc、event.listen、webviewWindow.getCurrentWebviewWindow
+ *   window.__TAURI__.core.invoke / convertFileSrc / Channel、event.listen、webviewWindow.getCurrentWebviewWindow
  *   window.__TAURI_INTERNALS__.metadata.currentWebview.label
  * 命令名 = 通道名 kebab → snake（ipcCommandName），参数 = IPC_ARG_NAMES 的具名对象
  * （见 crates/hm-app/src/ipc/mod.rs 头注释、crates/hm-ui/src/bridge.rs）。
@@ -63,6 +64,37 @@
   const listeners = [];
   let listenerSeq = 1;
 
+  /* ───────── 状态流 Channel（H-55）：真宿主的每窗都经 subscribe_state_stream 收帧，冒烟走同一条路 ─────────
+     一条消息 = 1 字节流标签 + 与事件载荷逐字节相同的 UTF-8 JSON（hm-contract `encode_stream_message`，
+     STATE_STREAM_FORMAT = 1）。同一扇窗再订阅就替换旧订阅（真宿主按窗口 label 替换）。投递是同步的，
+     与事件回落同时序：场景推帧后当场就能量 DOM。 */
+  const STREAM_TAGS = { i18n: 0x69, 'state-shard': 0x68, state: 0x73 };
+  const utf8 = new TextEncoder();
+  let channelSeq = 1;
+  let stream = null;
+  class Channel {
+    constructor() {
+      this.id = channelSeq++;
+      this.onmessage = () => {};
+    }
+    toJSON() {
+      return `__CHANNEL__:${this.id}`;
+    }
+  }
+  function streamPush(event, payload) {
+    const tag = STREAM_TAGS[event];
+    if (!stream || tag === undefined) return;
+    const body = utf8.encode(JSON.stringify(payload));
+    const msg = new Uint8Array(body.length + 1);
+    msg[0] = tag;
+    msg.set(body, 1);
+    try {
+      stream.channel.onmessage(msg.buffer);
+    } catch (err) {
+      unhandled.push(`channel ${event}: ${err && err.stack ? err.stack : err}`);
+    }
+  }
+
   function emit(event, payload) {
     // 宿主的状态 = 最后广播的那一帧（A10-W-25 定位，10-10）：场景经 __HM_MOCK__.emit 推的整帧也要成为替身的现状，
     // 否则替身处理 set_setting 时把补丁合进开局那份旧状态、用旧序号回显，hm-ui 按序号丢弃（state.rs「seq ≥ last_seq
@@ -70,6 +102,7 @@
     if (event === 'state' && payload && typeof payload === 'object' && (payload.seq || 0) >= (state.seq || 0)) {
       state = clone(payload);
     }
+    streamPush(event, payload);
     for (const l of listeners.slice()) {
       if (l.event !== event) continue;
       if (l.target && l.target.kind === 'WebviewWindow' && l.target.label !== label) continue;
@@ -566,8 +599,12 @@
     if (q.sinceRevision === revision) {
       return { records: [], total, archived, revision, reset: false, removedKeys: [] };
     }
-    const limit = Math.min(1000, Math.max(1, q.limit || 200));
-    let end = Math.max(0, total - Math.max(0, q.offset || 0));
+    // 同宿主 hm-domain `parse_match_page_query`：缺省 500 条（MATCH_PAGE_DEFAULT_LIMIT）、上限 1000，取整后夹紧，
+    // 不是有限数按缺省
+    const pageInt = (raw, fallback, min, max) =>
+      typeof raw === 'number' && Number.isFinite(raw) ? Math.min(max, Math.max(min, Math.floor(raw))) : fallback;
+    const limit = pageInt(q.limit, 500, 1, 1000);
+    let end = Math.max(0, total - pageInt(q.offset, 0, 0, Number.MAX_SAFE_INTEGER));
     const before = q.before && q.baseRevision === revision ? recs.findIndex(r => recKey(r) === q.before) : -1;
     if (before >= 0) end = before;
     const reset = before < 0;
@@ -615,7 +652,16 @@
       setTimeout(() => emit('state', state), 0);
       return null;
     },
-    // 审阅 A08：状态流回执（Channel 路径才发；本替身没有 core.Channel，hm-ui 走事件回落、不发）
+    // 订阅回包同契约 StateStreamSubscribed：认识的 format + 订阅号，hm-ui 才留在 Channel 上、不回落事件
+    subscribe_state_stream: (args) => {
+      const channel = args.onFrame;
+      if (!channel || typeof channel.onmessage !== 'function') {
+        throw new Error('mock: subscribe_state_stream without a Channel');
+      }
+      stream = { channel, sub: (stream ? stream.sub : 0) + 1 };
+      return { ok: true, format: 1, sub: stream.sub };
+    },
+    // 审阅 A08：状态流回执（只在 Channel 路径发；noChannel 场景走事件回落、不发）
     state_stream_ack: () => ({ ok: true }),
     get_about_info: () =>
       SC.aboutInfo ?? {
@@ -860,7 +906,7 @@
     metadata: { currentWebview: { label }, currentWindow: { label } },
   };
   window.__TAURI__ = {
-    core: { invoke, convertFileSrc },
+    core: SC.noChannel ? { invoke, convertFileSrc } : { invoke, convertFileSrc, Channel },
     event: {
       listen(event, handler, options) {
         const id = listenerSeq++;
