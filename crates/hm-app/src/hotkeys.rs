@@ -48,11 +48,12 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager as _};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, Shortcut, ShortcutState};
 
+use hm_core::overlay_vm::OverlayHotkeyAction;
 use hm_core::types::{HotkeyFailureReason, HotkeyRegisterFailure};
 
 use crate::context::AppContext;
 use crate::deck_switch::NextDeckOutcome;
-use crate::policy::{self, OverlayHotkeyAction, OverlayHotkeyPayload, OVERLAY_HOTKEY_BINDINGS};
+use crate::policy::{self, OverlayHotkey, OVERLAY_HOTKEY_BINDINGS};
 
 /// 整层开关热键的设置键（其余六个在 [`OVERLAY_HOTKEY_BINDINGS`]）。
 const TOGGLE_OVERLAY_KEY: &str = "hotkeyToggleOverlay";
@@ -76,7 +77,7 @@ pub(crate) enum PlannedHotkey {
         accel: String,
         shortcut: Shortcut,
         /// `None` = 整层开关
-        payload: Option<OverlayHotkeyPayload>,
+        payload: Option<OverlayHotkey>,
     },
     /// 解析不了：直接记失败，不进主线程
     Unparsable(HotkeyRegisterFailure),
@@ -85,7 +86,7 @@ pub(crate) enum PlannedHotkey {
 }
 
 /// 设置里的七个热键（设置键, 原始串, 动作）。
-type WantedHotkey = (&'static str, String, Option<OverlayHotkeyPayload>);
+type WantedHotkey = (&'static str, String, Option<OverlayHotkey>);
 
 /// 设置 → 注册清单（纯函数，顺序即设置顺序；空白串 = 未配置，跳过）。
 ///
@@ -171,11 +172,7 @@ pub(crate) trait HotkeyBackend: Clone + Send + 'static {
     /// 注销一个（主线程上）。
     fn unregister(&self, shortcut: Shortcut) -> Result<(), String>;
     /// 注册一个并挂回调（主线程上）。
-    fn register(
-        &self,
-        shortcut: Shortcut,
-        payload: Option<OverlayHotkeyPayload>,
-    ) -> Result<(), String>;
+    fn register(&self, shortcut: Shortcut, payload: Option<OverlayHotkey>) -> Result<(), String>;
     /// 一轮的失败清单（实现方离开主线程再写 `Ctx` / 广播）。
     fn report(&self, failed: Vec<HotkeyRegisterFailure>);
 }
@@ -266,11 +263,7 @@ impl HotkeyBackend for PluginBackend {
             .map_err(|e| e.to_string())
     }
 
-    fn register(
-        &self,
-        shortcut: Shortcut,
-        payload: Option<OverlayHotkeyPayload>,
-    ) -> Result<(), String> {
+    fn register(&self, shortcut: Shortcut, payload: Option<OverlayHotkey>) -> Result<(), String> {
         let handle = self.app.clone();
         self.app
             .global_shortcut()
@@ -334,7 +327,7 @@ fn wanted_hotkeys(settings: &crate::settings::SettingsStore) -> Vec<WantedHotkey
 ///
 /// 写设置（含凭据管理器）、读卡组库（会碰磁盘缓存）、取引擎锁都在阻塞池里做：旧实现在主线程上
 /// 同步做，日志追赶的大批次持引擎锁期间按「下一套卡组」，所有窗口一起停摆。
-fn on_hotkey_event(app: &AppHandle, state: ShortcutState, payload: Option<OverlayHotkeyPayload>) {
+fn on_hotkey_event(app: &AppHandle, state: ShortcutState, payload: Option<OverlayHotkey>) {
     // 只响应按下，否则一次按键会触发两遍（按下 + 抬起）
     if state != ShortcutState::Pressed {
         return;
@@ -354,7 +347,7 @@ fn on_hotkey_event(app: &AppHandle, state: ShortcutState, payload: Option<Overla
 /// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，主进程只转发。
 fn run_hotkey(
     app: &AppHandle,
-    payload: Option<OverlayHotkeyPayload>,
+    payload: Option<OverlayHotkey>,
     pool: crate::blocking::OnBlockingPool,
 ) -> Result<(), String> {
     let Some(payload) = payload else {
@@ -389,7 +382,8 @@ fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
 /// 主窗不在收件人里：它自己有完整界面，用不着热键事件。
 /// 每扇窗**定向**发一份（[`crate::bus::emit_to_window`]，AR-04）：旧实现逐窗 `win.emit`
 /// 实为全局广播，「悬浮层 + k 个面板」时悬浮层收 k+1 份，偶数次 toggle-panel 等于没翻。
-pub fn send_overlay_hotkey<R: tauri::Runtime>(app: &AppHandle<R>, payload: OverlayHotkeyPayload) {
+pub fn send_overlay_hotkey<R: tauri::Runtime>(app: &AppHandle<R>, hotkey: OverlayHotkey) {
+    let payload = hotkey.payload();
     let mut targets = vec![hm_domain::labels::OVERLAY_LABEL.to_string()];
     targets.extend(policy::EXTRA_PANELS.iter().map(|p| p.label().to_string()));
     for label in targets {
@@ -397,7 +391,7 @@ pub fn send_overlay_hotkey<R: tauri::Runtime>(app: &AppHandle<R>, payload: Overl
             continue;
         }
         if let Err(e) =
-            crate::bus::emit_to_window(app, &label, policy::OVERLAY_HOTKEY_CHANNEL, payload)
+            crate::bus::emit_to_window(app, &label, policy::OVERLAY_HOTKEY_CHANNEL, &payload)
         {
             tracing::warn!("[hotkey] 推送失败 {label}：{e}");
         }
@@ -648,7 +642,9 @@ mod tests {
     /// （所有监听器都收）→ 悬浮层收 2 份，toggle-panel 翻两次等于没翻；主窗也被波及。
     #[test]
     fn hotkey_reaches_each_overlay_window_exactly_once() {
-        use crate::policy::{OverlayHotkeyAction, OverlayHotkeyPayload, OVERLAY_HOTKEY_CHANNEL};
+        use hm_core::overlay_vm::OverlayHotkeyAction;
+
+        use crate::policy::{OverlayHotkey, OVERLAY_HOTKEY_CHANNEL};
         let app = crate::test_support::mock_app(&["main", "overlay", "panel-deck"]);
         let got = crate::test_support::count_window_events(
             app.handle(),
@@ -657,7 +653,7 @@ mod tests {
         );
         super::send_overlay_hotkey(
             app.handle(),
-            OverlayHotkeyPayload {
+            OverlayHotkey {
                 action: OverlayHotkeyAction::TogglePanel,
                 panel: Some(crate::policy::ExtraPanel::Deck),
             },
@@ -668,6 +664,38 @@ mod tests {
             crate::test_support::count(&got, "main"),
             0,
             "主窗不在收件人里"
+        );
+    }
+
+    /// 悬浮层收到的 `overlay-hotkey` 线上字节：动作 kebab-case、面板是小写名（渲染层按契约
+    /// `OverlayHotkeyPayload` 解析）。
+    #[test]
+    fn overlay_hotkey_event_carries_the_wire_literal() {
+        use std::sync::{Arc, Mutex};
+
+        use hm_core::overlay_vm::OverlayHotkeyAction;
+        use tauri::{Listener as _, Manager as _};
+
+        use crate::policy::{OverlayHotkey, OVERLAY_HOTKEY_CHANNEL};
+        let app = crate::test_support::mock_app(&["overlay"]);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        app.get_webview_window("overlay").expect("悬浮层").listen(
+            OVERLAY_HOTKEY_CHANNEL,
+            move |e| {
+                sink.lock().expect("抓包").push(e.payload().to_string());
+            },
+        );
+        super::send_overlay_hotkey(
+            app.handle(),
+            OverlayHotkey {
+                action: OverlayHotkeyAction::TogglePanel,
+                panel: Some(crate::policy::ExtraPanel::Arena),
+            },
+        );
+        assert_eq!(
+            *seen.lock().expect("抓包"),
+            [r#"{"action":"toggle-panel","panel":"arena"}"#]
         );
     }
 
@@ -732,7 +760,7 @@ mod lock_order_tests {
         apply_on_main, hotkey_plan, parse_accelerator, schedule_apply, schedule_clear,
         HotkeyBackend, HotkeyRegistry, PlannedHotkey,
     };
-    use crate::policy::OverlayHotkeyPayload;
+    use crate::policy::OverlayHotkey;
 
     type Task = Box<dyn FnOnce() + Send>;
     type Hook = Box<dyn FnOnce() + Send>;
@@ -897,7 +925,7 @@ mod lock_order_tests {
         fn register(
             &self,
             shortcut: Shortcut,
-            _payload: Option<OverlayHotkeyPayload>,
+            _payload: Option<OverlayHotkey>,
         ) -> Result<(), String> {
             let rejected = lock(&self.0.rejected).contains(&shortcut.id());
             self.plugin_call(move |m| {

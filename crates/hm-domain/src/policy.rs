@@ -36,8 +36,8 @@
 //! | `stateContentKey` | `hm_app::state::StateFrame::hot_key` |
 //! | `rendererWebPreferences` | **不移植**：Tauri 的 webview 没有 preload / sandbox 那套开关 |
 
+use hm_contract::overlay::{OverlayHotkeyAction, OverlayHotkeyPayload, OverlayRectVM};
 use hm_core::types::{DipRect, HsWindowVM};
-use serde::{Deserialize, Serialize};
 
 /// 多窗口 `state` 推送合并窗口（TS `BROADCAST_DEBOUNCE_MS`）。
 pub const BROADCAST_DEBOUNCE_MS: u64 = 80;
@@ -331,21 +331,7 @@ pub fn overlay_placement_matches(geom: &OverlayGeom, placement: &OverlayPlacemen
 /// 前端上报的可交互矩形（`overlay-set-ignore` 的新入参，见 hm-app `ipc` 模块头注释）。
 ///
 /// 逻辑像素、相对悬浮层左上角。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct InteractiveRect {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-impl InteractiveRect {
-    /// 点是否落在矩形内（左闭右开，与 CSS 命中一致）。
-    #[must_use]
-    pub fn contains(&self, x: f64, y: f64) -> bool {
-        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
-    }
-}
+pub type InteractiveRect = OverlayRectVM;
 
 /// 60 fps 命中测试的结论：光标落在任一可交互矩形里就**不**忽略鼠标。
 ///
@@ -818,8 +804,7 @@ pub fn next_deck_code(decks: &[String], current_code: Option<&str>) -> Option<St
 /* ───────────────────────────── 独立面板 ───────────────────────────── */
 
 /// 四个独立面板（TS `EXTRA_PANELS`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExtraPanel {
     Deck,
     Opp,
@@ -836,6 +821,17 @@ pub const EXTRA_PANELS: [ExtraPanel; 4] = [
 ];
 
 impl ExtraPanel {
+    /// 面板名（TS `EXTRA_PANELS` 的取值）：`overlay-hotkey` 载荷里的 `panel`。
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            ExtraPanel::Deck => "deck",
+            ExtraPanel::Opp => "opp",
+            ExtraPanel::Bg => "bg",
+            ExtraPanel::Arena => "arena",
+        }
+    }
+
     /// 窗口 label：`panel-<name>`（capabilities 的 `panel-*` 与 `ipc::role_of` 都按它走）。
     #[must_use]
     pub fn label(self) -> &'static str {
@@ -937,66 +933,68 @@ pub fn extra_panel_should_show(panel: ExtraPanel, i: &ExtraPanelShowInput) -> bo
 /// 主进程 → 悬浮层的热键事件通道。
 pub const OVERLAY_HOTKEY_CHANNEL: &str = "overlay-hotkey";
 
-/// TS `OverlayHotkeyAction`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum OverlayHotkeyAction {
-    ToggleLock,
-    TogglePanel,
-    NextDeck,
+/// 一个悬浮层热键（TS `OverlayHotkeyPayload` 的宿主侧，推送时经 [`OverlayHotkey::payload`] 转成契约载荷）：
+/// `panel` 只在 `toggle-panel` 时给。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayHotkey {
+    pub action: OverlayHotkeyAction,
+    pub panel: Option<ExtraPanel>,
 }
 
-/// TS `OverlayHotkeyPayload`。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct OverlayHotkeyPayload {
-    pub action: OverlayHotkeyAction,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub panel: Option<ExtraPanel>,
+impl OverlayHotkey {
+    /// `overlay-hotkey` 事件载荷：面板转成 [`ExtraPanel::name`]。
+    #[must_use]
+    pub fn payload(self) -> OverlayHotkeyPayload {
+        OverlayHotkeyPayload {
+            action: self.action,
+            panel: self.panel.map(|p| p.name().to_owned()),
+        }
+    }
 }
 
 /// 热键设置键 → 动作（TS `OVERLAY_HOTKEY_BINDINGS`）。
 ///
 /// `toggle-lock` 与 `next-deck` 的**权威动作在主进程**（改设置 / 换卡组），
 /// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，主进程只转发。
-pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkeyPayload); 6] = [
+pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkey); 6] = [
     (
         "hotkeyToggleLock",
-        OverlayHotkeyPayload {
+        OverlayHotkey {
             action: OverlayHotkeyAction::ToggleLock,
             panel: None,
         },
     ),
     (
         "hotkeyPanelDeck",
-        OverlayHotkeyPayload {
+        OverlayHotkey {
             action: OverlayHotkeyAction::TogglePanel,
             panel: Some(ExtraPanel::Deck),
         },
     ),
     (
         "hotkeyPanelOpp",
-        OverlayHotkeyPayload {
+        OverlayHotkey {
             action: OverlayHotkeyAction::TogglePanel,
             panel: Some(ExtraPanel::Opp),
         },
     ),
     (
         "hotkeyPanelBg",
-        OverlayHotkeyPayload {
+        OverlayHotkey {
             action: OverlayHotkeyAction::TogglePanel,
             panel: Some(ExtraPanel::Bg),
         },
     ),
     (
         "hotkeyPanelArena",
-        OverlayHotkeyPayload {
+        OverlayHotkey {
             action: OverlayHotkeyAction::TogglePanel,
             panel: Some(ExtraPanel::Arena),
         },
     ),
     (
         "hotkeyNextDeck",
-        OverlayHotkeyPayload {
+        OverlayHotkey {
             action: OverlayHotkeyAction::NextDeck,
             panel: None,
         },
@@ -1509,9 +1507,8 @@ mod tests {
         exit_request_plan, lost_window_rebuild_allowed, main_window_close_should_hide,
         next_deck_code, overlay_scene_flags, overlay_should_show, overlay_target_bounds,
         window_visibility_action, DisplaySig, DisplayWatch, ExitRequestInput, ExitRequestPlan,
-        ExtraPanel, InteractiveRect, LostWindowRebuildGate, OverlayHotkeyAction,
-        OverlayHotkeyPayload, OverlayShowInput, RebuildDecision, WindowVisibilityAction,
-        EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
+        ExtraPanel, InteractiveRect, LostWindowRebuildGate, OverlayShowInput, RebuildDecision,
+        WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
     };
     use hm_core::types::{DipRect, HsWindowVM};
 
@@ -2296,17 +2293,37 @@ mod tests {
         assert_eq!(ExtraPanel::Arena.offset_x(), 340.0);
     }
 
+    /// 六个热键设置键各自推给悬浮层的 `overlay-hotkey` 载荷，逐字面量与 TS 一致：动作 kebab-case，只有
+    /// `toggle-panel` 带小写面板名，其余省略 `panel`。
     #[test]
     fn hotkey_bindings_cover_six_settings() {
-        assert_eq!(OVERLAY_HOTKEY_BINDINGS.len(), 6);
-        let lock = OverlayHotkeyPayload {
-            action: OverlayHotkeyAction::ToggleLock,
-            panel: None,
-        };
-        // 序列化形状与 TS 一致（kebab-case + 省略 panel）
+        let wire: Vec<(&str, String)> = OVERLAY_HOTKEY_BINDINGS
+            .iter()
+            .map(|(key, hotkey)| {
+                let json = serde_json::to_string(&hotkey.payload()).expect("序列化");
+                (*key, json)
+            })
+            .collect();
         assert_eq!(
-            serde_json::to_string(&lock).expect("序列化"),
-            r#"{"action":"toggle-lock"}"#
+            wire,
+            [
+                ("hotkeyToggleLock", r#"{"action":"toggle-lock"}"#),
+                (
+                    "hotkeyPanelDeck",
+                    r#"{"action":"toggle-panel","panel":"deck"}"#
+                ),
+                (
+                    "hotkeyPanelOpp",
+                    r#"{"action":"toggle-panel","panel":"opp"}"#
+                ),
+                ("hotkeyPanelBg", r#"{"action":"toggle-panel","panel":"bg"}"#),
+                (
+                    "hotkeyPanelArena",
+                    r#"{"action":"toggle-panel","panel":"arena"}"#
+                ),
+                ("hotkeyNextDeck", r#"{"action":"next-deck"}"#),
+            ]
+            .map(|(key, json)| (key, json.to_string()))
         );
     }
 

@@ -7,6 +7,7 @@
 //!
 //! 这里只放形状，外加两条不含业务计算的折叠键命名规则（[`spare_fold_key`] / [`overlay_fold_family`]）：
 //! 渲染层应用 [`OverlayVM::auto_expand`] 时要按族比对「本局已自动展开过」，而 `hm-ui` 只依赖本 crate。
+//! 另有可交互矩形的点命中判定 [`OverlayRectVM::contains`]（宿主穿透轮询用；固有方法须与类型同 crate）。
 //!
 //! # 与窗口级显隐的分工
 //!
@@ -221,19 +222,27 @@ overlay_contract! {
 
 /* ───────────── 悬浮层 ↔ 宿主的命令入参与事件载荷（WASM 批 4，w4-shell 追加） ─────────────
  *
- * 此前只在 `hm-app`（`policy::InteractiveRect` / `policy::OverlayHotkeyPayload`）与 TS 手写类型里，WASM 悬浮层（`hm-ui`
- * 只依赖本 crate）拿不到。这里给同形的一份：serde 形状与 `hm-app` 现有类型逐字节相同（`hm-app` `policy.rs` 的对拍用例
- * `contract_overlay_payloads_match_policy_types` 锁住）。不进 TS 生成物（TS 侧已有手写类型，`ts_contract.rs` 不导出）。
+ * WASM 悬浮层（`hm-ui`）与宿主共用这一份：宿主按 `OverlayHotkeyPayload` 序列化 `overlay-hotkey` 事件；`overlay-set-ignore`
+ * 的入参宿主不按 `OverlayIgnoreRequest` 反序列化，由校验器（`hm_domain::ipc_validate`）逐字段取值后落成 `OverlayRectVM`，
+ * 改这里的字段名或形状要同步改校验器（`hm-app` `policy.rs` 的用例锁住）。不进 TS 生成物（TS 侧已有手写类型，
+ * `ts_contract.rs` 不导出）。
  */
 
-/// 可交互矩形（`overlay-set-ignore` 入参的一项）：逻辑像素、相对悬浮层左上角（TS `OverlayRect`、`hm-app`
-/// `policy::InteractiveRect` 同形）。
+/// 可交互矩形（`overlay-set-ignore` 入参的一项）：逻辑像素、相对悬浮层左上角（TS `OverlayRect` 同形）。
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct OverlayRectVM {
     pub x: f64,
     pub y: f64,
     pub w: f64,
     pub h: f64,
+}
+
+impl OverlayRectVM {
+    /// 点是否落在矩形内（左闭右开，与 CSS 命中一致）。
+    #[must_use]
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
 }
 
 /// `overlay-set-ignore` 的入参（命令参数名 `payload`，TS `OverlayIgnorePayload`）：`ignore` 是 webview 自己的命中结论，
@@ -244,7 +253,7 @@ pub struct OverlayIgnoreRequest {
     pub rects: Vec<OverlayRectVM>,
 }
 
-/// 全局热键推给悬浮层的动作（`overlay-hotkey` 事件，TS `OverlayHotkeyAction`；`hm-app` `policy::OverlayHotkeyAction` 同形）。
+/// 全局热键推给悬浮层的动作（`overlay-hotkey` 事件，TS `OverlayHotkeyAction`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OverlayHotkeyAction {
@@ -254,7 +263,7 @@ pub enum OverlayHotkeyAction {
 }
 
 /// `overlay-hotkey` 事件载荷（TS `OverlayHotkeyPayload`）：`panel` 只在 `toggle-panel` 时有意义，取值 `deck` / `opp` /
-/// `bg` / `arena`（`hm-app` `policy::ExtraPanel` 的小写名）。这里收成字符串：别的动作带了认不出的 `panel` 时照收
+/// `bg` / `arena`（宿主 `policy::ExtraPanel::name`）。这里收成字符串：别的动作带了认不出的 `panel` 时照收
 /// （TS `parseOverlayHotkey` 只在 `toggle-panel` 时校验 `panel`），白名单校验在渲染层。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverlayHotkeyPayload {
@@ -326,7 +335,7 @@ mod tests {
     }
 
     /// w4-shell：`overlay-hotkey` 载荷与 `overlay-set-ignore` 入参的线上形状（与 TS `OverlayHotkeyPayload` /
-    /// `OverlayIgnorePayload` 同字面量；与 `hm-app` 同形类型的逐字节对拍在 `policy.rs`）。
+    /// `OverlayIgnorePayload` 同字面量）。
     #[test]
     fn overlay_ipc_payload_wire_shapes() {
         let p = OverlayHotkeyPayload {
@@ -363,5 +372,22 @@ mod tests {
             serde_json::to_value(&req).expect("序列化"),
             serde_json::json!({ "ignore": false, "rects": [{ "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0 }] })
         );
+    }
+
+    /// 矩形点命中左闭右开：左 / 上边算在内，右 / 下边不算。
+    #[test]
+    fn rect_contains_is_half_open() {
+        let r = OverlayRectVM {
+            x: 10.0,
+            y: 20.0,
+            w: 30.0,
+            h: 40.0,
+        };
+        assert!(r.contains(10.0, 20.0));
+        assert!(r.contains(39.5, 59.5));
+        assert!(!r.contains(40.0, 30.0));
+        assert!(!r.contains(20.0, 60.0));
+        assert!(!r.contains(9.5, 30.0));
+        assert!(!r.contains(20.0, 19.5));
     }
 }
