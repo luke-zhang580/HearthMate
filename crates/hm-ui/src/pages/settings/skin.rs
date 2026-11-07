@@ -59,7 +59,7 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use super::{use_settings, SettingsCtx};
 use crate::app::{MainSettings, MainState};
-use crate::bridge::{self, BridgeError};
+use crate::bridge::{self, document, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
 use crate::pages::js_num;
@@ -782,10 +782,6 @@ async fn select_user_preset(env: SettingsCtx, id: String) {
 }
 
 /* ───────────────────────── DOM 小件 ───────────────────────── */
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window()?.document()
-}
 
 fn event_element(ev: &web_sys::Event) -> Option<web_sys::Element> {
     ev.target()?.dyn_into::<web_sys::Element>().ok()

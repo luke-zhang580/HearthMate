@@ -37,7 +37,7 @@ use super::{
 };
 use crate::app::{use_app, AppCtx, MainState, Tab};
 use crate::bridge;
-use crate::components::card_row::{CardRow, CardRowData};
+use crate::components::card_row::{card_id_opt, CardRow, CardRowData};
 use crate::components::{card_art_tile_css, card_art_tile_urls};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
@@ -999,11 +999,11 @@ fn pick_row(tr: Tr, p: &ArenaOfferCard) -> CardRowData {
         }
     }
     CardRowData {
-        cost: p.cost as i32,
+        cost: p.cost,
         right: p.rank_score.map_or_else(String::new, |s| to_fixed(s, 1)),
         pct: Some(pct),
         pct_class,
-        card_id: (!p.card_id.is_empty()).then(|| p.card_id.clone()),
+        card_id: card_id_opt(&p.card_id),
         rarity: p.rarity.clone(),
         tip_title: (!kv.is_empty()).then(|| name.clone()),
         tip_kv: kv,
@@ -1043,7 +1043,7 @@ fn sideboard_sections(
                 .map(|e| {
                     let base = display_name(&e.name, &e.card_id);
                     CardRowData {
-                        cost: e.cost as i32,
+                        cost: e.cost,
                         name: if e.count > 1 {
                             format!("{base} ×{}", e.count)
                         } else {
@@ -1051,7 +1051,7 @@ fn sideboard_sections(
                         },
                         right: String::new(),
                         pct: Some(String::new()),
-                        card_id: (!e.card_id.is_empty()).then(|| e.card_id.clone()),
+                        card_id: card_id_opt(&e.card_id),
                         ..CardRowData::default()
                     }
                 })

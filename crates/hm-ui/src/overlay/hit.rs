@@ -36,6 +36,7 @@ use super::geometry::{
     js_round, next_ignore_send, overlay_rect_selector, IgnoreSendMemo, OVERLAY_IGNORE_CLOSEST_SEL,
 };
 use super::layout;
+use crate::bridge::document;
 
 /// 两次上报之间的最小间隔（~60 fps，TS `OVERLAY_RECT_MIN_INTERVAL_MS`）。
 const RECT_MIN_INTERVAL_MS: f64 = 16.0;
@@ -233,10 +234,6 @@ pub(super) fn update_alt_tip(alt: bool, x: f64, y: f64) {
     } else {
         super::tip::hide_tip();
     }
-}
-
-fn document() -> Option<Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 /* ───────────────────────── 矩形上报器 ───────────────────────── */

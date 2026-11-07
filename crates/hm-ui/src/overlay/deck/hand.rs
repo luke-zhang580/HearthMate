@@ -12,9 +12,8 @@ use leptos::prelude::*;
 
 use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
 use super::super::opp::{row_keys, RowKey};
-use super::rows::{card_id, cost_i32};
 use super::{follow, follow_slice, DeckEnv};
-use crate::components::card_row::{CardRowData, CostDelta, RowMark};
+use crate::components::card_row::{card_id_opt, CardRowData, CostDelta, RowMark};
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
 use crate::ui_text;
@@ -115,10 +114,10 @@ pub(super) fn hand_row(tr: Tr, lang: &str, c: &OwnHandCardVM) -> CardRowData {
         });
     }
     CardRowData {
-        cost: cost_i32(c.cost),
+        cost: c.cost,
         name: c.name.clone(),
         right: hand_right(tr, lang, c),
-        card_id: card_id(&c.card_id),
+        card_id: card_id_opt(&c.card_id),
         cost_delta: c.cost_delta.map(cost_delta),
         marks,
         tip_kv: hand_tip_rows(tr, lang, c),

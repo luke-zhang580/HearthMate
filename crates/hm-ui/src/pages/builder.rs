@@ -43,6 +43,7 @@ use self::model::{
 };
 use super::{attr_selector, curve_chart, icon, t_enum};
 use crate::app::{use_app, AppCtx};
+use crate::bridge::document;
 use crate::feedback::{confirm, focus_key_of, focus_quietly, toast, ConfirmSpec, ToastKind};
 use crate::i18n::{I18n, Tr};
 use crate::{bridge, tree_de};
@@ -656,10 +657,6 @@ fn finish_remove_card(dbf_id: i64, focus: Option<Option<String>>) {
     if let Some(key) = focus {
         restore_list_focus_later(key);
     }
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window()?.document()
 }
 
 /// 草稿牌表容器的 id：致命兜底的「编辑中」判定（`fatal::MAIN_EDITING_SELECTOR`）看它下面有没有行。

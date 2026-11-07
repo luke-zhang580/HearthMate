@@ -373,7 +373,7 @@ fn save_current(tr: Tr, busy: RwSignal<bool>) {
 
 /// 空态主动作「新增卡组」：把焦点送进右侧表单的卡组码框（§5.4，IR2-E-36）。
 fn focus_code_input() {
-    let Some(input) = dom::doc().and_then(|d| d.get_element_by_id("decklib-code")) else {
+    let Some(input) = bridge::document().and_then(|d| d.get_element_by_id("decklib-code")) else {
         return;
     };
     let target = input

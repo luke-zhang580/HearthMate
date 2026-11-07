@@ -593,7 +593,7 @@ impl BoardCard {
     /// 悬浮层卡牌行数据（`CardRow` + `overlay_row_style()`）。
     fn row_data(self) -> CardRowData {
         CardRowData {
-            cost: i32::try_from(self.cost).unwrap_or_default(),
+            cost: self.cost,
             name: self.name,
             right: self.right,
             card_id: Some(self.card_id),

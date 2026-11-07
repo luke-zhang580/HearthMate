@@ -44,6 +44,7 @@ use web_sys::{
 };
 
 use super::{art_locale, card_art_pop_urls, card_art_render_urls, premium_tier};
+use crate::bridge::document;
 use crate::i18n::Tr;
 use overlay_host::OverlayHost;
 pub(crate) use overlay_host::{
@@ -793,10 +794,6 @@ pub(crate) fn refresh_gameplay_card_zoom() {
 }
 
 /* ───────────────────────── DOM 小工具 ───────────────────────── */
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window()?.document()
-}
 
 fn pop_element() -> Option<HtmlElement> {
     store()?

@@ -4,13 +4,10 @@
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::bridge::document;
 pub(super) use crate::bridge::write_clipboard;
 use crate::feedback::{focus_key_of, focus_quietly};
 use crate::pages::attr_selector;
-
-pub(super) fn doc() -> Option<web_sys::Document> {
-    web_sys::window()?.document()
-}
 
 /* ───────────────────────── 焦点找回（UI-10） ───────────────────────── */
 
@@ -23,7 +20,7 @@ pub(super) struct FocusMemo {
 
 /// 记下当前焦点（TS `preserveFocus` 的前半：只管列表里的焦点）。
 pub(super) fn capture_focus() -> FocusMemo {
-    let Some(d) = doc() else {
+    let Some(d) = document() else {
         return FocusMemo::default();
     };
     let (Some(active), Some(list)) = (d.active_element(), d.get_element_by_id("decklib-list"))
@@ -39,7 +36,7 @@ pub(super) fn capture_focus() -> FocusMemo {
 }
 
 fn restore_focus(key: Option<&str>) {
-    let Some(d) = doc() else {
+    let Some(d) = document() else {
         return;
     };
     let Some(list) = d.get_element_by_id("decklib-list") else {

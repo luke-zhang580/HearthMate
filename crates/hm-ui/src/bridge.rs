@@ -1150,6 +1150,11 @@ pub fn storage_set(key: &str, value: &str) -> bool {
     storage_call("setItem", &args).is_some()
 }
 
+/// 当前窗口的 `document`（窗口或文档取不到时为 `None`，各模块共用这一份）。
+pub(crate) fn document() -> Option<web_sys::Document> {
+    web_sys::window()?.document()
+}
+
 /// 调 DOM 对象上的方法（web-sys 没开对应特性的少数 API：`scrollIntoView({block})`、`matchMedia`）。
 pub fn call_js_method(target: &JsValue, method: &str, args: &Array) -> Result<JsValue, JsValue> {
     let func: Function = Reflect::get(target, &JsValue::from_str(method))?.dyn_into()?;

@@ -28,6 +28,7 @@ use web_sys::{DomRect, Element, HtmlElement, Node};
 use super::ctx::{use_overlay, OverlayCtx, PanelName};
 use super::frame::{MetaLite, OverlayState};
 use super::geometry::OVERLAY_HOVER_CONTAINERS;
+use crate::bridge::document;
 use crate::components::card_zoom::{
     self, OverlayCardZoomHost, OverlayZoomCfg, ZoomEnv, ZoomHostKind,
 };
@@ -121,10 +122,6 @@ fn anchor_pool(anchor: &Element) -> Option<Vec<PossibleCardVM>> {
             .flatten()
     });
     Some(pool.unwrap_or_default())
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window()?.document()
 }
 
 /// 按键集合给全文档 `[data-card-id]` 涂三档（TS `applySynergyKeys`）。`toggle` 写同值不产生 DOM 变更，

@@ -20,6 +20,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::bridge;
+use crate::bridge::document;
 
 /// 根页面。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,10 +270,6 @@ impl Ready {
             self.frame.get()
         )
     }
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 /// `<html>` 上的 CSS 变量（CSSOM `style.setProperty`，CSP `style-src 'self'` 下合法；

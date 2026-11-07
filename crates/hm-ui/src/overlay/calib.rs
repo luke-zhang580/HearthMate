@@ -16,6 +16,7 @@ use leptos::prelude::*;
 use super::ctx::use_overlay;
 use super::geometry::overlay_avoid_zones;
 use super::layout::window_size;
+use crate::tip::int_px;
 
 /// 五块避让区的 `data-zone` 与标签键，**顺序同 `overlay_avoid_zones` 的返回序**（TS `overlayAvoidZones`：
 /// 结束回合 / 出牌历史 / 对手英雄簇 / 我方英雄簇 / 对手手牌；两个英雄簇共用一个名字，TS `CALIB_ZONE_LABEL`）。
@@ -26,11 +27,6 @@ const CALIB_ZONES: [(&str, &str); 5] = [
     ("heroMine", "overlay.zone.hero"),
     ("oppHand", "overlay.zone.oppHand"),
 ];
-
-/// 几何给的是已取整的客户区像素（TS `box()` 里 `Math.round`）：按整数写，不链接 Rust 浮点 `Display`（W-7）。
-fn int_px(v: f64) -> String {
-    format!("{}px", v as i64)
-}
 
 /// 布局校准层（壳把它放在骨架里 `#calib-zones` 的位置：图标 sprite 之后、主播遮罩之前）。
 #[component]

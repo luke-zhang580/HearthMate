@@ -34,8 +34,6 @@ mod hand;
 mod header;
 mod lists;
 
-use std::borrow::Cow;
-
 use hm_contract::deck_panel::PanelAlertVM;
 use hm_contract::ipc::CounterSide;
 use hm_contract::opp_panel::{OppPanelSectionsVM, OppPanelVM};
@@ -48,15 +46,15 @@ use self::header::OppHeader;
 use self::lists::{KnownSection, PackageSection, PlayedSection, SummonedSection};
 use super::badges::CounterBadges;
 use super::ctx::{
-    overlay_card_row, overlay_row_style, panel_root_class, use_overlay, OverlayCtx, PanelName,
-    RowExtra,
+    overlay_card_row, panel_root_class, premium_u8, row_style, times, use_overlay, OverlayCtx,
+    PanelName, RowExtra,
 };
 use super::deck::sections::{SecKind, SectionHost};
 use super::deck::AlertLine;
 use super::hud::{PlayOrderSection, SecretsSection, Side};
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
-use crate::components::card_row::CardRowStyle;
+use crate::components::card_row::card_id_opt;
 use crate::i18n::Tr;
 use crate::overlay::frame::OvlOpp as OppVM;
 
@@ -342,39 +340,6 @@ fn ui(tr: Tr, text: &UiText) -> String {
     crate::ui_text::render(tr, text, "")
 }
 
-/// TS `timesCountLabel`：`×n`。
-fn times(n: i64) -> String {
-    format!("×{n}")
-}
-
-/// 契约里的费用（i64）→ 卡牌行宝石（i32）；越界按 0（实际费用不会越界）。
-fn cost_i32(cost: i64) -> i32 {
-    i32::try_from(cost).unwrap_or(0)
-}
-
-/// 品质（1 金色 / 2 钻石 / 3 异画）；白名单由 `CardRow` 再收一道。
-fn premium_u8(premium: Option<i64>) -> u8 {
-    premium.and_then(|p| u8::try_from(p).ok()).unwrap_or(0)
-}
-
-/// 空串的卡牌 id 按缺省（TS `if (opts.cardId)`）。
-fn card_id_opt(id: &str) -> Option<String> {
-    (!id.is_empty()).then(|| id.to_owned())
-}
-
-/// 悬浮层卡牌行样式，行根末尾追加 `extra`（TS 在 `mkRow` 之后 `classList.add` 的类）。
-fn row_style(extra: &'static str) -> CardRowStyle {
-    let mut style = overlay_row_style();
-    if !extra.is_empty() {
-        style.extra_class = if style.extra_class.is_empty() {
-            Cow::Borrowed(extra)
-        } else {
-            Cow::Owned(format!("{} {extra}", style.extra_class))
-        };
-    }
-    style
-}
-
 /// 生成牌的候选池锚点（TS `row.dataset.possiblePool`，交给 `#card-pop` 展开）：池为空时不写。候选本身不进 DOM，
 /// 卡牌大图与协同高亮按行身份回查当前帧（[`anchor_pool`]）。
 fn pool_flag(cards: Option<&Vec<PossibleCardVM>>) -> Option<&'static str> {
@@ -544,18 +509,6 @@ mod tests {
         let before = row_keys(["A", "C"]);
         let after = row_keys(["A", "B", "C"]);
         assert!(before.iter().all(|k| after.contains(k)));
-    }
-
-    #[test]
-    fn small_formatters() {
-        assert_eq!(times(3), "×3");
-        assert_eq!(cost_i32(7), 7);
-        assert_eq!(cost_i32(i64::MAX), 0);
-        assert_eq!(premium_u8(Some(2)), 2);
-        assert_eq!(premium_u8(Some(-1)), 0);
-        assert_eq!(premium_u8(None), 0);
-        assert_eq!(card_id_opt(""), None);
-        assert_eq!(card_id_opt("CS2_029").as_deref(), Some("CS2_029"));
     }
 
     fn possible(ids: &[&str]) -> Vec<PossibleCardVM> {

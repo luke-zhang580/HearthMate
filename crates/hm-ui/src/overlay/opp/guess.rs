@@ -13,8 +13,7 @@ use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
 use super::{
-    card_id_opt, cost_i32, keyed_rows, order, overlay_card_row, row_keys, row_style, times, ui,
-    RowExtra,
+    card_id_opt, keyed_rows, order, overlay_card_row, row_keys, row_style, times, ui, RowExtra,
 };
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
@@ -161,7 +160,7 @@ pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow 
     let pct_title =
         (!pct.is_empty()).then(|| tr.fmt("overlay.guessProbTip", &[("pct", pct.as_str())]));
     let data = CardRowData {
-        cost: cost_i32(g.cost),
+        cost: g.cost,
         name: g.name.clone(),
         right,
         card_id: card_id_opt(&g.card_id),
@@ -239,7 +238,7 @@ pub(super) fn deck_row(tr: Tr, input: &DeckRowIn) -> CardRowData {
         (None, None)
     };
     CardRowData {
-        cost: cost_i32(c.cost),
+        cost: c.cost,
         name: c.name.clone(),
         right,
         card_id: card_id_opt(&c.card_id),

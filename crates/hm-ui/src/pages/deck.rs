@@ -30,7 +30,7 @@ use crate::app::{
     MainDeckStats as DeckStats, MainState, Tab,
 };
 use crate::bridge;
-use crate::components::card_row::{CardRow, CardRowData};
+use crate::components::card_row::{card_id_opt, CardRow, CardRowData};
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::Tr;
 
@@ -367,10 +367,6 @@ fn premium_tier(premium: Option<i64>) -> u8 {
     }
 }
 
-fn card_id_opt(id: &str) -> Option<String> {
-    (!id.is_empty()).then(|| id.to_owned())
-}
-
 /// `#deck-cards` 里的一项。
 #[derive(Clone, Debug, PartialEq)]
 enum ListItem {
@@ -419,7 +415,7 @@ fn list_branch(last: &mut (String, bool), items: &[ListItem]) -> bool {
 
 fn main_row(c: &CardVM) -> CardRowData {
     CardRowData {
-        cost: c.cost as i32,
+        cost: c.cost,
         name: c.name.clone(),
         right: format!("×{}", c.remaining),
         card_id: card_id_opt(&c.card_id),
@@ -432,7 +428,7 @@ fn main_row(c: &CardVM) -> CardRowData {
 
 fn sideboard_row(c: &CardVM) -> CardRowData {
     CardRowData {
-        cost: c.cost as i32,
+        cost: c.cost,
         name: c.name.clone(),
         right: format!("×{}", c.remaining),
         card_id: card_id_opt(&c.card_id),
@@ -443,7 +439,7 @@ fn sideboard_row(c: &CardVM) -> CardRowData {
 
 fn created_row(c: &CreatedCardVM) -> CardRowData {
     CardRowData {
-        cost: c.cost as i32,
+        cost: c.cost,
         name: c.name.clone(),
         right: format!("×{}", c.count),
         card_id: card_id_opt(&c.card_id),

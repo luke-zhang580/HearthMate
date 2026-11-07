@@ -15,6 +15,7 @@ use std::cell::Cell;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::bridge::document;
 pub(crate) use crate::tip::hide_tip;
 use crate::tip::{self, add_listener};
 
@@ -23,10 +24,6 @@ const DISCLOSURE_MENU_SELECTOR: &str = "details.hero-more, details.decklib-more"
 
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 /* ───────────────────────── tooltip ───────────────────────── */

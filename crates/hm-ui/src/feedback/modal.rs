@@ -30,7 +30,7 @@ use hm_contract::jsfmt::js_trim;
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::bridge::{self, Sender};
+use crate::bridge::{self, document, Sender};
 use crate::i18n::Tr;
 
 /// 确认框的内容（WASM-BRIEF-w1 §2 约定字段）。`confirm_label` 为空串时用通用的 `modal.confirm`；
@@ -85,10 +85,6 @@ thread_local! {
     static RETURN_FOCUS: RefCell<Option<web_sys::HtmlElement>> = const { RefCell::new(None) };
     /// 触发元素的稳定身份（`data-focus-return` / `data-focus-key`）：关闭时它可能已被整块重建换掉，按键再找一次
     static RETURN_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 fn element<T: JsCast>(id: &str) -> Option<T> {

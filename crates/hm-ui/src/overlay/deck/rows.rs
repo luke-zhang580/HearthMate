@@ -10,28 +10,22 @@
 //! 与 TS 的行级标记一致：主列表 `data-deck-main="1"`、衍生行 `data-deck-gained="1"`（组件属性透传到行根），内联
 //! `order` 照 `DECK_ORDER`。
 
-use std::borrow::Cow;
-
 use hm_contract::deck_panel::{CardMetaVM, MetaNoteKind, MetaNotesVM};
 use hm_contract::overlay::spare_fold_key;
 use hm_contract::types::{CardVM, CreatedCardVM, SideboardGroupVM};
 use leptos::prelude::*;
 
 use super::super::ctx::{
-    overlay_card_row, overlay_card_row_at, overlay_row_style, FoldHead, RowExtra,
+    overlay_card_row, overlay_card_row_at, overlay_row_style, premium_u8, row_style, times,
+    FoldHead, RowExtra,
 };
 use super::{follow, follow_slice, DeckEnv, GainedShape};
-use crate::components::card_row::CardRowData;
+use crate::components::card_row::{card_id_opt, CardRowData};
 use crate::i18n::Tr;
 use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::ui_text;
 
 /* ───────────────────────── 纯函数（与 TS 同口径） ───────────────────────── */
-
-/// TS `timesCountLabel`。
-pub(super) fn times(n: i64) -> String {
-    format!("×{n}")
-}
 
 /// 主列表张数（TS `deckMainCountLabel`）：卡组模型已污染（B2-16）时剩余只是上界，不是确定数，不写。
 pub(super) fn count_label(remaining: i64, tainted: bool) -> String {
@@ -40,21 +34,6 @@ pub(super) fn count_label(remaining: i64, tainted: bool) -> String {
     } else {
         times(remaining)
     }
-}
-
-/// 品质档（CardRow 自己再按白名单 1 / 2 / 3 过滤一次；越界一律按普通卡）。
-pub(super) fn premium_u8(premium: Option<i64>) -> u8 {
-    premium.and_then(|p| u8::try_from(p).ok()).unwrap_or(0)
-}
-
-/// 空串的卡牌 id 不写 `data-card-id`（TS `if (opts.cardId)`）。
-pub(super) fn card_id(id: &str) -> Option<String> {
-    (!id.is_empty()).then(|| id.to_owned())
-}
-
-/// 宝石费用（`CardRowData.cost` 是 i32；卡库费用远小于 i32 上限）。
-pub(super) fn cost_i32(cost: i64) -> i32 {
-    i32::try_from(cost).unwrap_or(i32::MAX)
 }
 
 /// 胜率行（`CardMetaVM` 文档的渲染规则）：正文，来源注记换行接在后面，样本数以 ` · ` 接在最后。
@@ -189,11 +168,11 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
         .map(|m| meta_line(tr, lang, flags.notes.as_ref(), m));
     MainRowModel {
         data: CardRowData {
-            cost: cost_i32(c.cost),
+            cost: c.cost,
             name: c.name.clone(),
             right: count_label(c.remaining, tainted),
             pct: flags.odds.then(String::new),
-            card_id: card_id(&c.card_id),
+            card_id: card_id_opt(&c.card_id),
             rarity: c.rarity.clone(),
             depleted: c.depleted == Some(true),
             premium: premium_u8(c.premium),
@@ -209,10 +188,10 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
 /// 备牌行（TS `buildDeckSideboards`：`×剩余`，抽光灰显看宿主 `CardVM.depleted`）。
 pub(super) fn spare_row(c: &CardVM) -> CardRowData {
     CardRowData {
-        cost: cost_i32(c.cost),
+        cost: c.cost,
         name: c.name.clone(),
         right: times(c.remaining),
-        card_id: card_id(&c.card_id),
+        card_id: card_id_opt(&c.card_id),
         rarity: c.rarity.clone(),
         depleted: c.depleted == Some(true),
         ..CardRowData::default()
@@ -231,21 +210,11 @@ pub(super) fn spare_head(tr: Tr, g: &SideboardGroupVM) -> (String, String) {
 /// 衍生 / 洗入行（TS `buildDeckGained`：`×count`）。
 pub(super) fn gained_row(c: &CreatedCardVM) -> CardRowData {
     CardRowData {
-        cost: cost_i32(c.cost),
+        cost: c.cost,
         name: c.name.clone(),
         right: times(c.count),
-        card_id: card_id(&c.card_id),
+        card_id: card_id_opt(&c.card_id),
         ..CardRowData::default()
-    }
-}
-
-/// 行根追加类（`.linked`：CSS 左缘 accent 线）。不走 `CardRowData.linked`——那条通道会在 marks 槽补 `i-link` 标记，
-/// TS 卡组主列表的联动行只加类、不加标记（`deck.ts` 事后 `classList.add('linked')`）。
-fn with_extra(base: &str, extra: &'static str) -> Cow<'static, str> {
-    if base.is_empty() {
-        Cow::Borrowed(extra)
-    } else {
-        Cow::Owned(format!("{base} {extra}"))
     }
 }
 
@@ -255,10 +224,9 @@ fn main_row_view(m: MainRowModel, pct_ref: NodeRef<leptos::html::Div>) -> impl I
     let MainRowModel {
         data, linked_tip, ..
     } = m;
-    let mut style = overlay_row_style();
-    if linked_tip.is_some() {
-        style.extra_class = with_extra(&style.extra_class, "linked");
-    }
+    // 联动行追加 `.linked`（CSS 左缘 accent 线）。不走 `CardRowData.linked`——那条通道会在 marks 槽补 `i-link` 标记，
+    // TS 卡组主列表的联动行只加类、不加标记（`deck.ts` 事后 `classList.add('linked')`）
+    let style = row_style(if linked_tip.is_some() { "linked" } else { "" });
     overlay_card_row_at(
         data,
         style,
@@ -826,8 +794,6 @@ mod tests {
             "原生 title 同 data-tip（TS setTip，#30）"
         );
         assert!(!row.data.linked);
-        assert_eq!(with_extra("", "linked"), "linked");
-        assert_eq!(with_extra("x", "linked"), "x linked");
     }
 
     /// 行数据的输入只有本行 `CardVM` + [`RowFlags`]：卡组别的字段（手牌、已知牌、剩余合计、别的行）变了，面板级输入
@@ -984,15 +950,5 @@ mod tests {
             ("乐队经理 · 备牌".to_owned(), "×3".to_owned())
         );
         assert_eq!(spare_fold_key(&group.owner_card_id), "spare:ETC_080");
-    }
-
-    #[test]
-    fn small_helpers() {
-        assert_eq!(premium_u8(Some(2)), 2);
-        assert_eq!(premium_u8(Some(-1)), 0);
-        assert_eq!(premium_u8(Some(300)), 0);
-        assert_eq!(premium_u8(None), 0);
-        assert_eq!(card_id(""), None);
-        assert_eq!(cost_i32(7), 7);
     }
 }

@@ -15,6 +15,7 @@ use wasm_bindgen::JsCast;
 use web_sys::Element;
 
 use super::SettingsCtx;
+pub(super) use crate::bridge::document;
 pub(super) use crate::bridge::write_clipboard;
 use crate::bridge::{self, js_prop};
 use crate::i18n::I18n;
@@ -47,10 +48,6 @@ const HIDDEN_FOLDS_SEL: &str =
     "#tab-settings .settings-fold:not([data-group='appearance']):not([data-hm-revealed])";
 /// 普通形态下保持露出的组（TS `enterNormalLayout` 只藏 `:not([data-hm-revealed])` 的组）。
 const REVEALED_FOLDS_SEL: &str = "#tab-settings .settings-fold[data-hm-revealed]";
-
-pub(super) fn document() -> Option<web_sys::Document> {
-    web_sys::window()?.document()
-}
 
 /// `root.querySelectorAll(selector)`（文档序）。
 fn select_all(root: &JsValue, selector: &str) -> Vec<Element> {

@@ -20,6 +20,7 @@ use super::{
 };
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, FoldHead, PanelName};
+use crate::overlay::drag::PENDING_ECHO_TIMEOUT_MS;
 use crate::overlay::host::toggle_secret;
 use crate::pages::t_or;
 use crate::ui_text;
@@ -32,8 +33,8 @@ const CANDIDATE_SEL: &str = ".secret-row[role=\"button\"]";
 
 /// 乐观切换的回滚时限：点击即本地翻转排除态，宿主回推（排除态真变了）后以宿主为准；`toggle-secret` 是不等回包的命令
 /// （`host::toggle_secret`），IPC 失败时不会有回推——到点还没等到就撤掉本地翻转，显示回到宿主口径（TS 在 IPC 失败时回滚）。
-/// 与悬浮层待回显超时同值（`PENDING_ECHO_TIMEOUT_MS`）。
-const SECRET_ECHO_TIMEOUT: Duration = Duration::from_millis(1500);
+/// 取悬浮层待回显超时（[`PENDING_ECHO_TIMEOUT_MS`]）。
+const SECRET_ECHO_TIMEOUT: Duration = Duration::from_millis(PENDING_ECHO_TIMEOUT_MS as u64);
 
 /* ───────────────────────── 行源 ───────────────────────── */
 

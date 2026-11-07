@@ -29,6 +29,7 @@ use leptos::prelude::*;
 
 use crate::overlay::drag::{pending_pixel_untracked, pointer_held};
 use crate::overlay::geometry::{StageRect, Xy};
+use crate::overlay::layout::px;
 use crate::pages::js_num;
 
 /// 舞台拖过之后夹进视口至少留出的可抓宽度（TS `arenaDraftStagePos` 的缺省 `margin = 60`）。
@@ -45,11 +46,6 @@ pub(crate) fn miss_chip(t: String) -> AnyView {
         </div>
     }
     .into_any()
-}
-
-/// 像素长度（TS 模板串 `` `${v}px` ``：数字按 JS `String(number)` 写）。
-fn px(v: f64) -> String {
-    format!("{}px", js_num(v))
 }
 
 /// 舞台根节点的内联样式：四个几何属性（TS 几何键 `${width}x${height}@${x},${y}`）+ 一个自定义属性

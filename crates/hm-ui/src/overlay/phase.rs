@@ -35,6 +35,7 @@ use hm_contract::skin::SkinFrameVM;
 use leptos::prelude::*;
 
 use super::ctx::{OverlayCtx, PanelName};
+use crate::bridge::document;
 use crate::pages::js_num;
 use crate::skin;
 
@@ -209,10 +210,6 @@ enum RootWrite {
     Keep,
     Set(String),
     Remove,
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 fn root_el() -> Option<web_sys::HtmlElement> {

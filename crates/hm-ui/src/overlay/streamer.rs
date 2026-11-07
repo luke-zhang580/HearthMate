@@ -27,6 +27,7 @@ use super::ctx::{use_overlay, OverlayFrame};
 use super::drag::{bind_stage_drag, pointer_held, resolve_pending_ratio, StageKey};
 use super::geometry::{mask_tile_pixel, mask_tile_ratio, ratio_pos_state, RatioPosState, Xy};
 use super::layout::{use_viewport, Viewport};
+use crate::tip::int_px;
 
 /// 默认落位（屏幕比例，TS `STREAMER_MASK_DEF` / `STREAMER_MASK_BG_DEF`）。
 const STREAMER_MASK_DEF: Xy = Xy { x: 0.72, y: 0.58 };
@@ -81,11 +82,6 @@ fn tile_pixels(pos: &OverlayRatioPos, def: Xy, vp: &Viewport) -> (f64, f64) {
         mask_tile_pixel(r.x, vp.w, MARGIN_X),
         mask_tile_pixel(r.y, vp.h, MARGIN_Y),
     )
-}
-
-fn int_px(v: f64) -> String {
-    // mask_tile_pixel 已取整（TS Math.round）：按整数写，不链接 Rust 浮点 Display（W-7）
-    format!("{}px", v as i64)
 }
 
 thread_local! {

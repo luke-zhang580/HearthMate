@@ -20,6 +20,7 @@ use std::time::Duration;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::bridge::document;
 use crate::tip_observer::{title_to_restore, TipObserver};
 
 /// 悬停出 tip 的延迟（TS `SHOW_DELAY_MS`）。
@@ -74,7 +75,7 @@ fn place_tip(anchor: (f64, f64, f64, f64), tip: (f64, f64), viewport: (f64, f64)
 }
 
 /// 已取整的像素值 → `"<n>px"`（整数格式化，不链接 Rust 浮点 `Display`，体积规约 W-7）。
-fn int_px(v: f64) -> String {
+pub(crate) fn int_px(v: f64) -> String {
     // 取整后的有限值；越界 / NaN 时 `as` 饱和成 0 或边界值，与 CSSOM 拒收非法值的结果一样无害
     format!("{}px", v as i64)
 }
@@ -207,10 +208,6 @@ fn with_arming<R>(f: impl FnOnce(&mut TipArming) -> R) -> R {
         cell.set(arming);
         out
     })
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 fn tip_el() -> Option<web_sys::HtmlElement> {

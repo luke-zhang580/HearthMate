@@ -26,6 +26,7 @@ use wasm_bindgen::JsCast;
 
 use super::ctx::{use_overlay, OverlayCtx, PanelName, ToolKind};
 use super::{host, legend, tip, tools_pop};
+use crate::bridge::document;
 use crate::i18n::Tr;
 
 /// 解锁后工具条亮出来的时长（TS `flashPanelTools(ms = 2600)`）。
@@ -169,10 +170,6 @@ fn deck_lib() -> ArcRwSignal<Option<Vec<SavedDeck>>> {
 
 fn session_hints() -> ArcRwSignal<i64> {
     SESSION_HINTS.with(Clone::clone)
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 /// 事件目标里的 `Element`（TS `e.target instanceof Element ? e.target : null`）。

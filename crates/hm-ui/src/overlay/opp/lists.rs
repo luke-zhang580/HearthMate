@@ -10,9 +10,10 @@ use hm_contract::types::{
 use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
+use super::super::deck::known::known_row;
 use super::{
-    card_id_opt, cost_i32, keyed_rows, order, overlay_card_row, pool_flag, premium_u8, row_keys,
-    row_style, times, ui, RowExtra, RowKey,
+    card_id_opt, keyed_rows, order, overlay_card_row, pool_flag, premium_u8, row_keys, row_style,
+    times, RowExtra, RowKey,
 };
 use crate::components::card_row::{CardRowData, RowMark};
 use crate::i18n::Tr;
@@ -53,35 +54,15 @@ pub(super) fn KnownSection() -> impl IntoView {
     }
 }
 
-/// 已知牌一行：右端位置优先（那是这一行最硬的信息），没有位置才写来源；键值提示来源必给、位置可知时补一行。
-pub(super) fn known_row(tr: Tr, c: &DeckKnownCardVM) -> CardRowData {
-    let source = c
-        .source_text
-        .as_ref()
-        .map(|t| ui(tr, t))
-        .unwrap_or_default();
-    let position = c.position_text.as_ref().map(|t| ui(tr, t));
-    let mut tip_kv = vec![(tr.get("overlay.deckKnownSource"), source.clone())];
-    if let Some(p) = &position {
-        tip_kv.push((tr.get("overlay.deckKnownPosition"), p.clone()));
-    }
-    CardRowData {
-        cost: cost_i32(c.cost),
-        name: c.name.clone(),
-        right: position.unwrap_or(source),
-        card_id: card_id_opt(&c.card_id),
-        tip_kv,
-        ..CardRowData::default()
-    }
-}
-
+/// 已知牌一行（卡组面板同一份 [`known_row`]）：右端位置优先，没有位置才写来源；对手面板的文案不含本地化数值，语言参数
+/// 不用。
 fn known_row_view(tr: Tr, c: &DeckKnownCardVM) -> impl IntoView {
     let extra = RowExtra {
         flag: ("data-deck-known", Some("opp")),
         order: order::DECK_KNOWN,
         ..RowExtra::default()
     };
-    overlay_card_row(known_row(tr, c), row_style(""), extra)
+    overlay_card_row(known_row(tr, "", c, false), row_style(""), extra)
 }
 
 /* ───────────────────────── 传说组提示 ───────────────────────── */
@@ -139,7 +120,7 @@ pub(super) fn package_trigger(h: &ArenaPackageHintVM) -> &str {
 /// 同组还没见到的一张：右端只写「未见」（对手未必带齐整组，不说「在手 / 在牌库」）。
 pub(super) fn package_row(tr: Tr, c: &CardLiteVM) -> CardRowData {
     CardRowData {
-        cost: cost_i32(c.cost),
+        cost: c.cost,
         name: if c.name.is_empty() {
             c.card_id.clone()
         } else {
@@ -213,7 +194,7 @@ pub(super) fn PlayedSection() -> impl IntoView {
 /// 已使用一行：`×n`（计数变了只改这一格）；带品质。
 pub(super) fn played_row(c: &OppCardVM) -> CardRowData {
     CardRowData {
-        cost: cost_i32(c.cost),
+        cost: c.cost,
         name: c.name.clone(),
         right: times(c.count),
         card_id: card_id_opt(&c.card_id),
@@ -299,7 +280,7 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
     let tip = (!tip.is_empty()).then_some(tip);
     SummonedRow {
         data: CardRowData {
-            cost: cost_i32(c.cost),
+            cost: c.cost,
             name: c.name.clone(),
             right,
             card_id: card_id_opt(&c.card_id),
@@ -384,7 +365,7 @@ mod tests {
             "overlay.deckKnown.dredge",
             Some(UiText::key("overlay.deckPosTop")),
         );
-        let row = known_row(tr, &top);
+        let row = known_row(tr, "", &top, false);
         assert_eq!(row.right, "牌库顶");
         assert_eq!(row.card_id.as_deref(), Some("D1"));
         assert_eq!(
@@ -395,7 +376,7 @@ mod tests {
             ]
         );
         let joust = known("D2", "overlay.deckKnown.joust", None);
-        let row = known_row(tr, &joust);
+        let row = known_row(tr, "", &joust, false);
         assert_eq!(row.right, "斗蛐蛐");
         assert_eq!(row.tip_kv, [("来源".to_owned(), "斗蛐蛐".to_owned())]);
         let nth = known(
@@ -406,7 +387,7 @@ mod tests {
                 [("n", UiText::raw("7"))],
             )),
         );
-        assert_eq!(known_row(tr, &nth).right, "第 7 张");
+        assert_eq!(known_row(tr, "", &nth, false).right, "第 7 张");
     }
 
     fn lite(id: &str, name: &str) -> CardLiteVM {

@@ -34,6 +34,7 @@ use super::{
     update_banner_version, AppCtx, Tab,
 };
 use crate::bridge;
+use crate::bridge::document;
 use crate::components::card_zoom::{hide_card_zoom, CardZoomHost};
 use crate::feedback::{self, InfoHost, ModalHost, ToastHost, ToastKind, ToastOpts};
 use crate::i18n::{I18n, Tr};
@@ -93,10 +94,6 @@ thread_local! {
     static HIT_TIMER: RefCell<Option<(web_sys::Element, crate::timers::Timer)>> = const { RefCell::new(None) };
     /// 托盘提示本次运行只给一次
     static TRAY_HINT_SHOWN: Cell<bool> = const { Cell::new(false) };
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 /// 切页（导航点击 / 深链共用的入口）：先收起悬停大图和提示——原页卸载未必触发 mouseout，

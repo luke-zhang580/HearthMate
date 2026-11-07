@@ -582,6 +582,24 @@ pub(crate) fn overlay_row_style() -> CardRowStyle {
     }
 }
 
+/// 悬浮层卡牌行样式，`extra_class` 设为 `extra`：基础样式的 `extra_class` 为空，所以效果是行根类名末尾多挂一个 `extra`（如卡组联动行的 `linked`）。
+pub(crate) fn row_style(extra: &'static str) -> CardRowStyle {
+    CardRowStyle {
+        extra_class: Cow::Borrowed(extra),
+        ..overlay_row_style()
+    }
+}
+
+/// TS `timesCountLabel`：`×n`。
+pub(crate) fn times(n: i64) -> String {
+    format!("×{n}")
+}
+
+/// 品质档（1 金色 / 2 钻石 / 3 异画）：越界一律按普通卡，白名单由 `CardRow` 再收一道。
+pub(crate) fn premium_u8(premium: Option<i64>) -> u8 {
+    premium.and_then(|p| u8::try_from(p).ok()).unwrap_or(0)
+}
+
 /// 悬浮层 `CardRow` 行根上 TS 事后补的属性：定位标记 `(属性名, 值)`（`data-deck-main` / `data-my-hand` /
 /// `data-deck-known` / `data-deck-gained` / `data-opp-played` / `data-opp-deck` / `data-opp-package`；没有时值 `None`
 /// 即不出属性）、flex `order`（空串 = 不写）、行级单句提示 `data-tip`、生成牌的候选池锚点 `data-possible-pool`（只有
@@ -1107,5 +1125,24 @@ mod tests {
             (s.premium_name_var, s.premium_quality_var),
             ("name", "quality")
         );
+        let linked = row_style("linked");
+        assert_eq!(linked.extra_class, "linked");
+        assert_eq!(
+            CardRowStyle {
+                extra_class: Cow::Borrowed(""),
+                ..linked
+            },
+            s,
+            "除追加类外同悬浮层行样式"
+        );
+    }
+
+    #[test]
+    fn row_formatters() {
+        assert_eq!(times(3), "×3");
+        assert_eq!(premium_u8(Some(2)), 2);
+        assert_eq!(premium_u8(Some(-1)), 0);
+        assert_eq!(premium_u8(Some(300)), 0);
+        assert_eq!(premium_u8(None), 0);
     }
 }

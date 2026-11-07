@@ -22,7 +22,7 @@ use crate::overlay::drag::{bind_stage_drag, pending_pixel_untracked, pointer_hel
 use crate::overlay::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, overlay_stage_scale,
 };
-use crate::overlay::layout::use_viewport;
+use crate::overlay::layout::{px, use_viewport};
 use crate::pages::js_num;
 
 /// 拖过的舞台夹进视口时至少留这么多像素可抓（TS `arenaDraftStagePos` 的缺省 `margin = 60`）。
@@ -173,11 +173,6 @@ struct StageGeom {
     h: f64,
     x: f64,
     y: f64,
-}
-
-/// `${n}px`（数字按 JS `String(n)` 写，同 TS 模板串）。
-fn px(n: f64) -> String {
-    format!("{}px", js_num(n))
 }
 
 /// 舞台几何（TS `layoutArenaDraftStage`）：宽高 1.4H × H，落位按 `pos`（已过待回显；`None` = 首帧前，用缺省居中）。

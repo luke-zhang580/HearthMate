@@ -46,7 +46,7 @@ pub enum CostDelta {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct CardRowData {
     /// 宝石里的费用
-    pub cost: i32,
+    pub cost: i64,
     /// 卡名（进 `.name > span`）
     pub name: String,
     /// `.cnt` 文案（张数 / 评分 / 回合…）
@@ -135,8 +135,13 @@ fn quality_icon(premium: u8) -> &'static str {
 }
 
 /// 空串按缺省处理（TS 里 `if (opts.cardId)` 这类 truthy 判断）。
-fn non_empty(value: Option<&str>) -> Option<&str> {
+pub(crate) fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
+}
+
+/// 行数据的卡牌 id：空串按没有处理，不写 `data-card-id`（TS `if (opts.cardId)`）。
+pub(crate) fn card_id_opt(id: &str) -> Option<String> {
+    (!id.is_empty()).then(|| id.to_owned())
 }
 
 /// 行根 class：`rowClass` + 通道 ④⑤① 状态类 + `q-N` + 调用方追加类（与 TS `classList.add` 的先后一致）。
@@ -516,6 +521,15 @@ mod tests {
         assert_eq!(cnt_class(true), "cnt best");
         assert_eq!(pct_class(""), "pct");
         assert_eq!(pct_class("pos shape good"), "pct pos shape good");
+    }
+
+    #[test]
+    fn empty_card_ids_are_absent() {
+        assert_eq!(card_id_opt(""), None);
+        assert_eq!(card_id_opt("CS2_029").as_deref(), Some("CS2_029"));
+        assert_eq!(non_empty(Some("")), None);
+        assert_eq!(non_empty(Some("x")), Some("x"));
+        assert_eq!(non_empty(None), None);
     }
 
     #[test]

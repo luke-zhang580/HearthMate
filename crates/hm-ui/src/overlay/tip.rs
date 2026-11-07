@@ -12,16 +12,13 @@ use std::cell::Cell;
 
 use wasm_bindgen::JsCast;
 
+use crate::bridge::document;
 use crate::tip::{self, add_listener};
 pub(crate) use crate::tip::{follow_anchor, hide_tip};
 
 thread_local! {
     /// 委托已装（[`install_tips`] 幂等）
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
-}
-
-fn document() -> Option<web_sys::Document> {
-    web_sys::window().and_then(|w| w.document())
 }
 
 /// TS `onOver`（mouseover / focusin，捕获阶段）。

@@ -23,6 +23,7 @@ use super::super::hud::{HeroHpPills, Side};
 use super::super::layout::{on_frame, request_refit, track_settled, use_viewport};
 use super::super::tools::PanelTools;
 use super::{follow, DeckEnv};
+use crate::components::card_row::non_empty;
 use crate::i18n::Tr;
 use crate::overlay::frame::{OvlDeck as DeckVM, OvlGame as GameVM};
 use crate::pages::{display_deck_name, t_or};
@@ -122,10 +123,6 @@ fn refit_then(refit: impl FnOnce(), measure: impl FnOnce()) {
 /// [`crate::pages::js_num`]）。`DeckRecord.rate` 是宿主 `round(w / decided * 100)`，恒为整数。
 fn js_number(n: f64) -> String {
     crate::pages::js_num(n)
-}
-
-fn non_empty(s: Option<&str>) -> Option<&str> {
-    s.filter(|v| !v.is_empty())
 }
 
 /// 头部两行的内容（TS `renderDeckPanel` 整建分支的头部段 + `renderDeckRunes`）。

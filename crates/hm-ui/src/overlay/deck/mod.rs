@@ -32,7 +32,7 @@
 mod footer;
 mod hand;
 mod header;
-mod known;
+pub(super) mod known;
 mod rows;
 pub(crate) mod sections;
 mod turn;
