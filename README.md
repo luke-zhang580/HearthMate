@@ -42,7 +42,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
   - **牌库条件**：「如果你的牌库里没有 X」这类牌（没有重复、没有中立牌、没有某种费用的牌等）在详情里另列「让条件不成立的牌」，即你牌库里会让条件不成立的那几张，一张都没有时写「条件已满足」；乐坛灾星玛加萨列出「抽到后会留在手里的牌」，克洛诺戈尔分「你抽到 / 对手抽走」两组。只看己方牌库，牌库内容拿不准时整块不显示
   - **拿不准就不显示**：无法从日志或权威资料确定的规则不猜测，内部按未知处理，界面不显示依赖它的候选、数量或状态；游戏里身份隐藏的牌画成背面朝上的牌，不配说明文字
   - **“每局一次”**：带“每局一次”的牌只在效果真正触发后才算用掉（从手牌打出或施放完成且没被反制；被拉上场、召唤、复制上场都不算），用掉后不再列它的候选与关联
-  - 数据更新：应用内点「刷新卡牌数据」自动同步官网最新关系（写入用户目录，不改内置快照）。维护随包快照可用 `cargo xtask build-related-snapshot --pages <分页响应目录> [--out <文件>]`，它读取已保存的官网分页 JSON 并离线生成关系数据；独立的在线抓取 CLI 尚未补回。
+  - 数据更新：应用内点「刷新卡牌数据」自动同步官网最新关系（写入用户目录，不改内置快照）。维护随包快照可用 `cargo xtask-gen build-related-snapshot --pages <分页响应目录> [--out <文件>]`，它读取已保存的官网分页 JSON 并离线生成关系数据；独立的在线抓取 CLI 尚未补回。
   - **卡图磁盘缓存**：按 cardId + 品质 + 语言 + 尺寸落盘到 `%APPDATA%\HearthMate\cards\art\`，渲染层经 `card-art://` 协议读取（命中即本地读，未命中才回源），离线时不再整屏空白
 - **卡组自动检测**：排队进入对局时自动从游戏日志识别当前套牌（构筑 / 竞技场 / 地下竞技场都支持），也可手动粘贴卡组码；在收藏界面编辑卡组点「完成」后立即同步为当前卡组；对局结束返回菜单时自动清空上一局的残留状态（剩余/手牌计数、对手数据、奥秘、墓地、计数器），卡组恢复满编显示
 - **卡牌品质展示**：金色 ★ / 钻石 ◆ / 异画 ✦ 自动识别——对局中从日志的 PREMIUM 标签学习你实际使用的品质，记入品质档案（`quality.json`，按卡组持久化），之后静态卡组列表也带品质框与标记；悬停弹层显示品质标签，金色卡自动换用官网金色卡图；对手打出的金卡/异画同样标注。说明：卡组码本身不含品质信息，所以每张卡的品质在它首次于对局中露面后被记住
@@ -261,14 +261,14 @@ Rust 工作区的其余脚本：
 ```powershell
 cargo test --workspace --all-features   # 全工作区测试（hm-ui / hm-browser 是独立工作区，各用 --manifest-path）
 cargo xtask pre-push                    # 本地门禁组合；步骤以 cargo xtask pre-push --list 为准，--skip <步骤> 可跳过单步
-cargo xtask help                        # 列出全部 xtask 任务（含 build-rule-fixture、build-genpool、build-assemble-snapshot 等）
+cargo xtask help                        # 列出全部 xtask 任务（含 build-rule-fixture、build-genpool 等；三个离线快照生成器用 cargo xtask-gen）
 cargo xtask gen-contract-fixture        # 重新生成契约往返夹具
 cargo xtask cross-win                   # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
 cargo xtask build-sidecar               # 构建外部工具用的 HmReader.exe 并发布不可变产物（HmReader.<hash>.exe + current.json，应用本体不消费）
 cargo xtask notices                     # 依赖变了之后重新生成 THIRD-PARTY-NOTICES.txt（需 cargo install cargo-about --version 0.9.3 --locked --features cli）
 cargo xtask verify-restore "%APPDATA%\HearthMate"   # 核对用户数据目录的 JSON / JSONL 能解析、清除日志不处于中断态
-cargo xtask build-cards-snapshot --input <cards.json> --locale <zhCN|enUS> --build <n>   # 用本地 HSJSON 生成随包卡库快照（可加 --out <文件>）
-cargo xtask build-related-snapshot --pages <目录>   # 用官网卡牌库分页 page-1.json … page-N.json 离线生成随包关系快照
+cargo xtask-gen build-cards-snapshot --input <cards.json> --locale <zhCN|enUS> --build <n>   # 用本地 HSJSON 生成随包卡库快照（可加 --out <文件>）
+cargo xtask-gen build-related-snapshot --pages <目录>   # 用官网卡牌库分页 page-1.json … page-N.json 离线生成随包关系快照
 ```
 
 金标的写回与核对流程见 [fixtures/golden/README.md](fixtures/golden/README.md)。
