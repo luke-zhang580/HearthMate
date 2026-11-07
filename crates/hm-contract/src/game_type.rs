@@ -1,17 +1,23 @@
 //! 对局类型（炉石 `GameType` 枚举名，如 `GT_RANKED`）、赛制（`FormatType` 枚举名，如 `FT_STANDARD`）与判定谓词。
 //!
 //! 对局记录、VM 与设置里的 `gameType` / `formatType` 字段**仍是字符串**（与 TS 契约和既有
-//! `matches.json` 逐字节一致，序列化形态不变）；这里只把散落各处的 `"GT_*"` / `"FT_*"` 字面量
+//! `matches.json` 逐字节一致，序列化形态不变）；这里把下表各处的 `"GT_*"` / `"FT_*"` 字面量
 //! 与「是不是战棋」这类判断收成一份。纯函数、无 IO：宿主经 `hm_core::game_type` 重导出，`hm-ui` 直接调。
+//! 下表之外还有按 `FT_*` 字面量比较或换算的地方没并进来：`hm-data/cloud/parse.rs`（`FT_WILD`）、
+//! `hm-data/matches/store.rs`（`FT_UNKNOWN`）、`hm-app/ipc/data.rs`（赛制 → 卡组码格式号）、
+//! `hm-app/stores.rs` 的 `constructed_input_for_record`（卡组码格式号 → `FT_WILD` / `FT_STANDARD`）、
+//! `hm-ui/pages/matches/detail.rs`（滤掉 `FT_UNKNOWN`）。
+//!
+//! 下表路径都相对 `crates/`、省去 `src/`。
 //!
 //! | 判定 | 口径 | 原先的副本 |
 //! | --- | --- | --- |
-//! | [`is_battlegrounds_type`] | `GT_BATTLEGROUNDS` 前缀（单人 / 双人 / 好友 / 未来变体） | `log/power.rs`、`bg/session.rs`、`tracker/model.rs`、`hm-data/matches/record.rs`，外加 `pending.rs` / `orchestrate.rs` / `cloud/parse.rs` 内联 |
-//! | [`is_battlegrounds_duo`] | 含 `BATTLEGROUNDS_DUO` | `bg/session.rs::bg_is_duo`，外加 `tracker/{mod,constructed}.rs` 内联 |
-//! | [`is_arena_type`] | `GT_ARENA` / `GT_UNDERGROUND_ARENA` | `tracker/{mod,constructed}.rs`、`hm-data/{arena/runs,cloud/parse}.rs` |
-//! | [`is_mercenaries_type`] | `GT_MERCENARIES` 前缀 | `tracker/model.rs` |
+//! | [`is_battlegrounds_type`] | `GT_BATTLEGROUNDS` 前缀（单人 / 双人 / 好友 / 未来变体） | `hm-core/{log/power,bg/session,tracker/model}.rs`、`hm-data/matches/record.rs`、`hm-ui/pages/matches/store.rs::is_bg_type`，外加 `hm-data/matches/pending.rs` / `hm-data/cloud/{orchestrate,parse}.rs` 内联 |
+//! | [`is_battlegrounds_duo`] | 含 `BATTLEGROUNDS_DUO` | `hm-core/bg/session.rs::bg_is_duo`、`hm-ui/pages/matches/store.rs::is_duo_type`，外加 `hm-core/tracker/{mod,constructed}.rs` 内联 |
+//! | [`is_arena_type`] | `GT_ARENA` / `GT_UNDERGROUND_ARENA` | `hm-core/tracker/{mod,constructed}.rs`、`hm-data/{arena/runs,cloud/parse}.rs`、`hm-ui/app/mod.rs::is_arena_game_type` |
+//! | [`is_mercenaries_type`] | `GT_MERCENARIES` 前缀 | `hm-core/tracker/model.rs` |
 //! | [`is_deckless_type`] | 战棋全部变体 + 佣兵（不用玩家构筑卡组的模式） | 新增（IR2-I-01） |
-//! | [`FormatType`] | `FT_*` 字面量 | `tracker/secrets.rs`、`hm-data/matches/{view,pending}.rs` 内联 |
+//! | [`FormatType`] | `FT_*` 字面量 | `hm-core/tracker/secrets.rs`、`hm-data/matches/{view,pending}.rs` 内联 |
 
 /// 代码里按名字判断过的对局类型（其余取值原样留在字符串里，不强制归类）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -84,7 +90,8 @@ impl GameType {
         Self::ALL.into_iter().find(|g| g.as_str() == raw)
     }
 
-    /// `Option<&str>` 版的 [`Self::parse`]，便于直接喂 `record.game_type.as_deref()`。
+    /// `Option<&str>` 版的 [`Self::parse`]，便于直接喂 `record.game_type.as_deref()`。缺省与未登记的取值都回
+    /// `None`，要区分缺省的先判 `Option` 再 [`Self::parse`]。
     #[must_use]
     pub fn of(game_type: Option<&str>) -> Option<Self> {
         game_type.and_then(Self::parse)
@@ -137,6 +144,9 @@ impl FormatType {
     }
 
     /// `Option<&str>` 版的 [`Self::parse`]，便于直接喂 `record.format_type.as_deref()`。
+    ///
+    /// 缺省（`None`）与未登记的取值（如 `FT_UNKNOWN`）都回 `None`，分不出来；要把缺省单独处理的（例如缺省按标准、
+    /// 未知赛制不算）先判 `Option` 再 [`Self::parse`]。
     #[must_use]
     pub fn of(format_type: Option<&str>) -> Option<Self> {
         format_type.and_then(Self::parse)
@@ -175,7 +185,7 @@ pub fn is_arena_type(game_type: Option<&str>) -> bool {
     GameType::Arena.is(game_type) || GameType::UndergroundArena.is(game_type)
 }
 
-/// 佣兵战纪（日志不可完整跟踪，见 `tracker::model::unsupported_game_mode`）。
+/// 佣兵战纪（日志不可完整跟踪，见 `hm_core::tracker::model::unsupported_game_mode`）。
 #[must_use]
 pub fn is_mercenaries_type(game_type: Option<&str>) -> bool {
     game_type.is_some_and(|gt| gt.starts_with("GT_MERCENARIES"))

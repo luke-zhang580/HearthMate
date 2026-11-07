@@ -23,7 +23,7 @@
 //! | `mulligan.ts` `mulliganAdvice`（徽章文案 / 数值 / 样本量；舞台格不区分样本可不可靠） | `stage_card` |
 //! | `mulligan.ts` 182 的格提示 + `mulliganAdvice` 的 `keepTitle`（r14；`overlayMath.ts` `metaSourceOf` / `metaSampleSuffix`） | `cell_tip` / `keep_source_of` / `keep_title`（来源注记复用 `crate::deck_panel`） |
 //! | `mulligan.ts` `renderMulliganOnCards` 的 `withHead` | [`mulligan_stage_vm`] 的 `with_head` |
-//! | `panel.ts` `overlayMetaNum`、`format.ts` `compactCount` | `meta_num` / `compact_count` |
+//! | `panel.ts` `overlayMetaNum`、`format.ts` `compactCount` | `meta_num` / [`hm_contract::jsfmt::compact_count`] |
 //! | `oppHandMarkers.ts` `sourceIcon` / `buildMarkerChip` 的各格显隐 | `marker_badge` / `marker_chip` |
 //! | `panel.ts` `oppHandMarkerTurn` / `oppHandMarkerName` / `oppHandKnown` / `oppHandAged` | `marker_turn` / `marker_round`（r14） / `marker_name` / `marker_chip` |
 //! | `geometry.ts` `oppHandMarkerCompact` | `opp_hand_markers_vm` 的 `compact` |
@@ -51,7 +51,7 @@ use crate::types::{
     CardLiteVM, CloudConstructedVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
     MulliganAdvice, OppHandCardVM, OppHandOrigin, UiText,
 };
-use hm_contract::jsfmt::js_to_fixed;
+use hm_contract::jsfmt::{compact_count, js_number_to_string, js_round};
 
 /* ═════════════════════════ O-04 留牌贴牌舞台 ═════════════════════════ */
 
@@ -172,10 +172,12 @@ fn stage_card(
         card.keep_wr = Some(wr);
         card.wr_text = pct_text(wr);
     }
-    card.sample = meta
-        .mull_keep_n
-        .filter(|&n| n != 0)
-        .map(|n| UiText::with_vars("meta.sampleN", [("n", UiText::raw(compact_count(n)))]));
+    card.sample = meta.mull_keep_n.filter(|&n| n != 0).map(|n| {
+        UiText::with_vars(
+            "meta.sampleN",
+            [("n", UiText::raw(compact_count(n as f64)))],
+        )
+    });
     let keep_source = keep_source_of(i.sources, &c.card_id);
     card.tip = Some(cell_tip(
         c,
@@ -299,52 +301,9 @@ fn pct_text(v: f64) -> UiText {
 /// 数值展示（TS `overlayMetaNum`）：整数原样，否则四舍五入到一位小数。
 fn meta_num(n: f64) -> String {
     if n.fract() == 0.0 {
-        js_num(n)
+        js_number_to_string(n)
     } else {
-        js_num(js_round(n * 10.0) / 10.0)
-    }
-}
-
-/// 大样本压缩成 1.2k / 3.4M（TS `compactCount`；样本量是整数，`Math.round` 不改值）。
-fn compact_count(n: i64) -> String {
-    let abs = n.unsigned_abs();
-    let short = |v: f64, unit: &str| {
-        let text = js_to_fixed(v, 1);
-        format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
-    };
-    if abs >= 1_000_000 {
-        short(n as f64 / 1_000_000.0, "M")
-    } else if abs >= 1000 {
-        short(n as f64 / 1000.0, "k")
-    } else {
-        n.to_string()
-    }
-}
-
-/// JS `String(n)`：整数不带 `.0`、小数取最短往返表示（Rust `f64` 的 `Display` 同口径）；`-0` 写 `0`。
-fn js_num(x: f64) -> String {
-    if x == 0.0 {
-        return "0".to_owned();
-    }
-    if x.is_nan() {
-        return "NaN".to_owned();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
-    }
-    format!("{x}")
-}
-
-/// JS `Math.round`：恰好一半时朝 +∞（Rust `round` 是远离 0）。
-fn js_round(x: f64) -> f64 {
-    if !x.is_finite() {
-        return x;
-    }
-    let floor = x.floor();
-    if x - floor >= 0.5 {
-        floor + 1.0
-    } else {
-        floor
+        js_number_to_string(js_round(n * 10.0) / 10.0)
     }
 }
 
@@ -828,14 +787,17 @@ mod tests {
         assert_eq!(meta_num(52.25), "52.3");
         assert_eq!(meta_num(61.04), "61");
         assert_eq!(meta_num(0.05), "0.1");
-        assert_eq!(compact_count(999), "999");
-        assert_eq!(compact_count(1000), "1k");
-        assert_eq!(compact_count(1250), "1.3k");
-        assert_eq!(compact_count(12_345), "12.3k");
-        assert_eq!(compact_count(1_500_000), "1.5M");
-        assert_eq!(compact_count(2_000_000), "2M");
+        // `Math.round(-0.4)` 是 `-0`，`String(-0)` 仍写 `0`
+        assert_eq!(meta_num(-0.04), "0");
+        assert_eq!(meta_num(-0.25), "-0.2");
+        assert_eq!(compact_count(999.0), "999");
+        assert_eq!(compact_count(1000.0), "1k");
+        assert_eq!(compact_count(1250.0), "1.3k");
+        assert_eq!(compact_count(12_345.0), "12.3k");
+        assert_eq!(compact_count(1_500_000.0), "1.5M");
+        assert_eq!(compact_count(2_000_000.0), "2M");
         // `toFixed(1)` 恰好一半取大（逐值用例在 hm-contract `jsfmt::tests`）：2250 → 2.25 → 2.3k（Rust `{:.1}` 会写 2.2k）
-        assert_eq!(compact_count(2_250), "2.3k");
+        assert_eq!(compact_count(2_250.0), "2.3k");
     }
 
     /* ───────── O-07d：胶囊（平移 `overlayOppHandMarkersDom` / `overlayOppHandDenseDom` / `overlayCounters`） ───────── */

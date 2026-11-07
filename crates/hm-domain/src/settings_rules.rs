@@ -297,10 +297,11 @@ fn sanitize_pixel_pos(value: &Value) -> Option<Value> {
 }
 
 /// `OverlayAnchor`：按契约类型解出锚边与两轴比例，数值域走 [`OverlayAnchor::is_valid`]（悬浮层落位读锚点用的同一份）；
-/// 不是对象、缺字段、锚边不认识或越界的整项非法。只写回 `h` / `x` / `y` 三键，整值落成整数。
+/// 不是对象、缺字段、锚边不是字符串或不认识、越界的整项非法。只写回 `h` / `x` / `y` 三键，整值落成整数。
 #[must_use]
 pub fn sanitize_overlay_anchor(value: &Value) -> Option<Value> {
-    if !value.is_object() {
+    // serde 解枚举时单键对象（`{"left": null}`）也算单元变体，锚边得先判是字符串
+    if !value.is_object() || !value.get("h").is_some_and(Value::is_string) {
         return None;
     }
     let anchor = OverlayAnchor::deserialize(value)
@@ -1089,6 +1090,23 @@ mod tests {
             None,
             "锚边区分大小写"
         );
+    }
+
+    /// 锚边只认字符串：单键对象 `{"left": null}` 能被 serde 解成单元变体，也不收。
+    #[test]
+    fn overlay_anchor_edge_must_be_a_string() {
+        for h in [
+            json!({ "left": null }),
+            json!({ "center": [] }),
+            json!(null),
+            json!(0),
+        ] {
+            assert_eq!(
+                super::sanitize_overlay_anchor(&json!({ "h": h, "x": 0.5, "y": 0.5 })),
+                None,
+                "{h}"
+            );
+        }
     }
 
     fn patch(v: Value) -> Map<String, Value> {

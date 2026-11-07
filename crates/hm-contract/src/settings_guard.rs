@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(SECRET_PLACEHOLDER, "\u{2022}".repeat(6));
     }
 
-    /// 宿主 `overlay_setting_key_writable` 与悬浮层 `overlay_setting_allowed` 两份的用例并集。
+    /// 宿主入口（只放行悬浮层可写键）与悬浮层落盘前过滤共用这一份判定；用例取原先两边各自那份判定的用例并集。
     #[test]
     fn overlay_role_writes_geometry_and_inpanel_keys_only() {
         for key in [
@@ -194,7 +194,7 @@ mod tests {
         }
     }
 
-    /// 宿主 `settings_rules::hs_path_shape_valid` 与设置页 `actions::hs_path_shape_valid` 两份的用例并集。
+    /// 宿主设置净化与设置页即时校验共用这一份判定；用例取原先两边各自那份判定的用例并集。
     #[test]
     fn hs_path_accepts_local_drive_paths_only() {
         for good in [
