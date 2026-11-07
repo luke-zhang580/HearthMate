@@ -436,9 +436,14 @@ fn check_value(raw: &Value, fallback: &SkinJson) -> Result<Checked, SkinIssue> {
 }
 
 /// 出厂皮肤的 JSON 树（未知键计数的参照；键集与 TS `DEFAULT_SKIN` 相同）。
+///
+/// 给 `null` 会让任何皮肤都数不出未知键，所以失败要响亮。
 fn default_skin_tree() -> &'static Value {
     static TREE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    TREE.get_or_init(|| serde_json::to_value(def()).unwrap_or(Value::Null))
+    TREE.get_or_init(|| {
+        serde_json::to_value(def())
+            .expect("出厂皮肤只由具名字段、字符串与有限数组成，序列化不会失败")
+    })
 }
 
 /// 文本入口的前两道闸：体积（UTF-8 字节）→ JSON 解析（首尾空白剥掉，空串当 `{}`）。
