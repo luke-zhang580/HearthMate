@@ -688,16 +688,16 @@ pub fn DeckLibPage() -> impl IntoView {
             <div class="seg col-12" id="decklib-nav" role="tablist">
                 {nav_view(tr, current)}
             </div>
-            // 外层 display:contents（走 CSSOM，CSP 不许内联 style 属性）：区块仍是页面网格的直接格子；
-            // 切走的那组由 .hidden 收起
-            <div style:display="contents" class:hidden=move || !shown(LibView::Mine)>
+            // 外层 .lib-view 是 display:contents：区块照样排进页面网格，切走的那组由 .hidden 收起。
+            // 区块因此不是 .tab 的直接子节点：main.css 里按 `.tab > …` 写的窄宽 / 矮窗规则都得另列 `.tab > .lib-view > …`
+            <div class="lib-view" class:hidden=move || !shown(LibView::Mine)>
                 {list_block(env)}
                 {form_card(env)}
             </div>
-            <div style:display="contents" class:hidden=move || !shown(LibView::Builder)>
+            <div class="lib-view" class:hidden=move || !shown(LibView::Builder)>
                 <BuilderSection/>
             </div>
-            <div style:display="contents" class:hidden=move || !shown(LibView::Meta)>
+            <div class="lib-view" class:hidden=move || !shown(LibView::Meta)>
                 {meta::meta_section(env)}
             </div>
         </section>

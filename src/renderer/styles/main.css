@@ -127,16 +127,20 @@ nav {
 
 /* 两列 7/5、8/4 只在 ≥1100 成立；更窄一律单列并取消右列 sticky（§5.3–§5.7）。
    首页 / 卡组 / 竞技场 / 设置四页断点已降到 780（单列折叠在下一块，阈值 779），
-   这里排除它们，避免两条规则在 780–1099 区间打架。 */
+   这里排除它们，避免两条规则在 780–1099 区间打架。
+   卡组库的两栏包在 display:contents 的 .lib-view 里、不是 .tab 的直接子节点，另列一行。 */
 @container (max-width: 1099px) {
   .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-7,
   .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-5,
   .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-8,
-  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-4 {
+  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-4,
+  .tab > .lib-view > .col-8,
+  .tab > .lib-view > .col-4 {
     grid-column: 1 / -1;
   }
 
-  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .is-sticky {
+  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .is-sticky,
+  .tab > .lib-view > .is-sticky {
     position: static;
   }
 }
@@ -1456,6 +1460,10 @@ tr.match-detail-row td {
 }
 
 /* ---------- 卡组库（§5.4） ---------- */
+/* 三个分页签的外层不占盒子：区块仍排进页面网格；切走的那组由 .hidden 收起 */
+.lib-view {
+  display: contents;
+}
 .decklib-form input,
 .decklib-form textarea {
   width: 100%;
@@ -3134,7 +3142,8 @@ tr.match-detail-row td {
   }
 
   /* 右栏 / 设置导航比可视区还高时粘顶会把下半截压住，矮窗一律随页滚动 */
-  .tab > .is-sticky {
+  .tab > .is-sticky,
+  .tab > .lib-view > .is-sticky {
     position: static;
   }
 
