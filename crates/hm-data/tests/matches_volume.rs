@@ -170,7 +170,17 @@ fn current_process_reports_nonzero_resident_memory() {
         sample.resident_bytes > 0,
         "当前测试进程的驻留内存不能静默变成 0"
     );
+    // Linux 的 VmHWM 随 VmRSS 每次增长同步抬高，峰值不会低于当前值。
+    #[cfg(target_os = "linux")]
     assert!(sample.peak_resident_bytes >= sample.resident_bytes);
+    // Windows 的 `PeakWorkingSetSize` 由内存管理器惰性更新：同一二进制里并行用例猛分配、全机内存
+    // 吃紧时，它会短暂落后于同一次读数里的 `WorkingSetSize`（H-154 在 V47 全工作区跑里实测过一次），
+    // 所以这里只钉「峰值可读且非零」，不比两者大小。
+    #[cfg(windows)]
+    assert!(
+        sample.peak_resident_bytes > 0,
+        "当前测试进程的峰值驻留内存不能静默变成 0"
+    );
     #[cfg(windows)]
     assert!(sample.private_commit_bytes.is_some_and(|bytes| bytes > 0));
 }
