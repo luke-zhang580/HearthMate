@@ -9,7 +9,7 @@
 //! | --- | --- | --- |
 //! | `obs.ts:obsAuthString` | `obws` 内部的 Identify 鉴权 | 本端不再自算 |
 //! | `obs.ts:obsCloseIsFatalAuth` / `OBS_CLOSE_*` | [`obs::obs_close_is_fatal_auth`] | 4007 / 4008 / 4009 熔断 |
-//! | `obs.ts:applyReconnectJitter` | [`obs::apply_reconnect_jitter`] | ±15% |
+//! | `obs.ts:applyReconnectJitter` | [`hm_data::backoff::jitter_ms`] | ±15% |
 //! | `obs.ts:isLoopbackObsUrl` | [`obs::is_loopback_obs_url`] | ws/wss + 127.0.0.0/8 / localhost / ::1 |
 //! | `obs.ts:obsClientConfigFromSettings` | [`obs::ObsConfig::from_settings`] | |
 //! | `obs.ts:obsEffectiveInGame` / `obsShouldClearAwaitingFresh` | [`obs::obs_effective_in_game`] / [`obs::obs_should_clear_awaiting_fresh`] | |
@@ -20,7 +20,7 @@
 //! | `twitchBot.ts:normalizeIrcName` / `normalizeOauthToken` | [`twitch::normalize_irc_name`] / [`twitch::normalize_oauth_token`] | 入站白名单 `^[a-z0-9_]{1,25}$` |
 //! | `twitchBot.ts:sanitizeOutboundMessage` | [`twitch::sanitize_outbound_message`] | 出站剥 CR/LF，截断 400 |
 //! | `twitchBot.ts:twitchReplyFormat` | [`twitch::twitch_reply_format`] | `{w}` / `{l}` 占位 |
-//! | `twitchBot.ts:twitchNextReconnectDelay` | [`twitch::twitch_next_reconnect_delay`] | 10 s → 5 min + 抖动 |
+//! | `twitchBot.ts:twitchNextReconnectDelay` | [`twitch::TwitchBackoff`] | 10 s → 5 min + 抖动 |
 //! | `twitchBot.ts:twitchDeckShare` | [`twitch::twitch_deck_share`] | 只透出卡组名 + 卡组码 |
 //! | `twitchBot.ts:TwitchBot` | [`twitch::TwitchIntegration`] | 手写最小 IRC，见 §3 |
 //! | `httpOverlay.ts:isAllowedHostHeader` | [`http_overlay::is_allowed_host_header`] | 防 DNS rebinding |

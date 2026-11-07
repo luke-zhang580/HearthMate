@@ -2558,12 +2558,13 @@ struct FlushBackoff {
 }
 
 /// 写盘退避的基准间隔（TS `quality.ts` 的 250 ms）。
-const FLUSH_RETRY_BASE_MS: i64 = 250;
+const FLUSH_RETRY_BASE_MS: u64 = 250;
 
-/// 第 `failures` 次连败之后等多久（250 ms × 2^(n-1)，封顶 `max`）。
-fn flush_retry_delay_ms(failures: u32, max: i64) -> i64 {
-    let shift = failures.saturating_sub(1).min(20);
-    (FLUSH_RETRY_BASE_MS << shift).min(max)
+/// 品质第 `failures` 次连败之后等多久（[`FLUSH_RETRY_BASE_MS`] × 2^(n-1)）。连败
+/// [`hm_data::quality::QUALITY_PERSIST_MAX_RETRIES`] 次就停止自动重试，所以不另设上限。
+fn flush_retry_delay_ms(failures: u32) -> i64 {
+    let delay = hm_data::backoff::doubling_ms(FLUSH_RETRY_BASE_MS, failures, u64::MAX);
+    i64::try_from(delay).unwrap_or(i64::MAX)
 }
 
 impl FlushBackoff {
@@ -2571,7 +2572,7 @@ impl FlushBackoff {
         let next = if ok {
             0
         } else {
-            now + flush_retry_delay_ms(retries.max(1), i64::MAX)
+            now.saturating_add(flush_retry_delay_ms(retries))
         };
         self.quality_next_at.store(next, Ordering::Relaxed);
     }
@@ -4844,7 +4845,7 @@ exports.RELATED_CARDS_DATA = {
         use std::sync::atomic::Ordering;
         /// 探针让失败的写至少慢这么久：须明显大于首档退避，按写前时刻起算的旧实现才分得出来。
         const SLOW_WRITE_MS: i64 = 300;
-        let base = super::FLUSH_RETRY_BASE_MS;
+        let base = super::flush_retry_delay_ms(1);
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         assert!(s.with_quality(|q| q.set(1, 2)));
@@ -4965,12 +4966,16 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(held.load(Ordering::SeqCst), 0, "写盘时不得持 arena 锁");
     }
 
+    /// 品质连败到放弃之前的三档退避；没有失败记账（拒写）时按第一档等。
     #[test]
-    fn flush_retry_delay_doubles_and_caps() {
-        assert_eq!(super::flush_retry_delay_ms(1, 60_000), 250);
-        assert_eq!(super::flush_retry_delay_ms(2, 60_000), 500);
-        assert_eq!(super::flush_retry_delay_ms(3, 60_000), 1_000);
-        assert_eq!(super::flush_retry_delay_ms(40, 60_000), 60_000);
+    fn flush_retry_delay_doubles() {
+        assert_eq!(super::flush_retry_delay_ms(0), 250);
+        assert_eq!(super::flush_retry_delay_ms(1), 250);
+        assert_eq!(super::flush_retry_delay_ms(2), 500);
+        assert_eq!(
+            super::flush_retry_delay_ms(hm_data::quality::QUALITY_PERSIST_MAX_RETRIES),
+            1_000
+        );
     }
 
     /// 落库抬战绩版本号；只有竞技场局才抬 `arenaRevision`（IR2-H-01：旧实现任何模式都抬，

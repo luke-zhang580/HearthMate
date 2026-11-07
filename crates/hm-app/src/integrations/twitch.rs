@@ -363,58 +363,34 @@ pub fn twitch_reply_format(text: &str, vars: &[(&str, String)]) -> String {
     out
 }
 
-/// 指数退避下一档（含 ±15% 抖动）（`twitchBot.ts:154 twitchNextReconnectDelay`）。
-///
-/// 返回 `(本次等待, 下一档基数)`。`random` 取 `[0, 1)`。
-#[must_use]
-pub fn twitch_next_reconnect_delay(
-    current_ms: u64,
-    random: f64,
-    min_ms: u64,
-    max_ms: u64,
-) -> (u64, u64) {
-    let base = current_ms.clamp(min_ms, max_ms);
-    // base 上限 300_000，f64 可精确表示
-    let delay_ms = (base as f64 * (0.85 + random * 0.3)).round() as u64;
-    (delay_ms, (base * 2).min(max_ms))
-}
-
-/// 重连退避的状态（IR-D-10）：从未入房的连续失败按 [`twitch_next_reconnect_delay`] 翻倍、
-/// 封顶 [`TWITCH_RECONNECT_MAX_MS`]；**某次 session 曾入房成功，下一次重连就回到下限**。
+/// 重连退避的状态（IR-D-10，`twitchBot.ts:154 twitchNextReconnectDelay`）：从未入房的连续失败从
+/// [`TWITCH_RECONNECT_MIN_MS`] 起翻倍、封顶 [`TWITCH_RECONNECT_MAX_MS`]，每次等待另加 ±15% 抖动；
+/// **某次 session 曾入房成功，下一次重连就回到下限**。
 ///
 /// TS 在 `setConnected(true)` 里把 `reconnectDelayMs` 复位成 `RECONNECT_MIN_MS`；OBS 在
 /// `obs_task` 连上时同样复位。移植时 Rust 只在任务开头设了一次初值、入房后从不复位——
 /// 常驻数日、经历几次睡眠唤醒后，之后每次断线都要等 4–5 min 才重连。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TwitchBackoff {
-    /// 下一次等待的基数（抖动前）
-    base_ms: u64,
-}
-
-impl Default for TwitchBackoff {
-    fn default() -> Self {
-        Self {
-            base_ms: TWITCH_RECONNECT_MIN_MS,
-        }
-    }
+    /// 自上次入房以来连续结束的 session 数
+    failures: u32,
 }
 
 impl TwitchBackoff {
-    /// 一次 session 结束后该等多久（含 ±15% 抖动），并推进下一档基数。
+    /// 一次 session 结束后该等多久（含 ±15% 抖动）。
     ///
     /// `joined`：这次 session 曾入房（001 + 目标频道 JOIN 都到齐）。`random` 取 `[0, 1)`。
     pub fn after_session(&mut self, joined: bool, random: f64) -> u64 {
         if joined {
-            self.base_ms = TWITCH_RECONNECT_MIN_MS;
+            self.failures = 0;
         }
-        let (delay, next) = twitch_next_reconnect_delay(
-            self.base_ms,
-            random,
+        self.failures = self.failures.saturating_add(1);
+        let wait = hm_data::backoff::doubling_ms(
             TWITCH_RECONNECT_MIN_MS,
+            self.failures,
             TWITCH_RECONNECT_MAX_MS,
         );
-        self.base_ms = next;
-        delay
+        hm_data::backoff::jitter_ms(wait, random)
     }
 }
 
@@ -985,10 +961,10 @@ mod tests {
     use super::{
         cooldown_allows, deck_reply, handle_line, irc_name_is_valid, normalize_config,
         normalize_irc_name, normalize_oauth_token, parse_irc_line, sanitize_outbound_message,
-        strip_control_and_space, take_irc_lines, twitch_deck_share, twitch_next_reconnect_delay,
-        twitch_reply_format, BotCommand, IrcLine, IrcWriter, NormalizedConfig, SessionExit,
-        TwitchBackoff, TwitchConfig, TwitchDeckShare, TwitchIntegration, TwitchStatus, MAX_IRC_BUF,
-        MAX_PRIVMSG_LEN, TWITCH_COOLDOWN_MS, TWITCH_IDLE_TIMEOUT_MS, TWITCH_LOGIN_TIMEOUT_MS,
+        strip_control_and_space, take_irc_lines, twitch_deck_share, twitch_reply_format,
+        BotCommand, IrcLine, IrcWriter, NormalizedConfig, SessionExit, TwitchBackoff, TwitchConfig,
+        TwitchDeckShare, TwitchIntegration, TwitchStatus, MAX_IRC_BUF, MAX_PRIVMSG_LEN,
+        TWITCH_COOLDOWN_MS, TWITCH_IDLE_TIMEOUT_MS, TWITCH_LOGIN_TIMEOUT_MS,
         TWITCH_PING_INTERVAL_MS, TWITCH_RECONNECT_MAX_MS, TWITCH_RECONNECT_MIN_MS,
         TWITCH_TLS_TIMEOUT_MS,
     };
@@ -1281,38 +1257,22 @@ mod tests {
         assert_eq!(twitch_reply_format("{unclosed", &[]), "{unclosed");
     }
 
-    /// `twitchBot.test.ts:156` —— 重连退避 10 s → 5 min。
+    /// `twitchBot.test.ts:156` —— 重连退避 10 s → 5 min，每次等待另加 ±15% 抖动（封顶之后照加）。
     #[test]
     fn reconnect_backoff() {
         assert_eq!(TWITCH_RECONNECT_MIN_MS, 10_000);
         assert_eq!(TWITCH_RECONNECT_MAX_MS, 5 * 60_000);
+        let mut backoff = TwitchBackoff::default();
+        assert_eq!(backoff.after_session(false, 0.5), 10_000);
         assert_eq!(
-            twitch_next_reconnect_delay(
-                10_000,
-                0.5,
-                TWITCH_RECONNECT_MIN_MS,
-                TWITCH_RECONNECT_MAX_MS
-            ),
-            (10_000, 20_000)
+            backoff.after_session(false, 0.0),
+            17_000,
+            "第二次的基数是 20 s"
         );
-        assert_eq!(
-            twitch_next_reconnect_delay(
-                20_000,
-                0.0,
-                TWITCH_RECONNECT_MIN_MS,
-                TWITCH_RECONNECT_MAX_MS
-            ),
-            (17_000, 40_000)
-        );
-        assert_eq!(
-            twitch_next_reconnect_delay(
-                1_000_000,
-                1.0,
-                TWITCH_RECONNECT_MIN_MS,
-                TWITCH_RECONNECT_MAX_MS
-            ),
-            (345_000, 300_000)
-        );
+        for _ in 0..10 {
+            backoff.after_session(false, 0.5);
+        }
+        assert_eq!(backoff.after_session(false, 1.0), 345_000);
     }
 
     /// IR-D-10：入房成功后的下一次重连回到最小退避（TS `setConnected(true)` 复位）；从未入房的

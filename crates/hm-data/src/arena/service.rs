@@ -25,6 +25,10 @@ pub use views::{ArenaRunsRequest, ArenaRunsView};
 
 pub const ARENA_DRAFT_FLUSH_COALESCE_MS: i64 = 60_000;
 
+/// 写盘失败后的退避起点：每连败一次翻倍，封顶 [`FLUSH_RETRY_MAX_MS`]，不放弃。
+const FLUSH_RETRY_BASE_MS: u64 = 250;
+const FLUSH_RETRY_MAX_MS: u64 = 60_000;
+
 #[derive(Debug)]
 struct State {
     store: ArenaStore,
@@ -531,9 +535,12 @@ impl ArenaService {
             self.next_flush_at.store(0, Ordering::Relaxed);
         } else {
             let failures = self.flush_failures.fetch_add(1, Ordering::Relaxed) + 1;
-            let delay = (250_i64 << failures.saturating_sub(1).min(20)).min(60_000);
-            self.next_flush_at
-                .store(done_at() + delay, Ordering::Relaxed);
+            let delay =
+                crate::backoff::doubling_ms(FLUSH_RETRY_BASE_MS, failures, FLUSH_RETRY_MAX_MS);
+            self.next_flush_at.store(
+                done_at().saturating_add(i64::try_from(delay).unwrap_or(i64::MAX)),
+                Ordering::Relaxed,
+            );
         }
     }
 

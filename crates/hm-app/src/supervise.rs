@@ -173,13 +173,11 @@ pub const RESTART_BACKOFF_MAX_MS: u64 = 30_000;
 /// 按 5 s 取整后「循环是否还活着」仍然看得出来，而指纹最多每 5 s 变一次。
 pub const LAST_TICK_BUCKET_MS: i64 = 5_000;
 
-/// 第 `consecutive` 次连续 panic 之后的退避时长。
+/// 第 `consecutive` 次连续 panic 之后的退避时长（[`RESTART_BACKOFF_BASE_MS`] 起翻倍，封顶
+/// [`RESTART_BACKOFF_MAX_MS`]）。
 #[must_use]
 pub fn restart_backoff_ms(consecutive: u32) -> u64 {
-    let shift = consecutive.saturating_sub(1).min(16);
-    RESTART_BACKOFF_BASE_MS
-        .saturating_mul(1_u64 << shift)
-        .min(RESTART_BACKOFF_MAX_MS)
+    hm_data::backoff::doubling_ms(RESTART_BACKOFF_BASE_MS, consecutive, RESTART_BACKOFF_MAX_MS)
 }
 
 #[derive(Debug, Default)]

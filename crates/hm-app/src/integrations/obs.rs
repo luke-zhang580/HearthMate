@@ -125,16 +125,6 @@ pub fn obs_close_is_fatal_auth(code: Option<u16>) -> bool {
     )
 }
 
-/// 给重连延迟加 ±15% 抖动，避免多客户端同时打满（`obs.ts:57 applyReconnectJitter`）。
-///
-/// `rand` 取 `[0, 1)`。TS 是 `Math.round(delayMs * (0.85 + rand * 0.3))`，下限 1。
-#[must_use]
-pub fn apply_reconnect_jitter(delay_ms: u64, rand: f64) -> u64 {
-    // delay_ms 上限 60_000，f64 可精确表示；round 后恒为正且远小于 u64::MAX
-    let jittered = (delay_ms as f64 * (0.85 + rand * 0.3)).round() as u64;
-    jittered.max(1)
-}
-
 /// 是否为本机 obs-websocket 地址：仅 ws/wss + 127.0.0.0/8、localhost、::1
 /// （`obs.ts:66 isLoopbackObsUrl`）。
 ///
@@ -843,7 +833,8 @@ async fn obs_task(
         obws_close_code_matches_ts(),
         "obws 的关闭码与 TS 口径不一致"
     );
-    let mut backoff = timings.reconnect_min_ms;
+    // 连续重连失败的次数：连上或换目标时清零，每次退避前加一
+    let mut failures: u32 = 0;
     // IR-D-08 / IR2-J-04：所有权与上下沿基准提到任务作用域，跨重连存活——`run_session` 每次断线
     // 都会退出，局部变量会把「我们自己开的录像」与「断线前正在对局中」一起忘掉（旧实现重连后
     // `last_in_game` 从 false 起算，断线期间的终局下沿永远补不上，录像一直录下去）。换端点时由
@@ -852,7 +843,7 @@ async fn obs_task(
     loop {
         if let Some(next) = state.pending_target.take() {
             apply_retarget(&mut target, &mut state, next, &status);
-            backoff = timings.reconnect_min_ms;
+            failures = 0;
         }
         let connecting = connect_obs(&target.endpoint, &target.password, timings.handshake);
         let reconnect_now = match connect_or_shutdown(connecting, timings.handshake, &mut cmd).await
@@ -868,7 +859,7 @@ async fn obs_task(
                 false
             }
             ConnectOutcome::Connected(client) => {
-                backoff = timings.reconnect_min_ms;
+                failures = 0;
                 match serve_connection(&client, &host, &status, &mut cmd, &mut state, timings).await
                 {
                     SessionExit::Shutdown => return,
@@ -900,7 +891,11 @@ async fn obs_task(
         if reconnect_now {
             continue;
         }
-        let delay = apply_reconnect_jitter(backoff, rand::random::<f64>());
+        failures = failures.saturating_add(1);
+        // 指数退避，上限 60 s（抖动只作用于本次等待，不抬高上限）
+        let wait =
+            hm_data::backoff::doubling_ms(timings.reconnect_min_ms, failures, OBS_RECONNECT_MAX_MS);
+        let delay = hm_data::backoff::jitter_ms(wait, rand::random::<f64>());
         tokio::select! {
             () = tokio::time::sleep(Duration::from_millis(delay)) => {}
             msg = cmd.recv() => match retarget_of(msg) {
@@ -912,8 +907,6 @@ async fn obs_task(
                 None => return,
             },
         }
-        // 指数退避，上限 60 s（抖动只作用于本次等待，不抬高上限）
-        backoff = (backoff * 2).min(OBS_RECONNECT_MAX_MS);
     }
 }
 
@@ -1163,17 +1156,16 @@ mod tests {
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
-        apply_reconnect_jitter, classify_auth_error, connect_obs, connect_or_shutdown, error_chain,
-        is_loopback_obs_url, obs_awaiting_fresh_after_probe, obs_close_is_fatal_auth,
-        obs_connect_config, obs_effective_in_game, obs_escalate_on_latch,
-        obs_process_allows_recording, obs_record_transition, obs_should_clear_awaiting_fresh,
-        obs_task, obs_tick_action, obws_close_code_matches_ts, parse_obs_endpoint,
-        reconcile_after_reconnect, settle_awaiting_fresh, tls_failure, ConnectOutcome, ObsCmd,
-        ObsConfig, ObsEndpoint, ObsIntegration, ObsRecordAction, ObsStatus, ObsTarget,
-        ObsTaskState, ObsTimings, OBS_AUTH_FAILED_I18N, OBS_CLOSE_ALREADY_IDENTIFIED,
-        OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT, OBS_EVENT_SUBSCRIPTIONS,
-        OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS, OBS_RECONNECT_MIN_MS,
-        OBS_REQUEST_TIMEOUT_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
+        classify_auth_error, connect_obs, connect_or_shutdown, error_chain, is_loopback_obs_url,
+        obs_awaiting_fresh_after_probe, obs_close_is_fatal_auth, obs_connect_config,
+        obs_effective_in_game, obs_escalate_on_latch, obs_process_allows_recording,
+        obs_record_transition, obs_should_clear_awaiting_fresh, obs_task, obs_tick_action,
+        obws_close_code_matches_ts, parse_obs_endpoint, reconcile_after_reconnect,
+        settle_awaiting_fresh, tls_failure, ConnectOutcome, ObsCmd, ObsConfig, ObsEndpoint,
+        ObsIntegration, ObsRecordAction, ObsStatus, ObsTarget, ObsTaskState, ObsTimings,
+        OBS_AUTH_FAILED_I18N, OBS_CLOSE_ALREADY_IDENTIFIED, OBS_CLOSE_AUTHENTICATION_FAILED,
+        OBS_DEFAULT_PORT, OBS_EVENT_SUBSCRIPTIONS, OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS,
+        OBS_RECONNECT_MIN_MS, OBS_REQUEST_TIMEOUT_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
     };
 
     /// 假 OBS 只做一件事：发带 `salt` / `challenge` 的 Hello，收下客户端的第一帧（Identify）后断开，
@@ -1270,16 +1262,6 @@ mod tests {
         })
         .await;
         assert_eq!(unset, serde_json::Value::Null, "没配密码不带鉴权串");
-    }
-
-    /// `obsAuth.test.ts:68` —— 抖动在 ±15% 范围内。
-    #[test]
-    fn jitter_stays_within_15_percent() {
-        assert_eq!(apply_reconnect_jitter(10_000, 0.0), 8_500);
-        assert_eq!(apply_reconnect_jitter(10_000, 1.0), 11_500);
-        assert_eq!(apply_reconnect_jitter(10_000, 0.5), 10_000);
-        // 下限 1：再小的输入也不能退化成 0 导致忙等
-        assert_eq!(apply_reconnect_jitter(0, 0.5), 1);
     }
 
     #[test]

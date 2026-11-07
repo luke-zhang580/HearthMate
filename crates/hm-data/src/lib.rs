@@ -89,6 +89,7 @@ pub mod archetypes;
 pub mod arena;
 pub mod arena_pick_score;
 pub mod art;
+pub mod backoff;
 pub mod cards;
 pub mod clock;
 pub mod cloud;
