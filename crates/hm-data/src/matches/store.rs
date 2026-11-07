@@ -157,6 +157,9 @@ pub enum MatchStoreError {
     /// WAL 里有认不出的检查点行，提交边界无从判断；须从核验后的备份恢复。可重试，后续对局进入待写队列。
     #[error("wal-recovery required: unrecognized checkpoint cannot prove snapshot identity")]
     AmbiguousWal,
+    /// 本次启动没能完整读入活动集：整份改写会用残缺内存覆盖磁盘历史，下次启动读全了再做。
+    #[error("snapshot-incomplete: active set was not fully loaded this session")]
+    SnapshotIncomplete,
 }
 
 /// 导出用的活动集快照 + 归档读取范围（IR2-H-11，[`MatchStore::export_snapshot`]）。
@@ -2767,20 +2770,19 @@ impl MatchStore {
     ///   逐字节保留；之后作废归档缓存与索引；
     /// - 先写归档、再原子压缩快照。中途失败或退出时重跑一遍即可：同一份原型库，判定结果不变。
     ///
-    /// 快照没能完整读入（`snapshot_load_failed`）时返回空计数：不在残缺的内存上落盘。
+    /// 拒写时 `dry_run` 同样报错：调用方按试算结果先写备份包，拒写时备份了也改不成。
     ///
     /// # Errors
-    /// 清空还原未完成（拒写）、读归档失败或落盘失败。
+    /// 存储拒写（清空还原未完成 / WAL 认不出）、本次没能完整读入活动集
+    /// （[`MatchStoreError::SnapshotIncomplete`]）、读归档失败或落盘失败。
     pub fn rejudge_opp_archetypes(
         &mut self,
         mut rejudge: impl FnMut(&MatchRecord) -> Option<Option<MatchOppArchetype>>,
         dry_run: bool,
     ) -> Result<ArchetypeRejudge, MatchStoreError> {
+        self.ensure_writable()?;
         if self.snapshot_load_failed {
-            return Ok(ArchetypeRejudge::default());
-        }
-        if !dry_run {
-            self.ensure_writable()?;
+            return Err(MatchStoreError::SnapshotIncomplete);
         }
         let mut counts = ArchetypeRejudge::default();
         let mut apply = |rec: &mut MatchRecord, counts: &mut ArchetypeRejudge| -> bool {

@@ -63,7 +63,7 @@ use super::atomic::{write_json_atomic, AtomicWriteOptions, STALE_TEMP_MAX_AGE_MS
 use super::backup::{
     backup_copy_user_data_files, backup_copy_user_data_tree, backup_join, backups_dir,
     publish_backup, remove_dir_via_tomb, sweep_backup_leftovers, sweep_tombs,
-    BACKUP_USER_DATA_FILES, BACKUP_USER_DATA_TREES,
+    BACKUP_USER_DATA_FILES, BACKUP_USER_DATA_TREES, MATCH_STORE_FILES,
 };
 use super::backup_verify::{verify_staged_backup, BodyCheckers};
 use super::FsError;
@@ -91,6 +91,9 @@ pub const PRE_RESTORE_BACKUP_SUFFIX: &str = "-pre-restore";
 pub(crate) const RESTORE_PREVIOUS_BACKUP_SUFFIX: &str = "-restore-previous";
 /// 启动时发现的换入残留 `.restore-rollback/` 被清掉前落成的备份包后缀（IR-C-02）。
 pub(crate) const RESTORE_ROLLBACK_BACKUP_SUFFIX: &str = "-restore-rollback";
+/// 旧战绩对手原型重判的完成记录（相对 userData，不进备份）：有它就不再重判。
+/// 换入了战绩文件就删掉它，换回来的记录下次启动按现行口径重判。
+pub const ARCHETYPE_REJUDGE_MARKER_FILE: &str = "archetype-rejudge.json";
 
 /// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档 / 待重投队列）。
 ///
@@ -895,6 +898,8 @@ fn sweep_stale_restore_dirs(user_data: &Path, now_ms: i64) {
 /// 每次启动都先重试删除上次已落包、只差删除的目录（NET-08），再做启动清扫（NET-10，见模块头），
 /// 与有没有待换入的恢复无关。
 ///
+/// 换入了战绩文件时删掉 [`ARCHETYPE_REJUDGE_MARKER_FILE`]；删不掉只记日志，不影响换入结果。
+///
 /// # Errors
 /// 撤销本身也失败（错误里带换入那一步的原因），残留文件留在 `.restore-rollback/`、标记停在
 /// `swapping`，下次启动先按同一套规则撤销；或读标记 / 写标记失败。
@@ -960,6 +965,16 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
     remove_dir_logged(&staging_dir(user_data, false));
     remove_dir_logged(&staging_dir(user_data, true));
     let previous_dir = keep_pre_restore_files(user_data, &rollback, now_ms);
+    if marker
+        .files
+        .iter()
+        .any(|f| MATCH_STORE_FILES.contains(&f.as_str()))
+    {
+        let rejudge = user_data.join(ARCHETYPE_REJUDGE_MARKER_FILE);
+        if let Err(e) = remove_file_if_present(&rejudge) {
+            tracing::warn!("[restore] 删除重判记录失败（换回的战绩不会自动重判）：{e}");
+        }
+    }
     Ok(RestoreOutcome::Applied {
         files: marker.files.into_iter().chain(marker.trees).collect(),
         displaced,
@@ -1037,6 +1052,40 @@ mod tests {
         write(&bk, "decks.json", r#"["new-decks"]"#);
         seal(&bk);
         (root, ud, bk)
+    }
+
+    /// 换入了战绩就删重判记录（换回来的记录下次启动按现行口径重判）；没动战绩的恢复留着它。
+    #[test]
+    fn applying_restored_matches_clears_the_rejudge_marker() {
+        let (root, ud, bk) = fixture();
+        write(&ud, ARCHETYPE_REJUDGE_MARKER_FILE, "{}");
+        let only_settings = root.path().join("settings-only");
+        write(&only_settings, "settings.json", "{}");
+        seal(&only_settings);
+        stage_restore(&NAMES, &only_settings, &ud, &checkers()).expect("暂存");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert!(
+            ud.join(ARCHETYPE_REJUDGE_MARKER_FILE).is_file(),
+            "没换战绩：不重判"
+        );
+
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
+        assert!(
+            ud.join(ARCHETYPE_REJUDGE_MARKER_FILE).is_file(),
+            "暂存不动它"
+        );
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert!(!ud.join(ARCHETYPE_REJUDGE_MARKER_FILE).exists());
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
     }
 
     /// 暂存阶段一个字节都不动 userData（CR-44：运行中的 store 回写不会盖掉恢复结果）。

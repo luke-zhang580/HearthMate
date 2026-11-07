@@ -645,6 +645,9 @@ pub fn backup_manifest_json(
 /// 恢复它只撤销清除，不动设置 / 卡组库。
 pub const PRE_CLEAR_BACKUP_SUFFIX: &str = "-pre-clear";
 
+/// 重判旧战绩的对手原型前自动写的标准备份包，目录名后缀：`hearthmate-backup-<stamp>-pre-archetype-rejudge`。
+pub const PRE_REJUDGE_BACKUP_SUFFIX: &str = "-pre-archetype-rejudge";
+
 /// 清除前备份里的文件（[`USER_DATA_FILES`] 里标了 `pre_clear` 的：战绩快照 + WAL + 归档 + 待重投队列 +
 /// 竞技场轮次档）。
 ///

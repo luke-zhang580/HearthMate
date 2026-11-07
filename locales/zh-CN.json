@@ -1651,6 +1651,7 @@
   "backups.kind.preClear": "撤销清除",
   "backups.kind.preRestore": "撤销恢复",
   "backups.kind.leftover": "恢复残留",
+  "backups.kind.preRejudge": "重判前",
   "backups.selected": "已选 {n} 个，释放约 {size}",
   "backups.deleteSelected": "删除所选",
   "backups.later": "稍后处理",

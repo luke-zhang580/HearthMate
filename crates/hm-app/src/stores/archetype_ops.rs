@@ -33,6 +33,7 @@ use hm_data::archetypes::draft::{
 };
 use hm_data::archetypes::matrix::{ArchetypeLibraryInfo, ArchetypeMatrix};
 use hm_data::archetypes::refresh::{core_card_candidates, CoreCardCandidate};
+use hm_data::fs::restore::ARCHETYPE_REJUDGE_MARKER_FILE;
 use hm_data::fs::{write_json_atomic, AtomicWriteOptions};
 use hm_data::matches::filter::MatchFilter;
 use hm_data::matches::ArchetypeRejudge;
@@ -41,8 +42,6 @@ use super::{read_json_flagged, read_text_lossy, StorePaths, Stores};
 
 /// 刷新草稿里每个云端原型最多取几张核心卡候选（与旧 `npm run refresh-archetypes` 相同）。
 const DRAFT_CORE_LIMIT: usize = 8;
-/// 旧战绩重判的记录文件（用户目录）：有它说明已经重判过。
-const REJUDGE_MARKER_FILE: &str = "archetype-rejudge.json";
 /// 核心卡候选的最低平均每局携带份数（同上）。
 const DRAFT_CORE_MIN_PER_GAME: f64 = 0.5;
 
@@ -128,10 +127,11 @@ impl Stores {
 
     /// 旧战绩按现行口径一次性重判对手原型（活动集 + 归档，见 `MatchStore::rejudge_opp_archetypes`）。
     ///
-    /// 跑完在用户目录写 [`REJUDGE_MARKER_FILE`]（重判局数、改为未识别的局数、备份包），有它就不再跑；
-    /// 用户从重判前的备份恢复，等于撤销重判，也不会再自动重判。失败只记日志，下次启动再试。
+    /// 全部记录都判过才在用户目录写 [`ARCHETYPE_REJUDGE_MARKER_FILE`]（重判局数、改为未识别的局数、
+    /// 备份包），有它就不再跑；失败、或待重投队列里还有没落库的局时不写，下次启动再判。
+    /// 从备份恢复了战绩时换入那一步删掉它，恢复回来的记录同样按现行口径重判。
     pub fn rejudge_opp_archetypes_once(&self) -> Option<ArchetypeRejudge> {
-        let marker = self.paths.user_data.join(REJUDGE_MARKER_FILE);
+        let marker = self.paths.user_data.join(ARCHETYPE_REJUDGE_MARKER_FILE);
         if marker.exists() {
             return None;
         }
@@ -141,17 +141,17 @@ impl Stores {
         }
         let now = crate::logging::now_ms();
         let iso = crate::logging::iso_ms(now);
-        let (counts, backup) =
-            match self
-                .matches()
-                .rejudge_archetypes(&db, env!("CARGO_PKG_VERSION"), &iso, now)
-            {
-                Ok(done) => done,
-                Err(e) => {
-                    tracing::warn!("[archetypes] 旧战绩重判失败（下次启动再试）：{e}");
-                    return None;
-                }
-            };
+        let run = match self
+            .matches()
+            .rejudge_archetypes(&db, env!("CARGO_PKG_VERSION"), &iso, now)
+        {
+            Ok(run) => run,
+            Err(e) => {
+                tracing::warn!("[archetypes] 旧战绩重判失败（下次启动再试）：{e}");
+                return None;
+            }
+        };
+        let counts = run.counts;
         if counts.changed > 0 {
             self.bump_arena_matches_revision();
         }
@@ -161,12 +161,19 @@ impl Stores {
             counts.changed,
             counts.unidentified
         );
+        if run.queued > 0 {
+            tracing::info!(
+                "[archetypes] 待重投队列里还有 {} 局没落库：先不记重判完成，下次启动再判",
+                run.queued
+            );
+            return Some(counts);
+        }
         let record = serde_json::json!({
             "at": iso,
             "judged": counts.judged,
             "changed": counts.changed,
             "unidentified": counts.unidentified,
-            "backup": backup.map(|p| p.to_string_lossy().into_owned()),
+            "backup": run.backup.map(|p| p.to_string_lossy().into_owned()),
         });
         if let Err(e) = write_json_atomic(&marker, &record, Some(2), AtomicWriteOptions::durable())
         {
@@ -613,7 +620,8 @@ mod tests {
             }
         });
         let marker: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.path().join(REJUDGE_MARKER_FILE)).expect("重判记录"),
+            &std::fs::read_to_string(dir.path().join(ARCHETYPE_REJUDGE_MARKER_FILE))
+                .expect("重判记录"),
         )
         .expect("JSON");
         assert_eq!(marker["judged"], json!(4));
@@ -670,6 +678,136 @@ mod tests {
             Some(DRUID_ID),
             "结算判定与实时同口径"
         );
+    }
+
+    /// 判不出的旧标签：重判会改写它。
+    fn old_label_rec(ts: i64) -> Value {
+        let mut rec = match_rec(ts, &DRUID_CORE);
+        rec["oppArchetype"] = json!({ "id": "druid-attack-2609", "confidence": 0.4 });
+        rec
+    }
+
+    fn has_marker(dir: &Path) -> bool {
+        dir.join(ARCHETYPE_REJUDGE_MARKER_FILE).exists()
+    }
+
+    #[test]
+    fn rejudge_leaves_no_marker_when_the_snapshot_was_not_read() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let snapshot = dir.path().join("matches.json");
+        std::fs::write(&snapshot, "{ 写坏了").expect("写坏快照");
+        let stores = test_stores(dir.path());
+        assert!(stores.rejudge_opp_archetypes_once().is_none());
+        assert!(!has_marker(dir.path()), "没读全：不算重判过");
+        drop(stores);
+
+        std::fs::write(
+            &snapshot,
+            serde_json::to_string(&json!([old_label_rec(1)])).expect("json"),
+        )
+        .expect("快照修好了");
+        let stores = test_stores(dir.path());
+        let counts = stores.rejudge_opp_archetypes_once().expect("下次启动重判");
+        assert_eq!(counts.changed, 1);
+        assert!(has_marker(dir.path()));
+    }
+
+    #[test]
+    fn rejudge_in_a_write_refused_store_writes_neither_backup_nor_marker() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        assert!(stores.on_match(&old_label_rec(1), true).appended);
+        stores.shutdown();
+        drop(stores);
+        let journal = dir.path().join("matches.clear-journal.json");
+        std::fs::create_dir(&journal).expect("读不出的清空事务日志");
+
+        let stores = test_stores(dir.path());
+        assert!(stores.rejudge_opp_archetypes_once().is_none());
+        assert!(!has_marker(dir.path()));
+        assert!(
+            hm_data::fs::backup::discover_backup_dirs(dir.path()).is_empty(),
+            "拒写时不写备份包"
+        );
+        stores.shutdown();
+        drop(stores);
+
+        std::fs::remove_dir(&journal).expect("解除拒写");
+        let stores = test_stores(dir.path());
+        assert_eq!(
+            stores.rejudge_opp_archetypes_once().map(|c| c.changed),
+            Some(1)
+        );
+        assert!(has_marker(dir.path()));
+    }
+
+    #[test]
+    fn rejudge_waits_for_the_redelivery_queue_before_writing_the_marker() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("pending-matches.json"),
+            serde_json::to_string(&json!({
+                "v": 1,
+                "pending": [{
+                    "record": old_label_rec(1),
+                    "context": { "catchup": false },
+                    "attempts": 1
+                }],
+                "failed": []
+            }))
+            .expect("json"),
+        )
+        .expect("上次退出时没落库的一局");
+        let stores = test_stores(dir.path());
+        assert!(stores.rejudge_opp_archetypes_once().is_some());
+        assert!(!has_marker(dir.path()), "队列里那局还没判");
+
+        assert_eq!(stores.replay_pending_matches(), 1);
+        let counts = stores.rejudge_opp_archetypes_once().expect("重投之后再判");
+        assert_eq!(counts.changed, 1);
+        assert!(has_marker(dir.path()));
+        stores.with_matches(|m| {
+            assert_eq!(
+                m.records()[0].opp_archetype.as_ref().map(|a| a.id.as_str()),
+                Some(DRUID_ID)
+            );
+        });
+    }
+
+    #[test]
+    fn restoring_matches_from_a_backup_rejudges_them_again() {
+        use hm_data::fs::restore::{apply_pending_restore, prepare_restore, stage_restore};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        assert!(stores.on_match(&old_label_rec(1), true).appended);
+        stores.rejudge_opp_archetypes_once().expect("第一次重判");
+        let marker: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join(ARCHETYPE_REJUDGE_MARKER_FILE))
+                .expect("重判记录"),
+        )
+        .expect("JSON");
+        let backup = std::path::PathBuf::from(marker["backup"].as_str().expect("重判前备份包"));
+        let prepared = prepare_restore(
+            &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
+            &backup,
+            dir.path(),
+            &hm_data::restore_checks::body_checkers(),
+        )
+        .expect("校验")
+        .expect("有内容");
+        stage_restore(prepared).expect("暂存");
+        stores.shutdown();
+        drop(stores);
+
+        assert!(matches!(
+            apply_pending_restore(dir.path()).expect("换入"),
+            hm_data::fs::restore::RestoreOutcome::Applied { .. }
+        ));
+        assert!(!has_marker(dir.path()), "换回了战绩：重判记录作废");
+        let stores = test_stores(dir.path());
+        let counts = stores.rejudge_opp_archetypes_once().expect("恢复后重判");
+        assert_eq!(counts.changed, 1, "换回来的旧标签按现行口径改写");
+        assert!(has_marker(dir.path()));
     }
 
     #[test]

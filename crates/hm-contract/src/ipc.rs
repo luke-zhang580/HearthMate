@@ -1535,7 +1535,8 @@ ipc_contract! {
     pub struct BackupPackageInfo {
         /// 包目录名（`delete-backups` 按它删；宿主只认 `backups/` 下的包名，路径穿越由 hm-data 拒绝）
         pub name: String,
-        /// `manual`（手动备份，从不自动删）/ `preClear` / `preRestore` / `restorePrevious` / `restoreRollback`
+        /// `manual`（手动备份，从不自动删）/ `preClear` / `preRestore` / `restorePrevious` / `restoreRollback` /
+        /// `preRejudge`（重判旧战绩对手原型前写的）；`manual` 以外都是自动包，超出占用上限时按配额清理（每类留最新一份）
         pub kind: String,
         /// 包占用字节（整棵目录树）
         pub bytes: u64,

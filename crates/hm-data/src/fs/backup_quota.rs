@@ -2,7 +2,7 @@
 //!
 //! 裁定原文：备份占用设上限，默认 2 GB（[`DEFAULT_BACKUP_QUOTA_BYTES`]），用户可改；手动备份从不自动删；
 //! 超出上限后弹窗让用户自己选择删除。编排细化：超限时先自动清理较旧的「自动备份」
-//! （清除前 / 恢复前 / 恢复残留两类），**每一类始终保留最新一份**（最近一次撤销清除 / 撤销恢复仍可用）；
+//! （清除前 / 恢复前 / 恢复残留两类 / 重判前），**每一类始终保留最新一份**（最近一次撤销清除 / 撤销恢复仍可用）；
 //! 清完仍超限由界面弹窗请用户选（[`QuotaReport::over_cap`] + [`delete_backup_packages`]）。
 //!
 //! 清点范围同 [`discover_backup_dirs`]：`userData/backups/` 下 `hearthmate-backup-` 前缀的目录。
@@ -21,7 +21,7 @@ use serde::Serialize;
 
 use super::backup::{
     discover_backup_dirs, is_backup_dir_name, latest_pre_clear_backup, remove_dir_via_tomb,
-    sweep_backup_leftovers, BACKUP_DIR_PREFIX, PRE_CLEAR_BACKUP_SUFFIX,
+    sweep_backup_leftovers, BACKUP_DIR_PREFIX, PRE_CLEAR_BACKUP_SUFFIX, PRE_REJUDGE_BACKUP_SUFFIX,
 };
 use super::restore::{
     PRE_RESTORE_BACKUP_SUFFIX, RESTORE_PREVIOUS_BACKUP_SUFFIX, RESTORE_ROLLBACK_BACKUP_SUFFIX,
@@ -46,6 +46,8 @@ pub enum BackupKind {
     RestorePrevious,
     /// 启动时发现的换入残留 `.restore-rollback/` 落成的备份包（`-restore-rollback`）。
     RestoreRollback,
+    /// 重判旧战绩的对手原型前自动写的备份（[`PRE_REJUDGE_BACKUP_SUFFIX`]）。
+    PreRejudge,
 }
 
 impl BackupKind {
@@ -60,6 +62,8 @@ impl BackupKind {
             Self::RestorePrevious
         } else if name.ends_with(RESTORE_ROLLBACK_BACKUP_SUFFIX) {
             Self::RestoreRollback
+        } else if name.ends_with(PRE_REJUDGE_BACKUP_SUFFIX) {
+            Self::PreRejudge
         } else {
             Self::Manual
         }
@@ -442,13 +446,17 @@ mod tests {
                 "hearthmate-backup-2026-10-01T00-00-00-000Z-restore-rollback",
                 BackupKind::RestoreRollback,
             ),
+            (
+                "hearthmate-backup-2026-10-01T00-00-00-000Z-pre-archetype-rejudge",
+                BackupKind::PreRejudge,
+            ),
             ("hearthmate-backup-my-copy", BackupKind::Manual),
         ];
         for (name, kind) in cases {
             assert_eq!(BackupKind::from_dir_name(name), kind, "{name}");
         }
         let auto: Vec<bool> = cases.iter().map(|(_, kind)| kind.is_auto()).collect();
-        assert_eq!(auto, vec![false, true, true, true, true, false]);
+        assert_eq!(auto, vec![false, true, true, true, true, true, false]);
 
         let (_tmp, user) = user_dir();
         let root = backups_dir(&user);
@@ -651,6 +659,32 @@ mod tests {
         assert!(left.contains(&pkg_name("2026-09-05T00-00-00-000Z-pre-clear")));
         // 已不超限：再跑一次什么也不删
         assert!(enforce_backup_quota(&user, 650).pruned.is_empty());
+    }
+
+    /// 重判前备份包按自动包清理：超限时删旧的，最新一份留着。
+    #[test]
+    fn enforce_prunes_older_pre_rejudge_packages() {
+        let (_tmp, user) = user_dir();
+        let root = backups_dir(&user);
+        for day in 1..=3 {
+            make_pkg(
+                &root,
+                &format!("2026-09-0{day}T00-00-00-000Z{PRE_REJUDGE_BACKUP_SUFFIX}"),
+                100,
+            );
+        }
+        let report = enforce_backup_quota(&user, 150);
+        assert_eq!(
+            report.pruned,
+            vec![
+                pkg_name("2026-09-01T00-00-00-000Z-pre-archetype-rejudge"),
+                pkg_name("2026-09-02T00-00-00-000Z-pre-archetype-rejudge"),
+            ]
+        );
+        assert_eq!(
+            names(&list_backup_packages(&user)),
+            vec![pkg_name("2026-09-03T00-00-00-000Z-pre-archetype-rejudge")]
+        );
     }
 
     /// 删到不超限即停：刚好删一个就够时只删最旧的那个自动包。

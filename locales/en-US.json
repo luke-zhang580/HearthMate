@@ -1651,6 +1651,7 @@
   "backups.kind.preClear": "Undo clear",
   "backups.kind.preRestore": "Undo restore",
   "backups.kind.leftover": "Restore leftover",
+  "backups.kind.preRejudge": "Before re-judge",
   "backups.selected": "{n} selected · frees about {size}",
   "backups.deleteSelected": "Delete selected",
   "backups.later": "Later",

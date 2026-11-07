@@ -22,8 +22,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// 重判对手原型前自动写的标准备份包，目录名后缀（「从备份恢复」认得出；按手动备份对待，不自动删）。
-const REJUDGE_BACKUP_SUFFIX: &str = "-pre-archetype-rejudge";
 /// 重判前备份的文件：战绩存储的全部文件（快照、WAL、归档、待重投队列）。
 const REJUDGE_BACKUP_FILES: &[&str] = &crate::fs::backup::MATCH_STORE_FILES;
 
@@ -49,6 +47,16 @@ pub struct MatchLanded {
 pub struct MatchRetry {
     pub appended: usize,
     pub arena_changed: bool,
+}
+
+/// [`MatchService::rejudge_archetypes`] 的结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArchetypeRejudgeRun {
+    pub counts: super::ArchetypeRejudge,
+    /// 改写前写的备份包；没有改动时 `None`。
+    pub backup: Option<PathBuf>,
+    /// 重判提交时仍在待重投队列里、之后还会落库的局数：它们没经过这次重判。
+    pub queued: usize,
 }
 
 /// 各投影与 revision 一起发布；状态变化复用已有 Arc，不复制整记录。
@@ -708,23 +716,27 @@ impl MatchService {
         })
     }
     /// 按现行口径重判全部战绩的对手原型（活动集 + 归档）。有改动时先写一份标准备份包（「从备份恢复」
-    /// 认得出），备份失败就不改；返回计数与备份包目录（没有改动时不写备份）。
+    /// 认得出，超出备份占用上限时按自动备份清理），备份失败就不改；没有改动时不写备份。
     ///
     /// # Errors
-    /// 存储不可写、读归档失败、备份或落盘失败。
+    /// 存储拒写或本次没能完整读入（此时不写备份包）、读归档失败、备份或落盘失败。
     pub fn rejudge_archetypes(
         &self,
         db: &ArchetypeDb,
         app_version: &str,
         iso: &str,
         now: i64,
-    ) -> Result<(super::ArchetypeRejudge, Option<PathBuf>), MatchStoreError> {
+    ) -> Result<ArchetypeRejudgeRun, MatchStoreError> {
         use crate::fs::backup as bk;
         let _transaction = lock(&self.transaction);
         let rejudge = |r: &MatchRecord| crate::archetypes::classify::rejudge_opp_archetype(db, r);
         let plan = self.with_store(|m| m.rejudge_opp_archetypes(&rejudge, true))?;
         if plan.changed == 0 {
-            return Ok((plan, None));
+            return Ok(ArchetypeRejudgeRun {
+                counts: plan,
+                backup: None,
+                queued: self.landable_queued(),
+            });
         }
         let (backup, _) = bk::publish_backup(
             &bk::backups_dir(&self.user_data),
@@ -732,15 +744,29 @@ impl MatchService {
             app_version,
             iso,
             now,
-            REJUDGE_BACKUP_SUFFIX,
+            bk::PRE_REJUDGE_BACKUP_SUFFIX,
             &[],
             |staging| {
                 let _store = lock(&self.store);
                 bk::backup_copy_user_data_files(REJUDGE_BACKUP_FILES, &self.user_data, staging)
             },
         )?;
-        let done = self.with_store(|m| m.rejudge_opp_archetypes(&rejudge, false))?;
-        Ok((done, Some(backup)))
+        let counts = self.with_store(|m| m.rejudge_opp_archetypes(&rejudge, false))?;
+        Ok(ArchetypeRejudgeRun {
+            counts,
+            backup: Some(backup),
+            queued: self.landable_queued(),
+        })
+    }
+    /// 队列里还会落库的局：待重投的，加上写盘恢复后会重新入队的（`exhausted` / `overflow`）。
+    fn landable_queued(&self) -> usize {
+        let queue = lock(&self.queue);
+        queue.pending.len()
+            + queue
+                .failed
+                .iter()
+                .filter(|f| f.reason.is_retryable())
+                .count()
     }
     pub fn archetype_matrix(
         &self,
@@ -1159,5 +1185,116 @@ mod tests {
         assert!(service
             .pending_match_writes_vm()
             .is_some_and(|v| v.spill_error.is_none()));
+    }
+
+    const REJUDGE_ISO: &str = "2026-11-07T00:00:00.000Z";
+
+    fn rejudge_db() -> ArchetypeDb {
+        let mut db = ArchetypeDb::new();
+        db.load_from_values(&[serde_json::json!({ "patch": "36.6", "archetypes": [{
+            "id": "hunter-face",
+            "klass": "HUNTER",
+            "name": { "zh": "快攻猎", "en": "Face Hunter" },
+            "coreCards": ["A", "B", "C"],
+            "minMatches": 2,
+            "evidencePatch": "36.6",
+            "signatureCards": ["A", "B", "C"]
+        }] })]);
+        db
+    }
+
+    /// 一局按现行口径判得出「快攻猎」、却没带原型的天梯局。
+    fn unjudged(ts: i64) -> Value {
+        serde_json::json!({
+            "ts": ts,
+            "sourceKey": format!("r{ts}"),
+            "gameType": "GT_RANKED",
+            "formatType": "FT_STANDARD",
+            "myClass": "MAGE",
+            "oppClass": "HUNTER",
+            "result": "WON",
+            "oppPlayed": (["A", "B", "C"]
+                .map(|id| serde_json::json!({ "cardId": id, "name": id, "count": 1 }))),
+        })
+    }
+
+    fn rejudge(service: &MatchService) -> Result<ArchetypeRejudgeRun, MatchStoreError> {
+        service.rejudge_archetypes(&rejudge_db(), "9.9.9", REJUDGE_ISO, 1)
+    }
+
+    #[test]
+    fn rejudge_refuses_a_snapshot_that_was_not_fully_read() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(dir.path().join("matches.json"), "{ 写坏了").expect("写坏快照");
+        let service = open(dir.path());
+        let error = rejudge(&service).expect_err("没读全不能算重判过");
+        assert!(
+            matches!(error, MatchStoreError::SnapshotIncomplete),
+            "{error}"
+        );
+        assert!(crate::fs::backup::discover_backup_dirs(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn rejudge_in_a_write_refused_store_publishes_no_backup() {
+        use crate::fs::backup::discover_backup_dirs;
+        let dir = tempfile::tempdir().expect("临时目录");
+        assert!(open(dir.path()).on_match(&unjudged(1), true).appended);
+        let journal = dir.path().join("matches.clear-journal.json");
+        std::fs::create_dir(&journal).expect("读不出的清空事务日志");
+        let service = open(dir.path());
+        let error = rejudge(&service).expect_err("拒写");
+        assert!(
+            matches!(error, MatchStoreError::RecoveryPending(_)),
+            "{error}"
+        );
+        assert!(
+            discover_backup_dirs(dir.path()).is_empty(),
+            "拒写时试算就停：不写备份包"
+        );
+        drop(service);
+
+        std::fs::remove_dir(&journal).expect("解除拒写");
+        let run = rejudge(&open(dir.path())).expect("可写后照常重判");
+        assert_eq!(run.counts.changed, 1);
+        let backup = run.backup.expect("改写前的备份包");
+        let name = backup.file_name().and_then(|n| n.to_str()).expect("目录名");
+        assert_eq!(
+            crate::fs::BackupKind::from_dir_name(name),
+            crate::fs::BackupKind::PreRejudge,
+            "按自动备份清理"
+        );
+    }
+
+    #[test]
+    fn rejudge_counts_records_still_waiting_to_be_redelivered() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let service = open(dir.path());
+        let record = |ts| sanitize_match_record(&unjudged(ts)).expect("合法记录");
+        {
+            let mut queue = lock(&service.queue);
+            queue.pending.push(PendingMatchWrite {
+                record: record(1),
+                context: PendingContext::default(),
+                attempts: 1,
+            });
+            for (ts, reason) in [
+                (2, FailedMatchReason::Exhausted),
+                (3, FailedMatchReason::Invalid),
+            ] {
+                queue.failed.push(FailedMatchWrite {
+                    record: record(ts),
+                    reason,
+                    at: 1,
+                });
+            }
+        }
+        let run = rejudge(&service).expect("重判");
+        assert_eq!(run.counts.judged, 0, "队列里的局还没落库");
+        assert_eq!(run.queued, 2, "invalid 不会再落库");
+
+        assert_eq!(service.replay_pending_matches().appended, 2);
+        let run = rejudge(&service).expect("重投之后再判");
+        assert_eq!((run.counts.changed, run.queued), (2, 0));
     }
 }

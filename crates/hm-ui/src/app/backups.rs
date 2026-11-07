@@ -153,13 +153,14 @@ pub(crate) fn delete_args(names: &[String]) -> Value {
     Value::Object(args)
 }
 
-/// 类型标签键：手动 / 撤销清除 / 撤销恢复 / 恢复残留（恢复前留下的两种）；认不出的类型 `None`（显示原文）。
+/// 类型标签键：手动 / 撤销清除 / 撤销恢复 / 恢复残留（恢复前留下的两种）/ 重判前；认不出的类型 `None`（显示原文）。
 pub(crate) fn kind_key(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "manual" => "backups.kind.manual",
         "preClear" => "backups.kind.preClear",
         "preRestore" => "backups.kind.preRestore",
         "restorePrevious" | "restoreRollback" => "backups.kind.leftover",
+        "preRejudge" => "backups.kind.preRejudge",
         _ => return None,
     })
 }
@@ -404,7 +405,7 @@ fn build(d: &Element, st: &St) -> Option<()> {
                 let time = if created.is_finite() {
                     fmt_time(&st.lang, created as i64)
                 } else {
-                    "—".to_owned()
+                    String::new()
                 };
                 for (class, text) in [
                     ("bq-kind", kind_text(&dict, &p.kind)),
@@ -690,12 +691,13 @@ mod tests {
     }
 
     #[test]
-    fn kind_labels_map_five_host_kinds_to_four_labels() {
+    fn kind_labels_map_six_host_kinds_to_five_labels() {
         assert_eq!(kind_key("manual"), Some("backups.kind.manual"));
         assert_eq!(kind_key("preClear"), Some("backups.kind.preClear"));
         assert_eq!(kind_key("preRestore"), Some("backups.kind.preRestore"));
         assert_eq!(kind_key("restorePrevious"), Some("backups.kind.leftover"));
         assert_eq!(kind_key("restoreRollback"), Some("backups.kind.leftover"));
+        assert_eq!(kind_key("preRejudge"), Some("backups.kind.preRejudge"));
         assert_eq!(kind_key("weird"), None);
         assert_eq!(kind_key(""), None);
     }
@@ -898,6 +900,7 @@ mod tests {
             "backups.kind.preClear",
             "backups.kind.preRestore",
             "backups.kind.leftover",
+            "backups.kind.preRejudge",
             "backups.overBody",
             "backups.underCap",
             "backups.usage",
