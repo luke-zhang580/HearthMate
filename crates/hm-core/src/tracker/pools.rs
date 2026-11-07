@@ -522,7 +522,10 @@ impl Tracker {
         // 全是隐藏洗入时，它们才确定在池里，按背面朝上计数；其余拿不准，整块不出（U-7）。
         let unknown = self.related_deck_unknown(MatchSide::Me);
         if unknown == 0 {
-            return hit;
+            // 牌库里没有受影响的牌：整块不出（抽牌池照常给空表）
+            return hit.map(|r| {
+                r.filter(|r| r.kind != DynamicRelatedKind::Affected || !r.cards.is_empty())
+            });
         }
         let hidden = self.cs.created.get("?").copied().unwrap_or(0);
         let deck_rule = rule.filter(|r| r.source == DeckAffectSource::Deck);
@@ -1133,13 +1136,18 @@ impl Tracker {
         cards
     }
 
-    /// 生成方的起始牌库：我方取绑定卡组码的初始牌表（含并进主牌的备牌区），对手不知道。
+    /// 生成方的起始牌库：我方取绑定卡组码的初始牌表（含并进主牌的备牌区）；对手只在用户导入了卡组码时知道。
     fn start_deck(&self, side: MatchSide) -> Option<StartDeck> {
-        if side == MatchSide::Opp || self.deck.is_empty() {
+        let entries: Vec<&super::model::DeckEntry> = match side {
+            MatchSide::Me => self.deck.values().collect(),
+            MatchSide::Opp if self.cs.opp_deck_imported => self.cs.opp_entries.values().collect(),
+            MatchSide::Opp => Vec::new(),
+        };
+        if entries.is_empty() {
             return None;
         }
         let mut deck = StartDeck::default();
-        for entry in self.deck.values().filter(|e| e.initial > 0) {
+        for entry in entries.into_iter().filter(|e| e.initial > 0) {
             match self.cards.get_by_dbf(entry.dbf_id) {
                 Some(card) => {
                     deck.ids.insert(card.id.clone());

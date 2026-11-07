@@ -409,7 +409,8 @@ pub fn resolve_deck_affect_related(
         if !has_imported_deck {
             return Some(None);
         }
-        let Some(cards) = remaining_draw(&rule.filter).filter(|cards| !cards.is_empty()) else {
+        // 空表也交出去：只剩身份隐藏的洗入牌时，调用方按背面朝上补张数，与抽牌池同口径（复审 H-9）
+        let Some(cards) = remaining_draw(&rule.filter) else {
             return Some(None);
         };
         return Some(Some(DeckAffectRelated {

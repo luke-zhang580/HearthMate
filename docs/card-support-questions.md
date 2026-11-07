@@ -789,7 +789,7 @@
 
 **裁定**（用户 2026-11-07 第九轮）：乙。用户原话：“起始牌库里有同组的牌才会被生成 先按照 firestone 的实现，但是要再文档中额外注明这个需要特别关注”。以本机安装的 Firestone 现行规则为准（公开源码 2026-02 早于兆示，可能已改），由线程 G 解包核对各组名单与未知卡组的处理后实施。
 
-**实施**（2026-11-07，照 Firestone 19.3.2 安装包 `libs/game-state/src/lib/related-cards/dynamic-pools.ts` 的 `canIncludeStarcraftFaction` / `canIncludeCthun` / `canIncludeGalakrond` / `canIncludeImbue` / `canIncludeHerald`，线程 G 解包）：普通随机生成池（收藏、过去系列、对手职业池，含发现池为空时改用来源卡职业的那一次）按生成方的起始牌库过五道闸，候选牌所在的每一道闸都要放行才列出。生成方起始牌库：我方取绑定卡组码的初始牌表（含并进主牌的备牌区），对手侧不知道。名单在 `data/rules/startDeckGroups.json`，由 CardDefs 256589 按标签生成，各组可收藏成员与 Firestone 19.3.2 参考数据逐张相同。
+**实施**（2026-11-07，照 Firestone 19.3.2 安装包 `libs/game-state/src/lib/related-cards/dynamic-pools.ts` 的 `canIncludeStarcraftFaction` / `canIncludeCthun` / `canIncludeGalakrond` / `canIncludeImbue` / `canIncludeHerald`，线程 G 解包）：普通随机生成池（收藏、过去系列、对手职业池，含发现池为空时改用来源卡职业的那一次）按生成方的起始牌库过五道闸，候选牌所在的每一道闸都要放行才列出。生成方起始牌库：我方取绑定卡组码的初始牌表（含并进主牌的备牌区）；对手侧只在用户导入了对手卡组码时知道，此时按导入的牌表判、不再按职业猜（复审时 H 的建议）。名单在 `data/rules/startDeckGroups.json`，由 CardDefs 256589 按标签生成，各组可收藏成员与 Firestone 19.3.2 参考数据逐张相同。
 
 **全局排除**（同样照 19.3.2 的 `getBaseCards`）：泰坦、`OLD_GOD_CARD_IDS` 四张古神、奇闻、任务与任务线、三符文、`BAN_LIST` 十张，任何普通随机生成都不出。本项目原有的机制排除与 Q25 的标志 676 已覆盖 `BAN_LIST` 里的八张，新增玛瑟里顿 `BT_850`、黑暗之物 `LOOT_526`（Firestone 的依据是 wiki 的禁池查询页）；竞技场与地下竞技场另按 `BAN_LIST_ARENA` 不出 14 张（`FIR_907`、`FIR_959`、`GDB_145`、`TLC_463`、`EDR_846`、`TLC_EVENT_400`、`DINO_415`、`DINO_401`、`EDR_471`、`CATA_465`、`CAP_106`、`END_001`、`END_003`、`END_000`）。本项目比 Firestone 多排除的 `BE_014`、`DRG_099`、`ETC_080` 三张来自 Q25 的标志裁定。点名具体卡牌的池不受这些排除影响。
 

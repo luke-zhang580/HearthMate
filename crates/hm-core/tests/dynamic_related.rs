@@ -354,6 +354,22 @@ fn steamcleaner_lists_shuffled_in_cards_and_counts_hidden_ones() {
     assert_eq!(vm.unknown_count, Some(1));
 }
 
+/// 复审 H-9：牌库里只有身份隐藏的洗入牌时，“受影响的牌”同抽牌池一样按背面朝上计数；一张洗入牌都没有时整块不出。
+#[test]
+fn steamcleaner_shows_only_hidden_shuffled_cards_face_down() {
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(101, 2)]);
+    assert!(t.dynamic_related("REV_946").is_none(), "没有洗入牌");
+    t.cs.created.insert("?".into(), 2);
+    let vm = t
+        .dynamic_related("REV_946")
+        .expect("只有隐藏的洗入牌也确定受影响");
+    assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+    assert!(vm.cards.is_empty());
+    assert_eq!(vm.unknown_count, Some(2));
+}
+
 fn tracker_with(extra: Vec<CardData>) -> Tracker {
     let mut cards = deck_cards();
     cards.extend(extra);
@@ -1623,5 +1639,23 @@ fn start_deck_groups_gate_random_generation() {
         got,
         ["M_1", "SC_405"],
         "对手起始牌库与职业都未知：各组都不放行"
+    );
+    let def = DeckDefinition {
+        format: 2,
+        heroes: vec![637],
+        cards: vec![(61_003, 1)],
+        sideboards: Vec::new(),
+    };
+    t.import_opponent_deck(&encode_deckstring(&def).expect("编码卡组码"))
+        .expect("导入对手卡组码");
+    let opp = t
+        .dynamic_related_for("BOT_101", hm_core::types::MatchSide::Opp, None)
+        .expect("对手侧");
+    let mut got = names(&opp);
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        ["M_1", "OG_162", "OG_280", "SC_405"],
+        "导入的对手卡组码就是对手的起始牌库：克苏恩组放行，其余组没有牌就不放行"
     );
 }

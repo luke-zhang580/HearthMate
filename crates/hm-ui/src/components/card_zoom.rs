@@ -187,13 +187,13 @@ fn dynamic_empty_ok(kind: DynamicRelatedKind) -> bool {
     )
 }
 
-/// 动态关联区块是否出现（TS `dynamicSection` 的早退条件）。多分支时宿主的 `unknownCount` 是各分支合计，
-/// 背面牌归不到某一支，整块不出（U-7）。
+/// 动态关联区块是否出现（TS `dynamicSection` 的早退条件）。宿主确定在池里的隐藏牌单独也出（背面朝上）；
+/// 多分支时宿主的 `unknownCount` 是各分支合计，背面牌归不到某一支，整块不出（U-7）。
 fn dynamic_visible(dy: &DynamicRelatedVM) -> bool {
     if hidden_count(dy).is_some() && dy.branches.as_ref().is_some_and(|b| b.len() > 1) {
         return false;
     }
-    !dy.cards.is_empty() || dynamic_empty_ok(dy.kind)
+    !dy.cards.is_empty() || hidden_count(dy).is_some() || dynamic_empty_ok(dy.kind)
 }
 
 /// 游戏隐藏了身份、宿主确定在这个池里的张数（只在确定属于时才给）。
@@ -2684,7 +2684,10 @@ mod tests {
             unknown_count: Some(2),
             ..DynamicRelatedVM::default()
         };
-        assert!(!dynamic_visible(&affected), "只有未知数不再放行空列表");
+        assert!(
+            dynamic_visible(&affected),
+            "宿主确定在池里的隐藏牌按背面朝上照显，只有它们也出（复审 H-9）"
+        );
         let branch = |label: &str| DynamicRelatedBranchVM {
             label: label.to_owned(),
             cards: vec![card("A", 1)],
