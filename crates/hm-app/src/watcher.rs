@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use hm_core::log::tail::{
     self, CatchupLineSplitter, LineBatch, CATCHUP_FAIL_BUDGET_MS, CATCHUP_MAX_FAILURES,
-    MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_TAIL_LINE_BYTES, MAX_WHOLE_CATCHUP_BYTES,
+    MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_TAIL_LINE_BYTES,
 };
 use hm_core::log::time::LocalOffset;
 use hm_core::types::{CatchupPhase, CatchupVM};
@@ -1113,14 +1113,7 @@ impl LogWatcher {
         self.tail(idx).anchor_ms = mtime_ms(&meta);
         let size = meta.len();
         let mut file = File::open(&path).map_err(CatchupError::Read)?;
-        let hinted = tail::whole_catchup_start(size, MAX_WHOLE_CATCHUP_BYTES);
-        let start = if hinted == 0 {
-            0
-        } else {
-            tail::find_line_start(&mut file, hinted, hinted.saturating_sub(64 * 1024))
-                .map_err(CatchupError::Scan)?
-                .unwrap_or(hinted)
-        };
+        let start = tail::whole_catchup_line_start(&mut file, size).map_err(CatchupError::Scan)?;
         file.seek(SeekFrom::Start(start))
             .map_err(CatchupError::Read)?;
         let mut buf = Vec::new();

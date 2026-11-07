@@ -134,8 +134,6 @@ pub const ARENA_REDRAFTING_MODE: &str = "REDRAFTING";
 /// `Client chooses` 回显窗口：真实日志把同一选择连打两行（毫秒级间隔）；
 /// 同名同 id 且相隔不超过该窗口才算回显，之后再选同一张牌是合法的新一轮选择（L-09）。
 const CLIENT_CHOOSE_ECHO_WINDOW_MS: i64 = 2000;
-/// catchup 日期对齐的预扫上限（与 `tail::MAX_WHOLE_CATCHUP_BYTES` 同口径）。
-pub const MAX_CATCHUP_ALIGN_BYTES: u64 = 8 * 1024 * 1024;
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -231,7 +229,8 @@ pub struct CatchupScan {
     pub rollbacks: i64,
 }
 
-/// 预扫 Arena.log 全文，数出「日内时刻回退 > 1h」的次数（判据与逐行前向推进完全相同），
+/// 预扫追赶要喂入的那段 Arena.log 文本（限内是全文，超整读上限是同一段尾部窗口），
+/// 数出「日内时刻回退 > 1h」的次数（判据与逐行前向推进完全相同），
 /// 并带回首个带时间的行的日内毫秒供一致性校验。没有带时间的行返回 `None`。
 ///
 /// 序列头是会话启动时刻（与前向推进游标的首行参照同源），
@@ -274,7 +273,7 @@ pub struct SessionAnchor {
     pub session_start_ms: i64,
     /// `Arena.log` 的 mtime；读不到传 0。
     pub session_anchor_ms: i64,
-    /// 全文预扫结果（[`scan_catchup_day_rollbacks`]）；读不到 / 超上限传 `None`。
+    /// 追赶喂入那段文本的预扫结果（[`scan_catchup_day_rollbacks`]）；读不到传 `None`。
     pub scan: Option<CatchupScan>,
 }
 
@@ -367,7 +366,7 @@ impl ArenaLogParser {
     /// 前向推进只在「日内时刻回退 >1h」时 +24h，两行真实相差 ≥24h 而时刻不回退
     /// （第一天 11:00 抽牌、第三天 12:00 再抽）时游标停在旧日期，整批事件被定早一天以上——
     /// 竞技场轮次的 begin/pick 时间戳因此错位。与 `tail::unfolded_anchored_log_times` 同口径：
-    /// 以文件尾锚死最后一行。先整文件数一遍回退次数 R，起始日设成 `anchorDay - R` 天。
+    /// 以文件尾锚死最后一行。先把追赶要喂入的那段数一遍回退次数 R，起始日设成 `anchorDay - R` 天。
     ///
     /// 只在预扫序列与实际喂入一致时生效，且只把起始日**往后**挪。
     fn prepare_catchup_alignment(&mut self, scan: Option<CatchupScan>) {

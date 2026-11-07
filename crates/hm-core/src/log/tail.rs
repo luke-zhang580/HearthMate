@@ -64,9 +64,9 @@ pub fn strip_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
-/// 超限整读从尾部窗口开始（行首对齐由调用方 [`find_line_start`]）。
+/// 超限整读从尾部窗口开始（行首对齐见 [`whole_catchup_line_start`]）。
 #[must_use]
-pub fn whole_catchup_start(size: u64, max_bytes: u64) -> u64 {
+fn whole_catchup_start(size: u64, max_bytes: u64) -> u64 {
     if size == 0 || size <= max_bytes {
         return 0;
     }
@@ -961,6 +961,21 @@ pub fn scan_last_any_marker<R: Read + Seek>(
     Ok(None)
 }
 
+/// 整读追赶（Decks / LoadingScreen / Arena）的起点：文件不超过 [`MAX_WHOLE_CATCHUP_BYTES`]
+/// 时从 0；超限时从尾部窗口起点（`size - MAX_WHOLE_CATCHUP_BYTES`）所在行的行首。行首按
+/// [`find_line_start`] 回溯，下界是窗口起点之前一个 [`CATCHUP_CHUNK`]（它再补看一个分块）；
+/// 范围内找不到换行就从窗口起点。冷启动追赶与 Arena 跨日预扫共用，两边喂入的首行必须相同。
+pub fn whole_catchup_line_start<R: Read + Seek>(
+    reader: &mut R,
+    size: u64,
+) -> Result<u64, TailError> {
+    let hinted = whole_catchup_start(size, MAX_WHOLE_CATCHUP_BYTES);
+    if hinted == 0 {
+        return Ok(0);
+    }
+    Ok(find_line_start(reader, hinted, hinted.saturating_sub(CATCHUP_CHUNK))?.unwrap_or(hinted))
+}
+
 /// `pos` 所在行的行首字节偏移；有界扫描下界可额外回看一个分块以补全跨界行首。
 pub fn find_line_start<R: Read + Seek>(
     reader: &mut R,
@@ -1710,6 +1725,54 @@ mod tests {
     fn whole_catchup_start_keeps_the_tail_window() {
         assert_eq!(whole_catchup_start(100, 1000), 0);
         assert_eq!(whole_catchup_start(3000, 1000), 2000);
+    }
+
+    /// 超限 `extra` 字节、只在 `newlines` 处有换行的整读文件，连同窗口起点。
+    fn oversized(extra: u64, newlines: &[u64]) -> (Cursor<Vec<u8>>, u64, u64) {
+        let size = MAX_WHOLE_CATCHUP_BYTES + extra;
+        let mut data = vec![b'x'; usize::try_from(size).expect("尺寸")];
+        for &at in newlines {
+            data[usize::try_from(at).expect("偏移")] = b'\n';
+        }
+        (Cursor::new(data), size, extra)
+    }
+
+    #[test]
+    fn whole_catchup_line_start_reads_small_files_from_zero() {
+        let mut cur = Cursor::new(b"first\nsecond\n".to_vec());
+        assert_eq!(whole_catchup_line_start(&mut cur, 13).expect("定位"), 0);
+        let (mut cur, _, _) = oversized(0, &[10]);
+        assert_eq!(
+            whole_catchup_line_start(&mut cur, MAX_WHOLE_CATCHUP_BYTES).expect("定位"),
+            0,
+            "恰好等于上限仍整读"
+        );
+    }
+
+    #[test]
+    fn whole_catchup_line_start_backs_up_to_the_line_start() {
+        let (mut cur, size, hinted) = oversized(300_000, &[300_000 - 1000]);
+        assert_eq!(
+            whole_catchup_line_start(&mut cur, size).expect("定位"),
+            hinted - 999
+        );
+        let lowest = hinted - 2 * CATCHUP_CHUNK;
+        let (mut cur, size, _) = oversized(300_000, &[lowest]);
+        assert_eq!(
+            whole_catchup_line_start(&mut cur, size).expect("定位"),
+            lowest + 1,
+            "回溯下界是窗口起点之前两个分块"
+        );
+    }
+
+    #[test]
+    fn whole_catchup_line_start_falls_back_to_the_window_start() {
+        let (mut cur, size, hinted) = oversized(300_000, &[300_000 - 2 * CATCHUP_CHUNK - 1]);
+        assert_eq!(
+            whole_catchup_line_start(&mut cur, size).expect("定位"),
+            hinted,
+            "换行在回溯下界之外"
+        );
     }
 
     #[test]

@@ -706,8 +706,7 @@ pub fn arena_session_anchor(session_dir: &std::path::Path) -> hm_core::log::aren
     let session_start_ms = hm_core::log::arena::parse_hearthstone_session_dir_start_ms(&name);
     let arena = sibling_log(session_dir, "Arena.log", "arena.log");
     let session_anchor_ms = std::fs::metadata(&arena).map(|m| mtime_ms(&m)).unwrap_or(0);
-    // 全文预扫（跨日回绕）；超 8 MiB 的 Arena.log 不存在，直接整读
-    let scan = std::fs::read_to_string(&arena).ok().and_then(|text| {
+    let scan = read_arena_catchup_window(&arena).and_then(|text| {
         let tod = session_start_ms.rem_euclid(24 * 60 * 60 * 1000);
         hm_core::log::arena::scan_catchup_day_rollbacks(&text, tod)
     });
@@ -716,6 +715,19 @@ pub fn arena_session_anchor(session_dir: &std::path::Path) -> hm_core::log::aren
         session_anchor_ms,
         scan,
     }
+}
+
+/// 冷启动追赶会喂给 Arena 解析器的那段文本：限内整份；超过整读上限只取尾部窗口，
+/// 从窗口起点所在行的行首读到打开时的文件末尾。读不到、不是合法 UTF-8 时为 `None`。
+fn read_arena_catchup_window(path: &std::path::Path) -> Option<String> {
+    use std::io::{Read as _, Seek as _};
+    let mut file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let start = hm_core::log::tail::whole_catchup_line_start(&mut file, size).ok()?;
+    file.seek(std::io::SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.take(size - start).read_to_end(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
 }
 
 #[cfg(test)]
@@ -1032,6 +1044,66 @@ G:/HearthstoneBeta\x00" as &[u8];
         assert!(
             hs_process_state_should_broadcast(true, true, true),
             "曾探测失败也要补一帧"
+        );
+    }
+
+    const HOUR_MS: i64 = 3600 * 1000;
+
+    fn arena_session(text: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let root = tempfile::tempdir().expect("临时目录");
+        let session = root.path().join("Hearthstone_2026_09_10_22_00_00");
+        std::fs::create_dir_all(&session).expect("会话目录");
+        std::fs::write(session.join("Arena.log"), text).expect("写 Arena.log");
+        (root, session)
+    }
+
+    /// 限内的 Arena.log 照旧整份预扫：首行时刻与跨日次数都从第一行算起。
+    #[test]
+    fn arena_anchor_scans_a_small_log_whole() {
+        let text = "\u{feff}D 23:00:00.0000000 DraftManager.OnBegin()\n\
+                    D 01:00:00.0000000 Client chooses: 火球术 (CS2_029)\n";
+        let (_root, session) = arena_session(text);
+        let anchor = super::arena_session_anchor(&session);
+        assert_eq!(anchor.session_start_ms % (24 * HOUR_MS), 22 * HOUR_MS);
+        assert_eq!(
+            anchor.scan,
+            Some(hm_core::log::arena::CatchupScan {
+                first_tod_ms: 23 * HOUR_MS,
+                rollbacks: 1,
+            })
+        );
+    }
+
+    /// 超过追赶整读上限的 Arena.log 不整读：预扫与追赶取同一段尾部窗口（从窗口起点所在行的
+    /// 行首起），首行时刻与跨日次数都按窗口算；窗口之外的开头部分不计。
+    #[test]
+    fn arena_anchor_scans_only_the_catchup_window_of_an_oversized_log() {
+        let limit = usize::try_from(hm_core::log::tail::MAX_WHOLE_CATCHUP_BYTES).expect("上限");
+        let line = |time: &str| format!("D {time} {}\n", "x".repeat(80));
+        let (early, late, recent) = (
+            line("09:00:00.0000000"),
+            line("23:00:00.0000000"),
+            line("10:00:00.0000000"),
+        );
+        let mut text = early.repeat(1024 * 1024 / early.len());
+        let late_from = text.len();
+        text.push_str(&late.repeat(1000));
+        let recent_from = text.len();
+        text.push_str(&recent.repeat(limit / recent.len()));
+        let window_start = text.len() - limit;
+        assert!(
+            late_from < window_start && window_start < recent_from,
+            "夹具：窗口起点落在 23:00 那段里"
+        );
+        let (_root, session) = arena_session(&text);
+        let anchor = super::arena_session_anchor(&session);
+        assert_eq!(
+            anchor.scan,
+            Some(hm_core::log::arena::CatchupScan {
+                first_tod_ms: 23 * HOUR_MS,
+                rollbacks: 1,
+            }),
+            "整读会得到首行 09:00、跨日 2 次"
         );
     }
 }
