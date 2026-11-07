@@ -208,11 +208,7 @@ HearthMate 与暴雪娱乐没有任何关联；卡牌数据、卡图、Firestone
 
 ## 开发
 
-> **2026-09-22：宿主换成 Rust / Tauri。** TypeScript 的 Electron 主进程（`src/main/`）连同
-> `npm start` / `npm run dist` / electron-builder 打包链一并归档到分支 **`archive/electron-ts`**
-> （建于 `dab45be`，代码完整可查），主线上已删除。宿主与业务逻辑在 `crates/`，出包走 `cargo tauri build`。
-> 界面由 `crates/hm-ui`（Rust → WASM）出货：主窗 r13 起，悬浮层与独立面板 r15 起；TS 主窗、TS 悬浮层与全部 npm 物件
-> （`package.json`、node 脚本、TS 用例）已在 r15 删除，开发与出包使用 Rust、WASM 工具和原生平台构建依赖。下面的命令是现状口径。
+> Electron / TypeScript 版归档在分支 **`archive/electron-ts`**（建于 `dab45be`）。现在宿主与业务逻辑在 `crates/`，界面由 `crates/hm-ui`（Rust → WASM）出货，出包走 `cargo tauri build`，不再需要 Node.js / npm。
 
 ### 快速开始
 
@@ -305,14 +301,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1
 
 启动后的 GitHub releases 更新检查默认关闭（仓库私有、无发行版；ROADMAP D3）。要启用，提供 `owner/repo` 形状的仓库名，二选一：
 
-- 构建期常量：`crates/hm-app/Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`（hm-app 的 `build.rs` 读出后经 `HM_UPDATE_REPO` 编进二进制，随 `cargo tauri build` 打进安装包，改后需重编；此前放在 `package.json` 的 `hearthmate.updateRepo`，2026-09-24 迁出）；
+- 构建期常量：`crates/hm-app/Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`（hm-app 的 `build.rs` 读出后经 `HM_UPDATE_REPO` 编进二进制，随 `cargo tauri build` 打进安装包，改后需重编）；
 - 运行期覆盖：环境变量 `HEARTHMATE_UPDATE_REPO`（优先于构建期常量；填了非法值则明确关闭，不回落）。
 
 两者都为空或不合形状时维持现状：不发网、设置页更新开关呈禁用态。
 
 ### 安装包内容与体积
 
-仓库里已没有 `package.json` 与 node_modules（r15 去 npm；此前 2026-09-22 已删除战棋模拟引擎 `@firestone-hs/simulate-bgs-battle`）。运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist`（`dist/tauri`）由 `cargo xtask stage-tauri` 只装配 hm-ui 产物（主窗页、悬浮层页与两个 WASM 包及样式 / 图标资源）。
+运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist`（`dist/tauri`）由 `cargo xtask stage-tauri` 只装配 hm-ui 产物（主窗页、悬浮层页与两个 WASM 包及样式 / 图标资源）。
 随包资源为 `locales/`、`data/`（其中两份卡库快照 `cards-snapshot-*.json.gz` 各有 3 MiB 上限断言）与 `LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt`。
 `THIRD-PARTY-NOTICES.txt` 由 `cargo xtask notices`（cargo-about，msvc 目标的运行期依赖）生成并入库；外部依赖一变，`cargo xtask verify-production-build` 就会要求重新生成。
 WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.8 MB；没有 WebView2 运行时的机器装包时仍需联网下载运行时本体）。CI 出包后由 `cargo xtask installer-size` 断言 msi / nsis 的体积，实际体积打印在 CI 日志里；上限规则见 `xtask/src/tasks/installer_size.rs` 头注释（总闸 40 MiB，`scripts/installer-size-baseline.json` 登记了实测时按实测 × 1.2 收紧）。
@@ -329,7 +325,7 @@ CI 的 `package` 作业在出包后静默安装 NSIS 包、跑 `--smoke`、再�
 
 ### 离线回放调试
 
-TypeScript 的 `tools/replay.ts` 随主进程归档到 `archive/electron-ts`。现在的回放面在 Rust 侧：
+回放在 Rust 侧：
 `crates/hm-app/tests/replay_e2e.rs` 与 `crates/hm-golden` 直接吃 `fixtures/golden/power/**` 里的
 日志原件跑整局回放并与金标快照逐字段对拍（`cargo test -p hm-golden`）。要验证一份新日志，把它
 按现有 case 的形状放进 `fixtures/golden/power/` 并用 Rust 侧的金标工具录一次（步骤见补丁日文档）。
