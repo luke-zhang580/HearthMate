@@ -23,7 +23,7 @@ pub const KEYRING_SECRET_PREFIX: &str = "keyring:v1:";
 pub const SECRET_KEYS: [&str; 2] = ["obsPassword", "twitchOauth"];
 
 /// 当前写入磁盘的版本，也是读盘唯一认的版本（[`stored_settings_version_is_current`]）。
-pub const CURRENT_SETTINGS_VERSION: i64 = 3;
+pub use hm_contract::types::CURRENT_SETTINGS_VERSION;
 
 /// 高频几何写入的合并窗口（M6）。
 pub const SETTINGS_WRITE_DEBOUNCE_MS: u64 = 400;
@@ -266,7 +266,7 @@ pub fn str_whitelist(key: &str) -> Option<&'static [&'static str]> {
 /// JSON 文本键的体积上限（TS `SETTING_JSON_MAX_BYTES`）。
 pub fn setting_json_max_bytes(key: &str) -> usize {
     match key {
-        "skinAdvancedJson" => 64 * 1024,
+        "skinAdvancedJson" => hm_contract::skin::MAX_SKIN_JSON_BYTES,
         // prevSettingsSnapshot
         _ => 16 * 1024,
     }
@@ -948,26 +948,6 @@ pub fn auto_launch_login_settings(
     }
 }
 
-/// 登录项是否需要改写（TS `autoLaunchNeedsWrite`）：值没变就别写注册表 Run 项。生产路径在 hm-app 的自启写入里
-/// 直接比，这里只留给对位用例（WP-2C W2：下沉后进 dead-pub-fns 计数，故只在测试里编）。
-#[cfg(test)]
-#[must_use]
-pub(crate) fn auto_launch_needs_write(
-    current: Option<&LoginItemSettings>,
-    desired: &LoginItemSettings,
-) -> bool {
-    let Some(cur) = current else { return true };
-    if cur.open_at_login != desired.open_at_login {
-        return true;
-    }
-    // 只在我们显式指定 path（便携版）时才比对路径
-    let Some(want) = desired.path.as_deref() else {
-        return false;
-    };
-    let norm = |s: &str| s.trim().trim_matches('"').to_ascii_lowercase();
-    norm(cur.path.as_deref().unwrap_or("")) != norm(want)
-}
-
 /* ─────────────────────────────── 版本 ─────────────────────────────── */
 
 /// 读盘时整份文件是不是当前格式：`settingsVersion` 必须正好是 [`CURRENT_SETTINGS_VERSION`]。缺键、旧版本、
@@ -1002,10 +982,10 @@ pub fn default_lang_for_locale(os_locale: &str) -> &'static str {
 mod tests {
     use super::setting_num_value;
     use super::{
-        auto_launch_login_settings, auto_launch_needs_write, clamp_setting_num,
-        counter_modes_setting_value, default_settings_map, hs_path_shape_valid, normalize_lang,
-        overlay_setting_key_writable, redact_settings, restrict_settings_patch_to_overlay_keys,
-        sanitize_hs_path, sanitize_ratio_pos, sanitize_settings_patch, sanitize_stored_settings,
+        auto_launch_login_settings, clamp_setting_num, counter_modes_setting_value,
+        default_settings_map, hs_path_shape_valid, normalize_lang, overlay_setting_key_writable,
+        redact_settings, restrict_settings_patch_to_overlay_keys, sanitize_hs_path,
+        sanitize_ratio_pos, sanitize_settings_patch, sanitize_stored_settings,
         settings_patch_is_geometry_only, stored_settings_version_is_current, win32_normalize,
         LoginItemSettings, CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
     };
@@ -1580,6 +1560,25 @@ mod tests {
         assert_eq!(out["showGrave"], json!(false), "补丁其余照写");
     }
 
+    /// `skinAdvancedJson` 的上限与皮肤导入同值（按 UTF-8 字节）：正好上限照收，多一个字节只丢这一个键。
+    #[test]
+    fn skin_advanced_json_limit_matches_skin_import() {
+        let max = hm_contract::skin::MAX_SKIN_JSON_BYTES;
+        let json_of_len = |n: usize| {
+            let text = format!(r#"{{"k":"{}"}}"#, "x".repeat(n - 8));
+            assert_eq!(text.len(), n);
+            text
+        };
+        let at_limit = json_of_len(max);
+        assert_eq!(
+            patch(json!({ "skinAdvancedJson": at_limit.clone() }))["skinAdvancedJson"],
+            json!(at_limit)
+        );
+        let out = patch(json!({ "skinAdvancedJson": json_of_len(max + 1), "showGrave": false }));
+        assert!(!out.contains_key("skinAdvancedJson"), "超限只丢这一个键");
+        assert_eq!(out["showGrave"], json!(false));
+    }
+
     /// E1-09：诊断包里的设置对 `proxyUrl` / `obsUrl` 的 userinfo 打码。
     /// 广播给渲染层的那份（[`redact_settings`]）不动：设置页会把收到的值原样写回。
     #[test]
@@ -1681,41 +1680,18 @@ mod tests {
         assert_eq!(normalize_lang(None), "zh-CN");
     }
 
+    /// 登录项目标值：开关照抄，便携版路径去首尾空白；没给路径时不带路径。
     #[test]
-    fn auto_launch_write_only_on_change() {
-        let want = auto_launch_login_settings(true, None);
-        assert!(auto_launch_needs_write(None, &want));
-        assert!(!auto_launch_needs_write(
-            Some(&LoginItemSettings {
+    fn auto_launch_login_settings_trims_the_portable_path() {
+        assert_eq!(
+            auto_launch_login_settings(true, None),
+            LoginItemSettings {
                 open_at_login: true,
                 path: None
-            }),
-            &want
-        ));
-        assert!(auto_launch_needs_write(
-            Some(&LoginItemSettings {
-                open_at_login: false,
-                path: None
-            }),
-            &want
-        ));
-        // 便携版：只在我们显式指定 path 时比路径，且忽略引号 / 大小写
+            }
+        );
         let portable = auto_launch_login_settings(true, Some("  C:\\HM\\hearthmate.exe "));
         assert_eq!(portable.path.as_deref(), Some("C:\\HM\\hearthmate.exe"));
-        assert!(!auto_launch_needs_write(
-            Some(&LoginItemSettings {
-                open_at_login: true,
-                path: Some("\"c:\\hm\\hearthmate.exe\"".to_string())
-            }),
-            &portable
-        ));
-        assert!(auto_launch_needs_write(
-            Some(&LoginItemSettings {
-                open_at_login: true,
-                path: Some("D:\\other.exe".to_string())
-            }),
-            &portable
-        ));
     }
 
     /// IR-G1c-09：超限只丢这一个键，清单交 hm-app 记 warn!；非 JSON 类键再长也不进清单。
