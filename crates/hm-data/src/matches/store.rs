@@ -23,7 +23,8 @@
 //! | `{"op":"trim","keys":["source:…"]}` | 这些记录已进归档并移出活动集 |
 //! | `{"op":"checkpoint","snapshotHash":"<64 位十六进制>"}` | 内容摘要检查点 |
 //!
-//! 其余形状都是坏行：重放时丢弃，再按合法行重写 WAL。
+//! 其余形状都是坏行：重放时丢弃；原 WAL 先复制留底为 `.corrupt-<ts>`（同快照元素级损坏），再按合法行重写，
+//! 留底失败就不重写（下次启动再试）。
 //!
 //! ## 检查点的内容身份（RR-01）
 //!
@@ -38,7 +39,7 @@
 //!
 //! ## 拒写闸门
 //!
-//! - `snapshot_load_failed`：本次启动没能得到「磁盘上已被安全保留」的完整活动集
+//! - `snapshot_load_failed`：本次启动没能得到「磁盘上已被安全保留」的完整活动集（含 WAL 坏行没能留底）
 //!   → `compact()` 直接返回（只追加 WAL），绝不用不完整内存覆盖磁盘历史、
 //!   也不清空尚未重放的 WAL。
 //! - `snapshot_unprotected`：磁盘可能还有内存里没有、**也没有备份**的历史
@@ -3128,20 +3129,33 @@ impl MatchStore {
             }
         }
         if invalid_tail {
-            // 原 WAL 仍保留；本次已按合法前缀恢复，下一次启动可再次尝试修复。
-            let body = if active.is_empty() {
-                String::new()
+            // 剔掉的行可能是旧版本写的、本版本认不出的记录：先把原 WAL 复制留底（与快照元素级损坏同一套
+            // `.corrupt-<ts>` 命名与轮转），再按合法行重写。留底失败就不重写，且本次启动只追加不压缩
+            // （压缩同样会清空 WAL），原 WAL 原样留到下次启动再试。
+            if let Some(backup) = crate::fs::copy_corrupt(&self.wal_file, &self.clock) {
+                tracing::warn!(
+                    "[matches] WAL 有无法重放的行，原件已留底为 {}，按合法行重写",
+                    base_name(&backup)
+                );
+                let body = if active.is_empty() {
+                    String::new()
+                } else {
+                    let lines: Vec<&str> = active.iter().map(|(line, _)| line.as_str()).collect();
+                    format!("{}\n", lines.join("\n"))
+                };
+                if let Err(error) = write_file_atomic(
+                    &self.wal_file,
+                    body.as_bytes(),
+                    AtomicWriteOptions::durable(),
+                ) {
+                    // C3-12：下次启动再试，但要留痕
+                    tracing::warn!("[matches] WAL 坏行剔除重写失败（下次启动再试）：{error}");
+                }
             } else {
-                let lines: Vec<&str> = active.iter().map(|(line, _)| line.as_str()).collect();
-                format!("{}\n", lines.join("\n"))
-            };
-            if let Err(error) = write_file_atomic(
-                &self.wal_file,
-                body.as_bytes(),
-                AtomicWriteOptions::durable(),
-            ) {
-                // C3-12：下次启动再试，但要留痕
-                tracing::warn!("[matches] WAL 坏行剔除重写失败（下次启动再试）：{error}");
+                tracing::warn!(
+                    "[matches] WAL 坏行留底失败，本次不重写、只追加不压缩（下次启动再试）"
+                );
+                self.snapshot_load_failed = true;
             }
         }
         // 超出上限的部分由 open() 的 trim_to_cap 归档后再移除，这里不截断。
@@ -4875,6 +4889,7 @@ mod tests {
 
     /// CR-02 / TD-E-128（U-5）：旧笔记行 `{"op":"note","ts":…}`（没有 key）按坏行丢弃、WAL 按合法行重写；
     /// 同一份 WAL 里今天写出的行（v1 检查点 / append / 带 key 的 note / sidecar）照常重放，不判整份损坏。
+    /// 重写前原 WAL 原样留底为 `matches.json.wal.corrupt-<ts>`（丢掉的旧行还能找回）；重写后再开不再另留。
     #[test]
     fn legacy_note_by_ts_line_is_dropped_without_failing_current_lines() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -4892,7 +4907,7 @@ mod tests {
             json!({ "op": "sidecar", "key": "source:m-100000", "bgRating": 7200 }),
         ];
         let body: String = lines.iter().map(|l| format!("\n{l}\n")).collect();
-        fs::write(&wal, body).expect("写 WAL");
+        fs::write(&wal, &body).expect("写 WAL");
         let store = MatchStore::open(&file, opts());
         assert!(!store.ambiguous_wal && !store.snapshot_load_failed);
         assert!(store.issues().is_empty(), "{:?}", store.issues());
@@ -4907,6 +4922,58 @@ mod tests {
             3,
             "{healed}"
         );
+        let kept = dir.path().join("matches.json.wal.corrupt-1700000000000");
+        assert_eq!(
+            fs::read_to_string(&kept).expect("重写前留底"),
+            body,
+            "留底是重写前的原 WAL"
+        );
+        drop(store);
+        let reopened = MatchStore::open(&file, opts());
+        assert_eq!(reopened.len(), 2);
+        let corrupt_copies = fs::read_dir(dir.path())
+            .expect("readdir")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
+            .count();
+        assert_eq!(corrupt_copies, 1, "重写后的 WAL 合法，再开不另留底");
+    }
+
+    /// WAL 有坏行但留底写不出来（这里用同名目录占住留底文件名）：本次照常按合法行重放，WAL 原样不动，
+    /// 压缩也不清空它（只追加），等下次启动留底成功再重写。
+    #[test]
+    fn wal_with_bad_lines_is_not_rewritten_when_the_corrupt_copy_fails() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let wal = dir.path().join("matches.json.wal");
+        let body = format!(
+            "\n{}\n\n{}\n\n{}\n",
+            json!({ "op": "append", "rec": rec_json(1) }),
+            json!({ "op": "note", "ts": 1, "note": "旧笔记" }),
+            json!({ "op": "append", "rec": rec_json(2) }),
+        );
+        fs::write(&wal, &body).expect("写 WAL");
+        let blocker = dir.path().join("matches.json.wal.corrupt-1700000000000");
+        fs::create_dir(&blocker).expect("占位");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 2, "合法行照常重放");
+        assert_eq!(
+            fs::read_to_string(&wal).expect("读回"),
+            body,
+            "留底失败不重写"
+        );
+        store.compact().expect("只追加不压缩");
+        assert_eq!(
+            fs::read_to_string(&wal).expect("读回"),
+            body,
+            "压缩不清空没留底的 WAL"
+        );
+        drop(store);
+        fs::remove_dir(&blocker).expect("移走占位");
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 2);
+        assert_eq!(fs::read_to_string(&blocker).expect("这次留底成功"), body);
+        assert!(!fs::read_to_string(&wal).expect("读回").contains("旧笔记"));
     }
 
     #[test]
