@@ -268,7 +268,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
             },
             Duration::from_millis(delay as u64),
         );
-        if let Ok(handle) = armed {
+        if let Some(handle) = armed {
             MASK_TIMER.set(Some(handle));
         }
         key

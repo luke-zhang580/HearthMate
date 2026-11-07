@@ -82,14 +82,15 @@ fn warn_failed(method: &str, at: &Location<'_>, err: &JsValue) {
     leptos::logging::warn!("[hm-ui] {method} 失败（{at}）：{err:?}");
 }
 
-/// `setTimeout(cb, delay)`，返回原样 id 的句柄（替代 leptos `set_timeout_with_handle`，参数与返回同形）；挂不上时已记日志。
+/// `setTimeout(cb, delay)`，返回原样 id 的句柄（替代 leptos `set_timeout_with_handle`）；挂不上时在这里记日志（带调用点）
+/// 并返回 `None`，调用方不再各记一遍。
 #[track_caller]
-pub(crate) fn timeout(cb: impl FnOnce() + 'static, delay: Duration) -> Result<Timer, JsValue> {
+pub(crate) fn timeout(cb: impl FnOnce() + 'static, delay: Duration) -> Option<Timer> {
     let armed = timeout_boxed(Box::new(cb), delay);
     if let Err(err) = &armed {
         warn_failed("setTimeout", Location::caller(), err);
     }
-    armed
+    armed.ok()
 }
 
 fn timeout_boxed(cb: Box<dyn FnOnce()>, delay: Duration) -> Result<Timer, JsValue> {
@@ -110,14 +111,15 @@ fn timeout_boxed(cb: Box<dyn FnOnce()>, delay: Duration) -> Result<Timer, JsValu
     arm("setTimeout", &js, millis(delay), false)
 }
 
-/// `setInterval(cb, every)`，返回原样 id 的句柄（替代 leptos `set_interval_with_handle`，参数与返回同形）；挂不上时已记日志。
+/// `setInterval(cb, every)`，返回原样 id 的句柄（替代 leptos `set_interval_with_handle`）；挂不上时在这里记日志（带调用点）
+/// 并返回 `None`，调用方不再各记一遍。
 #[track_caller]
-pub(crate) fn interval(cb: impl FnMut() + 'static, every: Duration) -> Result<Timer, JsValue> {
+pub(crate) fn interval(cb: impl FnMut() + 'static, every: Duration) -> Option<Timer> {
     let armed = interval_boxed(Box::new(cb), every);
     if let Err(err) = &armed {
         warn_failed("setInterval", Location::caller(), err);
     }
-    armed
+    armed.ok()
 }
 
 fn interval_boxed(mut cb: Box<dyn FnMut()>, every: Duration) -> Result<Timer, JsValue> {

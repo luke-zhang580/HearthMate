@@ -839,7 +839,7 @@ fn arm_ack_tail(link: &AckCell, l: &mut AckLink, now: f64) {
         move || ack_tail(&link)
     };
     let delay = Duration::from_millis(stream_ack::delay_ms(due, now));
-    l.tail = crate::timers::timeout(cb, delay).ok();
+    l.tail = crate::timers::timeout(cb, delay);
 }
 
 fn ack_tail(link: &AckCell) {
@@ -895,7 +895,7 @@ fn ack_start(link: &AckCell, sub: u64) {
             let link = Rc::clone(link);
             move || ack_heartbeat(&link)
         };
-        l.heartbeat = crate::timers::interval(cb, Duration::from_millis(ACK_HEARTBEAT_MS)).ok();
+        l.heartbeat = crate::timers::interval(cb, Duration::from_millis(ACK_HEARTBEAT_MS));
         arm_ack_tail(link, &mut l, now);
     }
     drop(l);

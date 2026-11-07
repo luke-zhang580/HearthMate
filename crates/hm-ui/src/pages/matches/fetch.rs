@@ -381,7 +381,7 @@ fn schedule_retry(ctx: AppCtx) {
         },
         Duration::from_millis(delay),
     );
-    if let Ok(handle) = handle {
+    if let Some(handle) = handle {
         book(|b| b.retry_timer = Some(handle));
     }
 }
@@ -516,7 +516,7 @@ fn schedule_summary_retry(key: String) {
         },
         Duration::from_millis(delay),
     );
-    if let Ok(handle) = handle {
+    if let Some(handle) = handle {
         book(|b| b.summary_retry_timer = Some(handle));
     }
 }

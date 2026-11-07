@@ -209,7 +209,7 @@ fn schedule_text_fire(ctx: AppCtx, field: QField) {
         },
         Duration::from_millis(TEXT_DEBOUNCE_MS),
     );
-    if let Ok(handle) = handle {
+    if let Some(handle) = handle {
         timer_slot(field).with_borrow_mut(|slot| *slot = Some(handle));
     }
 }

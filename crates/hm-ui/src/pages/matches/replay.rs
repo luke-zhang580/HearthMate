@@ -179,7 +179,7 @@ fn start_play(key: String, len: usize) {
         move || tick(&key, len),
         Duration::from_millis(PLAY_INTERVAL_MS),
     );
-    if let Ok(handle) = handle {
+    if let Some(handle) = handle {
         PLAY_TIMER.with_borrow_mut(|slot| *slot = Some(handle));
     }
 }

@@ -630,9 +630,8 @@ fn arm_range_commit(env: SettingsCtx, key: String, value: f64) {
         RANGE_TIMER.with_borrow_mut(|slot| *slot = None);
         spawn_write(env, one(&key, Value::from(value)));
     };
-    match crate::timers::timeout(commit, Duration::from_millis(200)) {
-        Ok(handle) => RANGE_TIMER.with_borrow_mut(|slot| *slot = Some(handle)),
-        Err(err) => leptos::logging::warn!("[hm-ui] 滑杆去抖计时失败：{err:?}"),
+    if let Some(handle) = crate::timers::timeout(commit, Duration::from_millis(200)) {
+        RANGE_TIMER.with_borrow_mut(|slot| *slot = Some(handle));
     }
 }
 

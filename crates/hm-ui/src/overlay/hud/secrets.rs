@@ -251,7 +251,7 @@ impl SecretToggle {
             },
             SECRET_ECHO_TIMEOUT,
         );
-        let _ = self.timer.try_set_value(handle.ok());
+        let _ = self.timer.try_set_value(handle);
     }
 
     fn clear_timer(self) {

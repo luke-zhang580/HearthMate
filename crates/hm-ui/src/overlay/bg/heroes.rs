@@ -144,7 +144,7 @@ fn HeroGroup(at: Memo<Option<usize>>) -> impl IntoView {
             timer.set_value(None);
             linger.set(false);
         };
-        if let Ok(handle) = crate::timers::timeout(done, LINGER) {
+        if let Some(handle) = crate::timers::timeout(done, LINGER) {
             timer.set_value(Some(handle));
         }
     };

@@ -224,7 +224,7 @@ fn schedule_refetch(ctx: AppCtx) {
         },
         Duration::from_millis(150),
     );
-    if let Ok(handle) = handle {
+    if let Some(handle) = handle {
         REFETCH_TIMER.with_borrow_mut(|t| *t = Some(handle));
     }
 }
@@ -1575,9 +1575,8 @@ fn arm_ref_stall_timer(st: ArenaStore, wait_ms: f64) {
         },
         Duration::from_millis(wait_ms.ceil().max(1.0) as u64),
     );
-    match handle {
-        Ok(handle) => REF_STALL_TIMER.with_borrow_mut(|t| *t = Some(handle)),
-        Err(err) => leptos::logging::warn!("[hm-ui] 参考榜超时计时失败：{err:?}"),
+    if let Some(handle) = handle {
+        REF_STALL_TIMER.with_borrow_mut(|t| *t = Some(handle));
     }
 }
 

@@ -436,7 +436,7 @@ fn schedule_tick(
             schedule_tick(now, anchor, live, handle);
         }
     };
-    if let Ok(h) = crate::timers::timeout(tick, Duration::from_millis(delay as u64)) {
+    if let Some(h) = crate::timers::timeout(tick, Duration::from_millis(delay as u64)) {
         handle.set_value(Some(h));
     }
 }

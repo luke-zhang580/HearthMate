@@ -1461,9 +1461,8 @@ fn on_mouseover(ev: &Event) {
         return;
     }
     clear_hover_timer();
-    match crate::timers::timeout(move || show_from_anchor(row), HOVER_DELAY) {
-        Ok(handle) => with_session(|s| s.hover_timer = Some(handle)),
-        Err(err) => leptos::logging::warn!("[hm-ui] 卡牌大图定时器失败：{err:?}"),
+    if let Some(handle) = crate::timers::timeout(move || show_from_anchor(row), HOVER_DELAY) {
+        with_session(|s| s.hover_timer = Some(handle));
     }
 }
 

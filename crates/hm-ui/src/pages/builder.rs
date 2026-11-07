@@ -242,7 +242,7 @@ fn schedule_search() {
         },
         Duration::from_millis(200),
     );
-    if let Ok(handle) = handle {
+    if let Some(handle) = handle {
         SEARCH_TIMER.with_borrow_mut(|t| *t = Some(handle));
     }
 }

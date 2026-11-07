@@ -164,7 +164,7 @@ fn highlight_anchor(anchor: &str) {
     let _rect = hit.get_bounding_client_rect();
     let _added = classes.add_1("deeplink-hit");
     let target = hit.clone();
-    if let Ok(handle) = crate::timers::timeout(
+    if let Some(handle) = crate::timers::timeout(
         move || {
             HIT_TIMER.with_borrow_mut(|slot| *slot = None);
             let _removed = target.class_list().remove_1("deeplink-hit");

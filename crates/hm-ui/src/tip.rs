@@ -461,7 +461,7 @@ pub(crate) fn hover(target: web_sys::Element) {
         },
         Duration::from_millis(SHOW_DELAY_MS),
     );
-    if let Ok(timer) = armed {
+    if let Some(timer) = armed {
         TIMER.set(Some(timer));
     }
 }

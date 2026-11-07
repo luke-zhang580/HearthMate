@@ -156,7 +156,7 @@ fn clear_timer(id: u64) {
 
 fn arm(id: u64, duration_ms: u32) {
     clear_timer(id);
-    if let Ok(handle) = crate::timers::timeout(
+    if let Some(handle) = crate::timers::timeout(
         move || remove(id),
         Duration::from_millis(u64::from(duration_ms)),
     ) {

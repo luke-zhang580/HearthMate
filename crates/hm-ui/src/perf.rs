@@ -169,8 +169,8 @@ pub fn start(params: &Params, ready: Rc<Ready>, hooks: FrameHooks) {
         move || driver.tick(&on_raf)
     };
     match crate::timers::interval(tick, Duration::from_millis(u64::from(params.interval_ms))) {
-        Ok(handle) => driver.interval.set(Some(handle)),
-        Err(_) => set_data(&driver.node, "data-state", "error"),
+        Some(handle) => driver.interval.set(Some(handle)),
+        None => set_data(&driver.node, "data-state", "error"),
     }
 }
 

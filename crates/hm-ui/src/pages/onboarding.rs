@@ -234,7 +234,7 @@ fn start_collapse(tr: Tr, ses: Session) {
             let _saved = write_setting(tr, json!({ "onboardingDone": true })).await;
         });
     };
-    if let Ok(handle) = crate::timers::timeout(fire, Duration::from_millis(400)) {
+    if let Some(handle) = crate::timers::timeout(fire, Duration::from_millis(400)) {
         COLLAPSE_TIMER.set(Some(handle));
     }
 }
