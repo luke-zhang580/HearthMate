@@ -603,17 +603,19 @@ mod tests {
     /// 恢复后冻结——重连重打的快照写不进起手。
     #[test]
     fn mulligan_capture_survives_reconnect_snapshot() {
-        let deal = |eid: i64, card: &str| -> PowerEvent {
-            serde_json::from_value(serde_json::json!({
-                "type": "zone", "entityId": eid, "cardId": card, "controller": 1,
-                "from": "DECK", "to": "HAND", "duringMulligan": false,
-                "beingPlayed": false, "setupPhase": true, "premium": 0
-            }))
-            .expect("zone 事件")
-        };
+        use crate::test_support::scenario::{dealt, effect_parser, lines};
+        // 开局发牌期：我方牌库 20 / 21 / 22 / 30 已知，前三张发进手牌（DECK→HAND，setup_phase）。
+        let mut p = effect_parser();
+        let opening = lines(
+            &mut p,
+            &format!(
+                "{}@20 z=HAND\n@21 z=HAND\n@22 z=HAND",
+                dealt("20:A:1:DECK 21:B:1:DECK 22:C:1:DECK 30:D:1:DECK")
+            ),
+        );
         let mut cs = ConstructedSession::default();
-        for (eid, card) in [(20, "A"), (21, "B"), (22, "C")] {
-            cs.mulligan_capture.on_event(&deal(eid, card), 1);
+        for ev in &opening {
+            cs.mulligan_capture.on_event(ev, 1);
         }
         let before = cs.mulligan_capture.hands();
         assert!(before.is_some(), "用例前提：有起手");
@@ -623,7 +625,9 @@ mod tests {
         let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
         assert_eq!(fresh.mulligan_capture.hands(), before);
         assert!(fresh.mulligan_capture.is_frozen());
-        fresh.mulligan_capture.on_event(&deal(30, "D"), 1);
+        for ev in &lines(&mut p, "@30 z=HAND") {
+            fresh.mulligan_capture.on_event(ev, 1);
+        }
         assert_eq!(fresh.mulligan_capture.hands(), before, "恢复后不再收");
     }
 

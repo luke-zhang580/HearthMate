@@ -4,7 +4,9 @@
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::{effect_parser, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use hm_core::types::{DynamicRelatedKind, MatchSide};
@@ -104,30 +106,18 @@ fn tag(
     }
 }
 
-fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
-    PowerEvent::Zone {
-        entity_id,
-        card_id: card_id.into(),
-        controller,
-        from: from.into(),
-        to: to.into(),
-        during_mulligan: false,
-        being_played: false,
-        setup_phase: false,
-        premium: 0,
-        creator_card_id: None,
-        creator_dbf_id: None,
-        from_controller: None,
-        secret_triggered: None,
-        dormant: None,
-        deathrattle: None,
-        reborn: None,
-        card_type: None,
-        identity_changed: None,
-        synthesized_snapshot: None,
-        secret_triggered_in_play: None,
-        block_ctx: None,
-    }
+/// 场景行经解析器喂给 tracker（一批）。
+fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
+    feed(t, lines(p, text));
+}
+
+/// 解析器在对局中建好 `entities`（场景行，区移动喂给 tracker）。开局、本地玩家与回合已由 [`tracker`]
+/// 直接喂入，解析器只补自己的实体表。
+fn begun(t: &mut Tracker, entities: &str) -> PowerLogParser {
+    let mut p = effect_parser();
+    lines(&mut p, "@1 STEP=MAIN_READY");
+    log(t, &mut p, &format!("{entities}\n@1 STEP=MAIN_ACTION"));
+    p
 }
 
 fn ids(t: &Tracker, card_id: &str, side: MatchSide, entity_id: Option<i64>) -> Option<Vec<String>> {
@@ -144,6 +134,11 @@ fn want(list: &[&str]) -> Option<Vec<String>> {
 #[test]
 fn reborn_pool_lists_unique_minions_after_game_start() {
     let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+200 MINION_A\n:t=M\n:p=1\n:z=PLAY\n+201 MINION_A\n:t=M\n:p=1\n:z=PLAY\n\
+         +202 MINION_B\n:t=M\n:p=1\n:z=PLAY\n+300 MINION_B\n:t=M\n:p=2\n:z=PLAY",
+    );
     feed(
         &mut t,
         vec![
@@ -160,17 +155,11 @@ fn reborn_pool_lists_unique_minions_after_game_start() {
         ids(&t, "CAP_806", MatchSide::Opp, None),
         want(&["MINION_B"])
     );
-    feed(&mut t, vec![zone(202, "MINION_B", 1, "PLAY", "GRAVEYARD")]);
+    log(&mut t, &mut p, "@202 z=GRAVEYARD");
     let mut still = ids(&t, "CAP_806", MatchSide::Me, None).expect("墓地仍算");
     still.sort();
     assert_eq!(still, ["MINION_A", "MINION_B"]);
-    feed(
-        &mut t,
-        vec![
-            zone(200, "MINION_A", 1, "PLAY", "SETASIDE"),
-            zone(201, "MINION_A", 1, "PLAY", "SETASIDE"),
-        ],
-    );
+    log(&mut t, &mut p, "@200 z=SETASIDE\n@201 z=SETASIDE");
     assert_eq!(
         ids(&t, "CAP_806", MatchSide::Me, None),
         want(&["MINION_B"]),
@@ -248,6 +237,7 @@ fn reborn_pool_skips_setup_and_hides_on_history_gap() {
 #[test]
 fn nightmare_pool_lists_spells_after_wallow() {
     let mut t = tracker();
+    let mut p = begun(&mut t, "+52 GIFT_B\n:t=S\n:p=1\n:z=DECK");
     feed(
         &mut t,
         vec![
@@ -262,7 +252,7 @@ fn nightmare_pool_lists_spells_after_wallow() {
         ids(&t, "EDR_487", MatchSide::Me, Some(50)),
         want(&["GIFT_A", "GIFT_B"])
     );
-    feed(&mut t, vec![zone(52, "GIFT_B", 1, "DECK", "SETASIDE")]);
+    log(&mut t, &mut p, "@52 z=SETASIDE");
     assert_eq!(
         ids(&t, "EDR_487", MatchSide::Me, Some(50)),
         want(&["GIFT_A"])

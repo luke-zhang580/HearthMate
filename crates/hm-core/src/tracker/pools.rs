@@ -2307,9 +2307,10 @@ mod tests {
         BgMinionPool, CardData, CardPoolFormat, CardsDb, MechanicFacts, RelatedGroups,
     };
     use crate::events::PowerEvent as E;
+    use crate::log::power::PowerLogParser as P;
     use crate::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
     use crate::rules::RuleSet;
-    use crate::test_support::scenario::{cast_scenario, played, power, ready, zone};
+    use crate::test_support::scenario::{cast_scenario, dealt, effect_parser, lines, power, ready};
     use crate::test_support::MapCardsDb;
     use crate::tracker::Tracker;
     use crate::types::{
@@ -2431,6 +2432,41 @@ mod tests {
                 log_time: None,
             }],
         );
+    }
+
+    /// 解析器开到第 3 回合我方行动。开局、本地玩家与回合已由 [`ready`] 直接喂给 tracker（见
+    /// [`tracker_on`]），这里只建解析器自己的实体表：`setup`（场景行）在开局发牌期解析，事件不喂 tracker。
+    fn parser(setup: &str) -> P {
+        let mut p = effect_parser();
+        lines(
+            &mut p,
+            &format!("{setup}@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1"),
+        );
+        p
+    }
+
+    /// 场景行经解析器喂给 tracker（一批）。
+    fn log(p: &mut P, t: &mut Tracker, text: &str) {
+        power(p, t, text, usize::MAX);
+    }
+
+    /// `side` 方手里的牌（实体 `eid`、卡号 `card`）在自己的 PLAY 块里打出（HAND→PLAY，`being_played`），
+    /// 经解析器喂给 tracker。
+    fn play(p: &mut P, t: &mut Tracker, plays: &[(i64, &str, i64)]) {
+        let text: Vec<String> = plays
+            .iter()
+            .map(|(eid, card, side)| {
+                let card_type = t
+                    .cards
+                    .get(card)
+                    .and_then(|c| c.card_type.clone())
+                    .expect(card);
+                format!(
+                    "+{eid} {card}\n:t={card_type}\n:p={side}\n:z=HAND\n>PLAY {eid} 0\n@{eid} z=PLAY\n."
+                )
+            })
+            .collect();
+        log(p, t, &text.join("\n"));
     }
 
     /// `card-support-questions.md` Q8：克罗米的“本局打出过”要看打出记录，记录有缺口时整块不出。
@@ -2556,7 +2592,8 @@ mod tests {
     #[test]
     fn turn_windows_reopen_after_the_gap_turn() {
         let mut t = timeline_tracker();
-        send(&mut t, &[played(10, "F1", 1, "PLAY")]);
+        let mut p = parser("");
+        play(&mut p, &mut t, &[(10, "F1", 1)]);
         assert_eq!(pool(&t, "DAL_558", Me), want(&["F1"]));
         reconnect(&mut t);
         assert_eq!(pool(&t, "DAL_558", Me), None, "缺口回合尚未观测");
@@ -2569,74 +2606,70 @@ mod tests {
             "第 10 回合断线前的部分可能有施法"
         );
         turn(&mut t, 11, 2);
-        send(&mut t, &[played(20, "M1", 2, "PLAY")]);
+        play(&mut p, &mut t, &[(20, "M1", 2)]);
         turn(&mut t, 12, 1);
         assert_eq!(pool(&t, "WW_053", Me), want(&["M1"]));
         assert_eq!(pool(&t, "DAL_558", Me), want(&[]));
-        send(&mut t, &[played(11, "F2", 1, "PLAY")]);
+        play(&mut p, &mut t, &[(11, "F2", 1)]);
         assert_eq!(pool(&t, "DAL_558", Me), want(&["F2"]));
     }
 
     #[test]
     fn first_record_after_the_gap_bounds_the_gap_turn() {
         let mut t = timeline_tracker();
+        let mut p = parser("");
         reconnect(&mut t);
-        send(&mut t, &[played(10, "F1", 1, "PLAY")]);
+        play(&mut p, &mut t, &[(10, "F1", 1)]);
         assert_eq!(pool(&t, "DAL_558", Me), None);
         turn(&mut t, 4, 2);
         turn(&mut t, 5, 1);
         assert_eq!(pool(&t, "DAL_558", Me), want(&[]));
-        send(&mut t, &[played(11, "F2", 1, "PLAY")]);
+        play(&mut p, &mut t, &[(11, "F2", 1)]);
         assert_eq!(pool(&t, "DAL_558", Me), want(&["F2"]));
     }
 
     #[test]
     fn overflow_only_hides_the_dropped_turns() {
         let mut t = timeline_tracker();
+        let mut p = parser("");
         let limit = crate::tracker::constructed::MAX_PLAY_TIMELINE as i64;
-        let plays: Vec<_> = (0..=limit)
-            .map(|n| played(100 + n, "M1", 1, "PLAY"))
-            .collect();
-        send(&mut t, &plays);
+        let plays: Vec<_> = (0..=limit).map(|n| (100 + n, "M1", 1)).collect();
+        play(&mut p, &mut t, &plays);
         assert_eq!(pool(&t, "JAIL_500", Me), None);
         turn(&mut t, 4, 2);
         turn(&mut t, 5, 1);
-        send(&mut t, &[played(600, "M2", 1, "PLAY")]);
+        play(&mut p, &mut t, &[(600, "M2", 1)]);
         assert_eq!(pool(&t, "JAIL_500", Me), want(&["M2"]));
     }
 
     #[test]
     fn last_played_needs_a_hit_after_the_gap() {
         let mut t = timeline_tracker();
-        send(
-            &mut t,
-            &[played(10, "MAGE_M", 1, "PLAY"), played(20, "M1", 2, "PLAY")],
-        );
+        let mut p = parser("");
+        play(&mut p, &mut t, &[(10, "MAGE_M", 1), (20, "M1", 2)]);
         assert_eq!(pool(&t, "VAC_333", Me), want(&["MAGE_M"]));
         assert_eq!(pool(&t, "CS3_005", Me), want(&["M1"]));
         reconnect(&mut t);
         assert_eq!(pool(&t, "VAC_333", Me), None);
         assert_eq!(pool(&t, "CS3_005", Me), None);
-        send(&mut t, &[played(21, "M2", 2, "PLAY")]);
+        play(&mut p, &mut t, &[(21, "M2", 2)]);
         assert_eq!(pool(&t, "CS3_005", Me), want(&["M2"]));
     }
 
     #[test]
     fn history_gap_hides_aggregate_sets() {
         let mut t = timeline_tracker();
+        let mut p = parser("");
+        play(&mut p, &mut t, &[(10, "F1", 1), (20, "M1", 2)]);
         send(
             &mut t,
-            &[
-                played(10, "F1", 1, "PLAY"),
-                played(20, "M1", 2, "PLAY"),
-                E::SecretTriggered {
-                    entity_id: 30,
-                    card_id: "SECRET_A".into(),
-                    controller: 1,
-                    block_seq: 30,
-                    root_block_seq: 30,
-                },
-            ],
+            &[E::SecretTriggered {
+                entity_id: 30,
+                card_id: "SECRET_A".into(),
+                controller: 1,
+                block_seq: 30,
+                root_block_seq: 30,
+            }],
         );
         let queries = [
             ("TTN_476", want(&["N1"])),
@@ -2704,6 +2737,12 @@ mod tests {
             ),
         ];
         let mut t = tracker(cards, &files);
+        // 解析器的牌库张数与下面喂给 tracker 的最终张数一致（我方 3、对手 30），打出时它发出的张数才对得上。
+        let decks: Vec<String> = (200..203)
+            .map(|eid| format!("{eid}::1:DECK"))
+            .chain((300..330).map(|eid| format!("{eid}::2:DECK")))
+            .collect();
+        let mut p = parser(&dealt(&decks.join(" ")));
         for (id, count) in [("D_MIN", 2), ("D_SPELL", 1)] {
             let dbf = t.cards.get(id).map(|c| c.dbf_id).expect(id);
             t.deck.add(dbf, count);
@@ -2744,7 +2783,7 @@ mod tests {
         );
         assert_eq!(branch(&t, "CATA_820", "deck"), want(&["D_MIN"]));
         assert_eq!(pool(&t, "DRAW_X", Me), want(&["D_MIN"]));
-        send(&mut t, &[played(30, "EDR_873", 1, "PLAY")]);
+        play(&mut p, &mut t, &[(30, "EDR_873", 1)]);
         assert_eq!(
             branch(&t, "CATA_820", "deck"),
             None,
@@ -2765,14 +2804,10 @@ mod tests {
             with(card("LOW", "MINION", "NEUTRAL"), |c| c.cost = 2),
         ];
         let mut t = tracker(cards, &[("genPool.json", rules)]);
+        let mut p = parser("");
         for (eid, id) in [(40, "CATA_002"), (41, "LOW")] {
-            send(
-                &mut t,
-                &[
-                    zone(eid, id, 1, "HAND", "PLAY"),
-                    zone(eid, id, 1, "PLAY", "GRAVEYARD"),
-                ],
-            );
+            play(&mut p, &mut t, &[(eid, id, 1)]);
+            log(&mut p, &mut t, &format!("@{eid} z=GRAVEYARD"));
         }
         assert_eq!(pool(&t, "CATA_002", Me), want(&["CATA_002"]));
     }
@@ -3052,8 +3087,12 @@ mod tests {
         };
         let board = |unknown: &[&str]| {
             let mut t = tracker_with_unknown(cards.clone(), &[rules()], unknown);
-            send(&mut t, &[zone(60, "M_NEW", 1, "HAND", "PLAY")]);
-            t.cs.entity_cost.insert(60, 3);
+            let mut p = parser("");
+            log(
+                &mut p,
+                &mut t,
+                "+60 M_NEW\n:t=MINION\n:p=1\n:COST=3\n:z=HAND\n>PLAY 60 0\n@60 z=PLAY\n.",
+            );
             t
         };
         assert_eq!(pool(&board(&[]), "CATA_567", Me), want(&["FOUR"]));

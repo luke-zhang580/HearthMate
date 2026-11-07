@@ -4920,7 +4920,7 @@ mod tests {
     use crate::cards_db::CardData;
     use crate::events::PowerEvent as E;
     use crate::log::power::PowerLogParser as P;
-    use crate::test_support::scenario::{card, header, power, ready, zone};
+    use crate::test_support::scenario::{card, header, lines, power, ready};
     use crate::test_support::MapCardsDb;
     use crate::tracker::Tracker;
     use indexmap::IndexSet;
@@ -5349,30 +5349,56 @@ BLOCK_END",
         );
     }
 
+    /// 开局发进牌库的隐藏牌 70 之后带上费用 3；再由 `CHANGE_ENTITY` 以新身份 Y 移到手里：
+    /// 换身份的区移动作废旧费用，解析器随后按新身份重新发布费用 5。两步分开喂，先验「作废」
+    /// 再验「重发」——合在一批里看不出旧费用有没有被清掉，只会被 5 盖住。
     #[test]
     fn identity_change_on_a_zone_move_clears_the_cached_cost() {
         let mut t = ready(Tracker::new(Box::new(MapCardsDb::default())));
-        let cost: E = serde_json::from_value(serde_json::json!({
-            "type": "entityTag", "entityId": 70, "controller": 1, "cardId": "X",
-            "tag": "COST", "value": 3, "zone": "DECK"
-        }))
-        .expect("cost tag");
-        let mut dealt = zone(70, "", 1, "CREATED", "DECK");
-        if let E::Zone { setup_phase, .. } = &mut dealt {
-            *setup_phase = true;
-        }
-        let mut drawn = zone(70, "Y", 1, "DECK", "HAND");
-        if let E::Zone {
-            identity_changed, ..
-        } = &mut drawn
-        {
-            *identity_changed = Some(true);
-        }
-        t.feed_power_events(&[dealt, cost], false, true);
+        let mut p = P::new();
+        t.feed_power_events(&header(&mut p), false, true);
+        t.feed_power_events(
+            &[E::LocalPlayer {
+                player_id: 1,
+                name: Some("Alice#111".into()),
+            }],
+            false,
+            true,
+        );
+        power(
+            &mut p,
+            &mut t,
+            "+70\n:p=1\n:z=DECK\n@1 STEP=MAIN_READY\n@70 COST=3",
+            usize::MAX,
+        );
         assert_eq!(t.cs.entity_cost.get(&70), Some(&3));
-        t.feed_power_events(&[drawn], false, true);
-        assert_eq!(t.cs.entity_cost.get(&70), None);
+        let moved = lines(&mut p, "!70 Y\n:COST=5\n:z=HAND\n@1 STEP=MAIN_ACTION");
+        let zone_at = moved
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    E::Zone {
+                        entity_id: 70,
+                        identity_changed: Some(true),
+                        ..
+                    }
+                )
+            })
+            .expect("换身份的区移动");
+        t.feed_power_events(&moved[..=zone_at], false, true);
+        assert_eq!(
+            t.cs.entity_cost.get(&70),
+            None,
+            "换身份的区移动作废旧身份的费用"
+        );
         assert!(t.cs.my_deck_model_tainted, "牌库里的牌变形了");
+        t.feed_power_events(&moved[zone_at + 1..], false, true);
+        assert_eq!(
+            t.cs.entity_cost.get(&70),
+            Some(&5),
+            "解析器随后按新身份重新发布费用"
+        );
     }
 
     #[test]
@@ -5495,9 +5521,33 @@ BLOCK_END",
         assert_eq!(hidden, None, "未公开的手牌不是完整定义");
     }
 
+    /// 客户端内重连快照重放 `entities`（场景行）：另起一个解析器从 [`RECREATE`] 重放，只把带
+    /// `synthesized_snapshot` 的区移动喂给 `t`（与 `tracker::tests::opp_secret_and_minion` 同口径，
+    /// 重连开局本身不喂，隔离快照重定义），返回重放后的解析器供快照之后的日志行使用。
+    fn replay_snapshot(t: &mut Tracker, entities: &str) -> P {
+        let mut p = P::new();
+        let redefined: Vec<E> = lines(
+            &mut p,
+            &format!("{RECREATE}\n{entities}\n@1 STEP=MAIN_ACTION"),
+        )
+        .into_iter()
+        .filter(|e| {
+            matches!(
+                e,
+                E::Zone {
+                    synthesized_snapshot: Some(true),
+                    ..
+                }
+            )
+        })
+        .collect();
+        t.feed_power_events(&redefined, false, true);
+        p
+    }
+
     /// 场上随从 60（嘲讽 + 圣盾）与手牌 80（嘲讽），之后取一个动作检查点（块序 7），
-    /// 再由快照重放把两者重新定义一次。
-    fn snapshot_redefined_after_checkpoint(chunk: usize) -> Tracker {
+    /// 再由快照重放把两者重新定义一次；返回重放后的解析器。
+    fn snapshot_redefined_after_checkpoint(chunk: usize) -> (Tracker, P) {
         let mut t = ready(Tracker::new(Box::new(MapCardsDb::from_cards([card(
             "K1", 2, "MINION",
         )]))));
@@ -5535,26 +5585,18 @@ BLOCK_END",
             entity_id: 80,
             block_seq: 7,
         };
-        let redefined = [(60, "PLAY"), (80, "HAND")].map(|(id, to)| {
-            let mut ev = zone(id, "K1", 1, "CREATED", to);
-            if let E::Zone {
-                synthesized_snapshot,
-                ..
-            } = &mut ev
-            {
-                *synthesized_snapshot = Some(true);
-            }
-            ev
-        });
         t.feed_power_events(&[checkpoint], false, true);
-        t.feed_power_events(&redefined, false, true);
-        t
+        let p = replay_snapshot(
+            &mut t,
+            "+60 K1\n:t=M\n:p=1\n:z=PLAY\n+80 K1\n:t=M\n:p=1\n:z=HAND",
+        );
+        (t, p)
     }
 
     #[test]
     fn rollback_restores_partial_keywords_with_the_keyword_table() {
         let [line, batch] = BOTH.map(|chunk| {
-            let mut t = snapshot_redefined_after_checkpoint(chunk);
+            let (mut t, _) = snapshot_redefined_after_checkpoint(chunk);
             let redefined = (t.cs.keywords_unlisted(60), t.cs.keywords_unlisted(80));
             t.feed_power_events(&[E::ActionRollback { block_seq: 7 }], false, true);
             (
@@ -5574,20 +5616,18 @@ BLOCK_END",
         );
     }
 
+    /// 快照之后 60 阵亡、80 在手里变形（`CHANGE_ENTITY`，解析器发出换身份的揭示）。
     #[test]
     fn leaving_or_transforming_forgets_partial_keywords_with_the_keyword_table() {
         let [line, batch] = BOTH.map(|chunk| {
-            let mut t = snapshot_redefined_after_checkpoint(chunk);
+            let (mut t, mut p) = snapshot_redefined_after_checkpoint(chunk);
             assert!(t.cs.keywords_unlisted(60) && t.cs.keywords_unlisted(80));
-            let mut transformed = zone(80, "K2", 1, "HAND", "HAND");
-            if let E::Zone {
-                identity_changed, ..
-            } = &mut transformed
-            {
-                *identity_changed = Some(true);
-            }
-            let died = zone(60, "K1", 1, "PLAY", "GRAVEYARD");
-            t.feed_power_events(&[died, transformed], false, true);
+            power(
+                &mut p,
+                &mut t,
+                "@60 z=GRAVEYARD\n!80 K2\n:z=HAND\n@1 STEP=MAIN_ACTION",
+                chunk,
+            );
             [60, 80].map(|id| {
                 (
                     t.cs.keywords_unlisted(id),
