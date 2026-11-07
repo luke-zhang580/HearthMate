@@ -134,13 +134,14 @@ fn overlay_notify_blocking(app: AppHandle, window: Window, notice: Option<Value>
 mod tests {
     use super::record_overlay_hint_shown;
     use crate::context::{AppContext, AppPaths, I18n};
-    use crate::settings::{FileSecretStore, SettingsStore};
+    use crate::secrets::FileStore;
+    use crate::settings::SettingsStore;
 
     fn ctx(dir: &std::path::Path) -> AppContext {
         let paths = AppPaths::from_user_data(dir.to_path_buf(), dir.join("locales"));
         let settings = SettingsStore::load(
             paths.settings_file.clone(),
-            Box::new(FileSecretStore::new(dir)),
+            Box::new(FileStore::in_dir(dir)),
             0,
         );
         AppContext::new(

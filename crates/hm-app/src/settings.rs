@@ -12,25 +12,27 @@
 //! | `settingsSchema.redactSettings` / `SECRET_PLACEHOLDER` | [`redact_settings`] / [`SECRET_PLACEHOLDER`] |
 //! | `settingsSchema.restrictSettingsPatchToOverlayKeys` | [`restrict_settings_patch_to_overlay_keys`] |
 //! | `settingsSchema.settingsPatchIsGeometryOnly` 与各 `SETTINGS_*_KEYS` | [`settings_patch_is_geometry_only`] / 本模块同名常量 |
-//! | `settingsSchema.autoLaunchLoginSettings` / `autoLaunchNeedsWrite` | [`auto_launch_login_settings`] / `auto_launch_needs_write`（hm-domain，只在测试里编） |
+//! | `settingsSchema.autoLaunchLoginSettings` | [`auto_launch_login_settings`] |
 //! | `settings.SettingsStore` | [`SettingsStore`] |
 //! | `i18n.normalizeLang` | [`normalize_lang`] |
 //!
 //! # 落盘与读盘
 //!
 //! 落盘体由 `AppSettings` 序列化而来（camelCase、字段顺序 = `hm_core::types::AppSettings` 的声明顺序），
-//! 密钥只留 `keyring:v1:` 占位（[`SecretStore`]）。读盘走「版本校验 → 净化 → `{...defaults, ...clean}`」：
+//! 密钥只留 `keyring:v1:` 占位（真值在凭据后端，[`crate::secrets::SecretStore`]）。读盘走「版本校验 → 净化 →
+//! `{...defaults, ...clean}`」，解析、形状检查与留底用 [`hm_data::fs::safe_json`] 的安全读：
 //!
 //! - 解析失败、根不是对象、`settingsVersion` 不是当前版本（含缺键）：整份按坏档处理——改名留底
 //!   `settings.json.corrupt-<ts>`、按出厂值运行、状态页提示；
+//! - 含非法 UTF-8 的当前版本文件有损读入，原始字节复制留底，状态页提示；
 //! - 认识但值非法的键丢弃 → 回落默认值（不是回落到「上一次的值」）；不认识的键丢弃，下次落盘不再写出；
-//! - 读失败（文件在但读不动）时本次会话**拒绝一切落盘**，防止默认值覆盖用户设置。
+//! - 读失败（文件在但读不动）或坏档没留住副本时本次会话**拒绝一切落盘**，防止默认值覆盖用户设置。
 //!
 //! # 纯规则在 hm-domain
 //!
-//! schema、净化、脱敏与默认值（上表除 `SettingsStore` 以外的各行）在
-//! [`hm_domain::settings_rules`]（WP-2C W2 / P2-1），本模块整体 `pub use` 转出，`crate::settings::…`
-//! 路径不变；这里只剩落盘、密钥后端与 `SettingsStore`。
+//! schema、净化、脱敏与默认值（上表除 `SettingsStore` 以外的各行）在 [`hm_domain::settings_rules`]，
+//! 本模块整体 `pub use` 转出，`crate::settings::…` 路径不变；这里只剩落盘与 `SettingsStore`，密钥后端在
+//! [`crate::secrets`]。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,6 +40,9 @@ use std::sync::Arc;
 
 use hm_core::types::{AppSettings, SecretIssueKind};
 use serde_json::{Map, Value};
+
+use crate::integration_error::IntegrationError;
+use crate::secrets::SecretStore;
 
 /// 设置页宿主元数据（M-08，WASM 批 3）：行 / 控件 / 依赖规则 / 普通模式排布，与本模块的 schema 同源。
 pub mod ui_schema;
@@ -75,122 +80,20 @@ fn warn_oversized_json_settings(raw: &Value) {
 
 /* ─────────────────────────────── 密钥 ─────────────────────────────── */
 
-/// 密钥后端：**系统凭据管理器**（Windows Credential Manager，经 `keyring` crate），settings.json 里只留
-/// `keyring:v1:` 占位。
-///
-/// Linux 上没有凭据管理器依赖（不引 libsecret），走 [`FileSecretStore`] 文件回落，
-/// 并在诊断里标注 `secrets=file-fallback`。**Linux 只是开发宿主，此路径不作生产承诺。**
-pub trait SecretStore: std::fmt::Debug + Send + Sync {
-    /// 后端名，进诊断包。
-    fn backend(&self) -> &'static str;
-    /// 读一个密钥。
-    ///
-    /// IR-D-06：`Ok(None)` 与 `Err` 是两回事——前者是「后端能查、条目确实不存在」
-    /// （例如把备份恢复到另一台机器），后者是「后端本身查不动」（钥匙环被锁定等）。
-    /// 旧实现把两者都折成 `None`，界面上看不出该不该提示用户重填。
-    fn get(&self, key: &str) -> Result<Option<String>, String>;
-    /// 写一个密钥（空串等于删除）。失败返回 `Err`。
-    fn set(&self, key: &str, value: &str) -> Result<(), String>;
-}
-
-/// Windows 凭据管理器（`keyring`）：薄包装 [`crate::secrets::KeyringStore`]
-/// （E1-10 / IR2-J-17：`keyring::Entry` 只在那一处构造，两套门面不再各写一份；Target Name 形态
-/// `<key>.HearthMate` 见 [`crate::secrets::KEYRING_SERVICE`]）。
-#[cfg(windows)]
-#[derive(Debug, Default)]
-pub struct KeyringSecretStore;
-
-#[cfg(windows)]
-impl SecretStore for KeyringSecretStore {
-    fn backend(&self) -> &'static str {
-        "windows-credential-manager"
-    }
-
-    fn get(&self, key: &str) -> Result<Option<String>, String> {
-        use crate::secrets::SecretStore as _;
-        crate::secrets::KeyringStore.get(key).map_err(|e| {
-            tracing::warn!("[settings] 读凭据失败 {key}: {e}");
-            keyring_error_detail(e)
-        })
-    }
-
-    fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        use crate::secrets::SecretStore as _;
-        let store = crate::secrets::KeyringStore;
-        // 空串 = 删除（不存在视为成功，与旧实现同）
-        if value.is_empty() {
-            store.delete(key)
-        } else {
-            store.set(key, value)
-        }
-        .map_err(keyring_error_detail)
+/// 写一个密钥：空串是用户清空，删掉凭据后端里的条目（不存在视为成功）。
+fn write_secret(store: &dyn SecretStore, key: &str, value: &str) -> Result<(), IntegrationError> {
+    if value.is_empty() {
+        store.delete(key)
+    } else {
+        store.set(key, value)
     }
 }
 
-/// 集成那一侧的密钥错误 → 设置这一侧的错误串（保持旧实现的文案：只要后端给的原因）。
-#[cfg(windows)]
-fn keyring_error_detail(e: crate::integration_error::IntegrationError) -> String {
+/// 凭据后端的错误 → [`SettingsError::Write`] 的原因（用户看得到）：只要后端给的原因。
+fn secret_error_detail(e: IntegrationError) -> String {
     match e {
-        crate::integration_error::IntegrationError::Secret { detail, .. } => detail,
+        IntegrationError::Secret { detail, .. } => detail,
         other => other.to_string(),
-    }
-}
-
-/// Linux 开发宿主的回落：`<userData>/secrets.json`，**明文**。
-///
-/// 只为让 Linux 上的端到端能跑通；生产目标平台是 Windows，那条路走凭据管理器。
-/// 文件实现与集成那一侧共用 [`crate::secrets::FileStore`]（E1-10）：同一个文件、
-/// 同一把进程内互斥、`0600` 创建。旧实现自己走设置的原子写（按 umask 建文件），两套门面
-/// 各自读改写同一个文件，并发时互相覆盖对方的键。
-#[derive(Debug)]
-pub struct FileSecretStore {
-    inner: crate::secrets::FileStore,
-}
-
-impl FileSecretStore {
-    #[must_use]
-    pub fn new(user_data_dir: &Path) -> Self {
-        FileSecretStore {
-            inner: crate::secrets::FileStore::in_dir(user_data_dir),
-        }
-    }
-}
-
-impl SecretStore for FileSecretStore {
-    fn backend(&self) -> &'static str {
-        "file-fallback"
-    }
-
-    fn get(&self, key: &str) -> Result<Option<String>, String> {
-        use crate::secrets::SecretStore as _;
-        self.inner.get(key).map_err(|e| {
-            tracing::warn!("[settings] 读密钥文件失败 {key}: {e}");
-            e.to_string()
-        })
-    }
-
-    fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        use crate::secrets::SecretStore as _;
-        if value.is_empty() {
-            self.inner.delete(key)
-        } else {
-            self.inner.set(key, value)
-        }
-        .map_err(|e| e.to_string())
-    }
-}
-
-/// 默认后端：Windows 用凭据管理器，其余平台文件回落。
-#[must_use]
-pub fn default_secret_store(user_data_dir: &Path) -> Box<dyn SecretStore> {
-    #[cfg(windows)]
-    {
-        let _ = user_data_dir;
-        Box::new(KeyringSecretStore)
-    }
-    #[cfg(not(windows))]
-    {
-        Box::new(FileSecretStore::new(user_data_dir))
     }
 }
 
@@ -216,6 +119,16 @@ pub struct SettingsIssue {
     pub ts: i64,
     pub detail: Option<String>,
     pub backup: Option<String>,
+}
+
+/// 加载时发现的坏档。
+#[derive(Debug)]
+struct CorruptNote {
+    at: i64,
+    /// 留底的文件名；`None` = 没留住副本（本次会话随之拒写）
+    backup: Option<String>,
+    /// 细分原因（`invalid-utf8` = 有损读入，原文件仍在、留了副本）
+    detail: Option<&'static str>,
 }
 
 /// `SettingsWrite::persist_payload` 的产物：落盘体 + 本次写成功的密钥磁盘形态 +
@@ -344,7 +257,7 @@ impl SettingsWrite {
                 }
                 None => None,
             };
-            match previous.map(|v| self.secrets.set(key, v)) {
+            match previous.map(|v| write_secret(self.secrets.as_ref(), key, v)) {
                 Some(Ok(())) => {}
                 Some(Err(e)) => {
                     tracing::warn!("[settings] 落盘失败后补偿凭据失败 {key}：{e}");
@@ -379,7 +292,8 @@ impl SettingsWrite {
             let disk_value = if plain.is_empty() {
                 // 读不出来产生的运行时空值 ≠ 用户主动清空
                 if dirty && on_disk.is_some_and(|v| !v.is_empty()) {
-                    self.secrets.set(key, "").map_err(SettingsError::Write)?;
+                    write_secret(self.secrets.as_ref(), key, "")
+                        .map_err(|e| SettingsError::Write(secret_error_detail(e)))?;
                     touched.push(key.to_string());
                     next_synced.remove(key);
                     String::new()
@@ -395,13 +309,13 @@ impl SettingsWrite {
                 // 后端里已经是这个值：不重写
                 placeholder
             } else {
-                match self.secrets.set(key, &plain) {
+                match write_secret(self.secrets.as_ref(), key, &plain) {
                     Ok(()) => {
                         touched.push(key.to_string());
                         next_synced.insert(key.to_string(), plain.clone());
                         placeholder
                     }
-                    Err(e) if dirty => return Err(SettingsError::Write(e)),
+                    Err(e) if dirty => return Err(SettingsError::Write(secret_error_detail(e))),
                     Err(e) => {
                         // 用户没改这个密钥、后端又坏了：保留磁盘原样，别把它擦掉
                         tracing::warn!("[settings] 写凭据失败 {key}：{e}");
@@ -458,14 +372,11 @@ pub struct SettingsStore {
     /// AR-11：保存时明文与这里一致、且磁盘占位已是 `keyring:v1:` 的密钥不再重写——
     /// 以前每次 `set`（含几何合并写的 flush）都把全部密钥重写一遍凭据管理器。
     synced_secrets: BTreeMap<String, String>,
-    load_failed: bool,
+    /// 读失败的时刻（文件在但读不动，或坏档没留住副本）；有值即本次会话拒写
     load_failed_at: Option<i64>,
-    corrupt_backup: Option<String>,
-    corrupt_at: Option<i64>,
-    /// 坏档的细分原因（`invalid-utf8` = 有损读入，原文件仍在、留了副本）
-    corrupt_detail: Option<&'static str>,
-    initial_save_error: Option<String>,
-    initial_save_error_at: Option<i64>,
+    corrupt: Option<CorruptNote>,
+    /// 最近一次落盘失败：`(时刻, 原因)`，下一次落盘成功即清
+    persist_error: Option<(i64, String)>,
     /// 逐键的密钥缺失原因（IR-D-06）：`SECRET_KEYS` 里查得到值但用不了的才登记；
     /// 用户重填成功（[`SettingsStore::commit_written`]）即清掉。
     secret_issues: BTreeMap<String, SecretIssueKind>,
@@ -516,13 +427,9 @@ impl SettingsStore {
             persisted_secrets: BTreeMap::new(),
             dirty_secrets: BTreeMap::new(),
             synced_secrets: BTreeMap::new(),
-            load_failed: false,
             load_failed_at: None,
-            corrupt_backup: None,
-            corrupt_at: None,
-            corrupt_detail: None,
-            initial_save_error: None,
-            initial_save_error_at: None,
+            corrupt: None,
+            persist_error: None,
             secret_issues: BTreeMap::new(),
             deferred_pending: false,
             revision: 1,
@@ -589,77 +496,53 @@ impl SettingsStore {
         // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来（P2-18）
         if fresh {
             if let Err(e) = store.save() {
-                store.initial_save_error = Some(e.to_string());
-                store.initial_save_error_at = Some(now_ms);
+                store.persist_error = Some((now_ms, e.to_string()));
                 tracing::warn!("[settings] 首次回写失败，按内存运行：{e}");
             }
         }
-        if store.load_failed {
+        if store.read_failed() {
             tracing::warn!("[settings] 读失败，按默认值运行且禁止落盘");
         }
         store
     }
 
-    /// 坏档自动备份为 `.corrupt-<ts>` 并回退默认值（TS `readJsonObjectSafe` 语义）。`settingsVersion` 不是当前版本的
-    /// 文件（含缺键）同样是坏档。
+    /// 读盘（[`hm_data::fs::safe_json::read_json_object_safe_with`]）：`settingsVersion` 不是当前版本的文件（含缺键）
+    /// 与解析失败、根不是对象一样是坏档，改名留底 `settings.json.corrupt-<ts>` 并回退默认值；含非法 UTF-8 的当前版本
+    /// 文件有损读入、复制留底。读不动或没留住副本时本次会话拒写：内存是默认值（或替换字符），原文件是唯一的一份。
     fn read_json_object_safe(&mut self, fresh: bool, now_ms: i64) -> Map<String, Value> {
         if fresh {
             return Map::new();
         }
-        // CR-31：按字节读 + 有损解码。GBK 记事本存过的文件以前在这里报 InvalidData，
-        // 整个会话拒写设置（TS 是有损解码，属移植回归）。
-        let read = match hm_data::fs::read_text_file_with_retry(&self.file) {
-            Ok(read) => read,
-            Err(e) => {
-                self.load_failed = true;
-                self.load_failed_at = Some(now_ms);
-                tracing::warn!("[settings] 读 settings.json 失败：{e}");
-                return Map::new();
-            }
-        };
-        match serde_json::from_str::<Value>(&read.text) {
-            Ok(Value::Object(m)) if stored_settings_version_is_current(&m) => {
-                if read.lossy {
-                    self.note_lossy_read(now_ms);
-                }
-                m
-            }
-            _ => {
-                // CR-39：共享的 backup_corrupt——备份名与 TS 一致（`settings.json.corrupt-<ts>`，
-                // 以前是 `settings.corrupt-<ts>`），且同一目标只留最新 5 份
-                self.corrupt_at = Some(now_ms);
-                match hm_data::fs::backup_corrupt(&self.file, &hm_data::clock::Clock::Fixed(now_ms))
-                {
-                    Some(backup) => {
-                        self.corrupt_backup =
-                            backup.file_name().map(|n| n.to_string_lossy().into_owned());
-                    }
-                    None => {
-                        // 没有成功备份时内存是默认值、原文件仍在：后续 set() 必须拒写
+        let read = hm_data::fs::safe_json::read_json_object_safe_with(
+            &self.file,
+            &hm_data::clock::Clock::Fixed(now_ms),
+            stored_settings_version_is_current,
+        );
+        if let Some(e) = read.read_error {
+            self.load_failed_at = Some(now_ms);
+            tracing::warn!("[settings] 读 settings.json 失败：{e}");
+        }
+        if let Some(info) = read.corrupt {
+            let lossy = info.kind == hm_data::fs::JsonCorruptKind::Encoding;
+            let backup = match info.backup {
+                Some(backup) => backup.file_name().map(|n| n.to_string_lossy().into_owned()),
+                None => {
+                    if lossy {
+                        tracing::warn!("[settings] 非 UTF-8 设置文件留底失败，本次会话拒写");
+                    } else {
                         tracing::warn!("[settings] 坏档备份失败");
-                        self.load_failed = true;
-                        self.load_failed_at = Some(now_ms);
                     }
+                    self.load_failed_at = Some(now_ms);
+                    None
                 }
-                Map::new()
-            }
+            };
+            self.corrupt = Some(CorruptNote {
+                at: now_ms,
+                backup,
+                detail: lossy.then_some(hm_data::fs::INVALID_UTF8_DETAIL),
+            });
         }
-    }
-
-    /// 有损读入（非法 UTF-8）：原始字节复制留底，状态页记 `corrupt`；留底失败则本次拒写。
-    fn note_lossy_read(&mut self, now_ms: i64) {
-        self.corrupt_at = Some(now_ms);
-        self.corrupt_detail = Some(hm_data::fs::INVALID_UTF8_DETAIL);
-        match hm_data::fs::copy_corrupt(&self.file, &hm_data::clock::Clock::Fixed(now_ms)) {
-            Some(backup) => {
-                self.corrupt_backup = backup.file_name().map(|n| n.to_string_lossy().into_owned());
-            }
-            None => {
-                tracing::warn!("[settings] 非 UTF-8 设置文件留底失败，本次会话拒写");
-                self.load_failed = true;
-                self.load_failed_at = Some(now_ms);
-            }
-        }
+        read.value
     }
 
     /// 当前设置的磁盘形状（含明文密钥）。
@@ -748,7 +631,7 @@ impl SettingsStore {
     /// 文件存在但读失败：本次会话拒写。
     #[must_use]
     pub fn read_failed(&self) -> bool {
-        self.load_failed
+        self.load_failed_at.is_some()
     }
 
     /// `key`（`SECRET_KEYS` 之一）当前的缺失原因（IR-D-06）；密钥本来就没填过（或已可用）
@@ -774,27 +657,27 @@ impl SettingsStore {
     #[must_use]
     pub fn issues(&self) -> Vec<SettingsIssue> {
         let mut out = Vec::new();
-        if self.corrupt_at.is_some() {
+        if let Some(corrupt) = &self.corrupt {
             out.push(SettingsIssue {
                 kind: "corrupt",
-                ts: self.corrupt_at.unwrap_or(0),
-                detail: self.corrupt_detail.map(str::to_string),
-                backup: self.corrupt_backup.clone(),
+                ts: corrupt.at,
+                detail: corrupt.detail.map(str::to_string),
+                backup: corrupt.backup.clone(),
             });
         }
-        if self.load_failed {
+        if let Some(at) = self.load_failed_at {
             out.push(SettingsIssue {
                 kind: "read-error",
-                ts: self.load_failed_at.unwrap_or(0),
+                ts: at,
                 detail: Some(SETTINGS_LOAD_FAILED.to_string()),
                 backup: None,
             });
         }
-        if let Some(detail) = self.initial_save_error.clone() {
+        if let Some((at, detail)) = &self.persist_error {
             out.push(SettingsIssue {
                 kind: "persist-failed",
-                ts: self.initial_save_error_at.unwrap_or(0),
-                detail: Some(detail),
+                ts: *at,
+                detail: Some(detail.clone()),
                 backup: None,
             });
         }
@@ -857,7 +740,7 @@ impl SettingsStore {
     /// 真正的 400 ms 防抖定时器由调用方（`ipc::core`）起——丢掉最后一次面板位置无所谓，
     /// 卡住命令线程才是真问题。
     pub fn set_deferred(&mut self, patch: &Map<String, Value>) {
-        if self.load_failed {
+        if self.read_failed() {
             return;
         }
         let version = self.data.get("settingsVersion").cloned();
@@ -915,7 +798,7 @@ impl SettingsStore {
             persisted_secrets: self.persisted_secrets.clone(),
             dirty_secrets: self.dirty_secrets.clone(),
             synced_secrets: self.synced_secrets.clone(),
-            load_failed: self.load_failed,
+            load_failed: self.read_failed(),
             rollback,
         }
     }
@@ -945,13 +828,14 @@ impl SettingsStore {
         match result {
             Ok(written) => {
                 self.commit_written(written, &written_dirty);
-                self.initial_save_error = None;
-                self.initial_save_error_at = None;
+                self.persist_error = None;
                 Ok(())
             }
             Err(e) => {
                 match rollback {
                     Some(rb) => {
+                        let keys: Vec<&str> = rb.keys.iter().map(|(k, ..)| k.as_str()).collect();
+                        tracing::warn!("[settings] 落盘失败，回滚本次写入的键 {keys:?}：{e}");
                         for (k, before, written) in rb.keys {
                             if self.data.get(&k) != Some(&written) {
                                 continue;
@@ -973,8 +857,7 @@ impl SettingsStore {
                     }
                     None => {
                         self.deferred_pending = true;
-                        self.initial_save_error = Some(e.to_string());
-                        self.initial_save_error_at = Some(now_ms);
+                        self.persist_error = Some((now_ms, e.to_string()));
                         tracing::warn!("[settings] flush 失败：{e}");
                     }
                 }
@@ -1079,9 +962,11 @@ impl hm_domain::status_input::SettingsView for SettingsStore {
 mod tests {
     use super::{
         counter_modes_setting_value, couple_tray_patch, default_settings_map,
-        sanitize_settings_patch, FileSecretStore, SecretIssueKind, SettingsStore,
-        CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
+        sanitize_settings_patch, SecretIssueKind, SettingsStore, CURRENT_SETTINGS_VERSION,
+        SECRET_PLACEHOLDER, SETTING_SCHEMA,
     };
+    use crate::integration_error::IntegrationError;
+    use crate::secrets::{FileStore, SecretStore};
     use serde_json::{json, Map, Value};
 
     fn patch(v: Value) -> Map<String, Value> {
@@ -1093,9 +978,8 @@ mod tests {
         json!({ "x": x, "y": y, "anchor": { "h": "left", "x": 0.25, "y": 0.5 } })
     }
 
-    /// A10 白名单：凭据只有一个构造点（安全不变量，按整个 crate 扫描、不写死文件名；§3.1 建议日后挪 xtask / clippy `disallowed-methods`）。
-    /// IR2-J-17：`keyring::Entry` 在 hm-app 里只有一个构造点（`secrets::KeyringStore`），
-    /// 设置那一侧委托过去；两侧服务名同源。（原「Target Name 注释写对形态」的注释文本锁 A10 已删。）
+    /// 凭据只有一个构造点（安全不变量，按整个 crate 扫描、不写死文件名）：`keyring::Entry` 只在
+    /// `secrets::KeyringStore` 里构造，设置与集成共用它；服务名与产品名同源。
     #[test]
     fn keyring_entries_are_built_in_one_place() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -1150,13 +1034,8 @@ mod tests {
             .expect("序列化"),
         )
         .expect("写夹具");
-        let load = || {
-            super::SettingsStore::load(
-                file.clone(),
-                Box::new(super::FileSecretStore::new(dir.path())),
-                0,
-            )
-        };
+        let load =
+            || super::SettingsStore::load(file.clone(), Box::new(FileStore::in_dir(dir.path())), 0);
         let mut store = load();
         let typed = store.typed();
         for pos in [&typed.overlay_pos_deck, &typed.overlay_pos_opp] {
@@ -1201,7 +1080,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = super::SettingsStore::load(
             dir.path().join("settings.json"),
-            Box::new(super::FileSecretStore::new(dir.path())),
+            Box::new(FileStore::in_dir(dir.path())),
             0,
         );
         let patch = super::sanitize_settings_patch(&serde_json::json!({
@@ -1218,78 +1097,6 @@ mod tests {
         // 落盘字节也不能出现 `4.0`
         let text = std::fs::read_to_string(dir.path().join("settings.json")).expect("读回");
         assert!(text.contains("\"onboardingStep\": 4"), "{text}");
-    }
-
-    /// E1-10：设置用的密钥文件回落（`FileSecretStore`）写出来必须是 0600。旧实现走设置的原子写
-    /// （`File::create`，0666 去掉 umask，本机得 0664），把 0600 的 secrets.json 整个替换掉。
-    #[cfg(unix)]
-    #[test]
-    fn settings_secret_file_is_owner_only() {
-        use super::SecretStore as _;
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().expect("临时目录");
-        let store = FileSecretStore::new(dir.path());
-        store.set("obsPassword", "pw").expect("写");
-        let mode = std::fs::metadata(dir.path().join("secrets.json"))
-            .expect("stat")
-            .permissions()
-            .mode();
-        assert_eq!(
-            mode & 0o777,
-            0o600,
-            "secrets.json 必须是 0600，实得 {:o}",
-            mode & 0o777
-        );
-        assert_eq!(
-            store.get("obsPassword").expect("get").as_deref(),
-            Some("pw")
-        );
-    }
-
-    /// E1-10：设置与集成（覆盖页 token）两套门面读改写的是同一个 secrets.json：
-    /// 共用一套文件实现与进程内互斥，并发写各自的键互不覆盖。
-    #[test]
-    fn settings_and_integration_secret_facades_do_not_clobber_each_other() {
-        use super::SecretStore as _;
-        use crate::secrets::{FileStore, SecretStore as _};
-        let dir = tempfile::tempdir().expect("临时目录");
-        let path = dir.path().to_path_buf();
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-        let a = {
-            let (path, barrier) = (path.clone(), std::sync::Arc::clone(&barrier));
-            std::thread::spawn(move || {
-                let store = FileSecretStore::new(&path);
-                barrier.wait();
-                for i in 0..40 {
-                    store.set(&format!("s{i}"), "x").expect("settings 写");
-                }
-            })
-        };
-        let b = {
-            let (path, barrier) = (path.clone(), std::sync::Arc::clone(&barrier));
-            std::thread::spawn(move || {
-                let store = FileStore::in_dir(&path);
-                barrier.wait();
-                for i in 0..40 {
-                    store.set(&format!("i{i}"), "y").expect("integrations 写");
-                }
-            })
-        };
-        a.join().expect("线程 a");
-        b.join().expect("线程 b");
-        let store = FileSecretStore::new(&path);
-        for i in 0..40 {
-            assert_eq!(
-                store.get(&format!("s{i}")).unwrap().as_deref(),
-                Some("x"),
-                "s{i} 丢了"
-            );
-            assert_eq!(
-                store.get(&format!("i{i}")).unwrap().as_deref(),
-                Some("y"),
-                "i{i} 丢了"
-            );
-        }
     }
 
     /// WP-4C（F1-05）：settings.json 没有置顶三键 → 补默认（空表 / 不记住）；写进去再重开原样读回。
@@ -1335,7 +1142,7 @@ mod tests {
     fn store_in(dir: &std::path::Path) -> SettingsStore {
         SettingsStore::load(
             dir.join("settings.json"),
-            Box::new(FileSecretStore::new(dir)),
+            Box::new(FileStore::in_dir(dir)),
             1_700_000_000_000,
         )
     }
@@ -1844,6 +1651,170 @@ mod tests {
             .expect("仍可写");
     }
 
+    /// 根不是对象（null、数组、字符串、数字）：与解析失败一样整份改名留底、按出厂值运行，照常可写。
+    #[test]
+    fn non_object_root_is_backed_up_and_reset() {
+        for text in ["null", "[]", r#""x""#, "3"] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let file = dir.path().join("settings.json");
+            std::fs::write(&file, text).expect("写夹具");
+            let s = store_in(dir.path());
+            assert!(!s.read_failed(), "{text}");
+            let issue = s
+                .issues()
+                .into_iter()
+                .find(|i| i.kind == "corrupt")
+                .unwrap_or_else(|| panic!("{text}：没按坏档记 corrupt"));
+            assert_eq!(issue.ts, 1_700_000_000_000, "{text}");
+            let backup = dir.path().join(issue.backup.expect("留底"));
+            assert_eq!(
+                std::fs::read_to_string(&backup).expect("读留底"),
+                text,
+                "{text}"
+            );
+            assert!(!file.exists(), "{text}：原文件已改名让位");
+            assert_eq!(s.raw().len(), SETTING_SCHEMA.len(), "{text}");
+        }
+    }
+
+    /// 非法 UTF-8 且版本不是当前版本：整份按坏档改名留底（原始字节在备份里），不按有损读入记 `invalid-utf8`。
+    #[test]
+    fn lossy_file_at_wrong_version_is_renamed_like_any_corrupt_file() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let mut body = br#"{"settingsVersion":2,"lang":"en-US","hsPath":"D:\\"#.to_vec();
+        body.extend_from_slice(&[0xc9, 0xe8, 0xd6, 0xc3]);
+        body.extend_from_slice(br#""}"#);
+        std::fs::write(&file, &body).expect("写夹具");
+        let s = store_in(dir.path());
+        assert!(!s.read_failed());
+        let issue = s
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == "corrupt")
+            .expect("记 corrupt");
+        assert_eq!(issue.detail, None, "不按有损读入记");
+        let backup = dir.path().join(issue.backup.expect("留底"));
+        assert_eq!(std::fs::read(&backup).expect("读留底"), body);
+        assert!(!file.exists(), "原文件已改名让位");
+        assert_eq!(s.text("lang"), "zh-CN", "按出厂值运行");
+    }
+
+    /// 文件在但读不动（同名目录占住）：按出厂值运行，状态页只记 read-error（时刻是加载时刻），
+    /// 本次会话一律拒写，原样留着等下次启动。
+    #[test]
+    fn unreadable_settings_file_refuses_writes_for_the_session() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        std::fs::create_dir(&file).expect("同名目录占位");
+        let mut s = store_in(dir.path());
+        assert!(s.read_failed());
+        assert!(!s.fresh(), "文件在，不是全新安装");
+        let issues = s.issues();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].kind, "read-error");
+        assert_eq!(issues[0].ts, 1_700_000_000_000);
+        assert_eq!(
+            issues[0].detail.as_deref(),
+            Some(super::SETTINGS_LOAD_FAILED)
+        );
+        assert_eq!(s.text("uiMode"), "normal", "按出厂值运行");
+        assert!(matches!(
+            s.set(&patch(json!({"showGrave": false}))),
+            Err(super::SettingsError::LoadFailed)
+        ));
+        assert!(file.is_dir(), "原样留着");
+        let others: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("列目录")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "settings.json")
+            .collect();
+        assert!(others.is_empty(), "读失败不留底：{others:?}");
+    }
+
+    /// 坏档改名留底失败（备份名被同名目录占住）：原文件原样留着、按出厂值运行，状态页记 corrupt（无备份）与
+    /// read-error，本次会话拒写——内存是出厂值，写盘会盖掉唯一的一份原文件。
+    #[test]
+    fn corrupt_file_whose_backup_fails_refuses_writes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        std::fs::write(&file, "{ not json").expect("写夹具");
+        std::fs::create_dir(dir.path().join("settings.json.corrupt-1700000000000"))
+            .expect("占住备份名");
+        let mut s = store_in(dir.path());
+        assert!(s.read_failed());
+        let issues = s.issues();
+        let corrupt = issues
+            .iter()
+            .find(|i| i.kind == "corrupt")
+            .expect("记 corrupt");
+        assert_eq!(
+            (
+                corrupt.ts,
+                corrupt.backup.as_deref(),
+                corrupt.detail.as_deref()
+            ),
+            (1_700_000_000_000, None, None)
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.kind == "read-error" && i.ts == 1_700_000_000_000),
+            "{issues:?}"
+        );
+        assert_eq!(s.text("uiMode"), "normal", "按出厂值运行");
+        assert!(matches!(
+            s.set(&patch(json!({"showGrave": false}))),
+            Err(super::SettingsError::LoadFailed)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("原文件还在"),
+            "{ not json"
+        );
+    }
+
+    /// 有损读入（非法 UTF-8）留底失败：其余键照读，状态页记 corrupt（`invalid-utf8`、无备份）与 read-error，
+    /// 本次会话拒写——之后落盘写的是替换字符，原始字节又没留住。
+    #[test]
+    fn lossy_file_whose_copy_fails_refuses_writes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let mut body = br#"{"settingsVersion":3,"lang":"en-US","hsPath":"D:\\"#.to_vec();
+        body.extend_from_slice(&[0xc9, 0xe8, 0xd6, 0xc3]);
+        body.extend_from_slice(br#""}"#);
+        std::fs::write(&file, &body).expect("写夹具");
+        std::fs::create_dir(dir.path().join("settings.json.corrupt-1700000000000"))
+            .expect("占住备份名");
+        let mut s = store_in(dir.path());
+        assert!(s.read_failed());
+        assert_eq!(s.text("lang"), "en-US", "其余键照读");
+        let issues = s.issues();
+        let corrupt = issues
+            .iter()
+            .find(|i| i.kind == "corrupt")
+            .expect("记 corrupt");
+        assert_eq!(
+            (
+                corrupt.ts,
+                corrupt.backup.as_deref(),
+                corrupt.detail.as_deref()
+            ),
+            (1_700_000_000_000, None, Some("invalid-utf8"))
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.kind == "read-error" && i.ts == 1_700_000_000_000),
+            "{issues:?}"
+        );
+        assert!(matches!(
+            s.set(&patch(json!({"showGrave": false}))),
+            Err(super::SettingsError::LoadFailed)
+        ));
+        assert_eq!(std::fs::read(&file).expect("原文件还在"), body);
+    }
+
     #[test]
     fn corrupt_backup_uses_ts_naming_and_is_pruned() {
         // CR-39：坏档备份名与 TS 一致（`settings.json.corrupt-<ts>`），且只留最新 5 份
@@ -1957,28 +1928,33 @@ mod tests {
         assert_eq!(v["obsPassword"], json!(""));
     }
 
-    /// IR-D-06：`Ok(None)`（占位还在、条目不存在）与 `Err`（后端读失败）是两回事——
+    /// `Ok(None)`（占位还在、条目不存在）与 `Err`（后端读失败）是两回事——
     /// 前者多半是备份恢复到了另一台机器，后者是钥匙环被锁定这类暂时性故障，界面文案不同。
-    /// 旧实现把两者都折成 `None`（见 `SecretStore::get` 的旧签名），完全分不清。
     #[derive(Debug, Default)]
     struct FlakySecretStore {
         /// 读这些键时返回 `Err`（模拟后端本身查不动）；其余键返回 `Ok(None)`（模拟条目不存在）
         erroring: std::collections::BTreeSet<&'static str>,
     }
 
-    impl super::SecretStore for FlakySecretStore {
-        fn backend(&self) -> &'static str {
-            "flaky"
-        }
-        fn get(&self, key: &str) -> Result<Option<String>, String> {
+    impl SecretStore for FlakySecretStore {
+        fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
             if self.erroring.contains(key) {
-                Err("keyring locked".to_string())
+                Err(IntegrationError::Secret {
+                    op: "get",
+                    detail: "keyring locked".to_string(),
+                })
             } else {
                 Ok(None)
             }
         }
-        fn set(&self, _key: &str, _value: &str) -> Result<(), String> {
+        fn set(&self, _key: &str, _value: &str) -> Result<(), IntegrationError> {
             Ok(())
+        }
+        fn delete(&self, _key: &str) -> Result<(), IntegrationError> {
+            Ok(())
+        }
+        fn backend(&self) -> &'static str {
+            "flaky"
         }
     }
 
@@ -2016,30 +1992,26 @@ mod tests {
         );
     }
 
-    /// 设置侧后端：共享一份 [`crate::secrets::MemoryStore`]，并记下读过哪些条目。
+    /// 共享一份 [`crate::secrets::MemoryStore`] 的后端，并记下读过哪些条目。
     #[derive(Debug, Clone, Default)]
     struct SharedMemorySecrets {
         inner: std::sync::Arc<crate::secrets::MemoryStore>,
         reads: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     }
 
-    impl super::SecretStore for SharedMemorySecrets {
+    impl SecretStore for SharedMemorySecrets {
+        fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
+            self.reads.lock().expect("未中毒").push(key.to_string());
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
+            self.inner.set(key, value)
+        }
+        fn delete(&self, key: &str) -> Result<(), IntegrationError> {
+            self.inner.delete(key)
+        }
         fn backend(&self) -> &'static str {
             "memory"
-        }
-        fn get(&self, key: &str) -> Result<Option<String>, String> {
-            use crate::secrets::SecretStore as _;
-            self.reads.lock().expect("未中毒").push(key.to_string());
-            self.inner.get(key).map_err(|e| e.to_string())
-        }
-        fn set(&self, key: &str, value: &str) -> Result<(), String> {
-            use crate::secrets::SecretStore as _;
-            if value.is_empty() {
-                self.inner.delete(key)
-            } else {
-                self.inner.set(key, value)
-            }
-            .map_err(|e| e.to_string())
         }
     }
 
@@ -2048,7 +2020,6 @@ mod tests {
     /// `obsPassword`，真实的 OBS 密码被永久覆盖。
     #[test]
     fn cross_key_keyring_placeholder_is_missing_and_never_copied() {
-        use crate::secrets::SecretStore as _;
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("settings.json");
         let secrets = SharedMemorySecrets::default();
@@ -2108,6 +2079,29 @@ mod tests {
             assert_eq!(v["obsPassword"], json!("keyring:v1:obsPassword"));
             secrets.inner.set("obsPassword", "obs-real").expect("复原");
         }
+    }
+
+    /// 用户清空密钥 = 删掉凭据后端里的条目（不是写进一个空串），盘上写空串。
+    #[test]
+    fn clearing_a_secret_deletes_the_backend_entry() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut s = store_in(dir.path());
+        s.set(&patch(json!({"obsPassword": "pw"}))).expect("写盘");
+        s.set(&patch(json!({"obsPassword": ""}))).expect("写盘");
+        let backend = FileStore::in_dir(dir.path());
+        assert_eq!(backend.get("obsPassword").expect("读后端"), None);
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(v["obsPassword"], json!(""));
+    }
+
+    /// 诊断包里的密钥后端名：文件回落叫 `file-fallback`（Windows 是 `windows-credential-manager`）。
+    #[test]
+    fn file_backend_is_reported_as_file_fallback() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        assert_eq!(store_in(dir.path()).secret_backend(), "file-fallback");
     }
 
     #[test]
@@ -2191,24 +2185,34 @@ mod tests {
         assert_eq!(reopened.get("overlayPosDeck"), Some(&geometry));
     }
 
-    /// 数凭据后端写入次数的 [`FileSecretStore`] 包装（AR-11）。
+    /// 数凭据后端写入次数（写与删都算）的 [`FileStore`] 包装。
     #[derive(Debug)]
     struct CountingSecrets {
-        inner: FileSecretStore,
+        inner: FileStore,
         writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
-    impl super::SecretStore for CountingSecrets {
-        fn backend(&self) -> &'static str {
-            "counting"
-        }
-        fn get(&self, key: &str) -> Result<Option<String>, String> {
-            self.inner.get(key)
-        }
-        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+    impl CountingSecrets {
+        fn count(&self) {
             self.writes
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl SecretStore for CountingSecrets {
+        fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
+            self.count();
             self.inner.set(key, value)
+        }
+        fn delete(&self, key: &str) -> Result<(), IntegrationError> {
+            self.count();
+            self.inner.delete(key)
+        }
+        fn backend(&self) -> &'static str {
+            "counting"
         }
     }
 
@@ -2222,7 +2226,7 @@ mod tests {
         let store = SettingsStore::load(
             dir.join("settings.json"),
             Box::new(CountingSecrets {
-                inner: FileSecretStore::new(dir),
+                inner: FileStore::in_dir(dir),
                 writes: std::sync::Arc::clone(&writes),
             }),
             1_700_000_000_000,
@@ -2289,7 +2293,6 @@ mod tests {
     /// 这个值」而跳过重写，重启读到的是那条「保存失败」的新令牌。清空密钥同理。
     #[test]
     fn failed_settings_write_restores_the_secret_backend() {
-        use super::SecretStore as _;
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("settings.json");
         {
@@ -2306,7 +2309,7 @@ mod tests {
                 s.set(&patch(json!({"obsPassword": ""}))).is_err(),
                 "清空也失败"
             );
-            let backend = FileSecretStore::new(dir.path());
+            let backend = FileStore::in_dir(dir.path());
             assert_eq!(
                 backend.get("twitchOauth").expect("读后端").as_deref(),
                 Some("oauth:old"),
@@ -2331,28 +2334,42 @@ mod tests {
         assert_eq!(again.text("obsPassword"), "pw");
     }
 
-    /// 补偿写也失败的后端：第 `fail_from` 次起的 `set` 一律失败（IR-D-20）。
+    /// 补偿写也失败的后端：第 `fail_from` 次起的写（含删）一律失败。
     #[derive(Debug)]
     struct FlakySecrets {
-        inner: FileSecretStore,
+        inner: FileStore,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         fail_from: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
-    impl super::SecretStore for FlakySecrets {
-        fn backend(&self) -> &'static str {
-            "flaky"
-        }
-        fn get(&self, key: &str) -> Result<Option<String>, String> {
-            self.inner.get(key)
-        }
-        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+    impl FlakySecrets {
+        fn admit(&self) -> Result<(), IntegrationError> {
             use std::sync::atomic::Ordering::SeqCst;
             let n = self.calls.fetch_add(1, SeqCst) + 1;
             if n >= self.fail_from.load(SeqCst) {
-                return Err(format!("第 {n} 次写被拒"));
+                return Err(IntegrationError::Secret {
+                    op: "set",
+                    detail: format!("第 {n} 次写被拒"),
+                });
             }
+            Ok(())
+        }
+    }
+
+    impl SecretStore for FlakySecrets {
+        fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
+            self.admit()?;
             self.inner.set(key, value)
+        }
+        fn delete(&self, key: &str) -> Result<(), IntegrationError> {
+            self.admit()?;
+            self.inner.delete(key)
+        }
+        fn backend(&self) -> &'static str {
+            "flaky"
         }
     }
 
@@ -2368,7 +2385,7 @@ mod tests {
         let mut s = SettingsStore::load(
             file.clone(),
             Box::new(FlakySecrets {
-                inner: FileSecretStore::new(dir.path()),
+                inner: FileStore::in_dir(dir.path()),
                 calls: Arc::clone(&calls),
                 fail_from: Arc::clone(&fail_from),
             }),

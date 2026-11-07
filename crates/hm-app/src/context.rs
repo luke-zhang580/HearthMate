@@ -1001,11 +1001,10 @@ pub(crate) fn write_host_settings(
 /// 测试用的完整上下文（空引擎宿主、临时目录里的设置与存储）。
 #[cfg(test)]
 pub(crate) fn test_context(dir: &std::path::Path) -> AppContext {
-    use crate::settings::FileSecretStore;
     let paths = AppPaths::from_user_data(dir.to_path_buf(), dir.join("locales"));
     let settings = SettingsStore::load(
         paths.settings_file.clone(),
-        Box::new(FileSecretStore::new(dir)),
+        Box::new(crate::secrets::FileStore::in_dir(dir)),
         0,
     );
     AppContext::new(

@@ -92,8 +92,9 @@
 //! 4. **任务栏闪烁**：[`app::maybe_flash_turn`] 已接 Win32 `FlashWindowEx`，真实任务栏行为待核。
 //! 5. **托盘**：图标在 Windows 各 DPI 档（16/20/24/32）下的清晰度；双击展开主窗。
 //! 6. **热键**：七个加速键在被别的程序占用时的失败码与提示。
-//! 7. **密钥**：`keyring` 走 Windows 凭据管理器的读写；老 `safeStorage:v1:` 密文按
-//!    「已丢失」处理（不删原值），要在真机上确认提示文案与重填流程（见 [`settings::SecretStore`]）。
+//! 7. **密钥**：`keyring` 走 Windows 凭据管理器的读写（[`secrets::SecretStore`]）；设置里的 `keyring:v1:` 占位
+//!    在凭据管理器里查不到、或读凭据管理器失败时，状态页分别给 `status.*SecretIssue.missing` / `.backendError`
+//!    两种提示，要在真机上确认文案与重填流程。
 //! 8. **自启**：Windows 上安装版与便携版都经 winreg 写当前用户 Run 项（带引号的 exe，
 //!    便携版取 `PORTABLE_EXECUTABLE_FILE`，E1-07），并处理任务管理器的 StartupApproved；
 //!    `tauri-plugin-autostart` 只剩非 Windows 开发宿主在用。真实注册表行为待核。

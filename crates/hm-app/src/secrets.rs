@@ -1,12 +1,10 @@
-//! 密钥存储（`archive/electron-ts:src/main/mainIntegrations.ts` 的 safeStorage 编解码段 → `keyring`）。
+//! 密钥存储：设置（`settings.rs`，`twitchOauth` / `obsPassword`）与集成（`integrations/{host,twitch_auth}.rs`）
+//! 共用的后端 [`SecretStore`]，外加覆盖页 token 的装载与轮换。
 //!
-//! WP-2C 分层归 L1 存储：W2 / P2-3（切法 B8）从 `src/integrations/secrets.rs` 整文件 `git mv` 到顶层，
-//! 调用方（`integrations/{host,twitch_auth}.rs`、`settings.rs`）已在 W3 改直引 `crate::secrets`，老路径垫片已删。
-//! W3 / P3-4 切掉了本模块对 `integrations` 的两条出边：错误类型 [`IntegrationError`] 提到 L0 叶子
-//! [`crate::integration_error`]；覆盖页 token 的四个函数里，纯判据（`TOKEN_HEX_LEN`、
-//! [`token_is_well_formed`]、[`http_overlay_token_needs_persist`]）下沉到 [`hm_domain::text`]，
-//! 要随机数的 [`new_token`] / [`normalize_or_new_token`] 搬进本模块（`http_overlay` 留 `pub use`）。
-//! 此后本模块只向下引用 L0（`integration_error`、`supervise`）与外部 crate。
+//! 分层归 L1 存储，只向下引用 L0（错误类型 [`IntegrationError`] 所在的 [`crate::integration_error`]、`supervise`）
+//! 与外部 crate。覆盖页 token 的纯判据（`TOKEN_HEX_LEN`、[`token_is_well_formed`]、
+//! [`http_overlay_token_needs_persist`]）在 [`hm_domain::text`]；要随机数的 [`new_token`] /
+//! [`normalize_or_new_token`] 在本模块（`http_overlay` 留 `pub use`）。
 //!
 //! 需要长期保存的四个密钥：
 //!
@@ -68,12 +66,15 @@ const LEGACY_OVERLAY_TOKEN_FILE: &str = "http-overlay.token";
 /// 文件回落后端的文件名。
 pub const SECRETS_FILE_NAME: &str = "secrets.json";
 
-/// 密钥后端。
+/// 密钥后端（设置与集成共用）。
 ///
-/// 三个方法都不 panic：后端不可用时返回 [`IntegrationError::Secret`]，
-/// 调用方按「密钥缺失」降级（对应集成不启动）。
+/// 三个方法都不 panic：后端不可用时返回 [`IntegrationError::Secret`]。集成按「密钥缺失」降级（对应集成
+/// 不启动）；设置按 [`hm_core::types::SecretIssueKind`] 区分「条目没了」与「后端读不动」。
 pub trait SecretStore: std::fmt::Debug + Send + Sync {
     /// 读一个密钥；不存在返回 `Ok(None)`。
+    ///
+    /// `Ok(None)` 与 `Err` 是两回事：前者是后端能查、条目确实不存在（例如把备份恢复到另一台机器），
+    /// 后者是后端本身查不动，条目是否还在不确定，不能当「用户没填过」处理。
     ///
     /// # Errors
     ///
@@ -94,7 +95,7 @@ pub trait SecretStore: std::fmt::Debug + Send + Sync {
     /// 后端删除失败。
     fn delete(&self, key: &str) -> Result<(), IntegrationError>;
 
-    /// 后端名字（诊断用）。
+    /// 后端名字（进诊断包：`windows-credential-manager` / `file-fallback`）。
     fn backend(&self) -> &'static str;
 }
 
@@ -112,8 +113,7 @@ mod keyring_store {
     //! `keyring` 后端。Windows 上落在凭据管理器（Generic Credential，
     //! Target Name = `<key>.HearthMate`，见 [`super::KEYRING_SERVICE`]）。
     //!
-    //! 这是 `keyring::Entry` 的**唯一**构造点（E1-10 / IR2-J-17）：设置那一侧的
-    //! `crate::settings::KeyringSecretStore` 也委托到这里。
+    //! 这是 `keyring::Entry` 的**唯一**构造点，设置与集成共用。
 
     use super::{secret_err, IntegrationError, SecretStore, KEYRING_SERVICE};
 
@@ -165,9 +165,8 @@ pub use keyring_store::KeyringStore;
 /// **只用于非 Windows 的开发机**。每次读写都重新过一遍文件，没有内存缓存——
 /// 密钥的读写频率是「设置变更时一次」，不值得为它引入缓存一致性问题。
 ///
-/// 这是 secrets.json 的**唯一**文件实现（E1-10）：设置那一侧的
-/// [`crate::settings::FileSecretStore`] 也委托到这里。读改写全程持进程内互斥
-/// （[`FILE_STORE_LOCK`]），两个门面并发写各自的键不会互相覆盖；临时文件一创建就是 `0600`
+/// 设置与集成各持一个实例（各自 [`open_default`]），读改写的是同一个 secrets.json：全程持进程内互斥
+/// （[`FILE_STORE_LOCK`]），并发写各自的键不会互相覆盖；临时文件一创建就是 `0600`
 /// （`OpenOptionsExt::mode`），不存在「先按 umask 建、再 chmod」的窗口。
 #[derive(Debug, Clone)]
 pub struct FileStore {
@@ -274,7 +273,7 @@ impl SecretStore for FileStore {
     }
 
     fn backend(&self) -> &'static str {
-        "plaintext-file"
+        "file-fallback"
     }
 }
 
@@ -501,7 +500,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hm-secrets-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("建目录");
         let store = FileStore::in_dir(&dir);
-        assert_eq!(store.backend(), "plaintext-file");
+        assert_eq!(store.backend(), "file-fallback");
         // 文件不存在时读出 None 而不是报错
         assert_eq!(store.get(KEY_OBS_PASSWORD).expect("get"), None);
         store.set(KEY_OBS_PASSWORD, "pw").expect("set");
@@ -533,6 +532,39 @@ mod tests {
             "删一个不应影响另一个"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 设置与集成各持一个 [`FileStore`]、读改写同一个 secrets.json：进程内互斥保证并发写各自的键互不覆盖。
+    #[test]
+    fn concurrent_file_stores_do_not_clobber_each_other() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let writers: Vec<_> = [("s", "x"), ("i", "y")]
+            .into_iter()
+            .map(|(prefix, value)| {
+                let (path, barrier) = (dir.path().to_path_buf(), std::sync::Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    let store = FileStore::in_dir(&path);
+                    barrier.wait();
+                    for i in 0..40 {
+                        store.set(&format!("{prefix}{i}"), value).expect("写");
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().expect("写线程");
+        }
+        let store = FileStore::in_dir(dir.path());
+        for i in 0..40 {
+            for (prefix, value) in [("s", "x"), ("i", "y")] {
+                assert_eq!(
+                    store.get(&format!("{prefix}{i}")).expect("读").as_deref(),
+                    Some(value),
+                    "{prefix}{i} 丢了"
+                );
+            }
+        }
     }
 
     /// 首次启动：没有 token → 生成并落盘，不算 reset。

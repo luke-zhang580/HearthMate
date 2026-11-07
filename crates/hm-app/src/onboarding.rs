@@ -60,12 +60,13 @@ mod tests {
     /// 引导开关随之变，只动被切换的那一项，重读盘仍是新值。
     #[test]
     fn toggling_a_privacy_switch_writes_the_setting() {
-        use crate::settings::{sanitize_settings_patch, FileSecretStore, SettingsStore};
+        use crate::secrets::FileStore;
+        use crate::settings::{sanitize_settings_patch, SettingsStore};
         let dir = tempfile::tempdir().expect("临时目录");
         let open = || {
             SettingsStore::load(
                 dir.path().join("settings.json"),
-                Box::new(FileSecretStore::new(dir.path())),
+                Box::new(FileStore::in_dir(dir.path())),
                 1_700_000_000_000,
             )
         };

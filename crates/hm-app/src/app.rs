@@ -202,7 +202,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     let restore_notice = apply_pending_restore(&paths.user_data);
 
     // 2. 设置
-    let secrets = crate::settings::default_secret_store(&paths.user_data);
+    let secrets = crate::secrets::open_default(&paths.user_data);
     let mut settings = SettingsStore::load(
         paths.settings_file.clone(),
         secrets,
@@ -2853,7 +2853,8 @@ mod tests {
             &mut self.shell
         }
     }
-    use crate::settings::{FileSecretStore, SettingsStore};
+    use crate::secrets::FileStore;
+    use crate::settings::SettingsStore;
     use crate::state::Broadcaster;
     use crate::stores::StoreLookups;
 
@@ -3418,7 +3419,7 @@ mod tests {
         Ctx {
             settings: SettingsStore::load(
                 dir.join("settings.json"),
-                Box::new(FileSecretStore::new(dir)),
+                Box::new(FileStore::in_dir(dir)),
                 0,
             ),
             i18n: I18n::default(),
@@ -6248,7 +6249,7 @@ mod tests {
         // 全新安装（文件还不存在）：en-US 系统 locale → lang 落地为 en-US
         let mut fresh = SettingsStore::load(
             file.clone(),
-            Box::new(FileSecretStore::new(dir.path())),
+            Box::new(FileStore::in_dir(dir.path())),
             1_700_000_000_000,
         );
         assert!(fresh.fresh(), "settings.json 加载前不存在，必须是 fresh");
@@ -6258,7 +6259,7 @@ mod tests {
         // 上一步已经把结果落盘；同一个文件再 load 一次就不是全新安装了，不该再被改写
         let mut existing = SettingsStore::load(
             file,
-            Box::new(FileSecretStore::new(dir.path())),
+            Box::new(FileStore::in_dir(dir.path())),
             1_700_000_000_001,
         );
         assert!(!existing.fresh(), "文件已存在，不该再被当成全新安装");
