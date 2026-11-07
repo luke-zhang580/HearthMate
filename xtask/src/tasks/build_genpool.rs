@@ -236,8 +236,11 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         Some(p) => node::basename(p),
         None => URL.to_string(),
     };
-    let previous = read_previous(&out_path);
-    let (added, removed, changed) = diff_rows(&scan.matched, &previous);
+    let existing = read_existing(&out_path)?;
+    let manual_ids = manual_rule_ids(&existing);
+    let (rows, overridden) = split_overridden(&scan.matched, &manual_ids);
+    let previous = previous_generated(&existing);
+    let (added, removed, changed) = diff_rows(&rows, &previous);
     let diff = obj(vec![
         ("added", Some(count(added.len()))),
         ("removed", Some(count(removed.len()))),
@@ -251,6 +254,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         ("conflicts", Some(count(scan.conflicts.len()))),
         ("idCollisions", Some(count(id_collisions.len()))),
         ("diff", Some(diff.clone())),
+        ("overriddenByManual", Some(str_array(&overridden))),
         ("skipReasons", Some(skip_reasons(&scan.skipped))),
         ("added", Some(JsValue::Array(added))),
         ("removed", Some(JsValue::Array(removed))),
@@ -283,38 +287,95 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         ),
     ]);
     println!("{}", stringify(&summary, "  "));
+    // dry-run 也要看得到（复审 G1-L12-1）：维护者按 SOP 看 diff 时得知道哪些 id 是被手写段挡掉的
+    if !overridden.is_empty() {
+        println!(
+            "skipped {} generated rules already overridden in manual: {}",
+            overridden.len(),
+            overridden.join(" ")
+        );
+    }
 
     if dry_run {
         println!("dry-run：未写表");
         return Ok(ExitCode::SUCCESS);
     }
-    write_table(args, &root, &out_path, &source, &verified, &scan)?;
+    write_table(args, &root, &out_path, &existing, &source, &verified, &rows)?;
     Ok(ExitCode::SUCCESS)
 }
 
-/// 规则表已外置：只重写 generated 段，手写段（manual）与文件头元数据原样保留。
+/// 现有规则表：手写段、`gameBuild` 与旧生成段都从这一份读。只有**文件不存在**才按空对象（第一次生成）；
+/// 读不到或不是合法 JSON 一律报错停下（复审 H-159）——以前坏文件也当空表，重跑会把手写段整段写没。
+fn read_existing(out_path: &Path) -> crate::Result<JsValue> {
+    let text = match std::fs::read(out_path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(JsValue::Object(JsObject::new()));
+        }
+        Err(err) => return Err(format!("{}：{err}", out_path.display()).into()),
+    };
+    json::parse(&text).map_err(|err| {
+        format!(
+            "{} 不是合法 JSON（{err}）：现有表读不出就不生成，免得把手写段写没；修好或删掉文件再跑",
+            out_path.display()
+        )
+        .into()
+    })
+}
+
+/// 现有表手写段（`manual.rules`）的 id。
+fn manual_rule_ids(existing: &JsValue) -> HashSet<String> {
+    existing
+        .get("manual")
+        .and_then(|m| m.get("rules"))
+        .map(|rules| json::entries(rules).into_iter().map(|(id, _)| id).collect())
+        .unwrap_or_default()
+}
+
+/// 生成段要写的行，以及手写段已有、生成段不写的 id（两组都按 id 的 JS 字符串序排好）。
+type GeneratedRows<'a> = (Vec<(&'a str, &'a MatchedRow)>, Vec<&'a str>);
+
+/// 手写段已有的 id 不进生成段（复审 H-135）：两段同 id 时生成段那份是死条目（装表由手写段覆盖），
+/// 内容还可能是旧口径，重跑生成器不能让它长回来；`rules/gen_pool.rs` 装表遇到重叠会留痕。
+/// 写表（[`write_table`]）与报表 diff（[`diff_rows`]）共用这一份判定（复审 G1-L12-1）：diff 若拿全部扫描结果比，
+/// 被挡掉的 id 每次都会记成 `added`，SOP 让维护者看的那份 diff 就不可信。
+fn split_overridden<'a>(
+    matched: &'a OrderedMap<MatchedRow>,
+    manual_ids: &HashSet<String>,
+) -> GeneratedRows<'a> {
+    let mut keys: Vec<&str> = matched.keys().collect();
+    keys.sort_by(|a, b| node::js_cmp(a, b));
+    let mut rows = Vec::with_capacity(keys.len());
+    let mut overridden = Vec::new();
+    for key in keys {
+        let Some(row) = matched.get(key) else {
+            continue;
+        };
+        if manual_ids.contains(key) {
+            overridden.push(key);
+        } else {
+            rows.push((key, row));
+        }
+    }
+    (rows, overridden)
+}
+
+/// 规则表已外置：只重写 generated 段（`rows`，已剔除手写段 id），手写段（manual）与文件头元数据原样保留。
 fn write_table(
     args: &[String],
     root: &Path,
     out_path: &Path,
+    existing: &JsValue,
     source: &str,
     verified: &str,
-    scan: &Scan,
+    rows: &[(&str, &MatchedRow)],
 ) -> crate::Result<()> {
-    let existing = node::read_text(out_path)
-        .ok()
-        .and_then(|t| json::parse(&t).ok())
-        .unwrap_or_else(|| JsValue::Object(JsObject::new()));
     if matches!(existing, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'gameBuild')".into());
     }
-    let mut keys: Vec<&str> = scan.matched.keys().collect();
-    keys.sort_by(|a, b| node::js_cmp(a, b));
     let mut rules = JsObject::new();
-    for key in keys {
-        if let Some(row) = scan.matched.get(key) {
-            rules.set(key, row.filter.clone());
-        }
+    for (key, row) in rows {
+        rules.set(key, row.filter.clone());
     }
     let game_build = match node::arg(args, "--build") {
         Some(build) => JsValue::String(build),
@@ -350,7 +411,7 @@ fn write_table(
     fs::write(out_path, text)?;
     println!(
         "wrote {} rules to {}",
-        scan.matched.size(),
+        rows.len(),
         node::relative(root, out_path)?
     );
     Ok(())
@@ -544,7 +605,16 @@ enum Parsed {
 struct Clause {
     kind: Kind,
     body: String,
+    /// 子句以 `Summon` 开头：随机结果直接上场（巨型禁配口径，见 [`apply_summon_policy`]）。
+    summons: bool,
 }
+
+/// 「Discover …. Summon it / them / two copies of it」「Discover … to summon / and summon it」：
+/// 发现到的随从直接上场，与随机召唤同口径。
+const DISCOVER_THEN_SUMMON: [&str; 2] = [
+    r"\bDiscover\b[^.!]*[.!]\s*Summon (?:it|them|two copies of it)\b",
+    r"\bDiscover\b[^.!]*\b(?:to summon|and summon it)\b",
+];
 
 struct Cx {
     re: Re,
@@ -721,9 +791,41 @@ fn extract_clauses(cx: &Cx, text: &str) -> crate::Result<Vec<Clause>> {
         clauses.push(Clause {
             kind,
             body: js_trim(group(groups, 1)).to_string(),
+            summons: re.test("^Summon", "i", full)?,
         });
     }
     Ok(clauses)
+}
+
+/// 这张卡的随机 / 发现结果是否直接上场：所有子句都是 `Summon …` 子句，或「发现后召唤」。
+fn summons_into_play(cx: &Cx, text: &str, clauses: &[Clause]) -> crate::Result<bool> {
+    if !clauses.is_empty() && clauses.iter().all(|c| c.summons) {
+        return Ok(true);
+    }
+    for src in DISCOVER_THEN_SUMMON {
+        if cx.re.test(src, "i", text)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// 直接上场的随机 / 发现随从池不取巨型（官方 28.0.2：Wishing Well 进手可以出巨型，Glaciate /
+/// Azerite Ox 直接召唤上场不行；`card-support-questions.md` Q8）。只对收藏源（没有 `source`）的随从池
+/// 生效：牌库 / 手牌 / 墓地等对局内集合是什么就召唤什么。
+fn apply_summon_policy(filter: &mut JsValue) {
+    let JsValue::Object(o) = filter else {
+        return;
+    };
+    if truthy(o.get("source")) {
+        return;
+    }
+    let minion = is_str(o.get("type"), "MINION")
+        || matches!(o.get("any"), Some(JsValue::Array(subs))
+            if !subs.is_empty() && subs.iter().all(|s| is_str(s.get("type"), "MINION")));
+    if minion {
+        o.set("excludeMechanic", js_str("COLOSSAL"));
+    }
 }
 
 fn parse_body(cx: &Cx, body: &str, kind: Kind) -> crate::Result<Parsed> {
@@ -1084,18 +1186,22 @@ fn scan_card(cx: &Cx, card: &JsValue, scan: &mut Scan) -> crate::Result<()> {
         scan.skip(card, "multi-pool", &text);
         return Ok(());
     }
-    if is_contradictory(first) {
+    let mut chosen = first.clone();
+    if summons_into_play(cx, &text, &clauses)? {
+        apply_summon_policy(&mut chosen);
+    }
+    if is_contradictory(&chosen) {
         scan.skip(card, "contradictory", &text);
         return Ok(());
     }
     let key = cx.rule_key(card.get("id"));
     match scan.matched.get(&key) {
-        Some(prev) if !same_filter(&prev.filter, first) => {
+        Some(prev) if !same_filter(&prev.filter, &chosen) => {
             let a = prev.to_value();
             let b = obj(vec![
                 ("id", card.get("id").cloned()),
                 ("name", card.get("name").cloned()),
-                ("filter", Some(first.clone())),
+                ("filter", Some(chosen)),
                 ("text", Some(js_str(&text))),
             ]);
             scan.conflicts.push(obj(vec![
@@ -1106,8 +1212,7 @@ fn scan_card(cx: &Cx, card: &JsValue, scan: &mut Scan) -> crate::Result<()> {
         }
         Some(_) => {}
         None => {
-            let filter = first.clone();
-            scan.add_match(key, card, filter, &text);
+            scan.add_match(key, card, chosen, &text);
         }
     }
     Ok(())
@@ -1206,16 +1311,10 @@ fn skip_reasons(skipped: &[SkipRow]) -> JsValue {
     )
 }
 
-/// 读旧表供 diff 报表：读不到 / 坏文件按空表处理。
-fn read_previous(file: &Path) -> OrderedMap<JsValue> {
+/// 现有表的旧生成段（`generated.rules`）供 diff 报表：没有就是空表。
+fn previous_generated(existing: &JsValue) -> OrderedMap<JsValue> {
     let mut prev = OrderedMap::new();
-    let Ok(text) = node::read_text(file) else {
-        return prev;
-    };
-    let Ok(doc) = json::parse(&text) else {
-        return prev;
-    };
-    let Some(rules) = doc.get("generated").and_then(|g| g.get("rules")) else {
+    let Some(rules) = existing.get("generated").and_then(|g| g.get("rules")) else {
         return prev;
     };
     for (id, filter) in json::entries(rules) {
@@ -1226,16 +1325,13 @@ fn read_previous(file: &Path) -> OrderedMap<JsValue> {
 
 type DiffRows = (Vec<JsValue>, Vec<JsValue>, Vec<JsValue>);
 
-fn diff_rows(matched: &OrderedMap<MatchedRow>, previous: &OrderedMap<JsValue>) -> DiffRows {
+/// 新生成段（`rows`，[`split_overridden`] 已按 id 排序并剔除手写段 id）与旧生成段的 diff。
+/// 旧生成段里有、这次不写的 id 记 `removed`——包括此后被手写段覆盖的那些（重跑确实会把它们从生成段删掉）。
+fn diff_rows(rows: &[(&str, &MatchedRow)], previous: &OrderedMap<JsValue>) -> DiffRows {
     let mut added = Vec::new();
     let mut removed = Vec::new();
     let mut changed = Vec::new();
-    let mut keys: Vec<&str> = matched.keys().collect();
-    keys.sort_by(|a, b| node::js_cmp(a, b));
-    for id in keys {
-        let Some(row) = matched.get(id) else {
-            continue;
-        };
+    for (id, row) in rows {
         match previous.get(id) {
             None => added.push(obj(vec![
                 ("id", Some(js_str(id))),
@@ -1251,10 +1347,11 @@ fn diff_rows(matched: &OrderedMap<MatchedRow>, previous: &OrderedMap<JsValue>) -
             Some(_) => {}
         }
     }
+    let kept: HashSet<&str> = rows.iter().map(|(id, _)| *id).collect();
     let mut prev_keys: Vec<&str> = previous.keys().collect();
     prev_keys.sort_by(|a, b| node::js_cmp(a, b));
     for id in prev_keys {
-        if !matched.contains(id) {
+        if !kept.contains(id) {
             removed.push(obj(vec![
                 ("id", Some(js_str(id))),
                 ("name", Some(js_str(id))),
@@ -1267,7 +1364,7 @@ fn diff_rows(matched: &OrderedMap<MatchedRow>, previous: &OrderedMap<JsValue>) -
 #[cfg(test)]
 mod tests {
     use super::{clean_card_text, table_id, Cx, Kind, Parsed};
-    use crate::jscompat::json::{stringify, JsValue};
+    use crate::jscompat::json::{parse, stringify, to_js_string, JsValue};
 
     #[test]
     fn card_text_cleanup_matches_js() {
@@ -1297,5 +1394,119 @@ mod tests {
             panic!("应跳过");
         };
         assert_eq!(reason, r"\bcopy of\b");
+    }
+
+    /// 生成段的巨型禁配口径（复审 H-132）：`Summon … random` 与「发现后召唤」的收藏源随从池带
+    /// `excludeMechanic: COLOSSAL`；进手 / 进牌库的随机生成、牌库来源的召唤不带。
+    #[test]
+    fn summon_into_play_rules_exclude_colossal() {
+        let (cx, _) = Cx::new(&[]).unwrap();
+        let scanned = |id: &str, text: &str| {
+            let mut scan = super::Scan::default();
+            let card = crate::jscompat::json::parse(&format!(
+                r#"{{"id":"{id}","name":"{id}","collectible":true,"set":"X","text":"{text}"}}"#
+            ))
+            .unwrap();
+            super::scan_card(&cx, &card, &mut scan).unwrap();
+            scan.matched
+                .get(id)
+                .map(|row| stringify(&row.filter, ""))
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            scanned("SCH_711", "Deathrattle: Summon a random 7-Cost minion."),
+            r#"{"anyClass":true,"cost":7,"type":"MINION","excludeSelf":false,"excludeMechanic":"COLOSSAL"}"#
+        );
+        assert_eq!(
+            scanned(
+                "UNG_854",
+                "Discover a minion that costs (8) or more. Summon it."
+            ),
+            r#"{"minCost":8,"type":"MINION","excludeMechanic":"COLOSSAL"}"#
+        );
+        // 进手的随机生成可以出巨型（官方 28.0.2 许愿井）
+        assert_eq!(
+            scanned("WW_415", "Add a random 8-Cost minion to your hand."),
+            r#"{"anyClass":true,"cost":8,"type":"MINION","excludeSelf":false}"#
+        );
+        // 牌库来源：召唤的就是牌库里的那张，不裁巨型
+        assert_eq!(
+            scanned("DECK", "Summon a random minion from your deck."),
+            r#"{"source":"deck","anyClass":true,"type":"MINION","excludeSelf":false}"#
+        );
+        // 既进手又召唤的卡不按召唤口径一刀切
+        assert_eq!(
+            scanned(
+                "MIXED",
+                "Add a random Beast to your hand. Summon a random Beast."
+            ),
+            r#"{"anyClass":true,"race":"BEAST","type":"MINION","excludeSelf":false}"#
+        );
+    }
+
+    /// 报表 diff 与写表共用「手写段已有的 id 不进生成段」的判定（复审 G1-L12-1）：被手写段覆盖的 id 不记
+    /// added / changed、只进 overridden 列表；旧生成段里还留着的那条记 removed（重跑确实会把它删掉）。
+    /// 复审 H-159：现有表读不出就报错停下（以前坏 JSON 也当空表，重跑会把手写段写没）；不存在才按空表。
+    #[test]
+    fn read_existing_refuses_a_corrupt_table_but_accepts_a_missing_one() {
+        let dir = std::env::temp_dir().join(format!("hm-genpool-h159-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("missing.json");
+        let empty = super::read_existing(&missing).expect("不存在的表按空对象");
+        assert!(super::manual_rule_ids(&empty).is_empty());
+        let corrupt = dir.join("corrupt.json");
+        std::fs::write(&corrupt, b"{\"manual\": {\"rules\": {\"X_1\": ").unwrap();
+        let err = super::read_existing(&corrupt).expect_err("坏 JSON 必须报错");
+        assert!(err.to_string().contains("不是合法 JSON"), "{err}");
+        let good = dir.join("good.json");
+        std::fs::write(
+            &good,
+            br#"{"manual": {"rules": {"X_1": {"type": "SPELL"}}}}"#,
+        )
+        .unwrap();
+        let table = super::read_existing(&good).unwrap();
+        assert!(super::manual_rule_ids(&table).contains("X_1"));
+        // 读错（不是 NotFound：路径是个目录）同样报错，不当空表
+        let err = super::read_existing(&dir).expect_err("读错必须报错");
+        assert!(!err.to_string().contains("不是合法 JSON"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manual_overrides_stay_out_of_the_diff() {
+        let mut scan = super::Scan::default();
+        let filter =
+            |race: &str| parse(&format!(r#"{{"race":"{race}","type":"MINION"}}"#)).unwrap();
+        for (id, race) in [
+            ("AAA_001", "BEAST"),  // 手写段已有、旧生成段没有：修前每次都记 added
+            ("BBB_002", "DRAGON"), // 手写段已有、旧生成段还留着旧口径：修前记 changed
+            ("CCC_003", "MURLOC"), // 只在生成段、过滤器没变
+            ("DDD_004", "PIRATE"), // 新规则：真正的 added
+        ] {
+            let card = parse(&format!(r#"{{"id":"{id}","name":"{id}","set":"X"}}"#)).unwrap();
+            scan.add_match(id.to_string(), &card, filter(race), "Discover a minion.");
+        }
+        let existing = parse(
+            r#"{"generated":{"rules":{
+                "BBB_002":{"race":"DRAGON","type":"MINION","excludeSelf":false},
+                "CCC_003":{"race":"MURLOC","type":"MINION"}}},
+            "manual":{"rules":{
+                "AAA_001":{"race":"BEAST","type":"MINION","excludeMechanic":"COLOSSAL"},
+                "BBB_002":{"race":"DRAGON","type":"MINION","excludeMechanic":"COLOSSAL"}}}}"#,
+        )
+        .unwrap();
+        let manual_ids = super::manual_rule_ids(&existing);
+        let (rows, overridden) = super::split_overridden(&scan.matched, &manual_ids);
+        assert_eq!(overridden, ["AAA_001", "BBB_002"]);
+        let kept: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
+        assert_eq!(kept, ["CCC_003", "DDD_004"]);
+        let (added, removed, changed) =
+            super::diff_rows(&rows, &super::previous_generated(&existing));
+        let ids = |list: &[JsValue]| -> Vec<String> {
+            list.iter().map(|r| to_js_string(r.get("id"))).collect()
+        };
+        assert_eq!(ids(&added), ["DDD_004"]);
+        assert!(changed.is_empty(), "{changed:?}");
+        assert_eq!(ids(&removed), ["BBB_002"]);
     }
 }

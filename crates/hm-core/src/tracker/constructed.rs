@@ -45,6 +45,8 @@ use super::{model::EffectEntry, model::GraveEntry, Tracker};
 const RECENT_DISCOVERS_MAX: usize = 4;
 /// 本局打出序列的保留条数（L9）。
 pub const MAX_PLAY_TIMELINE: usize = 400;
+/// 未来的时光流汇（过去的时光流汇 `TIME_436` 的衍生地标，第十二轮 L4b）。
+const CONFLUX_FUTURE: &str = "TIME_436t2";
 
 /// `zone` 事件的借用视图。
 ///
@@ -88,6 +90,27 @@ pub struct TagEv<'a> {
     pub zone: Option<&'a str>,
 }
 
+/// `TAG_SCRIPT_DATA_NUM_*` 的观测值（复审 H-151）：解析器把畸形值记成 −1 作废观测（`power.rs` 的
+/// `entity_tag_value`），负值一律读成 `None` =「这次观测作废」。消费侧拿到 `None` 不能保留旧值——旧值此刻还
+/// 成不成立无从得知（U-7）：四本计数器的账（深渊诅咒、死亡之翼减费、葛拉卡、基尔加丹）把该实体 / 控制者记成
+/// **作废标记**（值 `None`，区别于「没见过」的无键），读的一侧回「不知道」、徽章任何模式都不出，直到下一次正常
+/// 观测；阿沙隆的两格进化同理，作废的那格记 −1，`ashalon_adapt_names` 见到就整侧回「不知道」；`script_data_num1` / `2`
+/// 两张表的读点本就把「无键」当不知道（学派充能、生成池费用），作废直接删键，效果进度另记作废实体集合
+///（`script_data_invalid`）回「不知道」；`TAG_SCRIPT_DATA_NUM_6`（Q8 历史池 / 侦察兵牌库顶）作废同 0 一样清掉、消费侧查不到就不出。
+/// 构筑里所有读 `TAG_SCRIPT_DATA_NUM_*` 的消费点都从这里取数。
+fn script_num(ev: &TagEv<'_>) -> Option<i64> {
+    (ev.value >= 0).then_some(ev.value)
+}
+
+/// `TAG_SCRIPT_DATA_NUM_1` → 1，其余（`NUM_2`）→ 2：作废标记按（实体, 标签）分开记的键。
+fn script_data_slot(tag: &str) -> u8 {
+    if tag == "TAG_SCRIPT_DATA_NUM_1" {
+        1
+    } else {
+        2
+    }
+}
+
 /// `reveal` 事件的借用视图。
 #[derive(Debug, Clone, Copy)]
 pub struct RevealEv<'a> {
@@ -112,6 +135,23 @@ pub struct DamageEv {
     pub attacker_controller: Option<i64>,
     pub attacker_is_minion: Option<bool>,
 }
+
+/// `powerBlockEnd` 事件的借用视图（第十二轮，`r12-parser-spec.md` 第 2 项）。
+#[derive(Debug, Clone, Copy)]
+pub struct PowerBlockEndEv<'a> {
+    pub entity_id: i64,
+    pub card_id: &'a str,
+    pub controller: i64,
+    /// `BLOCK_START` 的 `Target=` 实体；`Target=0` 为 `None`。
+    pub target_entity_id: Option<i64>,
+    /// 块结束时该控制者手牌各实体的 `(实体 id, ZONE_POSITION)`，站位缺失记 0。
+    pub hand_positions: &'a [(i64, i64)],
+}
+
+/// 纯净圣母 `BE_036`。
+const MOTHER: &str = "BE_036";
+/// 圣母给目标那张的减费；每隔 1 位少减 1，距离 ≥ 这个数不减。
+const MOTHER_REDUCTION: i64 = 5;
 
 /// 构筑英雄生命标签白名单（TS `constructedHeroVitalField`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -426,8 +466,120 @@ impl Tracker {
             | PowerEvent::PlayerTeam { .. }
             | PowerEvent::PlayerName { .. }
             | PowerEvent::GameOver { .. } => {}
-            // 第十二轮解析器新事件（`r12-parser-spec.md` 第 2 / 4 项）：消费侧尚未接入，先不处理
-            PowerEvent::PowerBlockEnd { .. } | PowerEvent::SubSpellEnd { .. } => {}
+            // 第十二轮解析器新事件（`r12-parser-spec.md` 第 2 项）：白名单卡牌的 POWER 块结束
+            PowerEvent::PowerBlockEnd {
+                entity_id,
+                card_id,
+                controller,
+                target_entity_id,
+                hand_positions,
+            } => self.on_power_block_end(PowerBlockEndEv {
+                entity_id: *entity_id,
+                card_id,
+                controller: *controller,
+                target_entity_id: *target_entity_id,
+                hand_positions,
+            }),
+            // 第十二轮第 4 项：白名单特效的 `SUB_SPELL_END`（黑角烧牌账，`block_source.rs`）
+            PowerEvent::SubSpellEnd {
+                prefab,
+                source_entity_id,
+                source_card_id,
+                controller,
+                targets,
+            } => self.on_sub_spell_end(super::block_source::SubSpellEndEv {
+                prefab,
+                source_entity_id: *source_entity_id,
+                source_card_id,
+                controller: *controller,
+                targets,
+            }),
+        }
+    }
+
+    /* ═══════════ POWER 块结束（第十二轮，`r12-parser-spec.md` 第 2 项） ═══════════ */
+
+    /// 白名单卡牌（解析器 `POWER_BLOCK_END_CARD_IDS`）的 POWER 块结束：按卡号分派，每张卡一个独立函数。
+    /// 塔雅 `MEND_304` 仍在解析器白名单里，但计次改读游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`（4629，
+    /// `on_player_tag`；复审 G2-L5c-2），这里不再数她的块。
+    fn on_power_block_end(&mut self, ev: PowerBlockEndEv<'_>) {
+        match strip_set_prefix(ev.card_id) {
+            MOTHER => self.note_mother_discount(&ev),
+            _ => {
+                // 其它白名单卡各加一臂、各一个独立函数
+            }
+        }
+    }
+
+    /// 纯净圣母 `BE_036`「战吼：使你手牌中的一张牌法力值消耗减少 (5)，向左右依次递减 (1)」
+    /// （Firestone 19.3.2 `libs/game-state/src/lib/services/cards/mother.ts` 的 `powerEnd`）。
+    ///
+    /// 只算**对手**手牌：我方手牌会收到 `COST` 标签（`entity_cost` 已是减过的费用），再推算就重复计了。
+    /// 对手手牌收不到 `COST`、附魔 `BE_036e2` 对手侧没有卡号，所以按块结束时的 `Target=`（被选中的那张）
+    /// 与手牌站位推算：目标 −5，距离 d 的牌 −(5 − d)，d ≥ 5 不减；多次打出累加。站位用事件里的快照
+    /// （解析器实体表、块结束时），不用 tracker 当时的手牌顺序——圣母自己的 HAND→PLAY 要到 PLAY 块尾才发。
+    ///
+    /// 拿不准就不动（U-7）：没有目标（`Target=0`）、目标不在手牌站位表里或站位为 0，整次跳过；
+    /// 站位为 0 的手牌（没给 `ZONE_POSITION` 的实体，含挂在手牌上的附魔）不参与推算。
+    fn note_mother_discount(&mut self, ev: &PowerBlockEndEv<'_>) {
+        if self.bg.bg_mode || ev.controller <= 0 || ev.controller == self.cs.my_player_id {
+            return;
+        }
+        let Some(target) = ev.target_entity_id.filter(|id| *id > 0) else {
+            return;
+        };
+        let Some(&(_, target_pos)) = ev
+            .hand_positions
+            .iter()
+            .find(|(id, pos)| *id == target && *pos > 0)
+        else {
+            return;
+        };
+        for &(entity_id, pos) in ev.hand_positions {
+            if pos <= 0 {
+                continue;
+            }
+            let distance = (pos - target_pos).abs();
+            if distance >= MOTHER_REDUCTION {
+                continue;
+            }
+            *self.cs.opp_hand_cost_delta.entry(entity_id).or_insert(0) -=
+                MOTHER_REDUCTION - distance;
+        }
+    }
+
+    /// 对手手牌某实体的累计费用修正（负数减费、正数加费）；没有或为 0 给 `None`（契约「0 不写」）。
+    /// 跨过历史缺口的牌（`opp_hand_cost_unknown`）修正未知，也给 `None`——不把缺口前记下的半截当确定值。
+    /// 供 `OppHandCardVM.cost_delta` 取值。
+    #[must_use]
+    pub fn opp_hand_cost_delta(&self, entity_id: i64) -> Option<i64> {
+        if self.cs.opp_hand_cost_unknown.contains(&entity_id) {
+            return None;
+        }
+        self.cs
+            .opp_hand_cost_delta
+            .get(&entity_id)
+            .copied()
+            .filter(|delta| *delta != 0)
+    }
+
+    /// 区移动收尾：圣母的费用修正跟着那张手牌，离手即消——`from == HAND`（打出 / 弃掉 / 洗回 / 换控）
+    /// 或 `to != HAND`（快照重放把断线期间打出的那张给成 `CREATED → PLAY`，不是从手里走的，也得清：否则
+    /// 同一实体之后弹回手会把旧的 −n 重新读出来）；变身（附魔随之脱落）在 [`Self::forget_transformed_entity`]
+    /// 里清，区移动与揭示两条路都走它。全量快照重放到对手手里的牌（`CREATED → HAND`）跨过了缺口，记成
+    /// 「修正未知」（D-57 预审 L5a-1）。
+    fn note_mother_zone(&mut self, ev: &ZoneEv<'_>) {
+        if ev.from == "HAND" || ev.to != "HAND" {
+            self.cs.opp_hand_cost_delta.shift_remove(&ev.entity_id);
+            self.cs.opp_hand_cost_unknown.shift_remove(&ev.entity_id);
+            return;
+        }
+        if ev.synthesized_snapshot == Some(true)
+            && !self.bg.bg_mode
+            && ev.controller > 0
+            && ev.controller != self.cs.my_player_id
+        {
+            self.cs.opp_hand_cost_unknown.insert(ev.entity_id);
         }
     }
 
@@ -479,6 +631,7 @@ impl Tracker {
             ..ev
         };
         self.note_q8_history_zone(&ev);
+        self.note_entity_link_zone(&ev);
         // 对手手牌来源保护只对「权威快照仍在对手 HAND」有效
         if ev.to != "HAND" || ev.controller == self.cs.my_player_id {
             self.cs
@@ -489,6 +642,8 @@ impl Tracker {
         // Capture initial DECK facts before the setup early return, and freeze
         // every accepted play before hand cleanup or nonempty-cardId gates.
         self.note_origin_zone(&ev);
+        // 未来的时光流汇（TIME_436t2）：地标最近召唤的随从 → 同一地标复制进手的牌的身份（第十二轮 L4b）
+        self.note_conflux_future_zone(&ev);
 
         // 战棋会话字段只在战棋局 / GameType 尚未知时维护（T-23）
         if self.bg_env_open() {
@@ -547,6 +702,11 @@ impl Tracker {
             }
         }
 
+        // 越时因果打出：反转打出方牌库的位置情报（R12 L4a；须先于 note_my_play 登记 turn_played）
+        self.note_deck_reverse_play(&ev);
+        // 本回合连击牌（R12）：在流水线把这张登进 `turn_played` 之前判回溯重放
+        self.note_combo_play_this_turn(&ev);
+
         // ---- ZONE_PIPELINE ----
         self.apply_deck_zone(&ev, from_mine, az_copy);
         self.apply_hand_zone(&ev, from_mine);
@@ -562,6 +722,7 @@ impl Tracker {
         // 墓地收集（双方）
         if ev.to == "GRAVEYARD" && !ev.card_id.is_empty() {
             self.collect_grave(mine, &ev);
+            self.note_grave_entity_card(&ev);
         }
         // 场上持续物：武器 / 任务 / 地标（双方）
         self.track_effects_zone(&ev);
@@ -578,10 +739,15 @@ impl Tracker {
         }
         // 场上随从登记最后更新
         self.track_minions_in_play(&ev);
+        // 在场英雄技能实体（月亮的祝福读它的 COST，G1-L1b-1）
+        self.track_hero_power_zone(&ev);
         // ---- pipeline 结束 ----
+        // 第十二轮第 3 / 5 项：块发起实体与 PLAY 目标实体的消费（囤积者 / 挖掘工 / 变异体，`block_source.rs`）
+        self.note_block_source_zone(&ev);
         // WP-1C：奥秘职业 / 锁定清理、无面谜团记录、预备标记清理；Kindred 种族 / 学派
         self.note_secret_zone(&ev);
         self.note_kindred_play(&ev, from_mine);
+        self.note_mother_zone(&ev);
         if ev.from == "HAND" {
             self.cs.my_hand_enter_turn.shift_remove(&ev.entity_id);
             self.cs.entity_cost.shift_remove(&ev.entity_id);
@@ -606,6 +772,8 @@ impl Tracker {
         self.cs.entity_drawers.shift_remove(&entity_id);
         self.cs.forget_keywords(entity_id);
         self.cs.entity_cost.shift_remove(&entity_id);
+        self.cs.opp_hand_cost_delta.shift_remove(&entity_id);
+        self.cs.opp_hand_cost_unknown.shift_remove(&entity_id);
         self.cs.hand_attack.shift_remove(&entity_id);
         self.cs.assembled.shift_remove(&entity_id);
         let Some(mine) = owner_mine else { return };
@@ -658,7 +826,8 @@ impl Tracker {
 
     /// 缺失动作检查点的旧输入只对明确的 GAME_RESET 区移动做有限回退。
     /// 单个标签没有结束边界，不得据此抑制整回合的正常动作。
-    fn rewinding(&self, ev: &ZoneEv<'_>) -> bool {
+    /// `deck_reverse.rs` 的回溯判定也走这里，不另抄一份（G3-C2）。
+    pub(super) fn rewinding(&self, ev: &ZoneEv<'_>) -> bool {
         ev.block_ctx.in_game_reset
     }
 
@@ -1572,24 +1741,36 @@ impl Tracker {
                 self.cs.turns_in_hand.shift_remove(&ev.entity_id);
             }
         }
+        // 两张表只记正值；0 与作废的观测（H-151 的 −1）都清掉该实体的记录，作废另记进 `script_data_invalid`
+        // （效果进度据此回「不知道」而不是 0），下一次正常观测即移除
         if ev.tag == "TAG_SCRIPT_DATA_NUM_1" {
-            if ev.value > 0 {
-                self.cs.script_data_num1.insert(ev.entity_id, ev.value);
-            } else {
-                self.cs.script_data_num1.shift_remove(&ev.entity_id);
+            match script_num(&ev).filter(|n| *n > 0) {
+                Some(n) => {
+                    self.cs.script_data_num1.insert(ev.entity_id, n);
+                }
+                None => {
+                    self.cs.script_data_num1.shift_remove(&ev.entity_id);
+                }
             }
+            self.note_script_data_validity(&ev);
             self.note_abyssal_curse_value(&ev);
             self.note_script_data_counters(&ev);
         }
         if ev.tag == "TAG_SCRIPT_DATA_NUM_2" {
-            if ev.value > 0 {
-                self.cs.script_data_num2.insert(ev.entity_id, ev.value);
-            } else {
-                self.cs.script_data_num2.shift_remove(&ev.entity_id);
+            match script_num(&ev).filter(|n| *n > 0) {
+                Some(n) => {
+                    self.cs.script_data_num2.insert(ev.entity_id, n);
+                }
+                None => {
+                    self.cs.script_data_num2.shift_remove(&ev.entity_id);
+                }
             }
+            self.note_script_data_validity(&ev);
             self.note_script_data_counters(&ev);
         }
         self.note_q8_history_tag(&ev);
+        self.note_entity_link_tags(&ev);
+        self.note_alt_card_text(&ev);
         self.note_late_entity_tags(raw, &ev);
     }
 
@@ -1730,6 +1911,7 @@ impl Tracker {
                 PlayerCounterTagKind::Healed => &mut self.cs.amount_healed,
                 PlayerCounterTagKind::LeylineTrigger => &mut self.cs.leyline_trigger,
                 PlayerCounterTagKind::Asteroid => &mut self.cs.asteroid_damage,
+                PlayerCounterTagKind::AnimalCompanion => &mut self.cs.extra_animal_companion,
             };
             if !self.bg.bg_mode && field == PlayerCounterTagKind::Corpses && value < 0 {
                 slot.shift_remove(&player_id);
@@ -1917,6 +2099,8 @@ impl Tracker {
 
     /// TS `onDamage`。
     pub fn on_damage(&mut self, ev: DamageEv) {
+        // 本回合英雄受击次数（R12）
+        self.note_hero_hit_this_turn(ev);
         // 己方回合内英雄受到的伤害（累计饱和：畸形日志的极值不得溢出，B1-09）
         if !self.bg.bg_mode && ev.is_hero && ev.controller > 0 {
             if ev.controller == self.cs.my_player_id {
@@ -1978,7 +2162,8 @@ impl Tracker {
     }
 
     /// 深渊诅咒（`card-support-questions.md` Q20，按 HDT `AbyssalCurseCounter`）：记下每个控制者的诅咒最近一次的伤害值，
-    /// 诅咒离手后不清；事件上没有身份时取已知身份。
+    /// 诅咒离手后不清；事件上没有身份时取已知身份。观测作废（[`script_num`] 为 `None`，复审 H-151）时该控制者记成
+    /// 作废标记（值 `None`，区别于「没见过」的无键）：读的一侧回「不知道」、徽章任何模式都不出，直到下一次正常观测。
     fn note_abyssal_curse_value(&mut self, ev: &TagEv<'_>) {
         if self.bg.bg_mode || ev.controller <= 0 {
             return;
@@ -1988,21 +2173,27 @@ impl Tracker {
         } else {
             ev.card_id.to_owned()
         };
-        if !card_id.is_empty()
-            && self.rules.counter_table_contains(
+        if card_id.is_empty()
+            || !self.rules.counter_table_contains(
                 super::rules_api::CounterTable::AbyssalCurseTokens,
                 &card_id,
             )
         {
-            self.cs.abyssal_curse_latest.insert(ev.controller, ev.value);
+            return;
         }
+        // 作废（`None`）也记下来：该控制者的值此后「不知道」，直到下一次正常观测（复审 H-151）
+        self.cs
+            .abyssal_curse_latest
+            .insert(ev.controller, script_num(ev));
     }
 
     /// 计数器里按 `TAG_SCRIPT_DATA_NUM_1` / `NUM_2` 记的卡（`card-support-questions.md` Q17）：死亡之翼减费按附魔实体记、取本侧之和，
     /// 潜入葛拉卡与基尔加丹的传送门按控制者记最近一次的值，阿沙隆的完美异变按附魔实体记两格进化。事件上没有身份时取已知身份。
+    /// 观测作废（[`script_num`] 为 `None`，复审 H-151）时该实体 / 控制者记成作废标记（四本账值 `None`、阿沙隆那格 −1），
+    /// 不保留旧值，读的一侧据此回「不知道」。
     fn note_script_data_counters(&mut self, ev: &TagEv<'_>) {
         use super::rules_api::CounterTable as T;
-        if self.bg.bg_mode || ev.controller <= 0 || ev.value < 0 {
+        if self.bg.bg_mode || ev.controller <= 0 {
             return;
         }
         let card_id = if ev.card_id.is_empty() {
@@ -2013,6 +2204,7 @@ impl Tracker {
         if card_id.is_empty() {
             return;
         }
+        let value = script_num(ev);
         let has = |table| self.rules.counter_table_contains(table, &card_id);
         if has(T::AshalonEnchantments) {
             let slot = usize::from(ev.tag != "TAG_SCRIPT_DATA_NUM_1");
@@ -2022,23 +2214,30 @@ impl Tracker {
                 .entry(ev.entity_id)
                 .or_insert((ev.controller, [0, 0]));
             adapts.0 = ev.controller;
-            adapts.1[slot] = ev.value;
+            // 作废观测（H-151）记 −1：读侧见到任一格作废就整枚不出，下一次正常观测才恢复
+            adapts.1[slot] = value.unwrap_or(-1);
             return;
         }
         if ev.tag == "TAG_SCRIPT_DATA_NUM_1" {
-            let (deathwing, golakka) = (has(T::DeathwingDiscountEnchantments), has(T::GolakkaIds));
-            if deathwing && ev.value > 0 {
-                self.cs
-                    .deathwing_discounts
-                    .insert(ev.entity_id, (ev.controller, ev.value));
-            } else if deathwing {
-                self.cs.deathwing_discounts.shift_remove(&ev.entity_id);
+            if has(T::DeathwingDiscountEnchantments) {
+                match value {
+                    // 正常观测到 0：这张没减费，不上账
+                    Some(0) => {
+                        self.cs.deathwing_discounts.shift_remove(&ev.entity_id);
+                    }
+                    // 正值上账；作废记 `None`，整侧的和随之「不知道」
+                    value => {
+                        self.cs
+                            .deathwing_discounts
+                            .insert(ev.entity_id, (ev.controller, value));
+                    }
+                }
             }
-            if golakka {
-                self.cs.golakka_buff.insert(ev.controller, ev.value);
+            if has(T::GolakkaIds) {
+                self.cs.golakka_buff.insert(ev.controller, value);
             }
         } else if has(T::KiljaedenPortalIds) {
-            self.cs.kiljaeden_buff.insert(ev.controller, ev.value);
+            self.cs.kiljaeden_buff.insert(ev.controller, value);
         }
     }
 
@@ -2067,6 +2266,17 @@ impl Tracker {
             self.cs
                 .counter_enchants
                 .insert(entity_id, (controller, card_id));
+        }
+    }
+
+    /// `TAG_SCRIPT_DATA_NUM_1/2` 的作废标记（复审 H-151）：这次观测作废（[`script_num`] 为 `None`）就把实体记进
+    /// `script_data_invalid`，正常观测（含 0）移除；效果进度读到作废实体回「不知道」。效果离场时由 `effects` 的清理一并移除。
+    fn note_script_data_validity(&mut self, ev: &TagEv<'_>) {
+        let key = (ev.entity_id, script_data_slot(ev.tag));
+        if script_num(ev).is_none() {
+            self.cs.script_data_invalid.insert(key);
+        } else {
+            self.cs.script_data_invalid.shift_remove(&key);
         }
     }
 
@@ -2110,13 +2320,15 @@ impl Tracker {
                     },
                 );
             }
-            "TAG_SCRIPT_DATA_NUM_6" => {
-                if ev.value != 0 {
-                    self.cs.script_data_num6.insert(ev.entity_id, ev.value);
-                } else {
+            "TAG_SCRIPT_DATA_NUM_6" => match script_num(ev) {
+                // 0 = 不再知道；作废观测（H-151）同样清掉，消费侧（Q8 历史池 / 侦察兵牌库顶）没有这一项就不出
+                Some(n) if n != 0 => {
+                    self.cs.script_data_num6.insert(ev.entity_id, n);
+                }
+                _ => {
                     self.cs.script_data_num6.shift_remove(&ev.entity_id);
                 }
-            }
+            },
             "LAUNCHPAD" => {
                 let prev = self.cs.launchpad.insert(ev.entity_id, ev.value);
                 if ev.value == 1 && ev.controller > 0 {
@@ -2267,6 +2479,205 @@ impl Tracker {
             .insert(entity_id, (controller, if double { 2 } else { 1 }));
     }
 
+    /* ═══════════ 未来的时光流汇（TIME_436t2，第十二轮 L4b） ═══════════ */
+
+    /// 「发现并召唤一条消耗 ≥5 的龙，并获取一张它的复制」：复制进手的身份 = **同一次使用**里这座地标刚召唤到场的
+    /// 那只随从。Firestone `cards/conflux-future.ts` 的 `guessCardId` 是在**当前场上**取 `creatorEntityId == 地标实体`
+    /// 里最新的一个；我们没有逐实体的场面快照，用「同一个块」代替「刚刚、还在场」：一次使用在日志里就是一个块，
+    /// 召唤与复制进手都在里面（G3-D1）。两边都记。创建者实体取解析器块上下文里的来源事实（`CREATOR` 的实体 id 与
+    /// 它当时的卡号）；没有块上下文（JSON / 手写事件）或不在任何块里（重连快照把整手牌重放成顶层的 `CREATED→HAND`、
+    /// 开局发牌）就既不记也不绑——拿不准不猜（U-7，G3-D2）。
+    ///
+    /// * 随从 `→ PLAY`（非 PLAY→PLAY）且 `CREATOR` 是该地标：记为这个地标「本块召唤的」（块序号 + 卡号），
+    ///   覆盖上一次使用的记录；随从离场不清——旧记录的块序号不会再出现，绑不到后面的复制；
+    /// * `CREATED → HAND` 且 `CREATOR` 是该地标：只有记录的块序号与这次移动相同（同一次使用里刚召唤过）才绑给
+    ///   这张手牌，首次写入为准；满场召唤不出来、只进复制的那次，块里没召唤就不绑；洗回牌库再抽回来的（DECK→HAND）
+    ///   不绑；
+    /// * 离手 / 变形：绑定作废（打出已揭示身份）。
+    fn note_conflux_future_zone(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode {
+            return;
+        }
+        if ev.identity_changed == Some(true) || (ev.from == "HAND" && ev.to != "HAND") {
+            self.cs.conflux_hand_guess.shift_remove(&ev.entity_id);
+        }
+        let Some(creator) = ev
+            .block_ctx
+            .origin
+            .as_deref()
+            .and_then(|o| o.creator.as_ref())
+            .filter(|c| c.entity_id > 0 && c.entity_id != ev.entity_id)
+        else {
+            return;
+        };
+        let creator_card = if creator.card_id.is_empty() {
+            ev.creator_card_id.unwrap_or_default()
+        } else {
+            creator.card_id.as_str()
+        };
+        if strip_set_prefix(creator_card) != CONFLUX_FUTURE {
+            return;
+        }
+        // 同一次使用 = 同一个块；不在任何块里的移动（快照重放、顶层行）没有「这次使用」可言
+        let Some(block_seq) = ev.block_ctx.block_seq else {
+            return;
+        };
+        if ev.to == "PLAY" && ev.from != "PLAY" {
+            if !ev.card_id.is_empty() && self.zone_card_type(ev).as_deref() == Some("MINION") {
+                self.cs
+                    .conflux_latest_summon
+                    .insert(creator.entity_id, (block_seq, ev.card_id.to_owned()));
+            }
+        } else if ev.to == "HAND" && ev.from == "CREATED" {
+            let same_use = self
+                .cs
+                .conflux_latest_summon
+                .get(&creator.entity_id)
+                .filter(|(seq, _)| *seq == block_seq);
+            if let Some((_, summoned)) = same_use {
+                self.cs
+                    .conflux_hand_guess
+                    .entry(ev.entity_id)
+                    .or_insert_with(|| summoned.clone());
+            }
+        }
+    }
+
+    /// 第十二轮第 6 项（G 衍生 17 族第 11 / 12 / 14 / 16 / 17）：实体关联标签。`DISPLAY_CARD_ON_MOUSEOVER`（1078）=
+    /// 关联牌 dbfId，`TAG_SCRIPT_DATA_ENT_1`（4）= 另一实体的 id，`SHATTERED`（4240）= 时间之沙创建的牌碎裂过。
+    /// 解析器只转发正值 / `=1`，这里仍按值清掉（JSON 回放与将来放宽口径都对）。不按卡号过滤：标签挂在哪个实体
+    /// 就记哪个（1078 / 4 也被别的牌用），查询时由卡号分派（`Tracker::entity_link_related`）。战棋不记。
+    fn note_entity_link_tags(&mut self, ev: &TagEv<'_>) {
+        if self.bg.bg_mode || ev.entity_id <= 0 {
+            return;
+        }
+        match ev.tag {
+            "DISPLAY_CARD_ON_MOUSEOVER" => {
+                if ev.value > 0 {
+                    self.cs.linked_dbf.insert(ev.entity_id, ev.value);
+                } else {
+                    self.cs.linked_dbf.shift_remove(&ev.entity_id);
+                }
+            }
+            "TAG_SCRIPT_DATA_ENT_1" => {
+                if ev.value > 0 {
+                    self.cs.linked_entity.insert(ev.entity_id, ev.value);
+                } else {
+                    self.cs.linked_entity.shift_remove(&ev.entity_id);
+                }
+            }
+            "SHATTERED" => {
+                if ev.value == 1 {
+                    self.cs.shattered.insert(ev.entity_id);
+                } else {
+                    self.cs.shattered.shift_remove(&ev.entity_id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 关联标签随实体走：进 `SETASIDE` / `REMOVEDFROMGAME` 时清（同 Q8 `forget_q8_entity`）。创建进 `SETASIDE` 的
+    /// 不清——定义块里的标签在 `CREATED→SETASIDE` 之前发出（恐怖之卵就是先在 SETASIDE 建好再上场）。变形也不清：
+    /// 阿扎达斯之锤本身就是被发现的法术 `CHANGE_ENTITY` 变来的，新身份的 1078 同样先于 Zone 到；没带标签的
+    /// 新身份不在分派表里，查不到。洗回牌库 / 进墓地都留着（学徒洗回牌库仍要列那张法术）。
+    ///
+    /// 同时维护 `setaside_identity`：带卡号进 SETASIDE 的实体记下身份（乌索尔的光环要重放的复制就放在那里），
+    /// 离开 SETASIDE 的清掉。
+    fn note_entity_link_zone(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode {
+            return;
+        }
+        if ev.from == "SETASIDE" && ev.to != "SETASIDE" {
+            self.cs.setaside_identity.shift_remove(&ev.entity_id);
+        }
+        if ev.to == "SETASIDE" && !ev.card_id.is_empty() {
+            self.cs
+                .setaside_identity
+                .insert(ev.entity_id, ev.card_id.to_owned());
+        }
+        if ev.from == "CREATED" || !matches!(ev.to, "SETASIDE" | "REMOVEDFROMGAME") {
+            return;
+        }
+        self.cs.linked_dbf.shift_remove(&ev.entity_id);
+        self.cs.linked_entity.shift_remove(&ev.entity_id);
+        self.cs.shattered.shift_remove(&ev.entity_id);
+    }
+
+    /// 在 SETASIDE 里被揭示 / 换身份的实体（对手乌索尔的法术复制先匿名建在 SETASIDE，再 `SHOW_ENTITY` 揭示）：
+    /// 记下身份供 `TAG_SCRIPT_DATA_ENT_1` 反查。战棋不记。
+    fn note_entity_link_reveal(&mut self, entity_id: i64, card_id: &str, zone: &str) {
+        if self.bg.bg_mode || zone != "SETASIDE" || card_id.is_empty() {
+            return;
+        }
+        self.cs
+            .setaside_identity
+            .insert(entity_id, card_id.to_owned());
+    }
+
+    /// 第十二轮第 11 族：`USE_ALTERNATE_CARD_TEXT`（955）按实体存——锐目侦察兵 `EDR_950` 在我方手里且为 1 时，
+    /// 它的 `TAG_SCRIPT_DATA_NUM_6`（`note_q8_history_tag` 已存）是牌库顶那张牌的 dbfId（`pools.rs` 消费）。
+    /// 0 / 负值删键（0 = 侦察兵不再知道下一张）。解析器不按区域 / 卡号过滤，这里也只按实体存；战棋不记。
+    fn note_alt_card_text(&mut self, ev: &TagEv<'_>) {
+        if self.bg.bg_mode || ev.tag != "USE_ALTERNATE_CARD_TEXT" || ev.entity_id <= 0 {
+            return;
+        }
+        if ev.value > 0 {
+            self.cs.alt_text.insert(ev.entity_id, ev.value);
+        } else {
+            self.cs.alt_text.shift_remove(&ev.entity_id);
+        }
+    }
+
+    /// Q17 第 5b 批：动物伙伴升级特效（`CATAFX_TamePet_Reveal_Super` / `CATAFX_TamePet_Reveal_Fadeout_Super`）的
+    /// `SUB_SPELL_END`，来源卡是驯服宠物 / 迁徙的雷象 / 自由漫步 → 记一次生效（Firestone `animal-companion-buffs.ts`：
+    /// 来源实体即「缓冲实体」；该侧此后的伙伴费用按这份账累加，`Tracker::animal_companion_target_cost`）。两个 prefab
+    /// 可能同一次效果各发一条，按来源实体去重；来源解析不到（实体 0 / 卡号空且查不到身份）不记（U-7）。战棋不记。
+    pub(super) fn note_tame_pet_sub_spell(
+        &mut self,
+        prefab: &str,
+        source_entity_id: i64,
+        source_card_id: &str,
+        controller: i64,
+    ) {
+        const TAME_PET_PREFABS: [&str; 2] = [
+            "CATAFX_TamePet_Reveal_Super",
+            "CATAFX_TamePet_Reveal_Fadeout_Super",
+        ];
+        if self.bg.bg_mode
+            || controller <= 0
+            || source_entity_id <= 0
+            || !TAME_PET_PREFABS.contains(&prefab)
+        {
+            return;
+        }
+        let card_id = if source_card_id.is_empty() {
+            self.known_card_id_of_entity(source_entity_id)
+        } else {
+            source_card_id.to_owned()
+        };
+        if card_id.is_empty()
+            || !self.rules.counter_table_contains(
+                super::rules_api::CounterTable::AnimalCompanionUpgradeIds,
+                &card_id,
+            )
+            || self
+                .cs
+                .companion_upgrades
+                .iter()
+                .any(|u| u.entity_id == source_entity_id)
+        {
+            return;
+        }
+        self.cs
+            .companion_upgrades
+            .push(super::session::CompanionUpgrade {
+                controller,
+                entity_id: source_entity_id,
+                card_id,
+            });
+    }
+
     /// TS `onCounts`。
     pub fn on_counts(&mut self, hand: &IndexMap<String, i64>, deck: &IndexMap<String, i64>) {
         let my = self.cs.my_player_id;
@@ -2317,6 +2728,7 @@ impl Tracker {
             let owner_mine = (controller > 0).then_some(controller == self.cs.my_player_id);
             self.forget_changed_identity(entity_id, owner_mine, zone == "DECK");
         }
+        self.note_entity_link_reveal(entity_id, card_id, zone);
         if premium > 0 {
             self.bg.bg_premium_entities.insert(entity_id);
         } else {
@@ -2582,7 +2994,7 @@ impl Tracker {
     /* ═══════════ 牌库知识模型（L3/L4） ═══════════ */
 
     /// TS `knownCardIdOfEntity`。
-    fn known_card_id_of_entity(&self, entity_id: i64) -> String {
+    pub(super) fn known_card_id_of_entity(&self, entity_id: i64) -> String {
         let pick = |s: Option<&String>| s.filter(|x| !x.is_empty()).cloned();
         pick(self.cs.my_deck_known.get(&entity_id).map(|e| &e.card_id))
             .or_else(|| pick(self.cs.opp_deck_known.get(&entity_id).map(|e| &e.card_id)))
@@ -2699,7 +3111,8 @@ impl Tracker {
 
     /* ═══════════ ZONE_PIPELINE 各步 ═══════════ */
 
-    fn clear_deck_order(&mut self, controller: i64) {
+    /// 作废 `controller` 牌库的全部位置情报，身份保留（洗牌；越时因果战吼次数拿不准时也走这里，`deck_reverse.rs`）。
+    pub(super) fn clear_deck_order(&mut self, controller: i64) {
         self.cs
             .deck_positions
             .retain(|_, (pid, _)| *pid != controller);
@@ -3602,6 +4015,23 @@ impl Tracker {
         }
     }
 
+    /// 在场英雄技能登记（L1c `track_hero_power_zone`，D-57 预审 G1-L1b-1 借入）：进 PLAY 的 `HERO_POWER` 按
+    /// 控制者记下（同实体换身份照样重记），离开 PLAY 时注销。换英雄技能 / 换英雄的新旧两条区移动不论先后，
+    /// 旧实体离场只注销仍指向它的那条。月亮的祝福 `EDR_449p` 的费用上限读这个实体的 `entity_cost`。
+    fn track_hero_power_zone(&mut self, ev: &ZoneEv<'_>) {
+        if ev.to == "PLAY" {
+            if ev.controller > 0 && self.zone_card_type(ev).as_deref() == Some("HERO_POWER") {
+                self.cs
+                    .hero_power_entity
+                    .insert(ev.controller, ev.entity_id);
+            }
+        } else if ev.from == "PLAY" {
+            self.cs
+                .hero_power_entity
+                .retain(|_, eid| *eid != ev.entity_id);
+        }
+    }
+
     /// pipeline 7：场上随从登记（TS `trackMinionsInPlay`）。
     pub fn track_minions_in_play(&mut self, ev: &ZoneEv<'_>) {
         if ev.to == "PLAY" {
@@ -4001,6 +4431,18 @@ impl Tracker {
         }
     }
 
+    /// 第十二轮第 9 / 13 族：实体进墓地时记下它的卡号（`ConstructedSession::grave_entity_cards`）。
+    /// 饥饿古树 / 霜之哀伤附魔的 `TAG_SCRIPT_DATA_NUM_1` 要反查的随从都在墓地；只记这条区移动带的卡号，
+    /// 不按同名猜。重连全量重放的 `CREATED → GRAVEYARD` 也走这里，账随之重建。
+    fn note_grave_entity_card(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode {
+            return;
+        }
+        self.cs
+            .grave_entity_cards
+            .insert(ev.entity_id, ev.card_id.to_owned());
+    }
+
     fn play_effect_kind(&self, card_id: &str) -> Option<EffectKind> {
         if !self.bg.bg_mode {
             if let Some(rule) = self.rules.player_effect_of(card_id) {
@@ -4017,7 +4459,8 @@ impl Tracker {
         match self.card_type_exact(card_id).as_deref() {
             Some("WEAPON") => Some(EffectKind::Weapon),
             Some("LOCATION") => Some(EffectKind::Location),
-            Some("HERO_POWER") if strip_set_prefix(card_id) == "BE_004p" => {
+            // 拉吉的被动英雄技能（`deckAffect.json` 的 `passiveHeroPowers`，TD-E-109）
+            Some("HERO_POWER") if self.rules.passive_hero_power(card_id) => {
                 Some(EffectKind::Permanent)
             }
             _ => None,
@@ -4034,6 +4477,9 @@ impl Tracker {
             let kind = self.cs.effects.get(&ev.entity_id).map(|e| e.kind);
             if kind.is_some_and(|kind| !matches!(kind, EffectKind::Quest | EffectKind::Objective)) {
                 self.cs.effects.shift_remove(&ev.entity_id);
+                self.cs
+                    .script_data_invalid
+                    .retain(|(eid, _)| *eid != ev.entity_id);
             }
         }
         // 离场：任务 / 持续法术离开 SECRET
@@ -4047,6 +4493,9 @@ impl Tracker {
         {
             self.cs.effects.shift_remove(&ev.entity_id);
             self.cs.quest_tag_cache.shift_remove(&ev.entity_id);
+            self.cs
+                .script_data_invalid
+                .retain(|(eid, _)| *eid != ev.entity_id);
         }
         if ev.card_id.is_empty() {
             return;
@@ -4718,7 +5167,8 @@ impl Tracker {
         }
     }
 
-    /// TS `isAzalinaCopy`（裂魂者阿扎莉娜 JAIL_430）。
+    /// TS `isAzalinaCopy`（裂魂者阿扎莉娜）：创建者在 `deckModel.json` 的 `setupDeckCopyCreators`
+    /// 里（TD-E-109，此前写死 `JAIL_430`）。
     pub fn is_azalina_copy(
         &self,
         creator_card_id: Option<&str>,
@@ -4726,7 +5176,7 @@ impl Tracker {
     ) -> bool {
         let by_dbf = creator_dbf_id.and_then(|d| self.card_id_of_dbf(d));
         let id = by_dbf.or_else(|| creator_card_id.map(str::to_string));
-        id.is_some_and(|id| strip_set_prefix(&id) == "JAIL_430")
+        id.is_some_and(|id| self.rules.copies_deck_at_setup(&id))
     }
 
     /// TS `incRemaining`。
@@ -4828,8 +5278,8 @@ impl Tracker {
     /// TS `noteOraclePlay`：我方成功打出（未被反制）的非法术牌的 oracle 记账。法术不走这里——
     /// 调用方按类型分流，持有期记录由 `record_spell_cast` 按真实封口观测记，不在这里当作已成功。
     fn note_oracle_play(&mut self, card_id: &str, mechanics: Option<&[String]>) {
-        // 31.4.2 起摄影师与快照每局仅生效一次
-        if self.rules.oracle_base_id(card_id) == "ETC_113" && self.cs.fizzle_snapshot.is_none() {
+        // 31.4.2 起摄影师与快照每局仅生效一次；拍快照的牌在 `oracles.json` 的 `fizzleSources`（TD-E-109）
+        if self.rules.fizzle_source(card_id) && self.cs.fizzle_snapshot.is_none() {
             self.cs.fizzle_snapshot = Some(self.cs.my_hand.values().cloned().collect());
         }
         let has_battlecry = mechanics.is_some_and(|m| m.iter().any(|x| x == "BATTLECRY"));
@@ -4925,6 +5375,54 @@ impl Tracker {
     /// TS `clearHandBuffs`。
     fn clear_hand_buffs(&mut self, parent_id: i64) {
         self.cs.opp_hand_buffs.shift_remove(&parent_id);
+    }
+
+    /* ═══════════ 本回合窗口量（R12：亚基巨怪 / 狡诈的郊狼） ═══════════ */
+
+    /// 亚基巨怪（`BE_721`，R12）：本回合打出的连击牌按打出方记一张。口径同 `my_cards_played_this_turn`——
+    /// 从手牌经 PLAY 块打出，被反制的也算（Firestone 用打出记录）；连击看卡库 `COMBO`。卡库查不到的牌、补充事实未知
+    ///（`MechanicFacts::Unknown`）且卡面没写连击的牌可能另带连击，不能当「不是连击」给确定值：记进
+    /// `combo_unknown_this_turn`，这一侧本回合的数整个不出（口径同本局的 `count_played_combo`，CDB-2；复审 G2-L2c-1）。
+    /// 回溯重放的同一张不是第二次打出（B2-06）：要在 `note_my_play` / `note_opp_play` 把它登进 `turn_played`
+    /// 之前判，所以在区移动流水线之前调用。
+    fn note_combo_play_this_turn(&mut self, ev: &ZoneEv<'_>) {
+        let player = ev.from_controller.unwrap_or(ev.controller);
+        if self.bg.bg_mode
+            || player <= 0
+            || !is_play_move(ev)
+            || ev.card_id.is_empty()
+            || ev.setup_phase
+            || ev.during_mulligan
+            || (self.cs.turn_played.contains(&ev.entity_id) && self.rewinding(ev))
+        {
+            return;
+        }
+        let card = self.cards.get_by_alias(ev.card_id);
+        if !card_has_mechanic(card, "COMBO") {
+            let unknown = card.is_none_or(|c| {
+                self.cards.mechanic_facts(&c.id) == crate::cards_db::MechanicFacts::Unknown
+            });
+            if unknown {
+                self.cs.combo_unknown_this_turn.insert(player);
+            }
+            return;
+        }
+        let n = self.cs.combo_this_turn.entry(player).or_insert(0);
+        *n = n.saturating_add(1);
+    }
+
+    /// 狡诈的郊狼（`TIME_047`，R12）：英雄每受到一次伤害按英雄的控制者记一次。每条 `Meta=DAMAGE` 的受击者各算
+    /// 一次（一次多目标各记各的），量含被护甲吸收的部分；0 伤害与非当前英雄解析器已滤掉，这里再守一道。
+    fn note_hero_hit_this_turn(&mut self, ev: DamageEv) {
+        if self.bg.bg_mode || !ev.is_hero || ev.controller <= 0 || ev.amount <= 0 {
+            return;
+        }
+        let n = self
+            .cs
+            .hero_hits_this_turn
+            .entry(ev.controller)
+            .or_insert(0);
+        *n = n.saturating_add(1);
     }
 }
 

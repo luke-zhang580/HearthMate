@@ -23,6 +23,7 @@
 //! | `trackerSecrets.ts` | [`secrets`] | 手动排除 + `secretVM` |
 //! | `trackerPools.ts` | [`pools`] | `graveVM` 入口 + `dynamicRelated` |
 //! | `trackerRelated.ts` | [`related`] | `dynamicRelated` 的纯函数 |
+//! | （无 TS 对应） | `condition_hints` | 手牌条件提示：本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗的条件区块与 `condition_met_reason` |
 //! | `hs/secrets` / `hs/oracles` / `hs/poolRules` / `hs/specialCounters` … | [`rules_api`] | trait；实现是 `crate::tracker::rules_impl`（`impl RulesProvider for RuleSet`） |
 //! | `trackerBg.ts` | [`bg_api`] | trait；实现是 `crate::tracker::bg_impl`（`impl BgOps for bg::BgOps`） |
 //! | `hs/decksLog.ts` 被 tracker 用到的那一面 | [`decks_impl`] | `impl DecksSource for DecksLogParser` |
@@ -133,10 +134,13 @@ mod assemble;
 mod assemble_related;
 pub mod bg_api;
 mod bg_impl;
+mod block_source;
 pub mod card_details;
+mod condition_hints;
 pub mod constructed;
 pub mod counters;
 pub mod deck;
+mod deck_reverse;
 pub mod decks_impl;
 pub mod deckstring_impl;
 pub mod live_assemble;
@@ -879,7 +883,11 @@ impl Tracker {
             | PowerEvent::EntityTag { .. }
             | PowerEvent::ActionCheckpoint { .. }
             | PowerEvent::ActionRollback { .. }
-            | PowerEvent::Rewind { .. } => {
+            | PowerEvent::Rewind { .. }
+            // 第十二轮（`r12-parser-spec.md` 第 2 / 4 项）：POWER 块结束（圣母按对手 / 我方分边，得等 localPlayer 已知）
+            // 与 `SUB_SPELL_END`（黑角的烧牌账，`block_source.rs`）都进构筑会话，与其它对局事件一样先过缓冲
+            | PowerEvent::PowerBlockEnd { .. }
+            | PowerEvent::SubSpellEnd { .. } => {
                 if self.cs.my_player_id == 0 {
                     // 环形缓冲：满则丢最旧；localPlayer 到达后按原顺序重放（含 turn）。
                     self.enqueue_pending(ev.clone());
@@ -887,8 +895,6 @@ impl Tracker {
                 }
                 self.handle_game_event(ev);
             }
-            // 第十二轮解析器新事件（`r12-parser-spec.md` 第 2 / 4 项）：消费侧尚未接入，先不处理
-            PowerEvent::PowerBlockEnd { .. } | PowerEvent::SubSpellEnd { .. } => {}
         }
     }
 
@@ -965,6 +971,8 @@ impl Tracker {
         if reconnect == Some(true) && self.cs.game.in_game {
             self.cs.play_timeline.mark_history_gap();
             self.cs.origin_history.mark_incomplete();
+            // 会话留在内存里，断线前的牌库顶 / 底 / 序号也原样在：同样是缺口前的推断，作废（H-157）
+            self.forget_deck_order_after_gap();
             self.cs.game.during_mulligan = Some(false);
             // 重打的全量快照不是起手（WP-4B）：调度记录到此为止
             self.cs.mulligan_capture.freeze();
@@ -1062,6 +1070,8 @@ impl Tracker {
             // out casts during the disconnected interval.
             self.cs.play_timeline.mark_history_gap();
             self.cs.origin_history.mark_incomplete();
+            // history 组把 `deck_positions` 与已知牌的位置原样带了回来：只是缺口前的证据，作废（H-157）
+            self.forget_deck_order_after_gap();
             self.abandon_unsealed_plays();
             self.mark_unobserved_turn();
         }
@@ -1079,6 +1089,27 @@ impl Tracker {
     fn mark_unobserved_turn(&mut self) {
         self.cs.opp_hero_damaged_on_my_turn = None;
         self.cs.unobserved_turn = Some(0);
+    }
+
+    /// 历史缺口（客户端内重连 / 离场后重连 / 合成局）之后作废两方牌库的位置情报——顶 / 底 / 序号——身份保留
+    /// （H-157，U-7）。
+    ///
+    /// 重连快照只给实体在哪个区，不给牌库内顺序、也不发洗牌事件：断线期间的洗牌、越时因果、顶底抽牌都看不见，
+    /// 缺口前记下的「牌库顶 X / 底 Y」回来后只是过时的证据，不能再当确定值显示。与同处的
+    /// `origin_history.mark_incomplete()`（来源史已不完整）同属作废历史推断。口径与洗牌相同
+    /// （`clear_deck_order`：序号表清掉、已知牌表只抹位置），只是两方一起、不按玩家 id 挑边——离场后重连 / 合成局
+    /// 走到这里时 `reset_after_game` 刚把会话换新、`LocalPlayer` 还没到，两方 id 都还是 0，按 id 点名挑不到对手
+    /// 的表；而陷害置顶 / 亡语置底这类显式标记只在已知牌表里、不进序号表，所以两张表都要抹。
+    fn forget_deck_order_after_gap(&mut self) {
+        self.cs.deck_positions.clear();
+        for entry in self
+            .cs
+            .my_deck_known
+            .values_mut()
+            .chain(self.cs.opp_deck_known.values_mut())
+        {
+            entry.position = None;
+        }
     }
 
     /// TS `onGameMeta`。
@@ -1882,6 +1913,14 @@ impl Tracker {
         if live != 1 {
             return None;
         }
+        // 最近一次观测作废（H-151）：进度不知道，不写「0/3」这种确定口气的错值
+        let slot: u8 = match rule.tag {
+            ScriptDataTag::Num1 => 1,
+            ScriptDataTag::Num2 => 2,
+        };
+        if self.cs.script_data_invalid.contains(&(entity_id, slot)) {
+            return None;
+        }
         let values = match rule.tag {
             ScriptDataTag::Num1 => &self.cs.script_data_num1,
             ScriptDataTag::Num2 => &self.cs.script_data_num2,
@@ -1966,7 +2005,12 @@ impl Tracker {
             &self.cs.minions_in_play,
             self.cs.my_player_id,
             &*self.cards,
-            |eid| views::board_combat_snap(&self.cs, eid),
+            |eid| {
+                views::board_combat_snap(&self.cs, eid, &|id| {
+                    self.rules
+                        .counter_table_contains(rules_api::CounterTable::OldGodIds, id)
+                })
+            },
             |eid| self.cs.current_keywords(eid),
             |eid, vm| {
                 if let Some(name) = self.assembled_name(eid, &vm.card_id, &vm.name) {

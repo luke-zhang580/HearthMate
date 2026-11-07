@@ -10,8 +10,11 @@
 //!   生成池的 `poolClasses`）取来源职业与实体 `CLASS` 的交集，过去来源（`source: past`）只按
 //!   实体 `CLASS` 过滤，二者都不退回英雄职业。多个奥秘职业不同时候选取各池的并集，一张候选
 //!   「可能」= 至少一个池里有它、且那个奥秘没排除它。
-//! * **池算不出来**（卡库给不出过去来源的池）：只有这个奥秘未解析，它只知道排除过什么、可能是
-//!   任何一张；候选仍由已解析的池组成，「可能 x/y」不给。
+//! * **池算不出来**（卡库给不出过去来源的池；英雄职业与实体 `CLASS` 都未知；固定职业来源的职业集合
+//!   与实体 `CLASS` 不相交）：只有这个奥秘未解析，它只知道排除过什么、可能是任何一张；候选仍由
+//!   已解析的池组成，「可能 x/y」不给（H-110：未解析不能伪装成「已解析、没有候选」的空池）。
+//! * **创建者池只排除能断定的**：按当时状态定费的来源（`MIS_303` / `YOP_029` / `EDR_520` / `RLK_545` …）
+//!   光看卡面判不了，判不了就不排除（H-109，三值形态匹配）。
 //! * **格式**：竞技场 / 地下竞技场的卡组奥秘用本赛季竞技场池，有来源的生成奥秘放宽到狂野
 //!   （生成池是否也受竞技场池限制未证）；经典只取 `VANILLA`；乱斗与幻变按狂野。
 //! * **无面谜团（TIME_860）**：我方打出时，对手那个奥秘就是我看到的两张里「没选的那张」；
@@ -20,18 +23,15 @@
 use indexmap::{IndexMap, IndexSet};
 
 use crate::cards_db::{card_class_name, CardData, CardPoolFormat};
-use crate::rules::gen_pool::{card_matches_gen_pool_shape, gen_pool_card_of, GenPoolSource};
+use crate::rules::gen_pool::{
+    card_matches_gen_pool_shape_known, gen_pool_card_of, GenPoolFilter, GenPoolSource,
+};
 use crate::rules::pools::DrawPoolFilter;
 use crate::types::{CardLiteVM, SecretCardVM, SecretVM};
 
 use super::constructed::{TagEv, ZoneEv};
 use super::session::FacelessEnigmaRec;
 use super::Tracker;
-
-/// 无面谜团（「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」）。
-pub const FACELESS_ENIGMA: &str = "TIME_860";
-/// 无面谜团的 dbfId（CREATOR_DBID 只给数值时用）。
-const FACELESS_ENIGMA_DBF: i64 = 119_740;
 
 /// 一个未知奥秘在候选推断里的全部约束。
 struct SecretSlot {
@@ -127,7 +127,10 @@ impl Tracker {
         rec.mine.clone().map(|m| (Vec::new(), vec![m]))
     }
 
-    /// 一个未知奥秘的候选池与排除集（B2-03 / B2-05 / 无面谜团）；卡库给不出过去来源的池时为 `None`。
+    /// 一个未知奥秘的候选池与排除集（B2-03 / B2-05 / 无面谜团）。
+    ///
+    /// 池算不出来时为 `None`（该格未解析）：卡库给不出过去来源的池；英雄职业与实体 `CLASS` 都未知；
+    /// 固定职业来源的职业集合与实体 `CLASS` 不相交（H-110）。空池会被当成「已解析、没有候选」，不能用它顶替。
     fn secret_slot(
         &self,
         entity_id: i64,
@@ -136,45 +139,33 @@ impl Tracker {
         known_ids: &[String],
         cards_out: &mut IndexMap<String, CardData>,
     ) -> Option<SecretSlot> {
-        let creator = self.cs.secret_creators.get(&entity_id);
+        let creator = self.cs.secret_creators.get(&entity_id).map(String::as_str);
         let entity_class = self.cs.secret_classes.get(&entity_id).map(String::as_str);
-        let klass = entity_class.or(hero_class);
         let format = self.secret_pool_format(creator.is_some());
-        let explicit_ids = creator
+        // 创建者的声明式生成池（收藏来源）；对局内复制 / 复活池会受当时状态影响，不能用当前状态倒推。
+        let creator_pool = creator
             .and_then(|id| self.rules.gen_pool_of(id))
-            .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)))
+            .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)));
+        let explicit_ids = creator_pool
             .and_then(|f| f.ids.as_deref())
             .filter(|ids| !ids.is_empty());
-        let mut pool_cards =
-            if let Some(filter) = self.past_secret_filter(creator.map(String::as_str)) {
-                self.past_secret_pool(filter, entity_class)?
-            } else if let Some(ids) = explicit_ids {
-                // 来源列出了确切的奥秘（如 Beaststalker Tavish 的 9 张强化奥秘，都不可收藏）：候选就是这几张。
-                // 按职业取可收藏奥秘的话，会被下面的形态过滤全部排除。
-                ids.iter()
-                    .filter_map(|id| self.cards.get_by_alias(id).cloned())
-                    .collect()
-            } else if let Some(classes) = creator
-                .and_then(|id| self.rules.gen_pool_of(id))
-                .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)))
-                .and_then(|f| f.pool_classes.as_deref())
-                .filter(|classes| !classes.is_empty())
-            {
-                // 固定职业来源（如孤注一掷）不取施法者英雄职业。
-                // 实体 CLASS 是更具体的观测；已知时与来源职业取交集。
-                classes
-                    .iter()
-                    .filter(|class| entity_class.is_none_or(|known| known == class.as_str()))
-                    .flat_map(|class| self.cards.secrets_of_class(class, format))
-                    .collect()
-            } else {
-                klass
-                    .map(|k| self.cards.secrets_of_class(k, format))
-                    .unwrap_or_default()
-            };
+        let pin = self.faceless_pin(entity_id);
+        let mut pool_cards = match self.secret_base_pool(
+            creator,
+            creator_pool,
+            explicit_ids,
+            entity_class,
+            hero_class,
+            format,
+        ) {
+            Some(cards) => cards,
+            // 我方无面谜团钉住了「只能是这几张」：候选就是它们，不需要职业池
+            None if pin.as_ref().is_some_and(|(allowed, _)| !allowed.is_empty()) => Vec::new(),
+            None => return None,
+        };
         let mut elim = elim.clone();
         elim.extend(known_ids.iter().cloned());
-        if let Some((allowed, excluded)) = self.faceless_pin(entity_id) {
+        if let Some((allowed, excluded)) = pin {
             for id in &excluded {
                 elim.insert(self.rules.normalize_secret_id(id));
             }
@@ -217,14 +208,13 @@ impl Tracker {
                 }
             }
             // 没有固定 RELATED tokens 的随机生成器，也可由声明式生成池约束学派/形态。
-            // 对局内复制/复活池会受当时状态影响，不能用当前状态倒推。
-            if let Some(filter) = self
-                .rules
-                .gen_pool_of(creator)
-                .filter(|f| matches!(f.source, None | Some(GenPoolSource::Collectible)))
-            {
+            // 只排除光看卡面就能断定不在池里的；按当时状态定费 / 相对费用的来源判不了（`None`），
+            // 判不了就不排除（H-109）——否则该职业的奥秘会被整列划掉。
+            if let Some(filter) = creator_pool {
                 for c in &pool_cards {
-                    if !card_matches_gen_pool_shape(&gen_pool_card_of(c), filter) {
+                    if card_matches_gen_pool_shape_known(&gen_pool_card_of(c), filter)
+                        == Some(false)
+                    {
                         elim.insert(self.rules.normalize_secret_id(&c.id));
                     }
                 }
@@ -252,16 +242,67 @@ impl Tracker {
         Some(SecretSlot { pool, elim })
     }
 
+    /// 一个未知奥秘的基础候选池：过去来源池 > 创建者列出的确切 id > 固定职业来源 > 实体 `CLASS` / 英雄职业。
+    ///
+    /// 算不出来为 `None`：卡库给不出过去来源的池；创建者列出的确切 id 在卡库里一张都查不到；
+    /// 固定职业来源的职业集合与实体 `CLASS` 不相交；任意职业来源（`anyClass`，如镜像实体）而实体没有 `CLASS`
+    /// ——退回英雄职业等于猜；英雄职业与实体 `CLASS` 都未知（H-110：不猜池，也不用空池顶替）。
+    fn secret_base_pool(
+        &self,
+        creator: Option<&str>,
+        creator_pool: Option<&GenPoolFilter>,
+        explicit_ids: Option<&[String]>,
+        entity_class: Option<&str>,
+        hero_class: Option<&str>,
+        format: CardPoolFormat,
+    ) -> Option<Vec<CardData>> {
+        if let Some(filter) = self.past_secret_filter(creator) {
+            return self.past_secret_pool(filter, entity_class);
+        }
+        if let Some(ids) = explicit_ids {
+            // 来源列出了确切的奥秘（如 Beaststalker Tavish 的 9 张强化奥秘，都不可收藏）：候选就是这几张。
+            // 按职业取可收藏奥秘的话，会被形态过滤全部排除。一张都查不到（卡库太旧）就是判不了，不当「已解析 0 张」。
+            let cards: Vec<CardData> = ids
+                .iter()
+                .filter_map(|id| self.cards.get_by_alias(id).cloned())
+                .collect();
+            return (!cards.is_empty()).then_some(cards);
+        }
+        // 任意职业的来源（`anyClass: true`，如镜像实体）能出任何职业的奥秘：实体没带 CLASS 时退回英雄职业就是猜
+        if creator_pool.is_some_and(|f| f.any_class == Some(true)) && entity_class.is_none() {
+            return None;
+        }
+        if let Some(classes) = creator_pool
+            .and_then(|f| f.pool_classes.as_deref())
+            .filter(|classes| !classes.is_empty())
+        {
+            // 固定职业来源（如孤注一掷）不取施法者英雄职业。
+            // 实体 CLASS 是更具体的观测；已知时与来源职业取交集，交集为空就是规则表与实体对不上：判不了。
+            let classes: Vec<&str> = classes
+                .iter()
+                .map(String::as_str)
+                .filter(|class| entity_class.is_none_or(|known| known == *class))
+                .collect();
+            return (!classes.is_empty()).then(|| {
+                classes
+                    .iter()
+                    .flat_map(|class| self.cards.secrets_of_class(class, format))
+                    .collect()
+            });
+        }
+        // 英雄职业与实体 CLASS 都未知：不猜池
+        let klass = entity_class.or(hero_class)?;
+        Some(self.cards.secrets_of_class(klass, format))
+    }
+
+    /// 过去来源的生成池：CREATOR 指向来源卡本身，或指向它挂在奥秘上的附魔
+    /// （`secrets.json` 的 `pastSecretEnchantments`，TD-E-109）。
     fn past_secret_filter(
         &self,
         creator: Option<&str>,
     ) -> Option<&crate::rules::gen_pool::GenPoolFilter> {
-        let creator = match creator? {
-            "NX2_001e" => "NX2_001",
-            "WON_040e" => "WON_040",
-            "TIME_861e1" => "TIME_861",
-            id => id,
-        };
+        let creator = creator?;
+        let creator = self.rules.past_secret_source(creator).unwrap_or(creator);
         let filter = self.rules.gen_pool_of(creator)?;
         (filter.source == Some(GenPoolSource::Past)).then_some(filter)
     }
@@ -458,7 +499,7 @@ impl Tracker {
         card_ids: Vec<String>,
     ) {
         if player_id != Some(self.cs.my_player_id)
-            || source_card_id.map(crate::card_id::strip_set_prefix) != Some(FACELESS_ENIGMA)
+            || !self.rules.is_faceless_enigma(source_card_id, None)
             || card_ids.is_empty()
         {
             return;
@@ -468,9 +509,11 @@ impl Tracker {
         rec.offer = card_ids;
     }
 
+    /// 创建者是无面谜团（`secrets.json` 的 `facelessEnigma`，TD-E-109）：先按 CREATOR 的卡牌 id，
+    /// 日志只给 `CREATOR_DBID` 时按 dbfId。
     fn is_faceless_creator(&self, ev: &ZoneEv<'_>) -> bool {
-        ev.creator_card_id.map(crate::card_id::strip_set_prefix) == Some(FACELESS_ENIGMA)
-            || ev.creator_dbf_id == Some(FACELESS_ENIGMA_DBF)
+        self.rules
+            .is_faceless_enigma(ev.creator_card_id, ev.creator_dbf_id)
     }
 
     /// 区移动收尾（pipeline 之后）：奥秘职业 / 锁定的清理、无面谜团记录、预备标记清理。

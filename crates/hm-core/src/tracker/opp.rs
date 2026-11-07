@@ -200,15 +200,21 @@ impl Tracker {
                     .as_deref()
                     .and_then(|id| self.cards.get_by_alias(id));
                 // 身份已确定的手牌没有其它候选；关联卡的其它衍生物不是这张牌的可能身份。
+                // 时间之沙创建的牌没带 `SHATTERED` 也不给（第十二轮第 6 项，`created_candidates_allowed`）。
                 let pool = if rec.opening_coin
                     || rec.card_id.as_deref().is_some_and(|id| !id.is_empty())
+                    || !self
+                        .created_candidates_allowed(rec.entity_id, rec.creator_card_id.as_deref())
                 {
                     None
                 } else {
-                    self.possible_from_creator(
-                        rec.creator_card_id.as_deref(),
-                        rec.card_id.as_deref(),
-                    )
+                    // 未来的时光流汇的复制先于创建者关联池：身份就是同一地标刚召唤的那只（第十二轮 L4b）
+                    self.conflux_future_candidate(rec.entity_id).or_else(|| {
+                        self.possible_from_creator(
+                            rec.creator_card_id.as_deref(),
+                            rec.card_id.as_deref(),
+                        )
+                    })
                 };
                 let pool_ids: Vec<&str> = pool
                     .as_deref()
@@ -265,7 +271,10 @@ impl Tracker {
                     Some(rec.turn),
                     self.cs.turns_in_hand.get(&rec.entity_id).copied(),
                 );
+                // 第十二轮 L5a：圣母给这张对手手牌的累计费用修正（负数减费；0 / 没有 → `None`）。
+                let cost_delta = self.opp_hand_cost_delta(rec.entity_id);
                 OppHandCardVM {
+                    cost_delta,
                     assemble: rec
                         .card_id
                         .as_deref()
@@ -534,6 +543,19 @@ impl Tracker {
                 })
             })
             .collect()
+    }
+
+    /// 未来的时光流汇（`TIME_436t2`）复制进手的牌：身份 = 入手当时同一地标实体最近召唤到场的随从，候选只有那一张
+    ///（`ConstructedSession::conflux_hand_guess`，第十二轮 L4b）。卡库查不到那张时不出（U-7）。
+    fn conflux_future_candidate(&self, entity_id: i64) -> Option<Vec<PossibleCardVM>> {
+        let card = self
+            .cards
+            .get_by_alias(self.cs.conflux_hand_guess.get(&entity_id)?)?;
+        Some(vec![PossibleCardVM {
+            card_id: card.id.clone(),
+            name: card.name.clone(),
+            cost: card.cost,
+        }])
     }
 
     /// TS `possibleFromCreator`。

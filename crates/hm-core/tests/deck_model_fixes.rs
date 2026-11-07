@@ -1813,10 +1813,11 @@ fn b2_20_drawer_survives_reconnect_and_constrains_secret() {
         .all(|c| c.possible));
     // 生成器没有 RELATED tokens 时，用现有生成池识别火焰。
     feed(&mut t, &scenario::lines(&mut parser, "@50 z=GRAVEYARD"));
-    // 45 = Pyrotechnician
+    // 45 = Pyrotechnician。它的池是任意职业的火焰法术，生成的奥秘实体照真机带 CLASS（H-109：任意职业来源
+    // 而实体没带 CLASS 时该格按未解析处理，不退回英雄职业猜）
     let generated = scenario::lines(
         &mut parser,
-        "+45 ETC_540\n:p=2\n:z=SETASIDE\n+51\n:p=2\n:CREATOR=45\n:z=HAND\n@51 z=SECRET",
+        "+45 ETC_540\n:p=2\n:z=SETASIDE\n+51\n:p=2\n:CREATOR=45\n:CLASS=MAGE\n:z=HAND\n@51 z=SECRET",
     );
     assert!(generated.iter().any(|e| matches!(
         e,
@@ -1900,12 +1901,14 @@ fn f1_01_old_god_progress_uses_payment_and_summon_events() {
         deity,
         [("BACON_OLD_GOD_ATTACK", 31), ("BACON_OLD_GOD_HEALTH", 42)]
     );
+    // 两位古神的协同位从 `specialCounters.json` 的协同表读（TD-E-109），要带仓库规则表
     let mut t = tracker(vec![
         card("DR", 40, "MINION"),
         card("SPELL", 41, "SPELL"),
         card("BE_017", 17, "MINION"),
         card("BE_784", 784, "MINION"),
-    ]);
+    ])
+    .with_rules(Box::new(repo_rules()));
     feed(&mut t, &events);
     feed(
         &mut t,

@@ -251,6 +251,7 @@ pub(super) fn card(v: &Value) -> Result<CardVM, Error> {
         linked: f.opt("linked")?,
         hidden: f.opt("hidden")?,
         depleted: f.opt("depleted")?,
+        condition_met: f.opt("conditionMet")?,
     })
 }
 
@@ -283,6 +284,7 @@ pub(super) fn opp_hand(v: &Value) -> Result<OppHandCardVM, Error> {
         buffs: f.opt("buffs")?,
         pool_key: f.opt("poolKey")?,
         prepared: f.opt("prepared")?,
+        cost_delta: f.opt("costDelta")?,
         source_kind: f.req("sourceKind")?,
         known: f.opt("known")?,
         aged: f.opt("aged")?,

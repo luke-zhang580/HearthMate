@@ -19,13 +19,20 @@
 //! | `oracleBaseId` | [`oracle_base_id`] |
 //! | `oracleOf` | [`OracleTables::oracle_of`] |
 //! | `heldOracleCap` | [`OracleTables::held_oracle_cap`] |
+//! | （无，Rust 新增，TD-E-109） | [`OracleTables::is_fizzle_source`]（`fizzleSources` 段） |
+//!
+//! # `fizzleSources`（TD-E-109）
+//!
+//! `fizzle` oracle 有两张查询卡（摄影师菲兹尔 `ETC_113` 与它洗进牌库的快照 `ETC_113t`），
+//! 但**拍快照**的只有菲兹尔本体：打出它时记下当前手牌、打出前的预览要从手牌里去掉它自己。
+//! 这一段登记拍快照的牌（此前 tracker 两处写死 `ETC_113`）。
 //!
 //! # 与 TS 的差异（已登记）
 //!
 //! `heldOracleCap` 在 TS 里未登记上限时返回 `Number.POSITIVE_INFINITY`；Rust 侧返回
 //! `None`（语义相同：不封顶），避免把计数写成浮点。
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 // `ORACLE_KINDS` 与 `OracleKind::{as_str, from_key}` 随类型在 hm-contract（孤儿规则），这里重导出、旧路径不变
 pub use crate::types::{OracleKind, ORACLE_KINDS};
@@ -50,6 +57,8 @@ pub const SCHEMA: &str = "hearthmate.rules.oracles/1";
 pub struct OracleTables {
     rules: IndexMap<String, OracleKind>,
     held_cap: IndexMap<String, i64>,
+    /// 拍快照的牌（基础 id），见模块文档 `fizzleSources`。
+    fizzle_sources: IndexSet<String>,
     src: String,
     /// 文件没装上时为 `None`：表不登记。
     verified: Option<String>,
@@ -88,10 +97,21 @@ impl OracleTables {
                 }
             }
         }
+        // 拍快照的牌：非字符串项留痕后丢弃（IR2-I2-07），键按基础 id 存
+        let fizzle_sources: IndexSet<String> = loader
+            .string_set_noted(
+                FILE,
+                "fizzleSources",
+                raw.and_then(|v| v.get("fizzleSources")),
+            )
+            .into_iter()
+            .map(|id| oracle_base_id(&id).to_owned())
+            .collect();
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             rules,
             held_cap,
+            fizzle_sources,
             src: src.unwrap_or_default(),
             verified: raw.map(|_| verified.unwrap_or_default()),
         }
@@ -101,6 +121,19 @@ impl OracleTables {
     #[must_use]
     pub fn rules(&self) -> &IndexMap<String, OracleKind> {
         &self.rules
+    }
+
+    /// 拍快照的牌（基础 id）。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn fizzle_sources(&self) -> &IndexSet<String> {
+        &self.fizzle_sources
+    }
+
+    /// 打出这张牌会拍下当前手牌的快照（id 归一化）；`fizzle` oracle 的查询卡不一定是它（`ETC_113t` 不是）。
+    #[must_use]
+    pub fn is_fizzle_source(&self, card_id: &str) -> bool {
+        self.fizzle_sources.contains(oracle_base_id(card_id))
     }
 
     /// 查询卡 → oracle 种类（id 归一化）。
@@ -120,15 +153,27 @@ impl OracleTables {
         let Some(verified) = self.verified.as_deref() else {
             return Vec::new();
         };
-        vec![rule_table(
-            "ORACLE_RULES",
-            &self.src,
-            verified,
-            self.rules.keys().cloned(),
-            Some(RuleExpect::types(&["MINION", "SPELL"])),
-            None,
-            game_build,
-        )]
+        vec![
+            rule_table(
+                "ORACLE_RULES",
+                &self.src,
+                verified,
+                self.rules.keys().cloned(),
+                Some(RuleExpect::types(&["MINION", "SPELL"])),
+                None,
+                game_build,
+            ),
+            // TD-E-109：拍快照的牌，卡文「Take a Snapshot of your current hand」
+            rule_table(
+                "FIZZLE_SOURCES",
+                &self.src,
+                verified,
+                self.fizzle_sources.iter().cloned(),
+                Some(RuleExpect::text("(?i)take a snapshot")),
+                None,
+                game_build,
+            ),
+        ]
     }
 }
 
@@ -143,5 +188,42 @@ mod tests {
         }
         assert_eq!(OracleKind::from_key("nope"), None);
         assert_eq!(oracle_base_id("CORE_GIL_598"), "GIL_598");
+    }
+
+    /// TD-E-109：拍快照的牌按基础 id 登记与查询；`fizzle` 查询卡不等于拍快照的牌；
+    /// 非字符串项留痕后丢弃；登记成独立的规则表。
+    #[test]
+    fn fizzle_sources_load_from_their_section() {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            super::FILE.to_owned(),
+            serde_json::json!({
+                "schema": super::SCHEMA,
+                "src": "test",
+                "verified": "2026-11-07",
+                "rules": { "ETC_113": "fizzle", "ETC_113t": "fizzle" },
+                "fizzleSources": ["CORE_ETC_113", 3]
+            })
+            .to_string(),
+        );
+        let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
+        let t = super::OracleTables::load(&mut loader);
+        assert!(t.is_fizzle_source("ETC_113"), "登记时剥前缀");
+        assert!(t.is_fizzle_source("CORE_ETC_113"), "查询剥前缀");
+        assert!(
+            !t.is_fizzle_source("ETC_113t"),
+            "快照本身是 fizzle 查询卡，但不拍快照"
+        );
+        assert_eq!(t.oracle_of("ETC_113t"), Some(OracleKind::Fizzle));
+        assert_eq!(t.fizzle_sources().len(), 1);
+        let issues: Vec<String> = loader.issues().iter().map(ToString::to_string).collect();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("fizzleSources"), "{issues:?}");
+        let names: Vec<String> = t
+            .rule_tables("256589")
+            .into_iter()
+            .map(|r| r.expect("登记合法").name)
+            .collect();
+        assert_eq!(names, ["ORACLE_RULES", "FIZZLE_SOURCES"]);
     }
 }

@@ -1,16 +1,51 @@
-# 本轮：Q17 第 5a 批——计数器 id 表追加 protoss、ashalon、leyline、asteroid（星灵减费 / 阿沙隆的进化 / 魔网三段 / 小行星伤害）。
-# counters/vectors.json 只在出厂与净化后的模式表里各多出这 4 键（按 auto 补齐）。
-# power 下只有 real-arena-underground-2026-09-10 的 vm.json 变：对手两次导通 MEND_505t2 共造出 4 件解封魔网 MEND_501t2e
-#（实体 140 / 141 / 148 / 149，各 −1），counters 多出 oppLeylineCost 4 与 oppLeylineSynergy true，counterBadges 末尾多一格
-# 对手魔网徽章“-4”（visible false：对手侧按亮出过才显示）。events.jsonl 不变；SC_755e / TLC_229t14e / GDB_434 金标里无样本。
-counters added:defaultCounterModes.protoss
-counters added:defaultCounterModes.ashalon
-counters added:defaultCounterModes.leyline
-counters added:defaultCounterModes.asteroid
-counters added:sanitizeCounterModes[*].out.protoss
-counters added:sanitizeCounterModes[*].out.ashalon
-counters added:sanitizeCounterModes[*].out.leyline
-counters added:sanitizeCounterModes[*].out.asteroid
-added:counters.oppLeylineCost
-added:counters.oppLeylineSynergy
-added:counterBadges[*]
+# 本轮：第十二轮合并批（D-57：规则数据 / 计数器 / tracker 消费侧 / 基线审查项 H-103 H-109 H-110 H-111 H-115 H-117 H-118 H-119
+# H-121 H-132–H-136 H-151 H-152 H-157 H-159 H-161 H-163 H-166 / TD-E-109；预审 G1–G4 的修改项）。
+# counters/vectors.json：出厂与净化后的模式表各多出 6 个新计数器键（comboThisTurn / enemyHeroHitsThisTurn / discarded / felSpells /
+#   renferal / animalCompanion，按 auto 补齐；无 bless 开关，手工改）。
+# rules/pools.json：LOOT_539 的 summonMinion 分支过滤器多出 battlecryOnly: true（H-118；无 bless 开关，按 README 手工改）。
+# power 下 vm.json：
+# - H-111：无缺口的构筑局 counters 写出 mySecretsTriggered / oppSecretsTriggered 的实数（本轮全是 0；战棋局与有缺口的重连局仍缺省）；
+# - H-117：reconnectSnapshot-6fa2cbf50ea9 重连后 grave.pools 不再给（缺口后的墓地机制池整块不出）；
+# - 两个回合窗口量（comboThisTurn / enemyHeroHitsThisTurn）看全了就写实数、含确定的 0（G2-L2c-2：None 只表示不知道）：
+#   279 份构筑局 counters 多出 myComboThisTurn / oppComboThisTurn / my(opp)EnemyHeroHitsThisTurn = 0；战棋局与重连所在回合仍缺省；
+# - 本局计数器 myDiscarded / myFelSpells 在日志里真有弃牌 / 邪能施放的局写出实数；
+# - H-161：本局连击计数遇卡库查不到且打出过的牌回「不知道」——13 份夹具（oracles-* / powerLog-* / effects-9c785aaa31b4 /
+#   real-bg-139963* / real-bg-36393：卡库替身里没有的牌被打出过）的 counters.myCombo / oppCombo 不再写出；
+# - H-152：历史有缺口的两份末帧，按事件累计的徽章不再当确定值显示——oppDeck-cb8b48d70db7 的 counterBadges 2 → 1
+#   （对手「已抽」收掉），reconnectSnapshot-6fa2cbf50ea9 的 3 → 1（我方「阵亡」「已抽」收掉，剩下的对手「疲劳」挪到 [0]，
+#   其 id / side / label / text / tip / tone 随之变、多出 danger）。
+# events.jsonl / input.log 零变化。
+counters added:defaultCounterModes.comboThisTurn
+counters added:defaultCounterModes.enemyHeroHitsThisTurn
+counters added:defaultCounterModes.discarded
+counters added:defaultCounterModes.felSpells
+counters added:defaultCounterModes.renferal
+counters added:defaultCounterModes.animalCompanion
+counters added:sanitizeCounterModes[*].out.comboThisTurn
+counters added:sanitizeCounterModes[*].out.enemyHeroHitsThisTurn
+counters added:sanitizeCounterModes[*].out.discarded
+counters added:sanitizeCounterModes[*].out.felSpells
+counters added:sanitizeCounterModes[*].out.renferal
+counters added:sanitizeCounterModes[*].out.animalCompanion
+rules added:poolKinds[*].genPool.branches[*].filter.battlecryOnly
+added:counters.mySecretsTriggered
+added:counters.oppSecretsTriggered
+added:counters.myComboThisTurn
+added:counters.oppComboThisTurn
+added:counters.myEnemyHeroHitsThisTurn
+added:counters.oppEnemyHeroHitsThisTurn
+added:counters.myDiscarded
+added:counters.myFelSpells
+removed:counters.myCombo
+removed:counters.oppCombo
+removed:grave.pools
+removed:counterBadges[*]
+changed:counterBadges[*].id
+changed:counterBadges[*].side
+changed:counterBadges[*].label.key
+changed:counterBadges[*].text.raw
+changed:counterBadges[*].tip.parts[*].key
+changed:counterBadges[*].tip.parts[*].parts[*].key
+changed:counterBadges[*].tip.parts[*].parts[*].raw
+changed:counterBadges[*].tone
+added:counterBadges[*].danger

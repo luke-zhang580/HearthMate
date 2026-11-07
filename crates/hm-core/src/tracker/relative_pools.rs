@@ -160,6 +160,17 @@ impl Tracker {
                 let weapon = self.related_weapon(player)?;
                 Some(vec![(current_cost(&weapon.entity_id)?, rule.offset)])
             }
+            // 动物伙伴升级（Q17 5b）：目标费用由 tracker 按升级账算出，偏移与封顶已算在里面，这里的偏移记 0。
+            // 对手侧只有「还在对手手里、身份已知」的查询实体（弹回手的雷象一类）才加偏移——它还没打出；对手已打出的
+            // 牌与列表查询不加，那次升级已记进账（复审 H-164 ①）
+            GenPoolCostSource::AnimalCompanion => {
+                let queried_in_opp_hand = side == MatchSide::Opp
+                    && entity.is_some_and(|e| self.cs.opp_hand.contains_key(&e));
+                Some(vec![(
+                    self.animal_companion_target_cost(side, rule.offset, queried_in_opp_hand)?,
+                    0,
+                )])
+            }
             GenPoolCostSource::HandCards
             | GenPoolCostSource::HandMinions
             | GenPoolCostSource::HandSpells => {

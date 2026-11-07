@@ -342,7 +342,18 @@ fn run_case_with(
         counters: tracker.counters_vm(),
         ..AppState::default()
     };
-    let badges = counter_badges(&BadgeInput::from_state(&frame, &golden_badge_settings()));
+    // 与宿主 `attach_counter_badges` 同口径：两侧「施放结果丢失」（H-40）、历史缺口（复审 H-152：重连 / 中途接入的
+    // 末帧按事件累计的徽章不出）、tracker 说「不知道」的计数（复审 H-151：`TAG_SCRIPT_DATA_NUM_*` 观测作废）
+    let unknown = tracker.unknown_counters();
+    let badges = counter_badges(
+        &BadgeInput::from_state(&frame, &golden_badge_settings())
+            .with_spell_results_lost(
+                tracker.spell_results_lost(true),
+                tracker.spell_results_lost(false),
+            )
+            .with_history_gap(tracker.history_gap())
+            .with_unknown(&unknown),
+    );
     // 卡组面板（WASM 批 4 O-01）：逐行口径叠进 `deck` / `opp`，面板级 VM 进第十五个键
     attach_deck_panel(
         &mut frame,

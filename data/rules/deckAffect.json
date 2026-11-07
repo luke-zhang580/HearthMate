@@ -2,7 +2,7 @@
   "schema": "hearthmate.rules.deckAffect/1",
   "gameBuild": "256589",
   "generatedAt": "2026-09-19",
-  "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05); deck highlights: HDT@2698623dc0e91491671a614ae176f9db68831aa7 ICardWithHighlight and HSJSON 256589 enUS/zhCN card text (2026-11-06); Rafaams for TIME_005t2: CardDefs 256589 tag 3928 (the 11 TIME_005 cards, 2026-11-07)",
+  "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05); deck highlights: HDT@2698623dc0e91491671a614ae176f9db68831aa7 ICardWithHighlight and HSJSON 256589 enUS/zhCN card text (2026-11-06); Rafaams for TIME_005t2: CardDefs 256589 tag 3928 (the 11 TIME_005 cards, 2026-11-07); TD-E-109 (2026-11-07): passiveHeroPowers BE_004p (HSJSON 256589 HERO_POWER), formerly hardcoded in hm-core tracker/constructed.rs; grantedMechanics (H-119): HSJSON 256589 enUS card text of DRG_235e / LOOT_500e and their sources DRG_235 / LOOT_500, cross-checked against Firestone CDN cards_zhCN; every ENCHANTMENT whose text has Deathrattle and whose source card says \"in your hand\" was reviewed, the two are the only ones in constructed (2026-11-07)",
   "verified": "2026-11-07",
   "rules": {
     "EX1_145": {
@@ -973,5 +973,14 @@
     "WON_342": "Convert（WON 复刻）：把一个敌方随从的复制置入手牌",
     "WW_053": "Tram Heist：获取对手上回合打出的每张牌的复制",
     "WW_422": "Azerite Vein：对手打出当回合入手的牌时获取其复制"
+  },
+  "passiveHeroPowers": {
+    "BE_004p": "Sun's Radiance（阳炎耀光）：拉吉 BE_004 把随从变成的被动英雄技能，进 PLAY 即作为永久效果显示（TD-E-109，原 tracker 写死）"
+  },
+  "grantedMechanics": {
+    "DEATHRATTLE": {
+      "DRG_235e": "Rider Talritha 骑士塔瑞萨：龙骑士塔瑞萨（DRG_235）的亡语给手牌中的一张龙 +3/+3 以及此亡语",
+      "LOOT_500e": "Wielding Val'anyr 装备瓦兰奈尔：瓦兰奈尔（LOOT_500）的亡语给手牌中的一张随从 +4/+2 以及「亡语：装备一把 4/2 的瓦兰奈尔」"
+    }
   }
 }

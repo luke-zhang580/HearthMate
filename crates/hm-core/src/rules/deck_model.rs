@@ -11,6 +11,8 @@
 //! （标准 `EDR_873`；狂野 `DRG_062` / `GIL_694` / `SW_078` / `DMF_108`），以及把牌库送进虚空的
 //! `JAIL_719`。只变形自身的（`DAL_052` / `AV_267`）不收。
 //! | `consumedAtStart` | 开局效果把自己拆掉 | 过了调度即视为不在牌库（剩余归零） |
+//! | `setupDeckCopyCreators` | 开局把对手牌库的复制洗进自己牌库的卡（裂魂者阿扎莉娜） | 发牌期 CREATOR / CREATOR_DBID 指向它的 `CREATED → DECK` 算进牌库（TD-E-109，原 `tracker` 写死 `JAIL_430`） |
+//! | `unreliableCreators` | CREATOR 指向它不能证明「这张牌是本局生成的」的卡 | 来源账本不把它当可信创建者（TD-E-109，原 `tracker/origin.rs` 写死六张；HDT CreatorChanged / Firestone 原卡回插例外） |
 //!
 //! 失败策略同其它规则表：文件缺失 / schema 不符 → 空表并留痕；条目结构非法（未知 `kind`、
 //! `merge` 缺 `copies` 或份数越界、`dbfId` 非正）→ 丢弃该条并留痕，绝不按半条规则记账。
@@ -105,6 +107,10 @@ pub struct DeckModelTables {
     taint_on_play: IndexMap<String, String>,
     /// 开局即把自己拆掉的卡（基础 id → 说明）。
     consumed_at_start: IndexMap<String, String>,
+    /// 开局把对手牌库的复制洗进自己牌库的卡（基础 id → 说明）。
+    setup_deck_copy_creators: IndexMap<String, String>,
+    /// CREATOR 指向它不能证明「本局生成」的卡（基础 id → 说明）。
+    unreliable_creators: IndexMap<String, String>,
     src: String,
     /// 文件没装上时为 `None`：表不登记。
     verified: Option<String>,
@@ -148,12 +154,24 @@ impl DeckModelTables {
             "consumedAtStart",
             raw.and_then(|v| v.get("consumedAtStart")),
         ));
+        let setup_deck_copy_creators = normalize(loader.string_record_noted(
+            FILE,
+            "setupDeckCopyCreators",
+            raw.and_then(|v| v.get("setupDeckCopyCreators")),
+        ));
+        let unreliable_creators = normalize(loader.string_record_noted(
+            FILE,
+            "unreliableCreators",
+            raw.and_then(|v| v.get("unreliableCreators")),
+        ));
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             sideboards,
             sideboards_by_dbf,
             taint_on_play,
             consumed_at_start,
+            setup_deck_copy_creators,
+            unreliable_creators,
             src: src.unwrap_or_default(),
             verified: raw.map(|_| verified.unwrap_or_default()),
         }
@@ -213,7 +231,38 @@ impl DeckModelTables {
             .contains_key(strip_set_prefix(card_id))
     }
 
-    /// 规则表登记（C-12）：三段各一张表，卡牌 id 的存在性与类型由规则表校验逐表核对。
+    /// 开局把对手牌库的复制洗进自己牌库的卡。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn setup_deck_copy_creators(&self) -> &IndexMap<String, String> {
+        &self.setup_deck_copy_creators
+    }
+
+    /// CREATOR 指向它不能证明「本局生成」的卡。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn unreliable_creators(&self) -> &IndexMap<String, String> {
+        &self.unreliable_creators
+    }
+
+    /// CREATOR 是这张卡的发牌期 `CREATED → DECK` 实体算进牌库（开局复制对手牌库，裂魂者阿扎莉娜）。
+    #[must_use]
+    pub fn copies_deck_at_setup(&self, creator_card_id: &str) -> bool {
+        self.setup_deck_copy_creators
+            .contains_key(strip_set_prefix(creator_card_id))
+    }
+
+    /// CREATOR 指向这张卡不能证明「本局生成」（来源账本不把它当可信创建者）。表没装上（缺失 / 损坏，`verified`
+    /// 为 `None`）时一律回 `true`：例外名单不知道就不把任何创建者当可信（复审 H-166，与其它表「不知道就不出」同向）。
+    #[must_use]
+    pub fn is_unreliable_creator(&self, card_id: &str) -> bool {
+        self.verified.is_none()
+            || self
+                .unreliable_creators
+                .contains_key(strip_set_prefix(card_id))
+    }
+
+    /// 规则表登记（C-12）：五段各一张表，卡牌 id 的存在性与类型由规则表校验逐表核对。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some(verified) = self.verified.as_deref() else {
             return Vec::new();
@@ -247,6 +296,29 @@ impl DeckModelTables {
                 Some(RuleExpect::types(&[
                     "MINION", "SPELL", "WEAPON", "HERO", "LOCATION",
                 ])),
+                None,
+                game_build,
+            ),
+            // TD-E-109：卡文说牌库里有复制自对手的牌
+            rule_table(
+                "DECK_MODEL_SETUP_DECK_COPY_CREATORS",
+                &self.src,
+                verified,
+                self.setup_deck_copy_creators.keys().cloned(),
+                Some(RuleExpect {
+                    text_pattern: Some("(?i)copied from your enemy".to_owned()),
+                    ..RuleExpect::types(&["MINION"])
+                }),
+                None,
+                game_build,
+            ),
+            // TD-E-109：视界术（法术）、威兹班本体 / 英雄、规划狂人、进化融合怪——没有共同卡文，只锁类型
+            rule_table(
+                "DECK_MODEL_UNRELIABLE_CREATORS",
+                &self.src,
+                verified,
+                self.unreliable_creators.keys().cloned(),
+                Some(RuleExpect::types(&["MINION", "SPELL", "HERO"])),
                 None,
                 game_build,
             ),
@@ -284,6 +356,30 @@ pub fn from_value(value: &Value) -> DeckModelTables {
 
 #[cfg(test)]
 mod tests {
+
+    /// 复审 H-166：`deckModel.json` 没装上（缺失 / 损坏）时例外名单不知道，所有创建者都按不可信；装上后只有表内的不可信。
+    #[test]
+    fn unreliable_creator_defaults_to_true_when_the_table_is_missing() {
+        let mut missing_loader = RuleLoader::from_texts(indexmap::IndexMap::new());
+        let missing = super::DeckModelTables::load(&mut missing_loader);
+        assert!(missing.is_unreliable_creator("CS2_053"));
+        assert!(
+            missing.is_unreliable_creator("EX1_339"),
+            "表没装上：不知道就不信"
+        );
+        let (loaded, _) = load_with_issues(&json!({
+            "schema": super::SCHEMA,
+            "gameBuild": "256589",
+            "src": "t",
+            "verified": "2026-11-08",
+            "unreliableCreators": {"CS2_053": "Far Sight"}
+        }));
+        assert!(loaded.is_unreliable_creator("CORE_CS2_053"));
+        assert!(
+            !loaded.is_unreliable_creator("EX1_339"),
+            "装上了：只有表内的不可信"
+        );
+    }
     use super::{from_value, SideboardKind};
     use crate::rules::data::RuleLoader;
     use serde_json::json;
@@ -357,6 +453,37 @@ mod tests {
             super::attached_owner_cost(std::iter::empty::<(i64, i64)>(), cost_of),
             None
         );
+    }
+
+    /// TD-E-109：开局复制对手牌库的卡与不可信的创建者各自一段，按去系列前缀的基础 id 命中；
+    /// 非字符串说明的条目丢弃并留痕；两段各登记一张表。
+    #[test]
+    fn setup_copy_and_unreliable_creators_load_from_their_sections() {
+        let (t, issues) = load_with_issues(&json!({
+            "schema": super::SCHEMA,
+            "src": "t",
+            "verified": "2026-11-07",
+            "setupDeckCopyCreators": { "JAIL_430": "x", "BAD_1": 1 },
+            "unreliableCreators": { "CS2_053": "x", "BOT_914h": "x", "BAD_2": null }
+        }));
+        assert!(t.copies_deck_at_setup("JAIL_430"));
+        assert!(t.copies_deck_at_setup("CORE_JAIL_430"), "按去系列前缀命中");
+        assert!(!t.copies_deck_at_setup("BAD_1"), "非法条目不进表");
+        assert!(!t.copies_deck_at_setup("CS2_053"), "两段互不串");
+        assert!(t.is_unreliable_creator("CORE_CS2_053"));
+        assert!(t.is_unreliable_creator("BOT_914h"));
+        assert!(!t.is_unreliable_creator("BAD_2"));
+        assert!(!t.is_unreliable_creator("JAIL_430"));
+        assert_eq!(t.setup_deck_copy_creators().len(), 1);
+        assert_eq!(t.unreliable_creators().len(), 2);
+        assert_eq!(issues.len(), 2, "{issues:?}");
+        let names: Vec<String> = t
+            .rule_tables("256589")
+            .into_iter()
+            .map(|r| r.expect("登记合法").name)
+            .collect();
+        assert!(names.contains(&"DECK_MODEL_SETUP_DECK_COPY_CREATORS".to_owned()));
+        assert!(names.contains(&"DECK_MODEL_UNRELIABLE_CREATORS".to_owned()));
     }
 
     #[test]

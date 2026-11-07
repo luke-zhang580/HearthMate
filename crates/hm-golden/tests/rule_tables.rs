@@ -137,7 +137,11 @@ fn every_table_is_registered_with_src_and_date() {
         "ORACLE_RULES",
         "DECK_AFFECT_RULES",
         "COPIED_FROM_OPPONENT_CREATORS",
+        "DEATHRATTLE_GRANTING_ENCHANTMENTS",
         "SECRET_TRIGGERS",
+        "PAST_SECRET_ENCHANTMENTS",
+        "PAST_SECRET_SOURCES",
+        "FACELESS_ENIGMA_IDS",
         "LIBRAM_CARDS",
     ] {
         assert!(names.contains(must), "未登记 {must}");
@@ -344,6 +348,107 @@ fn secret_tables_are_consistent_and_all_secrets() {
             "别名 {alias} → {base} 指向表外"
         );
     }
+    // H-115 / TD-E-109：过去来源附魔表（原写死在 `tracker/secrets.rs`）——键是夹具里的附魔（类型由表的 expect 核），
+    // 值必须是登记了**过去来源**生成池的源卡：`past_secret_filter` 是唯一读者，指向别的规则这条映射就形同虚设。
+    assert!(
+        !s.past_secret_enchantments().is_empty(),
+        "pastSecretEnchantments 空表"
+    );
+    for (enchantment, source) in s.past_secret_enchantments() {
+        assert_eq!(
+            cards.get(enchantment).map(|c| c.card_type.as_str()),
+            Some("ENCHANTMENT"),
+            "{enchantment} 不是夹具里的附魔"
+        );
+        let filter = set
+            .gen_pool()
+            .rules()
+            .get(source)
+            .unwrap_or_else(|| panic!("创建者附魔 {enchantment} → {source} 没有生成池规则"));
+        assert_eq!(
+            filter.source,
+            Some(hm_core::rules::gen_pool::GenPoolSource::Past),
+            "{enchantment} → {source} 不是过去来源的池（过去来源之外的创建者不走这张表）"
+        );
+        assert_eq!(
+            s.past_secret_source(enchantment),
+            Some(source.as_str()),
+            "{enchantment} 查表应得源卡"
+        );
+    }
+    assert_eq!(
+        s.past_secret_source("WON_040"),
+        None,
+        "不在表里的 id 查不到（调用方原样用创建者）"
+    );
+}
+
+/// H-118：带状态费用 / 相对费用的规则，其来源若是战吼牌（HSJSON `mechanics` 含 BATTLECRY）就必须写明
+/// `battlecryOnly`——`true` 表示只有战吼读状态（来源离手后不出），`false` 表示亡语 / 持续效果会再读
+///（`WW_814` / `JAIL_122`）；非战吼牌不得写 `true`；没有状态费用的过滤器写它没有意义。递归下钻
+/// `branches` / `any`（`LOOT_539` 的费用只在 `summonMinion` 一支里）。
+fn push_battlecry_only_problems(
+    id: &str,
+    filter: &GenPoolFilter,
+    card: Option<&RuleCard>,
+    out: &mut Vec<String>,
+) {
+    if let Some(branches) = filter.branches.as_deref() {
+        for b in branches {
+            push_battlecry_only_problems(id, &b.filter, card, out);
+        }
+    }
+    if let Some(any) = filter.any.as_deref() {
+        for sub in any {
+            push_battlecry_only_problems(id, &filter.merged_for_any_branch(sub), card, out);
+        }
+    }
+    let stateful = filter.cost_state.is_some() || filter.relative_cost.is_some();
+    if !stateful {
+        if filter.battlecry_only.is_some() {
+            out.push(format!(
+                "{id} 没有 costState / relativeCost 却写了 battlecryOnly"
+            ));
+        }
+        return;
+    }
+    let battlecry = card.is_some_and(|c| c.mechanics.iter().any(|m| m == "BATTLECRY"));
+    match (battlecry, filter.battlecry_only) {
+        (true, None) => out.push(format!(
+            "{id} 是战吼牌的状态费用池，须写明 battlecryOnly（true：离手后不出；false：亡语 / 持续效果会再读）"
+        )),
+        (false, Some(true)) => out.push(format!("{id} 不是战吼牌却写了 battlecryOnly: true")),
+        _ => {}
+    }
+}
+
+#[test]
+fn stateful_gen_pools_of_battlecry_cards_declare_battlecry_only() {
+    let set = rules();
+    let cards = fixture();
+    let mut bad = Vec::new();
+    let mut stateful = 0;
+    for (id, filter) in set.gen_pool().rules() {
+        if filter.cost_state.is_some()
+            || filter.relative_cost.is_some()
+            || filter.branches.as_deref().is_some_and(|b| {
+                b.iter()
+                    .any(|b| b.filter.cost_state.is_some() || b.filter.relative_cost.is_some())
+            })
+        {
+            stateful += 1;
+        }
+        push_battlecry_only_problems(id, filter, cards.get(id), &mut bad);
+    }
+    assert!(
+        stateful >= 50,
+        "状态费用规则只有 {stateful} 条，扫描面塌了？"
+    );
+    assert!(
+        bad.is_empty(),
+        "battlecryOnly 登记不全或写错（H-118）：\n{}",
+        bad.join("\n")
+    );
 }
 
 #[test]
@@ -558,6 +663,9 @@ fn wild_secret_gaps_are_the_registered_ones() {
 /// IR-A2-01 护栏：`race` 只对随从有意义、`spellSchool` 只对法术有意义——
 /// 写反会让过滤器自相矛盾、快照上恒空（如 `TLC_479` 曾写成
 /// `type:SPELL + race:BEAST + spellSchool:FEL`，递归下钻 `branches` / `any` 子池）。
+/// `playerClassOrNeutral` 只对精确 id 集（`ids`）有意义（没有 `ids` 时本就是「本方职业 + 中立」的缺省口径），
+/// 且与 `anyClass` / `classOnly` / `excludePlayerClass` / `poolClasses` 互斥——那几种在运行期会压过它，
+/// 写在一起等于一条约束静默失效（G1-L1b-2 / H 01:21 (b)）。
 fn push_gen_pool_contradictions(
     table: &str,
     id: &str,
@@ -570,8 +678,10 @@ fn push_gen_pool_contradictions(
         }
     }
     if let Some(any) = filter.any.as_deref() {
+        // 按运行期的合并口径查（`merged_for_any_branch`：父级的 ids / 回合类键不下沉、其余键子池缺省继承父级），
+        // 否则父级职业键 + 子池 `ids` + `playerClassOrNeutral` 这类写法护栏放行、运行期却被父级压过（复审 G1 第 4 条）
         for sub in any {
-            push_gen_pool_contradictions(table, id, sub, out);
+            push_gen_pool_contradictions(table, id, &filter.merged_for_any_branch(sub), out);
         }
     }
     let ty = filter.card_type.as_deref();
@@ -587,6 +697,113 @@ fn push_gen_pool_contradictions(
             ty.unwrap_or("?")
         ));
     }
+    if filter.player_class_or_neutral == Some(true) {
+        if !filter.ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
+            out.push(format!(
+                "{table}:{id} 没有 ids 却写了 playerClassOrNeutral（无精确 id 集时本就是「本方职业 + 中立」）"
+            ));
+        }
+        let clashing: Vec<&str> = [
+            ("anyClass", filter.any_class == Some(true)),
+            ("classOnly", filter.class_only == Some(true)),
+            (
+                "excludePlayerClass",
+                filter.exclude_player_class == Some(true),
+            ),
+            (
+                "poolClasses",
+                filter
+                    .pool_classes
+                    .as_deref()
+                    .is_some_and(|c| !c.is_empty()),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(key, set)| set.then_some(key))
+        .collect();
+        if !clashing.is_empty() {
+            out.push(format!(
+                "{table}:{id} playerClassOrNeutral 与 {clashing:?} 互斥（别的职业口径会压过它）"
+            ));
+        }
+    }
+}
+
+/// 反证：`playerClassOrNeutral` 护栏对「没有 ids」「与别的职业口径并写」都报红，
+/// 米米尔隆那种 `ids` + 本键的写法不报；藏在 `any` 子池 / 分支里同样查。
+#[test]
+fn player_class_or_neutral_guard_rejects_misuse() {
+    let check = |json: serde_json::Value| -> Vec<String> {
+        let filter: GenPoolFilter = serde_json::from_value(json).expect("过滤器应可反序列化");
+        let mut out = Vec::new();
+        push_gen_pool_contradictions("MANUAL_GENPOOL", "X", &filter, &mut out);
+        out
+    };
+    assert!(
+        check(serde_json::json!({ "playerClassOrNeutral": true, "ids": ["EX1_085"] })).is_empty()
+    );
+    assert!(check(serde_json::json!({ "ids": ["EX1_085"] })).is_empty());
+    assert_eq!(
+        check(serde_json::json!({ "playerClassOrNeutral": true, "type": "MINION" })).len(),
+        1,
+        "没有 ids"
+    );
+    assert_eq!(
+        check(serde_json::json!({ "playerClassOrNeutral": true, "ids": [] })).len(),
+        1,
+        "ids 为空"
+    );
+    for clash in [
+        serde_json::json!({ "anyClass": true }),
+        serde_json::json!({ "classOnly": true }),
+        serde_json::json!({ "excludePlayerClass": true }),
+        serde_json::json!({ "poolClasses": ["MAGE"] }),
+    ] {
+        let mut filter = serde_json::json!({ "playerClassOrNeutral": true, "ids": ["EX1_085"] });
+        for (k, v) in clash.as_object().expect("对象") {
+            filter[k.as_str()] = v.clone();
+        }
+        assert_eq!(check(filter).len(), 1, "{clash}");
+    }
+    assert_eq!(
+        check(serde_json::json!({ "any": [{ "ids": ["A"] }, { "playerClassOrNeutral": true }] }))
+            .len(),
+        1,
+        "any 子池里没有 ids"
+    );
+    assert_eq!(
+        check(serde_json::json!({
+            "branches": [{ "label": "x", "filter": { "playerClassOrNeutral": true, "ids": ["A"], "anyClass": true } }]
+        }))
+        .len(),
+        1,
+        "分支里并写 anyClass"
+    );
+}
+
+/// 米米尔隆 `BE_588`：名单是 Firestone 全体玩家合并观测，表里必须带 `playerClassOrNeutral`（H 01:21 (b)），
+/// 从观测名单重新导入时别把这把开关丢了。
+#[test]
+fn mimiron_exact_ids_keep_the_player_class_trim() {
+    let set = rules();
+    let filter = set
+        .gen_pool()
+        .manual()
+        .get("BE_588")
+        .expect("BE_588 应在手写段");
+    assert_eq!(
+        filter.player_class_or_neutral,
+        Some(true),
+        "BE_588 名单要按本方职业 + 中立裁剪"
+    );
+    assert!(
+        filter.ids.as_deref().is_some_and(|ids| !ids.is_empty()),
+        "BE_588 应是点名 id 的规则"
+    );
+    assert!(
+        hm_core::rules::gen_pool::gen_pool_needs_klass(filter),
+        "职业拿不准时整块不出"
+    );
 }
 
 #[test]
@@ -1013,4 +1230,247 @@ fn empty_pool_guard_rejects_the_pre_fix_tlc_479_filter() {
     let id = "TLC_479".to_owned();
     let (checked, empty) = empty_collectible_rules(&db, [(&id, &bad)]);
     assert_eq!((checked, empty), (1, vec!["TLC_479".to_owned()]));
+}
+
+/// 卡文写的是「直接上场的随机 / 发现随从」：召唤随机随从、召唤 N 费随从（随机不言自明）、填满战场、
+/// 发现后召唤 / 孵化、场上变形成随机 / 相邻费用的随从。句号、分号、引号不跨（`AT_062` 召唤的蛛网蜘蛛
+/// 带「亡语：获得随机野兽」是进手）。
+const SUMMON_INTO_PLAY_TEXT: [&str; 5] = [
+    r#"(?i)\bsummons?\b[^.;"]*\brandom\b"#,
+    r"(?i)\bsummons? (?:a|an|two|three|\d+) \d+-cost\b",
+    r#"(?i)\bfill\b[^.;"]*\bboard with\b"#,
+    r#"(?i)\bdiscover\b[^.;"]*\b(?:to summon|and summon|to hatch)\b|\bsummon (?:it|them|two copies of it)\b"#,
+    r#"(?i)\btransforms?\b[^.;"]*\b(?:random|that costs?|ones that cost|into ones)\b"#,
+];
+
+/// 命中 [`SUMMON_INTO_PLAY_TEXT`]、却不是场上生成的规则，附理由：变形发生在手牌 / 牌库里，结果不上场，
+/// 巨型照常可出（`card-support-questions.md` Q8 的口径只管直接上场）。登记的例外必须仍然命中且仍然
+/// 没写禁配，不然就是陈旧条目。
+const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 8] = [
+    ("DRG_092", "抽到的牌在手牌里变形成随机传说随从，不上场"),
+    ("EDR_493", "手牌里的随从变形成随机恶魔，不上场"),
+    ("OG_123", "每回合在手牌里变形成随机随从，不上场"),
+    ("SW_078", "牌库里的随从变形成随机龙，不上场"),
+    ("WON_026", "每回合在手牌里变形成随机 3 费随从，不上场"),
+    ("WON_039", "每回合在手牌里变形成随机 2 费随从，不上场"),
+    ("WON_077", "每回合在手牌里变形成随机 4 费随从，不上场"),
+    ("TTN_485", "手牌里的随从按费用变形，不上场"),
+];
+
+/// 收藏源 / 过去源的随从叶子（分支各算一片、`any` 子池按运行期 `merged_for_any_branch` 合并）
+/// 是否都带 `excludeMechanic: COLOSSAL`；点名 id 的固定集与显式巨型池（`CATA_EVENT_000`）不算。
+/// 返回 `(叶子数, 缺禁配的叶子数)`。
+fn colossal_coverage(filter: &GenPoolFilter) -> (usize, usize) {
+    use hm_core::rules::gen_pool::GenPoolSource;
+    if let Some(branches) = filter.branches.as_deref().filter(|b| !b.is_empty()) {
+        return branches
+            .iter()
+            .map(|b| colossal_coverage(&b.filter))
+            .fold((0, 0), |(a, b), (c, d)| (a + c, b + d));
+    }
+    if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
+        return any
+            .iter()
+            .map(|sub| colossal_coverage(&filter.merged_for_any_branch(sub)))
+            .fold((0, 0), |(a, b), (c, d)| (a + c, b + d));
+    }
+    let collectible = matches!(
+        filter.source,
+        None | Some(GenPoolSource::Collectible | GenPoolSource::Past)
+    );
+    let minion = filter.card_type.as_deref() == Some("MINION")
+        || filter
+            .types
+            .as_deref()
+            .is_some_and(|t| t.iter().any(|x| x == "MINION"));
+    let explicit = filter.ids.as_deref().is_some_and(|i| !i.is_empty())
+        || filter.mechanic.as_deref() == Some("COLOSSAL");
+    if !collectible || !minion || explicit {
+        return (0, 0);
+    }
+    let covered = filter.exclude_mechanic.as_deref() == Some("COLOSSAL");
+    (1, usize::from(!covered))
+}
+
+/// 复审 H-132 / B6-4：直接上场的随机 / 发现随从池必须排除巨型（`excludeMechanic: COLOSSAL`）。
+///
+/// 依据：官方 28.0.2 补丁同一批修了两条——许愿井（进手）「couldn't be created」是 bug，Glaciate /
+/// Azerite Ox「could summon Colossal minions directly into play」也是 bug；27.0.2 / 28.2 又给
+/// `TTN_429t3`、`AT_018` / `WON_063` 补同样的修正。项目口径（`card-support-questions.md` Q8）据此定为：
+/// 直接上场的随机生成不取巨型，进手 / 进牌库的不限。新卡命中卡文而缺禁配时这里红：补禁配，或写明理由
+/// 登进 [`COLOSSAL_GUARD_EXCEPTIONS`]（拿不准按 U-7 补禁配，不显示比猜显示稳）。
+#[test]
+fn summon_into_play_pools_exclude_colossal() {
+    let set = rules();
+    let cards = fixture();
+    let patterns: Vec<Regex> = SUMMON_INTO_PLAY_TEXT.iter().map(|p| re(p)).collect();
+    let exceptions: IndexMap<&str, &str> = COLOSSAL_GUARD_EXCEPTIONS.into_iter().collect();
+    let mut matched = 0usize;
+    let mut missing = Vec::new();
+    let mut live_exceptions = BTreeSet::new();
+    for (id, filter) in set.gen_pool().rules() {
+        let text = cards.get(id).and_then(|c| c.text.as_deref()).unwrap_or("");
+        if !patterns.iter().any(|p| p.is_match(text)) {
+            continue;
+        }
+        let (leaves, uncovered) = colossal_coverage(filter);
+        if leaves == 0 {
+            continue;
+        }
+        matched += 1;
+        if uncovered == 0 {
+            continue;
+        }
+        if exceptions.contains_key(id.as_str()) {
+            live_exceptions.insert(id.as_str());
+            continue;
+        }
+        missing.push(format!("{id}（{} / {leaves} 片缺禁配）：{text}", uncovered));
+    }
+    // 2026-11-07 仓库表：220 条命中（含 93 条生成段）
+    assert!(
+        matched >= 150,
+        "只命中 {matched} 条上场类随从池，扫描面塌了？"
+    );
+    assert!(
+        missing.is_empty(),
+        "直接上场的随机 / 发现随从池缺 excludeMechanic: COLOSSAL（补禁配，或附理由登进 COLOSSAL_GUARD_EXCEPTIONS）：\n{}",
+        missing.join("\n")
+    );
+    let stale: Vec<&str> = exceptions
+        .keys()
+        .copied()
+        .filter(|id| !live_exceptions.contains(id))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "COLOSSAL_GUARD_EXCEPTIONS 里这些 id 已不命中卡文或已写了禁配，删掉：{stale:?}"
+    );
+    for (id, reason) in COLOSSAL_GUARD_EXCEPTIONS {
+        assert!(!reason.trim().is_empty(), "{id} 的例外没写理由");
+    }
+}
+
+/// 反证：守卫对修前的 `BE_781t10`（召唤两个随机 9 费随从、没写禁配）与分支 / `any` 子池都能判出缺口，
+/// 对点名 id 的固定集与显式巨型池不报。
+#[test]
+fn colossal_coverage_sees_through_branches_and_skips_explicit_pools() {
+    let f = |v: serde_json::Value| -> GenPoolFilter {
+        serde_json::from_value(v).expect("过滤器应可反序列化")
+    };
+    assert_eq!(
+        colossal_coverage(&f(serde_json::json!({
+            "anyClass": true, "cost": 9, "type": "MINION", "excludeSelf": false
+        }))),
+        (1, 1)
+    );
+    assert_eq!(
+        colossal_coverage(&f(serde_json::json!({
+            "anyClass": true, "cost": 9, "type": "MINION", "excludeSelf": false, "excludeMechanic": "COLOSSAL"
+        }))),
+        (1, 0)
+    );
+    assert_eq!(
+        colossal_coverage(&f(serde_json::json!({ "branches": [
+            { "label": "cost6", "filter": { "anyClass": true, "cost": 6, "type": "MINION", "excludeMechanic": "COLOSSAL" } },
+            { "label": "cost5", "filter": { "anyClass": true, "cost": 5, "type": "MINION" } },
+            { "label": "spell", "filter": { "anyClass": true, "cost": 5, "type": "SPELL" } }
+        ] }))),
+        (2, 1),
+        "分支逐支判，法术支不算"
+    );
+    assert_eq!(
+        colossal_coverage(&f(serde_json::json!({
+            "anyClass": true, "excludeMechanic": "COLOSSAL",
+            "any": [{ "race": "BEAST", "type": "MINION" }, { "race": "DRAGON", "type": "MINION" }]
+        }))),
+        (2, 0),
+        "any 子池继承父级的禁配"
+    );
+    assert_eq!(
+        colossal_coverage(&f(
+            serde_json::json!({ "source": "deck", "type": "MINION" })
+        )),
+        (0, 0),
+        "牌库来源召唤的就是牌库里那张"
+    );
+    assert_eq!(
+        colossal_coverage(&f(serde_json::json!({
+            "source": "past", "type": "MINION", "mechanic": "COLOSSAL", "anyClass": true
+        }))),
+        (0, 0),
+        "显式巨型池"
+    );
+    assert_eq!(
+        colossal_coverage(&f(
+            serde_json::json!({ "ids": ["TSC_937"], "type": "MINION" })
+        )),
+        (0, 0),
+        "点名固定集"
+    );
+}
+
+/// 一条生成池规则里点名的 id（根、分支、`any` 子池），连同它所在的键，给守卫逐张核系列。
+fn explicit_ids_of<'a>(key: &str, filter: &'a GenPoolFilter, out: &mut Vec<(String, &'a str)>) {
+    if let Some(ids) = filter.ids.as_deref() {
+        out.extend(ids.iter().map(|id| (key.to_owned(), id.as_str())));
+    }
+    for b in filter.branches.as_deref().unwrap_or_default() {
+        explicit_ids_of(&format!("{key}@{}", b.label), &b.filter, out);
+    }
+    for sub in filter.any.as_deref().unwrap_or_default() {
+        explicit_ids_of(&format!("{key}/any"), sub, out);
+    }
+}
+
+/// D-57 预审 G1-L1b-2：点名 id 的生成池（`ids`）走白名单、不经普通池的不可生成系列过滤
+/// （`cards_db.rs` `UNGENERATABLE_SETS`），所以表里不许出现英雄皮肤（`set: HERO_SKINS`）——它们只能选作
+/// 英雄，任何效果都生成不出来。米米尔隆 `BE_588` 的 Firestone 观测名单里曾混进 4 张（`HERO_05` /
+/// `HERO_05ax` / `HERO_05bm` / `HERO_05ce`，各观测 1 次，HSJSON 标 `collectible: true` 才没被当噪声剔掉），
+/// 2026-11-08 删去（292 → 288）；再从观测名单导入时这里红。系列以随包 enUS 快照为准（全卡都在，刚加进表、
+/// 夹具还没重生成的 id 也能判），快照里没有的再看夹具。
+#[test]
+fn explicit_gen_pool_ids_never_name_hero_skins() {
+    let set = rules();
+    let cards = fixture();
+    let db = production_db();
+    let mut named = Vec::new();
+    for (id, filter) in set.gen_pool().rules() {
+        explicit_ids_of(id, filter, &mut named);
+    }
+    assert!(
+        named.len() >= 400,
+        "只扫到 {} 个点名 id，扫描面塌了？",
+        named.len()
+    );
+    let set_of = |id: &str| -> Option<String> {
+        db.get(id)
+            .and_then(|c| c.set.clone())
+            .or_else(|| cards.get(id).and_then(|c| c.set.clone()))
+    };
+    let skins: Vec<String> = named
+        .iter()
+        .filter(|(_, id)| set_of(id).as_deref() == Some("HERO_SKINS"))
+        .map(|(key, id)| format!("{key}:{id}"))
+        .collect();
+    assert!(
+        skins.is_empty(),
+        "生成池点名了英雄皮肤（HERO_SKINS 生成不出来，从名单里删掉）：{skins:?}"
+    );
+    // 米米尔隆名单本身：288 张、无重复、没有英雄皮肤
+    let mimiron = set
+        .gen_pool()
+        .gen_pool_of("BE_588")
+        .and_then(|f| f.ids.clone())
+        .expect("BE_588 应是点名 id 的规则");
+    assert_eq!(mimiron.len(), 288, "BE_588 名单张数");
+    assert_eq!(
+        mimiron.iter().collect::<BTreeSet<_>>().len(),
+        mimiron.len(),
+        "BE_588 名单有重复"
+    );
+    assert!(
+        mimiron.iter().all(|id| !id.starts_with("HERO_")),
+        "BE_588 名单仍含英雄皮肤"
+    );
 }

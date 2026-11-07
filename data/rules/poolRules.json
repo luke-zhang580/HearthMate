@@ -1056,7 +1056,7 @@
     }
   },
   "deckCondition": {
-    "src": "HSJSON 256589 enUS / zhCN card text: 'If your deck has no minions / duplicates / Neutral cards / 2-Cost / 3-Cost / 4-Cost cards', 'If your deck has only odd-Cost / even-Cost cards'; Start of Game cards (GIL_826, GIL_692, JAIL_800) not registered; TIME_449 highlight: HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem/Cards; multi-class Neutral cards undecided (docs/card-support-questions.md Q23); user decision Q16 round 4 (2026-11-06); review H-77 (2026-11-07) added CFM_020 / ICC_851 / ICC_852 / REV_951, missed in round 4 because of line breaks in the card text",
+    "src": "HSJSON 256589 enUS / zhCN card text: 'If your deck has no minions / duplicates / Neutral cards / 2-Cost / 3-Cost / 4-Cost cards', 'If your deck has only odd-Cost / even-Cost cards'; Start of Game cards (GIL_826, GIL_692, JAIL_800) not registered; TIME_449 highlight: HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem/Cards; multi-class Neutral cards undecided (docs/card-support-questions.md Q23); user decision Q16 round 4 (2026-11-06); review H-77 (2026-11-07) added CFM_020 / ICC_851 / ICC_852 / REV_951, missed in round 4 because of line breaks in the card text; R12 L3a (2026-11-07, user decision 19:40): 'If your deck started with no duplicates' (WW_0700 / DEEP_020 / DEEP_037 / WW_010 / WW_401 / WW_815 / WW_824 / WW_337 / WW_392) and 'started with no spells' (JAIL_806) use startDeck: true = judged on the imported starting deck list, not the current deck; zhCN renders 'started with' as 套牌 (如果你的套牌里没有相同的牌 / 如果你的套牌中没有法术牌 = the deck as built) while current-deck cards such as LOE_011 say 牌库 (如果你的牌库里没有相同的牌), consistent with enUS; decks with a merge sideboard (JAIL_397 Commander Beatrix, deckModel.json) hide the startDeck blocks until a real game settles whether the joined copies count as the starting deck (review G3-B1, 2026-11-07); hand-condition hints (conditionKind, round 12 L3b 2026-11-07): HSJSON 256589 enUS card text 'If you've played another copy of this' (CATA_557) / 'If you've played a Fire spell this turn' (CATA_EVENT_002) / 'If you didn't play a minion last turn' (MEND_041 / MEND_043) / 'if your deck has 25 or more cards' (JAIL_311 / JAIL_456) / 'If the total Cost of your starting minions was 100' (CATA_213), zhCN 如果你使用过本牌的其他复制 / 如果你在本回合中施放过火焰法术 / 如果你在上回合没有使用随从牌 / 如果你的牌库中有25张或以上的牌 / 如果你的套牌中随从牌的法力值消耗之和为100; condition semantics per Firestone 19.3.2 cards/sylvanass-triumph.ts / baleful-blazer.ts / wizened-wildspeaker.ts / heartroot-stones.ts / scrappy-defender.ts / p1ck-p0k3t.ts / vyranoth.ts; schoolThisTurn accepts only FIRE while the pop.conditionSchoolThisTurn title is fixed to Fire (review G3-B5)",
     "verified": "2026-11-07",
     "rules": {
       "BT_021": {"type": "MINION"},
@@ -1102,7 +1102,24 @@
       "GIL_130": {"oddCost": false},
       "GIL_837": {"oddCost": false},
       "GIL_838": {"oddCost": false},
-      "GIL_530": {"oddCost": true}
+      "GIL_530": {"oddCost": true},
+      "WW_0700": {"startDeck": true, "duplicates": true},
+      "DEEP_020": {"startDeck": true, "duplicates": true},
+      "DEEP_037": {"startDeck": true, "duplicates": true},
+      "WW_010": {"startDeck": true, "duplicates": true},
+      "WW_401": {"startDeck": true, "duplicates": true},
+      "WW_815": {"startDeck": true, "duplicates": true},
+      "WW_824": {"startDeck": true, "duplicates": true},
+      "WW_337": {"startDeck": true, "duplicates": true},
+      "WW_392": {"startDeck": true, "duplicates": true},
+      "JAIL_806": {"startDeck": true, "type": "SPELL"},
+      "CATA_557": {"conditionKind": "playedThisGame"},
+      "CATA_EVENT_002": {"conditionKind": "schoolThisTurn", "school": "FIRE"},
+      "CATA_213": {"conditionKind": "startMinionCost", "total": 100},
+      "MEND_041": {"conditionKind": "lastTurnNoMinion"},
+      "MEND_043": {"conditionKind": "lastTurnNoMinion"},
+      "JAIL_311": {"conditionKind": "deckAtLeast", "min": 25},
+      "JAIL_456": {"conditionKind": "deckAtLeast", "min": 25}
     }
   }
 }

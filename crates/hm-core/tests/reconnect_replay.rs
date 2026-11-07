@@ -13,7 +13,10 @@ use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
-use hm_core::types::{BgHpCurvePointVM, BgOfferKind, GraveKind, MatchBgOfferPick};
+use hm_core::types::{
+    BgHpCurvePointVM, BgOfferKind, DeckKnownCardVM, DeckPosition, DeckPositionNamed, GraveKind,
+    MatchBgOfferPick,
+};
 
 /* ─────────────── 替身 ─────────────── */
 
@@ -152,12 +155,18 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
 ";
 
 fn reconnect(t: &mut Tracker, entities: &str) {
+    reconnect_keeping_parser(t, entities);
+}
+
+/// 同 [`reconnect`]，但把看过这份快照的解析器交回来：重连后的日志行要接着它喂（实体表以快照为准）。
+fn reconnect_keeping_parser(t: &mut Tracker, entities: &str) -> PowerLogParser {
     let mut p = PowerLogParser::new();
     log(
         t,
         &mut p,
         &format!("{RECONNECT_SCENARIO}{entities}@1 STEP=MAIN_ACTION"),
     );
+    p
 }
 
 /// 只取重连快照里的区移动（不含 `GameStart`），用于同一局里再补几条快照对齐。
@@ -955,4 +964,218 @@ fn ir2_i_03_new_game_after_leave_does_not_inherit_the_session() {
     t.on_scene(Some("GAMEPLAY".into()));
     feed(&mut t, &[game_start(None), bg_meta(), local_player()]);
     assert!(t.bg.bg_offer_picks.is_empty(), "新局不吸入上一局的快照");
+}
+
+/* ─────────────── H-157：历史缺口之后作废牌库位置情报（顶 / 底 / 序号），身份保留 ─────────────── */
+
+/// 对手的陷害（`CAP_403`）把我方牌库里的 `original` 置顶（写法同 `r12_time_061.rs::frame_up_top`）：选项是
+/// SETASIDE 里以 `LINKED_ENTITY` 指向库牌的副本 `copy`，选择行（`EntityChoices` / `EntitiesChosen`）经解析器
+/// 产生 `DeckEdge`——显式的顶 / 底标记只在已知牌表里，不进序号表。
+fn frame_up_top(t: &mut Tracker, p: &mut PowerLogParser, copy: i64, original: i64, card: &str) {
+    log(
+        t,
+        p,
+        &format!("+{copy} {card}\n:p=2\n:z=SETASIDE\n@{copy} LINKED_ENTITY={original}"),
+    );
+    let option = format!(
+        "Entities[0]=[entityName={card} id={copy} zone=SETASIDE zonePos=0 cardId={card} player=2]"
+    );
+    let mut ev = Vec::new();
+    for (kind, text) in [
+        (
+            "EntityChoices",
+            "id=3 Player=Bob#222 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1",
+        ),
+        (
+            "EntityChoices",
+            "Source=[entityName=陷害 id=72 zone=GRAVEYARD zonePos=0 cardId=CAP_403 player=2]",
+        ),
+        ("EntityChoices", option.as_str()),
+        ("EntitiesChosen", "id=3 Player=Bob#222 EntitiesCount=1"),
+        ("EntitiesChosen", option.as_str()),
+    ] {
+        scenario::parse(p, &mut ev, kind, text);
+    }
+    feed(t, &ev);
+}
+
+fn ids(cards: &[DeckKnownCardVM]) -> Vec<String> {
+    cards.iter().map(|c| c.card_id.clone()).collect()
+}
+
+/// 对手面板里牌库已知牌的 `(卡号, 位置)`。
+fn opp_known_positions(t: &Tracker) -> Vec<(String, Option<DeckPosition>)> {
+    t.opp_vm()
+        .deck_known
+        .iter()
+        .map(|c| (c.card_id.clone(), c.position))
+        .collect()
+}
+
+/// 我方牌库 X / Y / Z（41 / 42 / 43）、手里一张 K（31），对手牌库一张已知的 X（51）；开到第 3 回合（我方）后
+/// 记下四处位置情报：对手的陷害把 X 置顶（显式标记）、Y 序号 2（中间）、Z 序号 3 = 张数（牌库底）、对手的 X
+/// 序号 1（牌库顶）。发牌期建好的库牌要等位置 / 揭示事件才进已知牌表，所以 Y 也给一个序号。
+fn deck_with_known_positions(t: &mut Tracker) -> PowerLogParser {
+    let mut p = begin(
+        t,
+        "41:X:1:DECK 42:Y:1:DECK 43:Z:1:DECK 31:K:1:HAND 51:X:2:DECK",
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+    );
+    log(
+        t,
+        &mut p,
+        "@42 ZONE_POSITION=2\n@43 ZONE_POSITION=3\n@51 ZONE_POSITION=1",
+    );
+    frame_up_top(t, &mut p, 135, 41, "X");
+    assert_eq!(t.cs.counts.my_deck, 3, "前置：我方牌库 3 张");
+    let deck = t.deck_vm().expect("在局中且有手牌");
+    assert_eq!(ids(&deck.top_known), ["X"], "前置：陷害置顶");
+    assert_eq!(
+        ids(&deck.bottom_known),
+        ["Z"],
+        "前置：序号 3 = 张数即牌库底"
+    );
+    assert_eq!(t.cs.deck_positions.get(&42), Some(&(1, 2)));
+    assert_eq!(t.cs.deck_positions.get(&43), Some(&(1, 3)));
+    assert_eq!(t.cs.deck_positions.get(&51), Some(&(2, 1)));
+    assert!(
+        !t.cs.deck_positions.contains_key(&41),
+        "前置：显式置顶不进序号表"
+    );
+    assert_eq!(
+        opp_known_positions(t),
+        [(
+            "X".to_string(),
+            Some(DeckPosition::Named(DeckPositionNamed::Top))
+        )],
+        "前置：对手牌库顶已知"
+    );
+    p
+}
+
+/// 缺口之后两方的位置情报都已作废、身份仍在（H-157 的「作废」：与洗牌同口径）。
+fn assert_deck_order_forgotten(t: &Tracker) {
+    assert!(
+        t.cs.deck_positions.is_empty(),
+        "序号表清掉：{:?}",
+        t.cs.deck_positions
+    );
+    for (eid, card) in [(41, "X"), (42, "Y"), (43, "Z")] {
+        let entry =
+            t.cs.my_deck_known
+                .get(&eid)
+                .unwrap_or_else(|| panic!("{eid} 的身份保留：{:?}", t.cs.my_deck_known));
+        assert_eq!(entry.card_id, card, "{eid} 的身份保留");
+        assert_eq!(entry.position, None, "{eid} 的位置作废");
+    }
+    let deck = t.deck_vm().expect("在局中且有手牌");
+    assert!(
+        deck.top_known.is_empty(),
+        "过时的牌库顶不再当确定值显示：{:?}",
+        ids(&deck.top_known)
+    );
+    assert!(
+        deck.bottom_known.is_empty(),
+        "过时的牌库底不再当确定值显示：{:?}",
+        ids(&deck.bottom_known)
+    );
+    assert_eq!(
+        opp_known_positions(t),
+        [("X".to_string(), None)],
+        "对手的已知牌仍在、位置作废"
+    );
+}
+
+/// 重连之后两方新的位置情报照常记：快照重建的实体表里库牌是暗牌，身份来自保留下来的已知牌表（Y 缺口前只知道
+/// 在中间，现在置顶）。
+fn assert_new_marks_still_recorded(t: &mut Tracker, p: &mut PowerLogParser) {
+    log(t, p, "@42 ZONE_POSITION=1\n@51 ZONE_POSITION=1");
+    let deck = t.deck_vm().expect("在局中且有手牌");
+    assert_eq!(ids(&deck.top_known), ["Y"], "重连后新的置顶照常记");
+    assert!(deck.bottom_known.is_empty(), "旧的牌库底不回来");
+    assert_eq!(
+        opp_known_positions(t),
+        [(
+            "X".to_string(),
+            Some(DeckPosition::Named(DeckPositionNamed::Top))
+        )],
+        "对手侧同样照常记"
+    );
+}
+
+/// H-157 ①：客户端内重连（同一局重打 CREATE_GAME + 全量快照）。会话留在内存里，断线前的「牌库顶 X / 底 Z」
+/// 与序号也原样在，但快照只给实体在哪个区、不给牌库内顺序——断线期间的洗牌 / 倒转 / 顶底抽牌看不见。重连后
+/// 顶 / 底都不出、序号表清空，已知身份仍在（面板里的牌名不丢），之后新的置顶照常记。
+#[test]
+fn h157_in_client_reconnect_forgets_deck_order_but_keeps_identities() {
+    let mut t = tracker(vec![
+        card("X", 11, "MINION"),
+        card("Y", 12, "MINION"),
+        card("Z", 13, "MINION"),
+        card("K", 14, "MINION"),
+    ]);
+    deck_with_known_positions(&mut t);
+
+    // 全量快照：库牌都是暗牌（只给区），手里的 K 可见
+    let mut p = reconnect_keeping_parser(
+        &mut t,
+        "+41\n:p=1\n:z=DECK\n+42\n:p=1\n:z=DECK\n+43\n:p=1\n:z=DECK\n+31 K\n:p=1\n:t=M\n:z=HAND\n+51\n:p=2\n:z=DECK\n",
+    );
+    assert!(t.cs.game.in_game, "客户端内重连不清场");
+    assert!(t.history_gap().is_some(), "走的是缺口路径");
+    assert_deck_order_forgotten(&t);
+    assert_new_marks_still_recorded(&mut t, &mut p);
+}
+
+/// H-157 ②：离场后重连（`on_scene` HUB 存快照并清场 → GAMEPLAY → 重连快照头，写法同
+/// `r12_history_gap_badges.rs::reconnect_after_leave_restores_the_evidence_but_hides_event_badges`）。
+/// `restore_reconnect_snapshot` 的 history 组把 `deck_positions` 与已知牌的位置原样带回，随后的缺口钩子作废它们：
+/// 身份仍在、顶 / 底 / 序号都不出，之后新的置顶照常记。
+#[test]
+fn h157_reconnect_after_leave_forgets_restored_deck_order_but_keeps_identities() {
+    let mut t = tracker(vec![
+        card("X", 11, "MINION"),
+        card("Y", 12, "MINION"),
+        card("Z", 13, "MINION"),
+        card("K", 14, "MINION"),
+    ]);
+    t.on_scene(Some("GAMEPLAY".into()));
+    deck_with_known_positions(&mut t);
+
+    // 断线 → 客户端退回主界面（存快照并清场）→ 自动重连
+    t.on_scene(Some("HUB".into()));
+    assert!(!t.cs.game.in_game, "前置：离场即清场");
+    assert!(
+        t.cs.my_deck_known.is_empty() && t.cs.deck_positions.is_empty(),
+        "前置：清场后已知牌表与序号表只在快照里"
+    );
+    t.on_scene(Some("GAMEPLAY".into()));
+    let mut lines = reconnect_head(3, 1);
+    lines.extend(snapshot_entity(41, "", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(42, "", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(43, "", "DECK", 1, "MINION"));
+    lines.extend(snapshot_entity(31, "K", "HAND", 1, "MINION"));
+    lines.extend(snapshot_entity(51, "", "DECK", 2, "MINION"));
+    lines.push(after_snapshot());
+    let mut p = PowerLogParser::new();
+    let mut evs = Vec::new();
+    for l in &lines {
+        p.handle_line_into(l, &mut evs);
+    }
+    assert!(
+        matches!(
+            evs.first(),
+            Some(PowerEvent::GameStart {
+                reconnect: Some(true),
+                ..
+            })
+        ),
+        "头部 STEP=MAIN_ACTION：按重连发出：{evs:?}"
+    );
+    evs.insert(1, local_player());
+    feed(&mut t, &evs);
+    assert!(t.cs.game.in_game);
+    assert!(t.history_gap().is_some(), "走的是缺口路径");
+    assert_deck_order_forgotten(&t);
+    assert_new_marks_still_recorded(&mut t, &mut p);
 }

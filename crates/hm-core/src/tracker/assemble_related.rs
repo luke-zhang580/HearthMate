@@ -71,6 +71,24 @@ impl Tracker {
                             pool.affect_kind = *affect;
                             pool
                         }),
+                    // 过滤器取该组件自己生成池条目的那支分支；分支不存在时装表已留痕，这里不出。
+                    AssembleRelation::GenPoolBranch {
+                        branch,
+                        presentation,
+                        affect,
+                    } => self
+                        .rules
+                        .gen_pool_of(&source.id)
+                        .and_then(|f| f.branches.as_deref())
+                        .and_then(|branches| branches.iter().find(|b| &b.label == branch))
+                        .and_then(|b| {
+                            self.related_filter(&source.id, &b.filter, query.side, query.entity_id)
+                        })
+                        .map(|mut pool| {
+                            pool.kind = *presentation;
+                            pool.affect_kind = *affect;
+                            pool
+                        }),
                 };
                 if let Some(dynamic) = dynamic {
                     parts.push(CardDynamicPartVM {

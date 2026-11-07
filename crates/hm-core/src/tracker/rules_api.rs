@@ -19,6 +19,7 @@
 //! | [`RulesProvider::count_died_against`]（默认实现） | `hs/specialCounters.ts:561 countDiedAgainst` | `trackerCounters.ts:401,402,405–408` |
 //! | [`RulesProvider::libram_reduction_on_play`] / [`RulesProvider::libram_reduction_on_death`] | `hs/specialCounters.ts` 的 `LIBRAM_REDUCTION_ON_PLAY/_ON_DEATH` | 经默认方法 [`RulesProvider::libram_reduction_total`]（`hs/specialCounters.ts:589`）→ `trackerCounters.ts:417,418` |
 //! | [`RulesProvider::pool_kind_of`] | `hs/poolRules.ts:58 poolKindOf` | `trackerPools.ts:205` |
+//! | [`RulesProvider::copies_deck_at_setup`] / [`RulesProvider::unreliable_creator`] / [`RulesProvider::passive_hero_power`] / [`RulesProvider::fizzle_source`] / [`RulesProvider::is_faceless_enigma`] / [`RulesProvider::past_secret_source`] | （TS 侧是 tracker 里写死的卡号；TD-E-109 迁进 `deckModel` / `deckAffect` / `oracles` / `secrets` 四份表） | `constructed.rs` 的 `is_azalina_copy` / `play_effect_kind` / `note_oracle_play`、`origin.rs` 的 `reliable_creator`、`pools.rs` 的 fizzle 预览、`secrets.rs` 的无面谜团与过去来源 |
 //!
 //! ## 声明式过滤器三件
 //!
@@ -56,7 +57,7 @@ use crate::cards_db::CardData;
 use crate::rules::deck_affect::DeckAffectRule;
 use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::GenPoolFilter;
-use crate::rules::pools::{DeckListRule, DrawPoolFilter};
+use crate::rules::pools::{DeckListRule, DrawPoolFilter, HandCondition};
 use crate::types::OracleKind;
 
 use super::model::GraveEntry;
@@ -248,6 +249,8 @@ pub enum PlayerCounterTagKind {
     LeylineTrigger,
     /// 小行星的额外伤害（`ASTEROID_EXTRA_DAMAGE`，`card-support-questions.md` Q17）。
     Asteroid,
+    /// 召唤动物伙伴的牌多召唤的个数（`EXTRA_ANIMAL_COMPANION`，4629，`card-support-questions.md` Q17 第 5b 批）。
+    AnimalCompanion,
 }
 
 /// `hs/specialCounters.ts` 里 43 张 `counterTable(...)` 表 + 两张 token 表的名字。
@@ -339,6 +342,34 @@ pub enum CounterTable {
     AshalonEnchantments,
     LeylineCostEnchantments,
     LeylineCounterCards,
+    /// 英雄技能次数计数的激活牌（`card-support-20261106` R12）。
+    HeroPowerCounterCards,
+    /// 友方随从阵亡计数的激活牌（`card-support-20261106` R12）。
+    DiedCounterCards,
+    /// 本回合连击牌计数的激活牌：亚基巨怪（R12）。
+    ComboThisTurnCounterCards,
+    /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼（R12）。
+    EnemyHeroHitsCounterCards,
+    /// 亡语随从召唤计数的激活牌（`BE_017`，TD-E-109）。
+    DeathrattleSummonsCounterCards,
+    /// 随从花费法力计数的激活牌（`BE_784`，TD-E-109）。
+    MinionManaCounterCards,
+    /// 四古神（各 4 项技能，`titanMax` 取 4，TD-E-109）。
+    OldGodIds,
+    /// 弃牌数计数的激活牌：地狱公爵 / 鲜血女王（第十二轮 L2b）。
+    DiscardedCounterCards,
+    /// 邪能法术数计数的激活牌：贪婪的邪能钓鱼者（第十二轮 L2b）。
+    FelSpellsCounterCards,
+    /// 雷弗拉尔，恶念巨蛛：值表兼协同表（第十二轮 L2b）。
+    RenferalIds,
+    /// 塔雅·陆行本体：对手打出过她时对手侧动物伙伴计数自动显示（第十二轮第 12 族 / Q17 5b）。
+    TalyaIds,
+    /// 锐目侦察兵：牌库顶单张候选的查询卡（第十二轮第 11 族）。
+    LookoutIds,
+    /// 「替换此后的动物伙伴」三张（驯服宠物 / 迁徙的雷象 / 自由漫步）：`SUB_SPELL_END` 的 `CATAFX_TamePet_Reveal_*` 来源卡。
+    AnimalCompanionUpgradeIds,
+    /// 动物伙伴计数的激活牌：会召唤动物伙伴的牌 + 升级三张 + 塔雅。
+    AnimalCompanionCounterCards,
 }
 
 impl CounterTable {
@@ -433,12 +464,26 @@ impl CounterTable {
             T::AshalonEnchantments => "ASHALON_ENCHANTMENTS",
             T::LeylineCostEnchantments => "LEYLINE_COST_ENCHANTMENTS",
             T::LeylineCounterCards => "LEYLINE_COUNTER_CARDS",
+            T::HeroPowerCounterCards => "HERO_POWER_COUNTER_CARDS",
+            T::DiedCounterCards => "DIED_COUNTER_CARDS",
+            T::ComboThisTurnCounterCards => "COMBO_THIS_TURN_COUNTER_CARDS",
+            T::EnemyHeroHitsCounterCards => "ENEMY_HERO_HITS_COUNTER_CARDS",
+            T::DeathrattleSummonsCounterCards => "DEATHRATTLE_SUMMONS_COUNTER_CARDS",
+            T::MinionManaCounterCards => "MINION_MANA_COUNTER_CARDS",
+            T::OldGodIds => "OLD_GOD_IDS",
+            T::DiscardedCounterCards => "DISCARDED_COUNTER_CARDS",
+            T::FelSpellsCounterCards => "FEL_SPELLS_COUNTER_CARDS",
+            T::RenferalIds => "RENFERAL_IDS",
+            T::TalyaIds => "TALYA_IDS",
+            T::LookoutIds => "LOOKOUT_IDS",
+            T::AnimalCompanionUpgradeIds => "ANIMAL_COMPANION_UPGRADE_IDS",
+            T::AnimalCompanionCounterCards => "ANIMAL_COMPANION_COUNTER_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 83] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 97] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -524,6 +569,20 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 83] = {
         T::AshalonEnchantments,
         T::LeylineCostEnchantments,
         T::LeylineCounterCards,
+        T::HeroPowerCounterCards,
+        T::DiedCounterCards,
+        T::ComboThisTurnCounterCards,
+        T::EnemyHeroHitsCounterCards,
+        T::DeathrattleSummonsCounterCards,
+        T::MinionManaCounterCards,
+        T::OldGodIds,
+        T::DiscardedCounterCards,
+        T::FelSpellsCounterCards,
+        T::RenferalIds,
+        T::TalyaIds,
+        T::LookoutIds,
+        T::AnimalCompanionUpgradeIds,
+        T::AnimalCompanionCounterCards,
     ]
 };
 
@@ -611,6 +670,12 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
+    /// 手牌条件（本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗；第十二轮 L3b）。
+    fn hand_condition_of(&self, card_id: &str) -> Option<&HandCondition> {
+        let _ = card_id;
+        None
+    }
+
     /// TS `outFinder.genPoolOf`。
     fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
         let _ = card_id;
@@ -657,6 +722,14 @@ pub trait RulesProvider: Send + Sync {
         false
     }
 
+    /// 这张附魔是否已知会给宿主**赋予**印刷上没有的机制（`deckAffect.json` 的 `grantedMechanics`，
+    /// H-119；Rust 新增，TS 无对应）。手牌池按印刷机制筛手牌，某侧手里有实体挂着这样的附魔时，
+    /// 判该机制的手牌池整块不出。默认 `false` = 不认任何附魔。
+    fn enchantment_grants_mechanic(&self, enchantment_id: &str, mechanic: &str) -> bool {
+        let _ = (enchantment_id, mechanic);
+        false
+    }
+
     /* ─────── 卡组模型（`data/rules/deckModel.json`，WP-1B；都带「不知道」的默认实现） ─────── */
 
     /// 备牌区主人的类型（B2-02 / B2-18）。先按卡牌 id，查不到再按 dbf；未登记返回 `None`，
@@ -676,6 +749,50 @@ pub trait RulesProvider: Send + Sync {
     fn deck_consumed_at_start(&self, card_id: &str) -> bool {
         let _ = card_id;
         false
+    }
+
+    /* ─────── TD-E-109：此前写死在 tracker 里的卡号（都带「不知道」的默认实现） ─────── */
+
+    /// CREATOR 是这张卡的发牌期 `CREATED → DECK` 实体算进牌库（`deckModel.json` 的
+    /// `setupDeckCopyCreators`：裂魂者阿扎莉娜把 20 张对手牌库的复制洗进自己牌库）。
+    fn copies_deck_at_setup(&self, creator_card_id: &str) -> bool {
+        let _ = creator_card_id;
+        false
+    }
+
+    /// CREATOR 指向这张卡不能证明「本局生成」（`deckModel.json` 的 `unreliableCreators`：
+    /// 视界术、威兹班、规划狂人、进化融合怪……来源账本不把它当可信创建者）。缺省实现没有表，按「不知道就不信」
+    /// 回 `true`（复审 H-166：表没装上时六张例外失效、「非起始卡组」池会列错，降级方向要与其它表一致）。
+    fn unreliable_creator(&self, card_id: &str) -> bool {
+        let _ = card_id;
+        true
+    }
+
+    /// 这个英雄技能进 PLAY 就是永久效果（`deckAffect.json` 的 `passiveHeroPowers`：拉吉的阳炎耀光）。
+    fn passive_hero_power(&self, card_id: &str) -> bool {
+        let _ = card_id;
+        false
+    }
+
+    /// 打出这张牌会拍下当前手牌的快照（`oracles.json` 的 `fizzleSources`：摄影师菲兹尔本体，
+    /// 不含它洗进牌库的快照 `ETC_113t`）。
+    fn fizzle_source(&self, card_id: &str) -> bool {
+        let _ = card_id;
+        false
+    }
+
+    /// 这张来源卡是不是无面谜团一类（`secrets.json` 的 `facelessEnigma`）：先按卡牌 id，
+    /// 日志只给 `CREATOR_DBID` 时按 dbfId。
+    fn is_faceless_enigma(&self, card_id: Option<&str>, dbf_id: Option<i64>) -> bool {
+        let _ = (card_id, dbf_id);
+        false
+    }
+
+    /// 过去来源奥秘身上的附魔（CREATOR 指向它）→ 真正的来源卡（`secrets.json` 的
+    /// `pastSecretEnchantments`）；不是登记过的附魔返回 `None`。
+    fn past_secret_source(&self, creator_card_id: &str) -> Option<&str> {
+        let _ = creator_card_id;
+        None
     }
 
     /* ───────────── 由上面几项推出的默认实现（与 TS 逐行等价） ───────────── */
@@ -738,8 +855,8 @@ pub struct NoRules;
 
 impl RulesProvider for NoRules {
     fn oracle_base_id(&self, card_id: &str) -> String {
-        // TS 的 oracleBaseId 在无规则表时仍会剥集合前缀；保持这一层，
-        // 让 `fizzleSnapshot` 的 'ETC_113' 判定在空表下也只是「判不中」而非乱判。
+        // TS 的 oracleBaseId 在无规则表时仍会剥集合前缀；保持这一层，held3 的同卡归一在空表下
+        // 也只是「判不中」而非乱判（拍快照的判定已改走 `fizzle_source`，空表下一律不拍，TD-E-109）。
         crate::card_id::strip_set_prefix(card_id).to_string()
     }
     fn oracle_of(&self, _card_id: &str) -> Option<OracleKind> {

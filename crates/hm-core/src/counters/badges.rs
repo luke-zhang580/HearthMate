@@ -37,11 +37,40 @@ use crate::types::{
 use hm_contract::ipc::CounterSide;
 
 use super::{
-    counter_side_available, counter_tone, default_counter_modes, sanitize_counter_modes,
-    should_show_counter,
+    counter_side_available, counter_tone, default_counter_modes, reads_history,
+    sanitize_counter_modes, should_show_counter, HistoryKind,
 };
 
 pub use hm_contract::badges::{CounterBadgeTone, CounterBadgeVM};
+
+/// 本局历史的缺口（复审 H-152；由 [`crate::tracker::Tracker::history_gap`] 给）：客户端内重连、离场后重连、
+/// 中途接入之后，按事件累计的计数只是下界。`turn` 是缺口之后观测到的第一个回合号（缺口止于该回合，该回合及
+/// 更早的可能缺记录；还没观测到回合号为 `None`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryGap {
+    pub turn: Option<i64>,
+}
+
+impl HistoryGap {
+    /// 这类计数在当前回合 `turn` 还信不信（U-7：拿不准就不显示）。`Tag` 不受影响；`Game` 整局不信；`Turn` 要等到
+    /// 缺口回合 `g` + 2 之后——`g+1` / `g+2` 两侧各完整走完一个回合，「本回合 / 上一回合」两段窗口才都落在缺口之后
+    ///（上一回合只在本方回合结束时归档，缺口落在哪一方的回合上不可知，按最坏情况等两个回合号）；缺口回合还没
+    /// 观测到时一律不信。
+    fn trusts(self, kind: HistoryKind, turn: i64) -> bool {
+        match kind {
+            HistoryKind::Tag => true,
+            HistoryKind::Game => false,
+            HistoryKind::Turn => self
+                .turn
+                .is_some_and(|gap_turn| turn > gap_turn.saturating_add(2)),
+        }
+    }
+}
+
+/// 追踪器明确说「不知道」数值的（计数器，侧）（复审 H-151；由 [`crate::tracker::Tracker::unknown_counters`] 给）：
+/// `TAG_SCRIPT_DATA_NUM_*` 观测作废后账上只剩作废标记，而 [`CountersVM`] 里死亡之翼 / 葛拉卡 / 基尔加丹的
+/// `Option<i64>` 只有「没有」（缺省 = 0）没有「不知道」，所以另走这张表：该侧这项任何模式（含 Always）都不出。
+pub type UnknownCounter = (SpecialCounterId, CounterSide);
 
 /// 每侧默认最多露出的枚数（`overlayHud.ts:1436` `COUNTER_MAX_SHOWN`，规范 §6.6）；其余进「+N」。
 const COUNTER_MAX_SHOWN: usize = 6;
@@ -124,11 +153,21 @@ pub struct BadgeInput<'a> {
     /// 依赖施放结果的计数连 Always 也不显示。`AppState` 不携带，由帧装配从 tracker 取。
     pub my_spell_results_lost: bool,
     pub opp_spell_results_lost: bool,
+    /// 本局历史的缺口（复审 H-152，[`crate::tracker::Tracker::history_gap`]）：按事件累计的计数
+    /// （[`reads_history`] 的 `Game` / `Turn`）两侧连 Always 也不显示，回合窗口类在缺口回合之后重新可信。
+    /// `AppState` 不携带，由帧装配从 tracker 取（[`Self::with_history_gap`]）；`None` = 没有缺口。
+    pub history_gap: Option<HistoryGap>,
+    /// `game.turn`：回合窗口类计数（[`HistoryKind::Turn`]）的缺口门按它判断
+    pub turn: i64,
+    /// 追踪器明确说「不知道」的（计数器，侧）（复审 H-151，[`crate::tracker::Tracker::unknown_counters`]）：
+    /// 任何模式都不出。`AppState` 不携带，由帧装配从 tracker 取（[`Self::with_unknown`]）；空表 = 都知道。
+    pub unknown: &'a [UnknownCounter],
 }
 
 impl<'a> BadgeInput<'a> {
     /// 从本帧快照取（宿主帧装配：`counters` / `game` / `opp` / `deck` 都已叠好）。
-    /// 快照里没有「施放结果丢失」，这里按未丢失给，须再经 [`Self::with_spell_results_lost`] 叠上。
+    /// 快照里没有「施放结果丢失」「历史缺口」「不知道的计数」，这里按未丢失 / 无缺口 / 都知道给，须再经
+    /// [`Self::with_spell_results_lost`] / [`Self::with_history_gap`] / [`Self::with_unknown`] 叠上。
     #[must_use]
     pub fn from_state(state: &'a AppState, settings: &'a BadgeSettings) -> Self {
         BadgeInput {
@@ -142,6 +181,9 @@ impl<'a> BadgeInput<'a> {
             opp_deck_left: state.opp.deck_count,
             my_spell_results_lost: false,
             opp_spell_results_lost: false,
+            history_gap: None,
+            turn: state.game.turn,
+            unknown: &[],
         }
     }
 
@@ -152,12 +194,28 @@ impl<'a> BadgeInput<'a> {
         self.opp_spell_results_lost = opp;
         self
     }
+
+    /// 叠上 tracker 给的本局历史缺口（复审 H-152）。
+    #[must_use]
+    pub fn with_history_gap(mut self, gap: Option<HistoryGap>) -> Self {
+        self.history_gap = gap;
+        self
+    }
+
+    /// 叠上 tracker 给的「不知道」的计数（复审 H-151）。
+    #[must_use]
+    pub fn with_unknown(mut self, unknown: &'a [UnknownCounter]) -> Self {
+        self.unknown = unknown;
+        self
+    }
 }
 
 /// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`SPECIAL_COUNTER_IDS`] 的顺序（= TS `COUNTER_SPECS`）。
 ///
-/// 每侧逐个计数器（TS `visibleCounters`）：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧无数据（深渊诅咒缺
-/// 标签）跳过、连 Always 也不显示 → 三态判定（never 压过一切、always 连 0 也显示、auto 交给本条口径）。
+/// 每侧逐个计数器（TS `visibleCounters`）：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧施放结果丢失（H-40）
+/// 或本局历史有缺口（H-152，[`hidden_by_history_gap`]）而这项按事件累计的跳过、连 Always 也不显示 → tracker 说
+/// 这项「不知道」（H-151，[`BadgeInput::unknown`]）跳过、连 Always 也不显示 → 该侧无数据（深渊诅咒缺标签）跳过、
+/// 连 Always 也不显示 → 三态判定（never 压过一切、always 连 0 也显示、auto 交给本条口径）。
 /// 计数器模块关着、或本帧没有 `counters` 时为空表。
 #[must_use]
 pub fn counter_badges(input: &BadgeInput<'_>) -> Vec<CounterBadgeVM> {
@@ -204,6 +262,13 @@ fn side_badges(
         if results_lost && reads_spell_results(id) {
             continue;
         }
+        if hidden_by_history_gap(id, input.history_gap, input.turn) {
+            continue;
+        }
+        // tracker 明确说这项不知道（观测作废，H-151）：连 Always 也隐藏
+        if input.unknown.contains(&(id, side)) {
+            continue;
+        }
         // 该侧无数据（value() 返回 null）：连 Always 也隐藏
         let Some(spec) = counter_spec(id, c, pick, &ctx) else {
             continue;
@@ -233,7 +298,15 @@ fn reads_spell_results(id: SpecialCounterId) -> bool {
             | C::BigSpells
             | C::Colossus
             | C::TargetSpells
+            | C::FelSpells
     )
+}
+
+/// 复审 H-152（写法同 H-40 的 [`reads_spell_results`] 门）：本局历史有缺口时，按事件累计的计数
+/// （[`reads_history`] 归 `Game` / `Turn` 的）连 Always 也不显示——缺口期间的事件没看到，数值只是下界；
+/// 读标签的不受影响，回合窗口类在缺口回合之后重新可信（[`HistoryGap::trusts`]）。两侧同一道门：缺口是整局的。
+fn hidden_by_history_gap(id: SpecialCounterId, gap: Option<HistoryGap>, turn: i64) -> bool {
+    gap.is_some_and(|gap| !gap.trusts(reads_history(id), turn))
 }
 
 /// 一条规格在本侧算出的结果（TS `CounterSpec.value` / `.auto` + `counterSemantics`）。
@@ -292,10 +365,11 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
     match id {
         // :862
         C::Fatigue => Some(fatigue(c, s, x)),
-        // :871
-        C::Died => turn_total(
+        // :871 `card-support-20261106` R12：本侧有星涌术 / 艾森娜 / 乌祖尔巨人时 0 也自动显示
+        C::Died => turn_total_or_synergy(
             s.n(c.my_minions_died, c.opp_minions_died),
             s.n(c.my_minions_died_this_turn, c.opp_minions_died_this_turn),
+            synergy_only_auto(x.bg, s.on(c.my_died_synergy, c.opp_died_synergy)),
         ),
         // :883
         C::Drawn => turn_total(
@@ -372,10 +446,17 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
                 now > 0 || last > 0 || s.on(c.my_elementals_synergy, c.opp_elementals_synergy),
             )
         }
-        // :997
+        // :997 `card-support-20261106` R12：本侧有明根捕食花 / 冰霜巨人时 0 次也自动显示
         C::HeroPower => {
             let n = s.n(c.my_hero_power, c.opp_hero_power);
-            shown(int(n), hero_power_auto_visible(n))
+            shown(
+                int(n),
+                hero_power_auto_visible(n)
+                    || synergy_only_auto(
+                        x.bg,
+                        s.on(c.my_hero_power_synergy, c.opp_hero_power_synergy),
+                    ),
+            )
         }
         // :1003 已打出随从的不重复种族
         C::Menagerie => {
@@ -478,13 +559,11 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_secrets_synergy, c.opp_secrets_synergy),
             plain,
         ),
-        // TS 无此计数器（激活牌 DMF_109 / MIS_914 / TTN_088，HSJSON 256589）
+        // TS 无此计数器（激活牌 DMF_109 / MIS_914 / TTN_088，HSJSON 256589）；历史有缺口时上游给 `None`，
+        // 整格不出、连 Always 也不显示（复审 B2-3 → H-111，口径同连击）
         C::SecretsTriggered => card_counter(
             x,
-            s.n(
-                c.my_secrets_triggered.unwrap_or(0),
-                c.opp_secrets_triggered.unwrap_or(0),
-            ),
+            s.pick(c.my_secrets_triggered, c.opp_secrets_triggered)?,
             s.on(
                 c.my_secrets_triggered_synergy,
                 c.opp_secrets_triggered_synergy,
@@ -905,7 +984,64 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             let extra = s.n_opt(c.my_asteroid, c.opp_asteroid);
             shown(UiText::raw(format!("2+{extra}")), !x.bg && extra > 0)
         }
+        // R12：亚基巨怪——本回合打出的连击牌数（每张减 (2)），只在本侧有亚基巨怪时自动显示
+        //（值缺省 = 这一回合没看全或有说不准的牌，整格不出，连 Always 也不出；复审 G2-L2c-1 / G2-L2c-2）
+        C::ComboThisTurn => turn_window_counter(
+            x,
+            s.pick(c.my_combo_this_turn, c.opp_combo_this_turn)?,
+            s.on(c.my_combo_this_turn_synergy, c.opp_combo_this_turn_synergy),
+        ),
+        // R12：狡诈的郊狼——本回合敌方英雄受到伤害的次数（每次减 (1)），只在本侧有狡诈的郊狼时自动显示
+        C::EnemyHeroHitsThisTurn => turn_window_counter(
+            x,
+            s.pick(
+                c.my_enemy_hero_hits_this_turn,
+                c.opp_enemy_hero_hits_this_turn,
+            )?,
+            s.on(
+                c.my_enemy_hero_hits_this_turn_synergy,
+                c.opp_enemy_hero_hits_this_turn_synergy,
+            ),
+        ),
+        // 第十二轮 L2b：本局弃牌数是通用对局量，只在本侧有地狱公爵 / 鲜血女王时自动显示（Firestone `cards` 门控）
+        C::Discarded => synergy_counter(
+            x,
+            s.n_opt(c.my_discarded, c.opp_discarded),
+            s.on(c.my_discarded_synergy, c.opp_discarded_synergy),
+            plain,
+        ),
+        // 第十二轮 L2b：本局邪能法术施放数同上，只在本侧有贪婪的邪能钓鱼者时自动显示
+        C::FelSpells => synergy_counter(
+            x,
+            s.n_opt(c.my_fel_spells, c.opp_fel_spells),
+            s.on(c.my_fel_spells_synergy, c.opp_fel_spells_synergy),
+            plain,
+        ),
+        // 第十二轮 L2b：雷弗拉尔本局打出次数；打出过（值 > 0）或牌在本侧即自动显示（Firestone 对手侧 0 不显示）
+        C::Renferal => card_counter(
+            x,
+            s.n_opt(c.my_renferal, c.opp_renferal),
+            s.on(c.my_renferal_synergy, c.opp_renferal_synergy),
+            plain,
+        ),
+        // `card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族：每张召唤动物伙伴的牌会召唤几个 =
+        // 1 + 本局塔雅·陆行的战吼次数（同伊森德雷：VM 存次数，徽章写 n + 1）
+        C::AnimalCompanion => card_counter(
+            x,
+            s.n_opt(c.my_animal_companion, c.opp_animal_companion),
+            s.on(
+                c.my_animal_companion_synergy,
+                c.opp_animal_companion_synergy,
+            ),
+            |v| v.saturating_add(1).to_string(),
+        ),
     }
+}
+
+/// 按回合清零的窗口量（R12）：Auto 同 [`synergy_counter`]（Firestone `cards` 门控），另加「对局中」——
+/// 结算画面上「本回合」已无所指，同 `played_this_turn_visible`。
+fn turn_window_counter(x: &Ctx<'_>, n: i64, synergy: bool) -> Option<Spec> {
+    shown(int(n), x.in_game && synergy_only_auto(x.bg, synergy))
 }
 
 /// 魔网三段（`card-support-questions.md` Q17）：减费“-n”、效果加成“+n”、额外触发“×n”，只写大于 0 的段、用「 · 」连接；
@@ -948,9 +1084,14 @@ fn fatigue(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Spec {
 
 /// 「本局累计 (本回合)」两项（死亡 / 抽牌）：任一非零即自动显示。
 fn turn_total(total: i64, this_turn: i64) -> Option<Spec> {
+    turn_total_or_synergy(total, this_turn, false)
+}
+
+/// [`turn_total`] 再叠一层协同表（`card-support-20261106` R12 的友方随从阵亡）：有协同卡时 0 也自动显示。
+fn turn_total_or_synergy(total: i64, this_turn: i64, synergy: bool) -> Option<Spec> {
     shown(
         UiText::raw(counter_turn_suffix(total, this_turn)),
-        total > 0 || this_turn > 0,
+        total > 0 || this_turn > 0 || synergy,
     )
 }
 
@@ -1225,6 +1366,9 @@ mod tests {
         my_deck_left: Option<i64>,
         opp_deck_left: i64,
         spell_results_lost: (bool, bool),
+        history_gap: Option<HistoryGap>,
+        turn: i64,
+        unknown: Vec<UnknownCounter>,
     }
 
     impl Fx {
@@ -1242,6 +1386,9 @@ mod tests {
                 my_deck_left: Some(30),
                 opp_deck_left: 30,
                 spell_results_lost: (false, false),
+                history_gap: None,
+                turn: 3,
+                unknown: Vec::new(),
             }
         }
 
@@ -1272,6 +1419,9 @@ mod tests {
                 opp_deck_left: self.opp_deck_left,
                 my_spell_results_lost: self.spell_results_lost.0,
                 opp_spell_results_lost: self.spell_results_lost.1,
+                history_gap: self.history_gap,
+                turn: self.turn,
+                unknown: &self.unknown,
             })
         }
     }
@@ -1315,16 +1465,18 @@ mod tests {
             C::BigSpells,
             C::Colossus,
             C::TargetSpells,
+            C::FelSpells,
         ];
         for (lost, hidden, kept) in [((true, false), MINE, OPP), ((false, true), OPP, MINE)] {
             let mut fx = Fx::new().all_always();
             fx.spell_results_lost = lost;
-            // 这四个缺省为空（没有数据连 Always 也不出），给两侧都填上才看得出隐藏的是哪一侧
+            // 这几个缺省为空（没有数据连 Always 也不出），给两侧都填上才看得出隐藏的是哪一侧
             let c = &mut fx.counters;
             (c.my_void_soul, c.opp_void_soul) = (Some(2), Some(2));
             (c.my_big_spells, c.opp_big_spells) = (Some(2), Some(2));
             (c.my_colossus, c.opp_colossus) = (Some(2), Some(2));
             (c.my_target_spells, c.opp_target_spells) = (Some(2), Some(2));
+            (c.my_fel_spells, c.opp_fel_spells) = (Some(2), Some(2));
             let badges = fx.badges();
             for id in cast {
                 assert!(find(&badges, id, hidden).is_none(), "{id:?} {hidden:?}");
@@ -1335,6 +1487,137 @@ mod tests {
                 "出牌数不靠施放结果"
             );
         }
+    }
+
+    /// 复审 H-152：历史有缺口时，按事件累计的计数（整局 / 回合窗口）两侧连 Always 也不出，读标签的照出；
+    /// 缺口回合还没观测到（`turn: None`）时回合窗口类也不出；缺口止于第 g 回合则 g、g+1、g+2 回合窗口类仍不出，
+    /// g+3 起恢复；整局类此后一直不出。没有缺口时三类都照常。
+    #[test]
+    fn history_gap_hides_event_counters_until_the_window_is_trusted() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new().all_always();
+        fx.counters.my_max_resources = 5;
+        fx.counters.opp_max_resources = 4;
+        fx.counters.my_minions_died = 2;
+        fx.counters.my_cards_played_this_turn = 1;
+        fx.counters.opp_spells_last_turn = 2;
+        fx.turn = 7;
+        let b = fx.badges();
+        for (id, side) in [
+            (C::MaxResources, MINE),
+            (C::Died, MINE),
+            (C::Played, MINE),
+            (C::Spells, OPP),
+        ] {
+            assert!(find(&b, id, side).is_some(), "无缺口 {id:?} {side:?} 照出");
+        }
+
+        fx.history_gap = Some(HistoryGap { turn: None });
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::MaxResources), "5", "标签类不受影响");
+        for (id, side) in [(C::Died, MINE), (C::Played, MINE), (C::Spells, OPP)] {
+            assert!(
+                find(&b, id, side).is_none(),
+                "缺口回合未知：{id:?} {side:?} 不出"
+            );
+        }
+
+        fx.history_gap = Some(HistoryGap { turn: Some(7) });
+        for turn in [7, 8, 9] {
+            fx.turn = turn;
+            let b = fx.badges();
+            assert!(
+                find(&b, C::Played, MINE).is_none(),
+                "第 {turn} 回合本回合出牌不出"
+            );
+            assert!(
+                find(&b, C::Spells, OPP).is_none(),
+                "第 {turn} 回合上回合法术不出"
+            );
+            assert!(find(&b, C::Died, MINE).is_none(), "第 {turn} 回合阵亡不出");
+            assert!(
+                find(&b, C::MaxResources, OPP).is_some(),
+                "第 {turn} 回合标签类照出"
+            );
+        }
+        fx.turn = 10;
+        let b = fx.badges();
+        assert_eq!(
+            mine_text(&b, C::Played),
+            "1",
+            "缺口回合 + 3 起回合窗口类恢复"
+        );
+        assert_eq!(
+            render(&find(&b, C::Spells, OPP).expect("对手法术").text, &[]),
+            "0/2"
+        );
+        assert!(find(&b, C::Died, MINE).is_none(), "整局累计此后一直不出");
+        assert_eq!(mine_text(&b, C::MaxResources), "5");
+    }
+
+    /// 复审 H-152：门与分类表一致——全 Always、有缺口（回合未知）时，我方剩下的恰是 `Tag` 类（按 id 表顺序），
+    /// 对手侧同样（再去掉对手不可得的三项）。
+    #[test]
+    fn history_gap_leaves_exactly_the_tag_counters() {
+        let mut fx = Fx::new().all_always();
+        fx.counters.my_abyssal_curse = Some(1);
+        fx.counters.opp_abyssal_curse = Some(1);
+        fx.counters.my_combo = Some(0);
+        fx.counters.opp_combo = Some(0);
+        fx.history_gap = Some(HistoryGap { turn: None });
+        let b = fx.badges();
+        let tags: Vec<SpecialCounterId> = SPECIAL_COUNTER_IDS
+            .into_iter()
+            .filter(|id| reads_history(*id) == HistoryKind::Tag)
+            .collect();
+        assert!(!tags.is_empty());
+        assert_eq!(ids(&b, MINE), tags);
+        let opp_tags: Vec<SpecialCounterId> = tags
+            .iter()
+            .copied()
+            .filter(|id| counter_side_available(*id, OPP))
+            .collect();
+        assert_eq!(ids(&b, OPP), opp_tags);
+    }
+
+    /// 复审 H-151：tracker 说「不知道」的那（计数器，侧）连 Always 也不出，只影响点名的那一侧那一项；
+    /// 表空时死亡之翼 / 葛拉卡 / 基尔加丹的缺省照旧（Always 出 0，Auto 有协同出 0）。
+    #[test]
+    fn unknown_counters_hide_exactly_the_named_side() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new().all_always();
+        fx.counters.my_deathwing = Some(7);
+        fx.counters.opp_golakka = Some(2);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Deathwing), "-7");
+        assert_eq!(mine_text(&b, C::Golakka), "+0/+0", "Always 下缺省出 0");
+        assert_eq!(mine_text(&b, C::Kiljaeden), "+0/+0");
+        assert_eq!(
+            render(&find(&b, C::Golakka, OPP).expect("对手葛拉卡").text, &[]),
+            "+2/+2"
+        );
+
+        fx.unknown = vec![
+            (C::Deathwing, MINE),
+            (C::Golakka, MINE),
+            (C::Kiljaeden, OPP),
+        ];
+        let b = fx.badges();
+        assert!(find(&b, C::Deathwing, MINE).is_none(), "Always 也不出");
+        assert!(find(&b, C::Golakka, MINE).is_none());
+        assert!(find(&b, C::Kiljaeden, OPP).is_none());
+        assert_eq!(mine_text(&b, C::Kiljaeden), "+0/+0", "没点名的那一侧照旧");
+        assert_eq!(
+            render(&find(&b, C::Golakka, OPP).expect("对手葛拉卡").text, &[]),
+            "+2/+2"
+        );
+
+        // Auto：有协同本来出 0，不知道时也不出
+        let mut fx = Fx::new();
+        fx.counters.my_golakka_synergy = Some(true);
+        assert_eq!(mine_text(&fx.badges(), C::Golakka), "+0/+0");
+        fx.unknown = vec![(C::Golakka, MINE)];
+        assert!(find(&fx.badges(), C::Golakka, MINE).is_none());
     }
 
     /* ───────────── overlayCounters.test.ts：纯函数 ───────────── */
@@ -1602,8 +1885,8 @@ mod tests {
 
     /* ───────────── sharedModules.test.ts「IR-G3-02」 ───────────── */
 
-    /// IR-G3-02 ②：每个计数器恰好登记一条规格——全 Always、深渊诅咒有标签、连击有数时，我方 57 枚按 id 表顺序一枚不缺，
-    /// 对手侧 54 枚（去掉单例与对手不可得的三项）。
+    /// IR-G3-02 ②：每个计数器恰好登记一条规格——全 Always、深渊诅咒有标签、连击与奥秘触发有数时，我方 57 枚按 id 表
+    /// 顺序一枚不缺，对手侧 54 枚（去掉单例与对手不可得的三项）。
     #[test]
     fn every_counter_id_has_exactly_one_badge_under_always() {
         let mut fx = Fx::new().all_always();
@@ -1611,6 +1894,13 @@ mod tests {
         fx.counters.opp_abyssal_curse = Some(1);
         fx.counters.my_combo = Some(0);
         fx.counters.opp_combo = Some(0);
+        fx.counters.my_secrets_triggered = Some(0);
+        fx.counters.opp_secrets_triggered = Some(0);
+        // R12 的两个回合窗口量：缺省 = 这一回合没看全，连 Always 也不出；看全了写 0
+        fx.counters.my_combo_this_turn = Some(0);
+        fx.counters.opp_combo_this_turn = Some(0);
+        fx.counters.my_enemy_hero_hits_this_turn = Some(0);
+        fx.counters.opp_enemy_hero_hits_this_turn = Some(0);
         let b = fx.badges();
         assert_eq!(ids(&b, MINE), SPECIAL_COUNTER_IDS);
         let want_opp: Vec<SpecialCounterId> = SPECIAL_COUNTER_IDS
@@ -2031,6 +2321,42 @@ mod tests {
         assert_eq!(super::leyline_text(0, 0, 0), "0");
     }
 
+    /// 第十二轮 L2b：弃牌数与邪能法术数是通用对局量，有数没协同不自动显示、有协同才出（0 也出）；雷弗拉尔打出过就出，
+    /// 对手没打出过也没亮出过则不出。
+    #[test]
+    fn r12_discarded_fel_spells_and_renferal_badges() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new();
+        fx.counters.my_discarded = Some(3);
+        fx.counters.opp_discarded = Some(1);
+        fx.counters.opp_discarded_synergy = Some(true);
+        fx.counters.my_fel_spells_synergy = Some(true);
+        fx.counters.opp_fel_spells = Some(4);
+        fx.counters.my_renferal = Some(2);
+        let b = fx.badges();
+        assert!(
+            find(&b, C::Discarded, MINE).is_none(),
+            "我方弃过牌但没有地狱公爵：不自动显示"
+        );
+        let opp = find(&b, C::Discarded, OPP).expect("对手有协同牌");
+        assert_eq!(render(&opp.text, &[]), "1");
+        assert_eq!(mine_text(&b, C::FelSpells), "0", "有协同、还没施放也显示 0");
+        assert!(find(&b, C::FelSpells, OPP).is_none(), "对手没有邪能钓鱼者");
+        assert_eq!(mine_text(&b, C::Renferal), "2");
+        assert!(find(&b, C::Renferal, OPP).is_none(), "对手没打出过雷弗拉尔");
+        // 小节：弃牌数、邪能法术数走对局色，雷弗拉尔走卡牌色
+        assert_eq!(opp.tone, CounterBadgeTone::Match);
+        let renferal = find(&b, C::Renferal, MINE).expect("我方雷弗拉尔");
+        assert_eq!(renferal.tone, CounterBadgeTone::Card);
+        // 战棋里三枚都不自动显示
+        fx.game_type = "GT_BATTLEGROUNDS";
+        let b = fx.badges();
+        for id in [C::Discarded, C::FelSpells, C::Renferal] {
+            assert!(find(&b, id, MINE).is_none(), "{id:?} 战棋不出");
+            assert!(find(&b, id, OPP).is_none(), "{id:?} 战棋不出");
+        }
+    }
+
     /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
     /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
     #[test]
@@ -2131,7 +2457,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 82);
+        assert_eq!(s.counter_modes.len(), 88);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

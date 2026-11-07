@@ -399,6 +399,27 @@ pub struct StarshipLaunch {
     pub has_unknown_piece: bool,
 }
 
+/// 第十二轮（`r12-parser-spec.md` 第 4 / 5 项）：某个发起实体名下的一批卡号——黑角 `CATA_720`
+/// 烧掉的牌、宝石囤积者 `CATA_897` 弃掉的牌、遗宝挖掘工 `TLC_109` 从牌库顶消灭的牌。
+/// `controller` 是发起实体当时的控制者（悬停按方取）；身份没揭示的记空串，候选时只计数不列出（U-7）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ActorCards {
+    pub controller: i64,
+    pub cards: Vec<String>,
+}
+
+/// 一次动物伙伴升级的生效（`card-support-questions.md` Q17 第 5b 批）：`SUB_SPELL_END` 的
+/// `CATAFX_TamePet_Reveal_Super` / `CATAFX_TamePet_Reveal_Fadeout_Super`，来源卡是驯服宠物 / 迁徙的雷象 / 自由漫步。
+/// `entity_id` 是来源卡实体（Firestone `animalCompanionBufferEntityId`：它的 `HIDDEN_SCRIPT_DATA_4/5/6` 是换出的
+/// 三只野兽），`card_id` 是来源卡号（加价取它 `genPool` 规则的 `relativeCost.offset`：自由漫步 +2、其余 +1，
+/// `Tracker::animal_companion_target_cost`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionUpgrade {
+    pub controller: i64,
+    pub entity_id: i64,
+    pub card_id: String,
+}
+
 /// 取（必要时新建）某实体的场面状态（TS `boardEntityState`）。
 pub fn board_entity_state(
     board: &mut IndexMap<i64, BoardEntityState>,
@@ -524,6 +545,16 @@ pub struct ConstructedSession {
     pub ench_parent: IndexMap<i64, i64>,
     pub ench_cards: IndexMap<i64, String>,
     pub opp_hand_buffs: IndexMap<i64, IndexMap<i64, String>>,
+    /// 纯净圣母（`BE_036`）给**对手**手牌的费用修正（第十二轮 L5a，Rust 新增）：对手手牌实体 → 累计修正
+    /// （负数减费）。对手手牌收不到 `COST` 标签、附魔 `BE_036e2` 对手侧没有卡号，只能按 POWER 块结束时的
+    /// `Target=` 与手牌站位推算（目标 −5，左右每隔 1 位少减 1）；多次打出累加，牌离手 / 变身即清。
+    /// 我方手牌不记——`entity_cost` 已是减过的真实费用。
+    pub opp_hand_cost_delta: IndexMap<i64, i64>,
+    /// 费用修正**未知**的对手手牌实体（D-57 预审 L5a-1）：历史有缺口时（客户端内重连、崩溃 / 离场重连、中途接入）
+    /// 全量快照以 `CREATED → HAND` 重放到对手手里的牌——缺口期间它可能又被圣母减过、接入前的减费也没看到，
+    /// `opp_hand_cost_delta` 对它们读不出可靠值，读点回 `None`（U-7）；离手 / 变身即清，之后新进手的牌照常累加。
+    /// 不进重连快照：正是快照重放本身把它重建出来。
+    pub opp_hand_cost_unknown: IndexSet<i64>,
     pub player_names: IndexMap<i64, String>,
     pub my_hand_enter_turn: IndexMap<i64, HandEnterTurn>,
     pub my_dragons_played: i64,
@@ -586,6 +617,15 @@ pub struct ConstructedSession {
     /// 记张数、没有逐张来源，「从对手复制」的证据（CREATOR 是复制对手牌的卡）按实体记在这里。
     /// 首次写入为准、离库不删（实体级属性；还在不在牌库看 `my_deck_debited`）。
     pub my_deck_creator: IndexMap<i64, String>,
+    /// 未来的时光流汇（`TIME_436t2`，第十二轮 L4b / G3-D1）：地标实体 → `(召唤所在块的序号, 随从卡号)`，即这座
+    /// 地标**本次使用**（同一个块）召唤到场的随从。两边都记；每次召唤覆盖，随从离场不清——复制进手时只有块序号
+    /// 相同的记录才能绑（`Tracker::note_conflux_future_zone`），旧块的记录绑不到后面的复制。不在任何块里的召唤
+    ///（重连快照重放）不记。
+    pub conflux_latest_summon: IndexMap<i64, (i64, String)>,
+    /// 未来的时光流汇复制进手时绑定的身份：手牌实体 → 同一次使用里同一地标实体刚召唤的那只的卡号。首次写入为准，
+    /// 离手 / 变形清掉；重连快照重放的 `CREATED→HAND` 不在块里，不新建绑定，断线前的绑定随 history 组带回。
+    /// 对手侧由 `opp_vm` 做成单张候选；我方那张身份本就可见，只留账。
+    pub conflux_hand_guess: IndexMap<i64, String>,
     pub corpses: IndexMap<i64, i64>,
     pub corpses_spent: IndexMap<i64, i64>,
     pub excavate_tier: IndexMap<i64, i64>,
@@ -601,16 +641,25 @@ pub struct ConstructedSession {
     pub cthun_heart: IndexMap<i64, i64>,
     pub script_data_num1: IndexMap<i64, i64>,
     pub script_data_num2: IndexMap<i64, i64>,
+    /// 两张表里最近一次 `TAG_SCRIPT_DATA_NUM_1/2` 观测作废（解析器记 −1，复审 H-151）的（实体, 标签序号 1 / 2）：
+    /// 作废时插入、同一标签的下一次正常观测或效果离场时移除（按标签分开记，复审 H-164：正常的 NUM_2 不能清掉
+    /// NUM_1 的作废标记）。效果进度（`effect_progress`）见到在集合里的实体回「不知道」，而不是把删键读成 0。
+    /// 两张表本身仍是 `i64`（战棋 `bg/ops.rs` 共用），所以作废标记另记一处。
+    pub script_data_invalid: IndexSet<(i64, u8)>,
     /// 深渊诅咒（`card-support-questions.md` Q20，HDT `AbyssalCurseCounter`）：控制者 → 他的诅咒最近一次的伤害值
-    /// （`TAG_SCRIPT_DATA_NUM_1`），诅咒离手后不清。
-    pub abyssal_curse_latest: IndexMap<i64, i64>,
+    /// （`TAG_SCRIPT_DATA_NUM_1`），诅咒离手后不清。值为 `None` = 最近一次观测作废（复审 H-151：畸形标签值），
+    /// 与「没见过」（无键）不同——读的一侧回「不知道」，直到下一次正常观测。
+    pub abyssal_curse_latest: IndexMap<i64, Option<i64>>,
     /// 奥卓克希昂的减费附魔（`CATA_497e`）：实体 → （控制者，`TAG_SCRIPT_DATA_NUM_1`）。每张记的就是那一次减的费，
-    /// 死亡之翼减费 = 本侧之和（`card-support-questions.md` Q17）。
-    pub deathwing_discounts: IndexMap<i64, (i64, i64)>,
-    /// 潜入葛拉卡（`TLC_426`）的 `TAG_SCRIPT_DATA_NUM_1`，按控制者记最近一次的值（`card-support-questions.md` Q17）。
-    pub golakka_buff: IndexMap<i64, i64>,
-    /// 基尔加丹的传送门（`GDB_145e`）的 `TAG_SCRIPT_DATA_NUM_2`，按控制者记最近一次的值（`card-support-questions.md` Q17）。
-    pub kiljaeden_buff: IndexMap<i64, i64>,
+    /// 死亡之翼减费 = 本侧之和（`card-support-questions.md` Q17）。值为 `None` = 那张的观测作废（复审 H-151），
+    /// 整侧的和随之「不知道」。
+    pub deathwing_discounts: IndexMap<i64, (i64, Option<i64>)>,
+    /// 潜入葛拉卡（`TLC_426`）的 `TAG_SCRIPT_DATA_NUM_1`，按控制者记最近一次的值（`card-support-questions.md` Q17）；
+    /// `None` = 最近一次观测作废（复审 H-151）。
+    pub golakka_buff: IndexMap<i64, Option<i64>>,
+    /// 基尔加丹的传送门（`GDB_145e`）的 `TAG_SCRIPT_DATA_NUM_2`，按控制者记最近一次的值（`card-support-questions.md` Q17）；
+    /// `None` = 最近一次观测作废（复审 H-151）。
+    pub kiljaeden_buff: IndexMap<i64, Option<i64>>,
     /// 按附魔进场计的计数器（星界自动机、青玉展品、白银之手新兵增益、魔网减费，`card-support-questions.md` Q17）：
     /// 附魔实体 → （控制者，卡号），同一实体只记一次。
     pub counter_enchants: IndexMap<i64, (i64, String)>,
@@ -634,6 +683,43 @@ pub struct ConstructedSession {
     /// 阿沙隆的完美异变（`TLC_229t14e`）：附魔实体 → （控制者，[`TAG_SCRIPT_DATA_NUM_1`, `TAG_SCRIPT_DATA_NUM_2`]），
     /// 两格各是一次进化的卡牌 dbfId，0 是还没有（`card-support-questions.md` Q17）。
     pub ashalon_adapts: IndexMap<i64, (i64, [i64; 2])>,
+    /// 第十二轮第 6 项：实体上的 `DISPLAY_CARD_ON_MOUSEOVER`（1078），实体 → 关联牌 dbfId。阿扎达斯之锤 `BE_055t`
+    /// 要施放的法术、恐怖之卵 `EDR_454t` 要孵化的随从、上层精灵学徒 `TIME_704t` 要施放的法术。不按卡号过滤，查询时
+    /// 由卡号分派（`pools.rs`）。随实体走（洗回牌库也在），进 `SETASIDE` / `REMOVEDFROMGAME` 时清；
+    /// 不进重连快照（全量实体快照会把标签重放一遍，同 Q8 五个标签）。
+    pub linked_dbf: IndexMap<i64, i64>,
+    /// 实体上的 `TAG_SCRIPT_DATA_ENT_1`（4），实体 → 另一实体 id：乌索尔的光环 `EDR_259e1` 要重放的那张牌。
+    /// 查询时再按实体反查卡号（`Tracker::linked_entity_card_id`，查不到不猜）。记录 / 清除 / 快照口径同 `linked_dbf`。
+    pub linked_entity: IndexMap<i64, i64>,
+    /// `SETASIDE` 里公开过身份的实体 → 卡号。乌索尔的光环的 `TAG_SCRIPT_DATA_ENT_1` 指向的是一张在 SETASIDE 建好并
+    /// 揭示的法术复制（真机日志 `local-logs/Hearthstone_2026_11_01_00_45_46`：`SHOW_ENTITY 196 CardID=BOT_429`
+    /// 在 SETASIDE，光环 197 的 ENT_1=196），牌库 / 手牌的已知身份表查不到它。进 SETASIDE 时记（区移动或揭示带卡号）、
+    /// 离开 SETASIDE 时清；不进重连快照（全量快照会把 SETASIDE 实体连身份一起重放）。
+    pub setaside_identity: IndexMap<i64, String>,
+    /// 带 `SHATTERED=1`（4240）的实体：时间之沙 `TIME_EVENT_999t` 创建的牌只有碎裂过的才是它发现出来的那张，
+    /// 候选只对带它的实体放行（`Tracker::shattered_gate`）。记录 / 清除 / 快照口径同 `linked_dbf`。
+    pub shattered: IndexSet<i64>,
+    /// 第十二轮第 4 项：黑角 `CATA_720` 实体 → 它的 `SUB_SPELL_END`（DeckBurn）烧掉的双方牌库牌，只在来源卡
+    /// 是黑角时记（通用特效别的牌复用不混进来），身份取 `grave_entity_cards` 里烧掉那一刻进墓地的卡号；
+    /// 重连快照要带走（快照重放看不到这次特效）。不带实体的汇总在历史有缺口时不出（`block_source.rs`）。
+    pub deck_burned_by: IndexMap<i64, ActorCards>,
+    /// 第十二轮第 5 项：宝石囤积者 `CATA_897` 实体 → 它的 POWER 块里从手牌弃掉的牌（亡语回手的
+    /// 新牌按它定身份；两个同名囤积者靠实体分开）；重连快照要带走。
+    pub discarded_by_entity: IndexMap<i64, ActorCards>,
+    /// 第十二轮第 5 项：遗宝挖掘工 `TLC_109` 实体 → 它的 POWER 块里从牌库消灭的牌（发现池 = 同稀有度）；
+    /// 重连快照要带走。
+    pub excavator_removed: IndexMap<i64, ActorCards>,
+    /// 第十二轮第 3 项：恶念变异体 `CATA_697` 实体 → 它的 POWER 块里进对手手牌、身份未知的复制。
+    /// 变异体自己的打出区移动推迟到 PLAY 块尾才到，带着 `play_target_entity` 来定这些复制的身份后清掉；
+    /// 只活在一个 PLAY 块里，不进快照。
+    pub mutant_copies: IndexMap<i64, Vec<i64>>,
+    /// 实体上的 `USE_ALTERNATE_CARD_TEXT`（955，第十二轮第 11 族）：锐目侦察兵 `EDR_950` 在我方手里且为 1 时，
+    /// 它的 `TAG_SCRIPT_DATA_NUM_6` 是牌库顶那张牌的 dbfId。0 / 负值删键（0 = 不再知道下一张）。
+    /// 不进重连快照：全量实体快照会把实体标签（含定义块收尾补发的这一项）重放一遍，由它重建。
+    pub alt_text: IndexMap<i64, i64>,
+    /// 本局生效过的动物伙伴升级（Q17 第 5b 批），同一来源实体只记一次；该侧此后的动物伙伴费用 = 3 + 各次加价
+    ///（驯服宠物 / 迁徙的雷象 / 自由漫步的悬停池按它算）。快照重放看不到 `SUB_SPELL_END`，进重连快照的 history 组。
+    pub companion_upgrades: Vec<CompanionUpgrade>,
     /// 每局一次账本（U-8）：只在确定用掉时置位，按打出 / 施放的那一方与同名族记；新局清空，随动作检查点回滚，
     /// 重连时随快照恢复。
     pub(crate) once_per_game: super::once_per_game::OncePerGameLedger,
@@ -647,6 +733,10 @@ pub struct ConstructedSession {
     pub hero_vitals: IndexMap<i64, HeroVitals>,
     /// 当前写入 `hero_vitals` 的英雄实体；换英雄时整份重置。
     pub hero_entity_id: IndexMap<i64, i64>,
+    /// 控制者 → 在场（PLAY 区）的英雄技能实体；换英雄技能 / 换英雄时随区移动更新（L1c 的 `track_hero_power_zone`，
+    /// D-57 预审 G1-L1b-1 借入）。它的当前费用在 `entity_cost` 里，月亮的祝福 `EDR_449p` 的上限读它而不是印刷费 2。
+    /// 不进重连快照：全量快照以 `CREATED → PLAY` 连 COST 一起重放。
+    pub hero_power_entity: IndexMap<i64, i64>,
     pub extra_turn_candidate: bool,
     /// 非公平游戏：对手英雄在我方本回合是否受过伤。真正交到我方时从 `Some(false)` 记起；交给对手、
     /// 额外回合边界之后、重连与中途接入所在的回合都是 `None`（不判）。
@@ -688,6 +778,11 @@ pub struct ConstructedSession {
     pub pending_overflowed: bool,
     pub my_grave: IndexMap<String, GraveEntry>,
     pub opp_grave: IndexMap<String, GraveEntry>,
+    /// 第十二轮第 9 / 13 族：进过墓地的实体 → 进墓地时的卡号（双方）。饥饿古树 `EDR_494e` / 霜之哀伤
+    /// `ICC_314t1e` 附魔的 `TAG_SCRIPT_DATA_NUM_1` 指向被吃 / 被杀的随从实体，它们都在墓地，而
+    /// `known_card_id_of_entity` 不查墓地，反查走这里。只记日志揭示过的卡号（对手侧不揭示就没有，不猜）。
+    /// 新局清空；不进重连快照（重连的全量实体重放会连同卡号再建一遍，与 `ench_parent` 同组）。
+    pub grave_entity_cards: IndexMap<i64, String>,
     pub death_seq: i64,
     pub fatigue: IndexMap<i64, i64>,
     pub my_minions_died: i64,
@@ -735,6 +830,9 @@ pub struct ConstructedSession {
     pub leyline_trigger: IndexMap<i64, i64>,
     /// 小行星的额外伤害（`ASTEROID_EXTRA_DAMAGE`，按玩家，`card-support-questions.md` Q17）。
     pub asteroid_damage: IndexMap<i64, i64>,
+    /// 召唤动物伙伴的牌多召唤的个数（`EXTRA_ANIMAL_COMPANION`，4629，按玩家；游戏给的权威值，HDT
+    /// `ExtraAnimalCompanionCounter` 同源；`card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族）。
+    pub extra_animal_companion: IndexMap<i64, i64>,
     /// 克苏恩技能已触发种类（按玩家，位 0–3 对应 `CTHUN_ABILITY1..4_USED`；0 值不清位，F1-01）。
     pub cthun_abilities: IndexMap<i64, i64>,
     /// 拼装随从的两半 dbf（实体 → [`CRAFTABLE_FIRST_HALF_DBID`, `CRAFTABLE_SECOND_HALF_DBID`]，F1-01）。
@@ -750,6 +848,15 @@ pub struct ConstructedSession {
     pub turn_graved: IndexMap<i64, TurnGraved>,
     /// 我方调度记录的取数状态机（WP-4B，F1-02）：结算时写进 `MatchRecord.mulligan`。
     pub mulligan_capture: super::mulligan::MulliganCapture,
+    /// 本回合各方打出的连击牌数（打出方 playerId → 张数；卡库 `COMBO`，含被反制的，回溯重放不重复计；
+    /// 亚基巨怪 `BE_721`，R12）。回合边界清零，不进重连快照。
+    pub combo_this_turn: IndexMap<i64, i64>,
+    /// 本回合打出过「是不是连击说不准」的牌的玩家（卡库查不到，或补充事实未知且卡面没写连击，CDB-2）：
+    /// 这一侧的 `comboThisTurn` 不出数（口径同本局的 `count_played_combo`，复审 G2-L2c-1）。回合边界清零，不进重连快照。
+    pub combo_unknown_this_turn: IndexSet<i64>,
+    /// 本回合各英雄受到伤害的次数（英雄控制者 playerId → 次数；每条 `Meta=DAMAGE` 受击算一次，含被护甲
+    /// 吸收的，0 伤害不算；狡诈的郊狼 `TIME_047` 读对手英雄那份，R12）。回合边界清零，不进重连快照。
+    pub hero_hits_this_turn: IndexMap<i64, i64>,
 }
 
 /// 无面谜团一次结算（B2-03）：「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」。

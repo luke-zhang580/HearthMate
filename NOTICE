@@ -65,9 +65,11 @@ below are facts and stay as written.
      assemble-card-pools*.json，只保留 13 张拼装牌，取数时间与哈希记在文件里）。运行期在
      「云统计」开关下按 12 小时缓存拉同一组每日文件，统计截止时间更新才替换对应模式。
    - data/rules/startDeckGroups.json（整表）与 data/rules/genPool.json 中 manual.src 标注
-     Firestone 的规则（dynamic-pools.ts 的过去系列池、secret-config 的塔维什改良奥秘）：参照
-     Firestone 源码与 reference data 整理（版本与提交见各表 src：startDeckGroups 对 19.3.2，过去系列池
-     对提交 0a30f066），使用范围与本节其余数据相同（见文首声明）。
+     Firestone 的规则（dynamic-pools.ts 的过去系列池、secret-config 的塔维什改良奥秘，以及按
+     services/cards 源码与 discover-offerings.json 观测名单整理的生成池，含米米尔隆 BE_588 的
+     288 张候选）：参照 Firestone 源码与 reference data 整理（版本与提交见各表 src：
+     startDeckGroups 对 19.3.2，过去系列池对提交 0a30f066），使用范围与本节其余数据相同
+     （见文首声明）。
    - 运行期：「云统计」（默认开启，可在设置中关闭）从 static.zerotoheroes.com 拉取公开聚合
      统计；品质卡图来自 static.firestoneapp.com；启动时若本机装有 Firestone（Overwolf
      扩展），会读取其本地安装包提取关联牌数据，写入 HearthMate 的用户目录。
@@ -191,7 +193,9 @@ English
      countedThrough is newer.
    - data/rules/startDeckGroups.json (whole table) and the rules in data/rules/genPool.json
      whose manual.src names Firestone (the past-set pools from dynamic-pools.ts, Tavish's
-     improved secrets from secret-config): compiled with reference to the Firestone source
+     improved secrets from secret-config, and the generation pools compiled from the
+     services/cards sources and the discover-offerings.json observation list, including the
+     288 Mimiron BE_588 candidates): compiled with reference to the Firestone source
      code and reference data (version and commit in each table's src: 19.3.2 for
      startDeckGroups, commit 0a30f066 for the past-set pools); their scope of use is the same
      as for the rest of this section (see the statement above).

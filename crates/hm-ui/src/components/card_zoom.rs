@@ -340,6 +340,13 @@ fn empty_key(dy: &DynamicRelatedVM) -> &'static str {
     }
 }
 
+/// 列表为空时区块标题下面写的空态行。条件区块（`CardDetailVM.condition`，Q16 / R12）不写（`None`）：它的空列表要么是
+/// 「条件已满足」，要么是本局 / 本回合 / 上回合 / 牌库张数 / 起始卡组类条件此刻没有可列的牌，「牌库中已无符合条件的牌」
+/// 对这些都是错话，只留标题。
+fn listed_empty_key(dy: &DynamicRelatedVM, condition: bool) -> Option<&'static str> {
+    (!condition).then(|| empty_key(dy))
+}
+
 /// 抽牌池分支（如克洛诺戈尔的「你抽到的 / 对手抽走的」）：各支分组列出。
 fn drawpool_branches(dy: &DynamicRelatedVM) -> Option<&[DynamicRelatedBranchVM]> {
     if dy.kind != DynamicRelatedKind::Drawpool {
@@ -1830,7 +1837,7 @@ fn dynamic_pool_section(
     let body = if genpool {
         gen_pool_browser(data, tr, locale, search).into_any()
     } else {
-        listed_body(dy, tr, locale)
+        listed_body(dy, tr, locale, false)
     };
     // 生成池打 .pop-genpool：悬浮层裁高时据此认出「已分页、禁止再裁行」的网格
     let class = if genpool {
@@ -1841,16 +1848,22 @@ fn dynamic_pool_section(
     Some(view! { <div class=class>{perspective}{body}</div> }.into_any())
 }
 
-/// `card-support-questions.md` Q16 的条件区块：抽牌池形态，排在动态区块后面，两块并存。
+/// `card-support-questions.md` Q16 的条件区块：抽牌池形态，排在动态区块后面，两块并存。列表为空只留标题
+/// （[`listed_empty_key`]）。
 fn condition_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<AnyView> {
     let dy = det.condition.as_ref().filter(|dy| dynamic_visible(dy))?;
-    let body = listed_body(dy, tr, locale);
+    let body = listed_body(dy, tr, locale, true);
     Some(view! { <div class="pop-related-wrap pop-dynamic">{body}</div> }.into_any())
 }
 
-/// 非生成池区块的正文：抽牌池分支各成一组，其余一张列表；背面牌计进张数。
-fn listed_body(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str) -> AnyView {
+/// 非生成池区块的正文：抽牌池分支各成一组，其余一张列表；背面牌计进张数。`condition` 是条件区块
+/// （空列表不写空态行，见 [`listed_empty_key`]）。
+fn listed_body(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str, condition: bool) -> AnyView {
     let backs = hidden_count(dy);
+    let empty_row = || {
+        listed_empty_key(dy, condition)
+            .map(|key| view! { <div class="pop-rel-more">{tr.fmt(key, &[])}</div> })
+    };
     if let Some(branches) = drawpool_branches(dy) {
         let title = tr.fmt(block_title_key(tr, dy), &[]);
         // 多支带背面牌时整块已不出，这里的背面牌只会属于唯一的一支
@@ -1863,9 +1876,7 @@ fn listed_body(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str) -> AnyView {
                 pop_rel_group("pop-meta", label, cards, backs, locale)
             })
             .collect();
-        let empty = groups
-            .is_empty()
-            .then(|| view! { <div class="pop-rel-more">{tr.fmt(empty_key(dy), &[])}</div> });
+        let empty = groups.is_empty().then(empty_row).flatten();
         view! {
             <div class="pop-title">{title}</div>
             {groups}
@@ -1881,7 +1892,7 @@ fn listed_body(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str) -> AnyView {
         if dy.cards.is_empty() && backs.is_none() {
             view! {
                 <div class="pop-title">{title}</div>
-                <div class="pop-rel-more">{tr.fmt(empty_key(dy), &[])}</div>
+                {empty_row()}
             }
             .into_any()
         } else {
@@ -2887,7 +2898,8 @@ mod tests {
     }
 
     /// Q16：宿主的 `titleKey` 在字典里有时优先于按种类推的标题（没有就退回按种类推，不把键名写出来）；
-    /// 条件阻断类抽牌池空 = 条件已满足；抽牌池分支各自成组。
+    /// 空态键不随标题键变，但条件区块的空列表不写空态行（「条件已满足」/ 本回合、上回合、起始卡组类条件没有可列的牌，
+    /// 「牌库中已无符合条件的牌」对它们是错话，R12 预审 G3-B3）；抽牌池分支各自成组。
     #[test]
     fn host_title_key_and_drawpool_branches() {
         use DynamicRelatedKind as K;
@@ -2908,7 +2920,28 @@ mod tests {
             "字典里没有的键不用"
         );
         dy.title_key = Some("pop.conditionBlockers".to_owned());
-        assert_eq!(empty_key(&dy), "pop.drawPoolEmpty", "空态不随标题键变");
+        assert_eq!(empty_key(&dy), "pop.drawPoolEmpty", "空态键不随标题键变");
+        assert_eq!(
+            listed_empty_key(&dy, false),
+            Some("pop.drawPoolEmpty"),
+            "动态区块的抽牌池空了照写空态"
+        );
+        assert_eq!(
+            listed_empty_key(&dy, true),
+            None,
+            "条件区块空列表不写「牌库中已无符合条件的牌」"
+        );
+        for key in [
+            "pop.conditionMet",
+            "pop.conditionSchoolThisTurn",
+            "pop.conditionLastTurnMinions",
+            "pop.conditionDeckSize",
+            "pop.conditionStartDupes",
+        ] {
+            dy.title_key = Some(key.to_owned());
+            assert_eq!(listed_empty_key(&dy, true), None, "{key}：只留标题");
+        }
+        dy.title_key = Some("pop.conditionBlockers".to_owned());
         let branch = |label: &str| DynamicRelatedBranchVM {
             label: label.to_owned(),
             cards: vec![card("A", 1)],

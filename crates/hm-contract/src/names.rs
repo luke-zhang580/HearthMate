@@ -108,6 +108,12 @@ impl SpecialCounterId {
             C::Ashalon => "ashalon",
             C::Leyline => "leyline",
             C::Asteroid => "asteroid",
+            C::ComboThisTurn => "comboThisTurn",
+            C::EnemyHeroHitsThisTurn => "enemyHeroHitsThisTurn",
+            C::Discarded => "discarded",
+            C::FelSpells => "felSpells",
+            C::Renferal => "renferal",
+            C::AnimalCompanion => "animalCompanion",
         }
     }
 

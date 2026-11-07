@@ -17,6 +17,15 @@
 //! | `secretsEliminatedBy` | [`SecretTables::secrets_eliminated_by`] |
 //! | `secretIdsFromRelatedCards` | [`SecretTables::secret_ids_from_related_cards`] |
 //! | `secretSourceEliminations` | [`SecretTables::secret_source_eliminations`] |
+//! | （无，Rust 新增，TD-E-109） | [`SecretTables::is_faceless_enigma`]（`facelessEnigma` 段）/ [`SecretTables::past_secret_source`]（`pastSecretEnchantments` 段） |
+//!
+//! # 奥秘助手点名的卡（TD-E-109：此前写死在 `tracker/secrets.rs`）
+//!
+//! * `facelessEnigma`：「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」的牌（无面谜团
+//!   `TIME_860`），值是 dbfId——日志只给 `CREATOR_DBID` 时按数值命中（与 `deckModel.json` 的
+//!   `sideboards.dbfId` 同口径）。
+//! * `pastSecretEnchantments`：过去来源奥秘身上的附魔 → 真正的来源卡（`NX2_001e` → `NX2_001`）：
+//!   候选池要按来源卡的 `genPool` 过去池算，日志里的 CREATOR 却指向附魔。
 //!
 //! # 伤害维度评估后仍维持「不自动排除」的奥秘（2026-08 逐条复核，宁可漏排除）
 //!
@@ -250,6 +259,10 @@ pub struct SecretTables {
     manual_only: IndexSet<String>,
     aliases: IndexMap<String, String>,
     by_trigger: IndexMap<SecretTrigger, Vec<String>>,
+    /// 无面谜团一类「选一个给自己、另一个给对手」的牌（基础 id → dbfId）。
+    faceless_enigma: IndexMap<String, i64>,
+    /// 过去来源奥秘的附魔（基础 id）→ 来源卡（基础 id）。
+    past_secret_enchantments: IndexMap<String, String>,
     src: String,
     /// 文件没装上时为 `None`：表不登记。
     verified: Option<String>,
@@ -288,6 +301,39 @@ impl SecretTables {
         let manual_only = loader.string_set_noted(FILE, "manualOnly", manual_section);
         let aliases =
             loader.string_record_noted(FILE, "aliases", raw.and_then(|v| v.get("aliases")));
+        // dbfId 须为正整数（与 oracles 的 `heldCap` 同口径）；非法条目丢弃并留痕（IR-A-07）
+        let mut faceless_enigma: IndexMap<String, i64> = IndexMap::new();
+        if let Some(map) = loader.object_section(
+            FILE,
+            "facelessEnigma",
+            raw.and_then(|v| v.get("facelessEnigma")),
+        ) {
+            for (id, value) in map {
+                match value.as_i64().filter(|n| *n > 0) {
+                    Some(dbf) => {
+                        faceless_enigma.insert(strip_set_prefix(id).to_owned(), dbf);
+                    }
+                    None => loader.note(
+                        FILE,
+                        format!("facelessEnigma {id} 的 dbfId 须为正整数（{value}），已丢弃"),
+                    ),
+                }
+            }
+        }
+        let past_secret_enchantments: IndexMap<String, String> = loader
+            .string_record_noted(
+                FILE,
+                "pastSecretEnchantments",
+                raw.and_then(|v| v.get("pastSecretEnchantments")),
+            )
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    strip_set_prefix(&k).to_owned(),
+                    strip_set_prefix(&v).to_owned(),
+                )
+            })
+            .collect();
 
         // 条件 / 仅手动两段是挡住自动排除的闸（IR2-I2-07）：段形态写错（`conditions` 不是对象、
         // `manualOnly` 不是字符串数组或混进了非字符串项）时读出来的只是半份闸——45 + 5 张奥秘会
@@ -315,9 +361,43 @@ impl SecretTables {
             manual_only,
             aliases,
             by_trigger,
+            faceless_enigma,
+            past_secret_enchantments,
             src: src.unwrap_or_default(),
             verified: raw.map(|_| verified.unwrap_or_default()),
         }
+    }
+
+    /// 无面谜团一类的牌（基础 id → dbfId）。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn faceless_enigma(&self) -> &IndexMap<String, i64> {
+        &self.faceless_enigma
+    }
+
+    /// 过去来源奥秘的附魔 → 来源卡。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn past_secret_enchantments(&self) -> &IndexMap<String, String> {
+        &self.past_secret_enchantments
+    }
+
+    /// 这张来源卡是不是无面谜团一类（「选一个给自己、另一个给对手」）：先按卡牌 id（去系列前缀），
+    /// 日志只给 `CREATOR_DBID` 时再按 dbfId。两项都缺 / 都不命中返回 `false`。
+    #[must_use]
+    pub fn is_faceless_enigma(&self, card_id: Option<&str>, dbf_id: Option<i64>) -> bool {
+        card_id
+            .filter(|id| !id.is_empty())
+            .is_some_and(|id| self.faceless_enigma.contains_key(strip_set_prefix(id)))
+            || dbf_id.is_some_and(|dbf| self.faceless_enigma.values().any(|d| *d == dbf))
+    }
+
+    /// 过去来源奥秘身上的附魔（CREATOR 指向它）→ 真正的来源卡；不是登记过的附魔返回 `None`。
+    #[must_use]
+    pub fn past_secret_source(&self, creator_card_id: &str) -> Option<&str> {
+        self.past_secret_enchantments
+            .get(strip_set_prefix(creator_card_id))
+            .map(String::as_str)
     }
 
     /// 奥秘触发表：基础 id → 会检验它的我方动作。
@@ -509,19 +589,53 @@ impl SecretTables {
         let Some(verified) = self.verified.as_deref() else {
             return Vec::new();
         };
-        vec![rule_table(
-            "SECRET_TRIGGERS",
-            &self.src,
-            verified,
-            self.triggers.keys().cloned(),
-            Some(RuleExpect {
-                types: Some(vec!["SPELL".to_owned()]),
-                mechanic: Some("SECRET".to_owned()),
-                ..RuleExpect::default()
-            }),
-            None,
-            game_build,
-        )]
+        vec![
+            rule_table(
+                "SECRET_TRIGGERS",
+                &self.src,
+                verified,
+                self.triggers.keys().cloned(),
+                Some(RuleExpect {
+                    types: Some(vec!["SPELL".to_owned()]),
+                    mechanic: Some("SECRET".to_owned()),
+                    ..RuleExpect::default()
+                }),
+                None,
+                game_build,
+            ),
+            // TD-E-109：无面谜团一类——卡文「选一个为自己施放，另一个为对手施放」
+            rule_table(
+                "FACELESS_ENIGMA_IDS",
+                &self.src,
+                verified,
+                self.faceless_enigma.keys().cloned(),
+                Some(RuleExpect::text("(?i)pick one to cast for yourself")),
+                None,
+                game_build,
+            ),
+            // TD-E-109：过去来源奥秘的附魔（键）与它们的来源卡（值，卡文「from the past」）
+            rule_table(
+                "PAST_SECRET_ENCHANTMENTS",
+                &self.src,
+                verified,
+                self.past_secret_enchantments.keys().cloned(),
+                Some(RuleExpect::types(&["ENCHANTMENT"])),
+                None,
+                game_build,
+            ),
+            rule_table(
+                "PAST_SECRET_SOURCES",
+                &self.src,
+                verified,
+                self.past_secret_enchantments
+                    .values()
+                    .cloned()
+                    .collect::<IndexSet<String>>(),
+                Some(RuleExpect::text("(?i)from the\\s+past")),
+                None,
+                game_build,
+            ),
+        ]
     }
 }
 
@@ -771,5 +885,63 @@ mod tests {
         let rule: super::SecretConditionRule =
             serde_json::from_value(doc.clone()).expect("合法规则");
         assert_eq!(serde_json::to_value(&rule).ok(), Some(doc));
+    }
+
+    /// TD-E-109：无面谜团按卡牌 id（去系列前缀）或 dbfId 命中；过去来源奥秘的附魔映射到来源卡。
+    /// 非法条目（dbfId 非正 / 非数值、来源卡不是字符串）丢弃并留痕。
+    #[test]
+    fn faceless_enigma_and_past_secret_enchantments_load_from_their_sections() {
+        let doc = serde_json::json!({
+            "schema": super::SCHEMA,
+            "src": "t",
+            "verified": "2026-11-07",
+            "facelessEnigma": { "TIME_860": 119_740, "BAD_1": 0, "BAD_2": "119740" },
+            "pastSecretEnchantments": { "NX2_001e": "NX2_001", "BAD_3": 7 },
+        });
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(super::FILE.to_owned(), doc.to_string());
+        let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
+        let t = super::SecretTables::load(&mut loader);
+        let issues: Vec<String> = loader.issues().iter().map(ToString::to_string).collect();
+        assert_eq!(t.faceless_enigma().len(), 1, "{issues:?}");
+        assert!(t.is_faceless_enigma(Some("TIME_860"), None));
+        assert!(
+            t.is_faceless_enigma(Some("CORE_TIME_860"), None),
+            "按去系列前缀命中"
+        );
+        assert!(
+            t.is_faceless_enigma(None, Some(119_740)),
+            "只给 CREATOR_DBID 时按 dbfId 命中"
+        );
+        assert!(!t.is_faceless_enigma(Some(""), Some(1)));
+        assert!(!t.is_faceless_enigma(None, None));
+        assert!(
+            !t.is_faceless_enigma(Some("BAD_1"), Some(0)),
+            "非法条目不进表"
+        );
+        assert_eq!(t.past_secret_source("NX2_001e"), Some("NX2_001"));
+        assert_eq!(
+            t.past_secret_source("NX2_001"),
+            None,
+            "只映射附魔，不映射来源卡本身"
+        );
+        assert_eq!(t.past_secret_source("BAD_3"), None);
+        assert!(issues.iter().any(|i| i.contains("BAD_1")), "{issues:?}");
+        assert!(issues.iter().any(|i| i.contains("BAD_2")), "{issues:?}");
+        assert!(issues.iter().any(|i| i.contains("BAD_3")), "{issues:?}");
+        let names: Vec<String> = t
+            .rule_tables("256589")
+            .into_iter()
+            .map(|r| r.expect("登记合法").name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "SECRET_TRIGGERS",
+                "FACELESS_ENIGMA_IDS",
+                "PAST_SECRET_ENCHANTMENTS",
+                "PAST_SECRET_SOURCES"
+            ]
+        );
     }
 }

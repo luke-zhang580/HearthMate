@@ -28,8 +28,14 @@
 //! | `libram_reduction_on_play` / `_on_death` | [`LIBRAM_REDUCTION_ON_PLAY`] / [`LIBRAM_REDUCTION_ON_DEATH`] |
 //! | `pool_kind_of` | [`RuleSet::pool_kind_of`] |
 //! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of` | [`RuleSet::draw_pool_of`] / [`RuleSet::gen_pool_of`] / [`RuleSet::deck_affect_of`]（直接借出规则层的过滤器，不复制） |
+//! | `deck_list_of` / `deck_condition_of` / `hand_condition_of` | [`RuleSet::deck_list_of`] / [`RuleSet::deck_condition_of`] / [`RuleSet::hand_condition_of`]（同上） |
 //! | `copies_from_opponent` | `deck_affect()` 的同名查询（`copiedFromOpponentCreators`，IR-A2-06-r1 / r2） |
+//! | `enchantment_grants_mechanic` | `deck_affect().grants_mechanic`（`grantedMechanics`，H-119） |
 //! | `sideboard_kind` / `deck_taint_on_play` / `deck_consumed_at_start` | [`RuleSet::sideboard_kind`] / `deck_model()` 的同名查询 |
+//! | `copies_deck_at_setup` / `unreliable_creator` | `deck_model()` 的 `copies_deck_at_setup` / `is_unreliable_creator`（TD-E-109） |
+//! | `passive_hero_power` | `deck_affect()` 的 `is_passive_hero_power`（TD-E-109） |
+//! | `fizzle_source` | `oracles()` 的 `is_fizzle_source`（TD-E-109） |
+//! | `is_faceless_enigma` / `past_secret_source` | `secrets()` 的同名查询（TD-E-109） |
 //!
 //! 计数运算统一由 `RulesProvider` 的默认方法执行，规则层只提供表与每张牌的减费值。
 //!
@@ -50,7 +56,7 @@ use crate::types::OracleKind;
 use crate::rules::deck_affect::DeckAffectRule;
 use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::GenPoolFilter;
-use crate::rules::pools::{DeckListRule, DrawPoolFilter, PoolKind};
+use crate::rules::pools::{DeckListRule, DrawPoolFilter, HandCondition, PoolKind};
 use crate::rules::secrets::{RelatedCardLite, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
 use crate::rules::special_counters::{
     PlayerCounterTagKind, LIBRAM_REDUCTION_ON_DEATH, LIBRAM_REDUCTION_ON_PLAY,
@@ -163,6 +169,7 @@ fn tag_kind_out(kind: PlayerCounterTagKind) -> ApiTagKind {
         K::Healed => ApiTagKind::Healed,
         K::LeylineTrigger => ApiTagKind::LeylineTrigger,
         K::Asteroid => ApiTagKind::Asteroid,
+        K::AnimalCompanion => ApiTagKind::AnimalCompanion,
     }
 }
 
@@ -274,6 +281,10 @@ impl RulesProvider for RuleSet {
         RuleSet::deck_condition_of(self, card_id)
     }
 
+    fn hand_condition_of(&self, card_id: &str) -> Option<&HandCondition> {
+        RuleSet::hand_condition_of(self, card_id)
+    }
+
     fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
         RuleSet::gen_pool_of(self, card_id)
     }
@@ -293,6 +304,10 @@ impl RulesProvider for RuleSet {
         self.deck_affect().copies_from_opponent(creator_card_id)
     }
 
+    fn enchantment_grants_mechanic(&self, enchantment_id: &str, mechanic: &str) -> bool {
+        self.deck_affect().grants_mechanic(enchantment_id, mechanic)
+    }
+
     fn sideboard_kind(&self, owner_card_id: Option<&str>, owner_dbf: i64) -> Option<SideboardKind> {
         RuleSet::sideboard_kind(self, owner_card_id, owner_dbf)
     }
@@ -304,6 +319,30 @@ impl RulesProvider for RuleSet {
     fn deck_consumed_at_start(&self, card_id: &str) -> bool {
         self.deck_model().is_consumed_at_start(card_id)
     }
+
+    fn copies_deck_at_setup(&self, creator_card_id: &str) -> bool {
+        self.deck_model().copies_deck_at_setup(creator_card_id)
+    }
+
+    fn unreliable_creator(&self, card_id: &str) -> bool {
+        self.deck_model().is_unreliable_creator(card_id)
+    }
+
+    fn passive_hero_power(&self, card_id: &str) -> bool {
+        self.deck_affect().is_passive_hero_power(card_id)
+    }
+
+    fn fizzle_source(&self, card_id: &str) -> bool {
+        self.oracles().is_fizzle_source(card_id)
+    }
+
+    fn is_faceless_enigma(&self, card_id: Option<&str>, dbf_id: Option<i64>) -> bool {
+        self.secrets().is_faceless_enigma(card_id, dbf_id)
+    }
+
+    fn past_secret_source(&self, creator_card_id: &str) -> Option<&str> {
+        self.secrets().past_secret_source(creator_card_id)
+    }
 }
 
 #[cfg(test)]
@@ -313,6 +352,7 @@ mod tests {
     use crate::rules::special_counters::COUNTER_TABLE_NAMES;
     use crate::rules::RuleSet;
     use crate::tracker::rules_api::{CounterTable, RulesProvider, COUNTER_TABLES_ALL};
+    use crate::types::OracleKind;
     use std::path::PathBuf;
 
     fn repo_rules_dir() -> PathBuf {
@@ -458,5 +498,68 @@ mod tests {
                 .is_empty(),
             "打出随从应能排除若干奥秘"
         );
+    }
+
+    /// TD-E-109：此前写死在 tracker 里的卡号现在都从仓库规则表读出来（接线 + 条目各一条）。
+    #[test]
+    fn provider_reads_the_formerly_hardcoded_ids_from_the_tables() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        let p: &dyn RulesProvider = &rules;
+        // 裂魂者阿扎莉娜的开局复制（`deckModel.json` `setupDeckCopyCreators`）
+        assert!(p.copies_deck_at_setup("JAIL_430"));
+        assert!(p.copies_deck_at_setup("CORE_JAIL_430"));
+        assert!(
+            !p.copies_deck_at_setup("TOY_700t5"),
+            "套牌复制不走阿扎莉娜口径"
+        );
+        // 来源账本的不可信创建者（`deckModel.json` `unreliableCreators`）
+        for id in [
+            "CS2_053",
+            "CORE_CS2_053",
+            "BOT_914",
+            "BOT_914h",
+            "TOY_700",
+            "VAC_444",
+            "VAC_958",
+        ] {
+            assert!(p.unreliable_creator(id), "{id}");
+        }
+        assert!(!p.unreliable_creator("EX1_339"));
+        // 拉吉的被动英雄技能（`deckAffect.json` `passiveHeroPowers`）
+        assert!(p.passive_hero_power("BE_004p"));
+        assert!(!p.passive_hero_power("BE_004"));
+        // 摄影师菲兹尔拍快照（`oracles.json` `fizzleSources`）：快照 `ETC_113t` 是 fizzle 查询卡但不拍
+        assert!(p.fizzle_source("CORE_ETC_113"));
+        assert!(!p.fizzle_source("ETC_113t"));
+        assert_eq!(p.oracle_of("ETC_113t"), Some(OracleKind::Fizzle));
+        // 无面谜团（`secrets.json` `facelessEnigma`）：卡牌 id 或 dbfId
+        assert!(p.is_faceless_enigma(Some("TIME_860"), None));
+        assert!(p.is_faceless_enigma(None, Some(119_740)));
+        assert!(!p.is_faceless_enigma(Some("EX1_287"), Some(1)));
+        // 过去来源奥秘的附魔 → 来源卡（`secrets.json` `pastSecretEnchantments`），来源卡都有过去池
+        for (ench, source) in [
+            ("NX2_001e", "NX2_001"),
+            ("WON_040e", "WON_040"),
+            ("TIME_861e1", "TIME_861"),
+        ] {
+            assert_eq!(p.past_secret_source(ench), Some(source));
+            assert_eq!(
+                p.gen_pool_of(source).and_then(|f| f.source),
+                Some(crate::rules::gen_pool::GenPoolSource::Past),
+                "{source}"
+            );
+        }
+        assert_eq!(p.past_secret_source("NX2_001"), None);
+        // 两位古神的协同表与四古神表（`specialCounters.json`）
+        assert!(p.counter_table_contains(CounterTable::DeathrattleSummonsCounterCards, "BE_017"));
+        assert!(!p.counter_table_contains(CounterTable::DeathrattleSummonsCounterCards, "BE_784"));
+        assert!(p.counter_table_contains(CounterTable::MinionManaCounterCards, "CORE_BE_784"));
+        for id in ["BE_009", "BE_013", "BE_017", "BE_784"] {
+            assert!(
+                p.counter_table_contains(CounterTable::OldGodIds, id),
+                "{id}"
+            );
+        }
+        assert!(!p.counter_table_contains(CounterTable::OldGodIds, "BE_703"));
     }
 }

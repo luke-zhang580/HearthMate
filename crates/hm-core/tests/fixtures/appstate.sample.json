@@ -347,6 +347,30 @@
       "asteroid": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "comboThisTurn": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "enemyHeroHitsThisTurn": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "discarded": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "felSpells": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "renferal": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "animalCompanion": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -875,7 +899,29 @@
         },
         "linked": true,
         "hidden": true,
-        "depleted": true
+        "depleted": true,
+        "conditionMet": {
+          "key": "status.health.errors",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.other"
+            }
+          ],
+          "sepKey": "list.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "createdCards": [
@@ -942,7 +988,29 @@
             },
             "linked": true,
             "hidden": true,
-            "depleted": true
+            "depleted": true,
+            "conditionMet": {
+              "key": "status.health.errors",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.other"
+                }
+              ],
+              "sepKey": "list.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            }
           }
         ]
       }
@@ -1320,6 +1388,7 @@
         ],
         "poolKey": "CONCOCTIONS",
         "prepared": true,
+        "costDelta": -3,
         "sourceKind": "drawn",
         "known": true,
         "aged": true,
@@ -1391,7 +1460,29 @@
         },
         "linked": true,
         "hidden": true,
-        "depleted": true
+        "depleted": true,
+        "conditionMet": {
+          "key": "status.health.errors",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.other"
+            }
+          ],
+          "sepKey": "list.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "deckImported": true,
@@ -2288,7 +2379,35 @@
     "myLeylineSynergy": false,
     "oppLeylineSynergy": true,
     "myAsteroid": 301,
-    "oppAsteroid": 302
+    "oppAsteroid": 302,
+    "myHeroPowerSynergy": false,
+    "oppHeroPowerSynergy": true,
+    "myDiedSynergy": false,
+    "oppDiedSynergy": true,
+    "myComboThisTurn": 307,
+    "oppComboThisTurn": 308,
+    "myComboThisTurnSynergy": false,
+    "oppComboThisTurnSynergy": true,
+    "myEnemyHeroHitsThisTurn": 311,
+    "oppEnemyHeroHitsThisTurn": 312,
+    "myEnemyHeroHitsThisTurnSynergy": false,
+    "oppEnemyHeroHitsThisTurnSynergy": true,
+    "myDiscarded": 315,
+    "oppDiscarded": 316,
+    "myDiscardedSynergy": false,
+    "oppDiscardedSynergy": true,
+    "myFelSpells": 319,
+    "oppFelSpells": 320,
+    "myFelSpellsSynergy": false,
+    "oppFelSpellsSynergy": true,
+    "myRenferal": 323,
+    "oppRenferal": 324,
+    "myRenferalSynergy": false,
+    "oppRenferalSynergy": true,
+    "myAnimalCompanion": 327,
+    "oppAnimalCompanion": 328,
+    "myAnimalCompanionSynergy": false,
+    "oppAnimalCompanionSynergy": true
   },
   "effects": {
     "mine": [

@@ -96,7 +96,8 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
     use CounterSection as S;
     use SpecialCounterId as C;
     match id {
-        C::Played | C::Atk | C::Spells => S::Turn,
+        // R12：亚基巨怪 / 狡诈的郊狼的两个窗口量按回合清零，归回合节
+        C::Played | C::Atk | C::Spells | C::ComboThisTurn | C::EnemyHeroHitsThisTurn => S::Turn,
         C::Died
         | C::Drawn
         | C::Schools
@@ -118,7 +119,9 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::BigSpells
         | C::FriendlyAttacks
         | C::TargetSpells
-        | C::Healed => S::Match,
+        | C::Healed
+        | C::Discarded
+        | C::FelSpells => S::Match,
         C::Fatigue
         | C::Corpses
         | C::CorpsesSpent
@@ -175,7 +178,9 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::Protoss
         | C::Ashalon
         | C::Leyline
-        | C::Asteroid => S::Card,
+        | C::Asteroid
+        | C::Renferal
+        | C::AnimalCompanion => S::Card,
     }
 }
 
@@ -573,8 +578,10 @@ mod tests {
             totals,
             // F1-01：克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；Q17：全场阵亡、大法术、友方攻击、对角色施法、治疗量归对局节，
             // 野兽进场归部落节，鲜血符文、虚空灵魂、被绑的大法师、伊森德雷、巨像、死亡之翼减费、葛拉卡、基尔加丹、
-            // 星界自动机、青玉展品、新兵增益、星灵减费、阿沙隆、魔网、小行星归卡牌节。
-            vec![3, 22, 7, 12, 38],
+            // 星界自动机、青玉展品、新兵增益、星灵减费、阿沙隆、魔网、小行星归卡牌节；R12：本回合连击牌、
+            // 敌方英雄本回合受击归回合节；第十二轮 L2b：弃牌数、邪能法术数归对局节，雷弗拉尔归卡牌节；
+            // Q17 第 5b 批动物伙伴（塔雅计次）归卡牌节。
+            vec![5, 24, 7, 12, 40],
             "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
         );
         // 节内行序 = SPECIAL_COUNTER_IDS 的顺序（TS 逐个 append 进所属小节）
@@ -588,7 +595,9 @@ mod tests {
             vec![
                 SpecialCounterId::Played,
                 SpecialCounterId::Atk,
-                SpecialCounterId::Spells
+                SpecialCounterId::Spells,
+                SpecialCounterId::ComboThisTurn,
+                SpecialCounterId::EnemyHeroHitsThisTurn
             ]
         );
         let fatigue = &section(&table, CounterSection::Resource).rows[0];
@@ -623,7 +632,7 @@ mod tests {
                 1,
                 [
                     ("tone", UiText::key("settings.counterTone.turn")),
-                    ("total", UiText::raw("3")),
+                    ("total", UiText::raw("5")),
                 ],
             )
         );
@@ -633,14 +642,14 @@ mod tests {
                 "settings.counterTone.summary",
                 [
                     ("tone", UiText::key("settings.counterTone.match")),
-                    ("total", UiText::raw("22")),
+                    ("total", UiText::raw("24")),
                 ],
             )
         );
         assert_eq!(table.changed, 2);
         assert_eq!(
             table.note,
-            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("80"))])
+            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("86"))])
         );
     }
 

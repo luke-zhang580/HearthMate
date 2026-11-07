@@ -26,6 +26,14 @@ pub enum AssembleRelation {
         #[serde(default)]
         affect: Option<AffectKind>,
     },
+    /// 半段池就是该组件自己在 `genPool.json` 里的一支分支（按 `label`）：过滤器只在生成池表写一份
+    /// （复审 H-135，`DINO_434` 的 1 费随从 / 法术两支）。装表时核对分支存在，找不到则留痕、该半段不出。
+    GenPoolBranch {
+        branch: String,
+        presentation: DynamicRelatedKind,
+        #[serde(default)]
+        affect: Option<AffectKind>,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -123,6 +131,30 @@ impl AssembleTables {
         self.relation_overrides.get(id)
     }
 
+    /// `kind: genPoolBranch` 的半段在生成池表里找不到「该组件的那支分支」的，返回 `组件[label]`
+    /// （`RuleSet` 装完两张表后核对并留痕）。
+    pub(super) fn unresolved_gen_pool_branches(
+        &self,
+        gen_pool: &super::gen_pool::GenPoolTables,
+    ) -> Vec<String> {
+        let mut missing = Vec::new();
+        for (id, relations) in &self.relation_overrides {
+            for relation in relations.halves.iter().flatten() {
+                let AssembleRelation::GenPoolBranch { branch, .. } = relation else {
+                    continue;
+                };
+                let found = gen_pool
+                    .gen_pool_of(id)
+                    .and_then(|f| f.branches.as_deref())
+                    .is_some_and(|branches| branches.iter().any(|b| &b.label == branch));
+                if !found {
+                    missing.push(format!("{id}[{branch}]"));
+                }
+            }
+        }
+        missing
+    }
+
     pub fn rule(&self, id: &str) -> Option<&AssembleRule> {
         self.rules
             .get(id)
@@ -196,5 +228,48 @@ mod tests {
         let noted = notes(&stale);
         assert_eq!(noted.len(), 1, "{noted:?}");
         assert!(noted[0].contains("审阅戳"), "{noted:?}");
+    }
+
+    /// 复审 H-135：`kind: genPoolBranch` 的半段要能在生成池表里找到该组件的那支分支；
+    /// 找不到的留痕（该半段不出），找得到的不留痕。
+    #[test]
+    fn gen_pool_branch_references_are_checked_against_the_gen_pool_table() {
+        let assemble = serde_json::json!({
+            "schema": SCHEMA,
+            "gameBuild": "256589",
+            "verified": "2026-11-04",
+            "sourceSha256": "abc",
+            "relationsGameBuild": "256589",
+            "relationsSourceSha256": "abc",
+            "components": {"DINO_434": {"en": ["a", "b"], "zh": ["甲", "乙"]}},
+            "relationOverrides": {"DINO_434": {"halves": [
+                [{"kind": "genPoolBranch", "branch": "minion", "presentation": "genpool"}],
+                [{"kind": "genPoolBranch", "branch": "weapon", "presentation": "genpool"}]
+            ]}}
+        });
+        let gen_pool = serde_json::json!({
+            "schema": crate::rules::gen_pool::SCHEMA,
+            "generated": {"src": "t", "verified": "2026-11-04", "rules": {}},
+            "manual": {"src": "t", "verified": "2026-11-04", "rules": {
+                "DINO_434": {"branches": [
+                    {"label": "minion", "filter": {"anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false}},
+                    {"label": "spell", "filter": {"anyClass": true, "cost": 1, "type": "SPELL", "excludeSelf": false}}
+                ]}
+            }}
+        });
+        let rules = RuleSet::from_texts(
+            &[
+                (FILE.to_owned(), assemble.to_string()),
+                ("genPool.json".to_owned(), gen_pool.to_string()),
+            ]
+            .into(),
+        );
+        let noted = notes(&rules);
+        assert_eq!(noted.len(), 1, "{noted:?}");
+        assert!(
+            noted[0].contains("DINO_434[weapon]") && !noted[0].contains("minion"),
+            "{noted:?}"
+        );
+        assert!(rules.assemble().relations_reviewed("DINO_434"));
     }
 }

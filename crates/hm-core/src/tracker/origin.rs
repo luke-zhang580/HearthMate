@@ -48,7 +48,15 @@ struct EntityOriginFact {
 }
 
 impl EntityOriginFact {
-    fn observe(&mut self, entity_id: i64, observed: &EntityOriginObservation, opening_hand: bool) {
+    /// `unreliable`: creators whose CREATOR reference cannot prove a live
+    /// creation (`deckModel.json` `unreliableCreators`, TD-E-109).
+    fn observe(
+        &mut self,
+        entity_id: i64,
+        observed: &EntityOriginObservation,
+        opening_hand: bool,
+        unreliable: &dyn Fn(&str) -> bool,
+    ) {
         // FORGED=true cannot prove that every earlier identity change was
         // forging. Preserve the ambiguity of a cumulative transform chain.
         self.identity_uncertain |=
@@ -76,9 +84,9 @@ impl EntityOriginFact {
                 if observed
                     .creator
                     .as_ref()
-                    .is_some_and(|source| reliable_creator(entity_id, source))
+                    .is_some_and(|source| reliable_creator(entity_id, source, unreliable))
                     && observed.displayed_creator.as_ref().is_none_or(|source| {
-                        source.entity_id == 0 || reliable_creator(entity_id, source)
+                        source.entity_id == 0 || reliable_creator(entity_id, source, unreliable)
                     }) =>
             {
                 BirthOrigin::Created
@@ -141,23 +149,14 @@ fn created_by_game(observed: &EntityOriginObservation) -> bool {
         })
 }
 
-/// Cards whose CREATOR / DISPLAYED_CREATOR tag on another entity does not prove a live
-/// creation (HDT `CreatorChanged` and Firestone's original-card reinsertion exceptions):
-/// Far Sight `CS2_053`, Whizbang the Wonderful `BOT_914` / `BOT_914h`, Splendiferous Whizbang
-/// `TOY_700`, Overplanner `VAC_444`, Adaptive Amalgam `VAC_958`. `docs/card-support-questions.md`
-/// Q13 only states the general origin-eligibility rule; the per-card evidence (HDT
-/// `CreatorChanged`, Firestone's original-card reinsertion exceptions) sits in the source
-/// ledger `origin-history-source-review/review.json` under `target/`, outside the repository,
-/// and enters the repository as the table's `src` when the list is registered as a rule table
-/// (D's L11). Base ids only: the lookup strips the set prefix first, so a prefixed entry would never
-/// match (`unreliable_creator_cards_are_base_ids`). Not a registered rule table: the ids are
-/// not checked against the card fixture like `data/rules` tables are (H-115).
-const UNRELIABLE_CREATOR_CARDS: [&str; 6] = [
-    "CS2_053", "BOT_914", "BOT_914h", "TOY_700", "VAC_444", "VAC_958",
-];
-
-fn reliable_creator(entity_id: i64, source: &OriginCreator) -> bool {
+fn reliable_creator(
+    entity_id: i64,
+    source: &OriginCreator,
+    unreliable: &dyn Fn(&str) -> bool,
+) -> bool {
+    // HDT CreatorChanged and Firestone's original-card reinsertion exceptions.
     // Requiring a live physical birth in addition to this predicate is essential.
+    // The excepted creators live in `deckModel.json` `unreliableCreators` (TD-E-109).
     source.entity_id > 0
         && source.entity_id != entity_id
         && source.controller > 0
@@ -170,7 +169,7 @@ fn reliable_creator(entity_id: i64, source: &OriginCreator) -> bool {
                 "MINION" | "SPELL" | "WEAPON" | "HERO" | "HERO_POWER" | "LOCATION" | "ENCHANTMENT"
             )
         )
-        && !UNRELIABLE_CREATOR_CARDS.contains(&strip_set_prefix(&source.card_id))
+        && !unreliable(&source.card_id)
 }
 
 /// Entities that are never held in a hand cannot become a recorded play. An
@@ -249,6 +248,7 @@ impl OriginHistory {
         observed: &EntityOriginObservation,
         opening_hand: bool,
         hand_card: bool,
+        unreliable: &dyn Fn(&str) -> bool,
     ) {
         self.observed_raw = true;
         if entity_id <= 0 {
@@ -264,10 +264,12 @@ impl OriginHistory {
                 return;
             }
         }
-        self.entities
-            .entry(entity_id)
-            .or_default()
-            .observe(entity_id, observed, opening_hand);
+        self.entities.entry(entity_id).or_default().observe(
+            entity_id,
+            observed,
+            opening_hand,
+            unreliable,
+        );
     }
 
     fn note_zone(&mut self, entity_id: i64, zone: &str) {
@@ -323,6 +325,7 @@ impl Tracker {
                 observed,
                 opening_hand_creation(ev),
                 hand_card,
+                &|id| self.rules.unreliable_creator(id),
             );
         }
         self.cs.origin_history.note_zone(ev.entity_id, ev.to);
@@ -545,10 +548,30 @@ mod tests {
         }
     }
 
+    /// 仓库规则表：不可信创建者的例外（视界术 / 威兹班 / 规划狂人 / 进化融合怪）从
+    /// `deckModel.json` 的 `unreliableCreators` 读（TD-E-109），这里就按真表判。
+    fn repo_rules() -> crate::rules::RuleSet {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("data")
+            .join("rules");
+        let rules = crate::rules::RuleSet::load(&dir);
+        assert!(
+            rules.rule_data_issues().is_empty(),
+            "{:?}",
+            rules.rule_data_issues()
+        );
+        rules
+    }
+
     fn fact(steps: &[(EntityOriginObservation, bool)]) -> EntityOriginFact {
+        use crate::tracker::rules_api::RulesProvider as _;
+        let rules = repo_rules();
+        let unreliable = |id: &str| rules.unreliable_creator(id);
         let mut fact = EntityOriginFact::default();
         for (observed, opening_hand) in steps {
-            fact.observe(10, observed, *opening_hand);
+            fact.observe(10, observed, *opening_hand, &unreliable);
         }
         fact
     }
@@ -609,7 +632,12 @@ mod tests {
             source(30, "C", "MINION", "SETASIDE"),
             source(30, "C", "PLAYER", "PLAY"),
             source(30, "", "MINION", "PLAY"),
+            // `deckModel.json` `unreliableCreators`（TD-E-109）：六张都不能证明本局生成
             source(30, "CORE_CS2_053", "SPELL", "PLAY"),
+            source(30, "BOT_914", "MINION", "PLAY"),
+            source(30, "BOT_914h", "HERO", "PLAY"),
+            source(30, "TOY_700", "MINION", "PLAY"),
+            source(30, "VAC_444", "MINION", "PLAY"),
             source(30, "VAC_958", "MINION", "PLAY"),
         ] {
             let birth = fact(&[(live(creator.clone()), false)]);
@@ -635,22 +663,6 @@ mod tests {
             fact(&[(cleared, false)]).relative_to(1, "X"),
             PlayOrigin::NonInitial
         );
-    }
-
-    /// H-115: the exclusion table is matched after `strip_set_prefix`, so every entry must
-    /// already be a base id (a prefixed entry would never match) and must be listed once;
-    /// every entry, prefixed or not, is then an unreliable creator.
-    #[test]
-    fn unreliable_creator_cards_are_base_ids() {
-        let mut seen = std::collections::BTreeSet::new();
-        for id in UNRELIABLE_CREATOR_CARDS {
-            assert_eq!(strip_set_prefix(id), id, "{id} is not a base id");
-            assert!(seen.insert(id), "{id} listed twice");
-            for card_id in [id.to_owned(), format!("CORE_{id}"), format!("VAN_{id}")] {
-                let creator = source(30, &card_id, "MINION", "PLAY").expect("source");
-                assert!(!reliable_creator(10, &creator), "{card_id}");
-            }
-        }
     }
 
     #[test]
@@ -736,18 +748,18 @@ mod tests {
             "a default ledger never covers a whole match"
         );
         history.begin_game();
-        history.observe(0, &deck(1), false, true);
+        history.observe(0, &deck(1), false, true, &|_| false);
         assert!(!history.complete && history.observed_raw);
 
         history.begin_game();
         let cap = i64::try_from(MAX_ORIGIN_ENTITIES).unwrap();
         for id in 1..=cap {
-            history.observe(id, &deck(1), false, true);
+            history.observe(id, &deck(1), false, true, &|_| false);
         }
-        history.observe(cap, &deck(1), false, true);
-        history.observe(cap + 1, &deck(1), false, false);
+        history.observe(cap, &deck(1), false, true, &|_| false);
+        history.observe(cap + 1, &deck(1), false, false, &|_| false);
         assert!(history.complete);
-        history.observe(cap + 1, &deck(1), false, true);
+        history.observe(cap + 1, &deck(1), false, true, &|_| false);
         assert!(!history.complete);
         assert_eq!(history.entities.len(), MAX_ORIGIN_ENTITIES);
 
@@ -789,11 +801,17 @@ mod tests {
     fn only_entities_a_hand_can_hold_take_a_ledger_slot() {
         let mut history = OriginHistory::default();
         history.begin_game();
-        history.observe(5, &deck(1), false, false);
+        history.observe(5, &deck(1), false, false, &|_| false);
         assert!(history.entities.is_empty() && history.observed_raw);
-        history.observe(5, &deck(1), false, true);
+        history.observe(5, &deck(1), false, true, &|_| false);
         // A later non-hand type keeps the facts already proven for the entity.
-        history.observe(5, &live(source(30, "C", "MINION", "PLAY")), false, false);
+        history.observe(
+            5,
+            &live(source(30, "C", "MINION", "PLAY")),
+            false,
+            false,
+            &|_| false,
+        );
         let fact = history
             .entities
             .get(&5)
@@ -829,7 +847,9 @@ mod tests {
     fn game() -> (Tracker, PowerLogParser) {
         let cards = [("M_INIT", 1), ("M_GEN", 2), ("GEN_SRC", 3)]
             .map(|(id, dbf)| scenario::card(id, dbf, "MINION"));
-        let mut t = scenario::ready(scenario::empty(cards.into()));
+        // 挂仓库规则表：没有 `deckModel.json` 时所有创建者都按不可信（复审 H-166），这里验的是账本本身
+        let mut t =
+            scenario::ready(scenario::empty(cards.into())).with_rules(Box::new(repo_rules()));
         let mut p = PowerLogParser::new();
         let head = scenario::header(&mut p);
         t.feed_power_events(&head, false, true);

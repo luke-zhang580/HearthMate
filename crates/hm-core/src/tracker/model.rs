@@ -203,6 +203,18 @@ impl PlayTimeline {
         self.gap != HistoryGap::None
     }
 
+    /// 缺口与它止于的回合（复审 H-152，悬浮层计数徽章的门）：无缺口 `None`；有缺口时给缺口之后观测到的
+    /// 第一个回合号，还没观测到为 `turn: None`。
+    pub(super) fn history_gap(&self) -> Option<crate::counters::badges::HistoryGap> {
+        match self.gap {
+            HistoryGap::None => None,
+            HistoryGap::Pending => Some(crate::counters::badges::HistoryGap { turn: None }),
+            HistoryGap::Through(turn) => {
+                Some(crate::counters::badges::HistoryGap { turn: Some(turn) })
+            }
+        }
+    }
+
     fn dropped_turn(&self, casts: bool) -> Option<i64> {
         if casts {
             self.casts_dropped_turn

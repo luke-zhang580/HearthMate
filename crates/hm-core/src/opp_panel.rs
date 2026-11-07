@@ -14,7 +14,6 @@ use serde_json::Value;
 
 use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
 use crate::game_type::is_arena_type;
-use crate::game_view::secret_possible_count;
 use crate::types::{
     CloudArchetypeStat, GameVM, OppArchetypeVM, OppVM, SecretVM, StatusTone, UiText,
 };
@@ -404,21 +403,22 @@ fn hand_head(opp: &OppVM) -> (Option<UiText>, Option<UiText>) {
 ///
 /// - 演示数据（TS `secretsUseDemo`）：不在对局、开了预览、又没有真实奥秘——标题加「(预览示例)」；
 /// - 竞技场局：候选按本赛季竞技场池收（B2-05），标题加「(竞技场池)」说明口径与天梯不同（IR-F-11）；
-/// - 「可能 x/y」：候选非空才出；
+/// - 「可能 x/y」：候选非空、且 x 由宿主给出（`SecretVM.possible_count`）才出——有池算不出来的奥秘时
+///   宿主给 `None`，候选表不完整，不按它重算（H-110，U-7）；
 /// - 贴屏浮窗门：对手场上仍有未破的奥秘（为 0 说明候选池只是残留）、且有已确认或候选的牌。
 fn secrets_section(input: &OppPanelInput<'_>) -> Option<OppSecretsVM> {
     let demo = !input.game.in_game && input.flags.overlay_preview && input.secrets.is_none();
     let (count, possible, total) = if demo {
         (
             DEMO_SECRET_COUNT,
-            len_i64(DEMO_SECRETS.iter().filter(|d| d.possible).count()),
+            Some(len_i64(DEMO_SECRETS.iter().filter(|d| d.possible).count())),
             len_i64(DEMO_SECRETS.len()),
         )
     } else {
         let live = input.secrets?;
         (
             live.count,
-            secret_possible_count(&live.candidates),
+            live.possible_count,
             len_i64(live.candidates.len()),
         )
     };
@@ -444,7 +444,7 @@ fn secrets_section(input: &OppPanelInput<'_>) -> Option<OppSecretsVM> {
         });
     Some(OppSecretsVM {
         title: UiText::join(title, ""),
-        possible: (total > 0).then(|| {
+        possible: possible.filter(|_| total > 0).map(|possible| {
             UiText::with_vars(
                 "overlay.secretsPossible",
                 [
@@ -1062,6 +1062,8 @@ mod tests {
         let live = SecretVM {
             count: 2,
             candidates: vec![cand("b", true), cand("a", false)],
+            // 全部奥秘的池都算得出：宿主给出 x（H-110 起面板不再按候选表重算）
+            possible_count: Some(1),
             ..SecretVM::default()
         };
         let preview = OppPanelFlags {
@@ -1135,6 +1137,56 @@ mod tests {
         .secrets
         .expect("有奥秘 VM");
         assert!(!sec.float_ready);
+    }
+
+    /// H-110（B2-2）：有池算不出来的奥秘（过去来源池缺 / 职业未知）时宿主给 `possible_count: None`——
+    /// 候选表只是已解析那部分，那张奥秘可能是表外任何一张，「可能 x/y」不出；候选照常进浮窗。
+    #[test]
+    fn live_secrets_pill_follows_host_possible_count() {
+        let opp = OppVM::default();
+        let ranked = GameVM {
+            in_game: true,
+            game_type: Some("GT_RANKED".into()),
+            ..GameVM::default()
+        };
+        let partial = SecretVM {
+            count: 2,
+            candidates: vec![cand("b", true), cand("a", false)],
+            possible_count: None,
+            ..SecretVM::default()
+        };
+        let sec = opp_panel_vm(&OppPanelInput {
+            secrets: Some(&partial),
+            ..input(&opp, &ranked, OppPanelFlags::default())
+        })
+        .secrets
+        .expect("有真实奥秘");
+        assert_eq!(sec.possible, None, "候选表不完整就不写「可能 1/2」");
+        assert!(sec.float_ready, "已解析那部分候选照常进浮窗");
+        assert_eq!(
+            sec.title,
+            UiText::join(vec![UiText::key("overlay.secrets"), raw(" ×2")], "")
+        );
+        // 宿主给了 x 就按宿主的，不按候选表重算
+        let resolved = SecretVM {
+            count: 2,
+            candidates: vec![cand("b", true), cand("a", true)],
+            possible_count: Some(2),
+            ..SecretVM::default()
+        };
+        let sec = opp_panel_vm(&OppPanelInput {
+            secrets: Some(&resolved),
+            ..input(&opp, &ranked, OppPanelFlags::default())
+        })
+        .secrets
+        .expect("有真实奥秘");
+        assert_eq!(
+            sec.possible,
+            Some(UiText::with_vars(
+                "overlay.secretsPossible",
+                [("x", raw("2")), ("y", raw("2"))]
+            ))
+        );
     }
 
     #[test]

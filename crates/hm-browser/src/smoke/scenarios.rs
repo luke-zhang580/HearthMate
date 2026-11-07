@@ -656,9 +656,10 @@ fn overlay_secrets() -> J {
             "triggers" => J::Arr(vec![J::from(trigger)]),
         }
     };
-    // 宿主 `tracker::secrets`：没有已确认的奥秘时 `known` 缺省（不写空数组）
+    // 宿主 `tracker::secrets`：没有已确认的奥秘时 `known` 缺省（不写空数组）；三张候选全部可能、格子已解析 → `possibleCount` 3
     jobj! {
         "count" => 1,
+        "possibleCount" => 3,
         "candidates" => J::Arr(vec![
             cand("EX1_287", "Counterspell", "SPELL_PLAYED"),
             cand("EX1_294", "Mirror Entity", "MINION_PLAYED"),
@@ -669,10 +670,11 @@ fn overlay_secrets() -> J {
 
 /// 宿主 `hm_core::opp_panel::secrets_section`（非演示）：标题「奥秘 ×n」（竞技场局加口径注）、「可能 x/y」、贴屏浮窗门
 ///（场上仍有未破的奥秘且有已确认或候选的牌）。
+/// 「可能 x」读宿主给的 `possibleCount`（H-110：任一格子未解析时宿主不给，这里也不出药丸），不按候选表重算。
 fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
     let count = int_or(secrets.get("count"), 0);
     let cands = secrets.get("candidates").items();
-    let possible = cands.iter().filter(|c| c.get("possible").truthy()).count();
+    let possible_count = secrets.get("possibleCount").num();
     let mut title = vec![
         jobj! { "key" => "overlay.secrets" },
         jobj! { "raw" => format!(" ×{count}") },
@@ -685,13 +687,13 @@ fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
         title.push(jobj! { "key" => "overlay.secretsArenaNote" });
     }
     let mut vm = jobj! { "title" => jobj! { "parts" => J::Arr(title), "sep" => "" } };
-    if !cands.is_empty() {
+    if !cands.is_empty() && possible_count.is_finite() {
         vm.set(
             "possible",
             jobj! {
                 "key" => "overlay.secretsPossible",
                 "vars" => jobj! {
-                    "x" => jobj! { "raw" => possible.to_string() },
+                    "x" => jobj! { "raw" => (possible_count as i64).to_string() },
                     "y" => jobj! { "raw" => cands.len().to_string() },
                 },
             },

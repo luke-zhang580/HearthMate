@@ -97,6 +97,11 @@ contract! {
         /// 灰显（WASM 批 4 O-01，`.depleted`）：抽光且剩余可信的行（我方模型未污染 / 备牌区 / 对手模型可信）；只写 `Some(true)`
         #[serde(skip_serializing_if = "Option::is_none")]
         pub depleted: Option<bool>,
+        /// 手牌条件已满足的原因（第十二轮 L3b：希尔瓦娜斯的胜利 / 怨毒焰魔 / 威拉诺兹 / 智者野语者 / 顽强防御者等
+        /// `poolRules.json` `deckCondition` 带 `conditionKind` 的牌）：只在我方主列表、对局中且条件确定满足时给
+        /// `cond.*` 文案；不满足、拿不准或不是条件牌时缺省（U-7）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub condition_met: Option<UiText>,
     }
 }
 
@@ -420,6 +425,10 @@ contract! {
         /// 对手把这张牌「预备」过（PREPARE_REVEALED，B2-20）：下回合它会减费
         #[serde(skip_serializing_if = "Option::is_none")]
         pub prepared: Option<bool>,
+        /// 纯净圣母 `BE_036` 给这张手牌的累计费用修正（第十二轮 L5a）：负数是减了几费；0 或没有时缺省。
+        /// 只记我们从 POWER 块里算出来的那部分，不是实体当前费用（对手手牌费用日志不给）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cost_delta: Option<i64>,
         // ── WASM 批 4 O-02：宿主口径（TS `shared/overlay/panel.ts` 的 oppHandSource / oppHandKnown / oppHandAged /
         //    oppHandTurnLabel），tracker 组装时填 ──
         /// 来源四分类：从我方偷走的优先于 origin
@@ -671,7 +680,8 @@ contract! {
         /// 身份已知的对手奥秘（我方奥秘被偷等）；不参与候选池淘汰点击。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub known: Option<Vec<CardLiteVM>>,
-        /// 仍可能的候选数（「可能 x/y」的 x，y 即候选数）；候选已按「仍可能在前、已排除沉底」排好（WASM 批 4 O-02）
+        /// 仍可能的候选数（「可能 x/y」的 x，y 即候选数）；候选已按「仍可能在前、已排除沉底」排好（WASM 批 4 O-02）。
+        /// 有未解析的格子（职业拿不准的奥秘）时缺省（复审 H-110），界面不写数。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub possible_count: Option<i64>,
     }
@@ -1136,7 +1146,8 @@ contract! {
         /// 本局已打出奥秘（SECRET mechanic）
         pub my_secrets: i64,
         pub opp_secrets: i64,
-        /// 明确触发次数；与施放次数独立，同名重复触发累计。
+        /// 明确触发次数；与施放次数独立，同名重复触发累计。无缺口时没触发写 0；历史有缺口（重连 / 中途接入 /
+        /// 施放结果丢失）时缺省——断线期间触发的奥秘没有记录，整局次数无从得知（H-111）。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub my_secrets_triggered: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1645,6 +1656,76 @@ contract! {
         pub my_asteroid: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_asteroid: Option<i64>,
+        /// 英雄技能次数计数的协同：本侧卡组 / 手牌 / 已打出里有明根捕食花或冰霜巨人（`HERO_POWER_COUNTER_CARDS`），
+        /// 有时 0 次也自动显示；没有时缺省（`card-support-20261106` R12）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_hero_power_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_hero_power_synergy: Option<bool>,
+        /// 友方随从阵亡计数的协同：本侧有星涌术、艾森娜或乌祖尔巨人（`DIED_COUNTER_CARDS`），
+        /// 有时 0 个也自动显示；没有时缺省（`card-support-20261106` R12）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_died_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_died_synergy: Option<bool>,
+        /// 本回合打出的连击牌数（卡库 `COMBO`，含被反制的；亚基巨怪 `BE_721` 每张减 (2)；回合边界清零，R12）。
+        /// 看全了就写实数（含确定的 0）；重连所在回合没看全、或本回合打出过说不准是不是连击的牌时缺省（不知道）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_combo_this_turn: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_combo_this_turn: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_combo_this_turn_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_combo_this_turn_synergy: Option<bool>,
+        /// 本回合敌方英雄受到伤害的次数（每条 `Meta=DAMAGE` 受击算一次，含被护甲吸收的；狡诈的郊狼 `TIME_047`
+        /// 每次减 (1)；对手侧是我方英雄受击次数；回合边界清零，R12）。看全了就写实数（含确定的 0）；重连所在回合
+        /// 没看全时缺省（不知道）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_enemy_hero_hits_this_turn: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_enemy_hero_hits_this_turn: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_enemy_hero_hits_this_turn_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_enemy_hero_hits_this_turn_synergy: Option<bool>,
+        /// 本局弃掉的牌数：墓地里「弃牌」条目之和，按实体不去重（没有时缺省，第十二轮 L2b）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_discarded: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_discarded: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_discarded_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_discarded_synergy: Option<bool>,
+        /// 本局施放的邪能法术数：学派施放计数里 `FEL` 的那一项，被反制的不算（没有时缺省，第十二轮 L2b）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_fel_spells: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_fel_spells: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_fel_spells_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_fel_spells_synergy: Option<bool>,
+        /// 本局打出雷弗拉尔 `EDR_526` 的次数，复制与回手再打都算（没有时缺省，第十二轮 L2b）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_renferal: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_renferal: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_renferal_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_renferal_synergy: Option<bool>,
+        /// 本局塔雅·陆行 `MEND_304` 的战吼次数 = 每张召唤动物伙伴的牌会**多**召唤的个数（徽章写 1 + n；
+        /// 没有时缺省，`card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_animal_companion: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_animal_companion: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_animal_companion_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_animal_companion_synergy: Option<bool>,
     }
 }
 

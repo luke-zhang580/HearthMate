@@ -2,8 +2,8 @@
   "schema": "hearthmate.rules.oracles/1",
   "gameBuild": "256589",
   "generatedAt": "2026-09-19",
-  "src": "HSJSON 255026 enUS cards.json; 10 card texts and held-spell caps reviewed 2026-10-18; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml",
-  "verified": "2026-11-04",
+  "src": "HSJSON 255026 enUS cards.json; 10 card texts and held-spell caps reviewed 2026-10-18; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; TD-E-109 (2026-11-07): fizzleSources ETC_113 (HSJSON 256589 card text), formerly hardcoded in hm-core tracker/constructed.rs + tracker/related.rs",
+  "verified": "2026-11-07",
   "rules": {
     "GIL_598": "tess",
     "AV_405": "tess",
@@ -19,5 +19,6 @@
   "heldCap": {
     "TSC_087": 3,
     "VAC_304": 3
-  }
+  },
+  "fizzleSources": ["ETC_113"]
 }

@@ -55,10 +55,13 @@ pub enum PlayerCounterTagKind {
     LeylineTrigger,
     /// 小行星的额外伤害（`ASTEROID_EXTRA_DAMAGE`，`card-support-questions.md` Q17）。
     Asteroid,
+    /// 召唤动物伙伴的牌多召唤的个数（`EXTRA_ANIMAL_COMPANION`，4629；HDT `ExtraAnimalCompanionCounter`，
+    /// `card-support-questions.md` Q17 第 5b 批）。
+    AnimalCompanion,
 }
 
 /// 与 TS `PLAYER_COUNTER_TAG_KINDS` 同集（外加 B2-21 的 `herald`、F1-01 的 `cthunAbilities`）；未知 kind 丢弃。
-pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 23] = {
+pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 24] = {
     use PlayerCounterTagKind as K;
     [
         K::Corpses,
@@ -84,6 +87,7 @@ pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 23] = {
         K::Healed,
         K::LeylineTrigger,
         K::Asteroid,
+        K::AnimalCompanion,
     ]
 };
 
@@ -116,6 +120,7 @@ impl PlayerCounterTagKind {
             K::Healed => "healed",
             K::LeylineTrigger => "leylineTrigger",
             K::Asteroid => "asteroid",
+            K::AnimalCompanion => "animalCompanion",
         }
     }
 
@@ -227,6 +232,7 @@ impl SpecialCounterTables {
         const HSJSON: &str = "HSJSON enUS cards.json";
         const FS: &str = "Firestone 18.13.9 counters/impl + HSJSON enUS cards.json";
         const HDT_HSJSON: &str = "HDT CounterSystem (2026-09) + HSJSON enUS cards.json";
+        const FS_19: &str = "Firestone 19.3.2 counters/impl + HSJSON enUS cards.json";
         let Some(v) = self.verified.as_deref() else {
             return Vec::new();
         };
@@ -654,6 +660,85 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::name_or_text("(?i)leyline"),
             );
+            // `card-support-20261106` R12：英雄技能次数 / 友方随从阵亡两枚现成计数器的自动显示表
+            //（Firestone 19.3.2 `hero-power-used.ts` / `friendly-minions-dead-this-game.ts` 的 `cards`）
+            push(
+                "HERO_POWER_COUNTER_CARDS",
+                FS_19,
+                RuleExpect::text("(?i)each time you used your hero power this game"),
+            );
+            push(
+                "DIED_COUNTER_CARDS",
+                FS_19,
+                RuleExpect::text("(?i)friendly minions? (that |have )?died this game"),
+            );
+            // R12：亚基巨怪（Firestone `aqirGoliath`）/ 狡诈的郊狼（Firestone `heroDamageInstancesThisTurn`）
+            push(
+                "COMBO_THIS_TURN_COUNTER_CARDS",
+                FS_19,
+                RuleExpect::text("(?i)combo card played this turn"),
+            );
+            push(
+                "ENEMY_HERO_HITS_COUNTER_CARDS",
+                FS_19,
+                RuleExpect::text("(?i)each time the enemy hero took damage this turn"),
+            );
+            // TD-E-109：此前写死在 `tracker/counters.rs` / `tracker/views.rs` 的三组古神 id
+            push(
+                "DEATHRATTLE_SUMMONS_COUNTER_CARDS",
+                HSJSON,
+                RuleExpect::text("(?i)deathrattle minion you.ve\\s+summoned this game"),
+            );
+            push(
+                "MINION_MANA_COUNTER_CARDS",
+                HSJSON,
+                RuleExpect::text("(?i)spent 30 mana on minions"),
+            );
+            push(
+                "OLD_GOD_IDS",
+                HSJSON,
+                RuleExpect::text("(?i)old god").with_types(&["MINION"]),
+            );
+            // 第十二轮 L2b：弃牌数 / 邪能法术数 / 雷弗拉尔（Firestone 19.3.2 `cardsDiscarded` / `felSpells` /
+            // `renferalTheMalignant`，`counters/impl`；复审 G2-L2b-2 改成 19.3.2 的来源常量）
+            push(
+                "DISCARDED_COUNTER_CARDS",
+                FS_19,
+                RuleExpect::text("(?i)card you.ve discarded this game"),
+            );
+            push(
+                "FEL_SPELLS_COUNTER_CARDS",
+                FS_19,
+                RuleExpect::text("(?i)fel spell you.ve cast this game"),
+            );
+            push(
+                "RENFERAL_IDS",
+                FS_19,
+                RuleExpect::name("(?i)^renferal, the malignant$").with_types(&["MINION"]),
+            );
+            // `card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族：塔雅·陆行（对手侧自动显示的依据）与动物伙伴
+            //（HDT `ExtraAnimalCompanionCounter` / `AnimalCompanionCounter`、Firestone `animal-companion-buffs.ts`）
+            push(
+                "TALYA_IDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^talya earthstrider$").with_types(&["MINION"]),
+            );
+            // 第十二轮第 11 族：锐目侦察兵（牌库顶单张候选的查询卡；复审 G2-L5c-4 从 `tracker/pools.rs` 迁出）
+            push(
+                "LOOKOUT_IDS",
+                HSJSON,
+                RuleExpect::text("(?i)i know its name").with_types(&["MINION"]),
+            );
+            push(
+                "ANIMAL_COMPANION_UPGRADE_IDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)replace your future animal companions"),
+            );
+            push(
+                "ANIMAL_COMPANION_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)(animal|beast) companion"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -700,7 +785,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 83] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 97] = [$($key,)*];
     };
 }
 
@@ -874,6 +959,38 @@ counter_tables! {
     leyline_cost_enchantments => "LEYLINE_COST_ENCHANTMENTS",
     /// 魔网计数的激活牌：三张魔网与魔网系列随从、魔网地图。（`card-support-questions.md` Q17）
     leyline_counter_cards => "LEYLINE_COUNTER_CARDS",
+    /// 英雄技能次数计数（`heroPower`）的激活牌：明根捕食花、冰霜巨人——有它们时 0 次也自动显示
+    ///（Firestone `heroPowerUse` 同集；`card-support-20261106` R12）。
+    hero_power_counter_cards => "HERO_POWER_COUNTER_CARDS",
+    /// 友方随从阵亡计数（`died`）的激活牌：星涌术、艾森娜、乌祖尔巨人——有它们时 0 个也自动显示
+    ///（Firestone `friendlyDeadMinionsThisGame` 同集；`card-support-20261106` R12）。
+    died_counter_cards => "DIED_COUNTER_CARDS",
+    /// 本回合连击牌计数的激活牌：亚基巨怪 `BE_721`（Firestone `aqirGoliath`，R12）。
+    combo_this_turn_counter_cards => "COMBO_THIS_TURN_COUNTER_CARDS",
+    /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼 `TIME_047`（Firestone `heroDamageInstancesThisTurn`，R12）。
+    enemy_hero_hits_counter_cards => "ENEMY_HERO_HITS_COUNTER_CARDS",
+    /// 亡语随从召唤计数的激活牌：恩佐斯，梦境之末 `BE_017`（F1-01；TD-E-109 从 `tracker/counters.rs` 迁出）。
+    deathrattle_summons_counter_cards => "DEATHRATTLE_SUMMONS_COUNTER_CARDS",
+    /// 随从花费法力计数的激活牌：亚煞极，泰坦杀神 `BE_784`（F1-01；TD-E-109 从 `tracker/counters.rs` 迁出）。
+    minion_mana_counter_cards => "MINION_MANA_COUNTER_CARDS",
+    /// 四古神（黑暗帝国的统治）：各 4 项技能，场面 VM 的 `titanMax` 取 4（F1-01；TD-E-109 从 `tracker/views.rs` 迁出）。
+    old_god_ids => "OLD_GOD_IDS",
+    /// 弃牌数计数的激活牌：地狱公爵、鲜血女王兰娜瑟尔（Firestone `cardsDiscarded`；核心系列重印靠剥前缀命中）。（第十二轮 L2b）
+    discarded_counter_cards => "DISCARDED_COUNTER_CARDS",
+    /// 邪能法术数计数的激活牌：贪婪的邪能钓鱼者（Firestone `felSpells`）。（第十二轮 L2b）
+    fel_spells_counter_cards => "FEL_SPELLS_COUNTER_CARDS",
+    /// 雷弗拉尔，恶念巨蛛（自身即协同：每打出一次强化，Firestone `renferalTheMalignant`）。（第十二轮 L2b）
+    renferal_ids => "RENFERAL_IDS",
+    /// 塔雅·陆行本体：对手打出过她时对手侧的动物伙伴计数自动显示（计数本身读玩家标签 `EXTRA_ANIMAL_COMPANION`）。
+    ///（Q17 第 5b 批 / 第十二轮第 12 族）
+    talya_ids => "TALYA_IDS",
+    /// 锐目侦察兵：在我方手里且 `USE_ALTERNATE_CARD_TEXT = 1` 时 `TAG_SCRIPT_DATA_NUM_6` 是牌库顶那张牌。（第十二轮第 11 族）
+    lookout_ids => "LOOKOUT_IDS",
+    /// 「替换此后的动物伙伴」的三张（驯服宠物 / 迁徙的雷象 / 自由漫步）：`SUB_SPELL_END` 的 `CATAFX_TamePet_Reveal_*`
+    /// 来源卡；每次生效把该侧的伙伴费用抬高（加价取各卡 `genPool` 规则的 `relativeCost.offset`）。（Q17 第 5b 批）
+    animal_companion_upgrade_ids => "ANIMAL_COMPANION_UPGRADE_IDS",
+    /// 动物伙伴计数的激活牌：会召唤动物伙伴的牌（HDT `AnimalCompanionCounter.RelatedCards`）+ 升级三张 + 塔雅。（Q17 第 5b 批）
+    animal_companion_counter_cards => "ANIMAL_COMPANION_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

@@ -338,6 +338,30 @@
     "asteroid": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "comboThisTurn": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "enemyHeroHitsThisTurn": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "discarded": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "felSpells": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "renferal": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "animalCompanion": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,

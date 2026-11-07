@@ -99,6 +99,7 @@ fn same_but_odds(a: &CardVM, b: &CardVM) -> bool {
         linked,
         hidden,
         depleted,
+        condition_met,
     } = a;
     *card_id == b.card_id
         && *dbf_id == b.dbf_id
@@ -112,6 +113,7 @@ fn same_but_odds(a: &CardVM, b: &CardVM) -> bool {
         && *linked == b.linked
         && *hidden == b.hidden
         && *depleted == b.depleted
+        && *condition_met == b.condition_met
 }
 
 /// 行体 Memo 的一步（s3-rows）：只有概率变了时留原值、不通知（留下的那份 `draw_odds` 是旧的，行体不读它）；其余照
@@ -146,13 +148,14 @@ impl RowFlags {
     }
 }
 
-/// 主列表一行的渲染数据：行数据 + `.linked` 时根节点的悬停（TS `setTip(rowEl, t('overlay.linked'))`）+ 概率格悬停末行的
-/// 胜率行。概率列开着时 `data.pct` 恒为空槽 `Some("")`、`pct_title` 恒缺省：这一格的文本与悬停由 [`MainRow`] 经节点引用原位写
+/// 主列表一行的渲染数据：行数据 + `.linked` 时根节点的悬停（TS `setTip(rowEl, t('overlay.linked'))`）+ 手牌条件已满足的
+/// 原因（宿主 `CardVM.conditionMet`，第十二轮 L3b；与联动提示合成多行）+ 概率格悬停末行的胜率行。概率列开着时 `data.pct` 恒为空槽 `Some("")`、`pct_title` 恒缺省：这一格的文本与悬停由 [`MainRow`] 经节点引用原位写
 /// （[`pct_cell`]），`CardRow` 只建空槽、原位重建时也只见到这两个常量（不会拿旧值盖掉写进去的概率）。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct MainRowModel {
     pub data: CardRowData,
     pub linked_tip: Option<String>,
+    pub condition_tip: Option<String>,
     pub meta: Option<String>,
 }
 
@@ -161,6 +164,10 @@ pub(super) struct MainRowModel {
 pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> MainRowModel {
     let tainted = flags.tainted;
     let linked_tip = (c.linked == Some(true)).then(|| tr.get("overlay.linked"));
+    let condition_tip = c
+        .condition_met
+        .as_ref()
+        .map(|t| ui_text::render(tr, t, lang));
     let meta = c
         .meta
         .as_ref()
@@ -176,13 +183,23 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
             rarity: c.rarity.clone(),
             depleted: c.depleted == Some(true),
             premium: premium_u8(c.premium),
-            // 行级单句提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）
-            tip: linked_tip.clone(),
+            // 行级提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）：联动 + 条件已满足，各一行
+            tip: row_tip(&linked_tip, &condition_tip),
             ..CardRowData::default()
         },
         linked_tip,
+        condition_tip,
         meta,
     }
+}
+
+/// 行级悬停：有几句写几句，一句一行；都没有时缺省（不挂 `title` / `data-tip`）。
+fn row_tip(linked: &Option<String>, condition: &Option<String>) -> Option<String> {
+    let lines: Vec<&str> = [linked, condition]
+        .into_iter()
+        .filter_map(|t| t.as_deref())
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// 备牌行（TS `buildDeckSideboards`：`×剩余`，抽光灰显看宿主 `CardVM.depleted`）。
@@ -222,18 +239,22 @@ pub(super) fn gained_row(c: &CreatedCardVM) -> CardRowData {
 
 fn main_row_view(m: MainRowModel, pct_ref: NodeRef<leptos::html::Div>) -> impl IntoView {
     let MainRowModel {
-        data, linked_tip, ..
+        data,
+        linked_tip,
+        condition_tip,
+        ..
     } = m;
     // 联动行追加 `.linked`（CSS 左缘 accent 线）。不走 `CardRowData.linked`——那条通道会在 marks 槽补 `i-link` 标记，
     // TS 卡组主列表的联动行只加类、不加标记（`deck.ts` 事后 `classList.add('linked')`）
     let style = row_style(if linked_tip.is_some() { "linked" } else { "" });
+    let tip = row_tip(&linked_tip, &condition_tip);
     overlay_card_row_at(
         data,
         style,
         RowExtra {
             flag: ("data-deck-main", Some("1")),
             order: "0",
-            tip: linked_tip,
+            tip,
             ..RowExtra::default()
         },
         Some(pct_ref),

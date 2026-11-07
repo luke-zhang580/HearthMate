@@ -156,7 +156,8 @@ pub const KNOWN_COLLECTIBLE_SETS_2026_10: [&str; 49] = [
     "YEAR_OF_THE_DRAGON",
 ];
 
-/// [`PAST_SETS_256589`] 核对到的卡库 build；别的 build 上过去系列池按未知处理。
+/// [`PAST_SETS_256589`] 核对到的卡库 build；别的 build 上过去系列池按未知处理。只是**估计**为该 build 的卡表
+/// （按 `latest/` 别名下载、或 meta 没有正文证明的缓存）也按未知处理，判据是 `CardIndex::exact_build`（H-103）。
 pub const PAST_SETS_BUILD: i64 = 256_589;
 
 /// build 256589 的过去系列：Firestone 显式 Wild 系列对照 HSJSON 系列码，
@@ -1963,7 +1964,12 @@ impl hm_core::CardsDb for CardsDb {
     }
 
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
-        if self.build != Some(PAST_SETS_BUILD) {
+        // H-103：只认卡表**确定**就是 [`PAST_SETS_BUILD`]（`CardIndex::exact_build`，CDB-4 口径：随包快照 /
+        // 按 build 目录下载 / meta 证明正文），不看 [`CardsDb::build`]——按 `latest/` 别名下载的卡表 `build`
+        // 只是保守估计，估计值恰好是 256589 而卡表不是时，系列成员与 Q26 的旧版本排除名单都对不上，池会缺牌
+        // 或多牌；继承（CDB-2）只证明记录相同的那些牌的事实，不证明整张卡表的系列成员与该 build 一致。
+        // 拿不准就不给（U-7）。
+        if self.index.exact_build != Some(PAST_SETS_BUILD) {
             return None;
         }
         let entry = self.generation_pool(filter, CardPoolFormat::Wild, klass, true);
@@ -2682,6 +2688,11 @@ struct CardIndex {
     facts: Vec<MechanicFacts>,
     /// 补充事实来自哪个审阅过的 build（[`CardsDb::facts_build`]）。
     facts_build: Option<i64>,
+    /// 卡表**确定**就是哪个审阅过的 build（CDB-4 口径：随包快照、按 build 目录下载、meta 证明正文，即补充事实
+    /// 来源是 `FactsSource::Exact`）。按 `latest/` 别名下载、`build` 只是保守估计的卡表，以及继承（CDB-2）与
+    /// 未知事实的卡表都是 `None`——`facts_build` 在继承时也写成审阅 build，分不出两者，过去系列池只认这里（H-103）。
+    /// 随 `index` 的 `Arc` 进只读快照（[`CardsDb::snapshot_copy`]）。
+    exact_build: Option<i64>,
     by_id: IndexMap<String, usize>,
     by_dbf: IndexMap<i64, usize>,
     token_by_base: IndexMap<String, Vec<usize>>,
@@ -2692,6 +2703,13 @@ struct CardIndex {
 impl CardIndex {
     fn build(mut raw: Vec<CardDataWire>, source: &FactsSource) -> Self {
         let (facts_build, states) = mechanics::apply(&mut raw, source);
+        let exact_build = match source {
+            FactsSource::Exact(build) => Some(*build),
+            FactsSource::Inherit { .. } | FactsSource::Unknown => None,
+            // 变体只在测试 / `test-support` 下存在，臂也跟着门控（不然非测试构建编不过）
+            #[cfg(any(test, feature = "test-support"))]
+            FactsSource::AsGiven => None,
+        };
         let mut cards: Vec<CardData> = Vec::with_capacity(raw.len());
         let mut facts: Vec<MechanicFacts> = Vec::with_capacity(raw.len());
         let mut by_id: IndexMap<String, usize> = IndexMap::new();
@@ -2739,6 +2757,7 @@ impl CardIndex {
             cards,
             facts,
             facts_build,
+            exact_build,
             by_id,
             by_dbf,
             token_by_base,
@@ -3960,6 +3979,186 @@ mod tests {
             db.generation_pool(&filter, CardPoolFormat::Wild, None, true)
                 .ids,
             ["BOT_ONLY"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// H-103 三种来路共用的 HSJSON 卡表：一张过去系列（BOOMSDAY）的可收藏法术，一张当前标准（BE）的。
+    fn past_pool_cards() -> Value {
+        json!([
+            { "id": "BOT_PAST", "dbfId": 1, "name": "过去的牌", "cost": 1, "type": "SPELL",
+              "set": "BOOMSDAY", "collectible": true },
+            { "id": "BE_NOW", "dbfId": 2, "name": "当前的牌", "cost": 1, "type": "SPELL",
+              "set": "BE", "collectible": true }
+        ])
+    }
+
+    fn past_pool_ids(db: &CardsDb) -> Option<Vec<String>> {
+        hm_core::CardsDb::past_pool(db, &any_class(), None)
+            .map(|cards| cards.into_iter().map(|c| c.id).collect())
+    }
+
+    /// H-103 ①：随包快照就是 [`PAST_SETS_BUILD`]（卡表确定是该 build）→ 过去系列池有值；只读快照同一份索引。
+    #[test]
+    fn past_pool_is_given_for_the_bundled_snapshot_of_its_build() {
+        use std::io::Write as _;
+        let dir = tmp_dir("past-bundled");
+        let bundled = dir.join("bundled");
+        std::fs::create_dir_all(&bundled).expect("mkdir");
+        let snapshot = snapshot::CardsSnapshot {
+            v: snapshot::CARDS_SNAPSHOT_VERSION,
+            locale: "zhCN".into(),
+            build: PAST_SETS_BUILD,
+            generated_at: "2026-11-07".into(),
+            cards: map_hsjson_cards(&past_pool_cards()).expect("裁剪"),
+        };
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(
+            snapshot::encode_cards_snapshot(&snapshot)
+                .expect("encode")
+                .as_bytes(),
+        )
+        .expect("gzip");
+        std::fs::write(
+            bundled.join(cards_snapshot_file_name("zhCN")),
+            gz.finish().expect("gzip"),
+        )
+        .expect("write");
+        let mut db = CardsDb::new(
+            dir.join("cache"),
+            CardsDbOptions {
+                bundled_dir: Some(bundled),
+                ..CardsDbOptions::default()
+            },
+        );
+        db.load(&StubHttpClient::new(), "zhCN", false); // 全部 404 = 离线
+        assert_eq!(db.source, Some(CardsDbSource::Bundled));
+        assert_eq!(db.build, Some(PAST_SETS_BUILD));
+        assert_eq!(past_pool_ids(&db), Some(vec!["BOT_PAST".to_owned()]));
+        assert_eq!(
+            past_pool_ids(&db.snapshot_copy()),
+            Some(vec!["BOT_PAST".to_owned()]),
+            "只读快照共用索引，判据一起带过去"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// H-103 ②：按 `latest/` 别名下载、`build` 只是保守估计恰好等于 [`PAST_SETS_BUILD`] 的卡表，补充事实不管是
+    /// 未知还是继承（记录逐卡全同也一样——继承不证明系列成员与该 build 一致），过去系列池都按未知处理（U-7）；
+    /// 落盘重开、以及只盖了 build 没有正文证明的缓存（CDB-4）同样如此。
+    #[test]
+    fn past_pool_is_withheld_when_the_build_is_only_estimated() {
+        let cards = past_pool_cards();
+        let alias_url = snapshot::hsjson_cards_url("zhCN");
+        let reviewed_url = snapshot::hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN");
+
+        // 未知：镜像只同步了 latest/（build 目录 404），比对也比不了
+        let dir = tmp_dir("past-alias-unknown");
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            snapshot::hsjson_fixture::latest_index(PAST_SETS_BUILD),
+        );
+        stub.route_json(&alias_url, &cards);
+        let mut db = db_in(&dir);
+        db.load(&stub, "zhCN", true);
+        assert_eq!(db.source, Some(CardsDbSource::Network));
+        assert_eq!(db.build, Some(PAST_SETS_BUILD), "估计值恰好是 256589");
+        assert_eq!(db.facts_build, None);
+        assert_eq!(
+            hm_core::CardsDb::mechanic_facts(&db, "BOT_PAST"),
+            MechanicFacts::Unknown
+        );
+        assert_eq!(past_pool_ids(&db), None);
+        let mut reopened = db_in(&dir);
+        assert!(reopened.load_cache_only("zhCN"));
+        assert_eq!(reopened.build, Some(PAST_SETS_BUILD));
+        assert_eq!(
+            past_pool_ids(&reopened),
+            None,
+            "重开：meta 只盖了估计的 build"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 继承：下载前探不到 build、别名下载后探到 256589；与 256589 目录的卡表逐卡比对记录全同
+        let dir = tmp_dir("past-alias-inherit");
+        let stub = StubHttpClient::new();
+        stub.route_json(&alias_url, &cards);
+        stub.route_json(&reviewed_url, &cards);
+        let http = SequencedIndex {
+            stub,
+            bodies: Mutex::new(
+                [
+                    "<html>no build here</html>".to_owned(),
+                    snapshot::hsjson_fixture::latest_index(PAST_SETS_BUILD),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        };
+        let mut db = db_in(&dir);
+        db.load(&http, "zhCN", true);
+        assert_eq!(db.source, Some(CardsDbSource::Network));
+        assert_eq!(http.stub.call_count(&alias_url), 1, "走的是别名");
+        assert_eq!(db.build, Some(PAST_SETS_BUILD), "下载后探到的 build 盖章");
+        assert_eq!(
+            db.facts_build,
+            Some(PAST_SETS_BUILD),
+            "补充事实从 256589 继承"
+        );
+        assert_eq!(
+            hm_core::CardsDb::mechanic_facts(&db, "BOT_PAST"),
+            MechanicFacts::Inherited
+        );
+        assert_eq!(
+            past_pool_ids(&db),
+            None,
+            "facts_build 是 256589 也不算：继承不证明卡表就是该 build"
+        );
+        let mut reopened = db_in(&dir);
+        assert!(reopened.load_cache_only("zhCN"));
+        assert_eq!(
+            hm_core::CardsDb::mechanic_facts(&reopened, "BOT_PAST"),
+            MechanicFacts::Inherited
+        );
+        assert_eq!(past_pool_ids(&reopened), None);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 只盖了 build、没有正文证明的缓存（CDB-4）
+        let dir = tmp_dir("past-unproven-cache");
+        seed_cache(&dir, PAST_SETS_BUILD, &cards);
+        let mut db = db_in(&dir);
+        assert!(db.load_cache_only("zhCN"));
+        assert_eq!(db.build, Some(PAST_SETS_BUILD));
+        assert_eq!(past_pool_ids(&db), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// H-103 ③：按 build 目录下载到的卡表就是 [`PAST_SETS_BUILD`] → 有值；meta 记了正文摘要，重开仍确定。
+    #[test]
+    fn past_pool_is_given_for_a_build_directory_download() {
+        let dir = tmp_dir("past-build-dir");
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            snapshot::hsjson_fixture::latest_index(PAST_SETS_BUILD),
+        );
+        stub.route_json(
+            snapshot::hsjson_build_cards_url(PAST_SETS_BUILD, "zhCN"),
+            &past_pool_cards(),
+        );
+        let mut db = db_in(&dir);
+        db.load(&stub, "zhCN", true);
+        assert_eq!(db.source, Some(CardsDbSource::Network));
+        assert_eq!(db.build, Some(PAST_SETS_BUILD));
+        assert_eq!(db.facts_build, Some(PAST_SETS_BUILD));
+        assert_eq!(past_pool_ids(&db), Some(vec!["BOT_PAST".to_owned()]));
+        let mut reopened = db_in(&dir);
+        assert!(reopened.load_cache_only("zhCN"));
+        assert_eq!(
+            past_pool_ids(&reopened),
+            Some(vec!["BOT_PAST".to_owned()]),
+            "meta 记了正文摘要，重开仍确定是该 build"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

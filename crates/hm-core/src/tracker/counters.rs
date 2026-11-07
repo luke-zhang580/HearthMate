@@ -52,6 +52,10 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
     cs.opp_cards_drawn_this_turn = 0;
     cs.my_minions_died_this_turn = 0;
     cs.opp_minions_died_this_turn = 0;
+    // R12：亚基巨怪 / 狡诈的郊狼的窗口量也从交接重新计
+    cs.combo_this_turn.clear();
+    cs.combo_unknown_this_turn.clear();
+    cs.hero_hits_this_turn.clear();
 }
 
 /// 已打出牌里「成功施放」口径：反制与尚未完成的 PLAY 均不计。
@@ -80,6 +84,24 @@ fn non_empty(set: &indexmap::IndexSet<String>) -> Option<Vec<String>> {
 /// 非零才给。
 fn non_zero(n: i64) -> Option<i64> {
     (n != 0).then_some(n)
+}
+
+/// 本局弃掉的牌数（第十二轮 L2b，Firestone `cardsDiscarded`）：墓地里 `collect_grave` 记成「弃牌」的条目
+/// （从手牌进墓地且不是打出）按实体数累加，不去重。
+fn count_discarded(grave: &IndexMap<String, super::model::GraveEntry>) -> i64 {
+    grave
+        .values()
+        .filter(|g| g.kind == crate::types::GraveKind::Discarded)
+        .fold(0_i64, |sum, g| sum.saturating_add(g.count))
+}
+
+/// 某学派本局成功施放的次数（第十二轮 L2b，贪婪的邪能钓鱼者读 `FEL`）：学派计数表由 `settle_spell_casts`
+/// 按已封口、未反制的施放累加（B2-15），这里只取一项；键按 HSJSON 的大写写，比较不分大小写以防卡库写法不一。
+fn school_casts(schools: &IndexMap<String, i64>, school: &str) -> i64 {
+    schools
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(school))
+        .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n))
 }
 
 /// TS `cthunPiecesCount`。
@@ -150,11 +172,15 @@ fn count_played_with_mechanic(
         .sum()
 }
 
-/// 已打出的连击牌张数；打出过补充事实未知、卡面又没有连击的牌时不出数（CDB-2：它可能另带连击）。
+/// 已打出的连击牌张数；打出过补充事实未知、卡面又没有连击的牌时不出数（CDB-2：它可能另带连击）；
+/// 卡库查不到的牌同样「不知道」（复审 H-161：以前跳过它，计数可能偏少却当确定值）。
 fn count_played_combo(played: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Option<i64> {
     let mut n: i64 = 0;
     for (id, count) in played {
         let Some(card) = cards.get_by_alias(id) else {
+            if *count > 0 {
+                return None;
+            }
             continue;
         };
         if card
@@ -536,6 +562,13 @@ impl Tracker {
         sum_counts(unconfirmed) > i64::try_from(in_flight).unwrap_or(i64::MAX)
     }
 
+    /// 本局历史的缺口（复审 H-152）：客户端内重连、离场后重连、中途接入之后，按事件累计的计数只是下界，
+    /// 悬浮层徽章据此不出（[`crate::counters::badges::BadgeInput::with_history_gap`]）；无缺口为 `None`。
+    #[must_use]
+    pub fn history_gap(&self) -> Option<crate::counters::badges::HistoryGap> {
+        self.cs.play_timeline.history_gap()
+    }
+
     /// 「谁是对手」单一判定（TS `isOppController`，C-11）。
     fn is_opp_controller(&self, controller: i64, opp_pid: i64) -> bool {
         if controller == self.cs.my_player_id {
@@ -550,6 +583,10 @@ impl Tracker {
         let me = cs.my_player_id;
         let my_of = |m: &IndexMap<i64, i64>| m.get(&me).copied().unwrap_or(0);
         let opp_of = |m: &IndexMap<i64, i64>| m.get(&opp_pid).copied().unwrap_or(0);
+        // R12 的两个回合窗口量：这一回合从头看到现在才给确定值（见下方 `my_combo_this_turn` 的注释）
+        let turn_window_known = !self.bg.bg_mode && cs.unobserved_turn.is_none();
+        let combo_window_known =
+            |player: i64| turn_window_known && !cs.combo_unknown_this_turn.contains(&player);
         let mut my_board_atk = 0;
         let mut opp_board_atk = 0;
         for (eid, m) in &cs.minions_in_play {
@@ -654,8 +691,13 @@ impl Tracker {
                 &cs.opp_unconfirmed_spells,
                 |m| count_played_with_mechanic(m, "SECRET", cards),
             ),
-            my_secrets_triggered: cs.secret_triggers.get(&me).map(sum_counts),
-            opp_secrets_triggered: cs.secret_triggers.get(&opp_pid).map(sum_counts),
+            // 奥秘触发次数：重连 / 中途接入的缺口期间触发的奥秘没有记录，整局次数无从得知，两侧都不出
+            // （复审 B2-3 → H-111，口径同 H-39 的对角色施法计数与 `pools.rs` 的 `SecretsTriggered` 池）；
+            // 无缺口时没触发就是 0。战棋不记奥秘触发，照旧缺省（战棋金标不随这项变动）
+            my_secrets_triggered: (!self.bg.bg_mode && !cs.play_timeline.has_gap())
+                .then(|| cs.secret_triggers.get(&me).map_or(0, sum_counts)),
+            opp_secrets_triggered: (!self.bg.bg_mode && !cs.play_timeline.has_gap())
+                .then(|| cs.secret_triggers.get(&opp_pid).map_or(0, sum_counts)),
             my_holy: cast_count(
                 &cs.my_played,
                 &cs.my_countered_played,
@@ -803,16 +845,26 @@ impl Tracker {
                 &cs.opp_unconfirmed_spells,
                 |m| r.count_played_against(m, T::ProtossSpellIds),
             )),
-            my_deathwing: non_zero(self.deathwing_discount(true)),
-            opp_deathwing: non_zero(self.deathwing_discount(false)),
+            // 死亡之翼 / 葛拉卡 / 基尔加丹：「不知道」（观测作废，复审 H-151）与「没有」在 VM 里都是缺省，
+            // 徽章层靠 [`Self::unknown_counters`] 区分
+            my_deathwing: self.deathwing_discount(true).and_then(non_zero),
+            opp_deathwing: self.deathwing_discount(false).and_then(non_zero),
             my_friendly_attacks: non_zero(cs.my_friendly_attacks),
             opp_friendly_attacks: non_zero(cs.opp_friendly_attacks),
             my_beasts_summoned: non_zero(cs.my_beasts_summoned),
             opp_beasts_summoned: non_zero(cs.opp_beasts_summoned),
-            my_golakka: non_zero(self.latest_of_side(&cs.golakka_buff, true)),
-            opp_golakka: non_zero(self.latest_of_side(&cs.golakka_buff, false)),
-            my_kiljaeden: non_zero(self.latest_of_side(&cs.kiljaeden_buff, true)),
-            opp_kiljaeden: non_zero(self.latest_of_side(&cs.kiljaeden_buff, false)),
+            my_golakka: self
+                .latest_of_side(&cs.golakka_buff, true)
+                .and_then(non_zero),
+            opp_golakka: self
+                .latest_of_side(&cs.golakka_buff, false)
+                .and_then(non_zero),
+            my_kiljaeden: self
+                .latest_of_side(&cs.kiljaeden_buff, true)
+                .and_then(non_zero),
+            opp_kiljaeden: self
+                .latest_of_side(&cs.kiljaeden_buff, false)
+                .and_then(non_zero),
             // 对角色施法（`card-support-questions.md` Q17，HDT `SpellsPlayedInCharactersCounter`）：整局确定成功的次数，
             // 历史有缺口就不出（复审 H-39）
             my_target_spells: cs
@@ -861,8 +913,41 @@ impl Tracker {
             opp_leyline_trigger: non_zero(opp_of(&cs.leyline_trigger)),
             my_asteroid: non_zero(my_of(&cs.asteroid_damage)),
             opp_asteroid: non_zero(opp_of(&cs.asteroid_damage)),
+            // R12：按打出方记的本回合连击牌数；敌方英雄受击次数按英雄的控制者记，所以两侧对调着取。
+            // `None` 只表示不知道（徽章整格不出，H-111 的做法）：重连 / 中途接入所在的回合有一段没看到
+            //（`unobserved_turn`，口径同 H-30 的非公平游戏；复审 G2-L2c-2），或这一侧本回合打出过是不是连击说不准的牌
+            //（复审 G2-L2c-1）；看全了没打出 / 没受击写 0。战棋不记这两项，照旧缺省（战棋金标不随这项变动）
+            my_combo_this_turn: combo_window_known(me).then(|| my_of(&cs.combo_this_turn)),
+            opp_combo_this_turn: combo_window_known(opp_pid).then(|| opp_of(&cs.combo_this_turn)),
+            my_enemy_hero_hits_this_turn: turn_window_known
+                .then(|| opp_of(&cs.hero_hits_this_turn)),
+            opp_enemy_hero_hits_this_turn: turn_window_known
+                .then(|| my_of(&cs.hero_hits_this_turn)),
+            my_discarded: non_zero(self.discarded(true)),
+            opp_discarded: non_zero(self.discarded(false)),
+            my_fel_spells: non_zero(school_casts(&cs.my_spell_schools, "FEL")),
+            opp_fel_spells: non_zero(school_casts(&cs.opp_spell_schools, "FEL")),
+            my_renferal: non_zero(r.count_played_against(&cs.my_played, T::RenferalIds)),
+            opp_renferal: non_zero(r.count_played_against(&cs.opp_played, T::RenferalIds)),
+            // 召唤动物伙伴的牌多召唤的个数（第十二轮第 12 族 / Q17 5b）：游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`
+            //（4629，HDT `ExtraAnimalCompanionCounter` 同源；全量快照会重发，不受断线缺口影响；复审 G2-L5c-2）
+            my_animal_companion: non_zero(my_of(&cs.extra_animal_companion)),
+            opp_animal_companion: non_zero(opp_of(&cs.extra_animal_companion)),
             ..CountersVM::default()
         }
+    }
+
+    /// 本局弃掉的牌数（第十二轮 L2b，Firestone `cardsDiscarded`）：本侧墓地里的弃牌条目之和。战棋里手牌进墓地是酒馆流程
+    /// （法术用掉、刷新收回），不是弃牌，按 0 不出（也让战棋金标不随这项变动）。
+    fn discarded(&self, mine: bool) -> i64 {
+        if self.bg.bg_mode {
+            return 0;
+        }
+        count_discarded(if mine {
+            &self.cs.my_grave
+        } else {
+            &self.cs.opp_grave
+        })
     }
 
     /// 星灵随从累计减费（`card-support-questions.md` Q17，HDT `ProtossMinionCostReductionCounter`）：本侧灵能之力之和。
@@ -879,11 +964,17 @@ impl Tracker {
     /// 卡牌 dbfId 按先后转成卡名；一格也没有时为 `None`，卡库查不到的编号跳过。
     fn ashalon_adapt_names(&self, mine: bool) -> Option<Vec<String>> {
         let me = self.cs.my_player_id;
-        let names: Vec<String> = self
-            .cs
-            .ashalon_adapts
-            .values()
-            .filter(|(controller, _)| (*controller == me) == mine)
+        let side = || {
+            self.cs
+                .ashalon_adapts
+                .values()
+                .filter(move |(controller, _)| (*controller == me) == mine)
+        };
+        // 任一格是作废观测（−1，H-151）：这一侧的进化名单拿不准，整枚不出
+        if side().any(|(_, slots)| slots.iter().any(|dbf| *dbf < 0)) {
+            return None;
+        }
+        let names: Vec<String> = side()
             .flat_map(|(_, slots)| slots.iter().copied())
             .filter(|dbf| *dbf > 0)
             .filter_map(|dbf| self.cards.get_by_dbf(dbf).map(|c| c.name.clone()))
@@ -891,25 +982,64 @@ impl Tracker {
         (!names.is_empty()).then_some(names)
     }
 
-    /// 死亡之翼减费（`card-support-questions.md` Q17，HDT `DeathwingDiscount`）：本侧奥卓克希昂附魔记的减费之和。
-    fn deathwing_discount(&self, mine: bool) -> i64 {
+    /// 死亡之翼减费（`card-support-questions.md` Q17，HDT `DeathwingDiscount`）：本侧奥卓克希昂附魔记的减费之和；
+    /// 本侧任一张附魔的观测作废（账上值 `None`，复审 H-151）则整个和「不知道」（`None`）。
+    fn deathwing_discount(&self, mine: bool) -> Option<i64> {
         let me = self.cs.my_player_id;
         self.cs
             .deathwing_discounts
             .values()
             .filter(|(controller, _)| (*controller == me) == mine)
-            .fold(0_i64, |sum, (_, value)| sum.saturating_add(*value))
+            .try_fold(0_i64, |sum, (_, value)| Some(sum.saturating_add((*value)?)))
     }
 
-    /// 按控制者记的最近一次值，取本侧的（`card-support-questions.md` Q17：葛拉卡、基尔加丹）。
-    fn latest_of_side(&self, values: &IndexMap<i64, i64>, mine: bool) -> i64 {
+    /// 按控制者记的最近一次值，取本侧的（`card-support-questions.md` Q17：葛拉卡、基尔加丹）：没见过为 `Some(0)`，
+    /// 最近一次观测作废（账上值 `None`，复审 H-151）为「不知道」（`None`）。
+    fn latest_of_side(&self, values: &IndexMap<i64, Option<i64>>, mine: bool) -> Option<i64> {
         let me = self.cs.my_player_id;
         values
             .iter()
             .filter(|(controller, _)| (**controller == me) == mine)
             .map(|(_, value)| *value)
             .next_back()
-            .unwrap_or(0)
+            .unwrap_or(Some(0))
+    }
+
+    /// 追踪器明确说「不知道」数值的计数（复审 H-151）：`TAG_SCRIPT_DATA_NUM_*` 观测作废后账上只剩作废标记，
+    /// 而 [`CountersVM`] 里死亡之翼 / 葛拉卡 / 基尔加丹的 `Option<i64>` 只有「没有」（缺省 = 0）没有「不知道」，
+    /// 所以另给悬浮层徽章一张表（[`crate::counters::badges::BadgeInput::with_unknown`]），这些项任何模式都不出；
+    /// 深渊诅咒的 `None` 本就是「不知道」，为口径一致也列入；阿沙隆按两格里的 −1 作废标记判。我方在前、对手在后；都知道时为空表。
+    #[must_use]
+    pub fn unknown_counters(&self) -> Vec<crate::counters::badges::UnknownCounter> {
+        use crate::counters::SpecialCounterId as C;
+        use hm_contract::ipc::CounterSide;
+        let mut out = Vec::new();
+        for (side, mine) in [(CounterSide::Mine, true), (CounterSide::Opp, false)] {
+            if self.abyssal_curse_given(mine).is_none() {
+                out.push((C::AbyssalCurse, side));
+            }
+            if self.deathwing_discount(mine).is_none() {
+                out.push((C::Deathwing, side));
+            }
+            if self.latest_of_side(&self.cs.golakka_buff, mine).is_none() {
+                out.push((C::Golakka, side));
+            }
+            if self.latest_of_side(&self.cs.kiljaeden_buff, mine).is_none() {
+                out.push((C::Kiljaeden, side));
+            }
+            // 阿沙隆：本侧任一附魔的任一格是作废观测（−1）→ 进化名单拿不准（`ashalon_adapt_names` 同口径回 `None`）
+            let me = self.cs.my_player_id;
+            if self
+                .cs
+                .ashalon_adapts
+                .values()
+                .filter(|(controller, _)| (*controller == me) == mine)
+                .any(|(_, slots)| slots.iter().any(|dbf| *dbf < 0))
+            {
+                out.push((C::Ashalon, side));
+            }
+        }
+        out
     }
 
     /// 本侧进场过几张表内附魔（`card-support-questions.md` Q17：星界自动机、青玉展品、白银之手新兵增益）。
@@ -998,17 +1128,16 @@ impl Tracker {
     }
 
     /// 深渊诅咒（`card-support-questions.md` Q20，按 HDT `AbyssalCurseCounter`）：本侧给对方的诅咒，即对方控制的诅咒最近一次的
-    /// 伤害值；没见过时为 0。
+    /// 伤害值；没见过时为 0，最近一次观测作废（账上值 `None`，复审 H-151）时「不知道」（`None`，整侧不出）。
     fn abyssal_curse_given(&self, mine: bool) -> Option<i64> {
         let me = self.cs.my_player_id;
-        let latest = self
-            .cs
+        self.cs
             .abyssal_curse_latest
             .iter()
             .filter(|(controller, _)| (**controller == me) != mine)
             .map(|(_, value)| *value)
-            .next_back();
-        Some(latest.unwrap_or(0))
+            .next_back()
+            .unwrap_or(Some(0))
     }
 
     /// 我方已知协同牌：初始牌表 / 备牌区，以及本局进手或已打出的牌。
@@ -1179,17 +1308,18 @@ impl Tracker {
         vm.my_kindred_synergy = only_true(touches(&my_ids, T::KindredCounterCards));
         vm.my_rafaam_synergy = only_true(touches(&my_ids, T::RafaamCounterCards));
         vm.my_cthun_abilities_synergy = only_true(touches(&my_ids, T::CthunAbilityCounterCards));
+        // 两位古神的协同表（`specialCounters.json`，TD-E-109；此前写死 BE_017 / BE_784）
         vm.my_deathrattle_summons_synergy = my_ids
             .iter()
             .chain(self.cs.my_hand.values())
             .chain(self.cs.my_played.keys())
-            .any(|id| crate::card_id::strip_set_prefix(id) == "BE_017")
+            .any(|id| r.counter_table_contains(T::DeathrattleSummonsCounterCards, id))
             .then_some(true);
         vm.my_minion_mana_synergy = my_ids
             .iter()
             .chain(self.cs.my_hand.values())
             .chain(self.cs.my_played.keys())
-            .any(|id| crate::card_id::strip_set_prefix(id) == "BE_784")
+            .any(|id| r.counter_table_contains(T::MinionManaCounterCards, id))
             .then_some(true);
 
         vm.opp_overload_synergy = mech(&opp_cards, "OVERLOAD");
@@ -1256,12 +1386,12 @@ impl Tracker {
         vm.opp_deathrattle_summons_synergy = opp_ids
             .iter()
             .chain(self.cs.opp_hand.values().filter_map(|c| c.card_id.as_ref()))
-            .any(|id| crate::card_id::strip_set_prefix(id) == "BE_017")
+            .any(|id| r.counter_table_contains(T::DeathrattleSummonsCounterCards, id))
             .then_some(true);
         vm.opp_minion_mana_synergy = opp_ids
             .iter()
             .chain(self.cs.opp_hand.values().filter_map(|c| c.card_id.as_ref()))
-            .any(|id| crate::card_id::strip_set_prefix(id) == "BE_784")
+            .any(|id| r.counter_table_contains(T::MinionManaCounterCards, id))
             .then_some(true);
         vm.my_died_all_synergy = only_true(touches(&my_ids, T::DiedAllCounterCards));
         vm.opp_died_all_synergy = only_true(touches(&opp_ids, T::DiedAllCounterCards));
@@ -1304,6 +1434,31 @@ impl Tracker {
         vm.opp_protoss_synergy = only_true(touches(&opp_ids, T::ProtossCounterCards));
         vm.my_leyline_synergy = only_true(touches(&my_ids, T::LeylineCounterCards));
         vm.opp_leyline_synergy = only_true(touches(&opp_ids, T::LeylineCounterCards));
+        // `card-support-20261106` R12：两枚现成计数器（英雄技能次数 / 友方随从阵亡）的自动显示表
+        vm.my_hero_power_synergy = only_true(touches(&my_ids, T::HeroPowerCounterCards));
+        vm.opp_hero_power_synergy = only_true(touches(&opp_ids, T::HeroPowerCounterCards));
+        vm.my_died_synergy = only_true(touches(&my_ids, T::DiedCounterCards));
+        vm.opp_died_synergy = only_true(touches(&opp_ids, T::DiedCounterCards));
+        // R12：亚基巨怪 / 狡诈的郊狼（Firestone `cards` 门控：牌库 / 手牌 / 已打出有该卡）
+        vm.my_combo_this_turn_synergy = only_true(touches(&my_ids, T::ComboThisTurnCounterCards));
+        vm.opp_combo_this_turn_synergy = only_true(touches(&opp_ids, T::ComboThisTurnCounterCards));
+        vm.my_enemy_hero_hits_this_turn_synergy =
+            only_true(touches(&my_ids, T::EnemyHeroHitsCounterCards));
+        vm.opp_enemy_hero_hits_this_turn_synergy =
+            only_true(touches(&opp_ids, T::EnemyHeroHitsCounterCards));
+        vm.my_discarded_synergy = only_true(touches(&my_ids, T::DiscardedCounterCards));
+        vm.opp_discarded_synergy = only_true(touches(&opp_ids, T::DiscardedCounterCards));
+        vm.my_fel_spells_synergy = only_true(touches(&my_ids, T::FelSpellsCounterCards));
+        vm.opp_fel_spells_synergy = only_true(touches(&opp_ids, T::FelSpellsCounterCards));
+        vm.my_renferal_synergy = only_true(touches(&my_ids, T::RenferalIds));
+        vm.opp_renferal_synergy = only_true(touches(&opp_ids, T::RenferalIds));
+        // 动物伙伴（第十二轮第 12 族 / Q17 5b）：我方按牌表拉起；对手侧只在对手亮出（打出）过塔雅时拉起，
+        // 不按对手的已知牌表——对手有没有召唤动物伙伴的牌与计数无关，0 次时没有可说的（U-7；复审 G2-L5c-3）
+        vm.my_animal_companion_synergy =
+            only_true(touches(&my_ids, T::AnimalCompanionCounterCards));
+        vm.opp_animal_companion_synergy = only_true(Some(
+            r.count_played_against(&self.cs.opp_played, T::TalyaIds) > 0,
+        ));
 
         (my_ceaseless, opp_ceaseless)
     }
@@ -1372,7 +1527,10 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             opp_automaton my_jade_display opp_jade_display my_recruit_buff_atk opp_recruit_buff_atk
             my_recruit_buff_hp opp_recruit_buff_hp my_protoss opp_protoss my_leyline_cost
             opp_leyline_cost my_leyline_effect opp_leyline_effect my_leyline_trigger
-            opp_leyline_trigger my_asteroid opp_asteroid;
+            opp_leyline_trigger my_asteroid opp_asteroid my_combo_this_turn opp_combo_this_turn
+            my_enemy_hero_hits_this_turn opp_enemy_hero_hits_this_turn my_discarded opp_discarded
+            my_fel_spells opp_fel_spells my_renferal opp_renferal my_animal_companion
+            opp_animal_companion;
         optional_lists: my_kindred_races opp_kindred_races my_kindred_schools opp_kindred_schools
             my_ashalon opp_ashalon;
         flags:
@@ -1414,7 +1572,13 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             my_target_spells_synergy opp_target_spells_synergy my_healed_synergy opp_healed_synergy
             my_automaton_synergy opp_automaton_synergy my_jade_display_synergy
             opp_jade_display_synergy my_recruit_buff_synergy opp_recruit_buff_synergy
-            my_protoss_synergy opp_protoss_synergy my_leyline_synergy opp_leyline_synergy;
+            my_protoss_synergy opp_protoss_synergy my_leyline_synergy opp_leyline_synergy
+            my_hero_power_synergy opp_hero_power_synergy my_died_synergy opp_died_synergy
+            my_combo_this_turn_synergy opp_combo_this_turn_synergy
+            my_enemy_hero_hits_this_turn_synergy opp_enemy_hero_hits_this_turn_synergy
+            my_discarded_synergy opp_discarded_synergy my_fel_spells_synergy
+            opp_fel_spells_synergy my_renferal_synergy opp_renferal_synergy
+            my_animal_companion_synergy opp_animal_companion_synergy;
     }
 }
 
@@ -1550,7 +1714,8 @@ mod tests {
         );
     }
 
-    /// CDB-2：打出过补充事实未知、卡面又没有连击的牌，连击计数不出数；卡面上已有连击的未知牌照常算。
+    /// CDB-2：打出过补充事实未知、卡面又没有连击的牌，连击计数不出数；卡面上已有连击的未知牌照常算；
+    /// 卡库查不到的牌也不出数（复审 H-161）。
     #[test]
     fn combo_is_unknown_after_a_card_with_unknown_facts() {
         let card = |id: &str, mechanics: &[&str]| crate::cards_db::CardData {
@@ -1564,7 +1729,20 @@ mod tests {
             .iter()
             .map(|(id, n)| ((*id).to_owned(), *n))
             .collect();
-        assert_eq!(count_played_combo(&played, &cards), Some(2));
+        assert_eq!(
+            count_played_combo(&played, &cards),
+            None,
+            "打出过卡库查不到的 GONE：不知道（H-161）"
+        );
+        let played: IndexMap<String, i64> = [("C1", 2), ("N1", 1), ("GONE", 0)]
+            .iter()
+            .map(|(id, n)| ((*id).to_owned(), *n))
+            .collect();
+        assert_eq!(
+            count_played_combo(&played, &cards),
+            Some(2),
+            "查不到的牌计数 0（没真打出）不影响"
+        );
         cards.unknown_facts = vec!["N1".into()];
         assert_eq!(count_played_combo(&played, &cards), None);
         cards.unknown_facts = vec!["C1".into()];
@@ -1869,6 +2047,9 @@ mod tests {
                 opp_deck_left: 30,
                 my_spell_results_lost: false,
                 opp_spell_results_lost: false,
+                history_gap: None,
+                turn: 3,
+                unknown: &[],
             }
             .with_spell_results_lost(lost.0, lost.1),
         );

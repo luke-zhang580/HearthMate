@@ -1234,6 +1234,8 @@ pub fn compose_frame(
         bg_session_pins,
         cards,
         spell_results_lost,
+        history_gap,
+        unknown_counters,
         client_table,
         ..
     } = engine;
@@ -1277,7 +1279,13 @@ pub fn compose_frame(
     // WASM 批 4 O-04：留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
     attach_mulligan_stage(&mut snapshot, data);
     // WASM 批 4（O-03）：悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
-    attach_counter_badges(&mut snapshot, &shell.settings.1, spell_results_lost);
+    attach_counter_badges(
+        &mut snapshot,
+        &shell.settings.1,
+        spell_results_lost,
+        history_gap,
+        &unknown_counters,
+    );
     // WASM 批 5（O-06）：竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
     attach_arena_draft(&mut snapshot, &shell.settings.1);
     // WASM 批 4（O-02）：原型云端胜率（`opp.archetype.cloudWr`）与对手面板 VM——读脱敏之后的对手名、本帧
@@ -1601,17 +1609,22 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
 /// 悬浮层计数徽章（WASM 批 4，O-03；[`hm_core::counters::badges`]）：`AppState.counterBadges`，宿主每帧恒给
 /// （计数器模块关着 / 本帧没有 `counters` 时为空表）。纯计算，读本帧已叠好的 `counters` / `game` / `opp` / `deck`
 /// 与下发给渲染层的那份脱敏设置分片（`showCounters` / `counterModes` / `clickThroughLocked` 都不是密钥），
-/// 以及引擎锁内带出的两侧「施放结果丢失」（快照里没有）；
+/// 以及引擎锁内带出的两侧「施放结果丢失」、本局历史缺口（复审 H-152）与「不知道」的计数（复审 H-151；快照里都没有）；
 /// 不读时钟，内容不变时热帧去重照常生效。渲染层的「+N」展开态是窗口里的会话记忆，不进宿主。
 fn attach_counter_badges(
     snapshot: &mut hm_core::types::AppState,
     settings: &Value,
     (mine_lost, opp_lost): (bool, bool),
+    history_gap: Option<hm_core::counters::badges::HistoryGap>,
+    unknown: &[hm_core::counters::badges::UnknownCounter],
 ) {
     use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
     let settings = BadgeSettings::from_settings_json(settings);
     let badges = counter_badges(
-        &BadgeInput::from_state(snapshot, &settings).with_spell_results_lost(mine_lost, opp_lost),
+        &BadgeInput::from_state(snapshot, &settings)
+            .with_spell_results_lost(mine_lost, opp_lost)
+            .with_history_gap(history_gap)
+            .with_unknown(unknown),
     );
     snapshot.counter_badges = Some(badges);
 }

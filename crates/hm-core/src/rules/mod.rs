@@ -181,6 +181,16 @@ impl RuleSet {
             })
             .collect();
         set.issues.extend(bad);
+        // 拼装半段引用的生成池分支要真的存在（复审 H-135：`DINO_434` 的过滤器只在 genPool.json 写一份）
+        let dangling = set.assemble.unresolved_gen_pool_branches(&set.gen_pool);
+        if !dangling.is_empty() {
+            set.issues.push(RuleDataIssue {
+                file: "assemble.json".to_owned(),
+                reason: format!(
+                    "relationOverrides 引用的生成池分支不存在 {dangling:?}（genPool.json 该组件缺条目或分支 label 不符），该半段不出"
+                ),
+            });
+        }
         set
     }
 
@@ -341,6 +351,12 @@ impl RuleSet {
     #[must_use]
     pub fn deck_condition_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
         self.pools.deck_condition_of(card_id)
+    }
+
+    /// 手牌条件（本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗）。
+    #[must_use]
+    pub fn hand_condition_of(&self, card_id: &str) -> Option<&pools::HandCondition> {
+        self.pools.hand_condition_of(card_id)
     }
 
     /// TS `outFinder.genPoolOf`。
@@ -505,8 +521,10 @@ mod tests {
         // IR-A2-01：generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
         // CORE_EDR_001（条数不变）；manual 补 EDR_001（梦境牌）与 TLC_479（邪能野兽）两条（121 → 123）
         // 37.0：`cargo xtask build-genpool --cards`（HSJSON 255026）生成段 +8（BE_055 / 220 / 256 / 264 / 749 / 780 / 854、
-        // EDR_271），JAIL_200 改（451 → 459）
-        assert_eq!(rules.gen_pool().generated().len(), 459);
+        // EDR_271），JAIL_200 改（451 → 459）；
+        // 2026-11-07 复审 H-135：删掉被 manual 段同 id 覆盖的 28 条死条目（459 → 431），两段从此不重叠；
+        // 秘制配料 JAIL_201 挪到 manual（431 → 430）
+        assert_eq!(rules.gen_pool().generated().len(), 430);
         // 37.0 黑暗帝国的统治：manual 补 BE 22 条（生成器只扫可收集卡、且解析不了的子句）（123 → 145）
         // 2026-11-03～04 全卡首批：复制 / 回手、腐蚀分支、未施放学派等（145 → 167）；
         // 256589：DINO_434 双生成池、JAIL_379 牌库法术池（167 → 169）。
@@ -516,8 +534,16 @@ mod tests {
         // 改手写覆盖（不排除同名）、新登记“其他 / 另一 / 不同”5 张（→ 488）；
         // 2026-11-07：`card-support-questions.md` Q8 小朋友 `JAIL_458t4` 的任意职业战吼随从池（→ 489）；
         // `card-support-questions.md` Q19 登山地图 `TLC_464` 的“没打出过的类型”池（→ 490）；
-        // R22b 幼虫三张（→ 493）；R22 N2 起始手牌池两张（→ 495）；`card-support-questions.md` Q8 克罗米 `TIME_103` 改走抽牌池（→ 494）。
-        assert_eq!(rules.gen_pool().manual().len(), 494);
+        // R22b 幼虫三张（→ 493）；R22 N2 起始手牌池两张（→ 495）；`card-support-questions.md` Q8 克罗米 `TIME_103` 改走抽牌池（→ 494）；
+        // 第十二轮 L1（Firestone 19.3.2 真缺口的规则数据组）25 条：戈隆巨人 / 符文剑 / 埃博克的打出记录池、米米尔隆观测名单、
+        // 腐臭吞噬者 19 张变形、商品卖家 / 卡洛夫 / 具象炉石、福尔摩斯与秘会硬币的固定身份、11 张衍生卡复用父卡过滤器、
+        // 造假者与月神祝福的「可用的」费用上限（→ 519）。
+        // H-118：泥沼巨钳龙虾人 BT_106 的相邻随从池在手里算不出、在场时战吼已结算，永远展不开，删（→ 518）。
+        // `card-support-questions.md` Q17 第 5b 批动物伙伴升级 `MEND_300` / `MEND_303` / `MEND_307`（→ 521，L5c；复审 G2-L5c-1
+        // 改成「当前伙伴费用 + 偏移」的野兽池，条数不变）。
+        // 复审 H-134：狂野版猛禽先驱 `CORE_EDR_004` 剥前缀后的键 `EDR_004`（→ 522，L12）；秘制配料 `JAIL_201` 从生成段挪到手写段
+        // （卡文「随机德鲁伊牌」不限类型，生成器按类型写法与之不同；→ 523）。
+        assert_eq!(rules.gen_pool().manual().len(), 523);
         assert_eq!(rules.oracles().rules().len(), 10);
         // U-8：HSJSON 256589 卡文带“每局一次”的 7 张
         assert_eq!(rules.once_per_game().rules().len(), 7);
@@ -560,15 +586,31 @@ mod tests {
                 .map(|t| t.ids.len())
         };
         // `card-support-questions.md` Q16：乐坛灾星玛加萨、克洛诺戈尔；“如果你的牌库里没有 X”的 50 张（复刻与原版共用，44 条；
-        // 复审 H-77 补了 4 条）
+        // 复审 H-77 补了 4 条）；R12 L3a "started with no duplicates / spells" 的 10 张看起始卡组（→ 54）；
+        // 第十二轮 L3b 手牌条件 7 张（`conditionKind`：CATA_557 / CATA_EVENT_002 / CATA_213 /
+        // MEND_041 / MEND_043 / JAIL_311 / JAIL_456，54 → 61）
         assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
-        assert_eq!(table_len("DECK_CONDITION_RULES"), Some(44));
+        assert_eq!(table_len("DECK_CONDITION_RULES"), Some(61));
+        // H-119：给手牌赋予亡语的附魔——骑士塔瑞萨 `DRG_235e`、装备瓦兰奈尔 `LOOT_500e`（卡文核过：
+        // 附魔自带 Deathrattle，来源卡写「in your hand」；给场上随从的不收）
+        assert_eq!(table_len("DEATHRATTLE_GRANTING_ENCHANTMENTS"), Some(2));
         // `card-support-questions.md` Q17：第 1 批全场阵亡、鲜血符文两张激活牌表（52 → 54），第 2 批 7 张（54 → 61），
-        // 第 3 批 8 张（61 → 69），第 4 批 8 张（69 → 77），第 5a 批 6 张（77 → 83）
-        assert_eq!(rules.special_counters().tables().len(), 83);
+        // 第 3 批 8 张（61 → 69），第 4 批 8 张（69 → 77），第 5a 批 6 张（77 → 83）；
+        // `card-support-20261106` R12：英雄技能次数 / 友方随从阵亡两枚现成计数器的自动显示表（83 → 85）、
+        // 亚基巨怪 / 狡诈的郊狼两张（85 → 87）；TD-E-109：tracker 写死的两位古神协同表与四古神表（87 → 90）；
+        // 第十二轮 L2b 弃牌数 / 邪能法术数 / 雷弗拉尔 3 张（90 → 93）；第 5b 批动物伙伴 / 塔雅 3 张（93 → 96，L5c）；
+        // 复审 G2-L5c-4：锐目侦察兵 `LOOKOUT_IDS` 从 `tracker/pools.rs` 迁出（96 → 97，L17）
+        assert_eq!(rules.special_counters().tables().len(), 97);
+        // TD-E-109：此前写死在 tracker 里的卡号迁进各表的新段
+        assert_eq!(rules.secrets().faceless_enigma().len(), 1);
+        assert_eq!(rules.secrets().past_secret_enchantments().len(), 3);
+        assert_eq!(rules.oracles().fizzle_sources().len(), 1);
+        assert_eq!(rules.deck_affect().passive_hero_powers().len(), 1);
+        assert_eq!(rules.deck_model().setup_deck_copy_creators().len(), 1);
+        assert_eq!(rules.deck_model().unreliable_creators().len(), 6);
         // `card-support-questions.md` Q17 第 4 批：治疗量 `AMOUNT_HEALED_THIS_GAME`（23 → 24）；
-        // 第 5a 批：魔网额外触发、小行星额外伤害（24 → 26）
-        assert_eq!(rules.special_counters().player_counter_tags().len(), 26);
+        // 第 5a 批：魔网额外触发、小行星额外伤害（24 → 26）；第 5b 批：塔雅的 `EXTRA_ANIMAL_COMPANION`（26 → 27，复审 G2-L5c-2）
+        assert_eq!(rules.special_counters().player_counter_tags().len(), 27);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 6);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
@@ -843,6 +885,35 @@ mod tests {
         assert!(rules.gen_pool_of("A").is_none(), "不得按放宽的过滤器出池");
         assert!(rules.gen_pool_of("B").is_none());
         assert!(rules.gen_pool_of("OK").is_some());
+    }
+
+    /// 复审 H-135：生成段与手写段同 id 的那份生成条目是死数据，装表要留痕（覆盖照旧生效）。
+    #[test]
+    fn h135_gen_pool_sections_must_not_overlap() {
+        let (rules, issues) = load_one(
+            "genPool.json",
+            &serde_json::json!({
+                "schema": super::gen_pool::SCHEMA,
+                "generated": { "rules": {
+                    "A": { "type": "SPELL", "anyClass": true, "excludeSelf": false },
+                    "B": { "type": "MINION", "cost": 8 },
+                } },
+                "manual": { "rules": {
+                    "B": { "type": "MINION", "cost": 8, "excludeMechanic": "COLOSSAL" },
+                    "C": { "type": "SPELL" },
+                } },
+            }),
+        );
+        assert!(has(&issues, "同 id [\"B\"]"), "{issues:?}");
+        assert!(!has(&issues, "\"A\""), "不重叠的 id 不留痕：{issues:?}");
+        // 覆盖照旧：合并表取手写段那份，三条都在
+        assert_eq!(
+            rules
+                .gen_pool_of("B")
+                .and_then(|f| f.exclude_mechanic.as_deref()),
+            Some("COLOSSAL")
+        );
+        assert_eq!(rules.gen_pool().rules().len(), 3);
     }
 
     #[test]
@@ -1142,6 +1213,46 @@ mod tests {
             "红龙女王的生成池照旧"
         );
         assert!(rules.deck_condition_of("DRG_089").is_some());
+    }
+
+    /// 第十二轮 L3b：七张手牌条件卡登在 `deckCondition` 段（`conditionKind`），不落进牌库过滤器那张表，
+    /// 也没有别的动态区块规则抢位置。
+    #[test]
+    fn hand_conditions_load_from_repo_tables() {
+        use super::pools::HandCondition;
+        let rules = RuleSet::load(&repo_rules_dir());
+        let want = [
+            ("CATA_557", HandCondition::PlayedThisGame),
+            (
+                "CATA_EVENT_002",
+                HandCondition::SchoolThisTurn {
+                    school: "FIRE".to_owned(),
+                },
+            ),
+            ("CATA_213", HandCondition::StartMinionCost { total: 100 }),
+            ("MEND_041", HandCondition::LastTurnNoMinion),
+            ("MEND_043", HandCondition::LastTurnNoMinion),
+            ("JAIL_311", HandCondition::DeckAtLeast { min: 25 }),
+            ("JAIL_456", HandCondition::DeckAtLeast { min: 25 }),
+        ];
+        for (id, rule) in &want {
+            assert_eq!(rules.hand_condition_of(id), Some(rule), "{id}");
+            assert_eq!(
+                rules.hand_condition_of(&format!("CORE_{id}")),
+                Some(rule),
+                "{id}"
+            );
+            assert!(rules.deck_condition_of(id).is_none(), "{id} 不是牌库过滤器");
+            assert!(
+                rules.draw_pool_of(id).is_none()
+                    && rules.deck_affect_of(id).is_none()
+                    && rules.gen_pool_of(id).is_none()
+                    && rules.oracle_of(id).is_none()
+                    && rules.pool_kind_of(id).is_none(),
+                "{id} 另有动态区块规则"
+            );
+        }
+        assert!(rules.hand_condition_of("TIME_449").is_none());
     }
 
     /// 多分支生成池只有一个合计未知数，界面分不到各支，所以不能有哪一支确定装着身份隐藏的牌

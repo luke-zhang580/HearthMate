@@ -120,27 +120,87 @@ impl PoolUnknowns {
     }
 }
 
-pub(super) fn hand_pool_filter(filter: &DrawPoolFilter) -> GenPoolFilter {
-    GenPoolFilter {
-        card_type: filter.card_type.clone(),
-        mechanic: filter.mechanic.clone(),
-        race: filter.race.clone(),
-        cost: filter.cost,
-        min_cost: filter.min_cost,
-        max_cost: filter.max_cost,
-        attack: filter.attack,
-        health: filter.health,
-        has_race: filter.has_race,
-        spell_school: filter.spell_school.clone(),
-        ids: filter.ids.clone(),
-        rarity: filter.rarity.clone(),
-        any: filter
-            .any
-            .as_ref()
-            .map(|any| any.iter().map(hand_pool_filter).collect()),
+/// 对手侧手牌联动：把手牌来源规则的抽牌过滤器换成手牌生成池过滤器（B1-5 / H-121）。
+///
+/// **穷尽解构**，不写 `..`：[`DrawPoolFilter`] 加减字段这里就编不过，逼着决定新字段在对手侧搬不搬。
+/// 13 个单卡形态键原样搬过去（两侧同一判定）；另外 11 个键在对手侧没有等价物，出现即返回 `None`
+///（整块不出，不把条件静默放宽成更大的池）——它们恰是装表时对手牌来源规则拒收的那组
+///（[`crate::rules::pools::uses_set_keys`] ∪ [`crate::rules::pools::uses_deck_only_card_keys`]），
+/// 我方侧 [`hand_affect_cards`] 也不按它们判，所以今天的表里到不了；这里是第二道门，逐键理由：
+///
+/// | 键 | 为什么不带 |
+/// | --- | --- |
+/// | `excludeSelf` / `highestCost` / `lowestCost` | 整个候选集合上的判定；两侧的手牌联动都只做单卡匹配 |
+/// | `notInInitialDeck` / `playedThisGame` | 要逐张来源账 / 打出账；对手没有对称的账 |
+/// | `duplicates` / `highestCostCopies` / `lowestCostCopies` | 牌库清单专用的按张数判定 |
+/// | `neutral` / `oddCost` | 只在牌库判定实现的单卡键，生成池过滤器没有对应字段 |
+/// | `startDeck` | 看的是起始卡组而不是当前牌库（R12 L3a 起始牌库条件）；对手的起始卡组无从得知 |
+pub(super) fn hand_pool_filter(filter: &DrawPoolFilter) -> Option<GenPoolFilter> {
+    let DrawPoolFilter {
+        card_type,
+        mechanic,
+        race,
+        cost,
+        min_cost,
+        max_cost,
+        attack,
+        health,
+        has_race,
+        spell_school,
+        ids,
+        any,
+        rarity,
+        exclude_self,
+        not_in_initial_deck,
+        highest_cost,
+        lowest_cost,
+        neutral,
+        odd_cost,
+        duplicates,
+        highest_cost_copies,
+        lowest_cost_copies,
+        played_this_game,
+        start_deck,
+    } = filter;
+    if exclude_self.is_some()
+        || not_in_initial_deck.is_some()
+        || highest_cost.is_some()
+        || lowest_cost.is_some()
+        || neutral.is_some()
+        || odd_cost.is_some()
+        || duplicates.is_some()
+        || highest_cost_copies.is_some()
+        || lowest_cost_copies.is_some()
+        || played_this_game.is_some()
+        || start_deck.is_some()
+    {
+        return None;
+    }
+    let any = match any {
+        Some(subs) => Some(
+            subs.iter()
+                .map(hand_pool_filter)
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        None => None,
+    };
+    Some(GenPoolFilter {
+        card_type: card_type.clone(),
+        mechanic: mechanic.clone(),
+        race: race.clone(),
+        cost: *cost,
+        min_cost: *min_cost,
+        max_cost: *max_cost,
+        attack: *attack,
+        health: *health,
+        has_race: *has_race,
+        spell_school: spell_school.clone(),
+        ids: ids.clone(),
+        rarity: rarity.clone(),
+        any,
         source: Some(GenPoolSource::Hand),
         ..GenPoolFilter::default()
-    }
+    })
 }
 
 /// 状态费用 / 相对费用解析后同样按费用筛选，未解析的过滤器与解析后的判定一致。
@@ -200,11 +260,14 @@ pub fn last_played_turn_of(side_is_me: bool, game_turn: i64, my_turn: bool) -> O
     (t >= 1).then_some(t)
 }
 
-/// TS `fizzleHandPreview`：打出前快照口径，只去掉一张 Fizzle（`ETC_113`）。
+/// TS `fizzleHandPreview`：打出前快照口径，只去掉一张拍快照的牌（摄影师菲兹尔本体）。
+///
+/// `is_fizzle_source`：这张牌打出会拍快照（`oracles.json` 的 `fizzleSources`，TD-E-109；
+/// 此前写死 `ETC_113`）。
 #[must_use]
 pub fn fizzle_hand_preview(
     hand: impl Iterator<Item = String>,
-    oracle_base_id: &dyn Fn(&str) -> String,
+    is_fizzle_source: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
     let mut skipped = false;
     let mut out = Vec::new();
@@ -212,7 +275,7 @@ pub fn fizzle_hand_preview(
         if id.is_empty() {
             continue;
         }
-        if !skipped && oracle_base_id(&id) == "ETC_113" {
+        if !skipped && is_fizzle_source(&id) {
             skipped = true;
             continue;
         }
@@ -447,11 +510,13 @@ pub fn exclude_gen_pool_self(
 ///
 /// 无职业限定时只做形态匹配——牌已经在这一区里了，再按「玩家职业 + 中立」裁一遍
 /// 会把偷来 / 发现来的异职业牌误删。`classOnly` / `excludePlayerClass` /
-/// `poolClasses` 三者任一存在时职业仍是规则的一部分，走完整匹配。
+/// `poolClasses` / `playerClassOrNeutral` 任一存在时职业仍是规则的一部分，走完整匹配
+///（最后一个只随精确 id 集出现，今天的表里只有收藏来源的米米尔隆 `BE_588` 用它）。
 #[must_use]
 pub fn zone_matches_gen_pool(card: &CardData, filter: &GenPoolFilter, klass: Option<&str>) -> bool {
     let class_locked = filter.class_only == Some(true)
         || filter.exclude_player_class == Some(true)
+        || filter.player_class_or_neutral == Some(true)
         || filter
             .pool_classes
             .as_deref()
@@ -674,11 +739,93 @@ pub fn mixtape_oracle_cards(
 #[cfg(test)]
 mod tests {
     use super::{
-        fizzle_hand_preview, hand_pool_needs_attack, hand_pool_needs_cost, last_played_turn_of,
-        sort_gen_pool,
+        fizzle_hand_preview, hand_pool_filter, hand_pool_needs_attack, hand_pool_needs_cost,
+        last_played_turn_of, sort_gen_pool,
     };
     use crate::cards_db::CardData;
-    use crate::rules::gen_pool::GenPoolFilter;
+    use crate::rules::gen_pool::{GenPoolFilter, GenPoolSource};
+    use crate::rules::pools::{DrawPoolFilter, DRAW_POOL_FILTER_KEYS};
+
+    /// 13 个单卡形态键逐一搬到对手侧的手牌生成池过滤器（含 `any` 子池），来源固定为手牌（B1-5 / H-121）。
+    #[test]
+    fn hand_pool_filter_carries_every_single_card_key() {
+        let draw: DrawPoolFilter = serde_json::from_value(serde_json::json!({
+            "type": "MINION", "mechanic": "DEATHRATTLE", "race": "BEAST", "cost": 3,
+            "minCost": 1, "maxCost": 5, "attack": 2, "health": 4, "hasRace": true,
+            "spellSchool": "FEL", "ids": ["A_1", "B_2"], "rarity": "LEGENDARY",
+            "any": [{ "type": "SPELL", "spellSchool": "FROST" }, { "race": "MURLOC" }]
+        }))
+        .expect("合法抽牌过滤器");
+        let want: GenPoolFilter = serde_json::from_value(serde_json::json!({
+            "source": "hand",
+            "type": "MINION", "mechanic": "DEATHRATTLE", "race": "BEAST", "cost": 3,
+            "minCost": 1, "maxCost": 5, "attack": 2, "health": 4, "hasRace": true,
+            "spellSchool": "FEL", "ids": ["A_1", "B_2"], "rarity": "LEGENDARY",
+            "any": [
+                { "source": "hand", "type": "SPELL", "spellSchool": "FROST" },
+                { "source": "hand", "race": "MURLOC" }
+            ]
+        }))
+        .expect("合法生成池过滤器");
+        assert_eq!(hand_pool_filter(&draw), Some(want));
+        assert_eq!(
+            hand_pool_filter(&DrawPoolFilter::default()),
+            Some(GenPoolFilter {
+                source: Some(GenPoolSource::Hand),
+                ..GenPoolFilter::default()
+            })
+        );
+    }
+
+    /// 对手侧没有等价物的 11 个键：任一出现（含藏在 `any` 子池里）就整块不出，而不是静默丢掉放宽条件。
+    /// 与 13 个搬运键合起来正好是 [`DRAW_POOL_FILTER_KEYS`] 全集——过滤器加键而这里没决定，编译先红。
+    #[test]
+    fn hand_pool_filter_refuses_keys_without_an_opponent_side_meaning() {
+        let refused = [
+            ("excludeSelf", serde_json::json!(true)),
+            ("notInInitialDeck", serde_json::json!(false)),
+            ("highestCost", serde_json::json!(true)),
+            ("lowestCost", serde_json::json!(true)),
+            ("neutral", serde_json::json!(true)),
+            ("oddCost", serde_json::json!(false)),
+            ("duplicates", serde_json::json!(true)),
+            ("highestCostCopies", serde_json::json!(2)),
+            ("lowestCostCopies", serde_json::json!(1)),
+            ("playedThisGame", serde_json::json!(true)),
+            ("startDeck", serde_json::json!(true)),
+        ];
+        let carried = [
+            "type",
+            "mechanic",
+            "race",
+            "cost",
+            "minCost",
+            "maxCost",
+            "attack",
+            "health",
+            "hasRace",
+            "spellSchool",
+            "ids",
+            "any",
+            "rarity",
+        ];
+        let mut all: Vec<&str> = refused.iter().map(|(k, _)| *k).chain(carried).collect();
+        all.sort_unstable();
+        let mut keys = DRAW_POOL_FILTER_KEYS.to_vec();
+        keys.sort_unstable();
+        assert_eq!(all, keys, "搬运键 ∪ 拒收键 ≠ 过滤器全部键");
+        for (key, value) in refused {
+            let top: DrawPoolFilter =
+                serde_json::from_value(serde_json::json!({ "type": "MINION", key: value }))
+                    .expect(key);
+            assert_eq!(hand_pool_filter(&top), None, "{key} 在顶层");
+            let nested: DrawPoolFilter = serde_json::from_value(
+                serde_json::json!({ "any": [{ "type": "SPELL" }, { key: value }] }),
+            )
+            .expect(key);
+            assert_eq!(hand_pool_filter(&nested), None, "{key} 在 any 子池");
+        }
+    }
 
     #[test]
     fn hand_pool_needs_cover_resolved_costs_and_odd_attack() {
@@ -720,10 +867,37 @@ mod tests {
     #[test]
     fn fizzle_preview_drops_exactly_one_self() {
         let hand = ["ETC_113", "X", "CORE_ETC_113"].map(String::from);
-        let base = |id: &str| crate::card_id::strip_set_prefix(id).to_string();
+        let is_source = |id: &str| crate::card_id::strip_set_prefix(id) == "ETC_113";
         assert_eq!(
-            fizzle_hand_preview(hand.into_iter(), &base),
+            fizzle_hand_preview(hand.into_iter(), &is_source),
             vec!["X".to_string(), "CORE_ETC_113".to_string()]
+        );
+    }
+
+    /// TD-E-109：拍快照的牌按仓库 `oracles.json` 的 `fizzleSources` 判——快照 `ETC_113t` 虽是
+    /// fizzle 查询卡，预览里不去掉它；谓词什么都不认（空表）时一张不去。
+    #[test]
+    fn fizzle_preview_follows_the_fizzle_sources_table() {
+        use crate::tracker::rules_api::RulesProvider as _;
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("data")
+            .join("rules");
+        let rules = crate::rules::RuleSet::load(&dir);
+        let hand = ["ETC_113t", "CORE_ETC_113", "X", "ETC_113"].map(String::from);
+        assert_eq!(
+            fizzle_hand_preview(hand.clone().into_iter(), &|id| rules.fizzle_source(id)),
+            vec![
+                "ETC_113t".to_string(),
+                "X".to_string(),
+                "ETC_113".to_string()
+            ]
+        );
+        let none = crate::tracker::rules_api::NoRules;
+        assert_eq!(
+            fizzle_hand_preview(hand.clone().into_iter(), &|id| none.fizzle_source(id)),
+            hand.to_vec()
         );
     }
 }

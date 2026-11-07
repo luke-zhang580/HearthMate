@@ -8,7 +8,7 @@
 //!
 //! | 组 | 键 | 策略 |
 //! | --- | --- | --- |
-//! | history | 83 项：标量 41 / Map 6 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04）、来源账 / 奥秘触发次数 / 备牌区 4 | 合成局与离场后重连无条件恢复（其中 5 项走重放命中，见下） |
+//! | history | 85 项：标量 41 / Map 8 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继；Map 里 2 项是未来的时光流汇的账，第十二轮 L4b）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04）、来源账 / 奥秘触发次数 / 备牌区 4 | 合成局与离场后重连无条件恢复（其中 5 项走重放命中，见下） |
 //! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId`（Rust 另加调度记录 `mulligan_capture`，WP-4B），共 7 项 | 无条件恢复 |
 //! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit`（Rust 另加牌库实体的创建者 `my_deck_creator`，IR-A2-06-r1），共 6 项 | 仅当 `activeCode` 与快照一致 |
 //!
@@ -84,7 +84,8 @@ pub struct ReconnectSnapshot {
 }
 
 /// history 组：标量 / Map / Set / 深拷贝（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继）、
-/// IR-A-03 补收、对手奥秘推断（IR2-I2-04），另加来源账、奥秘触发次数、备牌区，以及 Q8 已发射星舰。
+/// IR-A-03 补收、对手奥秘推断（IR2-I2-04），另加来源账、奥秘触发次数、备牌区、Q8 已发射星舰，以及第十二轮的
+/// 塔雅计次 / 动物伙伴升级记录。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectHistory {
     // ── 整局历史：非起始卡组来源账（R20）、奥秘触发次数、备牌区的候选与已取出实体 ──
@@ -95,6 +96,14 @@ pub struct ReconnectHistory {
     pub sideboard_taken: IndexMap<i64, (i64, i64)>,
     /// `card-support-questions.md` Q8：本局已发射星舰（`LAUNCHPAD` 1 → 0），快照重放看不到这次跳变。
     pub starships_launched: Vec<super::session::StarshipLaunch>,
+    /// 第十二轮：黑角烧掉的牌 / 囤积者弃掉的牌 / 挖掘工消灭的牌，按发起实体记（`r12-parser-spec.md`
+    /// 第 4 / 5 项）。特效与块内区移动都是一次性的，快照重放重建不出来。
+    pub deck_burned_by: IndexMap<i64, super::session::ActorCards>,
+    pub discarded_by_entity: IndexMap<i64, super::session::ActorCards>,
+    pub excavator_removed: IndexMap<i64, super::session::ActorCards>,
+    /// Q17 5b：动物伙伴升级记录——来自 `SUB_SPELL_END` 特效事件，快照重放看不到（塔雅计次改读玩家标签 4629，
+    /// 全量快照会重发，不进这里；复审 G2-L5c-2）。
+    pub companion_upgrades: Vec<super::session::CompanionUpgrade>,
     // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS` 的后继，41 项）──
     pub death_seq: i64,
     pub my_minions_died: i64,
@@ -148,6 +157,11 @@ pub struct ReconnectHistory {
     pub entity_drawers: IndexMap<i64, String>,
     pub opp_premium: IndexMap<String, i64>,
     pub my_hand_creator: IndexMap<i64, String>,
+    /// 未来的时光流汇（第十二轮 L4b / G3-D1）：地标本次使用召唤的随从 `(块序号, 卡号)`、复制进手时绑定的身份。
+    /// 断线前进手的复制在快照里只剩顶层的 `CREATED→HAND`，不在任何块里，重放既推不回来也不新建绑定（G3-D2）；
+    /// 绑定靠这里带回。召唤记录带回来只是整组照搬：块序号进程内单调递增，重连后不会再有同序号的块，它不再命中。
+    pub conflux_latest_summon: IndexMap<i64, (i64, String)>,
+    pub conflux_hand_guess: IndexMap<i64, String>,
     // ── Set（TS `RECONNECT_HISTORY_SET_KEYS`）──
     pub opp_deck_debited: IndexSet<i64>,
     pub opp_deck_generated: IndexSet<i64>,
@@ -161,6 +175,11 @@ pub struct ReconnectHistory {
     pub opp_hand: IndexMap<i64, super::session::OppHandRec>,
     pub opp_summoned: IndexMap<String, super::session::OppSummonedRec>,
     pub opp_hand_buffs: IndexMap<i64, IndexMap<i64, String>>,
+    /// 圣母给对手手牌的费用修正（第十二轮 L5a）：按块结束时的站位推算出来的历史，全量实体快照重建不出
+    /// （对手手牌没有 `COST`、附魔无卡号），按实体整表带回。快照重放到对手手里的实体同时被记成「修正未知」
+    /// （`ConstructedSession::opp_hand_cost_unknown`，L5a-1），读点对它们回 `None`——带回的值只保住账面，
+    /// 不会当确定值显示；重放到别的区的条目随区移动清掉。
+    pub opp_hand_cost_delta: IndexMap<i64, i64>,
     pub my_hand_gained: IndexMap<i64, super::session::HandGained>,
     pub my_deck_known: IndexMap<i64, super::session::DeckKnownEntry>,
     pub opp_deck_known: IndexMap<i64, super::session::DeckKnownEntry>,
@@ -246,6 +265,10 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         sideboard_offers: cs.sideboard_offers.clone(),
         sideboard_taken: cs.sideboard_taken.clone(),
         starships_launched: cs.starships_launched.clone(),
+        deck_burned_by: cs.deck_burned_by.clone(),
+        discarded_by_entity: cs.discarded_by_entity.clone(),
+        excavator_removed: cs.excavator_removed.clone(),
+        companion_upgrades: cs.companion_upgrades.clone(),
         death_seq: cs.death_seq,
         my_minions_died: cs.my_minions_died,
         opp_minions_died: cs.opp_minions_died,
@@ -297,6 +320,8 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         entity_drawers: cs.entity_drawers.clone(),
         opp_premium: cs.opp_premium.clone(),
         my_hand_creator: cs.my_hand_creator.clone(),
+        conflux_latest_summon: cs.conflux_latest_summon.clone(),
+        conflux_hand_guess: cs.conflux_hand_guess.clone(),
         opp_deck_debited: cs.opp_deck_debited.clone(),
         opp_deck_generated: cs.opp_deck_generated.clone(),
         stolen_hand: cs.stolen_hand.clone(),
@@ -308,6 +333,7 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         opp_hand: cs.opp_hand.clone(),
         opp_summoned: cs.opp_summoned.clone(),
         opp_hand_buffs: cs.opp_hand_buffs.clone(),
+        opp_hand_cost_delta: cs.opp_hand_cost_delta.clone(),
         my_hand_gained: cs.my_hand_gained.clone(),
         my_deck_known: cs.my_deck_known.clone(),
         opp_deck_known: cs.opp_deck_known.clone(),
@@ -340,6 +366,10 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.sideboard_offers = h.sideboard_offers.clone();
     cs.sideboard_taken = h.sideboard_taken.clone();
     cs.starships_launched = h.starships_launched.clone();
+    cs.deck_burned_by = h.deck_burned_by.clone();
+    cs.discarded_by_entity = h.discarded_by_entity.clone();
+    cs.excavator_removed = h.excavator_removed.clone();
+    cs.companion_upgrades = h.companion_upgrades.clone();
     cs.death_seq = h.death_seq;
     cs.my_minions_died = h.my_minions_died;
     cs.opp_minions_died = h.opp_minions_died;
@@ -391,6 +421,8 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.entity_drawers = h.entity_drawers.clone();
     cs.opp_premium = h.opp_premium.clone();
     cs.my_hand_creator = h.my_hand_creator.clone();
+    cs.conflux_latest_summon = h.conflux_latest_summon.clone();
+    cs.conflux_hand_guess = h.conflux_hand_guess.clone();
     cs.opp_deck_debited = h.opp_deck_debited.clone();
     cs.opp_deck_generated = h.opp_deck_generated.clone();
     cs.stolen_hand = h.stolen_hand.clone();
@@ -403,6 +435,7 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.opp_dbf_by_card_id.clear();
     cs.opp_summoned = h.opp_summoned.clone();
     cs.opp_hand_buffs = h.opp_hand_buffs.clone();
+    cs.opp_hand_cost_delta = h.opp_hand_cost_delta.clone();
     cs.reconnect_opp_hand_replay = h.opp_hand.clone();
     cs.reconnect_my_hand_gained_replay = h.my_hand_gained.clone();
     // 牌库已知牌整表还原
@@ -645,6 +678,10 @@ mod tests {
             // 来源账、奥秘触发次数、备牌区的候选与已取出实体：整局历史，不能由重连时的当前区域反推
             origin_history: _, once_per_game: _, secret_triggers: _, sideboard_offers: _, sideboard_taken: _,
             starships_launched: _,
+            // 第十二轮：按发起实体记的黑角烧牌 / 囤积者弃牌 / 挖掘工消灭账——一次性特效与块内区移动，重放重建不出
+            deck_burned_by: _, discarded_by_entity: _, excavator_removed: _,
+            // Q17 5b：SUB_SPELL_END 的动物伙伴升级记录，快照重放看不到特效
+            companion_upgrades: _,
             death_seq: _, my_minions_died: _, opp_minions_died: _, my_cards_drawn: _,
             opp_cards_drawn: _, my_dragons_played: _, opp_dragons_played: _, my_class_played: _,
             opp_class_played: _, my_hero_attacks: _, opp_hero_attacks: _, my_damage_on_turn: _,
@@ -659,8 +696,11 @@ mod tests {
             my_not_in_deck_played: _, opp_not_in_deck_played: _, opp_deck_imported: _,
             mulligan_count: _, opening_coin_play: _, my_spell_schools: _, opp_spell_schools: _,
             opp_deck_origin: _, entity_drawers: _, opp_premium: _, my_hand_creator: _, opp_deck_debited: _,
+            // 未来的时光流汇（第十二轮 L4b）：召唤它的随从可能已离场，快照重放推不回来
+            conflux_latest_summon: _, conflux_hand_guess: _,
             opp_deck_generated: _, stolen_hand: _, my_stolen_hand: _, secret_manual_excluded: _,
             my_grave: _, opp_grave: _, opp_entries: _, opp_summoned: _, opp_hand_buffs: _,
+            opp_hand_cost_delta: _,
             my_deck_known: _, opp_deck_known: _, deck_positions: _,
             // IR-A-03 补收
             my_hand_enter_turn: _, my_countered_played: _, opp_countered_played: _,
@@ -689,16 +729,25 @@ mod tests {
             my_name: _, opp_name: _, player_names: _, my_secret_cards: _, minions_in_play: _,
             unknown_type_in_play: _, board: _, mana: _, mana_used: _, temp_mana: _, hero_atk: _,
             spell_power: _, spell_power_double: _, leyline_effect_increase: _, weapon_atk: _, effect_damage_unlisted: _, entity_cost: _, hand_attack: _, hero_vitals: _, hero_entity_id: _,
+            // 在场英雄技能实体（月亮的祝福读它的 COST，L18）：快照重放 `CREATED → PLAY` 连 COST 一起重建
+            hero_power_entity: _,
+            // 圣母修正未知集（L5a-1）：正是快照重放到对手手里的 `CREATED → HAND` 把它建出来，不另存
+            opp_hand_cost_unknown: _,
             overload_owed: _, overload_locked: _, overload_this_game: _, corpses: _,
             corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
-            cthun_body: _, cthun_maw: _, cthun_heart: _, script_data_num1: _,
-            script_data_num2: _, script_data_num6: _, abyssal_curse_latest: _, deathwing_discounts: _, golakka_buff: _,
+            cthun_body: _, cthun_maw: _, cthun_heart: _, script_data_num1: _, script_data_invalid: _,
+            // `alt_text`（955）同 `script_data_num6`：实体标签在定义块收尾补发，快照重放重建（第十二轮第 11 族）
+            script_data_num2: _, script_data_num6: _, alt_text: _, abyssal_curse_latest: _, deathwing_discounts: _, golakka_buff: _,
             kiljaeden_buff: _, counter_enchants: _, protoss_discounts: _, ashalon_adapts: _, has_been_reborn: _, nightmare_bonus: _,
             parent_card: _, launchpad: _, launchpad_owner: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
+            // 第十二轮第 6 项的三个实体关联标签：全量快照按实体重放 1078 / 4 / 4240，与 Q8 五个标签同口径
+            linked_dbf: _, linked_entity: _, setaside_identity: _, shattered: _,
             titan_used3: _, titan_used4: _, herald: _, amount_healed: _, leyline_trigger: _, asteroid_damage: _,
+            // 塔雅的 `EXTRA_ANIMAL_COMPANION`（4629）：玩家标签，全量快照重发（复审 G2-L5c-2）
+            extra_animal_companion: _,
             cthun_abilities: _, assembled: _, forged_entities: _, turns_in_hand: _, ench_parent: _,
-            ench_cards: _, effects: _, quest_tag_cache: _, secret_classes: _, secret_locked: _,
+            ench_cards: _, grave_entity_cards: _, effects: _, quest_tag_cache: _, secret_classes: _, secret_locked: _,
             fatigue: _,
             // ── 不进快照：按回合滚动的临时量（重连落在某个回合中间，回合边界会重置它们）──
             my_cards_played_this_turn: _, opp_cards_played_this_turn: _,
@@ -708,8 +757,11 @@ mod tests {
             opp_elementals_last_turn: _, my_minions_died_this_turn: _,
             opp_minions_died_this_turn: _, extra_turn_candidate: _, current_player_at_turn: _,
             turn_start_wall: _, turn_played: _, turn_drawn: _, turn_graved: _,
+            combo_this_turn: _, combo_unknown_this_turn: _, hero_hits_this_turn: _,
             // ── 不进快照：按实体 / 按块的去重表（对应的打出、洗入、奥秘触发已记进上面的历史账）──
             countered: _, shuffle_blocks: _, play_seq: _, secret_trigger_blocks: _,
+            // ── 不进快照：只活在变异体自己那个 PLAY 块里的待定复制（块尾就消费掉）──
+            mutant_copies: _,
             // ── 不进快照：重连 / 中途接入所在的回合看不全，重连时置为未知 ──
             opp_hero_damaged_on_my_turn: _, unobserved_turn: _,
             // ── 不进快照：流水线与会话基础设施（来源键由 Tracker 另存进快照）──
@@ -768,6 +820,20 @@ mod tests {
         assert_eq!(fresh.opp_watch_posts_summoned, 2);
     }
 
+    /// 第十二轮 L5a：圣母给对手手牌的费用修正随快照往返（history 组，按实体整表）。它是按块结束时的
+    /// 站位推算出来的历史，重连的全量实体快照重建不出；重放后不在 `opp_hand` 的实体不会被读到。
+    #[test]
+    fn mother_hand_cost_delta_survives_reconnect_snapshot() {
+        let mut cs = ConstructedSession::default();
+        cs.opp_hand_cost_delta.insert(32, -5);
+        cs.opp_hand_cost_delta.insert(31, -4);
+        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+
+        let mut fresh = ConstructedSession::default();
+        let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
+        assert_eq!(fresh.opp_hand_cost_delta, cs.opp_hand_cost_delta);
+    }
+
     /// TRK-09：来源账（R20）、奥秘触发次数、备牌区、未确认与待定施法随快照往返。待定施法的
     /// 打出观测在采集时脱钩：恢复的是断线那一刻的结论，之后解析器再封口也不会改到快照里那一份。
     #[test]
@@ -787,6 +853,13 @@ mod tests {
                 pieces: vec!["SC_999p".into()],
                 has_unknown_piece: true,
             });
+        let actor = |card: &str| crate::tracker::session::ActorCards {
+            controller: 2,
+            cards: vec![card.to_owned()],
+        };
+        cs.deck_burned_by.insert(60, actor("CHEAP_A"));
+        cs.discarded_by_entity.insert(50, actor("HELD_A"));
+        cs.excavator_removed.insert(70, actor("TOP_A"));
         cs.my_unconfirmed_spells.insert("CS2_029".into(), 1);
         cs.opp_unconfirmed_spells.insert("EX1_277".into(), 2);
         let observation = PlayTargetObservation::pending(PlayTarget::NoTarget);
@@ -817,6 +890,9 @@ mod tests {
         assert_eq!(fresh.sideboard_offers, cs.sideboard_offers);
         assert_eq!(fresh.sideboard_taken, cs.sideboard_taken);
         assert_eq!(fresh.starships_launched, cs.starships_launched);
+        assert_eq!(fresh.deck_burned_by, cs.deck_burned_by);
+        assert_eq!(fresh.discarded_by_entity, cs.discarded_by_entity);
+        assert_eq!(fresh.excavator_removed, cs.excavator_removed);
         assert_eq!(fresh.my_unconfirmed_spells, cs.my_unconfirmed_spells);
         assert_eq!(fresh.opp_unconfirmed_spells, cs.opp_unconfirmed_spells);
         let [cast] = fresh.pending_spell_casts.as_slice() else {
@@ -894,6 +970,21 @@ mod tests {
             real_start.game_identity().map(|i| i.match_source_key),
             Some(own)
         );
+    }
+
+    /// 第十二轮 L4b：未来的时光流汇的两本账随 history 组无条件往返（召唤它的随从可能已离场，快照重放推不回来）。
+    #[test]
+    fn conflux_future_bindings_survive_reconnect_snapshot() {
+        let mut cs = ConstructedSession::default();
+        cs.conflux_latest_summon.insert(50, (7, "DRAGON_Y".into()));
+        cs.conflux_hand_guess.insert(61, "DRAGON_X".into());
+        cs.conflux_hand_guess.insert(63, "DRAGON_Y".into());
+        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+
+        let mut fresh = ConstructedSession::default();
+        let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
+        assert_eq!(fresh.conflux_latest_summon, cs.conflux_latest_summon);
+        assert_eq!(fresh.conflux_hand_guess, cs.conflux_hand_guess);
     }
 
     /// IR-A2-06-r1：牌库实体的创建者跟着卡组组走——卡组码一致才恢复；换了卡组不恢复

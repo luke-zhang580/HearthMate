@@ -153,10 +153,23 @@ pub enum SpecialCounterId {
     Leyline,
     /// 小行星的额外伤害（HDT `AsteroidExtraDamageCounter`，`card-support-questions.md` Q17）
     Asteroid,
+    /// 本回合打出的连击牌数（Firestone `aqirGoliath`：亚基巨怪 `BE_721` 每张减 (2)，R12）
+    ComboThisTurn,
+    /// 本回合敌方英雄受到伤害的次数（Firestone `heroDamageInstancesThisTurn`：狡诈的郊狼 `TIME_047` 每次减 (1)，R12）
+    EnemyHeroHitsThisTurn,
+    /// 本局弃掉的牌数（Firestone `cardsDiscarded`：地狱公爵 / 鲜血女王兰娜瑟尔，第十二轮 L2b）
+    Discarded,
+    /// 本局施放的邪能法术数（Firestone `felSpells`：贪婪的邪能钓鱼者，第十二轮 L2b）
+    FelSpells,
+    /// 本局打出雷弗拉尔的次数（Firestone `renferalTheMalignant`，第十二轮 L2b）
+    Renferal,
+    /// 每张召唤动物伙伴的牌会召唤几个 = 1 + 本局塔雅·陆行多召唤的个数（游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`，
+    /// HDT `ExtraAnimalCompanionCounter` 同源；`card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族）
+    AnimalCompanion,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 82] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 88] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -241,6 +254,12 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 82] = {
         C::Ashalon,
         C::Leyline,
         C::Asteroid,
+        C::ComboThisTurn,
+        C::EnemyHeroHitsThisTurn,
+        C::Discarded,
+        C::FelSpells,
+        C::Renferal,
+        C::AnimalCompanion,
     ]
 };
 

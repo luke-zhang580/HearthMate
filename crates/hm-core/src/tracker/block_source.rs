@@ -1,0 +1,346 @@
+//! 第十二轮消费侧（`r12-parser-spec.md` 第 3 / 4 / 5 项）：块发起实体、PLAY 目标实体与 `SUB_SPELL_END`。
+//!
+//! 解析器在 [`ZoneBlockCtx`](crate::events::ZoneBlockCtx) 上新带了两项——`block_source_entity`
+//! （最内层 POWER / TRIGGER 块的发起实体）与 `play_target_entity`（打出者自己 PLAY 块的 `Target=`）——
+//! 并对白名单特效发 [`PowerEvent::SubSpellEnd`](crate::events::PowerEvent::SubSpellEnd)。四族各取所需：
+//!
+//! | 族 | 读什么 | 记什么 |
+//! | --- | --- | --- |
+//! | 战争大师黑角 `CATA_720` | DeckBurn 特效的 `SUB_SPELL_END`：来源实体 + `Targets[i]` | [`deck_burned_by`](super::session::ConstructedSession::deck_burned_by)：烧掉的双方牌库牌 |
+//! | 宝石囤积者 `CATA_897` | 它的块里 HAND→GRAVEYARD 的非打出 / 块里进对手手牌的新牌 | [`discarded_by_entity`](super::session::ConstructedSession::discarded_by_entity)；亡语回手的那张按它定身份 |
+//! | 遗宝挖掘工 `TLC_109` | 它的块里 DECK→GRAVEYARD 的那张 | [`excavator_removed`](super::session::ConstructedSession::excavator_removed)；发现池 = 同稀有度 |
+//! | 恶念变异体 `CATA_697` | 它的块里进对手手牌的复制 + 它自己打出时的 `play_target_entity` | 复制的身份 = 目标手牌的已知身份 |
+//!
+//! 被消灭 / 弃掉的实体本身仍按原路走牌库扣减与墓地收集（[`super::constructed`] 的区移动流水线），这里只
+//! 补「哪个实体干的」这层归属。身份拿不准一律不猜（U-7）：来源实体解析不出的特效不记；目标手牌身份未知的
+//! 复制不标；同一个囤积者弃过两张不同的牌时回手的那张不标；几张被消灭的牌稀有度不一致时发现池整块不出。
+//!
+//! 三本账都是按事件累计的历史：重连 / 中途接入的缺口期间打出的那只整条缺失。不带实体的查询按方汇总，
+//! 汇总在 `play_timeline.has_gap()` 时整块不出（与通用弃牌池 / 阵亡池 H-117 同口径）；带实体的查询只看
+//! 那一只，它的战吼在缺口前记下就是完整的，照常给（D-57 预审 L5b-1）。
+
+use indexmap::IndexMap;
+
+use crate::card_id::strip_set_prefix;
+use crate::cards_db::CardData;
+use crate::rules::gen_pool::GenPoolFilter;
+use crate::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
+
+use super::constructed::{is_play_move, ZoneEv};
+use super::related::sort_gen_pool;
+use super::session::ActorCards;
+use super::Tracker;
+
+/// 战争大师黑角「战吼：消灭双方牌库中所有消耗 (2) 或更少的牌」。
+const BLACKHORN: &str = "CATA_720";
+/// 宝石囤积者「战吼：选择你手牌中的一张牌弃掉；亡语：拿回来，消耗 (1) 减少」。
+const HOARDER: &str = "CATA_897";
+/// 遗宝挖掘工「战吼：消灭你牌库顶的牌，发现一张同稀有度的牌」。
+const EXCAVATOR: &str = "TLC_109";
+/// 恶念变异体「战吼：选择你手牌中的一张邪能法术，获得一张复制」。
+const MUTANT: &str = "CATA_697";
+/// 黑角烧牌的特效（`power.rs` `SUB_SPELL_PREFABS` 里的那一个；驯服宠物的两个归塔雅 / 动物伙伴那一路）。
+const DECK_BURN_PREFAB: &str = "ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super";
+/// 黑角烧掉的牌的弹层标题「它从牌库消灭的牌」（字典键见 `lanes/L5b` / `lanes/L18` 的 `locale-edits.json`）：
+/// 列的只是这只（或这一方的）黑角烧掉的，不是本局全部从牌库消灭的牌，标题不能写成全局范围（D-57 预审 L5b-4）。
+const BURNED_TITLE_KEY: &str = "pop.genPoolBurned";
+/// 囤积者弃掉的牌的弹层标题「它弃掉的牌」：不沿用通用弃牌池的 `pop.genPoolDiscarded`「本局弃牌」——
+/// 弃牌套牌本局弃了很多张、悬停囤积者只列它弃的那一张，同一标题两种范围会被读成漏记。
+const DISCARDED_TITLE_KEY: &str = "pop.genPoolDiscardedBy";
+
+/// `subSpellEnd` 事件的借用视图（同 [`ZoneEv`] 的用法：分派器匹配时把字段借进来）。
+#[derive(Debug, Clone, Copy)]
+pub struct SubSpellEndEv<'a> {
+    pub prefab: &'a str,
+    pub source_entity_id: i64,
+    /// 来源实体的卡号（驯服宠物一类按卡号查表；黑角不用）。
+    pub source_card_id: &'a str,
+    pub controller: i64,
+    pub targets: &'a [i64],
+}
+
+impl Tracker {
+    /* ═══════════ 事件侧 ═══════════ */
+
+    /// `SUB_SPELL_END` 按 prefab 分派（第 4 项）：黑角的 DeckBurn 在这里；驯服宠物 / 迁徙的雷象 / 自由漫步的
+    /// `CATAFX_TamePet_*`（Q17 5b，`constructed.rs::note_tame_pet_sub_spell`）自己按 prefab 与来源卡过滤。战棋不发，收到也不记。
+    ///
+    /// DeckBurn 是通用复用特效（prefab 名 `ReuseFX_Generic_*`），只在来源卡就是黑角 `CATA_720` 时记账：别的牌
+    /// 将来若复用同一特效，不能混进黑角的汇总清单（D-57 预审 L5b-2）。
+    pub(super) fn on_sub_spell_end(&mut self, ev: SubSpellEndEv<'_>) {
+        if self.bg.bg_mode {
+            return;
+        }
+        self.note_tame_pet_sub_spell(
+            ev.prefab,
+            ev.source_entity_id,
+            ev.source_card_id,
+            ev.controller,
+        );
+        if ev.prefab == DECK_BURN_PREFAB && strip_set_prefix(ev.source_card_id) == BLACKHORN {
+            self.note_deck_burn(ev);
+        }
+    }
+
+    /// DeckBurn 特效结束：`Targets[i]` 就是这次烧掉的牌，身份取它们**烧掉那一刻**的卡号——同一块里先于
+    /// `SUB_SPELL_END` 到的 DECK→GRAVEYARD 区移动已把带卡号的那张写进 `grave_entity_cards`。来源实体连所在块
+    /// 都解析不出（0）时不知道是谁烧的，不记；烧掉那一刻没揭示身份的记空串，候选时只计数（U-7）。
+    fn note_deck_burn(&mut self, ev: SubSpellEndEv<'_>) {
+        if ev.source_entity_id <= 0 || ev.targets.is_empty() {
+            return;
+        }
+        let cards: Vec<String> = ev
+            .targets
+            .iter()
+            .map(|target| self.deck_exit_identity(*target).unwrap_or_default())
+            .collect();
+        let entry = self
+            .cs
+            .deck_burned_by
+            .entry(ev.source_entity_id)
+            .or_default();
+        if ev.controller > 0 {
+            entry.controller = ev.controller;
+        }
+        entry.cards.extend(cards);
+    }
+
+    /// 被烧实体烧掉那一刻的身份：进墓地的区移动带卡号时 `note_grave_entity_card` 记下的那一个
+    /// （`ConstructedSession::grave_entity_cards`）。不退回 `*_deck_origin`——那是「离库时」记下的身份，只在
+    /// 带身份回到牌库时才刷新，离库后变形、再隐藏着洗回牌库、再被烧掉的牌会被记成旧卡（D-57 预审 L5b-3）；
+    /// 烧掉时没揭示就是不知道，不拿旧身份猜。
+    fn deck_exit_identity(&self, entity_id: i64) -> Option<String> {
+        self.cs
+            .grave_entity_cards
+            .get(&entity_id)
+            .filter(|id| !id.is_empty())
+            .cloned()
+    }
+
+    /// 区移动里读块发起实体 / PLAY 目标实体（第 3 / 5 项）。在区移动流水线之后调用：对手手牌登记
+    /// （`track_opp_hand_enter`）已经写好，这里只给它补身份。回溯的逆向区移动（GAME_RESET 块）不是效果，不读。
+    pub(super) fn note_block_source_zone(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode || ev.synthesized_snapshot == Some(true) {
+            return;
+        }
+        let ctx = ev.block_ctx;
+        if ctx.in_game_reset {
+            return;
+        }
+        // 变异体自己的打出推迟到 PLAY 块尾才到：块内先进手的复制已在 `mutant_copies` 里等着
+        if is_play_move(ev) && strip_set_prefix(ev.card_id) == MUTANT {
+            self.resolve_mutant_copies(ev.entity_id, ctx.play_target_entity);
+        }
+        let Some(actor) = ctx.block_source_entity else {
+            return;
+        };
+        // 发起实体的卡号：块内移动的那张不是发起者自己时解析器才给（抽牌来源同一字段）
+        let actor_card = ctx.draw_source_card_id.as_deref().map(strip_set_prefix);
+        let owner = ev.from_controller.unwrap_or(ev.controller);
+        match (actor_card, ev.from, ev.to) {
+            (Some(HOARDER), "HAND", "GRAVEYARD") if !ev.being_played => {
+                note_actor_card(&mut self.cs.discarded_by_entity, actor, owner, ev.card_id);
+            }
+            (Some(HOARDER), _, "HAND") => self.note_hoarder_return(actor, ev),
+            (Some(EXCAVATOR), "DECK", "GRAVEYARD") => {
+                note_actor_card(&mut self.cs.excavator_removed, actor, owner, ev.card_id);
+            }
+            (Some(MUTANT), _, "HAND") => self.note_mutant_copy(actor, ev),
+            _ => {}
+        }
+    }
+
+    /// 囤积者的块里有牌进对手手牌（亡语拿回弃掉的那张）：身份 = 这个囤积者弃掉的牌。我方手牌本来可见，
+    /// 事件带着卡号的（同一实体从墓地回手）也不用补；它弃过两张不同的牌（复读战吼）时分不清是哪张，不标。
+    fn note_hoarder_return(&mut self, hoarder: i64, ev: &ZoneEv<'_>) {
+        if !ev.card_id.is_empty() || ev.controller == self.cs.my_player_id {
+            return;
+        }
+        let Some(card_id) = self
+            .cs
+            .discarded_by_entity
+            .get(&hoarder)
+            .and_then(|discarded| single_identity(&discarded.cards))
+        else {
+            return;
+        };
+        if let Some(rec) = self.cs.opp_hand.get_mut(&ev.entity_id) {
+            if rec.card_id.is_none() {
+                rec.card_id = Some(card_id);
+            }
+        }
+    }
+
+    /// 变异体的块里有身份未知的牌进对手手牌：先记下，等它自己的打出区移动带来目标实体。
+    fn note_mutant_copy(&mut self, mutant: i64, ev: &ZoneEv<'_>) {
+        if !ev.card_id.is_empty()
+            || ev.controller == self.cs.my_player_id
+            || !self.cs.opp_hand.contains_key(&ev.entity_id)
+        {
+            return;
+        }
+        self.cs
+            .mutant_copies
+            .entry(mutant)
+            .or_default()
+            .push(ev.entity_id);
+    }
+
+    /// 变异体打出（PLAY 块尾）：目标手牌身份已知才给块内的复制定身份；`Target=0` / 目标身份未知 → 不猜。
+    fn resolve_mutant_copies(&mut self, mutant: i64, target: Option<i64>) {
+        let Some(copies) = self.cs.mutant_copies.shift_remove(&mutant) else {
+            return;
+        };
+        let Some(identity) = target.and_then(|target| {
+            self.cs
+                .opp_hand
+                .get(&target)
+                .and_then(|rec| rec.card_id.clone())
+                .filter(|id| !id.is_empty())
+        }) else {
+            return;
+        };
+        for copy in copies {
+            if let Some(rec) = self.cs.opp_hand.get_mut(&copy) {
+                if rec.card_id.is_none() {
+                    rec.card_id = Some(identity.clone());
+                }
+            }
+        }
+    }
+
+    /* ═══════════ 候选 / 关联 ═══════════ */
+
+    /// 悬停黑角 / 囤积者 / 挖掘工的动态关联（照 Q8 历史池的形状）。`None` = 不是这几张；
+    /// `Some(None)` = 是，但此刻没东西或拿不准，整块不出。
+    pub(super) fn r12_block_source_related(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        entity_id: Option<i64>,
+    ) -> Option<Option<DynamicRelatedVM>> {
+        match strip_set_prefix(card_id) {
+            BLACKHORN => Some(self.actor_cards_related(
+                &self.cs.deck_burned_by,
+                side,
+                entity_id,
+                BURNED_TITLE_KEY,
+            )),
+            HOARDER => Some(self.actor_cards_related(
+                &self.cs.discarded_by_entity,
+                side,
+                entity_id,
+                DISCARDED_TITLE_KEY,
+            )),
+            EXCAVATOR => Some(self.relic_miner_related(card_id, side, entity_id)),
+            _ => None,
+        }
+    }
+
+    /// 某个实体名下的卡号（给了实体就只看它；没给按查询方汇总该方所有同名实体的）。空串 = 身份未揭示。
+    /// 汇总在历史有缺口时回 `None`（整块不出）：缺口期间打出的那只整条缺失，汇总清单不能当完整的给
+    /// （H-117 口径）；按实体查的那只记下了就是完整的，照常给。
+    fn actor_cards_of(
+        &self,
+        ledger: &IndexMap<i64, ActorCards>,
+        side: MatchSide,
+        entity_id: Option<i64>,
+    ) -> Option<Vec<String>> {
+        match entity_id {
+            Some(entity_id) => Some(
+                ledger
+                    .get(&entity_id)
+                    .map(|actor| actor.cards.clone())
+                    .unwrap_or_default(),
+            ),
+            None if self.cs.play_timeline.has_gap() => None,
+            None => {
+                let pid = self.related_player_id(side);
+                Some(
+                    ledger
+                        .values()
+                        .filter(|actor| pid > 0 && actor.controller == pid)
+                        .flat_map(|actor| actor.cards.iter().cloned())
+                        .collect(),
+                )
+            }
+        }
+    }
+
+    /// 烧掉 / 弃掉的牌列成卡表：同一张烧了两份就列两份（是账不是池）；身份未揭示或卡库查不到的只计数。
+    fn actor_cards_related(
+        &self,
+        ledger: &IndexMap<i64, ActorCards>,
+        side: MatchSide,
+        entity_id: Option<i64>,
+        title_key: &str,
+    ) -> Option<DynamicRelatedVM> {
+        let ids = self.actor_cards_of(ledger, side, entity_id)?;
+        let mut unknown = 0_i64;
+        let mut cards: Vec<CardData> = Vec::new();
+        for id in &ids {
+            match self.cards.get_by_alias(id).filter(|_| !id.is_empty()) {
+                Some(card) => cards.push(card.clone()),
+                None => unknown += 1,
+            }
+        }
+        if cards.is_empty() && unknown == 0 {
+            return None;
+        }
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            title_key: Some(title_key.to_owned()),
+            cards: sort_gen_pool(cards).iter().map(CardData::to_lite).collect(),
+            unknown_count: (unknown > 0).then_some(unknown),
+            ..DynamicRelatedVM::default()
+        })
+    }
+
+    /// 挖掘工的发现池：被消灭那张的稀有度 × 本职业 + 中立的发现池（规则层现成的 `rarity` 过滤器，
+    /// 职业未知时由 `related_filter` 隐藏）。没记到 / 身份未揭示 / 卡库没稀有度 / 几张稀有度不一致 → 不出；
+    /// 不带实体的汇总在历史有缺口时 → 不出（缺口期间那只漏掉会错放行「稀有度一致」）。
+    fn relic_miner_related(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        entity_id: Option<i64>,
+    ) -> Option<DynamicRelatedVM> {
+        let mut rarity: Option<String> = None;
+        for removed in self.actor_cards_of(&self.cs.excavator_removed, side, entity_id)? {
+            let found = self
+                .cards
+                .get_by_alias(&removed)
+                .filter(|_| !removed.is_empty())?
+                .rule_rarity()?;
+            if rarity.as_ref().is_some_and(|known| *known != found) {
+                return None;
+            }
+            rarity = Some(found);
+        }
+        let filter = GenPoolFilter {
+            rarity: Some(rarity?),
+            ..GenPoolFilter::default()
+        };
+        self.related_filter(card_id, &filter, side, entity_id)
+    }
+}
+
+/// 往某个发起实体名下记一张（空串 = 身份未揭示）；控制者只在解析得出时覆盖。
+fn note_actor_card(
+    ledger: &mut IndexMap<i64, ActorCards>,
+    actor: i64,
+    controller: i64,
+    card_id: &str,
+) {
+    let entry = ledger.entry(actor).or_default();
+    if controller > 0 {
+        entry.controller = controller;
+    }
+    entry.cards.push(card_id.to_owned());
+}
+
+/// 一批记录里唯一确定的身份：至少一张、全部已揭示且同一卡号；否则 `None`（不猜）。
+fn single_identity(cards: &[String]) -> Option<String> {
+    let first = cards.first().filter(|id| !id.is_empty())?;
+    cards.iter().all(|id| id == first).then(|| first.clone())
+}

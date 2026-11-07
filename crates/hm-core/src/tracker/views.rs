@@ -165,12 +165,14 @@ fn pools_vm_from(
     })
 }
 
-/// TS `graveVMFrom`。
+/// TS `graveVMFrom`。`pools_complete` 为假（重连 / 中途接入的缺口期间阵亡的随从不在墓地里，复审 B1-1 → H-117）
+/// 时两侧的机制池徽章（可复活 / 亡语 / 鱼人）与阵亡行的池标记整块不出，只保留逐张观测到的墓地行。
 #[must_use]
 pub fn grave_vm_from(
     my_grave: &IndexMap<String, GraveEntry>,
     opp_grave: &IndexMap<String, GraveEntry>,
     cards: &dyn CardsDb,
+    pools_complete: bool,
 ) -> Option<GraveVM> {
     if my_grave.is_empty() && opp_grave.is_empty() {
         return None;
@@ -178,8 +180,12 @@ pub fn grave_vm_from(
     let mut vm = GraveVM {
         mine: side_grave_vm(my_grave, cards),
         opp: side_grave_vm(opp_grave, cards),
-        pools: pools_vm_from(my_grave, cards),
-        opp_pools: pools_vm_from(opp_grave, cards),
+        pools: pools_complete
+            .then(|| pools_vm_from(my_grave, cards))
+            .flatten(),
+        opp_pools: pools_complete
+            .then(|| pools_vm_from(opp_grave, cards))
+            .flatten(),
         ..GraveVM::default()
     };
     // WASM 批 4 O-02：张数合计、区头池徽章、阵亡行池标记
@@ -195,11 +201,19 @@ pub struct BoardCombatSnap {
     pub damage: Option<i64>,
     pub flags: super::session::BoardFlags,
     pub titan_used: Option<i64>,
+    /// 可激活技能总数：四古神（黑暗帝国的统治，F1-01）4 项；其余可激活随从（泰坦）留空（= 3 项）。
+    pub titan_max: Option<i64>,
 }
 
 /// 从会话里取某实体的战斗快照（TS `tracker.ts:906-920` 的内联 `combatOf`）；会话里没有的项留空。
+///
+/// `is_old_god`：四古神名单在 `specialCounters.json` 的 `OLD_GOD_IDS`（TD-E-109，此前写死在本模块）。
 #[must_use]
-pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> BoardCombatSnap {
+pub fn board_combat_snap(
+    cs: &ConstructedSession,
+    entity_id: i64,
+    is_old_god: &dyn Fn(&str) -> bool,
+) -> BoardCombatSnap {
     let state = cs.board.get(&entity_id);
     // 古神第 4 项（F1-01）与泰坦共用的 1–3 合计
     let titan_used = titan_abilities_used(
@@ -212,12 +226,19 @@ pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> BoardCombat
         Some((Some(h), Some(d))) => (Some(h), Some(d)),
         _ => (None, None),
     };
+    let titan_used = (titan_used != 0).then_some(titan_used);
     BoardCombatSnap {
         atk: state.and_then(|s| s.atk),
         health,
         damage,
         flags: state.map(|s| s.flags).unwrap_or_default(),
-        titan_used: (titan_used != 0).then_some(titan_used),
+        titan_used,
+        titan_max: titan_used.and(
+            cs.minions_in_play
+                .get(&entity_id)
+                .filter(|m| is_old_god(&m.card_id))
+                .map(|_| 4),
+        ),
     }
 }
 
@@ -226,9 +247,6 @@ pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> BoardCombat
 pub fn titan_abilities_used(u1: i64, u2: i64, u3: i64) -> i64 {
     i64::from(u1 > 0) + i64::from(u2 > 0) + i64::from(u3 > 0)
 }
-
-/// 四古神（黑暗帝国的统治，F1-01）：各 4 项技能；其余可激活随从（泰坦）3 项。
-const OLD_GOD_CARD_IDS: [&str; 4] = ["BE_009", "BE_013", "BE_017", "BE_784"];
 
 /// TS `boardVMFrom`。
 #[must_use]
@@ -275,9 +293,7 @@ pub fn board_vm_from(
             immune: flags.immune.then_some(true),
             cant_attack: flags.cant_attack.then_some(true),
             titan_used: combat.titan_used,
-            titan_max: combat
-                .titan_used
-                .and(OLD_GOD_CARD_IDS.contains(&m.card_id.as_str()).then_some(4)),
+            titan_max: combat.titan_max,
             ..BoardMinionVM::default()
         };
         // WASM 批 4 O-02：关键词短标与身材文字
@@ -365,7 +381,7 @@ mod tests {
         let opp: IndexMap<String, GraveEntry> =
             [died("MUR", 2), died("PLAIN", 1)].into_iter().collect();
 
-        let vm = grave_vm_from(&mine, &opp, &cards).expect("两边都有牌，墓地面板不缺省");
+        let vm = grave_vm_from(&mine, &opp, &cards, true).expect("两边都有牌，墓地面板不缺省");
         let my_pools = vm.pools.expect("我方有阵亡随从");
         assert_eq!(my_pools.resurrect.count, 1);
         assert_eq!(my_pools.deathrattle.count, 0);
@@ -385,14 +401,47 @@ mod tests {
         let mine: IndexMap<String, GraveEntry> = [died("MUR", 1)].into_iter().collect();
         let opp: IndexMap<String, GraveEntry> = [discarded("PLAIN")].into_iter().collect();
 
-        let vm = grave_vm_from(&mine, &opp, &cards).expect("我方有牌");
+        let vm = grave_vm_from(&mine, &opp, &cards, true).expect("我方有牌");
         assert!(vm.pools.is_some());
         assert_eq!(vm.opp_pools, None, "对手只有弃牌，三池皆 0 → 缺省");
 
         // 两边都空：整个墓地面板缺省
         assert_eq!(
-            grave_vm_from(&IndexMap::new(), &IndexMap::new(), &cards),
+            grave_vm_from(&IndexMap::new(), &IndexMap::new(), &cards, true),
             None
+        );
+    }
+
+    /// B1-1 → H-117：墓地记录不完整（重连 / 中途接入的缺口）时两侧机制池徽章与阵亡行的池标记整块不出，
+    /// 逐张观测到的墓地行与张数合计照旧。
+    #[test]
+    fn incomplete_grave_hides_pool_badges_but_keeps_rows() {
+        let cards = db();
+        let mine: IndexMap<String, GraveEntry> = [died("MUR", 1)].into_iter().collect();
+        let opp: IndexMap<String, GraveEntry> =
+            [died("MUR", 2), discarded("PLAIN")].into_iter().collect();
+
+        let complete = grave_vm_from(&mine, &opp, &cards, true).expect("有墓地行");
+        assert!(complete.pools.is_some() && complete.opp_pools.is_some());
+        assert!(
+            complete.mine[0].pool_marks.is_some(),
+            "对照：记录完整时阵亡行带池标记"
+        );
+
+        let vm = grave_vm_from(&mine, &opp, &cards, false).expect("墓地行仍在");
+        assert_eq!(
+            (vm.pools, vm.opp_pools),
+            (None, None),
+            "三个机制池徽章整块不出"
+        );
+        assert_eq!((vm.mine.len(), vm.opp.len()), (1, 2), "观测到的墓地行照旧");
+        assert_eq!((vm.mine_total, vm.opp_total), (Some(1), Some(3)));
+        assert!(
+            vm.mine
+                .iter()
+                .chain(&vm.opp)
+                .all(|c| c.pool_marks.is_none()),
+            "阵亡行不再标「可复活 / 亡语 / 鱼人」"
         );
     }
 
@@ -475,15 +524,47 @@ mod tests {
         assert_eq!(titan_abilities_used(1, 1, 1), 3);
     }
 
-    /// F1-01：古神第 4 项技能与 1–3 合计（1–3 与泰坦共用标签）。
+    /// F1-01：古神第 4 项技能与 1–3 合计（1–3 与泰坦共用标签）；技能总数只给谓词认下的古神
+    /// （名单在 `specialCounters.json` 的 `OLD_GOD_IDS`，TD-E-109），泰坦与没用过技能的古神留空。
     #[test]
     fn old_god_fourth_ability_counts() {
         let mut cs = super::ConstructedSession::default();
+        let no_gods = |_: &str| false;
         cs.titan_used1.insert(7, 1);
         cs.titan_used4.insert(7, 1);
-        assert_eq!(super::board_combat_snap(&cs, 7).titan_used, Some(2));
+        assert_eq!(
+            super::board_combat_snap(&cs, 7, &no_gods).titan_used,
+            Some(2)
+        );
         cs.titan_used2.insert(7, 1);
         cs.titan_used3.insert(7, 1);
-        assert_eq!(super::board_combat_snap(&cs, 7).titan_used, Some(4));
+        let snap = super::board_combat_snap(&cs, 7, &no_gods);
+        assert_eq!((snap.titan_used, snap.titan_max), (Some(4), None));
+        for (eid, card_id) in [(7, "BE_013"), (8, "TTN_001"), (9, "BE_009")] {
+            cs.minions_in_play.insert(
+                eid,
+                super::MinionInPlay {
+                    controller: 1,
+                    card_id: card_id.to_owned(),
+                    seq: eid,
+                },
+            );
+        }
+        cs.titan_used1.insert(8, 1);
+        let old_god = |id: &str| id.starts_with("BE_");
+        assert_eq!(
+            super::board_combat_snap(&cs, 7, &old_god).titan_max,
+            Some(4)
+        );
+        assert_eq!(
+            super::board_combat_snap(&cs, 8, &old_god).titan_max,
+            None,
+            "泰坦不给总数"
+        );
+        assert_eq!(
+            super::board_combat_snap(&cs, 9, &old_god).titan_max,
+            None,
+            "没用过技能的古神不给总数"
+        );
     }
 }

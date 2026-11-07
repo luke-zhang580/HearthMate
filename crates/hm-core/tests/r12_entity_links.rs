@@ -1,0 +1,408 @@
+//! 第十二轮第 6 项（G 衍生 17 族第 11 / 12 / 14 / 16 / 17）：实体关联标签的消费侧。
+//! 解析器已按名字转发 `DISPLAY_CARD_ON_MOUSEOVER`（1078，关联牌 dbfId）/ `TAG_SCRIPT_DATA_ENT_1`（4，实体 id）/
+//! `SHATTERED`（4240，=1 才发）；本文件只测 tracker：阿扎达斯之锤 `BE_055t`、恐怖之卵 `EDR_454t`、上层精灵学徒
+//! `TIME_704t`（1078 → 单张）、乌索尔的光环 `EDR_259e1`（4 → 实体反查卡号 → 单张）、时间之沙 `TIME_EVENT_999t`
+//! 创建的牌（`SHATTERED` 门槛）。每族一条正例、一条「标签缺失不猜」。
+
+use hm_core::cards_db::{CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use hm_core::events::PowerEvent;
+use hm_core::log::power::PowerLogParser;
+use hm_core::rules::gen_pool::GenPoolFilter;
+use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::{effect_parser, lines};
+use hm_core::test_support::MapCardsDb;
+use hm_core::tracker::Tracker;
+use hm_core::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
+use std::path::PathBuf;
+
+fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
+    CardData {
+        id: id.into(),
+        dbf_id,
+        name: format!("卡{id}"),
+        cost: 3,
+        card_type: Some(card_type.into()),
+        collectible: true,
+        ..CardData::default()
+    }
+}
+
+/// 卡库替身：时间之沙 `TIME_EVENT_999t` 与另一张生成牌 `OTHER_GEN` 各有两张静态衍生物（对手手牌「候选」的取材），
+/// 其余照 [`MapCardsDb`]。
+struct LinkDb(MapCardsDb);
+
+impl CardsDb for LinkDb {
+    fn get(&self, card_id: &str) -> Option<&CardData> {
+        self.0.get(card_id)
+    }
+    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+        self.0.get_by_alias(card_id)
+    }
+    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+        self.0.get_by_dbf(dbf_id)
+    }
+    fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
+        let tokens = match card_id {
+            "TIME_EVENT_999t" => ["TOK_A", "TOK_B"],
+            "OTHER_GEN" => ["TOK_C", "TOK_D"],
+            _ => return RelatedGroups::default(),
+        };
+        RelatedGroups {
+            parents: Vec::new(),
+            tokens: tokens
+                .iter()
+                .filter_map(|id| self.0.get(id).cloned())
+                .collect(),
+        }
+    }
+    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
+        self.0.secrets_of_class(class, format)
+    }
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        self.0.collectible_pool(filter, format, klass)
+    }
+    fn class_of(&self, card_id: &str) -> Option<String> {
+        self.0.class_of(card_id)
+    }
+    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+        self.0.past_pool(filter, klass)
+    }
+    fn is_dark_gift(&self, card_id: &str) -> bool {
+        self.0.is_dark_gift(card_id)
+    }
+    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
+        self.0.pool_looks_like_dark_gifts(ids)
+    }
+    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
+        self.0.special_pool_key(ids)
+    }
+    fn is_standard_set(&self, set: &str) -> bool {
+        self.0.is_standard_set(set)
+    }
+    fn bg_minions_by_tier(&self) -> hm_core::cards_db::BgMinionPool {
+        self.0.bg_minions_by_tier()
+    }
+}
+
+/// 开局、本地玩家 1、对手 2、第 3 回合；真实 dbfId（锤 132338 / 蛋 114609 / 学徒 122590 / 光环 116020 /
+/// 时间之沙 122549；奥术飞弹 564、晦鳞巢母 122500 取自真机日志里的 1078 值）。
+fn tracker() -> Tracker {
+    let rules = RuleSet::load(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("data")
+            .join("rules"),
+    );
+    assert!(rules.rule_data_issues().is_empty());
+    let db = MapCardsDb::from_cards([
+        card("BE_055t", 132_338, "WEAPON"),
+        card("EDR_454t", 114_609, "MINION"),
+        card("TIME_704t", 122_590, "MINION"),
+        card("EDR_259e1", 116_020, "SPELL"),
+        card("TIME_EVENT_999t", 122_549, "SPELL"),
+        card("OTHER_GEN", 700, "SPELL"),
+        card("SPELL_A", 564, "SPELL"),
+        card("DRAGON_A", 122_500, "MINION"),
+        card("SPELL_B", 777, "SPELL"),
+        card("SPELL_C", 888, "SPELL"),
+        card("TOK_A", 901, "SPELL"),
+        card("TOK_B", 902, "SPELL"),
+        card("TOK_C", 903, "SPELL"),
+        card("TOK_D", 904, "SPELL"),
+    ]);
+    let mut t = Tracker::new(Box::new(LinkDb(db)))
+        .with_now(Box::new(|| 1_789_819_200_000))
+        .with_rules(Box::new(rules));
+    feed(
+        &mut t,
+        vec![
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::PlayerName {
+                player_id: 2,
+                name: "Opp#2".into(),
+            },
+            PowerEvent::Turn {
+                turn: 3,
+                current_player_id: 1,
+            },
+        ],
+    );
+    t
+}
+
+fn feed(t: &mut Tracker, evs: Vec<PowerEvent>) {
+    t.feed_power_events(&evs, false, true);
+}
+
+/// 场景行经解析器喂给 tracker（一批）。
+fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
+    feed(t, lines(p, text));
+}
+
+/// 解析器在对局中建好 `entities`（场景行，事件喂给 tracker）。开局、本地玩家与回合已由 [`tracker`] 直接喂入，
+/// 解析器只补自己的实体表。
+fn begun(t: &mut Tracker, entities: &str) -> PowerLogParser {
+    let mut p = effect_parser();
+    lines(&mut p, "@1 STEP=MAIN_READY");
+    log(t, &mut p, &format!("{entities}\n@1 STEP=MAIN_ACTION"));
+    p
+}
+
+fn related(
+    t: &Tracker,
+    card_id: &str,
+    side: MatchSide,
+    entity_id: Option<i64>,
+) -> Option<DynamicRelatedVM> {
+    t.dynamic_related_for(card_id, side, entity_id)
+}
+
+fn ids(t: &Tracker, card_id: &str, side: MatchSide, entity_id: Option<i64>) -> Option<Vec<String>> {
+    let vm = related(t, card_id, side, entity_id)?;
+    assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
+    assert_eq!(vm.title_key.as_deref(), Some("pop.linkedCard"));
+    Some(vm.cards.into_iter().map(|c| c.card_id).collect())
+}
+
+fn want(list: &[&str]) -> Option<Vec<String>> {
+    Some(list.iter().map(|id| (*id).to_owned()).collect())
+}
+
+/// 第 11 族：锤实体的 `DISPLAY_CARD_ON_MOUSEOVER` = 法术 dbfId → 悬停锤列那一张法术；独立 `TAG_CHANGE` 与定义块
+/// 里的数值写法（收尾补发）都认；随实体、不看查询方。
+#[test]
+fn hammer_lists_the_spell_named_by_display_card_on_mouseover() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "+100 BE_055t\n:t=W\n:p=1\n:z=PLAY");
+    assert!(
+        ids(&t, "BE_055t", MatchSide::Me, Some(100)).is_none(),
+        "标签到达前不出"
+    );
+    log(&mut t, &mut p, "@100 DISPLAY_CARD_ON_MOUSEOVER=564");
+    assert_eq!(
+        ids(&t, "BE_055t", MatchSide::Me, Some(100)),
+        want(&["SPELL_A"])
+    );
+    // 对手的锤子（公开）：定义块里写数值 1078，收尾补发
+    log(
+        &mut t,
+        &mut p,
+        "+101 BE_055t\n:1078=564\n:t=W\n:p=2\n:z=PLAY\n@1 TURN=4",
+    );
+    assert_eq!(
+        ids(&t, "BE_055t", MatchSide::Opp, Some(101)),
+        want(&["SPELL_A"])
+    );
+}
+
+/// 第 11 族反例：没有标签、没有实体、或 dbfId 在卡库里解析不到 → 整块不出，不退回「任意法术」池（U-7）。
+#[test]
+fn hammer_without_a_resolvable_tag_shows_nothing() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "+100 BE_055t\n:t=W\n:p=1\n:z=PLAY");
+    assert!(related(&t, "BE_055t", MatchSide::Me, Some(100)).is_none());
+    assert!(
+        related(&t, "BE_055t", MatchSide::Me, None).is_none(),
+        "没有实体就不能按同名卡猜"
+    );
+    log(&mut t, &mut p, "@100 DISPLAY_CARD_ON_MOUSEOVER=99999");
+    assert!(
+        related(&t, "BE_055t", MatchSide::Me, Some(100)).is_none(),
+        "卡库解析不到的 dbfId 不出"
+    );
+    assert!(
+        related(&t, "BE_055t", MatchSide::Me, Some(555)).is_none(),
+        "别的实体没有标签"
+    );
+}
+
+/// 第 14 族：真机日志的形状——蛋先在 SETASIDE 建好、再 `TAG_CHANGE` 1078 = 被复制的龙、再上场；墓地里留着，
+/// 进 SETASIDE 才清。创建时就带 1078 进 SETASIDE 的也要留着（定义块的标签先于 `CREATED→SETASIDE` 发出）。
+#[test]
+fn egg_lists_the_dragon_and_forgets_it_when_set_aside() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "+131 EDR_454t\n:t=M\n:p=1\n:z=SETASIDE");
+    log(
+        &mut t,
+        &mut p,
+        "@131 DISPLAY_CARD_ON_MOUSEOVER=122500\n@131 z=PLAY",
+    );
+    assert_eq!(
+        ids(&t, "EDR_454t", MatchSide::Me, Some(131)),
+        want(&["DRAGON_A"])
+    );
+    log(&mut t, &mut p, "@131 z=GRAVEYARD");
+    assert_eq!(
+        ids(&t, "EDR_454t", MatchSide::Me, Some(131)),
+        want(&["DRAGON_A"]),
+        "亡语结算期间蛋在墓地，关联仍在"
+    );
+    log(&mut t, &mut p, "@131 z=SETASIDE");
+    assert!(
+        related(&t, "EDR_454t", MatchSide::Me, Some(131)).is_none(),
+        "进 SETASIDE 清掉"
+    );
+    log(
+        &mut t,
+        &mut p,
+        "+132 EDR_454t\n:1078=122500\n:t=M\n:p=1\n:z=SETASIDE\n@132 z=PLAY",
+    );
+    assert_eq!(
+        ids(&t, "EDR_454t", MatchSide::Me, Some(132)),
+        want(&["DRAGON_A"]),
+        "创建进 SETASIDE 不算离场"
+    );
+}
+
+/// 第 14 族反例：没有 1078 的蛋不猜（不按「友方龙」卡文列池）。
+#[test]
+fn egg_without_the_tag_shows_nothing() {
+    let mut t = tracker();
+    begun(&mut t, "+131 EDR_454t\n:t=M\n:p=1\n:z=PLAY");
+    assert!(related(&t, "EDR_454t", MatchSide::Me, Some(131)).is_none());
+}
+
+/// 第 16 族：学徒在手就有、洗回牌库也在；对手的学徒在手时实体隐藏（没有标签）→ 不出，打出后 `SHOW_ENTITY`
+/// 带 1078 → 可见。
+#[test]
+fn pupil_keeps_its_spell_in_deck_and_opponents_shows_once_played() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+200 TIME_704t\n:t=M\n:p=1\n:z=HAND\n+300\n:p=2\n:z=HAND",
+    );
+    log(&mut t, &mut p, "@200 DISPLAY_CARD_ON_MOUSEOVER=777");
+    assert_eq!(
+        ids(&t, "TIME_704t", MatchSide::Me, Some(200)),
+        want(&["SPELL_B"])
+    );
+    log(&mut t, &mut p, "@200 z=DECK");
+    assert_eq!(
+        ids(&t, "TIME_704t", MatchSide::Me, Some(200)),
+        want(&["SPELL_B"]),
+        "洗回牌库仍列那张法术"
+    );
+    assert!(
+        related(&t, "TIME_704t", MatchSide::Opp, Some(300)).is_none(),
+        "对手手里的学徒隐藏，没有标签"
+    );
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 300 0\n~300 TIME_704t\n:t=M\n:p=2\n:1078=777\n:z=PLAY\n.",
+    );
+    assert_eq!(
+        ids(&t, "TIME_704t", MatchSide::Opp, Some(300)),
+        want(&["SPELL_B"]),
+        "打出后可见"
+    );
+}
+
+/// 第 12 族：光环的 `TAG_SCRIPT_DATA_ENT_1` = 要重放那张牌的实体 id → 卡号。手牌 / 牌库里的已知身份直接反查；
+/// 真机形状（对手乌索尔）：法术复制匿名建在 SETASIDE、`SHOW_ENTITY` 揭示，光环再建在 SETASIDE、揭示时带
+/// ENT_1 进 SECRET——按 SETASIDE 里公开过的身份反查。
+#[test]
+fn aura_lists_the_replayed_card_by_entity_lookup() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+40 SPELL_C\n:t=S\n:p=1\n:z=HAND\n+41 EDR_259e1\n:t=S\n:p=1\n:z=SECRET",
+    );
+    assert!(related(&t, "EDR_259e1", MatchSide::Me, Some(41)).is_none());
+    log(&mut t, &mut p, "@41 TAG_SCRIPT_DATA_ENT_1=40");
+    assert_eq!(
+        ids(&t, "EDR_259e1", MatchSide::Me, Some(41)),
+        want(&["SPELL_C"])
+    );
+    log(
+        &mut t,
+        &mut p,
+        "+196\n:p=2\n:z=SETASIDE\n~196 SPELL_C\n:t=S\n:p=2\n:z=SETASIDE\n\
+         +197\n:p=2\n:z=SETASIDE\n~197 EDR_259e1\n:t=S\n:p=2\n:TAG_SCRIPT_DATA_ENT_1=196\n:z=SECRET\n\
+         @1 TURN=4",
+    );
+    assert_eq!(
+        ids(&t, "EDR_259e1", MatchSide::Opp, Some(197)),
+        want(&["SPELL_C"]),
+        "SETASIDE 里揭示过的复制"
+    );
+    log(&mut t, &mut p, "@196 z=GRAVEYARD");
+    assert!(
+        related(&t, "EDR_259e1", MatchSide::Opp, Some(197)).is_none(),
+        "复制离开 SETASIDE 后没有身份可查，不猜"
+    );
+}
+
+/// 第 12 族反例：没有 ENT_1、或指向一个从未公开过身份的实体 → 不出。
+#[test]
+fn aura_without_a_nameable_target_shows_nothing() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+41 EDR_259e1\n:t=S\n:p=1\n:z=SECRET\n+42\n:p=2\n:z=HAND",
+    );
+    assert!(related(&t, "EDR_259e1", MatchSide::Me, Some(41)).is_none());
+    log(&mut t, &mut p, "@41 TAG_SCRIPT_DATA_ENT_1=42");
+    assert!(
+        related(&t, "EDR_259e1", MatchSide::Me, Some(41)).is_none(),
+        "指向对手手里的隐藏实体，查不到卡号"
+    );
+    log(&mut t, &mut p, "@41 TAG_SCRIPT_DATA_ENT_1=99");
+    assert!(
+        related(&t, "EDR_259e1", MatchSide::Me, Some(41)).is_none(),
+        "指向从未见过的实体"
+    );
+}
+
+/// 第 17 族：时间之沙创建进对手手牌的牌，带 `SHATTERED=1` 的才给候选；没带的不给（U-7）；别的创建者不设门槛。
+#[test]
+fn sands_of_time_created_cards_need_shattered_for_candidates() {
+    let mut t = tracker();
+    begun(
+        &mut t,
+        "+60 TIME_EVENT_999t\n:t=S\n:p=2\n:z=PLAY\n+70 OTHER_GEN\n:t=S\n:p=2\n:z=PLAY\n\
+         +61\n:p=2\n:z=HAND\n:CREATOR=60\n:SHATTERED=1\n\
+         +62\n:p=2\n:z=HAND\n:CREATOR=60\n\
+         +63\n:p=2\n:z=HAND\n:CREATOR=70",
+    );
+    let hand = t.opp_vm().hand;
+    let possible = |entity: i64| -> Option<Vec<String>> {
+        let rec = hand
+            .iter()
+            .find(|c| c.entity_id == Some(entity))
+            .unwrap_or_else(|| panic!("对手手牌里应有实体 {entity}"));
+        assert_eq!(
+            rec.creator_card_id.as_deref(),
+            Some(if entity == 63 {
+                "OTHER_GEN"
+            } else {
+                "TIME_EVENT_999t"
+            }),
+            "用例前提：创建者已记下"
+        );
+        rec.possible_cards
+            .as_ref()
+            .map(|p| p.iter().map(|c| c.card_id.clone()).collect())
+    };
+    assert_eq!(possible(61), want(&["TOK_A", "TOK_B"]), "碎裂过的才给候选");
+    assert_eq!(possible(62), None, "没有 SHATTERED 的不给");
+    assert_eq!(
+        possible(63),
+        want(&["TOK_C", "TOK_D"]),
+        "别的创建者不设门槛"
+    );
+}

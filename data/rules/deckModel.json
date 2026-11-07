@@ -2,8 +2,8 @@
   "schema": "hearthmate.rules.deckModel/1",
   "gameBuild": "256589",
   "generatedAt": "2026-09-23",
-  "src": "HSJSON enUS cards.json (2026-09-16) + hearthstone.wiki.gg; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml",
-  "verified": "2026-11-04",
+  "src": "HSJSON enUS cards.json (2026-09-16) + hearthstone.wiki.gg; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; TD-E-109 (2026-11-07): setupDeckCopyCreators JAIL_430 (HSJSON 256589 card text) and unreliableCreators CS2_053 / BOT_914 / BOT_914h / TOY_700 / VAC_444 / VAC_958 (HDT@2698623dc0e91491671a614ae176f9db68831aa7 CreatorChanged handling and Firestone 19.3.2 original-card reinsertion exceptions; rationale in card-support-questions.md Q13), both formerly hardcoded in hm-core tracker",
+  "verified": "2026-11-07",
   "sideboards": {
     "JAIL_397": {
       "kind": "merge",
@@ -37,5 +37,16 @@
   },
   "consumedAtStart": {
     "CATA_EVENT_110": "Dragon Soul, Shattered：开局拆成 6 张精华，本体不再留在牌库"
+  },
+  "setupDeckCopyCreators": {
+    "JAIL_430": "Azalina Soulsever：开局牌库 = 20 张自己的 + 20 张复制自对手的，复制的 CREATOR / CREATOR_DBID 指向本卡，发牌期 CREATED → DECK 算进牌库"
+  },
+  "unreliableCreators": {
+    "CS2_053": "Far Sight：抽到的牌把它记成显示创建者（HDT CreatorChanged），不是本局生成",
+    "BOT_914": "Whizbang the Wonderful：开局整副套牌的 CREATOR 指向它，牌是起始卡组",
+    "BOT_914h": "Whizbang the Wonderful（英雄）：同上，威兹班套牌对局里英雄实体是创建者",
+    "TOY_700": "Splendiferous Whizbang：开局整副实验套牌的 CREATOR 指向它，牌是起始卡组",
+    "VAC_444": "Overplanner：把牌库里的三张牌置顶，被挪动的牌记上它作创建者，不是本局生成",
+    "VAC_958": "Adaptive Amalgam：亡语把自己（原卡）洗回牌库，Firestone 原卡回插例外，不是本局生成"
   }
 }

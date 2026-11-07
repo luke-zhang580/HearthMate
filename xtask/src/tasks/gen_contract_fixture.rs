@@ -661,7 +661,29 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "linked": true,
         "hidden": true,
-        "depleted": true
+        "depleted": true,
+        "conditionMet": {
+          "key": "status.health.errors",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.other"
+            }
+          ],
+          "sepKey": "list.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "createdCards": [
@@ -728,7 +750,29 @@ const STATE_TEMPLATE: &str = r##"{
             },
             "linked": true,
             "hidden": true,
-            "depleted": true
+            "depleted": true,
+            "conditionMet": {
+              "key": "status.health.errors",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.other"
+                }
+              ],
+              "sepKey": "list.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            }
           }
         ]
       }
@@ -1106,6 +1150,7 @@ const STATE_TEMPLATE: &str = r##"{
         ],
         "poolKey": "CONCOCTIONS",
         "prepared": true,
+        "costDelta": -3,
         "sourceKind": "drawn",
         "known": true,
         "aged": true,
@@ -1177,7 +1222,29 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "linked": true,
         "hidden": true,
-        "depleted": true
+        "depleted": true,
+        "conditionMet": {
+          "key": "status.health.errors",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.other"
+            }
+          ],
+          "sepKey": "list.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "deckImported": true,

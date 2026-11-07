@@ -157,7 +157,7 @@ impl Tracker {
     /// 「模块是主人一部分」的备牌区（Zilliax Deluxe 3000，B2-18）：主人的费用取备牌区各卡费用之和
     /// （外观款 0 费不影响）。不是这种主人 / 备牌区为空时返回 `None`。
     /// 求和口径与组卡器载入卡组码共用 [`crate::rules::deck_model::attached_owner_cost`]（NEW-core-data-04）。
-    fn attached_owner_cost(&self, owner_dbf: i64) -> Option<i64> {
+    pub(super) fn attached_owner_cost(&self, owner_dbf: i64) -> Option<i64> {
         if self.sideboard_kind_of(owner_dbf) != Some(SideboardKind::Attached) {
             return None;
         }
@@ -267,8 +267,11 @@ impl Tracker {
             .values()
             .map(|e| {
                 let card = self.cards.get_by_dbf(e.dbf_id);
+                let card_id = card.map(|c| c.id.clone()).unwrap_or_default();
                 CardVM {
-                    card_id: card.map(|c| c.id.clone()).unwrap_or_default(),
+                    // 手牌条件已满足的标记（第十二轮 L3b）：只看我方，不满足 / 拿不准缺省
+                    condition_met: self.condition_met_reason(&card_id),
+                    card_id,
                     dbf_id: Some(e.dbf_id),
                     name: card.map_or_else(|| format!("#{}", e.dbf_id), |c| c.name.clone()),
                     // Zilliax 一类：卡库里本体 0 费，真实费用是模块之和（B2-18）

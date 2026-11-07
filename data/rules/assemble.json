@@ -3312,25 +3312,15 @@
       "halves": [
         [
           {
-            "kind": "pool",
-            "filter": {
-              "anyClass": true,
-              "cost": 1,
-              "type": "MINION",
-              "excludeSelf": false
-            },
+            "kind": "genPoolBranch",
+            "branch": "minion",
             "presentation": "genpool"
           }
         ],
         [
           {
-            "kind": "pool",
-            "filter": {
-              "anyClass": true,
-              "cost": 1,
-              "type": "SPELL",
-              "excludeSelf": false
-            },
+            "kind": "genPoolBranch",
+            "branch": "spell",
             "presentation": "genpool"
           }
         ]

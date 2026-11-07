@@ -55,6 +55,11 @@ pub struct EngineFrameInput {
     /// （我方, 对手）有法术的施放结果再也观测不到（`Tracker::spell_results_lost`，TRK-02）：
     /// 快照里不带，计数徽章据此不出只数成功施放的那几项
     pub spell_results_lost: (bool, bool),
+    /// 本局历史的缺口（`Tracker::history_gap`，复审 H-152）：快照里不带，计数徽章据此不出按事件累计的那些项
+    pub history_gap: Option<hm_core::counters::badges::HistoryGap>,
+    /// 追踪器明确说「不知道」的（计数器，侧）（`Tracker::unknown_counters`，复审 H-151）：快照里不带，
+    /// 计数徽章据此任何模式都不出这些项
+    pub unknown_counters: Vec<hm_core::counters::badges::UnknownCounter>,
     /// 客户端牌桌是否已出现（[`crate::engine::Engine::client_table`]）：留牌舞台的门。直接构造的输入为
     /// `Unknown`，不拦
     pub client_table: hm_core::overlay_vm::ClientTable,
@@ -84,6 +89,8 @@ impl EngineFrameInput {
                 e.tracker().spell_results_lost(true),
                 e.tracker().spell_results_lost(false),
             ),
+            history_gap: e.tracker().history_gap(),
+            unknown_counters: e.tracker().unknown_counters(),
             client_table: e.client_table(),
             revision,
         }

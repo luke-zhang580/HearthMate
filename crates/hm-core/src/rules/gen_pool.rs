@@ -7,6 +7,8 @@
 //!
 //! Discover 默认池：玩家职业 + 中立。`anyClass` 才跨职业；`classOnly` 仅本职业不含中立。
 //! `poolClasses` 为固定职业集合（不含中立），不看玩家职业。
+//! 精确 id 集（`ids`）缺省整集照列、不看职业；写了 `playerClassOrNeutral` 才按同一发现口径逐张裁剪
+//!（米米尔隆 `BE_588`，H 01:21 (b)），`excludePlayerClass` / `classOnly` 同样逐张生效。
 //! 职业未解析且非 `anyClass` / `poolClasses` 时不猜测。
 //! 复刻 ID（`WON_` / `Core_` 等）单独入表，不把未核实的同名卡猜进来。
 //!
@@ -17,6 +19,7 @@
 //! | `genPoolOf` | [`GenPoolTables::gen_pool_of`] |
 //! | `genPoolNeedsKlass` | [`gen_pool_needs_klass`] |
 //! | `cardMatchesGenPoolShape` | [`card_matches_gen_pool_shape`] |
+//! | —（Rust 新增，三值：判不了给 `None`） | [`card_matches_gen_pool_shape_known`] |
 //! | `cardMatchesGenPool` | [`card_matches_gen_pool`] |
 
 use indexmap::{IndexMap, IndexSet};
@@ -30,8 +33,8 @@ use super::meta::{rule_table, RuleMetaError, RuleTable};
 
 // 查询条件由卡库接口定义；保留规则模块的既有公开路径。
 pub use crate::cards_db::pool_filter::{
-    GenPoolBranch, GenPoolCostSource, GenPoolCostState, GenPoolFilter, GenPoolRelativeCost,
-    GenPoolSource, GenPoolTargeting,
+    GenPoolBranch, GenPoolCostSource, GenPoolCostState, GenPoolFilter, GenPoolFormat,
+    GenPoolRelativeCost, GenPoolSource, GenPoolTargeting,
 };
 
 /// `CardsDb` 卡 → 生成池判定用的投影（TS 里直接传 `CardData`）。
@@ -95,7 +98,10 @@ pub fn gen_pool_needs_klass(filter: &GenPoolFilter) -> bool {
             .any(|sub| gen_pool_needs_klass(&filter.merged_with(sub)));
     }
     if filter.ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
-        return filter.exclude_player_class == Some(true) || filter.class_only == Some(true);
+        // 精确 id 集只在写了职业条件时逐张按职业筛：职业拿不准 → 整块不出，不能整集照列
+        return filter.exclude_player_class == Some(true)
+            || filter.class_only == Some(true)
+            || filter.player_class_or_neutral == Some(true);
     }
     if filter.exclude_player_class == Some(true) || filter.class_only == Some(true) {
         return true;
@@ -113,20 +119,38 @@ pub fn gen_pool_needs_klass(filter: &GenPoolFilter) -> bool {
             .is_some_and(|c| !c.is_empty())
 }
 
-/// 形态匹配：类型 / 机制 / 种族 / 学派 / 稀有度 / 费用 / 攻血 / 精确 id，**不看职业**。
-///
-/// 对局内集合（牌库 / 手牌 / 墓地 …）只用这一半（`trackerRelated.zoneMatchesGenPool`）。
-#[must_use]
-pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -> bool {
-    // 状态费用须先由 Tracker 解出，卡库查询不能把缺少状态的条件当作不限费用。
-    if filter.cost_state.is_some()
+/// 过滤器含只有 Tracker 才能解出的条件（状态费用 / 相对费用 / 施法目标 / 起始牌库 / 过去来源）：
+/// 光看卡面判不了这张卡在不在池里。
+fn shape_needs_game_state(filter: &GenPoolFilter) -> bool {
+    filter.cost_state.is_some()
         || filter.relative_cost.is_some()
         || filter.cast_target.is_some()
         || filter.not_in_initial_deck.is_some()
         || filter.source == Some(GenPoolSource::Past)
-    {
-        return false;
-    }
+}
+
+/// 形态匹配：类型 / 机制 / 种族 / 学派 / 稀有度 / 费用 / 攻血 / 精确 id，**不看职业**。
+///
+/// 对局内集合（牌库 / 手牌 / 墓地 …）只用这一半（`trackerRelated.zoneMatchesGenPool`）。
+/// 状态费用须先由 Tracker 解出，卡库查询不能把缺少状态的条件当作不限费用：
+/// [`card_matches_gen_pool_shape_known`] 判不了的（`None`）这里一律不命中。
+#[must_use]
+pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -> bool {
+    card_matches_gen_pool_shape_known(card, filter) == Some(true)
+}
+
+/// 三值形态匹配（H-109）：`Some(true)` 命中；`Some(false)` 光看卡面就能断定不在池里；`None` 判不了——
+/// 过滤器含 [`shape_needs_game_state`] 那几类条件，而卡面能判的条件都没把它排除。
+///
+/// 按创建者池排除对手奥秘候选时只拿 `Some(false)` 排除：按当时状态定费的来源
+///（`MIS_303` / `YOP_029` / `EDR_520` / `RLK_545` …）不能用现在的状态倒推，
+/// 更不能因为判不了就把该职业的奥秘整列划掉。
+/// `any` 子池按三值「或」合并：任一子池命中即 `Some(true)`；全部子池都能断定不中才 `Some(false)`。
+#[must_use]
+pub fn card_matches_gen_pool_shape_known(
+    card: &GenPoolCard,
+    filter: &GenPoolFilter,
+) -> Option<bool> {
     if filter.exclude_ids.as_ref().is_some_and(|excluded| {
         card.id.as_deref().is_some_and(|id| {
             excluded
@@ -134,19 +158,34 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
                 .any(|other| strip_set_prefix(other) == strip_set_prefix(id))
         })
     }) {
-        return false;
+        return Some(false);
     }
     if let Some(ids) = filter.ids.as_deref().filter(|i| !i.is_empty()) {
         let id = card.id.as_deref().map(strip_set_prefix).unwrap_or_default();
         if id.is_empty() || !ids.iter().any(|x| strip_set_prefix(x) == id) {
-            return false;
+            return Some(false);
         }
     }
     if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
-        return any
-            .iter()
-            .any(|sub| card_matches_gen_pool_shape(card, &filter.merged_with(sub)));
+        let mut undecided = false;
+        for sub in any {
+            match card_matches_gen_pool_shape_known(card, &filter.merged_with(sub)) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => undecided = true,
+            }
+        }
+        return (!undecided).then_some(false);
     }
+    if !card_matches_gen_pool_fields(card, filter) {
+        return Some(false);
+    }
+    (!shape_needs_game_state(filter)).then_some(true)
+}
+
+/// 卡面字段逐项核对：类型 / 机制 / 种族 / 学派 / 符文 / 职业数 / 稀有度 / 费用 / 攻血
+///（不含 id 集与 `any`，也不看 [`shape_needs_game_state`] 的条件）。
+fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> bool {
     if filter.card_type.is_some() && card.card_type != filter.card_type {
         return false;
     }
@@ -242,7 +281,8 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
 }
 
 /// 职业匹配：`poolClasses` > `excludePlayerClass` > `anyClass` > 玩家职业 + 中立
-///（`classOnly` 不含中立）。
+///（`classOnly` 不含中立）。`playerClassOrNeutral` 不另开分支：它只是让精确 id 集也走到
+/// 末尾这条缺省口径（调用方 `tracker/pools.rs` 的 `ids` 分支按它决定要不要逐张判职业）。
 ///
 /// 多职业卡只属于 `classes` 明列职业；即使兼容字段写成 `NEUTRAL` 也不能泄漏给其它职业。
 pub(crate) fn card_matches_gen_pool_class(
@@ -378,6 +418,22 @@ impl GenPoolTables {
         for (id, filter) in &manual {
             rules.insert(id.clone(), filter.clone());
         }
+        // 两段不重叠（复审 H-135）：生成段里被手写段覆盖的那份是死条目，内容还可能是旧口径
+        // （如没有巨型禁配的 `AV_107`），重跑生成器或删掉手写条目时会复活。覆盖照旧生效，
+        // 只留痕让 `repo_rules_load_clean` 红；`cargo xtask build-genpool` 已跳过手写段有的 id。
+        let overlap: Vec<&str> = generated
+            .keys()
+            .filter(|id| manual.contains_key(*id))
+            .map(String::as_str)
+            .collect();
+        if !overlap.is_empty() {
+            loader.note(
+                FILE,
+                format!(
+                    "generated.rules 与 manual.rules 同 id {overlap:?}：生成段的那份是死条目，删掉它（手写段覆盖照旧生效）"
+                ),
+            );
+        }
 
         let (generated_src, generated_verified) = super::data::src_and_verified(gen_section);
         let (manual_src, manual_verified) = super::data::src_and_verified(man_section);
@@ -458,8 +514,8 @@ impl GenPoolTables {
 #[cfg(test)]
 mod tests {
     use super::{
-        card_matches_gen_pool, card_matches_gen_pool_shape, gen_pool_needs_klass, GenPoolCard,
-        GenPoolFilter, GenPoolSource, GenPoolTables,
+        card_matches_gen_pool, card_matches_gen_pool_shape, card_matches_gen_pool_shape_known,
+        gen_pool_needs_klass, GenPoolCard, GenPoolFilter, GenPoolSource, GenPoolTables,
     };
 
     fn card(class: &str, classes: Option<Vec<&str>>) -> GenPoolCard {
@@ -538,6 +594,92 @@ mod tests {
             exclude_player_class: Some(true),
             ..GenPoolFilter::default()
         }));
+        // 米米尔隆：精确 id 集按「本方职业 + 中立」裁剪，职业未知同样整块不出
+        assert!(gen_pool_needs_klass(&GenPoolFilter {
+            ids: Some(vec!["EX1_001".to_owned()]),
+            player_class_or_neutral: Some(true),
+            ..GenPoolFilter::default()
+        }));
+    }
+
+    /// `playerClassOrNeutral` 让精确 id 集走缺省的发现口径：中立与本职业命中、他职业不中、职业未知不中；
+    /// 多职业卡按 `classes` 判（`END_025` 法师 / 牧师在法师局命中、在战士局不中）。
+    #[test]
+    fn exact_ids_with_player_class_or_neutral_follow_the_discover_class_rule() {
+        let f: GenPoolFilter = serde_json::from_value(serde_json::json!({
+            "playerClassOrNeutral": true,
+            "ids": ["EX1_001"]
+        }))
+        .unwrap();
+        assert!(card_matches_gen_pool(
+            &card("NEUTRAL", None),
+            &f,
+            Some("MAGE")
+        ));
+        assert!(card_matches_gen_pool(&card("MAGE", None), &f, Some("MAGE")));
+        assert!(!card_matches_gen_pool(
+            &card("PRIEST", None),
+            &f,
+            Some("MAGE")
+        ));
+        assert!(!card_matches_gen_pool(
+            &card("WARRIOR", None),
+            &f,
+            Some("MAGE")
+        ));
+        assert!(!card_matches_gen_pool(&card("NEUTRAL", None), &f, None));
+        let dual = card("MAGE", Some(vec!["MAGE", "PRIEST"]));
+        assert!(card_matches_gen_pool(&dual, &f, Some("MAGE")));
+        assert!(card_matches_gen_pool(&dual, &f, Some("PRIEST")));
+        assert!(!card_matches_gen_pool(&dual, &f, Some("WARRIOR")));
+        // 名单外的牌仍由 id 集挡住，与职业无关
+        let mut other = card("NEUTRAL", None);
+        other.id = Some("EX1_002".to_owned());
+        assert!(!card_matches_gen_pool(&other, &f, Some("MAGE")));
+        // 父子合并时子池没写就沿用父值
+        let sub = GenPoolFilter::default();
+        assert_eq!(f.merged_with(&sub).player_class_or_neutral, Some(true));
+    }
+
+    /// H-109：按状态定费 / 相对费用 / 施法目标 / 起始牌库 / 过去来源的条件光看卡面判不了——
+    /// 三值给 `None`，布尔口径仍按「不命中」（卡库查询不能把缺少状态的条件当作不限费用）；
+    /// 卡面条件已经把它排除的照样是 `Some(false)`。
+    #[test]
+    fn undecidable_conditions_are_none_not_false() {
+        let filter =
+            |json: serde_json::Value| -> GenPoolFilter { serde_json::from_value(json).unwrap() };
+        let mut spell = card("MAGE", None);
+        spell.card_type = Some("SPELL".to_owned());
+        let minion = card("MAGE", None);
+        for undecidable in [
+            serde_json::json!({"costState": "remainingMana"}),
+            serde_json::json!({"type": "SPELL", "costState": "remainingMana", "anyClass": true}),
+            serde_json::json!({"type": "SPELL", "relativeCost": {"source": "handSpells", "offset": 1}}),
+            serde_json::json!({"type": "SPELL", "castTarget": "enemy"}),
+            serde_json::json!({"type": "SPELL", "notInInitialDeck": true}),
+            serde_json::json!({"type": "SPELL", "source": "past"}),
+        ] {
+            let f = filter(undecidable);
+            assert_eq!(card_matches_gen_pool_shape_known(&spell, &f), None, "{f:?}");
+            assert!(!card_matches_gen_pool_shape(&spell, &f), "{f:?}");
+        }
+        // 类型不对：不用知道状态就能断定不在池里
+        let f = filter(serde_json::json!({"type": "SPELL", "costState": "remainingMana"}));
+        assert_eq!(card_matches_gen_pool_shape_known(&minion, &f), Some(false));
+        // 普通池照旧两值
+        let f = filter(serde_json::json!({"type": "SPELL", "cost": 3}));
+        assert_eq!(card_matches_gen_pool_shape_known(&spell, &f), Some(true));
+        assert!(card_matches_gen_pool_shape(&spell, &f));
+        let f = filter(serde_json::json!({"type": "SPELL", "cost": 4}));
+        assert_eq!(card_matches_gen_pool_shape_known(&spell, &f), Some(false));
+        // any：任一子池命中即命中；全部能断定不中才是不中；否则判不了
+        let f = filter(serde_json::json!({
+            "any": [{"type": "MINION"}, {"type": "SPELL", "costState": "remainingMana"}]
+        }));
+        assert_eq!(card_matches_gen_pool_shape_known(&minion, &f), Some(true));
+        assert_eq!(card_matches_gen_pool_shape_known(&spell, &f), None);
+        let f = filter(serde_json::json!({"any": [{"type": "MINION"}, {"type": "WEAPON"}]}));
+        assert_eq!(card_matches_gen_pool_shape_known(&spell, &f), Some(false));
     }
 
     #[test]

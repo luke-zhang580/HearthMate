@@ -29,7 +29,10 @@ pub enum GenPoolSource {
     StartingHand,
 }
 
-/// 由当前对局状态提供的精确费用。缺少所需观测时不展开候选。
+/// 由当前对局状态提供的费用。缺少所需观测时不展开候选。
+///
+/// 多数状态解出的是**精确**费用（「消耗等于 X」）；[`Self::is_upper_bound`] 为真的几种解出的是
+/// **上限**（「可用的」= 消耗 ≤ X，`card-support-questions.md` Q9 / r12）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GenPoolCostState {
@@ -41,6 +44,24 @@ pub enum GenPoolCostState {
     SourceScript1,
     RemainingMana,
     Leyline,
+    /// 上限：剩余法力 − 查询卡自身当前费用（慌乱的造假者 `JAIL_986`「随机可用的法术」，
+    /// Firestone 19.3.2 `frantic-forger.ts`：`manaLeft − forgerCost`，最低 0）。
+    RemainingManaAfterSource,
+    /// 上限：剩余法力 − 在场英雄技能实体的当前 `COST` + 灌注层数（月翼信使的英雄技能 `EDR_449p`「可用的牧师
+    /// 随从或法术」，Firestone 19.3.2 `blessing-of-the-moon.ts`：`manaLeft − heroPowerCost + imbueLevel`，不钳零——
+    /// 技能付不起时上限为负、整块不出；没有在场技能实体或它的费用未知也不出，不退回印刷费）。
+    HeroPowerManaWithImbue,
+}
+
+impl GenPoolCostState {
+    /// 解出的值是费用上限（`maxCost`）而不是精确费用。
+    #[must_use]
+    pub fn is_upper_bound(self) -> bool {
+        matches!(
+            self,
+            Self::RemainingManaAfterSource | Self::HeroPowerManaWithImbue
+        )
+    }
 }
 
 /// 已观测的费用来源；不是目标选择或随机结果的预测。
@@ -57,6 +78,10 @@ pub enum GenPoolCostSource {
     HandSpells,
     DeckSpells,
     FriendlyWeapon,
+    /// 本侧当前的动物伙伴费用（基准 3 + 本局生效过的升级，封顶 10；`card-support-questions.md` Q17 第 5b 批）：
+    /// 驯服宠物 / 迁徙的雷象 / 自由漫步「把此后的动物伙伴换成费用 +1 / +2 的随机野兽」的目标费用 = 它 + `offset`。
+    /// 由 tracker 按升级账算；历史有缺口（重连 / 中途接入）时累计档位说不准，不展开。
+    AnimalCompanion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +181,12 @@ pub struct GenPoolFilter {
     pub cost_state: Option<GenPoolCostState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relative_cost: Option<GenPoolRelativeCost>,
+    /// `costState` / `relativeCost` 的状态只在来源的**战吼**结算那一刻读取（`true`）：来源实体离手后战吼已经
+    /// 结算，当前的手牌数 / 攻击 / 武器 / 同伴费用都不再是当时的输入，带实体的查询不出（B1-2 / H-118，与
+    /// `RemainingMana` 分支同口径）。`false` 记录“虽是战吼牌，但亡语 / 持续效果会再读状态”（`WW_814` /
+    /// `JAIL_122`），在场照常展开。只对带 `costState` / `relativeCost` 的规则有意义。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battlecry_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_cost: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,6 +277,27 @@ pub struct GenPoolFilter {
     /// 不要把别套 Improved 奥秘混进来。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ids: Option<Vec<String>>,
+    /// true：精确 id 集（`ids`）也按发现的通用口径「本方职业 + 中立」逐张裁剪；本方职业拿不准时整块不出（U-7）。
+    ///
+    /// `ids` 缺省整集照列、不看职业（固定 token 集本就不分职业）。米米尔隆 `BE_588` 的名单是 Firestone
+    /// `discover-offerings` 全体玩家合并观测，各职业的牌混在一起，Firestone `mimiron.ts` 展示前再过
+    /// `canBeDiscoveredByClass(当前职业)`，这里用本键对齐（H 01:21 (b)）。只对带 `ids` 的规则有意义，
+    /// 没有 `ids` 时本就是缺省口径（`rule_tables` 护栏拒绝）；与 `anyClass` / `classOnly` /
+    /// `excludePlayerClass` / `poolClasses` 互斥。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player_class_or_neutral: Option<bool>,
+    /// 收藏池的赛制固定为某一种，不随当前对局的格式（具象炉石 `WON_145`「标准模式可用的牌」：
+    /// 狂野局里也只给标准池；Firestone 19.3.2 `avatar-of-hearthstone.ts` 同口径）。缺省随对局。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<GenPoolFormat>,
+}
+
+/// 收藏池的固定赛制（[`GenPoolFilter::format`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GenPoolFormat {
+    Standard,
+    Wild,
 }
 
 impl GenPoolFilter {
@@ -279,6 +331,7 @@ impl GenPoolFilter {
                 .relative_cost
                 .clone()
                 .or_else(|| self.relative_cost.clone()),
+            battlecry_only: sub.battlecry_only.or(self.battlecry_only),
             min_cost: sub.min_cost.or(self.min_cost),
             max_cost: sub.max_cost.or(self.max_cost),
             attack: sub.attack.or(self.attack),
@@ -310,6 +363,8 @@ impl GenPoolFilter {
             not_in_initial_deck: sub.not_in_initial_deck.or(self.not_in_initial_deck),
             has_race: sub.has_race.or(self.has_race),
             ids: sub.ids.clone().or_else(|| self.ids.clone()),
+            player_class_or_neutral: sub.player_class_or_neutral.or(self.player_class_or_neutral),
+            format: sub.format.or(self.format),
         }
     }
 }

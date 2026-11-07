@@ -30,6 +30,23 @@
 //! 不收：复制进场 / 直接施放的（`EX1_345` 心灵游戏、`BT_198` 灵魂之镜等，不在手牌 / 牌库）；
 //! 同一张卡造出的牌来源混杂的（`TIME_432` 一张取自己牌库、一张取对手；「可疑的」系列与
 //! `JAIL_861` 是把复制给对手，造给自己的是发现选项）——分不清逐张来源的一律不收，宁可少列。
+//!
+//! # 入场即为永久效果的英雄技能（`passiveHeroPowers`，TD-E-109）
+//!
+//! `playerEffects` 按附魔实体确认玩家效果；拉吉把随从变成的被动英雄技能（`BE_004p` 阳炎耀光）
+//! 没有附魔，是英雄技能实体本身进 PLAY 就该作为永久效果显示。这一段登记这类英雄技能（id → 说明），
+//! tracker 的 `play_effect_kind` 对 `HERO_POWER` 类型只认表里的（此前写死 `BE_004p`）。
+//! # 给手牌赋予机制的附魔：`grantedMechanics` 段（H-119）
+//!
+//! 手牌来源的生成池按**印刷**机制筛手牌（HDT / Firestone 同口径），而龙骑士塔瑞萨 `DRG_235`
+//! 的亡语会给手牌里的龙挂上 `DRG_235e`——那张龙从此有亡语，印刷上却没有，池会漏列。日志里没有
+//! 样本证明手牌实体会同步 `DEATHRATTLE` 标签，所以 tracker 不读标签、不猜：这一段登记
+//! 「已知会给宿主赋予某机制」的附魔（机制 → 附魔 id → 说明），某侧手里有实体挂着其中一张时，
+//! 判该机制的手牌池整块不出（`tracker::pools`）。
+//!
+//! 收录口径：附魔卡文自己写着这个机制（`Deathrattle:`），且来源卡卡文说把它给**手牌**里的牌
+//! （「in your hand」）。给场上随从的（`BT_025e` 智慧圣契、`UNG_956e` 灵魂回响……）不收——
+//! 场上实体不在手牌池里；来源卡自己身上的（`CATA_563e2`）也不收。
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -178,6 +195,9 @@ pub const SCHEMA: &str = "hearthmate.rules.deckAffect/1";
 /// 「复制对手牌」creator 表在规则文件里的键（IR-A2-06-r1 / r2）。
 pub const COPY_CREATORS_KEY: &str = "copiedFromOpponentCreators";
 
+/// 入场即为永久效果的英雄技能表在规则文件里的键（TD-E-109）。
+pub const PASSIVE_HERO_POWERS_KEY: &str = "passiveHeroPowers";
+
 /// creator 表的卡文断言：卡文须说到「复制」与「对手 / 敌方」（登记进 `rule_tables` 由规则表校验核对）。
 pub const COPY_CREATOR_TEXT: &str =
     r"(?i)(opponent|enemy).*\bcop(y|ies|ied)\b|\bcop(y|ies|ied)\b.*(opponent|enemy)";
@@ -212,6 +232,68 @@ fn copy_creators(
     out
 }
 
+/// 「给手牌赋予机制的附魔」段在规则文件里的键（H-119）。
+pub const GRANTED_MECHANICS_KEY: &str = "grantedMechanics";
+
+/// 机制名须是 CardDefs 标签的写法（`DEATHRATTLE` / `DIVINE_SHIELD`）：大写字母与下划线。
+fn is_mechanic_tag(name: &str) -> bool {
+    !name.is_empty()
+        && name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.chars().all(|c| c.is_ascii_uppercase() || c == '_')
+}
+
+/// `grantedMechanics` 段：机制 → （附魔 id（去系列前缀）→ 说明）。
+///
+/// 机制名不是标签写法、附魔表不是对象、说明不是非空字符串的条目都丢弃并留痕
+/// （IR-A-07 口径）；登记成空表的机制不留在表里（空表登记不过规则表校验）。
+fn granted_mechanics(
+    loader: &mut RuleLoader,
+    raw: Option<&serde_json::Value>,
+) -> IndexMap<String, IndexMap<String, String>> {
+    let mut out: IndexMap<String, IndexMap<String, String>> = IndexMap::new();
+    let Some(raw) = raw else {
+        return out;
+    };
+    let Some(map) = raw.as_object() else {
+        loader.note(FILE, format!("{GRANTED_MECHANICS_KEY} 不是对象，已忽略"));
+        return out;
+    };
+    for (mechanic, entries) in map {
+        if !is_mechanic_tag(mechanic) {
+            loader.note(
+                FILE,
+                format!("{GRANTED_MECHANICS_KEY} 的机制 {mechanic} 不是标签写法，已忽略"),
+            );
+            continue;
+        }
+        let Some(entries) = entries.as_object() else {
+            loader.note(
+                FILE,
+                format!("{GRANTED_MECHANICS_KEY}.{mechanic} 不是对象，已忽略"),
+            );
+            continue;
+        };
+        let mut ids = IndexMap::new();
+        for (id, note) in entries {
+            match note.as_str().filter(|s| !s.is_empty()) {
+                Some(note) => {
+                    ids.insert(strip_set_prefix(id).to_owned(), note.to_owned());
+                }
+                None => loader.note(
+                    FILE,
+                    format!(
+                        "{GRANTED_MECHANICS_KEY}.{mechanic} 条目 {id} 的说明须为非空字符串，已丢弃"
+                    ),
+                ),
+            }
+        }
+        if !ids.is_empty() {
+            out.insert(mechanic.clone(), ids);
+        }
+    }
+    out
+}
+
 /// 联动规则表（`data/rules/deckAffect.json`）。
 ///
 /// 与抽牌池重叠时，tracker 在抽牌池结果上挂 affect，不另造一份假列表。
@@ -222,6 +304,10 @@ pub struct DeckAffectTables {
     player_effects: IndexMap<String, PlayerEffectRule>,
     /// 「复制对手牌」的生成者（去系列前缀的 id → 说明，IR-A2-06-r1 / r2）。
     copied_from_opponent_creators: IndexMap<String, String>,
+    /// 入场即为永久效果的英雄技能（去系列前缀的 id → 说明，TD-E-109）。
+    passive_hero_powers: IndexMap<String, String>,
+    /// 给手牌赋予机制的附魔（机制 → 去系列前缀的附魔 id → 说明，H-119）。
+    granted_mechanics: IndexMap<String, IndexMap<String, String>>,
     src: String,
     verified: String,
 }
@@ -342,6 +428,18 @@ impl DeckAffectTables {
         }
         let copied_from_opponent_creators =
             copy_creators(loader, raw.and_then(|v| v.get(COPY_CREATORS_KEY)));
+        // 非字符串说明的条目丢弃并留痕（IR-A-07）；键按基础 id 存
+        let passive_hero_powers: IndexMap<String, String> = loader
+            .string_record_noted(
+                FILE,
+                PASSIVE_HERO_POWERS_KEY,
+                raw.and_then(|v| v.get(PASSIVE_HERO_POWERS_KEY)),
+            )
+            .into_iter()
+            .map(|(id, note)| (strip_set_prefix(&id).to_owned(), note))
+            .collect();
+        let granted_mechanics =
+            granted_mechanics(loader, raw.and_then(|v| v.get(GRANTED_MECHANICS_KEY)));
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             rules,
@@ -351,6 +449,8 @@ impl DeckAffectTables {
                 raw.and_then(|v| v.get("playerEffects")),
             ),
             copied_from_opponent_creators,
+            passive_hero_powers,
+            granted_mechanics,
             src: src.unwrap_or_default(),
             verified: verified.unwrap_or_default(),
         }
@@ -380,9 +480,32 @@ impl DeckAffectTables {
             .contains_key(strip_set_prefix(creator_card_id))
     }
 
+    /// 入场即为永久效果的英雄技能表（id → 说明）。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn passive_hero_powers(&self) -> &IndexMap<String, String> {
+        &self.passive_hero_powers
+    }
+
+    /// 这个英雄技能进 PLAY 就是永久效果（id 归一化，TD-E-109）。
+    #[must_use]
+    pub fn is_passive_hero_power(&self, card_id: &str) -> bool {
+        self.passive_hero_powers
+            .contains_key(strip_set_prefix(card_id))
+    }
+
+    /// 这张附魔是否已知会给宿主赋予印刷上没有的 `mechanic`（`grantedMechanics` 段，id 归一化，H-119）。
+    /// 表外的附魔一律 `false`：不认识的附魔不当作赋予了机制，也不当作没赋予——调用方只拿它拦已知项。
+    #[must_use]
+    pub fn grants_mechanic(&self, enchantment_id: &str, mechanic: &str) -> bool {
+        self.granted_mechanics
+            .get(mechanic)
+            .is_some_and(|ids| ids.contains_key(strip_set_prefix(enchantment_id)))
+    }
+
     /// 规则表登记（C-12）。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
-        vec![
+        let mut tables = vec![
             // 表名沿用最初只登记永久效果时的叫法；现登记全部 `playerEffects`
             // （永久、条件、临时与学派份数，见 [`PlayerEffectMode`]）。
             rule_table(
@@ -452,7 +575,37 @@ impl DeckAffectTables {
                 None,
                 game_build,
             ),
-        ]
+            // 入场即为永久效果的英雄技能（TD-E-109）：阳炎耀光的卡文是模板占位符，只能锁类型
+            rule_table(
+                "PASSIVE_HERO_POWERS",
+                &self.src,
+                &self.verified,
+                self.passive_hero_powers.keys().cloned(),
+                Some(RuleExpect::types(&["HERO_POWER"])),
+                None,
+                game_build,
+            ),
+        ];
+        // 给手牌赋予机制的附魔（H-119）：每种机制一张表 `<机制>_GRANTING_ENCHANTMENTS`；
+        // 附魔卡文必须自己写着这个机制（`DEATHRATTLE` → “deathrattle”、`DIVINE_SHIELD` → “divine shield”）。
+        for (mechanic, ids) in &self.granted_mechanics {
+            tables.push(rule_table(
+                &format!("{mechanic}_GRANTING_ENCHANTMENTS"),
+                &self.src,
+                &self.verified,
+                ids.keys().cloned(),
+                Some(RuleExpect {
+                    text_pattern: Some(format!(
+                        "(?i){}",
+                        mechanic.to_ascii_lowercase().replace('_', " ")
+                    )),
+                    ..RuleExpect::types(&["ENCHANTMENT"])
+                }),
+                None,
+                game_build,
+            ));
+        }
+        tables
     }
 }
 
@@ -686,8 +839,142 @@ mod tests {
                 "PLAYER_EFFECT_SOURCES",
                 "DECK_AFFECT_RULES",
                 "DECK_AFFECT_NAMED_IDS",
-                "COPIED_FROM_OPPONENT_CREATORS"
+                "COPIED_FROM_OPPONENT_CREATORS",
+                "PASSIVE_HERO_POWERS"
             ]
         );
+    }
+
+    /// TD-E-109：入场即为永久效果的英雄技能按去前缀 id 登记与查询；说明非法的条目丢弃并留痕。
+    #[test]
+    fn passive_hero_powers_normalize_ids_and_record_bad_entries() {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            super::FILE.to_owned(),
+            serde_json::json!({
+                "schema": super::SCHEMA,
+                "src": "test",
+                "verified": "2026-11-07",
+                "rules": {},
+                "passiveHeroPowers": { "CORE_BE_004p": "Sun's Radiance", "BAD_1": 1 }
+            })
+            .to_string(),
+        );
+        let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
+        let t = super::DeckAffectTables::load(&mut loader);
+        assert!(t.is_passive_hero_power("BE_004p"), "登记时剥前缀");
+        assert!(t.is_passive_hero_power("CORE_BE_004p"), "查询剥前缀");
+        assert!(!t.is_passive_hero_power("BE_004"));
+        assert!(!t.is_passive_hero_power("BAD_1"), "说明非法的条目不进表");
+        assert_eq!(t.passive_hero_powers().len(), 1);
+        let issues: Vec<String> = loader.issues().iter().map(ToString::to_string).collect();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(
+            issues[0].contains(super::PASSIVE_HERO_POWERS_KEY),
+            "{issues:?}"
+        );
+        let ids = t
+            .rule_tables("256589")
+            .into_iter()
+            .filter_map(Result::ok)
+            .find(|table| table.name == "PASSIVE_HERO_POWERS")
+            .map(|table| table.ids);
+        assert_eq!(ids, Some(vec!["BE_004p".to_owned()]));
+    }
+
+    /// H-119：`grantedMechanics` 按机制分表装入、查询剥前缀；机制名不是标签写法 / 附魔表不是对象 /
+    /// 说明非法的条目丢弃并留痕；每种机制登记一张 `<机制>_GRANTING_ENCHANTMENTS`，卡文断言按机制名生成。
+    #[test]
+    fn granted_mechanics_load_per_mechanic_and_register_tables() {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            super::FILE.to_owned(),
+            serde_json::json!({
+                "schema": super::SCHEMA,
+                "src": "test",
+                "verified": "2026-11-07",
+                "rules": {},
+                "grantedMechanics": {
+                    "DEATHRATTLE": {
+                        "DRG_235e": "Rider Talritha",
+                        "CORE_LOOT_500e": "Wielding Val'anyr",
+                        "BAD_1": "",
+                        "BAD_2": 7
+                    },
+                    "DIVINE_SHIELD": { "X_1e": "x" },
+                    "deathrattle": { "Y_1e": "y" },
+                    "TAUNT": ["Z_1e"],
+                    "RUSH": { "W_1e": 1 }
+                }
+            })
+            .to_string(),
+        );
+        let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
+        let t = super::DeckAffectTables::load(&mut loader);
+        assert!(t.grants_mechanic("DRG_235e", "DEATHRATTLE"));
+        assert!(
+            t.grants_mechanic("CORE_DRG_235e", "DEATHRATTLE"),
+            "查询剥前缀"
+        );
+        assert!(
+            t.grants_mechanic("LOOT_500e", "DEATHRATTLE"),
+            "登记时同样剥前缀"
+        );
+        assert!(t.grants_mechanic("X_1e", "DIVINE_SHIELD"));
+        assert!(!t.grants_mechanic("DRG_235e", "TAUNT"), "机制要对得上");
+        assert!(
+            !t.grants_mechanic("Y_1e", "deathrattle"),
+            "小写机制名不是标签写法"
+        );
+        for (id, mechanic) in [
+            ("BAD_1", "DEATHRATTLE"),
+            ("BAD_2", "DEATHRATTLE"),
+            ("Z_1e", "TAUNT"),
+            ("W_1e", "RUSH"),
+            ("TTN_401e", "DEATHRATTLE"),
+        ] {
+            assert!(!t.grants_mechanic(id, mechanic), "{id} 不该在表里");
+        }
+        let issues: Vec<String> = loader.issues().iter().map(ToString::to_string).collect();
+        assert_eq!(issues.len(), 5, "{issues:?}");
+        assert!(
+            issues
+                .iter()
+                .all(|i| i.contains(super::GRANTED_MECHANICS_KEY)),
+            "{issues:?}"
+        );
+        let tables: Vec<_> = t
+            .rule_tables("256589")
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|table| table.name.ends_with("_GRANTING_ENCHANTMENTS"))
+            .collect();
+        let names: Vec<&str> = tables.iter().map(|table| table.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "DEATHRATTLE_GRANTING_ENCHANTMENTS",
+                "DIVINE_SHIELD_GRANTING_ENCHANTMENTS"
+            ],
+            "空表 / 非法机制不登记"
+        );
+        assert_eq!(
+            tables[0].ids,
+            vec!["DRG_235e".to_owned(), "LOOT_500e".to_owned()]
+        );
+        let expect = tables[1].expect.clone().expect("带语义断言");
+        assert_eq!(expect.types, Some(vec!["ENCHANTMENT".to_owned()]));
+        assert_eq!(expect.text_pattern.as_deref(), Some("(?i)divine shield"));
+        // 没有这一段的旧文件：不登记、不认任何附魔
+        let mut empty = crate::rules::data::RuleLoader::from_texts(
+            [(
+                super::FILE.to_owned(),
+                serde_json::json!({ "schema": super::SCHEMA, "rules": {} }).to_string(),
+            )]
+            .into(),
+        );
+        let t = super::DeckAffectTables::load(&mut empty);
+        assert!(!t.grants_mechanic("DRG_235e", "DEATHRATTLE"));
+        assert!(empty.issues().is_empty(), "{:?}", empty.issues());
     }
 }

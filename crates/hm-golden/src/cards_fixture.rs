@@ -56,6 +56,9 @@ use hm_core::rules::hand_pools::SPECIAL_HAND_POOLS;
 /// 内存卡库。
 #[derive(Debug, Default)]
 pub struct FixtureCardsDb {
+    /// 快照信封里的 build（`from_snapshot`）；种子文件建的库没有。夹具只有这一条来路，卡表**确定**就是它——
+    /// 与生产库读随包快照同口径（`FactsSource::exact(snapshot.build)` → `CardIndex::exact_build`），没有生产库
+    /// 按 `latest/` 别名下载那种“估计 build”，所以 `past_pool` 直接拿它判（H-103）。
     build: Option<i64>,
     by_id: IndexMap<String, CardData>,
     by_dbf: HashMap<i64, String>,
@@ -683,6 +686,8 @@ impl CardsDb for FixtureCardsDb {
         self.generation_pool(filter, format, klass, false)
     }
 
+    /// 只在卡表**确定**就是 [`PAST_SETS_BUILD`] 时给（生产库看 `CardIndex::exact_build`，H-103）：夹具的
+    /// `build` 只来自快照信封、是精确的（见字段注释），判据不必另加标记。
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
         (self.build == Some(PAST_SETS_BUILD))
             .then(|| self.generation_pool(filter, CardPoolFormat::Wild, klass, true))

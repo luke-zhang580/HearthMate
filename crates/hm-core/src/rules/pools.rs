@@ -12,9 +12,14 @@
 //! | `hasDeclaredPoolRule` | [`super::RuleSet::has_declared_pool_rule`]（需并查生成池） |
 //! | `poolKindOf` | [`super::RuleSet::pool_kind_of`]（同上） |
 //! | `cardMatchesDrawPool` | [`card_matches_draw_pool`] |
+//!
+//! `deckCondition` 段登两类条件卡：“如果你的牌库里没有 X”的 X 是一条 [`DrawPoolFilter`]
+//! （[`PoolTables::deck_condition_of`]）；带 `conditionKind` 键的是看对局状态的手牌条件
+//! （[`HandCondition`]，[`PoolTables::hand_condition_of`]），判定在 `tracker::condition_hints`。
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::{matches_minion_race, SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS};
@@ -140,13 +145,20 @@ pub struct DrawPoolFilter {
     /// 要看打出记录，由 tracker 先筛候选，单卡匹配不看它。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub played_this_game: Option<bool>,
+    /// 条件卡专用：`true` 看**起始卡组**（导入卡组的起始张数，不随抽牌 / 洗入变化），如孤胆游侠雷诺 `WW_0700`
+    /// 「如果你的套牌里没有相同的牌」（enUS "If your deck started with no duplicates"）、妖术长官 `JAIL_806`
+    /// 「如果你的套牌中没有法术牌」（"started with no spells"）——zhCN 用「套牌」指起始卡组，看当前牌库的
+    /// 雷诺·杰克逊 `LOE_011` 则是「牌库」。
+    /// 只能写在条件卡过滤器顶层，由 tracker 换成起始卡组清单后再按其余键判；抽牌池 / 牌库清单 / 联动规则装表时拒收。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_deck: Option<bool>,
 }
 
 /// [`DrawPoolFilter`] 在 JSON 里的全部键名（与结构体同集，单测锁住）。
 ///
 /// `deckAffect.json` 用 `#[serde(flatten)]` 把过滤器平铺进联动规则，serde 的
 /// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查（IR-A-07）。
-pub const DRAW_POOL_FILTER_KEYS: [&str; 23] = [
+pub const DRAW_POOL_FILTER_KEYS: [&str; 24] = [
     "type",
     "mechanic",
     "race",
@@ -170,6 +182,7 @@ pub const DRAW_POOL_FILTER_KEYS: [&str; 23] = [
     "highestCostCopies",
     "lowestCostCopies",
     "playedThisGame",
+    "startDeck",
 ];
 
 /// 只能对整个候选集合判定的键（单卡匹配看不到）。手牌来源的联动规则没有这些集合，装表时拒收。
@@ -184,12 +197,14 @@ pub fn uses_set_keys(filter: &DrawPoolFilter) -> bool {
         || filter.any.iter().flatten().any(uses_set_keys)
 }
 
-/// 要按张数判定、只有牌库清单（[`select_deck_list`]）实现的键；抽牌池与联动规则装表时拒收。
+/// 要按张数判定、只有牌库清单（[`select_deck_list`]）实现的键，以及只有条件卡认的「看起始卡组」键；
+/// 抽牌池与联动规则装表时拒收。
 #[must_use]
 pub fn uses_deck_list_keys(filter: &DrawPoolFilter) -> bool {
     filter.duplicates.is_some()
         || filter.highest_cost_copies.is_some()
         || filter.lowest_cost_copies.is_some()
+        || filter.start_deck.is_some()
         || filter.any.iter().flatten().any(uses_deck_list_keys)
 }
 
@@ -234,6 +249,7 @@ impl DrawPoolFilter {
             highest_cost_copies: sub.highest_cost_copies.or(self.highest_cost_copies),
             lowest_cost_copies: sub.lowest_cost_copies.or(self.lowest_cost_copies),
             played_this_game: sub.played_this_game.or(self.played_this_game),
+            start_deck: sub.start_deck.or(self.start_deck),
         }
     }
 }
@@ -439,15 +455,29 @@ struct PickedSlots<'a> {
 }
 
 /// 牌库清单能判定的过滤器：要按来源、打出记录或按不同卡判定的键（`notInInitialDeck`、`playedThisGame`、
-/// `highestCost`、`lowestCost`）不支持，`any` 的子过滤器里不能有集合键，按张数取最高与取最低不能同时写。
+/// `highestCost`、`lowestCost`）不支持，「看起始卡组」（`startDeck`）只有条件卡认（见 [`deck_condition_supports`]），
+/// `any` 的子过滤器里不能有集合键，按张数取最高与取最低不能同时写。
 #[must_use]
 pub fn deck_list_supports(filter: &DrawPoolFilter) -> bool {
     filter.not_in_initial_deck.is_none()
         && filter.played_this_game.is_none()
         && filter.highest_cost.is_none()
         && filter.lowest_cost.is_none()
+        && filter.start_deck.is_none()
         && !(filter.highest_cost_copies.is_some() && filter.lowest_cost_copies.is_some())
         && !filter.any.iter().flatten().any(uses_set_keys)
+}
+
+/// 条件卡（“如果你的牌库里 / 套牌里没有 X”）能判定的过滤器：顶层可写 `startDeck`（tracker 据此换成起始卡组清单），
+/// 其余同牌库清单，但不能按张数取最高 / 最低。
+fn deck_condition_supports(filter: &DrawPoolFilter) -> bool {
+    let rest = DrawPoolFilter {
+        start_deck: None,
+        ..filter.clone()
+    };
+    deck_list_supports(&rest)
+        && rest.highest_cost_copies.is_none()
+        && rest.lowest_cost_copies.is_none()
 }
 
 fn deck_slots(deck: &[(crate::cards_db::CardData, i64)]) -> Vec<DeckSlot<'_>> {
@@ -734,6 +764,125 @@ impl DeckListRule {
     }
 }
 
+/// 手牌条件（`deckCondition` 段里带 `conditionKind` 的条目）：卡文“如果你本局 / 本回合 / 上回合……”
+/// “如果你的牌库有 N 张或以上”“如果你起始随从的总消耗为 N”这类看对局状态、不看牌库内容的条件。
+/// 只登我方视角能判的；判定与条件区块在 `tracker::condition_hints`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandCondition {
+    /// 本局打出过另一张同名牌（希尔瓦娜斯的胜利 `CATA_557`）。
+    PlayedThisGame,
+    /// 本回合施放过该学派（大写）的法术（怨毒焰魔 `CATA_EVENT_002`）。装表目前只收
+    /// [`SCHOOL_THIS_TURN_SCHOOLS`] 里的学派，见那里的说明。
+    SchoolThisTurn { school: String },
+    /// 上回合没有打出随从（年迈的荒语者 `MEND_041` / 根心之石 `MEND_043`）。
+    LastTurnNoMinion,
+    /// 牌库有 `min` 张或以上（顽强的防御者 `JAIL_311` / P1CK-P0K3T `JAIL_456`）。
+    DeckAtLeast { min: i64 },
+    /// 起始卡组里随从的费用之和恰为 `total`（威拉诺兹 `CATA_213`）。
+    StartMinionCost { total: i64 },
+}
+
+impl HandCondition {
+    /// 条件不满足时条件区块的标题键（满足时一律 `pop.conditionMet`）。
+    #[must_use]
+    pub fn title_key(&self) -> &'static str {
+        match self {
+            HandCondition::PlayedThisGame => "pop.conditionPlayedThisGame",
+            HandCondition::SchoolThisTurn { .. } => "pop.conditionSchoolThisTurn",
+            HandCondition::LastTurnNoMinion => "pop.conditionLastTurnMinions",
+            HandCondition::DeckAtLeast { .. } => "pop.conditionDeckSize",
+            HandCondition::StartMinionCost { .. } => "pop.conditionStartMinionCost",
+        }
+    }
+}
+
+/// `schoolThisTurn` 装表接受的学派（大写）。不满足时的标题键 `pop.conditionSchoolThisTurn` 文案写死「火焰」，
+/// 学派没有走变量：登进第二个学派的卡时，先把标题改成带 `{school}` 变量，再往这里加（R12 预审 G3-B5）。
+/// 写别的学派的条目丢弃并留痕，不会出现数据说冰霜、标题说火焰的区块。
+pub const SCHOOL_THIS_TURN_SCHOOLS: [&str; 1] = ["FIRE"];
+
+/// `conditionKind` 的取值（JSON 写法）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum HandConditionKind {
+    PlayedThisGame,
+    SchoolThisTurn,
+    LastTurnNoMinion,
+    DeckAtLeast,
+    StartMinionCost,
+}
+
+/// 手牌条件条目的 JSON 形状：`conditionKind` + 跟着类型走的参数。拒未知键（IR-A-07）；
+/// 参数与类型不配（缺、多、值不合法）的条目由 [`HandConditionRaw::resolve`] 拒收。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HandConditionRaw {
+    condition_kind: HandConditionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    school: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    total: Option<i64>,
+}
+
+impl HandConditionRaw {
+    /// 学派 / 张数 / 总费用只跟着自己的条件类型出现：`schoolThisTurn` 的 `school` 要在
+    /// [`SCHOOL_THIS_TURN_SCHOOLS`] 里（大小写不限），`deckAtLeast` 要正的 `min`，`startMinionCost` 要非负的
+    /// `total`，其余不得带参数。
+    fn resolve(self) -> Option<HandCondition> {
+        let Self {
+            condition_kind,
+            school,
+            min,
+            total,
+        } = self;
+        match (condition_kind, school, min, total) {
+            (HandConditionKind::PlayedThisGame, None, None, None) => {
+                Some(HandCondition::PlayedThisGame)
+            }
+            (HandConditionKind::SchoolThisTurn, Some(school), None, None)
+                if SCHOOL_THIS_TURN_SCHOOLS
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(&school)) =>
+            {
+                Some(HandCondition::SchoolThisTurn {
+                    school: school.to_uppercase(),
+                })
+            }
+            (HandConditionKind::LastTurnNoMinion, None, None, None) => {
+                Some(HandCondition::LastTurnNoMinion)
+            }
+            (HandConditionKind::DeckAtLeast, None, Some(min), None) if min > 0 => {
+                Some(HandCondition::DeckAtLeast { min })
+            }
+            (HandConditionKind::StartMinionCost, None, None, Some(total)) if total >= 0 => {
+                Some(HandCondition::StartMinionCost { total })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `deckCondition.rules` 按键分成两张子表：带 `conditionKind` 的是手牌条件，其余是牌库过滤器。
+/// 段不是对象时留痕一次，两张子表都按缺席处理。
+fn split_condition_rules(
+    loader: &mut RuleLoader,
+    raw: Option<&Value>,
+) -> (Option<Value>, Option<Value>) {
+    let Some(map) = loader.object_section(FILE, "deckCondition.rules", raw) else {
+        return (None, None);
+    };
+    let (hand, deck): (
+        serde_json::Map<String, Value>,
+        serde_json::Map<String, Value>,
+    ) = map
+        .iter()
+        .map(|(id, value)| (id.clone(), value.clone()))
+        .partition(|(_, value)| value.get("conditionKind").is_some());
+    (Some(Value::Object(deck)), Some(Value::Object(hand)))
+}
+
 /// 墓地池 + 抽牌池 + 牌库清单 + 条件卡四张表（`data/rules/poolRules.json`）。
 #[derive(Debug, Clone, Default)]
 pub struct PoolTables {
@@ -741,6 +890,8 @@ pub struct PoolTables {
     draw_pool_rules: IndexMap<String, DrawPoolFilter>,
     deck_list_rules: IndexMap<String, DeckListRule>,
     deck_condition_rules: IndexMap<String, DrawPoolFilter>,
+    /// `deckCondition` 段里的手牌条件（与 `deck_condition_rules` 不重键）。
+    hand_condition_rules: IndexMap<String, HandCondition>,
     pool_src: String,
     pool_verified: String,
     draw_src: String,
@@ -811,20 +962,33 @@ impl PoolTables {
             }
             ok
         });
-        let mut deck_condition_rules = loader.typed_record::<DrawPoolFilter>(
-            FILE,
-            "deckCondition.rules",
-            condition_section.and_then(|v| v.get("rules")),
-        );
+        let (deck_rules, hand_rules) =
+            split_condition_rules(loader, condition_section.and_then(|v| v.get("rules")));
+        let mut deck_condition_rules =
+            loader.typed_record::<DrawPoolFilter>(FILE, "deckCondition.rules", deck_rules.as_ref());
         deck_condition_rules.retain(|id, filter| {
-            let ok = deck_list_supports(filter)
-                && filter.highest_cost_copies.is_none()
-                && filter.lowest_cost_copies.is_none();
+            let ok = deck_condition_supports(filter);
             if !ok {
                 loader.note(FILE, format!("条件卡 {id} 的过滤器用了不支持的键，已丢弃"));
             }
             ok
         });
+        let mut hand_condition_rules: IndexMap<String, HandCondition> = IndexMap::new();
+        for (id, raw) in loader.typed_record::<HandConditionRaw>(
+            FILE,
+            "deckCondition.rules",
+            hand_rules.as_ref(),
+        ) {
+            match raw.resolve() {
+                Some(rule) => {
+                    hand_condition_rules.insert(id, rule);
+                }
+                None => loader.note(
+                    FILE,
+                    format!("条件卡 {id} 的手牌条件参数与 conditionKind 不配，已丢弃"),
+                ),
+            }
+        }
 
         let (pool_src, pool_verified) = super::data::src_and_verified(pool_section);
         let (draw_src, draw_verified) = super::data::src_and_verified(draw_section);
@@ -835,6 +999,7 @@ impl PoolTables {
             draw_pool_rules,
             deck_list_rules,
             deck_condition_rules,
+            hand_condition_rules,
             pool_src: pool_src.unwrap_or_default(),
             pool_verified: pool_verified.unwrap_or_default(),
             draw_src: draw_src.unwrap_or_default(),
@@ -877,8 +1042,16 @@ impl PoolTables {
             .or_else(|| self.deck_condition_rules.get(strip_set_prefix(card_id)))
     }
 
+    /// 查询卡 → 手牌条件（[`HandCondition`]）：先查精确 id，再查剥前缀后的 id。
+    #[must_use]
+    pub fn hand_condition_of(&self, card_id: &str) -> Option<&HandCondition> {
+        self.hand_condition_rules
+            .get(card_id)
+            .or_else(|| self.hand_condition_rules.get(strip_set_prefix(card_id)))
+    }
+
     /// 本模块规则表登记（C-12）：查询卡都是随从 / 法术 / 武器 / 英雄牌；池按条件算出的成员不在表里，过滤器点名的卡
-    /// 另登记一张（复审 H-10）。
+    /// 另登记一张（复审 H-10）。两类条件卡同登 `DECK_CONDITION_RULES`。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
         let mut named = IndexSet::new();
         for filter in self.draw_pool_rules.values() {
@@ -928,13 +1101,17 @@ impl PoolTables {
                 None,
                 game_build,
             ),
+            // 孤胆游侠雷诺 `WW_0700` 是英雄牌（"If your deck started with no duplicates"）
             rule_table(
                 "DECK_CONDITION_RULES",
                 &self.condition_src,
                 &self.condition_verified,
-                self.deck_condition_rules.keys().cloned(),
+                self.deck_condition_rules
+                    .keys()
+                    .chain(self.hand_condition_rules.keys())
+                    .cloned(),
                 Some(RuleExpect::types(&[
-                    "MINION", "SPELL", "WEAPON", "LOCATION",
+                    "MINION", "SPELL", "WEAPON", "LOCATION", "HERO",
                 ])),
                 None,
                 game_build,
@@ -1045,6 +1222,7 @@ mod tests {
             highest_cost_copies: Some(2),
             lowest_cost_copies: Some(2),
             played_this_game: Some(true),
+            start_deck: Some(true),
         };
         let value = serde_json::to_value(&full).expect("序列化不应失败");
         let mut got: Vec<&str> = value
@@ -1348,7 +1526,8 @@ mod tests {
         );
     }
 
-    /// 只有牌库清单支持的键写进抽牌池会被丢弃；牌库清单与条件卡的形态不对同样丢弃并留痕。
+    /// 只有牌库清单支持的键写进抽牌池会被丢弃；牌库清单与条件卡的形态不对同样丢弃并留痕；
+    /// 「看起始卡组」只有条件卡的顶层认（R12 L3a）。
     #[test]
     fn deck_list_keys_stay_in_deck_lists() {
         let mut texts = indexmap::IndexMap::new();
@@ -1359,7 +1538,8 @@ mod tests {
                 "pool": { "src": "t", "verified": "2026-11-07", "rules": {} },
                 "drawPool": { "src": "t", "verified": "2026-11-07", "rules": {
                     "OK_1": { "type": "MINION", "neutral": true },
-                    "BAD_1": { "duplicates": true }
+                    "BAD_1": { "duplicates": true },
+                    "BAD_6": { "type": "SPELL", "startDeck": true }
                 } },
                 "deckList": { "src": "t", "verified": "2026-11-07", "rules": {
                     "OK_2": { "title": "keptAfterDraw", "filter": { "type": "MINION" } },
@@ -1368,25 +1548,114 @@ mod tests {
                     "BAD_4": { "branches": [
                         { "label": "a", "filter": {} },
                         { "label": "a", "filter": {} }
-                    ] }
+                    ] },
+                    "BAD_7": { "filter": { "startDeck": true, "type": "SPELL" } }
                 } },
                 "deckCondition": { "src": "t", "verified": "2026-11-07", "rules": {
                     "OK_3": { "oddCost": false },
-                    "BAD_5": { "lowestCostCopies": 2 }
+                    "OK_4": { "startDeck": true, "duplicates": true },
+                    "BAD_5": { "lowestCostCopies": 2 },
+                    "BAD_8": { "any": [{ "startDeck": true }, { "type": "SPELL" }] }
                 } }
             })
             .to_string(),
         );
         let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
         let t = super::PoolTables::load(&mut loader);
-        assert!(t.draw_pool_of("OK_1").is_some() && t.draw_pool_of("BAD_1").is_none());
+        assert!(t.draw_pool_of("OK_1").is_some());
+        for id in ["BAD_1", "BAD_6"] {
+            assert!(t.draw_pool_of(id).is_none(), "{id}");
+        }
         assert!(t.deck_list_of("OK_2").is_some());
-        for id in ["BAD_2", "BAD_3", "BAD_4"] {
+        for id in ["BAD_2", "BAD_3", "BAD_4", "BAD_7"] {
             assert!(t.deck_list_of(id).is_none(), "{id}");
         }
-        assert!(
-            t.deck_condition_of("CORE_OK_3").is_some() && t.deck_condition_of("BAD_5").is_none()
+        assert!(t.deck_condition_of("CORE_OK_3").is_some());
+        assert_eq!(
+            t.deck_condition_of("OK_4"),
+            Some(&DrawPoolFilter {
+                start_deck: Some(true),
+                duplicates: Some(true),
+                ..DrawPoolFilter::default()
+            })
         );
-        assert_eq!(loader.issues().len(), 5, "{:?}", loader.issues());
+        for id in ["BAD_5", "BAD_8"] {
+            assert!(t.deck_condition_of(id).is_none(), "{id}");
+        }
+        assert_eq!(loader.issues().len(), 8, "{:?}", loader.issues());
+    }
+
+    /// 手牌条件（带 `conditionKind`）与牌库过滤器同登 `deckCondition` 段、各入各表、同登一张规则表；
+    /// 参数与类型不配、未知键、未知类型的条目丢弃并留痕，学派归一成大写；`schoolThisTurn` 目前只收 `FIRE`
+    /// （标题写死「火焰」，G3-B5），别的学派丢弃并留痕。
+    #[test]
+    fn hand_conditions_split_from_deck_filters() {
+        use super::HandCondition;
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            super::FILE.to_owned(),
+            serde_json::json!({
+                "schema": super::SCHEMA,
+                "pool": { "src": "t", "verified": "2026-11-07", "rules": {} },
+                "drawPool": { "src": "t", "verified": "2026-11-07", "rules": {} },
+                "deckList": { "src": "t", "verified": "2026-11-07", "rules": {} },
+                "deckCondition": { "src": "t", "verified": "2026-11-07", "rules": {
+                    "OK_1": { "type": "MINION" },
+                    "OK_2": { "conditionKind": "playedThisGame" },
+                    "OK_3": { "conditionKind": "schoolThisTurn", "school": "fire" },
+                    "OK_4": { "conditionKind": "lastTurnNoMinion" },
+                    "OK_5": { "conditionKind": "deckAtLeast", "min": 25 },
+                    "OK_6": { "conditionKind": "startMinionCost", "total": 100 },
+                    "BAD_1": { "conditionKind": "deckAtLeast" },
+                    "BAD_2": { "conditionKind": "playedThisGame", "min": 1 },
+                    "BAD_3": { "conditionKind": "schoolThisTurn", "school": "FIRE", "typo": true },
+                    "BAD_4": { "conditionKind": "nope" },
+                    "BAD_5": { "conditionKind": "deckAtLeast", "min": 0 },
+                    "BAD_6": { "conditionKind": "schoolThisTurn", "school": "FROST" }
+                } }
+            })
+            .to_string(),
+        );
+        let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
+        let t = super::PoolTables::load(&mut loader);
+        assert!(t.deck_condition_of("OK_1").is_some() && t.hand_condition_of("OK_1").is_none());
+        assert!(t.deck_condition_of("OK_2").is_none());
+        assert_eq!(
+            t.hand_condition_of("CORE_OK_2"),
+            Some(&HandCondition::PlayedThisGame)
+        );
+        assert_eq!(
+            t.hand_condition_of("OK_3"),
+            Some(&HandCondition::SchoolThisTurn {
+                school: "FIRE".to_owned()
+            })
+        );
+        assert_eq!(
+            t.hand_condition_of("OK_4"),
+            Some(&HandCondition::LastTurnNoMinion)
+        );
+        assert_eq!(
+            t.hand_condition_of("OK_5"),
+            Some(&HandCondition::DeckAtLeast { min: 25 })
+        );
+        assert_eq!(
+            t.hand_condition_of("OK_6"),
+            Some(&HandCondition::StartMinionCost { total: 100 })
+        );
+        for id in ["BAD_1", "BAD_2", "BAD_3", "BAD_4", "BAD_5", "BAD_6"] {
+            assert!(
+                t.hand_condition_of(id).is_none() && t.deck_condition_of(id).is_none(),
+                "{id}"
+            );
+        }
+        assert_eq!(loader.issues().len(), 6, "{:?}", loader.issues());
+        let table = t
+            .rule_tables("256589")
+            .into_iter()
+            .find_map(|r| r.ok().filter(|t| t.name == "DECK_CONDITION_RULES"))
+            .expect("条件卡表");
+        let mut ids: Vec<&str> = table.ids.iter().map(String::as_str).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["OK_1", "OK_2", "OK_3", "OK_4", "OK_5", "OK_6"]);
     }
 }
