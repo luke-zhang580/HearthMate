@@ -162,18 +162,18 @@
 
 ### 3.5 对手扇形手牌弧线标记层 `#opp-hand-markers` (`overlay/stage/hand_markers.rs`)
 
-- **几何与防重叠错排**：采用 Firestone 扇形弧线表（`hand_arc_offset_vh`）贴合屏幕顶部对手手牌下沿；当相邻 `.ohm-chip` 实测宽高发生碰撞时，从左向右自动计算 `margin-top` 下移一排并挂 `.lower` 标记；对手手牌 `≥7` 张进入紧凑态（`oppHandMarkerCompact`），次要角标移入悬停提示。
+- **几何与防重叠错排**：采用 Firestone 扇形弧线表（`hand_arc_offset_vh`）贴合屏幕顶部对手手牌下沿；当相邻 `.ohm-chip` 实测宽高发生碰撞时，从左向右自动计算 `margin-top` 下移一排并挂 `.lower` 标记；对手手牌 `≥7` 张或开着主播模式时进入紧凑态（`OppHandMarkersVM.compact`；主播模式这条见 ROADMAP §4 D26），次要角标移入悬停提示。
 - **胶囊内容**：入手回合（`起手` / `回合 n`，英文 Opening / Turn {n}，久持挂 `.aged`）+ 来源图标（`#i-sparkle / #i-steal / #i-forge / #i-gift`）+ 已预备减费 `#i-bolt` + 已知牌 `.ohm-gem` 费用与缩略卡名 + `.ohm-buff` 增益计数。
 
 ### 3.6 起手留牌舞台 `#mulligan-stage` (`overlay/stage/mulligan.rs`)
 
 - **舞台几何**：`1.4H × H` 居中舞台（与竞技场舞台同几何），左上角配 `#mulligan-handle`（`svg#i-drag` + `.handle-label` `起手留牌`），主体 `#mulligan-options[data-count="3|4"]` 严格对齐炉石起手 3 张（先手）或 4 张（后手）候选牌（自动过滤幸运币）。
-- **单卡组件 `<section class="mulligan-card-widget [mull-offer-best] [mull-offer-low-data]" data-card-id="...">`**：
+- **单卡组件 `<section class="mulligan-card-widget [mull-offer-best]" data-card-id="...">`**：
   1. **顶部建议胶囊 `.mulligan-card-badge`**：
      - `.mull-adv-keep`：`建议留 ▲`（`--hm-ok-soft` 底 + `--hm-ok` 字）
      - `.mull-adv-swap`：`建议换 ▼`（`--hm-err-soft` 底 + `--hm-err` 字）
-     - `.mull-adv-mid`：`● 可留可换`；没有统计时 `.mull-adv-none`（虚线框，不写“样本不足”）
-     - `.mull-adv-none`：`无统计`
+     - `.mull-adv-mid`：`均可`（不画形状）
+     - `.mull-adv-none`：这张牌没有统计（宿主没给色阶）时徽章留空占位、虚线框，不写“样本不足”“无统计”；整组都没有统计时舞台只出一枚「暂无留牌统计 · 原因」胶囊，战绩页有同牌表的本机留牌统计时末尾再接「战绩页有本机留牌统计」（ROADMAP §4 D26）
   2. **数据盒 `.mulligan-card-stats`**：
      - 可选头部 `.mulligan-card-head`：`样本 5.2k`（任一槽位有头部时全列对齐渲染）。
      - 固定两行 `.mulligan-stat`：
