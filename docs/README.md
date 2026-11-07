@@ -40,6 +40,7 @@
 | [dev-session-exit-2026-11-03.md](archive/dev-session-exit-2026-11-03.md) | 开发会话以退出码 101 结束的原因与修复（`Cargo.lock` 未同步 + Tauri CLI 的失败分类） |
 | [rust-01-前端桥.md](archive/rust-01-前端桥.md) | 原 `docs/rust/01-前端桥.md`：波次 1 TS 宿主桥的交付说明（Tauri 与 Electron 差异、状态流 Channel、矩形上报、装配与 CSP）；仍现行的口径已写进 `rust/00` §2.2 / §2.4 与 `rust/02` §7.2 |
 | [rust-00-迁移阶段史.md](archive/rust-00-迁移阶段史.md) | 原 `docs/rust/00-架构与阶段.md` 2026-11 按现状重写前的全文：迁移依据、TS → Rust 模块映射原表、阶段与波次、当时的共同约束 |
+| [rust-02-波次2装配快照.md](archive/rust-02-波次2装配快照.md) | 原 `docs/rust/02-装配现状与出包.md` §1：2026-09-20 波次 2 合入时的规模与用例、金标通过率、`Tracker` 注入点表与端到端用例；现行指针留在 `rust/02` §1 |
 | [rust-main-window-switch.md](archive/rust-main-window-switch.md) | 2026-10 主窗从 TS 切到 WASM 的记录（r13 / r15c，原 `docs/rust/main-window-switch.md`）：切换内容、构建与装配、cascade-smoke、真机核对清单、r13 门禁数字；现行的装配、CSP、回退与 CI 已并入 `rust/02` §7 / §8 |
 | [rust-ts-test-ledger.md](archive/rust-ts-test-ledger.md) | r15 删除 TS 用例时的“TS 用例 → Rust 落点”台账（原 `docs/rust/ts-test-ledger.md`），G 编号与章节号不变、代码注释照旧引用；未落地项已并入 ROADMAP §3 |
 | [review-implementation-2026-10-15.md](archive/review-implementation-2026-10-15.md) | 2026-10-15 Rust 重写分支审阅与实施方案（RR-01～RR-07） |
