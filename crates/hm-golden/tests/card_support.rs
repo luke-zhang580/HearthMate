@@ -1412,6 +1412,8 @@ RESET_GAME
     eq!(played.get(source).copied().unwrap_or(0) => if ty == "HERO_POWER" { 0 } else { 2 });
 }
 
+/// The bundled snapshot keeps HearthstoneJSON's own mechanics: the supplemented facts are not in it,
+/// the supplement table has them for the card's exact identity, and loading layers them on.
 #[test]
 fn facts() {
     use hm_core::markers::mechanic_markers;
@@ -1452,6 +1454,7 @@ EDR_846t2:!CORRUPTED_CARD"
             (id, tag.trim_start_matches('!'), !tag.starts_with('!'))
         })
         .collect();
+    let table = fixture_json("crates/hm-data/data/card-mechanics.json");
     for locale in ["enUS", "zhCN"] {
         let snap = hm_golden::cards_fixture::read_snapshot(
             &repo_root().join(format!("data/cards-snapshot-{locale}.json.gz")),
@@ -1462,14 +1465,13 @@ EDR_846t2:!CORRUPTED_CARD"
             .cards
             .into_iter()
             .filter(|c| cases.iter().any(|(id, _, _)| *id == c.id))
-            .map(|mut c| {
-                for &(_, tag, has) in cases.iter().filter(|(id, _, _)| *id == c.id) {
-                    eq!(c.mechanics.as_ref().is_some_and(|m|m.iter().any(|v|v==tag)) => has, "{} {tag}", c.id);
-                }
-                c.mechanics = None;
-                c
-            })
             .collect();
+        for &(id, tag, has) in &cases {
+            let c = cards.iter().find(|c| c.id == id).unwrap();
+            eq!(c.mechanics.as_ref().is_some_and(|m| m.iter().any(|v| v == tag)) => false, "{locale} snapshot {id} {tag}");
+            let fact = &table["builds"]["256589"]["cards"][id];
+            eq!(fact["dbfId"].as_i64() == Some(c.dbf_id) && fact["mechanics"].as_array().is_some_and(|m| m.contains(&tag.into())) => has, "{locale} table {id} {tag}");
+        }
         let dir = tempfile::tempdir().unwrap();
         for build in [255_026, PAST_SETS_BUILD, 999_999] {
             let mut db =

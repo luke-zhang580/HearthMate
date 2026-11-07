@@ -164,6 +164,7 @@ pub(crate) fn build_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hm_data::cards::mechanics::{SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS};
     use std::io::Read as _;
 
     /// 离线：三张小样本（含一张 BE 可收集卡与一张衍生卡）→ 写 gz → 解压 + decode 回来张数 / build / 语言一致。
@@ -265,5 +266,64 @@ mod tests {
         assert!(err.to_string().contains("999999"), "{err}");
         assert!(!out.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 补充标签里 HSJSON 自己的 `mechanics` 也会列出的几个（256589：COMBO 161 张、CORRUPT 36 张、IMMUNE 8 张）。
+    /// 其余补充标签 HSJSON 从不列出，只能由补充表在运行期叠加；新 build 的 HSJSON 开始列出哪个，就加到这里。
+    const HSJSON_ALSO_LISTS: [&str; 3] = ["COMBO", "CORRUPT", "IMMUNE"];
+
+    /// 随包快照必须就是现行生成器的产物。重生成要同 build 的 HSJSON 原件，它不入库，门禁里只能核结构：
+    /// 解压后的正文按生成器的编码重写一遍逐字节不变；`mechanics` 只有 HSJSON 原样的机制，只由补充表提供的
+    /// 事实一条都不能烤进快照。
+    #[test]
+    fn bundled_snapshots_match_the_generator() {
+        let supplement_only = |tag: &str| {
+            SUPPLEMENT_TAGS
+                .into_iter()
+                .chain(SUPPLEMENT_ACTIONS)
+                .any(|t| t == tag)
+                && !HSJSON_ALSO_LISTS.contains(&tag)
+        };
+        let regenerate = "用 build-cards-snapshot 按快照的 build 重新生成";
+        let data = node::repo_root().unwrap().join("data");
+        for locale in LOCALES {
+            let gz = fs::read(data.join(cards_snapshot_file_name(locale))).unwrap();
+            let mut text = String::new();
+            flate2::read::GzDecoder::new(&gz[..])
+                .read_to_string(&mut text)
+                .unwrap();
+            let snap = decode_cards_snapshot(&text).expect("应用口径能解码");
+            assert_eq!(snap.locale, locale);
+            let encoded = encode_cards_snapshot(&snap).unwrap();
+            let same = encoded
+                .bytes()
+                .zip(text.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            assert!(
+                encoded == text,
+                "{locale}：正文从第 {same} 字节起不是生成器的编码；{regenerate}"
+            );
+            let baked: Vec<String> = snap
+                .cards
+                .iter()
+                .filter_map(|c| {
+                    let facts: Vec<&str> = c
+                        .mechanics
+                        .iter()
+                        .flatten()
+                        .map(String::as_str)
+                        .filter(|&m| supplement_only(m))
+                        .collect();
+                    (!facts.is_empty()).then(|| format!("{} {}", c.id, facts.join("+")))
+                })
+                .collect();
+            assert!(
+                baked.is_empty(),
+                "{locale}：{} 张牌的 mechanics 烤进了只由补充表提供的事实（如 {}）；{regenerate}",
+                baked.len(),
+                baked[..baked.len().min(5)].join("、")
+            );
+        }
     }
 }
