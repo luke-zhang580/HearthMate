@@ -27,7 +27,7 @@ version 的读类符号，没有 `WriteProcessMemory` / `VirtualAllocEx` / `Crea
 `AssembleStateWatcher` / `GetAssembleChoice`；`hs.rs` 里若干游戏对象字段路径（如 `m_entityDef.m_cardIdInternal`、
 `m_netCache.valueSlots`）参照 HearthSim 的 HearthMirror。**HDT 源码公开但未附开源许可证**（仓库 README：
 「Copyright © HearthSim. All Rights Reserved.」，2026-11-07 查）；HearthMirror 的 HearthSim 仓库 2026-11-07 查已不可访问
-（404），许可证无法核对——二者与 Firestone 同列公开发行前须核实或取得许可的参照来源。
+（404），许可证无法核对——二者与 Firestone 同列为没有可用开源许可的参照来源，使用限于开发者自用（ROADMAP §4 D26，见 `NOTICE` 的「用途声明」）。
 来源与许可全文见根目录 `NOTICE`（第 4、5 节）、`THIRD-PARTY-NOTICES.txt`。
 
 ## 架构

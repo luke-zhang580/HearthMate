@@ -6,6 +6,8 @@
 HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MIT 许可证发布（[LICENSE](LICENSE)），**只覆盖代码**；
 卡牌数据与卡图 © Blizzard Entertainment，随包的 Firestone 数据与在线统计接口**未获授权、仅供个人使用**，详见 [NOTICE](NOTICE)。
 
+**用途声明。** HearthMate 是开发者仅供自用的工具：不销售、不传播、不以盈利为目的。下文所列第三方数据、接口与参照来源的使用都限于这一范围；各处写明的「未获授权」「没有开源许可证」等是事实陈述，不因自用而改变。
+
 > A local Hearthstone deck tracker & companion for Windows — no Overwolf launcher, no subscription.
 > Native Chinese/English UI and card names. See the [English section](#english) at the bottom.
 
@@ -379,6 +381,8 @@ scripts/             预检 doctor.ps1、开发启动 start-dev.ps1 与 windows/
 HearthMate is a local Hearthstone deck tracker for Windows, built with Rust + Tauri (UI in Rust compiled to WebAssembly, `crates/hm-ui`). The Electron/TypeScript main process was archived to the `archive/electron-ts` branch on 2026-09-22 and removed from the mainline. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`, `Arena.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
 
 HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainment. The code is MIT-licensed ([LICENSE](LICENSE)); the license covers the code only. Card data and images are © Blizzard Entertainment, and the bundled Firestone data and online statistics endpoints are **not licensed and are for personal use only** — see [NOTICE](NOTICE). Inside the app these notes appear only in the first-run guide, the settings info buttons and About; feature screens show source attributions only.
+
+**Statement of use.** HearthMate is a tool for the developer's own use only: it is not sold, not distributed and not used for profit. All use of the third-party data, endpoints and reference sources listed below is limited to that scope; statements such as "not licensed" or "no open-source license" below are facts and stay as written.
 
 ### Features
 
