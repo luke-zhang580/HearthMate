@@ -200,39 +200,86 @@ pub fn case_meta(dir: &Path) -> serde_json::Value {
 /// case 是否带逐事件金标（`events.jsonl[.gz]`）。
 ///
 /// 真实战棋整局日志（B3-18）的事件流有数十万条，逐事件快照每次 bless 都要整份改写，
-/// 这类 case 在 `meta.hasEvents = false` 里声明只对拍 VM / 战绩，事件由 [`case_events`]
-/// 现场解析 `input.log` 得到。
+/// 这类 case 在 `meta.hasEvents = false` 里声明只对拍 VM / 战绩。
 #[must_use]
 pub fn case_has_events(dir: &Path) -> bool {
     case_meta(dir)["hasEvents"].as_bool().unwrap_or(true)
 }
 
-/// case 的 Power 事件流：有 `events.jsonl[.gz]` 就读它，否则（`hasEvents = false`）
-/// 用生产 `PowerLogParser` 整份解析 `input.log[.gz]`。
+/// case 的 Power 事件流：按 `meta.chunks` 把 `input.log[.gz]` 切回当初 `Tracker.feedPower` 的批次，
+/// 逐行喂生产 `PowerLogParser`，每批末尾调一次 `end_batch_into`（未完的 CREATE_GAME 头部跨批保留）。
+///
+/// `events.jsonl` 是这条重放的逐事件快照（`tests/power_events.rs` 对拍）。区移动的块上下文只在进程内
+/// 流转、不进快照，所以喂 tracker 的对拍都从这里取事件，不读 `events.jsonl`。
+///
+/// 重放口径与导出器（`archive/electron-ts:src/main/tools/goldenPower.ts` 的 `replayPower`）一致：
+/// `catchup` / `catchupFinal` 两个标志 TS 侧并不传给解析器（`tracker.ts:259` 的 `feedPower` 只用它们控制
+/// tracker 自己的广播节流）；唯一回流到解析器的是批末的 `finishPowerCatchup()`——它在「已离开对局场景
+/// **或**重放出的对局已结束」时调用 `clearAfterGame('gameEnded')` → `power.reset()`。金标重放只喂 Power 行，
+/// `tracker.scene` 恒为 undefined，判据退化成「本批结束时对局已结束」，这里用解析器自己的事件流
+/// （gameStart / gameOver）复现。当前没有一例在 catchup 批末已结算完毕，这条分支不会触发；保留它是为了
+/// 导出器换了批次切分也照样对得上（判据同 `tracker.ts:288`）。
 ///
 /// # Errors
-/// 文件缺失、解压 / 解析失败时返回错误描述。
+/// `meta.chunks` 缺失或与 `input.log` 行数不符、文件缺失、解压失败时返回错误描述。
 pub fn case_events(dir: &Path) -> Result<Vec<hm_core::events::PowerEvent>, String> {
-    if case_file_exists(dir, "events.jsonl") {
-        let text = read_case_text(dir, "events.jsonl")?;
-        let mut out = Vec::new();
-        for (line_no, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let ev = serde_json::from_str(line)
-                .map_err(|e| format!("events.jsonl 第 {} 行解析失败：{e}", line_no + 1))?;
-            out.push(ev);
-        }
-        return Ok(out);
-    }
+    use hm_core::events::PowerEvent;
+    let meta = case_meta(dir);
+    let chunks = meta["chunks"]
+        .as_array()
+        .ok_or_else(|| format!("{} 的 meta.json 缺 chunks", dir.display()))?
+        .iter()
+        .map(|c| {
+            let lines = c["lines"].as_u64().and_then(|n| usize::try_from(n).ok())?;
+            let catchup_final = c["catchup"].as_bool().unwrap_or(false)
+                && c["catchupFinal"].as_bool().unwrap_or(true);
+            Some((lines, catchup_final))
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| format!("{} 的 meta.chunks 有一批缺 lines", dir.display()))?;
     let text = read_case_text(dir, "input.log")?;
-    let mut parser = hm_core::log::power::PowerLogParser::new();
-    let mut out = Vec::new();
-    for line in split_log(&text) {
-        parser.handle_line_into(line, &mut out);
+    let lines = split_log(&text);
+    let total: usize = chunks.iter().map(|(n, _)| n).sum();
+    if total != lines.len() {
+        return Err(format!(
+            "{}：input.log 行数 {} 与 meta.chunks 合计 {total} 不符",
+            dir.display(),
+            lines.len()
+        ));
     }
-    Ok(out)
+
+    let mut parser = hm_core::log::power::PowerLogParser::new();
+    let mut events = Vec::new();
+    // Tracker 侧 `cs.game` 的两个可观测位：本批结束时是否还在对局、是否已有结果。
+    let mut in_game = false;
+    let mut has_result = false;
+    let mut cursor = 0usize;
+    for (n, catchup_final) in chunks {
+        let before = events.len();
+        for line in &lines[cursor..cursor + n] {
+            parser.handle_line_into(line, &mut events);
+        }
+        parser.end_batch_into(&mut events);
+        cursor += n;
+        for ev in &events[before..] {
+            match ev {
+                PowerEvent::GameStart { .. } => {
+                    in_game = true;
+                    has_result = false;
+                }
+                PowerEvent::GameOver { .. } => {
+                    in_game = false;
+                    has_result = true;
+                }
+                _ => {}
+            }
+        }
+        if catchup_final && !in_game && has_result {
+            parser.reset();
+            has_result = false;
+        }
+    }
+    Ok(events)
 }
 
 /// canonical JSON 比较：`1` 与 `1.0` 视为相等，浮点允许 `abs < 1e-9` 的末位差。

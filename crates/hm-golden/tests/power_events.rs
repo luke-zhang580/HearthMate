@@ -1,42 +1,14 @@
 //! Power.log 逐事件金标对拍：`fixtures/golden/power/<case>/events.jsonl`
 //! ←→ `hm_core::log::power::PowerLogParser`。
 //!
-//! 重放口径与导出器（`archive/electron-ts:src/main/tools/goldenPower.ts` 的 `replayPower`）一致：
-//! 按 `meta.json.chunks` 把 `input.log` 切回当初 `Tracker.feedPower` 的批次，逐行喂解析器。
-//!
-//! `catchup` / `catchupFinal` 两个标志 **TS 侧并不传给 `PowerLogParser`**
-//! （`tracker.ts:259` 的 `feedPower` 只用它们控制 tracker 自己的广播节流）；
-//! 唯一会回流到解析器的是批末的 `finishPowerCatchup()`——它在「已离开对局场景 **或**
-//! 重放出的对局已结束」时调用 `clearAfterGame('gameEnded')` → `power.reset()`。
-//! 金标重放只喂 Power 行，`tracker.scene` 恒为 undefined，于是判据退化成
-//! 「本批结束时对局已结束」，这里用解析器自己的事件流（gameStart / gameOver）复现。
+//! 重放（按 `meta.json.chunks` 切批、批末收口）见 [`hm_golden::case_events`]，喂 tracker 的对拍取的是同一条重放。
 
 use std::path::{Path, PathBuf};
 
-use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use serde_json::Value;
 
-struct Chunk {
-    lines: usize,
-    catchup: bool,
-    catchup_final: bool,
-}
-
 use hm_golden::split_log;
-
-fn read_chunks(meta: &Value) -> Vec<Chunk> {
-    meta["chunks"]
-        .as_array()
-        .expect("meta.json 缺 chunks")
-        .iter()
-        .map(|c| Chunk {
-            lines: usize::try_from(c["lines"].as_u64().expect("chunk.lines")).expect("行数溢出"),
-            catchup: c["catchup"].as_bool().unwrap_or(false),
-            catchup_final: c["catchupFinal"].as_bool().unwrap_or(true),
-        })
-        .collect()
-}
 
 /// 一个 case 的重放结果。
 struct Replayed {
@@ -44,58 +16,7 @@ struct Replayed {
 }
 
 fn replay(case: &Path) -> Replayed {
-    let meta: Value = serde_json::from_str(
-        &std::fs::read_to_string(case.join("meta.json")).expect("读 meta.json 失败"),
-    )
-    .expect("meta.json 不是合法 JSON");
-    let input = hm_golden::read_case_text(case, "input.log").expect("读 input.log 失败");
-    let lines = split_log(&input);
-    let chunks = read_chunks(&meta);
-    let total: usize = chunks.iter().map(|c| c.lines).sum();
-    assert_eq!(
-        lines.len(),
-        total,
-        "{}: input.log 行数与 meta.chunks 不符",
-        case.display()
-    );
-
-    let mut parser = PowerLogParser::new();
-    let mut events: Vec<PowerEvent> = Vec::new();
-    // Tracker 侧 `cs.game` 的两个可观测位：本批结束时是否还在对局、是否已有结果。
-    let mut in_game = false;
-    let mut has_result = false;
-    let mut cursor = 0usize;
-    for chunk in &chunks {
-        let before = events.len();
-        for line in &lines[cursor..cursor + chunk.lines] {
-            parser.handle_line_into(line, &mut events);
-        }
-        // 宿主每批末尾调一次；未完的 CREATE_GAME 头部跨批保留。
-        parser.end_batch_into(&mut events);
-        cursor += chunk.lines;
-        for ev in &events[before..] {
-            match ev {
-                PowerEvent::GameStart { .. } => {
-                    in_game = true;
-                    has_result = false;
-                }
-                PowerEvent::GameOver { .. } => {
-                    in_game = false;
-                    has_result = true;
-                }
-                _ => {}
-            }
-        }
-        // Tracker.feedPower：catchup 批的收口才会调 finishPowerCatchup。
-        // 当前 421 例里没有一例在 catchup 批末已结算完毕，这条分支因此不会触发；
-        // 保留它是为了「导出器换了批次切分也照样对得上」——判据与 tracker.ts:288 一致。
-        if chunk.catchup && chunk.catchup_final && !in_game && has_result {
-            parser.reset();
-            in_game = false;
-            has_result = false;
-        }
-    }
-
+    let events = hm_golden::case_events(case).unwrap_or_else(|e| panic!("{}: {e}", case.display()));
     Replayed {
         events: events
             .iter()

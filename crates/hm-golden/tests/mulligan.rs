@@ -1,6 +1,6 @@
 //! WP-4B（F1-02）：调度记录状态机在金标事件流上的取数结果。
 //!
-//! 输入是 `fixtures/golden/power/<case>/events.jsonl`（生产 `PowerLogParser` 的逐事件快照），
+//! 输入是 [`hm_golden::case_events`] 现场重放 `fixtures/golden/power/<case>/input.log` 的事件流，
 //! 按 tracker 的口径喂给 `MulliganCapture`：localPlayer 解析之前的事件 tracker 会先缓冲、
 //! 解析后按原序重放，阶段标志都挂在事件上，所以这里直接取 localPlayer 的 id 从头喂等价。
 //!
