@@ -13,11 +13,15 @@
 //! 它们取代了 `tracker/pools.rs` 里的 `REV_246` 硬编码分支。每条断言的文档注释
 //! 里抄了随包快照（`data/cards-snapshot-zhCN.json.gz`，build 251952）里的卡名与
 //! 卡文，说明这条规则凭什么这么写。
+//!
+//! 区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]；英雄、牌库张数等其它事件仍直接构造。
 
 use hm_core::cards_db::{AssembleCardPool, CardData};
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
 use hm_core::events::PowerEvent;
+use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
@@ -190,6 +194,51 @@ fn start(t: &mut Tracker) {
         false,
         true,
     );
+}
+
+/// [`start`] 的解析器版（本地 = 1、对手 = 2）：`deal` 的实体（`eid:card:controller:zone`）
+/// 在开局发牌期建好，再接 `text`。
+fn begin(t: &mut Tracker, deal: &str, text: &str) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    t.feed_power_events(&header(&mut p), false, true);
+    t.feed_power_events(
+        &[PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: Some("Me#1".into()),
+        }],
+        false,
+        true,
+    );
+    log(t, &mut p, &(dealt(deal) + text));
+    p
+}
+
+/// [`begin`] 到开局发牌期结束（第 3 回合，我方行动）。
+fn begun(t: &mut Tracker, deal: &str) -> PowerLogParser {
+    begin(
+        t,
+        deal,
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+    )
+}
+
+/// 定义块最后一行是续行时补一条 STEP，让解析器封口（与金标 `lines` 同口径）。
+fn close_def(text: &str) -> String {
+    let last = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    if last.starts_with(':') || last.starts_with(['+', '~', '!', '%']) {
+        format!("{}\n@1 STEP=MAIN_ACTION", text.trim_end())
+    } else {
+        text.to_string()
+    }
+}
+
+/// 场景行经解析器喂给 tracker（一批）。
+fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
+    t.feed_power_events(&lines(p, &close_def(text)), false, true);
 }
 
 fn names(vm: &hm_core::types::DynamicRelatedVM) -> Vec<&str> {
@@ -749,16 +798,14 @@ fn deck_affect_rides_on_the_draw_pool_block() {
 #[test]
 fn gen_pool_reads_the_graveyard() {
     let mut t = tracker();
-    start(&mut t);
+    let mut p = begun(&mut t, "21:M_DR:1:PLAY 22:M_1:1:PLAY");
     assert!(
         t.dynamic_related("AV_207")
             .is_some_and(|vm| vm.cards.is_empty()),
         "墓地为空时仍是 genpool 块（只是空池），不隐藏"
     );
 
-    for (eid, id) in [(21, "M_DR"), (22, "M_1")] {
-        t.feed_power_events(&[zone(eid, id, 1, "PLAY", "GRAVEYARD")], false, true);
-    }
+    log(&mut t, &mut p, "@21 z=GRAVEYARD\n@22 z=GRAVEYARD");
     let vm = t.dynamic_related("AV_207").expect("应出生成池");
     assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
     assert_eq!(vm.pool_source, Some(PoolSource::Died));
@@ -892,30 +939,15 @@ fn starting_hand_pools_follow_the_mulligan() {
         cards.push(card(id, 50_000 + i as i64, id, 2, "MINION"));
     }
     let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
-    start(&mut t);
-    let zone = |eid: i64, card_id: &str, from: &str, to: &str, setup: bool, mull: bool| {
-        serde_json::from_value::<PowerEvent>(serde_json::json!({
-            "type": "zone", "entityId": eid, "cardId": card_id, "controller": 1, "from": from,
-            "to": to, "duringMulligan": mull, "beingPlayed": false, "setupPhase": setup,
-            "premium": 0
-        }))
-        .expect("zone")
-    };
-    t.feed_power_events(
-        &[
-            zone(10, "TTN_718", "DECK", "HAND", true, false),
-            zone(11, "A1", "DECK", "HAND", true, false),
-            zone(12, "B2", "DECK", "HAND", true, false),
-            zone(13, "C3", "DECK", "HAND", true, false),
-            zone(70, "GAME_005", "CREATED", "HAND", true, false),
-            zone(14, "D4", "DECK", "HAND", false, true),
-            zone(13, "C3", "HAND", "DECK", false, true),
-        ],
-        false,
-        true,
+    // 开局发牌期发四张起手与幸运币；调度期换入 D4、洗回 C3
+    let mut p = begin(
+        &mut t,
+        "10:TTN_718:1:DECK 11:A1:1:DECK 12:B2:1:DECK 13:C3:1:DECK 14:D4:1:DECK 15:E5:1:DECK",
+        "@10 z=HAND\n@11 z=HAND\n@12 z=HAND\n@13 z=HAND\n+70 GAME_005\n:p=1\n:z=HAND\n\
+         @1 STEP=BEGIN_MULLIGAN\n@14 z=HAND\n@13 z=DECK",
     );
     assert!(t.dynamic_related("TTN_718").is_none(), "调度还没结束");
-    t.feed_power_events(&[zone(15, "E5", "DECK", "HAND", false, false)], false, true);
+    log(&mut t, &mut p, "@1 STEP=MAIN_READY\n@15 z=HAND");
     for id in ["TTN_718", "TIME_706"] {
         let vm = t.dynamic_related(id).unwrap_or_else(|| panic!("{id}"));
         assert_eq!(vm.pool_source, Some(PoolSource::StartingHand));
@@ -1146,15 +1178,11 @@ fn assemble_follows_observed_stats_when_present() {
 #[test]
 fn anyfin_pool_reads_both_graveyards() {
     let mut t = tracker();
-    start(&mut t);
-    t.feed_power_events(
-        &[
-            zone(31, "MUR_1", 1, "PLAY", "GRAVEYARD"),
-            zone(41, "MUR_2", 2, "PLAY", "GRAVEYARD"),
-            zone(42, "M_1", 2, "PLAY", "GRAVEYARD"),
-        ],
-        false,
-        true,
+    let mut p = begun(&mut t, "31:MUR_1:1:PLAY 41:MUR_2:2:PLAY 42:M_1:2:PLAY");
+    log(
+        &mut t,
+        &mut p,
+        "@31 z=GRAVEYARD\n@41 z=GRAVEYARD\n@42 z=GRAVEYARD",
     );
     let vm = t.dynamic_related("LOE_026").expect("应出鱼人池");
     assert_eq!(vm.kind, DynamicRelatedKind::Affected);
@@ -1268,15 +1296,12 @@ fn gdb_728_libram_pool_ignores_localized_names() {
 #[test]
 fn draw_pool_and_deck_affect_include_known_shuffled_cards() {
     let mut t = tracker();
-    start(&mut t);
+    let mut p = begun(&mut t, "");
     import_deck(&mut t, &[(101, 2), (201, 1)]);
-    t.feed_power_events(
-        &[
-            zone(15, "M_2", 1, "", "DECK"),
-            zone(16, "S_2", 1, "", "DECK"),
-        ],
-        false,
-        true,
+    log(
+        &mut t,
+        &mut p,
+        "+15 M_2\n:p=1\n:z=DECK\n+16 S_2\n:p=1\n:z=DECK",
     );
     for id in ["TIME_870", "DAL_173"] {
         let vm = t
@@ -1404,7 +1429,7 @@ fn foreign_only_rules_ignore_provenance() {
 #[test]
 fn other_class_uses_the_classes_list_like_tess() {
     let mut t = tracker();
-    start(&mut t);
+    let mut p = begun(&mut t, "11:M_1:1:DECK");
     t.feed_power_events(
         &[PowerEvent::Hero {
             player_id: 1,
@@ -1415,14 +1440,10 @@ fn other_class_uses_the_classes_list_like_tess() {
         true,
     );
     import_deck(&mut t, &[(101, 2)]);
-    t.feed_power_events(
-        &[
-            zone(11, "M_1", 1, "DECK", "HAND"),
-            zone(21, "END_X", 1, "", "HAND"),
-            zone(22, "SCH_X", 1, "", "HAND"),
-        ],
-        false,
-        true,
+    log(
+        &mut t,
+        &mut p,
+        "@11 z=HAND\n+21 END_X\n:p=1\n:z=HAND\n+22 SCH_X\n:p=1\n:z=HAND",
     );
     for id in ["KAR_070", "VAC_463"] {
         let vm = t
@@ -1444,7 +1465,11 @@ fn other_class_uses_the_classes_list_like_tess() {
 #[test]
 fn hand_copies_are_recognized_by_their_creator() {
     let mut t = tracker();
-    start(&mut t);
+    // 生成者只要有实体让 CREATOR 指得到：开局发在我方墓地，不进手牌 / 牌库的账
+    let mut p = begun(
+        &mut t,
+        "11:M_1:1:DECK 91:CORE_REV_253:1:GRAVEYARD 92:EX1_339:1:GRAVEYARD 93:LOOT_537:1:GRAVEYARD",
+    );
     t.feed_power_events(
         &[PowerEvent::Hero {
             player_id: 1,
@@ -1455,20 +1480,21 @@ fn hand_copies_are_recognized_by_their_creator() {
         true,
     );
     import_deck(&mut t, &[(101, 2)]);
-    t.feed_power_events(
+    log(
+        &mut t,
+        &mut p,
         &[
-            zone(11, "M_1", 1, "DECK", "HAND"),
+            "@11 z=HAND",
             // 身份窃贼（核心系列变体）发现来的对手牌：牧师牌
-            zone_created_by(21, "P_1", "", "HAND", Some("CORE_REV_253"), None),
+            "+21 P_1\n:p=1\n:CREATOR=91\n:z=HAND",
             // 思维窃取复制的对手牌：中立
-            zone_created_by(22, "N_1", "", "HAND", Some("EX1_339"), None),
+            "+22 N_1\n:p=1\n:CREATOR=92\n:z=HAND",
             // 心灵咒术师：只带 CREATOR_DBID；同职业（法师）的牌同样是从对手复制来的
-            zone_created_by(23, "M_2", "", "HAND", None, Some(960)),
+            "+23 M_2\n:p=1\n:CREATOR_DBID=960\n:z=HAND",
             // 对照：CREATOR 不是复制卡（发现 / 生成来的牌）
-            zone_created_by(24, "P_2", "", "HAND", Some("LOOT_537"), None),
-        ],
-        false,
-        true,
+            "+24 P_2\n:p=1\n:CREATOR=93\n:z=HAND",
+        ]
+        .join("\n"),
     );
     for id in ["REV_246", "JAIL_434"] {
         let vm = t
@@ -1494,23 +1520,19 @@ fn hand_copies_are_recognized_by_their_creator() {
 #[test]
 fn rev246_lists_known_shuffled_copies_with_creator_evidence() {
     let mut t = tracker();
-    seed_mixed_hand(&mut t);
-    t.feed_power_events(
+    let mut p = seed_mixed_hand(&mut t);
+    log(
+        &mut t,
+        &mut p,
         &[
+            // 生成者只要有实体让 CREATOR 指得到：放进我方墓地，不进手牌 / 牌库的账
+            "+81 ICC_215\n:p=1\n:z=GRAVEYARD\n+82 CORE_ICC_215\n:p=1\n:z=GRAVEYARD",
             // 大主教本尼迪塔斯：把对手牌库的复制洗进我的牌库（身份可见）
-            zone_created_by(16, "P_3", "", "DECK", Some("ICC_215"), None),
+            "+16 P_3\n:p=1\n:CREATOR=81\n:z=DECK",
             // 创建者标签在入库之后才补到（块外 TAG_CHANGE CREATOR → CreatorUpdate），核心系列变体
-            zone(17, "P_4", 1, "", "DECK"),
-            PowerEvent::CreatorUpdate {
-                entity_id: 17,
-                controller: 1,
-                zone: "DECK".into(),
-                creator_card_id: Some("CORE_ICC_215".into()),
-                creator_dbf_id: None,
-            },
-        ],
-        false,
-        true,
+            "+17 P_4\n:p=1\n:z=DECK\n@17 CREATOR=82",
+        ]
+        .join("\n"),
     );
     let vm = t.dynamic_related("REV_246").expect("应出受影响列表");
     assert_eq!(
@@ -1522,18 +1544,7 @@ fn rev246_lists_known_shuffled_copies_with_creator_evidence() {
     assert_eq!(names(&vm), vec!["COPY_M"], "只看手牌的卡不列牌库里的复制");
 
     // 抽到手里：牌库侧不再计这张，手牌侧接上（它仍是从对手复制来的）
-    t.feed_power_events(
-        &[zone_created_by(
-            16,
-            "P_3",
-            "DECK",
-            "HAND",
-            Some("ICC_215"),
-            None,
-        )],
-        false,
-        true,
-    );
+    log(&mut t, &mut p, "@16 z=HAND");
     let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
     assert_eq!(names(&vm), vec!["COPY_M", "P_3"]);
     let vm = t.dynamic_related("REV_246").expect("应出受影响列表");
@@ -1544,7 +1555,7 @@ fn rev246_lists_known_shuffled_copies_with_creator_evidence() {
 #[test]
 fn provenance_rules_hide_when_nothing_qualifies() {
     let mut t = tracker();
-    start(&mut t);
+    let mut p = begun(&mut t, "11:M_1:1:DECK");
     t.feed_power_events(
         &[PowerEvent::Hero {
             player_id: 1,
@@ -1555,7 +1566,7 @@ fn provenance_rules_hide_when_nothing_qualifies() {
         true,
     );
     import_deck(&mut t, &[(101, 2)]);
-    t.feed_power_events(&[zone(11, "M_1", 1, "DECK", "HAND")], false, true);
+    log(&mut t, &mut p, "@11 z=HAND");
     assert_eq!(t.unknown_in_deck_count(), 0, "没有未知复制");
 
     for id in [
@@ -1616,10 +1627,11 @@ fn without_rules_the_three_branches_stay_silent() {
     }
 }
 
-/// 铺一局「各种来源的手牌都有一张」的局面，六条来源谓词规则共用。
+/// 铺一局「各种来源的手牌都有一张」的局面，六条来源谓词规则共用；返回解析器，用例可接着往下写。
 ///
 /// 全部走真事件，不直接写 `cs`：`myHandGained.foreign` 只有在
 /// 「从自己牌库抽到、却不在卡组码里」这条路径上才会被置真，写死会把它绕过去。
+/// 11 / 12 开局发在牌库里，13–15 局中生成。
 ///
 /// | 实体 | 卡 | 怎么来的 | gained | copiedFromOpponent | otherClass |
 /// | --- | --- | --- | --- | --- | --- |
@@ -1628,8 +1640,8 @@ fn without_rules_the_three_branches_stay_silent() {
 /// | 13 | `P_1` 牧师 | 凭空进手（发现 / 生成，没有 CREATOR 证据） | 是 | 否 | 是 |
 /// | 14 | `N_1` 中立 | 凭空进手 | 是 | 否 | 否（中立不算他职业） |
 /// | 15 | `P_2` 牧师 | 凭空进**牌库**（洗入，没有 CREATOR 证据） | 是 | 否 | 是 |
-fn seed_mixed_hand(t: &mut Tracker) {
-    start(t);
+fn seed_mixed_hand(t: &mut Tracker) -> PowerLogParser {
+    let mut p = begun(t, "11:M_1:1:DECK 12:COPY_M:1:DECK");
     t.feed_power_events(
         &[PowerEvent::Hero {
             player_id: 1,
@@ -1640,65 +1652,13 @@ fn seed_mixed_hand(t: &mut Tracker) {
         true,
     );
     import_deck(t, &[(101, 2), (201, 2)]);
-    t.feed_power_events(
-        &[
-            zone(11, "M_1", 1, "DECK", "HAND"),
-            zone(12, "COPY_M", 1, "DECK", "HAND"),
-            zone(13, "P_1", 1, "", "HAND"),
-            zone(14, "N_1", 1, "", "HAND"),
-            zone(15, "P_2", 1, "", "DECK"),
-        ],
-        false,
-        true,
+    log(
+        t,
+        &mut p,
+        "@11 z=HAND\n@12 z=HAND\n+13 P_1\n:p=1\n:z=HAND\n+14 N_1\n:p=1\n:z=HAND\n\
+         +15 P_2\n:p=1\n:z=DECK",
     );
-}
-
-fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
-    PowerEvent::Zone {
-        entity_id,
-        card_id: card_id.into(),
-        controller,
-        from: from.into(),
-        to: to.into(),
-        during_mulligan: false,
-        being_played: false,
-        setup_phase: false,
-        premium: 0,
-        creator_card_id: None,
-        creator_dbf_id: None,
-        from_controller: None,
-        secret_triggered: None,
-        dormant: None,
-        deathrattle: None,
-        reborn: None,
-        card_type: None,
-        identity_changed: None,
-        synthesized_snapshot: None,
-        secret_triggered_in_play: None,
-        block_ctx: None,
-    }
-}
-
-/// 我方一侧带 CREATOR 的区位移动（敌方复制的来源证据在 CREATOR / CREATOR_DBID 上）。
-fn zone_created_by(
-    entity_id: i64,
-    card_id: &str,
-    from: &str,
-    to: &str,
-    creator: Option<&str>,
-    creator_dbf: Option<i64>,
-) -> PowerEvent {
-    let mut ev = zone(entity_id, card_id, 1, from, to);
-    if let PowerEvent::Zone {
-        creator_card_id,
-        creator_dbf_id,
-        ..
-    } = &mut ev
-    {
-        *creator_card_id = creator.map(str::to_owned);
-        *creator_dbf_id = creator_dbf;
-    }
-    ev
+    p
 }
 
 /* ─────────────── IR2-I2-03：经典模式的收藏池生成 ─────────────── */

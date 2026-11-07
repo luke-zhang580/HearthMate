@@ -802,6 +802,12 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         p
     }
 
+    /// Scenario lines creating `card` after the opening: during setup the parser takes the
+    /// controller of a revealed card in hand or deck for the local player.
+    fn live_card(eid: i64, card: &str, card_type: &str, controller: i64, zone: &str) -> String {
+        format!("@1 STEP=MAIN_READY\n+{eid} {card}\n:t={card_type}\n:p={controller}\n:z={zone}")
+    }
+
     pub fn seed_pool(t: &mut Tracker, p: &mut P, kind: &str, side: i64, eid: i64, input: &str) {
         let parts: Vec<_> = input.split(':').collect();
         let id = parts[0];
@@ -811,8 +817,15 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
                 send!(t; &[E::SecretTriggered { entity_id: eid, card_id: id.into(), controller: side, block_seq: eid, root_block_seq: eid }])
             }
             "D" => t.deck.add(c.dbf_id, 1),
-            "P" => send!(t; &[played(eid, id, side, "PLAY")]),
-            "X" => send!(t; &[zone(eid, id, side, "HAND", "GRAVEYARD")]),
+            "P" | "X" => {
+                let held = live_card(eid, id, &c.card_type.expect(id), side, "HAND");
+                let exit = if kind == "P" {
+                    format!(">PLAY {eid} 0\n@{eid} z=PLAY\n.")
+                } else {
+                    format!("@{eid} z=GRAVEYARD")
+                };
+                run!(*p, *t, 1; = "{held}\n{exit}");
+            }
             "S" => {
                 let mode = parts.get(1).copied().unwrap_or("");
                 assert!(
@@ -821,7 +834,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
                 );
                 let owner = if mode == "O" { 2 } else { side };
                 if mode == "G" {
-                    send!(t; &[zone(eid, id, owner, "SETASIDE", "HAND")]);
+                    run!(*p, *t, 1; = "{}\n@{eid} z=HAND", live_card(eid, id, "S", owner, "SETASIDE"));
                 } else {
                     let block = if mode == "E" { "POWER" } else { "PLAY" };
                     let zone = if matches!(mode, "Q" | "E") {
@@ -829,7 +842,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
                     } else {
                         "GRAVEYARD"
                     };
-                    run!(*p, *t, 1; = "@1 STEP=MAIN_READY\n+{eid} {id}\n:t=S\n:p={owner}\n:z=HAND\n>{block} {eid} 0\n@{eid} COUNTER={}\n@{eid} z={zone}\n.", i32::from(mode == "C"));
+                    run!(*p, *t, 1; = "{}\n>{block} {eid} 0\n@{eid} COUNTER={}\n@{eid} z={zone}\n.", live_card(eid, id, "S", owner, "HAND"), i32::from(mode == "C"));
                 }
             }
             "H" | "B" | "K" => {
