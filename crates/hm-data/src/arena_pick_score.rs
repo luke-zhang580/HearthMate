@@ -27,6 +27,7 @@ use crate::cloud::parse::{
     ARENA_OVERLAY_LOW_DATA, WILSON_Z95,
 };
 use crate::meta::MetaCardStats;
+use hm_core::deckstring::BASIC_HERO_CARD_ID;
 use hm_core::types::{ArenaOfferCard, ArenaRedraftCardVM, ArenaWrKind};
 use indexmap::{IndexMap, IndexSet};
 
@@ -134,22 +135,8 @@ pub fn pick_arena_stat_bundle<'a, T>(
     }
 }
 
-/// `HERO_01..11` 在卡库未就绪时的职业兜底（与炉石基础英雄编号一致）。
-const HERO_NUM_TO_CLASS: [(&str, &str); 11] = [
-    ("01", "WARRIOR"),
-    ("02", "SHAMAN"),
-    ("03", "ROGUE"),
-    ("04", "PALADIN"),
-    ("05", "HUNTER"),
-    ("06", "DRUID"),
-    ("07", "WARLOCK"),
-    ("08", "MAGE"),
-    ("09", "PRIEST"),
-    ("10", "DEMONHUNTER"),
-    ("11", "DEATHKNIGHT"),
-];
-
-/// 英雄卡 → 职业码。卡库查得到且非中立时优先，否则按 `HERO_<两位数>` 兜底。
+/// 英雄卡 → 职业码。卡库查得到且非中立时优先，否则按 `HERO_<两位数>` 在基础英雄表
+/// （[`BASIC_HERO_CARD_ID`]）里反查。
 #[must_use]
 pub fn arena_hero_card_class(
     hero_card_id: Option<&str>,
@@ -168,7 +155,8 @@ pub fn arena_hero_card_class(
         .map(|rest| rest.chars().take(2).collect::<String>())
         .filter(|n| n.len() == 2 && n.chars().all(|c| c.is_ascii_digit()));
     if let Some(num) = num {
-        if let Some((_, klass)) = HERO_NUM_TO_CLASS.iter().find(|(k, _)| *k == num) {
+        let hero = format!("HERO_{num}");
+        if let Some((klass, _)) = BASIC_HERO_CARD_ID.iter().find(|(_, id)| *id == hero) {
             return Some((*klass).to_string());
         }
     }
@@ -1141,6 +1129,24 @@ mod tests {
         );
         assert!(arena_hero_card_class(Some("WHATEVER"), |_| None).is_none());
         assert!(arena_hero_card_class(None, |_| None).is_none());
+    }
+
+    /// 编号兜底覆盖基础英雄表的全部 11 个职业（大小写不敏感）；表外编号判不出。
+    #[test]
+    fn hero_number_fallback_covers_every_basic_hero() {
+        for (klass, hero) in BASIC_HERO_CARD_ID {
+            assert_eq!(
+                arena_hero_card_class(Some(hero), |_| None).as_deref(),
+                Some(klass)
+            );
+            assert_eq!(
+                arena_hero_card_class(Some(hero.to_ascii_lowercase().as_str()), |_| None)
+                    .as_deref(),
+                Some(klass)
+            );
+        }
+        assert!(arena_hero_card_class(Some("HERO_12"), |_| None).is_none());
+        assert!(arena_hero_card_class(Some("HERO_1"), |_| None).is_none());
     }
 
     #[test]

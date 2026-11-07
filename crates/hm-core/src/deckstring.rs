@@ -711,7 +711,8 @@ pub fn clipboard_deck_if_changed(
 
 /* ─────────────────────────── 英雄与战绩辅助 ─────────────────────────── */
 
-/// 基础英雄 cardId（职业 → `HERO_NN`），供战绩导入对手卡组等编码路径使用。
+/// 基础英雄 cardId（职业 → `HERO_NN`），供战绩导入对手卡组等编码路径使用；反方向（`HERO_NN` → 职业）也只查这一张，
+/// 如竞技场英雄卡在卡库未就绪时的职业兜底（hm-data `arena_hero_card_class`）。
 ///
 /// 顺序与 TS 对象字面量一致。
 pub const BASIC_HERO_CARD_ID: [(&str, &str); 11] = [
