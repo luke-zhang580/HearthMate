@@ -20,7 +20,7 @@ use super::super::ctx::{
     FoldHead, RowExtra,
 };
 use super::{follow, follow_slice, DeckEnv, GainedShape};
-use crate::components::card_row::{card_id_opt, CardRowData};
+use crate::components::card_row::{card_id_opt, CardRowData, RowMark};
 use crate::i18n::Tr;
 use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::ui_text;
@@ -183,6 +183,7 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
             rarity: c.rarity.clone(),
             depleted: c.depleted == Some(true),
             premium: premium_u8(c.premium),
+            marks: condition_mark(tr, lang, c).into_iter().collect(),
             // 行级提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）：联动 + 条件已满足，各一行
             tip: row_tip(&linked_tip, &condition_tip),
             ..CardRowData::default()
@@ -200,6 +201,22 @@ fn row_tip(linked: &Option<String>, condition: &Option<String>) -> Option<String
         .filter_map(|t| t.as_deref())
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// 「条件已满足」标记：宿主给了原因就挂 `i-ok`，悬停写「条件已满足 · 原因」；原因渲染为空时只写前半句。
+fn condition_mark(tr: Tr, lang: &str, c: &CardVM) -> Option<RowMark> {
+    let reason = ui_text::render(tr, c.condition_met.as_ref()?, lang);
+    let met = tr.get("pop.conditionMet");
+    let label = if reason.is_empty() {
+        met
+    } else {
+        format!("{met} · {reason}")
+    };
+    Some(RowMark {
+        id: "i-ok".to_owned(),
+        quality: None,
+        label: Some(label),
+    })
 }
 
 /// 备牌行（TS `buildDeckSideboards`：`×剩余`，抽光灰显看宿主 `CardVM.depleted`）。
@@ -971,5 +988,42 @@ mod tests {
             ("乐队经理 · 备牌".to_owned(), "×3".to_owned())
         );
         assert_eq!(spare_fold_key(&group.owner_card_id), "spare:ETC_080");
+    }
+
+    /// 宿主给「条件已满足」原因的行挂一枚 `i-ok`，悬停「条件已满足 · 原因」；原因为空只写前半句；没给不挂。
+    /// 原因变了要重画（`same_but_odds` 把它算进行体）。
+    #[test]
+    fn condition_met_rows_get_an_ok_mark() {
+        let tr = tr_with(&[
+            ("pop.conditionMet", "条件已满足"),
+            ("cond.copies", "本局打出过同名"),
+        ]);
+        let deck = DeckVM::default();
+        let flags = RowFlags::of(&deck);
+        let mut c = card("CATA_557", "希尔瓦娜斯的胜利", 1);
+        assert!(main_row(tr, "zh-CN", &flags, &c).data.marks.is_empty());
+
+        c.condition_met = Some(UiText::key("cond.copies"));
+        let marks = main_row(tr, "zh-CN", &flags, &c).data.marks;
+        assert_eq!(
+            marks,
+            [RowMark {
+                id: "i-ok".to_owned(),
+                quality: None,
+                label: Some("条件已满足 · 本局打出过同名".to_owned()),
+            }]
+        );
+        c.condition_met = Some(UiText::raw(""));
+        assert_eq!(
+            main_row(tr, "zh-CN", &flags, &c).data.marks[0]
+                .label
+                .as_deref(),
+            Some("条件已满足")
+        );
+
+        let before = card("CATA_557", "希尔瓦娜斯的胜利", 1);
+        let mut after = before.clone();
+        after.condition_met = Some(UiText::key("cond.copies"));
+        assert!(!same_but_odds(&before, &after), "条件变化要重画行");
     }
 }

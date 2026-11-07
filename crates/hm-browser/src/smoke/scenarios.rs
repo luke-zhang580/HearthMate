@@ -709,8 +709,20 @@ fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
 }
 
 /// ovl-constructed：对手手牌换成金标 9 张、对手亮出 1 个奥秘（3 张候选），连带重算宿主的标记层与奥秘区块 VM。
+/// 这一帧还带两个字段：纯净圣母的费用修正落在已知牌（下标 2）与压缩行里的未知牌（下标 4），卡组第一张还在
+/// 牌库里的牌带「条件已满足」原因。
 fn overlay_constructed(st: &mut J) {
-    let hand = decorate_opp_hand(golden_opp_hand());
+    let mut hand = decorate_opp_hand(golden_opp_hand());
+    for (i, delta) in [(2, -4), (4, -5)] {
+        if let Some(card) = hand.get_mut(i) {
+            card.set("costDelta", delta);
+        }
+    }
+    if let J::Arr(cards) = st.get_mut("deck").get_mut("cards") {
+        if let Some(card) = cards.iter_mut().find(|c| c.get("remaining").num() > 0.0) {
+            card.set("conditionMet", jobj! { "raw" => "本局打出过同名" });
+        }
+    }
     let markers = crowded_hand_markers(&hand);
     let opp = st
         .get("opp")

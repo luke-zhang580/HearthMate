@@ -149,6 +149,8 @@ pub(super) struct HandChip {
     pub icon: Option<&'static str>,
     /// 入手回合 / 「起手」
     pub text: String,
+    /// 费用修正角标，同整行
+    pub delta: Option<(String, &'static str)>,
     /// 与整行相同的键值提示
     pub kv: Vec<(String, String)>,
 }
@@ -156,6 +158,7 @@ pub(super) struct HandChip {
 pub(super) fn hand_chip(tr: Tr, c: &OppHandCardVM) -> HandChip {
     let row = hand_row(tr, c);
     HandChip {
+        delta: row.cost_delta,
         class: if c.aged == Some(true) {
             "cnt age-old"
         } else {
@@ -176,6 +179,7 @@ fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
         class,
         icon,
         text,
+        delta,
         kv,
     } = hand_chip(tr, c);
     let (kv_json, kv_title) = tip_kv_attrs(&kv).unzip();
@@ -186,6 +190,7 @@ fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
             </svg>
         }
     });
+    let delta = delta.map(|(text, class)| view! { <b class=class>{text}</b> });
     view! {
         <span
             class=class
@@ -196,6 +201,7 @@ fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
         >
             {icon}
             {text}
+            {delta}
         </span>
     }
     .into_any()
@@ -212,6 +218,8 @@ pub(super) struct HandRow {
     pub gem_class: &'static str,
     /// 宝石数字：费用；没有费用或隐藏身份时为空
     pub gem: String,
+    /// 宝石后的费用修正角标（`−n` / `+n`，class `cost-delta down|up`）；未知牌也写
+    pub cost_delta: Option<(String, &'static str)>,
     pub name: String,
     /// marks 槽：`(图标 id, 说明)`，按 TS 的先后
     pub marks: Vec<(&'static str, String)>,
@@ -284,11 +292,21 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
         card_id,
         gem_class,
         gem,
+        cost_delta: cost_delta_badge(c.cost_delta),
         name,
         marks: hand_marks(tr, c),
         pool,
         right,
         kv,
+    }
+}
+
+/// 费用修正 → 角标文案与 class：减费「−n」（U+2212）、加费「+n」；0 或没有不画。
+fn cost_delta_badge(delta: Option<i64>) -> Option<(String, &'static str)> {
+    match delta? {
+        0 => None,
+        d if d < 0 => Some((format!("\u{2212}{}", d.unsigned_abs()), "cost-delta down")),
+        d => Some((format!("+{d}"), "cost-delta up")),
     }
 }
 
@@ -356,6 +374,12 @@ fn hand_tip_rows(
         source_key(source)
     };
     let mut kv = vec![(tr.get("overlay.oppHandSource"), tr.get(source_key))];
+    if let Some((d, _)) = cost_delta_badge(c.cost_delta) {
+        kv.push((
+            tr.get("overlay.oppHandCostDelta"),
+            tr.fmt("overlay.oppHandCostDeltaBy", &[("d", d.as_str())]),
+        ));
+    }
     if turn == OppHandTurnKind::Turn && c.opening_coin != Some(true) {
         let round = c.turn_label.as_ref().and_then(|t| t.round);
         kv.push((tr.get("overlay.oppHandEntered"), turn_text(tr, round)));
@@ -452,12 +476,14 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
         card_id,
         gem_class,
         gem,
+        cost_delta,
         name,
         marks,
         pool,
         right,
         kv,
     } = hand_row(tr, c);
+    let cost_delta = cost_delta.map(|(text, class)| view! { <span class=class>{text}</span> });
     let (kv_json, kv_title) = tip_kv_attrs(&kv).unzip();
     let background = card_id.as_deref().map(card_art_tile_css);
     let possible_pool = pool_flag(c.possible_cards.as_ref());
@@ -480,6 +506,7 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
         >
             <div class="shade"></div>
             <div class=gem_class>{gem}</div>
+            {cost_delta}
             <div class="name" data-tip=name_tip.clone() title=name_tip data-tip-overflow="">
                 <span>{name}</span>
             </div>
@@ -523,7 +550,52 @@ mod tests {
             ("pool.CONCOCTIONS", "药剂"),
             ("marker.TAUNT", "嘲讽"),
             ("marker.DEATHRATTLE", "亡语"),
+            ("overlay.oppHandCostDelta", "费用修正"),
+            ("overlay.oppHandCostDeltaBy", "{d}（纯净圣母）"),
         ])
+    }
+
+    /// 纯净圣母：宿主给的费用修正在宝石后画「−n」/「+n」角标，键值表第二格写来源；未知牌（整行或压缩胶囊）同样画；
+    /// 0 或没有不画。
+    #[test]
+    fn cost_delta_badge_on_rows_and_chips() {
+        let tr = zh();
+        let mut card = known("A", "火球术", 4);
+        assert_eq!(hand_row(tr, &card).cost_delta, None);
+        card.cost_delta = Some(0);
+        assert_eq!(hand_row(tr, &card).cost_delta, None, "0 不画");
+
+        card.cost_delta = Some(-5);
+        let row = hand_row(tr, &card);
+        assert_eq!(
+            row.cost_delta,
+            Some(("\u{2212}5".to_owned(), "cost-delta down"))
+        );
+        assert_eq!(
+            row.kv[1],
+            ("费用修正".to_owned(), "\u{2212}5（纯净圣母）".to_owned())
+        );
+        assert_eq!(row.gem, "4", "宝石仍写宿主给的费用");
+
+        let unknown = OppHandCardVM {
+            source_kind: OppHandSource::Drawn,
+            turn_label: turn(3),
+            cost_delta: Some(-3),
+            ..OppHandCardVM::default()
+        };
+        assert!(packed(&unknown));
+        let chip = hand_chip(tr, &unknown);
+        assert_eq!(
+            chip.delta,
+            Some(("\u{2212}3".to_owned(), "cost-delta down"))
+        );
+        assert_eq!(chip.text, "回合 3");
+
+        card.cost_delta = Some(2);
+        assert_eq!(
+            hand_row(tr, &card).cost_delta,
+            Some(("+2".to_owned(), "cost-delta up"))
+        );
     }
 
     fn turn(round: i64) -> Option<OppHandTurnLabelVM> {

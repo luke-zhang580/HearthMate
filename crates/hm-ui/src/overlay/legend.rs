@@ -3,8 +3,8 @@
 //! `#card-pop` 只由 w4-zoom 一家管（编排者裁定）：图例经 `zoom::show_text_pop_custom(凭据, title, rows, anchor, place)`
 //! 进文字模式，与卡牌大图互斥也由它负责；这里只给内容（[`legend_rows`]）与落位（[`place_legend`]）。
 //!
-//! DOM（TS `showLegend`）：`#card-pop.text-mode > .pop-text > .t(图例) + 15 × .legend-row`，每行前导依次是
-//! 五通道色块 `span.sw`（`background` 走 CSSOM）、七枚标记图标 `svg.ic`、三个数据形状 `span.shape.<tone>`，
+//! DOM（TS `showLegend`）：`#card-pop.text-mode > .pop-text > .t(图例) + 16 × .legend-row`，每行前导依次是
+//! 五通道色块 `span.sw`（`background` 走 CSSOM）、八枚标记图标 `svg.ic`、三个数据形状 `span.shape.<tone>`，
 //! 后面跟一个文字 `span`。落位在按钮正下方、右缘对齐按钮右缘，夹进视口（不是卡牌大图那套偏左落位）。
 //!
 //! 开关：再点一次图例按钮收起（IR2-F-07）；面板外按下 / 点别的工具 / 锁定时收起。「图例开着」= 本模块记着
@@ -35,7 +35,7 @@ const LEGEND_CHANNELS: [(&str, &str); 5] = [
 
 /// 标记图标（`href` 带 `#`）+ 文案键。「已预备」的图标与对手面板行 / 手牌标记层同源
 /// （TS `OPP_HAND_PREPARED_ICON = 'i-bolt'`，IR-F-16）。
-const LEGEND_MARKS: [(&str, &str); 7] = [
+const LEGEND_MARKS: [(&str, &str); 8] = [
     ("#i-sparkle", "legend.mark.created"),
     ("#i-gift", "legend.mark.gift"),
     ("#i-forge", "legend.mark.forged"),
@@ -43,6 +43,7 @@ const LEGEND_MARKS: [(&str, &str); 7] = [
     ("#i-buff", "legend.mark.buffed"),
     ("#i-bolt", "legend.mark.prepared"),
     ("#i-link", "legend.mark.linked"),
+    ("#i-ok", "legend.mark.conditionMet"),
 ];
 
 /// 数据形状（`span.shape.<tone>`，CSS `::after` 画 ▲▼●）+ 文案键。
@@ -183,12 +184,13 @@ pub(crate) fn toggle_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
 mod tests {
     use super::*;
 
-    /// 图例 15 行：五通道 / 七标记 / 三形状，文案键都在 `legend.*` 下；「已预备」用 i-bolt（overlayR5Dom ④）。
+    /// 图例 16 行：五通道 / 八标记 / 三形状，文案键都在 `legend.*` 下；「已预备」用 i-bolt（overlayR5Dom ④），
+    /// 「条件已满足」用 i-ok（卡组行标记）。
     #[test]
     fn legend_tables_match_ts() {
         assert_eq!(
             LEGEND_CHANNELS.len() + LEGEND_MARKS.len() + LEGEND_SHAPES.len(),
-            15
+            16
         );
         for (key, color) in LEGEND_CHANNELS {
             assert!(key.starts_with("legend.ch"), "{key}");

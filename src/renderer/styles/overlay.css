@@ -2311,6 +2311,21 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-mark);
 }
 
+/* 对手手牌的费用修正（纯净圣母）：宝石后 / 胶囊里一个小号「−n」，色同通道 ③ 的减费 / 加费；未知牌没有宝石数字，只能靠它 */
+#opp-panel .cost-delta {
+  flex: none;
+  margin-inline: 2px;
+  font-size: 0.85em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#opp-panel .cost-delta.down {
+  color: var(--hm-cost-down);
+}
+#opp-panel .cost-delta.up {
+  color: var(--hm-cost-up);
+}
+
 /* 职业色表（wow / frame / 浅色深化）与职业点 .klass-dot 全在 tokens.css E 段；
    面板顶部 2px --klass-line 线 + 56px --klass-soft 渐变在 tokens.css G 段 `.panel`。
    overlay.html 已有独立的 .klass-dot 节点，此处不再用 .panel-title::before 画第二个点。 */
