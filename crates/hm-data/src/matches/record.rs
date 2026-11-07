@@ -42,8 +42,6 @@
 
 // 通用统计口径定义在纯逻辑层；保留原有公开路径。
 pub use hm_core::match_stats::{match_rate_from_wl, wr_tone, WR_TONE_HIGH_MIN, WR_TONE_MID_MIN};
-// 分页条数是 IPC 契约，定义在 hm-contract；保留原有公开路径。
-pub use hm_core::ipc::{MATCH_PAGE_DEFAULT_LIMIT, MATCH_PAGE_MAX_LIMIT};
 use hm_core::match_views::PlaceTone;
 use hm_core::types::{
     BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,

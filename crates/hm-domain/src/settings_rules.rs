@@ -267,8 +267,7 @@ pub fn str_whitelist(key: &str) -> Option<&'static [&'static str]> {
 pub fn setting_json_max_bytes(key: &str) -> usize {
     match key {
         "skinAdvancedJson" => hm_contract::skin::MAX_SKIN_JSON_BYTES,
-        // prevSettingsSnapshot
-        _ => 16 * 1024,
+        _ => hm_contract::prev_settings::PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
     }
 }
 

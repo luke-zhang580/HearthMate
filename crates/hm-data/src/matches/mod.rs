@@ -47,7 +47,7 @@ pub use csv::{csv_escape, format_local_iso, matches_to_csv, CSV_HEADERS};
 pub use filter::{matches_filter, MatchFilter};
 pub use record::{
     match_duration_bucket, match_month_key, match_record_key, match_wl_of, sanitize_match_record,
-    MATCH_ACTIVE_RECORDS_MAX, MATCH_PAGE_DEFAULT_LIMIT, MATCH_PAGE_MAX_LIMIT,
+    MATCH_ACTIVE_RECORDS_MAX,
 };
 pub use store::{
     ArchetypeRejudge, ClearOptions, DeckStats, MatchPage, MatchStore, MatchStoreError,

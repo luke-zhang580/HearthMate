@@ -64,6 +64,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hm_core::ipc::MATCH_PAGE_MAX_LIMIT;
 use hm_core::match_stats::add_summary_result;
 use hm_core::types::{
     MatchOppArchetype, MatchRecord, MatchSummary, MatchSummaryBg, MatchSummaryBgHero,
@@ -85,7 +86,7 @@ use super::record::{
     collision_family_prefix, collision_source_key, is_battlegrounds_type, match_duration_bucket,
     match_month_key, match_rate_from_wl, match_record_key, record_matches_key,
     records_snapshot_hash, same_match_fingerprint, same_stable_source_match, sanitize_match_rank,
-    sanitize_match_record, streak_of_newest_first, MATCH_ACTIVE_RECORDS_MAX, MATCH_PAGE_MAX_LIMIT,
+    sanitize_match_record, streak_of_newest_first, MATCH_ACTIVE_RECORDS_MAX,
 };
 use super::{DeckFingerprint, NoDeckFingerprint};
 use crate::clock::{Clock, LocalTz};
