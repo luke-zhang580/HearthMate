@@ -132,8 +132,8 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | 编号 | 级别 | 问题与剩余工作 | 状态 |
 | --- | --- | --- | --- |
 | IR2-A-07 | P3 | 展示投影随领域归属（已改 docs/rust/00）：卡组/重逢战绩与发现/战棋统计迁到 hm-data::state_view，接类型化 StoreLookups；竞技场轮次由 hm-data::arena::view 直接产出 ArenaRunRow，删除宿主 JSON 插键后再解析。悬浮层 counters 热帧只传两项法力上限，完整查询保留全部字段。剩系统句柄 HsVM/MemReaderVM 投影、ArenaStore 原始候选存储，以及最终帧验收。 | 部分完成 |
-| C2-13、IR2-B-09 | P3 | 生产走不到的 `pub fn`：`xtask dead-pub-fns` 棘轮上限仍是 45（`xtask/src/tasks/dead_pub_fns.rs`，扫 hm-core / hm-data / hm-memory / hm-domain）。已删除 3 个无引用入口及空的代码条件注册表；当前 45 个均仅测试引用。继续逐个定性，测试专用的挪进 `#[cfg(test)]`，其余删除或降 `pub(crate)`，棘轮降到 0 或给保留项写理由 | 部分 |
-| C3-13、TD-12、IR2-B-04 | P3 | 错误类型仍大量是字符串：2026-10-18 扫描 `Result<_, String>` 49 处（棘轮 51 → 49）；卡库与战绩文件持久化保留 FsError，标准系列抓取区分 HTTP 与正文错误。hm-core / hm-data / hm-app / hm-domain 的其余接口仍有调用方依赖错误文字，状态页 `autoLaunchError` 等直接透出中英混杂的底层消息；r7 只加了只减不增的数量棘轮。继续按模块定义 thiserror 枚举（自启、托盘、热键、密钥存储 trait），在 IPC 边界统一转换，随之下调棘轮；顺带统一 IPC 错误码命名（kebab-case 的 `no-client-id` 与 camelCase 的 `schemaVersionTooNew` 混用，AR-12） | 部分 |
+| C2-13、IR2-B-09 | P3 | 生产走不到的 `pub fn`：`xtask dead-pub-fns` 的棘轮上限以 `xtask/src/tasks/dead_pub_fns.rs` 的 `DEAD_PUB_FN_MAX` 为准（截至 2026-11-07 为 19，`cb64749c`）；定义方扫 hm-core / hm-data / hm-memory / hm-domain / hm-app 五个 crate，`xtask/` 只当引用来源。当前 19 个均仅测试引用。继续逐个定性，测试专用的挪进 `#[cfg(test)]`，其余删除或降 `pub(crate)`，棘轮降到 0 或给保留项写理由 | 部分 |
+| C3-13、TD-12、IR2-B-04 | P3 | 错误类型仍大量是字符串：`Result<_, String>` 的棘轮上限以同一文件的 `STRING_ERROR_RESULT_MAX` 为准（截至 2026-11-07 为 41，`cb64749c`；统计 hm-core / hm-data / hm-app / hm-domain）；卡库与战绩文件持久化保留 FsError，标准系列抓取区分 HTTP 与正文错误。hm-core / hm-data / hm-app / hm-domain 的其余接口仍有调用方依赖错误文字，状态页 `autoLaunchError` 等直接透出中英混杂的底层消息；r7 只加了只减不增的数量棘轮。继续按模块定义 thiserror 枚举（自启、托盘、热键、密钥存储 trait），在 IPC 边界统一转换，随之下调棘轮；顺带统一 IPC 错误码命名（kebab-case 的 `no-client-id` 与 camelCase 的 `schemaVersionTooNew` 混用，AR-12） | 部分 |
 | C3-20 | P3 | `sha2` / `url` / `flate2` / `tempfile` 的重复版本声明已全部改为工作区继承。剩依赖版本升级与去重按 §6「工具链升级单独立项」处理：需先核上游版本、破坏性改动和实际依赖树，再做 Windows 编译复核，不把历史候选版本号当成已验证可升级结论 | 部分 |
 | TD-13 | P3 | 超大文件 / 超长函数：云与战绩服务迁出并补齐回归后 `hm-app/src/stores.rs` 为 6 958 行（含测试）；`hm-contract/src/types.rs`、`hm-core/src/tracker/constructed.rs` 及 `apply_tag` / `handle_power` 等仍需按职责拆分。领域归属已收口，继续按职责核查核心解析与状态更新，避免仅把长文件切片而保留原有耦合。 | 部分 |
 | IR-E2-07 | P3 | 卡牌行同时挂两套类：hm-ui `components/card_row.rs` 输出 `class="deck-row hm-cardrow"`，`src/renderer/styles/main.css` 的 `.deck-row*` 与 `tokens.css` 的 `.hm-cardrow*` 对同一批元素叠写约 70 个属性，8 处冲突靠加载顺序决定；死类门禁放过了 `.input`、`.bar-stats .text/.track`。并成一套类族或把冲突写成显式覆盖，用 hm-browser 截图矩阵前后对比 | 部分 |
@@ -222,7 +222,7 @@ RR-01～RR-05 已实现并通过宿主回归与浏览器流程，RR-06 并入 §
 | R25-07 | P1 | 关键玩法和新规则有真实输入与独立预期 | 部分（全卡部分见 §3.14） | 首局本地玩家识别与落库、构筑 / 战棋断线重连、普通 / 地下竞技场交替与礼包、观战 / 跨日、Duo 的真实日志；F1-01 的未知拼装配对与 Rajh 精选池 | F1-01、IR2-I2-02、§3.2、§3.11 |
 | R25-08 | P2 | 端到端性能、启动与长稳可度量 | 部分 | 常驻主进程增长归因（目前收窄到默认堆保留空间）；真实下载 / 慢盘 / 退出组合复验；Windows 冷启动；原生帧应用 p95（2026-10-18 Chromium 回放已测得 1.8–1.9 ms，未接原生宿主）；读取、处理、持久化、广播与帧应用的分段计时 | §3.5、A08、A09 |
 | R25-09 | P2 | 主窗与游戏内的完整交互可用 | 部分 | 以真实操作链验收：首次启动到开始记牌、其余卡组导入、其它备牌主人 / 多主人、战绩其余筛选排序与分享图其它维度、恢复流程跨 DPI / 跨屏、皮肤预设导入导出与乱序写入、覆盖窗已知 / 关联卡名及其它配色的原生复验、Alt 临时交互与面板分离；覆盖中英文、深浅色、100 / 150 / 200% DPI 与跨屏 | §3.7、A09、RR-06 |
-| R25-10 | P3 | 按领域减少依赖环和不必要的公开接口 | 部分 | 宿主 `overlay ↔ windows` 白名单环；`stores.rs` / `app.rs` 按生命周期整理；45 个仅测试引用的公开函数、49 处字符串错误返回（数据层、核心层、契约层的模块环已清零） | IR2-A-07、TD-13、C2-13、IR2-B-09、IR2-B-04 |
+| R25-10 | P3 | 按领域减少依赖环和不必要的公开接口 | 部分 | 宿主 `overlay ↔ windows` 白名单环；`stores.rs` / `app.rs` 按生命周期整理；仅测试引用的公开函数与字符串错误返回（两项数量以 `dead_pub_fns.rs` 里的上限常量为准，见 §3.6 的 C2-13 与 C3-13 两行；数据层、核心层、契约层的模块环已清零） | IR2-A-07、TD-13、C2-13、IR2-B-09、IR2-B-04 |
 | R25-11 | P2 | 测试证据和文档状态可追踪且不重复 | 部分 | 源码文本锁（25 条 / 35 站点）中受模块迁移影响的形状锁，换成行为或编译期约束（清理口径见 §4 D13）；保持每条未完成项只有一个主记录（2026-11-06 已按 [docs/README.md](README.md) 整理文档分工） | R7、D2、§3.6 |
 | R25-12 | P2；公开分发条件单列 | 原生系统集成、隐私边界和交付条件收口 | 部分 | 安装 / 重装 / 跨版本升级 / 卸载；托盘与关闭、热键冲突、自启、睡眠恢复、WebView2 重建、日志轮转；系统代理 / PAC / 手动代理 / 离线缓存 / 镜像；OBS / Twitch；公开分发前的 E1-13 / E1-14 / A10 | §3.1、§3.4、§3.8 |
 
