@@ -54,6 +54,31 @@ fn prod() -> Tracker {
     ready(Tracker::new(Box::new(db)).with_rules(rules()))
 }
 
+fn close_def(text: &str) -> String {
+    let last = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    if last.starts_with(':') || last.starts_with(['+', '~', '!', '%']) {
+        format!("{}\n@1 STEP=MAIN_ACTION", text.trim_end())
+    } else {
+        text.to_string()
+    }
+}
+
+fn log(p: &mut P, t: &mut Tracker, text: &str) {
+    run!(*p, *t, usize::MAX; &close_def(text));
+}
+
+fn play(eid: i64) -> String {
+    format!(">PLAY {eid} 0\n@{eid} z=PLAY\n.")
+}
+
+fn put(eid: i64, card: &str, ctrl: i64, ty: &str, z: &str) -> String {
+    format!("+{eid} {card}\n:t={ty}\n:p={ctrl}\n:z={z}")
+}
+
 #[rustfmt::skip]
 fn pool(t: &Tracker, query: &str, want: &str) {
     let (want, samples) = want.split_once('~').unwrap_or((want, ""));
@@ -162,34 +187,48 @@ fn choices() {
 
 #[test]
 fn moves() {
-    let mut t = started(vec![card("A", 11, "MINION"), card("B", 12, "MINION")]);
-    send!(t; &[
-        zone(20, "A", 1, "DECK", "HAND"),
-        played(20, "A", 1, "PLAY"),
-        zone(21, "B", 1, "DECK", "HAND"),
-        E::Rewind {
-            source: "GAME_RESET".into(),
-        },
-    ]);
-    let mut back = zone(20, "A", 1, "PLAY", "HAND");
-    let mut replay = played(20, "A", 1, "PLAY");
-    for ev in [&mut back, &mut replay] {
-        if let E::Zone { block_ctx, .. } = ev {
-            *block_ctx = Some(hm_core::events::ZoneBlockCtx {
-                in_game_reset: true,
-                ..Default::default()
-            });
-        }
-    }
-    send!(t; &[back, replay]);
+    let mut p = P::new();
+    let mut t = empty(vec![card("A", 11, "MINION"), card("B", 12, "MINION")]);
+    send!(t; &header(&mut p));
+    send!(t; &[E::LocalPlayer { player_id: 1, name: Some("Alice#111".into()) }]);
+    log(
+        &mut p,
+        &mut t,
+        "+20 A
+:t=M
+:p=1
+:z=DECK
++21 B
+:t=M
+:p=1
+:z=DECK
+@1 STEP=MAIN_READY
+@1 TURN=3
+@2 CURRENT_PLAYER=1
+@20 z=HAND
+>PLAY 20 0
+@20 z=PLAY
+.
+@21 z=HAND
+>GAME_RESET 0 0
+@20 z=HAND
+>PLAY 20 0
+@20 z=PLAY
+.
+.",
+    );
     eq!(t.cs.my_played.get("A") => Some(&1));
-    send!(t; &[
-        zone(20, "A", 1, "PLAY", "HAND"),
-        played(20, "A", 1, "PLAY"),
-        zone(21, "B", 1, "HAND", "DECK"),
-        zone(20, "A", 1, "PLAY", "GRAVEYARD"),
-        zone(20, "A", 1, "GRAVEYARD", "PLAY"),
-    ]);
+    log(
+        &mut p,
+        &mut t,
+        "@20 z=HAND
+>PLAY 20 0
+@20 z=PLAY
+.
+@21 z=DECK
+@20 z=GRAVEYARD
+@20 z=PLAY",
+    );
     eq!(t.cs.my_played.get("A") => Some(&2));
     eq!(t.cs.my_shuffled => 1);
     eq!(t.cs.my_cards_drawn => 2);
@@ -367,7 +406,23 @@ H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
     });
     for id in "TSC_087 VAC_304 TSC_658 DEEP_004".split_whitespace() {
         t = ready(t);
-        send!(t; &[zone(90, id, 1, "DECK", "HAND"), played(95, "CS2_029", 1, "PLAY"), zone(91, id, 1, "DECK", "HAND")]);
+        let mut p = effect_parser();
+        let ty = t
+            .cards
+            .get(id)
+            .and_then(|c| c.card_type.clone())
+            .unwrap_or_else(|| "MINION".into());
+        log(
+            &mut p,
+            &mut t,
+            &format!(
+                "{}\n{}\n{}\n{}",
+                put(90, id, 1, &ty, "HAND"),
+                put(95, "CS2_029", 1, "S", "HAND"),
+                play(95),
+                put(91, id, 1, &ty, "HAND")
+            ),
+        );
         for (suffix, want) in rows![("#90", "CS2_029"); ("#91", ""); ("", "?"); ("#99", "?")] {
             pool(&t, &format!("{id}{suffix}"), want);
         }
@@ -383,14 +438,20 @@ H1|MEND_100t#100|MEND_100t:3:0:3|?|@100 TAG_SCRIPT_DATA_NUM_1=3junk"
     t.cs.heroes.clear();
     assert!(t.dynamic_related("VAC_333").is_none());
     t = ready(t);
+    let mut p = effect_parser();
     for (n, id) in ["CS2_232", "LOOT_314", "TRL_513", "ULD_253", "CS2_179"]
         .into_iter()
         .enumerate()
     {
-        send!(t; &[
-            zone(120 + n as i64, id, 1, "HAND", "PLAY"),
-            zone(120 + n as i64, id, 1, "PLAY", "GRAVEYARD"),
-        ]);
+        let eid = 120 + n as i64;
+        log(
+            &mut p,
+            &mut t,
+            &format!(
+                "{}\n@{eid} z=PLAY\n@{eid} z=GRAVEYARD",
+                put(eid, id, 1, "M", "HAND")
+            ),
+        );
     }
     let pool = t.dynamic_related("VAC_948").unwrap().cards;
     eq!(pool.len() => 4);
@@ -472,15 +533,21 @@ M|1|90|@100 231=1;@100 COUNTER=0|CS2_061|"
     eq!(cast_stats(&t,1) => (0,0,0));
     pool(&t, "REV_373", "?");
     t = ready(t);
-    send!(t; &[played(10,"EX1_302",1,"PLAY")]);
+    let mut p = effect_parser();
+    let mut body = format!("{}\n{}\n", put(10, "EX1_302", 1, "S", "HAND"), play(10));
     for n in 20..420 {
-        send!(t; &[played(n,"EX1_621",1,"PLAY")]);
+        body += &format!("{}\n{}\n", put(n, "EX1_621", 1, "S", "HAND"), play(n));
     }
+    log(&mut p, &mut t, &body);
     pool(&t, "REV_373", "?");
     for turn in [4, 5, 6] {
         send!(t; &[E::Turn { turn, current_player_id: if turn==5 {1} else {2} }]);
         if turn == 5 {
-            send!(t; &[played(500,"EX1_622",1,"PLAY")]);
+            log(
+                &mut p,
+                &mut t,
+                &format!("{}\n{}", put(500, "EX1_622", 1, "S", "HAND"), play(500)),
+            );
         }
         pool(&t, "TRL_345", if turn == 6 { "EX1_622" } else { "?" });
     }
@@ -803,13 +870,14 @@ fn objective_effects() {
     for id in "AV_147 AV_268 AV_290 AV_344 AV_360 AV_400 AV_657 AV_660 AV_661 AV_664 BE_005 BE_085 BE_090t1 BE_090t2 BE_090t3 BE_146 BE_726 CAP_405tb2 CAP_405tb3 CAP_405tb3b CATA_480 DINO_405 EDR_259e1 END_011 ETC_335 GDB_124t GDB_140 JAIL_327 LEG_TTN_908 SC_011 TIME_009t1 TIME_009t2 TIME_700 TLC_232 TLC_466 TOY_808 TTN_851 TTN_854 TTN_908 VAC_519t3 VAC_922 WW_341 ETC_387t".split_whitespace() {
         for owner in [1,2] {
             t = ready(t);
-            send!(t; &[zone(100,id,owner,"HAND","SECRET")]);
+            let mut p = effect_parser();
+            log(&mut p, &mut t, &put(100, id, owner, "S", "SECRET"));
             let vm = t.effects_vm().unwrap();
             let (list, other) = if owner == 1 {(vm.mine,vm.opp)} else {(vm.opp,vm.mine)};
             assert!(other.is_empty());
             eq!(list.len() => 1, "{id}");
             eq!((list[0].kind,list[0].entity_id,list[0].card_id.as_str()) => (EffectKind::Objective,Some(100),id));
-            send!(t; &[zone(100,id,owner,"SECRET","GRAVEYARD")]);
+            log(&mut p, &mut t, "@100 z=GRAVEYARD");
             assert!(t.effects_vm().is_none());
         }
     }
@@ -1081,7 +1149,7 @@ fn school_effects() {
         eq!(read(&t,side).as_deref() => Some("ARCANE:1 FIRE:2 FROST:1 NATURE:1 HOLY:2 SHADOW:1 FEL:1"));
         let history = rec::capture_reconnect_history(&t.cs);
         for id in (101..=107).chain(11..=15) {
-            send!(t; &[zone(id,"BE_337e2",side,"PLAY","GRAVEYARD")]);
+            run!(p,t,1; = "@{id} z=PLAY\n@{id} z=GRAVEYARD");
         }
         assert!(t.effects_vm().is_none());
         rec::restore_reconnect_history(&mut t.cs, &history);
@@ -1175,22 +1243,31 @@ fn sideboard() {
     for owner in [90749, 125998] {
         t.sideboards.insert(owner, [(315, 1)].into_iter().collect());
     }
-    send!(t; &[played(40, "CS2_029", 1, "PLAY")]);
+    let mut p = effect_parser();
+    log(
+        &mut p,
+        &mut t,
+        &format!("{}\n{}", put(40, "CS2_029", 1, "S", "HAND"), play(40)),
+    );
     eq!(sideboard_remaining(&t) => [1, 1], "main copy");
     send!(t; &json::from_value::<Vec<E>>(json::json!([
         {"type":"discover","choiceId":10,"playerId":1,"sourceCardId":"ETC_080","sourceEntityId":30,"cards":[{"entityId":171,"cardId":"CS2_029"}]},
         {"type":"discoverEnd","choiceId":10}
     ])).unwrap());
     eq!(sideboard_remaining(&t) => [1, 1], "not taken");
-    send!(t; &[zone(171, "CS2_029", 1, "SETASIDE", "HAND")]);
+    log(
+        &mut p,
+        &mut t,
+        &format!("{}\n@171 z=HAND", put(171, "CS2_029", 1, "S", "SETASIDE")),
+    );
     eq!(sideboard_remaining(&t) => [0, 1], "ETC only");
     assert!(t.dynamic_related("ETC_080").unwrap().cards.is_empty());
     eq!(t.dynamic_related("JAIL_831").unwrap().cards.len() => 1);
-    send!(t; &[
-        played(171, "CS2_029", 1, "PLAY"),
-        zone(171, "CS2_029", 1, "PLAY", "HAND"),
-        played(171, "CS2_029", 1, "PLAY"),
-    ]);
+    log(
+        &mut p,
+        &mut t,
+        &format!("{}\n@171 z=HAND\n{}", play(171), play(171)),
+    );
     eq!(sideboard_remaining(&t) => [0, 1]);
     let history = rec::capture_reconnect_history(&t.cs);
     let mut back = Default::default();
@@ -1494,9 +1571,18 @@ EDR_846t2:!CORRUPTED_CARD"
             .collect(),
     );
     let mut t = started(vec![all.clone()]);
-    send!(t; &[zone(90, &all.id, 2, "SETASIDE", "HAND")]);
+    let mut p = effect_parser();
+    log(
+        &mut p,
+        &mut t,
+        &format!("@1 STEP=MAIN_ACTION\n{}", put(90, &all.id, 2, "M", "HAND")),
+    );
     eq!(t.opp_vm().hand[0].markers.as_deref() => Some(TRACKED_MECHANICS.as_slice()));
-    send!(t; &[zone(91, &all.id, 2, "SETASIDE", "PLAY")]);
+    log(
+        &mut p,
+        &mut t,
+        &format!("@1 STEP=MAIN_ACTION\n{}", put(91, &all.id, 2, "M", "PLAY")),
+    );
     eq!(t.opp_vm().summoned[0].markers.as_deref() => Some(TRACKED_MECHANICS.as_slice()));
     assert!(json::from_str::<TrackedMechanic>(r#""TRIGGER_VISUAL""#).is_err());
 }
@@ -1663,7 +1749,12 @@ fn assembly_boundaries() {
         hovered: Some((90, 1)),
     };
     t.cs.heroes.insert(1, "HERO_07".into());
-    send!(t; &[zone(70,"FIR_952",1,"DECK","HAND")]);
+    let mut p = effect_parser();
+    log(
+        &mut p,
+        &mut t,
+        &format!("{}\n@70 z=HAND", put(70, "FIR_952", 1, "M", "DECK")),
+    );
     for mode in 0..7 {
         let mut s = state.clone();
         match mode {
@@ -1715,7 +1806,7 @@ fn assembly_boundaries() {
     };
     for setaside in [false, true] {
         if setaside {
-            send!(t; &[zone(70,"FIR_952",1,"HAND","SETASIDE")]);
+            log(&mut p, &mut t, "@70 z=SETASIDE");
         }
         send!(t; std::slice::from_ref(&discover));
         for mode in 0..5 {
@@ -1737,7 +1828,7 @@ fn assembly_boundaries() {
     live!(Some(state.clone()));
     assert!(t.discover_vm().is_some(), "reopen choice");
     send!(t; &[E::ActionCheckpoint { entity_id: 70, block_seq: 9 }, E::DiscoverEnd { choice_id: Some(7) }]);
-    send!(t; &[zone(70,"FIR_952",1,"SETASIDE","HAND")]);
+    log(&mut p, &mut t, "@70 z=HAND");
     live!(Some(state.clone()));
     assert!(t.discover_vm().is_none(), "closed choice");
     send!(t; &[E::ActionRollback { block_seq: 9 }]);
@@ -1749,7 +1840,12 @@ fn assembly_boundaries() {
     t = ready(t);
     state.generation = t.assembly_generation();
     t.cs.heroes.insert(1, "HERO_07".into());
-    send!(t; &[zone(70,"FIR_952",1,"DECK","HAND")]);
+    p = effect_parser();
+    log(
+        &mut p,
+        &mut t,
+        &format!("{}\n@70 z=HAND", put(70, "FIR_952", 1, "M", "DECK")),
+    );
     let mut unknown = state.clone();
     unknown.choices[1].halves = [i64::from(i32::MAX), 1];
     live!(Some(unknown));
