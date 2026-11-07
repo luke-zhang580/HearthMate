@@ -662,12 +662,13 @@ fn ir_e2_02_r1_bar_stats_grid_and_subgrid_rows() {
     let px = |i: usize| -> u32 { caps[i].parse().expect("px") };
     let (label_min, label_max, track_min) = (px(1), px(2), px(3));
     assert!(label_min < label_max, "标签列 minmax 下限应小于上限");
-    // 浏览器实测：`9999-9999 (100%)▲` 101.1px；两道 8px 列距 + 标签 / 轨道下限 + 这串实宽须留在单卡内容区（约 213px）
-    const LONGEST_VALUE_PX: u32 = 102;
+    // 浏览器实测（统计视图四列刚成立、窗口 1296）：单卡内容区 211px；`9999-9999 (100%)▲` 的数值格连形状内距约 115px
+    // （文字 104.8）。两道 8px 列距 + 标签 / 轨道下限 + 这格须留在内容区里
+    const LONGEST_VALUE_PX: u32 = 115;
     let total = label_min + track_min + LONGEST_VALUE_PX + 16;
     assert!(
-        total <= 213,
-        "标签 / 轨道下限 + 最长数值 + 列距合计 {total}px，超出单卡内容区约 213px"
+        total <= 211,
+        "标签 / 轨道下限 + 最长数值格 + 列距合计 {total}px，超出单卡内容区约 211px"
     );
     // 非条形行（空态 .hint、卡组库 .note / 旧壳标题）占整行，别被塞进第一列
     must(
