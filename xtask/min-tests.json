@@ -5,22 +5,22 @@
       "name": "workspace",
       "cargo": ["test", "--locked", "--workspace", "--all-features"],
       "measured": {
-        "tests": 3225,
-        "binaries": 61,
-        "at": "b0df4e86 Windows MSVC 完整 pre-push 实测（target/project-review-20261025/candidate-b0df4e86-pre-push.log：61 个 test result 行 / 3225 passed / 11 ignored）"
+        "tests": 3700,
+        "binaries": 74,
+        "at": "487b17b5 Windows MSVC 完整 pre-push 实测（G1 取证工作树 HearthMate-g1/20261107-082237-487b17b5/logs/pre-push.log：74 个 test result 行 / 3700 passed / 13 ignored）"
       },
-      "minTests": 3063,
-      "minBinaries": 58
+      "minTests": 3515,
+      "minBinaries": 70
     },
     {
       "name": "hm-ui",
       "cargo": ["test", "--locked", "--manifest-path", "crates/hm-ui/Cargo.toml"],
       "measured": {
-        "tests": 923,
+        "tests": 936,
         "binaries": 3,
-        "at": "b0df4e86 Windows MSVC 完整 pre-push 实测（target/project-review-20261025/candidate-b0df4e86-pre-push.log：3 个 test result 行 / 923 passed / 0 ignored）"
+        "at": "487b17b5 Windows MSVC 完整 pre-push 实测（同上一份日志：3 个 test result 行 / 936 passed / 0 ignored）"
       },
-      "minTests": 876,
+      "minTests": 889,
       "minBinaries": 3
     }
   ]
