@@ -21,8 +21,8 @@ use crate::i18n::I18n;
 use crate::pages::{attr_selector, js_num};
 
 /// 过滤单元（TS `settingUnits`）：整行优先，行内的说明不单独藏。
-const UNIT_SELECTOR: &str =
-    ".setting-row, .row, .hint, .btn-row, .counter-modes-wrap, .skin-presets, .fold";
+/// `.skin-featured-block` 包推荐标题行与三张卡；`.skin-more-presets` 包折叠标题与其余预设（内层 `.skin-presets` 被祖先跳过）。
+const UNIT_SELECTOR: &str = ".setting-row, .row, .hint, .btn-row, .counter-modes-wrap, .skin-featured-block, .skin-more-presets, .skin-presets, .fold";
 
 thread_local! {
     /// 当前设置页的导航高亮信号（页面卸载时清掉；滚动监听只装一次、伴随整个页面生命周期）
@@ -930,5 +930,28 @@ mod tests {
         assert_eq!(parse_float_strict("4.9e-324").map(f64::to_bits), Some(1));
         assert_eq!(parse_float_strict("-1e400"), Some(f64::NEG_INFINITY));
         assert!(parse_float_strict("-0").is_some_and(f64::is_sign_negative));
+    }
+
+    /// H-84：推荐标题行与三张卡同一过滤单元；更多主题折叠也是单元。不要把包装类做成 `.skin-presets`
+    ///（那条是横向 flex + overflow-x:auto，标题会被卷走）。内层 `.skin-presets` 仍在选择器里，有祖先时 `units()` 跳过。
+    #[test]
+    fn settings_filter_units_cover_featured_gallery() {
+        let parts: Vec<&str> = UNIT_SELECTOR.split(',').map(str::trim).collect();
+        assert!(
+            parts.contains(&".skin-featured-block"),
+            "标题行 + 三张推荐要整块藏/露"
+        );
+        assert!(
+            parts.contains(&".skin-more-presets"),
+            "更多主题折叠标题跟卡片一起藏/露"
+        );
+        assert!(
+            parts.contains(&".skin-presets"),
+            "内层画廊无包装祖先时仍是单元"
+        );
+        assert!(
+            !parts.contains(&".skin-presets-head"),
+            "标题行单独进选择器会在搜无关词时剩空位"
+        );
     }
 }

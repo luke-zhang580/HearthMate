@@ -3196,10 +3196,11 @@ tr.match-detail-row td {
   #tab-settings > .settings-nav { position: static; display: flex; flex-flow: row wrap; }
 }
 
-/* 四个主要外观入口完整呈现，旧主题与用户槽仍可展开选择。 */
+/* 三个推荐主题完整呈现；联动卡横跨两列。旧主题与用户槽仍可展开选择。 */
 .skin-presets-featured { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; gap: 12px; }
 .skin-presets-featured .skin-card, .skin-presets-featured .thumb { width: 100%; }
 .skin-presets-featured .thumb { height: 86px; }
+.skin-presets-featured > .skin-card[data-preset="linked"] { grid-column: 1 / -1; }
 .skin-more-presets { margin: 8px 0 16px; color: var(--hm-text-2); }
 .skin-more-presets > summary { cursor: pointer; font-size: var(--hm-fs-12); padding: 6px 0; }
 .skin-more-presets .skin-presets {

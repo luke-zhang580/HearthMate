@@ -1511,6 +1511,7 @@
   "skin.resetAll": "Reset all appearance",
   "skin.saveAsPreset": "Save current as preset",
   "skin.morePresets": "More themes and custom presets",
+  "skin.featuredPresets": "Recommended themes",
   "skin.restorePrev": "Restore previous",
   "skin.userPreset": "User preset",
   "skin.presetName": "Preset name",

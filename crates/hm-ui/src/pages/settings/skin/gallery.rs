@@ -1,11 +1,11 @@
 //! 预设画廊 `#skin-presets`（TS `renderPresetGallery` / `cardShell` / `paintThumb` / `presetPatch` / `applyPreset`，用户预设的
-//! 选 / 改名 / 删，C / E / 联动 /「恢复上一个」四格）。
+//! 选 / 改名 / 删，首屏 C / E / 联动三张推荐，「恢复上一个」是推荐标题行右侧的文字按钮）。
 //!
-//! - 卡片只由 [`card`] 一个函数出（W-1），列表行先 `.into_any()`（W-0）；点击挂在画廊容器上，按 `data-role` /
-//!   `data-preset` / 用户槽按钮的类分派（W-2，DOM 与 TS 相同、不加额外属性）。
+//! - 卡片只由 [`card`] 一个函数出（W-1），列表行先 `.into_any()`（W-0）；点击挂在画廊容器上，按「恢复上一个」按钮的
+//!   `.skin-restore` / 卡片的 `data-preset` / 用户槽按钮的类分派（W-2）。
 //! - 重建时机照 TS 签名 `lang|custom|userSig|loaded|prevSettingsSnapshot`：语言随取词订阅、用户预设表随底账订阅，帧里只看
-//!   「选中的用户槽」与快照槽位两项；其余设置（缩略图里的「恢复上一个」/ 当前用户槽）在重建时不订阅地读，与 TS 同口径。
-//! - 选中态与「恢复上一个」可用态是每张卡上的细粒度闭包（TS 每轮 render 现切、不重建；节点不换，键盘焦点不丢）。
+//!   「选中的用户槽」与快照槽位两项；其余设置（当前用户槽）在重建时不订阅地读，与 TS 同口径。
+//! - 选中态是每张卡上的细粒度闭包，「恢复上一个」可用态挂在标题行的按钮上（节点不换，键盘焦点不丢）。
 //! - 缩略图纯 CSS 变量（§7.1-1）：8 个自定义属性经 CSSOM 写（`style=("--x", v)`；CSP `style-src 'self'` 不放行内联
 //!   `style` 属性），几何在 main.css 的 `.skin-thumb-*`。
 
@@ -22,7 +22,7 @@ use leptos::task::spawn_local;
 use serde_json::{Map, Value};
 
 use super::super::counters::settled_memo;
-use super::super::dom::hl_owned;
+use super::super::dom::{hl_owned, hl_slot};
 use super::super::SettingsMap;
 use super::{
     apply_live, closest, event_element, id_args, patch_skin, payload_args, prompt_name,
@@ -51,14 +51,12 @@ fn is_skin_key(key: &str) -> bool {
     SKIN_KEYS.contains(&key)
 }
 
-/// 每张卡共用的两个细粒度标记。
+/// 每张卡共用的细粒度标记。
 #[derive(Clone, Copy)]
 struct Marks {
     /// 当前 `skinPreset`（`.skin-card.selected`）
     selected: Memo<String>,
-    /// 皮肤快照可恢复（「恢复上一个」可用）
-    restore_on: Memo<bool>,
-    /// 设置页搜索词：卡片的 `.name` / `.desc` 是 TS `highlightUnit` 会画的槽（`.skin-presets` 单元，LOG-r12 §6.2 ④）
+    /// 设置页搜索词：卡片的 `.name` / `.desc`、标题行 `.lbl` / 恢复按钮 `.name` 是过滤单元里会画的槽
     query: RwSignal<String>,
 }
 
@@ -67,7 +65,6 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
     let (slot, selected, restore_on) = settled_marks(env.frame, env.app.state);
     let marks = Marks {
         selected,
-        restore_on,
         query: env.query,
     };
     let cards = move |legacy: bool| {
@@ -85,9 +82,30 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
     });
     view! {
         <div id="skin-presets" on:click=move |ev| on_click(env, &ev)>
-            <div class="skin-presets skin-presets-featured">{move || cards(false)}</div>
+            <div class="skin-featured-block">
+                <div class="skin-presets-head">
+                    <span class="lbl">
+                        {hl_slot(marks.query, move || tr.tracked().text("skin.featuredPresets"))}
+                    </span>
+                    <button
+                        type="button"
+                        class="btn ghost skin-restore"
+                        disabled=move || !restore_on.get()
+                    >
+                        {icon("i-undo", "ic sm")}
+                        <span class="name">
+                            {hl_slot(marks.query, move || tr.tracked().text("skin.restorePrev"))}
+                        </span>
+                    </button>
+                </div>
+                <div class="skin-presets skin-presets-featured">{move || cards(false)}</div>
+            </div>
             <details class="skin-more-presets" open=move || selected.with(|id| !matches!(id.as_str(), "alabaster" | "dusk" | "linked"))>
-                <summary>{move || tr.tracked().text("skin.morePresets")}</summary>
+                <summary>
+                    <span class="lbl">
+                        {hl_slot(marks.query, move || tr.tracked().text("skin.morePresets"))}
+                    </span>
+                </summary>
                 <div class="skin-presets">{move || cards(true)}</div>
             </details>
         </div>
@@ -137,31 +155,10 @@ fn settled_marks(
     (slot, selected, restore_on)
 }
 
-/// 画廊的全部卡片：C / E / 联动 /「恢复上一个」四格→ 九个内置预设 → 用户预设（TS `renderPresetGallery` 重建段）。
+/// 画廊的全部卡片：C / E / 联动三张推荐（`legacy = false`）；或其余内置预设 → 用户预设（TS `renderPresetGallery` 重建段）。
 fn build_cards(d: &I18n, users: &[UserSkinPreset], marks: Marks, legacy: bool) -> Vec<AnyView> {
     let builtins = sto(|s| s.builtins.get());
-    let mut out = Vec::with_capacity(builtins.len() + users.len() + 1);
-    if !legacy {
-        out.push(
-            card(
-                Card {
-                    role: Some("restore"),
-                    key: None,
-                    name: d.text_or("skin.restorePrev", "Restore previous"),
-                    desc: String::new(),
-                    tip: None,
-                    vars: Signal::derive(|| {
-                        super::draft_result().map_or_else(
-                            || sto(|s| s.default_thumb.get()),
-                            |r| r.restore_thumb.clone(),
-                        )
-                    }),
-                },
-                marks,
-            )
-            .into_any(),
-        );
-    }
+    let mut out = Vec::with_capacity(builtins.len() + users.len());
     for preset in builtins.iter() {
         let id = preset.id.as_str();
         if matches!(id, "alabaster" | "dusk" | "linked") == legacy {
@@ -176,7 +173,6 @@ fn build_cards(d: &I18n, users: &[UserSkinPreset], marks: Marks, legacy: bool) -
         out.push(
             card(
                 Card {
-                    role: None,
                     key: Some(id.to_owned()),
                     name,
                     desc,
@@ -192,7 +188,6 @@ fn build_cards(d: &I18n, users: &[UserSkinPreset], marks: Marks, legacy: bool) -
         );
     }
     if !legacy {
-        out.rotate_left(1);
         return out;
     }
     for preset in users {
@@ -222,8 +217,6 @@ fn preset_label(d: &I18n, id: &str) -> (String, String) {
 }
 
 struct Card {
-    /// `data-role`（只有「恢复上一个」是 `restore`：可用态随快照、末尾带 `i-undo`）
-    role: Option<&'static str>,
     /// `data-preset`（内置预设 id / `custom:<id>`）
     key: Option<String>,
     name: String,
@@ -236,30 +229,25 @@ struct Card {
 /// `button.skin-card`（用 `<button>` 拿键盘可达性；UA 按钮外观由 main.css 的 `.skin-card` 清掉）。
 fn card(c: Card, marks: Marks) -> impl IntoView {
     let Card {
-        role,
         key,
         name,
         desc,
         tip,
         vars,
     } = c;
-    let restore = role.is_some();
     let mine = key.clone();
     let selected = move || {
         mine.as_deref()
             .is_some_and(|k| marks.selected.with(|p| p == k))
     };
-    let disabled = move || restore && !marks.restore_on.get();
     view! {
         <button
             type="button"
             class="skin-card"
             class:selected=selected
-            data-role=role
             data-preset=key
             data-tip=tip.clone()
             title=tip
-            disabled=disabled
         >
             <span
                 class="thumb"
@@ -286,7 +274,6 @@ fn card(c: Card, marks: Marks) -> impl IntoView {
             </span>
             <span class="name">{hl_owned(marks.query, name)}</span>
             <span class="desc">{hl_owned(marks.query, desc)}</span>
-            {restore.then(|| icon("i-undo", "ic"))}
         </button>
     }
 }
@@ -295,7 +282,6 @@ fn card(c: Card, marks: Marks) -> impl IntoView {
 fn user_card(d: &I18n, preset: &UserSkinPreset, marks: Marks) -> impl IntoView {
     let inner = card(
         Card {
-            role: None,
             key: Some(format!("custom:{}", preset.id)),
             name: preset.name.clone(),
             desc: d.text_or("skin.userPreset", "User preset"),
@@ -329,11 +315,15 @@ fn user_card(d: &I18n, preset: &UserSkinPreset, marks: Marks) -> impl IntoView {
     }
 }
 
-/// 画廊点击（W-2）：用户槽的改名 / 删除按钮 → 「恢复上一个」→ 用户预设 → 内置预设。
+/// 画廊点击（W-2）：「恢复上一个」→ 用户槽的改名 / 删除按钮 → 用户预设 → 内置预设。
 fn on_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     let Some(target) = event_element(ev) else {
         return;
     };
+    if closest(&target, ".skin-restore").is_some() {
+        spawn_local(restore_prev(env));
+        return;
+    }
     if let Some(button) = closest(&target, ".skin-user-actions > .btn") {
         let preset = closest(&button, ".skin-user-preset")
             .and_then(|wrap| wrap.query_selector(".skin-card").ok().flatten())
@@ -358,10 +348,6 @@ fn on_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     let Some(card) = closest(&target, ".skin-card") else {
         return;
     };
-    if card.get_attribute("data-role").as_deref() == Some("restore") {
-        spawn_local(restore_prev(env));
-        return;
-    }
     let Some(key) = card.get_attribute("data-preset") else {
         return;
     };
@@ -469,7 +455,7 @@ async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
     toast(ToastKind::Ok, d.text_or("toast.cleared", "Cleared"));
 }
 
-/// 画廊C / E / 联动 /「恢复上一个」四格（TS `restorePrev('skin')`）：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
+/// 推荐标题行的「恢复上一个」按钮（TS `restorePrev('skin')`）：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
 /// 落盘槽位拼、净化后写（只清皮肤这一类快照，IR2-G-25）；写回事务、保存点与失败提示同系统组「恢复上次设置」
 /// （`actions::restore_snapshot`：高级层被宿主皮肤闸摘掉时列原因、提示保存失败）。本页用同一份纯函数（`restore_patch`）
 /// 拼预览，写成才当场换肤并提示「已保存」；没有可恢复的键什么都不做。
