@@ -29,7 +29,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 - **机制计数器**（61 项；对标 Firestone 81 项计数器实现，收入其中纯日志可得者）：双方独立 Auto/Always/Never，悬停有解释。基础：疲劳、阵亡、已抽、本回合出牌、场攻、法术学派、尸体 / 已耗尸体、挖掘、龙、最大法力、过载、法术 / 元素回合、英雄技能、万灵节、职业牌；卡牌专属：克苏恩、青玉、祈求、碎片、弹跳、岗哨、圣契 / 圣契减费、遗物、深渊诅咒、灌注、星舰 / 零件、奥秘施放 / 触发（触发 2026-11 新增）、神圣、法术总数、连击牌、他职业牌、洗入牌库、发现、英雄攻击、元素连击、地标使用、己回合受伤、龙 / 海盗 / 树人 / 土灵进场、树人 / 骷髅 / 野猪阵亡、混乱触须、无界空宇、手牌龙、卡组外牌、本局过载、法术法力、兆示、延系、拉法姆、克苏恩技能、亡语召唤、随从法力（2026-10 新增）。2026-09 新增的 26 项目前只有合成日志夹具验证，待真机复验；对手侧日志不可见的（发现、手牌龙）不提供
 - **场上持续物与玩家效果**：双方装备的武器、任务 / 支线任务实时进度（X/Y）、地标；持续法术（原牌在场期间单独显示，与它产生的附魔分开）；156 种玩家效果（永久 / 条件 / 临时，按作用方显示份数，不推算剩余回合）
 - **墓地面板**：双方阵亡随从 / 被弃 / 被磨的牌分类可折叠查看
-- **对手原型识别**：根据对手已打出的牌匹配本地原型库（`data/archetypes.json`，可自行编辑维护），面板显示「疑似：XX」；命中后「牌库推测」逐张给出**推测**概率（原型核心牌先验 + 本机同原型对局里对手的出牌频率，标「推测」、不是确定结论），并按基础费用淡化对手下回合打不出的牌。构筑 PvP 结算时把判出的原型写进战绩（`oppArchetype`；证据不足或两个原型打平时不写），旧战绩启动后按当前原型库离线补判并标「回填」；战绩页「原型对阵」按「对手原型 × 我的卡组」出胜负矩阵。原型库依据 Firestone 公开统计生成、人工维护（授权状态见 [NOTICE](NOTICE)）；战绩页「刷新原型库」在云统计开启时对照云端生成草稿与差异报告，确认后才写入用户目录的 `archetypes.json`（可「恢复原型库」撤销；云统计关着时不发请求）
+- **对手原型识别**：根据对手已打出的牌匹配本地原型库（`data/archetypes.json`，可自行编辑维护），面板显示「疑似：XX」；命中后「牌库推测」逐张给出**推测**概率（原型核心牌先验 + 本机同原型对局里对手的出牌频率，标「推测」、不是确定结论）。构筑 PvP 结算时把判出的原型写进战绩（`oppArchetype`；证据不足或两个原型打平时不写），旧战绩启动后按当前原型库离线补判并标「回填」；战绩页「原型对阵」按「对手原型 × 我的卡组」出胜负矩阵。原型库依据 Firestone 公开统计生成、人工维护（授权状态见 [NOTICE](NOTICE)）；战绩页「刷新原型库」在云统计开启时对照云端生成草稿与差异报告，确认后才写入用户目录的 `archetypes.json`（可「恢复原型库」撤销；云统计关着时不发请求）
 - **对手卡组导入**：对局中粘贴对手卡组码（已知套路 / 预组卡组时），悬浮层实时推算其牌库剩余，并在模型可信时显示每张牌的下一抽概率
 - **对手牌库知识模型**：不导入卡组码时也按日志累积「已确知在对手牌库里的牌」（洗入 / 被展示 / 复制来源），并追踪**牌库顶 / 底的已知牌**（`ZONE_POSITION`、探底类效果），在对手面板上单列
 - **卡牌大图与衍生卡**：悬停或点击悬浮层、主窗口中的任意卡牌行，弹出整卡大图及其衍生物/相关卡。关系数据多源合并：
@@ -52,7 +52,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 - **竞技场轮抽记录**：自动记录每次轮抽的英雄与选牌过程（含地下竞技场），按开局卡组码指纹关联对局战绩统计 W-L（时间窗只作兜底）；进行中的轮抽显示**已选计数与法力曲线**、每张已选牌的云端胜率徽章（样本 / 选取率 / 提供样本 / 协同均在行内直出，不藏在 tooltip 里），以及**高胜率选牌参考面板**（当前职业、多职业适配卡与中立卡的云端胜率 Top 30，并明确普通/地下统计模式；对应数据缺失时不跨模式回退）。**开启内存读取（默认开启）后**，选秀期悬浮层直接列出当前这三张候选，带云端胜率徽章、推荐标记、套牌包提示与低样本标记；关闭内存读取或读不到候选时只在主窗竞技场页保留上面的 Top 30 参考榜
 - **系统集成**：轮到你时任务栏闪烁提醒、开机自启（安装版；Tauri 只出 msi / nsis，不出便携版）、剪贴板卡组码自动识别；配置真实 GitHub 发布仓库后才会启用启动更新检查
   - **托盘**：真图标 + 菜单（显示主窗 / 悬浮层开关 / 锁定穿透 / 退出）；**默认**关闭主窗口时最小化到托盘（`minimizeToTray`，可在设置里关掉改回「点 × 即退出」；托盘建不出来时自动降级为退出），另有启动即最小化（默认关）
-  - **全局热键组**：显示隐藏悬浮层（它是整层开关，不是锁定键）、锁定 / 解锁鼠标穿透、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；**全新安装出厂不预设任何组合键**，需要在设置页自行绑定（老用户此前已存的设置，包括旧版本默认的 Alt+H，原样保留，不做迁移清空）；两个热键设成同一组合时状态页与设置页均提示「重复」，被其它程序占用时如实提示「被占用」，两者不再混为一谈
+  - **全局热键组**：显示隐藏悬浮层（它是整层开关，不是锁定键）、锁定 / 解锁鼠标穿透、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；**出厂不预设任何组合键**，需要在设置页自行绑定（已存的热键设置原样保留，包括早期版本默认的 Alt+H）；两个热键设成同一组合时状态页与设置页均提示「重复」，被其它程序占用时如实提示「被占用」，两者不再混为一谈
   - **出网走宿主的 HTTP 客户端**（「跟随系统」在 Windows 上认 PAC 自动配置脚本与「自动检测设置」（WPAD，经 WinHTTP 按请求地址取代理），都不可用时回落系统设置里的固定代理服务器；设了 `HTTP(S)_PROXY` 环境变量时以它为准），另有手动代理设置（`proxyMode` / `proxyUrl`）；诊断包的 `environment.txt` 记这次走的是哪条路（`proxyRoute`）
   - **可取证**：滚动文件日志、状态页「导出诊断包」（日志 + 脱敏设置 + 环境说明）、崩溃与常驻线程重启记录（状态页「追踪线程已重启 N 次」）、「从备份恢复」入口（选备份目录回填 userData 后自动重启完成恢复）
 - **墓地机制池**：我方墓地自动统计可复活随从 / 亡语随从 / 鱼人池，复活类卡牌悬停直接显示当前目标池（`data/rules/poolRules.json` 表驱动可扩充）
@@ -102,10 +102,10 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 ### 日常使用
 
 - 悬浮层只在**对局中**自动出现；想先看效果可在「状态」页点击**预览悬浮层**。
-- 未锁定时鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」（设置页或托盘菜单；全新安装首启默认锁定）后鼠标穿透、游戏照常可点，
-  面板标题行出现小锁图标；锁定时**按住 Alt** 把指针移到面板上可临时交互，松开即恢复。解锁在托盘菜单或设置里。**显示 / 隐藏整个悬浮层的热键**（会记住状态）不是锁定键；全新安装出厂不预设这个组合键，需要在设置页自行绑定——老用户此前已存的设置（包括旧版本默认的 Alt+H）原样保留。
+- 未锁定时鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」（设置页或托盘菜单；出厂默认锁定）后鼠标穿透、游戏照常可点，
+  面板标题行出现小锁图标；锁定时**按住 Alt** 把指针移到面板上可临时交互，松开即恢复。解锁在托盘菜单或设置里。**显示 / 隐藏整个悬浮层的热键**（会记住状态）不是锁定键；出厂不预设这个组合键，需要在设置页自行绑定；已存的热键设置（包括早期版本默认的 Alt+H）原样保留。
 - 战绩统计、筛选、CSV 导出默认只覆盖**最近 2000 条活动记录**；更早对局在 `matches.archive.jsonl`。战绩页「更多筛选 → 含归档」勾上后，分页、摘要与 CSV 一并改到含归档的范围。分享图与 CSV 都使用当前筛选。
-- 程序不会在升级后自动清空战绩。Electron 旧版留下的旧格式 `arena.json` / `quality.json` 读不懂时会改名或复制成 `.corrupt-<ts>` 留底，状态页报存储损坏，竞技场与品质数据从空开始。
+- 程序不会在升级后自动清空战绩。Electron 旧版留下的旧格式 `arena.json` / `quality.json` 读不懂时会改名或复制成 `.corrupt-<ts>` 留底，状态页报存储损坏，竞技场与品质数据从空开始。设置文件同理：版本不对或读不懂的 `settings.json` 改名成 `settings.json.corrupt-<ts>` 留底，按出厂值运行；Electron 旧版加密保存的 OBS 密码与 Twitch OAuth 令牌读不出来，需要重填一次。
 
 ### 常见问题
 
@@ -169,13 +169,11 @@ HearthMate **不上传你的对局、战绩或账号信息**。它会访问的�
 ### 备份、恢复与清除战绩
 
 - **备份**：战绩页「备份数据」把用户数据打进 `%APPDATA%\HearthMate\backups\` 下的一个带时间戳的目录。
-- **恢复**：状态页「从备份恢复」选一个备份目录，确认后 HearthMate 自动重启完成恢复。OBS / Twitch 等密钥在 Windows 凭据管理器里，不随备份走，换机后需重新填写。
+- **恢复**：状态页「从备份恢复」选一个备份目录，确认后 HearthMate 自动重启完成恢复。OBS / Twitch 等密钥在 Windows 凭据管理器里，不随备份走，换机后需重新填写。只认带清单 `manifest.json` 的备份包；更早版本做的、不带清单的备份会报「备份校验未通过」。
 - **清除全部战绩**（设置 → 数据）：二次确认后先备份、再清空；任一步失败按 `matches.clear-journal.json` 回滚，不会留下半清空数据。
   清除前会另写一份标准备份包 `%APPDATA%\HearthMate\backups\hearthmate-backup-<时间戳>-pre-clear\`（只含战绩文件）。
 - **一键撤销清除**：清除成功的提示条上点「撤销」，或在状态页「从备份恢复」里选那个 `…-pre-clear` 备份包；确认后 HearthMate 自动重启并换回清除前的战绩（只动战绩，不动设置 / 卡组库 / 竞技场）。
-  两种方式都用不了时，用户数据根目录里还留着改名的副本（`matches.pre-clear-<时间戳>.json`、同名 `.wal`、`matches.archive.pre-clear-<时间戳>.jsonl`、
-  `pending-matches.pre-clear-<时间戳>.json`）：退出 HearthMate，把它们一起改回 `matches.json`、`matches.json.wal`、`matches.archive.jsonl`、`pending-matches.json`；
-  若还留着 `matches.clear-journal.json` 且 `phase` 为 `mutating`，保留 `.clear-restore-*` 副本直接重启，程序会按日志回滚（`phase` 为 `committed` 表示清除已完成，重启只清理残留）。
+  清除中途退出或崩溃时，若还留着 `matches.clear-journal.json` 且 `phase` 为 `mutating`，保留 `.clear-restore-*` 副本直接重启，程序会按日志回滚（`phase` 为 `committed` 表示清除已完成，重启只清理残留）。
 
 ### 卸载与数据清理
 
@@ -198,7 +196,7 @@ HearthMate **不上传你的对局、战绩或账号信息**。它会访问的�
 - 不提供战棋战斗模拟（ROADMAP R1）；「上次战斗」只展示双方阵容快照。
 - 断线重连会保留墓地、机制计数、对手手牌来源与已导入的对手卡组等历史状态；极端时序下逐张剩余计数仍可能有少量偏差（总数以实时牌库计数为准）。
 - 少数卡牌规则暂时无法从日志确认，相关候选保持「未知」而不猜测：法术被重定向后的历史目标（莉亚德琳、健谈的金刚鹦鹉）、暗脉女士影子保存的法术（择期修复，见 [bug.md](bug.md) B001 / B002）。
-- 炉石大版本更新偶尔会调整日志格式或内存布局，届时需要新版本适配；卡库只在启动与手动刷新时检查新版本，补丁当天新卡可能暂时显示为 `#dbfId`；卡库更新到新 build 后，「过去系列」候选池只对已核对的 build（当前为 256589）生效，应用发布对应更新前暂不可用，不会拿旧清单去猜。
+- 炉石大版本更新偶尔会调整日志格式或内存布局，届时需要新版本适配；卡库只在启动与手动刷新时检查新版本，补丁当天新卡可能暂时显示为 `#dbfId`；卡库更新到新 build 后，「过去系列」候选池只对已核对的 build（当前为 256589）生效，应用发布对应更新前暂不可用，不会拿旧清单去猜；同理，新 build 里的新卡与改过的牌在应用发布对应更新前没有机制补充事实，依赖这些事实的候选、计数与提示先不显示。
 
 ### 免责声明与数据来源
 
@@ -384,7 +382,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 - Deck library and deck builder (expert mode); match history with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export (follows the current filters, optionally including the archive) and backup
 - Battlegrounds panel (heroes' hp/armor/tier/place, last seen boards, minion pool browser with per-tier remaining estimates, hero pick stats). **Battlegrounds combat simulation is not provided** in this build (no win / tie / loss probabilities; ROADMAP R1)
 - Arena draft recording with run stats and cloud pick-rate hints; with the memory reader on, the three current draft choices are shown on the overlay
-- QoL: turn taskbar flash, a global hotkey group (show/hide the whole overlay, lock/unlock click-through, per-panel show/hide, next deck — a fresh install ships with none of these bound, set them in Settings; an existing install keeps whatever it already had, including the old Alt+H default), tray icon and menu, auto-launch, clipboard deck-code detection, rolling file logs and a one-click redacted diagnostics bundle; update checks activate only after a real release repository is configured
+- QoL: turn taskbar flash, a global hotkey group (show/hide the whole overlay, lock/unlock click-through, per-panel show/hide, next deck — none of these are bound out of the box, set them in Settings; hotkeys you already saved are kept, including the old Alt+H default), tray icon and menu, auto-launch, clipboard deck-code detection, rolling file logs and a one-click redacted diagnostics bundle; update checks activate only after a real release repository is configured
 - Card art is cached on disk and served through a `card-art://` protocol; window following and focus-loss hiding use the Win32 window APIs and do not depend on the memory reader (D-19)
 - Bilingual UI and card names switch together (one `lang` setting; the HearthstoneJSON cache reloads with it)
 - Normal / expert UI modes: normal mode (the default) collapses four overlay blocks, shows only the Status / Deck / Matches / Settings pages and a 12-row settings page; the deck library, deck builder, overlay lock, counters, streamer tools, skins, hotkey group and install-path settings live in expert mode
@@ -394,12 +392,12 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 - **Requirements**: Windows 10/11 x64 and the Microsoft Edge WebView2 runtime (built into Windows 11 and most Windows 10 installs; the installer fetches it online when missing — install the Evergreen Standalone package first on offline machines). Run Hearthstone windowed or borderless; nothing can draw over exclusive fullscreen.
 - **SmartScreen and antivirus**: the installers are not code-signed. SmartScreen shows "Windows protected your PC": choose "More info" → "Run anyway". Antivirus tools may flag the app because it reads another process's memory, registers global hotkeys and edits `log.config`; whitelist the install folder, or turn off the memory reader and use log-only features. If Battle.net runs as administrator, run HearthMate as administrator too.
 - **First run**: the Status page walks through five steps — install path, `log.config` (adds the `[Power]` `[Decks]` `[LoadingScreen]` `[Arena]` sections; **restart Hearthstone afterwards**), card database download for the current UI language, overlay preview, UI mode.
-- **Data folders**: user data in `%APPDATA%\HearthMate\` (settings, matches, arena runs, deck library, `cards\` cache and `cards\art\` image cache, `cloud-cache\`, `logs\`, `backups\`, `skins\`); WebView2 data in `%LOCALAPPDATA%\com.hearthmate.app\`; OBS / Twitch secrets in Windows Credential Manager (generic credentials containing `HearthMate`).
+- **Data folders**: user data in `%APPDATA%\HearthMate\` (settings, matches, arena runs, deck library, `cards\` cache and `cards\art\` image cache, `cloud-cache\`, `logs\`, `backups\`, `skins\`); WebView2 data in `%LOCALAPPDATA%\com.hearthmate.app\`; OBS / Twitch secrets in Windows Credential Manager (generic credentials containing `HearthMate`). Older-format files are not migrated: an unreadable or wrong-version `settings.json`, `arena.json` or `quality.json` is renamed to `*.corrupt-<ts>` and the app starts from factory settings / empty data, and OBS / Twitch secrets saved by the old Electron version must be re-entered.
 - **Network and privacy**: nothing about your games is uploaded. Hosts contacted: `api.hearthstonejson.com` (card database), `art.hearthstonejson.com` and `static.firestoneapp.com` (card images), `hearthstone.blizzard.com` (official card library, standard sets, Battlegrounds leaderboards — website endpoints, not the licensed Developer API) and the image CDNs it returns, `static.zerotoheroes.com` (Firestone cloud stats; switch "fetch meta statistics"), `api.github.com` (update checks, only when a release repository is configured), `irc.chat.twitch.tv` and OBS only when you enable them. At startup a locally installed Firestone (Overwolf) package is read to extract related-card data. The local HTTP overlay page listens on `127.0.0.1` only. Diagnostics bundles are redacted; CSV exports are not (they contain opponent BattleTags).
 - **China / Asia servers**: same log folder and `log.config` location; UI and card language follow the `lang` setting; Battlegrounds leaderboards cover US / EU / AP / CN. From mainland China the third-party hosts may be slow or unreachable — the app falls back to caches and the bundled snapshot. Auto-detection may fail for install paths with Chinese characters; set the path manually.
-- **Backup and restore**: "Back up data" on the Matches page writes a timestamped folder under `backups\`; "Restore from backup" picks one and restarts the app. Clearing all matches first renames the old files to `*.pre-clear-<timestamp>*` in the user data root; the restore button does not recognize those, so undo by renaming them back together while the app is closed.
+- **Backup and restore**: "Back up data" on the Matches page writes a timestamped folder under `backups\`; "Restore from backup" picks one and restarts the app. Only backups with a `manifest.json` can be restored; older backups without one are rejected. Clearing all matches first writes a standard backup package `backups\hearthmate-backup-<timestamp>-pre-clear\` (matches only); undo with "Undo" on the result toast, or pick that package in "Restore from backup".
 - **Uninstall**: uninstall from Windows settings. Ticking the NSIS "delete application data" box removes `%APPDATA%\HearthMate`, the WebView data folder and the three `HearthMate` entries in Windows Credential Manager (`obsPassword.HearthMate`, `twitchOauth.HearthMate`, `httpOverlayToken.HearthMate`); MSI never removes user data. A silent uninstall (`uninstall.exe /S`) has no checkbox; add `/DELETEAPPDATA` for the same effect. Known limitation: for a per-machine install uninstalled by a standard user through an administrator prompt (over-the-shoulder elevation), the administrator's data folder and credentials are the ones removed — the standard user's `%APPDATA%\HearthMate` and credentials stay and must be removed from that account. For a manual full cleanup delete `%APPDATA%\HearthMate\`, `%LOCALAPPDATA%\com.hearthmate.app\` and those credentials. The four `log.config` sections can stay (other trackers use them).
-- **Known limitations**: a few card rules cannot be confirmed from the logs and stay unknown instead of being guessed — the historical target of a redirected spell (Lady Liadrin, Chatty Macaw) and the spell stored by Lady Darkvein's shadow (deferred, see [bug.md](bug.md) B001 / B002). Major Hearthstone updates occasionally change the log format or memory layout and need a new HearthMate version. The card database is checked for a new build only at startup and on manual refresh, so on patch day new cards may show as `#dbfId`; once the database moves to a new build, the "from the past" set pools apply only to the verified build (currently 256589) and stay unavailable until an app update instead of being guessed from the old list.
+- **Known limitations**: a few card rules cannot be confirmed from the logs and stay unknown instead of being guessed — the historical target of a redirected spell (Lady Liadrin, Chatty Macaw) and the spell stored by Lady Darkvein's shadow (deferred, see [bug.md](bug.md) B001 / B002). Major Hearthstone updates occasionally change the log format or memory layout and need a new HearthMate version. The card database is checked for a new build only at startup and on manual refresh, so on patch day new cards may show as `#dbfId`; once the database moves to a new build, the "from the past" set pools apply only to the verified build (currently 256589) and stay unavailable until an app update instead of being guessed from the old list. Likewise, cards that are new or changed in a new build have no supplementary mechanics data until an app update, and suggestions, counters and hints that depend on them stay hidden.
 
 ### Development
 
