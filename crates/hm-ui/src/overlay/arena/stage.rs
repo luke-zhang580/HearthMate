@@ -713,6 +713,18 @@ mod tests {
         );
     }
 
+    /// 拖动提交写的形状：像素 + 舞台类相对居中缺省的锚点（1920×1080 下舞台宽 1512）。
+    fn dropped_at(x: f64, y: f64) -> OverlayPixelPos {
+        use crate::overlay::geometry::{overlay_anchor_from_pixel, AnchorMode, Xy};
+        let anchor =
+            overlay_anchor_from_pixel(Xy { x, y }, 1512.0, 1920.0, 1080.0, AnchorMode::Center);
+        OverlayPixelPos {
+            x,
+            y,
+            anchor: Some(anchor),
+        }
+    }
+
     /// C-57：与节点上当前值比——拖动把 left / top 改到别处、宿主拒写（设置值没变）时照样写回设置值（TS 1.5 s 后弹回）；
     /// 当前值相同的属性不写。几何同 TS：1.4H × H，没拖过（{-1,-1}）水平居中。
     #[test]
@@ -745,11 +757,7 @@ mod tests {
             4,
             "首次落位四项都写"
         );
-        let dragged = OverlayPixelPos {
-            x: 640.0,
-            y: 40.0,
-            anchor: None,
-        };
+        let dragged = dropped_at(640.0, 40.0);
         assert_eq!(
             style_writes(stage_geom(1920.0, 1080.0, Some(&dragged)), dom("204px")),
             [("left", "640px".to_owned()), ("top", "40px".to_owned())]
@@ -760,16 +768,8 @@ mod tests {
     /// 不问待回显、按缺省居中；与节点当前值比（不按上次写入值去重：拖到别处、设置没变时写回设置值）。
     #[test]
     fn stage_layout_waits_for_pointer_and_pending_echo() {
-        let saved = OverlayPixelPos {
-            x: 10.0,
-            y: 20.0,
-            anchor: None,
-        };
-        let committed = OverlayPixelPos {
-            x: 640.0,
-            y: 40.0,
-            anchor: None,
-        };
+        let saved = dropped_at(10.0, 20.0);
+        let committed = dropped_at(640.0, 40.0);
         let blank = |_: &str| String::new();
         let input = || (1920.0, 1080.0, Some(saved.clone()));
 

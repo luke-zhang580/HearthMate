@@ -467,7 +467,9 @@ fn set_setting_read_modify_write_is_serialized_but_geometry_is_not() {
         })
     };
     // 纯几何补丁：不等第一条的副作用
-    let mut geom = patch(serde_json::json!({ "overlayPosDeck": { "x": 3, "y": 4 } }));
+    let mut geom = patch(serde_json::json!({
+        "overlayPosDeck": { "x": 3, "y": 4, "anchor": { "h": "left", "x": 0.25, "y": 0.5 } }
+    }));
     let seq = ctx.settings_order().fresh();
     let w = write_setting_patch(&ctx, &mut geom, seq);
     assert!(w.geometry_only && w.serial.is_none());

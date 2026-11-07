@@ -1329,7 +1329,7 @@ mod tests {
         let ctx = crate::context::test_context(dir.path());
         let file = &ctx.paths().settings_file;
         let original = std::fs::read(file).expect("原设置");
-        let geometry = json!({"x": 31, "y": 47});
+        let geometry = json!({"x": 31, "y": 47, "anchor": {"h": "left", "x": 0.25, "y": 0.5}});
         let patch = json!({"overlayPosDeck": geometry});
         ctx.with_settings_mut(|c| {
             c.settings.set_deferred(patch.as_object().expect("补丁"));

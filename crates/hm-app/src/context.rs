@@ -1559,6 +1559,11 @@ mod tests {
     #[test]
     fn deferred_geometry_survives_a_failed_newer_write() {
         use std::sync::Arc;
+        // 拖动提交写的形状：像素 + 锚点
+        let pos = |x: i64, y: i64| {
+            let anchor = serde_json::json!({"h": "left", "x": 0.25, "y": 0.5});
+            serde_json::json!({"x": x, "y": y, "anchor": anchor})
+        };
         for (fail, arrives_later) in [(false, false), (true, false), (false, true), (true, true)] {
             let dir = tempfile::tempdir().expect("临时目录");
             let c = Arc::new(ctx(dir.path()));
@@ -1577,24 +1582,24 @@ mod tests {
             let during_io = Arc::clone(&c);
             crate::settings::io_probe::set(Some(Box::new(move || {
                 let value = if arrives_later {
-                    serde_json::json!({"overlayPosDeck": {"x": 10, "y": 20}})
+                    serde_json::json!({"overlayPosDeck": pos(10, 20)})
                 } else {
-                    serde_json::json!({"overlayPosDeck": {"x": 70, "y": 80}})
+                    serde_json::json!({"overlayPosDeck": pos(70, 80)})
                 };
                 let mut geometry = patch(value);
                 assert!(during_io
                     .write_settings_ordered(&mut geometry, geometry_seq, true)
                     .expect("几何合并写"));
             })));
-            let mut newer = patch(serde_json::json!({"overlayPosDeck": {"x": 10, "y": 20}}));
+            let mut newer = patch(serde_json::json!({"overlayPosDeck": pos(10, 20)}));
             let result = c.write_settings_ordered(&mut newer, late, false);
             crate::settings::io_probe::set(None);
             assert_eq!(result.is_err(), fail);
             c.read_settings(|state| {
                 let expected = if fail && !arrives_later {
-                    serde_json::json!({"x": 70, "y": 80})
+                    pos(70, 80)
                 } else {
-                    serde_json::json!({"x": 10, "y": 20})
+                    pos(10, 20)
                 };
                 assert_eq!(state.settings.get("overlayPosDeck"), Some(&expected));
                 assert_eq!(state.settings.deferred_pending(), fail || arrives_later);

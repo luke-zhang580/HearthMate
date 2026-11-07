@@ -2122,7 +2122,10 @@ mod bg_pin_tests {
             ));
         });
         let mut geometry = serde_json::Map::new();
-        geometry.insert("overlayPosDeck".to_string(), json!({ "x": 10, "y": 20 }));
+        geometry.insert(
+            "overlayPosDeck".to_string(),
+            json!({ "x": 10, "y": 20, "anchor": { "h": "left", "x": 0.25, "y": 0.5 } }),
+        );
         assert!(
             hm_domain::settings_rules::settings_patch_is_geometry_only(&geometry),
             "夹具：纯几何补丁"

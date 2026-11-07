@@ -461,8 +461,9 @@ impl Smoke {
                 raf_settle(tab, 100).await?;
                 tab.eval(r"window.__hmPush(s => {
                   const r=[...document.querySelectorAll('.mulligan-card-stats')].at(-1).getBoundingClientRect();
+                  const x=Math.round(r.left+20), y=Math.round(r.bottom+80);
                   return {...s,settings:{...s.settings,
-                    overlayPosDeck:{x:Math.round(r.left+20),y:Math.round(r.bottom+80)}}};
+                    overlayPosDeck:{x,y,anchor:{h:'left',x:x/innerWidth,y:y/innerHeight}}}};
                 })")
                 .await?;
                 raf_settle(tab, 200).await?;

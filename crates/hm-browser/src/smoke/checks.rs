@@ -1750,10 +1750,17 @@ fn effective_scale(user: f64, inner_h: i64) -> f64 {
 }
 
 /// 我方面板停在屏顶右侧的像素落位（F-03 用它让面板与奥秘浮窗同处一排）
+/// 连同贴右锚点一起给，同拖动提交写的形状（悬浮层按锚点落位）；比例取五位小数
 fn pinned_deck_pos(w: i64, h: i64, user: f64) -> J {
     let (wf, hf) = (w as f64, h as f64);
     let gap = 4f64.max(js_round(hf * 0.006));
-    jobj! { "x" => js_round(wf - gap - 280.0 * effective_scale(user, h)), "y" => js_round(hf * 0.1) }
+    let y = js_round(hf * 0.1);
+    let ratio = |v: f64| js_round(v * 1e5) / 1e5;
+    jobj! {
+        "x" => js_round(wf - gap - 280.0 * effective_scale(user, h)),
+        "y" => y,
+        "anchor" => jobj! { "h" => "right", "x" => ratio(gap / wf), "y" => ratio(y / hf) },
+    }
 }
 
 /// 页面里执行：两块矩形的交叠（像素面积）与比例（÷ 较小者面积）
@@ -2109,11 +2116,11 @@ mod tests {
         // node -e 'const s=(u,h)=>Math.round(Math.max(0.8,Math.min(2,h/1080))*u*1000)/1000; …'
         assert_eq!(
             pinned_deck_pos(1920, 1080, 1.6).to_compact(),
-            r#"{"x":1466,"y":108}"#
+            r#"{"x":1466,"y":108,"anchor":{"h":"right","x":0.00313,"y":0.1}}"#
         );
         assert_eq!(
             pinned_deck_pos(1024, 768, 1.0).to_compact(),
-            r#"{"x":795,"y":77}"#
+            r#"{"x":795,"y":77,"anchor":{"h":"right","x":0.00488,"y":0.10026}}"#
         );
     }
 
