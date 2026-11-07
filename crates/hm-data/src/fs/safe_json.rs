@@ -119,7 +119,7 @@ impl Default for ArrayReadOptions {
 /// 返回值的第二项：文件含非法 UTF-8、按有损解码读出（CR-31），调用方据此留底。
 fn read_json_root(
     file: &Path,
-    is_valid: fn(&Value) -> bool,
+    is_valid: impl Fn(&Value) -> bool,
     clock: &Clock,
 ) -> (SafeRead<Option<Value>>, bool) {
     if !file.exists() {
@@ -252,7 +252,17 @@ where
 
 /// 安全读取 JSON 对象（TS `readJsonObjectSafe`）：根为 null / 数组 / 非对象视为损坏。
 pub fn read_json_object_safe(file: &Path, clock: &Clock) -> SafeRead<Map<String, Value>> {
-    let (root, lossy) = read_json_root(file, |v| v.is_object(), clock);
+    read_json_object_safe_with(file, clock, |_| true)
+}
+
+/// 同 [`read_json_object_safe`]，根对象还须通过 `accept`（例如版本号必须是当前版本）：通不过与根不是对象
+/// 一样按 [`JsonCorruptKind::Shape`] 改名备份，含非法 UTF-8 时也只改名、不另复制。
+pub fn read_json_object_safe_with(
+    file: &Path,
+    clock: &Clock,
+    accept: impl Fn(&Map<String, Value>) -> bool,
+) -> SafeRead<Map<String, Value>> {
+    let (root, lossy) = read_json_root(file, |v| v.as_object().is_some_and(&accept), clock);
     let value = match root.value {
         Some(Value::Object(map)) => map,
         _ => Map::new(),
@@ -506,6 +516,37 @@ mod tests {
             |v: &Value| Some(v.clone()),
         );
         assert_ne!(out.corrupt.and_then(|c| c.backup), Some(backups[0].clone()));
+    }
+
+    /// 根对象通不过 `accept`：与根不是对象一样改名备份（Shape）、值退回空对象，含非法 UTF-8 时也不另复制；
+    /// 通过 `accept` 的有损读入照常复制留底（Encoding），原文件原位保留。
+    #[test]
+    fn object_rejected_by_accept_is_renamed_as_shape() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("a.json");
+        let v2 = |m: &Map<String, Value>| m.get("v") == Some(&json!(2));
+        for body in [b"{\"v\":1}".to_vec(), b"{\"v\":1,\"s\":\"\xff\"}".to_vec()] {
+            fs::write(&file, &body).expect("写");
+            let out = read_json_object_safe_with(&file, &Clock::Fixed(42), v2);
+            assert!(out.value.is_empty());
+            let info = out.corrupt.expect("应判损坏");
+            assert_eq!(info.kind, JsonCorruptKind::Shape);
+            let backup = info.backup.expect("改名备份");
+            assert_eq!(fs::read(&backup).expect("读备份"), body);
+            assert!(!file.exists(), "原文件应已让位");
+            fs::remove_file(&backup).expect("清掉备份");
+        }
+        let body = b"{\"v\":2,\"s\":\"\xff\"}".to_vec();
+        fs::write(&file, &body).expect("写");
+        let out = read_json_object_safe_with(&file, &Clock::Fixed(43), v2);
+        assert_eq!(out.value.get("v"), Some(&json!(2)));
+        let info = out.corrupt.expect("非法 UTF-8 要报");
+        assert_eq!(info.kind, JsonCorruptKind::Encoding);
+        assert_eq!(
+            fs::read(info.backup.expect("复制备份")).expect("读备份"),
+            body
+        );
+        assert!(file.exists(), "原文件原位保留");
     }
 
     #[test]
