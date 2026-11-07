@@ -240,7 +240,7 @@ fn ir_f_14_arena_badge_single_rule_sized_by_vh() {
         r"padding: max\(3px, 0\.278vh\) max\(12px, 1\.111vh\);",
         "胶囊保留原型的 3px / 12px 内距下限，并随 vh 放大",
     );
-    // 置格顶中央（§6.12「推荐」ok 胶囊置格顶中央 -0.8vh）：定位属性一并落在这一条里
+    // 置格顶中央（「推荐」ok 胶囊置格顶中央 -0.8vh）：定位属性一并落在这一条里
     must(&badge, "position: absolute;", "胶囊绝对定位");
     must(&badge, r"top: -0\.8vh;", "胶囊置格顶");
 }

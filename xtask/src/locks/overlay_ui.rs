@@ -326,7 +326,7 @@ fn d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content() {
             }
             assert!(
                 !dimming.is_match(&body),
-                "{rel} 的 {selectors} 还在靠透明度 / 变灰表达「样本少」（§4.2 数值不变灰、不降透明）"
+                "{rel} 的 {selectors} 还在靠透明度 / 变灰表达「样本少」（数值不变灰、不降透明）"
             );
         }
         // CSS content 里的中文不走 i18n，英文界面照样显示中文（旧的 `○ 样本少` 死规则）

@@ -540,7 +540,7 @@ fn ir2_e_01_ir_h_02_status_hero_wraps_by_real_width() {
         r"white-space:\s*nowrap",
         "文案不得 nowrap——那会退回单行截断",
     );
-    // 折到第二行的按钮行靠右（§5.2「右三按钮」）；同一行时文案已撑满，margin-left:auto 为 0
+    // 折到第二行的按钮行靠右（「右三按钮」）；同一行时文案已撑满，margin-left:auto 为 0
     must(
         &rule(".status-hero > .btn-row"),
         r"margin-left:\s*auto",

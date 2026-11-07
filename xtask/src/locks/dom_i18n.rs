@@ -66,7 +66,7 @@ fn every_bg_tribe_has_race_copy() {
 /// 破坏性动作只确认一遍：清除战绩没有原生对话框的文案键。
 #[test]
 fn clear_matches_confirms_once() {
-    // 确认只在 modal 里做（UI 规范 §4.3），原生框那组键随之删除；键一旦回来，就说明某一侧又加回了第二道确认框
+    // 确认只在 modal 里做，原生框那组键随之删除；键一旦回来，就说明某一侧又加回了第二道确认框
     for lang in ["zh-CN", "en-US"] {
         let dict = locale(lang);
         let revived: Vec<&String> = dict
@@ -103,7 +103,7 @@ fn ir_e_20_normal_mode_not_named_standard() {
 fn ui_upgrade_copy_groups_present() {
     let zh = locale("zh-CN");
     let en = locale("en-US");
-    // §10 新增文案表里每个前缀各抽一个代表键
+    // 新增文案的每个前缀各抽一个代表键
     for key in [
         "onboard.title",
         "onboard.step.hsPath",
@@ -136,7 +136,7 @@ fn ui_upgrade_copy_groups_present() {
         assert!(!text(&zh, key).is_empty(), "zh-CN 缺 {key}");
         assert!(!text(&en, key).is_empty(), "en-US 缺 {key}");
     }
-    // 九个内置预设的名字与描述都要成对（§7.3）
+    // 九个内置预设的名字与描述都要成对
     for id in [
         "slate",
         "ink",
@@ -159,7 +159,7 @@ fn ui_upgrade_copy_groups_present() {
     }
 }
 
-/// 页头与侧栏同名（§10 末段：nav 与 *.title 值统一）。
+/// 页头与侧栏同名（nav 与 *.title 值统一）。
 #[test]
 fn page_titles_match_nav_labels() {
     for lang in ["zh-CN", "en-US"] {

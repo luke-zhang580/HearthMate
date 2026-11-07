@@ -147,7 +147,7 @@ fn hosts_load_tokens_then_components_then_own() {
 
 /* ───────────────────────── 窗口底色 ───────────────────────── */
 
-/// 窗口底色与 --hm-base 同值（消首屏闪色，§5.1 / §9.1）。
+/// 窗口底色与 --hm-base 同值（消首屏闪色）。
 #[test]
 fn window_background_matches_hm_base() {
     // 窗口底色由 Tauri 的窗口声明给出

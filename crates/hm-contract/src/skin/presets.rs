@@ -11,7 +11,7 @@ use crate::skin::{SkinBgFit, SkinClassScheme, SkinSemanticScheme};
 
 /* ═══════════════════════ 语义层表 ═══════════════════════ */
 
-/// §3.1 职业色：WoW 表。
+/// 职业色：WoW 表。
 const CLASS_COLORS_WOW: [(&str, &str); 12] = [
     ("MAGE", "#69ccf0"),
     ("HUNTER", "#abd473"),
@@ -27,7 +27,7 @@ const CLASS_COLORS_WOW: [(&str, &str); 12] = [
     ("NEUTRAL", "#7f8fa6"),
 ];
 
-/// §3.1 职业色：卡框表。
+/// 职业色：卡框表。
 const CLASS_COLORS_FRAME: [(&str, &str); 12] = [
     ("MAGE", "#4f8fd6"),
     ("HUNTER", "#3f8f45"),
@@ -43,7 +43,7 @@ const CLASS_COLORS_FRAME: [(&str, &str); 12] = [
     ("NEUTRAL", "#8e8e93"),
 ];
 
-/// §3.1 浅色基底下 WoW 表的自动深化（只列有值的）。
+/// 浅色基底下 WoW 表的自动深化（只列有值的）。
 const CLASS_COLORS_LIGHT: [(&str, &str); 5] = [
     ("MAGE", "#2f8fc4"),
     ("HUNTER", "#5e9a2f"),
@@ -65,7 +65,7 @@ fn lookup(table: &[(&'static str, &'static str)], key: &str) -> Option<&'static 
     table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-/// 某职业在当前方案 / 基底下的颜色（§3.1；浅色基底只深化 WoW 表；未知职业回中立色）。
+/// 某职业在当前方案 / 基底下的颜色（浅色基底只深化 WoW 表；未知职业回中立色）。
 #[must_use]
 pub fn class_color(klass: &str, scheme: SkinClassScheme, base: SkinTone) -> &'static str {
     let key = if klass.is_empty() {
@@ -93,7 +93,7 @@ pub struct SemanticSchemeColors {
     pub warn: Option<&'static str>,
 }
 
-/// §3.8 默认 + 三套色盲方案。
+/// 默认 + 三套色盲方案。
 #[must_use]
 pub const fn semantic_scheme_colors(scheme: SkinSemanticScheme) -> SemanticSchemeColors {
     match scheme {
@@ -124,12 +124,12 @@ pub const fn semantic_scheme_colors(scheme: SkinSemanticScheme) -> SemanticSchem
     }
 }
 
-/// §7.1-4 六个预校验强调色点（accent 被 hue 守卫吸附时只能落在这些点上）。
+/// 六个预校验强调色点（accent 被 hue 守卫吸附时只能落在这些点上）。
 pub const ACCENT_POINTS: [&str; 6] = [
     "#3b8de0", "#30b0c7", "#2fa3a0", "#e0a13a", "#d94f9a", "#6a7fe0",
 ];
 
-/// §2.1.3：accent 落进金 / 琥珀区时，warn 自动改橙。
+/// accent 落进金 / 琥珀区时，warn 自动改橙。
 pub const WARN_AMBER_FALLBACK: &str = "#e08a3c";
 
 /// 琥珀回退时 warn 的 `-text` 派生（不走 textVariant）。
@@ -228,7 +228,7 @@ pub(crate) fn def() -> &'static SkinJson {
 
 /* ═══════════════════════ 内置预设 ═══════════════════════ */
 
-/// §7.3 内置预设 id（顺序即预设画廊顺序）。
+/// 内置预设 id（顺序即预设画廊顺序）。
 pub const PRESET_IDS: [&str; 12] = [
     "alabaster",
     "dusk",
@@ -396,9 +396,9 @@ pub(super) fn design_skin(id: &str, light: bool) -> SkinJson {
 
 /* ═══════════════════════ 局内钳制 ═══════════════════════ */
 
-/// 悬浮层 `--panel-alpha` 的实际取值（§7.7 / §7.3）。
+/// 悬浮层 `--panel-alpha` 的实际取值。
 ///
-/// CSS 里的下限永远是字面 .4（§3.9 硬约束），浅色（≥ .55）/ 高对比（≥ .7）/ 主播干净（固定 1）的
+/// CSS 里的下限永远是字面 .4（UI-DESIGN-SPEC §2.1），浅色（≥ .55）/ 高对比（≥ .7）/ 主播干净（固定 1）的
 /// 更高下限由这里钳；非有限值回默认 .86。`base` 传面板面明暗（[`super::tile_surface_tone`]）。
 #[must_use]
 pub fn clamp_panel_alpha(opacity: f64, preset: &str, base: SkinTone) -> f64 {
