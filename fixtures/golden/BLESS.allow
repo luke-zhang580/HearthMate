@@ -1,10 +1,12 @@
-# 本轮：Q17 第 5 批——解析器在 PLAY 块结束时另发合成 playerTag HM_PLAY_MANA_SPENT（值 = 本块打出者
-# NUM_RESOURCES_SPENT_THIS_GAME 的增量之和），条件是本块有实付、被打出实体 CARDTYPE 已知且不是 HERO_POWER、
-# 且不是战棋（战棋被打出的是买随从 / 升级酒馆这类操作实体，不是牌）；被反制的打出照发；
-# HM_MINION_MANA_SPENT 不变，随从打出时新行紧跟在它后面。
-# 同批的 4283 / 4629 / 3559 / 4830–4832 转发在金标里零变化（金标输入里没有这几个标签，数值写法与名字写法都没有）。
-# 只有 1 份 events.jsonl 变化：real-arena-underground-2026-09-10 多出 18 条 HM_PLAY_MANA_SPENT
-# （其中 7 条与同块已有的 HM_MINION_MANA_SPENT 成对），去掉这些行后与上一版逐行相同。
-# 两份战棋 case（real-bg-139963-shop / combat）与其余 case 不变。vm.json / records.json 不变（tracker 还不读它）。
+# 本轮：`card-support-questions.md` Q8 解析器——转发 HAS_BEEN_REBORN（1336）/ IS_NIGHTMARE_BONUS（3567）/
+# TAG_SCRIPT_DATA_NUM_6（2921）/ LAUNCHPAD（3563）/ PARENT_CARD（316）五个实体标签，都发 entityTag（带 controller /
+# cardId / cardType / zone），名字与数值写法统一成名字；前两个只发正值，后三个 0 与负值照发，读不成整数的不发；
+# 定义块里的值等收尾、CONTROLLER 就位后再发；战棋不发。
+# 金标输入里出现这些标签的构筑 case 只有 real-arena-underground-2026-09-10：GameState 行里 2 处 PARENT_CARD=14（抉择牌
+# EDR_570 揭示的两个选项 EDR_570A / EDR_570B 的 SHOW_ENTITY 定义块；PowerTaskList 行里另有 2 处，解析器不读）。
+# 只有这 1 份 events.jsonl 变化：多出 2 条 entityTag PARENT_CARD（1127 → 1129 条），去掉这些行后与上一版逐行相同。
+# 战棋 case 不发：real-bg-36393（GameState 行里 HAS_BEEN_REBORN 6 处）、real-bg-duo-206605（TAG_SCRIPT_DATA_NUM_6 142 /
+# PARENT_CARD 30 / HAS_BEEN_REBORN 2 处）本来也没有 events.jsonl；全部战棋 case 与 HEAD 逐字节相同。
+# vm.json / records.json 不变（tracker 还不读这五个标签）。
 # ── events.jsonl（1 份）──
 raw power/real-arena-underground-2026-09-10/events.jsonl

@@ -520,8 +520,10 @@
 {"cardId":"EDR_570","cardType":"SPELL","controller":1,"entityId":14,"tag":"COST","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"EDR_570","cardType":"SPELL","controller":1,"entityId":14,"tag":"CHOOSE_ONE","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"EDR_570A","controller":1,"entityId":15,"tag":"PREMIUM","type":"entityTag","value":1}
+{"cardId":"EDR_570A","cardType":"SPELL","controller":1,"entityId":15,"tag":"PARENT_CARD","type":"entityTag","value":14,"zone":"SETASIDE"}
 {"cardId":"EDR_570A","controller":1,"creatorCardId":"EDR_570","creatorDbfId":116660,"entityId":15,"premium":1,"type":"reveal","zone":"SETASIDE"}
 {"cardId":"EDR_570B","controller":1,"entityId":16,"tag":"PREMIUM","type":"entityTag","value":1}
+{"cardId":"EDR_570B","cardType":"SPELL","controller":1,"entityId":16,"tag":"PARENT_CARD","type":"entityTag","value":14,"zone":"SETASIDE"}
 {"cardId":"EDR_570B","controller":1,"creatorCardId":"EDR_570","creatorDbfId":116660,"entityId":16,"premium":1,"type":"reveal","zone":"SETASIDE"}
 {"cardId":"EDR_570","cardType":"SPELL","controller":1,"entityId":14,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":1,"zone":"HAND"}
 {"cardId":"EDR_570","cardType":"SPELL","controller":1,"entityId":14,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}

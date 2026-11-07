@@ -175,6 +175,11 @@ fn stored_tag_name(tag: &str, bg: bool) -> &str {
         "4830" => "HIDDEN_SCRIPT_DATA_4",
         "4831" => "HIDDEN_SCRIPT_DATA_5",
         "4832" => "HIDDEN_SCRIPT_DATA_6",
+        "1336" => "HAS_BEEN_REBORN",
+        "3567" => "IS_NIGHTMARE_BONUS",
+        "2921" => "TAG_SCRIPT_DATA_NUM_6",
+        "3563" => "LAUNCHPAD",
+        "316" => "PARENT_CARD",
         "534" => "QUEST_PROGRESS",
         "535" => "QUEST_PROGRESS_TOTAL",
         "4914" => "BACON_OLD_GOD_ATTACK",
@@ -588,6 +593,8 @@ struct PendingEntityDefinition {
     /// [`CONTROLLER_COUNTER_TAGS`] values received in this definition, last value per tag;
     /// do not replay an older entity's cached counter.
     controller_counters: Vec<(String, i64)>,
+    /// 本定义收到的构筑实体标签（[`PowerLogParser::note_constructed_entity_tag`]），每个标签留最后一个值。
+    entity_tags: Vec<(String, i64)>,
     count_dirty: bool,
     /// Full definition (player / `FULL_ENTITY` / `SHOW_ENTITY` / `CHANGE_ENTITY` with a
     /// card id) while [`PowerLogParser::live_definitions`] holds: the client prints every
@@ -2723,6 +2730,11 @@ impl PowerLogParser {
             "HIDDEN_SCRIPT_DATA_4" | "HIDDEN_SCRIPT_DATA_5" | "HIDDEN_SCRIPT_DATA_6" => {
                 self.forward_hidden_script_data(id, tag, value);
             }
+            "HAS_BEEN_REBORN"
+            | "IS_NIGHTMARE_BONUS"
+            | "TAG_SCRIPT_DATA_NUM_6"
+            | "LAUNCHPAD"
+            | "PARENT_CARD" => self.note_constructed_entity_tag(id, tag, value),
             // 合计法伤只认玩家实体：手里的法术牌也带这个标签，那是单张牌的数值。
             // SPELLPOWER_DOUBLE 生效时这里仍是未翻倍的合计。
             "CURRENT_SPELLPOWER_BASE" => {
@@ -4040,6 +4052,29 @@ impl PowerLogParser {
         }
     }
 
+    /// `card-support-questions.md` Q8 的实体标签：`HAS_BEEN_REBORN` / `IS_NIGHTMARE_BONUS` 只发正值，其余
+    /// 0 与负值照发，读不成整数的都不发。定义块里的值等收尾、CONTROLLER 就位后再发（同
+    /// [`CONTROLLER_COUNTER_TAGS`]）。
+    fn note_constructed_entity_tag(&mut self, id: i64, tag: &str, value: &str) {
+        let positive_only = matches!(tag, "HAS_BEEN_REBORN" | "IS_NIGHTMARE_BONUS");
+        let Some(value) = strict_int(value).filter(|v| !positive_only || *v > 0) else {
+            return;
+        };
+        if let Some(definition) = self.pending_entity.as_mut().filter(|d| d.id == id) {
+            definition.entity_tags.retain(|(t, _)| t != tag);
+            definition.entity_tags.push((tag.to_owned(), value));
+        } else {
+            self.forward_constructed_entity_tag(id, tag, value);
+        }
+    }
+
+    /// 战棋不发：战棋里复生很多，用到这几个标签的牌只出现在构筑。
+    fn forward_constructed_entity_tag(&mut self, id: i64, tag: &str, value: i64) {
+        if !self.is_bg() {
+            self.emit_entity_tag(id, tag, &value.to_string());
+        }
+    }
+
     fn close_pending(&mut self) {
         self.fill_omitted_zero_tags();
         let Some(PendingEntityDefinition {
@@ -4053,6 +4088,7 @@ impl PowerLogParser {
             ctrl,
             combat_tags,
             controller_counters,
+            entity_tags,
             count_dirty,
             ..
         }) = self.pending_entity.take()
@@ -4089,6 +4125,9 @@ impl PowerLogParser {
         }
         for (tag, value) in controller_counters {
             self.forward_controller_counter(id, &tag, value);
+        }
+        for (tag, value) in entity_tags {
+            self.forward_constructed_entity_tag(id, &tag, value);
         }
         let not_secret =
             self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") || self.is_quest_entity(id);
@@ -6096,11 +6135,20 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
 
     /// 合成行脚本按逐行与整批两种喂法各跑一遍（各自新开解析器），返回两份事件流。
     fn run_both_ways(script: &str) -> [Vec<PowerEvent>; 2] {
+        run_both_ways_in(None, script)
+    }
+
+    /// 同 [`run_both_ways`]；给出 `game_type` 时先喂一行 `GameType`。
+    fn run_both_ways_in(game_type: Option<&str>, script: &str) -> [Vec<PowerEvent>; 2] {
         use crate::test_support::scenario;
         let lines: Vec<String> = script.lines().map(scenario::expand).collect();
         [1, usize::MAX].map(|chunk| {
             let mut p = scenario::effect_parser();
             let mut events = Vec::new();
+            if let Some(game_type) = game_type {
+                let line = format!("GameType={game_type}");
+                scenario::parse(&mut p, &mut events, "Game", &line);
+            }
             for batch in lines.chunks(chunk) {
                 for line in batch {
                     scenario::parse(&mut p, &mut events, "Power", line);
@@ -6338,6 +6386,192 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
         assert_eq!(
             spent_in("GT_BATTLEGROUNDS"),
             Vec::<(i64, i64)>::new(),
+            "战棋不发"
+        );
+    }
+
+    /// `card-support-questions.md` Q8 五个实体标签的 entityTag 事件，按发出顺序。
+    fn constructed_entity_tags(events: &[PowerEvent]) -> Vec<PowerEvent> {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(e, PowerEvent::EntityTag { tag, .. } if matches!(
+                    tag.as_str(),
+                    "HAS_BEEN_REBORN"
+                        | "IS_NIGHTMARE_BONUS"
+                        | "TAG_SCRIPT_DATA_NUM_6"
+                        | "LAUNCHPAD"
+                        | "PARENT_CARD"
+                ))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// entityTag 的期望值：`card_type` / `zone` 是发出那一刻实体的类型与区。
+    fn entity_tag(
+        entity_id: i64,
+        controller: i64,
+        card_id: &str,
+        tag: &str,
+        value: i64,
+        card_type: &str,
+        zone: &str,
+    ) -> PowerEvent {
+        PowerEvent::EntityTag {
+            entity_id,
+            controller,
+            card_id: card_id.to_owned(),
+            tag: tag.to_owned(),
+            value,
+            card_type: Some(card_type.to_owned()),
+            zone: Some(zone.to_owned()),
+        }
+    }
+
+    /// `card-support-questions.md` Q8：五个实体标签名字与数值写法都认、统一成名字转发；
+    /// `HAS_BEEN_REBORN` / `IS_NIGHTMARE_BONUS` 只发正值，其余三个 0 与负值照发，读不成整数的都不发。
+    #[test]
+    fn constructed_entity_tags_forward_by_name_with_their_value_rules() {
+        for (name, number, positive_only) in [
+            ("HAS_BEEN_REBORN", "1336", true),
+            ("IS_NIGHTMARE_BONUS", "3567", true),
+            ("TAG_SCRIPT_DATA_NUM_6", "2921", false),
+            ("LAUNCHPAD", "3563", false),
+            ("PARENT_CARD", "316", false),
+        ] {
+            let script = format!(
+                "+100 CARD_A\n:t=M\n:p=2\n:z=PLAY\n@100 {name}=1\n@100 {number}=2\n@100 {number}=0\n\
+                 @100 {name}=-1\n@100 {number}=x\n@100 {name}=3x"
+            );
+            let values: &[i64] = if positive_only {
+                &[1, 2]
+            } else {
+                &[1, 2, 0, -1]
+            };
+            let expected: Vec<PowerEvent> = values
+                .iter()
+                .map(|v| entity_tag(100, 2, "CARD_A", name, *v, "MINION", "PLAY"))
+                .collect();
+            for (mode, events) in run_both_ways(&script).iter().enumerate() {
+                assert_eq!(
+                    constructed_entity_tags(events),
+                    expected,
+                    "{name} mode {mode}"
+                );
+            }
+        }
+    }
+
+    /// `card-support-questions.md` Q8：`FULL_ENTITY` / `SHOW_ENTITY` / `CHANGE_ENTITY` 里的值等定义收尾再发，
+    /// 带收尾时的控制者、卡牌、类型与区；同一定义里后写的覆盖先写的，只发正值的 0 照样不发。
+    #[test]
+    fn constructed_entity_tags_in_definitions_wait_for_the_close() {
+        const SCRIPT: &str = "+100 CARD_A
+:1336=1
+:316=90
+:PARENT_CARD=91
+:t=M
+:p=2
+:z=PLAY
++101
+:p=1
+:z=DECK
+~101 STARSHIP
+:3563=1
+:t=M
+:z=HAND
++102 SPELL_A
+:t=S
+:p=1
+:z=HAND
+!102 SPELL_B
+:IS_NIGHTMARE_BONUS=1
+:2921=0
+:HAS_BEEN_REBORN=0
+:z=SETASIDE
+@1 TURN=2";
+        let card = |tag, value| entity_tag(100, 2, "CARD_A", tag, value, "MINION", "PLAY");
+        let starship = |tag, value| entity_tag(101, 1, "STARSHIP", tag, value, "MINION", "HAND");
+        let spell = |tag, value| entity_tag(102, 1, "SPELL_B", tag, value, "SPELL", "SETASIDE");
+        let expected = [
+            card("HAS_BEEN_REBORN", 1),
+            card("PARENT_CARD", 91),
+            starship("LAUNCHPAD", 1),
+            spell("IS_NIGHTMARE_BONUS", 1),
+            spell("TAG_SCRIPT_DATA_NUM_6", 0),
+        ];
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(constructed_entity_tags(events), expected, "mode {mode}");
+        }
+    }
+
+    /// `card-support-questions.md` Q8：重连快照里的定义照样发。
+    #[test]
+    fn constructed_entity_tags_publish_from_a_reconnect_snapshot() {
+        const SCRIPT: &str = "CREATE_GAME
+GameEntity EntityID=1
+:CARDTYPE=GAME
+:STEP=MAIN_ACTION
+Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+:CARDTYPE=PLAYER
+Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+:CARDTYPE=PLAYER
++100 CARD_A
+:t=M
+:p=2
+:z=PLAY
+:HAS_BEEN_REBORN=1
+:LAUNCHPAD=1
+@1 TURN=5";
+        let expected = [
+            entity_tag(100, 2, "CARD_A", "HAS_BEEN_REBORN", 1, "MINION", "PLAY"),
+            entity_tag(100, 2, "CARD_A", "LAUNCHPAD", 1, "MINION", "PLAY"),
+        ];
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert!(
+                events.iter().any(|e| matches!(
+                    e,
+                    PowerEvent::GameStart {
+                        reconnect: Some(true),
+                        ..
+                    }
+                )),
+                "mode {mode}"
+            );
+            assert_eq!(constructed_entity_tags(events), expected, "mode {mode}");
+        }
+    }
+
+    /// `card-support-questions.md` Q8：战棋不发；同一段脚本（定义块里的值与独立 TAG_CHANGE）在构筑里照发。
+    #[test]
+    fn constructed_entity_tags_are_not_published_in_battlegrounds() {
+        const SCRIPT: &str = "+100 CARD_A
+:t=M
+:p=1
+:z=PLAY
+:HAS_BEEN_REBORN=1
+:3563=1
+@100 IS_NIGHTMARE_BONUS=1
+@100 2921=7
+@100 PARENT_CARD=90";
+        let published = |game_type: &str| {
+            run_both_ways_in(Some(game_type), SCRIPT).map(|events| constructed_entity_tags(&events))
+        };
+        let ranked: Vec<PowerEvent> = [
+            ("HAS_BEEN_REBORN", 1),
+            ("LAUNCHPAD", 1),
+            ("IS_NIGHTMARE_BONUS", 1),
+            ("TAG_SCRIPT_DATA_NUM_6", 7),
+            ("PARENT_CARD", 90),
+        ]
+        .into_iter()
+        .map(|(tag, value)| entity_tag(100, 1, "CARD_A", tag, value, "MINION", "PLAY"))
+        .collect();
+        assert_eq!(published("GT_RANKED"), [ranked.clone(), ranked], "构筑照发");
+        assert_eq!(
+            published("GT_BATTLEGROUNDS"),
+            [Vec::<PowerEvent>::new(), Vec::new()],
             "战棋不发"
         );
     }
