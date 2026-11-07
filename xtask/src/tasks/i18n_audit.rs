@@ -131,6 +131,23 @@ static RUST_T_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"\.t\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*)""#));
 static RUST_TEXT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"\.text\(<ws>*"([a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z0-9_.-]+)""#));
+/// 契约 `UiText::key("<key>")` / `UiText::with_vars("<key>", …)`：宿主拼好键、hm-ui 渲染时取词。
+static UI_TEXT_KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::js_re(
+        r#"(?-u:\b)UiText::(?:key|with_vars)\(<ws>*"([a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z0-9_.-]+)""#,
+    )
+});
+/// hm-ui 的其余取词入口：`Tr` / `I18n` 的 `.get` / `.get_or` / `.fmt` / `.text_or` / `.format` / `.format_or`，
+/// 与首参是取词句柄的 `t_or(<句柄>, "<key>", …)`。
+static UI_DICT_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::js_re(
+        r#"(?:\.(?:get|get_or|fmt|text_or|format|format_or)\(|(?-u:\b)t_or\(<ws>*[A-Za-z_][A-Za-z0-9_.]*<ws>*,)<ws>*"([a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z0-9_.-]+)""#,
+    )
+});
+/// hm-ui `view!` 里的 `data-i18n="…"` / `data-i18n-tip` / `data-i18n-aria` / `data-i18n-placeholder`：标出节点文案的键。
+static UI_DATA_I18N_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::js_re(r#"data-i18n(?:-[a-z]+)*="([a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z0-9_.-]+)""#)
+});
 static RUST_FORMAT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"format!\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*\.)\{"#));
 /// `tr.fmt_plural("<key>", …)` / `i18n.format_plural("<key>", …)` / `fmt_plural_num(tr, "<key>", …)` /
@@ -330,6 +347,19 @@ fn rust_plural_call_keys(text: &str) -> Vec<&str> {
     group1(&RUST_PLURAL_CALL_RE, text)
 }
 
+/// 取词入口里的字面键（核对缺键用；复数调用另见 [`rust_plural_call_keys`]）：
+/// - 各 crate：`.t("…")`（hm-ui `Tr` 与宿主 `I18n` 同名）；`.text("…")`（integrations 的 `host.text` 也取文案，设置取值
+///   的同名方法键不带点，只认带点的）；契约 `UiText::key` / `UiText::with_vars`；
+/// - 只在 hm-ui：[`UI_DICT_CALL_RE`] 与 `data-i18n*` 属性，键带点。这几个方法名在宿主 crate 里另有 JSON / 设置 / 内存
+///   读取的同名方法（hm-memory 的 `.get("Blizzard.T5.Services.ServiceManager")`），那里不算取词。
+fn literal_dict_keys<'h>(rel: &str, prod: &'h str) -> Vec<&'h str> {
+    let mut forms: Vec<&Regex> = vec![&*RUST_T_RE, &*RUST_TEXT_RE, &*UI_TEXT_KEY_RE];
+    if rel.starts_with("crates/hm-ui/") {
+        forms.extend([&*UI_DICT_CALL_RE, &*UI_DATA_I18N_RE]);
+    }
+    forms.into_iter().flat_map(|re| group1(re, prod)).collect()
+}
+
 fn placeholder_names(v: &Value) -> String {
     let text = util::js_value_string(v);
     let mut names: Vec<&str> = group1(&PLACEHOLDER_RE, &text);
@@ -465,10 +495,9 @@ impl Scan<'_> {
                 }
             }
         }
-        // integrations 的 host.text("…") 也取文案；设置取值同名方法的键不带点，只核对带点的
-        for re in [&*RUST_T_RE, &*RUST_TEXT_RE] {
-            for key in group1(re, &prod) {
-                if !test && !self.locale_keys.contains(key) {
+        if !test {
+            for key in literal_dict_keys(rel, &prod) {
+                if !self.locale_keys.contains(key) {
                     self.missing_static.push((rel.to_string(), key.to_string()));
                 }
             }
@@ -963,6 +992,111 @@ mod tests {
             [
                 (file.clone(), "a.typo".to_string()),
                 (file, "b.gone".to_string())
+            ]
+        );
+    }
+
+    fn scan_for<'a>(locale_keys: &'a HashSet<String>, zh_keys: &'a [String]) -> Scan<'a> {
+        Scan {
+            locale_keys,
+            zh_keys,
+            uses: HashMap::new(),
+            missing_static: Vec::new(),
+            dynamic: Vec::new(),
+        }
+    }
+
+    /// 只用 `tr.get("…")` 取词的 hm-ui 源码，键不在 locales 里也进门禁。
+    #[test]
+    fn ui_tr_get_with_missing_key_is_a_gate_problem() {
+        let zh_keys = vec!["a.b".to_string()];
+        let locale_keys: HashSet<String> = zh_keys.iter().cloned().collect();
+        let mut scan = scan_for(&locale_keys, &zh_keys);
+        scan.scan_rust(
+            "crates/hm-ui/src/x.rs",
+            "fn label(tr: Tr) -> String { tr.get(\"missing.key\") }",
+        );
+        let missing = dedup_pairs(scan.missing_static);
+        assert_eq!(
+            missing,
+            [(
+                "crates/hm-ui/src/x.rs".to_string(),
+                "missing.key".to_string()
+            )]
+        );
+        let report = Report {
+            total_keys: 1,
+            placeholder_mismatch: Vec::new(),
+            only_zh: Vec::new(),
+            only_en: Vec::new(),
+            missing_static: missing,
+            unregistered_dynamic: Vec::new(),
+            invalid_families: Vec::new(),
+            families: Vec::new(),
+            used_production: Vec::new(),
+            test_only: Vec::new(),
+            unused: Vec::new(),
+        };
+        assert_eq!(
+            gate_problems(&report),
+            ["crates/hm-ui/src/x.rs 引用了缺失键 missing.key"]
+        );
+    }
+
+    /// hm-ui 的取词入口都核对缺键：`Tr` / `I18n` 的取词方法、`t_or`（参数折行）、`data-i18n*` 属性与契约 `UiText`；
+    /// locales 里有的键、不带点的 JSON 取键、注释与 `#[cfg(test)]` 里的不报。宿主 crate 里只认 `.t` / `.text` /
+    /// `UiText`，同名的 `.get("…")` 不算取词。
+    #[test]
+    fn dictionary_entry_points_are_checked_for_missing() {
+        let zh_keys = vec!["ok.key".to_string()];
+        let locale_keys: HashSet<String> = zh_keys.iter().cloned().collect();
+        let mut scan = scan_for(&locale_keys, &zh_keys);
+        let ui = [
+            "fn v(tr: Tr, d: &I18n) {",
+            "    tr.get(\"ok.key\"); tr.get(\"m.get\"); tr.get_or(\"m.getOr\", s); tr.fmt(\"m.fmt\", &[]);",
+            "    d.text_or(\"m.textOr\", \"F\"); d.format(\"m.format\", &[]); d.format_or(\"m.formatOr\", \"F\", &[]);",
+            "    crate::pages::t_or(",
+            "        tr,",
+            "        \"m.tOr\",",
+            "        String::new(),",
+            "    );",
+            "    view! { <span data-i18n=\"m.attr\" data-i18n-tip=\"m.tip\"></span> }",
+            "    UiText::key(\"m.uiKey\"); UiText::with_vars(\"m.uiVars\", []);",
+            "    json.get(\"lang\"); // tr.get(\"m.comment\")",
+            "}",
+            "#[cfg(test)]",
+            "mod tests { fn t(tr: Tr) { tr.get(\"m.test\"); } }",
+        ]
+        .join("\n");
+        scan.scan_rust("crates/hm-ui/src/x.rs", &ui);
+        scan.scan_rust(
+            "crates/hm-memory/src/runner.rs",
+            "fn f(p: &P, host: &H) { p.get(\"Blizzard.T5.Services\"); host.text(\"m.host\", \"F\"); \
+             UiText::key(\"m.core\"); }",
+        );
+        let missing: Vec<(&str, &str)> = scan
+            .missing_static
+            .iter()
+            .map(|(file, key)| (file.as_str(), key.as_str()))
+            .collect();
+        let ui = "crates/hm-ui/src/x.rs";
+        let host = "crates/hm-memory/src/runner.rs";
+        assert_eq!(
+            missing,
+            [
+                (ui, "m.uiKey"),
+                (ui, "m.uiVars"),
+                (ui, "m.get"),
+                (ui, "m.getOr"),
+                (ui, "m.fmt"),
+                (ui, "m.textOr"),
+                (ui, "m.format"),
+                (ui, "m.formatOr"),
+                (ui, "m.tOr"),
+                (ui, "m.attr"),
+                (ui, "m.tip"),
+                (host, "m.host"),
+                (host, "m.core"),
             ]
         );
     }
