@@ -4,7 +4,7 @@
 
 - **定稿双核素雅主题**（已作为皮肤预设实现）：
   - **风格 C（主推浅色 · 素雅宣纸 `Serene Alabaster`）**：宣纸米白 `#F4F3EF` + 纯白卡片 `#FFFFFF` + 普鲁士蓝 `#3568D4` + 浓墨字 `#1A1917`
-  - **风格 E（主推深色 · 暮云水墨 `Dusk Ink Wash`）**：徽墨暖炭 `#191B1F` + 松烟墨卡片 `#22252B` + 暮云青蓝 `#73A2CC` + 亚麻暖白字 `#E7E4DC`
+  - **风格 E（主推深色 · 暮云水墨 `Dusk Ink Wash`）**：徽墨暖炭 `#181A20` + 松烟墨卡片 `#20242C` + 暮云青蓝 `#73A2CC` + 亚麻暖白字 `#ECEAE4`（以 `crates/hm-contract/src/skin/presets.rs` 与 `skin/vars.rs` 为准）
   - **C + E 双态联动**：桌面主窗口用风格 C，局内全屏悬浮层自动用风格 E
 - **局内悬浮层 6 大场景**（对应 `crates/hm-ui/src/overlay/`）：
   1. `O-01/02` 构筑对局双面板（`#deck-panel` + `#opp-panel`）+ 对手扇形手牌弧线标记（`#opp-hand-markers`）+ 贴屏奥秘候选浮窗（`#secret-cands`）
