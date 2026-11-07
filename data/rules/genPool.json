@@ -1122,7 +1122,6 @@
       "ETC_532": { "source": "cast", "anyClass": true, "type": "SPELL" },
       "MIS_102": { "source": "played", "anyClass": true, "mechanic": "DEATHRATTLE", "excludeSelf": false },
       "SW_044": { "source": "cast", "anyClass": true, "type": "SPELL", "spellSchool": "FEL" },
-      "TIME_103": { "source": "played", "anyClass": true, "excludeSelf": false },
       "TOY_960": {
         "source": "played",
         "anyClass": true,

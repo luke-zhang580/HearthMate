@@ -264,6 +264,18 @@ impl Tracker {
         }
     }
 
+    /// 抽牌池 `playedThisGame`：这一方本局打出过的牌（剥前缀）。打出记录有缺口时不知道，为 `None`。
+    fn played_this_game(&self, side: MatchSide) -> Option<Vec<&str>> {
+        if self.cs.play_timeline.has_gap() {
+            return None;
+        }
+        Some(
+            played_ids(self.related_played(side))
+                .map(strip_set_prefix)
+                .collect(),
+        )
+    }
+
     fn related_grave(&self, side: MatchSide) -> &IndexMap<String, super::model::GraveEntry> {
         match side {
             MatchSide::Me => &self.cs.my_grave,
@@ -437,9 +449,15 @@ impl Tracker {
         let Some(filter) = draw.or_else(|| rule.map(|r| &r.filter)) else {
             return Some(None);
         };
-        let Some(cards) = self.related_deck_cards(MatchSide::Opp) else {
+        let Some(mut cards) = self.related_deck_cards(MatchSide::Opp) else {
             return Some(None);
         };
+        if filter.played_this_game == Some(true) {
+            let Some(played) = self.played_this_game(MatchSide::Opp) else {
+                return Some(None);
+            };
+            cards.retain(|c| played.contains(&strip_set_prefix(&c.id)));
+        }
         // 补充事实未知的牌在不在池里说不准（CDB-2）：整块不出
         if draw_pool_depends_on_facts(card_id, filter, &cards, &|c| self.facts_unknown(c)) {
             return Some(None);
@@ -562,14 +580,20 @@ impl Tracker {
     /// 补充事实未知的牌让成员拿不准时为 `None`（CDB-2）。
     fn query_draw_pool(&self, card_id: &str, filter: &DrawPoolFilter) -> Option<Vec<CardData>> {
         let all = DrawPoolFilter::default();
-        let initial = remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, &all);
-        let created: Vec<CardData> = self
+        let mut initial =
+            remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, &all);
+        let mut created: Vec<CardData> = self
             .cs
             .created
             .iter()
             .filter(|(id, n)| **n > 0 && id.as_str() != "?")
             .filter_map(|(id, _)| self.cards.get_by_alias(id).cloned())
             .collect();
+        if filter.played_this_game == Some(true) {
+            let played = self.played_this_game(MatchSide::Me)?;
+            initial.retain(|c| played.contains(&strip_set_prefix(&c.id)));
+            created.retain(|c| played.contains(&strip_set_prefix(&c.id)));
+        }
         if draw_pool_depends_on_facts(card_id, filter, initial.iter().chain(&created), &|c| {
             self.facts_unknown(c)
         }) {
@@ -2280,6 +2304,62 @@ mod tests {
                 log_time: None,
             }],
         );
+    }
+
+    /// `card-support-questions.md` Q8：克罗米的“本局打出过”要看打出记录，记录有缺口时整块不出。
+    #[test]
+    fn played_this_game_draw_pool_hides_after_a_history_gap() {
+        let mut t = tracker(Vec::new(), &[]);
+        let filter = crate::rules::pools::DrawPoolFilter {
+            played_this_game: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(t.query_draw_pool("TIME_103", &filter), Some(Vec::new()));
+        t.cs.play_timeline.mark_history_gap();
+        assert_eq!(t.query_draw_pool("TIME_103", &filter), None);
+    }
+
+    /// 复审 H-78：对手的克罗米同样只列对手牌库里本局打出过同名的牌，打出记录有缺口时整块不出。
+    #[test]
+    fn played_this_game_draw_pool_applies_to_the_opponent() {
+        let cards = vec![
+            card("TIME_103", "MINION", "NEUTRAL"),
+            card("X", "MINION", "MAGE"),
+            card("Y", "SPELL", "MAGE"),
+        ];
+        let files = [(
+            "poolRules.json",
+            json!({ "schema": "hearthmate.rules.poolRules/1",
+                "drawPool": { "rules": { "TIME_103": { "playedThisGame": true } } } }),
+        )];
+        let mut t = tracker(cards, &files);
+        t.cs.opp_deck_imported = true;
+        for id in ["X", "Y"] {
+            let dbf_id = t.cards.get(id).map(|c| c.dbf_id).expect(id);
+            t.cs.opp_entries.insert(
+                dbf_id,
+                crate::tracker::model::DeckEntry {
+                    dbf_id,
+                    initial: 1,
+                    remaining: 1,
+                    premium: None,
+                },
+            );
+        }
+        let counts: IndexMap<String, i64> = [("1".to_owned(), 0), ("2".to_owned(), 2)]
+            .into_iter()
+            .collect();
+        send(
+            &mut t,
+            &[E::Counts {
+                hand: counts.clone(),
+                deck: counts,
+            }],
+        );
+        t.cs.opp_played.insert("X".into(), 1);
+        assert_eq!(pool(&t, "TIME_103", MatchSide::Opp), want(&["X"]));
+        t.cs.play_timeline.mark_history_gap();
+        assert_eq!(pool(&t, "TIME_103", MatchSide::Opp), None);
     }
 
     #[test]

@@ -136,13 +136,17 @@ pub struct DrawPoolFilter {
     /// 牌库清单专用：按张数取费用最低的前 N 张，末档同费的都留。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lowest_cost_copies: Option<i64>,
+    /// `true`：只留本侧本局打出过同名牌（剥前缀后比）的，如克罗米 `TIME_103`“抽取你本局使用过的牌的另一张复制”。
+    /// 要看打出记录，由 tracker 先筛候选，单卡匹配不看它。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub played_this_game: Option<bool>,
 }
 
 /// [`DrawPoolFilter`] 在 JSON 里的全部键名（与结构体同集，单测锁住）。
 ///
 /// `deckAffect.json` 用 `#[serde(flatten)]` 把过滤器平铺进联动规则，serde 的
 /// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查（IR-A-07）。
-pub const DRAW_POOL_FILTER_KEYS: [&str; 22] = [
+pub const DRAW_POOL_FILTER_KEYS: [&str; 23] = [
     "type",
     "mechanic",
     "race",
@@ -165,6 +169,7 @@ pub const DRAW_POOL_FILTER_KEYS: [&str; 22] = [
     "duplicates",
     "highestCostCopies",
     "lowestCostCopies",
+    "playedThisGame",
 ];
 
 /// 只能对整个候选集合判定的键（单卡匹配看不到）。手牌来源的联动规则没有这些集合，装表时拒收。
@@ -172,6 +177,7 @@ pub const DRAW_POOL_FILTER_KEYS: [&str; 22] = [
 pub fn uses_set_keys(filter: &DrawPoolFilter) -> bool {
     filter.exclude_self.is_some()
         || filter.not_in_initial_deck.is_some()
+        || filter.played_this_game.is_some()
         || filter.highest_cost.is_some()
         || filter.lowest_cost.is_some()
         || uses_deck_list_keys(filter)
@@ -227,6 +233,7 @@ impl DrawPoolFilter {
             duplicates: sub.duplicates.or(self.duplicates),
             highest_cost_copies: sub.highest_cost_copies.or(self.highest_cost_copies),
             lowest_cost_copies: sub.lowest_cost_copies.or(self.lowest_cost_copies),
+            played_this_game: sub.played_this_game.or(self.played_this_game),
         }
     }
 }
@@ -431,11 +438,12 @@ struct PickedSlots<'a> {
     rest: Vec<DeckSlot<'a>>,
 }
 
-/// 牌库清单能判定的过滤器：要按来源或按不同卡判定的键（`notInInitialDeck`、`highestCost`、
-/// `lowestCost`）不支持，`any` 的子过滤器里不能有集合键，按张数取最高与取最低不能同时写。
+/// 牌库清单能判定的过滤器：要按来源、打出记录或按不同卡判定的键（`notInInitialDeck`、`playedThisGame`、
+/// `highestCost`、`lowestCost`）不支持，`any` 的子过滤器里不能有集合键，按张数取最高与取最低不能同时写。
 #[must_use]
 pub fn deck_list_supports(filter: &DrawPoolFilter) -> bool {
     filter.not_in_initial_deck.is_none()
+        && filter.played_this_game.is_none()
         && filter.highest_cost.is_none()
         && filter.lowest_cost.is_none()
         && !(filter.highest_cost_copies.is_some() && filter.lowest_cost_copies.is_some())
@@ -1025,6 +1033,7 @@ mod tests {
             duplicates: Some(true),
             highest_cost_copies: Some(2),
             lowest_cost_copies: Some(2),
+            played_this_game: Some(true),
         };
         let value = serde_json::to_value(&full).expect("序列化不应失败");
         let mut got: Vec<&str> = value

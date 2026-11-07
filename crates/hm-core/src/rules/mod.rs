@@ -516,8 +516,8 @@ mod tests {
         // 改手写覆盖（不排除同名）、新登记“其他 / 另一 / 不同”5 张（→ 488）；
         // 2026-11-07：`card-support-questions.md` Q8 小朋友 `JAIL_458t4` 的任意职业战吼随从池（→ 489）；
         // `card-support-questions.md` Q19 登山地图 `TLC_464` 的“没打出过的类型”池（→ 490）；
-        // R22b 幼虫三张（→ 493）；R22 N2 起始手牌池两张（→ 495）。
-        assert_eq!(rules.gen_pool().manual().len(), 495);
+        // R22b 幼虫三张（→ 493）；R22 N2 起始手牌池两张（→ 495）；`card-support-questions.md` Q8 克罗米 `TIME_103` 改走抽牌池（→ 494）。
+        assert_eq!(rules.gen_pool().manual().len(), 494);
         assert_eq!(rules.oracles().rules().len(), 10);
         // U-8：HSJSON 256589 卡文带“每局一次”的 7 张
         assert_eq!(rules.once_per_game().rules().len(), 7);
@@ -559,9 +559,10 @@ mod tests {
                 .find(|t| t.name == name)
                 .map(|t| t.ids.len())
         };
-        // `card-support-questions.md` Q16：乐坛灾星玛加萨、克洛诺戈尔；“如果你的牌库里没有 X”的 43 张（复刻与原版共用，40 条）
+        // `card-support-questions.md` Q16：乐坛灾星玛加萨、克洛诺戈尔；“如果你的牌库里没有 X”的 50 张（复刻与原版共用，44 条；
+        // 复审 H-77 补了 4 条）
         assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
-        assert_eq!(table_len("DECK_CONDITION_RULES"), Some(40));
+        assert_eq!(table_len("DECK_CONDITION_RULES"), Some(44));
         // `card-support-questions.md` Q17：第 1 批全场阵亡、鲜血符文两张激活牌表（52 → 54），第 2 批 7 张（54 → 61），
         // 第 3 批 8 张（61 → 69）
         assert_eq!(rules.special_counters().tables().len(), 69);
@@ -1115,6 +1116,16 @@ mod tests {
             serde_json::json!({ "neutral": true })
         );
         assert_eq!(condition("ICC_853"), serde_json::json!({ "cost": 4 }));
+        assert_eq!(condition("CORE_ICC_851"), serde_json::json!({ "cost": 2 }));
+        assert_eq!(condition("ICC_852"), serde_json::json!({ "cost": 3 }));
+        assert_eq!(
+            condition("CORE_REV_951"),
+            serde_json::json!({ "neutral": true })
+        );
+        assert_eq!(
+            condition("CFM_020"),
+            serde_json::json!({ "duplicates": true })
+        );
         assert_eq!(
             condition("GIL_838"),
             serde_json::json!({ "oddCost": false })

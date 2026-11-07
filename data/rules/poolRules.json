@@ -32,6 +32,7 @@
       "BE_270": {},
       "JAIL_462": {},
       "TLC_226": { "type": "SPELL" },
+      "TIME_103": { "playedThisGame": true },
       "LOOT_211": {
         "type": "MINION"
       },
@@ -1055,7 +1056,7 @@
     }
   },
   "deckCondition": {
-    "src": "HSJSON 256589 enUS / zhCN card text: 'If your deck has no minions / duplicates / Neutral cards / 4-Cost cards', 'If your deck has only odd-Cost / even-Cost cards'; Start of Game cards (GIL_826, GIL_692, JAIL_800) not registered; TIME_449 highlight: HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem/Cards; multi-class Neutral cards undecided (docs/card-support-questions.md Q23); user decision Q16 round 4 (2026-11-06)",
+    "src": "HSJSON 256589 enUS / zhCN card text: 'If your deck has no minions / duplicates / Neutral cards / 2-Cost / 3-Cost / 4-Cost cards', 'If your deck has only odd-Cost / even-Cost cards'; Start of Game cards (GIL_826, GIL_692, JAIL_800) not registered; TIME_449 highlight: HDT@2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem/Cards; multi-class Neutral cards undecided (docs/card-support-questions.md Q23); user decision Q16 round 4 (2026-11-06); review H-77 (2026-11-07) added CFM_020 / ICC_851 / ICC_852 / REV_951, missed in round 4 because of line breaks in the card text",
     "verified": "2026-11-07",
     "rules": {
       "BT_021": {"type": "MINION"},
@@ -1072,6 +1073,7 @@
       "TOY_371": {"type": "MINION"},
       "TOY_372": {"type": "MINION"},
       "TOY_374": {"type": "MINION"},
+      "CFM_020": {"duplicates": true},
       "CFM_621": {"duplicates": true},
       "CFM_687": {"duplicates": true},
       "CFM_750": {"duplicates": true},
@@ -1092,6 +1094,9 @@
       "JAIL_035": {"neutral": true},
       "JAIL_328": {"neutral": true},
       "NX2_023": {"neutral": true},
+      "REV_951": {"neutral": true},
+      "ICC_851": {"cost": 2},
+      "ICC_852": {"cost": 3},
       "BAR_079": {"cost": 4},
       "ICC_853": {"cost": 4},
       "GIL_130": {"oddCost": false},

@@ -294,6 +294,20 @@ fn mountain_map_offers_minions_with_unplayed_types() {
     assert!(t.dynamic_related("TLC_464").is_none());
 }
 
+/// `card-support-questions.md` Q8：克罗米抽“本局使用过的牌的另一张复制”——只列牌库里还有、且本局打出过同名的牌，
+/// 打出过但牌库里已没有的（例如生成来的）不列。
+#[test]
+fn chromie_lists_deck_cards_already_played() {
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(101, 2), (102, 1), (201, 1)]);
+    t.cs.my_played.insert("M_1".into(), 1);
+    t.cs.my_played.insert("GEN_1".into(), 1);
+    let vm = t.dynamic_related("TIME_103").expect("应出抽牌池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
+    assert_eq!(names(&vm), vec!["M_1"]);
+}
+
 /// `card-support-questions.md` Q8：维伦只触发本局使用过的其他德莱尼里有战吼或亡语的，没有这两种效果的不列。
 #[test]
 fn velen_lists_only_draenei_with_battlecry_or_deathrattle() {

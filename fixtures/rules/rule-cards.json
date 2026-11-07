@@ -5778,6 +5778,20 @@
       "text": "Start of Game : Break into 6 Essences. Adjoining Essences are cast together."
     },
     {
+      "id": "CFM_020",
+      "name": "Raza the Chained",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "PRIEST",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "GANGS",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, your Hero Power costs (0) this game."
+    },
+    {
       "id": "CFM_026",
       "name": "Hidden Cache",
       "type": "SPELL",
@@ -17486,6 +17500,40 @@
       "text": "Deathrattle: Add a random Legendary minion to your hand."
     },
     {
+      "id": "ICC_851",
+      "name": "Prince Keleseth",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "ICECROWN",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no 2-Cost cards, give all minions in your deck +1/+1."
+    },
+    {
+      "id": "ICC_852",
+      "name": "Prince Taldaram",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "ICECROWN",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no 3-Cost cards, transform into a 3/3 copy of a minion."
+    },
+    {
       "id": "ICC_853",
       "name": "Prince Valanar",
       "type": "MINION",
@@ -21883,6 +21931,20 @@
       "set": "REVENDRETH",
       "collectible": true,
       "text": "Discover a Class card from your deck and draw all copies of it."
+    },
+    {
+      "id": "REV_951",
+      "name": "The Countess",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no Neutral cards, add 3 Legendary Invitations to your hand."
     },
     {
       "id": "REV_951t",
