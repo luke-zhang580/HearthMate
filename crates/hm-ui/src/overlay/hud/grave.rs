@@ -252,10 +252,9 @@ pub(crate) fn install_grave_reset() {
 }
 
 /// 本侧墓地区块（`.grave-block`；卡组 / 对手面板末尾的常驻宿主 `.sec-host` 里放它）。门：`OppPanelVM.sections.grave`
-/// （普通模式恒出、专家模式看 showGrave；两侧同一口径）且本侧有牌；门关着不留节点。`solo` 不参与分支。
+/// （普通模式恒出、专家模式看 showGrave；两侧同一口径）且本侧有牌；门关着不留节点。
 #[component]
-pub(crate) fn GraveSection(side: Side, solo: bool) -> impl IntoView {
-    let _ = solo;
+pub(crate) fn GraveSection(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     // 新一局回到展开：不在这里（区块可能跨局未挂），见 [`install_grave_reset`]

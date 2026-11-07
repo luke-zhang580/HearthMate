@@ -107,10 +107,9 @@ struct EffectsModel {
 }
 
 /// 本侧持续物区块（`.effects-block`；卡组面板 / 对手面板的常驻宿主 `.sec-host` 里放它）。门：`OppPanelVM.sections.effects`
-/// （showEffects，两侧同一口径）且本侧有持续物；门关着不留节点。折叠键 `fxMine` / `fxOpp`。`solo` 不参与分支。
+/// （showEffects，两侧同一口径）且本侧有持续物；门关着不留节点。折叠键 `fxMine` / `fxOpp`。
 #[component]
-pub(crate) fn EffectsSection(side: Side, solo: bool) -> impl IntoView {
-    let _ = solo;
+pub(crate) fn EffectsSection(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let key = fold_key(side);

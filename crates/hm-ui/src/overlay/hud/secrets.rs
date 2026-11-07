@@ -354,11 +354,10 @@ fn secrets_view(
 
 /// 奥秘助手区块（`.secret-block`）。门：`OppPanelVM.sections.secrets`（专家模式且开了 showSecrets）且宿主给了
 /// `OppPanelVM.secrets`；门关着不留节点。**卡组面板里嵌它时由卡组面板再判 `OverlayPanelsVM.secretsInDeck`**
-/// （对手面板关着才退到卡组面板；本组件不知道自己在哪块面板里）。`solo` 不参与分支（TS 这一段不看 soloPanel）。
-/// 区块根上的 `order` 由调用方经属性展开给（`<SecretsSection solo=… {..} style:order=…/>`），同 TS `setOrder(sec, …)`。
+/// （对手面板关着才退到卡组面板；本组件不知道自己在哪块面板里）。
+/// 区块根上的 `order` 由调用方经属性展开给（`<SecretsSection style:order=…/>`），同 TS `setOrder(sec, …)`。
 #[component]
-pub(crate) fn SecretsSection(solo: bool) -> impl IntoView {
-    let _ = solo;
+pub(crate) fn SecretsSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let toggle = SecretToggle::new();

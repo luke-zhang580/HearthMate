@@ -469,7 +469,7 @@ pub(crate) struct OverlayCtx {
 }
 
 impl OverlayCtx {
-    /// 这块面板此刻该不该跟帧画内容（**订阅**）：宿主 `OverlayVM` 的结论（[`panel_visible`]），不叠热键收起（收起只藏
+    /// 这块面板此刻该不该跟帧画内容（**订阅**）：宿主 `OverlayVM` 的结论（[`panel_visible_by`]），不叠热键收起（收起只藏
     /// 根节点）。首帧前恒为假。
     pub(crate) fn panel_live(self, p: PanelName) -> bool {
         let solo = self.solo;
@@ -493,16 +493,7 @@ pub(crate) fn use_overlay() -> OverlayCtx {
     expect_context::<OverlayCtx>()
 }
 
-/// 宿主结论 → 某块面板显不显示（不含热键收起）：
-/// - 全屏层：卡组 / 对手 / 战棋看 `panels.<p>`；竞技场列表面板只在独立竞技场窗出现（全屏层选秀走卡下舞台
-///   `#arena-draft-stage`，TS `renderArenaDraftPanel` 的 `underCards`），恒隐藏；
-/// - 独立面板窗：只有本窗口那一块可能显示——卡组 / 对手两扇窗本面板恒显（TS `layoutPanels` 的 solo 分支），
-///   战棋 / 竞技场窗看 `solo.bg` / `solo.arena`；其余面板留在 DOM 里带 `hidden`。
-pub(crate) fn panel_visible(solo: Option<PanelName>, p: PanelName, vm: &OverlayVM) -> bool {
-    panel_visible_by(solo, p, PanelFlags::of(vm))
-}
-
-/// `OverlayVM` 里 [`panel_visible`] 读的全部五项（r15-s4-fanout）：四块面板的显隐只随这五项变，面板根 class / 阶段记账
+/// `OverlayVM` 里 [`panel_visible_by`] 读的全部五项：四块面板的显隐只随这五项变，面板根 class / 阶段记账
 /// 读这份窄记忆（[`OverlayFrame::panel_flags`]），`overlay` 别的字段（留牌建议、阶段标记、对局键……）变了不重跑。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PanelFlags {
@@ -525,6 +516,11 @@ impl PanelFlags {
     }
 }
 
+/// 宿主结论 → 某块面板显不显示（不含热键收起）：
+/// - 全屏层：卡组 / 对手 / 战棋看 `panels.<p>`；竞技场列表面板只在独立竞技场窗出现（全屏层选秀走卡下舞台
+///   `#arena-draft-stage`，TS `renderArenaDraftPanel` 的 `underCards`），恒隐藏；
+/// - 独立面板窗：只有本窗口那一块可能显示——卡组 / 对手两扇窗本面板恒显（TS `layoutPanels` 的 solo 分支），
+///   战棋 / 竞技场窗看 `solo.bg` / `solo.arena`；其余面板留在 DOM 里带 `hidden`。
 fn panel_visible_by(solo: Option<PanelName>, p: PanelName, f: PanelFlags) -> bool {
     match solo {
         None => match p {
@@ -709,6 +705,10 @@ mod tests {
             solo,
             ..OverlayVM::default()
         }
+    }
+
+    fn panel_visible(solo: Option<PanelName>, p: PanelName, vm: &OverlayVM) -> bool {
+        panel_visible_by(solo, p, PanelFlags::of(vm))
     }
 
     /// r15-s4-fanout：面板显隐的窄记忆只随五个开关变——`overlay` 其余字段变了开关相等（读者不重跑）；任一开关变了就不等

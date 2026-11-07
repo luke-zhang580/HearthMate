@@ -101,10 +101,9 @@ fn discover_view(m: DiscoverModel) -> AnyView {
 }
 
 /// 发现区块（`.discover-block`；TS 只在卡组面板的阶段区块里出）。门：`settings.showDiscover` 且宿主有候选；门关着不留
-/// 节点。`solo` 不参与分支。区块根上的 `order` 由调用方经属性展开给（TS `setOrder(disc, DECK_ORDER.stage)`）。
+/// 节点。区块根上的 `order` 由调用方经属性展开给（TS `setOrder(disc, DECK_ORDER.stage)`）。
 #[component]
-pub(crate) fn DiscoverSection(solo: bool) -> impl IntoView {
-    let _ = solo;
+pub(crate) fn DiscoverSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let model = Memo::new(move |_| -> Option<DiscoverModel> {

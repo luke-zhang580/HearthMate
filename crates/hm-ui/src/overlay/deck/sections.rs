@@ -47,8 +47,6 @@ pub(crate) fn SectionHost(
     kind: SecKind,
     /// 哪一方
     side: Side,
-    /// 本窗口是该面板的独立窗（透传给区块）
-    solo: bool,
     /// 内联 `order`（卡组面板：持续物 `5`、墓地 `8`；对手面板照 `OPP_ORDER`）
     order: &'static str,
     /// 面板此刻跟帧
@@ -57,8 +55,8 @@ pub(crate) fn SectionHost(
 ) -> impl IntoView {
     let content = move || {
         live.get().then(|| match kind {
-            SecKind::Grave => view! { <GraveSection side=side solo=solo/> }.into_any(),
-            SecKind::Effects => view! { <EffectsSection side=side solo=solo/> }.into_any(),
+            SecKind::Grave => view! { <GraveSection side=side/> }.into_any(),
+            SecKind::Effects => view! { <EffectsSection side=side/> }.into_any(),
         })
     };
     view! {
@@ -71,7 +69,7 @@ pub(crate) fn SectionHost(
 /// 主列表之前的阶段区块（TS `buildDeckStageSections`，DOM 序：发现 → 奥秘助手退路 → 持续物宿主 → 入场序）。
 #[component]
 pub(super) fn StageSections(env: DeckEnv) -> impl IntoView {
-    let DeckEnv { ctx, live, solo } = env;
+    let DeckEnv { ctx, live } = env;
     // 对手面板关着（专家档、开了奥秘助手）时奥秘助手退到卡组面板顶部：宿主结论 `overlay.panels.secretsInDeck`
     let secrets_on = Memo::new(move |_| {
         live.get()
@@ -82,21 +80,21 @@ pub(super) fn StageSections(env: DeckEnv) -> impl IntoView {
     });
     let discover = move || {
         live.get()
-            .then(|| view! { <DiscoverSection solo=solo style:order="-1"/> })
+            .then(|| view! { <DiscoverSection style:order="-1"/> })
     };
     let secrets = move || {
         secrets_on
             .get()
-            .then(|| view! { <SecretsSection solo=solo style:order="-1"/> })
+            .then(|| view! { <SecretsSection style:order="-1"/> })
     };
     let play_order = move || {
         live.get()
-            .then(|| view! { <PlayOrderSection side=Side::Mine solo=solo style:order="6"/> })
+            .then(|| view! { <PlayOrderSection side=Side::Mine style:order="6"/> })
     };
     view! {
         {discover}
         {secrets}
-        <SectionHost kind=SecKind::Effects side=Side::Mine solo=solo order="5" live=live/>
+        <SectionHost kind=SecKind::Effects side=Side::Mine order="5" live=live/>
         {play_order}
     }
 }

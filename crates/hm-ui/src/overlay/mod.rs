@@ -69,7 +69,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, MutationObserver, MutationObserverInit, MutationRecord, Node};
 
-use self::ctx::{OverlayCtx, OverlayFrame, OverlayUi, PanelName};
+use self::ctx::{OverlayCtx, OverlayFrame, OverlayUi};
 pub(crate) use self::frame::{
     OverlayState, OvlBoard, OvlBoardMinion, OvlDeck, OvlGame, OvlOpp, OvlSettings,
 };
@@ -303,13 +303,12 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     #[cfg(any(test, feature = "replay"))]
     replay::start(&params, ready, state);
 
-    let deck_solo = solo == Some(PanelName::Deck);
     // 面板与舞台各自返回 AnyView：根的 build/rebuild 不再展开所有面板的泛型子树。
     // 边界只在常驻组件初始化时建立；内部 Memo、For 和按显隐更新的粒度保持不变。
     view! {
         <calib::CalibZones/>
         <streamer::StreamerMasks/>
-        <deck::DeckPanel solo=deck_solo/>
+        <deck::DeckPanel/>
         <opp::OppPanel/>
         <arena::ArenaDraftPanel/>
         <arena::ArenaStage/>

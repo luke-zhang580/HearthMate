@@ -47,7 +47,7 @@ use hm_contract::types::StatusTone;
 use leptos::prelude::*;
 
 use super::badges::CounterBadges;
-use super::ctx::{memo_step, panel_root_class, panel_visible, use_overlay, OverlayCtx, PanelName};
+use super::ctx::{memo_step, panel_root_class, use_overlay, OverlayCtx, PanelName};
 use super::hud::{install_grave_reset, Side};
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
@@ -70,8 +70,6 @@ pub(super) struct DeckEnv {
     pub ctx: OverlayCtx,
     /// 本面板此刻跟帧：全屏层看 `overlay.panels.deck`，独立卡组窗有帧即真，别的独立面板窗恒假
     pub live: Memo<bool>,
-    /// 本窗口是卡组面板的独立窗（透传给 HUD 区块）
-    pub solo: bool,
 }
 
 /// 面板不可见时冻结的 Memo：可见时照常计算（内容不变不通知），不可见时沿用上一次的值、也不订阅 `f` 读的帧子树
@@ -202,9 +200,9 @@ fn deck_folds(folds: &HashMap<String, bool>) -> Vec<(String, bool)> {
 }
 
 /// 卡组面板（`#deck-panel` 整块）。根节点交 w4-frame 的 `bind_panel` 管 `style`；显隐 / 淡入 / 拖拽态类走壳的
-/// `panel_root_class`。`solo` = 本窗口是卡组面板的独立窗。
+/// `panel_root_class`。
 #[component]
-pub(crate) fn DeckPanel(solo: bool) -> AnyView {
+pub(crate) fn DeckPanel() -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let root = NodeRef::<leptos::html::Div>::new();
@@ -214,16 +212,11 @@ pub(crate) fn DeckPanel(solo: bool) -> AnyView {
 
     // 本窗口里卡组面板跟不跟帧：宿主结论（全屏层 `overlay.panels.deck`、独立卡组窗恒显、别的独立窗恒隐），不叠热键收起
     // （TS 热键收起是渲染之后再藏，`renderDeckPanel` 照跑）
-    let live = Memo::new(move |_| {
-        ctx.frame.overlay.with(|o| {
-            o.as_ref()
-                .is_some_and(|vm| panel_visible(ctx.solo, PanelName::Deck, vm))
-        })
-    });
+    let live = Memo::new(move |_| ctx.panel_live(PanelName::Deck));
     // 正文第一次可见之后才建（TS：从没渲染过的面板里只有 overlay.html 的等待卡）；建好后不再拆
     let ever_live =
         Memo::new(move |prev: Option<&bool>| prev.copied().unwrap_or(false) || live.get());
-    let env = DeckEnv { ctx, live, solo };
+    let env = DeckEnv { ctx, live };
 
     let shape = follow(live, move || {
         let expert = ctx.frame.expert.get();
@@ -276,13 +269,7 @@ pub(crate) fn DeckPanel(solo: bool) -> AnyView {
                 <StageSections env=env/>
                 <HandSection env=env count=hand_n/>
                 {main}
-                <SectionHost
-                    kind=SecKind::Grave
-                    side=Side::Mine
-                    solo=solo
-                    order="8"
-                    live=live
-                />
+                <SectionHost kind=SecKind::Grave side=Side::Mine order="8" live=live/>
             }
         })
     };

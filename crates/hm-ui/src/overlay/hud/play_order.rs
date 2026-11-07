@@ -105,11 +105,9 @@ struct PlayOrderModel {
 }
 
 /// 本侧入场序区块（`.play-order-block`）。门：`OppPanelVM.sections.playOrder`（showPlayOrder，两侧同一口径）且本侧
-/// 场上有随从；门关着不留节点。折叠键 `poMine` / `poOpp`。`solo` 不参与分支。区块根上的 `order` 由调用方经属性展开给
-/// （TS `setOrder(po, …)`）。
+/// 场上有随从；门关着不留节点。折叠键 `poMine` / `poOpp`。区块根上的 `order` 由调用方经属性展开给（TS `setOrder(po, …)`）。
 #[component]
-pub(crate) fn PlayOrderSection(side: Side, solo: bool) -> impl IntoView {
-    let _ = solo;
+pub(crate) fn PlayOrderSection(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let key = fold_key(side);

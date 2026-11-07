@@ -158,7 +158,7 @@ pub(crate) fn OppPanel() -> AnyView {
     let root_class = panel_root_class(PanelName::Opp, "");
     let klass_attr = move || klass.get();
     let alerts = Signal::from(alerts);
-    let body = move || live.get().then(|| view! { <OppBody solo=solo /> });
+    let body = move || live.get().then(|| view! { <OppBody /> });
     view! {
         <div data-card-side="opp" id="opp-panel" class=root_class data-klass=klass_attr node_ref=root>
             <OppHeader live=live klass=klass />
@@ -183,7 +183,7 @@ pub(crate) fn OppPanel() -> AnyView {
 /// 已使用 → 衍生 / 召唤 → 墓地宿主。视觉顺序由各节点的 `order` 决定（§6.4：告警 → 奥秘 → 手牌 → 已使用 → 牌库 →
 /// 衍生 → 持续物 → 入场序 → 墓地）。
 #[component]
-fn OppBody(solo: bool) -> impl IntoView {
+fn OppBody() -> impl IntoView {
     let ctx = use_overlay();
     let on = move |pick: fn(&OppPanelSectionsVM) -> bool| Memo::new(move |_| section_on(ctx, pick));
     let secrets_on = on(|s| s.secrets);
@@ -196,12 +196,12 @@ fn OppBody(solo: bool) -> impl IntoView {
     // 透传到区块根（w4-opp-b 自己也写同值时无害）
     let secrets = move || {
         secrets_on.get().then(|| {
-            view! { <SecretsSection solo=solo style:order={order::SECRETS} /> }
+            view! { <SecretsSection style:order={order::SECRETS} /> }
         })
     };
     let play_order = move || {
         play_order_on.get().then(|| {
-            view! { <PlayOrderSection side=Side::Opp solo=solo style:order={order::PLAY_ORDER} /> }
+            view! { <PlayOrderSection side=Side::Opp style:order={order::PLAY_ORDER} /> }
         })
     };
     let guess = move || guess_on.get().then(|| view! { <GuessSection /> });
@@ -210,14 +210,14 @@ fn OppBody(solo: bool) -> impl IntoView {
     view! {
         {secrets}
         <HandSection />
-        <SectionHost kind=SecKind::Effects side=Side::Opp solo=solo order=order::BOARD live=effects_on />
+        <SectionHost kind=SecKind::Effects side=Side::Opp order=order::BOARD live=effects_on />
         {play_order}
         <KnownSection />
         {guess}
         <PackageSection />
         <PlayedSection />
         <SummonedSection />
-        <SectionHost kind=SecKind::Grave side=Side::Opp solo=solo order=order::GRAVE live=grave_on />
+        <SectionHost kind=SecKind::Grave side=Side::Opp order=order::GRAVE live=grave_on />
     }
 }
 
