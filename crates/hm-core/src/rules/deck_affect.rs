@@ -31,7 +31,7 @@
 //! 同一张卡造出的牌来源混杂的（`TIME_432` 一张取自己牌库、一张取对手；「可疑的」系列与
 //! `JAIL_861` 是把复制给对手，造给自己的是发现选项）——分不清逐张来源的一律不收，宁可少列。
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 pub use crate::types::AffectKind;
@@ -390,6 +390,22 @@ impl DeckAffectTables {
                 None,
                 game_build,
             ),
+            // 过滤器点名的卡（复审 H-10）
+            rule_table(
+                "DECK_AFFECT_NAMED_IDS",
+                &self.src,
+                &self.verified,
+                {
+                    let mut named = IndexSet::new();
+                    for rule in self.rules.values() {
+                        super::pools::draw_filter_ids(&rule.filter, &mut named);
+                    }
+                    named
+                },
+                None,
+                None,
+                game_build,
+            ),
             // 「复制对手牌」的生成者（IR-A2-06-r1 / r2）：卡文须说到复制对手 / 敌方的牌。
             // 含宝藏 / 套牌这类不可收藏 token 与 Copycat 的延时附魔（DED_514e）
             rule_table(
@@ -637,6 +653,7 @@ mod tests {
                 "PERMANENT_PLAYER_EFFECTS",
                 "PLAYER_EFFECT_SOURCES",
                 "DECK_AFFECT_RULES",
+                "DECK_AFFECT_NAMED_IDS",
                 "COPIED_FROM_OPPONENT_CREATORS"
             ]
         );

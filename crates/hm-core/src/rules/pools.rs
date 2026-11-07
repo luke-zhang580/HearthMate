@@ -13,7 +13,7 @@
 //! | `poolKindOf` | [`super::RuleSet::pool_kind_of`]（同上） |
 //! | `cardMatchesDrawPool` | [`card_matches_draw_pool`] |
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
@@ -475,8 +475,13 @@ impl PoolTables {
             .or_else(|| self.draw_pool_rules.get(strip_set_prefix(card_id)))
     }
 
-    /// 本模块规则表登记（C-12）：查询卡都是随从 / 法术 / 武器 / 英雄牌，池内成员不在表里。
+    /// 本模块规则表登记（C-12）：查询卡都是随从 / 法术 / 武器 / 英雄牌；池按条件算出的成员不在表里，过滤器点名的卡
+    /// 另登记一张（复审 H-10）。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let mut named = IndexSet::new();
+        for filter in self.draw_pool_rules.values() {
+            draw_filter_ids(filter, &mut named);
+        }
         vec![
             rule_table(
                 "POOL_RULES",
@@ -503,7 +508,24 @@ impl PoolTables {
                 None,
                 game_build,
             ),
+            rule_table(
+                "DRAW_POOL_NAMED_IDS",
+                &self.draw_src,
+                &self.draw_verified,
+                named,
+                None,
+                None,
+                game_build,
+            ),
         ]
+    }
+}
+
+/// 抽牌池过滤器点名的卡（`ids`，含 OR 子池）：同来源卡一样登记，补丁日写错时对照夹具会红。
+pub(super) fn draw_filter_ids(filter: &DrawPoolFilter, out: &mut IndexSet<String>) {
+    out.extend(filter.ids.iter().flatten().cloned());
+    for sub in filter.any.iter().flatten() {
+        draw_filter_ids(sub, out);
     }
 }
 

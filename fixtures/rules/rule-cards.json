@@ -1611,6 +1611,21 @@
       "text": "Taunt . Battlecry: For each Holy spell in your deck, shuffle in a copy with Cast when Drawn ."
     },
     {
+      "id": "BE_146",
+      "name": "Oathbinder's Aura",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "PALADIN",
+      "referencedTags": [
+        "DIVINE_SHIELD"
+      ],
+      "spellSchool": "HOLY",
+      "rarity": "EPIC",
+      "set": "BE",
+      "collectible": true,
+      "text": "After you cast a Holy spell, summon a Soldier with stats equal to its Cost and Divine Shield . Lasts 3 turns."
+    },
+    {
       "id": "BE_150",
       "name": "Coilbearer",
       "type": "MINION",
@@ -2001,6 +2016,20 @@
       "set": "BE",
       "collectible": true,
       "text": "Battlecry: Draw two cards. For each that isn't a minion,& summon a 3/6 Water Elemental."
+    },
+    {
+      "id": "BE_283",
+      "name": "Bloodfiend",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "BE",
+      "collectible": true,
+      "text": "Battlecry: Spend up to 4 Corpses . Deal 1 damage to all other minions for each."
     },
     {
       "id": "BE_287",
@@ -5027,6 +5056,20 @@
       "text": "Deathrattle: & Get a 2-Cost spell that deals this minion's Attack damage."
     },
     {
+      "id": "CATA_465",
+      "name": "Chow Down",
+      "type": "SPELL",
+      "cost": 8,
+      "cardClass": "DEATHKNIGHT",
+      "referencedTags": [
+        "RUSH"
+      ],
+      "rarity": "RARE",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Summon five 5/4 Undead Drakes. Spend 8 Corpses to give them Rush ."
+    },
+    {
       "id": "CATA_469",
       "name": "Chromatic Broodmother",
       "type": "MINION",
@@ -5123,6 +5166,18 @@
       "set": "CATACLYSM",
       "collectible": true,
       "text": "At the end of your turn,& summon a Dragon with stats equal to this minion's."
+    },
+    {
+      "id": "CATA_480",
+      "name": "Sandfury Aura",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "PALADIN",
+      "spellSchool": "HOLY",
+      "rarity": "RARE",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Your minions' end of turn effects trigger twice. Lasts 3 turns."
     },
     {
       "id": "CATA_483",
@@ -11192,6 +11247,16 @@
       "text": "Battlecry: Cast the highest Cost spell from your hand as an Aura that lasts 3 turns."
     },
     {
+      "id": "EDR_259e1",
+      "name": "Ursol's Aura",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PALADIN",
+      "spellSchool": "HOLY",
+      "set": "EMERALD_DREAM",
+      "text": "At the end of your turn, cast {0}. Lasts 0 turns."
+    },
+    {
       "id": "EDR_264",
       "name": "Aegis of Light",
       "type": "SPELL",
@@ -11859,6 +11924,46 @@
       "text": "Discover an Undead. Spend 2 Corpses to give it a Dark Gift ."
     },
     {
+      "id": "EDR_813",
+      "name": "Morbid Swarm",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "CHOOSE_ONE"
+      ],
+      "rarity": "RARE",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Choose One - Summon two 1/1 Ants; or Spend 2 Corpses to deal $4 damage to a minion."
+    },
+    {
+      "id": "EDR_813b",
+      "name": "Bug Bites",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "set": "EMERALD_DREAM",
+      "text": "Spend 2 Corpses to deal $4 damage to a minion."
+    },
+    {
+      "id": "EDR_815",
+      "name": "Corpse Flower",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "After your opponent summons a minion, spend 2 Corpses to deal 3 damage to it."
+    },
+    {
       "id": "EDR_816",
       "name": "Monstrous Mosquito",
       "type": "MINION",
@@ -12378,6 +12483,21 @@
       "cost": 1,
       "cardClass": "DRUID",
       "set": "TIME_TRAVEL"
+    },
+    {
+      "id": "END_011",
+      "name": "Acceleration Aura",
+      "type": "SPELL",
+      "cost": 2,
+      "classes": [
+        "DRUID",
+        "PALADIN"
+      ],
+      "spellSchool": "HOLY",
+      "rarity": "COMMON",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "At the start of your turn, gain a temporary Mana Crystal. Lasts 3 turns."
     },
     {
       "id": "END_013",
@@ -13233,6 +13353,20 @@
       "set": "BATTLE_OF_THE_BANDS",
       "collectible": true,
       "text": "Discover a copy of another spell you've cast this game."
+    },
+    {
+      "id": "ETC_533",
+      "name": "Mosh Pit",
+      "type": "LOCATION",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "referencedTags": [
+        "REBORN"
+      ],
+      "rarity": "COMMON",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Spend 3 Corpses to give a friendly minion Reborn ."
     },
     {
       "id": "ETC_535",
@@ -14217,6 +14351,26 @@
       "text": "Draw a minion. Summon an 8/8 copy of it with Divine Shield ."
     },
     {
+      "id": "FIR_951",
+      "name": "Volcoross",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY",
+        "RUSH",
+        "TAUNT"
+      ],
+      "races": [
+        "ELEMENTAL",
+        "BEAST"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Rush, Taunt Battlecry: Choose to spend 10, 20, or 30 Corpses to gain that many stats."
+    },
+    {
       "id": "FIR_952",
       "name": "Scorchreaver",
       "type": "MINION",
@@ -14728,6 +14882,20 @@
       "text": "Deathrattle: Summon a minion with Cost equal to this minion's Attack (up to 10) . Starship Piece"
     },
     {
+      "id": "GDB_113",
+      "name": "Airlock Breach",
+      "type": "SPELL",
+      "cost": 6,
+      "cardClass": "DEATHKNIGHT",
+      "referencedTags": [
+        "TAUNT"
+      ],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Summon a 5/5 Undead with Taunt and give your hero +5 Health. Spend 5 Corpses to do it again."
+    },
+    {
       "id": "GDB_117",
       "name": "Dirdra, Rebel Captain",
       "type": "MINION",
@@ -15016,6 +15184,18 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Summon three 3/3 Draenei with Divine Shield . If this costs (0), give them Rush ."
+    },
+    {
+      "id": "GDB_140",
+      "name": "Celestial Aura",
+      "type": "SPELL",
+      "cost": 6,
+      "cardClass": "PALADIN",
+      "spellSchool": "HOLY",
+      "rarity": "EPIC",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "While you have exactly 1 minion in play, its Attack and Health are 10. Lasts 3 turns."
     },
     {
       "id": "GDB_141",
@@ -15501,6 +15681,151 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Taunt , Reborn Deathrattle: Resurrect a different friendly Deathrattle minion."
+    },
+    {
+      "id": "GDB_470",
+      "name": "Exarch Maladaar",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: The next card you play this turn costs Corpses instead of Mana."
+    },
+    {
+      "id": "GDB_471t",
+      "name": "Engine Crewmate",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "BATTLECRY",
+        "DIVINE_SHIELD"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "set": "SPACE",
+      "text": "Divine Shield Battlecry: Summon every adjoining Crewmate."
+    },
+    {
+      "id": "GDB_471t2",
+      "name": "Tactical Crewmate",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "BATTLECRY",
+        "TAUNT"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "set": "SPACE",
+      "text": "Taunt Battlecry: Summon every adjoining Crewmate."
+    },
+    {
+      "id": "GDB_471t3",
+      "name": "Gunner Crewmate",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "BATTLECRY",
+        "RUSH"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "set": "SPACE",
+      "text": "Rush Battlecry: Summon every adjoining Crewmate."
+    },
+    {
+      "id": "GDB_471t4",
+      "name": "Helm Crewmate",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "BATTLECRY",
+        "WINDFURY"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "set": "SPACE",
+      "text": "Windfury Battlecry: Summon every adjoining Crewmate."
+    },
+    {
+      "id": "GDB_471t5",
+      "name": "Recon Crewmate",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "BATTLECRY",
+        "ELUSIVE"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "set": "SPACE",
+      "text": "Elusive Battlecry: Summon every adjoining Crewmate."
+    },
+    {
+      "id": "GDB_471t6",
+      "name": "Research Crewmate",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "BATTLECRY",
+        "POISONOUS"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "set": "SPACE",
+      "text": "Poisonous Battlecry: Summon every adjoining Crewmate."
+    },
+    {
+      "id": "GDB_471t7",
+      "name": "Medical Crewmate",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "BATTLECRY",
+        "LIFESTEAL"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "set": "SPACE",
+      "text": "Lifesteal Battlecry: Summon every adjoining Crewmate."
+    },
+    {
+      "id": "GDB_471t8",
+      "name": "Admin Crewmate",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "BATTLECRY",
+        "REBORN"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "set": "SPACE",
+      "text": "Reborn Battlecry: Summon every adjoining Crewmate."
     },
     {
       "id": "GDB_474",
@@ -18491,6 +18816,38 @@
       "text": "Battlecry: Draw spells until your hand is full."
     },
     {
+      "id": "LEG_RLK_085",
+      "name": "Lord Marrowgar",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "referencedTags": [
+        "RUSH"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Battlecry: Raise ALL of your Corpses as 1/1 Risen Golems with Rush . For each that can't fit, give one +2/+2."
+    },
+    {
+      "id": "LEG_RLK_101",
+      "name": "Defrost",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "FROST",
+      "rarity": "RARE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Draw a card. Spend 2 Corpses to draw another."
+    },
+    {
       "id": "LEG_RLK_224",
       "name": "Overseer Frigidara",
       "type": "MINION",
@@ -18503,6 +18860,65 @@
       "set": "LEGACY",
       "collectible": true,
       "text": "Battlecry: Draw 2 spells. If they're both Frost spells, deal 2 damage to all enemies."
+    },
+    {
+      "id": "LEG_RLK_226",
+      "name": "Ymirjar Deathbringer",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "DEATHRATTLE",
+        "TAUNT"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Taunt . Deathrattle: Spend 3 Corpses to summon a 3/3 Risen Ymirjar with Taunt ."
+    },
+    {
+      "id": "LEG_RLK_715",
+      "name": "Runeforging",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Draw a weapon. Spend a Corpse to reduce its Cost by (1)."
+    },
+    {
+      "id": "LEG_RLK_753",
+      "name": "Bonedigger Geist",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Battlecry: Spend a Corpse to gain +1/+2."
+    },
+    {
+      "id": "LEG_TTN_908",
+      "name": "Crusader Aura",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "spellSchool": "HOLY",
+      "rarity": "EPIC",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Whenever a friendly minion attacks, give it +2/+1. Lasts 3 turns."
     },
     {
       "id": "LETLT_030_01",
@@ -19491,6 +19907,20 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Gigantify Battlecry: Discover an Undead. Reduce its Cost by this minion's Attack."
+    },
+    {
+      "id": "MIS_101",
+      "name": "Foamrender",
+      "type": "WEAPON",
+      "cost": 5,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "RARE",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Whenever your hero attacks, spend 3 Corpses to gain +1 Durability."
     },
     {
       "id": "MIS_102",
@@ -21293,6 +21723,44 @@
       "text": "Deal $3 damage to a minion. If it dies, Discover a Frost Rune card."
     },
     {
+      "id": "RLK_035",
+      "name": "Corpse Explosion",
+      "type": "SPELL",
+      "cost": 5,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Detonate a Corpse to deal $1 damage to all minions. If any are still alive, repeat this."
+    },
+    {
+      "id": "RLK_051",
+      "name": "Vampiric Blood",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "rarity": "RARE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Give your hero +5 Health. Spend 3 Corpses to gain 5 more and draw a card."
+    },
+    {
+      "id": "RLK_060",
+      "name": "Army of the Dead",
+      "type": "SPELL",
+      "cost": 5,
+      "cardClass": "DEATHKNIGHT",
+      "referencedTags": [
+        "RUSH"
+      ],
+      "spellSchool": "SHADOW",
+      "rarity": "COMMON",
+      "set": "CORE",
+      "collectible": true,
+      "text": "Raise up to 5 Corpses as 2/2 Risen Ghouls with Rush ."
+    },
+    {
       "id": "RLK_061",
       "name": "Battlefield Necromancer",
       "type": "MINION",
@@ -21344,6 +21812,38 @@
       "text": "After you cast a spell,& deal 1 damage to two random enemies."
     },
     {
+      "id": "RLK_085",
+      "name": "Lord Marrowgar",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "referencedTags": [
+        "RUSH"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Battlecry: Raise ALL of your Corpses as 1/1 Risen Golems with Rush . For each that can't fit, give one +2/+2."
+    },
+    {
+      "id": "RLK_101",
+      "name": "Defrost",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "FROST",
+      "rarity": "RARE",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Draw a card. Spend 2 Corpses to draw another."
+    },
+    {
       "id": "RLK_116",
       "name": "Necrotic Mortician",
       "type": "MINION",
@@ -21359,6 +21859,22 @@
       "set": "RETURN_OF_THE_LICH_KING",
       "collectible": true,
       "text": "Battlecry: If a friendly Undead died after your last turn, Discover an Unholy Rune card."
+    },
+    {
+      "id": "RLK_118",
+      "name": "Tomb Guardians",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "referencedTags": [
+        "REBORN",
+        "TAUNT"
+      ],
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "PATH_OF_ARTHAS",
+      "collectible": true,
+      "text": "Summon two 2/2 Zombies with Taunt . Spend 4 Corpses to give them Reborn ."
     },
     {
       "id": "RLK_122",
@@ -21489,6 +22005,79 @@
       "set": "CORE_HIDDEN",
       "collectible": true,
       "text": "Battlecry: Draw 2 spells. If they're both Frost spells, deal 2 damage to all enemies."
+    },
+    {
+      "id": "RLK_226",
+      "name": "Ymirjar Deathbringer",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "DEATHRATTLE",
+        "TAUNT"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Taunt . Deathrattle: Spend 3 Corpses to summon a 3/3 Risen Ymirjar with Taunt ."
+    },
+    {
+      "id": "RLK_504",
+      "name": "Corpse Bride",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "referencedTags": [
+        "TAUNT"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "PATH_OF_ARTHAS",
+      "collectible": true,
+      "text": "Battlecry: Spend up to 10 Corpses to summon a Risen Groom with Taunt and that much Attack and Health."
+    },
+    {
+      "id": "RLK_505",
+      "name": "Marrow Manipulator",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "PATH_OF_ARTHAS",
+      "collectible": true,
+      "text": "Battlecry: Spend up to 5 Corpses . Deal 2 damage to a random enemy for each."
+    },
+    {
+      "id": "RLK_506",
+      "name": "Boneguard Commander",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY",
+        "TAUNT"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Taunt Battlecry: Raise up to 6 Corpses as 1/3 Risen Footmen with Taunt ."
     },
     {
       "id": "RLK_511",
@@ -21722,6 +22311,18 @@
       "text": "For the rest of the game, deal 3 damage to your opponent at the end of your turns."
     },
     {
+      "id": "RLK_707",
+      "name": "Grave Strength",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "SHADOW",
+      "rarity": "EPIC",
+      "set": "CORE",
+      "collectible": true,
+      "text": "Give your minions +1 Attack. Spend 5 Corpses to give them +3 instead."
+    },
+    {
       "id": "RLK_708",
       "name": "Chillfallen Baron",
       "type": "MINION",
@@ -21741,6 +22342,18 @@
       "text": "Battlecry and Deathrattle: & Draw a card."
     },
     {
+      "id": "RLK_712",
+      "name": "Blood Tap",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "PATH_OF_ARTHAS",
+      "collectible": true,
+      "text": "Give all minions in your hand +1/+1. Spend 2 Corpses to give them +1/+1 more."
+    },
+    {
       "id": "RLK_713",
       "name": "Lady Deathwhisper",
       "type": "MINION",
@@ -21756,6 +22369,18 @@
       "set": "PATH_OF_ARTHAS",
       "collectible": true,
       "text": "Deathrattle: Copy all Frost spells in your hand."
+    },
+    {
+      "id": "RLK_715",
+      "name": "Runeforging",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Draw a weapon. Spend a Corpse to reduce its Cost by (1)."
     },
     {
       "id": "RLK_720",
@@ -21775,6 +22400,75 @@
       "set": "CORE",
       "collectible": true,
       "text": "Taunt , Lifesteal At the end of your turn,& attack the lowest Health enemy."
+    },
+    {
+      "id": "RLK_731",
+      "name": "Darkfallen Neophyte",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "COMMON",
+      "set": "PATH_OF_ARTHAS",
+      "collectible": true,
+      "text": "Battlecry: Spend 2 Corpses to give all minions in your hand +2 Attack."
+    },
+    {
+      "id": "RLK_740",
+      "name": "Might of Menethil",
+      "type": "WEAPON",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "referencedTags": [
+        "FREEZE"
+      ],
+      "rarity": "EPIC",
+      "set": "PATH_OF_ARTHAS",
+      "collectible": true,
+      "text": "Battlecry: Spend up to 3 Corpses . Freeze that many enemy minions."
+    },
+    {
+      "id": "RLK_745",
+      "name": "Malignant Horror",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "REBORN",
+        "TRIGGER_VISUAL"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "COMMON",
+      "set": "PATH_OF_ARTHAS",
+      "collectible": true,
+      "text": "Reborn At the end of your turn, spend 4 Corpses to summon a copy of this minion."
+    },
+    {
+      "id": "RLK_753",
+      "name": "Bonedigger Geist",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Battlecry: Spend a Corpse to gain +1/+2."
     },
     {
       "id": "RLK_803",
@@ -22654,6 +23348,20 @@
       "text": "At the end of your turn, get a Larva that transforms into random Zerg minions."
     },
     {
+      "id": "SC_003t",
+      "name": "Larva",
+      "type": "MINION",
+      "cost": 1,
+      "classes": [
+        "DEATHKNIGHT",
+        "HUNTER",
+        "WARLOCK",
+        "DEMONHUNTER"
+      ],
+      "set": "SPACE",
+      "text": "Each turn this is in your hand, transform it into a random Zerg minion."
+    },
+    {
       "id": "SC_004",
       "name": "Kerrigan, Queen of Blades",
       "type": "HERO",
@@ -22671,6 +23379,18 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Battlecry: Summon two 2/5 Hive Queens. Deal 3 damage to all enemies."
+    },
+    {
+      "id": "SC_006",
+      "name": "Ultralisk",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "RUSH"
+      ],
+      "set": "SPACE",
+      "text": "Rush"
     },
     {
       "id": "SC_008",
@@ -22808,6 +23528,18 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Deal 1 damage to all enemies. Deathrattle: Summon an 8/8 Ultralisk with Rush ."
+    },
+    {
+      "id": "SC_019t",
+      "name": "Baneling",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "DEATHRATTLE"
+      ],
+      "set": "SPACE",
+      "text": "Deathrattle: Deal damage equal to this minion's Attack to all enemy minions."
     },
     {
       "id": "SC_020",
@@ -23134,6 +23866,18 @@
       "text": "Battlecry: Deal 5 damage. (Transforms if you launched a Starship this game.)"
     },
     {
+      "id": "SC_671t1",
+      "name": "Archon",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "set": "SPACE",
+      "text": "At the end of your turn, deal 8 damage to the enemy hero and 2 damage to their minions."
+    },
+    {
       "id": "SC_750",
       "name": "Chrono Boost",
       "type": "SPELL",
@@ -23169,6 +23913,23 @@
       "cardClass": "NEUTRAL",
       "set": "SPACE",
       "text": "Your next Protoss minion costs (3) less."
+    },
+    {
+      "id": "SC_751t",
+      "name": "Zealot",
+      "type": "MINION",
+      "cost": 3,
+      "classes": [
+        "DRUID",
+        "MAGE",
+        "PRIEST",
+        "ROGUE"
+      ],
+      "mechanics": [
+        "CHARGE"
+      ],
+      "set": "SPACE",
+      "text": "Charge"
     },
     {
       "id": "SC_752",
@@ -23250,6 +24011,17 @@
       "set": "SPACE",
       "collectible": true,
       "text": "At the end of your turn, summon four 4/1 Interceptors that attack random enemies."
+    },
+    {
+      "id": "SC_756t",
+      "name": "Interceptor",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "DRUID",
+      "races": [
+        "MECHANICAL"
+      ],
+      "set": "SPACE"
     },
     {
       "id": "SC_757",
@@ -24176,6 +24948,17 @@
       "text": "Battlecry: Transform all minions that aren't Rafaam into 1/1 Sheep."
     },
     {
+      "id": "TIME_005t9t",
+      "name": "Baaaafam",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "races": [
+        "BEAST"
+      ],
+      "set": "TIME_TRAVEL"
+    },
+    {
       "id": "TIME_009",
       "name": "Gelbin of Tomorrow",
       "type": "MINION",
@@ -24187,6 +24970,35 @@
       "set": "TIME_TRAVEL",
       "collectible": true,
       "text": "Fabled Battlecry: Put one of each Aura from your deck into the battlefield."
+    },
+    {
+      "id": "TIME_009t1",
+      "name": "Gnomish Aura",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "TRADEABLE"
+      ],
+      "spellSchool": "HOLY",
+      "set": "TIME_TRAVEL",
+      "text": "Tradeable At the end of your turn, restore #4 Health to all your characters. Lasts 3 turns."
+    },
+    {
+      "id": "TIME_009t2",
+      "name": "Mekkatorque's Aura",
+      "type": "SPELL",
+      "cost": 5,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "TRADEABLE"
+      ],
+      "referencedTags": [
+        "DIVINE_SHIELD"
+      ],
+      "spellSchool": "HOLY",
+      "set": "TIME_TRAVEL",
+      "text": "Tradeable . At the end of your turn, give a random friendly minion +4/+4 and Divine Shield . Lasts 3 turns."
     },
     {
       "id": "TIME_013",
@@ -24244,6 +25056,46 @@
       "text": "Lifesteal After your hero attacks and kills a minion, draw a Portal to Argus."
     },
     {
+      "id": "TIME_020t2",
+      "name": "First Portal to Argus",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "DEMONHUNTER",
+      "spellSchool": "FEL",
+      "set": "TIME_TRAVEL",
+      "text": "Summon a 1/1 Demon for your opponent. When it dies, draw a card and shuffle the next Portal into your deck."
+    },
+    {
+      "id": "TIME_020t3",
+      "name": "Second Portal to Argus",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "DEMONHUNTER",
+      "spellSchool": "FEL",
+      "set": "TIME_TRAVEL",
+      "text": "Summon a 2/1 Demon for your opponent. When it dies, draw a card and shuffle the next Portal into your deck."
+    },
+    {
+      "id": "TIME_020t4",
+      "name": "Third Portal to Argus",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "DEMONHUNTER",
+      "spellSchool": "FEL",
+      "set": "TIME_TRAVEL",
+      "text": "Summon a 3/1 Demon for your opponent. When it dies, draw a card and shuffle the next Portal into your deck."
+    },
+    {
+      "id": "TIME_020t5",
+      "name": "Final Portal to Argus",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "DEMONHUNTER",
+      "spellSchool": "FEL",
+      "set": "TIME_TRAVEL",
+      "text": "Summon a 4/1 Demon for your opponent. When it dies, Broxigar reappears in your hand."
+    },
+    {
       "id": "TIME_021",
       "name": "Doomsday Prepper",
       "type": "MINION",
@@ -24259,6 +25111,18 @@
       "set": "TIME_TRAVEL",
       "collectible": true,
       "text": "Outcast: & Your hero is Immune until your next turn."
+    },
+    {
+      "id": "TIME_025t",
+      "name": "Shred of Time",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "ImmuneToSpellpower"
+      ],
+      "set": "TIME_TRAVEL",
+      "text": "Casts When Drawn Deal $3 damage to your hero."
     },
     {
       "id": "TIME_028",
@@ -24578,6 +25442,19 @@
       "text": "Fabled , Rush . Battlecry: Bring the High King's Hammer to ME! Deathrattle: Add it to your hand."
     },
     {
+      "id": "TIME_209t",
+      "name": "High King's Hammer",
+      "type": "WEAPON",
+      "cost": 6,
+      "cardClass": "SHAMAN",
+      "mechanics": [
+        "DEATHRATTLE",
+        "WINDFURY"
+      ],
+      "set": "TIME_TRAVEL",
+      "text": "Windfury Deathrattle: Shuffle this into your deck with +2 Attack permanently."
+    },
+    {
       "id": "TIME_211t1t",
       "name": "The Well of Eternity",
       "type": "LOCATION",
@@ -24839,6 +25716,21 @@
       "text": "Fabled. Battlecry: Draw Bwonsamdi (or resurrect him if he has died) . Choose a Boon to give him."
     },
     {
+      "id": "TIME_619t",
+      "name": "Bwonsamdi",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "DEATHRATTLE"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "set": "TIME_TRAVEL",
+      "text": "Deathrattle: Summon a random 4-Cost minion. (Any Boons given to Bwonsamdi carry over.)"
+    },
+    {
       "id": "TIME_620",
       "name": "Untimely Death",
       "type": "SPELL",
@@ -24851,6 +25743,21 @@
       "set": "TIME_TRAVEL",
       "collectible": true,
       "text": "Secret: When a friendly minion dies the turn after being played, resummon it."
+    },
+    {
+      "id": "TIME_700",
+      "name": "Chronological Aura",
+      "type": "SPELL",
+      "cost": 5,
+      "cardClass": "PALADIN",
+      "referencedTags": [
+        "TAUNT"
+      ],
+      "spellSchool": "HOLY",
+      "rarity": "COMMON",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "At the end of your turn, summon a 3/5 Dragon with Taunt . Lasts 3 turns."
     },
     {
       "id": "TIME_701",
@@ -25648,6 +26555,25 @@
       "set": "THE_LOST_CITY",
       "collectible": true,
       "text": "Discover a Frost Rune card. If you play it this turn, also pick one of the others."
+    },
+    {
+      "id": "TLC_436",
+      "name": "Reanimated Pterrordax",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "LIFESTEAL",
+        "RUSH"
+      ],
+      "races": [
+        "UNDEAD",
+        "BEAST"
+      ],
+      "rarity": "EPIC",
+      "set": "THE_LOST_CITY",
+      "collectible": true,
+      "text": "Rush , Lifesteal Costs Corpses instead of Mana."
     },
     {
       "id": "TLC_438",
@@ -27239,6 +28165,25 @@
       "text": "Choose a friendly minion. Discover a spell that costs (4) or less for it to cast when it dies."
     },
     {
+      "id": "TOY_827",
+      "name": "Shambling Zombietank",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY",
+        "TAUNT"
+      ],
+      "races": [
+        "UNDEAD",
+        "MECHANICAL"
+      ],
+      "rarity": "COMMON",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Taunt Battlecry: Spend 5 Corpses to summon a copy of this."
+    },
+    {
       "id": "TOY_830",
       "name": "Dr. Stitchensew",
       "type": "MINION",
@@ -28446,6 +29391,24 @@
       "set": "TITANS",
       "collectible": true,
       "text": "Discover a copy of a minion in your deck. Forge: Get another copy."
+    },
+    {
+      "id": "TTN_457",
+      "name": "Eulogizer",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY",
+        "FORGE"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "COMMON",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Battlecry: Spend 3 Corpses to deal 3 damage. Forge: Gain them instead."
     },
     {
       "id": "TTN_462",
@@ -30314,6 +31277,18 @@
       "text": "For the rest of the game, your minions have +1 Attack."
     },
     {
+      "id": "VAC_427",
+      "name": "Corpsicle",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "FROST",
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Deal $3 damage. Spend 3 Corpses to return this to your hand at the end of your turn."
+    },
+    {
       "id": "VAC_430",
       "name": "Bloodsail Recruiter",
       "type": "MINION",
@@ -30696,6 +31671,18 @@
       "cardClass": "PALADIN",
       "set": "ISLAND_VACATION",
       "text": "Your next spell has Lifesteal ."
+    },
+    {
+      "id": "VAC_922",
+      "name": "Lifesaving Aura",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PALADIN",
+      "spellSchool": "HOLY",
+      "rarity": "RARE",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "At the end of your turn, get a 1-Cost Sunscreen that gives +1/+2. Lasts 3 turns."
     },
     {
       "id": "VAC_924",
@@ -32823,6 +33810,23 @@
       "text": "Your next card this turn costs (7)."
     },
     {
+      "id": "WW_357",
+      "name": "Maw and Paw",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "At the end of your turn, gain 5 Corpses . At the start of your turn, spend 5 Corpses to give your hero +5 Health."
+    },
+    {
       "id": "WW_358",
       "name": "Farm Hand",
       "type": "MINION",
@@ -33901,6 +34905,18 @@
       "set": "TITANS",
       "collectible": true,
       "text": "Discover a weapon. Spend 3 Corpses to give it +1/+1."
+    },
+    {
+      "id": "YOG_513",
+      "name": "Sinister Soulcage",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Give a friendly Undead +2/+2. Spend 5 Corpses to summon a copy of it."
     },
     {
       "id": "YOG_514",
