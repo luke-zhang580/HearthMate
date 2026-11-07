@@ -3251,6 +3251,31 @@ tr.match-detail-row td {
   order: -1;
 }
 
+/* 卡组页导入抽屉：卡片标题就是开关，收起时只剩标题行；标题字号同 .card > h2 */
+.import-drawer > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--hm-space-2);
+  cursor: pointer;
+  list-style: none;
+}
+.import-drawer > summary::-webkit-details-marker {
+  display: none;
+}
+.import-drawer > summary > h2 {
+  margin: 0;
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
+}
+.import-drawer[open] > summary {
+  margin-bottom: var(--hm-space-3);
+}
+.import-drawer > summary > .chev {
+  transition: transform var(--hm-motion-fast) ease;
+}
+.import-drawer[open] > summary > .chev {
+  transform: rotate(90deg);
+}
+
 /* 战绩页的长说明收成一行（§5.5）：鼠标移上去展开全文；样式只截显示，读屏仍读全文 */
 #matches-scope > span,
 .matches-filters + .hint,

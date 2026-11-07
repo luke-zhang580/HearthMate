@@ -9,7 +9,7 @@
 //! - 分析 / 战绩统计缓存与卡组库页共用 [`super::analysis_cache`]（TS `appDeckLib` 的模块级 Map 同口径）；
 //! - 按钮 loading 态只切 `.is-loading` 与 `disabled`，不先量宽写 `min-width`（CSP 下只能走 CSSOM，批 2 随 feedback 统一）。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::thread::LocalKey;
 
 use hm_contract::ipc::{IpcReply, IpcResult};
@@ -757,6 +757,9 @@ thread_local! {
     static IMPORT_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
     static OPP_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
     static OPP_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
+    /// 两个导入抽屉的开合，同为页外底账：切页回来照旧，用户收起就收起。
+    static IMPORT_OPEN: Cell<bool> = const { Cell::new(false) };
+    static OPP_OPEN: Cell<bool> = const { Cell::new(false) };
     /// 牌表两级重建的底账（[`list_branch`]）：上次的结构指纹与所在支。切走再切回时首次渲染随便落在哪一支都对。
     static LIST_BRANCH: RefCell<(String, bool)> = const { RefCell::new((String::new(), false)) };
 }
@@ -783,6 +786,17 @@ struct ImportForm {
 /// 提交成功清空表单文字：直接清底账（回包可能在切页之后才到，那时本页的句柄已随页面销毁）。
 fn clear_draft(draft: &'static LocalKey<ArcRwSignal<String>>) {
     draft.with(|text| text.set(String::new()));
+}
+
+/// 导入抽屉进页时展不展开：上次开着，或还有没提交的文字（文字留着就得看得见）。
+fn drawer_open(open: &'static LocalKey<Cell<bool>>, form: ImportForm) -> bool {
+    open.with(Cell::get) || form.text.with_untracked(|t| !t.trim().is_empty())
+}
+
+/// 抽屉开合（`toggle`）记进页外底账。
+fn remember_drawer(open: &'static LocalKey<Cell<bool>>, ev: &web_sys::Event) {
+    let now = event_target::<web_sys::HtmlDetailsElement>(ev).open();
+    open.with(|o| o.set(now));
 }
 
 impl ImportForm {
@@ -1030,10 +1044,13 @@ pub fn DeckPage() -> impl IntoView {
         }
     };
 
-    // 空态主动作：滚到导入卡并聚焦 textarea（§5.3）
+    // 空态主动作：展开导入抽屉、滚过去并聚焦 textarea（§5.3）
     let focus_import = move |_| {
         if let Some(ta) = import_ref.get_untracked() {
             let target = ta.closest(".card").ok().flatten();
+            if let Some(drawer) = &target {
+                let _ = drawer.set_attribute("open", "");
+            }
             match target {
                 Some(card) => scroll_into_view(&card, "center"),
                 None => scroll_into_view(&ta, "center"),
@@ -1077,8 +1094,15 @@ pub fn DeckPage() -> impl IntoView {
                 </div>
             </div>
             <aside class="card-grid is-sticky col-5">
-                <div class="card">
-                    <h2 data-i18n="deck.import.title">{tr.t("deck.import.title")}</h2>
+                <details
+                    class="card import-drawer"
+                    open=drawer_open(&IMPORT_OPEN, mine)
+                    on:toggle=move |ev| remember_drawer(&IMPORT_OPEN, &ev)
+                >
+                    <summary>
+                        {icon("i-chevron-right", "ic sm chev")}
+                        <h2 data-i18n="deck.import.title">{tr.t("deck.import.title")}</h2>
+                    </summary>
                     <label>
                         <span data-i18n="deck.import.label">{tr.t("deck.import.label")}</span>
                         <textarea
@@ -1116,9 +1140,16 @@ pub fn DeckPage() -> impl IntoView {
                         </button>
                     </div>
                     {form_msg("import-msg", mine.msg)}
-                </div>
-                <div class="card">
-                    <h2 data-i18n="oppdeck.title">{tr.t("oppdeck.title")}</h2>
+                </details>
+                <details
+                    class="card import-drawer"
+                    open=drawer_open(&OPP_OPEN, opp)
+                    on:toggle=move |ev| remember_drawer(&OPP_OPEN, &ev)
+                >
+                    <summary>
+                        {icon("i-chevron-right", "ic sm chev")}
+                        <h2 data-i18n="oppdeck.title">{tr.t("oppdeck.title")}</h2>
+                    </summary>
                     <label>
                         <span data-i18n="oppdeck.label">{tr.t("oppdeck.label")}</span>
                         <textarea
@@ -1155,7 +1186,7 @@ pub fn DeckPage() -> impl IntoView {
                         </button>
                     </div>
                     {form_msg("opp-import-msg", opp.msg)}
-                </div>
+                </details>
                 <div class="card" id="deck-matchup-card" class:hidden=empty>
                     <h2>
                         <span data-i18n="deck.matchupTitle">{tr.t("deck.matchupTitle")}</span>
@@ -1574,6 +1605,32 @@ mod tests {
         );
         back.cleanup();
         IMPORT_MSG.with(|m| m.set(None));
+    }
+
+    /// 导入抽屉进页时：上次开着、或还有没提交的文字就展开，否则收起；只有空白不算草稿；两个抽屉各看各的。
+    #[test]
+    fn import_drawer_opens_for_drafts_or_last_state() {
+        let reset = || {
+            IMPORT_TEXT.with(|t| t.set(String::new()));
+            OPP_TEXT.with(|t| t.set(String::new()));
+            IMPORT_OPEN.with(|o| o.set(false));
+            OPP_OPEN.with(|o| o.set(false));
+        };
+        reset();
+        let page = Owner::new();
+        page.with(|| {
+            let (mine, opp) = (ImportForm::mine(), ImportForm::opp());
+            assert!(!drawer_open(&IMPORT_OPEN, mine), "默认收起");
+            mine.text.set("  ".to_owned());
+            assert!(!drawer_open(&IMPORT_OPEN, mine), "只有空白不算草稿");
+            mine.text.set("AAECAZ8F".to_owned());
+            assert!(drawer_open(&IMPORT_OPEN, mine), "有草稿就展开");
+            assert!(!drawer_open(&OPP_OPEN, opp), "两个抽屉各看各的");
+            OPP_OPEN.with(|o| o.set(true));
+            assert!(drawer_open(&OPP_OPEN, opp), "上次开着就开着");
+        });
+        page.cleanup();
+        reset();
     }
 
     /// r13 §6.2 用户裁定：两张导入表单未提交的文字与对手表单的提示切页不丢（TS 隐藏页签保留 DOM）；提交成功清空文字即
