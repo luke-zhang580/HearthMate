@@ -45,13 +45,11 @@ const LEGEND_MARKS: [(&str, &str); 7] = [
     ("#i-link", "legend.mark.linked"),
 ];
 
-/// 数据形状（TS `shape(tone)` → `span.shape.<tone>`，CSS `::after` 画 ▲▼●?○）+ 文案键。
-const LEGEND_SHAPES: [(&str, &str); 5] = [
+/// 数据形状（`span.shape.<tone>`，CSS `::after` 画 ▲▼●）+ 文案键。
+const LEGEND_SHAPES: [(&str, &str); 3] = [
     ("shape good", "legend.shape.good"),
     ("shape bad", "legend.shape.bad"),
     ("shape neutral", "legend.shape.neutral"),
-    ("shape unknown", "legend.shape.unknown"),
-    ("shape sample", "legend.shape.sample"),
 ];
 
 thread_local! {
@@ -185,12 +183,12 @@ pub(crate) fn toggle_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
 mod tests {
     use super::*;
 
-    /// 图例 17 行：五通道 / 七标记 / 五形状，文案键都在 `legend.*` 下；「已预备」用 i-bolt（overlayR5Dom ④）。
+    /// 图例 15 行：五通道 / 七标记 / 三形状，文案键都在 `legend.*` 下；「已预备」用 i-bolt（overlayR5Dom ④）。
     #[test]
     fn legend_tables_match_ts() {
         assert_eq!(
             LEGEND_CHANNELS.len() + LEGEND_MARKS.len() + LEGEND_SHAPES.len(),
-            17
+            15
         );
         for (key, color) in LEGEND_CHANNELS {
             assert!(key.starts_with("legend.ch"), "{key}");

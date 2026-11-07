@@ -4,7 +4,7 @@
 //! 宿主口径都在 VM 上：段的显隐 `OppPanelVM.sections.guess`、是否推测 `OppPanelVM.guessInferred`、分节标题的键值提示
 //! `OppPanelVM.guessTip`、「推算不可靠」告警 `OppPanelVM.alerts`（在面板告警行里拼）、推测行的百分比
 //! `OppGuessCardVM.probPct`、导入卡组行的概率列开关 `OppVM.oddsColumn`、抽牌概率 `CardVM.drawOdds` 与灰显
-//! `CardVM.depleted`。留在这里的是行内固定格式（`×n` / `≤n`、概率悬停的「下一抽」「n 抽内」两个固定标签）与排版（两段排）。
+//! `CardVM.depleted`。留在这里的是行内固定格式（`×n`、概率悬停的「下一抽」「n 抽内」两个固定标签）与排版（两段排）。
 
 use hm_contract::deck_panel::DrawOddsVM;
 use hm_contract::opp_panel::OppKvRowVM;
@@ -221,14 +221,12 @@ pub(super) fn odds_tip(tr: Tr, odds: &DrawOddsVM) -> String {
     lines.join("\n")
 }
 
-/// 导入卡组行（TS `opp.deck` 循环）：模型可信写 `×n`，不可信写不确定上界 `≤n`（`.cnt.upper`，抽光的留空）；
+/// 导入卡组行（TS `opp.deck` 循环）：模型可信写 `×n`；不可信时张数格留空（卡组整体变形时逐张剩余不是确定的数）。
 /// 概率列只在模型可信时有（不可信时分母本身是估的，标百分比等于拿不确定性冒充精度）。
 pub(super) fn deck_row(tr: Tr, input: &DeckRowIn) -> CardRowData {
     let c = &input.card;
     let right = if input.reliable {
         times(c.remaining)
-    } else if c.remaining > 0 {
-        format!("≤{}", c.remaining)
     } else {
         String::new()
     };
@@ -249,7 +247,6 @@ pub(super) fn deck_row(tr: Tr, input: &DeckRowIn) -> CardRowData {
         depleted: c.depleted == Some(true),
         pct,
         pct_title,
-        cnt_upper: !input.reliable && c.remaining > 0,
         ..CardRowData::default()
     }
 }
@@ -434,7 +431,7 @@ mod tests {
         assert!(deck_order(&[]).is_empty());
     }
 
-    /// 导入卡组行：可信 `×n` + 概率列（抽光行留空槽）+ 悬停逐档；不可信 `≤n`（`.cnt.upper`）、抽光留空、无概率列。
+    /// 导入卡组行：可信 `×n` + 概率列（抽光行留空槽）+ 悬停逐档；不可信时张数留空、无概率列。
     #[test]
     fn imported_deck_rows() {
         let tr = zh();
@@ -468,7 +465,6 @@ mod tests {
             row.pct_title.as_deref(),
             Some("下一抽 6.7%\n2 抽内 13.1%\n3 抽内 19.3%")
         );
-        assert!(!row.cnt_upper);
 
         let gone = CardVM {
             depleted: Some(true),
@@ -494,8 +490,7 @@ mod tests {
                 odds_on: false,
             },
         );
-        assert_eq!(unsure.right, "≤2");
-        assert!(unsure.cnt_upper);
+        assert_eq!(unsure.right, "", "模型不可信时张数留空");
         assert_eq!(unsure.pct, None, "模型不可信时不出概率列");
         let unsure_gone = deck_row(
             tr,
@@ -506,7 +501,6 @@ mod tests {
             },
         );
         assert_eq!(unsure_gone.right, "");
-        assert!(!unsure_gone.cnt_upper);
         assert!(!unsure_gone.depleted);
     }
 }

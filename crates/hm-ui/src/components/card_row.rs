@@ -6,8 +6,8 @@
 //! `main.css` 的 `.deck-row` 按行宽 cover），这里只写 `background-image`（CSSOM，CSP 安全）。
 //!
 //! 语义五通道（§6.5）的落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
-//! marks 槽同色图标；③ 费用变化 `.gem.cost-down / .cost-up`；④ 不可用 `.depleted / .excluded / .guessSeen`、
-//! 概率不可靠 `.pct.unreliable`；⑤ 焦点 `.arena-offer-best` + `.cnt.best`。marks 槽优先级：
+//! marks 槽同色图标；③ 费用变化 `.gem.cost-down / .cost-up`；④ 不可用 `.depleted / .excluded / .guessSeen`；
+//! ⑤ 焦点 `.arena-offer-best` + `.cnt.best`。marks 槽优先级：
 //! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」（IR-H2-06）。
 //!
 //! 与 TS 的差异（报告里逐条列出）：卡图背景同步写入（TS 列表构建期可挂 IntersectionObserver 懒加载，
@@ -59,8 +59,6 @@ pub struct CardRowData {
     pub pct_class: String,
     /// `.pct` 悬停提示
     pub pct_title: Option<String>,
-    /// 通道 ④：概率不可靠 → `.pct.unreliable`
-    pub pct_unreliable: bool,
     /// 有值（非空）才写 `data-card-id` 与卡图背景，也是卡牌大图的锚点
     pub card_id: Option<String>,
     /// 稀有度（白名单 FREE / COMMON / RARE / EPIC / LEGENDARY → `.gem.r-*`）
@@ -79,8 +77,6 @@ pub struct CardRowData {
     pub best: bool,
     /// 通道 ③：费用变化
     pub cost_delta: Option<CostDelta>,
-    /// `.cnt` 是不确定上界（`.cnt.upper`）
-    pub cnt_upper: bool,
     /// 来源标记（品质 / 关联由本组件按优先级自动前置）
     pub marks: Vec<RowMark>,
     /// 行级键值 tip 的标题（`data-tip-title`；只在 `tip_kv` 非空时写）
@@ -188,29 +184,22 @@ fn gem_class(rarity: Option<&str>, premium: u8, cost_delta: Option<CostDelta>) -
     cls
 }
 
-/// `.cnt` 的 class（TS：`cnt` + ` upper` + ` best`）。
-fn cnt_class(upper: bool, best: bool) -> String {
-    let mut cls = String::from("cnt");
-    if upper {
-        cls.push_str(" upper");
-    }
+/// `.cnt` 的 class（焦点行加 ` best`）。
+fn cnt_class(best: bool) -> String {
     if best {
-        cls.push_str(" best");
+        "cnt best".to_owned()
+    } else {
+        "cnt".to_owned()
     }
-    cls
 }
 
-/// `.pct` 的 class（TS：`pct` + 调用方 class + ` unreliable`）。
-fn pct_class(extra: &str, unreliable: bool) -> String {
-    let mut cls = String::from("pct");
-    if !extra.is_empty() {
-        cls.push(' ');
-        cls.push_str(extra);
+/// `.pct` 的 class（`pct` + 调用方 class）。
+fn pct_class(extra: &str) -> String {
+    if extra.is_empty() {
+        "pct".to_owned()
+    } else {
+        format!("pct {extra}")
     }
-    if unreliable {
-        cls.push_str(" unreliable");
-    }
-    cls
 }
 
 /// marks 槽的全部标记，按 §6.3 优先级：品质 > 关联 > 来源（TS `buildCardRow` 的前置逻辑）。
@@ -419,7 +408,7 @@ pub fn CardRow(
     let source_view = d
         .source_chip
         .map(|text| view! { <span class="source-chip">{text}</span> });
-    let mut cnt = cnt_class(d.cnt_upper, d.best);
+    let mut cnt = cnt_class(d.best);
     if d.right == "×1" {
         cnt.push_str(" cnt-single");
     } else if d
@@ -431,7 +420,7 @@ pub fn CardRow(
         cnt.push_str(" cnt-multi");
     }
     let pct_view = d.pct.map(|text| {
-        let cls = pct_class(&d.pct_class, d.pct_unreliable);
+        let cls = pct_class(&d.pct_class);
         let tip = non_empty(d.pct_title.as_deref()).map(str::to_owned);
         let at = pct_ref.unwrap_or_default();
         view! { <div class=cls data-tip=tip.clone() title=tip node_ref=at>{text}</div> }
@@ -523,13 +512,10 @@ mod tests {
 
     #[test]
     fn cnt_and_pct_classes() {
-        assert_eq!(cnt_class(false, false), "cnt");
-        assert_eq!(cnt_class(true, true), "cnt upper best");
-        assert_eq!(pct_class("", false), "pct");
-        assert_eq!(
-            pct_class("pos shape good", true),
-            "pct pos shape good unreliable"
-        );
+        assert_eq!(cnt_class(false), "cnt");
+        assert_eq!(cnt_class(true), "cnt best");
+        assert_eq!(pct_class(""), "pct");
+        assert_eq!(pct_class("pos shape good"), "pct pos shape good");
     }
 
     #[test]

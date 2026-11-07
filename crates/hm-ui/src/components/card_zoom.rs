@@ -320,11 +320,14 @@ fn dynamic_title_key(
     }
 }
 
-/// 区块标题键：宿主给了 `titleKey`（Q16）就用它，否则按种类推。
-fn block_title_key(dy: &DynamicRelatedVM) -> &str {
-    dy.title_key.as_deref().unwrap_or_else(|| {
-        dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind, dy.pool_source)
-    })
+/// 区块标题键：宿主给了 `titleKey`（Q16）且字典里有这个键就用它，否则按种类推（字典没有时取词会把键名原样写出）。
+fn block_title_key(tr: Tr, dy: &DynamicRelatedVM) -> &str {
+    dy.title_key
+        .as_deref()
+        .filter(|k| tr.has(k))
+        .unwrap_or_else(|| {
+            dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind, dy.pool_source)
+        })
 }
 
 /// 非生成池区块的空态键。
@@ -1830,7 +1833,7 @@ fn dynamic_pool_section(
     let body = if genpool {
         gen_pool_browser(data, tr, locale, search).into_any()
     } else if let Some(branches) = drawpool_branches(dy) {
-        let title = tr.fmt(block_title_key(dy), &[]);
+        let title = tr.fmt(block_title_key(tr, dy), &[]);
         // 多支带背面牌时整块已不出，这里的背面牌只会属于唯一的一支
         let groups: Vec<AnyView> = branches
             .iter()
@@ -1851,7 +1854,7 @@ fn dynamic_pool_section(
         }
         .into_any()
     } else {
-        let mut title = tr.fmt(block_title_key(dy), &[]);
+        let mut title = tr.fmt(block_title_key(tr, dy), &[]);
         // 有背面牌时标题写总数（已知 + 背面）
         if let Some(n) = backs {
             title = format!("{title} ×{}", n.saturating_add(dy.cards.len() as i64));
@@ -2528,6 +2531,7 @@ pub fn CardZoomHost() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::tr_with;
 
     fn place(
         prefer_left: bool,
@@ -2859,19 +2863,28 @@ mod tests {
         );
     }
 
-    /// Q16：宿主的 `titleKey` 优先于按种类推的标题；条件阻断类抽牌池空 = 条件已满足；抽牌池分支各自成组。
+    /// Q16：宿主的 `titleKey` 在字典里有时优先于按种类推的标题（没有就退回按种类推，不把键名写出来）；
+    /// 条件阻断类抽牌池空 = 条件已满足；抽牌池分支各自成组。
     #[test]
     fn host_title_key_and_drawpool_branches() {
         use DynamicRelatedKind as K;
+        let tr = tr_with(&[("pop.conditionBlockers", "让条件不成立的牌")]);
         let mut dy = DynamicRelatedVM {
             kind: K::Drawpool,
             ..DynamicRelatedVM::default()
         };
-        assert_eq!(block_title_key(&dy), "pop.drawPool");
+        assert_eq!(block_title_key(tr, &dy), "pop.drawPool");
         assert_eq!(empty_key(&dy), "pop.drawPoolEmpty");
         assert_eq!(drawpool_branches(&dy), None);
         dy.title_key = Some("pop.conditionBlockers".to_owned());
-        assert_eq!(block_title_key(&dy), "pop.conditionBlockers");
+        assert_eq!(block_title_key(tr, &dy), "pop.conditionBlockers");
+        dy.title_key = Some("pop.notInDictionary".to_owned());
+        assert_eq!(
+            block_title_key(tr, &dy),
+            "pop.drawPool",
+            "字典里没有的键不用"
+        );
+        dy.title_key = Some("pop.conditionBlockers".to_owned());
         assert_eq!(empty_key(&dy), "pop.drawPoolEmpty", "空态不随标题键变");
         let branch = |label: &str| DynamicRelatedBranchVM {
             label: label.to_owned(),

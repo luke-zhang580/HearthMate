@@ -45,7 +45,7 @@ pub(super) fn HandSection() -> impl IntoView {
             keys
         })
     });
-    // 「已知 M / N」：逐张列表漏了牌才有（IR2-F-19）；「调度换 N 张」：真换过才有
+    // 「共 N 张」：逐张列表漏了牌才有（IR2-F-19）；「调度换 N 张」：真换过才有
     let count = Memo::new(move |_| {
         ctx.frame
             .opp_panel

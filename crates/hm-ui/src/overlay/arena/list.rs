@@ -465,7 +465,7 @@ mod tests {
         ("arena.offerPackage", "礼包"),
         ("arena.packageTip", "整组评分：父卡与礼包子卡的均值 / 最低"),
         ("arena.redraftTitle", "重抽参考"),
-        ("arena.redraftTip", "只按云端胜率排，仅供参考"),
+        ("arena.redraftTip", "按云端入组胜率排序"),
         ("arena.redraftSub", "最低的 {n} 张可考虑替换"),
         ("arena.redraftReplace", "可考虑替换"),
         ("arena.redraftReplaceN", "可考虑替换 {n} 张"),
@@ -675,7 +675,7 @@ mod tests {
         assert_eq!(rows.len(), 4);
         let section = redraft.expect("重抽中尾部缺重抽参考");
         assert_eq!(section.title, "重抽参考");
-        assert_eq!(section.tip.as_deref(), Some("只按云端胜率排，仅供参考"));
+        assert_eq!(section.tip.as_deref(), Some("按云端入组胜率排序"));
         assert_eq!(section.sub, "最低的 5 张可考虑替换");
         let [w1, w2, s1] = section.rows.as_slice() else {
             panic!("三行");

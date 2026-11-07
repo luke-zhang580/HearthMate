@@ -204,14 +204,11 @@ mod tests {
     #[test]
     fn wire_literals_and_omitted_optionals() {
         let meta = CardMetaVM {
-            line: UiText::key("meta.wrArenaLowSample"),
+            line: UiText::key("meta.wr"),
             ..CardMetaVM::default()
         };
         let v = serde_json::to_value(&meta).expect("序列化");
-        assert_eq!(
-            v,
-            serde_json::json!({ "line": { "key": "meta.wrArenaLowSample" } })
-        );
+        assert_eq!(v, serde_json::json!({ "line": { "key": "meta.wr" } }));
         assert_eq!(
             serde_json::to_value(MetaNoteKind::CloudUnsliced).expect("序列化"),
             "cloudUnsliced"

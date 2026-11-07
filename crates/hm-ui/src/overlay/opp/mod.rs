@@ -232,7 +232,7 @@ fn section_on(ctx: OverlayCtx, pick: impl FnOnce(&OppPanelSectionsVM) -> bool) -
 ///
 /// - `ingest`：卡组面板此刻看不见（独立对手窗 / 全屏层卡组面板被热键收起）时先接宿主 `OppPanelVM.ingestAlerts`
 ///   （「整局视图可能不可信」三条，只有 err / warn，已按紧要程度排好）；「接不接」是窗口里的会话状态，归渲染层；
-/// - 再接本面板的 `OppPanelVM.alerts`（只有「推算不可靠」一条 unknown，紧要程度最低）——拼接即是告警行的全序。
+/// - 再接本面板的 `OppPanelVM.alerts`（只有「推算不可靠」一条 warn，紧要程度最低）——拼接即是告警行的全序。
 fn opp_alerts(p: &OppPanelVM, ingest: bool) -> Vec<PanelAlertVM> {
     p.ingest_alerts
         .iter()
@@ -444,7 +444,7 @@ mod tests {
                 ]
             }),
             alerts: unreliable
-                .then(|| vec![alert(StatusTone::Unknown, "overlay.oppDeckGuessUnreliable")]),
+                .then(|| vec![alert(StatusTone::Warn, "overlay.oppDeckGuessUnreliable")]),
             ..OppPanelVM::default()
         }
     }
@@ -482,7 +482,7 @@ mod tests {
                 "overlay.oppDeckGuessUnreliable"
             ]
         );
-        assert_eq!(both[3].tone, StatusTone::Unknown);
+        assert_eq!(both[3].tone, StatusTone::Warn);
         let only = opp_alerts(&panel(true, true), false);
         assert_eq!(keys(&only), ["overlay.oppDeckGuessUnreliable"]);
     }
