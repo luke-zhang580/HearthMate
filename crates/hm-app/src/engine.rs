@@ -55,7 +55,8 @@
 //!
 //! 另有两条不经 `Tracker`：卡库就绪 / 换快照后先调一次
 //! `CardsDb::secrets_of_class_ruled` 预热奥秘池（[`Engine::preheat_secret_pools`]，
-//! 与 trait 的 `secrets_of_class` 共用缓存，先调哪条哪条的结果被缓存）；
+//! 与 trait 的 `secrets_of_class` 共用缓存，先调哪条哪条的结果被缓存；标准 / 狂野 / 竞技场 / 经典
+//! 四档全预热，因为 `Tracker` 在竞技场局与经典局查的是 `CardPoolFormat::Arena` / `Classic` 两档）；
 //! 定时器仍归宿主（[`crate::engine_timers::spawn_engine_timers`]）。
 //!
 //! # 与数据层（`crate::stores`）的接线
@@ -580,6 +581,10 @@ impl Engine {
     /// 「先到先得」；带规则表的那条优先留**触发表覆盖到**的那一版。
     /// 于是谁先跑谁的结果就被钉死到换卡库为止——一旦 `Tracker::secrets_vm` 先命中，
     /// 奥秘助手整局都在按错版本排除。因此卡库一就绪（以及每次换快照）就先跑本方法。
+    ///
+    /// 四档格式（标准 / 狂野 / 竞技场 / 经典）都要预热：`Tracker::card_pool_format` 在竞技场 /
+    /// 地下竞技场局查 `CardPoolFormat::Arena`、在经典局查 `Classic`，缓存键按格式分开，漏掉
+    /// 哪一档哪一档就落回「先到先得」。`None` 档恒空、不进缓存，不用预热。
     fn preheat_secret_pools(&self) {
         if self.cards.count() == 0 {
             return; // 空卡库预热出来的是空池，还会把空结果钉进缓存
@@ -590,6 +595,8 @@ impl Engine {
             for format in [
                 hm_data::cards::db::CardPoolFormat::Standard,
                 hm_data::cards::db::CardPoolFormat::Wild,
+                hm_data::cards::db::CardPoolFormat::Arena,
+                hm_data::cards::db::CardPoolFormat::Classic,
             ] {
                 let _ = self
                     .cards
@@ -2140,6 +2147,81 @@ mod tests {
             rules.rule_data_issues()
         );
         assert!(!rules.rule_game_build().is_empty(), "规则表该带 gameBuild");
+    }
+
+    /// 奥秘池预热覆盖竞技场 / 经典两档：`Tracker` 在这两种对局里查的是 `CardPoolFormat::Arena` /
+    /// `Classic`，缓存键按格式分开，只预热标准 / 狂野时这两档就落回 trait 路径的「先到先得」。
+    /// 造一份同名两版的卡库、触发表外的那版排在前面，装配引擎（随包 `data/rules` 的触发表里有
+    /// `EX1_289`，`CORE_` / `VAN_` 前缀归一后命中）后从 trait 路径读，读到的必须是规则表覆盖的那版；
+    /// 换卡库（`set_cards`）后新库同样如此。对照组不经引擎装配，trait 先跑挑中的是先到的那版。
+    /// 眼下随包快照里竞技场白名单与 `VANILLA` 都没有同名多版本奥秘，这里锁的是赛季白名单收进两版时的行为。
+    #[test]
+    fn preheat_covers_arena_and_classic_secret_pools() {
+        use hm_core::cards_db::CardPoolFormat;
+        // `Tracker` 查池走的那条：无规则表的 trait 路径，读同一个 `Arc` 里的卡库
+        fn via_trait(db: &hm_data::cards::CardsDb, format: CardPoolFormat) -> Vec<String> {
+            hm_core::CardsDb::secrets_of_class(db, "MAGE", format)
+                .into_iter()
+                .map(|c| c.id)
+                .collect()
+        }
+        fn secrets_db(tag: &str) -> Arc<hm_data::cards::CardsDb> {
+            let dir = std::env::temp_dir().join(format!(
+                "hm-engine-test-secret-preheat-{tag}-{}",
+                std::process::id()
+            ));
+            let mut db =
+                hm_data::cards::CardsDb::new(dir, hm_data::cards::db::CardsDbOptions::default());
+            let mk = |id: &str, set: &str, name: &str| hm_data::cards::CardDataWire {
+                id: id.into(),
+                dbf_id: id.len() as i64 * 7,
+                name: name.into(),
+                cost: 3.0,
+                card_type: Some("SPELL".into()),
+                card_class: Some("MAGE".into()),
+                set: Some(set.into()),
+                collectible: Some(true),
+                mechanics: Some(vec!["SECRET".into()]),
+                ..hm_data::cards::CardDataWire::default()
+            };
+            db.load_from_array(vec![
+                mk("TTN_X", "TITANS", "同名竞技场奥秘"),
+                mk("CORE_EX1_289", "CORE", "同名竞技场奥秘"),
+                mk("VAN_TTN_X", "VANILLA", "同名经典奥秘"),
+                mk("VAN_EX1_289", "VANILLA", "同名经典奥秘"),
+            ]);
+            Arc::new(db)
+        }
+
+        let db = secrets_db("boot");
+        let mut e = Engine::new(Arc::clone(&db), "zhCN", &rules_dir());
+        assert_eq!(
+            via_trait(&db, CardPoolFormat::Arena),
+            ["CORE_EX1_289"],
+            "装配时预热过竞技场档，trait 路径读到的该是触发表覆盖的那版"
+        );
+        assert_eq!(
+            via_trait(&db, CardPoolFormat::Classic),
+            ["VAN_EX1_289"],
+            "装配时预热过经典档"
+        );
+        // 换卡库 = 新的一份池缓存，预热跟着重跑
+        let swapped = secrets_db("swap");
+        e.set_cards(Arc::clone(&swapped), "zhCN");
+        assert_eq!(
+            via_trait(&swapped, CardPoolFormat::Arena),
+            ["CORE_EX1_289"],
+            "换卡库后竞技场档也该重新预热"
+        );
+        assert_eq!(
+            via_trait(&swapped, CardPoolFormat::Classic),
+            ["VAN_EX1_289"],
+            "换卡库后经典档也该重新预热"
+        );
+        // 对照：同样的卡库不经引擎装配，trait 先跑就是先到先得——预热存在的理由
+        let bare = secrets_db("bare");
+        assert_eq!(via_trait(&bare, CardPoolFormat::Arena), ["TTN_X"]);
+        assert_eq!(via_trait(&bare, CardPoolFormat::Classic), ["VAN_TTN_X"]);
     }
 
     /// CR-12：同一批 Loading 行里「离场 → 回场」两次场景变化都要交给 Tracker，

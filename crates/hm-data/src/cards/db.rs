@@ -3845,6 +3845,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 竞技场 / 经典两档的同名多版本取舍同样由「哪条路先跑」钉死：带规则表的一条先填缓存，之后无规则表的
+    /// trait 路径读到的就是触发表覆盖的那一版（宿主预热依赖的正是这一点，所以四档格式都得预热）；反过来
+    /// trait 先跑则「先到先得」，把触发表外的版本钉进缓存，带规则表的一条也翻不回来。眼下三份随包 / 金标
+    /// 快照里竞技场白名单与 `VANILLA` 系列都没有同名多版本奥秘，这里用造的卡锁住该性质。
+    #[test]
+    fn arena_and_classic_secret_pools_pin_whichever_path_runs_first() {
+        fn ids(pool: &[CardData]) -> Vec<&str> {
+            pool.iter().map(|c| c.id.as_str()).collect()
+        }
+        let dir = tmp_dir("secrets-arena-classic");
+        let mut db = db_in(&dir);
+        let mk = |id: &str, set: &str, name: &str| CardDataWire {
+            id: id.into(),
+            dbf_id: id.len() as i64 * 7,
+            name: name.into(),
+            cost: 3.0,
+            card_type: Some("SPELL".into()),
+            card_class: Some("MAGE".into()),
+            set: Some(set.into()),
+            collectible: Some(true),
+            mechanics: Some(vec!["SECRET".into()]),
+            ..CardDataWire::default()
+        };
+        // 触发表外的那版排在前面：「先到先得」会挑中它。TITANS / CORE 都在竞技场白名单里，
+        // 两张 VANILLA 都能进经典池
+        db.load_from_array(vec![
+            mk("TTN_X", "TITANS", "同名竞技场奥秘"),
+            mk("CORE_EX1_289", "CORE", "同名竞技场奥秘"),
+            mk("VAN_TTN_X", "VANILLA", "同名经典奥秘"),
+            mk("VAN_EX1_289", "VANILLA", "同名经典奥秘"),
+        ]);
+        let ruled = |id: &str| id == "CORE_EX1_289" || id == "VAN_EX1_289";
+
+        // 带规则表先跑：两档都留触发表覆盖的那版
+        let arena = db.secrets_of_class_with("MAGE", CardPoolFormat::Arena, ruled);
+        assert_eq!(ids(&arena), ["CORE_EX1_289"]);
+        let classic = db.secrets_of_class_with("MAGE", CardPoolFormat::Classic, ruled);
+        assert_eq!(ids(&classic), ["VAN_EX1_289"]);
+        // 不清缓存：trait 路径读到的是被钉住的同一结果
+        let via_trait = hm_core::CardsDb::secrets_of_class(&db, "MAGE", CardPoolFormat::Arena);
+        assert_eq!(
+            ids(&via_trait),
+            ["CORE_EX1_289"],
+            "竞技场档缓存该由带规则表的那条钉住"
+        );
+        let via_trait = hm_core::CardsDb::secrets_of_class(&db, "MAGE", CardPoolFormat::Classic);
+        assert_eq!(
+            ids(&via_trait),
+            ["VAN_EX1_289"],
+            "经典档缓存该由带规则表的那条钉住"
+        );
+
+        // 反过来 trait 先跑：先到先得，钉住的是触发表外的那版——预热要抢在前面的原因
+        db.clear_pool_caches();
+        let via_trait = hm_core::CardsDb::secrets_of_class(&db, "MAGE", CardPoolFormat::Arena);
+        assert_eq!(ids(&via_trait), ["TTN_X"]);
+        let via_trait = hm_core::CardsDb::secrets_of_class(&db, "MAGE", CardPoolFormat::Classic);
+        assert_eq!(ids(&via_trait), ["VAN_TTN_X"]);
+        let arena = db.secrets_of_class_with("MAGE", CardPoolFormat::Arena, ruled);
+        assert_eq!(
+            ids(&arena),
+            ["TTN_X"],
+            "缓存已被 trait 路径钉死，带规则表也翻不回来"
+        );
+        let classic = db.secrets_of_class_with("MAGE", CardPoolFormat::Classic, ruled);
+        assert_eq!(ids(&classic), ["VAN_TTN_X"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn collectible_pool_prefers_core_on_name_clash() {
         let dir = tmp_dir("pool");

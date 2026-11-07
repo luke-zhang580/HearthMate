@@ -372,9 +372,11 @@ pub fn bundled_production_db() -> Arc<hm_data::cards::CardsDb> {
 /// 真实战棋日志（`tests/real_bg.rs`）与本机片段重放（`tests/replay_turns.rs`）都喂它。
 ///
 /// 奥秘池按宿主的口径预热：trait 的 `secrets_of_class` 拿不到规则表，同名多版本只能「先到先得」；宿主在
-/// 卡库就绪时先用 `secrets_of_class_ruled` 把每个组卡器职业 × 标准 / 狂野的池填进缓存（两条路共用同一份
-/// 缓存，先调哪条哪条的结果被缓存）。这里照做，标准 / 狂野局重放出的奥秘候选才是产品里的那一版（宿主也只预热这两档，
-/// 竞技场 / 经典局两边都走无规则表的 trait 路径）。
+/// 卡库就绪时先用 `secrets_of_class_ruled` 把每个组卡器职业 × 标准 / 狂野 / 竞技场 / 经典四档的池填进缓存
+/// （两条路共用同一份缓存，缓存键按格式分开，先调哪条哪条的结果被缓存）。这里照做，四档对局重放出的奥秘候选
+/// 才是产品里的那一版：`Tracker` 在竞技场局查 `CardPoolFormat::Arena`、经典局查 `Classic`，这两档不预热就落回
+/// trait 路径的「先到先得」。眼下三份快照里竞技场白名单与 `VANILLA` 系列都没有同名多版本的奥秘，差别只在
+/// 赛季白名单同时收进两版时才显现。
 ///
 /// # Panics
 /// 快照缺失或解码失败时 panic（随仓库入库，缺失不能当作通过）。
@@ -386,7 +388,12 @@ pub fn replay_production_db() -> Arc<hm_data::cards::CardsDb> {
         let db = production_db_from(&crate::replay_snapshot(), "replay-db");
         let rules = crate::shared_rules();
         for klass in hm_contract::deck_rules::BUILDER_CLASSES {
-            for format in [CardPoolFormat::Standard, CardPoolFormat::Wild] {
+            for format in [
+                CardPoolFormat::Standard,
+                CardPoolFormat::Wild,
+                CardPoolFormat::Arena,
+                CardPoolFormat::Classic,
+            ] {
                 let _ = db.secrets_of_class_ruled(klass, format, rules);
             }
         }
