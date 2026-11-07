@@ -77,6 +77,8 @@ pub struct MapCardsDb {
     pub bg_pool: BgPoolRule,
     /// 补充事实未知的牌（精确 id，CDB-2）。
     pub unknown_facts: Vec<String>,
+    /// 拼装牌 → 观测统计（不分模式与职业）。
+    pub assemble: IndexMap<String, crate::cards_db::AssembleCardPool>,
 }
 
 /// 什么都查不到的卡库（原 `NoCards` / 各处空桩）：`NullCardsDb::default()`。
@@ -95,6 +97,7 @@ impl Default for MapCardsDb {
             standard_sets: true,
             bg_pool: BgPoolRule::Empty,
             unknown_facts: Vec::new(),
+            assemble: IndexMap::new(),
         }
     }
 }
@@ -261,6 +264,15 @@ impl CardsDb for MapCardsDb {
 
     fn past_pool(&self, _filter: &GenPoolFilter, _klass: Option<&str>) -> Option<Vec<CardData>> {
         None
+    }
+
+    fn assemble_card_pool(
+        &self,
+        card_id: &str,
+        _mode: crate::cards_db::AssembleMode,
+        _class: Option<&str>,
+    ) -> Option<crate::cards_db::AssembleCardPool> {
+        self.assemble.get(card_id).cloned()
     }
 
     fn is_dark_gift(&self, card_id: &str) -> bool {

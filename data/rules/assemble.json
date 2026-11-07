@@ -3165,8 +3165,7 @@
       },
       "secondary": {
         "minCost": 5
-      },
-      "independentCost": true
+      }
     },
     "BE_087": {
       "primary": {

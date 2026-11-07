@@ -48,13 +48,14 @@ const CARDS_SNAPSHOT_MAX_BYTES: u64 = 3 * 1024 * 1024;
 /// 内置卡库快照的语言（按这个顺序检查）。
 const SNAPSHOT_LOCALES: [&str; 2] = ["zhCN", "enUS"];
 /// hm-app / hm-data 按文件名去读的随包资源（另点名：文件被误删时报错更可读）。
-const RUNTIME_RESOURCES: [&str; 18] = [
+const RUNTIME_RESOURCES: [&str; 19] = [
     "data/cards-snapshot-zhCN.json.gz",
     "data/cards-snapshot-enUS.json.gz",
     "data/archetypes.json",
     "data/related-cards.json",
     "data/meta-stats.json",
     "data/firestone-pack.json",
+    "data/assemble-pools.json.gz",
     "data/rules/secrets.json",
     "data/rules/genPool.json",
     "data/rules/deckAffect.json",

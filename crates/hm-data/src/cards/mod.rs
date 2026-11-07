@@ -37,6 +37,7 @@
 //! 任何一侧加字段都会直接编译不过。
 
 pub mod analysis;
+pub mod assemble_pools;
 pub mod cn_official;
 pub mod db;
 pub mod firestone;

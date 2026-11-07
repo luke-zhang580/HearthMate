@@ -14,7 +14,7 @@
 //! 里抄了随包快照（`data/cards-snapshot-zhCN.json.gz`，build 251952）里的卡名与
 //! 卡文，说明这条规则凭什么这么写。
 
-use hm_core::cards_db::CardData;
+use hm_core::cards_db::{AssembleCardPool, CardData};
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
 use hm_core::events::PowerEvent;
 use hm_core::rules::RuleSet;
@@ -796,7 +796,8 @@ fn larvae_pools_exclude_the_player_class() {
     }
 }
 
-/// 拼装组件范围遵循主卡条件、费用窗口与职业；专用池名单未定或职业未识别时整块不出（U-7）。
+/// 没有观测统计时：拼装主体按卡面条件与职业，组件取全部可拼装随从（Firestone 没有按费用配对的规则）；
+/// 拉基没有统计又没有可靠卡面条件、或职业未识别时整块不出（U-7）。
 #[test]
 fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {
     let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
@@ -854,7 +855,10 @@ fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {
         .iter()
         .map(|c| c.card_id.as_str())
         .collect();
-    assert_eq!(secondary, ["BE_861", "CATA_458", "BE_256", "BE_204"]);
+    assert_eq!(
+        secondary,
+        ["BE_207", "BE_008", "BE_861", "CATA_458", "BE_256", "BE_204", "BE_994"]
+    );
     let mismatch = t.dynamic_related("BE_045").unwrap().branches.unwrap();
     assert!(mismatch[0].cards.iter().all(|c| c.cost <= 3));
     assert!(mismatch[1].cards.iter().any(|c| c.card_id == "BE_994"));
@@ -883,6 +887,79 @@ fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {
     assert!(sigil[1].cards.iter().any(|c| c.card_id == "CATA_528"));
     assert!(t.dynamic_related("BE_004").is_none(), "拉基的精选名单未定");
     assert!(t.cs.created.is_empty(), "组件预览不改变实际对局");
+}
+
+/// `card-support-questions.md` Q3：有观测统计时照 Firestone——主体是统计里见过的可拼装随从（不限职业），组件是见过的
+/// 组件再过卡面组件条件，都按出现局数排、占比四舍五入为 0 的不列；拉基有统计就出。
+#[test]
+fn assemble_follows_observed_stats_when_present() {
+    let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
+    for (i, (id, cost, class)) in [
+        ("BE_008", 3, "NEUTRAL"),
+        ("BE_861", 4, "NEUTRAL"),
+        ("CATA_458", 4, "MAGE"),
+        ("BE_204", 6, "NEUTRAL"),
+        ("BE_994", 8, "NEUTRAL"),
+        ("EX1_310", 5, "WARLOCK"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cards.push(with_class(
+            card(id, 51_000 + i as i64, id, cost, "MINION"),
+            class,
+        ));
+    }
+    let games = |pairs: &[(&str, i64)]| -> IndexMap<String, i64> {
+        pairs.iter().map(|(k, n)| ((*k).to_owned(), *n)).collect()
+    };
+    let mut db = tiny_db(cards);
+    db.assemble.insert(
+        "BE_004".into(),
+        AssembleCardPool {
+            bases: games(&[("BE_861", 1), ("EX1_310", 930), ("BE_204", 2100)]),
+            donors: games(&[("CATA_458", 0), ("BE_008", 10), ("BE_994", 50)]),
+        },
+    );
+    db.assemble.insert(
+        "BE_045".into(),
+        AssembleCardPool {
+            bases: games(&[("BE_008", 5)]),
+            donors: games(&[("BE_861", 9), ("BE_994", 3)]),
+        },
+    );
+    let mut t = Tracker::new(Box::new(db)).with_rules(Box::new(repo_rules()));
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+            card_class: Some("MAGE".into()),
+        }],
+        false,
+        true,
+    );
+    let ids = |b: &hm_core::types::DynamicRelatedBranchVM| -> Vec<String> {
+        b.cards.iter().map(|c| c.card_id.clone()).collect()
+    };
+    let rajh = t
+        .dynamic_related("BE_004")
+        .expect("拉基有统计就出")
+        .branches
+        .unwrap();
+    assert_eq!(
+        ids(&rajh[0]),
+        ["BE_204", "EX1_310"],
+        "按局数排；1 / 3031 四舍五入为 0 不列；术士随从也算"
+    );
+    assert_eq!(ids(&rajh[1]), ["BE_994", "BE_008"], "0 局的组件不列");
+    let mismatch = t.dynamic_related("BE_045").unwrap().branches.unwrap();
+    assert_eq!(ids(&mismatch[0]), ["BE_008"]);
+    assert_eq!(
+        ids(&mismatch[1]),
+        ["BE_994"],
+        "组件仍过卡面的“法力值消耗不少于 5”"
+    );
 }
 
 /// IR-A2-09（⏳ 真机核实）：「亡者归来」（`LOE_026`）卡文「召唤 7 个在本局死亡的鱼人」不带

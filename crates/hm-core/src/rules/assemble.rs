@@ -38,11 +38,13 @@ pub struct AssembleRelations {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct AssembleRule {
+    /// 卡面上的主体条件（Firestone `BODY_RULES`），只在没有观测统计时用。
     pub primary: GenPoolFilter,
+    /// 卡面上的组件条件（Firestone `PART_RULES`），有统计时也过一遍。
     pub secondary: GenPoolFilter,
+    /// 没有统计时主体只取“回合结束时”触发的随从。
     pub end_of_turn: bool,
-    /// Mismatcher 明写两半费用，覆盖一般的主半费用至 +2 规则。
-    pub independent_cost: bool,
+    /// 没有可靠卡面条件（拉基的精选池）：没有统计时整块不出。
     pub unknown: bool,
 }
 

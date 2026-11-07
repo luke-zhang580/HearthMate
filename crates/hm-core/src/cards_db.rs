@@ -286,6 +286,33 @@ pub enum MechanicFacts {
     Unknown,
 }
 
+/// 拼装统计按哪种模式取（Firestone `assembleModeOf`）：竞技场、乱斗各自统计，其余都算构筑。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssembleMode {
+    Constructed,
+    Arena,
+    Brawl,
+}
+
+impl AssembleMode {
+    /// 统计文件里的键。
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Constructed => "constructed",
+            Self::Arena => "arena",
+            Self::Brawl => "brawl",
+        }
+    }
+}
+
+/// 一张拼装牌被看到生成过的主体与提供过的组件，值为出现局数（`card-support-questions.md` Q3）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AssembleCardPool {
+    pub bases: IndexMap<String, i64>,
+    pub donors: IndexMap<String, i64>,
+}
+
 /// 战棋随从池：酒馆等级 → 该档随从，**组内序即 TS `bgMinionsByTier` 的 `cost → 卡名` 序**。
 ///
 /// 用 [`Arc`] 传出而不是每次重建：TS 侧 `bgMinionsByTier()` 带缓存，调用方
@@ -353,6 +380,18 @@ pub trait CardsDb: Send + Sync {
     /// 过去系列的生成池。必须先按已核实的系列筛选，再按名称去重。
     /// 卡库构建或系列范围未知、或有牌因补充事实未知而拿不准在不在池里时返回 None，不能冒充空池或当前格式收藏池。
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>>;
+
+    /// 拼装牌的观测统计（`card-support-questions.md` Q3，照 Firestone `getAssembleCardPool`）；没有数据时 `None`。
+    /// 默认实现只适合测试替身，转发包装必须转发。
+    fn assemble_card_pool(
+        &self,
+        card_id: &str,
+        mode: AssembleMode,
+        class: Option<&str>,
+    ) -> Option<AssembleCardPool> {
+        let _ = (card_id, mode, class);
+        None
+    }
 
     /// 这张牌（精确 id）的补充事实掌握到什么程度；卡库里没有的牌为 `Unknown`。
     ///

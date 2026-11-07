@@ -395,6 +395,14 @@ impl CardsDb for SharedProdDb {
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
         CardsDb::past_pool(&*self.0, filter, klass)
     }
+    fn assemble_card_pool(
+        &self,
+        card_id: &str,
+        mode: hm_core::cards_db::AssembleMode,
+        class: Option<&str>,
+    ) -> Option<hm_core::cards_db::AssembleCardPool> {
+        CardsDb::assemble_card_pool(&*self.0, card_id, mode, class)
+    }
     /// 必须转发：默认实现把卡库里有的牌一律当作审阅过，会把继承不到事实的新卡当成已知。
     fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
         CardsDb::mechanic_facts(&*self.0, card_id)
@@ -485,6 +493,14 @@ impl CardsDb for SharedCardsDb {
     }
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
         self.0.past_pool(filter, klass)
+    }
+    fn assemble_card_pool(
+        &self,
+        card_id: &str,
+        mode: hm_core::cards_db::AssembleMode,
+        class: Option<&str>,
+    ) -> Option<hm_core::cards_db::AssembleCardPool> {
+        self.0.assemble_card_pool(card_id, mode, class)
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
         self.0.class_of(card_id)

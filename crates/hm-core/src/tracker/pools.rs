@@ -30,7 +30,7 @@
 use crate::card_id::strip_set_prefix;
 use indexmap::IndexMap;
 
-use crate::cards_db::{CardData, MechanicFacts};
+use crate::cards_db::{AssembleMode, CardData, MechanicFacts};
 use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::gen_pool::{
     card_matches_gen_pool_class, gen_pool_card_of, gen_pool_needs_klass, GenPoolCostState,
@@ -689,10 +689,11 @@ impl Tracker {
 
     /* ═══════════════ 生成 / 发现池（TS `genPoolRelated` 一族） ═══════════════ */
 
-    /// 组件名单来自独立 CardDefs 事实表；复用收藏池的格式与同名 Core 去重。
-    /// 次半是所有可选主半对应费用窗口的并集，不把未知配对排斥伪装成合法组合。
+    /// 拼装（`card-support-questions.md` Q3，照 Firestone 19.3.2 `assemble-tooltip.ts`）：可拼装随从来自独立 CardDefs
+    /// 事实表，格式合法与同名 Core 去重沿用收藏池。有观测统计时，主体是统计里见过的可拼装随从、组件是见过的组件
+    /// （再过卡面上的组件条件），都按出现局数排；没有统计时主体按卡面条件、组件取全部可拼装随从。
     ///
-    /// 三态同 [`resolve_deck_affect_related`]：拉基的精选名单未定、或职业还没识别时命中但隐藏（U-7）；
+    /// 三态同 [`resolve_deck_affect_related`]：职业还没识别、或没有统计又没有可靠卡面条件（拉基）时命中但隐藏（U-7）；
     /// 组件成员在补充事实上拿不准时同样隐藏（CDB-2）。
     fn assemble_related(&self, card_id: &str, side: MatchSide) -> Option<Option<DynamicRelatedVM>> {
         let table = self.rules.assemble()?;
@@ -702,7 +703,13 @@ impl Tracker {
             ..AssemblePoolVM::default()
         };
         let klass = self.class_of_player(self.related_player_id(side));
-        if rule.unknown || klass.is_none() {
+        if klass.is_none() {
+            return Some(None);
+        }
+        let stats = self
+            .cards
+            .assemble_card_pool(card_id, self.assemble_mode(), klass.as_deref());
+        if stats.is_none() && rule.unknown {
             return Some(None);
         }
         let format = self.constructed_format();
@@ -724,28 +731,37 @@ impl Tracker {
                     .collect::<Vec<_>>(),
             )
         };
-        let (Some(primary), Some(secondary)) = (pool(&rule.primary), pool(&rule.secondary)) else {
-            return Some(None);
-        };
-        let primary: Vec<_> = primary
-            .into_iter()
-            .filter(|c| {
-                !rule.end_of_turn || table.components[&c.id].en[0].contains("At the end of")
-            })
-            .collect();
-        let secondary: Vec<_> = secondary
-            .into_iter()
-            .filter(|c| {
-                rule.independent_cost
-                    || primary.iter().any(|p| {
-                        if p.cost >= 9 {
-                            (8..=10).contains(&c.cost)
-                        } else {
-                            (p.cost..=p.cost + 2).contains(&c.cost)
-                        }
+        let (primary, secondary) = match &stats {
+            Some(stats) => {
+                let any_class = |base: &GenPoolFilter| GenPoolFilter {
+                    any_class: Some(true),
+                    ..base.clone()
+                };
+                let (Some(bodies), Some(parts)) = (
+                    pool(&any_class(&GenPoolFilter::default())),
+                    pool(&any_class(&rule.secondary)),
+                ) else {
+                    return Some(None);
+                };
+                (
+                    ranked_by_games(bodies, &stats.bases),
+                    ranked_by_games(parts, &stats.donors),
+                )
+            }
+            None => {
+                let (Some(bodies), Some(parts)) = (pool(&rule.primary), pool(&rule.secondary))
+                else {
+                    return Some(None);
+                };
+                let bodies = bodies
+                    .into_iter()
+                    .filter(|c| {
+                        !rule.end_of_turn || table.components[&c.id].en[0].contains("At the end of")
                     })
-            })
-            .collect();
+                    .collect();
+                (bodies, parts)
+            }
+        };
         for c in primary.iter().chain(&secondary) {
             metadata
                 .components
@@ -768,6 +784,15 @@ impl Tracker {
             assemble: Some(metadata),
             ..DynamicRelatedVM::default()
         }))
+    }
+
+    /// 拼装统计取哪一份（Firestone `assembleModeOf`）：竞技场、乱斗各自统计，其余都按构筑。
+    fn assemble_mode(&self) -> AssembleMode {
+        match self.cs.meta.game_type.as_deref() {
+            Some("GT_ARENA") => AssembleMode::Arena,
+            Some("GT_TAVERNBRAWL") => AssembleMode::Brawl,
+            _ => AssembleMode::Constructed,
+        }
     }
 
     /// TS `genPoolRelated`：把过滤器展开成卡表 + 费用分桶（有分支时逐支各一份）。
@@ -1983,6 +2008,29 @@ fn gen_pool_has_set_keys(filter: &GenPoolFilter) -> bool {
         || filter.last_died == Some(true)
         || filter.last_played == Some(true)
         || filter.first_played == Some(true)
+}
+
+/// Firestone `rankOptions`：只留统计里见过的牌（按精确卡号或剥 `CORE_` / `VAN_` 后的基础卡号查），按出现局数
+/// 从多到少、同数按卡名；有局数时占比四舍五入到 0.1% 为 0 的不列。
+fn ranked_by_games(cards: Vec<CardData>, games: &IndexMap<String, i64>) -> Vec<CardData> {
+    let mut seen: Vec<(CardData, i64)> = cards
+        .into_iter()
+        .filter_map(|c| {
+            let n = games
+                .get(&c.id)
+                .or_else(|| games.get(strip_set_prefix(&c.id)))
+                .copied()?;
+            Some((c, n))
+        })
+        .collect();
+    let total = seen
+        .iter()
+        .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n));
+    if total > 0 {
+        seen.retain(|(_, n)| n.saturating_mul(2000) >= total);
+    }
+    seen.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.name.cmp(&b.name)));
+    seen.into_iter().map(|(c, _)| c).collect()
 }
 
 /// `myPlayed` / `oppPlayed`（`cardId → 次数`）里张数为正的那些 id。

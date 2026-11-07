@@ -248,6 +248,14 @@ impl hm_core::CardsDb for SharedCards {
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
         hm_core::CardsDb::past_pool(&*self.0, filter, klass)
     }
+    fn assemble_card_pool(
+        &self,
+        card_id: &str,
+        mode: hm_core::cards_db::AssembleMode,
+        class: Option<&str>,
+    ) -> Option<hm_core::cards_db::AssembleCardPool> {
+        hm_core::CardsDb::assemble_card_pool(&*self.0, card_id, mode, class)
+    }
     fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
         hm_core::CardsDb::mechanic_facts(&*self.0, card_id)
     }

@@ -36,6 +36,8 @@ HearthMate — NOTICE / 声明
      统计接口地址。Firestone 应用本体没有开源许可证；其服务条款不允许复制、改编、制作衍生
      作品或分发其服务内容。
    - data/archetypes.json：依据 Firestone 公开统计生成、再人工维护的对手原型库。
+   - data/assemble-pools.json.gz：Firestone 公开的拼装观测统计（static.zerotoheroes.com 的
+     assemble-card-pools*.json，只保留 13 张拼装牌，取数时间与哈希记在文件里）。
    - 运行期：「云统计」（默认开启，可在设置中关闭）从 static.zerotoheroes.com 拉取公开聚合
      统计；品质卡图来自 static.firestoneapp.com；启动时若本机装有 Firestone（Overwolf
      扩展），会读取其本地安装包提取关联牌数据，写入 HearthMate 的用户目录。

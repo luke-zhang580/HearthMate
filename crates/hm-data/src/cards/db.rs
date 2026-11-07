@@ -25,6 +25,7 @@ use super::{
     card_id_lookup_keys, compare_by_cost_then_name, strip_set_prefix, type_upper, CardData,
     CardDataWire,
 };
+use crate::cards::assemble_pools::{self, AssemblePools};
 use crate::cards::firestone::{self, FirestonePack};
 use crate::cards::mechanics::{self, CardRecord, FactsSource, SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS};
 use crate::cards::related::{self, related_data_entry_count, RelatedData, RelatedFetchError};
@@ -37,7 +38,9 @@ use crate::net::http_client::{gunzip_limited, HttpClient, HttpError, HttpRequest
 use crate::net::policy::{DEFAULT_FETCH_TIMEOUT_MS, DEFAULT_RETRY_BASE_DELAY_MS};
 use crate::net::sources::DataSourceBases;
 use crate::sync::lock;
-use hm_core::cards_db::{BgCard, BgMinionPool, MechanicFacts, RelatedGroups};
+use hm_core::cards_db::{
+    AssembleCardPool, AssembleMode, BgCard, BgMinionPool, MechanicFacts, RelatedGroups,
+};
 use hm_core::rules::gen_pool::{
     card_matches_gen_pool, gen_pool_card_of, GenPoolCard, GenPoolFilter,
 };
@@ -521,6 +524,8 @@ pub struct CardsDb {
     firestone_groups: IndexMap<String, Vec<String>>,
     pub firestone_version: Option<String>,
     pub firestone_related_count: usize,
+    /// 拼装牌的观测统计（随包快照，`card-support-questions.md` Q3）。
+    assemble_pools: AssemblePools,
 
     derived_standard: Option<IndexSet<String>>,
     derived_arena: Option<IndexSet<String>>,
@@ -571,6 +576,11 @@ impl CardsDb {
     /// 建库。构造时会读一次 `card-sets-v1.json`（离线启动直接吃上次派生结果）。
     #[must_use]
     pub fn new(cache_dir: impl Into<PathBuf>, opts: CardsDbOptions) -> Self {
+        let assemble_pools = opts
+            .bundled_dir
+            .as_deref()
+            .map(load_assemble_pools)
+            .unwrap_or_default();
         let mut db = Self {
             index: std::sync::Arc::new(CardIndex::default()),
             status: CardsDbStatus::Idle,
@@ -602,6 +612,7 @@ impl CardsDb {
             firestone_groups: IndexMap::new(),
             firestone_version: None,
             firestone_related_count: 0,
+            assemble_pools,
             derived_standard: None,
             derived_arena: None,
             standard_sets_state: PoolState::default(),
@@ -653,6 +664,7 @@ impl CardsDb {
             firestone_groups: self.firestone_groups.clone(),
             firestone_version: self.firestone_version.clone(),
             firestone_related_count: self.firestone_related_count,
+            assemble_pools: self.assemble_pools.clone(),
             derived_standard: self.derived_standard.clone(),
             derived_arena: self.derived_arena.clone(),
             standard_sets_state: self.standard_sets_state.clone(),
@@ -1939,6 +1951,15 @@ impl hm_core::CardsDb for CardsDb {
         (entry.unknown == 0).then(|| self.cards_of(&entry.ids))
     }
 
+    fn assemble_card_pool(
+        &self,
+        card_id: &str,
+        mode: AssembleMode,
+        class: Option<&str>,
+    ) -> Option<AssembleCardPool> {
+        self.assemble_pools.pool(card_id, mode, class).cloned()
+    }
+
     fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
         self.index
             .by_id
@@ -2515,6 +2536,17 @@ fn read_cache_meta_at(meta_path: &Path) -> Option<CardsCacheMeta> {
             .get("factsInherit")
             .and_then(|v| serde_json::from_value::<FactsInherit>(v.clone()).ok()),
     })
+}
+
+/// 随包的拼装统计快照（`card-support-questions.md` Q3）；读不到或形状不对时为空，拼装候选回落到卡面规则。
+fn load_assemble_pools(dir: &Path) -> AssemblePools {
+    let Ok(file) = std::fs::File::open(dir.join(assemble_pools::SNAPSHOT_FILE)) else {
+        return AssemblePools::default();
+    };
+    let reader = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
+    serde_json::from_reader::<_, Value>(reader)
+        .map(|raw| AssemblePools::from_snapshot(&raw))
+        .unwrap_or_default()
 }
 
 /// 只看随包快照的 build 号（B4-09）：解压开头 4 KB、找头部的 `"locale"` 与 `"build"`，
@@ -3222,6 +3254,45 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("mkdir");
         dir
+    }
+
+    /// `card-support-questions.md` Q3：随包目录里的拼装统计快照在建库时读入；没有随包目录或快照里没有这张牌时没有统计。
+    #[test]
+    fn bundled_assemble_pools_are_read_at_construction() {
+        use std::io::Write as _;
+        let dir = tmp_dir("assemble-pools");
+        let bundled = dir.join("bundled");
+        std::fs::create_dir_all(&bundled).expect("mkdir");
+        let body = json!({"version": 1, "modes": {"constructed": {"cards": {
+            "BE_004": {"bases": {"BE_204": 3}, "donors": {"BE_994": 2}}
+        }}}});
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(body.to_string().as_bytes()).expect("gzip");
+        std::fs::write(
+            bundled.join(assemble_pools::SNAPSHOT_FILE),
+            gz.finish().expect("gzip"),
+        )
+        .expect("write");
+        let db = CardsDb::new(
+            dir.join("cache"),
+            CardsDbOptions {
+                bundled_dir: Some(bundled),
+                ..CardsDbOptions::default()
+            },
+        );
+        let pool = |db: &CardsDb, id: &str| {
+            hm_core::CardsDb::assemble_card_pool(db, id, AssembleMode::Constructed, None)
+        };
+        assert_eq!(
+            pool(&db, "BE_004").and_then(|p| p.bases.get("BE_204").copied()),
+            Some(3)
+        );
+        assert!(pool(&db, "BE_571").is_none());
+        assert!(
+            pool(&db_in(&dir.join("bare")), "BE_004").is_none(),
+            "没有随包目录"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
