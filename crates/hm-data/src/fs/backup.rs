@@ -40,7 +40,7 @@
 //! | `backupCopyUserDataFiles` | [`backup_copy_user_data_files`] |
 //! | `backupCopyUserDataTree` | [`backup_copy_user_data_tree`] |
 //! | `restoreUserDataFiles` | [`crate::fs::restore::stage_restore`]（暂存 + 重启前换入；IR2-B-02 删了只在测试里用的同名副本） |
-//! | `listCorruptBackups` | [`list_corrupt_backups_from`]（按文件名分组；读目录的磁盘版生产零调用，IR2-B-09 删除） |
+//! | `listCorruptBackups` | `list_corrupt_backups_from`（按文件名分组；生产没有调用方，只在测试里编；读目录的磁盘版已删） |
 //! | `backupDigestOf` / `backupFileDigest` | [`BackupManifestEntry`]（sha256 由调用方提供，见下） |
 //! | `backupManifestJson` | [`backup_manifest_json`] |
 //! | `userDataFile` / `backupJoin` | [`user_data_file`] / [`backup_join`] |
@@ -918,6 +918,7 @@ pub fn publish_backup(
 }
 
 /// 一个目标文件的全部 `.corrupt-<ts>` 残留（TS `listCorruptBackups` 的元素）。
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorruptBackupGroup {
     /// 目标文件名（如 `matches.json`）。
@@ -929,6 +930,7 @@ pub struct CorruptBackupGroup {
 /// 恢复入口的候选（TS `listCorruptBackups`）：把 `.corrupt-<ts>` 残留按目标文件归类。
 ///
 /// 目标按名字升序，每组内部按时间戳降序（新的在前）。
+#[cfg(test)]
 #[must_use]
 pub fn list_corrupt_backups_from(names: &[String]) -> Vec<CorruptBackupGroup> {
     use indexmap::IndexMap;

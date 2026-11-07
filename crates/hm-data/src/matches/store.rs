@@ -1474,7 +1474,9 @@ impl MatchStore {
         self.archive_index().total
     }
 
-    /// 归档按月胜负（TS `archiveMonths()`）。
+    /// 归档按月胜负（TS `archiveMonths()`）。生产经 `get-archive-summary` 的回包取，这里给单测、集成测试
+    /// （`matches_volume`）与金标对拍用。
+    #[cfg(any(test, feature = "test-support"))]
     pub fn archive_months(&mut self) -> IndexMap<String, MatchSummaryBucket> {
         self.archive_index().months
     }
@@ -1652,11 +1654,12 @@ impl MatchStore {
 
     /// 按需含归档的全量记录（TS `allRecords`；去重口径同 [`MatchStore::page_view`]）。生产的 CSV / 导出
     /// 已全部改走 [`MatchStore::export_snapshot`]（IR2-H-11）；这里留给单测、集成测试（`matches_volume`）
-    /// 与 hm-app 的测试当「锁内全量」对拍基准——跨 crate 用，不能 `#[cfg(test)]`。
+    /// 与 hm-app 的测试当「锁内全量」对拍基准，跨 crate 的测试经 `test-support` 特性取。
     ///
     /// 要整条记录，归档部分现读一遍（不进缓存）；读失败时只给活动集并记 issue（B4-01）。
     /// 调用方持着 matches 锁时整段都在锁内——导出这类重活改走 [`MatchStore::export_snapshot`]
     /// （IR2-H-11：锁内只克隆活动集，归档读取 / 反序列化 / 去重在锁外）。
+    #[cfg(any(test, feature = "test-support"))]
     pub fn all_records(&mut self, include_archived: bool) -> Vec<MatchRecord> {
         let (records, archive_error) = self
             .export_snapshot(include_archived)

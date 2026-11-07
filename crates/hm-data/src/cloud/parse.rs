@@ -1567,14 +1567,6 @@ pub enum ConstructedSelection {
     },
 }
 
-impl ConstructedSelection {
-    /// 是否跨原型聚合。
-    #[must_use]
-    pub fn is_aggregate(&self) -> bool {
-        matches!(self, Self::Aggregate)
-    }
-}
-
 /* ═════════════════════════ 时间戳与整轮判定 ═════════════════════════ */
 
 /// 已有源自报时间取最早；缺报端点不否决（构筑明细通常无 `lastUpdated`）。

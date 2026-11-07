@@ -10,6 +10,11 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# 生产卡库直接注入快照（`cards_fixture::production_snapshot_db`）要 hm-data 只给测试开的入口；
+# 只由下面的自依赖打开，集成测试才拿得到。
+test-support = ["hm-data/test-support"]
+
 [dependencies]
 hm-core = { path = "../hm-core" }
 hm-data = { path = "../hm-data" }
@@ -21,6 +26,7 @@ flate2.workspace = true
 [dev-dependencies]
 hm-memory = { path = "../hm-memory", features = ["test-support"] }
 hm-core = { path = "../hm-core", features = ["test-support"] }
+hm-golden = { path = ".", features = ["test-support"] }
 # 只有 tests/ 下的对拍用 derive(Deserialize) 读夹具（TD-04）；库本体只用 serde_json::Value
 serde.workspace = true
 tempfile.workspace = true

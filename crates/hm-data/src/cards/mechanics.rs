@@ -117,7 +117,8 @@ pub(crate) enum FactsSource {
         from: i64,
         changed: BTreeSet<String>,
     },
-    /// Injected cards: their mechanics are the complete facts.
+    /// Injected cards (tests only): their mechanics are the complete facts.
+    #[cfg(any(test, feature = "test-support"))]
     AsGiven,
     Unknown,
 }
@@ -160,6 +161,7 @@ pub(crate) fn apply(
                 .collect();
             (Some(*from), states)
         }
+        #[cfg(any(test, feature = "test-support"))]
         FactsSource::AsGiven => (None, all(MechanicFacts::Reviewed)),
         FactsSource::Unknown => (None, all(MechanicFacts::Unknown)),
     }

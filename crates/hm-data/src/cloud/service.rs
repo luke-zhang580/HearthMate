@@ -2184,7 +2184,7 @@ mod tests {
 
         // 无卡组偏好 → 聚合并落盘
         let agg = svc.get_constructed_card_stats(&stub, &[], None, None);
-        assert!(agg.selection.expect("selection").is_aggregate());
+        assert_eq!(agg.selection, Some(ConstructedSelection::Aggregate));
         assert!(dir
             .join("constructed-cards-agg-legend-diamond-last-patch.json")
             .exists());
@@ -2208,7 +2208,7 @@ mod tests {
         .expect("write");
         let out = svc.get_constructed_card_stats(&stub, &["A".into()], None, None);
         assert_eq!(out.stats.expect("stats").len(), 1);
-        assert!(out.selection.expect("selection").is_aggregate());
+        assert_eq!(out.selection, Some(ConstructedSelection::Aggregate));
         assert_eq!(out.constructed_source_updated_at, Some(999.0));
         assert_eq!(
             svc.stale_updated_at,

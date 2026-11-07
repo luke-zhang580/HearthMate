@@ -745,16 +745,20 @@ impl CardsDb {
         load_cards_cache_only_phased(&cell, locale)
     }
 
-    /// 测试 / 离线场景：不经网络与缓存，直接注入卡牌数据；卡面上的 `mechanics` 就是全部补充事实。
+    /// 测试：不经网络与缓存，直接注入卡牌数据；卡面上的 `mechanics` 就是全部补充事实。
+    #[cfg(any(test, feature = "test-support"))]
     pub fn load_from_array(&mut self, raw: Vec<CardDataWire>) {
         self.inject(raw, None, &FactsSource::AsGiven);
     }
 
-    /// 离线快照保留其明确构建号；没有版本的数组不得继承上次卡库的版本。补充事实按“卡表就是这个 build”取。
+    /// 测试（金标读离线快照）：保留快照明确的构建号；没有版本的数组不得继承上次卡库的版本。补充事实按
+    /// “卡表就是这个 build”取。
+    #[cfg(any(test, feature = "test-support"))]
     pub fn load_from_array_with_build(&mut self, raw: Vec<CardDataWire>, build: Option<i64>) {
         self.inject(raw, build, &FactsSource::exact(build));
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn inject(&mut self, raw: Vec<CardDataWire>, build: Option<i64>, facts: &FactsSource) {
         self.index(raw, facts);
         self.build = build;
@@ -849,8 +853,9 @@ impl CardsDb {
 
     /* ---------------- 索引 ---------------- */
 
-    /// 整表重建索引：磁盘形态 [`CardDataWire`] 在这里、也只在这里转成内存形态
-    /// [`CardData`]（`hm_core::cards_db::CardData`）。
+    /// 测试注入卡表时整表重建索引（生产的分段加载直接调 `CardIndex::build`，磁盘形态 [`CardDataWire`]
+    /// 在那里转成内存形态 [`CardData`]）。
+    #[cfg(any(test, feature = "test-support"))]
     fn index(&mut self, raw: Vec<CardDataWire>, facts: &FactsSource) {
         self.card_validator = None;
         let locale = self.loaded_locale.clone();

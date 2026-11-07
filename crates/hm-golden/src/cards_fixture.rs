@@ -318,8 +318,11 @@ impl FixtureCardsDb {
 /// `cache_dir` 给一个空目录即可：生产库构造时会去读 `card-sets-v1.json`，读不到就回落
 /// 内置 `STANDARD_SETS`，夹具直接引用同一常量。
 ///
+/// 直接注入快照用的是 hm-data 只给测试开的入口，所以只在本 crate 的 `test-support` 特性下编（集成测试经自依赖打开）。
+///
 /// # Errors
 /// 快照文件读不到、gunzip 失败、或 `decodeCardsSnapshot` 拒绝（版本不符 / 结构不合法）。
+#[cfg(feature = "test-support")]
 pub fn production_snapshot_db(
     snapshot_path: &Path,
     cache_dir: &Path,
@@ -340,6 +343,7 @@ pub fn production_snapshot_db(
 ///
 /// # Panics
 /// 随包快照缺失或解码失败时 panic（随仓库入库，缺失不能当作通过）。
+#[cfg(feature = "test-support")]
 #[must_use]
 pub fn bundled_production_db() -> SharedProdDb {
     static CELL: OnceLock<Arc<hm_data::cards::CardsDb>> = OnceLock::new();
