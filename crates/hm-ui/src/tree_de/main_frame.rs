@@ -601,7 +601,7 @@ mod tests {
             "cardId": "CARD", "name": "Card", "cost": 3, "type": "MINION", "rarity": "RARE",
             "attack": 2, "health": 4, "mechanics": ["TAUNT"], "pos": 1
         });
-        check_keys(&lite, crate::tree_de::card_lite, true, "详情卡牌");
+        check_keys(&lite, super::super::cards::card_lite, true, "详情卡牌");
         let branch = json!({"label": "Deck", "cards": [lite], "poolSource": "deck"});
         check_keys(
             &branch,

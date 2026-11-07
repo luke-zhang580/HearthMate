@@ -584,15 +584,15 @@ pub(crate) fn overlay_row_style() -> CardRowStyle {
 
 /// 悬浮层 `CardRow` 行根上 TS 事后补的属性：定位标记 `(属性名, 值)`（`data-deck-main` / `data-my-hand` /
 /// `data-deck-known` / `data-deck-gained` / `data-opp-played` / `data-opp-deck` / `data-opp-package`；没有时值 `None`
-/// 即不出属性）、flex `order`（空串 = 不写）、行级单句提示 `data-tip`、生成牌的候选池三项（`data-possible-pool` /
-/// `-ids` / `-json`，只有对手面板给）。
+/// 即不出属性）、flex `order`（空串 = 不写）、行级单句提示 `data-tip`、生成牌的候选池锚点 `data-possible-pool`（只有
+/// 对手面板给；候选本身不进 DOM，卡牌大图按行身份回查当前帧）。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RowExtra {
     pub entity_id: Option<i64>,
     pub flag: (&'static str, Option<&'static str>),
     pub order: &'static str,
     pub tip: Option<String>,
-    pub possible: (Option<&'static str>, Option<String>, Option<String>),
+    pub possible_pool: Option<&'static str>,
 }
 
 /// 悬浮层的一行 `CardRow`（行样式 + [`RowExtra`] 透传到行根）。透传属性是 `CardRow` 视图类型的一部分：卡组 / 对手
@@ -620,14 +620,12 @@ pub(crate) fn overlay_card_row_at(
         flag: (flag_key, flag_value),
         order,
         tip,
-        possible: (pool, ids, json),
+        possible_pool,
     } = extra;
     let attrs = (
         custom_attribute("data-entity-id", entity_id.map(|n| n.to_string())),
         custom_attribute(flag_key, flag_value),
-        custom_attribute("data-possible-pool", pool),
-        custom_attribute("data-possible-ids", ids),
-        custom_attribute("data-possible-json", json),
+        custom_attribute("data-possible-pool", possible_pool),
         custom_attribute("data-tip", tip),
         inline_style(("order", order)),
     );

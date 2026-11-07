@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use hm_contract::card_id::{card_id_lookup_keys, strip_set_prefix};
-use hm_contract::types::CardDetailVM;
+use hm_contract::types::{CardDetailVM, PossibleCardVM};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{DomRect, Element, HtmlElement, Node};
@@ -42,8 +42,15 @@ const SYNERGY_ANY_SEL: &str = ".synergy, .synergy-src, .synergy-locked";
 
 /* ───────────────────────── 协同高亮（TS shared/overlay synergyKeySet / synergyLinked） ───────────────────────── */
 
+/// 候选池里的卡牌 id（空串不算）。
+fn pool_ids(pool: &[PossibleCardVM]) -> impl Iterator<Item = &str> {
+    pool.iter()
+        .map(|c| c.card_id.as_str())
+        .filter(|id| !id.is_empty())
+}
+
 /// 悬停协同键集合（TS `synergyKeySet`）：来源卡 + 衍生物 + 母卡 + 动态关联（含全部分支）+ 锚点的候选池，全部剥前缀。
-fn synergy_key_set(card_id: &str, det: &CardDetailVM, possible_ids: &str) -> HashSet<String> {
+fn synergy_key_set(card_id: &str, det: &CardDetailVM, pool: &[PossibleCardVM]) -> HashSet<String> {
     let dynamic = det
         .dynamic
         .iter()
@@ -58,7 +65,7 @@ fn synergy_key_set(card_id: &str, det: &CardDetailVM, possible_ids: &str) -> Has
                 .chain(d.branches.iter().flatten().flat_map(|b| &b.cards))
                 .map(|c| c.card_id.as_str())
         }))
-        .chain(possible_ids.split(',').filter(|id| !id.is_empty()))
+        .chain(pool_ids(pool))
         .map(|id| strip_set_prefix(id).to_owned())
         .collect()
 }
@@ -67,7 +74,7 @@ fn synergy_key_set(card_id: &str, det: &CardDetailVM, possible_ids: &str) -> Has
 /// `include_self` 时算），或它的「可能的牌」里有来源卡。
 fn synergy_linked(
     el_card_id: Option<&str>,
-    el_possible_ids: Option<&str>,
+    el_pool: &[PossibleCardVM],
     hover_key: &str,
     keys: &HashSet<String>,
     include_self: bool,
@@ -79,25 +86,41 @@ fn synergy_linked(
     if keys.contains(self_key) && (include_self || self_key != hover_key) {
         return true;
     }
-    el_possible_ids
-        .unwrap_or_default()
-        .split(',')
-        .filter(|k| !k.is_empty())
-        .any(|k| strip_set_prefix(k) == hover_key)
+    pool_ids(el_pool).any(|k| strip_set_prefix(k) == hover_key)
 }
 
 /// 一个元素的三档：`[.synergy, .synergy-src, .synergy-locked]`（TS `applySynergyKeys` 的逐元素判断）。
 fn synergy_marks(
     el_card_id: Option<&str>,
-    el_possible_ids: Option<&str>,
+    el_pool: &[PossibleCardVM],
     hover_key: &str,
     keys: &HashSet<String>,
     include_self: bool,
     locked: bool,
 ) -> [bool; 3] {
     let is_src = el_card_id.is_some_and(|id| !id.is_empty() && strip_set_prefix(id) == hover_key);
-    let linked = synergy_linked(el_card_id, el_possible_ids, hover_key, keys, include_self);
+    let linked = synergy_linked(el_card_id, el_pool, hover_key, keys, include_self);
     [linked, is_src, locked && (linked || is_src)]
+}
+
+/// `OverlayZoomCfg::possible_of`：候选池锚点（`data-possible-pool="1"`）的候选，按行身份回查本窗口帧（不订阅，
+/// `opp::anchor_pool`）；不是候选池锚点为 `None`，是而本帧没有那一行的候选时为空表。
+fn anchor_pool(anchor: &Element) -> Option<Vec<PossibleCardVM>> {
+    if anchor.get_attribute("data-possible-pool").as_deref() != Some("1") {
+        return None;
+    }
+    let entity_id = anchor.get_attribute("data-entity-id");
+    let card_id = anchor.get_attribute("data-card-id");
+    let pool = zoom_ctx().and_then(|ctx| {
+        ctx.state
+            .try_with_untracked(|s| {
+                let s = s.as_ref()?;
+                super::opp::anchor_pool(&s.opp, entity_id.as_deref(), card_id.as_deref())
+                    .map(<[PossibleCardVM]>::to_vec)
+            })
+            .flatten()
+    });
+    Some(pool.unwrap_or_default())
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -122,7 +145,7 @@ fn apply_synergy_keys(
         };
         let [linked, src, lock] = synergy_marks(
             el.get_attribute("data-card-id").as_deref(),
-            el.get_attribute("data-possible-ids").as_deref(),
+            &anchor_pool(&el).unwrap_or_default(),
             hover_key,
             keys,
             include_self,
@@ -184,8 +207,8 @@ fn zoom_ctx() -> Option<OverlayCtx> {
 }
 
 /// 弹层详情到达（TS `onDetails` → `popSynergy.note`）：算键集合、涂一遍并记下。
-fn note_pop_synergy(card_id: &str, det: &CardDetailVM, possible_ids: &str, locked: bool) {
-    let keys = synergy_key_set(card_id, det, possible_ids);
+fn note_pop_synergy(card_id: &str, det: &CardDetailVM, pool: &[PossibleCardVM], locked: bool) {
+    let keys = synergy_key_set(card_id, det, pool);
     apply_synergy_keys(card_id, &keys, false, locked);
     ZOOM.with_borrow_mut(|z| z.pop = Some((card_id.to_owned(), keys)));
 }
@@ -298,7 +321,7 @@ fn apply_mem_hover() {
         }
         match det {
             Some(det) => {
-                let keys = synergy_key_set(&id, &det, "");
+                let keys = synergy_key_set(&id, &det, &[]);
                 apply_synergy_keys(&id, &keys, true, false);
                 ZOOM.with_borrow_mut(|z| z.mem_keys = Some(keys));
             }
@@ -514,6 +537,7 @@ pub(crate) fn OverlayZoom() -> impl IntoView {
     let cfg = OverlayZoomCfg {
         gen_pool_search: gen_pool_search_enabled(ctx.solo),
         hover_root: in_hover_containers,
+        possible_of: anchor_pool,
         on_details: note_pop_synergy,
         on_details_invalidated: invalidate_details,
         on_pin_change: lock_pop_synergy,
@@ -540,6 +564,15 @@ mod tests {
         ids.iter().map(|s| (*s).to_owned()).collect()
     }
 
+    fn pool(ids: &[&str]) -> Vec<PossibleCardVM> {
+        ids.iter()
+            .map(|id| PossibleCardVM {
+                card_id: (*id).to_owned(),
+                ..PossibleCardVM::default()
+            })
+            .collect()
+    }
+
     // overlayFp.test.ts「synergyKeySet / synergyLinked：CORE_/VAN_ 归一；缓存键集合足以重涂」
     #[test]
     fn synergy_key_set_and_linked_match_ts() {
@@ -552,7 +585,11 @@ mod tests {
             }),
             ..CardDetailVM::default()
         };
-        let set = synergy_key_set("CORE_EX1_001", &det, "EX1_005,,CORE_EX1_006");
+        let set = synergy_key_set(
+            "CORE_EX1_001",
+            &det,
+            &pool(&["EX1_005", "", "CORE_EX1_006"]),
+        );
         let mut sorted: Vec<&str> = set.iter().map(String::as_str).collect();
         sorted.sort_unstable();
         assert_eq!(
@@ -560,18 +597,18 @@ mod tests {
             ["EX1_001", "EX1_002", "EX1_003", "EX1_004", "EX1_005", "EX1_006"]
         );
         let hover = "EX1_001";
-        let linked = |id: Option<&str>, pool: Option<&str>, include_self: bool| {
-            synergy_linked(id, pool, hover, &set, include_self)
+        let linked = |id: Option<&str>, el_pool: &[&str], include_self: bool| {
+            synergy_linked(id, &pool(el_pool), hover, &set, include_self)
         };
-        assert!(linked(Some("CORE_EX1_002"), None, false));
-        assert!(!linked(Some("EX1_999"), None, false));
-        assert!(!linked(None, None, false));
+        assert!(linked(Some("CORE_EX1_002"), &[], false));
+        assert!(!linked(Some("EX1_999"), &[], false));
+        assert!(!linked(None, &[], false));
         // 自身：默认不高亮；内存读卡悬停 includeSelf 时高亮
-        assert!(!linked(Some("EX1_001"), None, false));
-        assert!(linked(Some("VAN_EX1_001"), None, true));
+        assert!(!linked(Some("EX1_001"), &[], false));
+        assert!(linked(Some("VAN_EX1_001"), &[], true));
         // 未知生成牌的可能池含悬停卡 → 高亮
-        assert!(linked(Some("EX1_777"), Some("EX1_888,CORE_EX1_001"), false));
-        assert!(!linked(Some("EX1_777"), Some("EX1_888"), false));
+        assert!(linked(Some("EX1_777"), &["EX1_888", "CORE_EX1_001"], false));
+        assert!(!linked(Some("EX1_777"), &["EX1_888"], false));
     }
 
     /// 抽牌池分两支（克洛诺戈尔：你抽到的 / 对手抽走的，`cards` 只填第一支）：两支的牌都进协同键集合。
@@ -595,9 +632,9 @@ mod tests {
             }),
             ..CardDetailVM::default()
         };
-        let set = synergy_key_set("SRC", &det, "");
+        let set = synergy_key_set("SRC", &det, &[]);
         assert_eq!(set, keys(&["SRC", "SELF_1", "OPP_1"]));
-        assert!(synergy_linked(Some("OPP_1"), None, "SRC", &set, false));
+        assert!(synergy_linked(Some("OPP_1"), &[], "SRC", &set, false));
     }
 
     // overlayHandHighlightDom.test.ts ②④⑥：受影响行 .synergy、来源行 .synergy-src、钉住整组 .synergy-locked、
@@ -611,9 +648,9 @@ mod tests {
             }),
             ..CardDetailVM::default()
         };
-        let set = synergy_key_set("D1", &det, "");
+        let set = synergy_key_set("D1", &det, &[]);
         let marks =
-            |id: &str, locked: bool| synergy_marks(Some(id), None, "D1", &set, false, locked);
+            |id: &str, locked: bool| synergy_marks(Some(id), &[], "D1", &set, false, locked);
         assert_eq!(marks("H1", false), [true, false, false]);
         assert_eq!(marks("H2", false), [true, false, false]);
         assert_eq!(
@@ -629,16 +666,16 @@ mod tests {
         // ⑥ 内存悬停命中手牌：includeSelf
         let mem = keys(&["H1", "D1"]);
         assert_eq!(
-            synergy_marks(Some("H1"), None, "H1", &mem, true, false),
+            synergy_marks(Some("H1"), &[], "H1", &mem, true, false),
             [true, true, false]
         );
         assert_eq!(
-            synergy_marks(Some("D1"), None, "H1", &mem, true, false),
+            synergy_marks(Some("D1"), &[], "H1", &mem, true, false),
             [true, false, false]
         );
         // 没有 data-card-id 的元素什么也不涂
         assert_eq!(
-            synergy_marks(Some(""), None, "H1", &mem, true, true),
+            synergy_marks(Some(""), &[], "H1", &mem, true, true),
             [false, false, false]
         );
     }

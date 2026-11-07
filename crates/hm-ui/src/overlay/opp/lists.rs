@@ -11,8 +11,8 @@ use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
 use super::{
-    card_id_opt, cost_i32, keyed_rows, order, overlay_card_row, possible_attrs, premium_u8,
-    row_keys, row_style, times, ui, RowExtra, RowKey,
+    card_id_opt, cost_i32, keyed_rows, order, overlay_card_row, pool_flag, premium_u8, row_keys,
+    row_style, times, ui, RowExtra, RowKey,
 };
 use crate::components::card_row::{CardRowData, RowMark};
 use crate::i18n::Tr;
@@ -327,7 +327,7 @@ fn summoned_row_view(tr: Tr, c: &OppSummonedVM) -> impl IntoView {
     let extra = RowExtra {
         order: order::SUMMONED,
         tip,
-        possible: possible_attrs(c.possible_cards.as_ref()),
+        possible_pool: pool_flag(c.possible_cards.as_ref()),
         ..RowExtra::default()
     };
     overlay_card_row(data, style, extra)

@@ -16,7 +16,7 @@ use hm_contract::types::OppHandCardVM;
 use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
-use super::{hand_drawer, index_keys, keyed_rows, order, possible_attrs, ui};
+use super::{hand_drawer, index_keys, keyed_rows, order, pool_flag, ui};
 use crate::components::card_art_tile_css;
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
@@ -460,7 +460,7 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
     } = hand_row(tr, c);
     let (kv_json, kv_title) = tip_kv_attrs(&kv).unzip();
     let background = card_id.as_deref().map(card_art_tile_css);
-    let (pool_flag, possible_ids, possible_json) = possible_attrs(c.possible_cards.as_ref());
+    let possible_pool = pool_flag(c.possible_cards.as_ref());
     let name_tip = (!name.is_empty()).then(|| name.clone());
     let marks = (!marks.is_empty()).then(|| marks_view(marks));
     let pool = pool.map(|p| view! { <span class="pool-tag">{p}</span> });
@@ -474,9 +474,7 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
             data-opp-hand="1"
             data-entity-id=c.entity_id.map(|id| id.to_string())
             data-opening-coin=(c.opening_coin == Some(true)).then_some("1")
-            data-possible-pool=pool_flag
-            data-possible-ids=possible_ids
-            data-possible-json=possible_json
+            data-possible-pool=possible_pool
             style:order={order::HAND}
             style:background-image=background
         >
@@ -869,7 +867,7 @@ mod tests {
         assert_eq!(hand_chip(tr, &aged_only).icon, None);
     }
 
-    /// 候选池三项透传到行（交给 `#card-pop` 的候选池）。
+    /// 有候选的手牌行挂候选池锚点（交给 `#card-pop`，候选由卡牌大图按实体编号回查当前帧）。
     #[test]
     fn possible_cards_reach_the_row_attrs() {
         let card = OppHandCardVM {
@@ -880,7 +878,6 @@ mod tests {
             }]),
             ..OppHandCardVM::default()
         };
-        let (pool, ids, _) = possible_attrs(card.possible_cards.as_ref());
-        assert_eq!((pool, ids.as_deref()), (Some("1"), Some("X")));
+        assert_eq!(pool_flag(card.possible_cards.as_ref()), Some("1"));
     }
 }

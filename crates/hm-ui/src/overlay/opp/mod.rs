@@ -375,25 +375,38 @@ fn row_style(extra: &'static str) -> CardRowStyle {
     style
 }
 
-/// 生成牌的候选池（TS `row.dataset.possiblePool / possibleIds / possibleJson`，交给 `#card-pop` 展开）：
-/// `(data-possible-pool, data-possible-ids, data-possible-json)`；池为空时三项都不写。
-fn possible_attrs(
-    cards: Option<&Vec<PossibleCardVM>>,
-) -> (Option<&'static str>, Option<String>, Option<String>) {
-    match cards.filter(|c| !c.is_empty()) {
-        Some(cards) => (
-            Some("1"),
-            Some(
-                cards
-                    .iter()
-                    .map(|c| c.card_id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ),
-            serde_json::to_string(cards).ok(),
-        ),
-        None => (None, None, None),
-    }
+/// 生成牌的候选池锚点（TS `row.dataset.possiblePool`，交给 `#card-pop` 展开）：池为空时不写。候选本身不进 DOM，
+/// 卡牌大图与协同高亮按行身份回查当前帧（[`anchor_pool`]）。
+fn pool_flag(cards: Option<&Vec<PossibleCardVM>>) -> Option<&'static str> {
+    cards.is_some_and(|c| !c.is_empty()).then_some("1")
+}
+
+/// 候选池锚点（`data-possible-pool="1"`）在本帧对应的候选：对手手牌——面板行与卡下胶囊——带 `data-entity-id`，按实体
+/// 编号找；衍生 / 召唤行按 `data-card-id` 找（宿主按卡牌 id 归并，一种牌一行）。找不到那一行或那一行没有候选为 `None`。
+pub(super) fn anchor_pool<'a>(
+    o: &'a OppVM,
+    entity_id: Option<&str>,
+    card_id: Option<&str>,
+) -> Option<&'a [PossibleCardVM]> {
+    let pool = match entity_id {
+        Some(id) => {
+            let id = id.parse::<i64>().ok()?;
+            o.hand
+                .iter()
+                .find(|c| c.entity_id == Some(id))?
+                .possible_cards
+                .as_ref()
+        }
+        None => {
+            let id = card_id?;
+            o.summoned
+                .iter()
+                .find(|s| s.card_id == id)?
+                .possible_cards
+                .as_ref()
+        }
+    };
+    pool.map(Vec::as_slice)
 }
 
 /// `data-klass` 的记忆步（审计 b #61）：面板不跟帧时留上次的值（TS 早退不碰），不摘、不读本帧；跟帧时取 `read`。
@@ -545,30 +558,69 @@ mod tests {
         assert_eq!(card_id_opt("CS2_029").as_deref(), Some("CS2_029"));
     }
 
-    /// 候选池三项与 TS `possibleIds.join(',')` / `JSON.stringify(possibleCards)` 同形；空池不写。
-    #[test]
-    fn possible_pool_attrs() {
-        let cards = vec![
-            PossibleCardVM {
-                card_id: "A".to_owned(),
-                name: "甲".to_owned(),
+    fn possible(ids: &[&str]) -> Vec<PossibleCardVM> {
+        ids.iter()
+            .map(|id| PossibleCardVM {
+                card_id: (*id).to_owned(),
+                name: format!("{id}名"),
                 cost: 1,
-            },
-            PossibleCardVM {
-                card_id: "B".to_owned(),
-                name: "乙\"".to_owned(),
-                cost: 2,
-            },
-        ];
-        let (pool, ids, json) = possible_attrs(Some(&cards));
-        assert_eq!(pool, Some("1"));
-        assert_eq!(ids.as_deref(), Some("A,B"));
+            })
+            .collect()
+    }
+
+    /// 候选池锚点只在池非空时写（TS `if (possibleCards.length)`）。
+    #[test]
+    fn pool_flag_only_for_non_empty_pools() {
+        assert_eq!(pool_flag(Some(&possible(&["A", "B"]))), Some("1"));
+        assert_eq!(pool_flag(Some(&Vec::new())), None);
+        assert_eq!(pool_flag(None), None);
+    }
+
+    /// 锚点回查本帧：手牌（面板行与卡下胶囊）按实体编号，衍生行按卡牌 id；找不到那一行、那一行没有候选、实体编号读不出
+    /// 时都没有候选。
+    #[test]
+    fn anchor_pool_finds_the_row_in_the_frame() {
+        let opp = OppVM {
+            hand: vec![
+                OppHandCardVM {
+                    entity_id: Some(41),
+                    possible_cards: Some(possible(&["P1", "P2"])),
+                    ..OppHandCardVM::default()
+                },
+                OppHandCardVM {
+                    entity_id: Some(42),
+                    ..OppHandCardVM::default()
+                },
+            ],
+            summoned: vec![hm_contract::types::OppSummonedVM {
+                card_id: "TOKEN".to_owned(),
+                possible_cards: Some(possible(&["S1"])),
+                ..hm_contract::types::OppSummonedVM::default()
+            }],
+            ..OppVM::default()
+        };
+        let ids = |pool: Option<&[PossibleCardVM]>| {
+            pool.map(|p| p.iter().map(|c| c.card_id.clone()).collect::<Vec<_>>())
+        };
         assert_eq!(
-            json.as_deref(),
-            Some(r#"[{"cardId":"A","name":"甲","cost":1},{"cardId":"B","name":"乙\"","cost":2}]"#)
+            ids(anchor_pool(&opp, Some("41"), Some("CRE"))),
+            Some(vec!["P1".to_owned(), "P2".to_owned()]),
+            "带实体编号按手牌找，不看卡牌 id"
         );
-        assert_eq!(possible_attrs(Some(&Vec::new())), (None, None, None));
-        assert_eq!(possible_attrs(None), (None, None, None));
+        assert_eq!(
+            anchor_pool(&opp, Some("42"), None),
+            None,
+            "那张手牌没有候选"
+        );
+        assert_eq!(anchor_pool(&opp, Some("43"), None), None, "手里没有这张");
+        assert_eq!(anchor_pool(&opp, Some("x"), None), None);
+        assert_eq!(
+            ids(anchor_pool(&opp, None, Some("TOKEN"))),
+            Some(vec!["S1".to_owned()]),
+            "衍生行按卡牌 id 找"
+        );
+        assert_eq!(anchor_pool(&opp, None, Some("OTHER")), None);
+        assert_eq!(anchor_pool(&opp, None, None), None);
     }
 
     /// 正文形状只数结构（行数 / 区块），不收行内数值：打出同一张牌第二次不触发 zoom 适配。

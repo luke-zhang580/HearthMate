@@ -24,7 +24,7 @@ pub(crate) use archetypes::{
     archetype_applied, archetype_matrix, archetype_report, archetype_reverted,
 };
 pub(crate) use builder::{decode_deck, encode_deck, hero_dbf, search_cards};
-pub(crate) use cards::{card_detail, card_lite};
+pub(crate) use cards::card_detail;
 pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
 pub(crate) use enums::{
     arena_mode_set_result, skin_base, skin_bg_fit, skin_bg_mode, skin_class_scheme,

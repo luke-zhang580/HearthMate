@@ -367,8 +367,6 @@ fn size_key(r: &ChipRow) -> String {
         entity_id: _,
         opening_coin: _,
         possible_pool: _,
-        possible_ids: _,
-        possible_json: _,
         tip_kv: _,
         tip_title: _,
         title: _,
@@ -581,8 +579,6 @@ struct ChipRow {
     entity_id: Option<String>,
     opening_coin: bool,
     possible_pool: bool,
-    possible_ids: Option<String>,
-    possible_json: Option<String>,
     tip_kv: Option<String>,
     tip_title: Option<String>,
     /// 原生 `title`（键值表的降级说明）
@@ -616,22 +612,14 @@ fn pop_anchor_id(c: &OppHandCardVM) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// 候选池三件套（TS `buildMarkerChip` 末段）：未知生成牌（无本体、有创建者）挂 `data-possible-pool`；
-/// 有候选列表时再挂 id 串与整份 JSON（`JSON.stringify(c.possibleCards)`，字段序同契约）。
-fn possible_pool(c: &OppHandCardVM) -> (bool, Option<String>, Option<String>) {
+/// 候选池锚点（TS `buildMarkerChip` 末段）：未知生成牌（无本体、有创建者）或有候选列表时挂 `data-possible-pool`。
+/// 候选本身不进 DOM，卡牌大图按 `data-entity-id` 回查当前帧（没有候选列表时退回创建者 `related`）。
+fn possible_pool(c: &OppHandCardVM) -> bool {
     let unknown_created = c.card_id.as_deref().is_none_or(str::is_empty)
         && c.creator_card_id
             .as_deref()
             .is_some_and(|id| !id.is_empty());
-    let list = c.possible_cards.as_deref().filter(|l| !l.is_empty());
-    let ids = list.map(|l| {
-        l.iter()
-            .map(|p| p.card_id.as_str())
-            .collect::<Vec<_>>()
-            .join(",")
-    });
-    let json = list.and_then(|l| serde_json::to_string(l).ok());
-    (unknown_created || list.is_some(), ids, json)
+    unknown_created || c.possible_cards.as_deref().is_some_and(|l| !l.is_empty())
 }
 
 /// 具名生成池的名字（TS `poolKeyLabel`：`pool.<key>`，表里没有的池退回原始键名）。
@@ -751,7 +739,6 @@ fn chip_row(
 ) -> ChipRow {
     let (left_vh, top_vh) = hand_arc_offset_vh(slot.n, slot.ix);
     let drop = slot.drop.map(|(d, _)| d);
-    let (pool, pool_ids, pool_json) = card.map_or((false, None, None), possible_pool);
     let (tip_kv, tip_title, title) = card.map_or((None, None, None), |c| chip_tip(tr, c, chip));
     let opening_coin = card.is_some_and(|c| c.opening_coin == Some(true));
     ChipRow {
@@ -768,9 +755,7 @@ fn chip_row(
         card_id: card.and_then(pop_anchor_id),
         entity_id: card.and_then(|c| c.entity_id).map(|id| id.to_string()),
         opening_coin,
-        possible_pool: pool,
-        possible_ids: pool_ids,
-        possible_json: pool_json,
+        possible_pool: card.is_some_and(possible_pool),
         tip_kv,
         tip_title,
         title,
@@ -880,8 +865,6 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
             data-entity-id=r.entity_id.clone()
             data-opening-coin=r.opening_coin.then_some("1")
             data-possible-pool=r.possible_pool.then_some("1")
-            data-possible-ids=r.possible_ids.clone()
-            data-possible-json=r.possible_json.clone()
             data-tip-kv=r.tip_kv.clone()
             data-tip-title=r.tip_title.clone()
             title=r.title.clone()
@@ -1088,16 +1071,9 @@ mod tests {
         assert_eq!(stolen.badge, Some("#i-steal"));
         assert_eq!(aged.buffs.as_deref(), Some("1"));
         assert_eq!(aged.class, "ohm-chip aged", "久持（≥4 回合）挂 .aged");
-        // ④ 生成牌的候选池三件套
+        // ④ 生成牌挂候选池锚点（候选由卡牌大图按 data-entity-id 回查当前帧）
         assert!(created.possible_pool);
-        assert_eq!(created.possible_ids.as_deref(), Some("P1,P2"));
-        assert_eq!(
-            created.possible_json.as_deref(),
-            Some(
-                r#"[{"cardId":"P1","name":"导弹","cost":5},{"cardId":"P2","name":"爆弹","cost":5}]"#
-            )
-        );
-        assert!(!known.possible_pool && known.possible_ids.is_none());
+        assert!(!known.possible_pool);
         // 键值表：有来源行；标题是卡名，未知牌不写标题
         let kv: Vec<(String, String)> =
             serde_json::from_str(created.tip_kv.as_deref().unwrap_or("[]")).unwrap_or_default();
@@ -1206,20 +1182,19 @@ mod tests {
     fn anchor_and_pool_follow_js_truthiness() {
         let mut c = card(1, OppHandOrigin::Created);
         assert_eq!(pop_anchor_id(&c), None);
-        assert_eq!(possible_pool(&c), (false, None, None));
+        assert!(!possible_pool(&c));
         c.creator_card_id = Some("CRE".to_owned());
         assert_eq!(pop_anchor_id(&c).as_deref(), Some("CRE"));
-        assert!(
-            possible_pool(&c).0,
-            "未知生成牌（有创建者）挂 possible-pool"
-        );
+        assert!(possible_pool(&c), "未知生成牌（有创建者）挂 possible-pool");
         // `cardId ?? creatorCardId`：本体是空串时取到的就是空串，不设锚点也不回退到创建者
         c.card_id = Some(String::new());
         assert_eq!(pop_anchor_id(&c), None);
-        assert!(possible_pool(&c).0, "空串本体按「没有本体」算");
+        assert!(possible_pool(&c), "空串本体按「没有本体」算");
         c.card_id = Some("X".to_owned());
         assert_eq!(pop_anchor_id(&c).as_deref(), Some("X"));
-        assert!(!possible_pool(&c).0);
+        assert!(!possible_pool(&c));
+        c.possible_cards = Some(vec![PossibleCardVM::default()]);
+        assert!(possible_pool(&c), "有候选列表就挂");
     }
 
     /// r14-host-gaps：「入手回合」行读宿主 `OppHandMarkerChipVM.round`，不再从胶囊文案 `UiText` 的变量里抠——文案键

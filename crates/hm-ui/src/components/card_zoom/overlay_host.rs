@@ -12,14 +12,14 @@
 //! - 文字浮窗打开时清空卡图会话（TS 只换 DOM、控制器状态照留，之后一帧 `reconcile` 会把文字浮窗挪回旧卡牌行旁）；
 //!   协同高亮照 TS 留到文字浮窗收起（`hide_text_pop` → 完整 hide → `onHide`）才清。
 //! - 图例让位（TS `releaseLegend`：指针落到卡牌锚点就摘 `.text-mode`）不单做：卡图 250 ms 后接管时文字浮窗整体撤掉。
-//! - `data-possible-json` 里解不出的单项跳过（TS 原样塞进网格）；整组都解不出时退回创建者 `related`。
+//! - 「可能的牌」不经 DOM 里的 JSON（TS `data-possible-json`）：锚点只挂 `data-possible-pool="1"`，候选由
+//!   [`OverlayZoomCfg::possible_of`] 按行身份回查当前帧。
 
 use std::cell::Cell;
 use std::sync::Arc;
 
-use hm_contract::types::{CardDetailVM, CardLiteVM};
+use hm_contract::types::{CardDetailVM, CardLiteVM, PossibleCardVM};
 use leptos::prelude::*;
-use serde_json::Value;
 use wasm_bindgen::JsCast;
 use web_sys::{DomRect, Element, Event, HtmlElement, KeyboardEvent, MouseEvent, Node};
 
@@ -58,8 +58,12 @@ pub(crate) struct OverlayZoomCfg {
     pub gen_pool_search: bool,
     /// 节点在不在悬停容器里（TS `OVERLAY_HOVER_CONTAINERS` 逐项 `bindHoverContainer`）
     pub hover_root: fn(&Node) -> bool,
-    /// 详情到达（TS `onDetails` → `popSynergy.note`）：cardId、详情、锚点 `data-possible-ids`、当前是否钉住
-    pub on_details: fn(&str, &CardDetailVM, &str, bool),
+    /// 锚点的候选池（不订阅）：不是候选池锚点（没有 `data-possible-pool="1"`）为 `None`；是的话为本帧那一行的候选，
+    /// 可能为空（未知生成牌没有候选列表）
+    pub possible_of: fn(&Element) -> Option<Vec<PossibleCardVM>>,
+    /// 详情到达（TS `onDetails` → `popSynergy.note`）：cardId、详情、锚点的候选（TS `anchor.dataset.possibleIds`）、
+    /// 当前是否钉住
+    pub on_details: fn(&str, &CardDetailVM, &[PossibleCardVM], bool),
     /// 详情来源变更或开始新请求：清理旧详情的协同缓存。
     pub on_details_invalidated: fn(),
     /// 钉住态变化（TS `onPinChange` → `popSynergy.setLocked`）
@@ -92,8 +96,7 @@ struct TextPop {
     place: TextPlace,
 }
 
-/// 「可能的牌」来源（TS `buildPopSideBlocks` 的 `usePossible`）：不用 / 用创建者 `related` / 用锚点
-/// `data-possible-json`。
+/// 「可能的牌」来源（TS `buildPopSideBlocks` 的 `usePossible`）：不用 / 用创建者 `related` / 用锚点那一行的候选。
 #[derive(Clone, Debug, Default, PartialEq)]
 enum PossibleSrc {
     #[default]
@@ -199,38 +202,36 @@ fn pop_art_max_height_vh(over_px: f64, art_px: f64, inner_h: f64, start_vh: f64)
     ART_MIN_VH.max(start_vh.min(stepped))
 }
 
-/// 锚点 `data-possible-json`（TS `JSON.parse` 后 `Array.isArray && length > 0` 才用）：解不出 / 不是非空数组为
-/// `None`；数组里形状不对的单项跳过。
-fn possible_cards(raw: &str) -> Option<Vec<CardLiteVM>> {
-    let value: Value = serde_json::from_str(raw).ok()?;
-    let items = value.as_array().filter(|a| !a.is_empty())?;
-    Some(
-        items
-            .iter()
-            .filter_map(|v| crate::tree_de::card_lite(v).ok())
+/// 候选 → 侧栏网格的卡（只有 id / 名 / 费，其余缺省）。
+fn possible_lites(cards: Vec<PossibleCardVM>) -> Arc<Vec<CardLiteVM>> {
+    Arc::new(
+        cards
+            .into_iter()
+            .map(|c| CardLiteVM {
+                card_id: c.card_id,
+                name: c.name,
+                cost: c.cost,
+                ..CardLiteVM::default()
+            })
             .collect(),
     )
 }
 
-/// 锚点上的「可能的牌」来源（TS `usePossible = possiblePool && anchor.dataset.possiblePool === '1'`）。
-fn possible_src(possible_pool: Option<&str>, possible_json: Option<&str>) -> PossibleSrc {
-    if possible_pool != Some("1") {
-        return PossibleSrc::Off;
-    }
-    match possible_json.and_then(possible_cards) {
-        Some(cards) if !cards.is_empty() => PossibleSrc::Cards(Arc::new(cards)),
-        _ => PossibleSrc::Related,
+/// 锚点上的「可能的牌」来源（TS `usePossible = possiblePool && anchor.dataset.possiblePool === '1'`）：不是候选池锚点
+/// 不用；有候选铺候选，没有候选退回创建者 `related`。
+fn possible_src(pool: Option<Vec<PossibleCardVM>>) -> PossibleSrc {
+    match pool {
+        None => PossibleSrc::Off,
+        Some(cards) if cards.is_empty() => PossibleSrc::Related,
+        Some(cards) => PossibleSrc::Cards(possible_lites(cards)),
     }
 }
 
-fn possible_from_anchor(anchor: &Element) -> PossibleSrc {
+fn possible_from_anchor(o: &OverlayHost, anchor: &Element) -> PossibleSrc {
     if anchor.get_attribute("data-opening-coin").as_deref() == Some("1") {
         PossibleSrc::CardOnly
     } else {
-        possible_src(
-            anchor.get_attribute("data-possible-pool").as_deref(),
-            anchor.get_attribute("data-possible-json").as_deref(),
-        )
+        possible_src((o.cfg.possible_of)(anchor))
     }
 }
 
@@ -300,7 +301,7 @@ fn clear_possible(o: &OverlayHost) {
 
 /* ───────────────────────── 差异点实现（OPS） ───────────────────────── */
 
-/// TS `showPoolOnly`：内容全部现成（`data-possible-json`），不发 IPC、不建卡图区；池子为空时收起，不留空壳弹层。
+/// TS `showPoolOnly`：内容全部现成（锚点那一行的候选），不发 IPC、不建卡图区；池子为空时收起，不留空壳弹层。
 fn show_pool_only(o: &OverlayHost, req: ShowReq) {
     let Some(st) = store() else {
         return;
@@ -313,9 +314,7 @@ fn show_pool_only(o: &OverlayHost, req: ShowReq) {
     } = req;
     let cards = anchor
         .as_ref()
-        .and_then(|a| a.get_attribute("data-possible-json"))
-        .as_deref()
-        .and_then(possible_cards)
+        .and_then(o.cfg.possible_of)
         .filter(|cards| !cards.is_empty());
     let Some(cards) = cards else {
         zoom_hide();
@@ -335,7 +334,7 @@ fn show_pool_only(o: &OverlayHost, req: ShowReq) {
     });
     clear_text(o);
     set_if_ne(o.meta, None);
-    o.possible.set(PossibleSrc::Cards(Arc::new(cards)));
+    o.possible.set(PossibleSrc::Cards(possible_lites(cards)));
     st.detail.set(Detail::Pending);
     st.shown.set(Some(Shown {
         card_id: POOL_ONLY_CARD_ID.to_owned(),
@@ -357,7 +356,7 @@ fn begin_show(o: &OverlayHost, anchor: Option<&Element>, retain_anchor: bool) {
     // 点关联卡（retainAnchor）不用「可能的牌」：那是另一张牌的详情
     let possible = anchor
         .filter(|_| !retain_anchor)
-        .map_or(PossibleSrc::Off, possible_from_anchor);
+        .map_or(PossibleSrc::Off, |a| possible_from_anchor(o, a));
     o.possible.set(possible);
 }
 
@@ -369,7 +368,7 @@ fn refresh_possible(o: &OverlayHost) {
             .flatten()
     });
     let Some(anchor) = anchor else { return };
-    let possible = possible_from_anchor(&anchor);
+    let possible = possible_from_anchor(o, &anchor);
     let pool_only = store().is_some_and(|st| {
         st.shown
             .with_untracked(|s| s.as_ref().is_some_and(|s| s.pool_only))
@@ -389,13 +388,10 @@ fn invalidate_details(o: &OverlayHost) {
 
 fn after_details(o: &OverlayHost, card_id: &str, det: &CardDetailVM) {
     // TS `anchor.dataset.possibleIds`：锚点取会话里最新的那个（列表重建后 reconcile 已换新锚点）
-    let possible_ids = with_session(|s| {
-        s.anchor
-            .as_ref()
-            .and_then(|a| a.get_attribute("data-possible-ids"))
-    })
-    .unwrap_or_default();
-    (o.cfg.on_details)(card_id, det, &possible_ids, is_pinned());
+    let pool = with_session(|s| s.anchor.clone())
+        .and_then(|a| (o.cfg.possible_of)(&a))
+        .unwrap_or_default();
+    (o.cfg.on_details)(card_id, det, &pool, is_pinned());
     o.meta.set((o.cfg.meta_line)(card_id));
 }
 
@@ -1041,42 +1037,41 @@ mod tests {
         assert_eq!(grid_cols(Some("-2"), true), 2.0);
     }
 
-    // overlayCardPopPoolDom.test.ts 的池子：两张候选都铺出来；损坏 / 空数组不算池子
-    #[test]
-    fn possible_cards_parse_like_ts() {
-        let raw = r#"[{"cardId":"P1","name":"爪牙甲","cost":1},{"cardId":"P2","name":"爪牙乙","cost":1}]"#;
-        let cards = possible_cards(raw).unwrap_or_default();
-        assert_eq!(
-            cards.iter().map(|c| c.card_id.as_str()).collect::<Vec<_>>(),
-            ["P1", "P2"]
-        );
-        assert!(possible_cards("[]").is_none());
-        assert!(possible_cards("{oops").is_none());
-        assert!(possible_cards(r#"{"cardId":"P1"}"#).is_none());
-        // 形状不对的单项跳过
-        let mixed = possible_cards(r#"[{"cardId":"P1","name":"a","cost":1},{"name":"b"}]"#)
-            .unwrap_or_default();
-        assert_eq!(mixed.len(), 1);
+    fn possible(id: &str, name: &str) -> PossibleCardVM {
+        PossibleCardVM {
+            card_id: id.to_owned(),
+            name: name.to_owned(),
+            cost: 1,
+        }
     }
 
+    // overlayCardPopPoolDom.test.ts 的池子：两张候选都铺出来（只有 id / 名 / 费）；不是池锚点不用；池锚点没有候选时退回
+    // 创建者 related
     #[test]
-    fn possible_src_needs_flag_and_prefers_json() {
-        assert!(matches!(possible_src(None, None), PossibleSrc::Off));
+    fn possible_src_needs_a_pool_anchor_and_prefers_its_cards() {
+        assert!(matches!(possible_src(None), PossibleSrc::Off));
         assert!(matches!(
-            possible_src(Some("0"), Some(r#"[{"cardId":"P1","name":"a","cost":1}]"#)),
-            PossibleSrc::Off
-        ));
-        assert!(matches!(
-            possible_src(Some("1"), None),
+            possible_src(Some(Vec::new())),
             PossibleSrc::Related
         ));
-        assert!(matches!(
-            possible_src(Some("1"), Some("[]")),
-            PossibleSrc::Related
-        ));
-        match possible_src(Some("1"), Some(r#"[{"cardId":"P1","name":"a","cost":1}]"#)) {
-            PossibleSrc::Cards(cards) => assert_eq!(cards.len(), 1),
-            other => panic!("应取 data-possible-json：{other:?}"),
+        match possible_src(Some(vec![
+            possible("P1", "爪牙甲"),
+            possible("P2", "爪牙乙"),
+        ])) {
+            PossibleSrc::Cards(cards) => assert_eq!(
+                *cards,
+                [
+                    CardLiteVM {
+                        name: "爪牙甲".to_owned(),
+                        ..lite("P1")
+                    },
+                    CardLiteVM {
+                        name: "爪牙乙".to_owned(),
+                        ..lite("P2")
+                    },
+                ]
+            ),
+            other => panic!("应取锚点那一行的候选：{other:?}"),
         }
     }
 
