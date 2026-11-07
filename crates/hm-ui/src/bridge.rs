@@ -33,8 +33,8 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use hm_contract::ipc::{
-    decode_stream_message, ArchetypeRefreshReply, IpcReply, IpcResult, StateStreamSubscribed,
-    StreamKind, STATE_STREAM_FORMAT,
+    commands, decode_stream_message, events, ArchetypeRefreshReply, IpcReply, IpcResult,
+    StateStreamSubscribed, StreamKind, STATE_STREAM_FORMAT,
 };
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use serde::de::DeserializeOwned;
@@ -652,12 +652,12 @@ pub fn decode_value<T: DeserializeOwned>(value: &JsValue) -> Result<T, BridgeErr
 
 /* ───────────────────────── 状态流 ───────────────────────── */
 
-/// 状态通道名（与 Rust `hm-app::state` 同值；TS `STATE_CHANNEL` 等）。
-pub const STATE_CHANNEL: &str = "state";
+/// 状态通道名（契约 `hm_contract::ipc::events`，宿主发的就是它；TS `STATE_CHANNEL` 等）。
+pub const STATE_CHANNEL: &str = events::STATE;
 /// 低频分片通道。
-pub const STATE_SHARD_CHANNEL: &str = "state-shard";
+pub const STATE_SHARD_CHANNEL: &str = events::STATE_SHARD;
 /// 字典通道。
-pub const I18N_CHANNEL: &str = "i18n";
+pub const I18N_CHANNEL: &str = events::I18N;
 
 /// 三条状态流的一条原始消息（载荷已解析成 JSON，未按契约反序列化——合帧在 `state.rs`）。
 #[derive(Debug, Clone, PartialEq)]
@@ -769,7 +769,7 @@ fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> Option<u64> {
 
 /// 状态流回执命令（审阅 A08）：入参 `{ sub, received, resync? }`（`resync: true` = 本订阅丢过坏帧、请整份重发，只在
 /// 要请求时带；限速见 `stream_ack.rs`），回包 `{ ok }` 不看。
-const STATE_STREAM_ACK: &str = "state-stream-ack";
+const STATE_STREAM_ACK: &str = commands::STATE_STREAM_ACK;
 
 /// 一条 Channel 订阅的回执接线：节流状态机（[`AckPacer`]）+ 尾包 / 心跳两只计时（`crate::timers`，原样 id）。
 #[derive(Default)]

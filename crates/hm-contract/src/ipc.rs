@@ -2694,6 +2694,31 @@ mod w0_typed_b_tests {
 /// 回包里的版本对不上就不用 Channel、退回事件路径。
 pub const STATE_STREAM_FORMAT: u32 = 1;
 
+/// 宿主推给渲染层的事件名（宿主 `emit`，渲染层 `event.listen`），两边都引这里。
+pub mod events {
+    /// 整本 i18n 字典（[`super::StreamKind::I18n`] 的事件回落）。
+    pub const I18N: &str = "i18n";
+    /// 变了的那几片分片（[`super::StreamKind::Shard`] 的事件回落）。
+    pub const STATE_SHARD: &str = "state-shard";
+    /// 热帧（[`super::StreamKind::State`] 的事件回落）。
+    pub const STATE: &str = "state";
+    /// 关窗被拦成藏进托盘时推给主窗（无载荷）。
+    pub const MAIN_HIDDEN_TO_TRAY: &str = "main-hidden-to-tray";
+    /// 全局热键推给悬浮层的动作（载荷 [`crate::overlay::OverlayHotkeyPayload`]）。
+    pub const OVERLAY_HOTKEY: &str = "overlay-hotkey";
+    /// 锁定态按住 Alt 的临时交互进出（载荷是布尔）。
+    pub const OVERLAY_PEEK: &str = "overlay-peek";
+}
+
+/// 渲染层调用的命令通道名（kebab-case，`invoke` 前换成 snake_case 的 Tauri 命令名）：宿主的通道策略表登记的
+/// 也是这几个常量。
+pub mod commands {
+    /// 渲染层就绪：宿主给这扇窗补发整份快照。
+    pub const RENDERER_READY: &str = "renderer-ready";
+    /// 状态流的消费者确认（见下「状态流的消费者确认」）。
+    pub const STATE_STREAM_ACK: &str = "state-stream-ack";
+}
+
 /// 状态流 Channel 上的三种消息（与事件路径的三个事件名一一对应）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StreamKind {
@@ -2734,9 +2759,9 @@ impl StreamKind {
     #[must_use]
     pub const fn event(self) -> &'static str {
         match self {
-            StreamKind::I18n => "i18n",
-            StreamKind::Shard => "state-shard",
-            StreamKind::State => "state",
+            StreamKind::I18n => events::I18N,
+            StreamKind::Shard => events::STATE_SHARD,
+            StreamKind::State => events::STATE,
         }
     }
 
@@ -2875,13 +2900,13 @@ mod w0_channel_tests {
         }
         assert_eq!(decode_stream_message(&[]), None);
         assert_eq!(decode_stream_message(b"x{}"), None);
-        assert_eq!(StreamKind::from_event("overlay-hotkey"), None);
+        assert_eq!(StreamKind::from_event(events::OVERLAY_HOTKEY), None);
         // 标签是互不相同的 ASCII 字母（TS 桥按 charCode 分流）
         let tags: std::collections::BTreeSet<u8> =
             StreamKind::ALL.iter().map(|k| k.tag()).collect();
         assert_eq!(tags.len(), 3);
         assert!(tags.iter().all(u8::is_ascii_lowercase));
-        // 事件名与宿主 `hm-app::state` 的三个通道常量同值（那边另有对拍用例）
+        // 事件名是线上约定：替身宿主（hm-browser `tauri-mock.js`）照字面量发
         assert_eq!(
             StreamKind::ALL.map(StreamKind::event),
             ["i18n", "state-shard", "state"]

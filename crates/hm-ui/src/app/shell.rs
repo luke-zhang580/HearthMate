@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use hm_contract::ipc::events;
 use hm_contract::types::UiMode;
 use leptos::prelude::*;
 use serde_json::json;
@@ -335,7 +336,9 @@ fn bind_host_events(ctx: AppCtx, clip: RwSignal<Option<ClipBanner>>) {
                 feedback::toast(kind, text);
             }
         }),
-        bridge::listen_raw("main-hidden-to-tray", move |_| maybe_show_tray_hint(ctx)),
+        bridge::listen_raw(events::MAIN_HIDDEN_TO_TRAY, move |_| {
+            maybe_show_tray_hint(ctx)
+        }),
     ];
     for res in results {
         if let Err(err) = res {

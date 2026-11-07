@@ -118,18 +118,18 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hm_core::ipc::{encode_stream_message, StreamKind};
+use hm_core::ipc::{encode_stream_message, events, StreamKind};
 use serde_json::{Map, Value};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 pub use hm_core::types::STATE_SHARD_KEYS;
 
 /// 主进程 → 渲染层的分片推送通道（TS `STATE_SHARD_CHANNEL`）。
-pub const STATE_SHARD_CHANNEL: &str = "state-shard";
+pub const STATE_SHARD_CHANNEL: &str = events::STATE_SHARD;
 /// 热帧通道。
-pub const STATE_CHANNEL: &str = "state";
+pub const STATE_CHANNEL: &str = events::STATE;
 /// i18n 字典通道（M-04：字典不随每帧广播）。
-pub const I18N_CHANNEL: &str = "i18n";
+pub const I18N_CHANNEL: &str = events::I18N;
 
 /// 一份分片集合：键取自 [`STATE_SHARD_KEYS`]。
 pub type StateShards = Map<String, Value>;
@@ -2524,10 +2524,7 @@ mod tests {
 /// 每窗 Channel 订阅表（w0-channel）：不起窗口，`Channel::new` 的回调直接抓包（`test_support`）。
 #[cfg(test)]
 mod channel_tests {
-    use super::{
-        Broadcaster, Emit, EmitTarget, FrameAudience, FrameChannels, StateFrame, I18N_CHANNEL,
-        STATE_CHANNEL, STATE_SHARD_CHANNEL,
-    };
+    use super::{Broadcaster, Emit, EmitTarget, FrameAudience, FrameChannels, StateFrame};
     use crate::test_support::{
         capture_channel as capture, decode_frames as decoded, failing_channel as failing,
     };
@@ -2556,20 +2553,6 @@ mod channel_tests {
     /// 「窗口都还在」。
     fn all_alive(_: &str) -> bool {
         true
-    }
-
-    /// 三个事件名与 Channel 帧标签一一对应（渲染层按标签分流、回落路径按事件名订阅，两边同一张表）。
-    #[test]
-    fn stream_kinds_match_the_event_channels() {
-        assert_eq!(StreamKind::from_event(I18N_CHANNEL), Some(StreamKind::I18n));
-        assert_eq!(
-            StreamKind::from_event(STATE_SHARD_CHANNEL),
-            Some(StreamKind::Shard)
-        );
-        assert_eq!(
-            StreamKind::from_event(STATE_CHANNEL),
-            Some(StreamKind::State)
-        );
     }
 
     /// 全局广播：每个订阅按「字典 → 分片 → 热帧」收到三条，载荷与事件路径逐字节相同；

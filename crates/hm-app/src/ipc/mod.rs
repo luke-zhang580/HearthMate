@@ -80,6 +80,7 @@ pub mod stream;
 pub mod twitch_auth;
 pub mod validate;
 
+use hm_core::ipc::commands;
 use serde::Serialize;
 
 /// 窗口角色，与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IpcRole` 逐值对应。
@@ -159,7 +160,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     // 这里是一条返回 null 的命令，且**常规运行下也有副作用**：补发该窗口的完整快照
     // （Electron 靠 did-finish-load 做这件事，Tauri 的 webview 没有等价事件）。
     ChannelPolicy {
-        channel: "renderer-ready",
+        channel: commands::RENDERER_READY,
         roles: ALL_WINDOWS,
         args: &[],
     },
@@ -543,7 +544,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     // 入参 `sub` / `received` 是非负整数，在命令体里就地取（形状不对回 invalid）；可选 `resync`（A08 复核）：
     // 缺省 / null 即 false，true 请求整份重发（渲染层丢弃过字典 / 分片帧），不是布尔回 invalid
     ChannelPolicy {
-        channel: "state-stream-ack",
+        channel: commands::STATE_STREAM_ACK,
         roles: ALL_WINDOWS,
         args: &["sub", "received", "resync"],
     },
