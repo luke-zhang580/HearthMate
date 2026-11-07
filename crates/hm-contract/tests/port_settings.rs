@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use hm_contract::repo_root;
 use hm_contract::skin::{
     base_switch_patch, derive_simple, preset_bg_color, resolve_color, skin_to_css_vars,
     validate_skin_str, SkinHost, SkinIssue, SkinIssueCode, SkinSettings, SkinTone,
@@ -20,14 +21,9 @@ use serde_json::{json, Map, Value};
 
 /* ───────────────────────── 公共工具 ───────────────────────── */
 
-/// 仓库根（`crates/hm-contract` 向上两级）。
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 /// 读一份 locale（键 → 文案）。
 fn locale(lang: &str) -> Map<String, Value> {
-    let path = repo_root().join(format!("locales/{lang}.json"));
+    let path = repo_root!().join(format!("locales/{lang}.json"));
     let text = std::fs::read_to_string(&path).expect("读 locales");
     serde_json::from_str(&text).expect("locales 是 JSON 对象")
 }
@@ -110,7 +106,7 @@ fn ui_mode_falls_back_to_normal_and_is_always_on_the_wire() {
 /// hm-ui 源码与两张页面骨架、契约层源码（悬浮层数据面在这里），两份 locale 与 hm-ui 原样拷用的样式表照扫。
 #[test]
 fn retired_features_stay_retired() {
-    let root = repo_root();
+    let root = repo_root!();
     let mut files = Vec::new();
     for dir in ["crates/hm-ui/src", "crates/hm-contract/src"] {
         collect_files(&root.join(dir), "rs", &mut files);

@@ -11,8 +11,8 @@
 //!   里的那几份，读 CSS 与 locale 的用例读同一批仓库文件。
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
+use hm_contract::repo_root;
 use hm_contract::skin::*;
 use hm_contract::types::{SkinBase, SkinBgMode, SkinClassScheme, SkinSemanticScheme};
 use serde_json::{json, Value};
@@ -111,15 +111,8 @@ fn bg_set(preset: &str) -> Vec<String> {
     out
 }
 
-/// 仓库根（`crates/hm-contract` 向上两级）。
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-}
-
 fn read_repo(rel: &str) -> String {
-    std::fs::read_to_string(repo_root().join(rel)).unwrap_or_else(|e| panic!("读 {rel}：{e}"))
+    std::fs::read_to_string(repo_root!().join(rel)).unwrap_or_else(|e| panic!("读 {rel}：{e}"))
 }
 
 /// JS `Math.round`（只用在非负数上）。

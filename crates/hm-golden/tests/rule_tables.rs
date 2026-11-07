@@ -16,8 +16,9 @@
 //! 表里新增一个夹具没有的 id 会报警：先对着 HSJSON 核实，再重跑生成脚本。
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use hm_contract::repo_root;
 use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::meta::{RuleExpect, RuleTable};
 use hm_core::rules::RuleSet;
@@ -50,21 +51,12 @@ struct Fixture {
     cards: Vec<RuleCard>,
 }
 
-/// 仓库根：取**本测试自己**编译期的 `CARGO_MANIFEST_DIR`，不走 `hm_golden::repo_root()`。
-///
-/// 多个 worktree 共用一个 cargo 目标目录时，工作区成员的产物哈希按「相对工作区根」的路径算，
-/// 各 worktree 的 `libhm_golden` 同名同哈希；按 mtime 判新鲜度会把别的 worktree 编出来的
-/// 库当成自己的，其中 `env!` 固化的就是那个 worktree 的路径——读到的规则表与夹具都不是本树的。
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
-}
-
 fn rules_dir() -> PathBuf {
-    repo_root().join("data").join("rules")
+    repo_root!().join("data").join("rules")
 }
 
 fn fixture_path() -> PathBuf {
-    repo_root()
+    repo_root!()
         .join("fixtures")
         .join("rules")
         .join("rule-cards.json")
@@ -437,7 +429,9 @@ const WILD_SECRETS_WITHOUT_RULES: [&str; 1] = ["EX1_295"];
 fn production_db() -> hm_data::cards::CardsDb {
     let dir = std::env::temp_dir().join(format!("hm-golden-rule-tables-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("建临时缓存目录");
-    let snapshot = repo_root().join("data").join("cards-snapshot-enUS.json.gz");
+    let snapshot = repo_root!()
+        .join("data")
+        .join("cards-snapshot-enUS.json.gz");
     hm_golden::cards_fixture::production_snapshot_db(&snapshot, &dir).expect("生产库读 enUS 快照")
 }
 
@@ -447,14 +441,14 @@ fn production_db() -> hm_data::cards::CardsDb {
 fn related_supplement_matches_the_bundled_snapshot() {
     let db = production_db();
     let read = |name: &str| -> serde_json::Value {
-        let text = std::fs::read_to_string(repo_root().join("data").join(name))
+        let text = std::fs::read_to_string(repo_root!().join("data").join(name))
             .unwrap_or_else(|e| panic!("读 {name}：{e}"));
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name} 不是 JSON：{e}"))
     };
     let official = read("related-cards.json");
     let firestone = read("firestone-pack.json");
     let supplement: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(repo_root().join("crates/hm-data/data/related-supplement.json"))
+        &std::fs::read_to_string(repo_root!().join("crates/hm-data/data/related-supplement.json"))
             .expect("读补充表"),
     )
     .expect("补充表是 JSON");
@@ -615,7 +609,7 @@ fn gen_pool_filters_are_not_self_contradictory() {
 fn gen_pool_branch_labels_are_distinct_and_translated() {
     let set = rules();
     let locale = |lang: &str| -> serde_json::Value {
-        let path = repo_root().join("locales").join(format!("{lang}.json"));
+        let path = repo_root!().join("locales").join(format!("{lang}.json"));
         let text = std::fs::read_to_string(&path).expect("读 locales");
         serde_json::from_str(&text).expect("locales 不是合法 JSON")
     };
@@ -671,7 +665,9 @@ const GAME_BUILD_EXEMPT: [(&str, &str); 0] = [];
 
 /// 随包卡库快照（enUS）的 build。
 fn card_snapshot_build() -> u64 {
-    let path = repo_root().join("data").join("cards-snapshot-enUS.json.gz");
+    let path = repo_root!()
+        .join("data")
+        .join("cards-snapshot-enUS.json.gz");
     let file = std::fs::File::open(&path).expect("读随包 enUS 快照");
     let doc: serde_json::Value =
         serde_json::from_reader(flate2::read::GzDecoder::new(std::io::BufReader::new(file)))
@@ -721,7 +717,9 @@ fn rule_table_builds_are_not_behind_the_card_snapshot() {
 
 /// 随包 enUS 快照的「id → 英文名」（精确 id，不做别名回退）。
 fn snapshot_en_names() -> std::collections::HashMap<String, String> {
-    let path = repo_root().join("data").join("cards-snapshot-enUS.json.gz");
+    let path = repo_root!()
+        .join("data")
+        .join("cards-snapshot-enUS.json.gz");
     let file = std::fs::File::open(&path).expect("读随包 enUS 快照");
     let doc: serde_json::Value =
         serde_json::from_reader(flate2::read::GzDecoder::new(std::io::BufReader::new(file)))

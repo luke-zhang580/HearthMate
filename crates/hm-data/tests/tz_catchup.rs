@@ -4,7 +4,7 @@
 //! 金标与 CI 钉死 `TZ=UTC`，这两条在 UTC 下天然成立、在 UTC+8 下曾整体偏 8 / 16 h，
 //! 所以只能用注入偏移的端到端用例看住。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
@@ -24,17 +24,10 @@ const HOUR: i64 = 60 * 60 * 1000;
 /// 2026-09-10 00:00 **本地**（UTC+8）的 epoch。
 const LOCAL_0910: i64 = 1_788_998_400_000 - 8 * HOUR;
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("解析仓库根")
-}
-
 /// 真实竞技场对局（2026-09-10 21:37:31 → 21:41:38，本地时间）的 Power 行。
 fn real_power_lines() -> Vec<String> {
-    let path =
-        repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
+    let path = hm_contract::repo_root!()
+        .join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
     let text = std::fs::read_to_string(&path).expect("读真实 Power.log 夹具");
     hm_core::log::tail::split_catchup_log_lines(&text, hm_core::log::tail::MAX_CATCHUP_LINE_CHARS)
 }

@@ -24,13 +24,6 @@
 use hm_data::cards::db::{CardsDb, CardsDbOptions};
 use hm_data::cards::{snapshot, CardDataWire};
 use serde_json::Value;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-}
 
 /// 金标里的快照样本；随仓库入库，缺失即失败（C3-01）。
 fn sample_fixture() -> Value {
@@ -44,7 +37,9 @@ fn sample_fixture() -> Value {
 
 /// 解压并解码随包快照（`data/cards-snapshot-zhCN.json.gz`）；文件缺失即失败（C3-01）。
 fn bundled_snapshot() -> snapshot::CardsSnapshot {
-    let path = repo_root().join("data").join("cards-snapshot-zhCN.json.gz");
+    let path = hm_contract::repo_root!()
+        .join("data")
+        .join("cards-snapshot-zhCN.json.gz");
     hm_golden::require_file(&path);
     hm_golden::cards_fixture::read_snapshot(&path).unwrap_or_else(|e| panic!("读随包快照失败：{e}"))
 }

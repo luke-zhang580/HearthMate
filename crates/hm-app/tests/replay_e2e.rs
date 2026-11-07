@@ -30,18 +30,11 @@ use std::sync::Arc;
 
 use hm_app::engine::Engine;
 use hm_app::watcher::replay_log_file;
+use hm_contract::repo_root;
 use hm_core::types::DeckSource;
 
-/// 仓库根（`crates/hm-app/../..`）。
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("解析仓库根")
-}
-
 fn fixture_dir() -> PathBuf {
-    repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10")
+    repo_root!().join("fixtures/golden/power/real-arena-underground-2026-09-10")
 }
 
 /// 手动性能基准：空用户目录开存储和卡库，经生产追赶流、引擎、整帧及 WAL 完成闭环。
@@ -74,7 +67,7 @@ fn catchup_50mib_benchmark() {
     let user = tmp.path().join("user");
     std::fs::create_dir(&user).expect("空用户目录");
     let stores = hm_app::stores::Stores::open(
-        hm_app::stores::StorePaths::new(&user, &repo_root().join("data")),
+        hm_app::stores::StorePaths::new(&user, &repo_root!().join("data")),
         &hm_app::stores::SettingsSnapshot::default(),
     );
     let cards = stores.load_cards_offline("zhCN");
@@ -143,7 +136,7 @@ fn catchup_50mib_benchmark() {
 
 /// 随包规则表（开发档 = 仓库根的 `data/rules`）。
 fn rules_dir() -> PathBuf {
-    repo_root().join("data/rules")
+    repo_root!().join("data/rules")
 }
 
 /// 把夹具复制成一个真实的会话目录（文件名按炉石的来），并**钉死 mtime**。
@@ -180,7 +173,7 @@ fn snapshot_cards(cache_dir: &Path) -> Arc<hm_data::cards::CardsDb> {
     let mut db = hm_data::cards::CardsDb::new(
         cache_dir.to_path_buf(),
         hm_data::cards::db::CardsDbOptions {
-            bundled_dir: Some(repo_root().join("data")),
+            bundled_dir: Some(repo_root!().join("data")),
             ..hm_data::cards::db::CardsDbOptions::default()
         },
     );
@@ -348,7 +341,7 @@ fn rules_backed_counters_and_pools_fill_in() {
 /// 临时会话目录（夹具目录里没有 Decks / Arena 兄弟日志，单独一份 Power.log 与原先等价）。
 #[test]
 fn battlegrounds_fixture_replays_into_bg_vm() {
-    let fx = repo_root().join("fixtures/golden/power/real-bg-duo-206605");
+    let fx = repo_root!().join("fixtures/golden/power/real-bg-duo-206605");
     let tmp = tempfile::tempdir().expect("临时目录");
     let cards = snapshot_cards(&tmp.path().join("cache"));
     let mut engine = Engine::new(cards, "zhCN", &rules_dir());
@@ -411,7 +404,7 @@ fn replayed_game_lands_in_the_stores() {
     let user_data = tmp.path().join("userData");
     std::fs::create_dir_all(&user_data).expect("建 userData");
     let stores = hm_app::stores::Stores::open(
-        hm_app::stores::StorePaths::new(&user_data, &repo_root().join("data")),
+        hm_app::stores::StorePaths::new(&user_data, &repo_root!().join("data")),
         &hm_app::stores::SettingsSnapshot::default(),
     );
 
@@ -467,7 +460,7 @@ fn replayed_game_lands_in_the_stores() {
     //    满 100 条 WAL 才压缩成形，这里只验重放）──
     stores.shutdown();
     let again = hm_app::stores::Stores::open(
-        hm_app::stores::StorePaths::new(&user_data, &repo_root().join("data")),
+        hm_app::stores::StorePaths::new(&user_data, &repo_root!().join("data")),
         &hm_app::stores::SettingsSnapshot::default(),
     );
     let reloaded = again.matches().export_snapshot(false).into_records().0;

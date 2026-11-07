@@ -304,10 +304,10 @@ pub fn json_eq_canonical(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     }
 }
 
-/// 仓库根目录（`CARGO_MANIFEST_DIR` 指向 `crates/hm-golden`，向上两级）。
+/// 仓库根目录（[`hm_contract::repo_root!`]）。
 #[must_use]
 pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+    hm_contract::repo_root!()
 }
 
 /// 外置规则表目录：仓库根的 `data/rules`（`RuleSet::load` 的入参）。

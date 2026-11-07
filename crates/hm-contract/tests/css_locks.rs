@@ -21,8 +21,8 @@
 //! 匹配器（认不出的写法同 TS 用例按「命不中 body」处理）。
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
+use hm_contract::repo_root;
 use hm_contract::skin::{
     base_switch_patch, contrast, derive_simple, over, parse_color, preset_bg_color, preset_skin,
     resolve_color, skin_to_css_vars, Rgb, SkinHost, SkinSettings, SkinTone, SkinVars, PRESET_IDS,
@@ -34,26 +34,9 @@ const OVERLAY: &str = "src/renderer/styles/overlay.css";
 
 /* ───────────────────────── 公共工具 ───────────────────────── */
 
-/// 仓库根，运行期定位（同 xtask `util::repo_root`）：从 `CARGO_MANIFEST_DIR`（cargo test 运行时设置）与当前目录
-/// 向上找第一个同时含 `Cargo.toml` 与 `xtask/Cargo.toml` 的目录。
-fn repo_root() -> PathBuf {
-    fn is_root(dir: &Path) -> bool {
-        dir.join("Cargo.toml").is_file() && dir.join("xtask").join("Cargo.toml").is_file()
-    }
-    let mut starts = Vec::new();
-    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR").filter(|v| !v.is_empty()) {
-        starts.push(PathBuf::from(dir));
-    }
-    starts.push(std::env::current_dir().expect("当前目录"));
-    starts
-        .iter()
-        .find_map(|s| s.ancestors().find(|d| is_root(d)).map(Path::to_path_buf))
-        .expect("找不到仓库根（同时含 Cargo.toml 与 xtask/Cargo.toml 的目录）")
-}
-
 /// 读仓库文件（`\r\n` 归一），UTF-16 长度须 > 1000（TS 用例的零匹配守卫第一层）。
 fn read(rel: &str) -> String {
-    let text = std::fs::read_to_string(repo_root().join(rel))
+    let text = std::fs::read_to_string(repo_root!().join(rel))
         .unwrap_or_else(|e| panic!("读不到 {rel}：{e}"))
         .replace("\r\n", "\n");
     let len = text.encode_utf16().count();
@@ -63,7 +46,7 @@ fn read(rel: &str) -> String {
 
 /// 读仓库文件，不设长度守卫（TS overlayR7Units 的 `read`）。
 fn read_raw(rel: &str) -> String {
-    std::fs::read_to_string(repo_root().join(rel)).unwrap_or_else(|e| panic!("读不到 {rel}：{e}"))
+    std::fs::read_to_string(repo_root!().join(rel)).unwrap_or_else(|e| panic!("读不到 {rel}：{e}"))
 }
 
 /// 取一条规则的声明体（选择器首次出现处之后的第一个 `{` 到其后第一个 `}`）；找不到直接失败。

@@ -18,6 +18,8 @@ test-support = ["hm-data/test-support"]
 [dependencies]
 hm-core = { path = "../hm-core" }
 hm-data = { path = "../hm-data" }
+# 仓库根宏 `hm_contract::repo_root!`（`repo_root()` 与各测试共用）
+hm-contract.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 # gzip：金标用例 `*.gz` 的读写（`lib.rs` 读用例文本 / 定标写回）；`FixtureCardsDb::from_snapshot` 解压卡库快照

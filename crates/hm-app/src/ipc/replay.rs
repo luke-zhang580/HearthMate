@@ -195,20 +195,17 @@ mod tests {
 
     const SESSION: &str = "Logs/Hearthstone_2026_09_10_21_35_00";
 
-    fn repo_root() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-    }
-
     fn zh_dict() -> Value {
-        let text =
-            std::fs::read_to_string(repo_root().join("locales/zh-CN.json")).expect("读 zh-CN.json");
+        let text = std::fs::read_to_string(hm_contract::repo_root!().join("locales/zh-CN.json"))
+            .expect("读 zh-CN.json");
         serde_json::from_str(&text).expect("解析 zh-CN.json")
     }
 
     /// 真实竞技场局过生产解析器截成片段，存进这份存储的 `replays/`；返回来源键。
     fn stage_real_snippet(stores: &crate::stores::Stores) -> String {
         let text = std::fs::read_to_string(
-            repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+            hm_contract::repo_root!()
+                .join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
         )
         .expect("读真实 Power.log 夹具");
         let mut parser = hm_core::log::power::PowerLogParser::new();
@@ -366,7 +363,7 @@ mod tests {
             "{base}/constructed/stats/decks/standard/legend-diamond/last-patch/overview-from-hourly.gz.json"
         );
         let sample = std::fs::read_to_string(
-            repo_root().join("fixtures/cloud/constructed-decks-sample.json"),
+            hm_contract::repo_root!().join("fixtures/cloud/constructed-decks-sample.json"),
         )
         .expect("读环境卡组夹具");
         stub.route_bytes(&url, sample.into_bytes());

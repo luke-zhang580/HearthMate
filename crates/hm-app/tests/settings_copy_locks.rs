@@ -8,33 +8,16 @@
 //! | `proxyPacHint`「IR2-D-02：「更多说明」两语种都在，写清 WPAD → PAC → 固定代理 → 直连与环境变量优先」 | [`ir2_d_02_proxy_hint_more_explains_order`] |
 //! | `copyR7a`「IR2-D-12：「战棋时间窗」行的说明是时间窗自己的，不再借挂 MMR 的「无其它可选切片」」 | [`ir2_d_12_bg_time_slice_hint_is_its_own`] |
 
-use std::path::{Path, PathBuf};
+use hm_contract::repo_root;
 
 use hm_contract::settings_ui::{SettingControl, SettingRowSchema};
 use hm_domain::settings_ui_schema::settings_ui_schema;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-/// 仓库根，运行期定位（同 xtask `util::repo_root`）：从 `CARGO_MANIFEST_DIR` 与当前目录向上找第一个同时含
-/// `Cargo.toml` 与 `xtask/Cargo.toml` 的目录。
-fn repo_root() -> PathBuf {
-    fn is_root(dir: &Path) -> bool {
-        dir.join("Cargo.toml").is_file() && dir.join("xtask").join("Cargo.toml").is_file()
-    }
-    let mut starts = Vec::new();
-    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR").filter(|v| !v.is_empty()) {
-        starts.push(PathBuf::from(dir));
-    }
-    starts.push(std::env::current_dir().expect("当前目录"));
-    starts
-        .iter()
-        .find_map(|s| s.ancestors().find(|d| is_root(d)).map(Path::to_path_buf))
-        .expect("找不到仓库根（同时含 Cargo.toml 与 xtask/Cargo.toml 的目录）")
-}
-
 /// 一份 locale（键 → 文案）。
 fn locale(lang: &str) -> Map<String, Value> {
-    let path = repo_root().join("locales").join(format!("{lang}.json"));
+    let path = repo_root!().join("locales").join(format!("{lang}.json"));
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("读不到 {}：{e}", path.display()));
     serde_json::from_str(&text).expect("locales 是 JSON 对象")

@@ -6,7 +6,7 @@
 //! `settings::ui_schema_tests::every_schema_key_has_exactly_one_row_or_is_registered_hidden`，这里不重复。
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use hm_contract::settings_ui::{
     SettingControl, SettingGroup, SettingRowMode, SettingRowSchema, SettingRowTag, SettingsUiSchema,
@@ -22,14 +22,9 @@ use serde_json::{json, Map, Value};
 
 /* ───────────────────────── 公共工具 ───────────────────────── */
 
-/// 仓库根（`crates/hm-app` 向上两级）。
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 /// 读仓库里的文本文件（统一换行，同 TS 用例的 `read`）。
 fn read_repo(rel: &str) -> String {
-    let text = std::fs::read_to_string(repo_root().join(rel))
+    let text = std::fs::read_to_string(hm_contract::repo_root!().join(rel))
         .unwrap_or_else(|e| panic!("读 {rel} 失败：{e}"))
         .replace("\r\n", "\n");
     assert!(
