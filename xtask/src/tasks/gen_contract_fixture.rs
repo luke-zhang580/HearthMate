@@ -16,10 +16,10 @@
 //! 「哪些设置键是像素位置」「`CountersVM` 有哪些字段、各是什么类型」取自 **Rust 契约源码**
 //! `crates/hm-contract/src/types.rs`（[`CONTRACT_SOURCE`]），按字段的声明序。
 //!
-//! 用法：无参数。
+//! 用法：无参数写盘；`--check` 把同一份渲染留在内存里，与随库夹具逐字节比对（H-81）。
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::jscompat::json::{self, js_str, obj, JsObject, JsValue};
@@ -28,14 +28,18 @@ use crate::jscompat::node;
 /// Rust 契约源码（相对仓库根）：`AppSettings` / `CountersVM` 都定义在这里。
 const CONTRACT_SOURCE: &str = "crates/hm-contract/src/types.rs";
 
-pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
+pub fn run(args: &[String]) -> crate::Result<ExitCode> {
+    let mut check = false;
+    for a in args {
+        if a == "--check" {
+            check = true;
+        } else {
+            eprintln!("用法：cargo xtask gen-contract-fixture [--check]");
+            return Ok(ExitCode::from(2));
+        }
+    }
     let root = node::repo_root()?;
-    let out_file = root
-        .join("crates")
-        .join("hm-core")
-        .join("tests")
-        .join("fixtures")
-        .join("appstate.sample.json");
+    let out_file = fixture_file(&root);
     let Some(settings) = existing_settings(&out_file) else {
         eprintln!(
             "[gen-fixture] {} 缺少可复用的 settings 段 —— \
@@ -44,17 +48,52 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
         );
         return Ok(ExitCode::from(1));
     };
-    let settings = with_anchors(&root, &settings)?;
-    let counters = saturated_counters(&root)?;
+    let text = render_fixture(&root, &settings)?;
+    if check {
+        let on_disk = fs::read(&out_file)?;
+        if on_disk.as_slice() != text.as_bytes() {
+            let same = on_disk
+                .iter()
+                .zip(text.as_bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            eprintln!(
+                "[gen-fixture] {} 从第 {same} 字节起不是生成器输出；请跑 cargo xtask gen-contract-fixture 重写",
+                node::relative(&root, &out_file)?
+            );
+            return Ok(ExitCode::from(1));
+        }
+        println!(
+            "[gen-fixture] 与生成器一致 {}",
+            node::relative(&root, &out_file)?
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    fs::write(&out_file, text)?;
+    println!("[gen-fixture] 已写入 {}", node::relative(&root, &out_file)?);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn fixture_file(root: &Path) -> PathBuf {
+    root.join("crates")
+        .join("hm-core")
+        .join("tests")
+        .join("fixtures")
+        .join("appstate.sample.json")
+}
+
+fn render_fixture(root: &Path, settings: &JsValue) -> crate::Result<String> {
+    let settings = with_anchors(root, settings)?;
+    let counters = saturated_counters(root)?;
     let JsValue::Object(mut state) = json::parse(STATE_TEMPLATE)? else {
         return Err("STATE_TEMPLATE 顶层不是对象".into());
     };
     state.set("settings", settings);
     state.set("counters", counters);
-    let text = format!("{}\n", json::stringify(&JsValue::Object(state), "  "));
-    fs::write(&out_file, text)?;
-    println!("[gen-fixture] 已写入 {}", node::relative(&root, &out_file)?);
-    Ok(ExitCode::SUCCESS)
+    Ok(format!(
+        "{}\n",
+        json::stringify(&JsValue::Object(state), "  ")
+    ))
 }
 
 /// 夹具里已有的 `settings` 段：唯一来源已是 Rust，本任务只负责把它原样带过去
@@ -4512,6 +4551,26 @@ mod tests {
         assert_eq!(
             stringify(&with_anchors(&root, settings).unwrap(), "  "),
             stringify(settings, "  ")
+        );
+    }
+
+    /// 夹具整份必须是生成器输出（H-81）。上面那条只对 `settings` / `counters`；手改其它 VM
+    /// 过去查不出来。
+    #[test]
+    fn committed_fixture_matches_the_generator() {
+        let root = node::repo_root().unwrap();
+        let out = super::fixture_file(&root);
+        let settings = super::existing_settings(&out).expect("夹具有 settings 段");
+        let rendered = super::render_fixture(&root, &settings).unwrap();
+        let on_disk = std::fs::read(&out).unwrap();
+        let same = on_disk
+            .iter()
+            .zip(rendered.as_bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        assert!(
+            on_disk == rendered.as_bytes(),
+            "夹具从第 {same} 字节起不是生成器输出；请跑 cargo xtask gen-contract-fixture"
         );
     }
 }
