@@ -38,7 +38,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hm_core::types::{AppSettings, SecretIssueKind};
+use hm_core::types::{AppSettings, SecretIssueKind, StoreIssueKind};
 use serde_json::{Map, Value};
 
 use crate::integration_error::IntegrationError;
@@ -115,7 +115,7 @@ fn write_settings_file(file: &Path, body: &[u8]) -> std::io::Result<()> {
 /// 存档问题（TS `StoreIssue` 的子集；完整类型在 `hm_core::types`）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsIssue {
-    pub kind: &'static str,
+    pub kind: StoreIssueKind,
     pub ts: i64,
     pub detail: Option<String>,
     pub backup: Option<String>,
@@ -659,7 +659,7 @@ impl SettingsStore {
         let mut out = Vec::new();
         if let Some(corrupt) = &self.corrupt {
             out.push(SettingsIssue {
-                kind: "corrupt",
+                kind: StoreIssueKind::Corrupt,
                 ts: corrupt.at,
                 detail: corrupt.detail.map(str::to_string),
                 backup: corrupt.backup.clone(),
@@ -667,7 +667,7 @@ impl SettingsStore {
         }
         if let Some(at) = self.load_failed_at {
             out.push(SettingsIssue {
-                kind: "read-error",
+                kind: StoreIssueKind::ReadError,
                 ts: at,
                 detail: Some(SETTINGS_LOAD_FAILED.to_string()),
                 backup: None,
@@ -675,7 +675,7 @@ impl SettingsStore {
         }
         if let Some((at, detail)) = &self.persist_error {
             out.push(SettingsIssue {
-                kind: "persist-failed",
+                kind: StoreIssueKind::PersistFailed,
                 ts: *at,
                 detail: Some(detail.clone()),
                 backup: None,
@@ -962,8 +962,8 @@ impl hm_domain::status_input::SettingsView for SettingsStore {
 mod tests {
     use super::{
         counter_modes_setting_value, couple_tray_patch, default_settings_map,
-        sanitize_settings_patch, SecretIssueKind, SettingsStore, CURRENT_SETTINGS_VERSION,
-        SECRET_PLACEHOLDER, SETTING_SCHEMA,
+        sanitize_settings_patch, SecretIssueKind, SettingsStore, StoreIssueKind,
+        CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
     };
     use crate::integration_error::IntegrationError;
     use crate::secrets::{FileStore, SecretStore};
@@ -1522,7 +1522,7 @@ mod tests {
             let issue = s
                 .issues()
                 .into_iter()
-                .find(|i| i.kind == "corrupt")
+                .find(|i| i.kind == StoreIssueKind::Corrupt)
                 .unwrap_or_else(|| panic!("{version:?}：没按坏档记 corrupt"));
             let backup = dir.path().join(issue.backup.expect("留底"));
             assert_eq!(
@@ -1612,7 +1612,7 @@ mod tests {
         let issue = s
             .issues()
             .into_iter()
-            .find(|i| i.kind == "corrupt")
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
             .expect("有 corrupt");
         assert!(issue.backup.is_some());
         let backups: Vec<_> = std::fs::read_dir(dir.path())
@@ -1639,7 +1639,7 @@ mod tests {
         let issue = s
             .issues()
             .into_iter()
-            .find(|i| i.kind == "corrupt")
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
             .expect("记 issue");
         let backup = dir.path().join(issue.backup.expect("留底"));
         assert_eq!(
@@ -1663,7 +1663,7 @@ mod tests {
             let issue = s
                 .issues()
                 .into_iter()
-                .find(|i| i.kind == "corrupt")
+                .find(|i| i.kind == StoreIssueKind::Corrupt)
                 .unwrap_or_else(|| panic!("{text}：没按坏档记 corrupt"));
             assert_eq!(issue.ts, 1_700_000_000_000, "{text}");
             let backup = dir.path().join(issue.backup.expect("留底"));
@@ -1691,7 +1691,7 @@ mod tests {
         let issue = s
             .issues()
             .into_iter()
-            .find(|i| i.kind == "corrupt")
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
             .expect("记 corrupt");
         assert_eq!(issue.detail, None, "不按有损读入记");
         let backup = dir.path().join(issue.backup.expect("留底"));
@@ -1712,7 +1712,7 @@ mod tests {
         assert!(!s.fresh(), "文件在，不是全新安装");
         let issues = s.issues();
         assert_eq!(issues.len(), 1, "{issues:?}");
-        assert_eq!(issues[0].kind, "read-error");
+        assert_eq!(issues[0].kind, StoreIssueKind::ReadError);
         assert_eq!(issues[0].ts, 1_700_000_000_000);
         assert_eq!(
             issues[0].detail.as_deref(),
@@ -1747,7 +1747,7 @@ mod tests {
         let issues = s.issues();
         let corrupt = issues
             .iter()
-            .find(|i| i.kind == "corrupt")
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
             .expect("记 corrupt");
         assert_eq!(
             (
@@ -1760,7 +1760,7 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|i| i.kind == "read-error" && i.ts == 1_700_000_000_000),
+                .any(|i| i.kind == StoreIssueKind::ReadError && i.ts == 1_700_000_000_000),
             "{issues:?}"
         );
         assert_eq!(s.text("uiMode"), "normal", "按出厂值运行");
@@ -1792,7 +1792,7 @@ mod tests {
         let issues = s.issues();
         let corrupt = issues
             .iter()
-            .find(|i| i.kind == "corrupt")
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
             .expect("记 corrupt");
         assert_eq!(
             (
@@ -1805,7 +1805,7 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|i| i.kind == "read-error" && i.ts == 1_700_000_000_000),
+                .any(|i| i.kind == StoreIssueKind::ReadError && i.ts == 1_700_000_000_000),
             "{issues:?}"
         );
         assert!(matches!(
@@ -1828,7 +1828,7 @@ mod tests {
         let issue = s
             .issues()
             .into_iter()
-            .find(|i| i.kind == "corrupt")
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
             .expect("有 corrupt");
         assert_eq!(
             issue.backup.as_deref(),
@@ -2150,14 +2150,16 @@ mod tests {
         let issue = s
             .issues()
             .into_iter()
-            .find(|i| i.kind == "persist-failed")
+            .find(|i| i.kind == StoreIssueKind::PersistFailed)
             .expect("记落盘失败");
         assert_eq!(issue.ts, 42);
         std::fs::remove_dir(&file).expect("移除占位");
         s.set_deferred(&patch(json!({"overlayPosDeck": anchored_pos(5, 6)})));
         s.flush_at(43);
         assert!(
-            s.issues().iter().all(|i| i.kind != "persist-failed"),
+            s.issues()
+                .iter()
+                .all(|i| i.kind != StoreIssueKind::PersistFailed),
             "成功后清掉错误：{:?}",
             s.issues()
         );
@@ -2174,15 +2176,56 @@ mod tests {
         s.set_deferred(&patch(json!({"overlayPosDeck": geometry})));
         s.flush_at(42);
         assert!(s.deferred_pending(), "失败的几何仍须由下一次 Flush 重试");
-        assert!(s.issues().iter().any(|i| i.kind == "persist-failed"));
+        assert!(s
+            .issues()
+            .iter()
+            .any(|i| i.kind == StoreIssueKind::PersistFailed));
 
         std::fs::remove_dir(&file).expect("解除写入故障");
         // 没有另一条 set/set_deferred：备份或退出再次 Flush 就应写出此前的值。
         s.flush_at(43);
         assert!(!s.deferred_pending());
-        assert!(s.issues().iter().all(|i| i.kind != "persist-failed"));
+        assert!(s
+            .issues()
+            .iter()
+            .all(|i| i.kind != StoreIssueKind::PersistFailed));
         let reopened = store_in(dir.path());
         assert_eq!(reopened.get("overlayPosDeck"), Some(&geometry));
+    }
+
+    /// 设置的三种存档问题经 `HsSettings` 进状态页：`store` 恒为 `settings`，`kind` 的线上字符串逐一锁住。
+    #[test]
+    fn settings_issues_reach_the_status_page_with_contract_kinds() {
+        let wire = |s: &SettingsStore| -> Vec<(Value, Value)> {
+            crate::settings_state::HsSettings::of(s)
+                .issues
+                .iter()
+                .map(|i| {
+                    let v = serde_json::to_value(i).expect("序列化");
+                    (v["store"].clone(), v["kind"].clone())
+                })
+                .collect()
+        };
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(dir.path().join("settings.json"), "{ not json").expect("写夹具");
+        std::fs::create_dir(dir.path().join("settings.json.corrupt-1700000000000"))
+            .expect("占住备份名");
+        assert_eq!(
+            wire(&store_in(dir.path())),
+            [
+                (json!("settings"), json!("corrupt")),
+                (json!("settings"), json!("read-error")),
+            ]
+        );
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut s = store_in(dir.path());
+        let file = dir.path().join("settings.json");
+        std::fs::remove_file(&file).expect("删");
+        std::fs::create_dir(&file).expect("占位目录：rename 必失败");
+        s.set_deferred(&patch(json!({"overlayPosDeck": anchored_pos(3, 4)})));
+        s.flush_at(42);
+        assert_eq!(wire(&s), [(json!("settings"), json!("persist-failed"))]);
     }
 
     /// 数凭据后端写入次数（写与删都算）的 [`FileStore`] 包装。

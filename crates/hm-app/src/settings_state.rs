@@ -516,7 +516,7 @@ pub struct HsSettings {
 }
 impl HsSettings {
     pub fn of(settings: &SettingsStore) -> Self {
-        use hm_core::types::{StoreIssue, StoreIssueKind as K, StoreKind};
+        use hm_core::types::{StoreIssue, StoreKind};
         let obs_enabled = settings.flag("obsEnabled");
         let twitch_enabled = settings.flag("twitchEnabled");
         Self {
@@ -525,12 +525,7 @@ impl HsSettings {
                 .into_iter()
                 .map(|i| StoreIssue {
                     store: StoreKind::Settings,
-                    kind: match i.kind {
-                        "read-error" => K::ReadError,
-                        "archive-failed" => K::ArchiveFailed,
-                        "persist-failed" => K::PersistFailed,
-                        _ => K::Corrupt,
-                    },
+                    kind: i.kind,
                     ts: i.ts,
                     backup: i.backup,
                     dropped: None,
