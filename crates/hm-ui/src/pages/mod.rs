@@ -526,7 +526,7 @@ pub(crate) fn note_classed(
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct MetricModel {
     pub(crate) label: String,
-    /// 空串 → `.value.empty` 写「—」
+    /// 空串 → `.value.empty` 留空（保住一行高）
     pub(crate) value: String,
     pub(crate) sub: Option<String>,
     pub(crate) tip: Option<String>,
@@ -535,12 +535,11 @@ pub(crate) struct MetricModel {
 /// `mkMetric` + `setTip(box, tip)`。
 pub(crate) fn metric(m: MetricModel) -> impl IntoView {
     let empty = m.value.is_empty();
-    let value = if empty { "—".to_owned() } else { m.value };
     let sub = m.sub.map(|s| view! { <div class="sub">{s}</div> });
     view! {
         <div class="metric mini" data-tip=m.tip.clone() title=m.tip>
             <div class="label">{m.label}</div>
-            <div class="value" class:empty=empty>{value}</div>
+            <div class="value" class:empty=empty>{m.value}</div>
             {sub}
         </div>
     }

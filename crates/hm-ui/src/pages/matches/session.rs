@@ -65,7 +65,7 @@ fn record_text(tr: Tr, s: &SessionRecapVM) -> String {
 }
 
 fn avg_place(avg: Option<f64>) -> String {
-    avg.map_or_else(|| "—".to_owned(), |a| to_fixed(a, 1))
+    avg.map_or_else(String::new, |a| to_fixed(a, 1))
 }
 
 /// 整卡模型；`None` = 收起（开关关着 / 没有会话 / 今日一局都没有）。
@@ -278,7 +278,7 @@ mod tests {
                 .iter()
                 .map(|(_, v)| v.as_str())
                 .collect::<Vec<_>>(),
-            ["2", "—", "50%", "—", "—"]
+            ["2", "", "50%", "", ""]
         );
         assert_eq!(duo.win_cut, 2);
         assert!(duo.places.is_empty(), "没有 Duo 名次墙时不画");

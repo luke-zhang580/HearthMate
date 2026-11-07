@@ -372,14 +372,9 @@ fn trend_tables(tr: Tr, lang: &str, summary: &MatchSummary) -> AnyView {
                 .points
                 .iter()
                 .map(|p| {
-                    let label = rank_label_text(tr, p.label.as_ref());
                     vec![
                         chart_table::time(lang, p.ts),
-                        if label.is_empty() {
-                            "—".into()
-                        } else {
-                            label
-                        },
+                        rank_label_text(tr, p.label.as_ref()),
                     ]
                 })
                 .collect();

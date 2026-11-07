@@ -844,7 +844,7 @@ fn http_overlay_cell(
     }
     match url.filter(|_| enabled) {
         Some(url) => ("v ok", masked_http_overlay_url(url)),
-        None => ("v", "—".to_owned()),
+        None => ("v", String::new()),
     }
 }
 
@@ -968,12 +968,12 @@ mod http_overlay_cell_tests {
         );
         assert_eq!(
             http_overlay_cell(tr, true, &running, None),
-            ("v", "—".to_owned()),
+            ("v", String::new()),
             "地址还没拉到"
         );
         assert_eq!(
             http_overlay_cell(tr, false, &failed, url),
-            ("v", "—".to_owned()),
+            ("v", String::new()),
             "开关关着"
         );
     }

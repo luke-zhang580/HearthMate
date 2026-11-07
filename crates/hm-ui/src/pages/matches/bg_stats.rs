@@ -29,31 +29,31 @@ const PLACE_WALL_TRACK_PX: i64 = 40;
 
 /* ───────────────────────── 共用小件（今日会话卡也用） ───────────────────────── */
 
-/// `pctText(num, den)`：`den > 0` 且有值时 `round(num / den × 100)%`，否则「—」。
+/// `pctText(num, den)`：`den > 0` 且有值时 `round(num / den × 100)%`，否则留空。
 pub(crate) fn pct_text(num: Option<i64>, den: i64) -> String {
     match num {
         Some(num) if den > 0 => format!("{}%", js_num(js_round(num as f64 / den as f64 * 100.0))),
-        _ => "—".to_owned(),
+        _ => String::new(),
     }
 }
 
-/// `signedDelta`：`+86` / `-50` / `0`；缺省「—」。
+/// `signedDelta`：`+86` / `-50` / `0`；缺省留空。
 pub(crate) fn signed_delta(n: Option<i64>) -> String {
     match n {
         Some(n) if n > 0 => format!("+{n}"),
         Some(n) => n.to_string(),
-        None => "—".to_owned(),
+        None => String::new(),
     }
 }
 
-/// 场均名次一位小数；宿主没给（没有名次）写「—」。
+/// 场均名次一位小数；宿主没给（没有名次）留空。
 fn avg_cell(avg: Option<f64>) -> String {
-    avg.map_or_else(|| "—".to_owned(), |avg| to_fixed(avg, 1))
+    avg.map_or_else(String::new, |avg| to_fixed(avg, 1))
 }
 
-/// 百分比格：宿主给了就写 `n%`，否则「—」。
+/// 百分比格：宿主给了就写 `n%`，否则留空。
 fn pct_cell(rate: Option<i64>) -> String {
-    rate.map_or_else(|| "—".to_owned(), |rate| format!("{rate}%"))
+    rate.map_or_else(String::new, |rate| format!("{rate}%"))
 }
 
 /// 名次墙柱高（px，`bgPlaceBarHeightPx`）：按轨道像素算，下限 2（P2-27）。
@@ -90,9 +90,9 @@ pub(crate) fn place_wall(tr: Tr, counts: &[i64], win_cut: usize) -> impl IntoVie
     }
 }
 
-/// `.metric.mini` 小格；`mark_empty` 时值为「—」挂 `.value.empty`（`appendMiniMetrics`；战棋总览四格不挂）。
+/// `.metric.mini` 小格；`mark_empty` 时值为空挂 `.value.empty`（保住一行高；战棋总览四格不挂）。
 pub(crate) fn mini_metric(label: String, value: String, mark_empty: bool) -> impl IntoView {
-    let class = if mark_empty && value == "—" {
+    let class = if mark_empty && value.is_empty() {
         "value empty"
     } else {
         "value"
@@ -503,16 +503,16 @@ mod tests {
     fn small_formatters_match_ts() {
         assert_eq!(pct_text(Some(2), 3), "67%");
         assert_eq!(pct_text(Some(1), 8), "13%", "12.5 → Math.round 进位");
-        assert_eq!(pct_text(Some(1), 0), "—");
-        assert_eq!(pct_text(None, 4), "—");
+        assert_eq!(pct_text(Some(1), 0), "");
+        assert_eq!(pct_text(None, 4), "");
         assert_eq!(signed_delta(Some(86)), "+86");
         assert_eq!(signed_delta(Some(-50)), "-50");
         assert_eq!(signed_delta(Some(0)), "0");
-        assert_eq!(signed_delta(None), "—");
+        assert_eq!(signed_delta(None), "");
         assert_eq!(avg_cell(Some(10.0 / 3.0)), "3.3");
-        assert_eq!(avg_cell(None), "—");
+        assert_eq!(avg_cell(None), "");
         assert_eq!(pct_cell(Some(67)), "67%");
-        assert_eq!(pct_cell(None), "—");
+        assert_eq!(pct_cell(None), "");
     }
 
     #[test]
@@ -558,7 +558,7 @@ mod tests {
         let heroes = m.heroes.expect("单人英雄表");
         assert_eq!(
             heroes[0].cells,
-            ["乙", "2", "—", "—", "—"].map(str::to_owned),
+            ["乙", "2", "", "", ""].map(str::to_owned),
             "按局数降序"
         );
         assert_eq!(heroes[0].card_id.as_deref(), Some("B"));
@@ -581,7 +581,7 @@ mod tests {
             }
         }));
         let m = bg_model(tr, &s).expect("有 Duo 局");
-        assert!(m.overview.is_empty(), "单人 0 局不摆 0 / — 四格");
+        assert!(m.overview.is_empty(), "单人 0 局不摆四格");
         assert_eq!(m.heroes, None, "IR-B-06-r1：单人英雄表整块收起");
         let duo = m.duo.expect("Duo 块");
         assert_eq!(

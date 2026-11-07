@@ -77,10 +77,7 @@ fn dir_row(
 ) -> Option<Element> {
     let row = body.el("div", "about-dir", None)?;
     append(&row, body.el("span", "k", Some(&dict.text(label))));
-    append(
-        &row,
-        body.el("code", "v", Some(if path.is_empty() { "—" } else { path })),
-    );
+    append(&row, body.el("code", "v", Some(path)));
     let button = body.el("button", "btn ghost xs", Some(&dict.text("about.open")))?;
     let _typed = button.set_attribute("type", "button");
     if path.is_empty() {

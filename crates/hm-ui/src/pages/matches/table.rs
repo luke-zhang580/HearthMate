@@ -258,7 +258,7 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
     let duration = if m.duration_sec != 0 {
         fmt_duration(m.duration_sec)
     } else {
-        "—".to_owned()
+        String::new()
     };
     let turns = m.turns.to_string();
     let note_tip = tr.get("matches.hasNote");

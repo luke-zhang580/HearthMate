@@ -70,12 +70,16 @@ fn ui_mode_failed_key(source: UiModeSource) -> &'static str {
     }
 }
 
-/// 桥失败的可读文本（TS `errorText(err)`：reject 原文，口径见 [`crate::fatal::error_text`]）。
-fn err_text(err: &BridgeError) -> String {
+/// 桥失败的可读文本：reject 原文（截断口径见 [`crate::fatal::error_text`]）；原文为空时写字典里的
+/// `err.kind.otherToast`。
+fn err_text(dict: &I18n, err: &BridgeError) -> String {
     let text = match err {
         BridgeError::Rejected(s) => s.clone(),
         other => other.to_string(),
     };
+    if text.trim().is_empty() {
+        return dict.text("err.kind.otherToast");
+    }
     crate::fatal::error_text(&text, crate::fatal::DETAIL_MAX_CHARS)
 }
 
@@ -343,11 +347,9 @@ pub(crate) fn export_diagnostics(env: Env) {
                 _ if reply.error.as_deref() == Some("cancel") => return,
                 _ => dict.text_or("status.diagnosticsFailed", "Could not export diagnostics"),
             },
-            Err(err) => err_text(&err),
+            Err(err) => err_text(&dict, &err),
         };
-        if !error.is_empty() {
-            toast(ToastKind::Err, error);
-        }
+        toast(ToastKind::Err, error);
     });
 }
 
@@ -395,11 +397,9 @@ async fn open_dir(
     let error = match res {
         Ok(reply) if reply.ok => return,
         Ok(_) => tr.now().text_or(failed.0, failed.1),
-        Err(err) => err_text(&err),
+        Err(err) => err_text(&tr.now(), &err),
     };
-    if !error.is_empty() {
-        toast(ToastKind::Err, error);
-    }
+    toast(ToastKind::Err, error);
 }
 
 /// 预览开关的补丁（TS `previewTogglePatch`）：`settings` = 当前帧的（总开关, 预览）；总开关关着时一次写两键
@@ -586,6 +586,7 @@ pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::tr_with;
 
     fn act(kind: StatusActionKind, label_key: &str, anchor: Option<&str>) -> StatusActionVM {
         StatusActionVM {
@@ -802,29 +803,31 @@ mod tests {
         );
     }
 
-    /// TS `errorText`（同致命横幅的 `fatal::error_text`）：reject 原文折空白，超 200 字截成 199 字加省略号，空原文写
-    /// `Unknown error`；非拒绝类给桥的说明。
+    /// reject 原文折空白，超 200 字截成 199 字加省略号；空原文写字典里的 `err.kind.otherToast`（不写英文
+    /// `Unknown error`）；非拒绝类给桥的说明。
     #[test]
     fn err_text_truncates_long_rejections() {
+        let d = tr_with(&[("err.kind.otherToast", "发生系统错误（详情已记入日志）")]).now();
         let long = "x".repeat(205);
-        let text = err_text(&BridgeError::Rejected(long));
+        let text = err_text(&d, &BridgeError::Rejected(long));
         assert_eq!(text.chars().count(), 200);
         assert!(text.ends_with('…'));
         assert_eq!(
-            err_text(&BridgeError::Rejected("EBUSY".to_owned())),
+            err_text(&d, &BridgeError::Rejected("EBUSY".to_owned())),
             "EBUSY"
         );
         assert_eq!(
-            err_text(&BridgeError::Rejected(
-                " EBUSY:\n resource busy ".to_owned()
-            )),
+            err_text(
+                &d,
+                &BridgeError::Rejected(" EBUSY:\n resource busy ".to_owned())
+            ),
             "EBUSY: resource busy"
         );
         assert_eq!(
-            err_text(&BridgeError::Rejected(String::new())),
-            "Unknown error"
+            err_text(&d, &BridgeError::Rejected(" \n ".to_owned())),
+            "发生系统错误（详情已记入日志）"
         );
-        assert!(!err_text(&BridgeError::NoHost).is_empty());
+        assert!(!err_text(&d, &BridgeError::NoHost).is_empty());
     }
 
     /// LOG-r13 §6.2：`set-ui-mode` 写失败 toast 照 TS 分入口——设置页模式开关 `toast.settingFailed`（`writeSettings`），

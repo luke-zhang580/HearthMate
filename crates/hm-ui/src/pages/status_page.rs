@@ -672,10 +672,12 @@ fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) 
         let lang = lang.get();
         session.with(|s| match s {
             None => skel().into_any(),
-            Some(s) => match &s.value {
-                Some(v) => ui_text::render(tr, v, &lang).into_any(),
-                None => "—".into_any(),
-            },
+            Some(s) => s
+                .value
+                .as_ref()
+                .map(|v| ui_text::render(tr, v, &lang))
+                .unwrap_or_default()
+                .into_any(),
         })
     };
     let sub = move || {
@@ -708,7 +710,7 @@ fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) 
                         class=move || if value().is_some() { "value" } else { "value empty" }
                         id=value_id
                     >
-                        {move || value().unwrap_or_else(|| "—".to_owned())}
+                        {move || value().unwrap_or_default()}
                     </div>
                 </div>
             }

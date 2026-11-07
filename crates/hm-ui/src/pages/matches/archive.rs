@@ -33,7 +33,7 @@ struct ArchiveModel {
     bg_only: String,
 }
 
-/// 月份范围：同一个月只写一次。
+/// 月份范围：同一个月只写一次；缺一端时留空。
 fn month_range(tr: Tr, first: Option<&str>, last: Option<&str>) -> String {
     match (first, last) {
         (Some(first), Some(last)) if first == last => first.to_owned(),
@@ -41,7 +41,7 @@ fn month_range(tr: Tr, first: Option<&str>, last: Option<&str>) -> String {
             "matches.archive.monthRange",
             &[("from", first), ("to", last)],
         ),
-        _ => "—".to_owned(),
+        _ => String::new(),
     }
 }
 
@@ -63,11 +63,11 @@ fn archive_model(tr: Tr, data: &ArchiveSummaryReply) -> Option<ArchiveModel> {
         },
     ];
     if has_non_bg {
-        // 胜率与胜负平合计读宿主（决出局为 0 时宿主不给胜率：写「—」）
+        // 胜率与胜负平合计读宿主（决出局为 0 时宿主不给胜率：留空）
         let wl = data.non_bg_wl.clone().unwrap_or_default();
         let value = data
             .rate
-            .map_or_else(|| "—".to_owned(), |rate| format!("{rate}%"));
+            .map_or_else(String::new, |rate| format!("{rate}%"));
         let (w_s, l_s, tied_s) = (wl.w.to_string(), wl.l.to_string(), wl.tied.to_string());
         let tip = tr.fmt_plural(
             "matches.archive.winrateTip",
@@ -110,7 +110,7 @@ fn archive_model(tr: Tr, data: &ArchiveSummaryReply) -> Option<ArchiveModel> {
 }
 
 fn mini_view(m: Mini) -> impl IntoView {
-    let class = if m.value == "—" {
+    let class = if m.value.is_empty() {
         "value empty"
     } else {
         "value"
@@ -273,7 +273,7 @@ mod tests {
 
         let no_decided = ArchiveSummaryReply { rate: None, ..data };
         let m = archive_model(tr, &no_decided).expect("有归档");
-        assert_eq!(m.minis[2].value, "—", "宿主没给胜率：写「—」");
+        assert_eq!(m.minis[2].value, "", "宿主没给胜率：留空");
     }
 
     #[test]
@@ -290,6 +290,6 @@ mod tests {
         assert_eq!(m.bg_only, "4 局战棋");
         assert_eq!(archive_model(tr, &ArchiveSummaryReply::default()), None);
         assert_eq!(month_range(tr, Some("2026-06"), Some("2026-06")), "2026-06");
-        assert_eq!(month_range(tr, None, Some("2026-06")), "—");
+        assert_eq!(month_range(tr, None, Some("2026-06")), "");
     }
 }

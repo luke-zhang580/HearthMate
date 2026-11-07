@@ -224,7 +224,7 @@ pub fn draw_share_image(
     c.set_fill_style(&p.text);
     c.set_font(&env.font(40, 600));
     let total_text = if bg_only {
-        "—".to_owned()
+        String::new()
     } else {
         total.to_string()
     };
@@ -238,7 +238,7 @@ pub fn draw_share_image(
     c.set_fill_style(&p.accent);
     c.set_font(&env.font(40, 600));
     let rate_text = if bg_only {
-        "—".to_owned()
+        String::new()
     } else {
         format!("{rate}%")
     };
@@ -268,7 +268,7 @@ pub fn draw_share_image(
         c.fill_text(&label, 588.0, 148.0);
         c.set_fill_style(&p.text);
         c.set_font(&env.font(40, 600));
-        let avg_text = head.map_or_else(|| "—".to_owned(), |h| to_fixed(h.avg, 1));
+        let avg_text = head.map_or_else(String::new, |h| to_fixed(h.avg, 1));
         let avg_width = c.measure_text(&avg_text);
         c.fill_text(&avg_text, 588.0, 204.0);
         if let Some(h) = head {
@@ -857,10 +857,11 @@ mod tests {
         let rec = draw(&summary, &card, tr);
         let texts: Vec<String> = rec.texts().iter().map(|o| o.text.clone()).collect();
         assert_eq!(
-            texts.iter().filter(|t| *t == "—").count(),
+            texts.iter().filter(|t| t.is_empty()).count(),
             2,
-            "场次与胜率写「—」"
+            "只有战棋局：场次与胜率留空"
         );
+        assert!(!texts.iter().any(|t| t == "—"), "不写「—」");
         assert!(
             texts.contains(&"share.gamesExclBg".to_owned()),
             "场次标签注明不含战棋"

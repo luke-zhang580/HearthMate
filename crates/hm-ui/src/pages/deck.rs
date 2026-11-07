@@ -949,12 +949,12 @@ pub fn DeckPage() -> impl IntoView {
 
     let empty = move || frame.with(DeckFrame::empty);
 
-    // 卡组信息行：`<b>` 卡组名 + `.deck-meta-rest` chip 序列；无卡组写「deck.none」；首帧前保持「—」
+    // 卡组信息行：`<b>` 卡组名 + `.deck-meta-rest` chip 序列；无卡组写「deck.none」；首帧前留空
     let meta = move || {
         analysis_cache::track(Part::Analysis);
         frame.with(|f| {
             if !f.ready {
-                return "—".into_any();
+                return "".into_any();
             }
             let Some(deck) = &f.deck else {
                 return tr.t("deck.none")().into_any();
