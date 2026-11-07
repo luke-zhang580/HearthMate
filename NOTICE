@@ -23,9 +23,22 @@ HearthMate — NOTICE / 声明
      HearthstoneJSON 声明其数据 "Copyright © Blizzard Entertainment - All Rights Reserved"。
    - 卡图：不随安装包分发，运行期从 art.hearthstonejson.com 下载并缓存在本机用户目录；
      品质卡（金卡等）图片另从 static.firestoneapp.com 与炉石官网卡牌库返回的图片地址获取。
+     可选的「国服官网卡图兜底」（默认关闭，设置 cnCardsFallback）：按卡名从国服官网卡牌浏览器
+     接口（webapi.blizzard.cn）检索、从 hs.res.netease.com 取中文整卡图并缓存在本机；只发送卡名，
+     不带账号、设备或对局信息。它同样是官网页面接口，未获暴雪授权。
    - data/related-cards.json：炉石官网卡牌库（hearthstone.blizzard.com）公开页面接口里的
      衍生关系（childIds / parentId）快照。
-   - data/rules/：本项目依据卡牌文本整理的规则表（卡牌 id 与文本出自上述暴雪数据）。
+   - data/rules/：本项目整理的规则表。卡牌 id 与文本出自 HearthstoneJSON 与 HearthSim hsdata 的
+     CardDefs.xml（都是暴雪数据）；部分规则对照 Hearthstone Deck Tracker、hearthstone.wiki.gg、
+     reddit 帖子（assemble.json 的 rulesSource）、Firestone 源码等公开资料核定，逐表来源见各文件的
+     src 字段。参照 Firestone 的部分见第 4 节，参照 Hearthstone Deck Tracker 的部分见第 5 节。
+   - crates/hm-data/data/card-mechanics.json（编译进程序）：依据 HearthSim hsdata 仓库固定提交
+     （be4ef28e、31b034c2）的 CardDefs.xml 提取的机制补充事实，卡牌数据 © Blizzard。hsdata 仓库
+     没有附许可证文件，其 README 只说明内容是从炉石游戏客户端提取的 DBF / CardXML 文件
+     （2026-11-07 查）；本项目按暴雪数据对待，并注明出处与提交号。
+   - crates/hm-data/data/related-supplement.json（编译进程序）：少量衍生关系补充，卡文出自
+     HearthstoneJSON（build 256589），对照 Hearthstone Deck Tracker（固定提交 2698623d）的
+     RelatedCardsSystem 核定。
    - 运行期对 hearthstone.blizzard.com 的请求（卡牌库检索、标准卡池、战棋排行榜）使用的是
      官网页面接口，**不是**暴雪授权的开发者 API（Blizzard Developer API），也没有获得暴雪
      授权。
@@ -39,23 +52,54 @@ HearthMate — NOTICE / 声明
    - data/assemble-pools.json.gz：Firestone 公开的拼装观测统计（static.zerotoheroes.com 的
      assemble-card-pools*.json，只保留 13 张拼装牌，取数时间与哈希记在文件里）。运行期在
      「云统计」开关下按 12 小时缓存拉同一组每日文件，统计截止时间更新才替换对应模式。
+   - data/rules/startDeckGroups.json（整表）与 data/rules/genPool.json 中 manual.src 标注
+     Firestone 的规则（dynamic-pools.ts 的过去系列池、secret-config 的塔维什改良奥秘）：参照
+     Firestone 19.3.2 源码与 reference data 整理，与本节其余数据同属公开发行前须处理的范围。
    - 运行期：「云统计」（默认开启，可在设置中关闭）从 static.zerotoheroes.com 拉取公开聚合
      统计；品质卡图来自 static.firestoneapp.com；启动时若本机装有 Firestone（Overwolf
      扩展），会读取其本地安装包提取关联牌数据，写入 HearthMate 的用户目录。
    - **上述数据与接口的使用未获 Zero to Heroes 授权，仅供个人使用。** 公开发行前必须取得其
      书面许可（contact@zerotoheroes.com），或从安装包中移除这些数据并停用相关接口。
-   - crates/hm-memory 读取竞技场信息时参考了 Firestone 以 MIT 许可证开源的
-     unity-spy-.net4.5 中所用的游戏对象字段路径与偏移值，代码为独立的 Rust 实现，未包含
-     Firestone 应用本体的代码（详见 THIRD-PARTY-NOTICES.txt）。
+   - 部分逻辑参照 Firestone 19.3.2 的源码重写：拼装悬停与候选池（crates/hm-core/src/tracker/
+     pools.rs ← assemble-tooltip.ts；crates/hm-data/src/cards/assemble_pools.rs ←
+     related-cards/assemble-pools.ts）、拼装卡面条件（crates/hm-core/src/rules/assemble.rs ←
+     BODY_RULES / PART_RULES）、克苏恩本体身材（crates/hm-core/src/counters/badges.rs ←
+     CthunParser）、起始牌库分组的五道闸与黑暗之物排除（crates/hm-core/src/rules/start_deck.rs、
+     crates/hm-data/src/cards/db.rs ← dynamic-pools.ts / BAN_LIST）、云统计时间窗与竞技场礼包
+     （crates/hm-data/src/cloud/slices.rs、crates/hm-data/src/arena_pick_score.rs）等，代码注释
+     里逐处标明了对应的源文件。这些是用 Rust 重写的实现，不是逐行翻译，但 Firestone 应用本体
+     没有开源许可证，所以与 E1-13 同属公开发行前须解决的事项（取得书面许可，或改为不依赖其
+     源码的独立实现）；个人使用阶段照此标注。
+   - crates/hm-memory 读取竞技场三选一与牌集时参考了 Zero to Heroes 以 MIT 许可证开源的
+     unity-spy-.net4.5（HearthstoneLib 的 ArenaInfoReader）所用的游戏对象字段路径（如
+     DraftDisplay.m_choices、DraftManager.m_draftDeck.m_slots）与偏移表数值；代码为独立的
+     Rust 实现，未逐行移植。该库的许可证全文见 THIRD-PARTY-NOTICES.txt。
 
 5. 其他来源
 
    - unityspy（MIT，https://github.com/hackf5/unityspy）：crates/hm-memory 的 Mono 结构读取
      算法与偏移常量的来源，许可证全文见 THIRD-PARTY-NOTICES.txt。
-   - HearthSim：卡组码（deckstring）格式与 GameTag 名称参考 HearthSim 社区的公开描述；
-     fixtures/golden 中取自 HearthSim hsreplay-test-data 的真实对局日志以 CC0-1.0 发布
-     （仅用于测试，不随安装包分发）。
-   - @firestone-hs/reference-data（MIT）：仅作开发依赖，用于测试交叉核对，不进安装包。
+   - HearthSim：卡组码（deckstring）格式与 GameTag 名称参考 HearthSim 社区的公开描述；hsdata
+     仓库的 CardDefs.xml 是规则表与 card-mechanics.json 的事实来源（见第 3 节）；fixtures/golden
+     中取自 HearthSim hsreplay-test-data 的真实对局日志以 CC0-1.0 发布（仅用于测试，不随安装包
+     分发）。
+   - Hearthstone Deck Tracker（HearthSim，固定提交 2698623d；拼装读取对照 v1.59.8）：计数器
+     （crates/hm-core/src/tracker/counters.rs、rules/special_counters.rs）、玩家效果
+     （rules/deck_affect.rs ← EffectSystem）、奥秘触发条件（rules/secrets.rs ←
+     SecretsEventHandler）、衍生关系（RelatedCardsSystem）与拼装界面内存读取
+     （crates/hm-memory/src/hs/assemble.rs ← AssembleStateWatcher / GetAssembleChoice）等口径
+     的对照来源；代码为独立的 Rust 实现，未逐行移植。**其源码公开但没有附开源许可证**
+     （仓库 README：「Copyright © HearthSim. All Rights Reserved.」，2026-11-07 查），因此作为
+     参照来源与 Firestone 同样列入公开发行前须核实或取得许可的事项。
+   - HearthDb（HearthSim，MIT）：CardClass 枚举名与数值、部落 TAG_RACE 整型、玩家效果的卡牌 id
+     （crates/hm-core/src/cards_db.rs、bg/tribes.rs、rules/deck_affect.rs）的对照来源；只参照
+     枚举值与 id，没有移植代码。
+   - HearthMirror（HearthSim）：crates/hm-memory 若干游戏对象字段路径（如
+     m_entityDef.m_cardIdInternal、m_netCache.valueSlots）的参照来源；代码为独立实现。其 GitHub
+     仓库 2026-11-07 查已不可访问（404），许可证无法核对。
+   - @firestone-hs/reference-data（MIT，3.0.211）：仓库去 npm 后不再是依赖；其 Race 枚举原样
+     固化为测试夹具 crates/hm-core/tests/fixtures/reference-data-race.json（出处与哈希见该目录的
+     README），仅用于测试对拍，不进安装包。
    - data/meta-stats.json：合成的占位样本，不是真实统计，默认不显示。
 
 6. 游戏客户端
@@ -91,11 +135,28 @@ English
    - Card images are not shipped in the installer. They are downloaded at runtime from
      art.hearthstonejson.com and cached locally; premium (golden etc.) images are also
      fetched from static.firestoneapp.com and from image URLs returned by the official
-     Hearthstone card library.
+     Hearthstone card library. The optional "China official card art fallback" (off by
+     default, setting cnCardsFallback) searches the official China card browser endpoint
+     (webapi.blizzard.cn) by card name and fetches the Chinese card image from
+     hs.res.netease.com into the local cache; only the card name is sent, no account,
+     device or match data. It is likewise a website endpoint, not authorized by Blizzard.
    - data/related-cards.json: a snapshot of the related-card links (childIds / parentId)
      from the public card library on hearthstone.blizzard.com.
-   - data/rules/: rule tables compiled by this project from card text (card ids and text
-     come from the Blizzard data above).
+   - data/rules/: rule tables compiled by this project. Card ids and text come from
+     HearthstoneJSON and from CardDefs.xml in HearthSim's hsdata repository (both Blizzard
+     data); some rules were checked against public material such as Hearthstone Deck
+     Tracker, hearthstone.wiki.gg, a reddit thread (rulesSource of assemble.json) and the
+     Firestone source code — see the src field of each file. The Firestone-derived parts
+     are listed in section 4, the Hearthstone Deck Tracker references in section 5.
+   - crates/hm-data/data/card-mechanics.json (compiled into the program): mechanic facts
+     extracted from CardDefs.xml at fixed commits (be4ef28e, 31b034c2) of HearthSim's hsdata
+     repository; card data © Blizzard. The hsdata repository carries no license file; its
+     README only states that the contents are DBF / CardXML files extracted from the
+     Hearthstone game client (checked 2026-11-07). This project treats it as Blizzard data
+     and records the source and commit.
+   - crates/hm-data/data/related-supplement.json (compiled into the program): a small set of
+     additional related-card links; card text from HearthstoneJSON (build 256589), checked
+     against the RelatedCardsSystem of Hearthstone Deck Tracker (fixed commit 2698623d).
    - Runtime requests to hearthstone.blizzard.com (card library search, standard set list,
      Battlegrounds leaderboards) use the website's own endpoints, not the licensed Blizzard
      Developer API, and are not authorized by Blizzard.
@@ -113,6 +174,11 @@ English
      with fetch time and hashes in the file). At runtime, with cloud stats enabled, the
      same daily files are fetched on a 12-hour cache and replace a mode only when
      countedThrough is newer.
+   - data/rules/startDeckGroups.json (whole table) and the rules in data/rules/genPool.json
+     whose manual.src names Firestone (the past-set pools from dynamic-pools.ts, Tavish's
+     improved secrets from secret-config): compiled with reference to the Firestone 19.3.2
+     source code and reference data; they fall under the same pre-release handling as the
+     rest of this section.
    - At runtime, "cloud stats" (on by default, can be turned off in Settings) fetch public
      aggregate statistics from static.zerotoheroes.com; premium card images come from
      static.firestoneapp.com; at startup, if Firestone (Overwolf extension) is installed
@@ -122,10 +188,25 @@ English
      for personal use only.** Before any public distribution, obtain written permission
      (contact@zerotoheroes.com) or remove this data from the installer and disable these
      endpoints.
-   - crates/hm-memory consulted the game-object field paths and offset values used in
-     Firestone's MIT-licensed unity-spy-.net4.5; the code is an independent Rust
-     implementation and contains no code from the Firestone application (see
-     THIRD-PARTY-NOTICES.txt).
+   - Parts of the logic were rewritten from the Firestone 19.3.2 source code: the Assemble
+     tooltip and candidate pools (crates/hm-core/src/tracker/pools.rs ← assemble-tooltip.ts;
+     crates/hm-data/src/cards/assemble_pools.rs ← related-cards/assemble-pools.ts), the
+     Assemble card-text conditions (crates/hm-core/src/rules/assemble.rs ← BODY_RULES /
+     PART_RULES), C'Thun's base stats (crates/hm-core/src/counters/badges.rs ← CthunParser),
+     the five start-deck group gates and the Dark Gift exclusions
+     (crates/hm-core/src/rules/start_deck.rs, crates/hm-data/src/cards/db.rs ←
+     dynamic-pools.ts / BAN_LIST), the cloud-stats time windows and Arena packages
+     (crates/hm-data/src/cloud/slices.rs, crates/hm-data/src/arena_pick_score.rs) and
+     others; the code comments name the corresponding source file at each place. These are
+     Rust rewrites, not line-by-line translations, but the Firestone application has no
+     open-source license, so together with E1-13 this must be resolved before any public
+     distribution (written permission, or an independent implementation that does not rely
+     on its source); during personal use it is labelled as stated here.
+   - crates/hm-memory consulted the game-object field paths (e.g. DraftDisplay.m_choices,
+     DraftManager.m_draftDeck.m_slots) and offset values used by HearthstoneLib's
+     ArenaInfoReader in Zero to Heroes' MIT-licensed unity-spy-.net4.5 to read the Arena
+     draft choices and deck; the code is an independent Rust implementation, not a
+     line-by-line port. The full license text of that library is in THIRD-PARTY-NOTICES.txt.
 
 5. Other sources
 
@@ -133,10 +214,32 @@ English
      walking algorithm and offset constants in crates/hm-memory; full license text in
      THIRD-PARTY-NOTICES.txt.
    - HearthSim: the deckstring format and GameTag names follow the HearthSim community's
-     public descriptions; real game logs under fixtures/golden taken from HearthSim's
-     hsreplay-test-data are CC0-1.0 (tests only, not shipped in the installer).
-   - @firestone-hs/reference-data (MIT): development dependency for test cross-checks only,
-     not shipped in the installer.
+     public descriptions; CardDefs.xml from the hsdata repository is the source of facts for
+     the rule tables and card-mechanics.json (see section 3); real game logs under
+     fixtures/golden taken from HearthSim's hsreplay-test-data are CC0-1.0 (tests only, not
+     shipped in the installer).
+   - Hearthstone Deck Tracker (HearthSim, fixed commit 2698623d; Assemble reading checked
+     against v1.59.8): reference for counters (crates/hm-core/src/tracker/counters.rs,
+     rules/special_counters.rs), player effects (rules/deck_affect.rs ← EffectSystem),
+     secret trigger conditions (rules/secrets.rs ← SecretsEventHandler), related-card links
+     (RelatedCardsSystem) and the Assemble UI memory reader (crates/hm-memory/src/hs/
+     assemble.rs ← AssembleStateWatcher / GetAssembleChoice); the code is an independent
+     Rust implementation, not a line-by-line port. **Its source is public but carries no
+     open-source license** (repository README: "Copyright © HearthSim. All Rights
+     Reserved.", checked 2026-11-07), so as a reference source it is listed, like Firestone,
+     among the items to verify or license before any public distribution.
+   - HearthDb (HearthSim, MIT): reference for the CardClass enum names and values, the
+     Battlegrounds TAG_RACE integers and the card ids of player effects
+     (crates/hm-core/src/cards_db.rs, bg/tribes.rs, rules/deck_affect.rs); only enum values
+     and ids were consulted, no code was ported.
+   - HearthMirror (HearthSim): reference for some game-object field paths in
+     crates/hm-memory (e.g. m_entityDef.m_cardIdInternal, m_netCache.valueSlots); the code is
+     an independent implementation. Its GitHub repository was no longer reachable on
+     2026-11-07 (404), so its license could not be checked.
+   - @firestone-hs/reference-data (MIT, 3.0.211): no longer a dependency since the repository
+     dropped npm; its Race enum is vendored verbatim as the test fixture
+     crates/hm-core/tests/fixtures/reference-data-race.json (source and hash in that
+     folder's README), used only for test cross-checks and not shipped in the installer.
    - data/meta-stats.json: synthetic placeholder samples, not real statistics; hidden by
      default.
 
