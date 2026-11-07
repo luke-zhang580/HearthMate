@@ -3743,6 +3743,7 @@
         "COMBO",
         "CORRUPT",
         "CORRUPTED_CARD",
+        "DONT_PICK_FROM_SUBSETS",
         "DORMANT",
         "FABLED",
         "FABLED_PLUS",
@@ -3894,19 +3895,82 @@
         "BE_009": {
           "dbfId": 132547,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "OLD_GOD"
           ]
         },
         "BE_013": {
           "dbfId": 132339,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "OLD_GOD"
+          ]
+        },
+        "BE_013t1": {
+          "dbfId": 132345,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "BE_013t2": {
+          "dbfId": 132344,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "BE_013t3": {
+          "dbfId": 132343,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "BE_013t4": {
+          "dbfId": 132342,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "BE_013t6": {
+          "dbfId": 134968,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "BE_014": {
+          "dbfId": 132347,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "BE_017": {
           "dbfId": 128389,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "OLD_GOD"
+          ]
+        },
+        "BE_017t3": {
+          "dbfId": 128398,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "BE_017t4": {
+          "dbfId": 129215,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "BE_017t5": {
+          "dbfId": 129205,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "BE_017t6": {
+          "dbfId": 129210,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "BE_044": {
@@ -4085,9 +4149,16 @@
             "ASSEMBLE"
           ]
         },
+        "BE_780": {
+          "dbfId": 131126,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "BE_784": {
           "dbfId": 131851,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "OLD_GOD"
           ]
         },
@@ -4187,18 +4258,6 @@
             "COMBO"
           ]
         },
-        "BTA_09e": {
-          "dbfId": 62103,
-          "mechanics": [
-            "DORMANT"
-          ]
-        },
-        "BTA_BOSS_16se": {
-          "dbfId": 62951,
-          "mechanics": [
-            "DORMANT"
-          ]
-        },
         "BT_004": {
           "dbfId": 56387,
           "mechanics": [
@@ -4267,6 +4326,18 @@
         },
         "BT_934": {
           "dbfId": 56649,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
+        "BTA_09e": {
+          "dbfId": 62103,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
+        "BTA_BOSS_16se": {
+          "dbfId": 62951,
           "mechanics": [
             "DORMANT"
           ]
@@ -4416,6 +4487,12 @@
             "SHATTER"
           ]
         },
+        "CATA_EVENT_110": {
+          "dbfId": 123345,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "CFM_693": {
           "dbfId": 40696,
           "mechanics": [
@@ -4550,18 +4627,6 @@
             "COMBO"
           ]
         },
-        "DALA_716t": {
-          "dbfId": 54023,
-          "mechanics": [
-            "CASTS_WHEN_DRAWN"
-          ]
-        },
-        "DALA_Warrior_HP2t": {
-          "dbfId": 53307,
-          "mechanics": [
-            "CASTS_WHEN_DRAWN"
-          ]
-        },
         "DAL_357t": {
           "dbfId": 51796,
           "mechanics": [
@@ -4576,6 +4641,18 @@
         },
         "DAL_582t": {
           "dbfId": 52709,
+          "mechanics": [
+            "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "DALA_716t": {
+          "dbfId": 54023,
+          "mechanics": [
+            "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "DALA_Warrior_HP2t": {
+          "dbfId": 53307,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
           ]
@@ -4882,6 +4959,12 @@
             "CORRUPTED_CARD"
           ]
         },
+        "DMF_254": {
+          "dbfId": 61503,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "DMF_514t": {
           "dbfId": 61591,
           "mechanics": [
@@ -4960,30 +5043,6 @@
             "CORRUPTED_CARD"
           ]
         },
-        "DRGA_BOSS_07p2": {
-          "dbfId": 60507,
-          "mechanics": [
-            "INVOKE"
-          ]
-        },
-        "DRGA_BOSS_07p3": {
-          "dbfId": 60565,
-          "mechanics": [
-            "INVOKE"
-          ]
-        },
-        "DRGA_BOSS_28p2": {
-          "dbfId": 60425,
-          "mechanics": [
-            "INVOKE"
-          ]
-        },
-        "DRGA_BOSS_33p": {
-          "dbfId": 58349,
-          "mechanics": [
-            "INVOKE"
-          ]
-        },
         "DRG_021": {
           "dbfId": 55002,
           "mechanics": [
@@ -5012,6 +5071,12 @@
           "dbfId": 55210,
           "mechanics": [
             "INVOKE"
+          ]
+        },
+        "DRG_099": {
+          "dbfId": 55907,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "DRG_202": {
@@ -5072,6 +5137,30 @@
           "dbfId": 55778,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "DRGA_BOSS_07p2": {
+          "dbfId": 60507,
+          "mechanics": [
+            "INVOKE"
+          ]
+        },
+        "DRGA_BOSS_07p3": {
+          "dbfId": 60565,
+          "mechanics": [
+            "INVOKE"
+          ]
+        },
+        "DRGA_BOSS_28p2": {
+          "dbfId": 60425,
+          "mechanics": [
+            "INVOKE"
+          ]
+        },
+        "DRGA_BOSS_33p": {
+          "dbfId": 58349,
+          "mechanics": [
+            "INVOKE"
           ]
         },
         "EDR_226": {
@@ -5280,6 +5369,12 @@
             "KINDRED"
           ]
         },
+        "END_017": {
+          "dbfId": 121159,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "ETC_072": {
           "dbfId": 90561,
           "mechanics": [
@@ -5296,6 +5391,18 @@
           "dbfId": 90600,
           "mechanics": [
             "COMBO"
+          ]
+        },
+        "ETC_079": {
+          "dbfId": 90606,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "ETC_080": {
+          "dbfId": 90749,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "ETC_083": {
@@ -5460,6 +5567,18 @@
             "RECRUIT"
           ]
         },
+        "FB_Champs_UNG_067": {
+          "dbfId": 55126,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "FB_Toki_Quest": {
+          "dbfId": 53540,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "GDB_124t": {
           "dbfId": 111927,
           "mechanics": [
@@ -5521,12 +5640,6 @@
             "CASTS_WHEN_DRAWN"
           ]
         },
-        "ICCA08_020": {
-          "dbfId": 45235,
-          "mechanics": [
-            "IMMUNE"
-          ]
-        },
         "ICC_809": {
           "dbfId": 43028,
           "mechanics": [
@@ -5537,6 +5650,12 @@
           "dbfId": 45975,
           "mechanics": [
             "COMBO"
+          ]
+        },
+        "ICCA08_020": {
+          "dbfId": 45235,
+          "mechanics": [
+            "IMMUNE"
           ]
         },
         "JAIL_321": {
@@ -5588,6 +5707,12 @@
             "PREPARE"
           ]
         },
+        "JAIL_500": {
+          "dbfId": 125983,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "JAIL_721": {
           "dbfId": 126222,
           "mechanics": [
@@ -5598,6 +5723,12 @@
           "dbfId": 126841,
           "mechanics": [
             "PREPARE"
+          ]
+        },
+        "JAIL_831": {
+          "dbfId": 125998,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "JAIL_850e": {
@@ -5653,24 +5784,6 @@
           "dbfId": 9082,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
-          ]
-        },
-        "LOOTA_817": {
-          "dbfId": 46421,
-          "mechanics": [
-            "ADAPT"
-          ]
-        },
-        "LOOTA_837": {
-          "dbfId": 47038,
-          "mechanics": [
-            "RECRUIT"
-          ]
-        },
-        "LOOTA_BOSS_41p": {
-          "dbfId": 47302,
-          "mechanics": [
-            "RECRUIT"
           ]
         },
         "LOOT_026e": {
@@ -5769,6 +5882,24 @@
             "RECRUIT"
           ]
         },
+        "LOOTA_817": {
+          "dbfId": 46421,
+          "mechanics": [
+            "ADAPT"
+          ]
+        },
+        "LOOTA_837": {
+          "dbfId": 47038,
+          "mechanics": [
+            "RECRUIT"
+          ]
+        },
+        "LOOTA_BOSS_41p": {
+          "dbfId": 47302,
+          "mechanics": [
+            "RECRUIT"
+          ]
+        },
         "MAW_005t": {
           "dbfId": 86229,
           "mechanics": [
@@ -5827,6 +5958,12 @@
           "dbfId": 71291,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "PVPDR_GUEST_Diablot6": {
+          "dbfId": 75742,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "PVPDR_SCH_DemonHuntert2e1": {
@@ -5913,6 +6050,12 @@
             "IMMUNE"
           ]
         },
+        "SC_011": {
+          "dbfId": 112869,
+          "mechanics": [
+            "OBJECTIVE"
+          ]
+        },
         "SCH_199t13": {
           "dbfId": 60580,
           "mechanics": [
@@ -5953,258 +6096,6 @@
           "dbfId": 59556,
           "mechanics": [
             "COMBO"
-          ]
-        },
-        "SC_011": {
-          "dbfId": 112869,
-          "mechanics": [
-            "OBJECTIVE"
-          ]
-        },
-        "SW_028": {
-          "dbfId": 64280,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_028t": {
-          "dbfId": 64281,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_028t2": {
-          "dbfId": 64282,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_031": {
-          "dbfId": 64322,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_031t": {
-          "dbfId": 64323,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_031t2": {
-          "dbfId": 64324,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_039": {
-          "dbfId": 64375,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_039t": {
-          "dbfId": 64376,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_039t3": {
-          "dbfId": 65243,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_052": {
-          "dbfId": 64678,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_052t": {
-          "dbfId": 64679,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_052t2": {
-          "dbfId": 64680,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_077": {
-          "dbfId": 64725,
-          "mechanics": [
-            "DORMANT"
-          ]
-        },
-        "SW_077e": {
-          "dbfId": 71353,
-          "mechanics": [
-            "DORMANT"
-          ]
-        },
-        "SW_079e4": {
-          "dbfId": 70194,
-          "mechanics": [
-            "DORMANT"
-          ]
-        },
-        "SW_079e5": {
-          "dbfId": 70195,
-          "mechanics": [
-            "DORMANT"
-          ]
-        },
-        "SW_079e6": {
-          "dbfId": 70196,
-          "mechanics": [
-            "DORMANT"
-          ]
-        },
-        "SW_091": {
-          "dbfId": 64900,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_091t": {
-          "dbfId": 64901,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_091t3": {
-          "dbfId": 65160,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_097t": {
-          "dbfId": 65694,
-          "mechanics": [
-            "CASTS_WHEN_DRAWN"
-          ]
-        },
-        "SW_306": {
-          "dbfId": 64008,
-          "mechanics": [
-            "CASTS_WHEN_DRAWN"
-          ]
-        },
-        "SW_311t": {
-          "dbfId": 64015,
-          "mechanics": [
-            "CASTS_WHEN_DRAWN"
-          ]
-        },
-        "SW_313": {
-          "dbfId": 64308,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_313t": {
-          "dbfId": 64309,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_313t2": {
-          "dbfId": 64310,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_322": {
-          "dbfId": 64637,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_322t": {
-          "dbfId": 64635,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_322t2": {
-          "dbfId": 64636,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_323e": {
-          "dbfId": 64982,
-          "mechanics": [
-            "DORMANT"
-          ]
-        },
-        "SW_428": {
-          "dbfId": 64291,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_428t": {
-          "dbfId": 64333,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_428t2": {
-          "dbfId": 64335,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_433": {
-          "dbfId": 64349,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_433t": {
-          "dbfId": 64350,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_433t2": {
-          "dbfId": 64352,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_439t": {
-          "dbfId": 64851,
-          "mechanics": [
-            "CASTS_WHEN_DRAWN"
-          ]
-        },
-        "SW_450": {
-          "dbfId": 64488,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_450t": {
-          "dbfId": 64490,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_450t2": {
-          "dbfId": 64491,
-          "mechanics": [
-            "QUESTLINE"
-          ]
-        },
-        "SW_458t": {
-          "dbfId": 64966,
-          "mechanics": [
-            "IMMUNE_WHILE_ATTACKING"
           ]
         },
         "Story_02_Baine": {
@@ -6525,14 +6416,14 @@
             "DORMANT"
           ]
         },
-        "Story_11_GiantTentDormantRight": {
-          "dbfId": 92387,
+        "Story_11_GiantTentacle_Dormant": {
+          "dbfId": 87366,
           "mechanics": [
             "DORMANT"
           ]
         },
-        "Story_11_GiantTentacle_Dormant": {
-          "dbfId": 87366,
+        "Story_11_GiantTentDormantRight": {
+          "dbfId": 92387,
           "mechanics": [
             "DORMANT"
           ]
@@ -6591,8 +6482,8 @@
             "DORMANT"
           ]
         },
-        "Story_11_LargeTentDormantRight": {
-          "dbfId": 92389,
+        "Story_11_LargeTentacle_Dormant": {
+          "dbfId": 87367,
           "mechanics": [
             "DORMANT"
           ]
@@ -6603,8 +6494,8 @@
             "DORMANT"
           ]
         },
-        "Story_11_LargeTentacle_Dormant": {
-          "dbfId": 87367,
+        "Story_11_LargeTentDormantRight": {
+          "dbfId": 92389,
           "mechanics": [
             "DORMANT"
           ]
@@ -6615,16 +6506,278 @@
             "CASTS_WHEN_DRAWN"
           ]
         },
+        "Story_11_TerrifyingTen_Dormant": {
+          "dbfId": 87368,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
         "Story_11_TerrifyingTenDormantR": {
           "dbfId": 92390,
           "mechanics": [
             "DORMANT"
           ]
         },
-        "Story_11_TerrifyingTen_Dormant": {
-          "dbfId": 87368,
+        "SW_028": {
+          "dbfId": 64280,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_028t": {
+          "dbfId": 64281,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_028t2": {
+          "dbfId": 64282,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_031": {
+          "dbfId": 64322,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_031t": {
+          "dbfId": 64323,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_031t2": {
+          "dbfId": 64324,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_039": {
+          "dbfId": 64375,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_039t": {
+          "dbfId": 64376,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_039t3": {
+          "dbfId": 65243,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_052": {
+          "dbfId": 64678,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_052t": {
+          "dbfId": 64679,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_052t2": {
+          "dbfId": 64680,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_077": {
+          "dbfId": 64725,
           "mechanics": [
             "DORMANT"
+          ]
+        },
+        "SW_077e": {
+          "dbfId": 71353,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
+        "SW_079e4": {
+          "dbfId": 70194,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
+        "SW_079e5": {
+          "dbfId": 70195,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
+        "SW_079e6": {
+          "dbfId": 70196,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
+        "SW_091": {
+          "dbfId": 64900,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_091t": {
+          "dbfId": 64901,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_091t3": {
+          "dbfId": 65160,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_097t": {
+          "dbfId": 65694,
+          "mechanics": [
+            "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "SW_306": {
+          "dbfId": 64008,
+          "mechanics": [
+            "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "SW_311t": {
+          "dbfId": 64015,
+          "mechanics": [
+            "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "SW_313": {
+          "dbfId": 64308,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_313t": {
+          "dbfId": 64309,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_313t2": {
+          "dbfId": 64310,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_322": {
+          "dbfId": 64637,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_322t": {
+          "dbfId": 64635,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_322t2": {
+          "dbfId": 64636,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_323e": {
+          "dbfId": 64982,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
+        "SW_428": {
+          "dbfId": 64291,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_428t": {
+          "dbfId": 64333,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_428t2": {
+          "dbfId": 64335,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_433": {
+          "dbfId": 64349,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_433t": {
+          "dbfId": 64350,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_433t2": {
+          "dbfId": 64352,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_439t": {
+          "dbfId": 64851,
+          "mechanics": [
+            "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "SW_450": {
+          "dbfId": 64488,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
+            "QUESTLINE"
+          ]
+        },
+        "SW_450t": {
+          "dbfId": 64490,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_450t2": {
+          "dbfId": 64491,
+          "mechanics": [
+            "QUESTLINE"
+          ]
+        },
+        "SW_458t": {
+          "dbfId": 64966,
+          "mechanics": [
+            "IMMUNE_WHILE_ATTACKING"
+          ]
+        },
+        "TB_207CatacombQ": {
+          "dbfId": 56162,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TB_FireFestival_Brazier": {
@@ -6657,12 +6810,6 @@
             "IMMUNE"
           ]
         },
-        "TB_MSD_10": {
-          "dbfId": 130624,
-          "mechanics": [
-            "OBJECTIVE"
-          ]
-        },
         "TB_MagicalGuardians_MagicSpell": {
           "dbfId": 96963,
           "mechanics": [
@@ -6673,6 +6820,18 @@
           "dbfId": 97080,
           "mechanics": [
             "DORMANT"
+          ]
+        },
+        "TB_Marin_001": {
+          "dbfId": 48555,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TB_MSD_10": {
+          "dbfId": 130624,
+          "mechanics": [
+            "OBJECTIVE"
           ]
         },
         "TB_Presents_001": {
@@ -6931,6 +7090,7 @@
         "TIME_005": {
           "dbfId": 119432,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED_PLUS"
           ]
         },
@@ -6943,6 +7103,7 @@
         "TIME_009": {
           "dbfId": 119918,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
@@ -6975,6 +7136,7 @@
         "TIME_020": {
           "dbfId": 120074,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
@@ -7047,12 +7209,14 @@
         "TIME_209": {
           "dbfId": 119643,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
         "TIME_211": {
           "dbfId": 119928,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
@@ -7083,6 +7247,7 @@
         "TIME_609": {
           "dbfId": 119707,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
@@ -7095,6 +7260,7 @@
         "TIME_619": {
           "dbfId": 120183,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
@@ -7108,24 +7274,28 @@
         "TIME_850": {
           "dbfId": 119451,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
         "TIME_852": {
           "dbfId": 119524,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
         "TIME_875": {
           "dbfId": 119814,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
         "TIME_890": {
           "dbfId": 120060,
           "mechanics": [
+            "DONT_PICK_FROM_SUBSETS",
             "FABLED"
           ]
         },
@@ -7153,6 +7323,12 @@
             "KINDRED"
           ]
         },
+        "TLC_229": {
+          "dbfId": 117538,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "TLC_229t14": {
           "dbfId": 120778,
           "mechanics": [
@@ -7169,6 +7345,12 @@
           "dbfId": 117656,
           "mechanics": [
             "KINDRED"
+          ]
+        },
+        "TLC_239": {
+          "dbfId": 117661,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TLC_243": {
@@ -7195,6 +7377,12 @@
             "KINDRED"
           ]
         },
+        "TLC_426": {
+          "dbfId": 117341,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "TLC_428": {
           "dbfId": 117382,
           "mechanics": [
@@ -7213,10 +7401,22 @@
             "KINDRED"
           ]
         },
+        "TLC_433": {
+          "dbfId": 117427,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "TLC_440": {
           "dbfId": 117622,
           "mechanics": [
             "KINDRED"
+          ]
+        },
+        "TLC_446": {
+          "dbfId": 117827,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TLC_447": {
@@ -7229,6 +7429,12 @@
           "dbfId": 118182,
           "mechanics": [
             "KINDRED"
+          ]
+        },
+        "TLC_460": {
+          "dbfId": 118183,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TLC_463": {
@@ -7249,6 +7455,12 @@
             "KINDRED"
           ]
         },
+        "TLC_513": {
+          "dbfId": 117222,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "TLC_519": {
           "dbfId": 118580,
           "mechanics": [
@@ -7259,6 +7471,18 @@
           "dbfId": 117714,
           "mechanics": [
             "KINDRED"
+          ]
+        },
+        "TLC_602": {
+          "dbfId": 117716,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TLC_631": {
+          "dbfId": 117871,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TLC_815": {
@@ -7273,6 +7497,24 @@
             "KINDRED"
           ]
         },
+        "TLC_817": {
+          "dbfId": 117544,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TLC_817t": {
+          "dbfId": 117545,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TLC_817t2": {
+          "dbfId": 119726,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "TLC_825": {
           "dbfId": 117598,
           "mechanics": [
@@ -7283,6 +7525,12 @@
           "dbfId": 117610,
           "mechanics": [
             "KINDRED"
+          ]
+        },
+        "TLC_830": {
+          "dbfId": 117672,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TLC_903": {
@@ -7333,6 +7581,66 @@
             "REWIND"
           ]
         },
+        "TOY_330": {
+          "dbfId": 102983,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_330t92": {
+          "dbfId": 104944,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_330t93": {
+          "dbfId": 104945,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_330t94": {
+          "dbfId": 104946,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_330t95": {
+          "dbfId": 104947,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_330t96": {
+          "dbfId": 104948,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_330t97": {
+          "dbfId": 104949,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_330t98": {
+          "dbfId": 104950,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_330t99": {
+          "dbfId": 104951,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TOY_378": {
+          "dbfId": 103354,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "TOY_400t4": {
           "dbfId": 102327,
           "mechanics": [
@@ -7341,6 +7649,12 @@
         },
         "TOY_527e1": {
           "dbfId": 109228,
+          "mechanics": [
+            "DORMANT"
+          ]
+        },
+        "Toy_644e1": {
+          "dbfId": 112878,
           "mechanics": [
             "DORMANT"
           ]
@@ -7355,6 +7669,12 @@
           "dbfId": 104968,
           "mechanics": [
             "DORMANT"
+          ]
+        },
+        "TOY_700t14": {
+          "dbfId": 108886,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TOY_808": {
@@ -7382,16 +7702,16 @@
             "DORMANT"
           ]
         },
-        "TRLA_189": {
-          "dbfId": 53027,
-          "mechanics": [
-            "COMBO"
-          ]
-        },
         "TRL_541t": {
           "dbfId": 50455,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "TRLA_189": {
+          "dbfId": 53027,
+          "mechanics": [
+            "COMBO"
           ]
         },
         "TSC_007": {
@@ -7449,10 +7769,34 @@
             "COMBO"
           ]
         },
+        "TTN_075": {
+          "dbfId": 96903,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "TTN_083t": {
           "dbfId": 97529,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "TTN_092": {
+          "dbfId": 97495,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TTN_415": {
+          "dbfId": 96710,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TTN_429": {
+          "dbfId": 97103,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TTN_450t": {
@@ -7477,6 +7821,24 @@
           "dbfId": 97575,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "TTN_721": {
+          "dbfId": 97642,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TTN_737": {
+          "dbfId": 98285,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TTN_800": {
+          "dbfId": 96909,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "TTN_840": {
@@ -7505,6 +7867,24 @@
             "PALADIN_AURA"
           ]
         },
+        "TTN_858": {
+          "dbfId": 98061,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TTN_862": {
+          "dbfId": 98344,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "TTN_903": {
+          "dbfId": 96671,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "TTN_908": {
           "dbfId": 96917,
           "mechanics": [
@@ -7512,22 +7892,28 @@
             "PALADIN_AURA"
           ]
         },
-        "Toy_644e1": {
-          "dbfId": 112878,
+        "TTN_960": {
+          "dbfId": 97702,
           "mechanics": [
-            "DORMANT"
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
-        "ULDA_030": {
-          "dbfId": 57576,
+        "ULD_131": {
+          "dbfId": 53496,
           "mechanics": [
-            "CASTS_WHEN_DRAWN"
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
-        "ULDA_801t": {
-          "dbfId": 58544,
+        "ULD_140": {
+          "dbfId": 53739,
           "mechanics": [
-            "CASTS_WHEN_DRAWN"
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "ULD_155": {
+          "dbfId": 53924,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "ULD_285": {
@@ -7538,6 +7924,54 @@
         },
         "ULD_286t": {
           "dbfId": 54017,
+          "mechanics": [
+            "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "ULD_291": {
+          "dbfId": 54369,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "ULD_326": {
+          "dbfId": 54311,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "ULD_431": {
+          "dbfId": 53907,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "ULD_433": {
+          "dbfId": 53945,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "ULD_711": {
+          "dbfId": 54391,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "ULD_724": {
+          "dbfId": 54749,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "ULDA_030": {
+          "dbfId": 57576,
+          "mechanics": [
+            "CASTS_WHEN_DRAWN"
+          ]
+        },
+        "ULDA_801t": {
+          "dbfId": 58544,
           "mechanics": [
             "CASTS_WHEN_DRAWN"
           ]
@@ -7558,6 +7992,12 @@
           "dbfId": 41137,
           "mechanics": [
             "ADAPT"
+          ]
+        },
+        "UNG_028": {
+          "dbfId": 41168,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "UNG_047": {
@@ -7582,6 +8022,12 @@
           "dbfId": 42796,
           "mechanics": [
             "DORMANT"
+          ]
+        },
+        "UNG_067": {
+          "dbfId": 41222,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "UNG_075": {
@@ -7620,6 +8066,18 @@
             "ADAPT"
           ]
         },
+        "UNG_116": {
+          "dbfId": 41099,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "UNG_829": {
+          "dbfId": 41856,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "UNG_834": {
           "dbfId": 41874,
           "mechanics": [
@@ -7632,10 +8090,40 @@
             "ADAPT"
           ]
         },
+        "UNG_920": {
+          "dbfId": 41368,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
         "UNG_925": {
           "dbfId": 41404,
           "mechanics": [
             "ADAPT"
+          ]
+        },
+        "UNG_934": {
+          "dbfId": 41427,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "UNG_940": {
+          "dbfId": 41494,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "UNG_942": {
+          "dbfId": 41499,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
+          ]
+        },
+        "UNG_954": {
+          "dbfId": 41868,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "UNG_954t1": {
@@ -7702,6 +8190,12 @@
           "dbfId": 108965,
           "mechanics": [
             "TOURIST"
+          ]
+        },
+        "VAC_464t": {
+          "dbfId": 112025,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "VAC_501": {
@@ -7920,6 +8414,12 @@
           "dbfId": 56093,
           "mechanics": [
             "COMBO"
+          ]
+        },
+        "YOG_516": {
+          "dbfId": 101033,
+          "mechanics": [
+            "DONT_PICK_FROM_SUBSETS"
           ]
         },
         "YOP_003": {

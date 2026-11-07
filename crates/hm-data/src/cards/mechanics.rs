@@ -100,12 +100,10 @@ fn layer(card: &mut CardDataWire, facts: &BuildFacts) {
     else {
         return;
     };
+    // 事实一律排在卡面自带的机制之后、按事实表的顺序：早先烤进快照的事实挪到这里，结果与纯 HearthstoneJSON 相同
     let mechanics = card.mechanics.get_or_insert_with(Vec::new);
-    for keyword in &fact.mechanics {
-        if !mechanics.contains(keyword) {
-            mechanics.push(keyword.clone());
-        }
-    }
+    mechanics.retain(|m| !fact.mechanics.contains(m));
+    mechanics.extend(fact.mechanics.iter().cloned());
 }
 
 /// Where a card table's supplementary facts come from.
@@ -344,7 +342,10 @@ mod tests {
         assert_eq!(
             mechanics_of(&cards),
             [
-                Some(vec!["FABLED".to_owned()]),
+                Some(vec![
+                    "DONT_PICK_FROM_SUBSETS".to_owned(),
+                    "FABLED".to_owned()
+                ]),
                 None,
                 Some(vec!["SPELLPOWER".to_owned()]),
             ],
@@ -377,7 +378,11 @@ mod tests {
         assert_eq!(mechanics_of(&baked), once);
         assert_eq!(
             once[1],
-            Some(vec!["BATTLECRY".to_owned(), "OLD_GOD".to_owned()])
+            Some(vec![
+                "BATTLECRY".to_owned(),
+                "DONT_PICK_FROM_SUBSETS".to_owned(),
+                "OLD_GOD".to_owned()
+            ])
         );
     }
 
@@ -458,7 +463,11 @@ mod tests {
         );
         assert_eq!(
             cards[0].mechanics,
-            Some(vec!["BATTLECRY".to_owned(), "OLD_GOD".to_owned()])
+            Some(vec![
+                "BATTLECRY".to_owned(),
+                "DONT_PICK_FROM_SUBSETS".to_owned(),
+                "OLD_GOD".to_owned()
+            ])
         );
 
         let mut cards = pristine.clone();
@@ -479,7 +488,11 @@ mod tests {
         );
         assert_eq!(
             cards[0].mechanics,
-            Some(vec!["BATTLECRY".to_owned(), "OLD_GOD".to_owned()])
+            Some(vec![
+                "BATTLECRY".to_owned(),
+                "DONT_PICK_FROM_SUBSETS".to_owned(),
+                "OLD_GOD".to_owned()
+            ])
         );
         assert_eq!(
             cards[1].mechanics, None,

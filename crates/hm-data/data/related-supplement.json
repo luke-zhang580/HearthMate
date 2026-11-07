@@ -3,12 +3,7 @@
   "verifiedBuild": 256589,
   "src": "卡文：HSJSON 256589 enUS / zhCN；对照：HDT 2698623dc0e91491671a614ae176f9db68831aa7 RelatedCardsSystem；官网 childIds 与 Firestone related 都缺这些关联（R21b）",
   "related": {
-    "BE_013t4": { "dbfId": 132342, "tokens": { "BE_013t5": 132349 } },
     "BE_259": { "dbfId": 129851, "tokens": { "BE_254": 129790 } },
-    "BE_552": { "dbfId": 129820, "tokens": { "BE_553t": 129794 } },
-    "CAP_102": { "dbfId": 127014, "tokens": { "CAP_107t": 127012 } },
-    "CAP_103": { "dbfId": 127015, "tokens": { "CAP_107t": 127012 } },
-    "CAP_106": { "dbfId": 127019, "tokens": { "CAP_107t": 127012 } },
     "CAP_405t9": { "dbfId": 132848, "tokens": { "CORE_LOOT_368": 126893 } },
     "CATA_202": {
       "dbfId": 123074,

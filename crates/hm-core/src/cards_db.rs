@@ -244,9 +244,9 @@ pub struct BgCard {
 }
 
 /// 机制补充表（hm-data `card-mechanics.json`）按 CardDefs 标签补进 `mechanics` 的关键词。HearthstoneJSON 的
-/// `mechanics` 漏了它们（OLD_GOD、PALADIN_AURA、OBJECTIVE、CORRUPTED_CARD 原生一次都不出现），补充事实未知的牌上
-/// 它们有没有都说不准。生成器按这张表取标签。
-pub const SUPPLEMENT_TAGS: [&str; 19] = [
+/// `mechanics` 漏了它们（OLD_GOD、PALADIN_AURA、OBJECTIVE、CORRUPTED_CARD、DONT_PICK_FROM_SUBSETS 原生一次都不出现），
+/// 补充事实未知的牌上它们有没有都说不准。生成器按这张表取标签。
+pub const SUPPLEMENT_TAGS: [&str; 20] = [
     "REWIND",
     "KINDRED",
     "HERALD",
@@ -266,6 +266,8 @@ pub const SUPPLEMENT_TAGS: [&str; 19] = [
     "OBJECTIVE",
     "PALADIN_AURA",
     "OLD_GOD",
+    // 标签 676：不从普通随机生成的子集里挑（`card-support-questions.md` Q25）
+    "DONT_PICK_FROM_SUBSETS",
 ];
 
 /// 同上，补充表按英文卡文的祈使句式补的动作关键词（生成器按同序配正则）。

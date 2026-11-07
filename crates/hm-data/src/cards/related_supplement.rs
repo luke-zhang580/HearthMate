@@ -57,18 +57,17 @@ mod tests {
 
     #[test]
     fn bundled_table_indexes_both_directions() {
-        assert_eq!(children_of(129820), [129794], "喷火器 → 超负荷运转");
+        assert_eq!(children_of(129851), [129790], "BE_259 → BE_254");
         assert_eq!(
             children_of(123074).len(),
             5,
             "能量窃取 → 5 张已拼合的裂变牌"
         );
-        let mut cannoneer_sources = parents_of(127012).to_vec();
-        cannoneer_sources.sort_unstable();
+        assert_eq!(parents_of(129790), [129851], "反向：BE_254 的来源卡");
         assert_eq!(
-            cannoneer_sources,
-            [127014, 127015, 127019],
-            "火炮手的三张来源卡"
+            parents_of(126893),
+            [132848],
+            "反向：虚空领主的来源 CAP_405t9"
         );
         assert!(children_of(1).is_empty() && parents_of(1).is_empty());
     }

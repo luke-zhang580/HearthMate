@@ -31,7 +31,8 @@ use hm_core::rules::RuleSet;
 // 标准 / 竞技场白名单、不可生成系列与普通生成限制都直接引用 `hm_data` 的常量（原先手抄一份
 // `STANDARD_SETS`，两份之间没有同步测试，SOP §3 第 2 行缺口；2026-10 起只维护 `hm_data` 一处）。
 use hm_data::cards::db::{
-    ARENA_SETS_37_0, GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_256589,
+    generation_restriction_waived, ARENA_GENERATION_RESTRICTED_IDS, ARENA_SETS_37_0,
+    GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_256589, PAST_SETS_BUILD,
     STANDARD_SETS, UNGENERATABLE_SETS,
 };
 use indexmap::IndexMap;
@@ -569,14 +570,25 @@ impl FixtureCardsDb {
         if format == CardPoolFormat::None {
             return Vec::new();
         }
+        // 与生产库同口径：过去池不出当前标准里有同名可收藏牌的旧版本（`card-support-questions.md` Q26）
+        let standard_names: std::collections::HashSet<&str> = if past {
+            self.by_id
+                .values()
+                .filter(|c| c.collectible && self.is_standard_set(c.set.as_deref().unwrap_or("")))
+                .map(|c| c.name.as_str())
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         let mut by_name: IndexMap<String, CardData> = IndexMap::new();
         for c in self.by_id.values() {
             if !c.collectible
                 || (past
-                    && !c
+                    && (!c
                         .set
                         .as_deref()
-                        .is_some_and(|s| PAST_SETS_256589.contains(&s)))
+                        .is_some_and(|s| PAST_SETS_256589.contains(&s))
+                        || standard_names.contains(c.name.as_str())))
                 || !fixture_format_allows(format, c.set.as_deref().unwrap_or(""), |s| {
                     self.is_standard_set(s)
                 })
@@ -587,10 +599,12 @@ impl FixtureCardsDb {
                 continue;
             }
             if filter.ids.as_deref().is_none_or(|ids| ids.is_empty()) {
-                let restricted = GENERATION_RESTRICTED_MECHANICS
-                    .into_iter()
-                    .any(|tag| c.has_mechanic(tag) && filter.mechanic.as_deref() != Some(tag))
-                    || GENERATION_RESTRICTED_IDS.contains(&strip_set_prefix(&c.id));
+                let restricted = GENERATION_RESTRICTED_MECHANICS.into_iter().any(|tag| {
+                    c.has_mechanic(tag)
+                        && !generation_restriction_waived(tag, filter.mechanic.as_deref())
+                }) || GENERATION_RESTRICTED_IDS.contains(&strip_set_prefix(&c.id))
+                    || (format == CardPoolFormat::Arena
+                        && ARENA_GENERATION_RESTRICTED_IDS.contains(&strip_set_prefix(&c.id)));
                 let three_runes = c
                     .rune_cost
                     .as_ref()
@@ -791,7 +805,7 @@ impl CardsDb for FixtureCardsDb {
     }
 
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
-        (self.build == Some(256_589))
+        (self.build == Some(PAST_SETS_BUILD))
             .then(|| self.generation_pool(filter, CardPoolFormat::Wild, klass, true))
     }
 

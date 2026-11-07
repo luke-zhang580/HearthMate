@@ -153,6 +153,9 @@ pub const KNOWN_COLLECTIBLE_SETS_2026_10: [&str; 49] = [
     "YEAR_OF_THE_DRAGON",
 ];
 
+/// [`PAST_SETS_256589`] 核对到的卡库 build；别的 build 上过去系列池按未知处理。
+pub const PAST_SETS_BUILD: i64 = 256_589;
+
 /// build 256589 的过去系列：Firestone 显式 Wild 系列对照 HSJSON 系列码，
 /// 不含旧核心影子版本、皮肤、VANILLA 或当年标准；旧核心独占牌使用 LEGACY 版本。
 /// 只供精确构建查询；不能拿未知新系列当作退环境。
@@ -322,15 +325,51 @@ pub use hm_core::cards_db::CardPoolFormat;
 
 /// 普通随机生成不出的机制（只约束普通生成；`ids` 池与指名该机制的池照常）：泰坦（官方 TITANS FAQ、26.0.4）、
 /// 古神（Black Empire 开发者答疑）、奇闻 Fabled 及其附带的 Fabled+（POOL-5，ClayByte 确认，见
-/// `card-support-questions.md` Q4）、任务（官方 2019-11-01 文章“与任务一样……不能被随机效果生成”，见
-/// `card-support-questions.md` Q25）。夹具库（hm-golden `cards_fixture`）引用同一份。
-pub const GENERATION_RESTRICTED_MECHANICS: [&str; 5] =
-    ["TITAN", "OLD_GOD", "FABLED", "FABLED_PLUS", "QUEST"];
+/// `card-support-questions.md` Q4）、任务（官方 2019-11-01 文章“与任务一样……不能被随机效果生成”），以及带
+/// CardDefs 标签 `DONT_PICK_FROM_SUBSETS` 的牌（用户第九轮裁定按标志排除；日志出现由随机生成产生的反例就改回候选，
+/// 见 `card-support-questions.md` Q25）。夹具库（hm-golden `cards_fixture`）引用同一份。
+pub const GENERATION_RESTRICTED_MECHANICS: [&str; 6] = [
+    "TITAN",
+    "OLD_GOD",
+    "FABLED",
+    "FABLED_PLUS",
+    "QUEST",
+    "DONT_PICK_FROM_SUBSETS",
+];
+
+/// [`GENERATION_RESTRICTED_MECHANICS`] 的豁免：池点名了这个机制本身；标志 `DONT_PICK_FROM_SUBSETS` 遇到点名任何机制的池
+/// 都不排除（`card-support-questions.md` Q25：点名具体卡牌或机制的池不受影响）。夹具库引用同一份。
+#[must_use]
+pub fn generation_restriction_waived(tag: &str, named_mechanic: Option<&str>) -> bool {
+    named_mechanic == Some(tag) || (tag == "DONT_PICK_FROM_SUBSETS" && named_mechanic.is_some())
+}
 
 /// 有一手说明不能被随机生成、又没有对应机制的单卡（`card-support-questions.md` Q25）：星空投影球、舞动全场
-/// （暴雪社区经理 2024-03-22 在 X 上确认），克苏恩，破碎之劫与快刀乱斩（开发者说明，经 wiki 转引）。按剥前缀后的
+/// （暴雪社区经理 2024-03-22 在 X 上确认），克苏恩，破碎之劫与快刀乱斩（开发者说明，经 wiki 转引）；玛瑟里顿与
+/// 黑暗之物照 Firestone 19.3.2 的 `BAN_LIST`（`card-support-questions.md` Q24 的全局排除）。按剥前缀后的
 /// id 比较，约束范围同 [`GENERATION_RESTRICTED_MECHANICS`]。夹具库（hm-golden `cards_fixture`）引用同一份。
-pub const GENERATION_RESTRICTED_IDS: [&str; 4] = ["TOY_378", "ETC_079", "DMF_254", "JAIL_500"];
+pub const GENERATION_RESTRICTED_IDS: [&str; 6] = [
+    "TOY_378", "ETC_079", "DMF_254", "JAIL_500", "BT_850", "LOOT_526",
+];
+
+/// 竞技场（含地下竞技场）普通随机生成另外不出的牌，照 Firestone 19.3.2 的 `BAN_LIST_ARENA`
+/// （`card-support-questions.md` Q24 的全局排除）。按剥前缀后的 id 比较；夹具库引用同一份。
+pub const ARENA_GENERATION_RESTRICTED_IDS: [&str; 14] = [
+    "FIR_907",
+    "FIR_959",
+    "GDB_145",
+    "TLC_463",
+    "EDR_846",
+    "TLC_EVENT_400",
+    "DINO_415",
+    "DINO_401",
+    "EDR_471",
+    "CATA_465",
+    "CAP_106",
+    "END_001",
+    "END_003",
+    "END_000",
+];
 
 /// 不进生成 / 发现池与奥秘池的系列（RPL-3）：英雄皮肤，以及旧核心影子版本——卡面停在旧数值（如灵魂掠夺者 6 费、
 /// 集体诉讼律师缺德莱尼），狂野池按卡名去重时会留下影子版本、丢掉现行卡面。`VANILLA` 另按格式判（经典只出它，
@@ -1084,7 +1123,8 @@ impl CardsDb {
     /// 生成 / 发现池（TS `collectiblePool(filter, format, klass?)`）：可收藏、可生成系列（[`UNGENERATABLE_SETS`]
     /// 之外，经典只出 VANILLA、其余格式不出）、格式合法、符合 [`GenPoolFilter`]；按卡名去重，标准模式同名优先保留
     /// CORE 系列。普通生成排除泰坦、古神、奇闻（Fabled 与 Fabled+）、任务（[`GENERATION_RESTRICTED_MECHANICS`]）、
-    /// 几张点名的单卡（[`GENERATION_RESTRICTED_IDS`]）与三符文牌；明确的机制池和 `ids` 保留自身规则。
+    /// 几张点名的单卡（[`GENERATION_RESTRICTED_IDS`]）与三符文牌，竞技场另排除 [`ARENA_GENERATION_RESTRICTED_IDS`]；
+    /// 明确的机制池和 `ids` 保留自身规则。
     /// 只列确定在池里的卡：补充事实未知的卡，在不在池里取决于那些事实时不列（个数见
     /// [`hm_core::CardsDb::collectible_pool_unknown`]）。
     #[must_use]
@@ -1126,6 +1166,19 @@ impl CardsDb {
             return GenPoolEntry::default();
         }
         let explicit = filter.ids.as_deref().is_some_and(|ids| !ids.is_empty());
+        // “来自过去”不出当前标准里有同名可收藏牌的旧版本（用户第九轮裁定，见 `card-support-questions.md` Q26）
+        let standard_names: IndexSet<&str> = if past {
+            self.index
+                .cards
+                .iter()
+                .filter(|c| {
+                    c.collectible && self.format_allows(CardPoolFormat::Standard, c.set.as_deref())
+                })
+                .map(|c| c.name.as_str())
+                .collect()
+        } else {
+            IndexSet::new()
+        };
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
         let mut unsure: IndexSet<String> = IndexSet::new();
         for (idx, c) in self.index.cards.iter().enumerate() {
@@ -1136,10 +1189,17 @@ impl CardsDb {
                 continue;
             }
             if past
-                && !c
+                && (!c
                     .set
                     .as_deref()
                     .is_some_and(|s| PAST_SETS_256589.contains(&s))
+                    || standard_names.contains(c.name.as_str()))
+            {
+                continue;
+            }
+            if format == CardPoolFormat::Arena
+                && !explicit
+                && ARENA_GENERATION_RESTRICTED_IDS.contains(&strip_set_prefix(&c.id))
             {
                 continue;
             }
@@ -1202,7 +1262,7 @@ impl CardsDb {
                         .unwrap_or_default()
                         .iter()
                         .any(|m| m == tag)
-                        || filter.mechanic.as_deref() == Some(tag)
+                        || generation_restriction_waived(tag, filter.mechanic.as_deref())
                 }) && !GENERATION_RESTRICTED_IDS.contains(&strip_set_prefix(&c.id))
                     && c.rune_cost.is_none_or(|r| {
                         r.blood.saturating_add(r.frost).saturating_add(r.unholy) < 3
@@ -1872,7 +1932,7 @@ impl hm_core::CardsDb for CardsDb {
     }
 
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
-        if self.build != Some(256_589) {
+        if self.build != Some(PAST_SETS_BUILD) {
             return None;
         }
         let entry = self.generation_pool(filter, CardPoolFormat::Wild, klass, true);
@@ -3412,28 +3472,28 @@ mod tests {
         let dir = tmp_dir("related-supplement");
         let mut db = db_in(&dir);
         db.load_from_array(vec![
-            card("BE_552", 129820, 3.0),
-            card("BE_553t", 129794, 2.0),
-            card("BE_553", 129821, 1.0),
+            card("BE_259", 129851, 3.0),
+            card("BE_254", 129790, 2.0),
+            card("BE_258", 129999, 1.0),
             card("CATA_202", 123074, 2.0),
             card("CATA_134", 122971, 3.0),
             card("CATA_306", 122874, 3.0),
             card("CATA_479", 123139, 4.0),
             card("CATA_489", 123692, 5.0),
             card("CATA_820", 121757, 6.0),
-            card("CAP_102", 999, 2.0),
-            card("CAP_107t", 127012, 1.0),
+            card("CAP_405t9", 999, 2.0),
+            card("CORE_LOOT_368", 126893, 1.0),
         ]);
         db.set_related(RelatedData {
             construction: None,
-            children: IndexMap::from([("129821".to_string(), vec![129794])]),
+            children: IndexMap::from([("129999".to_string(), vec![129790])]),
             parents: IndexMap::new(),
         });
         let ids = |cards: &[CardData]| cards.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(&db.related_groups("BE_552").tokens), ["BE_553t"]);
+        assert_eq!(ids(&db.related_groups("BE_259").tokens), ["BE_254"]);
         assert_eq!(
-            ids(&db.related_groups("BE_553t").parents),
-            ["BE_553", "BE_552"],
+            ids(&db.related_groups("BE_254").parents),
+            ["BE_258", "BE_259"],
             "官网母卡与补充表母卡并列，按费用排"
         );
         assert_eq!(
@@ -3441,7 +3501,7 @@ mod tests {
             ["CATA_134", "CATA_306", "CATA_479", "CATA_489", "CATA_820"]
         );
         assert!(
-            db.related_groups("CAP_102").tokens.is_empty(),
+            db.related_groups("CAP_405t9").tokens.is_empty(),
             "dbfId 与补充表不符时不套用"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -3684,7 +3744,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `card-support-questions.md` Q25：任务与几张有一手说明的单卡不进普通生成池；`ids` 池与指名任务的池照常。
+    /// `card-support-questions.md` Q26：“来自过去”的生成不出当前标准里有同名可收藏牌的旧版本；别的过去牌照常。
+    #[test]
+    fn past_pool_skips_old_versions_reprinted_in_standard() {
+        let dir = tmp_dir("past-dupes");
+        let mut db = db_in(&dir);
+        let mk = |id: &str, dbf: i64, name: &str, set: &str| CardDataWire {
+            id: id.into(),
+            dbf_id: dbf,
+            name: name.into(),
+            cost: 1.0,
+            card_type: Some("SPELL".into()),
+            set: Some(set.into()),
+            collectible: Some(true),
+            ..CardDataWire::default()
+        };
+        db.load_from_array(vec![
+            mk("BOT_OLD", 1, "闪电箭", "BOOMSDAY"),
+            mk("CORE_BOT_OLD", 2, "闪电箭", "CORE"),
+            mk("BOT_ONLY", 3, "只在过去", "BOOMSDAY"),
+        ]);
+        let filter = GenPoolFilter {
+            any_class: Some(true),
+            ..GenPoolFilter::default()
+        };
+        assert_eq!(
+            db.generation_pool(&filter, CardPoolFormat::Wild, None, true)
+                .ids,
+            ["BOT_ONLY"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `card-support-questions.md` Q25：任务、带 `DONT_PICK_FROM_SUBSETS` 标志的牌与几张点名的单卡不进普通生成池；
+    /// `ids` 池与点名机制的池照常（成员带标志也照常）。
     #[test]
     fn quests_and_named_cards_stay_out_of_ordinary_generation_pools() {
         let dir = tmp_dir("quests");
@@ -3701,10 +3794,15 @@ mod tests {
             ..CardDataWire::default()
         };
         db.load_from_array(vec![
-            mk("UNG_028", 1, Some("QUEST")),
+            CardDataWire {
+                mechanics: Some(vec!["QUEST".into(), "DONT_PICK_FROM_SUBSETS".into()]),
+                ..mk("UNG_028", 1, None)
+            },
             mk("TOY_378", 2, None),
             mk("JAIL_500", 3, None),
             mk("PLAIN", 4, None),
+            mk("DRG_099", 5, Some("DONT_PICK_FROM_SUBSETS")),
+            mk("BT_850", 6, None),
         ]);
         let ids = |filter: GenPoolFilter| -> Vec<String> {
             db.collectible_pool_filtered(&filter, CardPoolFormat::Wild, None)
@@ -3722,14 +3820,55 @@ mod tests {
                 mechanic: Some("QUEST".into()),
                 ..any.clone()
             }),
-            ["UNG_028"]
+            ["UNG_028"],
+            "点名机制的池不受标志影响"
         );
         assert_eq!(
             ids(GenPoolFilter {
-                ids: Some(vec!["TOY_378".into()]),
+                ids: Some(vec!["TOY_378".into(), "DRG_099".into()]),
                 ..any
             }),
-            ["TOY_378"]
+            ["DRG_099", "TOY_378"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `card-support-questions.md` Q24 的全局排除：Firestone `BAN_LIST_ARENA` 的牌只在竞技场的普通生成里不出。
+    #[test]
+    fn arena_bans_only_apply_to_arena_generation() {
+        let dir = tmp_dir("arena-bans");
+        let mut db = db_in(&dir);
+        let mk = |id: &str, dbf: i64| CardDataWire {
+            id: id.into(),
+            dbf_id: dbf,
+            name: format!("name-{id}"),
+            cost: 1.0,
+            card_type: Some("SPELL".into()),
+            set: Some("TIME_TRAVEL".into()),
+            collectible: Some(true),
+            ..CardDataWire::default()
+        };
+        db.load_from_array(vec![mk("END_001", 1), mk("PLAIN", 2)]);
+        let any = GenPoolFilter {
+            any_class: Some(true),
+            ..GenPoolFilter::default()
+        };
+        let ids = |filter: &GenPoolFilter, format| -> Vec<String> {
+            db.collectible_pool_filtered(filter, format, None)
+                .into_iter()
+                .map(|c| c.id)
+                .collect()
+        };
+        assert_eq!(ids(&any, CardPoolFormat::Arena), ["PLAIN"]);
+        assert_eq!(ids(&any, CardPoolFormat::Wild), ["END_001", "PLAIN"]);
+        let named = GenPoolFilter {
+            ids: Some(vec!["END_001".into()]),
+            ..any
+        };
+        assert_eq!(
+            ids(&named, CardPoolFormat::Arena),
+            ["END_001"],
+            "点名的池照常"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

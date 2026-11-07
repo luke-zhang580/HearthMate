@@ -465,9 +465,54 @@ pub fn parse_card_ids(src: &str) -> IndexMap<String, String> {
         if !is_card_id(id.as_str()) {
             continue;
         }
-        out.insert(name.as_str().to_string(), id.as_str().to_string());
+        out.insert(unescape_js(name.as_str()), id.as_str().to_string());
     }
     out
+}
+
+/// 还原 JS 字符串里的 `\uXXXX`：表里写 `CardIds["FoodFight_Entr\u00E9eToken_VAC_533t"]`，引用处写的是 `é`。
+fn unescape_js(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(i) = rest.find("\\u") {
+        out.push_str(&rest[..i]);
+        let decoded = rest
+            .get(i + 2..i + 6)
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .and_then(char::from_u32);
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[i + 6..];
+            }
+            None => {
+                out.push_str("\\u");
+                rest = &rest[i + 2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 单张牌的具名常量（`const IMP_FORMANT = card_ids_1.CardIds.ImpFormantToken_CAP_400t2t;`）：相关牌表会写成
+/// `[IMP_FORMANT]`，按一张牌的组解析。
+fn parse_scalar_card_ids(
+    src: &str,
+    card_ids: &IndexMap<String, String>,
+) -> IndexMap<String, Vec<String>> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?:const\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*[\w$]+\.CardIds\.([\p{L}\p{N}_]+)\s*;",
+        )
+        .expect("constant regex")
+    });
+    RE.captures_iter(src)
+        .filter_map(|caps| {
+            let id = card_ids.get(caps.get(2)?.as_str())?;
+            is_card_id(id).then(|| (caps[1].to_string(), vec![id.clone()]))
+        })
+        .collect()
 }
 
 /// 从 `open_idx` 起找配对的闭括号（跳过字符串字面量）；找不到返回 `None`。
@@ -516,10 +561,13 @@ fn parse_list_body(
 ) -> Option<Vec<String>> {
     static FN_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\bfunction\b|=>").expect("constant regex"));
-    static SPREAD_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\.\.\.([A-Z][A-Z0-9_]*)").expect("constant regex"));
+    // 展开可带模块前缀（`...exports.CREWMATES`、`...reference_data_1.EXCAVATE_TREASURE_1_IDS`）
+    static SPREAD_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\.\.\.(?:[\w$]+\.)?([A-Z][A-Z0-9_]*)").expect("constant regex")
+    });
+    // `CardIds` 的名字可含非 ASCII 字母（`FoodFight_EntréeToken_VAC_533t`）
     static REF_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:[\w$]+)\.CardIds\.([A-Za-z0-9_]+)").expect("constant regex")
+        Regex::new(r"(?:[\w$]+)\.CardIds\.([\p{L}\p{N}_]+)").expect("constant regex")
     });
     if FN_RE.is_match(body) {
         return None;
@@ -618,7 +666,7 @@ fn parse_related_object(
     };
     let body = &src[open + 1..close];
     static KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\[(?:[\w$]+)\.CardIds\.([A-Za-z0-9_]+)\]\s*:").expect("constant regex")
+        Regex::new(r"\[(?:[\w$]+)\.CardIds\.([\p{L}\p{N}_]+)\]\s*:").expect("constant regex")
     });
     static IDENT_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([A-Z][A-Z0-9_]*)").expect("constant regex"));
@@ -728,14 +776,20 @@ pub fn extract_firestone_pack_from_source(
 ) -> FirestonePack {
     let card_ids = parse_card_ids(related_js);
     let groups = parse_named_card_lists(related_js, &card_ids);
+    // 单张牌的常量只参与解析，不进 `groups`
+    let mut lookup = parse_scalar_card_ids(related_js, &card_ids);
+    lookup.extend(groups.iter().map(|(name, ids)| (name.clone(), ids.clone())));
+    // 与 chunk 里 `RELATED_CARDS_DATA` 的展开顺序相同；Firestone 新增分表时要在这里补名字
     let related = merge_related(
         [
             "BG_RELATED_CARDS",
             "JAIL_RELATED_CARDS",
+            "AZEROTHS_MOST_WANTED_RELATED_CARDS",
+            "BLACK_EMPIRE_RELATED_CARDS",
             "RELATED_CARDS_DATA",
         ]
         .into_iter()
-        .map(|name| parse_related_object(related_js, name, &card_ids, &groups)),
+        .map(|name| parse_related_object(related_js, name, &card_ids, &lookup)),
     );
     let endpoints = main_js
         .map(extract_endpoints_from_main)
@@ -916,5 +970,53 @@ mod tests {
         let text = r#"{"version":"18.13.9","extractedAt":1.0,"related":{"EDR_100":["EDR_100t8"]},"groups":{"DARK_GIFTS":["DG_1","DG_2"]}}"#;
         let pack: FirestonePack = serde_json::from_str(text).expect("parse");
         assert_eq!(serde_json::to_string(&pack).expect("serialize"), text);
+    }
+
+    /// 19.3.2 的形状：`RELATED_CARDS_DATA` 由四张分表展开合成、展开带模块前缀、`CardIds` 名字含非 ASCII 字母
+    /// （表里写成 `\u00E9` 转义）、相关牌写成单张牌的具名常量。
+    #[test]
+    fn related_tables_spread_into_the_main_table_are_all_read() {
+        let js = r#"
+            CardIds["Alpha_CAP_001"] = "CAP_001";
+            CardIds["Beta_CAP_002"] = "CAP_002";
+            CardIds["LandHo_CAP_102"] = "CAP_102";
+            CardIds["Cannonmaster_CannoneerToken_CAP_107t"] = "CAP_107t";
+            CardIds["Gamma_BE_014"] = "BE_014";
+            CardIds["FoodFight_VAC_533"] = "VAC_533";
+            CardIds["FoodFight_Entr\u00E9eToken_VAC_533t"] = "VAC_533t";
+            CardIds["Captain_GDB_100"] = "GDB_100";
+            CardIds["MateA_GDB_101"] = "GDB_101";
+            CardIds["MateB_GDB_102"] = "GDB_102";
+            exports.CREWMATES = [r.CardIds.MateA_GDB_101, r.CardIds.MateB_GDB_102];
+            const CREW_COPY = [...exports.CREWMATES];
+            const CANNONEER = card_ids_1.CardIds.Cannonmaster_CannoneerToken_CAP_107t;
+            exports.BG_RELATED_CARDS = {};
+            exports.JAIL_RELATED_CARDS = {};
+            exports.AZEROTHS_MOST_WANTED_RELATED_CARDS = {
+                [r.CardIds.Alpha_CAP_001]: [r.CardIds.Beta_CAP_002],
+                [r.CardIds.LandHo_CAP_102]: [CANNONEER],
+            };
+            exports.BLACK_EMPIRE_RELATED_CARDS = { [r.CardIds.Gamma_BE_014]: [r.CardIds.Alpha_CAP_001] };
+            exports.RELATED_CARDS_DATA = {
+                ...exports.BG_RELATED_CARDS,
+                ...exports.JAIL_RELATED_CARDS,
+                ...exports.AZEROTHS_MOST_WANTED_RELATED_CARDS,
+                ...exports.BLACK_EMPIRE_RELATED_CARDS,
+                [r.CardIds.FoodFight_VAC_533]: [r.CardIds.FoodFight_EntréeToken_VAC_533t],
+                [r.CardIds.Captain_GDB_100]: [...exports.CREWMATES],
+            };
+        "#;
+        let pack = extract_firestone_pack_from_source(js, "19.3.2", None, 1.0);
+        let related = |id: &str| pack.related.get(id).cloned().unwrap_or_default();
+        assert_eq!(related("CAP_001"), ["CAP_002"]);
+        assert_eq!(related("CAP_102"), ["CAP_107t"]);
+        assert_eq!(related("BE_014"), ["CAP_001"]);
+        assert_eq!(related("VAC_533"), ["VAC_533t"]);
+        assert_eq!(related("GDB_100"), ["GDB_101", "GDB_102"]);
+        assert_eq!(pack.groups.get("CREW_COPY").map(Vec::len), Some(2));
+        assert!(
+            !pack.groups.contains_key("CANNONEER"),
+            "单张牌的常量不进组表"
+        );
     }
 }

@@ -461,6 +461,6 @@ fn related_supplement_agrees_between_the_two_dbs() {
             "{id}：两库的母卡 / 衍生卡不一致"
         );
     }
-    let flamespitter = CardsDbTrait::related_groups_of(&prod, "BE_552");
-    assert!(names(&flamespitter.tokens).contains(&"BE_553t".to_string()));
+    let source = CardsDbTrait::related_groups_of(&prod, "BE_259");
+    assert!(names(&source.tokens).contains(&"BE_254".to_string()));
 }

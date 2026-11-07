@@ -11,6 +11,7 @@ use hm_core::{
         MatchSide::{Me, Opp},
     },
 };
+use hm_data::cards::db::PAST_SETS_BUILD;
 use hm_golden::{load_rules as rules, repo_json as fixture_json, repo_root};
 use serde_json as json;
 macro_rules! eq {
@@ -491,7 +492,7 @@ fn generated_pools() {
     t.cs.heroes.insert(2, "HERO_01".into());
     t.deck.clear();
     t.deck.add(t.cards.get("CS2_172").unwrap().dbf_id, 1);
-    let samples: Vec<_> = "CS2_172 CS2_029 CS2_150 CS2_182 CS2_117 EX1_008 EX1_096 RLK_024 RLK_015 BE_571 RLK_063 CS2_032 BAR_328 AV_209 CS2_106 BT_732 CFM_651 CATA_151 TSC_029 GIL_681 CS2_120 AT_037 CS2_200 AT_058 EX1_610 EX1_287 AV_244 AT_003 CS2_025 BAR_854 CS2_062 AT_063 TSC_639 EX1_298 AT_094 SCH_427 TTN_908 BE_005 EX1_621 AT_016 CS2_013 AT_051 AT_123 AV_133 EX1_402 EX1_410 CS2_024 TTN_429 EX1_562 WW_824 CATA_139 TIME_003 CS2_065 CS2_186 CS2_171 CS2_108 CS1_130 CS2_125 EX1_189 EX1_283 EX1_016 EX1_160 CS2_009 BT_035 EX1_561 EX1_613 EX1_559 CS2_173 EX1_116 EX1_543 EX1_082 CS2_008 BOT_544 EX1_017 BT_715 AV_133 AT_120 AT_017 NEW1_030 CS2_005 GIL_549 ICC_910 UNG_208 TSC_937 BOT_906 CS2_097 EX1_350 ICC_834 CS2_045 HERO_04ay DRG_660 EX1_130 MIS_006".split_whitespace().collect();
+    let samples: Vec<_> = "CS2_172 CS2_029 CS2_150 CS2_182 CS2_117 EX1_008 EX1_096 RLK_024 RLK_015 BE_571 RLK_063 CS2_032 BAR_328 AV_209 CS2_106 BT_732 CFM_651 CATA_151 TSC_029 GIL_681 CS2_120 AT_037 CS2_200 AT_058 EX1_610 EX1_287 AV_244 AT_003 CS2_025 BAR_854 CS2_062 AT_063 TSC_639 EX1_298 AT_094 SCH_427 TTN_908 BE_005 EX1_621 AT_016 CS2_013 AT_051 AT_123 AV_133 EX1_402 EX1_410 CS2_024 TTN_429 EX1_562 WW_824 CATA_139 TIME_003 CS2_065 CS2_186 CS2_171 CS2_108 CS1_130 CS2_125 EX1_189 EX1_283 EX1_016 EX1_160 CS2_009 BT_035 EX1_561 EX1_613 EX1_559 CS2_173 EX1_116 EX1_543 EX1_082 CS2_008 BOT_544 EX1_017 BT_715 AV_133 AT_120 AT_017 NEW1_030 CS2_005 GIL_549 ICC_910 UNG_208 TSC_937 BOT_906 CS2_097 EX1_350 ICC_834 CS2_045 HERO_04ay DRG_660 EX1_130 MIS_006 EX1_164 EX1_279".split_whitespace().collect();
     let cases = table!(
         "TTN_039 TTN_039t|38|1
 TTN_076 TTN_076t|1|38
@@ -606,13 +607,13 @@ TOY_643@outcastDemons|15|52
 WW_821@costAtMost5|77|42
 WW_821@costAtLeast6|42|77
 TIME_444|52|1|P
-TIME_707|61|1|P
+TIME_707|93|1|P
 GDB_857|78|3|P
-TIME_704|11|1|P
+TIME_704|94|1|P
 TOY_355|69|3|P
 TIME_857|28|1|P
-WON_040|25|1|P
-NX2_001|1|79|P
+WON_040|91|1|P
+NX2_001|28|79|P
 TIME_861|79|51|P
 GIL_549|80|51|P
 TIME_052|81|51|P
@@ -681,7 +682,7 @@ MIS_701|80|51|P"
         t.cs.secret_creators.insert(99, source.into());
         t.cs.secret_classes.insert(99, "MAGE".into());
         let vm = t.secrets_vm().unwrap();
-        assert!(vm.candidates.iter().any(|c| c.card_id == "EX1_287"));
+        assert!(vm.candidates.iter().any(|c| c.card_id == "EX1_294"));
         eq!(vm.candidates.iter().all(|c| t.cards.get(&c.card_id).unwrap().card_class.as_deref() == Some("MAGE")) => true);
     }
     t.cs.game.format_type = None;
@@ -706,7 +707,7 @@ MIS_701|80|51|P"
     }
     t.cs.secret_classes.clear();
     t.cs.secret_creators.insert(99, "WON_040".into());
-    eq!(t.secrets_vm().unwrap().candidates.iter().any(|c| c.card_id == "EX1_610") => true);
+    eq!(t.secrets_vm().unwrap().candidates.iter().any(|c| c.card_id == "EX1_554") => true);
     t.cs.active_secrets.clear();
     t.cs.game.format_type = None;
     let mut u = started(vec![]).with_rules(rules());
@@ -1424,12 +1425,12 @@ EDR_846t2:!CORRUPTED_CARD"
             })
             .collect();
         let dir = tempfile::tempdir().unwrap();
-        for build in [255_026, 256_589, 999_999] {
+        for build in [255_026, PAST_SETS_BUILD, 999_999] {
             let mut db =
                 hm_golden::cards_fixture::prepare_cards_cache(dir.path(), locale, &cards, build)
                     .unwrap();
             assert!(db.load_cache_only(locale));
-            eq!(hm_core::CardsDb::past_pool(&db, &Default::default(), Some("MAGE")).is_some() => build == 256_589);
+            eq!(hm_core::CardsDb::past_pool(&db, &Default::default(), Some("MAGE")).is_some() => build == PAST_SETS_BUILD);
             for &(id, tag, has) in &cases {
                 let c = db.get(id).unwrap();
                 eq!(mechanic_markers(c.mechanics.as_deref().unwrap_or_default()).iter().any(|m| m.as_str() == tag) => has && build != 999_999, "{locale} {build} {id} {tag}");

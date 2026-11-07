@@ -459,7 +459,8 @@ fn related_supplement_matches_the_bundled_snapshot() {
     )
     .expect("补充表是 JSON");
     let entries = supplement["related"].as_object().expect("related 段");
-    assert_eq!(entries.len(), 8);
+    // Firestone 19.3.2 的包补上了 `BE_013t4`、`BE_552` 与三张 CAP 的关联，这几条已删（16f）
+    assert_eq!(entries.len(), 3);
     let mut problems = Vec::new();
     for (src, entry) in entries {
         let src_dbf = entry["dbfId"].as_i64().expect("dbfId");
