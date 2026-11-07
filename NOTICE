@@ -54,20 +54,24 @@ HearthMate — NOTICE / 声明
      「云统计」开关下按 12 小时缓存拉同一组每日文件，统计截止时间更新才替换对应模式。
    - data/rules/startDeckGroups.json（整表）与 data/rules/genPool.json 中 manual.src 标注
      Firestone 的规则（dynamic-pools.ts 的过去系列池、secret-config 的塔维什改良奥秘）：参照
-     Firestone 19.3.2 源码与 reference data 整理，与本节其余数据同属公开发行前须处理的范围。
+     Firestone 源码与 reference data 整理（版本与提交见各表 src：startDeckGroups 对 19.3.2，过去系列池
+     对提交 0a30f066），与本节其余数据同属公开发行前须处理的范围。
    - 运行期：「云统计」（默认开启，可在设置中关闭）从 static.zerotoheroes.com 拉取公开聚合
      统计；品质卡图来自 static.firestoneapp.com；启动时若本机装有 Firestone（Overwolf
      扩展），会读取其本地安装包提取关联牌数据，写入 HearthMate 的用户目录。
    - **上述数据与接口的使用未获 Zero to Heroes 授权，仅供个人使用。** 公开发行前必须取得其
      书面许可（contact@zerotoheroes.com），或从安装包中移除这些数据并停用相关接口。
-   - 部分逻辑参照 Firestone 19.3.2 的源码重写：拼装悬停与候选池（crates/hm-core/src/tracker/
-     pools.rs ← assemble-tooltip.ts；crates/hm-data/src/cards/assemble_pools.rs ←
-     related-cards/assemble-pools.ts）、拼装卡面条件（crates/hm-core/src/rules/assemble.rs ←
-     BODY_RULES / PART_RULES）、克苏恩本体身材（crates/hm-core/src/counters/badges.rs ←
-     CthunParser）、起始牌库分组的五道闸与黑暗之物排除（crates/hm-core/src/rules/start_deck.rs、
+   - 部分逻辑参照 Firestone 的源码重写（版本与提交见各处注释和各表 src，主要是 19.3.2 与
+     18.13.9）：拼装悬停与候选池（crates/hm-core/src/tracker/pools.rs ← assemble-tooltip.ts；
+     crates/hm-data/src/cards/assemble_pools.rs ← related-cards/assemble-pools.ts）、拼装卡面条件
+     （crates/hm-core/src/rules/assemble.rs ← BODY_RULES / PART_RULES）、克苏恩本体身材
+     （crates/hm-core/src/counters/badges.rs ← CthunParser）、特殊计数器中以 Firestone
+     counters/impl 为准的表（crates/hm-core/src/rules/special_counters.rs 与
+     data/rules/specialCounters.json：克苏恩、青玉等，圣契用 LIBRAM_IDS、遗物用 RELIC_IDS）、
+     起始牌库分组的五道闸与黑暗之物排除（crates/hm-core/src/rules/start_deck.rs、
      crates/hm-data/src/cards/db.rs ← dynamic-pools.ts / BAN_LIST）、云统计时间窗与竞技场礼包
      （crates/hm-data/src/cloud/slices.rs、crates/hm-data/src/arena_pick_score.rs）等，代码注释
-     里逐处标明了对应的源文件。这些是用 Rust 重写的实现，不是逐行翻译，但 Firestone 应用本体
+     与各表 src 里逐处标明了参照来源。这些是用 Rust 重写的实现，不是逐行翻译，但 Firestone 应用本体
      没有开源许可证，所以与 E1-13 同属公开发行前须解决的事项（取得书面许可，或改为不依赖其
      源码的独立实现）；个人使用阶段照此标注。
    - crates/hm-memory 读取竞技场三选一与牌集时参考了 Zero to Heroes 以 MIT 许可证开源的
@@ -176,9 +180,10 @@ English
      countedThrough is newer.
    - data/rules/startDeckGroups.json (whole table) and the rules in data/rules/genPool.json
      whose manual.src names Firestone (the past-set pools from dynamic-pools.ts, Tavish's
-     improved secrets from secret-config): compiled with reference to the Firestone 19.3.2
-     source code and reference data; they fall under the same pre-release handling as the
-     rest of this section.
+     improved secrets from secret-config): compiled with reference to the Firestone source
+     code and reference data (version and commit in each table's src: 19.3.2 for
+     startDeckGroups, commit 0a30f066 for the past-set pools); they fall under the same
+     pre-release handling as the rest of this section.
    - At runtime, "cloud stats" (on by default, can be turned off in Settings) fetch public
      aggregate statistics from static.zerotoheroes.com; premium card images come from
      static.firestoneapp.com; at startup, if Firestone (Overwolf extension) is installed
@@ -188,17 +193,21 @@ English
      for personal use only.** Before any public distribution, obtain written permission
      (contact@zerotoheroes.com) or remove this data from the installer and disable these
      endpoints.
-   - Parts of the logic were rewritten from the Firestone 19.3.2 source code: the Assemble
-     tooltip and candidate pools (crates/hm-core/src/tracker/pools.rs ← assemble-tooltip.ts;
-     crates/hm-data/src/cards/assemble_pools.rs ← related-cards/assemble-pools.ts), the
-     Assemble card-text conditions (crates/hm-core/src/rules/assemble.rs ← BODY_RULES /
-     PART_RULES), C'Thun's base stats (crates/hm-core/src/counters/badges.rs ← CthunParser),
-     the five start-deck group gates and the Dark Gift exclusions
+   - Parts of the logic were rewritten from the Firestone source code (version and commit
+     are given in the code comments and each table's src; mostly 19.3.2 and 18.13.9): the
+     Assemble tooltip and candidate pools (crates/hm-core/src/tracker/pools.rs ←
+     assemble-tooltip.ts; crates/hm-data/src/cards/assemble_pools.rs ←
+     related-cards/assemble-pools.ts), the Assemble card-text conditions
+     (crates/hm-core/src/rules/assemble.rs ← BODY_RULES / PART_RULES), C'Thun's base stats
+     (crates/hm-core/src/counters/badges.rs ← CthunParser), the special-counter tables that
+     follow Firestone's counters/impl (crates/hm-core/src/rules/special_counters.rs and
+     data/rules/specialCounters.json: C'Thun, Jade and others, Librams via LIBRAM_IDS, Relics
+     via RELIC_IDS), the five start-deck group gates and the Dark Gift exclusions
      (crates/hm-core/src/rules/start_deck.rs, crates/hm-data/src/cards/db.rs ←
      dynamic-pools.ts / BAN_LIST), the cloud-stats time windows and Arena packages
      (crates/hm-data/src/cloud/slices.rs, crates/hm-data/src/arena_pick_score.rs) and
-     others; the code comments name the corresponding source file at each place. These are
-     Rust rewrites, not line-by-line translations, but the Firestone application has no
+     others; the code comments and the tables' src fields name the reference at each place.
+     These are Rust rewrites, not line-by-line translations, but the Firestone application has no
      open-source license, so together with E1-13 this must be resolved before any public
      distribution (written permission, or an independent implementation that does not rely
      on its source); during personal use it is labelled as stated here.
