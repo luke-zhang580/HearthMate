@@ -96,7 +96,7 @@
   "status.httpOverlay": "Browser source",
   "status.httpOverlay.failed": "Failed to start: {err}",
   "status.httpOverlay.starting": "Starting",
-  "status.httpOverlay.tokenReset": "The restored browser-source token could not be decrypted on this machine and was regenerated; update the browser source URL in OBS",
+  "status.httpOverlay.tokenReset": "The browser-source token was regenerated and the old URL no longer works; update the browser source URL in OBS",
   "status.cloudStats": "Cloud stats",
   "status.cloudStats.on": "Enabled (source Firestone/zerotoheroes, updated {t})",
   "status.cloudStats.pending": "Enabled (source Firestone/zerotoheroes, fetching…)",

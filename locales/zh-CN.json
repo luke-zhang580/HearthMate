@@ -96,7 +96,7 @@
   "status.httpOverlay": "浏览器源",
   "status.httpOverlay.failed": "启动失败：{err}",
   "status.httpOverlay.starting": "启动中",
-  "status.httpOverlay.tokenReset": "恢复的浏览器源令牌在本机无法解密，已重新生成；请在 OBS 中更新浏览器源地址",
+  "status.httpOverlay.tokenReset": "浏览器源令牌已重新生成，旧地址已失效；请在 OBS 中更新浏览器源地址",
   "status.cloudStats": "云统计",
   "status.cloudStats.on": "已启用（来源 Firestone/zerotoheroes，更新于 {t}）",
   "status.cloudStats.pending": "已启用（来源 Firestone/zerotoheroes，拉取中…）",

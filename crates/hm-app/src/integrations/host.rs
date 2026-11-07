@@ -55,6 +55,24 @@ pub struct OverlayTokenSession {
 }
 
 impl OverlayTokenSession {
+    /// 启动时的会话。顺带删掉 Electron 版留下的明文覆盖页 token 文件
+    /// （在换入备份恢复之后，恢复带回来的那份同样删掉）；文件里有 token 时一开始就带「旧地址已失效」提示——
+    /// 用户 OBS 浏览器源地址里多半还是那份 token，本版本不沿用它（明文落过盘），密钥库另行生成的新 token 对不上。
+    #[must_use]
+    pub fn at_startup(user_data: &std::path::Path) -> Self {
+        let legacy = crate::secrets::remove_legacy_overlay_token_file(user_data);
+        if legacy.removed {
+            tracing::info!(
+                had_token = legacy.had_token,
+                "[integrations] 已删除旧版明文覆盖页 token 文件"
+            );
+        }
+        Self {
+            token: None,
+            reset: legacy.had_token,
+        }
+    }
+
     /// 取本次同步要用的 token（必要时生成并落密钥库），并把这次装载的 `reset` 并进粘性提示位。
     ///
     /// IR-D-11：提示位只置不清。token 重生成之后的第二次同步 `reset` 恒为 false（库里已是新 token），
@@ -85,18 +103,15 @@ impl OverlayTokenSession {
 }
 
 impl IntegrationsState {
-    /// 装配（`app::boot` 在 `AppContext` 之后调用）。顺带删掉 Electron 版留下的明文覆盖页 token 文件
-    /// （在换入备份恢复之后，恢复带回来的那份同样删掉）。
+    /// 装配（`app::boot` 在 `AppContext` 之后调用）；覆盖页 token 会话见 [`OverlayTokenSession::at_startup`]。
     #[must_use]
     pub fn new(app: &AppHandle, user_data: &std::path::Path) -> Self {
-        if crate::secrets::remove_legacy_overlay_token_file(user_data) {
-            tracing::info!("[integrations] 已删除旧版明文覆盖页 token 文件");
-        }
+        let overlay_token = OverlayTokenSession::at_startup(user_data);
         Self {
             inner: Mutex::new(Integrations::default()),
             secrets: crate::secrets::open_default(user_data),
             host: Arc::new(AppHost { app: app.clone() }),
-            overlay_token: Mutex::new(OverlayTokenSession::default()),
+            overlay_token: Mutex::new(overlay_token),
         }
     }
 
@@ -244,8 +259,9 @@ pub fn sync(app: &AppHandle) -> Result<(), String> {
 
 /// 同步三个集成并逐项回报（IR-D-12）；`Err` 只表示集成 / 上下文没装配。
 ///
-/// 覆盖页 token 从密钥库取；曾持久化但本机解不开时重新生成并置 `httpOverlayTokenReset`（M-28），
-/// 提示位进程内粘性（IR-D-11，见 [`OverlayTokenSession::refresh`]）。
+/// 覆盖页 token 从密钥库取；曾持久化但本机解不开时重新生成并置 `httpOverlayTokenReset`（M-28），旧版明文
+/// token 文件里有 token 时启动即置（[`OverlayTokenSession::at_startup`]）；提示位进程内粘性（IR-D-11，见
+/// [`OverlayTokenSession::refresh`]）。
 pub fn sync_report(app: &AppHandle) -> Result<IntegrationsSyncReport, String> {
     let Some(state) = app.try_state::<IntegrationsState>() else {
         return Err("集成未装配".to_string());
@@ -447,5 +463,27 @@ mod tests {
         let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
         assert_eq!(token_reset_in_frame(&integrations), None);
         integrations.stop_all();
+    }
+
+    /// 旧版明文 token 文件里有 token：本版本不沿用它（明文落过盘），新 token 对不上用户 OBS 里的旧地址，
+    /// 启动即带「旧地址已失效」提示，第一次同步之后仍在；旧文件照删。没有旧文件不提示。
+    #[test]
+    fn legacy_token_file_with_a_token_starts_with_the_reset_hint() {
+        const OLD: &str = "0123456789abcdef0123456789abcdef";
+        let dir = tempfile::tempdir().expect("临时目录");
+        let legacy = dir.path().join(crate::secrets::LEGACY_OVERLAY_TOKEN_FILE);
+        std::fs::write(&legacy, format!("{OLD}\n")).expect("旧文件");
+        let mut session = OverlayTokenSession::at_startup(dir.path());
+        assert!(session.reset(), "旧文件里有 token：地址已变要提示");
+        assert!(!legacy.exists(), "明文旧文件照删");
+        let token = session.refresh(&MemoryStore::default());
+        assert_ne!(token, OLD, "不沿用旧文件里的 token");
+        assert!(session.reset(), "第一次同步不清提示");
+
+        let empty = tempfile::tempdir().expect("临时目录");
+        assert!(
+            !OverlayTokenSession::at_startup(empty.path()).reset(),
+            "没有旧文件不提示"
+        );
     }
 }

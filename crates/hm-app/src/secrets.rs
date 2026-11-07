@@ -13,7 +13,7 @@
 //! | [`KEY_TWITCH_OAUTH`] | `settings.json` 的 `twitchOauth`（盘上只留 `keyring:v1:` 占位） | Twitch 聊天令牌 |
 //! | [`KEY_TWITCH_REFRESH`] | —（Rust 版新增，外部审阅 U6） | Device Code 授权拿到的 refresh token 与到期时刻（JSON；读写方 [`crate::integrations::twitch_auth`]，U6） |
 //! | [`KEY_OBS_PASSWORD`] | `settings.json` 的 `obsPassword`（同上） | obs-websocket 密码 |
-//! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token`（明文；不读，启动时删掉，见 [`remove_legacy_overlay_token_file`]） | 覆盖页访问 token |
+//! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token`（明文；不沿用，启动时删掉，见 [`remove_legacy_overlay_token_file`]） | 覆盖页访问 token |
 //!
 //! # 后端选择
 //!
@@ -60,8 +60,8 @@ pub const ALL_SECRET_KEYS: &[&str] = &[
 /// `installerHardening.test.ts` 按这个形态核对。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
-/// Electron 版留在 userData 下的明文覆盖页 token 文件；只删不读。
-const LEGACY_OVERLAY_TOKEN_FILE: &str = "http-overlay.token";
+/// Electron 版留在 userData 下的明文覆盖页 token 文件；不沿用，启动时删掉（[`remove_legacy_overlay_token_file`]）。
+pub(crate) const LEGACY_OVERLAY_TOKEN_FILE: &str = "http-overlay.token";
 
 /// 文件回落后端的文件名。
 pub const SECRETS_FILE_NAME: &str = "secrets.json";
@@ -441,13 +441,24 @@ pub fn rotate_overlay_token(store: &dyn SecretStore) -> Result<String, Integrati
     Ok(token)
 }
 
+/// [`remove_legacy_overlay_token_file`] 的结果。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LegacyOverlayTokenFile {
+    /// 旧文件里是一个形状合法的 token：用户 OBS 浏览器源地址里多半还是它。
+    pub had_token: bool,
+    /// 这次删掉了旧文件。
+    pub removed: bool,
+}
+
 /// 删掉 Electron 版留在 `user_data` 下的明文覆盖页 token 文件（`http-overlay.token`）。
 ///
-/// 只删不读：里面可能就是现役 token 的明文。文件不存在什么也不做；删不掉记一条 warn，下次启动再删。
-/// 返回这次是否删掉了文件。
-pub fn remove_legacy_overlay_token_file(user_data: &std::path::Path) -> bool {
+/// 删之前只看里面是不是一个 token（[`LegacyOverlayTokenFile::had_token`]），不沿用它：明文落过盘，现役 token 由
+/// 密钥库另行生成，调用方据此提示旧地址已失效。文件不存在什么也不做；删不掉记一条 warn，下次启动再删（届时照样报）。
+pub fn remove_legacy_overlay_token_file(user_data: &std::path::Path) -> LegacyOverlayTokenFile {
     let file = user_data.join(LEGACY_OVERLAY_TOKEN_FILE);
-    match std::fs::remove_file(&file) {
+    let had_token =
+        std::fs::read_to_string(&file).is_ok_and(|text| token_is_well_formed(text.trim()));
+    let removed = match std::fs::remove_file(&file) {
         Ok(()) => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => {
@@ -458,15 +469,16 @@ pub fn remove_legacy_overlay_token_file(user_data: &std::path::Path) -> bool {
             );
             false
         }
-    }
+    };
+    LegacyOverlayTokenFile { had_token, removed }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         load_overlay_token, remove_legacy_overlay_token_file, rotate_overlay_token, FileStore,
-        MemoryStore, SecretStore, ALL_SECRET_KEYS, KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD,
-        KEY_TWITCH_OAUTH,
+        LegacyOverlayTokenFile, MemoryStore, SecretStore, ALL_SECRET_KEYS, KEY_HTTP_OVERLAY_TOKEN,
+        KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
     };
     use super::{IntegrationError, LEGACY_OVERLAY_TOKEN_FILE};
     use hm_domain::text::token_is_well_formed;
@@ -687,21 +699,40 @@ mod tests {
         assert!(store.writes.lock().expect("记账锁").is_empty());
     }
 
-    /// Electron 版的明文 `http-overlay.token` 只删不读：存在就删掉；不存在什么也不做；
-    /// 删不掉（这里用同名目录占位）只记 warn，原样留着，不 panic。
+    /// Electron 版的明文 `http-overlay.token` 不沿用：存在就删掉，并报里面是不是一个 token（形状不对的不算）；
+    /// 不存在什么也不做；删不掉（这里用同名目录占位）只记 warn，原样留着，不 panic。
     #[test]
     fn legacy_plaintext_token_file_is_deleted() {
         let dir = tempfile::tempdir().expect("临时目录");
         let legacy = dir.path().join(LEGACY_OVERLAY_TOKEN_FILE);
         std::fs::write(&legacy, format!("{TOKEN}\n")).expect("旧文件");
-        assert!(remove_legacy_overlay_token_file(dir.path()));
+        assert_eq!(
+            remove_legacy_overlay_token_file(dir.path()),
+            LegacyOverlayTokenFile {
+                had_token: true,
+                removed: true
+            }
+        );
         assert!(!legacy.exists(), "明文 token 文件必须删掉");
-        assert!(
-            !remove_legacy_overlay_token_file(dir.path()),
+        assert_eq!(
+            remove_legacy_overlay_token_file(dir.path()),
+            LegacyOverlayTokenFile::default(),
             "不存在时什么也不做"
         );
+        std::fs::write(&legacy, "not-a-token").expect("旧文件");
+        assert_eq!(
+            remove_legacy_overlay_token_file(dir.path()),
+            LegacyOverlayTokenFile {
+                had_token: false,
+                removed: true
+            },
+            "形状不对不算 token"
+        );
         std::fs::create_dir(&legacy).expect("同名目录占位");
-        assert!(!remove_legacy_overlay_token_file(dir.path()));
+        assert_eq!(
+            remove_legacy_overlay_token_file(dir.path()),
+            LegacyOverlayTokenFile::default()
+        );
         assert!(legacy.is_dir(), "删不掉时原样留着");
     }
 
