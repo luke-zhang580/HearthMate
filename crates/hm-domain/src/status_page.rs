@@ -825,6 +825,13 @@ fn store_issue_text(issue: &StoreIssue) -> UiText {
         vars.push(("file", UiText::raw(js_trim(file))));
         return UiText::with_vars("status.storeIssue.invalidUtf8", vars);
     }
+    // 用户可编辑的配置文件不是合法 JSON——已改用随包数据；解析报错是英文，只进悬停，不当 `{detail}`
+    if let Some(rest) = detail.strip_prefix("invalid-json:") {
+        let file = rest.split_once(": ").map_or(rest, |(file, _)| file);
+        vars.retain(|(name, _)| *name != "detail");
+        vars.push(("file", UiText::raw(js_trim(file))));
+        return UiText::with_vars("status.storeIssue.invalidJson", vars);
+    }
     let key = match issue.kind {
         StoreIssueKind::Corrupt if !text_on(issue.backup.as_deref()) => {
             "status.storeIssue.corruptNoBackup"
@@ -3394,7 +3401,7 @@ mod tests {
         assert_eq!(r("国服接口说了中文"), "国服接口说了中文");
     }
 
-    /// `storeIssueText`（`app.ts`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 配置文件读不了 /
+    /// `storeIssueText`（`app.ts`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 不是合法 JSON / 配置文件读不了 /
     /// 恢复失败；存档行 err +「打开备份目录」，原文进悬停。
     #[test]
     fn store_issue_texts() {
@@ -3427,6 +3434,15 @@ mod tests {
         };
         assert!(t(&utf8).starts_with("status.storeIssue.invalidUtf8|store=status.store.config,"));
         assert!(t(&utf8).ends_with(",file=archetypes.json"));
+        let json = StoreIssue {
+            detail: Some(
+                "invalid-json: meta-stats.json: EOF while parsing a list at line 1 column 10"
+                    .into(),
+            ),
+            ..issue(StoreKind::Config, StoreIssueKind::Corrupt)
+        };
+        assert!(t(&json).starts_with("status.storeIssue.invalidJson|store=status.store.config,"));
+        assert!(t(&json).ends_with(",file=meta-stats.json"), "{}", t(&json));
         let config = StoreIssue {
             detail: Some("meta-stats.json: EACCES".into()),
             ..issue(StoreKind::Config, StoreIssueKind::ReadError)
@@ -3455,6 +3471,10 @@ mod tests {
             labels(&row.actions),
             vec![(StatusActionKind::OpenBackups, "act.openBackup", None)]
         );
+        fx.hs.store_issues = Some(vec![json.clone()]);
+        let row = fx.row("st-store").expect("露出");
+        assert!(!render(&row.text).contains("EOF"), "解析报错只进悬停");
+        assert_eq!(tip(&row), json.detail.as_deref().unwrap_or_default());
     }
 
     /// 战绩落库队列（T-02）：重试中 warn；永久失败 / spill 异常 err，spill 原因换短因、原文进悬停；动作打开数据目录。

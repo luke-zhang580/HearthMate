@@ -279,16 +279,24 @@ impl Memo {
 struct IssueBoard {
     /// 本次启动「从备份恢复」的换入结论（B4-08）
     restore: Option<RestoreNotice>,
-    /// 用户可编辑配置文件的读盘问题（读不了 / 有损读）：文件名 → 那一条；重读时按文件替换 / 清掉。
+    /// 用户可编辑配置文件的读盘问题（读不了 / 不是合法 JSON / 有损读）：文件名 → 那一条；重读时按文件替换 / 清掉。
     config: IndexMap<String, StoreIssue>,
 }
 
 impl IssueBoard {
-    /// 按这一次读盘的结论更新某个配置文件的问题：读不了优先于有损读（IR-C-06），都没有就清掉。
-    fn note_config_read(&mut self, file_name: &str, lossy: bool, error: Option<&std::io::Error>) {
-        let issue = match error {
-            Some(error) => Some(unreadable_config_issue(file_name, error)),
-            None => lossy.then(|| lossy_config_issue(file_name)),
+    /// 按这一次读盘的结论更新某个配置文件的问题：读不了优先于不是合法 JSON，再优先于有损读（IR-C-06），
+    /// 一个文件只挂一条；都没有就清掉。
+    fn note_config_read(
+        &mut self,
+        file_name: &str,
+        lossy: bool,
+        invalid: Option<&str>,
+        error: Option<&std::io::Error>,
+    ) {
+        let issue = match (error, invalid) {
+            (Some(error), _) => Some(unreadable_config_issue(file_name, error)),
+            (None, Some(parse_error)) => Some(invalid_json_config_issue(file_name, parse_error)),
+            (None, None) => lossy.then(|| lossy_config_issue(file_name)),
         };
         match issue {
             Some(issue) => {
@@ -313,6 +321,25 @@ fn unreadable_config_issue(file_name: &str, error: &std::io::Error) -> StoreIssu
         dropped: None,
         total: None,
         detail: Some(format!("{file_name}: {error}")),
+    }
+}
+
+/// 用户可编辑配置文件读到了却不是合法 JSON（手改写坏）时挂的存档问题：
+/// `detail` = `invalid-json: <文件名>: <解析错误原文>`。
+///
+/// 这一次照常改用随包数据或缺省值；界面按前缀换成本地化的一句，解析错误原文（英文、带行列）只进悬停。
+fn invalid_json_config_issue(file_name: &str, parse_error: &str) -> StoreIssue {
+    StoreIssue {
+        store: hm_core::types::StoreKind::Config,
+        kind: hm_core::types::StoreIssueKind::Corrupt,
+        ts: Clock::System.now_ms(),
+        backup: None,
+        dropped: None,
+        total: None,
+        detail: Some(format!(
+            "{}: {file_name}: {parse_error}",
+            hm_data::data_files::INVALID_JSON_DETAIL
+        )),
     }
 }
 
@@ -610,7 +637,7 @@ pub(crate) fn read_text_lossy(path: &Path) -> Option<String> {
 }
 
 /// 读一个 JSON 文件（[`hm_data::data_files::read_json`]）；第二个值是有没有按有损解码读入（IR-C-06）。
-/// 读不了、不是合法 JSON 都按缺失处理（`read_json` 已各记一条 warn）；要把读失败报出来的调用方直接用
+/// 读不了、不是合法 JSON 都按缺失处理（`read_json` 已各记一条 warn）；要把这两种报出来的调用方直接用
 /// `read_json`。
 pub(crate) fn read_json_flagged(path: &Path) -> (Option<Value>, bool) {
     let read = hm_data::data_files::read_json(path);
@@ -810,7 +837,7 @@ impl Stores {
         let net_health = Arc::new(NetHealthTracker::default());
         let http: Arc<dyn HttpClient> = tracked(build_http_client(settings), &net_health);
         // 数据源镜像（WP-4F / F1-08）与云统计端点（第 9 步）共用覆盖文件 `cloud-endpoints.json`：只读一次，
-        // 缺失 / 读不了 / 损坏 / 非法项回落缺省（R2），读不了的另挂存档问题
+        // 缺失 / 读不了 / 损坏 / 非法项回落缺省（R2），读不了与不是合法 JSON 的另挂存档问题
         let endpoints = hm_data::data_files::read_json(
             &paths
                 .user_data
@@ -877,6 +904,7 @@ impl Stores {
         issue_board.note_config_read(
             META_STATS_FILE,
             meta_files.user_lossy,
+            meta_files.user_invalid.as_deref(),
             meta_files.user_error.as_ref(),
         );
         let meta_sources: Vec<MetaStatsSource> = meta_files
@@ -893,7 +921,7 @@ impl Stores {
         // 8. 对手原型库（WP-4A：来源标注 + 应用内刷新生成的旧文件不遮住更新的内置库）；
         // IR-C-06：用户目录的 archetypes.json 有损读（非 UTF-8）挂一条 store issue
         let (archetypes, archetypes_lossy) = archetype_ops::load_archetype_db(&paths);
-        issue_board.note_config_read("archetypes.json", archetypes_lossy, None);
+        issue_board.note_config_read("archetypes.json", archetypes_lossy, None, None);
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
         let (applied, base) =
@@ -909,6 +937,7 @@ impl Stores {
         issue_board.note_config_read(
             hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE,
             endpoints.lossy,
+            endpoints.invalid.as_deref(),
             endpoints.error.as_ref(),
         );
         let load = hm_data::cloud::endpoints::load_cloud_endpoints_config(
@@ -1645,6 +1674,7 @@ impl Stores {
         self.issue_board.lock().note_config_read(
             META_STATS_FILE,
             files.user_lossy,
+            files.user_invalid.as_deref(),
             files.user_error.as_ref(),
         );
         let sources: Vec<MetaStatsSource> = files
@@ -3856,6 +3886,49 @@ exports.RELATED_CARDS_DATA = {
                 .iter()
                 .all(|i| i.store != StoreKind::Config),
             "文件不存在不是问题"
+        );
+    }
+
+    /// 用户目录的配置文件读到了却不是合法 JSON（手改写坏）：照常改用随包数据或缺省值，同时挂一条存档问题，
+    /// 解析错误原文留在 `detail` 里。同时又不是 UTF-8 的只挂这一条。改好后重开即消失。
+    #[test]
+    fn invalid_json_user_config_file_is_reported_as_a_store_issue() {
+        use hm_core::types::{StoreIssueKind, StoreKind};
+        use hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE;
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(dir.path().join("meta-stats.json"), "{\"decks\":[").expect("写坏");
+        std::fs::write(
+            dir.path().join(CLOUD_ENDPOINTS_FILE),
+            b"{\"n\":\"\xd5\xc5\"",
+        )
+        .expect("写坏");
+        let s = open(dir.path());
+        let issues = s.store_issues();
+        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE] {
+            let mine: Vec<_> = issues
+                .iter()
+                .filter(|i| {
+                    i.store == StoreKind::Config
+                        && i.detail.as_deref().is_some_and(|d| d.contains(file))
+                })
+                .collect();
+            assert_eq!(mine.len(), 1, "{file} 只挂一条：{issues:?}");
+            let detail = mine[0].detail.as_deref().unwrap_or_default();
+            assert!(
+                detail.starts_with(&format!("invalid-json: {file}: ")) && detail.contains("line 1"),
+                "{detail}"
+            );
+            assert_eq!(mine[0].kind, StoreIssueKind::Corrupt, "{file}");
+        }
+        drop(s);
+        std::fs::write(dir.path().join("meta-stats.json"), "{}").expect("改好");
+        std::fs::write(dir.path().join(CLOUD_ENDPOINTS_FILE), "{}").expect("改好");
+        let s = open(dir.path());
+        assert!(
+            s.store_issues()
+                .iter()
+                .all(|i| i.store != StoreKind::Config),
+            "改好后不再报"
         );
     }
 

@@ -578,6 +578,7 @@
   "status.storeIssue.persistFailed": "{store}：写入失败（{detail}）",
   "status.storeIssue.restoreFailed": "{store}未完成（{detail}），当前仍是恢复前的数据",
   "status.storeIssue.invalidUtf8": "{store}：{file} 不是 UTF-8 编码，已按有损方式读入；请用 UTF-8 重新保存",
+  "status.storeIssue.invalidJson": "{store}：{file} 不是合法的 JSON，已改用随包数据",
   "status.restoreNotice.applied": "已从备份恢复 {n} 个文件；恢复前的数据已另存为备份（标有 pre-restore），可在「从备份恢复」里找回",
   "status.restoreNotice.applied.one": "已从备份恢复 {n} 个文件；恢复前的数据已另存为备份（标有 pre-restore），可在「从备份恢复」里找回",
   "status.restoreNotice.deferred": "从备份恢复未完成（{error}），已退回恢复前的数据，下次启动会再试（第 {n} 次失败）；在此期间的改动会在换入前另存为备份",
