@@ -306,13 +306,13 @@ cargo xtask pre-push
 | --- | --- | --- |
 | D1 | CI | **2026-11-06 重写**（D13 的 E-Q3 已落地，`04e90eb8`：原 `ci.yml` 并入 `rust.yml`，`windows-verify.yml` 只留 HmReader 产物）。GitHub Actions 免费额度内：`rust.yml` 全分支 push 与 PR 触发（纯文档改动除外；`candidate/<完整 SHA>` 标签可补验纯文档候选），作业为 `golden-audit`（候选身份核对与 `check-candidate.Tests.sh`；`fixtures/golden/**` 按 `BLESS.allow` 跑 `cargo xtask golden-diff --audit`；`cargo xtask i18n-audit --check`，金标审计红了照跑）、`linux`（构建链 `build-ui --dev` → `stage-tauri` → `verify-bundle` 后跑 fmt / clippy / test（`--locked`，工具链钉 `rust-toolchain.toml`）+ `cargo llvm-cov` lcov 产物（无阈值），末步断言工作树干净）、`windows-clippy`（`x86_64-pc-windows-gnu` 交叉 clippy）、`windows`（测试）、`package`（release 档出 msi / nsis 后**装包 smoke**：静默装 NSIS → `--smoke` 等两窗 renderer-ready → 金标 `--replay` → 静默卸载核干净）；`cascade-smoke-rs.yml` 按路径触发（hm-browser 门禁 + Rust 版真层叠冒烟，2026-10-10 起必过）。`release.yml` 只在 `v*` tag 触发：`ci-gate` 断言 tag 所在提交上七项必需检查全部成功（`rust.yml` 五项、`cascade-smoke-rs.yml` 两项；**2026-09-23 D-18**），断言 tag / Cargo 工作区 / tauri.conf 三方版本一致（`cargo xtask versions --tag`）后出 msi + nsis + SHA256SUMS 建 **draft** Release（不重跑门禁，金标全历史审计除外）。`windows-verify.yml` 的 `sidecar` 作业只在 dispatch / 每周 / `v*` tag 出 `HmReader.exe` 证据产物，`deps-audit` 跑 `cargo deny`。若 GitHub 分支保护仍把旧的 `check` 列为必需检查，需在仓库设置里删掉。首次实跑是否全绿见 §3.2 A3-02 |
 | D2 | docs 治理 | **2026-10-11 起只保留 `ROADMAP.md` 一份滚动台账**（用户要求：`REVIEW.md`、两份改进计划、两份独立审阅整并后删除，已完成项不留、未完成项并进本文 §3）；`ui-design/`、`rust/*`、`侧车协议v2.md` 是规格与记录，`Windows真机验收计划-*.md` 是真机执行清单，都不是台账。新一轮审阅只把未完成项并进 §3，不新开审阅 / 计划文档 |
-| D3 | 更新检查源 | 「收费即弃用」；`UPDATE_REPO` 可配置（`HEARTHMATE_UPDATE_REPO` > `crates/hm-app/Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`（build.rs 读取；原 `package.json hearthmate.updateRepo` 已随去 npm 删除），缺省空 = 不检查） |
+| D3 | 更新检查源 | 「收费即弃用」；`UPDATE_REPO` 可配置（`HEARTHMATE_UPDATE_REPO` > `crates/hm-app/Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`（build.rs 读取），缺省空 = 不检查） |
 | Q1 | 升级即清空战绩 | 删除；改设置页「清除战绩」按钮：**渲染层 modal 二次确认**（唯一一道）→ 先备份 → 失败即放弃 → 清空 |
 | Q2 | 战绩上限语义 | 2000 条滚动；最旧记录先追加到 `matches.archive.jsonl` 再移出活动集，归档失败不裁剪；归档可查（摘要 / 分页 / CSV 均有「含归档」档） |
 | Q5 | `src/shared/overlay` | 逐步 import；已拆为 `shared/overlay/{geometry,counters,bg,pop,fp}`，`src/shared/overlay.ts` 保留为再导出桶 |
 | Q6 | 侧车 `m_draftDeck` | 保留非选秀读取，不建幽灵轮次，用 `arenaDeckFrameStats` 记录影响；**真机跑一段时间后再裁决是否去掉** |
 | Q8 | 战棋随从池份数 | T1–T7 = 15/15/13/11/9/7/5（Wiki 单一来源）；**2026-09-23 结案**：与 wiki.gg 现行表一致，Duo 同表（B3），Duo 放开「余 n」（D-16） |
-| Q9 | TypeScript | **r15 去 npm 后不再适用**（`typescript` 依赖与下文两个门禁脚本均已删除，以下留作历史）：单包 `typescript@6.0.3`（typescript-eslint 8.70 上限 TS < 6.1）；支持 TS ≥ 7.1 后再升。**IR-G2-07 补充（C3-19）**：升级还有第二个阻断点——`scripts/i18n-audit.mjs` / `scripts/unused-exports.mjs` 直接用编译器 JS API（`ts.createSourceFile`），`typescript@7.0.2` 起入口只导出版本号、API 挪到 `typescript/unstable/*`，升级当天这两个门禁脚本会直接抛错；升级时二选一：给这两个脚本单独装别名 `typescript6` 仍用 6.x，或改写到 `typescript/unstable/ast`（详见 [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md) §5.1），两条都要连同 `package.json`、`src/test/toolchainConfig.test.ts` 的「单包」锁一起改 |
+| Q9 | TypeScript | **r15 去 npm 后不再适用**：`typescript` 依赖、`package.json` 与直接调用编译器 API 的两个门禁脚本都已删除，原先的版本上限（单包 `typescript@6.0.3`）与升级阻断点（IR-G2-07 / C3-19）随之失效，来龙去脉见 [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md) §5.1 |
 | U1 | 普通 / 专家模式 | 「显示内容」只两档（简洁 / 标准）；设置深链**就地露出**那一组而非提示切模式；`defaultSettings` 必须与 `uiModeShowPatch('normal')` 逐键一致 |
 | U2 | 对手手牌逐张 | 普通 / 专家**两档都显示**——普通模式收敛的是推断辅助类信息，对手手牌是对局事实类；2026-11-06 补充：对手未知手牌压缩成一行（每张仍单独显示入手回合、来源和调度换标记）仍算逐张显示（D12） |
 | U3 | 留牌舞台 | 普通 / 专家都显示，战棋与竞技场不加隐藏门禁（B10 的「补门禁」建议不采纳） |
@@ -379,12 +379,11 @@ cargo xtask pre-push
 - 持久化只读当前格式，不做旧格式兼容或迁移（§4 D14），旧格式文件走「文件损坏」处理；回退方案必须包含数据形态，不能只回退代码。
 - 业务修复先写能复现旧行为的测试，再改代码，确认测试从红变绿；格式与文档改动不需要镜像测试。
 - 动到 `locales/`、`src/renderer/styles` 或 `crates/hm-ui` 的改动，跑 cargo 门禁前**先 `cargo xtask build-ui`、再补一次
-  `cargo xtask stage-tauri`**（r15 去 npm 前这里是「先 npm 后 cargo，`npm run build` 后补 `npm run stage:tauri`」）：
+  `cargo xtask stage-tauri`**：
   `tauri::generate_context!` 在**编译期**校验 `dist/tauri`，没装配就是 `hm-app` 直接编译失败（报错是 proc macro
   panicked，看不出跟前端产物有关）。
 - **重型测试一律经 `heavy.sh`**（全机 `flock`、`jobs=2`、`nice 10`），外层用 systemd `--user` scope 设
-  `MemoryMax=9500M`（禁 swap，cgroup 内 OOM 会以退出码 137 收场，进程归属不变）。TS 期另有「node 限堆 4 GB」与「禁止单进程
-  node + happy-dom 绕开 `run-tests.mjs` 分文件隔离」两条（09-24 曾因此触发内存看门狗 3 击，见 FIX-r5e 报告 §6），r15 去 npm 后已不适用。
+  `MemoryMax=9500M`（禁 swap，cgroup 内 OOM 会以退出码 137 收场，进程归属不变）。
 - **第三方声明（`THIRD-PARTY-NOTICES.txt`）重新生成需要联网**：`cargo about generate`（`cargo xtask notices`）
   的 `clarify.git` 会从 `raw.githubusercontent.com` 取部分 crate 包内没带的 LICENSE 原文；离线时 cargo-about 会静默
   回退到模板占位（`<year> <owner>` 之类），`cargo xtask notices` 写盘前的占位自检会拒绝写盘。**任何合并只要改了
@@ -400,21 +399,15 @@ cargo xtask pre-push
   `aws-lc-rs` 安装冲突并 panic）。
 - **悬浮层 `focusable(false)` 的两个已知取舍**（IR2-J-02，FIX-r5d `4d73713c`）：① 全屏悬浮层设了
   `WS_EX_NOACTIVATE`（tao `focusable(false)`）后**永远收不到键盘消息**，`makeKeyboardClickable`（折叠标题 Enter /
-  空格）与 Tab 导航在全屏层用不了，键盘可达性只能靠独立面板窗（面板仍可聚焦）承担——这是规格既定约束
-  （UI-DESIGN-SPEC §6.1 / §6.11），不是缺陷；② 全屏层里滚奥秘候选 / 长列表靠 Windows「悬停时滚动非活动窗口」
+  空格）与 Tab 导航在全屏层用不了，键盘可达性只能靠独立面板窗（面板仍可聚焦）承担——这是既定取舍
+  （出自已退役的 FINAL-SPEC v1.1 §6.1 / §6.11，现行 UI-DESIGN-SPEC 没有单列），不是缺陷；② 全屏层里滚奥秘候选 / 长列表靠 Windows「悬停时滚动非活动窗口」
   （Win10/11 默认打开），用户若关闭该系统选项，鼠标停在悬浮层上滚轮会失效（与 Electron 版行为一致）。新增任何
   依赖悬浮层键盘或滚轮事件的交互前，先确认这两条边界是否适用。
-- **cascade-smoke 真层叠冒烟怎么跑**（IR-E2-08-r1，r5-infra `dd00d9f` 起；JS 版工作流 `cascade-smoke.yml` 与
-  `scripts/cascade-smoke/*.mjs` 已随 r15 去 npm 删除）：不在 `cargo test` 门禁路径上，单独的 CI 工作流
-  `.github/workflows/cascade-smoke-rs.yml`（hm-browser 驱动同样 20 项断言），2026-10-10 用户裁定转**必过**：无 `continue-on-error`、钉 Chrome for Testing 149.0.7827.55（校验 sha256），作业
-  `cascade smoke (hm-browser)` 与同文件的 `hm-browser (fmt + clippy + test)` 都进 ci-gate 必需清单（红了先看什么见
-  该文件头注释）。本机手动跑（经 `heavy.sh`）：先 `cargo xtask build-ui && cargo xtask stage-tauri`，再
-  `cargo build --manifest-path crates/hm-browser/Cargo.toml`，然后
-  `HM_CHROMIUM=<chrome 可执行文件> nice -n 10 crates/hm-browser/target/debug/hm-browser cascade-smoke --out target/cascade-smoke`，
-  最后 `crates/hm-browser/target/debug/hm-browser cascade-smoke summarize --out target/cascade-smoke` 打印 Markdown 汇总
-  （本机无 `GITHUB_STEP_SUMMARY` 时直接打印到终端）；子命令与缺省值见 `crates/hm-browser/src/main.rs` 头注释。套件在 r7 期间从 7 类断言扩到 **20
-  项**（新增 E-07/E-24/E-31/E-12/E-32 等 r7 断言）；`15b9e4a4`（r6 终轮）上绿 7/7；`ae7dcbc4`（r7 第 6 轮）上
-  **20/20 全绿**（E-12/E-32 在第 5 轮曾因 1280 英文截名超时，`a9d11f75` 改选牌格评分只写数字后转绿）。
+- **cascade-smoke 真层叠冒烟怎么跑**（IR-E2-08-r1）：不在 `cargo test` 门禁路径上，单独的 CI 工作流
+  `.github/workflows/cascade-smoke-rs.yml`，2026-10-10 用户裁定转**必过**：无 `continue-on-error`、钉 Chrome for Testing 149.0.7827.55（校验 sha256），作业
+  `cascade smoke (hm-browser)` 与同文件的 `hm-browser (fmt + clippy + test)` 都进 `release.yml` ci-gate 必需清单（红了先看什么见
+  该文件头注释）。场景条数以 `crates/hm-browser/src/smoke/checks.rs` 的 `CHECKS` 为准；本机复现步骤见根 README「冒烟测试」
+  （共享开发机上经 `heavy.sh`），子命令与缺省值见 `crates/hm-browser/src/main.rs` 头注释。
 - **渲染层已整体迁到 WASM**（D-IR2-1，批 0～5 随 r7～r15c 完成）：渲染层是 `crates/hm-ui`（Leptos CSR + trunk），契约在 `hm-contract`，
   脚本工具在 `xtask`。改渲染层的验收底线沿用：`cargo test --workspace --all-features` 全绿、`cargo clippy -D warnings`（native + wasm32）、
   D2 全矩阵重截与上一批零解释外像素差、对比度扫描 CSV 前后对比。
