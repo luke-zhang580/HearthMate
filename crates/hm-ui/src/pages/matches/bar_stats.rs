@@ -89,7 +89,7 @@ pub(crate) struct BarRow {
     kv: Vec<(String, String)>,
 }
 
-/// 一行（`appendBarRow`）：读宿主算好的 `WlBarRowVM`（胜率 / 色阶；样本少照常显示，不读 `low_sample`）；`klass` 传原始
+/// 一行（`appendBarRow`）：读宿主算好的 `WlBarRowVM`（胜率 / 色阶；样本少照常显示）；`klass` 传原始
 /// 桶键（`_` / 空串不挂 tile，同 TS `klass && klass !== '_'`）。
 pub(crate) fn bar_row(tr: Tr, label: String, klass: Option<&str>, b: &WlBarRowVM) -> BarRow {
     let rate = b.rate;
@@ -253,16 +253,8 @@ mod tests {
     use super::*;
     use crate::test_support::tr_with;
 
-    /// 宿主算好的一行（胜率 / 色阶 / 低样本照宿主口径写死；口径用例在 hm-data `matches::panels`）。
-    fn row(
-        key: &str,
-        w: i64,
-        l: i64,
-        total: i64,
-        rate: i64,
-        tone: WrTone,
-        low: bool,
-    ) -> WlBarRowVM {
+    /// 宿主算好的一行（胜率 / 色阶照宿主口径写死；口径用例在 hm-data `matches::panels`）。
+    fn row(key: &str, w: i64, l: i64, total: i64, rate: i64, tone: WrTone) -> WlBarRowVM {
         WlBarRowVM {
             key: key.to_owned(),
             w,
@@ -271,7 +263,6 @@ mod tests {
             total,
             rate,
             rate_tone: tone,
-            low_sample: low,
         }
     }
 
@@ -282,7 +273,7 @@ mod tests {
             tr,
             "法师".to_owned(),
             Some("mage"),
-            &row("mage", 1, 7, 300, 13, WrTone::Low, false),
+            &row("mage", 1, 7, 300, 13, WrTone::Low),
         );
         assert_eq!(b.rate, 13);
         assert_eq!(
@@ -297,7 +288,7 @@ mod tests {
             tr,
             "未知".to_owned(),
             Some("_"),
-            &row("_", 0, 0, 2, 0, WrTone::Low, true),
+            &row("_", 0, 0, 2, 0, WrTone::Low),
         );
         assert_eq!(thin.klass, None, "未知职业不挂 tile");
         assert_eq!(thin.kv.len(), 3, "样本少也只写胜 / 负 / 胜率");
@@ -306,7 +297,7 @@ mod tests {
                 tr,
                 String::new(),
                 Some(""),
-                &row("", 1, 0, 1, 100, WrTone::High, true)
+                &row("", 1, 0, 1, 100, WrTone::High)
             )
             .klass,
             None,
@@ -328,20 +319,20 @@ mod tests {
         let s = MatchSummary {
             bar_rows: Some(MatchBarRowsVM {
                 by_class: vec![
-                    row("PRIEST", 1, 7, 300, 13, WrTone::Low, false),
-                    row("MAGE", 5, 3, 250, 63, WrTone::High, false),
-                    row("_", 1, 1, 2, 50, WrTone::Mid, true),
+                    row("PRIEST", 1, 7, 300, 13, WrTone::Low),
+                    row("MAGE", 5, 3, 250, 63, WrTone::High),
+                    row("_", 1, 1, 2, 50, WrTone::Mid),
                 ],
                 vs_class: Vec::new(),
                 by_coin: vec![
-                    row("play", 2, 2, 4, 50, WrTone::Mid, true),
-                    row("coin", 1, 0, 1, 100, WrTone::High, true),
+                    row("play", 2, 2, 4, 50, WrTone::Mid),
+                    row("coin", 1, 0, 1, 100, WrTone::High),
                 ],
                 by_duration: vec![
-                    row("short", 0, 2, 2, 0, WrTone::Low, true),
-                    row("mid", 3, 3, 6, 50, WrTone::Mid, true),
-                    row("long", 1, 0, 1, 100, WrTone::High, true),
-                    row("weird", 9, 0, 9, 100, WrTone::High, true),
+                    row("short", 0, 2, 2, 0, WrTone::Low),
+                    row("mid", 3, 3, 6, 50, WrTone::Mid),
+                    row("long", 1, 0, 1, 100, WrTone::High),
+                    row("weird", 9, 0, 9, 100, WrTone::High),
                 ],
             }),
             ..MatchSummary::default()

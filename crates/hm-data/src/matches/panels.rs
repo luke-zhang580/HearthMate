@@ -39,7 +39,7 @@ fn pct(part: i64, whole: i64) -> Option<i64> {
 
 /// 「分桶统计」四宫格（TS `renderMatchCharts` 的四处 `renderBarSummary`）：职业 / 对阵职业 / 先后手按局数
 /// 降序（同局数保持摘要顺序）；时长是有序类别，固定短 / 中 / 长，其余未知键按摘要顺序跟在后面（IR2-E-25，
-/// `durationOrdered` + `keepOrder`）。行内胜率 / 色阶 / 低样本同 [`wl_bar_row`]。
+/// `durationOrdered` + `keepOrder`）。行内胜率 / 色阶同 [`wl_bar_row`]。
 pub(super) fn match_bar_rows(summary: &MatchSummary) -> MatchBarRowsVM {
     let durations = &summary.by_duration;
     let known = DURATION_ORDER
@@ -233,8 +233,7 @@ mod tests {
         assert!(rows.by_class.is_empty() && rows.vs_class.is_empty());
     }
 
-    /// 职业桶按局数降序、同局数保持摘要顺序（JS 稳定排序）；胜率 `Math.round`（1/8 = 12.5 → 13）、平局不进分母、
-    /// 0 < 局数 < 200 记样本少（hm-ui `bar_stats` 原用例与 w1 卡组页 `bar_rows` 用例平移）。
+    /// 职业桶按局数降序、同局数保持摘要顺序（JS 稳定排序）；胜率 `Math.round`（1/8 = 12.5 → 13）、平局不进分母。
     #[test]
     fn class_rows_sort_by_games_and_carry_host_rate() {
         let summary = MatchSummary {
@@ -259,16 +258,11 @@ mod tests {
         assert_eq!(keys(&rows.by_class), ["PRIEST", "MAGE", "_", "ROGUE"]);
         let priest = &rows.by_class[0];
         assert_eq!(
-            (priest.rate, priest.rate_tone, priest.low_sample),
-            (13, WrTone::Low, false),
-            "1/8 = 12.5 → 13；300 局不算样本少"
+            (priest.rate, priest.rate_tone),
+            (13, WrTone::Low),
+            "1/8 = 12.5 → 13"
         );
-        let rogue = &rows.by_class[3];
-        assert_eq!(
-            (rogue.rate, rogue.low_sample),
-            (0, true),
-            "只有平局：胜率 0"
-        );
+        assert_eq!(rows.by_class[3].rate, 0, "只有平局：胜率 0");
         assert_eq!(keys(&rows.vs_class), ["DRUID"]);
     }
 
@@ -287,7 +281,6 @@ mod tests {
         assert_eq!(keys(rows), ["2026-01", "2025-12"], "新 → 旧");
         assert_eq!((rows[0].rate, rows[0].rate_tone), (100, WrTone::High));
         assert_eq!((rows[1].rate, rows[1].rate_tone), (50, WrTone::Mid));
-        assert!(rows[1].low_sample);
 
         let mut bg_only = hm_core::ipc::archive_summary_from_index(3, IndexMap::new());
         attach_archive_views(&mut bg_only);

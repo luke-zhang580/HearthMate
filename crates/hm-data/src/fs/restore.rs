@@ -428,7 +428,6 @@ pub fn prepare_restore(
                 })
                 .map(|tree| (*tree).to_owned())
                 .collect(),
-            legacy: false,
             skipped_lines: verdict
                 .skipped_lines
                 .into_iter()

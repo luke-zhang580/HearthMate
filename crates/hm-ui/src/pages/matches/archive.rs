@@ -224,7 +224,6 @@ mod tests {
             total: b.total,
             rate,
             rate_tone: tone,
-            low_sample: true,
         }
     }
 

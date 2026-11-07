@@ -101,8 +101,6 @@ pub struct ShellState {
     pub update_available: Option<String>,
     pub update_check_error: Option<String>,
     pub update_check_scheduled: bool,
-    /// 全局热键注册失败时记录加速键串（第一个失败的；兼容字段）
-    pub hotkey_register_error: Option<String>,
     /// 注册失败的全部热键（设置键 + 加速键，IR-E-08）：设置页把错误挂到各自那一行
     pub hotkey_register_failures: Vec<hm_core::types::HotkeyRegisterFailure>,
     pub auto_launch_error: Option<String>,
@@ -530,7 +528,6 @@ impl AppContext {
                     update_available: None,
                     update_check_error: None,
                     update_check_scheduled: false,
-                    hotkey_register_error: None,
                     hotkey_register_failures: Vec::new(),
                     auto_launch_error: None,
                     last_clipboard_text: String::new(),

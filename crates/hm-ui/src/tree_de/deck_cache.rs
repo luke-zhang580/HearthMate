@@ -26,7 +26,6 @@ fn deck_stats(v: &Value) -> Result<MainDeckStats, Error> {
         by_name_count: f.req("byNameCount")?,
         by_opp_rows: f.opt_with("byOppRows", super::match_summary::wl_rows)?,
         rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
-        low_sample: f.opt("lowSample")?,
     })
 }
 
@@ -139,8 +138,8 @@ mod tests {
             "w":7,"l":2,"tied":1,"total":10,"rate":78,"byNameCount":3,
             "byOpp":{"MAGE":{"w":7,"l":2,"tied":1,"total":10}},
             "byOppRows":[{"key":"MAGE","w":7,"l":2,"tied":1,"total":10,
-                "rate":78,"rateTone":"wr-high","lowSample":true}],
-            "rateTone":"wr-high","lowSample":true});
+                "rate":78,"rateTone":"wr-high"}],
+            "rateTone":"wr-high"});
         check_projection::<hm_contract::ipc::DeckStats, MainDeckStats>(
             wire.clone(),
             deck_stats,

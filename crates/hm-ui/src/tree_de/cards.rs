@@ -24,7 +24,6 @@ fn assemble_pool(v: &Value) -> Result<AssemblePoolVM, Error> {
     let f = Fields::of(v, "AssemblePoolVM")?;
     Ok(AssemblePoolVM {
         game_build: f.req("gameBuild")?,
-        notice: f.req("notice")?,
         components: f.req_with("components", |v| match v {
             Value::Object(map) => map
                 .iter()

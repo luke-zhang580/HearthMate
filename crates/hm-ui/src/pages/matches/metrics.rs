@@ -7,7 +7,7 @@
 //! 「统计暂不可用」，不在已加载页上现算；缺的数值一律留空（不写占位符），连胜没有时写 0。
 //!
 //! 宿主读点：胜率 / 胜率色阶 / 战棋局数 / 战棋名次指标读 `summary.shareCard`（批 1 恒给；色阶
-//! `rateTone`、名次色档 `bgHead.avgTone` 为 r10 补缺；`lowSample` 不读，样本少照常显示）；连胜读 `summary.streak`（宿主剔
+//! `rateTone`、名次色档 `bgHead.avgTone` 同样恒给；样本少照常显示）；连胜读 `summary.streak`（宿主剔
 //! 「结果」筛选，IR2-C-03）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳名次、
 //! 场均色档都由宿主算好）。前端只剩格式化（一位小数、`%`）与「色阶类名 → 形状类名」的映射，不比阈值。
 
@@ -616,7 +616,6 @@ mod tests {
             share_card: Some(MatchShareCardVM {
                 rate: 56,
                 rate_tone: Some(WrTone::High),
-                low_sample: Some(true),
                 ..MatchShareCardVM::default()
             }),
             ..MatchSummary::default()
@@ -673,8 +672,8 @@ mod tests {
         assert_eq!(non_bg.bg_avg.text, "", "筛到非战棋模式不写战棋场均");
     }
 
-    /// 色阶 / 色档只读宿主：前端不比 56 / 45 / 200 / 3.5 / 5（阈值用例在 hm-data `place_tone_matches_ts_place_shape`、
-    /// `share_card_rate_tone_and_low_sample_follow_ts_metrics`）。
+    /// 色阶 / 色档只读宿主：前端不比 56 / 45 / 3.5 / 5（阈值用例在 hm-data `place_tone_matches_ts_place_shape`、
+    /// `share_card_rate_tone_follows_ts_metrics`）。
     #[test]
     fn tones_come_from_the_host() {
         assert_eq!(place_class(Some(PlaceTone::Bad)), "bad");
@@ -687,7 +686,6 @@ mod tests {
             share_card: Some(MatchShareCardVM {
                 rate: 30,
                 rate_tone: Some(WrTone::Low),
-                low_sample: Some(false),
                 ..MatchShareCardVM::default()
             }),
             ..MatchSummary::default()

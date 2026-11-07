@@ -647,7 +647,6 @@ impl DeckStatsAgg {
             by_name_count,
             by_opp_rows,
             rate_tone: Some(super::record::wr_tone(rate as f64)),
-            low_sample: Some(bucket.total > 0 && bucket.total < super::view::WL_BAR_SAMPLE_MIN),
         }
     }
 }
@@ -3985,22 +3984,17 @@ mod tests {
             (6, 4, 10, 0)
         );
         assert_eq!(all[0].by_opp.get("MAGE").map(|b| b.total), Some(10));
-        // WASM 批 1：本套对阵的展示行随战绩下发（6 胜 4 负 → 60%、高档、10 局样本少）
+        // 本套对阵的展示行随战绩下发（6 胜 4 负 → 60%、高档）
         let rows = all[0].by_opp_rows.as_deref().unwrap_or_default();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(
-            (
-                rows[0].key.as_str(),
-                rows[0].rate,
-                rows[0].rate_tone,
-                rows[0].low_sample
-            ),
-            ("MAGE", 60, hm_core::types::WrTone::High, true)
+            (rows[0].key.as_str(), rows[0].rate, rows[0].rate_tone),
+            ("MAGE", 60, hm_core::types::WrTone::High)
         );
-        // r10 补缺：总胜率的色阶与样本标记随战绩下发（TS `fillDeckRecord`：60 → 高档、10 局 < 200 样本少）
+        // 总胜率的色阶随战绩下发（TS `fillDeckRecord`：60 → 高档）
         assert_eq!(
-            (all[0].rate, all[0].rate_tone, all[0].low_sample),
-            (60, Some(hm_core::types::WrTone::High), Some(true))
+            (all[0].rate, all[0].rate_tone),
+            (60, Some(hm_core::types::WrTone::High))
         );
         // 同名换了牌表：按名字并进来，计入 by_name_count
         let mut renamed = rec_json(10_000);

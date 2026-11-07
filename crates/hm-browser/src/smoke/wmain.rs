@@ -1017,7 +1017,7 @@ impl Smoke {
                 let setup = format!("(async () => {{ {} {} }})()", RR_HELPERS, r#"
  const preview={sourceName:'hearthmate-backup-2026-10-18',createdAt:'2026-10-18T08:00:00Z',appVersion:'0.9.0',
    entries:[{name:'settings.json',kind:'file',bytes:2048,replacesCurrent:true},{name:'skins',kind:'tree',bytes:0,replacesCurrent:true}],
-   displaced:['matches.wal.jsonl'],retainedTrees:['replays'],legacy:true,skippedLines:[{file:'matches.archive.jsonl',lines:2}],replacesScheduledRestore:true};
+   displaced:['matches.wal.jsonl'],retainedTrees:['replays'],skippedLines:[{file:'matches.archive.jsonl',lines:2}],replacesScheduledRestore:true};
  queue('restore_data',[{hold:true,reply:{ok:true,preview}},{reply:{ok:true}},{reply:{ok:true,preview}},{hold:true,reply:{ok:true,restored:['settings.json','skins'],restarting:true}}]);
  document.getElementById('btn-settings-restore').focus();click('btn-settings-restore');await held('restore_data',0);await release('restore_data',0);await until(()=>document.getElementById('hm-modal')?.open);await flush();
  const d=document.getElementById('hm-modal'),body=document.getElementById('hm-modal-details'),r=d.getBoundingClientRect();

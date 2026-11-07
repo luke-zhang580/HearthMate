@@ -194,7 +194,7 @@
     if (place !== null) addPlace(hero, place, 0);
   }
   /* 以下照抄宿主的展示投影（hm-data `matches::view::attach_summary_views` 与 `matches::panels`）：胜率
-     round(w / (w + l) × 100)（无胜负记 0）、色阶 ≥56 高 / ≥45 中 / 其余低、0 < 局数 < 200 记样本少；职业 / 对阵 /
+     round(w / (w + l) × 100)（无胜负记 0）、色阶 ≥56 高 / ≥45 中 / 其余低；职业 / 对阵 /
      先后手按局数降序（稳定排序），时长固定 short / mid / long 在前；场均名次色档 ≤3.5 好 / ≥5 差 / 其余中。
      缺省字段写 undefined，经 JSON 往返去掉，对应契约的 Option 缺省。 */
   const SERIES_MAX_POINTS = 2000;
@@ -215,7 +215,6 @@
       total: b.total,
       rate,
       rateTone: wrTone(rate),
-      lowSample: b.total > 0 && b.total < 200,
     };
   }
   const rowsByTotal = (groups) =>
@@ -319,7 +318,6 @@
       bgPlaces,
       bgWinCut: headDuo ? 2 : 4,
       rateTone: wrTone(rate),
-      lowSample: s.total > 0 && s.w + s.l < 200,
     };
   }
   function bgBestPlace(b) {

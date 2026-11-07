@@ -28,7 +28,6 @@ fn preview(v: &Value) -> Result<RestorePreview, Error> {
         entries: f.req_with("entries", |v| seq_with(v, entry))?,
         displaced: f.req("displaced")?,
         retained_trees: f.req("retainedTrees")?,
-        legacy: f.req("legacy")?,
         skipped_lines: f.req_with("skippedLines", |v| seq_with(v, skipped_lines))?,
         replaces_scheduled_restore: f.req("replacesScheduledRestore")?,
         created_at: f.opt("createdAt")?,
@@ -72,7 +71,7 @@ mod tests {
                     {"name":"replays","kind":"tree","bytes":0,"replacesCurrent":false}
                 ],
                 "displaced":["pending-matches.json","matches.clear-journal.json"],
-                "retainedTrees":["skins","replays"],"legacy":false,
+                "retainedTrees":["skins","replays"],
                 "skippedLines":[{"file":"matches.json.wal","lines":u64::MAX},
                     {"file":"matches.archive.jsonl","lines":1}],
                 "replacesScheduledRestore":scheduled,

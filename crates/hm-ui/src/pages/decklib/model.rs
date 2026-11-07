@@ -693,15 +693,13 @@ mod tests {
             by_name_count: 0,
             by_opp_rows: None,
             rate_tone: None,
-            low_sample: None,
         }
     }
 
-    /// 宿主口径的战绩（r10：色阶由宿主 `DeckStats.rateTone` 给，这里按宿主会给的值写死；`lowSample` 界面不读）。
-    fn host_stats(w: i64, l: i64, rate: i64, tone: WrTone, low_sample: bool) -> DeckStats {
+    /// 宿主口径的战绩（色阶由宿主 `DeckStats.rateTone` 给，这里按宿主会给的值写死）。
+    fn host_stats(w: i64, l: i64, rate: i64, tone: WrTone) -> DeckStats {
         DeckStats {
             rate_tone: Some(tone),
-            low_sample: Some(low_sample),
             ..stats(w, l, rate)
         }
     }
@@ -775,7 +773,7 @@ mod tests {
         assert_eq!(empty.body, RecordBody::Empty);
         assert_eq!(empty.tip, "decklib.noRecord");
 
-        let s = host_stats(7, 3, 70, WrTone::High, true);
+        let s = host_stats(7, 3, 70, WrTone::High);
         let m = record_model(tr, StatsView::Ready(&s));
         assert_eq!(m.tip, "decklib.record", "模板回显键名（缺模板）");
         let RecordBody::Stats {
@@ -806,11 +804,11 @@ mod tests {
     #[test]
     fn record_model_rate_class_follows_host_tone() {
         let tr = record_tr();
-        let s = host_stats(150, 150, 50, WrTone::Mid, false);
+        let s = host_stats(150, 150, 50, WrTone::Mid);
         let m = record_model(tr, StatsView::Ready(&s));
         assert!(matches!(m.body, RecordBody::Stats { .. }));
         // 色阶读宿主（宿主按 56 / 45 判：56 高、45 中、44 低），形状类与之一一对应
-        let class = |tone| record_rate_class(&host_stats(1, 0, 0, tone, true));
+        let class = |tone| record_rate_class(&host_stats(1, 0, 0, tone));
         assert_eq!(class(WrTone::High), "shape good wr-high");
         assert_eq!(class(WrTone::Mid), "shape neutral wr-mid");
         assert_eq!(class(WrTone::Low), "shape bad wr-low");

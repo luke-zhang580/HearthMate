@@ -1019,10 +1019,6 @@ fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {
     let vm = t.dynamic_related("BE_044").unwrap();
     let metadata = vm.assemble.unwrap();
     assert_eq!(metadata.game_build, "256589");
-    assert!(
-        metadata.notice.is_empty(),
-        "范围是按职业、环境与费用筛出的确定结果，不附免责句"
-    );
     assert!(!metadata.components["BE_861"].en[0].is_empty());
     assert!(!metadata.components["BE_861"].zh[1].is_empty());
     let branches = vm.branches.unwrap();

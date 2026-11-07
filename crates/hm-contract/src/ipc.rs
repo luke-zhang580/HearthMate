@@ -329,7 +329,7 @@ ipc_contract! {
         /// 非战棋归档的胜负平合计（`months` 各桶之和；胜率格的悬停说明用，r10 补缺）；`get-archive-summary` 恒给
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub non_bg_wl: Option<MatchSummaryBucket>,
-        /// 按月横条（新 → 旧，同战绩表；胜率 / 色阶 / 低样本已算好，r10 补缺）；`get-archive-summary` 恒给
+        /// 按月横条（新 → 旧，同战绩表；胜率 / 色阶已算好）；`get-archive-summary` 恒给
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub month_rows: Option<Vec<WlBarRowVM>>,
     }
@@ -831,7 +831,7 @@ pub struct DeckStats {
     pub by_opp: IndexMap<String, MatchSummaryBucket>,
     /// 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配。
     pub by_name_count: i64,
-    /// `byOpp` 的展示行（WASM 批 1，卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶 / 低样本已算好。
+    /// `byOpp` 的展示行（卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶已算好。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub by_opp_rows: Option<Vec<crate::types::WlBarRowVM>>,
@@ -840,10 +840,6 @@ pub struct DeckStats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rate_tone: Option<crate::types::WrTone>,
-    /// 样本少（0 < total < 200，§3.6）：卡组库行叠 ○「样本 n」（r10 补缺，TS `fillDeckRecord`）；宿主恒给
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub low_sample: Option<bool>,
 }
 
 /// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`baddata` / `forbidden`）。
@@ -1075,7 +1071,6 @@ mod r7_infra_tests {
             by_name_count: 0,
             by_opp_rows: None,
             rate_tone: None,
-            low_sample: None,
         };
         let ok: IpcReply<DeckStatsReply> = IpcReply::Data(DeckStatsReply::of(stats));
         let v = serde_json::to_value(&ok).expect("序列化");
@@ -1146,8 +1141,7 @@ mod r7_infra_tests {
             by_opp: IndexMap::new(),
             by_name_count: 0,
             by_opp_rows: None,
-            rate_tone: None,
-            low_sample: Some(true),
+            rate_tone: Some(crate::types::WrTone::Mid),
         };
         let data =
             serde_json::to_string(&IpcReply::Data(DeckStatsReply::of(stats))).expect("序列化");
@@ -1681,7 +1675,6 @@ ipc_contract! {
         pub entries: Vec<RestorePreviewEntry>,
         pub displaced: Vec<String>,
         pub retained_trees: Vec<String>,
-        pub legacy: bool,
         pub skipped_lines: Vec<RestoreSkippedLines>,
         pub replaces_scheduled_restore: bool,
         #[serde(skip_serializing_if = "Option::is_none")]

@@ -13,7 +13,7 @@ use hm_contract::types::{
 };
 use serde_json::{Error, Value};
 
-use crate::app::{MainMatchSummary, MainSummaryBg};
+use crate::app::MainMatchSummary;
 use crate::value_de::{invalid_type, seq_with, Fields};
 
 use super::archetypes::bucket;
@@ -30,8 +30,6 @@ pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
         first_ts: f.opt("firstTs")?,
         last_ts: f.opt("lastTs")?,
         streak: f.opt_with("streak", streak)?,
-        bg: f.req_with("bg", summary_bg)?,
-        bg_duo: f.opt_with("bgDuo", summary_bg)?,
         scope: f.opt_with("scope", enums::match_summary_scope)?,
         mulligan: f.opt_with("mulligan", mulligan)?,
         share_card: f.opt_with("shareCard", share_card)?,
@@ -44,13 +42,6 @@ pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
         bg_stats: f.opt_with("bgStats", bg_stats)?,
     };
     Ok(out)
-}
-
-fn summary_bg(v: &Value) -> Result<MainSummaryBg, Error> {
-    let f = Fields::of(v, "MainSummaryBg")?;
-    Ok(MainSummaryBg {
-        games: f.req("games")?,
-    })
 }
 
 /// 今日会话与战绩摘要共用连胜读取器；单人 / Duo 的样本、名次墙和分差保持独立。
@@ -109,7 +100,6 @@ fn wl_row(v: &Value) -> Result<WlBarRowVM, Error> {
         total: f.req("total")?,
         rate: f.req("rate")?,
         rate_tone: f.req_with("rateTone", enums::wr_tone)?,
-        low_sample: f.req("lowSample")?,
     })
 }
 
@@ -148,7 +138,6 @@ fn share_card(v: &Value) -> Result<MatchShareCardVM, Error> {
         bg_places: f.req("bgPlaces")?,
         bg_win_cut: f.req("bgWinCut")?,
         rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
-        low_sample: f.opt("lowSample")?,
     })
 }
 
@@ -384,7 +373,7 @@ mod tests {
 
     fn row(key: &str) -> Value {
         json!({"key":key,"w":7,"l":2,"tied":1,"total":10,
-            "rate":78,"rateTone":"wr-high","lowSample":true})
+            "rate":78,"rateTone":"wr-high"})
     }
 
     // 所有可选子树均有非空样例；以宿主契约的 derive 为参考逐层删键、错类型和追加未知字段。
@@ -412,7 +401,7 @@ mod tests {
                 "classes":[row("MAGE"),row("WARRIOR")],
                 "months":[row("2026-09"),row("2026-10")],
                 "bgHeroes":[{"name":"Hero","games":5,"avg":2.25,"rate":75,"good":true}],
-                "bgPlaces":[1,2,0,1],"bgWinCut":2,"rateTone":"wr-high","lowSample":true});
+                "bgPlaces":[1,2,0,1],"bgWinCut":2,"rateTone":"wr-high"});
         let rank = json!({"format":"FT_STANDARD","latestFormat":"FT_WILD",
                 "otherFormats":1,"omitted":2,"points":[
                     {"ts":1,"score":49,"label":{"legend":null,"tier":"diamond","n":1}},
@@ -427,8 +416,7 @@ mod tests {
                     "rate":78,"heightPct":100,"yearMark":false}]});
         json!({"w":7,"l":2,"tied":1,"total":10,"facets":facets,
             "firstTs":i64::MIN,"lastTs":i64::MAX,
-            "streak":{"result":"WON","count":3},"bg":{"games":5},
-            "bgDuo":{"games":4},"scope":"all",
+            "streak":{"result":"WON","count":3},"scope":"all",
             "mulligan":mulligan,
             "shareCard":share,
             "rankSeries":rank,
@@ -477,7 +465,7 @@ mod tests {
         check_tree_with(summary(), match_summary);
         // 旧宿主没有展示子树时，页面既有的回退仍拿到相同的 None。
         check_tree_with(
-            json!({"w":0,"l":0,"tied":0,"total":0,"bg":{"games":2},
+            json!({"w":0,"l":0,"tied":0,"total":0,
                 "facets":{"gameTypes":[],"myClasses":[],"formatTypes":[],
                     "months":[],"oppClasses":[]}}),
             match_summary,

@@ -35,7 +35,6 @@ pub struct MainDeckStats {
     pub by_name_count: i64,
     pub by_opp_rows: Option<Vec<hm_contract::types::WlBarRowVM>>,
     pub rate_tone: Option<hm_contract::types::WrTone>,
-    pub low_sample: Option<bool>,
 }
 
 #[derive(Debug, PartialEq, Default, Deserialize)]
@@ -71,7 +70,6 @@ impl From<hm_contract::ipc::DeckStats> for MainDeckStats {
             by_name_count: s.by_name_count,
             by_opp_rows: s.by_opp_rows,
             rate_tone: s.rate_tone,
-            low_sample: s.low_sample,
         }
     }
 }
@@ -165,8 +163,7 @@ pub struct MainStatus {
     pub onboarding: Option<hm_contract::types::OnboardingVM>,
 }
 
-/// 战绩摘要的主窗投影：原始分桶已由宿主派生成图表 / 分享 VM，页面只读这些展示字段。
-/// `bg` / `bgDuo` 只解局数、页面不读，随树读取器 `tree_de::match_summary` 的必填 / 可缺省口径保留。
+/// 战绩摘要的主窗投影：原始分桶（含战棋 `bg` / `bgDuo`）已由宿主派生成图表 / 分享 VM，页面只读这些展示字段。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
@@ -179,8 +176,6 @@ pub struct MainMatchSummary {
     pub first_ts: Option<i64>,
     pub last_ts: Option<i64>,
     pub streak: Option<hm_contract::types::StreakVM>,
-    pub bg: MainSummaryBg,
-    pub bg_duo: Option<MainSummaryBg>,
     pub scope: Option<hm_contract::types::MatchSummaryScope>,
     pub mulligan: Option<hm_contract::types::MulliganSummary>,
     pub share_card: Option<hm_contract::types::MatchShareCardVM>,
@@ -191,13 +186,6 @@ pub struct MainMatchSummary {
     pub bg_only_metrics: Option<hm_contract::types::MatchBgOnlyMetricsVM>,
     pub bar_rows: Option<hm_contract::match_views::MatchBarRowsVM>,
     pub bg_stats: Option<hm_contract::match_views::MatchBgStatsVM>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainSummaryBg {
-    pub games: i64,
 }
 
 #[cfg(test)]
@@ -212,8 +200,6 @@ impl From<hm_contract::types::MatchSummary> for MainMatchSummary {
             first_ts: s.first_ts,
             last_ts: s.last_ts,
             streak: s.streak,
-            bg: MainSummaryBg { games: s.bg.games },
-            bg_duo: s.bg_duo.map(|bg| MainSummaryBg { games: bg.games }),
             scope: s.scope,
             mulligan: s.mulligan,
             share_card: s.share_card,
@@ -365,7 +351,7 @@ pub struct MainCloud {
     pub arena_classes: Option<CloudArenaClassesVM>,
 }
 
-/// `hs` 的主窗精简结构（契约 `HsVM` 48 个字段里的 13 个）。状态页的运行状态行已改读宿主 `status.page`，
+/// `hs` 的主窗精简结构（契约 `HsVM` 47 个字段里的 12 个）。状态页的运行状态行已改读宿主 `status.page`，
 /// 不再读 `hs` 的子 VM。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
@@ -380,8 +366,6 @@ pub struct MainHs {
     pub update_available: Option<String>,
     /// 设置页更新检查行的可用态（`pages/settings/mod.rs:143`）
     pub update_source_configured: bool,
-    /// 页面不读（设置页热键行只认 `hotkey_register_failures`）；随契约 `HsVM` 与树读取器 `tree_de::main_frame` 保留
-    pub hotkey_register_error: Option<String>,
     /// 状态页 HTTP 浏览器源地址（`pages/status_page.rs:274`）、设置页同一行（`pages/settings/mod.rs:146`）
     pub http_overlay_ready: Option<bool>,
     /// 设置页浏览器源地址一行的「启动失败：原因」（`pages/settings/mod.rs` 的 `http_overlay_cell`）

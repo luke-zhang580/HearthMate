@@ -6,7 +6,7 @@
 //! 这一波由宿主（`hm_data::matches::panels` 等）按同一口径算好、附在回包上，hm-ui 只读。
 //!
 //! 本模块拥有展示投影及共用的分桶行、胜率色阶；挂到聚合契约上的字段（`MatchSummary.barRows` / `bgStats`、
-//! `DeckStats.rateTone` / `lowSample`、`ArchiveSummaryReply.monthRows` …）写在各自的结构体末尾，口径照
+//! `DeckStats.rateTone`、`ArchiveSummaryReply.monthRows` …）写在各自的结构体末尾，口径照
 //! [`crate::types`] 模块头：`Option` + `skip_serializing_if`（TS `f?: T`）。
 //! `hm_core::match_views` 全量重导出。
 
@@ -16,7 +16,7 @@ use crate::macros::contract;
 
 contract! {
     /// 胜负分桶条的一行（WASM 批 1；TS `appMatches/charts.ts` 的 `renderBarSummary` / `appendBarRow`）：
-    /// 胜率、色阶、低样本标记由宿主算好，行序即展示顺序。
+    /// 胜率、色阶由宿主算好，行序即展示顺序。
     pub struct WlBarRowVM {
         /// 桶键（对手职业 / 我方职业 / 月份 `YYYY-MM`；`_` = 未知）
         pub key: String,
@@ -28,8 +28,6 @@ contract! {
         pub rate: i64,
         /// `rate` 的色阶（条的颜色与形状通道）
         pub rate_tone: WrTone,
-        /// 样本少（0 < total < 200）：悬停说明补「样本少」一行
-        pub low_sample: bool,
     }
 }
 
@@ -113,8 +111,8 @@ impl PlaceTone {
 
 view_contract! {
     /// 战绩页「分桶统计」四宫格（`MatchSummary.barRows`；TS `appMatches/charts.ts` 的 `renderMatchCharts`
-    /// 四宫格段 + `renderBarSummary` / `appendBarRow` / `durationOrdered`）：行序即展示顺序，胜率 / 色阶 /
-    /// 低样本已算好。只算非战棋局（摘要同口径，IR-H2-04）。
+    /// 四宫格段 + `renderBarSummary` / `appendBarRow` / `durationOrdered`）：行序即展示顺序，胜率 / 色阶已算好。
+    /// 只算非战棋局（摘要同口径）。
     pub struct MatchBarRowsVM {
         /// 我方职业：局数降序（同局数保持摘要顺序）
         pub by_class: Vec<WlBarRowVM>,

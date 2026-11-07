@@ -188,7 +188,6 @@ fn main_hs(v: &Value) -> Result<MainHs, Error> {
         hs_path_rejected: f.opt("hsPathRejected")?,
         update_available: f.opt("updateAvailable")?,
         update_source_configured: f.req("updateSourceConfigured")?,
-        hotkey_register_error: f.opt("hotkeyRegisterError")?,
         http_overlay_ready: f.opt("httpOverlayReady")?,
         http_overlay_error: f.opt("httpOverlayError")?,
         arena_season: f.opt_with("arenaSeason", super::arena::season)?,
@@ -605,7 +604,7 @@ mod tests {
             "kind": "genpool", "oracleKind": "tess", "affectKind": "buff", "cards": [lite],
             "unknownCount": 2, "poolSource": "collectible",
             "branches": [branch],
-            "assemble": {"gameBuild": "36.6", "notice": "Known components", "components": {
+            "assemble": {"gameBuild": "36.6", "components": {
                 "CARD": {"en": ["One", "Two"], "zh": ["甲", "乙"]}
             }}
         });

@@ -7,7 +7,7 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `renderBarSummary` 的排序（局数降序）+ `appendBarRow` 的胜率 / `wrTone` / `SAMPLE_MIN` | [`wl_bar_rows_by_total`] |
+//! | `renderBarSummary` 的排序（局数降序）+ `appendBarRow` 的胜率 / `wrTone` | [`wl_bar_rows_by_total`] |
 //! | `bgPlaceHeadline` | [`bg_place_headline`] |
 //! | `buildShareImageDataUrl` / `drawBgLowerHalf` 画的数字 | [`match_share_card`] |
 //!
@@ -21,7 +21,7 @@
 //! | `shared/matches.ts` `facetOptions`（筛选下拉保留选中值） | `match_filter_options` → `filterOptions` |
 //! | `charts.ts` `renderBgOnlyMetrics` + `matchInsights.ts` `bgBestPlace` | `bg_only_metrics` → `bgOnlyMetrics` |
 //!
-//! r10 补缺：指标卡① 的色阶 / 样本标记（`shareCard.rateTone` / `lowSample`）、场均名次色档（`avgTone`，
+//! 指标卡① 的色阶（`shareCard.rateTone`）、场均名次色档（`avgTone`，
 //! [`super::record::place_tone`]）在本文件；四宫格行等卡片级投影在 [`super::panels`]。
 //!
 //! 摘要本体（存储层、`fixtures/golden/matches`）不带这些派生字段：卡组战绩在构建时顺手挂上
@@ -102,8 +102,6 @@ use super::record::{
     match_rank_score, match_rate_from_wl, place_tone, rank_label, wr_tone, MATCH_ACTIVE_RECORDS_MAX,
 };
 
-/// 样本量阈值（TS `appMatches/ui.ts` 的 `SAMPLE_MIN`，规范 §3.6）：`0 < total < 200` 记「样本少」。
-pub const WL_BAR_SAMPLE_MIN: i64 = 200;
 /// 分享图「分职业胜率」取前几名。
 const SHARE_TOP_CLASSES: usize = 5;
 /// 分享图「月度趋势」取最近几个月。
@@ -111,7 +109,7 @@ const SHARE_MONTHS: usize = 8;
 /// 分享图（只有战棋局时）英雄栏取前几名。
 const SHARE_TOP_BG_HEROES: usize = 5;
 
-/// 一个胜负桶 → 分桶条的一行（TS `appendBarRow` 的输入：胜率 `round(w / (w + l) * 100)`、色阶、低样本）。
+/// 一个胜负桶 → 分桶条的一行（TS `appendBarRow` 的输入：胜率 `round(w / (w + l) * 100)`、色阶）。
 /// 四宫格的时长条与归档按月条（[`super::panels`]）按固定顺序逐桶调它。
 pub(super) fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
     let rate = match_rate_from_wl(bucket.w, bucket.l);
@@ -123,7 +121,6 @@ pub(super) fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
         total: bucket.total,
         rate,
         rate_tone: wr_tone(rate as f64),
-        low_sample: bucket.total > 0 && bucket.total < WL_BAR_SAMPLE_MIN,
     }
 }
 
@@ -241,10 +238,8 @@ pub fn match_share_card(summary: &MatchSummary) -> MatchShareCardVM {
         bg_heroes,
         bg_places,
         bg_win_cut: if head_duo { 2 } else { 4 },
-        // r10 补缺：战绩页指标卡① 的色阶与样本标记（TS `renderMatchMetrics`：`wrShape(rate)` / `wrTone(rate)`；
-        // 有非战棋局且分出胜负的局数 < SAMPLE_MIN 时叠 ○「样本 n」）
+        // 战绩页指标卡① 的色阶（TS `renderMatchMetrics`：`wrShape(rate)` / `wrTone(rate)`）
         rate_tone: Some(wr_tone(rate as f64)),
-        low_sample: Some(summary.total > 0 && summary.w + summary.l < WL_BAR_SAMPLE_MIN),
     }
 }
 
@@ -595,9 +590,9 @@ mod tests {
         }
     }
 
-    /// `renderBarSummary`：局数降序、同局数保持原序；胜率平局不进分母；色阶 56 / 45；0 < 局数 < 200 记样本少。
+    /// `renderBarSummary`：局数降序、同局数保持原序；胜率平局不进分母；色阶 56 / 45。
     #[test]
-    fn bar_rows_sort_by_total_and_carry_rate_tone_and_low_sample() {
+    fn bar_rows_sort_by_total_and_carry_rate_tone() {
         let groups: IndexMap<String, MatchSummaryBucket> = [
             ("MAGE", bucket(1, 1, 0)),
             ("DRUID", bucket(120, 80, 0)),
@@ -614,21 +609,14 @@ mod tests {
             ["DRUID", "MAGE", "_", "ROGUE"],
             "同为 2 局的三桶保持原序"
         );
-        assert_eq!(
-            (rows[0].rate, rows[0].rate_tone, rows[0].low_sample),
-            (60, WrTone::High, false),
-            "200 局不算样本少"
-        );
+        assert_eq!((rows[0].rate, rows[0].rate_tone), (60, WrTone::High));
         assert_eq!((rows[1].rate, rows[1].rate_tone), (50, WrTone::Mid));
-        assert!(rows[1].low_sample);
         assert_eq!(
             (rows[2].rate, rows[2].rate_tone, rows[2].tied),
             (0, WrTone::Low, 2),
             "只有平局：胜率 0"
         );
         assert_eq!((rows[3].rate, rows[3].rate_tone), (0, WrTone::Low));
-        let empty = wl_bar_rows_by_total(&IndexMap::from([("X".to_string(), bucket(0, 0, 0))]));
-        assert!(!empty[0].low_sample, "0 局不标样本少");
     }
 
     fn bg(
@@ -674,10 +662,9 @@ mod tests {
         );
     }
 
-    /// r10 补缺：指标卡① 的色阶与样本标记（hm-ui `metrics` 用例「constructed_summary_matches_ts_metrics」平移：
-    /// 9 胜 7 负 1 平 → 56 高、决出 16 局 < 200 样本少；`rendererBgSplit.test.ts`「只有战棋局」时不标样本少）。
+    /// 指标卡① 的色阶：9 胜 7 负 1 平 → 56 高；110 胜 90 负 → 55 中；只有战棋局时胜率按 0 记低档。
     #[test]
-    fn share_card_rate_tone_and_low_sample_follow_ts_metrics() {
+    fn share_card_rate_tone_follows_ts_metrics() {
         let card = match_share_card(&MatchSummary {
             w: 9,
             l: 7,
@@ -685,10 +672,7 @@ mod tests {
             total: 17,
             ..MatchSummary::default()
         });
-        assert_eq!(
-            (card.rate, card.rate_tone, card.low_sample),
-            (56, Some(WrTone::High), Some(true))
-        );
+        assert_eq!((card.rate, card.rate_tone), (56, Some(WrTone::High)));
         let large = match_share_card(&MatchSummary {
             w: 110,
             l: 90,
@@ -697,9 +681,9 @@ mod tests {
             ..MatchSummary::default()
         });
         assert_eq!(
-            (large.rate, large.rate_tone, large.low_sample),
-            (55, Some(WrTone::Mid), Some(false)),
-            "决出 200 局不算样本少；55 中档"
+            (large.rate, large.rate_tone),
+            (55, Some(WrTone::Mid)),
+            "55 中档"
         );
         let bg_only = match_share_card(&MatchSummary {
             bg: bg(3, 3, 10, 2, None),
@@ -707,9 +691,9 @@ mod tests {
         });
         assert!(bg_only.bg_only);
         assert_eq!(
-            (bg_only.rate_tone, bg_only.low_sample),
-            (Some(WrTone::Low), Some(false)),
-            "没有非战棋局：胜率格写「—」，不标样本少"
+            bg_only.rate_tone,
+            Some(WrTone::Low),
+            "没有非战棋局：胜率格写「—」"
         );
     }
 

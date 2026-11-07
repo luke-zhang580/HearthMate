@@ -688,7 +688,6 @@ mod tests {
             total: w + l,
             rate,
             rate_tone: tone,
-            low_sample: true,
         }
     }
 

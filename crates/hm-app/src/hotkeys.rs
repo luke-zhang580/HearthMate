@@ -284,7 +284,7 @@ impl HotkeyBackend for PluginBackend {
 /// 注册全部全局热键（TS `registerOverlayHotkey`）。
 ///
 /// 命令线程上只读设置、算清单；注册整段投到事件循环主线程（IR2-J-01），本函数不等它跑完。
-/// 单个键注册失败不算错误，只写进 `hotkeyRegisterError` / `hotkeyRegisterFailures` 供状态页提示
+/// 单个键注册失败不算错误，只写进 `hotkeyRegisterFailures` 供状态页与设置页提示
 /// （主线程跑完后在阻塞池里写、变了才广播）。
 ///
 /// # Errors
@@ -410,18 +410,14 @@ fn set_hotkey_register_failures(app: &AppHandle, failed: Vec<HotkeyRegisterFailu
 
 /// 一轮注册的失败清单写进 `Ctx`；返回是否变了（变了才广播）。
 ///
-/// 全部失败项进 `hotkey_register_failures`（IR-E-08：设置页按设置键挂到各自那一行，状态页深链到
-/// 第一个失败的行）；`hotkey_register_error` 仍是第一个失败的加速键（兼容字段）。旧实现只记第一个，
-/// 设置页又只挂在「显示 / 隐藏悬浮层」那一行：把「锁定」设成被占用的组合，变红的却是好好的 Alt+H。
+/// 全部失败项进 `hotkey_register_failures`：设置页按设置键挂到各自那一行，状态页深链到第一个失败的行。
 pub(crate) fn note_hotkey_register_failures(
     c: &mut crate::context::ShellState,
     failed: Vec<HotkeyRegisterFailure>,
 ) -> bool {
-    let first = failed.first().map(|f| f.accel.clone());
-    if c.hotkey_register_failures == failed && c.hotkey_register_error == first {
+    if c.hotkey_register_failures == failed {
         return false;
     }
-    c.hotkey_register_error = first;
     c.hotkey_register_failures = failed;
     true
 }
@@ -699,8 +695,8 @@ mod tests {
         );
     }
 
-    /// IR-E-08：注册失败的每一个热键都按设置键记下（设置页挂到对应那一行）；兼容字段仍是第一个
-    /// 失败的加速键；同一份清单再写一次不算变化（不重复广播），全部成功后清空。
+    /// 注册失败的每一个热键都按设置键记下（设置页挂到对应那一行）；同一份清单再写一次不算变化
+    /// （不重复广播），全部成功后清空。
     #[test]
     fn every_failed_hotkey_is_recorded_by_setting_key() {
         use hm_core::types::HotkeyRegisterFailure;
@@ -719,21 +715,14 @@ mod tests {
             },
         ];
         assert!(app.with(|c| super::note_hotkey_register_failures(c, failed.clone())));
-        let (first, all) = app.with(|c| {
-            (
-                c.hotkey_register_error.clone(),
-                c.hotkey_register_failures.clone(),
-            )
-        });
-        assert_eq!(first.as_deref(), Some("Ctrl+L"), "兼容字段仍是第一个失败的");
+        let all = app.with(|c| c.hotkey_register_failures.clone());
         assert_eq!(all, failed, "锁定 / 下一套两个失败都要记下，不只第一个");
         assert!(
             !app.with(|c| super::note_hotkey_register_failures(c, failed.clone())),
             "清单没变不广播"
         );
         assert!(app.with(|c| super::note_hotkey_register_failures(c, Vec::new())));
-        assert!(app
-            .with(|c| c.hotkey_register_error.is_none() && c.hotkey_register_failures.is_empty()));
+        assert!(app.with(|c| c.hotkey_register_failures.is_empty()));
     }
 
     #[test]

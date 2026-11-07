@@ -323,7 +323,6 @@ const STATE_TEMPLATE: &str = r##"{
     "updateAvailable": "v1.2.3",
     "updateCheckError": "timeout",
     "updateSourceConfigured": true,
-    "hotkeyRegisterError": "Alt+H",
     "hotkeyRegisterFailures": [
       {
         "key": "hotkeyToggleOverlay",

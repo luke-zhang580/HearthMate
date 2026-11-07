@@ -31,7 +31,7 @@ pub(crate) use shell::{activate, deep_link};
 pub use frame::{
     MainArenaRun, MainCard, MainCardsDb, MainCloud, MainDeck, MainDeckAnalysis, MainDeckStats,
     MainDeckStatsBatchReply, MainGame, MainHealth, MainHs, MainMatchSummary, MainOpp, MainSettings,
-    MainSideboard, MainState, MainStatus, MainSummaryBg,
+    MainSideboard, MainState, MainStatus,
 };
 pub use shell::MainApp;
 

@@ -966,10 +966,9 @@ contract! {
 }
 
 contract! {
-    /// 已核实的组件范围。notice 明示尚未确认的配对限制，不能作为合法组合判断。
+    /// 已核实的组件范围；不能作为合法组合判断。
     pub struct AssemblePoolVM {
         pub game_build: String,
-        pub notice: String,
         pub components: IndexMap<String, AssembleComponentVM>,
     }
 }
@@ -2428,10 +2427,6 @@ contract! {
         pub update_check_error: Option<String>,
         /// 更新源（UPDATE_REPO）是否已配置；false 时更新检查为禁用态
         pub update_source_configured: bool,
-        /// 第一个注册失败的全局热键加速键串（同 [`HsVM::hotkey_register_failures`] 第一项的 `accel`）；
-        /// 状态页与设置页都只读 `hotkeyRegisterFailures`
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub hotkey_register_error: Option<String>,
         /// 开机自启设置写入失败信息。i18n: status.autoLaunchFailed
         #[serde(skip_serializing_if = "Option::is_none")]
         pub auto_launch_error: Option<String>,
@@ -2530,8 +2525,8 @@ contract! {
         /// 问题的英文诊断串（只进悬停提示）。正常时缺省。i18n: status.ingest.*
         #[serde(skip_serializing_if = "Option::is_none")]
         pub log_ingest_issues: Option<Vec<IngestIssue>>,
-        /// 注册失败的全部全局热键（IR-E-08）：设置页把错误挂到各自那一行；`hotkeyRegisterError`
-        /// 仍是第一个失败的加速键。全部成功时缺省。i18n: status.hotkeyRegisterFailed
+        /// 注册失败的全部全局热键：设置页把错误挂到各自那一行，状态页列出全部失败的加速键。
+        /// 全部成功时缺省。i18n: status.hotkeyRegisterFailed
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hotkey_register_failures: Option<Vec<HotkeyRegisterFailure>>,
     }
@@ -3602,10 +3597,6 @@ contract! {
         /// `wrShape` / `wrTone`）；宿主恒给
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub rate_tone: Option<WrTone>,
-        /// 胜率样本少（非战棋有局且分出胜负的局数 < 200，§3.6）：指标卡① 副行叠 ○「样本 n」（r10 补缺，
-        /// TS `renderMatchMetrics`）；宿主恒给
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub low_sample: Option<bool>,
     }
 }
 
@@ -3818,8 +3809,8 @@ contract! {
         /// 只有战棋局时顶部的战棋四格（WASM 批 2）：非战棋 0 局且所选战棋桶有局时给，否则缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub bg_only_metrics: Option<MatchBgOnlyMetricsVM>,
-        /// 「分桶统计」四宫格的展示行（r10 补缺，恒给）：分职业 / 对阵职业 / 先后手 / 时长，行序、胜率、色阶、
-        /// 低样本由宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
+        /// 「分桶统计」四宫格的展示行（恒给）：分职业 / 对阵职业 / 先后手 / 时长，行序、胜率、色阶由宿主从
+        /// `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub bar_rows: Option<MatchBarRowsVM>,
         /// 战棋统计卡的总览 / 名次墙 / 英雄表（r10 补缺，恒给）：场均与百分比由宿主从 `bg` / `bgDuo` 派生；

@@ -502,7 +502,7 @@ struct BarRow {
 }
 
 /// 横条榜（`renderBarSummary`）：读宿主 `DeckStats.byOppRows`——行序（按局数降序、同数保持宿主顺序）、胜率、
-/// 色阶都已算好（NEW-hmui-b1-08）；样本少照常显示，不读 `low_sample`。职业未记录的那组（`_`）叫「其他」。
+/// 色阶都已算好；样本少照常显示。职业未记录的那组（`_`）叫「其他」。
 fn bar_rows(tr: Tr, rows: &[WlBarRowVM]) -> Vec<BarRow> {
     rows.iter()
         .map(|b| {
@@ -1436,7 +1436,7 @@ mod tests {
     fn host_row(key: &str, w: i64, l: i64, total: i64, rate: i64, tone: &str) -> WlBarRowVM {
         serde_json::from_value(serde_json::json!({
             "key": key, "w": w, "l": l, "tied": total - w - l, "total": total, "rate": rate,
-            "rateTone": tone, "lowSample": total > 0 && total < 200
+            "rateTone": tone
         }))
         .expect("WlBarRowVM 样例")
     }
@@ -1476,7 +1476,7 @@ mod tests {
             "total": 1, "rate": 100, "byOpp": { "MAGE": { "w": 1, "l": 0, "tied": 0, "total": 1 } },
             "byNameCount": 0,
             "byOppRows": [{ "key": "MAGE", "w": 1, "l": 0, "tied": 0, "total": 1, "rate": 100,
-                "rateTone": "wr-high", "lowSample": true }]
+                "rateTone": "wr-high" }]
         }))
         .expect("DeckStats 样例");
         s.by_name_count = by_name_count;

@@ -1931,7 +1931,6 @@ pub fn build_hs_vm_with(
         update_available: c.update_available.clone(),
         update_check_error: c.update_check_error.clone(),
         update_source_configured: data.update_source_configured,
-        hotkey_register_error: c.hotkey_register_error.clone(),
         auto_launch_error: c.auto_launch_error.clone(),
         pending_match_writes: data.pending_match_writes.clone(),
         lost_matches: data.lost_matches.clone(),
@@ -3362,7 +3361,6 @@ mod tests {
         c.log_config_error = Some("denied".to_string());
         c.update_available = Some("v9.9.9".to_string());
         c.update_check_error = Some("offline".to_string());
-        c.hotkey_register_error = Some("Alt+H".to_string());
         c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
             key: "hotkeyToggleOverlay".to_string(),
             accel: "Alt+H".to_string(),
@@ -3487,7 +3485,6 @@ mod tests {
                 update_available: None,
                 update_check_error: None,
                 update_check_scheduled: false,
-                hotkey_register_error: None,
                 hotkey_register_failures: Vec::new(),
                 auto_launch_error: None,
                 last_clipboard_text: String::new(),
@@ -4511,12 +4508,19 @@ mod tests {
         let mut c = ctx(dir.path());
         c.hs_install_dir = r"C:\HS".to_string();
         c.log_config_error = Some("denied".to_string());
-        c.hotkey_register_error = Some("Alt+H".to_string());
+        c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
+            key: "hotkeyToggleOverlay".to_string(),
+            accel: "Alt+H".to_string(),
+            ..Default::default()
+        }];
         c.update_available = Some("v1.0.0".to_string());
         let hs = hs_json(&c, &DataPlane::default());
         assert_eq!(hs["hsPath"], serde_json::json!(r"C:\HS"));
         assert_eq!(hs["logConfigError"], serde_json::json!("denied"));
-        assert_eq!(hs["hotkeyRegisterError"], serde_json::json!("Alt+H"));
+        assert_eq!(
+            hs["hotkeyRegisterFailures"][0]["accel"],
+            serde_json::json!("Alt+H")
+        );
         assert_eq!(hs["updateAvailable"], serde_json::json!("v1.0.0"));
     }
 
