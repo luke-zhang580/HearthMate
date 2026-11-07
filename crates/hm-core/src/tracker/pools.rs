@@ -1202,6 +1202,7 @@ impl Tracker {
 
     /// `any` 的一支展不开时，分清是展不开（照常跳过，C-09）还是在补充事实上拿不准（CDB-2）。外层包装（相对费用、
     /// 费用状态、未施放派系、未打出类型）只会再收窄结果，去掉后判更保守。
+    /// 收藏 / 对手职业叶子不看过滤器是否点名补充标签：普通生成的隐含排除也取决于补充事实。
     fn gen_pool_uncertain(
         &self,
         card_id: &str,
@@ -1209,9 +1210,6 @@ impl Tracker {
         klass: Option<&str>,
         query_side: MatchSide,
     ) -> bool {
-        if !gen_pool_names_supplement(filter) {
-            return false;
-        }
         if let Some(any) = filter.any.as_deref().filter(|a| !a.is_empty()) {
             return any.iter().any(|sub| {
                 self.gen_pool_uncertain(
@@ -1985,8 +1983,11 @@ mod tests {
     use indexmap::IndexMap;
     use serde_json::{json, Value};
 
-    use crate::cards_db::CardData;
+    use crate::cards_db::{
+        BgMinionPool, CardData, CardPoolFormat, CardsDb, MechanicFacts, RelatedGroups,
+    };
     use crate::events::PowerEvent as E;
+    use crate::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
     use crate::rules::RuleSet;
     use crate::test_support::scenario::{cast_scenario, played, power, ready, zone};
     use crate::test_support::MapCardsDb;
@@ -2041,18 +2042,26 @@ mod tests {
         files: &[(&str, Value)],
         unknown: &[&str],
     ) -> Tracker {
+        tracker_on(Box::new(map_db(cards, unknown)), files)
+    }
+
+    fn map_db(cards: Vec<CardData>, unknown: &[&str]) -> MapCardsDb {
         let mut db = MapCardsDb::from_cards(cards.into_iter().zip(1000..).map(|(mut c, dbf)| {
             c.dbf_id = dbf;
             c
         }));
         db.gen_pool = true;
         db.unknown_facts = unknown.iter().map(|id| (*id).to_owned()).collect();
+        db
+    }
+
+    fn tracker_on(db: Box<dyn CardsDb>, files: &[(&str, Value)]) -> Tracker {
         let texts: IndexMap<String, String> = files
             .iter()
             .map(|(file, doc)| ((*file).to_owned(), doc.to_string()))
             .collect();
         let rules = Box::new(RuleSet::from_texts(&texts));
-        let mut t = ready(Tracker::new(Box::new(db)).with_rules(rules));
+        let mut t = ready(Tracker::new(db).with_rules(rules));
         for (pid, klass) in [(1, "WARRIOR"), (2, "MAGE")] {
             t.cs.heroes.insert(pid, format!("HERO_{pid}"));
             t.cs.hero_classes.insert(pid, klass.into());
@@ -2445,6 +2454,123 @@ mod tests {
             pool(&t, "FIR_920", Me),
             None,
             "连击一支拿不准，整个并集都拿不准"
+        );
+    }
+
+    /// 普通随机生成排除带泰坦 / 奇闻等补充标签的牌（hm-data 口径）：补充事实未知的牌即使过滤器不点名补充标签，
+    /// 在不在池里也说不准。[`MapCardsDb`] 不做这层排除，其余查询照转。
+    struct RestrictedGenerationDb(MapCardsDb);
+
+    impl RestrictedGenerationDb {
+        fn hinges_on_facts(
+            &self,
+            card: &CardData,
+            filter: &GenPoolFilter,
+            klass: Option<&str>,
+        ) -> bool {
+            self.0.unknown_facts.contains(&card.id)
+                && card_matches_gen_pool(&gen_pool_card_of(card), filter, klass)
+        }
+    }
+
+    impl CardsDb for RestrictedGenerationDb {
+        fn get(&self, card_id: &str) -> Option<&CardData> {
+            self.0.get(card_id)
+        }
+        fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+            self.0.get_by_alias(card_id)
+        }
+        fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+            self.0.get_by_dbf(dbf_id)
+        }
+        fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
+            self.0.related_groups_of(card_id)
+        }
+        fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
+            self.0.secrets_of_class(class, format)
+        }
+        fn collectible_pool(
+            &self,
+            filter: &GenPoolFilter,
+            format: CardPoolFormat,
+            klass: Option<&str>,
+        ) -> Vec<CardData> {
+            let mut cards = self.0.collectible_pool(filter, format, klass);
+            cards.retain(|c| !self.hinges_on_facts(c, filter, klass));
+            cards
+        }
+        fn collectible_pool_unknown(
+            &self,
+            filter: &GenPoolFilter,
+            format: CardPoolFormat,
+            klass: Option<&str>,
+        ) -> usize {
+            self.0.collectible_pool_unknown(filter, format, klass)
+                + self
+                    .0
+                    .collectible_pool(filter, format, klass)
+                    .iter()
+                    .filter(|c| self.hinges_on_facts(c, filter, klass))
+                    .count()
+        }
+        fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+            self.0.past_pool(filter, klass)
+        }
+        fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
+            self.0.mechanic_facts(card_id)
+        }
+        fn class_of(&self, card_id: &str) -> Option<String> {
+            self.0.class_of(card_id)
+        }
+        fn is_dark_gift(&self, card_id: &str) -> bool {
+            self.0.is_dark_gift(card_id)
+        }
+        fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
+            self.0.pool_looks_like_dark_gifts(ids)
+        }
+        fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
+            self.0.special_pool_key(ids)
+        }
+        fn is_standard_set(&self, set: &str) -> bool {
+            self.0.is_standard_set(set)
+        }
+        fn bg_minions_by_tier(&self) -> BgMinionPool {
+            self.0.bg_minions_by_tier()
+        }
+    }
+
+    /// CDB-2：普通派系 `any` 不点名补充标签，但隐含排除取决于补充事实；任何一支拿不准，整个并集都不出，
+    /// 而不是把其余几支当成完整的池。补充事实未知、却被其余条件排除的牌不算。
+    #[test]
+    fn unknown_facts_hide_plain_any_pools_through_implicit_exclusions() {
+        let cards = vec![
+            card("TSC_772", "SPELL", "MAGE"),
+            school("M_FIRE", "FIRE"),
+            school("M_FROST", "FROST"),
+            school("M_NATURE", "NATURE"),
+            school("M_ARCANE", "ARCANE"),
+            card("M_MINION", "MINION", "MAGE"),
+        ];
+        let rules = gen_pool(json!({
+            "TSC_772": { "any": [
+                { "spellSchool": "FIRE", "type": "SPELL" },
+                { "spellSchool": "FROST", "type": "SPELL" },
+                { "spellSchool": "NATURE", "type": "SPELL" }
+            ] }
+        }));
+        let schools = |unknown: &[&str]| {
+            let db = RestrictedGenerationDb(map_db(cards.clone(), unknown));
+            let mut t = tracker_on(Box::new(db), std::slice::from_ref(&rules));
+            t.cs.hero_classes.insert(1, "MAGE".into());
+            pool(&t, "TSC_772", Me)
+        };
+        let all = want(&["M_FIRE", "M_FROST", "M_NATURE"]);
+        assert_eq!(schools(&[]), all);
+        assert_eq!(schools(&["M_ARCANE", "M_MINION"]), all, "其余条件已排除");
+        assert_eq!(
+            schools(&["M_NATURE"]),
+            None,
+            "自然一支拿不准，不能只列火焰与冰霜"
         );
     }
 
