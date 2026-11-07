@@ -53,16 +53,16 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 - **竞技场轮抽记录**：自动记录每次轮抽的英雄与选牌过程（含地下竞技场），按开局卡组码指纹关联对局战绩统计 W-L（时间窗只作兜底）；进行中的轮抽显示**已选计数与法力曲线**、每张已选牌的云端胜率徽章（样本 / 选取率 / 提供样本 / 协同均在行内直出，不藏在 tooltip 里），以及**高胜率选牌参考面板**（当前职业、多职业适配卡与中立卡的云端胜率 Top 30，并明确普通/地下统计模式；对应数据缺失时不跨模式回退）。**开启内存读取（默认开启）后**，选秀期悬浮层直接列出当前这三张候选，带云端胜率徽章、推荐标记与套牌包提示（样本少也照常显示数值，不另加标记）；关闭内存读取或读不到候选时只在主窗竞技场页保留上面的 Top 30 参考榜。竞技场对局中，对手打出某个传说组的面卡时提示整组（组表只用本机本赛季选秀时读到的组）
 - **系统集成**：轮到你时任务栏闪烁提醒、开机自启（安装版；Tauri 只出 msi / nsis，不出便携版）、剪贴板卡组码自动识别；配置真实 GitHub 发布仓库后才会启用启动更新检查
   - **托盘**：真图标 + 菜单（显示主窗 / 悬浮层开关 / 锁定穿透 / 退出）；**默认**关闭主窗口时最小化到托盘（`minimizeToTray`，可在设置里关掉改回「点 × 即退出」；托盘建不出来时自动降级为退出），另有启动即最小化（默认关）
-  - **全局热键组**：显示隐藏悬浮层（它是整层开关，不是锁定键）、锁定 / 解锁鼠标穿透、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；**出厂不预设任何组合键**，需要在设置页自行绑定（已存的热键设置原样保留，包括早期版本默认的 Alt+H）；两个热键设成同一组合时状态页与设置页均提示「重复」，被其它程序占用时如实提示「被占用」，两者不再混为一谈
+  - **全局热键组**：显示隐藏悬浮层（它是整层开关，不是锁定键）、锁定 / 解锁鼠标穿透、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；**出厂不预设任何组合键**，需要在设置页自行绑定（已存的热键设置原样保留，包括早期版本默认的 Alt+H）；两个热键设成同一组合时首页「系统状态」与设置页均提示「重复」，被其它程序占用时如实提示「被占用」，两者不再混为一谈
   - **出网走宿主的 HTTP 客户端**（「跟随系统」在 Windows 上认 PAC 自动配置脚本与「自动检测设置」（WPAD，经 WinHTTP 按请求地址取代理），都不可用时回落系统设置里的固定代理服务器；设了 `HTTP(S)_PROXY` 环境变量时以它为准），另有手动代理设置（`proxyMode` / `proxyUrl`）；诊断包的 `environment.txt` 记这次走的是哪条路（`proxyRoute`）
-  - **可取证**：滚动文件日志、状态页「导出诊断包」（日志 + 脱敏设置 + 环境说明）、崩溃与常驻线程重启记录（状态页「追踪线程已重启 N 次」）、「从备份恢复」入口（选备份目录回填 userData 后自动重启完成恢复）
+  - **可取证**：滚动文件日志、首页「快捷操作」里的「导出诊断包」（日志 + 脱敏设置 + 环境说明）、崩溃与常驻线程重启记录（首页「系统状态」里的「追踪线程已重启 N 次」）、「从备份恢复」入口（选备份目录回填 userData 后自动重启完成恢复）
 - **墓地机制池**：我方墓地自动统计可复活随从 / 亡语随从 / 鱼人池，复活类卡牌悬停直接显示当前目标池（`data/rules/poolRules.json` 表驱动可扩充）
 - **卡组分析**：法力曲线、类型分布、合成尘成本、死亡骑士符文需求（卡组库与当前卡组页）
 - **战棋战斗模拟：不提供战棋战斗模拟**（ROADMAP R1：不引入 Node / V8 / QuickJS 运行 Firestone 的 JS 引擎）。悬浮层「上次战斗」只回看双方阵容，不显示胜/平/负概率，也没有「胜率估算」开关（D-5 删除了模拟契约、`showBgSim` 设置与 `simulate-bg-battle` 命令）；原 Electron 版的模拟接入随 TS 主进程归档在 `archive/electron-ts`
 - **主播套件**：OBS 自动录制联动（obs-websocket v5）、Twitch 聊天机器人（`!deck` / `!wr`）、OBS 浏览器源（本地 HTTP 卡组覆盖页）、回合提示音、一键生成战绩分享图（经保存对话框存为 PNG，存盘后同时复制到剪贴板）
 - **本地 meta 数据层**：放入 `meta-stats.json`（社区/自制数据）即可在卡组行显示卡牌胜率与调度期留牌率徽章；只有同时提供样本量与可靠性标记时才生成「留 / 换」建议，否则只展示数值，无数据时自动隐藏。内置 `meta-stats.json` 是合成占位样本，**默认不上屏**，只有打开「设置 → 数据 → 演示模式」才显示
-- **云端环境数据（默认开启，可在设置中关闭）**：接入 Firestone（Zero to Heroes）公开统计——战棋英雄场均名次/前四率、竞技场卡牌胜率与选率、构筑原型环境胜率；12 小时磁盘缓存，离线自动回落（全部端点回落到过期缓存时状态页如实写「离线缓存，缓存于 …」，不冒充「更新于 …」）。本地原型库标注补丁落后于上游主版本时，状态页给出「原型库待更新」提醒。**这些数据与接口的使用未获 Firestone 授权、仅供个人使用**（[NOTICE](NOTICE)）
-- **内存读取（默认开启，可在设置中关闭，实验性）**：Rust 只读内存读取（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），在应用进程内的独立线程里读取当前场景、段位、竞技场三选一候选、拼装界面上实际给出的候选（出现拼装界面时切到 200 ms 热态采样，这部分尚未经炉石实战验收）等日志拿不到的信息（跟窗与失焦 / 最小化隐藏不依赖它，走 Win32 窗口 API，D-19）；Mono 偏移表在**编译期内嵌**（`crates/hm-memory/offsets/`），应用本体没有运行期覆盖文件（外部工具 `HmReader.exe` 可用 `--offsets` 整表覆盖），游戏升级 Unity 后要随新版本修复；附着失败时自动降级为纯日志模式并在状态页提示；源码见 [`crates/hm-memory/`](crates/hm-memory/README.md)（同一 crate 另出 `HmReader.exe` 独立二进制，保留给外部工具，应用本体不用）
+- **云端环境数据（默认开启，可在设置中关闭）**：接入 Firestone（Zero to Heroes）公开统计——战棋英雄场均名次/前四率、竞技场卡牌胜率与选率、构筑原型环境胜率；12 小时磁盘缓存，离线自动回落（全部端点回落到过期缓存时首页「系统状态」如实写「离线缓存，缓存于 …」，不冒充「更新于 …」）。本地原型库标注补丁落后于上游主版本时，首页「系统状态」给出「原型库待更新」提醒。**这些数据与接口的使用未获 Firestone 授权、仅供个人使用**（[NOTICE](NOTICE)）；应用里这类授权说明只放在首启引导、设置里的信息按钮与「关于」，功能界面只保留来源标注（ROADMAP §4 D18 第 8 项）
+- **内存读取（默认开启，可在设置中关闭，实验性）**：Rust 只读内存读取（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），在应用进程内的独立线程里读取当前场景、段位、竞技场三选一候选、拼装界面上实际给出的候选（出现拼装界面时切到 200 ms 热态采样，这部分尚未经炉石实战验收）等日志拿不到的信息（跟窗与失焦 / 最小化隐藏不依赖它，走 Win32 窗口 API，D-19）；Mono 偏移表在**编译期内嵌**（`crates/hm-memory/offsets/`），应用本体没有运行期覆盖文件（外部工具 `HmReader.exe` 可用 `--offsets` 整表覆盖），游戏升级 Unity 后要随新版本修复；附着失败时自动降级为纯日志模式并在首页「系统状态」提示；源码见 [`crates/hm-memory/`](crates/hm-memory/README.md)（同一 crate 另出 `HmReader.exe` 独立二进制，保留给外部工具，应用本体不用）
 - **内置卡库快照**：随包附带裁剪过的 zhCN / enUS 卡牌数据（gz），首次启动离线也能出名字与卡图信息；联网后按 HSJSON build 号判定过期，过期即**整份重新下载当前界面语言**的卡库（2026-09 实测 zhCN 约 10 MB，压缩传输约 2 MB）。build 只在启动时与手动「刷新卡牌数据」时检查。标准卡池由运行期数据派生；竞技场发现池及缓存必须与官方赛季名单完全一致才可采用，否则使用内置的官方轮换名单（轮换时需维护）
 - **中英双语**：界面语言与卡牌名**联动切换**（设置里只有一个 `lang`；切换时同时重载 [HearthstoneJSON](https://hearthstonejson.com) 卡牌缓存）
 - **外观**：深色 / 浅色 / **跟随系统**三档基底，强调色与背景底图可换，字号与缩放独立可调
@@ -90,29 +90,29 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 
 ### 首次启动
 
-状态页顶部有「五步开始」引导：
+首页顶部有「五步开始」引导（完成前一直置顶）：
 
 1. **炉石安装目录**：自动探测（Battle.net 的 product.db、常见路径、炉石运行中时的进程映像路径）；找不到时在设置里手动指定。
 2. **日志配置**：检查并补全 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 里的 `[Power]` `[Decks]` `[LoadingScreen]` `[Arena]` 四段。
    **写入后必须重启炉石客户端才生效**——炉石只在启动时读这个文件；用过 Firestone / HDT 的话通常已经配置好。
    写入时炉石已在运行、又没重启，第一局不会被记录；引导会按炉石进程的启动时间判断是否已重启（取不到启动时间时退回按进程号判断），请真的重启一次。
 3. **卡牌数据库**：下载当前界面语言的卡库并缓存到 `%APPDATA%\HearthMate\cards\`（下载失败时先用随包快照）。
-4. **悬浮层预览**：状态页点「预览悬浮层」，确认位置与大小。
+4. **悬浮层预览**：点首页页头的「预览悬浮层」，确认位置与大小。
 5. **界面模式**：选普通（缺省）或专家，之后随时可在设置里切换。
 
 ### 日常使用
 
-- 悬浮层只在**对局中**自动出现；想先看效果可在「状态」页点击**预览悬浮层**。
+- 悬浮层只在**对局中**自动出现；想先看效果可点首页页头或侧栏底部悬浮层小卡上的**预览悬浮层**。
 - 未锁定时鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」（设置页或托盘菜单；出厂默认锁定）后鼠标穿透、游戏照常可点，
   面板标题行出现小锁图标；锁定时**按住 Alt** 把指针移到面板上可临时交互，松开即恢复。解锁在托盘菜单或设置里。**显示 / 隐藏整个悬浮层的热键**（会记住状态）不是锁定键；出厂不预设这个组合键，需要在设置页自行绑定；已存的热键设置（包括早期版本默认的 Alt+H）原样保留。
 - 战绩统计、筛选、CSV 导出默认只覆盖**最近 2000 条活动记录**；更早对局在 `matches.archive.jsonl`。战绩页「更多筛选 → 含归档」勾上后，分页、摘要与 CSV 一并改到含归档的范围。分享图与 CSV 都使用当前筛选。
-- 程序不会在升级后自动清空战绩。Electron 旧版留下的旧格式 `arena.json` / `quality.json` 读不懂时会改名或复制成 `.corrupt-<ts>` 留底，状态页报存储损坏，竞技场与品质数据从空开始。设置文件同理：版本不对或读不懂的 `settings.json` 改名成 `settings.json.corrupt-<ts>` 留底，按出厂值运行；Electron 旧版加密保存的 OBS 密码与 Twitch OAuth 令牌读不出来，需要重填一次。
+- 程序不会在升级后自动清空战绩。Electron 旧版留下的旧格式 `arena.json` / `quality.json` 读不懂时会改名或复制成 `.corrupt-<ts>` 留底，首页「系统状态」报存储损坏，竞技场与品质数据从空开始。设置文件同理：版本不对或读不懂的 `settings.json` 改名成 `settings.json.corrupt-<ts>` 留底，按出厂值运行；Electron 旧版加密保存的 OBS 密码与 Twitch OAuth 令牌读不出来，需要重填一次。
 
 ### 常见问题
 
-- **悬浮层不出现**：依次看 ① 是否在对局中（或点预览）；② 炉石是否独占全屏（状态页「游戏窗口」行会提示，改无边框）；
+- **悬浮层不出现**：依次看 ① 是否在对局中（或点预览）；② 炉石是否独占全屏（首页「系统状态」的「游戏窗口」行会提示，改无边框）；
   ③ 改过 `log.config` 后是否重启过炉石；④ 是否用「显示 / 隐藏悬浮层」热键（若已绑定）把整层关了（再按一次，或设置里打开「显示悬浮层」；全新安装出厂未绑定该热键）；
-  ⑤ 状态页有没有报错行。状态页页首的结论条显示「N 项错误」，具体原因看下方报错行。
+  ⑤ 首页有没有报错：出错时页首出现结论条（「共 N 项错误 · …」），「系统状态」里出问题的那组会自动展开。
 - **记牌不动 / 没有战绩**：多半是 `log.config` 生效前开的这局（重启炉石），或炉石大版本更新调整了日志格式（等新版本）。
 - **竞技场选秀时悬浮层什么都没有**：内存读取没附着上（权限不够、偏移表不匹配新客户端、安全软件拦截）。主窗「竞技场」页仍有 Top 30 参考榜。
 - **中文安装目录**：国服常见的 `D:\游戏\Hearthstone` 这类路径，自动探测一般能找到（`product.db` 路径按 UTF-8 解析，炉石在运行时还会用进程映像路径兜底）；仍失败时请在设置里手动指定到含 `Hearthstone.exe` 的那一层目录。
@@ -163,17 +163,17 @@ HearthMate **不上传你的对局、战绩或账号信息**。它会访问的�
 - 国服与亚服客户端的日志目录与 `log.config` 位置相同（`%LOCALAPPDATA%\Blizzard\Hearthstone`），日志功能一致。
 - 界面语言与卡牌名由设置里的「语言」决定（简体中文 / English），与客户端所在区服无关。
 - 战棋排行榜按美服 / 欧服 / 亚服 / 国服四个区查询对手 MMR。
-- 大陆网络下 HearthstoneJSON、Firestone、暴雪官网（美服站点）都可能慢或连不上：卡库回落到缓存 / 随包快照，云统计回落到过期缓存并在状态页注明，
-  卡图缺失时显示占位。状态页会列出哪一项失败。
+- 大陆网络下 HearthstoneJSON、Firestone、暴雪官网（美服站点）都可能慢或连不上：卡库回落到缓存 / 随包快照，云统计回落到过期缓存并在首页「系统状态」注明，
+  卡图缺失时显示占位。首页「系统状态」会列出哪一项失败。
 - 国服安装目录常是中文路径，自动探测可能失败，见[常见问题](#常见问题)。
 
 ### 备份、恢复与清除战绩
 
 - **备份**：战绩页「备份数据」把用户数据打进 `%APPDATA%\HearthMate\backups\` 下的一个带时间戳的目录。
-- **恢复**：状态页「从备份恢复」选一个备份目录，确认后 HearthMate 自动重启完成恢复。OBS / Twitch 等密钥在 Windows 凭据管理器里，不随备份走，换机后需重新填写。只认带清单 `manifest.json` 的备份包；更早版本做的、不带清单的备份会报「备份校验未通过」。
+- **恢复**：在设置页「数据与备份」一行点「从备份恢复」，选一个备份目录，确认后 HearthMate 自动重启完成恢复。OBS / Twitch 等密钥在 Windows 凭据管理器里，不随备份走，换机后需重新填写。只认带清单 `manifest.json` 的备份包；更早版本做的、不带清单的备份会报「备份校验未通过」。
 - **清除全部战绩**（设置 → 数据）：二次确认后先备份、再清空；任一步失败按 `matches.clear-journal.json` 回滚，不会留下半清空数据。
   清除前会另写一份标准备份包 `%APPDATA%\HearthMate\backups\hearthmate-backup-<时间戳>-pre-clear\`（只含战绩文件）。
-- **一键撤销清除**：清除成功的提示条上点「撤销」，或在状态页「从备份恢复」里选那个 `…-pre-clear` 备份包；确认后 HearthMate 自动重启并换回清除前的战绩（只动战绩，不动设置 / 卡组库 / 竞技场）。
+- **一键撤销清除**：清除成功的提示条上点「撤销」，或在「从备份恢复」里选那个 `…-pre-clear` 备份包；确认后 HearthMate 自动重启并换回清除前的战绩（只动战绩，不动设置 / 卡组库 / 竞技场）。
   清除中途退出或崩溃时，若还留着 `matches.clear-journal.json` 且 `phase` 为 `mutating`，保留 `.clear-restore-*` 副本直接重启，程序会按日志回滚（`phase` 为 `committed` 表示清除已完成，重启只清理残留）。
 
 ### 卸载与数据清理
@@ -372,7 +372,7 @@ scripts/             预检 doctor.ps1、开发启动 start-dev.ps1 与 windows/
 
 HearthMate is a local Hearthstone deck tracker for Windows, built with Rust + Tauri (UI in Rust compiled to WebAssembly, `crates/hm-ui`). The Electron/TypeScript main process was archived to the `archive/electron-ts` branch on 2026-09-22 and removed from the mainline. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`, `Arena.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
 
-HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainment. The code is MIT-licensed ([LICENSE](LICENSE)); the license covers the code only. Card data and images are © Blizzard Entertainment, and the bundled Firestone data and online statistics endpoints are **not licensed and are for personal use only** — see [NOTICE](NOTICE).
+HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainment. The code is MIT-licensed ([LICENSE](LICENSE)); the license covers the code only. Card data and images are © Blizzard Entertainment, and the bundled Firestone data and online statistics endpoints are **not licensed and are for personal use only** — see [NOTICE](NOTICE). Inside the app these notes appear only in the first-run guide, the settings info buttons and About; feature screens show source attributions only.
 
 ### Features
 
@@ -387,13 +387,13 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 - QoL: turn taskbar flash, a global hotkey group (show/hide the whole overlay, lock/unlock click-through, per-panel show/hide, next deck — none of these are bound out of the box, set them in Settings; hotkeys you already saved are kept, including the old Alt+H default), tray icon and menu, auto-launch, clipboard deck-code detection, rolling file logs and a one-click redacted diagnostics bundle; update checks activate only after a real release repository is configured
 - Card art is cached on disk and served through a `card-art://` protocol; window following and focus-loss hiding use the Win32 window APIs and do not depend on the memory reader (D-19)
 - Bilingual UI and card names switch together (one `lang` setting; the HearthstoneJSON cache reloads with it)
-- Normal / expert UI modes: normal mode (the default) collapses four overlay blocks, shows only the Status / Deck / Matches / Settings pages and a 12-row settings page; the deck library, deck builder, overlay lock, counters, streamer tools, skins, hotkey group and install-path settings live in expert mode
+- Normal / expert UI modes: normal mode (the default) collapses four overlay blocks, shows only the Home / Deck / Matches / Settings pages and a 12-row settings page; the deck library, deck builder, overlay lock, counters, streamer tools, skins, hotkey group and install-path settings live in expert mode
 
 ### User guide
 
 - **Requirements**: Windows 10/11 x64 and the Microsoft Edge WebView2 runtime (built into Windows 11 and most Windows 10 installs; the installer fetches it online when missing — install the Evergreen Standalone package first on offline machines). Run Hearthstone windowed or borderless; nothing can draw over exclusive fullscreen.
 - **SmartScreen and antivirus**: the installers are not code-signed. SmartScreen shows "Windows protected your PC": choose "More info" → "Run anyway". Antivirus tools may flag the app because it reads another process's memory, registers global hotkeys and edits `log.config`; whitelist the install folder, or turn off the memory reader and use log-only features. If Battle.net runs as administrator, run HearthMate as administrator too.
-- **First run**: the Status page walks through five steps — install path, `log.config` (adds the `[Power]` `[Decks]` `[LoadingScreen]` `[Arena]` sections; **restart Hearthstone afterwards**), card database download for the current UI language, overlay preview, UI mode.
+- **First run**: the Home page walks through five steps (pinned at the top until done) — install path, `log.config` (adds the `[Power]` `[Decks]` `[LoadingScreen]` `[Arena]` sections; **restart Hearthstone afterwards**), card database download for the current UI language, overlay preview, UI mode.
 - **Data folders**: user data in `%APPDATA%\HearthMate\` (settings, matches, arena runs, deck library, `cards\` cache and `cards\art\` image cache, `cloud-cache\`, `logs\`, `backups\`, `skins\`); WebView2 data in `%LOCALAPPDATA%\com.hearthmate.app\`; OBS / Twitch secrets in Windows Credential Manager (generic credentials containing `HearthMate`). Older-format files are not migrated: an unreadable or wrong-version `settings.json`, `arena.json` or `quality.json` is renamed to `*.corrupt-<ts>` and the app starts from factory settings / empty data, and OBS / Twitch secrets saved by the old Electron version must be re-entered.
 - **Network and privacy**: nothing about your games is uploaded. Hosts contacted: `api.hearthstonejson.com` (card database), `art.hearthstonejson.com` and `static.firestoneapp.com` (card images), `hearthstone.blizzard.com` (official card library, standard sets, Battlegrounds leaderboards — website endpoints, not the licensed Developer API) and the image CDNs it returns, `static.zerotoheroes.com` (Firestone cloud stats; switch "fetch meta statistics"), `api.github.com` (update checks, only when a release repository is configured), `irc.chat.twitch.tv` and OBS only when you enable them. At startup a locally installed Firestone (Overwolf) package is read to extract related-card data. The local HTTP overlay page listens on `127.0.0.1` only. Diagnostics bundles are redacted; CSV exports are not (they contain opponent BattleTags).
 - **China / Asia servers**: same log folder and `log.config` location; UI and card language follow the `lang` setting; Battlegrounds leaderboards cover US / EU / AP / CN. From mainland China the third-party hosts may be slow or unreachable — the app falls back to caches and the bundled snapshot. Auto-detection may fail for install paths with Chinese characters; set the path manually.
