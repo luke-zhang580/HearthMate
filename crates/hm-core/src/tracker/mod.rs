@@ -2046,7 +2046,9 @@ fn round_half_away_from_zero(v: f64) -> i64 {
 mod tests {
     use super::{stable_session_key, Tracker};
     use crate::cards_db::CardData;
-    use crate::test_support::scenario::{card, effect_parser, empty, power, ready};
+    use crate::events::PowerEvent;
+    use crate::log::power::PowerLogParser;
+    use crate::test_support::scenario::{self, card, effect_parser, empty, header, power, ready};
     use crate::types::EffectKind;
 
     fn effect_rules() -> crate::rules::RuleSet {
@@ -2277,31 +2279,56 @@ mod tests {
     }
 
     fn feed(t: &mut Tracker, evs: Vec<serde_json::Value>) {
-        let evs: Vec<crate::events::PowerEvent> = evs
+        let evs: Vec<PowerEvent> = evs
             .into_iter()
             .map(|v| serde_json::from_value(v).expect("event"))
             .collect();
         t.feed_power_events(&evs, false, true);
     }
 
+    fn feed_parsed(t: &mut Tracker, evs: &[PowerEvent]) {
+        t.feed_power_events(evs, false, true);
+    }
+
     fn turn(turn: i64, current: i64) -> serde_json::Value {
         serde_json::json!({ "type": "turn", "turn": turn, "currentPlayerId": current })
     }
 
+    /// 场景行版重连快照头（与 `reconnect_replay` 同口径）。
+    const RECONNECT_SCENARIO: &str = "CREATE_GAME
+GameEntity EntityID=1
+:STEP=MAIN_ACTION
+Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+:t=PLAYER
+Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+:t=PLAYER
+";
+
     /// 对手奥秘 50 与对手随从 60：`snapshot` 时按重连快照重放（`CREATED→<区>`）。
-    fn opp_secret_and_minion(snapshot: bool) -> Vec<serde_json::Value> {
-        let from = |live: &str| if snapshot { "CREATED" } else { live }.to_owned();
-        [(60, "M2", "PLAY"), (50, "", "SECRET")]
+    fn opp_secret_and_minion(snapshot: bool) -> Vec<PowerEvent> {
+        let entities = "+60 M2\n:p=2\n:t=M\n:z=PLAY\n+50\n:p=2\n:t=S\n:z=SECRET\n";
+        if snapshot {
+            let mut p = PowerLogParser::new();
+            scenario::lines(
+                &mut p,
+                &format!("{RECONNECT_SCENARIO}{entities}@1 STEP=MAIN_ACTION"),
+            )
             .into_iter()
-            .map(|(eid, card_id, to)| {
-                serde_json::json!({
-                    "type": "zone", "entityId": eid, "cardId": card_id, "controller": 2,
-                    "from": from("HAND"), "to": to, "duringMulligan": false,
-                    "beingPlayed": false, "setupPhase": false, "premium": 0,
-                    "synthesizedSnapshot": snapshot.then_some(true)
-                })
+            .filter(|e| {
+                matches!(
+                    e,
+                    PowerEvent::Zone {
+                        synthesized_snapshot: Some(true),
+                        ..
+                    }
+                )
             })
             .collect()
+        } else {
+            let mut p = PowerLogParser::new();
+            let _ = header(&mut p);
+            scenario::lines(&mut p, &format!("{entities}@1 STEP=MAIN_ACTION"))
+        }
     }
 
     fn rigged_faire_excluded(t: &Tracker) -> bool {
@@ -2311,14 +2338,16 @@ mod tests {
     }
 
     fn start(t: &mut Tracker, synthesized: bool) {
-        let mut evs = vec![
-            serde_json::json!({ "type": "gameStart", "synthesized": synthesized.then_some(true) }),
-            serde_json::json!({ "type": "localPlayer", "playerId": 1, "name": "Me#1" }),
-            serde_json::json!({ "type": "hero", "playerId": 2, "heroCardId": "HERO_01" }),
-            turn(3, 1),
-        ];
-        evs.extend(opp_secret_and_minion(synthesized));
-        feed(t, evs);
+        feed(
+            t,
+            vec![
+                serde_json::json!({ "type": "gameStart", "synthesized": synthesized.then_some(true) }),
+                serde_json::json!({ "type": "localPlayer", "playerId": 1, "name": "Me#1" }),
+                serde_json::json!({ "type": "hero", "playerId": 2, "heroCardId": "HERO_01" }),
+                turn(3, 1),
+            ],
+        );
+        feed_parsed(t, &opp_secret_and_minion(synthesized));
     }
 
     /// 我方回合中途客户端内重连：断线那段对手英雄可能受过伤，非公平游戏这一回合不判；
@@ -2328,13 +2357,15 @@ mod tests {
         let mut t = rigged_faire_tracker();
         start(&mut t, false);
         assert_eq!(t.cs.opp_hero_damaged_on_my_turn, Some(false));
-        let mut reconnect = vec![
-            serde_json::json!({ "type": "gameStart", "reconnect": true }),
-            turn(3, 0),
-            turn(3, 1),
-        ];
-        reconnect.extend(opp_secret_and_minion(true));
-        feed(&mut t, reconnect);
+        feed(
+            &mut t,
+            vec![
+                serde_json::json!({ "type": "gameStart", "reconnect": true }),
+                turn(3, 0),
+                turn(3, 1),
+            ],
+        );
+        feed_parsed(&mut t, &opp_secret_and_minion(true));
         assert_eq!(t.cs.opp_hero_damaged_on_my_turn, None);
         feed(&mut t, vec![turn(4, 2)]);
         assert!(

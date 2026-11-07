@@ -1,15 +1,16 @@
 //! 奥秘助手与新机制计数器（2026-09-23 改进计划 WP-1C：B2-03 / 04 / 05 / 11 / 12 / 14 / 15 /
 //! 17 / 20 / 21、A1-05）。
 //!
-//! 每条先按旧行为写成红测再修绿。事件一律经 JSON 构造（`serde_json::from_value`）：
-//! `PowerEvent::Zone` 的可选字段缺省即省略，别的包往 Zone 上加字段不会把这里的字面量弄坏。
-//! 牵涉解析器转发的条目（CLASS / SECRET_LOCKED / COUNTER / PREPARE_REVEALED / 兆示 /
-//! 任务 TRIGGER）另走「日志行 → 解析器 → tracker」全链路。
+//! 每条先按旧行为写成红测再修绿。区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]；
+//! 其它事件（回合 / 揭示 / 发现 / 标签 / 元信息）仍可直接构造。牵涉解析器转发的条目
+//! （CLASS / SECRET_LOCKED / COUNTER / PREPARE_REVEALED / 兆示 / 任务 TRIGGER）
+//! 另走「日志行 → 解析器 → tracker」全链路。
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
 use serde_json::{json, Value};
@@ -102,35 +103,6 @@ fn ev(v: Value) -> PowerEvent {
     serde_json::from_value(v).expect("测试事件应可反序列化")
 }
 
-/// 普通区移动（可选字段按需覆盖）。
-fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> Value {
-    json!({
-        "type": "zone", "entityId": entity_id, "cardId": card_id, "controller": controller,
-        "from": from, "to": to, "duringMulligan": false, "beingPlayed": false,
-        "setupPhase": false, "premium": 0
-    })
-}
-
-fn with(mut v: Value, key: &str, val: Value) -> Value {
-    v[key] = val;
-    v
-}
-
-fn played(entity_id: i64, card_id: &str, controller: i64, to: &str) -> Value {
-    with(
-        zone(entity_id, card_id, controller, "HAND", to),
-        "beingPlayed",
-        json!(true),
-    )
-}
-
-fn entity_tag(entity_id: i64, controller: i64, tag: &str, value: i64) -> Value {
-    json!({
-        "type": "entityTag", "entityId": entity_id, "controller": controller,
-        "cardId": "", "tag": tag, "value": value
-    })
-}
-
 fn turn(t: i64, current: i64) -> Value {
     json!({ "type": "turn", "turn": t, "currentPlayerId": current })
 }
@@ -140,7 +112,99 @@ fn feed(t: &mut Tracker, evs: Vec<Value>) {
     t.feed_power_events(&evs, false, true);
 }
 
+fn feed_parsed(t: &mut Tracker, evs: &[PowerEvent]) {
+    t.feed_power_events(evs, false, true);
+}
+
+/// 定义块最后一行是续行时补一条 STEP，让解析器封口（与金标 `lines` 同口径）。
+fn close_def(text: &str) -> String {
+    let last = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    if last.starts_with(':') || last.starts_with(['+', '~', '!', '%']) {
+        format!("{}\n@1 STEP=MAIN_ACTION", text.trim_end())
+    } else {
+        text.to_string()
+    }
+}
+
+/// 场景行经解析器喂给 tracker（一批）。
+fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
+    feed_parsed(t, &scenario::lines(p, &close_def(text)));
+}
+
+/// 手里的 `eid` 打出（PLAY 块内进场）。
+fn play(eid: i64) -> String {
+    format!(">PLAY {eid} 0\n@{eid} z=PLAY\n.")
+}
+
+/// 场景行版重连快照头。
+const RECONNECT_SCENARIO: &str = "CREATE_GAME
+GameEntity EntityID=1
+:STEP=MAIN_ACTION
+Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+:t=PLAYER
+Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+:t=PLAYER
+";
+
+/// 只取重连快照里的区移动（不含 `GameStart`）。
+fn snap_entities(entities: &str) -> Vec<PowerEvent> {
+    let mut p = PowerLogParser::new();
+    scenario::lines(
+        &mut p,
+        &format!("{RECONNECT_SCENARIO}{entities}@1 STEP=MAIN_ACTION"),
+    )
+    .into_iter()
+    .filter(|e| {
+        matches!(
+            e,
+            PowerEvent::Zone {
+                synthesized_snapshot: Some(true),
+                ..
+            }
+        )
+    })
+    .collect()
+}
+
+fn begin(t: &mut Tracker, deal: &str, text: &str, opp_hero: &str) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    feed_parsed(t, &header(&mut p));
+    feed_parsed(
+        t,
+        &[
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::Hero {
+                player_id: 2,
+                hero_card_id: opp_hero.into(),
+                card_class: None,
+            },
+        ],
+    );
+    log(t, &mut p, &(dealt(deal) + text));
+    p
+}
+
+/// 解析器开一局到第 3 回合（我方回合），本地 = 1、对手 = 2；`opp_hero` 给对手英雄。
+fn begun(cards: Vec<CardData>, opp_hero: &str) -> (Tracker, PowerLogParser) {
+    let mut t = tracker(cards);
+    let p = begin(
+        &mut t,
+        "",
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+        opp_hero,
+    );
+    (t, p)
+}
+
 /// 开局到第 3 回合（我方回合），本地 = 1、对手 = 2；`opp_hero` 给对手英雄。
+/// 解析器转发用例仍走这条（随后再喂一整段含 CREATE_GAME 的日志）。
 fn started(cards: Vec<CardData>, opp_hero: &str) -> Tracker {
     let mut t = tracker(cards);
     feed(
@@ -250,35 +314,25 @@ fn cross_class_cards() -> Vec<CardData> {
 /// 对手（战士）场上一个猎人奥秘（无面谜团等）：旧口径按英雄职业取池 → 候选为空。
 #[test]
 fn b2_03_secret_class_tag_picks_the_pool() {
-    let mut t = started(cross_class_cards(), "HERO_01");
-    feed(
-        &mut t,
-        vec![
-            zone(50, "", 2, "HAND", "SECRET"),
-            entity_tag(50, 2, "CLASS", 3), // HUNTER
-        ],
-    );
+    let (mut t, mut p) = begun(cross_class_cards(), "HERO_01");
+    log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:CLASS=HUNTER\n:z=SECRET");
     assert_eq!(possible_ids(&t), vec!["EX1_610", "EX1_611"]);
 }
 
 /// 对手（法师）两个奥秘，一个法师、一个猎人：候选取并集；只有猎人奥秘能是猎人卡。
 #[test]
 fn b2_03_mixed_class_secrets_union_pools() {
-    let mut t = started(cross_class_cards(), "HERO_08");
-    feed(
+    let (mut t, mut p) = begun(cross_class_cards(), "HERO_08");
+    log(
         &mut t,
-        vec![
-            zone(50, "", 2, "HAND", "SECRET"),
-            entity_tag(50, 2, "CLASS", 4), // MAGE
-            zone(51, "", 2, "HAND", "SECRET"),
-            entity_tag(51, 2, "CLASS", 3), // HUNTER
-        ],
+        &mut p,
+        "+50\n:p=2\n:t=S\n:CLASS=MAGE\n:z=SECRET\n+51\n:p=2\n:t=S\n:CLASS=HUNTER\n:z=SECRET",
     );
     let ids: Vec<String> = candidates(&t).into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids, vec!["EX1_287", "EX1_610", "EX1_611"]);
     // 没有 CLASS 的奥秘退回英雄职业（旧口径不变）
-    let mut t = started(cross_class_cards(), "HERO_08");
-    feed(&mut t, vec![zone(50, "", 2, "HAND", "SECRET")]);
+    let (mut t, mut p) = begun(cross_class_cards(), "HERO_08");
+    log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:z=SECRET");
     assert_eq!(possible_ids(&t), vec!["EX1_287"]);
 }
 
@@ -334,7 +388,7 @@ fn b2_03_parser_forwards_secret_class_on_entry() {
 fn b2_03_my_faceless_enigma_pins_the_unchosen_secret() {
     let mut cards = cross_class_cards();
     cards.push(card("TIME_860", 119_740, "MINION"));
-    let mut t = started(cards, "HERO_01");
+    let (mut t, mut p) = begun(cards, "HERO_01");
     feed(
         &mut t,
         vec![
@@ -343,18 +397,12 @@ fn b2_03_my_faceless_enigma_pins_the_unchosen_secret() {
                 "cards": [{ "entityId": 60, "cardId": "EX1_610" }, { "entityId": 61, "cardId": "EX1_287" }]
             }),
             json!({ "type": "discoverEnd", "choiceId": 7 }),
-            with(
-                zone(61, "EX1_287", 1, "SETASIDE", "SECRET"),
-                "creatorCardId",
-                json!("TIME_860"),
-            ),
-            with(
-                zone(62, "", 2, "SETASIDE", "SECRET"),
-                "creatorCardId",
-                json!("TIME_860"),
-            ),
-            entity_tag(62, 2, "CLASS", 3),
         ],
+    );
+    log(
+        &mut t,
+        &mut p,
+        "+40 TIME_860\n:p=1\n:t=M\n:z=SETASIDE\n+61 EX1_287\n:p=1\n:t=S\n:CREATOR=40\n:z=SECRET\n+62\n:p=2\n:t=S\n:CREATOR=40\n:CLASS=HUNTER\n:z=SECRET",
     );
     assert_eq!(possible_ids(&t), vec!["EX1_610"]);
 }
@@ -362,23 +410,12 @@ fn b2_03_my_faceless_enigma_pins_the_unchosen_secret() {
 /// 对手无面谜团：分给我的是 EX1_610，对手自己的猎人奥秘不会是它（HDT 同口径）。
 #[test]
 fn b2_03_opp_faceless_enigma_excludes_my_gift() {
-    let mut t = started(cross_class_cards(), "HERO_01");
-    feed(
+    let (mut t, mut p) = begun(cross_class_cards(), "HERO_01");
+    feed(&mut t, vec![turn(4, 2)]);
+    log(
         &mut t,
-        vec![
-            turn(4, 2),
-            with(
-                zone(61, "EX1_610", 1, "SETASIDE", "SECRET"),
-                "creatorCardId",
-                json!("TIME_860"),
-            ),
-            with(
-                zone(62, "", 2, "SETASIDE", "SECRET"),
-                "creatorCardId",
-                json!("TIME_860"),
-            ),
-            entity_tag(62, 2, "CLASS", 3),
-        ],
+        &mut p,
+        "+40 TIME_860\n:p=2\n:t=M\n:z=SETASIDE\n+61 EX1_610\n:p=1\n:t=S\n:CREATOR=40\n:z=SECRET\n+62\n:p=2\n:t=S\n:CREATOR=40\n:CLASS=HUNTER\n:z=SECRET",
     );
     assert_eq!(possible_ids(&t), vec!["EX1_611"]);
 }
@@ -388,15 +425,14 @@ fn b2_03_opp_faceless_enigma_excludes_my_gift() {
 /// Tight-Lipped Witness 在场：奥秘不会揭示，我方打出随从也不能按「没触发」排除。
 #[test]
 fn b2_04_locked_secret_is_not_excluded() {
-    let mut t = started(vec![minion("M1", 11, &[], &[])], "HERO_01");
-    feed(
+    let (mut t, mut p) = begun(vec![minion("M1", 11, &[], &[])], "HERO_01");
+    log(
         &mut t,
-        vec![
-            zone(50, "", 2, "HAND", "SECRET"),
-            entity_tag(50, 2, "SECRET_LOCKED", 1),
-            zone(10, "M1", 1, "DECK", "HAND"),
-            played(10, "M1", 1, "PLAY"),
-        ],
+        &mut p,
+        &format!(
+            "+50\n:p=2\n:t=S\n:SECRET_LOCKED=1\n:z=SECRET\n+10 M1\n:p=1\n:t=M\n:z=HAND\n{}",
+            play(10)
+        ),
     );
     assert!(
         t.cs.active_secrets[&50].is_empty(),
@@ -404,13 +440,13 @@ fn b2_04_locked_secret_is_not_excluded() {
         t.cs.active_secrets[&50]
     );
     // 解锁后照常排除
-    feed(
+    log(
         &mut t,
-        vec![
-            entity_tag(50, 2, "SECRET_LOCKED", 0),
-            zone(11, "M1", 1, "DECK", "HAND"),
-            played(11, "M1", 1, "PLAY"),
-        ],
+        &mut p,
+        &format!(
+            "@50 SECRET_LOCKED=0\n+11 M1\n:p=1\n:t=M\n:z=HAND\n{}",
+            play(11)
+        ),
     );
     assert!(
         t.cs.active_secrets[&50].contains("EX1_609"),
@@ -421,18 +457,17 @@ fn b2_04_locked_secret_is_not_excluded() {
 /// 多奥秘时挂起的排除到落账时刻才查锁（HDT `Secret.Exclude` 在排除时查）。
 #[test]
 fn b2_04_pending_elimination_skips_secret_locked_before_landing() {
-    let mut t = started(vec![minion("M1", 11, &[], &[])], "HERO_01");
-    feed(
+    let (mut t, mut p) = begun(vec![minion("M1", 11, &[], &[])], "HERO_01");
+    log(
         &mut t,
-        vec![
-            zone(50, "", 2, "HAND", "SECRET"),
-            zone(51, "", 2, "HAND", "SECRET"),
-            zone(10, "M1", 1, "DECK", "HAND"),
-            played(10, "M1", 1, "PLAY"),
-            entity_tag(51, 2, "SECRET_LOCKED", 1),
-            turn(4, 2),
-        ],
+        &mut p,
+        &format!(
+            "+50\n:p=2\n:t=S\n:z=SECRET\n+51\n:p=2\n:t=S\n:z=SECRET\n+10 M1\n:p=1\n:t=M\n:z=HAND\n{}",
+            play(10)
+        ),
     );
+    log(&mut t, &mut p, "@51 SECRET_LOCKED=1");
+    feed(&mut t, vec![turn(4, 2)]);
     assert!(t.cs.active_secrets[&50].contains("EX1_609"));
     assert!(t.cs.active_secrets[&51].is_empty(), "落账前已锁：不排除");
 }
@@ -479,26 +514,16 @@ fn meta(game_type: &str, format_type: &str) -> Value {
 /// 竞技场：卡组奥秘用本赛季竞技场池（旧口径狂野全池）；有来源的生成奥秘放宽到狂野。
 #[test]
 fn b2_05_arena_deck_secret_uses_arena_pool() {
-    let mut t = started(format_cards(), "HERO_08");
-    feed(
-        &mut t,
-        vec![
-            meta("GT_ARENA", "FT_STANDARD"),
-            zone(50, "", 2, "HAND", "SECRET"),
-        ],
-    );
+    let (mut t, mut p) = begun(format_cards(), "HERO_08");
+    feed(&mut t, vec![meta("GT_ARENA", "FT_STANDARD")]);
+    log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:z=SECRET");
     assert_eq!(possible_ids(&t), vec!["CORE_S", "REV_S"]);
-    let mut t = started(format_cards(), "HERO_08");
-    feed(
+    let (mut t, mut p) = begun(format_cards(), "HERO_08");
+    feed(&mut t, vec![meta("GT_UNDERGROUND_ARENA", "FT_STANDARD")]);
+    log(
         &mut t,
-        vec![
-            meta("GT_UNDERGROUND_ARENA", "FT_STANDARD"),
-            with(
-                zone(50, "", 2, "SETASIDE", "SECRET"),
-                "creatorCardId",
-                json!("REV_945"),
-            ),
-        ],
+        &mut p,
+        "+40 REV_945\n:p=2\n:t=M\n:z=SETASIDE\n+50\n:p=2\n:t=S\n:CREATOR=40\n:z=SECRET",
     );
     assert_eq!(
         possible_ids(&t),
@@ -510,14 +535,9 @@ fn b2_05_arena_deck_secret_uses_arena_pool() {
 /// 经典模式只取 VANILLA（旧口径狂野全池、且恰恰排除 VANILLA）。
 #[test]
 fn b2_05_classic_uses_vanilla_only() {
-    let mut t = started(format_cards(), "HERO_08");
-    feed(
-        &mut t,
-        vec![
-            meta("GT_RANKED", "FT_CLASSIC"),
-            zone(50, "", 2, "HAND", "SECRET"),
-        ],
-    );
+    let (mut t, mut p) = begun(format_cards(), "HERO_08");
+    feed(&mut t, vec![meta("GT_RANKED", "FT_CLASSIC")]);
+    log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:z=SECRET");
     assert_eq!(possible_ids(&t), vec!["VAN_S"]);
 }
 
@@ -526,26 +546,23 @@ fn b2_05_classic_uses_vanilla_only() {
 /// 对手回合里我方抽了两张：奥秘在其控制者回合本就不触发，不得排除 Shenanigans。
 #[test]
 fn b2_11_card_drawn_on_opp_turn_keeps_shenanigans() {
-    let mut t = started(vec![minion("A", 11, &[], &[])], "HERO_01");
-    feed(
+    let mut t = tracker(vec![minion("A", 11, &[], &[])]);
+    let mut p = begin(
         &mut t,
-        vec![
-            turn(4, 2),
-            zone(50, "", 2, "HAND", "SECRET"),
-            zone(10, "A", 1, "DECK", "HAND"),
-            zone(11, "A", 1, "DECK", "HAND"),
-        ],
+        "10:A:1:DECK 11:A:1:DECK 12:A:1:DECK 13:A:1:DECK",
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+        "HERO_01",
+    );
+    feed(&mut t, vec![turn(4, 2)]);
+    log(
+        &mut t,
+        &mut p,
+        "+50\n:p=2\n:t=S\n:z=SECRET\n@10 z=HAND\n@11 z=HAND",
     );
     assert!(!t.cs.active_secrets[&50].contains("YOP_017"));
     // 对照：我方回合抽第二张照常排除
-    feed(
-        &mut t,
-        vec![
-            turn(5, 1),
-            zone(12, "A", 1, "DECK", "HAND"),
-            zone(13, "A", 1, "DECK", "HAND"),
-        ],
-    );
+    feed(&mut t, vec![turn(5, 1)]);
+    log(&mut t, &mut p, "@12 z=HAND\n@13 z=HAND");
     assert!(t.cs.active_secrets[&50].contains("YOP_017"));
 }
 
@@ -553,14 +570,11 @@ fn b2_11_card_drawn_on_opp_turn_keeps_shenanigans() {
 
 #[test]
 fn b2_12_opp_secret_with_visible_id_is_tracked_as_known() {
-    let mut t = started(cross_class_cards(), "HERO_08");
-    feed(
+    let (mut t, mut p) = begun(cross_class_cards(), "HERO_08");
+    log(
         &mut t,
-        vec![with(
-            zone(50, "EX1_287", 2, "SETASIDE", "SECRET"),
-            "creatorCardId",
-            json!("TIME_860"),
-        )],
+        &mut p,
+        "+40 TIME_860\n:p=1\n:t=M\n:z=SETASIDE\n+50 EX1_287\n:p=2\n:t=S\n:CREATOR=40\n:z=SECRET",
     );
     let vm = t.secrets_vm().expect("对手在场奥秘计数");
     assert_eq!(vm.count, 1);
@@ -573,7 +587,7 @@ fn b2_12_opp_secret_with_visible_id_is_tracked_as_known() {
     assert_eq!(known, vec!["EX1_287"]);
     assert!(vm.candidates.is_empty(), "唯一的奥秘身份已知：无候选可猜");
     // 离区照常清掉
-    feed(&mut t, vec![zone(50, "EX1_287", 2, "SECRET", "GRAVEYARD")]);
+    log(&mut t, &mut p, "@50 z=GRAVEYARD");
     assert!(t.secrets_vm().is_none());
 }
 
@@ -593,15 +607,12 @@ fn b2_14_imbue_synergy_lights_from_table() {
     assert_eq!(vm.my_imbue_synergy, Some(true));
 
     // 发现来的灌注牌不属于初始卡组，进手即激活，打出离手后仍保留。
-    let mut gained = started(vec![], "HERO_01");
+    let (mut gained, mut p) = begun(vec![], "HERO_01");
     assert_eq!(gained.counters_vm().unwrap().my_imbue_synergy, Some(false));
-    feed(
-        &mut gained,
-        vec![zone(100, "EDR_852", 1, "CREATED", "HAND")],
-    );
+    log(&mut gained, &mut p, "+100 EDR_852\n:p=1\n:t=M\n:z=HAND");
     assert!(gained.deck.is_empty());
     assert_eq!(gained.counters_vm().unwrap().my_imbue_synergy, Some(true));
-    feed(&mut gained, vec![played(100, "EDR_852", 1, "PLAY")]);
+    log(&mut gained, &mut p, &play(100));
     assert!(gained.cs.my_hand.is_empty());
     assert_eq!(gained.counters_vm().unwrap().my_imbue_synergy, Some(true));
     gained.bg.bg_mode = true;
@@ -611,7 +622,7 @@ fn b2_14_imbue_synergy_lights_from_table() {
 /// 场上星舰零件（STARSHIP_PIECE）计数；已发射的星舰（STARSHIP）不是零件。
 #[test]
 fn b2_14_starship_pieces_count_piece_mechanic() {
-    let mut t = started(
+    let (mut t, mut p) = begun(
         vec![
             minion("GDB_101", 301, &[], &["STARSHIP_PIECE"]),
             minion("GDB_102", 302, &[], &["STARSHIP_PIECE"]),
@@ -622,35 +633,25 @@ fn b2_14_starship_pieces_count_piece_mechanic() {
         "HERO_01",
     );
     t.deck.add(301, 1);
-    feed(
+    log(
         &mut t,
-        vec![
-            zone(10, "GDB_101", 1, "HAND", "PLAY"),
-            zone(11, "GDB_102", 1, "HAND", "PLAY"),
-            zone(12, "GDB_100t2", 1, "SETASIDE", "PLAY"),
-        ],
+        &mut p,
+        "+10 GDB_101\n:p=1\n:t=M\n:z=HAND\n@10 z=PLAY\n+11 GDB_102\n:p=1\n:t=M\n:z=HAND\n@11 z=PLAY\n+12 GDB_100t2\n:p=1\n:t=M\n:z=SETASIDE\n@12 z=PLAY",
     );
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_starship_pieces, 2);
     assert_eq!(vm.my_starship_synergy, Some(true), "卡组有零件即协同");
 
     // 同一入场钩子给卡戈尔计召唤数：效果召唤、复活与手打均算，重复 / 快照不重计。
-    feed(
+    log(
         &mut t,
-        vec![
-            zone(20, "BAR_074", 1, "CREATED", "PLAY"),
-            zone(20, "BAR_074", 1, "CREATED", "PLAY"),
-            zone(20, "BAR_074", 1, "PLAY", "GRAVEYARD"),
-            zone(20, "BAR_074", 1, "GRAVEYARD", "PLAY"),
-            played(21, "BAR_075", 1, "PLAY"),
-            zone(30, "BAR_074", 2, "SETASIDE", "PLAY"),
-            with(
-                zone(31, "BAR_074", 2, "CREATED", "PLAY"),
-                "synthesizedSnapshot",
-                json!(true),
-            ),
-        ],
+        &mut p,
+        &format!(
+            "+20 BAR_074\n:p=1\n:t=M\n:z=PLAY\n@20 z=PLAY\n@20 z=GRAVEYARD\n@20 z=PLAY\n+21 BAR_075\n:p=1\n:t=M\n:z=HAND\n{}\n+30 BAR_074\n:p=2\n:t=M\n:z=SETASIDE\n@30 z=PLAY",
+            play(21)
+        ),
     );
+    feed_parsed(&mut t, &snap_entities("+31 BAR_074\n:p=2\n:t=M\n:z=PLAY\n"));
     let vm = t.counters_vm().unwrap();
     assert_eq!(vm.my_watch_post, 3);
     assert_eq!(vm.opp_watch_post, 1);
@@ -724,22 +725,26 @@ fn b2_15_countered_spell_does_not_count_for_spell_counters() {
 /// Pressure Plate（ULD_152，要我方有随从）不该被这次施法排除。
 #[test]
 fn b2_17_dying_actor_minion_does_not_count() {
-    let mut t = started(
+    let (mut t, mut p) = begun(
         vec![minion("M1", 11, &[], &[]), spell("AOE", 12, "FIRE")],
         "HERO_01",
     );
-    feed(
+    log(
         &mut t,
-        vec![
-            zone(50, "", 2, "HAND", "SECRET"),
-            played(10, "M1", 1, "PLAY"),
-            turn(4, 2),
-            turn(5, 1),
-            entity_tag(10, 1, "HEALTH", 2),
-            entity_tag(10, 1, "DAMAGE", 2),
-            zone(20, "AOE", 1, "DECK", "HAND"),
-            played(20, "AOE", 1, "PLAY"),
-        ],
+        &mut p,
+        &format!(
+            "+50\n:p=2\n:t=S\n:z=SECRET\n+10 M1\n:p=1\n:t=M\n:z=HAND\n{}",
+            play(10)
+        ),
+    );
+    feed(&mut t, vec![turn(4, 2), turn(5, 1)]);
+    log(
+        &mut t,
+        &mut p,
+        &format!(
+            "@10 HEALTH=2\n@10 DAMAGE=2\n+20 AOE\n:p=1\n:t=S\n:z=HAND\n{}",
+            play(20)
+        ),
     );
     assert!(
         !t.cs.active_secrets[&50].contains("ULD_152"),
@@ -751,23 +756,13 @@ fn b2_17_dying_actor_minion_does_not_count() {
 /// 休眠随从同理（Flames of Infinity 回合结束时要我方有随从）。
 #[test]
 fn b2_17_dormant_actor_minion_does_not_count() {
-    let mut t = started(vec![minion("M1", 11, &[], &[])], "HERO_01");
-    feed(
+    let (mut t, mut p) = begun(vec![minion("M1", 11, &[], &[])], "HERO_01");
+    log(
         &mut t,
-        vec![
-            zone(50, "", 2, "HAND", "SECRET"),
-            with(
-                zone(10, "M1", 1, "SETASIDE", "PLAY"),
-                "dormant",
-                json!(true),
-            ),
-            json!({
-                "type": "entityTag", "entityId": 10, "controller": 1, "cardId": "M1",
-                "tag": "DORMANT", "value": 1, "cardType": "MINION", "zone": "PLAY"
-            }),
-            turn(4, 2),
-        ],
+        &mut p,
+        "+50\n:p=2\n:t=S\n:z=SECRET\n+10 M1\n:p=1\n:t=M\n:DORMANT=1\n:z=PLAY\n@10 DORMANT=1",
     );
+    feed(&mut t, vec![turn(4, 2)]);
     assert!(
         !t.cs.active_secrets[&50].contains("END_024"),
         "休眠随从不算：{:?}",
@@ -798,8 +793,12 @@ fn b2_20_prepared_marker_on_opp_hand_card() {
         entity_tags(&events, "PREPARE_REVEALED"),
         vec![(&80, &1), (&80, &0)]
     );
-    let mut t = started(Vec::new(), "HERO_01");
-    t.feed_power_events(&events, false, true);
+    let (mut t, mut p) = begun(Vec::new(), "HERO_01");
+    log(
+        &mut t,
+        &mut p,
+        "+80\n:p=2\n:z=HAND\n>DECK_ACTION 80 0\n@80 PREPARE_REVEALED=1\n@80 PREPARE=0\n@80 PREPARE_REVEALED=0\n.",
+    );
     let hand = t.opp_vm().hand;
     assert_eq!(hand.len(), 1);
     assert_eq!(
@@ -808,7 +807,7 @@ fn b2_20_prepared_marker_on_opp_hand_card() {
         "PREPARE_REVEALED 1→0 后标记仍在"
     );
     // 打出后标记随牌离手
-    feed(&mut t, vec![played(80, "", 2, "PLAY")]);
+    log(&mut t, &mut p, &play(80));
     assert!(!t.cs.opp_prepared.contains(&80));
 }
 
@@ -858,7 +857,7 @@ fn b2_21_parser_forwards_herald_amount() {
 
 #[test]
 fn b2_21_kindred_shows_last_turn_types_and_schools() {
-    let mut t = started(
+    let (mut t, mut p) = begun(
         vec![
             minion("BEAST1", 11, &["BEAST"], &[]),
             minion("AMAL", 12, &["ALL"], &[]),
@@ -868,21 +867,26 @@ fn b2_21_kindred_shows_last_turn_types_and_schools() {
         "HERO_01",
     );
     t.deck.add(14, 2);
-    feed(
+    log(
         &mut t,
-        vec![
-            played(10, "BEAST1", 1, "PLAY"),
-            played(11, "FIRE1", 1, "PLAY"),
-            // 召唤不算打出
-            zone(12, "AMAL", 1, "SETASIDE", "PLAY"),
-        ],
+        &mut p,
+        &format!(
+            "+10 BEAST1\n:p=1\n:t=M\n:z=HAND\n{}\n+11 FIRE1\n:p=1\n:t=S\n:z=HAND\n{}\n+12 AMAL\n:p=1\n:t=M\n:z=SETASIDE\n@12 z=PLAY",
+            play(10),
+            play(11)
+        ),
     );
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(
         vm.my_kindred_races, None,
         "本回合打出的要到下回合才算「上一回合」"
     );
-    feed(&mut t, vec![turn(4, 2), played(20, "BEAST1", 2, "PLAY")]);
+    feed(&mut t, vec![turn(4, 2)]);
+    log(
+        &mut t,
+        &mut p,
+        &format!("+20 BEAST1\n:p=2\n:t=M\n:z=HAND\n{}", play(20)),
+    );
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_kindred_races, Some(vec!["BEAST".to_owned()]));
     assert_eq!(vm.my_kindred_schools, Some(vec!["FIRE".to_owned()]));
@@ -897,7 +901,7 @@ fn b2_21_kindred_shows_last_turn_types_and_schools() {
 
 #[test]
 fn b2_21_rafaam_counts_distinct_rafaams_played() {
-    let mut t = started(
+    let (mut t, mut p) = begun(
         vec![
             minion("TIME_005", 500, &[], &["BATTLECRY"]),
             minion("TIME_005t1", 501, &[], &[]),
@@ -906,13 +910,15 @@ fn b2_21_rafaam_counts_distinct_rafaams_played() {
         "HERO_01",
     );
     t.deck.add(500, 1);
-    feed(
+    log(
         &mut t,
-        vec![
-            played(10, "TIME_005t1", 1, "PLAY"),
-            played(11, "TIME_005t1", 1, "PLAY"),
-            played(12, "TIME_005t2", 1, "PLAY"),
-        ],
+        &mut p,
+        &format!(
+            "+10 TIME_005t1\n:p=1\n:t=M\n:z=HAND\n{}\n+11 TIME_005t1\n:p=1\n:t=M\n:z=HAND\n{}\n+12 TIME_005t2\n:p=1\n:t=M\n:z=HAND\n{}",
+            play(10),
+            play(11),
+            play(12)
+        ),
     );
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_rafaam, Some(2), "同一个拉法姆打两次只算一次");
