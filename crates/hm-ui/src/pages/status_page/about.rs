@@ -6,7 +6,7 @@
 //! `ul.about-sources > li[data-source-key]` → 反馈方式；动作「检查更新」（更新源合法时）/「反馈」由说明框插在
 //! 「关闭」之前。
 
-use hm_contract::ipc::{AboutInfo, IpcOpenResult, IpcReply};
+use hm_contract::ipc::{AboutInfo, IpcReply};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Value};
@@ -87,8 +87,11 @@ fn dir_row(
     body.on_click(&button, move || {
         let failed = failed.clone();
         spawn_local(async move {
-            let res =
-                bridge::cmd::<Value, IpcOpenResult>("open-app-dir", &json!({ "kind": kind })).await;
+            let res = bridge::call("open-app-dir", json!({ "kind": kind }))
+                .await
+                .and_then(|v| {
+                    bridge::decode_reply_with("open-app-dir", &v, crate::tree_de::open_result)
+                });
             let ok = match res {
                 Ok(reply) => reply.ok,
                 Err(err) => {

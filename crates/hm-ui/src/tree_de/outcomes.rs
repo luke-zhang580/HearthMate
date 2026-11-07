@@ -1,7 +1,9 @@
-//! 单层的操作结论回包（另存、清空战绩、备份、换令牌、选图、Twitch 授权、状态流订阅）的树读取器；字段平铺，缺省规则照契约。
+//! 单层的操作结论回包（另存、清空战绩、备份、换令牌、选图、Twitch 授权、状态流订阅，状态页的打开目录、选安装目录、
+//! 切界面模式、重查 log.config、导出诊断包）的树读取器；字段平铺，缺省规则照契约。
 
 use hm_contract::ipc::{
-    BackupDataReply, ClearMatchesReply, IpcSavedPath, RotateHttpOverlayTokenReply,
+    BackupDataReply, ClearMatchesReply, DiagnosticsExportReply, IpcOpenResult, IpcSavedPath,
+    PickHsInstallDirReply, RecheckLogConfigReply, RotateHttpOverlayTokenReply, SetUiModeReply,
     SkinPickImageReply, StateStreamSubscribed, TwitchAuthReply,
 };
 use serde_json::{Error, Value};
@@ -83,6 +85,53 @@ pub(crate) fn stream_subscribed(v: &Value) -> Result<StateStreamSubscribed, Erro
         ok: f.req("ok")?,
         format: f.req("format")?,
         sub: f.req("sub")?,
+    })
+}
+
+pub(crate) fn open_result(v: &Value) -> Result<IpcOpenResult, Error> {
+    let f = Fields::of(v, "IpcOpenResult")?;
+    Ok(IpcOpenResult {
+        ok: f.req("ok")?,
+        error: f.opt("error")?,
+    })
+}
+
+pub(crate) fn pick_hs_dir(v: &Value) -> Result<PickHsInstallDirReply, Error> {
+    let f = Fields::of(v, "PickHsInstallDirReply")?;
+    Ok(PickHsInstallDirReply {
+        ok: f.req("ok")?,
+        error: f.opt("error")?,
+        path: f.opt("path")?,
+    })
+}
+
+pub(crate) fn set_ui_mode(v: &Value) -> Result<SetUiModeReply, Error> {
+    let f = Fields::of(v, "SetUiModeReply")?;
+    Ok(SetUiModeReply {
+        ok: f.req("ok")?,
+        snapshot_skipped: f.req("snapshotSkipped")?,
+        apply_errors: f.opt("applyErrors")?,
+    })
+}
+
+pub(crate) fn recheck_log_config(v: &Value) -> Result<RecheckLogConfigReply, Error> {
+    let f = Fields::of(v, "RecheckLogConfigReply")?;
+    Ok(RecheckLogConfigReply {
+        ok: f.req("ok")?,
+        error: f.opt("error")?,
+        changed: f.req("changed")?,
+        path: f.opt("path")?,
+        config: f.req("config")?,
+    })
+}
+
+pub(crate) fn diagnostics_export(v: &Value) -> Result<DiagnosticsExportReply, Error> {
+    let f = Fields::of(v, "DiagnosticsExportReply")?;
+    Ok(DiagnosticsExportReply {
+        ok: f.req("ok")?,
+        path: f.opt("path")?,
+        files: f.opt("files")?,
+        error: f.opt("error")?,
     })
 }
 
@@ -188,5 +237,43 @@ mod tests {
             ),
             Ok(IpcReply::Failed(_))
         ));
+    }
+
+    #[test]
+    fn status_page_replies_keep_their_fields() {
+        check(json!({"ok":true}), open_result);
+        check(json!({"ok":false,"error":"open"}), open_result);
+        check(
+            json!({"ok":true,"error":null,"path":"D:\\Battle.net\\Hearthstone"}),
+            pick_hs_dir,
+        );
+        check(
+            json!({"ok":false,"error":"notHs","path":"C:\\游戏"}),
+            pick_hs_dir,
+        );
+        check(json!({"ok":false,"error":"cancel"}), pick_hs_dir);
+        check(
+            json!({"ok":true,"snapshotSkipped":true,"applyErrors":["overlay","hotkeys"]}),
+            set_ui_mode,
+        );
+        check(json!({"ok":true,"snapshotSkipped":false}), set_ui_mode);
+        check(
+            json!({"ok":true,"error":"write","changed":true,
+                "path":"C:\\Users\\玩家\\AppData\\Local\\Blizzard\\Hearthstone\\log.config",
+                "config":"[Power]\nLogLevel=1\n"}),
+            recheck_log_config,
+        );
+        check(
+            json!({"ok":true,"error":null,"changed":false,"path":null,"config":""}),
+            recheck_log_config,
+        );
+        check(
+            json!({"ok":true,"path":"诊断/~","files":["host.log","settings.json"]}),
+            diagnostics_export,
+        );
+        check(
+            json!({"ok":false,"error":"unavailable"}),
+            diagnostics_export,
+        );
     }
 }

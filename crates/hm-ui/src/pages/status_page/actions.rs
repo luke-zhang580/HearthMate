@@ -7,14 +7,11 @@
 //! 命令失败（桥拒绝 / 回包解不开）一律先 [`bridge::report_error`] 落宿主日志，再按 TS 给反馈；写设置 / 切模式的
 //! 失败信封（`ok: false`）同样落日志（[`report_refused`]，NEW-hmui-b2-01）。
 
-use hm_contract::ipc::{
-    DiagnosticsExportReply, IpcOpenResult, IpcReply, PickHsInstallDirReply, RecheckLogConfigReply,
-    SetUiModeReply, SetUiModeRequest, UiModeSource,
-};
+use hm_contract::ipc::{IpcReply, SetUiModeRequest, UiModeSource};
 use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone, UiText};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::about::open_about;
@@ -24,6 +21,7 @@ use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
 use crate::pages::{go_settings, lang_or_default};
 use crate::ui_text;
+use crate::value_de::ObjDe;
 
 /// 状态页各处动作共用的句柄（全是 `Copy`）：上下文 + 三颗结论条常驻按钮的 loading 态（行上的同类动作
 /// 也让对应的常驻按钮转圈，同 TS `runRefreshCards` 按 id 取 `#btn-refresh-cards`）。
@@ -83,26 +81,33 @@ fn err_text(dict: &I18n, err: &BridgeError) -> String {
     crate::fatal::error_text(&text, crate::fatal::DETAIL_MAX_CHARS)
 }
 
-/// 发一条宿主命令（入参一律是 JSON 值：`Value::Null` = 不带参数），失败先落宿主日志。
-async fn call<Resp: serde::de::DeserializeOwned>(
+/// 发一条宿主命令（入参一律是 JSON 值：`Value::Null` = 不带参数），回包树交给 `data` 读（`tree_de` 的读取器），
+/// 失败先落宿主日志。
+async fn call<T>(
     name: &str,
     args: Value,
-) -> Result<Resp, BridgeError> {
-    let res = bridge::cmd::<Value, Resp>(name, &args).await;
+    data: fn(&Value) -> Result<T, serde_json::Error>,
+) -> Result<T, BridgeError> {
+    let res = bridge::call(name, args)
+        .await
+        .and_then(|v| bridge::decode_reply_with(name, &v, data));
     if let Err(err) = &res {
         bridge::report_error(name, err);
     }
     res
 }
 
-/// 同 [`call`]，回包是「数据或失败信封」：在回包树上按变体试（[`bridge::cmd_reply`]），不把 `IpcReply` 交给 [`call`]——
-/// 那会经 `IpcReply` 手写的 `Deserialize`，给 `T` 连同 `IpcResult` / `UiText` 再编一份 serde_json `&Value` 后端
-/// （r15-size-main，同悬浮层 r15 s3-size）。成败、变体、报错文本不变（`bridge` 单测对拍）。
-async fn call_reply<T: serde::de::DeserializeOwned>(
+/// 同 [`call`]，回包是「数据或失败信封」：在回包树上按变体试（[`bridge::decode_ipc_reply_with`]），不把 `IpcReply`
+/// 交给 [`call`]——那会经 `IpcReply` 手写的 `Deserialize`，给 `T` 连同 `IpcResult` / `UiText` 再编一份 serde_json
+/// `&Value` 后端。成败、变体、报错文本不变（`bridge` 单测对拍）。
+async fn call_reply<T>(
     name: &str,
     args: Value,
+    data: fn(&Value) -> Result<T, serde_json::Error>,
 ) -> Result<IpcReply<T>, BridgeError> {
-    let res = bridge::cmd_reply::<Value, T>(name, &args).await;
+    let res = bridge::call(name, args)
+        .await
+        .and_then(|v| bridge::decode_ipc_reply_with(name, &v, data));
     if let Err(err) = &res {
         bridge::report_error(name, err);
     }
@@ -265,7 +270,7 @@ pub(crate) fn refresh_cards(env: Env) {
     busy.set(true);
     let tr = env.ctx.tr;
     spawn_local(async move {
-        let res = call_reply::<()>(REFRESH_CARDS, Value::Null).await;
+        let res = call_reply(REFRESH_CARDS, Value::Null, |v| <()>::deserialize(ObjDe(v))).await;
         busy.set(false);
         let short = match res {
             Ok(IpcReply::Data(())) => return,
@@ -332,7 +337,12 @@ pub(crate) fn export_diagnostics(env: Env) {
     busy.set(true);
     let tr = env.ctx.tr;
     spawn_local(async move {
-        let res = call::<DiagnosticsExportReply>(EXPORT_DIAGNOSTICS, Value::Null).await;
+        let res = call(
+            EXPORT_DIAGNOSTICS,
+            Value::Null,
+            crate::tree_de::diagnostics_export,
+        )
+        .await;
         busy.set(false);
         let dict = tr.now();
         let error = match res {
@@ -390,7 +400,7 @@ async fn open_dir(
     if let Some(busy) = busy {
         busy.set(true);
     }
-    let res = call::<IpcOpenResult>(name, args).await;
+    let res = call(name, args, crate::tree_de::open_result).await;
     if let Some(busy) = busy {
         busy.set(false);
     }
@@ -434,7 +444,7 @@ pub(crate) fn toggle_preview(env: Env) {
 
 /// 「重新选择」安装目录（TS `repickHsPath`）：与设置页「浏览…」同一条命令，结果走 toast。
 async fn repick_hs_path(tr: Tr) {
-    let res = call::<PickHsInstallDirReply>(PICK_HS_DIR, Value::Null).await;
+    let res = call(PICK_HS_DIR, Value::Null, crate::tree_de::pick_hs_dir).await;
     let dict = tr.now();
     let reply = match res {
         Ok(reply) => reply,
@@ -475,8 +485,13 @@ async fn repick_hs_path(tr: Tr) {
 async fn recheck(ctx: AppCtx) {
     let tr = ctx.tr;
     // 重算失败不挡住后面的刷新（TS 同）；失败已落宿主日志
-    let _rechecked = call_reply::<RecheckLogConfigReply>(RECHECK_LOG_CONFIG, Value::Null).await;
-    let snapshot = match call::<Value>("get-state", Value::Null).await {
+    let _rechecked = call_reply(
+        RECHECK_LOG_CONFIG,
+        Value::Null,
+        crate::tree_de::recheck_log_config,
+    )
+    .await;
+    let snapshot = match call("get-state", Value::Null, |v| Ok(v.clone())).await {
         Ok(v) if v.get("hs").is_some() => v,
         Ok(_) | Err(_) => {
             toast(ToastKind::Err, save_failed(tr));
@@ -518,7 +533,13 @@ const LOG_CONFIG_PATH_HINT: &str = "%LOCALAPPDATA%\\Blizzard\\Hearthstone\\log.c
 
 /// 「复制配置」（TS `copyLogConfig`）：向宿主要所需配置全文与路径，放进剪贴板并告诉用户粘贴到哪。
 async fn copy_log_config(tr: Tr) {
-    let reply = match call_reply::<RecheckLogConfigReply>(RECHECK_LOG_CONFIG, Value::Null).await {
+    let reply = match call_reply(
+        RECHECK_LOG_CONFIG,
+        Value::Null,
+        crate::tree_de::recheck_log_config,
+    )
+    .await
+    {
         Ok(IpcReply::Data(reply)) if !reply.config.is_empty() => Some(reply),
         Ok(_) | Err(_) => None,
     };
@@ -557,7 +578,7 @@ struct UiModeArgs {
 pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
     let failed_key = ui_mode_failed_key(payload.source);
     let args = UiModeArgs { payload };
-    let res = bridge::cmd_reply::<UiModeArgs, SetUiModeReply>(SET_UI_MODE, &args).await;
+    let res = bridge::cmd_reply_with(SET_UI_MODE, &args, crate::tree_de::set_ui_mode).await;
     match res {
         Ok(IpcReply::Data(reply)) => {
             // 「恢复上次设置」快照放不下：这次不可回滚，要让用户知道（TS `toast.snapshotTooLarge`）
