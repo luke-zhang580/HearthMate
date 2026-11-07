@@ -466,7 +466,7 @@
 <circle cx="10" cy="10" r="5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </symbol>
 
-<!-- ===== Added for FINAL-SPEC v1.1 §2.4 清单补齐（6 枚） ===== -->
+<!-- ===== Toolbar & Hearthstone extras ===== -->
 
 <symbol id="i-sliders" viewBox="0 0 20 20">
 <line x1="3" y1="6" x2="17" y2="6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>

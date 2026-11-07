@@ -1,6 +1,6 @@
 //! 皮肤引擎（WASM 重写批 3，M-08；台账 `ir2/raw/C.md` §1.1 M-08 行 / §5.1 批 3 行）：**纯函数、无 IO**。
 //!
-//! 原在渲染层 `src/shared/skin.ts`（FINAL-SPEC v1.1 §7）：颜色解析 / 对比度 / 高级层 JSON 校验 /
+//! 原在渲染层 `src/shared/skin.ts`（令牌取值见 UI-DESIGN-SPEC §2.1）：颜色解析 / 对比度 / 高级层 JSON 校验 /
 //! 简单层 → 完整皮肤派生 / `--hm-*` 令牌表 / 内置预设 / 职业色 / 局内 alpha 钳制。下沉到这里之后：
 //!
 //! - **宿主**（`hm-app`，经 `hm_core::skin` 重导出）每次皮肤设置变化算一份 [`SkinFrameVM`]，随低频分片

@@ -4,7 +4,7 @@
 
 /* ===== 设计令牌 =====
    全表（--hm-* / 旧名派生 / --klass 职业表 / 稀有度宝石 / 压层常量 --z-*）统一收口到
-   ./tokens.css（FINAL-SPEC v1.1 §2.1 A–C 段），overlay.html 在本文件之前引入。
+   ./tokens.css 的 A–C 段（UI-DESIGN-SPEC §2.1），overlay.html 在本文件之前引入。
    本文件不再复制任何 token 定义，只写「悬浮层页面级布局 + 本文件独有的业务 class」。
 
    压层设计（三档，由低到高；常量在 tokens.css）：

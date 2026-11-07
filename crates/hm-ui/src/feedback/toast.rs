@@ -1,4 +1,4 @@
-//! Toast（FINAL-SPEC v1.1 §4.3 四通道之一；统一通知宿主）。
+//! Toast（四种反馈通道之一，另三种是行内提示、横幅与对话框；统一通知宿主）。
 //!
 //! DOM：`#toast-host > .toast.<kind>[role=status][aria-live]` → `svg.ic.lg.f` 状态图标 + `span.txt`
 //! + 可选 `button.action` + 常驻条的 `button.close`（`svg.ic.sm` 关闭图标）；样式在

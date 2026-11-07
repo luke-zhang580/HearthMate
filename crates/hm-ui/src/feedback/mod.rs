@@ -1,4 +1,4 @@
-//! M-09 反馈通道（台账 C.md §1.1 M-09；FINAL-SPEC v1.1 §4.3 四通道）：toast、确认框、说明框。
+//! M-09 反馈通道（台账 C.md §1.1 M-09）：toast、确认框、说明框。
 //!
 //! 页面只用函数接口（WASM-BRIEF-w1 §2 约定签名）：
 //! - [`toast`] / [`toast_with_action`]（另有全参数的 [`toast_opts`]：常驻条等）；档位 [`ToastKind`] 五态

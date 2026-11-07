@@ -1,11 +1,11 @@
 //! 公共卡牌行：`src/renderer/src/shared/cardRow.ts` 的 `buildCardRow` 移植（WASM 批 1，w1-cards）。
 //!
-//! DOM 与 TS 逐节点一致，槽位按 FINAL-SPEC v1.1 §6.3 固定为
+//! DOM 与 TS 逐节点一致，槽位按 UI-DESIGN-SPEC §3.3 固定为
 //! `[.shade][.gem][.name > span][.marks][.cnt][.pct]`（`.marks` 只在有标记时出现，`.pct` 只在调用方要这一列
 //! 时出现）；样式表原样复用，卡图铺法全在 CSS（`tokens.css` 的 `.shade { --art-w }` 与贴右等比、主窗
 //! `main.css` 的 `.deck-row` 按行宽 cover），这里只写 `background-image`（CSSOM，CSP 安全）。
 //!
-//! 语义五通道（§6.5）的落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
+//! 语义五通道（同在 §3.3）的落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
 //! marks 槽同色图标；③ 费用变化 `.gem.cost-down / .cost-up`；④ 不可用 `.depleted / .excluded / .guessSeen`；
 //! ⑤ 焦点 `.arena-offer-best` + `.cnt.best`。marks 槽优先级：
 //! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」（IR-H2-06）。

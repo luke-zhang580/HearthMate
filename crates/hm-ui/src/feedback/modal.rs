@@ -1,4 +1,4 @@
-//! 确认对话框（FINAL-SPEC v1.1 §4.3；TS `ui/modal.ts` 的宿主节点）。说明框 `dialog#hm-info` 在 `feedback::info`。
+//! 确认对话框（TS `ui/modal.ts` 的宿主节点）。说明框 `dialog#hm-info` 在 `feedback::info`。
 //!
 //! 对话框结构：`dialog#hm-modal.hm-modal`（`h2#hm-modal-title` / `p#hm-modal-body` /
 //! 隐藏的 `input#hm-modal-input` / `.actions` 里「取消」`#hm-modal-cancel` +「确认」
@@ -6,7 +6,7 @@
 //!
 //! 行为同 TS `confirmModal`：
 //! - `true` = 点了确认；Esc（原生 `close` 事件）/ 取消 / 点遮罩都算 `false`；
-//! - **默认聚焦「取消」**（破坏性动作不该一个回车就执行，§4.3）；
+//! - **默认聚焦「取消」**（破坏性动作不该一个回车就执行）；
 //! - 点遮罩按坐标判：`showModal()` 下框内 padding 的点击 target 同样是 dialog 本体，落在包围盒外才算
 //!   遮罩（D1-04）；
 //! - 同一时刻只允许一个：已开着就直接回 `false`；

@@ -467,7 +467,7 @@ fn ensure_banner(doc: &web_sys::Document, dismiss_label: &str) -> Option<BannerN
     }
     let banner = doc.create_element("div").ok()?;
     banner.set_id("fatal-banner");
-    // FINAL-SPEC §4.3「Banner」：.banner.err；旧类名 .fatal-banner 保留（各窗口 CSS 与测试都认它）
+    // 两窗共用的横幅 .banner + 状态类 .err（tokens.css）；旧类名 .fatal-banner 保留（各窗口 CSS 与测试都认它）
     banner.set_class_name("banner err fatal fatal-banner hidden");
     banner.set_attribute("role", "alert").ok()?;
     if let Some(html) = banner.dyn_ref::<web_sys::HtmlElement>() {

@@ -1,4 +1,4 @@
-/* 设计令牌统一收口到 ./tokens.css（FINAL-SPEC v1.1 §2.1），本文件一律直接用 --hm-* 令牌名。
+/* 设计令牌统一收口到 ./tokens.css（UI-DESIGN-SPEC §2.1），本文件一律直接用 --hm-* 令牌名。
    旧名别名（--surface / --text / --border / --accent / --radius-sm …）的最后一批引用
    2026-09-23 随 D1-15 迁移完毕并整体删除（2026-09-19 用户裁决：零引用的旧名一律清除）。
 

@@ -1,4 +1,4 @@
-//! 皮肤 token 注入（主窗注入点，FINAL-SPEC v1.1 §7.5；TS `renderer/src/skin.ts`）。
+//! 皮肤 token 注入（主窗注入点，UI-DESIGN-SPEC §2.1；TS `renderer/src/skin.ts`）。
 //!
 //! **批 3 起皮肤单源**：令牌表与宿主属性不再由前端派生，直接应用宿主下发的 `AppState.skin`
 //! （`hm_contract::skin::SkinFrameVM`，r10 w3-host-skin；宿主按皮肤输入指纹只在变化时随低频分片 `skin` 重发）：

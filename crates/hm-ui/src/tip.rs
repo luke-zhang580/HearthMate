@@ -1,4 +1,4 @@
-//! 自绘 tooltip `#hm-tip` 的两窗共用核心（TS `ui/tip.ts`，FINAL-SPEC v1.1 §6.10 / §8）：
+//! 自绘 tooltip `#hm-tip` 的两窗共用核心（TS `ui/tip.ts`；提示只承接「更多」，见 UI-DESIGN-SPEC §1 第 4 条）：
 //!
 //! 一处文档级委托接管 `[data-tip] / [data-tip-kv] / [data-tip-legend] / [data-tip-title]` 三种模板（文本 / 键值表 /
 //! 图例列表），350 ms 延迟，贴锚点上方居中、越界翻到下方并夹进视口；hover 期间摘掉原生 `title`（移开装回）；
