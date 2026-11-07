@@ -3,7 +3,7 @@
 HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR + trunk + 手写 wasm-bindgen 桥（仍经
 `window.__TAURI__`），依赖宿主共用的契约 crate `hm-contract`。批 0（r7-wasm0b）是骨架 + PoC 实测；**批 1**
 （WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
-分享图 M-10（审阅台账 `ir2/raw/C.md` §5.1，仓库外）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗、r15 起悬浮层与独立面板都由本 crate 出货**，TS 主窗与 TS 悬浮层已在 r15 删除。
+分享图 M-10；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗、r15 起悬浮层与独立面板都由本 crate 出货**，TS 主窗与 TS 悬浮层已在 r15 删除。
 
 **已接入构建、发布与 CI**（r13 w3-switch；现行的装配、CSP、回退与 CI 见 [docs/rust/02-装配现状与出包.md](../../docs/rust/02-装配现状与出包.md) §7 / §8）：`tauri.conf.json`
 主窗 url 是 `index.html`，`beforeBuildCommand` / `beforeDevCommand` 是 `cargo xtask build-ui [--dev]`（调 trunk）→ `cargo xtask stage-tauri` →
@@ -109,7 +109,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 `overlay.html`（宿主 `windows.rs` 的 `OVERLAY_PAGE`），`cargo xtask build-ui` / `stage-tauri` / `verify-production-build` 恒构建、装配、核对本包产物。
 
 - **入口**：`overlay::page(params, ready)`（签名同 PoC，`lib.rs` 不改）。PoC 的 `DeckStore` / 宽松镜像类型 / 合成帧与
-  `fixtures/deck-frame.json` 已删。模块与归属表见 `src/overlay/mod.rs` 头注释。
+  它的 JSON 夹具已删。模块与归属表见 `src/overlay/mod.rs` 头注释。
 - **整帧**：悬浮层投影 `overlay::frame::OverlayState`（`AppState` 32 个顶层键里的 24 个；`counters` / `metaStats` 是瘦身结构）。
   合帧器只拷 `OVERLAY_FRAME_KEYS`（`state::Frame::KEYS`）；受众不声明，宿主按窗口 label 给全量。
 - **上下文**：`overlay::ctx::use_overlay()` → `OverlayCtx { state, tr, solo, frame, ui }`。面板读 `ctx.frame.<子树>`（`Memo`，
@@ -244,7 +244,7 @@ HM_UI_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY cargo xtask build-ui --measure
   （单测都在库里；合帧器、路由、导航可见性、i18n 复数、皮肤 token 清洗、toast 叠放、tooltip 落位等；只测不碰 DOM 的函数）。
 - 格式：hm-ui 不在根工作区，根目录的 `cargo fmt --all` 管不到它，在 `crates/hm-ui` 里单独 `cargo fmt`。
 - 全局类型擦除（Leptos `--cfg erase_components`）经用户 10-07 决定不启用（结构性重建约 2 倍耗时 / DOM 变更约
-  5 倍），出处：w-size 报告 `impl/r9/reports/w-size.md` §3.3 / §5 / §10.5（审阅归档，仓库外）。
+  5 倍），裁决见 [ROADMAP](../../docs/ROADMAP.md) §4 D9。
 
 ### 3. 体积
 
@@ -267,14 +267,14 @@ gzip -9 -n -c dist/hm-ui-overlay_bg.wasm | wc -c     # 悬浮层包
 先出**测量包**（上文「测量包（W10）」：`cargo xtask build-ui --measure`）；出货包里没有回放驱动与
 `#hm-perf`，场景会一直等到超时。
 用 `crates/hm-browser`（无头 Chrome 经 CDP，chromiumoxide；替代已删的 `tools/measure.mjs` 与 playwright-core），
-Chrome 由 `HM_CHROMIUM` 指定（未设时在 PATH 里找 chrome / chromium；`<审阅归档>` 指仓库外的审阅归档根目录）：
+Chrome 由 `HM_CHROMIUM` 指定（未设时在 PATH 里找 chrome / chromium）：
 
 ```bash
 cd <worktree>
 cargo build --manifest-path crates/hm-browser/Cargo.toml
 HM_CHROMIUM=<chrome 可执行文件> \
 $HM_HEAVY crates/hm-browser/target/debug/hm-browser measure --dist crates/hm-ui/dist --runs 3 \
-  --out <审阅归档>/hearthmate-2026-09-23/impl/r7/hm-ui-perf.json
+  --out <输出文件>.json
 ```
 
 - 每个场景（page × mode）开一个新上下文（1280×800、dpr 1、深色），等 `#hm-perf[data-state="done"]`（缺省 600 帧 +
