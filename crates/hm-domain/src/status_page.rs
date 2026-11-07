@@ -781,17 +781,21 @@ fn store_line(hs: &HsVM) -> Option<Line> {
         .filter(|d| !d.is_empty())
         .collect();
     let joined = details.join("\n");
-    Some(
-        Line::new(
-            StatusTone::Err,
-            UiText::join_key(
-                issues.iter().map(store_issue_text).collect(),
-                "list.sepClause",
-            ),
-        )
-        .act(act(StatusActionKind::OpenBackups, "act.openBackup"))
-        .tip(tip_of(Some(joined.as_str()))),
-    )
+    let mut line = Line::new(
+        StatusTone::Err,
+        UiText::join_key(
+            issues.iter().map(store_issue_text).collect(),
+            "list.sepClause",
+        ),
+    );
+    if issues.iter().any(|issue| issue.store != StoreKind::Config) {
+        line = line.act(act(StatusActionKind::OpenBackups, "act.openBackup"));
+    }
+    // 配置文件就在用户数据目录，没有备份可看
+    if issues.iter().any(|issue| issue.store == StoreKind::Config) {
+        line = line.act(act(StatusActionKind::OpenDataDir, "act.openDataDir"));
+    }
+    Some(line.tip(tip_of(Some(joined.as_str()))))
 }
 
 /// `StoreKind` 的线上字面量（`status.store.<store>` 的后缀）。
@@ -3402,7 +3406,7 @@ mod tests {
     }
 
     /// `storeIssueText`（`app.ts`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 不是合法 JSON / 配置文件读不了 /
-    /// 恢复失败；存档行 err +「打开备份目录」，原文进悬停。
+    /// 恢复失败；存档行 err，数据类问题挂「打开备份目录」、配置文件类挂「打开数据目录」，两类都有时两个都挂，原文进悬停。
     #[test]
     fn store_issue_texts() {
         let issue = |store: StoreKind, kind: StoreIssueKind| StoreIssue {
@@ -3475,6 +3479,23 @@ mod tests {
         let row = fx.row("st-store").expect("露出");
         assert!(!render(&row.text).contains("EOF"), "解析报错只进悬停");
         assert_eq!(tip(&row), json.detail.as_deref().unwrap_or_default());
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::OpenDataDir, "act.openDataDir", None)],
+            "配置文件就在用户数据目录，没有备份可看"
+        );
+        fx.hs.store_issues = Some(vec![
+            issue(StoreKind::Arena, StoreIssueKind::ArchiveFailed),
+            json.clone(),
+        ]);
+        let row = fx.row("st-store").expect("露出");
+        assert_eq!(
+            labels(&row.actions),
+            vec![
+                (StatusActionKind::OpenBackups, "act.openBackup", None),
+                (StatusActionKind::OpenDataDir, "act.openDataDir", None),
+            ]
+        );
     }
 
     /// 战绩落库队列（T-02）：重试中 warn；永久失败 / spill 异常 err，spill 原因换短因、原文进悬停；动作打开数据目录。
