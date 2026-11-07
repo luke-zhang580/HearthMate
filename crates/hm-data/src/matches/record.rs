@@ -859,17 +859,7 @@ pub struct TodayRecord {
 #[must_use]
 #[cfg(test)]
 fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> TodayRecord {
-    let rows: Vec<_> = records
-        .iter()
-        .map(|r| hm_core::tracker::match_::SessionRow {
-            ts: r.ts,
-            result: r.result.clone(),
-            bg_place: r.bg_place,
-            bg_rating: r.bg_rating,
-            duo: hm_core::game_type::is_battlegrounds_duo(r.game_type.as_deref()),
-            battlegrounds: is_battlegrounds_type(r.game_type.as_deref()),
-        })
-        .collect();
+    let rows: Vec<hm_core::tracker::match_::SessionRow> = records.iter().map(Into::into).collect();
     today_record_from_session(&rows, now_ms, tz)
 }
 

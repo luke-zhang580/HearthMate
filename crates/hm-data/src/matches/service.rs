@@ -181,20 +181,7 @@ impl MatchService {
                     }
                 })
                 .collect();
-            let session = store
-                .records()
-                .iter()
-                .map(|r| SessionRow {
-                    ts: r.ts,
-                    result: r.result.clone(),
-                    bg_place: r.bg_place,
-                    bg_rating: r.bg_rating,
-                    duo: hm_core::game_type::is_battlegrounds_duo(r.game_type.as_deref()),
-                    battlegrounds: hm_core::game_type::is_battlegrounds_type(
-                        r.game_type.as_deref(),
-                    ),
-                })
-                .collect();
+            let session = store.records().iter().map(SessionRow::from).collect();
             (
                 Arc::new(matches),
                 Arc::new(ArenaMatchRow::from_records(store.records())),

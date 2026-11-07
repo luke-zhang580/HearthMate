@@ -291,6 +291,179 @@ impl Tracker {
     }
 }
 
+/* ═══════════ 今日会话摘要（archive/electron-ts:src/main/sessionRecap.ts） ═══════════ */
+
+/// 已发布的会话战绩行（[`session_recap_from`] 的输入）；不包含备注、回放与持久化扩展字段。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionRow {
+    pub ts: i64,
+    pub result: String,
+    pub bg_place: Option<i64>,
+    pub bg_rating: Option<i64>,
+    /// 战棋 Duo 局（B3-11：名次 1–4、独立的 Duo 分，汇总单独分桶）
+    pub duo: bool,
+    /// 战棋局（单人或 Duo；IR-H2-04）：今日胜负 / 连胜不数它（`result` 的「前四记 WON」不算胜），
+    /// 战棋只进单人 / Duo 两个名次桶。`duo = true` 也按战棋算。
+    pub battlegrounds: bool,
+}
+
+impl From<&MatchRecord> for SessionRow {
+    fn from(r: &MatchRecord) -> Self {
+        Self {
+            ts: r.ts,
+            result: r.result.clone(),
+            bg_place: r.bg_place,
+            bg_rating: r.bg_rating,
+            duo: crate::game_type::is_battlegrounds_duo(r.game_type.as_deref()),
+            battlegrounds: crate::game_type::is_battlegrounds_type(r.game_type.as_deref()),
+        }
+    }
+}
+
+/// TS `matchStreakFrom`：从最新记录往回数同结果次数；平局打断。
+fn match_streak_from(rows: &[&SessionRow]) -> Option<StreakVM> {
+    let mut newest = rows.to_vec();
+    // TS 用 `sort((a,b)=>b.ts-a.ts)`：Array.prototype.sort 是稳定排序，`sort_by_key` 同样稳定
+    newest.sort_by_key(|m| std::cmp::Reverse(m.ts));
+    let first = newest.first().copied()?.result.as_str();
+    let result = match first {
+        "WON" => StreakResult::Won,
+        "LOST" => StreakResult::Lost,
+        _ => return None,
+    };
+    let mut count = 0;
+    for m in newest {
+        if m.result != first {
+            break;
+        }
+        count += 1;
+    }
+    (count > 0).then_some(StreakVM { result, count })
+}
+
+/// TS `sessionRecapFrom`：今日会话摘要（本地日历日）。
+///
+/// `local_day_start` 与 [`Tracker::local_offset`] 同一注入口径
+/// （TS 是 `new Date(now).setHours(0,0,0,0)`）。
+#[must_use]
+pub fn session_recap_from(
+    matches: &[SessionRow],
+    now: i64,
+    local_day_start: &dyn Fn(i64) -> i64,
+) -> SessionRecapVM {
+    let start_ts = local_day_start(now);
+    let today: Vec<&SessionRow> = matches.iter().filter(|m| m.ts >= start_ts).collect();
+    let mut wins = 0;
+    let mut losses = 0;
+    let mut tied = 0;
+    let mut solo = BgRecapBucket::new(8);
+    let mut duo = BgRecapBucket::new(4);
+    // IR-H2-04（用户拍板：战棋拆出总胜负）：胜负 / 连胜只数非战棋局；当天只打了战棋时三者全 0，
+    // 界面走空态、只显示战棋指标（与战绩页、悬浮层「今日 W-L」同口径）
+    let mut decided: Vec<&SessionRow> = Vec::with_capacity(today.len());
+    for &m in &today {
+        if !(m.battlegrounds || m.duo) {
+            match m.result.as_str() {
+                "WON" => wins += 1,
+                "LOST" => losses += 1,
+                "TIED" => tied += 1,
+                _ => {}
+            }
+            decided.push(m);
+        }
+        // B3-11：Duo 与单人名次口径不同（1–4 / 1–8）、分数也是两套，分桶统计
+        let bucket = if m.duo { &mut duo } else { &mut solo };
+        bucket.add(m);
+    }
+    let streak = match_streak_from(&decided);
+    SessionRecapVM {
+        wins,
+        losses,
+        tied,
+        streak,
+        bg_games: solo.games,
+        bg_avg_place: solo.avg_place(),
+        bg_places: (solo.games > 0).then(|| solo.places.clone()),
+        bg_top1: (solo.games > 0).then_some(solo.top1),
+        bg_top4: (solo.games > 0).then_some(solo.top_n(4)),
+        bg_rating_delta: solo.rating_delta(),
+        bg_duo_games: (duo.games > 0).then_some(duo.games),
+        bg_duo_avg_place: duo.avg_place(),
+        bg_duo_top1: (duo.games > 0).then_some(duo.top1),
+        bg_duo_top2: (duo.games > 0).then_some(duo.top_n(2)),
+        bg_duo_rating_delta: duo.rating_delta(),
+        // WP-4B（F1-04）：会话回顾的 Duo 名次墙（4 档）
+        bg_duo_places: (duo.games > 0).then(|| duo.places.clone()),
+    }
+}
+
+/// 今日战棋一个模式的累计（B3-11）。
+struct BgRecapBucket {
+    games: i64,
+    sum: i64,
+    top1: i64,
+    places: Vec<i64>,
+    rated: Vec<(i64, i64)>,
+}
+
+impl BgRecapBucket {
+    fn new(slots: usize) -> Self {
+        Self {
+            games: 0,
+            sum: 0,
+            top1: 0,
+            places: vec![0; slots],
+            rated: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, m: &SessionRow) {
+        if let Some(place) = m.bg_place.filter(|p| *p > 0) {
+            self.sum += place;
+            self.games += 1;
+            let slots = self.places.len() as i64;
+            let idx = (place.clamp(1, slots) - 1) as usize;
+            self.places[idx] += 1;
+            if place == 1 {
+                self.top1 += 1;
+            }
+        }
+        if let Some(rating) = m.bg_rating.filter(|r| *r > 0) {
+            self.rated.push((m.ts, rating));
+        }
+    }
+
+    fn top_n(&self, n: usize) -> i64 {
+        self.places.iter().take(n).sum()
+    }
+
+    fn avg_place(&self) -> Option<f64> {
+        (self.games > 0).then(|| (self.sum as f64 / self.games as f64 * 10.0).round() / 10.0)
+    }
+
+    fn rating_delta(&self) -> Option<i64> {
+        if self.rated.len() < 2 {
+            return None;
+        }
+        let mut rated = self.rated.clone();
+        rated.sort_by_key(|(ts, _)| *ts);
+        Some(rated[rated.len() - 1].1 - rated[0].1)
+    }
+}
+
+impl Tracker {
+    /// 今日会话摘要（TS `sessionRecapFrom(matches.list(), now)`）。
+    ///
+    /// 战绩来自 `hm-data::matches`，故由调用方把行喂进来；
+    /// 时钟与本地时区走 [`Tracker`] 上的两个注入点。
+    #[must_use]
+    pub fn session_vm(&self, matches: &[SessionRow]) -> SessionRecapVM {
+        session_recap_from(matches, self.now_ms(), &|ts| {
+            self.local_offset.local_day_start_ms(ts)
+        })
+    }
+}
+
 /// WP-4A（F1-03）：结算写入 `oppArchetype`。
 #[cfg(test)]
 mod archetype_record_tests {
@@ -544,174 +717,9 @@ mod tests {
     }
 }
 
-/* ═══════════ 今日会话摘要（archive/electron-ts:src/main/sessionRecap.ts） ═══════════ */
-
-/// [`session_recap_from`] 需要的战绩行（TS 的
-/// `{ ts, result, bgPlace?, bgRating? }` 结构化子集）。
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct SessionMatchRow<'a> {
-    pub ts: i64,
-    pub result: &'a str,
-    pub bg_place: Option<i64>,
-    pub bg_rating: Option<i64>,
-    /// 战棋 Duo 局（B3-11：名次 1–4、独立的 Duo 分，汇总单独分桶）
-    pub duo: bool,
-    /// 战棋局（单人或 Duo；IR-H2-04）：今日胜负 / 连胜不数它（`result` 的「前四记 WON」不算胜），
-    /// 战棋只进单人 / Duo 两个名次桶。`duo = true` 也按战棋算。
-    pub battlegrounds: bool,
-}
-
-/// TS `matchStreakFrom`：从最新记录往回数同结果次数；平局打断。
-fn match_streak_from(rows: &[SessionMatchRow<'_>]) -> Option<StreakVM> {
-    let mut newest: Vec<&SessionMatchRow<'_>> = rows.iter().collect();
-    // TS 用 `sort((a,b)=>b.ts-a.ts)`：Array.prototype.sort 是稳定排序，`sort_by_key` 同样稳定
-    newest.sort_by_key(|m| std::cmp::Reverse(m.ts));
-    let first = newest.first()?.result;
-    let result = match first {
-        "WON" => StreakResult::Won,
-        "LOST" => StreakResult::Lost,
-        _ => return None,
-    };
-    let mut count = 0;
-    for m in newest {
-        if m.result != first {
-            break;
-        }
-        count += 1;
-    }
-    (count > 0).then_some(StreakVM { result, count })
-}
-
-/// TS `sessionRecapFrom`：今日会话摘要（本地日历日）。
-///
-/// `local_day_start` 与 [`Tracker::local_offset`] 同一注入口径
-/// （TS 是 `new Date(now).setHours(0,0,0,0)`）。
-#[must_use]
-pub fn session_recap_from(
-    matches: &[SessionMatchRow<'_>],
-    now: i64,
-    local_day_start: &dyn Fn(i64) -> i64,
-) -> SessionRecapVM {
-    let start_ts = local_day_start(now);
-    let today: Vec<SessionMatchRow<'_>> = matches
-        .iter()
-        .copied()
-        .filter(|m| m.ts >= start_ts)
-        .collect();
-    let mut wins = 0;
-    let mut losses = 0;
-    let mut tied = 0;
-    let mut solo = BgRecapBucket::new(8);
-    let mut duo = BgRecapBucket::new(4);
-    // IR-H2-04（用户拍板：战棋拆出总胜负）：胜负 / 连胜只数非战棋局；当天只打了战棋时三者全 0，
-    // 界面走空态、只显示战棋指标（与战绩页、悬浮层「今日 W-L」同口径）
-    let mut decided: Vec<SessionMatchRow<'_>> = Vec::with_capacity(today.len());
-    for m in &today {
-        if !(m.battlegrounds || m.duo) {
-            match m.result {
-                "WON" => wins += 1,
-                "LOST" => losses += 1,
-                "TIED" => tied += 1,
-                _ => {}
-            }
-            decided.push(*m);
-        }
-        // B3-11：Duo 与单人名次口径不同（1–4 / 1–8）、分数也是两套，分桶统计
-        let bucket = if m.duo { &mut duo } else { &mut solo };
-        bucket.add(m);
-    }
-    let streak = match_streak_from(&decided);
-    SessionRecapVM {
-        wins,
-        losses,
-        tied,
-        streak,
-        bg_games: solo.games,
-        bg_avg_place: solo.avg_place(),
-        bg_places: (solo.games > 0).then(|| solo.places.clone()),
-        bg_top1: (solo.games > 0).then_some(solo.top1),
-        bg_top4: (solo.games > 0).then_some(solo.top_n(4)),
-        bg_rating_delta: solo.rating_delta(),
-        bg_duo_games: (duo.games > 0).then_some(duo.games),
-        bg_duo_avg_place: duo.avg_place(),
-        bg_duo_top1: (duo.games > 0).then_some(duo.top1),
-        bg_duo_top2: (duo.games > 0).then_some(duo.top_n(2)),
-        bg_duo_rating_delta: duo.rating_delta(),
-        // WP-4B（F1-04）：会话回顾的 Duo 名次墙（4 档）
-        bg_duo_places: (duo.games > 0).then(|| duo.places.clone()),
-    }
-}
-
-/// 今日战棋一个模式的累计（B3-11）。
-struct BgRecapBucket {
-    games: i64,
-    sum: i64,
-    top1: i64,
-    places: Vec<i64>,
-    rated: Vec<(i64, i64)>,
-}
-
-impl BgRecapBucket {
-    fn new(slots: usize) -> Self {
-        Self {
-            games: 0,
-            sum: 0,
-            top1: 0,
-            places: vec![0; slots],
-            rated: Vec::new(),
-        }
-    }
-
-    fn add(&mut self, m: &SessionMatchRow<'_>) {
-        if let Some(place) = m.bg_place.filter(|p| *p > 0) {
-            self.sum += place;
-            self.games += 1;
-            let slots = self.places.len() as i64;
-            let idx = (place.clamp(1, slots) - 1) as usize;
-            self.places[idx] += 1;
-            if place == 1 {
-                self.top1 += 1;
-            }
-        }
-        if let Some(rating) = m.bg_rating.filter(|r| *r > 0) {
-            self.rated.push((m.ts, rating));
-        }
-    }
-
-    fn top_n(&self, n: usize) -> i64 {
-        self.places.iter().take(n).sum()
-    }
-
-    fn avg_place(&self) -> Option<f64> {
-        (self.games > 0).then(|| (self.sum as f64 / self.games as f64 * 10.0).round() / 10.0)
-    }
-
-    fn rating_delta(&self) -> Option<i64> {
-        if self.rated.len() < 2 {
-            return None;
-        }
-        let mut rated = self.rated.clone();
-        rated.sort_by_key(|(ts, _)| *ts);
-        Some(rated[rated.len() - 1].1 - rated[0].1)
-    }
-}
-
-impl Tracker {
-    /// 今日会话摘要（TS `sessionRecapFrom(matches.list(), now)`）。
-    ///
-    /// 战绩来自 `hm-data::matches`，故由调用方把行喂进来；
-    /// 时钟与本地时区走 [`Tracker`] 上的两个注入点。
-    #[must_use]
-    pub fn session_vm(&self, matches: &[SessionMatchRow<'_>]) -> SessionRecapVM {
-        session_recap_from(matches, self.now_ms(), &|ts| {
-            self.local_offset.local_day_start_ms(ts)
-        })
-    }
-}
-
 #[cfg(test)]
 mod session_tests {
-    use super::{session_recap_from, SessionMatchRow};
+    use super::{session_recap_from, SessionRow};
     use crate::log::time::day_start_ms;
     use crate::types::StreakResult;
 
@@ -722,30 +730,30 @@ mod session_tests {
         let now = 1_789_819_200_000; // 2026-09-19T12:00:00Z
         let today = day_start_ms(now);
         let rows = [
-            SessionMatchRow {
+            SessionRow {
                 ts: today - DAY,
-                result: "WON",
-                ..SessionMatchRow::default()
+                result: "WON".into(),
+                ..SessionRow::default()
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: today + 1,
-                result: "LOST",
-                ..SessionMatchRow::default()
+                result: "LOST".into(),
+                ..SessionRow::default()
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: today + 2,
-                result: "WON",
-                ..SessionMatchRow::default()
+                result: "WON".into(),
+                ..SessionRow::default()
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: today + 3,
-                result: "WON",
-                ..SessionMatchRow::default()
+                result: "WON".into(),
+                ..SessionRow::default()
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: today + 4,
-                result: "TIED",
-                ..SessionMatchRow::default()
+                result: "TIED".into(),
+                ..SessionRow::default()
             },
         ];
         let vm = session_recap_from(&rows, now, &day_start_ms);
@@ -762,25 +770,25 @@ mod session_tests {
         let now = 1_789_819_200_000;
         let today = day_start_ms(now);
         let rows = [
-            SessionMatchRow {
+            SessionRow {
                 ts: today + 1,
-                result: "WON",
+                result: "WON".into(),
                 bg_place: Some(1),
                 bg_rating: Some(8000),
                 duo: false,
                 battlegrounds: true,
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: today + 2,
-                result: "WON",
+                result: "WON".into(),
                 bg_place: Some(4),
                 bg_rating: None,
                 duo: false,
                 battlegrounds: true,
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: today + 3,
-                result: "LOST",
+                result: "LOST".into(),
                 bg_place: Some(7),
                 bg_rating: Some(8120),
                 duo: false,
@@ -809,28 +817,28 @@ mod session_tests {
     #[test]
     fn session_recap_wl_and_streak_exclude_battlegrounds() {
         let rows = [
-            SessionMatchRow {
+            SessionRow {
                 ts: 10,
-                result: "WON",
-                ..SessionMatchRow::default()
+                result: "WON".into(),
+                ..SessionRow::default()
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: 20,
-                result: "LOST",
-                ..SessionMatchRow::default()
+                result: "LOST".into(),
+                ..SessionRow::default()
             },
             // 两局最新的战棋都是前四（WON）：旧实现今日 3-1、连胜 2
-            SessionMatchRow {
+            SessionRow {
                 ts: 30,
-                result: "WON",
+                result: "WON".into(),
                 bg_place: Some(2),
                 bg_rating: None,
                 duo: false,
                 battlegrounds: true,
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: 40,
-                result: "WON",
+                result: "WON".into(),
                 bg_place: Some(1),
                 bg_rating: None,
                 duo: true,
@@ -862,33 +870,33 @@ mod session_tests {
     #[test]
     fn session_recap_keeps_duo_in_its_own_bucket() {
         let rows = [
-            SessionMatchRow {
+            SessionRow {
                 ts: 10,
-                result: "LOST",
+                result: "LOST".into(),
                 bg_place: Some(6),
                 bg_rating: Some(6000),
                 duo: false,
                 battlegrounds: true,
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: 20,
-                result: "WON",
+                result: "WON".into(),
                 bg_place: Some(3),
                 bg_rating: Some(6050),
                 duo: false,
                 battlegrounds: true,
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: 30,
-                result: "WON",
+                result: "WON".into(),
                 bg_place: Some(2),
                 bg_rating: Some(4200),
                 duo: true,
                 battlegrounds: true,
             },
-            SessionMatchRow {
+            SessionRow {
                 ts: 40,
-                result: "LOST",
+                result: "LOST".into(),
                 bg_place: Some(4),
                 bg_rating: Some(4150),
                 duo: true,
@@ -912,17 +920,4 @@ mod session_tests {
             "单人墙仍是 8 档"
         );
     }
-}
-
-/// 已发布的会话战绩行；不包含备注、回放与持久化扩展字段。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionRow {
-    pub ts: i64,
-    pub result: String,
-    pub bg_place: Option<i64>,
-    pub bg_rating: Option<i64>,
-    /// 战棋 Duo 局（B3-11：今日摘要按单人 / Duo 分桶）
-    pub duo: bool,
-    /// 战棋局（单人或 Duo；IR-H2-04：今日胜负 / 连胜不数战棋）
-    pub battlegrounds: bool,
 }

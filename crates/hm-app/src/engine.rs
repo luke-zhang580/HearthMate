@@ -98,7 +98,6 @@ use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::decks_impl::block_triggers_sync;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
-use hm_core::tracker::match_::SessionMatchRow;
 use hm_core::tracker::{
     ArchetypeDb, DeckCandidate, DecksSource, Tracker, DETACH_GRACE_MS, POST_GAME_CLEAR_MS,
 };
@@ -1578,22 +1577,10 @@ impl Engine {
     /// 追赶期间照常发布（WCH-07）。
     #[must_use]
     pub fn session_recap(&self) -> Option<hm_core::types::SessionRecapVM> {
-        let rows: Vec<SessionMatchRow<'_>> = self
-            .session_rows
-            .iter()
-            .map(|r| SessionMatchRow {
-                ts: r.ts,
-                result: &r.result,
-                bg_place: r.bg_place,
-                bg_rating: r.bg_rating,
-                duo: r.duo,
-                battlegrounds: r.battlegrounds,
-            })
-            .collect();
         self.tracker
             .settings
             .show_session
-            .then(|| self.tracker.session_vm(&rows))
+            .then(|| self.tracker.session_vm(&self.session_rows))
     }
 
     /// `bgPool` 分片（C1-08）：`pool` 是本帧 [`Engine::state_snapshot`] 取出的随从池。

@@ -92,7 +92,7 @@
 //!    `power.reset()` → 按 reason 丢重连快照。
 //! 7. **`session_vm` 的输入由调用方给**：TS 的 `sessionRecapFrom(matches.list(), now)`
 //!    读的是战绩存档（`hm-data::matches`），不是对局状态；Rust 侧
-//!    [`Tracker::session_vm`] 收一组 [`match_::SessionMatchRow`]，时钟与时区仍走注入点。
+//!    [`Tracker::session_vm`] 收一组 [`match_::SessionRow`]，时钟与时区仍走注入点。
 //! 8. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
 //!
 //! ## 金标：全集严格比对（无掩码）
