@@ -1235,10 +1235,17 @@ impl Tracker {
                 });
         }
         let source = leaf.source.unwrap_or(GenPoolSource::Collectible);
-        if source == GenPoolSource::Past
-            || leaf.ids.as_deref().is_some_and(|ids| !ids.is_empty())
-            || (source != GenPoolSource::OppClass && klass.is_none() && gen_pool_needs_klass(&leaf))
-        {
+        if source != GenPoolSource::OppClass && klass.is_none() && gen_pool_needs_klass(&leaf) {
+            return false;
+        }
+        if source == GenPoolSource::Past {
+            // 过去池只在系列范围未知或有牌补充事实未知时展不开；狂野收藏池按卡名扣掉已确定的同名牌，判不出这里的未知
+            return self
+                .cards
+                .past_pool(&leaf.without_source(), klass.filter(|k| !k.is_empty()))
+                .is_none();
+        }
+        if leaf.ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
             return false;
         }
         let opp_klass = (source == GenPoolSource::OppClass).then(|| {
@@ -2458,8 +2465,11 @@ mod tests {
     }
 
     /// 普通随机生成排除带泰坦 / 奇闻等补充标签的牌（hm-data 口径）：补充事实未知的牌即使过滤器不点名补充标签，
-    /// 在不在池里也说不准。[`MapCardsDb`] 不做这层排除，其余查询照转。
+    /// 在不在池里也说不准。[`MapCardsDb`] 不做这层排除，其余查询照转。过去池取系列为 [`PAST_SET`] 的收藏牌，
+    /// 其中有拿不准的牌时整池展不开（同 hm-data）。
     struct RestrictedGenerationDb(MapCardsDb);
+
+    const PAST_SET: &str = "PAST";
 
     impl RestrictedGenerationDb {
         fn hinges_on_facts(
@@ -2514,7 +2524,13 @@ mod tests {
                     .count()
         }
         fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
-            self.0.past_pool(filter, klass)
+            let cards: Vec<_> = self
+                .0
+                .collectible_pool(filter, CardPoolFormat::Wild, klass)
+                .into_iter()
+                .filter(|c| c.set.as_deref() == Some(PAST_SET))
+                .collect();
+            (!cards.iter().any(|c| self.hinges_on_facts(c, filter, klass))).then_some(cards)
         }
         fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
             self.0.mechanic_facts(card_id)
@@ -2571,6 +2587,46 @@ mod tests {
             schools(&["M_NATURE"]),
             None,
             "自然一支拿不准，不能只列火焰与冰霜"
+        );
+    }
+
+    /// CDB-2：`any` 里的过去池一支有补充事实未知的牌时展不开，整个并集不出，不把其余几支当成完整的池；
+    /// 过去系列之外的未知牌不影响。
+    #[test]
+    fn unknown_facts_in_a_past_branch_hide_the_whole_any_pool() {
+        let past = |id: &str| {
+            with(card(id, "MINION", "NEUTRAL"), |c| {
+                c.set = Some(PAST_SET.into());
+            })
+        };
+        let cards = vec![
+            card("PAST_ANY", "SPELL", "MAGE"),
+            past("P_OLD"),
+            past("P_NEW"),
+            school("M_FIRE", "FIRE"),
+            with(card("C_NEW", "MINION", "NEUTRAL"), |c| {
+                c.set = Some("CORE".into());
+            }),
+        ];
+        let rules = gen_pool(json!({
+            "PAST_ANY": { "any": [
+                { "source": "past", "type": "MINION", "anyClass": true },
+                { "spellSchool": "FIRE", "type": "SPELL" }
+            ] }
+        }));
+        let union = |unknown: &[&str]| {
+            let db = RestrictedGenerationDb(map_db(cards.clone(), unknown));
+            let mut t = tracker_on(Box::new(db), std::slice::from_ref(&rules));
+            t.cs.hero_classes.insert(1, "MAGE".into());
+            pool(&t, "PAST_ANY", Me)
+        };
+        let all = want(&["M_FIRE", "P_NEW", "P_OLD"]);
+        assert_eq!(union(&[]), all);
+        assert_eq!(union(&["C_NEW"]), all, "不在过去系列里");
+        assert_eq!(
+            union(&["P_NEW"]),
+            None,
+            "过去池一支拿不准，不能只列火焰法术"
         );
     }
 
