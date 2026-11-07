@@ -243,7 +243,7 @@ impl SkinTone {
 }
 
 /// [`skin_to_css_vars`] 的宿主：主窗 / 全屏悬浮层 / 独立面板窗。`Solo` 与 `Overlay` 同表，
-/// 区别只在调用方是否额外钳 `--panel-alpha`（§7.7）。
+/// 区别只在调用方是否额外钳 `--panel-alpha`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkinHost {
     Main,
@@ -312,7 +312,7 @@ impl SkinColor {
     }
 }
 
-/// 底图层（§7.6）。
+/// 底图层。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinImage {
@@ -415,7 +415,7 @@ pub struct SkinMotion {
     pub reduce: bool,
 }
 
-/// 语义层（v1 只接受两个枚举，不接受任何 hex；§3.9 / §7.2）。
+/// 语义层（v1 只接受两个枚举，不接受任何 hex）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinSemantic {
