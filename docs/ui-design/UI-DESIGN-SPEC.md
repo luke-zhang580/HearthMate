@@ -148,7 +148,7 @@
   - `order: 6` `PlayOrderSection`（`hud/play_order.rs`，`随从入场序`：`#1`、`#2` 结算顺位与词条）
   - `order: 8` `GraveSection`（`hud/grave.rs`，`墓地 ×N`：顶部 `.grave-pool-badges` `可复活 M / 亡语 K / 种族 J` + 阵亡随从 `#i-skull` + `.sep.grave-sub` `被弃 / 被磨`）
 - **对手面板 `#opp-body`**（按 CSS `order` 排布）：
-  - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `可能 x/y`（`.sep-count.pill`），含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
+  - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `剩余 x/y`（`.sep-count.pill`），含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
   - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，每张手牌渲染 `.row.known`，身份隐藏的渲染 `.row.unknown`（牌背 `.gem.r-unknown.back`，不写文字），带 `#i-sparkle / #i-steal / #i-forge / #i-bolt / #i-gift / #i-hourglass` 标记与 `.pool-tag` 来源池）
   - `order: 0` `PlayedSection`（`opp/lists.rs`，`.sep.primary` `已使用的牌 ×N`）
   - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算）` + 「推测」小签 `.sample-tag`：展示原型匹配概率 `94.2%`，已打出标 `已见`；“下回合打不出”变淡已按 ROADMAP §4 D19 第 5 项去掉）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组可能还有：` + `未见`）
@@ -160,7 +160,7 @@
 ### 3.5 对手扇形手牌弧线标记层 `#opp-hand-markers` (`overlay/stage/hand_markers.rs`)
 
 - **几何与防重叠错排**：采用 Firestone 扇形弧线表（`hand_arc_offset_vh`）贴合屏幕顶部对手手牌下沿；当相邻 `.ohm-chip` 实测宽高发生碰撞时，从左向右自动计算 `margin-top` 下移一排并挂 `.lower` 标记；对手手牌 `≥7` 张进入紧凑态（`oppHandMarkerCompact`），次要角标移入悬停提示。
-- **胶囊内容**：入手回合（`起手` / `T1..Tn`，久持挂 `.aged`）+ 来源图标（`#i-sparkle / #i-steal / #i-forge / #i-gift`）+ 已预备减费 `#i-bolt` + 已知牌 `.ohm-gem` 费用与缩略卡名 + `.ohm-buff` 增益计数。
+- **胶囊内容**：入手回合（`起手` / `回合 n`，英文 Opening / Turn {n}，久持挂 `.aged`）+ 来源图标（`#i-sparkle / #i-steal / #i-forge / #i-gift`）+ 已预备减费 `#i-bolt` + 已知牌 `.ohm-gem` 费用与缩略卡名 + `.ohm-buff` 增益计数。
 
 ### 3.6 起手留牌舞台 `#mulligan-stage` (`overlay/stage/mulligan.rs`)
 
