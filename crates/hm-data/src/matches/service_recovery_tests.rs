@@ -339,10 +339,10 @@ fn flush_before_startup_replay_preserves_loaded_pending_matches() {
     assert!(again.find_record("source:startup-pending").is_some());
 }
 
-/// 只有时间边界、没有身份集合：无从知道清过哪些局，拒写并保留原件，追赶局排队且不计次。
+/// 只有时间边界、取值又不是旧构建会写的非负整数：认不出，拒写并保留原件，追赶局排队且不计次。
 #[test]
-fn time_boundary_without_identities_preserves_file_and_queues_catchup_without_counting_attempts() {
-    for through in [json!(100), json!("unknown")] {
+fn invalid_time_boundary_alone_preserves_file_and_queues_catchup_without_counting_attempts() {
+    for through in [json!("unknown"), json!(-1)] {
         let dir = tempfile::tempdir().expect("临时目录");
         let pending = dir.path().join(PENDING_MATCHES_FILE);
         let original =
@@ -569,7 +569,6 @@ fn clear_identity_malformed_metadata_is_preserved_and_blocks_unsafe_catchup() {
         json!(null),
         json!({"v":2,"legacyThrough":null,"matches":{}}),
         json!({"v":1,"legacyThrough":-1,"matches":{}}),
-        json!({"v":1,"legacyThrough":100,"matches":{}}),
         json!({"v":1,"legacyThrough":null,"matches":{"legacy":[{"key":"legacy:broken"}]}}),
     ] {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -591,6 +590,74 @@ fn clear_identity_malformed_metadata_is_preserved_and_blocks_unsafe_catchup() {
             std::fs::read_to_string(&pending).expect("保留原件"),
             original
         );
+    }
+}
+
+/// 旧构建写的清除元数据（只有时间边界 / 身份集合带 `legacyThrough`）：整份留底后按空队列重建。
+/// 追赶局照常落库而不是只留在内存里，检查点与清除都不再被拒；留底里的队列条目不重投。
+#[test]
+fn older_build_clear_metadata_is_set_aside_so_catchup_and_clear_proceed() {
+    let queued = record("queued-before-upgrade", "GT_ARENA", None, 50);
+    let mut identities = crate::matches::CatchupClearBoundary::new();
+    identities.remember(
+        &sanitize_match_record(&record("cleared-before-upgrade", "GT_ARENA", None, 10))
+            .expect("完整记录"),
+    );
+    let mut identities = serde_json::to_value(identities).expect("身份集合");
+    identities["legacyThrough"] = json!(100);
+    let time_only = json!({
+        "v": 1,
+        "pending": [{"record": sanitize_match_record(&queued).expect("完整记录"), "context": {"catchup": true}, "attempts": 3}],
+        "failed": [],
+        "catchupClearedThrough": 100,
+    });
+    let mut with_identities = time_only.clone();
+    with_identities["catchupClearedMatches"] = identities;
+    for body in [time_only, with_identities] {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let pending = dir.path().join(PENDING_MATCHES_FILE);
+        let original = body.to_string();
+        std::fs::write(&pending, &original).expect("旧构建的队列文件");
+        let service = open(dir.path());
+        let kept = std::fs::read_dir(dir.path())
+            .expect("目录")
+            .flatten()
+            .find(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("pending-matches.json.corrupt-")
+            })
+            .expect("整份留底");
+        assert_eq!(
+            std::fs::read_to_string(kept.path()).expect("留底"),
+            original
+        );
+        assert!(
+            lock(&service.queue).pending.is_empty(),
+            "队列条目只在留底里"
+        );
+        let catchup = record("catchup-after-upgrade", "GT_ARENA", None, 200);
+        assert!(service.on_match(&catchup, true).appended, "{original}");
+        service.flush().expect("检查点不再被拒");
+        let cleared = service.clear(300, "2026-11-07T00:00:00.000Z", "test");
+        assert!(cleared.ok, "{cleared:?}");
+        drop(service);
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&pending).expect("清除后的 pending"))
+                .expect("JSON");
+        assert_eq!(written.get("catchupClearedThrough"), None, "{written}");
+        assert_eq!(
+            written["catchupClearedMatches"].get("legacyThrough"),
+            Some(&Value::Null),
+            "{written}"
+        );
+        let reopened = open(dir.path());
+        assert_eq!(reopened.replay_pending_matches().appended, 0);
+        assert!(reopened
+            .find_record("source:queued-before-upgrade")
+            .is_none());
+        assert!(!reopened.on_match(&catchup, true).appended, "清除照常生效");
+        assert!(reopened.snapshot().matches.is_empty());
     }
 }
 

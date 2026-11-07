@@ -16,7 +16,9 @@
 //! 由既有清除事务与 pending 一起提交 / 回滚，备份恢复也随同一文件换代。
 //! 新清除不按墙钟排除未知对局，避免时钟回拨误丢新局；身份兼容重算日期与来源碰撞。
 //! 旧构建写的时间边界 `catchupClearedThrough` 不再读写，与身份集合同在时忽略。
-//! 两个键都缺的文件沿用全部追赶；身份集合存在但非法，或只有时间边界（无从知道清过哪些局）时拒写，保留原件。
+//! 两个键都缺的文件沿用全部追赶。旧构建写的清除元数据——只有时间边界（无从知道清过哪些局），或身份集合的
+//! `legacyThrough` 不是 `null`——按损坏处理：整份复制留底为 `.corrupt-*`（队列条目只留在留底里），按空队列、
+//! 无清除边界重建，留底失败才拒写。身份集合非法、或时间边界不是旧构建会写的非负整数时拒写，保留原件。
 //!
 //! # 只有 `invalid` 是真的永久失败（IR-C-01）
 //!
@@ -47,7 +49,7 @@ use super::record::match_record_key;
 use super::store::MatchStoreError;
 use super::CatchupClearBoundary;
 use crate::clock::Clock;
-use crate::fs::{read_json_object_safe, write_json_atomic, AtomicWriteOptions};
+use crate::fs::{copy_corrupt, read_json_object_safe, write_json_atomic, AtomicWriteOptions};
 
 /// spill 文件名（TS `PENDING_MATCHES_FILE`）。
 pub const PENDING_MATCHES_FILE: &str = "pending-matches.json";
@@ -228,7 +230,7 @@ pub struct PendingSpillRead {
     pub pending: Vec<PendingMatchWrite>,
     /// 永久失败列表。
     pub failed: Vec<FailedMatchWrite>,
-    /// 读盘问题；有值即本实例进入拒写模式。
+    /// 读盘问题，含已留底的损坏 / 旧构建文件；是否拒写看 [`PendingMatchSpill::write_blocked`]。
     pub error: Option<String>,
 }
 
@@ -312,25 +314,34 @@ enum PendingMetadataError {
     Time,
     #[error("invalid catchup clear identities (refusing to overwrite)")]
     Identities,
+    /// 旧构建写的：只有时间边界，或身份集合带 `legacyThrough`。读取器整份留底后按空队列重建。
+    #[error("catchup clear boundary from an older build")]
+    OlderBuild,
 }
 
 /// 读取与恢复预览共用；消费身份 JSON，避免再次克隆整个清除历史。
 fn read_clear_metadata(
     map: &mut Map<String, Value>,
 ) -> Result<Option<CatchupClearBoundary>, PendingMetadataError> {
-    let identities = match map.remove("catchupClearedMatches") {
-        None => None,
-        Some(value) => Some(
-            serde_json::from_value::<CatchupClearBoundary>(value)
-                .ok()
-                .filter(CatchupClearBoundary::valid)
-                .ok_or(PendingMetadataError::Identities)?,
-        ),
-    };
-    if identities.is_none() && map.contains_key("catchupClearedThrough") {
-        return Err(PendingMetadataError::Time);
+    if let Some(value) = map.remove("catchupClearedMatches") {
+        let boundary = serde_json::from_value::<CatchupClearBoundary>(value)
+            .map_err(|_| PendingMetadataError::Identities)?;
+        if boundary.written_by_older_build() {
+            return Err(PendingMetadataError::OlderBuild);
+        }
+        if !boundary.valid() {
+            return Err(PendingMetadataError::Identities);
+        }
+        return Ok(Some(boundary));
     }
-    Ok(identities)
+    match map.get("catchupClearedThrough") {
+        None => Ok(None),
+        // 旧构建只写非负整数；别的取值哪个构建都不会写，认不出。
+        Some(through) if through.as_i64().is_some_and(|n| n >= 0) => {
+            Err(PendingMetadataError::OlderBuild)
+        }
+        Some(_) => Err(PendingMetadataError::Time),
+    }
 }
 
 fn has_spill_queue(map: &Map<String, Value>) -> bool {
@@ -340,10 +351,15 @@ fn has_spill_queue(map: &Map<String, Value>) -> bool {
 }
 
 /// 只判定读取器会拒写的队列头 / 清除元数据；队列条目仍沿用逐条容错口径。
+/// 旧构建写的清除元数据算可读：读取器整份留底后按空队列重建，不拒写。
 pub(crate) fn spill_metadata_is_readable(mut value: Value) -> bool {
-    value
-        .as_object_mut()
-        .is_some_and(|map| has_spill_queue(map) && read_clear_metadata(map).is_ok())
+    value.as_object_mut().is_some_and(|map| {
+        has_spill_queue(map)
+            && matches!(
+                read_clear_metadata(map),
+                Ok(_) | Err(PendingMetadataError::OlderBuild)
+            )
+    })
 }
 
 impl PendingMatchSpill {
@@ -402,25 +418,23 @@ impl PendingMatchSpill {
             error = Some(io_error.to_string());
         }
         if let Some(info) = raw.corrupt {
-            // 备份成功（原文件已改名 .corrupt-*）才允许后续覆盖；备份失败则原坏档还在原地。
-            match info.backup {
-                Some(backup) => {
-                    let name = backup
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    error = Some(format!("corrupt spill file (backed up as {name})"));
-                }
-                None => {
-                    self.load_failed = true;
-                    error =
-                        Some("corrupt spill file (backup failed; refusing to overwrite)".into());
-                }
-            }
+            error = Some(self.note_corrupt_backup(info.backup.as_deref()));
         }
         let mut map = raw.value;
         self.catchup_cleared_matches = match read_clear_metadata(&mut map) {
             Ok(identities) => identities,
+            // 旧构建写的文件总带队列；没有队列的交给下面「认不出」的判定。
+            Err(PendingMetadataError::OlderBuild) => {
+                if has_spill_queue(&map) {
+                    // 与损坏同口径整份复制留底（含队列条目）；可写才按空队列重建，拒写时队列照常读进内存。
+                    let backup = copy_corrupt(&self.file, &self.clock);
+                    error = Some(self.note_corrupt_backup(backup.as_deref()));
+                    if !self.load_failed {
+                        map.clear();
+                    }
+                }
+                None
+            }
             Err(invalid) => {
                 self.load_failed = true;
                 error = Some(invalid.to_string());
@@ -443,6 +457,20 @@ impl PendingMatchSpill {
                 .unwrap_or_default(),
             error,
         }
+    }
+
+    /// 留底结果写成读结果的提示。留底成功（改名或复制为 `.corrupt-*`）才允许后续覆盖；
+    /// 留底失败则原件还在原地、没有副本，本实例拒写。
+    fn note_corrupt_backup(&mut self, backup: Option<&Path>) -> String {
+        let Some(backup) = backup else {
+            self.load_failed = true;
+            return "corrupt spill file (backup failed; refusing to overwrite)".into();
+        };
+        let name = backup
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        format!("corrupt spill file (backed up as {name})")
     }
 
     /// 写队列（TS `write`）；返回错误信息（成功 `None`）。
@@ -773,6 +801,101 @@ mod tests {
             "拒写模式下既不覆盖也不删除"
         );
         assert!(file.exists());
+    }
+
+    /// 旧构建写的两种清除元数据：只有时间边界；身份集合带迁移来的时间下限（`legacyThrough`）。
+    /// 两份都带一条待重投、一条暂停重试的队列条目。
+    fn older_build_spills() -> [Value; 2] {
+        let mut identities = CatchupClearBoundary::new();
+        identities.remember(&MatchRecord {
+            source_key: Some("cleared-before-upgrade".into()),
+            ..rec(3)
+        });
+        let mut identities = serde_json::to_value(identities).expect("身份集合");
+        identities["legacyThrough"] = json!(1_600_000_000_000_i64);
+        let time_only = json!({
+            "v": 1,
+            "pending": [pending(7)],
+            "failed": [{"record": rec(8), "reason": "overflow", "at": 1}],
+            "catchupClearedThrough": 1_700_000_000_000_i64,
+        });
+        let mut with_identities = time_only.clone();
+        with_identities["catchupClearedMatches"] = identities;
+        [time_only, with_identities]
+    }
+
+    /// 整份复制留底（含队列条目），按空队列、无清除边界重建，提示与损坏同形，之后照常写盘。
+    fn assert_set_aside_and_rebuilt(body: &Value) {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join(PENDING_MATCHES_FILE);
+        let original = body.to_string();
+        std::fs::write(&file, &original).expect("旧构建的队列文件");
+        let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(42));
+        let read = spill.read();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("pending-matches.json.corrupt-42"))
+                .ok()
+                .as_deref(),
+            Some(original.as_str()),
+            "整份留底"
+        );
+        assert_eq!(
+            read.error.as_deref(),
+            Some("corrupt spill file (backed up as pending-matches.json.corrupt-42)")
+        );
+        assert!(!spill.write_blocked(), "留底成功即可覆盖：{original}");
+        assert!(
+            read.pending.is_empty() && read.failed.is_empty(),
+            "按空队列重建"
+        );
+        assert!(spill.write(&[pending(9)], &[]).is_none(), "之后照常写盘");
+        let text = std::fs::read_to_string(&file).expect("读回");
+        assert!(!text.contains("catchupCleared"), "不带清除边界：{text}");
+        let reread = PendingMatchSpill::new(&file, Clock::Fixed(43)).read();
+        assert!(reread.error.is_none(), "{:?}", reread.error);
+        assert_eq!(reread.pending, vec![pending(9)]);
+    }
+
+    /// 旧构建只写了时间边界，无从知道清过哪些局：留底后重建，不再拒写。
+    #[test]
+    fn older_build_time_boundary_is_set_aside_and_rebuilt() {
+        let [time_only, _] = older_build_spills();
+        assert_set_aside_and_rebuilt(&time_only);
+    }
+
+    /// 旧构建的身份集合带着本构建不再认的时间下限：同上。
+    #[test]
+    fn older_build_legacy_through_is_set_aside_and_rebuilt() {
+        let [_, with_identities] = older_build_spills();
+        assert_set_aside_and_rebuilt(&with_identities);
+    }
+
+    /// 留底失败：原件还在原地、没有副本，与损坏同口径拒写，既不覆盖也不删除；队列照常读进内存。
+    #[test]
+    fn older_build_spill_stays_blocked_when_backup_fails() {
+        for body in older_build_spills() {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let file = dir.path().join(PENDING_MATCHES_FILE);
+            let original = body.to_string();
+            std::fs::write(&file, &original).expect("旧构建的队列文件");
+            // 占住备份名，让复制留底失败
+            std::fs::create_dir(dir.path().join("pending-matches.json.corrupt-42")).expect("占位");
+            let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(42));
+            let read = spill.read();
+            assert_eq!(
+                read.error.as_deref(),
+                Some("corrupt spill file (backup failed; refusing to overwrite)"),
+                "{original}"
+            );
+            assert!(spill.write_blocked());
+            assert_eq!(read.pending, vec![pending(7)]);
+            assert_eq!(read.failed.len(), 1);
+            assert_eq!(
+                spill.write(&[], &[]).as_deref(),
+                Some(PENDING_SPILL_LOAD_FAILED)
+            );
+            assert_eq!(std::fs::read_to_string(&file).expect("原件"), original);
+        }
     }
 
     #[test]

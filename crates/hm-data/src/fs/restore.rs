@@ -2225,9 +2225,10 @@ mod tests {
         );
     }
 
+    /// 只有时间边界、取值又不是旧构建会写的非负整数：恢复前拒绝，备份原件不动。
     #[test]
     fn a01_pending_clear_time_metadata_is_rejected_before_restore() {
-        for boundary in [json!(100), json!(null), json!("100"), json!(-1), json!(1.5)] {
+        for boundary in [json!(null), json!("100"), json!(-1), json!(1.5)] {
             let (root, ud, src) = a01_fixture();
             write(
                 &src,
@@ -2247,6 +2248,7 @@ mod tests {
         }
     }
 
+    /// 身份集合非法（不是对象、版本不认识、`legacyThrough` 为负、空身份族、多出的键）：恢复前拒绝，备份原件不动。
     #[test]
     fn a01_pending_clear_identity_metadata_is_rejected_before_restore() {
         for boundary in [
@@ -2254,7 +2256,6 @@ mod tests {
             json!([]),
             json!({"v":2,"legacyThrough":null,"matches":{}}),
             json!({"v":1,"legacyThrough":-1,"matches":{}}),
-            json!({"v":1,"legacyThrough":100,"matches":{}}),
             json!({"v":1,"legacyThrough":null,"matches":{"legacy:0":[]}}),
             json!({"v":1,"legacyThrough":null,"matches":{},"futureRule":true}),
         ] {
@@ -2352,6 +2353,68 @@ mod tests {
             );
             assert!(spill.read().error.is_none());
             assert!(!spill.write_blocked(), "恢复成功后的读取器不能立即拒写");
+        }
+    }
+
+    /// 旧构建写的清除元数据（只有时间边界 / 身份集合带 `legacyThrough`）不拦整包：校验放行、原样换入；
+    /// 启动读取器整份留底后按空队列重建，之后照常写盘。
+    #[test]
+    fn a01_pending_older_build_metadata_is_restored_then_set_aside() {
+        let mut identities = crate::matches::CatchupClearBoundary::new();
+        identities.remember(
+            &crate::matches::sanitize_match_record(&json!({
+                "sourceKey":"cleared-before-upgrade", "ts":1, "result":"WON"
+            }))
+            .expect("合法记录"),
+        );
+        let mut identities = serde_json::to_value(identities).expect("身份集合");
+        identities["legacyThrough"] = json!(1_600_000_000_000_i64);
+        let queued = json!([{
+            "record": {"sourceKey":"queued-before-upgrade", "ts":7, "result":"WON"},
+            "context": {"catchup": true},
+            "attempts": 2
+        }]);
+        let time_only = json!({
+            "v":1, "pending":queued, "failed":[], "catchupClearedThrough":1_700_000_000_000_i64
+        });
+        let mut with_identities = time_only.clone();
+        with_identities["catchupClearedMatches"] = identities;
+        for body in [time_only, with_identities] {
+            let (root, ud, src) = a01_fixture();
+            let original = body.to_string();
+            write(&src, "pending-matches.json", &original);
+            let backup = published(root.path(), &src);
+            let prepared = prepare_restore(&BACKUP_USER_DATA_FILES, &backup, &ud, &checkers())
+                .expect("旧队列文件不拦整包")
+                .expect("有内容");
+            super::stage_restore(prepared).expect("确认");
+            assert!(matches!(
+                apply_pending_restore(&ud).expect("换入"),
+                RestoreOutcome::Applied { .. }
+            ));
+            assert_eq!(read(&ud, "matches.json").as_deref(), Some(r#"[{"ts":1}]"#));
+            assert_eq!(
+                read(&ud, "pending-matches.json").as_deref(),
+                Some(original.as_str()),
+                "已校验字节原样换入"
+            );
+            let mut spill = crate::matches::pending::PendingMatchSpill::new(
+                &ud.join("pending-matches.json"),
+                crate::clock::Clock::Fixed(42),
+            );
+            let restored = spill.read();
+            assert!(!spill.write_blocked(), "{original}");
+            assert!(restored.pending.is_empty(), "队列条目只在留底里");
+            assert_eq!(
+                read(&ud, "pending-matches.json.corrupt-42").as_deref(),
+                Some(original.as_str()),
+                "整份留底"
+            );
+            assert!(spill.write(&[], &[]).is_none());
+            assert_eq!(
+                read(&ud, "pending-matches.json").as_deref(),
+                Some(r#"{"v":1,"pending":[],"failed":[]}"#)
+            );
         }
     }
 

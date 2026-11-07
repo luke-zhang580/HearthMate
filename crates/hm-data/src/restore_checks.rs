@@ -56,36 +56,60 @@ mod tests {
             .as_array_mut()
             .expect("身份列表");
         entries.push(entries[0].clone());
+        // (正文, 可读, 启动读取认出是旧构建的清除元数据：整份复制留底、读结果带损坏提示但不拒写)
         let cases = [
-            (json!({"pending":[]}), true),
-            (json!({"failed":[],"pending":null}), true),
+            (json!({"pending":[]}), true, false),
+            (json!({"failed":[],"pending":null}), true, false),
             (
                 json!({"pending":[{"unknown":"legacy tolerated row"}]}),
                 true,
-            ),
-            (current, true),
-            (with_time, true),
-            (json!({}), false),
-            (json!({"pending":null,"failed":{}}), false),
-            (
-                json!({"pending":[],"catchupClearedThrough":i64::MAX}),
                 false,
             ),
-            (json!({"pending":[],"catchupClearedThrough":null}), false),
-            (json!({"pending":[],"catchupClearedThrough":1.5}), false),
+            (current, true, false),
+            (with_time, true, false),
+            (json!({}), false, false),
+            (json!({"pending":null,"failed":{}}), false, false),
+            (
+                json!({"pending":[],"catchupClearedThrough":i64::MAX}),
+                true,
+                true,
+            ),
+            (json!({"catchupClearedThrough":100}), false, false),
+            (
+                json!({"pending":[],"catchupClearedThrough":null}),
+                false,
+                false,
+            ),
+            (
+                json!({"pending":[],"catchupClearedThrough":1.5}),
+                false,
+                false,
+            ),
+            (
+                json!({"pending":[],"catchupClearedThrough":-1}),
+                false,
+                false,
+            ),
             (
                 json!({"pending":[],"catchupClearedMatches":{"v":2,"legacyThrough":null,"matches":{}}}),
+                false,
                 false,
             ),
             (
                 json!({"pending":[],"catchupClearedMatches":{"v":1,"legacyThrough":100,"matches":{}}}),
+                true,
+                true,
+            ),
+            (
+                json!({"pending":[],"catchupClearedMatches":{"v":1,"legacyThrough":-1,"matches":{}}}),
+                false,
                 false,
             ),
-            (wrong_family, false),
-            (bad_hash, false),
-            (duplicate, false),
+            (wrong_family, false, false),
+            (bad_hash, false, false),
+            (duplicate, false, false),
         ];
-        for (body, readable) in cases {
+        for (body, readable, set_aside) in cases {
             assert_eq!(
                 (body_checkers().pending_metadata)(body.clone()),
                 readable,
@@ -95,10 +119,15 @@ mod tests {
             let path = dir.path().join("pending-matches.json");
             let original = body.to_string();
             std::fs::write(&path, &original).expect("待重试文件");
-            let mut spill = PendingMatchSpill::new(&path, crate::clock::Clock::System);
+            let mut spill = PendingMatchSpill::new(&path, crate::clock::Clock::Fixed(1));
             let read = spill.read();
             assert_eq!(!spill.write_blocked(), readable, "{body}");
-            assert_eq!(read.error.is_none(), readable, "{body}");
+            assert_eq!(read.error.is_none(), readable && !set_aside, "{body}");
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("pending-matches.json.corrupt-1")).ok(),
+                set_aside.then(|| original.clone()),
+                "{body}"
+            );
             assert_eq!(std::fs::read_to_string(&path).expect("原件"), original);
         }
     }
