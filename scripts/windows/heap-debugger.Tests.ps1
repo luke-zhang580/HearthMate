@@ -100,6 +100,9 @@ try {
             $decoy = Join-Path $tauri 'target\debug\runner-fixture.exe'
             New-Item -ItemType Directory -Path (Split-Path $decoy) -Force | Out-Null
             Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\hostname.exe') -Destination $decoy
+            # What the decoy prints if it is ever started; checked against the watcher's output below.
+            $decoyText = (& $decoy | Out-String).Trim()
+            Assert-Runner ([bool]$decoyText) 'The decoy prints nothing, so starting it could not be detected.'
         }
         # Same derivation as scripts/start-dev.ps1: the launch target follows Cargo's target directory.
         $metadata = & $cargo metadata --no-deps --offline --format-version 1 --manifest-path (Join-Path $tauri 'Cargo.toml')
@@ -107,6 +110,9 @@ try {
         $env:HM_DEBUG_TARGET = Join-Path (($metadata | Out-String) | ConvertFrom-Json).target_directory 'debug\runner-fixture.exe'
         $env:HM_DEBUG_SYMBOL_PATH = Split-Path $env:HM_DEBUG_TARGET -Parent
         $env:HM_DEBUG_LOG_DIR = $fixture
+        # One good build first, so the failing build below leaves a stale binary at the launch target.
+        & $cargo build --locked --offline --manifest-path (Join-Path $tauri 'Cargo.toml')
+        Assert-Runner ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $env:HM_DEBUG_TARGET)) "$($case.Name) fixture first build failed."
         if ($case.Break -eq 'lockfile') {
             Write-Fixture (Join-Path $tauri 'dep\Cargo.toml') "[package]`nname = `"fixture-dep`"`nversion = `"0.1.0`"`nedition = `"2021`"`n"
             Write-Fixture (Join-Path $tauri 'dep\src\lib.rs') ''
@@ -131,7 +137,8 @@ try {
             Assert-Runner (-not $dev.HasExited) "$($case.Name) build failure terminated the Tauri watcher. See $fixture."
             $status = Read-RunnerStatus $fixture
             Assert-Runner ($status.state -eq 'build-failed' -and $status.code -eq 101) "$($case.Name) failure status is missing or stale."
-            Assert-Runner (-not (Test-Path -LiteralPath $env:HM_DEBUG_TARGET)) 'Failed compilation must not launch a stale binary.'
+            $output = Get-Content -LiteralPath (Join-Path $fixture 'stdout.log') -Raw
+            Assert-Runner ("$output" -notmatch 'RUNNER_FIXTURE_STARTED') 'Failed compilation must not launch the stale binary.'
             $diagnostics = Get-Content -LiteralPath (Join-Path $fixture 'stderr.log') -Raw
             if ($case.Break -eq 'lockfile') {
                 Assert-Runner ($diagnostics -match 'cannot update the lock file') 'Original Cargo lockfile diagnostic was lost.'
@@ -145,7 +152,11 @@ try {
             Assert-Runner ($dev.ExitCode -eq 101) "Application exit 101 must propagate; actual exit: $($dev.ExitCode)."
             $status = Read-RunnerStatus $fixture
             Assert-Runner ($status.state -eq 'exited' -and $status.code -eq 101) 'Recovered application exit status was not recorded.'
-            Assert-Runner ((Get-Content -LiteralPath (Join-Path $fixture 'stdout.log') -Raw) -match 'RUNNER_FIXTURE_STARTED') 'The repaired fixture did not run.'
+            $output = Get-Content -LiteralPath (Join-Path $fixture 'stdout.log') -Raw
+            Assert-Runner ($output -match 'RUNNER_FIXTURE_STARTED') 'The repaired fixture did not run.'
+            if ($case.External) {
+                Assert-Runner (($output -split "`r?`n") -notcontains $decoyText) 'The runner started the decoy at Cargo''s default target path.'
+            }
             Write-Output "PASS: $($case.Name) failure keeps watcher alive; repair runs app; runtime exit 101 propagates."
         } finally {
             if (-not $dev.HasExited) { & taskkill.exe /PID $dev.Id /T /F | Out-Null }
