@@ -58,6 +58,10 @@ impl Faults {
             .without_time()
             .with_writer(move || writer.clone())
             .finish();
+        // 全进程只登记一个分发器时，tracing-core 按「首次命中调用点的那个线程」的默认分发器算兴趣并全局
+        // 缓存；并行的用例在没装订阅器的线程上先走到退出路径，就会把这些调用点缓存成「永不」，本线程丢行。
+        // 多登记一个空分发器，兴趣改按全部已登记分发器合算，每条事件再按本线程自己的订阅器判定。
+        let _second_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         tracing::subscriber::with_default(subscriber, || shutdown_steps(self));
     }
 }
