@@ -136,9 +136,9 @@ fn rigged_faire_game_needs_an_undamaged_opponent_turn() {
     assert!(!excluded(&t, "DMF_107"));
 }
 
-/// 清算：我方随从单笔打掉 3 点以上生命值才排除；打在英雄身上扣掉护甲吸收的量，吸收量未知不排除。
+/// 清算（用户第九轮乙）：我方随从单笔造成 3 点以上伤害就排除，打在英雄身上被护甲吸收的部分也算；吸收量未知不排除。
 #[test]
-fn reckoning_counts_only_health_lost() {
+fn reckoning_counts_armor_absorbed_damage() {
     let damage = |target: i64, is_hero: bool, amount: i64, absorbed: Option<i64>| {
         let card_id = if is_hero { "HERO_01" } else { "M2" };
         let mut ev = json!({
@@ -153,7 +153,8 @@ fn reckoning_counts_only_health_lost() {
     };
     for (ev, want) in [
         (damage(64, true, 4, Some(0)), true),
-        (damage(64, true, 4, Some(2)), false),
+        (damage(64, true, 4, Some(2)), true),
+        (damage(64, true, 2, Some(1)), false),
         (damage(64, true, 4, None), false),
         (damage(60, false, 3, None), true),
     ] {

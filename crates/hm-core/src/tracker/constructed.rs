@@ -1911,8 +1911,8 @@ impl Tracker {
                 self.cs.opp_damage_on_turn = self.cs.opp_damage_on_turn.saturating_add(ev.amount);
             }
         }
-        // 清算（CS3_016）：归因 + 回合闸门 + 攻击者存活门。按生命值真掉的部分判（宁可漏排除）：英雄扣掉护甲吸收的量，
-        // 吸收量未知就不给
+        // 清算（CS3_016）：归因 + 回合闸门 + 攻击者存活门。打在英雄身上被护甲吸收的部分也算（`card-support-questions.md`
+        // “本轮已自行确定”清算一条，用户第九轮乙；`amount` 本身含吸收量），吸收量未知就不给（U-7）
         if self.cs.game.my_turn
             && ev.attacker_entity_id.is_some()
             && ev.attacker_controller == Some(self.cs.my_player_id)
@@ -1920,8 +1920,7 @@ impl Tracker {
         {
             let extra = SecretTriggerCtx {
                 minion_damage_dealt: if ev.is_hero {
-                    ev.armor_absorbed
-                        .map(|absorbed| ev.amount.saturating_sub(absorbed))
+                    ev.armor_absorbed.map(|_| ev.amount)
                 } else {
                     Some(ev.amount)
                 },
