@@ -60,7 +60,13 @@ fn row(v: &Value) -> Result<SettingRowSchema, Error> {
         hint_text: f.opt_with("hintText", slot_text)?,
         enabled_when: f.opt_with("enabledWhen", enums::setting_normal_when)?,
         hint_hidden_when: f.opt_with("hintHiddenWhen", enums::setting_normal_when)?,
+        factory: f.opt_with("factory", raw)?,
     })
+}
+
+/// 出厂值原样透传：比对时与帧里的设置值是同一种 `Value`。
+fn raw(v: &Value) -> Result<Value, Error> {
+    Ok(v.clone())
 }
 
 fn dep_rule(v: &Value) -> Result<SettingDepRule, Error> {
@@ -265,4 +271,50 @@ fn aside(v: &Value) -> Result<SettingAside, Error> {
             ));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use serde_json::{json, Value};
+
+    use super::{settings_schema, SettingsUiSchema};
+
+    /// 出厂值原样透传，缺键与 null 都是没有；结果与契约自己的反序列化相同。
+    #[test]
+    fn factory_matches_the_contract_decoder() {
+        let row = |factory: Option<Value>| {
+            let mut row = json!({
+                "id": "set-x", "key": "k", "group": "system", "tag": "div",
+                "control": { "kind": "switch" }, "mode": "expertOnly",
+            });
+            if let Some(f) = factory {
+                row["factory"] = f;
+            }
+            row
+        };
+        let cases = [
+            Some(json!(true)),
+            Some(json!(0.6)),
+            Some(json!("dark")),
+            Some(Value::Null),
+            None,
+        ];
+        let rows: Vec<Value> = cases.iter().cloned().map(row).collect();
+        let wire = json!({ "groups": [], "rows": rows, "depRules": [], "normalOrder": [] });
+        let ours = settings_schema(&wire).expect("手写解码");
+        let theirs = SettingsUiSchema::deserialize(&wire).expect("契约解码");
+        assert_eq!(ours, theirs);
+        let got: Vec<Option<Value>> = ours.rows.into_iter().map(|r| r.factory).collect();
+        assert_eq!(
+            got,
+            [
+                Some(json!(true)),
+                Some(json!(0.6)),
+                Some(json!("dark")),
+                None,
+                None
+            ]
+        );
+    }
 }

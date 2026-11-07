@@ -1366,7 +1366,24 @@ fn build_row(def: &RowDef, defaults: &Map<String, Value>) -> SettingRowSchema {
         hint_text: def.hint_text.map(slot_text),
         enabled_when: def.enabled_when,
         hint_hidden_when: def.hint_hidden_when,
+        factory: factory_of(def, defaults),
     }
+}
+
+/// 分组导航「已改 n」比对用的出厂值：只给按 `key` 写 `set-setting` 的控件；语言、模式、图片、密钥与不写设置的控件不给。
+fn factory_of(def: &RowDef, defaults: &Map<String, Value>) -> Option<Value> {
+    let counted = matches!(
+        def.control,
+        Ctl::Switch
+            | Ctl::Range { .. }
+            | Ctl::Number { .. }
+            | Ctl::Select(_)
+            | Ctl::Seg(_)
+            | Ctl::Text { .. }
+            | Ctl::Color { .. }
+            | Ctl::Hotkey { .. }
+    );
+    counted.then(|| defaults.get(def.key?).cloned()).flatten()
 }
 
 fn slot_text((key, fallback): (&str, &str)) -> SettingSlotText {

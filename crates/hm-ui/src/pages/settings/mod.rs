@@ -36,7 +36,7 @@ use std::time::Duration;
 use hm_contract::ipc::IpcReply;
 use hm_contract::settings_ui::{
     deps_on, expert_active_anchors, SettingControl, SettingExpertActiveEntry, SettingGroup,
-    SettingGroupSchema, SettingNormalWhen, SettingsUiSchema,
+    SettingGroupSchema, SettingNormalWhen, SettingRowMode, SettingRowSchema, SettingsUiSchema,
 };
 use hm_contract::skin::SkinIssueVM;
 use leptos::prelude::*;
@@ -523,9 +523,30 @@ fn nav_view(env: SettingsCtx) -> impl IntoView {
 fn nav_button(env: SettingsCtx, g: &SettingGroupSchema) -> impl IntoView {
     let tr = env.app.tr;
     let key = group_key(g.group);
+    let group = g.group;
     let label = g.label_key.clone();
     let text_key = label.clone();
     let active = move || env.nav.with(|n| n == key);
+    let changed = Memo::new(move |_| {
+        env.schema.with(|s| {
+            s.as_ref().map_or(0, |s| {
+                env.settings.with(|cur| changed_count(&s.rows, group, cur))
+            })
+        })
+    });
+    // 「已改 n」：本组没有偏离出厂值的行时不出
+    let changed_view = move || {
+        let n = changed.get();
+        (n > 0).then(|| {
+            let tip = tr.fmt_plural("settings.navChangedTip", i64::try_from(n).unwrap_or(0), &[]);
+            let n = n.to_string();
+            view! {
+                <span class="nav-changed" data-tip=tip.clone() title=tip.clone() aria-label=tip>
+                    {tr.fmt("settings.navChanged", &[("n", n.as_str())])}
+                </span>
+            }
+        })
+    };
     view! {
         <button
             type="button"
@@ -536,8 +557,22 @@ fn nav_button(env: SettingsCtx, g: &SettingGroupSchema) -> impl IntoView {
         >
             {icon(&g.icon, "ic")}
             <span data-i18n=label>{rows::tr_key(tr, text_key)}</span>
+            {changed_view}
         </button>
     }
+}
+
+/// 一组里当前值偏离出厂值的行数：只数宿主给了出厂值、帧里也有当前值的行；普通模式专属行在专家导航里看不到，不数。
+fn changed_count(
+    rows: &[SettingRowSchema],
+    group: SettingGroup,
+    cur: &Map<String, Value>,
+) -> usize {
+    rows.iter()
+        .filter(|r| r.group == group && r.mode != SettingRowMode::NormalOnly)
+        .filter_map(|r| Some((cur.get(r.key.as_deref()?)?, r.factory.as_ref()?)))
+        .filter(|(now, factory)| now != factory)
+        .count()
 }
 
 /// `.card.settings`：普通模式平铺容器 + 7 个折叠组 + 过滤脚注；行内控件的 click / change / input / keydown / focusout 都委托在
@@ -1023,5 +1058,52 @@ mod schema_note_tests {
                 "两种语言都有加载中文案"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod changed_count_tests {
+    use hm_contract::settings_ui::{SettingGroup, SettingRowMode, SettingRowSchema};
+    use serde_json::{json, Map, Value};
+
+    use super::changed_count;
+
+    fn row(
+        key: &str,
+        group: SettingGroup,
+        mode: SettingRowMode,
+        factory: Option<Value>,
+    ) -> SettingRowSchema {
+        SettingRowSchema {
+            id: format!("set-{key}"),
+            key: Some(key.to_owned()),
+            group,
+            mode,
+            factory,
+            ..SettingRowSchema::default()
+        }
+    }
+
+    /// 「已改 n」只数本组、有出厂值、帧里有当前值且与出厂值不同的行；普通模式专属行与没给出厂值的行不数。
+    #[test]
+    fn counts_only_rows_that_differ_from_factory() {
+        use SettingGroup::{Data, Overlay, System};
+        use SettingRowMode::{Both, ExpertOnly, NormalOnly};
+        let rows = [
+            row("a", Overlay, ExpertOnly, Some(json!(true))),
+            row("b", Overlay, Both, Some(json!(0.6))),
+            row("c", Overlay, ExpertOnly, Some(json!("dark"))),
+            row("d", Overlay, NormalOnly, Some(json!(false))),
+            row("e", Overlay, ExpertOnly, None),
+            row("f", System, ExpertOnly, Some(json!(1))),
+        ];
+        let cur: Map<String, Value> = serde_json::from_value(json!({
+            "a": false, "b": 0.6, "d": true, "e": "x", "f": 2
+        }))
+        .expect("对象");
+        // a 改过；b 没改；c 帧里没有当前值；d 普通模式专属；e 没有出厂值
+        assert_eq!(changed_count(&rows, Overlay, &cur), 1);
+        assert_eq!(changed_count(&rows, System, &cur), 1);
+        assert_eq!(changed_count(&rows, Data, &cur), 0);
     }
 }

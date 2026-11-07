@@ -376,6 +376,11 @@ settings_ui_contract! {
         /// 说明槽在条件成立时藏起、不填字（TS `#set-updates-nosource` 配了更新源就切 `.hidden`）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hint_hidden_when: Option<SettingNormalWhen>,
+        /// 出厂值（宿主取 `AppSettings::default()` 里 `key` 那一格的原值）：只给按 `key` 写 `set-setting` 的控件，
+        /// 分组导航据此数「已改 n」；语言、模式、图片、密钥与不写设置的控件不给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(type = "unknown"))]
+        pub factory: Option<serde_json::Value>,
     }
 }
 
@@ -556,6 +561,7 @@ from_object!(SettingRowSchema, "struct SettingRowSchema" {
     hint_text: dflt("hintText"),
     enabled_when: dflt("enabledWhen"),
     hint_hidden_when: dflt("hintHiddenWhen"),
+    factory: dflt("factory"),
 });
 
 from_object!(SettingDepRule, "struct SettingDepRule" {
@@ -1089,6 +1095,34 @@ mod tests {
         );
     }
 
+    /// 出厂值照 JSON 原值写在行末（布尔、数值、字符串都不转写），缺省不写出；往返不失真。
+    #[test]
+    fn factory_wire_shape() {
+        let row = SettingRowSchema {
+            id: "set-turn-volume".to_string(),
+            key: Some("turnSoundVolume".to_string()),
+            group: SettingGroup::Overlay,
+            mode: SettingRowMode::ExpertOnly,
+            factory: Some(json!(0.6)),
+            ..SettingRowSchema::default()
+        };
+        let wire = serde_json::to_value(&row).expect("序列化");
+        assert_eq!(wire["factory"], json!(0.6));
+        let back: SettingRowSchema = serde_json::from_value(wire).expect("读回");
+        assert_eq!(back, row);
+        for value in [json!(true), json!("dark"), json!("")] {
+            let row = SettingRowSchema {
+                factory: Some(value.clone()),
+                ..SettingRowSchema::default()
+            };
+            let wire = serde_json::to_value(&row).expect("序列化");
+            let back: SettingRowSchema = serde_json::from_value(wire).expect("读回");
+            assert_eq!(back.factory, Some(value));
+        }
+        let plain = serde_json::to_value(SettingRowSchema::default()).expect("序列化");
+        assert!(plain.get("factory").is_none(), "缺省不写出");
+    }
+
     /// 改造前的 derive 版（`#[serde(tag = "kind")]` 内部打标），作手写 `impl Deserialize` 的对照；字段类型与本模块相同，
     /// 同样派生 `Serialize`，两边结果按序列化后的 JSON 比（同一线上形状即同一值）。
     mod derived {
@@ -1172,6 +1206,8 @@ mod tests {
                 enabled_when: Option<SettingNormalWhen>,
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 hint_hidden_when: Option<SettingNormalWhen>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                factory: Option<serde_json::Value>,
             }
         }
         mirror! {
@@ -1427,6 +1463,9 @@ mod tests {
             r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","hintText":{"key":"k"}}"#.to_string(),
             r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","labelText":"k"}"#.to_string(),
             r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","enabledWhen":"always"}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","factory":true}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"range","min":0,"max":1,"step":0.1},"mode":"expertOnly","factory":0.6}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","factory":null}"#.to_string(),
             r#"{"group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
             r#"{"id":"set-x","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
             r#"{"id":"set-x","group":"system","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),

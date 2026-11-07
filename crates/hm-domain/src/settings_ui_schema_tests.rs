@@ -1248,3 +1248,40 @@ fn hm_ui_click_dispatch_ids_exist() {
         .collect();
     assert!(unwired.is_empty(), "表里的按钮 hm-ui 没接动作：{unwired:?}");
 }
+
+/// 「已改 n」的出厂值：按 `key` 写 `set-setting` 的控件都带上，值就是出厂设置里那一格；语言、模式、图片、密钥与
+/// 不写设置的控件不带。
+#[test]
+fn factory_values_only_on_controls_written_by_key() {
+    let s = schema();
+    let defaults = default_settings_map();
+    let mut carried = 0;
+    for r in &s.rows {
+        let by_key = matches!(
+            r.control,
+            SettingControl::Switch
+                | SettingControl::Range { .. }
+                | SettingControl::Number { .. }
+                | SettingControl::Select { .. }
+                | SettingControl::Seg { .. }
+                | SettingControl::Text { .. }
+                | SettingControl::Color { .. }
+                | SettingControl::Hotkey { .. }
+        );
+        match r.key.as_deref() {
+            Some(key) if by_key => {
+                assert_eq!(r.factory.as_ref(), defaults.get(key), "{} 的出厂值", r.id);
+                carried += usize::from(r.factory.is_some());
+            }
+            _ => assert_eq!(r.factory, None, "{} 不该带出厂值", r.id),
+        }
+    }
+    assert!(carried >= 20, "带出厂值的行太少：{carried}");
+    for key in SECRET_KEYS {
+        if let Some(r) = row_by_key(&s, key) {
+            assert_eq!(r.factory, None, "密钥行 {} 不带出厂值", r.id);
+        }
+    }
+    let overlay = row_by_key(&s, "overlayEnabled").expect("悬浮层总开关行");
+    assert_eq!(overlay.factory.as_ref(), defaults.get("overlayEnabled"));
+}
