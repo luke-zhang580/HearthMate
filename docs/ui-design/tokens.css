@@ -1,8 +1,12 @@
 /* =====================================================================
    HearthMate · tokens.css
+   v1 画板（prototype/boards/）用的参考副本，不跟产品同步：现行规范见 UI-DESIGN-SPEC.md，
+   产品运行态令牌以 src/renderer/styles/tokens.css 为准。
    来源：FINAL-SPEC v1.1（2026-09-12，含附录 A 修订）§2.1 token 全表 / §2.2 字体阶 / §2.3 圆角间距 /
-         §3 炉石语义层 / §4 状态系统 / §6 悬浮层 / §7.6–7.7 皮肤 / §8 组件清单
-   结构（与规范 §2.1「文件与加载」一致）：
+         §3 炉石语义层 / §4 状态系统 / §6 悬浮层 / §7.6–7.7 皮肤 / §8 组件清单。本文件里的 § 编号都指 v1.1，
+         不对应现行规范；v1.1 原文是 2026-10-15 改写为 v2.0 之前的 UI-DESIGN-SPEC.md
+         （git show 6a0f8063~1:docs/ui-design/UI-DESIGN-SPEC.md）
+   结构（v1.1 §2.1「文件与加载」）：
      A 段  :root  --hm-* 原语（深色默认值）
      A'段  悬浮层宿主覆盖（html[data-host="overlay"] / body.solo-panel）
      B 段  html[data-base="light"] 浅色覆盖
