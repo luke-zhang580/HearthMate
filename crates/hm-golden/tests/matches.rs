@@ -23,6 +23,7 @@
 use std::path::Path;
 
 use hm_data::clock::{Clock, LocalTz};
+use hm_data::matches::store::MatchListQuery;
 use hm_data::matches::{MatchFilter, MatchStore, MatchStoreOptions};
 use serde_json::{json, Value};
 
@@ -54,6 +55,31 @@ fn normalize_issues(store: &MatchStore) -> Value {
 
 fn to_value<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("序列化金标产物失败")
+}
+
+/// 列表 IPC（`page_view`）的一页，按行键回查整条，还原 TS `page()` 的 `{records, total, archived?}`。
+fn page(store: &mut MatchStore, offset: i64, limit: i64, include_archived: bool) -> Value {
+    let reply = store.page_view(MatchListQuery {
+        offset,
+        limit,
+        include_archived,
+        ..MatchListQuery::default()
+    });
+    let records: Vec<Value> = reply
+        .records
+        .iter()
+        .map(|row| {
+            let record = store
+                .find_record(&row.record_key, include_archived)
+                .expect("分页行的键能查回整条");
+            to_value(&record)
+        })
+        .collect();
+    let mut out = json!({ "records": records, "total": reply.total });
+    if let Some(archived) = reply.archived {
+        out["archived"] = json!(archived);
+    }
+    out
 }
 
 /// 按 TS `dumpMatches` 的查询清单重放一个 case。
@@ -90,9 +116,9 @@ fn replay_case(case: &Path) -> Value {
         "archivedCount": store.archived_count(),
         "archiveIndex": to_value(&store.archive_index()),
         "archiveMonths": to_value(&store.archive_months()),
-        "page_0_2": to_value(&store.page(0, 2, None, None, false)),
-        "page_1_2": to_value(&store.page(1, 2, None, None, false)),
-        "page_all_with_archive": to_value(&store.page(0, 50, None, None, true)),
+        "page_0_2": page(&mut store, 0, 2, false),
+        "page_1_2": page(&mut store, 1, 2, false),
+        "page_all_with_archive": page(&mut store, 0, 50, true),
         "summary": to_value(&store.summary(None, false)),
         "summary_ranked": to_value(&store.summary(Some(&ranked), false)),
         "summary_with_archive": to_value(&store.summary(None, true)),

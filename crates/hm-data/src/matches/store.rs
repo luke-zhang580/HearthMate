@@ -51,9 +51,9 @@
 //! | --- | --- |
 //! | `new MatchStore(file, {pendingFile})` | [`MatchStore::open`] |
 //! | `list()` / `allRecords({includeArchived})` | [`MatchStore::list`] / [`MatchStore::export_snapshot`]（锁外拼全量，IR2-H-11） |
-//! | `page(offset, limit, filter, before, opts)` | [`MatchStore::page`] |
+//! | `page(offset, limit, filter, before, opts)` | [`MatchStore::page_view`]（只投影列表行） |
 //! | `summary(filter, opts)` / `deckStats(code, name)` | [`MatchStore::summary`] / [`MatchStore::deck_stats`] |
-//! | `append` / `appendUnique` | [`MatchStore::append`] / [`MatchStore::append_unique`] |
+//! | `append` / `appendUnique` | [`MatchStore::append_unique`] |
 //! | `setNote` / `patchMissingSidecar` | [`MatchStore::set_note`] / [`MatchStore::patch_missing_sidecar`] |
 //! | `clearAll` | [`MatchStore::clear_all_with`] |
 //! | `issues()` | [`MatchStore::issues`] |
@@ -175,7 +175,7 @@ pub struct MatchExportSnapshot {
 }
 
 impl MatchExportSnapshot {
-    /// 锁外拼出全量记录（去重口径同 [`MatchStore::page`]：归档同键留最后一条、活动集里有的以
+    /// 锁外拼出全量记录（去重口径同 [`MatchStore::page_view`]：归档同键留最后一条、活动集里有的以
     /// 活动集为准；合并后按时刻与原始身份键稳定排序）。归档读失败时只给活动集，并把错误交回调用方
     /// （回到锁内经 [`MatchStore::note_export_archive_read`] 记 issue）。
     #[cfg(any(test, feature = "test-support"))]
@@ -233,22 +233,6 @@ fn merge_archive_before_active(
     let mut out: Vec<_> = archived.into_iter().chain(active).collect();
     out.sort_by(|(key_a, a), (key_b, b)| a.ts.cmp(&b.ts).then_with(|| key_a.cmp(key_b)));
     out.into_iter().map(|(_, record)| record).collect()
-}
-
-/// 一页整条战绩（[`MatchStore::page`] 的返回值，TS `page()`）。
-///
-/// 列表 IPC `get-match-page` 不用它：那边走 [`MatchStore::page_view`]，回包是只带薄行的
-/// `hm_core::ipc::MatchPageReply`。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MatchPage {
-    /// 本页记录，按 ts **升序**（便于客户端前置拼接）。
-    pub records: Vec<MatchRecord>,
-    /// 当前范围内命中筛选的总条数。
-    pub total: i64,
-    /// 归档局数；**只在不含归档时出现**——「加载更早」才知道后面还有东西可翻。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub archived: Option<i64>,
 }
 
 /// 一套卡组的战绩（`get-deck-stats` IPC）：契约类型，定义在 `hm_core::ipc`（IR2-C-05），这里保留旧路径。
@@ -1675,7 +1659,7 @@ impl MatchStore {
             .collect()
     }
 
-    /// 按需含归档的全量记录（TS `allRecords`；去重口径同 [`MatchStore::page`]）。生产的 CSV / 导出
+    /// 按需含归档的全量记录（TS `allRecords`；去重口径同 [`MatchStore::page_view`]）。生产的 CSV / 导出
     /// 已全部改走 [`MatchStore::export_snapshot`]（IR2-H-11）；这里留给单测、集成测试（`matches_volume`）
     /// 与 hm-app 的测试当「锁内全量」对拍基准——跨 crate 用，不能 `#[cfg(test)]`。
     ///
@@ -1818,56 +1802,6 @@ impl MatchStore {
             reset,
             removed_keys: Vec::new(),
             archived,
-        }
-    }
-
-    /// 从最新记录向前分页（TS `page()`）。
-    ///
-    /// `records` 保持时间升序，便于客户端前置拼接。
-    /// **游标优先**（规格 R-28）：`before` 是客户端已持有的最旧记录键
-    /// （[`match_record_key`]；旧记录可用 `ts:<ts>`），命中则严格取它之前的 `limit` 条，
-    /// 活动集在两页之间追加新局也不会重叠或错位；未命中（记录已归档 / 被清空 / 键漂移）
-    /// 回退到「从尾部倒数 offset」的旧语义。
-    ///
-    /// B4-02：按引用筛选，只克隆结果页（旧实现每次深拷贝整个范围，2000 条 ~100 ms）。
-    pub fn page(
-        &mut self,
-        offset: i64,
-        limit: i64,
-        filter: Option<&MatchFilter>,
-        before: Option<&str>,
-        include_archived: bool,
-    ) -> MatchPage {
-        // 入参已是整数：缺省条数 `MATCH_PAGE_DEFAULT_LIMIT` 由 IPC 入参校验（hm-domain
-        // `parse_match_page_query`）填，IPC 走的是 `page_view`；这里与它同样只做夹紧。
-        let safe_offset = offset.max(0) as usize;
-        let safe_limit = limit.clamp(1, MATCH_PAGE_MAX_LIMIT) as usize;
-        let hits = self.filtered_slots(filter, include_archived);
-        let total = hits.len();
-        let mut end = total.saturating_sub(safe_offset);
-        if let Some(before) = before.filter(|b| !b.is_empty()) {
-            // M-09：活动集一侧的键取自记忆（旧实现倒着找时逐条现算，旧记录每条一次 SHA-256）
-            self.ensure_active_keys();
-            let keys = self.active_keys_view();
-            // 游标通常在尾部附近（客户端缓存的是最新 N 条），从尾部倒着找
-            for i in (0..hits.len()).rev() {
-                if self.slot_matches_key(hits[i], before, &keys) {
-                    end = i;
-                    break;
-                }
-            }
-        }
-        let start = end.saturating_sub(safe_limit);
-        let page_records = self.materialize(&hits[start..end]);
-        MatchPage {
-            records: page_records,
-            total: total as i64,
-            // 不含归档时也把归档局数告诉前端，「加载更早」才知道后面还有东西可翻
-            archived: if include_archived {
-                None
-            } else {
-                Some(self.archived_count())
-            },
         }
     }
 
@@ -2367,34 +2301,13 @@ impl MatchStore {
 
     /* ─────────────────────────── 写 ─────────────────────────── */
 
-    /// 追加一条战绩（TS `append`）。
-    ///
-    /// # Errors
-    /// 记录非法（[`MatchStoreError::InvalidRecord`]）或 WAL 写盘失败。随后的快照压缩失败不算
-    /// （记录已在 WAL 与内存里，改记 `PersistFailed`，IR-C-16）。
-    pub fn append(&mut self, rec: &Value) -> Result<(), MatchStoreError> {
-        self.ensure_writable()?;
-        let clean = sanitize_match_record(rec).ok_or(MatchStoreError::InvalidRecord)?;
-        self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
-        // IR2-I-09：按对局时刻就位（重试队列晚到的旧局不排在最新位置）
-        let at = insert_by_ts(&mut self.records, clean);
-        self.sync_active_keys(KeyEdit::Inserted(at));
-        self.bump_revision(Some(vec![match_record_key(&self.records[at])]));
-        let should_compact = self.wal_ops >= self.next_compact_at;
-        // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
-        self.trim_to_cap(false);
-        if should_compact {
-            self.compact_after_write();
-        }
-        Ok(())
-    }
-
-    /// 冷启动 catchup 可重复重放；带稳定 `sourceKey` 的记录只接受一次（TS `appendUnique`）。
+    /// 追加一条战绩；冷启动 catchup 可重复重放，带稳定 `sourceKey` 的记录只接受一次（TS `appendUnique`）。
     ///
     /// 返回 `true` = 这是一条新记录；`false` = 命中已有记录并按重放语义合并。
     ///
     /// # Errors
-    /// 同 [`MatchStore::append`]。
+    /// 记录非法（[`MatchStoreError::InvalidRecord`]）或 WAL 写盘失败。随后的快照压缩失败不算
+    /// （记录已在 WAL 与内存里，改记 `PersistFailed`，IR-C-16）。
     pub fn append_unique(&mut self, rec: &Value) -> Result<bool, MatchStoreError> {
         self.ensure_writable()?;
         let mut clean = sanitize_match_record(rec).ok_or(MatchStoreError::InvalidRecord)?;
@@ -2594,7 +2507,7 @@ impl MatchStore {
     /// 按稳定键取一条整记录：先查活动集，`include_archived` 时再查归档（IR-E-09）。
     ///
     /// 「含归档」范围里展开的归档行也要能导入对手卡组 / 导出回放——两者只读这一条；旧实现只在
-    /// 活动集里找，归档行必然「找不到」。归档一侧与 [`MatchStore::page`] 同口径去重（同键留最后一条、
+    /// 活动集里找，归档行必然「找不到」。归档一侧与 [`MatchStore::page_view`] 同口径去重（同键留最后一条、
     /// 活动集里有的以活动集为准），整条按位置从文件回读（回读不到退回轻量投影）。
     pub fn find_record(&mut self, key: &str, include_archived: bool) -> Option<MatchRecord> {
         if let Some(index) = self.active_position(key) {
@@ -3838,6 +3751,59 @@ fn parse_wal_op(obj: &serde_json::Map<String, Value>) -> Option<WalOp> {
 }
 
 #[cfg(test)]
+impl MatchStore {
+    /// 列表 IPC 的首页（默认排序）。
+    fn view_page(
+        &mut self,
+        limit: i64,
+        filter: Option<&MatchFilter>,
+        include_archived: bool,
+    ) -> hm_core::ipc::MatchPageReply {
+        self.page_view(MatchListQuery {
+            limit,
+            filter,
+            include_archived,
+            ..MatchListQuery::default()
+        })
+    }
+
+    /// 列表 IPC 的「加载更早」：游标只在客户端持有的修订号仍是当前修订时生效。
+    fn view_page_before(
+        &mut self,
+        limit: i64,
+        before: &str,
+        include_archived: bool,
+    ) -> hm_core::ipc::MatchPageReply {
+        let base_revision = Some(self.revision);
+        self.page_view(MatchListQuery {
+            limit,
+            include_archived,
+            before: Some(before),
+            base_revision,
+            ..MatchListQuery::default()
+        })
+    }
+
+    /// 分页行 → 整条记录（行只带列表列）。
+    fn page_records(
+        &mut self,
+        reply: &hm_core::ipc::MatchPageReply,
+        include_archived: bool,
+    ) -> Vec<MatchRecord> {
+        reply
+            .records
+            .iter()
+            .filter_map(|row| self.find_record(&row.record_key, include_archived))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+fn page_ts(reply: &hm_core::ipc::MatchPageReply) -> Vec<i64> {
+    reply.records.iter().map(|row| row.ts).collect()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3881,10 +3847,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
         store
-            .append(&bg_json(1, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 1))
+            .append_unique(&bg_json(1, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 1))
             .expect("写入");
         store
-            .append(&bg_json(
+            .append_unique(&bg_json(
                 2,
                 "GT_BATTLEGROUNDS",
                 "TB_BaconShop_HERO_49_SKIN_A",
@@ -3912,13 +3878,13 @@ mod tests {
         let mut ranked = rec_json(1);
         ranked["myClass"] = json!("MAGE");
         ranked["oppClass"] = json!("DRUID");
-        store.append(&ranked).expect("构筑");
-        store.append(&rec_json(2)).expect("缺职业的构筑局");
+        store.append_unique(&ranked).expect("构筑");
+        store.append_unique(&rec_json(2)).expect("缺职业的构筑局");
         store
-            .append(&bg_json(3, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 2))
+            .append_unique(&bg_json(3, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 2))
             .expect("战棋");
         store
-            .append(&bg_json(
+            .append_unique(&bg_json(
                 4,
                 "GT_BATTLEGROUNDS_DUO",
                 "TB_BaconShop_HERO_15",
@@ -3979,7 +3945,7 @@ mod tests {
             r["deckName"] = json!(format!("卡组{}", i % 200));
             r["oppClass"] = json!(if i % 2 == 0 { "MAGE" } else { "DRUID" });
             r["result"] = json!(if i % 3 == 0 { "LOST" } else { "WON" });
-            store.append(&r).expect("落库");
+            store.append_unique(&r).expect("落库");
         }
         let builds = store.deck_stats_index_builds;
         let decks: Vec<_> = (0..200)
@@ -4040,7 +4006,7 @@ mod tests {
         let mut renamed = rec_json(10_000);
         renamed["deckCode"] = json!("CODE_OTHER");
         renamed["deckName"] = json!("卡组1");
-        store.append(&renamed).expect("落库");
+        store.append_unique(&renamed).expect("落库");
         let mut batch = store.deck_stats_batch(&[
             ("CODE1", Some("卡组1")),
             ("CODE_OTHER", Some("卡组1")),
@@ -4087,7 +4053,7 @@ mod tests {
         ranked["result"] = json!("LOST");
         ranked["deckCode"] = json!(CODE);
         ranked["deckName"] = json!(NAME);
-        store.append(&ranked).expect("构筑负");
+        store.append_unique(&ranked).expect("构筑负");
         // 三条旧数据：战棋前四 / Duo 第一（都记 WON）、佣兵胜，都带着那副构筑卡组
         let mut solo = bg_json(2, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 3);
         let mut duo = bg_json(3, "GT_BATTLEGROUNDS_DUO", "TB_BaconShop_HERO_15", 1);
@@ -4096,7 +4062,9 @@ mod tests {
         for legacy in [&mut solo, &mut duo, &mut mercs] {
             legacy["deckCode"] = json!(CODE);
             legacy["deckName"] = json!(NAME);
-            store.append(&*legacy).expect("旧版本写下的带卡组记录");
+            store
+                .append_unique(&*legacy)
+                .expect("旧版本写下的带卡组记录");
         }
 
         let by_list = store.deck_stats(CODE, None);
@@ -4130,7 +4098,7 @@ mod tests {
         let path = dir.path().join("matches.json");
         {
             let mut store = MatchStore::open(&path, opts());
-            store.append(&rec_json(1)).expect("天梯");
+            store.append_unique(&rec_json(1)).expect("天梯");
             let rank = json!({ "league": 5, "stars": 45, "starScale": 50 });
             assert!(store
                 .patch_missing_sidecar("source:m-1", None, Some(&rank))
@@ -4153,17 +4121,17 @@ mod tests {
         let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
         let mut won = rec_json(1);
         won["coinPlay"] = json!("coin");
-        store.append(&won).expect("构筑胜");
+        store.append_unique(&won).expect("构筑胜");
         let mut lost = rec_json(2);
         lost["result"] = json!("LOST");
         lost["coinPlay"] = json!("play");
-        store.append(&lost).expect("构筑负");
+        store.append_unique(&lost).expect("构筑负");
         // 两局战棋都是「前四记 WON」，且排在最新：旧实现把它们算成 3-1 / 月份 4 场 / 连胜 2
         let mut solo = bg_json(3, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 3);
         solo["coinPlay"] = json!("coin");
-        store.append(&solo).expect("战棋");
+        store.append_unique(&solo).expect("战棋");
         store
-            .append(&bg_json(
+            .append_unique(&bg_json(
                 4,
                 "GT_BATTLEGROUNDS_DUO",
                 "TB_BaconShop_HERO_15",
@@ -4212,10 +4180,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
         store
-            .append(&bg_json(1, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 6))
+            .append_unique(&bg_json(1, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 6))
             .expect("写入");
         store
-            .append(&bg_json(
+            .append_unique(&bg_json(
                 2,
                 "GT_BATTLEGROUNDS_DUO",
                 "TB_BaconShop_HERO_15",
@@ -4223,7 +4191,7 @@ mod tests {
             ))
             .expect("写入");
         store
-            .append(&bg_json(
+            .append_unique(&bg_json(
                 3,
                 "GT_BATTLEGROUNDS_DUO",
                 "TB_BaconShop_HERO_15",
@@ -4250,7 +4218,7 @@ mod tests {
     fn summary_includes_mulligan_stats_under_the_same_filter() {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
-        store.append(&rec_json(1)).expect("写入");
+        store.append_unique(&rec_json(1)).expect("写入");
         assert!(
             store.summary(None, false).mulligan.is_none(),
             "旧战绩没有调度记录"
@@ -4278,10 +4246,10 @@ mod tests {
             })
         };
         store
-            .append(&with_mulligan(2, "HUNTER", "WON"))
+            .append_unique(&with_mulligan(2, "HUNTER", "WON"))
             .expect("写入");
         store
-            .append(&with_mulligan(3, "PRIEST", "LOST"))
+            .append_unique(&with_mulligan(3, "PRIEST", "LOST"))
             .expect("写入");
         let all = store.summary(None, false).mulligan.expect("有留牌统计");
         assert_eq!(all.games, 2);
@@ -4337,27 +4305,20 @@ mod tests {
         let ts_of = |recs: &[MatchRecord]| recs.iter().map(|r| r.ts).collect::<Vec<i64>>();
         {
             let mut store = MatchStore::open(&file, opts());
-            store.append(&rec_json(2000)).expect("写入");
+            store.append_unique(&rec_json(2000)).expect("写入");
             // 20:00 那局落库失败，20:20 那局先落了；重试成功时它是更早的一局
-            store.append(&rec_json(1000)).expect("重试队列晚到");
+            store.append_unique(&rec_json(1000)).expect("重试队列晚到");
             assert!(store.append_unique(&rec_json(1500)).expect("spill 重投"));
-            store.append(&rec_json(3000)).expect("写入");
+            store.append_unique(&rec_json(3000)).expect("写入");
             assert_eq!(ts_of(store.records()), vec![1000, 1500, 2000, 3000]);
-            let page = store.page(0, 10, None, None, false);
-            assert_eq!(
-                ts_of(&page.records),
-                vec![1000, 1500, 2000, 3000],
-                "分页时间升序"
-            );
-            let latest = store.page(0, 1, None, None, false);
-            assert_eq!(
-                ts_of(&latest.records),
-                vec![3000],
-                "最新一页是时刻最晚的一局"
-            );
+            let page = store.view_page(10, None, false);
+            assert_eq!(page_ts(&page), vec![1000, 1500, 2000, 3000], "分页时间升序");
+            let latest = store.view_page(1, None, false);
+            assert_eq!(page_ts(&latest), vec![3000], "最新一页是时刻最晚的一局");
             // 游标语义不变：按键定位，取它之前的
-            let before = store.page(0, 10, None, Some("source:m-2000"), false);
-            assert_eq!(ts_of(&before.records), vec![1000, 1500]);
+            let before = store.view_page_before(10, "source:m-2000", false);
+            assert!(!before.reset);
+            assert_eq!(page_ts(&before), vec![1000, 1500]);
         }
         // 全靠 WAL 重放：顺序与写入时一致
         let store = MatchStore::open(&file, opts());
@@ -4374,7 +4335,7 @@ mod tests {
         .expect("写旧快照");
         let mut store = MatchStore::open(&legacy, opts());
         assert_eq!(ts_of(store.records()), vec![1000, 2000, 3000]);
-        store.append(&rec_json(1500)).expect("写入");
+        store.append_unique(&rec_json(1500)).expect("写入");
         assert_eq!(ts_of(store.records()), vec![1000, 1500, 2000, 3000]);
         drop(store);
         let store = MatchStore::open(&legacy, opts());
@@ -4390,8 +4351,8 @@ mod tests {
             ..MatchListQuery::default()
         });
         assert!(first.reset);
-        store.append(&rec_json(2500)).expect("窗口内晚到");
-        store.append(&rec_json(500)).expect("窗口外晚到");
+        store.append_unique(&rec_json(2500)).expect("窗口内晚到");
+        store.append_unique(&rec_json(500)).expect("窗口外晚到");
         let delta = store.page_view(MatchListQuery {
             limit: 2,
             since_revision: Some(first.revision),
@@ -4446,8 +4407,8 @@ mod tests {
         let file = dir.path().join("matches.json");
         {
             let mut store = MatchStore::open(&file, opts());
-            store.append(&rec_json(1)).expect("写入");
-            store.append(&rec_json(2)).expect("写入");
+            store.append_unique(&rec_json(1)).expect("写入");
+            store.append_unique(&rec_json(2)).expect("写入");
             assert_eq!(store.len(), 2);
         }
         // 没有 compact，快照还不存在，全靠 WAL 重放
@@ -4463,7 +4424,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("matches.json");
         let mut store = MatchStore::open(&file, opts());
-        store.append(&rec_json(1)).expect("写入");
+        store.append_unique(&rec_json(1)).expect("写入");
         let text = fs::read_to_string(dir.path().join("matches.json.wal")).expect("读 WAL");
         assert!(text.starts_with('\n'), "每帧前置换行");
         assert!(text.ends_with('\n'));
@@ -4515,7 +4476,7 @@ mod tests {
         .expect("归档");
         let mut store = MatchStore::open(&file, opts());
         for row in &rows[3..] {
-            store.append(row).expect("活动集");
+            store.append_unique(row).expect("活动集");
         }
         for (sort, expected) in [
             (MatchSort::Newest, [6, 5, 4, 3, 2, 1]),
@@ -4551,7 +4512,7 @@ mod tests {
         });
         let mut late = rec_json(7);
         late["durationSec"] = json!(1200);
-        store.append(&late).expect("新长局");
+        store.append_unique(&late).expect("新长局");
         let delta = store.page_view(MatchListQuery {
             sort: MatchSort::Longest,
             limit: 2,
@@ -4754,7 +4715,7 @@ mod tests {
         {
             let mut store = MatchStore::open(&file, opts());
             for i in 1..=101 {
-                store.append(&rec_json(i)).expect("写入");
+                store.append_unique(&rec_json(i)).expect("写入");
             }
             // 第 100 帧触发 compact：快照落地、WAL 清空后又写了第 101 条
             assert_eq!(store.len(), 101);
@@ -4778,7 +4739,7 @@ mod tests {
             let mut record = rec_json(1);
             record["note"] = json!("aaaa");
             record["futureField"] = json!({"kept": true});
-            store.append(&record).expect("写入");
+            store.append_unique(&record).expect("写入");
             store.compact().expect("旧快照");
             let old_bytes = fs::metadata(&file).expect("快照").len();
             store.set_note("source:m-1", "bbbb").expect("笔记 WAL");
@@ -4860,7 +4821,7 @@ mod tests {
                     );
                     assert!(
                         matches!(
-                            reopened.append(&rec_json(3)),
+                            reopened.append_unique(&rec_json(3)),
                             Err(MatchStoreError::AmbiguousWal)
                         ),
                         "{label}"
@@ -4888,7 +4849,7 @@ mod tests {
                 fs::remove_file(&wal_file).expect("移走 WAL");
                 let mut restored = MatchStore::open(&file, opts());
                 restored
-                    .append(&rec_json(3))
+                    .append_unique(&rec_json(3))
                     .unwrap_or_else(|e| panic!("{label}：换掉 WAL 之后照常写：{e}"));
             }
         }
@@ -5070,7 +5031,7 @@ mod tests {
                 ..opts()
             },
         );
-        store.append(&rec_json(1)).expect("写入");
+        store.append_unique(&rec_json(1)).expect("写入");
         append_match_archive(
             &match_archive_path(&file),
             &[sanitize_match_record(&rec_json(0)).expect("清洗")],
@@ -5121,7 +5082,7 @@ mod tests {
             let dir = tempfile::tempdir().expect("临时目录");
             let file = dir.path().join("matches.json");
             let mut store = MatchStore::open(&file, opts());
-            store.append(&rec_json(1)).expect("写入");
+            store.append_unique(&rec_json(1)).expect("写入");
             append_match_archive(
                 &match_archive_path(&file),
                 &[sanitize_match_record(&rec_json(0)).expect("清洗")],
@@ -5129,7 +5090,7 @@ mod tests {
             .expect("归档");
             store.clear_all().expect("第一次清空");
             assert!(!store.last_clear_steps.is_empty());
-            store.append(&rec_json(2)).expect("再写入");
+            store.append_unique(&rec_json(2)).expect("再写入");
             block(&mut store);
             let error = store.clear_all().expect_err(reason);
             assert!(error.to_string().starts_with(reason), "{error}");
@@ -5156,7 +5117,7 @@ mod tests {
         )
         .expect("归档");
         let mut store = MatchStore::open(&file, opts());
-        store.append(&rec_json(2)).expect("写入");
+        store.append_unique(&rec_json(2)).expect("写入");
         assert_eq!(
             store.find_record("source:m-2", false).map(|r| r.ts),
             Some(2)
@@ -5287,8 +5248,8 @@ mod tests {
         fs::remove_dir(&wal).expect("解除还原阻塞");
         let mut store = MatchStore::open(&file, opts());
         assert_eq!(store.revision(), 0, "新会话版本仍从 0 开始");
-        store.append(&rec_json(2)).expect("运行中新增");
-        store.append(&rec_json(3)).expect("再次新增");
+        store.append_unique(&rec_json(2)).expect("运行中新增");
+        store.append_unique(&rec_json(3)).expect("再次新增");
         let rev = store.revision();
         fs::copy(&wal, &wal_backup).expect("保存清空前 WAL");
         fs::remove_file(&wal).expect("模拟清空已改 WAL");
@@ -5300,7 +5261,9 @@ mod tests {
         store.recover_interrupted_clear();
         assert!(store.recovery_blocked.is_some());
         fs::remove_dir(&wal).expect("解除运行中还原阻塞");
-        store.append(&rec_json(4)).expect("写入前完成还原并重载");
+        store
+            .append_unique(&rec_json(4))
+            .expect("写入前完成还原并重载");
         assert!(store.revision() > rev, "重载不能把已发布的内容版本归零");
         let page = store.page_view(MatchListQuery {
             limit: 200,
@@ -5387,7 +5350,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("matches.json");
         let mut store = MatchStore::open(&file, opts());
-        store.append(&rec_json(1)).expect("写入");
+        store.append_unique(&rec_json(1)).expect("写入");
         store.skip_clear_cleanup_for_test = true; // 删 journal / 删副本全部「失败」
         assert_eq!(store.clear_all().expect("清空"), 1);
         drop(store);
@@ -5454,7 +5417,7 @@ mod tests {
         {
             let mut store = MatchStore::open(&file, opts());
             assert_eq!(sorted_keys(&store), vec!["m-1", "m-2"], "回滚成功");
-            store.append(&rec_json(3)).expect("本会话新落一局");
+            store.append_unique(&rec_json(3)).expect("本会话新落一局");
         }
         // 模拟删 journal 失败：原样的 mutating journal 还在盘上
         write_mutating_journal(&file, &journal);
@@ -5496,7 +5459,7 @@ mod tests {
         {
             let mut store = MatchStore::open(&file, opts());
             assert_eq!(sorted_keys(&store), vec!["m-1", "m-2"]);
-            store.append(&rec_json(3)).expect("本会话新落一局");
+            store.append_unique(&rec_json(3)).expect("本会话新落一局");
         }
         // 删除持续失败：终态 journal 与两份副本原样还在
         fs::write(&journal_file, &terminal).expect("写回");
@@ -5549,7 +5512,7 @@ mod tests {
             assert!(backup.exists(), "journal 未推进不得清理旧副本");
             store.recovery_retry_at = Some(std::time::Instant::now());
             assert!(matches!(
-                store.append(&rec_json(3)),
+                store.append_unique(&rec_json(3)),
                 Err(MatchStoreError::RecoveryPending(_))
             ));
             assert_eq!(store.len(), 0, "拒写期间的新局由上层保留在 pending");
@@ -5624,14 +5587,16 @@ mod tests {
         {
             let mut store = MatchStore::open(&file, opts());
             assert!(
-                store.append(&rec_json(3)).is_err(),
+                store.append_unique(&rec_json(3)).is_err(),
                 "WAL 还原未完成时不得往 WAL 追加"
             );
             assert_eq!(fs::read_to_string(&wal).expect("读 WAL"), "", "WAL 未被写");
             // 故障消失：同一会话里下一次写入先完成还原并从盘上重载，再照常落库
             fs::set_permissions(&wal_backup, fs::Permissions::from_mode(0o644)).expect("chmod");
             store.recovery_retry_at = None; // 跳过 1 s 节流
-            store.append(&rec_json(3)).expect("还原成功后照常落库");
+            store
+                .append_unique(&rec_json(3))
+                .expect("还原成功后照常落库");
             assert_eq!(keys(&store), vec!["m-1", "m-2", "m-3"]);
             assert!(
                 !match_clear_journal_path(&file).exists(),
@@ -5772,7 +5737,7 @@ mod tests {
                 "{kept:?}"
             );
             assert_eq!(fs::read_to_string(&kept).expect("留底"), raw);
-            store.append(&rec_json(1)).expect("留底之后照常写入");
+            store.append_unique(&rec_json(1)).expect("留底之后照常写入");
         }
     }
 
@@ -5836,12 +5801,12 @@ mod tests {
         );
         store.recovery_retry_at = Some(std::time::Instant::now());
         assert!(matches!(
-            store.append(&rec_json(1)),
+            store.append_unique(&rec_json(1)),
             Err(MatchStoreError::RecoveryPending(_))
         ));
         drop(held);
         store.recovery_retry_at = None;
-        store.append(&rec_json(1)).expect("留底成功后放行");
+        store.append_unique(&rec_json(1)).expect("留底成功后放行");
         assert!(!journal.exists());
         assert_eq!(store.len(), 1);
     }
@@ -5875,9 +5840,9 @@ mod tests {
         fs::write(&file, "[]").expect("快照");
         write_archive_lines(&file, 3);
         let mut store = MatchStore::open(&file, opts());
-        store.append(&rec_json(10)).expect("写入");
+        store.append_unique(&rec_json(10)).expect("写入");
         // 活动集与归档同键：以活动集为准，只出一条
-        store.append(&rec_json(2)).expect("写入");
+        store.append_unique(&rec_json(2)).expect("写入");
         let keys = |recs: &[MatchRecord]| recs.iter().map(match_record_key).collect::<Vec<_>>();
         let expected = keys(&store.all_records(true));
         assert_eq!(
@@ -5888,7 +5853,9 @@ mod tests {
         let snapshot = store.export_snapshot(true);
         let csv_snapshot = store.export_snapshot(true);
         // 「导出进行中」：存储不被占着，照常落库、归档文件也在变
-        store.append(&rec_json(20)).expect("导出期间照常落库");
+        store
+            .append_unique(&rec_json(20))
+            .expect("导出期间照常落库");
         append_match_archive(
             &match_archive_path(&file),
             &[sanitize_match_record(&rec_json(5)).expect("清洗")],
@@ -5931,7 +5898,7 @@ mod tests {
         fs::write(&file, "[]").expect("快照");
         write_archive_lines(&file, 3);
         let mut store = MatchStore::open(&file, opts());
-        store.append(&rec_json(10)).expect("活动记录");
+        store.append_unique(&rec_json(10)).expect("活动记录");
         let full = store.export_snapshot(true);
         let csv = store.export_snapshot(true);
         let archive = match_archive_path(&file);
@@ -6033,13 +6000,11 @@ mod tests {
         fs::write(&archive, &bytes).expect("写");
         let mut store = MatchStore::open(&file, opts());
         assert_eq!(store.archived_count(), 3);
-        let page = store.page(0, 50, None, None, true);
+        let page = store.view_page(50, None, true);
         assert_eq!(page.total, 3);
-        assert_eq!(
-            page.records.iter().map(|r| r.ts).collect::<Vec<_>>(),
-            [1, 2, 3]
-        );
-        let full = &page.records[2];
+        assert_eq!(page_ts(&page), [1, 2, 3]);
+        let records = store.page_records(&page, true);
+        let full = &records[2];
         assert_eq!(full.note.as_deref(), Some("最后版本"));
         assert_eq!(full.my_played.as_ref().unwrap()[0].count, 2);
         assert_eq!(full.timeline.as_ref().unwrap()[0].name, "火球术");
@@ -6048,7 +6013,7 @@ mod tests {
             store.find_record(&match_record_key(full), true).as_ref(),
             Some(full)
         );
-        assert_eq!(store.all_records(true), page.records);
+        assert_eq!(store.all_records(true), records);
     }
 
     /// IR-C-04：新构建写入的字段（本构建不认识）在快照压缩 / WAL 重放 / 重放合并中原样保留。
@@ -6080,7 +6045,7 @@ mod tests {
             let mut store = MatchStore::open(&file, opts());
             for i in 0..MAX_WAL_OPS as i64 {
                 store
-                    .append(&rec_json(10_000 + round * 1_000 + i))
+                    .append_unique(&rec_json(10_000 + round * 1_000 + i))
                     .expect("写入");
             }
             drop(store);
@@ -6221,8 +6186,8 @@ mod tests {
             1,
             "m-1 两行算一局、m-5 在活动集里不算"
         );
-        let active_only = store.page(0, 50, None, None, false);
-        let with_archive = store.page(0, 50, None, None, true);
+        let active_only = store.view_page(50, None, false);
+        let with_archive = store.view_page(50, None, true);
         assert_eq!(
             active_only.total + active_only.archived.expect("archived"),
             with_archive.total
@@ -6256,7 +6221,7 @@ mod tests {
         let mut replay = rec_json(1);
         replay["ts"] = json!(1_700_000_000_000_i64);
         replay["result"] = json!("LOST");
-        store.append(&replay).expect("旧局补录回活动集");
+        store.append_unique(&replay).expect("旧局补录回活动集");
         assert_eq!(store.archived_count(), 0);
         assert!(
             store.archive_cache.is_some(),
@@ -6264,8 +6229,8 @@ mod tests {
         );
         assert!(store.archive_months().is_empty());
         assert_eq!(
-            store.page(0, 50, None, None, false).total,
-            store.page(0, 50, None, None, true).total
+            store.view_page(50, None, false).total,
+            store.view_page(50, None, true).total
         );
         drop(store);
         let mut reopened = MatchStore::open(&file, opts());
@@ -6360,10 +6325,10 @@ mod tests {
                 "{stale}：只剩天梯 m-1：{months:?}"
             );
             assert_eq!(months.len(), 1);
-            let active_only = store.page(0, 50, None, None, false);
+            let active_only = store.view_page(50, None, false);
             assert_eq!(
                 active_only.total + active_only.archived.expect("archived"),
-                store.page(0, 50, None, None, true).total
+                store.view_page(50, None, true).total
             );
 
             // 重建后的盘上索引只描述归档：包含查询时被活动集遮住的 m-5。
@@ -6410,7 +6375,7 @@ mod tests {
         fs::create_dir_all(file.join("x")).expect("占位目录：快照的原子改名必失败");
         for i in 1..=150 {
             store
-                .append(&rec_json(i))
+                .append_unique(&rec_json(i))
                 .expect("记录已在 WAL 里，压缩失败不算写失败");
         }
         assert_eq!(store.len(), 150);
@@ -6439,7 +6404,7 @@ mod tests {
         // 空间腾出：退避期满的那一次压缩成功，issue 清掉
         fs::remove_dir_all(&file).expect("解除占位");
         for i in 151..=200 {
-            store.append(&rec_json(i)).expect("写入");
+            store.append_unique(&rec_json(i)).expect("写入");
         }
         assert!(
             store
@@ -6462,7 +6427,9 @@ mod tests {
     fn invalid_record_is_a_permanent_failure() {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
-        let err = store.append(&json!({ "ts": "x" })).expect_err("必须拒绝");
+        let err = store
+            .append_unique(&json!({ "ts": "x" }))
+            .expect_err("必须拒绝");
         assert_eq!(err.to_string(), "invalid match record");
     }
 
@@ -6523,7 +6490,7 @@ mod tests {
                 scores(&store.summary_reply(Some(&filter), true)),
                 [expected]
             );
-            let page = store.page(0, 1, Some(&filter), None, true);
+            let page = store.view_page(1, Some(&filter), true);
             assert_eq!(page.total, 1);
             assert_eq!(page.records[0].ts, expected);
             let matrix = store.archetype_matrix(Some(&filter), true, &|_| None);
@@ -6533,7 +6500,7 @@ mod tests {
             rank_tier: Some("bronze".into()),
             ..Default::default()
         };
-        assert_eq!(store.page(0, 1, Some(&archived_rank), None, false).total, 0);
+        assert_eq!(store.view_page(1, Some(&archived_rank), false).total, 0);
         let body = store.summary(None, true);
         assert!(
             body.rank_series.is_none() && body.share_card.is_none(),
@@ -6622,7 +6589,7 @@ mod tests {
 
         // 落库一局：缓存作废，回包含新局；作废后的结果仍与无缓存现算一致
         let builds = store.summary_reply_builds;
-        store.append(&ranked(40, 40, "WON")).expect("落库");
+        store.append_unique(&ranked(40, 40, "WON")).expect("落库");
         let after = store.summary_reply(None, true);
         assert_eq!(store.summary_reply_builds, builds + 1, "落库后重新派生");
         assert_eq!(scores(&after), [10, 20, 30, 40]);
@@ -6659,7 +6626,7 @@ mod tests {
     fn summary_reply_cache_is_bounded() {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
-        store.append(&rec_json(1)).expect("落库");
+        store.append_unique(&rec_json(1)).expect("落库");
         for i in 0..SUMMARY_REPLY_CACHE_MAX + 3 {
             let filter = MatchFilter {
                 opp_name: Some(format!("对手{i}")),
@@ -6715,7 +6682,7 @@ mod tests {
         let sourced = rec_json(1_010_000);
         {
             let mut store = MatchStore::open(&file, opts());
-            store.append(&keyless).expect("旧记录");
+            store.append_unique(&keyless).expect("旧记录");
             assert!(store.append_unique(&sourced).expect("落库"), "是新记录");
             assert_eq!(store.len(), 2);
         }
@@ -6770,7 +6737,7 @@ mod tests {
         fs::write(&file, "[]").expect("快照");
         write_archive_lines(&file, 2);
         let mut store = MatchStore::open(&file, opts());
-        store.append(&rec_json(10)).expect("活动集");
+        store.append_unique(&rec_json(10)).expect("活动集");
         let archived = store
             .scope(true)
             .into_iter()
@@ -6826,7 +6793,7 @@ mod tests {
         let stat = fs::metadata(&store.archive_file).expect_err("夹具：stat 必失败");
         assert!(!is_not_found_error(&stat), "夹具：不是「不存在」：{stat:?}");
         assert_eq!(store.archived_count(), 3, "沿用最后已知的索引");
-        let _ = store.page(0, 50, None, None, true);
+        let _ = store.view_page(50, None, true);
         assert!(
             store
                 .issues()

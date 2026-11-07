@@ -6013,7 +6013,7 @@ mod tests {
         std::thread::spawn(move || {
             writer.stores().with_matches(|matches| {
                 matches
-                    .append(&serde_json::json!({"ts": 1, "result": "WON"}))
+                    .append_unique(&serde_json::json!({"ts": 1, "result": "WON"}))
                     .expect("真实落库推进版本");
             })
         })

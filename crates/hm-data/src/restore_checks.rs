@@ -159,7 +159,8 @@ mod tests {
                 &user_data.join("matches.json"),
                 MatchStoreOptions::default(),
             );
-            let opened = store.append(&json!({ "ts": 9, "sourceKey": "m-9", "result": "WON" }));
+            let opened =
+                store.append_unique(&json!({ "ts": 9, "sourceKey": "m-9", "result": "WON" }));
             assert_eq!(opened.is_ok(), writable, "{body}");
             if !writable {
                 assert!(

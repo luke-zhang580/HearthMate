@@ -425,7 +425,7 @@ fn matrix_respects_scope_filter_and_eligibility() {
     let mut wild = old_rec(5, "GT_RANKED", "HUNTER", &["A", "B"]);
     wild["formatType"] = json!("FT_WILD");
     for r in [&a, &b, &c, &arena, &wild] {
-        store.append(r).expect("写入");
+        store.append_unique(r).expect("写入");
     }
     let db = db();
     let label = |id: &str| db.label_of(id, "zh");

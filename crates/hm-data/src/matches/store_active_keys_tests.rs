@@ -126,22 +126,21 @@ fn old_slot_hits(store: &MatchStore, slot: Slot, key: &str) -> bool {
     }
 }
 
-/// 旧算法的 `page(0, limit, None, Some(before), include_archived).records`。
-fn old_page(
+/// 旧算法下列表 IPC 的游标分页：`before` 第一次作为行键出现之前 `limit` 条的行键；不是任何行的键为 `None`。
+fn old_page_keys(
     store: &mut MatchStore,
     limit: usize,
     before: &str,
     include_archived: bool,
-) -> Vec<MatchRecord> {
+) -> Option<Vec<String>> {
     let hits = old_scope(store, include_archived);
-    let mut end = hits.len();
-    for i in (0..hits.len()).rev() {
-        if old_slot_hits(store, hits[i], before) {
-            end = i;
-            break;
-        }
-    }
-    store.materialize(&hits[end.saturating_sub(limit)..end])
+    let keys: Vec<String> = store
+        .materialize(&hits)
+        .iter()
+        .map(match_record_key)
+        .collect();
+    let end = keys.iter().position(|key| key == before)?;
+    Some(keys[end.saturating_sub(limit)..end].to_vec())
 }
 
 /// 旧算法的 `find_record`。
@@ -316,11 +315,24 @@ fn active_key_memo_matches_old_algorithm_for_table_of_record_sets() {
                 "{name}：活动集定位 {key:?}"
             );
             for include in [false, true] {
+                let reply = store.view_page_before(2, &key, include);
+                let expected = old_page_keys(&mut store, 2, &key, include);
                 assert_eq!(
-                    store.page(0, 2, None, Some(key.as_str()), include).records,
-                    old_page(&mut store, 2, &key, include),
-                    "{name}：游标分页 {key:?}（含归档 {include}）"
+                    !reply.reset,
+                    expected.is_some(),
+                    "{name}：游标 {key:?} 只按行键定位（含归档 {include}）"
                 );
+                if let Some(expected) = expected {
+                    assert_eq!(
+                        reply
+                            .records
+                            .iter()
+                            .map(|row| row.record_key.clone())
+                            .collect::<Vec<_>>(),
+                        expected,
+                        "{name}：游标分页 {key:?}（含归档 {include}）"
+                    );
+                }
                 assert_eq!(
                     store.find_record(&key, include),
                     old_find(&mut store, &key, include),
@@ -441,7 +453,7 @@ fn active_key_memo_follows_every_write_site_without_rebuild() {
 
     // 落库最新一局：插在末尾，随即滚掉最旧一条（旧记录 L0）
     let newest = T0 + 3000 * MIN;
-    store.append(&sourced(newest)).expect("落库");
+    store.append_unique(&sourced(newest)).expect("落库");
     assert_eq!(store.len(), MATCH_ACTIVE_RECORDS_MAX);
     assert_memo_matches_recompute(&store, "落库 + 滚动");
 
@@ -450,7 +462,7 @@ fn active_key_memo_follows_every_write_site_without_rebuild() {
     let legacy_ts = store.records[first_legacy].ts;
     let mut late = sourced(legacy_ts + 1);
     late["sourceKey"] = json!("late-1");
-    store.append(&late).expect("晚到");
+    store.append_unique(&late).expect("晚到");
     assert_memo_matches_recompute(&store, "晚到插中间");
 
     // 旧记录那一局带 sourceKey 再来（+20 s，越过刚插进来的那条）：另记一条插在中间（随即滚掉一条），
@@ -535,17 +547,17 @@ fn active_key_memo_equals_full_recompute_under_random_operations() {
         match op {
             0 => {
                 next_ts += MIN;
-                store.append(&sourced(next_ts)).expect("落库");
+                store.append_unique(&sourced(next_ts)).expect("落库");
             }
             1 => {
                 let mut late = sourced(store.records[pick].ts + 1);
                 late["sourceKey"] = json!(format!("late-{n}"));
-                store.append(&late).expect("晚到");
+                store.append_unique(&late).expect("晚到");
             }
             2 => {
                 next_ts += MIN;
                 store
-                    .append(&legacy(next_ts, &format!("N{n}")))
+                    .append_unique(&legacy(next_ts, &format!("N{n}")))
                     .expect("旧记录落库");
             }
             3 => {
@@ -590,7 +602,7 @@ fn active_key_memo_equals_full_recompute_under_random_operations() {
             }
             _ => {
                 let key = match_record_key(&store.records[pick]);
-                let _ = store.page(0, 50, None, Some(key.as_str()), true);
+                let _ = store.view_page_before(50, &key, true);
                 let _ = store.summary_reply(None, true);
                 let _ = store.find_record(&key, true);
             }
@@ -637,7 +649,9 @@ fn active_key_memo_invalidation_conditions() {
     assert_eq!(store.active_keys_builds, 1);
 
     // 写入点已同步：保留，代次跟上
-    store.append(&legacy(T0 + 12 * MIN, "b")).expect("落库");
+    store
+        .append_unique(&legacy(T0 + 12 * MIN, "b"))
+        .expect("落库");
     assert_memo_matches_recompute(&store, "已同步的写入");
     assert_eq!(store.active_keys_builds, 1);
 
@@ -652,7 +666,7 @@ fn active_key_memo_invalidation_conditions() {
     // 只推代次、没有写入点同步：同样作废
     store.bump_revision(None);
     assert!(store.active_keys.is_none(), "代次推进而未同步：作废");
-    let _ = store.page(0, 10, None, Some("ts:1"), false);
+    let _ = store.view_page_before(10, "ts:1", false);
     assert_eq!(store.active_keys_builds, 3, "游标分页同样走记忆");
 
     // 条数对不上（绕过代次的改动，模拟）：用之前核条数，不拿旧键
@@ -671,7 +685,7 @@ fn active_key_memo_invalidation_conditions() {
     let _ = fs::remove_file(&wal);
     fs::create_dir(&wal).expect("WAL 路径被目录占住");
     let before = store.records.len();
-    assert!(store.append(&sourced(T0 + 15 * MIN)).is_err());
+    assert!(store.append_unique(&sourced(T0 + 15 * MIN)).is_err());
     assert_eq!(store.records.len(), before);
     assert_memo_matches_recompute(&store, "WAL 写失败");
 
@@ -700,7 +714,9 @@ fn active_key_memo_invalidation_conditions() {
     assert_eq!(store.active_keys_builds, 6);
 
     // 重开（WAL 重放）：从没有记忆起，第一次用到时现建
-    store.append(&legacy(T0 + 20 * MIN, "r")).expect("落库");
+    store
+        .append_unique(&legacy(T0 + 20 * MIN, "r"))
+        .expect("落库");
     assert!(store
         .set_note(&format!("ts:{}", T0 + 20 * MIN), "复盘")
         .expect("笔记"));
@@ -743,9 +759,9 @@ fn legacy_records_keys_are_built_once_across_filters_reads_and_writes() {
     assert_eq!(reply.total, 8, "6 条活动 + 2 条只在归档");
     let _ = store.summary_reply(Some(&won), true);
     let _ = store.summary(Some(&won), true);
-    let _ = store.page(0, 2, None, None, true);
+    let _ = store.view_page(2, None, true);
     let cursor = format!("ts:{}", T0 + 12 * MIN);
-    let _ = store.page(0, 2, None, Some(cursor.as_str()), true);
+    let _ = store.view_page_before(2, &cursor, true);
     let matrix = store.archetype_matrix(None, true, &label_of);
     assert_eq!(matrix.scope, "all");
     let archived_only = match_record_key(&clean(&legacy(T0 + MIN, "old1")));
@@ -758,7 +774,9 @@ fn legacy_records_keys_are_built_once_across_filters_reads_and_writes() {
         "换筛选 / 分页 / 矩阵 / 查找：只建一次"
     );
 
-    store.append(&legacy(T0 + 16 * MIN, "a16")).expect("落库");
+    store
+        .append_unique(&legacy(T0 + 16 * MIN, "a16"))
+        .expect("落库");
     let after = store.summary_reply(None, true);
     assert_eq!(after.total, 9);
     assert!(store
@@ -769,7 +787,7 @@ fn legacy_records_keys_are_built_once_across_filters_reads_and_writes() {
         .patch_missing_sidecar(&key, Some(7100.0), None)
         .expect("侧车"));
     let _ = store.summary_reply(None, true);
-    let _ = store.page(0, 50, None, None, false);
+    let _ = store.view_page(50, None, false);
     assert_eq!(
         store.active_keys_builds, 1,
         "落库 / 改笔记 / 补侧车之后仍是增量维护"

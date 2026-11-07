@@ -50,8 +50,7 @@ pub use record::{
     MATCH_ACTIVE_RECORDS_MAX,
 };
 pub use store::{
-    ArchetypeRejudge, ClearOptions, DeckStats, MatchPage, MatchStore, MatchStoreError,
-    MatchStoreOptions,
+    ArchetypeRejudge, ClearOptions, DeckStats, MatchStore, MatchStoreError, MatchStoreOptions,
 };
 
 /// 卡组码 → 牌表指纹（TS `deckListFingerprint`）。

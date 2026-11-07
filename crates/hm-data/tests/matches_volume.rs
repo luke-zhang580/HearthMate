@@ -11,6 +11,8 @@
 //! Linux 保留 `/proc/self/status` VmRSS / VmHWM；失败输出 memoryError，不填 0。峰值包含造夹具，
 //! 阶段快照不是该阶段瞬时峰值。`BENCH_INPUT` 保存数量、字节数和摘要；输入刚写完、文件缓存已热，
 //! 首次索引指索引尚不存在，不是磁盘冷启动。新实测统一记录在 ROADMAP，不覆盖下方历史机器结果。
+//! 计时段名沿用 TS 的 `page(...)`，现在测的是列表 IPC 的 `MatchStore::page_view`（只投影列表行）；
+//! 下方历史结果是当时的 `MatchStore::page`（还原整条记录）测的，两者不能直接对比。
 //!
 //! # M-09 正式基准（`--release`，r13 int13g @ c87c334d，aarch64 Linux，3 项全过，总耗时 22.57 s）
 //!
@@ -60,6 +62,21 @@ fn opts() -> MatchStoreOptions {
         tz: LocalTz::Fixed(480),
         fingerprint: None,
     }
+}
+
+/// 列表 IPC 按偏移取一页（默认排序、无筛选）。
+fn page_at(
+    store: &mut MatchStore,
+    offset: i64,
+    limit: i64,
+    include_archived: bool,
+) -> hm_core::ipc::MatchPageReply {
+    store.page_view(MatchListQuery {
+        offset,
+        limit,
+        include_archived,
+        ..MatchListQuery::default()
+    })
 }
 
 fn rec(i: i64) -> Value {
@@ -225,7 +242,7 @@ fn bench_matches_volume() {
     let memory_before = process_memory::report("fixture-ready", None);
     let (mut store, _) = time("open", || MatchStore::open(&file, opts()));
     let (p, _) = time("page(不含归档) 首次", || {
-        store.page(0, PAGE, None, None, false)
+        page_at(&mut store, 0, PAGE, false)
     });
     eprintln!("  total={} archived={:?}", p.total, p.archived);
     // 已验证的小索引应跨重开复用；纯活动首页不应为 archived_count 再解析整份 JSONL。
@@ -235,24 +252,24 @@ fn bench_matches_volume() {
     });
     let (reopened, _) = time(
         "重开后 page(不含归档) 首次（查询索引命中）",
-        || store.page(0, PAGE, None, None, false),
+        || page_at(&mut store, 0, PAGE, false),
     );
     assert_eq!(reopened.archived, p.archived);
     assert_eq!(reopened.total, p.total);
     time("page(不含归档) ×10", || {
         for _ in 0..10 {
-            let _ = store.page(0, PAGE, None, None, false);
+            let _ = page_at(&mut store, 0, PAGE, false);
         }
     });
     let (p, _) = time("page(含归档) 首次", || {
-        store.page(0, PAGE, None, None, true)
+        page_at(&mut store, 0, PAGE, true)
     });
     eprintln!("  total={}", p.total);
     time(
         "page(含归档) ×10（「加载更早」连点十次）",
         || {
             for k in 0..10 {
-                let _ = store.page(PAGE * k, PAGE, None, None, true);
+                let _ = page_at(&mut store, PAGE * k, PAGE, true);
             }
         },
     );
@@ -376,7 +393,7 @@ fn bench_summary_reply_legacy_records() {
     process_memory::report("legacy-fixture-ready", None);
     let (mut store, _) = time("open（旧记录）", || MatchStore::open(&file, opts()));
     time("page(含归档) 首次（旧记录）", || {
-        store.page(0, PAGE, None, None, true)
+        page_at(&mut store, 0, PAGE, true)
     });
     time("summary(含归档) 首次（旧记录）", || {
         store.summary(None, true)
@@ -396,21 +413,27 @@ fn legacy_scope_timings(store: &mut MatchStore) {
         "page(含归档) ×10（旧记录，「加载更早」按偏移连点十次）",
         || {
             for k in 0..10 {
-                let _ = store.page(PAGE * k, PAGE, None, None, true);
+                let _ = page_at(store, PAGE * k, PAGE, true);
             }
         },
     );
-    // 游标翻页：渲染层带着已持有的最旧一条的键要更早的一页（旧记录接受 `ts:<ts>`，这里用它免得计时里混进键的计算）
+    // 游标翻页：渲染层带着已持有的最旧一行的行键和首页修订号要更早的一页
     time(
         "「加载更早」游标翻页 ×10（旧记录，含归档）",
         || {
-            let mut page = store.page(0, PAGE, None, None, true);
+            let mut page = page_at(store, 0, PAGE, true);
             for _ in 0..10 {
                 let Some(oldest) = page.records.first() else {
                     break;
                 };
-                let cursor = format!("ts:{}", oldest.ts);
-                page = store.page(0, PAGE, None, Some(cursor.as_str()), true);
+                let cursor = oldest.record_key.clone();
+                page = store.page_view(MatchListQuery {
+                    limit: PAGE,
+                    include_archived: true,
+                    before: Some(cursor.as_str()),
+                    base_revision: Some(page.revision),
+                    ..MatchListQuery::default()
+                });
             }
         },
     );
@@ -448,9 +471,9 @@ fn bench_page_after_each_new_match() {
     process_memory::report("incremental-fixture-ready", None);
     let mut store = MatchStore::open(&file, opts());
     // 预热：索引落盘、缓存就绪（稳态）
-    let _ = store.page(0, PAGE, None, None, false);
+    let _ = page_at(&mut store, 0, PAGE, false);
     time("稳态 page(不含归档)", || {
-        store.page(0, PAGE, None, None, false)
+        page_at(&mut store, 0, PAGE, false)
     });
     time("list()", || store.list().len());
     for round in 0..3 {
@@ -461,7 +484,7 @@ fn bench_page_after_each_new_match() {
         let _ = landed;
         let (p, _) = time(
             &format!("第 {} 局后 page(不含归档)", round + 1),
-            || store.page(0, PAGE, None, None, false),
+            || page_at(&mut store, 0, PAGE, false),
         );
         eprintln!("  archived={:?}", p.archived);
     }
@@ -470,7 +493,7 @@ fn bench_page_after_each_new_match() {
         let i = 1_000_000 + round;
         store.append_unique(&heavy_rec(i)).expect("落库");
         time(&format!("第 {} 局后 page(含归档)", round + 1), || {
-            store.page(0, PAGE, None, None, true)
+            page_at(&mut store, 0, PAGE, true)
         });
     }
     process_memory::report("incremental-store-retained", None);
@@ -487,7 +510,7 @@ fn trim_updates_archive_index_incrementally() {
     let file = build_big_userdata(dir.path(), 2000, 30);
     let archive = dir.path().join("matches.archive.jsonl");
     let mut store = MatchStore::open(&file, opts());
-    assert_eq!(store.page(0, 50, None, None, false).archived, Some(30));
+    assert_eq!(page_at(&mut store, 0, 50, false).archived, Some(30));
     let first = store.page_view(MatchListQuery {
         limit: PAGE,
         ..MatchListQuery::default()
@@ -520,7 +543,7 @@ fn trim_updates_archive_index_incrementally() {
     }
     std::fs::write(&archive, &patched).expect("写");
     assert_eq!(
-        store.page(0, 50, None, None, false).archived,
+        page_at(&mut store, 0, 50, false).archived,
         Some(31),
         "滚动后应增量 +1（不应整份重读归档）"
     );
@@ -544,7 +567,7 @@ fn records_in_scope_dedupes_active_over_archive() {
     {
         let mut s = MatchStore::open(&file, opts());
         for i in 0..5 {
-            s.append(&rec(i)).expect("append");
+            s.append_unique(&rec(i)).expect("append");
         }
     }
     // 归档里有 3 条：其中 2 条与活动集同键（s:0 / s:1），1 条只在归档（s:-1）；s:-1 还重复了一次
@@ -562,7 +585,7 @@ fn records_in_scope_dedupes_active_over_archive() {
     keys.sort();
     keys.dedup();
     assert_eq!(keys.len(), 6);
-    assert_eq!(s.page(0, 50, None, None, true).total, 6);
+    assert_eq!(page_at(&mut s, 0, 50, true).total, 6);
     assert_eq!(s.summary(None, true).total, 6);
     // IR-C-07：归档索引与范围同口径去重——「已归档 N 局」= 勾上「含归档」后实际多出的局数
     assert_eq!(
@@ -570,10 +593,10 @@ fn records_in_scope_dedupes_active_over_archive() {
         1,
         "s:0 / s:1 在活动集里、s:-1 两行算一局"
     );
-    let active_only = s.page(0, 50, None, None, false);
+    let active_only = page_at(&mut s, 0, 50, false);
     assert_eq!(
         active_only.total + active_only.archived.expect("archived"),
-        s.page(0, 50, None, None, true).total
+        page_at(&mut s, 0, 50, true).total
     );
     let months_total: i64 = s.archive_months().values().map(|b| b.total).sum();
     assert_eq!(months_total, 1, "按月胜负也不重复计");
@@ -592,7 +615,7 @@ fn restoring_a_backup_without_archive_does_not_duplicate_records() {
     {
         let mut s = MatchStore::open(&file, opts());
         for i in 0..1990 {
-            s.append(&rec(i)).expect("append");
+            s.append_unique(&rec(i)).expect("append");
         }
     }
     let (backup, _) = hm_data::fs::backup::publish_backup(
@@ -615,7 +638,7 @@ fn restoring_a_backup_without_archive_does_not_duplicate_records() {
     {
         let mut s = MatchStore::open(&file, opts());
         for i in 1990..2020 {
-            s.append(&rec(i)).expect("append");
+            s.append_unique(&rec(i)).expect("append");
         }
         assert_eq!(s.archived_count(), 20, "20 条滚进了归档");
     }
