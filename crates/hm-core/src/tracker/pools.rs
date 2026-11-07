@@ -2,8 +2,9 @@
 //!
 //! # `dynamicRelated` 的分派顺序
 //!
-//! 备牌区 → 机制池（`poolKindOf`）→ 显式生成多分支 → 牌库清单（`deck_list_of`）→ 牌库加成 / 抽牌池
-//! （`deckAffectOf` + `drawPoolOf`）→ 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
+//! 每局一次（U-8）→ Q8 历史池（复生 / 黑暗之赐 / 星舰发射）→ 备牌区 → 机制池（`poolKindOf`）→
+//! 显式生成多分支 → 牌库清单（`deck_list_of`）→ 牌库加成 / 抽牌池（`deckAffectOf` + `drawPoolOf`）→
+//! 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
 //! 显式多分支优先保留完整语义，例如 `LOOT_539` 同时展示揭示法术与召唤随从；
 //! 它原有的静态抽牌池 API 仍保留，普通单池继续遵守原分派顺序。
 //! “如果你的牌库里没有 X”的条件区块（[`Tracker::deck_condition_for`]）不占这个位置，与上面的区块并存。
@@ -113,6 +114,9 @@ impl Tracker {
         // 每局一次的牌这一方确定用掉之后，后来的同名牌不再触发：候选与关联不出（U-8）
         if self.once_per_game_used(side, card_id) {
             return None;
+        }
+        if let Some(vm) = self.q8_history_related(card_id, side, entity_id) {
+            return vm;
         }
         let card = self.cards.get_by_alias(card_id);
         if let Some(card) = card {
@@ -2065,6 +2069,111 @@ impl Tracker {
     fn macaw_oracle(&self) -> DynamicRelatedVM {
         let ids: Vec<String> = self.cs.last_battlecry_card_id.clone().into_iter().collect();
         oracle_cards_from_ids(OracleKind::Macaw, &ids, &self.lookup_lite())
+    }
+
+    /// `card-support-questions.md` Q8：复生 / 黑暗之赐 / 星舰发射的历史池。
+    /// `None` = 不是这几张；`Some(None)` = 是，但缺口或此刻没东西，整块不出。
+    fn q8_history_related(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        entity_id: Option<i64>,
+    ) -> Option<Option<DynamicRelatedVM>> {
+        let Some(cards) = (match strip_set_prefix(card_id) {
+            "CAP_806" => self.q8_reborn_pool(side),
+            "EDR_487" => self.q8_nightmare_pool(side, entity_id),
+            "SC_400" | "SC_414" | "SC_414t" => self.q8_starship_pool(side),
+            _ => return None,
+        }) else {
+            return Some(None);
+        };
+        Some((!cards.is_empty()).then(|| DynamicRelatedVM {
+            kind: DynamicRelatedKind::Genpool,
+            cards: cards.iter().map(CardData::to_lite).collect(),
+            ..DynamicRelatedVM::default()
+        }))
+    }
+
+    fn q8_reborn_pool(&self, side: MatchSide) -> Option<Vec<CardData>> {
+        if self.cs.play_timeline.has_gap() {
+            return None;
+        }
+        let pid = self.related_player_id(side);
+        let mut seen = std::collections::HashSet::new();
+        let mut cards = Vec::new();
+        for (controller, card_id) in self.cs.has_been_reborn.values() {
+            if *controller != pid || !seen.insert(strip_set_prefix(card_id).to_owned()) {
+                continue;
+            }
+            if let Some(card) = self.cards.get_by_alias(card_id).cloned() {
+                cards.push(card);
+            }
+        }
+        Some(sort_gen_pool(cards))
+    }
+
+    fn q8_nightmare_pool(&self, side: MatchSide, entity_id: Option<i64>) -> Option<Vec<CardData>> {
+        if self.cs.play_timeline.has_gap() {
+            return None;
+        }
+        let pid = self.related_player_id(side);
+        let mut cards = Vec::new();
+        if side == MatchSide::Me {
+            for (eid, n) in &self.cs.nightmare_bonus {
+                if n.controller != pid
+                    || n.card_type != "SPELL"
+                    || matches!(n.zone.as_str(), "SETASIDE" | "REMOVEDFROMGAME")
+                {
+                    continue;
+                }
+                if entity_id.is_some_and(|wallow| *eid <= wallow) {
+                    continue;
+                }
+                if let Some(card) = self.cards.get_by_alias(&n.card_id).cloned() {
+                    cards.push(card);
+                }
+            }
+        } else {
+            for (eid, n) in &self.cs.nightmare_bonus {
+                if n.controller != pid
+                    || n.card_type != "ENCHANTMENT"
+                    || !matches!(n.zone.as_str(), "PLAY" | "REMOVEDFROMGAME")
+                {
+                    continue;
+                }
+                let dbf = self
+                    .cs
+                    .script_data_num6
+                    .get(eid)
+                    .copied()
+                    .filter(|v| *v > 0)?;
+                let card = self.cards.get_by_dbf(dbf).cloned()?;
+                cards.push(card);
+            }
+        }
+        Some(cards)
+    }
+
+    fn q8_starship_pool(&self, side: MatchSide) -> Option<Vec<CardData>> {
+        if self.cs.play_timeline.has_gap() {
+            return None;
+        }
+        let pid = self.related_player_id(side);
+        let mut cards = Vec::new();
+        for launch in &self.cs.starships_launched {
+            if launch.controller != pid {
+                continue;
+            }
+            if let Some(card) = self.cards.get_by_alias(&launch.starship_id).cloned() {
+                cards.push(card);
+            }
+            for piece in &launch.pieces {
+                if let Some(card) = self.cards.get_by_alias(piece).cloned() {
+                    cards.push(card);
+                }
+            }
+        }
+        Some(cards)
     }
 }
 

@@ -380,6 +380,23 @@ pub struct BoardEntityState {
     pub flags: BoardFlags,
 }
 
+/// `card-support-questions.md` Q8：带 `IS_NIGHTMARE_BONUS` 的实体（瓦洛的黑暗之赐）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NightmareBonus {
+    pub controller: i64,
+    pub card_id: String,
+    pub card_type: String,
+    pub zone: String,
+}
+
+/// `card-support-questions.md` Q8：一艘本局发射过的星舰，以及发射当时挂着的部件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StarshipLaunch {
+    pub controller: i64,
+    pub starship_id: String,
+    pub pieces: Vec<String>,
+}
+
 /// 取（必要时新建）某实体的场面状态（TS `boardEntityState`）。
 pub fn board_entity_state(
     board: &mut IndexMap<i64, BoardEntityState>,
@@ -595,6 +612,21 @@ pub struct ConstructedSession {
     /// 按附魔进场计的计数器（星界自动机、青玉展品、白银之手新兵增益，`card-support-questions.md` Q17）：附魔实体 → （控制者，卡号），
     /// 同一实体只记一次。
     pub counter_enchants: IndexMap<i64, (i64, String)>,
+    /// `card-support-questions.md` Q8：本局出现过 `HAS_BEEN_REBORN=1` 的随从（开局后），实体 → （控制者，卡号）。
+    /// 只发正值；变形或进 `SETASIDE` / `REMOVEDFROMGAME` 时清掉，墓地仍算。
+    pub has_been_reborn: IndexMap<i64, (i64, String)>,
+    /// 带 `IS_NIGHTMARE_BONUS` 的实体（瓦洛）：法术走我方清单，附魔走对手侧 `TAG_SCRIPT_DATA_NUM_6` 还原。
+    pub nightmare_bonus: IndexMap<i64, NightmareBonus>,
+    /// 实体上的 `TAG_SCRIPT_DATA_NUM_6`（对手黑暗之赐的原卡 dbfId）。
+    pub script_data_num6: IndexMap<i64, i64>,
+    /// 星舰部件 `PARENT_CARD`：子实体 → （父星舰实体，部件卡号）。0 表示脱离。
+    pub parent_card: IndexMap<i64, (i64, String)>,
+    /// 实体最近一次 `LAUNCHPAD` 值，用来认 1 → 0 的发射。
+    pub launchpad: IndexMap<i64, i64>,
+    /// `LAUNCHPAD` 变为 1 时的控制者：被偷走之后发射仍算原主人。
+    pub launchpad_owner: IndexMap<i64, i64>,
+    /// 本局已发射的星舰（吉姆·雷诺 / 雷神）。1 → 0 当时挂着的部件一并记下；重连快照要带走。
+    pub starships_launched: Vec<StarshipLaunch>,
     /// 每局一次账本（U-8）：只在确定用掉时置位，按打出 / 施放的那一方与同名族记；新局清空，随动作检查点回滚，
     /// 重连时随快照恢复。
     pub(crate) once_per_game: super::once_per_game::OncePerGameLedger,

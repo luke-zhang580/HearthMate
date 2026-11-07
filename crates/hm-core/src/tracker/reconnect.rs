@@ -83,8 +83,8 @@ pub struct ReconnectSnapshot {
     pub bg: Option<BgSession>,
 }
 
-/// history 组，共 83 项：标量 41 / Map 6 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS`
-/// 四张表的后继）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04），另加来源账、奥秘触发次数与备牌区 4 项。
+/// history 组：标量 / Map / Set / 深拷贝（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继）、
+/// IR-A-03 补收、对手奥秘推断（IR2-I2-04），另加来源账、奥秘触发次数、备牌区，以及 Q8 已发射星舰。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectHistory {
     // ── 整局历史：非起始卡组来源账（R20）、奥秘触发次数、备牌区的候选与已取出实体 ──
@@ -93,6 +93,8 @@ pub struct ReconnectHistory {
     pub secret_triggers: IndexMap<i64, IndexMap<String, i64>>,
     pub sideboard_offers: IndexMap<i64, (i64, i64)>,
     pub sideboard_taken: IndexMap<i64, (i64, i64)>,
+    /// `card-support-questions.md` Q8：本局已发射星舰（`LAUNCHPAD` 1 → 0），快照重放看不到这次跳变。
+    pub starships_launched: Vec<super::session::StarshipLaunch>,
     // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS` 的后继，41 项）──
     pub death_seq: i64,
     pub my_minions_died: i64,
@@ -243,6 +245,7 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         secret_triggers: cs.secret_triggers.clone(),
         sideboard_offers: cs.sideboard_offers.clone(),
         sideboard_taken: cs.sideboard_taken.clone(),
+        starships_launched: cs.starships_launched.clone(),
         death_seq: cs.death_seq,
         my_minions_died: cs.my_minions_died,
         opp_minions_died: cs.opp_minions_died,
@@ -336,6 +339,7 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.secret_triggers = h.secret_triggers.clone();
     cs.sideboard_offers = h.sideboard_offers.clone();
     cs.sideboard_taken = h.sideboard_taken.clone();
+    cs.starships_launched = h.starships_launched.clone();
     cs.death_seq = h.death_seq;
     cs.my_minions_died = h.my_minions_died;
     cs.opp_minions_died = h.opp_minions_died;
@@ -636,6 +640,7 @@ mod tests {
             // ── history 组（`restore_reconnect_history` 无条件恢复）──
             // 来源账、奥秘触发次数、备牌区的候选与已取出实体：整局历史，不能由重连时的当前区域反推
             origin_history: _, once_per_game: _, secret_triggers: _, sideboard_offers: _, sideboard_taken: _,
+            starships_launched: _,
             death_seq: _, my_minions_died: _, opp_minions_died: _, my_cards_drawn: _,
             opp_cards_drawn: _, my_dragons_played: _, opp_dragons_played: _, my_class_played: _,
             opp_class_played: _, my_hero_attacks: _, opp_hero_attacks: _, my_damage_on_turn: _,
@@ -684,8 +689,9 @@ mod tests {
             corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
             cthun_body: _, cthun_maw: _, cthun_heart: _, script_data_num1: _,
-            script_data_num2: _, abyssal_curse_latest: _, deathwing_discounts: _, golakka_buff: _,
-            kiljaeden_buff: _, counter_enchants: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
+            script_data_num2: _, script_data_num6: _, abyssal_curse_latest: _, deathwing_discounts: _, golakka_buff: _,
+            kiljaeden_buff: _, counter_enchants: _, has_been_reborn: _, nightmare_bonus: _,
+            parent_card: _, launchpad: _, launchpad_owner: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
             titan_used3: _, titan_used4: _, herald: _, amount_healed: _, cthun_abilities: _, assembled: _, forged_entities: _, turns_in_hand: _, ench_parent: _,
             ench_cards: _, effects: _, quest_tag_cache: _, secret_classes: _, secret_locked: _,
             fatigue: _,
@@ -769,6 +775,12 @@ mod tests {
             .insert(40, IndexMap::from([("EX1_610".to_owned(), 2)]));
         cs.sideboard_offers.insert(70, (102_983, 60_123));
         cs.sideboard_taken.insert(71, (102_983, 60_124));
+        cs.starships_launched
+            .push(crate::tracker::session::StarshipLaunch {
+                controller: 1,
+                starship_id: "SC_999".into(),
+                pieces: vec!["SC_999p".into()],
+            });
         cs.my_unconfirmed_spells.insert("CS2_029".into(), 1);
         cs.opp_unconfirmed_spells.insert("EX1_277".into(), 2);
         let observation = PlayTargetObservation::pending(PlayTarget::NoTarget);
@@ -798,6 +810,7 @@ mod tests {
         assert_eq!(fresh.secret_triggers, cs.secret_triggers);
         assert_eq!(fresh.sideboard_offers, cs.sideboard_offers);
         assert_eq!(fresh.sideboard_taken, cs.sideboard_taken);
+        assert_eq!(fresh.starships_launched, cs.starships_launched);
         assert_eq!(fresh.my_unconfirmed_spells, cs.my_unconfirmed_spells);
         assert_eq!(fresh.opp_unconfirmed_spells, cs.opp_unconfirmed_spells);
         let [cast] = fresh.pending_spell_casts.as_slice() else {

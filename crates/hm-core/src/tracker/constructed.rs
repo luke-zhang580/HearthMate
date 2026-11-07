@@ -438,6 +438,7 @@ impl Tracker {
         let from_mine = from_ctrl == self.cs.my_player_id;
         if ev.identity_changed == Some(true) {
             self.forget_transformed_entity(ev.entity_id, Some(from_mine), ev.from == "DECK");
+            self.forget_q8_entity(ev.entity_id, true);
         }
         if ev.synthesized_snapshot == Some(true) && ev.from == "CREATED" {
             self.forget_snapshot_redefined_state(ev.entity_id, ev.card_id);
@@ -476,6 +477,7 @@ impl Tracker {
             card_id: replayed_card_id.as_deref().unwrap_or(ev.card_id),
             ..ev
         };
+        self.note_q8_history_zone(&ev);
         // 对手手牌来源保护只对「权威快照仍在对手 HAND」有效
         if ev.to != "HAND" || ev.controller == self.cs.my_player_id {
             self.cs
@@ -1503,33 +1505,7 @@ impl Tracker {
             return;
         }
         if ev.tag == "ZONE_POSITION" {
-            if !self.bg.bg_mode {
-                if ev.zone == Some("PLAY") && ev.value > 0 && ev.controller > 0 {
-                    self.cs
-                        .board_positions
-                        .insert(ev.entity_id, (ev.controller, ev.value));
-                } else {
-                    self.cs.board_positions.shift_remove(&ev.entity_id);
-                }
-            }
-            if self.bg.bg_mode {
-                if ev.value > 0 {
-                    self.bg.bg_play_pos.insert(ev.entity_id, ev.value);
-                } else {
-                    self.bg.bg_play_pos.shift_remove(&ev.entity_id);
-                }
-                if self.bg.bg_board_collecting && self.bg.bg_board_buf.contains_key(&ev.entity_id) {
-                    self.with_bg_ctx(|ops, ctx| ops.attach_bg_board_live(ctx));
-                }
-            }
-            // 牌库内的位置变化（挖掘置底 / 「置于牌库顶」）：位置即情报（L4）
-            if ev.zone == Some("DECK") {
-                self.note_deck_position(ev.entity_id, ev.controller, ev.value, ev.card_id);
-            }
-            // 场上随从的站位不入表
-            if !self.cs.minions_in_play.contains_key(&ev.entity_id) {
-                self.cs.entity_pos.insert(ev.entity_id, ev.value);
-            }
+            self.note_zone_position_tag(&ev);
             return;
         }
         if ev.tag == "COPIED_FROM_ENTITY_ID" || ev.tag == "LINKED_ENTITY" {
@@ -1616,6 +1592,41 @@ impl Tracker {
             }
             self.note_script_data_counters(&ev);
         }
+        self.note_q8_history_tag(&ev);
+        self.note_late_entity_tags(raw, &ev);
+    }
+
+    fn note_zone_position_tag(&mut self, ev: &TagEv<'_>) {
+        if !self.bg.bg_mode {
+            if ev.zone == Some("PLAY") && ev.value > 0 && ev.controller > 0 {
+                self.cs
+                    .board_positions
+                    .insert(ev.entity_id, (ev.controller, ev.value));
+            } else {
+                self.cs.board_positions.shift_remove(&ev.entity_id);
+            }
+        }
+        if self.bg.bg_mode {
+            if ev.value > 0 {
+                self.bg.bg_play_pos.insert(ev.entity_id, ev.value);
+            } else {
+                self.bg.bg_play_pos.shift_remove(&ev.entity_id);
+            }
+            if self.bg.bg_board_collecting && self.bg.bg_board_buf.contains_key(&ev.entity_id) {
+                self.with_bg_ctx(|ops, ctx| ops.attach_bg_board_live(ctx));
+            }
+        }
+        // 牌库内的位置变化（挖掘置底 / 「置于牌库顶」）：位置即情报（L4）
+        if ev.zone == Some("DECK") {
+            self.note_deck_position(ev.entity_id, ev.controller, ev.value, ev.card_id);
+        }
+        // 场上随从的站位不入表
+        if !self.cs.minions_in_play.contains_key(&ev.entity_id) {
+            self.cs.entity_pos.insert(ev.entity_id, ev.value);
+        }
+    }
+
+    fn note_late_entity_tags(&mut self, raw: &PowerEvent, ev: &TagEv<'_>) {
         if ev.tag == "TITAN_ABILITY_USED_1" {
             self.cs.titan_used1.insert(ev.entity_id, ev.value);
         }
@@ -1655,9 +1666,9 @@ impl Tracker {
         if self.bg.bg_mode {
             self.with_bg_ctx(|ops, ctx| ops.apply_bg_tag(ctx, raw));
         } else if ev.card_type == Some("HERO") && constructed_hero_vital_field(ev.tag).is_some() {
-            self.apply_constructed_hero_tag(&ev);
+            self.apply_constructed_hero_tag(ev);
         }
-        self.apply_effect_tag(&ev);
+        self.apply_effect_tag(ev);
     }
 
     /* ═══════════ playerTag / discover / attack / damage / counts ═══════════ */
@@ -2044,6 +2055,162 @@ impl Tracker {
             self.cs
                 .counter_enchants
                 .insert(entity_id, (controller, card_id));
+        }
+    }
+
+    /// `card-support-questions.md` Q8：复生 / 黑暗之赐 / 星舰发射。战棋不记。
+    fn note_q8_history_tag(&mut self, ev: &TagEv<'_>) {
+        if self.bg.bg_mode || ev.entity_id <= 0 {
+            return;
+        }
+        match ev.tag {
+            "HAS_BEEN_REBORN" => {
+                if ev.value <= 0
+                    || !self.cs.game.in_game
+                    || self.cs.game.during_mulligan == Some(true)
+                {
+                    return;
+                }
+                let card_id = self.q8_tag_card_id(ev);
+                if card_id.is_empty() {
+                    return;
+                }
+                self.cs
+                    .has_been_reborn
+                    .insert(ev.entity_id, (ev.controller, card_id));
+            }
+            "IS_NIGHTMARE_BONUS" => {
+                if ev.value <= 0 {
+                    self.cs.nightmare_bonus.shift_remove(&ev.entity_id);
+                    return;
+                }
+                let card_id = self.q8_tag_card_id(ev);
+                if card_id.is_empty() {
+                    return;
+                }
+                self.cs.nightmare_bonus.insert(
+                    ev.entity_id,
+                    super::session::NightmareBonus {
+                        controller: ev.controller,
+                        card_id,
+                        card_type: ev.card_type.unwrap_or_default().to_owned(),
+                        zone: ev.zone.unwrap_or_default().to_owned(),
+                    },
+                );
+            }
+            "TAG_SCRIPT_DATA_NUM_6" => {
+                if ev.value != 0 {
+                    self.cs.script_data_num6.insert(ev.entity_id, ev.value);
+                } else {
+                    self.cs.script_data_num6.shift_remove(&ev.entity_id);
+                }
+            }
+            "LAUNCHPAD" => {
+                let prev = self.cs.launchpad.insert(ev.entity_id, ev.value);
+                if ev.value == 1 && ev.controller > 0 {
+                    self.cs.launchpad_owner.insert(ev.entity_id, ev.controller);
+                }
+                if prev != Some(1) || ev.value != 0 {
+                    return;
+                }
+                self.note_starship_launch(ev);
+            }
+            "PARENT_CARD" => {
+                if ev.value > 0 {
+                    let card_id = self.q8_tag_card_id(ev);
+                    self.cs
+                        .parent_card
+                        .insert(ev.entity_id, (ev.value, card_id));
+                } else {
+                    self.cs.parent_card.shift_remove(&ev.entity_id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn note_starship_launch(&mut self, ev: &TagEv<'_>) {
+        let card_id = self.q8_tag_card_id(ev);
+        if card_id.is_empty() {
+            return;
+        }
+        if self
+            .cards
+            .get_by_alias(&card_id)
+            .is_some_and(|c| !c.has_mechanic("STARSHIP"))
+        {
+            return;
+        }
+        let owner = self
+            .cs
+            .launchpad_owner
+            .get(&ev.entity_id)
+            .copied()
+            .filter(|c| *c > 0)
+            .unwrap_or(ev.controller);
+        let mut pieces = Vec::new();
+        for (parent, piece_id) in self.cs.parent_card.values() {
+            if *parent != ev.entity_id || piece_id.is_empty() {
+                continue;
+            }
+            if self
+                .cards
+                .get_by_alias(piece_id)
+                .is_some_and(|c| !c.has_mechanic("STARSHIP_PIECE"))
+            {
+                continue;
+            }
+            pieces.push(piece_id.clone());
+        }
+        self.cs
+            .starships_launched
+            .push(super::session::StarshipLaunch {
+                controller: owner,
+                starship_id: card_id,
+                pieces,
+            });
+    }
+
+    fn q8_tag_card_id(&self, ev: &TagEv<'_>) -> String {
+        if ev.card_id.is_empty() {
+            self.known_card_id_of_entity(ev.entity_id)
+        } else {
+            ev.card_id.to_owned()
+        }
+    }
+
+    fn note_q8_history_zone(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode {
+            return;
+        }
+        if let Some(n) = self.cs.nightmare_bonus.get_mut(&ev.entity_id) {
+            n.zone = ev.to.to_owned();
+        }
+        match ev.to {
+            "SETASIDE" => self.forget_q8_entity(ev.entity_id, true),
+            "REMOVEDFROMGAME" => self.forget_q8_entity(ev.entity_id, false),
+            _ => {}
+        }
+    }
+
+    /// 复生与发射台随实体消失；黑暗之赐附魔在 `REMOVEDFROMGAME` 仍用来还原对手侧清单。
+    fn forget_q8_entity(&mut self, entity_id: i64, drop_nightmare: bool) {
+        if self.bg.bg_mode {
+            return;
+        }
+        self.cs.has_been_reborn.shift_remove(&entity_id);
+        self.cs.parent_card.shift_remove(&entity_id);
+        self.cs.launchpad.shift_remove(&entity_id);
+        self.cs.launchpad_owner.shift_remove(&entity_id);
+        if drop_nightmare
+            || self
+                .cs
+                .nightmare_bonus
+                .get(&entity_id)
+                .is_none_or(|n| n.card_type != "ENCHANTMENT")
+        {
+            self.cs.nightmare_bonus.shift_remove(&entity_id);
+            self.cs.script_data_num6.shift_remove(&entity_id);
         }
     }
 
