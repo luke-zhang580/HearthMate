@@ -529,15 +529,16 @@ impl ArchetypeDb {
         &self.list
     }
 
-    /// 按优先级加载：先用户目录后内置；空文件或只有半合法条目的高优先级文件不得遮蔽后续内置数据。
-    ///
-    /// `candidates` 是已读出的 JSON（读盘与大小闸门由调用方完成，便于离线测试）。
+    /// 同 [`Self::load_from_values_indexed`]，不要生效的下标。
+    #[cfg(test)]
     pub fn load_from_values(&mut self, candidates: &[Value]) {
         let _ = self.load_from_values_indexed(candidates);
     }
 
-    /// 同 [`Self::load_from_values`]，返回生效的是第几个候选（WP-4A：装配方据此标注来源）。
+    /// 按优先级加载：先用户目录后内置；空文件或只有半合法条目的高优先级文件不得遮蔽后续内置数据。
+    /// 返回生效的是第几个候选（WP-4A：装配方据此标注来源）。
     ///
+    /// `candidates` 是已读出的 JSON（读盘与大小闸门由调用方完成，便于离线测试）。
     /// 换库**不动**本机历史索引（id 不变的原型历史照用）。
     pub fn load_from_values_indexed(&mut self, candidates: &[Value]) -> Option<usize> {
         self.set_list(Vec::new(), None);
@@ -679,6 +680,7 @@ impl ArchetypeDb {
     }
 
     /// 某原型的本机历史。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn history_of(&self, id: &str) -> Option<&super::predict::ArchetypeHistory> {
         self.history.get(id)

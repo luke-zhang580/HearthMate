@@ -73,7 +73,7 @@ fn builtin_archetypes() -> (Vec<Archetype>, Value) {
 fn loaded_db() -> ArchetypeDb {
     let raw = raw_file();
     let mut db = ArchetypeDb::new();
-    db.load_from_values(std::slice::from_ref(&raw));
+    db.load_from_values_indexed(std::slice::from_ref(&raw));
     db
 }
 
@@ -100,7 +100,7 @@ fn all_current_db() -> ArchetypeDb {
         a["signatureCards"] = Value::Array(core);
     }
     let mut db = ArchetypeDb::new();
-    db.load_from_values(std::slice::from_ref(&raw));
+    db.load_from_values_indexed(std::slice::from_ref(&raw));
     db
 }
 

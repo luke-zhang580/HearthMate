@@ -181,6 +181,8 @@ impl WindowTracker {
         self.prev = None;
     }
 
+    /// 上一次 `poll` 记下的窗口。
+    #[cfg(test)]
     #[must_use]
     pub fn last(&self) -> Option<&HsWindow> {
         self.prev.as_ref()

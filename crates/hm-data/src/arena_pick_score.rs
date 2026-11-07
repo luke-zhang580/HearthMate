@@ -12,7 +12,7 @@
 //! | `arenaStatIdKeys` / `lookupArenaStat` / `lookupArenaStatForOffer` | 同名 snake_case |
 //! | `arenaCurveBin` / `arenaDeckAdj` | [`arena_curve_bin`] / [`arena_deck_adj`] |
 //! | `scoreArenaOffer` / `scoreArenaPicksSequential` | [`score_arena_offer`] / [`score_arena_picks_sequential`] |
-//! | `parseArenaDraftChoices` / `parseArenaDraftPackages` / `parseArenaPackagePopup` | 同名 snake_case |
+//! | `parseArenaDraftChoices` / `parseArenaDraftPackages` / `parseArenaPackagePopup` | [`sanitize_arena_draft_choices`] / [`sanitize_arena_draft_packages`] / [`sanitize_arena_package_popup`]（候选由进程内侧车帧给出，不再解析 JSON） |
 //! | `flattenArenaOfferWithPackages` | [`flatten_arena_offer_with_packages`] |
 //! | `arenaStatsAsMeta` / `mergeArenaMetaInto` | [`arena_stats_as_meta`] / [`merge_arena_meta_exclusive`]（IR-C-14 改口径：表外牌不再给构筑 `wr`） |
 //! | —（WP-4D，F1-06 a：传说组整组分） | [`apply_arena_package_scores`] |
@@ -29,7 +29,6 @@ use crate::cloud::parse::{
 use crate::meta::MetaCardStats;
 use hm_core::types::{ArenaOfferCard, ArenaRedraftCardVM, ArenaWrKind};
 use indexmap::{IndexMap, IndexSet};
-use serde_json::Value;
 
 /// `cardsDb.firestoneRelatedIds` 注入点。
 pub type RelatedIdsFn<'a> = &'a dyn Fn(&str) -> Vec<String>;
@@ -957,61 +956,26 @@ pub fn is_arena_card_id(id: &str) -> bool {
 }
 
 /// 全有或全无：任一项不是合法竞技场卡 id 就整表否决。
-fn parse_arena_id_list_strict(raw: &[Value]) -> Option<Vec<String>> {
-    arena_id_list_strict(raw.iter().map(Value::as_str))
-}
-
-/// [`parse_arena_id_list_strict`] 的内核（JSON 与进程内 `Vec<String>` 两个入口共用，C2-14）。
-fn arena_id_list_strict<'a>(raw: impl Iterator<Item = Option<&'a str>>) -> Option<Vec<String>> {
-    let mut ids = Vec::new();
-    for item in raw {
-        let id = item?.trim();
-        if !is_arena_card_id(id) {
-            return None;
-        }
-        ids.push(id.to_string());
-    }
-    Some(ids)
-}
-
-/// 只接受恰好 3 张合法候选（与 HDT `Choices.Count is 0 or 3` 同闸）。
-#[must_use]
-pub fn parse_arena_draft_choices(raw: &Value) -> Option<Vec<String>> {
-    let arr = raw.as_array().filter(|a| a.len() == 3)?;
-    parse_arena_id_list_strict(arr)
+fn arena_id_list_strict(ids: &[String]) -> Option<Vec<String>> {
+    ids.iter()
+        .map(|id| {
+            let id = id.trim();
+            is_arena_card_id(id).then(|| id.to_string())
+        })
+        .collect()
 }
 
 const ARENA_PACKAGE_MAX: usize = 12;
 
-/// 与三选一对齐的 3 组礼包子卡。结构必须是长度 3 的数组；单张非法 id 丢弃，不整表否决。
-#[must_use]
-pub fn parse_arena_draft_packages(raw: &Value) -> Option<Vec<Vec<String>>> {
-    let arr = raw.as_array().filter(|a| a.len() == 3)?;
-    let mut out = Vec::with_capacity(3);
-    for group in arr {
-        let group = group.as_array().filter(|g| g.len() <= ARENA_PACKAGE_MAX)?;
-        let ids = group
-            .iter()
-            .filter_map(|item| item.as_str())
-            .map(str::trim)
-            .filter(|id| is_arena_card_id(id))
-            .map(str::to_owned)
-            .collect();
-        out.push(ids);
-    }
-    Some(out)
-}
-
-/// 进程内侧车帧的三选一候选（C2-14，同 [`parse_arena_draft_choices`] 口径：恰好 3 张、全部合法）。
+/// 进程内侧车帧的三选一候选（C2-14）：只接受恰好 3 张、全部合法（与 HDT `Choices.Count is 0 or 3` 同闸）。
 #[must_use]
 pub fn sanitize_arena_draft_choices(ids: &[String]) -> Option<Vec<String>> {
     (ids.len() == 3)
-        .then(|| arena_id_list_strict(ids.iter().map(|s| Some(s.as_str()))))
+        .then(|| arena_id_list_strict(ids))
         .flatten()
 }
 
-/// 进程内侧车帧的礼包子卡（C2-14，同 [`parse_arena_draft_packages`] 口径：恰好 3 组、组长 ≤12，
-/// 组内非法 id 逐张丢、不整组否决）。
+/// 进程内侧车帧的礼包子卡（C2-14）：与三选一对齐的恰好 3 组、组长 ≤12；组内非法 id 逐张丢、不整组否决。
 #[must_use]
 pub fn sanitize_arena_draft_packages(groups: &[Vec<String>]) -> Option<Vec<Vec<String>>> {
     if groups.len() != 3 || groups.iter().any(|g| g.len() > ARENA_PACKAGE_MAX) {
@@ -1031,20 +995,13 @@ pub fn sanitize_arena_draft_packages(groups: &[Vec<String>]) -> Option<Vec<Vec<S
     )
 }
 
-/// 进程内侧车帧的礼包弹层（C2-14，同 [`parse_arena_package_popup`] 口径：1–16 张、全部合法）。
+/// 进程内侧车帧的礼包弹层（C2-14，Firestone `ArenaPackageCardOptions`）：1–16 张、全部合法。
 #[must_use]
 pub fn sanitize_arena_package_popup(ids: &[String]) -> Option<Vec<String>> {
     (1..=16)
         .contains(&ids.len())
-        .then(|| arena_id_list_strict(ids.iter().map(|s| Some(s.as_str()))))
+        .then(|| arena_id_list_strict(ids))
         .flatten()
-}
-
-/// 礼包弹层列表（Firestone `ArenaPackageCardOptions`），1–16 张。
-#[must_use]
-pub fn parse_arena_package_popup(raw: &Value) -> Option<Vec<String>> {
-    let arr = raw.as_array().filter(|a| (1..=16).contains(&a.len()))?;
-    parse_arena_id_list_strict(arr)
 }
 
 /// 把礼包子卡摊进候选列表（父卡在前，子卡紧随其后并标 `isPackageCard`）。
@@ -1477,41 +1434,52 @@ mod tests {
         assert!(out[0].deck_adj.is_none(), "第一张没有已选牌");
     }
 
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| (*id).to_owned()).collect()
+    }
+
     #[test]
     fn draft_choices_require_exactly_three_valid_ids() {
         assert_eq!(
-            parse_arena_draft_choices(&json!(["CS2_029", "EX1_294", "AAA_1"])).map(|v| v.len()),
-            Some(3)
+            sanitize_arena_draft_choices(&ids(&["CS2_029", " EX1_294 ", "AAA_1"])),
+            Some(ids(&["CS2_029", "EX1_294", "AAA_1"]))
         );
-        assert!(parse_arena_draft_choices(&json!(["A", "B"])).is_none());
-        assert!(parse_arena_draft_choices(&json!(["CS2_029", "EX1_294", 1])).is_none());
+        assert!(sanitize_arena_draft_choices(&ids(&["A", "B"])).is_none());
         assert!(
-            parse_arena_draft_choices(&json!(["CS2_029", "EX1_294", "HERO_08bp"])).is_none(),
+            sanitize_arena_draft_choices(&ids(&["CS2_029", "EX1_294", "HERO_08bp"])).is_none(),
             "英雄技能不是可选牌"
         );
     }
 
     #[test]
     fn packages_drop_bad_ids_without_vetoing_group() {
-        let packages =
-            parse_arena_draft_packages(&json!([["CS2_029", 1, "HERO_08bp"], [], ["EX1_294"]]))
-                .expect("packages");
-        assert_eq!(packages[0], vec!["CS2_029".to_string()]);
+        let packages = sanitize_arena_draft_packages(&[
+            ids(&["CS2_029", "HERO_08bp"]),
+            Vec::new(),
+            ids(&["EX1_294"]),
+        ])
+        .expect("packages");
+        assert_eq!(packages[0], ids(&["CS2_029"]));
         assert!(packages[1].is_empty());
         assert!(
-            parse_arena_draft_packages(&json!([[], []])).is_none(),
+            sanitize_arena_draft_packages(&[Vec::new(), Vec::new()]).is_none(),
             "必须是 3 组"
+        );
+        assert!(
+            sanitize_arena_draft_packages(&[ids(&["CS2_029"; 13]), Vec::new(), Vec::new()])
+                .is_none(),
+            "组长不超过 12"
         );
     }
 
     #[test]
     fn package_popup_is_all_or_nothing() {
         assert_eq!(
-            parse_arena_package_popup(&json!(["CS2_029"])).map(|v| v.len()),
+            sanitize_arena_package_popup(&ids(&["CS2_029"])).map(|v| v.len()),
             Some(1)
         );
-        assert!(parse_arena_package_popup(&json!([])).is_none());
-        assert!(parse_arena_package_popup(&json!(["CS2_029", "!"])).is_none());
+        assert!(sanitize_arena_package_popup(&[]).is_none());
+        assert!(sanitize_arena_package_popup(&ids(&["CS2_029", "!"])).is_none());
     }
 
     #[test]

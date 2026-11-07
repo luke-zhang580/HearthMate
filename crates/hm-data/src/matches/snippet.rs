@@ -417,13 +417,15 @@ impl SnippetCapture {
         self.completed.remove(idx)
     }
 
-    /// 有没有在途片段（测试 / 诊断用）。
+    /// 有没有在途片段。
+    #[cfg(test)]
     #[must_use]
     pub fn has_open(&self) -> bool {
         self.open.is_some()
     }
 
-    /// 已收尾待认领的片段数（测试 / 诊断用）。
+    /// 已收尾待认领的片段数。
+    #[cfg(test)]
     #[must_use]
     pub fn completed_len(&self) -> usize {
         self.completed.len()
