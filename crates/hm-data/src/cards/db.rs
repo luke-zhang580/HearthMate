@@ -390,11 +390,10 @@ fn pool_format_key(format: CardPoolFormat) -> &'static str {
     }
 }
 
-/// 该系列的牌能否进本格式的生成 / 发现池与奥秘池（[`UNGENERATABLE_SETS`] + `VANILLA` 规则：经典模式只出
-/// `VANILLA`，其余格式都不出；格式合法性另由 `format_allows` 判）。
-fn generatable_set(format: CardPoolFormat, set: Option<&str>) -> bool {
+/// 该系列的牌能不能进生成 / 发现池与奥秘池：[`UNGENERATABLE_SETS`] 一律不进；按格式的准入（含 `VANILLA`
+/// 规则）另由 `format_allows` 判。
+fn generatable_set(set: Option<&str>) -> bool {
     !set.is_some_and(|s| UNGENERATABLE_SETS.contains(&s))
-        && (set == Some("VANILLA")) == (format == CardPoolFormat::Classic)
 }
 
 /// 当前卡名数据的来源（D1）。
@@ -1099,8 +1098,8 @@ impl CardsDb {
             {
                 continue;
             }
-            if !generatable_set(format, c.set.as_deref()) {
-                continue; // 旧核心影子版本不进池；经典模式专用系列：经典只出它，其余格式都不出
+            if !generatable_set(c.set.as_deref()) {
+                continue; // 英雄皮肤与旧核心影子版本不进池
             }
             if !self.format_allows(format, c.set.as_deref()) {
                 continue;
@@ -1207,7 +1206,7 @@ impl CardsDb {
         let mut unsure: IndexSet<String> = IndexSet::new();
         for (idx, c) in self.index.cards.iter().enumerate() {
             if !c.collectible
-                || !generatable_set(format, c.set.as_deref())
+                || !generatable_set(c.set.as_deref())
                 || !self.format_allows(format, c.set.as_deref())
             {
                 continue;
@@ -1322,12 +1321,12 @@ impl CardsDb {
     }
 
     fn format_allows(&self, format: CardPoolFormat, set: Option<&str>) -> bool {
-        match format {
-            CardPoolFormat::Standard => self.is_standard_set_opt(set),
-            CardPoolFormat::Arena => self.is_arena_set_opt(set),
-            CardPoolFormat::Wild | CardPoolFormat::Classic => true,
-            CardPoolFormat::None => false,
-        }
+        hm_core::cards_db::format_allows(
+            format,
+            set,
+            |s| self.is_standard_set_opt(Some(s)),
+            |s| self.is_arena_set_opt(Some(s)),
+        )
     }
 
     fn cached_pool(

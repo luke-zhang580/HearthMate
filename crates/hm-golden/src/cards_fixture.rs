@@ -23,7 +23,7 @@ use std::sync::{Arc, OnceLock};
 
 use hm_core::card_id::{card_id_lookup_keys, strip_set_prefix};
 use hm_core::cards_db::{
-    BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups, RuneCost,
+    format_allows, BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups, RuneCost,
 };
 use hm_core::collate::compare_card_name;
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
@@ -37,26 +37,18 @@ use hm_data::cards::db::{
 };
 use indexmap::IndexMap;
 
-/// 系列裁剪：先排除不可生成系列（[`UNGENERATABLE_SETS`]，RPL-3），再按格式（口径同
-/// `hm_data::cards::db::CardsDb::format_allows` + `VANILLA` 规则，B2-05）：
-/// 经典只出 `VANILLA`，其余格式都不出；标准按 [`STANDARD_SETS`]；竞技场按
-/// `hm_data` 的赛季白名单回落值 [`ARENA_SETS_37_0`]（夹具库没有派生来源）。
+/// 系列裁剪：先排除不可生成系列（[`UNGENERATABLE_SETS`]），再按生产同一份格式准入
+/// [`format_allows`]：标准按 [`STANDARD_SETS`]，竞技场按 `hm_data` 的赛季白名单回落值
+/// [`ARENA_SETS_37_0`]（夹具库没有派生来源）。
 fn fixture_format_allows(
     format: CardPoolFormat,
-    set: &str,
+    set: Option<&str>,
     is_standard_set: impl Fn(&str) -> bool,
 ) -> bool {
-    if UNGENERATABLE_SETS.contains(&set)
-        || (set == "VANILLA") != (format == CardPoolFormat::Classic)
-    {
-        return false;
-    }
-    match format {
-        CardPoolFormat::Standard => is_standard_set(set),
-        CardPoolFormat::Arena => !set.is_empty() && ARENA_SETS_37_0.contains(&set),
-        CardPoolFormat::Wild | CardPoolFormat::Classic => true,
-        CardPoolFormat::None => false,
-    }
+    !set.is_some_and(|s| UNGENERATABLE_SETS.contains(&s))
+        && format_allows(format, set, is_standard_set, |s| {
+            ARENA_SETS_37_0.contains(&s)
+        })
 }
 
 use hm_core::rules::hand_pools::SPECIAL_HAND_POOLS;
@@ -476,9 +468,7 @@ impl FixtureCardsDb {
                         .as_deref()
                         .is_some_and(|s| PAST_SETS_256589.contains(&s))
                         || standard_names.contains(c.name.as_str())))
-                || !fixture_format_allows(format, c.set.as_deref().unwrap_or(""), |s| {
-                    self.is_standard_set(s)
-                })
+                || !fixture_format_allows(format, c.set.as_deref(), |s| self.is_standard_set(s))
             {
                 continue;
             }
@@ -647,9 +637,7 @@ impl CardsDb for FixtureCardsDb {
             {
                 continue;
             }
-            if !fixture_format_allows(format, c.set.as_deref().unwrap_or(""), |s| {
-                self.is_standard_set(s)
-            }) {
+            if !fixture_format_allows(format, c.set.as_deref(), |s| self.is_standard_set(s)) {
                 continue;
             }
             // 同名多版本：TS 用 SECRET_TRIGGERS 决定保留哪版（`curKnown && !prevKnown`

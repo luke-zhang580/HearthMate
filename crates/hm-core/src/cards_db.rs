@@ -192,6 +192,28 @@ pub enum CardPoolFormat {
     Classic,
 }
 
+/// 卡池格式准入（奥秘候选与生成 / 发现池共用）：经典只出 `VANILLA` 系列，其余格式都不出它；标准、竞技场
+/// 按调用方给的系列白名单判，狂野与经典不设白名单，`None` 档什么都不出。系列缺省或为空串时只有狂野收。
+/// 不可生成的系列由调用方另外排除。
+#[must_use]
+pub fn format_allows(
+    format: CardPoolFormat,
+    set: Option<&str>,
+    in_standard: impl Fn(&str) -> bool,
+    in_arena: impl Fn(&str) -> bool,
+) -> bool {
+    let set = set.filter(|s| !s.is_empty());
+    if (set == Some("VANILLA")) != (format == CardPoolFormat::Classic) {
+        return false;
+    }
+    match format {
+        CardPoolFormat::Standard => set.is_some_and(in_standard),
+        CardPoolFormat::Arena => set.is_some_and(in_arena),
+        CardPoolFormat::Wild | CardPoolFormat::Classic => true,
+        CardPoolFormat::None => false,
+    }
+}
+
 /// 日志 `CLASS` 标签值（HearthDb `CardClass` 枚举名或其数值）→ 数值码。
 ///
 /// 解析器把 SECRET 区实体的 `CLASS` 以 `EntityTag` 转发（B2-03），`EntityTag.value` 是整数，
@@ -615,5 +637,33 @@ mod tests {
             Arc::ptr_eq(&db.bg_minions_by_tier(), &inner.pool),
             "随从池原样传出"
         );
+    }
+
+    /// 经典只出 `VANILLA`、其余格式都不出它；标准 / 竞技场按传入的白名单；系列缺省或空串只有狂野收。
+    #[test]
+    fn format_allows_follows_the_pool_rules() {
+        let standard = |s: &str| s == "CORE";
+        let arena = |s: &str| s == "TIME";
+        for (format, set, want) in [
+            (CardPoolFormat::Classic, Some("VANILLA"), true),
+            (CardPoolFormat::Classic, Some("CORE"), false),
+            (CardPoolFormat::Wild, Some("VANILLA"), false),
+            (CardPoolFormat::Wild, Some("EXPERT1"), true),
+            (CardPoolFormat::Wild, None, true),
+            (CardPoolFormat::Wild, Some(""), true),
+            (CardPoolFormat::Standard, Some("CORE"), true),
+            (CardPoolFormat::Standard, Some("VANILLA"), false),
+            (CardPoolFormat::Standard, Some("TIME"), false),
+            (CardPoolFormat::Standard, Some(""), false),
+            (CardPoolFormat::Arena, Some("TIME"), true),
+            (CardPoolFormat::Arena, None, false),
+            (CardPoolFormat::None, Some("CORE"), false),
+        ] {
+            assert_eq!(
+                format_allows(format, set, standard, arena),
+                want,
+                "{format:?} {set:?}"
+            );
+        }
     }
 }
