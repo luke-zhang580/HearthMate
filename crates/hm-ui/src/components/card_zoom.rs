@@ -242,6 +242,7 @@ fn gen_pool_heading_key(source: Option<PoolSource>) -> &'static str {
         Some(PoolSource::OppPlayed) => "pop.genPoolOppPlayed",
         Some(PoolSource::OppCast) => "pop.genPoolOppCast",
         Some(PoolSource::Discarded) => "pop.genPoolDiscarded",
+        Some(PoolSource::StartingHand) => "pop.genPoolStartingHand",
         Some(PoolSource::Collectible) | None => "pop.genPool",
     }
 }
@@ -260,6 +261,7 @@ fn gen_pool_empty_key(source: Option<PoolSource>) -> &'static str {
         Some(PoolSource::OppPlayed) => "pop.genPoolOppPlayedEmpty",
         Some(PoolSource::OppCast) => "pop.genPoolOppCastEmpty",
         Some(PoolSource::Discarded) => "pop.genPoolDiscardedEmpty",
+        Some(PoolSource::StartingHand) => "pop.genPoolStartingHandEmpty",
         Some(PoolSource::Collectible | PoolSource::OppClass) | None => "pop.genPoolEmpty",
     }
 }
@@ -2740,6 +2742,10 @@ mod tests {
         assert_eq!(
             gen_pool_heading_key(Some(PoolSource::Discarded)),
             "pop.genPoolDiscarded"
+        );
+        assert_eq!(
+            gen_pool_heading_key(Some(PoolSource::StartingHand)),
+            "pop.genPoolStartingHand"
         );
         assert_eq!(gen_pool_heading_key(None), "pop.genPool");
         assert_eq!(

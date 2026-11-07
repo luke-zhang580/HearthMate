@@ -682,6 +682,59 @@ fn gen_pool_branches_carry_their_pool_source() {
     assert!(t.cs.created.is_empty(), "预览候选不制造实际洗入牌");
 }
 
+/// R22 N2 星光雏龙 / 超时空鳍侠：调度结束后的起手（不含幸运币，含这张牌自己）；调度还没结束、对手侧都不出。
+#[test]
+fn starting_hand_pools_follow_the_mulligan() {
+    let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
+    for (i, id) in ["TTN_718", "TIME_706", "A1", "B2", "C3", "D4", "E5"]
+        .iter()
+        .enumerate()
+    {
+        cards.push(card(id, 50_000 + i as i64, id, 2, "MINION"));
+    }
+    let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
+    start(&mut t);
+    let zone = |eid: i64, card_id: &str, from: &str, to: &str, setup: bool, mull: bool| {
+        serde_json::from_value::<PowerEvent>(serde_json::json!({
+            "type": "zone", "entityId": eid, "cardId": card_id, "controller": 1, "from": from,
+            "to": to, "duringMulligan": mull, "beingPlayed": false, "setupPhase": setup,
+            "premium": 0
+        }))
+        .expect("zone")
+    };
+    t.feed_power_events(
+        &[
+            zone(10, "TTN_718", "DECK", "HAND", true, false),
+            zone(11, "A1", "DECK", "HAND", true, false),
+            zone(12, "B2", "DECK", "HAND", true, false),
+            zone(13, "C3", "DECK", "HAND", true, false),
+            zone(70, "GAME_005", "CREATED", "HAND", true, false),
+            zone(14, "D4", "DECK", "HAND", false, true),
+            zone(13, "C3", "HAND", "DECK", false, true),
+        ],
+        false,
+        true,
+    );
+    assert!(t.dynamic_related("TTN_718").is_none(), "调度还没结束");
+    t.feed_power_events(&[zone(15, "E5", "DECK", "HAND", false, false)], false, true);
+    for id in ["TTN_718", "TIME_706"] {
+        let vm = t.dynamic_related(id).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(vm.pool_source, Some(PoolSource::StartingHand));
+        let mut got = names(&vm);
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            ["A1", "B2", "D4", "TTN_718"],
+            "{id}：换掉的 C3、幸运币与回合抽到的 E5 不算"
+        );
+    }
+    assert!(
+        t.dynamic_related_for("TTN_718", hm_core::types::MatchSide::Opp, None)
+            .is_none(),
+        "对手侧不出"
+    );
+}
+
 /// R22b 幼虫三张：11 张职业幼虫去掉玩家当前职业那张；职业未识别时整块不出（U-7）。
 #[test]
 fn larvae_pools_exclude_the_player_class() {

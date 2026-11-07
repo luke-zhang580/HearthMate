@@ -175,11 +175,19 @@ impl MulliganCapture {
         self.frozen = true;
     }
 
-    /// 是否已冻结。只给测试读（重连与金标用例经 `test-support` 用到），生产只管 [`Self::freeze`]。
-    #[cfg(any(test, feature = "test-support"))]
+    /// 是否已冻结：调度结束后见到了第一次我方区移动，或重连入口调过 [`Self::freeze`]。
     #[must_use]
     pub fn is_frozen(&self) -> bool {
         self.frozen
+    }
+
+    /// 起手或换入里有身份始终未知的牌：[`Self::hands`] 不列它们，列表不全。
+    #[must_use]
+    pub(crate) fn has_unknown_identity(&self) -> bool {
+        self.initial
+            .values()
+            .chain(self.drawn.values())
+            .any(String::is_empty)
     }
 
     /// 取数结果；没见到任何身份已知的起手时 `None`。身份始终未知的牌不进列表。

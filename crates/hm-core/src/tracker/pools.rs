@@ -1020,10 +1020,27 @@ impl Tracker {
                 GraveKind::Discarded,
                 query_side,
             )),
+            GenPoolSource::StartingHand => self.starting_hand_gen_pool(filter, klass, source_side),
             GenPoolSource::OppClass | GenPoolSource::Collectible | GenPoolSource::Past => {
                 self.class_gen_pool(card_id, filter, klass, source_side, root)
             }
         }
+    }
+
+    /// 起手池（R22 N2）：调度结束后的手牌，不含幸运币，含这张牌自己（`card-support-questions.md` “本轮已自行确定”）。
+    /// 只看己方；调度还没结束、或起手里有身份始终未知的牌时不出（U-7）。
+    fn starting_hand_gen_pool(
+        &self,
+        filter: &GenPoolFilter,
+        klass: Option<&str>,
+        side: MatchSide,
+    ) -> Option<Vec<CardData>> {
+        let capture = &self.cs.mulligan_capture;
+        if side == MatchSide::Opp || !capture.is_frozen() || capture.has_unknown_identity() {
+            return None;
+        }
+        let hands = capture.hands()?;
+        Some(self.zone_pool_by_id(hands.final_hand.iter().map(String::as_str), filter, klass))
     }
 
     /// `any` 子池的并集，相对过滤器施加在并集上。子池全部展不开（无卡组 /
@@ -1844,6 +1861,7 @@ fn pool_source_of(source: GenPoolSource) -> PoolSource {
         GenPoolSource::OppCast => PoolSource::OppCast,
         GenPoolSource::OppPlayed => PoolSource::OppPlayed,
         GenPoolSource::Discarded => PoolSource::Discarded,
+        GenPoolSource::StartingHand => PoolSource::StartingHand,
     }
 }
 

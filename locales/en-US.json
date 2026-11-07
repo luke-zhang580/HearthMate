@@ -961,6 +961,8 @@
   "counterTip.secretsTriggered": "Secrets triggered this game, including repeat triggers. Casting, stealing or destroying a Secret does not count.",
   "pop.genPoolSecretsTriggered": "Different friendly Secrets triggered this game",
   "pop.genPoolSecretsTriggeredEmpty": "No friendly Secret has triggered this game",
+  "pop.genPoolStartingHand": "Starting hand",
+  "pop.genPoolStartingHandEmpty": "No matching cards in your starting hand",
   "counter.holy": "Holy",
   "counter.starshipPieces": "Starship pieces",
   "counter.spellsPlayed": "Spells (game)",

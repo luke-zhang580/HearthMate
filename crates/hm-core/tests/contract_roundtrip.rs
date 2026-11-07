@@ -639,6 +639,7 @@ fn literal_enums_roundtrip_every_value() {
             PoolSource::OppPlayed,
             PoolSource::OppCast,
             PoolSource::Discarded,
+            PoolSource::StartingHand,
         ],
         &[
             "secretsTriggered",
@@ -654,6 +655,7 @@ fn literal_enums_roundtrip_every_value() {
             "oppPlayed",
             "oppCast",
             "discarded",
+            "startingHand",
         ],
     );
     check(&[CoinPlay::Coin, CoinPlay::Play], &["coin", "play"]);

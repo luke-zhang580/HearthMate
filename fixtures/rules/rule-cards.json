@@ -24609,6 +24609,23 @@
       "text": "Discover a card from your deck. The others get put on the bottom."
     },
     {
+      "id": "TIME_706",
+      "name": "The Fins Beyond Time",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "MURLOC"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Battlecry: Replace your hand with your starting hand. Swap back at the end of your turn."
+    },
+    {
       "id": "TIME_712",
       "name": "Dethrone",
       "type": "SPELL",
@@ -28409,6 +28426,23 @@
       "set": "TITANS",
       "collectible": true,
       "text": "Battlecry: Get two random Magnetic Mechs. They cost (2) less."
+    },
+    {
+      "id": "TTN_718",
+      "name": "Starlight Whelp",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "DRAGON"
+      ],
+      "rarity": "RARE",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Battlecry: Get a random card from your starting hand."
     },
     {
       "id": "TTN_723",

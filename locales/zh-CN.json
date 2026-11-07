@@ -961,6 +961,8 @@
   "counterTip.secretsTriggered": "本局奥秘实际触发次数，同名重复触发累计；只施放、偷取或摧毁奥秘不计。",
   "pop.genPoolSecretsTriggered": "本局实际触发过的不同友方奥秘",
   "pop.genPoolSecretsTriggeredEmpty": "本局尚未触发过友方奥秘",
+  "pop.genPoolStartingHand": "起始手牌",
+  "pop.genPoolStartingHandEmpty": "起始手牌里没有符合条件的牌",
   "counter.holy": "神圣",
   "counter.starshipPieces": "星舰零件",
   "counter.spellsPlayed": "法术总数",

@@ -947,6 +947,9 @@ pub enum PoolSource {
     OppCast,
     #[serde(rename = "discarded")]
     Discarded,
+    /// 我方调度结束后的起手（R22 N2）
+    #[serde(rename = "startingHand")]
+    StartingHand,
 }
 
 contract! {
