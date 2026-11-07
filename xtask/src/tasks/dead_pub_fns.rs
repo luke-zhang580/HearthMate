@@ -6,7 +6,8 @@
 //!   - 生产代码 = 去掉注释 / 字符串、测试 cfg 条目后的源码；包括只由 test 或约定的
 //!     `test-support` feature 启用的条目，其他 feature / 生产分支不排除（`test-support` 只在 dev-dependencies
 //!     里打开、不进 default，由 `repo_locks::test_support_feature_stays_in_dev_dependencies` 守住）；
-//!     `tests/`、`benches/`、`*_tests.rs`、`test_support.rs`、`hm-golden` 整个 crate 算测试；
+//!     `tests/`、`benches/`、`*_tests.rs`、`test_support.rs`、`hm-golden` 整个 crate，以及只在 `cfg(test)` 下
+//!     编译的 xtask 源码锁（`xtask/src/locks/`、`repo_locks.rs`）算测试；
 //!   - `xtask/` 只当引用来源（`build-cards-snapshot` 调 `covers_build` 这类），不当定义方；
 //!   - 引用 = 名字作为小写标识符出现（一行记一次）；`new` / `default` / `fmt` / `from` 跳过；不算引用的（BLD-13）：
 //!     - 定义自己的签名与函数体里（递归）；已判生产不可达的 `pub fn` 函数体里（传递不可达，反复迭代到不动点）；
@@ -152,6 +153,10 @@ fn list_xtask_rust_files(root: &Path) -> crate::Result<Vec<String>> {
     Ok(out)
 }
 
+/// 只在 `cfg(test)` 下编译的 xtask 模块（`xtask/src/main.rs` 里的 `#[cfg(test)] mod locks;` / `mod repo_locks;`）：
+/// 目录前缀或文件路径。
+const XTASK_TEST_MODULES: [&str; 2] = ["xtask/src/locks/", "xtask/src/repo_locks.rs"];
+
 /// 整份文件都算测试的路径（相对仓库根，`/` 分隔）。
 pub(crate) fn is_test_file(rel: &str) -> bool {
     rel.contains("/tests/")
@@ -159,6 +164,7 @@ pub(crate) fn is_test_file(rel: &str) -> bool {
         || rel.contains("/benches/")
         || rel.ends_with("test_support.rs")
         || rel.starts_with("crates/hm-golden/")
+        || XTASK_TEST_MODULES.iter().any(|m| rel.starts_with(m))
 }
 
 fn line_at(text: &str, idx: usize) -> usize {
@@ -1025,6 +1031,79 @@ mod tests {
         assert_eq!(scan.defs, 2);
         assert_eq!(names(&scan.test_only), ["only_xtask_tests"]);
         assert!(scan.dead.is_empty());
+    }
+
+    /// 只在 `cfg(test)` 下编译的 xtask 源码锁（`locks/`、`repo_locks.rs`）算测试文件：只被它们调用的 `pub fn` 是
+    /// 「仅测试引用」；xtask 的生产模块照旧算引用来源。
+    #[test]
+    fn xtask_source_locks_are_test_files() {
+        for f in [
+            "xtask/src/locks/mod.rs",
+            "xtask/src/locks/tokens.rs",
+            "xtask/src/repo_locks.rs",
+        ] {
+            assert!(is_test_file(f), "{f}");
+        }
+        for f in [
+            "xtask/src/main.rs",
+            "xtask/src/util.rs",
+            "xtask/src/tasks/dead_pub_fns.rs",
+        ] {
+            assert!(!is_test_file(f), "{f}");
+        }
+        let scan = scan_sources(&[
+            (
+                "crates/hm-data/src/cards/mechanics.rs",
+                "pub fn covers_build(build: i64) -> bool { build > 0 }\n\
+                 pub fn only_locks() {}\n",
+            ),
+            (
+                "xtask/src/tasks/build_cards_snapshot.rs",
+                "pub fn run() { if !hm_data::cards::mechanics::covers_build(1) {} }\n",
+            ),
+            (
+                "xtask/src/locks/copy.rs",
+                "fn lock() { hm_data::cards::mechanics::only_locks(); }\n",
+            ),
+            (
+                "xtask/src/repo_locks.rs",
+                "fn lock() { hm_data::cards::mechanics::only_locks(); }\n",
+            ),
+        ]);
+        assert_eq!(names(&scan.test_only), ["only_locks"]);
+        assert!(scan.dead.is_empty());
+    }
+
+    /// [`XTASK_TEST_MODULES`] 与 `xtask/src/main.rs` 里 `#[cfg(test)]` 声明的模块一一对应：新加只在测试里编译的模块
+    /// 不登记，它里面的调用就会被当成生产引用。
+    #[test]
+    fn xtask_test_modules_match_main_rs() {
+        let root = util::repo_root().unwrap();
+        let main = util::read_text(&root.join("xtask/src/main.rs")).unwrap();
+        let mut cfg_test = false;
+        let mut test_modules = Vec::new();
+        for line in main.lines().map(str::trim) {
+            if line == "#[cfg(test)]" {
+                cfg_test = true;
+                continue;
+            }
+            if let Some(name) = line.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) {
+                let file = format!("xtask/src/{name}.rs");
+                let file = if root.join(&file).is_file() {
+                    file
+                } else {
+                    format!("xtask/src/{name}/mod.rs")
+                };
+                assert_eq!(is_test_file(&file), cfg_test, "{file}");
+                if cfg_test {
+                    test_modules.push(name.to_string());
+                }
+            }
+            if !line.starts_with("#[") {
+                cfg_test = false;
+            }
+        }
+        assert_eq!(test_modules, ["locks", "repo_locks"]);
     }
 
     /// BLD-13 ②：hm-app 的方法也是定义方（`ArtFetchPool::request` 只剩 `#[cfg(test)]` 的
