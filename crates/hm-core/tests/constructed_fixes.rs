@@ -1,10 +1,12 @@
 //! 构筑追踪器的单点回归（2026-09-22 改进计划 §2.2 的 CR-10 / 13 / 47 / 48 / 49）。
 //!
-//! 每条先按旧行为写成红测，再修到绿；场景都用 [`PowerEvent`] 直接喂 [`Tracker`]，
-//! 断言会话字段或 VM，出问题时能直接指到分支。
+//! 每条先按旧行为写成红测，再修到绿。区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]，
+//! 其它事件（换控 / 揭示 / 回合）仍可直接构造；断言会话字段或 VM，出问题时能直接指到分支。
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::model::DeckEntry;
 use hm_core::tracker::Tracker;
@@ -39,49 +41,73 @@ fn tracker(cards: Vec<CardData>) -> Tracker {
     Tracker::new(Box::new(db)).with_now(Box::new(|| 1_789_819_200_000))
 }
 
-fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
-    PowerEvent::Zone {
-        entity_id,
-        card_id: card_id.into(),
-        controller,
-        from: from.into(),
-        to: to.into(),
-        during_mulligan: false,
-        being_played: false,
-        setup_phase: false,
-        premium: 0,
-        creator_card_id: None,
-        creator_dbf_id: None,
-        from_controller: None,
-        secret_triggered: None,
-        dormant: None,
-        deathrattle: None,
-        reborn: None,
-        card_type: None,
-        identity_changed: None,
-        synthesized_snapshot: None,
-        secret_triggered_in_play: None,
-        block_ctx: None,
+/// 解析器开一局（本地 = 1、对手 = 2）：`deal` 在开局发牌期建好，再接 `text`。
+fn begin(t: &mut Tracker, deal: &str, text: &str) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    feed(t, &header(&mut p));
+    feed(
+        t,
+        &[PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: Some("Me#1".into()),
+        }],
+    );
+    log(t, &mut p, &(dealt(deal) + text));
+    p
+}
+
+/// [`begin`] 到第 3 回合（我方回合）。
+fn begun(mut t: Tracker, deal: &str) -> (Tracker, PowerLogParser) {
+    let p = begin(
+        &mut t,
+        deal,
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+    );
+    (t, p)
+}
+
+/// 定义块最后一行是续行时补一条 STEP，让解析器封口（与金标 `lines` 同口径）。
+fn close_def(text: &str) -> String {
+    let last = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    if last.starts_with(':') || last.starts_with(['+', '~', '!', '%']) {
+        format!("{}\n@1 STEP=MAIN_ACTION", text.trim_end())
+    } else {
+        text.to_string()
     }
 }
 
-/// 经 PLAY 块打出（`being_played`）。
-fn played(entity_id: i64, card_id: &str, controller: i64, to: &str) -> PowerEvent {
-    let mut ev = zone(entity_id, card_id, controller, "HAND", to);
-    if let PowerEvent::Zone { being_played, .. } = &mut ev {
-        *being_played = true;
-    }
-    ev
+/// 场景行经解析器喂给 tracker（一批）。
+fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
+    feed(t, &scenario::lines(p, &close_def(text)));
 }
 
-fn with_from_controller(mut ev: PowerEvent, from: i64) -> PowerEvent {
-    if let PowerEvent::Zone {
-        from_controller, ..
-    } = &mut ev
-    {
-        *from_controller = Some(from);
-    }
-    ev
+/// 手里的 `eid` 打出（PLAY 块内进场）。
+fn play(eid: i64) -> String {
+    format!(">PLAY {eid} 0\n@{eid} z=PLAY\n.")
+}
+
+/// 重连快照头：CREATE_GAME 的 GameEntity 已在 MAIN_ACTION，后接两名玩家。
+const RECONNECT_HEAD: &str = "CREATE_GAME
+GameEntity EntityID=1
+:STEP=MAIN_ACTION
+Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+:t=PLAYER
+Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+:t=PLAYER
+";
+
+/// 客户端内重连：解析器按 GameEntity 头部 STEP 判重连，随后的定义是快照对齐。
+fn reconnect(t: &mut Tracker, entities: &str) {
+    let mut p = PowerLogParser::new();
+    log(
+        t,
+        &mut p,
+        &format!("{RECONNECT_HEAD}{entities}@1 STEP=MAIN_ACTION"),
+    );
 }
 
 /// 开局到第 3 回合（我方回合），本地 = 1、对手 = 2。
@@ -133,27 +159,21 @@ fn import_opp_deck(t: &mut Tracker, dbf_id: i64) {
 /// CR-47：被效果从手牌拉上场（无 PLAY 块、`being_played=false`）不是「打出」。
 #[test]
 fn cr47_hand_to_play_without_play_block_is_not_a_play() {
-    let mut t = started(vec![card("A", 11, "MINION")]);
-    feed(
+    let (mut t, mut p) = begun(
+        tracker(vec![card("A", 11, "MINION")]),
+        "10:A:1:DECK 20:A:2:DECK 11:A:1:DECK 21:A:2:DECK",
+    );
+    log(
         &mut t,
-        &[
-            zone(10, "A", 1, "DECK", "HAND"),
-            zone(10, "A", 1, "HAND", "PLAY"),
-            zone(20, "A", 2, "DECK", "HAND"),
-            zone(20, "A", 2, "HAND", "PLAY"),
-        ],
+        &mut p,
+        "@10 z=HAND\n@10 z=PLAY\n@20 z=HAND\n@20 z=PLAY",
     );
     assert_eq!(t.cs.my_played.get("A"), None, "我方被拉上场不计打出");
     assert_eq!(t.cs.opp_played.get("A"), None, "对手被拉上场不计打出");
-    // 真打出照常计
-    feed(
+    log(
         &mut t,
-        &[
-            zone(11, "A", 1, "DECK", "HAND"),
-            played(11, "A", 1, "PLAY"),
-            zone(21, "A", 2, "DECK", "HAND"),
-            played(21, "A", 2, "PLAY"),
-        ],
+        &mut p,
+        &format!("@11 z=HAND\n{}\n@21 z=HAND\n{}", play(11), play(21)),
     );
     assert_eq!(t.cs.my_played.get("A"), Some(&1));
     assert_eq!(t.cs.opp_played.get("A"), Some(&1));
@@ -162,13 +182,11 @@ fn cr47_hand_to_play_without_play_block_is_not_a_play() {
 /// CR-47：「获得」的牌被拉上场，也不计「打出非卡组牌」。
 #[test]
 fn cr47_pulled_gained_card_is_not_counted_as_not_in_deck_played() {
-    let mut t = started(vec![card("A", 11, "MINION")]);
-    feed(
+    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "");
+    log(
         &mut t,
-        &[
-            zone(10, "A", 1, "SETASIDE", "HAND"),
-            zone(10, "A", 1, "HAND", "PLAY"),
-        ],
+        &mut p,
+        "+10 A\n:p=1\n:t=M\n:z=SETASIDE\n@10 z=HAND\n@10 z=PLAY",
     );
     assert_eq!(t.cs.my_not_in_deck_played, 0);
 }
@@ -178,18 +196,15 @@ fn cr47_pulled_gained_card_is_not_counted_as_not_in_deck_played() {
 /// CR-10：对手被弹回手的原卡组牌不是「生成」，重打不计 `opp_not_in_deck_played`。
 #[test]
 fn cr10_bounced_opp_card_is_not_marked_created() {
-    let mut t = started(vec![card("A", 11, "MINION")]);
-    feed(
+    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "20:A:2:DECK");
+    log(
         &mut t,
-        &[
-            zone(20, "A", 2, "DECK", "HAND"),
-            played(20, "A", 2, "PLAY"),
-            zone(20, "A", 2, "PLAY", "HAND"),
-        ],
+        &mut p,
+        &format!("@20 z=HAND\n{}\n@20 z=HAND", play(20)),
     );
     let rec = t.cs.opp_hand.get(&20).expect("弹回手的牌在对手手里");
     assert_ne!(rec.origin, OppHandOrigin::Created, "原卡组牌弹回不是生成");
-    feed(&mut t, &[played(20, "A", 2, "PLAY")]);
+    log(&mut t, &mut p, &play(20));
     assert_eq!(t.cs.opp_not_in_deck_played, 0);
     assert_eq!(t.cs.opp_played.get("A"), Some(&2));
 }
@@ -197,13 +212,11 @@ fn cr10_bounced_opp_card_is_not_marked_created() {
 /// CR-10 对照：真生成的牌（CREATED→HAND）重打照常计。
 #[test]
 fn cr10_created_opp_card_still_counts() {
-    let mut t = started(vec![card("A", 11, "MINION")]);
-    feed(
+    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "");
+    log(
         &mut t,
-        &[
-            zone(20, "A", 2, "CREATED", "HAND"),
-            played(20, "A", 2, "PLAY"),
-        ],
+        &mut p,
+        &format!("+20 A\n:p=2\n:t=M\n:z=HAND\n{}", play(20)),
     );
     assert_eq!(t.cs.opp_not_in_deck_played, 1);
 }
@@ -213,10 +226,9 @@ fn cr10_created_opp_card_still_counts() {
 /// CR-13：对手牌库里的「生成牌」被换控进我方牌库，不能扣对手卡组剩余。
 #[test]
 fn cr13_control_change_of_generated_opp_deck_card_keeps_opp_remaining() {
-    let mut t = started(vec![card("A", 11, "MINION")]);
+    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "");
     import_opp_deck(&mut t, 11);
-    // 对手本局洗入一张 A（生成牌）
-    feed(&mut t, &[zone(30, "A", 2, "CREATED", "DECK")]);
+    log(&mut t, &mut p, "+30 A\n:p=2\n:t=M\n:z=DECK");
     assert!(t.cs.opp_deck_generated.contains(&30));
     feed(
         &mut t,
@@ -276,14 +288,11 @@ fn cr13_control_change_of_original_opp_deck_card_debits_once() {
 /// 不能记到对手卡组上。
 #[test]
 fn cr49_my_hidden_deck_card_played_by_opp_debits_my_side() {
-    let mut t = started(vec![card("A", 11, "MINION")]);
+    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "40::1:DECK");
     import_opp_deck(&mut t, 11);
-    feed(
-        &mut t,
-        &[with_from_controller(zone(40, "", 2, "DECK", "HAND"), 1)],
-    );
+    log(&mut t, &mut p, "~40 \n:p=2\n:z=HAND");
     assert!(t.cs.pending_deck_exit.contains_key(&40), "前置：挂账");
-    feed(&mut t, &[played(40, "A", 2, "PLAY")]);
+    log(&mut t, &mut p, &format!("~40 A\n:z=HAND\n{}", play(40)));
     assert_eq!(t.cs.opp_entries[&11].remaining, 2, "对手卡组剩余不动");
     assert!(!t.cs.opp_deck_debited.contains(&40));
     assert!(t.cs.my_deck_debited.contains(&40), "我方那本账销掉");
@@ -292,8 +301,8 @@ fn cr49_my_hidden_deck_card_played_by_opp_debits_my_side() {
 
 /* ─────────────── CR-48 ─────────────── */
 
-fn secret_setup() -> Tracker {
-    let mut t = started(vec![
+fn secret_cards() -> Vec<CardData> {
+    vec![
         secret("S1", 101),
         secret("S2", 102),
         secret("S3", 103),
@@ -301,45 +310,39 @@ fn secret_setup() -> Tracker {
             card_class: Some("MAGE".into()),
             ..card("HERO_08", 900, "HERO")
         },
-    ]);
+    ]
+}
+
+fn secret_setup() -> (Tracker, PowerLogParser) {
+    let (mut t, p) = begun(tracker(secret_cards()), "");
     t.cs.heroes.insert(2, "HERO_08".into());
-    t
+    (t, p)
 }
 
 /// B2-20：原始牌库公开 Fabled 成员才推断同组，生成牌不触发；已见成员不重复猜测。
 #[test]
 fn b2_20_fabled_guesses_follow_original_deck_evidence() {
-    let cards = vec![
-        card("TIME_609", 1, "MINION"),
-        card("TIME_609t1", 2, "MINION"),
-        card("TIME_609t2", 3, "MINION"),
-    ];
-    let mut t = started(cards);
-    feed(&mut t, &[zone(50, "TIME_609", 2, "CREATED", "HAND")]);
-    assert!(t.opp_vm().guess.is_none(), "生成同名牌不证明完整组合");
-    feed(
-        &mut t,
-        &[
-            zone(50, "TIME_609", 2, "HAND", "DECK"),
-            zone(50, "TIME_609", 2, "DECK", "HAND"),
-        ],
+    let (mut t, mut p) = begun(
+        tracker(vec![
+            card("TIME_609", 1, "MINION"),
+            card("TIME_609t1", 2, "MINION"),
+            card("TIME_609t2", 3, "MINION"),
+        ]),
+        "60:TIME_609t1:2:DECK 61:TIME_609t2:2:DECK",
     );
+    log(&mut t, &mut p, "+50 TIME_609\n:p=2\n:t=M\n:z=HAND");
+    assert!(t.opp_vm().guess.is_none(), "生成同名牌不证明完整组合");
+    log(&mut t, &mut p, "@50 z=DECK\n@50 z=HAND");
     assert!(
         t.opp_vm().guess.is_none(),
         "生成后洗入再抽到仍非原始牌库证据"
     );
-    feed(
-        &mut t,
-        &[
-            zone(60, "TIME_609t1", 2, "DECK", "HAND"),
-            played(60, "TIME_609t1", 2, "PLAY"),
-        ],
-    );
+    log(&mut t, &mut p, &format!("@60 z=HAND\n{}", play(60)));
     let guesses = t.opp_vm().guess.unwrap();
     assert_eq!(guesses.len(), 1, "公开过的主卡和姊妹不重复预测");
     assert_eq!(guesses[0].card_id, "TIME_609t2");
     assert_eq!(guesses[0].fabled, Some(true));
-    feed(&mut t, &[zone(61, "TIME_609t2", 2, "DECK", "HAND")]);
+    log(&mut t, &mut p, "@61 z=HAND");
     assert!(t.opp_vm().guess.is_none());
 }
 
@@ -355,30 +358,26 @@ fn candidates(t: &Tracker) -> Vec<(String, bool)> {
 /// CR-48：同一玩家在场奥秘不可同名——揭示出 S1 后，其余与它同时在场的未知奥秘不可能是 S1。
 #[test]
 fn cr48_revealed_secret_excludes_itself_from_other_active_secrets() {
-    let mut t = secret_setup();
-    feed(
+    let (mut t, mut p) = secret_setup();
+    log(
         &mut t,
-        &[
-            zone(50, "", 2, "HAND", "SECRET"),
-            zone(51, "", 2, "HAND", "SECRET"),
-        ],
+        &mut p,
+        "+50\n:p=2\n:t=S\n:z=HAND\n+51\n:p=2\n:t=S\n:z=HAND\n@50 z=SECRET\n@51 z=SECRET",
     );
     feed(
         &mut t,
-        &[
-            PowerEvent::Reveal {
-                entity_id: 50,
-                card_id: "S1".into(),
-                controller: 2,
-                zone: "SECRET".into(),
-                premium: 0,
-                identity_changed: None,
-                creator_dbf_id: None,
-                creator_card_id: None,
-            },
-            zone(50, "S1", 2, "SECRET", "GRAVEYARD"),
-        ],
+        &[PowerEvent::Reveal {
+            entity_id: 50,
+            card_id: "S1".into(),
+            controller: 2,
+            zone: "SECRET".into(),
+            premium: 0,
+            identity_changed: None,
+            creator_dbf_id: None,
+            creator_card_id: None,
+        }],
     );
+    log(&mut t, &mut p, "~50 S1\n:z=SECRET\n@50 z=GRAVEYARD");
     assert!(
         t.cs.active_secrets
             .get(&51)
@@ -390,10 +389,12 @@ fn cr48_revealed_secret_excludes_itself_from_other_active_secrets() {
 /// CR-48：身份已知的在场奥秘（被偷来的我方奥秘）同样并入其余未知奥秘的排除。
 #[test]
 fn cr48_known_secret_is_excluded_from_unknown_candidates() {
-    let mut t = secret_setup();
-    feed(&mut t, &[zone(51, "", 2, "HAND", "SECRET")]);
-    // 我方 S2 被对手偷走：身份已知
-    feed(&mut t, &[zone(52, "S2", 1, "HAND", "SECRET")]);
+    let (mut t, mut p) = secret_setup();
+    log(
+        &mut t,
+        &mut p,
+        "+51\n:p=2\n:t=S\n:z=HAND\n@51 z=SECRET\n+52 S2\n:p=1\n:t=S\n:z=HAND\n@52 z=SECRET",
+    );
     feed(
         &mut t,
         &[PowerEvent::ControlChange {
@@ -415,30 +416,18 @@ fn cr48_known_secret_is_excluded_from_unknown_candidates() {
 
 /* ─────────────── CR-45 ─────────────── */
 
-fn snap(mut ev: PowerEvent) -> PowerEvent {
-    if let PowerEvent::Zone {
-        synthesized_snapshot,
-        ..
-    } = &mut ev
-    {
-        *synthesized_snapshot = Some(true);
-    }
-    ev
-}
-
 /// CR-45：客户端内断线重连（L2）同一局重打 CREATE_GAME + 全量快照。快照重放不得覆盖对手手牌的
 /// 入手回合与来源、我方入手回合、对手奥秘排除集，也不得重复计对手召唤。
 #[test]
 fn cr45_l2_snapshot_replay_keeps_live_model() {
-    let mut t = started(vec![card("A", 11, "MINION"), card("B", 12, "MINION")]);
-    feed(
+    let (mut t, mut p) = begun(
+        tracker(vec![card("A", 11, "MINION"), card("B", 12, "MINION")]),
+        "20::2:DECK 10:A:1:DECK",
+    );
+    log(
         &mut t,
-        &[
-            zone(20, "", 2, "DECK", "HAND"),
-            zone(10, "A", 1, "DECK", "HAND"),
-            zone(50, "", 2, "HAND", "SECRET"),
-            zone(60, "B", 2, "CREATED", "PLAY"),
-        ],
+        &mut p,
+        "@20 z=HAND\n@10 z=HAND\n+50\n:p=2\n:t=S\n:z=HAND\n@50 z=SECRET\n+60 B\n:p=2\n:t=M\n:z=PLAY",
     );
     t.cs.active_secrets
         .get_mut(&50)
@@ -447,21 +436,14 @@ fn cr45_l2_snapshot_replay_keeps_live_model() {
     assert_eq!(t.cs.opp_summoned.get("B").map(|r| r.count), Some(1));
     feed(
         &mut t,
-        &[
-            PowerEvent::Turn {
-                turn: 7,
-                current_player_id: 1,
-            },
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: Some(true),
-                log_time: None,
-            },
-            snap(zone(20, "", 2, "CREATED", "HAND")),
-            snap(zone(10, "A", 1, "CREATED", "HAND")),
-            snap(zone(50, "", 2, "CREATED", "SECRET")),
-            snap(zone(60, "B", 2, "CREATED", "PLAY")),
-        ],
+        &[PowerEvent::Turn {
+            turn: 7,
+            current_player_id: 1,
+        }],
+    );
+    reconnect(
+        &mut t,
+        "+20\n:p=2\n:z=HAND\n+10 A\n:p=1\n:t=M\n:z=HAND\n+50\n:p=2\n:t=S\n:z=SECRET\n+60 B\n:p=2\n:t=M\n:z=PLAY\n",
     );
     let rec = t.cs.opp_hand.get(&20).expect("对手手牌还在");
     assert_eq!(rec.turn, 3, "对手入手回合保留");
@@ -487,25 +469,12 @@ fn cr45_l2_snapshot_replay_keeps_live_model() {
 /// CR-45：断线期间已离手的对手手牌，不在快照里就不该留成幽灵条目。
 #[test]
 fn cr45_l2_drops_opp_hand_entries_missing_from_snapshot() {
-    let mut t = started(vec![card("A", 11, "MINION")]);
-    feed(
-        &mut t,
-        &[
-            zone(20, "", 2, "DECK", "HAND"),
-            zone(21, "", 2, "DECK", "HAND"),
-        ],
+    let (mut t, mut p) = begun(
+        tracker(vec![card("A", 11, "MINION")]),
+        "20::2:DECK 21::2:DECK",
     );
-    feed(
-        &mut t,
-        &[
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: Some(true),
-                log_time: None,
-            },
-            snap(zone(20, "", 2, "CREATED", "HAND")),
-        ],
-    );
+    log(&mut t, &mut p, "@20 z=HAND\n@21 z=HAND");
+    reconnect(&mut t, "+20\n:p=2\n:z=HAND\n");
     assert!(t.cs.opp_hand.contains_key(&20));
     assert!(!t.cs.opp_hand.contains_key(&21), "快照里没有的不留");
 }
@@ -571,35 +540,24 @@ mod spell_rules {
     }
 }
 
-fn spell_played(entity_id: i64, secret_triggered_in_play: Option<bool>) -> PowerEvent {
-    let mut ev = played(entity_id, "FB", 1, "PLAY");
-    if let PowerEvent::Zone {
-        secret_triggered_in_play: flag,
-        ..
-    } = &mut ev
-    {
-        *flag = secret_triggered_in_play;
-    }
-    ev
-}
-
-fn secret_tracker() -> Tracker {
-    let mut t = started(vec![card("FB", 13, "SPELL")]);
-    t = t.with_rules(Box::new(SpellRules(hm_core::tracker::rules_api::NoRules)));
-    feed(&mut t, &[zone(50, "", 2, "HAND", "SECRET")]);
-    t
+fn secret_tracker() -> (Tracker, PowerLogParser) {
+    let (mut t, mut p) = begun(
+        tracker(vec![card("FB", 13, "SPELL")])
+            .with_rules(Box::new(SpellRules(hm_core::tracker::rules_api::NoRules))),
+        "12:FB:1:DECK",
+    );
+    log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:z=HAND\n@50 z=SECRET");
+    (t, p)
 }
 
 /// CR-46：法术被法术反制（PLAY 块内嵌套奥秘 TRIGGER）时，不按「已施放」排除其它奥秘。
 #[test]
 fn cr46_countered_spell_does_not_eliminate_other_secrets() {
-    let mut t = secret_tracker();
-    feed(
+    let (mut t, mut p) = secret_tracker();
+    log(
         &mut t,
-        &[
-            zone(12, "FB", 1, "DECK", "HAND"),
-            spell_played(12, Some(true)),
-        ],
+        &mut p,
+        "@12 z=HAND\n>PLAY 12 0\n@12 z=PLAY\n>TRIGGER 50 0\n@12 COUNTER=1\n.\n.",
     );
     assert!(
         !t.cs.active_secrets[&50].contains("S_CAT"),
@@ -610,44 +568,24 @@ fn cr46_countered_spell_does_not_eliminate_other_secrets() {
 /// CR-46 对照：正常施放照常排除。
 #[test]
 fn cr46_resolved_spell_still_eliminates() {
-    let mut t = secret_tracker();
-    feed(
-        &mut t,
-        &[zone(12, "FB", 1, "DECK", "HAND"), spell_played(12, None)],
-    );
+    let (mut t, mut p) = secret_tracker();
+    log(&mut t, &mut p, &format!("@12 z=HAND\n{}", play(12)));
     assert!(t.cs.active_secrets[&50].contains("S_CAT"));
 }
 
 /* ─────────────── IR2-I2-06：幸运币的「非起始卡组牌」口径两侧一致 ─────────────── */
 
-/// 开局（setup 阶段）的区移动。
-fn setup(mut ev: PowerEvent) -> PowerEvent {
-    if let PowerEvent::Zone { setup_phase, .. } = &mut ev {
-        *setup_phase = true;
-    }
-    ev
-}
-
 /// IR2-I2-06：后手的幸运币打出——两侧都计入「非起始卡组牌」（对手侧 setup 阶段 CREATED→HAND 记
 /// 「生成」，旧实现的我方却挡在 setup 判定外，两侧口径相反）。
 #[test]
 fn ir2_i2_06_opening_coin_counts_as_not_in_deck_on_both_sides() {
-    let mut t = started(vec![card("GAME_005", 1746, "SPELL")]);
-    feed(
-        &mut t,
-        &[
-            setup(zone(70, "GAME_005", 1, "CREATED", "HAND")),
-            played(70, "GAME_005", 1, "PLAY"),
-        ],
+    let (mut t, mut p) = begun(
+        tracker(vec![card("GAME_005", 1746, "SPELL")]),
+        "70:GAME_005:1:HAND 71:GAME_005:2:HAND",
     );
+    log(&mut t, &mut p, &play(70));
     assert_eq!(t.cs.my_not_in_deck_played, 1, "我方幸运币计入");
-    feed(
-        &mut t,
-        &[
-            setup(zone(71, "GAME_005", 2, "CREATED", "HAND")),
-            played(71, "GAME_005", 2, "PLAY"),
-        ],
-    );
+    log(&mut t, &mut p, &play(71));
     assert_eq!(t.cs.opp_not_in_deck_played, 1, "对手幸运币计入（口径不变）");
 }
 
@@ -655,16 +593,12 @@ fn ir2_i2_06_opening_coin_counts_as_not_in_deck_on_both_sides() {
 /// 放进手里的其它牌（合成夹具的起手写法）照旧不算。
 #[test]
 fn ir2_i2_06_opening_coin_in_hand_is_marked_gained() {
-    let mut t = started(vec![
-        card("GAME_005", 1746, "SPELL"),
-        card("A", 11, "MINION"),
-    ]);
-    feed(
-        &mut t,
-        &[
-            setup(zone(70, "GAME_005", 1, "CREATED", "HAND")),
-            setup(zone(71, "A", 1, "CREATED", "HAND")),
-        ],
+    let (t, _) = begun(
+        tracker(vec![
+            card("GAME_005", 1746, "SPELL"),
+            card("A", 11, "MINION"),
+        ]),
+        "70:GAME_005:1:HAND 71:A:1:HAND",
     );
     assert!(t.cs.my_hand_gained.contains_key(&70), "幸运币带「获得」");
     assert!(!t.cs.my_hand_gained.contains_key(&71));
@@ -677,7 +611,7 @@ fn permanent_player_effects_follow_live_enchantments() {
     let rules = hm_core::rules::RuleSet::load(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
     );
-    let mut t = started(vec![
+    let t = tracker(vec![
         card("BE_852", 129842, "MINION"),
         card("BE_852e", 133123, "ENCHANTMENT"),
         card("BE_852e2", 135044, "ENCHANTMENT"),
@@ -685,17 +619,32 @@ fn permanent_player_effects_follow_live_enchantments() {
         card("BE_250e", 129741, "ENCHANTMENT"),
     ])
     .with_rules(Box::new(rules));
-    feed(&mut t, &[played(10, "BE_852", 1, "PLAY")]);
+    let (mut t, mut p) = begun(t, "10:BE_852:1:HAND 40:BE_852:1:DECK");
+    log(&mut t, &mut p, &play(10));
     assert!(t.effects_vm().is_none(), "打出本体不等于效果已成立");
-    feed(
+    log(
         &mut t,
-        &[
-            zone(20, "BE_852e", 1, "CREATED", "PLAY"),
-            zone(21, "BE_852e", 1, "CREATED", "PLAY"),
-            zone(22, "BE_852e2", 1, "CREATED", "PLAY"),
-            zone(30, "BE_250e", 2, "CREATED", "PLAY"),
-            zone(31, "BE_250e", 2, "CREATED", "PLAY"),
-        ],
+        &mut p,
+        "+20 BE_852e
+:p=1
+:t=ENCHANTMENT
+:z=PLAY
++21 BE_852e
+:p=1
+:t=ENCHANTMENT
+:z=PLAY
++22 BE_852e2
+:p=1
+:t=ENCHANTMENT
+:z=PLAY
++30 BE_250e
+:p=2
+:t=ENCHANTMENT
+:z=PLAY
++31 BE_250e
+:p=2
+:t=ENCHANTMENT
+:z=PLAY",
     );
     let vm = t.effects_vm().unwrap();
     assert_eq!(vm.mine.len(), 1, "随从上的复制亡语附魔不是玩家效果");
@@ -704,32 +653,13 @@ fn permanent_player_effects_follow_live_enchantments() {
     assert_eq!(vm.mine[0].stacks, Some(2));
     assert_eq!(vm.opp.len(), 1, "不可叠加的效果只展示一项");
     assert_eq!(vm.opp[0].stacks, None);
-    feed(&mut t, &[zone(20, "BE_852e", 1, "PLAY", "REMOVEDFROMGAME")]);
+    log(&mut t, &mut p, "@20 z=REMOVEDFROMGAME");
     assert_eq!(t.effects_vm().unwrap().mine[0].stacks, None);
-    // 重连只还原真实重放的永久实体，已消失的对手附魔不留幽灵。
-    let mut replay = zone(21, "BE_852e", 1, "CREATED", "PLAY");
-    if let PowerEvent::Zone {
-        synthesized_snapshot,
-        ..
-    } = &mut replay
-    {
-        *synthesized_snapshot = Some(true);
-    }
-    feed(
-        &mut t,
-        &[
-            PowerEvent::GameStart {
-                synthesized: Some(true),
-                reconnect: Some(true),
-                log_time: None,
-            },
-            replay,
-            zone(40, "BE_852", 1, "DECK", "HAND"),
-        ],
-    );
+    reconnect(&mut t, "+21 BE_852e\n:p=1\n:t=ENCHANTMENT\n:z=PLAY\n");
+    log(&mut t, &mut p, "@40 z=HAND");
     let vm = t.effects_vm().unwrap();
     assert_eq!(vm.mine.len(), 1);
     assert!(vm.opp.is_empty());
-    feed(&mut t, &[zone(21, "BE_852e", 1, "PLAY", "GRAVEYARD")]);
+    log(&mut t, &mut p, "@21 z=GRAVEYARD");
     assert!(t.effects_vm().is_none());
 }

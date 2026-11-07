@@ -2648,6 +2648,8 @@ fn push_hero_trinket(session: &mut BgSession, hero_eid: i64, entity_id: i64, car
 mod tests {
     use super::*;
     use crate::cards_db::CardData;
+    use crate::log::power::PowerLogParser;
+    use crate::test_support::scenario::{header, lines};
     use crate::test_support::{BgPoolRule, MapCardsDb};
 
     /// 最小卡库：只喂战棋要的四项（type / name / cost / races / techLevel）。
@@ -2793,30 +2795,45 @@ mod tests {
         }
     }
 
+    /// 解析器发出的区移动：`CREATED→to` 是开局定义，其余先在 `from` 建实体再改区。
     fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
-        PowerEvent::Zone {
-            entity_id,
-            card_id: card_id.to_string(),
-            controller,
-            from: from.to_string(),
-            to: to.to_string(),
-            during_mulligan: false,
-            being_played: false,
-            setup_phase: false,
-            premium: 0,
-            creator_card_id: None,
-            creator_dbf_id: None,
-            from_controller: None,
-            secret_triggered: None,
-            dormant: None,
-            deathrattle: None,
-            reborn: None,
-            card_type: Some("MINION".to_string()),
-            identity_changed: None,
-            synthesized_snapshot: None,
-            secret_triggered_in_play: None,
-            block_ctx: None,
-        }
+        typed_zone(entity_id, card_id, controller, from, to, "MINION")
+    }
+
+    fn typed_zone(
+        entity_id: i64,
+        card_id: &str,
+        controller: i64,
+        from: &str,
+        to: &str,
+        card_type: &str,
+    ) -> PowerEvent {
+        let mut p = PowerLogParser::new();
+        header(&mut p);
+        let text = if from == "CREATED" {
+            format!(
+                "+{entity_id} {card_id}\n:p={controller}\n:t={card_type}\n:z={to}\n@1 STEP=MAIN_ACTION"
+            )
+        } else {
+            format!(
+                "+{entity_id} {card_id}\n:p={controller}\n:t={card_type}\n:z={from}\n@1 STEP=MAIN_READY\n@{entity_id} z={to}"
+            )
+        };
+        lines(&mut p, &text)
+            .into_iter()
+            .rev()
+            .find(|e| {
+                matches!(
+                    e,
+                    PowerEvent::Zone {
+                        entity_id: id,
+                        from: f,
+                        to: t,
+                        ..
+                    } if *id == entity_id && f == from && t == to
+                )
+            })
+            .expect("parser zone")
     }
 
     fn tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
@@ -2958,24 +2975,20 @@ mod tests {
     fn hero_picks_only_before_turn_cutoff() {
         let db = fake_db();
         let mut h = Harness::new("GT_BATTLEGROUNDS");
-        let mut hero_zone = zone(70, "TB_BaconShop_HERO_11", 1, "CREATED", "HAND");
-        if let PowerEvent::Zone { card_type, .. } = &mut hero_zone {
-            *card_type = Some("HERO".to_string());
-        }
-        h.feed(&db, &hero_zone);
+        let pick = hero_zone(70, "TB_BaconShop_HERO_11", 1, "CREATED", "HAND");
+        h.feed(&db, &pick);
         assert_eq!(h.ops.session().bg_hero_picks.len(), 1);
 
         // 选定：离开 HAND 即从候选里摘掉
-        let mut chosen = zone(70, "TB_BaconShop_HERO_11", 1, "HAND", "PLAY");
-        if let PowerEvent::Zone { card_type, .. } = &mut chosen {
-            *card_type = Some("HERO".to_string());
-        }
-        h.feed(&db, &chosen);
+        h.feed(
+            &db,
+            &hero_zone(70, "TB_BaconShop_HERO_11", 1, "HAND", "PLAY"),
+        );
         assert!(h.ops.session().bg_hero_picks.is_empty());
 
         // 局中换皮肤不算候选
         h.cs.turn = HERO_PICK_MAX_TURN + 1;
-        h.feed(&db, &hero_zone);
+        h.feed(&db, &pick);
         assert!(h.ops.session().bg_hero_picks.is_empty());
     }
 
@@ -3361,11 +3374,7 @@ mod tests {
         from: &str,
         to: &str,
     ) -> PowerEvent {
-        let mut ev = zone(entity_id, card_id, controller, from, to);
-        if let PowerEvent::Zone { card_type, .. } = &mut ev {
-            *card_type = Some("HERO".to_string());
-        }
-        ev
+        typed_zone(entity_id, card_id, controller, from, to, "HERO")
     }
 
     /// B3-02：真实日志的开局形态——本地 Player 实体先挂 `PLAYER_TECH_LEVEL`（建出无 cardId 占位），
@@ -3670,10 +3679,7 @@ mod tests {
     }
 
     fn hand_zone(h: &mut Harness, db: &FakeDb, eid: i64, card: &str, card_type: &str) {
-        let mut ev = zone(eid, card, 1, "SETASIDE", "HAND");
-        if let PowerEvent::Zone { card_type: ct, .. } = &mut ev {
-            *ct = Some(card_type.to_string());
-        }
+        let ev = typed_zone(eid, card, 1, "SETASIDE", "HAND", card_type);
         h.cs.my_hand.insert(eid, card.to_string());
         h.feed(db, &ev);
     }
@@ -3820,11 +3826,7 @@ mod tests {
         lobby_hero(&mut h, &db, 143, "TB_BaconShop_HERO_76", 8);
         h.feed(&db, &tag(14, 1, "", "NEXT_OPPONENT_PLAYER_ID", 8));
         let typed = |eid: i64, card: &str, controller: i64, t: &str, from: &str, to: &str| {
-            let mut ev = zone(eid, card, controller, from, to);
-            if let PowerEvent::Zone { card_type, .. } = &mut ev {
-                *card_type = Some(t.to_string());
-            }
-            ev
+            typed_zone(eid, card, controller, from, to, t)
         };
         h.feed(
             &db,
@@ -4059,11 +4061,7 @@ mod tests {
     }
 
     fn trinket_zone(eid: i64, card: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
-        let mut ev = zone(eid, card, controller, from, to);
-        if let PowerEvent::Zone { card_type, .. } = &mut ev {
-            *card_type = Some("BATTLEGROUND_TRINKET".to_string());
-        }
-        ev
+        typed_zone(eid, card, controller, from, to, "BATTLEGROUND_TRINKET")
     }
 
     /// B3-08：真实饰品流程（Duo 回放 build 206605 的形态）：两个槽位 `BG30_Trinket_1st/2nd` 在 PLAY，

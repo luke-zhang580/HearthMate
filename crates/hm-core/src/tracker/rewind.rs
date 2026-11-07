@@ -72,7 +72,8 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use crate::events::PowerEvent;
-    use crate::test_support::scenario::{card, started, zone};
+    use crate::log::power::PowerLogParser;
+    use crate::test_support::scenario::{card, game, power, started};
     use crate::test_support::MapCardsDb;
     use crate::tracker::deck::{DeckstringCodec, DecodedDeck};
     use crate::tracker::Tracker;
@@ -118,17 +119,23 @@ mod tests {
             .collect()
     }
 
-    fn opp_tracker() -> Tracker {
+    fn draw(p: &mut PowerLogParser, t: &mut Tracker, eid: i64) {
+        power(p, t, &format!("@{eid} z=HAND"), 1);
+    }
+
+    fn opp_tracker() -> (Tracker, PowerLogParser) {
         let mut t = started(vec![card("O1", 21, "MINION"), card("O2", 22, "MINION")]);
         t.deckstring = Box::new(FakeCodec(deck(&[(21, 2), (22, 1)])));
-        feed(&mut t, &[zone(50, "O1", 2, "DECK", "HAND")]);
-        t
+        let mut p = game(&mut t, "50:O1:2:DECK 51:O2:2:DECK 52:O2:2:DECK");
+        draw(&mut p, &mut t, 50);
+        (t, p)
     }
 
     #[test]
     fn opponent_import_after_checkpoint_survives_rollback() {
-        let mut t = opp_tracker();
-        feed(&mut t, &[checkpoint(), zone(51, "O2", 2, "DECK", "HAND")]);
+        let (mut t, mut p) = opp_tracker();
+        feed(&mut t, &[checkpoint()]);
+        draw(&mut p, &mut t, 51);
         t.import_opponent_deck("code").expect("import");
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
 
@@ -140,13 +147,13 @@ mod tests {
             [(21, 2, 1), (22, 1, 1)],
             "the discarded branch's draw is not debited"
         );
-        feed(&mut t, &[zone(52, "O2", 2, "DECK", "HAND")]);
+        draw(&mut p, &mut t, 52);
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
     }
 
     #[test]
     fn opponent_clear_after_checkpoint_survives_rollback() {
-        let mut t = opp_tracker();
+        let (mut t, _) = opp_tracker();
         t.import_opponent_deck("code").expect("import");
         feed(&mut t, &[checkpoint()]);
         t.clear_opponent_deck();
@@ -158,9 +165,10 @@ mod tests {
 
     #[test]
     fn untouched_opponent_import_rolls_back_with_the_game() {
-        let mut t = opp_tracker();
+        let (mut t, mut p) = opp_tracker();
         t.import_opponent_deck("code").expect("import");
-        feed(&mut t, &[checkpoint(), zone(51, "O2", 2, "DECK", "HAND")]);
+        feed(&mut t, &[checkpoint()]);
+        draw(&mut p, &mut t, 51);
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
         feed(&mut t, &[rollback()]);
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 1)]);
@@ -170,10 +178,11 @@ mod tests {
     fn card_refresh_after_checkpoint_is_redone_on_rollback() {
         let mut t = started(vec![card("A", 11, "MINION")]);
         t.deckstring = Box::new(FakeCodec(deck(&[(99, 1)])));
+        let mut p = game(&mut t, "10:NEW_X:1:DECK");
         t.deck.add(11, 2);
         t.deck.add(99, 1);
         t.import_opponent_deck("code").expect("import");
-        feed(&mut t, &[zone(10, "NEW_X", 1, "DECK", "HAND")]);
+        draw(&mut p, &mut t, 10);
         assert_eq!(t.dbf_of("NEW_X"), None);
         assert_eq!(t.opp_dbf_of("NEW_X"), None);
         assert!(t.cs.my_unresolved_draws.contains_key(&10));

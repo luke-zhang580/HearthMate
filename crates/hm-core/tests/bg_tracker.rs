@@ -4,6 +4,8 @@
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::scenario::{header, lines, parse};
 use hm_core::test_support::{BgPoolRule, MapCardsDb};
 use hm_core::tracker::Tracker;
 
@@ -30,30 +32,42 @@ fn tracker() -> Tracker {
         .with_now(Box::new(|| 1_789_819_200_000))
 }
 
-fn zone(entity_id: i64, card_id: &str, from: &str, to: &str) -> PowerEvent {
-    PowerEvent::Zone {
-        entity_id,
-        card_id: card_id.into(),
-        controller: 1,
-        from: from.into(),
-        to: to.into(),
-        during_mulligan: false,
-        being_played: false,
-        setup_phase: false,
-        premium: 0,
-        creator_card_id: None,
-        creator_dbf_id: None,
-        from_controller: None,
-        secret_triggered: None,
-        dormant: None,
-        deathrattle: None,
-        reborn: None,
-        card_type: Some("MINION".into()),
-        identity_changed: None,
-        synthesized_snapshot: None,
-        secret_triggered_in_play: None,
-        block_ctx: None,
+/// 解析器开一局单人战棋（本地玩家 1）：`minions`（`eid:card:zone`）是我方随从，开局阶段建在
+/// 各自的起始区，随后进 MAIN_READY。
+fn bg_game(t: &mut Tracker, minions: &str) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    let mut evs = header(&mut p);
+    parse(&mut p, &mut evs, "Game", "GameType=GT_BATTLEGROUNDS");
+    p.end_batch_into(&mut evs);
+    evs.extend([
+        PowerEvent::GameMeta {
+            build_number: None,
+            game_type: Some("GT_BATTLEGROUNDS".into()),
+            format_type: None,
+            scenario_id: None,
+        },
+        PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: Some("Me#1".into()),
+        },
+    ]);
+    t.feed_power_events(&evs, false, true);
+    let mut text = String::new();
+    for spec in minions.split_whitespace() {
+        let f: Vec<_> = spec.split(':').collect();
+        let [eid, card, zone] = f[..] else {
+            panic!("minion {spec:?} is not eid:card:zone");
+        };
+        text += &format!("+{eid} {card}\n:t=M\n:p=1\n:z={zone}\n");
     }
+    text += "@1 STEP=MAIN_READY";
+    log(&mut p, t, &text);
+    p
+}
+
+/// 场景行经解析器喂给 tracker（一批）。
+fn log(p: &mut PowerLogParser, t: &mut Tracker, text: &str) {
+    t.feed_power_events(&lines(p, text), false, true);
 }
 
 fn turn(turn: i64, current_player_id: i64) -> PowerEvent {
@@ -81,50 +95,23 @@ fn remaining(t: &mut Tracker) -> Option<i64> {
 #[test]
 fn shop_after_combat_releases_pool_holding_through_tracker() {
     let mut t = tracker();
-    t.feed_power_events(
-        &[
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
-                log_time: None,
-            },
-            PowerEvent::GameMeta {
-                build_number: None,
-                game_type: Some("GT_BATTLEGROUNDS".into()),
-                format_type: None,
-                scenario_id: None,
-            },
-            PowerEvent::LocalPlayer {
-                player_id: 1,
-                name: Some("Me#1".into()),
-            },
-            turn(1, 1),
-            zone(50, "BG_A", "HAND", "PLAY"),
-            zone(51, "BG_A", "HAND", "PLAY"),
-            zone(52, "BG_A", "HAND", "PLAY"),
-            turn(2, 2),
-            attack(),
-            turn(3, 1),
-        ],
-        false,
-        true,
+    let mut p = bg_game(
+        &mut t,
+        "50:BG_A:HAND 51:BG_A:HAND 52:BG_A:HAND 53:BG_A:SETASIDE 60:BG_A_G:SETASIDE",
     );
+    t.feed_power_events(&[turn(1, 1)], false, true);
+    log(&mut p, &mut t, "@50 z=PLAY\n@51 z=PLAY\n@52 z=PLAY");
+    t.feed_power_events(&[turn(2, 2), attack(), turn(3, 1)], false, true);
     assert!(!t.bg.bg_in_combat, "回到商店");
     assert_eq!(remaining(&mut t), Some(12));
     // 卖掉一张
-    t.feed_power_events(&[zone(52, "BG_A", "PLAY", "SETASIDE")], false, true);
+    log(&mut p, &mut t, "@52 z=SETASIDE");
     assert_eq!(remaining(&mut t), Some(13), "卖出回补");
     // 买回并三连：三张普通离场、金卡入手
-    t.feed_power_events(
-        &[
-            zone(53, "BG_A", "SETASIDE", "HAND"),
-            zone(50, "BG_A", "PLAY", "SETASIDE"),
-            zone(51, "BG_A", "PLAY", "SETASIDE"),
-            zone(53, "BG_A", "HAND", "SETASIDE"),
-            zone(60, "BG_A_G", "SETASIDE", "HAND"),
-        ],
-        false,
-        true,
+    log(
+        &mut p,
+        &mut t,
+        "@53 z=HAND\n@50 z=SETASIDE\n@51 z=SETASIDE\n@53 z=SETASIDE\n@60 z=HAND",
     );
     assert_eq!(remaining(&mut t), Some(12), "三连守恒：金卡 3 份");
 }
@@ -187,30 +174,11 @@ fn memory_races_filter_pool_through_tracker() {
     );
 }
 
-/// 开一局单人战棋、认领本地玩家、进第 1 个商店阶段。
-fn start_bg(t: &mut Tracker) {
-    t.feed_power_events(
-        &[
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
-                log_time: None,
-            },
-            PowerEvent::GameMeta {
-                build_number: None,
-                game_type: Some("GT_BATTLEGROUNDS".into()),
-                format_type: None,
-                scenario_id: None,
-            },
-            PowerEvent::LocalPlayer {
-                player_id: 1,
-                name: Some("Me#1".into()),
-            },
-            turn(1, 1),
-        ],
-        false,
-        true,
-    );
+/// [`bg_game`] 之后进第 1 个商店阶段。
+fn start_bg(t: &mut Tracker, minions: &str) -> PowerLogParser {
+    let p = bg_game(t, minions);
+    t.feed_power_events(&[turn(1, 1)], false, true);
+    p
 }
 
 fn triples_near(t: &mut Tracker) -> Vec<String> {
@@ -228,15 +196,8 @@ fn triples_near(t: &mut Tracker) -> Vec<String> {
 #[test]
 fn triples_near_counts_unknown_hand_minions_by_log_cardtype() {
     let mut t = tracker();
-    start_bg(&mut t);
-    t.feed_power_events(
-        &[
-            zone(60, "X_NEW", "SETASIDE", "HAND"),
-            zone(61, "X_NEW", "SETASIDE", "HAND"),
-        ],
-        false,
-        true,
-    );
+    let mut p = start_bg(&mut t, "60:X_NEW:SETASIDE 61:X_NEW:SETASIDE");
+    log(&mut p, &mut t, "@60 z=HAND\n@61 z=HAND");
     assert_eq!(triples_near(&mut t), vec!["X_NEW".to_owned()]);
 }
 
@@ -250,25 +211,14 @@ fn golden_card_ids_do_not_count_toward_triples() {
     let mut t = Tracker::new(Box::new(db))
         .with_bg(Box::new(hm_core::bg::BgOps::new()))
         .with_now(Box::new(|| 1_789_819_200_000));
-    start_bg(&mut t);
-    t.feed_power_events(
-        &[
-            zone(62, "BG_A_G", "SETASIDE", "HAND"),
-            zone(63, "BG_A_G", "SETASIDE", "HAND"),
-        ],
-        false,
-        true,
+    let mut p = start_bg(
+        &mut t,
+        "62:BG_A_G:SETASIDE 63:BG_A_G:SETASIDE 64:BG_A:SETASIDE 65:BG_A:SETASIDE",
     );
+    log(&mut p, &mut t, "@62 z=HAND\n@63 z=HAND");
     assert!(triples_near(&mut t).is_empty(), "两张金卡不是差一张三连");
     // 反面：同样两张普通卡要提示（这条通路确实在工作）
-    t.feed_power_events(
-        &[
-            zone(64, "BG_A", "SETASIDE", "HAND"),
-            zone(65, "BG_A", "SETASIDE", "HAND"),
-        ],
-        false,
-        true,
-    );
+    log(&mut p, &mut t, "@64 z=HAND\n@65 z=HAND");
     assert_eq!(triples_near(&mut t), vec!["BG_A".to_owned()]);
 }
 

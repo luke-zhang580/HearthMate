@@ -4,7 +4,9 @@
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::decks::DecksLogParser;
+use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::{dealt, header, lines, parse};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
@@ -56,30 +58,16 @@ fn tracker_with_repo_rules(cards: Vec<CardData>) -> Tracker {
     tracker(cards).with_rules(Box::new(rules))
 }
 
-fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
-    PowerEvent::Zone {
-        entity_id,
-        card_id: card_id.into(),
-        controller,
-        from: from.into(),
-        to: to.into(),
-        during_mulligan: false,
-        being_played: false,
-        setup_phase: false,
-        premium: 0,
-        creator_card_id: None,
-        creator_dbf_id: None,
-        from_controller: None,
-        secret_triggered: None,
-        dormant: None,
-        deathrattle: None,
-        reborn: None,
-        card_type: None,
-        identity_changed: None,
-        synthesized_snapshot: None,
-        secret_triggered_in_play: None,
-        block_ctx: None,
-    }
+/// 解析器开一局（本地玩家 1）：`deal` 在开局发牌期建好（`scenario::dealt`），再接 `text`。
+fn game(deal: &str, text: &str) -> (PowerLogParser, Vec<PowerEvent>) {
+    let mut p = PowerLogParser::new();
+    let mut evs = header(&mut p);
+    evs.push(PowerEvent::LocalPlayer {
+        player_id: 1,
+        name: Some("Me#1".into()),
+    });
+    evs.extend(lines(&mut p, &(dealt(deal) + text)));
+    (p, evs)
 }
 
 fn start() -> Vec<PowerEvent> {
@@ -131,32 +119,40 @@ fn catchup_batch_does_not_start_the_think_clock() {
 #[test]
 fn events_before_local_player_are_buffered_and_replayed() {
     let mut t = tracker(vec![minion("A", "甲", 1)]);
-    // localPlayer 未到：抽牌事件先进缓冲
-    let pre = vec![
-        PowerEvent::GameStart {
-            synthesized: None,
-            reconnect: None,
-            log_time: None,
-        },
-        PowerEvent::Turn {
-            turn: 2,
-            current_player_id: 1,
-        },
-        zone(10, "A", 1, "DECK", "HAND"),
-    ];
+    let is_local = |e: &PowerEvent| matches!(e, PowerEvent::LocalPlayer { player_id: 1, .. });
+    // 名字行（DebugPrintGame）晚于开局打印：localPlayer 未到，抽牌事件先进缓冲
+    let mut p = PowerLogParser::new();
+    let head = "CREATE_GAME
+GameEntity EntityID=1
+:t=GAME
+Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+:t=PLAYER
+Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+:t=PLAYER
+";
+    let pre = lines(
+        &mut p,
+        &(head.to_owned()
+            + &dealt("10:A:1:DECK")
+            + "@1 STEP=MAIN_READY\n@1 TURN=2\n@2 CURRENT_PLAYER=1\n@10 z=HAND"),
+    );
+    assert!(!pre.iter().any(is_local), "前提：解析器也还没认出本地玩家");
     t.feed_power_events(&pre, false, true);
     assert_eq!(t.cs.my_player_id, 0);
     assert_eq!(t.cs.my_cards_drawn, 0, "未解析前不落账");
     assert!(t.game_vm().local_unresolved == Some(true));
 
-    t.feed_power_events(
-        &[PowerEvent::LocalPlayer {
-            player_id: 1,
-            name: None,
-        }],
-        false,
-        true,
+    let mut names = Vec::new();
+    parse(&mut p, &mut names, "Game", "PlayerID=1, PlayerName=Me#1");
+    parse(
+        &mut p,
+        &mut names,
+        "Game",
+        "PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
     );
+    p.end_batch_into(&mut names);
+    assert!(names.iter().any(is_local), "唯一有名者即本地：{names:?}");
+    t.feed_power_events(&names, false, true);
     assert_eq!(t.cs.my_player_id, 1);
     assert_eq!(t.cs.my_cards_drawn, 1, "缓冲按原序重放，抽牌补记");
     assert_eq!(t.cs.game.turn, 2, "turn 也在缓冲里，重放时同样生效");
@@ -166,12 +162,10 @@ fn events_before_local_player_are_buffered_and_replayed() {
 #[test]
 fn coin_in_opening_hand_means_going_second() {
     let mut t = tracker(vec![minion("A", "甲", 1)]);
-    let mut evs = start();
-    evs.push(PowerEvent::Turn {
-        turn: 1,
-        current_player_id: 2,
-    });
-    evs.push(zone(10, "GAME_005", 1, "CREATED", "HAND"));
+    let (_, evs) = game(
+        "",
+        "@1 TURN=1\n@3 CURRENT_PLAYER=1\n+10 GAME_005\n:p=1\n:z=HAND\n@1 STEP=BEGIN_MULLIGAN",
+    );
     t.feed_power_events(&evs, false, true);
     assert_eq!(t.game_vm().coin_play, Some(CoinPlay::Coin));
 }
@@ -179,14 +173,10 @@ fn coin_in_opening_hand_means_going_second() {
 #[test]
 fn three_known_cards_without_coin_means_going_first() {
     let mut t = tracker(vec![minion("A", "甲", 1)]);
-    let mut evs = start();
-    evs.push(PowerEvent::Turn {
-        turn: 1,
-        current_player_id: 1,
-    });
-    for eid in 10..13 {
-        evs.push(zone(eid, "A", 1, "DECK", "HAND"));
-    }
+    let (_, evs) = game(
+        "10:A:1:DECK 11:A:1:DECK 12:A:1:DECK",
+        "@1 TURN=1\n@2 CURRENT_PLAYER=1\n@10 z=HAND\n@11 z=HAND\n@12 z=HAND",
+    );
     t.feed_power_events(&evs, false, true);
     assert_eq!(t.game_vm().coin_play, Some(CoinPlay::Play));
 }
@@ -194,13 +184,10 @@ fn three_known_cards_without_coin_means_going_first() {
 #[test]
 fn board_and_grave_track_both_sides() {
     let mut t = tracker(vec![minion("A", "甲", 3), minion("B", "乙", 2)]);
-    let mut evs = start();
-    evs.push(PowerEvent::Turn {
-        turn: 1,
-        current_player_id: 1,
-    });
-    evs.push(zone(10, "A", 1, "HAND", "PLAY"));
-    evs.push(zone(20, "B", 2, "HAND", "PLAY"));
+    let (mut p, evs) = game(
+        "10:A:1:HAND 20:B:2:HAND",
+        "@1 STEP=MAIN_READY\n@1 TURN=1\n@2 CURRENT_PLAYER=1\n@10 z=PLAY\n@20 z=PLAY",
+    );
     t.feed_power_events(&evs, false, true);
     let board = t.board_vm().expect("双方都有随从");
     assert_eq!(board.mine.len(), 1);
@@ -210,7 +197,7 @@ fn board_and_grave_track_both_sides() {
     assert_eq!(board.opp[0].play_index, 2);
 
     // 我方随从阵亡 → 墓地 + 计数
-    t.feed_power_events(&[zone(10, "A", 1, "PLAY", "GRAVEYARD")], false, true);
+    t.feed_power_events(&lines(&mut p, "@10 z=GRAVEYARD"), false, true);
     let grave = t.grave_vm().expect("有墓地条目");
     assert_eq!(grave.mine.len(), 1);
     assert_eq!(grave.mine[0].kind, GraveKind::Died);
@@ -226,13 +213,11 @@ fn board_and_grave_track_both_sides() {
 #[test]
 fn opp_hand_is_tracked_card_by_card() {
     let mut t = tracker(vec![minion("A", "甲", 3)]);
-    let mut evs = start();
-    evs.push(PowerEvent::Turn {
-        turn: 3,
-        current_player_id: 1,
-    });
     // 对手从牌库抽一张（身份未知）
-    evs.push(zone(20, "", 2, "DECK", "HAND"));
+    let (mut p, evs) = game(
+        "20::2:DECK",
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n@20 z=HAND",
+    );
     t.feed_power_events(&evs, false, true);
     let vm = t.opp_vm();
     assert_eq!(vm.hand.len(), 1);
@@ -241,20 +226,7 @@ fn opp_hand_is_tracked_card_by_card() {
     assert_eq!(t.cs.opp_cards_drawn, 1);
 
     // 随后揭示身份
-    t.feed_power_events(
-        &[PowerEvent::Reveal {
-            entity_id: 20,
-            card_id: "A".into(),
-            controller: 2,
-            zone: "HAND".into(),
-            premium: 0,
-            identity_changed: None,
-            creator_dbf_id: None,
-            creator_card_id: None,
-        }],
-        false,
-        true,
-    );
+    t.feed_power_events(&lines(&mut p, "~20 A\n@1 STEP=MAIN_ACTION"), false, true);
     let vm = t.opp_vm();
     assert_eq!(vm.hand[0].card_id.as_deref(), Some("A"));
     assert_eq!(vm.hand[0].name.as_deref(), Some("甲"));
@@ -263,12 +235,10 @@ fn opp_hand_is_tracked_card_by_card() {
 #[test]
 fn reset_session_clears_the_game_but_keeps_used_queue_seq() {
     let mut t = tracker(vec![minion("A", "甲", 1)]);
-    let mut evs = start();
-    evs.push(PowerEvent::Turn {
-        turn: 1,
-        current_player_id: 1,
-    });
-    evs.push(zone(10, "A", 1, "HAND", "PLAY"));
+    let (_, evs) = game(
+        "10:A:1:HAND",
+        "@1 STEP=MAIN_READY\n@1 TURN=1\n@2 CURRENT_PLAYER=1\n@10 z=PLAY",
+    );
     t.feed_power_events(&evs, false, true);
     t.used_queue_seq = 7;
     assert!(t.board_vm().is_some());

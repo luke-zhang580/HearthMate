@@ -637,7 +637,7 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::{DeckstringCodec, DecodedDeck, SideboardCard};
-    use crate::test_support::scenario::{card, empty, played, ready};
+    use crate::test_support::scenario::{card, empty, game, power};
 
     struct FakeCodec(DecodedDeck);
 
@@ -698,11 +698,16 @@ mod tests {
             format: 2,
         }));
         t.set_active_deck("code").expect("bind");
-        let mut t = ready(t);
+        let mut p = game(&mut t, "40:CS2_029:1:DECK");
         let expected = vec![("ETC_080".to_owned(), vec![1])];
         assert_eq!(groups(&t), expected);
 
-        t.feed_power_events(&[played(40, "CS2_029", 1, "PLAY")], false, true);
+        power(
+            &mut p,
+            &mut t,
+            "@40 z=HAND\n>PLAY 40 0\n@40 z=PLAY\n.",
+            usize::MAX,
+        );
         assert_eq!(
             groups(&t),
             expected,

@@ -10,6 +10,7 @@
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
 use hm_core::types::{BgHpCurvePointVM, BgOfferKind, GraveKind, MatchBgOfferPick};
@@ -102,39 +103,81 @@ fn tracker(cards: Vec<CardData>) -> Tracker {
         .with_rules(Box::new(TriggerRules(hm_core::tracker::rules_api::NoRules)))
 }
 
-fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
-    PowerEvent::Zone {
-        entity_id,
-        card_id: card_id.into(),
-        controller,
-        from: from.into(),
-        to: to.into(),
-        during_mulligan: false,
-        being_played: false,
-        setup_phase: false,
-        premium: 0,
-        creator_card_id: None,
-        creator_dbf_id: None,
-        from_controller: None,
-        secret_triggered: None,
-        dormant: None,
-        deathrattle: None,
-        reborn: None,
-        card_type: None,
-        identity_changed: None,
-        synthesized_snapshot: None,
-        secret_triggered_in_play: None,
-        block_ctx: None,
+fn begin(t: &mut Tracker, deal: &str, text: &str) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    feed(t, &header(&mut p));
+    feed(t, &[local_player()]);
+    log(t, &mut p, &(dealt(deal) + text));
+    p
+}
+
+fn begun(mut t: Tracker, deal: &str) -> (Tracker, PowerLogParser) {
+    let p = begin(
+        &mut t,
+        deal,
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+    );
+    (t, p)
+}
+
+fn close_def(text: &str) -> String {
+    let last = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    if last.starts_with(':') || last.starts_with(['+', '~', '!', '%']) {
+        format!("{}\n@1 STEP=MAIN_ACTION", text.trim_end())
+    } else {
+        text.to_string()
     }
 }
 
-/// 经 PLAY 块打出（`being_played`）。
-fn played(entity_id: i64, card_id: &str, controller: i64, to: &str) -> PowerEvent {
-    let mut ev = zone(entity_id, card_id, controller, "HAND", to);
-    if let PowerEvent::Zone { being_played, .. } = &mut ev {
-        *being_played = true;
-    }
-    ev
+fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
+    feed(t, &scenario::lines(p, &close_def(text)));
+}
+
+fn play(eid: i64) -> String {
+    format!(">PLAY {eid} 0\n@{eid} z=PLAY\n.")
+}
+
+/// 场景行版重连快照头（与 [`reconnect_head`] 同口径）。
+const RECONNECT_SCENARIO: &str = "CREATE_GAME
+GameEntity EntityID=1
+:STEP=MAIN_ACTION
+Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+:t=PLAYER
+Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+:t=PLAYER
+";
+
+fn reconnect(t: &mut Tracker, entities: &str) {
+    let mut p = PowerLogParser::new();
+    log(
+        t,
+        &mut p,
+        &format!("{RECONNECT_SCENARIO}{entities}@1 STEP=MAIN_ACTION"),
+    );
+}
+
+/// 只取重连快照里的区移动（不含 `GameStart`），用于同一局里再补几条快照对齐。
+fn snap_entities(entities: &str) -> Vec<PowerEvent> {
+    let mut p = PowerLogParser::new();
+    scenario::lines(
+        &mut p,
+        &format!("{RECONNECT_SCENARIO}{entities}@1 STEP=MAIN_ACTION"),
+    )
+    .into_iter()
+    .filter(|e| {
+        matches!(
+            e,
+            PowerEvent::Zone {
+                synthesized_snapshot: Some(true),
+                ..
+            }
+        )
+    })
+    .collect()
 }
 
 fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
@@ -167,16 +210,18 @@ fn turn(turn: i64, current_player_id: i64) -> PowerEvent {
 /// 我方本回合已打出 1 张法术（实体 12），元素连击 2 且本回合打过元素。
 fn my_turn_mid_game() -> Tracker {
     let mut t = tracker(vec![card("FB", 13, "SPELL")]);
-    feed(
+    let mut p = begin(
         &mut t,
-        &[
-            game_start(None),
-            local_player(),
-            turn(7, 1),
-            zone(50, "", 2, "HAND", "SECRET"),
-            zone(12, "FB", 1, "DECK", "HAND"),
-            played(12, "FB", 1, "PLAY"),
-        ],
+        "12:FB:1:DECK",
+        "@1 STEP=MAIN_READY\n@1 TURN=7\n@2 CURRENT_PLAYER=1",
+    );
+    log(
+        &mut t,
+        &mut p,
+        &format!(
+            "+50\n:p=2\n:t=S\n:z=HAND\n@50 z=SECRET\n@12 z=HAND\n{}",
+            play(12)
+        ),
     );
     t.cs.my_elemental_streak = 2;
     t.cs.my_elementals_this_turn = 1;
@@ -189,25 +234,6 @@ fn my_turn_mid_game() -> Tracker {
         "前置：对手奥秘在场、尚未按「我方回合结束」排除"
     );
     t
-}
-
-/// 开局到第 3 回合、轮到我方（本地 = 1、对手 = 2）。
-fn started(cards: Vec<CardData>) -> Tracker {
-    let mut t = tracker(cards);
-    feed(&mut t, &[game_start(None), local_player(), turn(3, 1)]);
-    t
-}
-
-/// 标成重连快照重放的一条（解析器在 `reset_game` 后对整局实体发 `CREATED→<当前区>`）。
-fn snap(mut ev: PowerEvent) -> PowerEvent {
-    if let PowerEvent::Zone {
-        synthesized_snapshot,
-        ..
-    } = &mut ev
-    {
-        *synthesized_snapshot = Some(true);
-    }
-    ev
 }
 
 /// 某侧墓地里某张牌的「阵亡」张数。
@@ -394,20 +420,21 @@ fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
 /// `CREATED→GRAVEYARD` 的随从按「断线期间阵亡」进墓地、计阵亡数；仍在场的保留场序。
 #[test]
 fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
-    let mut t = started(vec![
-        card("A", 11, "MINION"),
-        card("B", 12, "MINION"),
-        card("C", 13, "MINION"),
-    ]);
-    feed(
+    let (mut t, mut p) = begun(
+        tracker(vec![
+            card("A", 11, "MINION"),
+            card("B", 12, "MINION"),
+            card("C", 13, "MINION"),
+        ]),
+        "70:A:1:DECK",
+    );
+    log(
         &mut t,
-        &[
-            zone(60, "B", 2, "CREATED", "PLAY"),
-            zone(61, "C", 2, "CREATED", "PLAY"),
-            zone(50, "", 2, "HAND", "SECRET"),
-            zone(70, "A", 1, "DECK", "HAND"),
-            played(70, "A", 1, "PLAY"),
-        ],
+        &mut p,
+        &format!(
+            "+60 B\n:p=2\n:t=M\n:z=PLAY\n+61 C\n:p=2\n:t=M\n:z=PLAY\n+50\n:p=2\n:t=S\n:z=HAND\n@50 z=SECRET\n@70 z=HAND\n{}",
+            play(70)
+        ),
     );
     let seq_61 = t.cs.minions_in_play.get(&61).map(|m| m.seq);
     assert!(seq_61.is_some(), "前置：C 在场");
@@ -415,15 +442,9 @@ fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
     assert!(t.cs.active_secrets.contains_key(&50), "前置：对手奥秘在场");
     assert_eq!((t.cs.my_minions_died, t.cs.opp_minions_died), (0, 0));
 
-    feed(
+    reconnect(
         &mut t,
-        &[
-            game_start(Some(true)),
-            snap(zone(60, "B", 2, "CREATED", "GRAVEYARD")),
-            snap(zone(61, "C", 2, "CREATED", "PLAY")),
-            snap(zone(50, "S1", 2, "CREATED", "GRAVEYARD")),
-            snap(zone(70, "A", 1, "CREATED", "GRAVEYARD")),
-        ],
+        "+60 B\n:p=2\n:t=M\n:z=GRAVEYARD\n+61 C\n:p=2\n:t=M\n:z=PLAY\n+50 S1\n:p=2\n:t=S\n:z=GRAVEYARD\n+70 A\n:p=1\n:t=M\n:z=GRAVEYARD\n",
     );
     assert!(
         !t.cs.minions_in_play.contains_key(&60),
@@ -450,31 +471,24 @@ fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
 /// 第一条非快照的区移动到达即收尾。
 #[test]
 fn ir2_i2_02_entities_missing_from_the_snapshot_are_dropped() {
-    let mut t = started(vec![
-        card("A", 11, "MINION"),
-        card("B", 12, "MINION"),
-        card("W", 15, "WEAPON"),
-        card("F", 16, "SPELL"),
-    ]);
-    feed(
+    let (mut t, mut p) = begun(
+        tracker(vec![
+            card("A", 11, "MINION"),
+            card("B", 12, "MINION"),
+            card("W", 15, "WEAPON"),
+            card("F", 16, "SPELL"),
+        ]),
+        "20:F:1:DECK 22:A:1:DECK",
+    );
+    log(
         &mut t,
-        &[
-            zone(60, "B", 2, "CREATED", "PLAY"),
-            zone(62, "W", 2, "CREATED", "PLAY"),
-            zone(20, "F", 1, "DECK", "HAND"),
-        ],
+        &mut p,
+        "+60 B\n:p=2\n:t=M\n:z=PLAY\n+62 W\n:p=2\n:t=W\n:z=PLAY\n@20 z=HAND",
     );
     assert!(t.effects_vm().is_some(), "前置：对手武器在场");
     assert!(t.cs.my_hand.contains_key(&20), "前置：F 在手");
-    feed(
-        &mut t,
-        &[
-            game_start(Some(true)),
-            // 快照里只剩一张与此无关的我方手牌；随后是常规日志
-            snap(zone(21, "A", 1, "CREATED", "HAND")),
-            zone(22, "A", 1, "DECK", "HAND"),
-        ],
-    );
+    reconnect(&mut t, "+21 A\n:p=1\n:t=M\n:z=HAND\n");
+    log(&mut t, &mut p, "@22 z=HAND");
     assert!(t.cs.minions_in_play.is_empty(), "没重放的随从不回到场上");
     assert!(t.effects_vm().is_none(), "没重放的武器不回到持续物面板");
     assert!(!t.cs.my_hand.contains_key(&20), "没重放的手牌不回到手里");
@@ -485,23 +499,22 @@ fn ir2_i2_02_entities_missing_from_the_snapshot_are_dropped() {
 /// `from:'DECK'` 的扣账。按手牌基线补扣卡组条目并计一次抽牌；断线前就在手的不重复扣。
 #[test]
 fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
-    let mut t = started(vec![card("A", 11, "MINION"), card("D", 14, "MINION")]);
+    let (mut t, mut p) = begun(
+        tracker(vec![card("A", 11, "MINION"), card("D", 14, "MINION")]),
+        "20:A:1:DECK",
+    );
     t.deck.add(11, 2);
     t.deck.add(14, 2);
-    feed(&mut t, &[zone(20, "A", 1, "DECK", "HAND")]);
+    log(&mut t, &mut p, "@20 z=HAND");
     assert_eq!(
         t.deck.get(11).map(|e| e.remaining),
         Some(1),
         "前置：A 抽到已扣"
     );
     let drawn = t.cs.my_cards_drawn;
-    feed(
+    reconnect(
         &mut t,
-        &[
-            game_start(Some(true)),
-            snap(zone(20, "A", 1, "CREATED", "HAND")),
-            snap(zone(21, "D", 1, "CREATED", "HAND")),
-        ],
+        "+20 A\n:p=1\n:t=M\n:z=HAND\n+21 D\n:p=1\n:t=M\n:z=HAND\n",
     );
     assert_eq!(
         t.deck.get(14).map(|e| e.remaining),
@@ -524,31 +537,13 @@ fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
 /// IR2-I2-02：有创建者的（断线期间生成进手）不是从牌库抽的，不扣卡组。
 #[test]
 fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
-    let mut t = started(vec![card("D", 14, "MINION")]);
+    let (mut t, mut p) = begun(tracker(vec![card("D", 14, "MINION")]), "23::1:DECK");
     t.deck.add(14, 2);
-    feed(
-        &mut t,
-        &[
-            zone(22, "", 1, "CREATED", "DECK"),
-            zone(23, "", 1, "DECK", "HAND"),
-        ],
-    );
+    log(&mut t, &mut p, "+22\n:p=1\n:z=DECK\n@23 z=HAND");
     let drawn = t.cs.my_cards_drawn;
-    let mut generated = snap(zone(21, "D", 1, "CREATED", "HAND"));
-    if let PowerEvent::Zone {
-        creator_card_id, ..
-    } = &mut generated
-    {
-        *creator_card_id = Some("GEN".into());
-    }
-    feed(
+    reconnect(
         &mut t,
-        &[
-            game_start(Some(true)),
-            generated,
-            snap(zone(22, "", 1, "CREATED", "HAND")),
-            snap(zone(23, "", 2, "CREATED", "DECK")),
-        ],
+        "+99 GEN\n:p=1\n:t=M\n:z=SETASIDE\n+21 D\n:p=1\n:t=M\n:CREATOR=99\n:z=HAND\n+22\n:p=1\n:z=HAND\n+23\n:p=2\n:z=DECK\n",
     );
     assert_eq!(t.deck.get(14).map(|e| e.remaining), Some(2));
     assert_eq!(
@@ -558,19 +553,35 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     );
     assert_eq!(t.cs.created.get("?"), Some(&0));
     assert!(t.cs.my_hand_gained.contains_key(&21));
-    feed(&mut t, &[played(21, "D", 1, "PLAY")]);
+    let mut play_p = PowerLogParser::new();
+    header(&mut play_p);
+    let played = scenario::lines(
+        &mut play_p,
+        &format!(
+            "+21 D\n:p=1\n:t=M\n:z=HAND\n@1 STEP=MAIN_READY\n{}",
+            play(21)
+        ),
+    )
+    .into_iter()
+    .rev()
+    .find(|e| {
+        matches!(
+            e,
+            PowerEvent::Zone {
+                entity_id: 21,
+                being_played: true,
+                ..
+            }
+        )
+    })
+    .expect("played");
+    feed(&mut t, &[played]);
     assert_eq!(t.cs.my_not_in_deck_played, 1);
 
     // 再重连：已扣过的未知生成牌回库，只恢复一个未知桶；跨owner的旧挂账不能被回库抹掉。
-    feed(
-        &mut t,
-        &[
-            game_start(Some(true)),
-            snap(zone(22, "", 1, "CREATED", "DECK")),
-            snap(zone(23, "", 2, "CREATED", "DECK")),
-            snap(zone(22, "", 1, "CREATED", "DECK")),
-        ],
-    );
+    let mut replay = snap_entities("+22\n:p=1\n:z=DECK\n+23\n:p=2\n:z=DECK\n");
+    replay.extend(snap_entities("+22\n:p=1\n:z=DECK\n"));
+    feed(&mut t, &replay);
     assert_eq!(t.cs.created.get("?"), Some(&1));
     assert!(!t.cs.my_deck_debited.contains(&22));
     assert!(t.cs.pending_deck_exit.get(&23).is_some_and(|p| p.mine));
@@ -613,7 +624,7 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
 /// 断线期间对手奥秘已触发（快照里没有），我方回合已结束（`Turn{9,0}` → `Turn{9,2}`）。
 #[test]
 fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
-    let mut t = started(vec![
+    let t = tracker(vec![
         card("A", 11, "MINION"),
         card("B", 12, "MINION"),
         card("C", 13, "MINION"),
@@ -621,39 +632,75 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
         card("E", 15, "MINION"),
         card("F", 16, "MINION"),
     ]);
+    let (mut t, mut p) = begun(
+        t,
+        "80:A:1:DECK 90:A:2:DECK 91:A:2:DECK 96:A:1:DECK 97:D:1:DECK 98:E:1:DECK 99:C:1:DECK 103:E:2:DECK 104:F:1:DECK 106:C:2:DECK",
+    );
     t.deck.add(11, 2);
     t.deck.add(13, 1);
     t.deck.add(14, 2);
     t.deck.add(15, 2);
     t.deck.add(16, 1);
+    log(
+        &mut t,
+        &mut p,
+        "+60 B
+:p=2
+:t=M
+:z=PLAY
++61 C
+:p=2
+:t=M
+:z=PLAY
++50
+:p=2
+:t=S
+:z=HAND
+@50 z=SECRET
+@80 z=HAND
+@90 z=HAND
+@91 z=HAND
++92 A
+:p=1
+:t=M
+:z=DECK
++93 A
+:p=1
+:t=M
+:z=DECK
++94
+:p=1
+:z=DECK
++95
+:p=1
+:z=DECK
+@96 z=HAND
+@96 z=DECK
+@97 z=HAND
+@97 z=DECK
+@98 z=HAND
+@98 z=DECK
+@99 z=HAND
++100 A
+:p=1
+:t=M
+:z=DECK
++101 A
+:p=1
+:t=M
+:z=DECK
++102 A
+:p=1
+:t=M
+:z=DECK
+@103 z=HAND
+@103 z=DECK
+@104 z=HAND
+@106 z=HAND",
+    );
     feed(
         &mut t,
         &[
-            zone(60, "B", 2, "CREATED", "PLAY"),
-            zone(61, "C", 2, "CREATED", "PLAY"),
-            zone(50, "", 2, "HAND", "SECRET"),
-            zone(80, "A", 1, "DECK", "HAND"),
-            zone(90, "A", 2, "DECK", "HAND"),
-            zone(91, "A", 2, "DECK", "HAND"),
-            zone(92, "A", 1, "CREATED", "DECK"),
-            zone(93, "A", 1, "CREATED", "DECK"),
-            zone(94, "", 1, "CREATED", "DECK"),
-            zone(95, "", 1, "CREATED", "DECK"),
-            // 原始库牌与生成库牌在断线期间离库：快照区域不携带 from:DECK。
-            zone(96, "A", 1, "DECK", "HAND"),
-            zone(96, "A", 1, "HAND", "DECK"),
-            zone(97, "D", 1, "DECK", "HAND"),
-            zone(97, "D", 1, "HAND", "DECK"),
-            zone(98, "E", 1, "DECK", "HAND"),
-            zone(98, "E", 1, "HAND", "DECK"),
-            zone(99, "C", 1, "DECK", "HAND"),
-            zone(100, "A", 1, "CREATED", "DECK"),
-            zone(101, "A", 1, "CREATED", "DECK"),
-            zone(102, "A", 1, "CREATED", "DECK"),
-            zone(103, "E", 2, "DECK", "HAND"),
-            zone(103, "E", 2, "HAND", "DECK"),
-            zone(104, "F", 1, "DECK", "HAND"),
-            zone(106, "C", 2, "DECK", "HAND"),
             PowerEvent::Joust {
                 entity_id: 105,
                 card_id: "E".into(),
@@ -783,18 +830,13 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
     assert_eq!(t.cs.my_deck_origin.get(&92).map(String::as_str), Some("B"));
     feed(
         &mut t,
-        &[
-            snap(zone(92, "B", 1, "CREATED", "DECK")),
-            snap(zone(94, "B", 1, "CREATED", "DECK")),
-        ],
+        &snap_entities("+92 B\n:p=1\n:t=M\n:z=DECK\n+94 B\n:p=1\n:t=M\n:z=DECK\n"),
     );
     assert_eq!(t.cs.created.get("B"), Some(&3), "重复重放不重复入账");
-    feed(
+    log(
         &mut t,
-        &[
-            zone(92, "B", 1, "DECK", "HAND"),
-            zone(94, "B", 1, "DECK", "HAND"),
-        ],
+        &mut p,
+        "~92 B\n:z=DECK\n@92 z=HAND\n~94 B\n:z=DECK\n@94 z=HAND",
     );
     assert_eq!(
         t.cs.created.get("B"),
@@ -818,18 +860,14 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
 fn ir2_i2_04_reconnect_after_leave_keeps_secret_eliminations() {
     let mut t = tracker(vec![card("A", 11, "MINION")]);
     t.on_scene(Some("GAMEPLAY".into()));
-    feed(
+    let mut p = begin(
         &mut t,
-        &[
-            game_start(None),
-            local_player(),
-            turn(7, 1),
-            zone(50, "", 2, "HAND", "SECRET"),
-            // 我方回合结束：单奥秘立即落账
-            turn(8, 2),
-            zone(51, "", 2, "HAND", "SECRET"),
-        ],
+        "",
+        "@1 STEP=MAIN_READY\n@1 TURN=7\n@2 CURRENT_PLAYER=1",
     );
+    log(&mut t, &mut p, "+50\n:p=2\n:t=S\n:z=HAND\n@50 z=SECRET");
+    feed(&mut t, &[turn(8, 2)]);
+    log(&mut t, &mut p, "+51\n:p=2\n:t=S\n:z=HAND\n@51 z=SECRET");
     assert!(
         t.cs.active_secrets[&50].contains(END_TURN_SECRET),
         "前置：50 已按「我方回合结束」排除"
@@ -839,16 +877,12 @@ fn ir2_i2_04_reconnect_after_leave_keeps_secret_eliminations() {
     t.on_scene(Some("HUB".into()));
     assert!(!t.cs.game.in_game, "前置：离场即清场");
     t.on_scene(Some("GAMEPLAY".into()));
-    feed(
-        &mut t,
-        &[
-            game_start(Some(true)),
-            local_player(),
-            turn(8, 0),
-            turn(8, 2),
-            snap(zone(50, "", 2, "CREATED", "SECRET")),
-        ],
-    );
+    let mut lines = reconnect_head(8, 2);
+    lines.extend(snapshot_entity(50, "", "SECRET", 2, "SPELL"));
+    lines.push(after_snapshot());
+    let mut evs = parse(&lines);
+    evs.insert(1, local_player());
+    feed(&mut t, &evs);
     assert!(
         t.cs.active_secrets
             .get(&50)

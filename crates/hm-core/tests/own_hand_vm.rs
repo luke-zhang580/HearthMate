@@ -9,6 +9,8 @@
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition};
 use hm_core::events::PowerEvent;
+use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
@@ -78,83 +80,43 @@ fn turn_to(t: &mut Tracker, turn: i64) {
     );
 }
 
-fn start(t: &mut Tracker, turn: i64) {
+/// 解析器开一局（本地玩家 1）：`deal` 在开局发牌期建好（`scenario::dealt`），再接 `text`。
+fn begin(t: &mut Tracker, deal: &str, text: &str) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    t.feed_power_events(&header(&mut p), false, true);
     t.feed_power_events(
-        &[
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
-                log_time: None,
-            },
-            PowerEvent::LocalPlayer {
-                player_id: 1,
-                name: Some("Me#1".into()),
-            },
-            PowerEvent::Turn {
-                turn,
-                current_player_id: 1,
-            },
-        ],
+        &[PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: Some("Me#1".into()),
+        }],
         false,
         true,
     );
+    log(&mut p, t, &(dealt(deal) + text));
+    p
 }
 
-fn zone(entity_id: i64, card_id: &str, from: &str, to: &str) -> PowerEvent {
-    PowerEvent::Zone {
-        entity_id,
-        card_id: card_id.into(),
-        controller: 1,
-        from: from.into(),
-        to: to.into(),
-        during_mulligan: false,
-        being_played: false,
-        setup_phase: false,
-        premium: 0,
-        creator_card_id: None,
-        creator_dbf_id: None,
-        from_controller: None,
-        secret_triggered: None,
-        dormant: None,
-        deathrattle: None,
-        reborn: None,
-        card_type: None,
-        identity_changed: None,
-        synthesized_snapshot: None,
-        secret_triggered_in_play: None,
-        block_ctx: None,
-    }
+/// [`begin`]，开局发牌期结束在第 `turn` 个半回合、我方行动。
+fn start(t: &mut Tracker, turn: i64, deal: &str) -> PowerLogParser {
+    begin(
+        t,
+        deal,
+        &format!("@1 TURN={turn}\n@2 CURRENT_PLAYER=1\n@1 STEP=MAIN_READY"),
+    )
 }
 
-/// 同 [`zone`]，但归对手控制（`controller = 2`）。
-fn opp_zone(entity_id: i64, card_id: &str, from: &str, to: &str) -> PowerEvent {
-    let mut ev = zone(entity_id, card_id, from, to);
-    if let PowerEvent::Zone { controller, .. } = &mut ev {
-        *controller = 2;
-    }
-    ev
+/// 场景行经解析器喂给 tracker（一批）。
+fn log(p: &mut PowerLogParser, t: &mut Tracker, text: &str) {
+    t.feed_power_events(&lines(p, text), false, true);
 }
 
-/// 手牌换控（偷牌）：`from_controller` → `to_controller`。
-fn steal(entity_id: i64, card_id: &str, from_controller: i64, to_controller: i64) -> PowerEvent {
-    PowerEvent::ControlChange {
-        entity_id,
-        card_id: card_id.into(),
-        from_controller,
-        to_controller,
-        zone: "HAND".into(),
-    }
-}
-
-fn zone_with_creator(entity_id: i64, card_id: &str, creator: &str) -> PowerEvent {
-    let mut ev = zone(entity_id, card_id, "", "HAND");
-    if let PowerEvent::Zone {
-        creator_card_id, ..
-    } = &mut ev
-    {
-        *creator_card_id = Some(creator.into());
-    }
-    ev
+/// 我方实体 20 = 创造者（在场）造出 `entity_id` 进手。
+fn create_with_maker(p: &mut PowerLogParser, t: &mut Tracker, entity_id: i64, card_id: &str) {
+    log(
+        p,
+        t,
+        &format!("+{entity_id} {card_id}\n:p=1\n:CREATOR=20\n:z=HAND\n@1 STEP=MAIN_ACTION"),
+    );
 }
 
 fn tag(entity_id: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
@@ -183,8 +145,8 @@ fn hand(t: &Tracker) -> Vec<OwnHandCardVM> {
 fn drawn_card_is_not_marked_gained() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2), (102, 1)]);
-    start(&mut t, 2);
-    t.feed_power_events(&[zone(11, "A1", "DECK", "HAND")], false, true);
+    let mut p = start(&mut t, 2, "11:A1:1:DECK");
+    log(&mut p, &mut t, "@11 z=HAND");
 
     let list = hand(&t);
     assert_eq!(list.len(), 1);
@@ -202,8 +164,8 @@ fn drawn_card_is_not_marked_gained() {
 fn generated_card_records_creator_and_gained() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2)]);
-    start(&mut t, 3);
-    t.feed_power_events(&[zone_with_creator(21, "GEN", "MAKER")], false, true);
+    let mut p = start(&mut t, 3, "20:MAKER:1:PLAY");
+    create_with_maker(&mut p, &mut t, 21, "GEN");
 
     let list = hand(&t);
     assert_eq!(list.len(), 1);
@@ -218,12 +180,9 @@ fn generated_card_records_creator_and_gained() {
 fn cost_tag_wins_and_exposes_base_cost() {
     let mut t = tracker();
     import_deck(&mut t, &[(102, 2)]);
-    start(&mut t, 4);
-    t.feed_power_events(
-        &[zone(31, "A2", "DECK", "HAND"), tag(31, "A2", "COST", 2)],
-        false,
-        true,
-    );
+    let mut p = start(&mut t, 4, "31:A2:1:DECK");
+    log(&mut p, &mut t, "@31 z=HAND");
+    t.feed_power_events(&[tag(31, "A2", "COST", 2)], false, true);
 
     let list = hand(&t);
     assert_eq!(list.len(), 1);
@@ -245,8 +204,8 @@ fn cost_tag_wins_and_exposes_base_cost() {
 fn turns_in_hand_counts_game_rounds_not_half_turns() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2), (102, 1)]);
-    start(&mut t, 1);
-    t.feed_power_events(&[zone(11, "A1", "DECK", "HAND")], false, true);
+    let mut p = start(&mut t, 1, "11:A1:1:DECK");
+    log(&mut p, &mut t, "@11 z=HAND");
 
     // 同一个游戏回合内的后半（对手那半回合）不算一回合
     turn_to(&mut t, 2);
@@ -274,15 +233,11 @@ fn turns_in_hand_counts_game_rounds_not_half_turns() {
 fn mulligan_cards_count_turns_in_hand_from_the_enter_turn() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2), (102, 1)]);
-    start(&mut t, 1);
-    let mut dealt = zone(11, "A1", "DECK", "HAND");
-    if let PowerEvent::Zone {
-        during_mulligan, ..
-    } = &mut dealt
-    {
-        *during_mulligan = true;
-    }
-    t.feed_power_events(&[dealt], false, true);
+    begin(
+        &mut t,
+        "11:A1:1:DECK",
+        "@1 TURN=1\n@2 CURRENT_PLAYER=1\n@1 STEP=BEGIN_MULLIGAN\n@11 z=HAND\n@1 STEP=MAIN_READY",
+    );
     turn_to(&mut t, 12);
     // 标签按真实日志的零点：(12 − 1) + 2 = 13
     t.feed_power_events(&[tag(11, "A1", "NUM_TURNS_IN_HAND", 13)], false, true);
@@ -302,8 +257,8 @@ fn mulligan_cards_count_turns_in_hand_from_the_enter_turn() {
 fn opp_hand_turns_in_hand_uses_the_same_unit() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2)]);
-    start(&mut t, 1);
-    t.feed_power_events(&[opp_zone(61, "OPPX", "DECK", "HAND")], false, true);
+    let mut p = start(&mut t, 1, "61:OPPX:2:DECK");
+    log(&mut p, &mut t, "@61 z=HAND");
     turn_to(&mut t, 12);
 
     let opp_hand = t.opp_vm().hand;
@@ -317,12 +272,12 @@ fn opp_hand_turns_in_hand_uses_the_same_unit() {
 fn cards_stolen_from_the_opponent_are_flagged_until_played() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2)]);
-    start(&mut t, 5);
     // 对手先抽到那张牌，再被我换控过来
-    t.feed_power_events(&[opp_zone(41, "OPPX", "DECK", "HAND")], false, true);
+    let mut p = start(&mut t, 5, "41:OPPX:2:DECK");
+    log(&mut p, &mut t, "@41 z=HAND");
     assert_eq!(t.opp_vm().hand.len(), 1, "换控前它在对手手里");
 
-    t.feed_power_events(&[steal(41, "OPPX", 2, 1)], false, true);
+    log(&mut p, &mut t, "@41 CONTROLLER=1");
     let list = hand(&t);
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].card_id, "OPPX");
@@ -330,7 +285,7 @@ fn cards_stolen_from_the_opponent_are_flagged_until_played() {
     assert!(t.opp_vm().hand.is_empty(), "对手手里那张已经走了");
 
     // 打出后连行带账一起清掉
-    t.feed_power_events(&[zone(41, "OPPX", "HAND", "PLAY")], false, true);
+    log(&mut p, &mut t, "@41 z=PLAY");
     assert!(
         t.deck_vm().expect("仍有卡组").hand.is_none(),
         "手牌空了就不给 hand 键"
@@ -343,16 +298,9 @@ fn cards_stolen_from_the_opponent_are_flagged_until_played() {
 fn cards_stolen_by_the_opponent_only_mark_the_opponent_row() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2), (102, 1)]);
-    start(&mut t, 5);
-    t.feed_power_events(
-        &[
-            zone(51, "A1", "DECK", "HAND"),
-            zone(52, "A2", "DECK", "HAND"),
-        ],
-        false,
-        true,
-    );
-    t.feed_power_events(&[steal(51, "A1", 1, 2)], false, true);
+    let mut p = start(&mut t, 5, "51:A1:1:DECK 52:A2:1:DECK");
+    log(&mut p, &mut t, "@51 z=HAND\n@52 z=HAND");
+    log(&mut p, &mut t, "@51 CONTROLLER=2");
 
     let opp_hand = t.opp_vm().hand;
     assert_eq!(opp_hand.len(), 1);
@@ -370,23 +318,16 @@ fn cards_stolen_by_the_opponent_only_mark_the_opponent_row() {
 fn played_card_leaves_the_hand_vm() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2), (102, 1)]);
-    start(&mut t, 6);
-    t.feed_power_events(
-        &[
-            zone(51, "A1", "DECK", "HAND"),
-            zone(52, "A2", "DECK", "HAND"),
-        ],
-        false,
-        true,
-    );
+    let mut p = start(&mut t, 6, "51:A1:1:DECK 52:A2:1:DECK");
+    log(&mut p, &mut t, "@51 z=HAND\n@52 z=HAND");
     assert_eq!(hand(&t).len(), 2);
 
-    t.feed_power_events(&[zone(51, "A1", "HAND", "PLAY")], false, true);
+    log(&mut p, &mut t, "@51 z=PLAY");
     let list = hand(&t);
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].card_id, "A2");
 
-    t.feed_power_events(&[zone(52, "A2", "HAND", "PLAY")], false, true);
+    log(&mut p, &mut t, "@52 z=PLAY");
     assert!(
         t.deck_vm().expect("仍有卡组").hand.is_none(),
         "手牌空了就不给 hand 键（缺省 = 不存在）"
@@ -398,8 +339,8 @@ fn played_card_leaves_the_hand_vm() {
 fn hand_is_absent_after_the_game_ends() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2)]);
-    start(&mut t, 7);
-    t.feed_power_events(&[zone(61, "A1", "DECK", "HAND")], false, true);
+    let mut p = start(&mut t, 7, "61:A1:1:DECK");
+    log(&mut p, &mut t, "@61 z=HAND");
     assert_eq!(hand(&t).len(), 1);
 
     t.feed_power_events(
@@ -427,16 +368,8 @@ fn hand_is_absent_after_the_game_ends() {
 fn hand_sorts_by_pos_then_cost_then_name() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2), (102, 2), (203, 1)]);
-    start(&mut t, 8);
-    t.feed_power_events(
-        &[
-            zone(71, "A2", "DECK", "HAND"),
-            zone(72, "A1", "DECK", "HAND"),
-            zone(73, "OPPX", "DECK", "HAND"),
-        ],
-        false,
-        true,
-    );
+    let mut p = start(&mut t, 8, "71:A2:1:DECK 72:A1:1:DECK 73:OPPX:1:DECK");
+    log(&mut p, &mut t, "@71 z=HAND\n@72 z=HAND\n@73 z=HAND");
     // 只给两张牌 ZONE_POSITION，第三张无 pos
     t.feed_power_events(
         &[
@@ -458,10 +391,10 @@ fn hand_sorts_by_pos_then_cost_then_name() {
 fn assembled_minion_name_joins_donor_name() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2)]);
-    start(&mut t, 3);
+    let mut p = start(&mut t, 3, "20:MAKER:1:PLAY");
+    create_with_maker(&mut p, &mut t, 21, "GEN");
     t.feed_power_events(
         &[
-            zone_with_creator(21, "GEN", "MAKER"),
             tag(21, "GEN", "CRAFTABLE_FIRST_HALF_DBID", 201),
             tag(21, "GEN", "CRAFTABLE_SECOND_HALF_DBID", 203),
         ],

@@ -729,21 +729,69 @@ mod tests {
         );
     }
 
-    /// zone 是字段最多的一支，逐字段验一遍 camelCase 名。
+    /// 解析器给 `+42 CS2_029` 进己方手牌发出的 zone 事件。
+    fn parsed_zone() -> PowerEvent {
+        use crate::test_support::scenario::{header, lines};
+        let mut p = crate::log::power::PowerLogParser::new();
+        header(&mut p);
+        lines(&mut p, "+42 CS2_029\n:p=1\n:z=HAND\n@1 STEP=BEGIN_MULLIGAN")
+            .into_iter()
+            .find(|e| matches!(e, PowerEvent::Zone { .. }))
+            .expect("zone 事件")
+    }
+
+    /// zone 是字段最多的一支，逐字段验一遍 camelCase 名；块上下文不出进程。
     #[test]
     fn zone_event_field_names_match_ts() {
-        let json = r#"{
+        let mut ev = parsed_zone();
+        let PowerEvent::Zone {
+            from,
+            to,
+            being_played,
+            setup_phase,
+            premium,
+            creator_card_id,
+            creator_dbf_id,
+            from_controller,
+            secret_triggered,
+            dormant,
+            deathrattle,
+            reborn,
+            card_type,
+            identity_changed,
+            synthesized_snapshot,
+            block_ctx,
+            ..
+        } = &mut ev
+        else {
+            panic!("判别错");
+        };
+        assert!(block_ctx.is_some(), "解析器总带块上下文");
+        *from = "FRIENDLY HAND".into();
+        *to = "FRIENDLY PLAY".into();
+        *being_played = true;
+        *setup_phase = false;
+        *premium = 1;
+        *creator_card_id = Some("CS2_032".into());
+        *creator_dbf_id = Some(1004);
+        *from_controller = Some(2);
+        *secret_triggered = Some(true);
+        *dormant = Some(false);
+        *deathrattle = Some(true);
+        *reborn = Some(false);
+        *card_type = Some("MINION".into());
+        *identity_changed = Some(true);
+        *synthesized_snapshot = Some(true);
+        let back = serde_json::to_value(&ev).expect("序列化失败");
+        let expected = serde_json::json!({
             "type":"zone","entityId":42,"cardId":"CS2_029","controller":1,
             "from":"FRIENDLY HAND","to":"FRIENDLY PLAY","duringMulligan":false,
             "beingPlayed":true,"setupPhase":false,"premium":1,
             "creatorCardId":"CS2_032","creatorDbfId":1004,"fromController":2,
             "secretTriggered":true,"dormant":false,"deathrattle":true,"reborn":false,
             "cardType":"MINION","identityChanged":true,"synthesizedSnapshot":true
-        }"#;
-        let ev: PowerEvent = serde_json::from_str(json).expect("反序列化失败");
-        let back = serde_json::to_value(&ev).expect("序列化失败");
-        let orig: serde_json::Value = serde_json::from_str(json).expect("原文");
-        assert_eq!(back, orig, "zone 事件必须逐字段往返一致");
+        });
+        assert_eq!(back, expected, "zone 事件必须逐字段对上 TS 名");
     }
 
     /// `Record<number, number>` 的整数键在 JSON 里是字符串，两边都要吃得下。
@@ -812,29 +860,7 @@ mod tests {
                 current_player_id: 1,
             },
             PowerEvent::Mulligan { active: true },
-            PowerEvent::Zone {
-                entity_id: 1,
-                card_id: String::new(),
-                controller: 1,
-                from: String::new(),
-                to: String::new(),
-                during_mulligan: false,
-                being_played: false,
-                setup_phase: false,
-                premium: 0,
-                creator_card_id: None,
-                creator_dbf_id: None,
-                from_controller: None,
-                secret_triggered: None,
-                dormant: None,
-                deathrattle: None,
-                reborn: None,
-                card_type: None,
-                identity_changed: None,
-                synthesized_snapshot: None,
-                secret_triggered_in_play: None,
-                block_ctx: None,
-            },
+            parsed_zone(),
             PowerEvent::ControlChange {
                 entity_id: 1,
                 card_id: String::new(),

@@ -597,6 +597,45 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
     .expect("start"));
     }
 
+    /// [`reset`], then a parsed game with player 1 local: `deal` entities
+    /// (`eid:card:controller:zone`, whitespace separated, card may be empty)
+    /// are created before `MAIN_READY`, so a deck dealt there is the starting
+    /// deck rather than a mid-game shuffle; it ends on turn 3, player 1 to act.
+    pub fn game(t: &mut Tracker, deal: &str) -> P {
+        reset(t);
+        let mut p = P::new();
+        send!(t; &header(&mut p));
+        send!(t; &[E::LocalPlayer { player_id: 1, name: Some("Alice#111".into()) }]);
+        let text = dealt(deal) + "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1";
+        power(&mut p, t, &text, usize::MAX);
+        p
+    }
+
+    /// Parses scenario lines on top of `p`'s state as one batch, without a tracker.
+    /// As in a live log, an entity definition on the last line stays open (no
+    /// events yet) until a later line closes it.
+    pub fn lines(p: &mut P, text: &str) -> Vec<E> {
+        let mut ev = Vec::new();
+        for line in text.lines() {
+            parse(p, &mut ev, "Power", &expand(line));
+        }
+        p.end_batch_into(&mut ev);
+        ev
+    }
+
+    /// Scenario lines creating each `eid:card:controller:zone` of [`game`]'s `deal`.
+    pub fn dealt(deal: &str) -> String {
+        let mut text = String::new();
+        for spec in deal.split_whitespace() {
+            let f: Vec<_> = spec.split(':').collect();
+            let [eid, card, controller, zone] = f[..] else {
+                panic!("deal {spec:?} is not eid:card:controller:zone");
+            };
+            text += &format!("+{eid} {card}\n:p={controller}\n:z={zone}\n");
+        }
+        text
+    }
+
     pub fn zone(eid: i64, card: &str, controller: i64, from: &str, to: &str) -> E {
         json::from_value(json::json!({
             "type":"zone", "entityId":eid, "cardId":card, "controller":controller,

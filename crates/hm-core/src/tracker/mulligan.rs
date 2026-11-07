@@ -331,57 +331,18 @@ mod tests {
         mulligan_advice_of_keep, MulliganAdviceInput, MulliganCapture, MulliganHands,
     };
     use crate::events::PowerEvent;
+    use crate::log::power::PowerLogParser;
+    use crate::test_support::scenario::{dealt, header, lines};
     use crate::types::{MatchMulligan, MatchMulliganCard, MulliganAdvice};
 
     const ME: i64 = 1;
-    const OPP: i64 = 2;
 
-    /// 我方区移动；`setup` / `mull` 是事件上的开局发牌期 / 调度期标志。
-    fn zone(
-        eid: i64,
-        card: &str,
-        ctrl: i64,
-        from: &str,
-        to: &str,
-        setup: bool,
-        mull: bool,
-    ) -> PowerEvent {
-        PowerEvent::Zone {
-            entity_id: eid,
-            card_id: card.into(),
-            controller: ctrl,
-            from: from.into(),
-            to: to.into(),
-            during_mulligan: mull,
-            being_played: false,
-            setup_phase: setup,
-            premium: 0,
-            creator_card_id: None,
-            creator_dbf_id: None,
-            from_controller: None,
-            secret_triggered: None,
-            dormant: None,
-            deathrattle: None,
-            reborn: None,
-            card_type: None,
-            identity_changed: None,
-            synthesized_snapshot: None,
-            secret_triggered_in_play: None,
-            block_ctx: None,
-        }
-    }
-
-    fn reveal(eid: i64, card: &str, ctrl: i64) -> PowerEvent {
-        PowerEvent::Reveal {
-            entity_id: eid,
-            card_id: card.into(),
-            controller: ctrl,
-            zone: "HAND".into(),
-            premium: 0,
-            identity_changed: None,
-            creator_dbf_id: None,
-            creator_card_id: None,
-        }
+    /// 新开一局：`deal` 在开局发牌期建好（见 `scenario::dealt`），再接 `text`。
+    fn parsed(deal: &str, text: &str) -> Vec<PowerEvent> {
+        let mut p = PowerLogParser::new();
+        let mut events = header(&mut p);
+        events.extend(lines(&mut p, &(dealt(deal) + text)));
+        events
     }
 
     fn run(events: &[PowerEvent]) -> MulliganCapture {
@@ -400,23 +361,28 @@ mod tests {
     /// 调度期先换入、后洗回。
     #[test]
     fn real_log_shape_deals_before_mulligan_and_draws_before_returning() {
-        let cap = run(&[
-            zone(22, "CAP_105", ME, "DECK", "HAND", true, false),
-            zone(34, "TLC_606", ME, "DECK", "HAND", true, false),
-            zone(24, "CAP_103", ME, "DECK", "HAND", true, false),
-            zone(7, "TIME_715", ME, "DECK", "HAND", true, false),
-            zone(70, "REV_COIN2", ME, "CREATED", "HAND", true, false),
-            // 对手的起手与调度不影响
-            zone(61, "", OPP, "DECK", "HAND", true, false),
-            zone(10, "CATA_111", ME, "DECK", "HAND", false, true),
-            zone(34, "TLC_606", ME, "HAND", "DECK", false, true),
-            zone(25, "TLC_600", ME, "DECK", "HAND", false, true),
-            zone(7, "TIME_715", ME, "HAND", "DECK", false, true),
-            zone(53, "", OPP, "DECK", "HAND", false, true),
-            zone(61, "", OPP, "HAND", "DECK", false, true),
-            // 第 2 回合的正常抽牌：冻结
-            zone(33, "EDR_454", ME, "DECK", "HAND", false, false),
-        ]);
+        let cap = run(&parsed(
+            "22:CAP_105:1:DECK 34:TLC_606:1:DECK 24:CAP_103:1:DECK 7:TIME_715:1:DECK
+             10:CATA_111:1:DECK 25:TLC_600:1:DECK 33:EDR_454:1:DECK 61::2:DECK 53::2:DECK",
+            // 对手 61 / 53 的起手与调度不影响；MAIN_READY 之后第 2 回合的正常抽牌冻结
+            "@22 z=HAND
+@34 z=HAND
+@24 z=HAND
+@7 z=HAND
++70 REV_COIN2
+:p=1
+:z=HAND
+@61 z=HAND
+@1 STEP=BEGIN_MULLIGAN
+@10 z=HAND
+@34 z=DECK
+@25 z=HAND
+@7 z=DECK
+@53 z=HAND
+@61 z=DECK
+@1 STEP=MAIN_READY
+@33 z=HAND",
+        ));
         assert!(cap.is_frozen());
         assert_eq!(
             cap.hands(),
@@ -432,14 +398,16 @@ mod tests {
     /// 合成金标形态（`mulligan-3ec2b7d3412e`）：起手在调度期发，洗回之后的入手才是换入。
     #[test]
     fn synthetic_shape_deals_during_mulligan() {
-        let cap = run(&[
-            zone(20, "", ME, "CREATED", "DECK", true, false),
-            zone(20, "A1", ME, "DECK", "HAND", false, true),
-            zone(21, "B2", ME, "DECK", "HAND", false, true),
-            zone(22, "C3", ME, "DECK", "HAND", false, true),
-            zone(20, "A1", ME, "HAND", "DECK", false, true),
-            zone(23, "D4", ME, "DECK", "HAND", false, true),
-        ]);
+        let cap = run(&parsed(
+            "20::1:DECK 21:B2:1:DECK 22:C3:1:DECK 23:D4:1:DECK",
+            "@1 STEP=BEGIN_MULLIGAN
+~20 A1
+:z=HAND
+@21 z=HAND
+@22 z=HAND
+@20 z=DECK
+@23 z=HAND",
+        ));
         let hands = cap.hands().expect("有起手");
         assert_eq!(hands.initial, ids(&["A1", "B2", "C3"]));
         assert_eq!(hands.replaced, ids(&["A1"]));
@@ -450,17 +418,19 @@ mod tests {
     /// 全换（`mulligan-e8bd1ed4f00a`）：合成夹具里被换走的 A1 又被抽回，照样记成换入。
     #[test]
     fn full_swap_keeps_all_three_as_replaced() {
-        let cap = run(&[
-            zone(20, "A1", ME, "DECK", "HAND", false, true),
-            zone(21, "B2", ME, "DECK", "HAND", false, true),
-            zone(22, "C3", ME, "DECK", "HAND", false, true),
-            zone(20, "A1", ME, "HAND", "DECK", false, true),
-            zone(21, "B2", ME, "HAND", "DECK", false, true),
-            zone(22, "C3", ME, "HAND", "DECK", false, true),
-            zone(23, "D4", ME, "DECK", "HAND", false, true),
-            zone(24, "E5", ME, "DECK", "HAND", false, true),
-            zone(20, "A1", ME, "DECK", "HAND", false, true),
-        ]);
+        let cap = run(&parsed(
+            "20:A1:1:DECK 21:B2:1:DECK 22:C3:1:DECK 23:D4:1:DECK 24:E5:1:DECK",
+            "@1 STEP=BEGIN_MULLIGAN
+@20 z=HAND
+@21 z=HAND
+@22 z=HAND
+@20 z=DECK
+@21 z=DECK
+@22 z=DECK
+@23 z=HAND
+@24 z=HAND
+@20 z=HAND",
+        ));
         let hands = cap.hands().expect("有起手");
         assert_eq!(hands.replaced, ids(&["A1", "B2", "C3"]));
         assert_eq!(hands.final_hand, ids(&["D4", "E5", "A1"]));
@@ -469,14 +439,17 @@ mod tests {
     /// 先入手后揭示（`mulligan-e74a100d165a`）：cardId 后补；揭示出来是幸运币的拿掉并置后手。
     #[test]
     fn reveal_backfills_unknown_ids_and_detects_coin() {
-        let cap = run(&[
-            zone(20, "", ME, "DECK", "HAND", false, true),
-            zone(21, "B2", ME, "DECK", "HAND", false, true),
-            zone(22, "", ME, "DECK", "HAND", false, true),
-            reveal(21, "B2", ME),
-            reveal(20, "A1", ME),
-            reveal(22, "GAME_005", ME),
-        ]);
+        let cap = run(&parsed(
+            "20::1:DECK 21:B2:1:DECK 22::1:DECK",
+            "@1 STEP=BEGIN_MULLIGAN
+@20 z=HAND
+@21 z=HAND
+@22 z=HAND
+~21 B2
+~20 A1
+~22 GAME_005
+@1 STEP=MAIN_READY",
+        ));
         let hands = cap.hands().expect("有起手");
         assert_eq!(hands.initial, ids(&["A1", "B2"]));
         assert!(hands.coin, "揭示成幸运币的那张改记后手");
@@ -485,17 +458,23 @@ mod tests {
     /// 冻结之后：正常抽牌、重连快照（`CREATED→HAND`）、再来一次调度期入手都不收；揭示仍可后补。
     #[test]
     fn frozen_capture_ignores_later_moves_but_backfills_ids() {
-        let mut cap = run(&[
-            zone(20, "A1", ME, "DECK", "HAND", true, false),
-            zone(21, "", ME, "DECK", "HAND", true, false),
-            zone(30, "X9", ME, "DECK", "HAND", false, false),
-        ]);
+        let mut p = PowerLogParser::new();
+        let mut events = header(&mut p);
+        events.extend(lines(
+            &mut p,
+            &(dealt("20:A1:1:DECK 21::1:DECK 30:X9:1:DECK 31:Y8:1:DECK")
+                + "@20 z=HAND\n@21 z=HAND\n@1 STEP=MAIN_READY\n@30 z=HAND"),
+        ));
+        let mut cap = run(&events);
         assert!(cap.is_frozen());
-        for ev in [
-            zone(31, "Y8", ME, "DECK", "HAND", true, false),
-            zone(20, "A1", ME, "HAND", "DECK", false, true),
-            reveal(21, "B2", ME),
-        ] {
+        // 同一局再来一次调度期，以及客户端内重连重打的新一局开局发牌期
+        let later = lines(
+            &mut p,
+            "@1 STEP=BEGIN_MULLIGAN\n@31 z=HAND\n@20 z=DECK\n~21 B2\n@1 STEP=MAIN_READY",
+        )
+        .into_iter()
+        .chain(parsed("32:Y8:1:DECK", "@32 z=HAND"));
+        for ev in later {
             cap.on_event(&ev, ME);
         }
         let hands = cap.hands().expect("有起手");
@@ -507,30 +486,51 @@ mod tests {
     /// 重连快照：`CREATED→HAND` 不是起手；合成局初始快照整条忽略；显式冻结后不再收。
     #[test]
     fn reconnect_snapshots_are_not_opening_hands() {
-        let mut cap = run(&[zone(40, "A1", ME, "CREATED", "HAND", true, false)]);
+        let mut cap = run(&parsed("", "+40 A1\n:p=1\n:z=HAND"));
         assert_eq!(cap.hands(), None);
-        let mut synth = zone(41, "B2", ME, "DECK", "HAND", true, false);
-        if let PowerEvent::Zone {
-            synthesized_snapshot,
-            ..
-        } = &mut synth
-        {
-            *synthesized_snapshot = Some(true);
+        // 崩溃重连：没有 CREATE_GAME，GameEntity 快照头已在对局中，随后的实体都是合成快照
+        let synth = lines(
+            &mut PowerLogParser::new(),
+            "GameEntity EntityID=1\n:STEP=MAIN_ACTION\n+41 B2\n:p=1\n:z=HAND\n@1 STEP=MAIN_ACTION",
+        );
+        assert!(
+            synth.iter().any(|e| matches!(
+                e,
+                PowerEvent::Zone {
+                    entity_id: 41,
+                    synthesized_snapshot: Some(true),
+                    setup_phase: false,
+                    during_mulligan: false,
+                    ..
+                }
+            )),
+            "{synth:?}"
+        );
+        for ev in &synth {
+            cap.on_event(ev, ME);
         }
-        cap.on_event(&synth, ME);
         assert_eq!(cap.hands(), None, "合成快照不算起手");
+        assert!(!cap.is_frozen(), "合成快照也不算调度后的区移动");
         cap.freeze();
-        cap.on_event(&zone(42, "C3", ME, "DECK", "HAND", true, false), ME);
+        for ev in parsed("42:C3:1:DECK", "@42 z=HAND") {
+            cap.on_event(&ev, ME);
+        }
         assert_eq!(cap.hands(), None);
     }
 
     #[test]
     fn unresolved_local_player_and_opponent_moves_are_ignored() {
         let mut cap = MulliganCapture::default();
-        cap.on_event(&zone(20, "A1", ME, "DECK", "HAND", true, false), 0);
+        for ev in parsed("20:A1:1:DECK", "@20 z=HAND") {
+            cap.on_event(&ev, 0);
+        }
         assert_eq!(cap.hands(), None, "localPlayer 未解析不收");
-        cap.on_event(&zone(21, "B2", OPP, "DECK", "HAND", true, false), ME);
-        cap.on_event(&zone(21, "B2", OPP, "DECK", "HAND", false, false), ME);
+        for ev in parsed(
+            "21:B2:2:DECK 22:B2:2:DECK",
+            "@21 z=HAND\n@1 STEP=MAIN_READY\n@22 z=HAND",
+        ) {
+            cap.on_event(&ev, ME);
+        }
         assert_eq!(cap.hands(), None);
         assert!(!cap.is_frozen(), "对手的区移动不冻结我方取数");
     }

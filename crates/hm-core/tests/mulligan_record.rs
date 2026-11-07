@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use hm_core::types::{MatchMulliganCard, MatchRecord};
@@ -46,46 +48,12 @@ fn tracker() -> (Tracker, Arc<Mutex<Vec<MatchRecord>>>) {
     (t, seen)
 }
 
-fn zone(
-    eid: i64,
-    card_id: &str,
-    ctrl: i64,
-    from: &str,
-    to: &str,
-    setup: bool,
-    mull: bool,
-) -> PowerEvent {
-    PowerEvent::Zone {
-        entity_id: eid,
-        card_id: card_id.into(),
-        controller: ctrl,
-        from: from.into(),
-        to: to.into(),
-        during_mulligan: mull,
-        being_played: false,
-        setup_phase: setup,
-        premium: 0,
-        creator_card_id: None,
-        creator_dbf_id: None,
-        from_controller: None,
-        secret_triggered: None,
-        dormant: None,
-        deathrattle: None,
-        reborn: None,
-        card_type: None,
-        identity_changed: None,
-        synthesized_snapshot: None,
-        secret_triggered_in_play: None,
-        block_ctx: None,
-    }
-}
-
-fn game_start() -> PowerEvent {
-    PowerEvent::GameStart {
-        synthesized: None,
-        reconnect: None,
-        log_time: None,
-    }
+/// 解析器开一局：`deal` 在开局发牌期建好（`scenario::dealt`），返回解析器与开局事件。
+fn game(deal: &str) -> (PowerLogParser, Vec<PowerEvent>) {
+    let mut p = PowerLogParser::new();
+    let mut evs = header(&mut p);
+    evs.extend(lines(&mut p, &dealt(deal)));
+    (p, evs)
 }
 
 fn local_player() -> PowerEvent {
@@ -131,26 +99,28 @@ fn only_record(seen: &Arc<Mutex<Vec<MatchRecord>>>) -> MatchRecord {
 #[test]
 fn constructed_game_records_opening_hand_swaps_and_coin() {
     let (mut t, seen) = tracker();
-    let evs = vec![
-        game_start(),
-        zone(20, "A", 1, "DECK", "HAND", true, false),
-        local_player(),
-        meta("GT_RANKED"),
-        zone(21, "B", 1, "DECK", "HAND", true, false),
-        zone(22, "C", 1, "DECK", "HAND", true, false),
-        zone(23, "D", 1, "DECK", "HAND", true, false),
-        zone(70, "GAME_005", 1, "CREATED", "HAND", true, false),
-        PowerEvent::Mulligan { active: true },
-        zone(24, "E", 1, "DECK", "HAND", false, true),
-        zone(21, "B", 1, "HAND", "DECK", false, true),
-        PowerEvent::Mulligan { active: false },
-        PowerEvent::Turn {
-            turn: 2,
-            current_player_id: 1,
-        },
-        zone(25, "F", 1, "DECK", "HAND", false, false),
-        game_over(),
-    ];
+    let (mut p, mut evs) =
+        game("20:A:1:DECK 21:B:1:DECK 22:C:1:DECK 23:D:1:DECK 24:E:1:DECK 25:F:1:DECK");
+    evs.extend(lines(&mut p, "@20 z=HAND"));
+    evs.push(local_player());
+    evs.push(meta("GT_RANKED"));
+    evs.extend(lines(
+        &mut p,
+        "@21 z=HAND
+@22 z=HAND
+@23 z=HAND
++70 GAME_005
+:p=1
+:z=HAND
+@1 STEP=BEGIN_MULLIGAN
+@24 z=HAND
+@21 z=DECK
+@1 STEP=MAIN_READY
+@1 TURN=2
+@2 CURRENT_PLAYER=1
+@25 z=HAND",
+    ));
+    evs.push(game_over());
     t.feed_power_events(&evs, false, true);
     let rec = only_record(&seen);
     let m = rec.mulligan.expect("构筑局带调度记录");
@@ -173,19 +143,23 @@ fn constructed_game_records_opening_hand_swaps_and_coin() {
 #[test]
 fn late_coin_falls_back_to_opening_coin_play() {
     let (mut t, seen) = tracker();
-    let evs = vec![
-        game_start(),
-        local_player(),
-        meta("GT_RANKED"),
-        PowerEvent::Mulligan { active: true },
-        zone(20, "A", 1, "DECK", "HAND", false, true),
-        zone(21, "B", 1, "DECK", "HAND", false, true),
-        zone(22, "C", 1, "DECK", "HAND", false, true),
-        zone(23, "D", 1, "DECK", "HAND", false, true),
-        PowerEvent::Mulligan { active: false },
-        zone(70, "GAME_005", 1, "CREATED", "HAND", false, false),
-        game_over(),
-    ];
+    let (mut p, mut evs) = game("20:A:1:DECK 21:B:1:DECK 22:C:1:DECK 23:D:1:DECK");
+    evs.push(local_player());
+    evs.push(meta("GT_RANKED"));
+    evs.extend(lines(
+        &mut p,
+        "@1 STEP=BEGIN_MULLIGAN
+@20 z=HAND
+@21 z=HAND
+@22 z=HAND
+@23 z=HAND
+@1 STEP=MAIN_READY
++70 GAME_005
+:p=1
+:z=HAND
+@1 STEP=MAIN_ACTION",
+    ));
+    evs.push(game_over());
     t.feed_power_events(&evs, false, true);
     let m = only_record(&seen).mulligan.expect("有调度记录");
     assert_eq!(ids(&m.initial), ["A", "B", "C", "D"]);
@@ -197,16 +171,14 @@ fn late_coin_falls_back_to_opening_coin_play() {
 #[test]
 fn battlegrounds_games_have_no_mulligan_record() {
     let (mut t, seen) = tracker();
-    let evs = vec![
-        game_start(),
-        local_player(),
-        meta("GT_BATTLEGROUNDS"),
-        PowerEvent::Mulligan { active: true },
-        zone(20, "A", 1, "DECK", "HAND", false, true),
-        zone(21, "B", 1, "DECK", "HAND", false, true),
-        PowerEvent::Mulligan { active: false },
-        game_over(),
-    ];
+    let (mut p, mut evs) = game("20:A:1:DECK 21:B:1:DECK");
+    evs.push(local_player());
+    evs.push(meta("GT_BATTLEGROUNDS"));
+    evs.extend(lines(
+        &mut p,
+        "@1 STEP=BEGIN_MULLIGAN\n@20 z=HAND\n@21 z=HAND\n@1 STEP=MAIN_READY",
+    ));
+    evs.push(game_over());
     t.feed_power_events(&evs, false, true);
     assert!(only_record(&seen).mulligan.is_none());
 }
@@ -215,17 +187,14 @@ fn battlegrounds_games_have_no_mulligan_record() {
 #[test]
 fn no_opening_hand_means_no_mulligan_record() {
     let (mut t, seen) = tracker();
-    let evs = vec![
-        game_start(),
-        local_player(),
-        meta("GT_RANKED"),
-        PowerEvent::Turn {
-            turn: 5,
-            current_player_id: 1,
-        },
-        zone(25, "F", 1, "DECK", "HAND", false, false),
-        game_over(),
-    ];
+    let (mut p, mut evs) = game("25:F:1:DECK");
+    evs.push(local_player());
+    evs.push(meta("GT_RANKED"));
+    evs.extend(lines(
+        &mut p,
+        "@1 STEP=MAIN_READY\n@1 TURN=5\n@2 CURRENT_PLAYER=1\n@25 z=HAND",
+    ));
+    evs.push(game_over());
     t.feed_power_events(&evs, false, true);
     assert!(only_record(&seen).mulligan.is_none());
 }
@@ -234,25 +203,46 @@ fn no_opening_hand_means_no_mulligan_record() {
 #[test]
 fn in_client_reconnect_keeps_the_original_opening_hand() {
     let (mut t, seen) = tracker();
-    let evs = vec![
-        game_start(),
-        local_player(),
-        meta("GT_RANKED"),
-        zone(20, "A", 1, "DECK", "HAND", true, false),
-        zone(21, "B", 1, "DECK", "HAND", true, false),
-        zone(22, "C", 1, "DECK", "HAND", true, false),
-        PowerEvent::Mulligan { active: true },
-        PowerEvent::Mulligan { active: false },
-        PowerEvent::GameStart {
-            synthesized: None,
-            reconnect: Some(true),
-            log_time: None,
-        },
-        // 重连快照里的手牌（真实形态是 CREATED→HAND；这里故意写成 DECK→HAND 验冻结）
-        zone(30, "D", 1, "DECK", "HAND", true, false),
-        game_over(),
-    ];
+    let (mut p, mut evs) = game("20:A:1:DECK 21:B:1:DECK 22:C:1:DECK");
+    evs.push(local_player());
+    evs.push(meta("GT_RANKED"));
+    evs.extend(lines(
+        &mut p,
+        "@20 z=HAND\n@21 z=HAND\n@22 z=HAND\n@1 STEP=BEGIN_MULLIGAN\n@1 STEP=MAIN_READY",
+    ));
     t.feed_power_events(&evs, false, true);
+    assert!(
+        !t.cs.mulligan_capture.is_frozen(),
+        "前提：调度后还没有区移动"
+    );
+    // 重连快照头已在对局中（STEP=MAIN_ACTION），快照里重新定义手牌
+    let reconnect = lines(
+        &mut p,
+        "CREATE_GAME
+GameEntity EntityID=1
+:STEP=MAIN_ACTION
+Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]
+:t=PLAYER
+Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
+:t=PLAYER
++30 D
+:p=1
+:z=HAND
+@1 STEP=MAIN_ACTION",
+    );
+    assert!(
+        reconnect.iter().any(|e| matches!(
+            e,
+            PowerEvent::GameStart {
+                reconnect: Some(true),
+                ..
+            }
+        )),
+        "{reconnect:?}"
+    );
+    t.feed_power_events(&reconnect, false, true);
+    assert!(t.cs.mulligan_capture.is_frozen(), "重连入口显式冻结");
+    t.feed_power_events(&[game_over()], false, true);
     let m = only_record(&seen).mulligan.expect("有调度记录");
     assert_eq!(ids(&m.initial), ["A", "B", "C"]);
     assert_eq!(ids(&m.final_hand), ["A", "B", "C"]);
