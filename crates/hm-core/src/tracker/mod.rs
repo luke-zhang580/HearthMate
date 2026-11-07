@@ -1584,6 +1584,7 @@ impl Tracker {
         vm.play_timeline_truncated = self.cs.play_timeline_truncated.then_some(true);
         // unsupported_mode 已在 cs.game 里，clone 时带过来
         vm.match_started_at = self.match_started_at();
+        // 英雄血甲 / 法力 / 关键词 / 攻击 / 法强只在构筑局填：`cs.game` 自己从不写这些字段，战棋局保持缺省
         if !self.bg.bg_mode {
             let mine =
                 views::constructed_hero_vitals(self.cs.hero_vitals.get(&self.cs.my_player_id));
@@ -1645,23 +1646,6 @@ impl Tracker {
                 .get(&opp_pid)
                 .copied()
                 .filter(|a| *a > 0);
-        } else {
-            vm.my_hero_keywords = None;
-            vm.opp_hero_keywords = None;
-            vm.my_hero_hp = None;
-            vm.my_hero_max_hp = None;
-            vm.my_hero_armor = None;
-            vm.opp_hero_hp = None;
-            vm.opp_hero_max_hp = None;
-            vm.opp_hero_armor = None;
-            vm.my_mana = None;
-            vm.opp_mana = None;
-            vm.my_mana_max = None;
-            vm.opp_mana_max = None;
-            vm.my_hero_atk = None;
-            vm.opp_hero_atk = None;
-            vm.my_spell_power = None;
-            vm.opp_spell_power = None;
         }
         vm
     }
@@ -1688,7 +1672,7 @@ impl Tracker {
             .as_deref()
             .and_then(|id| self.cards.get_by_alias(id));
         let arena_gate = self.arena_discover_ids.is_some()
-            && crate::game_type::is_arena_type(self.cs.game.game_type.as_deref());
+            && crate::game_type::is_arena_type(self.cs.meta.game_type.as_deref());
         Some(DiscoverVM {
             source_name: d
                 .source_card_id
