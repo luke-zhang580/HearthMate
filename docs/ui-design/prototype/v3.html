@@ -540,7 +540,7 @@ hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
         <div class="last">
           <div class="res-badge">胜</div>
           <div>
-            <div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot" data-k="MAGE"></span>冰法 <span class="faint">vs</span> <span class="dot" data-k="HUNTER"></span>猎人 <span class="chip sample">○ 疑似 野兽猎</span></div>
+            <div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot" data-k="MAGE"></span>冰法 <span class="faint">vs</span> <span class="dot" data-k="HUNTER"></span>猎人 <span class="chip">野兽猎</span></div>
             <div class="faint" style="font-size:12px;margin-top:2px">排名 · 9 回合 · 7:12 · 先手 · 对手 Rexxar#3124（历史 1-2）</div>
             <div class="mini-cards"><span><i class="gem">3</i>动物伙伴 ×2</span><span><i class="gem">3</i>杀戮命令</span><span><i class="gem r">2</i>冰冻陷阱</span><span><i class="gem">5</i>饥饿的秃鹫</span></div>
           </div>
@@ -710,7 +710,7 @@ hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
         <span class="mark" style="left:-8px;top:-8px">2</span>
         <table class="tbl">
           <tr><th>时间</th><th>模式</th><th>对阵</th><th>结果</th><th>回合</th><th>时长</th><th>先后手</th><th></th></tr>
-          <tr class="open"><td class="num">11-06 14:32</td><td>排名</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>冰法<span class="faint">vs</span><span class="dot" data-k="HUNTER"></span>猎人 <span class="faint">· 疑似 野兽猎</span></div></td><td class="res w">胜</td><td class="num">9</td><td class="num">7:12</td><td>先手</td><td><svg class="ic s faint"><use href="#i-note"/></svg></td></tr>
+          <tr class="open"><td class="num">11-06 14:32</td><td>排名</td><td><div class="vs"><span class="dot" data-k="MAGE"></span>冰法<span class="faint">vs</span><span class="dot" data-k="HUNTER"></span>猎人 <span class="faint">· 野兽猎</span></div></td><td class="res w">胜</td><td class="num">9</td><td class="num">7:12</td><td>先手</td><td><svg class="ic s faint"><use href="#i-note"/></svg></td></tr>
           <tr><td colspan="8" style="padding:0;height:auto"><div class="expand">
             <div><h4>我方打出 · 8</h4>
               <div class="crow"><i class="gem">1</i><span class="nm">镜像</span><span class="cnt">×1</span></div>
@@ -788,7 +788,7 @@ hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
   <!-- 竞技场 -->
   <section class="page" data-page="arena">
     <div class="phead"><h1>竞技场</h1>
-      <div class="tools"><span class="chip ok">▲ ≥56% 推荐</span><span class="chip">● 45–56%</span><span class="chip err">▼ &lt;45%</span><span class="chip sample">○ 样本少</span></div></div>
+      <div class="tools"><span class="chip ok">▲ ≥56% 推荐</span><span class="chip">● 45–56%</span><span class="chip err">▼ &lt;45%</span></div></div>
     <div class="season" style="margin-bottom:var(--sp-4)">
       <div class="card"><span class="mark" style="left:-8px;top:-8px">1</span><div class="hd">普通竞技场 <span class="faint">5 胜 2 负 · 本季</span></div>
         <div class="m4"><div class="kpi"><div class="lab">轮次</div><div class="val">8</div></div><div class="kpi"><div class="lab">战绩</div><div class="val">25-14</div></div><div class="kpi"><div class="lab">场均胜场</div><div class="val">3.1</div></div><div class="kpi"><div class="lab">满胜</div><div class="val">3</div></div></div></div>
@@ -917,7 +917,7 @@ hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
       <li><span class="mark r">2</span><span><span class="tag A">A</span>进行中轮次置顶：30 格进度、标签行、本手三选一。</span></li>
       <li><span class="tag B">B</span>空态写「还没有轮抽记录」而摘要显示「本季 7」：列表来自 <code>get-arena-runs</code>，摘要来自 <code>ArenaSeasonVM</code>，两路数据独立。先由宿主线程核实真实数据，再决定改数据还是改空态文案（交接 §2.3-7）。</li>
     </ol>
-    <div class="keep">不变：普通 / 地下分开统计（U13）；样本不足显示「—」（D-23）；1000 宽英文截名（D9）；三选一舞台不写卡名（D-26 #6）。</div>
+    <div class="keep">不变：普通 / 地下分开统计（U13）；有数值照常显示，不标样本少、不置灰（R4，取代 D-23）；1000 宽英文截名（D9）；三选一舞台不写卡名（D-26 #6）。</div>
   </div>
   <div data-n="settings" hidden>
     <h3>设置</h3><p class="lead">现状外观组首屏只有「恢复上一个」一张卡，主题画廊折叠在后面；专家模式整页约 6,200 px。</p>
@@ -955,7 +955,7 @@ hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
 
   <!-- 贴屏奥秘浮窗（普通模式；20vh 固定，D7 F-03） -->
   <div class="secret" style="left:1000px;top:180px">
-    <div class="hd">奥秘<span class="r">○ 可能 3 / 5</span></div>
+    <div class="hd">奥秘<span class="r">剩余 3/5</span></div>
     <div class="orow"><i class="g r">2</i><span class="nm">冰冻陷阱</span><span class="trig">攻击</span><i class="art" style="--art:linear-gradient(90deg,#bfe6ff,#3b86c7)"></i></div>
     <div class="orow"><i class="g r">2</i><span class="nm">爆炸陷阱</span><span class="trig">打脸</span><i class="art" style="--art:linear-gradient(90deg,#ffd1a1,#c4501d)"></i></div>
     <div class="orow"><i class="g r">2</i><span class="nm">毒蛇陷阱</span><span class="trig">攻击</span><i class="art" style="--art:linear-gradient(90deg,#c9f2a8,#4f8f2f)"></i></div>
@@ -967,7 +967,7 @@ hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
   <!-- 对手面板（默认宽度收窄，IR2-F-05） -->
   <div class="pnl left" data-k="HUNTER" style="left:5px;top:90px;width:262px">
     <div class="ph1"><span class="kd ring"></span><span class="tt">对手 · 猎人</span><svg class="ic s lk"><use href="#i-lock"/></svg><span class="pill hp"><svg class="ic"><use href="#i-heart"/></svg>18</span><span class="pill mana"><svg class="ic"><use href="#i-mana"/></svg>6/6</span></div>
-    <div class="ph2"><span class="sample">○ 疑似 野兽猎 78%</span>· 交手 1-2<span class="ptools"><i><svg class="ic"><use href="#i-adjust"/></svg></i><i><svg class="ic"><use href="#i-layers"/></svg></i><i><svg class="ic"><use href="#i-question"/></svg></i></span></div>
+    <div class="ph2"><span>原型：野兽猎</span>· 交手 1-2<span class="ptools"><i><svg class="ic"><use href="#i-adjust"/></svg></i><i><svg class="ic"><use href="#i-layers"/></svg></i><i><svg class="ic"><use href="#i-question"/></svg></i></span></div>
     <div class="body">
       <div class="osep">对手手牌 7<span class="r">已知 1 · 生成 1 · 调度换 1</span></div>
       <div class="orow lnk"><i class="g">5</i><span class="nm lnk">饥饿的秃鹫</span><span class="mk">已知</span><span class="tn">T3</span><i class="art" style="--art:linear-gradient(90deg,#e6c99b,#8a5a2b)"></i></div>
@@ -1048,9 +1048,9 @@ hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
   <div class="mcard" style="left:1100px"><span class="c">2</span><span class="n">观赏鸟类</span></div>
   <div class="mstat" style="left:305px"><span class="badge keep">建议留 ▲</span><div class="hd">样本 1.1k</div><div class="r"><span>留牌率</span><b class="up">73.5%</b></div><div class="r"><span>留牌胜率</span><b>57.1%</b></div></div>
   <div class="mstat" style="left:575px"><span class="badge swap">建议换 ▼</span><div class="hd">样本 5.5k</div><div class="r"><span>留牌率</span><b class="down">32.7%</b></div><div class="r"><span>留牌胜率</span><b>50.8%</b></div></div>
-  <div class="mstat" style="left:845px"><span class="badge mid">○ 可留可换</span><div class="hd">样本 1.0k</div><div class="r"><span>留牌率</span><b>48.5%</b></div><div class="r"><span>留牌胜率</span><b>53.0%</b></div></div>
+  <div class="mstat" style="left:845px"><span class="badge mid">● 均可</span><div class="hd">样本 1.0k</div><div class="r"><span>留牌率</span><b>48.5%</b></div><div class="r"><span>留牌胜率</span><b>53.0%</b></div></div>
   <div class="mstat" style="left:1115px"><span class="badge keep">建议留 ▲</span><div class="hd">样本 974</div><div class="r"><span>留牌率</span><b class="up">72.9%</b></div><div class="r"><span>留牌胜率</span><b>57.4%</b></div></div>
-  <div class="mpill"><svg class="ic s"><use href="#i-info"/></svg>这套卡组暂无留牌统计（云端样本不足）</div>
+  <div class="mpill"><svg class="ic s"><use href="#i-info"/></svg>暂无留牌统计 · 本赛制的云端构筑数据不可用</div>
   <span class="mark" style="left:292px;top:172px">1</span>
   <div class="pnl left" data-k="PRIEST" style="left:5px;top:90px;width:262px">
     <div class="ph1"><span class="kd ring"></span><span class="tt">对手 · 牧师</span><span class="pill hp"><svg class="ic"><use href="#i-heart"/></svg>30</span><span class="pill mana"><svg class="ic"><use href="#i-mana"/></svg>0/0</span></div>
@@ -1066,7 +1066,7 @@ hr.div{border:0;border-top:1px solid var(--line);margin:var(--sp-3) 0}
   <ol>
     <li><span class="mark r">1</span><span><span class="tag B">B</span>四张都没有统计时，只显示一枚居中说明胶囊，不再出现四个「—」空数据盒（10-14 验收截图里 VS 画面上出现过空盒，出现时机需宿主线程一并核实）。</span></li>
     <li><span class="mark r">2</span><span><span class="tag C">C</span>调度期对手面板同样使用未知手牌压缩行，幸运币以 ◎ 标出。</span></li>
-    <li><span class="tag D">现状</span>其余视觉沿用：建议胶囊三态（留 ▲ / 换 ▼ / ○）、样本头、低样本标记。</li>
+    <li><span class="tag D">现状</span>其余视觉沿用：建议胶囊三态（留 ▲ / 换 ▼ / 均可 ●）、样本头；低样本标记已按 R4 去掉。</li>
   </ol>
   <div class="toggle" style="grid-column:1/-1"><button id="m-some" class="on">有统计</button><button id="m-none">全部无统计</button></div>
 </aside>
