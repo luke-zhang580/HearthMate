@@ -206,12 +206,13 @@ fn old_matches_json_is_rejudged_by_the_current_rules() {
         assert_eq!(id(0), Some("hunter-face"));
         let a = recs[0].opp_archetype.as_ref().expect("第 1 条判出");
         assert_eq!(a.cloud_id, Some(815));
-        assert_eq!(a.backfilled, Some(true), "离线判出的标「回填」");
+        assert_eq!(a.backfilled, Some(true), "重判得出的标 backfilled");
         assert_eq!(id(1), Some("arena-left-alone"), "竞技场原样不动");
         assert_eq!(id(2), Some("hunter-face"), "旧标签按现行口径改写");
         assert_eq!(
-            recs[2].opp_archetype.as_ref().and_then(|a| a.confidence),
-            None
+            recs[2].opp_archetype.as_ref().and_then(|a| a.backfilled),
+            Some(true),
+            "旧的置信与存疑一并换掉"
         );
         assert_eq!(id(3), None);
         assert_eq!(id(4), None, "判不出：改记未识别");

@@ -6,9 +6,9 @@
 //! - 只收构筑 PvP（天梯 / 休闲 / 好友，[`is_archetype_eligible`]）；
 //! - 行 = 记录里的 `oppArchetype.id`，没有的记作「未识别」行（`id` 为空串，总在最后）；
 //! - 列 = 我的卡组（同牌表合并），按场次取前 [`MATRIX_MAX_DECKS`] 套，其余并成一列「其他」；
-//! - 每格是胜 / 负 / 平桶；另外数出每行里有几局是离线回填、几局判定存疑；
-//! - 每格另附展示投影（胜率 / 色阶 / 样本少，r10 补缺：TS `archetypeMatrix.ts` 的 `rateOf` / `fillBucketCell`），
-//!   渲染层不再自己算 `round(w / (w + l) × 100)` 与比 56 / 45 / 5。
+//! - 每格是胜 / 负 / 平桶；另外数出每行里有几局是离线回填；
+//! - 每格另附展示投影（胜率 / 色阶，r10 补缺：TS `archetypeMatrix.ts` 的 `rateOf` / `fillBucketCell`），
+//!   渲染层不再自己算 `round(w / (w + l) × 100)` 与比 56 / 45。
 //!
 //! 行名在这里按当前原型库解析（战绩里只存 id）；库里已经没有的 id 原样显示。
 
@@ -22,8 +22,6 @@ use super::db::ArchetypeLabel;
 
 /// 最多几列具名卡组（其余并入「其他」）。
 pub const MATRIX_MAX_DECKS: usize = 8;
-/// 一格少于这么多局只作参考（个人数据样本小，阈值远低于云端的 200；TS `MATRIX_SAMPLE_MIN`）：格挂 ○ 样本标记。
-pub const MATRIX_THIN_MIN: i64 = 5;
 /// 「其他卡组」列的键。
 pub const OTHER_DECKS_KEY: &str = "*";
 
@@ -53,7 +51,6 @@ struct RowAcc {
     total: MatchSummaryBucket,
     cells: Vec<MatchSummaryBucket>,
     backfilled: i64,
-    ambiguous: i64,
     /// 没有库标签时用记录里最近一局的对手职业兜底。
     last_ts: i64,
     opp_class: Option<String>,
@@ -136,13 +133,12 @@ fn add_to_row(row: &mut RowAcc, rec: &MatchRecord, col: Option<usize>) {
 }
 
 /// 一格的展示投影（TS `rateOf` / `fillBucketCell`）：胜率只在有分出胜负的局时给（平局不进分母）；
-/// `0 < 局数 < MATRIX_THIN_MIN` 记样本少（空格不标，界面写「—」）。
+/// 空格界面写「—」。
 fn cell_view(bucket: &MatchSummaryBucket) -> ArchetypeCellVM {
     let rate = (bucket.w + bucket.l > 0).then(|| match_rate_from_wl(bucket.w, bucket.l));
     ArchetypeCellVM {
         rate,
         rate_tone: rate.map(|r| wr_tone(r as f64)),
-        thin: bucket.total > 0 && bucket.total < MATRIX_THIN_MIN,
     }
 }
 
@@ -180,9 +176,6 @@ pub fn build_archetype_matrix(
             row.backfilled += 1;
             backfilled += 1;
         }
-        if a.ambiguous == Some(true) {
-            row.ambiguous += 1;
-        }
     }
     let mut out_rows: Vec<ArchetypeMatrixRow> = rows
         .into_iter()
@@ -200,7 +193,6 @@ pub fn build_archetype_matrix(
                 total: acc.total,
                 cells: acc.cells,
                 backfilled: acc.backfilled,
-                ambiguous: acc.ambiguous,
                 cell_views,
                 total_view,
             }
@@ -222,7 +214,6 @@ pub fn build_archetype_matrix(
         backfilled,
         scope: String::new(),
         library: None,
-        thin_min: Some(MATRIX_THIN_MIN),
     }
 }
 
@@ -322,28 +313,27 @@ mod tests {
         assert_eq!(gone.total.tied, 1);
         assert_eq!(m.rows[2].name, "");
         assert_eq!(m.rows[2].total.total, 1);
-        // r10 补缺：每格的展示投影与 cells 逐格对齐（胜率 / 色阶 / 样本少），合计列另给
-        assert_eq!(m.thin_min, Some(MATRIX_THIN_MIN));
+        // r10 补缺：每格的展示投影与 cells 逐格对齐（胜率 / 色阶），合计列另给
         let views = face.cell_views.as_deref().unwrap_or_default();
         assert_eq!(views.len(), face.cells.len());
         assert_eq!(
-            (views[0].rate, views[0].rate_tone, views[0].thin),
-            (Some(50), Some(WrTone::Mid), true),
-            "D1 对快攻猎 1-1：50%、2 局样本少"
+            (views[0].rate, views[0].rate_tone),
+            (Some(50), Some(WrTone::Mid)),
+            "D1 对快攻猎 1-1：50%"
         );
         assert_eq!(
             face.total_view.as_ref().map(|v| (v.rate, v.rate_tone)),
             Some((Some(67), Some(WrTone::High)))
         );
         assert_eq!(
-            gone.total_view.as_ref().map(|v| (v.rate, v.thin)),
-            Some((None, true)),
-            "只有平局：不写胜率，1 局样本少"
+            gone.total_view.as_ref().map(|v| v.rate),
+            Some(None),
+            "只有平局：不写胜率"
         );
     }
 
-    /// `rendererArchetypeMatrix.test.ts`「原型对阵矩阵：…样本标记」：攻击德一行 5-2（7 局，有胜率、不叠 ○）与
-    /// 0-1（1 局，叠 ○）；空格不标样本少也不写胜率（界面写「—」挂 `.matrix-empty-cell`）。
+    /// `rendererArchetypeMatrix.test.ts` 的攻击德一行：5-2（7 局）与 0-1（1 局）都给胜率与色阶；
+    /// 空格不写胜率（界面写「—」挂 `.matrix-empty-cell`）。
     #[test]
     fn cell_views_match_ts_fill_bucket_cell() {
         let b = |w: i64, l: i64, tied: i64| MatchSummaryBucket {
@@ -354,22 +344,13 @@ mod tests {
         };
         let seven = cell_view(&b(5, 2, 0));
         assert_eq!(
-            (seven.rate, seven.rate_tone, seven.thin),
-            (Some(71), Some(WrTone::High), false)
+            (seven.rate, seven.rate_tone),
+            (Some(71), Some(WrTone::High))
         );
         let one = cell_view(&b(0, 1, 0));
-        assert_eq!(
-            (one.rate, one.rate_tone, one.thin),
-            (Some(0), Some(WrTone::Low), true)
-        );
+        assert_eq!((one.rate, one.rate_tone), (Some(0), Some(WrTone::Low)));
         let four = cell_view(&b(2, 2, 0));
-        assert_eq!(
-            (four.rate_tone, four.thin),
-            (Some(WrTone::Mid), true),
-            "4 < 5"
-        );
-        let five = cell_view(&b(3, 2, 0));
-        assert!(!five.thin, "5 局不算样本少");
+        assert_eq!(four.rate_tone, Some(WrTone::Mid));
         assert_eq!(cell_view(&b(0, 0, 0)), ArchetypeCellVM::default(), "空格");
     }
 

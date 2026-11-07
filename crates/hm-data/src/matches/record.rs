@@ -552,7 +552,8 @@ pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
 
 /// `MatchRecord.oppArchetype` 的清洗（WP-4A / F1-03）：形状不对只丢这一项，**不丢整条战绩**。
 ///
-/// 必须有非空 `id`；`confidence` 夹进 `[0, 1]`；`cloudId` 只收整值数字；两个布尔标记只认 `true`。
+/// 必须有非空 `id`；`cloudId` 只收整值数字；`backfilled` 只认 `true`。旧版本写过的 `confidence` / `ambiguous`
+/// 读到就丢（原型只给确定结论）。
 #[must_use]
 pub fn sanitize_opp_archetype(value: Option<&Value>) -> Option<MatchOppArchetype> {
     let v = value?.as_object()?;
@@ -562,8 +563,6 @@ pub fn sanitize_opp_archetype(value: Option<&Value>) -> Option<MatchOppArchetype
         cloud_id: v
             .get("cloudId")
             .and_then(crate::archetypes::db::cloud_id_of),
-        confidence: finite_opt(v.get("confidence")).map(|c| c.clamp(0.0, 1.0)),
-        ambiguous: (v.get("ambiguous").and_then(Value::as_bool) == Some(true)).then_some(true),
         backfilled: (v.get("backfilled").and_then(Value::as_bool) == Some(true)).then_some(true),
     })
 }
@@ -1120,7 +1119,7 @@ mod tests {
             "note": "n", "bgPlace": 3, "bgHeroCardId": "H", "bgHeroName": "h", "bgRating": 6000,
             "bgLastCombat": { "mine": [{ "cardId": "M", "atk": 1, "health": 1 }], "opp": [] },
             "rank": { "league": 5, "stars": 3, "starScale": 50 }, "coinPlay": "coin",
-            "oppArchetype": { "id": "aggro", "cloudId": 7, "confidence": 0.5 },
+            "oppArchetype": { "id": "aggro", "cloudId": 7, "backfilled": true },
             "mulligan": {
                 "initial": [{ "cardId": "A", "name": "a", "advice": "keep" }],
                 "replaced": [], "final": [{ "cardId": "A", "name": "a" }], "coin": true,
@@ -1650,11 +1649,13 @@ mod tests {
         let arch = rec.opp_archetype.clone().expect("字段保留");
         assert_eq!(arch.id, "druid-attack-2609");
         assert_eq!(arch.cloud_id, Some(42204));
-        assert_eq!(arch.confidence, Some(0.812));
-        assert_eq!(arch.ambiguous, Some(true));
         assert_eq!(arch.backfilled, Some(true));
         let back: Value = serde_json::to_value(&rec).expect("序列化");
-        assert_eq!(back["oppArchetype"], with["oppArchetype"], "写回同形");
+        assert_eq!(
+            back["oppArchetype"],
+            json!({ "id": "druid-attack-2609", "cloudId": 42204, "backfilled": true }),
+            "旧版本的置信与存疑读到即丢，其余写回同形"
+        );
         // serde 直读（WAL / 快照之外的路径）同样兼容缺省
         let direct: MatchRecord = serde_json::from_value(base.clone()).expect("serde 直读");
         assert_eq!(direct.opp_archetype, None);
@@ -1677,9 +1678,7 @@ mod tests {
         let arch = sanitize_match_record(&v)
             .and_then(|r| r.opp_archetype)
             .expect("id 在就留");
-        assert_eq!(arch.confidence, Some(1.0), "置信夹到 [0,1]");
         assert_eq!(arch.cloud_id, None, "非整值 cloudId 丢掉");
-        assert_eq!(arch.ambiguous, None, "非布尔不算");
     }
 
     /// 原型字段不进身份载荷：回填前后 legacy 键不变（WAL / 归档靠它去重）。

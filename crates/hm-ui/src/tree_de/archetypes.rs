@@ -24,7 +24,6 @@ pub(crate) fn archetype_matrix(v: &Value) -> Result<ArchetypeMatrix, Error> {
         backfilled: f.req("backfilled")?,
         scope: f.req("scope")?,
         library: f.opt_with("library", library)?,
-        thin_min: f.opt("thinMin")?,
     })
 }
 
@@ -48,7 +47,6 @@ fn matrix_row(v: &Value) -> Result<ArchetypeMatrixRow, Error> {
         total: f.req_with("total", bucket)?,
         cells: f.req_with("cells", |v| seq_with(v, bucket))?,
         backfilled: f.req("backfilled")?,
-        ambiguous: f.req("ambiguous")?,
         cell_views: f.opt_with("cellViews", |v| seq_with(v, cell))?,
         total_view: f.opt_with("totalView", cell)?,
     })
@@ -69,7 +67,6 @@ fn cell(v: &Value) -> Result<ArchetypeCellVM, Error> {
     Ok(ArchetypeCellVM {
         rate: f.opt("rate")?,
         rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
-        thin: f.req("thin")?,
     })
 }
 

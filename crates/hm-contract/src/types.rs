@@ -546,11 +546,6 @@ contract! {
     pub struct OppArchetypeVM {
         pub name: String,
         pub matched_count: i64,
-        /// 置信度 0–1
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub confidence: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub ambiguous: Option<bool>,
         /// 逐张推测用到的本机历史局数（WP-4A / F1-09）；0 局（只按原型核心牌先验）时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub history_games: Option<i64>,
@@ -3422,7 +3417,7 @@ contract! {
         /// 开局先后手；旧记录或缺证据时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub coin_play: Option<CoinPlay>,
-        /// 对手原型（WP-4A / F1-03）：结算时按本地原型库判定写入；历史记录离线回填（带 `backfilled`）。
+        /// 对手原型（WP-4A / F1-03）：结算时按本地原型库判定写入；旧战绩升级后一次性重判（带 `backfilled`）。
         /// 旧记录、非构筑 PvP、证据不足或并列时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_archetype: Option<MatchOppArchetype>,
@@ -4693,20 +4688,14 @@ contract! {
     /// 对局记录里的对手原型（`MatchRecord.oppArchetype`，WP-4A / F1-03）。
     ///
     /// 只存稳定的原型库条目 id：显示名在读取时按当前原型库与界面语言解析（库里已没有这个 id
-    /// 就显示 id 本身）。判定口径见 `hm_data::archetypes::classify`（结算与离线回填共用）。
+    /// 就显示 id 本身）。判定口径见 `hm_data::archetypes::classify`（结算与升级后的一次性重判共用）。
     pub struct MatchOppArchetype {
         /// 本地原型库条目 id（如 `druid-attack-2609`）
         pub id: String,
         /// 云端（Firestone）原型 id；原型库条目没标时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub cloud_id: Option<i64>,
-        /// 判定置信度 0–1（3 位小数）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub confidence: Option<f64>,
-        /// 榜首与次名分差过小（判定存疑）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub ambiguous: Option<bool>,
-        /// 离线回填（不是结算当时判定的）
+        /// 升级后按现行口径一次性重判得出的（不是结算当时判定的）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub backfilled: Option<bool>,
     }

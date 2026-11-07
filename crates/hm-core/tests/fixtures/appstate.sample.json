@@ -1380,8 +1380,6 @@
     "archetype": {
       "name": "奥秘法",
       "matchedCount": 12,
-      "confidence": 0.82,
-      "ambiguous": false,
       "historyGames": 9,
       "cloudKey": "secret-mage",
       "cloudWr": {

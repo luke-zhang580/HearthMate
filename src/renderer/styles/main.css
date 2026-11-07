@@ -2940,10 +2940,6 @@ tr.match-detail-row td {
 .matrix-table .matrix-rate {
   font-weight: 600;
 }
-/* 样本少于阈值：数值本身不变灰（§4.2），只把「W-L」退一档，旁边叠 ○ 样本标记 */
-.matrix-table td.matrix-thin > span:first-child {
-  color: var(--hm-text-2);
-}
 .matrix-table td.matrix-empty-cell {
   color: var(--hm-text-3);
 }

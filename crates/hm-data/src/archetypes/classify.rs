@@ -161,9 +161,7 @@ mod tests {
             .expect("任务卡单卡应判定");
         assert_eq!(hit.id, "hunter-quest");
         assert_eq!(hit.cloud_id, Some(733));
-        assert_eq!(hit.confidence, None, "不写置信");
-        assert_eq!(hit.ambiguous, None, "不再有存疑");
-        assert_eq!(hit.backfilled, None, "结算判定不带回填标记");
+        assert_eq!(hit.backfilled, None, "结算判定不带重判标记");
 
         let hit = classify_opp_archetype(&db, Some("HUNTER"), &ids(&["CORE_A", "VAN_B"]), PATCH);
         assert_eq!(
@@ -249,15 +247,12 @@ mod tests {
         let mut old = record("GT_RANKED", "HUNTER", &["A", "B", "C"]);
         old.opp_archetype = Some(MatchOppArchetype {
             id: "old-id".into(),
-            confidence: Some(0.4),
-            ambiguous: Some(true),
             ..MatchOppArchetype::default()
         });
         let hit = rejudge_opp_archetype(&db, &old).expect("构筑对战要重判");
         let hit = hit.expect("叫得出名字");
         assert_eq!(hit.id, "hunter-face", "旧标签按现行口径改写");
-        assert_eq!(hit.backfilled, Some(true), "离线判出的带回填标记");
-        assert_eq!((hit.confidence, hit.ambiguous), (None, None));
+        assert_eq!(hit.backfilled, Some(true), "重判得出的带 backfilled 标记");
 
         let mut few = old.clone();
         few.opp_played = record("GT_RANKED", "HUNTER", &["A"]).opp_played;

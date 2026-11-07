@@ -48,7 +48,7 @@ fn locales_carry_no_glyph_icons() {
 }
 
 /// 计数恒远大于 1、或「名词s」不是复数名词的键（白名单，写明理由）。
-const PLURAL_EXEMPT: [(&str, &str); 15] = [
+const PLURAL_EXEMPT: [(&str, &str); 14] = [
     ("cards.ready", "卡库张数恒为上万"),
     ("builder.count", "{cap} 是 30 / 40 上限"),
     ("builder.full", "{cap} 是 30 / 40 上限"),
@@ -74,10 +74,6 @@ const PLURAL_EXEMPT: [(&str, &str); 15] = [
     (
         "metaDecks.note",
         "环境卡组按 META_DECKS_MIN_GAMES（100）过滤，局数恒 ≥ 100",
-    ),
-    (
-        "matrix.thinTip",
-        "{min} 是样本阈值常量 MATRIX_SAMPLE_MIN（5）",
     ),
     (
         "matrix.draft.source",

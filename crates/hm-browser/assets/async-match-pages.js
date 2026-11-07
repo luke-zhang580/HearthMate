@@ -40,7 +40,7 @@
   const archive = await window.__TAURI__.core.invoke('get_archive_summary');
   check('archive mock preserves the current mixed-mode contract', archive.total === 4 && archive.nonBgTotal === 2 && archive.bgTotal === 2 && archive.rate === 50 && archive.firstMonth === '2026-09' && archive.lastMonth === '2026-10' && archive.nonBgWl.w === 1 && archive.nonBgWl.l === 1 && JSON.stringify(archive.monthRows.map(row => row.key)) === '["2026-10","2026-09"]', archive);
   const matrix = await window.__TAURI__.core.invoke('get_archetype_matrix', { query: { includeArchived: true } });
-  check('empty matrix mock preserves the requested scope', matrix.scope === 'all' && matrix.thinMin === 5 && matrix.decks.length === 0 && matrix.rows.length === 0, matrix);
+  check('empty matrix mock preserves the requested scope', matrix.scope === 'all' && matrix.decks.length === 0 && matrix.rows.length === 0, matrix);
   mock.patchState({ matchesRevision: 42 });
   queue([{ reply: page([record('R25_BASE_1', 2000), record('R25_BASE_2', 1000)], 42, 4, true) }]);
   document.querySelector('.nav-btn[data-tab="matches"]').click();

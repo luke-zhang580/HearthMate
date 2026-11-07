@@ -328,7 +328,6 @@ mod archetype_record_tests {
             (played.len() >= 2).then(|| MatchOppArchetype {
                 id: "face".into(),
                 cloud_id: Some(815),
-                confidence: Some(0.6),
                 ..MatchOppArchetype::default()
             })
         }

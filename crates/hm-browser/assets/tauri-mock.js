@@ -678,7 +678,7 @@
     },
     get_archetype_matrix: ({ query }) => clone(SC.archetypeMatrix || {
       decks: [], rows: [], total: 0, identified: 0, backfilled: 0,
-      scope: query?.includeArchived ? 'all' : 'active', thinMin: 5,
+      scope: query?.includeArchived ? 'all' : 'active',
     }),
     get_arena_runs: () => clone(SC.arenaRuns || []),
     deck_lib_list: () => clone(SC.deckLib || []),

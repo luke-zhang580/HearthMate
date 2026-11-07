@@ -216,21 +216,11 @@ fn ingest_alerts(ingest: IngestAlertFlags) -> Option<Vec<PanelAlertVM>> {
     (!alerts.is_empty()).then_some(alerts)
 }
 
-/// 牌库推测分节标题的键值提示（TS `opp.ts` `buildOppBody` 606–627 的 `sepTip`）：原型置信度
-/// （`Math.round(confidence × 100)`，有才给）；「推测」时再给依据（本机样本局数 > 0 写复数句，否则「核心牌先验」）。
+/// 牌库推测分节标题的键值提示（TS `opp.ts` `buildOppBody` 606–627 的 `sepTip`）：「推测」时给依据
+/// （本机样本局数 > 0 写复数句，否则「核心牌先验」）。原型只给确定结论，没有置信度行。
 fn guess_tip(opp: &OppVM, inferred: bool) -> Option<Vec<OppKvRowVM>> {
     let archetype = opp.archetype.as_ref();
     let mut rows = Vec::new();
-    if let Some(confidence) = archetype.and_then(|a| a.confidence) {
-        let n = js_round(confidence * 100.0) as i64;
-        rows.push(OppKvRowVM {
-            key: UiText::key("overlay.oppDeckGuess"),
-            value: UiText::with_vars(
-                "overlay.archetypeConfidence",
-                [("n", UiText::raw(n.to_string()))],
-            ),
-        });
-    }
     if inferred {
         let games = archetype.and_then(|a| a.history_games).unwrap_or(0);
         let no_vars: [(&'static str, UiText); 0] = [];
@@ -244,16 +234,6 @@ fn guess_tip(opp: &OppVM, inferred: bool) -> Option<Vec<OppKvRowVM>> {
         });
     }
     (!rows.is_empty()).then_some(rows)
-}
-
-/// JS `Math.round`：恰好一半时朝 +∞（Rust `round` 是远离 0）。
-fn js_round(x: f64) -> f64 {
-    let floor = x.floor();
-    if x - floor >= 0.5 {
-        floor + 1.0
-    } else {
-        floor
-    }
 }
 
 fn chip(kind: OppSubChipKind, text: UiText, prio: i64) -> OppSubChipVM {
@@ -270,15 +250,12 @@ fn battle_tag_nick(name: &str) -> &str {
     name.split('#').next().unwrap_or_default()
 }
 
-/// 疑似套路的标签：`fmtOr('overlay.archetypeCount', '{label} ({n})', …)`，label 在存疑时换「（存疑）」那一句——
-/// 并列第一的猜测不能冒充结论。
+/// 原型标签：`fmtOr('overlay.archetypeCount', '{label} ({n})', …)`。原型只在确定时给出，label 不带存疑说法。
 fn archetype_label(archetype: &OppArchetypeVM) -> UiText {
-    let name = || [("name", UiText::raw(archetype.name.clone()))];
-    let label = if archetype.ambiguous == Some(true) {
-        UiText::with_vars("overlay.archetypeAmbiguous", name())
-    } else {
-        UiText::with_vars("overlay.archetype", name())
-    };
+    let label = UiText::with_vars(
+        "overlay.archetype",
+        [("name", UiText::raw(archetype.name.clone()))],
+    );
     let n = archetype.matched_count.to_string();
     let fallback = UiText::join(vec![label.clone(), UiText::raw(format!(" ({n})"))], "");
     UiText::with_vars(
@@ -370,9 +347,6 @@ fn header(opp: &OppVM, slice: Option<CloudSlice<'_>>) -> (Vec<OppSubChipVM>, Opt
     let mut lines = Vec::new();
     if !parts.is_empty() {
         lines.push(UiText::join(parts, " · "));
-    }
-    if archetype.is_some_and(|a| a.ambiguous == Some(true)) {
-        lines.push(UiText::key("overlay.archetypeAmbiguousTip"));
     }
     if let Some(stat) = archetype.and_then(|a| a.cloud_wr.as_ref()) {
         lines.push(UiText::with_vars(
@@ -599,10 +573,7 @@ mod tests {
         let opp = OppVM {
             klass: Some("MAGE".into()),
             name: Some("Foo#1234".into()),
-            archetype: Some(OppArchetypeVM {
-                ambiguous: Some(true),
-                ..arch("奇迹贼", None)
-            }),
+            archetype: Some(arch("奇迹贼", None)),
             history: Some(OppHistoryVM { wins: 3, losses: 2 }),
             ..OppVM::default()
         };
@@ -623,35 +594,32 @@ mod tests {
             UiText::key("class.MAGE").or_missing(raw("MAGE"))
         );
         assert_eq!(vm.chips[1].text, raw("Foo"), "昵称只取 BattleTag 的 # 之前");
-        let ambiguous = UiText::with_vars("overlay.archetypeAmbiguous", [("name", raw("奇迹贼"))]);
+        let name = UiText::with_vars("overlay.archetype", [("name", raw("奇迹贼"))]);
         let label = UiText::with_vars(
             "overlay.archetypeCount",
-            [("label", ambiguous.clone()), ("n", raw("3"))],
+            [("label", name.clone()), ("n", raw("3"))],
         )
-        .or_missing(UiText::join(vec![ambiguous, raw(" (3)")], ""));
+        .or_missing(UiText::join(vec![name, raw(" (3)")], ""));
         assert_eq!(vm.chips[2].text, label);
         let wl = || [("w", raw("3")), ("l", raw("2"))];
         assert_eq!(
             vm.chips[3].text,
             UiText::with_vars("overlay.rematchShort", wl())
         );
-        // 完整提示：首行各段 ` · ` 连接（历史交手写全句），存疑说明另起一行；云统计没开不写胜率
+        // 完整提示：首行各段 ` · ` 连接（历史交手写全句）；云统计没开不写胜率
         let tip = vm.sub_tip.expect("有提示");
         assert_eq!(
             tip,
             UiText::join(
-                vec![
-                    UiText::join(
-                        vec![
-                            UiText::key("class.MAGE").or_missing(raw("MAGE")),
-                            raw("Foo"),
-                            label,
-                            UiText::with_vars("overlay.rematch", wl()),
-                        ],
-                        " · "
-                    ),
-                    UiText::key("overlay.archetypeAmbiguousTip"),
-                ],
+                vec![UiText::join(
+                    vec![
+                        UiText::key("class.MAGE").or_missing(raw("MAGE")),
+                        raw("Foo"),
+                        label,
+                        UiText::with_vars("overlay.rematch", wl()),
+                    ],
+                    " · "
+                )],
                 "\n"
             )
         );
@@ -970,11 +938,10 @@ mod tests {
 
     /* ── r14 推测分节提示：opp.ts `buildOppBody` 606–627 的 `sepTip` ── */
 
-    /// 置信度行：`Math.round(confidence × 100)`（0.825 → 83，JS 平局朝 +∞）；「推测」行：本机样本局数 > 0 写
-    /// `fmtPlural('overlay.guessBasis', games)`，否则 `overlay.guessBasisCore`；两行都没有、或推测段不显示时缺省。
-    /// 平移 `overlayOppGuessDom` ①（hm-ui 过渡读法 `guess::guess_sep_tip` 同式）。
+    /// 「推测」行：本机样本局数 > 0 写 `fmtPlural('overlay.guessBasis', games)`，否则 `overlay.guessBasisCore`；
+    /// 不是推测、或推测段不显示时缺省。原型只给确定结论，没有置信度行。
     #[test]
-    fn guess_tip_rows_follow_confidence_and_basis() {
+    fn guess_tip_rows_follow_basis() {
         let game = GameVM::default();
         let guess_on = OppPanelFlags {
             show_opp_deck_guess: true,
@@ -987,8 +954,7 @@ mod tests {
                 ..OppGuessCardVM::default()
             }])
         };
-        let archetype = |confidence: Option<f64>, games: Option<i64>| OppArchetypeVM {
-            confidence,
+        let archetype = |games: Option<i64>| OppArchetypeVM {
             history_games: games,
             ..arch("奥秘法", None)
         };
@@ -997,60 +963,45 @@ mod tests {
             guess: guess(Some(0.4)),
             ..OppVM::default()
         };
-        let conf_row = |n: &str| OppKvRowVM {
-            key: UiText::key("overlay.oppDeckGuess"),
-            value: UiText::with_vars("overlay.archetypeConfidence", [("n", raw(n))]),
-        };
         let no_vars: [(&'static str, UiText); 0] = [];
         let basis_row = |value: UiText| OppKvRowVM {
             key: UiText::key("overlay.guessInferred"),
             value,
         };
 
-        let opp = inferred(archetype(Some(0.825), Some(9)));
+        let opp = inferred(archetype(Some(9)));
         let vm = opp_panel_vm(&input(&opp, &game, guess_on));
         assert!(vm.guess_inferred);
         assert_eq!(
             vm.guess_tip,
-            Some(vec![
-                conf_row("83"),
-                basis_row(UiText::plural("overlay.guessBasis", 9, no_vars)),
-            ])
+            Some(vec![basis_row(UiText::plural(
+                "overlay.guessBasis",
+                9,
+                no_vars
+            ))])
         );
         // 没有本机样本局：核心牌先验
-        let opp = inferred(archetype(Some(0.5), None));
+        let opp = inferred(archetype(None));
         assert_eq!(
             opp_panel_vm(&input(&opp, &game, guess_on)).guess_tip,
-            Some(vec![
-                conf_row("50"),
-                basis_row(UiText::key("overlay.guessBasisCore")),
-            ])
+            Some(vec![basis_row(UiText::key("overlay.guessBasisCore"))])
         );
-        // 旧口径（只给核心牌、没有概率）：不是推测，只剩置信度行
+        // 旧口径（只给核心牌、没有概率）：不是推测 → 缺省
         let legacy = OppVM {
-            archetype: Some(archetype(Some(0.3), Some(4))),
+            archetype: Some(archetype(Some(4))),
             guess: guess(None),
             ..OppVM::default()
         };
         assert_eq!(
             opp_panel_vm(&input(&legacy, &game, guess_on)).guess_tip,
-            Some(vec![conf_row("30")])
+            None
         );
-        // 没有置信度也不是推测：两行都没有 → 缺省
-        let bare = OppVM {
-            archetype: Some(archetype(None, Some(4))),
-            guess: guess(None),
-            ..OppVM::default()
-        };
-        assert_eq!(opp_panel_vm(&input(&bare, &game, guess_on)).guess_tip, None);
         // 推测段不显示：不给
-        let opp = inferred(archetype(Some(0.825), Some(9)));
+        let opp = inferred(archetype(Some(9)));
         assert_eq!(
             opp_panel_vm(&input(&opp, &game, OppPanelFlags::default())).guess_tip,
             None
         );
-        assert_eq!(js_round(82.5), 83.0);
-        assert_eq!(js_round(-0.5), 0.0);
     }
 
     /* ── 奥秘助手：overlayCounters.test.ts「secretsUseDemo」+ secretSection 标题 + overlayBoard 浮窗门 ── */

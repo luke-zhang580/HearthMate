@@ -204,8 +204,6 @@ pub(super) struct ChipModel {
     pub text: String,
     /// 放不下时的删除次序：小的先删
     pub prio: i64,
-    /// `.sub-chip.sample`（疑似套路是推断：样本 / 不确定的形状通道）
-    pub sample: bool,
     /// 前置 12px 图标（历史交手 `i-sword`）：图标 + `<span>` 文字
     pub icon: Option<&'static str>,
 }
@@ -217,7 +215,6 @@ pub(super) fn chip_models(tr: Tr, chips: &[OppSubChipVM]) -> Vec<ChipModel> {
         .map(|c| ChipModel {
             text: ui(tr, &c.text),
             prio: c.prio,
-            sample: c.kind == OppSubChipKind::Archetype,
             icon: (c.kind == OppSubChipKind::History).then_some("i-sword"),
         })
         .filter(|c| !c.text.is_empty())
@@ -281,14 +278,10 @@ fn paint_chips(host: &web_sys::Element, chips: &[ChipModel]) {
     });
 }
 
-/// 一枚 chip 的节点：`<span class="sub-chip[ sample]" data-prio>`，有图标时内含 `<svg class="ic xs">` + `<span>` 文字。
+/// 一枚 chip 的节点：`<span class="sub-chip" data-prio>`，有图标时内含 `<svg class="ic xs">` + `<span>` 文字。
 fn chip_element(doc: &web_sys::Document, c: &ChipModel) -> Option<web_sys::Element> {
     let el = doc.create_element("span").ok()?;
-    el.set_class_name(if c.sample {
-        "sub-chip sample"
-    } else {
-        "sub-chip"
-    });
+    el.set_class_name("sub-chip");
     match c.icon {
         Some(icon) => {
             let svg = doc.create_element_ns(Some(SVG_NS), "svg").ok()?;
@@ -319,7 +312,7 @@ mod tests {
         OppSubChipVM { kind, text, prio }
     }
 
-    /// TS `renderSubChips`：疑似套路是 `.sample`、历史交手带 `i-sword`、职业 / 昵称是素 chip；空文字的不出。
+    /// TS `renderSubChips`：历史交手带 `i-sword`，职业 / 昵称 / 原型是素 chip（原型只给确定结论）；空文字的不出。
     #[test]
     fn chip_models_follow_kind() {
         let tr = tr_with(&[
@@ -335,7 +328,7 @@ mod tests {
             chip(OppSubChipKind::Name, UiText::raw("对面的人"), 3),
             chip(
                 OppSubChipKind::Archetype,
-                UiText::raw("疑似：奥秘法（7）"),
+                UiText::raw("原型：奥秘法（7）"),
                 1,
             ),
             chip(
@@ -350,9 +343,7 @@ mod tests {
         ];
         let models = chip_models(tr, &chips);
         let texts: Vec<&str> = models.iter().map(|m| m.text.as_str()).collect();
-        assert_eq!(texts, ["法师", "对面的人", "疑似：奥秘法（7）", "3胜2负"]);
-        let sample: Vec<bool> = models.iter().map(|m| m.sample).collect();
-        assert_eq!(sample, [false, false, true, false]);
+        assert_eq!(texts, ["法师", "对面的人", "原型：奥秘法（7）", "3胜2负"]);
         let icons: Vec<Option<&str>> = models.iter().map(|m| m.icon).collect();
         assert_eq!(icons, [None, None, None, Some("i-sword")]);
         let prios: Vec<i64> = models.iter().map(|m| m.prio).collect();

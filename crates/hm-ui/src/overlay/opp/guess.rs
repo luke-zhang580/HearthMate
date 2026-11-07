@@ -270,7 +270,6 @@ mod tests {
     fn zh() -> Tr {
         tr_with(&[
             ("overlay.oppDeckGuess", "牌库（推算）"),
-            ("overlay.archetypeConfidence", "置信 {n}%"),
             ("overlay.guessInferred", "推测"),
             ("overlay.guessBasis", "依据：本机 {n} 局"),
             ("overlay.guessBasisCore", "依据：核心牌先验"),
@@ -381,29 +380,20 @@ mod tests {
         assert!(seen.data.depleted);
     }
 
-    /// overlayOppGuessDom ①：分节提示读宿主 `OppPanelVM.guessTip`（置信度 + 推测依据，宿主
-    /// `guess_tip_rows_follow_confidence_and_basis` 锁行序与取整），这里只取词；没有时不挂键值表。
+    /// overlayOppGuessDom ①：分节提示读宿主 `OppPanelVM.guessTip`（推测依据，宿主 `guess_tip_rows_follow_basis`
+    /// 锁行序），这里只取词；没有时不挂键值表。
     #[test]
     fn sep_tip_rows() {
         use hm_contract::types::UiText;
         let tr = zh();
         let no_vars: [(&'static str, UiText); 0] = [];
-        let rows = [
-            OppKvRowVM {
-                key: UiText::key("overlay.oppDeckGuess"),
-                value: UiText::with_vars("overlay.archetypeConfidence", [("n", UiText::raw("70"))]),
-            },
-            OppKvRowVM {
-                key: UiText::key("overlay.guessInferred"),
-                value: UiText::plural("overlay.guessBasis", 6, no_vars),
-            },
-        ];
+        let rows = [OppKvRowVM {
+            key: UiText::key("overlay.guessInferred"),
+            value: UiText::plural("overlay.guessBasis", 6, no_vars),
+        }];
         assert_eq!(
             guess_tip_rows(tr, &rows),
-            [
-                ("牌库（推算）".to_owned(), "置信 70%".to_owned()),
-                ("推测".to_owned(), "依据：本机 6 局".to_owned()),
-            ]
+            [("推测".to_owned(), "依据：本机 6 局".to_owned())]
         );
         let core = [OppKvRowVM {
             key: UiText::key("overlay.guessInferred"),

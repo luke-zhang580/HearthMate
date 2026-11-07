@@ -13,8 +13,8 @@
 //! 草稿报告照 TS 用说明框（`feedback::show_info`，`#hm-info`：正文含来源 / 摘要 / 补丁 / 新增 / 疑似过期 / 未收录 /
 //! 查不到的核心卡，动作「确认写入」）；没有说明框宿主时走 TS 自带的降级路径——确认框只写摘要句
 //! （`matrix.draft.summary`），确认后同样 `apply`。
-//! 格内胜率、色阶、样本少读宿主 `ArchetypeMatrixRow.cellViews` / `totalView` 与阈值 `ArchetypeMatrix.thinMin`
-//! （r10 补缺，hm-data `archetypes::matrix`），前端不再算 `round(w / (w + l) × 100)`、不比 56 / 45 / 5。
+//! 格内胜率、色阶读宿主 `ArchetypeMatrixRow.cellViews` / `totalView`
+//! （r10 补缺，hm-data `archetypes::matrix`），前端不再算 `round(w / (w + l) × 100)`、不比 56 / 45。
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -214,65 +214,70 @@ fn row_label(tr: Tr, r: &ArchetypeMatrixRow) -> String {
     }
 }
 
-/// 原型库来源行（D-11：写明来源与授权状态）。
+/// 原型库来源行（D-11：写明来源与授权状态）。库里没有补丁号标注时整句不出，不写占位符。
 fn library_text(tr: Tr, lib: Option<&ArchetypeLibraryInfo>) -> String {
     let Some(lib) = lib.filter(|l| l.count > 0) else {
         return tr.t("matrix.library.none")();
     };
-    let vars = [("patch", lib.patch.as_deref().unwrap_or("—"))];
+    let patch = lib.patch.as_deref().filter(|p| !p.is_empty());
     // 每个分支都以字面键调 fmt_plural：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）
-    match lib.origin {
-        ArchetypeOrigin::None => tr.t("matrix.library.none")(),
-        ArchetypeOrigin::Bundled => tr.fmt_plural("matrix.library.bundled", lib.count, &vars),
-        ArchetypeOrigin::User => tr.fmt_plural("matrix.library.user", lib.count, &vars),
-        ArchetypeOrigin::Refreshed => tr.fmt_plural("matrix.library.refreshed", lib.count, &vars),
+    match (&lib.origin, patch) {
+        (ArchetypeOrigin::None, _) => tr.t("matrix.library.none")(),
+        (_, None) => String::new(),
+        (ArchetypeOrigin::Bundled, Some(p)) => {
+            tr.fmt_plural("matrix.library.bundled", lib.count, &[("patch", p)])
+        }
+        (ArchetypeOrigin::User, Some(p)) => {
+            tr.fmt_plural("matrix.library.user", lib.count, &[("patch", p)])
+        }
+        (ArchetypeOrigin::Refreshed, Some(p)) => {
+            tr.fmt_plural("matrix.library.refreshed", lib.count, &[("patch", p)])
+        }
     }
 }
 
-/// 格说明（`cellTip`）：胜率读宿主投影，没有分出胜负时写「—」。
+/// 格说明（`cellTip`）：胜率读宿主投影，没有分出胜负时不写胜率这一段。
 fn cell_tip(tr: Tr, deck: &str, arch: &str, b: &MatchSummaryBucket, rate: Option<i64>) -> String {
     let (w, l) = (b.w.to_string(), b.l.to_string());
-    let rate = rate.map_or_else(|| "—".to_owned(), |r| r.to_string());
-    tr.fmt(
+    let mut tip = tr.fmt(
         "matrix.cellTip",
         &[
             ("deck", deck),
             ("arch", arch),
             ("w", w.as_str()),
             ("l", l.as_str()),
-            ("rate", rate.as_str()),
         ],
-    )
+    );
+    if let Some(r) = rate {
+        tip.push_str(" · ");
+        tip.push_str(&tr.fmt("meta.wr", &[("wr", r.to_string().as_str())]));
+    }
+    tip
 }
 
 /// 一格（`fillBucketCell`）。
 #[derive(Clone, Debug, PartialEq)]
 struct CellModel {
-    /// `W-L` / `W-L-T`；`None` = 没有对局（写「—」挂 `.matrix-empty-cell`，不挂说明）
+    /// `W-L` / `W-L-T`；`None` = 没有对局（留空挂 `.matrix-empty-cell`，不挂说明）
     record: Option<String>,
     /// 胜率文本与三档色阶类（宿主 `rateTone` 的线上字面量；没给时空串）
     rate: Option<(String, &'static str)>,
-    /// 样本少时的 ○ 标记文本（`state.sampleN`）
-    thin: Option<String>,
     tip: Option<String>,
     /// 合计列（`.matrix-total`）
     total: bool,
 }
 
-/// `view` 是宿主给这一格的展示投影；`thin_min` 是宿主的样本少阈值（只进说明文字）。
+/// `view` 是宿主给这一格的展示投影。
 fn cell_model(
-    tr: Tr,
     b: &MatchSummaryBucket,
     view: Option<&ArchetypeCellVM>,
     tip: String,
     total: bool,
-    thin_min: i64,
 ) -> CellModel {
     if b.total == 0 {
         return CellModel {
             record: None,
             rate: None,
-            thin: None,
             tip: None,
             total,
         };
@@ -286,23 +291,9 @@ fn cell_model(
         v.rate
             .map(|r| (format!("{r}%"), v.rate_tone.map_or("", WrTone::as_str)))
     });
-    let is_thin = view.is_some_and(|v| v.thin);
-    let (thin, tip) = if is_thin {
-        let (n, min) = (b.total.to_string(), thin_min.to_string());
-        (
-            Some(tr.fmt("state.sampleN", &[("n", n.as_str())])),
-            format!(
-                "{tip}\n{}",
-                tr.fmt("matrix.thinTip", &[("min", min.as_str())])
-            ),
-        )
-    } else {
-        (None, tip)
-    };
     CellModel {
         record: Some(record),
         rate,
-        thin,
         tip: Some(tip),
         total,
     }
@@ -316,24 +307,18 @@ struct RowModel {
     label: String,
     /// 原型职业（`.hint.matrix-klass`）
     klass: Option<String>,
-    /// 有回填 / 存疑 / 未识别说明：挂 `?` 形状标记
-    noted: bool,
     /// 行头说明（名字 + 各条说明，换行分隔）
     tip: String,
     cells: Vec<CellModel>,
 }
 
-/// `deck_labels` 与 `decks` 逐列对齐；宿主少给的格按空桶补（投影缺省时不写胜率、不标样本少）。
-fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow, thin_min: i64) -> RowModel {
+/// `deck_labels` 与 `decks` 逐列对齐；宿主少给的格按空桶补（投影缺省时不写胜率）。
+fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow) -> RowModel {
     let label = row_label(tr, r);
     let mut notes = Vec::new();
     if r.backfilled > 0 {
         let n = r.backfilled.to_string();
         notes.push(tr.fmt("matrix.rowBackfilled", &[("n", n.as_str())]));
-    }
-    if r.ambiguous > 0 {
-        let n = r.ambiguous.to_string();
-        notes.push(tr.fmt("matrix.rowAmbiguous", &[("n", n.as_str())]));
     }
     if r.id.is_empty() {
         notes.push(tr.t("matrix.unknownTip")());
@@ -351,7 +336,7 @@ fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow, thin_min: i
             let b = r.cells.get(i).unwrap_or(&empty);
             let view = views.get(i);
             let tip = cell_tip(tr, deck, &label, b, view.and_then(|v| v.rate));
-            cell_model(tr, b, view, tip, false, thin_min)
+            cell_model(b, view, tip, false)
         })
         .collect();
     let total_label = tr.t("matrix.colTotal")();
@@ -363,9 +348,7 @@ fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow, thin_min: i
         &r.total,
         total_view.and_then(|v| v.rate),
     );
-    cells.push(cell_model(
-        tr, &r.total, total_view, total_tip, true, thin_min,
-    ));
+    cells.push(cell_model(&r.total, total_view, total_tip, true));
     RowModel {
         unknown: r.id.is_empty(),
         klass: r
@@ -373,7 +356,6 @@ fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow, thin_min: i
             .as_deref()
             .filter(|k| !k.is_empty())
             .map(|k| t_enum(tr, "class", Some(k))),
-        noted: !notes.is_empty(),
         tip,
         label,
         cells,
@@ -418,7 +400,7 @@ fn table_model(tr: Tr, data: &ArchetypeMatrix) -> Option<TableModel> {
         rows: data
             .rows
             .iter()
-            .map(|r| row_model(tr, &labels, r, data.thin_min.unwrap_or_default()))
+            .map(|r| row_model(tr, &labels, r))
             .collect(),
         summary: tr.fmt(
             "matrix.summary",
@@ -517,8 +499,9 @@ fn draft_blocks(d: &I18n, r: &ArchetypeRefreshReport) -> Vec<DraftBlock> {
         .upstream_patch
         .as_deref()
         .filter(|up| !up.is_empty() && r.base_patch.as_deref() != Some(*up));
-    if let Some(up) = upstream {
-        let from = r.base_patch.as_deref().unwrap_or("—");
+    // 原库没有补丁号标注时不写这一行（不写占位符）
+    let base = r.base_patch.as_deref().filter(|p| !p.is_empty());
+    if let (Some(from), Some(up)) = (base, upstream) {
         out.push(para(
             d.format("matrix.draft.patch", &[("from", from), ("to", up)]),
             false,
@@ -760,35 +743,21 @@ fn cell_view(c: CellModel) -> impl IntoView {
     if c.record.is_none() {
         class.push_str(" matrix-empty-cell");
     }
-    if c.thin.is_some() {
-        class.push_str(" matrix-thin");
-    }
     if c.total {
         class.push_str(" matrix-total");
     }
-    let content = match c.record {
-        None => view! { "—" }.into_any(),
-        Some(record) => {
-            let rate = c.rate.map(|(text, tone)| {
-                view! {
-                    " "
-                    <span class=format!("matrix-rate {tone}")>{text}</span>
-                }
-            });
-            let thin = c.thin.map(|text| {
-                view! {
-                    " "
-                    <span class="shape pre sample">{text}</span>
-                }
-            });
+    let content = c.record.map(|record| {
+        let rate = c.rate.map(|(text, tone)| {
             view! {
-                <span>{record}</span>
-                {rate}
-                {thin}
+                " "
+                <span class=format!("matrix-rate {tone}")>{text}</span>
             }
-            .into_any()
+        });
+        view! {
+            <span>{record}</span>
+            {rate}
         }
-    };
+    });
     view! {
         <td class=class data-tip=c.tip.clone() title=c.tip>
             {content}
@@ -803,12 +772,6 @@ fn row_view(r: RowModel) -> impl IntoView {
             <span class="hint matrix-klass">{k}</span>
         }
     });
-    let mark = r.noted.then(|| {
-        view! {
-            " "
-            <span class="shape pre unknown matrix-note-mark"></span>
-        }
-    });
     let tip = (!r.tip.is_empty()).then_some(r.tip);
     let cells = r
         .cells
@@ -821,7 +784,6 @@ fn row_view(r: RowModel) -> impl IntoView {
             <td data-tip=tip.clone() title=tip>
                 <span>{r.label}</span>
                 {klass}
-                {mark}
             </td>
             {cells}
         </tr>
@@ -1038,7 +1000,7 @@ mod tests {
         }
     }
 
-    /// rendererArchetypeMatrix.test.ts 的 `MATRIX`（按线上 JSON 读回），加上宿主会给的格投影与阈值（r10；口径用例在
+    /// rendererArchetypeMatrix.test.ts 的 `MATRIX`（按线上 JSON 读回），加上宿主会给的格投影（r10；口径用例在
     /// hm-data `archetypes::matrix::cell_views_match_ts_fill_bucket_cell`）。
     fn matrix_wire() -> serde_json::Value {
         serde_json::json!({
@@ -1051,25 +1013,24 @@ mod tests {
                     "id": "druid-attack", "name": "攻击德", "klass": "DRUID",
                     "total": { "w": 5, "l": 3, "tied": 0, "total": 8 },
                     "cells": [{ "w": 5, "l": 2, "tied": 0, "total": 7 }, { "w": 0, "l": 1, "tied": 0, "total": 1 }],
-                    "backfilled": 2, "ambiguous": 0,
+                    "backfilled": 2,
                     "cellViews": [
-                        { "rate": 71, "rateTone": "wr-high", "thin": false },
-                        { "rate": 0, "rateTone": "wr-low", "thin": true }
+                        { "rate": 71, "rateTone": "wr-high" },
+                        { "rate": 0, "rateTone": "wr-low" }
                     ],
-                    "totalView": { "rate": 63, "rateTone": "wr-high", "thin": false }
+                    "totalView": { "rate": 63, "rateTone": "wr-high" }
                 },
                 {
                     "id": "", "name": "",
                     "total": { "w": 1, "l": 2, "tied": 0, "total": 3 },
                     "cells": [{ "w": 1, "l": 1, "tied": 0, "total": 2 }],
-                    "backfilled": 0, "ambiguous": 0,
-                    "cellViews": [{ "rate": 50, "rateTone": "wr-mid", "thin": true }],
-                    "totalView": { "rate": 33, "rateTone": "wr-low", "thin": true }
+                    "backfilled": 0,
+                    "cellViews": [{ "rate": 50, "rateTone": "wr-mid" }],
+                    "totalView": { "rate": 33, "rateTone": "wr-low" }
                 }
             ],
             "total": 11, "identified": 8, "backfilled": 2, "scope": "active",
-            "library": { "origin": "refreshed", "count": 30, "patch": "36.6" },
-            "thinMin": 5
+            "library": { "origin": "refreshed", "count": 30, "patch": "36.6" }
         })
     }
 
@@ -1097,7 +1058,7 @@ mod tests {
                 wire["scope"] = json!(scope);
                 wire["library"]["origin"] = json!(origin);
                 wire["library"]["count"] = json!(i64::MAX);
-                wire["rows"][0]["ambiguous"] = json!(i64::MAX);
+                wire["rows"][0]["backfilled"] = json!(i64::MAX);
                 wire["rows"][0]["total"]["tied"] = json!(i64::MIN);
                 let decoded = archetype_matrix(&wire).unwrap();
                 assert_eq!(decoded.decks[0].key, "fp-a");
@@ -1108,7 +1069,7 @@ mod tests {
                     1,
                     "保留缺格，交给既有模型补空态"
                 );
-                assert_eq!(decoded.rows[0].ambiguous, i64::MAX);
+                assert_eq!(decoded.rows[0].backfilled, i64::MAX);
                 assert_eq!(decoded.rows[0].total.tied, i64::MIN);
                 check_tree_with(wire.clone(), archetype_matrix);
 
@@ -1131,7 +1092,7 @@ mod tests {
     }
 
     #[test]
-    fn table_follows_host_rows_and_marks_unknown_and_thin_cells() {
+    fn table_follows_host_rows_and_marks_unknown_cells() {
         let tr = tr_keys();
         let m = table_model(tr, &matrix()).expect("有构筑对战");
         assert_eq!(m.first, "matrix.colArchetype");
@@ -1146,8 +1107,8 @@ mod tests {
         assert_eq!(first.label, "攻击德");
         assert_eq!(first.klass.as_deref(), Some("DRUID"), "缺译回原文");
         assert!(
-            first.noted && first.tip.contains("matrix.rowBackfilled"),
-            "回填局数写进提示"
+            first.tip.contains("matrix.rowBackfilled"),
+            "重判局数写进提示"
         );
         assert_eq!(first.cells.len(), 3, "两列卡组 + 合计");
         assert_eq!(first.cells[0].record.as_deref(), Some("5-2"));
@@ -1155,12 +1116,6 @@ mod tests {
             first.cells[0].rate,
             Some(("71%".to_owned(), "wr-high")),
             "胜率与色阶读宿主 cellViews"
-        );
-        assert_eq!(first.cells[0].thin, None, "7 局不叠样本标记");
-        assert_eq!(
-            first.cells[1].thin.as_deref(),
-            Some("state.sampleN"),
-            "1 局叠 ○"
         );
         assert!(first.cells[2].total);
         let unknown = &m.rows[1];
@@ -1172,11 +1127,10 @@ mod tests {
             CellModel {
                 record: None,
                 rate: None,
-                thin: None,
                 tip: None,
                 total: false
             },
-            "宿主少给的格按空桶补（写「—」，不挂说明）"
+            "宿主少给的格按空桶补（留空，不挂说明）"
         );
         assert_eq!(m.summary, "matrix.summary");
         let empty = ArchetypeMatrix {
@@ -1187,14 +1141,10 @@ mod tests {
     }
 
     #[test]
-    fn cells_write_ties_and_thin_tips() {
+    fn cells_write_ties() {
         let tr = tr_with(&[
-            ("state.sampleN", "样本 {n}"),
-            ("matrix.thinTip", "少于 {min} 局，仅供参考"),
-            (
-                "matrix.cellTip",
-                "{deck} 对 {arch}：{w} 胜 {l} 负（胜率 {rate}%）",
-            ),
+            ("matrix.cellTip", "{deck} 对 {arch}：{w} 胜 {l} 负"),
+            ("meta.wr", "胜率 {wr}%"),
         ]);
         let tied = MatchSummaryBucket {
             w: 0,
@@ -1202,31 +1152,27 @@ mod tests {
             tied: 2,
             total: 2,
         };
-        // 宿主投影：只有平局 → 没有胜率、2 局样本少；2-3 → 40% 低、5 局不算样本少
+        // 宿主投影：只有平局 → 没有胜率；2-3 → 40% 低
         let tied_view = ArchetypeCellVM {
             rate: None,
             rate_tone: None,
-            thin: true,
         };
         let tip = cell_tip(tr, "甲", "乙", &tied, tied_view.rate);
-        assert_eq!(tip, "甲 对 乙：0 胜 0 负（胜率 —%）");
-        let c = cell_model(tr, &tied, Some(&tied_view), tip, false, 5);
+        assert_eq!(tip, "甲 对 乙：0 胜 0 负", "没有胜率时说明里不写胜率");
+        let c = cell_model(&tied, Some(&tied_view), tip, false);
         assert_eq!(c.record.as_deref(), Some("0-0-2"));
         assert_eq!(c.rate, None, "没有分出胜负不写胜率");
-        assert_eq!(c.thin.as_deref(), Some("样本 2"));
+        assert_eq!(c.tip.as_deref(), Some("甲 对 乙：0 胜 0 负"));
         assert_eq!(
-            c.tip.as_deref(),
-            Some("甲 对 乙：0 胜 0 负（胜率 —%）\n少于 5 局，仅供参考"),
-            "阈值读宿主 thinMin"
+            cell_tip(tr, "甲", "乙", &bucket(2, 3), Some(40)),
+            "甲 对 乙：2 胜 3 负 · 胜率 40%"
         );
         let full_view = ArchetypeCellVM {
             rate: Some(40),
             rate_tone: Some(hm_contract::types::WrTone::Low),
-            thin: false,
         };
-        let full = cell_model(tr, &bucket(2, 3), Some(&full_view), String::new(), true, 5);
+        let full = cell_model(&bucket(2, 3), Some(&full_view), String::new(), true);
         assert_eq!(full.rate, Some(("40%".to_owned(), "wr-low")));
-        assert_eq!(full.thin, None, "5 局不算样本少");
     }
 
     #[test]
@@ -1257,15 +1203,22 @@ mod tests {
             "matrix.library.none",
             "空库"
         );
-        assert_eq!(
-            library_text(tr, Some(&lib(ArchetypeOrigin::User, 3))),
-            "matrix.library.user"
-        );
+        let user = ArchetypeLibraryInfo {
+            patch: Some("37.0".to_owned()),
+            ..lib(ArchetypeOrigin::User, 3)
+        };
+        assert_eq!(library_text(tr, Some(&user)), "matrix.library.user");
         let tr = tr_with(&[("matrix.library.bundled", "随包（补丁 {patch}，{n} 个）")]);
         assert_eq!(
             library_text(tr, Some(&lib(ArchetypeOrigin::Bundled, 30))),
-            "随包（补丁 —，30 个）"
+            "",
+            "没有补丁号标注时整句不出"
         );
+        let labeled = ArchetypeLibraryInfo {
+            patch: Some("37.0".to_owned()),
+            ..lib(ArchetypeOrigin::Bundled, 30)
+        };
+        assert_eq!(library_text(tr, Some(&labeled)), "随包（补丁 37.0，30 个）");
     }
 
     #[test]

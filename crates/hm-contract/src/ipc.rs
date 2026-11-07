@@ -541,16 +541,13 @@ ipc_contract! {
         pub total: i64,
         /// 其中判出了原型的。
         pub identified: i64,
-        /// 其中原型来自离线回填的。
+        /// 其中原型来自升级后一次性重判的。
         pub backfilled: i64,
         /// 统计范围：`active` / `all`（含归档）。
         pub scope: String,
         /// 当前原型库（界面写明来源与补丁号）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub library: Option<ArchetypeLibraryInfo>,
-        /// 样本少的阈值（局；r10 补缺，TS `MATRIX_SAMPLE_MIN`）：格局数低于它挂 ○，说明里写这个数。宿主恒给。
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub thin_min: Option<i64>,
     }
 }
 
@@ -597,11 +594,9 @@ ipc_contract! {
         pub total: MatchSummaryBucket,
         /// 与 `decks` 逐列对齐。
         pub cells: Vec<MatchSummaryBucket>,
-        /// 其中离线回填的局数。
+        /// 其中升级后重判的局数。
         pub backfilled: i64,
-        /// 其中判定存疑的局数。
-        pub ambiguous: i64,
-        /// 与 `cells` 逐格对齐的展示投影（胜率 / 色阶 / 样本少；r10 补缺，TS `archetypeMatrix.ts` 的
+        /// 与 `cells` 逐格对齐的展示投影（胜率 / 色阶；r10 补缺，TS `archetypeMatrix.ts` 的
         /// `rateOf` / `fillBucketCell`）。宿主恒给。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub cell_views: Option<Vec<ArchetypeCellVM>>,

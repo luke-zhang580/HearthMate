@@ -434,8 +434,6 @@ fn archetype() -> MatchOppArchetype {
     MatchOppArchetype {
         id: "priest-control".to_string(),
         cloud_id: None,
-        confidence: Some(0.9),
-        ambiguous: None,
         backfilled: Some(true),
     }
 }

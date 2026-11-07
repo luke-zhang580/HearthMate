@@ -265,8 +265,6 @@ impl QualityStore for MemoryQualityStore {
 pub struct ArchetypeHit {
     pub name: String,
     pub matched_count: i64,
-    pub confidence: Option<f64>,
-    pub ambiguous: bool,
     pub core: Vec<ArchetypeCoreCard>,
     /// 原型库条目 id（WP-4A）。
     pub id: String,

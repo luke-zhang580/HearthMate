@@ -382,8 +382,6 @@ impl Tracker {
         let archetype = arch_hit.as_ref().map(|h| OppArchetypeVM {
             name: h.name.clone(),
             matched_count: h.matched_count,
-            confidence: h.confidence,
-            ambiguous: h.ambiguous.then_some(true),
             history_games: (!h.guess.is_empty() && h.history_games > 0).then_some(h.history_games),
             cloud_key: h.cloud_key.clone(),
             // 云端环境胜率读云统计分片，由宿主帧装配叠上（`hm_core::opp_panel::cloud_wr_of`）
@@ -646,7 +644,6 @@ mod guess_tests {
         let hit = ArchetypeHit {
             name: "快攻猎".into(),
             matched_count: 2,
-            confidence: Some(0.5),
             id: "face".into(),
             history_games: 6,
             core: vec![ArchetypeCoreCard {

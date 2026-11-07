@@ -324,12 +324,10 @@ pub(super) fn match_with_guess(
             i64::from(p.history_games),
         )
     });
-    // 叫得出名字就是确定结论：不给置信、不标存疑（缺省即不上屏）
+    // 叫得出名字就是确定结论
     Some(hm_core::tracker::ArchetypeHit {
         name: hit.name,
         matched_count: hit.matched_count,
-        confidence: None,
-        ambiguous: false,
         core: hit
             .core
             .unwrap_or_default()
@@ -616,7 +614,6 @@ mod tests {
                 let a = r.opp_archetype.as_ref().expect("已重判");
                 assert_eq!(a.id, DRUID_ID);
                 assert_eq!(a.backfilled, Some(true));
-                assert_eq!(a.confidence, None);
             }
         });
         let marker: Value = serde_json::from_str(
@@ -659,8 +656,6 @@ mod tests {
         });
         let hit = match_with_guess(&stores, Some("DRUID"), &played, "zh").expect("命中亡语德");
         assert_eq!(hit.id, DRUID_ID);
-        assert_eq!(hit.confidence, None, "确定结论不带置信");
-        assert!(!hit.ambiguous);
         assert_eq!(hit.history_games, 3);
         let be_861 = hit
             .guess

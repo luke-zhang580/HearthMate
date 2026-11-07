@@ -232,12 +232,6 @@
   margin-right: 4px;
   color: var(--hm-text-3);
 }
-.sub-chip.sample {
-  padding: 0 4px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-sample-soft);
-  color: var(--hm-sample-text);
-}
 #deck-sub,
 #opp-sub,
 #bg-sub {

@@ -191,8 +191,6 @@ view_contract! {
         /// `rate` 的色阶；`rate` 缺省时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub rate_tone: Option<WrTone>,
-        /// 样本少（0 < 局数 < `ArchetypeMatrix.thinMin`）：格挂 `.matrix-thin` 并叠 ○ 样本标记
-        pub thin: bool,
     }
 }
 
