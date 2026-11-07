@@ -12,6 +12,7 @@
 //! 三项常量与函数上，调用方按同样规则循环即可。
 
 use crate::types::BgOppMmrVM;
+use hm_contract::jsfmt::js_round;
 
 /// 官方榜分区，按 TS 声明序。
 pub const BG_LEADERBOARD_REGIONS: [&str; 4] = ["US", "EU", "AP", "CN"];
@@ -100,7 +101,7 @@ pub fn parse_bg_leaderboard_rows(json: &serde_json::Value) -> Vec<BgLeaderboardR
             .map(|r| r.floor() as i64);
         out.push(BgLeaderboardRow {
             name: name.to_string(),
-            rating: js_round(rating),
+            rating: js_round(rating) as i64,
             rank,
         });
         if out.len() >= BG_LEADERBOARD_MAX_ROWS {
@@ -211,12 +212,6 @@ pub fn merge_bg_leaderboard_rows(pages: &[Vec<BgLeaderboardRow>]) -> Vec<BgLeade
         .collect()
 }
 
-/// JS `Math.round`：`.5` 一律向 +∞（与 Rust 的 `round()` 在负半轴不同）。
-/// 评分恒为正，这里仍按 JS 口径写死，免得日后被别处复用时踩到。
-fn js_round(x: f64) -> i64 {
-    (x + 0.5).floor() as i64
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +239,19 @@ mod tests {
         assert_eq!(parsed[3].rank, None, "rank<=0 不保留");
         assert!(parse_bg_leaderboard_rows(&json!({ "leaderboard": {} })).is_empty());
         assert!(parse_bg_leaderboard_rows(&json!(7)).is_empty());
+    }
+
+    /// 评分取整按 JS `Math.round`：`2^52 + 1` 这类 `(x + 0.5).floor()` 会进错的值原样保留，`.5` 朝 +∞。
+    #[test]
+    fn rating_rounds_like_math_round() {
+        let parsed = parse_bg_leaderboard_rows(&json!({
+            "leaderboard": { "rows": [
+                { "accountid": "Big", "rating": 4_503_599_627_370_497_u64 },
+                { "accountid": "Half", "rating": 15_500.5 }
+            ] }
+        }));
+        let ratings: Vec<i64> = parsed.iter().map(|r| r.rating).collect();
+        assert_eq!(ratings, [4_503_599_627_370_497, 15_501]);
     }
 
     #[test]

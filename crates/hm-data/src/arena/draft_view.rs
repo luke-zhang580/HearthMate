@@ -32,17 +32,16 @@
 //!
 //! # 数字口径
 //!
-//! TS 用 `String(n)` / `Math.round` / `toFixed` 格式化；这里逐个对应 `js_num` / `js_round` / `js_to_fixed`
-//! （`toFixed` 恰好一半时取大的那个，Rust `{:.N}` 取偶数——`52.25` 写 `52.3` 而不是 `52.2`；r13 起用 `hm_contract::jsfmt`
-//! 那一份，不再本地另写）。宿主下发的
-//! 胜率 / 影响值 / 评分都是有限数（`arena_pick_score` 只放行有限值），量级远小于 `1e21`，不涉及 JS 的指数写法。
+//! TS 用 `String(n)` / `Math.round` / `toFixed` / `compactCount` 格式化；这里逐个对应 `jsfmt` 的
+//! [`js_number_to_string`] / [`js_round`] / [`js_to_fixed`] / [`compact_count`]，不本地另写（`toFixed` 恰好一半时取大的
+//! 那个，Rust `{:.N}` 取偶数——`52.25` 写 `52.3` 而不是 `52.2`；`Math.round` 得到的 −0 由 `js_number_to_string` 写成 `0`）。
 
 use hm_contract::arena_draft::{
     ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
     ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
     ArenaDraftWidgetVM, ArenaStatTone,
 };
-use hm_contract::jsfmt::js_to_fixed;
+use hm_contract::jsfmt::{compact_count, js_number_to_string, js_round, js_to_fixed};
 use hm_core::types::{
     ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaStatContext,
     ArenaStatsMode, ArenaWrKind, MemReaderVM, UiText,
@@ -158,7 +157,7 @@ fn hero_stage_vm(
                 sample: c
                     .n
                     .filter(|_| with_head)
-                    .map(|n| sample_text(compact_count(n))),
+                    .map(|n| sample_text(compact_count(n as f64))),
                 stats: rate_cell(&label, c.wr).into_iter().collect(),
                 package: None,
             }
@@ -200,7 +199,7 @@ fn widget_vm(card: &ArenaOfferCard, with_head: bool) -> ArenaDraftWidgetVM {
         sample: card
             .n
             .filter(|_| with_head)
-            .map(|n| sample_text(compact_count(n))),
+            .map(|n| sample_text(compact_count(n as f64))),
         stats: [
             impact_cell("arena.offerDrawnImpactLabel", card.drawn_impact),
             impact_cell("arena.offerDeckImpactLabel", card.deck_impact),
@@ -422,7 +421,7 @@ fn offer_tip_parts(card: &ArenaOfferCard) -> Vec<UiText> {
     }
     if let Some(played) = card.played_wr {
         // `${t('arena.refPlayedWr')} ${Math.round(playedWr)}%${playedN != null ? ` (${playedN})` : ''}`
-        let pct = js_num(js_round(played));
+        let pct = js_number_to_string(js_round(played));
         let tail = match card.played_n {
             Some(played_n) => format!(" {pct}% ({played_n})"),
             None => format!(" {pct}%"),
@@ -443,7 +442,7 @@ fn offer_tip_parts(card: &ArenaOfferCard) -> Vec<UiText> {
     }
     // TS `p.deckAdj ? …`：0 与 NaN 不出
     if let Some(adj) = card.deck_adj.filter(|a| *a != 0.0 && !a.is_nan()) {
-        parts.push(fmt_n("arena.offerDeckAdj", js_num(adj)));
+        parts.push(fmt_n("arena.offerDeckAdj", js_number_to_string(adj)));
     }
     if let Some(synergies) = card.synergies.as_ref().filter(|s| !s.is_empty()) {
         let names = synergies.iter().map(|s| synergy_text(s.as_str())).collect();
@@ -576,7 +575,7 @@ fn fmt_n(key: &str, n: String) -> UiText {
 
 /// `fmt('cloud.wr', { n: Math.round(wr) })`。
 fn wr_text(wr: f64) -> UiText {
-    fmt_n("cloud.wr", js_num(js_round(wr)))
+    fmt_n("cloud.wr", js_number_to_string(js_round(wr)))
 }
 
 /// `fmt('meta.sampleN', { n })`。
@@ -589,52 +588,6 @@ fn score_label(rank_score: Option<f64>) -> Option<String> {
     rank_score
         .filter(|s| s.is_finite())
         .map(|s| js_to_fixed(s, 1))
-}
-
-/* ───────────────────────── JS 数字口径 ───────────────────────── */
-
-/// 大样本压缩成 1.2k / 3.4M（`shared/format.ts` `compactCount`）；不足 1000 原样写整数。
-fn compact_count(n: i64) -> String {
-    let x = n as f64;
-    let short = |v: f64, unit: &str| {
-        let text = js_to_fixed(v, 1);
-        format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
-    };
-    if x.abs() >= 1_000_000.0 {
-        short(x / 1_000_000.0, "M")
-    } else if x.abs() >= 1000.0 {
-        short(x / 1000.0, "k")
-    } else {
-        n.to_string()
-    }
-}
-
-/// JS `String(n)`：整数不带 `.0`、小数取最短往返表示（Rust `f64` 的 `Display` 同口径，量级 < 1e21 时）；
-/// `-0` 写 `0`，非有限值照 JS 写 `NaN` / `Infinity`。
-fn js_num(x: f64) -> String {
-    if x.is_nan() {
-        return "NaN".to_string();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
-    }
-    if x == 0.0 {
-        return "0".to_string();
-    }
-    format!("{x}")
-}
-
-/// JS `Math.round`：恰好一半时朝 +∞（`Math.round(-2.5) === -2`；Rust `round` 是远离 0）。
-fn js_round(x: f64) -> f64 {
-    if !x.is_finite() {
-        return x;
-    }
-    let floor = x.floor();
-    if x - floor >= 0.5 {
-        floor + 1.0
-    } else {
-        floor
-    }
 }
 
 /// TS 用例平移：期望值逐条取自 `src/test/overlayArenaAssistDom.test.ts`（①–④；⑤⑥ 是对手传说组提示，宿主早有
@@ -1604,30 +1557,11 @@ mod tests {
         }
     }
 
-    /// JS 数字口径：`toFixed` 平局取大、`Math.round` 半数朝 +∞、`compactCount` 去掉 `.0`。
+    /// 胜率数字串按 JS `String(Math.round(wr))`：超出定点区间写指数，`Math.round` 得到的 −0 写 0。
     #[test]
-    fn js_number_formats() {
-        assert_eq!(js_to_fixed(0.25, 1), "0.3");
-        assert_eq!(js_to_fixed(0.35, 1), "0.3", "0.35 实为 0.3499…，不是平局");
-        assert_eq!(js_to_fixed(52.25, 1), "52.3");
-        assert_eq!(js_to_fixed(-1.25, 1), "-1.3");
-        assert_eq!(js_to_fixed(1.005, 2), "1.00");
-        assert_eq!(js_to_fixed(-0.04, 1), "-0.0");
-        assert_eq!(js_to_fixed(-0.0, 2), "0.00");
-        assert_eq!(js_to_fixed(71.0, 1), "71.0");
-        assert_eq!(js_round(55.5), 56.0);
-        assert_eq!(js_round(55.4), 55.0);
-        assert_eq!(js_round(-2.5), -2.0);
-        assert_eq!(js_num(56.0), "56");
-        assert_eq!(js_num(-1.2), "-1.2");
-        assert_eq!(js_num(-0.0), "0");
-        assert_eq!(compact_count(37), "37");
-        assert_eq!(compact_count(999), "999");
-        assert_eq!(compact_count(1000), "1k");
-        assert_eq!(compact_count(2400), "2.4k");
-        assert_eq!(compact_count(12_345), "12.3k");
-        assert_eq!(compact_count(-1500), "-1.5k");
-        assert_eq!(compact_count(1_250_000), "1.3M");
-        assert_eq!(compact_count(3_000_000), "3M");
+    fn win_rates_print_like_js_string() {
+        assert_eq!(zh_render(&wr_text(1e21)), "1e+21%");
+        assert_eq!(zh_render(&wr_text(-0.3)), "0%");
+        assert_eq!(zh_render(&wr_text(55.5)), "56%");
     }
 }

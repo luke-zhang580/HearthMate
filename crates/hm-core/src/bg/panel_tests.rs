@@ -1494,6 +1494,20 @@ fn js_number_formatting_matches_ts() {
     assert_eq!(js_round1(5.6), "5.6");
     assert_eq!(js_round1(100.0), "100");
     assert_eq!(js_round1(0.0), "0");
-    assert_eq!(js_number(3.0), "3");
-    assert_eq!(js_number(2.3), "2.3");
+}
+
+/// 血线坐标按 JS `String(Math.round(x * 10) / 10)`：x·10 恰为 0.49999999999999994 时 `Math.round` 得 0（写成
+/// `(x + 0.5).floor()` 会进成 1）；落到 [−0.05, 0) 的 −0 照 `String(-0)` 写 0；非有限值照 JS 写 `Infinity`。
+#[test]
+fn hp_coordinates_round_like_math_round() {
+    assert_eq!(js_round1(0.049999999999999996), "0");
+    assert_eq!(js_round1(-0.04), "0");
+    assert_eq!(js_round1(f64::INFINITY), "Infinity");
+}
+
+/// 置顶种族去首尾空白按 JS `trim`：U+FEFF 与全角空格去掉，U+0085（NEL）不是 JS 空白、照留。
+#[test]
+fn pin_race_trims_like_js() {
+    assert_eq!(bg_pin_race("\u{feff} beast \u{3000}"), "BEAST");
+    assert_eq!(bg_pin_race("\u{85}beast"), "\u{85}BEAST");
 }

@@ -7,6 +7,8 @@
 use std::borrow::Cow;
 use std::io::{self, Read, Seek, SeekFrom};
 
+use hm_contract::jsfmt::utf16_len;
+
 use super::time::{
     day_start_ms, log_time_ticks, DAY_MS, DAY_ROLLBACK_MS, MIDNIGHT_ROLLBACK_WINDOW_MS,
 };
@@ -71,11 +73,6 @@ fn whole_catchup_start(size: u64, max_bytes: u64) -> u64 {
         return 0;
     }
     size - max_bytes
-}
-
-/// JS `string.length`（UTF-16 码元数）。阈值是按码元数定的，中文与字节数差 3 倍。
-fn utf16_len(s: &str) -> usize {
-    s.chars().map(char::len_utf16).sum()
 }
 
 /// 整段文本一次切行，与增量 Tail 同口径：丢空行、NUL、超长行（按 UTF-16 码元）。

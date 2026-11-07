@@ -48,7 +48,7 @@ use crate::types::{
     BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind,
     BgOfferVM, BgPoolVM, BgTierUpVM, BgVM, CardLiteVM, SessionBgBucket, SessionRecapVM, UiText,
 };
-use hm_contract::jsfmt::js_to_fixed;
+use hm_contract::jsfmt::{js_number_to_string, js_round, js_to_fixed, js_trim};
 
 /// 每类置顶上限（TS `BG_PINS_MAX`；与宿主设置净化的 `MAX_SETTING_ID_LIST` 同值）。
 pub const BG_PINS_MAX: usize = 64;
@@ -220,19 +220,9 @@ fn finite(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite())
 }
 
-/// JS `String(n)`（有限小数；`{}` 与 JS 的最短往返写法一致，整数值不带小数点）。
-fn js_number(x: f64) -> String {
-    format!("{x}")
-}
-
-/// JS `Math.round(x * 10) / 10` 再写成数字串（血线坐标）。
+/// JS `String(Math.round(x * 10) / 10)`（血线坐标）。
 fn js_round1(x: f64) -> String {
-    js_number((x * 10.0 + 0.5).floor() / 10.0)
-}
-
-/// JS `String.prototype.trim`（多认一个 U+FEFF，`char::is_whitespace` 不含它）。
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+    js_number_to_string(js_round(x * 10.0) / 10.0)
 }
 
 /// 悬浮层的枚举翻译 `tEnum(prefix, raw)`（`overlay.ts` → `i18nEnumValue`）：缺 raw 留空，字典里没有
@@ -1179,13 +1169,19 @@ fn session_line(session: &SessionRecapVM, game_type: Option<&str>) -> Option<BgS
     };
     let items: [(&str, Option<String>); 4] = match bucket {
         SessionBgBucket::Duo => [
-            ("session.duoAvg", session.bg_duo_avg_place.map(js_number)),
+            (
+                "session.duoAvg",
+                session.bg_duo_avg_place.map(js_number_to_string),
+            ),
             ("session.duoTop1", int(session.bg_duo_top1)),
             ("session.duoTop2", int(session.bg_duo_top2)),
             ("session.duoRating", signed(session.bg_duo_rating_delta)),
         ],
         SessionBgBucket::Solo => [
-            ("session.bgAvg", session.bg_avg_place.map(js_number)),
+            (
+                "session.bgAvg",
+                session.bg_avg_place.map(js_number_to_string),
+            ),
             ("session.bgTop1", int(session.bg_top1)),
             ("session.bgTop4", int(session.bg_top4)),
             ("session.bgRating", signed(session.bg_rating_delta)),

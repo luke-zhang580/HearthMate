@@ -17,14 +17,9 @@ use crate::game_type::is_arena_type;
 use crate::types::{
     CloudArchetypeStat, GameVM, OppArchetypeVM, OppVM, SecretVM, StatusTone, UiText,
 };
-use hm_contract::jsfmt::js_to_fixed;
+use hm_contract::jsfmt::{is_js_space, js_to_fixed};
 
 /* ─────────────────────────── 原型 → 云端环境胜率 ─────────────────────────── */
-
-/// JS 正则 `\s`：`char::is_whitespace`（Unicode White_Space）去掉 U+0085、补上 U+FEFF。
-fn js_space(c: char) -> bool {
-    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
-}
 
 /// TS `lookupArchetypeStat` 的三级回退：精确 → 全小写 → 小写后每段空白改一个连字符；不反向猜 slug。
 /// 键存在就算命中（值是什么由调用方判），与 TS `Object.hasOwn` 同口径（`0` / 空值不穿透到下一级）。
@@ -45,7 +40,7 @@ fn lookup_archetype_entry<'m>(
     let mut slug = String::with_capacity(lower.len());
     let mut in_space = false;
     for c in lower.chars() {
-        if js_space(c) {
+        if is_js_space(c) {
             if !in_space {
                 slug.push('-');
             }
