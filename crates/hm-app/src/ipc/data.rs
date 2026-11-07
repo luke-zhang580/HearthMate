@@ -1123,16 +1123,37 @@ pub async fn restore_data(
         }
     };
     if out.restarting == Some(true) {
-        // 先让这次回复回到渲染层（toast「即将重启」），再请求重启；
-        // 退出流程照常 flush（写的是旧目录，换入在下次启动 store 打开之前）
         let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(RESTORE_RESTART_DELAY_MS)).await;
-            tracing::warn!("[restore] 备份已暂存，重启以换入");
-            crate::restart_guard::request_restart(&handle, "restore-data");
-        });
+        schedule_restore_restart(
+            std::time::Duration::from_millis(RESTORE_RESTART_DELAY_MS),
+            // 用户裁定 2026-11-07（round-14 §14.3 第 7 条）：恢复备份后的重启也接重启看门狗——必须走
+            // `restart_guard::request_restart`（先起看门狗再 `request_restart`，wp18 S-1），不得改回裸
+            // `handle.request_restart()`：事件循环没收到退出请求 / 清理卡住时就没有新进程，用户看到
+            // 「即将重启」却一直停在旧数据上。看门狗限时落盘写的仍是旧目录（暂存槽与 `.restore-pending.json`
+            // 只由 `stage_restore` 写、`apply_pending_restore` 消费），自行拉起的新进程先等本进程退出，再在
+            // 任何 store 打开之前换入（`app::boot` 第 1.5 步）。这一行胶水在 MockRuntime 上跑不了
+            // （`request_exit` 未实现、看门狗会拉起 / 结束测试进程），排期本身由 `schedule_restore_restart` 的用例钉住。
+            move |reason| crate::restart_guard::request_restart(&handle, reason),
+        );
     }
     Ok(out)
+}
+
+/// 暂存成功后排期整应用重启（`restore-data` 确认成功那一支的可测主体，形状同 `app::settle_then_exit`）。
+///
+/// 先让这次回复回到渲染层（toast「即将重启」）：等满 `delay` 才经 `restart` 发起，原因串固定为 `restore-data`
+/// （`[shutdown] 发起整应用重启（restore-data）` 那一行日志）。生产的 `restart` 是
+/// [`crate::restart_guard::request_restart`]（见 [`restore_data`] 末尾）；退出流程照常 flush——写的是旧目录，
+/// 换入在下次启动 store 打开之前。
+fn schedule_restore_restart(
+    delay: std::time::Duration,
+    restart: impl FnOnce(&str) + Send + 'static,
+) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(delay).await;
+        tracing::warn!("[restore] 备份已暂存，重启以换入");
+        restart("restore-data");
+    });
 }
 
 /// 在短锁内领取操作；Ready 的副本移出后才可做磁盘 IO。
@@ -2378,6 +2399,39 @@ mod tests {
         assert_eq!(
             out,
             json!({ "ok": false, "error": "invalid", "reason": { "key": "restore.defect.manifest" } })
+        );
+    }
+
+    /// round-14 §14.3 第 7 条（用户裁定 2026-11-07）：确认恢复后的重启排期——toast 时长内不发起（回复先回渲染层），
+    /// 到点经注入的重启入口发起**一次**，原因串 `restore-data`（`[shutdown] 发起整应用重启（restore-data）`）。
+    /// 生产接的是 `restart_guard::request_restart`（先起看门狗）：MockRuntime 的 `request_exit` 未实现、看门狗
+    /// 也不能在测试进程里起（到点会拉起新进程并结束本进程），所以这里只能接记录型替身；那一行胶水见
+    /// `restore_data` 末尾的注释。
+    #[test]
+    fn restore_confirm_schedules_one_restart_with_the_restore_reason_after_the_toast_delay() {
+        use std::sync::mpsc::{self, RecvTimeoutError};
+        use std::time::{Duration, Instant};
+        let (tx, rx) = mpsc::channel();
+        let delay = Duration::from_millis(300);
+        let started = Instant::now();
+        super::schedule_restore_restart(delay, move |reason| {
+            tx.send((reason.to_string(), started.elapsed()))
+                .expect("用例还在等");
+        });
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(RecvTimeoutError::Timeout),
+            "toast 时长内不得发起重启（回复要先回到渲染层）"
+        );
+        let (reason, at) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("到点要发起重启");
+        assert_eq!(reason, "restore-data", "原因串是看门狗日志里认的那一个");
+        assert!(at >= delay, "提前发起：{at:?} < {delay:?}");
+        // 替身随任务结束被丢弃（Disconnected）；万一丢弃得晚就是 Timeout——两者都是「没有第二次」
+        assert!(
+            rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "只发起一次"
         );
     }
 
