@@ -2134,7 +2134,7 @@ mod tests {
         }
 
         fn page(&self) -> StatusPageVM {
-            self.vm().page.expect("宿主恒给整页")
+            self.vm().page
         }
 
         fn row(&self, id: &str) -> Option<StatusPageRowVM> {
@@ -2162,7 +2162,7 @@ mod tests {
     fn healthy_base_is_all_green() {
         let fx = Fx::healthy();
         let vm = fx.vm();
-        let page = vm.page.expect("整页");
+        let page = vm.page;
         assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Ok);
         assert_eq!(render(&page.hero.lead), "status.hero.ok");
         assert!(page.hero.fixes.is_empty());
@@ -2190,7 +2190,7 @@ mod tests {
         fx.game.local_unresolved = Some(true);
         fx.flags.obs_enabled = true;
         let vm = fx.vm();
-        let page = vm.page.expect("整页");
+        let page = vm.page;
         let counted: Vec<(String, StatusTone)> = page
             .rows
             .iter()
@@ -2709,7 +2709,7 @@ mod tests {
         let mut fx = Fx::healthy();
         fx.game.local_unresolved = Some(true);
         let vm = fx.vm();
-        let page = vm.page.expect("整页");
+        let page = vm.page;
         assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Warn);
         assert_eq!(
             render(&page.hero.lead),
@@ -2826,7 +2826,7 @@ mod tests {
         fx.settings.hs_path = "D:\\Games\\Battle.net".into();
         let want = "status.hsPathRejected.notHs|path=D:\\Games\\Battle.net";
         let vm = fx.vm();
-        let page = vm.page.expect("整页");
+        let page = vm.page;
         let row = page
             .rows
             .iter()
@@ -2866,7 +2866,7 @@ mod tests {
         let want = "status.hsPathFallback|path=C:\\Hearthstone,\
                     reason=status.hsPathRejected.missing|path=C:\\no-such-dir";
         let vm = fx.vm();
-        let page = vm.page.expect("整页");
+        let page = vm.page;
         let row = page
             .rows
             .iter()
@@ -2903,8 +2903,8 @@ mod tests {
         assert!(fx.row("st-hspath").expect("恒在").actions.is_empty());
         fx.hs.hs_path_rejected = None;
         let vm = fx.vm();
-        let onboarding = vm.onboarding.expect("引导");
-        let page = vm.page.expect("整页");
+        let onboarding = vm.onboarding;
+        let page = vm.page;
         assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Err);
         assert_eq!(
             render(&page.hero.lead),
@@ -2972,7 +2972,7 @@ mod tests {
         let vm = fx.vm();
         assert_eq!(vm.health.first_warn.as_deref(), Some("st-clientconfig"));
         assert_eq!(
-            render(&vm.page.expect("整页").hero.lead),
+            render(&vm.page.hero.lead),
             "status.hero.errRow|row=status.clientConfig,reason=clientConfig.writeFailed"
         );
         fx.client_config_error = Some("  ".into());

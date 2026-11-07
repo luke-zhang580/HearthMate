@@ -4521,11 +4521,9 @@ contract! {
         /// 活动集战绩里有竞技场局，任一即真。「一经出现本次会话不再隐藏」的粘滞由渲染层保留
         pub arena_context: bool,
         /// 状态页整页（WASM 批 2，M-01）：每行说哪句 / 什么色档 / 显不显 / 给什么动作、结论条、会话条，全由宿主判定
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub page: Option<StatusPageVM>,
+        pub page: StatusPageVM,
         /// 首启引导卡（WASM 批 2，M-02）：五步的完成判定与文案
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub onboarding: Option<OnboardingVM>,
+        pub onboarding: OnboardingVM,
     }
 }
 

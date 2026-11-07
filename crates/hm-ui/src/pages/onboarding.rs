@@ -113,7 +113,7 @@ struct Track {
 
 impl Track {
     fn of(state: &MainState) -> Option<Self> {
-        let vm = state.status.as_ref()?.onboarding.as_ref()?;
+        let vm = &state.status.as_ref()?.onboarding;
         Some(Self {
             done: state.settings.onboarding_done,
             overlay_preview: state.settings.overlay_preview,
@@ -578,7 +578,7 @@ pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
     let vm: CardMemo = Memo::new(move |_| {
         ctx.state.with(|s| {
             let s = s.as_deref()?;
-            let ob = s.status.as_ref()?.onboarding.clone()?;
+            let ob = s.status.as_ref()?.onboarding.clone();
             Some((ob, s.settings.overlay_preview))
         })
     });

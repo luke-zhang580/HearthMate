@@ -212,8 +212,8 @@ pub fn status_vm(input: &StatusInput<'_>, extras: &StatusPageExtras<'_>) -> Stat
     StatusVM {
         health,
         arena_context: arena_context(input),
-        page: Some(page),
-        onboarding: Some(onboarding),
+        page,
+        onboarding,
     }
 }
 
@@ -686,8 +686,8 @@ mod tests {
                 session: None,
             },
         );
-        let page = vm.page.as_ref().expect("整页");
-        let arena = page
+        let arena = vm
+            .page
             .rows
             .iter()
             .find(|r| r.id == "st-mem-arena")
@@ -700,6 +700,30 @@ mod tests {
             "缺省（普通模式）收起"
         );
         assert_eq!(vm.health, status_health(&inp));
+    }
+
+    /// 整份 `status` 的线上形状：`health`、`arenaContext`、`page`、`onboarding` 四键都在，次序同契约声明序。
+    #[test]
+    fn status_vm_always_carries_page_and_onboarding() {
+        let (hs, db, game, flags) = healthy();
+        let vm = status_vm(
+            &input(&hs, &db, &game, flags),
+            &StatusPageExtras {
+                settings: &StatusPageSettings::default(),
+                session: None,
+            },
+        );
+        let json = |r: serde_json::Result<String>| r.expect("序列化");
+        assert_eq!(
+            json(serde_json::to_string(&vm)),
+            format!(
+                r#"{{"health":{},"arenaContext":{},"page":{},"onboarding":{}}}"#,
+                json(serde_json::to_string(&vm.health)),
+                vm.arena_context,
+                json(serde_json::to_string(&vm.page)),
+                json(serde_json::to_string(&vm.onboarding)),
+            )
+        );
     }
 
     /// 侧车行：未读到 / 权限被拒 / 未附加 / 偏移可疑 / 选秀漏读都是 warn（可选增强不算错误）；

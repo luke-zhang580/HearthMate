@@ -590,7 +590,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     let ready = Memo::new(move |_| {
         env.ctx.state.with(|s| {
             let s = s.as_deref()?;
-            let ob = s.status.as_ref()?.onboarding.as_ref()?;
+            let ob = &s.status.as_ref()?.onboarding;
             Some(onboarding::session_ready(
                 ob.ready,
                 onboarding::preview_step_done(ob),
@@ -764,7 +764,7 @@ pub fn StatusPage() -> impl IntoView {
         ctx.state.with(|s| {
             s.as_deref()
                 .and_then(|s| s.status.as_ref())
-                .and_then(|st| st.page.clone())
+                .map(|st| st.page.clone())
         })
     });
     let ready = Memo::new(move |_| page.with(Option::is_some));

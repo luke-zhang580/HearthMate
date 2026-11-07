@@ -100,8 +100,8 @@ fn status(v: &Value) -> Result<MainStatus, Error> {
     let out = MainStatus {
         health: f.req_with("health", health)?,
         arena_context: f.req("arenaContext")?,
-        page: f.opt_with("page", status_page)?,
-        onboarding: f.opt_with("onboarding", onboarding)?,
+        page: f.req_with("page", status_page)?,
+        onboarding: f.req_with("onboarding", onboarding)?,
     };
     Ok(out)
 }

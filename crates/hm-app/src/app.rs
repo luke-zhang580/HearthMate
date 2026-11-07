@@ -1334,6 +1334,14 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
     })
 }
 
+/// 悬浮层 / 独立面板收的 `status`：整页与首启引导是主窗专属，只留这两项（字段序同 `StatusVM`）。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OverlayStatus<'a> {
+    health: &'a hm_core::types::StatusHealthVM,
+    arena_context: bool,
+}
+
 /// 只发给部分窗口的顶层字段（r10-gaps-b，按窗口裁剪；见 [`crate::state`] 模块头「按窗口裁剪」）：从快照上摘下、
 /// 单独序列化，由 [`crate::state::assemble_scoped`] 按受众拼回热帧（按这里的顺序追加在末尾——与 `AppState` 末尾的
 /// 字段序一致）。全量热帧（`get-state` / 事件回落 / 去重指纹）是各受众字段的并集；经每窗 Channel 收流的窗口只收
@@ -1371,12 +1379,14 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             views: vec![(FrameAudience::Overlay, Some(scoped_json("counters", &mana)))],
         });
     }
-    if let Some(mut status) = snapshot.status.take() {
-        let page = status.page.take();
-        let onboarding = status.onboarding.take();
-        let lite = scoped_json("status", &status);
-        status.page = page;
-        status.onboarding = onboarding;
+    if let Some(status) = snapshot.status.take() {
+        let lite = scoped_json(
+            "status",
+            &OverlayStatus {
+                health: &status.health,
+                arena_context: status.arena_context,
+            },
+        );
         out.push(ScopedField {
             key: "status",
             full: Some(scoped_json("status", &status)),
@@ -4704,11 +4714,7 @@ mod tests {
         assert_eq!(lite, rest, "其余字段与全量相同（悬浮层）");
         // 契约字段名对拍：摘下再拼回的键就是 `AppState.status` / `.overlay`、`StatusVM.page` / `.onboarding` 的线上名
         let contract = serde_json::to_value(hm_core::types::AppState {
-            status: Some(hm_core::types::StatusVM {
-                page: Some(hm_core::types::StatusPageVM::default()),
-                onboarding: Some(hm_core::types::OnboardingVM::default()),
-                ..hm_core::types::StatusVM::default()
-            }),
+            status: Some(hm_core::types::StatusVM::default()),
             overlay: Some(hm_core::overlay_vm::OverlayVM::default()),
             deck_panel: Some(hm_core::deck_panel::DeckPanelVM::default()),
             ..hm_core::types::AppState::default()
@@ -4718,6 +4724,34 @@ mod tests {
         assert!(contract["status"].get("onboarding").is_some());
         assert!(contract.get("overlay").is_some());
         assert!(contract.get("deckPanel").is_some());
+    }
+
+    /// 悬浮层 / 独立面板那份 `status` 只有 `health`、`arenaContext` 两键（次序同契约），全量那份照契约整份序列化。
+    #[test]
+    fn overlay_status_view_is_health_and_arena_context_only() {
+        let status = hm_core::types::StatusVM {
+            arena_context: true,
+            ..hm_core::types::StatusVM::default()
+        };
+        let health = serde_json::to_string(&status.health).expect("health");
+        let full = serde_json::to_string(&status).expect("status");
+        let mut snapshot = hm_core::types::AppState {
+            status: Some(status),
+            ..hm_core::types::AppState::default()
+        };
+        let fields = super::scoped_fields(&mut snapshot);
+        let status = fields
+            .iter()
+            .find(|f| f.key == "status")
+            .expect("status 字段");
+        assert_eq!(status.full.as_deref(), Some(full.as_str()));
+        assert_eq!(
+            status.views,
+            vec![(
+                crate::state::FrameAudience::Overlay,
+                Some(format!(r#"{{"health":{health},"arenaContext":true}}"#))
+            )]
+        );
     }
 
     /// r14-frame-keys：生产装配的一帧里，声明了主窗投影的 hm-ui 主窗只收 `MAIN_PROJECTION_KEYS`——热帧恰好少对局态 7 键

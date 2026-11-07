@@ -159,8 +159,8 @@ pub struct MainHealth {
 pub struct MainStatus {
     pub health: MainHealth,
     pub arena_context: bool,
-    pub page: Option<hm_contract::types::StatusPageVM>,
-    pub onboarding: Option<hm_contract::types::OnboardingVM>,
+    pub page: hm_contract::types::StatusPageVM,
+    pub onboarding: hm_contract::types::OnboardingVM,
 }
 
 /// 战绩摘要的主窗投影：原始分桶（含战棋 `bg` / `bgDuo`）已由宿主派生成图表 / 分享 VM，页面只读这些展示字段。

@@ -249,8 +249,18 @@ fn wasm_status(state: J, tone: &str, err_rows: &[[&str; 4]]) -> J {
             "fixes" => if tone == "ok" { J::Arr(vec![]) } else { status.at(&["page", "hero", "fixes"]).clone() },
         },
     });
+    // 这些场景不出引导卡：步骤留空，`active` 照宿主口径取自设置的 `onboardingDone`
+    let onboarding = jobj! {
+        "active" => !state.at(&["settings", "onboardingDone"]).truthy(),
+        "steps" => J::Arr(vec![]),
+        "ready" => 0,
+        "allDone" => false,
+        "previewMarkDue" => false,
+        "previewStepValue" => 0,
+        "toggles" => J::Arr(vec![]),
+    };
     let new_status = status.spread(jobj! {
-        "onboarding" => J::Undef,
+        "onboarding" => onboarding,
         "health" => health,
         "page" => page,
     });

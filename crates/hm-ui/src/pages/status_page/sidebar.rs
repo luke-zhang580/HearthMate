@@ -71,8 +71,7 @@ fn install_restore_toast(ctx: AppCtx) {
         ctx.state.with(|s| {
             s.as_deref()
                 .and_then(|s| s.status.as_ref())
-                .and_then(|st| st.page.as_ref())
-                .and_then(|page| page.restore_toast.clone())
+                .and_then(|st| st.page.restore_toast.clone())
         })
     });
     Effect::new(move |_| {
@@ -155,8 +154,7 @@ impl OverlayFrame {
         let following = s
             .status
             .as_ref()
-            .and_then(|st| st.page.as_ref())
-            .and_then(|p| p.rows.iter().find(|r| r.id == "st-hswindow"))
+            .and_then(|st| st.page.rows.iter().find(|r| r.id == "st-hswindow"))
             .is_some_and(|r| r.tone == StatusTone::Ok);
         Self {
             enabled: s.settings.overlay_enabled,
@@ -240,13 +238,13 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
         ctx.state.with(|s| {
             let s = s.as_deref()?;
             let status = s.status.as_ref()?;
-            let ob = status.onboarding.as_ref();
+            let ob = &status.onboarding;
             Some(SideFrame {
                 kind: status.health.kind,
                 pill: status.health.pill.clone(),
-                onboarding: ob.map_or(!s.settings.onboarding_done, |o| o.active),
-                ready: ob.map_or(0, |o| o.ready),
-                preview_done: ob.is_none_or(onboarding::preview_step_done),
+                onboarding: ob.active,
+                ready: ob.ready,
+                preview_done: onboarding::preview_step_done(ob),
                 overlay_preview: s.settings.overlay_preview,
             })
         })
