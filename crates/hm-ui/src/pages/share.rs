@@ -300,7 +300,7 @@ fn draw_class_bars(c: &mut impl Canvas2d, env: &ShareEnv, classes: &[WlBarRowVM]
     for row in classes {
         let rate = row.rate;
         let label = if row.key == "_" {
-            tr.t("misc.unknown")()
+            tr.t("misc.other")()
         } else {
             t_enum(tr, "class", Some(row.key.as_str()))
         };

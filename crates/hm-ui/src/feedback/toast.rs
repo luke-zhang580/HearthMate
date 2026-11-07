@@ -29,7 +29,7 @@ pub enum ToastKind {
     Err,
     /// 样本不足（`i-sample-f`；悬浮层 notify 带 `sample` 时落到这里）
     Sample,
-    /// 状态不明（`i-unknown`；状态页「为什么」说明 `explain`、恢复结论的 unknown 档，TS `toast('unknown', …)`）
+    /// 状态不明（`i-info`；状态页「为什么」说明 `explain`、恢复结论的 unknown 档，TS `toast('unknown', …)`）
     Unknown,
 }
 
@@ -54,7 +54,7 @@ impl ToastKind {
             Self::Warn => "#i-warn-f",
             Self::Err => "#i-err-f",
             Self::Sample => "#i-sample-f",
-            Self::Unknown => "#i-unknown",
+            Self::Unknown => "#i-info",
         }
     }
 
@@ -451,7 +451,7 @@ mod tests {
             (ToastKind::Warn, "warn", "#i-warn-f", 6000),
             (ToastKind::Err, "err", "#i-err-f", 0),
             (ToastKind::Sample, "sample", "#i-sample-f", 4000),
-            (ToastKind::Unknown, "unknown", "#i-unknown", 4000),
+            (ToastKind::Unknown, "unknown", "#i-info", 4000),
         ];
         for (kind, class, icon, ms) in table {
             assert_eq!(kind.as_str(), class);

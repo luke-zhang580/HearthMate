@@ -421,10 +421,14 @@ h2 {
   font-style: italic;
 }
 
+/* 身份未知的牌按背面朝上画：宝石是牌背菱格纹、不写字（与悬浮层卡组面板同款） */
 .deck-row.unknown .gem {
-  background: var(--hm-gem-unknown);
-  /* 二级字压深灰渐变上端只有 4.45:1（NEW-ui-css-04，同 tokens.css .gem.r-unknown） */
-  color: var(--hm-text);
+  border: 0;
+  background:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 4px),
+    var(--hm-gem-unknown);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
 }
 
 /* 主窗浅色：卡牌行与正文同风格——深字，左侧垫面板面色、卡图从右侧淡入，不再垫深色底片。

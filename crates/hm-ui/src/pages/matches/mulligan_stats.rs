@@ -38,14 +38,14 @@ fn deck_label(tr: Tr, g: &MulliganGroupStat) -> String {
     }
     match g.my_class.as_deref().filter(|c| !c.is_empty()) {
         Some(klass) => t_enum(tr, "class", Some(klass)),
-        None => tr.t("misc.unknown")(),
+        None => tr.t("misc.other")(),
     }
 }
 
 fn opp_label(tr: Tr, g: &MulliganGroupStat) -> String {
     match g.opp_class.as_deref() {
         None => tr.t("matches.mulligan.allOpp")(),
-        Some("_") => tr.t("misc.unknown")(),
+        Some("_") => tr.t("misc.other")(),
         Some(klass) => t_enum(tr, "class", Some(klass)),
     }
 }
@@ -346,7 +346,7 @@ mod tests {
             ("matches.mulligan.groupOption", "{deck} · {opp}（{n} 局）"),
             ("matches.mulligan.allOpp", "全部对手"),
             ("matches.mulligan.noDeck", "未记录卡组"),
-            ("misc.unknown", "未知"),
+            ("misc.other", "其他"),
             ("class.MAGE", "法师"),
         ]);
         let mut named = group("k1", None, 12);
@@ -361,7 +361,7 @@ mod tests {
         );
         assert_eq!(opts[0].label, "快攻法 · 全部对手（12 局）");
         assert_eq!(opts[1].label, "HUNTER · 法师（5 局）", "缺译回原文");
-        assert_eq!(opts[2].label, "未记录卡组 · 未知（1 局）");
+        assert_eq!(opts[2].label, "未记录卡组 · 其他（1 局）");
         assert_eq!(pick_group(&s, "k2|MAGE").map(|g| g.games), Some(5));
         assert_eq!(
             pick_group(&s, "gone|*").map(|g| g.games),

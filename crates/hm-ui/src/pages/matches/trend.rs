@@ -176,10 +176,10 @@ struct RankChart {
     note: Option<String>,
 }
 
-/// 赛制名：空串（缺赛制的旧记录）写「未知」。
+/// 赛制名：空串（缺赛制的旧记录归成一组）写「其他」。
 fn format_name(tr: Tr, ft: &str) -> String {
     if ft.is_empty() {
-        tr.t("misc.unknown")()
+        tr.t("misc.other")()
     } else {
         t_enum(tr, "ft", Some(ft))
     }
@@ -662,7 +662,7 @@ mod tests {
             ("slice.legend", "传说"),
             ("ft.FT_STANDARD", "标准"),
             ("ft.FT_WILD", "狂野"),
-            ("misc.unknown", "未知"),
+            ("misc.other", "其他"),
         ]);
         assert_eq!(rank_chart(tr, &series(1, 0)), None, "少于 2 个点不画");
         let r = rank_chart(tr, &series(3, 0)).expect("3 个点");
@@ -686,7 +686,7 @@ mod tests {
         fallback.other_formats = 1;
         assert_eq!(
             rank_chart(tr, &fallback).and_then(|r| r.note).as_deref(),
-            Some("只画标准：未知不足；另有 1 局"),
+            Some("只画标准：其他不足；另有 1 局"),
             "IR-E-10-r1：改画时写明最近一局的赛制"
         );
     }

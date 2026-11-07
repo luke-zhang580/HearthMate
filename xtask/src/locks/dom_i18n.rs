@@ -129,7 +129,7 @@ fn ui_upgrade_copy_groups_present() {
         "deck.matchupTitle",
         "arena.loadMoreRuns",
         "overlay.secretHint",
-        "state.lowSample",
+        "state.statsFailed",
         "settings.group.appearance",
         "settings.hotkeyCapture",
     ] {

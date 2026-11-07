@@ -115,10 +115,10 @@ pub(crate) fn bar_row(tr: Tr, label: String, klass: Option<&str>, b: &WlBarRowVM
     }
 }
 
-/// 职业桶的标签：`_` 写「未知」，其余 `tEnum('class', key)`。
+/// 职业桶的标签：`_`（职业未记录的那组）写「其他」，其余 `tEnum('class', key)`。
 fn class_label(tr: Tr, key: &str) -> String {
     if key == "_" {
-        tr.t("misc.unknown")()
+        tr.t("misc.other")()
     } else {
         t_enum(tr, "class", Some(key))
     }
@@ -318,7 +318,7 @@ mod tests {
     fn cards_follow_host_order_and_label_keys() {
         let tr = tr_with(&[
             ("class.MAGE", "法师"),
-            ("misc.unknown", "未知"),
+            ("misc.other", "其他"),
             ("matches.filter.durShort", "< 5 分钟"),
             ("matches.filter.durMid", "5–15 分钟"),
             ("matches.filter.durLong", "> 15 分钟"),
@@ -354,7 +354,7 @@ mod tests {
         };
         assert_eq!(
             labels(BarCard::ByClass),
-            ["PRIEST", "法师", "未知"],
+            ["PRIEST", "法师", "其他"],
             "行序照宿主；缺译回原文"
         );
         assert!(card_rows(tr, &s, BarCard::VsClass).is_empty());

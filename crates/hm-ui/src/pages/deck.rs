@@ -378,7 +378,7 @@ enum ListItem {
     Row { data: Box<CardRowData>, main: bool },
     /// 备牌 / 获得洗入分隔（`.deck-sep.sep`）
     Sep(String),
-    /// 「未知牌 ×N」行（`buildUnknownRow`）
+    /// 身份未知的牌（`buildUnknownRow`）：背面朝上，只写「×N」
     Unknown(i64),
 }
 
@@ -502,13 +502,13 @@ struct BarRow {
 }
 
 /// 横条榜（`renderBarSummary`）：读宿主 `DeckStats.byOppRows`——行序（按局数降序、同数保持宿主顺序）、胜率、
-/// 色阶、低样本都已算好（NEW-hmui-b1-08：此前前端按 `byOpp` 现算排序 / 胜率 / 色阶 / 低样本阈值）。
+/// 色阶都已算好（NEW-hmui-b1-08）；样本少照常显示，不读 `low_sample`。职业未记录的那组（`_`）叫「其他」。
 fn bar_rows(tr: Tr, rows: &[WlBarRowVM]) -> Vec<BarRow> {
     rows.iter()
         .map(|b| {
             let unknown = b.key == "_";
             let label = if unknown {
-                tr.t("misc.unknown")()
+                tr.t("misc.other")()
             } else {
                 t_enum(tr, "class", Some(b.key.as_str()))
             };
@@ -517,18 +517,11 @@ fn bar_rows(tr: Tr, rows: &[WlBarRowVM]) -> Vec<BarRow> {
                 "matches.barLine",
                 &[("w", w.as_str()), ("l", l.as_str()), ("rate", r.as_str())],
             );
-            let mut kv = vec![
+            let kv = vec![
                 (tr.t("matches.filter.won")(), w),
                 (tr.t("matches.filter.lost")(), l),
                 (tr.t("matches.metric.winrate")(), format!("{r}%")),
             ];
-            if b.low_sample {
-                let n = b.total.to_string();
-                kv.push((
-                    tr.t("state.lowSample")(),
-                    tr.fmt("state.sampleN", &[("n", n.as_str())]),
-                ));
-            }
             BarRow {
                 klass: (!unknown).then(|| b.key.to_ascii_uppercase()),
                 label,
@@ -668,7 +661,7 @@ fn meta_item_view(item: MetaItem) -> AnyView {
     }
 }
 
-fn list_item_view(tr: Tr, item: ListItem) -> AnyView {
+fn list_item_view(item: ListItem) -> AnyView {
     match item {
         ListItem::Row { data, main: true } => {
             let data = *data;
@@ -680,14 +673,12 @@ fn list_item_view(tr: Tr, item: ListItem) -> AnyView {
             view! { <CardRow data=data /> }.into_any()
         }
         ListItem::Sep(text) => view! { <div class="deck-sep sep">{text}</div> }.into_any(),
-        // 未知牌宝石写「?」（§3.2 gem-unknown）；无 cardId，不带悬停
+        // 身份未知的牌按背面朝上画：宝石是牌背纹、不写字，只留「×N」；无 cardId，不带悬停
         ListItem::Unknown(count) => view! {
             <div class="deck-row unknown hm-cardrow">
                 <div class="shade"></div>
-                <div class="gem r-unknown">"?"</div>
-                <div class="name">
-                    <span>{tr.t("deck.unknown")()}</span>
-                </div>
+                <div class="gem r-unknown"></div>
+                <div class="name"></div>
                 <div class="cnt">{format!("×{count}")}</div>
             </div>
         }
@@ -999,10 +990,7 @@ pub fn DeckPage() -> impl IntoView {
                 .unwrap_or_default()
         });
         let left = LIST_BRANCH.with_borrow_mut(|b| list_branch(b, &items));
-        let rows = items
-            .into_iter()
-            .map(|item| list_item_view(tr, item))
-            .collect_view();
+        let rows = items.into_iter().map(list_item_view).collect_view();
         let list = view! { <div id="deck-cards" class="deck-list">{rows}</div> };
         if left {
             Either::Left(list)
@@ -1422,14 +1410,13 @@ mod tests {
         .expect("WlBarRowVM 样例")
     }
 
-    /// NEW-hmui-b1-08：本套对阵读宿主 `byOppRows`——行序 / 胜率 / 色阶 / 低样本照宿主，前端只取词。
+    /// NEW-hmui-b1-08：本套对阵读宿主 `byOppRows`——行序 / 胜率 / 色阶照宿主，前端只取词；样本少不挂额外行。
     #[test]
     fn bar_rows_follow_host_rows() {
         let tr = tr_with(&[
             ("class.MAGE", "法师"),
-            ("misc.unknown", "未知"),
+            ("misc.other", "其他"),
             ("matches.barLine", "{w}-{l} {rate}%"),
-            ("state.sampleN", "样本 {n}"),
         ]);
         let rows = bar_rows(
             tr,
@@ -1441,19 +1428,15 @@ mod tests {
         );
         assert_eq!(
             rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
-            vec!["PRIEST", "mage", "未知"],
-            "行序照宿主；缺译回原文"
+            vec!["PRIEST", "mage", "其他"],
+            "行序照宿主；缺译回原文；职业未记录的那组叫「其他」"
         );
         assert_eq!((rows[0].rate, rows[0].tone.as_str()), (13, "wr-low"));
         assert_eq!(rows[1].klass.as_deref(), Some("MAGE"));
         assert_eq!(rows[1].text, "5-3 63%");
         assert_eq!(rows[1].tone.as_str(), "wr-high");
         assert_eq!(rows[2].klass, None, "未知职业不挂 tile");
-        assert_eq!(rows[1].kv.len(), 3, "样本够时不挂低样本行");
-        assert_eq!(
-            rows[2].kv.last(),
-            Some(&("state.lowSample".to_owned(), "样本 2".to_owned()))
-        );
+        assert_eq!(rows[2].kv.len(), 3, "样本少也只写胜 / 负 / 胜率");
     }
 
     fn stats(by_name_count: i64) -> DeckStats {

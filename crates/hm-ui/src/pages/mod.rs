@@ -235,11 +235,11 @@ pub(crate) fn db_gen_of(db: &MainCardsDb) -> String {
 
 /* ───────────────────────── 取词辅助 ───────────────────────── */
 
-/// 主窗 `tEnum(prefix, raw)`（`shared/format.ts`）：raw 缺失写 `misc.unknown`；缺译写原文。
+/// 主窗 `tEnum(prefix, raw)`（`shared/format.ts`）：raw 缺失时留空（不写「未知」占位）；缺译写原文。
 pub(crate) fn t_enum(tr: Tr, prefix: &str, raw: Option<&str>) -> String {
     match raw.filter(|r| !r.is_empty()) {
         Some(r) => tr.enum_or_empty(prefix, Some(r)),
-        None => tr.t("misc.unknown")(),
+        None => String::new(),
     }
 }
 
@@ -465,7 +465,7 @@ impl NoteTone {
         match self {
             Self::Err => "i-err-f",
             Self::Info => "i-info-f",
-            Self::Unknown => "i-unknown",
+            Self::Unknown => "i-info",
         }
     }
 }
